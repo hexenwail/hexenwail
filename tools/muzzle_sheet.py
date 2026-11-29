@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Draw every sv_muzzlespawn muzzle point on its view model (GitHub #567).
+"""Draw every cl_muzzle muzzle point on its view model (GitHub #567).
 
-Reads each `MuzzleFix (missile, self, 'F R U')  // <model>.mdl <frame>` call in
-gamecode/hc/h2 and gamecode/hc/portals, loads that view model from the retail
-paks, projects the named frame the way the engine draws a view model (camera
+Reads each `{"models/<model>.mdl", {F, R, U}}, /* [portals] <file>.hc <frame>`
+row of mz_points in engine/hexen2/cl_muzzle.c, loads that view model from the
+retail paks, projects the named frame the way the engine draws a view model (camera
 at the model origin, +X forward, fov 90 on 4:3) and marks the muzzle point in
 red.  Writes one SVG contact sheet.  Standard library only; open the SVG in a
 browser, or `rsvg-convert` it.
@@ -24,8 +24,8 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CALL = re.compile(r"MuzzleFix\s*\(\s*\w+\s*,\s*self\s*,\s*'(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)'"
-                  r"[^;]*;\s*//\s*(\w+)\.mdl\s+(\w+)")
+ROW = re.compile(r'\{"models/(\w+)\.mdl",\s*\{(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\}\},?'
+                 r"\s*/\*\s*(portals\s+)?(\w+\.hc)\s+(\w+)")
 CELL_W, CELL_H, FOCAL, COLS = 400, 300, 200.0, 4
 
 
@@ -104,18 +104,19 @@ def project(v):
 
 def sites():
     out = []
-    for tree in ("h2", "portals"):
-        for f in sorted((ROOT / "gamecode/hc" / tree).glob("*.hc")):
-            text = f.read_text(encoding="latin-1")
-            declared = [w.lower() for line in re.findall(r"^\$frame\b(.*)$", text, re.M)
-                        for w in line.split("//")[0].split()]
-            for n, line in enumerate(text.splitlines(), 1):
-                m = CALL.search(line)
-                if m:
-                    fwd, right, up, model, frame = m.groups()
-                    index = declared.index(frame.lower()) if frame.lower() in declared else None
-                    out.append((f"{tree}/{f.name}:{n}", (float(fwd), float(right), float(up)),
-                                model.lower(), frame.lower(), index))
+    src = ROOT / "engine/hexen2/cl_muzzle.c"
+    for n, line in enumerate(src.read_text(encoding="latin-1").splitlines(), 1):
+        m = ROW.search(line)
+        if not m:
+            continue
+        model, fwd, right, up, portals, hc, frame = m.groups()
+        # the weapon file's $frame list, for models that store other names
+        text = (ROOT / "gamecode/hc" / ("portals" if portals else "h2") / hc).read_text(encoding="latin-1")
+        declared = [w.lower() for line in re.findall(r"^\$frame\b(.*)$", text, re.M)
+                    for w in line.split("//")[0].split()]
+        index = declared.index(frame.lower()) if frame.lower() in declared else None
+        out.append((f"cl_muzzle.c:{n} {hc}", (float(fwd), float(right), float(up)),
+                    model.lower(), frame.lower(), index))
     return out
 
 

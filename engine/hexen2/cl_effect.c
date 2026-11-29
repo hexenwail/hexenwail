@@ -22,6 +22,7 @@
 // HEADER FILES ------------------------------------------------------------
 
 #include "quakedef.h"
+#include "cl_muzzle.h"
 
 // MACROS ------------------------------------------------------------------
 
@@ -725,7 +726,16 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
 			VectorCopy(cl.Effects[idx].ef.Missile.origin, ent->origin);
 			if (cl.Effects[idx].type == CE_BONESHARD)
+			{
 				ent->model = Mod_ForName("models/boneshot.mdl", true);
+				/* The bone shards spell's shot is EF_NODRAW on the
+				 * server and drawn only as this effect, so it slides
+				 * from the hand here.  CE_BONESHRAPNEL is the tomed
+				 * lump bursting where it hit, nowhere near the gun.
+				 * HexenWorld's muzzle is #574. */
+				if (!hexenworld)
+					CL_Muzzle_NewEffect (idx, ent);
+			}
 			else if (cl.Effects[idx].type == CE_BONESHRAPNEL)
 				ent->model = Mod_ForName("models/boneshrd.mdl", true);
 		}
