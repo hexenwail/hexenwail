@@ -721,6 +721,7 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/cl_inlude.c
     ${ENGINE_TOP}/hexen2/cl_input.c
     ${ENGINE_TOP}/hexen2/cl_main.c
+    ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/cl_parse.c
     ${ENGINE_TOP}/hexen2/cl_string.c
     ${ENGINE_TOP}/hexen2/cl_tent.c
@@ -1362,6 +1363,13 @@ if(BUILD_TESTING)
     add_test(NAME bsp_submodels COMMAND bsp_submodels_test)
     add_executable(host_tick_test tests/host_tick_test.c)
     add_test(NAME host_tick COMMAND host_tick_test)
+    # cl_muzzle's arithmetic and rules (#567): header-only, like host_tick.
+    add_executable(cl_muzzle_test tests/cl_muzzle_test.c)
+    target_include_directories(cl_muzzle_test PRIVATE hexen2)
+    if(NOT MSVC)
+        target_link_libraries(cl_muzzle_test PRIVATE m)
+    endif()
+    add_test(NAME cl_muzzle COMMAND cl_muzzle_test)
     # Menu pointer geometry (issue #137): header-only, same cheap shape.
     add_executable(menu_pointer_test tests/menu_pointer_test.c)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)

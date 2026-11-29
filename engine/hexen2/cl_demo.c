@@ -21,6 +21,7 @@
  */
 
 #include "quakedef.h"
+#include "cl_muzzle.h"
 #include <stddef.h>
 
 static void CL_FinishTimeDemo (void);
@@ -218,6 +219,7 @@ static void CL_DemoKey_Save (demostate_t *s)
 	DemoState_Put (s, cl_dlights, sizeof(cl_dlights));
 	CL_TEnts_SaveState (s);
 	CL_Effects_SaveState (s);
+	CL_Muzzle_SaveState (s);
 	V_SaveState (s);
 }
 
@@ -243,6 +245,7 @@ static void CL_DemoKey_Restore (const demokey_t *k)
 	DemoState_Get (&cur, cl_dlights, sizeof(cl_dlights));
 	CL_TEnts_RestoreState (&cur);
 	CL_Effects_RestoreState (&cur);
+	CL_Muzzle_RestoreState (&cur);
 	V_RestoreState (&cur);
 
 	if ((size_t)(cur - raw) != k->rawsize)

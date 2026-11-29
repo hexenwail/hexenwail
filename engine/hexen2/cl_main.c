@@ -24,6 +24,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_csqc.h"
+#include "cl_muzzle.h"
 #include "cl_hw.h"
 
 // we need to declare some mouse variables here, because the menu system
@@ -193,6 +194,7 @@ void CL_ClearState (void)
 	memset (cl_lightstyle, 0, sizeof(cl_lightstyle));
 	CL_ClearTEnts();
 	CL_ClearEffects();
+	CL_Muzzle_Clear ();
 
 // allocate the efrags and chain together into a free list
 	cl.free_efrags = cl_efrags;
@@ -1000,6 +1002,8 @@ static void CL_RelinkEntities (void)
 #endif
 	frac = CL_LerpPoint ();
 
+	CL_Muzzle_BeginFrame ();
+
 	cl_numvisedicts = 0;
 
 // interpolate player info
@@ -1189,6 +1193,10 @@ static void CL_RelinkEntities (void)
 			}
 
 		}
+
+		/* Your own new shot is drawn from the gun from here on, lights
+		 * and trail included; oldorg becomes where its trail starts. */
+		CL_Muzzle_Apply (ent, oldorg);
 
 	//	if (ent->effects & EF_BRIGHTFIELD);
 	//		R_EntityParticles (ent);
@@ -1601,6 +1609,7 @@ int CL_ReadFromServer (void)
 
 	CL_RelinkEntities ();
 	CL_UpdateEffects ();
+	CL_Muzzle_ApplyEffects ();
 	CL_UpdateTEnts ();
 
 	CL_UpdateDevStats ();
@@ -1870,6 +1879,7 @@ void CL_Init (void)
 	CL_InitInput ();
 	CL_InitTEnts ();
 	CL_InitEffects();
+	CL_Muzzle_Init ();
 	CSQC_RegisterCvars ();
 	CSQC_InitBuiltins ();
 #if defined(H2W_INTEGRATED)

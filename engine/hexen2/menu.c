@@ -5153,7 +5153,7 @@ static void M_Game_AdjustSliders (int dir)
 		Cvar_SetValue ("v_gunkick", f);
 		break;
 	case GAME_MUZZLE:
-		Cvar_SetValue ("sv_muzzlespawn", !Cvar_VariableValue("sv_muzzlespawn"));
+		Cvar_SetValue ("cl_muzzle", !Cvar_VariableValue("cl_muzzle"));
 		break;
 	case GAME_ANIMSMOOTH:
 		Cvar_SetValue ("r_lerpmodels", !Cvar_VariableValue("r_lerpmodels"));
@@ -5238,7 +5238,7 @@ static const char *M_Game_Note (int row)
 {
 	switch (row)
 	{
-	case GAME_MUZZLE:	return "Needs Hexenwail gamecode; not in mods";	/* sv_muzzlespawn */
+	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
 	default:		return NULL;
 	}
 }
@@ -5359,7 +5359,7 @@ static void M_Game_Draw (void)
 	{
 		M_Print (76, 92 + 8*GAME_MUZZLE, game_labels[GAME_MUZZLE]);
 		M_Print (220, 92 + 8*GAME_MUZZLE,
-			Cvar_VariableValue("sv_muzzlespawn") ? "weapon" : "eye");
+			Cvar_VariableValue("cl_muzzle") ? "weapon" : "eye");
 	}
 
 	if (!M_Game_IsSkip(GAME_ANIMSMOOTH))

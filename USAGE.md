@@ -185,32 +185,40 @@ remove it, or use the `Pak` setting.
 
 In stock Hexen II every player missile starts at eye height, a few units in
 front of the camera, so it seems to come out of the middle of the screen while
-the weapon is drawn below it. **Options → Game → Shots From** moves it:
+the weapon is drawn below it. **Options → Game → Shots From** changes where
+your own shots are *drawn* from:
 
-| Setting | Missiles start at |
+| Setting | Your missiles are drawn from |
 | --- | --- |
-| `eye` | the centre of the view, as Raven's gamecode does. The default. |
-| `weapon` | the weapon's muzzle, where the view model's tip is drawn when it fires. |
+| `eye` | the centre of the view, as in stock Hexen II. |
+| `weapon` | the weapon's muzzle, where the view model's tip is drawn. The default. |
 
-The cvar behind the row is `sv_muzzlespawn` (0 = eye, 1 = weapon). It is a
-server setting, so in multiplayer the host's value applies to everyone.
+The cvar behind the row is `cl_muzzle` (0 = eye, 1 = weapon). It only changes
+the picture. The missile itself still starts at the eye and flies the stock
+path: with `weapon`, the engine draws your new missile at the muzzle and slides
+the drawn position onto the real path over `cl_muzzle_time` seconds (0.1 by
+default), and from then on what you see is where the missile is. Aim, what it
+hits and where are exactly as stock, in single player and online, with any
+mod's gamecode. Each player picks it for themselves.
 
-With `weapon`, a shot is still aimed at the same spot: it is re-aimed from
-the muzzle at whatever the stock shot would have hit, so aim does not change
-and spread shots keep their spread. The muzzle point is found by tracing from
-the eye, so firing into a wall never puts the missile on the far side of it.
-When the target is closer than about twice the muzzle's distance, or the
-re-aim would turn the shot more than 15 degrees, that shot fires exactly as
-stock instead, so nothing point blank is ever skipped.
+It covers every missile a player weapon fires in the base game and the Portal
+of Praevus, the Demoness included, and the bone shards spell. Melee, the
+sunstaff beam and the Demoness's flame-stream puffs stay where they are. A shot
+is not moved when there is no gun on screen to start it from (chase view,
+`r_drawviewmodel 0`, intermission, while dead), when a wall stands between the
+muzzle and the real missile, or when the two are more than 40 units apart. It
+follows `r_viewmodel_fov`, `cl_gun_fovscale` and `cl_gun_x`/`y`/`z`, so the shot
+leaves the tip as the gun is drawn.
 
-It covers every missile a player weapon fires, in the base game and in the
-Portal of Praevus, the Demoness included. Melee, the sunstaff beam, the bone
-shards' instant hit, the Demoness's chain lightning and the tomed meteor
-staff's tornado (it rises from the ground, not the eye) do not move, and
-neither do artifacts such as the polymorph ram. It needs Hexenwail's bundled
-gamecode from this release on: Raven's own `progs.dat`, a mod's gamecode and
-older hand-copied Hexenwail gamecode do not read it, and fire from the eye
-whatever it is set to. HexenWorld does not have it yet (#574).
+In single player and on a server you host, your shots are known exactly (the
+server says who owns each missile). On someone else's server, and in demos, a
+new missile counts as yours when it first appears within 48 units in front of
+your eye, just after you pressed attack. Demos carry no input, so there the
+press is not checked, and a monster's shot or the spellbook's hand flash that
+first appears that close can slide too. HexenWorld does not have it yet (#588).
+
+`cl_muzzle_debug 1` prints each decision and, every frame, the real and drawn
+position of each sliding shot.
 
 ## Server tick rate
 
