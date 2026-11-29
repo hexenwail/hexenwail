@@ -62,10 +62,12 @@ BODIES = {
     # buffer is static, so it reads zeros and reports mismatches; the out
     # size depends on a texture that does not exist, so nothing is written
     "glGetTexImage": "(void)a0; (void)a1; (void)a2; (void)a3; (void)a4;",
-    # screenshot, screenhash and the FBO self-test (which SDL_GPU mode
-    # skips): their buffers are malloc'd, so a stub that wrote nothing would
-    # hand them heap garbage to save or hash.  Zeroed at the tightly packed
-    # size, which no pack state can make larger than the caller's buffer.
+    # Nothing reaches this under -gpu any more: screenshot and screenhash
+    # read through R_ReadPixels since #340 P7a, and SDL_GPU mode skips the
+    # FBO self-test.  Kept as the safety net it was for them: a caller's
+    # buffer is malloc'd, so a stub that wrote nothing would hand it heap
+    # garbage to save or hash.  Zeroed at the tightly packed size, which no
+    # pack state can make larger than the caller's buffer.
     "glReadPixels": "(void)a0; (void)a1; rgn_read_pixels (a2, a3, a4, a5, a6);",
     "glCheckFramebufferStatus": "(void)a0; return GL_FRAMEBUFFER_COMPLETE;",
     # programs: everything compiles and links

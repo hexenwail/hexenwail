@@ -118,7 +118,7 @@ typedef struct SDL_GPUCommandBuffer SDL_GPUCommandBuffer;
 typedef struct SDL_GPUCopyPass SDL_GPUCopyPass;
 typedef enum { SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
 	       SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT, SDL_GPU_TEXTUREFORMAT_D24_UNORM,
-	       SDL_GPU_TEXTUREFORMAT_D16_UNORM } SDL_GPUTextureFormat;
+	       SDL_GPU_TEXTUREFORMAT_D16_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT } SDL_GPUTextureFormat;
 typedef Uint32 SDL_GPUTextureUsageFlags;
 #define SDL_GPU_TEXTUREUSAGE_SAMPLER 1u
 #define SDL_GPU_TEXTUREUSAGE_COLOR_TARGET 2u
@@ -174,6 +174,13 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 			     GLbitfield mask, GLenum filter);
 void RG_Target_Init (void);
 void RG_Target_Shutdown (void);
+qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
+			GLenum format, GLenum type, void *pixels);
+/* rg_frame.c's synchronous download (#340 P7a) */
+typedef struct { SDL_GPUTexture *texture; Uint32 mip_level, layer, x, y, z, w, h, d; } SDL_GPUTextureRegion;
+typedef struct SDL_GPUBufferRegion SDL_GPUBufferRegion;
+qboolean RG_Frame_Readback (const SDL_GPUTextureRegion *tex, const SDL_GPUBufferRegion *buf,
+			    void *dst, Uint32 bytes);
 '''
 
 # The fakes alone, which tools/test_soft_depth_gpu.py builds on too.
@@ -327,6 +334,36 @@ void SDL_CopyGPUTextureToTexture (SDL_GPUCopyPass *p, const SDL_GPUTextureLocati
 	Event ('D');
 }
 void SDL_EndGPUCopyPass (SDL_GPUCopyPass *p) { (void) p; }
+
+/* RG_Frame_Readback: the region asked for, and texels that say where they
+ * came from (the texture's id, then x and y of each texel) so a read of the
+ * wrong texture, the wrong corner, or a row order the backend reversed
+ * shows in the bytes. */
+static SDL_GPUTextureRegion last_read;
+static Uint32 last_read_bytes;
+static int nreads;
+static qboolean read_ok = true;
+qboolean RG_Frame_Readback (const SDL_GPUTextureRegion *t, const SDL_GPUBufferRegion *b, void *dst, Uint32 bytes)
+{
+	Uint32 x, y;
+	Uint8 *p = (Uint8 *) dst;
+
+	(void) b;
+	nreads++;
+	last_read = *t;
+	last_read_bytes = bytes;
+	if (!read_ok)
+		return false;
+	for (y = 0; y < t->h; y++)
+		for (x = 0; x < t->w; x++, p += 4)
+		{
+			p[0] = (Uint8) t->texture->id;
+			p[1] = (Uint8) (t->x + x);
+			p[2] = (Uint8) (t->y + y);
+			p[3] = 255;
+		}
+	return true;
+}
 '''
 
 HARNESS = FAKES + r'''
@@ -668,6 +705,102 @@ static void mrt (void)
 	RG_DeleteFramebuffers (1, &fbo);
 }
 
+/* #340 P7a: glReadPixels reads the read framebuffer's ATT0, the scene for
+ * framebuffer 0, as it is; what it cannot read it declines, counted, and
+ * leaves the caller's buffer as it was. */
+static Uint8 px[64 * 32 * 4];
+
+static int Untouched (void)
+{
+	size_t i;
+	for (i = 0; i < sizeof(px); i++)
+		if (px[i] != 0xAB)
+			return 0;
+	return 1;
+}
+
+static int Declined (GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type)
+{
+	int n = nreads, u = unhandled;
+	memset (px, 0xAB, sizeof(px));
+	return !RG_ReadPixels (x, y, w, h, format, type, px) && nreads == n && unhandled == u + 1 && Untouched ();
+}
+
+static void read_pixels (void)
+{
+	GLuint fbo, a = ColorTex (64, 32), d = DepthTex (64, 32), rb;
+	const GLenum none = GL_NONE;
+
+	/* framebuffer 0: the scene, whole, bottom row first as GL's */
+	RG_BindFramebuffer (GL_FRAMEBUFFER, 0);
+	nreads = 0;
+	CHECK (RG_ReadPixels (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE, px) && nreads == 1,
+	       "framebuffer 0 is read");
+	CHECK (last_read.texture == &scene_color && last_read.x == 0 && last_read.y == 0 &&
+	       last_read.w == 64 && last_read.h == 32 && last_read.d == 1 && last_read.mip_level == 0 &&
+	       last_read.layer == 0, "the scene's colour, the whole rectangle, level 0, layer 0");
+	CHECK (last_read_bytes == 64 * 32 * 4, "rows tightly packed: an RGBA8 row is whole words");
+	CHECK (px[0] == (Uint8) scene_color.id && px[1] == 0 && px[2] == 0 &&
+	       px[(31 * 64 + 63) * 4 + 1] == 63 && px[(31 * 64 + 63) * 4 + 2] == 31,
+	       "texels in the order downloaded: memory row 0 first, which is GL's bottom row");
+
+	/* a rectangle inside it */
+	CHECK (RG_ReadPixels (3, 5, 10, 4, GL_RGBA, GL_UNSIGNED_BYTE, px) && last_read.x == 3 &&
+	       last_read.y == 5 && last_read.w == 10 && last_read.h == 4 && last_read_bytes == 10 * 4 * 4 &&
+	       px[1] == 3 && px[2] == 5, "a rectangle inside: that region, from its corner");
+	CHECK (RG_ReadPixels (0, 0, 0, 7, GL_RGBA, GL_UNSIGNED_BYTE, px) && nreads == 2,
+	       "an empty rectangle reads nothing and is no error");
+
+	/* the read binding, apart from the draw binding */
+	RG_GenFramebuffers (1, &fbo);
+	RG_BindFramebuffer (GL_FRAMEBUFFER, fbo);
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, a, 0);
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, d, 0);
+	RG_BindFramebuffer (GL_DRAW_FRAMEBUFFER, 0);
+	CHECK (RG_ReadPixels (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE, px) && last_read.texture == &tex[a].tex,
+	       "the read framebuffer's ATT0, not the draw framebuffer's");
+	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, 0);
+	RG_BindFramebuffer (GL_DRAW_FRAMEBUFFER, fbo);
+	CHECK (RG_ReadPixels (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE, px) && last_read.texture == &scene_color,
+	       "read 0 with another drawn: the scene");
+	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, fbo);
+	RG_DrawBuffers (1, &none);
+	CHECK (RG_ReadPixels (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE, px) && last_read.texture == &tex[a].tex,
+	       "glDrawBuffers (GL_NONE) is the draw side's: ATT0 is still read");
+
+	/* declined, counted, nothing written */
+	CHECK (Declined (0, 0, 64, 32, 0x1907 /* GL_RGB */, GL_UNSIGNED_BYTE), "GL_RGB is declined");
+	CHECK (Declined (0, 0, 64, 32, GL_RGBA, 0x1406 /* GL_FLOAT */), "GL_FLOAT is declined");
+	CHECK (Declined (60, 0, 10, 32, GL_RGBA, GL_UNSIGNED_BYTE), "past the right edge is declined");
+	CHECK (Declined (0, 30, 64, 4, GL_RGBA, GL_UNSIGNED_BYTE), "past the top is declined");
+	CHECK (Declined (-1, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE), "left of the origin is declined");
+	CHECK (Declined (0, 0, -4, 4, GL_RGBA, GL_UNSIGNED_BYTE), "a negative size is declined");
+	tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE),
+	       "a target that is not RGBA8 is declined (no conversion on the way out)");
+	tex[a].fmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE), "depth alone: no colour to read, declined");
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, a, 1);
+	CHECK (Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE), "an incomplete framebuffer is declined");
+	RG_GenRenderbuffers (1, &rb);
+	RG_BindRenderbuffer (GL_RENDERBUFFER, rb);
+	RG_RenderbufferStorage (GL_RENDERBUFFER, GL_RGBA8, 64, 32);
+	RG_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
+	CHECK (RG_CheckFramebufferStatus (GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+	       Declined (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE), "a colour renderbuffer is declined");
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, a, 0);
+
+	/* the download failing is a no, not a success */
+	read_ok = false;
+	CHECK (!RG_ReadPixels (0, 0, 64, 32, GL_RGBA, GL_UNSIGNED_BYTE, px), "a failed download is a no");
+	read_ok = true;
+
+	RG_BindFramebuffer (GL_FRAMEBUFFER, 0);
+	RG_DeleteFramebuffers (1, &fbo);
+	RG_DeleteRenderbuffers (1, &rb);
+}
+
 int main (void)
 {
 	RG_Target_Init ();
@@ -677,6 +810,7 @@ int main (void)
 	blit_after_break ();
 	layered_depth ();
 	mrt ();
+	read_pixels ();
 	RG_Target_Shutdown ();
 	if (failures)
 		return 1;

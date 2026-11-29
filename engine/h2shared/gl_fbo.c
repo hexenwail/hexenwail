@@ -220,3 +220,23 @@ GLuint R_FramebufferBinding (GLenum pname)
 	glGetIntegerv_fp (pname, &fbo);
 	return (GLuint) fbo;
 }
+
+qboolean R_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
+		       GLenum format, GLenum type, void *pixels)
+{
+	GLint	prev_pack = 4;
+
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		return RG_ReadPixels (x, y, width, height, format, type, pixels);
+	}
+#endif
+	/* As gl_draw.c's texture readback does: GL_PACK_ALIGNMENT is context
+	 * state every later glGetTexImage reads too, so it goes back. */
+	glGetIntegerv_fp (GL_PACK_ALIGNMENT, &prev_pack);
+	glPixelStorei_fp (GL_PACK_ALIGNMENT, 1);
+	glReadPixels_fp (x, y, width, height, format, type, pixels);
+	glPixelStorei_fp (GL_PACK_ALIGNMENT, prev_pack);
+	return true;
+}

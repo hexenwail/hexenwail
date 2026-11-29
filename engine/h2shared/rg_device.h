@@ -210,6 +210,13 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 			     GLint dx0, GLint dy0, GLint dx1, GLint dy1,
 			     GLbitfield mask, GLenum filter);
 GLuint	RG_FramebufferBinding (GLenum pname);
+/* gl_fbo.c R_ReadPixels (#340 P7a): colour attachment 0 of the bound read
+ * framebuffer (0: the scene, which holds the frame GL's framebuffer 0
+ * would, rows bottom-up), RGBA8 as GL_RGBA / GL_UNSIGNED_BYTE, rows tight.
+ * Synchronous (RG_Frame_Readback).  False, counted, and nothing written
+ * for anything else. */
+qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
+			GLenum format, GLenum type, void *pixels);
 
 /* gl_compute.c's and gl_texbind.c's compute seams (#340 P5a-2), with GL's
  * signatures.  The image units are context state, as GL has them: unit N is
