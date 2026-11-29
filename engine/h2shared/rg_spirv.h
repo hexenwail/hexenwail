@@ -23,10 +23,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The SPIR-V is always there: it is what rg_shader.c reflects.  The DXIL
+ * (D3D12) and MSL (Metal) are cross-compiled from it, embedded only where a
+ * build's platform has that SDL_GPU driver, and NULL / 0 elsewhere -- for
+ * every row alike (#340 P7b). */
 typedef struct {
-	const char	*name;		/* R_Program_Blob's name */
-	const uint32_t	*code;		/* the <name>.vk.spv words, native order */
-	size_t		size;		/* in bytes */
+	const char		*name;		/* R_Program_Blob's name */
+	const uint32_t		*code;		/* the <name>.vk.spv words, native order */
+	size_t			size;		/* in bytes */
+	const unsigned char	*dxil;		/* <name>.dxil, signed by DXC */
+	size_t			dxil_size;
+	const unsigned char	*msl;		/* <name>.msl source, NUL-terminated */
+	size_t			msl_size;	/* without the NUL */
 } rg_spirv_t;
 
 extern const rg_spirv_t	rg_spirv[];

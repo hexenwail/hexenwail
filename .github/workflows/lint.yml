@@ -596,6 +596,14 @@ jobs:
       - name: SDL_GPU soft-particle depth snapshot
         run: python3 tools/test_soft_depth_gpu.py
 
+      # rg_shader.c's format choice lifted and run against fakes: SPIR-V for
+      # Vulkan, each row's DXIL / MSL at its own size for D3D12 / Metal (MSL's
+      # entry point main0), a format the table lacks refused, and -gpushaders
+      # native blobs read, refused when older than their .vk.spv, or replaced
+      # by the embedded table whole (#340 P7b).
+      - name: SDL_GPU shader format per driver
+        run: python3 tools/test_rg_shader_formats.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all

@@ -17,7 +17,11 @@ first frame that wants it.  So this runs the real script against fixtures
   * a little-endian and a big-endian file give the same words;
   * two runs write the same bytes, and no fixture path reaches the output;
   * the script FAILS on a row with no blob, a blob with no row, a size that is
-    not whole words, and a file without the SPIR-V magic number.
+    not whole words, and a file without the SPIR-V magic number;
+  * #340 P7b: with DXIL_DIR / MSL_DIR every row carries its .dxil bytes
+    exactly and its .msl plus one NUL the size leaves out, as C sees them
+    too; with one dir the other format is NULL / 0 on every row, with none
+    both are; a row missing its .dxil or .msl, or an empty file, FAILS.
 
   --generated FILE --spirv-dir DIR
       instead check a real build's spirv_gen.c against the .vk.spv beside it
@@ -60,28 +64,67 @@ def write_spv(path, words, big=False):
     path.write_bytes(struct.pack((">" if big else "<") + "%dI" % len(words), *words))
 
 
-def embed(root, spv_dir, refl, out):
+def embed(root, spv_dir, refl, out, dxil_dir=None, msl_dir=None):
+    extra = []
+    if dxil_dir:
+        extra.append("-DDXIL_DIR=%s" % dxil_dir)
+    if msl_dir:
+        extra.append("-DMSL_DIR=%s" % msl_dir)
     r = subprocess.run(["cmake", "-DSPV_DIR=%s" % spv_dir, "-DREFL=%s" % refl,
-                        "-DOUT_FILE=%s" % out, "-P",
+                        "-DOUT_FILE=%s" % out] + extra + ["-P",
                         str(root / "engine/cmake/EmbedSpirv.cmake")],
                        capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
-def parse_generated(text):
-    """{name: [words]} from a spirv_gen.c, plus the table's names in order."""
-    arrays = {}
+def fake_native(name, kind):
+    """Deterministic DXIL-like bytes or MSL-like text for blob NAME, with
+    every byte value somewhere in the DXIL (0x00 and 0xff included)."""
+    if kind == "msl":
+        return ("#include <metal_stdlib>\n// %s\nvertex float4 main0() { return 0; }\n" % name).encode()
+    seed = sum(ord(c) for c in name)
+    return b"DXBC" + bytes((seed + i * 7) & 0xFF for i in range(300 + seed % 13))
+
+
+ROW = re.compile(r'\{ "([^"]+)", (\w+), sizeof\((\w+)\), (\w+), (\d+), (\w+), (\d+) \}')
+
+
+def parse_generated(text, native=None):
+    """{name: [words]} from a spirv_gen.c, plus the table's names in order.
+    With `native` a dict, also fills native[name] = {"dxil": bytes|None,
+    "dxil_size": n, "msl": ..., "msl_size": n} from the byte arrays."""
+    arrays, barrays = {}, {}
     for m in re.finditer(r"static const uint32_t (\w+)\[\] = \{(.*?)\};", text, re.S):
         arrays[m.group(1)] = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", m.group(2))]
+    for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
+        barrays[m.group(1)] = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-fA-F]{2}\b", m.group(2)))
     table = re.search(r"const rg_spirv_t rg_spirv\[\] = \{(.*?)\n\};", text, re.S)
-    rows = re.findall(r'\{ "([^"]+)", (\w+), sizeof\((\w+)\) \}', table.group(1)) if table else []
+    body = table.group(1) if table else ""
+    rows = ROW.findall(body)
+    if table and len(rows) != body.count("{ \""):
+        fail("generated table: %d rows, %d parse as { name, spv, sizeof, dxil, size, msl, size }"
+             % (body.count("{ \""), len(rows)))
     out, order = {}, []
-    for name, sym, sym2 in rows:
+    for name, sym, sym2, dsym, dsize, msym, msize in rows:
         order.append(name)
         if sym != sym2 or sym not in arrays:
             fail("generated table: %s points at %s / sizeof(%s)" % (name, sym, sym2))
             continue
         out[name] = arrays[sym]
+        if native is not None:
+            row = {}
+            for kind, s, n in (("dxil", dsym, int(dsize)), ("msl", msym, int(msize))):
+                if s == "NULL":
+                    if n:
+                        fail("generated table: %s has no %s but a size of %d" % (name, kind, n))
+                    row[kind] = None
+                elif s not in barrays:
+                    fail("generated table: %s %s points at %s, not an array" % (name, kind, s))
+                    row[kind] = None
+                else:
+                    row[kind] = barrays[s]
+                row[kind + "_size"] = n
+            native[name] = row
     return out, order
 
 
@@ -116,6 +159,116 @@ def compile_and_dump(root, gen, work):
     return seen
 
 
+def fnv(data):
+    h = 2166136261
+    for b in data:
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def compile_and_dump_native(root, gen, work):
+    """What C sees of each row's DXIL and MSL: size, FNV-1a of the bytes,
+    and for MSL whether the byte past its size is a NUL.  SDL's Metal driver
+    takes the size (initWithBytes:length:), so the NUL is only there to make
+    the source a C string for anything that prints it."""
+    main = work / "dumpn.c"
+    main.write_text(
+        '#include <stdio.h>\n#include "rg_spirv.h"\n'
+        "static unsigned fnv (const unsigned char *p, size_t n)\n{\n"
+        "\tunsigned h = 2166136261u;\n\tsize_t i;\n"
+        "\tfor (i = 0; i < n; i++)\n\t\th = (h ^ p[i]) * 16777619u;\n\treturn h;\n}\n"
+        "int main (void)\n{\n\tint i;\n"
+        "\tfor (i = 0; i < rg_spirv_count; i++)\n\t{\n"
+        "\t\tconst rg_spirv_t *e = &rg_spirv[i];\n"
+        '\t\tprintf ("%s %d %u %u %d %u %u %d\\n", e->name,\n'
+        "\t\t\te->dxil != NULL, (unsigned) e->dxil_size, e->dxil ? fnv (e->dxil, e->dxil_size) : 0u,\n"
+        "\t\t\te->msl != NULL, (unsigned) e->msl_size, e->msl ? fnv (e->msl, e->msl_size) : 0u,\n"
+        "\t\t\te->msl ? e->msl[e->msl_size] == 0 : -1);\n\t}\n\treturn 0;\n}\n")
+    cc = os.environ.get("CC", "cc")
+    exe = work / "dumpn"
+    r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
+                        "-I", str(root / "engine/h2shared"), str(gen), str(main), "-o", str(exe)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        fail("spirv_gen.c with DXIL/MSL does not compile cleanly with rg_spirv.h:\n" + r.stderr[-2000:])
+        return None
+    r = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
+    seen = {}
+    for line in r.stdout.splitlines():
+        p = line.split()
+        seen[p[0]] = tuple(int(x) for x in p[1:])
+    return seen
+
+
+def native_checks(root, names, refl, spv, tmp):
+    """#340 P7b: DXIL_DIR / MSL_DIR embed every row's bytes exactly."""
+    dx, ms = tmp / "dxil-fixture-dir", tmp / "msl-fixture-dir"
+    dx.mkdir()
+    ms.mkdir()
+    want = {}
+    for n in names:
+        want[n] = (fake_native(n, "dxil"), fake_native(n, "msl"))
+        (dx / (n + ".dxil")).write_bytes(want[n][0])
+        (ms / (n + ".msl")).write_bytes(want[n][1])
+    gen = tmp / "gen-native.c"
+    rc, log = embed(root, spv, refl, gen, dxil_dir=dx, msl_dir=ms)
+    if rc:
+        fail("EmbedSpirv failed with DXIL_DIR and MSL_DIR:\n" + log[-2000:])
+        return
+    text = gen.read_text()
+    if "dxil-fixture-dir" in text or "msl-fixture-dir" in text:
+        fail("EmbedSpirv writes a DXIL/MSL fixture path into spirv_gen.c")
+    rc2, _ = embed(root, spv, refl, tmp / "gen-native2.c", dxil_dir=dx, msl_dir=ms)
+    if rc2 or gen.read_bytes() != (tmp / "gen-native2.c").read_bytes():
+        fail("EmbedSpirv with DXIL/MSL is not deterministic")
+    native = {}
+    parse_generated(text, native)
+    for n in names:
+        row = native.get(n)
+        if not row:
+            fail("rg_spirv[] has no row %s with DXIL/MSL" % n)
+            continue
+        if row["dxil"] != want[n][0] or row["dxil_size"] != len(want[n][0]):
+            fail("rg_spirv[] %s: DXIL bytes or size differ from the file" % n)
+        # The MSL array carries one NUL past the source; the size leaves it out.
+        if row["msl"] != want[n][1] + b"\0" or row["msl_size"] != len(want[n][1]):
+            fail("rg_spirv[] %s: MSL is not the file plus a NUL, with the file's size" % n)
+    seen = compile_and_dump_native(root, gen, tmp)
+    if seen is not None:
+        for n in names:
+            d, m = want[n]
+            exp = (1, len(d), fnv(d), 1, len(m), fnv(m), 1)
+            if seen.get(n) != exp:
+                fail("compiled rg_spirv[] %s: DXIL/MSL seen as %s, expected %s" % (n, seen.get(n), exp))
+    # One format alone: the other is NULL / 0 on every row.
+    rc, log = embed(root, spv, refl, tmp / "gen-dxil.c", dxil_dir=dx)
+    if rc:
+        fail("EmbedSpirv failed with DXIL_DIR alone:\n" + log[-1500:])
+    else:
+        only = {}
+        parse_generated((tmp / "gen-dxil.c").read_text(), only)
+        if any(r["msl"] is not None or r["msl_size"] or r["dxil"] is None for r in only.values()):
+            fail("DXIL_DIR alone: every row must have DXIL and MSL NULL / 0")
+    # Refusals: a row whose DXIL or MSL is missing, an empty file.
+    victim = names[len(names) // 3]
+    for kind, d in (("dxil", dx), ("msl", ms)):
+        bad = tmp / ("bad-" + kind)
+        shutil.copytree(d, bad)
+        (bad / ("%s.%s" % (victim, kind))).unlink()
+        args = {"dxil_dir": bad if kind == "dxil" else dx, "msl_dir": bad if kind == "msl" else ms}
+        rc, log = embed(root, spv, refl, tmp / ("bad-%s.c" % kind), **args)
+        if rc == 0:
+            fail("EmbedSpirv accepted a row with no .%s" % kind)
+        elif "%s.%s" % (victim, kind) not in log:
+            fail("EmbedSpirv refused a missing .%s without naming it:\n%s" % (kind, log[-800:]))
+    empty = tmp / "bad-empty"
+    shutil.copytree(dx, empty)
+    (empty / (victim + ".dxil")).write_bytes(b"")
+    rc, log = embed(root, spv, refl, tmp / "bad-empty.c", dxil_dir=empty)
+    if rc == 0:
+        fail("EmbedSpirv accepted an empty .dxil")
+
+
 def fixture_checks(root):
     if not shutil.which("cmake"):
         fail("cmake not on PATH -- run under `nix develop`")
@@ -146,7 +299,12 @@ def fixture_checks(root):
             fail("EmbedSpirv is not deterministic: two runs on one input differ")
         if str(tmp).encode() in b1 or b"spirv-fixture-dir" in b1:
             fail("EmbedSpirv writes a build path into spirv_gen.c")
-        got, order = parse_generated(gen1.read_text())
+        native = {}
+        got, order = parse_generated(gen1.read_text(), native)
+        if any(r["dxil"] is not None or r["msl"] is not None or r["dxil_size"] or r["msl_size"]
+               for r in native.values()):
+            fail("EmbedSpirv with no DXIL_DIR / MSL_DIR must give every row NULL, 0 for both")
+        native_checks(root, names, refl, spv, tmp)
         if order != sorted(names):
             missing = sorted(set(names) - set(order))
             extra = sorted(set(order) - set(names))
@@ -185,6 +343,31 @@ def fixture_checks(root):
                 lambda d: write_spv(d / (victim + ".vk.spv"), [0x12345678] * 8), victim)
 
 
+def native_generated_checks(gen, native_dir):
+    """A real build's DXIL / MSL arrays against <native_dir>/<name>.dxil|.msl."""
+    native = {}
+    parse_generated(gen.read_text(), native)
+    n = 0
+    for name, row in sorted(native.items()):
+        for kind in ("dxil", "msl"):
+            f = native_dir / ("%s.%s" % (name, kind))
+            if row[kind] is None:
+                if f.exists():
+                    fail("%s: %s has no %s embedded, but %s exists" % (gen, name, kind, f))
+                continue
+            if not f.exists():
+                fail("%s: %s embeds %s with no %s beside it" % (gen, name, kind, f))
+                continue
+            data = f.read_bytes()
+            emb = row[kind][:-1] if kind == "msl" else row[kind]
+            if emb != data or row[kind + "_size"] != len(data):
+                fail("%s: %s's %s differs from %s" % (gen, name, kind, f))
+            n += 1
+    if not n:
+        fail("%s: --native-dir given but no row embeds DXIL or MSL" % gen)
+    return n
+
+
 def generated_checks(gen, spv_dir, root):
     got, order = parse_generated(gen.read_text())
     names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
@@ -211,6 +394,8 @@ def main(argv=None):
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--generated", type=Path)
     ap.add_argument("--spirv-dir", type=Path)
+    ap.add_argument("--native-dir", type=Path,
+                    help="with --generated: also check the DXIL / MSL against this directory")
     a = ap.parse_args(argv)
     root = a.root.resolve()
     if a.generated or a.spirv_dir:
@@ -218,10 +403,14 @@ def main(argv=None):
             ap.error("--generated and --spirv-dir go together")
         n, total = generated_checks(a.generated, a.spirv_dir, root)
         what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
+        if a.native_dir:
+            k = native_generated_checks(a.generated, a.native_dir)
+            what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
     else:
         fixture_checks(root)
         what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
-                "byte orders, deterministically, and refuses the four broken inputs")
+                "byte orders, deterministically, and refuses the four broken inputs; DXIL / MSL "
+                "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
     for e in errors:
         print("FAIL: " + e)
     if errors:

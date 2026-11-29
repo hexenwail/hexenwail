@@ -224,30 +224,87 @@ static SDL_GPUPresentMode RG_PickPresentMode (int vsync)
 	return SDL_GPU_PRESENTMODE_VSYNC;
 }
 
-qboolean RG_CreateDevice (SDL_Window *window, int vsync)
+/* One device, on driver `driver` (NULL: SDL's choice among those the
+ * embedded formats allow, or the SDL_GPU_DRIVER hint's). */
+static SDL_GPUDevice *RG_TryDevice (const char *driver, qboolean debug, qboolean software)
 {
 	SDL_PropertiesID	props;
-	qboolean		debug, software;
-	const char		*name;
-
-	debug = gpu_debug.integer || developer.integer || COM_CheckParm ("-developer");
-	software = gpu_allow_software.integer != 0;
+	SDL_GPUShaderFormat	fmts = RG_EmbeddedFormats ();
+	SDL_GPUDevice		*dev;
 
 	props = SDL_CreateProperties ();
-	/* SPIR-V only for now: it is the one format the offline gate builds and
-	 * checks for every stage.  DXIL / MSL blobs come with P7. */
+	/* What the binary carries (#340 P7b): SPIR-V everywhere, and DXIL /
+	 * MSL where the platform has D3D12 / Metal.  SDL picks only a driver
+	 * whose format is offered. */
 	SDL_SetBooleanProperty (props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+	SDL_SetBooleanProperty (props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN,
+				(fmts & SDL_GPU_SHADERFORMAT_DXIL) != 0);
+	SDL_SetBooleanProperty (props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
+				(fmts & SDL_GPU_SHADERFORMAT_MSL) != 0);
 	SDL_SetBooleanProperty (props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, debug);
 	SDL_SetBooleanProperty (props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, false);
 	SDL_SetBooleanProperty (props,
 		SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN, !software);
-	rg_dev = SDL_CreateGPUDeviceWithProperties (props);
+	if (driver)
+		SDL_SetStringProperty (props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver);
+	dev = SDL_CreateGPUDeviceWithProperties (props);
 	SDL_DestroyProperties (props);
-	if (!rg_dev)
+	return dev;
+}
+
+qboolean RG_CreateDevice (SDL_Window *window, int vsync)
+{
+	qboolean		debug, software;
+	const char		*name, *driver = NULL;
+	int			i;
+
+	debug = gpu_debug.integer || developer.integer || COM_CheckParm ("-developer");
+	software = gpu_allow_software.integer != 0;
+
+	/* Which driver (#340 P7b).  Explicit is honoured or refused, never
+	 * swapped: a run that asked for D3D12 and got Vulkan would test the
+	 * wrong thing.  Explicit is -gpudriver <name> (vulkan, direct3d12,
+	 * metal) or SDL's SDL_GPU_DRIVER hint.  SDL reads the hint itself and
+	 * ranks it above the name property, so the two disagreeing is refused
+	 * here rather than let the hint win silently.
+	 *
+	 * Asked for neither, the client starts on Vulkan, the driver every
+	 * phase was verified on (SDL alone would put D3D12 and Metal first), and
+	 * a machine where Vulkan cannot start falls back to GL as before.  It
+	 * does not fall to D3D12: that draws no world or models until the
+	 * integer light grid is a storage texture (P7c), and GL draws
+	 * everything. */
 	{
-		Con_SafePrintf ("SDL_GPU: no device (%s)%s\n", SDL_GetError (),
-				software ? "" : "; software drivers are refused unless gpu_allow_software is 1");
-		return false;
+		const char	*hint = SDL_GetHint (SDL_HINT_GPU_DRIVER);
+
+		i = COM_CheckParm ("-gpudriver");
+		if (i && i + 1 < com_argc)
+			driver = com_argv[i + 1];
+		if (driver && hint && *hint && SDL_strcasecmp (driver, hint))
+		{
+			Con_SafePrintf ("SDL_GPU: -gpudriver %s and SDL_GPU_DRIVER=%s disagree; refusing "
+					"rather than let SDL take the hint\n", driver, hint);
+			return false;
+		}
+		if (!driver && hint && *hint)
+			driver = hint;
+		rg_dev = RG_TryDevice (driver ? driver : "vulkan", debug, software);
+		if (rg_dev && driver && SDL_strcasecmp (SDL_GetGPUDeviceDriver (rg_dev), driver))
+		{
+			/* SDL names its drivers as asked; anything else is a swap. */
+			Con_SafePrintf ("SDL_GPU: asked for %s, SDL started %s; refusing\n", driver,
+					SDL_GetGPUDeviceDriver (rg_dev));
+			SDL_DestroyGPUDevice (rg_dev);
+			rg_dev = NULL;
+			return false;
+		}
+		if (!rg_dev)
+		{
+			Con_SafePrintf ("SDL_GPU: no device on %s (%s)%s\n", driver ? driver : "vulkan",
+					SDL_GetError (),
+					software ? "" : "; software drivers are refused unless gpu_allow_software is 1");
+			return false;
+		}
 	}
 	rg_headless = COM_CheckParm ("-gpuheadless") != 0;
 	if (!rg_headless && !SDL_ClaimWindowForGPUDevice (rg_dev, window))
@@ -265,8 +322,8 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	RG_Shader_Init ();
 	if (!RG_ShaderSource ())
 	{
-		Con_SafePrintf ("SDL_GPU: no SPIR-V shaders (the embedded table has no s2d.vert, and "
-				"no -gpushaders <dir> holding s2d.vert.vk.spv was given)\n");
+		/* rg_shader.c has said which source lacked what. */
+		Con_SafePrintf ("SDL_GPU: no shaders %s can take\n", RG_DriverName ());
 		if (!rg_headless)
 			SDL_ReleaseWindowFromGPUDevice (rg_dev, window);
 		SDL_DestroyGPUDevice (rg_dev);
