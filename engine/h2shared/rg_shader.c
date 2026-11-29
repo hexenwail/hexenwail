@@ -1037,6 +1037,9 @@ GLuint RG_ProgramCreate (rprog_id_t id)
 	*rg_progs[rg_numprogs++] = p;
 	if (developer.integer)
 		Con_SafePrintf ("[SHADER] program '%s' built on SDL_GPU (id=%u)\n", name, p.name);
+	/* the pipelines earlier runs met for it, made now rather than on the
+	 * frame that first wants each (#340 decision 7) */
+	RG_Pipeline_Prewarm (rg_progs[rg_numprogs - 1]);
 	return p.name;
 }
 
