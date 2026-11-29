@@ -487,6 +487,11 @@ typedef struct {
 
 void	RG_Pipeline_Init (void);
 void	RG_Pipeline_Shutdown (void);
+/* Pipeline pre-warm (#340 decision 7): make the pipelines earlier runs
+ * recorded for `prog` (rg_progs' own copy, which outlives the call), from
+ * RG_ProgramCreate; and the renderer_status line of what pipelines cost. */
+void	RG_Pipeline_Prewarm (const rgprog_t *prog);
+void	RG_Pipeline_Status (void);
 /* The id of `layout`, interned now if it is new; past the table's size an
  * id RG_PipelineFor refuses (counted), so the draw is dropped. */
 Uint32	RG_LayoutIntern (const rgvlayout_t *layout);

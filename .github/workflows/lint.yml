@@ -604,6 +604,14 @@ jobs:
       - name: SDL_GPU shader format per driver
         run: python3 tools/test_rg_shader_formats.py
 
+      # rg_pipeline.c's pre-warm list lifted and run against fakes: started
+      # per build, one record per pipeline made on demand (rprog_id_t and
+      # layout bytes, never run-specific names), replayed per program under
+      # its new name, another build's list ignored, torn lines skipped,
+      # capped, -gpunoprewarm honoured (#340 decision 7).
+      - name: SDL_GPU pipeline pre-warm list
+        run: python3 tools/test_rg_prewarm.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all
