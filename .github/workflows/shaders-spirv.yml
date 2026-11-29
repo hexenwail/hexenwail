@@ -188,6 +188,24 @@ jobs:
             --generated /tmp/shader-build/engine/generated/spirv_gen.c \
             --spirv-dir /tmp/shader-build/engine/generated/spirv
 
+      # What a Windows client embeds (#340 P7b): every row's DXIL, made the
+      # way engine/CMakeLists.txt makes it on WIN32 (CrossCompileShaders.cmake
+      # with DESTS=DXIL, then EmbedSpirv.cmake with DXIL_DIR), each array the
+      # .dxil byte for byte.  This Linux build embeds none, so it is run here.
+      - name: Check a Windows client's embedded DXIL
+        run: |
+          set -euo pipefail
+          nix develop -c bash -c '
+            spv=/tmp/shader-build/engine/generated/spirv
+            out=/tmp/shader-build/dxil-embed
+            rm -rf "$out" && mkdir -p "$out/native"
+            cmake -DSPV_DIR="$spv" -DCROSS_DIR="$out/native" -DSHADERCROSS="$(command -v shadercross)" \
+                  -DDESTS=DXIL -P engine/cmake/CrossCompileShaders.cmake
+            cmake -DSPV_DIR="$spv" -DREFL=engine/h2shared/gl_progid_refl.h -DOUT_FILE="$out/spirv_gen.c" \
+                  -DDXIL_DIR="$out/native" -P engine/cmake/EmbedSpirv.cmake
+            python3 tools/test_embed_spirv.py --generated "$out/spirv_gen.c" --spirv-dir "$spv" \
+                  --native-dir "$out/native"'
+
       # SDL_GPU is +Y up with row 0 at the top; GL puts NDC y = -1 on row 0.
       # Every vertex stage negates gl_Position.y in its Vulkan SPIR-V only
       # (layout.inc VK_FLIP_Y), so render targets keep GL's row order.  A

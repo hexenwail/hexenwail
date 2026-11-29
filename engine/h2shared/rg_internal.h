@@ -433,6 +433,11 @@ void	RG_Shader_Shutdown (void);
  * table (N blobs)" or "-gpushaders <dir>"), NULL if nowhere; RG_CreateDevice
  * refuses -gpu without them. */
 const char *RG_ShaderSource (void);
+/* The shader formats this binary embeds (#340 P7b): SPIR-V always, DXIL
+ * and MSL where the build's platform has D3D12 / Metal.  RG_CreateDevice
+ * offers SDL these; rg_shader.c then hands each stage the one the device's
+ * driver takes. */
+SDL_GPUShaderFormat RG_EmbeddedFormats (void);
 const rgprog_t *RG_Program (GLuint name);
 int	RG_ProgramCount (void);
 /* The GL_SHADER_STORAGE_BUFFER binding point the engine binds storage block

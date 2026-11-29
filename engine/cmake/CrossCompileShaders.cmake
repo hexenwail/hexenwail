@@ -5,8 +5,9 @@
 #   cmake -DSPV_DIR=<dir> -DCROSS_DIR=<dir> -DSHADERCROSS=<shadercross> \
 #         -P CrossCompileShaders.cmake
 #
-# Nothing in the engine consumes the .dxil/.msl yet; the SDL_GPU backend is
-# what will.  Until then this is a correctness check with a byproduct: the
+# Since #340 P7b a Windows client embeds the .dxil (EmbedSpirv.cmake), for
+# SDL_GPU's D3D12 driver.  As the shaders_cross gate it is also a
+# correctness check with a byproduct: the
 # reflection JSON records exactly which descriptor sets each stage uses, so a
 # shader that declares a sampler in the wrong set for its stage fails here
 # rather than in the backend -- that is what caught the composite fragment
@@ -26,9 +27,23 @@
 # Do not pass -c/--cull: culling changes the reflection output, and the JSON
 # is supposed to describe the shader as the backend will see it.
 
+#
+# DESTS (#340 P7b) narrows the outputs: "DXIL" alone is what a Windows
+# client embeds (EmbedSpirv.cmake), "MSL" what an Apple one would.  Unset,
+# all three, which is the shaders_cross gate.  A list on the command line is
+# `-DDESTS=DXIL;MSL`.
+
 if(NOT SPV_DIR OR NOT CROSS_DIR OR NOT SHADERCROSS)
     message(FATAL_ERROR "CrossCompileShaders: SPV_DIR, CROSS_DIR and SHADERCROSS are required")
 endif()
+if(NOT DESTS)
+    set(DESTS DXIL MSL JSON)
+endif()
+foreach(dest IN LISTS DESTS)
+    if(NOT dest MATCHES "^(DXIL|MSL|JSON)$")
+        message(FATAL_ERROR "CrossCompileShaders: DESTS takes DXIL, MSL and JSON, not ${dest}")
+    endif()
+endforeach()
 
 file(MAKE_DIRECTORY "${CROSS_DIR}")
 file(GLOB VK_SPV "${SPV_DIR}/*.vk.spv")
@@ -54,7 +69,7 @@ foreach(spv ${VK_SPV})
         math(EXPR failed "${failed} + 1")
         continue()
     endif()
-    foreach(dest DXIL MSL JSON)
+    foreach(dest IN LISTS DESTS)
         string(TOLOWER "${dest}" ext)
         set(destopts)
         if(dest STREQUAL "MSL")
@@ -76,7 +91,8 @@ foreach(spv ${VK_SPV})
 endforeach()
 
 if(failed EQUAL 0)
-    message(STATUS "CrossCompileShaders: ${total} cross-compiles -> DXIL/MSL/JSON")
+    string(REPLACE ";" "/" dests "${DESTS}")
+    message(STATUS "CrossCompileShaders: ${total} cross-compiles -> ${dests}")
 else()
     message(FATAL_ERROR "CrossCompileShaders: ${failed} of ${total} cross-compiles failed")
 endif()

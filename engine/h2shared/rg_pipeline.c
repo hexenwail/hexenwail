@@ -116,6 +116,7 @@ typedef struct rgpipe_s {
 #define RG_PIPE_BUCKETS	256
 static rgpipe_t		*rg_pipes[RG_PIPE_BUCKETS];
 static int		rg_numpipes;
+static qboolean		rg_points_unsized;	/* the driver ignores gl_PointSize (D3D12) */
 
 static Uint32 RG_KeyHash (const rgpipekey_t *k)
 {
@@ -402,6 +403,11 @@ SDL_GPUGraphicsPipeline *RG_PipelineFor (const rgprog_t *prog, SDL_GPUPrimitiveT
 
 	if (!prog || prog->compute || layout >= (Uint32) rg_numlayouts)
 		return NULL;
+	/* D3D12 has no point size: SPIRV-Cross drops gl_PointSize from the
+	 * DXIL, so gl_particles 0's two-pixel squares come out one pixel wide.
+	 * Drawn, but counted, so renderer_status says so (#340 P7b). */
+	if (prim == SDL_GPU_PRIMITIVETYPE_POINTLIST && rg_points_unsized)
+		RG_NoteUnhandled ("point drawn on a driver with no point size (D3D12: 1 px wide)");
 	if (!RG_MakeKey (&k, prog, prim, layout, tgt))
 		return NULL;
 	b = RG_KeyHash (&k) & (RG_PIPE_BUCKETS - 1);
@@ -433,6 +439,7 @@ void RG_Pipeline_Init (void)
 
 	memset (rg_pipes, 0, sizeof(rg_pipes));
 	rg_numpipes = 0;
+	rg_points_unsized = !strcmp (RG_DriverName (), "direct3d12");
 
 	/* RG_VL_IMM: immvert_t.  Every attribute is supplied whether or not the
 	 * stage reads it, as the GL VAO enables all four. */
