@@ -124,6 +124,9 @@ typedef struct
 	qboolean	provisional;	/* not yet seen flying out (MZ_FliesOut) */
 	qboolean	cancelled;	/* it did not: blending the offset away */
 	qboolean	check;		/* debug: hold the first frame up to the gun */
+	qboolean	fresh;		/* first drawn this frame: refit to the gun */
+	int		parent;		/* attached: its shot's index, else -1 */
+	vec3_t		refit;		/* what the refit moved it by */
 	double		start;
 	double		cancel_start;
 	float		cancel_w;	/* the weight when it was cancelled */
@@ -183,6 +186,7 @@ static mzslide_t *MZ_Alloc (entity_t *ent, int num, int effect)
 			m->ent = ent;
 			m->num = num;
 			m->effect = effect;
+			m->parent = -1;
 			mz_count++;
 			return m;
 		}
@@ -356,6 +360,7 @@ static qboolean MZ_WallBetween (vec3_t from, vec3_t to)
 static void MZ_Attach (mzslide_t *m, const mzslide_t *parent, const char *why)
 {
 	m->state = MZ_SLIDING;
+	m->parent = (int)(parent - mz_slides);
 	m->started = parent->started;
 	m->start = parent->start;
 	m->provisional = parent->provisional;
@@ -363,7 +368,7 @@ static void MZ_Attach (mzslide_t *m, const mzslide_t *parent, const char *why)
 	m->cancel_start = parent->cancel_start;
 	m->cancel_w = parent->cancel_w;
 	m->seen_mtime = parent->seen_mtime;
-	VectorCopy (parent->seen, m->seen);
+	VectorCopy (m->ent->origin, m->seen);
 	VectorCopy (parent->fwd, m->fwd);
 	VectorCopy (parent->offset, m->offset);
 	if (cl_muzzle_debug.integer)
@@ -553,30 +558,34 @@ static void MZ_Slide (mzslide_t *m, float *trailstart)
 	if (!m->started)
 	{	/* The muzzle came from last frame's gun.  This frame's gun
 		 * is placed from the view entity's new origin, so move the
-		 * muzzle with it, and start the clock on the frame the shot
-		 * is first drawn: CL_LerpPoint can still move cl.time after
-		 * the parse that found the shot. */
-		vec3_t	moved = {0, 0, 0};
+		 * muzzle with it.  The offset was taken against the origin
+		 * the shot was first seen at, and later messages in the same
+		 * frame may have moved it on since: take that back out, so
+		 * the shot is drawn on the muzzle, not ahead of it.  The
+		 * clock starts on the frame the shot is first drawn:
+		 * CL_LerpPoint can still move cl.time after the parse. */
+		vec3_t	moved = {0, 0, 0}, flown;
 
 		if (cl.viewentity > 0 && cl.viewentity < MAX_EDICTS)
-		{
 			VectorSubtract (cl_entities[cl.viewentity].origin, mz_viewold, moved);
-			VectorAdd (m->offset, moved, m->offset);
-		}
-		/* a teleport on the frame of the shot */
+		VectorSubtract (m->seen, ent->origin, flown);
+		VectorAdd (m->offset, moved, m->offset);
+		VectorAdd (m->offset, flown, m->offset);
+		/* a teleport, or a shot already far from the gun */
 		if (MZ_OffsetTooLong (m->offset))
 		{
 			if (cl_muzzle_debug.integer)
-				Con_Printf ("cl_muzzle: %s %d reject: %s, after the view moved\n",
-					    MZ_Name (m), MZ_Id (m), mz_verdict_names[MZ_R_OFFSET]);
+				Con_Printf ("cl_muzzle: %s %d reject: %s by its first frame (view moved %.1f, shot %.1f)\n",
+					    MZ_Name (m), MZ_Id (m), mz_verdict_names[MZ_R_OFFSET],
+					    VectorLength (moved), VectorLength (flown));
 			MZ_Free (m);
 			return;
 		}
 		m->start = cl.time;
 		m->started = true;
 		if (cl_muzzle_debug.integer)
-			Con_Printf ("cl_muzzle: %s %d first drawn, view moved %.3f, muzzle (%.3f %.3f %.3f)\n",
-				    MZ_Name (m), MZ_Id (m), VectorLength (moved),
+			Con_Printf ("cl_muzzle: %s %d first drawn, view moved %.3f, shot moved %.3f, muzzle (%.3f %.3f %.3f)\n",
+				    MZ_Name (m), MZ_Id (m), VectorLength (moved), VectorLength (flown),
 				    ent->origin[0] + m->offset[0], ent->origin[1] + m->offset[1],
 				    ent->origin[2] + m->offset[2]);
 	}
@@ -613,8 +622,11 @@ static void MZ_Slide (mzslide_t *m, float *trailstart)
 		/* The first segment starts at the muzzle: no streak from the eye. */
 		if (trailstart && !m->drawn_valid)
 			VectorCopy (now, trailstart);
-		if (!m->drawn_valid && m->tip && cl_muzzle_debug.integer)
-			m->check = true;
+		if (!m->drawn_valid)
+		{
+			m->fresh = true;
+			m->check = m->tip && cl_muzzle_debug.integer;
+		}
 		VectorCopy (now, m->drawn);
 		m->drawn_valid = true;
 		VectorCopy (now, ent->origin);
@@ -741,6 +753,7 @@ void CL_Muzzle_BeginFrame (void)
 			MZ_Free (m);
 			continue;
 		}
+		m->fresh = false;
 		/* cl_muzzle_debug: the gun has now been drawn on the frame the
 		 * shot was first drawn.  Report how far apart the two were. */
 		if (m->check)
@@ -787,6 +800,51 @@ void CL_Muzzle_BeginFrame (void)
 			mz_life_model[k] = ent->model;
 			mz_life_time[k] = cl.time;
 			MZ_Attach (m, parent, "attached to");
+		}
+	}
+}
+
+/* V_RenderView, once this frame's gun is placed: a shot first drawn this frame
+ * is put exactly on the tip of the gun as it will be drawn.  The muzzle was
+ * taken from last frame's gun, moved with the player since; a turn, a damage
+ * kick or the bob in between moved the gun too.  Its attachments move with
+ * it.  Lights and the first trail segment already used the relink's
+ * position, a unit or two off, for this one frame. */
+void CL_Muzzle_ViewReady (void)
+{
+	int	i, pass;
+
+	if (!mz_count)
+		return;
+	for (pass = 0; pass < 2; pass++)
+	{
+		for (i = 0; i < MZ_MAX_SLIDES; i++)
+		{
+			mzslide_t	*m = &mz_slides[i];
+			vec3_t		tip, offset;
+
+			if (m->state != MZ_SLIDING || !m->fresh || m->cancelled)
+				continue;
+			if (pass == 0 && m->tip)
+			{
+				MZ_GunPoint (m->tip, tip);
+				VectorSubtract (tip, m->drawn, m->refit);
+			}
+			else if (pass == 1 && !m->tip && m->parent >= 0 &&
+				 mz_slides[m->parent].state == MZ_SLIDING && mz_slides[m->parent].fresh)
+				VectorCopy (mz_slides[m->parent].refit, m->refit);
+			else
+				continue;
+			VectorAdd (m->offset, m->refit, offset);
+			if (MZ_OffsetTooLong (offset))
+				continue;
+			VectorCopy (offset, m->offset);
+			VectorAdd (m->drawn, m->refit, m->drawn);
+			VectorCopy (m->drawn, m->ent->origin);
+			if (cl_muzzle_debug.integer)
+				Con_Printf ("cl_muzzle: %s %d refit to the gun as drawn, moved %.3f, drawn (%.3f %.3f %.3f)\n",
+					    MZ_Name (m), MZ_Id (m), VectorLength (m->refit),
+					    m->drawn[0], m->drawn[1], m->drawn[2]);
 		}
 	}
 }

@@ -29,6 +29,8 @@ void CL_Muzzle_BeginFrame (void);
 void CL_Muzzle_Apply (entity_t *ent, vec3_t trailstart);
 /* After CL_UpdateEffects has moved the effects. */
 void CL_Muzzle_ApplyEffects (void);
+/* V_RenderView, after this frame's view and gun are placed. */
+void CL_Muzzle_ViewReady (void);
 
 /* Demo rewind (cl_demo.c, GitHub #76). */
 void CL_Muzzle_SaveState (demostate_t *s);
