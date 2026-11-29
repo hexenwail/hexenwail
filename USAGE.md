@@ -211,14 +211,21 @@ follows `r_viewmodel_fov`, `cl_gun_fovscale` and `cl_gun_x`/`y`/`z`, so the shot
 leaves the tip as the gun is drawn.
 
 In single player and on a server you host, your shots are known exactly (the
-server says who owns each missile). On someone else's server, and in demos, a
-new missile counts as yours when it first appears within 48 units in front of
-your eye, just after you pressed attack. Demos carry no input, so there the
-press is not checked, and a monster's shot or the spellbook's hand flash that
-first appears that close can slide too. HexenWorld does not have it yet (#588).
+server says who owns each missile, and whether it moves). On someone else's
+server, and in demos, a new missile counts as yours when it first appears
+within 48 units in front of your eye, nearer your eye than any other entity (a
+monster's shot starts at the monster), just after you pressed attack (demos
+carry no input, so there the press is not checked). Its slide is provisional:
+the next server update must show it flying out along your view, or the slide
+is blended away over 0.03 s. Something that stands still, such as the
+spellbook's hand flash, is therefore drawn off its place for one server update
+at most, and never slides. A new shot that leaves one of your sliding shots in
+flight, like the raven staff's split ravens, carries on that shot's slide.
+HexenWorld does not have it yet (#588).
 
 `cl_muzzle_debug 1` prints each decision and, every frame, the real and drawn
-position of each sliding shot.
+position of each sliding shot. `cl_muzzle_debug 2` does the same and, for
+testing only, treats a local game as if its server were remote.
 
 ## Server tick rate
 

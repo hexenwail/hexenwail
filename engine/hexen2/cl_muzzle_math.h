@@ -30,6 +30,22 @@
  * 0.05 s a frame: the warhammer's Throw7 about 0.35 s in, the spellbook's
  * mfire5 about 0.25 s. */
 #define MZ_ATTACK_WINDOW	0.5
+/* Off a local server nothing says a new entity moves, so a slide starts
+ * provisionally and the next server update must show it flying out along the
+ * view: at least this fast (the slowest player shot, the raven, makes 600),
+ * and within 60 degrees of the view (MZ_OUT_COS). */
+#define MZ_MIN_SPEED		200.0f
+#define MZ_OUT_COS		0.5f
+/* A cancelled provisional slide blends its offset out over this long, a
+ * couple of frames, instead of snapping. */
+#define MZ_CANCEL_TIME		0.03
+/* A new shot first seen this close to where a sliding shot has just been,
+ * and nearer it than the eye, is that shot's child (the raven staff's split
+ * ravens leave from the raven in flight) and takes over its slide. */
+#define MZ_INHERIT_RANGE	32.0f
+/* The server keeps a freed edict out of use this long (ED_Alloc), so the same
+ * slot coming back with the same model sooner is the same entity, resent. */
+#define MZ_SAME_LIFE		0.5
 
 /* Weight of the offset, age seconds into a slide of duration seconds.
  * Smoothstep, 1 - s^2 (3 - 2s) = (1 - s)^2 (1 + 2s): its slope is zero at both
@@ -173,6 +189,74 @@ static inline int MZ_Nearest (const float (*points)[3], int count, const float t
 	return best;
 }
 
+/* Did a displacement d over dt seconds fly out along the view fwd, at shot
+ * speed?  An entity that held still, came at the eye or crossed the view did
+ * not.  A velocity is a displacement over one second. */
+static inline int MZ_FliesOut (const float d[3], double dt, const float fwd[3])
+{
+	float	along = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+	float	len = (float)sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+
+	if (dt <= 0)
+		return 0;
+	return along >= MZ_MIN_SPEED * dt && along >= MZ_OUT_COS * len;
+}
+
+/* Hold drawn so its progress along the direction of travel u (unit) is not
+ * behind last frame's drawn prev, holding back at most cap.  Vanilla parks a
+ * new missile for a frame or two before its lerp starts; the slide's weight
+ * falls meanwhile and would walk the drawn shot backwards.  cap shrinks with
+ * the weight, so the slide still ends exactly on the real origin. */
+static inline void MZ_HoldProgress (const float prev[3], const float u[3], float cap,
+				    float drawn[3])
+{
+	float	behind = (prev[0] - drawn[0]) * u[0] + (prev[1] - drawn[1]) * u[1]
+			+ (prev[2] - drawn[2]) * u[2];
+	int	i;
+
+	if (behind <= 0)
+		return;
+	if (behind > cap)
+		behind = cap;
+	for (i = 0; i < 3; i++)
+		drawn[i] += u[i] * behind;
+}
+
+/* Distance from p to the segment a-b. */
+static inline float MZ_SegmentDist (const float a[3], const float b[3], const float p[3])
+{
+	float	ab[3], ap[3], t, len2, d2;
+	int	i;
+
+	for (i = 0; i < 3; i++)
+	{
+		ab[i] = b[i] - a[i];
+		ap[i] = p[i] - a[i];
+	}
+	len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+	t = len2 > 0 ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2 : 0;
+	if (t < 0)
+		t = 0;
+	if (t > 1)
+		t = 1;
+	d2 = 0;
+	for (i = 0; i < 3; i++)
+	{
+		float	e = ap[i] - ab[i] * t;
+		d2 += e * e;
+	}
+	return (float)sqrt(d2);
+}
+
+/* A shot first seen parent_dist from a sliding shot's recent path and
+ * eye_dist from the eye is that shot's child.  The second test keeps out the
+ * gun's own next shot: the crossbow's three bolts leave 0.05 s apart from the
+ * eye, while the first is still sliding 20 to 30 units ahead. */
+static inline int MZ_IsChild (float parent_dist, float eye_dist)
+{
+	return parent_dist <= MZ_INHERIT_RANGE && parent_dist < eye_dist;
+}
+
 /* A slide this long is not taken (MZ_MAX_OFFSET). */
 static inline int MZ_OffsetTooLong (const float offset[3])
 {
@@ -197,9 +281,11 @@ typedef struct
 	int	local;		/* sv.active and an entity: the owner can be read */
 	int	gone;		/* local: the server has already freed the edict */
 	int	owned;		/* local: the server edict's owner is the player */
-	int	moving;		/* local: the server edict has a velocity */
+	int	moving;		/* local: the edict has a velocity; else MZ_FliesOut */
+	int	motion_known;	/* off a local server: a velocity came with it (an effect) */
 	int	demo;		/* demo playback: there is no input to read */
 	float	eye_dist;	/* first-seen origin to the camera */
+	float	other_dist;	/* to the nearest other entity's centre; < 0 none */
 	float	front;		/* (origin - camera) . view forward */
 	double	attack_age;	/* since the attack bit last went out; < 0 never */
 } mz_candidate_t;
@@ -221,6 +307,8 @@ typedef enum
 	MZ_R_NOATTACK,
 	MZ_R_FAR,
 	MZ_R_BEHIND,
+	MZ_R_THEIRS,
+	MZ_R_NOTOUT,
 	MZ_R_OFFSET,
 	MZ_R_WALL,
 	MZ_R_FULL,
@@ -244,6 +332,8 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
 	"no attack in the last 0.5s",
 	"too far from the eye",
 	"behind the eye",
+	"nearer another entity than the eye",
+	"not flying out along the view",
 	"slide longer than 40 units",
 	"wall between muzzle and shot",
 	"slide pool full"
@@ -259,8 +349,11 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
  * put it, has no velocity; a thrown inventory item has no attack behind it.
  *
  * A remote server sends no owner, so geometry stands in for it: near the eye,
- * in front of it, and just after an attack.  A demo carries no input, so it
- * is geometry alone.
+ * in front of it, nearer the eye than any other entity (a monster's shot
+ * leaves the monster), and just after an attack.  A demo carries no input, so
+ * it is geometry alone.  Whether it moves is known only for an effect, which
+ * brings its velocity; an entity's slide is provisional until the next update
+ * shows it flying out (MZ_FliesOut), and is blended away if it does not.
  */
 static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 {
@@ -301,6 +394,10 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 		return MZ_R_FAR;
 	if (c->front <= 0)
 		return MZ_R_BEHIND;
+	if (c->other_dist >= 0 && c->other_dist < c->eye_dist)
+		return MZ_R_THEIRS;
+	if (c->motion_known && !c->moving)
+		return MZ_R_NOTOUT;
 	if (!c->demo && !attacked)
 		return MZ_R_NOATTACK;
 	return MZ_ACCEPT;

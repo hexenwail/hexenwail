@@ -310,6 +310,7 @@ static mz_candidate_t Base (void)
 	c.has_point = 1;
 	c.eye_dist = 20;
 	c.front = 15;
+	c.other_dist = -1;
 	c.attack_age = 0.1;
 	return c;
 }
@@ -362,6 +363,18 @@ static void TestJudge (void)
 	c.attack_age = 0.6;
 	Expect(c, MZ_R_NOATTACK, "remote, stale attack: reject");
 
+	/* remote: someone else's shot leaves someone else */
+	c = Base(); c.other_dist = 12;
+	Expect(c, MZ_R_THEIRS, "remote, nearer a monster than the eye (its arrow): reject");
+	c.other_dist = 25;
+	Expect(c, MZ_ACCEPT, "remote, nearer the eye than any other entity: accept");
+	c.other_dist = -1; c.motion_known = 1; c.moving = 0;
+	Expect(c, MZ_R_NOTOUT, "remote effect not flying out along the view: reject");
+	c.moving = 1;
+	Expect(c, MZ_ACCEPT, "remote effect flying out: accept");
+	c = Base(); c.demo = 1; c.attack_age = -1; c.other_dist = 5;
+	Expect(c, MZ_R_THEIRS, "demo, a monster's shot by the monster: reject");
+
 	/* demo: no input to read */
 	c = Base(); c.demo = 1; c.attack_age = -1;
 	Expect(c, MZ_ACCEPT, "demo, near and in front: accept without input");
@@ -404,6 +417,73 @@ static void TestJudge (void)
 	      "every verdict has a name");
 }
 
+/* ---- proving and holding a provisional slide ------------------------------ */
+
+static void TestFliesOut (void)
+{
+	const float	fwd[3] = {1, 0, 0};
+	const float	still[3] = {0, 0, 0};
+	const float	shot[3] = {13.9f, 0.5f, 0};	/* 1000 u/s for one 72 Hz tick */
+	const float	slow[3] = {1.0f, 0, 0};		/* 72 u/s */
+	const float	back[3] = {-14, 0, 0};		/* a monster's shot coming at you */
+	const float	across[3] = {3, 14, 0};		/* crossing the view */
+	const float	spread[3] = {12, 6, 2};		/* a spread shot, 28 degrees out */
+	const float	vel[3] = {777, 100, -50};	/* a bone shard's velocity */
+
+	Check(!MZ_FliesOut(still, 1.0 / 72, fwd), "an entity that held still did not fly out");
+	Check(MZ_FliesOut(shot, 1.0 / 72, fwd), "a shot at 1000 u/s flew out");
+	Check(!MZ_FliesOut(slow, 1.0 / 72, fwd), "72 u/s is too slow for a shot");
+	Check(!MZ_FliesOut(back, 1.0 / 72, fwd), "coming back at the eye is not flying out");
+	Check(!MZ_FliesOut(across, 1.0 / 72, fwd), "crossing the view is not flying out");
+	Check(MZ_FliesOut(spread, 1.0 / 72, fwd), "a spread shot flies out");
+	Check(MZ_FliesOut(vel, 1, fwd), "a velocity is a displacement over one second");
+	Check(!MZ_FliesOut(shot, 0, fwd), "no time passed, nothing proven");
+}
+
+static void TestHold (void)
+{
+	const float	u[3] = {1, 0, 0};
+	const float	prev[3] = {-888.1f, 0, 41};
+	float		d[3];
+
+	/* the real shot held still and the weight fell: the natural drawn
+	 * position walked back 2.9 along the way it is going */
+	d[0] = -891.0f; d[1] = 0.5f; d[2] = 41.2f;
+	MZ_HoldProgress(prev, u, 26, d);
+	Check(Near(d[0], -888.1, 1e-4), "a falling weight never walks the shot backwards");
+	Check(Near(d[1], 0.5, 1e-6) && Near(d[2], 41.2, 1e-6), "only progress along the way is held");
+
+	d[0] = -880.0f; d[1] = 0; d[2] = 41;
+	MZ_HoldProgress(prev, u, 26, d);
+	Check(d[0] == -880.0f, "progress ahead of last frame is left alone");
+
+	d[0] = -891.0f; d[1] = 0; d[2] = 41;
+	MZ_HoldProgress(prev, u, 1, d);
+	Check(Near(d[0], -890.0, 1e-4), "the hold is capped, so the slide still ends on the real origin");
+
+	d[0] = -891.0f; d[1] = 0; d[2] = 41;
+	MZ_HoldProgress(prev, u, 0, d);
+	Check(d[0] == -891.0f, "at the end of the slide nothing is held");
+}
+
+static void TestSegment (void)
+{
+	const float	a[3] = {0, 0, 0}, b[3] = {20, 0, 0};
+	const float	mid[3] = {10, 5, 0}, past[3] = {26, 0, 8}, before[3] = {-3, 4, 0};
+
+	Check(Near(MZ_SegmentDist(a, b, mid), 5, 1e-5), "distance to the middle of a segment");
+	Check(Near(MZ_SegmentDist(a, b, past), 10, 1e-5), "distance past its end");
+	Check(Near(MZ_SegmentDist(a, b, before), 5, 1e-5), "distance before its start");
+	Check(Near(MZ_SegmentDist(a, a, mid), sqrt(125), 1e-4), "a segment of no length is a point");
+
+	/* raven staff: a split raven 26 from the eye, 6 from the raven */
+	Check(MZ_IsChild(6, 26), "a shot leaving a sliding shot in flight is its child");
+	/* crossbow: the next bolt 10 from the eye, 25 from the first bolt */
+	Check(!MZ_IsChild(25, 10), "the gun's next shot is not the last one's child");
+	Check(!MZ_IsChild(33, 60), "too far from the sliding shot");
+	Check(MZ_IsChild(32, 60), "at the edge of the range");
+}
+
 int main (void)
 {
 	TestWeight();
@@ -413,6 +493,9 @@ int main (void)
 	TestNearest();
 	TestOffset();
 	TestJudge();
+	TestFliesOut();
+	TestHold();
+	TestSegment();
 
 	if (failures)
 	{

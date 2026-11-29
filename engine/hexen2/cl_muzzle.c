@@ -49,7 +49,9 @@ cvar_t	cl_muzzle = {"cl_muzzle", "1", CVAR_ARCHIVE};
 /* Seconds the drawn shot takes to slide from the muzzle onto its real path. */
 cvar_t	cl_muzzle_time = {"cl_muzzle_time", "0.1", CVAR_ARCHIVE};
 /* 1 prints every accept and reject decision, and the real and drawn origin of
- * every sliding shot on every frame.  The in-engine tests read these lines. */
+ * every sliding shot on every frame.  The in-engine tests read these lines.
+ * 2 does the same and, FOR TESTING ONLY, judges a local game as if its server
+ * were remote, so the remote-server rules can be exercised without one. */
 cvar_t	cl_muzzle_debug = {"cl_muzzle_debug", "0", CVAR_NONE};
 
 /*
@@ -119,7 +121,16 @@ typedef struct
 	int		efftype;
 	qboolean	started;	/* start set and the camera's move added */
 	qboolean	drawn_valid;	/* drawn holds last frame's drawn origin */
+	qboolean	provisional;	/* not yet seen flying out (MZ_FliesOut) */
+	qboolean	cancelled;	/* it did not: blending the offset away */
+	qboolean	check;		/* debug: hold the first frame up to the gun */
 	double		start;
+	double		cancel_start;
+	float		cancel_w;	/* the weight when it was cancelled */
+	double		seen_mtime;	/* cl.mtime[0] when first seen */
+	vec3_t		seen;		/* first-seen real origin */
+	vec3_t		fwd;		/* the view's forward then */
+	const float	*tip;		/* the muzzle entry it left from; NULL attached */
 	vec3_t		offset;
 	vec3_t		real;		/* the real origin, put back before the lerp */
 	vec3_t		drawn;		/* what was written over it */
@@ -131,6 +142,12 @@ static double		mz_attacktime = -1;
 /* The view entity's origin when the last frame was drawn: the camera and the
  * gun the muzzle was taken from were placed from it. */
 static vec3_t		mz_viewold;
+/* Per slot: the model it was last judged with and when, so one entity is
+ * judged once however often the wire resends it (MZ_SAME_LIFE); and whether
+ * svc_clear_edicts removed it since its last update. */
+static qmodel_t		*mz_life_model[MAX_EDICTS];
+static double		mz_life_time[MAX_EDICTS];
+static qboolean		mz_removed[MAX_EDICTS];
 
 
 static void MZ_Free (mzslide_t *m)
@@ -233,9 +250,10 @@ static void MZ_GunPoint (const float *tip, vec3_t out)
 }
 
 /* The muzzle of the gun in view nearest org, or false for a gun with none. */
-static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which)
+static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const float **tip)
 {
 	float		world[MZ_MAXPERMODEL][3], view[MZ_MAXPERMODEL][3];
+	const float	*tips[MZ_MAXPERMODEL];
 	vec3_t		fwd, right, up, target;
 	int		i, n;
 
@@ -246,7 +264,8 @@ static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which)
 	{
 		if (strcmp (mz_points[i].model, cl.viewent.model->name))
 			continue;
-		MZ_GunPoint (mz_points[i].tip, world[n]);
+		tips[n] = mz_points[i].tip;
+		MZ_GunPoint (tips[n], world[n]);
 		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, world[n], view[n]);
 		n++;
 	}
@@ -254,15 +273,17 @@ static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which)
 		return false;
 	MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, org, target);
 	*which = MZ_Nearest ((const float (*)[3]) view, n, target);
+	*tip = tips[*which];
 	VectorCopy (world[*which], muzzle);
 	return true;
 }
 
 /* The server is in this process (single player, listen host), so the client's
- * entity numbers are its edict numbers.  Not while a demo plays. */
+ * entity numbers are its edict numbers.  Not while a demo plays, and not under
+ * cl_muzzle_debug 2, the remote-server test mode. */
 static qboolean MZ_Local (void)
 {
-	return sv.active && !cls.demoplayback;
+	return sv.active && !cls.demoplayback && cl_muzzle_debug.integer < 2;
 }
 
 /* The server edict in slot num, where there is one: the exact owner and
@@ -332,15 +353,68 @@ static qboolean MZ_WallBetween (vec3_t from, vec3_t to)
 	return trace.fraction < 1 || trace.allsolid || trace.startsolid;
 }
 
-static void MZ_Attach (mzslide_t *m, const mzslide_t *parent)
+static void MZ_Attach (mzslide_t *m, const mzslide_t *parent, const char *why)
 {
 	m->state = MZ_SLIDING;
 	m->started = parent->started;
 	m->start = parent->start;
+	m->provisional = parent->provisional;
+	m->cancelled = parent->cancelled;
+	m->cancel_start = parent->cancel_start;
+	m->cancel_w = parent->cancel_w;
+	m->seen_mtime = parent->seen_mtime;
+	VectorCopy (parent->seen, m->seen);
+	VectorCopy (parent->fwd, m->fwd);
 	VectorCopy (parent->offset, m->offset);
 	if (cl_muzzle_debug.integer)
-		Con_Printf ("cl_muzzle: ent %d accept: attached to ent %d\n",
-			    m->num, parent->num);
+		Con_Printf ("cl_muzzle: %s %d accept: %s ent %d\n",
+			    m->effect >= 0 ? "effect" : "ent", MZ_Id (m), why, parent->num);
+}
+
+/* The sliding shot, already on screen, that a new shot first seen at org,
+ * eye_dist from the eye, has just left (MZ_IsChild): measured to the path
+ * from where that shot was last frame to where the server has it now. */
+static mzslide_t *MZ_Inheritor (const mzslide_t *self, const vec3_t org, float eye_dist)
+{
+	int	i;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*m = &mz_slides[i];
+
+		if (m == self || m->state != MZ_SLIDING || !m->started ||
+		    m->cancelled || m->effect >= 0)
+			continue;
+		if (MZ_IsChild (MZ_SegmentDist (m->real, m->ent->msg_origins[0], org), eye_dist))
+			return m;
+	}
+	return NULL;
+}
+
+/* Distance from org to the centre of the nearest entity already on screen
+ * that is not the player, not new this frame and not one of our own slides:
+ * a shot nearer one of those than the eye is that entity's.  -1 for none. */
+static float MZ_OtherDist (const mzslide_t *self, const vec3_t org)
+{
+	float	best = -1;
+	int	k, j;
+
+	for (k = 1; k < cl.num_entities; k++)
+	{
+		entity_t	*e = &cl_entities[k];
+		vec3_t		d;
+		float		dist;
+
+		if (k == self->num || k == cl.viewentity || !e->model ||
+		    e->model->type == mod_brush || e->forcelink || MZ_Find (e))
+			continue;
+		for (j = 0; j < 3; j++)
+			d[j] = e->origin[j] + 0.5f * (e->model->mins[j] + e->model->maxs[j]) - org[j];
+		dist = VectorLength (d);
+		if (best < 0 || dist < best)
+			best = dist;
+	}
+	return best;
 }
 
 /* Is m, first seen at org, the shot the gun in view just fired?  If so it
@@ -349,8 +423,10 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 {
 	mz_candidate_t	c;
 	mz_verdict_t	v;
-	vec3_t		fwd, right, up, d, muzzle;
+	vec3_t		fwd, right, up, d, muzzle = {0, 0, 0};
 	int		which = -1;
+	const float	*tip = NULL;
+	mzslide_t	*parent = NULL;
 
 	memset (&c, 0, sizeof(c));
 	c.enabled = cl_muzzle.integer != 0;
@@ -364,20 +440,29 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	/* R_ViewModelVisible's conditions, those the checks above leave */
 	c.gun_hidden = !cl.viewent.model || !r_drawviewmodel.integer ||
 		       !r_drawentities.integer || scr_viewsize.integer >= 140;
-	c.has_point = MZ_Muzzle (org, muzzle, &which);
+	c.has_point = MZ_Muzzle (org, muzzle, &which, &tip);
 	c.local = MZ_Local () && m->num > 0;
 	c.gone = c.local && !MZ_ServerEdict (m->num);
 	c.owned = c.local && MZ_OwnedByPlayer (m->num);
-	c.moving = c.owned && !VectorCompare (MZ_ServerEdict (m->num)->v.velocity, vec3_origin);
 	c.demo = cls.demoplayback;
 	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
+	if (c.owned)
+		c.moving = !VectorCompare (MZ_ServerEdict (m->num)->v.velocity, vec3_origin);
+	else if (m->effect >= 0)
+	{	/* an effect brings its velocity: its motion is judged now */
+		c.motion_known = true;
+		c.moving = MZ_FliesOut (cl.Effects[m->effect].ef.Missile.velocity, 1, fwd);
+	}
 	VectorSubtract (org, r_refdef.vieworg, d);
 	c.eye_dist = VectorLength (d);
 	c.front = DotProduct (d, fwd);
+	c.other_dist = c.local ? -1 : MZ_OtherDist (m, org);
 	c.attack_age = (mz_attacktime < 0) ? -1 : cl.time - mz_attacktime;
 
 	v = MZ_Judge (&c);
-	if (v == MZ_ACCEPT)
+	if (v == MZ_ACCEPT && m->effect < 0)
+		parent = MZ_Inheritor (m, org, c.eye_dist);
+	if (v == MZ_ACCEPT && !parent)
 	{
 		VectorSubtract (muzzle, org, m->offset);
 		if (MZ_OffsetTooLong (m->offset))
@@ -386,28 +471,76 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 			v = MZ_R_WALL;
 	}
 
-	if (cl_muzzle_debug.integer)
+	if (v != MZ_ACCEPT)
 	{
-		if (v == MZ_ACCEPT)
-			Con_Printf ("cl_muzzle: %s %d accept: %s (%s), %s point %d "
-				    "muzzle (%.3f %.3f %.3f) real (%.3f %.3f %.3f) offset %.3f\n",
-				    MZ_Name (m), MZ_Id (m), c.local ? "owner" :
-				    (c.demo ? "range+front" : "range+front+attack"),
-				    m->ent->model ? m->ent->model->name : "?",
-				    cl.viewent.model->name, which,
-				    muzzle[0], muzzle[1], muzzle[2], org[0], org[1], org[2],
-				    VectorLength (m->offset));
-		else
-			Con_Printf ("cl_muzzle: %s %d reject: %s (%s, eye %.1f, front %.1f)\n",
+		if (cl_muzzle_debug.integer)
+		{
+			vec3_t	gap;
+
+			VectorSubtract (muzzle, org, gap);
+			Con_Printf ("cl_muzzle: %s %d reject: %s (%s, eye %.1f, front %.1f, other %.1f, "
+				    "muzzle %.1f, attack %.2fs ago)\n",
 				    MZ_Name (m), MZ_Id (m), mz_verdict_names[v],
 				    m->ent->model ? m->ent->model->name : "?",
-				    c.eye_dist, c.front);
+				    c.eye_dist, c.front, c.other_dist,
+				    c.has_point ? VectorLength (gap) : -1.0, c.attack_age);
+		}
+		MZ_Free (m);
+		return;
+	}
+	if (parent)
+	{	/* the child proves its own motion */
+		MZ_Attach (m, parent, "inherits the slide of");
+		m->provisional = !c.local && !c.motion_known && !m->cancelled;
+		m->seen_mtime = cl.mtime[0];
+		VectorCopy (org, m->seen);
+		VectorCopy (fwd, m->fwd);
+		return;
 	}
 
-	if (v == MZ_ACCEPT)
-		m->state = MZ_SLIDING;
-	else
-		MZ_Free (m);
+	m->state = MZ_SLIDING;
+	m->tip = tip;
+	m->provisional = !c.local && !c.motion_known;
+	m->seen_mtime = cl.mtime[0];
+	VectorCopy (org, m->seen);
+	VectorCopy (fwd, m->fwd);
+	if (cl_muzzle_debug.integer)
+		Con_Printf ("cl_muzzle: %s %d accept: %s (%s), %s point %d "
+			    "muzzle (%.3f %.3f %.3f) real (%.3f %.3f %.3f) offset %.3f\n",
+			    MZ_Name (m), MZ_Id (m), c.local ? "owner" : m->provisional ?
+			    (c.demo ? "provisional range+front" : "provisional range+front+attack") :
+			    (c.demo ? "range+front+flying out" : "range+front+attack+flying out"),
+			    m->ent->model ? m->ent->model->name : "?",
+			    cl.viewent.model->name, which,
+			    muzzle[0], muzzle[1], muzzle[2], org[0], org[1], org[2],
+			    VectorLength (m->offset));
+}
+
+/* A provisional slide meets the first server update after it was seen:
+ * confirmed if the entity flew out along the view, else its offset is
+ * blended away from weight w.  An entity the update left where it was --
+ * held, so not resent -- has not moved at all. */
+static void MZ_Prove (mzslide_t *m, float w)
+{
+	vec3_t	moved;
+	double	dt = cl.mtime[0] - m->seen_mtime;
+
+	VectorSubtract (m->ent->msg_origins[0], m->seen, moved);
+	m->provisional = false;
+	if (MZ_FliesOut (moved, dt, m->fwd))
+	{
+		if (cl_muzzle_debug.integer)
+			Con_Printf ("cl_muzzle: ent %d confirmed: flew %.1f along the view in %.3fs\n",
+				    m->num, DotProduct (moved, m->fwd), dt);
+		return;
+	}
+	m->cancelled = true;
+	m->cancel_start = cl.time;
+	m->cancel_w = w;
+	if (cl_muzzle_debug.integer)
+		Con_Printf ("cl_muzzle: ent %d cancel: %s (moved %.1f, %.1f along the view, in %.3fs)\n",
+			    m->num, mz_verdict_names[MZ_R_NOTOUT], VectorLength (moved),
+			    DotProduct (moved, m->fwd), dt);
 }
 
 /* Draw m this frame: real + offset * weight.  trailstart, when given, is set
@@ -450,6 +583,10 @@ static void MZ_Slide (mzslide_t *m, float *trailstart)
 
 	VectorCopy (ent->origin, m->real);
 	w = MZ_Weight (cl.time - m->start, cl_muzzle_time.value);
+	if (m->provisional && cl.mtime[0] > m->seen_mtime)
+		MZ_Prove (m, w);
+	if (m->cancelled)
+		w = m->cancel_w * MZ_Weight (cl.time - m->cancel_start, MZ_CANCEL_TIME);
 
 	/* The trail runs on from where the shot was drawn last frame. */
 	if (trailstart && m->drawn_valid)
@@ -457,12 +594,30 @@ static void MZ_Slide (mzslide_t *m, float *trailstart)
 
 	if (w > 0)
 	{
-		VectorMA (m->real, w, m->offset, m->drawn);
+		vec3_t	now;
+
+		VectorMA (m->real, w, m->offset, now);
+		/* Never back along the way it is going, until a cancel: then
+		 * back home is the point. */
+		if (m->drawn_valid && !m->cancelled)
+		{
+			vec3_t	way;
+
+			VectorSubtract (m->real, m->seen, way);
+			if (VectorLength (way) > 1)
+				VectorNormalize (way);
+			else
+				VectorCopy (m->fwd, way);
+			MZ_HoldProgress (m->drawn, way, VectorLength (m->offset) * w, now);
+		}
 		/* The first segment starts at the muzzle: no streak from the eye. */
 		if (trailstart && !m->drawn_valid)
-			VectorCopy (m->drawn, trailstart);
+			VectorCopy (now, trailstart);
+		if (!m->drawn_valid && m->tip && cl_muzzle_debug.integer)
+			m->check = true;
+		VectorCopy (now, m->drawn);
 		m->drawn_valid = true;
-		VectorCopy (m->drawn, ent->origin);
+		VectorCopy (now, ent->origin);
 	}
 
 	if (cl_muzzle_debug.integer)
@@ -490,13 +645,32 @@ void CL_Muzzle_NewEntity (int num)
 {
 	entity_t	*ent = &cl_entities[num];
 	mzslide_t	*m, *parent;
+	qboolean	same_life = ent->model == mz_life_model[num] &&
+				    cl.time >= mz_life_time[num] &&
+				    cl.time - mz_life_time[num] < MZ_SAME_LIFE;
 
 	if ((m = MZ_Find (ent)) != NULL)
+	{
+		if (same_life && m->state == MZ_SLIDING)
+		{	/* shed from a packet and resent: the same shot */
+			if (cl_muzzle_debug.integer)
+				Con_Printf ("cl_muzzle: ent %d resent, its slide goes on\n", num);
+			return;
+		}
 		MZ_Free (m);	/* the slot holds a different entity now */
+	}
 	/* A rewind's replay is not drawn, and the camera it would be judged
 	 * against is the one from before the rewind. */
 	if (!cl_muzzle.integer || cls.demoseeking)
 		return;
+	if (same_life)
+	{
+		if (cl_muzzle_debug.integer)
+			Con_Printf ("cl_muzzle: ent %d resent, judged already (%s)\n", num, ent->model->name);
+		return;
+	}
+	mz_life_model[num] = ent->model;
+	mz_life_time[num] = cl.time;
 
 	if (!(m = MZ_Alloc (ent, num, -1)))
 	{
@@ -506,7 +680,7 @@ void CL_Muzzle_NewEntity (int num)
 	}
 	if (!MZ_OwnedByPlayer (num) && (parent = MZ_Parent (num)) != NULL)
 	{
-		MZ_Attach (m, parent);
+		MZ_Attach (m, parent, "attached to");
 		return;
 	}
 	MZ_Judge_Shot (m, ent->msg_origins[0]);
@@ -567,6 +741,20 @@ void CL_Muzzle_BeginFrame (void)
 			MZ_Free (m);
 			continue;
 		}
+		/* cl_muzzle_debug: the gun has now been drawn on the frame the
+		 * shot was first drawn.  Report how far apart the two were. */
+		if (m->check)
+		{
+			vec3_t	tip, apart;
+
+			MZ_GunPoint (m->tip, tip);
+			VectorSubtract (m->drawn, tip, apart);
+			Con_Printf ("cl_muzzle: %s %d first frame on screen: gun tip (%.3f %.3f %.3f) "
+				    "shot (%.3f %.3f %.3f) apart %.3f\n", MZ_Name (m), MZ_Id (m),
+				    tip[0], tip[1], tip[2], m->drawn[0], m->drawn[1], m->drawn[2],
+				    VectorLength (apart));
+			m->check = false;
+		}
 		/* Put the real origin back before anything lerps from it.  Only
 		 * over our own write: when CL_ParseUpdate has since set a fresh
 		 * real origin (a forcelink), that one stands. */
@@ -595,7 +783,11 @@ void CL_Muzzle_BeginFrame (void)
 		if (!ent->model || !ent->forcelink || MZ_Find (ent) || MZ_OwnedByPlayer (k))
 			continue;
 		if ((parent = MZ_Parent (k)) != NULL && (m = MZ_Alloc (ent, k, -1)) != NULL)
-			MZ_Attach (m, parent);
+		{
+			mz_life_model[k] = ent->model;
+			mz_life_time[k] = cl.time;
+			MZ_Attach (m, parent, "attached to");
+		}
 	}
 }
 
@@ -629,9 +821,29 @@ void CL_Muzzle_ApplyEffects (void)
 	}
 }
 
+void CL_Muzzle_Removed (int num)
+{
+	if (num > 0 && num < MAX_EDICTS)
+		mz_removed[num] = true;
+}
+
+qboolean CL_Muzzle_TakeRemoved (int num)
+{
+	qboolean	r;
+
+	if (num <= 0 || num >= MAX_EDICTS)
+		return false;
+	r = mz_removed[num];
+	mz_removed[num] = false;
+	return r;
+}
+
 void CL_Muzzle_Clear (void)
 {
 	memset (mz_slides, 0, sizeof(mz_slides));
+	memset (mz_life_model, 0, sizeof(mz_life_model));
+	memset (mz_life_time, 0, sizeof(mz_life_time));
+	memset (mz_removed, 0, sizeof(mz_removed));
 	mz_count = 0;
 	mz_attacktime = -1;
 }
@@ -651,6 +863,7 @@ void CL_Muzzle_RestoreState (const byte **cur)
 
 	DemoState_Get (cur, mz_slides, sizeof(mz_slides));
 	DemoState_Get (cur, &mz_count, sizeof(mz_count));
+	memset (mz_removed, 0, sizeof(mz_removed));
 	for (i = 0; i < MZ_MAX_SLIDES; i++)
 	{
 		if (mz_slides[i].state == MZ_PENDING)
