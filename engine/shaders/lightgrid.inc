@@ -6,13 +6,13 @@
  * storage blocks, no findLSB and no compute pass to fill the grid.
  *
  * The includer declares, before including this:
- *   u_lightgrid      the usampler3D of per-froxel light masks
  *   u_lightgrid_xy   vec4: xy viewport origin, zw froxels per pixel
  *   u_lightgrid_z    vec2: zlogscale, zlogbias
  *   LIGHTGRID_SSBO_SLOT  the light buffer's SDL_GPU index in set 2, which is
- *                    the number of sampled textures the stage declares
- *                    (an OIT twin's four more, from oit.inc, are added here
- *                    through OIT_TEX_COUNT, so the stage states one number)
+ *                    the number of sampled textures the stage declares plus
+ *                    one, u_lightgrid, declared below (an OIT twin's four
+ *                    more samplers, from oit.inc, are added here through
+ *                    OIT_TEX_COUNT, so the stage states one number)
  * so each family can keep those in its own block: the world's in WorldFrag
  * (world.inc), the alias family's in AliasFrag (alias.inc).
  *
@@ -45,6 +45,22 @@
   #define LIGHTGRID_SET2_SLOT	(LIGHTGRID_SSBO_SLOT + OIT_TEX_COUNT)
 #else
   #define LIGHTGRID_SET2_SLOT	LIGHTGRID_SSBO_SLOT
+#endif
+
+/* u_lightgrid (#340 P7c).  GL samples it as a usampler3D.  D3D12 samples no
+ * integer format (DXGI gives them no SHADER_SAMPLE, so SDL's D3D12 driver
+ * refuses SAMPLER usage), and SDL's validation refuses it on the 8- and
+ * 16-bit integer formats everywhere, so the backend reads every integer
+ * texture one way on every driver: under VULKAN this is a utexture3D read with
+ * texelFetch: a read-only storage texture, which SDL_GPU puts after every
+ * sampler of the set and before the storage buffers -- the slot just below
+ * the light buffer's.  The stage counts it in LIGHTGRID_SSBO_SLOT and
+ * numbers its samplers without it, and enables
+ * GL_EXT_samplerless_texture_functions under VULKAN. */
+#ifdef VULKAN
+layout(set = 2, binding = LIGHTGRID_SET2_SLOT - 1) uniform utexture3D u_lightgrid;
+#else
+FRAG_TEX(LIGHTGRID_SET2_SLOT - 1) uniform usampler3D u_lightgrid;
 #endif
 
 struct Light { vec3 origin; float radius; vec3 color; float minlight; };

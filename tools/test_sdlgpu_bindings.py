@@ -185,7 +185,9 @@ def parse(data):
             member_decos.setdefault(ops[0], {}).setdefault(ops[1], {})[ops[2]] = ops[3:]
         elif op == OP_TYPE_IMAGE:
             # result, sampled type, dim, depth, arrayed, ms, sampled, format
-            types[ops[0]] = ("image", ops[6], ops[2])
+            types[ops[0]] = ("image", ops[6], ops[2], ops[1])
+        elif op == OP_TYPE_INT:
+            types[ops[0]] = ("int",)
         elif op == OP_TYPE_SAMPLER:
             types[ops[0]] = ("sampler",)
         elif op == OP_TYPE_SAMPLED_IMAGE:
@@ -228,6 +230,16 @@ def parse(data):
                 problems.append("%s: %s" % (name, "texel buffer (SDL_GPU has no texel-buffer binding)"
                                             if img[2] == DIM_BUFFER else
                                             "subpass input (SDL_GPU has no input attachments)"))
+                continue
+            if kind[0] == "sampled_image" and len(img) > 3 and types.get(img[3], ("",))[0] == "int":
+                # D3D12 samples no integer format and SDL's validation refuses
+                # SAMPLER on the 8- and 16-bit ones, so the backend makes every
+                # integer texture without SAMPLER usage and none can ever be
+                # bound here (#340 P7c); read it as a read-only storage texture.
+                problems.append("%s: integer sampler (integer textures are read-only storage "
+                                "textures under SDL_GPU, D3D12 samples none: declare it utexture* / "
+                                "itexture* and read it with texelFetch, "
+                                "GL_EXT_samplerless_texture_functions)" % name)
                 continue
             if kind[0] == "sampled_image":
                 cls = SAMPLED

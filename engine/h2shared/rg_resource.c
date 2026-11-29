@@ -34,7 +34,9 @@
  * Placeholders (#340 P2a) are typed: Vulkan requires the texture a sampler
  * reads to match it, so each kind a stage can declare has its own -- per
  * dimensionality, float (opaque white, as gl_solid_white), int and uint
- * (zero: u_lightgrid's "no light in this froxel"), and a depth cube array
+ * (zero: u_lightgrid's "no light in this froxel"; since #340 P7c these two
+ * are read-only storage textures, as every integer texture is, because
+ * D3D12 samples no integer format: RGT_ReadUsage), and a depth cube array
  * read through a compare sampler (depth 1.0: "lit") for
  * samplerCubeArrayShadow.  A texture a sampler cannot read -- a float one
  * on a uint sampler, a colour one on a shadow sampler -- is swapped for the
@@ -151,6 +153,8 @@ static SDL_GPUTexture	*rgt_ph_shadow;		/* RG_TT_CUBE_ARRAY */
 static SDL_GPUSampler	*rgt_ph_sampler, *rgt_ph_shadow_sampler;
 static qboolean		rgt_ph_uploaded, rgt_ph_shadow_cleared;
 static qboolean		rgt_ph_storage_read;	/* the 2D float one has COMPUTE_STORAGE_READ */
+
+static SDL_GPUTextureUsageFlags RGT_ReadUsage (SDL_GPUTextureFormat fmt);
 
 /* Samplers are few and shared; keyed by their whole create-info. */
 #define RG_MAX_SAMPLERS	64
@@ -755,7 +759,7 @@ void RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
 		t->w = lw;
 		t->h = lh;
 		t->d = ld;
-		t->usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | t->storage;
+		t->usage = RGT_ReadUsage (fmt) | t->storage;
 		/* Storage with no data is a render target in this engine
 		 * (gl_postprocess.c, gl_worldcull.c); P4 binds them. */
 		if (depthfmt)
@@ -1105,10 +1109,13 @@ static void RGT_CreatePlaceholders (void)
 	};
 	int				c, i;
 
+	/* The int and uint ones stand in for read-only storage textures, the
+	 * only way SDL_GPU reads an integer format (#340 P7c): zero, the light
+	 * grid's "no light in this froxel". */
 	for (c = 0; c < RG_SC_COUNT; c++)
 	{
 		for (i = 0; i < RG_TT_COUNT; i++)
-			rgt_ph[c][i] = RGT_MakePlaceholder (i, fmts[c], SDL_GPU_TEXTUREUSAGE_SAMPLER);
+			rgt_ph[c][i] = RGT_MakePlaceholder (i, fmts[c], RGT_ReadUsage (fmts[c]));
 	}
 	/* The 2D float one also stands in for a read-only storage texture
 	 * (#340 P5f: the world cull's Hi-Z pyramid while Hi-Z is off). */
@@ -1183,11 +1190,37 @@ static rg_sampclass_t RGT_FormatClass (SDL_GPUTextureFormat fmt)
 	}
 }
 
+/* The read usage every texture of `fmt` is made with, before storage and
+ * target usage (#340 P7c).  SAMPLER, except for an integer format: D3D12
+ * samples none (DXGI has no SHADER_SAMPLE for them, so SDL's D3D12 driver
+ * refuses SAMPLER usage), and SDL's validation refuses SAMPLER on the 8- and
+ * 16-bit integer formats on every backend.  Vulkan would sample R32UI, but
+ * one rule for every driver keeps the shaders single: an integer texture is
+ * a read-only storage texture for both stages instead,
+ * which is what a stage's utexture* / itexture* reads (lightgrid.inc, SSAO's
+ * tables).  SDL also forbids GRAPHICS_STORAGE_READ beside SAMPLER, so a
+ * float texture never gets it. */
+static SDL_GPUTextureUsageFlags RGT_ReadUsage (SDL_GPUTextureFormat fmt)
+{
+	if (!RGT_IsDepth (fmt) && RGT_FormatClass (fmt) != RG_SC_FLOAT)
+		return SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+	return SDL_GPU_TEXTUREUSAGE_SAMPLER;
+}
+
 qboolean RG_Res_ForDraw (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, qboolean shadow,
 			 SDL_GPUTextureSamplerBinding *out)
 {
 	rgtex_t	*t = (unit < RT_MAX_TEXTURE_UNITS) ? RGT_Get (rgt_units[unit][type]) : NULL;
 
+	/* No integer texture is made with SAMPLER usage, placeholders included
+	 * (RGT_ReadUsage, #340 P7c), so nothing exists to bind; RG_Reflect
+	 * already refuses such a sampler, and this keeps that true here. */
+	if (sclass != RG_SC_FLOAT)
+	{
+		RG_NoteUnhandled ("integer sampler: integer textures are read-only storage textures "
+				  "(draw dropped)");
+		return false;
+	}
 	if (t && t->defined && t->type == type)
 	{
 		/* The sampler is built from the texture's GL compare mode, and
@@ -1292,8 +1325,11 @@ qboolean RG_StorageFormatOk (GLenum internalformat, GLenum target, GLenum access
 	 * stores would bypass; depth is no storage format at all. */
 	if (rgb || depth)
 		return false;
+	/* The texture's read usage as it will really be made (#340 P7c): asked
+	 * with SAMPLER, an integer format is refused on D3D12, and the light
+	 * cluster and SSAO would turn themselves off there. */
 	return SDL_GPUTextureSupportsFormat (rg_dev, fmt, RGT_SDLType (type),
-					     SDL_GPU_TEXTUREUSAGE_SAMPLER | RGT_StorageUsage (access));
+					     RGT_ReadUsage (fmt) | RGT_StorageUsage (access));
 }
 
 /* Storage usage `want` for t from now on: a storage image's bind, and a read-
@@ -1455,39 +1491,73 @@ qboolean RG_Res_ImageSampled (int unit, GLuint sunit, rg_textype_t type)
 	       rgt_units[sunit][type] == name;
 }
 
-qboolean RG_Res_StorageRead (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, SDL_GPUTexture **out)
+qboolean RG_Res_StorageRead (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, qboolean graphics,
+			     SDL_GPUTexture **out)
 {
-	rgtex_t	*t = (unit < RT_MAX_TEXTURE_UNITS && (int) type < RG_TT_COUNT)
-		     ? RGT_Get (rgt_units[unit][type]) : NULL;
+	rgtex_t			*t = (unit < RT_MAX_TEXTURE_UNITS && (int) type < RG_TT_COUNT)
+				     ? RGT_Get (rgt_units[unit][type]) : NULL;
+	SDL_GPUTextureUsageFlags need = graphics ? SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ
+						 : SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+	SDL_GPUTexture		*ph = ((int) sclass < RG_SC_COUNT && (int) type < RG_TT_COUNT)
+				      ? rgt_ph[sclass][type] : NULL;
 
 	*out = NULL;
 	if (t && t->defined && t->type == type)
 	{
 		if (RGT_IsDepth (t->fmt) || RGT_FormatClass (t->fmt) != sclass)
-			RG_NoteUnhandled ("read-only storage texture of a format it cannot read "
-					  "(dispatch dropped)");
+			RG_NoteUnhandled (graphics ? "read-only storage texture of a format it cannot read "
+						     "(placeholder bound)"
+						   : "read-only storage texture of a format it cannot read "
+						     "(dispatch dropped)");
 		else
 		{
-			/* The usage is declared by whoever makes the texture, with
-			 * R_BindImageTexture GL_READ_ONLY before its first use: made
-			 * here it would be a new object, whatever the texture held
-			 * lost, so a texture without it reads the placeholder. */
-			if (t->usage & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ)
+			/* The usage is declared by whoever makes the texture: an
+			 * integer format has both storage reads from creation
+			 * (RGT_ReadUsage, #340 P7c), a float one COMPUTE_STORAGE_READ
+			 * through R_BindImageTexture GL_READ_ONLY before its first use.
+			 * Made here it would be a new object, whatever the texture
+			 * held lost, so a texture without it is not read. */
+			if (t->usage & need)
 				RGT_Realize (t);
-			if (t->tex && (t->tex_usage & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ))
+			/* As RG_Res_ForDraw's sampler: a draw reading the texture it
+			 * renders into is undefined on GL and a fault under Vulkan.
+			 * No integer attachment exists today; this keeps it so. */
+			if (graphics && t->tex && RG_Frame_TargetHolds (t->tex))
+				RG_NoteUnhandled ("read-only storage texture read by a draw into it "
+						  "(placeholder bound)");
+			else if (t->tex && (t->tex_usage & need))
 			{
 				t->read_segment = RG_Frame_Segment ();
 				t->read_ever = true;
 				*out = t->tex;
 				return true;
 			}
-			RG_NoteUnhandled ("read-only storage texture made without storage-read usage "
-					  "(dispatch dropped)");
-			return false;
+			else
+				RG_NoteUnhandled (graphics ? "read-only storage texture made without storage-read "
+							     "usage (placeholder bound)"
+							   : "read-only storage texture made without storage-read "
+							     "usage (dispatch dropped)");
+			if (!graphics)
+				return false;
 		}
-		/* A placeholder in its place would be read as if it were the texture:
-		 * the Hi-Z reduce would build a pyramid from it, the cull fetch levels
-		 * it does not have.  The dispatch is dropped, and its caller sees it. */
+		/* Compute: a placeholder in its place would be read as if it were
+		 * the texture -- the Hi-Z reduce would build a pyramid from it, the
+		 * cull fetch levels it does not have -- so the dispatch is dropped,
+		 * and its caller sees it.  A draw is drawn: the light grid's zero
+		 * placeholder is "no dynamic light", as GL's unbound unit reads. */
+		if (!graphics)
+			return false;
+	}
+	if (graphics)
+	{
+		/* rgt_ph's int / uint kinds carry GRAPHICS_STORAGE_READ (zero); a
+		 * float one is a sampler's and is never handed out here. */
+		if (ph && sclass != RG_SC_FLOAT)
+		{
+			*out = ph;
+			return true;
+		}
+		RG_NoteUnhandled ("read-only storage texture kind with no placeholder (draw dropped)");
 		return false;
 	}
 	if (type == RG_TT_2D && sclass == RG_SC_FLOAT && rgt_ph_storage_read)

@@ -22,6 +22,10 @@
  * lookup in AliasFrag (alias.inc).  The aliases keep the old names, so the
  * body below is the literal's body.
  */
+#ifdef VULKAN
+/* u_lightgrid is a utexture3D there (lightgrid.inc, #340 P7c) */
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
 #include "layout.inc"
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
@@ -74,13 +78,13 @@ FRAG_IN(4) in highp vec3 v_matpos;
  * predefines, now makes the same choice. */
 FRAG_IN(5) in highp vec3 v_eyepos;
 FRAG_IN(6) flat in float v_dlightscale;
-FRAG_TEX(4) uniform usampler3D u_lightgrid;
+/* u_lightgrid: lightgrid.inc, after the samplers under VULKAN (#340 P7c) */
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(4) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 #endif
 
 #ifdef OIT
-#define OIT_TEX0 6
+#define OIT_TEX0 5
 #define OIT_UBO 2
 #include "oit.inc"
 #else

@@ -674,6 +674,7 @@ def check_programs(root, rows, setups, defs):
 # --------------------------------------------------------------------------
 
 PRELUDE = r"""
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -714,7 +715,10 @@ typedef enum {
 static int notes;
 static char last_note[256];
 static void RG_NoteUnhandled (const char *what) { notes++; snprintf (last_note, sizeof last_note, "%s", what); }
-static void Con_Printf (const char *fmt, ...) { (void) fmt; }
+/* the last thing printed, so a refusal can be told apart from another */
+static char last_said[512];
+static void Con_Printf (const char *fmt, ...)
+{ va_list a; va_start (a, fmt); vsnprintf (last_said, sizeof last_said, fmt, a); va_end (a); }
 static void Sys_Error (const char *fmt, ...) { fprintf (stderr, "Sys_Error %s\n", fmt); exit (3); }
 static size_t q_strlcpy (char *d, const char *s, size_t n) { snprintf (d, n, "%s", s); return strlen (s); }
 #define q_max(a, b) ((a) > (b) ? (a) : (b))
@@ -778,6 +782,9 @@ static Uint32 *load (const char *path, size_t *n)
 	return w;
 }
 
+/* each storage texture's unit as RG_Reflect left it, before the seam */
+static int	rotex_unit0[2][RG_MAX_STAGE_SAMPLERS];
+
 int main (int argc, char **argv)
 {
 	static rgprog_t	prog;
@@ -799,6 +806,22 @@ int main (int argc, char **argv)
 			printf ("S %d %s binding=%d type=%d class=%d shadow=%d ms=%d unit=%d\n", s, x->name,
 				x->binding, x->type, x->sclass, x->shadow, x->ms, x->unit);
 		}
+	/* RG_CheckStage's renumbering: a storage texture's slot counts after
+	 * the samplers (#340 P7c) */
+	for (s = 0; s < 2; s++)
+		for (i = 0; i < prog.stage[s].num_rotex; i++)
+		{
+			prog.stage[s].rotex[i].binding -= (Uint8) prog.stage[s].num_samplers;
+			rotex_unit0[s][i] = prog.stage[s].rotex[i].unit;
+		}
+	/* an integer sampler is refused (#340 P7c) */
+	{
+		static rgstage_t	scratch;
+		w = load (argv[3], &n);
+		last_said[0] = 0;
+		printf ("INTSAMPLER-REFUSED %d\n", !RG_Reflect (w, n, 2, 3, -1, &scratch, "bad") &&
+			strstr (last_said, "u_ints is an integer sampler") != NULL);
+	}
 
 	/* 2. the seam's backend half */
 	rg_progs = &pp;
@@ -815,6 +838,13 @@ int main (int argc, char **argv)
 	for (s = 0; s < 2; s++)
 		for (i = 0; i < prog.stage[s].num_samplers; i++)
 			printf ("U %d %s unit=%d\n", s, prog.stage[s].samplers[i].name, prog.stage[s].samplers[i].unit);
+	for (s = 0; s < 2; s++)
+		for (i = 0; i < prog.stage[s].num_rotex; i++)
+		{
+			const rgsampler_t *x = &prog.stage[s].rotex[i];
+			printf ("R %d %s binding=%d type=%d class=%d unit=%d after=%d\n", s, x->name, x->binding,
+				x->type, x->sclass, rotex_unit0[s][i], x->unit);
+		}
 
 	/* 3. placeholders and what a real texture may be bound to */
 	for (c = 0; c < RG_SC_COUNT; c++)
@@ -908,6 +938,14 @@ class Spv:
                        (32, [ptr, 0, simg]), (59, [ptr, var, 0])]
         self.decls += [(5, [var] + self.string(name)), (71, [var, 34, dset]), (71, [var, 33, binding])]
 
+    def texture(self, name, dset, binding, sampled, dim):
+        """A texture with no sampler (utexture3D and kin): what SDL_GPU binds
+        as a read-only storage texture (#340 P5f; graphics stages P7c)."""
+        img, ptr, var = self.new(), self.new(), self.new()
+        st = {"f": self.f32, "u": self.u32, "i": self.i32}[sampled]
+        self.types += [(25, [img, st, dim, 0, 0, 0, 1, 0]), (32, [ptr, 0, img]), (59, [ptr, var, 0])]
+        self.decls += [(5, [var] + self.string(name)), (71, [var, 34, dset]), (71, [var, 33, binding])]
+
     def blob(self):
         out = [0x07230203, 0x00010000, 0, self.next, 0]
         for op, ops in self.decls + self.types:
@@ -962,34 +1000,40 @@ def check_backend(root, verbose):
     src = prelude + HARNESS.replace("@SHADER@", shader).replace("@RGTEX@", rgtex.group(0)) \
         .replace("@RES@", res)
 
+    # Since #340 P7c an integer texture is never a sampler under VULKAN: the
+    # light grid is a utexture3D, a read-only storage texture after the
+    # samplers, and an integer sampler is refused (bad.spv below).
     frag = Spv()
     frag.sampler("u_texture0", 2, 0, "f", DIM2D)
     frag.sampler("u_texture3", 2, 1, "f", DIM2D)
-    frag.sampler("u_lightgrid", 2, 2, "u", DIM3D)
-    frag.sampler("u_dlshadowmap", 2, 3, "f", DIMCUBE, depth=1, arrayed=1)
-    frag.sampler("u_shadowdbg", 2, 4, "f", DIMCUBE, arrayed=1)
-    frag.sampler("u_cube", 2, 5, "f", DIMCUBE)
-    frag.sampler("u_layers", 2, 6, "f", DIM2D, arrayed=1)
-    frag.sampler("u_ints", 2, 7, "i", DIM2D)
-    frag.sampler("u_mboit_b0_ms", 2, 8, "f", DIM2D, ms=1)
-    frag.sampler("u_both", 2, 9, "f", DIM2D)
+    frag.sampler("u_dlshadowmap", 2, 2, "f", DIMCUBE, depth=1, arrayed=1)
+    frag.sampler("u_shadowdbg", 2, 3, "f", DIMCUBE, arrayed=1)
+    frag.sampler("u_cube", 2, 4, "f", DIMCUBE)
+    frag.sampler("u_layers", 2, 5, "f", DIM2D, arrayed=1)
+    frag.sampler("u_mboit_b0_ms", 2, 6, "f", DIM2D, ms=1)
+    frag.sampler("u_both", 2, 7, "f", DIM2D)
+    frag.texture("u_lightgrid", 2, 8, "u", DIM3D)
     vert = Spv()
     vert.sampler("u_both", 0, 0, "f", DIM2D)
     vert.sampler("u_vertsamp", 0, 1, "f", DIM3D)
     vert.sampler("u_texture3", 0, 2, "f", DIM2D)
+    bad = Spv()
+    bad.sampler("u_texture0", 2, 0, "f", DIM2D)
+    bad.sampler("u_ints", 2, 1, "i", DIM2D)
 
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "h.c").write_text(src)
         (td / "f.spv").write_bytes(frag.blob())
         (td / "v.spv").write_bytes(vert.blob())
+        (td / "b.spv").write_bytes(bad.blob())
         cc = os.environ.get("CC", "cc")
         r = subprocess.run([cc, "-std=gnu99", "-w", "-o", str(td / "h"), str(td / "h.c")],
                            capture_output=True, text=True)
         if r.returncode:
             fail("the lifted backend does not compile:\n" + r.stderr[-3000:])
             return
-        r = subprocess.run([str(td / "h"), str(td / "f.spv"), str(td / "v.spv")],
+        r = subprocess.run([str(td / "h"), str(td / "f.spv"), str(td / "v.spv"), str(td / "b.spv")],
                            capture_output=True, text=True)
         out = r.stdout
     if verbose:
@@ -1010,12 +1054,10 @@ def check_backend(root, verbose):
         # name: (type, class, shadow, ms, unit at reflection, unit after the seam)
         (1, "u_texture0"): (T["2D"], C["FLOAT"], 0, 0, 0, 0),
         (1, "u_texture3"): (T["2D"], C["FLOAT"], 0, 0, 3, 3),
-        (1, "u_lightgrid"): (T["3D"], C["UINT"], 0, 0, none, 5),
         (1, "u_dlshadowmap"): (T["CUBE_ARRAY"], C["FLOAT"], 1, 0, none, none),
         (1, "u_shadowdbg"): (T["CUBE_ARRAY"], C["FLOAT"], 0, 0, none, none),
         (1, "u_cube"): (T["CUBE"], C["FLOAT"], 0, 0, none, none),
         (1, "u_layers"): (T["2D_ARRAY"], C["FLOAT"], 0, 0, none, none),
-        (1, "u_ints"): (T["2D"], C["SINT"], 0, 0, none, none),
         (1, "u_mboit_b0_ms"): (T["2D"], C["FLOAT"], 0, 1, none, none),
         (1, "u_both"): (T["2D"], C["FLOAT"], 0, 0, none, 9),
         (0, "u_both"): (T["2D"], C["FLOAT"], 0, 0, none, 9),
@@ -1047,13 +1089,32 @@ def check_backend(root, verbose):
         fail("RG_Reflect notes an unhandled request: the unmapped-sampler note belongs at draw time")
     if "NOTES-AT-BADUNIT 1" not in out:
         fail("RG_ProgramSamplerUnit must refuse (and count) a unit above 15")
-    for name, v in (("u_lightgrid", "2"), ("u_vertsamp", "1"), ("u_missing", "-1"), ("badprog", "-1")):
+    # u_lightgrid: a read-only storage texture after the 8 samplers, slot 0
+    # once RG_CheckStage's renumbering is applied -- so location 8.
+    for name, v in (("u_lightgrid", "8"), ("u_vertsamp", "1"), ("u_missing", "-1"), ("badprog", "-1")):
         if "LOC %s %s\n" % (name, v) not in out:
             fail("RG_ProgramSampler (%s) must be %s" % (name, v))
+    m = re.search(r"^R 1 u_lightgrid binding=(\d+) type=(\d+) class=(\d+) unit=(\d+) after=(\d+)$", out, re.M)
+    if not m:
+        fail("RG_Reflect must read the fragment stage's utexture3D u_lightgrid as a read-only storage "
+             "texture of a graphics stage (#340 P7c)")
+    elif tuple(map(int, m.groups())) != (0, T["3D"], C["UINT"], none, 5):
+        fail("u_lightgrid as a storage texture: binding/type/class/unit/after-seam %s, want %s"
+             % (tuple(map(int, m.groups())), (0, T["3D"], C["UINT"], none, 5)))
+    if "INTSAMPLER-REFUSED 1" not in out:
+        fail("RG_Reflect must refuse an integer sampler, and say so: every integer texture is made "
+             "without SAMPLER usage (D3D12 samples none), so none could be bound there (#340 P7c)")
 
     # placeholders: exactly the sampler's kind
     for m in re.finditer(r"^PH class=(\d+) type=(\d+) ok=(\d+) tex=(-?\d+) sampler=(-?\d+)$", out, re.M):
         c, t, ok, tex, smp = map(int, m.groups())
+        if c != C["FLOAT"]:
+            # #340 P7c: no integer texture has SAMPLER usage, so an integer
+            # sampler gets nothing, never the storage-read placeholder.
+            if ok:
+                fail("RG_Res_ForDraw binds an integer sampler (class %d type %d); integer textures "
+                     "are read-only storage textures, so it must refuse" % (c, t))
+            continue
         if not ok or tex != c * T["COUNT"] + t or smp != 31:
             fail("RG_Res_ForDraw binds class %d type %d to placeholder %d / sampler %d, want %d / 31"
                  % (c, t, tex, smp, c * T["COUNT"] + t))
@@ -1073,12 +1134,16 @@ def check_backend(root, verbose):
     # compare mode on a plain sampler -- each a sampler the shader cannot use;
     # 9: a texture made without SAMPLER usage (a renderbuffer's), 10: the one
     # the draw renders into -- each the placeholder, not a fault (#340 P4a-2)
-    expect_real = {0: 40, 1: C["FLOAT"] * T["COUNT"] + T["3D"], 2: C["UINT"] * T["COUNT"] + T["3D"],
+    # 0 and 2: a uint sampler -- refused since #340 P7c, whatever is bound
+    expect_real = {1: C["FLOAT"] * T["COUNT"] + T["3D"],
                    3: 40, 4: 40, 5: 30, 6: 40, 7: 30, 8: C["FLOAT"] * T["COUNT"] + T["CUBE_ARRAY"],
                    9: C["FLOAT"] * T["COUNT"] + T["3D"], 10: C["FLOAT"] * T["COUNT"] + T["3D"]}
     for i, tex in expect_real.items():
         if real.get(i) != (1, tex):
             fail("RG_Res_ForDraw case %d binds %s, want texture %d (40 the real one)" % (i, real.get(i), tex))
+    for i in (0, 2):
+        if not real.get(i) or real[i][0] != 0:
+            fail("RG_Res_ForDraw case %d (a uint sampler) must be refused, got %s (#340 P7c)" % (i, real.get(i)))
 
     # the placeholder formats are the classes they stand for
     cp = lift(rgr, r"^static void RGT_CreatePlaceholders \(", "RGT_CreatePlaceholders")
