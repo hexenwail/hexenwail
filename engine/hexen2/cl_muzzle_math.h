@@ -30,15 +30,12 @@
  * 0.05 s a frame: the warhammer's Throw7 about 0.35 s in, the spellbook's
  * mfire5 about 0.25 s. */
 #define MZ_ATTACK_WINDOW	0.5
-/* Off a local server nothing says a new entity moves, so a slide starts
- * provisionally and the next server update must show it flying out along the
- * view: at least this fast (the slowest player shot, the raven, makes 600),
- * and within 60 degrees of the view (MZ_OUT_COS). */
+/* Off a local server nothing says a new entity moves, so it is kept undrawn
+ * until the next server update shows it flying out along the view: at least
+ * this fast (the slowest player shot, the raven, makes 600), and within 60
+ * degrees of the view (MZ_OUT_COS). */
 #define MZ_MIN_SPEED		200.0f
 #define MZ_OUT_COS		0.5f
-/* A cancelled provisional slide blends its offset out over this long, a
- * couple of frames, instead of snapping. */
-#define MZ_CANCEL_TIME		0.03
 /* A new shot first seen this close to where a sliding shot has just been,
  * and nearer it than the eye, is that shot's child (the raven staff's split
  * ravens leave from the raven in flight) and takes over its slide. */
@@ -343,8 +340,9 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
  * Is this new entity the shot the gun in view just fired?  The view checks
  * come first: with no gun on screen there is nothing to start a shot from.
  *
- * On a local server (single player, listen host) the server edict says who
- * owns it, exactly.  Ownership alone would also take anything else the player
+ * Every shot is first seen near the eye and in front of it.  On a local
+ * server (single player, listen host) the server edict then says who owns it,
+ * exactly.  Ownership alone would also take anything else the player
  * spawns: the spellbook's hand flash (handfx.mdl), parked where the gamecode
  * put it, has no velocity; a thrown inventory item has no attack behind it.
  *
@@ -352,8 +350,8 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
  * in front of it, nearer the eye than any other entity (a monster's shot
  * leaves the monster), and just after an attack.  A demo carries no input, so
  * it is geometry alone.  Whether it moves is known only for an effect, which
- * brings its velocity; an entity's slide is provisional until the next update
- * shows it flying out (MZ_FliesOut), and is blended away if it does not.
+ * brings its velocity; an entity is kept undrawn until the next update shows
+ * it flying out (MZ_FliesOut), and drawn untouched if it does not.
  */
 static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 {
@@ -377,6 +375,12 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 	if (!c->has_point)
 		return MZ_R_NOPOINT;
 
+	/* where a shot leaves the gun, a tick or so of flight on */
+	if (c->eye_dist > MZ_EYE_RANGE)
+		return MZ_R_FAR;
+	if (c->front <= 0)
+		return MZ_R_BEHIND;
+
 	if (c->local)
 	{
 		if (c->gone)
@@ -390,10 +394,6 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 		return MZ_ACCEPT;
 	}
 
-	if (c->eye_dist > MZ_EYE_RANGE)
-		return MZ_R_FAR;
-	if (c->front <= 0)
-		return MZ_R_BEHIND;
 	if (c->other_dist >= 0 && c->other_dist < c->eye_dist)
 		return MZ_R_THEIRS;
 	if (c->motion_known && !c->moving)

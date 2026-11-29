@@ -206,20 +206,24 @@ of Praevus, the Demoness included, and the bone shards spell. Melee, the
 sunstaff beam and the Demoness's flame-stream puffs stay where they are. A shot
 is not moved when there is no gun on screen to start it from (chase view,
 `r_drawviewmodel 0`, intermission, while dead), when a wall stands between the
-muzzle and the real missile, or when the two are more than 40 units apart. It
-follows `r_viewmodel_fov`, `cl_gun_fovscale` and `cl_gun_x`/`y`/`z`, so the shot
-leaves the tip as the gun is drawn.
+muzzle and the real missile, or when the two are more than 40 units apart. In
+the OpenGL renderers (desktop and the WebGL2 web build) it follows
+`r_viewmodel_fov`, `cl_gun_fovscale` and `cl_gun_x`/`y`/`z`, so the shot leaves
+the tip as the gun is drawn; the web build's software renderer has none of
+those settings.
 
-In single player and on a server you host, your shots are known exactly (the
-server says who owns each missile, and whether it moves). On someone else's
-server, and in demos, a new missile counts as yours when it first appears
-within 48 units in front of your eye, nearer your eye than any other entity (a
-monster's shot starts at the monster), just after you pressed attack (demos
-carry no input, so there the press is not checked). Its slide is provisional:
-the next server update must show it flying out along your view, or the slide
-is blended away over 0.03 s. Something that stands still, such as the
-spellbook's hand flash, is therefore drawn off its place for one server update
-at most, and never slides. A new shot that leaves one of your sliding shots in
+A new missile counts as yours when it first appears within 48 units in front
+of your eye. In single player and on a server you host, the server then says
+exactly whose it is and whether it moves, and it must come just after you
+pressed attack. On someone else's server, and in demos, it must also be nearer
+your eye than any other entity (a monster's shot starts at the monster) and
+come just after you pressed attack (demos carry no input, so there the press
+is not checked). Nothing there says whether it moves, so it is not drawn at
+all until the next server update, one tick at most: if that update shows it
+flying out along your view, it appears at the muzzle and slides from there; if
+not, it appears in its own place, never moved. Something that stands still,
+such as the spellbook's hand flash, therefore appears one tick late and is
+never drawn off its place. A new shot that leaves one of your sliding shots in
 flight, like the raven staff's split ravens, carries on that shot's slide.
 HexenWorld does not have it yet (#588).
 

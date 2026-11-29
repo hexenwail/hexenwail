@@ -344,8 +344,12 @@ static void TestJudge (void)
 	Expect(c, MZ_R_NOATTACK, "local, owned, attack too long ago: reject");
 	c.attack_age = MZ_ATTACK_WINDOW;
 	Expect(c, MZ_ACCEPT, "local, owned, attack at the window's edge: accept");
-	c.attack_age = 0.1; c.eye_dist = 500; c.front = -100;
-	Expect(c, MZ_ACCEPT, "local ownership does not lean on geometry");
+	c.attack_age = 0.1; c.eye_dist = MZ_EYE_RANGE + 1;
+	Expect(c, MZ_R_FAR, "local, owned, but first seen far from the eye (a grenade back in view): reject");
+	c.eye_dist = 20; c.front = -3;
+	Expect(c, MZ_R_BEHIND, "local, owned, but behind the eye: reject");
+	c.front = 15; c.eye_dist = MZ_EYE_RANGE;
+	Expect(c, MZ_ACCEPT, "local, at the range's edge: accept");
 
 	/* remote server: geometry and the attack bit */
 	c = Base();
