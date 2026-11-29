@@ -6,6 +6,10 @@
  * SPIR-V) has no such header, so the shader defaults QUALITY to 2 (Medium)
  * below; the GL path's own define wins because the #ifndef never fires
  * there.  No #version: gl_ssao.c supplies it, with the QUALITY define. */
+#ifdef VULKAN
+/* the two integer tables are utexture2D there, see below (#340 P7c) */
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
 #include "ssao.inc"
 
 #ifndef QUALITY
@@ -16,8 +20,17 @@ const uint quality = uint (QUALITY);
 
 layout (local_size_x = 8, local_size_y = 8) in;
 TEXBIND2(8, 0) uniform sampler2D world_depth;	/* the pyramid: x world, y scene */
+/* D3D12 samples no integer format (SDL's D3D12 driver refuses SAMPLER usage),
+ * so under VULKAN the R32UI tables are read-only storage textures read with
+ * texelFetch, as GL's samplers are: set 0 after the one sampler, bindings 1
+ * and 2 as before (#340 P7c). */
+#ifdef VULKAN
+TEXBIND2(9, 1) uniform utexture2D hilbert_lut;
+TEXBIND2(10, 2) uniform utexture2D depth_mismatch;
+#else
 TEXBIND2(9, 1) uniform usampler2D hilbert_lut;
 TEXBIND2(10, 2) uniform usampler2D depth_mismatch;
+#endif
 IMGBIND(0, r8) uniform writeonly image2D out_working_ao_term;
 IMGBIND(1, r8) uniform writeonly image2D out_working_edges;
 

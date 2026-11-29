@@ -3663,6 +3663,51 @@ def check_p7b(root):
              "SPIR-V's main (#340 P7b)" % sh)
 
 
+def check_p7c(root):
+    """#340 P7c: integer textures are read-only storage textures under -gpu,
+    never samplers -- D3D12 samples no integer format (and SDL's validation
+    refuses SAMPLER on the 8- and 16-bit ones everywhere), so on D3D12 a
+    usampler dropped every draw that declared it."""
+    inc = root / "engine/shaders/lightgrid.inc"
+    t = strip_c_comments(inc.read_text(errors="replace")) if inc.is_file() else ""
+    if not re.search(r"#\s*ifdef\s+VULKAN\s*\n\s*layout\s*\(\s*set\s*=\s*2\s*,\s*binding\s*=\s*"
+                     r"LIGHTGRID_SET2_SLOT\s*-\s*1\s*\)\s*uniform\s+utexture3D\s+u_lightgrid\s*;", t):
+        fail("engine/shaders/lightgrid.inc: under VULKAN u_lightgrid must be a utexture3D at "
+             "LIGHTGRID_SET2_SLOT - 1, the read-only storage slot after the samplers (#340 P7c)")
+    for st in ("sworld_frag.glsl", "sworld_opaque_frag.glsl", "salias_frag.glsl", "ssao_evaluate_comp.glsl"):
+        p = root / "engine/shaders" / st
+        s = strip_c_comments(p.read_text(errors="replace")) if p.is_file() else ""
+        if not re.search(r"#\s*ifdef\s+VULKAN\s*\n\s*#\s*extension\s+GL_EXT_samplerless_texture_functions"
+                         r"\s*:\s*require\s*\n\s*#\s*endif", s):
+            fail("engine/shaders/%s: reads an integer texture with texelFetch on a utexture under VULKAN, "
+                 "so it must enable GL_EXT_samplerless_texture_functions there (#340 P7c)" % st)
+    rr = "engine/h2shared/rg_resource.c"
+    ru = squash(body_named(root, rr, "RGT_ReadUsage") or "")
+    if "if(!RGT_IsDepth(fmt)&&RGT_FormatClass(fmt)!=RG_SC_FLOAT)returnSDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ" \
+            "|SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;returnSDL_GPU_TEXTUREUSAGE_SAMPLER;" not in ru:
+        fail("%s: RGT_ReadUsage must give an integer format both storage reads and no SAMPLER, every "
+             "other format SAMPLER (#340 P7c)" % rr)
+    ok = squash(body_named(root, rr, "RG_StorageFormatOk") or "")
+    if "RGT_ReadUsage(fmt)|RGT_StorageUsage(access)" not in ok:
+        fail("%s: RG_StorageFormatOk must ask about the usage the texture is made with (RGT_ReadUsage): "
+             "asked with SAMPLER, D3D12 refuses RGBA32UI and the light cluster turns itself off (#340 P7c)" % rr)
+    cp = squash(body_named(root, rr, "RGT_CreatePlaceholders") or "")
+    if "RGT_MakePlaceholder(i,fmts[c],RGT_ReadUsage(fmts[c]));" not in cp:
+        fail("%s: the int / uint placeholders must be made with RGT_ReadUsage, never SAMPLER (#340 P7c)" % rr)
+    rf = "engine/h2shared/rg_frame.c"
+    rs = squash(body_named(root, rf, "RGF_RecordStage") or "")
+    if "RG_Res_StorageRead(s->unit,(rg_textype_t)s->type,(rg_sampclass_t)s->sclass,true,&rot[s->binding])" not in rs:
+        fail("%s: RGF_RecordStage must bind a graphics stage's read-only storage textures (#340 P7c)" % rf)
+    rp = squash(body_named(root, rf, "RGF_Replay") or "")
+    if "if(d->nfrot)SDL_BindGPUFragmentStorageTextures(pass,0,d->frot,d->nfrot);" not in rp or \
+       "if(d->nvrot)SDL_BindGPUVertexStorageTextures(pass,0,d->vrot,d->nvrot);" not in rp:
+        fail("%s: RGF_Replay must bind the recorded storage textures of both stages (#340 P7c)" % rf)
+    sh = strip_c_comments((root / "engine/h2shared/rg_shader.c").read_text(errors="replace"))
+    if not re.search(r"if\s*\(\s*s->sclass\s*!=\s*RG_SC_FLOAT\s*\)\s*\{[^}]*integer sampler[^}]*return\s+false\s*;", sh):
+        fail("engine/h2shared/rg_shader.c: RG_Reflect must refuse an integer sampler, which SDL_GPU can "
+             "never bind (#340 P7c)")
+
+
 def check_p6c(root):
     """#340 P6c: MRT and OIT (r_oit 1 and 2) under -gpu, no MSAA."""
     def code_of(rel):
@@ -4071,6 +4116,11 @@ def check_soft_particles(root):
         fail("engine/shaders/salias_frag.glsl: missing -- the #340 P4b pin has nothing to read")
     else:
         text = strip_c_comments(sh.read_text(errors="replace"))
+        # The one VULKAN conditional allowed: the samplerless-texture
+        # extension the light grid needs (#340 P7c), which encloses nothing
+        # but itself.
+        text = re.sub(r"^\s*#\s*ifdef\s+VULKAN\s*\n\s*#\s*extension\s+GL_EXT_samplerless_texture_functions"
+                      r"\s*:\s*require\s*\n\s*#\s*endif\s*$", "", text, flags=re.M)
         reads = re.findall(r"\bu_soft_depth\b", text)
         fetch = re.search(r"\btexelFetch\s*\(\s*u_soft_depth\s*,\s*ivec2\s*\(\s*gl_FragCoord\.xy\s*\)\s*,\s*0\s*\)", text)
         cond = any(re.search(r"VULKAN|GL_SPIRV|__VERSION__", t) for t in
@@ -4686,9 +4736,9 @@ def check_compute_backend(root):
         fail("%s: a GL_READ_WRITE image needs COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE: SDL_GPU reads a "
              "texture in the pass that writes it with nothing else (#340 P5a-2)" % rr)
     b = body_named(root, rr, "RG_TexImage")
-    if b is not None and "t->usage=SDL_GPU_TEXTUREUSAGE_SAMPLER|t->storage;" not in squash(b):
-        fail("%s: RG_TexImage must keep the storage usage across a re-definition "
-             "(`t->usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | t->storage;`, #340 P5a-2)" % rr)
+    if b is not None and "t->usage=RGT_ReadUsage(fmt)|t->storage;" not in squash(b):
+        fail("%s: RG_TexImage must keep the storage usage across a re-definition, beside the format's "
+             "read usage (`t->usage = RGT_ReadUsage (fmt) | t->storage;`, #340 P5a-2, P7c)" % rr)
 
     # set 1 in the reflection
     rs = "engine/h2shared/rg_shader.c"
@@ -5515,9 +5565,9 @@ COMPUTE_WAIT_PINS = (
      "for(i=0;i<st->num_rotex;i++){constrgsampler_t*s=&st->rotex[i];",
      "each read-only storage texture is bound"),
     ("engine/h2shared/rg_compute.c", "RGC_Bind",
-     "if(!RG_Res_StorageRead(s->unit,(rg_textype_t)s->type,(rg_sampclass_t)s->sclass,&rot[s->binding]))"
+     "if(!RG_Res_StorageRead(s->unit,(rg_textype_t)s->type,(rg_sampclass_t)s->sclass,false,&rot[s->binding]))"
      "returnfalse;",
-     "from the texture its GL unit holds, or the placeholder"),
+     "from the texture its GL unit holds, or the placeholder (a compute read: false)"),
     ("engine/h2shared/rg_compute.c", "RGC_ImageSampled",
      "for(i=0;i<st->num_rotex;i++){if(RG_Res_ImageSampled(im->binding,st->rotex[i].unit,"
      "(rg_textype_t)st->rotex[i].type))returntrue;}",
@@ -5529,14 +5579,27 @@ COMPUTE_WAIT_PINS = (
      "a read-only storage texture ends the segment that draws into it, and is no sample: SDL's barrier into "
      "its layout has the compute stage in its second scope, so it takes no wait"),
     ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
-     "if(t->usage&SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ)RGT_Realize(t);"
-     "if(t->tex&&(t->tex_usage&SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ))",
-     "only a texture declared with storage-read usage is bound: made here it would be a new object, and "
+     "SDL_GPUTextureUsageFlagsneed=graphics?SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ"
+     ":SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;",
+     "the usage a read needs is its stage's: COMPUTE_STORAGE_READ for a dispatch, GRAPHICS_STORAGE_READ for a "
+     "draw (#340 P7c)"),
+    ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
+     "if(t->usage&need)RGT_Realize(t);",
+     "only a texture declared with storage-read usage is realized: made here it would be a new object, and "
      "whatever it held lost"),
     ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
-     '(dispatchdropped)");returnfalse;}returnfalse;}',
+     "if(graphics&&t->tex&&RG_Frame_TargetHolds(t->tex))RG_NoteUnhandled(",
+     "a draw never reads, as a storage texture, the texture it renders into (#340 P7c)"),
+    ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
+     "elseif(t->tex&&(t->tex_usage&need)){t->read_segment=RG_Frame_Segment();",
+     "only a texture made with the read's storage usage is bound"),
+    ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
+     '(dispatchdropped)");if(!graphics)returnfalse;}',
      "a texture on the unit that cannot be read drops the dispatch: a placeholder in its place would be read as "
      "the pyramid"),
+    ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
+     "if(!graphics)returnfalse;}if(graphics){",
+     "a dispatch is dropped rather than read a placeholder as data; only a draw goes on to one (#340 P7c)"),
     ("engine/h2shared/rg_frame.c", "RGF_EndSegment",
      "if(!RGF_CopyPass()){rgf_dropped+=rgf_numdraws;rgf_numdraws=0;}",
      "draws lost with a failed copy pass are counted: the Hi-Z copy's caller checks RG_DrawsDropped"),
@@ -5705,6 +5768,7 @@ def main(argv=None):
     check_compute_waits(root)
     check_p7a(root)
     check_p7b(root)
+    check_p7c(root)
     nfiles = 0
     rg_files = []
     for p in sorted(eng.rglob("*")):

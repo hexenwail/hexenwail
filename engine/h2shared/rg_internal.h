@@ -299,13 +299,15 @@ qboolean RG_Res_ImageIsTarget (int unit);
 /* Whether image unit `unit` holds the texture a sampler of dimensionality
  * `type` reading GL unit `sunit` would sample (#340 P5d). */
 qboolean RG_Res_ImageSampled (int unit, GLuint sunit, rg_textype_t type);
-/* A compute stage's read-only storage texture (#340 P5f): the texture GL
- * unit `unit` holds for `type`, with COMPUTE_STORAGE_READ usage, or the 2D
- * float placeholder.  SDL puts it in the storage layout with a barrier
- * whose second scope is the compute stage, so reading it needs no wait,
- * where sampling it does (RG_Frame_ComputeBegin).  False: nothing to bind,
- * counted. */
-qboolean RG_Res_StorageRead (GLuint unit, rg_textype_t type, rg_sampclass_t sclass,
+/* A read-only storage texture (#340 P5f, graphics since P7c): the texture GL
+ * unit `unit` holds for `type`, with COMPUTE_STORAGE_READ usage (compute) or
+ * GRAPHICS_STORAGE_READ (graphics: an integer texture, the light grid), else
+ * a placeholder -- the 2D float one for compute, the zero int / uint ones
+ * for a draw.  SDL puts it in the storage layout with a barrier whose second
+ * scope is the reading stage, so reading it needs no wait, where sampling
+ * it does (RG_Frame_ComputeBegin).  False: nothing to bind, counted; a
+ * compute caller drops its dispatch rather than read a placeholder as data. */
+qboolean RG_Res_StorageRead (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, qboolean graphics,
 			     SDL_GPUTexture **out);
 /* Image unit `unit`'s binding `b` (RG_Res_StorageImage's) moved onto a
  * scratch texture of the bound level's size and format, made once per shape

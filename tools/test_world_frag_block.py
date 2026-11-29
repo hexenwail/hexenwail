@@ -295,8 +295,12 @@ for f in FRAGS:
     samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
     if [int(b) for b, _, _ in samplers] != list(range(len(samplers))):
         errors.append(f"{f}.glsl: FRAG_TEX bindings must be 0..n-1 in set 2, in order: {samplers}")
-    if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers)}\n", code):
-        errors.append(f"{f}.glsl: LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures in set 2")
+    # The light buffer follows the sampled textures and u_lightgrid, a
+    # read-only storage texture under VULKAN that lightgrid.inc declares
+    # (#340 P7c): one more than the samplers this file declares.
+    if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", code):
+        errors.append(f"{f}.glsl: LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures "
+                      f"and the light grid's storage texture in set 2 ({len(samplers) + 1})")
     decls[f] = (samplers, [" ".join(x.split()) for x in re.findall(r"^FRAG_(?:IN|OUT)\(\d+\).*$", code, re.M)])
     # The colour output: sworld_frag's is the #else arm of the oit.inc include
     # its OIT twin takes (#450 W3; tools/test_oit_frag_block.py pins the arm),
@@ -310,7 +314,7 @@ for f in FRAGS:
                                       or text.count("FRAG_OUT(0) out vec4 fragColor;\n") != 1):
         errors.append("sworld_opaque_frag.glsl has no OIT twin: one plain colour output, no oit.inc")
     desk = "".join(re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", code, re.S))
-    for want in ("usampler3D u_lightgrid", "sampler2D u_lmlayer1", "sampler2D u_lmlayer2", "sampler2D u_lmlayer3",
+    for want in ("sampler2D u_lmlayer1", "sampler2D u_lmlayer2", "sampler2D u_lmlayer3",
                  "samplerCubeArrayShadow u_dlshadowmap", '#include "dlshadow.inc"',
                  '#include "lightgrid.inc"', '#include "world_dlight.inc"', '#include "lmstyles.inc"',
                  "if (u_lmstyles.x > 0.5) lm = LMStyles(lm, lmuv);",

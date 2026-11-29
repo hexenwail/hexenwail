@@ -173,7 +173,7 @@ static qboolean RGC_Bind (const rgstage_t *st, const Uint32 cover[3],
 
 		if (s->unit == RG_UNIT_NONE)
 			RG_NoteUnhandled ("read-only storage texture with no GL unit mapping (placeholder bound)");
-		if (!RG_Res_StorageRead (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
+		if (!RG_Res_StorageRead (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass, false,
 					 &rot[s->binding]))
 			return false;
 	}

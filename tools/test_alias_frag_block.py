@@ -220,11 +220,14 @@ if set(loose) - ALLOWED_LOOSE:
 samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", fcode)
 if sorted(int(b) for b, _, _ in samplers) != list(range(len(samplers))):
     errors.append(f"FRAG_TEX bindings must be 0..n-1 in set 2: {samplers}")
-if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers)}\n", fcode):
-    errors.append(f"LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures in set 2")
+# The light buffer follows the sampled textures and u_lightgrid, which
+# lightgrid.inc declares as a read-only storage texture under VULKAN (#340 P7c).
+if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", fcode):
+    errors.append(f"LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures and the light "
+                  f"grid's storage texture in set 2 ({len(samplers) + 1})")
 desk = re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", fcode, re.S)
 deskall = "".join(desk)
-for want in ("v_eyepos", "v_dlightscale", "usampler3D u_lightgrid", '#include "lightgrid.inc"',
+for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
              '#include "alias_dlight.inc"', "ClusteredAliasDlight(lit, v_eyepos, v_dlightscale)"):
     if want not in deskall:
         errors.append(f"salias_frag.glsl: {want} must sit under #ifndef GL_ES")
