@@ -12,7 +12,11 @@ void CL_Muzzle_Clear (void);
 /* The attack bit went to the server (CL_GetButtonBits). */
 void CL_Muzzle_Attack (void);
 
-/* CL_ParseUpdate: slot num has just gained a model it did not have. */
+/* svc_clear_edicts removed slot num; CL_ParseUpdate asks, once, whether it
+ * was removed since its last update. */
+void CL_Muzzle_Removed (int num);
+qboolean CL_Muzzle_TakeRemoved (int num);
+/* CL_ParseUpdate: slot num holds an entity the client did not have. */
 void CL_Muzzle_NewEntity (int num);
 /* CL_ParseEffect: a client-simulated projectile effect was started. */
 void CL_Muzzle_NewEffect (int idx, entity_t *ent);

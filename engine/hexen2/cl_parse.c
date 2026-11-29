@@ -739,7 +739,8 @@ static void CL_ParseUpdate (int bits)
 	entity_t	*ent;
 	int		num;
 	entity_state2_t *ref_ent, *set_ent, build_ent, dummy;
-	qboolean	isnew;
+	qmodel_t	*oldmodel;
+	qboolean	removed;
 
 	if (cls.signon == SIGNONS - 1)
 	{	// first update is the final signon stage
@@ -805,12 +806,11 @@ static void CL_ParseUpdate (int bits)
 	else
 		set_ent = &dummy;
 
-	/* New to the client: never held, or dropped (CL_RelinkEntities) or
-	 * removed on the wire (svc_clear_edicts) since.  Taken before
-	 * U_CLEAR_ENT wipes the slot: the server repeats that bit on a new
-	 * entity's first updates until the client acknowledges one, and a
-	 * repeat is the same entity, not a new one. */
-	isnew = (ent->model == NULL || ent->forcelink);
+	/* For cl_muzzle: the model before U_CLEAR_ENT wipes the slot.  The
+	 * server repeats that bit on a new entity's first updates until the
+	 * client acknowledges one, and a repeat is the same entity. */
+	oldmodel = ent->model;
+	removed = CL_Muzzle_TakeRemoved (num);
 
 	if (bits & U_CLEAR_ENT)
 	{
@@ -982,7 +982,10 @@ static void CL_ParseUpdate (int bits)
 		ent->forcelink = true;
 	}
 
-	if (isnew && ent->model)
+	/* New to the client: no previous frame, and a model it did not
+	 * have, or the slot was removed on the wire since (svc_clear_edicts:
+	 * a new edict can come back with the old one's model). */
+	if (ent->model && forcelink && (ent->model != oldmodel || removed))
 		CL_Muzzle_NewEntity (num);
 }
 
@@ -2144,6 +2147,7 @@ void CL_ParseServerMessage (void)
 				/* Removed on the wire: whatever comes back is new, even
 				 * if it is re-sent before a relink gets to drop it. */
 				ent->forcelink = true;
+				CL_Muzzle_Removed (k);
 			}
 			break;
 
