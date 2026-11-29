@@ -732,7 +732,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 				 * server and drawn only as this effect, so it slides
 				 * from the hand here.  CE_BONESHRAPNEL is the tomed
 				 * lump bursting where it hit, nowhere near the gun.
-				 * HexenWorld's muzzle is #588. */
+				 * HexenWorld's muzzle is #574. */
 				if (!hexenworld)
 					CL_Muzzle_NewEffect (idx, ent);
 			}

@@ -41,7 +41,11 @@
  * ravens leave from the raven in flight) and takes over its slide. */
 #define MZ_INHERIT_RANGE	32.0f
 /* The server keeps a freed edict out of use this long (ED_Alloc), so the same
- * slot coming back with the same model sooner is the same entity, resent. */
+ * slot coming back with the same model sooner is the same entity, resent.
+ * Not quite always: ED_Alloc reuses at once a slot that was freed in the
+ * first 2 s of a map (freetime < 2, pr_edict.c).  A same-model shot there carries on the old slide, at
+ * worst a 40-unit offset for cl_muzzle_time, which is cosmetic and rare
+ * enough not to be worth another mechanism. */
 #define MZ_SAME_LIFE		0.5
 
 /* Weight of the offset, age seconds into a slide of duration seconds.

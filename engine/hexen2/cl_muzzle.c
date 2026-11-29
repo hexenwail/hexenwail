@@ -753,7 +753,7 @@ void CL_Muzzle_BeginFrame (void)
 	if (!mz_count)
 		return;
 #if defined(H2W_INTEGRATED)
-	/* HexenWorld's entities are not this module's (#588) */
+	/* HexenWorld's entities are not this module's (#574) */
 	if (HWCL_Active ())
 	{
 		CL_Muzzle_Clear ();
