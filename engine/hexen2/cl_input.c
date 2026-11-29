@@ -25,6 +25,7 @@
 
 
 #include "quakedef.h"
+#include "cl_muzzle.h"
 
 /*
 ===============================================================================
@@ -641,7 +642,10 @@ int CL_GetButtonBits (void)
 	int bits = 0;
 
 	if (in_attack.state & 3)
+	{
 		bits |= 1;
+		CL_Muzzle_Attack ();
+	}
 	in_attack.state &= ~2;
 	if (in_jump.state & 3)
 		bits |= 2;

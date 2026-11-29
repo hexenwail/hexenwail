@@ -324,6 +324,14 @@ jobs:
             engine/tests/sv_checkbottom_test.c
           ./sv_checkbottom_test
 
+      - name: Unit test cl_muzzle arithmetic and rules
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/hexen2 -o cl_muzzle_test \
+            engine/tests/cl_muzzle_test.c -lm
+          ./cl_muzzle_test
+
       - name: Unit test hexenwail version cvar
         run: |
           set -euo pipefail

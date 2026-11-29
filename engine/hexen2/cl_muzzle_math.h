@@ -1,0 +1,309 @@
+/*
+ * cl_muzzle_math.h -- the arithmetic and the rules behind cl_muzzle.c
+ *
+ * Header-only and dependency-free, like host_tick.h, so
+ * engine/tests/cl_muzzle_test.c can pin every decision cl_muzzle.c makes
+ * without linking the client.  Vectors are plain float[3].
+ */
+#ifndef H2_CL_MUZZLE_MATH_H
+#define H2_CL_MUZZLE_MATH_H
+
+#include <math.h>
+
+#define MZ_PI		3.14159265358979323846
+
+/* How far from the camera a shot may first be seen and still be ours, when
+ * only geometry can say so.  Vanilla puts a player shot at most 16 forward of
+ * the eye, 20 to the side and 6 below it, under 27 units away, and one 72 Hz
+ * tick of flight at up to 1500 u/s adds 21 before the client sees it.  The
+ * one spawn farther out, the tomed magic missile 48 forward, does without a
+ * slide; a monster's shot, leaving a body at least two hulls away, mostly
+ * starts beyond this. */
+#define MZ_EYE_RANGE		48.0f
+/* Longest slide.  The longest a real shot needs is the axe blade's, from a
+ * muzzle 43 forward of the eye to its spawn 10 forward: 34 units in-engine.
+ * Anything farther is not the shot the gun fired, or has already flown too
+ * far for a slide to read as leaving the gun. */
+#define MZ_MAX_OFFSET		40.0f
+/* The attack bit must have gone to the server this recently.  A tap starts the
+ * weapon's fire animation and the shot leaves on a later frame of it, at
+ * 0.05 s a frame: the warhammer's Throw7 about 0.35 s in, the spellbook's
+ * mfire5 about 0.25 s. */
+#define MZ_ATTACK_WINDOW	0.5
+
+/* Weight of the offset, age seconds into a slide of duration seconds.
+ * Smoothstep, 1 - s^2 (3 - 2s) = (1 - s)^2 (1 + 2s): its slope is zero at both
+ * ends, so on the first frame the drawn missile leaves the muzzle at the real
+ * missile's velocity (no kink out of the gun), and at the end it merges into
+ * the real path tangentially (no kink onto it).  Monotone in between, so it
+ * never overshoots the real path.  Exactly 0 at and after duration: the caller
+ * then draws the real origin untouched. */
+static inline float MZ_Weight (double age, double duration)
+{
+	double	s;
+
+	if (duration <= 0 || age >= duration)
+		return 0.0f;
+	if (age <= 0)
+		return 1.0f;
+	s = age / duration;
+	return (float)((1.0 - s) * (1.0 - s) * (1.0 + 2.0 * s));
+}
+
+/* Quake's AngleVectors: forward, right and up of a view with these
+ * (pitch, yaw, roll) angles, positive pitch looking down. */
+static inline void MZ_AngleVectors (const float angles[3], float fwd[3],
+				    float right[3], float up[3])
+{
+	double	sp, cp, sy, cy, sr, cr;
+
+	sp = sin(angles[0] * MZ_PI / 180.0);	cp = cos(angles[0] * MZ_PI / 180.0);
+	sy = sin(angles[1] * MZ_PI / 180.0);	cy = cos(angles[1] * MZ_PI / 180.0);
+	sr = sin(angles[2] * MZ_PI / 180.0);	cr = cos(angles[2] * MZ_PI / 180.0);
+
+	fwd[0] = (float)(cp * cy);
+	fwd[1] = (float)(cp * sy);
+	fwd[2] = (float)(-sp);
+	right[0] = (float)(-sr * sp * cy + cr * sy);
+	right[1] = (float)(-sr * sp * sy - cr * cy);
+	right[2] = (float)(-sr * cp);
+	up[0] = (float)(cr * sp * cy + sr * sy);
+	up[1] = (float)(cr * sp * sy - sr * cy);
+	up[2] = (float)(cr * cp);
+}
+
+/* The axes an entity is drawn with.  R_RotateForEntity2 turns the model by
+ * yaw about +z, then by -angles[PITCH] about +y, then by -angles[ROLL] about
+ * +x, which is a view with pitch and roll both negated (entity pitch is stored
+ * negated, "because entity pitches are actually backward"). */
+static inline void MZ_EntityAxes (const float angles[3], float fwd[3],
+				  float right[3], float up[3])
+{
+	float	view[3];
+
+	view[0] = -angles[0];
+	view[1] = angles[1];
+	view[2] = -angles[2];
+	MZ_AngleVectors(view, fwd, right, up);
+}
+
+/* org + fwd*local[0] + right*local[1] + up*local[2] */
+static inline void MZ_LocalToWorld (const float org[3], const float fwd[3],
+				    const float right[3], const float up[3],
+				    const float local[3], float out[3])
+{
+	int	i;
+
+	for (i = 0; i < 3; i++)
+		out[i] = org[i] + fwd[i] * local[0] + right[i] * local[1] + up[i] * local[2];
+}
+
+/* The inverse for orthonormal axes: p in (forward, right, up) of the frame. */
+static inline void MZ_WorldToLocal (const float org[3], const float fwd[3],
+				    const float right[3], const float up[3],
+				    const float p[3], float out[3])
+{
+	float	d[3];
+	int	i;
+
+	for (i = 0; i < 3; i++)
+		d[i] = p[i] - org[i];
+	out[0] = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+	out[1] = d[0] * right[0] + d[1] * right[1] + d[2] * right[2];
+	out[2] = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
+}
+
+/*
+ * r_viewmodel_fov: move an eye-space point drawn with the gun's projection
+ * to where the world's projection draws the same pixel.  eye is (depth,
+ * right, up) from the camera.
+ *
+ * Both projections are GL_Frustum on the same viewport with the camera at the
+ * eye; only their extents differ.  At depth d a point (r, u) lands on
+ *   world (R_SetupGL):          x = r / (d tan(fov_x/2)),
+ *                               y = u / (d tan(fov_y/2));
+ *   gun   (R_ViewModelBegin):   x = r / (d tan(vfov/2) aspect),
+ *                               y = u / (d tan(vfov/2)),
+ * r_viewmodel_fov being the gun's VERTICAL fov, clamped to [30, 170], and
+ * aspect the refdef vrect's width / height.  Keeping the depth, the world
+ * point on the gun's pixel is
+ *   r' = r tan(fov_x/2) / (tan(vfov/2) aspect),   u' = u tan(fov_y/2) / tan(vfov/2).
+ * vfov <= 0 is the cvar off: the gun is drawn with the world's projection.
+ */
+static inline void MZ_ViewmodelFovToWorld (float eye[3], float fov_x, float fov_y,
+					   float vfov, float aspect)
+{
+	double	tv;
+
+	if (vfov <= 0 || aspect <= 0)
+		return;
+	if (vfov < 30)
+		vfov = 30;
+	if (vfov > 170)
+		vfov = 170;
+	tv = tan(vfov * MZ_PI / 360.0);
+	eye[1] = (float)(eye[1] * tan(fov_x * MZ_PI / 360.0) / (tv * aspect));
+	eye[2] = (float)(eye[2] * tan(fov_y * MZ_PI / 360.0) / tv);
+}
+
+/* Index of the view-space point nearest target across the view, or -1 for
+ * none.  Depth is left out: by the time the client first sees a missile it
+ * has flown an unknown distance forward, but hardly any sideways, so depth
+ * would pick the purifier's centre muzzle (27 forward) for a barrel shot
+ * first seen 14 forward and 10 right, over the barrel's (38 forward, 8 right). */
+static inline int MZ_Nearest (const float (*points)[3], int count, const float target[3])
+{
+	int	i, best;
+	float	d, bestd;
+
+	best = -1;
+	bestd = 0;
+	for (i = 0; i < count; i++)
+	{
+		float	dr = points[i][1] - target[1];
+		float	du = points[i][2] - target[2];
+
+		d = dr * dr + du * du;
+		if (best < 0 || d < bestd)
+		{
+			best = i;
+			bestd = d;
+		}
+	}
+	return best;
+}
+
+/* A slide this long is not taken (MZ_MAX_OFFSET). */
+static inline int MZ_OffsetTooLong (const float offset[3])
+{
+	return offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
+		> MZ_MAX_OFFSET * MZ_MAX_OFFSET;
+}
+
+/* What cl_muzzle.c knows about a new entity when it decides whether it is the
+ * shot the gun in view just fired. */
+typedef struct
+{
+	int	enabled;	/* cl_muzzle */
+	int	duration_ok;	/* cl_muzzle_time > 0 */
+	int	entnum;		/* cl_entities slot; 0 for a client-side effect */
+	int	viewentity;
+	int	maxclients;
+	int	chase;		/* chase_active */
+	int	intermission;
+	int	dead;		/* the view entity's health <= 0 */
+	int	gun_hidden;	/* no view model, r_drawviewmodel 0, ... */
+	int	has_point;	/* the view model has a muzzle entry */
+	int	local;		/* sv.active and an entity: the owner can be read */
+	int	gone;		/* local: the server has already freed the edict */
+	int	owned;		/* local: the server edict's owner is the player */
+	int	moving;		/* local: the server edict has a velocity */
+	int	demo;		/* demo playback: there is no input to read */
+	float	eye_dist;	/* first-seen origin to the camera */
+	float	front;		/* (origin - camera) . view forward */
+	double	attack_age;	/* since the attack bit last went out; < 0 never */
+} mz_candidate_t;
+
+typedef enum
+{
+	MZ_ACCEPT,
+	MZ_R_OFF,
+	MZ_R_NOTIME,
+	MZ_R_PLAYER,
+	MZ_R_CHASE,
+	MZ_R_INTERMISSION,
+	MZ_R_DEAD,
+	MZ_R_NOGUN,
+	MZ_R_NOPOINT,
+	MZ_R_GONE,
+	MZ_R_NOTMINE,
+	MZ_R_STILL,
+	MZ_R_NOATTACK,
+	MZ_R_FAR,
+	MZ_R_BEHIND,
+	MZ_R_OFFSET,
+	MZ_R_WALL,
+	MZ_R_FULL,
+	MZ_NUM_VERDICTS
+} mz_verdict_t;
+
+static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
+{
+	"accept",
+	"cl_muzzle is 0",
+	"cl_muzzle_time is 0",
+	"player or view entity",
+	"chase view",
+	"intermission",
+	"view entity is dead",
+	"view model not drawn",
+	"view model has no muzzle entry",
+	"already freed on the server",
+	"server owner is not the player",
+	"not moving: a flash, not a shot",
+	"no attack in the last 0.5s",
+	"too far from the eye",
+	"behind the eye",
+	"slide longer than 40 units",
+	"wall between muzzle and shot",
+	"slide pool full"
+};
+
+/*
+ * Is this new entity the shot the gun in view just fired?  The view checks
+ * come first: with no gun on screen there is nothing to start a shot from.
+ *
+ * On a local server (single player, listen host) the server edict says who
+ * owns it, exactly.  Ownership alone would also take anything else the player
+ * spawns: the spellbook's hand flash (handfx.mdl), parked where the gamecode
+ * put it, has no velocity; a thrown inventory item has no attack behind it.
+ *
+ * A remote server sends no owner, so geometry stands in for it: near the eye,
+ * in front of it, and just after an attack.  A demo carries no input, so it
+ * is geometry alone.
+ */
+static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
+{
+	int	attacked = c->attack_age >= 0 && c->attack_age <= MZ_ATTACK_WINDOW;
+
+	if (!c->enabled)
+		return MZ_R_OFF;
+	if (!c->duration_ok)
+		return MZ_R_NOTIME;
+	if (c->entnum == c->viewentity ||
+	    (c->entnum >= 1 && c->entnum <= c->maxclients))
+		return MZ_R_PLAYER;
+	if (c->chase)
+		return MZ_R_CHASE;
+	if (c->intermission)
+		return MZ_R_INTERMISSION;
+	if (c->dead)
+		return MZ_R_DEAD;
+	if (c->gun_hidden)
+		return MZ_R_NOGUN;
+	if (!c->has_point)
+		return MZ_R_NOPOINT;
+
+	if (c->local)
+	{
+		if (c->gone)
+			return MZ_R_GONE;	/* it hit something at once */
+		if (!c->owned)
+			return MZ_R_NOTMINE;
+		if (!c->moving)
+			return MZ_R_STILL;
+		if (!attacked)
+			return MZ_R_NOATTACK;
+		return MZ_ACCEPT;
+	}
+
+	if (c->eye_dist > MZ_EYE_RANGE)
+		return MZ_R_FAR;
+	if (c->front <= 0)
+		return MZ_R_BEHIND;
+	if (!c->demo && !attacked)
+		return MZ_R_NOATTACK;
+	return MZ_ACCEPT;
+}
+
+#endif	/* H2_CL_MUZZLE_MATH_H */

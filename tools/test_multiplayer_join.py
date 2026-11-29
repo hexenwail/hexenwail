@@ -136,6 +136,7 @@ static int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }
 static void CL_ParseServerMessage(void) { if (parse_signon) cls.signon=1; }
 static void CL_RelinkEntities(void) {}
 static void CL_UpdateEffects(void) {}
+static void CL_Muzzle_ApplyEffects(void) {}
 static void CL_UpdateTEnts(void) {}
 static void CL_UpdateDevStats(void) {}
 static void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */

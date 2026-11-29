@@ -23,6 +23,7 @@
 #include "quakedef.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
+#include "cl_muzzle.h"
 #if defined(GLQUAKE)
 #include "gl_postprocess.h"
 #endif
@@ -738,6 +739,7 @@ static void CL_ParseUpdate (int bits)
 	entity_t	*ent;
 	int		num;
 	entity_state2_t *ref_ent, *set_ent, build_ent, dummy;
+	qboolean	isnew;
 
 	if (cls.signon == SIGNONS - 1)
 	{	// first update is the final signon stage
@@ -802,6 +804,13 @@ static void CL_ParseUpdate (int bits)
 	}
 	else
 		set_ent = &dummy;
+
+	/* New to the client: never held, or dropped (CL_RelinkEntities) or
+	 * removed on the wire (svc_clear_edicts) since.  Taken before
+	 * U_CLEAR_ENT wipes the slot: the server repeats that bit on a new
+	 * entity's first updates until the client acknowledges one, and a
+	 * repeat is the same entity, not a new one. */
+	isnew = (ent->model == NULL || ent->forcelink);
 
 	if (bits & U_CLEAR_ENT)
 	{
@@ -972,6 +981,9 @@ static void CL_ParseUpdate (int bits)
 		VectorCopy (ent->msg_angles[0], ent->angles);
 		ent->forcelink = true;
 	}
+
+	if (isnew && ent->model)
+		CL_Muzzle_NewEntity (num);
 }
 
 static void CL_ParseUpdate2 (int bits)
