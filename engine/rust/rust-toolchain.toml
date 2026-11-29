@@ -16,6 +16,6 @@
 # 25.08 SDK (it must still satisfy Cargo.toml's rust-version).  rustup also
 # honours this file for anyone running cargo from inside engine/rust.
 [toolchain]
-channel = "1.97.1"
+channel = "1.99.1"
 profile = "minimal"
 targets = ["wasm32-unknown-emscripten"]
