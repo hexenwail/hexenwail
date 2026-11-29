@@ -21,6 +21,19 @@ and recording it here with the upstream ref.  See gamecode/vendor/README.md.
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-11-28 [GitHub #567, cosmetic muzzle]:
+- muzzle.hc (h2, portals): REMOVED, with every MuzzleFix call site.  The
+  weapon files are byte-for-byte what they were before 2026-11-27, so the
+  two entries below no longer apply.  Moving the real missile to the muzzle
+  and re-aiming it changed gameplay: a ledge between the muzzle and the
+  camera could block a shot the crosshair saw past, and the point-blank and
+  15-degree fallbacks made the same shot land in different places near
+  walls and monsters (Spoike).  The look is now client-side: the engine
+  draws your own new missile from the view model's muzzle and slides it
+  onto the real path (cl_muzzle, engine/hexen2/cl_muzzle.c).  The server
+  and the gamecode are vanilla, and it works with any progs.
+- ident.hc (h2, hw, portals, siege): restamped to 20261128.
+
 2026-11-27 [GitHub #567, Portals]:
 - muzzle.hc (portals): NEW, identical to h2's.  MuzzleFix() after every
   Portal of Praevus player missile: the same 19 sites as the base game, plus
