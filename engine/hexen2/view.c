@@ -28,6 +28,7 @@
 
 #include "quakedef.h"
 #include "input.h"
+#include "cl_muzzle.h"
 #if defined(H2W_INTEGRATED)
 #include "cl_hw.h"
 #endif
@@ -1242,7 +1243,10 @@ void V_RenderView (void)
 	else
 	{
 		if (!cl.paused /*&& (cl.maxclients > 1 || Key_GetDest() == key_game)*/)
+		{
 			V_CalcRefdef ();
+			CL_Muzzle_ViewReady ();
+		}
 	}
 
 	R_PushDlights ();
