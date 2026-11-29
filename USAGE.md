@@ -202,7 +202,8 @@ hits and where are exactly as stock, in single player and online, with any
 mod's gamecode. Each player picks it for themselves.
 
 It covers every missile a player weapon fires in the base game and the Portal
-of Praevus, the Demoness included, and the bone shards spell. Melee, the
+of Praevus, the Demoness included, and the bone shards spell. The tomed magic missile is the one exception: it
+starts 48 units out, too far from the gun to slide, and is drawn as stock. Melee, the
 sunstaff beam and the Demoness's flame-stream puffs stay where they are. A shot
 is not moved when there is no gun on screen to start it from (chase view,
 `r_drawviewmodel 0`, intermission, while dead), when a wall stands between the
@@ -219,13 +220,13 @@ pressed attack. On someone else's server, and in demos, it must also be nearer
 your eye than any other entity (a monster's shot starts at the monster) and
 come just after you pressed attack (demos carry no input, so there the press
 is not checked). Nothing there says whether it moves, so it is not drawn at
-all until the next server update, one tick at most: if that update shows it
+all until the next server update (normally one server tick): if that update shows it
 flying out along your view, it appears at the muzzle and slides from there; if
 not, it appears in its own place, never moved. Something that stands still,
 such as the spellbook's hand flash, therefore appears one tick late and is
 never drawn off its place. A new shot that leaves one of your sliding shots in
 flight, like the raven staff's split ravens, carries on that shot's slide.
-HexenWorld does not have it yet (#588).
+HexenWorld does not have it yet (#574).
 
 `cl_muzzle_debug 1` prints each decision and, every frame, the real and drawn
 position of each sliding shot. `cl_muzzle_debug 2` does the same and, for
