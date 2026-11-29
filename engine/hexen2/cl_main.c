@@ -1195,8 +1195,13 @@ static void CL_RelinkEntities (void)
 		}
 
 		/* Your own new shot is drawn from the gun from here on, lights
-		 * and trail included; oldorg becomes where its trail starts. */
-		CL_Muzzle_Apply (ent, oldorg);
+		 * and trail included; oldorg becomes where its trail starts.  A
+		 * shot not yet proven to be one is not drawn at all. */
+		if (!CL_Muzzle_Apply (ent, oldorg))
+		{
+			ent->forcelink = false;
+			continue;
+		}
 
 	//	if (ent->effects & EF_BRIGHTFIELD);
 	//		R_EntityParticles (ent);

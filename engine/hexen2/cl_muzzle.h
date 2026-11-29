@@ -24,9 +24,9 @@ void CL_Muzzle_NewEffect (int idx, entity_t *ent);
 /* CL_RelinkEntities: once before the entity loop, then per entity after its
  * origin is lerped and before its lights and trail.  trailstart is the
  * entity's previous origin on the way in and where its trail must start on
- * the way out. */
+ * the way out.  False: leave the entity undrawn this frame. */
 void CL_Muzzle_BeginFrame (void);
-void CL_Muzzle_Apply (entity_t *ent, vec3_t trailstart);
+qboolean CL_Muzzle_Apply (entity_t *ent, vec3_t trailstart);
 /* After CL_UpdateEffects has moved the effects. */
 void CL_Muzzle_ApplyEffects (void);
 /* V_RenderView, after this frame's view and gun are placed. */
