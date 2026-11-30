@@ -548,39 +548,47 @@ if(NOT EMSCRIPTEN)
         # optional codecs, which already degrade gracefully when it is absent.
         find_package(PkgConfig QUIET)
 
-        # ANGLE supplies the ES 3.0 tier.  Searched by header and library
-        # rather than through pkg-config: macOS ships no GLES of any kind and
-        # ANGLE installs no .pc file, so there is no module to check for.
-        # ANGLE_ROOT points at a tree holding include/GLES3/gl3.h and
-        # lib/libGLESv2.dylib -- a built ANGLE checkout, Homebrew's angle, or
-        # the vendored copy uhexen2-6wj4 will place under oslibs/macos/.
-        find_path(ANGLE_INCLUDE_DIR GLES3/gl3.h
-            HINTS ${ANGLE_ROOT} ENV ANGLE_ROOT
-            PATH_SUFFIXES include)
-        find_library(ANGLE_GLESV2_LIBRARY NAMES GLESv2 libGLESv2
-            HINTS ${ANGLE_ROOT} ENV ANGLE_ROOT
-            PATH_SUFFIXES lib)
-        # libEGL is ANGLE's entry point.  SDL3 dlopens it rather than linking
-        # it, so a missing one is not a configure error -- but when it is
-        # found, recording the path is what lets the packaging step bundle it
-        # next to the binary instead of hunting for it again.
-        find_library(ANGLE_EGL_LIBRARY NAMES EGL libEGL
-            HINTS ${ANGLE_ROOT} ENV ANGLE_ROOT
-            PATH_SUFFIXES lib)
+        if(USE_GLES)
+            # ANGLE supplies the ES 3.0 tier.  Searched by header and library
+            # rather than through pkg-config: macOS ships no GLES of any kind and
+            # ANGLE installs no .pc file, so there is no module to check for.
+            # ANGLE_ROOT points at a tree holding include/GLES3/gl3.h and
+            # lib/libGLESv2.dylib -- a built ANGLE checkout, Homebrew's angle, or
+            # the vendored copy uhexen2-6wj4 will place under oslibs/macos/.
+            find_path(ANGLE_INCLUDE_DIR GLES3/gl3.h
+                HINTS ${ANGLE_ROOT} ENV ANGLE_ROOT
+                PATH_SUFFIXES include)
+            find_library(ANGLE_GLESV2_LIBRARY NAMES GLESv2 libGLESv2
+                HINTS ${ANGLE_ROOT} ENV ANGLE_ROOT
+                PATH_SUFFIXES lib)
+            # libEGL is ANGLE's entry point.  SDL3 dlopens it rather than linking
+            # it, so a missing one is not a configure error -- but when it is
+            # found, recording the path is what lets the packaging step bundle it
+            # next to the binary instead of hunting for it again.
+            find_library(ANGLE_EGL_LIBRARY NAMES EGL libEGL
+                HINTS ${ANGLE_ROOT} ENV ANGLE_ROOT
+                PATH_SUFFIXES lib)
 
-        if(NOT ANGLE_INCLUDE_DIR OR NOT ANGLE_GLESV2_LIBRARY)
-            message(FATAL_ERROR
-                "macOS requires ANGLE: the system OpenGL framework caps at 4.1 "
-                "Core and cannot create the context this renderer needs. "
-                "Pass -DANGLE_ROOT=<dir> pointing at a tree that contains "
-                "include/GLES3/gl3.h and lib/libGLESv2.dylib.")
+            if(NOT ANGLE_INCLUDE_DIR OR NOT ANGLE_GLESV2_LIBRARY)
+                message(FATAL_ERROR
+                    "macOS requires ANGLE: the system OpenGL framework caps at 4.1 "
+                    "Core and cannot create the context this renderer needs. "
+                    "Pass -DANGLE_ROOT=<dir> pointing at a tree that contains "
+                    "include/GLES3/gl3.h and lib/libGLESv2.dylib.")
+            endif()
+
+            # Reuse the names the ES tier is already linked through, so the shared
+            # UNIX link arm below covers macOS unchanged.
+            set(GLESV2_INCLUDE_DIRS ${ANGLE_INCLUDE_DIR})
+            set(GLESV2_LIBRARIES ${ANGLE_GLESV2_LIBRARY})
+            message(STATUS "ANGLE GLESv2: ${ANGLE_GLESV2_LIBRARY}")
+        else()
+            # The desktop tier (RG_ONLY: the APPLE arm above).  Its GL entry
+            # points are loaded at run time and never are under RG_ONLY, where
+            # SDL_GPU's Metal driver draws; the system framework is what the
+            # link arm's OpenGL::GL names, and nothing calls into it (#340).
+            find_package(OpenGL REQUIRED)
         endif()
-
-        # Reuse the names the ES tier is already linked through, so the shared
-        # UNIX link arm below covers macOS unchanged.
-        set(GLESV2_INCLUDE_DIRS ${ANGLE_INCLUDE_DIR})
-        set(GLESV2_LIBRARIES ${ANGLE_GLESV2_LIBRARY})
-        message(STATUS "ANGLE GLESv2: ${ANGLE_GLESV2_LIBRARY}")
 
         find_library(M_LIBRARY m)
         # DL_LIBRARY is deliberately left unset: Darwin has no libdl, dlopen
