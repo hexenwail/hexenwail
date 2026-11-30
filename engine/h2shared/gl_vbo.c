@@ -625,18 +625,16 @@ void R_DrawElementsIndirect (GLenum mode, GLenum type, const void *indirect)
 	glDrawElementsIndirect_fp (mode, type, indirect);
 }
 
-/* Under -gpu each run is one RG_DrawIndexed, from the bound VAO's element
- * buffer, as glMultiDrawElements draws them one after another (#340 P6b). */
+/* Under -gpu the runs are one recorded draw from the bound VAO's element
+ * buffer and its run list, drawn one after another as glMultiDrawElements
+ * draws them (#340 P6h; each run a whole RG_DrawIndexed before, P6b). */
 void R_MultiDrawElements (GLenum mode, const GLsizei *counts, GLenum type,
 			  const void *const *offsets, GLsizei drawcount)
 {
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 	{
-		GLsizei	i;
-
-		for (i = 0; i < drawcount; i++)
-			RG_DrawIndexed (mode, counts[i], type, offsets[i], 1);
+		RG_MultiDrawIndexed (mode, counts, type, offsets, drawcount);
 		return;
 	}
 #endif
