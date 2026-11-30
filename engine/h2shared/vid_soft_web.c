@@ -450,6 +450,12 @@ void VID_Init (const unsigned char *palette)
 		canvas_width, canvas_height);
 }
 
+/* The software build's one backend (GitHub #103; vid.h). */
+const char *VID_RendererName (void)
+{
+	return "software";
+}
+
 void VID_Shutdown (void)
 {
 	vid_initialized = false;
