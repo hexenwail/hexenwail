@@ -19,8 +19,9 @@
 #   1. At -fsaa N, -gpu against GL: PSNR >= PSNR_MIN on every frame but 08
 #      (bloom: -gpu's differs from GL's on master already, printed) and 12
 #      (gamma 1: GL's chain is off, so GL is aliased and -gpu is not,
-#      printed).  11 (r_oit 1) is -gpu's against GL's 06: no OIT under -gpu
-#      MSAA yet (P6e), so -gpu draws sorted blending, which is GL's r_oit 0.
+#      printed).  11 (r_oit 1) and 15 (r_oit 2) are OIT under MSAA: GL's
+#      composite is per sample, -gpu's composites the resolved targets
+#      (P6e), and the two differ only at partly covered translucent edges.
 #   2. The edges.  Each side's edge set is the pixels -fsaa N changes from
 #      -fsaa 0; on every checked frame the -gpu set's size is within
 #      EDGE_REL (10%) of GL's, or EDGE_ABS pixels, and PSNR between the two
@@ -31,7 +32,7 @@
 #      side.  A resolve declined, a chain not raised or a framebuffer gone
 #      incomplete at -fsaa N all leave -fsaa 0's frame.
 #   4. Frames that must be identical: at -fsaa N, 03 = 01 (Hi-Z skips) on
-#      each side, and on -gpu 11 = 06; at -fsaa 0, 02 = 01 on each side (A2C
+#      each side; at -fsaa 0, 02 = 01 on each side (A2C
 #      does nothing on one sample).  05 against 04 (soft particles skip)
 #      differs by the particles' motion between the shots alone: at most
 #      EDGE_ABS pixels or twice what the same pair differs by at -fsaa 0.
@@ -49,11 +50,21 @@
 #      edge set is within EDGE_REL / EDGE_ABS of 06's (the same view at
 #      gamma 0.9), as MSAA raises the chain itself (Q5); on GL it is empty,
 #      GL's framebuffer 0 being single-sample.
+#   8. OIT ran under -gpu MSAA (P6e; before it, -gpu refused OIT there and
+#      drew sorted blending): the -gpu run's qconsole.log at -fsaa N says
+#      "OIT: ... FBO ready, Nx multisampled targets resolved", and its
+#      renderer_status OIT line counts resolves > 0 and 0 declined.  Check 1
+#      is the proof the composite reached the scene: without it the water
+#      goes, and 11 and 15 fall far below PSNR_MIN against GL's.  What 11
+#      and 15 change from 06 is printed, not checked: the pools view has one
+#      translucent layer, where OIT equals sorted blending, so GL's 11 and
+#      15 equal its 06 (measured), and -gpu's differ at partly covered
+#      edges alone, where it composites the resolved pixel.
 #
 # Exit status is 1 if any check fails.  Requires ImageMagick and python3.
 set -uo pipefail
 
-[ $# -eq 4 ] || { sed -n '2,49p' "$0"; exit 2; }
+[ $# -eq 4 ] || { sed -n '2,64p' "$0"; exit 2; }
 command -v magick >/dev/null || { echo "msaa-diff: ImageMagick 'magick' not on PATH" >&2; exit 2; }
 exec python3 -I - "$@" <<'PY'
 import math, os, re, subprocess, sys
@@ -65,8 +76,9 @@ EDGE_ABS = int(os.environ.get("EDGE_ABS", "300"))
 EDGE_PSNR = float(os.environ.get("EDGE_PSNR", "40"))
 MIN_EDGE = int(os.environ.get("MIN_EDGE", "2000"))
 FRAMES = ("01-grave 02-grave-a2c 03-grave-hiz 04-part 05-part-soft 06-pools 07-pools-scale05 08-pools-bloom "
-          "09-pools-hdr 10-pools-softemu2 11-pools-oit1 12-pools-gamma1 13-under-warp 14-mirror").split()
-EDGE_FRAMES = [f for f in FRAMES if f[:2] not in ("03", "05", "08", "11", "12")]
+          "09-pools-hdr 10-pools-softemu2 11-pools-oit1 12-pools-gamma1 13-under-warp 14-mirror "
+          "15-pools-oit2").split()
+EDGE_FRAMES = [f for f in FRAMES if f[:2] not in ("03", "05", "08", "11", "12", "15")]
 rc = 0
 cache = {}
 
@@ -91,7 +103,7 @@ def pixels(path):
     raw = bytearray(subprocess.run(["magick", path, "-alpha", "off", "-depth", "8", "rgb:-"],
                                    capture_output=True, check=True).stdout)
     rects = [HUD]
-    if os.path.basename(path)[:2] in ("06", "07", "08", "09", "10", "11", "12"):
+    if os.path.basename(path)[:2] in ("06", "07", "08", "09", "10", "11", "12", "15"):
         rects.append(POOL)
     if os.path.basename(path)[:2] in ("01", "02", "03", "04", "05"):
         rects.append(TORCH)
@@ -170,11 +182,9 @@ for f in FRAMES:
         print("%-34s INFO  (PSNR %s dB, not checked: %s)" % (f, fmt(psnr(F(GLN, f), F(GPUN, f))),
               "bloom" if f.startswith("08") else "GL's chain off at gamma 1, GL aliased"))
         continue
-    ref = F(GLN, "06-pools") if f.startswith("11") else F(GLN, f)
+    ref = F(GLN, f)
     p = psnr(ref, F(GPUN, f))
     report(f, p >= PSNR_MIN, "PSNR %s dB against GL's %s, min %g" % (fmt(p), os.path.basename(ref), PSNR_MIN))
-print("%-34s INFO  (GL's own r_oit 1 against its 06: PSNR %s dB, per-sample OIT by design)"
-      % ("11 on GL", fmt(psnr(F(GLN, "11-pools-oit1"), F(GLN, "06-pools")))))
 
 # 2, 3
 for f in EDGE_FRAMES:
@@ -197,8 +207,6 @@ for side, d in (("GL", GLN), ("-gpu", GPUN)):
     n0 = len(changed(F(GL0 if side == "GL" else GPU0, "05-part-soft"), F(GL0 if side == "GL" else GPU0, "04-part")))
     report("same 05=04 " + side, n <= max(EDGE_ABS, 2 * n0),
            "%d pixels differ; %d at -fsaa 0, the particles' motion; want <= max(%d, 2x)" % (n, n0, EDGE_ABS))
-n = len(changed(F(GPUN, "11-pools-oit1"), F(GPUN, "06-pools")))
-report("same 11=06 -gpu", n == 0, "%d pixels differ, want 0 (no OIT under -gpu MSAA)" % n)
 for side, d in (("GL", GL0), ("-gpu", GPU0)):
     n = len(changed(F(d, "02-grave-a2c"), F(d, "01-grave")))
     report("fsaa0 same 02=01 " + side, n == 0, "%d pixels differ, want 0 (A2C on one sample)" % n)
@@ -241,6 +249,18 @@ report("gamma 1 -gpu", near(len(e12), len(e06)) and len(e12) > 0,
 g12 = changed(F(GL0, "12-pools-gamma1"), F(GLN, "12-pools-gamma1"))
 report("gamma 1 GL", len(g12) == 0, "12's edges %d pixels, want 0: GL's chain off, framebuffer 0 one sample"
        % len(g12))
+
+# 8
+report("oit msaa ready", bool(re.search(r"OIT: \d+x\d+ FBO ready, \d+x multisampled targets resolved", text)),
+       "the -gpu run made the resolved OIT targets (%s)" % log)
+mo = re.search(r"SDL_GPU OIT under \d+x MSAA: targets resolved for the composite \((\d+) resolves, (\d+) declined",
+               text)
+report("oit msaa resolves", bool(mo) and int(mo.group(1)) > 0 and int(mo.group(2)) == 0,
+       "%s resolves, %s declined; want > 0 and 0" % ((mo.group(1), mo.group(2)) if mo else ("?", "?")))
+for f in ("11-pools-oit1", "15-pools-oit2"):
+    print("%-34s INFO  (against 06: GL %d, -gpu %d pixels; one translucent layer, OIT = sorted but at "
+          "-gpu's partly covered edges)" % ("oit " + f[:2], len(changed(F(GLN, f), F(GLN, "06-pools"))),
+                                            len(changed(F(GPUN, f), F(GPUN, "06-pools")))))
 
 print("msaa-diff: all checks pass" if rc == 0 else "msaa-diff: DIFFERENCES FOUND")
 sys.exit(rc)
