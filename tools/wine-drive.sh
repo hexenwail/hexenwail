@@ -17,8 +17,10 @@
 # THE BASEDIR IS NEVER WRITTEN.  The Windows build has no -userdir: it writes
 # config.cfg, saves and its pipeline list into its basedir, and qconsole.log
 # into its working directory.  So it runs on a private tree in <outdir>/base:
-# links to <basedir>/data1's files, and a copy of <basedir>/<game>.  One run
-# pointed at a real install once replaced its Config.cfg for good.
+# links to <basedir>/data1's paks, copies of the rest of data1 but its configs
+# and saves, and a copy of <basedir>/<game>.  One run pointed at a real
+# install once replaced its Config.cfg for good; another, with -game data1 when
+# every data1 file was linked, deleted a real data1/demo1.gip through its link.
 #
 # Environment: WINE (default: nixpkgs' wineWow64Packages.stable, built if
 # needed), XVFB (default: nixpkgs' xorg-server), TIMEOUT (default 900 s).
@@ -39,7 +41,20 @@ unset LD_LIBRARY_PATH
 
 rm -rf "$OUT/prefix" "$OUT/base" "$OUT/shots"
 mkdir -p "$OUT/prefix" "$OUT/base/data1" "$OUT/shots"
-for f in "$BASE"/data1/*; do ln -s "$f" "$OUT/base/data1/"; done
+# Only the paks are linked: a link is written through.  Run with -game data1,
+# the engine writes into data1 itself, and under Wine an unlink (Hexen II
+# removes *.gip from the game directory at every map start) follows a link to
+# its target: one run deleted a real <basedir>/data1/demo1.gip that way.
+# Everything else is copied, small; what a run makes (configs, saves) is not
+# carried over at all.
+for f in "$BASE"/data1/*; do
+  n=$(basename "$f")
+  case "$n" in
+    *.pak|*.PAK) ln -s "$f" "$OUT/base/data1/" ;;
+    [Cc]onfig.cfg|autosave|*.gip|*.sav|shots|gpu_pipelines.txt) ;;
+    *) cp -r "$f" "$OUT/base/data1/" ;;
+  esac
+done
 if [ "$GAME" != data1 ]; then
   [ -d "$BASE/$GAME" ] && cp -r "$BASE/$GAME" "$OUT/base/$GAME"
   mkdir -p "$OUT/base/$GAME"
