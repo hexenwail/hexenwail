@@ -184,18 +184,31 @@ mod imp {
         pub const INVALID_SOCKET: Socket = -1;
         pub const SOCKET_ERROR: i64 = -1;
 
-        /// `NET_EWOULDBLOCK`/`NET_ECONNREFUSED` are the platform's errno.
+        /// `NET_EWOULDBLOCK`/`NET_ECONNREFUSED` are the platform's errno:
+        /// Linux's numbers, or the BSD family's (macOS, #340's Metal-only
+        /// client, links this module).
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd")))]
         pub const EWOULDBLOCK_ERR: c_int = 11; /* EAGAIN */
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd")))]
         pub const ECONNREFUSED_ERR: c_int = 111;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))]
+        pub const EWOULDBLOCK_ERR: c_int = 35; /* EAGAIN */
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))]
+        pub const ECONNREFUSED_ERR: c_int = 61;
 
         const AF_INET: c_int = 2;
         const SOCK_DGRAM: c_int = 2;
         const IPPROTO_UDP: c_int = 17;
         const F_GETFL: c_int = 3;
         const F_SETFL: c_int = 4;
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd")))]
         const O_NONBLOCK: c_int = 0o4000;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))]
+        const O_NONBLOCK: c_int = 0x4;
 
-        /// `struct sockaddr_in` as every unix in this tree defines it.
+        /// `struct sockaddr_in`: glibc's and musl's, which open with a 16-bit
+        /// family ...
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd")))]
         #[repr(C)]
         #[derive(Clone, Copy)]
         pub struct SockAddrIn {
@@ -204,11 +217,28 @@ mod imp {
             pub sin_addr: u32,
             pub sin_zero: [u8; 8],
         }
+        /// ... and the BSD family's, which open with the length and an 8-bit
+        /// family: written as a u16 the family landed in sin_len.
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))]
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct SockAddrIn {
+            pub sin_len: u8,
+            pub sin_family: u8,
+            pub sin_port: u16,
+            pub sin_addr: u32,
+            pub sin_zero: [u8; 8],
+        }
 
+        /// `struct timeval`: suseconds_t is 32-bit on Apple's platforms and
+        /// NetBSD, long elsewhere.
         #[repr(C)]
         struct TimeVal {
             tv_sec: i64,
+            #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "netbsd")))]
             tv_usec: i64,
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "netbsd"))]
+            tv_usec: i32,
         }
 
         /// `struct hostent`, of which only `h_addr_list[0]` is read.
@@ -248,9 +278,11 @@ mod imp {
             fn htons(v: u16) -> u16;
             fn ntohs(v: u16) -> u16;
             fn htonl(v: u32) -> u32;
-            fn fcntl(fd: c_int, cmd: c_int, arg: c_int) -> c_int;
+            /// Variadic, as libc declares it: Apple's arm64 ABI passes the
+            /// variadic argument on the stack, so a fixed prototype would hand
+            /// it O_NONBLOCK in the wrong place.
+            fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
             fn close(fd: c_int) -> c_int;
-            fn __errno_location() -> *mut c_int;
             fn strerror(errnum: c_int) -> *mut c_char;
             fn select(
                 nfds: c_int,
@@ -261,8 +293,37 @@ mod imp {
             ) -> c_int;
         }
 
+        // errno's address, each C library's own (as quakefs.rs).
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd")))]
+        extern "C" {
+            #[link_name = "__errno_location"]
+            fn errno_location() -> *mut c_int;
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
+        extern "C" {
+            #[link_name = "__error"]
+            fn errno_location() -> *mut c_int;
+        }
+        #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+        extern "C" {
+            #[link_name = "__errno"]
+            fn errno_location() -> *mut c_int;
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd")))]
         pub const AF_INET_FAMILY: u16 = AF_INET as u16;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))]
+        pub const AF_INET_FAMILY: u8 = AF_INET as u8;
         pub const PORT_ANY_VALUE: u16 = 0;
+
+        /// An AF_INET address's family, and on the BSD family its length.
+        pub fn set_inet_family(a: &mut SockAddrIn) {
+            a.sin_family = AF_INET_FAMILY;
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly", target_os = "openbsd", target_os = "netbsd"))]
+            {
+                a.sin_len = core::mem::size_of::<SockAddrIn>() as u8;
+            }
+        }
 
         pub unsafe fn open_socket() -> Socket {
             socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
@@ -336,7 +397,7 @@ mod imp {
         }
 
         pub unsafe fn last_error() -> c_int {
-            *__errno_location()
+            *errno_location()
         }
 
         pub unsafe fn error_string(err: c_int) -> *const c_char {
@@ -463,6 +524,11 @@ mod imp {
         pub const AF_INET_FAMILY: u16 = AF_INET as u16;
         pub const PORT_ANY_VALUE: u16 = 0;
 
+        /// An AF_INET address's family (Winsock's sockaddr_in has no length).
+        pub fn set_inet_family(a: &mut SockAddrIn) {
+            a.sin_family = AF_INET_FAMILY;
+        }
+
         pub unsafe fn open_socket() -> Socket {
             socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         }
@@ -579,7 +645,7 @@ mod imp {
     /// `NetadrToSockadr`
     unsafe fn netadr_to_sockadr(a: *const NetAdrC, s: &mut sys::SockAddrIn) {
         *s = core::mem::zeroed();
-        s.sin_family = sys::AF_INET_FAMILY;
+        sys::set_inet_family(s);
         core::ptr::copy_nonoverlapping(a.cast::<u8>(), &mut s.sin_addr as *mut u32 as *mut u8, 4);
         s.sin_port = (*a).port;
     }
@@ -653,7 +719,7 @@ mod imp {
         let mut sadr: sys::SockAddrIn = core::mem::zeroed();
         let mut copy = [0 as c_char; 128];
 
-        sadr.sin_family = sys::AF_INET_FAMILY;
+        sys::set_inet_family(&mut sadr);
         sadr.sin_port = 0;
 
         strncpy(copy.as_mut_ptr(), s, 127);
@@ -840,7 +906,7 @@ mod imp {
         }
 
         let mut address: sys::SockAddrIn = core::mem::zeroed();
-        address.sin_family = sys::AF_INET_FAMILY;
+        sys::set_inet_family(&mut address);
 
         // `-ip` / `-bindip`, through the same COM_CheckParm the C uses.
         let mut i = COM_CheckParm(c"-ip".as_ptr());
