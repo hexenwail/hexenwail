@@ -715,6 +715,9 @@ typedef enum {
 static int notes;
 static char last_note[256];
 static void RG_NoteUnhandled (const char *what) { notes++; snprintf (last_note, sizeof last_note, "%s", what); }
+/* the sampler memo's generation (#340 P6h): a unit that changes bumps it */
+static unsigned int rg_bind_gen = 1;
+#define RG_BIND_CHANGED()	(rg_bind_gen++)
 /* the last thing printed, so a refusal can be told apart from another */
 static char last_said[512];
 static void Con_Printf (const char *fmt, ...)
