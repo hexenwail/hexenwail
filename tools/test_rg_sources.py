@@ -3583,6 +3583,86 @@ def check_p7a(root):
                  "recorded first (#340 P7a)" % tgt)
 
 
+def check_p7b(root):
+    """#340 P7b: DXIL / MSL embedded where SDL has D3D12 / Metal, the
+    device offered them, each stage handed its driver's format, and Vulkan
+    kept as the driver nobody asked to change."""
+    def code_of(rel, c=True):
+        p = root / rel
+        if not p.is_file():
+            fail("%s: missing -- the #340 P7b pins have nothing to read" % rel)
+            return ""
+        t = p.read_text(errors="replace")
+        return strip_c_comments(t) if c else t
+
+    cm = code_of("engine/CMakeLists.txt", c=False)
+    cm_nc = re.sub(r"#[^\n]*", "", cm)
+    if not re.search(r"if\s*\(\s*WIN32\s*\)\s*list\s*\(\s*APPEND\s+RG_NATIVE_KINDS\s+DXIL\s*\)\s*endif\s*\(\s*\)", cm_nc):
+        fail("engine/CMakeLists.txt: a WIN32 client must embed DXIL (RG_NATIVE_KINDS), for SDL_GPU's "
+             "D3D12 driver (#340 P7b)")
+    if not re.search(r"if\s*\(\s*APPLE\s*\)\s*list\s*\(\s*APPEND\s+RG_NATIVE_KINDS\s+MSL\s*\)\s*endif\s*\(\s*\)", cm_nc):
+        fail("engine/CMakeLists.txt: an APPLE client must embed MSL (RG_NATIVE_KINDS) (#340 P7b)")
+    if not re.search(r"if\s*\(\s*RG_NATIVE_KINDS\s*\)\s*if\s*\(\s*NOT\s+SHADERCROSS\s*\)\s*"
+                     r"string\s*\([^)]*\)\s*message\s*\(\s*FATAL_ERROR", cm_nc):
+        fail("engine/CMakeLists.txt: a client that embeds DXIL/MSL must refuse to configure without "
+             "shadercross, not ship a -gpu that cannot start its native driver (#340 P7b)")
+    if not re.search(r"-DOUT_FILE=\$\{SPIRV_GEN_C\}\s*\$\{RG_EMBED_ARGS\}", cm_nc):
+        fail("engine/CMakeLists.txt: EmbedSpirv.cmake must be handed RG_EMBED_ARGS (the DXIL_DIR / "
+             "MSL_DIR) (#340 P7b)")
+    # The embed waits for the cross step: without the edge a shader edit
+    # re-embeds the old DXIL, or races the cross step under -j.
+    if not re.search(r"OUTPUT\s+\$\{SPIRV_GEN_C\}.*?DEPENDS\s+\$\{SPIRV_STAMP\}\s*\$\{RG_EMBED_DEPENDS\}", cm_nc, re.S):
+        fail("engine/CMakeLists.txt: spirv_gen.c must DEPEND on RG_EMBED_DEPENDS (the native stamp) "
+             "(#340 P7b)")
+    if not re.search(r"set\s*\(\s*RG_EMBED_DEPENDS\s+\$\{RG_NATIVE_STAMP\}\s*\)", cm_nc):
+        fail("engine/CMakeLists.txt: RG_EMBED_DEPENDS must be the native stamp when a format is "
+             "embedded (#340 P7b)")
+
+    flake = code_of("flake.nix", c=False)
+    w = re.search(r"\n\s*win64 = pkgsCross64\.stdenv\.mkDerivation \{(.*?)\n\s*buildInputs", flake, re.S)
+    if not w or "self.packages.${system}.sdl3-shadercross" not in re.sub(r"#[^\n]*", "", w.group(1)):
+        fail("flake.nix: .#win64's nativeBuildInputs must carry sdl3-shadercross: the .exe embeds "
+             "DXIL (#340 P7b)")
+    n = re.search(r"\n\s*nixos = pkgs\.stdenv\.mkDerivation \(linuxBuildAttrs // \{(.*?)\n\s*\}\);", flake, re.S)
+    if n and "shadercross" in re.sub(r"#[^\n]*", "", n.group(1)):
+        fail("flake.nix: .#nixos takes no shadercross -- SDL on Linux has Vulkan alone, so the Linux "
+             "client embeds no DXIL/MSL (#340 P7b)")
+
+    td = body_named(root, "engine/h2shared/rg_device.c", "RG_TryDevice") or ""
+    for prop, bit in (("DXIL", "SDL_GPU_SHADERFORMAT_DXIL"), ("MSL", "SDL_GPU_SHADERFORMAT_MSL")):
+        if not re.search(r"SDL_PROP_GPU_DEVICE_CREATE_SHADERS_%s_BOOLEAN\s*,\s*\(\s*fmts\s*&\s*%s\s*\)\s*!=\s*0"
+                         % (prop, bit), td):
+            fail("rg_device.c: RG_TryDevice must offer SDL %s exactly when the binary embeds it "
+                 "(RG_EmbeddedFormats) (#340 P7b)" % prop)
+    cd = body_named(root, "engine/h2shared/rg_device.c", "RG_CreateDevice") or ""
+    pol = re.sub(r"\s+", "", cd)
+    if "COM_CheckParm(\"-gpudriver\")" not in pol or \
+            "rg_dev=RG_TryDevice(driver?driver:\"vulkan\",debug,software);" not in pol:
+        fail("rg_device.c: the device must be the driver asked for (-gpudriver or the hint), else "
+             "Vulkan (#340 P7b)")
+    if re.search(r"RG_TryDevice\(NULL,", pol):
+        fail("rg_device.c: no SDL-picked fallback -- asked for nothing, a machine without Vulkan "
+             "falls back to GL, not to D3D12, which draws no world until P7c (#340 P7b)")
+    if not re.search(r"if\(driver&&hint&&\*hint&&SDL_strcasecmp\(driver,hint\)\)\{[^}]*returnfalse;", pol):
+        fail("rg_device.c: -gpudriver and SDL_GPU_DRIVER disagreeing must be refused -- SDL ranks the "
+             "hint above the name property and would swap silently (#340 P7b)")
+    if not re.search(r"if\(rg_dev&&driver&&SDL_strcasecmp\(SDL_GetGPUDeviceDriver\(rg_dev\),driver\)\)\{"
+                     r"[^}]*SDL_DestroyGPUDevice\(rg_dev\);rg_dev=NULL;returnfalse;", pol):
+        fail("rg_device.c: a device on another driver than the one asked for must be refused "
+             "(#340 P7b)")
+
+    sh = "engine/h2shared/rg_shader.c"
+    for fn in ("RG_MakeShader", "RG_MakeCompute"):
+        b = re.sub(r"\s+", "", body_named(root, sh, fn) or "")
+        if b and not ("ci.format=rg_fmt;" in b and "ci.entrypoint=entry;" in b and "RG_NativeBlob(" in b):
+            fail("%s: %s must hand SDL the driver's format (rg_fmt, RG_NativeBlob's code and entry "
+                 "point), reflecting the SPIR-V either way (#340 P7b)" % (sh, fn))
+    nb = body_named(root, sh, "RG_NativeBlob") or ""
+    if not re.search(r'SDL_GPU_SHADERFORMAT_MSL\s*\)\s*\?\s*"main0"\s*:\s*"main"', nb):
+        fail("%s: RG_NativeBlob: MSL's entry point is main0 (SPIRV-Cross renames main), DXIL's and "
+             "SPIR-V's main (#340 P7b)" % sh)
+
+
 def check_p6c(root):
     """#340 P6c: MRT and OIT (r_oit 1 and 2) under -gpu, no MSAA."""
     def code_of(rel):
@@ -5624,6 +5704,7 @@ def main(argv=None):
     check_p6c(root)
     check_compute_waits(root)
     check_p7a(root)
+    check_p7b(root)
     nfiles = 0
     rg_files = []
     for p in sorted(eng.rglob("*")):

@@ -23,6 +23,22 @@
  * with -- the drift embedding exists to rule out -- and behind it they could
  * never be reached, since the table always has the probe blob.
  *
+ * WHICH FORMAT SDL IS HANDED (#340 P7b).  The device's driver decides:
+ * SPIR-V for Vulkan, DXIL for D3D12, MSL for Metal.  A Windows build embeds
+ * each row's DXIL beside its SPIR-V, an Apple build its MSL (shadercross
+ * translations of the same module, EmbedSpirv.cmake); a Linux build, whose
+ * SDL has Vulkan alone, neither.  Under -gpushaders the native blob is
+ * <dir>/<blob>.dxil or .msl beside <dir>/<blob>.vk.spv.  The build keeps
+ * them apart (generated/spirv, and generated/cross from `make
+ * shaders_cross`), so copy both into one directory.  A directory without the
+ * driver's format falls back to the embedded table whole, and a native blob
+ * older than its .vk.spv is refused.  The SPIR-V is
+ * what is reflected whatever SDL is handed: shadercross keeps its set and
+ * binding numbering as SDL's D3D12 register spaces and Metal slots, so the
+ * counts and slots read from it are the native blob's too.  A driver whose
+ * format this run's source lacks fails RG_Shader_Init, and RG_CreateDevice
+ * then refuses -gpu.
+ *
  * Each blob is reflected here as it loads: the sampler and uniform-block
  * bindings, with their names, read from the SPIR-V itself.  The sampler and
  * uniform-buffer counts are checked against gl_progid_refl.h, which the
@@ -50,8 +66,15 @@
 /* This run's blob source (see the top): a -gpushaders directory, or the
  * embedded table. */
 static char		rg_spvdir[MAX_OSPATH];
-static char		rg_spvsource[MAX_OSPATH + 32];
+static char		rg_spvsource[MAX_OSPATH + 64];
 static qboolean		rg_spv_fromdir, rg_spv_found;
+
+/* The format SDL is handed (#340 P7b), picked by the driver the device
+ * started on: SPIR-V for Vulkan, DXIL for D3D12, MSL for Metal.  Whatever it
+ * is, the SPIR-V is still what each stage is reflected from -- the DXIL and
+ * MSL are shadercross's translation of that same module, so its bindings
+ * and counts are theirs. */
+static SDL_GPUShaderFormat	rg_fmt = SDL_GPU_SHADERFORMAT_SPIRV;
 
 /* One allocation per program: a recorded draw holds its rgprog_t * until
  * the segment replays, and a program created mid-frame must not move it. */
@@ -93,6 +116,74 @@ static const rg_spirv_t *RG_EmbeddedBlob (const char *blob)
 	return NULL;
 }
 
+SDL_GPUShaderFormat RG_EmbeddedFormats (void)
+{
+	const rg_spirv_t	*e = RG_EmbeddedBlob (RG_PROBE_BLOB);
+	SDL_GPUShaderFormat	f = SDL_GPU_SHADERFORMAT_SPIRV;
+
+	/* EmbedSpirv.cmake gives every row a format or none of them. */
+	if (e && e->dxil)
+		f |= SDL_GPU_SHADERFORMAT_DXIL;
+	if (e && e->msl)
+		f |= SDL_GPU_SHADERFORMAT_MSL;
+	return f;
+}
+
+static const char *RG_FormatExt (SDL_GPUShaderFormat f)
+{
+	switch (f)
+	{
+	case SDL_GPU_SHADERFORMAT_DXIL:	return "dxil";
+	case SDL_GPU_SHADERFORMAT_MSL:	return "msl";
+	default:			return "vk.spv";
+	}
+}
+
+/* The device's driver's format, and whether this run's source has it for
+ * the probe blob: a D3D12 device with no DXIL can build no program. */
+static qboolean RG_PickFormat (void)
+{
+	const char		*d = RG_DriverName ();
+	const rg_spirv_t	*e;
+	char			path[MAX_OSPATH];
+	FILE			*f;
+
+	if (!strcmp (d, "direct3d12"))
+		rg_fmt = SDL_GPU_SHADERFORMAT_DXIL;
+	else if (!strcmp (d, "metal"))
+		rg_fmt = SDL_GPU_SHADERFORMAT_MSL;
+	else
+		rg_fmt = SDL_GPU_SHADERFORMAT_SPIRV;
+	if (rg_fmt == SDL_GPU_SHADERFORMAT_SPIRV)
+		return true;
+	if (rg_spv_fromdir)
+	{
+		q_snprintf (path, sizeof(path), "%s/%s.%s", rg_spvdir, RG_PROBE_BLOB, RG_FormatExt (rg_fmt));
+		f = fopen (path, "rb");
+		if (f)
+		{
+			fclose (f);
+			return true;
+		}
+		/* As a directory without the .vk.spv is: the whole run takes the
+		 * embedded table, never the directory's SPIR-V with the table's
+		 * DXIL, which could be two different builds of a stage. */
+		Con_SafePrintf ("SDL_GPU: -gpushaders %s has no %s.%s for %s; using the embedded blobs\n",
+				rg_spvdir, RG_PROBE_BLOB, RG_FormatExt (rg_fmt), d);
+		rg_spv_fromdir = false;
+		q_snprintf (rg_spvsource, sizeof(rg_spvsource), "the embedded table (%d blobs)",
+			    rg_spirv_count);
+	}
+	e = RG_EmbeddedBlob (RG_PROBE_BLOB);
+	if (!e || !(rg_fmt == SDL_GPU_SHADERFORMAT_DXIL ? e->dxil : e->msl))
+	{
+		Con_SafePrintf ("SDL_GPU: this build embeds no %s shaders for %s\n",
+				RG_FormatExt (rg_fmt), d);
+		return false;
+	}
+	return true;
+}
+
 static void RG_FindShaders (void)
 {
 	int	i;
@@ -116,6 +207,9 @@ static void RG_FindShaders (void)
 		q_snprintf (rg_spvsource, sizeof(rg_spvsource), "the embedded table (%d blobs)",
 			    rg_spirv_count);
 	}
+	else
+		Con_SafePrintf ("SDL_GPU: the embedded table has no %s, and no -gpushaders <dir> "
+				"holding %s.vk.spv was given\n", RG_PROBE_BLOB, RG_PROBE_BLOB);
 }
 
 const char *RG_ShaderSource (void)
@@ -608,6 +702,56 @@ static const void *RG_LoadBlob (const char *blob, size_t *size, void **owned)
 	return e->code;
 }
 
+/* What SDL is handed for `blob` in this run's format (#340 P7b): the SPIR-V
+ * itself for Vulkan, else the row's DXIL or MSL, or <dir>/<blob>.dxil|.msl
+ * under -gpushaders.  NULL, said, when there is none. */
+static const void *RG_NativeBlob (const char *blob, const void *spirv, size_t spirv_size,
+				  size_t *size, void **owned, const char **entry)
+{
+	char			path[MAX_OSPATH];
+	const rg_spirv_t	*e;
+	qboolean		dxil = (rg_fmt == SDL_GPU_SHADERFORMAT_DXIL);
+
+	*owned = NULL;
+	/* SPIRV-Cross renames an MSL entry point named main (a reserved name
+	 * there) to main0; DXIL keeps it. */
+	*entry = (rg_fmt == SDL_GPU_SHADERFORMAT_MSL) ? "main0" : "main";
+	if (rg_fmt == SDL_GPU_SHADERFORMAT_SPIRV)
+	{
+		*size = spirv_size;
+		return spirv;
+	}
+	if (rg_spv_fromdir)
+	{
+		char		spv[MAX_OSPATH];
+		SDL_PathInfo	ni, si;
+
+		q_snprintf (path, sizeof(path), "%s/%s.%s", rg_spvdir, blob, RG_FormatExt (rg_fmt));
+		q_snprintf (spv, sizeof(spv), "%s/%s.vk.spv", rg_spvdir, blob);
+		/* The stage is reflected from the .vk.spv and created from this:
+		 * one older than the other is a stage edited and only half rebuilt,
+		 * whose counts and bytecode disagree. */
+		if (SDL_GetPathInfo (path, &ni) && SDL_GetPathInfo (spv, &si) && ni.modify_time < si.modify_time)
+		{
+			Con_Printf ("SDL_GPU: %s is older than %s.vk.spv; rebuild it (make shaders_cross)\n",
+				    path, blob);
+			return NULL;
+		}
+		*owned = SDL_LoadFile (path, size);
+		if (!*owned)
+			Con_Printf ("SDL_GPU: cannot read %s (%s)\n", path, SDL_GetError ());
+		return *owned;
+	}
+	e = RG_EmbeddedBlob (blob);
+	if (!e || !(dxil ? e->dxil : e->msl))
+	{
+		Con_Printf ("SDL_GPU: %s.%s is not in the embedded table\n", blob, RG_FormatExt (rg_fmt));
+		return NULL;
+	}
+	*size = dxil ? e->dxil_size : e->msl_size;
+	return dxil ? e->dxil : e->msl;
+}
+
 /* Reflect a stage and hold it to the counts this binary was built with. */
 static qboolean RG_CheckStage (rprog_id_t id, int stage, const void *code, size_t size,
 			       int sampler_set, int ubo_set, int rw_set, rgstage_t *out)
@@ -747,9 +891,10 @@ static SDL_GPUShader *RG_MakeShader (rprog_id_t id, int stage, SDL_GPUShaderStag
 	const char		*blob = R_Program_Blob (id, stage);
 	SDL_GPUShaderCreateInfo	ci;
 	SDL_GPUShader		*sh;
-	size_t			size;
-	void			*owned;
-	const void		*code = RG_LoadBlob (blob, &size, &owned);
+	size_t			size, nsize;
+	void			*owned, *nowned;
+	const char		*entry;
+	const void		*code = RG_LoadBlob (blob, &size, &owned), *native;
 
 	if (!code)
 		return NULL;
@@ -760,11 +905,17 @@ static SDL_GPUShader *RG_MakeShader (rprog_id_t id, int stage, SDL_GPUShaderStag
 		SDL_free (owned);
 		return NULL;
 	}
+	native = RG_NativeBlob (blob, code, size, &nsize, &nowned, &entry);
+	if (!native)
+	{
+		SDL_free (owned);
+		return NULL;
+	}
 	SDL_zero (ci);
-	ci.code = (const Uint8 *) code;
-	ci.code_size = size;
-	ci.entrypoint = "main";
-	ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+	ci.code = (const Uint8 *) native;
+	ci.code_size = nsize;
+	ci.entrypoint = entry;
+	ci.format = rg_fmt;
 	ci.stage = kind;
 	ci.num_samplers = refl->samplers;
 	ci.num_storage_textures = refl->ro_storage_textures;
@@ -773,6 +924,7 @@ static SDL_GPUShader *RG_MakeShader (rprog_id_t id, int stage, SDL_GPUShaderStag
 	sh = SDL_CreateGPUShader (rg_dev, &ci);
 	if (!sh)
 		Con_Printf ("SDL_GPU: shader %s failed (%s)\n", blob, SDL_GetError ());
+	SDL_free (nowned);
 	SDL_free (owned);
 	return sh;
 }
@@ -783,9 +935,10 @@ static SDL_GPUComputePipeline *RG_MakeCompute (rprog_id_t id, rgstage_t *out)
 	const char			*blob = R_Program_Blob (id, RPROG_STAGE_COMPUTE);
 	SDL_GPUComputePipelineCreateInfo ci;
 	SDL_GPUComputePipeline		*cp;
-	size_t				size;
-	void				*owned;
-	const void			*code = RG_LoadBlob (blob, &size, &owned);
+	size_t				size, nsize;
+	void				*owned, *nowned;
+	const char			*entry;
+	const void			*code = RG_LoadBlob (blob, &size, &owned), *native;
 
 	if (!code)
 		return NULL;
@@ -796,11 +949,17 @@ static SDL_GPUComputePipeline *RG_MakeCompute (rprog_id_t id, rgstage_t *out)
 		SDL_free (owned);
 		return NULL;
 	}
+	native = RG_NativeBlob (blob, code, size, &nsize, &nowned, &entry);
+	if (!native)
+	{
+		SDL_free (owned);
+		return NULL;
+	}
 	SDL_zero (ci);
-	ci.code = (const Uint8 *) code;
-	ci.code_size = size;
-	ci.entrypoint = "main";
-	ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+	ci.code = (const Uint8 *) native;
+	ci.code_size = nsize;
+	ci.entrypoint = entry;
+	ci.format = rg_fmt;
 	ci.num_samplers = refl->samplers;
 	ci.num_readonly_storage_textures = refl->ro_storage_textures;
 	ci.num_readonly_storage_buffers = refl->ro_storage_buffers;
@@ -813,6 +972,7 @@ static SDL_GPUComputePipeline *RG_MakeCompute (rprog_id_t id, rgstage_t *out)
 	cp = SDL_CreateGPUComputePipeline (rg_dev, &ci);
 	if (!cp)
 		Con_Printf ("SDL_GPU: compute pipeline %s failed (%s)\n", blob, SDL_GetError ());
+	SDL_free (nowned);
 	SDL_free (owned);
 	return cp;
 }
@@ -969,7 +1129,17 @@ void RG_ProgramSamplerUnit (GLuint program, const char *name, GLint unit)
 
 void RG_Shader_Init (void)
 {
+	size_t	n;
+
 	RG_FindShaders ();
+	if (rg_spv_found && !RG_PickFormat ())
+		rg_spv_found = false;
+	if (rg_spv_found && rg_fmt != SDL_GPU_SHADERFORMAT_SPIRV)
+	{
+		n = strlen (rg_spvsource);
+		q_snprintf (rg_spvsource + n, sizeof(rg_spvsource) - n, ", %s for %s",
+			    rg_fmt == SDL_GPU_SHADERFORMAT_DXIL ? "DXIL" : "MSL", RG_DriverName ());
+	}
 }
 
 void RG_Shader_Shutdown (void)
