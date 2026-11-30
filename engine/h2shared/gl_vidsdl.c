@@ -1567,10 +1567,140 @@ static float VID_RefreshDelta (float have, float want)
 	return (d < 0.0f) ? -d : d;
 }
 
+/* vid_config_fscr applied to the window, for modelist[modenum]: 2 the
+ * exclusive mode of that size (borderless where the display has none), 1
+ * borderless at the desktop size, 0 windowed.  VID_SetMode's, on a window
+ * it has just made, and vid_restart's under -gpu, on the window SDL_GPU
+ * already claimed (#340), which may be fullscreen from before: 0 leaves it. */
+static void VID_ApplyFullscreen (int modenum)
+{
+	SDL_DisplayID	display_id;
+
+	/* SDL's offscreen driver has no display to fill, and its EGL surface
+	 * keeps the size it was created at while a fullscreen switch still
+	 * reports the "desktop" size (1024x768): the frame then drew into a
+	 * 640x480 corner of what the engine believed was 1024x768, and
+	 * `screenshot` read back the whole of it, garbage included.  Headless
+	 * runs stay windowed.  GitHub #401. */
+#ifdef __EMSCRIPTEN__
+	/* In the browser the page owns the canvas: its size, through
+	 * Hexenwail_ResizeCanvas, and fullscreen, on the stage element that also
+	 * carries the touch controls.  SDL3's Emscripten backend implements a
+	 * fullscreen window as "fill document" -- it moves the canvas to <body>,
+	 * fixes it over the whole window and hides every other element -- which
+	 * took the page's bar and drawer away for as long as the game ran. */
+	if (vid_config_fscr.integer != 0)
+	{
+		Con_SafePrintf ("browser: the page owns fullscreen; running windowed\n");
+	}
+	else
+#endif
+	if (vid_config_fscr.integer != 0 && SDL_GetCurrentVideoDriver () &&
+	    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
+	{
+		Con_SafePrintf ("offscreen video driver: running windowed\n");
+	}
+	// Handle fullscreen modes after window creation
+	else if (vid_config_fscr.integer == 2)
+	{
+		// Exclusive fullscreen: find matching SDL display mode
+		display_id = SDL_GetDisplayForWindow(window);
+		{
+			int num_modes = 0;
+			SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(display_id, &num_modes);
+			SDL_DisplayMode *best = NULL;
+			if (modes)
+			{
+				int j;
+				/* SDL lists modes highest-refresh-first, so the first
+				 * match is already the best one when the player has
+				 * expressed no preference.  vid_refreshrate > 0 asks
+				 * for a specific rate: take the nearest advertised,
+				 * because an exact-match requirement would silently
+				 * drop the whole request to borderless on a panel
+				 * reporting 59.94 for what its box calls 60. */
+				float want = vid_refreshrate.value;
+				for (j = 0; j < num_modes; j++)
+				{
+					if (modes[j]->w != modelist[modenum].width ||
+					    modes[j]->h != modelist[modenum].height)
+						continue;
+					if (!best)
+					{
+						best = modes[j];
+						if (want <= 0.0f)
+							break;
+						continue;
+					}
+					if (VID_RefreshDelta(modes[j]->refresh_rate, want) <
+					    VID_RefreshDelta(best->refresh_rate, want))
+						best = modes[j];
+				}
+				if (best)
+					SDL_SetWindowFullscreenMode(window, best);
+				else
+					SDL_SetWindowFullscreenMode(window, NULL); /* fallback to borderless */
+				SDL_free(modes);
+			}
+		}
+		SDL_SetWindowFullscreen(window, true);
+		SDL_SyncWindow(window);
+	}
+	else if (vid_config_fscr.integer == 1)
+	{
+		// Borderless fullscreen: desktop resolution
+		SDL_SetWindowFullscreenMode(window, NULL);
+		SDL_SetWindowFullscreen(window, true);
+		SDL_SyncWindow(window);
+	}
+	else if (vid_config_fscr.integer == 0 && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
+	{
+		SDL_SetWindowFullscreen(window, false);
+		SDL_SyncWindow(window);
+	}
+}
+
+/* What the window came out as, adopted: the drawable's pixel size (SDL3
+ * HiDPI: not the logical size), the mode, fullscreen or not, the refresh
+ * rate, vid.* and the console width.  After VID_SetMode makes a window, and
+ * after vid_restart changes one under -gpu (#340). */
+static void VID_AdoptWindowSize (int modenum)
+{
+	int	drawable_w, drawable_h, is_fullscreen;
+
+	is_fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
+
+	/* Use drawable pixel size for rendering dimensions.
+	 * SDL3 HiDPI: logical size can differ from actual framebuffer size. */
+	SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
+	WRWidth = drawable_w;
+	WRHeight = drawable_h;
+
+	// set vid_modenum properly and adjust other vars
+	vid_modenum = modenum;
+	modestate = (is_fullscreen) ? MS_FULLDIB : MS_WINDOWED;
+	Cvar_SetValueQuick (&vid_config_glx, WRWidth);
+	Cvar_SetValueQuick (&vid_config_gly, WRHeight);
+	if (!is_fullscreen && vid_config_fscr.integer != 0)
+		Cvar_SetValueQuick (&vid_config_fscr, 0);
+	/* Report the rate we ended up on, not the one that was asked for.  The
+	 * mode list carries no refresh rate, so SDL is the only source. */
+	{
+		const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode (SDL_GetDisplayForWindow (window));
+		if (dm && dm->refresh_rate > 0.0f)
+			Cvar_SetValueQuick (&vid_refreshrate, (float)(int)(dm->refresh_rate + 0.5f));
+	}
+	vid.width = vid.conwidth = WRWidth;
+	vid.height = vid.conheight = WRHeight;
+	VID_RecalcInterfaceSize ();
+
+	// setup the effective console width
+	VID_ConWidth(modenum);
+}
+
 static qboolean VID_SetMode (int modenum)
 {
-	int	i, is_fullscreen;
-	SDL_DisplayID	display_id;
+	int	i;
 	int	screen_w, screen_h, drawable_w, drawable_h;
 	int	scaling_factor = 100;
 
@@ -1659,83 +1789,7 @@ static qboolean VID_SetMode (int modenum)
 	if (scaling_factor != 100)
 		Con_Printf ("High DPI scaling in effect! (%d%%)\n", scaling_factor);
 
-	/* SDL's offscreen driver has no display to fill, and its EGL surface
-	 * keeps the size it was created at while a fullscreen switch still
-	 * reports the "desktop" size (1024x768): the frame then drew into a
-	 * 640x480 corner of what the engine believed was 1024x768, and
-	 * `screenshot` read back the whole of it, garbage included.  Headless
-	 * runs stay windowed.  GitHub #401. */
-#ifdef __EMSCRIPTEN__
-	/* In the browser the page owns the canvas: its size, through
-	 * Hexenwail_ResizeCanvas, and fullscreen, on the stage element that also
-	 * carries the touch controls.  SDL3's Emscripten backend implements a
-	 * fullscreen window as "fill document" -- it moves the canvas to <body>,
-	 * fixes it over the whole window and hides every other element -- which
-	 * took the page's bar and drawer away for as long as the game ran. */
-	if (vid_config_fscr.integer != 0)
-	{
-		Con_SafePrintf ("browser: the page owns fullscreen; running windowed\n");
-	}
-	else
-#endif
-	if (vid_config_fscr.integer != 0 && SDL_GetCurrentVideoDriver () &&
-	    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
-	{
-		Con_SafePrintf ("offscreen video driver: running windowed\n");
-	}
-	// Handle fullscreen modes after window creation
-	else if (vid_config_fscr.integer == 2)
-	{
-		// Exclusive fullscreen: find matching SDL display mode
-		display_id = SDL_GetDisplayForWindow(window);
-		{
-			int num_modes = 0;
-			SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(display_id, &num_modes);
-			SDL_DisplayMode *best = NULL;
-			if (modes)
-			{
-				int j;
-				/* SDL lists modes highest-refresh-first, so the first
-				 * match is already the best one when the player has
-				 * expressed no preference.  vid_refreshrate > 0 asks
-				 * for a specific rate: take the nearest advertised,
-				 * because an exact-match requirement would silently
-				 * drop the whole request to borderless on a panel
-				 * reporting 59.94 for what its box calls 60. */
-				float want = vid_refreshrate.value;
-				for (j = 0; j < num_modes; j++)
-				{
-					if (modes[j]->w != modelist[modenum].width ||
-					    modes[j]->h != modelist[modenum].height)
-						continue;
-					if (!best)
-					{
-						best = modes[j];
-						if (want <= 0.0f)
-							break;
-						continue;
-					}
-					if (VID_RefreshDelta(modes[j]->refresh_rate, want) <
-					    VID_RefreshDelta(best->refresh_rate, want))
-						best = modes[j];
-				}
-				if (best)
-					SDL_SetWindowFullscreenMode(window, best);
-				else
-					SDL_SetWindowFullscreenMode(window, NULL); /* fallback to borderless */
-				SDL_free(modes);
-			}
-		}
-		SDL_SetWindowFullscreen(window, true);
-		SDL_SyncWindow(window);
-	}
-	else if (vid_config_fscr.integer == 1)
-	{
-		// Borderless fullscreen: desktop resolution
-		SDL_SetWindowFullscreenMode(window, NULL);
-		SDL_SetWindowFullscreen(window, true);
-		SDL_SyncWindow(window);
-	}
+	VID_ApplyFullscreen (modenum);
 
 #ifdef USE_SDL_GPU
 	if (vid_gpu_try)
@@ -1780,34 +1834,7 @@ static qboolean VID_SetMode (int modenum)
 
 	VID_ApplyVSync();
 
-	is_fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
-
-	/* Use drawable pixel size for rendering dimensions.
-	 * SDL3 HiDPI: logical size can differ from actual framebuffer size. */
-	SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
-	WRWidth = drawable_w;
-	WRHeight = drawable_h;
-
-	// set vid_modenum properly and adjust other vars
-	vid_modenum = modenum;
-	modestate = (is_fullscreen) ? MS_FULLDIB : MS_WINDOWED;
-	Cvar_SetValueQuick (&vid_config_glx, WRWidth);
-	Cvar_SetValueQuick (&vid_config_gly, WRHeight);
-	if (!is_fullscreen && vid_config_fscr.integer != 0)
-		Cvar_SetValueQuick (&vid_config_fscr, 0);
-	/* Report the rate we ended up on, not the one that was asked for.  The
-	 * mode list carries no refresh rate, so SDL is the only source. */
-	{
-		const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode (SDL_GetDisplayForWindow (window));
-		if (dm && dm->refresh_rate > 0.0f)
-			Cvar_SetValueQuick (&vid_refreshrate, (float)(int)(dm->refresh_rate + 0.5f));
-	}
-	vid.width = vid.conwidth = WRWidth;
-	vid.height = vid.conheight = WRHeight;
-	VID_RecalcInterfaceSize ();
-
-	// setup the effective console width
-	VID_ConWidth(modenum);
+	VID_AdoptWindowSize (modenum);
 
 	SDL_GL_GetAttribute(SDL_GL_BUFFER_SIZE, &i);
 	Con_SafePrintf ("Video Mode Set : %dx%dx%d\n", modelist[modenum].width, modelist[modenum].height, i);
@@ -2782,19 +2809,39 @@ static void VID_ChangeVideoMode (int newmode)
 	VID_ShiftPalette(NULL);
 }
 
+#ifdef USE_SDL_GPU
+/* vid_restart under -gpu (#340; decision 5's "restart-only" was about
+ * switching backends, which still is).  There is no context to rebuild: the
+ * mode is the window's.  Its size and fullscreen change on the window SDL_GPU
+ * already claimed; the swapchain follows the window (SDL re-creates it at the
+ * next acquire), the scene targets follow the drawable each frame
+ * (RG_BeginFrame's RGF_EnsureScene), and the post-process chain rebuilds when
+ * the size it is asked for differs (GL_PostProcess_Begin3D) -- the same path
+ * the browser's live canvas resize takes.  Textures, buffers, pipelines and
+ * the pre-warm list are untouched. */
+static void VID_ChangeVideoMode_GPU (int newmode)
+{
+	if (!window)
+		return;
+	if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
+	{
+		/* a size is a windowed size; fullscreen is re-entered below */
+		SDL_SetWindowFullscreen(window, false);
+		SDL_SyncWindow(window);
+	}
+	SDL_SetWindowSize(window, modelist[newmode].width, modelist[newmode].height);
+	SDL_SyncWindow(window);
+	VID_ApplyFullscreen (newmode);
+	VID_AdoptWindowSize (newmode);
+	vid.recalc_refdef = 1;
+	Con_SafePrintf ("Video Mode Set : %dx%d (SDL_GPU: the window changed, nothing rebuilt)\n",
+			WRWidth, WRHeight);
+}
+#endif
+
 static void VID_Restart_f (void)
 {
 	int	newmode;
-
-#ifdef USE_SDL_GPU
-	/* VID_ChangeVideoMode tears down and rebuilds a GL context; SDL_GPU
-	 * mode has none, and switching backends is restart-only (#340). */
-	if (R_GPU())
-	{
-		Con_Printf ("vid_restart is not available under -gpu yet; restart the engine\n");
-		return;
-	}
-#endif
 
 	if (vid_locked)
 	{
@@ -2833,6 +2880,11 @@ static void VID_Restart_f (void)
 	}
 
 	Con_Printf ("Re-initializing video:\n");
+#ifdef USE_SDL_GPU
+	if (R_GPU())
+		VID_ChangeVideoMode_GPU (newmode);
+	else
+#endif
 	VID_ChangeVideoMode (newmode);
 	VID_SyncCvars ();
 }

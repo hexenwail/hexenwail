@@ -58,7 +58,7 @@ The first five are provisional: the code is built on them, and any of them can s
 1. **Handles:** GL-shaped handles and enums are the backend's vocabulary.
 2. **Null-GL safety net:** a generated null-GL stub table, which feeds `gpu_unrouted`.
 3. **Software Vulkan:** `gpu_allow_software` is test-only, default 0.
-5. **Switching:** `-gpu` is restart-only.
+5. **Switching:** `-gpu` is restart-only: switching between GL and SDL_GPU needs an engine restart. A mode change under `-gpu` does not: `vid_restart` changes the window's size and fullscreen in place, nothing torn down (`VID_ChangeVideoMode_GPU`).
 9. **Y orientation:** handled by negating `gl_Position.y` under `VULKAN` (`--invert-y` does nothing for GLSL).
 
 Settled:
@@ -112,7 +112,7 @@ Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
    | P4 | Post-process |
    | P5 | Compute and storage |
    | P6 | Shadows, OIT, MSAA |
-   | P7 | ~~P7a readbacks~~, ~~P7b DXIL / MSL and `-gpudriver`~~, ~~P7c integer textures as storage textures~~, ~~pipeline pre-warm (decision 7)~~, ~~per-draw cost round 1~~: all done (#592-#595). Left: #103 renderer menu (a visible change, needs the maintainer's go-ahead); D3D12 confirmed on Windows hardware (only Wine/vkd3d so far), then D3D12 as the fallback when Vulkan cannot start; Metal: macOS is now configured to render through SDL_GPU's Metal driver only (`RG_ONLY`: the desktop tier, `-gpu` always on, starting on Metal, a device that will not start fatal; the `macos-metal` CI job builds it), never yet compiled or run on a Mac; square particles on D3D12 (no point size); per-draw cost round 2 (`RG_Res_ForDraw` / `RGF_RecordStage`, ~10% of a brush-heavy frame); `-gpu` on `vid_restart` (decision 5) |
+   | P7 | ~~P7a readbacks~~, ~~P7b DXIL / MSL and `-gpudriver`~~, ~~P7c integer textures as storage textures~~, ~~pipeline pre-warm (decision 7)~~, ~~per-draw cost round 1~~: all done (#592-#595). Since: ~~#103 renderer menu~~ (#609: OpenGL, Vulkan, Direct3D 12 on Windows, from `r_renderer` at the next start); ~~D3D12 as the fallback when Vulkan cannot start~~ (#603); ~~square particles on D3D12~~ (#606: quads two pixels across); ~~per-draw cost rounds 2-3~~ (#602, #608: multi-draw runs, one indirect draw each); ~~`-gpu` on `vid_restart` (decision 5)~~ (#607: the window in place); Metal: macOS renders through SDL_GPU's Metal driver only (#605, `RG_ONLY`), built by the `macos-metal` CI job, never yet run on a Mac. Left: D3D12 confirmed on Windows hardware (only Wine/vkd3d so far); Metal run on a Mac |
 
 ## Verification habits that held
 

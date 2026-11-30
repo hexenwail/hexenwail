@@ -3650,6 +3650,31 @@ def check_renderer_menu(root):
              "(#103)" % mn)
 
 
+def check_vid_restart_gpu(root):
+    """vid_restart under -gpu (#340, decision 5): the window's size and
+    fullscreen changed in place, nothing torn down, no GL touched."""
+    vs = "engine/h2shared/gl_vidsdl.c"
+    if not (root / vs).is_file():
+        fail("%s: missing -- the vid_restart pins have nothing to read" % vs)
+        return
+    rf = squash(body_named(root, vs, "VID_Restart_f") or "")
+    if "#ifdefUSE_SDL_GPUif(R_GPU())VID_ChangeVideoMode_GPU(newmode);else#endifVID_ChangeVideoMode(newmode);" not in rf:
+        fail("%s: VID_Restart_f must take VID_ChangeVideoMode_GPU under -gpu and VID_ChangeVideoMode otherwise "
+             "(#340)" % vs)
+    if "notavailableunder-gpu" in rf:
+        fail("%s: VID_Restart_f refuses -gpu again (#340)" % vs)
+    g = squash(body_named(root, vs, "VID_ChangeVideoMode_GPU") or "")
+    if "VID_ApplyFullscreen(newmode);VID_AdoptWindowSize(newmode);vid.recalc_refdef=1;" not in g:
+        fail("%s: VID_ChangeVideoMode_GPU must apply the fullscreen and adopt the size through the helpers "
+             "VID_SetMode uses (#340)" % vs)
+    if re.search(r"SDL_GL_|GL_OpenLibrary|SDL_DestroyWindow|_Shutdown\(|ContextLost", g):
+        fail("%s: VID_ChangeVideoMode_GPU must tear nothing down and touch no GL: the window SDL_GPU claimed "
+             "stays (#340)" % vs)
+    sm = squash(body_named(root, vs, "VID_SetMode") or "")
+    if "VID_ApplyFullscreen(modenum);" not in sm or "VID_AdoptWindowSize(modenum);" not in sm:
+        fail("%s: VID_SetMode must use the same two helpers, so the two paths cannot drift (#340)" % vs)
+
+
 def check_p7b(root):
     """#340 P7b: DXIL / MSL embedded where SDL has D3D12 / Metal, the
     device offered them, each stage handed its driver's format, and Vulkan
@@ -6337,6 +6362,7 @@ def main(argv=None):
     check_p7a(root)
     check_p7b(root)
     check_renderer_menu(root)
+    check_vid_restart_gpu(root)
     check_p7c(root)
     check_prewarm(root)
     nfiles = 0
