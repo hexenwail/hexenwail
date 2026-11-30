@@ -619,6 +619,13 @@ jobs:
       - name: SDL_GPU per-draw cost cuts
         run: python3 tools/test_rg_drawcost.py
 
+      # A paused raindrop holds still: the rain step cancels only in exact
+      # arithmetic, so r_part.c runs it only when frametime is not 0, and the
+      # collision test still runs.  The GL-against--gpu particle sweeps spawn
+      # their fixture paused, and drifting drops flipped their checks (#340).
+      - name: Paused raindrops hold still
+        run: python3 tools/test_paused_rain.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all

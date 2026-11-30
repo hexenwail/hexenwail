@@ -2287,18 +2287,28 @@ void R_UpdateParticles (void)
 
 		if (p->type == pt_rain)
 		{
-			vel0 = p->vel[0]*.001;
-			vel1 = p->vel[1]*.001;
-			vel2 = p->vel[2]*.001;
-			for (i = 0; i < 4; i++)
+			/* Not while paused (frametime 0): four steps of vel * .001 and
+			 * one of vel * -.004 cancel only in exact arithmetic, so each
+			 * paused frame left a float residue, and a drop drifted by
+			 * however many frames the pause lasted -- the GL-against--gpu
+			 * particle sweeps then compared raindrops a fraction of a pixel
+			 * apart run to run (#340).  The collision test below still
+			 * runs, paused or not. */
+			if (frametime != 0.0f)
 			{
-				p->org[0] += vel0;
-				p->org[1] += vel1;
-				p->org[2] += vel2;
+				vel0 = p->vel[0]*.001;
+				vel1 = p->vel[1]*.001;
+				vel2 = p->vel[2]*.001;
+				for (i = 0; i < 4; i++)
+				{
+					p->org[0] += vel0;
+					p->org[1] += vel1;
+					p->org[2] += vel2;
+				}
+				p->org[0] += p->vel[0] * (frametime - .004);
+				p->org[1] += p->vel[1] * (frametime - .004);
+				p->org[2] += p->vel[2] * (frametime - .004);
 			}
-			p->org[0] += p->vel[0] * (frametime - .004);
-			p->org[1] += p->vel[1] * (frametime - .004);
-			p->org[2] += p->vel[2] * (frametime - .004);
 
 			/* Stop at the first solid the drop lands in, rather than
 			 * sailing through it.  A point test, like the one snow does:
