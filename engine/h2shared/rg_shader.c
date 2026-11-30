@@ -505,6 +505,20 @@ static qboolean RG_Reflect (const Uint32 *w, size_t nwords, int sampler_set, int
 			s->type = RG_ImageType (img->a, img->b);
 			s->sclass = (img->d < bound && ids[img->d].op == SPV_OpTypeInt)
 				    ? (ids[img->d].b ? RG_SC_SINT : RG_SC_UINT) : RG_SC_FLOAT;
+			/* Every integer texture is made without SAMPLER usage
+			 * (RGT_ReadUsage: D3D12 samples no integer format, SDL's
+			 * validation refuses the 8- and 16-bit ones everywhere), so no
+			 * texture could ever be bound here (#340 P7c).  The Vulkan arm
+			 * reads integer textures as utexture* with texelFetch instead
+			 * (lightgrid.inc). */
+			if (s->sclass != RG_SC_FLOAT)
+			{
+				Con_Printf ("SDL_GPU: %s: %s is an integer sampler; integer textures are "
+					    "read-only storage textures here, so declare it a utexture / "
+					    "itexture under VULKAN\n", blob, nm);
+				free (ids);
+				return false;
+			}
 			s->shadow = (img->c == 1);
 			s->ms = (img->e != 0);
 			/* The GL unit: u_textureN reads unit N, the convention every
@@ -521,17 +535,21 @@ static qboolean RG_Reflect (const Uint32 *w, size_t nwords, int sampler_set, int
 		else if (v->b == SPV_ScUniformConstant && ty->op == SPV_OpTypeImage && ty->f == 1)
 		{
 			/* A texture with no sampler (#340 P5f): what SDL_GPU binds
-			 * as a read-only storage texture, set 0 after the samplers.
-			 * Its GL unit is named by R_ProgramSamplerUnit, as a
-			 * sampler's is; `binding` is made the slot in RG_CheckStage. */
+			 * as a read-only storage texture, in the samplers' set after
+			 * the samplers -- a compute stage's set 0 (the Hi-Z pyramid,
+			 * SSAO's integer tables) and, since P7c, a graphics stage's
+			 * set 0 / 2 (the light grid, an integer texture SDL_GPU will
+			 * not sample).  Its GL unit is named by R_ProgramSamplerUnit,
+			 * as a sampler's is; `binding` is made the slot in
+			 * RG_CheckStage. */
 			rgsampler_t	*s;
 			const char	*nm = v->name ? v->name : "";
 
-			if (rw_set < 0 || out->num_rotex == RG_MAX_STAGE_SAMPLERS || !v->has_binding ||
+			if (out->num_rotex == RG_MAX_STAGE_SAMPLERS || !v->has_binding ||
 			    v->binding > 255 || (int)v->set != sampler_set)
 			{
-				Con_Printf ("SDL_GPU: %s: read-only storage texture %s outside a compute "
-					    "stage's set %d\n", blob, nm, sampler_set);
+				Con_Printf ("SDL_GPU: %s: read-only storage texture %s outside the stage's "
+					    "set %d\n", blob, nm, sampler_set);
 				free (ids);
 				return false;
 			}

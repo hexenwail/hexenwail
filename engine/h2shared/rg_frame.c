@@ -201,6 +201,10 @@ typedef struct {
 	Uint32				count;		/* vertices, or indices */
 	int				nvs, nfs;
 	SDL_GPUTextureSamplerBinding	vs[RG_MAX_STAGE_SAMPLERS], fs[RG_MAX_STAGE_SAMPLERS];
+	/* read-only storage textures (#340 P7c: the light grid, an integer
+	 * texture SDL_GPU will not sample) */
+	Uint8				nvrot, nfrot;
+	SDL_GPUTexture			*vrot[RG_MAX_STAGE_SAMPLERS], *frot[RG_MAX_STAGE_SAMPLERS];
 	Uint8				nvssbo, nfssbo;	/* storage-buffer slots */
 	SDL_GPUBuffer			*vssbo[RG_MAX_STAGE_SSBOS], *fssbo[RG_MAX_STAGE_SSBOS];
 	int				npush;
@@ -713,6 +717,30 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 		d->nvs = n;
 	else
 		d->nfs = n;
+
+	/* Read-only storage textures (#340 P7c), slots 0..n-1 after the
+	 * samplers (RG_CheckStage made `binding` the slot): the texture on the
+	 * unit R_ProgramSamplerUnit named, as a sampler's, or the zero integer
+	 * placeholder -- the light grid with no cluster built reads "no light". */
+	{
+		SDL_GPUTexture	**rot = (stage == RPROG_STAGE_VERTEX) ? d->vrot : d->frot;
+
+		for (i = 0; i < st->num_rotex; i++)
+		{
+			const rgsampler_t *s = &st->rotex[i];
+
+			if (s->unit == RG_UNIT_NONE)
+				RG_NoteUnhandled ("read-only storage texture with no GL unit mapping "
+						  "(placeholder bound)");
+			if (!RG_Res_StorageRead (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
+						 true, &rot[s->binding]))
+				return false;
+		}
+		if (stage == RPROG_STAGE_VERTEX)
+			d->nvrot = (Uint8) st->num_rotex;
+		else
+			d->nfrot = (Uint8) st->num_rotex;
+	}
 
 	/* Each storage slot gets the buffer at its block's GL binding point,
 	 * as the GL program would read it; none bound, the zeroed stand-in. */
@@ -1413,6 +1441,10 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 			SDL_BindGPUVertexSamplers (pass, 0, d->vs, d->nvs);
 		if (d->nfs)
 			SDL_BindGPUFragmentSamplers (pass, 0, d->fs, d->nfs);
+		if (d->nvrot)
+			SDL_BindGPUVertexStorageTextures (pass, 0, d->vrot, d->nvrot);
+		if (d->nfrot)
+			SDL_BindGPUFragmentStorageTextures (pass, 0, d->frot, d->nfrot);
 		if (d->nvssbo)
 			SDL_BindGPUVertexStorageBuffers (pass, 0, d->vssbo, d->nvssbo);
 		if (d->nfssbo)
