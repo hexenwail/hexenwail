@@ -501,9 +501,12 @@ jobs:
           cmake -S "$RUNNER_TEMP/shadercross" -B "$RUNNER_TEMP/shadercross/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DSDLSHADERCROSS_VENDORED=ON -DSDLSHADERCROSS_DXC=OFF \
             -DSDLSHADERCROSS_CLI=ON -DSDLSHADERCROSS_INSTALL=ON \
+            -DCMAKE_INSTALL_RPATH="@executable_path/../lib" \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sc"
           cmake --build "$RUNNER_TEMP/shadercross/build"
           cmake --install "$RUNNER_TEMP/shadercross/build"
+          # it runs from where it is installed, finding its dylib through the
+          # rpath above (without it: "Library not loaded: @rpath/...")
           echo "$RUNNER_TEMP/sc/bin" >> "$GITHUB_PATH"
       - name: Configure and build the client
         run: |
