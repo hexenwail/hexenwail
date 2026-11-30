@@ -3634,6 +3634,19 @@ def check_p7b(root):
         t = p.read_text(errors="replace")
         return strip_c_comments(t) if c else t
 
+    # The driver policy: Vulkan when nothing is asked for, then D3D12 where
+    # the binary carries DXIL (since P7c the world draws there), never a
+    # swap of a driver that was asked for.
+    cd = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_CreateDevice") or "")
+    tv = cd.find('rg_dev=RG_TryDevice(driver?driver:"vulkan",debug,software);')
+    fb = cd.find('if(!rg_dev&&!driver&&(RG_EmbeddedFormats()&SDL_GPU_SHADERFORMAT_DXIL)){')
+    td = cd.find('rg_dev=RG_TryDevice("direct3d12",debug,software);if(rg_dev)driver="direct3d12";}')
+    sw = cd.find("if(rg_dev&&driver&&SDL_strcasecmp(SDL_GetGPUDeviceDriver(rg_dev),driver))")
+    if not (0 <= tv < fb < td < sw):
+        fail("engine/h2shared/rg_device.c: RG_CreateDevice must start Vulkan unless a driver is asked for, "
+             "then, with nothing asked for and DXIL embedded, try D3D12 before the GL fallback, and still "
+             "refuse a swap of an asked-for driver (#340 P7b, P7c)")
+
     cm = code_of("engine/CMakeLists.txt", c=False)
     cm_nc = re.sub(r"#[^\n]*", "", cm)
     if not re.search(r"if\s*\(\s*WIN32\s*\)\s*list\s*\(\s*APPEND\s+RG_NATIVE_KINDS\s+DXIL\s*\)\s*endif\s*\(\s*\)", cm_nc):
