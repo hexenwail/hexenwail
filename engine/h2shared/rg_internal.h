@@ -274,9 +274,23 @@ void	RG_Res_Status (void);
  * (RG_Res_ClearTargets): a never-written Vulkan image loads undefined, where
  * GL gives a texture defined with no data zeros (#340 P4a-2). */
 qboolean RG_Res_RenderTarget (GLuint name, SDL_GPUTextureUsageFlags usage, int layer, SDL_GPUTexture **tex,
-			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h);
-/* Drop SAMPLER from `name`'s usage: a renderbuffer's hidden texture. */
-void	RG_Res_TargetOnly (GLuint name);
+			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h,
+			      int *samples);
+/* Drop SAMPLER from `name`'s usage: a renderbuffer's hidden texture, with
+ * `samples` per texel (1: not multisampled; #340 P6d), which nothing can
+ * sample in SDL_GPU anyway.  A change of sample count re-creates the
+ * texture.  The count is what RG_SupportedSamples gives for the format:
+ * GL's glRenderbufferStorageMultisample makes at least the samples asked
+ * for, and SDL_GPU has 2, 4 and 8, each optional per format; 0 when the
+ * device has none that many (counted), and the texture then is never made,
+ * so a framebuffer with it is incomplete and the chain falls back to no
+ * MSAA, as GL's does on an incomplete MSAA FBO. */
+void	RG_Res_TargetOnly (GLuint name, int samples);
+/* The smallest sample count, at least `want`, that SDL_GPU can make a 2D
+ * render target of `internalformat` with: 1 for want <= 1, 0 for none. */
+int	RG_SupportedSamples (GLenum internalformat, int want);
+/* SDL's sample count for `samples` (1, 2, 4, 8; anything else 1). */
+SDL_GPUSampleCount RG_SampleCount (int samples);
 /* The queued creation clears, a render pass each, outside any other pass.
  * rg_frame.c calls this ahead of each segment's copy pass, so an upload
  * queued into a new target lands after its clear. */
@@ -594,7 +608,14 @@ typedef struct {
 	 * #340 P6b) */
 	int				dlayer;
 	qboolean			dlayered;
+	/* every attachment's sample count, 1 for none multisampled (#340 P6d:
+	 * the MSAA scene's renderbuffers); the pipelines drawing into it are
+	 * keyed with it.  Last, and an int, so the struct has no tail padding
+	 * for RG_Frame_BindTarget's memcmp to read (pinned below). */
+	int				samples;
 } rgtarget_t;
+
+COMPILE_TIME_ASSERT (rgtarget_unpadded, sizeof(rgtarget_t) == offsetof (rgtarget_t, samples) + sizeof(int));
 
 /* The pipeline for the current draw state (gl_pipeline.c's shadow), `prog`,
  * primitive and layout id, into target `tgt`'s formats (its colour targets,
@@ -662,6 +683,10 @@ qboolean RG_Frame_ComputeBinding (void);
 /* End the open segment and hand back the frame's command buffer, for a blit
  * or a copy between passes; NULL outside a frame or on a device failure. */
 SDL_GPUCommandBuffer *RG_Frame_Break (void);
+/* rg_target.c resolved a multisampled colour target into a 1x one, in a
+ * render pass of its own after RG_Frame_Break (#340 P6d): counted per frame
+ * for renderer_status. */
+void	RG_Frame_CountResolve (void);
 
 /* Compute (#340 P5a-2, rg_compute.c).  The command buffer a compute pass
  * goes into, after the open segment's draws -- and its clear, when

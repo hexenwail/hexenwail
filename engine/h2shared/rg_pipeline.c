@@ -76,6 +76,9 @@ typedef struct {
 	Uint32		poly_offset;
 	float		poly_factor, poly_units;
 	Uint32		stencil, stencil_func, stencil_mask, sfail, dpfail, dppass;
+	/* the target's sample count (#340 P6d: a pipeline's must be its pass's)
+	 * and alpha to coverage, which is keyed only where it acts */
+	Uint32		samples, a2c;
 } rgpipekey_t;
 
 /* Interned vertex layouts; the id is the index. */
@@ -246,6 +249,11 @@ static qboolean RG_MakeKey (rgpipekey_t *k, const rgprog_t *prog, SDL_GPUPrimiti
 	for (i = 0; i < (int) k->ncolor; i++)
 		k->color_fmt[i] = tgt->cfmt[i];
 	k->depth_fmt = depth;
+	k->samples = (Uint32) q_max (tgt->samples, 1);
+	/* GL_SAMPLE_ALPHA_TO_COVERAGE does nothing on a single-sample target,
+	 * nor on one with no colour to take the alpha from: keyed off there,
+	 * so r_alphatocoverage 1 at -fsaa 0 shares every pipeline. */
+	k->a2c = (s->alpha_to_coverage && k->samples > 1 && k->ncolor) ? 1 : 0;
 	if (s->blend && k->ncolor)
 	{
 		k->blend = 1;
@@ -372,7 +380,8 @@ static SDL_GPUGraphicsPipeline *RG_CreatePipeline (const rgpipekey_t *k, const r
 	}
 	ci.rasterizer_state.enable_depth_clip = k->depth_test ? true : false;
 
-	ci.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+	ci.multisample_state.sample_count = RG_SampleCount ((int) k->samples);
+	ci.multisample_state.enable_alpha_to_coverage = k->a2c ? true : false;
 
 	ci.depth_stencil_state.enable_depth_test = k->depth_test ? true : false;
 	ci.depth_stencil_state.enable_depth_write = (k->depth_test && k->depth_write) ? true : false;

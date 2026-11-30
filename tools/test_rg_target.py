@@ -36,7 +36,16 @@ calls and checks, case by case:
     carries the layer, and a level past 0, a colour layer, a layer the
     texture lacks, or a layered texture attached as 2D (or a 2D one as a
     layer) is incomplete until replaced; a depth copy reads and writes the
-    attached layers.
+    attached layers;
+  * MSAA (#340 P6d), as PP_CreateFBO builds it: multisampled colour and
+    depth renderbuffers are complete together and the target carries the
+    count; a sample count that differs between attachments is
+    GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE; the colour blit out of it into a
+    1x texture of its size is a resolve render pass (LOAD, RESOLVE_AND_STORE
+    into the texture, nothing cycled) after the segment's end, counted per
+    frame; a partial or resized resolve, a colour blit into a multisampled
+    framebuffer and a depth blit with a multisampled side are declined
+    before the segment ends.
 
 And, lifted from rg_resource.c and rg_frame.c, compiled against stubs:
 
@@ -130,6 +139,17 @@ typedef struct { SDL_GPUTexture *texture; Uint32 mip_level, layer_or_depth_plane
 typedef struct { SDL_GPUBlitRegion source, destination; SDL_GPULoadOp load_op; SDL_FlipMode flip_mode;
 		 SDL_GPUFilter filter; } SDL_GPUBlitInfo;
 typedef struct { SDL_GPUTexture *texture; Uint32 mip_level, layer, x, y, z; } SDL_GPUTextureLocation;
+typedef struct SDL_GPURenderPass SDL_GPURenderPass;
+typedef struct SDL_GPUDepthStencilTargetInfo SDL_GPUDepthStencilTargetInfo;
+typedef enum { SDL_GPU_STOREOP_STORE, SDL_GPU_STOREOP_DONT_CARE, SDL_GPU_STOREOP_RESOLVE,
+	       SDL_GPU_STOREOP_RESOLVE_AND_STORE } SDL_GPUStoreOp;
+typedef struct { float r, g, b, a; } SDL_FColor;
+typedef struct { SDL_GPUTexture *texture; Uint32 mip_level, layer_or_depth_plane; SDL_FColor clear_color;
+		 SDL_GPULoadOp load_op; SDL_GPUStoreOp store_op; SDL_GPUTexture *resolve_texture;
+		 Uint32 resolve_mip_level, resolve_layer; qboolean cycle, cycle_resolve_texture; } SDL_GPUColorTargetInfo;
+SDL_GPURenderPass *SDL_BeginGPURenderPass (SDL_GPUCommandBuffer *cmd, const SDL_GPUColorTargetInfo *ct,
+					   Uint32 n, const SDL_GPUDepthStencilTargetInfo *ds);
+void SDL_EndGPURenderPass (SDL_GPURenderPass *pass);
 void SDL_BlitGPUTexture (SDL_GPUCommandBuffer *cmd, const SDL_GPUBlitInfo *info);
 SDL_GPUCopyPass *SDL_BeginGPUCopyPass (SDL_GPUCommandBuffer *cmd);
 void SDL_CopyGPUTextureToTexture (SDL_GPUCopyPass *p, const SDL_GPUTextureLocation *s,
@@ -143,8 +163,9 @@ void RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
 		  GLsizei width, GLsizei height, GLsizei depth, GLenum format,
 		  GLenum type, const void *pixels);
 qboolean RG_Res_RenderTarget (GLuint name, SDL_GPUTextureUsageFlags usage, int layer, SDL_GPUTexture **tex,
-			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h);
-void RG_Res_TargetOnly (GLuint name);
+			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h,
+			      int *samples);
+void RG_Res_TargetOnly (GLuint name, int samples);
 /* the real header's target type */
 %(rgtarget)s
 void RG_Target_TextureDeleted (GLuint tex);
@@ -153,6 +174,7 @@ qboolean RG_Target_Resolve (GLuint fbo, rgtarget_t *out);
 void RG_Frame_BindTarget (GLuint fbo);
 void RG_Frame_SceneTarget (rgtarget_t *out);
 SDL_GPUCommandBuffer *RG_Frame_Break (void);
+void RG_Frame_CountResolve (void);
 /* rg_target.c's entry points, from rg_device.h */
 void RG_GenFramebuffers (GLsizei n, GLuint *fbos);
 void RG_DeleteFramebuffers (GLsizei n, const GLuint *fbos);
@@ -169,6 +191,8 @@ void RG_GenRenderbuffers (GLsizei n, GLuint *rbs);
 void RG_DeleteRenderbuffers (GLsizei n, const GLuint *rbs);
 void RG_BindRenderbuffer (GLenum target, GLuint rb);
 void RG_RenderbufferStorage (GLenum target, GLenum internalformat, GLsizei width, GLsizei height);
+void RG_RenderbufferStorageMultisample (GLenum target, GLsizei samples, GLenum internalformat,
+					GLsizei width, GLsizei height);
 qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 			     GLint dx0, GLint dy0, GLint dx1, GLint dy1,
 			     GLbitfield mask, GLenum filter);
@@ -186,6 +210,7 @@ qboolean RG_Frame_Readback (const SDL_GPUTextureRegion *tex, const SDL_GPUBuffer
 # The fakes alone, which tools/test_soft_depth_gpu.py builds on too.
 FAKES = r'''
 #include <stdarg.h>
+#include <stddef.h>
 #include "rg_internal.h"
 
 static int failures, unhandled, binds, breaks;
@@ -207,7 +232,7 @@ static qboolean frame_ok = true;
  * unless it is a renderbuffer's; `layers` 0 for a 2D one, else a cube-map
  * array's layer-faces. */
 typedef struct { int alive, defined; SDL_GPUTexture tex; SDL_GPUTextureFormat fmt;
-		 SDL_GPUTextureUsageFlags usage; int w, h, layers; } ftex_t;
+		 SDL_GPUTextureUsageFlags usage; int w, h, layers, samples; } ftex_t;
 static ftex_t tex[256];
 static int ntex;
 void RG_GenTextures (GLsizei n, GLuint *t)
@@ -245,6 +270,7 @@ void RG_TexImage (GLenum target, GLuint t, GLint level, GLint ifmt, GLsizei w, G
 {
 	(void) level; (void) format; (void) type; (void) pixels;
 	tex[t].defined = 1;
+	tex[t].samples = 1;
 	tex[t].w = w;
 	tex[t].h = h;
 	tex[t].layers = (target == GL_TEXTURE_CUBE_MAP_ARRAY) ? d : 0;
@@ -268,7 +294,8 @@ void RG_TexImage (GLenum target, GLuint t, GLint level, GLint ifmt, GLsizei w, G
 	}
 }
 qboolean RG_Res_RenderTarget (GLuint name, SDL_GPUTextureUsageFlags usage, int layer, SDL_GPUTexture **t,
-			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h)
+			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h,
+			      int *samples)
 {
 	if (!name || name > (GLuint) ntex || !tex[name].alive || !tex[name].defined || !(tex[name].usage & usage))
 		return false;
@@ -280,9 +307,17 @@ qboolean RG_Res_RenderTarget (GLuint name, SDL_GPUTextureUsageFlags usage, int l
 	*have = tex[name].usage;
 	*w = tex[name].w;
 	*h = tex[name].h;
+	*samples = tex[name].samples;
 	return true;
 }
-void RG_Res_TargetOnly (GLuint name) { tex[name].usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER; }
+/* the real one rounds up to a count the device has; here every count is */
+static int last_targetonly_samples;
+void RG_Res_TargetOnly (GLuint name, int samples)
+{
+	tex[name].usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	tex[name].samples = samples > 1 ? samples : 1;
+	last_targetonly_samples = samples;
+}
 
 /* rg_frame.c: the frame's target is what the bound draw framebuffer
  * resolved to at the last RG_Frame_BindTarget. */
@@ -299,6 +334,7 @@ void RG_Frame_SceneTarget (rgtarget_t *out)
 	out->dusage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 	out->w = 64;
 	out->h = 32;
+	out->samples = 1;
 }
 void RG_Frame_BindTarget (GLuint fbo)
 {
@@ -308,6 +344,8 @@ void RG_Frame_BindTarget (GLuint fbo)
 	frame_ok = RG_Target_Resolve (fbo, &frame_tgt);
 }
 SDL_GPUCommandBuffer *RG_Frame_Break (void) { breaks++; Event ('B'); return cmdbuf; }
+static int nresolves_counted;
+void RG_Frame_CountResolve (void) { nresolves_counted++; }
 
 /* SDL_GPU */
 static SDL_GPUBlitInfo last_blit;
@@ -364,6 +402,22 @@ qboolean RG_Frame_Readback (const SDL_GPUTextureRegion *t, const SDL_GPUBufferRe
 		}
 	return true;
 }
+static SDL_GPUColorTargetInfo last_pass_ct;
+static Uint32 last_pass_n;
+static int npasses, nopen;
+SDL_GPURenderPass *SDL_BeginGPURenderPass (SDL_GPUCommandBuffer *cmd, const SDL_GPUColorTargetInfo *ct,
+					   Uint32 n, const SDL_GPUDepthStencilTargetInfo *ds)
+{
+	(void) cmd; (void) ds;
+	last_pass_n = n;
+	if (n)
+		last_pass_ct = ct[0];
+	npasses++;
+	nopen++;
+	Event ('R');
+	return (SDL_GPURenderPass *) 48;
+}
+void SDL_EndGPURenderPass (SDL_GPURenderPass *pass) { (void) pass; nopen--; }
 '''
 
 HARNESS = FAKES + r'''
@@ -801,8 +855,114 @@ static void read_pixels (void)
 	RG_DeleteRenderbuffers (1, &rb);
 }
 
+#define GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_ 0x8D56
+
+/* A renderbuffer's hidden texture is the one RG_GenRenderbuffers makes. */
+static GLuint rbtex[64];
+static GLuint MsRb (GLenum ifmt, int samples)
+{
+	GLuint rb;
+	RG_GenRenderbuffers (1, &rb);
+	rbtex[rb] = (GLuint) ntex;
+	RG_BindRenderbuffer (GL_RENDERBUFFER, rb);
+	RG_RenderbufferStorageMultisample (GL_RENDERBUFFER, samples, ifmt, 64, 32);
+	RG_BindRenderbuffer (GL_RENDERBUFFER, 0);
+	return rb;
+}
+
+/* #340 P6d: PP_CreateFBO's MSAA scene and its resolve. */
+static void msaa (void)
+{
+	GLuint fbo[3], crb = MsRb (GL_RGBA8, 4), drb = MsRb (GL_DEPTH24_STENCIL8, 4);
+	GLuint res = ColorTex (64, 32), half = ColorTex (32, 16), c1 = ColorTex (64, 32);
+	GLuint d1 = DepthTex (64, 32), rb0;
+
+	CHECK (last_targetonly_samples == 4, "glRenderbufferStorageMultisample passes its count through");
+	RG_GenFramebuffers (3, fbo);
+	RG_BindFramebuffer (GL_FRAMEBUFFER, fbo[0]);
+	RG_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, crb);
+	RG_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, drb);
+	CHECK (Status () == GL_FRAMEBUFFER_COMPLETE && frame_ok && frame_tgt.samples == 4 && frame_tgt.ncolor == 1,
+	       "4x colour and depth renderbuffers: complete, the target 4x");
+
+	/* Sample counts that differ: GL's INCOMPLETE_MULTISAMPLE, either way. */
+	RG_BindRenderbuffer (GL_RENDERBUFFER, drb);
+	RG_RenderbufferStorage (GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, 64, 32);
+	RG_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, drb);
+	CHECK (Status () == GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_ && !frame_ok,
+	       "4x colour, 1x depth: GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE");
+	RG_RenderbufferStorageMultisample (GL_RENDERBUFFER, 4, GL_DEPTH24_STENCIL8, 64, 32);
+	RG_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, drb);
+	CHECK (Status () == GL_FRAMEBUFFER_COMPLETE && frame_ok && frame_tgt.samples == 4, "4x again: complete");
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c1, 0);
+	CHECK (Status () == GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_ && !frame_ok,
+	       "a 1x colour texture beside a 4x depth: GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE");
+	RG_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, crb);
+	CHECK (Status () == GL_FRAMEBUFFER_COMPLETE && frame_ok, "the 4x colour back: complete");
+
+	/* samples 0 is single-sample storage, as glRenderbufferStorage's */
+	rb0 = MsRb (GL_RGBA8, 0);
+	CHECK (tex[rbtex[rb0]].samples == 1, "glRenderbufferStorageMultisample (0) is single-sample");
+
+	/* The resolve: End3D's and EndFrame's blit, 4x into pp_color_tex. */
+	RG_BindFramebuffer (GL_FRAMEBUFFER, fbo[1]);
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, res, 0);
+	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, fbo[0]);
+	RG_BindFramebuffer (GL_DRAW_FRAMEBUFFER, fbo[1]);
+	nevents = 0; memset (events, 0, sizeof(events));
+	nblits = npasses = nresolves_counted = 0;
+	CHECK (RG_BlitFramebuffer (0, 0, 64, 32, 0, 0, 64, 32, GL_COLOR_BUFFER_BIT, GL_NEAREST),
+	       "a whole 1:1 colour blit out of the 4x framebuffer is made");
+	CHECK (!strcmp (events, "BR") && nblits == 0 && npasses == 1 && nopen == 0 && last_pass_n == 1,
+	       "as one render pass after the segment's end, not SDL_BlitGPUTexture");
+	CHECK (last_pass_ct.texture == &tex[rbtex[crb]].tex && last_pass_ct.resolve_texture == &tex[res].tex,
+	       "the pass is on the 4x texture and resolves into the 1x one");
+	CHECK (last_pass_ct.load_op == SDL_GPU_LOADOP_LOAD && last_pass_ct.store_op == SDL_GPU_STOREOP_RESOLVE_AND_STORE,
+	       "it loads what was drawn, and keeps it: RESOLVE_AND_STORE, as GL keeps the MS contents");
+	CHECK (!last_pass_ct.cycle && !last_pass_ct.cycle_resolve_texture, "nothing cycled");
+	CHECK (nresolves_counted == 1, "the resolve is counted for renderer_status");
+	CHECK (RG_BlitFramebuffer (0, 0, 64, 32, 0, 0, 64, 32, GL_COLOR_BUFFER_BIT, GL_NEAREST) &&
+	       nresolves_counted == 2, "and again (EndFrame's), the MS contents kept");
+
+	/* What a resolve cannot be is declined before the segment ends. */
+	nevents = 0; memset (events, 0, sizeof(events));
+	npasses = 0;
+	CHECK (!RG_BlitFramebuffer (0, 0, 32, 32, 0, 0, 32, 32, GL_COLOR_BUFFER_BIT, GL_NEAREST),
+	       "a partial resolve is declined");
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, half, 0);
+	CHECK (!RG_BlitFramebuffer (0, 0, 64, 32, 0, 0, 32, 16, GL_COLOR_BUFFER_BIT, GL_LINEAR),
+	       "a resolve into another size is declined");
+	CHECK (!RG_BlitFramebuffer (0, 0, 64, 32, 0, 0, 64, 32, GL_COLOR_BUFFER_BIT, GL_NEAREST),
+	       "a whole-source resolve into a smaller texture is declined");
+	CHECK (!events[0] && npasses == 0, "each before the segment ends, with no pass");
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, res, 0);
+
+	/* No depth resolve in SDL_GPU, and no blit into a multisampled target. */
+	RG_BindFramebuffer (GL_FRAMEBUFFER, fbo[2]);
+	RG_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, d1, 0);
+	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, fbo[0]);
+	ncopies = 0;
+	CHECK (!RG_BlitFramebuffer (0, 0, 64, 32, 0, 0, 64, 32, GL_DEPTH_BUFFER_BIT, GL_NEAREST) && ncopies == 0 &&
+	       !events[0], "a depth blit out of the 4x framebuffer is declined, before the segment ends");
+	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, fbo[1]);
+	RG_BindFramebuffer (GL_DRAW_FRAMEBUFFER, fbo[0]);
+	nblits = 0;
+	CHECK (!RG_BlitFramebuffer (0, 0, 64, 32, 0, 0, 64, 32, GL_COLOR_BUFFER_BIT, GL_NEAREST) && nblits == 0 &&
+	       npasses == 0 && !events[0], "a colour blit into the 4x framebuffer is declined");
+
+	RG_BindFramebuffer (GL_FRAMEBUFFER, 0);
+	RG_DeleteFramebuffers (3, fbo);
+	RG_DeleteRenderbuffers (1, &crb);
+	RG_DeleteRenderbuffers (1, &drb);
+	RG_DeleteRenderbuffers (1, &rb0);
+}
+
 int main (void)
 {
+	/* #340 P6d: RG_Frame_BindTarget memcmps two targets, and a struct copy
+	 * leaves padding undefined: rgtarget_t must have none at its tail. */
+	CHECK (sizeof(rgtarget_t) == offsetof (rgtarget_t, samples) + sizeof(int),
+	       "rgtarget_t ends in `int samples` with no tail padding");
 	RG_Target_Init ();
 	read_side_drawbuffers ();
 	bad_attachment_replaced ();
@@ -811,6 +971,7 @@ int main (void)
 	layered_depth ();
 	mrt ();
 	read_pixels ();
+	msaa ();
 	RG_Target_Shutdown ();
 	if (failures)
 		return 1;
@@ -958,7 +1119,8 @@ def main():
         sys.exit("FAIL: " + "\nFAIL: ".join(errors))
     print("PASS rg_target.c keeps GL's framebuffer rules (glDrawBuffers on the draw side alone, no "
           "sticky bad attachment, every change to the bound target re-resolved, a blit after the "
-          "segment's end) and an upload into the bound target lands after its pending clear (#548)")
+          "segment's end, MSAA's completeness and its resolve pass) and an upload into the bound target lands after its "
+          "pending clear (#548, #340 P6d)")
 
 
 if __name__ == "__main__":

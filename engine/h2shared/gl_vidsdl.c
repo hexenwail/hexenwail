@@ -704,7 +704,10 @@ static void GL_RendererStatus_f (void)
 {
 #ifdef USE_SDL_GPU
 	if (R_GPU())
+	{
 		RG_Status();
+		GL_PostProcess_GPUStatus ();
+	}
 #endif
 	Con_Printf("[RENDERER] %s | GL=%s | GLSL=%s\n",
 		   gl_renderer_caps.profile_name, gl_version,
@@ -2051,7 +2054,11 @@ static void GL_Init_NullGL (void)
 
 	gl_max_size = RG_MaxTextureSize ();
 	Con_SafePrintf ("SDL_GPU max texture size: %i\n", (int) gl_max_size);
-	glGetIntegerv_fp(GL_MAX_SAMPLES, &gl_max_samples);
+	/* The device's, not the null table's 0 (#340 P6d): the MSAA scene's
+	 * renderbuffers are rg_target.c's, and the menu's Antialiasing row and
+	 * PP_SceneSamples' clamp both read this. */
+	gl_max_samples = RG_MaxSamples ();
+	Con_SafePrintf ("SDL_GPU max MSAA samples: %d\n", gl_max_samples);
 	R_TexBind_Init();
 	gl_have_s3tc = gl_have_rgtc = gl_have_bptc = false;
 

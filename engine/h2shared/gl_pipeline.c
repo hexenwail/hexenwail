@@ -512,6 +512,16 @@ qboolean R_GetScissor (GLint box[4])
  * glMinSampleShading, and the callers are compiled out there. */
 void GL_SetSampleShading (float frac)
 {
+#ifdef USE_SDL_GPU
+	/* SDL_GPU has no sample-rate shading: every pipeline it makes has
+	 * sampleShadingEnable off (#340 P6d, Q10).  Asked for, it is counted. */
+	if (R_GPU ())
+	{
+		if (frac > 0.0f)
+			RG_NoteUnhandled ("vid_fsaamode (SDL_GPU has no sample-rate shading)");
+		return;
+	}
+#endif
 #ifndef USE_GLES
 	if (frac > 0.0f)
 	{

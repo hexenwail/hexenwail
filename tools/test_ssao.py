@@ -118,8 +118,10 @@ for term in ("r_ssao.integer > 0", "!ss_failed", "gl_renderer_caps.compute_shade
 if ret and "GL_GetSceneFBO" in ret.group(1):
     errors.append("R_SSAO_WantsSceneFBO must not ask for the scene FBO: it decides whether there is one")
 active = fn_body(c, r"static qboolean SS_Active \(void\)")
-if re.sub(r"\s+", " ", active).strip() != "return R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0;":
-    errors.append("SS_Active must be R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0")
+# ... and, since #340 P6d, not under -gpu MSAA (SS_MsaaHeld: SDL_GPU resolves no depth)
+if re.sub(r"\s+", " ", active).strip() != \
+        "return R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0 && !SS_MsaaHeld ();":
+    errors.append("SS_Active must be R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0 && !SS_MsaaHeld ()")
 if "qboolean R_SSAO_WantsSceneFBO (void);" not in (ROOT / "engine/h2shared/gl_ssao.h").read_text():
     errors.append("gl_ssao.h must declare R_SSAO_WantsSceneFBO")
 if "return pp_active ? pp_fbo : 0;" not in fn_body(pp, r"GLuint GL_GetSceneFBO \(void\)") or \

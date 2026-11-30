@@ -3,12 +3,17 @@
 # a console frame whose text is the same on both renderers (04's boot log is
 # not: it names the renderer), 06 the menu again.
 #
-# Run the SAME binary both ways, with gamma 1 on both:
+# Run the SAME binary both ways, with gamma 1 and -fsaa 0 on both:
 #
 #   STEPS=tools/sweep-2d-gpu.steps ENGINE=$E ./tools/headless-drive.sh script /tmp/2d-gl \
-#       $DATA +gamma 1
+#       $DATA -fsaa 0 +gamma 1
 #   VK_ICD_FILENAMES=<lvp_icd or nvidia_icd json> STEPS=tools/sweep-2d-gpu.steps ENGINE=$E \
-#       ./tools/headless-drive.sh script /tmp/2d-gpu $DATA -gpu +gpu_allow_software 1 +gamma 1
+#       ./tools/headless-drive.sh script /tmp/2d-gpu $DATA -gpu +gpu_allow_software 1 -fsaa 0 +gamma 1
+#
+# Why -fsaa 0: vid_fsaa 4 is the default, and since #340 P6d -gpu draws MSAA
+# through the post-process chain whenever it is asked, where GL raises the
+# chain only for gamma, bloom and the like.  This sweep compares the 2D with
+# no chain on either side.
 #
 # The SPIR-V is embedded (#340 decision 6); add -gpushaders <build>/engine/generated/spirv
 # to run freshly compiled blobs instead.

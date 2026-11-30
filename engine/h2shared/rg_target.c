@@ -75,6 +75,9 @@
 #ifndef GL_COLOR_ATTACHMENT15
 #define GL_COLOR_ATTACHMENT15				0x8CEF
 #endif
+#ifndef GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE
+#define GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE		0x8D56
+#endif
 
 #define RGTG_EXTRA	15	/* colour attachments past the first */
 
@@ -121,6 +124,10 @@ static GLuint		rgrb_bound;
 
 static unsigned long	rgtg_blits, rgtg_copies, rgtg_declined, rgtg_incomplete;
 static unsigned long	rgtg_reads, rgtg_reads_declined;	/* RG_ReadPixels (#340 P7a) */
+/* #340 P6d: multisample resolves, and depth blits declined because a side
+ * is multisampled (SDL_GPU resolves no depth; SSAO and soft particles step
+ * down before asking, so a count here is a caller that did not) */
+static unsigned long	rgtg_resolves, rgtg_ms_depth_declined;
 
 /* ------------------------------------------------------------------ */
 /* Names                                                               */
@@ -466,7 +473,7 @@ static GLenum RGTG_Complete (const rgfbo_t *f, qboolean draw, rgtarget_t *out)
 	SDL_GPUTextureFormat		cfmt[RG_MAX_COLOR];
 	SDL_GPUTextureUsageFlags	cusage[RG_MAX_COLOR];
 	qboolean			sized = false;
-	int				i, n;
+	int				i, n, samples = 0;
 
 	SDL_zero (t);
 	SDL_zero (ctex);
@@ -484,33 +491,42 @@ static GLenum RGTG_Complete (const rgfbo_t *f, qboolean draw, rgtarget_t *out)
 	/* Every attachment is checked, drawn or not, as GL's completeness is. */
 	for (i = 0; i < RG_MAX_COLOR; i++)
 	{
-		int	w, h;
+		int	w, h, s;
 
 		if (!RGTG_Color (f, i))
 			continue;
 		if (!RG_Res_RenderTarget (RGTG_Color (f, i), SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, -1, &ctex[i],
-					  &cfmt[i], &cusage[i], &w, &h))
+					  &cfmt[i], &cusage[i], &w, &h, &s))
 			return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
 		if (sized && (w != t.w || h != t.h))
 			return GL_FRAMEBUFFER_UNSUPPORTED;	/* a render pass takes equal sizes */
+		if (samples && s != samples)
+			return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;
+		samples = s;
 		t.w = w;
 		t.h = h;
 		sized = true;
 	}
 	if (f->depth)
 	{
-		int	w, h;
+		int	w, h, s;
 
 		if (!RG_Res_RenderTarget (f->depth, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, f->dlayer,
-					  &t.depth, &t.dfmt, &t.dusage, &w, &h))
+					  &t.depth, &t.dfmt, &t.dusage, &w, &h, &s))
 			return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
 		t.dlayered = f->dlayer >= 0;
 		t.dlayer = t.dlayered ? f->dlayer : 0;
 		if (sized && (w != t.w || h != t.h))
 			return GL_FRAMEBUFFER_UNSUPPORTED;	/* a render pass takes equal sizes */
+		/* GL: every attachment the same sample count, renderbuffers and
+		 * textures alike (#340 P6d) */
+		if (samples && s != samples)
+			return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;
+		samples = s;
 		t.w = w;
 		t.h = h;
 	}
+	t.samples = samples ? samples : 1;
 	/* The pass's colour targets: drawn, from 0, up to the last attached.
 	 * The read side reads GL_COLOR_ATTACHMENT0, glReadBuffer's default. */
 	n = draw ? f->ndraw : 1;
@@ -640,7 +656,23 @@ void RG_RenderbufferStorage (GLenum target, GLenum internalformat, GLsizei width
 	}
 	RG_TexImage (GL_TEXTURE_2D, r->tex, 0, (GLint) internalformat, width, height, 1,
 		     GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-	RG_Res_TargetOnly (r->tex);
+	RG_Res_TargetOnly (r->tex, 1);
+}
+
+void RG_RenderbufferStorageMultisample (GLenum target, GLsizei samples, GLenum internalformat,
+					GLsizei width, GLsizei height)
+{
+	rgrb_t	*r = RGTG_Rb (rgrb_bound);
+
+	if (target != GL_RENDERBUFFER || !r)
+	{
+		RG_NoteUnhandled ("renderbuffer storage with no renderbuffer bound (ignored)");
+		return;
+	}
+	RG_TexImage (GL_TEXTURE_2D, r->tex, 0, (GLint) internalformat, width, height, 1,
+		     GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	/* samples 0 is glRenderbufferStorage's single-sample storage. */
+	RG_Res_TargetOnly (r->tex, (int) samples);
 }
 
 /* ------------------------------------------------------------------ */
@@ -676,7 +708,9 @@ static qboolean RGTG_BlitColor (SDL_GPUCommandBuffer *cmd, const rgtarget_t *src
 	}
 	if (!(src->cusage[0] & SDL_GPU_TEXTUREUSAGE_SAMPLER))
 	{
-		RG_NoteUnhandled ("colour blit from a renderbuffer (multisample resolve is P6; declined)");
+		/* SDL_BlitGPUTexture samples its source; a multisampled one is
+		 * RGTG_ResolveColor's. */
+		RG_NoteUnhandled ("colour blit from a single-sample renderbuffer (declined)");
 		return false;
 	}
 	if (!RGTG_Inside (sx0, sx1, sy0, sy1, src->w, src->h) ||
@@ -708,6 +742,61 @@ static qboolean RGTG_BlitColor (SDL_GPUCommandBuffer *cmd, const rgtarget_t *src
 	return true;
 }
 
+/* A colour blit with a multisampled side (#340 P6d) is a resolve: MS
+ * source, 1x destination, one format, the whole of both at one size, no
+ * mirror -- GL_PostProcess_End3D's and _EndFrame's.  SDL_GPU resolves only
+ * as a render pass's store op, into a texture of the source's format and
+ * extent; anything else is declined, and counted. */
+static qboolean RGTG_Resolvable (const rgtarget_t *src, const rgtarget_t *dst,
+				 GLint sx0, GLint sy0, GLint sx1, GLint sy1,
+				 GLint dx0, GLint dy0, GLint dx1, GLint dy1)
+{
+	if (dst->samples > 1)
+	{
+		RG_NoteUnhandled ("colour blit into a multisampled framebuffer (declined)");
+		return false;
+	}
+	if (!src->color[0] || !dst->color[0] || src->cfmt[0] != dst->cfmt[0] ||
+	    !(dst->cusage[0] & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) ||
+	    src->w != dst->w || src->h != dst->h ||
+	    sx0 != 0 || sy0 != 0 || sx1 != src->w || sy1 != src->h ||
+	    dx0 != 0 || dy0 != 0 || dx1 != dst->w || dy1 != dst->h)
+	{
+		RG_NoteUnhandled ("multisample resolve other than a whole 1:1 rectangle into one format (declined)");
+		return false;
+	}
+	return true;
+}
+
+/* The resolve: an empty render pass on the MS texture that loads it and
+ * stores it resolved into the 1x one.  RESOLVE_AND_STORE, not RESOLVE: GL
+ * keeps the MS contents after a blit, and a later blit of the same
+ * framebuffer (GL_PostProcess_EndFrame's, in a frame End3D did not resolve)
+ * must find them.  Never cycled, either side. */
+static qboolean RGTG_ResolveColor (SDL_GPUCommandBuffer *cmd, const rgtarget_t *src, const rgtarget_t *dst)
+{
+	SDL_GPUColorTargetInfo	ct;
+	SDL_GPURenderPass	*pass;
+
+	SDL_zero (ct);
+	ct.texture = src->color[0];
+	ct.load_op = SDL_GPU_LOADOP_LOAD;
+	ct.store_op = SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+	ct.resolve_texture = dst->color[0];
+	ct.cycle = false;
+	ct.cycle_resolve_texture = false;
+	pass = SDL_BeginGPURenderPass (cmd, &ct, 1, NULL);
+	if (!pass)
+	{
+		RG_NoteUnhandled ("multisample resolve pass refused by SDL (declined)");
+		return false;
+	}
+	SDL_EndGPURenderPass (pass);
+	rgtg_resolves++;
+	RG_Frame_CountResolve ();
+	return true;
+}
+
 static qboolean RGTG_DepthCopyable (const rgtarget_t *src, const rgtarget_t *dst,
 				    GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 				    GLint dx0, GLint dy0, GLint dx1, GLint dy1)
@@ -715,6 +804,14 @@ static qboolean RGTG_DepthCopyable (const rgtarget_t *src, const rgtarget_t *dst
 	if (!src->depth || !dst->depth || src->depth == dst->depth)
 	{
 		RG_NoteUnhandled ("depth blit with no depth on a side, or within one texture (declined)");
+		return false;
+	}
+	/* A texel copy of a multisampled depth is no resolve, and SDL_GPU has
+	 * no depth resolve at all (#340 P6d). */
+	if (src->samples != dst->samples || src->samples > 1)
+	{
+		RG_NoteUnhandled ("depth blit with a multisampled side (SDL_GPU resolves no depth; declined)");
+		rgtg_ms_depth_declined++;
 		return false;
 	}
 	/* Texels, not values: the copy needs the whole of each, in one format.
@@ -777,6 +874,12 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 		rgtg_declined++;
 		return false;
 	}
+	if ((mask & GL_COLOR_BUFFER_BIT) && (src.samples > 1 || dst.samples > 1) &&
+	    !RGTG_Resolvable (&src, &dst, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1))
+	{
+		rgtg_declined++;
+		return false;
+	}
 	/* Everything drawn so far lands first, and the blit goes between passes.
 	 * Into the scene, that includes the frame's first pass, which clears
 	 * every aspect: the blit writes over it, whatever it covers. */
@@ -790,7 +893,14 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 	}
 	if (mask & GL_COLOR_BUFFER_BIT)
 	{
-		if (!RGTG_BlitColor (cmd, &src, &dst, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, filter))
+		if (src.samples > 1 || dst.samples > 1)
+		{
+			/* checked again: the attachments may have been re-created */
+			if (!RGTG_Resolvable (&src, &dst, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1) ||
+			    !RGTG_ResolveColor (cmd, &src, &dst))
+				ok = false;
+		}
+		else if (!RGTG_BlitColor (cmd, &src, &dst, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, filter))
 			ok = false;
 	}
 	if (mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT))
@@ -909,6 +1019,7 @@ void RG_Target_Init (void)
 	rgfb_draw = rgfb_read = 0;
 	rgrb_bound = 0;
 	rgtg_blits = rgtg_copies = rgtg_declined = rgtg_incomplete = 0;
+	rgtg_resolves = rgtg_ms_depth_declined = 0;
 }
 
 /* The textures are rg_resource.c's, released there; only the tables here. */
@@ -936,4 +1047,7 @@ void RG_Target_Status (void)
 		    "%lu pixel reads, %lu declined\n",
 		    fbos, rbs, rgfb_draw, rgfb_read, rgtg_blits, rgtg_copies, rgtg_declined,
 		    rgtg_incomplete, rgtg_reads, rgtg_reads_declined);
+	Con_Printf ("[RENDERER] SDL_GPU MSAA since boot: %lu resolves; %lu depth blits declined with a "
+		    "multisampled side (0 expected: SSAO and soft particles step down before they ask)\n",
+		    rgtg_resolves, rgtg_ms_depth_declined);
 }

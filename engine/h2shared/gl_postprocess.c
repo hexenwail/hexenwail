@@ -79,6 +79,9 @@ static GLuint	pp_color_tex;	/* resolved color texture */
 static int	pp_width, pp_height;
 static int	pp_samples;	/* MSAA sample count (0 or 1 = no MSAA) */
 static qboolean	pp_fbo_failed;	/* true if FBO creation failed — don't retry every frame */
+#ifdef USE_SDL_GPU
+static unsigned long	pp_msaa_fbos;	/* MSAA scene FBOs built under -gpu (#340 P6d) */
+#endif
 static GLuint	pp_copyback_tex;/* fallback texture for copyback mode (no FBO) */
 static int	pp_copyback_w, pp_copyback_h;
 
@@ -471,6 +474,15 @@ static qboolean PP_NeedsPostProcess (void)
 {
 	if (!pp_initialized)
 		return false;
+#ifdef USE_SDL_GPU
+	/* Framebuffer 0 under -gpu is single-sample (rg_frame.c): MSAA is the
+	 * chain's multisampled scene FBO and its resolve, the chain otherwise
+	 * the identity (#340 P6d, Q5).  GL's framebuffer 0 is single-sample
+	 * too (no window MSAA), and there vid_fsaa acts only while something
+	 * else raises the chain; -gpu antialiases whenever it is asked. */
+	if (R_GPU () && PP_SceneSamples () > 1)
+		return true;
+#endif
 	if (v_gamma.value != 1.0f || PP_Contrast () != 1.0f)
 		return true;
 	if (r_scale.value < 1.0f)
@@ -688,10 +700,11 @@ int PP_SceneSamples (void)
 	if (samples > gl_max_samples)
 		samples = gl_max_samples;
 #ifdef USE_SDL_GPU
-	/* MSAA targets are P6 of #340.  gl_max_samples is 0 under -gpu today,
-	 * which already says the same; this does not depend on it. */
+	/* The count the device makes for every scene format, so the colour and
+	 * depth renderbuffers agree: 2x where only 4x exists is 4x, as a GL
+	 * driver rounds up (#340 P6d; gl_max_samples is RG_MaxSamples). */
 	if (R_GPU ())
-		samples = 0;
+		samples = RG_SceneSamples (samples);
 #endif
 	if (samples < 2)
 		samples = 0;
@@ -774,6 +787,24 @@ static qboolean PP_CreateFBO (int width, int height)
 			pp_width = width;
 			pp_height = height;
 			Con_DPrintf("PostProcess: %dx%d FBO with %dx MSAA\n", width, height, samples);
+#ifdef USE_SDL_GPU
+			/* As on GL's MSAA chain, the scene's depth is no texture, so
+			 * Hi-Z and soft particles skip; SDL_GPU has no depth resolve
+			 * at all, so SSAO does too (gl_ssao.c).  Said once, and
+			 * counted in renderer_status. */
+			if (R_GPU ())
+			{
+				static qboolean	said;
+
+				pp_msaa_fbos++;
+				if (!said)
+				{
+					said = true;
+					Con_SafePrintf ("PostProcess: %dx MSAA under -gpu; Hi-Z, soft particles and SSAO "
+							"are off with it (nothing multisampled can be sampled)\n", samples);
+				}
+			}
+#endif
 			OIT_CreateFBO(width, height, pp_depth_rb, 0, samples);
 			/* Bloom samples the resolved texture, so it applies under MSAA
 			 * exactly as it does without.  Omitting this left r_bloom 1 a
@@ -2286,6 +2317,22 @@ GLuint GL_GetSceneFBO (void)
 	return pp_active ? pp_fbo : 0;
 }
 
+int GL_PostProcess_SceneFBOSamples (void)
+{
+	return GL_GetSceneFBO () ? pp_samples : 0;
+}
+
+#ifdef USE_SDL_GPU
+void GL_PostProcess_GPUStatus (void)
+{
+	Con_Printf ("[RENDERER] MSAA: vid_fsaa %d, the scene %dx (gl_max_samples %d), %s; %lu MSAA scene "
+		    "FBOs built under -gpu, Hi-Z, soft particles and SSAO off with them\n",
+		    vid_config_fsaa.integer, pp_samples, gl_max_samples,
+		    pp_samples > 1 ? "through the post-process chain and its resolve" : "off",
+		    pp_msaa_fbos);
+}
+#endif
+
 GLuint GL_PostProcess_GetSceneDepthTex (void)
 {
 	return pp_active ? pp_depth_tex : 0;	/* 0 in the MSAA branch too */
@@ -2617,6 +2664,16 @@ static void PP_ApplySampleShading (void)
 	static float	pp_reported_frac = -1.0f;
 	float		frac;
 
+#ifdef USE_SDL_GPU
+	/* No sample-rate shading in SDL_GPU: GL_SetSampleShading's -gpu arm
+	 * counts the ask (#340 P6d, Q10). */
+	if (R_GPU ())
+	{
+		if (pp_samples > 1 && vid_fsaamode.value > 0.0f)
+			GL_SetSampleShading (q_min (vid_fsaamode.value, 1.0f));
+		return;
+	}
+#endif
 	if (!gl_renderer_caps.sample_shading || pp_samples <= 1)
 		return;
 

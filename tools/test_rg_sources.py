@@ -236,8 +236,9 @@ Checked, from the sources (stock python3, lint.yml):
       bufferless draws are R_DrawArrays since P4e); a function GPU_GATES
       gates whole gets no credit for its gate;
     * the gates: OIT_InitShader returns false (GPU_GATES),
-      PP_SceneSamples (PP_CreateFBO's sample count) forces 0 samples after
-      the gl_max_samples clamp, and an FBO failure under -gpu returns from BeginFrame
+      PP_SceneSamples (PP_CreateFBO's sample count) rounds to a count the
+      device has for every scene format after the gl_max_samples clamp
+      (RG_SceneSamples; it forced 0 until P6d), and an FBO failure under -gpu returns from BeginFrame
       before the copyback fallback turns post-process on; the soft-particle
       snapshot is valid only if R_BlitFramebuffer says the copy was made;
     * PpVert (pp_vert_mvp, float[16]), PpParams (pp_params) and, since P4e,
@@ -285,6 +286,35 @@ Checked, from the sources (stock python3, lint.yml):
       RG_Frame_TargetHolds looks at all of them;
     * the device is asked COLOR_ATTACHMENT_BLEND (0x100) for R32F and
       RGBA32F; renderer_status reads P6c.
+  MSAA under -gpu (#340 P6d, check_p6d):
+    * R_RenderbufferStorageMultisample's -gpu arm is rg_target.c's
+      (P6D_SEAMS), which defines the hidden texture and hands its sample
+      count to RG_Res_TargetOnly; that rounds up to a count the device has
+      for the format (RGT_SamplesFor, SDL_GPUTextureSupportsSampleCount)
+      and re-creates the texture when the count changes; RGT_Realize makes
+      it with RG_SampleCount (t->samples);
+    * rgtarget_t ends in `int samples` with no tail padding (a
+      COMPILE_TIME_ASSERT), as RG_Frame_BindTarget compares targets as
+      bytes; RGTG_Complete sets it and says
+      GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE for counts that differ, colour
+      or depth; framebuffer 0 is 1;
+    * the pipeline key has the target's samples and a2c, alpha to coverage
+      only where samples > 1 and there is colour; the pipeline's
+      multisample_state takes both;
+    * RG_BlitFramebuffer resolves a multisampled colour blit as an empty
+      render pass, LOAD and RESOLVE_AND_STORE into the 1x texture, nothing
+      cycled, counted, checked (RGTG_Resolvable) before RG_Frame_Break;
+      a depth blit with a multisampled side is declined;
+    * GL_Init_NullGL takes gl_max_samples from RG_MaxSamples (), which asks
+      RGBA8, RGBA16F and DEPTH24_STENCIL8, not the null table's 0;
+      PP_NeedsPostProcess has the one -gpu arm P6D_NEEDS_PP (MSAA raises
+      the chain: framebuffer 0 is single-sample);
+    * vid_fsaamode under -gpu is counted (GL_SetSampleShading's arm,
+      reached from PP_ApplySampleShading's); SSAO steps down under -gpu
+      MSAA (SS_MsaaHeld in SS_Active) and SS_Blit's false stops both
+      passes; OIT_CreateFBO's MSAA refusal (check_p6c) stays for P6e;
+    * every tools/sweep-*-gpu.steps documents -fsaa, sweep-2d-gpu.steps
+      both lines at -fsaa 0 (top risk 4); renderer_status reads P6d.
   the post-process chain on SDL_GPU render targets (#340 P4a-2,
   check_render_targets), which tools/sweep-pp-gpu.steps and tools/pp-diff.sh
   draw:
@@ -2924,10 +2954,9 @@ FBO_SEAMS = ("GenFramebuffers", "DeleteFramebuffers", "BindFramebuffer", "Frameb
 
 
 # The gl_fbo.c seams P6a adds: (the -gpu arm's answer, its note).  Until
-# P6b-d builds them each counts itself and does nothing.
-P6A_FBO_SEAMS = {
-    "RenderbufferStorageMultisample": ("", "R_RenderbufferStorageMultisample (MSAA targets are P6d)"),
-}
+# P6b-d builds them each counts itself and does nothing.  Empty since P6d:
+# multisampled storage is rg_target.c's (P6D_SEAMS).
+P6A_FBO_SEAMS = {}
 # The P6a seams whose -gpu arm P6b made real: (file, function, the -gpu arm
 # exactly, the GL arm exactly; whitespace dropped).  The GL arms are P6a's,
 # unchanged.
@@ -2948,6 +2977,13 @@ P6B_SEAMS = (
     ("engine/h2shared/gl_texcreate.c", "R_MaxCubeMapSize",
      "if(R_GPU()){returnRG_MaxTextureSize();}",
      "{GLintsize=0;glGetIntegerv_fp(GL_MAX_CUBE_MAP_TEXTURE_SIZE,&size);returnsize;}"),
+)
+# The P6a seam whose -gpu arm P6d made real, as P6B_SEAMS: multisampled
+# storage, rg_target.c's.  The GL arm is P6a's, unchanged.
+P6D_SEAMS = (
+    ("engine/h2shared/gl_fbo.c", "R_RenderbufferStorageMultisample",
+     "if(R_GPU()){RG_RenderbufferStorageMultisample(target,samples,internalformat,width,height);return;}",
+     "{glRenderbufferStorageMultisample_fp(target,samples,internalformat,width,height);}"),
 )
 
 
@@ -3074,15 +3110,15 @@ def check_postprocess(root):
     b = body("PP_SceneSamples")
     cb = body("PP_CreateFBO")
     if b is not None and cb is not None:
-        g = re.search(gate % r"samples\s*=\s*0\s*;", b)
+        g = re.search(gate % r"samples\s*=\s*RG_SceneSamples\s*\(\s*samples\s*\)\s*;", b)
         clamp = re.search(r"samples\s*=\s*gl_max_samples\s*;", b)
         ret = re.search(r"\breturn\s+samples\s*;", b)
         take = re.search(r"\bint\s+samples\s*=\s*PP_SceneSamples\s*\(\s*\)\s*;", cb)
         msaa = re.search(r"\bif\s*\(\s*samples\s*>\s*1\b", cb)
         if not (g and clamp and ret and clamp.end() < g.start() < ret.start()):
-            fail("%s: PP_SceneSamples needs `#ifdef USE_SDL_GPU / if (R_GPU ()) samples = 0; / #endif` "
-                 "after the gl_max_samples clamp and before it returns -- MSAA targets are P6, and "
-                 "gl_max_samples being 0 under -gpu is an accident to lean on (#340 P4a-1)" % rel)
+            fail("%s: PP_SceneSamples needs `#ifdef USE_SDL_GPU / if (R_GPU ()) samples = RG_SceneSamples "
+                 "(samples); / #endif` after the gl_max_samples clamp and before it returns -- the colour "
+                 "and depth renderbuffers at one count the device has (#340 P4a-1, P6d)" % rel)
         elif b[:g.start()].count("{") - b[:g.start()].count("}") != 1:
             fail("%s: PP_SceneSamples's samples gate must sit at the body's own level" % rel)
         if not (take and msaa and take.start() < msaa.start()):
@@ -3864,6 +3900,197 @@ def squash(s):
     return re.sub(r"\s+", "", s)
 
 
+# PP_NeedsPostProcess's one -gpu arm (#340 P6d): MSAA raises the chain,
+# framebuffer 0 being single-sample under -gpu.
+P6D_NEEDS_PP = (r"#\s*ifdef\s+USE_SDL_GPU\s*if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*PP_SceneSamples\s*\(\s*\)\s*>\s*1"
+                r"\s*\)\s*return\s+true\s*;\s*#\s*endif")
+
+
+def check_p6d(root):
+    """#340 P6d: MSAA under -gpu."""
+    def code_of(rel):
+        p = root / rel
+        if not p.is_file():
+            fail("%s: missing -- the #340 P6d pins have nothing to read" % rel)
+            return None
+        return strip_c_comments(p.read_text(errors="replace"))
+
+    def body(rel, name):
+        return body_named(root, rel, name) or ""
+
+    rt, rr, rf = "engine/h2shared/rg_target.c", "engine/h2shared/rg_resource.c", "engine/h2shared/rg_frame.c"
+    rp, rd, ri = "engine/h2shared/rg_pipeline.c", "engine/h2shared/rg_device.c", "engine/h2shared/rg_internal.h"
+    pp, vid = "engine/h2shared/gl_postprocess.c", "engine/h2shared/gl_vidsdl.c"
+    gp, ss = "engine/h2shared/gl_pipeline.c", "engine/h2shared/gl_ssao.c"
+
+    # The seam's real arm (GL's arm is P6a's bare call).
+    for rel, fn, gpu, gl in P6D_SEAMS:
+        b = body(rel, fn)
+        if not b:
+            continue
+        if squash(gl_arm(b)) + "}" != gl:	# body_named stops before the closing brace
+            fail("%s: %s's GL arm must be exactly `%s` (whitespace dropped; #340 P6a)" % (rel, fn, gl))
+        arm = re.search(r"#\s*ifdef\s+USE_SDL_GPU\b(.*?)#\s*endif", b, re.S)
+        if not arm or squash(arm.group(1)) != gpu:
+            fail("%s: %s's SDL_GPU arm must be exactly `%s` (whitespace dropped; #340 P6d)" % (rel, fn, gpu))
+
+    # Multisampled storage: the count reaches the texture.
+    b = squash(body(rt, "RG_RenderbufferStorageMultisample"))
+    ti, to = b.find("RG_TexImage(GL_TEXTURE_2D,r->tex,"), b.find("RG_Res_TargetOnly(r->tex,(int)samples);")
+    if ti < 0 or to < ti:
+        fail("%s: RG_RenderbufferStorageMultisample must define the hidden texture (RG_TexImage) and then "
+             "hand RG_Res_TargetOnly its sample count, `(int) samples` (#340 P6d)" % rt)
+    b = squash(body(rr, "RG_Res_TargetOnly"))
+    if "n=RGT_SamplesFor(t->fmt,samples);" not in b or b.count("RGT_Retire(t->tex);") != 2 or \
+            "t->samples=n;" not in b or not re.search(r"if\(n==0\)\{RG_NoteUnhandled\(", b):
+        fail("%s: RG_Res_TargetOnly must round the count up to one the device has for the texture's format "
+             "(RGT_SamplesFor), refuse one it has none of (noted, the old texture retired with it), and "
+             "re-create the texture when the count changes (#340 P6d)" % rr)
+    b = squash(body(rr, "RGT_SamplesFor"))
+    if "SDL_GPUTextureSupportsSampleCount(rg_dev,fmt,RG_SampleCount(counts[i]))" not in b or \
+            "counts[i]>=want" not in b:
+        fail("%s: RGT_SamplesFor must ask SDL_GPUTextureSupportsSampleCount for the smallest of 2/4/8 at "
+             "least the count asked (#340 P6d)" % rr)
+    b = squash(body(rr, "RGT_Realize"))
+    if "ci.sample_count=RG_SampleCount(t->samples);" not in b or "SAMPLECOUNT_1" in b:
+        fail("%s: RGT_Realize must make the texture with RG_SampleCount (t->samples) -- a renderbuffer's "
+             "samples (#340 P6d)" % rr)
+    b = squash(body(rr, "RG_Res_RenderTarget"))
+    if "*samples=q_max(t->samples,1);" not in b:
+        fail("%s: RG_Res_RenderTarget must return the texture's sample count, 1 for none (#340 P6d)" % rr)
+
+    # The target carries the count, with nothing for the memcmp to trip on.
+    h = code_of(ri)
+    if h is not None:
+        m = re.search(r"typedef struct \{([^{}]*)\} rgtarget_t;", h)
+        last = re.findall(r"([^;]+);", m.group(1)) if m else []
+        if not last or squash(last[-1]) != "intsamples":
+            fail("%s: rgtarget_t's last member must be `int samples` (#340 P6d)" % ri)
+        if "COMPILE_TIME_ASSERT(rgtarget_unpadded,sizeof(rgtarget_t)==offsetof(rgtarget_t,samples)+sizeof(int));" \
+                not in squash(h):
+            fail("%s: rgtarget_t must be pinned free of tail padding: RG_Frame_BindTarget memcmps two of them, "
+                 "and padding a struct copy leaves undefined would split segments (#340 P6d)" % ri)
+    b = squash(body(rt, "RGTG_Complete"))
+    if b.count("if(samples&&s!=samples)returnGL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;") != 2 or \
+            "t.samples=samples?samples:1;" not in b:
+        fail("%s: RGTG_Complete must give GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE for a colour or a depth "
+             "attachment whose count differs, and the target the count (#340 P6d)" % rt)
+    tg = code_of(rt)
+    if tg is not None and not re.search(r"#define\s+GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE\s+0x8D56\b", tg):
+        fail("%s: GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE needs its 0x8D56 fallback (mingw's headers) (#340 P6d)" % rt)
+    if "out->samples=1;" not in squash(body(rf, "RG_Frame_SceneTarget")):
+        fail("%s: RG_Frame_SceneTarget must say framebuffer 0 is single-sample, out->samples = 1 (#340 P6d, "
+             "Q5)" % rf)
+
+    # The pipeline: keyed, and made, at the target's count.
+    pc = code_of(rp)
+    if pc is not None:
+        k = re.search(r"typedef struct \{([^{}]*)\} rgpipekey_t;", pc)
+        if not k or not re.search(r"Uint32\s+samples\s*,\s*a2c\s*;", k.group(1)):
+            fail("%s: rgpipekey_t must key the target's samples and alpha to coverage (#340 P6d)" % rp)
+    b = squash(body(rp, "RG_MakeKey"))
+    if "k->samples=(Uint32)q_max(tgt->samples,1);" not in b or \
+            "k->a2c=(s->alpha_to_coverage&&k->samples>1&&k->ncolor)?1:0;" not in b:
+        fail("%s: RG_MakeKey must take the target's samples, and alpha to coverage only where it acts "
+             "(samples > 1, a colour target) (#340 P6d)" % rp)
+    b = squash(body(rp, "RG_CreatePipeline"))
+    if "ci.multisample_state.sample_count=RG_SampleCount((int)k->samples);" not in b or \
+            "ci.multisample_state.enable_alpha_to_coverage=k->a2c?true:false;" not in b:
+        fail("%s: RG_CreatePipeline's multisample_state must be the key's samples and a2c (#340 P6d)" % rp)
+
+    # The resolve.
+    b = squash(body(rt, "RGTG_ResolveColor"))
+    for want in ("ct.texture=src->color[0];", "ct.load_op=SDL_GPU_LOADOP_LOAD;",
+                 "ct.store_op=SDL_GPU_STOREOP_RESOLVE_AND_STORE;", "ct.resolve_texture=dst->color[0];",
+                 "ct.cycle=false;", "ct.cycle_resolve_texture=false;",
+                 "pass=SDL_BeginGPURenderPass(cmd,&ct,1,NULL);", "RG_Frame_CountResolve();"):
+        if want not in b:
+            fail("%s: RGTG_ResolveColor must make `%s` -- an empty render pass on the MS texture that loads it "
+                 "and stores it resolved, keeping it for EndFrame's second resolve (#340 P6d)" % (rt, want))
+    b = squash(body(rt, "RGTG_Resolvable"))
+    for want in ("if(dst->samples>1)", "src->cfmt[0]!=dst->cfmt[0]", "src->w!=dst->w", "src->h!=dst->h",
+                 "sx1!=src->w", "sy1!=src->h", "dx1!=dst->w", "dy1!=dst->h"):
+        if want not in b:
+            fail("%s: RGTG_Resolvable must refuse `%s`'s case: SDL_GPU resolves only whole, 1:1, into one "
+                 "format (#340 P6d)" % (rt, want))
+    b = squash(body(rt, "RG_BlitFramebuffer"))
+    pre = b.find("if((mask&GL_COLOR_BUFFER_BIT)&&(src.samples>1||dst.samples>1)&&!RGTG_Resolvable(")
+    brk = b.find("cmd=RG_Frame_Break();")
+    arm = b.find("if(src.samples>1||dst.samples>1){if(!RGTG_Resolvable(")
+    res = b.find("!RGTG_ResolveColor(cmd,&src,&dst))")
+    if not (0 <= pre < brk < arm < res):
+        fail("%s: RG_BlitFramebuffer must check a multisampled colour blit (RGTG_Resolvable) before "
+             "RG_Frame_Break, then resolve it (RGTG_ResolveColor) rather than SDL_BlitGPUTexture (#340 P6d)" % rt)
+    b = squash(body(rt, "RGTG_DepthCopyable"))
+    if "if(src->samples!=dst->samples||src->samples>1){" not in b:
+        fail("%s: RGTG_DepthCopyable must decline a depth blit with a multisampled side: SDL_GPU has no "
+             "depth resolve (#340 P6d)" % rt)
+
+    # gl_max_samples is the device's.
+    b = squash(body(vid, "GL_Init_NullGL"))
+    if "gl_max_samples=RG_MaxSamples();" not in b or "GL_MAX_SAMPLES" in b:
+        fail("%s: GL_Init_NullGL must take gl_max_samples from RG_MaxSamples (), not the null table's 0: "
+             "the menu's Antialiasing row and PP_SceneSamples' clamp read it (#340 P6d)" % vid)
+    dv = code_of(rd)
+    if dv is not None:
+        for fmt in ("GL_RGBA8", "GL_RGBA16F", "GL_DEPTH24_STENCIL8"):
+            if not re.search(r"\{\s*%s\s*," % fmt, dv):
+                fail("%s: RGV_MSAA_FORMATS must ask about %s, a format of the MSAA scene (#340 P6d)" % (rd, fmt))
+        if not re.search(r'"\[RENDERER\] SDL_GPU P6[d-z]: ', dv):
+            fail("%s: the renderer_status phase line must read P6d or later (#340 P6d)" % rd)
+    b = squash(body(rd, "RG_MaxSamples"))
+    if "RG_SupportedSamples(RGV_MSAA_FORMATS[i].gl,counts[k])==counts[k]" not in b or \
+            "if(RG_MsaaCommon()&(1<<k))rg_max_samples=counts[k];" not in b:
+        fail("%s: RG_MaxSamples must be the largest of 2/4/8 every scene format offers (#340 P6d)" % rd)
+
+    # The chain: MSAA raises it under -gpu, and the gate on the count is gone.
+    b = body(pp, "PP_NeedsPostProcess")
+    if b and not re.search(P6D_NEEDS_PP, b):
+        fail("%s: PP_NeedsPostProcess must raise the chain under -gpu when PP_SceneSamples () > 1: framebuffer "
+             "0 is single-sample there, so MSAA is the chain's scene FBO (#340 P6d, Q5)" % pp)
+    b = squash(body(pp, "PP_SceneSamples"))
+    if re.search(r"if\(R_GPU\(\)\)samples=0;", b):
+        fail("%s: PP_SceneSamples forces 0 under -gpu again -- P6d lifted that gate (#340)" % pp)
+
+    # vid_fsaamode is counted, never silently dropped.
+    b = squash(body(gp, "GL_SetSampleShading"))
+    if '#ifdefUSE_SDL_GPUif(R_GPU()){if(frac>0.0f)RG_NoteUnhandled("vid_fsaamode(SDL_GPUhasnosample-rateshading)");return;}#endif' \
+            not in b:
+        fail("%s: GL_SetSampleShading's -gpu arm must count vid_fsaamode (no sample-rate shading in SDL_GPU) "
+             "and return (#340 P6d, Q10)" % gp)
+    b = squash(body(pp, "PP_ApplySampleShading"))
+    if "if(R_GPU()){if(pp_samples>1&&vid_fsaamode.value>0.0f)GL_SetSampleShading(" not in b:
+        fail("%s: PP_ApplySampleShading's -gpu arm must reach GL_SetSampleShading under MSAA with "
+             "vid_fsaamode on, so the ask is counted (#340 P6d)" % pp)
+
+    # SSAO steps down under -gpu MSAA, and a declined snapshot stops the pass.
+    b = squash(body(ss, "SS_Active"))
+    if b and "returnR_SSAO_WantsSceneFBO()&&GL_GetSceneFBO()!=0&&!SS_MsaaHeld();" not in b:
+        fail("%s: SS_Active must hold SSAO off under -gpu MSAA (SS_MsaaHeld) (#340 P6d, Q9)" % ss)
+    b = squash(body(ss, "SS_MsaaHeld"))
+    if "if(R_GPU()&&GL_PostProcess_SceneFBOSamples()>1){ss_msaa_scenes++;" not in b:
+        fail("%s: SS_MsaaHeld must count the -gpu MSAA scenes it holds off (#340 P6d)" % ss)
+    b = squash(body(ss, "SS_Blit"))
+    if "ok=R_BlitFramebuffer(" not in b or "returnok;" not in b:
+        fail("%s: SS_Blit must return R_BlitFramebuffer's answer (#340 P6d, Q9)" % ss)
+    for fn, fbo in (("R_SSAO_CaptureWorld", "ss_world_fbo"), ("R_SSAO_Apply", "ss_scene_fbo")):
+        if "if(!SS_Blit(%s))return;" % fbo not in squash(body(ss, fn)):
+            fail("%s: %s must stop when its depth snapshot was not made (#340 P6d)" % (ss, fn))
+
+    # Top risk 4: the existing sweeps keep MSAA off.
+    for steps in sorted((root / "tools").glob("sweep-*-gpu.steps")):
+        head = "\n".join(l for l in steps.read_text().splitlines() if l.startswith("#"))
+        if "-fsaa" not in head:
+            fail("%s: its documented command line must pin -fsaa: vid_fsaa 4 is the default, and since P6d "
+                 "-gpu draws MSAA at it (#340 P6d, top risk 4)" % steps.relative_to(root))
+    s2 = root / "tools/sweep-2d-gpu.steps"
+    if s2.is_file():
+        lines = [l for l in s2.read_text().splitlines() if "headless-drive.sh script" in l or
+                 l.lstrip("# ").startswith("$DATA")]
+        if len(re.findall(r"-fsaa 0\b", "\n".join(lines))) < 2:
+            fail("tools/sweep-2d-gpu.steps: both documented runs must pin -fsaa 0 (#340 P6d)")
+
+
 def check_render_targets(root):
     """#340 P4a-2: the post-process chain on SDL_GPU render targets."""
     pp = "engine/h2shared/gl_postprocess.c"
@@ -3875,9 +4102,13 @@ def check_render_targets(root):
     # The gate is lifted, and bloom has one of its own.
     b = body_named(root, pp, "PP_NeedsPostProcess")
     if b is not None:
-        if re.search(r"\bR_GPU\b|\bUSE_SDL_GPU\b", b):
+        # One -gpu arm since P6d (check_p6d): MSAA raises the chain, framebuffer
+        # 0 being single-sample there.  Nothing else may name the backend.
+        rest = re.sub(P6D_NEEDS_PP, "", b, count=1)
+        if re.search(r"\bR_GPU\b|\bUSE_SDL_GPU\b", rest):
             fail("%s: PP_NeedsPostProcess names the backend -- the chain runs under -gpu since P4a-2; "
-                 "what -gpu cannot do yet is gated where it is done (#340 P4a-2)" % pp)
+                 "what -gpu cannot do yet is gated where it is done (#340 P4a-2); the one arm is P6d's "
+                 "MSAA wake" % pp)
         if not re.search(r"\bif\s*\(\s*PP_BloomOn\s*\(\s*\)\s*\)\s*return\s+true\s*;", b):
             fail("%s: PP_NeedsPostProcess must wake the chain for bloom through PP_BloomOn () "
                  "(#340 P4a-2)" % pp)
@@ -3934,10 +4165,10 @@ def check_render_targets(root):
     b = body_named(root, rt, "RG_RenderbufferStorage")
     if b is not None:
         ti = re.search(r"\bRG_TexImage\s*\(", b)
-        to = re.search(r"\bRG_Res_TargetOnly\s*\(\s*r->tex\s*\)", b)
+        to = re.search(r"\bRG_Res_TargetOnly\s*\(\s*r->tex\s*,\s*1\s*\)", b)
         if not (ti and to and ti.start() < to.start()):
             fail("%s: RG_RenderbufferStorage must define the hidden texture (RG_TexImage) and then drop "
-                 "its SAMPLER (RG_Res_TargetOnly) (#340 P4a-2)" % rt)
+                 "its SAMPLER (RG_Res_TargetOnly, single-sample: `r->tex, 1`) (#340 P4a-2, P6d)" % rt)
     b = body_named(root, rt, "RG_BlitFramebuffer")
     if b is not None:
         br = re.search(r"\bcmd\s*=\s*RG_Frame_Break\s*\(\s*\)\s*;", b)
@@ -5789,6 +6020,7 @@ def main(argv=None):
     check_p6a(root)
     check_p6b(root)
     check_p6c(root)
+    check_p6d(root)
     check_compute_waits(root)
     check_p7a(root)
     check_p7b(root)
