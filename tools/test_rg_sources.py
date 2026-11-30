@@ -4004,6 +4004,21 @@ def check_p6h(root):
     if ("for(k=0;k<(int)d->nruns;k++)SDL_DrawGPUIndexedPrimitives(pass,rgf_runs[d->run0+k].count,d->instances,"
             "rgf_runs[d->run0+k].first,0,0);") not in rp:
         fail("%s: RGF_Replay must draw a multi-draw's runs after its own, with its state (#340 P6h)" % rf)
+    # Round 3: a draw's runs are one indirect draw of nruns commands, which
+    # the copy pass writes from rgf_runs; the loop is the fallback only.
+    if ("if(d->nruns&&rgf_runs_indirect){SDL_DrawGPUIndexedPrimitivesIndirect(pass,rgf_runbuf,"
+            "d->run0*RGF_RUN_CMD_BYTES,d->nruns);") not in rp:
+        fail("%s: RGF_Replay must draw a multi-draw's runs as one indirect draw when they were uploaded "
+             "(#340 P6h round 3)" % rf)
+    cp = body(rf, "RGF_CopyPass")
+    for piece, why in (
+            ("rgf_runs_indirect=false;", "every copy pass starts with no runs uploaded"),
+            ("cmd[0]=rgf_runs[i].count;cmd[1]=1;cmd[2]=rgf_runs[i].first;cmd[3]=0;cmd[4]=0;",
+             "each run is an SDL_GPUIndexedIndirectDrawCommand: count, one instance, first index"),
+            ("SDL_UploadToGPUBuffer(copy,&src,&dst,true);rgf_runs_indirect=true;",
+             "the commands are uploaded cycled, and only then marked usable")):
+        if piece not in cp:
+            fail("%s: RGF_CopyPass: %s (#340 P6h round 3)" % (rf, why))
     if "rgf_numruns=0;" not in body(rf, "RGF_ResetSegment"):
         fail("%s: RGF_ResetSegment must empty the run list with the segment (#340 P6h)" % rf)
     code_rf = (root / rf).read_text(errors="replace")
