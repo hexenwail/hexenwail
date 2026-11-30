@@ -99,6 +99,9 @@ qboolean OIT_NextPass (void);	/* r_oit 2: draw the translucents again while true
 qboolean OIT_KeepChains (void);	/* this pass's lists are drawn again; do not consume them */
 qboolean OIT_Active (void);	/* OIT is built and r_oit is on */
 qboolean OIT_InPass (void);	/* currently between Begin/EndTranslucency */
+#ifdef USE_SDL_GPU
+void OIT_GpuStatus (void);	/* renderer_status: OIT under -gpu MSAA (#340 P6e) */
+#endif
 GLuint GL_GetSceneFBO (void);
 /* The scene FBO's sample count while it is bound for the 3D view, 0 when
  * there is none or it is not multisampled (#340 P6d: SSAO steps down under

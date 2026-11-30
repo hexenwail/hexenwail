@@ -24,6 +24,7 @@
 #include "quakedef.h"
 #include "cfgfile.h"
 #include "rg_internal.h"
+#include "gl_postprocess.h"	/* OIT_GpuStatus (#340 P6e) */
 #include <SDL3/SDL_vulkan.h>	/* RG_VulkanMax2D's instance (#340 P5f) */
 #include <stddef.h>		/* offsetof */
 
@@ -764,6 +765,7 @@ void RG_Status (void)
 		RG_Frame_Status ();
 		RG_Pipeline_Status ();
 		RG_MsaaStatus ();
+		OIT_GpuStatus ();
 		RG_Target_Status ();
 		RG_Res_Status ();
 		RG_Buf_Status ();

@@ -3362,13 +3362,13 @@ def check_p6a(root):
                                            "R_ClearBufferfv(GL_COLOR, 0, zeroes);R_ClearBufferfv(GL_COLOR, 1, ones);")),
             (pp, "OIT_NextPass", ("R_DrawBuffers(1, &one);R_ClearBufferfv(GL_COLOR, 0, zeroes);",)),
             (pp, "OIT_EndTranslucency", (
-                'if (oit_samples > 1){'
+                'if (OIT_MsTextures ()){'
                 'R_ProgramSamplerUnit(oit_resolve_prog_msaa, oit_resolve_msaa_loc_accum, "TexAccum", 0);'
                 'R_ProgramSamplerUnit(oit_resolve_prog_msaa, oit_resolve_msaa_loc_reveal, "TexReveal", 1);'
                 '}else{'
                 'R_ProgramSamplerUnit(oit_resolve_prog, oit_resolve_loc_accum, "TexAccum", 0);'
                 'R_ProgramSamplerUnit(oit_resolve_prog, oit_resolve_loc_reveal, "TexReveal", 1);}',
-                "prog = (oit_samples > 1) ? oit_resolve_prog_msaa : oit_resolve_prog;",
+                "prog = OIT_MsTextures () ? oit_resolve_prog_msaa : oit_resolve_prog;",
                 "R_GetViewport(saved_viewport);",
                 "R_BindVertexArray(oit_resolve_vao);R_DrawArrays(GL_TRIANGLES, 0, 3);R_BindVertexArray(0);")),
             (pp, "PP_CreateFBO", (
@@ -3788,14 +3788,7 @@ def check_p6c(root):
         elif re.search(r"if\s*\(\s*R_GPU\s*\(\s*\)\s*\)\s*(?:/\*.*?\*/\s*)?return\b", b, re.S):
             fail("%s: %s returns under -gpu again -- P6c lifted the OIT gates (#340)" % (pp, fn))
     cf = body_named(root, pp, "OIT_CreateFBO") or ""
-    gate = re.search(r"if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*samples\s*>\s*1\s*\)\s*\{\s*Con_SafePrintf\s*\(\s*"
-                     r'"OIT: unavailable with MSAA under -gpu \(no multisample sampling\)\\n"\s*\)\s*;\s*'
-                     r"oit_samples\s*=\s*0\s*;\s*return\s+false\s*;\s*\}", cf)
-    first = re.search(r"\bR_GenTextures\s*\(", cf)
-    if not (gate and first and gate.start() < first.start()):
-        fail("%s: OIT_CreateFBO must refuse samples > 1 under -gpu, said, before it makes a target: SDL_GPU "
-             "samples no multisampled texture, so neither the per-sample resolve nor the composite's "
-             "moment reads can run (#340 P6c, Q4: P6e)" % pp)
+    # P6c's MSAA refusal is gone: P6e resolves the targets (check_p6e).
     if re.search(r"if\s*\(\s*R_GPU\s*\(\s*\)\s*\)\s*return\s+false\s*;", cf):
         fail("%s: OIT_CreateFBO refuses -gpu outright again -- P6c lifted that gate (#340)" % pp)
     if not re.search(r"else\s+if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*!\s*\(\s*RG_TargetFormatBlends\s*\(\s*GL_R32F\s*\)\s*&&\s*"
@@ -3816,8 +3809,8 @@ def check_p6c(root):
              "a translucent that writes depth hides the ones behind it (#340 P6c, proxy 9)" % pp)
     nb = squash(body_named(root, pp, "OIT_NextPass") or "")
     for w in ("R_DrawBuffers(1,&one);", "R_SetDepthMask(false);",
-              "R_BindTextureTarget((oit_samples>1)?MBOIT_TMU_B0_MS:MBOIT_TMU_B0,textarget,mboit_b0_tex);",
-              "R_BindTextureTarget((oit_samples>1)?MBOIT_TMU_MOM_MS:MBOIT_TMU_MOM,textarget,mboit_mom_tex);"):
+              "R_BindTextureTarget(OIT_MsTextures()?MBOIT_TMU_B0_MS:MBOIT_TMU_B0,textarget,mboit_b0_tex);",
+              "R_BindTextureTarget(OIT_MsTextures()?MBOIT_TMU_MOM_MS:MBOIT_TMU_MOM,textarget,mboit_mom_tex);"):
         if w not in nb:
             fail("%s: OIT_NextPass must make `%s`: the composite draws accum alone, reading the moment "
                  "targets (#340 P6c, proxies 5-6)" % (pp, w))
@@ -3904,6 +3897,113 @@ def squash(s):
 # framebuffer 0 being single-sample under -gpu.
 P6D_NEEDS_PP = (r"#\s*ifdef\s+USE_SDL_GPU\s*if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*PP_SceneSamples\s*\(\s*\)\s*>\s*1"
                 r"\s*\)\s*return\s+true\s*;\s*#\s*endif")
+
+
+def check_p6e(root):
+    """#340 P6e: OIT under MSAA on -gpu.  SDL_GPU samples no multisampled
+    texture, so the four OIT targets are multisampled renderbuffers there,
+    each resolved into its 1x texture before anything reads it, and the 1x
+    readers run unchanged."""
+    pp, rd, ph = "engine/h2shared/gl_postprocess.c", "engine/h2shared/rg_device.c", "engine/h2shared/gl_postprocess.h"
+    for rel in (pp, rd, ph):
+        if not (root / rel).is_file():
+            fail("%s: missing -- the #340 P6e pins have nothing to read" % rel)
+            return
+    code = strip_c_comments((root / pp).read_text(errors="replace"))
+
+    def body(name):
+        return squash(body_named(root, pp, name) or "")
+
+    if "unavailable with MSAA under -gpu" in code:
+        fail("%s: OIT under -gpu MSAA is refused again -- P6e resolves the targets instead (#340)" % pp)
+    if not re.search(r"enum\s*\{\s*OIT_RB_ACCUM\s*,\s*OIT_RB_REVEAL\s*,\s*OIT_RB_B0\s*,\s*OIT_RB_MOM\s*,\s*"
+                     r"OIT_NUM_RB\s*\}", code):
+        fail("%s: the -gpu MSAA OIT targets are indexed OIT_RB_ACCUM, _REVEAL, _B0, _MOM (#340 P6e)" % pp)
+
+    ms = body("OIT_MsTextures")
+    if ms != "{#ifdefUSE_SDL_GPUif(oit_gpu_resolve)returnfalse;#endifreturnoit_samples>1;":
+        fail("%s: OIT_MsTextures must be oit_samples > 1, false while the -gpu resolve is in use: the "
+             "readers see 1x textures there (#340 P6e)" % pp)
+    # Every reader picks its target, sampler units and program by it, never by oit_samples.
+    for fn in ("OIT_NextPass", "OIT_EndTranslucency", "OIT_BeginTranslucency"):
+        b = body(fn)
+        if "oit_samples" in b:
+            fail("%s: %s must choose MS or 1x by OIT_MsTextures (), not oit_samples: under -gpu MSAA the "
+                 "readers see the 1x resolves (#340 P6e)" % (pp, fn))
+
+    cf = body("OIT_CreateFBO")
+    if "oit_gpu_resolve=R_GPU()&&oit_samples>1;" not in cf:
+        fail("%s: OIT_CreateFBO must take the resolve path exactly under -gpu at samples > 1 (#340 P6e)" % pp)
+    i_set = cf.find("oit_gpu_resolve=R_GPU()")
+    i_tgt = cf.find("textarget=OIT_MsTextures()?GL_TEXTURE_2D_MULTISAMPLE:GL_TEXTURE_2D;")
+    if i_tgt < 0 or i_set < 0 or i_tgt < i_set:
+        fail("%s: OIT_CreateFBO must pick textarget by OIT_MsTextures () after it sets oit_gpu_resolve: the "
+             "1x textures are the resolves' destinations (#340 P6e)" % pp)
+    for k, fmt, tex in (("OIT_RB_ACCUM", "GL_RGBA16F", "oit_accum_tex"),
+                        ("OIT_RB_REVEAL", "GL_RGBA16F", "oit_revealage_tex")):
+        if "OIT_GpuTarget(%s,%s,width,height,%s)" % (k, fmt, tex) not in cf:
+            fail("%s: OIT_CreateFBO must make %s's multisampled target, %s, resolving into %s (#340 P6e)"
+                 % (pp, k, fmt, tex))
+    if "OIT_GpuTarget(OIT_RB_B0+k,fmts[k],width,height,*texs[k]);" not in cf:
+        fail("%s: OIT_CreateFBO must make the moment targets' multisampled pairs too, in their formats "
+             "(#340 P6e)" % pp)
+    if "mboit_available=(status==GL_FRAMEBUFFER_COMPLETE)&&targets;" not in cf:
+        fail("%s: an incomplete moment pair must send r_oit 2 to 1, as an incomplete mboit_fbo does "
+             "(#340 P6e)" % pp)
+    for att, k in (("GL_COLOR_ATTACHMENT0", "OIT_RB_ACCUM"), ("GL_COLOR_ATTACHMENT1", "OIT_RB_REVEAL")):
+        if "R_FramebufferRenderbuffer(GL_FRAMEBUFFER,%s,GL_RENDERBUFFER,oit_ms_rb[%s]);" % (att, k) not in cf:
+            fail("%s: oit_fbo's %s must be the multisampled %s under the -gpu resolve (#340 P6e)" % (pp, att, k))
+
+    gt = body("OIT_GpuTarget")
+    for piece, why in (
+            ("R_RenderbufferStorageMultisample(GL_RENDERBUFFER,oit_samples,fmt,width,height);",
+             "the target is multisampled at the scene's count"),
+            ("R_FramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,oit_ms_rb[k]);",
+             "the read side holds the multisampled target alone"),
+            ("R_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex,0);",
+             "the draw side holds the 1x texture alone"),
+            ("if(rd!=GL_FRAMEBUFFER_COMPLETE||rs!=GL_FRAMEBUFFER_COMPLETE)", "both sides are checked complete")):
+        if piece not in gt:
+            fail("%s: OIT_GpuTarget: %s (#340 P6e)" % (pp, why))
+
+    gr = body("OIT_GpuResolve")
+    if ("R_BindFramebuffer(GL_READ_FRAMEBUFFER,oit_rd_fbo[k]);R_BindFramebuffer(GL_DRAW_FRAMEBUFFER,oit_rs_fbo[k]);"
+            "if(R_BlitFramebuffer(0,0,oit_width,oit_height,0,0,oit_width,oit_height,GL_COLOR_BUFFER_BIT,GL_NEAREST))"
+            "oit_gpu_resolves++;elseoit_gpu_resolves_declined++;") not in gr:
+        fail("%s: OIT_GpuResolve must blit the whole target, 1:1, read pair to draw pair, and count a declined "
+             "resolve (rg_target.c resolves only a whole 1:1 rectangle) (#340 P6e)" % pp)
+
+    nx = body("OIT_NextPass")
+    r1, bind = nx.find("OIT_GpuResolve(OIT_RB_B0);OIT_GpuResolve(OIT_RB_MOM);"), nx.find("R_BindTextureTarget(")
+    if r1 < 0 or bind < 0 or r1 > bind:
+        fail("%s: OIT_NextPass must resolve b0 and the moments before it binds them for the composite pass "
+             "(#340 P6e)" % pp)
+    if "R_SetOITMode(2,OIT_MsTextures());" not in nx:
+        fail("%s: OIT_NextPass must read the moments through the 1x samplers under the -gpu resolve "
+             "(#340 P6e)" % pp)
+
+    et = body("OIT_EndTranslucency")
+    r2 = et.find("OIT_GpuResolve(OIT_RB_ACCUM);if(!mboit)OIT_GpuResolve(OIT_RB_REVEAL);")
+    sc = et.find("R_BindFramebuffer(GL_FRAMEBUFFER,scene_fbo);")
+    mb = et.find("mboit_pass=0;")
+    if r2 < 0 or sc < 0 or r2 > sc or mb < 0 or r2 < mb:
+        fail("%s: OIT_EndTranslucency must resolve accum (and revealage, which r_oit 2 does not read: its b0 "
+             "stands in, resolved by OIT_NextPass) after the composite pass ends and before the scene is "
+             "bound (#340 P6e)" % pp)
+    if "prog=OIT_MsTextures()?oit_resolve_prog_msaa:oit_resolve_prog;" not in et:
+        fail("%s: OIT_EndTranslucency must composite the resolves with the 1x program under -gpu (#340 P6e)" % pp)
+
+    dl = body("OIT_DeleteFBO")
+    for piece in ("R_DeleteFramebuffers(1,&oit_rd_fbo[k]);", "R_DeleteFramebuffers(1,&oit_rs_fbo[k]);",
+                  "R_DeleteRenderbuffers(1,&oit_ms_rb[k]);", "oit_gpu_resolve=false;"):
+        if piece not in dl:
+            fail("%s: OIT_DeleteFBO must free the -gpu MSAA targets and their pairs: `%s` (#340 P6e)" % (pp, piece))
+
+    if "void OIT_GpuStatus (void);" not in (root / ph).read_text(errors="replace"):
+        fail("%s: OIT_GpuStatus must be declared (#340 P6e)" % ph)
+    st = squash(body_named(root, rd, "RG_Status") or "")
+    if "RG_MsaaStatus();OIT_GpuStatus();" not in st:
+        fail("%s: renderer_status must print the OIT resolve line after the MSAA one (#340 P6e)" % rd)
 
 
 def check_p6d(root):
@@ -6021,6 +6121,7 @@ def main(argv=None):
     check_p6b(root)
     check_p6c(root)
     check_p6d(root)
+    check_p6e(root)
     check_compute_waits(root)
     check_p7a(root)
     check_p7b(root)
