@@ -415,7 +415,7 @@ mod imp {
             }
             let mut timeout = TimeVal {
                 tv_sec: sec,
-                tv_usec: usec,
+                tv_usec: usec as _, /* i32 on Apple and NetBSD */
             };
             select(
                 fd + 1,
