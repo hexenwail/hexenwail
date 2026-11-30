@@ -31,14 +31,31 @@ Sharp edges in a shared checkout:
 So: **do the work in a worktree.**
 
 ```bash
-git worktree add .worktrees/<slug> -b worktree-<slug>
+git twig new -b worktree-<slug> .worktrees/<slug> origin/master
 cd .worktrees/<slug>
 # ... edit, build, commit ...
-git worktree remove .worktrees/<slug>   # once the branch has landed
+git twig remove .worktrees/<slug>   # once the branch has landed
 ```
 
 `.worktrees/<slug>` on a `worktree-<slug>` branch is the convention
 already in use here.
+
+**`git twig`** ([leostera/git-twig](https://github.com/leostera/git-twig))
+takes `git worktree add`'s arguments and makes an ordinary worktree, but
+clones the files that match a nearby worktree instead of copying them.
+On the dev box (OpenZFS 2.4.4, block cloning on) one worktree here under
+`.worktrees/` costs 2 MiB of disk against 36 MiB for `git worktree add`,
+with 2257 files verified against the commit first.  It clones only when
+the new worktree, a donor and `.git` share one filesystem, which
+`.worktrees/` inside the checkout always does; elsewhere, or with no
+reflink support, it runs `git worktree add` itself.  `TWIG_TRACE=1`
+prints which backend it used.  Without it installed, the stock commands
+are the same shape:
+
+```bash
+git worktree add .worktrees/<slug> -b worktree-<slug> origin/master
+git worktree remove .worktrees/<slug>
+```
 
 ## Landing the Plane (Session Completion)
 
