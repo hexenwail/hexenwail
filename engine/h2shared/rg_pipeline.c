@@ -121,6 +121,11 @@ typedef struct rgpipe_s {
 static rgpipe_t		*rg_pipes[RG_PIPE_BUCKETS];
 static int		rg_numpipes;
 static qboolean		rg_points_unsized;	/* the driver ignores gl_PointSize (D3D12) */
+
+qboolean RG_PointsUnsized (void)
+{
+	return rg_points_unsized;
+}
 /* the last lookup's key and entry (RG_PipelineFor's fast path); entries are
  * never freed before RG_Pipeline_Shutdown, which clears it */
 static rgpipekey_t	rg_last_key;
@@ -461,8 +466,9 @@ SDL_GPUGraphicsPipeline *RG_PipelineFor (const rgprog_t *prog, SDL_GPUPrimitiveT
 	if (!prog || prog->compute || layout >= (Uint32) rg_numlayouts)
 		return NULL;
 	/* D3D12 has no point size: SPIRV-Cross drops gl_PointSize from the
-	 * DXIL, so gl_particles 0's two-pixel squares come out one pixel wide.
-	 * Drawn, but counted, so renderer_status says so (#340 P7b). */
+	 * DXIL, so a point is one pixel.  gl_particles 0 draws its squares as
+	 * quads there (RG_PointsUnsized, r_part.c); any point that still
+	 * reaches here is counted, so renderer_status says so (#340 P7b). */
 	if (prim == SDL_GPU_PRIMITIVETYPE_POINTLIST && rg_points_unsized)
 		RG_NoteUnhandled ("point drawn on a driver with no point size (D3D12: 1 px wide)");
 	if (!RG_MakeKey (&k, prog, prim, layout, tgt))
