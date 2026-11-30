@@ -12,10 +12,12 @@ GitHub #521.  Two halves:
 
   - `gl_lodbias auto` scaled from vid_config_fsaa, the samples the player
     asked for, not the ones the scene FBO is built with.  With the cap on,
-    -gpu (no MSAA yet) would get -0.5 at the default 4.  This lifts
+    -gpu (no MSAA until #340 P6d) got -0.5 at the default 4.  This lifts
     GL_ResolveLodBias and PP_SceneSamples out of the source, compiles them
-    against stubs, and runs them: auto must be 0 under -gpu, follow the
-    driver clamp on GL, and an explicit value must pass through untouched.
+    against stubs, and runs them: auto must follow the driver clamp on GL
+    and, since P6d, the device's count under -gpu (RG_SceneSamples, stubbed
+    as lavapipe's 4x and 8x: 2 rounds up to 4, none at all is 0), and an
+    explicit value must pass through untouched.
 """
 
 from pathlib import Path
@@ -64,6 +66,13 @@ static int rg_active;
 #define R_GPU() (rg_active)
 static cvar_t gl_lodbias, vid_config_fsaa;
 static int gl_max_samples;
+/* rg_device.c's, as on lavapipe: 4x and 8x offered, 2x rounds up */
+static int RG_SceneSamples (int want)
+{
+	if (want <= 1 || gl_max_samples <= 0)
+		return 0;
+	return want <= 4 ? 4 : want <= 8 ? 8 : 0;
+}
 
 %(funcs)s
 
@@ -87,8 +96,11 @@ static void check (const char *what, int gpu, int fsaa, int maxs,
 
 int main (void)
 {
-	check ("auto under -gpu, fsaa 4", 1, 4, 0, "auto", 0.0f);
-	check ("auto under -gpu, fsaa 4, nonzero max", 1, 4, 32, "auto", 0.0f);
+	check ("auto under -gpu, no MSAA on the device", 1, 4, 0, "auto", 0.0f);
+	check ("auto under -gpu, fsaa 4 granted (P6d)", 1, 4, 8, "auto", -0.5f);
+	check ("auto under -gpu, fsaa 2 rounded up to 4", 1, 2, 8, "auto", -0.5f);
+	check ("auto under -gpu, 16 capped to 8", 1, 16, 8, "auto", -0.75f);
+	check ("auto under -gpu, fsaa 0", 1, 0, 8, "auto", 0.0f);
 	check ("auto on GL, fsaa 4 granted", 0, 4, 32, "auto", -0.5f);
 	check ("auto on GL, fsaa 2", 0, 2, 32, "auto", -0.25f);
 	check ("auto on GL, 16 capped to 8", 0, 16, 8, "auto", -0.75f);

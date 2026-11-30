@@ -107,6 +107,11 @@ static ssao_params_t	ss_params;
 static const char	*ss_unsupported;
 static qboolean		ss_probed, ss_said;
 static unsigned long	ss_unsupported_scenes, ss_scenes;
+#ifdef USE_SDL_GPU
+/* Scenes held off under -gpu MSAA (#340 P6d, Q9), and whether that was said */
+static unsigned long	ss_msaa_scenes;
+static qboolean		ss_msaa_said;
+#endif
 
 static void SS_DeleteTargets (void)
 {
@@ -144,6 +149,9 @@ void R_SSAO_Shutdown (void)
 	ss_failed = false;
 	ss_world_valid = false;
 	ss_probed = ss_said = false;	/* a vid_restart may bring another device */
+#ifdef USE_SDL_GPU
+	ss_msaa_said = false;
+#endif
 }
 
 static void SS_BindBlock (GLuint prog)
@@ -394,17 +402,22 @@ static qboolean SS_EnsureTargets (int w, int h, int scale)
 	return true;
 }
 
-static void SS_Blit (GLuint dst_fbo)
+/* False when the snapshot was not made: the -gpu arm declines a depth blit
+ * it cannot do (rg_target.c), and what reads the snapshot must not run on
+ * the last one (#340 P6d). */
+static qboolean SS_Blit (GLuint dst_fbo)
 {
-	GLuint	prev_draw, prev_read;
+	GLuint		prev_draw, prev_read;
+	qboolean	ok;
 
 	prev_draw = R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING);
 	prev_read = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
 	R_BindFramebuffer (GL_READ_FRAMEBUFFER, prev_draw);
 	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, dst_fbo);
-	R_BlitFramebuffer (0, 0, ss_w, ss_h, 0, 0, ss_w, ss_h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+	ok = R_BlitFramebuffer (0, 0, ss_w, ss_h, 0, 0, ss_w, ss_h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, prev_draw);
 	R_BindFramebuffer (GL_READ_FRAMEBUFFER, prev_read);
+	return ok;
 }
 
 static void SS_Upload (void)
@@ -509,11 +522,39 @@ void R_SSAO_Status (void)
 		state = "available";
 	Con_Printf ("[RENDERER] SSAO: r_ssao %d, %s; since boot %lu scenes with it, %lu held off by the "
 		    "device\n", r_ssao.integer, state, ss_scenes, ss_unsupported_scenes);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		Con_Printf ("[RENDERER] SSAO under -gpu: %lu scenes held off by MSAA (no multisample depth "
+			    "resolve)\n", ss_msaa_scenes);
+#endif
+}
+
+/* Under -gpu a multisampled scene's depth cannot reach the compute
+ * stages: SDL_GPU resolves no depth and samples nothing multisampled, where
+ * GL's blit resolves one sample (#340 P6d, Q9).  SSAO is off there, said
+ * once and counted.  SS_Active asks this once per scene, from the capture:
+ * the apply asks only after a capture that ran. */
+static qboolean SS_MsaaHeld (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU () && GL_PostProcess_SceneFBOSamples () > 1)
+	{
+		ss_msaa_scenes++;
+		if (!ss_msaa_said)
+		{
+			ss_msaa_said = true;
+			Con_Printf ("r_ssao: off with MSAA under -gpu (no multisample depth resolve); "
+				    "vid_fsaa 0 for SSAO\n");
+		}
+		return true;
+	}
+#endif
+	return false;
 }
 
 static qboolean SS_Active (void)
 {
-	return R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0;
+	return R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0 && !SS_MsaaHeld ();
 }
 
 /* The R_SoftParticleParams linearisation, from the matrices in force for the
@@ -568,7 +609,8 @@ void R_SSAO_CaptureWorld (void)
 	quality = (int) CLAMP (1, r_ssao.integer, 3);
 	scale = ss_scale;
 
-	SS_Blit (ss_world_fbo);
+	if (!SS_Blit (ss_world_fbo))
+		return;
 
 	memset (&ss_params, 0, sizeof(ss_params));
 	ss_params.viewport[0] = (float)ss_aow;
@@ -626,7 +668,8 @@ void R_SSAO_Apply (void)
 	ss_world_valid = false;
 	quality = (int) CLAMP (1, r_ssao.integer, 3);
 
-	SS_Blit (ss_scene_fbo);
+	if (!SS_Blit (ss_scene_fbo))
+		return;
 
 	/* The tile tags accumulate with atomics, so start them clear.  At most
 	 * a handful of texels: glClearTexImage is GL 4.4, this is not. */

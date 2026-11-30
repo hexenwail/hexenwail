@@ -12,7 +12,7 @@
  * of each seam is the bare call (#340 P4a-1), the SDL_GPU arm rg_target.c's
  * (P4a-2).  Of P6a's three, the layer attachment and the clear are
  * rg_target.c's and rg_frame.c's since P6b (the clear's colour draw buffers
- * still counted until P6c), multisampled storage a counted no-op until P6d. */
+ * since P6c), multisampled storage rg_target.c's since P6d. */
 
 #include "quakedef.h"
 #include "sdl_inc.h"
@@ -186,7 +186,7 @@ void R_RenderbufferStorageMultisample (GLenum target, GLsizei samples, GLenum in
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 	{
-		RG_NoteUnhandled ("R_RenderbufferStorageMultisample (MSAA targets are P6d)");
+		RG_RenderbufferStorageMultisample (target, samples, internalformat, width, height);
 		return;
 	}
 #endif

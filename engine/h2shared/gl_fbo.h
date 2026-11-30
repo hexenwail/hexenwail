@@ -19,16 +19,18 @@
  * cannot be begun on is incomplete, and the chain turns post-process off on
  * that.  R_BlitFramebuffer declines (false, counted in gpu_unrouted) a blit
  * SDL_GPU cannot make: a depth copy other than whole, 1:1 and between one
- * format, a colour blit from a renderbuffer.
+ * format, or with a multisampled side; a colour blit from a single-sample
+ * renderbuffer; a multisampled colour blit other than a whole 1:1 resolve
+ * into one format (#340 P6d: a resolve render pass).
  *
  * The layered attachment, the per-draw-buffer clear and multisampled
  * storage (#340 P6a) are seams with GL's signatures too, each GL arm the
  * bare call.  Since P6b the layer is rg_target.c's (one layer of a layered
  * texture as a depth attachment: the cube shadow maps' faces) and the clear's
  * GL_DEPTH rg_frame.c's; since P6c a colour draw buffer's clear is too (OIT's
- * MRT).  A colour layer and multisampled storage (P6d) count themselves in
- * gpu_unrouted and do nothing, and the latter's caller is held off under
- * -gpu (PP_SceneSamples). */
+ * MRT), and since P6d multisampled storage (a hidden texture with the
+ * sample count, target usage only).  A colour layer counts itself in
+ * gpu_unrouted and does nothing. */
 
 #ifndef GL_FBO_H
 #define GL_FBO_H
