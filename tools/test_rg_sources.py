@@ -1618,9 +1618,13 @@ def check_stencil(root):
                                        r"\s*255\s*\)\s*;", b):
         fail("%s: RGF_CommitDraw must record the shadow's reference, `d->stencil_ref = (Uint8) CLAMP (0, "
              "ps->stencil_ref, 255);` -- GL clamps it to the buffer's 8 bits (#340 P2c)" % rf)
-    for fn in ("RG_DrawImm", "RG_DrawIndexed"):
+    # RGF_DrawIndexed (RG_DrawIndexed's work since #340 P6h) hands back the
+    # committed draw, its element buffer's size and index width after it.
+    for fn, tail in (("RG_DrawImm", r""),
+                     ("RGF_DrawIndexed", r"\*ib_count\s*=\s*\(Uint32\)\s*in\.ib_count\s*;\s*"
+                                         r"\*index_size\s*=\s*isize\s*;\s*return\s+d\s*;\s*")):
         b = body_named(root, rf, fn)
-        if b is not None and not re.search(r"\bRGF_CommitDraw\s*\(\s*d\s*,\s*ps\s*\)\s*;\s*$", b):
+        if b is not None and not re.search(r"\bRGF_CommitDraw\s*\(\s*d\s*,\s*ps\s*\)\s*;\s*" + tail + r"$", b):
             fail("%s: %s must end in RGF_CommitDraw (d, ps), which records its viewport, depth range "
                  "and stencil reference (#340 P2c, P2d)" % (rf, fn))
     b = body_named(root, rf, "RGF_Replay")
@@ -1785,8 +1789,8 @@ BUFFER_PINS = (
     ("rg_buffer.c", "RGB_Queue", r"if\s*\(\s*!\s*b->uploads\s*\)\s*b->uploads_tail\s*=\s*&b->uploads\s*;\s*"
      r"\*b->uploads_tail\s*=\s*u\s*;",
      "an empty upload list's tail is re-derived: the name table may have moved under it"),
-    ("rg_frame.c", "RG_DrawIndexed", r"\bd\s*=\s*RGF_BeginDraw\s*\(\s*prog\s*,\s*prim\s*,\s*layout\s*\)\s*;\s*"
-     r"if\s*\(\s*!\s*d\s*\)\s*return\s*;\s*RG_Buf_MarkRead\s*\(\s*&in\s*\)\s*;",
+    ("rg_frame.c", "RGF_DrawIndexed", r"\bd\s*=\s*RGF_BeginDraw\s*\(\s*prog\s*,\s*prim\s*,\s*layout\s*\)\s*;\s*"
+     r"if\s*\(\s*!\s*d\s*\)\s*return\s*(?:NULL\s*)?;\s*RG_Buf_MarkRead\s*\(\s*&in\s*\)\s*;",
      "a recorded draw, and only a recorded one, marks its buffers read"),
     ("rg_frame.c", "RGF_EndOfFrame", r"\bRG_Buf_EndFrame\s*\(\s*\)\s*;",
      "retired buffers are released after the frame's command buffer is submitted"),
@@ -1809,21 +1813,21 @@ BUFFER_PINS = (
      r"\bla->format\s*=\s*SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4\s*;.*"
      r"\bmemcpy\s*\(\s*in->consts\[in->nconst\]\s*,\s*rgb_current\[i\]\s*,",
      "the constants are an instance-rate FLOAT4 slot holding glVertexAttrib4f's values"),
-    ("rg_frame.c", "RG_DrawIndexed", r"case\s+GL_UNSIGNED_SHORT\s*:\s*isize\s*=\s*2\s*;\s*break\s*;\s*"
+    ("rg_frame.c", "RGF_DrawIndexed", r"case\s+GL_UNSIGNED_SHORT\s*:\s*isize\s*=\s*2\s*;\s*break\s*;\s*"
      r"case\s+GL_UNSIGNED_INT\s*:\s*isize\s*=\s*4\s*;\s*break\s*;",
      "the index width is GL's type: 2 bytes for GL_UNSIGNED_SHORT, 4 for GL_UNSIGNED_INT"),
-    ("rg_frame.c", "RG_DrawIndexed", r"\bfirst\s*=\s*\(Uint32\)\s*\(\s*\(uintptr_t\)\s*indices\s*/\s*isize\s*\)\s*;",
+    ("rg_frame.c", "RGF_DrawIndexed", r"\bfirst\s*=\s*\(Uint32\)\s*\(\s*\(uintptr_t\)\s*indices\s*/\s*isize\s*\)\s*;",
      "GL's byte offset becomes SDL_GPU's first index, divided by the index width"),
-    ("rg_frame.c", "RG_DrawIndexed", r"\bd->ib_size\s*=\s*\(\s*isize\s*==\s*4\s*\)\s*\?\s*"
+    ("rg_frame.c", "RGF_DrawIndexed", r"\bd->ib_size\s*=\s*\(\s*isize\s*==\s*4\s*\)\s*\?\s*"
      r"SDL_GPU_INDEXELEMENTSIZE_32BIT\s*:\s*SDL_GPU_INDEXELEMENTSIZE_16BIT\s*;\s*d->first_index\s*=\s*first\s*;",
      "the recorded index size and first index are the ones computed from GL's type and offset"),
-    ("rg_frame.c", "RG_DrawIndexed", r"\blayout\s*=\s*RG_LayoutIntern\s*\(\s*&in\.layout\s*\)\s*;\s*"
+    ("rg_frame.c", "RGF_DrawIndexed", r"\blayout\s*=\s*RG_LayoutIntern\s*\(\s*&in\.layout\s*\)\s*;\s*"
      r"d\s*=\s*RGF_BeginDraw\s*\(\s*prog\s*,\s*prim\s*,\s*layout\s*\)\s*;",
      "the pipeline is the one for this VAO's interned layout"),
     ("rg_frame.c", "RGF_Replay", r"\bSDL_BindGPUIndexBuffer\s*\(\s*pass\s*,\s*&ib\s*,\s*d->ib_size\s*\)\s*;\s*"
      r"if\s*\(\s*d->indexed\s*==\s*RGD_INDIRECT\s*\)\s*"
      r"SDL_DrawGPUIndexedPrimitivesIndirect\s*\(\s*pass\s*,\s*d->indirect\s*,\s*d->indirect_ofs\s*,\s*1\s*\)\s*;\s*"
-     r"else\s+SDL_DrawGPUIndexedPrimitives\s*\(\s*pass\s*,\s*d->count\s*,\s*d->instances\s*,\s*d->first_index\s*,",
+     r"else\s*\{?\s*SDL_DrawGPUIndexedPrimitives\s*\(\s*pass\s*,\s*d->count\s*,\s*d->instances\s*,\s*d->first_index\s*,",
      "the replay binds the recorded index size and draws from the recorded first index, or (#340 P5c) "
      "the one command at the recorded offset of the recorded indirect buffer"),
     ("rg_pipeline.c", "RG_MakeKey", r"\bk->layout\s*=\s*layout\s*;",
@@ -2968,8 +2972,7 @@ P6B_SEAMS = (
      "if(R_GPU()){RG_ClearBuffer(buffer,drawbuffer,value);return;}",
      "{glClearBufferfv_fp(buffer,drawbuffer,value);}"),
     ("engine/h2shared/gl_vbo.c", "R_MultiDrawElements",
-     "if(R_GPU()){GLsizeii;for(i=0;i<drawcount;i++)RG_DrawIndexed(mode,counts[i],type,offsets[i],1);"
-     "return;}",
+     "if(R_GPU()){RG_MultiDrawIndexed(mode,counts,type,offsets,drawcount);return;}",
      "{glMultiDrawElements_fp(mode,counts,type,offsets,drawcount);}"),
     ("engine/h2shared/gl_pipeline.c", "R_GetScissor",
      "if(R_GPU()){returnRG_GetScissor(box);}",
@@ -3486,7 +3489,7 @@ def check_p6b(root):
     # the stage's inputs reflected by location, each indexed draw feeding
     # what its layout lacks before the layout is interned.
     if fr is not None:
-        for fn in ("RG_DrawIndexed", "RG_DrawElementsIndirect"):
+        for fn in ("RGF_DrawIndexed", "RG_DrawElementsIndirect"):
             b = body_named(root, "engine/h2shared/rg_frame.c", fn) or ""
             m = re.search(r"[;}]\s*RG_Buf_FeedInputs\s*\(\s*&in\s*,\s*prog->stage\[RPROG_STAGE_VERTEX\]\.in_mask\s*,"
                           r"\s*prog->stage\[RPROG_STAGE_VERTEX\]\.in_int_mask\s*,\s*prog->stage\[RPROG_STAGE_VERTEX\]\.in_sint_mask\s*\)\s*;", b)
@@ -3978,6 +3981,43 @@ def check_p6h(root):
         fail("%s: RGF_SamplersFromMemo must match the stage, generation, segment and target (#340 P6h)" % rf)
     if "rgf_tgt_serial++;" not in body(rf, "RGF_ResolveTarget"):
         fail("%s: RGF_ResolveTarget must bump the target serial the memo keys on (#340 P6h)" % rf)
+
+    # Round 2: a multi-draw is one recorded draw and a run list.
+    rg = body(rf, "RG_DrawIndexed")
+    if rg != "{Uint32ibn,isz;RGF_DrawIndexed(mode,count,type,indices,instances,&ibn,&isz);":
+        fail("%s: RG_DrawIndexed must be RGF_DrawIndexed and nothing else (#340 P6h)" % rf)
+    md = body(rf, "RG_MultiDrawIndexed")
+    for piece, why in (
+            ("if(counts[i]<=0)continue;", "an empty run draws nothing, as GL's"),
+            ("if(d&&seg==rgf_segment&&at==rgf_numdraws-1&&rgf_numruns<RGF_MAX_RUNS&&(uintptr_t)offsets[i]%isz==0)",
+             "a run joins only the segment's last draw, made by this call, while the list has room and the "
+             "offset is a whole index"),
+            ("if((Uint64)first+(Uint64)counts[i]>ibn){RG_NoteUnhandled(\"indexeddrawpasttheendofitselement"
+             "buffer(dropped)\");rgf_dropped++;continue;}", "each run is checked against the element buffer"),
+            ("if(!d->nruns)d->run0=(Uint32)rgf_numruns;", "the draw's runs start where the list is"),
+            ("nd=RGF_DrawIndexed(mode,counts[i],type,offsets[i],1,&ibn2,&isz2);if(nd){d=nd;ibn=ibn2;isz=isz2;"
+             "seg=rgf_segment;at=rgf_numdraws-1;}",
+             "otherwise the run is recorded whole and, if it records a draw, becomes the one later runs join")):
+        if piece not in md:
+            fail("%s: RG_MultiDrawIndexed: %s (#340 P6h)" % (rf, why))
+    rp = body(rf, "RGF_Replay")
+    if ("for(k=0;k<(int)d->nruns;k++)SDL_DrawGPUIndexedPrimitives(pass,rgf_runs[d->run0+k].count,d->instances,"
+            "rgf_runs[d->run0+k].first,0,0);") not in rp:
+        fail("%s: RGF_Replay must draw a multi-draw's runs after its own, with its state (#340 P6h)" % rf)
+    if "rgf_numruns=0;" not in body(rf, "RGF_ResetSegment"):
+        fail("%s: RGF_ResetSegment must empty the run list with the segment (#340 P6h)" % rf)
+    code_rf = (root / rf).read_text(errors="replace")
+    zi, ri = code_rf.find("RGD_ZERO_END: nothing below is cleared"), code_rf.find("Uint32\t\t\t\trun0, nruns;")
+    if ri < 0 or zi < 0 or ri > zi:
+        fail("%s: rgdraw_t's run0 and nruns must sit above RGD_ZERO_END: a new record has none (#340 P6h)" % rf)
+    rs_ = "engine/hexen2/gl_rsurf.c"
+    fb = squash(body_named(root, rs_, "DrawTextureChains_FlushBatch") or "")
+    if ("#ifndefUSE_GLESR_MultiDrawElements(GL_TRIANGLES,fb_counts,GL_UNSIGNED_INT,fb_offsets,fb_nruns);#else"
+            not in fb or "R_DrawElements(GL_TRIANGLES," in fb.split("#ifndefUSE_GLES")[0]):
+        fail("%s: DrawTextureChains_FlushBatch must collect its runs and issue them as one multi-draw (a loop "
+             "on the ES tier) (#340 P6h)" % rs_)
+    if "if(batch_count>DTC_FLUSH_MAX)Sys_Error(" not in fb:
+        fail("%s: DrawTextureChains_FlushBatch must refuse a batch past its run arrays (#340 P6h)" % rs_)
 
 
 def check_p6e(root):
