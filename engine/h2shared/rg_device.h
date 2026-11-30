@@ -45,6 +45,9 @@ void	RG_SetVSync (int vsync);		/* vid_vsync: 0 off, 1 on, -1 adaptive */
 void	RG_EndFrame (qboolean show);
 void	RG_Status (void);		/* renderer_status lines */
 const char *RG_DriverName (void);
+/* The device ignores gl_PointSize (D3D12: SPIRV-Cross drops it from the DXIL),
+ * so a point is one pixel; the square particles draw quads there instead. */
+qboolean RG_PointsUnsized (void);
 /* gl_max_size under -gpu: the largest 2D texture dimension the device's
  * backend guarantees.  GL_Init_NullGL's only source for it; the null GL
  * table's GL_MAX_TEXTURE_SIZE is a placeholder (#513). */
