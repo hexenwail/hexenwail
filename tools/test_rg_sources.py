@@ -3638,7 +3638,7 @@ def check_p7b(root):
     # the binary carries DXIL (since P7c the world draws there), never a
     # swap of a driver that was asked for.
     cd = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_CreateDevice") or "")
-    tv = cd.find('rg_dev=RG_TryDevice(driver?driver:"vulkan",debug,software);')
+    tv = cd.find('rg_dev=RG_TryDevice(driver?driver:RG_DEFAULT_DRIVER,debug,software);')
     fb = cd.find('if(!rg_dev&&!driver&&(RG_EmbeddedFormats()&SDL_GPU_SHADERFORMAT_DXIL)){')
     td = cd.find('rg_dev=RG_TryDevice("direct3d12",debug,software);if(rg_dev)driver="direct3d12";}')
     sw = cd.find("if(rg_dev&&driver&&SDL_strcasecmp(SDL_GetGPUDeviceDriver(rg_dev),driver))")
@@ -3689,9 +3689,34 @@ def check_p7b(root):
     cd = body_named(root, "engine/h2shared/rg_device.c", "RG_CreateDevice") or ""
     pol = re.sub(r"\s+", "", cd)
     if "COM_CheckParm(\"-gpudriver\")" not in pol or \
-            "rg_dev=RG_TryDevice(driver?driver:\"vulkan\",debug,software);" not in pol:
+            "rg_dev=RG_TryDevice(driver?driver:RG_DEFAULT_DRIVER,debug,software);" not in pol:
         fail("rg_device.c: the device must be the driver asked for (-gpudriver or the hint), else "
-             "Vulkan (#340 P7b)")
+             "RG_DEFAULT_DRIVER (#340 P7b)")
+    # RG_DEFAULT_DRIVER: Vulkan, every phase's, except macOS, which has Metal
+    # alone (RG_ONLY).
+    dv = (root / "engine/h2shared/rg_device.c").read_text(errors="replace")
+    if not re.search(r'#ifdef\s+__APPLE__\s*#define\s+RG_DEFAULT_DRIVER\s+"metal"\s*#else\s*'
+                     r'#define\s+RG_DEFAULT_DRIVER\s+"vulkan"\s*#endif', dv):
+        fail("rg_device.c: RG_DEFAULT_DRIVER must be \"metal\" on __APPLE__ and \"vulkan\" elsewhere (#340)")
+    # RG_ONLY (macOS): -gpu is always requested, and a device that will not
+    # start is fatal, never a fallback to a GL that cannot be created there.
+    rq = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_Requested") or "")
+    if rq != '{#ifdefRG_ONLYreturntrue;#elsereturnCOM_CheckParm("-gpu")!=0;#endif':
+        fail("rg_device.c: RG_Requested must be true under RG_ONLY and -gpu elsewhere (#340, Metal-only macOS)")
+    vs = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_SetMode") or "")
+    a, b = vs.find("if(!RG_CreateDevice(window,vid_vsync.integer)){#ifdefRG_ONLYSys_Error("), \
+        vs.find('Con_SafePrintf("SDL_GPUunavailable,fallingbacktoOpenGL\\n");')
+    if a < 0 or b < 0 or a > b:
+        fail("gl_vidsdl.c: VID_SetMode must Sys_Error under RG_ONLY when SDL_GPU will not start, ahead of "
+             "the GL fallback (#340, Metal-only macOS)")
+    cmk = re.sub(r"#[^\n]*", "", (root / "engine/CMakeLists.txt").read_text(errors="replace"))
+    if not re.search(r"elseif\s*\(\s*APPLE\s*\)\s*set\s*\(\s*CLIENT_DEFINITIONS\s+GLQUAKE\s+SDLQUAKE\s+"
+                     r"GL_DLSYM\s+RG_ONLY\s*\)", cmk):
+        fail("engine/CMakeLists.txt: the APPLE client is the desktop tier with RG_ONLY, not the GLES tier "
+             "(#340, Metal-only macOS)")
+    if not re.search(r'if\s*\(\s*"RG_ONLY"\s+IN_LIST\s+CLIENT_DEFINITIONS\s+AND\s+NOT\s+USE_SDL_GPU\s*\)\s*'
+                     r"message\s*\(\s*FATAL_ERROR", cmk):
+        fail("engine/CMakeLists.txt: an RG_ONLY client without USE_SDL_GPU must refuse to configure (#340)")
     if re.search(r"RG_TryDevice\(NULL,", pol):
         fail("rg_device.c: no SDL-picked fallback -- asked for nothing, a machine without Vulkan "
              "falls back to GL, not to D3D12, which draws no world until P7c (#340 P7b)")

@@ -26,7 +26,11 @@
 #include <GL/gl.h>
 
 #elif defined(PLATFORM_OSX)
-#include <OpenGL/gl.h>
+/* SDL's: <OpenGL/gl.h> (2.1 era), then Khronos's glext.h for the 3.x/4.x
+ * names the desktop tier compiles against, each section skipped where Apple
+ * already has it.  macOS draws through SDL_GPU (RG_ONLY); this is for the
+ * compile, and the names the null-GL table answers (#340). */
+#include <SDL3/SDL_opengl.h>
 
 #elif defined(PLATFORM_MAC)
 #include <gl.h>
