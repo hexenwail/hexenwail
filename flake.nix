@@ -1018,13 +1018,17 @@
 
             # glslang is the build machine's (pkgs, not pkgsCross64): the
             # SDL_GPU backend's SPIR-V is compiled at build time and linked
-            # into the .exe (#340 decision 6).
+            # into the .exe (#340 decision 6).  So is shadercross, which
+            # turns that SPIR-V into the DXIL the .exe also carries, for
+            # SDL_GPU's D3D12 driver (#340 P7b); the Linux client has no
+            # D3D12 and does not take it.
             nativeBuildInputs = (with pkgs; [
               cmake
               pkg-config
               removeReferencesTo
               glslang
-            ]) ++ rustCrossWin64.nativeBuildInputs;
+            ]) ++ [ self.packages.${system}.sdl3-shadercross ]
+              ++ rustCrossWin64.nativeBuildInputs;
             inherit (rustCrossWin64) depsBuildBuild;
 
             buildInputs = with pkgsCross64; [

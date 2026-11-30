@@ -421,17 +421,71 @@ if(USE_SDL_GPU)
         COMMENT "Compiling shaders to SPIR-V"
         VERBATIM
     )
+    # The formats SDL_GPU's other drivers take, cross-compiled from the
+    # Vulkan SPIR-V by shadercross and embedded beside it (#340 P7b): DXIL
+    # where SDL has D3D12 (Windows), MSL where it has Metal (Apple).  SDL on
+    # Linux has Vulkan alone, so a Linux client embeds neither and needs no
+    # shadercross.  Where one is embedded, shadercross is required, the way
+    # glslangValidator is for the SPIR-V: a Windows -gpu binary that could
+    # not start D3D12 would be the silent half of a feature.
+    find_program(SHADERCROSS shadercross)
+    set(RG_NATIVE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated/native)
+    set(RG_NATIVE_STAMP ${CMAKE_CURRENT_BINARY_DIR}/generated/native.stamp)
+    set(RG_NATIVE_KINDS)
+    if(WIN32)
+        list(APPEND RG_NATIVE_KINDS DXIL)
+    endif()
+    if(APPLE)
+        list(APPEND RG_NATIVE_KINDS MSL)
+    endif()
+    set(RG_EMBED_ARGS)
+    set(RG_EMBED_DEPENDS)
+    if(RG_NATIVE_KINDS)
+        if(NOT SHADERCROSS)
+            string(REPLACE ";" " and " kinds "${RG_NATIVE_KINDS}")
+            message(FATAL_ERROR
+                "USE_SDL_GPU on this platform embeds ${kinds} for SDL_GPU's native driver, "
+                "cross-compiled from the SPIR-V by shadercross (SDL_shadercross; the flake's "
+                "sdl3-shadercross), which is not on PATH.  Install it, or configure with "
+                "-DUSE_SDL_GPU=OFF to build without the backend.")
+        endif()
+        set(cross_cmds)
+        foreach(kind IN LISTS RG_NATIVE_KINDS)
+            list(APPEND cross_cmds
+                COMMAND ${CMAKE_COMMAND}
+                        -DSPV_DIR=${SPIRV_DIR}
+                        -DCROSS_DIR=${RG_NATIVE_DIR}
+                        -DSHADERCROSS=${SHADERCROSS}
+                        -DDESTS=${kind}
+                        -P ${CMAKE_CURRENT_LIST_DIR}/cmake/CrossCompileShaders.cmake)
+            list(APPEND RG_EMBED_ARGS -D${kind}_DIR=${RG_NATIVE_DIR})
+        endforeach()
+        add_custom_command(
+            OUTPUT ${RG_NATIVE_STAMP}
+            COMMAND ${CMAKE_COMMAND} -E rm -rf ${RG_NATIVE_DIR}
+            ${cross_cmds}
+            COMMAND ${CMAKE_COMMAND} -E touch ${RG_NATIVE_STAMP}
+            DEPENDS ${SPIRV_STAMP}
+                    ${CMAKE_CURRENT_LIST_DIR}/cmake/CrossCompileShaders.cmake
+                    ${SHADERCROSS}
+            COMMENT "Cross-compiling the SPIR-V for SDL_GPU's native driver"
+            VERBATIM
+        )
+        set(RG_EMBED_DEPENDS ${RG_NATIVE_STAMP})
+    endif()
     add_custom_command(
         OUTPUT ${SPIRV_GEN_C}
         COMMAND ${CMAKE_COMMAND}
                 -DSPV_DIR=${SPIRV_DIR}
                 -DREFL=${COMMONDIR}/gl_progid_refl.h
                 -DOUT_FILE=${SPIRV_GEN_C}
+                ${RG_EMBED_ARGS}
                 -P ${CMAKE_CURRENT_LIST_DIR}/cmake/EmbedSpirv.cmake
         DEPENDS ${SPIRV_STAMP}
+                ${RG_EMBED_DEPENDS}
                 ${CMAKE_CURRENT_LIST_DIR}/cmake/EmbedSpirv.cmake
                 ${COMMONDIR}/gl_progid_refl.h
-        COMMENT "Embedding the Vulkan SPIR-V"
+        COMMENT "Embedding the SDL_GPU shaders"
         VERBATIM
     )
     # A custom command's output listed by several targets is a rule copied
@@ -442,7 +496,12 @@ if(USE_SDL_GPU)
     add_dependencies(shaders_spirv shaders_gen)
     add_custom_target(spirv_embed DEPENDS ${SPIRV_GEN_C})
     add_dependencies(spirv_embed shaders_spirv)
-    message(STATUS "SDL_GPU backend: built in (-gpu), SPIR-V embedded")
+    if(RG_NATIVE_KINDS)
+        string(REPLACE ";" ", " kinds "${RG_NATIVE_KINDS}")
+        message(STATUS "SDL_GPU backend: built in (-gpu), SPIR-V and ${kinds} embedded")
+    else()
+        message(STATUS "SDL_GPU backend: built in (-gpu), SPIR-V embedded")
+    endif()
 else()
     set(RG_SOURCES)
     if(GLSLANG_VALIDATOR)
@@ -461,10 +520,11 @@ else()
     message(STATUS "SDL_GPU backend: not built")
 endif()
 
-# DXIL/MSL/JSON, for the SDL_GPU D3D12 and Metal drivers.  Deliberately NOT
-# part of ALL; nothing reads the outputs yet (D3D12/Metal blobs are P7).  It
-# depends on shaders_spirv, so the Vulkan .spv inputs exist by the time it
-# runs.  Run it with `make shaders_cross`.  GitHub #448.
+# DXIL/MSL/JSON for every stage: the cross-compile gate.  Deliberately NOT
+# part of ALL -- what a client embeds is the native-driver step above
+# (#340 P7b), one format, under USE_SDL_GPU.  It depends on shaders_spirv,
+# so the Vulkan .spv inputs exist by the time it runs.  Run it with
+# `make shaders_cross`.  GitHub #448.
 find_program(SHADERCROSS shadercross)
 if(SHADERCROSS AND TARGET shaders_spirv)
     add_custom_target(shaders_cross
