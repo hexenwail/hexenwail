@@ -2085,8 +2085,16 @@ the caller set up, so a mid-chain flush draws exactly what the terminal one
 would.  uhexen2-cj1s.
 =================
 */
+/* FlushBatch's run arrays: one run per surface at most, and DrawTextureChains'
+ * batches (MAX_BATCH_SURFS) hold no more (#340 P6h). */
+#define DTC_FLUSH_MAX	4096
+
 static void DrawTextureChains_FlushBatch (qboolean world_state_set, msurface_t **batch_surfs, int batch_count)
 {
+	/* one run per surface at most; the caller's batches hold no more */
+	static GLsizei		fb_counts[DTC_FLUSH_MAX];
+	static const void	*fb_offsets[DTC_FLUSH_MAX];
+	int	fb_nruns;
 	int	run_start = 0;
 	int	run_first_idx, run_total_idx;
 	int	k;
@@ -2096,6 +2104,8 @@ static void DrawTextureChains_FlushBatch (qboolean world_state_set, msurface_t *
 	 * (the previous frame's, or the mirror view's).  #450 W1 review. */
 	if (!world_state_set)
 		Sys_Error ("%s: world state not bound", __thisfunc__);
+	if (batch_count > DTC_FLUSH_MAX)
+		Sys_Error ("%s: batch of %d surfaces, %d at most", __thisfunc__, batch_count, DTC_FLUSH_MAX);
 
 	if (batch_count <= 0)
 		return;
@@ -2112,7 +2122,12 @@ static void DrawTextureChains_FlushBatch (qboolean world_state_set, msurface_t *
 
 	run_first_idx = batch_surfs[0]->vbo_firstindex;
 	run_total_idx = batch_surfs[0]->vbo_numtris * 3;
+	fb_nruns = 0;
 
+	/* The runs, merged where contiguous, go out as one multi-draw: one state,
+	 * so -gpu records one draw and its run list instead of a whole draw per
+	 * run, ~5,900 a frame on courtyard (#340 P6h).  GL draws them as the
+	 * glDrawElements loop did; the ES tier, which has no multi-draw, loops. */
 	for (k = 1; k < batch_count; k++)
 	{
 		int expected = run_first_idx + run_total_idx;
@@ -2124,10 +2139,9 @@ static void DrawTextureChains_FlushBatch (qboolean world_state_set, msurface_t *
 		{
 			if (run_first_idx + run_total_idx <= world_num_indices && run_first_idx >= 0 && run_total_idx > 0)
 			{
-				R_DrawElements(GL_TRIANGLES,
-						  run_total_idx,
-						  GL_UNSIGNED_INT,
-						  (void *)((size_t)run_first_idx * sizeof(unsigned int)));
+				fb_counts[fb_nruns] = run_total_idx;
+				fb_offsets[fb_nruns] = (const void *)((size_t)run_first_idx * sizeof(unsigned int));
+				fb_nruns++;
 				c_brush_polys += (k - run_start);
 			}
 			run_start = k;
@@ -2137,11 +2151,19 @@ static void DrawTextureChains_FlushBatch (qboolean world_state_set, msurface_t *
 	}
 	if (run_first_idx + run_total_idx <= world_num_indices && run_first_idx >= 0 && run_total_idx > 0)
 	{
-		R_DrawElements(GL_TRIANGLES,
-				  run_total_idx,
-				  GL_UNSIGNED_INT,
-				  (void *)((size_t)run_first_idx * sizeof(unsigned int)));
+		fb_counts[fb_nruns] = run_total_idx;
+		fb_offsets[fb_nruns] = (const void *)((size_t)run_first_idx * sizeof(unsigned int));
+		fb_nruns++;
 		c_brush_polys += (batch_count - run_start);
+	}
+	if (fb_nruns > 0)
+	{
+#ifndef USE_GLES
+		R_MultiDrawElements (GL_TRIANGLES, fb_counts, GL_UNSIGNED_INT, fb_offsets, fb_nruns);
+#else
+		for (k = 0; k < fb_nruns; k++)
+			R_DrawElements (GL_TRIANGLES, fb_counts[k], GL_UNSIGNED_INT, fb_offsets[k]);
+#endif
 	}
 }
 
@@ -2712,6 +2734,8 @@ static void DrawTextureChains (entity_t *e)
                                  * gone and dlight-heavy boss fights stay batched. */
 				#define MAX_BATCH_SURFS 4096
 				static msurface_t *batch_surfs[MAX_BATCH_SURFS];
+				/* FlushBatch's run arrays hold a whole batch (#340 P6h) */
+				COMPILE_TIME_ASSERT (dtc_flush_fits, MAX_BATCH_SURFS <= DTC_FLUSH_MAX);
 				int batch_count = 0;
 
 				/* Always draw via this fast path even when

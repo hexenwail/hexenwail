@@ -209,6 +209,10 @@ typedef struct {
 	SDL_GPUViewport			vp;
 	SDL_Rect			scissor;
 	Uint8				stencil_ref;
+	/* RG_MultiDrawIndexed (#340 P6h): RGD_BUFFER runs after this draw's
+	 * own, rgf_runs[run0 .. run0 + nruns), each drawn with this draw's
+	 * state, nothing rebound */
+	Uint32				run0, nruns;
 	/* -- RGD_ZERO_END: nothing below is cleared -- */
 	/* Vertex buffer slots in layout order; a NULL buffer is the stream
 	 * arena, vb_ofs into it. */
@@ -220,6 +224,14 @@ typedef struct {
 	rgpush_t			push[2 * RG_MAX_STAGE_UBOS];
 } rgdraw_t;
 #define RGD_ZERO_END	offsetof (rgdraw_t, vb)
+
+/* RG_MultiDrawIndexed's runs after each draw's first: a segment's, reset
+ * with it (RGF_ResetSegment; #340 P6h). */
+typedef struct { Uint32 first, count; } rgrun_t;
+#define RGF_MAX_RUNS	32768
+static rgrun_t		rgf_runs[RGF_MAX_RUNS];
+static int		rgf_numruns;
+static int		rgf_frame_runs, rgf_last_runs;
 
 /* The frame */
 static SDL_GPUCommandBuffer	*rgf_cmd;
@@ -1081,7 +1093,10 @@ static Uint32 RGF_ConstRecord (const rgvinput_t *in, Uint32 instances)
 	return ofs;
 }
 
-void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instances)
+/* RG_DrawIndexed's work: the committed draw, or NULL.  Its element buffer's
+ * size in indices and the index width come back for RG_MultiDrawIndexed. */
+static rgdraw_t *RGF_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices,
+				  GLsizei instances, Uint32 *ib_count, Uint32 *index_size)
 {
 	const rpipestate_t	*ps = R_PipelineState ();
 	const rgprog_t		*prog = RG_Program (ps->program);
@@ -1092,11 +1107,11 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 	int			s;
 
 	if (count <= 0 || instances <= 0)
-		return;
+		return NULL;
 	if (!prog || prog->compute)
 	{
 		RG_NoteUnhandled ("indexed draw with no SDL_GPU program bound");
-		return;
+		return NULL;
 	}
 	switch (mode)
 	{
@@ -1109,7 +1124,7 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 		/* Fans, loops and quads would need their indices rewritten, and
 		 * these live in a GPU buffer; no routed path draws one. */
 		RG_NoteUnhandled ("indexed draw in a GL primitive mode with no SDL_GPU equivalent (dropped)");
-		return;
+		return NULL;
 	}
 	/* GL's type is the index width; SDL_GPU has no 8-bit indices. */
 	switch (type)
@@ -1118,14 +1133,14 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 	case GL_UNSIGNED_INT:	isize = 4; break;
 	default:
 		RG_NoteUnhandled ("indexed draw with GL_UNSIGNED_BYTE or an unknown index type (dropped)");
-		return;
+		return NULL;
 	}
 	/* `indices` is a byte offset into the element buffer; SDL_GPU counts
 	 * indices. */
 	if ((uintptr_t) indices % isize)
 	{
 		RG_NoteUnhandled ("indexed draw at an offset that is not a whole index (dropped)");
-		return;
+		return NULL;
 	}
 	first = (Uint32)((uintptr_t) indices / isize);
 	if (!rgf_active)
@@ -1133,7 +1148,7 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 	if (!RG_Buf_ForDraw ((int) isize, &in))
 	{
 		rgf_dropped++;
-		return;
+		return NULL;
 	}
 	RG_Buf_FeedInputs (&in, prog->stage[RPROG_STAGE_VERTEX].in_mask,
 			   prog->stage[RPROG_STAGE_VERTEX].in_int_mask,
@@ -1144,13 +1159,13 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 	{
 		RG_NoteUnhandled ("indexed draw past the end of its element buffer (dropped)");
 		rgf_dropped++;
-		return;
+		return NULL;
 	}
 	layout = RG_LayoutIntern (&in.layout);
 
 	d = RGF_BeginDraw (prog, prim, layout);
 	if (!d)
-		return;
+		return NULL;
 	RG_Buf_MarkRead (&in);
 	d->nvb = (Uint8) in.layout.num_slots;
 	for (s = 0; s < d->nvb; s++)
@@ -1167,6 +1182,71 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 	d->count = (Uint32) count;
 	d->instances = (Uint32) instances;
 	RGF_CommitDraw (d, ps);
+	*ib_count = (Uint32) in.ib_count;
+	*index_size = isize;
+	return d;
+}
+
+void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instances)
+{
+	Uint32	ibn, isz;
+
+	RGF_DrawIndexed (mode, count, type, indices, instances, &ibn, &isz);
+}
+
+/* glMultiDrawElements: every run draws with one state, so the first non-empty
+ * run is recorded whole and each after it joins that draw's run list, which
+ * the replay issues with nothing rebound -- the world's texture chains were
+ * ~5,900 whole records a frame on courtyard, each its own pipeline lookup,
+ * stage resolution and replay (#340 P6h).  A run joins only while that draw
+ * is still the segment's last (nothing recorded since, no segment ended) and
+ * the list has room; otherwise it is recorded whole, as before.  Each run is
+ * checked against the element buffer as RG_DrawIndexed checks it. */
+void RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
+			  const void *const *offsets, GLsizei drawcount)
+{
+	rgdraw_t	*d = NULL, *nd;
+	Uint32		ibn = 0, isz = 0, ibn2, isz2, first;
+	unsigned int	seg = 0;
+	int		at = -1;
+	GLsizei		i;
+
+	for (i = 0; i < drawcount; i++)
+	{
+		if (counts[i] <= 0)
+			continue;
+		if (d && seg == rgf_segment && at == rgf_numdraws - 1 && rgf_numruns < RGF_MAX_RUNS &&
+		    (uintptr_t) offsets[i] % isz == 0)
+		{
+			first = (Uint32)((uintptr_t) offsets[i] / isz);
+			if ((Uint64) first + (Uint64) counts[i] > ibn)
+			{
+				RG_NoteUnhandled ("indexed draw past the end of its element buffer (dropped)");
+				rgf_dropped++;
+				continue;
+			}
+			if (!d->nruns)
+				d->run0 = (Uint32) rgf_numruns;
+			rgf_runs[rgf_numruns].first = first;
+			rgf_runs[rgf_numruns].count = (Uint32) counts[i];
+			rgf_numruns++;
+			d->nruns++;
+			rgf_frame_runs++;
+			continue;
+		}
+		/* A run recorded whole becomes the draw later runs join; one that
+		 * records nothing leaves the last draw standing, which seg and at
+		 * still vouch for (a segment that ended inside fails them). */
+		nd = RGF_DrawIndexed (mode, counts[i], type, offsets[i], 1, &ibn2, &isz2);
+		if (nd)
+		{
+			d = nd;
+			ibn = ibn2;
+			isz = isz2;
+			seg = rgf_segment;
+			at = rgf_numdraws - 1;
+		}
+	}
 }
 
 /* GL's DrawElementsIndirectCommand, SDL_GPUIndexedIndirectDrawCommand's
@@ -1567,7 +1647,13 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 			if (d->indexed == RGD_INDIRECT)
 				SDL_DrawGPUIndexedPrimitivesIndirect (pass, d->indirect, d->indirect_ofs, 1);
 			else
+			{
 				SDL_DrawGPUIndexedPrimitives (pass, d->count, d->instances, d->first_index, 0, 0);
+				/* a multi-draw's runs: its state, nothing rebound (P6h) */
+				for (k = 0; k < (int) d->nruns; k++)
+					SDL_DrawGPUIndexedPrimitives (pass, rgf_runs[d->run0 + k].count, d->instances,
+								      rgf_runs[d->run0 + k].first, 0, 0);
+			}
 		}
 		else
 			SDL_DrawGPUPrimitives (pass, d->count, d->instances, d->first_vertex, 0);
@@ -1580,6 +1666,7 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 static void RGF_ResetSegment (void)
 {
 	rgf_numdraws = 0;
+	rgf_numruns = 0;
 	rgf_streamlen = 0;
 	rgf_stream_indices = false;
 	rgf_ulen = 0;
@@ -2407,6 +2494,8 @@ void RG_Frame_End (qboolean show)
 	RGF_Submit ();
 	rgf_active = false;
 	rgf_last_draws = rgf_frame_draws;
+	rgf_last_runs = rgf_frame_runs;
+	rgf_frame_runs = 0;
 	memcpy (rgf_last_prog_draws, rgf_prog_draws, sizeof(rgf_prog_draws));
 	memset (rgf_prog_draws, 0, sizeof(rgf_prog_draws));
 	rgf_last_segments = rgf_frame_segments;
@@ -2703,6 +2792,8 @@ void RG_Frame_Status (void)
 		    "stand-in\n", rgf_last_ssbo, rgf_last_standin);
 	Con_Printf ("[RENDERER] SDL_GPU sampler resolutions since boot: %lu reused, %lu resolved (P6h)\n",
 		    rgf_smemo_hits, rgf_smemo_misses);
+	Con_Printf ("[RENDERER] SDL_GPU multi-draw runs last frame: %d drawn with their draw's state (P6h)\n",
+		    rgf_last_runs);
 	{
 		/* the six programs that drew most last frame, by rprog_id_t */
 		int	k, j, best, shown[6], nshown = 0;

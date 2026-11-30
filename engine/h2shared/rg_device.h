@@ -181,6 +181,11 @@ int	RG_MaxStorageBindings (void);
  * GL; `type` the index width. */
 void	RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices,
 			GLsizei instances);
+/* gl_vbo.c R_MultiDrawElements (#340 P6h): `drawcount` index runs with one
+ * state, recorded as one draw and the runs after its first; the replay
+ * issues each run with nothing rebound. */
+void	RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
+			     const void *const *offsets, GLsizei drawcount);
 /* gl_vbo.c R_DrawArrays (rg_frame.c, #340 P4e): `count` vertices from
  * `first`, with no vertex input.  The bound VAO must enable no attribute: the
  * only callers are fullscreen passes that build their vertices from
