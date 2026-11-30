@@ -1971,6 +1971,65 @@ static void R_DrawParticles_Real (qboolean showtris)
                                      : OIT_InPass() ? &gl_shader_particle_oit
                                                     : &gl_shader_particle;
 
+#ifdef USE_SDL_GPU
+    if (square && R_GPU () && RG_PointsUnsized ())
+    {
+        /* A device with no point size (-gpu on D3D12, #340 P7) draws every
+         * point one pixel wide.  The squares are drawn as quads instead,
+         * facing the view and two target pixels across at each particle's
+         * depth, as GL_SetPointSize (2) makes them on GL: a pixel spans
+         * depth * 2 tan(fov_y / 2) / height world units, height being the
+         * viewport the point would have been sized against. */
+        GLint   vp[4];
+        float   ppx;    /* world units per target pixel, per unit of depth */
+
+        R_GetViewport (vp);
+        ppx = (vp[3] > 0) ? 2.0f * tanf (r_refdef.fov_y * (float) M_PI / 360.0f) / (float) vp[3] : 0.0f;
+        GL_ImmBegin();
+        for (p = active_particles; p; p = p->next)
+        {
+            vec3_t  c[4];
+            float   depth, h;
+            int     k;
+            /* clockwise in view (right, then up), as the billboard path's
+             * org, org+up, org+right is: this engine culls FRONT faces
+             * (GL_Init), and the other winding drew nothing */
+            static const int order[6] = { 0, 2, 1, 0, 3, 2 };
+
+            depth = (p->org[0] - r_origin[0]) * vpn[0] + (p->org[1] - r_origin[1]) * vpn[1] +
+                    (p->org[2] - r_origin[2]) * vpn[2];
+            if (depth <= 0.0f)
+                continue;       /* behind the eye: a point there is clipped too */
+            h = depth * ppx;    /* half of two pixels */
+            if (GL_ImmCount() >= GL_IMM_MAX_VERTS - 6)
+            {
+                GL_ImmEnd(GL_TRIANGLES, prog);
+                GL_ImmBegin();
+            }
+            color = ((int)p->color) & 0x01ff;
+            if (color < 256)
+                GL_ImmColor3ubv((byte *)&d_8to24table[color]);
+            else
+                GL_ImmColor4ubv((byte *)&d_8to24TranslucentTable[color-256]);
+            for (k = 0; k < 4; k++)
+            {
+                float   r = (k == 0 || k == 3) ? -h : h;
+                float   u = (k < 2) ? -h : h;
+
+                c[k][0] = p->org[0] + vright[0] * r + vup[0] * u;
+                c[k][1] = p->org[1] + vright[1] * r + vup[1] * u;
+                c[k][2] = p->org[2] + vright[2] * r + vup[2] * u;
+            }
+            for (k = 0; k < 6; k++)
+            {
+                GL_ImmTexCoord2f(0.5f, 0.5f);
+                GL_ImmVertex3f(c[order[k]][0], c[order[k]][1], c[order[k]][2]);
+            }
+        }
+        GL_ImmEnd(GL_TRIANGLES, prog);
+    }
+    else
+#endif
     if (square)
     {
         /* Square/point mode: batch points, flush when buffer nears full */
