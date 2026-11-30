@@ -74,7 +74,11 @@ timeout -k 10 "${TIMEOUT:-900}" "$WINE" "$BIN/hexenwail.exe" -basedir "Z:$OUT/ba
 rc=$?
 "${WINE}server" -k 2>/dev/null
 i=0
-for f in $(ls "$OUT/base/$GAME/shots/"*.png 2>/dev/null | sort); do
+# The engine names a shot by the second it was taken, a second one in that
+# second <name>_0000.png, and so on.  In the C locale "." sorts before "_",
+# which is the order they were taken in; a locale that ignores punctuation put
+# _0000 first, and swapped two frames' names (seen: r_scale and bloom).
+for f in $(LC_ALL=C ls "$OUT/base/$GAME/shots/"*.png 2>/dev/null | LC_ALL=C sort); do
   i=$((i+1)); n=$(sed -n "${i}p" "$OUT/names.txt"); [ -n "$n" ] && cp "$f" "$OUT/shots/$n.png"
 done
 echo "wine-drive: rc=$rc, shots $(ls "$OUT/shots" | wc -l) of $(wc -l < "$OUT/names.txt"), log $OUT/base/qconsole.log"
