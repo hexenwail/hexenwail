@@ -172,7 +172,7 @@ int ListCfgs (const char *prefix, const char **buf, int pos);
 	 * "exec".  Includes the user directory. */
 
 int ListSkies (const char *prefix, const char **buf, int pos);
-	/* Skybox names for "sky": gfx/env/*_rt.{png,tga,pcx} with the suffix
+	/* Skybox names for "sky": gfx/env/<name>_rt.{png,tga,pcx} with the suffix
 	 * trimmed, which is exactly what Sky_LoadSkyBox will look for. */
 
 int ListSaves (const char *prefix, const char **buf, int pos);
