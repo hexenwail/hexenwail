@@ -46,6 +46,8 @@ static Uint32		rg_vk_depth_linear;
 /* The colour formats it blends into, a bit per RGV_BLEND_FORMATS entry
  * (#340 P6c). */
 static Uint32		rg_vk_blend;
+/* RG_MaxSamples' answer, -1 until the device is asked (#340 P6d) */
+static int		rg_max_samples = -1;
 static int		RG_VulkanMax2D (const char *name, Uint32 *depth_linear, Uint32 *blend);
 static SDL_GPUPresentMode	rg_present_mode = SDL_GPU_PRESENTMODE_VSYNC;
 static float		rg_clear[3] = { 0.25f, 0.5f, 0.75f };
@@ -389,6 +391,7 @@ void RG_Shutdown (void)
 	rg_headless = false;
 	rg_vk_max2d = 0;
 	rg_vk_depth_linear = rg_vk_blend = 0;
+	rg_max_samples = -1;
 	rg_active = false;
 }
 
@@ -425,6 +428,113 @@ int RG_MaxTextureSize (void)
 	if (!strcmp (d, "vulkan") && rg_vk_max2d >= 4096)
 		return rg_vk_max2d < 16384 ? rg_vk_max2d : 16384;
 	return 4096;
+}
+
+SDL_GPUSampleCount RG_SampleCount (int samples)
+{
+	switch (samples)
+	{
+	case 2:	return SDL_GPU_SAMPLECOUNT_2;
+	case 4:	return SDL_GPU_SAMPLECOUNT_4;
+	case 8:	return SDL_GPU_SAMPLECOUNT_8;
+	}
+	return SDL_GPU_SAMPLECOUNT_1;
+}
+
+/* What the MSAA scene is built from (gl_postprocess.c PP_CreateFBO): its
+ * colour renderbuffer, RGBA8 or (r_hdr) RGBA16F, and its DEPTH24_STENCIL8,
+ * which is the scene's own depth format (RG_Frame_DepthFormat).  A count
+ * any of the three lacks is no count the scene can have. */
+static const struct {
+	GLenum		gl;
+	const char	*name;
+} RGV_MSAA_FORMATS[] = {
+	{ GL_RGBA8,		"RGBA8" },
+	{ GL_RGBA16F,		"RGBA16F" },
+	{ GL_DEPTH24_STENCIL8,	"depth" },
+};
+static int	rg_msaa_counts[3];	/* per RGV_MSAA_FORMATS entry, a bit per 2/4/8 */
+static int	rg_msaa_rounded;	/* scene counts rounded up (RG_SceneSamples) */
+
+static const int	rg_msaa_steps[] = { 2, 4, 8 };
+#define RG_NUM_MSAA_STEPS	(int)(sizeof(rg_msaa_steps) / sizeof(rg_msaa_steps[0]))
+
+/* The counts every scene format offers, a bit per rg_msaa_steps entry. */
+static int RG_MsaaCommon (void)
+{
+	return rg_msaa_counts[0] & rg_msaa_counts[1] & rg_msaa_counts[2];
+}
+
+int RG_MaxSamples (void)
+{
+	const int	*counts = rg_msaa_steps;
+	int		i, k;
+
+	if (!rg_dev)
+		return 0;
+	if (rg_max_samples >= 0)
+		return rg_max_samples;
+	rg_max_samples = 0;
+	for (i = 0; i < (int)(sizeof(RGV_MSAA_FORMATS) / sizeof(RGV_MSAA_FORMATS[0])); i++)
+	{
+		rg_msaa_counts[i] = 0;
+		for (k = 0; k < RG_NUM_MSAA_STEPS; k++)
+		{
+			if (RG_SupportedSamples (RGV_MSAA_FORMATS[i].gl, counts[k]) == counts[k])
+				rg_msaa_counts[i] |= 1 << k;
+		}
+	}
+	/* GL_MAX_SAMPLES is a bound, not a set: the largest count every scene
+	 * format has.  One the device skips below it (2x where only 4x and 8x
+	 * exist) rounds up, as glRenderbufferStorageMultisample's does. */
+	for (k = RG_NUM_MSAA_STEPS - 1; k >= 0 && !rg_max_samples; k--)
+	{
+		if (RG_MsaaCommon () & (1 << k))
+			rg_max_samples = counts[k];
+	}
+	return rg_max_samples;
+}
+
+int RG_SceneSamples (int want)
+{
+	static int	said;
+	int		k;
+
+	if (want <= 1 || RG_MaxSamples () <= 0)
+		return 0;
+	for (k = 0; k < RG_NUM_MSAA_STEPS; k++)
+	{
+		if (rg_msaa_steps[k] >= want && (RG_MsaaCommon () & (1 << k)))
+		{
+			/* Said once per count asked: PP_SceneSamples is called
+			 * every frame (PP_NeedsPostProcess, gl_lodbias auto). */
+			if (rg_msaa_steps[k] != want && said != want)
+			{
+				said = want;
+				rg_msaa_rounded++;
+				Con_SafePrintf ("SDL_GPU: %dx MSAA is not offered for every scene format; %dx "
+						"instead, as GL rounds up\n", want, rg_msaa_steps[k]);
+			}
+			return rg_msaa_steps[k];
+		}
+	}
+	return 0;
+}
+
+static void RG_MsaaStatus (void)
+{
+	int	i;
+
+	if (rg_max_samples < 0)
+		return;
+	Con_Printf ("[RENDERER] SDL_GPU MSAA: up to %dx (gl_max_samples); sample counts offered:",
+		    rg_max_samples);
+	for (i = 0; i < (int)(sizeof(RGV_MSAA_FORMATS) / sizeof(RGV_MSAA_FORMATS[0])); i++)
+		Con_Printf ("%s %s%s%s%s", i ? "," : "", RGV_MSAA_FORMATS[i].name,
+			    (rg_msaa_counts[i] & 1) ? " 2" : "", (rg_msaa_counts[i] & 2) ? " 4" : "",
+			    (rg_msaa_counts[i] & 4) ? " 8" : "");
+	Con_Printf ("; %d scene counts rounded up; no sample-rate shading (vid_fsaamode does nothing)\n",
+		    rg_msaa_rounded);
 }
 
 /* The head of VkPhysicalDeviceProperties, through limits.maxImageDimension2D
@@ -637,13 +747,14 @@ void RG_Status (void)
 	Con_Printf ("[RENDERER] SDL_GPU driver=%s device=%s present=%s swapchain=%s\n",
 		    RG_DriverName (), name, rg_headless ? "headless" : RG_PresentModeName (rg_present_mode),
 		    rg_dev && !rg_headless ? "SDR" : "none");
-	Con_Printf ("[RENDERER] SDL_GPU P6c: 2D, world, brush and alias models, the stencilled sky, liquids, "
+	Con_Printf ("[RENDERER] SDL_GPU P6d: 2D, world, brush and alias models, the stencilled sky, liquids, "
 		    "particles, sprites, glows, fog and mirrors drawn, post-process (gamma, contrast, r_scale, FXAA, "
 		    "r_softemu on the GPU palette LUT, the underwater warp, motion blur, bloom, HDR) on render "
 		    "targets, compute passes and readbacks, clustered dynamic lights and GPU lightstyles, "
 		    "the GPU world cull and its indirect draws, the Hi-Z pyramid with no fence wait, SSAO, "
 		    "soft particles, the dynamic lights' cube shadow maps, order-independent transparency "
-		    "(r_oit 1 and 2, no MSAA) on two colour targets, the world, "
+		    "(r_oit 1 and 2, no MSAA) on two colour targets, MSAA (vid_fsaa 2, 4, 8) through the "
+		    "post-process chain with a resolve pass, the world, "
 		    "brush models, sky pre-pass and alias meshes from their vertex buffers, instanced and "
 		    "skeletal alias models from their storage buffers; GL runs against "
 		    "the null table (%lu calls into %d entry points, see gpu_unrouted)\n", total, hit);
@@ -652,6 +763,7 @@ void RG_Status (void)
 	{
 		RG_Frame_Status ();
 		RG_Pipeline_Status ();
+		RG_MsaaStatus ();
 		RG_Target_Status ();
 		RG_Res_Status ();
 		RG_Buf_Status ();

@@ -1,0 +1,211 @@
+# sweep-msaa-gpu.steps -- MSAA under -gpu against GL (#340 P6d): the scene
+# FBO's multisampled colour and depth renderbuffers, the pipelines keyed at
+# their sample count, and the resolve render pass.  demo1, retail data, run
+# as tools/mk-mirror-testgame.py's game so the mirror is in it too.
+#
+# -fsaa is restart-only, so it is one run per sample count, the SAME binary
+# both ways with identical settings, and a run at -fsaa 0 each side to
+# measure the edges against:
+#
+#   ./tools/mk-mirror-testgame.py $B          # $B holds the retail data1
+#   for N in 0 2 4 8; do
+#     A="-fsaa $N +gamma 0.9 -game mirror +map demo1"
+#     STEPS=tools/sweep-msaa-gpu.steps ENGINE=$E ./tools/headless-drive.sh script /tmp/msaa-gl-$N $B $A
+#     VK_ICD_FILENAMES=<lvp_icd json> STEPS=tools/sweep-msaa-gpu.steps ENGINE=$E \
+#         ./tools/headless-drive.sh script /tmp/msaa-gpu-$N $B -gpu +gpu_allow_software 1 +gpu_debug 1 $A
+#   done
+#   ./tools/msaa-diff.sh /tmp/msaa-gl-0 /tmp/msaa-gpu-0 /tmp/msaa-gl-4 /tmp/msaa-gpu-4
+#
+# and at -fsaa 0 the -gpu frames must be the ones the build before P6d draws
+# (tools/shot-diff.sh, 0 pixels).  lavapipe offers 4x and 8x, not 2x: there
+# -fsaa 2 is 4x, said once ("not offered ... 4x instead", RG_SceneSamples),
+# as a GL driver rounds up, and llvmpipe's GL draws -fsaa 2 single-sample
+# (measured: its 2x frames equal its -fsaa 0 ones), so 2x is no comparison
+# on this box; run 4 and 8.
+#
+# With the Vulkan validation layers on (VK_LAYER_PATH=..., and
+# VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true for synchronization validation)
+# the -gpu run must log no "Validation Error".  Between REPORT-MSAA-BEGIN and
+# -END in the -gpu run's qconsole.log (msaa-diff.sh reads it): gpu_unrouted
+# counts 0 calls (reset ahead, so every frame above counts), renderer_status
+# shows one resolve and one multisampled pass last frame; then, after
+# vid_fsaamode 1, gpu_unrouted has exactly one kind, vid_fsaamode's (SDL_GPU
+# has no sample-rate shading).
+#
+# Gamma 0.9 throughout but 12, so GL's chain is up too: GL's framebuffer 0
+# is single-sample (no window MSAA, gl_vidsdl.c), so GL antialiases only
+# through the chain, which gamma, bloom and the like raise.  Under -gpu
+# MSAA raises the chain itself (PP_NeedsPostProcess, Q5).
+#
+# THE FRAMES
+#   01     the graveyard's west wall: two sheep and a spider web
+#          (models/megaweb.mdl, EF_HOLEY: an alpha-tested skin), alias
+#          edges against the wall and the sky
+#   02     the same at r_alphatocoverage 1: the web's cut-out edge is
+#          coverage, not a hard discard, where samples > 1 (at -fsaa 0 it
+#          must equal 01: A2C does nothing on a single-sample target).
+#          On this web GL's A2C changes nothing either (0 pixels on
+#          llvmpipe at 4x), so msaa-diff.sh asks only that -gpu change what
+#          GL changes; the A2C key is pinned in tools/test_rg_sources.py
+#   03     gl_hiz_cull 1: the MSAA scene's depth is no texture, so Hi-Z skips
+#          on both sides and 03 equals 01 (at -fsaa 0 it runs)
+#   04     testparticles 80 on the graveyard
+#   05     r_softparticles 1: declined under MSAA on both sides, equals 04
+#   06     demo1's pools, r_wateralpha 0.33
+#   07     r_scale 0.5 (the MSAA scene at half size, upscaled after the
+#          resolve)
+#   08     bloom, threshold 0.3 (printed, not checked: bloom under -gpu
+#          differs from GL's on master already, the P5f sweep's finding)
+#   09     r_hdr 1: RGBA16F multisampled colour
+#   10     r_softemu 2
+#   11     r_oit 1: under -gpu MSAA there is no OIT yet (P6e), sorted
+#          blending, so 11 equals 06 there; GL's per-sample OIT differs by
+#          design (printed)
+#   12     gamma 1: GL's chain is off, so GL is aliased whatever -fsaa says;
+#          -gpu antialiases (printed: the two differ on the edges)
+#   13     under demo1's *lowlight water, r_waterwarp 1, r_pp_time 10
+#   14     the mirror (rtex013's panel) at r_mirroralpha 0.5
+#
+# SETTINGS.  sweep-oit-gpu.steps' list (r_dynamic 0, no caustics, the warp
+# speed 0, pause and settle, con_notifytime 0), r_dlight_occlusion 1, r_oit 0.
+# msaa-diff.sh masks the mini status bar's health.
+
+sleep 20
+cmd god
+cmd notarget
+cmd noclip
+cmd con_notifytime 0
+cmd viewsize 120
+cmd crosshair 0
+cmd showpause 0
+cmd r_skyspeed_back 0
+cmd r_skyspeed_front 0
+cmd r_flatlightstyles 1
+cmd r_dynamic 0
+cmd r_gpulightstyles 0
+cmd r_ssao 0
+cmd r_bloom 0
+cmd r_bloom_threshold 1
+cmd r_hdr 0
+cmd r_dlight_occlusion 1
+cmd r_alias_gpu 0
+cmd fog 0
+cmd gl_texture_anisotropy 1
+cmd r_oit 0
+cmd r_alphatocoverage 0
+cmd gl_hiz_cull 0
+cmd vid_fsaamode 0
+cmd r_waterwarp 0
+cmd r_motionblur 0
+cmd r_softparticles 0
+cmd r_softemu 0
+cmd r_scale 1
+cmd gl_fxaa 0
+cmd contrast 1
+cmd gl_waterwarp_speed 0
+cmd r_pp_time 10
+cmd r_caustics 0
+cmd gl_glows 0
+cmd gl_missile_glows 0
+cmd gl_other_glows 0
+cmd r_drawviewmodel 0
+cmd r_drawentities 0
+cmd r_drawparticles 1
+cmd gl_particles 1
+cmd r_wateralpha 0.33
+cmd r_lavaalpha 0
+cmd r_water_pixel_warp 0
+cmd gl_cshiftpercent_contents 0
+cmd r_mirroralpha 1
+cmd gamma 0.9
+sleep 2
+cmd gpu_unrouted reset
+
+# --- the graveyard: alias edges, a holey skin ---
+cmd r_drawentities 1
+cmd testentity models/sheep.mdl -1250 -1830 10 0 200 0 0 0
+cmd testentity models/sheep.mdl -1290 -1805 14 0 160 0 0 0
+cmd testentity models/megaweb.mdl -1330 -1830 40 0 90 0 0 0
+cmd setpos -1150 -1800 0 0 170 0
+sleep 2
+cmd pause
+shot 01-grave
+cmd r_alphatocoverage 1
+shot 02-grave-a2c
+cmd r_alphatocoverage 0
+cmd gl_hiz_cull 1
+shot 03-grave-hiz
+cmd gl_hiz_cull 0
+cmd pause
+cmd r_drawentities 0
+
+# --- particles ---
+cmd setpos -918 -2034 0 0 135 0
+sleep 2
+cmd pause
+sleep 1
+cmd testparticles 80
+shot 04-part
+cmd r_softparticles 1
+shot 05-part-soft
+cmd r_softparticles 0
+cmd pause
+
+# --- the pools ---
+cmd setpos -1007 2200 -442 25 152 0
+sleep 2
+cmd pause
+shot 06-pools
+cmd r_scale 0.5
+shot 07-pools-scale05
+cmd r_scale 1
+cmd r_bloom 1
+cmd r_bloom_threshold 0.3
+shot 08-pools-bloom
+cmd r_bloom 0
+cmd r_bloom_threshold 1
+cmd r_hdr 1
+sleep 1
+shot 09-pools-hdr
+cmd r_hdr 0
+sleep 1
+cmd r_softemu 2
+shot 10-pools-softemu2
+cmd r_softemu 0
+cmd r_oit 1
+shot 11-pools-oit1
+cmd r_oit 0
+cmd gamma 1
+shot 12-pools-gamma1
+cmd gamma 0.9
+cmd pause
+
+# --- under demo1's *lowlight water, looking up ---
+cmd setpos -2000 1600 -520 -50 90 0
+sleep 2
+cmd pause
+cmd r_waterwarp 1
+shot 13-under-warp
+cmd r_waterwarp 0
+cmd pause
+
+# --- the mirror: the wall panel (rtex013, x = -216, facing -x) ---
+cmd r_mirroralpha 0.5
+cmd setpos -312 -2128 284 0 0 0
+sleep 2
+cmd pause
+shot 14-mirror
+cmd pause
+cmd r_mirroralpha 1
+
+cmd echo REPORT-MSAA-BEGIN
+sleep 2
+cmd gpu_unrouted
+cmd renderer_status
+cmd gpu_unrouted reset
+cmd vid_fsaamode 1
+sleep 2
+cmd gpu_unrouted
+cmd vid_fsaamode 0
+cmd echo REPORT-MSAA-END
+sleep 1

@@ -100,6 +100,14 @@ qboolean OIT_KeepChains (void);	/* this pass's lists are drawn again; do not con
 qboolean OIT_Active (void);	/* OIT is built and r_oit is on */
 qboolean OIT_InPass (void);	/* currently between Begin/EndTranslucency */
 GLuint GL_GetSceneFBO (void);
+/* The scene FBO's sample count while it is bound for the 3D view, 0 when
+ * there is none or it is not multisampled (#340 P6d: SSAO steps down under
+ * -gpu MSAA). */
+int GL_PostProcess_SceneFBOSamples (void);
+#ifdef USE_SDL_GPU
+/* renderer_status under -gpu: the MSAA scene and what steps down with it. */
+void GL_PostProcess_GPUStatus (void);
+#endif
 
 /* Sampler-readable depth/stencil texture from the scene FBO, or 0 if no
  * FBO is active (or running in the dead MSAA branch). Used by Hi-Z

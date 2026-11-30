@@ -103,6 +103,9 @@ typedef struct {
 	 * across re-definitions: SDL fixes usage when the texture is made, and
 	 * the binds come after the definition */
 	SDL_GPUTextureUsageFlags storage;
+	/* samples per texel, 0 or 1 for none: a multisampled renderbuffer's
+	 * hidden texture (RG_Res_TargetOnly, #340 P6d) */
+	int			samples;
 } rgtex_t;
 
 static rgtex_t		*rgt;
@@ -190,6 +193,9 @@ static unsigned long	rgt_cleared;
 static unsigned long	rgs_depth_nearest;
 /* Render-target formats refused for want of blending (#340 P6c) */
 static unsigned long	rgt_blend_refused;
+/* Multisampled renderbuffers made (#340 P6d), and the ones whose count was
+ * rounded up to one the device has, or refused for want of any */
+static unsigned long	rgt_ms_made, rgt_ms_rounded, rgt_ms_refused;
 static qboolean		rgs_depth_nearest_said;
 
 /* ------------------------------------------------------------------ */
@@ -667,7 +673,7 @@ static void RGT_Realize (rgtex_t *t)
 	ci.height = t->h;
 	ci.layer_count_or_depth = (t->type == RG_TT_CUBE) ? 6 : t->d;
 	ci.num_levels = RGT_CreateLevels (t);
-	ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+	ci.sample_count = RG_SampleCount (t->samples);
 
 	/* A depth format some devices render to but cannot sample (the scene's
 	 * may be one, RG_Frame_Init): a target only, read as a placeholder. */
@@ -699,6 +705,7 @@ static void RGT_Realize (rgtex_t *t)
 	t->unwritten = true;
 	t->tex_usage = ci.usage;
 	rgt_created++;
+	rgt_ms_made += (t->samples > 1);
 }
 
 void RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
@@ -1760,7 +1767,8 @@ static int RGT_Layers (const rgtex_t *t)
 }
 
 qboolean RG_Res_RenderTarget (GLuint name, SDL_GPUTextureUsageFlags usage, int layer, SDL_GPUTexture **tex,
-			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h)
+			      SDL_GPUTextureFormat *fmt, SDL_GPUTextureUsageFlags *have, int *w, int *h,
+			      int *samples)
 {
 	rgtex_t	*t = RGT_Get (name);
 	int	k, n;
@@ -1803,15 +1811,90 @@ qboolean RG_Res_RenderTarget (GLuint name, SDL_GPUTextureUsageFlags usage, int l
 	*have = t->tex_usage;
 	*w = t->w;
 	*h = t->h;
+	*samples = q_max (t->samples, 1);
 	return true;
 }
 
-void RG_Res_TargetOnly (GLuint name)
+static int RGT_SamplesFor (SDL_GPUTextureFormat fmt, int want)
+{
+	static const int	counts[] = { 2, 4, 8 };
+	int			i;
+
+	if (want <= 1)
+		return 1;
+	for (i = 0; rg_dev && i < (int)(sizeof(counts) / sizeof(counts[0])); i++)
+	{
+		if (counts[i] >= want && SDL_GPUTextureSupportsSampleCount (rg_dev, fmt, RG_SampleCount (counts[i])))
+			return counts[i];
+	}
+	return 0;
+}
+
+int RG_SupportedSamples (GLenum internalformat, int want)
+{
+	SDL_GPUTextureFormat	fmt;
+	int			bpp;
+	qboolean		rgb, depth;
+
+	if (want <= 1)
+		return 1;
+	if (!rg_dev || !RGT_Format ((GLint) internalformat, &fmt, &bpp, &rgb, &depth))
+		return 0;
+	return RGT_SamplesFor (fmt, want);
+}
+
+void RG_Res_TargetOnly (GLuint name, int samples)
 {
 	rgtex_t	*t = RGT_Get (name);
+	int	n;
 
-	if (t && t->defined)
-		t->usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	if (!t || !t->defined)
+		return;
+	t->usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	n = RGT_SamplesFor (t->fmt, samples);
+	if (n == 0)
+	{
+		/* GL_INVALID_VALUE: past GL_MAX_SAMPLES for the format.  Never
+		 * made, so its framebuffer is incomplete. */
+		RG_NoteUnhandled ("multisampled renderbuffer at more samples than the device has for its "
+				  "format (incomplete)");
+		rgt_ms_refused++;
+		/* The old object goes too: a later storage of this name starts
+		 * from nothing, as RG_TexImage does for an undefined texture. */
+		if (t->tex)
+		{
+			RGT_FlushIfRead (t);
+			RG_Frame_ReleaseTarget (t->tex);
+			RGT_Retire (t->tex);
+			t->tex = NULL;
+			t->tex_levels = 0;
+		}
+		RGT_DropUploads (t);
+		t->samples = 0;
+		t->defined = false;
+		return;
+	}
+	if (n != q_max (samples, 1))
+	{
+		if (!rgt_ms_rounded)
+			Con_SafePrintf ("SDL_GPU: %dx multisampling is not offered for this target format; "
+					"%dx instead, as GL rounds up\n", samples, n);
+		rgt_ms_rounded++;
+	}
+	if (n == q_max (t->samples, 1))
+		return;
+	/* A different sample count is a different object: what a recorded
+	 * draw drew into the old one lands first. */
+	if (t->tex)
+	{
+		RGT_FlushIfRead (t);
+		RG_Frame_ReleaseTarget (t->tex);
+		RGT_Retire (t->tex);
+		t->tex = NULL;
+		t->tex_levels = 0;
+		rgt_recreated++;
+	}
+	t->samples = n;
 }
 
 void RG_Res_ClearTargets (SDL_GPUCommandBuffer *cmd)
@@ -2117,6 +2200,9 @@ void RG_Res_Status (void)
 			    RG_DepthFiltersLinear (SDL_GPU_TEXTUREFORMAT_D16_UNORM) ? "filters" : "does not filter",
 			    RG_DepthFiltersLinear (SDL_GPU_TEXTUREFORMAT_D32_FLOAT) ? "filters" : "does not filter",
 			    rgs_depth_nearest);
+	Con_Printf ("[RENDERER] SDL_GPU multisampled renderbuffers: %lu made, %lu at a sample count rounded "
+		    "up to one the device has, %lu refused for want of any\n",
+		    rgt_ms_made, rgt_ms_rounded, rgt_ms_refused);
 	if (!RG_FormatBlendsAsked ())
 		Con_Printf ("[RENDERER] SDL_GPU float blending: unknown (the device could not be asked; "
 			    "assumed); %lu targets refused for want of it\n", rgt_blend_refused);

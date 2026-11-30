@@ -330,6 +330,8 @@ static int			rgf_last_layered, rgf_frame_layered;
 /* Render passes per frame with more than one colour target: OIT's WBOIT
  * pass and MBOIT's moment pass (#340 P6c) */
 static int			rgf_last_mrt, rgf_frame_mrt;
+/* passes into a multisampled target, and resolves out of one (#340 P6d) */
+static int			rgf_last_msaa, rgf_frame_msaa, rgf_last_resolves, rgf_frame_resolves;
 
 /* The storage buffers the draw being recorded reads, stamped once it is
  * committed (RG_Buf_StampRead), so an upload into one ends the segment. */
@@ -552,6 +554,9 @@ void RG_Frame_SceneTarget (rgtarget_t *out)
 	out->dusage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 	out->w = rgf_tw;
 	out->h = rgf_th;
+	/* Framebuffer 0 is single-sample: MSAA under -gpu always runs through
+	 * the post-process chain's scene FBO (#340 P6d, Q5). */
+	out->samples = 1;
 }
 
 qboolean RG_Frame_TargetHolds (const SDL_GPUTexture *tex)
@@ -603,6 +608,7 @@ void RG_BeginFrame (int width, int height)
 	rgf_frame_cpasses = rgf_frame_reads = rgf_frame_waits = 0;
 	rgf_frame_indirect = rgf_frame_areads = 0;
 	rgf_frame_depthonly = rgf_frame_layered = rgf_frame_mrt = 0;
+	rgf_frame_msaa = rgf_frame_resolves = 0;
 	rgf_cdropped_base = RG_ComputeDropped ();
 	RGF_ReadbacksAge ();
 }
@@ -1626,6 +1632,7 @@ static void RGF_EndSegment (void)
 				rgf_frame_layered += rgf_tgt.dlayered;
 			}
 			rgf_frame_mrt += (rgf_tgt.ncolor > 1);
+			rgf_frame_msaa += (rgf_tgt.samples > 1);
 			for (i = 0; i < rgf_numdraws; i++)
 			{
 				rgf_frame_indexed += (rgf_draws[i].indexed == RGD_BUFFER);
@@ -1666,6 +1673,11 @@ void RG_Frame_ReleaseTarget (const SDL_GPUTexture *tex)
 	if (rgf_numdraws || rgf_clear_mask)
 		RGF_EndSegment ();
 	rgf_tgt_dirty = true;
+}
+
+void RG_Frame_CountResolve (void)
+{
+	rgf_frame_resolves++;
 }
 
 SDL_GPUCommandBuffer *RG_Frame_Break (void)
@@ -2352,6 +2364,8 @@ void RG_Frame_End (qboolean show)
 	rgf_last_depthonly = rgf_frame_depthonly;
 	rgf_last_layered = rgf_frame_layered;
 	rgf_last_mrt = rgf_frame_mrt;
+	rgf_last_msaa = rgf_frame_msaa;
+	rgf_last_resolves = rgf_frame_resolves;
 	rgf_last_cdropped = RG_ComputeDropped () - rgf_cdropped_base;
 	rgf_frames++;
 	RGF_NoteTimes ();
@@ -2641,6 +2655,9 @@ void RG_Frame_Status (void)
 		    "layered depth texture (the shadow maps' faces, 6 per map drawn), %d with more than one "
 		    "colour target (OIT)\n",
 		    rgf_last_depthonly, rgf_last_layered, rgf_last_mrt);
+	Con_Printf ("[RENDERER] SDL_GPU last frame: %d passes into a multisampled target, %d resolves "
+		    "(1 a frame: the end of the 3D view, or the frame's end when it drew no 3D view)\n",
+		    rgf_last_msaa, rgf_last_resolves);
 	RG_Compute_Status ();
 	Con_Printf ("[RENDERER] SDL_GPU scene depth %s (%s); drawing into framebuffer %u (%dx%d%s)\n",
 		    RGF_DepthName (rgf_depth_fmt), rgf_depth_sampled ? "sampled too" : "not sampled",

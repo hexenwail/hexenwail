@@ -849,8 +849,9 @@ static float GL_ResolveLodBias (void)
 	const char *s = gl_lodbias.string;
 	if (s && (s[0] == 'a' || s[0] == 'A') && q_strcasecmp(s, "auto") == 0)
 	{
-		/* The scene FBO's sample count, not vid_config_fsaa: -gpu has no
-		 * MSAA yet and a driver can cap below the request (GitHub #521). */
+		/* The scene FBO's sample count, not vid_config_fsaa: a driver can
+		 * cap below the request, and -gpu rounds to a count the device
+		 * has (GitHub #521, #340 P6d). */
 		int n = PP_SceneSamples ();
 		switch (n)
 		{
