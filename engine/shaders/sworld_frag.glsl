@@ -31,6 +31,10 @@
  * site can switch between the two programs without writing anything
  * different: every world draw path writes the whole set (R_SetWorldFrag).
  */
+#ifdef VULKAN
+/* u_lightgrid is a utexture3D there (lightgrid.inc, #340 P7c) */
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
 #include "layout.inc"
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
@@ -47,12 +51,14 @@ FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when ab
  * have.  This was the GLSL_DLIGHT_DECL / GLSL_LMSTYLES_DECL splice, whose ES
  * arms were empty; GL_ES, which the ES compiler predefines, makes the same
  * choice. */
-FRAG_TEX(5) uniform usampler3D u_lightgrid;  /* per-froxel light bitmasks */
-FRAG_TEX(6) uniform sampler2D u_lmlayer1;
-FRAG_TEX(7) uniform sampler2D u_lmlayer2;
-FRAG_TEX(8) uniform sampler2D u_lmlayer3;
+/* u_lightgrid, the per-froxel light bitmasks, is declared in lightgrid.inc:
+ * under VULKAN it is a read-only storage texture, which SDL_GPU numbers
+ * after every sampler (#340 P7c), so the samplers here count 0..8 densely. */
+FRAG_TEX(5) uniform sampler2D u_lmlayer1;
+FRAG_TEX(6) uniform sampler2D u_lmlayer2;
+FRAG_TEX(7) uniform sampler2D u_lmlayer3;
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(9) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(8) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 #endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
@@ -62,7 +68,7 @@ FRAG_IN(3) in float v_fogdist;
 FRAG_IN(4) in vec2 v_worldxy;
 FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql) */
 #ifdef OIT
-#define OIT_TEX0 10
+#define OIT_TEX0 9
 #define OIT_UBO 2
 #include "oit.inc"
 #else

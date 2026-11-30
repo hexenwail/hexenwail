@@ -22,6 +22,10 @@
  * through THIS one, so leaving softemu out of it would have meant the modes
  * reached only fences and brush ents.  uhexen2-a5nn.3.
  */
+#ifdef VULKAN
+/* u_lightgrid is a utexture3D there (lightgrid.inc, #340 P7c) */
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
 #include "layout.inc"
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
@@ -40,11 +44,11 @@ FRAG_TEX(3) uniform sampler2D u_texture3;   /* normal map, flat sentinel when ab
 FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when absent (uhexen2-mfql) */
 #ifndef GL_ES
 /* Desktop only, as in sworld_frag. */
-FRAG_TEX(5) uniform usampler3D u_lightgrid;  /* per-froxel light bitmasks */
-FRAG_TEX(6) uniform sampler2D u_lmlayer1;
-FRAG_TEX(7) uniform sampler2D u_lmlayer2;
-FRAG_TEX(8) uniform sampler2D u_lmlayer3;
-FRAG_TEX(9) uniform highp samplerCubeArrayShadow u_dlshadowmap;   /* #97 P4 */
+/* u_lightgrid: lightgrid.inc, after the samplers under VULKAN (#340 P7c) */
+FRAG_TEX(5) uniform sampler2D u_lmlayer1;
+FRAG_TEX(6) uniform sampler2D u_lmlayer2;
+FRAG_TEX(7) uniform sampler2D u_lmlayer3;
+FRAG_TEX(8) uniform highp samplerCubeArrayShadow u_dlshadowmap;   /* #97 P4 */
 #endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
