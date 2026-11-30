@@ -476,7 +476,10 @@ jobs:
   # Metal client asks of it.
   macos-metal:
     name: macOS Metal client (build only)
-    runs-on: macos-latest
+    # Intel: a compile check needs no Apple silicon, and on 2026-11-30 the
+    # arm64 pool (macos-latest) refused this job three times for capacity
+    # ("not acquired by Runner of type hosted").
+    runs-on: macos-15-intel
     timeout-minutes: 60
     continue-on-error: true
     steps:
