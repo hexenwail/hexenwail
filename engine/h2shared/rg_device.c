@@ -275,11 +275,12 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	 * here rather than let the hint win silently.
 	 *
 	 * Asked for neither, the client starts on Vulkan, the driver every
-	 * phase was verified on (SDL alone would put D3D12 and Metal first), and
-	 * a machine where Vulkan cannot start falls back to GL as before.  It
-	 * does not fall to D3D12: that draws no world or models until the
-	 * integer light grid is a storage texture (P7c), and GL draws
-	 * everything. */
+	 * phase was verified on (SDL alone would put D3D12 and Metal first).
+	 * Where Vulkan cannot start and the binary carries DXIL (Windows), it
+	 * tries D3D12 next: since P7c the world and models draw there too
+	 * (16 scenes against Vulkan under Wine + vkd3d, 48-80 dB; square
+	 * particles are 1 px, D3D12 having no point size, said and counted).
+	 * Only then does the caller fall back to GL. */
 	{
 		const char	*hint = SDL_GetHint (SDL_HINT_GPU_DRIVER);
 
@@ -295,6 +296,14 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		if (!driver && hint && *hint)
 			driver = hint;
 		rg_dev = RG_TryDevice (driver ? driver : "vulkan", debug, software);
+		if (!rg_dev && !driver && (RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL))
+		{
+			/* the fallback, never a swap: nothing was asked for */
+			Con_SafePrintf ("SDL_GPU: no Vulkan device (%s); trying Direct3D 12\n", SDL_GetError ());
+			rg_dev = RG_TryDevice ("direct3d12", debug, software);
+			if (rg_dev)
+				driver = "direct3d12";
+		}
 		if (rg_dev && driver && SDL_strcasecmp (SDL_GetGPUDeviceDriver (rg_dev), driver))
 		{
 			/* SDL names its drivers as asked; anything else is a swap. */
@@ -306,7 +315,9 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		}
 		if (!rg_dev)
 		{
-			Con_SafePrintf ("SDL_GPU: no device on %s (%s)%s\n", driver ? driver : "vulkan",
+			Con_SafePrintf ("SDL_GPU: no device on %s (%s)%s\n",
+					driver ? driver : ((RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL) ?
+							   "vulkan or direct3d12" : "vulkan"),
 					SDL_GetError (),
 					software ? "" : "; software drivers are refused unless gpu_allow_software is 1");
 			return false;

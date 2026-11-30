@@ -23,7 +23,9 @@
 # every data1 file was linked, deleted a real data1/demo1.gip through its link.
 #
 # Environment: WINE (default: nixpkgs' wineWow64Packages.stable, built if
-# needed), XVFB (default: nixpkgs' xorg-server), TIMEOUT (default 900 s).
+# needed), XVFB (default: nixpkgs' xorg-server), TIMEOUT (default 900 s),
+# EXTRA_DLLOVERRIDES (appended to WINEDLLOVERRIDES; "vulkan-1=d" takes
+# Vulkan from the client so -gpu's D3D12 fallback runs, vkd3d keeping its own).
 # Each run takes an X display nobody else holds.  Run one at a time on a box
 # short of memory: a Wine engine on lavapipe holds a GB or two.
 set -u
@@ -68,7 +70,8 @@ XP=$!
 trap 'kill $XP 2>/dev/null' EXIT
 sleep 2
 cd "$OUT/base" || exit 1
-export DISPLAY=:$D WINEPREFIX="$OUT/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
+export DISPLAY=:$D WINEPREFIX="$OUT/prefix" WINEDEBUG=-all \
+  WINEDLLOVERRIDES="mscoree,mshtml=${EXTRA_DLLOVERRIDES:+;$EXTRA_DLLOVERRIDES}"
 timeout -k 10 "${TIMEOUT:-900}" "$WINE" "$BIN/hexenwail.exe" -basedir "Z:$OUT/base" -condebug -window \
   -width 800 -height 600 "$@" -game "$GAME" +map "$MAP" +exec wd.cfg > "$OUT/engine.stdout" 2>&1
 rc=$?
