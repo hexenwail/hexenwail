@@ -72,4 +72,16 @@ qboolean R_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
  * GL_READ_FRAMEBUFFER_BINDING. */
 GLuint	R_FramebufferBinding (GLenum pname);
 
+/* glReadPixels from the bound read framebuffer, rows tightly packed
+ * (GL_PACK_ALIGNMENT 1 for the call, the caller's restored after) and in
+ * GL's order, bottom row first.  False when nothing was read: the GL arm
+ * always reads.  The -gpu arm (#340 P7a, rg_target.c) reads colour
+ * attachment 0 of an RGBA8 target as GL_RGBA / GL_UNSIGNED_BYTE, the pair
+ * the screenshot and screenhash read on every tier, and declines (counted
+ * in gpu_unrouted) any other pair, a renderbuffer, a framebuffer that is
+ * not complete, or a rectangle not inside it.  The frame recorded so far
+ * lands first, and the read waits for it. */
+qboolean R_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
+		       GLenum format, GLenum type, void *pixels);
+
 #endif	/* GL_FBO_H */

@@ -120,6 +120,7 @@ static int		rgrb_numfree, rgrb_maxfree;
 static GLuint		rgrb_bound;
 
 static unsigned long	rgtg_blits, rgtg_copies, rgtg_declined, rgtg_incomplete;
+static unsigned long	rgtg_reads, rgtg_reads_declined;	/* RG_ReadPixels (#340 P7a) */
 
 /* ------------------------------------------------------------------ */
 /* Names                                                               */
@@ -802,6 +803,57 @@ qboolean RG_BlitFramebuffer (GLint sx0, GLint sy0, GLint sx1, GLint sy1,
 	return ok;
 }
 
+/* glReadPixels (#340 P7a).  The scene holds what GL's framebuffer 0 does at
+ * the same point, the post-process chain's last pass included, and in GL's
+ * row order (VK_FLIP_Y; the present is the one flip), so the texels go out
+ * as they are: an RGBA8 row is whole words, so no pack alignment pads it,
+ * and the rows are bottom-up as GL's.  What it declines it counts, and
+ * writes nothing into: the caller says so rather than save zeros. */
+qboolean RG_ReadPixels (GLint x, GLint y, GLsizei width, GLsizei height,
+			GLenum format, GLenum type, void *pixels)
+{
+	rgtarget_t		src;
+	SDL_GPUTextureRegion	r;
+	const char		*why = NULL;
+
+	if (width < 0 || height < 0)
+		why = "glReadPixels of a negative size (GL_INVALID_VALUE; nothing read)";
+	else if (!width || !height)
+		return true;	/* GL reads nothing, and that is no error */
+	else if (format != GL_RGBA || type != GL_UNSIGNED_BYTE)
+		why = "glReadPixels into a format/type other than GL_RGBA / GL_UNSIGNED_BYTE (nothing read)";
+	else if (!RGTG_Resolve (rgfb_read, false, &src) || !src.color[0])
+		why = "glReadPixels from an incomplete framebuffer, or one with no colour (nothing read)";
+	else if (src.cfmt[0] != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
+		why = "glReadPixels from a target that is not RGBA8 (nothing read)";
+	else if (!(src.cusage[0] & SDL_GPU_TEXTUREUSAGE_SAMPLER))
+		why = "glReadPixels from a renderbuffer (nothing read)";
+	else if (!RGTG_Inside (x, x + width, y, y + height, src.w, src.h))
+		why = "glReadPixels of a rectangle not inside the framebuffer (nothing read)";
+	if (why)
+	{
+		RG_NoteUnhandled (why);
+		rgtg_reads_declined++;
+		return false;
+	}
+	SDL_zero (r);
+	r.texture = src.color[0];
+	r.x = (Uint32) x;
+	r.y = (Uint32) y;
+	r.w = (Uint32) width;
+	r.h = (Uint32) height;
+	r.d = 1;
+	/* RG_Frame_Readback lands what is recorded first, the scene's draws
+	 * included, then submits and waits; in a frame the frame goes on. */
+	if (!RG_Frame_Readback (&r, NULL, pixels, (Uint32) width * (Uint32) height * 4))
+	{
+		rgtg_reads_declined++;
+		return false;
+	}
+	rgtg_reads++;
+	return true;
+}
+
 void RG_Target_TextureDeleted (GLuint tex)
 {
 	int	i;
@@ -880,7 +932,8 @@ void RG_Target_Status (void)
 	for (i = 1; i <= rgrb_used; i++)
 		rbs += rgrb[i].alive;
 	Con_Printf ("[RENDERER] SDL_GPU render targets: %d framebuffers, %d renderbuffers, draw %u read %u; "
-		    "%lu colour blits, %lu depth copies, %lu blits declined, %lu incomplete status checks\n",
+		    "%lu colour blits, %lu depth copies, %lu blits declined, %lu incomplete status checks, "
+		    "%lu pixel reads, %lu declined\n",
 		    fbos, rbs, rgfb_draw, rgfb_read, rgtg_blits, rgtg_copies, rgtg_declined,
-		    rgtg_incomplete);
+		    rgtg_incomplete, rgtg_reads, rgtg_reads_declined);
 }
