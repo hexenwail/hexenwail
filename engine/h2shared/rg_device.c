@@ -651,6 +651,7 @@ void RG_Status (void)
 	if (rg_dev)
 	{
 		RG_Frame_Status ();
+		RG_Pipeline_Status ();
 		RG_Target_Status ();
 		RG_Res_Status ();
 		RG_Buf_Status ();

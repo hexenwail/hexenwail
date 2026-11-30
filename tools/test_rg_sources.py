@@ -3708,6 +3708,30 @@ def check_p7c(root):
              "never bind (#340 P7c)")
 
 
+def check_prewarm(root):
+    """#340 decision 7: SDL_GPU pipelines made on demand are recorded, and
+    the recorded ones made when their program is created."""
+    rp = "engine/h2shared/rg_pipeline.c"
+    pf = squash(body_named(root, rp, "RG_PipelineFor") or "")
+    if "if(p->pipe)RG_PrewarmRecord(&k,prog);returnp->pipe;" not in pf:
+        fail("%s: RG_PipelineFor must record a pipeline it made on demand (and only one that was made) "
+             "in the pre-warm list (#340 decision 7)" % rp)
+    if "rg_pipes_demand++;" not in pf:
+        fail("%s: RG_PipelineFor must count what on-demand pipelines cost, for renderer_status "
+             "(#340 decision 7)" % rp)
+    init = squash(body_named(root, rp, "RG_Pipeline_Init") or "")
+    if not re.search(r"RG_PrewarmLoad\(\);\}?$", init):
+        fail("%s: RG_Pipeline_Init must load the list last, after the two fixed layouts are interned "
+             "(#340 decision 7)" % rp)
+    pc = squash(body_named(root, "engine/h2shared/rg_shader.c", "RG_ProgramCreate") or "")
+    if "RG_Pipeline_Prewarm(rg_progs[rg_numprogs-1]);returnp.name;" not in pc:
+        fail("engine/h2shared/rg_shader.c: RG_ProgramCreate must pre-warm the program's recorded pipelines, "
+             "from rg_progs' own copy, once it is registered (#340 decision 7)")
+    st = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_Status") or "")
+    if "RG_Pipeline_Status();" not in st:
+        fail("engine/h2shared/rg_device.c: renderer_status must print the pipeline line (#340 decision 7)")
+
+
 def check_p6c(root):
     """#340 P6c: MRT and OIT (r_oit 1 and 2) under -gpu, no MSAA."""
     def code_of(rel):
@@ -5769,6 +5793,7 @@ def main(argv=None):
     check_p7a(root)
     check_p7b(root)
     check_p7c(root)
+    check_prewarm(root)
     nfiles = 0
     rg_files = []
     for p in sorted(eng.rglob("*")):

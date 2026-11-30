@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# wine-drive.sh -- run a headless-drive.sh step file on the win64 build under
+# Wine, so SDL_GPU's D3D12 driver (vkd3d) can be checked on a Linux box
+# (#340 P7b/P7c).  The steps become a console script (tools/steps2cfg.py),
+# since xdotool has no window to type into; shots are renamed to their step
+# names in <outdir>/shots.
+#
+#   tools/wine-drive.sh <outdir> <win64 bindir> <steps> <basedir> <game> <map> [engine args...]
+#
+# e.g. D3D12 against Vulkan on the dlight sweep, lavapipe underneath:
+#   export VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.json
+#   A="-gpu +gpu_allow_software 1 -fsaa 0 +gamma 1 +host_framerate 0.000001"
+#   tools/wine-drive.sh /tmp/w-vk result-win64/bin tools/sweep-dlight-gpu.steps <base> dlight demo2 $A
+#   tools/wine-drive.sh /tmp/w-dx result-win64/bin tools/sweep-dlight-gpu.steps <base> dlight demo2 $A -gpudriver direct3d12
+#   then compare /tmp/w-vk/shots against /tmp/w-dx/shots (magick compare -metric PSNR).
+#
+# THE BASEDIR IS NEVER WRITTEN.  The Windows build has no -userdir: it writes
+# config.cfg, saves and its pipeline list into its basedir, and qconsole.log
+# into its working directory.  So it runs on a private tree in <outdir>/base:
+# links to <basedir>/data1's files, and a copy of <basedir>/<game>.  One run
+# pointed at a real install once replaced its Config.cfg for good.
+#
+# Environment: WINE (default: nixpkgs' wineWow64Packages.stable, built if
+# needed), XVFB (default: nixpkgs' xorg-server), TIMEOUT (default 900 s).
+# Each run takes an X display nobody else holds.  Run one at a time on a box
+# short of memory: a Wine engine on lavapipe holds a GB or two.
+set -u
+if [ $# -lt 6 ]; then sed -n '2,12p' "$0"; exit 2; fi
+OUT=$1 BIN=$2 STEPS=$3 BASE=$4 GAME=$5 MAP=$6; shift 6
+HERE=$(cd "$(dirname "$0")" && pwd)
+WINE=${WINE:-$(nix build nixpkgs#wineWow64Packages.stable --no-link --print-out-paths 2>/dev/null)/bin/wine}
+XVFB=${XVFB:-$(nix build nixpkgs#xorg-server --no-link --print-out-paths 2>/dev/null)/bin/Xvfb}
+[ -x "$WINE" ] || { echo "wine-drive: no wine at $WINE"; exit 1; }
+[ -x "$XVFB" ] || { echo "wine-drive: no Xvfb at $XVFB"; exit 1; }
+[ -f "$BIN/hexenwail.exe" ] || { echo "wine-drive: no hexenwail.exe in $BIN"; exit 1; }
+[ -d "$BASE/data1" ] || { echo "wine-drive: no data1 in $BASE"; exit 1; }
+OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd); BASE=$(cd "$BASE" && pwd); BIN=$(cd "$BIN" && pwd)
+unset LD_LIBRARY_PATH
+
+rm -rf "$OUT/prefix" "$OUT/base" "$OUT/shots"
+mkdir -p "$OUT/prefix" "$OUT/base/data1" "$OUT/shots"
+for f in "$BASE"/data1/*; do ln -s "$f" "$OUT/base/data1/"; done
+if [ "$GAME" != data1 ]; then
+  [ -d "$BASE/$GAME" ] && cp -r "$BASE/$GAME" "$OUT/base/$GAME"
+  mkdir -p "$OUT/base/$GAME"
+fi
+python3 "$HERE/steps2cfg.py" "$STEPS" "$OUT/base/$GAME/wd.cfg" "$OUT/names.txt" || exit 1
+
+D=$(( 200 + RANDOM % 600 ))
+while [ -e /tmp/.X$D-lock ]; do D=$(( 200 + RANDOM % 600 )); done
+"$XVFB" :$D -screen 0 1024x768x24 -nolisten tcp > "$OUT/xvfb.log" 2>&1 &
+XP=$!
+trap 'kill $XP 2>/dev/null' EXIT
+sleep 2
+cd "$OUT/base" || exit 1
+export DISPLAY=:$D WINEPREFIX="$OUT/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
+timeout -k 10 "${TIMEOUT:-900}" "$WINE" "$BIN/hexenwail.exe" -basedir "Z:$OUT/base" -condebug -window \
+  -width 800 -height 600 "$@" -game "$GAME" +map "$MAP" +exec wd.cfg > "$OUT/engine.stdout" 2>&1
+rc=$?
+"${WINE}server" -k 2>/dev/null
+i=0
+for f in $(ls "$OUT/base/$GAME/shots/"*.png 2>/dev/null | sort); do
+  i=$((i+1)); n=$(sed -n "${i}p" "$OUT/names.txt"); [ -n "$n" ] && cp "$f" "$OUT/shots/$n.png"
+done
+echo "wine-drive: rc=$rc, shots $(ls "$OUT/shots" | wc -l) of $(wc -l < "$OUT/names.txt"), log $OUT/base/qconsole.log"
+[ "$rc" = 0 ]

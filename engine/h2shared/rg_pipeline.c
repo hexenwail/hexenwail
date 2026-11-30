@@ -56,6 +56,7 @@
 
 #include "quakedef.h"
 #include "rg_internal.h"
+#include "rg_spirv.h"		/* the pre-warm list's fingerprint */
 #include "gl_shader.h"		/* ATTR_* */
 
 /* Everything a pipeline object is made from, zero-padded so the key can be
@@ -117,17 +118,64 @@ typedef struct rgpipe_s {
 static rgpipe_t		*rg_pipes[RG_PIPE_BUCKETS];
 static int		rg_numpipes;
 static qboolean		rg_points_unsized;	/* the driver ignores gl_PointSize (D3D12) */
+/* the last lookup's key and entry (RG_PipelineFor's fast path); entries are
+ * never freed before RG_Pipeline_Shutdown, which clears it */
+static rgpipekey_t	rg_last_key;
+static rgpipe_t		*rg_last_pipe;
 
+/* Pipeline pre-warm (#340 decision 7).  SDL_GPU has no pipeline cache, so
+ * every pipeline is compiled by the driver the first time a draw needs it:
+ * a frame that meets a new state combination pays for it there, the first
+ * turn through a map stutters, and a timedemo's first frames run far slower
+ * than its last.  So every pipeline made on demand is written to
+ * <userdir>/gpu_pipelines.txt, and the next run makes each one as soon as
+ * its program exists (RG_Pipeline_Prewarm, from RG_ProgramCreate), at start-
+ * up, before any frame wants it.
+ *
+ * A record is the key's bytes with the program's run-specific GL name
+ * replaced by its rprog_id_t, and the vertex layout's bytes in place of its
+ * interned index, both of which differ run to run; hex, one per line.  The
+ * first line is a fingerprint of the embedded SPIR-V and of both structs'
+ * sizes: another build's list is ignored and started again, never half-
+ * read.  The list only grows by keys this run met that it did not hold, and
+ * is capped.  -gpunoprewarm reads none of it (it still records), so the
+ * cost it saves can be measured. */
+#define RG_PREWARM_FILE		"gpu_pipelines.txt"
+#define RG_PREWARM_VERSION	1
+#define RG_PREWARM_MAX		1024	/* a run meets a few hundred; the scan is linear */
+
+typedef struct {
+	rgpipekey_t	key;		/* program: the rprog_id_t; layout: 0 */
+	rgvlayout_t	layout;
+} rgprewarm_t;
+
+static rgprewarm_t	*rg_prewarm;
+static int		rg_numprewarm;
+static qboolean		rg_prewarm_on;		/* the list may be appended to */
+static char		rg_prewarm_path[MAX_OSPATH];
+static Uint32		rg_prewarm_print;	/* this build's fingerprint */
+/* what pipelines cost, for renderer_status: made from the list, made on
+ * demand (each one a frame's stall), and the time each kind took */
+static int		rg_pipes_warm, rg_pipes_demand;
+static Uint64		rg_pipes_warm_ns, rg_pipes_demand_ns, rg_pipes_worst_ns;
+
+static void RG_PrewarmRecord (const rgpipekey_t *k, const rgprog_t *prog);
+
+/* FNV-1a a word at a time: the key is all 32-bit fields (its size is a
+ * multiple of 4, checked below), and a byte loop over it was a measurable
+ * share of every draw (#340 per-draw cost). */
 static Uint32 RG_KeyHash (const rgpipekey_t *k)
 {
-	const Uint8	*b = (const Uint8 *) k;
+	Uint32		w[sizeof(*k) / 4];
 	Uint32		h = 2166136261u;
 	size_t		i;
 
-	for (i = 0; i < sizeof(*k); i++)
-		h = (h ^ b[i]) * 16777619u;
-	return h;
+	memcpy (w, k, sizeof(w));
+	for (i = 0; i < sizeof(w) / 4; i++)
+		h = (h ^ w[i]) * 16777619u;
+	return h ^ (h >> 15);
 }
+typedef char rg_pipekey_words[(sizeof(rgpipekey_t) % 4 == 0) ? 1 : -1];
 
 static SDL_GPUBlendFactor RG_BlendFactor (GLenum f)
 {
@@ -410,22 +458,260 @@ SDL_GPUGraphicsPipeline *RG_PipelineFor (const rgprog_t *prog, SDL_GPUPrimitiveT
 		RG_NoteUnhandled ("point drawn on a driver with no point size (D3D12: 1 px wide)");
 	if (!RG_MakeKey (&k, prog, prim, layout, tgt))
 		return NULL;
+	/* Runs of draws share one state -- a world texture chain, the 2D, a
+	 * brush model's faces -- so the last key answers most lookups with one
+	 * compare and no hash (#340 per-draw cost). */
+	if (rg_last_pipe && !memcmp (&rg_last_key, &k, sizeof(k)))
+		return rg_last_pipe->pipe;
 	b = RG_KeyHash (&k) & (RG_PIPE_BUCKETS - 1);
 	for (p = rg_pipes[b]; p; p = p->next)
 	{
 		if (!memcmp (&p->key, &k, sizeof(k)))
+		{
+			rg_last_key = k;
+			rg_last_pipe = p;
 			return p->pipe;
+		}
 	}
 	p = (rgpipe_t *) malloc (sizeof(rgpipe_t));
 	if (!p)
 		Sys_Error ("SDL_GPU: out of memory for pipelines");
 	p->key = k;
 	/* A failure is cached too (NULL), so it is reported once, not per draw. */
-	p->pipe = RG_CreatePipeline (&k, prog);
+	{
+		Uint64	t0 = SDL_GetTicksNS (), dt;
+
+		p->pipe = RG_CreatePipeline (&k, prog);
+		dt = SDL_GetTicksNS () - t0;
+		rg_pipes_demand++;
+		rg_pipes_demand_ns += dt;
+		if (dt > rg_pipes_worst_ns)
+			rg_pipes_worst_ns = dt;
+	}
 	p->next = rg_pipes[b];
 	rg_pipes[b] = p;
 	rg_numpipes++;
+	rg_last_key = k;
+	rg_last_pipe = p;
+	if (p->pipe)
+		RG_PrewarmRecord (&k, prog);
 	return p->pipe;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pre-warm (#340 decision 7)                                          */
+/* ------------------------------------------------------------------ */
+
+static Uint32 RG_PrewarmFingerprint (void)
+{
+	Uint32	h = 2166136261u;
+	int	i;
+	size_t	j;
+
+#define RG_FNV(byte)	(h = (h ^ (Uint8) (byte)) * 16777619u)
+	RG_FNV (RG_PREWARM_VERSION);
+	RG_FNV (sizeof(rgpipekey_t));
+	RG_FNV (sizeof(rgpipekey_t) >> 8);
+	RG_FNV (sizeof(rgvlayout_t));
+	RG_FNV (sizeof(rgvlayout_t) >> 8);
+	for (i = 0; i < rg_spirv_count; i++)
+	{
+		const Uint8	*b = (const Uint8 *) rg_spirv[i].code;
+
+		for (j = 0; rg_spirv[i].name[j]; j++)
+			RG_FNV (rg_spirv[i].name[j]);
+		for (j = 0; j < rg_spirv[i].size; j++)
+			RG_FNV (b[j]);
+	}
+#undef RG_FNV
+	return h;
+}
+
+static void RG_HexOut (FILE *f, const void *data, size_t n)
+{
+	const Uint8	*b = (const Uint8 *) data;
+	size_t		i;
+
+	for (i = 0; i < n; i++)
+		fprintf (f, "%02x", b[i]);
+}
+
+/* `n` bytes of hex from *s into out; false on anything else. */
+static qboolean RG_HexIn (const char **s, void *out, size_t n)
+{
+	Uint8	*b = (Uint8 *) out;
+	size_t	i;
+	int	k, v;
+
+	for (i = 0; i < n; i++)
+	{
+		v = 0;
+		for (k = 0; k < 2; k++)
+		{
+			char	c = *(*s)++;
+
+			v <<= 4;
+			if (c >= '0' && c <= '9')
+				v |= c - '0';
+			else if (c >= 'a' && c <= 'f')
+				v |= c - 'a' + 10;
+			else
+				return false;
+		}
+		b[i] = (Uint8) v;
+	}
+	return true;
+}
+
+static qboolean RG_PrewarmHave (const rgprewarm_t *r)
+{
+	int	i;
+
+	for (i = 0; i < rg_numprewarm; i++)
+	{
+		if (!memcmp (&rg_prewarm[i], r, sizeof(*r)))
+			return true;
+	}
+	return false;
+}
+
+static void RG_PrewarmAdd (const rgprewarm_t *r)
+{
+	if (rg_numprewarm == RG_PREWARM_MAX)
+		return;
+	if (!rg_prewarm)
+		rg_prewarm = (rgprewarm_t *) malloc (RG_PREWARM_MAX * sizeof(rgprewarm_t));
+	if (!rg_prewarm)
+		return;
+	rg_prewarm[rg_numprewarm++] = *r;
+}
+
+/* Read the list, or start it again for this build.  The list is loaded
+ * even under -gpunoprewarm, so what this run meets is still recorded only
+ * once. */
+static void RG_PrewarmLoad (void)
+{
+	FILE		*f;
+	char		line[2 * (sizeof(rgprewarm_t) + 8) + 64];
+	unsigned int	ver = 0, print = 0;
+	qboolean	ok = false;
+
+	rg_numprewarm = 0;
+	rg_prewarm_on = false;
+	rg_prewarm_print = RG_PrewarmFingerprint ();
+	FS_MakePath_BUF (FS_USERDIR, NULL, rg_prewarm_path, sizeof(rg_prewarm_path), RG_PREWARM_FILE);
+	f = fopen (rg_prewarm_path, "r");
+	if (f)
+	{
+		if (fgets (line, sizeof(line), f) &&
+		    sscanf (line, "hexenwail-gpu-pipelines %u %x", &ver, &print) == 2 &&
+		    ver == RG_PREWARM_VERSION && print == rg_prewarm_print)
+			ok = true;
+		while (ok && fgets (line, sizeof(line), f))
+		{
+			rgprewarm_t	r;
+			const char	*s = line;
+
+			memset (&r, 0, sizeof(r));
+			/* a torn last line (a crash mid-append) is skipped, not fatal */
+			if (!RG_HexIn (&s, &r.key, sizeof(r.key)) || *s++ != ' ' ||
+			    !RG_HexIn (&s, &r.layout, sizeof(r.layout)))
+				continue;
+			if (!RG_PrewarmHave (&r))
+				RG_PrewarmAdd (&r);
+		}
+		fclose (f);
+	}
+	if (!ok)
+	{
+		/* missing, unreadable, or another build's: this build's, empty */
+		f = fopen (rg_prewarm_path, "w");
+		if (!f)
+			return;
+		fprintf (f, "hexenwail-gpu-pipelines %u %08x\n", RG_PREWARM_VERSION, rg_prewarm_print);
+		fclose (f);
+		rg_numprewarm = 0;
+	}
+	rg_prewarm_on = true;
+}
+
+/* A pipeline made on demand: add it to the list unless the list has it. */
+static void RG_PrewarmRecord (const rgpipekey_t *k, const rgprog_t *prog)
+{
+	rgprewarm_t	r;
+	FILE		*f;
+
+	if (!rg_prewarm_on || k->layout >= (Uint32) rg_numlayouts || rg_numprewarm == RG_PREWARM_MAX)
+		return;
+	memset (&r, 0, sizeof(r));
+	r.key = *k;
+	r.key.program = (GLuint) prog->id;
+	r.key.layout = 0;
+	r.layout = rg_layouts[k->layout];
+	if (RG_PrewarmHave (&r))
+		return;
+	RG_PrewarmAdd (&r);
+	f = fopen (rg_prewarm_path, "a");
+	if (!f)
+		return;
+	RG_HexOut (f, &r.key, sizeof(r.key));
+	fputc (' ', f);
+	RG_HexOut (f, &r.layout, sizeof(r.layout));
+	fputc ('\n', f);
+	fclose (f);
+}
+
+void RG_Pipeline_Prewarm (const rgprog_t *prog)
+{
+	int	i;
+
+	if (!prog || prog->compute || !rg_numprewarm || COM_CheckParm ("-gpunoprewarm"))
+		return;
+	for (i = 0; i < rg_numprewarm; i++)
+	{
+		const rgprewarm_t	*r = &rg_prewarm[i];
+		rgpipekey_t		k;
+		rgpipe_t		*p;
+		Uint32			b, layout;
+		Uint64			t0;
+
+		if (r->key.program != (GLuint) prog->id)
+			continue;
+		layout = RG_LayoutIntern (&r->layout);
+		if (layout >= (Uint32) rg_numlayouts)
+			continue;
+		k = r->key;
+		k.program = prog->name;
+		k.layout = layout;
+		b = RG_KeyHash (&k) & (RG_PIPE_BUCKETS - 1);
+		for (p = rg_pipes[b]; p; p = p->next)
+		{
+			if (!memcmp (&p->key, &k, sizeof(k)))
+				break;
+		}
+		if (p)
+			continue;
+		p = (rgpipe_t *) malloc (sizeof(rgpipe_t));
+		if (!p)
+			Sys_Error ("SDL_GPU: out of memory for pipelines");
+		p->key = k;
+		t0 = SDL_GetTicksNS ();
+		p->pipe = RG_CreatePipeline (&k, prog);
+		rg_pipes_warm_ns += SDL_GetTicksNS () - t0;
+		rg_pipes_warm++;
+		p->next = rg_pipes[b];
+		rg_pipes[b] = p;
+		rg_numpipes++;
+	}
+}
+
+void RG_Pipeline_Status (void)
+{
+	Con_Printf ("[RENDERER] SDL_GPU pipelines: %d (%d from the pre-warm list in %.1f ms, %d made on first use "
+		    "in %.1f ms, worst %.1f ms; list %d keys%s)\n",
+		    rg_numpipes, rg_pipes_warm, rg_pipes_warm_ns / 1e6, rg_pipes_demand,
+		    rg_pipes_demand_ns / 1e6, rg_pipes_worst_ns / 1e6, rg_numprewarm,
+		    COM_CheckParm ("-gpunoprewarm") ? ", not read (-gpunoprewarm)" : "");
 }
 
 int RG_PipelineCount (void)
@@ -439,7 +725,10 @@ void RG_Pipeline_Init (void)
 
 	memset (rg_pipes, 0, sizeof(rg_pipes));
 	rg_numpipes = 0;
+	rg_last_pipe = NULL;
 	rg_points_unsized = !strcmp (RG_DriverName (), "direct3d12");
+	rg_pipes_warm = rg_pipes_demand = 0;
+	rg_pipes_warm_ns = rg_pipes_demand_ns = rg_pipes_worst_ns = 0;
 
 	/* RG_VL_IMM: immvert_t.  Every attribute is supplied whether or not the
 	 * stage reads it, as the GL VAO enables all four. */
@@ -465,6 +754,8 @@ void RG_Pipeline_Init (void)
 	memset (&imm, 0, sizeof(imm));
 	if (RG_LayoutIntern (&imm) != RG_VL_NONE)
 		Sys_Error ("SDL_GPU: the empty layout is not layout %u", RG_VL_NONE);
+	/* after the two fixed layouts: a record's layout is interned on top */
+	RG_PrewarmLoad ();
 }
 
 void RG_Pipeline_Shutdown (void)
@@ -484,5 +775,10 @@ void RG_Pipeline_Shutdown (void)
 		rg_pipes[i] = NULL;
 	}
 	rg_numpipes = 0;
+	rg_last_pipe = NULL;
 	rg_numlayouts = 0;
+	free (rg_prewarm);
+	rg_prewarm = NULL;
+	rg_numprewarm = 0;
+	rg_prewarm_on = false;
 }

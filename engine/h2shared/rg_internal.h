@@ -403,10 +403,13 @@ typedef struct {
 	rgubo_t		ubos[RG_MAX_STAGE_UBOS];
 	int		num_ssbos;	/* read-only storage buffers, the reflection row's */
 	rgssbo_t	ssbos[RG_MAX_STAGE_SSBOS];
-	/* a compute stage's read-only storage textures (#340 P5f): set 0 after
-	 * the samplers, a texture2D read with texelFetch.  `binding` is the
-	 * SDL_GPU slot, `unit` the GL texture unit it reads, as a sampler's;
-	 * sclass, shadow and ms are unused. */
+	/* read-only storage textures, in the samplers' set after the samplers:
+	 * a compute stage's since #340 P5f (the Hi-Z pyramid, SSAO's tables),
+	 * a graphics stage's since P7c (the light grid, an integer texture
+	 * D3D12 cannot sample).  A texture with no sampler, read with
+	 * texelFetch.  `binding` is the SDL_GPU slot, `unit` the GL texture
+	 * unit it reads, as a sampler's; sclass is the texel class; shadow and
+	 * ms are unused. */
 	int		num_rotex;
 	rgsampler_t	rotex[RG_MAX_STAGE_SAMPLERS];
 	/* a compute stage's set 1 (#340 P5a-2): storage images, then
@@ -487,6 +490,11 @@ typedef struct {
 
 void	RG_Pipeline_Init (void);
 void	RG_Pipeline_Shutdown (void);
+/* Pipeline pre-warm (#340 decision 7): make the pipelines earlier runs
+ * recorded for `prog` (rg_progs' own copy, which outlives the call), from
+ * RG_ProgramCreate; and the renderer_status line of what pipelines cost. */
+void	RG_Pipeline_Prewarm (const rgprog_t *prog);
+void	RG_Pipeline_Status (void);
 /* The id of `layout`, interned now if it is new; past the table's size an
  * id RG_PipelineFor refuses (counted), so the draw is dropped. */
 Uint32	RG_LayoutIntern (const rgvlayout_t *layout);
