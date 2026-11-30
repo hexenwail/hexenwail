@@ -69,7 +69,11 @@ FAKES = r'''
 typedef struct { GLuint name; int id; qboolean compute; rgstage_t stage[RPROG_MAX_STAGES]; } rgprog_t;
 
 static int notes;
-static void RG_NoteUnhandled (const char *what) { (void) what; notes++; }
+/* the memo's inputs (#340 P6h): every note counted, as rg_device.c does */
+static unsigned long rg_unhandled_calls;
+static unsigned int rg_bind_gen = 1, rgf_segment = 1, rgf_tgt_serial = 1;
+static void RG_NoteUnhandled (const char *what) { (void) what; notes++; rg_unhandled_calls++; }
+static int fordraw_calls;
 
 /* textures named by their unit: sampled 100 + unit, storage 500 + unit */
 static SDL_GPUTexture tex[1024];
@@ -79,6 +83,7 @@ static qboolean RG_Res_ForDraw (unsigned unit, rg_textype_t type, rg_sampclass_t
 				SDL_GPUTextureSamplerBinding *out)
 {
 	(void) type; (void) sclass; (void) shadow;
+	fordraw_calls++;
 	out->texture = &tex[100 + unit];
 	out->sampler = &smp[unit];
 	return true;
@@ -197,6 +202,53 @@ int main (void)
 	memset (&d, 0, sizeof(d));
 	CHECK (!RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "a storage texture with nothing to bind drops the draw");
 
+	/* The memo (#340 P6h): a stage resolved again with nothing changed
+	 * reuses the last resolution; a new generation, segment or target, or a
+	 * resolution that noted something, resolves from scratch. */
+	{
+		int	c;
+
+		sr_fail_unit = -1;
+		fs->num_rotex = 0;
+		rg_bind_gen++;
+		memset (&d, 0, sizeof(d));
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		       "a new generation resolves every sampler");
+		memset (&d, 0, sizeof(d));
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c, "nothing changed: reused");
+		CHECK (d.nfs == 3 && d.fs[0].texture == &tex[100] && d.fs[1].texture == &tex[101] &&
+		       d.fs[2].texture == &tex[107] && d.fs[2].sampler == &smp[7], "the reused bindings are the resolved ones");
+		memset (&d, 0, sizeof(d));
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_VERTEX) && fordraw_calls == c + 1 && d.nvs == 1,
+		       "the vertex stage resolves its own");
+		memset (&d, 0, sizeof(d));
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c && d.nfs == 3,
+		       "and leaves the fragment stage's memo standing");
+		rgf_segment++;
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		       "a new segment resolves again (each texture is marked read in it)");
+		rgf_tgt_serial++;
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		       "a new target resolves again (a texture it holds binds a placeholder)");
+		rg_bind_gen++;
+		c = fordraw_calls;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		       "a binding change resolves again");
+		/* a sampler with no unit is noted per draw: never memoized */
+		fs->samplers[1].unit = RG_UNIT_NONE;
+		rg_bind_gen++;
+		c = fordraw_calls;
+		notes = 0;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) &&
+		       fordraw_calls == c + 6 && notes >= 2, "a resolution that noted something is not reused, and each draw notes it");
+	}
+
 	if (failures)
 		return 1;
 	puts ("ok");
@@ -231,6 +283,13 @@ def main():
         types.append(re.search(r"typedef struct \{[^{}]*\} rgpush_t;", frame).group(0))
         types.append(re.search(r"typedef struct \{[^{}]*\} rgdraw_t;", frame).group(0))
         record = function(frame, r"^static qboolean RGF_RecordStage \(", "RGF_RecordStage")
+        # the memo it consults (#340 P6h): its type, its two statics, its reader
+        memo = "\n".join([
+            re.search(r"typedef struct \{[^{}]*\} rgf_smemo_t;", frame).group(0),
+            re.search(r"^static rgf_smemo_t\s+rgf_smemo\[RPROG_MAX_STAGES\];", frame, re.M).group(0),
+            re.search(r"^static unsigned long\s+rgf_smemo_hits, rgf_smemo_misses;", frame, re.M).group(0),
+            function(frame, r"^static qboolean RGF_SamplersFromMemo \(", "RGF_SamplersFromMemo")])
+        record = memo + "\n" + record
     except (AttributeError, AssertionError) as e:
         sys.exit("FAIL: cannot lift RGF_RecordStage and its types: %s" % e)
     code = "\n".join([PRELUDE, "\n".join(defs), "\n".join(types), FAKES, record, HARNESS])

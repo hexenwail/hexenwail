@@ -302,6 +302,9 @@ static float			rgf_pass_clear_depth = 0.0f;
 
 /* Last frame's counts, for renderer_status */
 static int			rgf_last_draws, rgf_last_segments, rgf_frame_draws, rgf_frame_segments;
+/* Draws recorded per program (rprog_id_t), this frame and the last: where a
+ * frame's draws come from, for the per-draw cost work (#340 P6h). */
+static int			rgf_prog_draws[RPROG_COUNT], rgf_last_prog_draws[RPROG_COUNT];
 static int			rgf_last_indexed, rgf_frame_indexed;	/* RGD_BUFFER draws */
 static Uint32			rgf_last_stream, rgf_frame_stream;	/* stream arena bytes */
 /* Storage slots bound per frame: to a GL binding point's buffer, and to the
@@ -536,10 +539,13 @@ static void RGF_EnsureScene (int w, int h)
 	rgf_tgt_dirty = true;
 }
 
+static unsigned int	rgf_tgt_serial;	/* each resolve of the target (RGF_RecordStage's memo) */
+
 static void RGF_ResolveTarget (void)
 {
 	rgf_tgt_ok = RG_Target_Resolve (rgf_fbo, &rgf_tgt);
 	rgf_tgt_dirty = false;
+	rgf_tgt_serial++;
 }
 
 void RG_Frame_SceneTarget (rgtarget_t *out)
@@ -703,6 +709,37 @@ static qboolean RGF_StandinExpected (const rgstage_t *st, const rgssbo_t *sb)
 	}
 }
 
+/* A stage's last sampler resolution (#340 P6h).  RG_Res_ForDraw per
+ * sampler per draw was the largest piece of -gpu's per-draw cost (18% of a
+ * courtyard profile), and runs of draws resolve the same stage to the same
+ * bindings.  Reused only while everything the resolution read is unchanged:
+ * rg_bind_gen (unit bindings, texture objects, definitions and sampler
+ * state, placeholders, program sampler units), the segment (RG_Res_ForDraw
+ * marks each texture read in it, which the memo's first resolution did for
+ * this segment) and the target (a texture the target holds resolves to a
+ * placeholder).  Never kept when the resolution noted something: each such
+ * draw is counted. */
+typedef struct {
+	const rgstage_t			*st;
+	unsigned int			gen, segment, tgt;
+	int				n;
+	SDL_GPUTextureSamplerBinding	b[RG_MAX_STAGE_SAMPLERS];
+} rgf_smemo_t;
+static rgf_smemo_t	rgf_smemo[RPROG_MAX_STAGES];
+static unsigned long	rgf_smemo_hits, rgf_smemo_misses;
+
+static qboolean RGF_SamplersFromMemo (const rgstage_t *st, int stage, SDL_GPUTextureSamplerBinding *out, int *n)
+{
+	const rgf_smemo_t	*m = &rgf_smemo[stage];
+
+	if (m->st != st || m->gen != rg_bind_gen || m->segment != rgf_segment || m->tgt != rgf_tgt_serial)
+		return false;
+	memcpy (out, m->b, (size_t) m->n * sizeof(*out));
+	*n = m->n;
+	rgf_smemo_hits++;
+	return true;
+}
+
 /* False when the stage cannot be bound whole: the draw is dropped. */
 static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 {
@@ -710,21 +747,38 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 	SDL_GPUTextureSamplerBinding *out = (stage == RPROG_STAGE_VERTEX) ? d->vs : d->fs;
 	int		i, n = 0;
 
-	for (i = 0; i < st->num_samplers; i++)
+	if (st->num_samplers && !RGF_SamplersFromMemo (st, stage, out, &n))
 	{
-		const rgsampler_t *s = &st->samplers[i];
+		rgf_smemo_t	*m = &rgf_smemo[stage];
+		unsigned long	notes = rg_unhandled_calls;
 
-		if (s->ms)
+		m->st = NULL;
+		rgf_smemo_misses++;
+		for (i = 0; i < st->num_samplers; i++)
 		{
-			RG_NoteUnhandled ("multisample sampler (SDL_GPU samples none; P6) -- draw dropped");
-			return false;
+			const rgsampler_t *s = &st->samplers[i];
+
+			if (s->ms)
+			{
+				RG_NoteUnhandled ("multisample sampler (SDL_GPU samples none; P6) -- draw dropped");
+				return false;
+			}
+			if (s->unit == RG_UNIT_NONE)
+				RG_NoteUnhandled ("sampler with no GL unit mapping (bound to a placeholder)");
+			if (!RG_Res_ForDraw (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
+					     s->shadow, &out[s->binding]))
+				return false;
+			n = q_max (n, s->binding + 1);
 		}
-		if (s->unit == RG_UNIT_NONE)
-			RG_NoteUnhandled ("sampler with no GL unit mapping (bound to a placeholder)");
-		if (!RG_Res_ForDraw (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
-				     s->shadow, &out[s->binding]))
-			return false;
-		n = q_max (n, s->binding + 1);
+		if (rg_unhandled_calls == notes)
+		{
+			m->st = st;
+			m->gen = rg_bind_gen;
+			m->segment = rgf_segment;
+			m->tgt = rgf_tgt_serial;
+			m->n = n;
+			memcpy (m->b, out, (size_t) n * sizeof(*out));
+		}
 	}
 	if (stage == RPROG_STAGE_VERTEX)
 		d->nvs = n;
@@ -853,6 +907,8 @@ static rgdraw_t *RGF_BeginDraw (const rgprog_t *prog, SDL_GPUPrimitiveType prim,
 			Sys_Error ("SDL_GPU: out of memory recording draws");
 	}
 	d = &rgf_draws[rgf_numdraws];
+	if ((unsigned) prog->id < RPROG_COUNT)
+		rgf_prog_draws[prog->id]++;
 	memset (d, 0, RGD_ZERO_END);
 	rgf_npending_reads = rgf_pending_ssbo = rgf_pending_standin = 0;
 	d->pipe = RG_PipelineFor (prog, prim, layout, &rgf_tgt);
@@ -2351,6 +2407,8 @@ void RG_Frame_End (qboolean show)
 	RGF_Submit ();
 	rgf_active = false;
 	rgf_last_draws = rgf_frame_draws;
+	memcpy (rgf_last_prog_draws, rgf_prog_draws, sizeof(rgf_prog_draws));
+	memset (rgf_prog_draws, 0, sizeof(rgf_prog_draws));
 	rgf_last_segments = rgf_frame_segments;
 	rgf_last_indexed = rgf_frame_indexed;
 	rgf_last_stream = rgf_frame_stream;
@@ -2643,6 +2701,33 @@ void RG_Frame_Status (void)
 		    RG_LayoutCount (), rgf_dropped, rgf_frames);
 	Con_Printf ("[RENDERER] SDL_GPU storage slots last frame: %d bound to a buffer, %d to the "
 		    "stand-in\n", rgf_last_ssbo, rgf_last_standin);
+	Con_Printf ("[RENDERER] SDL_GPU sampler resolutions since boot: %lu reused, %lu resolved (P6h)\n",
+		    rgf_smemo_hits, rgf_smemo_misses);
+	{
+		/* the six programs that drew most last frame, by rprog_id_t */
+		int	k, j, best, shown[6], nshown = 0;
+
+		Con_Printf ("[RENDERER] SDL_GPU draws last frame by program (rprog_id_t):");
+		for (k = 0; k < 6; k++)
+		{
+			best = -1;
+			for (j = 0; j < RPROG_COUNT; j++)
+			{
+				int	m, taken = 0;
+
+				for (m = 0; m < nshown; m++)
+					taken |= (shown[m] == j);
+				if (!taken && rgf_last_prog_draws[j] > 0 &&
+				    (best < 0 || rgf_last_prog_draws[j] > rgf_last_prog_draws[best]))
+					best = j;
+			}
+			if (best < 0)
+				break;
+			shown[nshown++] = best;
+			Con_Printf (" %d:%d", best, rgf_last_prog_draws[best]);
+		}
+		Con_Printf ("\n");
+	}
 	Con_Printf ("[RENDERER] SDL_GPU compute last frame: %d passes, %d readbacks, %d fence waits; "
 		    "since boot %lu passes, %lu readbacks, %lu fence waits\n",
 		    rgf_last_cpasses, rgf_last_reads, rgf_last_waits, rgf_cpasses, rgf_reads, rgf_waits);
