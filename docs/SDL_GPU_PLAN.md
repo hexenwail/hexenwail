@@ -102,15 +102,8 @@ Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
    - ~~**P5e:** SSAO (the SsaoParams mirror, the compute samplers' units under `-gpu` alone, the pyramid's read-write usage declared up front, an R32UI Hilbert table, the probes printed and counted).~~ Done, see the table above.
    - ~~**P5f:** performance: no fence wait in the default frame's compute (read-only storage textures, the Hi-Z copy as a draw), the Vulkan texture limit asked of the device, `gpu_frametimes` and `-gpuheadless`, and the full sweep set.~~ Done, see the table above. The perf bar against GL is not met yet: what is left is draw recording, not compute (the PR has the numbers).
 
-7. **P6, in progress:** shadows, OIT and MSAA under `-gpu`, one backend piece and one lifted gate per sub-phase.
-   - ~~**P6a:** the shadow, OIT and MSAA GL calls through seams (`R_FramebufferTextureLayer`, `R_ClearBufferfv`, `R_RenderbufferStorageMultisample`, `R_MultiDrawElements`, `R_GetScissor`, `R_MaxCubeMapSize`), the ShadowPass and OitParams mirrors, `RG_MAX_BLOCKS` 24, GL unchanged and every gate kept.~~ Done, see the table above.
-   - ~~**P6b:** the cube shadow maps (layered depth targets, depth-only pipelines, the face clear and multi-draw, the alias casters' pose rule, the depth linear-filter probe), and the `R_Shadow_Prepare` gate lifted.~~ Done, see the table above.
-   - ~~**P6c:** MRT and OIT.~~ Done, see the table above.
-   - ~~**P6d:** MSAA.~~ Done, see the table above (PR #597).
-   - ~~**P6e:** OIT under MSAA.~~ Done, see the table above.
-   - ~~**P6g:** what P6's features cost under `-gpu` against GL.~~ Done, see the table above: the same as on GL; the gap is per-draw.
-   - **P6h: per-draw CPU cost.** Round 1 done (see the table: the sampler memo, +4.8%). Round 2 in review, #602 (see the table: multi-draw runs, -gpu 15% behind GL from 41%). Originally: `-gpu` is about 1.6 ms a frame behind GL at ~6,150 draws on `courtyard`, whatever P6 feature is on. First lever: `RG_Res_ForDraw` / `RGF_RecordStage` resolving every sampler of every draw from scratch (about 10% of Draw cost 1's profile); profile again with gperftools on the P4, judge with `tools/gpu-perf.sh`.
-   - **P6f (close):** P6's gates all lifted and each feature swept against GL (done in P6a-e); what is left is the tracking: tick P6 on #340 and fold this section into the table.
+7. ~~**P6:** shadows, OIT and MSAA under `-gpu`.~~ Done: every P6 gate is lifted and each feature is swept against GL (P6a-e, the table above); the features cost the same under `-gpu` as on GL (P6g); and the per-draw cost P6g found is cut from 41% behind GL to 15% on `courtyard` (P6h-1 #601, P6h-2 #602).
+   - **What is left of the gap, and where (P6h-2's profile, Tesla P4, `courtyard`):** the record path is now about a fifth of `-gpu`'s renderer CPU; the rest is the replay's SDL and driver work, most of it `VULKAN_INTERNAL_BindGraphicsDescriptorSets` (a new descriptor set whenever a draw's textures change, which on the world is nearly every chain) and NVIDIA's Vulkan driver. Cutting that is SDL's to do (bindless textures, or descriptor-set reuse across identical sets), not this backend's: tracked as a lead, not a phase.
 
 8. **Later phases:**
 
