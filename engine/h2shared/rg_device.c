@@ -173,13 +173,24 @@ static void RG_Unrouted_f (void)
 		RG_UnhandledReport ();
 }
 
+/* r_renderer names one of SDL_GPU's drivers (GitHub #103), or NULL. */
+static const char *RG_RendererDriver (void)
+{
+	const char	*r = Cvar_VariableString ("r_renderer");
+
+	if (!strcmp (r, "vulkan") || !strcmp (r, "direct3d12") || !strcmp (r, "metal"))
+		return r;
+	return NULL;
+}
+
 qboolean RG_Requested (void)
 {
 #ifdef RG_ONLY
 	/* macOS: SDL_GPU (Metal) is the only renderer, asked for or not */
 	return true;
 #else
-	return COM_CheckParm ("-gpu") != 0;
+	/* -gpu, or the Rendering menu's choice of an SDL_GPU driver (#103) */
+	return COM_CheckParm ("-gpu") != 0 || RG_RendererDriver () != NULL;
 #endif
 }
 
@@ -189,12 +200,17 @@ void RG_Init (void)
 	 * the device is created inside it, so +gpu_allow_software 1 has to be
 	 * read now, the way snd_dma.c reads its early cvars. */
 	const char	*early[] = { "gpu_allow_software", "gpu_debug", "gpu_clearcolor" };
+	/* r_renderer decides whether SDL_GPU starts at all (RG_Requested), so it
+	 * is read from config.cfg now, before VID_Init's own early read (#103) */
+	const char	*renderer[] = { "r_renderer" };
 
 	Cvar_RegisterVariable (&gpu_allow_software);
 	Cvar_RegisterVariable (&gpu_debug);
 	Cvar_RegisterVariable (&gpu_clearcolor);
 	Cvar_SetCallback (&gpu_clearcolor, RG_ClearColor_f);
 	CFG_ReadCvarOverrides (early, (int)(sizeof(early) / sizeof(early[0])));
+	CFG_ReadCvars (renderer, 1);
+	CFG_ReadCvarOverrides (renderer, 1);
 	RG_ClearColor_f (&gpu_clearcolor);
 
 	Cmd_AddCommand ("gpu_unrouted", RG_Unrouted_f);
@@ -308,6 +324,9 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		}
 		if (!driver && hint && *hint)
 			driver = hint;
+		/* the Rendering menu's choice: asked for, so honoured or refused */
+		if (!driver)
+			driver = RG_RendererDriver ();
 		rg_dev = RG_TryDevice (driver ? driver : RG_DEFAULT_DRIVER, debug, software);
 		if (!rg_dev && !driver && (RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL))
 		{
