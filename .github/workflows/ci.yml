@@ -440,7 +440,11 @@ jobs:
   # a failed job in the run.
   macos-transport:
     name: macOS transport fixture
-    runs-on: macos-latest
+    # Intel, as the Metal client build: the arm64 pool (macos-latest) left
+    # this job unacquired for capacity on every master run of 2026-11-30, and
+    # each one turned the run red.  The fixture compares this host's C with
+    # its Rust, which an x86_64 Darwin answers as well as an arm64 one.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     continue-on-error: true
     steps:
