@@ -43,8 +43,9 @@ void	R_DrawArrays (GLenum mode, GLint first, GLsizei count);
 #ifndef USE_GLES
 void	R_DrawElementsIndirect (GLenum mode, GLenum type, const void *indirect);
 /* glMultiDrawElements (#340 P6a): the shadow maps' world and brush-entity
- * runs.  Desktop only, as WebGL2 has none.  Under -gpu one RG_DrawIndexed
- * per run (#340 P6b). */
+ * runs, and the world's texture-chain batches (P6h).  Desktop only, as WebGL2
+ * has none.  Under -gpu one recorded draw and its runs (RG_MultiDrawIndexed,
+ * #340 P6h; one RG_DrawIndexed per run before). */
 void	R_MultiDrawElements (GLenum mode, const GLsizei *counts, GLenum type,
 			     const void *const *offsets, GLsizei drawcount);
 #endif
