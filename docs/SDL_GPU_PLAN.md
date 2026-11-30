@@ -100,7 +100,8 @@ Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
 7. **P6, in progress:** shadows, OIT and MSAA under `-gpu`, one backend piece and one lifted gate per sub-phase.
    - ~~**P6a:** the shadow, OIT and MSAA GL calls through seams (`R_FramebufferTextureLayer`, `R_ClearBufferfv`, `R_RenderbufferStorageMultisample`, `R_MultiDrawElements`, `R_GetScissor`, `R_MaxCubeMapSize`), the ShadowPass and OitParams mirrors, `RG_MAX_BLOCKS` 24, GL unchanged and every gate kept.~~ Done, see the table above.
    - ~~**P6b:** the cube shadow maps (layered depth targets, depth-only pipelines, the face clear and multi-draw, the alias casters' pose rule, the depth linear-filter probe), and the `R_Shadow_Prepare` gate lifted.~~ Done, see the table above.
-   - **P6c next:** MRT and OIT; then P6d (MSAA), P6e (OIT under MSAA), P6g-perf, P6f (close).
+   - ~~**P6c:** MRT and OIT.~~ Done, see the table above.
+   - **P6d (MSAA): in progress in another session** (uncommitted on `bobberb/sdlgpu-p6d-fix` as of 2026-11-29). Then P6e (OIT under MSAA), P6g-perf, P6f (close).
 
 8. **Later phases:**
 
@@ -109,7 +110,7 @@ Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
    | P4 | Post-process |
    | P5 | Compute and storage |
    | P6 | Shadows, OIT, MSAA |
-   | P7 | Readbacks (~~P7a: screenshot and screenhash~~ done), ~~P7b: DXIL / MSL blobs and `-gpudriver`~~ done, ~~P7c: integer textures as storage textures, D3D12 draws the world~~ done, #451 timing, the #103 menu switch, D3D12 as a fallback or default once a tester confirms it on Windows hardware |
+   | P7 | ~~P7a readbacks~~, ~~P7b DXIL / MSL and `-gpudriver`~~, ~~P7c integer textures as storage textures~~, ~~pipeline pre-warm (decision 7)~~, ~~per-draw cost round 1~~: all done (#592-#595). Left: #103 renderer menu (a visible change, needs the maintainer's go-ahead); D3D12 confirmed on Windows hardware (only Wine/vkd3d so far), then D3D12 as the fallback when Vulkan cannot start; Metal (needs the macOS build to carry the backend); square particles on D3D12 (no point size); per-draw cost round 2 (`RG_Res_ForDraw` / `RGF_RecordStage`, ~10% of a brush-heavy frame); `-gpu` on `vid_restart` (decision 5) |
 
 ## Verification habits that held
 
