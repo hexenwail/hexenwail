@@ -425,6 +425,26 @@ static GLuint	mboit_mom_tex;		/* RGBA32F  depth moments */
 static GLuint	mboit_fbo;
 static qboolean	mboit_available;
 static int	mboit_pass;		/* 0 none, 1 moments, 2 composite */
+#ifdef USE_SDL_GPU
+/* OIT under MSAA on -gpu (#340 P6e).  SDL_GPU samples no multisampled
+ * texture, so GL's per-sample composite (sampler2DMS + gl_SampleID) and its
+ * moment reads have no -gpu arm.  Instead the four targets are multisampled
+ * renderbuffers, which share the scene's multisampled depth as GL's textures
+ * do, and each is resolved (rg_target.c's RESOLVE_AND_STORE, P6d) into the
+ * 1x texture of the same name before anything reads it: b0 and the moments
+ * before the composite pass, accum and revealage before the resolve.  The
+ * readers then take the 1x path unchanged.  Where GL composites each sample
+ * against its own opaque sample, this composites the pixel's average against
+ * each, and where GL's moment reads take sample 0 these take the average:
+ * the two differ only at pixels a translucent edge covers in part.
+ * Indexed OIT_RB_*. */
+enum { OIT_RB_ACCUM, OIT_RB_REVEAL, OIT_RB_B0, OIT_RB_MOM, OIT_NUM_RB };
+static GLuint	oit_ms_rb[OIT_NUM_RB];	/* the multisampled target */
+static GLuint	oit_rd_fbo[OIT_NUM_RB];	/* it alone: the resolve's read side */
+static GLuint	oit_rs_fbo[OIT_NUM_RB];	/* its 1x texture alone: the draw side */
+static qboolean	oit_gpu_resolve;	/* the above are in use */
+static unsigned long	oit_gpu_resolves, oit_gpu_resolves_declined;
+#endif
 
 /* OIT resolve shaders: engine/shaders/soit_resolve_vert.glsl,
  * soit_resolve_frag.glsl and the desktop-only soit_resolve_msaa_frag.glsl,
@@ -1880,30 +1900,97 @@ static void OIT_DeleteFBO (void)
 	if (mboit_b0_tex) { R_DeleteTextures (1, &mboit_b0_tex); mboit_b0_tex = 0; }
 	if (mboit_mom_tex) { R_DeleteTextures (1, &mboit_mom_tex); mboit_mom_tex = 0; }
 	if (mboit_fbo) { R_DeleteFramebuffers(1, &mboit_fbo); mboit_fbo = 0; }
+#ifdef USE_SDL_GPU
+	{
+		int	k;
+
+		for (k = 0; k < OIT_NUM_RB; k++)
+		{
+			if (oit_rd_fbo[k]) { R_DeleteFramebuffers (1, &oit_rd_fbo[k]); oit_rd_fbo[k] = 0; }
+			if (oit_rs_fbo[k]) { R_DeleteFramebuffers (1, &oit_rs_fbo[k]); oit_rs_fbo[k] = 0; }
+			if (oit_ms_rb[k]) { R_DeleteRenderbuffers (1, &oit_ms_rb[k]); oit_ms_rb[k] = 0; }
+		}
+		oit_gpu_resolve = false;
+	}
+#endif
 	mboit_available = false;
 	oit_samples = 0;
 	oit_available = false;
 }
 
+/* True when the OIT targets are multisampled textures, read through the
+ * _MS samplers and the per-sample resolve: GL's MSAA path.  Under -gpu MSAA
+ * the readers see 1x textures (#340 P6e). */
+static qboolean OIT_MsTextures (void)
+{
+#ifdef USE_SDL_GPU
+	if (oit_gpu_resolve)
+		return false;
+#endif
+	return oit_samples > 1;
+}
+
+#ifdef USE_SDL_GPU
+/* oit_ms_rb[k], multisampled like the scene, and the framebuffer pair a
+ * resolve of it into tex (1x, made by the caller) blits between.  False if
+ * either is incomplete: a format the device offers at another sample count
+ * than the scene's is GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE here. */
+static qboolean OIT_GpuTarget (int k, GLenum fmt, int width, int height, GLuint tex)
+{
+	GLenum	rd, rs;
+
+	R_GenRenderbuffers (1, &oit_ms_rb[k]);
+	R_BindRenderbuffer (GL_RENDERBUFFER, oit_ms_rb[k]);
+	R_RenderbufferStorageMultisample (GL_RENDERBUFFER, oit_samples, fmt, width, height);
+	R_BindRenderbuffer (GL_RENDERBUFFER, 0);
+	R_GenFramebuffers (1, &oit_rd_fbo[k]);
+	R_BindFramebuffer (GL_FRAMEBUFFER, oit_rd_fbo[k]);
+	R_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, oit_ms_rb[k]);
+	rd = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	R_GenFramebuffers (1, &oit_rs_fbo[k]);
+	R_BindFramebuffer (GL_FRAMEBUFFER, oit_rs_fbo[k]);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	rs = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	R_BindFramebuffer (GL_FRAMEBUFFER, 0);
+	if (rd != GL_FRAMEBUFFER_COMPLETE || rs != GL_FRAMEBUFFER_COMPLETE)
+	{
+		Con_SafePrintf ("OIT: the %dx multisampled target %d or its resolve is incomplete "
+				"(0x%x, 0x%x)\n", oit_samples, k, rd, rs);
+		return false;
+	}
+	return true;
+}
+
+/* Resolves oit_ms_rb[k] into its 1x texture.  Leaves both framebuffer
+ * bindings on the pair: every caller binds its own target next. */
+static void OIT_GpuResolve (int k)
+{
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, oit_rd_fbo[k]);
+	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, oit_rs_fbo[k]);
+	if (R_BlitFramebuffer (0, 0, oit_width, oit_height, 0, 0, oit_width, oit_height,
+			       GL_COLOR_BUFFER_BIT, GL_NEAREST))
+		oit_gpu_resolves++;
+	else
+		oit_gpu_resolves_declined++;	/* the 1x texture keeps what it had */
+}
+
+void OIT_GpuStatus (void)
+{
+	if (!oit_gpu_resolve)
+		return;
+	Con_Printf ("[RENDERER] SDL_GPU OIT under %dx MSAA: targets resolved for the composite "
+		    "(%lu resolves, %lu declined since the targets were made)\n",
+		    oit_samples, oit_gpu_resolves, oit_gpu_resolves_declined);
+}
+#endif
+
 static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, GLuint depth_stencil_tex, int samples)
 {
 	GLenum status;
 	GLenum drawbufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
-	GLenum textarget = (samples > 1) ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+	GLenum textarget;
 
 	OIT_DeleteFBO();
-#ifdef USE_SDL_GPU
-	/* SDL_GPU can sample no multisampled texture, so neither the per-sample
-	 * resolve nor the composite's moment reads have a -gpu arm: under MSAA
-	 * there is no OIT there, as on the GLES tier (#340 P6c; P6e resolves
-	 * the targets on store instead). */
-	if (R_GPU () && samples > 1)
-	{
-		Con_SafePrintf("OIT: unavailable with MSAA under -gpu (no multisample sampling)\n");
-		oit_samples = 0;
-		return false;
-	}
-#endif
 #ifdef USE_GLES
 	/* ES 3.0 and WebGL2 have no multisample textures, so the two OIT
 	 * targets cannot match a multisampled scene's depth.  Creating them as
@@ -1920,12 +2007,18 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	}
 #endif
 	oit_samples = (samples > 1) ? samples : 0;
+#ifdef USE_SDL_GPU
+	/* No multisampled texture can be sampled: multisampled renderbuffers,
+	 * resolved into the 1x textures below (#340 P6e). */
+	oit_gpu_resolve = R_GPU () && oit_samples > 1;
+#endif
+	textarget = OIT_MsTextures () ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
 
 	/* Accumulation texture (RGBA16F). When MSAA is active these must be
 	 * multisampled to share the scene's multisampled depth/stencil. */
 	R_GenTextures(1, &oit_accum_tex);
 	R_BindTextureForEdit (textarget, oit_accum_tex);
-	if (oit_samples > 1)
+	if (OIT_MsTextures ())
 		R_TexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, oit_accum_tex, oit_samples,
 					   GL_RGBA16F, width, height, GL_TRUE);
 	else
@@ -1937,7 +2030,7 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 
 	R_GenTextures(1, &oit_revealage_tex);
 	R_BindTextureForEdit (textarget, oit_revealage_tex);
-	if (oit_samples > 1)
+	if (OIT_MsTextures ())
 		R_TexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, oit_revealage_tex, oit_samples,
 					   GL_RGBA16F, width, height, GL_TRUE);
 	else
@@ -1946,6 +2039,15 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 				GL_RGBA, GL_FLOAT, NULL);
 		R_TexSetFilter(GL_TEXTURE_2D, oit_revealage_tex, GL_NEAREST, GL_NEAREST);
 	}
+#ifdef USE_SDL_GPU
+	if (oit_gpu_resolve &&
+	    !(OIT_GpuTarget (OIT_RB_ACCUM, GL_RGBA16F, width, height, oit_accum_tex) &&
+	      OIT_GpuTarget (OIT_RB_REVEAL, GL_RGBA16F, width, height, oit_revealage_tex)))
+	{
+		OIT_DeleteFBO();
+		return false;
+	}
+#endif
 
 	/* FBO with both color attachments + shared depth/stencil. The scene
 	 * FBO supplies depth as either a multisampled renderbuffer (MSAA
@@ -1953,10 +2055,22 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	 * read it). */
 	R_GenFramebuffers(1, &oit_fbo);
 	R_BindFramebuffer(GL_FRAMEBUFFER, oit_fbo);
-	R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-			       textarget, oit_accum_tex, 0);
-	R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
-			       textarget, oit_revealage_tex, 0);
+#ifdef USE_SDL_GPU
+	if (oit_gpu_resolve)
+	{
+		R_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+					  GL_RENDERBUFFER, oit_ms_rb[OIT_RB_ACCUM]);
+		R_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+					  GL_RENDERBUFFER, oit_ms_rb[OIT_RB_REVEAL]);
+	}
+	else
+#endif
+	{
+		R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				       textarget, oit_accum_tex, 0);
+		R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+				       textarget, oit_revealage_tex, 0);
+	}
 	if (depth_stencil_tex)
 		R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
 				       GL_TEXTURE_2D, depth_stencil_tex, 0);
@@ -1978,6 +2092,12 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	oit_width = width;
 	oit_height = height;
 	oit_available = true;
+#ifdef USE_SDL_GPU
+	if (oit_gpu_resolve)
+		Con_SafePrintf("OIT: %dx%d FBO ready, %dx multisampled targets resolved for the composite "
+			       "(-gpu)\n", width, height, oit_samples);
+	else
+#endif
 	Con_SafePrintf("OIT: %dx%d FBO ready\n", width, height);
 
 #ifndef USE_GLES
@@ -1988,12 +2108,13 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 		GLenum	cfmts[2] = { GL_RED, GL_RGBA };
 		GLuint	*texs[2] = { &mboit_b0_tex, &mboit_mom_tex };
 		int	k;
+		qboolean	targets = true;	/* -gpu: each moment target's pair complete */
 
 		for (k = 0; k < 2; k++)
 		{
 			R_GenTextures(1, texs[k]);
 			R_BindTextureForEdit (textarget, *texs[k]);
-			if (oit_samples > 1)
+			if (OIT_MsTextures ())
 				R_TexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, *texs[k], oit_samples,
 							   fmts[k], width, height, GL_TRUE);
 			else
@@ -2002,11 +2123,29 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 						cfmts[k], GL_FLOAT, NULL);
 				R_TexSetFilter(GL_TEXTURE_2D, *texs[k], GL_NEAREST, GL_NEAREST);
 			}
+#ifdef USE_SDL_GPU
+			if (oit_gpu_resolve && targets)
+				targets = OIT_GpuTarget (OIT_RB_B0 + k, fmts[k], width, height, *texs[k]);
+#endif
 		}
 		R_GenFramebuffers(1, &mboit_fbo);
 		R_BindFramebuffer(GL_FRAMEBUFFER, mboit_fbo);
-		R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textarget, mboit_b0_tex, 0);
-		R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, textarget, mboit_mom_tex, 0);
+#ifdef USE_SDL_GPU
+		if (oit_gpu_resolve)
+		{
+			if (oit_ms_rb[OIT_RB_B0])
+				R_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+							  GL_RENDERBUFFER, oit_ms_rb[OIT_RB_B0]);
+			if (oit_ms_rb[OIT_RB_MOM])
+				R_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+							  GL_RENDERBUFFER, oit_ms_rb[OIT_RB_MOM]);
+		}
+		else
+#endif
+		{
+			R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textarget, mboit_b0_tex, 0);
+			R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, textarget, mboit_mom_tex, 0);
+		}
 		if (depth_stencil_tex)
 			R_FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
 					       GL_TEXTURE_2D, depth_stencil_tex, 0);
@@ -2017,7 +2156,7 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 		status = R_CheckFramebufferStatus(GL_FRAMEBUFFER);
 		R_BindFramebuffer(GL_FRAMEBUFFER, 0);
 		R_BindTextureForEdit (textarget, 0);
-		mboit_available = (status == GL_FRAMEBUFFER_COMPLETE);
+		mboit_available = (status == GL_FRAMEBUFFER_COMPLETE) && targets;
 		if (!mboit_available)
 			Con_SafePrintf("OIT: MBOIT moment targets incomplete (status 0x%x); r_oit 2 falls back to 1\n", status);
 #ifdef USE_SDL_GPU
@@ -2066,8 +2205,9 @@ static qboolean OIT_InitShader (void)
 	/* MSAA per-sample resolve variant — best-effort. If it fails to build
 	 * the MSAA OIT path is simply never selected, since oit_samples stays 0
 	 * then.  Not built at all on the ES tier — see oit_resolve_frag_msaa —
-	 * nor under -gpu, where its sampler2DMS can never be bound and
-	 * OIT_CreateFBO refuses MSAA (#340 P6c). */
+	 * nor under -gpu, where its sampler2DMS can never be bound: there the
+	 * MSAA targets are resolved and this 1x program composites them
+	 * (#340 P6e). */
 #ifdef USE_SDL_GPU
 	if (!R_GPU ())
 #endif
@@ -2110,7 +2250,7 @@ void OIT_BeginTranslucency (void)
 		R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);
 		R_SetBlendFuncIndexed (1, GL_ONE, GL_ONE);
 		R_SetDepthMask (false);
-		R_SetOITMode (1, oit_samples > 1);
+		R_SetOITMode (1, OIT_MsTextures ());
 		return;
 	}
 
@@ -2138,12 +2278,20 @@ qboolean OIT_NextPass (void)
 {
 	static const float zeroes[4] = {0.f, 0.f, 0.f, 0.f};
 	GLenum	one = GL_COLOR_ATTACHMENT0;
-	GLenum	textarget = (oit_samples > 1) ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+	GLenum	textarget = OIT_MsTextures () ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
 
 	if (!oit_in_pass || mboit_pass != 1)
 		return false;
 
 	mboit_pass = 2;
+#ifdef USE_SDL_GPU
+	/* the composite pass reads the moments: 1x, resolved (#340 P6e) */
+	if (oit_gpu_resolve)
+	{
+		OIT_GpuResolve (OIT_RB_B0);
+		OIT_GpuResolve (OIT_RB_MOM);
+	}
+#endif
 	R_BindFramebuffer(GL_FRAMEBUFFER, oit_fbo);
 	R_DrawBuffers(1, &one);
 	R_ClearBufferfv(GL_COLOR, 0, zeroes);
@@ -2151,10 +2299,10 @@ qboolean OIT_NextPass (void)
 	R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);
 	R_SetDepthMask (false);
 
-	R_BindTextureTarget ((oit_samples > 1) ? MBOIT_TMU_B0_MS : MBOIT_TMU_B0, textarget, mboit_b0_tex);
-	R_BindTextureTarget ((oit_samples > 1) ? MBOIT_TMU_MOM_MS : MBOIT_TMU_MOM, textarget, mboit_mom_tex);
+	R_BindTextureTarget (OIT_MsTextures () ? MBOIT_TMU_B0_MS : MBOIT_TMU_B0, textarget, mboit_b0_tex);
+	R_BindTextureTarget (OIT_MsTextures () ? MBOIT_TMU_MOM_MS : MBOIT_TMU_MOM, textarget, mboit_mom_tex);
 
-	R_SetOITMode (2, oit_samples > 1);
+	R_SetOITMode (2, OIT_MsTextures ());
 	return true;
 }
 
@@ -2177,8 +2325,8 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 	if (!oit_available || !r_oit.integer || !HW_OIT_HAS_BLEND_FUNCI)
 		return;
 
-	textarget = (oit_samples > 1) ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
-	prog = (oit_samples > 1) ? oit_resolve_prog_msaa : oit_resolve_prog;
+	textarget = OIT_MsTextures () ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+	prog = OIT_MsTextures () ? oit_resolve_prog_msaa : oit_resolve_prog;
 
 	oit_in_pass = false;
 
@@ -2188,12 +2336,12 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 	if (mboit_pass)
 	{
 		GLenum	two[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
-		GLenum	mt = (oit_samples > 1) ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+		GLenum	mt = OIT_MsTextures () ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
 
 		R_BindFramebuffer(GL_FRAMEBUFFER, oit_fbo);
 		R_DrawBuffers(2, two);
-		R_BindTextureTarget ((oit_samples > 1) ? MBOIT_TMU_B0_MS : MBOIT_TMU_B0, mt, 0);
-		R_BindTextureTarget ((oit_samples > 1) ? MBOIT_TMU_MOM_MS : MBOIT_TMU_MOM, mt, 0);
+		R_BindTextureTarget (OIT_MsTextures () ? MBOIT_TMU_B0_MS : MBOIT_TMU_B0, mt, 0);
+		R_BindTextureTarget (OIT_MsTextures () ? MBOIT_TMU_MOM_MS : MBOIT_TMU_MOM, mt, 0);
 		R_SetOITMode (0, false);
 		mboit_pass = 0;
 	}
@@ -2201,6 +2349,16 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 	cull_was_on = R_GetCull();
 	R_GetViewport(saved_viewport);
 
+#ifdef USE_SDL_GPU
+	/* what the resolve reads, 1x (#340 P6e); r_oit 2's b0 was resolved
+	 * for the composite pass and has not been drawn into since */
+	if (oit_gpu_resolve)
+	{
+		OIT_GpuResolve (OIT_RB_ACCUM);
+		if (!mboit)
+			OIT_GpuResolve (OIT_RB_REVEAL);
+	}
+#endif
 	R_BindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
 
 	R_UseProgram (prog);
@@ -2213,7 +2371,7 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 	R_BindTextureTarget (0, textarget, oit_accum_tex);
 	R_BindTextureTarget (1, textarget, mboit ? mboit_b0_tex : oit_revealage_tex);
 
-	if (oit_samples > 1)
+	if (OIT_MsTextures ())
 	{
 		R_ProgramSamplerUnit(oit_resolve_prog_msaa, oit_resolve_msaa_loc_accum, "TexAccum", 0);
 		R_ProgramSamplerUnit(oit_resolve_prog_msaa, oit_resolve_msaa_loc_reveal, "TexReveal", 1);

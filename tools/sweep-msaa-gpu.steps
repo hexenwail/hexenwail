@@ -58,13 +58,16 @@
 #          differs from GL's on master already, the P5f sweep's finding)
 #   09     r_hdr 1: RGBA16F multisampled colour
 #   10     r_softemu 2
-#   11     r_oit 1: under -gpu MSAA there is no OIT yet (P6e), sorted
-#          blending, so 11 equals 06 there; GL's per-sample OIT differs by
-#          design (printed)
+#   11     r_oit 1: weighted blended OIT under MSAA.  GL composites each
+#          sample; -gpu resolves the targets and composites the pixel
+#          (P6e): the two differ only where a translucent edge covers a
+#          pixel in part
 #   12     gamma 1: GL's chain is off, so GL is aliased whatever -fsaa says;
 #          -gpu antialiases (printed: the two differ on the edges)
 #   13     under demo1's *lowlight water, r_waterwarp 1, r_pp_time 10
 #   14     the mirror (rtex013's panel) at r_mirroralpha 0.5
+#   15     r_oit 2 on the pools (taken after 11): moment-based OIT under
+#          MSAA; GL reads the moments' sample 0, -gpu their resolve (P6e)
 #
 # SETTINGS.  sweep-oit-gpu.steps' list (r_dynamic 0, no caustics, the warp
 # speed 0, pause and settle, con_notifytime 0), r_dlight_occlusion 1, r_oit 0.
@@ -174,6 +177,8 @@ shot 10-pools-softemu2
 cmd r_softemu 0
 cmd r_oit 1
 shot 11-pools-oit1
+cmd r_oit 2
+shot 15-pools-oit2
 cmd r_oit 0
 cmd gamma 1
 shot 12-pools-gamma1
