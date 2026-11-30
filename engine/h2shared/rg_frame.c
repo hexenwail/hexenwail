@@ -232,6 +232,15 @@ typedef struct { Uint32 first, count; } rgrun_t;
 static rgrun_t		rgf_runs[RGF_MAX_RUNS];
 static int		rgf_numruns;
 static int		rgf_frame_runs, rgf_last_runs;
+/* The segment's runs as SDL_GPUIndexedIndirectDrawCommands, written by the
+ * copy pass (round 3): a draw's runs are then one indirect draw of nruns
+ * commands at run0's, not a draw call each.  False when the buffer could not
+ * be made: the replay issues them one by one, as round 2 did. */
+#define RGF_RUN_CMD_BYTES	20u
+static SDL_GPUBuffer	*rgf_runbuf;
+static Uint32		rgf_runbuf_size;
+static qboolean		rgf_runs_indirect;
+static unsigned long	rgf_run_calls, rgf_run_draws;	/* indirect calls, and the runs they drew */
 
 /* The frame */
 static SDL_GPUCommandBuffer	*rgf_cmd;
@@ -1439,16 +1448,21 @@ static qboolean RGF_CopyPass (void)
 	Uint32			ssbo = (rgf_ssbo_uploaded || !rgf_ssbo) ? 0 : RG_SSBO_STANDIN_BYTES;
 	Uint32			tex = RG_Res_PendingBytes ();
 	Uint32			bufs = RG_Buf_PendingBytes ();
-	Uint32			total = stream + quad + ssbo + tex + bufs;
+	Uint32			runs = (Uint32) rgf_numruns * RGF_RUN_CMD_BYTES;
+	Uint32			total = stream + quad + ssbo + tex + bufs + runs;
 	Uint8			*map;
 	SDL_GPUCopyPass		*copy;
 	SDL_GPUTransferBufferLocation src;
 	SDL_GPUBufferRegion	dst;
 
+	rgf_runs_indirect = false;
 	if (!total)
 		return true;
 	if (!RGF_EnsureTransfer (total))
 		return false;
+	/* Not fatal: without it the runs are drawn one call each. */
+	if (runs && !RGF_EnsureBuffer (&rgf_runbuf, &rgf_runbuf_size, runs, SDL_GPU_BUFFERUSAGE_INDIRECT))
+		runs = 0;
 	if (stream && !RGF_EnsureBuffer (&rgf_vbuf, &rgf_vbuf_size, stream, SDL_GPU_BUFFERUSAGE_VERTEX))
 		return false;
 	if (stream && rgf_stream_indices &&
@@ -1490,6 +1504,23 @@ static qboolean RGF_CopyPass (void)
 		RG_Res_StageUploads (map + stream + quad + ssbo, stream + quad + ssbo);
 	if (bufs)
 		RG_Buf_StageUploads (map + stream + quad + ssbo + tex, stream + quad + ssbo + tex);
+	if (runs)
+	{
+		/* count, instances, first index, vertex offset, first instance:
+		 * SDL_GPUIndexedIndirectDrawCommand.  RG_MultiDrawIndexed records
+		 * one instance (glMultiDrawElements draws one). */
+		Uint32	*cmd = (Uint32 *)(map + stream + quad + ssbo + tex + bufs);
+		int	i;
+
+		for (i = 0; i < rgf_numruns; i++, cmd += 5)
+		{
+			cmd[0] = rgf_runs[i].count;
+			cmd[1] = 1;
+			cmd[2] = rgf_runs[i].first;
+			cmd[3] = 0;
+			cmd[4] = 0;
+		}
+	}
 	SDL_UnmapGPUTransferBuffer (rg_dev, rgf_tbuf);
 
 	copy = SDL_BeginGPUCopyPass (rgf_cmd);
@@ -1528,6 +1559,17 @@ static qboolean RGF_CopyPass (void)
 		dst.size = ssbo;
 		SDL_UploadToGPUBuffer (copy, &src, &dst, false);
 		rgf_ssbo_uploaded = true;
+	}
+	if (runs)
+	{
+		src.transfer_buffer = rgf_tbuf;
+		src.offset = stream + quad + ssbo + tex + bufs;
+		dst.buffer = rgf_runbuf;
+		dst.offset = 0;
+		dst.size = runs;
+		/* cycle: an earlier segment's indirect draws still read the old */
+		SDL_UploadToGPUBuffer (copy, &src, &dst, true);
+		rgf_runs_indirect = true;
 	}
 	if (tex)
 		RG_Res_IssueUploads (copy, rgf_tbuf);
@@ -1649,10 +1691,19 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 			else
 			{
 				SDL_DrawGPUIndexedPrimitives (pass, d->count, d->instances, d->first_index, 0, 0);
-				/* a multi-draw's runs: its state, nothing rebound (P6h) */
-				for (k = 0; k < (int) d->nruns; k++)
-					SDL_DrawGPUIndexedPrimitives (pass, rgf_runs[d->run0 + k].count, d->instances,
-								      rgf_runs[d->run0 + k].first, 0, 0);
+				/* a multi-draw's runs: its state, nothing rebound (P6h),
+				 * and one indirect draw of them all (round 3) */
+				if (d->nruns && rgf_runs_indirect)
+				{
+					SDL_DrawGPUIndexedPrimitivesIndirect (pass, rgf_runbuf,
+									      d->run0 * RGF_RUN_CMD_BYTES, d->nruns);
+					rgf_run_calls++;
+					rgf_run_draws += d->nruns;
+				}
+				else
+					for (k = 0; k < (int) d->nruns; k++)
+						SDL_DrawGPUIndexedPrimitives (pass, rgf_runs[d->run0 + k].count, d->instances,
+									      rgf_runs[d->run0 + k].first, 0, 0);
 			}
 		}
 		else
@@ -2765,6 +2816,10 @@ void RG_Frame_Shutdown (void)
 	if (rgf_quadbuf) SDL_ReleaseGPUBuffer (rg_dev, rgf_quadbuf);
 	if (rgf_ssbo)	SDL_ReleaseGPUBuffer (rg_dev, rgf_ssbo);
 	rgf_ssbo = NULL;
+	if (rgf_runbuf)	SDL_ReleaseGPUBuffer (rg_dev, rgf_runbuf);
+	rgf_runbuf = NULL;
+	rgf_runbuf_size = 0;
+	rgf_runs_indirect = false;
 	if (rgf_tbuf)	SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_tbuf);
 	if (rgf_color)	SDL_ReleaseGPUTexture (rg_dev, rgf_color);
 	if (rgf_depth)	SDL_ReleaseGPUTexture (rg_dev, rgf_depth);
@@ -2792,8 +2847,8 @@ void RG_Frame_Status (void)
 		    "stand-in\n", rgf_last_ssbo, rgf_last_standin);
 	Con_Printf ("[RENDERER] SDL_GPU sampler resolutions since boot: %lu reused, %lu resolved (P6h)\n",
 		    rgf_smemo_hits, rgf_smemo_misses);
-	Con_Printf ("[RENDERER] SDL_GPU multi-draw runs last frame: %d drawn with their draw's state (P6h)\n",
-		    rgf_last_runs);
+	Con_Printf ("[RENDERER] SDL_GPU multi-draw runs last frame: %d drawn with their draw's state (P6h); "
+		    "since boot %lu runs in %lu indirect draws\n", rgf_last_runs, rgf_run_draws, rgf_run_calls);
 	{
 		/* the six programs that drew most last frame, by rprog_id_t */
 		int	k, j, best, shown[6], nshown = 0;
