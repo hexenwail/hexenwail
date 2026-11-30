@@ -604,6 +604,36 @@ jobs:
       - name: SDL_GPU shader format per driver
         run: python3 tools/test_rg_shader_formats.py
 
+      # rg_pipeline.c's pre-warm list lifted and run against fakes: started
+      # per build, one record per pipeline made on demand (rprog_id_t and
+      # layout bytes, never run-specific names), replayed per program under
+      # its new name, another build's list ignored, torn lines skipped,
+      # capped, -gpunoprewarm honoured (#340 decision 7).
+      - name: SDL_GPU pipeline pre-warm list
+        run: python3 tools/test_rg_prewarm.py
+
+      # The per-draw cost cuts keep bindings exact: RGF_SamplerSpan lifted and
+      # run (only changed slots bound, the pass's bound set tracked exactly),
+      # rgdraw_t's scalars all before RGD_ZERO_END, the pipeline fast path
+      # comparing the whole key and cleared with the cache (#340).
+      - name: SDL_GPU per-draw cost cuts
+        run: python3 tools/test_rg_drawcost.py
+
+      # A paused raindrop holds still: the rain step cancels only in exact
+      # arithmetic, so r_part.c runs it only when frametime is not 0, and the
+      # collision test still runs.  The GL-against--gpu particle sweeps spawn
+      # their fixture paused, and drifting drops flipped their checks (#340).
+      - name: Paused raindrops hold still
+        run: python3 tools/test_paused_rain.py
+
+      # RGF_RecordStage lifted and run against fakes that name their
+      # arguments: every sampler, read-only storage texture (graphics reads,
+      # own slot, own stage), storage buffer and uniform push a draw's stage
+      # declares lands where it should, and an unbindable storage texture
+      # drops the draw (#340 P7c).
+      - name: SDL_GPU stage recording
+        run: python3 tools/test_rg_record_stage.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all
