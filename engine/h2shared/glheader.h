@@ -29,8 +29,19 @@
 /* SDL's: <OpenGL/gl.h> (2.1 era), then Khronos's glext.h for the 3.x/4.x
  * names the desktop tier compiles against, each section skipped where Apple
  * already has it.  macOS draws through SDL_GPU (RG_ONLY); this is for the
- * compile, and the names the null-GL table answers (#340). */
+ * compile, and the names the null-GL table answers (#340).
+ * A compile with no SDL3 on its include path -- the transport fixture
+ * (scripts/check-rust-net-h2-fixture.sh) builds the network C with
+ * -DGLQUAKE and nothing else -- takes Apple's header alone, as before. */
+#if defined(__has_include)
+#  if __has_include(<SDL3/SDL_opengl.h>)
+#    include <SDL3/SDL_opengl.h>
+#  else
+#    include <OpenGL/gl.h>
+#  endif
+#else
 #include <SDL3/SDL_opengl.h>
+#endif
 
 #elif defined(PLATFORM_MAC)
 #include <gl.h>
