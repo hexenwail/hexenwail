@@ -196,7 +196,7 @@ if not {0, 1} <= read_lanes:
     errors.append("oit.inc no longer reads both of u_oit_mode and u_mboit_ms; the lane scan is broken")
 
 ppb = blank_c(read(H2 / "gl_postprocess.c"))
-CALLS = {"OIT_BeginTranslucency": ["1, oit_samples > 1", "0, false"], "OIT_NextPass": ["2, oit_samples > 1"],
+CALLS = {"OIT_BeginTranslucency": ["1, OIT_MsTextures ()", "0, false"], "OIT_NextPass": ["2, OIT_MsTextures ()"],
          "OIT_EndTranslucency": ["0, false"]}
 seen = {}
 for p in sorted(list(H2.glob("*.c")) + list((ROOT / "engine/hexen2").glob("*.c"))):
@@ -213,12 +213,12 @@ if seen != want:
     errors.append(f"R_SetOITMode is called {seen}; the four pass transitions are {want}")
 beg = body(pp, r"void OIT_BeginTranslucency \(void\)\s*\{") or ""
 mb = re.search(r"if \(r_oit\.integer >= 2 && mboit_available\)\s*\{(.*?)\n\t\}", beg, re.S)
-if not mb or not re.search(r"R_SetOITMode \(1, oit_samples > 1\);\s*return;", mb.group(1)):
+if not mb or not re.search(r"R_SetOITMode \(1, OIT_MsTextures \(\)\);\s*return;", mb.group(1)):
     errors.append("OIT_BeginTranslucency's moment arm must set mode 1 last, just before it returns to draw")
 if beg and beg.find("R_SetOITMode (0, false);") < beg.find("mboit_pass = 0;"):
     errors.append("OIT_BeginTranslucency's WBOIT arm must set mode 0 once it has left the moment arm")
 nxt = body(pp, r"qboolean OIT_NextPass \(void\)\s*\{") or ""
-if not re.search(r"mboit_pass = 2;.*R_SetOITMode \(2, oit_samples > 1\);\s*return true;", nxt, re.S):
+if not re.search(r"mboit_pass = 2;.*R_SetOITMode \(2, OIT_MsTextures \(\)\);\s*return true;", nxt, re.S):
     errors.append("OIT_NextPass must set mode 2 after moving to the composite and before it returns to draw")
 end = body(pp, r"void OIT_EndTranslucency \(GLuint scene_fbo\)\s*\{") or ""
 if not re.search(r"if \(mboit_pass\)\s*\{.*R_SetOITMode \(0, false\);\s*mboit_pass = 0;", end, re.S):
