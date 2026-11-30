@@ -1607,13 +1607,18 @@ static qboolean VID_SetMode (int modenum)
 			Sys_Error ("Couldn't set video mode: %s", SDL_GetError());
 		else
 		{
+			Uint32 rflags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+
 			Con_SafePrintf ("multisample window failed\n");
 			multisample = 0;
 			SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
 			SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, multisample);
+#ifdef USE_SDL_GPU
+			if (vid_gpu_try)	/* as above: a window no GL owns */
+				rflags &= ~SDL_WINDOW_OPENGL;
+#endif
 			window = SDL_CreateWindow("",
-						  modelist[modenum].width, modelist[modenum].height,
-						  SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+						  modelist[modenum].width, modelist[modenum].height, rflags);
 			if (!window)
 				Sys_Error ("Couldn't set video mode: %s", SDL_GetError());
 		}
@@ -1716,6 +1721,13 @@ static qboolean VID_SetMode (int modenum)
 		vid_gpu_try = false;	/* one attempt per process: restart-only (#340) */
 		if (!RG_CreateDevice(window, vid_vsync.integer))
 		{
+#ifdef RG_ONLY
+			/* macOS has no GL renderer to fall back to (CMakeLists.txt's
+			 * APPLE arm): the console above says why the device would not
+			 * start. */
+			Sys_Error ("SDL_GPU (Metal) could not start, and this build has no other renderer; "
+				   "the console log says why");
+#endif
 			/* Not fatal: the GL renderer is the shipping one, so a box
 			 * without a usable SDL_GPU device still plays. */
 			Con_SafePrintf ("SDL_GPU unavailable, falling back to OpenGL\n");

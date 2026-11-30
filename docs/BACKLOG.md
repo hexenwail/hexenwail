@@ -119,7 +119,7 @@ here.
 - **Per-brush-entity liquid properties** `uhexen2-3xjw` *(blocked)* — Mappers want control over liquid properties per brush entity: transparency, shadows, lighting, warp speed, color, movement speed. Requested by Mathuzzz for SoT-style mapping flexibility.
 - **FFmpeg audio plugin/backend** `uhexen2-4v6` — Consider an optional FFmpeg backend for broad audio format support (AC3, AAC, WMA, etc.) without adding individual codec libraries.
 - **PBR material support** `uhexen2-5z6` — Metallic/roughness workflow for hi-res texture packs.
-- **Ship ANGLE so the GLES path runs on macOS over Metal** `uhexen2-6wj4` *(blocked)* — Depends on CHILD 1. Integrate ANGLE (GLES 3.0 -> Metal) for the darwin build: source or vendor the ANGLE dylibs, wire SDL3 to load them, and bundle them in the app.
+- **Ship ANGLE so the GLES path runs on macOS over Metal** `uhexen2-6wj4` *(superseded 2026-11-30: macOS renders through SDL_GPU's Metal driver only, `RG_ONLY` in engine/CMakeLists.txt's APPLE arm, #340)* — Depends on CHILD 1. Integrate ANGLE (GLES 3.0 -> Metal) for the darwin build: source or vendor the ANGLE dylibs, wire SDL3 to load them, and bundle them in the app.
 - **Dynamic cubemap reflections** `uhexen2-7ii` — Real-time cubemap reflections for armor, water, metal surfaces.
 - **Light probes for indirect lighting** `uhexen2-cua` — Sample indirect light for models in dark areas. Improves model integration with environment.
 - **Volumetric fog** `uhexen2-e7y` — Per-area fog volumes instead of global fog. Brush entity fog triggers.

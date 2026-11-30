@@ -175,7 +175,12 @@ static void RG_Unrouted_f (void)
 
 qboolean RG_Requested (void)
 {
+#ifdef RG_ONLY
+	/* macOS: SDL_GPU (Metal) is the only renderer, asked for or not */
+	return true;
+#else
 	return COM_CheckParm ("-gpu") != 0;
+#endif
 }
 
 void RG_Init (void)
@@ -258,6 +263,14 @@ static SDL_GPUDevice *RG_TryDevice (const char *driver, qboolean debug, qboolean
 	return dev;
 }
 
+/* The driver nobody asked to change: Vulkan, every phase's, except on
+ * macOS, which has Metal alone (RG_ONLY; MoltenVK is not shipped). */
+#ifdef __APPLE__
+#define RG_DEFAULT_DRIVER	"metal"
+#else
+#define RG_DEFAULT_DRIVER	"vulkan"
+#endif
+
 qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 {
 	qboolean		debug, software;
@@ -295,7 +308,7 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		}
 		if (!driver && hint && *hint)
 			driver = hint;
-		rg_dev = RG_TryDevice (driver ? driver : "vulkan", debug, software);
+		rg_dev = RG_TryDevice (driver ? driver : RG_DEFAULT_DRIVER, debug, software);
 		if (!rg_dev && !driver && (RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL))
 		{
 			/* the fallback, never a swap: nothing was asked for */
@@ -317,7 +330,7 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		{
 			Con_SafePrintf ("SDL_GPU: no device on %s (%s)%s\n",
 					driver ? driver : ((RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL) ?
-							   "vulkan or direct3d12" : "vulkan"),
+							   RG_DEFAULT_DRIVER " or direct3d12" : RG_DEFAULT_DRIVER),
 					SDL_GetError (),
 					software ? "" : "; software drivers are refused unless gpu_allow_software is 1");
 			return false;

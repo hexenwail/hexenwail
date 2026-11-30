@@ -211,29 +211,20 @@ elseif(WIN32)
     set(CLIENT_DEFINITIONS GLQUAKE SDLQUAKE GL_DLSYM NO_SPLASHES)
     set(USE_ALSA OFF)
 elseif(APPLE)
-    # The ES 3.0 tier is the only route macOS has *today*, not the one it is
-    # meant to keep.  Apple's OpenGL stops at 4.1 Core and its compatibility
-    # profile stops at 2.1, while this renderer requests 4.3 COMPATIBILITY
-    # (gl_vidsdl.c) and uses compute dispatches and SSBOs that 4.1 does not
-    # have at all.  So the desktop tier cannot merely run slowly here; the
-    # context cannot be created.  ANGLE translates GLES 3.0 to Metal and backs
-    # this path -- sourcing and bundling it is uhexen2-6wj4.
-    #
-    # Understand what that costs before treating it as done.  ES 3.0 has no
-    # compute and no SSBOs, so three subsystems compile out entirely on this
-    # tier: GPU world culling (gl_worldcull.c), clustered lighting
-    # (gl_lightcluster.c, R_LightCluster_Available() returns false) and GPU
-    # skeletal animation (gl_rmain.c, R_SkeletalProgram).  macOS therefore
-    # lands at the browser build's feature level, a tier below Linux and
-    # Windows.  Closing that gap is the second render backend (uhexen2-p4ln),
-    # not anything reachable from here -- ANGLE's Metal backend is ES 3.0 and
-    # its ES 3.1 compute support is still future work upstream.
-    #
-    # Forced rather than defaulted: -DUSE_GLES=OFF would configure cleanly and
-    # then die at context creation, which is a worse failure than not being
-    # offered the switch.
-    set(USE_GLES ON)
-    set(CLIENT_DEFINITIONS GLQUAKE SDLQUAKE)
+    # macOS renders through SDL_GPU's Metal driver, and only through it
+    # (#340).  Apple's OpenGL stops at 4.1 Core (2.1 compatibility), and this
+    # renderer's GL wants 4.3 COMPATIBILITY with compute and SSBOs: the
+    # context cannot be created, so a GL renderer here is not slow but absent.
+    # The second backend is what closes that: -gpu draws everything the GL
+    # renderer does (P1-P7), with no GL context at all (rg_null.c's table
+    # answers the GL calls), and SDL_GPU's Metal driver takes the MSL the
+    # build embeds (RG_NATIVE_KINDS below).  So the client is the desktop
+    # tier, every subsystem compiled in, and RG_ONLY makes -gpu the only
+    # renderer: it is always requested, it starts on Metal, and a device that
+    # cannot start is a fatal error, not a fallback to a GL that cannot exist.
+    # Superseded: the ES 3.0 tier over ANGLE (uhexen2-6wj4), which lost GPU
+    # culling, clustered lighting and GPU skeletal animation.
+    set(CLIENT_DEFINITIONS GLQUAKE SDLQUAKE GL_DLSYM RG_ONLY)
     # No -D_GNU_SOURCE: it is a glibc feature-test macro that libSystem does
     # not honour.  No -D_REENTRANT either -- Darwin's libc is unconditionally
     # thread-safe and the macro selects nothing there.
@@ -364,6 +355,13 @@ endif()
 # h2ded and hwsv must not see it.
 if(USE_SDL_GPU AND (USE_GLES OR EMSCRIPTEN OR NOT "GL_DLSYM" IN_LIST CLIENT_DEFINITIONS OR (DEFINED SDL3_VERSION AND SDL3_VERSION VERSION_LESS 3.4.0)))
     set(USE_SDL_GPU OFF)
+endif()
+# RG_ONLY (macOS) has no other renderer: refuse to configure a client that
+# would have nothing to draw with (SDL 3.4 or newer, glslang and shadercross
+# are what USE_SDL_GPU needs there).
+if("RG_ONLY" IN_LIST CLIENT_DEFINITIONS AND NOT USE_SDL_GPU)
+    message(FATAL_ERROR "This platform renders through SDL_GPU only (RG_ONLY): it needs USE_SDL_GPU, "
+                        "which needs SDL 3.4 or newer (found ${SDL3_VERSION}); it cannot be turned off here")
 endif()
 # SPIR-V.  With USE_SDL_GPU the client carries the backend's Vulkan blobs
 # compiled in (#340 decision 6), the way shaders_gen.h carries the GLSL: the
