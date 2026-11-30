@@ -3528,6 +3528,61 @@ def check_p6b(root):
         fail("engine/hexen2/menu.c: the occlusion row's -gpu ceiling is back (#340 P6b lifted it)")
 
 
+def check_p7a(root):
+    """#340 P7a: screenshot and screenhash read the frame under -gpu."""
+    scr = "engine/h2shared/gl_screen.c"
+    for fn, what in (("SCR_TakeScreenShot", "Screenshot"), ("SCR_ScreenHash_f", "screenhash")):
+        b = body_named(root, scr, fn) or ""
+        if not b:
+            continue
+        # The null-GL table answers glReadPixels with zeros: a -gpu shot that
+        # reaches it saves a black file, which is what P7a fixed.
+        if re.search(r"\bglReadPixels_fp\b|\bglPixelStorei_fp\b", b):
+            fail("%s: %s calls glReadPixels_fp / glPixelStorei_fp again -- under -gpu that is the null "
+                 "table's zeros, a black shot; read through R_ReadPixels (#340 P7a)" % (scr, fn))
+        if not re.search(r"if\s*\(\s*!\s*R_ReadPixels\s*\(", b):
+            fail("%s: %s must read through R_ReadPixels and stop when it reads nothing (#340 P7a)" % (scr, fn))
+        elif not re.search(r'Con_Printf\s*\(\s*"%s: could not read the frame\\n"\s*\)' % what, b):
+            fail("%s: %s must say it could not read the frame, not save or hash zeros (#340 P7a)" % (scr, fn))
+    fbo = "engine/h2shared/gl_fbo.c"
+    b = body_named(root, fbo, "R_ReadPixels") or ""
+    # The -gpu arm exactly: a swapped width/height or x/y would hand the
+    # backend another rectangle, and a non-square window would decline every
+    # shot or read the wrong region with no other gate noticing.
+    if b and "if(R_GPU()){returnRG_ReadPixels(x,y,width,height,format,type,pixels);}" \
+            not in re.sub(r"\s+", "", b):
+        fail("%s: R_ReadPixels' -gpu arm must be exactly `return RG_ReadPixels (x, y, width, height, "
+             "format, type, pixels);` (#340 P7a)" % fbo)
+    # The orientation a -gpu shot rests on.  RG_ReadPixels hands the scene's
+    # rows out as they are, which is GL's bottom-up order only because the
+    # Vulkan stages negate y and the present is the one flip back.  Drop
+    # both and the screen still looks right while every shot is upside down.
+    inc = root / "engine/shaders/layout.inc"
+    if not inc.is_file() or not re.search(r"#\s*define\s+VK_FLIP_Y\(\)\s+gl_Position\.y\s*=\s*-gl_Position\.y\s*;",
+                                         inc.read_text(errors="replace")):
+        fail("engine/shaders/layout.inc: VK_FLIP_Y must negate gl_Position.y under VULKAN -- the scene holds "
+             "GL's rows only through it, and -gpu screenshots read the scene as it is (#340 P7a)")
+    end = re.sub(r"\s+", "", body_named(root, "engine/h2shared/rg_frame.c", "RG_Frame_End") or "")
+    if end and not ("bi.source.texture=rgf_color;" in end and "bi.flip_mode=SDL_FLIP_VERTICAL;" in end):
+        fail("engine/h2shared/rg_frame.c: RG_Frame_End's present must blit rgf_color flipped "
+             "(SDL_FLIP_VERTICAL), the one flip -- otherwise the scene is not in GL's row order and "
+             "-gpu screenshots come out upside down (#340 P7a)")
+    if b and not re.search(r"glGetIntegerv_fp\s*\(\s*GL_PACK_ALIGNMENT\s*,\s*&prev_pack\s*\)\s*;\s*"
+                           r"glPixelStorei_fp\s*\(\s*GL_PACK_ALIGNMENT\s*,\s*1\s*\)\s*;\s*"
+                           r"glReadPixels_fp\s*\([^;]*\)\s*;\s*"
+                           r"glPixelStorei_fp\s*\(\s*GL_PACK_ALIGNMENT\s*,\s*prev_pack\s*\)\s*;", b):
+        fail("%s: R_ReadPixels' GL arm must read with GL_PACK_ALIGNMENT 1 and put the caller's back "
+             "(#340 P7a)" % fbo)
+    tgt = "engine/h2shared/rg_target.c"
+    b = body_named(root, tgt, "RG_ReadPixels") or ""
+    if b:
+        if not re.search(r"RGTG_Resolve\s*\(\s*rgfb_read\s*,\s*false\s*,", b):
+            fail("%s: RG_ReadPixels must read the READ framebuffer, resolved read-side (#340 P7a)" % tgt)
+        if not re.search(r"\bRG_Frame_Readback\s*\(", b):
+            fail("%s: RG_ReadPixels must download through RG_Frame_Readback, which lands what is "
+                 "recorded first (#340 P7a)" % tgt)
+
+
 def check_p6c(root):
     """#340 P6c: MRT and OIT (r_oit 1 and 2) under -gpu, no MSAA."""
     def code_of(rel):
@@ -5568,6 +5623,7 @@ def main(argv=None):
     check_p6b(root)
     check_p6c(root)
     check_compute_waits(root)
+    check_p7a(root)
     nfiles = 0
     rg_files = []
     for p in sorted(eng.rglob("*")):

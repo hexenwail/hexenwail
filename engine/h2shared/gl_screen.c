@@ -67,6 +67,7 @@
 #include "gl_postprocess.h"
 #include "gl_shader.h"
 #include "gl_pipeline.h"
+#include "gl_fbo.h"
 #include "gl_vbo.h"
 #include "draw.h"
 #include "image.h"
@@ -1828,8 +1829,15 @@ static void SCR_TakeScreenShot (const char *ext, int quality)
 	rgba = (byte *) malloc((size_t)npix * 4);
 	if (!rgba) { Con_Printf("Screenshot: out of memory\n"); return; }
 
-	glPixelStorei_fp (GL_PACK_ALIGNMENT, 1);
-	glReadPixels_fp (glx, gly, glwidth, glheight, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	/* R_ReadPixels: under -gpu the scene target's rows (#340 P7a), which
+	 * the null-GL table used to answer with zeros, so every -gpu shot
+	 * was black.  Nothing read is said, not saved as a black file. */
+	if (!R_ReadPixels (glx, gly, glwidth, glheight, GL_RGBA, GL_UNSIGNED_BYTE, rgba))
+	{
+		free(rgba);
+		Con_Printf ("Screenshot: could not read the frame\n");
+		return;
+	}
 
 	if (!q_strcasecmp(ext, "tga"))
 	{
@@ -1918,8 +1926,12 @@ static void SCR_ScreenHash_f (void)
 	buffer = (byte *) malloc(size);
 	if (!buffer) { Con_Printf("screenhash: out of memory\n"); return; }
 
-	glPixelStorei_fp (GL_PACK_ALIGNMENT, 1);
-	glReadPixels_fp (glx, gly, glwidth, glheight, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+	if (!R_ReadPixels (glx, gly, glwidth, glheight, GL_RGBA, GL_UNSIGNED_BYTE, buffer))
+	{
+		free(buffer);
+		Con_Printf ("screenhash: could not read the frame\n");
+		return;
+	}
 
 	for (i = 0; i < size; i++)
 	{
