@@ -129,6 +129,10 @@ void VID_ShiftPalette (const unsigned char *palette);
 // in gl mode, used to update hardware gamma.
 
 void VID_Init (const unsigned char *palette);
+/* The renderer backend this run is drawing with, by r_renderer's names:
+ * "opengl", "gles", "software", or under -gpu SDL_GPU's driver ("vulkan",
+ * "direct3d12", "metal").  GitHub #103. */
+const char *VID_RendererName (void);
 // Called at startup to set up translation tables, takes 256 8 bit RGB values
 // the palette data will go away after the call, so it must be copied off if
 // the video driver will need it again

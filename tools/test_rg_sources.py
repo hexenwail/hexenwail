@@ -3622,6 +3622,34 @@ def check_p7a(root):
                  "recorded first (#340 P7a)" % tgt)
 
 
+def check_renderer_menu(root):
+    """GitHub #103: r_renderer picks the backend at startup -- OpenGL or one of
+    SDL_GPU's drivers -- and the Rendering menu's Renderer row cycles it."""
+    rd, mn = "engine/h2shared/rg_device.c", "engine/hexen2/menu.c"
+    ini = squash(body_named(root, rd, "RG_Init") or "")
+    if 'constchar*renderer[]={"r_renderer"};' not in ini or "CFG_ReadCvars(renderer,1);CFG_ReadCvarOverrides(renderer,1);" not in ini:
+        fail("%s: RG_Init must read r_renderer from config.cfg and the command line before RG_Requested runs "
+             "(#103)" % rd)
+    dv = squash(body_named(root, rd, "RG_RendererDriver") or "")
+    if 'if(!strcmp(r,"vulkan")||!strcmp(r,"direct3d12")||!strcmp(r,"metal"))returnr;returnNULL;' not in dv:
+        fail("%s: RG_RendererDriver must name SDL_GPU's drivers alone (#103)" % rd)
+    cd = squash(body_named(root, rd, "RG_CreateDevice") or "")
+    h = cd.find("if(!driver&&hint&&*hint)driver=hint;")
+    r = cd.find("if(!driver)driver=RG_RendererDriver();")
+    if h < 0 or r < 0 or r < h:
+        fail("%s: RG_CreateDevice must take r_renderer's driver only when neither -gpudriver nor the hint names "
+             "one (#103)" % rd)
+    code = (root / mn).read_text(errors="replace")
+    m = re.search(r"static const char \*available_renderers\[\] = \{(.*?)\};", code, re.S)
+    if not m or not re.search(r'#ifdef USE_SDL_GPU\s*#ifdef RG_ONLY\s*"metal",.*?#else\s*"opengl",\s*"vulkan",',
+                              m.group(1), re.S):
+        fail("%s: available_renderers must offer OpenGL and Vulkan (and Direct3D 12 on Windows) on a desktop "
+             "SDL_GPU build, and Metal alone under RG_ONLY (#103)" % mn)
+    if 'if(!strcmp(cur,VID_RendererName()))' not in squash(code):
+        fail("%s: the Renderer row must compare r_renderer with what this run draws with (VID_RendererName) "
+             "(#103)" % mn)
+
+
 def check_p7b(root):
     """#340 P7b: DXIL / MSL embedded where SDL has D3D12 / Metal, the
     device offered them, each stage handed its driver's format, and Vulkan
@@ -3701,8 +3729,9 @@ def check_p7b(root):
     # RG_ONLY (macOS): -gpu is always requested, and a device that will not
     # start is fatal, never a fallback to a GL that cannot be created there.
     rq = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_Requested") or "")
-    if rq != '{#ifdefRG_ONLYreturntrue;#elsereturnCOM_CheckParm("-gpu")!=0;#endif':
-        fail("rg_device.c: RG_Requested must be true under RG_ONLY and -gpu elsewhere (#340, Metal-only macOS)")
+    if rq != '{#ifdefRG_ONLYreturntrue;#elsereturnCOM_CheckParm("-gpu")!=0||RG_RendererDriver()!=NULL;#endif':
+        fail("rg_device.c: RG_Requested must be true under RG_ONLY, and elsewhere for -gpu or an r_renderer "
+             "naming an SDL_GPU driver (#340, #103)")
     vs = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_SetMode") or "")
     a, b = vs.find("if(!RG_CreateDevice(window,vid_vsync.integer)){#ifdefRG_ONLYSys_Error("), \
         vs.find('Con_SafePrintf("SDL_GPUunavailable,fallingbacktoOpenGL\\n");')
@@ -6300,6 +6329,7 @@ def main(argv=None):
     check_compute_waits(root)
     check_p7a(root)
     check_p7b(root)
+    check_renderer_menu(root)
     check_p7c(root)
     check_prewarm(root)
     nfiles = 0

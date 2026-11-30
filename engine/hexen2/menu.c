@@ -3652,9 +3652,33 @@ static const char *available_renderers[] = {
 #elif defined(USE_GLES)
 	"gles",
 #else
+#ifdef USE_SDL_GPU
+#ifdef RG_ONLY
+	"metal",	/* macOS: SDL_GPU's Metal driver, alone (#340) */
+#else
+	"opengl",
+	"vulkan",	/* SDL_GPU's drivers (#340): each starts -gpu on it */
+#ifdef _WIN32
+	"direct3d12",
+#endif
+#endif
+#else
 	"opengl",
 #endif
+#endif
 };
+
+/* r_renderer's names as the menu shows them. */
+static const char *M_RendererLabel (const char *name)
+{
+	if (!strcmp (name, "opengl"))		return "OpenGL";
+	if (!strcmp (name, "gles"))		return "OpenGL ES";
+	if (!strcmp (name, "software"))		return "Software";
+	if (!strcmp (name, "vulkan"))		return "Vulkan";
+	if (!strcmp (name, "direct3d12"))	return "Direct3D 12";
+	if (!strcmp (name, "metal"))		return "Metal";
+	return name;
+}
 #define NUM_AVAILABLE_RENDERERS \
 	(sizeof (available_renderers) / sizeof (available_renderers[0]))
 
@@ -3906,11 +3930,11 @@ static void M_Rendering_AdjustSliders (int dir)
 	case REND_RENDERER:
 	{
 		/* Cycle r_renderer among the backends this binary was compiled
-		 * with.  Dead code until #340 lands a second backend: the row is
-		 * hidden while the count is 1, so this case cannot be reached
-		 * today.  The new value needs a quit + relaunch -- vid_restart
-		 * only re-inits the video mode, it cannot change the renderer --
-		 * which is why the row draws "(restart)" beside it.  GitHub #103. */
+		 * with: OpenGL and SDL_GPU's drivers on the desktop GL build; the
+		 * row is hidden where there is one.  The new value needs a quit +
+		 * relaunch -- vid_restart only re-inits the video mode, it cannot
+		 * change the renderer -- which is why the row draws "(restart)"
+		 * beside it.  GitHub #103. */
 		int i, num = NUM_AVAILABLE_RENDERERS;
 		const char *cur = Cvar_VariableString ("r_renderer");
 		for (i = 0; i < num; i++)
@@ -3948,7 +3972,7 @@ static const char *M_Rendering_Note (int row)
 	case REND_LIQUIDWARP:	return "Ripple strength on liquid surfaces";	/* gl_waterwarp_amount */
 	case REND_FLASHINTENSITY: return "Reach of muzzle and effect lights";	/* gl_flashintensity */
 	case REND_HDR:		return "ACES tonemapping for bright scenes";	/* r_hdr */
-	case REND_RENDERER:	return "takes effect after restart";		/* r_renderer */
+	case REND_RENDERER:	return "* takes effect after restart";	/* r_renderer */
 	default:		return NULL;
 	}
 }
@@ -4165,12 +4189,14 @@ static void M_Rendering_Draw (void)
 		M_Print (76, 92 + 8*REND_RENDERER, rend_labels[REND_RENDERER]);
 		/* The value only takes effect after a quit + relaunch: nothing
 		 * in the engine can switch renderers at runtime (vid_restart
-		 * only re-inits the video mode).  Say so beside the row rather
-		 * than let the change look live.  GitHub #103. */
-		if (!strcmp (cur, available_renderers[0]))
-			M_PrintWhite (220, 92 + 8*REND_RENDERER, cur);
+		 * only re-inits the video mode).  A choice that differs from what
+		 * this run draws with is marked "*"; the row's note under it says
+		 * why.  " (restart)" overran the 320-wide panel ("Direct3D 12"
+		 * is 11 of the 12 columns left).  GitHub #103. */
+		if (!strcmp (cur, VID_RendererName ()))
+			M_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererLabel (cur));
 		else
-			M_PrintWhite (220, 92 + 8*REND_RENDERER, va ("%s (restart)", cur));
+			M_PrintWhite (220, 92 + 8*REND_RENDERER, va ("%s*", M_RendererLabel (cur)));
 	}
 
 	{
