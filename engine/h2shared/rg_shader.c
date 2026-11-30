@@ -997,6 +997,7 @@ static SDL_GPUComputePipeline *RG_MakeCompute (rprog_id_t id, rgstage_t *out)
 
 GLuint RG_ProgramCreate (rprog_id_t id)
 {
+	RG_BIND_CHANGED ();	/* a stage at an address a freed one had (vid_restart) */
 	rgprog_t	p;
 	const char	*name = R_Program_Name (id);
 
@@ -1137,13 +1138,21 @@ void RG_ProgramSamplerUnit (GLuint program, const char *name, GLint unit)
 	{
 		for (i = 0; i < p->stage[s].num_samplers; i++)
 		{
-			if (!strcmp (p->stage[s].samplers[i].name, name))
+			if (!strcmp (p->stage[s].samplers[i].name, name) &&
+			    p->stage[s].samplers[i].unit != (Uint8) unit)
+			{
 				p->stage[s].samplers[i].unit = (Uint8) unit;
+				RG_BIND_CHANGED ();
+			}
 		}
 		for (i = 0; i < p->stage[s].num_rotex; i++)
 		{
-			if (!strcmp (p->stage[s].rotex[i].name, name))
+			if (!strcmp (p->stage[s].rotex[i].name, name) &&
+			    p->stage[s].rotex[i].unit != (Uint8) unit)
+			{
 				p->stage[s].rotex[i].unit = (Uint8) unit;
+				RG_BIND_CHANGED ();
+			}
 		}
 	}
 }
