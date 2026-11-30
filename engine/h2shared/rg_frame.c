@@ -182,13 +182,14 @@ enum {
 				 * the command at `indirect_ofs` of `indirect` holds (P5c) */
 };
 
+/* A recorded draw.  The scalars come first and are all a new record zeroes
+ * (RGF_BeginDraw, up to RGD_ZERO_END); the arrays after them are read only
+ * below their counts, which RG_CheckStage keeps dense, so they are never
+ * cleared -- clearing the whole ~1.2 KB record was a measurable share of
+ * every draw on a brush-heavy map (#340 per-draw cost). */
 typedef struct {
 	SDL_GPUGraphicsPipeline		*pipe;
-	/* Vertex buffer slots in layout order; a NULL buffer is the stream
-	 * arena, vb_ofs into it. */
-	Uint8				nvb;
-	SDL_GPUBuffer			*vb[RG_MAX_VBUFS];
-	Uint32				vb_ofs[RG_MAX_VBUFS];
+	Uint8				nvb;		/* vertex buffer slots */
 	Uint32				ib_ofs;		/* RGD_STREAM: stream arena */
 	Uint8				indexed;	/* RGD_* */
 	SDL_GPUBuffer			*ib;		/* RGD_BUFFER */
@@ -200,19 +201,25 @@ typedef struct {
 	Uint32				instances;
 	Uint32				count;		/* vertices, or indices */
 	int				nvs, nfs;
-	SDL_GPUTextureSamplerBinding	vs[RG_MAX_STAGE_SAMPLERS], fs[RG_MAX_STAGE_SAMPLERS];
 	/* read-only storage textures (#340 P7c: the light grid, an integer
 	 * texture SDL_GPU will not sample) */
 	Uint8				nvrot, nfrot;
-	SDL_GPUTexture			*vrot[RG_MAX_STAGE_SAMPLERS], *frot[RG_MAX_STAGE_SAMPLERS];
 	Uint8				nvssbo, nfssbo;	/* storage-buffer slots */
-	SDL_GPUBuffer			*vssbo[RG_MAX_STAGE_SSBOS], *fssbo[RG_MAX_STAGE_SSBOS];
 	int				npush;
-	rgpush_t			push[2 * RG_MAX_STAGE_UBOS];
 	SDL_GPUViewport			vp;
 	SDL_Rect			scissor;
 	Uint8				stencil_ref;
+	/* -- RGD_ZERO_END: nothing below is cleared -- */
+	/* Vertex buffer slots in layout order; a NULL buffer is the stream
+	 * arena, vb_ofs into it. */
+	SDL_GPUBuffer			*vb[RG_MAX_VBUFS];
+	Uint32				vb_ofs[RG_MAX_VBUFS];
+	SDL_GPUTextureSamplerBinding	vs[RG_MAX_STAGE_SAMPLERS], fs[RG_MAX_STAGE_SAMPLERS];
+	SDL_GPUTexture			*vrot[RG_MAX_STAGE_SAMPLERS], *frot[RG_MAX_STAGE_SAMPLERS];
+	SDL_GPUBuffer			*vssbo[RG_MAX_STAGE_SSBOS], *fssbo[RG_MAX_STAGE_SSBOS];
+	rgpush_t			push[2 * RG_MAX_STAGE_UBOS];
 } rgdraw_t;
+#define RGD_ZERO_END	offsetof (rgdraw_t, vb)
 
 /* The frame */
 static SDL_GPUCommandBuffer	*rgf_cmd;
@@ -840,7 +847,7 @@ static rgdraw_t *RGF_BeginDraw (const rgprog_t *prog, SDL_GPUPrimitiveType prim,
 			Sys_Error ("SDL_GPU: out of memory recording draws");
 	}
 	d = &rgf_draws[rgf_numdraws];
-	memset (d, 0, sizeof(*d));
+	memset (d, 0, RGD_ZERO_END);
 	rgf_npending_reads = rgf_pending_ssbo = rgf_pending_standin = 0;
 	d->pipe = RG_PipelineFor (prog, prim, layout, &rgf_tgt);
 	if (!d->pipe)
@@ -1388,6 +1395,32 @@ static qboolean RGF_CopyPass (void)
 	return true;
 }
 
+/* The span of `want[0..n)` that differs from what the pass has bound in
+ * `have` (updated): bind first..first+count, nothing when count is 0.  SDL
+ * keeps a pass's bindings across pipeline changes, and no texture is
+ * cycled inside a render pass, so a slot holding the same texture and
+ * sampler as the draw before needs no bind; SDL's own per-slot check sits
+ * behind a call per draw per stage, which a brush-heavy map paid thousands
+ * of times a frame (#340 per-draw cost). */
+static int RGF_SamplerSpan (const SDL_GPUTextureSamplerBinding *want, int n,
+			    SDL_GPUTextureSamplerBinding *have, int *first)
+{
+	int	lo = -1, hi = -1, k;
+
+	for (k = 0; k < n; k++)
+	{
+		if (have[k].texture != want[k].texture || have[k].sampler != want[k].sampler)
+		{
+			if (lo < 0)
+				lo = k;
+			hi = k;
+			have[k] = want[k];
+		}
+	}
+	*first = lo;
+	return lo < 0 ? 0 : hi - lo + 1;
+}
+
 static void RGF_Replay (SDL_GPURenderPass *pass)
 {
 	SDL_GPUGraphicsPipeline	*pipe = NULL;
@@ -1395,9 +1428,13 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 	qboolean		have_vp = false, have_sc = false;
 	SDL_GPUViewport		vp;
 	SDL_Rect		sc;
-	int			i, k, ref = -1;
+	int			i, k, ref = -1, first, n;
+	/* what this pass has bound, per stage (RGF_SamplerSpan) */
+	SDL_GPUTextureSamplerBinding	bound_vs[RG_MAX_STAGE_SAMPLERS], bound_fs[RG_MAX_STAGE_SAMPLERS];
 
 	memset (pushed, 0xFF, sizeof(pushed));
+	memset (bound_vs, 0, sizeof(bound_vs));
+	memset (bound_fs, 0, sizeof(bound_fs));
 	for (i = 0; i < rgf_numdraws; i++)
 	{
 		const rgdraw_t		*d = &rgf_draws[i];
@@ -1437,10 +1474,10 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 			else
 				SDL_PushGPUFragmentUniformData (rgf_cmd, p->slot, rgf_uarena + p->ofs, p->len);
 		}
-		if (d->nvs)
-			SDL_BindGPUVertexSamplers (pass, 0, d->vs, d->nvs);
-		if (d->nfs)
-			SDL_BindGPUFragmentSamplers (pass, 0, d->fs, d->nfs);
+		if ((n = RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &first)) > 0)
+			SDL_BindGPUVertexSamplers (pass, (Uint32) first, d->vs + first, (Uint32) n);
+		if ((n = RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first)) > 0)
+			SDL_BindGPUFragmentSamplers (pass, (Uint32) first, d->fs + first, (Uint32) n);
 		if (d->nvrot)
 			SDL_BindGPUVertexStorageTextures (pass, 0, d->vrot, d->nvrot);
 		if (d->nfrot)

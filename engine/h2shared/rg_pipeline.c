@@ -118,6 +118,10 @@ typedef struct rgpipe_s {
 static rgpipe_t		*rg_pipes[RG_PIPE_BUCKETS];
 static int		rg_numpipes;
 static qboolean		rg_points_unsized;	/* the driver ignores gl_PointSize (D3D12) */
+/* the last lookup's key and entry (RG_PipelineFor's fast path); entries are
+ * never freed before RG_Pipeline_Shutdown, which clears it */
+static rgpipekey_t	rg_last_key;
+static rgpipe_t		*rg_last_pipe;
 
 /* Pipeline pre-warm (#340 decision 7).  SDL_GPU has no pipeline cache, so
  * every pipeline is compiled by the driver the first time a draw needs it:
@@ -157,16 +161,21 @@ static Uint64		rg_pipes_warm_ns, rg_pipes_demand_ns, rg_pipes_worst_ns;
 
 static void RG_PrewarmRecord (const rgpipekey_t *k, const rgprog_t *prog);
 
+/* FNV-1a a word at a time: the key is all 32-bit fields (its size is a
+ * multiple of 4, checked below), and a byte loop over it was a measurable
+ * share of every draw (#340 per-draw cost). */
 static Uint32 RG_KeyHash (const rgpipekey_t *k)
 {
-	const Uint8	*b = (const Uint8 *) k;
+	Uint32		w[sizeof(*k) / 4];
 	Uint32		h = 2166136261u;
 	size_t		i;
 
-	for (i = 0; i < sizeof(*k); i++)
-		h = (h ^ b[i]) * 16777619u;
-	return h;
+	memcpy (w, k, sizeof(w));
+	for (i = 0; i < sizeof(w) / 4; i++)
+		h = (h ^ w[i]) * 16777619u;
+	return h ^ (h >> 15);
 }
+typedef char rg_pipekey_words[(sizeof(rgpipekey_t) % 4 == 0) ? 1 : -1];
 
 static SDL_GPUBlendFactor RG_BlendFactor (GLenum f)
 {
@@ -449,11 +458,20 @@ SDL_GPUGraphicsPipeline *RG_PipelineFor (const rgprog_t *prog, SDL_GPUPrimitiveT
 		RG_NoteUnhandled ("point drawn on a driver with no point size (D3D12: 1 px wide)");
 	if (!RG_MakeKey (&k, prog, prim, layout, tgt))
 		return NULL;
+	/* Runs of draws share one state -- a world texture chain, the 2D, a
+	 * brush model's faces -- so the last key answers most lookups with one
+	 * compare and no hash (#340 per-draw cost). */
+	if (rg_last_pipe && !memcmp (&rg_last_key, &k, sizeof(k)))
+		return rg_last_pipe->pipe;
 	b = RG_KeyHash (&k) & (RG_PIPE_BUCKETS - 1);
 	for (p = rg_pipes[b]; p; p = p->next)
 	{
 		if (!memcmp (&p->key, &k, sizeof(k)))
+		{
+			rg_last_key = k;
+			rg_last_pipe = p;
 			return p->pipe;
+		}
 	}
 	p = (rgpipe_t *) malloc (sizeof(rgpipe_t));
 	if (!p)
@@ -473,6 +491,8 @@ SDL_GPUGraphicsPipeline *RG_PipelineFor (const rgprog_t *prog, SDL_GPUPrimitiveT
 	p->next = rg_pipes[b];
 	rg_pipes[b] = p;
 	rg_numpipes++;
+	rg_last_key = k;
+	rg_last_pipe = p;
 	if (p->pipe)
 		RG_PrewarmRecord (&k, prog);
 	return p->pipe;
@@ -705,6 +725,7 @@ void RG_Pipeline_Init (void)
 
 	memset (rg_pipes, 0, sizeof(rg_pipes));
 	rg_numpipes = 0;
+	rg_last_pipe = NULL;
 	rg_points_unsized = !strcmp (RG_DriverName (), "direct3d12");
 	rg_pipes_warm = rg_pipes_demand = 0;
 	rg_pipes_warm_ns = rg_pipes_demand_ns = rg_pipes_worst_ns = 0;
@@ -754,6 +775,7 @@ void RG_Pipeline_Shutdown (void)
 		rg_pipes[i] = NULL;
 	}
 	rg_numpipes = 0;
+	rg_last_pipe = NULL;
 	rg_numlayouts = 0;
 	free (rg_prewarm);
 	rg_prewarm = NULL;
