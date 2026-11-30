@@ -3899,6 +3899,87 @@ P6D_NEEDS_PP = (r"#\s*ifdef\s+USE_SDL_GPU\s*if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*PP_
                 r"\s*\)\s*return\s+true\s*;\s*#\s*endif")
 
 
+def check_p6h(root):
+    """#340 P6h: RGF_RecordStage reuses a stage's last sampler resolution while
+    rg_bind_gen, the segment and the target are unchanged.  The memo is only as
+    good as its invalidation, so every writer of what RG_Res_ForDraw reads must
+    bump rg_bind_gen: pinned per function, and a scan of rg_resource.c fails
+    any function that writes that state and bumps nothing."""
+    rr, rf, rs, rd, ri = ("engine/h2shared/rg_resource.c", "engine/h2shared/rg_frame.c", "engine/h2shared/rg_shader.c",
+                          "engine/h2shared/rg_device.c", "engine/h2shared/rg_internal.h")
+    for rel in (rr, rf, rs, rd, ri):
+        if not (root / rel).is_file():
+            fail("%s: missing -- the #340 P6h pins have nothing to read" % rel)
+            return
+
+    def body(rel, name):
+        return squash(body_named(root, rel, name) or "")
+
+    hdr = (root / ri).read_text(errors="replace")
+    if "extern unsigned int rg_bind_gen;" not in hdr or "#define RG_BIND_CHANGED()\t(rg_bind_gen++)" not in hdr:
+        fail("%s: rg_bind_gen and RG_BIND_CHANGED () must be declared (#340 P6h)" % ri)
+    if "rg_unhandled_calls++;" not in body(rd, "RG_NoteUnhandled"):
+        fail("%s: RG_NoteUnhandled must count every call: the memo never skips a noted resolution (#340 P6h)" % rd)
+
+    # Each writer, and what must hold of its bump.
+    for rel, fn, piece, why in (
+            (rr, "RG_BindTexture", "if(rgt_units[unit][type]!=tex){rgt_units[unit][type]=tex;RG_BIND_CHANGED();}",
+             "a unit bound to another texture (and only then: the world rebinds the same one per chain)"),
+            (rr, "RG_DeleteTextures", "RG_BIND_CHANGED();", "a texture deleted (its units are cleared)"),
+            (rr, "RG_TexImage", "RG_BIND_CHANGED();", "a texture (re)defined: type, format, levels"),
+            (rr, "RG_TexParameter", "RG_BIND_CHANGED();", "sampler state or the compare mode"),
+            (rr, "RG_Res_TargetOnly", "RG_BIND_CHANGED();", "a texture made target-only"),
+            (rr, "RGT_Retire", "RG_BIND_CHANGED();", "an SDL texture released"),
+            (rr, "RGT_AddStorage", "RG_BIND_CHANGED();", "a texture re-created with storage usage"),
+            (rr, "RGT_Realize", "RG_BIND_CHANGED();t->tex=SDL_CreateGPUTexture(rg_dev,&ci);",
+             "a texture's SDL object made, or failed"),
+            (rr, "RGT_MakePlaceholder", "RG_BIND_CHANGED();tex=SDL_CreateGPUTexture(rg_dev,&ci);",
+             "a placeholder a draw may resolve to"),
+            (rs, "RG_ProgramCreate", "RG_BIND_CHANGED();", "a stage at an address a freed one had"),
+            (rs, "RG_ProgramSamplerUnit",
+             "if(!strcmp(p->stage[s].samplers[i].name,name)&&p->stage[s].samplers[i].unit!=(Uint8)unit)"
+             "{p->stage[s].samplers[i].unit=(Uint8)unit;RG_BIND_CHANGED();}",
+             "a program sampler pointed at another unit")):
+        if piece not in body(rel, fn):
+            fail("%s: %s must bump rg_bind_gen -- %s (#340 P6h)" % (rel, fn, why))
+
+    # The scan: a function in rg_resource.c that writes a unit binding, a
+    # texture's SDL object, definition, sampler or compare state, and neither
+    # bumps nor retires, would let a stale memo bind a dead texture.
+    code = strip_c_comments((root / rr).read_text(errors="replace"))
+    writes = re.compile(r"rgt_units\s*\[[^]]*\]\s*\[[^]]*\]\s*=[^=]|->\s*(?:tex|sampler|defined|compare_mode|"
+                        r"compare_func|min_filter|mag_filter|wrap_[str]|lod_bias|anisotropy|max_level|type|fmt)\s*=[^=]")
+    # RGT_Reset initialises a fresh name (RG_GenTextures), which no unit
+    # names yet; RGT_Sampler fills t->sampler from the state it caches;
+    # RGT_Scratch's textures are compute scratch, never a unit's;
+    # RG_Res_ForDraw's writes are its output; RG_BindImageTexture sets an
+    # image unit, which no draw's sampler reads (a re-creation it causes is
+    # RGT_AddStorage's, which bumps).
+    exempt = {"RGT_Reset", "RGT_Sampler", "RGT_Scratch", "RG_Res_ForDraw", "RG_BindImageTexture"}
+    for m in re.finditer(r"^(?:static\s+)?[A-Za-z_][\w\s\*]*?\b(\w+)\s*\([^;{]*\)\s*\{", code, re.M):
+        name = m.group(1)
+        if name in exempt:
+            continue
+        b = body_named(root, rr, name) or ""
+        if writes.search(b) and "RG_BIND_CHANGED" not in b and "RGT_Retire" not in b:
+            fail("%s: %s writes state RG_Res_ForDraw reads and bumps no rg_bind_gen: RGF_RecordStage's memo "
+                 "would hand a draw stale bindings (#340 P6h)" % (rr, name))
+
+    rec = body(rf, "RGF_RecordStage")
+    for piece, why in (
+            ("if(st->num_samplers&&!RGF_SamplersFromMemo(st,stage,out,&n))", "the memo is asked first"),
+            ("unsignedlongnotes=rg_unhandled_calls;m->st=NULL;", "a resolution starts by dropping the memo"),
+            ("if(rg_unhandled_calls==notes){m->st=st;m->gen=rg_bind_gen;m->segment=rgf_segment;m->tgt=rgf_tgt_serial;",
+             "kept only when nothing was noted, keyed on all three")):
+        if piece not in rec:
+            fail("%s: RGF_RecordStage: %s (#340 P6h)" % (rf, why))
+    if ("if(m->st!=st||m->gen!=rg_bind_gen||m->segment!=rgf_segment||m->tgt!=rgf_tgt_serial)returnfalse;"
+            not in body(rf, "RGF_SamplersFromMemo")):
+        fail("%s: RGF_SamplersFromMemo must match the stage, generation, segment and target (#340 P6h)" % rf)
+    if "rgf_tgt_serial++;" not in body(rf, "RGF_ResolveTarget"):
+        fail("%s: RGF_ResolveTarget must bump the target serial the memo keys on (#340 P6h)" % rf)
+
+
 def check_p6e(root):
     """#340 P6e: OIT under MSAA on -gpu.  SDL_GPU samples no multisampled
     texture, so the four OIT targets are multisampled renderbuffers there,
@@ -5971,8 +6052,8 @@ COMPUTE_WAIT_PINS = (
      "intslot=(int)out->rotex[i].binding-refl->samplers;",
      "its slot counts from the first binding past the samplers"),
     ("engine/h2shared/rg_shader.c", "RG_ProgramSamplerUnit",
-     "for(i=0;i<p->stage[s].num_rotex;i++){if(!strcmp(p->stage[s].rotex[i].name,name))"
-     "p->stage[s].rotex[i].unit=(Uint8)unit;}",
+     "for(i=0;i<p->stage[s].num_rotex;i++){if(!strcmp(p->stage[s].rotex[i].name,name)&&"
+     "p->stage[s].rotex[i].unit!=(Uint8)unit){p->stage[s].rotex[i].unit=(Uint8)unit;RG_BIND_CHANGED();}}",
      "its GL unit is named the way a sampler's is"),
     ("engine/h2shared/gl_worldcull.c", "WC_HiZCopyDrawEnsure",
      "R_BindImageTexture(0,hiz_pyramid_tex,0,GL_FALSE,0,GL_READ_ONLY,GL_R32F);"
@@ -6122,6 +6203,7 @@ def main(argv=None):
     check_p6c(root)
     check_p6d(root)
     check_p6e(root)
+    check_p6h(root)
     check_compute_waits(root)
     check_p7a(root)
     check_p7b(root)

@@ -253,12 +253,15 @@ void RG_GenTextures (GLsizei n, GLuint *textures)
 	}
 }
 
+unsigned int	rg_bind_gen = 1;
+
 static void RGT_Retire (SDL_GPUTexture *tex)
 {
 	int	i;
 
 	if (!tex)
 		return;
+	RG_BIND_CHANGED ();
 	/* Released after the next submit, which a queued clear may not precede. */
 	for (i = 0; i < rgt_numclears; i++)
 	{
@@ -307,6 +310,7 @@ void RG_DeleteTextures (GLsizei n, const GLuint *textures)
 	GLsizei	i;
 	int	u, k;
 
+	RG_BIND_CHANGED ();
 	for (i = 0; i < n; i++)
 	{
 		rgtex_t	*t = RGT_Get (textures[i]);
@@ -690,6 +694,7 @@ static void RGT_Realize (rgtex_t *t)
 		RGT_DropUploads (t);
 		return;
 	}
+	RG_BIND_CHANGED ();	/* a new object, or none */
 	t->tex = SDL_CreateGPUTexture (rg_dev, &ci);
 	if (!t->tex)
 	{
@@ -714,6 +719,8 @@ void RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
 {
 	rgtex_t			*t = RGT_Get (tex);
 	rg_textype_t		ttype;
+
+	RG_BIND_CHANGED ();	/* a (re)definition: type, format, levels */
 	int			layer, lw, lh, ld;
 	SDL_GPUTextureFormat	fmt;
 	int			bpp;
@@ -857,6 +864,7 @@ void RG_TexParameter (GLenum target, GLuint tex, GLenum pname, GLint ivalue, GLf
 	rgtex_t	*t = RGT_Get (tex);
 
 	(void) target;
+	RG_BIND_CHANGED ();	/* the sampler, or the compare mode */
 	if (!t)
 		return;
 	switch (pname)
@@ -1054,7 +1062,11 @@ void RG_BindTexture (GLuint unit, GLenum target, GLuint tex)
 		RG_NoteUnhandled ("texture bind to a target with no SDL_GPU type yet");
 		return;
 	}
-	rgt_units[unit][type] = tex;
+	if (rgt_units[unit][type] != tex)
+	{
+		rgt_units[unit][type] = tex;
+		RG_BIND_CHANGED ();
+	}
 }
 
 /* Layers of a 1x1 placeholder of each dimensionality. */
@@ -1088,6 +1100,7 @@ static SDL_GPUTexture *RGT_MakePlaceholder (int type, SDL_GPUTextureFormat fmt,
 	ci.num_levels = 1;
 	if (!SDL_GPUTextureSupportsFormat (rg_dev, ci.format, ci.type, ci.usage))
 		return NULL;
+	RG_BIND_CHANGED ();	/* a placeholder a draw may resolve to */
 	tex = SDL_CreateGPUTexture (rg_dev, &ci);
 	if (!tex)
 		Con_Printf ("SDL_GPU: cannot create a placeholder texture (%s)\n", SDL_GetError ());
@@ -1343,6 +1356,7 @@ qboolean RG_StorageFormatOk (GLenum internalformat, GLenum target, GLenum access
  * only storage texture's (#340 P5f). */
 static void RGT_AddStorage (rgtex_t *t, SDL_GPUTextureUsageFlags want)
 {
+	RG_BIND_CHANGED ();
 	t->storage |= want;
 	if (!t->defined)
 		return;
@@ -1848,6 +1862,7 @@ void RG_Res_TargetOnly (GLuint name, int samples)
 	rgtex_t	*t = RGT_Get (name);
 	int	n;
 
+	RG_BIND_CHANGED ();	/* usage without SAMPLER, maybe a new object */
 	if (!t || !t->defined)
 		return;
 	t->usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER;
