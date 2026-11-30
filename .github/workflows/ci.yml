@@ -466,6 +466,54 @@ jobs:
       - name: Hexen II transport differential fixture
         run: bash scripts/check-rust-net-h2-fixture.sh
 
+  # The macOS client, which renders through SDL_GPU's Metal driver only
+  # (RG_ONLY, engine/CMakeLists.txt's APPLE arm; #340).  Build only: no
+  # runner has a GPU worth drawing on, and macOS has never been built before
+  # this, so the first runs are expected to find platform glue beyond the
+  # renderer (docs/BACKLOG.md's macOS entries) -- hence continue-on-error
+  # until it is green once.  The MSL blobs need shadercross, which Homebrew
+  # does not carry: it is built here with DXC off, SPIR-V -> MSL being all a
+  # Metal client asks of it.
+  macos-metal:
+    name: macOS Metal client (build only)
+    # Intel: a compile check needs no Apple silicon, and on 2026-11-30 the
+    # arm64 pool (macos-latest) refused this job three times for capacity
+    # ("not acquired by Runner of type hosted").
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+      - name: Install SDL3, glslang and the build tools
+        run: brew install sdl3 glslang cmake ninja pkg-config
+      - name: Build shadercross (MSL only)
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/libsdl-org/SDL_shadercross "$RUNNER_TEMP/shadercross"
+          cmake -S "$RUNNER_TEMP/shadercross" -B "$RUNNER_TEMP/shadercross/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DSDLSHADERCROSS_VENDORED=ON -DSDLSHADERCROSS_DXC=OFF \
+            -DSDLSHADERCROSS_CLI=ON -DSDLSHADERCROSS_INSTALL=ON \
+            -DCMAKE_INSTALL_RPATH="@executable_path/../lib" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sc"
+          cmake --build "$RUNNER_TEMP/shadercross/build"
+          cmake --install "$RUNNER_TEMP/shadercross/build"
+          # it runs from where it is installed, finding its dylib through the
+          # rpath above (without it: "Library not loaded: @rpath/...")
+          echo "$RUNNER_TEMP/sc/bin" >> "$GITHUB_PATH"
+      - name: Configure and build the client
+        run: |
+          set -euo pipefail
+          cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
   # The same fixture on a real BSD, which is the half of "non-Linux Unix"
   # darwin only stands in for.  FreeBSD reaches errno through __error() and
   # h_errno by yet another route, and gives FIONBIO/FIONREAD their own

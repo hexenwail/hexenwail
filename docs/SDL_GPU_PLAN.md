@@ -112,7 +112,7 @@ Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
    | P4 | Post-process |
    | P5 | Compute and storage |
    | P6 | Shadows, OIT, MSAA |
-   | P7 | ~~P7a readbacks~~, ~~P7b DXIL / MSL and `-gpudriver`~~, ~~P7c integer textures as storage textures~~, ~~pipeline pre-warm (decision 7)~~, ~~per-draw cost round 1~~: all done (#592-#595). Left: #103 renderer menu (a visible change, needs the maintainer's go-ahead); D3D12 confirmed on Windows hardware (only Wine/vkd3d so far), then D3D12 as the fallback when Vulkan cannot start; Metal (needs the macOS build to carry the backend); square particles on D3D12 (no point size); per-draw cost round 2 (`RG_Res_ForDraw` / `RGF_RecordStage`, ~10% of a brush-heavy frame); `-gpu` on `vid_restart` (decision 5) |
+   | P7 | ~~P7a readbacks~~, ~~P7b DXIL / MSL and `-gpudriver`~~, ~~P7c integer textures as storage textures~~, ~~pipeline pre-warm (decision 7)~~, ~~per-draw cost round 1~~: all done (#592-#595). Left: #103 renderer menu (a visible change, needs the maintainer's go-ahead); D3D12 confirmed on Windows hardware (only Wine/vkd3d so far), then D3D12 as the fallback when Vulkan cannot start; Metal: macOS is now configured to render through SDL_GPU's Metal driver only (`RG_ONLY`: the desktop tier, `-gpu` always on, starting on Metal, a device that will not start fatal; the `macos-metal` CI job builds it), never yet compiled or run on a Mac; square particles on D3D12 (no point size); per-draw cost round 2 (`RG_Res_ForDraw` / `RGF_RecordStage`, ~10% of a brush-heavy frame); `-gpu` on `vid_restart` (decision 5) |
 
 ## Verification habits that held
 
