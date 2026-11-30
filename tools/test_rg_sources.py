@@ -3819,6 +3819,13 @@ def check_prewarm(root):
     the recorded ones made when their program is created."""
     rp = "engine/h2shared/rg_pipeline.c"
     pf = squash(body_named(root, rp, "RG_PipelineFor") or "")
+    # The key is made before anything reads it.  body_named strips comments,
+    # so a comment left open over this line (as one edit once did, and every
+    # draw then read an uninitialised key) fails here, not at the first draw.
+    mk = pf.find("if(!RG_MakeKey(&k,prog,prim,layout,tgt))returnNULL;")
+    if mk < 0 or any(0 <= pf.find(use) < mk for use in ("RG_KeyHash(", "rg_last_key", "memcmp(&k")):
+        fail("%s: RG_PipelineFor must build its key with RG_MakeKey, in live code, before anything reads "
+             "it (#340)" % rp)
     if "if(p->pipe)RG_PrewarmRecord(&k,prog);returnp->pipe;" not in pf:
         fail("%s: RG_PipelineFor must record a pipeline it made on demand (and only one that was made) "
              "in the pre-warm list (#340 decision 7)" % rp)
