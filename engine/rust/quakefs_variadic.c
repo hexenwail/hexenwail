@@ -173,6 +173,23 @@ char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char
  * screenshot or save -- is re-read on every use until it settles.  That covers
  * timestamps as coarse as FAT's 2 s.
  *
+ * The racy rule carries correctness, not just caution: on tmpfs about a third
+ * of the unlinks right after a rename left mtime and ctime unchanged, and ZFS
+ * left both unchanged on 19,410 of 20,000 back-to-back changes.  Shortening
+ * CASEDIR_RACY_SECS, or comparing stamps at less than second resolution, would
+ * keep stale listings.
+ *
+ * The rule assumes the clock only moves forward: a kept stamp is older than
+ * any stamp a later change can get.  An NTP step, a manual date change or a VM
+ * snapshot restore breaks that, so the newest time() seen is remembered, and
+ * a reading earlier than that flushes the whole cache.  Listings read after
+ * the flush are judged against the stepped-back clock, so a stamp from the
+ * "future" stays unsettled until the clock passes it.
+ *
+ * st_mtim/st_ctim are POSIX.1-2008 (st_*timespec on Apple).  The dormant
+ * OS/2, HP-UX, IRIX and SunOS arms of common/arch_def.h predate that and would
+ * not compile this; none is a build target.
+ *
  * Where it can still be wrong, and the walk could not: a filesystem that does
  * not move a directory's stamps when its entries change, one that serves stale
  * attributes (NFS attribute caching, FUSE attr timeouts), and a file server
@@ -223,6 +240,7 @@ typedef struct casedir_s
 static casedir_t	*casedir_table[CASEDIR_BUCKETS];
 static int		casedir_count;
 static size_t		casedir_bytes;
+static time_t		casedir_clock_high;	/* newest time() seen */
 
 /* FNV-1a, folded with q_tolower for names, exact for directory paths. */
 static unsigned int casedir_hash (const char *s, qboolean fold)
@@ -453,16 +471,21 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 	time_t		now;
 	qboolean	partial;
 
+	/* The clock is read before the stat and the readdir, the earliest moment
+	 * the listing can reflect; reading it later would only loosen the racy
+	 * test below.  A clock that went backwards voids every kept listing (see
+	 * the design comment), and is checked before the table is searched. */
+	now = time (NULL);
+	if (now < casedir_clock_high)
+		QuakeFS_CaseCacheFlush ();
+	casedir_clock_high = now;
+
 	for (d = casedir_table[bucket]; d; d = d->next)
 	{
 		if (d->pathhash == ph && !strcmp(d->path, path))
 			break;
 	}
 
-	/* The clock is read before the stat and the readdir, the earliest moment
-	 * the listing can reflect; reading it later would only loosen the racy
-	 * test below. */
-	now = time (NULL);
 	if (stat(path, &st) != 0)
 	{
 		int	err = errno;

@@ -1187,6 +1187,20 @@ DIR *__wrap_opendir(const char *name)
 	return __real_opendir(name);
 }
 
+/* time() is wrapped too (-Wl,--wrap=time), so the case can step the clock
+ * back the way an NTP step or a snapshot restore would, with nothing
+ * test-only in the shipping code.  Zero except in that phase. */
+static time_t clock_offset;
+time_t __real_time(time_t *t);
+time_t __wrap_time(time_t *t)
+{
+	time_t now = __real_time(NULL) + clock_offset;
+
+	if (t)
+		*t = now;
+	return now;
+}
+
 static char case_top[512];
 
 static void case_mkdir(const char *rel)
@@ -1359,6 +1373,35 @@ static void scenario_case_path(void)
 	case_lookup("casetree/twin.txt", twin);
 	check(!CASE_CACHED || opendir_calls == before,
 		"case-path: %d opendir calls repeating settled lookups, want 0",
+		opendir_calls - before);
+
+	/* The clock steps back an hour: every kept listing is void, since a
+	 * later change could now land on a kept stamp.  The first pass must
+	 * re-read; so must the second, because every stamp is in the stepped
+	 * clock's future and nothing can settle.  Once the clock is back, one
+	 * pass re-reads and the next is free again.  The answers are in the
+	 * trace throughout, so they still match the walk's. */
+	call("clock stepped back");
+	clock_offset = -3600;
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	check(!CASE_CACHED || opendir_calls > before,
+		"case-path: kept listings survived the clock stepping back");
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	check(!CASE_CACHED || opendir_calls > before,
+		"case-path: a listing settled against a stepped-back clock");
+	call("clock restored");
+	clock_offset = 0;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	check(!CASE_CACHED || opendir_calls == before,
+		"case-path: %d opendir calls after the clock came back, want 0",
 		opendir_calls - before);
 
 	/* Phase 2: change what was kept.  The stamps were settled, so each change
