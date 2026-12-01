@@ -234,7 +234,9 @@
         # sdl3-vk-track-resource.patch replaces the linear scan SDL does
         # over a command buffer's used textures/samplers/buffers on every
         # binding change with a hash set.  Independent of the first patch;
-        # either can be dropped on its own.
+        # either can be dropped on its own.  Same box and view, paired
+        # rounds: stock 414 fps, descriptor cache 437, both patches 453
+        # (+8.3%, 0.2 ms a frame); GL 488.
         sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
