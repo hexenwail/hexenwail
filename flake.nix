@@ -221,6 +221,19 @@
           meta.description = "Dr. MinGW post-mortem exception handler (runtime DLLs)";
         };
 
+        # SDL3 with its Vulkan GPU backend reusing descriptor sets that were
+        # already written with the same resources.  Stock SDL allocates and
+        # rewrites a set on every texture change, ~7200 descriptor writes a
+        # frame on courtyard under -gpu; with the patch 99.8% of fetches hit
+        # and a frame gets ~0.13 ms cheaper on the Tesla P4 (417 -> 443 fps,
+        # paired A/B medians, 2026-11-30).  Linux
+        # only: Windows ships oslibs/windows/SDL3.dll and macOS uses
+        # Homebrew's SDL, so those get it only from an SDL release.  Drop
+        # once upstream SDL has it (the patch header says what it does).
+        sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
+          patches = (old.patches or []) ++ [ ./patches/sdl3-vk-descriptor-cache.patch ];
+        });
+
       in
       {
         packages = let
@@ -241,7 +254,7 @@
             ];
 
             buildInputs = with pkgs; [
-              sdl3
+              sdl3Patched
               libGL
               libvorbis      # Vorbis support
               libogg
@@ -860,7 +873,7 @@
             # wrong for a download, where a host missing any one of them then
             # cannot start the game at all.  Upstream's default dlopens them,
             # so a missing backend only disables that backend.  GitHub #424.
-            sdl3Portable = pkgs.sdl3.overrideAttrs (old: {
+            sdl3Portable = sdl3Patched.overrideAttrs (old: {
               cmakeFlags = map (f: if f == "-DSDL_DEPS_SHARED:BOOL=FALSE"
                                    then "-DSDL_DEPS_SHARED:BOOL=TRUE" else f)
                                old.cmakeFlags;
