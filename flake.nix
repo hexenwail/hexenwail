@@ -230,8 +230,16 @@
         # only: Windows ships oslibs/windows/SDL3.dll and macOS uses
         # Homebrew's SDL, so those get it only from an SDL release.  Drop
         # once upstream SDL has it (the patch header says what it does).
+        #
+        # sdl3-vk-track-resource.patch replaces the linear scan SDL does
+        # over a command buffer's used textures/samplers/buffers on every
+        # binding change with a hash set.  Independent of the first patch;
+        # either can be dropped on its own.
         sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
-          patches = (old.patches or []) ++ [ ./patches/sdl3-vk-descriptor-cache.patch ];
+          patches = (old.patches or []) ++ [
+            ./patches/sdl3-vk-descriptor-cache.patch
+            ./patches/sdl3-vk-track-resource.patch
+          ];
         });
 
       in
