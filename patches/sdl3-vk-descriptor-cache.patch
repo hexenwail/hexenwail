@@ -16,7 +16,7 @@ descriptor writes per frame drop from ~7200 to ~18, and
 vkUpdateDescriptorSets leaves the profile.
 
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index a7d8d57..e8d57b7 100644
+index a7d8d57..bf8a80d 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -534,6 +534,8 @@ struct VulkanBuffer
@@ -160,7 +160,7 @@ index a7d8d57..e8d57b7 100644
  
      renderer->vkDestroyDevice(renderer->logicalDevice, NULL);
      renderer->vkDestroyInstance(renderer->instance, NULL);
-@@ -5119,15 +5181,149 @@ static void VULKAN_INTERNAL_ReturnDescriptorSetCacheToPool(
+@@ -5119,15 +5181,181 @@ static void VULKAN_INTERNAL_ReturnDescriptorSetCacheToPool(
      renderer->descriptorSetCachePool[renderer->descriptorSetCachePoolCount] = descriptorSetCache;
      renderer->descriptorSetCachePoolCount += 1;
  
@@ -171,9 +171,9 @@ index a7d8d57..e8d57b7 100644
 +            descriptorSetCache->pools[i].usedSinceSweep = false;
 +            descriptorSetCache->pools[i].sweepPending = true;
 +        }
-     }
- }
- 
++    }
++}
++
 +static Uint32 VULKAN_INTERNAL_HashDescriptorSetKey(
 +    const Uint64 *key,
 +    Uint32 keyLength)
@@ -227,7 +227,7 @@ index a7d8d57..e8d57b7 100644
 +            pool->freeDescriptorSets[pool->freeDescriptorSetCount] = i;
 +            pool->freeDescriptorSetCount += 1;
 +        }
-+    }
+     }
 +
 +    pool->epoch += 1;
 +    if (pool->epoch == 0) {
@@ -236,24 +236,71 @@ index a7d8d57..e8d57b7 100644
 +    pool->sweepPending = false;
 +}
 +
++static bool VULKAN_INTERNAL_GrowArray(
++    void **array,
++    size_t size)
++{
++    void *grown = SDL_realloc(*array, size);
++
++    if (grown == NULL) {
++        return false;
++    }
++
++    *array = grown;
++    return true;
+ }
+ 
++/* Every allocation happens before any count changes, so a failure leaves
++ * the pool exactly as it was.
++ */
 +static bool VULKAN_INTERNAL_GrowDescriptorSetPool(
 +    VulkanRenderer *renderer,
 +    DescriptorSetLayout *descriptorSetLayout,
 +    DescriptorSetPool *pool)
 +{
 +    Uint32 oldCount = pool->descriptorSetCount;
++    Uint32 newCount = oldCount + DESCRIPTOR_POOL_SIZE;
++    Uint32 *newLookup = NULL;
++    Uint32 newCapacity = pool->lookupCapacity;
++
++    if (!VULKAN_INTERNAL_GrowArray((void **)&pool->lastUsed, sizeof(Uint32) * newCount) ||
++        !VULKAN_INTERNAL_GrowArray((void **)&pool->freeDescriptorSets, sizeof(Uint32) * newCount)) {
++        return false;
++    }
++
++    if (pool->reusable) {
++        if (pool->keyLength > 0 &&
++            !VULKAN_INTERNAL_GrowArray((void **)&pool->keys, sizeof(Uint64) * pool->keyLength * newCount)) {
++            return false;
++        }
++        if (!VULKAN_INTERNAL_GrowArray((void **)&pool->hashes, sizeof(Uint32) * newCount)) {
++            return false;
++        }
++
++        // Keep the lookup table at most half full
++        if (newCount * 2 > newCapacity) {
++            if (newCapacity == 0) {
++                newCapacity = DESCRIPTOR_POOL_SIZE;
++            }
++            while (newCapacity < newCount * 2) {
++                newCapacity *= 2;
++            }
++            newLookup = SDL_calloc(newCapacity, sizeof(Uint32));
++            if (newLookup == NULL) {
++                return false;
++            }
++        }
++    }
 +
 +    if (!VULKAN_INTERNAL_AllocateDescriptorsFromPool(
 +        renderer,
 +        descriptorSetLayout,
 +        pool)) {
++        SDL_free(newLookup);
 +        return false;
 +    }
 +
-+    Uint32 newCount = pool->descriptorSetCount;
-+
-+    pool->lastUsed = SDL_realloc(pool->lastUsed, sizeof(Uint32) * newCount);
-+    pool->freeDescriptorSets = SDL_realloc(pool->freeDescriptorSets, sizeof(Uint32) * newCount);
++    SDL_assert(pool->descriptorSetCount == newCount);
 +
 +    for (Uint32 i = oldCount; i < newCount; i += 1) {
 +        pool->lastUsed[i] = 0;
@@ -261,26 +308,11 @@ index a7d8d57..e8d57b7 100644
 +        pool->freeDescriptorSetCount += 1;
 +    }
 +
-+    if (!pool->reusable) {
-+        return true;
-+    }
-+
-+    if (pool->keyLength > 0) {
-+        pool->keys = SDL_realloc(pool->keys, sizeof(Uint64) * pool->keyLength * newCount);
-+    }
-+    pool->hashes = SDL_realloc(pool->hashes, sizeof(Uint32) * newCount);
-+
-+    // Keep the lookup table at most half full
-+    if (newCount * 2 > pool->lookupCapacity) {
++    if (newLookup != NULL) {
 +        Uint32 *oldLookup = pool->lookup;
 +        Uint32 oldCapacity = pool->lookupCapacity;
-+        Uint32 newCapacity = oldCapacity > 0 ? oldCapacity : DESCRIPTOR_POOL_SIZE;
 +
-+        while (newCapacity < newCount * 2) {
-+            newCapacity *= 2;
-+        }
-+
-+        pool->lookup = SDL_calloc(newCapacity, sizeof(Uint32));
++        pool->lookup = newLookup;
 +        pool->lookupCapacity = newCapacity;
 +
 +        for (Uint32 i = 0; i < oldCapacity; i += 1) {
@@ -312,7 +344,7 @@ index a7d8d57..e8d57b7 100644
  {
      // Grow the pool to meet the descriptor set layout ID
      if (descriptorSetLayout->ID >= vulkanCommandBuffer->descriptorSetCache->poolCount) {
-@@ -5137,6 +5333,7 @@ static VkDescriptorSet VULKAN_INTERNAL_FetchDescriptorSet(
+@@ -5137,6 +5365,7 @@ static VkDescriptorSet VULKAN_INTERNAL_FetchDescriptorSet(
  
          for (Uint32 i = vulkanCommandBuffer->descriptorSetCache->poolCount; i < descriptorSetLayout->ID + 1; i += 1) {
              SDL_zero(vulkanCommandBuffer->descriptorSetCache->pools[i]);
@@ -320,7 +352,7 @@ index a7d8d57..e8d57b7 100644
          }
  
          vulkanCommandBuffer->descriptorSetCache->poolCount = descriptorSetLayout->ID + 1;
-@@ -5144,20 +5341,67 @@ static VkDescriptorSet VULKAN_INTERNAL_FetchDescriptorSet(
+@@ -5144,20 +5373,67 @@ static VkDescriptorSet VULKAN_INTERNAL_FetchDescriptorSet(
  
      DescriptorSetPool *pool =
          &vulkanCommandBuffer->descriptorSetCache->pools[descriptorSetLayout->ID];
@@ -332,7 +364,7 @@ index a7d8d57..e8d57b7 100644
 +        pool->reusable = (key != NULL);
 +        pool->keyLength = keyLength;
 +    }
-+    SDL_assert(pool->reusable == (key != NULL) && pool->keyLength == keyLength);
++    SDL_assert_release(pool->reusable == (key != NULL) && pool->keyLength == keyLength);
 +
 +    if (pool->sweepPending) {
 +        VULKAN_INTERNAL_SweepDescriptorSetPool(pool);
@@ -348,7 +380,9 @@ index a7d8d57..e8d57b7 100644
 +
 +            while (pool->lookup[slot] != 0) {
 +                setIndex = pool->lookup[slot] - 1;
-+
+ 
+-    if (pool->descriptorSetIndex == pool->descriptorSetCount) {
+-        if (!VULKAN_INTERNAL_AllocateDescriptorsFromPool(
 +                if (pool->hashes[setIndex] == hash &&
 +                    (keyLength == 0 || SDL_memcmp(&pool->keys[setIndex * keyLength], key, sizeof(Uint64) * keyLength) == 0)) {
 +                    pool->lastUsed[setIndex] = pool->epoch;
@@ -360,9 +394,7 @@ index a7d8d57..e8d57b7 100644
 +            }
 +        }
 +    }
- 
--    if (pool->descriptorSetIndex == pool->descriptorSetCount) {
--        if (!VULKAN_INTERNAL_AllocateDescriptorsFromPool(
++
 +    if (pool->freeDescriptorSetCount == 0) {
 +        if (!VULKAN_INTERNAL_GrowDescriptorSetPool(
              renderer,
@@ -377,8 +409,7 @@ index a7d8d57..e8d57b7 100644
 -    pool->descriptorSetIndex += 1;
 +    pool->freeDescriptorSetCount -= 1;
 +    setIndex = pool->freeDescriptorSets[pool->freeDescriptorSetCount];
- 
--    return descriptorSet;
++
 +    if (pool->reusable) {
 +        if (keyLength > 0) {
 +            SDL_memcpy(&pool->keys[setIndex * keyLength], key, sizeof(Uint64) * keyLength);
@@ -387,13 +418,14 @@ index a7d8d57..e8d57b7 100644
 +        pool->lastUsed[setIndex] = pool->epoch;
 +        VULKAN_INTERNAL_InsertDescriptorSetLookup(pool, setIndex);
 +    }
-+
+ 
+-    return descriptorSet;
 +    *needsWrite = true;
 +    return pool->descriptorSets[setIndex];
  }
  
  static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
-@@ -5178,6 +5422,9 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -5178,6 +5454,9 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      Uint32 bufferInfoCount = 0;
      Uint32 imageInfoCount = 0;
      Uint32 dynamicOffsetCount = 0;
@@ -403,7 +435,7 @@ index a7d8d57..e8d57b7 100644
  
      if (
          !commandBuffer->needVertexBufferBind &&
-@@ -5207,78 +5454,98 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -5207,78 +5486,98 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      if (commandBuffer->needNewVertexResourceDescriptorSet) {
          descriptorSetLayout = resourceLayout->descriptorSetLayouts[0];
  
@@ -561,7 +593,7 @@ index a7d8d57..e8d57b7 100644
          }
  
          commandBuffer->needNewVertexResourceDescriptorSet = false;
-@@ -5287,32 +5554,43 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -5287,32 +5586,43 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      if (commandBuffer->needNewVertexUniformDescriptorSet) {
          descriptorSetLayout = resourceLayout->descriptorSetLayouts[1];
  
@@ -628,7 +660,7 @@ index a7d8d57..e8d57b7 100644
          }
  
          commandBuffer->needNewVertexUniformDescriptorSet = false;
-@@ -5326,78 +5604,98 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -5326,78 +5636,98 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      if (commandBuffer->needNewFragmentResourceDescriptorSet) {
          descriptorSetLayout = resourceLayout->descriptorSetLayouts[2];
  
@@ -704,19 +736,6 @@ index a7d8d57..e8d57b7 100644
 -            writeCount += 1;
 -            imageInfoCount += 1;
 -        }
--
--        for (Uint32 i = 0; i < resourceLayout->fragmentStorageTextureCount; i += 1) {
--            VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
--
--            currentWriteDescriptorSet->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
--            currentWriteDescriptorSet->pNext = NULL;
--            currentWriteDescriptorSet->descriptorCount = 1;
--            currentWriteDescriptorSet->descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; // Yes, we are declaring a storage image as a sampled image, because shaders are stupid.
--            currentWriteDescriptorSet->dstArrayElement = 0;
--            currentWriteDescriptorSet->dstBinding = resourceLayout->fragmentSamplerCount + i;
--            currentWriteDescriptorSet->dstSet = commandBuffer->fragmentResourceDescriptorSet;
--            currentWriteDescriptorSet->pTexelBufferView = NULL;
--            currentWriteDescriptorSet->pBufferInfo = NULL;
 +                currentWriteDescriptorSet->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 +                currentWriteDescriptorSet->pNext = NULL;
 +                currentWriteDescriptorSet->descriptorCount = 1;
@@ -727,37 +746,37 @@ index a7d8d57..e8d57b7 100644
 +                currentWriteDescriptorSet->pTexelBufferView = NULL;
 +                currentWriteDescriptorSet->pBufferInfo = NULL;
  
--            imageInfos[imageInfoCount].sampler = VK_NULL_HANDLE;
--            imageInfos[imageInfoCount].imageView = commandBuffer->fragmentStorageTextureViewBindings[i];
--            imageInfos[imageInfoCount].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+-        for (Uint32 i = 0; i < resourceLayout->fragmentStorageTextureCount; i += 1) {
+-            VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
 +                imageInfos[imageInfoCount].sampler = VK_NULL_HANDLE;
 +                imageInfos[imageInfoCount].imageView = commandBuffer->fragmentStorageTextureViewBindings[i];
 +                imageInfos[imageInfoCount].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
  
--            currentWriteDescriptorSet->pImageInfo = &imageInfos[imageInfoCount];
+-            currentWriteDescriptorSet->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+-            currentWriteDescriptorSet->pNext = NULL;
+-            currentWriteDescriptorSet->descriptorCount = 1;
+-            currentWriteDescriptorSet->descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; // Yes, we are declaring a storage image as a sampled image, because shaders are stupid.
+-            currentWriteDescriptorSet->dstArrayElement = 0;
+-            currentWriteDescriptorSet->dstBinding = resourceLayout->fragmentSamplerCount + i;
+-            currentWriteDescriptorSet->dstSet = commandBuffer->fragmentResourceDescriptorSet;
+-            currentWriteDescriptorSet->pTexelBufferView = NULL;
+-            currentWriteDescriptorSet->pBufferInfo = NULL;
 +                currentWriteDescriptorSet->pImageInfo = &imageInfos[imageInfoCount];
  
--            writeCount += 1;
--            imageInfoCount += 1;
--        }
+-            imageInfos[imageInfoCount].sampler = VK_NULL_HANDLE;
+-            imageInfos[imageInfoCount].imageView = commandBuffer->fragmentStorageTextureViewBindings[i];
+-            imageInfos[imageInfoCount].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 +                writeCount += 1;
 +                imageInfoCount += 1;
 +            }
  
--        for (Uint32 i = 0; i < resourceLayout->fragmentStorageBufferCount; i += 1) {
--            VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
+-            currentWriteDescriptorSet->pImageInfo = &imageInfos[imageInfoCount];
 +            for (Uint32 i = 0; i < resourceLayout->fragmentStorageBufferCount; i += 1) {
 +                VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
  
--            currentWriteDescriptorSet->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
--            currentWriteDescriptorSet->pNext = NULL;
--            currentWriteDescriptorSet->descriptorCount = 1;
--            currentWriteDescriptorSet->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
--            currentWriteDescriptorSet->dstArrayElement = 0;
--            currentWriteDescriptorSet->dstBinding = resourceLayout->fragmentSamplerCount + resourceLayout->fragmentStorageTextureCount + i;
--            currentWriteDescriptorSet->dstSet = commandBuffer->fragmentResourceDescriptorSet;
--            currentWriteDescriptorSet->pTexelBufferView = NULL;
--            currentWriteDescriptorSet->pImageInfo = NULL;
+-            writeCount += 1;
+-            imageInfoCount += 1;
+-        }
 +                currentWriteDescriptorSet->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 +                currentWriteDescriptorSet->pNext = NULL;
 +                currentWriteDescriptorSet->descriptorCount = 1;
@@ -768,16 +787,29 @@ index a7d8d57..e8d57b7 100644
 +                currentWriteDescriptorSet->pTexelBufferView = NULL;
 +                currentWriteDescriptorSet->pImageInfo = NULL;
  
--            bufferInfos[bufferInfoCount].buffer = commandBuffer->fragmentStorageBufferBindings[i];
--            bufferInfos[bufferInfoCount].offset = 0;
--            bufferInfos[bufferInfoCount].range = VK_WHOLE_SIZE;
+-        for (Uint32 i = 0; i < resourceLayout->fragmentStorageBufferCount; i += 1) {
+-            VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
 +                bufferInfos[bufferInfoCount].buffer = commandBuffer->fragmentStorageBufferBindings[i];
 +                bufferInfos[bufferInfoCount].offset = 0;
 +                bufferInfos[bufferInfoCount].range = VK_WHOLE_SIZE;
  
--            currentWriteDescriptorSet->pBufferInfo = &bufferInfos[bufferInfoCount];
+-            currentWriteDescriptorSet->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+-            currentWriteDescriptorSet->pNext = NULL;
+-            currentWriteDescriptorSet->descriptorCount = 1;
+-            currentWriteDescriptorSet->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-            currentWriteDescriptorSet->dstArrayElement = 0;
+-            currentWriteDescriptorSet->dstBinding = resourceLayout->fragmentSamplerCount + resourceLayout->fragmentStorageTextureCount + i;
+-            currentWriteDescriptorSet->dstSet = commandBuffer->fragmentResourceDescriptorSet;
+-            currentWriteDescriptorSet->pTexelBufferView = NULL;
+-            currentWriteDescriptorSet->pImageInfo = NULL;
+-
+-            bufferInfos[bufferInfoCount].buffer = commandBuffer->fragmentStorageBufferBindings[i];
+-            bufferInfos[bufferInfoCount].offset = 0;
+-            bufferInfos[bufferInfoCount].range = VK_WHOLE_SIZE;
 +                currentWriteDescriptorSet->pBufferInfo = &bufferInfos[bufferInfoCount];
  
+-            currentWriteDescriptorSet->pBufferInfo = &bufferInfos[bufferInfoCount];
+-
 -            writeCount += 1;
 -            bufferInfoCount += 1;
 +                writeCount += 1;
@@ -786,7 +818,7 @@ index a7d8d57..e8d57b7 100644
          }
  
          commandBuffer->needNewFragmentResourceDescriptorSet = false;
-@@ -5406,32 +5704,43 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -5406,32 +5736,43 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      if (commandBuffer->needNewFragmentUniformDescriptorSet) {
          descriptorSetLayout = resourceLayout->descriptorSetLayouts[3];
  
@@ -853,7 +885,7 @@ index a7d8d57..e8d57b7 100644
          }
  
          commandBuffer->needNewFragmentUniformDescriptorSet = false;
-@@ -5442,12 +5751,14 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -5442,12 +5783,14 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
          dynamicOffsetCount += 1;
      }
  
@@ -874,7 +906,7 @@ index a7d8d57..e8d57b7 100644
  
      VkDescriptorSet sets[4];
      sets[0] = commandBuffer->vertexResourceDescriptorSet;
-@@ -5746,6 +6057,7 @@ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
+@@ -5746,6 +6089,7 @@ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
      Uint32 depth = (createinfo->type == SDL_GPU_TEXTURETYPE_3D) ? createinfo->layer_count_or_depth : 1;
  
      VulkanTexture *texture = SDL_calloc(1, sizeof(VulkanTexture));
@@ -882,7 +914,7 @@ index a7d8d57..e8d57b7 100644
      texture->swizzle = SwizzleForSDLFormat(createinfo->format);
      texture->depth = depth;
      texture->usage = createinfo->usage;
-@@ -6798,6 +7110,8 @@ static SDL_GPUSampler *VULKAN_CreateSampler(
+@@ -6798,6 +7142,8 @@ static SDL_GPUSampler *VULKAN_CreateSampler(
      VulkanSampler *vulkanSampler = SDL_malloc(sizeof(VulkanSampler));
      VkResult vulkanResult;
  
@@ -891,7 +923,7 @@ index a7d8d57..e8d57b7 100644
      VkSamplerCreateInfo vkSamplerCreateInfo;
      vkSamplerCreateInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
      vkSamplerCreateInfo.pNext = NULL;
-@@ -7613,6 +7927,7 @@ static void VULKAN_BindVertexSamplers(
+@@ -7613,6 +7959,7 @@ static void VULKAN_BindVertexSamplers(
                  (VulkanSampler *)textureSamplerBindings[i].sampler);
  
              vulkanCommandBuffer->vertexSamplerBindings[firstSlot + i] = sampler->sampler;
@@ -899,7 +931,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewVertexResourceDescriptorSet = true;
          }
  
-@@ -7622,6 +7937,7 @@ static void VULKAN_BindVertexSamplers(
+@@ -7622,6 +7969,7 @@ static void VULKAN_BindVertexSamplers(
                  textureContainer->activeTexture);
  
              vulkanCommandBuffer->vertexSamplerTextureViewBindings[firstSlot + i] = textureContainer->activeTexture->fullView;
@@ -907,7 +939,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewVertexResourceDescriptorSet = true;
          }
      }
-@@ -7644,6 +7960,7 @@ static void VULKAN_BindVertexStorageTextures(
+@@ -7644,6 +7992,7 @@ static void VULKAN_BindVertexStorageTextures(
                  textureContainer->activeTexture);
  
              vulkanCommandBuffer->vertexStorageTextureViewBindings[firstSlot + i] = textureContainer->activeTexture->fullView;
@@ -915,7 +947,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewVertexResourceDescriptorSet = true;
          }
      }
-@@ -7666,6 +7983,7 @@ static void VULKAN_BindVertexStorageBuffers(
+@@ -7666,6 +8015,7 @@ static void VULKAN_BindVertexStorageBuffers(
                  bufferContainer->activeBuffer);
  
              vulkanCommandBuffer->vertexStorageBufferBindings[firstSlot + i] = bufferContainer->activeBuffer->buffer;
@@ -923,7 +955,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewVertexResourceDescriptorSet = true;
          }
      }
-@@ -7689,6 +8007,7 @@ static void VULKAN_BindFragmentSamplers(
+@@ -7689,6 +8039,7 @@ static void VULKAN_BindFragmentSamplers(
                  (VulkanSampler *)textureSamplerBindings[i].sampler);
  
              vulkanCommandBuffer->fragmentSamplerBindings[firstSlot + i] = sampler->sampler;
@@ -931,7 +963,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewFragmentResourceDescriptorSet = true;
          }
  
-@@ -7698,6 +8017,7 @@ static void VULKAN_BindFragmentSamplers(
+@@ -7698,6 +8049,7 @@ static void VULKAN_BindFragmentSamplers(
                  textureContainer->activeTexture);
  
              vulkanCommandBuffer->fragmentSamplerTextureViewBindings[firstSlot + i] = textureContainer->activeTexture->fullView;
@@ -939,7 +971,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewFragmentResourceDescriptorSet = true;
          }
      }
-@@ -7720,6 +8040,7 @@ static void VULKAN_BindFragmentStorageTextures(
+@@ -7720,6 +8072,7 @@ static void VULKAN_BindFragmentStorageTextures(
                  textureContainer->activeTexture);
  
              vulkanCommandBuffer->fragmentStorageTextureViewBindings[firstSlot + i] = textureContainer->activeTexture->fullView;
@@ -947,7 +979,7 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewFragmentResourceDescriptorSet = true;
          }
      }
-@@ -7744,6 +8065,7 @@ static void VULKAN_BindFragmentStorageBuffers(
+@@ -7744,6 +8097,7 @@ static void VULKAN_BindFragmentStorageBuffers(
                  bufferContainer->activeBuffer);
  
              vulkanCommandBuffer->fragmentStorageBufferBindings[firstSlot + i] = bufferContainer->activeBuffer->buffer;
@@ -955,7 +987,24 @@ index a7d8d57..e8d57b7 100644
              vulkanCommandBuffer->needNewFragmentResourceDescriptorSet = true;
          }
      }
-@@ -8497,6 +8819,7 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
+@@ -8267,6 +8621,16 @@ static void VULKAN_EndRenderPass(
+     SDL_zeroa(vulkanCommandBuffer->fragmentSamplerTextureViewBindings);
+     SDL_zeroa(vulkanCommandBuffer->fragmentStorageTextureViewBindings);
+     SDL_zeroa(vulkanCommandBuffer->fragmentStorageBufferBindings);
++
++    SDL_zeroa(vulkanCommandBuffer->vertexSamplerIDs);
++    SDL_zeroa(vulkanCommandBuffer->vertexSamplerTextureIDs);
++    SDL_zeroa(vulkanCommandBuffer->vertexStorageTextureIDs);
++    SDL_zeroa(vulkanCommandBuffer->vertexStorageBufferIDs);
++
++    SDL_zeroa(vulkanCommandBuffer->fragmentSamplerIDs);
++    SDL_zeroa(vulkanCommandBuffer->fragmentSamplerTextureIDs);
++    SDL_zeroa(vulkanCommandBuffer->fragmentStorageTextureIDs);
++    SDL_zeroa(vulkanCommandBuffer->fragmentStorageBufferIDs);
+ }
+ 
+ static void VULKAN_BeginComputePass(
+@@ -8497,6 +8861,7 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
      VkDescriptorBufferInfo bufferInfos[MAX_STORAGE_BUFFERS_PER_STAGE + MAX_COMPUTE_WRITE_BUFFERS + MAX_UNIFORM_BUFFERS_PER_STAGE];
      VkDescriptorImageInfo imageInfos[MAX_TEXTURE_SAMPLERS_PER_STAGE + MAX_STORAGE_TEXTURES_PER_STAGE + MAX_COMPUTE_WRITE_TEXTURES];
      Uint32 dynamicOffsets[MAX_UNIFORM_BUFFERS_PER_STAGE];
@@ -963,7 +1012,7 @@ index a7d8d57..e8d57b7 100644
      Uint32 writeCount = 0;
      Uint32 bufferInfoCount = 0;
      Uint32 imageInfoCount = 0;
-@@ -8519,7 +8842,10 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
+@@ -8519,7 +8884,10 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
          commandBuffer->computeReadOnlyDescriptorSet = VULKAN_INTERNAL_FetchDescriptorSet(
              renderer,
              commandBuffer,
@@ -975,7 +1024,7 @@ index a7d8d57..e8d57b7 100644
  
          for (Uint32 i = 0; i < resourceLayout->numSamplers; i += 1) {
              VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
-@@ -8599,7 +8925,10 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
+@@ -8599,7 +8967,10 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
          commandBuffer->computeReadWriteDescriptorSet = VULKAN_INTERNAL_FetchDescriptorSet(
              renderer,
              commandBuffer,
@@ -987,7 +1036,7 @@ index a7d8d57..e8d57b7 100644
  
          for (Uint32 i = 0; i < resourceLayout->numReadWriteStorageTextures; i += 1) {
              VkWriteDescriptorSet *currentWriteDescriptorSet = &writeDescriptorSets[writeCount];
-@@ -8656,7 +8985,10 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
+@@ -8656,7 +9027,10 @@ static void VULKAN_INTERNAL_BindComputeDescriptorSets(
          commandBuffer->computeUniformDescriptorSet = VULKAN_INTERNAL_FetchDescriptorSet(
              renderer,
              commandBuffer,
@@ -999,7 +1048,7 @@ index a7d8d57..e8d57b7 100644
  
  
          for (Uint32 i = 0; i < resourceLayout->numUniformBuffers; i += 1) {
-@@ -9712,6 +10044,16 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+@@ -9712,6 +10086,16 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
      SDL_zeroa(commandBuffer->fragmentStorageTextureViewBindings);
      SDL_zeroa(commandBuffer->fragmentStorageBufferBindings);
  
@@ -1016,7 +1065,7 @@ index a7d8d57..e8d57b7 100644
      SDL_zeroa(commandBuffer->readWriteComputeStorageTextureSubresources);
      commandBuffer->readWriteComputeStorageTextureSubresourceCount = 0;
      SDL_zeroa(commandBuffer->readWriteComputeStorageBuffers);
-@@ -12905,6 +13247,8 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -12905,6 +13289,8 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
      renderer->computePipelineLayoutFetchLock = SDL_CreateMutex();
      renderer->descriptorSetLayoutFetchLock = SDL_CreateMutex();
      renderer->windowLock = SDL_CreateMutex();
