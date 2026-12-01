@@ -11,7 +11,7 @@ by bumping a generation when the command buffer is cleaned.  The arrays
 also grow by doubling instead of by one.
 
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index e8d57b7..fee663d 100644
+index bf8a80d..2bc95f6 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -961,6 +961,27 @@ typedef struct VulkanFencePool
@@ -259,7 +259,7 @@ index e8d57b7..fee663d 100644
  
          SDL_free(commandBuffer);
      }
-@@ -9868,6 +9979,11 @@ static bool VULKAN_INTERNAL_AllocateCommandBuffer(
+@@ -9910,6 +10021,11 @@ static bool VULKAN_INTERNAL_AllocateCommandBuffer(
      commandBuffer->usedUniformBuffers = SDL_malloc(
          commandBuffer->usedUniformBufferCapacity * sizeof(VulkanUniformBuffer *));
  
@@ -271,7 +271,7 @@ index e8d57b7..fee663d 100644
      commandBuffer->swapchainRequested = false;
  
      // Pool it!
-@@ -10963,6 +11079,8 @@ static void VULKAN_INTERNAL_CleanCommandBuffer(
+@@ -11005,6 +11121,8 @@ static void VULKAN_INTERNAL_CleanCommandBuffer(
      }
      commandBuffer->usedFramebufferCount = 0;
  
