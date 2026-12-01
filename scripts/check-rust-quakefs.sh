@@ -58,7 +58,8 @@ HARNESS_FEATURES=quakefs,zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,st
 # Floors, recorded beside the numbers the arms actually produce.  The floor is
 # one decimal place below the observation, so widening the enumeration does not
 # mean editing the gate.
-# Observed: client 9 cases / 10075 trace bytes; serveronly 9 cases / 10203.
+# Observed: client 10 cases / 26133 trace bytes; serveronly 10 cases / 26517
+# (case-path, the case fallback against its uncached original, is ~16 KB).
 # (The gate's case count collapses the demo-pk3 and old-demo-pk3 variants,
 # whose names carry digits its [a-z-]+ match stops at, so the two new cases
 # read as one.  Trace bytes vary with the fixture path, so the byte counts
@@ -291,7 +292,7 @@ done < <(grep -oE '^(const char|char|void|int|long|qboolean|size_t|byte|unsigned
 # The variadic and dirent entry points come from the C shim
 # (engine/rust/quakefs_variadic.c), which is compiled per target, so they are
 # checked in the binaries below and not in the archive.
-shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_TargetHostError)
+shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_CaseCacheFlush QuakeFS_TargetHostError)
 globals=(fs_gamedir_nopath gameflags fs_filesize file_from_pak oem registered)
 for sym in "${symbols[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T ${sym}\$" || true)

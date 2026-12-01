@@ -77,7 +77,7 @@ echo "== 2. compile abi_layout.c with the target's C compiler and link it =="
 # The HexenWorld include order: protocol.h must be hexenworld/shared's, whose
 # usercmd_t is the one msg_io.rs mirrors.
 # The quakefs shim and the vendored miniz are linked rather than stubbed: the
-# archive references FS_ResolveCasePath, QuakeFS_TargetHostError and the
+# archive references FS_ResolveCasePath, QuakeFS_CaseCacheFlush, QuakeFS_TargetHostError and the
 # mz_zip_* reader, and those definitions are real code with real layouts.
 #
 # -Wno-comment: engine/h2shared/quakefs.h:175 documents the skybox glob
