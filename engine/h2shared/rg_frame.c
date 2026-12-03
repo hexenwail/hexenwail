@@ -340,6 +340,16 @@ static unsigned long		rgf_cpasses, rgf_reads;
  * measures, counted so a pass that starts paying it shows). */
 static int			rgf_last_waits, rgf_frame_waits;
 static unsigned long		rgf_waits;
+/* Descriptors the open command buffer has bound, [0] samplers and [1]
+ * views, counted as SDL's D3D12 driver copies them into its per-command-
+ * buffer heaps, and the caps they are held under (RG_DescriptorCaps, #617;
+ * 0 none).  A replay, dispatch or blit that would pass a cap submits the
+ * command buffer and goes on in a new one: a split.  Peaks are per command
+ * buffer, the largest of a frame. */
+static Uint32			rgf_desc_used[2], rgf_desc_cap[2];
+static Uint32			rgf_frame_desc_peak[2], rgf_last_desc_peak[2];
+static int			rgf_frame_splits, rgf_last_splits;
+static unsigned long		rgf_splits;
 /* Indirect draws per frame (#340 P5c: the world cull's, one per texture
  * bucket), the compute dispatches dropped in it (RG_ComputeDropped at the
  * frame's start), and the asynchronous readbacks asked for in it. */
@@ -398,6 +408,7 @@ static Uint32			rgf_headless_w, rgf_headless_h;
 static void RGF_ReadbacksAge (void);
 static qboolean RGF_CopyOnly (void);
 static void RGF_ReadbackFenceDone (SDL_GPUFence *fence, int state);
+static void RGF_ReadbacksSubmitted (SDL_GPUFence *fence, qboolean waited);
 static void RGF_FencesWait (int keep);
 static SDL_GPUTexture *RGF_HeadlessTarget (Uint32 *w, Uint32 *h);
 static void RGF_NoteTimes (void);
@@ -636,6 +647,10 @@ void RG_BeginFrame (int width, int height)
 	rgf_frame_indirect = rgf_frame_areads = 0;
 	rgf_frame_depthonly = rgf_frame_layered = rgf_frame_mrt = 0;
 	rgf_frame_msaa = rgf_frame_resolves = 0;
+	rgf_frame_splits = 0;
+	/* the open command buffer's, if one is carried in; never last frame's */
+	rgf_frame_desc_peak[0] = rgf_cmd ? rgf_desc_used[0] : 0;
+	rgf_frame_desc_peak[1] = rgf_cmd ? rgf_desc_used[1] : 0;
 	rgf_cdropped_base = RG_ComputeDropped ();
 	RGF_ReadbacksAge ();
 }
@@ -1437,7 +1452,59 @@ static qboolean RGF_EnsureCmd (void)
 	rgf_cmd = SDL_AcquireGPUCommandBuffer (rg_dev);
 	if (!rgf_cmd)
 		RGF_Warn ("SDL_GPU: no command buffer (%s)\n", SDL_GetError ());
+	/* SDL gives a new command buffer empty descriptor heaps */
+	rgf_desc_used[0] = rgf_desc_used[1] = 0;
+	RG_DescriptorCaps (&rgf_desc_cap[0], &rgf_desc_cap[1]);
 	return rgf_cmd != NULL;
+}
+
+/* Take `samplers` and `views` descriptors from the open command buffer's
+ * budget; false, taking nothing, when that would pass a cap (#617).  An
+ * empty command buffer always takes them: a split cannot make more room. */
+static qboolean RGF_DescFits (Uint32 samplers, Uint32 views)
+{
+	if (rgf_desc_used[0] | rgf_desc_used[1])
+	{
+		if ((rgf_desc_cap[0] && rgf_desc_used[0] + samplers > rgf_desc_cap[0]) ||
+		    (rgf_desc_cap[1] && rgf_desc_used[1] + views > rgf_desc_cap[1]))
+			return false;
+	}
+	rgf_desc_used[0] += samplers;
+	rgf_desc_used[1] += views;
+	rgf_frame_desc_peak[0] = q_max (rgf_frame_desc_peak[0], rgf_desc_used[0]);
+	rgf_frame_desc_peak[1] = q_max (rgf_frame_desc_peak[1], rgf_desc_used[1]);
+	return true;
+}
+
+/* Submit the open command buffer and take a new one, the frame staying
+ * open: outside any pass, nothing waited for, none of RGF_EndOfFrame's work.
+ * A readback recorded in it stays RECORDED and goes out with the frame's
+ * fence, which signals after this submit's work (one queue). */
+static qboolean RGF_DescSplit (void)
+{
+	if (rgf_cmd && !SDL_SubmitGPUCommandBuffer (rgf_cmd))
+	{
+		RGF_Warn ("SDL_GPU: submit failed (%s)\n", SDL_GetError ());
+		RGF_ReadbacksSubmitted (NULL, false);
+	}
+	rgf_cmd = NULL;
+	rgf_frame_splits++;
+	rgf_splits++;
+	return RGF_EnsureCmd ();
+}
+
+/* Room for `samplers` and `views` descriptors in the open command buffer,
+ * outside a pass: split first when they do not fit.  False only when no
+ * command buffer could be had. */
+static qboolean RGF_DescRoom (Uint32 samplers, Uint32 views)
+{
+	if (!RGF_EnsureCmd ())
+		return false;
+	if (RGF_DescFits (samplers, views))
+		return true;
+	if (!RGF_DescSplit ())
+		return false;
+	return RGF_DescFits (samplers, views);
 }
 
 /* The copy pass: stream, quad indices (once), texture uploads. */
@@ -1605,14 +1672,35 @@ static int RGF_SamplerSpan (const SDL_GPUTextureSamplerBinding *want, int n,
 	return lo < 0 ? 0 : hi - lo + 1;
 }
 
-static void RGF_Replay (SDL_GPURenderPass *pass)
+/* The descriptors SDL's D3D12 driver copies for draw `d` (#617): a stage's
+ * samplers, each a sampler and a texture view, whenever its pipeline is
+ * bound or a sampler bind changed a slot (`vs`, `fs`), and its storage
+ * textures and buffers, counted at every draw, which only overstates. */
+static void RGF_DrawDescriptors (const rgdraw_t *d, qboolean vs, qboolean fs, Uint32 *samplers,
+				 Uint32 *views)
 {
+	*samplers = (Uint32) ((vs ? d->nvs : 0) + (fs ? d->nfs : 0));
+	*views = *samplers + d->nvrot + d->nfrot + d->nvssbo + d->nfssbo;
+}
+
+/* Replay the segment's draws into `*passp`.  A draw that would pass the
+ * command buffer's descriptor budget (#617) ends the pass, splits the
+ * command buffer, and goes on in a new pass on the same targets, loading
+ * what the first drew (`ct` and `ds` are the pass's, their clears already
+ * done); everything the pass had bound is bound again.  `*passp` is the
+ * pass open at the end, NULL when a new one could not begin, the draws left
+ * dropped and counted. */
+static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, Uint32 nct,
+			SDL_GPUDepthStencilTargetInfo *ds)
+{
+	SDL_GPURenderPass	*pass = *passp;
 	SDL_GPUGraphicsPipeline	*pipe = NULL;
 	Uint32			pushed[2][RG_MAX_STAGE_UBOS];
 	qboolean		have_vp = false, have_sc = false;
 	SDL_GPUViewport		vp;
 	SDL_Rect		sc;
-	int			i, k, ref = -1, first, n;
+	int			i, k, ref = -1, first, n, vfirst, vn;
+	Uint32			nsamp, nview;
 	/* what this pass has bound, per stage (RGF_SamplerSpan) */
 	SDL_GPUTextureSamplerBinding	bound_vs[RG_MAX_STAGE_SAMPLERS], bound_fs[RG_MAX_STAGE_SAMPLERS];
 
@@ -1624,6 +1712,35 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 		const rgdraw_t		*d = &rgf_draws[i];
 		SDL_GPUBufferBinding	vb[RG_MAX_VBUFS];
 
+		vn = RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &vfirst);
+		n = RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first);
+		RGF_DrawDescriptors (d, d->pipe != pipe || vn > 0, d->pipe != pipe || n > 0, &nsamp, &nview);
+		if (!RGF_DescFits (nsamp, nview))
+		{
+			SDL_EndGPURenderPass (pass);
+			for (k = 0; k < (int) nct; k++)
+				ct[k].load_op = SDL_GPU_LOADOP_LOAD;
+			if (ds)
+				ds->load_op = ds->stencil_load_op = SDL_GPU_LOADOP_LOAD;
+			pass = RGF_DescSplit () ? SDL_BeginGPURenderPass (rgf_cmd, nct ? ct : NULL, nct, ds) : NULL;
+			if (!pass)
+			{
+				RGF_Warn ("SDL_GPU: no render pass after a descriptor split (%s)\n", SDL_GetError ());
+				rgf_dropped += (unsigned long) (rgf_numdraws - i);
+				break;
+			}
+			/* a new command buffer: nothing bound, nothing pushed */
+			pipe = NULL;
+			have_vp = have_sc = false;
+			ref = -1;
+			memset (pushed, 0xFF, sizeof(pushed));
+			memset (bound_vs, 0, sizeof(bound_vs));
+			memset (bound_fs, 0, sizeof(bound_fs));
+			vn = RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &vfirst);
+			n = RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first);
+			RGF_DrawDescriptors (d, true, true, &nsamp, &nview);
+			RGF_DescFits (nsamp, nview);
+		}
 		if (d->pipe != pipe)
 		{
 			SDL_BindGPUGraphicsPipeline (pass, d->pipe);
@@ -1658,9 +1775,9 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 			else
 				SDL_PushGPUFragmentUniformData (rgf_cmd, p->slot, rgf_uarena + p->ofs, p->len);
 		}
-		if ((n = RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &first)) > 0)
-			SDL_BindGPUVertexSamplers (pass, (Uint32) first, d->vs + first, (Uint32) n);
-		if ((n = RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first)) > 0)
+		if (vn > 0)
+			SDL_BindGPUVertexSamplers (pass, (Uint32) vfirst, d->vs + vfirst, (Uint32) vn);
+		if (n > 0)
 			SDL_BindGPUFragmentSamplers (pass, (Uint32) first, d->fs + first, (Uint32) n);
 		if (d->nvrot)
 			SDL_BindGPUVertexStorageTextures (pass, 0, d->vrot, d->nvrot);
@@ -1709,6 +1826,7 @@ static void RGF_Replay (SDL_GPURenderPass *pass)
 		else
 			SDL_DrawGPUPrimitives (pass, d->count, d->instances, d->first_vertex, 0);
 	}
+	*passp = pass;
 }
 
 /* End the open segment: copy pass, then (in a frame) its render pass. */
@@ -1813,8 +1931,9 @@ static void RGF_EndSegment (void)
 						       (Uint32) rgf_tgt.ncolor, rgf_tgt.depth ? &ds : NULL);
 			if (pass)
 			{
-				RGF_Replay (pass);
-				SDL_EndGPURenderPass (pass);
+				RGF_Replay (&pass, ct, (Uint32) rgf_tgt.ncolor, rgf_tgt.depth ? &ds : NULL);
+				if (pass)
+					SDL_EndGPURenderPass (pass);
 			}
 			if (rgf_fbo == 0)
 				rgf_cleared = true;
@@ -1879,6 +1998,9 @@ SDL_GPUCommandBuffer *RG_Frame_Break (void)
 	if (!rgf_active)
 		return NULL;
 	RGF_EndSegment ();
+	/* SDL_BlitGPUTexture draws with one sampler (#617) */
+	if (rgf_cmd && !RGF_DescRoom (1, 1))
+		return NULL;
 	return rgf_cmd;
 }
 
@@ -2356,7 +2478,8 @@ qboolean RG_Frame_ComputeBinding (void)
 	return rgf_compute_bind;
 }
 
-SDL_GPUCommandBuffer *RG_Frame_ComputeBegin (qboolean touches_target, qboolean samples)
+SDL_GPUCommandBuffer *RG_Frame_ComputeBegin (qboolean touches_target, qboolean samples,
+					    Uint32 samplers, Uint32 views)
 {
 	rgf_comp_t0 = SDL_GetTicksNS ();
 	rgf_comp_mid0 = rgf_frame_mid_ns;
@@ -2375,7 +2498,7 @@ SDL_GPUCommandBuffer *RG_Frame_ComputeBegin (qboolean touches_target, qboolean s
 	 * and SSAO's five passes still do, and pay this. */
 	if (samples && !RGF_SubmitMidFrame ())
 		return NULL;
-	if (!RGF_EnsureCmd ())
+	if (!RGF_DescRoom (samplers, views))
 		return NULL;
 	rgf_compute_bind = true;
 	return rgf_cmd;
@@ -2512,6 +2635,10 @@ void RG_Frame_End (qboolean show)
 		rgf_tgt_ok = ok;
 		rgf_tgt_dirty = true;
 	}
+	/* the present's blit (#617), split for before the swapchain texture is
+	 * acquired: it belongs to the command buffer that acquires it */
+	if (show && !RGF_DescRoom (1, 1))
+		show = false;
 	if (show && rg_headless)
 		swap = RGF_HeadlessTarget (&sw, &sh);
 	else if (show)
@@ -2557,6 +2684,9 @@ void RG_Frame_End (qboolean show)
 	rgf_last_cpasses = rgf_frame_cpasses;
 	rgf_last_reads = rgf_frame_reads;
 	rgf_last_waits = rgf_frame_waits;
+	rgf_last_splits = rgf_frame_splits;
+	rgf_last_desc_peak[0] = rgf_frame_desc_peak[0];
+	rgf_last_desc_peak[1] = rgf_frame_desc_peak[1];
 	rgf_last_indirect = rgf_frame_indirect;
 	rgf_last_areads = rgf_frame_areads;
 	rgf_last_depthonly = rgf_frame_depthonly;
@@ -2877,6 +3007,10 @@ void RG_Frame_Status (void)
 	Con_Printf ("[RENDERER] SDL_GPU compute last frame: %d passes, %d readbacks, %d fence waits; "
 		    "since boot %lu passes, %lu readbacks, %lu fence waits\n",
 		    rgf_last_cpasses, rgf_last_reads, rgf_last_waits, rgf_cpasses, rgf_reads, rgf_waits);
+	Con_Printf ("[RENDERER] SDL_GPU descriptors last frame: at most %u samplers and %u views in one "
+		    "command buffer (cap %u and %u, 0 none), %d descriptor splits; since boot %lu (#617)\n",
+		    (unsigned int) rgf_last_desc_peak[0], (unsigned int) rgf_last_desc_peak[1],
+		    (unsigned int) rgf_desc_cap[0], (unsigned int) rgf_desc_cap[1], rgf_last_splits, rgf_splits);
 	Con_Printf ("[RENDERER] SDL_GPU last frame: %d indirect draws, %lu dispatches dropped, %d "
 		    "asynchronous readbacks asked; asynchronous readbacks since boot %lu asked, %lu "
 		    "collected, %lu refused, %lu failed, %lu discarded, %lu never collected\n",

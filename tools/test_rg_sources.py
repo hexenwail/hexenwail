@@ -5202,7 +5202,7 @@ def check_compute(root):
 # this order inside RG_DispatchCompute.
 COMPUTE_DISPATCH_ORDER = (
     "samples|=RG_Res_UnitHolds(st->samplers[i].unit,(rg_textype_t)st->samplers[i].type);",
-    "cmd=RG_Frame_ComputeBegin(target,samples);",
+    "cmd=RG_Frame_ComputeBegin(target,samples,(Uint32)st->num_samplers,(Uint32)(st->num_images+st->num_rwssbos+st->num_samplers+st->num_rotex+st->num_ssbos));",
     "if(!RGC_Bind(st,cover,img,rw,smp,ro,rot,sc,&nsc))",
     "for(i=0;i<nsc;i++){if(!sc[i].preload)continue;copy=SDL_BeginGPUCopyPass(cmd);",
     "SDL_CopyGPUTextureToTexture(copy,&sc[i].home,&sc[i].scratch,sc[i].size[0],sc[i].size[1],sc[i].size[2],false);",
@@ -6165,7 +6165,7 @@ COMPUTE_WAIT_PINS = (
      "whole texture to the read layout when it is bound"),
     ("engine/h2shared/rg_compute.c", "RG_DispatchCompute",
      "for(i=0;i<st->num_rotex;i++)target|=RG_Res_UnitIsTarget(st->rotex[i].unit,(rg_textype_t)st->rotex[i].type);"
-     "cmd=RG_Frame_ComputeBegin(target,samples);",
+     "cmd=RG_Frame_ComputeBegin(target,samples,(Uint32)st->num_samplers,(Uint32)(st->num_images+st->num_rwssbos+st->num_samplers+st->num_rotex+st->num_ssbos));",
      "a read-only storage texture ends the segment that draws into it, and is no sample: SDL's barrier into "
      "its layout has the compute stage in its second scope, so it takes no wait"),
     ("engine/h2shared/rg_resource.c", "RG_Res_StorageRead",
@@ -6268,7 +6268,7 @@ def check_compute_waits(root):
     if b is not None:
         sb = squash(b)
         i = sb.find("for(i=0;i<st->num_rotex;i++)target|=")
-        j = sb.find("cmd=RG_Frame_ComputeBegin(target,samples);")
+        j = sb.find("cmd=RG_Frame_ComputeBegin(target,samples,(Uint32)st->num_samplers,(Uint32)(st->num_images+st->num_rwssbos+st->num_samplers+st->num_rotex+st->num_ssbos));")
         if i >= 0 and j > i and "samples" in sb[i:j]:
             fail("engine/h2shared/rg_compute.c: RG_DispatchCompute must not count a read-only storage texture "
                  "as a sample -- it would wait for nothing (#340 P5f)")

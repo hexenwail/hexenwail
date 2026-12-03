@@ -690,8 +690,12 @@ qboolean RG_Frame_TargetHolds (const SDL_GPUTexture *tex);
  * framebuffer is still the one bound). */
 qboolean RG_Frame_ComputeBinding (void);
 /* End the open segment and hand back the frame's command buffer, for a blit
- * or a copy between passes; NULL outside a frame or on a device failure. */
+ * or a copy between passes; NULL outside a frame or on a device failure.
+ * Room is kept in it for one blit's descriptors (#617). */
 SDL_GPUCommandBuffer *RG_Frame_Break (void);
+/* The most sampler and view descriptors one command buffer may bind, 0 for
+ * no limit: D3D12's per-command-buffer heaps, or gpu_descbudget (#617). */
+void	RG_DescriptorCaps (Uint32 *samplers, Uint32 *views);
 /* rg_target.c resolved a multisampled colour target into a 1x one, in a
  * render pass of its own after RG_Frame_Break (#340 P6d): counted per frame
  * for renderer_status. */
@@ -708,7 +712,10 @@ void	RG_Frame_CountResolve (void);
 /* `samples`: the dispatch reads a texture through a sampler, so what the
  * command buffer has recorded is submitted and waited on first (SDL 3.4.12
  * syncs a texture's return to SAMPLER for the graphics stages only). */
-SDL_GPUCommandBuffer *RG_Frame_ComputeBegin (qboolean touches_target, qboolean samples);
+/* `samplers` and `views`: the descriptors the dispatch binds, held to the
+ * command buffer's budget (RG_DescriptorCaps, #617) like a draw's. */
+SDL_GPUCommandBuffer *RG_Frame_ComputeBegin (qboolean touches_target, qboolean samples,
+					    Uint32 samplers, Uint32 views);
 void	RG_Frame_ComputeEnd (qboolean dispatched);
 /* The zeroed storage stand-in, for a slot with nothing bound. */
 SDL_GPUBuffer *RG_Frame_Standin (void);

@@ -648,6 +648,13 @@ jobs:
       - name: SDL_GPU multi-draw runs
         run: python3 tools/test_rg_multidraw.py
 
+      # The replay and the descriptor budget, lifted from rg_frame.c against
+      # a model of SDL 3.4.12's D3D12 heaps: a command buffer is split before
+      # it would write past them, and every draw after a split has its own
+      # state (#617).
+      - name: SDL_GPU D3D12 descriptor budget
+        run: python3 tools/test_rg_descriptor_budget.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all
