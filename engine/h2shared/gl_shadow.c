@@ -81,8 +81,8 @@
  * EF_ROTATE): it is keyed by origin, so its shadow keeps the angle it was
  * drawn at.  A model the view does not draw this frame (behind the camera)
  * still casts, but its lerp state is not advanced, so its shadow steps from
- * pose to pose.  The pass keeps far sides, so an open, one-sided mesh casts
- * only from the side whose faces turn away from the light.  Redraws are budgeted at
+ * pose to pose.  The alias pass keeps far sides only, so an open, one-sided
+ * mesh casts only from the side whose faces turn away from the light.  Redraws are budgeted at
  * r_shadow_updates a frame, most important light first; a light over budget
  * keeps its stale map if it has one -- read from the origin it was drawn from,
  * so it is late, not wrong (dlshadow.inc) -- and goes unshadowed for a frame
@@ -197,9 +197,12 @@ cvar_t	r_shadow_casters = {"r_shadow_casters", "1", CVAR_ARCHIVE};
 /* Constant part of the receiver bias, in units (dlshadow.inc). */
 #define SH_BIAS		1.0f
 /* How far a receiver's lookup moves off its surface, in texels' width at its
- * distance, where the light grazes it (dlshadow.inc's DlShadowFactor): two,
- * to clear the 2x2 a PCF lookup reads. */
+ * distance times r_shadow_bias, where the light grazes it (dlshadow.inc's
+ * DlShadowFactor): two, to clear the 2x2 a PCF lookup reads.  Never more
+ * than SH_NORMAL_OFFSET_MAX units, dlshadow.inc's DLSHADOW_NORMAL_OFFSET_MAX:
+ * a floor's lookup moved that far up skips a curb that high. */
 #define SH_NORMAL_OFFSET	2.0f
+#define SH_NORMAL_OFFSET_MAX	4.0f
 /* Constant part of an alias caster's push along the light ray, in units
  * (sshadow_alias_vert); its per-distance part is the receivers' one. */
 #define SH_ALIAS_PUSH	2.0f
@@ -1610,7 +1613,7 @@ static void SH_Select (void)
 		sh_block.params[0] = 1.0f;
 		sh_block.params[1] = SH_BIAS;
 		sh_block.params[2] = r_shadow_bias.value * 2.0f / (float)sh_res;
-		sh_block.params[3] = SH_NORMAL_OFFSET * 2.0f / (float)sh_res;
+		sh_block.params[3] = SH_NORMAL_OFFSET * r_shadow_bias.value * 2.0f / (float)sh_res;
 	}
 }
 
