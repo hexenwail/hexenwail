@@ -1,0 +1,39 @@
+name: macOS arm64
+
+# The macOS jobs in ci.yml run on Intel (macos-15-intel): GitHub's arm64 pool
+# (macos-latest) left them unacquired for capacity on every master run of
+# 2026-11-30, and a job cancelled that way turned the whole CI run red even
+# with continue-on-error.  Apple silicon still has its own ABI -- the variadic
+# fcntl declaration in engine/rust/src/net_udp_hw.rs is one arm64 caught --
+# so the transport fixture runs here too: nightly and on demand, in its own
+# workflow, where a capacity cancellation marks nothing on master red.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64-transport:
+    name: macOS arm64 transport fixture
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      # As ci.yml's macos-transport: the pinned toolchain, and a watchdog
+      # for the harness (macOS has no /usr/bin/timeout).
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          rustc --version
+      - name: Ensure a watchdog for the harness
+        run: command -v timeout >/dev/null || command -v gtimeout >/dev/null || brew install coreutils
+      - name: Hexen II transport differential fixture
+        run: bash scripts/check-rust-net-h2-fixture.sh
