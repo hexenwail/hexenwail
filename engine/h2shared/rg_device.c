@@ -65,6 +65,12 @@ static cvar_t	gpu_debug = {"gpu_debug", "0", CVAR_NONE};
 /* The colour P0 clears the swapchain to: "r g b", 0..1.  Distinctive on
  * purpose, so a frame grab shows at once whether SDL_GPU presented it. */
 static cvar_t	gpu_clearcolor = {"gpu_clearcolor", "0.25 0.5 0.75", CVAR_NONE};
+/* How many sampler and view descriptors one command buffer may bind before
+ * it is submitted and a new one taken (RG_DescriptorCaps, #617).  0: what the
+ * driver needs, which only D3D12 has; N > 0: N of each on every driver, so
+ * the split path can be exercised under Vulkan; -1: never split, as before
+ * #617.  Test-only: not archived, not in any menu. */
+static cvar_t	gpu_descbudget = {"gpu_descbudget", "0", CVAR_NONE};
 
 static void RG_ClearColor_f (cvar_t *var)
 {
@@ -207,6 +213,7 @@ void RG_Init (void)
 	Cvar_RegisterVariable (&gpu_allow_software);
 	Cvar_RegisterVariable (&gpu_debug);
 	Cvar_RegisterVariable (&gpu_clearcolor);
+	Cvar_RegisterVariable (&gpu_descbudget);
 	Cvar_SetCallback (&gpu_clearcolor, RG_ClearColor_f);
 	CFG_ReadCvarOverrides (early, (int)(sizeof(early) / sizeof(early[0])));
 	CFG_ReadCvars (renderer, 1);
@@ -475,6 +482,36 @@ int RG_MaxTextureSize (void)
 	if (!strcmp (d, "vulkan") && rg_vk_max2d >= 4096)
 		return rg_vk_max2d < 16384 ? rg_vk_max2d : 16384;
 	return 4096;
+}
+
+/* SDL 3.4.12's D3D12 driver gives each command buffer one shader-visible
+ * sampler heap of 2048 descriptors and one view heap of 65536
+ * (SAMPLER_GPU_DESCRIPTOR_COUNT, VIEW_GPU_DESCRIPTOR_COUNT in
+ * SDL_gpu_d3d12.c), and copies a draw's descriptors into them with no check
+ * that the run fits: D3D12_INTERNAL_WriteGPUDescriptors takes fresh heaps
+ * only when the index is already at the end, so a 3-sampler bind at index
+ * 2047 writes two descriptors past the heap.  Under vkd3d that reads what
+ * follows the heap as a descriptor: #617's crash on courtyard's 6,000-draw
+ * frame.  On a native driver it is the same out-of-bounds write.  Even a
+ * clean swap is wrong, since SetDescriptorHeaps strands every table set into
+ * the old heaps that the draw does not rebind.  So a command buffer is kept
+ * under both and SDL never reaches its swap (rg_frame.c RGF_DescFits).
+ * Vulkan allocates descriptor sets from pools that grow: no cap. */
+#define RG_D3D12_SAMPLER_HEAP	2048
+#define RG_D3D12_VIEW_HEAP	65536
+
+void RG_DescriptorCaps (Uint32 *samplers, Uint32 *views)
+{
+	int	b = gpu_descbudget.integer;
+
+	*samplers = *views = 0;
+	if (b > 0)
+		*samplers = *views = (Uint32) b;
+	else if (b == 0 && !strcmp (RG_DriverName (), "direct3d12"))
+	{
+		*samplers = RG_D3D12_SAMPLER_HEAP;
+		*views = RG_D3D12_VIEW_HEAP;
+	}
 }
 
 SDL_GPUSampleCount RG_SampleCount (int samples)
