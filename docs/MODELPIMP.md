@@ -48,26 +48,20 @@ flames.
 `glow_color` is taken as 0..1 unless any component exceeds 1, in which case it
 is treated as 0..255 and divided down. All-zero keeps the model's own colours.
 
-A colour given without spawnflag 4 or 8 auto-enables the orb, because older QC
-(SoT's `obj_evileyes`) calls `pimpmodel` with just a colour and expects one —
-**but only on entities that set none of the r15 reach flags (16, 32, 64).**
+A colour on its own grants nothing. It tints the orb of spawnflag 4 and the
+light of spawnflag 8; with neither set it is unused. **The orb comes from
+spawnflag 4 and nowhere else.**
 
-That inference cannot simply be deleted: 40 of the 151 `misc_modelpimp`
-entities shipped across Storm over Thyrion and Wheel of Karma depend on it,
-almost all of them spinning puzzle keys and items that set `glow_color`,
-`health` and `style` but never spawnflag 4. Requiring bit 4 unconditionally
-puts every one of them out.
-
-It is equally wrong for anyone writing against this document, where spawnflag 4
-is the thing that grants the orb. So the two populations are split by the one
-signal that separates them: no content written before 0.8.0-beta.r15 can set
-16, 32 or 64. **Touch any reach flag and the strict contract applies — the orb
-comes from spawnflag 4 and nowhere else.** Set no reach flag and the legacy
-inference stands.
-
-If you want a cast light whose colour is not also an orb, set the reach flag
-you need (or 16, which is a no-op for a lone entity) and the colour will be
-left to the light.
+Until #277 a colour without 4 or 8 turned the orb on by inference, unless the
+entity set one of the r15 reach bits (16, 32, 64). That was justified by
+Storm over Thyrion's 40 `misc_modelpimp`s with spawnflags 0 or 1 and a colour,
+mostly spinning puzzle keys, on the theory that they relied on it for an orb.
+They did not: Inky's own `PimpModel` (the reference implementation, in
+Shanjaq's uhexen2) set `EF_GLOW` for bit 4 only and cleared it otherwise, so
+those keys never had an orb in the engine they were made for. The inference
+gave them one, and gave one to every new map's controller that carried a
+colour for no reason the mapper could see; that was the field report ("glow on
+the model even though the spawnflag 4 is off").
 
 ## Spawnflags
 
@@ -78,12 +72,12 @@ left to the light.
 | 4 | Glow orb | `EF_GLOW` — additive sprite at the entity, coloured by `glow_color` |
 | 8 | Cast light | `EF_ILLUMINATE` — allocate a dynamic light at the entity |
 | 16 | Self only | keep glow and cast light on this entity instead of sharing; with 4, **one orb, here**, and with 8, **one light, here**: at the controller's origin (see [below](#the-controller-is-never-drawn)) |
-| 32 | Share motion | give siblings the spin and float as well |
+| 32 | Share motion | accepted, no effect: spin and float are always shared (#277) |
 | 64 | No dynamic light | grant `XF_NO_DLIGHT`; cast no dlight at all |
 
 Bits 1–8 are Inky's originals. 16, 32 and 64 were added in 0.8.0-beta.r15 and
-are **off by default**, so a map written against the original four behaves
-exactly as it did.
+are **off by default**. 32 has had no effect since #277, when spin and float
+became shared on every controller.
 
 ## Reach: who else is affected
 
@@ -98,20 +92,26 @@ travels:
   the map using that model file is affected**, including plain `misc_model`s
   the mapper never flagged, and including ones spawned later.
 
-By default the split is asymmetric:
-
-| Effect | Default reach | Override |
+| Effect | Reach | Override |
 |---|---|---|
 | `EF_GLOW`, `EF_ILLUMINATE`, `XF_NO_DLIGHT` | **shared** | spawnflag 16 keeps them per-entity |
-| `EF_SPIN`, `EF_FLOAT` | **per-entity** | spawnflag 32 shares them |
+| `EF_SPIN`, `EF_FLOAT` | **shared** | none: 16 does not apply to motion |
 | `flags` (trail / transparency) | shared, plus a per-entity layer when non-zero | — |
 
-The asymmetry is deliberate, not an oversight. SoT-style mods place one hidden
-`misc_modelpimp` specifically to light every map-placed prop sharing a model —
+Sharing is the default because the controller is never drawn (see
+[below](#the-controller-is-never-drawn)): what a mapper sees is the other
+entities using the model. SoT-style mods place one hidden `misc_modelpimp`
+specifically to light, spin or bob every map-placed prop sharing a model —
 demo1's intro has six display items each casting from its own position, driven
-by one controller per model. Flipping the rule would break that. But it is also
-exactly backwards for a mapper who wants a single glowing prop among many, or a
-set of siblings that all spin, which is why 16 and 32 exist.
+by one controller per model. Inky's `PimpModel` wrote every effect to the
+model, and this is the same rule. Spawnflag 16 exists for the mapper who wants
+a single glowing prop among many.
+
+Until #277, spin and float stayed on the controller unless spawnflag 32 was
+set. Since the controller is `EF_NODRAW`, that made spawnflag 1 and 2 do
+nothing on any map: the "ignores the spin spawnflag" half of the report. They
+are shared even with 16, because a 4 + 16 controller placed on the prop it
+lights still means for that prop to turn.
 
 Two consequences worth knowing:
 
@@ -144,7 +144,7 @@ the same reason. Now:
 | 8 | — | on every entity sharing the model, each from its own origin, as before; **none** at the controller |
 | 8 + 16 | — | **one light, here**: exactly one, at the controller's origin plus `view_ofs`, with its `glow_color`, `max_health` (radius) and `style` |
 | 8 + 16 + 64 | — | none (`XF_NO_DLIGHT`) |
-| neither 4 nor 8, a colour, no reach flag | inferred orb, shared, as before (#277) | — |
+| neither 4 nor 8, with a colour | **none** (no inference since #277) | — |
 
 `PF_pimpmodel` records the controller's origin and model in its override and
 registers it; `R_DrawAllGlows` draws every registered self-only orb after the
@@ -317,11 +317,16 @@ That gives two things to enumerate before adding a spawnflag bit:
    passing 0, 4, 8 or 12.
 
 Neither set touches bits 16, 32 or 64, which is why r15 changed nothing that
-shipped, and why using one of those bits is a safe signal that a map was
-written against r15 or later — the discriminator the orb inference above relies
-on. Re-running the enumeration today over both mods' `.bsp` files gives 151
+shipped. Re-running the enumeration today over both mods' `.bsp` files gives 151
 `misc_modelpimp` entities with spawnflags 0, 1, 4, 5, 8, 12, 13, 29, 1796 and
 3332; the single entity carrying a reach bit is sf=29 (`1|4|8|16`) in
-`karma2/testmod_mathuz.bsp`, which sets bit 4 as well and so is unaffected. Note that 1796 and 3332 do carry high bits — 256, 512, 1024 and 2048 —
+`karma2/testmod_mathuz.bsp`.
+
+#277 changed shipped content on purpose, toward Inky's reference: the 40
+controllers with spawnflags 0 or 1 and a colour lose the inferred orb (33 of
+them puzzle keys), and the 51 with bit 1 (43 of them puzzle keys; none sets
+bit 2) now spin their props.
+`tools/test_modelpimp_spawnflags.py` pins the rule for all 128 spawnflag
+values. Note that 1796 and 3332 do carry high bits — 256, 512, 1024 and 2048 —
 that the engine currently never tests, and so silently ignores. A future
 spawnflag must not claim one of those.
