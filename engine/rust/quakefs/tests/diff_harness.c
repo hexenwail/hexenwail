@@ -63,6 +63,8 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <strings.h>
+#include <time.h>
 #include <setjmp.h>
 #include "sys.h"
 #include "miniz.h"
@@ -1149,6 +1151,311 @@ static void scenario_fatal_gamedir(void)
 	step("fatal-gamedir: returned");
 }
 
+/*----------------------------------------------------------------------------
+ * case-path: the loose-file case fallback, FS_ResolveCasePath
+ *
+ * The C arm runs quakefs.c's own walk, which opens and reads every directory
+ * on every lookup; the Rust arm runs quakefs_variadic.c's, which keeps each
+ * directory's listing and re-stats it on use.  So this case is the cache held
+ * to the uncached original byte for byte, through the API the engine uses
+ * (FS_OpenFile_Silent across the searchpaths, FS_FileInGamedir), and its
+ * check()s pin the absolute answers on top: exact hit, a case mismatch at
+ * every depth, misses, case twins, and a file created, a file deleted, a
+ * directory renamed and two directories swapped after their listings were
+ * kept.  The checks hold each answer to the path it must resolve to, and the
+ * trace also records the bytes (each file holds the path it was created at).
+ *
+ * opendir is wrapped (-Wl,--wrap=opendir in run_diff_harness.sh) so the Rust
+ * arm can also check that a settled listing is reused -- zero opendirs on a
+ * repeat -- and that a just-changed one is not.
+ * The counts themselves differ between the arms, so they stay out of the trace.
+ *--------------------------------------------------------------------------*/
+
+/* The checks on those counts run in both arms -- the check count is in the
+ * trace -- and are vacuous in the C arm, which re-reads by design. */
+#ifdef IMPL_C_ARM
+#define CASE_CACHED 0
+#else
+#define CASE_CACHED 1
+#endif
+
+static int opendir_calls;
+DIR *__real_opendir(const char *name);
+DIR *__wrap_opendir(const char *name)
+{
+	opendir_calls++;
+	return __real_opendir(name);
+}
+
+/* time() is wrapped too (-Wl,--wrap=time), so the case can step the clock
+ * back the way an NTP step or a snapshot restore would, with nothing
+ * test-only in the shipping code.  Zero except in that phase. */
+static time_t clock_offset;
+time_t __real_time(time_t *t);
+time_t __wrap_time(time_t *t)
+{
+	time_t now = __real_time(NULL) + clock_offset;
+
+	if (t)
+		*t = now;
+	return now;
+}
+
+static char case_top[512];
+
+static void case_mkdir(const char *rel)
+{
+	char p[700];
+
+	snprintf(p, sizeof p, "%s/%s", case_top, rel);
+	if (mkdir(p, 0755) != 0) {
+		fprintf(stderr, "harness: cannot mkdir %s\n", p);
+		exit(2);
+	}
+}
+
+static void case_file(const char *rel)
+{
+	char p[700];
+	char body[256];
+
+	snprintf(p, sizeof p, "%s/%s", case_top, rel);
+	snprintf(body, sizeof body, "CaseTree/%s", rel);
+	write_bytes(p, body, strlen(body));
+}
+
+static void case_rename(const char *from, const char *to)
+{
+	char a[700], b[700];
+
+	snprintf(a, sizeof a, "%s/%s", case_top, from);
+	snprintf(b, sizeof b, "%s/%s", case_top, to);
+	if (rename(a, b) != 0) {
+		fprintf(stderr, "harness: cannot rename %s to %s\n", a, b);
+		exit(2);
+	}
+}
+
+/* One lookup across the searchpaths.  want is the path the file must come from,
+ * relative to the gamedir, or NULL for a miss. */
+static void case_lookup(const char *name, const char *want)
+{
+	FILE *f = NULL;
+	unsigned int path_id = 0;
+	char buf[256];
+	long len;
+	size_t k = 0;
+
+	call(name);
+	len = FS_OpenFile_Silent(name, &f, &path_id);
+	rec_long(len);
+	buf[0] = 0;
+	if (f) {
+		k = fread(buf, 1, sizeof buf - 1, f);
+		buf[k] = 0;
+		fclose(f);
+		rec_str(buf);
+		rec_str(FS_LastFileSource());
+		rec_int((int)path_id);
+	} else {
+		rec_int(-1);
+	}
+	if (want) {
+		/* by path, since a renamed file still holds its old name */
+		const char *src = f ? FS_LastFileSource() : "(miss)";
+		size_t sl = strlen(src), wl = strlen(want);
+		check(f && sl > wl && src[sl - wl - 1] == '/'
+				&& !strcmp(src + sl - wl, want),
+			"case-path: %s gave %s, want .../%s", name, src, want);
+	} else
+		check(!f && len < 0, "case-path: %s should miss, gave %s",
+			name, buf);
+}
+
+/* What the walk calls the answer for a case twin: the first entry readdir
+ * yields that strcasecmp-matches.  Read here with the harness's own readdir,
+ * so the expectation does not come from either implementation. */
+static void case_first_twin(const char *dirrel, const char *name, char *out,
+	size_t n)
+{
+	char p[700];
+	DIR *d;
+	struct dirent *e;
+
+	snprintf(p, sizeof p, "%s/%s", case_top, dirrel);
+	out[0] = 0;
+	d = __real_opendir(p);
+	if (!d)
+		return;
+	while ((e = readdir(d)) != NULL) {
+		if (!strcasecmp(e->d_name, name)) {
+			snprintf(out, n, "CaseTree/%s/%s", dirrel, e->d_name);
+			break;
+		}
+	}
+	closedir(d);
+}
+
+/* Every settled lookup of phase 1, as a list so it can be repeated. */
+static const char *const case_settled[][2] = {
+	{ "CaseTree/SubDir/File.TXT", "CaseTree/SubDir/File.TXT" },	/* exact */
+	{ "casetree/SubDir/File.TXT", "CaseTree/SubDir/File.TXT" },	/* depth 1 */
+	{ "CaseTree/subdir/File.TXT", "CaseTree/SubDir/File.TXT" },	/* depth 2 */
+	{ "CaseTree/SubDir/file.txt", "CaseTree/SubDir/File.TXT" },	/* depth 3 */
+	{ "CASETREE/SUBDIR/FILE.TXT", "CaseTree/SubDir/File.TXT" },	/* all */
+	{ "casetree/subdir/nope.txt", NULL },				/* missing file */
+	{ "nosuchtree/file.txt", NULL },				/* missing dir */
+	{ "casetree/plain.dat/x", NULL },	/* a file used as a directory */
+	{ "casetree//subdir/file.txt", NULL },	/* empty component */
+	{ "casetree/later.txt", NULL },		/* created in phase 2 */
+	{ "casetree/subdir/gone.txt", "CaseTree/SubDir/Gone.Txt" },
+	{ "casetree/movedir/moved.txt", "CaseTree/MoveDir/Moved.txt" },
+	{ "casetree/alpha/a.txt", "CaseTree/Alpha/a.txt" },
+	{ "casetree/alpha/b.txt", NULL },
+	{ "casetree/beta/b.txt", "CaseTree/Beta/b.txt" },
+};
+#define CASE_SETTLED (int)(sizeof case_settled / sizeof case_settled[0])
+
+static void scenario_case_path(void)
+{
+	char twin[300];
+	time_t made;
+	int i, before;
+
+	parms_init();
+	FS_Init();
+
+	snprintf(case_top, sizeof case_top, "%s/data1/CaseTree", user);
+	mkdir(case_top, 0755);
+	case_mkdir("SubDir");
+	case_mkdir("MoveDir");
+	case_mkdir("Alpha");
+	case_mkdir("Beta");
+	case_file("SubDir/File.TXT");
+	case_file("SubDir/Gone.Txt");
+	case_file("Twin.txt");
+	case_file("TWIN.TXT");
+	case_file("Plain.dat");
+	case_file("MoveDir/Moved.txt");
+	case_file("Alpha/a.txt");
+	case_file("Beta/b.txt");
+
+	/* A listing is kept only once its directory's stamps are more than two
+	 * whole seconds behind the clock (the racy rule), so wait that out:
+	 * without it every lookup below would re-read, and the cache would be
+	 * untested.  Up to 3 s, the price of testing the kept path for real
+	 * rather than through a test-only clock. */
+	made = time(NULL);
+	while (time(NULL) < made + 3)
+		usleep(50 * 1000);
+
+	call("phase 1: settled tree");
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	case_first_twin(".", "twin.txt", twin, sizeof twin);
+	/* "./" in the expectation is the harness's join, not a path the engine
+	 * sees: strip it so it reads CaseTree/<name>. */
+	if (!strncmp(twin, "CaseTree/./", 11))
+		memmove(twin + 9, twin + 11, strlen(twin + 11) + 1);
+	check(twin[0] != 0, "case-path: the harness found no twin");
+	case_lookup("casetree/twin.txt", twin);
+	case_lookup("CASETREE/TWIN.txt", twin);
+	call("FS_FileInGamedir");
+	rec_int(FS_FileInGamedir("casetree/subdir/file.txt"));
+	rec_int(FS_FileInGamedir("casetree/subdir/nope.txt"));
+	check(FS_FileInGamedir("casetree/subdir/file.txt") == 1,
+		"case-path: FS_FileInGamedir missed a case-mismatched file");
+
+	call("phase 1 again");
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	case_lookup("casetree/twin.txt", twin);
+	check(!CASE_CACHED || opendir_calls == before,
+		"case-path: %d opendir calls repeating settled lookups, want 0",
+		opendir_calls - before);
+
+	/* The clock steps back an hour: every kept listing is void, since a
+	 * later change could now land on a kept stamp.  The first pass must
+	 * re-read; so must the second, because every stamp is in the stepped
+	 * clock's future and nothing can settle.  Once the clock is back, one
+	 * pass re-reads and the next is free again.  The answers are in the
+	 * trace throughout, so they still match the walk's. */
+	call("clock stepped back");
+	clock_offset = -3600;
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	check(!CASE_CACHED || opendir_calls > before,
+		"case-path: kept listings survived the clock stepping back");
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	check(!CASE_CACHED || opendir_calls > before,
+		"case-path: a listing settled against a stepped-back clock");
+	call("clock restored");
+	clock_offset = 0;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	before = opendir_calls;
+	for (i = 0; i < CASE_SETTLED; i++)
+		case_lookup(case_settled[i][0], case_settled[i][1]);
+	check(!CASE_CACHED || opendir_calls == before,
+		"case-path: %d opendir calls after the clock came back, want 0",
+		opendir_calls - before);
+
+	/* Phase 2: change what was kept.  The stamps were settled, so each change
+	 * moves them past the kept ones and the next use must re-read. */
+	call("phase 2: a file created after the listing was kept");
+	case_file("Later.TXT");
+	case_lookup("casetree/later.txt", "CaseTree/Later.TXT");
+	call("a file deleted after the listing was kept");
+	{
+		char p[700];
+		snprintf(p, sizeof p, "%s/SubDir/Gone.Txt", case_top);
+		unlink(p);
+	}
+	case_lookup("casetree/subdir/gone.txt", NULL);
+	call("a renamed directory");
+	case_rename("MoveDir", "OtherDir");
+	case_lookup("casetree/movedir/moved.txt", NULL);
+	case_lookup("casetree/otherdir/moved.txt", "CaseTree/OtherDir/Moved.txt");
+	/* Alpha's kept listing is keyed by its path; after the swap that path
+	 * names Beta's inode, which only st_ino can tell apart. */
+	call("two directories swapped");
+	case_rename("Alpha", "Swap");
+	case_rename("Beta", "Alpha");
+	case_rename("Swap", "Beta");
+	case_lookup("casetree/alpha/b.txt", "CaseTree/Alpha/b.txt");
+	case_lookup("casetree/alpha/a.txt", NULL);
+	case_lookup("casetree/beta/a.txt", "CaseTree/Beta/a.txt");
+	call("a case twin removed: the other one answers");
+	{
+		char p[700];
+		snprintf(p, sizeof p, "%s/%s", user, "data1/");
+		strncat(p, twin, sizeof p - strlen(p) - 1);
+		unlink(p);
+	}
+	case_lookup("casetree/twin.txt",
+		strcmp(twin, "CaseTree/Twin.txt") ? "CaseTree/Twin.txt"
+						  : "CaseTree/TWIN.TXT");
+
+	/* Phase 3: inside the racy window.  SubDir changed a moment ago, so its
+	 * listing is not kept, and a file created right after a lookup is found
+	 * at once -- even where the filesystem's stamp would not have moved. */
+	call("phase 3: created within the racy window");
+	case_lookup("casetree/subdir/quick1.txt", NULL);
+	case_file("SubDir/Quick1.TXT");
+	case_lookup("casetree/subdir/quick1.txt", "CaseTree/SubDir/Quick1.TXT");
+	case_file("SubDir/Quick2.txt");
+	case_lookup("casetree/subdir/QUICK2.TXT", "CaseTree/SubDir/Quick2.txt");
+	before = opendir_calls;
+	case_lookup("casetree/subdir/quick1.txt", "CaseTree/SubDir/Quick1.TXT");
+	check(!CASE_CACHED || opendir_calls > before,
+		"case-path: a just-changed directory was answered from a kept listing");
+	rec_getters();
+}
+
 /* The demo as a pk3 (#130), on a base of its own.  797 members is the demo
  * pak's count, so the archive is a whole Raven pak and FS_Init must say demo
  * and not modified; 796 is not, and anything beside it is a mod: the demo
@@ -1342,6 +1649,8 @@ int main(int argc, char **argv)
 		run_case("fatal-missing", scenario_fatal_missing);
 	if (!only || !strcmp(only, "fatal-gamedir"))
 		run_case("fatal-gamedir", scenario_fatal_gamedir);
+	if (!only || !strcmp(only, "case-path"))
+		run_case("case-path", scenario_case_path);
 	if (!only || !strcmp(only, "demo-pk3"))
 		run_case("demo-pk3", scenario_demo_pk3);
 	if (!only || !strcmp(only, "demo-pk3-mod"))

@@ -1097,6 +1097,8 @@ extern "C" {
         relpath: *const c_char,
         resolved: *mut c_char,
     ) -> c_int;
+    /// Drops FS_ResolveCasePath's directory-listing cache (same file).
+    pub fn QuakeFS_CaseCacheFlush();
 }
 
 //============================================================================
@@ -1970,6 +1972,10 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
 
     // flush all data, so it will be forced to reload
     Cache_Flush();
+    // The listings stay correct on their own (each use re-stats); this only
+    // frees the old game's directories, which are no longer searched.
+    #[cfg(not(windows))]
+    QuakeFS_CaseCacheFlush();
 
     // check for reserved gamedirs
     if q_strcasecmp(dir, c"hw".as_ptr()) == 0 {

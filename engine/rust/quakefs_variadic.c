@@ -64,8 +64,15 @@ FUNC_NORETURN void QuakeFS_TargetHostError (const char *fmt, ...)
 
 #ifndef PLATFORM_WINDOWS
 /* quakefs.c includes this itself for FS_ResolveCasePath; quakedef.h does not,
- * and struct dirent is what that function reads. */
+ * and struct dirent is what that function reads.  The rest are its listing
+ * cache's: stat for revalidation, time for the racy check, malloc/errno, and
+ * q_tolower, the fold q_strcasecmp uses. */
+#include "q_ctype.h"
 #include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
 #endif
 
 /* The Rust side's non-variadic helpers.  Declared rather than included: the
@@ -131,52 +138,438 @@ char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char
  * one component at a time, matching each against the directory's entries with
  * q_strcasecmp.  Only macOS and Windows have case-insensitive filesystems by
  * default, and Windows does not compile this, so in practice this is the
- * "user typed the wrong case on Linux" path. */
+ * "user typed the wrong case on Linux" path -- and the path every MISS takes,
+ * since the caller tries it whenever the exact-case name is absent.
+ *
+ * THE LISTING CACHE.  The C original opened and read the whole directory for
+ * every component of every lookup, and most lookups are misses: a texture is
+ * tried under several names and extensions in every searchpath.  Storm over
+ * Thyrion keeps 3,575 loose files in sot/textures, so each miss re-read that
+ * directory, and loading its courtyard spent ~31 s of 35 s in getdents64.
+ * Each directory is now read once and kept as a case-folded hash of its names.
+ *
+ * The answers are the walk's:
+ *  - Folding is q_strcasecmp itself (ASCII A-Z only), so two names share a
+ *    slot exactly when the walk would have called them equal.
+ *  - Names that differ only in case: the first one readdir yields wins, the
+ *    one the walk's early `break` stopped at.  Like the walk, this assumes
+ *    readdir lists an unchanged directory in the same order every time.
+ *  - A miss ("no entry in any case") comes from the same table.
+ *  - What the walk failed on still fails: a component that is a file
+ *    (ENOTDIR), an unreadable or vanished directory, an empty component; and a
+ *    component past MAX_QPATH-1 bytes is truncated the same way.
+ *  - No exact-case shortcut: "textures" existing does not mean readdir yields
+ *    it before "Textures", so every component goes through the table.
+ *
+ * INVALIDATION.  Every use stats the directory and keeps the listing only if
+ * st_dev, st_ino, st_mtim and st_ctim all still match.  Adding, removing or
+ * renaming an entry moves mtime and ctime; replacing the directory (renamed
+ * away, deleted and recreated, a symlink retargeted) moves dev/ino; ctime also
+ * catches chmod and a tool that puts mtime back afterwards (tar, rsync -t,
+ * cp -a), since ctime cannot be set.  A listing is kept only if both stamps
+ * were more than CASEDIR_RACY_SECS old when it was read (git's "racy" rule): a
+ * change landing in the same timestamp tick as the read would leave the stat
+ * unchanged, so a recently changed directory -- the userdir right after a
+ * screenshot or save -- is re-read on every use until it settles.  That covers
+ * timestamps as coarse as FAT's 2 s.
+ *
+ * The racy rule carries correctness, not just caution: on tmpfs about a third
+ * of the unlinks right after a rename left mtime and ctime unchanged, and ZFS
+ * left both unchanged on 19,410 of 20,000 back-to-back changes.  Shortening
+ * CASEDIR_RACY_SECS, or comparing stamps at less than second resolution, would
+ * keep stale listings.
+ *
+ * The rule assumes the clock only moves forward: a kept stamp is older than
+ * any stamp a later change can get.  An NTP step, a manual date change or a VM
+ * snapshot restore breaks that, so the newest time() seen is remembered, and
+ * a reading earlier than that flushes the whole cache.  Listings read after
+ * the flush are judged against the stepped-back clock, so a stamp from the
+ * "future" stays unsettled until the clock passes it.
+ *
+ * st_mtim/st_ctim are POSIX.1-2008 (st_*timespec on Apple).  The dormant
+ * OS/2, HP-UX, IRIX and SunOS arms of common/arch_def.h predate that and would
+ * not compile this; none is a build target.
+ *
+ * Where it can still be wrong, and the walk could not: a filesystem that does
+ * not move a directory's stamps when its entries change, one that serves stale
+ * attributes (NFS attribute caching, FUSE attr timeouts), and a file server
+ * whose clock runs far enough behind ours that a fresh change looks settled.
+ *
+ * MEMORY.  At most CASEDIR_MAXDIRS directories and CASEDIR_MAXBYTES bytes.  A
+ * listing that would cross either bound flushes the whole cache first: a game
+ * touches a few hundred directories, so a flush is a one-off re-read rather
+ * than thrash, and it needs no LRU bookkeeping.  A single directory over the
+ * byte bound answers its one lookup and is dropped.  QuakeFS_CaseCacheFlush
+ * frees everything; FS_Gamedir calls it, as the old game's directories are no
+ * longer searched.  The stat check alone keeps the answers right either way.
+ *
+ * When anything here fails (stat, an allocation) the component falls back to
+ * the walk itself, casedir_scan, so the cache can make a lookup slower but
+ * never different.
+ *
+ * Single-threaded, like the rest of the file layer: the engine's one other
+ * thread, host_async.c's save worker, copies with fopen and Sys_FindFirst and
+ * never resolves a path. */
+#define CASEDIR_BUCKETS		256
+#define CASEDIR_MAXDIRS		1024
+#define CASEDIR_MAXBYTES	(16 * 1024 * 1024)
+#define CASEDIR_RACY_SECS	2
+
+#if defined(__APPLE__)
+#define CASEDIR_MTIM(st)	((st)->st_mtimespec)
+#define CASEDIR_CTIM(st)	((st)->st_ctimespec)
+#else
+#define CASEDIR_MTIM(st)	((st)->st_mtim)
+#define CASEDIR_CTIM(st)	((st)->st_ctim)
+#endif
+
+typedef struct casedir_s
+{
+	struct casedir_s	*next;
+	unsigned int	pathhash;
+	dev_t		dev;
+	ino_t		ino;
+	struct timespec	mtim, ctim;
+	unsigned int	mask;		/* slot count - 1; a power of two */
+	unsigned int	*slots;		/* 1 + offset into names; 0 is empty */
+	char		*names;		/* every d_name, NUL-separated, in readdir order */
+	size_t		bytes;		/* what this listing charges CASEDIR_MAXBYTES */
+	char		path[1];	/* the directory, spelled as the walk built it */
+} casedir_t;
+
+static casedir_t	*casedir_table[CASEDIR_BUCKETS];
+static int		casedir_count;
+static size_t		casedir_bytes;
+static time_t		casedir_clock_high;	/* newest time() seen */
+
+/* FNV-1a, folded with q_tolower for names, exact for directory paths. */
+static unsigned int casedir_hash (const char *s, qboolean fold)
+{
+	unsigned int	h = 2166136261u;
+
+	for ( ; *s; s++)
+		h = (h ^ (unsigned char)(fold ? q_tolower(*s) : *s)) * 16777619u;
+	return h;
+}
+
+static void casedir_free (casedir_t *d)
+{
+	free (d->slots);
+	free (d->names);
+	free (d);
+}
+
+static void casedir_remove (casedir_t *d)
+{
+	casedir_t	**pp = &casedir_table[d->pathhash % CASEDIR_BUCKETS];
+
+	while (*pp != d)
+		pp = &(*pp)->next;
+	*pp = d->next;
+	casedir_count--;
+	casedir_bytes -= d->bytes;
+	casedir_free (d);
+}
+
+void QuakeFS_CaseCacheFlush (void)
+{
+	casedir_t	*d, *next;
+	int		i;
+
+	for (i = 0; i < CASEDIR_BUCKETS; i++)
+	{
+		for (d = casedir_table[i]; d; d = next)
+		{
+			next = d->next;
+			casedir_free (d);
+		}
+		casedir_table[i] = NULL;
+	}
+	casedir_count = 0;
+	casedir_bytes = 0;
+}
+
+static void casedir_append (char *buf, const char *name)
+{
+	q_strlcat (buf, "/", MAX_OSPATH);
+	q_strlcat (buf, name, MAX_OSPATH);
+}
+
+/* The C original's walk, for one component: what the cache must answer like,
+ * and its fallback. */
+static qboolean casedir_scan (char *buf, const char *component)
+{
+	DIR		*dir;
+	struct dirent	*ent;
+
+	dir = opendir (buf);
+	if (!dir)
+		return false;
+	while ((ent = readdir(dir)) != NULL)
+	{
+		if (!q_strcasecmp(ent->d_name, component))
+		{
+			casedir_append (buf, ent->d_name);
+			closedir (dir);
+			return true;
+		}
+	}
+	closedir (dir);
+	return false;
+}
+
+/* One opendir/readdir pass into a new listing.  NULL if the directory will not
+ * open or memory runs out; the caller then walks.  *partial is set when readdir
+ * stopped on an error rather than at the end: the walk would have matched
+ * against that same prefix, so it answers this lookup, but it is not kept. */
+static casedir_t *casedir_read (const char *path, unsigned int pathhash,
+				const struct stat *st, qboolean *partial)
+{
+	DIR		*dir;
+	struct dirent	*ent;
+	casedir_t	*d = NULL;
+	char		*names = NULL, *p;
+	unsigned int	*ofs = NULL, *u;
+	size_t		used = 0, cap = 0, n = 0, ncap = 0, len, i;
+	size_t		pathlen = strlen (path);
+	unsigned int	nslots, h, k;
+
+	*partial = false;
+	dir = opendir (path);
+	if (!dir)
+		return NULL;
+	for (;;)
+	{
+		errno = 0;
+		ent = readdir (dir);
+		if (!ent)
+		{
+			if (errno)
+				*partial = true;
+			break;
+		}
+		len = strlen (ent->d_name) + 1;
+		if (used + len > cap)
+		{
+			size_t	newcap = cap ? cap : 4096;
+
+			while (newcap < used + len)
+				newcap *= 2;
+			/* offsets are 32-bit; no real directory comes near this */
+			if (newcap > 0x7fffffff)
+				goto fail;
+			p = (char *) realloc (names, newcap);
+			if (!p)
+				goto fail;
+			names = p;
+			cap = newcap;
+		}
+		if (n == ncap)
+		{
+			ncap = ncap ? ncap * 2 : 256;
+			if (ncap > 0x3fffffff)
+				goto fail;
+			u = (unsigned int *) realloc (ofs, ncap * sizeof(*ofs));
+			if (!u)
+				goto fail;
+			ofs = u;
+		}
+		memcpy (names + used, ent->d_name, len);
+		ofs[n++] = (unsigned int) used;
+		used += len;
+	}
+	closedir (dir);
+	dir = NULL;
+
+	nslots = 16;
+	while (nslots < n * 2)
+		nslots <<= 1;
+	d = (casedir_t *) calloc (1, sizeof(casedir_t) + pathlen);
+	if (!d)
+		goto fail;
+	d->slots = (unsigned int *) calloc (nslots, sizeof(unsigned int));
+	if (!d->slots)
+		goto fail;
+	if (used && used < cap && (p = (char *) realloc (names, used)) != NULL)
+		names = p;
+	d->names = names;
+	names = NULL;
+	d->mask = nslots - 1;
+
+	for (i = 0; i < n; i++)
+	{
+		const char	*name = d->names + ofs[i];
+
+		h = casedir_hash (name, true) & d->mask;
+		while ((k = d->slots[h]) != 0)
+		{
+			if (!q_strcasecmp(d->names + k - 1, name))
+				break;	/* a case twin: the one readdir gave first stays */
+			h = (h + 1) & d->mask;
+		}
+		if (!k)
+			d->slots[h] = ofs[i] + 1;
+	}
+	free (ofs);
+
+	d->pathhash = pathhash;
+	d->dev = st->st_dev;
+	d->ino = st->st_ino;
+	d->mtim = CASEDIR_MTIM(st);
+	d->ctim = CASEDIR_CTIM(st);
+	d->bytes = sizeof(casedir_t) + pathlen + used + (size_t)nslots * sizeof(unsigned int);
+	memcpy (d->path, path, pathlen + 1);
+	return d;
+
+fail:
+	if (dir)
+		closedir (dir);
+	if (d)
+		casedir_free (d);
+	free (names);
+	free (ofs);
+	return NULL;
+}
+
+static const char *casedir_find (const casedir_t *d, const char *name)
+{
+	unsigned int	h = casedir_hash (name, true) & d->mask, k;
+
+	/* the table is at most half full, so an empty slot ends every probe */
+	while ((k = d->slots[h]) != 0)
+	{
+		if (!q_strcasecmp(d->names + k - 1, name))
+			return d->names + k - 1;
+		h = (h + 1) & d->mask;
+	}
+	return NULL;
+}
+
+static qboolean casedir_unchanged (const casedir_t *d, const struct stat *st)
+{
+	return d->dev == st->st_dev && d->ino == st->st_ino
+		&& d->mtim.tv_sec == CASEDIR_MTIM(st).tv_sec
+		&& d->mtim.tv_nsec == CASEDIR_MTIM(st).tv_nsec
+		&& d->ctim.tv_sec == CASEDIR_CTIM(st).tv_sec
+		&& d->ctim.tv_nsec == CASEDIR_CTIM(st).tv_nsec;
+}
+
+/* What casedir_get returns for a path that is no directory at all: stat said
+ * ENOENT or ENOTDIR, or found a non-directory, so opendir would fail there too
+ * and the walk's answer -- a miss -- is already known. */
+static casedir_t	casedir_absent;
+
+/* The listing of `path`, current as of this call.  *kept says whether it is in
+ * the table; if not, the caller frees it after its one lookup.  &casedir_absent
+ * is a miss; NULL means "walk this component instead". */
+static casedir_t *casedir_get (const char *path, qboolean *kept)
+{
+	struct stat	st;
+	casedir_t	*d;
+	unsigned int	ph = casedir_hash (path, false);
+	unsigned int	bucket = ph % CASEDIR_BUCKETS;
+	time_t		now;
+	qboolean	partial;
+
+	/* The clock is read before the stat and the readdir, the earliest moment
+	 * the listing can reflect; reading it later would only loosen the racy
+	 * test below.  A clock that went backwards voids every kept listing (see
+	 * the design comment), and is checked before the table is searched. */
+	now = time (NULL);
+	if (now < casedir_clock_high)
+		QuakeFS_CaseCacheFlush ();
+	casedir_clock_high = now;
+
+	for (d = casedir_table[bucket]; d; d = d->next)
+	{
+		if (d->pathhash == ph && !strcmp(d->path, path))
+			break;
+	}
+
+	if (stat(path, &st) != 0)
+	{
+		int	err = errno;
+
+		if (d)
+			casedir_remove (d);
+		return (err == ENOENT || err == ENOTDIR) ? &casedir_absent : NULL;
+	}
+	if (!S_ISDIR(st.st_mode))
+	{
+		if (d)
+			casedir_remove (d);
+		return &casedir_absent;
+	}
+	if (d && casedir_unchanged(d, &st))
+	{
+		*kept = true;
+		return d;
+	}
+	if (d)
+		casedir_remove (d);
+
+	d = casedir_read (path, ph, &st, &partial);
+	if (!d)
+		return NULL;
+	*kept = !partial
+		&& CASEDIR_MTIM(&st).tv_sec + CASEDIR_RACY_SECS < now
+		&& CASEDIR_CTIM(&st).tv_sec + CASEDIR_RACY_SECS < now
+		&& d->bytes <= CASEDIR_MAXBYTES;
+	if (*kept)
+	{
+		if (casedir_count + 1 > CASEDIR_MAXDIRS
+		 || casedir_bytes + d->bytes > CASEDIR_MAXBYTES)
+			QuakeFS_CaseCacheFlush ();
+		d->next = casedir_table[bucket];
+		casedir_table[bucket] = d;
+		casedir_count++;
+		casedir_bytes += d->bytes;
+	}
+	return d;
+}
+
 qboolean FS_ResolveCasePath (const char *basedir, const char *relpath, char *resolved)
 {
 	char		buf[MAX_OSPATH];
 	const char	*p, *end;
-	DIR		*dir;
-	struct dirent	*ent;
 
 	q_strlcpy (buf, basedir, sizeof(buf));
 
 	p = relpath;
 	while (*p)
 	{
+		char		component[MAX_QPATH];
+		size_t		len;
+		qboolean	found, kept;
+		casedir_t	*d;
+
 		/* extract next path component */
 		end = p;
 		while (*end && *end != '/')
 			end++;
+		len = end - p;
+		if (len >= sizeof(component))
+			len = sizeof(component) - 1;
+		memcpy (component, p, len);
+		component[len] = '\0';
 
-		dir = opendir (buf);
-		if (!dir)
-			return false;
-
+		d = casedir_get (buf, &kept);
+		if (d == &casedir_absent)
+			found = false;
+		else if (d)
 		{
-			char component[MAX_QPATH];
-			size_t len = end - p;
-			qboolean found = false;
+			const char	*real = casedir_find (d, component);
 
-			if (len >= sizeof(component))
-				len = sizeof(component) - 1;
-			memcpy (component, p, len);
-			component[len] = '\0';
-
-			while ((ent = readdir(dir)) != NULL)
-			{
-				if (!q_strcasecmp(ent->d_name, component))
-				{
-					q_strlcat (buf, "/", sizeof(buf));
-					q_strlcat (buf, ent->d_name, sizeof(buf));
-					found = true;
-					break;
-				}
-			}
-			closedir (dir);
-			if (!found)
-				return false;
+			found = (real != NULL);
+			if (found)
+				casedir_append (buf, real);
+			if (!kept)
+				casedir_free (d);
 		}
+		else
+			found = casedir_scan (buf, component);
+		if (!found)
+			return false;
 
 		p = end;
 		if (*p == '/')
