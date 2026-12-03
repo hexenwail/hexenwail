@@ -59,6 +59,7 @@ typedef uint8_t Uint8; typedef uint32_t Uint32; typedef uint64_t Uint64; typedef
 #define true 1
 #define false 0
 #define q_max(a, b) ((a) > (b) ? (a) : (b))
+#define q_min(a, b) ((a) < (b) ? (a) : (b))
 #define RG_MAX_STAGE_SAMPLERS 16
 #define RG_MAX_STAGE_SSBOS 8
 #define RG_MAX_STAGE_UBOS 4
@@ -443,6 +444,28 @@ int main (void)
 		CHECK (full == ncmds - 1, "a split command buffer is filled close to the cap, not split early");
 	}
 	printf ("direct3d12 caps: %d command buffers, %d splits\n", ncmds, rgf_frame_splits);
+
+	/* gpu_descbudget lowers D3D12's caps, never lifts them past the heaps */
+	{
+		Uint32 s, v;
+		driver = "direct3d12";
+		gpu_descbudget.integer = 4096;
+		RG_DescriptorCaps (&s, &v);
+		CHECK (s == SAMPLER_HEAP && v == 4096, "gpu_descbudget 4096 on D3D12 keeps the 2048 sampler heap's cap");
+		gpu_descbudget.integer = 100000;
+		RG_DescriptorCaps (&s, &v);
+		CHECK (s == SAMPLER_HEAP && v == VIEW_HEAP, "gpu_descbudget past both heaps keeps both caps");
+		gpu_descbudget.integer = 64;
+		RG_DescriptorCaps (&s, &v);
+		CHECK (s == 64 && v == 64, "gpu_descbudget below the heaps lowers both caps");
+		driver = "vulkan";
+		gpu_descbudget.integer = 4096;
+		RG_DescriptorCaps (&s, &v);
+		CHECK (s == 4096 && v == 4096, "on Vulkan gpu_descbudget N is the cap");
+	}
+	reset ("direct3d12", 4096);
+	replay ();
+	CHECK (straddles == 0 && swaps == 0, "gpu_descbudget 4096 on D3D12 never writes past a heap");
 
 	/* Vulkan: no cap */
 	reset ("vulkan", 0);
