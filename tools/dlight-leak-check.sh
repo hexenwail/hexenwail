@@ -39,6 +39,9 @@
 #   corner -486 1226 216 the floor along the far side of the    see below
 #          (added)        light's wall, where the two meet
 #                         (SHADOWS=1 only)
+#   behind -312 350 92    a door's face, the light a unit behind   see below
+#          (added)        it, inside the one-sided tolerance
+#                         (SHADOWS=1 only)
 #
 # Face numbers are tools/bsp_dlight_leak.py's (--map demo2 --scenes N); every
 # box was placed by projecting its face and checked on the frames.  Scene 2 is
@@ -107,6 +110,26 @@
 # the light's dlight is in both lit frames and corner2's r_shadowinfo shows its
 # map in use.  Only under SHADOWS=1, which adds it to the default scenes.
 #
+# The behind scene (#616 review) is the other side of the one-sided test:
+# world_dlight.inc lets a light up to u_dlight_onesided units BEHIND a face
+# light it, for torches set a unit into their wall and an explosion whose
+# origin is just inside a door.  A brush entity is not solid to the world's
+# leaves, so such a light gets a map.  #616's first receiver normal offset
+# moved the door's lookup along its front normal, away from the light and
+# through the door's own plane, and the door went dark but for a few units
+# round the light's foot; before #616, with no offset, the stored face,
+# quantised along the light's graze, shadowed a lattice over it.  The offset
+# now goes toward the light's side (dlshadow.inc).  Measured against +10.115
+# at r_dlight_occlusion 1: before #616 +6.939, #616 as merged +0.000, toward
+# the light +10.105.  The scene adds a
+# light_torch_castle with a targetname (BEHINDLIGHT) inside func_door *51 (y
+# 337..351), its dlight at y 350, a unit behind the +y face, and looks at that
+# face from 120 units out.  Same three runs as corner ("behindbare",
+# "behind2", "behind1"); it PASSes when behind2 matches behind1 within TOL --
+# nothing stands between the light and the face, so the maps must change
+# nothing -- and behind1 is at least CORNERMIN brighter than the bare view,
+# with the same dlight and map checks.
+#
 # SHADOWS=1 is that configuration, checked as such: it adds
 # "+r_lightclusters 1 +r_dlight_occlusion 2" to the engine's arguments and
 # dumps r_shadowinfo with every frame, and a dark scene FAILs as proving nothing
@@ -142,8 +165,8 @@
 #            for the barrel to count as there, default 2.0
 #   SHADOWMIN  how much darker the cast scene's box must be with the barrel
 #            casting than without the barrel, default 2.0
-#   CORNERMIN  how much brighter the corner scene's box must be at
-#            r_dlight_occlusion 1 than without the light, default 4.0
+#   CORNERMIN  how much brighter the corner and behind scenes' boxes must
+#            be at r_dlight_occlusion 1 than without the light, default 4.0
 #
 # Runs offscreen; on a box without a GPU set SDL_VIDEODRIVER=x11 under Xvfb.
 #
@@ -155,7 +178,7 @@ BASEDIR=${1:-$HOME/hexen2}
 ENGINE=${ENGINE:-./result/bin/hexenwail}
 EXTRA=${EXTRA:-}
 SHADOWS=${SHADOWS:-0}
-if [ "$SHADOWS" = 1 ]; then SCENES=${SCENES:-1 2 3 lit alias cast corner}; else SCENES=${SCENES:-1 2 3 lit alias}; fi
+if [ "$SHADOWS" = 1 ]; then SCENES=${SCENES:-1 2 3 lit alias cast corner behind}; else SCENES=${SCENES:-1 2 3 lit alias}; fi
 TOL=${TOL:-1.0}
 LITMIN=${LITMIN:-4.0}
 PRESENT=${PRESENT:-2.0}
@@ -210,20 +233,28 @@ CORNERLIGHT='{
 "origin" "-486 1226 216"
 "targetname" "leakcorner"
 }'
+# the behind scene: BEHINDLIGHT is its light, a unit behind the door's face
+TORCH[behind]="-312 350 92"; CAM[behind]="-312 470 50 0 -90 0"; BOX[behind]="0.25 0.30 0.42 0.80"; KIND[behind]=behind
+BEHINDLIGHT='{
+"classname" "light_torch_castle"
+"origin" "-312 350 92"
+"targetname" "leakbehind"
+}'
 
 for s in $SCENES; do
-	[ -n "${TORCH[$s]:-}" ] || { echo "unknown scene '$s' (have: 1 2 3 lit alias cast corner)" >&2; exit 2; }
+	[ -n "${TORCH[$s]:-}" ] || { echo "unknown scene '$s' (have: 1 2 3 lit alias cast corner behind)" >&2; exit 2; }
 	[ "$s" != cast ] || [ "$SHADOWS" = 1 ] || { echo "the cast scene needs SHADOWS=1 (alias casters are a shadow-map feature)" >&2; exit 2; }
 	[ "$s" != corner ] || [ "$SHADOWS" = 1 ] || { echo "the corner scene needs SHADOWS=1 (r_dlight_occlusion 1 lights that floor by design)" >&2; exit 2; }
+	[ "$s" != behind ] || [ "$SHADOWS" = 1 ] || { echo "the behind scene needs SHADOWS=1 (it compares the maps against r_dlight_occlusion 1)" >&2; exit 2; }
 done
 
 # The entity lump (BSP29: lump 0, right after the version) out of the pak, as
 # control.ent, and one repro .ent per distinct torch.
-torches=$(for s in $SCENES; do case ${KIND[$s]} in cast|corner) ;; *) echo "${TORCH[$s]}";; esac; done | sort -u | tr ' ' _ | tr '\n' ' ')
+torches=$(for s in $SCENES; do case ${KIND[$s]} in cast|corner|behind) ;; *) echo "${TORCH[$s]}";; esac; done | sort -u | tr ' ' _ | tr '\n' ' ')
 plain=(); added=(); casts=(); corners=()
 for s in $SCENES; do
 	if [ "${KIND[$s]}" = cast ]; then casts+=("$s")
-	elif [ "${KIND[$s]}" = corner ]; then corners+=("$s")
+	elif [ "${KIND[$s]}" = corner ] || [ "${KIND[$s]}" = behind ]; then corners+=("$s")
 	elif [ -n "${ADD[$s]:-}" ]; then added+=("$s"); else plain+=("$s"); fi
 done
 python3 - "$BASEDIR/data1" "$MAP" "$work" $torches <<'PY'
@@ -389,9 +420,10 @@ for s in ${casts[@]+"${casts[@]}"}; do
 	RUNEXTRA="+r_shadow_casters 1" run "cast1_$s" "$work/cast_$s.ent" "$s"
 	RUNEXTRA="+r_shadow_casters 2" run "castbare_$s" "$work/castbare_$s.ent" "$s"
 done
-# the corner scene: without its light, with it under the maps, with it under 1
+# the corner and behind scenes: without the light, with it under the maps, with it under 1
 for s in ${corners[@]+"${corners[@]}"}; do
-	{ cat "$work/control.ent"; printf '%s\n' "$CORNERLIGHT"; } >"$work/corner_$s.ent"
+	light=$CORNERLIGHT; [ "${KIND[$s]}" = behind ] && light=$BEHINDLIGHT
+	{ cat "$work/control.ent"; printf '%s\n' "$light"; } >"$work/corner_$s.ent"
 	run "cornerbare_$s" "$work/control.ent" "$s"
 	run "corner2_$s" "$work/corner_$s.ent" "$s"
 	RUNEXTRA="+r_dlight_occlusion 1" run "corner1_$s" "$work/corner_$s.ent" "$s"
@@ -400,7 +432,7 @@ done
 fail=0; failed=()
 for s in $SCENES; do
 	t=${TORCH[$s]// /_}
-	if [ "${KIND[$s]}" = corner ]; then
+	if [ "${KIND[$s]}" = corner ] || [ "${KIND[$s]}" = behind ]; then
 		cb="$work/cornerbare_$s"; c2="$work/corner2_$s"; c1="$work/corner1_$s"
 		if [ ! -f "$cb/data1/shots/$s.png" ] || [ ! -f "$c2/data1/shots/$s.png" ] || [ ! -f "$c1/data1/shots/$s.png" ]; then
 			echo "scene $s: FAIL (no screenshot; see $cb/stdout, $c2/stdout, $c1/stdout)"; fail=1; failed+=("$s"); continue
@@ -415,10 +447,14 @@ for s in $SCENES; do
 			verdict="FAIL (no shadow map of the added light in use -- the run proves nothing)"
 		elif ! python3 -c "import sys; sys.exit(0 if $d1 >= $CORNERMIN else 1)"; then
 			verdict="FAIL (r_dlight_occlusion 1 lights the box by only $d1: it is not the corner the light reaches -- the run proves nothing)"
-		elif ! python3 -c "import sys; sys.exit(0 if abs($d2) <= $TOL else 1)"; then
+		elif [ "${KIND[$s]}" = corner ] && ! python3 -c "import sys; sys.exit(0 if abs($d2) <= $TOL else 1)"; then
 			verdict="FAIL (light leaks into the corner behind the wall: r_dlight_occlusion 2 lights it by $d2)"
-		else
+		elif [ "${KIND[$s]}" = corner ]; then
 			verdict="PASS (no line along the corner behind the wall)"
+		elif ! python3 -c "import sys; sys.exit(0 if abs($d2 - $d1) <= $TOL else 1)"; then
+			verdict="FAIL (r_dlight_occlusion 2 darkens the face its light is a unit behind by $(python3 -c "print('%.3f' % ($d1 - $d2))") against 1)"
+		else
+			verdict="PASS (a light a unit behind the face lights it as r_dlight_occlusion 1 does)"
 		fi
 		printf 'scene %-3s bare %7s  occlusion1 %7s (%+.3f)  occlusion2 %7s (%+.3f)  %s\n' "$s" "$lb" "$l1" "$d1" "$l2" "$d2" "$verdict"
 		case $verdict in FAIL*) fail=1; failed+=("$s");; esac

@@ -444,10 +444,19 @@ for name, f in (("ClusteredDlight", fn), ("ClusteredAliasDlight", fa)):
         errors.append(f"{name} must gate the lookups on u_dlsparams.x and take the world position once")
 if "highp vec3 nw = shadowed ? transpose(mat3(u_lightview)) * N : vec3(0.0);" not in fn:
     errors.append("ClusteredDlight must hand DlShadowFactor its front normal in world space (the normal offset, #616)")
-if "d += nw * (dist * u_dlsparams.w * sqrt(max(1.0 - c * c, 0.0)));" not in dls:
-    errors.append("DlShadowFactor must move the lookup off the surface by u_dlsparams.w x distance x sin(angle) (#616)")
-if not re.search(r"sh_block\.params\[3\] = SH_NORMAL_OFFSET \* 2\.0f / \(float\)sh_res;", read("engine/h2shared/gl_shadow.c")):
-    errors.append("gl_shadow.c must upload u_dlsparams.w, the normal offset per unit distance (#616)")
+if "d += n * (min(dist * u_dlsparams.w, DLSHADOW_NORMAL_OFFSET_MAX) * sqrt(max(1.0 - c * c, 0.0)));" not in dls:
+    errors.append("DlShadowFactor must move the lookup off the surface by u_dlsparams.w x distance x sin(angle), "
+                  "capped at DLSHADOW_NORMAL_OFFSET_MAX units (#616)")
+if "highp vec3 n = c < 0.0 ? nw : -nw;" not in dls:
+    errors.append("DlShadowFactor must offset toward the light's side of the face (-nw for a light behind it): along "
+                  "nw the lookup goes through the face's own plane and shadows it (#616 review, N2)")
+gsc = read("engine/h2shared/gl_shadow.c")
+if not re.search(r"sh_block\.params\[3\] = SH_NORMAL_OFFSET \* r_shadow_bias\.value \* 2\.0f / \(float\)sh_res;", gsc):
+    errors.append("gl_shadow.c must upload u_dlsparams.w, the normal offset per unit distance, scaled by r_shadow_bias (#616)")
+cm = re.search(r"#define\s+SH_NORMAL_OFFSET_MAX\s+([0-9.]+)f", gsc)
+sm = re.search(r"#define\s+DLSHADOW_NORMAL_OFFSET_MAX\s+([0-9.]+)", strip(read("engine/shaders/dlshadow.inc")))
+if not cm or not sm or float(cm.group(1)) != float(sm.group(1)):
+    errors.append("SH_NORMAL_OFFSET_MAX (gl_shadow.c) and DLSHADOW_NORMAL_OFFSET_MAX (dlshadow.inc) must be the same cap")
 if "return transpose(mat3(u_lightview)) * (p - u_lightview[3].xyz);" not in dls:
     errors.append("DlShadowWorldPos must invert the rigid u_lightview (transpose of its rotation)")
 
