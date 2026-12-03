@@ -424,16 +424,16 @@ for st, inc in WS.items():
 
 wd = strip(read("engine/shaders/world_dlight.inc"))
 fn = body_of(wd, r"vec3 ClusteredDlight\(vec3 lm, highp vec3 p\)\s*\{") or ""
-for a, b in (("if (d >= rad - ml) continue;", "if (shadowed) add *= DlShadowFactor(i, wp);"),
-             ("if (shadowed) add *= DlShadowFactor(i, wp);", "lm = max(lm + add, vec3(0.0));")):
+for a, b in (("if (d >= rad - ml) continue;", "if (shadowed) add *= DlShadowFactor(i, wp, nw);"),
+             ("if (shadowed) add *= DlShadowFactor(i, wp, nw);", "lm = max(lm + add, vec3(0.0));")):
     if a not in fn or b not in fn or fn.find(a) > fn.find(b):
         errors.append(f"ClusteredDlight: `{b}` must follow `{a}`")
 if "vec3 add = (rad - d) * u_dlight_scale * Lights[i].color;" not in fn:
     errors.append("ClusteredDlight's light term must keep its old arithmetic (unshadowed lights render as before)")
 ad = strip(read("engine/shaders/alias_dlight.inc"))
 fa = body_of(ad, r"vec3 ClusteredAliasDlight\(vec3 lit, highp vec3 p, float scale\)\s*\{") or ""
-for a, b in (("if (add <= 0.0) continue;", "if (shadowed) term *= DlShadowFactor(i, wp);"),
-             ("if (shadowed) term *= DlShadowFactor(i, wp);", "lit = max(lit + term, vec3(0.0));")):
+for a, b in (("if (add <= 0.0) continue;", "if (shadowed) term *= DlShadowFactor(i, wp, vec3(0.0));"),
+             ("if (shadowed) term *= DlShadowFactor(i, wp, vec3(0.0));", "lit = max(lit + term, vec3(0.0));")):
     if a not in fa or b not in fa or fa.find(a) > fa.find(b):
         errors.append(f"ClusteredAliasDlight: `{b}` must follow `{a}`")
 for name, f in (("ClusteredDlight", fn), ("ClusteredAliasDlight", fa)):
@@ -442,6 +442,12 @@ for name, f in (("ClusteredDlight", fn), ("ClusteredAliasDlight", fa)):
     if "bool shadowed = u_dlsparams.x > 0.0;" not in f \
             or "highp vec3 wp = shadowed ? DlShadowWorldPos(p) : vec3(0.0);" not in f:
         errors.append(f"{name} must gate the lookups on u_dlsparams.x and take the world position once")
+if "highp vec3 nw = shadowed ? transpose(mat3(u_lightview)) * N : vec3(0.0);" not in fn:
+    errors.append("ClusteredDlight must hand DlShadowFactor its front normal in world space (the normal offset, #616)")
+if "d += nw * (dist * u_dlsparams.w * sqrt(max(1.0 - c * c, 0.0)));" not in dls:
+    errors.append("DlShadowFactor must move the lookup off the surface by u_dlsparams.w x distance x sin(angle) (#616)")
+if not re.search(r"sh_block\.params\[3\] = SH_NORMAL_OFFSET \* 2\.0f / \(float\)sh_res;", read("engine/h2shared/gl_shadow.c")):
+    errors.append("gl_shadow.c must upload u_dlsparams.w, the normal offset per unit distance (#616)")
 if "return transpose(mat3(u_lightview)) * (p - u_lightview[3].xyz);" not in dls:
     errors.append("DlShadowWorldPos must invert the rigid u_lightview (transpose of its rotation)")
 

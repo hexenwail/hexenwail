@@ -82,7 +82,7 @@ vec3 ClusteredAliasDlight(vec3 lit, highp vec3 p, float scale) {
              * word, words in order), so the two agree even where a dark light
              * and a bright one overlap the same pixel. */
             vec3 term = add * scale * Lights[i].color;
-            if (shadowed) term *= DlShadowFactor(i, wp);
+            if (shadowed) term *= DlShadowFactor(i, wp, vec3(0.0));
             lit = max(lit + term, vec3(0.0));
         }
     }

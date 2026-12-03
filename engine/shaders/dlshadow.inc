@@ -14,16 +14,17 @@
  *                        arrangement lightgrid.inc makes for its buffer
  *
  * WHAT A MAP HOLDS.  One cube per shadowed light, its six faces drawn from the
- * light keeping only the faces turned away from it (gl_shadow.c culls
- * GL_BACK, which is that set: tools/test_shadow_cube_faces.py), so each texel
- * holds the distance to the first surface seen from behind -- the far side of whatever wall the ray
- * entered -- as a fraction of the radius the map was drawn with.  A receiver
- * on the light's side of a wall is nearer than that wall's far side by at least
- * the wall's thickness, so it passes the compare without any tuned bias; one
- * beyond the wall is farther than it, and fails.  That is the "bias is the wall
- * thickness" property, and the bias below only has to cover nearest-texel
- * quantisation along a grazing ray, not depth precision (a 16-bit unorm over a
- * radius of a few hundred units resolves well under a unit).
+ * light, each texel the nearer of the far side of the first wall the ray
+ * enters and that wall's near side pushed back by twice its depth slope
+ * (sshadow_frag), as a fraction of the radius the map was drawn with.  A
+ * receiver on the light's side of a wall is nearer than both, so it passes the
+ * compare without any tuned bias; one beyond the wall is farther than the
+ * pushed near side by about the wall's thickness, and fails -- right into the
+ * corner where a floor meets the wall's far side, which against the far side
+ * alone sat at the stored distance and lit (GitHub #616).  The bias below
+ * only has to cover nearest-texel quantisation along a grazing ray, not depth
+ * precision (a 16-bit unorm over a radius of a few hundred units resolves well
+ * under a unit).
  *
  * WHICH LIGHTS HAVE ONE.  At most DLSHADOW_MAX_MAPS of a frame's lights
  * (r_shadow_maxlights), chosen and cached by gl_shadow.c.  u_dlsmask has light
@@ -71,7 +72,8 @@ FRAG_UBO(DLSHADOW_SET3_SLOT) uniform DlShadow {
     highp ivec4 u_dlsmask;      /*   0  bit i & 31 of word i >> 5: light i has a map */
     highp ivec4 u_dlslayers;    /*  16  4-bit map layer of the k-th mapped light, 8 per word */
     highp vec4  u_dlsparams;    /*  32  x 1 = any light has a map, y bias in units,
-                                 *      z bias per unit of distance, w unused */
+                                 *      z bias per unit of distance, w normal
+                                 *      offset per unit of distance */
     highp vec4  u_dlsorigin[DLSHADOW_MAX_MAPS];
                                 /*  48  per layer: xyz the origin it was drawn from,
                                  *      w 1 / the radius it was drawn with */
@@ -83,8 +85,18 @@ highp vec3 DlShadowWorldPos(highp vec3 p) {
 }
 
 /* 1 where light i reaches world point wp, 0 where its map says something is in
- * the way, in between at a PCF edge.  1 for a light with no map. */
-float DlShadowFactor(int i, highp vec3 wp) {
+ * the way, in between at a PCF edge.  1 for a light with no map.
+ *
+ * nw is the receiver's world-space front normal, or zero (the alias models,
+ * which have none).  The lookup moves off the surface along it, by
+ * u_dlsparams.w texels' width at this distance times the sine of the angle the
+ * light makes with the normal: nothing for a face the light hits square on,
+ * the full amount for one it grazes.  A face lit at a graze has its texels'
+ * neighbours running into whatever it meets at a convex edge -- a trim's
+ * side, turned to the light -- and since the maps store faces turned toward
+ * the light too (sshadow_frag, #616), those neighbours would shadow it; off
+ * the surface, they pass in front of that edge. */
+float DlShadowFactor(int i, highp vec3 wp, highp vec3 nw) {
     uint bits = uint(u_dlsmask[i >> 5]);
     uint bit = 1u << uint(i & 31);
     if ((bits & bit) == 0u) return 1.0;
@@ -95,6 +107,9 @@ float DlShadowFactor(int i, highp vec3 wp) {
     highp vec4 o = u_dlsorigin[layer];
     highp vec3 d = wp - o.xyz;
     highp float dist = length(d);
+    highp float c = dot(nw, d) / max(dist, 1.0);
+    d += nw * (dist * u_dlsparams.w * sqrt(max(1.0 - c * c, 0.0)));
+    dist = length(d);
     /* At most 1, what a texel nothing was drawn into holds: a point beyond
      * the radius the map was drawn with -- a light that outgrew a map the
      * update budget has not redrawn yet -- is then lit wherever the map saw

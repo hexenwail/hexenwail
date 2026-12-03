@@ -22,16 +22,18 @@
  * HOW.  The top r_shadow_maxlights of the frame's lights each get a cube map:
  * six depth-only passes from the light, one per face, into one layer-face of a
  * GL_TEXTURE_CUBE_MAP_ARRAY (layer = slot * 6 + face, GL's face order).  Each
- * texel stores |P - L| / radius through gl_FragDepth (sshadow_frag), and the
- * pass keeps only the faces turned away from the light, so what a texel holds
- * is the far side of the first wall a ray from the light enters.  The receivers (dlshadow.inc) compare their
- * own distance against it, and anything on the light's side of that wall is
- * nearer by the wall's thickness -- so there is no bias to tune against acne,
- * only nearest-texel slack along grazing rays.
+ * texel stores |P - L| / radius through gl_FragDepth (sshadow_frag): the far
+ * side of the first wall a ray from the light enters, or its near side pushed
+ * back by twice its depth slope, whichever is nearer.  The receivers
+ * (dlshadow.inc) compare their own distance against it.  Anything on the
+ * light's side of that wall is nearer than both, and anything beyond it is
+ * farther than the pushed near side by about the wall's thickness.  The near
+ * side is what keeps a floor meeting the far side of a wall dark right into
+ * the corner (GitHub #616): against the far side alone, that floor is at the
+ * stored distance and the receiver bias lit a line along it.
  *
  * CASTERS.  The world, from world_vao / world_ibo: the surfaces of every BSP
- * node the light's sphere touches whose own box it touches and whose FRONT
- * faces away from the light (the GPU would cull the rest anyway), merged into
+ * node the light's sphere touches whose own box it touches, merged into
  * contiguous index runs and drawn with one glMultiDrawElements per face.  Then
  * the opaque brush entities whose box the sphere touches, each with its own
  * transform.  Not casters: sky and liquids (not in the world VBO), fences and
@@ -50,13 +52,14 @@
  * draws them in the view.  A light never takes a shadow from its own model
  * (SH_AliasCasts): not from the entity it is keyed to, which is how the torch
  * artifact (keyed to the player), a missile and a torch flame are lit, nor from
- * any model whose box holds it.  The faces culled are the world's, so a model
- * stores its far side too; but an alias receiver has no one-sided test to
- * spare that far side from comparing against itself, so the alias pass pushes
- * every vertex SH_ALIAS_PUSH units plus one texel's width further along its
- * ray from the light (sshadow_alias_vert says why that moves no texel).  A
- * wall closer than that behind a model gets no shadow from it there.  Static
- * entities are not in cl_visedicts, as for brush entities.
+ * any model whose box holds it.  The alias pass alone still culls with
+ * SH_CULL_FACE, so a model stores only its far side; but an alias receiver
+ * has no one-sided test to spare that far side from comparing against
+ * itself, so the alias pass pushes every vertex SH_ALIAS_PUSH units plus one
+ * texel's width further along its ray from the light (sshadow_alias_vert says
+ * why that moves no texel).  A wall closer than that behind a model gets no
+ * shadow from it there.  Static entities are not in cl_visedicts, as for
+ * brush entities.
  *
  * WHICH LIGHTS.  Every light of R_LightCluster_GatherLights, in its order (the
  * order the shader indexes), minus those whose origin is in a solid or sky leaf
@@ -193,6 +196,10 @@ cvar_t	r_shadow_casters = {"r_shadow_casters", "1", CVAR_ARCHIVE};
 #define SH_STALE	32.0f
 /* Constant part of the receiver bias, in units (dlshadow.inc). */
 #define SH_BIAS		1.0f
+/* How far a receiver's lookup moves off its surface, in texels' width at its
+ * distance, where the light grazes it (dlshadow.inc's DlShadowFactor): two,
+ * to clear the 2x2 a PCF lookup reads. */
+#define SH_NORMAL_OFFSET	2.0f
 /* Constant part of an alias caster's push along the light ray, in units
  * (sshadow_alias_vert); its per-distance part is the receivers' one. */
 #define SH_ALIAS_PUSH	2.0f
@@ -209,8 +216,10 @@ cvar_t	r_shadow_casters = {"r_shadow_casters", "1", CVAR_ARCHIVE};
  * view's (x, y, w) -- a GL camera looks down -z -- so a face of this table is
  * an ordinary camera, not a mirror: a triangle facing the light comes out with
  * the winding a triangle facing the main camera does.  The main view keeps
- * those by culling GL_FRONT (R_SetupGL, default CCW front face); this pass wants
- * the faces turned AWAY from the light, so it culls GL_BACK.  The test checks
+ * those by culling GL_FRONT (R_SetupGL, default CCW front face); in this pass
+ * the faces turned AWAY from the light are the front ones, so the alias pass,
+ * which keeps only those, culls GL_BACK, and sshadow_frag reads
+ * !gl_FrontFacing as "faces the light" for the world's.  The test checks
  * that by projecting a triangle through both, so the sign is the engine's
  * answer rather than an argument. */
 static const signed char sh_faceaxes[6][3][3] = {
@@ -244,7 +253,8 @@ COMPILE_TIME_ASSERT(shadowpass_pose_format, offsetof(r_shadowpass_t, pose) + 2 *
 typedef struct {
 	int	mask[4];			/* bit i & 31 of word i >> 5: light i has a map */
 	int	layers[4];			/* 4-bit layer of the k-th mapped light, 8 per word */
-	float	params[4];			/* x any map, y bias in units, z bias per unit distance */
+	float	params[4];			/* x any map, y bias in units, z bias per unit distance,
+						 * w normal offset per unit distance */
 	float	origin[SHADOW_MAX_MAPS][4];	/* per layer: xyz drawn from, w 1 / radius */
 } r_dlshadow_t;					/* 304 bytes */
 COMPILE_TIME_ASSERT(dlshadow_size, sizeof(r_dlshadow_t) == 304);
@@ -778,9 +788,10 @@ static void SH_AddSurface (int idx, int faces)
 	sh_list[sh_nlist++] = idx;
 }
 
-/* The world surfaces within `radius` of org whose front faces away from it.
- * R_MarkLights' walk; a node's surfaces lie on its plane, so `dist` is also
- * each one's distance from the light. */
+/* The world surfaces within `radius` of org, on both sides of it: the pass
+ * stores a face turned toward the light pushed back and the far side as it is
+ * (sshadow_frag).  R_MarkLights' walk; a node's surfaces lie on its plane, so
+ * `dist` is also each one's distance from the light. */
 static void SH_MarkWorld (mnode_t *node, const vec3_t org, float radius)
 {
 	while (node->contents >= 0)
@@ -803,9 +814,8 @@ static void SH_MarkWorld (mnode_t *node, const vec3_t org, float radius)
 		{
 			int		idx = (int)node->firstsurface + (int)k, faces;
 			msurface_t	*s = &sh_model->surfaces[idx];
-			float		front = (s->flags & SURF_PLANEBACK) ? -dist : dist;
 
-			if (front >= 0.0f || !SH_Caster (s))
+			if (!SH_Caster (s))
 				continue;
 			if (!SH_SphereBox (org, radius, &sh_sbox[idx * 6], &sh_sbox[idx * 6 + 3]))
 				continue;
@@ -1280,7 +1290,10 @@ static void SH_DrawAliasFace (const shdraw_t *d, int f, r_shadowpass_t *pass)
 		if (!(sh_acasts[i].faces & (1 << f)))
 			continue;
 		if (!drawn++)
+		{
 			R_UseProgram (sh_aprog);
+			R_SetCull (true);	/* alias models keep the far-side-only pass */
+		}
 		Mat4_Identity (t);
 		Mat4_ApplyTranslation (t, -org[0], -org[1], -org[2]);
 		Mat4_Multiply (t, c->model, pass->model);
@@ -1307,6 +1320,7 @@ static void SH_DrawAliasFace (const shdraw_t *d, int f, r_shadowpass_t *pass)
 	{
 		R_UseProgram (sh_prog);
 		R_BindVertexArray (world_vao);
+		R_SetCull (false);
 	}
 }
 
@@ -1408,8 +1422,8 @@ static void SH_PassState (void)
 	R_SetDepthMask (true);
 	R_SetDepthFunc (GL_LESS);
 	R_SetDepthRange (0.0, 1.0);
-	R_SetCull (true);
-	R_SetCullFace (SH_CULL_FACE);
+	R_SetCullFace (SH_CULL_FACE);	/* the alias casters' (SH_DrawAliasFace) */
+	R_SetCull (false);		/* the world's and the brush entities': both sides */
 	R_SetStencilTest (false);
 	R_SetPolygonOffsetFill (false, 0.0f, 0.0f);
 	R_UseProgram (sh_prog);
@@ -1596,6 +1610,7 @@ static void SH_Select (void)
 		sh_block.params[0] = 1.0f;
 		sh_block.params[1] = SH_BIAS;
 		sh_block.params[2] = r_shadow_bias.value * 2.0f / (float)sh_res;
+		sh_block.params[3] = SH_NORMAL_OFFSET * 2.0f / (float)sh_res;
 	}
 }
 

@@ -108,6 +108,7 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
     uvec4 mask = LightGridMask(p);
     bool shadowed = u_dlsparams.x > 0.0;
     highp vec3 wp = shadowed ? DlShadowWorldPos(p) : vec3(0.0);
+    highp vec3 nw = shadowed ? transpose(mat3(u_lightview)) * N : vec3(0.0);
     for (int w = 0; w < 4; w++) {
         uint bits = mask[w];
         while (bits != 0u) {
@@ -144,7 +145,7 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
              * a bug to go hunting for.  Reproducing the CPU exactly would
              * mean carrying the unclamped sum, which the 8-bit atlas cannot. */
             vec3 add = (rad - d) * u_dlight_scale * Lights[i].color;
-            if (shadowed) add *= DlShadowFactor(i, wp);
+            if (shadowed) add *= DlShadowFactor(i, wp, nw);
             lm = max(lm + add, vec3(0.0));
         }
     }
