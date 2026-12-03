@@ -574,7 +574,7 @@ sizebuf_t net_message;
 /* quakefs.rs's own calls, same rule again.  The per-target QuakeFS_Target
  * shims are stubbed here as Cmd_Target and Zone_Target already are, so the
  * layout program does not need quakefs_target.c or the client state it resets;
- * the two symbols that are not stubs -- FS_ResolveCasePath and
+ * the symbols that are not stubs -- FS_ResolveCasePath, QuakeFS_CaseCacheFlush and
  * QuakeFS_TargetHostError -- come from quakefs_variadic.c, which the gate
  * links.  SV_Error is what the H2W arm of that forwarder calls, because
  * hexenworld/server/host.h:62 makes Host_Error a macro for it and the gate
