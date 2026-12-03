@@ -648,8 +648,9 @@ void RG_BeginFrame (int width, int height)
 	rgf_frame_depthonly = rgf_frame_layered = rgf_frame_mrt = 0;
 	rgf_frame_msaa = rgf_frame_resolves = 0;
 	rgf_frame_splits = 0;
-	rgf_frame_desc_peak[0] = rgf_desc_used[0];
-	rgf_frame_desc_peak[1] = rgf_desc_used[1];
+	/* the open command buffer's, if one is carried in; never last frame's */
+	rgf_frame_desc_peak[0] = rgf_cmd ? rgf_desc_used[0] : 0;
+	rgf_frame_desc_peak[1] = rgf_cmd ? rgf_desc_used[1] : 0;
 	rgf_cdropped_base = RG_ComputeDropped ();
 	RGF_ReadbacksAge ();
 }

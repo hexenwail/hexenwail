@@ -67,9 +67,9 @@ static cvar_t	gpu_debug = {"gpu_debug", "0", CVAR_NONE};
 static cvar_t	gpu_clearcolor = {"gpu_clearcolor", "0.25 0.5 0.75", CVAR_NONE};
 /* How many sampler and view descriptors one command buffer may bind before
  * it is submitted and a new one taken (RG_DescriptorCaps, #617).  0: what the
- * driver needs, which only D3D12 has; N > 0: N of each on every driver, so
- * the split path can be exercised under Vulkan; -1: never split, as before
- * #617.  Test-only: not archived, not in any menu. */
+ * driver needs, which only D3D12 has; N > 0: at most N of each on every
+ * driver (never above D3D12's heaps), so the split path can be exercised
+ * under Vulkan; -1: never split, as before #617.  Test-only: not archived, not in any menu. */
 static cvar_t	gpu_descbudget = {"gpu_descbudget", "0", CVAR_NONE};
 
 static void RG_ClearColor_f (cvar_t *var)
@@ -505,12 +505,18 @@ void RG_DescriptorCaps (Uint32 *samplers, Uint32 *views)
 	int	b = gpu_descbudget.integer;
 
 	*samplers = *views = 0;
-	if (b > 0)
-		*samplers = *views = (Uint32) b;
-	else if (b == 0 && !strcmp (RG_DriverName (), "direct3d12"))
+	if (b < 0)
+		return;
+	if (!strcmp (RG_DriverName (), "direct3d12"))
 	{
 		*samplers = RG_D3D12_SAMPLER_HEAP;
 		*views = RG_D3D12_VIEW_HEAP;
+	}
+	/* N lowers a driver's cap, never lifts it past the heap */
+	if (b > 0)
+	{
+		*samplers = *samplers ? q_min (*samplers, (Uint32) b) : (Uint32) b;
+		*views = *views ? q_min (*views, (Uint32) b) : (Uint32) b;
 	}
 }
 
