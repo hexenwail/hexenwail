@@ -89,13 +89,36 @@ highp vec3 DlShadowWorldPos(highp vec3 p) {
  *
  * nw is the receiver's world-space front normal, or zero (the alias models,
  * which have none).  The lookup moves off the surface along it, by
- * u_dlsparams.w texels' width at this distance times the sine of the angle the
- * light makes with the normal: nothing for a face the light hits square on,
- * the full amount for one it grazes.  A face lit at a graze has its texels'
- * neighbours running into whatever it meets at a convex edge -- a trim's
- * side, turned to the light -- and since the maps store faces turned toward
- * the light too (sshadow_frag, #616), those neighbours would shadow it; off
- * the surface, they pass in front of that edge. */
+ * u_dlsparams.w units per unit of distance (two texels' width times
+ * r_shadow_bias) times the sine of the angle the light makes with the
+ * normal: nothing for a face the light hits square on, the full amount for
+ * one it grazes, and never more than DLSHADOW_NORMAL_OFFSET_MAX units.  A
+ * face lit at a graze has its texels' neighbours running into whatever it
+ * meets at a convex edge -- a trim's side, turned to the light -- and since
+ * the maps store faces turned toward the light too (sshadow_frag, #616),
+ * those neighbours would shadow it; off the surface, they pass in front of
+ * that edge.
+ *
+ * ALWAYS TOWARD THE LIGHT'S SIDE OF THE FACE: along nw for a light in front
+ * (dot(nw, d) < 0), along -nw for one behind.  The one-sided test
+ * (world_dlight.inc) lets through a light up to u_dlight_onesided units
+ * BEHIND a face -- an explosion whose origin is just inside a door -- and
+ * moving that face's lookup along its front normal moved it away from the
+ * light, through the face's own plane, so the face read as shadowed by
+ * itself, dark but for a few units round the light's foot (#616 review).
+ * Left unmoved it is not right either: the light grazes the face from a unit
+ * behind it, the far side the map stores there is the face itself, quantised
+ * along the graze, and before #616 a lattice of that shadowed a third of the
+ * door's light away.  Moved toward the light, the
+ * lookup is on the light's side of everything the face is, like any other
+ * receiver, and lit as r_dlight_occlusion 1 lights it.
+ *
+ * THE CAP bounds what the offset can skip: a lookup moved N units up off a
+ * floor no longer sees a step or curb under N units between it and a light
+ * skimming the floor.  At r_shadow_resolution 128 the uncapped offset passes
+ * the cap at a distance of 128 units (r_shadow_bias 1); at 16, at 16 units.
+ * gl_shadow.c's SH_NORMAL_OFFSET_MAX is the same number. */
+#define DLSHADOW_NORMAL_OFFSET_MAX	4.0
 float DlShadowFactor(int i, highp vec3 wp, highp vec3 nw) {
     uint bits = uint(u_dlsmask[i >> 5]);
     uint bit = 1u << uint(i & 31);
@@ -108,7 +131,8 @@ float DlShadowFactor(int i, highp vec3 wp, highp vec3 nw) {
     highp vec3 d = wp - o.xyz;
     highp float dist = length(d);
     highp float c = dot(nw, d) / max(dist, 1.0);
-    d += nw * (dist * u_dlsparams.w * sqrt(max(1.0 - c * c, 0.0)));
+    highp vec3 n = c < 0.0 ? nw : -nw;
+    d += n * (min(dist * u_dlsparams.w, DLSHADOW_NORMAL_OFFSET_MAX) * sqrt(max(1.0 - c * c, 0.0)));
     dist = length(d);
     /* At most 1, what a texel nothing was drawn into holds: a point beyond
      * the radius the map was drawn with -- a light that outgrew a map the
