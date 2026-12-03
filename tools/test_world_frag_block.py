@@ -258,11 +258,12 @@ def digest(fns):
 # pins the test itself); the ES pair did not, ClusteredDlight being desktop only.
 # The desktop pair moved again with #97's shadow-map receivers (P4: DlShadow,
 # DlShadowWorldPos and the scaled light term; tools/test_dlshadow_block.py pins
-# those); the ES pair, again, did not.
+# those); the ES pair, again, did not.  And again with #616's receiver normal
+# offset (ClusteredDlight hands DlShadowFactor its world normal); ES untouched.
 GOLDEN = {
-    ("sworld_frag", "desk"): "0a18f7146b49dfcb",
+    ("sworld_frag", "desk"): "e91d7f30f9090f9f",
     ("sworld_frag", "es"): "20aa06ceead5c04e",
-    ("sworld_opaque_frag", "desk"): "612ebd65182cae1f",
+    ("sworld_opaque_frag", "desk"): "aa44185d3518aec2",
     ("sworld_opaque_frag", "es"): "63569b0838c0cfaa",
 }
 ARMS = {"desk": set(), "es": {"GL_ES"}}

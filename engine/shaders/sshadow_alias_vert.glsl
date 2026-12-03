@@ -25,14 +25,15 @@
  * attributes are the IQM VAO's slots (0, 3, 4, sskeletal_vert's); the other
  * two formats' VAO leaves them disabled, and that arm never reads them.
  *
- * PUSHED AWAY FROM THE LIGHT.  The pass keeps the faces turned away from the
- * light (gl_shadow.c, SH_CULL_FACE), so a model stores its own far side -- for
- * the world that makes the wall's thickness the bias.  An alias receiver has
- * no one-sided test before its lookup (ClusteredAliasDlight has no N.L; the
- * whole model takes a light, as vanilla's per-entity term did), so the far
- * side of the model compares against itself, and at a few texels per triangle
- * that is acne.  Each vertex is moved u_shadowlight.y + u_shadowlight.z * |r|
- * units further along its own ray from the light.  That leaves the map's
+ * PUSHED AWAY FROM THE LIGHT.  The alias pass keeps the faces turned away
+ * from the light (gl_shadow.c, SH_CULL_FACE), so a model stores its own far
+ * side.  (The world's pass draws both sides; sshadow_frag says why.)  An
+ * alias receiver has no one-sided test before its lookup
+ * (ClusteredAliasDlight has no N.L; the whole model takes a light, as
+ * vanilla's per-entity term did), so the far side of the model compares
+ * against itself, and at a few texels per triangle that is acne.  Each
+ * vertex is moved u_shadowlight.y + u_shadowlight.z * |r| units further along
+ * its own ray from the light.  That leaves the map's
  * coverage exactly as it was -- a point slid along the ray through the light
  * projects to the same texel of every face -- and only deepens what it stores,
  * so the model's far side passes and a wall more than that far behind the
