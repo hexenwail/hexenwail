@@ -242,7 +242,9 @@ void RG_DispatchCompute (GLuint groups_x, GLuint groups_y, GLuint groups_z)
 	 * layout has the compute stage as its second scope (#340 P5f). */
 	for (i = 0; i < st->num_rotex; i++)
 		target |= RG_Res_UnitIsTarget (st->rotex[i].unit, (rg_textype_t) st->rotex[i].type);
-	cmd = RG_Frame_ComputeBegin (target, samples);
+	cmd = RG_Frame_ComputeBegin (target, samples, (Uint32) st->num_samplers,
+				     (Uint32) (st->num_images + st->num_rwssbos + st->num_samplers +
+					       st->num_rotex + st->num_ssbos));
 	if (!cmd)
 	{
 		rgc_dropped++;
