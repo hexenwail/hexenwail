@@ -446,34 +446,28 @@ static void PF_setpuzzlemodel (void)
 }
 
 /* misc_modelpimp spawnflags.  1-8 are Inky's originals and pick which effects
- * the controller grants; 16 and 32 choose how far those effects reach.
+ * the controller grants, and nothing else grants them: no glow without 4, no
+ * spin without 1.  16 and 64 refine them; 32 is accepted and changes nothing.
  *
- * By default an effect's reach is fixed and asymmetric: EF_GLOW/EF_ILLUMINATE
- * are written through to the *shared model*, so every entity using that model
- * on the map lights up, while EF_SPIN/EF_FLOAT stay on the controller entity
- * alone, so siblings never move.  That asymmetry is deliberate -- SoT-style
- * mods put down a hidden misc_modelpimp specifically to light all the
- * map-placed misc_models sharing a model (demo1's intro has six display items
- * each casting from their own position) -- but it is also exactly backwards for
- * a mapper who wants one glowing prop, or a set of siblings that all spin.
- * Field-reported as "misc_model casts glow even without the needed spawnflag"
- * and "rotation is not working" in the same breath.
+ * Every effect reaches the shared model, because the controller itself is
+ * EF_NODRAW and never drawn: what a mapper sees is the other entities using
+ * that model.  That is how Inky's PimpModel worked -- it wrote every bit to the
+ * target model, and cleared the glow when bit 4 was off -- and what shipped
+ * content is built for: SoT puts a hidden controller down to light, spin or
+ * bob every map-placed misc_model sharing a model.  16 keeps glow and light
+ * (not motion) on the controller instead, drawn at its origin (#518, #522).
  *
- * Both new bits default to off, so every map that relied on the old fixed
- * behaviour keeps it.  uhexen2-nna4; original contract in uhexen2-oq0a. */
+ * 32 once opted spin and float into the sharing glow already had, when they
+ * stayed on the controller by default.  Kept on the controller, they reached
+ * nothing drawn, which is how a spawnflags-1 controller came to "ignore" spin
+ * (#277); now they are always shared.  uhexen2-nna4; contract uhexen2-oq0a. */
 #define	PIMP_SF_SPIN		1	/* grant EF_SPIN */
 #define	PIMP_SF_FLOAT		2	/* grant EF_FLOAT */
-#define	PIMP_SF_GLOW		4	/* grant EF_GLOW (orb) */
+#define	PIMP_SF_GLOW		4	/* grant EF_GLOW (orb) -- the only way to get one */
 #define	PIMP_SF_ILLUMINATE	8	/* grant EF_ILLUMINATE (cast light) */
 #define	PIMP_SF_SELFONLY	16	/* keep glow/light on this entity only */
-#define	PIMP_SF_SHAREMOTION	32	/* share spin/float with siblings too */
+#define	PIMP_SF_SHAREMOTION	32	/* no-op: spin/float are always shared */
 #define	PIMP_SF_NODLIGHT	64	/* cast no dynamic light (see XF_NO_DLIGHT) */
-
-/* The reach flags introduced in 0.8.0-beta.r15.  No content written before r15
- * can be using them, so their presence is a reliable signal that the mapper is
- * working from the current documented spawnflag contract rather than from the
- * pre-r15 conventions -- see the colour/orb inference below. */
-#define	PIMP_SF_R15_MASK	(PIMP_SF_SELFONLY | PIMP_SF_SHAREMOTION | PIMP_SF_NODLIGHT)
 
 /*
 =================
@@ -635,60 +629,24 @@ static void PF_pimpmodel (void)
 		pimp->trail_override = true;
 	}
 
-	/* Apply glow settings to per-entity override. */
+	/* Apply glow settings to per-entity override.  A colour alone grants
+	 * nothing: it tints the orb of 4 or the light of 8.  Inferring an orb
+	 * from it (removed, #277) put one on every spawnflags-0/1 controller
+	 * with a colour, SoT's 33 spinning puzzle keys among them, which Inky's
+	 * PimpModel never drew. */
+	if (glow_color[0] > 1 || glow_color[1] > 1 || glow_color[2] > 1)
 	{
-		qboolean color_set = false;
-		if (glow_color[0] > 1 || glow_color[1] > 1 || glow_color[2] > 1)
-		{
-			pimp->glow_settings[COLOR_R] = glow_color[0] / 255.0f;
-			pimp->glow_settings[COLOR_G] = glow_color[1] / 255.0f;
-			pimp->glow_settings[COLOR_B] = glow_color[2] / 255.0f;
-			color_set = true;
-		}
-		else if (glow_color[0] != 0 || glow_color[1] != 0 || glow_color[2] != 0)
-		{
-			pimp->glow_settings[COLOR_R] = glow_color[0];
-			pimp->glow_settings[COLOR_G] = glow_color[1];
-			pimp->glow_settings[COLOR_B] = glow_color[2];
-			color_set = true;
-		}
-		/* else (color '0 0 0'): keep model defaults */
-
-		/* If a colour was given but no glow/illuminate effect was selected
-		 * via spawnflags, auto-enable the orb. Old QC patterns (e.g. SoT
-		 * obj_evileyes) call pimpmodel with just a colour expecting an orb,
-		 * without setting spawnflag 4. Don't fire when the QC explicitly
-		 * chose EF_ILLUMINATE (8) — that colour is for the dlight.
-		 *
-		 * ...but only for content that predates the r15 reach flags.
-		 *
-		 * The inference is load-bearing for shipped maps: of the 151
-		 * misc_modelpimp entities across Storm over Thyrion and Wheel of
-		 * Karma, 40 rely on it for their orb — spawnflags 0 and 1, chiefly
-		 * the spinning puzzle keys and items that set glow_color, health
-		 * (orb radius) and style but never spawnflag 4. Requiring bit 4
-		 * unconditionally would put all 40 out.
-		 *
-		 * It is also wrong for anyone writing against the current contract,
-		 * where spawnflag 4 is documented as the thing that grants the orb.
-		 * Mathuzzz hit this on r15: a misc_modelpimp carrying a colour meant
-		 * for its cast light, plus one of the new reach flags, was handed an
-		 * orb it never asked for ("it still creates the glow even without
-		 * the spawnflag 4, which was supposed to be required for the glow").
-		 *
-		 * Split the two populations by the only thing that reliably tells
-		 * them apart: use of the reach flags added in r15. Nothing written
-		 * before r15 can set 16, 32 or 64, and nothing shipped does without
-		 * also setting bit 4 — verified across every .bsp in both mods, the
-		 * sole hit being sf=29 (1|4|8|16), which has bit 4 anyway. So an
-		 * entity that touches PIMP_SF_R15_MASK is demonstrably written
-		 * against the r15 documentation and gets the strict contract; every
-		 * legacy entity keeps the inference and its orb.
-		 * uhexen2-nna4. */
-		if (color_set && !(spawnflags & (PIMP_SF_GLOW | PIMP_SF_ILLUMINATE))
-				&& !(spawnflags & PIMP_SF_R15_MASK))
-			pimp->ex_flags |= EF_GLOW;
+		pimp->glow_settings[COLOR_R] = glow_color[0] / 255.0f;
+		pimp->glow_settings[COLOR_G] = glow_color[1] / 255.0f;
+		pimp->glow_settings[COLOR_B] = glow_color[2] / 255.0f;
 	}
+	else if (glow_color[0] != 0 || glow_color[1] != 0 || glow_color[2] != 0)
+	{
+		pimp->glow_settings[COLOR_R] = glow_color[0];
+		pimp->glow_settings[COLOR_G] = glow_color[1];
+		pimp->glow_settings[COLOR_B] = glow_color[2];
+	}
+	/* else (color '0 0 0'): keep model defaults */
 
 	pimp->glow_settings[COLOR_A] = (abslight != 0.0f) ? abslight : 0.75f;
 	pimp->glow_settings[ORB_OFFSET_X] = view_ofs[0];
@@ -707,8 +665,7 @@ static void PF_pimpmodel (void)
 	 * each emit white cast-light at their own location, with the
 	 * misc_modelpimp controller acting as the per-map signal).
 	 *
-	 * - SPIN/FLOAT not copied: those are animation hints for the
-	 *   misc_modelpimp itself, not the things it affects.
+	 * - SPIN/FLOAT are shared too, below, regardless of 16.
 	 * - ILLUMINATE propagation does stack dlights when many siblings
 	 *   share the model; modder accepts this — the misc_modelpimp
 	 *   spawnflag exists specifically to bring siblings into the
@@ -729,13 +686,13 @@ static void PF_pimpmodel (void)
 		}
 	}
 
-	/* SHAREMOTION is the other half of the same control: it opts the
-	 * motion flags *into* the sharing that glow/illuminate get by
-	 * default, so sibling misc_models spin and bob with the controller
-	 * rather than standing still while it moves.  Also default-off, so
-	 * nothing shipped starts moving that wasn't already.  uhexen2-nna4 */
-	if (spawnflags & PIMP_SF_SHAREMOTION)
-		mod->ex_flags |= (pimp->ex_flags & (EF_SPIN | EF_FLOAT));
+	/* Motion is shared whatever 16 says.  On the controller alone it is
+	 * invisible -- the controller is EF_NODRAW -- so keeping it there
+	 * turned spawnflag 1 into a no-op for every map (#277), and a 4 + 16
+	 * controller sitting on the prop it spins still wants the prop to
+	 * turn.  Only the bits the spawnflags grant: an EF_SPIN another
+	 * controller already shared is not this one's to retract. */
+	mod->ex_flags |= (pimp->ex_flags & (EF_SPIN | EF_FLOAT));
 
 	G_INT(OFS_RETURN) = 1;
 }
