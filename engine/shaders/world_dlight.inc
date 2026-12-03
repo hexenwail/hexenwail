@@ -93,9 +93,10 @@
  * A LIGHT THE FACE CANNOT SEE DOES NOT LIGHT IT EITHER, under
  * r_dlight_occlusion 2 (#97, P4): each light that survives the rejects is
  * scaled by DlShadowFactor, its cube shadow map's answer for this point
- * (dlshadow.inc).  The one-sided test above still runs first -- a face's own
- * back is what the maps store, so they cannot reject a light behind the face
- * by themselves.  With no map, or u_dlsparams.x 0, the term is the old one
+ * (dlshadow.inc).  The one-sided test above still runs first -- the maps
+ * store a face turned toward the light pushed back by its slope, and its far
+ * side as it is (sshadow_frag), so a light just behind a face reads that face
+ * as unshadowed and only this test rejects it.  With no map, or u_dlsparams.x 0, the term is the old one
  * untouched, which is what r_dlight_occlusion 0 and 1 draw.
  */
 #ifndef WORLD_DLIGHT_INC
