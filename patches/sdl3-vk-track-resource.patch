@@ -1,0 +1,318 @@
+SDL_gpu_vulkan: track used resources in O(1) instead of a linear scan.
+Against SDL 3.4.20 (nixpkgs sdl3).  Not upstream yet; independent of
+sdl3-vk-descriptor-cache.patch (applies with or without it, either order).
+
+TRACK_RESOURCE scanned the command buffer's used* array backwards on
+every bind that changed a slot, so a frame that binds N distinct textures
+costs O(N^2).  A per-command-buffer hash set keyed by (resource, which
+array) now answers "already tracked?"; the arrays, the reference counts
+and where they are released are unchanged.  The set is cleared in O(1)
+by bumping a generation when the command buffer is cleaned.  The arrays
+also grow by doubling instead of by one.
+
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index bf8a80d..10b9f2d 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -961,6 +961,34 @@ typedef struct VulkanFencePool
+     Uint32 availableFenceCapacity;
+ } VulkanFencePool;
+ 
++typedef enum VulkanTrackedResourceKind
++{
++    VULKAN_TRACKED_BUFFER,
++    VULKAN_TRACKED_BUFFER_TRANSFER,
++    VULKAN_TRACKED_TEXTURE,
++    VULKAN_TRACKED_TEXTURE_TRANSFER,
++    VULKAN_TRACKED_SAMPLER,
++    VULKAN_TRACKED_GRAPHICS_PIPELINE,
++    VULKAN_TRACKED_COMPUTE_PIPELINE,
++    VULKAN_TRACKED_FRAMEBUFFER,
++    VULKAN_TRACKED_UNIFORM_BUFFER
++} VulkanTrackedResourceKind;
++
++typedef enum VulkanTrackResult
++{
++    VULKAN_TRACK_ADDED,
++    VULKAN_TRACK_ALREADY_TRACKED,
++    VULKAN_TRACK_UNKNOWN // the set could not grow; fall back to scanning the array
++} VulkanTrackResult;
++
++// An entry is live only if its generation matches the command buffer's
++typedef struct VulkanTrackedResource
++{
++    const void *resource;
++    Uint32 kind;
++    Uint32 generation;
++} VulkanTrackedResource;
++
+ typedef struct VulkanCommandBuffer
+ {
+     CommandBufferCommonHeader common;
+@@ -1112,6 +1140,15 @@ typedef struct VulkanCommandBuffer
+     Sint32 usedUniformBufferCount;
+     Sint32 usedUniformBufferCapacity;
+ 
++    /* Set of everything in the used* arrays above, so tracking a resource
++     * does not scan them. Open addressing; cleared in O(1) by bumping the
++     * generation when the command buffer is cleaned.
++     */
++    VulkanTrackedResource *trackedResources;
++    Uint32 trackedResourceCapacity; // power of two
++    Uint32 trackedResourceCount;
++    Uint32 trackedResourceGeneration;
++
+     VulkanFenceHandle *inFlightFence;
+     bool autoReleaseFence;
+ 
+@@ -2426,15 +2463,110 @@ static Uint8 VULKAN_INTERNAL_BindMemoryForBuffer(
+ 
+ // Resource tracking
+ 
+-#define TRACK_RESOURCE(resource, type, array, count, capacity, refcountvar)  \
+-    for (Sint32 i = commandBuffer->count - 1; i >= 0; i -= 1) { \
+-        if (commandBuffer->array[i] == resource) {              \
+-            return;                                             \
++static Uint32 VULKAN_INTERNAL_TrackedResourceSlot(
++    const void *resource,
++    VulkanTrackedResourceKind kind,
++    Uint32 capacity)
++{
++    Uint64 hash = ((Uint64)(uintptr_t)resource ^ (Uint64)kind) * 0x9e3779b97f4a7c15ULL;
++    return (Uint32)(hash >> 32) & (capacity - 1);
++}
++
++static bool VULKAN_INTERNAL_GrowTrackedResources(
++    VulkanCommandBuffer *commandBuffer)
++{
++    VulkanTrackedResource *oldEntries = commandBuffer->trackedResources;
++    Uint32 oldCapacity = commandBuffer->trackedResourceCapacity;
++    Uint32 newCapacity = oldCapacity > 0 ? oldCapacity * 2 : 64;
++    VulkanTrackedResource *newEntries = SDL_calloc(newCapacity, sizeof(VulkanTrackedResource));
++
++    if (newEntries == NULL) {
++        return false;
++    }
++
++    commandBuffer->trackedResources = newEntries;
++    commandBuffer->trackedResourceCapacity = newCapacity;
++
++    for (Uint32 i = 0; i < oldCapacity; i += 1) {
++        if (oldEntries[i].generation == commandBuffer->trackedResourceGeneration) {
++            Uint32 slot = VULKAN_INTERNAL_TrackedResourceSlot(oldEntries[i].resource, (VulkanTrackedResourceKind)oldEntries[i].kind, newCapacity);
++            while (commandBuffer->trackedResources[slot].generation == commandBuffer->trackedResourceGeneration) {
++                slot = (slot + 1) & (newCapacity - 1);
++            }
++            commandBuffer->trackedResources[slot] = oldEntries[i];
++        }
++    }
++
++    SDL_free(oldEntries);
++    return true;
++}
++
++/* Adds the resource to the command buffer's tracked set. If the set cannot
++ * grow, the answer is unknown and the caller scans its array as before, so
++ * an allocation failure never double-tracks or drops a resource.
++ */
++static VulkanTrackResult VULKAN_INTERNAL_AddTrackedResource(
++    VulkanCommandBuffer *commandBuffer,
++    const void *resource,
++    VulkanTrackedResourceKind kind)
++{
++    if ((commandBuffer->trackedResourceCount + 1) * 2 > commandBuffer->trackedResourceCapacity) {
++        if (!VULKAN_INTERNAL_GrowTrackedResources(commandBuffer)) {
++            return VULKAN_TRACK_UNKNOWN;
++        }
++    }
++
++    Uint32 mask = commandBuffer->trackedResourceCapacity - 1;
++    Uint32 slot = VULKAN_INTERNAL_TrackedResourceSlot(resource, kind, commandBuffer->trackedResourceCapacity);
++    VulkanTrackedResource *entry = &commandBuffer->trackedResources[slot];
++
++    while (entry->generation == commandBuffer->trackedResourceGeneration) {
++        if (entry->resource == resource && entry->kind == (Uint32)kind) {
++            return VULKAN_TRACK_ALREADY_TRACKED;
++        }
++        slot = (slot + 1) & mask;
++        entry = &commandBuffer->trackedResources[slot];
++    }
++
++    entry->resource = resource;
++    entry->kind = (Uint32)kind;
++    entry->generation = commandBuffer->trackedResourceGeneration;
++    commandBuffer->trackedResourceCount += 1;
++    return VULKAN_TRACK_ADDED;
++}
++
++static void VULKAN_INTERNAL_ClearTrackedResources(
++    VulkanCommandBuffer *commandBuffer)
++{
++    commandBuffer->trackedResourceCount = 0;
++    commandBuffer->trackedResourceGeneration += 1;
++
++    // Generation 0 marks never-used slots, so on wraparound every slot must be reset
++    if (commandBuffer->trackedResourceGeneration == 0) {
++        if (commandBuffer->trackedResourceCapacity > 0) {
++            SDL_memset(commandBuffer->trackedResources, 0, commandBuffer->trackedResourceCapacity * sizeof(VulkanTrackedResource));
++        }
++        commandBuffer->trackedResourceGeneration = 1;
++    }
++}
++
++#define TRACK_RESOURCE(resource, type, array, count, capacity, refcountvar, kind) \
++    switch (VULKAN_INTERNAL_AddTrackedResource(commandBuffer, resource, kind)) {\
++    case VULKAN_TRACK_ALREADY_TRACKED:                          \
++        return;                                                 \
++    case VULKAN_TRACK_UNKNOWN:                                  \
++        for (Sint32 i = commandBuffer->count - 1; i >= 0; i -= 1) { \
++            if (commandBuffer->array[i] == resource) {          \
++                return;                                         \
++            }                                                   \
+         }                                                       \
++        break;                                                  \
++    case VULKAN_TRACK_ADDED:                                    \
++        break;                                                  \
+     }                                                           \
+                                                                 \
+     if (commandBuffer->count == commandBuffer->capacity) {      \
+-        commandBuffer->capacity += 1;                           \
++        commandBuffer->capacity *= 2;                           \
+         commandBuffer->array = SDL_realloc(                     \
+             commandBuffer->array,                               \
+             commandBuffer->capacity * sizeof(type));            \
+@@ -2454,7 +2586,8 @@ static void VULKAN_INTERNAL_TrackBuffer(
+         usedBuffers,
+         usedBufferCount,
+         usedBufferCapacity,
+-        buffer->referenceCount);
++        buffer->referenceCount,
++        VULKAN_TRACKED_BUFFER);
+ }
+ 
+ // Use this function when a GPU buffer is part of a transfer operation.
+@@ -2469,7 +2602,8 @@ static void VULKAN_INTERNAL_TrackBufferTransfer(
+         buffersUsedInPendingTransfers,
+         buffersUsedInPendingTransfersCount,
+         buffersUsedInPendingTransfersCapacity,
+-        buffer->usedRegion->allocation->referenceCount);
++        buffer->usedRegion->allocation->referenceCount,
++        VULKAN_TRACKED_BUFFER_TRANSFER);
+ }
+ 
+ static void VULKAN_INTERNAL_TrackTexture(
+@@ -2482,7 +2616,8 @@ static void VULKAN_INTERNAL_TrackTexture(
+         usedTextures,
+         usedTextureCount,
+         usedTextureCapacity,
+-        texture->referenceCount);
++        texture->referenceCount,
++        VULKAN_TRACKED_TEXTURE);
+ }
+ 
+ // Use this when a texture is part of a transfer operation.
+@@ -2501,7 +2636,8 @@ static void VULKAN_INTERNAL_TrackTextureTransfer(
+         texturesUsedInPendingTransfers,
+         texturesUsedInPendingTransfersCount,
+         texturesUsedInPendingTransfersCapacity,
+-        texture->usedRegion->allocation->referenceCount);
++        texture->usedRegion->allocation->referenceCount,
++        VULKAN_TRACKED_TEXTURE_TRANSFER);
+ }
+ 
+ static void VULKAN_INTERNAL_TrackSampler(
+@@ -2514,7 +2650,8 @@ static void VULKAN_INTERNAL_TrackSampler(
+         usedSamplers,
+         usedSamplerCount,
+         usedSamplerCapacity,
+-        sampler->referenceCount);
++        sampler->referenceCount,
++        VULKAN_TRACKED_SAMPLER);
+ }
+ 
+ static void VULKAN_INTERNAL_TrackGraphicsPipeline(
+@@ -2527,7 +2664,8 @@ static void VULKAN_INTERNAL_TrackGraphicsPipeline(
+         usedGraphicsPipelines,
+         usedGraphicsPipelineCount,
+         usedGraphicsPipelineCapacity,
+-        graphicsPipeline->referenceCount);
++        graphicsPipeline->referenceCount,
++        VULKAN_TRACKED_GRAPHICS_PIPELINE);
+ }
+ 
+ static void VULKAN_INTERNAL_TrackComputePipeline(
+@@ -2540,7 +2678,8 @@ static void VULKAN_INTERNAL_TrackComputePipeline(
+         usedComputePipelines,
+         usedComputePipelineCount,
+         usedComputePipelineCapacity,
+-        computePipeline->referenceCount);
++        computePipeline->referenceCount,
++        VULKAN_TRACKED_COMPUTE_PIPELINE);
+ }
+ 
+ static void VULKAN_INTERNAL_TrackFramebuffer(
+@@ -2553,21 +2692,30 @@ static void VULKAN_INTERNAL_TrackFramebuffer(
+         usedFramebuffers,
+         usedFramebufferCount,
+         usedFramebufferCapacity,
+-        framebuffer->referenceCount);
++        framebuffer->referenceCount,
++        VULKAN_TRACKED_FRAMEBUFFER);
+ }
+ 
+ static void VULKAN_INTERNAL_TrackUniformBuffer(
+     VulkanCommandBuffer *commandBuffer,
+     VulkanUniformBuffer *uniformBuffer)
+ {
+-    for (Sint32 i = commandBuffer->usedUniformBufferCount - 1; i >= 0; i -= 1) {
+-        if (commandBuffer->usedUniformBuffers[i] == uniformBuffer) {
+-            return;
++    switch (VULKAN_INTERNAL_AddTrackedResource(commandBuffer, uniformBuffer, VULKAN_TRACKED_UNIFORM_BUFFER)) {
++    case VULKAN_TRACK_ALREADY_TRACKED:
++        return;
++    case VULKAN_TRACK_UNKNOWN:
++        for (Sint32 i = commandBuffer->usedUniformBufferCount - 1; i >= 0; i -= 1) {
++            if (commandBuffer->usedUniformBuffers[i] == uniformBuffer) {
++                return;
++            }
+         }
++        break;
++    case VULKAN_TRACK_ADDED:
++        break;
+     }
+ 
+     if (commandBuffer->usedUniformBufferCount == commandBuffer->usedUniformBufferCapacity) {
+-        commandBuffer->usedUniformBufferCapacity += 1;
++        commandBuffer->usedUniformBufferCapacity *= 2;
+         commandBuffer->usedUniformBuffers = SDL_realloc(
+             commandBuffer->usedUniformBuffers,
+             commandBuffer->usedUniformBufferCapacity * sizeof(VulkanUniformBuffer *));
+@@ -3247,6 +3395,7 @@ static void VULKAN_INTERNAL_DestroyCommandPool(
+         SDL_free(commandBuffer->usedComputePipelines);
+         SDL_free(commandBuffer->usedFramebuffers);
+         SDL_free(commandBuffer->usedUniformBuffers);
++        SDL_free(commandBuffer->trackedResources);
+ 
+         SDL_free(commandBuffer);
+     }
+@@ -9910,6 +10059,11 @@ static bool VULKAN_INTERNAL_AllocateCommandBuffer(
+     commandBuffer->usedUniformBuffers = SDL_malloc(
+         commandBuffer->usedUniformBufferCapacity * sizeof(VulkanUniformBuffer *));
+ 
++    commandBuffer->trackedResources = NULL;
++    commandBuffer->trackedResourceCapacity = 0;
++    commandBuffer->trackedResourceCount = 0;
++    commandBuffer->trackedResourceGeneration = 1;
++
+     commandBuffer->swapchainRequested = false;
+ 
+     // Pool it!
+@@ -11005,6 +11159,8 @@ static void VULKAN_INTERNAL_CleanCommandBuffer(
+     }
+     commandBuffer->usedFramebufferCount = 0;
+ 
++    VULKAN_INTERNAL_ClearTrackedResources(commandBuffer);
++
+     // Reset presentation data
+ 
+     commandBuffer->presentDataCount = 0;
