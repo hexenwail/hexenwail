@@ -509,8 +509,50 @@ static char	cwd[1024];
 static char	prog[MAX_PATH];
 static quakeparms_t	parms;
 
+/* Dr. MinGW writes its report beside the executable by default, so an
+   install the player cannot write to (Program Files, a read-only store
+   path, a zip opened in place) loses the report of the very crash it was
+   loaded for: #617's run faulted, the handler walked the stack, and
+   nothing reached disk.  The working directory is where this build
+   already writes its config, saves and qconsole.log (no userdir on
+   win32), so the report goes there, still named after the executable:
+   <cwd>\hexenwail.RPT.  An exchndl.dll without the setter keeps its
+   default. */
+static void Sys_SetCrashReportPath (HMODULE exchndl, const char *dir, const char *exe)
+{
+	typedef BOOL (APIENTRY *setlog_t) (const char *);
+	setlog_t	setlog;
+	char		path[MAX_PATH];
+	const char	*base, *p;
+	size_t		n;
+
+	if (!exchndl || !dir[0])
+		return;
+	setlog = (setlog_t) (void (*) (void)) GetProcAddress (exchndl, "ExcHndlSetLogFileNameA");
+	if (!setlog)
+		return;
+	base = exe;
+	for (p = exe; *p; p++)
+	{
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	}
+	n = strlen (base);
+	if (n > 4 && !q_strcasecmp (base + n - 4, ".exe"))
+		n -= 4;
+	if (n == 0)
+	{
+		base = "hexenwail";
+		n = strlen (base);
+	}
+	if (q_snprintf (path, sizeof(path), "%s\\%.*s.RPT", dir, (int) n, base) >= (int) sizeof(path))
+		return;	/* a truncated path would name some other file */
+	setlog (path);
+}
+
 int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
+	HMODULE		exchndl;
 	int		i;
 
 	/* previous instances do not exist in Win32 */
@@ -527,8 +569,10 @@ int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 	   procdump and Windows Error Reporting all want PDB and cannot
 	   symbolize our binaries at all.
 	   Missing DLL just yields NULL and we carry on unchanged, so this is
-	   free for anyone who does not have it beside the .exe.  uhexen2-hger. */
-	LoadLibraryA ("exchndl.dll");
+	   free for anyone who does not have it beside the .exe.  uhexen2-hger.
+	   Where the report goes is set below, once the working directory and
+	   the executable's name are known (Sys_SetCrashReportPath). */
+	exchndl = LoadLibraryA ("exchndl.dll");
 
 	memset (&parms, 0, sizeof(parms));
 	parms.basedir = cwd;
@@ -545,6 +589,8 @@ int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 	if (GetModuleFileName(NULL, prog, sizeof(prog)) == 0)
 		prog[0] = '\0';
 	else	prog[MAX_PATH - 1] = '\0';
+
+	Sys_SetCrashReportPath (exchndl, cwd, prog);
 
 	while (*lpCmdLine && (parms.argc < MAX_NUM_ARGVS))
 	{
