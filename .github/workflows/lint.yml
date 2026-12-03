@@ -237,6 +237,13 @@ jobs:
       - name: misc_modelpimp self-only cast light comes from its controller
         run: python3 tools/test_modelpimp_selflight.py
 
+      # misc_modelpimp: an orb only from spawnflag 4, never inferred from a
+      # colour; spin/float (1/2) reach the drawn models sharing the model,
+      # since the controller itself is never drawn (#277).  Lifts the whole
+      # PF_pimpmodel and runs all 128 spawnflag values.
+      - name: misc_modelpimp spawnflags alone decide orb and spin
+        run: python3 tools/test_modelpimp_spawnflags.py
+
       # maplist, the map menu and the other name listings must see inside
       # mounted .pk3s, in the shipped Rust quakefs and the C reference (#129).
       - name: Name listings see inside pk3 archives
