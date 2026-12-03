@@ -18,9 +18,11 @@ compile error, only as shadows in the wrong place:
      is an ordinary camera, NOT a mirror: a triangle facing the light lands on
      screen with the winding the main view gives a triangle facing the camera.
      The main view keeps those by culling GL_FRONT (R_SetupGL, default CCW
-     front face); the shadow pass wants the faces turned AWAY from the light --
-     the whole design: the map stores the far side of the wall -- so it must
-     cull GL_BACK.  Checked by projecting a real triangle through a model of
+     front face); so in the shadow pass the faces turned AWAY from the light
+     are the front ones.  The alias pass keeps only those (it stores a model's
+     far side), so it must cull GL_BACK; the world's pass draws both and
+     sshadow_frag pushes the !gl_FrontFacing ones, the near sides, back by
+     their slope (GitHub #616).  Checked by projecting a real triangle through a model of
      R_SetupGL's own view matrix and frustum, so "which winding is a front" is
      the engine's answer, not an assumption.  (The first draft of gl_shadow.c
      argued the faces were mirrors and culled GL_FRONT; this test is what
@@ -31,7 +33,8 @@ face that a point of it is read from (random boxes, point samples).
 
 Also pinned: the matrix layout SH_BuildFaceMatrices writes (rows sc, tc, ma and
 ma, clip z = w - SH_ZNEAR_W, inside both clip conventions for w >= 1), that the
-pass culls with SH_CULL_FACE and SH_CULL_FACE is GL_BACK, that no engine source
+world's pass draws both sides and the alias pass culls with SH_CULL_FACE, that
+SH_CULL_FACE is GL_BACK, that sshadow_frag pushes the !gl_FrontFacing side, that no engine source
 calls glFrontFace, that face f of slot s goes to layer-face s * 6 + f with
 sh_facevp[f] (sh_fbos[i] being layer-face i's framebuffer), and that the stored and the looked-up direction are both
 light -> point (sshadow_vert's u_shadowmodel is T(-L) * M; dlshadow.inc's
@@ -197,8 +200,21 @@ if not setup or not re.search(r"\}\s*else\s*R_SetCullFace \(GL_FRONT\);", setup.
 if not re.search(r"#define\s+SH_CULL_FACE\s+GL_BACK\b", code):
     errors.append("SH_CULL_FACE must be GL_BACK, the opposite of the main view's GL_FRONT (see the docstring)")
 ps = re.search(r"static void SH_PassState \(void\)\s*\{(.*?)\n\}", code, re.S)
-if not ps or "R_SetCull (true);" not in ps.group(1) or "R_SetCullFace (SH_CULL_FACE);" not in ps.group(1):
-    errors.append("SH_PassState must enable culling with SH_CULL_FACE")
+if not ps or "R_SetCull (false);" not in ps.group(1) or "R_SetCullFace (SH_CULL_FACE);" not in ps.group(1):
+    errors.append("SH_PassState must draw the world with culling off, and set SH_CULL_FACE for the alias pass")
+af = re.search(r"static void SH_DrawAliasFace \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
+if not af or "R_SetCull (true);" not in af.group(1) or "R_SetCull (false);" not in af.group(1):
+    errors.append("SH_DrawAliasFace must cull (SH_CULL_FACE) for the alias models and turn it off again for the world")
+mw = re.search(r"static void SH_MarkWorld \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
+if not mw or "SURF_PLANEBACK" in mw.group(1):
+    errors.append("SH_MarkWorld must keep the faces on both sides of the light (GitHub #616)")
+# The world's faces turned TOWARD the light are the ones GL_BACK would cull
+# (the projection below), so in sshadow_frag they are !gl_FrontFacing, and
+# they are the ones pushed back by their slope.
+frag = strip((ROOT / "engine/shaders/sshadow_frag.glsl").read_text())
+if not re.search(r"gl_FragDepth\s*=\s*gl_FrontFacing\s*\?\s*d\s*:\s*d\s*\+\s*2\.0\s*\*\s*slope\s*;", frag):
+    errors.append("sshadow_frag must store a face turned toward the light (!gl_FrontFacing) pushed back by 2 * slope, "
+                  "and the far side as it is (GitHub #616)")
 
 AXES = {"+X": (1, 0, 0), "-X": (-1, 0, 0), "+Y": (0, 1, 0), "-Y": (0, -1, 0), "+Z": (0, 0, 1), "-Z": (0, 0, -1)}
 if table:
@@ -228,8 +244,8 @@ if table:
         # GL_BACK with a CCW front face keeps what is counter-clockwise
         sh = area([face_clip(f, [p[k] - L[k] for k in range(3)]) for p in facing])
         if not sh < 0:
-            errors.append(f"face {name}: a triangle facing the light survives GL_BACK in the shadow pass -- "
-                          "the map would store the near side of the wall")
+            errors.append(f"face {name}: a triangle facing the light is front-facing in the shadow pass -- "
+                          "the alias pass would store the near side, and sshadow_frag would push the far side")
         sh = area([face_clip(f, [p[k] - L[k] for k in range(3)]) for p in facing[::-1]])
         if not sh > 0:
             errors.append(f"face {name}: a triangle facing away from the light would be culled")
