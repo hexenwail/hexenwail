@@ -108,6 +108,16 @@ static const char *svc_strings[] =
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
 
+/* Whether this stream's svc_update_inv ends in the extended-inventory pages.
+ * A property of the server that wrote the stream, so a demo recorded from a
+ * protocol 21/100 server has them exactly as the live game did.  Keying the
+ * read on cls.demoplayback instead left every such demo one byte short at its
+ * first svc_update_inv (#579).  The streams without them are SoT's shipped
+ * menu.dem/t9.dem: labelled 21, but no gametype byte in the serverinfo and no
+ * svc_mod_name/svc_skybox either, i.e. a pre-release 1.14 server.  Set by
+ * CL_ParseServerInfo. */
+static qboolean	cl_update_inv_ex;
+
 qmodel_t	*player_models[MAX_PLAYER_CLASS];
 
 extern	cvar_t	precache;
@@ -457,6 +467,8 @@ static void CL_ParseServerInfo (void)
 			// New format - this byte is the gametype
 			cl.gametype = peek_byte;
 		}
+
+		cl_update_inv_ex = (cl_protocol >= PROTOCOL_UH2_114 && !old_format);
 
 		// Skip reading levelname below if we already read it
 		if (!old_format)
@@ -2294,9 +2306,7 @@ void CL_ParseServerMessage (void)
 			}
 
 			// extended inventory
-			// NOTE: Skip extended inventory during demo playback - demos were likely
-			// recorded before extended inventory was added to protocol 21
-			if (cl_protocol >= PROTOCOL_UH2_114 && !cls.demoplayback)
+			if (cl_update_inv_ex)
 			{
 				ex_inventory_page_t *page = cl.ex_inventory;
 				qboolean bContinue = true;
