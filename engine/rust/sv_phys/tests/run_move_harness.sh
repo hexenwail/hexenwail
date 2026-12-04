@@ -78,62 +78,101 @@ run() { # dir
 	return "$status"
 }
 
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	run "$OUT/cov" >/dev/null
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+
+	# One line of Hexen II's original is exempt, by position, and it is NOT
+	# unreachable, only out of reach: the wrap of SV_Physics' walk counter,
+	# `walks = 1;', which runs once 2^31 frames have passed (about a year at
+	# 72 Hz).  The counter is a function-local static, which nothing outside
+	# SV_Physics can set, so no harness reaches it short of running that many
+	# frames.  The Rust's wrap (sv_phys_move.rs) is the same constant, read
+	# against this text.
+	#
+	# The block is pinned by sha256: an edit to it fails here until someone
+	# re-reads this and re-pins.
+	exempt=()
+	if [ "$VARIANT" = h2 ]; then
+		mapfile -t from < <(grep -nF -- 'static unsigned int	walks;' "$here/$fixture" | cut -d: -f1)
+		mapfile -t to < <(grep -nF -- 'sv_physics_walk = (int) walks;' "$here/$fixture" | cut -d: -f1)
+		if [ "${#from[@]}" -ne 1 ] || [ "${#to[@]}" -ne 1 ]; then
+			echo "FAIL: $fixture no longer has the walk counter block this exemption is about" >&2
+			exit 1
+		fi
+		span_sha=$(sed -n "${from[0]},${to[0]}p" "$here/$fixture" | sha256sum | cut -d' ' -f1)
+		if [ "$span_sha" != a27acead213066540fd52b0358f51522f2b8de34e4beb4e9d8fa5f785468f5c1 ]; then
+			echo "FAIL: the walk counter block in $fixture changed (sha256 $span_sha); re-read the exemption and re-pin" >&2
+			exit 1
+		fi
+		exempt=("$((to[0] - 1))")
+		[ "$(sed -n "${exempt[0]}p" "$here/$fixture" | tr -d '\t ' | cut -c1-10)" = 'walks=1;/*' ] || {
+			echo "FAIL: the exempt line of $fixture is not the walk counter's wrap" >&2
+			exit 1
+		}
+	fi
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v list=" ${exempt[*]} " '{ n = $2 + 0; if (index(list, " " n " ") == 0) print }' || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	for e in "${exempt[@]}"; do
+		grep -qE "^ *#####: *$e:" "$gcov_file" || {
+			echo "FAIL: the exempt line $e of $fixture ran; the proof is wrong, drop the exemption" >&2
+			exit 1
+		}
+	done
+	if [ "${#exempt[@]}" -gt 0 ]; then
+		echo "coverage: every executable line of $fixture ran ($lines), except the walk counter's wrap at 2^31 frames"
+	else
+		echo "coverage: every executable line of $fixture ran ($lines)"
+	fi
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
 echo "== $VARIANT: the C original against the Rust archive =="
+cov_start
 build opt -O2 -g
 run "$OUT/opt"
-
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-run "$OUT/cov" >/dev/null
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-
-# One line of Hexen II's original is exempt, by position, and it is NOT
-# unreachable, only out of reach: the wrap of SV_Physics' walk counter,
-# `walks = 1;', which runs once 2^31 frames have passed (about a year at
-# 72 Hz).  The counter is a function-local static, which nothing outside
-# SV_Physics can set, so no harness reaches it short of running that many
-# frames.  The Rust's wrap (sv_phys_move.rs) is the same constant, read
-# against this text.
-#
-# The block is pinned by sha256: an edit to it fails here until someone
-# re-reads this and re-pins.
-exempt=()
-if [ "$VARIANT" = h2 ]; then
-	mapfile -t from < <(grep -nF -- 'static unsigned int	walks;' "$here/$fixture" | cut -d: -f1)
-	mapfile -t to < <(grep -nF -- 'sv_physics_walk = (int) walks;' "$here/$fixture" | cut -d: -f1)
-	if [ "${#from[@]}" -ne 1 ] || [ "${#to[@]}" -ne 1 ]; then
-		echo "FAIL: $fixture no longer has the walk counter block this exemption is about" >&2
-		exit 1
-	fi
-	span_sha=$(sed -n "${from[0]},${to[0]}p" "$here/$fixture" | sha256sum | cut -d' ' -f1)
-	if [ "$span_sha" != a27acead213066540fd52b0358f51522f2b8de34e4beb4e9d8fa5f785468f5c1 ]; then
-		echo "FAIL: the walk counter block in $fixture changed (sha256 $span_sha); re-read the exemption and re-pin" >&2
-		exit 1
-	fi
-	exempt=("$((to[0] - 1))")
-	[ "$(sed -n "${exempt[0]}p" "$here/$fixture" | tr -d '\t ' | cut -c1-10)" = 'walks=1;/*' ] || {
-		echo "FAIL: the exempt line of $fixture is not the walk counter's wrap" >&2
-		exit 1
-	}
-fi
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v list=" ${exempt[*]} " '{ n = $2 + 0; if (index(list, " " n " ") == 0) print }' || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-for e in "${exempt[@]}"; do
-	grep -qE "^ *#####: *$e:" "$gcov_file" || {
-		echo "FAIL: the exempt line $e of $fixture ran; the proof is wrong, drop the exemption" >&2
-		exit 1
-	}
-done
-if [ "${#exempt[@]}" -gt 0 ]; then
-	echo "coverage: every executable line of $fixture ran ($lines), except the walk counter's wrap at 2^31 frames"
-else
-	echo "coverage: every executable line of $fixture ran ($lines)"
-fi
+cov_finish
 echo "RESULT: PASS"
