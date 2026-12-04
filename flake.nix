@@ -92,9 +92,9 @@
         #                   any build without FluidSynth) -- uhexen2-unvi
         #   oslibs          NOT optional despite no literal path in any
         #                   CMakeLists: engine/CMakeLists.txt reaches it as
-        #                   ${UHEXEN2_TOP}/oslibs for the prebuilt Windows
-        #                   SDL3 and codecs, and the win64 installPhase copies
-        #                   SDL3.dll out of it by relative path
+        #                   ${UHEXEN2_TOP}/oslibs for the codecs, and for the
+        #                   prebuilt Windows SDL3 a non-nix Windows build
+        #                   takes (.#win64 links sdl3PatchedWin64 instead)
         #
         # Deliberately absent, and the reason it is safe: flake.nix,
         # flake.lock and shell-wasm.nix (a source copy of the recipe is not a
@@ -226,10 +226,10 @@
         # rewrites a set on every texture change, ~7200 descriptor writes a
         # frame on courtyard under -gpu; with the patch 99.8% of fetches hit
         # and a frame gets ~0.13 ms cheaper on the Tesla P4 (417 -> 443 fps,
-        # paired A/B medians, 2026-11-30).  Linux
-        # only: Windows ships oslibs/windows/SDL3.dll and macOS uses
-        # Homebrew's SDL, so those get it only from an SDL release.  Drop
-        # once upstream SDL has it (the patch header says what it does).
+        # paired A/B medians, 2026-11-30).  Linux and the nix Windows build
+        # (sdl3PatchedWin64 below); macOS uses Homebrew's SDL, so it gets it
+        # only from an SDL release.  Drop once upstream SDL has it (the patch
+        # header says what it does).
         #
         # sdl3-vk-track-resource.patch replaces the linear scan SDL does
         # over a command buffer's used textures/samplers/buffers on every
@@ -238,6 +238,19 @@
         # rounds: stock 414 fps, descriptor cache 437, both patches 453
         # (+8.3%, 0.2 ms a frame); GL 488.
         sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
+          patches = (old.patches or []) ++ [
+            ./patches/sdl3-vk-descriptor-cache.patch
+            ./patches/sdl3-vk-track-resource.patch
+          ];
+        });
+
+        # The same SDL3, cross-built for .#win64, whose -gpu also starts on
+        # Vulkan.  It replaces the vendored oslibs/windows/SDL3 (stock 3.4.12)
+        # in the nix Windows build only: it imports the same system DLLs
+        # (msvcrt and Win32, no MinGW runtime) and carries the same Vulkan and
+        # D3D12 GPU drivers.  A CMake build on Windows without these flags
+        # still takes the vendored copy.
+        sdl3PatchedWin64 = pkgsCross64.sdl3.overrideAttrs (old: {
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
             ./patches/sdl3-vk-track-resource.patch
@@ -1072,6 +1085,9 @@
               "-DUSE_CODEC_OPUS=ON"
               "-DUSE_CODEC_XMP=ON"
               "-DUSE_DEBUGINFO=ON"
+              # the patched SDL3 (sdl3PatchedWin64), not the vendored copy
+              "-DWIN_SDL3_INCLUDE_DIR=${pkgs.lib.getDev sdl3PatchedWin64}/include"
+              "-DWIN_SDL3_LIBRARY=${pkgs.lib.getLib sdl3PatchedWin64}/lib/libSDL3.dll.a"
             ];
 
             # Tidy the paths the DWARF we now ship records.  Mapping the
@@ -1117,8 +1133,8 @@
                 [ -f "$dll" ] && install -Dm755 "$dll" $out/bin/
               done
 
-              # Bundle SDL3
-              install -Dm755 ../../oslibs/windows/SDL3/lib64/SDL3.dll $out/bin/SDL3.dll
+              # Bundle SDL3: the patched build it was linked against
+              install -Dm755 ${sdl3PatchedWin64.out}/bin/SDL3.dll $out/bin/SDL3.dll
 
               # Bundle codec DLLs from nix cross-compiled packages
               # libogg exports as "ogg.dll" in nix meson builds
