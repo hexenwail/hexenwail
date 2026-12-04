@@ -306,7 +306,13 @@ endif()
 # Find Dependencies
 #============================================================================
 # SDL3 is required
-if(WIN32)
+if(WIN32 AND WIN_SDL3_INCLUDE_DIR AND WIN_SDL3_LIBRARY)
+    # A given SDL3: the nix .#win64 build passes its patched SDL3 here
+    # (flake.nix sdl3PatchedWin64), and ships that SDL3.dll.
+    set(SDL_INCLUDE_DIR ${WIN_SDL3_INCLUDE_DIR})
+    set(SDL_LIBRARY ${WIN_SDL3_LIBRARY})
+    set(SDL_FOUND TRUE)
+elseif(WIN32)
     # Use prebuilt SDL3 from oslibs for Windows
     set(SDL_INCLUDE_DIR ${OSLIBS}/windows/SDL3/include)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
