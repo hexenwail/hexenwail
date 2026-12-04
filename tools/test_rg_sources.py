@@ -5536,11 +5536,66 @@ def check_compute_backend(root):
     b = body_named(root, rf, "RGF_CopyPass")
     if b is not None:
         s = squash(b)
-        if "RGF_EnsureBuffer(&rgf_vbuf,&rgf_vbuf_size,stream,SDL_GPU_BUFFERUSAGE_VERTEX)" not in s or \
-                "RGF_EnsureBuffer(&rgf_ibuf,&rgf_ibuf_size,stream,SDL_GPU_BUFFERUSAGE_INDEX)" not in s or \
+        if "RGF_EnsureBuffer(&rgf_vbuf,&rgf_vbuf_size,svb,SDL_GPU_BUFFERUSAGE_VERTEX)" not in s or \
+                "RGF_EnsureBuffer(&rgf_ibuf,&rgf_ibuf_size,svb,SDL_GPU_BUFFERUSAGE_INDEX)" not in s or \
                 "dst.buffer=rgf_ibuf;SDL_UploadToGPUBuffer(copy,&src,&dst,true);" not in s:
             fail("%s: the stream must be a VERTEX-only buffer and its indices an INDEX-only copy, "
                  "rgf_ibuf: SDL syncs a copy for the first usage alone (#340 P5a-2, sync validation)" % rf)
+        # the stream written in place (#340 per-draw cost): its transfer
+        # buffer is unmapped before anything in the pass, uploaded from when
+        # mapped, and staged in rgf_tbuf only on the CPU fallback
+        for piece, why in (
+                ("Uint32svb=(rgf_streamlen+15)&~15u;qbooleaninplace=(rgf_stream_mode==RGS_MAPPED);"
+                 "Uint32stream=inplace?0:svb;", "the stream is in rgf_tbuf only when it is not in place"),
+                ("Uint8*cpu=rgf_stream;", "the fallback arena's pointer is taken before the unmap clears it"),
+                ("rgf_runs_indirect=false;RGF_StreamUnmap();", "the stream's mapping ends before anything else"),
+                ("src.transfer_buffer=inplace?rgf_stbuf:rgf_tbuf;src.offset=0;dst.buffer=rgf_vbuf;",
+                 "an in-place stream uploads from its own transfer buffer"),
+                ("if(stream&&rgf_streamlen)memcpy(map,cpu,rgf_streamlen);",
+                 "only the CPU fallback is copied into rgf_tbuf")):
+            if piece not in s:
+                fail("%s: RGF_CopyPass: %s (#340 per-draw cost)" % (rf, why))
+    for fn in ("RGF_ResetSegment", "RGF_CopyOnly"):
+        b = body_named(root, rf, fn)
+        if b is not None and "RGF_StreamUnmap();rgf_streamlen=0;" not in squash(b):
+            fail("%s: %s must end the stream's mapping as it drops the stream (#340 per-draw cost)" % (rf, fn))
+    b = body_named(root, rf, "RGF_StreamAlloc")
+    if b is not None and ("if(rgf_stream_mode==RGS_NONE||need>rgf_streammax){if(rgf_stream_mode==RGS_CPU||rgf_stream_force_cpu||"
+                          "!RGF_StreamMap(rgf_streamlen,need))RGF_StreamToCpu(rgf_streamlen,need);}") not in squash(b):
+        fail("%s: RGF_StreamAlloc must map the stream at a segment's first allocation and on growth, falling "
+             "back to the CPU arena, and never leave CPU mode within a segment (#340 per-draw cost)" % rf)
+    b = body_named(root, rf, "RGF_StreamToCpu")
+    if b is not None and "if(rgf_stream_mode==RGS_MAPPED)SDL_UnmapGPUTransferBuffer(rg_dev,rgf_stbuf);" not in squash(b):
+        fail("%s: RGF_StreamToCpu must unmap a mapped stream it copies out (#340 per-draw cost)" % rf)
+    b = body_named(root, rf, "RGF_StreamMap")
+    if b is not None and "map=(Uint8*)SDL_MapGPUTransferBuffer(rg_dev,rgf_stbuf,true);" not in squash(b):
+        fail("%s: RGF_StreamMap must map the reused transfer buffer cycled: an earlier segment's copy may "
+             "still read it (#340 per-draw cost)" % rf)
+    if b is not None:
+        sm = squash(b)
+        for piece, why in (
+                ("map=(Uint8*)SDL_MapGPUTransferBuffer(rg_dev,nb,false);", "a brand-new buffer is mapped uncycled"),
+                ("if(keep&&rgf_stream)memcpy(map,rgf_stream,keep);", "growing keeps the bytes already written"),
+                ("if(rgf_stream_mode==RGS_MAPPED)SDL_UnmapGPUTransferBuffer(rg_dev,rgf_stbuf);"
+                 "SDL_ReleaseGPUTransferBuffer(rg_dev,rgf_stbuf);", "the old buffer is unmapped before its release")):
+            if piece not in sm:
+                fail("%s: RGF_StreamMap: %s (#340 per-draw cost)" % (rf, why))
+    b = body_named(root, rf, "RGF_StreamUnmap")
+    if b is not None and squash(b) != ("{if(rgf_stream_mode==RGS_MAPPED)SDL_UnmapGPUTransferBuffer(rg_dev,rgf_stbuf);"
+                                       "rgf_stream=NULL;rgf_streammax=0;rgf_stream_mode=RGS_NONE;"):
+        fail("%s: RGF_StreamUnmap must unmap a mapped stream and leave no pointer, room or mode behind "
+             "(#340 per-draw cost)" % rf)
+    b = body_named(root, rf, "RGF_StreamToCpu")
+    if b is not None and "if(keep&&old&&rgf_stream_mode==RGS_MAPPED)memcpy(rgf_stream_cpu,old,keep);" not in squash(b):
+        fail("%s: RGF_StreamToCpu must copy out of a mapping only: when the arena itself grows, realloc has "
+             "moved the bytes and freed the old block (#340 per-draw cost)" % rf)
+    b = body_named(root, rf, "RGF_StreamAlloc")
+    if b is not None and "if(rgf_stream_mode==RGS_NONE&&rgf_streamlen)Sys_Error(" not in squash(b):
+        fail("%s: RGF_StreamAlloc must refuse an allocation between a segment's copy pass and its reset "
+             "(#340 per-draw cost)" % rf)
+    code_rf = (root / rf).read_text(errors="replace")
+    if not re.search(r"RGF_StreamUnmap \(\);\s*if \(rgf_stbuf\)\s*SDL_ReleaseGPUTransferBuffer \(rg_dev, rgf_stbuf\);", code_rf):
+        fail("%s: shutdown must unmap the stream before releasing its transfer buffer (#340 per-draw cost)" % rf)
     b = body_named(root, rf, "RGF_Replay")
     if b is not None and "(d->indexed==RGD_BUFFER||d->indexed==RGD_INDIRECT)?d->ib:rgf_ibuf;" not in squash(b):
         fail("%s: RGF_Replay must draw the stream's indices from rgf_ibuf, a buffer draw's and an indirect "
