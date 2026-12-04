@@ -25,6 +25,13 @@ it the bytes of both kinds of demo, cut from real recordings: a courtyard demo
 recorded by this engine (102-byte svc_update_inv) and SoT's menu.dem
 (101 bytes).  Each must leave the read cursor exactly on the next command,
 during playback and live alike.
+
+It also feeds svc_update_inv messages that end inside the page block.  Past
+the end MSG_ReadByte returns -1, which has the page continue bit, so a page
+loop that ignores msg_badread never stops and a truncated demo hung the
+client.  The case must stop by itself with msg_badread set, so the parser
+raises "Bad server message".  And a message with more continue bits than
+there are pages must stay inside cl.ex_inventory.
 """
 from pathlib import Path
 import os
@@ -246,6 +253,79 @@ static void run (const char *name, const byte *si, int si_len, const char *inv_h
 		printf ("ok   %s\n", what);
 }
 
+/* A message that ends inside the page block (a truncated demo, a cut packet).
+ * MSG_ReadByte returns -1 past the end and -1 has the continue bit (16), so a
+ * page loop that does not look at msg_badread never stops: the real
+ * MSG_ReadByte has no cap, the client spins.  The case must stop by itself
+ * (well under the stub's 64-read cap) and leave msg_badread set, which is what
+ * CL_ParseServerMessage turns into "Bad server message". */
+static void run_truncated (const char *name, const char *hex)
+{
+	byte b[512];
+	int n;
+	char what[200];
+
+	memset (&cl, 0, sizeof (cl));
+	cl_protocol = PROTOCOL_UH2_114;
+	load (si_conforming, sizeof (si_conforming) - 1);
+	parse_serverinfo_tail ();
+
+	n = unhex (hex, b);
+	load (b, n);
+	MSG_ReadByte ();
+	parse_update_inv ();
+	snprintf (what, sizeof (what), "truncated, %s: %d reads past the end (%s), msg_badread %s",
+		  name, overreads, overreads > 64 ? "hit the harness cap: would hang" : "stopped by itself",
+		  msg_badread ? "set" : "NOT set");
+	CHECK (msg_badread && overreads <= 64, what);
+	if (msg_badread && overreads <= 64)
+		printf ("ok   %s\n", what);
+}
+
+/* More continue bits than there are pages: the walk over cl.ex_inventory
+ * must stay inside it and still read every byte. */
+static void run_many_pages (void)
+{
+	byte b[512];
+	int n = 0, k, inside = 1;
+	char what[200];
+
+	memset (&cl, 0, sizeof (cl));
+	cl_protocol = PROTOCOL_UH2_114;
+	load (si_conforming, sizeof (si_conforming) - 1);
+	parse_serverinfo_tail ();
+
+	b[n++] = svc_update_inv;
+	b[n++] = 0;				/* no sc1/sc2 */
+	for (k = 0; k < 3 * MAX_INVENTORY_EX_PAGES; k++)
+	{
+		b[n++] = 0x11;			/* sc3 low byte follows, continue */
+		b[n++] = 0x01;			/* item 0 */
+		b[n++] = 5;			/* count 5 */
+	}
+	b[n++] = 0x00;				/* last page */
+	b[n++] = svc_signonnum;
+	load (b, n);
+	MSG_ReadByte ();
+	parse_update_inv ();
+
+	for (k = 0; k < MAX_INVENTORY_EX_PAGES; k++)
+	{
+		ex_inventory_page_t *nx = cl.ex_inventory[k].next;
+		if (nx && (nx <= &cl.ex_inventory[k] || nx >= cl.ex_inventory + MAX_INVENTORY_EX_PAGES))
+			inside = 0;
+		if (cl.ex_inventory[k].item_cnt[0] != 5)
+			inside = 0;
+	}
+	snprintf (what, sizeof (what), "%d pages sent into %d slots: read %d of %d bytes, pages %s, next_page_id %d",
+		  3 * MAX_INVENTORY_EX_PAGES + 1, MAX_INVENTORY_EX_PAGES, msg_readcount, n - 1,
+		  inside ? "stay inside cl.ex_inventory" : "LEAVE cl.ex_inventory", cl.next_page_id);
+	CHECK (!msg_badread && msg_readcount == n - 1 && b[msg_readcount] == svc_signonnum
+	       && inside && cl.next_page_id == MAX_INVENTORY_EX_PAGES, what);
+	if (!msg_badread && msg_readcount == n - 1 && inside && cl.next_page_id == MAX_INVENTORY_EX_PAGES)
+		printf ("ok   %s\n", what);
+}
+
 int main (void)
 {
 	int p;
@@ -257,6 +337,16 @@ int main (void)
 		run ("sot menu.dem (pre-release 1.14)", si_prerelease, sizeof (si_prerelease) - 1,
 		     inv_prerelease, 101, p, "ros");
 	}
+	/* svc_update_inv, no sc1/sc2, then the pages */
+	run_truncated ("ends right after a continue page byte", "310010");
+	run_truncated ("ends before the page's sc3 byte", "310011");
+	run_truncated ("ends inside the page's item bytes", "3100110307");
+	run_truncated ("ends before the first page byte", "3100");
+	run_truncated ("courtyard demo block cut at its last byte",
+		"31ffffffffffffffffff6400010a0a120d00000000000000000000000000000000000000"
+		"000000000000000000000003006666663f00000000000000000000000000000000000000"
+		"0000000000000000000000000000640028000000410000000000000000");
+	run_many_pages ();
 	return bad != 0;
 }
 """
@@ -287,4 +377,5 @@ if True:
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print("PASS protocol-21 demos read svc_update_inv as written, pre-release ones too (#579)")
+print("PASS protocol-21 demos read svc_update_inv as written, pre-release ones too (#579); "
+      "a truncated page block stops on msg_badread instead of spinning")

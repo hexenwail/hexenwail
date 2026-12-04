@@ -2325,6 +2325,11 @@ void CL_ParseServerMessage (void)
 						sc3 |= ((int)MSG_ReadByte()) << 16;
 					if (test & 8)
 						sc3 |= ((int)MSG_ReadByte()) << 24;
+					/* Past the end MSG_ReadByte gives -1, which has the
+					 * continue bit: stop, and let the caller's msg_badread
+					 * check raise "Bad server message". */
+					if (msg_badread)
+						break;
 					if (test & 16)
 						bContinue = true;
 					else
