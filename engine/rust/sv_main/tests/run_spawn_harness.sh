@@ -148,28 +148,69 @@ cov_pass() {
 	echo "coverage: every executable line of $fixture ran ($lines)"
 }
 
-# The coverage pass shares no file with the optimized one (its own $OUT/cov:
-# objects, .gcda, gcov output; the harnesses' temp files are per process), so
-# by default it runs alongside it on a core the single-threaded harness
-# leaves idle, its output held in $OUT/cov.log and printed after.  Either
-# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
-cov_pid=
-cov_start() {
-	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
-	cov_pass >"$OUT/cov.log" 2>&1 &
-	cov_pid=$!
-	trap cov_kill EXIT
+config_pass() { # config
+	local config=$1 log="$OUT/$1.log" status=0
+	echo "== $VARIANT/$config: the C original against the Rust archive =="
+	build "$config" "$config" -O2 -g
+	run "$config" | tee "$log" || status=$?
+	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
+		echo "FAIL: $config differential harness (exit $status)" >&2
+		exit 1
+	fi
+	floors "$config" "$log"
 }
-# An early exit takes the coverage pass down too.  The tree is walked, not
+
+# Every pass -- each config's and the coverage one -- has a directory of its
+# own under $OUT (objects, .gcda, gcov output, the config's log; the
+# harnesses' temp files are per process), so by default they all run at
+# once, one single-threaded harness per core: the three configs were three
+# quarters of this script's time, so overlapping only the coverage pass with
+# them saved little (CI run 47397731270).  Each pass's output is held in
+# $OUT/<pass>.out and printed in the serial order after it ends, so the log
+# reads the same either way, and any pass failing fails the script.
+# HARNESS_SERIAL=1 runs them one after another instead.
+bg_pids=
+bg_start() { # name function args...
+	local name=$1; shift
+	"$@" >"$OUT/$name.out" 2>&1 &
+	bg_pids="$bg_pids $!"
+	trap bg_kill EXIT
+}
+# An early exit takes the other passes down too.  Each tree is walked, not
 # one process group signalled: timeout gives each harness a group of its own.
-cov_kill() {
-	local level=$cov_pid all=
+# Each level is stopped before its children are listed, or a pass still
+# compiling forks its next cc between the walk and the kill and that one
+# outlives the script.
+bg_kill() {
+	local level all=
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	level=$(echo $bg_pids | tr ' ' ,)
 	while [ -n "$level" ]; do
+		# shellcheck disable=SC2086  # the pid list is meant to split
+		kill -STOP ${level//,/ } 2>/dev/null || true
 		all="$all,$level"
 		level=$(pgrep -d, -P "$level" || true)
 	done
+	[ -n "$all" ] || return 0
 	# shellcheck disable=SC2086  # the pid list is meant to split
-	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+	kill ${all//,/ } 2>/dev/null || true
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	kill -CONT ${all//,/ } 2>/dev/null || true
+}
+bg_finish() { # name pid
+	local status=0
+	wait "$2" || status=$?
+	# reaped: never signal the pid again, it may be reused
+	bg_pids=" $bg_pids "; bg_pids=${bg_pids/ $2 / }
+	cat "$OUT/$1.out"
+	return "$status"
+}
+
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	bg_start cov cov_pass
+	cov_pid=$!
 }
 cov_finish() {
 	local status=0
@@ -177,9 +218,8 @@ cov_finish() {
 		cov_pass
 		return 0
 	fi
-	wait "$cov_pid" || status=$?
+	bg_finish cov "$cov_pid" || status=$?
 	cov_pid=
-	cat "$OUT/cov.log"
 	return "$status"
 }
 
@@ -188,19 +228,21 @@ cov_finish() {
 configs="${SPAWN_CONFIGS:-serveronly glquake websoft}"
 total=0
 [ "${HARNESS_COVERAGE:-1}" = 0 ] || cov_start
+declare -A config_pid=()
+if [ "${HARNESS_SERIAL:-0}" != 1 ]; then
+	for config in $configs; do
+		bg_start "$config" config_pass "$config"
+		config_pid[$config]=$!
+	done
+fi
 for config in $configs; do
-	echo "== $VARIANT/$config: the C original against the Rust archive =="
-	build "$config" "$config" -O2 -g
-	log="$OUT/$config.log"
-	status=0
-	run "$config" | tee "$log" || status=$?
-	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
-		echo "FAIL: $config differential harness (exit $status)" >&2
-		exit 1
+	if [ "${HARNESS_SERIAL:-0}" = 1 ]; then
+		config_pass "$config"
+	else
+		bg_finish "$config" "${config_pid[$config]}" || exit 1
 	fi
-	n=$(sed -n 's/^sv_main_spawn [a-z]* config: PASS (\([0-9]*\) cases)$/\1/p' "$log")
+	n=$(sed -n 's/^sv_main_spawn [a-z]* config: PASS (\([0-9]*\) cases)$/\1/p' "$OUT/$config.log")
 	total=$((total + n))
-	floors "$config" "$log"
 done
 
 if [ "${HARNESS_COVERAGE:-1}" = 0 ]; then
