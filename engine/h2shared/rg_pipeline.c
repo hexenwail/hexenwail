@@ -120,11 +120,18 @@ typedef struct rgpipe_s {
 #define RG_PIPE_BUCKETS	256
 static rgpipe_t		*rg_pipes[RG_PIPE_BUCKETS];
 static int		rg_numpipes;
-static qboolean		rg_points_unsized;	/* the driver ignores gl_PointSize (D3D12) */
+static qboolean		rg_points_unsized;	/* no gl_PointSize 2: D3D12, Vulkan without largePoints */
 
 qboolean RG_PointsUnsized (void)
 {
 	return rg_points_unsized;
+}
+
+const char *RG_PointsModeName (void)
+{
+	if (rg_points_unsized)
+		return !strcmp (RG_DriverName (), "vulkan") ? "quads (no largePoints)" : "quads (no point size)";
+	return !strcmp (RG_DriverName (), "vulkan") ? "2 px points (largePoints)" : "2 px points";
 }
 /* the last lookup's key and entry (RG_PipelineFor's fast path); entries are
  * never freed before RG_Pipeline_Shutdown, which clears it */
@@ -465,12 +472,13 @@ SDL_GPUGraphicsPipeline *RG_PipelineFor (const rgprog_t *prog, SDL_GPUPrimitiveT
 
 	if (!prog || prog->compute || layout >= (Uint32) rg_numlayouts)
 		return NULL;
-	/* D3D12 has no point size: SPIRV-Cross drops gl_PointSize from the
-	 * DXIL, so a point is one pixel.  gl_particles 0 draws its squares as
-	 * quads there (RG_PointsUnsized, r_part.c); any point that still
-	 * reaches here is counted, so renderer_status says so (#340 P7b). */
+	/* D3D12 has no point size (SPIRV-Cross drops gl_PointSize from the
+	 * DXIL, so a point is one pixel), and Vulkan without largePoints has
+	 * only size 1 in spec.  gl_particles 0 draws its squares as quads on
+	 * both (RG_PointsUnsized, r_part.c); any point that still reaches here
+	 * is counted, so renderer_status says so (#340 P7b). */
 	if (prim == SDL_GPU_PRIMITIVETYPE_POINTLIST && rg_points_unsized)
-		RG_NoteUnhandled ("point drawn on a driver with no point size (D3D12: 1 px wide)");
+		RG_NoteUnhandled ("point drawn on a device with no point size (D3D12, or Vulkan without largePoints)");
 	if (!RG_MakeKey (&k, prog, prim, layout, tgt))
 		return NULL;
 	/* Runs of draws share one state -- a world texture chain, the 2D, a
@@ -741,7 +749,8 @@ void RG_Pipeline_Init (void)
 	memset (rg_pipes, 0, sizeof(rg_pipes));
 	rg_numpipes = 0;
 	rg_last_pipe = NULL;
-	rg_points_unsized = !strcmp (RG_DriverName (), "direct3d12");
+	rg_points_unsized = !strcmp (RG_DriverName (), "direct3d12") ||
+		(!strcmp (RG_DriverName (), "vulkan") && !RG_VulkanLargePoints ());
 	rg_pipes_warm = rg_pipes_demand = 0;
 	rg_pipes_warm_ns = rg_pipes_demand_ns = rg_pipes_worst_ns = 0;
 
