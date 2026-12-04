@@ -75,60 +75,99 @@ run() { # dir
 	return "$status"
 }
 
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	run "$OUT/cov" >/dev/null
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+
+	# Hexen II's original has one line no input reaches, exempt by position: the
+	# FL_HUNTFACE `dz +=' in SV_movestep's flier branch.  The branch is entered
+	# only when `!((int)ent->v.flags & FL_HUNTFACE)'; nothing between that test
+	# and the line writes the flags (a VectorAdd into neworg and pointer reads);
+	# `(int)' of the same stored float gives the same int both times, and for
+	# NaN or out-of-range flags x86 gives INT_MIN, which has bit 16 clear.  The
+	# C's own comment calls the line "utterly broken".
+	#
+	# The proof is about exact text, so the text is pinned: the span from the
+	# flier test's first line to the exempt line, hashed.  An edit anywhere in it
+	# -- a flags store, a `||', different nesting -- fails here until someone
+	# re-reads the proof and re-pins the hash.  The fixture is a verbatim move of
+	# engine/hexen2/sv_move.c, so this span is not expected to change.
+	exempt=()
+	if [ "$VARIANT" = h2 ]; then
+		anchor='dz += PROG_TO_EDICT(ent->v.enemy)->v.view_ofs[2];'
+		mapfile -t at < <(grep -nF -- "$anchor" "$here/$fixture" | cut -d: -f1)
+		mapfile -t test_at < <(grep -nF -- 'if ( ((int)ent->v.flags & (FL_SWIM|FL_FLY))' "$here/$fixture" | cut -d: -f1)
+		if [ "${#at[@]}" -ne 1 ] || [ "${#test_at[@]}" -ne 1 ]; then
+			echo "FAIL: the exemption anchors occur ${#at[@]}/${#test_at[@]} times in $fixture; expected 1/1" >&2
+			exit 1
+		fi
+		span_sha=$(sed -n "${test_at[0]},${at[0]}p" "$here/$fixture" | sha256sum | cut -d' ' -f1)
+		if [ "$span_sha" != d1bb66cf22cd74a7700d4ab6a769133f6fcb8c7dbe51045027166540cc72d80f ]; then
+			echo "FAIL: the text between $fixture's flier test and the exempt FL_HUNTFACE line changed (sha256 $span_sha); re-check the proof above and re-pin" >&2
+			exit 1
+		fi
+		exempt=("${at[0]}")
+	fi
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${exempt[0]:-0}" '{ if ($2 + 0 != a) print }' || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	if [ "${#exempt[@]}" -gt 0 ]; then
+		grep -qE "^ *#####: *${exempt[0]}:" "$gcov_file" || {
+			echo "FAIL: the exempt line ${exempt[0]} of $fixture ran; the proof is wrong, drop the exemption" >&2
+			exit 1
+		}
+		echo "coverage: every executable line of $fixture ran ($lines), except the unreachable FL_HUNTFACE dz line"
+	else
+		echo "coverage: every executable line of $fixture ran ($lines)"
+	fi
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
 echo "== $VARIANT: the C original against the Rust archive =="
+cov_start
 build opt -O2 -g
 run "$OUT/opt"
-
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-run "$OUT/cov" >/dev/null
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-
-# Hexen II's original has one line no input reaches, exempt by position: the
-# FL_HUNTFACE `dz +=' in SV_movestep's flier branch.  The branch is entered
-# only when `!((int)ent->v.flags & FL_HUNTFACE)'; nothing between that test
-# and the line writes the flags (a VectorAdd into neworg and pointer reads);
-# `(int)' of the same stored float gives the same int both times, and for
-# NaN or out-of-range flags x86 gives INT_MIN, which has bit 16 clear.  The
-# C's own comment calls the line "utterly broken".
-#
-# The proof is about exact text, so the text is pinned: the span from the
-# flier test's first line to the exempt line, hashed.  An edit anywhere in it
-# -- a flags store, a `||', different nesting -- fails here until someone
-# re-reads the proof and re-pins the hash.  The fixture is a verbatim move of
-# engine/hexen2/sv_move.c, so this span is not expected to change.
-exempt=()
-if [ "$VARIANT" = h2 ]; then
-	anchor='dz += PROG_TO_EDICT(ent->v.enemy)->v.view_ofs[2];'
-	mapfile -t at < <(grep -nF -- "$anchor" "$here/$fixture" | cut -d: -f1)
-	mapfile -t test_at < <(grep -nF -- 'if ( ((int)ent->v.flags & (FL_SWIM|FL_FLY))' "$here/$fixture" | cut -d: -f1)
-	if [ "${#at[@]}" -ne 1 ] || [ "${#test_at[@]}" -ne 1 ]; then
-		echo "FAIL: the exemption anchors occur ${#at[@]}/${#test_at[@]} times in $fixture; expected 1/1" >&2
-		exit 1
-	fi
-	span_sha=$(sed -n "${test_at[0]},${at[0]}p" "$here/$fixture" | sha256sum | cut -d' ' -f1)
-	if [ "$span_sha" != d1bb66cf22cd74a7700d4ab6a769133f6fcb8c7dbe51045027166540cc72d80f ]; then
-		echo "FAIL: the text between $fixture's flier test and the exempt FL_HUNTFACE line changed (sha256 $span_sha); re-check the proof above and re-pin" >&2
-		exit 1
-	fi
-	exempt=("${at[0]}")
-fi
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${exempt[0]:-0}" '{ if ($2 + 0 != a) print }' || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-if [ "${#exempt[@]}" -gt 0 ]; then
-	grep -qE "^ *#####: *${exempt[0]}:" "$gcov_file" || {
-		echo "FAIL: the exempt line ${exempt[0]} of $fixture ran; the proof is wrong, drop the exemption" >&2
-		exit 1
-	}
-	echo "coverage: every executable line of $fixture ran ($lines), except the unreachable FL_HUNTFACE dz line"
-else
-	echo "coverage: every executable line of $fixture ran ($lines)"
-fi
+cov_finish
 echo "RESULT: PASS"

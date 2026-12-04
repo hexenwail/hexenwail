@@ -85,42 +85,81 @@ run() { # dir
 	return "$status"
 }
 
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	run "$OUT/cov" >/dev/null
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+	# gcov marks a line that never ran "#####" (and "=====" for one reached only
+	# through an exceptional path); a "-" line has no code.
+	#
+	# One line is exempt, by its exact text, because no input reaches it: the
+	# clamp's `else if (frac > 1) frac = 1;`.  With side 0 (t1 >= 0 > t2) the
+	# denominator fl(t1 - t2) is >= t1, so (t1 - DIST_EPSILON)/den < 1.  With
+	# side 1 (t1 < 0 <= t2), t1 is representable and the exact t1 - t2 is <= t1,
+	# so round-to-nearest gives den <= t1 < 0; then either the numerator
+	# t1 + DIST_EPSILON is positive and frac < 0, or |t1 + DIST_EPSILON| < |t1|
+	# <= |den| and frac < 1.  Rounding the double quotient to float can reach 1.0,
+	# never pass it, and NaN fails both comparisons.  Each original has the line
+	# once, and the exemption must match it exactly once, so it cannot hide
+	# anything else.
+	dead_line=$'\t\tfrac = 1;'
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
+	exempt=$(printf '%s\n' "$unrun" | awk -F: -v d="$dead_line" '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (t == d) n++ } END { print n + 0 }')
+	if [ "$exempt" -gt 1 ]; then
+		echo "FAIL: the dead-clamp exemption matched $exempt lines of $fixture; expected at most 1" >&2
+		exit 1
+	fi
+	unrun=$(printf '%s\n' "$unrun" | awk -v d="$dead_line" '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (t != d && $0 != "") print }')
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	echo "coverage: every executable line of $fixture ran ($lines), except $exempt: the unreachable frac > 1 clamp"
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
 echo "== $VARIANT: the C original (IEEE and engine flags) against the Rust archive =="
+cov_start
 build opt -O2 -g
 run "$OUT/opt"
-
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-run "$OUT/cov" >/dev/null
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-# gcov marks a line that never ran "#####" (and "=====" for one reached only
-# through an exceptional path); a "-" line has no code.
-#
-# One line is exempt, by its exact text, because no input reaches it: the
-# clamp's `else if (frac > 1) frac = 1;`.  With side 0 (t1 >= 0 > t2) the
-# denominator fl(t1 - t2) is >= t1, so (t1 - DIST_EPSILON)/den < 1.  With
-# side 1 (t1 < 0 <= t2), t1 is representable and the exact t1 - t2 is <= t1,
-# so round-to-nearest gives den <= t1 < 0; then either the numerator
-# t1 + DIST_EPSILON is positive and frac < 0, or |t1 + DIST_EPSILON| < |t1|
-# <= |den| and frac < 1.  Rounding the double quotient to float can reach 1.0,
-# never pass it, and NaN fails both comparisons.  Each original has the line
-# once, and the exemption must match it exactly once, so it cannot hide
-# anything else.
-dead_line=$'\t\tfrac = 1;'
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
-exempt=$(printf '%s\n' "$unrun" | awk -F: -v d="$dead_line" '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (t == d) n++ } END { print n + 0 }')
-if [ "$exempt" -gt 1 ]; then
-	echo "FAIL: the dead-clamp exemption matched $exempt lines of $fixture; expected at most 1" >&2
-	exit 1
-fi
-unrun=$(printf '%s\n' "$unrun" | awk -v d="$dead_line" '{ t = $0; sub(/^[^:]*:[^:]*:/, "", t); if (t != d && $0 != "") print }')
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-echo "coverage: every executable line of $fixture ran ($lines), except $exempt: the unreachable frac > 1 clamp"
+cov_finish
 echo "RESULT: PASS"

@@ -126,10 +126,68 @@ floors() { # config log
 	echo "floors: $config -- $spawn spawn cases, every outcome and both arms of every counted branch"
 }
 
+cov_pass() {
+	echo "== $VARIANT/glquake: the same run with C line coverage =="
+	build cov glquake -O0 -g --coverage
+	# The children use exit(), not _exit(), so libgcov's exit handler dumps and
+	# merges each child's coverage.
+	(cd "$OUT/cov" && HARNESS_SCALE=1 timeout -k 10 "$LIMIT" ./spawn_harness >/dev/null 2>&1) || {
+		echo "FAIL: the coverage run did not pass" >&2
+		exit 1
+	}
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	echo "coverage: every executable line of $fixture ran ($lines)"
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
 # SPAWN_CONFIGS and HARNESS_COVERAGE=0 are for spawn_mutants.sh, which
 # needs a quick kill and not a coverage proof; the gate sets neither.
 configs="${SPAWN_CONFIGS:-serveronly glquake websoft}"
 total=0
+[ "${HARNESS_COVERAGE:-1}" = 0 ] || cov_start
 for config in $configs; do
 	echo "== $VARIANT/$config: the C original against the Rust archive =="
 	build "$config" "$config" -O2 -g
@@ -151,25 +209,7 @@ if [ "${HARNESS_COVERAGE:-1}" = 0 ]; then
 	exit 0
 fi
 
-echo "== $VARIANT/glquake: the same run with C line coverage =="
-build cov glquake -O0 -g --coverage
-# The children use exit(), not _exit(), so libgcov's exit handler dumps and
-# merges each child's coverage.
-(cd "$OUT/cov" && HARNESS_SCALE=1 timeout -k 10 "$LIMIT" ./spawn_harness >/dev/null 2>&1) || {
-	echo "FAIL: the coverage run did not pass" >&2
-	exit 1
-}
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-echo "coverage: every executable line of $fixture ran ($lines)"
+cov_finish
 
 echo "sv_main_spawn differential harness (h2): PASS ($total cases)"
 echo "RESULT: PASS"

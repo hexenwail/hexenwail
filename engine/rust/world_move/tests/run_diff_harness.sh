@@ -76,44 +76,83 @@ run() { # dir
 	return "$status"
 }
 
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	run "$OUT/cov" >/dev/null
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+
+	# One line is exempt, by position, because no input reaches it: the body of
+	# SV_ClipToLinks's `else if (trace.startsolid)`.  The `if` just before it
+	# takes every trace with allsolid, startsolid or a nearer fraction, so a trace
+	# reaching the `else` has startsolid clear.  The line is found from its own
+	# text inside that else-if, which must occur exactly once.
+	anchor_if='else if (trace.startsolid)'
+	mapfile -t at_if < <(grep -nF -- "$anchor_if" "$here/$fixture" | cut -d: -f1)
+	if [ "${#at_if[@]}" -ne 1 ]; then
+		echo "FAIL: the exemption anchor occurs ${#at_if[@]} times in $fixture; expected 1" >&2
+		exit 1
+	fi
+	at=("$((at_if[0] + 1))")
+	[ "$(sed -n "${at[0]}p" "$here/$fixture" | tr -d '\t ')" = 'clip->trace.startsolid=true;' ] || {
+		echo "FAIL: the line after the anchor in $fixture is not the dead startsolid store" >&2
+		exit 1
+	}
+	grep -B1 -F -- "$anchor_if" "$here/$fixture" | head -1 | grep -qF 'trace.allsolid || trace.startsolid' || \
+		grep -B12 -F -- "$anchor_if" "$here/$fixture" | grep -qF 'if (trace.allsolid || trace.startsolid || trace.fraction < clip->trace.fraction)' || {
+		echo "FAIL: the test before the anchor in $fixture no longer takes startsolid; the proof no longer holds" >&2
+		exit 1
+	}
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${at[0]}" '{ if ($2 + 0 != a) print }' || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	echo "coverage: every executable line of $fixture ran ($lines), except the unreachable startsolid store"
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
 echo "== $VARIANT: the C original against the Rust archive =="
+cov_start
 build opt -O2 -g
 run "$OUT/opt"
-
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-run "$OUT/cov" >/dev/null
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-
-# One line is exempt, by position, because no input reaches it: the body of
-# SV_ClipToLinks's `else if (trace.startsolid)`.  The `if` just before it
-# takes every trace with allsolid, startsolid or a nearer fraction, so a trace
-# reaching the `else` has startsolid clear.  The line is found from its own
-# text inside that else-if, which must occur exactly once.
-anchor_if='else if (trace.startsolid)'
-mapfile -t at_if < <(grep -nF -- "$anchor_if" "$here/$fixture" | cut -d: -f1)
-if [ "${#at_if[@]}" -ne 1 ]; then
-	echo "FAIL: the exemption anchor occurs ${#at_if[@]} times in $fixture; expected 1" >&2
-	exit 1
-fi
-at=("$((at_if[0] + 1))")
-[ "$(sed -n "${at[0]}p" "$here/$fixture" | tr -d '\t ')" = 'clip->trace.startsolid=true;' ] || {
-	echo "FAIL: the line after the anchor in $fixture is not the dead startsolid store" >&2
-	exit 1
-}
-grep -B1 -F -- "$anchor_if" "$here/$fixture" | head -1 | grep -qF 'trace.allsolid || trace.startsolid' || \
-	grep -B12 -F -- "$anchor_if" "$here/$fixture" | grep -qF 'if (trace.allsolid || trace.startsolid || trace.fraction < clip->trace.fraction)' || {
-	echo "FAIL: the test before the anchor in $fixture no longer takes startsolid; the proof no longer holds" >&2
-	exit 1
-}
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${at[0]}" '{ if ($2 + 0 != a) print }' || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-echo "coverage: every executable line of $fixture ran ($lines), except the unreachable startsolid store"
+cov_finish
 echo "RESULT: PASS"
