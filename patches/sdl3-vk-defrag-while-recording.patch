@@ -1,0 +1,93 @@
+SDL_gpu_vulkan: do not defragment while another command buffer is recording.
+Against SDL 3.4.20 (nixpkgs sdl3), applied after
+sdl3-vk-descriptor-cache.patch and sdl3-vk-track-resource.patch (it only
+needs their line offsets).  Not upstream.
+
+VULKAN_CreateTexture acquires and submits a command buffer of its own for
+the new texture's layout barrier.  When no window is claimed (an offscreen
+device: SDL_ClaimWindowForGPUDevice never called), every VULKAN_Submit
+performs cleanups, including VULKAN_INTERNAL_DefragmentMemory.  So
+creating a texture while the application has a command buffer open can
+move textures and buffers that buffer has already recorded against: the
+defragmenter copies each into a new VkImage, re-points the container, and
+releases the old one, which it leaves in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+on every level and layer.  The application's command buffer, submitted
+afterwards, still names the old VkImage in its descriptor sets (written as
+SHADER_READ_ONLY_OPTIMAL), so its draws sample an image in the wrong layout
+(VUID-vkCmdDraw-None-09600, once per level), and anything it writes to a
+moved resource (an upload, a render pass) lands in an image that is then
+destroyed.  The only guard the defragmenter has, allocation->referenceCount,
+counts pending transfers, not use by a recording command buffer.
+
+With a window claimed, only a submit that acquired a swapchain texture
+performs cleanups, so the barrier submit never defragments; this does not
+change that case.
+
+The fix counts acquired command buffers that are not yet submitted or
+cancelled, and a submit defragments only when it is the last one recording.
+The defragmentation is deferred, not lost: the next submit with nothing else
+recording runs it.
+
+Found with Hexenwail -gpu -gpuheadless on lavapipe with the validation
+layers (tools/gpu-validation-check.sh): Storm over Thyrion's courtyard at
+-fsaa 4 with bloom or HDR logged 22 errors a run, one per level of the two
+textures the defragmenter moved after the open frame had sampled them, and
+the demo data's five map changes 26-82; 0 with this patch, 3 runs of 3.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -1295,6 +1295,13 @@
+ 
+     Uint8 defragInProgress;
+ 
++    /* Command buffers acquired and not yet submitted or cancelled. The
++     * defragmenter re-points resources at new VkImages/VkBuffers, so it must
++     * not run while another command buffer is still recording against the
++     * old ones.
++     */
++    SDL_AtomicInt recordingCommandBufferCount;
++
+     VulkanMemoryAllocation **allocationsToDefrag;
+     Uint32 allocationsToDefragCount;
+     Uint32 allocationsToDefragCapacity;
+@@ -10278,6 +10285,8 @@
+         return NULL;
+     }
+ 
++    SDL_AtomicIncRef(&renderer->recordingCommandBufferCount);
++
+     return (SDL_GPUCommandBuffer *)commandBuffer;
+ }
+ 
+@@ -11333,6 +11342,14 @@
+         (renderer->claimedWindowCount > 0 && vulkanCommandBuffer->swapchainRequested) ||
+         renderer->claimedWindowCount == 0;
+ 
++    /* Another command buffer still recording (the app's, while
++     * VULKAN_CreateTexture submits its layout barrier) holds the old handles
++     * of anything the defragmenter would move: its draws would sample an
++     * image the defrag left in TRANSFER_SRC_OPTIMAL, and its writes would
++     * land in an image about to be destroyed.
++     */
++    bool othersRecording = !SDL_AtomicDecRef(&renderer->recordingCommandBufferCount);
++
+     SDL_LockMutex(renderer->submitLock);
+ 
+     // FIXME: Can this just be permanent?
+@@ -11355,6 +11372,7 @@
+     }
+ 
+     if (performCleanups &&
++        !othersRecording &&
+         renderer->allocationsToDefragCount > 0 &&
+         !renderer->defragInProgress) {
+         if (!VULKAN_INTERNAL_DefragmentMemory(renderer, vulkanCommandBuffer))
+@@ -11505,6 +11523,8 @@
+     vulkanCommandBuffer = (VulkanCommandBuffer *)commandBuffer;
+     renderer = vulkanCommandBuffer->renderer;
+ 
++    SDL_AtomicDecRef(&renderer->recordingCommandBufferCount);
++
+     result = renderer->vkResetCommandBuffer(
+         vulkanCommandBuffer->commandBuffer,
+         VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
