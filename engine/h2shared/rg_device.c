@@ -50,6 +50,10 @@ static Uint32		rg_vk_blend;
 /* RG_MaxSamples' answer, -1 until the device is asked (#340 P6d) */
 static int		rg_max_samples = -1;
 static int		RG_VulkanMax2D (const char *name, Uint32 *depth_linear, Uint32 *blend);
+/* The device was made with Vulkan's largePoints on, so gl_PointSize 2 is
+ * in spec there; off, the square particles are quads (RG_PointsUnsized). */
+static qboolean		rg_vk_large_points;
+static int		RG_VulkanLargePointsAll (void);
 static SDL_GPUPresentMode	rg_present_mode = SDL_GPU_PRESENTMODE_VSYNC;
 static float		rg_clear[3] = { 0.25f, 0.5f, 0.75f };
 
@@ -258,15 +262,34 @@ static SDL_GPUPresentMode RG_PickPresentMode (int vsync)
 	return SDL_GPU_PRESENTMODE_VSYNC;
 }
 
-/* One device, on driver `driver` (NULL: SDL's choice among those the
- * embedded formats allow, or the SDL_GPU_DRIVER hint's). */
-static SDL_GPUDevice *RG_TryDevice (const char *driver, qboolean debug, qboolean software)
+/* VkPhysicalDeviceFeatures: 55 VkBool32s in a fixed order since Vulkan 1.0
+ * (vulkan_core.h), largePoints the 17th.  Spelled here for the reason
+ * rgvkprops_t is: the build has no Vulkan headers. */
+#define RGV_NUM_FEATURES	55
+#define RGV_FEAT_LARGE_POINTS	16
+#define RGV_API_1_0		0x00400000u	/* VK_MAKE_API_VERSION of 0, 1, 0, 0 */
+
+static SDL_GPUDevice *RG_TryDeviceWith (const char *driver, qboolean debug, qboolean software, qboolean large_points)
 {
 	SDL_PropertiesID	props;
 	SDL_GPUShaderFormat	fmts = RG_EmbeddedFormats ();
 	SDL_GPUDevice		*dev;
+	SDL_GPUVulkanOptions	vkopts;
+	Uint32			vkfeat[RGV_NUM_FEATURES];
 
 	props = SDL_CreateProperties ();
+	if (large_points)
+	{
+		/* At API 1.0 with no extensions, SDL's only change for options is
+		 * OR-ing these features into its own and refusing a physical
+		 * device without them (SDL 3.4, VULKAN_INTERNAL_AddOptInVulkanOptions). */
+		SDL_zero (vkopts);
+		SDL_zeroa (vkfeat);
+		vkfeat[RGV_FEAT_LARGE_POINTS] = 1;
+		vkopts.vulkan_api_version = RGV_API_1_0;
+		vkopts.vulkan_10_physical_device_features = vkfeat;
+		SDL_SetPointerProperty (props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vkopts);
+	}
 	/* What the binary carries (#340 P7b): SPIR-V everywhere, and DXIL /
 	 * MSL where the platform has D3D12 / Metal.  SDL picks only a driver
 	 * whose format is offered. */
@@ -284,6 +307,41 @@ static SDL_GPUDevice *RG_TryDevice (const char *driver, qboolean debug, qboolean
 	dev = SDL_CreateGPUDeviceWithProperties (props);
 	SDL_DestroyProperties (props);
 	return dev;
+}
+
+/* One device, on driver `driver` (NULL: SDL's choice among those the
+ * embedded formats allow, or the SDL_GPU_DRIVER hint's).
+ *
+ * On Vulkan the square particles' gl_PointSize 2 needs the largePoints
+ * feature, which SDL enables only when asked.  It is asked for only when
+ * every physical device has it: SDL refuses a device without a requested
+ * feature, so asking where one GPU lacks it could move the run onto
+ * another GPU, a far worse trade than drawing quads.  Not asked, or the
+ * device not made with it, the squares are quads (RG_PointsUnsized), as on
+ * D3D12.  -gpunolargepoints forces that, to sweep the quads on Vulkan. */
+static SDL_GPUDevice *RG_TryDevice (const char *driver, qboolean debug, qboolean software)
+{
+	SDL_GPUDevice	*dev;
+
+	rg_vk_large_points = false;
+	if (driver && !SDL_strcasecmp (driver, "vulkan") && !COM_CheckParm ("-gpunolargepoints") &&
+	    RG_VulkanLargePointsAll () == 1)
+	{
+		dev = RG_TryDeviceWith (driver, debug, software, true);
+		if (dev)
+		{
+			rg_vk_large_points = true;
+			return dev;
+		}
+		Con_SafePrintf ("SDL_GPU: a Vulkan device with largePoints failed (%s); retrying without\n",
+				SDL_GetError ());
+	}
+	return RG_TryDeviceWith (driver, debug, software, false);
+}
+
+qboolean RG_VulkanLargePoints (void)
+{
+	return rg_vk_large_points;
 }
 
 /* The driver nobody asked to change: Vulkan, every phase's, except on
@@ -315,7 +373,7 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	 * Where Vulkan cannot start and the binary carries DXIL (Windows), it
 	 * tries D3D12 next: since P7c the world and models draw there too
 	 * (16 scenes against Vulkan under Wine + vkd3d, 48-80 dB; square
-	 * particles are 1 px, D3D12 having no point size, said and counted).
+	 * particles are quads there, D3D12 having no point size, #606).
 	 * Only then does the caller fall back to GL. */
 	{
 		const char	*hint = SDL_GetHint (SDL_HINT_GPU_DRIVER);
@@ -403,6 +461,8 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	RG_Res_Init ();
 	RG_Buf_Init ();
 	RG_Pipeline_Init ();
+	/* after RG_Pipeline_Init, which decides it */
+	Con_SafePrintf ("SDL_GPU: square particles as %s\n", RG_PointsModeName ());
 	RG_Frame_Init ();
 	RG_Target_Init ();
 	return true;
@@ -665,6 +725,15 @@ typedef int (RG_VKAPI *rgvk_create_t) (const rgvkinstinfo_t *info, const void *a
 typedef void (RG_VKAPI *rgvk_destroy_t) (void *instance, const void *alloc);
 typedef int (RG_VKAPI *rgvk_enum_t) (void *instance, Uint32 *count, void **devices);
 typedef void (RG_VKAPI *rgvk_props_t) (void *device, void *props);
+typedef void (RG_VKAPI *rgvk_feats_t) (void *device, Uint32 *features);	/* VkPhysicalDeviceFeatures */
+/* VkExtensionProperties: VK_MAX_EXTENSION_NAME_SIZE chars, then specVersion. */
+typedef struct {
+	char	name[256];
+	Uint32	spec_version;
+} rgvkextprops_t;
+typedef int (RG_VKAPI *rgvk_extenum_t) (const char *layer, Uint32 *count, rgvkextprops_t *props);
+#define RGV_PORTABILITY_EXT		"VK_KHR_portability_enumeration"
+#define RGV_ENUMERATE_PORTABILITY	0x00000001u	/* VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR */
 /* VkFormatProperties: linear-tiling, optimal-tiling and buffer features. */
 typedef struct {
 	Uint32	linear, optimal, buffer;
@@ -819,6 +888,84 @@ static int RG_VulkanMax2D (const char *name, Uint32 *depth_linear, Uint32 *blend
 	return found;
 }
 
+/* 1 when every Vulkan physical device has largePoints, 0 when one lacks it,
+ * -1 when it could not be asked (no loader, no instance, no device, or more
+ * than 16 devices).  Only 1 makes RG_TryDevice ask SDL for the feature. */
+static int RG_VulkanLargePointsAll (void)
+{
+	rgvk_gipa_t	gipa;
+	rgvk_create_t	create;
+	rgvk_destroy_t	destroy;
+	rgvk_enum_t	enumerate;
+	rgvk_feats_t	feats;
+	rgvkinstinfo_t	info;
+	void		*inst = NULL, *devs[16];
+	Uint32		i, n = 16;
+	int		all = -1;
+
+	rgvk_extenum_t	extenum;
+	static const char *const portability[1] = { RGV_PORTABILITY_EXT };
+
+	if (!SDL_Vulkan_LoadLibrary (NULL))
+		return -1;
+	gipa = (rgvk_gipa_t) SDL_Vulkan_GetVkGetInstanceProcAddr ();
+	create = gipa ? (rgvk_create_t) gipa (NULL, "vkCreateInstance") : NULL;
+	extenum = gipa ? (rgvk_extenum_t) gipa (NULL, "vkEnumerateInstanceExtensionProperties") : NULL;
+	SDL_zero (info);
+	info.stype = 1;
+	/* See the devices SDL sees: SDL enables portability enumeration
+	 * whenever the loader offers it (VULKAN_INTERNAL_CreateInstance), and
+	 * without it a portability-only driver is hidden from this instance. */
+	if (extenum)
+	{
+		Uint32		ne = 0, k;
+		rgvkextprops_t	*ep;
+
+		if (extenum (NULL, &ne, NULL) == 0 && ne > 0 &&
+		    (ep = (rgvkextprops_t *) SDL_calloc (ne, sizeof(*ep))) != NULL)
+		{
+			if (extenum (NULL, &ne, ep) >= 0)
+			{
+				for (k = 0; k < ne; k++)
+				{
+					ep[k].name[sizeof(ep[k].name) - 1] = 0;
+					if (!strcmp (ep[k].name, RGV_PORTABILITY_EXT))
+					{
+						info.flags = RGV_ENUMERATE_PORTABILITY;
+						info.nexts = 1;
+						info.exts = portability;
+					}
+				}
+			}
+			SDL_free (ep);
+		}
+	}
+	if (create && create (&info, NULL, &inst) == 0 && inst)
+	{
+		destroy = (rgvk_destroy_t) gipa (inst, "vkDestroyInstance");
+		enumerate = (rgvk_enum_t) gipa (inst, "vkEnumeratePhysicalDevices");
+		feats = (rgvk_feats_t) gipa (inst, "vkGetPhysicalDeviceFeatures");
+		/* VK_SUCCESS only: VK_INCOMPLETE means a device went unseen */
+		if (enumerate && feats && enumerate (inst, &n, devs) == 0 && n > 0 && n <= 16)
+		{
+			all = 1;
+			for (i = 0; i < n; i++)
+			{
+				Uint32	f[RGV_NUM_FEATURES];
+
+				SDL_zeroa (f);
+				feats (devs[i], f);
+				if (!f[RGV_FEAT_LARGE_POINTS])
+					all = 0;
+			}
+		}
+		if (destroy)
+			destroy (inst, NULL);
+	}
+	SDL_Vulkan_UnloadLibrary ();
+	return all;
+}
+
 void RG_EndFrame (qboolean show)
 {
 	if (!rg_dev)
@@ -852,6 +999,7 @@ void RG_Status (void)
 	Con_Printf ("[RENDERER] SDL_GPU shaders from %s\n", RG_ShaderSource () ? RG_ShaderSource () : "nowhere");
 	if (rg_dev)
 	{
+		Con_Printf ("[RENDERER] SDL_GPU square particles as %s\n", RG_PointsModeName ());
 		RG_Frame_Status ();
 		RG_Pipeline_Status ();
 		RG_MsaaStatus ();
