@@ -37,10 +37,9 @@
 #   14-15  the pools with bloom (threshold 0.3: at the default 1 the pools
 #          bloom nothing, and the pair would be 01 / 02 again), r_oit 0 / 1
 #   16     the pools at r_oit 1 with r_softemu 2
-#   17-18  map_checks 1, r_oit 1 / 0: OIT_Active is false under map_checks,
-#          but OIT_BeginTranslucency asks r_oit alone, so the pass still
-#          runs with the plain programs' one output into two targets:
-#          undefined, printed by oit-diff.sh and not checked
+#   17-18  map_checks 1, r_oit 1 / 0: map_checks suppresses OIT, so the
+#          two must be identical (#587: OIT_BeginTranslucency asks
+#          OIT_Active, and runs no pass)
 #   19     the pools after r_oit 2 -> 1 -> 0 at runtime: must equal 01
 #   20     the pools at r_oit 2 again after 19: must equal 03 (the MBOIT
 #          targets come back with no vid_restart)

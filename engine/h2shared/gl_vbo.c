@@ -700,12 +700,9 @@ void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 	 * gl_pipeline.c exists to drop.  They survive because R_SetBlend marks
 	 * the indexed funcs unknown whenever it actually issues glEnable(GL_BLEND)
 	 * -- the only thing that can clobber them -- so the pair below reaches GL
-	 * on precisely the draws that need it and folds away on the rest. */
-	if (OIT_InPass())
-	{
-		R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);
-		R_SetBlendFuncIndexed (1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
-	}
+	 * on precisely the draws that need it and folds away on the rest.
+	 * The pair is the current pass's, not WBOIT's (#587). */
+	OIT_ApplyPassBlend ();
 
 	/* draw */
 #ifdef USE_SDL_GPU

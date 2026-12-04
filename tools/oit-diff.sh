@@ -27,19 +27,17 @@
 #      on -gpu within REL (default 5%) of GL's, or within ABS_PX pixels /
 #      ABS_SUM when GL's is that small (one translucent layer resolves to
 #      what sorted blending gives, so a pair can change next to nothing).
-#      17/18 (map_checks 1, r_oit 1 against 0) is printed, not checked:
-#      map_checks makes OIT_Active false, which picks the plain programs,
-#      but OIT_BeginTranslucency asks r_oit alone, so the pass still runs
-#      into both targets with only location 0 written -- revealage blends
-#      an unwritten output, undefined on GL and Vulkan alike (a GL bug of
-#      its own; 0 pixels on llvmpipe, 899 on the Tesla P4, both backends).
 #   4. Frames that must be identical, on each side: 19 (r_oit 2 -> 1 -> 0)
-#      = 01; 20 (r_oit 2 again) = 03.
+#      = 01; 20 (r_oit 2 again) = 03; 17 (map_checks 1, r_oit 1) = 18
+#      (map_checks 1, r_oit 0): map_checks suppresses OIT, and since #587
+#      OIT_BeginTranslucency asks OIT_Active, so no pass runs at all (it
+#      used to run one with the plain programs' single output blended into
+#      two targets, undefined: 0 pixels on llvmpipe, 899 on the Tesla P4).
 #
 # Exit status is 1 if any check fails.  Requires ImageMagick.
 set -uo pipefail
 
-[ $# -eq 2 ] || { sed -n '2,36p' "$0"; exit 2; }
+[ $# -eq 2 ] || { sed -n '2,37p' "$0"; exit 2; }
 GL=$1; GPU=$2
 PSNR_MIN=${PSNR_MIN:-42}
 MIN_CHANGED=${MIN_CHANGED:-2000}
@@ -129,14 +127,11 @@ for pair in 02-pools-oit1:01-pools-oit0 05-pools-wa06-oit1:04-pools-wa06-oit0 08
 	near "${sv:-0}" "${sg:-0}" "$ABS_SUM"; report "adds sum ${a%%-*}-${b%%-*}" $? "GL $sg, -gpu $sv"
 done
 
-c=$(changed "$GL/17-pools-checks-oit1.png" "$GL/18-pools-checks-oit0.png")
-v=$(changed "$GPU/17-pools-checks-oit1.png" "$GPU/18-pools-checks-oit0.png")
-printf '%-34s INFO  (GL %s, -gpu %s pixels; undefined, not checked)\n' "map_checks 17-18" "$c" "$v"
-
 # 4
 for side in GL GPU; do
 	eval d=\$$side
-	for pair in 19-pools-oit-back0:01-pools-oit0 20-pools-oit2-again:03-pools-oit2; do
+	for pair in 19-pools-oit-back0:01-pools-oit0 20-pools-oit2-again:03-pools-oit2 \
+		    17-pools-checks-oit1:18-pools-checks-oit0; do
 		a=${pair%%:*}; b=${pair##*:}
 		c=$(changed "$d/$a.png" "$d/$b.png")
 		[ "${c:-1}" = 0 ]; report "same ${a%%-*}=${b%%-*} $side" $? "$side: $c pixels differ, want 0"
