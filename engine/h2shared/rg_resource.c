@@ -1028,7 +1028,10 @@ static SDL_GPUSampler *RGT_Sampler (rgtex_t *t)
 	 * chain (RGT_CreateLevels), the rest of which nothing uploaded. */
 	info.max_lod = mip ? (float) q_min (t->max_level, q_max (q_min (t->levels, t->tex_levels), 1) - 1)
 			   : 0.0f;
-	if (mip && t->anisotropy > 1.0f)
+	if (mip && t->anisotropy > 1.0f &&
+	    (!RG_AnisotropyNeedsTrilinear () ||
+	     (info.min_filter == SDL_GPU_FILTER_LINEAR && info.mag_filter == SDL_GPU_FILTER_LINEAR &&
+	      info.mipmap_mode == SDL_GPU_SAMPLERMIPMAPMODE_LINEAR)))
 	{
 		info.enable_anisotropy = true;
 		info.max_anisotropy = t->anisotropy;

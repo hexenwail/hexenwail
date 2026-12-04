@@ -544,6 +544,33 @@ int RG_MaxTextureSize (void)
 	return 4096;
 }
 
+/* SDL 3.4 has no anisotropy query either, and none is needed: 16 is the
+ * limit on every backend for every device SDL will create.
+ *   vulkan      SDL requests samplerAnisotropy (FEATURE_ANISOTROPY defaults
+ *               to true and RG_TryDeviceWith never clears it) and rejects a
+ *               physical device without it; the spec's "Required Limits"
+ *               make maxSamplerAnisotropy at least 16 on any device with the
+ *               feature.  SDL passes max_anisotropy to vkCreateSampler
+ *               unclamped, so above the device limit would be a validation
+ *               error: 16 is never above it.
+ *   direct3d12  D3D12_REQ_MAXANISOTROPY, 16 on every feature level.
+ *   metal       MTLSamplerDescriptor.maxAnisotropy accepts 1 to 16.
+ * No desktop GPU reports more than 16 through GL either. */
+float RG_MaxAnisotropy (void)
+{
+	return 16.0f;
+}
+
+/* SDL's D3D12 driver ORs D3D12_ANISOTROPIC_FILTERING_BIT into the basic
+ * filter it encodes, so point min or mag filtering (gl_texturemode's
+ * GL_NEAREST_*) makes an undefined D3D12_FILTER, and point mip filtering
+ * one that needs an optional cap (AnisoFilterWithPointMipSupported).
+ * Vulkan and Metal take anisotropy with any filter, as GL does. */
+qboolean RG_AnisotropyNeedsTrilinear (void)
+{
+	return !strcmp (RG_DriverName (), "direct3d12");
+}
+
 /* SDL 3.4.12's D3D12 driver gives each command buffer one shader-visible
  * sampler heap of 2048 descriptors and one view heap of 65536
  * (SAMPLER_GPU_DESCRIPTOR_COUNT, VIEW_GPU_DESCRIPTOR_COUNT in

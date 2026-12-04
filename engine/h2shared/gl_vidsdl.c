@@ -2156,8 +2156,12 @@ static void GL_Init_NullGL (void)
 	 * blend per target.  renderer_status says so, as GL's caps do. */
 	gl_renderer_caps.indexed_blending = true;
 	gl_renderer_caps.oit = true;
+	/* RG_TexParameter carries GL_TEXTURE_MAX_ANISOTROPY_EXT into the
+	 * sampler's max_anisotropy.  Before Draw_Init registers
+	 * gl_texture_anisotropy, whose callback clamps to this cap. */
+	gl_renderer_caps.anisotropy = true;
+	gl_max_anisotropy = RG_MaxAnisotropy ();
 	Con_SafeDPrintf ("[RENDERER] Profile: %s\n", gl_renderer_caps.profile_name);
-	gl_max_anisotropy = 1;
 
 	R_PipelineResetState ();
 	R_Uniforms_Init();
