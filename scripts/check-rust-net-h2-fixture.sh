@@ -12,8 +12,11 @@
 # bytes as the C original does.  That question is platform-specific: under
 # HAVE_SA_LEN -- macOS, the BSDs -- sockaddr_in carries an sa_len byte, the
 # family moves to offset 1 and narrows to one byte, and the ioctl requests and
-# errno values are different numbers.  So the macOS and FreeBSD jobs run this,
-# and the Linux gate runs it as its first step.
+# errno values are different numbers.  So the macOS CI job runs this, and the
+# Linux gate runs it as its first step.  CI no longer runs it on FreeBSD (the
+# VM job cost ~260 s, mostly pkg install); there, run it by hand with
+#   pkg install -y bash rust libglvnd
+#   CPPFLAGS=-I/usr/local/include bash scripts/check-rust-net-h2-fixture.sh
 #
 # Requires cc and cargo on PATH; nm and cmake are not needed here.
 #
