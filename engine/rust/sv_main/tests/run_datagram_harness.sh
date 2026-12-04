@@ -138,73 +138,112 @@ run() { # dir
 	echo "sv_main_datagram differential harness (h2): PASS ($cases cases, $pass pass)"
 }
 
-echo "== $VARIANT: the C original against the Rust archive =="
-build opt -O2 -g
-run "$OUT/opt"
-
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-run "$OUT/cov" >/dev/null
-(cd "$OUT/cov" && gcov -o . "${fixture%.c}.o" >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-# Exemptions: lines no input reaches, each proven and pinned.
-#
-# 1. INV_UpdateExItem's `if (inc)' true arms (two sites): the slice calls it
-#    only as INV_UpdateExItem(page, id, (int)cnt, false) -- fifteen call
-#    sites in SV_WriteClientdataToMessage, all with a literal false
-#    (verified by inspection; if the fixture gains a call site, re-check).
-# 2. SV_ClientInventoryPage's out-of-pages `return NULL': the backing is 32
-#    pages and the slice's ids are 1..15, so one page holds every id the
-#    slice ever creates; allocation from the backing cannot exhaust it.
-#    (The harness's own randomized pages are not the backing.)
-# 3. SV_ModelIndex's trailing `return i;': dead code.  The for loop exits
-#    iff i == MAX_MODELS or !sv.model_precache[i], which is exactly the
-#    `if' guarding the `return 0' above it, so the trailing return is
-#    unreachable.
-#
-# The pins are line numbers in $fixture; the anchor patterns are chosen to be
-# unique (indentation-sensitive), so an edit that moves them fails the count
-# check below until someone re-reads the proof and re-pins.
-exempt_lines=""
-for anchor in 'page->item_cnt[i] += inv_cnt;'; do
-	mapfile -t at < <(grep -nF -- "$anchor" "$here/$fixture" | cut -d: -f1)
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	run "$OUT/cov" >/dev/null
+	(cd "$OUT/cov" && gcov -o . "${fixture%.c}.o" >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+	# Exemptions: lines no input reaches, each proven and pinned.
+	#
+	# 1. INV_UpdateExItem's `if (inc)' true arms (two sites): the slice calls it
+	#    only as INV_UpdateExItem(page, id, (int)cnt, false) -- fifteen call
+	#    sites in SV_WriteClientdataToMessage, all with a literal false
+	#    (verified by inspection; if the fixture gains a call site, re-check).
+	# 2. SV_ClientInventoryPage's out-of-pages `return NULL': the backing is 32
+	#    pages and the slice's ids are 1..15, so one page holds every id the
+	#    slice ever creates; allocation from the backing cannot exhaust it.
+	#    (The harness's own randomized pages are not the backing.)
+	# 3. SV_ModelIndex's trailing `return i;': dead code.  The for loop exits
+	#    iff i == MAX_MODELS or !sv.model_precache[i], which is exactly the
+	#    `if' guarding the `return 0' above it, so the trailing return is
+	#    unreachable.
+	#
+	# The pins are line numbers in $fixture; the anchor patterns are chosen to be
+	# unique (indentation-sensitive), so an edit that moves them fails the count
+	# check below until someone re-reads the proof and re-pins.
+	exempt_lines=""
+	for anchor in 'page->item_cnt[i] += inv_cnt;'; do
+		mapfile -t at < <(grep -nF -- "$anchor" "$here/$fixture" | cut -d: -f1)
+		for ln in "${at[@]}"; do
+			exempt_lines="$exempt_lines $ln"
+		done
+	done
+	# SV_ClientInventoryPage's out-of-pages `return NULL': the one at function
+	# scope (a single tab); the `!sv.ex_inventory_pages' early return is
+	# indented one more and does run, so it is not exempt.
+	mapfile -t at < <(grep -n $'^\treturn NULL;$' "$here/$fixture" | cut -d: -f1)
 	for ln in "${at[@]}"; do
 		exempt_lines="$exempt_lines $ln"
 	done
-done
-# SV_ClientInventoryPage's out-of-pages `return NULL': the one at function
-# scope (a single tab); the `!sv.ex_inventory_pages' early return is
-# indented one more and does run, so it is not exempt.
-mapfile -t at < <(grep -n $'^\treturn NULL;$' "$here/$fixture" | cut -d: -f1)
-for ln in "${at[@]}"; do
-	exempt_lines="$exempt_lines $ln"
-done
-# SV_ModelIndex's dead trailing `return i;': function scope, a single tab;
-# the found-match `return i' inside the loop is indented one more and runs.
-mapfile -t at < <(grep -n $'^\treturn i;$' "$here/$fixture" | cut -d: -f1)
-for ln in "${at[@]}"; do
-	exempt_lines="$exempt_lines $ln"
-done
-# The += line occurs twice (found-slot and new-slot arms); each return once.
-[ "$(echo "$exempt_lines" | wc -w)" -eq 4 ] || {
-	echo "FAIL: exemption anchors moved in $fixture (found:$exempt_lines); re-check the proofs" >&2
-	exit 1
-}
-for ln in $exempt_lines; do
-	grep -qE "^ *#####: *${ln}:" "$gcov_file" || {
-		echo "FAIL: exempt line $ln of $fixture ran; the proof is wrong, drop the exemption" >&2
+	# SV_ModelIndex's dead trailing `return i;': function scope, a single tab;
+	# the found-match `return i' inside the loop is indented one more and runs.
+	mapfile -t at < <(grep -n $'^\treturn i;$' "$here/$fixture" | cut -d: -f1)
+	for ln in "${at[@]}"; do
+		exempt_lines="$exempt_lines $ln"
+	done
+	# The += line occurs twice (found-slot and new-slot arms); each return once.
+	[ "$(echo "$exempt_lines" | wc -w)" -eq 4 ] || {
+		echo "FAIL: exemption anchors moved in $fixture (found:$exempt_lines); re-check the proofs" >&2
 		exit 1
 	}
-done
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: '{ print $2 + 0 }' | while read -r ln; do
-	case " $exempt_lines " in *" $ln "*) ;; *) echo "$ln" ;; esac
-done || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-echo "coverage: every executable line of $fixture ran ($lines), except the 4 pinned exemptions"
+	for ln in $exempt_lines; do
+		grep -qE "^ *#####: *${ln}:" "$gcov_file" || {
+			echo "FAIL: exempt line $ln of $fixture ran; the proof is wrong, drop the exemption" >&2
+			exit 1
+		}
+	done
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: '{ print $2 + 0 }' | while read -r ln; do
+		case " $exempt_lines " in *" $ln "*) ;; *) echo "$ln" ;; esac
+	done || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	echo "coverage: every executable line of $fixture ran ($lines), except the 4 pinned exemptions"
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
+echo "== $VARIANT: the C original against the Rust archive =="
+cov_start
+build opt -O2 -g
+run "$OUT/opt"
+cov_finish
 echo "RESULT: PASS"

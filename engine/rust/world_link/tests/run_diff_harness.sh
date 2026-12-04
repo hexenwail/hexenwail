@@ -75,38 +75,77 @@ run() { # dir
 	return "$status"
 }
 
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	run "$OUT/cov" >/dev/null
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+
+	# One line is exempt, by position, because no input reaches it: the body of
+	# SV_UnlinkEdict's `if (sv_link_prev && ...)`.  sv_link_prev is a static, so
+	# zero-initialised, and nothing in either world.c ever assigns it -- it is
+	# only read, on the line above -- so the guard is always false.  The line is
+	# found from its own text, which must occur exactly once.
+	anchor='*sv_link_prev = ent->area.prev;'
+	mapfile -t at < <(grep -nF -- "$anchor" "$here/$fixture" | cut -d: -f1)
+	if [ "${#at[@]}" -ne 1 ]; then
+		echo "FAIL: the exemption anchor occurs ${#at[@]} times in $fixture; expected 1" >&2
+		exit 1
+	fi
+	if grep -nE 'sv_link_prev[[:space:]]*=[^=]' "$here/$fixture" | grep -vqF -- "$anchor"; then
+		echo "FAIL: $fixture assigns sv_link_prev somewhere; the exemption's proof no longer holds" >&2
+		exit 1
+	fi
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${at[0]}" '{ if ($2 + 0 != a) print }' || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	echo "coverage: every executable line of $fixture ran ($lines), except the unreachable sv_link_prev store"
+}
+
+# The coverage pass shares no file with the optimized one (its own $OUT/cov:
+# objects, .gcda, gcov output; the harnesses' temp files are per process), so
+# by default it runs alongside it on a core the single-threaded harness
+# leaves idle, its output held in $OUT/cov.log and printed after.  Either
+# pass failing fails the script.  HARNESS_SERIAL=1 runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives each harness a group of its own.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov.log"
+	return "$status"
+}
+
 echo "== $VARIANT: the C original against the Rust archive =="
+cov_start
 build opt -O2 -g
 run "$OUT/opt"
-
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-run "$OUT/cov" >/dev/null
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-
-# One line is exempt, by position, because no input reaches it: the body of
-# SV_UnlinkEdict's `if (sv_link_prev && ...)`.  sv_link_prev is a static, so
-# zero-initialised, and nothing in either world.c ever assigns it -- it is
-# only read, on the line above -- so the guard is always false.  The line is
-# found from its own text, which must occur exactly once.
-anchor='*sv_link_prev = ent->area.prev;'
-mapfile -t at < <(grep -nF -- "$anchor" "$here/$fixture" | cut -d: -f1)
-if [ "${#at[@]}" -ne 1 ]; then
-	echo "FAIL: the exemption anchor occurs ${#at[@]} times in $fixture; expected 1" >&2
-	exit 1
-fi
-if grep -nE 'sv_link_prev[[:space:]]*=[^=]' "$here/$fixture" | grep -vqF -- "$anchor"; then
-	echo "FAIL: $fixture assigns sv_link_prev somewhere; the exemption's proof no longer holds" >&2
-	exit 1
-fi
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${at[0]}" '{ if ($2 + 0 != a) print }' || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-echo "coverage: every executable line of $fixture ran ($lines), except the unreachable sv_link_prev store"
+cov_finish
 echo "RESULT: PASS"
