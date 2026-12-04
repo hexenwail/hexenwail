@@ -486,6 +486,9 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 60
     continue-on-error: true
+    env:
+      # flake.nix's sdl3-shadercross pin; keep the two in step
+      SC_REV: 1ff05bec573988a98ef9e0260b4da44f512b8367
     steps:
       - uses: actions/checkout@v6
       - name: Install the pinned Rust toolchain
@@ -497,11 +500,37 @@ jobs:
           rustup default "$version"
       - name: Install SDL3, glslang and the build tools
         run: brew install sdl3 glslang cmake ninja pkg-config
-      - name: Build shadercross (MSL only)
+      # shadercross was ~200 s of this job's ~350 s, rebuilt from upstream
+      # HEAD every run.  Pinned to flake.nix's sdl3-shadercross rev (same
+      # shadercross source as the Linux builds; the SPIRV-Cross here is the
+      # vendored one), and the installed prefix is cached.  The key carries brew's SDL3 version
+      # because the CLI links brew's libSDL3; bump the recipe tag (r1) when
+      # the cmake flags below change.
+      - name: Resolve the shadercross cache key
+        id: sc-key
         run: |
           set -euo pipefail
-          git clone --depth 1 --recurse-submodules --shallow-submodules \
-            https://github.com/libsdl-org/SDL_shadercross "$RUNNER_TEMP/shadercross"
+          sdl3=$(brew list --versions sdl3 | awk '{print $2}')
+          test -n "$sdl3"
+          echo "key=shadercross-r1-${RUNNER_OS}-${RUNNER_ARCH}-${SC_REV}-sdl3-${sdl3}" >> "$GITHUB_OUTPUT"
+      - name: Restore shadercross
+        id: sc-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/sc
+          key: ${{ steps.sc-key.outputs.key }}
+      - name: Build shadercross (MSL only)
+        if: steps.sc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/shadercross"
+          git init -q "$src"
+          git -C "$src" remote add origin https://github.com/libsdl-org/SDL_shadercross
+          git -C "$src" fetch -q --depth 1 origin "$SC_REV"
+          git -C "$src" checkout -q FETCH_HEAD
+          # the DXC submodule is unused with DXC=OFF, but VENDORED=ON still
+          # checks that every external/ project is present
+          git -C "$src" submodule update -q --init --recursive --depth 1
           cmake -S "$RUNNER_TEMP/shadercross" -B "$RUNNER_TEMP/shadercross/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DSDLSHADERCROSS_VENDORED=ON -DSDLSHADERCROSS_DXC=OFF \
             -DSDLSHADERCROSS_CLI=ON -DSDLSHADERCROSS_INSTALL=ON \
@@ -509,9 +538,29 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sc"
           cmake --build "$RUNNER_TEMP/shadercross/build"
           cmake --install "$RUNNER_TEMP/shadercross/build"
+      # A real SPIR-V -> MSL conversion, so a cached prefix whose dylibs no
+      # longer resolve fails here, by name, before it is saved or used.
+      - name: Check shadercross runs
+        run: |
+          set -euo pipefail
           # it runs from where it is installed, finding its dylib through the
           # rpath above (without it: "Library not loaded: @rpath/...")
           echo "$RUNNER_TEMP/sc/bin" >> "$GITHUB_PATH"
+          t="$RUNNER_TEMP/sc-check"
+          mkdir -p "$t"
+          printf '#version 450\nlayout(location=0) out vec4 c;\nvoid main(){c=vec4(1.0);}\n' > "$t/check.frag"
+          glslangValidator -V "$t/check.frag" -o "$t/check.spv"
+          "$RUNNER_TEMP/sc/bin/shadercross" "$t/check.spv" -s SPIRV -d MSL -t fragment -e main --msl-version 2.1.0 -o "$t/check.msl"
+          grep -q "fragment" "$t/check.msl"
+      # Saved now rather than in the post step, which a failed client build
+      # (this job is continue-on-error) would skip.  Best effort.
+      - name: Save shadercross
+        if: steps.sc-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sc
+          key: ${{ steps.sc-key.outputs.key }}
       - name: Configure and build the client
         run: |
           set -euo pipefail
