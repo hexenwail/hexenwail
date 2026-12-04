@@ -237,10 +237,19 @@
         # either can be dropped on its own.  Same box and view, paired
         # rounds: stock 414 fps, descriptor cache 437, both patches 453
         # (+8.3%, 0.2 ms a frame); GL 488.
+        #
+        # sdl3-vk-defrag-while-recording.patch is a fix, not a speedup:
+        # with no window claimed (-gpuheadless) SDL_CreateGPUTexture's own
+        # barrier submit ran the memory defragmenter while the engine's
+        # frame command buffer was still recording, moving textures that
+        # buffer had already sampled (VUID-vkCmdDraw-None-09600 on courtyard
+        # at -fsaa 4 with bloom; tools/gpu-validation-check.sh).  Keep it
+        # until upstream SDL defers the defragmenter the same way.
         sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
             ./patches/sdl3-vk-track-resource.patch
+            ./patches/sdl3-vk-defrag-while-recording.patch
           ];
         });
 
@@ -254,6 +263,7 @@
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
             ./patches/sdl3-vk-track-resource.patch
+            ./patches/sdl3-vk-defrag-while-recording.patch
           ];
         });
 
