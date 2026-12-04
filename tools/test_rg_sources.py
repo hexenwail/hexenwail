@@ -3622,6 +3622,74 @@ def check_p7a(root):
                  "recorded first (#340 P7a)" % tgt)
 
 
+def check_large_points(root):
+    """The square particles' gl_PointSize 2 on Vulkan needs the largePoints
+    feature, which SDL enables only when asked.  RG_TryDevice asks only when
+    every physical device has it (asking otherwise could move the run to
+    another GPU), retries without it, and the squares are quads whenever the
+    device was not made with it."""
+    rd, rp = "engine/h2shared/rg_device.c", "engine/h2shared/rg_pipeline.c"
+    dv = (root / rd).read_text(errors="replace")
+    if not re.search(r"#define\s+RGV_FEAT_LARGE_POINTS\s+16\b", dv) or \
+            not re.search(r"#define\s+RGV_NUM_FEATURES\s+55\b", dv):
+        fail("%s: largePoints is VkPhysicalDeviceFeatures' 17th VkBool32 (index 16) of 55 -- any other "
+             "index asks SDL for the wrong feature" % rd)
+    if not re.search(r"#define\s+RGV_API_1_0\s+0x00400000u?\b", dv):
+        fail("%s: RGV_API_1_0 must be 0x00400000 (Vulkan 1.0, SDL's own default): a higher version raises "
+             "the instance's API and switches SDL to its features2 path" % rd)
+    tw = squash(body_named(root, rd, "RG_TryDeviceWith") or "")
+    if "Uint32vkfeat[RGV_NUM_FEATURES];" not in tw:
+        fail("%s: RG_TryDeviceWith's vkfeat must hold all RGV_NUM_FEATURES VkBool32s: SDL reads the whole "
+             "VkPhysicalDeviceFeatures from it" % rd)
+    pa0 = squash(body_named(root, rd, "RG_VulkanLargePointsAll") or "")
+    if "Uint32f[RGV_NUM_FEATURES];" not in pa0:
+        fail("%s: RG_VulkanLargePointsAll's f must hold all RGV_NUM_FEATURES VkBool32s: the driver writes "
+             "the whole VkPhysicalDeviceFeatures into it" % rd)
+    if "info.flags=RGV_ENUMERATE_PORTABILITY;info.nexts=1;info.exts=portability;" not in pa0 or \
+            not re.search(r'#define\s+RGV_PORTABILITY_EXT\s+"VK_KHR_portability_enumeration"', dv) or \
+            not re.search(r"#define\s+RGV_ENUMERATE_PORTABILITY\s+0x00000001u?\b", dv):
+        fail("%s: RG_VulkanLargePointsAll must enable portability enumeration when the loader offers it, as "
+             "SDL does, or a portability-only driver SDL could pick is unseen by the probe" % rd)
+    pc = (root / "engine/hexen2/r_part.c").read_text(errors="replace")
+    if not re.search(r"#ifdef\s+USE_SDL_GPU\s*\n\s*if\s*\(\s*square\s*&&\s*R_GPU\s*\(\s*\)\s*&&\s*RG_PointsUnsized\s*\(\s*\)\s*\)"
+                     r"(?:(?!#endif).)*?GL_ImmEnd\s*\(\s*GL_TRIANGLES\s*,\s*prog\s*\)\s*;\s*\}\s*else\s*#endif\s*"
+                     r"if\s*\(\s*square\s*\)", pc, re.S):
+        fail("engine/hexen2/r_part.c: the square particles must draw as triangles (quads) under "
+             "`#ifdef USE_SDL_GPU / if (square && R_GPU () && RG_PointsUnsized ())` -- without it D3D12 draws "
+             "them 1 px and Vulkan without largePoints out of spec")
+    for need in ("vkfeat[RGV_FEAT_LARGE_POINTS]=1;", "vkopts.vulkan_api_version=RGV_API_1_0;",
+                 "vkopts.vulkan_10_physical_device_features=vkfeat;",
+                 "SDL_SetPointerProperty(props,SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER,&vkopts);"):
+        if need not in tw:
+            fail("%s: RG_TryDeviceWith must ask SDL for largePoints alone, at Vulkan 1.0 (SDL's own "
+                 "default), through SDL_GPUVulkanOptions -- missing `%s`" % (rd, need))
+    if re.search(r"vkopts\.(feature_list|device_extension|instance_extension)", tw):
+        fail("%s: RG_TryDeviceWith must ask for no feature list or extensions: each is another way for "
+             "SDL to refuse a device" % rd)
+    td = squash(body_named(root, rd, "RG_TryDevice") or "")
+    ask = 'if(driver&&!SDL_strcasecmp(driver,"vulkan")&&!COM_CheckParm("-gpunolargepoints")&&RG_VulkanLargePointsAll()==1){'
+    ok = "dev=RG_TryDeviceWith(driver,debug,software,true);if(dev){rg_vk_large_points=true;returndev;}"
+    rt = "returnRG_TryDeviceWith(driver,debug,software,false);"
+    a, o, r = td.find(ask), td.find(ok), td.rfind(rt)
+    if not td.startswith("{SDL_GPUDevice*dev;rg_vk_large_points=false;") or not (0 <= a < o < r):
+        fail("%s: RG_TryDevice must clear rg_vk_large_points, ask for largePoints only on Vulkan when "
+             "every device has it (RG_VulkanLargePointsAll () == 1) and -gpunolargepoints is absent, "
+             "set the flag only when that device was made, and otherwise retry without it" % rd)
+    pa = squash(body_named(root, rd, "RG_VulkanLargePointsAll") or "")
+    if "enumerate(inst,&n,devs)==0&&n>0&&n<=16" not in pa or "if(!f[RGV_FEAT_LARGE_POINTS])all=0;" not in pa:
+        fail("%s: RG_VulkanLargePointsAll must see every physical device (VK_SUCCESS, not VK_INCOMPLETE) "
+             "and answer 1 only when all of them have largePoints" % rd)
+    cd = squash(body_named(root, rd, "RG_CreateDevice") or "")
+    pinit, say = cd.find("RG_Pipeline_Init();"), cd.find('squareparticlesas%s\\n",RG_PointsModeName());')
+    if not (0 <= pinit < say):
+        fail("%s: RG_CreateDevice must print the square-particle mode after RG_Pipeline_Init, which decides "
+             "it -- before, it reads the flag's stale value" % rd)
+    pi = squash(body_named(root, rp, "RG_Pipeline_Init") or "")
+    if 'rg_points_unsized=!strcmp(RG_DriverName(),"direct3d12")||(!strcmp(RG_DriverName(),"vulkan")&&!RG_VulkanLargePoints());' not in pi:
+        fail("%s: RG_Pipeline_Init must draw the squares as quads on D3D12 and on a Vulkan device made "
+             "without largePoints" % rp)
+
+
 def check_renderer_menu(root):
     """GitHub #103: r_renderer picks the backend at startup -- OpenGL or one of
     SDL_GPU's drivers -- and the Rendering menu's Renderer row cycles it."""
@@ -3733,7 +3801,7 @@ def check_p7b(root):
         fail("flake.nix: .#nixos takes no shadercross -- SDL on Linux has Vulkan alone, so the Linux "
              "client embeds no DXIL/MSL (#340 P7b)")
 
-    td = body_named(root, "engine/h2shared/rg_device.c", "RG_TryDevice") or ""
+    td = body_named(root, "engine/h2shared/rg_device.c", "RG_TryDeviceWith") or ""
     for prop, bit in (("DXIL", "SDL_GPU_SHADERFORMAT_DXIL"), ("MSL", "SDL_GPU_SHADERFORMAT_MSL")):
         if not re.search(r"SDL_PROP_GPU_DEVICE_CREATE_SHADERS_%s_BOOLEAN\s*,\s*\(\s*fmts\s*&\s*%s\s*\)\s*!=\s*0"
                          % (prop, bit), td):
@@ -6361,6 +6429,7 @@ def main(argv=None):
     check_compute_waits(root)
     check_p7a(root)
     check_p7b(root)
+    check_large_points(root)
     check_renderer_menu(root)
     check_vid_restart_gpu(root)
     check_p7c(root)
