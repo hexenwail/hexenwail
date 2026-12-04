@@ -24,8 +24,9 @@
 # this makes the C's 0 too, so those inputs are compared instead of skipped
 # (see sv_main_inv.rs).  For input where every int is assigned before it is
 # read, the flag changes nothing.  The run is
-# repeated with --coverage, where every line of the original must run.  Both
-# runs are under a timeout.
+# repeated with --coverage, where every line of the original must run, at the
+# same time as the plain one (HARNESS_SERIAL=1: after it).  Both runs are
+# under a timeout.
 #
 # A run that does not finish must say where it was.  CI run 47340071751 (job
 # 145065508165) spent the whole 900 s and printed nothing past the banner, on
@@ -173,6 +174,80 @@ selftest() { # dir
 	echo "watchdog: a stuck child is reported, with its backtrace, and so is a timed-out run"
 }
 
+cov_pass() {
+	echo "== $VARIANT: the same run with C line coverage =="
+	build cov -O0 -g --coverage
+	# The children use exit(), not _exit(), so libgcov's exit handler dumps
+	# and merges the per-process coverage automatically.  Only the line counts
+	# are this run's verdict, but a run that hangs or does not finish fails here
+	# rather than leaving the counts short.
+	status=0
+	run "$OUT/cov" >"$OUT/cov.log" 2>&1 || status=$?
+	if [ "$status" -eq 124 ] || [ "$status" -eq 137 ] || grep -q '^FAIL: hang:' "$OUT/cov.log"; then
+		grep '^FAIL' "$OUT/cov.log" >&2 || true
+		explain "$OUT/cov" "$OUT/cov.log"
+		exit 1
+	fi
+	(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
+	gcov_file="$OUT/cov/$fixture.gcov"
+	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
+	if [ -n "$unrun" ]; then
+		echo "FAIL: lines of $fixture the harness never ran:" >&2
+		printf '%s\n' "$unrun" >&2
+		exit 1
+	fi
+	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
+	echo "coverage: every executable line of $fixture ran ($lines)"
+}
+
+# The coverage pass shares no file with the optimized one: its own $OUT/cov
+# (objects, .gcda, gcov output, cov.log), and every file a case writes is in
+# the harness's own mkdtemp directory.  So by default it runs alongside the
+# optimized pass, on a core the single-threaded harness leaves idle, its
+# output held in $OUT/cov-pass.log ($OUT/cov.log is its harness's) and
+# printed after.  Either pass failing fails the script.  HARNESS_SERIAL=1
+# runs it after instead.
+cov_pid=
+cov_start() {
+	[ "${HARNESS_SERIAL:-0}" = 1 ] && return 0
+	cov_pass >"$OUT/cov-pass.log" 2>&1 &
+	cov_pid=$!
+	trap cov_kill EXIT
+}
+# An early exit takes the coverage pass down too.  The tree is walked, not
+# one process group signalled: timeout gives the harness a group of its own.
+# Each level is stopped before its children are listed, or a pass still
+# compiling (or the harness, forking its next case) makes a child between the
+# walk and the kill and that one outlives the script.
+cov_kill() {
+	local level=$cov_pid all=
+	while [ -n "$level" ]; do
+		# shellcheck disable=SC2086  # the pid list is meant to split
+		kill -STOP ${level//,/ } 2>/dev/null || true
+		all="$all,$level"
+		level=$(pgrep -d, -P "$level" || true)
+	done
+	[ -n "$all" ] || return 0
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	kill ${all//,/ } 2>/dev/null || true
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	kill -CONT ${all//,/ } 2>/dev/null || true
+}
+cov_finish() {
+	local status=0
+	if [ -z "$cov_pid" ]; then
+		cov_pass
+		return 0
+	fi
+	wait "$cov_pid" || status=$?
+	cov_pid=
+	cat "$OUT/cov-pass.log"
+	return "$status"
+}
+
+[ -n "${HARNESS_SKIP_COVERAGE:-}" ] || cov_start
+
 echo "== $VARIANT: the C original against the Rust archive =="
 build opt -O2 -g
 selftest "$OUT/opt"
@@ -205,29 +280,6 @@ floor update 6 3	# INV_UpdateExItem's spin, on both sides
 
 [ -n "${HARNESS_SKIP_COVERAGE:-}" ] && { echo "RESULT: PASS (coverage skipped)"; exit 0; }
 
-echo "== $VARIANT: the same run with C line coverage =="
-build cov -O0 -g --coverage
-# The children use exit(), not _exit(), so libgcov's exit handler dumps
-# and merges the per-process coverage automatically.  Only the line counts
-# are this run's verdict, but a run that hangs or does not finish fails here
-# rather than leaving the counts short.
-status=0
-run "$OUT/cov" >"$OUT/cov.log" 2>&1 || status=$?
-if [ "$status" -eq 124 ] || [ "$status" -eq 137 ] || grep -q '^FAIL: hang:' "$OUT/cov.log"; then
-	grep '^FAIL' "$OUT/cov.log" >&2 || true
-	explain "$OUT/cov" "$OUT/cov.log"
-	exit 1
-fi
-(cd "$OUT/cov" && gcov -o . c_ref.o >/dev/null 2>&1) || true
-gcov_file="$OUT/cov/$fixture.gcov"
-[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
-unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
-if [ -n "$unrun" ]; then
-	echo "FAIL: lines of $fixture the harness never ran:" >&2
-	printf '%s\n' "$unrun" >&2
-	exit 1
-fi
-lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-echo "coverage: every executable line of $fixture ran ($lines)"
+cov_finish
 
 echo "RESULT: PASS"

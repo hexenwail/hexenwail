@@ -18,8 +18,9 @@
  * the clients, the return value, and for the stdio functions the exact bytes
  * in the file and the stream's position, EOF and error flags and every byte
  * left unread -- plus the call log (COM_Parse, q_strlcpy, Host_GetString,
- * PR_GetString, Host_Error, with their arguments and results) to a file; the
- * parent compares the two files byte for byte, and the two exit statuses.
+ * PR_GetString, Host_Error, with their arguments and results) into memory it
+ * shares with the parent; the parent compares the two sides' bytes, and the
+ * two exit statuses.
  *
  * How a child ends is part of what is compared:
  *
@@ -67,6 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -207,23 +209,34 @@ static int	case_preread;		/* K_LOAD: chars fgetc'd before the call */
 static int	case_unget;		/* K_LOAD: then ungetc this char, or -1 */
 static int	case_vbuf;		/* stdio buffering: 0 full, 1 line, 2 none */
 static char	case_prefix[64];	/* writers: bytes written before the call */
-static char	in_path[300], save_path[300], out_path[300];
+static char	in_path[300], save_path[300];
 static FILE	*case_fp;
 static intptr_t	case_ret;		/* the return value, raw */
 static int	case_ret_valid;
 static int	in_child;		/* set in the child as it starts */
 static int	selftest_hang;		/* HARNESS_SELFTEST_HANG: children stall in finish_child */
 
-/* ---- output serialization ---- */
+/* ---- output serialization ----
+ * Each side's child writes straight into its own MAP_SHARED region, mapped
+ * by main before the first fork, and the parent compares the two regions
+ * where they lie.  This was a file per side: written by the child, read back
+ * and unlinked by the parent, through a freshly mapped heap buffer the child
+ * had to fault in -- up to 1.2 MB a side (the clients), and half the run's
+ * time.  len is -1 until the child has written all of it. */
+#define OUT_CAP	((size_t)64 << 20)	/* far past any case: the log stops at 1 MB */
+typedef struct {
+	long	len;
+	char	data[];
+} out_region_t;
+static out_region_t	*out_region[2];	/* by side */
 static char	*outbuf;
-static size_t	outlen, outcap;
+static size_t	outlen;
 
 static void out_bytes (const void *p, size_t n)
 {
-	if (outlen + n > outcap) {
-		outcap = (outlen + n) * 2 + 4096;
-		outbuf = realloc (outbuf, outcap);
-		if (!outbuf) { perror ("realloc"); _exit (3); }
+	if (n > OUT_CAP - outlen) {
+		fprintf (stderr, "harness bug: a side's output is over %zu bytes\n", OUT_CAP);
+		_exit (3);
 	}
 	memcpy (outbuf + outlen, p, n);
 	outlen += n;
@@ -283,6 +296,7 @@ static void out_written_file (void)
 
 static void serialize_side (void)
 {
+	outbuf = out_region[harness_side]->data;
 	outlen = 0;
 	out_int (case_ret_valid);
 	out_bytes (&case_ret, sizeof case_ret);
@@ -320,14 +334,13 @@ static void serialize_side (void)
 	out_bytes (calllog, calllog_len);
 }
 
-/* serialize, write the output file, exit with `code' -- every way a child
+/* serialize into this side's region, exit with `code' -- every way a child
  * ends goes through here.  exit(), not _exit(): libgcov's exit handler
  * dumps the coverage. */
 static void finish_child (int code)
 {
 	static int finishing;
 	struct itimerval off;
-	FILE *f;
 	if (finishing)
 		_exit (99);
 	finishing = 1;
@@ -342,11 +355,8 @@ static void finish_child (int code)
 		for (;;)
 			pause ();
 	serialize_side ();
-	f = fopen (out_path, "wb");
-	if (!f)
-		_exit (3);
-	fwrite (outbuf, 1, outlen, f);
-	fclose (f);
+	/* last: the parent reads it only after waitpid, so all of data is in */
+	out_region[harness_side]->len = (long)outlen;
 	exit (code);
 }
 
@@ -1107,8 +1117,14 @@ static void run_child (void)
 	sigaction (SIGALRM, &sa, NULL);
 	sa.sa_handler = dump_handler;
 	sigaction (SIGUSR2, &sa, NULL);
+	sa.sa_handler = SIG_DFL;
+	sigaction (SIGTERM, &sa, NULL);
 	/* the parent blocks SIGCHLD for its timed wait; nothing here forks */
 	sigprocmask (SIG_SETMASK, &parent_orig_mask, NULL);
+	/* the other side's output is shared memory now, not a file: out of
+	 * reach, so a stray write here cannot touch what this side is held to */
+	if (mprotect (out_region[!harness_side], sizeof (out_region_t) + OUT_CAP, PROT_NONE))
+		_exit (3);
 	calllog_len = 0;
 	c_item_fgetcs = 0;
 	case_fp = NULL;
@@ -1227,6 +1243,22 @@ static double elapsed_s (void)
 	return (double)(t.tv_sec - t_start.tv_sec) + (double)(t.tv_nsec - t_start.tv_nsec) * 1e-9;
 }
 
+/* the parent's temp files, for a signal that ends it: main's rm -rf will not
+ * run */
+static void remove_tmpdir (void)
+{
+	static const char *names[] = {"in.sav", "c.sav", "rust.sav"};
+	char line[256];
+	int i;
+	if (!tmpdir_g)
+		return;
+	for (i = 0; i < 3; i++) {
+		snprintf (line, sizeof line, "%s/%s", tmpdir_g, names[i]);
+		unlink (line);
+	}
+	rmdir (tmpdir_g);
+}
+
 /* SIGUSR2, in either process: where it is, and its backtrace, on stderr, each
  * line marked FAIL so check-rust-sv-main.sh's failure filter shows it.  The
  * parent gets it from the runner's timeout (timeout -s USR2, sent to the whole
@@ -1254,15 +1286,19 @@ static void dump_handler (int sig)
 		(void)!write (2, "FAIL: hang:   ", 14);
 		backtrace_symbols_fd (bt + i, 1, 2);
 	}
-	if (!in_child && tmpdir_g) {	/* main's rm -rf will not run */
-		static const char *names[] = {"in.sav", "c.out", "rust.out", "c.sav", "rust.sav"};
-		for (i = 0; i < 5; i++) {
-			snprintf (line, sizeof line, "%s/%s", tmpdir_g, names[i]);
-			unlink (line);
-		}
-		rmdir (tmpdir_g);
-	}
+	if (!in_child)
+		remove_tmpdir ();
 	_exit (in_child ? 97 : 124);
+}
+
+/* SIGTERM, in the parent alone (run_child puts the default back): the
+ * runner's EXIT trap ends a coverage run still going beside a failed
+ * optimized one this way, and main's rm -rf will not run either */
+static void term_handler (int sig)
+{
+	(void)sig;
+	remove_tmpdir ();
+	_exit (143);
 }
 
 /* one /proc/PID file's first line, for the hang report */
@@ -1375,34 +1411,13 @@ static int outcome_of (int status)
 	}
 }
 
-static int read_file (const char *path, char **buf, size_t *cap, long *len)
-{
-	FILE *f = fopen (path, "rb");
-	if (!f)
-		return -1;
-	fseek (f, 0, SEEK_END);
-	*len = ftell (f);
-	fseek (f, 0, SEEK_SET);
-	if ((size_t)*len + 1 > *cap) {
-		*cap = (size_t)*len + 1024;
-		*buf = realloc (*buf, *cap);
-	}
-	if (fread (*buf, 1, (size_t)*len, f) != (size_t)*len) {
-		fclose (f);
-		return -1;
-	}
-	fclose (f);
-	return 0;
-}
-
 static pid_t fork_side (int side)
 {
 	pid_t pid;
 	fflush (stdout);
 	harness_side = side;
-	snprintf (out_path, sizeof out_path, "%s/%s.out", tmpdir_g, side ? "rust" : "c");
 	snprintf (save_path, sizeof save_path, "%s/%s.sav", tmpdir_g, side ? "rust" : "c");
-	unlink (out_path);
+	out_region[side]->len = -1;
 	pid = fork ();
 	if (pid == 0) {
 		in_child = 1;
@@ -1414,8 +1429,7 @@ static pid_t fork_side (int side)
 /* run the prepared case (state already built in this process) */
 static int run_prepared (const char *label)
 {
-	static char *bufc, *bufr;
-	static size_t capc, capr;
+	const char *bufc = out_region[0]->data, *bufr = out_region[1]->data;
 	long szc, szr;
 	int sc, sr, oc, orr, ec, er;
 	pid_t pid;
@@ -1453,9 +1467,9 @@ static int run_prepared (const char *label)
 			cases_run - 1, label, kind_names[case_kind], ec, sc, er, sr);
 		return 1;
 	}
-	if (read_file (out_path, &bufr, &capr, &szr) ||
-	    (snprintf (out_path, sizeof out_path, "%s/c.out", tmpdir_g),
-	     read_file (out_path, &bufc, &capc, &szc))) {
+	szc = out_region[0]->len;
+	szr = out_region[1]->len;
+	if (szr < 0 || szc < 0) {
 		printf ("case %ld (%s): a side wrote no output\n", cases_run - 1, label);
 		return 1;
 	}
@@ -1874,12 +1888,19 @@ int main (int argc, char **argv)
 	memset (&sa, 0, sizeof sa);
 	sa.sa_handler = dump_handler;
 	sigaction (SIGUSR2, &sa, NULL);
+	sa.sa_handler = term_handler;
+	sigaction (SIGTERM, &sa, NULL);
 	sigemptyset (&chld_set);
 	sigaddset (&chld_set, SIGCHLD);
 	sigprocmask (SIG_BLOCK, &chld_set, &parent_orig_mask);
 	if (getenv ("HARNESS_CHILD_WALL_S") && atoi (getenv ("HARNESS_CHILD_WALL_S")) > 0)
 		child_wall_s = atoi (getenv ("HARNESS_CHILD_WALL_S"));
 	selftest_hang = getenv ("HARNESS_SELFTEST_HANG") != NULL;
+	for (k = 0; k < 2; k++) {
+		out_region[k] = mmap (NULL, sizeof (out_region_t) + OUT_CAP, PROT_READ | PROT_WRITE,
+				      MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+		if (out_region[k] == MAP_FAILED) { perror ("mmap"); return 2; }
+	}
 	if (!mkdtemp (tmpdir)) { perror ("mkdtemp"); return 2; }
 	tmpdir_g = tmpdir;
 	snprintf (in_path, sizeof in_path, "%s/in.sav", tmpdir);
