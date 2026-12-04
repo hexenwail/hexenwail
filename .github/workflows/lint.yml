@@ -279,6 +279,14 @@ jobs:
       - name: Demo playback reachable from the frame loop
         run: python3 tools/test_demo_playback_gate.py
 
+      # Protocol 21/100 servers end svc_update_inv with the extended-inventory
+      # pages; playback skipped them, so every demo recorded on Storm over
+      # Thyrion died at once on "Illegible server message 0" (#579).  Compiles
+      # the real serverinfo guard and svc_update_inv parse and feeds them the
+      # bytes of a recorded courtyard demo and of SoT's menu.dem.
+      - name: Demos read svc_update_inv as recorded
+        run: python3 tools/test_demo_update_inv_tail.py
+
       # Skybox faces live in gl_texmgr.c's own pool, outside gltextures[], so
       # imagelist/imagedump could not see them (issue #127).
       # Compiles the real gl_texmgr.c against stubs and checks both commands
