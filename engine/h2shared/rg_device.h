@@ -45,9 +45,15 @@ void	RG_SetVSync (int vsync);		/* vid_vsync: 0 off, 1 on, -1 adaptive */
 void	RG_EndFrame (qboolean show);
 void	RG_Status (void);		/* renderer_status lines */
 const char *RG_DriverName (void);
-/* The device ignores gl_PointSize (D3D12: SPIRV-Cross drops it from the DXIL),
- * so a point is one pixel; the square particles draw quads there instead. */
+/* The device cannot draw gl_PointSize 2, so the square particles draw quads
+ * instead: D3D12 (SPIRV-Cross drops gl_PointSize from the DXIL, a point is
+ * one pixel), and Vulkan without the largePoints feature (only size 1 is in
+ * spec there; RG_TryDevice asks for it when every device has it). */
 qboolean RG_PointsUnsized (void);
+/* The device was made with Vulkan's largePoints feature on. */
+qboolean RG_VulkanLargePoints (void);
+/* renderer_status's word for how the square particles draw. */
+const char *RG_PointsModeName (void);
 /* gl_max_size under -gpu: the largest 2D texture dimension the device's
  * backend guarantees.  GL_Init_NullGL's only source for it; the null GL
  * table's GL_MAX_TEXTURE_SIZE is a placeholder (#513). */
