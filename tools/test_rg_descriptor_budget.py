@@ -609,7 +609,7 @@ def main():
     for name, want in (("RG_D3D12_SAMPLER_HEAP", 2048), ("RG_D3D12_VIEW_HEAP", 65536)):
         m = re.search(r"#define %s\s+(\d+)" % name, device)
         if not m or int(m.group(1)) != want:
-            sys.exit("FAIL: %s must be SDL 3.4.12's %d" % (name, want))
+            sys.exit("FAIL: %s must be SDL 3.4.12's and 3.4.20's %d" % (name, want))
     src = PRELUDE + "\n".join(parts) + HARNESS
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / "h.c"
