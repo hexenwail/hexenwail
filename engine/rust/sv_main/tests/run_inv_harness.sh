@@ -217,14 +217,22 @@ cov_start() {
 }
 # An early exit takes the coverage pass down too.  The tree is walked, not
 # one process group signalled: timeout gives the harness a group of its own.
+# Each level is stopped before its children are listed, or a pass still
+# compiling (or the harness, forking its next case) makes a child between the
+# walk and the kill and that one outlives the script.
 cov_kill() {
 	local level=$cov_pid all=
 	while [ -n "$level" ]; do
+		# shellcheck disable=SC2086  # the pid list is meant to split
+		kill -STOP ${level//,/ } 2>/dev/null || true
 		all="$all,$level"
 		level=$(pgrep -d, -P "$level" || true)
 	done
+	[ -n "$all" ] || return 0
 	# shellcheck disable=SC2086  # the pid list is meant to split
-	[ -z "$all" ] || kill ${all//,/ } 2>/dev/null || true
+	kill ${all//,/ } 2>/dev/null || true
+	# shellcheck disable=SC2086  # the pid list is meant to split
+	kill -CONT ${all//,/ } 2>/dev/null || true
 }
 cov_finish() {
 	local status=0
