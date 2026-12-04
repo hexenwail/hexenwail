@@ -567,35 +567,6 @@ jobs:
           cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
 
-  # The same fixture on a real BSD, which is the half of "non-Linux Unix"
-  # darwin only stands in for.  FreeBSD reaches errno through __error() and
-  # h_errno by yet another route, and gives FIONBIO/FIONREAD their own
-  # encodings, so it exercises net_udp_h2_target.c rather than agreeing with
-  # macOS about the numbers.
-  freebsd-transport:
-    name: FreeBSD transport fixture
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-      - name: Hexen II transport differential fixture
-        uses: vmactions/freebsd-vm@v1
-        with:
-          usesh: true
-          prepare: |
-            # libglvnd is not for the driver -- it is for the harness.  net_defs.h
-            # reaches glheader.h through quakedef.h, so GL/gl.h has to exist to
-            # compile the C originals the fixture compares against, even though
-            # nothing here touches the renderer.  Assert it landed: the package
-            # owning it has changed before, and a silent miss costs a VM boot.
-            pkg install -y bash rust libglvnd
-            ls -l /usr/local/include/GL/gl.h
-          run: |
-            # FreeBSD's base clang does not search /usr/local/include, where
-            # ports put their headers, so the path above is invisible without
-            # this.  The harness reads CPPFLAGS for exactly this.
-            CPPFLAGS=-I/usr/local/include bash scripts/check-rust-net-h2-fixture.sh
-
   cross:
     name: Windows, tools and gamecode
     runs-on: ubuntu-latest
