@@ -42,6 +42,12 @@
  *       its own chain (a C defect, kept); both sides must spin, with the
  *       same state.  (Or SIGALRM, the SPIN_WALL_S wall-clock backstop for a
  *       call that blocks rather than spins; nothing here does.)
+ *   97  SIGUSR2: the parent's watchdog (CHILD_WALL_S) found the child still
+ *       alive; it printed its backtrace.  Not an outcome: the run stops.
+ *
+ * Progress lines go to stdout as the run goes, and SIGUSR2 to the parent
+ * (the runner's timeout sends it) prints where the run is and its backtrace,
+ * so a run that does not finish says where it was.
  *
  * Before the cases, the facts table sv_main_inv.rs reads is checked against
  * this compile of the Hexen II headers, and its layout against the Rust's.
@@ -54,6 +60,7 @@
 #include <execinfo.h>
 #include <limits.h>
 #include <math.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -62,6 +69,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* the ported functions: C side renamed, Rust side as exported */
@@ -129,6 +137,22 @@ int		host_string_count;
 #define SPIN_MS		150
 #define SPIN_WALL_S	30
 
+/* The parent's watchdog, for a child stuck where neither timer can end it:
+ * finish_child disarms both before it serializes, so a child that stalls
+ * there, or whose signals never come, would hold the parent in waitpid until
+ * the runner's whole-run timeout, with nothing to say where.  CI run
+ * 47340071751 ended that way after 900 s, on a runner 6-12x slower than
+ * usual, and its log cannot tell a stuck child from a slow run.  A child not
+ * reaped CHILD_WALL_S after its
+ * fork is reported (case, kind, side, its /proc state, then its own backtrace
+ * on SIGUSR2), killed, and the run stops.  Wall clock on purpose, and far
+ * past SPIN_WALL_S: it is not a spin verdict, only the end of waiting.
+ * HARNESS_CHILD_WALL_S overrides it for the runner's self-test. */
+#define CHILD_WALL_S	120
+/* a progress line every this many seeded cases, so a run cut short by the
+ * runner's timeout shows how far it got and how fast it was going */
+#define PROGRESS_EVERY	4000
+
 /* ---- per-case backing stores ---- */
 #define NSTORE	((MAX_CLIENTS + 1) * MAX_INVENTORY_EX_PAGES)
 static ex_inventory_page_t page_store[NSTORE];
@@ -187,6 +211,8 @@ static char	in_path[300], save_path[300], out_path[300];
 static FILE	*case_fp;
 static intptr_t	case_ret;		/* the return value, raw */
 static int	case_ret_valid;
+static int	in_child;		/* set in the child as it starts */
+static int	selftest_hang;		/* HARNESS_SELFTEST_HANG: children stall in finish_child */
 
 /* ---- output serialization ---- */
 static char	*outbuf;
@@ -310,6 +336,11 @@ static void finish_child (int code)
 	memset (&off, 0, sizeof off);
 	setitimer (ITIMER_PROF, &off, NULL);
 	setitimer (ITIMER_REAL, &off, NULL);
+	/* the runner's self-test of the parent's watchdog: stuck exactly where
+	 * no timer of the child's own can end it any more */
+	if (selftest_hang)
+		for (;;)
+			pause ();
 	serialize_side ();
 	f = fopen (out_path, "wb");
 	if (!f)
@@ -330,6 +361,7 @@ static void crash_handler (int sig)
 }
 static void abort_handler (int sig) { (void)sig; finish_child (44); }
 static void alarm_handler (int sig) { (void)sig; finish_child (45); }
+static void dump_handler (int sig);
 
 /* ---- the engine functions the ported code calls ---- */
 
@@ -1058,6 +1090,8 @@ static void setup_case (uint64_t seed, int kind)
 }
 
 /* ---- the child: run one side ---- */
+static sigset_t	parent_orig_mask;	/* the mask main started with */
+
 static void run_child (void)
 {
 	struct sigaction sa;
@@ -1071,6 +1105,10 @@ static void run_child (void)
 	sa.sa_handler = alarm_handler;
 	sigaction (SIGPROF, &sa, NULL);
 	sigaction (SIGALRM, &sa, NULL);
+	sa.sa_handler = dump_handler;
+	sigaction (SIGUSR2, &sa, NULL);
+	/* the parent blocks SIGCHLD for its timed wait; nothing here forks */
+	sigprocmask (SIG_SETMASK, &parent_orig_mask, NULL);
 	calllog_len = 0;
 	c_item_fgetcs = 0;
 	case_fp = NULL;
@@ -1175,6 +1213,151 @@ static const char *tmpdir_g;
 static long	cases_run, cases_pass;
 /* returned, Host_Error, too-many-items stop, EOF stop, spin, crash */
 static long	outcomes[NKINDS][6];
+static const char *cur_label = "setup";
+static volatile pid_t	cur_child;	/* the child being waited for, or 0 */
+static int	hung;			/* a child outlived CHILD_WALL_S: the run stops */
+static int	child_wall_s = CHILD_WALL_S;
+static sigset_t	chld_set;
+static struct timespec	t_start;
+
+static double elapsed_s (void)
+{
+	struct timespec t;
+	clock_gettime (CLOCK_MONOTONIC, &t);
+	return (double)(t.tv_sec - t_start.tv_sec) + (double)(t.tv_nsec - t_start.tv_nsec) * 1e-9;
+}
+
+/* SIGUSR2, in either process: where it is, and its backtrace, on stderr, each
+ * line marked FAIL so check-rust-sv-main.sh's failure filter shows it.  The
+ * parent gets it from the runner's timeout (timeout -s USR2, sent to the whole
+ * process group, so a live child reports too); a child also gets it from
+ * the parent's watchdog.  backtrace() was warmed up in main, so this does not
+ * load libgcc_s from a signal handler. */
+static void dump_handler (int sig)
+{
+	void *bt[48];
+	char line[256];
+	int n, i, len, st;
+	(void)sig;
+	/* the timeout signals the child too: let it finish its report first, so
+	 * the two do not interleave on the shared stderr */
+	for (i = 0; !in_child && cur_child > 0 && i < 200 && waitpid (cur_child, &st, WNOHANG) == 0; i++)
+		poll (NULL, 0, 10);
+	n = backtrace (bt, 48);
+	len = snprintf (line, sizeof line,
+			"FAIL: hang: %s pid %d, case %ld (%s, kind %s, %s side), %.1f s into the run; backtrace:\n",
+			in_child ? "child" : "parent", (int)getpid (), cases_run, cur_label,
+			kind_names[case_kind], harness_side ? "Rust" : "C", elapsed_s ());
+	if (len > 0)
+		(void)!write (2, line, (size_t)len < sizeof line ? (size_t)len : sizeof line - 1);
+	for (i = 0; i < n; i++) {
+		(void)!write (2, "FAIL: hang:   ", 14);
+		backtrace_symbols_fd (bt + i, 1, 2);
+	}
+	if (!in_child && tmpdir_g) {	/* main's rm -rf will not run */
+		static const char *names[] = {"in.sav", "c.out", "rust.out", "c.sav", "rust.sav"};
+		for (i = 0; i < 5; i++) {
+			snprintf (line, sizeof line, "%s/%s", tmpdir_g, names[i]);
+			unlink (line);
+		}
+		rmdir (tmpdir_g);
+	}
+	_exit (in_child ? 97 : 124);
+}
+
+/* one /proc/PID file's first line, for the hang report */
+static void proc_line (pid_t pid, const char *file, char *out, size_t size)
+{
+	char path[64];
+	FILE *f;
+	snprintf (path, sizeof path, "/proc/%d/%s", (int)pid, file);
+	out[0] = 0;
+	if ((f = fopen (path, "r"))) {
+		if (!fgets (out, (int)size, f))
+			out[0] = 0;
+		fclose (f);
+	}
+	out[strcspn (out, "\n")] = 0;
+	if (!out[0])
+		snprintf (out, size, "(unreadable)");
+}
+
+/* /proc/PID/stat's state, utime and stime (fields 3, 14, 15), in ticks */
+static void proc_state (pid_t pid, char *state, unsigned long *ticks)
+{
+	char buf[1024], *p;
+	unsigned long ut = 0, st = 0;
+	*state = '?';
+	*ticks = 0;
+	proc_line (pid, "stat", buf, sizeof buf);
+	if (!(p = strrchr (buf, ')')))	/* comm may hold spaces */
+		return;
+	if (sscanf (p + 2, "%c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu",
+		    state, &ut, &st) == 3)
+		*ticks = ut + st;
+}
+
+/* waitpid, giving up after `secs' of wall clock: 0 reaped, 1 still running,
+ * -1 failed.  SIGCHLD is blocked (main), so one that lands between the
+ * WNOHANG poll and sigtimedwait stays pending and ends the wait at once; a
+ * stale one from an earlier child only costs another poll. */
+static int wait_for (pid_t pid, int *status, double secs)
+{
+	double deadline = elapsed_s () + secs, left;
+	struct timespec ts;
+	pid_t r;
+	for (;;) {
+		r = waitpid (pid, status, WNOHANG);
+		if (r == pid)
+			return 0;
+		if (r < 0)
+			return -1;
+		left = deadline - elapsed_s ();
+		if (left <= 0)
+			return 1;
+		ts.tv_sec = (time_t)left;
+		ts.tv_nsec = (long)((left - (double)ts.tv_sec) * 1e9);
+		if (sigtimedwait (&chld_set, NULL, &ts) < 0 && errno != EAGAIN && errno != EINTR)
+			return -1;
+	}
+}
+
+/* the parent's wait for one side; a child that outlives child_wall_s is
+ * reported, asked for its backtrace, killed, and stops the run */
+static int wait_child (pid_t pid, int *status)
+{
+	char state0, state1, buf[512];
+	unsigned long t0, t1;
+	int r;
+	cur_child = pid;
+	r = wait_for (pid, status, child_wall_s);
+	if (r <= 0) {
+		cur_child = 0;
+		return r;
+	}
+	hung = 1;
+	proc_state (pid, &state0, &t0);
+	sleep (1);
+	proc_state (pid, &state1, &t1);
+	printf ("FAIL: hang: case %ld (%s, kind %s, %s side): the child (pid %d) has not exited %d s after its fork\n",
+		cases_run, cur_label, kind_names[case_kind], harness_side ? "Rust" : "C",
+		(int)pid, child_wall_s);
+	printf ("FAIL: hang:   state %c -> %c, CPU ticks %lu -> %lu over 1 s (%s)\n", state0, state1,
+		t0, t1, t1 > t0 ? "spinning with its timers off" : "blocked, not spinning");
+	proc_line (pid, "wchan", buf, sizeof buf);
+	printf ("FAIL: hang:   wchan %s\n", buf);
+	proc_line (pid, "syscall", buf, sizeof buf);
+	printf ("FAIL: hang:   syscall %s\n", buf);
+	fflush (stdout);
+	kill (pid, SIGUSR2);
+	if (wait_for (pid, status, 5) != 0) {
+		kill (pid, SIGKILL);
+		if (wait_for (pid, status, 5) != 0)
+			printf ("FAIL: hang:   pid %d survives SIGKILL (uninterruptible sleep); left behind\n", (int)pid);
+	}
+	cur_child = 0;
+	return 1;
+}
 
 static int outcome_of (int status)
 {
@@ -1221,8 +1404,10 @@ static pid_t fork_side (int side)
 	snprintf (save_path, sizeof save_path, "%s/%s.sav", tmpdir_g, side ? "rust" : "c");
 	unlink (out_path);
 	pid = fork ();
-	if (pid == 0)
+	if (pid == 0) {
+		in_child = 1;
 		run_child ();
+	}
 	return pid;
 }
 
@@ -1234,17 +1419,25 @@ static int run_prepared (const char *label)
 	long szc, szr;
 	int sc, sr, oc, orr, ec, er;
 	pid_t pid;
+	int w;
 
+	if (hung)
+		return 1;
+	cur_label = label;
 	pid = fork_side (0);
-	if (pid < 0 || waitpid (pid, &sc, 0) < 0) {
+	if (pid < 0 || (w = wait_child (pid, &sc)) < 0) {
 		printf ("case %ld (%s): fork/wait failed: %s\n", cases_run, label, strerror (errno));
 		return 1;
 	}
+	if (w)
+		return 1;
 	pid = fork_side (1);
-	if (pid < 0 || waitpid (pid, &sr, 0) < 0) {
+	if (pid < 0 || (w = wait_child (pid, &sr)) < 0) {
 		printf ("case %ld (%s): fork/wait failed (rust): %s\n", cases_run, label, strerror (errno));
 		return 1;
 	}
+	if (w)
+		return 1;
 	cases_run++;
 	oc = outcome_of (sc);
 	orr = outcome_of (sr);
@@ -1643,6 +1836,9 @@ static int rust_null_pages (void)
 {
 	pid_t pid;
 	int status;
+	if (hung)
+		return 1;
+	cur_label = "null pages";
 	case_kind = K_LOAD;
 	case_preread = 0;
 	case_unget = -1;
@@ -1652,7 +1848,7 @@ static int rust_null_pages (void)
 	textlen = strlen (textbuf);
 	write_input ();
 	pid = fork_side (1);
-	if (pid < 0 || waitpid (pid, &status, 0) < 0)
+	if (pid < 0 || wait_child (pid, &status) != 0)
 		return 1;
 	if (!WIFEXITED (status) || WEXITSTATUS (status) != 44) {
 		printf ("FAIL: Rust SV_LoadInventory with no page array did not abort (status %d)\n", status);
@@ -1667,8 +1863,23 @@ int main (int argc, char **argv)
 	char tmpdir[] = "/tmp/inv_harness_XXXXXX";
 	long i, target;
 	int bad = 0, k, fail_fast;
+	struct sigaction sa;
+	void *warm[1];
 
 	setvbuf (stdout, NULL, _IOLBF, 0);
+	clock_gettime (CLOCK_MONOTONIC, &t_start);
+	/* backtrace() loads libgcc_s on its first call; do that here, not in a
+	 * signal handler */
+	backtrace (warm, 1);
+	memset (&sa, 0, sizeof sa);
+	sa.sa_handler = dump_handler;
+	sigaction (SIGUSR2, &sa, NULL);
+	sigemptyset (&chld_set);
+	sigaddset (&chld_set, SIGCHLD);
+	sigprocmask (SIG_BLOCK, &chld_set, &parent_orig_mask);
+	if (getenv ("HARNESS_CHILD_WALL_S") && atoi (getenv ("HARNESS_CHILD_WALL_S")) > 0)
+		child_wall_s = atoi (getenv ("HARNESS_CHILD_WALL_S"));
+	selftest_hang = getenv ("HARNESS_SELFTEST_HANG") != NULL;
 	if (!mkdtemp (tmpdir)) { perror ("mkdtemp"); return 2; }
 	tmpdir_g = tmpdir;
 	snprintf (in_path, sizeof in_path, "%s/in.sav", tmpdir);
@@ -1684,9 +1895,15 @@ int main (int argc, char **argv)
 	fail_fast = getenv ("HARNESS_FAIL_FAST") != NULL;
 	bad |= directed ();
 	bad |= rust_null_pages ();
-	for (i = 0; i < target && !(bad && fail_fast); i++)
+	printf ("progress: directed cases done (%ld), %.1f s\n", cases_run, elapsed_s ());
+	for (i = 0; i < target && !(bad && fail_fast) && !hung; i++) {
 		if (run_seeded (0x1E1E0000ULL + (uint64_t)i, (int)(i % NKINDS)))
 			bad = 1;
+		if ((i + 1) % PROGRESS_EVERY == 0)
+			printf ("progress: %ld of %ld seeded cases, %.1f s\n", i + 1, target, elapsed_s ());
+	}
+	if (hung)
+		printf ("FAIL: hang: the run stopped at the stuck case, %.1f s in\n", elapsed_s ());
 
 	printf ("outcomes: kind        returned host_error ub_items ub_eof  spin\n");
 	for (k = 0; k < NKINDS; k++)
