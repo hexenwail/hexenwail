@@ -1975,7 +1975,8 @@ static void R_DrawParticles_Real (qboolean showtris)
     if (square && R_GPU () && RG_PointsUnsized ())
     {
         /* A device with no point size (-gpu on D3D12, #340 P7) draws every
-         * point one pixel wide.  The squares are drawn as quads instead,
+         * point one pixel wide, and Vulkan without largePoints has only
+         * size 1 in spec.  The squares are drawn as quads instead,
          * facing the view and two target pixels across at each particle's
          * depth, as GL_SetPointSize (2) makes them on GL: a pixel spans
          * depth * 2 tan(fov_y / 2) / height world units, height being the
