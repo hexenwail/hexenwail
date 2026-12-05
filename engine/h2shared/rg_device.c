@@ -75,6 +75,13 @@ static cvar_t	gpu_clearcolor = {"gpu_clearcolor", "0.25 0.5 0.75", CVAR_NONE};
  * driver (never above D3D12's heaps), so the split path can be exercised
  * under Vulkan; -1: never split, as before #617.  Test-only: not archived, not in any menu. */
 static cvar_t	gpu_descbudget = {"gpu_descbudget", "0", CVAR_NONE};
+/* gpu_fault_inject N: the next N frames' swapchain acquire and submits
+ * report failure, to drive the device-failure path on a healthy device
+ * (RGF_FrameHealth): under 30 (RGF_FAIL_FRAMES) the frames are skipped and
+ * the run recovers, at or above it the run ends as on a lost device.  A
+ * trigger, reading 0 again once taken.  Test-only: not archived, not in any
+ * menu. */
+static cvar_t	gpu_fault_inject = {"gpu_fault_inject", "0", CVAR_NONE};
 
 static void RG_ClearColor_f (cvar_t *var)
 {
@@ -93,6 +100,36 @@ static void RG_ClearColor_f (cvar_t *var)
 float *RG_ClearColor (void)
 {
 	return rg_clear;
+}
+
+static void RG_FaultInject_f (cvar_t *var)
+{
+	if (var->integer <= 0)
+		return;
+	RG_Frame_FaultInject (var->integer);
+	Cvar_SetQuick (var, "0");
+}
+
+static const char *RG_RendererDriver (void);
+
+/* RGF_FrameHealth: `frames` frames failed in a row, the first with `err`.
+ * SDL_GPU and GL cannot trade places in a running process (decision 5 in
+ * docs/SDL_GPU_PLAN.md: the GL entry points are rg_null.c's for its life),
+ * so the run ends: Sys_Error shuts the host down, config saved, and exits
+ * non-zero, saying how to start on GL. */
+void RG_DeviceFailed (int frames, const char *err)
+{
+	Con_Printf ("SDL_GPU: %s failed %d frames in a row (%s)\n", RG_DriverName (), frames, err);
+#ifdef RG_ONLY
+	Sys_Error ("SDL_GPU (%s) failed: %s; this build has no other renderer", RG_DriverName (), err);
+#else
+	/* the saved r_renderer starts SDL_GPU too, so dropping -gpu alone is not enough */
+	if (COM_CheckParm ("-gpu") && RG_RendererDriver ())
+		Sys_Error ("-gpu failed: %s; run without -gpu and with +r_renderer opengl", err);
+	if (COM_CheckParm ("-gpu"))
+		Sys_Error ("-gpu failed: %s; run without -gpu", err);
+	Sys_Error ("the %s renderer failed: %s; start with +r_renderer opengl", RG_DriverName (), err);
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -218,7 +255,9 @@ void RG_Init (void)
 	Cvar_RegisterVariable (&gpu_debug);
 	Cvar_RegisterVariable (&gpu_clearcolor);
 	Cvar_RegisterVariable (&gpu_descbudget);
+	Cvar_RegisterVariable (&gpu_fault_inject);
 	Cvar_SetCallback (&gpu_clearcolor, RG_ClearColor_f);
+	Cvar_SetCallback (&gpu_fault_inject, RG_FaultInject_f);
 	CFG_ReadCvarOverrides (early, (int)(sizeof(early) / sizeof(early[0])));
 	CFG_ReadCvars (renderer, 1);
 	CFG_ReadCvarOverrides (renderer, 1);
