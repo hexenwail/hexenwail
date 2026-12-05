@@ -55,6 +55,7 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 typedef uint8_t Uint8; typedef uint32_t Uint32; typedef uint64_t Uint64; typedef int qboolean;
 #define true 1
 #define false 0
@@ -599,6 +600,10 @@ def main():
             function(frame, r"^static qboolean RGF_DescSplit \(", "RGF_DescSplit"),
             function(frame, r"^static qboolean RGF_DescRoom \(", "RGF_DescRoom"),
             function(frame, r"^static int RGF_SamplerSpan \(", "RGF_SamplerSpan"),
+            block(frame, r"^#if defined\(__GNUC__\) \|\| defined\(__clang__\)\n#define RGF_PREFETCH",
+                  r"^#define RGF_PF_AHEAD.*$", "the replay's prefetch macros"),
+            function(frame, r"^static void RGF_PrefetchDraw \(", "RGF_PrefetchDraw"),
+            function(frame, r"^static void RGF_PrefetchTextures \(", "RGF_PrefetchTextures"),
             function(frame, r"^static void RGF_DrawDescriptors \(", "RGF_DrawDescriptors"),
             function(frame, r"^static void RGF_Replay \(", "RGF_Replay"),
         ]
