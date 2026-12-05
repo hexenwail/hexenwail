@@ -920,3 +920,7 @@ jobs:
       # after applying it, and the DLight Occlusion row (#97 P5).
       - name: Presets carry their shadow-map tier
         run: python3 tools/test_shadow_presets.py
+      # PNG/JPG screenshots open UTF-8 paths through _wfopen on Windows,
+      # the same convention FS_FOpen uses (Ironwail parity, Unicode paths).
+      - name: stb_image_write takes UTF-8 paths on Windows
+        run: python3 tools/test_stbiw_utf8.py
