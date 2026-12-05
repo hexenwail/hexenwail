@@ -16,11 +16,26 @@
  * Commands are kept in send order, not indexed by sequence: HWCL_Frame also
  * sends empty keepalive/reliable packets, so sequence numbers advance faster
  * than commands and a sequence-indexed ring would alias.
+ *
+ * The replay runs a round trip of commands, so it must collide with what the
+ * server collides with: HWCL_PredSelectSolids picks the doors, plats, trains
+ * and other players near the player (pmove's physents, as hwsv's
+ * AddLinksToPmove does).  What the client cannot know -- a solid brush entity
+ * it draws as non-solid, a mover the server has moved since -- shows up as a
+ * repeated large error, and HWCL_PredAck then drops to the single step for a
+ * while rather than drawing the player through it.
  */
 
 #define HWCL_PRED_RING		128	/* commands; ~1.7 s of 72 Hz ticks */
 #define HWCL_PRED_SNAP_DIST	64.0f	/* a correction this large is a teleport */
 #define HWCL_PRED_MAX_MSEC	50	/* SV_RunCmd halves anything longer */
+/* Beyond coord rounding and velocity truncation (a few tenths).  A lost
+ * command is about 4.5 units but one ack only; something solid the client
+ * does not know about errs by a command's move on every ack. */
+#define HWCL_PRED_BAD_ERROR	2.0f
+#define HWCL_PRED_BAD_STREAK	3	/* that many in a row and the replay stands down */
+#define HWCL_PRED_CLAMP_TIME	0.5	/* seconds of single step after that */
+#define HWCL_PRED_REACH		256.0f	/* AddLinksToPmove's box around the player */
 
 typedef struct
 {
@@ -77,6 +92,14 @@ typedef struct
 	/* trace: the error measured at the most recent ack */
 	qboolean		error_valid;
 	vec3_t			error;
+
+	/* A tick whose command was choked (never sent) since the last record:
+	 * the partial step holds what it last drew instead of starting over. */
+	qboolean		choked;
+	int			held_partial_msec;
+
+	int			bad_streak;	/* consecutive acks over HWCL_PRED_BAD_ERROR */
+	double			clamp_until;	/* single step until then */
 } hwcl_predict_t;
 
 static void HWCL_PredReset (hwcl_predict_t *p)
@@ -98,6 +121,7 @@ static void HWCL_PredRecord (hwcl_predict_t *p, int sequence,
 	slot->sequence = sequence;
 	slot->cmd = *cmd;
 	slot->predicted = false;
+	p->choked = false;
 	p->head = (p->head + 1) % HWCL_PRED_RING;
 	if (p->count == HWCL_PRED_RING)
 		p->overflowed = true;
@@ -125,15 +149,30 @@ static void HWCL_PredSnap (hwcl_predict_t *p)
 	VectorClear (p->offset);
 }
 
+/* A tick's command did not leave (the netchan was choked). */
+static void HWCL_PredChoke (hwcl_predict_t *p)
+{
+	p->choked = true;
+}
+
+static qboolean HWCL_PredClamped (const hwcl_predict_t *p, double now)
+{
+	return now < p->clamp_until;
+}
+
 /* A new authoritative state for the local player.  Measures how far the
  * prediction for the same point in the command stream was off, and moves the
- * correction into the offset.  Returns true if the error could be measured. */
+ * correction into the offset.  oldbuttons is the caller's current value, the
+ * seed when no replayed command says better.  Returns true if the error could
+ * be measured. */
 static qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		const vec3_t origin, const vec3_t velocity,
-		const hwcl_pred_flags_t *flags, float snap_dist)
+		const hwcl_pred_flags_t *flags, int oldbuttons, double now,
+		float snap_dist)
 {
 	hwcl_pred_cmd_t *last;
 	qboolean respawned;
+	int age;
 
 	/* The netchan drops stale and duplicate packets, so this only guards a
 	 * caller feeding the same packet twice. */
@@ -154,6 +193,37 @@ static qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		 * command, and each must count only what moved since this one. */
 		VectorCopy (origin, last->after.origin);
 		VectorCopy (velocity, last->after.velocity);
+		/* The newer commands were predicted on the old trajectory.  Move
+		 * them by the same correction, or a second ack in this frame
+		 * (before any replay) measures this error again. */
+		for (age = 0; age < p->count; age++)
+		{
+			hwcl_pred_cmd_t *c = HWCL_PredAt (p, age);
+
+			if (c == last)
+				break;
+			if (c->predicted)
+				VectorSubtract (c->after.origin, p->error, c->after.origin);
+		}
+	}
+	else if (last)
+		/* Never predicted (the first ack after a reset): a held jump in
+		 * the acknowledged command means the server's oldbuttons has it. */
+		p->ack_state.oldbuttons = last->cmd.buttons & 2;
+	else
+		p->ack_state.oldbuttons = oldbuttons;
+
+	if (p->error_valid)
+	{
+		if (VectorLength (p->error) > HWCL_PRED_BAD_ERROR)
+			p->bad_streak++;
+		else
+			p->bad_streak = 0;
+		if (p->bad_streak >= HWCL_PRED_BAD_STREAK)
+		{
+			p->bad_streak = 0;
+			p->clamp_until = now + HWCL_PRED_CLAMP_TIME;
+		}
 	}
 
 	if (respawned || !p->error_valid || VectorLength (p->error) > snap_dist)
@@ -236,13 +306,21 @@ static int HWCL_PredReplay (hwcl_predict_t *p, hwcl_pred_step_t step,
 /* The render frame sits part-way into the next tick.  Run the newest command's
  * input for that fraction from the replayed state, so the drawn position
  * moves every frame instead of every tick.  Nothing is stored: the real
- * command for this interval is sent, and replayed, at the next tick. */
-static void HWCL_PredPartial (const hwcl_predict_t *p,
+ * command for this interval is sent, and replayed, at the next tick.
+ *
+ * A choked tick sent nothing, so the base did not advance; starting the
+ * partial over from the new tick boundary would step the player backwards.
+ * Hold the last partial until a command is recorded again. */
+static void HWCL_PredPartial (hwcl_predict_t *p,
 		const hwcl_pred_state_t *base, int msec, hwcl_pred_step_t step,
 		void *ctx, hwcl_pred_state_t *out)
 {
 	hwcl_usercmd_t cmd;
 
+	if (p->choked)
+		msec = p->held_partial_msec;
+	else
+		p->held_partial_msec = msec;
 	*out = *base;
 	if (msec < 1 || p->count == 0)
 		return;
@@ -271,4 +349,144 @@ static void HWCL_PredDecay (hwcl_predict_t *p, double frametime,
 	p->offset[2] *= k;
 	if (VectorLength (p->offset) < 0.01f)
 		HWCL_PredSnap (p);
+}
+
+/* The old prediction: the server's record advanced by the one command being
+ * sent, no chop, no ring.  hw_predict 0 and every fallback run exactly this. */
+static void HWCL_PredSingle (const vec3_t origin, const vec3_t velocity,
+		int oldbuttons, const hwcl_pred_flags_t *flags,
+		const hwcl_usercmd_t *cmd, hwcl_pred_step_t step, void *ctx,
+		hwcl_pred_state_t *out)
+{
+	memset (out, 0, sizeof(*out));
+	VectorCopy (origin, out->origin);
+	VectorCopy (velocity, out->velocity);
+	out->oldbuttons = oldbuttons;
+	step (out, flags, cmd, ctx);
+}
+
+/* ---- what the server reads back from HWCL_WriteUsercmd ---- */
+
+static int HWCL_PredMoveByte (int move)
+{
+	if (move > 508)
+		return 127;
+	if (move < -512)
+		return -128;
+	return (int)(move * 0.25f);
+}
+
+static int HWCL_PredAngle16 (float angle)
+{
+	int value;
+
+	if (angle >= 0)
+		value = (int)(angle * (65536.0f / 360.0f) + 0.5f);
+	else
+		value = (int)(angle * (65536.0f / 360.0f) - 0.5f);
+	return value & 65535;
+}
+
+static float HWCL_PredAngle16Decode (int bits)
+{
+	/* MSG_ReadAngle16: a signed short */
+	return (float)(short)bits * (360.0f / 65536.0f);
+}
+
+/* The command as MSG_ReadUsercmd decodes it on the server: moves in steps of
+ * four and clamped, angles to 1/65536 of a turn.  The ring holds this, so
+ * the replay runs what the server runs. */
+static void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out)
+{
+	*out = *in;
+	out->angles[0] = HWCL_PredAngle16Decode (HWCL_PredAngle16 (in->angles[0]));
+	out->angles[1] = HWCL_PredAngle16Decode (HWCL_PredAngle16 (in->angles[1]));
+	out->angles[2] = HWCL_PredAngle16Decode (HWCL_PredAngle16 (in->angles[2]));
+	out->forwardmove = HWCL_PredMoveByte (in->forwardmove) * 4;
+	out->sidemove = HWCL_PredMoveByte (in->sidemove) * 4;
+	out->upmove = HWCL_PredMoveByte (in->upmove) * 4;
+	out->buttons = in->buttons & 255;
+	out->impulse = in->impulse & 255;
+	out->msec = in->msec & 255;
+}
+
+/* ---- what the replay collides with ---- */
+
+typedef struct
+{
+	int		info;		/* entity number */
+	const void	*model;		/* a brush model; NULL for a box */
+	vec3_t		origin;
+	vec3_t		angles;
+	vec3_t		mins, maxs;	/* a box's bounds, relative to origin */
+	vec3_t		absmin, absmax;	/* world-space bounds, for the selection */
+} hwcl_pred_solid_t;
+
+/* How far from the acknowledged origin the replay can reach: AddLinksToPmove's
+ * 256 units around each command's start, plus the furthest the unacked
+ * commands can carry the player (a generous 1000 units/s). */
+static float HWCL_PredReach (hwcl_predict_t *p)
+{
+	int age;
+	int msec = 0;
+
+	for (age = 0; age < p->count; age++)
+	{
+		const hwcl_pred_cmd_t *c = HWCL_PredAt (p, age);
+
+		if (p->have_ack && c->sequence <= p->ack)
+			break;
+		msec += c->cmd.msec;
+	}
+	return HWCL_PRED_REACH + msec * 1.0f;
+}
+
+/* Up to max candidates whose bounds touch center +- reach, nearest first;
+ * indices into in[] go to out[].  Returns how many. */
+static int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
+		const vec3_t center, float reach, int max, int *out)
+{
+	int count = 0;
+	int i, j, k;
+	float dist[256];
+
+	if (max > 256)
+		max = 256;
+	for (i = 0; i < n; i++)
+	{
+		float d = 0;
+
+		for (k = 0; k < 3; k++)
+		{
+			float gap = 0;
+
+			if (in[i].absmin[k] > center[k] + reach ||
+					in[i].absmax[k] < center[k] - reach)
+				break;
+			if (in[i].absmin[k] > center[k])
+				gap = in[i].absmin[k] - center[k];
+			else if (in[i].absmax[k] < center[k])
+				gap = center[k] - in[i].absmax[k];
+			d += gap * gap;
+		}
+		if (k != 3)
+			continue;
+		/* insertion into the nearest-first list */
+		for (j = count; j > 0 && dist[j - 1] > d; j--)
+		{
+			if (j < max)
+			{
+				dist[j] = dist[j - 1];
+				out[j] = out[j - 1];
+			}
+		}
+		if (j < max)
+		{
+			dist[j] = d;
+			out[j] = i;
+			if (count < max)
+				count++;
+		}
+	}
+	return count;
 }

@@ -52,6 +52,19 @@ and then runs the newest command's input for the part of a tick the frame is
 into. `engine/hexen2/cl_hw_predict.inc` holds the ring, the replay and the
 correction blend (#650).
 
+The ring stores each command as hwsv decodes it: moves in steps of four, and
+angles at Angle16 precision. The replay collides with what hwsv's
+`AddLinksToPmove` gives `PlayerMove`: the brush entities the client has been
+sent (doors, plats, trains) and the other living players as boxes. The
+nearest 63 within reach are used. The client cannot see `.solid`, so a brush
+entity the server treats as non-solid still blocks the prediction, as in
+QuakeWorld. When three acks in a row are each more than 2 units off, the
+replay stands down to the old single step for half a second and stays down
+while the errors last. That happens when something solid is missing from the
+client's view, or when a mover has moved since the client last heard about
+it. A tick choked by the netchan's rate limit sends nothing, so while it lasts
+the drawn position holds rather than stepping back.
+
 | cvar | default | |
 |---|---|---|
 | `hw_predict` | 1 | 0 goes back to the old single step: the server state plus the one command being sent |
@@ -59,7 +72,9 @@ correction blend (#650).
 | `hw_predict_trace` | 0 | one console line per frame and per ack, read by `tools/hw_predict_trace.py` |
 
 `tools/hw-predict-check.sh` walks on a local hwsv with the trace on and
-summarises it. With `DELAY=50ms` it runs behind netem latency inside a private
+summarises it. `WALK=tools/hw-predict-door.steps MAP=egypt7 FACE=x:-1702`
+pushes into a closed door instead and checks that the client never draws the
+player past its face. With `DELAY=50ms` it runs behind netem latency inside a private
 user and network namespace, with no root needed. `tools/test_hw_predict_replay.py`
 is the CI gate for the ring and the replay.
 

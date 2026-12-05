@@ -13,14 +13,21 @@
 #            loopback.
 #   PREDICT  hw_predict for the run: 1 the replay (default), 0 the old single
 #            step, for an A/B.
+#   WALK     the step file (default tools/hw-predict-walk.steps).  For the
+#            closed-door case:
+#              WALK=tools/hw-predict-door.steps MAP=egypt7 FACE=x:-1702
+#   FACE     AXIS:VALUE, a plane the server never lets the player cross (see
+#            hw_predict_trace.py --face); the check then also wants the
+#            client never to draw the player 2 units past it.
 #   Everything else (BASEDIR, SERVER, ENGINE, MAP, LOAD, JOIN, ...) is
 #   tools/hw-drive.sh's; it needs retail data, see there.
 #
 # Output: hw-drive.sh's <outdir>, plus <outdir>/predict.txt, the summary of
 # tools/hw_predict_trace.py over <outdir>/client/qconsole.log.  Exit status is
 # hw-drive.sh's if it failed, else (PREDICT=1 only) that of the trace check:
-# at least 95% of walk frames drew the player somewhere new, and the p95
-# post-ack error is under 1 unit.
+# at least 95% of walk frames drew the player somewhere new, the p95
+# post-ack error is under 1 unit, and where both stand still (stopped, or
+# held by a door) the drawn and server origins are within 2 units.
 #
 # Requires: what hw-drive.sh needs, plus python3; with DELAY, unshare
 # (util-linux), ip and tc (iproute2) and the sch_netem module.  Run as
@@ -39,7 +46,7 @@ mkdir -p "$OUT"
 OUT=$(readlink -f "$OUT")
 # hw-drive.sh wipes its outdir, so the step file lives beside it.
 STEPFILE="$OUT.steps"
-cp "$HERE/hw-predict-walk.steps" "$STEPFILE"
+cp "${WALK:-$HERE/hw-predict-walk.steps}" "$STEPFILE"
 # On the command line, not in the steps: see hw-predict-walk.steps.
 set -- +hw_predict "$PREDICT" +hw_predict_trace 1 "$@"
 
@@ -60,7 +67,7 @@ rm -f "$STEPFILE"
 
 LOG="$OUT/client/qconsole.log"
 if [ "$PREDICT" = 1 ]; then
-  python3 "$HERE/hw_predict_trace.py" "$LOG" --check | tee "$OUT/predict.txt"
+  python3 "$HERE/hw_predict_trace.py" "$LOG" --check ${FACE:+--face "$FACE"} | tee "$OUT/predict.txt"
   exit "${PIPESTATUS[0]}"
 fi
-python3 "$HERE/hw_predict_trace.py" "$LOG" | tee "$OUT/predict.txt"
+python3 "$HERE/hw_predict_trace.py" "$LOG" ${FACE:+--face "$FACE"} | tee "$OUT/predict.txt"
