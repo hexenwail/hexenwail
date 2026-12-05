@@ -75,6 +75,15 @@ Settled:
 
 Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
 
+## Failure handling
+
+- **At start:** a device that cannot be made, cannot claim the window, or has no shaders it can take is refused in `RG_CreateDevice`, and `VID_SetMode` falls back to GL in the same process (macOS, `RG_ONLY`, has no GL and stops with `Sys_Error`). Unchanged.
+- **While running:** `rg_frame.c` owns every command buffer, submit, fence wait and swapchain acquire, and each failure of one goes through `RGF_Fail`, which marks the frame failed and keeps the streak's first error (`SDL_GetError ()`, under `developer` only). `RGF_FrameHealth` judges each frame once, on every way out of `RG_Frame_End`: a clean frame ends the streak, and 30 failed frames in a row (`RGF_FAIL_FRAMES`) call `RG_DeviceFailed`.
+- **Transient:** a streak under 30 frames is skipped silently: the frame is still recorded, nothing is shown, the next one tries again. An acquire that succeeds with a NULL texture is no failure (a minimised or occluded window, or a swapchain SDL is rebuilding after `VK_ERROR_OUT_OF_DATE_KHR`) and never counts, however long it lasts.
+- **Fatal:** `RG_DeviceFailed` prints one console line (driver, frame count, first error) and ends the run through `Sys_Error`: host shut down, config saved, exit code 1. The message says how to start on GL: `-gpu failed: <err>; run without -gpu` (adding `and with +r_renderer opengl` when the saved `r_renderer` would start SDL_GPU too), or `start with +r_renderer opengl` when the Rendering menu alone chose the driver; on `RG_ONLY` it says there is no other renderer. A live fall back to GL is not possible (decision 5: the GL entry points are `rg_null.c`'s for the life of the process), and staying up on a lost device would spin for ever.
+- **Not counted:** resource creation failing (textures, buffers, samplers, pipelines, transfer buffers) keeps its own per-site handling (a placeholder, a dropped draw, a `Sys_Error` where nothing can draw without it). A lost device fails the frame's submit and fence wait too, so it is caught there.
+- **Testing on a healthy device:** `gpu_fault_inject N` (test-only, `CVAR_NONE`, reads 0 again once taken) makes the next N frames' swapchain acquire (`-gpuheadless` too) and submits report failure; the work still goes out, and an injected submit's fence is waited for before release. N=3 recovers with no console message; N=40 ends the run with `-gpu failed: no swapchain texture: gpu_fault_inject; run without -gpu`. When 0 it costs one integer test per acquire and submit. Pins: `tools/test_rg_device_loss.py`. Real device loss (a driver reset, an unplugged eGPU) has not been reproduced: the box has no GPU it may use.
+
 ## Next
 
 1. ~~Embed the SPIR-V (decision 6), land P1c.~~ Done, see the table above.

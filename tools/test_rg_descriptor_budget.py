@@ -114,6 +114,10 @@ static SDL_GPUDevice		*rg_dev;
 static const char *RG_DriverName (void) { return driver; }
 static const char *SDL_GetError (void) { return "fake"; }
 static void RGF_Warn (const char *fmt, ...) { (void) fmt; }
+/* the device-failure path (test_rg_device_loss.py has it) */
+static void RGF_Fail (const char *what) { (void) what; }
+static int rgf_fault_frames;
+static qboolean SDL_SetError (const char *e) { (void) e; return false; }
 static int readbacks_failed;
 static void RGF_ReadbacksSubmitted (void *fence, qboolean waited) { (void) waited; if (!fence) readbacks_failed++; }
 
