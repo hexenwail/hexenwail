@@ -1,0 +1,16 @@
+# sweep-d3d12-fault-fatal.steps -- gpu_fault_inject's fatal case on D3D12
+# (#639), for tools/wine-d3d12-check.sh.  demo1.  30 failed frames
+# (RGF_FAIL_FRAMES) end the run through Sys_Error: "direct3d12 failed 30
+# frames in a row", then the "-gpu failed: ...; run without -gpu" MessageBox
+# (tools/wine-drive.sh answers it), exit code 1.  Nothing after the inject
+# may run.
+
+sleep 20
+cmd con_notifytime 0
+cmd developer 1
+shot f01-before
+cmd echo REPORT-FAULT-BEGIN
+cmd gpu_fault_inject 30
+sleep 10
+shot f99-never
+cmd echo REPORT-FAULT-SURVIVED
