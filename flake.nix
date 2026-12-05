@@ -245,11 +245,19 @@
         # buffer had already sampled (VUID-vkCmdDraw-None-09600 on courtyard
         # at -fsaa 4 with bloom; tools/gpu-validation-check.sh).  Keep it
         # until upstream SDL defers the defragmenter the same way.
+        #
+        # sdl3-vk-3d-layercount.patch: SDL's whole-texture barrier gave a
+        # 3D (2D_ARRAY_COMPATIBLE) image layerCount 1, which under
+        # VK_KHR_maintenance9 means slice 0 only; it now passes
+        # VK_REMAINING_ARRAY_LAYERS as SDL's subresource barrier already
+        # does.  Clears WARNING-VkImageSubresourceRange-layerCount-compatibility
+        # on the LUTs and the light grid.  Drop once upstream has it.
         sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
             ./patches/sdl3-vk-track-resource.patch
             ./patches/sdl3-vk-defrag-while-recording.patch
+            ./patches/sdl3-vk-3d-layercount.patch
           ];
         });
 
@@ -264,6 +272,7 @@
             ./patches/sdl3-vk-descriptor-cache.patch
             ./patches/sdl3-vk-track-resource.patch
             ./patches/sdl3-vk-defrag-while-recording.patch
+            ./patches/sdl3-vk-3d-layercount.patch
           ];
         });
 
