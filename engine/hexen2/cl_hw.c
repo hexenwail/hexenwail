@@ -281,6 +281,16 @@ typedef struct
 	int lightlevel;
 } hwcl_usercmd_t;
 
+#include "cl_hw_predict.inc"
+
+static hwcl_predict_t hwcl_pred;
+/* 0 is the old single-step prediction, kept for A/B and as the fallback. */
+static cvar_t hw_predict = {"hw_predict", "1", CVAR_ARCHIVE};
+/* Seconds for a prediction correction to fade to 1/e; 0 snaps. */
+static cvar_t hw_predict_smooth = {"hw_predict_smooth", "0.1", CVAR_ARCHIVE};
+/* One console line per frame and per ack: tools/hw_predict_trace.py reads them. */
+static cvar_t hw_predict_trace = {"hw_predict_trace", "0", CVAR_NONE};
+
 static hwcl_usercmd_t hwcl_cmd_history[3];
 static qboolean hwcl_have_cmd_history;
 static qboolean hwcl_pmove_ready;
@@ -311,6 +321,8 @@ static qboolean hwcl_players_seen[HWCL_MAX_CLIENTS];
 extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 
 static void HWCL_SetPlayerClass (int slot, int playerclass);
+static void HWCL_PredictFrame (void);
+static void HWCL_PredictTrace (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
 static void HWCL_PrecacheTEntSounds (void);
@@ -649,6 +661,8 @@ static void HWCL_ParseServerData (void)
 	 * them here; the new map's svc_spawnstatic records re-populate the list. */
 	memset (cl_static_entities, 0, sizeof(cl_static_entities));
 	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
+	/* A new level: no command in the ring was run against this map. */
+	HWCL_PredReset (&hwcl_pred);
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = playernum & 127;
@@ -834,6 +848,7 @@ static void HWCL_Changing (void)
 	cl.intermission = 0;
 	cls.signon = 0;
 	cl.worldmodel = NULL;
+	HWCL_PredReset (&hwcl_pred);
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
 	Con_Printf ("\nChanging map...\n");
 }
@@ -1559,6 +1574,7 @@ void HWCL_ApplyState (void)
 	 * CL_ReadFromServer, so the HWCL_CopyEntity pass above has just written
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
+	HWCL_PredictFrame ();
 	if (hwcl_predicted_valid && viewentity >= 1 && viewentity < HWCL_MAX_ENTITIES)
 	{
 		entity_t *pent = &cl_entities[viewentity];
@@ -1572,6 +1588,7 @@ void HWCL_ApplyState (void)
 		VectorCopy (hwcl_predicted_velocity, cl.velocity);
 		cl.onground = hwcl_predicted_onground;
 	}
+	HWCL_PredictTrace ();
 
 	cl.num_entities = highest + 1;
 	if (cl.num_entities < 1)
@@ -1660,6 +1677,16 @@ static void HWCL_ParseInventoryUpdate (void)
 	SB_InvChanged ();
 }
 
+static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
+{
+	flags->dead = hwcl_local_dead;
+	flags->crouched = hwcl_local_crouched;
+	flags->spectator = hwcl_spectator;
+	flags->movetype = hwcl_local_movetype;
+	/* hasted multiplies maxspeed, so it is 1 and never 0 when unset. */
+	flags->hasted = (hwcl_local_hasted > 0) ? hwcl_local_hasted : 1.0f;
+}
+
 static void HWCL_ParsePlayerInfo (void)
 {
 	hwcl_entity_state_t discard = {0};
@@ -1706,6 +1733,29 @@ static void HWCL_ParsePlayerInfo (void)
 	if (flags & (1 << 14)) state->abslight = MSG_ReadByte ();
 	else state->abslight = 0;
 	if (flags & (1 << 15)) MSG_ReadShort (); /* weapon-channel sound */
+
+	if (playernum == hwcl_playernum && !msg_badread)
+	{
+		hwcl_pred_flags_t pflags;
+
+		HWCL_LocalPredFlags (&pflags);
+		HWCL_PredAck (&hwcl_pred, hwcl_netchan.incoming_acknowledged,
+				state->origin, state->velocity, &pflags,
+				HWCL_PRED_SNAP_DIST);
+		if (hw_predict_trace.integer)
+		{
+			if (hwcl_pred.error_valid)
+				Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
+						realtime, hwcl_netchan.incoming_acknowledged,
+						hwcl_netchan.outgoing_sequence,
+						hwcl_pred.error[0], hwcl_pred.error[1],
+						hwcl_pred.error[2]);
+			else
+				Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
+						realtime, hwcl_netchan.incoming_acknowledged,
+						hwcl_netchan.outgoing_sequence);
+		}
+	}
 }
 
 /* The three HexenWorld print messages share the original client's handling:
@@ -2272,6 +2322,9 @@ qboolean HWCL_ForwardCommand (const char *text)
 void HWCL_Init (void)
 {
 	Cvar_RegisterVariable (&hw_spectator);
+	Cvar_RegisterVariable (&hw_predict);
+	Cvar_RegisterVariable (&hw_predict_smooth);
+	Cvar_RegisterVariable (&hw_predict_trace);
 }
 
 static int HWCL_LocalPlayerSlot (void)
@@ -2291,51 +2344,45 @@ static int HWCL_LocalPlayerSlot (void)
  * stairs, the class hulls and the crouch box are all decisions pmove already
  * makes, and it makes them the way the authority does.
  *
- * The seed is the last server state for the local player, advanced by the
- * command being sent this frame.  Re-simulating every unacknowledged command
- * from the acknowledged snapshot is the next step and wants a command ring
- * keyed on netchan sequence; the physics below is already the server's.
+ * Every rendered frame HWCL_PredictFrame starts from the local player's last
+ * server record and re-runs every command the server had not received when it
+ * wrote that record (cl_hw_predict.inc has the ring and how the ack is
+ * known), then the newest command's input for the part of a tick the frame is
+ * into.  GitHub #650: seeding from the server record and running only the
+ * command being sent moved the camera only when a packet arrived.
+ * HWCL_PredictUsercmd keeps that single step for when no replay is possible
+ * (no ack yet, the ring overrun, a tracked view, hw_predict 0).
  */
-void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
+static qboolean hwcl_pred_replay_ok;
+static int hwcl_pred_trace_ran;		/* commands the last replay ran */
+static int hwcl_pred_trace_part;	/* msec of its partial step */
+
+static void HWCL_PmoveReady (void)
 {
-	const hwcl_entity_state_t *state;
-	entity_t *ent;
-	int slot;
-	int msec;
-
-	slot = HWCL_LocalPlayerSlot ();
-	if (slot < 0 || !cl.worldmodel || cls.signon != SIGNONS)
-		return;
-	state = &hwcl_server_state.players[slot];
-	if (!state->active)
-		return;
-	ent = &cl_entities[hwcl_server_state.viewentity];
-	if (!ent->model)
-		return;
-
 	if (!hwcl_pmove_ready)
 	{
 		Pmove_Init ();
 		hwcl_pmove_ready = true;
 	}
+}
 
-	msec = (int)(host_frametime * 1000.0 + 0.5);
-	if (msec < 1)
-		msec = 1;
-	if (msec > 255)
-		msec = 255;
+static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
+		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd,
+		void *ctx)
+{
+	(void) ctx;
 
 	memset (&pmove, 0, sizeof(pmove));
 	VectorCopy (state->origin, pmove.origin);
 	VectorCopy (state->velocity, pmove.velocity);
-	VectorCopy (cl.viewangles, pmove.angles);
-	pmove.oldbuttons = hwcl_pmove_oldbuttons;
-	pmove.dead = hwcl_local_dead;
-	pmove.crouched = hwcl_local_crouched;
-	pmove.movetype = hwcl_local_movetype;
-	/* hasted multiplies maxspeed, so it is 1 and never 0 when unset. */
-	pmove.hasted = (hwcl_local_hasted > 0) ? hwcl_local_hasted : 1.0f;
-	pmove.spectator = hwcl_spectator;
+	/* SV_RunCmd: pmove.angles is v_angle, which is the command's angles. */
+	VectorCopy (cmd->angles, pmove.angles);
+	pmove.oldbuttons = state->oldbuttons;
+	pmove.dead = flags->dead;
+	pmove.crouched = flags->crouched;
+	pmove.movetype = flags->movetype;
+	pmove.hasted = flags->hasted;
+	pmove.spectator = flags->spectator;
 
 	/* physent 0 is the world.  Brush-model movers are not tracked yet, so
 	 * prediction sees the static world only and the server corrects the
@@ -2346,22 +2393,145 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	VectorClear (pmove.physents[0].angles);
 	pmove.physents[0].info = 0;
 
-	pmove.cmd.msec = msec;
-	VectorCopy (cl.viewangles, pmove.cmd.angles);
+	pmove.cmd.msec = (byte)cmd->msec;
+	VectorCopy (cmd->angles, pmove.cmd.angles);
 	pmove.cmd.forwardmove = (short)cmd->forwardmove;
 	pmove.cmd.sidemove = (short)cmd->sidemove;
 	pmove.cmd.upmove = (short)cmd->upmove;
-	pmove.cmd.buttons = (byte)buttons;
-	pmove.cmd.impulse = (byte)impulse;
-	pmove.cmd.light_level = cmd->lightlevel;
+	pmove.cmd.buttons = (byte)cmd->buttons;
+	pmove.cmd.impulse = (byte)cmd->impulse;
+	pmove.cmd.light_level = (byte)cmd->lightlevel;
 
 	PlayerMove ();
 
-	hwcl_pmove_oldbuttons = pmove.oldbuttons;
+	VectorCopy (pmove.origin, state->origin);
+	VectorCopy (pmove.velocity, state->velocity);
+	state->oldbuttons = pmove.oldbuttons;
+	state->onground = (onground != -1);
+}
 
-	VectorCopy (pmove.origin, hwcl_predicted_origin);
-	VectorCopy (pmove.velocity, hwcl_predicted_velocity);
-	hwcl_predicted_onground = (onground != -1);
+static int HWCL_FrameMsec (double seconds)
+{
+	int msec = (int)(seconds * 1000.0 + 0.5);
+
+	if (msec < 1)
+		msec = 1;
+	if (msec > 255)
+		msec = 255;
+	return msec;
+}
+
+/* Called from HWCL_ApplyState, every rendered frame, after the packets that
+ * arrived this frame were parsed. */
+static void HWCL_PredictFrame (void)
+{
+	hwcl_pred_state_t base;
+	hwcl_pred_state_t drawn;
+	int slot;
+	int ran;
+	int msec;
+
+	hwcl_pred_replay_ok = false;
+	slot = HWCL_LocalPlayerSlot ();
+	if (!hw_predict.integer || slot < 0 || slot != hwcl_playernum ||
+			!cl.worldmodel || cls.signon != SIGNONS ||
+			!hwcl_server_state.players[slot].active ||
+			!cl_entities[hwcl_server_state.viewentity].model)
+	{
+		HWCL_PredSnap (&hwcl_pred);
+		return;
+	}
+
+	HWCL_PmoveReady ();
+	ran = HWCL_PredReplay (&hwcl_pred, HWCL_PredStepPmove, NULL, &base);
+	if (ran < 0)
+		return;
+
+	msec = (int)(host_tick_remainder * 1000.0 + 0.5);
+	HWCL_PredPartial (&hwcl_pred, &base, msec, HWCL_PredStepPmove, NULL,
+			&drawn);
+	HWCL_PredDecay (&hwcl_pred, host_frametime, hw_predict_smooth.value);
+
+	VectorAdd (drawn.origin, hwcl_pred.offset, hwcl_predicted_origin);
+	VectorCopy (drawn.velocity, hwcl_predicted_velocity);
+	hwcl_predicted_onground = drawn.onground;
+	hwcl_predicted_valid = true;
+	hwcl_pred_replay_ok = true;
+	hwcl_pred_trace_ran = ran;
+	hwcl_pred_trace_part = msec;
+}
+
+/* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,
+ * by which path, against the newest server record. */
+static void HWCL_PredictTrace (void)
+{
+	int slot = HWCL_LocalPlayerSlot ();
+	const hwcl_entity_state_t *srv;
+
+	if (!hw_predict_trace.integer || slot < 0 || !hwcl_predicted_valid)
+		return;
+	srv = &hwcl_server_state.players[slot];
+	Con_Printf ("hwpred %.4f %s ran %d part %d ack %d out %d "
+			"org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f\n",
+			realtime, hwcl_pred_replay_ok ? "replay" : "single",
+			hwcl_pred_replay_ok ? hwcl_pred_trace_ran : -1,
+			hwcl_pred_replay_ok ? hwcl_pred_trace_part : -1,
+			hwcl_pred.ack, hwcl_netchan.outgoing_sequence,
+			hwcl_predicted_origin[0], hwcl_predicted_origin[1],
+			hwcl_predicted_origin[2],
+			hwcl_pred.offset[0], hwcl_pred.offset[1], hwcl_pred.offset[2],
+			srv->origin[0], srv->origin[1], srv->origin[2]);
+}
+
+/* The single-step fallback: the last server state advanced by the command
+ * being sent.  Runs once per tick, from CL_SendCmd, only when the last frame
+ * could not replay. */
+void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
+{
+	const hwcl_entity_state_t *state;
+	hwcl_pred_state_t pstate;
+	hwcl_pred_flags_t flags;
+	hwcl_usercmd_t ucmd;
+	entity_t *ent;
+	int slot;
+
+	if (hwcl_pred_replay_ok)
+		return;
+	slot = HWCL_LocalPlayerSlot ();
+	if (slot < 0 || !cl.worldmodel || cls.signon != SIGNONS)
+		return;
+	state = &hwcl_server_state.players[slot];
+	if (!state->active)
+		return;
+	ent = &cl_entities[hwcl_server_state.viewentity];
+	if (!ent->model)
+		return;
+
+	HWCL_PmoveReady ();
+
+	memset (&pstate, 0, sizeof(pstate));
+	VectorCopy (state->origin, pstate.origin);
+	VectorCopy (state->velocity, pstate.velocity);
+	pstate.oldbuttons = hwcl_pmove_oldbuttons;
+	HWCL_LocalPredFlags (&flags);
+
+	memset (&ucmd, 0, sizeof(ucmd));
+	VectorCopy (cl.viewangles, ucmd.angles);
+	ucmd.forwardmove = (int)cmd->forwardmove;
+	ucmd.sidemove = (int)cmd->sidemove;
+	ucmd.upmove = (int)cmd->upmove;
+	ucmd.buttons = buttons;
+	ucmd.impulse = impulse;
+	ucmd.lightlevel = cmd->lightlevel;
+	ucmd.msec = HWCL_FrameMsec (host_frametime);
+
+	HWCL_PredStepPmove (&pstate, &flags, &ucmd, NULL);
+
+	hwcl_pmove_oldbuttons = pstate.oldbuttons;
+
+	VectorCopy (pstate.origin, hwcl_predicted_origin);
+	VectorCopy (pstate.velocity, hwcl_predicted_velocity);
+	hwcl_predicted_onground = pstate.onground;
 	hwcl_predicted_valid = true;
 
 	cl.onground = hwcl_predicted_onground;
@@ -2382,7 +2552,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	sizebuf_t buf;
 	byte data[128];
 	int i;
-	int msec;
+	int sequence;
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0 ||
 			!HWNetchan_CanPacket (&hwcl_netchan))
@@ -2396,12 +2566,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	current.buttons = buttons;
 	current.impulse = impulse;
 	current.lightlevel = cmd->lightlevel;
-	msec = (int)(host_frametime * 1000.0 + 0.5);
-	if (msec < 1)
-		msec = 1;
-	if (msec > 255)
-		msec = 255;
-	current.msec = msec;
+	current.msec = HWCL_FrameMsec (host_frametime);
 
 	if (!hwcl_have_cmd_history)
 	{
@@ -2428,7 +2593,11 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	HWCL_WriteUsercmd (&buf, &oldest, false);
 	HWCL_WriteUsercmd (&buf, &oldcmd, false);
 	HWCL_WriteUsercmd (&buf, &current, true);
+	sequence = hwcl_netchan.outgoing_sequence;
 	HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data);
+	/* Only a command that left is one the server will run. */
+	if (hwcl_netchan.outgoing_sequence != sequence)
+		HWCL_PredRecord (&hwcl_pred, sequence, &current);
 
 	for (i = 0; i < 2; i++)
 		hwcl_cmd_history[i] = hwcl_cmd_history[i + 1];
@@ -2447,6 +2616,8 @@ void HWCL_Disconnect (void)
 	hwcl_have_cmd_history = false;
 	hwcl_pmove_oldbuttons = 0;
 	hwcl_predicted_valid = false;
+	hwcl_pred_replay_ok = false;
+	HWCL_PredReset (&hwcl_pred);
 	hwcl_local_movetype = MOVETYPE_WALK;
 	hwcl_local_hasted = 1.0f;
 	hwcl_local_dead = false;

@@ -1,0 +1,18 @@
+# hw-predict-walk.steps -- a walk on a local hwsv, for tools/hw-predict-check.sh
+# (GitHub #650): forward, a turn, forward again, then back -- floor movement
+# with direction changes in it.  hw-predict-check.sh sets hw_predict and
+# hw_predict_trace on the client's command line, and the trace lands in the
+# client's qconsole.log for tools/hw_predict_trace.py.
+#
+# No `cmd` here: hw-drive.sh's `cmd connect` loads a level, and its closing
+# console toggle lands mid-load, so the game comes up with the console open
+# (tools/headless-drive.sh, #553).  A `cmd` would then type into the game --
+# "t" opens chat.  One `console` closes it; 00-walk-start.png shows the game
+# with the console gone if it worked.
+console
+shot 00-walk-start
+hold Up 3
+hold Right 0.5
+hold Up 2
+hold Down 2
+shot 01-after-walk

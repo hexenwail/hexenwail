@@ -40,6 +40,29 @@ The client completes the connection handshake through spawn and begin for
 protocols 24/25/26/100. Gameplay state, assets and presentation messages are
 not yet routed into the Hexenwail client.
 
+## Client movement prediction
+
+The client predicts its own movement with `engine/hexenworld/shared/pmove.c`,
+the `PlayerMove()` hwsv runs. Each command it sends is kept in a ring under the
+netchan sequence it went out with. A server packet's header names the newest
+client packet the server had read (`incoming_acknowledged`), and the local
+player's `svc_playerinfo` in it is the state after those commands. Every
+rendered frame the client starts from that state, re-runs every newer command,
+and then runs the newest command's input for the part of a tick the frame is
+into. `engine/hexen2/cl_hw_predict.inc` holds the ring, the replay and the
+correction blend (#650).
+
+| cvar | default | |
+|---|---|---|
+| `hw_predict` | 1 | 0 goes back to the old single step: the server state plus the one command being sent |
+| `hw_predict_smooth` | 0.1 | seconds for a correction to fade to 1/e; 0 snaps. A correction over 64 units (a teleport) or a respawn always snaps |
+| `hw_predict_trace` | 0 | one console line per frame and per ack, read by `tools/hw_predict_trace.py` |
+
+`tools/hw-predict-check.sh` walks on a local hwsv with the trace on and
+summarises it. With `DELAY=50ms` it runs behind netem latency inside a private
+user and network namespace, with no root needed. `tools/test_hw_predict_replay.py`
+is the CI gate for the ring and the replay.
+
 ## Runtime data
 
 `hwsv` needs three things, none of which are in this repository.
