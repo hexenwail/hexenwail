@@ -62,7 +62,8 @@ sleep 6
 shot m08-restart2
 cmd r_bloom 0
 cmd r_hdr 0
-cmd map demo2
+console
+enter map demo2
 sleep 20
 shot m09-demo2
 cmd echo REPORT-MATRIX-BEGIN
