@@ -1021,7 +1021,7 @@ static void SV_WriteIP_f (void)
 	name = FS_MakePath(FS_USERDIR, NULL, "listip.cfg");
 	Con_Printf ("Writing %s.\n", name);
 
-	f = fopen (name, "wb");
+	f = Sys_fopen (name, "wb");
 	if (!f)
 	{
 		Con_Printf ("Couldn't open %s\n", name);

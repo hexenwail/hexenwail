@@ -304,7 +304,7 @@ void SV_Edicts (const char *Name)
 	int		i;
 	edict_t	*e;
 
-	FH = fopen(FS_MakePath(FS_USERDIR,NULL,Name), "w");
+	FH = Sys_fopen(FS_MakePath(FS_USERDIR,NULL,Name), "w");
 	if (!FH)
 	{
 		Con_Printf("Could not open %s\n", Name);

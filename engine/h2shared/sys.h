@@ -38,6 +38,22 @@ long Sys_filesize (const char *path);
 
 int Sys_CopyFile (const char *frompath, const char *topath);
 
+/* Every path the engine builds is UTF-8: basedir, userdir and the exe dir
+ * included, on Windows too (sys_win.c and sys_exedir.c convert them from the
+ * W APIs).  The C runtime's fopen/open/stat take the ANSI codepage on
+ * Windows, so engine code opens files through these instead (sys_fopen.c);
+ * elsewhere they are the plain calls.  tools/test_sys_fopen_utf8.py fails on
+ * a bare fopen under engine/. */
+FILE *Sys_fopen (const char *path, const char *mode);
+int Sys_open (const char *path, int flags, int mode);
+	/* open(2) with a UTF-8 path; returns -1 and sets errno on failure */
+int Sys_FileMTime (const char *path, time_t *mtime);
+	/* 0 and the modification time if path exists, -1 otherwise */
+const char *Sys_NativePath (const char *path, char *buf, size_t bufsize);
+	/* For third-party code that opens files with the ANSI CRT (libTiMidity):
+	 * on Windows, path in the ANSI codepage, or its 8.3 short form when the
+	 * codepage cannot spell it; NULL if neither exists.  Elsewhere, path. */
+
 /* Simplified findfirst/findnext: returns filenames only, not a dirent
  * struct. The enumeration state is caller-owned so that two threads (the
  * background save worker and the main thread) can walk directories at the

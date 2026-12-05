@@ -95,7 +95,7 @@ void LOG_Init (quakeparms_t *parms)
 	/*
 	Sys_unlink (logfilename);
 	*/
-	log_fd = open (logfilename, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	log_fd = Sys_open (logfilename, O_WRONLY | O_CREAT | O_TRUNC, 0666);
 	if (log_fd == -1)
 	{
 		con_debuglog = LOG_NONE;

@@ -276,6 +276,12 @@ int Sys_FileType(const char *path)
 	return 0;
 }
 
+/* sys_fopen.c's non-Windows half: quakefs.c's FS_FOpen calls it. */
+FILE *Sys_fopen(const char *path, const char *mode)
+{
+	return fopen(path, mode);
+}
+
 int Sys_mkdir(const char *path, qboolean crash)
 {
 	(void)crash;

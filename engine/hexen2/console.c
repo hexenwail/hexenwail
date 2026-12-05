@@ -264,7 +264,7 @@ static void Con_Dump_f (void)
 	if (!strstr(name, "."))
 		q_strlcat (name, ".txt", sizeof(name));
 
-	f = fopen (FS_MakePath(FS_USERDIR, NULL, name), "w");
+	f = Sys_fopen (FS_MakePath(FS_USERDIR, NULL, name), "w");
 	if (!f)
 	{
 		Con_Printf ("Could not open %s\n", name);
