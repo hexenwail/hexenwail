@@ -1867,6 +1867,52 @@ static int RGF_SamplerSpan (const SDL_GPUTextureSamplerBinding *want, int n,
 	return lo < 0 ? 0 : hi - lo + 1;
 }
 
+/* Replay prefetch.  The replay walks records ~1.2 KB apart, more than the
+ * hardware prefetcher follows, and each draw's sampler bind makes SDL load
+ * the texture object it names: on courtyard (RTX 3060 box) the cache misses
+ * on those two were most of RGF_Replay's and VULKAN_BindFragmentSamplers'
+ * time, a few percent of the frame.  The lines the replay reads of the draw
+ * RGF_PF_AHEAD on are fetched now; the textures of the draw half as far on,
+ * whose lines were fetched then, are fetched now too (the handle's own
+ * first line only: SDL's layout behind it is not ours to know). */
+#if defined(__GNUC__) || defined(__clang__)
+#define RGF_PREFETCH(p)		__builtin_prefetch ((p), 0, 3)
+#else
+#define RGF_PREFETCH(p)		((void) 0)
+#endif
+#define RGF_PF_AHEAD	4
+
+static void RGF_PrefetchDraw (const rgdraw_t *d)
+{
+	const char	*p = (const char *) d;
+
+	RGF_PREFETCH (p);
+	RGF_PREFETCH (p + 64);
+	RGF_PREFETCH (p + offsetof (rgdraw_t, run0));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, vb));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, vb_ofs));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, vs));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, fs));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, fs) + 64);
+	RGF_PREFETCH (p + offsetof (rgdraw_t, fs) + 128);
+	RGF_PREFETCH (p + offsetof (rgdraw_t, vrot));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, frot));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, vssbo));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, fssbo));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, push));
+	RGF_PREFETCH (p + offsetof (rgdraw_t, push) + 64);
+}
+
+static void RGF_PrefetchTextures (const rgdraw_t *d)
+{
+	int	k;
+
+	for (k = 0; k < d->nfs; k++)
+		RGF_PREFETCH (d->fs[k].texture);
+	for (k = 0; k < d->nvs; k++)
+		RGF_PREFETCH (d->vs[k].texture);
+}
+
 /* The descriptors SDL's D3D12 driver copies for draw `d` (#617): a stage's
  * samplers, each a sampler and a texture view, whenever its pipeline is
  * bound or a sampler bind changed a slot (`vs`, `fs`), and its storage
@@ -1902,11 +1948,17 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 	memset (pushed, 0xFF, sizeof(pushed));
 	memset (bound_vs, 0, sizeof(bound_vs));
 	memset (bound_fs, 0, sizeof(bound_fs));
+	for (i = 0; i < q_min (rgf_numdraws, RGF_PF_AHEAD); i++)
+		RGF_PrefetchDraw (&rgf_draws[i]);
 	for (i = 0; i < rgf_numdraws; i++)
 	{
 		const rgdraw_t		*d = &rgf_draws[i];
 		SDL_GPUBufferBinding	vb[RG_MAX_VBUFS];
 
+		if (i + RGF_PF_AHEAD < rgf_numdraws)
+			RGF_PrefetchDraw (&rgf_draws[i + RGF_PF_AHEAD]);
+		if (i + RGF_PF_AHEAD / 2 < rgf_numdraws)
+			RGF_PrefetchTextures (&rgf_draws[i + RGF_PF_AHEAD / 2]);
 		vn = RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &vfirst);
 		n = RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first);
 		RGF_DrawDescriptors (d, d->pipe != pipe || vn > 0, d->pipe != pipe || n > 0, &nsamp, &nview);
