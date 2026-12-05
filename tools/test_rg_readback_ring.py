@@ -75,6 +75,10 @@ static int ncmds, rgf_numdraws, rgf_frame_waits, rgf_frame_areads, ends, copies;
 static unsigned long rgf_waits, rgf_frames;
 static qboolean rgf_active;
 static void RGF_Warn (const char *fmt, ...) { (void) fmt; }
+/* the device-failure path (test_rg_device_loss.py has it) */
+static void RGF_Fail (const char *what) { (void) what; }
+static int rgf_fault_frames;
+static SDL_GPUFence *RGF_FaultFence (SDL_GPUFence *f) { return f; }
 static const char *SDL_GetError (void) { return "fake"; }
 static qboolean RGF_EnsureCmd (void) { if (!rgf_cmd) { rgf_cmd = &cmds[ncmds++]; rgf_cmd->id = ncmds; } return true; }
 static void RGF_EndSegment (void) { ends++; RGF_EnsureCmd (); rgf_numdraws = 0; }

@@ -640,6 +640,11 @@ qboolean RG_Target_Resolve (GLuint fbo, rgtarget_t *out);
 
 void	RG_Frame_Init (void);
 void	RG_Frame_Shutdown (void);
+/* gpu_fault_inject's arm: the next `frames` frames fail (rg_device.c). */
+void	RG_Frame_FaultInject (int frames);
+/* The device failed `frames` frames in a row, the first with `err`: ends
+ * the run with a message saying how to start on GL (rg_device.c). */
+void	RG_DeviceFailed (int frames, const char *err);
 /* Ends the open segment (copy pass, then its render pass) so that what is
  * recorded next sees a change that cannot share a pass with what came
  * before: an upload into a texture an earlier draw of the segment reads.

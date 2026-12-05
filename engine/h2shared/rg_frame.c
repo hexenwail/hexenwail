@@ -446,6 +446,69 @@ static void RGF_Warn (const char *fmt, ...)
 	Con_Printf ("%s", msg);
 }
 
+/* Device failure.  A frame fails when a command buffer cannot be had,
+ * submitted or waited for, or the swapchain refuses a texture (SDL
+ * returning false; a NULL texture with success is a minimised or occluded
+ * window, or a swapchain SDL is rebuilding, and no failure).  A few in a
+ * row are skipped silently; RGF_FAIL_FRAMES in a row is a device that is
+ * gone (VK_ERROR_DEVICE_LOST, a removed D3D12 device), and RG_DeviceFailed
+ * ends the run with the streak's first error rather than spin on it. */
+#define RGF_FAIL_FRAMES		30
+static qboolean	rgf_frame_failed;
+static int	rgf_failed_frames;
+static char	rgf_fail_err[256];
+/* gpu_fault_inject: frames whose acquire and submits still report failure */
+static int	rgf_fault_frames;
+
+static void RGF_Fail (const char *what)
+{
+	if (!rgf_frame_failed && !rgf_failed_frames)
+	{
+		q_snprintf (rgf_fail_err, sizeof(rgf_fail_err), "%s: %s", what, SDL_GetError ());
+		Con_DPrintf ("SDL_GPU: %s\n", rgf_fail_err);
+	}
+	rgf_frame_failed = true;
+}
+
+/* Once per RG_Frame_End, on every way out of it. */
+static void RGF_FrameHealth (void)
+{
+	qboolean	failed = rgf_frame_failed;
+
+	rgf_frame_failed = false;
+	if (rgf_fault_frames > 0)
+		rgf_fault_frames--;
+	if (!failed)
+	{
+		if (rgf_failed_frames)
+			Con_DPrintf ("SDL_GPU: recovered after %d failed frames\n", rgf_failed_frames);
+		rgf_failed_frames = 0;
+		return;
+	}
+	if (++rgf_failed_frames >= RGF_FAIL_FRAMES)
+		RG_DeviceFailed (rgf_failed_frames, rgf_fail_err);
+}
+
+void RG_Frame_FaultInject (int frames)
+{
+	rgf_fault_frames = frames > 0 ? frames : 0;
+}
+
+/* gpu_fault_inject's submit: the work went out, and is reported failed.  It
+ * is waited for before its fence is released, since an unsignalled fence
+ * released goes back to SDL's pool still in use. */
+static SDL_GPUFence *RGF_FaultFence (SDL_GPUFence *fence)
+{
+	if (fence && rgf_fault_frames)
+	{
+		SDL_WaitForGPUFences (rg_dev, true, &fence, 1);
+		SDL_ReleaseGPUFence (rg_dev, fence);
+		SDL_SetError ("gpu_fault_inject");
+		fence = NULL;
+	}
+	return fence;
+}
+
 unsigned int RG_Frame_Segment (void)
 {
 	return rgf_segment;
@@ -1566,7 +1629,7 @@ static qboolean RGF_EnsureCmd (void)
 		return true;
 	rgf_cmd = SDL_AcquireGPUCommandBuffer (rg_dev);
 	if (!rgf_cmd)
-		RGF_Warn ("SDL_GPU: no command buffer (%s)\n", SDL_GetError ());
+		RGF_Fail ("no command buffer");
 	/* SDL gives a new command buffer empty descriptor heaps */
 	rgf_desc_used[0] = rgf_desc_used[1] = 0;
 	RG_DescriptorCaps (&rgf_desc_cap[0], &rgf_desc_cap[1]);
@@ -1597,9 +1660,17 @@ static qboolean RGF_DescFits (Uint32 samplers, Uint32 views)
  * fence, which signals after this submit's work (one queue). */
 static qboolean RGF_DescSplit (void)
 {
-	if (rgf_cmd && !SDL_SubmitGPUCommandBuffer (rgf_cmd))
+	qboolean	ok = true;
+
+	if (rgf_cmd)
 	{
-		RGF_Warn ("SDL_GPU: submit failed (%s)\n", SDL_GetError ());
+		ok = SDL_SubmitGPUCommandBuffer (rgf_cmd);
+		if (ok && rgf_fault_frames)
+			ok = SDL_SetError ("gpu_fault_inject");	/* false, always */
+	}
+	if (!ok)
+	{
+		RGF_Fail ("submit failed");
 		RGF_ReadbacksSubmitted (NULL, false);
 	}
 	rgf_cmd = NULL;
@@ -2498,7 +2569,7 @@ static void RGF_FencesWait (int keep)
 	/* One queue: the newest of them signalling means the rest have too. */
 	ok = SDL_WaitForGPUFences (rg_dev, true, rgf_fences, (Uint32) n);
 	if (!ok)
-		RGF_Warn ("SDL_GPU: waiting for a frame failed (%s)\n", SDL_GetError ());
+		RGF_Fail ("waiting for a frame failed");
 	for (i = 0; i < n; i++)
 	{
 		/* a failed wait fails what they carried, as RGF_SubmitMidFrame's */
@@ -2517,8 +2588,10 @@ static void RGF_Submit (void)
 	if (rgf_cmd)
 	{
 		fence = SDL_SubmitGPUCommandBufferAndAcquireFence (rgf_cmd);
+		if (rgf_fault_frames)
+			fence = RGF_FaultFence (fence);
 		if (!fence)
-			RGF_Warn ("SDL_GPU: submit failed (%s)\n", SDL_GetError ());
+			RGF_Fail ("submit failed");
 		RGF_ReadbacksSubmitted (fence, false);
 		if (fence)
 		{
@@ -2547,10 +2620,12 @@ static qboolean RGF_SubmitMidFrame (void)
 	rgf_frame_waits++;
 	rgf_waits++;
 	fence = SDL_SubmitGPUCommandBufferAndAcquireFence (rgf_cmd);
+	if (rgf_fault_frames)
+		fence = RGF_FaultFence (fence);
 	rgf_cmd = NULL;
 	if (!fence)
 	{
-		RGF_Warn ("SDL_GPU: submit failed (%s)\n", SDL_GetError ());
+		RGF_Fail ("submit failed");
 		RGF_ReadbacksSubmitted (NULL, false);
 		return false;
 	}
@@ -2559,7 +2634,7 @@ static qboolean RGF_SubmitMidFrame (void)
 	rgf_frame_mid_ns += SDL_GetTicksNS () - t0;
 	if (!ok)
 	{
-		RGF_Warn ("SDL_GPU: waiting for submitted work failed (%s)\n", SDL_GetError ());
+		RGF_Fail ("waiting for submitted work failed");
 		SDL_ReleaseGPUFence (rg_dev, fence);
 		RGF_ReadbacksSubmitted (NULL, false);
 		return false;
@@ -2740,6 +2815,7 @@ void RG_Frame_End (qboolean show)
 	if (!rgf_cmd)
 	{
 		rgf_active = false;
+		RGF_FrameHealth ();
 		return;
 	}
 	if (!rgf_cleared)
@@ -2765,14 +2841,19 @@ void RG_Frame_End (qboolean show)
 	 * acquired: it belongs to the command buffer that acquires it */
 	if (show && !RGF_DescRoom (1, 1))
 		show = false;
-	if (show && rg_headless)
+	if (show && rgf_fault_frames)
+	{
+		SDL_SetError ("gpu_fault_inject");
+		RGF_Fail ("no swapchain texture");
+	}
+	else if (show && rg_headless)
 		swap = RGF_HeadlessTarget (&sw, &sh);
 	else if (show)
 	{
 		Uint64	t0 = SDL_GetTicksNS ();
 
 		if (!SDL_WaitAndAcquireGPUSwapchainTexture (rgf_cmd, rg_win, &swap, &sw, &sh))
-			Con_DPrintf ("SDL_GPU: no swapchain texture (%s)\n", SDL_GetError ());
+			RGF_Fail ("no swapchain texture");
 		rgf_frame_acquire_ns = SDL_GetTicksNS () - t0;
 	}
 	/* Not shown, or NULL with success (a minimised or occluded window): the
@@ -2823,6 +2904,7 @@ void RG_Frame_End (qboolean show)
 	rgf_last_cdropped = RG_ComputeDropped () - rgf_cdropped_base;
 	rgf_frames++;
 	RGF_NoteTimes ();
+	RGF_FrameHealth ();
 }
 
 /* -gpuheadless: a texture of the window's size the present blits into, so
@@ -3005,6 +3087,9 @@ void RG_Frame_Init (void)
 	};
 	const int	nfmt = (int)(sizeof(rgf_depth_formats) / sizeof(rgf_depth_formats[0]));
 	int		i = nfmt, p;
+
+	rgf_frame_failed = false;
+	rgf_failed_frames = rgf_fault_frames = 0;
 
 	rgf_depth_fmt = SDL_GPU_TEXTUREFORMAT_D16_UNORM;	/* universally supported */
 	rgf_depth_sampled = false;
