@@ -6,6 +6,7 @@
 # the warning baseline allows.
 #
 #   ./tools/gpu-validation-check.sh <engine> <basedir> [config ...]
+#   ./tools/gpu-validation-check.sh <engine> --synth [config ...]
 #
 # Each config is one engine start: -gpu -gpuheadless on Mesa's lavapipe (a
 # CPU Vulkan driver, so no GPU is touched), the validation layers loaded,
@@ -24,6 +25,31 @@
 #   long-session          demo1, demo2, changelevel village1, 2x vid_restart,
 #                         -fsaa 4, r_bloom 1                     (retail data1)
 #
+# --synth runs on no game data at all, so CI can run it: it writes a synthetic
+# install with tools/mk-synth-testgame.py into the output dir and starts the
+# engine with -testdata, its opt-in for that content.  Its default list:
+#
+#   synth-fsaa0-bloom     synth1 (lit room, translucent *rtex078 pool,
+#                         translucent func_wall and models, sky, sprites,
+#                         animated light styles, a dynamic light), -fsaa 0,
+#                         r_bloom 1
+#   synth-fsaa4-bloom     the same at -fsaa 4
+#   synth-fsaa0-hdr       synth1, -fsaa 0, r_hdr 1
+#   synth-fsaa4-hdr       synth1, -fsaa 4, r_hdr 1
+#   synth-oit0 synth-oit1 synth-oit2
+#                         synth1, -fsaa 4, r_bloom 1, r_oit 0 / 1 / 2
+#   synth-oit2-fsaa0      synth1, -fsaa 0, r_oit 2
+#   synth-session         synth1, changelevel synth2, map synth1,
+#                         changelevel synth2, 2x vid_restart, -fsaa 4,
+#                         r_bloom 1, r_oit 1
+#
+# A synth config also fails unless the log shows the TEST DATA MODE banner,
+# "gpu_unrouted: 0 routed calls the SDL_GPU backend did not handle",
+# renderer_status reporting postprocess=ready, every shader ok, 0 draws and 0
+# dispatches dropped and 0 mismatched texture creates, and no Host_Error or
+# placeholder model (the install ships every file it uses).  The other
+# configs are not held to these: on retail data they are not established.
+#
 # courtyard-fsaa4-bloom, courtyard-fsaa4-hdr and demo-session are the ones
 # that catch SDL's defragmenter moving textures under the frame's open
 # command buffer (patches/sdl3-vk-defrag-while-recording.patch): without the
@@ -36,6 +62,10 @@
 #                     another *software* ICD on a box whose GPU is off limits.
 #   VK_LAYER_PATH     default: nixpkgs vulkan-validation-layers
 #   FRAMES            frames per level (default 40, at host_framerate 1/72)
+#   UTILS_BIN         --synth only: the directory holding qbsp, vis, light
+#                     and hcc (default: nix build .#utils)
+#   SYNTH_BASEDIR     --synth only: an install mk-synth-testgame.py already
+#                     wrote, used instead of writing one (UTILS_BIN unused)
 #   OUT               default: a mktemp dir, deleted unless KEEP=1; per
 #                     config <name>.log (engine stdout/stderr, which carries
 #                     the layer's messages) and summary.txt
@@ -59,9 +89,11 @@
 # on bad usage.
 set -u
 [ $# -ge 2 ] || { sed -n '2,/^set -u$/{/^set -u$/!p}' "$0"; exit 2; }
-E=$(readlink -f "$1") BASEDIR=$(readlink -f "$2"); shift 2
+E=$(readlink -f "$1") SYNTH=0
+if [ "$2" = --synth ]; then SYNTH=1 BASEDIR=; else BASEDIR=$(readlink -f "$2"); fi
+shift 2
 [ -x "$E" ] || { echo "gpu-validation-check: $E is not an executable" >&2; exit 2; }
-[ -d "$BASEDIR/data1" ] || { echo "gpu-validation-check: no data1 under $BASEDIR" >&2; exit 2; }
+[ $SYNTH = 1 ] || [ -d "$BASEDIR/data1" ] || { echo "gpu-validation-check: no data1 under $BASEDIR" >&2; exit 2; }
 FRAMES=${FRAMES:-40}
 MAXW=${GPU_VALIDATION_MAX_WARNINGS:-0} ALLOW=${GPU_VALIDATION_WARN_ALLOW:-}
 case $MAXW in
@@ -95,6 +127,20 @@ export VK_LAYER_ENABLE_MESSAGE_LIMIT=0
 if [ -n "${OUT:-}" ]; then mkdir -p "$OUT"; OUT=$(readlink -f "$OUT"); KEEP=1
 else OUT=$(mktemp -d "${TMPDIR:-/tmp}/gpu-validation.XXXXXX"); fi
 
+if [ $SYNTH = 1 ] && [ -n "${SYNTH_BASEDIR:-}" ]; then
+  BASEDIR=$(readlink -f "$SYNTH_BASEDIR")
+  [ -f "$BASEDIR/data1/hexenwail-testdata.txt" ] \
+    || { echo "gpu-validation-check: SYNTH_BASEDIR=$SYNTH_BASEDIR has no data1/hexenwail-testdata.txt" >&2; exit 2; }
+elif [ $SYNTH = 1 ]; then
+  if [ -z "${UTILS_BIN:-}" ]; then
+    UTILS_BIN=$(nix build "$(dirname "$0")/..#utils" --no-link --print-out-paths 2>/dev/null | head -1)/bin
+  fi
+  BASEDIR=$OUT/synth-base
+  rm -rf "$BASEDIR"
+  python3 "$(dirname "$0")/mk-synth-testgame.py" "$BASEDIR" --utils "$UTILS_BIN" >"$OUT/synth-build.log" 2>&1 \
+    || { echo "gpu-validation-check: mk-synth-testgame.py failed:" >&2; cat "$OUT/synth-build.log" >&2; exit 2; }
+fi
+
 # has_map <game> <map>: the map is in <basedir>/<game>'s paks or maps/
 has_map() {
   [ -d "$BASEDIR/$1" ] || return 1
@@ -118,8 +164,18 @@ PY
 # config <name> -> GAME, MAPS (levels in order; the first is +map, later
 # ones are console commands), ARGS, CVARS
 config() {
-  GAME=data1 ARGS=(-fsaa 4) CVARS=("r_bloom 1") RESTARTS=0
+  GAME=data1 ARGS=(-fsaa 4) CVARS=("r_bloom 1") RESTARTS=0 TESTDATA=0
   case $1 in
+    synth-*) TESTDATA=1 MAPS=(synth1);;&
+    synth-fsaa0-bloom)     ARGS=(-fsaa 0);;
+    synth-fsaa4-bloom)     ;;
+    synth-fsaa0-hdr)       ARGS=(-fsaa 0) CVARS=("r_hdr 1");;
+    synth-fsaa4-hdr)       CVARS=("r_hdr 1");;
+    synth-oit[012])        CVARS=("r_bloom 1" "r_oit ${1#synth-oit}");;
+    synth-oit2-fsaa0)      ARGS=(-fsaa 0) CVARS=("r_oit 2");;
+    synth-session)         MAPS=(synth1 "changelevel synth2" "map synth1" "changelevel synth2")
+                           CVARS=("r_bloom 1" "r_oit 1") RESTARTS=2;;
+    synth-*)               return 1;;
     demo1-fsaa4-bloom)     MAPS=(demo1);;
     demo-session)          MAPS=(demo1 "map demo2" "map demo1" "map demo3" "map demo2"); RESTARTS=2;;
     courtyard-fsaa4-bloom) GAME=sot MAPS=(courtyard);;
@@ -131,7 +187,11 @@ config() {
   esac
 }
 
-if [ $# -gt 0 ]; then CONFIGS=("$@"); else
+if [ $# -gt 0 ]; then CONFIGS=("$@")
+elif [ $SYNTH = 1 ]; then
+  CONFIGS=(synth-fsaa0-bloom synth-fsaa4-bloom synth-fsaa0-hdr synth-fsaa4-hdr
+           synth-oit0 synth-oit1 synth-oit2 synth-oit2-fsaa0 synth-session)
+else
   CONFIGS=(demo1-fsaa4-bloom demo-session courtyard-fsaa4-bloom courtyard-fsaa4-hdr
            courtyard-fsaa0-bloom village1-fsaa4-bloom long-session)
 fi
@@ -150,6 +210,26 @@ top_ids() {
   grep -o "Validation $2: \[ [A-Za-z0-9_-]*" "$1" | cut -d' ' -f4 | sort | uniq -c | sort -rn | head -3 \
     | awk '{printf "%s%s x%s", (NR > 1 ? " " : ""), $2, $1}'
 }
+# unhealthy <log>: print what a synth run's own reports say is wrong and
+# succeed, or print nothing and fail.  The lines are the engine's
+# renderer_status and gpu_unrouted output (gl_vidsdl.c, rg_device.c).
+unhealthy() {
+  local l=$1 bad=()
+  grep -q '^\*\*\* TEST DATA MODE' "$l" || bad+=("no TEST DATA MODE banner")
+  grep -q '^gpu_unrouted: 0 routed calls the SDL_GPU backend did not handle' "$l" \
+    || bad+=("$(grep -m1 '^gpu_unrouted: .* routed calls' "$l" || echo "no gpu_unrouted report")")
+  grep -q '^\[RENDERER\] postprocess=ready' "$l" || bad+=("postprocess not ready")
+  grep -q '^\[RENDERER\] shaders: ' "$l" || bad+=("no shader report")
+  grep '^\[RENDERER\] shaders: ' "$l" | grep -qE '=(fail|missing|FAIL)' && bad+=("a shader failed")
+  grep -q '^\[RENDERER\] SDL_GPU frame: .* 0 draws dropped' "$l" || bad+=("draws dropped")
+  grep -q '^\[RENDERER\] SDL_GPU last frame: .* 0 dispatches dropped' "$l" || bad+=("dispatches dropped")
+  grep -q '^\[RENDERER\] texture-create calls naming a texture other than the one bound: 0$' "$l" \
+    || bad+=("mismatched texture creates")
+  grep -q 'Host_Error' "$l" && bad+=("$(grep -m1 Host_Error "$l")")
+  grep -q 'using placeholder' "$l" && bad+=("$(grep -m1 'using placeholder' "$l")")
+  [ ${#bad[@]} -gt 0 ] || return 1
+  local IFS=';'; echo "${bad[*]}"
+}
 row() { printf "%-22s %6s %7s %7s %5s  %s\n" "$@" | tee -a "$OUT/summary.txt"; }
 
 fail=0 ran=0 totw=0
@@ -162,7 +242,11 @@ for c in "${CONFIGS[@]}"; do
     m=${m##* }
     has_map "$GAME" "$m" || missing+=" $GAME/$m"
   done
-  if [ -n "$missing" ]; then
+  if [ -n "$missing" ] && [ $TESTDATA = 1 ]; then
+    # the synthetic install is ours: a map it lacks is a broken generator
+    row "$c" - - - - "FAIL (no$missing)"; fail=1
+    continue
+  elif [ -n "$missing" ]; then
     row "$c" - - - - "SKIP (no$missing)"
     continue
   fi
@@ -173,9 +257,11 @@ for c in "${CONFIGS[@]}"; do
     waits
     for m in "${MAPS[@]:1}"; do echo "$m"; waits; done
     for ((r = 0; r < RESTARTS; r++)); do echo vid_restart; waits; done
+    if [ $TESTDATA = 1 ]; then echo renderer_status; echo gpu_unrouted; fi
     echo "echo VALIDATION-CHECK-DONE"; echo quit
   } > "$U/$GAME/valcheck.cfg"
   GA=(); [ "$GAME" != data1 ] && GA=(-game "$GAME")
+  [ $TESTDATA = 1 ] && GA+=(-testdata)
   SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 600 "$E" \
     -gpu -gpuheadless +gpu_allow_software 1 +gpu_debug 1 \
     -basedir "$BASEDIR" -userdir "$U" "${GA[@]}" -nosound "${ARGS[@]}" \
@@ -189,6 +275,7 @@ for c in "${CONFIGS[@]}"; do
   if [ "$ve" != 0 ]; then result="FAIL: $(top_ids "$OUT/$c.log" Error)"
   elif [ "$vw" -gt "$MAXW" ]; then result="FAIL: $vw warnings > $MAXW: $(top_ids "$OUT/$c.log" Warning)"
   elif [ "$rc" != 0 ] || ! grep -q "^VALIDATION-CHECK-DONE" "$OUT/$c.log"; then result="FAIL: did not reach quit"
+  elif [ $TESTDATA = 1 ] && h=$(unhealthy "$OUT/$c.log"); then result="FAIL: $h"
   fi
   [ "$result" = ok ] || fail=1
   ran=$((ran + 1))

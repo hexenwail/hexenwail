@@ -3387,6 +3387,45 @@ static void Host_Game_f (void)
 #endif	/* !SERVERONLY */
 
 
+#if !defined(__EMSCRIPTEN__)
+/*
+================
+FS_TestDataOptIn
+
+-testdata: run on synthetic, project-generated content instead of Raven's
+(tools/mk-synth-testgame.py), so CI can exercise the renderer with no game
+data anywhere (uhexen2-3vmk: we may not publish Raven content).  It needs the
+flag AND basedir/data1/hexenwail-testdata.txt starting with the magic line
+AND no pak of any kind recognised in data1 (gameflags 0, which a mod pak
+sets too), so no real install can reach it and none changes behaviour.  Nothing else is granted: not registered, not
+demo, not -game.  Compiled out of the browser build, which has no CI use.
+================
+*/
+#define	TESTDATA_MARKER	"data1/hexenwail-testdata.txt"
+#define	TESTDATA_MAGIC	"HEXENWAIL SYNTHETIC TEST DATA 1\n"
+
+static qboolean FS_TestDataOptIn (void)
+{
+	char	path[MAX_OSPATH];
+	char	head[sizeof(TESTDATA_MAGIC) - 1];
+	int	err = 0;
+	FILE	*f;
+	size_t	got;
+
+	if (!COM_CheckParm ("-testdata") || gameflags != 0)
+		return false;
+	FS_MakePath_BUF (FS_BASEDIR, &err, path, sizeof(path), TESTDATA_MARKER);
+	if (err)
+		return false;
+	f = FS_FOpen (path, "rb");
+	if (!f)
+		return false;
+	got = fread (head, 1, sizeof(head), f);
+	fclose (f);
+	return got == sizeof(head) && !memcmp (head, TESTDATA_MAGIC, sizeof(head));
+}
+#endif	/* !__EMSCRIPTEN__ */
+
 /*
 ================
 FS_Init
@@ -3470,6 +3509,12 @@ void FS_Init (void)
 	{
 		Sys_Printf ("Playing the demo version.\n");
 	}
+#if !defined(__EMSCRIPTEN__)
+	else if (FS_TestDataOptIn ())
+	{
+		Sys_Printf ("*** TEST DATA MODE: synthetic content, not Hexen II (-testdata) ***\n");
+	}
+#endif
 	else
 	{
 	/* No proper Raven data.  Still fatal, but this is the first thing a new
