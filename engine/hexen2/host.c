@@ -54,6 +54,7 @@ qboolean	host_startup_script;	/* see host.h */
 static jmp_buf	host_abort;
 
 double		host_frametime;
+double		host_tick_remainder;
 double		realtime;			// without any filtering or bounding
 static double	oldrealtime;			// last frame run
 
@@ -1405,6 +1406,9 @@ static void _Host_Frame (float time)
 	render_frametime = host_frametime;
 	plan = Host_PlanTicks (&phys_accum, host_frametime, phys_interval,
 			       host_framerate.value > 0);	/* issue #139 */
+	/* HexenWorld prediction draws the player this far past the last command
+	 * it sent (#650).  The fixed-step path leaves phys_accum alone. */
+	host_tick_remainder = (host_framerate.value > 0) ? 0 : phys_accum;
 
 	for (tick = 0; tick < plan.ticks; tick++)
 	{

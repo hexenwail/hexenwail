@@ -326,6 +326,32 @@ an invisible player walks, and the first `walk-*.png` frames must show pale
 blue specks around a translucent footprint. Red specks mean wire particle type
 28 is being drawn as red fire again.
 
+### hw-predict-check.sh: prediction on a walk, with optional latency
+
+```sh
+nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap \
+  nixpkgs#python3 nixpkgs#iproute2 nixpkgs#util-linux --command \
+  env -u LD_LIBRARY_PATH DELAY=50ms ./tools/hw-predict-check.sh /tmp/out-pred
+```
+
+Walks `hw-predict-walk.steps` on a local hwsv with `hw_predict_trace 1` and
+runs `hw_predict_trace.py --check` over the client's `qconsole.log` (#650).
+`DELAY=50ms` puts netem on loopback inside `unshare -rn`, a private user and
+network namespace, so it needs no root and leaves the host's network alone.
+The round trip is twice the delay. `PREDICT=0` runs the old single-step
+prediction for an A/B; that run prints the summary but is not checked.
+The summary line counts walk frames that drew the player somewhere new, the
+spread of the drawn speed (`cv`, 0 is perfectly even), and the post-ack error:
+how far the client's prediction for the acknowledged command was from the
+server's record. `held` is the gap between drawn and server origin where both
+stand still.
+
+`WALK=tools/hw-predict-door.steps MAP=egypt7 FACE=x:-1702` walks into a closed
+door 376 units ahead of egypt7's start and adds how far past the door's face
+the client ever drew the player. The server holds the player at x -1702. A
+replay that does not collide with doors draws the player about 10 units past
+the face at a 100 ms round trip.
+
 ### console_tab — TAB completion
 
 ```
