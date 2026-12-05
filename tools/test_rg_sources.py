@@ -1984,11 +1984,12 @@ def check_storage(root):
     b = body_named(root, "engine/h2shared/gl_vidsdl.c", "GL_Init_NullGL")
     if b is not None:
         on = sorted(set(re.findall(r"\bgl_renderer_caps\.(\w+)\s*=\s*true\s*;", b)))
-        if on != ["compute_shaders", "float_color_buffer", "indexed_blending", "indirect_draw", "oit",
-                  "shader_storage", "skeletal_animation", "texture_lod_bias"]:
+        if on != ["anisotropy", "compute_shaders", "float_color_buffer", "indexed_blending", "indirect_draw",
+                  "oit", "shader_storage", "skeletal_animation", "texture_lod_bias"]:
             fail("engine/h2shared/gl_vidsdl.c: GL_Init_NullGL turns on %s; under -gpu exactly "
                  "shader_storage, skeletal_animation (#340 P2e), texture_lod_bias (sampler "
-                 "mip_lod_bias, GitHub #521), float_color_buffer (r_hdr's RGBA16F targets, P4e), "
+                 "mip_lod_bias, GitHub #521), anisotropy (sampler max_anisotropy, cap "
+                 "RG_MaxAnisotropy), float_color_buffer (r_hdr's RGBA16F targets, P4e), "
                  "compute_shaders and indirect_draw (P5a-2: rg_compute.c, each pass not routed yet "
                  "behind a gate of its own), indexed_blending and oit (a blend per colour target, "
                  "P6c) are real" % (on or "nothing"))
