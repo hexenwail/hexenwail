@@ -65,7 +65,9 @@ cvar_t	cl_muzzle_debug = {"cl_muzzle_debug", "0", CVAR_NONE};
  * pak3 replaces several of the shared models, but their fire-frame tips are
  * unchanged (726f30d61).  A model with several entries fires from several
  * places; the one nearest the new missile is used.  A model with none gets no
- * slide: the melee weapons, the sunstaff's beam.
+ * slide: the melee weapons, the sunstaff's beam.  Nor does a mod's own mesh
+ * under one of these names: the points are used only on the mesh they were
+ * read off (mz_meshes, cl_muzzle_math.h), so a mod's gun shoots from the eye.
  */
 typedef struct
 {
@@ -261,6 +263,48 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 	return true;
 }
 
+/* The gun in view is the retail mesh mz_points was measured on (mz_meshes).
+ * False for a mod's mesh under the same name, and for anything not a .mdl
+ * (an r_enhancedmodels substitute). */
+static qboolean MZ_GunIsRetail (void)
+{
+	qmodel_t	*mod = cl.viewent.model;
+#if defined(GLQUAKE)
+	aliashdr_t	*hdr;
+#else
+	newmdl_t	*hdr;
+#endif
+
+	if (!mod || mod->type != mod_alias)
+		return false;
+#if defined(GLQUAKE)
+	hdr = (aliashdr_t *) Mod_Extradata (mod);
+	if (hdr->poseverttype != PV_QUAKE1)
+		return false;
+#else
+	{
+		aliashdr_t	*ahdr = (aliashdr_t *) Mod_Extradata (mod);
+
+		hdr = (newmdl_t *) ((byte *) ahdr + ahdr->model);
+	}
+#endif
+	return MZ_RetailMesh (mod->name, hdr->numtris, hdr->numframes,
+			      hdr->scale, hdr->scale_origin) != 0;
+}
+
+/* The gun in view has muzzle entries by name, but is not the mesh they fit. */
+static qboolean MZ_GunIsForeign (void)
+{
+	int	i;
+
+	if (!cl.viewent.model || MZ_GunIsRetail ())
+		return false;
+	for (i = 0; i < MZ_NUMPOINTS; i++)
+		if (!strcmp (mz_points[i].model, cl.viewent.model->name))
+			return true;
+	return false;
+}
+
 /* The muzzle of the gun in view nearest org, or false for a gun with none. */
 static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const float **tip)
 {
@@ -269,7 +313,7 @@ static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const fl
 	vec3_t		fwd, right, up, target;
 	int		i, n;
 
-	if (!cl.viewent.model)
+	if (!cl.viewent.model || !MZ_GunIsRetail ())
 		return false;
 	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
 	for (i = n = 0; i < MZ_NUMPOINTS && n < MZ_MAXPERMODEL; i++)
@@ -471,6 +515,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	if (v == MZ_ACCEPT)
 	{
 		c.has_point = MZ_Muzzle (org, muzzle, &which, &tip);
+		c.foreign_mesh = !c.has_point && MZ_GunIsForeign ();
 		if (!c.local)
 			c.other_dist = MZ_OtherDist (m, org);
 		v = MZ_Judge (&c);
