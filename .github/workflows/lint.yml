@@ -714,6 +714,13 @@ jobs:
       - name: SDL_GPU device failure
         run: python3 tools/test_rg_device_loss.py
 
+      # r_renderer auto (#103): SDL_GPU only where the device passes the
+      # probe (what GL 4.3 guarantees the engine), OpenGL otherwise; never
+      # the default, never over -gpu or RG_ONLY.  The decision code runs
+      # against fakes, and planted bugs must fail.
+      - name: r_renderer auto
+        run: python3 tools/test_renderer_auto.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all

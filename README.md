@@ -105,7 +105,8 @@ Planned:
 ### SDL_GPU renderer (opt-in, experimental)
 OpenGL stays the default. The Linux and Windows clients also carry a second backend on SDL_GPU, started with `-gpu` on the command line or with Options > Display > Rendering > Renderer (`r_renderer`, takes effect at the next start):
 - Vulkan on Linux and Windows; Direct3D 12 on Windows (picked in the menu, or tried when Vulkan cannot start). A macOS build exists in CI only: it has no OpenGL and draws through Metal.
-- If the device cannot be created at startup, the client starts on OpenGL instead. If it keeps failing while running, the game saves its config and exits with a message saying how to start on OpenGL: run without `-gpu`, and set `+r_renderer opengl` if the menu chose the SDL_GPU driver.
+- `r_renderer auto` (the menu's "Auto") prefers SDL_GPU where it can: at startup it opens a Vulkan device and checks that it gives the engine everything OpenGL 4.3 would (textures to 16384, a depth-stencil format it can sample, filtered shadow maps, blending into the HDR and OIT float targets, the compute storage formats, 4x MSAA). It starts on Vulkan if the device passes and on OpenGL if not; `renderer_status` prints which, and why. Software Vulkan drivers (lavapipe, SwiftShader) count as not passing. `-gpu` and an explicit `r_renderer` value always win over it. The web builds have no SDL_GPU, so auto is not offered there.
+- If the device cannot be created at startup, the client starts on OpenGL instead. If it keeps failing while running, the game saves its config and exits with a message saying how to start on OpenGL: run without `-gpu`, and set `+r_renderer opengl` if the menu chose the SDL_GPU driver or auto.
 - Not at parity yet: on a real GPU it is still slower than OpenGL, and Direct3D 12 (tested under Wine only) and Metal have not been run on native hardware. Status and known gaps: [docs/SDL_GPU_PLAN.md](docs/SDL_GPU_PLAN.md).
 
 ### Input

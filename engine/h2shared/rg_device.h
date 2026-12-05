@@ -34,7 +34,13 @@ extern qboolean	rg_active;
 #define R_GPU()		(rg_active)
 
 void	RG_Init (void);			/* cvars + commands, early in VID_Init */
-qboolean RG_Requested (void);		/* -gpu on the command line */
+qboolean RG_Requested (void);		/* -gpu, or r_renderer an SDL_GPU driver or auto */
+/* r_renderer auto decided this run's start: SDL_GPU if RG_CreateDevice's
+ * probe passed, else OpenGL (GitHub #103). */
+qboolean RG_AutoDecided (void);
+/* renderer_status, on either backend: what auto chose, or why a start that
+ * asked for SDL_GPU is drawing with OpenGL.  Prints nothing otherwise. */
+void	RG_StartStatus (void);
 /* Claim `window` for a new SDL_GPU device.  false leaves no device and the
  * window untouched, and the caller falls back to GL. */
 qboolean RG_CreateDevice (SDL_Window *window, int vsync);

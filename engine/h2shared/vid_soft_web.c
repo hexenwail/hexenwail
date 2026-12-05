@@ -456,6 +456,11 @@ const char *VID_RendererName (void)
 	return "software";
 }
 
+qboolean VID_RendererAuto (void)
+{
+	return false;
+}
+
 void VID_Shutdown (void)
 {
 	vid_initialized = false;

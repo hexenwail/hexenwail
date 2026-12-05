@@ -3661,6 +3661,8 @@ static const char *available_renderers[] = {
 #ifdef _WIN32
 	"direct3d12",
 #endif
+	"auto",		/* SDL_GPU if its probe passes, else OpenGL (#103) */
+#define M_RENDERER_AUTO
 #endif
 #else
 	"opengl",
@@ -3677,8 +3679,24 @@ static const char *M_RendererLabel (const char *name)
 	if (!strcmp (name, "vulkan"))		return "Vulkan";
 	if (!strcmp (name, "direct3d12"))	return "Direct3D 12";
 	if (!strcmp (name, "metal"))		return "Metal";
+	if (!strcmp (name, "auto"))		return "Auto";
 	return name;
 }
+
+#ifdef M_RENDERER_AUTO
+/* The Renderer row's value when it reads auto: what auto chose this run,
+ * "Auto: Vulkan" or "Auto: OpenGL", within the 12 columns right of x=220
+ * (so D3D12, not "Direct3D 12"); "Auto*" when auto did not decide this run
+ * and so takes effect at the next start. */
+static const char *M_RendererAutoValue (void)
+{
+	const char *now = VID_RendererName ();
+
+	if (!VID_RendererAuto ())
+		return "Auto*";
+	return va ("Auto: %s", strcmp (now, "direct3d12") ? M_RendererLabel (now) : "D3D12");
+}
+#endif
 #define NUM_AVAILABLE_RENDERERS \
 	(sizeof (available_renderers) / sizeof (available_renderers[0]))
 
@@ -3972,7 +3990,20 @@ static const char *M_Rendering_Note (int row)
 	case REND_LIQUIDWARP:	return "Ripple strength on liquid surfaces";	/* gl_waterwarp_amount */
 	case REND_FLASHINTENSITY: return "Reach of muzzle and effect lights";	/* gl_flashintensity */
 	case REND_HDR:		return "ACES tonemapping for bright scenes";	/* r_hdr */
-	case REND_RENDERER:	return "* takes effect after restart";	/* r_renderer */
+	case REND_RENDERER:	/* r_renderer */
+#ifdef M_RENDERER_AUTO
+		/* auto's meaning, in the 40 columns the panel has */
+		if (!strcmp (Cvar_VariableString ("r_renderer"), "auto"))
+		{
+			if (VID_RendererAuto ())
+				return "Auto: SDL_GPU if supported, else OpenGL";
+			/* -gpu wins over auto, at the next start too */
+			if (COM_CheckParm ("-gpu"))
+				return "* -gpu overrides Auto at every start";
+			return "* restart: SDL_GPU if supported, else GL";
+		}
+#endif
+		return "* takes effect after restart";
 	default:		return NULL;
 	}
 }
@@ -4193,6 +4224,11 @@ static void M_Rendering_Draw (void)
 		 * this run draws with is marked "*"; the row's note under it says
 		 * why.  " (restart)" overran the 320-wide panel ("Direct3D 12"
 		 * is 11 of the 12 columns left).  GitHub #103. */
+#ifdef M_RENDERER_AUTO
+		if (!strcmp (cur, "auto"))
+			M_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererAutoValue ());
+		else
+#endif
 		if (!strcmp (cur, VID_RendererName ()))
 			M_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererLabel (cur));
 		else

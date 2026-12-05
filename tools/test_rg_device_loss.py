@@ -37,7 +37,8 @@ and, from the source:
     registered with its callback), and RG_DeviceFailed prints SDL's error
     once and ends through Sys_Error with the way to start on GL: "run
     without -gpu" under -gpu, "+r_renderer opengl" when the Rendering menu
-    chose the driver, and no GL advice where there is no GL (RG_ONLY);
+    chose the driver or r_renderer auto did, and no GL advice where there
+    is no GL (RG_ONLY);
   * docs/SDL_GPU_PLAN.md has the "Failure handling" note.
 
 Stock python3 and a C compiler; lint.yml.
@@ -329,9 +330,11 @@ def source_checks(frame, device, plan):
         errs.append("RG_DeviceFailed must print one console line carrying the error")
     want = [
         '#ifdefRG_ONLYSys_Error("SDL_GPU(%s)failed:%s;thisbuildhasnootherrenderer",RG_DriverName(),err);#else',
-        'if(COM_CheckParm("-gpu")&&RG_RendererDriver())'
+        'if(COM_CheckParm("-gpu")&&(RG_RendererDriver()||RG_RendererAuto()))'
         'Sys_Error("-gpufailed:%s;runwithout-gpuandwith+r_rendereropengl",err);'
         'if(COM_CheckParm("-gpu"))Sys_Error("-gpufailed:%s;runwithout-gpu",err);',
+        'if(rg_auto_decided)Sys_Error("the%srenderer(r_rendererauto)failed:%s;startwith+r_rendereropengl",'
+        'RG_DriverName(),err);',
         'Sys_Error("the%srendererfailed:%s;startwith+r_rendereropengl",RG_DriverName(),err);#endif',
     ]
     for w in want:
