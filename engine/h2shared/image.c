@@ -25,6 +25,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC
+/* Engine paths are UTF-8 (quakefs.c FS_FOpen); without this stbiw hands them
+   to the ANSI fopen and a non-ASCII screenshot path fails.  Windows only: the
+   header declares a static wchar_t helper it only defines under _WIN32. */
+#ifdef _WIN32
+#define STBIW_WINDOWS_UTF8
+#endif
 #include "stb_image_write.h"
 
 #include "q_stdinc.h"
