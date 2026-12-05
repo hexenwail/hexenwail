@@ -1,0 +1,15 @@
+# hw-predict-door.steps -- push into a closed door on a local hwsv, for
+# tools/hw-predict-check.sh (GitHub #650).  Run with MAP=egypt7 (retail
+# data1/pak1.pak): info_player_start is at (-2061 -392 6) facing +x, and the
+# door that only a trigger opens (func_door_rotating, targetname t69) stands
+# 376 units straight ahead, its face at x -1685.  Walking into it for five
+# seconds, the server holds the player at x -1702; a replay that cannot see
+# the door draws the player speed x round trip past that, which the trace
+# summary's "held" figure shows.
+#
+# The first `console` closes the console hw-drive.sh's connect leaves open;
+# see hw-predict-walk.steps.
+console
+shot 00-door-start
+hold Up 5
+shot 01-at-door
