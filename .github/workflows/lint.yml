@@ -613,6 +613,13 @@ jobs:
       - name: SDL barriers on 3D textures cover every depth slice
         run: python3 tools/test_sdl_3d_layercount_patch.py
 
+      # With that patch -gpu on lavapipe logs 0 validation warnings, so
+      # gpu-validation-check.sh fails on warnings too (baseline
+      # GPU_VALIDATION_MAX_WARNINGS, allowlist GPU_VALIDATION_WARN_ALLOW).
+      # Runs the real script against a fake engine and canned layer log.
+      - name: GPU validation check counts warnings against a baseline
+        run: python3 tools/test_gpu_validation_check.py
+
       # rg_target.c compiled against a fake SDL_GPU and frame recorder:
       # glDrawBuffers is the draw side's alone, a bad attachment is replaced
       # like any other, every change to the bound draw framebuffer
