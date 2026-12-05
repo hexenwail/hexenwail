@@ -14,7 +14,8 @@ Held:
   - its table, read out of the source per mboit_pass:
       0 WBOIT           0: ONE, ONE   1: ZERO, ONE_MINUS_SRC_COLOR
       1 MBOIT moments   0: ONE, ONE   1: ONE, ONE
-      2 MBOIT composite 0: ONE, ONE   (one draw buffer, target 1 not drawn)
+      2 MBOIT composite 0: ONE, ONE   1: ZERO, ONE (GL draws one buffer;
+                        -gpu keeps revealage bound, left unchanged)
     and it does nothing outside a pass;
   - GL_ImmEnd re-asserts through it, before the draw;
   - OIT_BeginTranslucency and OIT_NextPass set mboit_pass before applying it;
@@ -69,7 +70,7 @@ else:
 WANT = {
 	0: {0: ("GL_ONE", "GL_ONE"), 1: ("GL_ZERO", "GL_ONE_MINUS_SRC_COLOR")},
 	1: {0: ("GL_ONE", "GL_ONE"), 1: ("GL_ONE", "GL_ONE")},
-	2: {0: ("GL_ONE", "GL_ONE")},
+	2: {0: ("GL_ONE", "GL_ONE"), 1: ("GL_ZERO", "GL_ONE")},
 }
 if apb is not None:
 	b = strip_comments(apb)

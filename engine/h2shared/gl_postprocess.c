@@ -2231,7 +2231,10 @@ static qboolean OIT_InitShader (void)
 /* The per-target blend of the OIT pass being drawn, from mboit_pass:
  *   0 WBOIT          accum ONE, ONE; revealage ZERO, ONE_MINUS_SRC_COLOR
  *   1 MBOIT moments  b0 ONE, ONE;    moments ONE, ONE (both sum)
- *   2 MBOIT composite accum ONE, ONE; one draw buffer, target 1 not drawn
+ *   2 MBOIT composite accum ONE, ONE; revealage ZERO, ONE (kept as it is)
+ * In the composite GL draws one buffer, so target 1's pair is inert there;
+ * -gpu keeps revealage bound (see OIT_NextPass) and this pair leaves it
+ * unchanged, unread by MBOIT.
  * The pass transitions and GL_ImmEnd's per-draw re-assert both come here,
  * so the re-assert cannot hand one pass another's pair: it used to apply
  * WBOIT's unconditionally, and the moment target, blended ZERO from its
@@ -2245,6 +2248,8 @@ void OIT_ApplyPassBlend (void)
 		R_SetBlendFuncIndexed (1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
 	else if (mboit_pass == 1)
 		R_SetBlendFuncIndexed (1, GL_ONE, GL_ONE);
+	else if (mboit_pass == 2)
+		R_SetBlendFuncIndexed (1, GL_ZERO, GL_ONE);
 }
 
 void OIT_BeginTranslucency (void)
@@ -2290,9 +2295,12 @@ void OIT_BeginTranslucency (void)
 
 /* Moves an r_oit 2 translucency pass from moments to composite; the caller
  * draws its translucents again while this returns true (gl_rmain.c).  The
- * composite writes oit_accum_tex only -- one draw buffer, so the second
- * output of the OIT programs goes nowhere -- reading the moment targets
- * through MBOIT_TMU_*.  GitHub #87. */
+ * composite writes oit_accum_tex only, reading the moment targets through
+ * MBOIT_TMU_*.  GitHub #87.  GL draws one buffer, so the OIT programs'
+ * second output goes nowhere.  Vulkan wants a target behind every output
+ * (Undefined-Value-ShaderOutputNotConsumed on out_reveal), so -gpu keeps
+ * revealage bound: oit.inc writes 0 to it in this mode and the pass blends
+ * ZERO, ONE, so it is left as it was, and MBOIT never reads it. */
 qboolean OIT_NextPass (void)
 {
 	static const float zeroes[4] = {0.f, 0.f, 0.f, 0.f};
@@ -2312,6 +2320,9 @@ qboolean OIT_NextPass (void)
 	}
 #endif
 	R_BindFramebuffer(GL_FRAMEBUFFER, oit_fbo);
+#ifdef USE_SDL_GPU
+	if (!R_GPU ())
+#endif
 	R_DrawBuffers(1, &one);
 	R_ClearBufferfv(GL_COLOR, 0, zeroes);
 	R_SetBlend (true);
