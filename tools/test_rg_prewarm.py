@@ -53,6 +53,8 @@ typedef uint64_t Uint64;
 typedef unsigned int GLuint;
 #define MAX_OSPATH 256
 #define FS_USERDIR 3
+/* sys_fopen.c's non-Windows half (#647) */
+#define Sys_fopen fopen
 static char userdir[MAX_OSPATH];
 static char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const char *path)
 {

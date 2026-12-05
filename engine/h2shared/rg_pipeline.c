@@ -623,7 +623,7 @@ static void RG_PrewarmLoad (void)
 	rg_prewarm_on = false;
 	rg_prewarm_print = RG_PrewarmFingerprint ();
 	FS_MakePath_BUF (FS_USERDIR, NULL, rg_prewarm_path, sizeof(rg_prewarm_path), RG_PREWARM_FILE);
-	f = fopen (rg_prewarm_path, "r");
+	f = Sys_fopen (rg_prewarm_path, "r");
 	if (f)
 	{
 		if (fgets (line, sizeof(line), f) &&
@@ -648,7 +648,7 @@ static void RG_PrewarmLoad (void)
 	if (!ok)
 	{
 		/* missing, unreadable, or another build's: this build's, empty */
-		f = fopen (rg_prewarm_path, "w");
+		f = Sys_fopen (rg_prewarm_path, "w");
 		if (!f)
 			return;
 		fprintf (f, "hexenwail-gpu-pipelines %u %08x\n", RG_PREWARM_VERSION, rg_prewarm_print);
@@ -674,7 +674,7 @@ static void RG_PrewarmRecord (const rgpipekey_t *k, const rgprog_t *prog)
 	if (RG_PrewarmHave (&r))
 		return;
 	RG_PrewarmAdd (&r);
-	f = fopen (rg_prewarm_path, "a");
+	f = Sys_fopen (rg_prewarm_path, "a");
 	if (!f)
 		return;
 	RG_HexOut (f, &r.key, sizeof(r.key));

@@ -106,7 +106,7 @@ static void SV_Logfile_f (void)
 
 	name = FS_MakePath(FS_USERDIR, NULL, "hwsv.log");
 	Con_Printf ("Logging text to %s.\n", name);
-	sv_logfile = fopen (name, "w");
+	sv_logfile = Sys_fopen (name, "w");
 	if (!sv_logfile)
 		Con_Printf ("Failed opening hwsv.log\n");
 	else
@@ -136,10 +136,10 @@ static void SV_Fraglogfile_f (void)
 	for (i = 0; i < 1000; i++)
 	{
 		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "frag_%i.log", i);
-		sv_fraglogfile = fopen (name, "r");
+		sv_fraglogfile = Sys_fopen (name, "r");
 		if (!sv_fraglogfile)
 		{	// can't read it, so create this one
-			sv_fraglogfile = fopen (name, "w");
+			sv_fraglogfile = Sys_fopen (name, "w");
 			if (!sv_fraglogfile)
 				i = 1000;	// give error
 			break;

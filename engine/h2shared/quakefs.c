@@ -34,24 +34,11 @@
 #include "hashindex.h"
 #include "miniz.h"
 
-/* Open file with UTF-8 path support on Windows */
+/* UTF-8 paths on Windows: Sys_fopen (sys_fopen.c), the one helper the whole
+ * engine opens files through.  GitHub #647. */
 static FILE *FS_FOpen (const char *path, const char *mode)
 {
-#ifdef PLATFORM_WINDOWS
-	wchar_t widepath[MAX_PATH];
-	wchar_t widemode[16];
-	int pathlen, modelen;
-
-	pathlen = MultiByteToWideChar(CP_UTF8, 0, path, -1, widepath, MAX_PATH);
-	modelen = MultiByteToWideChar(CP_UTF8, 0, mode, -1, widemode, 16);
-
-	if (pathlen == 0 || modelen == 0)
-		return NULL;
-
-	return _wfopen(widepath, widemode);
-#else
-	return fopen(path, mode);
-#endif
+	return Sys_fopen(path, mode);
 }
 
 typedef struct
