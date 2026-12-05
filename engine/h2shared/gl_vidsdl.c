@@ -345,9 +345,13 @@ static cvar_t	vid_vsync = {"vid_vsync", "0", CVAR_ARCHIVE};	/* 0=off, 1=on, -1=a
 /* Which renderer backend to start with, read at startup (RG_Init reads it
  * from config.cfg ahead of the video, as -gpu would be): "opengl", or one of
  * SDL_GPU's drivers -- "vulkan", "direct3d12" on Windows -- which starts the
- * SDL_GPU backend on that driver (#340); "gles" on the GLES tier and "metal"
- * on macOS, each the only backend there.  Archived, so a choice made in the
- * Rendering menu holds; it takes effect at the next start.  -gpu and
+ * SDL_GPU backend on that driver (#340), or "auto": SDL_GPU on Vulkan when
+ * the device passes RG_CreateDevice's probe (it gives the engine what GL 4.3
+ * does), OpenGL otherwise, with renderer_status saying which and why.
+ * "gles" on the GLES tier and "metal" on macOS, each the only backend
+ * there; any other value, auto included, starts the one backend the build
+ * has.  Archived, so a choice made in the Rendering menu holds; it takes
+ * effect at the next start.  The default stays "opengl".  -gpu and
  * -gpudriver still win over it.  GitHub #103. */
 #if defined(USE_GLES)
 static cvar_t	r_renderer = {"r_renderer", "gles", CVAR_ARCHIVE};
@@ -362,6 +366,15 @@ static cvar_t	r_renderer = {"r_renderer", "gles", CVAR_ARCHIVE};
 #endif
 static cvar_t	r_renderer = {"r_renderer", R_RENDERER_DEFAULT, CVAR_ARCHIVE};
 #endif
+
+qboolean VID_RendererAuto (void)
+{
+#ifdef USE_SDL_GPU
+	return RG_AutoDecided ();
+#else
+	return false;
+#endif
+}
 
 const char *VID_RendererName (void)
 {
@@ -730,6 +743,7 @@ static void GL_RendererStatus_f (void)
 		RG_Status();
 		GL_PostProcess_GPUStatus ();
 	}
+	RG_StartStatus ();
 #endif
 	Con_Printf("[RENDERER] %s | GL=%s | GLSL=%s\n",
 		   gl_renderer_caps.profile_name, gl_version,
