@@ -9,7 +9,8 @@
 #   ./tools/gpu-validation-check.sh <engine> --synth [config ...]
 #
 # Each config is one engine start: -gpu -gpuheadless on Mesa's lavapipe (a
-# CPU Vulkan driver, so no GPU is touched), the validation layers loaded,
+# CPU Vulkan driver, so no GPU is touched; GPU_VALIDATION_HARDWARE=1 below
+# runs it on the real NVIDIA driver instead), the validation layers loaded,
 # a fresh -userdir, host_framerate pinned, a few frames, quit.  A config
 # whose game data <basedir> lacks is SKIPPED, not failed, so the script runs
 # against the free demo data (nix build .#demodata, basedir
@@ -58,8 +59,21 @@
 # the demo data; demo1-fsaa4-bloom alone does not.
 #
 # Environment:
-#   VK_ICD_FILENAMES  default: nixpkgs mesa's lavapipe ICD.  Set it only to
-#                     another *software* ICD on a box whose GPU is off limits.
+#   VK_ICD_FILENAMES  default: nixpkgs mesa's lavapipe ICD, or with
+#                     GPU_VALIDATION_HARDWARE=1 the NixOS NVIDIA ICD,
+#                     /run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json.
+#                     An ICD whose path names nvidia, radeon or intel is
+#                     refused unless GPU_VALIDATION_HARDWARE=1.
+#   GPU_VALIDATION_HARDWARE
+#                     1: allow a hardware ICD, so the check runs on a real
+#                     driver (lavapipe cannot show what one does).  Default
+#                     unset: software only, for CI and boxes whose GPU is
+#                     off limits.  The run is short, but it does take VRAM.
+#                     On an RTX 3060 (NVIDIA 620.73.04) every --synth and
+#                     retail config logs 0 errors and 0 warnings.  SDL's
+#                     offscreen driver logs "Installed Vulkan doesn't
+#                     implement the VK_EXT_headless_surface extension" there;
+#                     -gpuheadless makes no surface, so it is harmless.
 #   VK_LAYER_PATH     default: nixpkgs vulkan-validation-layers
 #   FRAMES            frames per level (default 40, at host_framerate 1/72)
 #   UTILS_BIN         --synth only: the directory holding qbsp, vis, light
@@ -105,14 +119,24 @@ if [ -n "$ALLOW" ]; then
 fi
 
 unset LD_LIBRARY_PATH	# this box's value breaks the nix-built engine's driver loading
-if [ -z "${VK_ICD_FILENAMES:-}" ]; then
+HW=${GPU_VALIDATION_HARDWARE:-0}
+case $HW in
+  0|1) ;;
+  *) echo "gpu-validation-check: GPU_VALIDATION_HARDWARE='$HW' is not 0 or 1" >&2; exit 2;;
+esac
+if [ -z "${VK_ICD_FILENAMES:-}" ] && [ "$HW" = 1 ]; then
+  VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json
+elif [ -z "${VK_ICD_FILENAMES:-}" ]; then
   MESA=$(nix build nixpkgs#mesa --no-link --print-out-paths 2>/dev/null | head -1)
   VK_ICD_FILENAMES=$MESA/share/vulkan/icd.d/lvp_icd.x86_64.json
 fi
 [ -f "$VK_ICD_FILENAMES" ] || { echo "gpu-validation-check: no ICD at '$VK_ICD_FILENAMES'" >&2; exit 2; }
 case $VK_ICD_FILENAMES in
-  *nvidia*|*radeon*|*intel*) echo "gpu-validation-check: refusing a hardware ICD ($VK_ICD_FILENAMES)" >&2; exit 2;;
+  *nvidia*|*radeon*|*intel*) [ "$HW" = 1 ] || {
+    echo "gpu-validation-check: refusing a hardware ICD ($VK_ICD_FILENAMES); GPU_VALIDATION_HARDWARE=1 allows it" >&2
+    exit 2; };;
 esac
+echo "gpu-validation-check: ICD $VK_ICD_FILENAMES"
 if [ -z "${VK_LAYER_PATH:-}" ]; then
   VL=$(nix build nixpkgs#vulkan-validation-layers --no-link --print-out-paths 2>/dev/null | head -1)
   VK_LAYER_PATH=$VL/share/vulkan/explicit_layer.d
