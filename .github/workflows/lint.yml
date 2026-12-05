@@ -681,6 +681,12 @@ jobs:
       - name: SDL_GPU D3D12 descriptor budget
         run: python3 tools/test_rg_descriptor_budget.py
 
+      # A failing SDL_GPU device: short streaks of failed frames are skipped
+      # silently, 30 in a row end the run through Sys_Error saying how to
+      # start on GL; gpu_fault_inject drives it on a healthy device.
+      - name: SDL_GPU device failure
+        run: python3 tools/test_rg_device_loss.py
+
       # r_pp_time, the screen warp's clock: -1 (the default) is exactly the
       # realtime every warp-time write used before, so GL frames do not move;
       # >= 0 holds the phase for tools/sweep-warp-gpu.steps, whose shots all
