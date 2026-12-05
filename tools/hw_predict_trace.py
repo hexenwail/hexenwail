@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarise a HexenWorld prediction trace (GitHub #650).
 
-    hw_predict_trace.py <qconsole.log> [--check]
+    hw_predict_trace.py <qconsole.log> [--check] [--face x:-1702]
 
 The client prints one "hwpred" line per rendered frame and one "hwpredack"
 line per local-player record while hw_predict_trace is 1 (cl_hw.c).
@@ -24,11 +24,25 @@ this reports:
   err         |prediction - server| for the same acknowledged command, from
               the hwpredack lines: count, mean, p95, max, and how many acks
               could not be measured
-  path        frames drawn by the replay vs the single-step fallback
+  path        frames drawn by the replay vs the single-step fallback, and
+              the most doors/plats/players the replay collided against
+  held        over frames where neither the drawn origin nor the server's
+              record moves (the latter for STILL seconds: the player has
+              stopped, or is pushing into a door or wall), the largest
+              distance between the two.  A replay that cannot see a closed
+              door holds the player speed x round trip past its face; this
+              catches that.  The start of a walk, when the client leads the
+              server by a round trip, is excluded by the drawn one moving.
 
---check exits 1 unless at least 95% of walk frames advanced and the p95
-post-ack error is under 1 unit; that is what #650 asks of the replay on a
-local server.
+--face AXIS:VALUE names a plane the server never lets the player cross going
+up that axis (a closed door's face, as the server stops the player's
+origin): once the server's record is within a unit of it, the summary adds
+how far past it the client ever drew the player.  --check then also wants
+that under 2 units.  tools/hw-predict-door.steps says which plane.
+
+--check exits 1 unless at least 95% of walk frames advanced, the p95
+post-ack error is under 1 unit, and the held distance is under 2 units; that
+is what #650 asks of the replay on a local server.
 """
 import math
 import re
@@ -37,8 +51,9 @@ import sys
 FRAME = re.compile(
     r"^hwpred (?P<t>[\d.]+) (?P<path>replay|single) ran (?P<ran>-?\d+) part (?P<part>-?\d+) "
     r"ack (?P<ack>-?\d+) out (?P<out>-?\d+) org (?P<ox>\S+) (?P<oy>\S+) (?P<oz>\S+) "
-    r"off \S+ \S+ \S+ srv (?P<sx>\S+) (?P<sy>\S+) (?P<sz>\S+)")
+    r"off \S+ \S+ \S+ srv (?P<sx>\S+) (?P<sy>\S+) (?P<sz>\S+)(?: solids (?P<solids>-?\d+))?")
 WINDOW = 0.25	# the longest gap between server moves that is still a walk
+STILL = 0.3	# seconds the server record must hold for "held"
 ACK = re.compile(r"^hwpredack (?P<t>[\d.]+) ack (?P<ack>-?\d+) out (?P<out>-?\d+) err "
                  r"(?:(?P<ex>\S+) (?P<ey>\S+) (?P<ez>\S+)|none)")
 
@@ -50,7 +65,7 @@ def pct(values, p):
     return s[min(len(s) - 1, int(math.ceil(p / 100.0 * len(s))) - 1)]
 
 
-def summarise(lines):
+def summarise(lines, face=None):
     frames, acks = [], []
     for line in lines:
         m = FRAME.match(line)
@@ -96,6 +111,24 @@ def summarise(lines):
             unmeasured += 1
             continue
         errs.append(math.sqrt(sum(float(m[k]) ** 2 for k in ("ex", "ey", "ez"))))
+    held, last_move = 0.0, times[0]
+    for i in range(1, len(frames)):
+        if math.dist(srv(frames[i]), srv(frames[i - 1])) > 0.01:
+            last_move = times[i]
+        elif times[i] - last_move >= STILL:
+            drawn = (float(frames[i]["ox"]), float(frames[i]["oy"]))
+            before = (float(frames[i - 1]["ox"]), float(frames[i - 1]["oy"]))
+            if math.dist(drawn, before) < 0.01:
+                held = max(held, math.dist(drawn, srv(frames[i])))
+    past = None
+    if face:
+        axis, plane = face
+        reached = False
+        for f in frames:
+            if float(f["s" + axis]) >= plane - 1.0:
+                reached = True
+            if reached:
+                past = max(past if past is not None else -1e9, float(f["o" + axis]) - plane)
     mean = sum(speeds) / len(speeds) if speeds else 0.0
     sd = math.sqrt(sum((v - mean) ** 2 for v in speeds) / len(speeds)) if speeds else 0.0
     replay = sum(1 for i in walk if frames[i]["path"] == "replay")
@@ -113,27 +146,44 @@ def summarise(lines):
         "err_max": max(errs) if errs else float("nan"),
         "replay_frames": replay,
         "outstanding_median": pct(outstanding, 50),
+        "held": held,
+        "past_face": past,
+        "solids_max": max([int(frames[i]["solids"] or 0) for i in walk] or [0]),
     }
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    argv = sys.argv[1:]
+    face = None
+    if "--face" in argv:
+        i = argv.index("--face")
+        axis, value = argv[i + 1].split(":")
+        if axis not in ("x", "y", "z"):
+            sys.exit("--face AXIS:VALUE, AXIS one of x y z")
+        face = (axis, float(value))
+        del argv[i:i + 2]
+    args = [a for a in argv if not a.startswith("--")]
     if len(args) != 1:
         sys.exit(__doc__.split("\n\n")[1])
     with open(args[0], encoding="utf-8", errors="replace") as f:
-        r = summarise(f.read().splitlines())
+        r = summarise(f.read().splitlines(), face)
     if r is None:
         sys.exit("no hwpred lines: was hw_predict_trace 1 set while walking?")
     if r.get("walk") == 0:
         sys.exit("the server never moved the player: no walk to measure")
     print("walk %.2fs: frames %d (%.0f fps), advanced %d (%.1f%%); speed mean %.0f u/s cv %.3f; "
           "post-ack err over %d acks: mean %.3f p95 %.3f max %.3f, %d unmeasured; "
-          "replay frames %d/%d; packets in flight (median) %d"
+          "replay frames %d/%d; packets in flight (median) %d; physents besides the world (max) %d; held %.2f"
           % (r["walk_seconds"], r["frames"], r["frames"] / r["walk_seconds"], r["advanced"], 100.0 * r["advanced"] / r["frames"],
              r["speed_mean"], r["speed_cv"], r["acks"], r["err_mean"], r["err_p95"],
-             r["err_max"], r["unmeasured"], r["replay_frames"], r["frames"], r["outstanding_median"]))
+             r["err_max"], r["unmeasured"], r["replay_frames"], r["frames"], r["outstanding_median"], r["solids_max"], r["held"]))
+    if face:
+        print("past the %s = %g face: %s" % (face[0], face[1], "never reached" if r["past_face"] is None
+                                              else "%.2f units at most" % r["past_face"]))
     if "--check" in sys.argv:
-        ok = r["advanced"] >= 0.95 * r["frames"] and r["err_p95"] < 1.0
+        ok = r["advanced"] >= 0.95 * r["frames"] and r["err_p95"] < 1.0 and r["held"] < 2.0
+        if face:
+            ok = ok and r["past_face"] is not None and r["past_face"] < 2.0
         print("CHECK " + ("PASS" if ok else "FAIL"))
         sys.exit(0 if ok else 1)
 

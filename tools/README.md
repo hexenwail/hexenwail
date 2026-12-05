@@ -343,7 +343,14 @@ prediction for an A/B; that run prints the summary but is not checked.
 The summary line counts walk frames that drew the player somewhere new, the
 spread of the drawn speed (`cv`, 0 is perfectly even), and the post-ack error:
 how far the client's prediction for the acknowledged command was from the
-server's record.
+server's record. `held` is the gap between drawn and server origin where both
+stand still.
+
+`WALK=tools/hw-predict-door.steps MAP=egypt7 FACE=x:-1702` walks into a closed
+door 376 units ahead of egypt7's start and adds how far past the door's face
+the client ever drew the player. The server holds the player at x -1702. A
+replay that does not collide with doors draws the player about 10 units past
+the face at a 100 ms round trip.
 
 ### console_tab — TAB completion
 
