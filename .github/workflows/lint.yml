@@ -606,6 +606,13 @@ jobs:
       - name: SDL defragments only with no other command buffer recording
         run: python3 tools/test_sdl_defrag_patch.py
 
+      # SDL's whole-texture barrier gave 3D (2D_ARRAY_COMPATIBLE) images
+      # layerCount 1, slice 0 only under VK_KHR_maintenance9
+      # (WARNING-VkImageSubresourceRange-layerCount-compatibility on the
+      # post-process LUTs and the light grid).  Flake patch on both SDLs.
+      - name: SDL barriers on 3D textures cover every depth slice
+        run: python3 tools/test_sdl_3d_layercount_patch.py
+
       # rg_target.c compiled against a fake SDL_GPU and frame recorder:
       # glDrawBuffers is the draw side's alone, a bad attachment is replaced
       # like any other, every change to the bound draw framebuffer
