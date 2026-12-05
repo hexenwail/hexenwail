@@ -3396,8 +3396,8 @@ FS_TestDataOptIn
 (tools/mk-synth-testgame.py), so CI can exercise the renderer with no game
 data anywhere (uhexen2-3vmk: we may not publish Raven content).  It needs the
 flag AND basedir/data1/hexenwail-testdata.txt starting with the magic line
-AND no Raven pak recognised at all, so no real install can reach it and no
-real install changes behaviour.  Nothing else is granted: not registered, not
+AND no pak of any kind recognised in data1 (gameflags 0, which a mod pak
+sets too), so no real install can reach it and none changes behaviour.  Nothing else is granted: not registered, not
 demo, not -game.  Compiled out of the browser build, which has no CI use.
 ================
 */
