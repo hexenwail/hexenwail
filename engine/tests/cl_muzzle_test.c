@@ -410,6 +410,8 @@ static void TestJudge (void)
 	Expect(c, MZ_R_NOGUN, "r_drawviewmodel 0: reject");
 	c.gun_hidden = 0; c.has_point = 0;
 	Expect(c, MZ_R_NOPOINT, "a view model with no muzzle entry: reject");
+	c.foreign_mesh = 1;
+	Expect(c, MZ_R_FOREIGN, "a mod's mesh under a retail name: reject, said as such");
 
 	/* the cvars */
 	c = Base(); c.local = 1; c.owned = 1; c.moving = 1; c.enabled = 0;
@@ -419,6 +421,56 @@ static void TestJudge (void)
 
 	Check(sizeof(mz_verdict_names) / sizeof(mz_verdict_names[0]) == MZ_NUM_VERDICTS,
 	      "every verdict has a name");
+}
+
+/* ---- whose mesh the gun is ---------------------------------------------- */
+
+/* The muzzle points fit the retail meshes only.  Storm over Thyrion ships its
+ * own models/spllbook.mdl, the casting hand on the other side; before
+ * mz_meshes the tomed fire spell's shards left from the retail hand's spot,
+ * beside SoT's.  The SoT numbers are that file's header. */
+static void TestRetailMesh (void)
+{
+	const float	sc[3] = {0.155869484f, 0.233552173f, 0.194873005f};
+	const float	so[3] = {-1.07000065f, -35.0960007f, -45.0040016f};
+	const float	sot_sc[3] = {0.105882354f, 0.160784319f, 0.101960786f};
+	const float	sot_so[3] = {11.0f, -21.0f, -21.0f};
+	/* Portals' RAPO axe: data1's counts but for the verts, which are not compared */
+	const float	axe_sc[3] = {0.286862046f, 0.159159824f, 0.307913244f};
+	const float	axe_so[3] = {-22.572998f, -31.6089993f, -53.3149986f};
+	float		nudged[3];
+	int		i, j;
+
+	Check(MZ_RetailMesh("models/spllbook.mdl", 438, 118, sc, so), "the retail spellbook is retail");
+	Check(!MZ_RetailMesh("models/spllbook.mdl", 592, 218, sot_sc, sot_so),
+	      "Storm over Thyrion's spellbook is not");
+	Check(MZ_RetailMesh("models/axe.mdl", 332, 20, axe_sc, axe_so), "data1's and Portals' axe are one mesh");
+	Check(!MZ_RetailMesh("models/axe.mdl", 438, 118, sc, so), "the spellbook's numbers under another name");
+	Check(!MZ_RetailMesh("models/spllbook2.mdl", 438, 118, sc, so), "a name with no row");
+	Check(!MZ_RetailMesh("models/spllbook.md", 438, 118, sc, so), "a prefix of a name is not the name");
+	Check(!MZ_RetailMesh("models/spllbook.mdl", 437, 118, sc, so), "one triangle fewer");
+	Check(!MZ_RetailMesh("models/spllbook.mdl", 438, 119, sc, so), "one frame more");
+	for (i = 0; i < 6; i++)
+	{
+		const float	*src = i < 3 ? sc : so;
+
+		for (j = 0; j < 3; j++)
+			nudged[j] = src[j];
+		nudged[i % 3] = nextafterf(nudged[i % 3], 1e9f);
+		Check(!MZ_RetailMesh("models/spllbook.mdl", 438, 118, i < 3 ? nudged : sc, i < 3 ? so : nudged),
+		      "one ulp off in the quantisation frame is another mesh");
+	}
+
+	/* every row matches itself, and only its own name */
+	for (i = 0; i < MZ_NUMMESHES; i++)
+	{
+		const mz_mesh_t	*m = &mz_meshes[i];
+
+		Check(MZ_RetailMesh(m->model, m->numtris, m->numframes, m->scale, m->scale_origin),
+		      "a fingerprint row matches its own mesh");
+		for (j = 0; j < i; j++)
+			Check(strcmp(mz_meshes[j].model, m->model) != 0, "one row per model");
+	}
 }
 
 /* ---- proving and holding a provisional slide ------------------------------ */
@@ -497,6 +549,7 @@ int main (void)
 	TestNearest();
 	TestOffset();
 	TestJudge();
+	TestRetailMesh();
 	TestFliesOut();
 	TestHold();
 	TestSegment();
