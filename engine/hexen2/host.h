@@ -67,6 +67,7 @@ extern	cvar_t		pausable;
 extern	qboolean	host_initialized;	// true if into command execution
 extern	qboolean	host_startup_script;	// running hexen.rc (cl_startmenu, #273)
 extern	double		host_frametime;
+extern	double		host_tick_remainder;	/* seconds into the next physics tick */
 extern	byte		*host_basepal;
 extern	byte		*host_colormap;
 extern	long		host_colormapsize;	/* bytes actually loaded, so VID_Init
