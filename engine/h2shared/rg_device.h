@@ -58,6 +58,14 @@ const char *RG_PointsModeName (void);
  * backend guarantees.  GL_Init_NullGL's only source for it; the null GL
  * table's GL_MAX_TEXTURE_SIZE is a placeholder (#513). */
 int	RG_MaxTextureSize (void);
+/* gl_max_anisotropy under -gpu: the largest sampler max_anisotropy every
+ * backend accepts on any device SDL will create.  The null GL table has no
+ * GL_MAX_TEXTURE_MAX_ANISOTROPY to query. */
+float	RG_MaxAnisotropy (void);
+/* True when a sampler may enable anisotropy only with LINEAR min, mag and
+ * mip filtering: D3D12's one anisotropic filter every device takes is
+ * D3D12_FILTER_ANISOTROPIC. */
+qboolean RG_AnisotropyNeedsTrilinear (void);
 /* GL_MAX_SAMPLES under -gpu (#340 P6d): the largest of 2, 4 and 8 that the
  * MSAA scene's colour formats (RGBA8, RGBA16F) and its depth all offer, 0
  * for none.  Probed once the device exists (SDL_GPUTextureSupportsSampleCount). */

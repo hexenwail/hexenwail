@@ -717,6 +717,13 @@ jobs:
       # not vid_config_fsaa: 0 under -gpu until MSAA lands (GitHub #521).
       - name: gl_lodbias reaches -gpu, auto reads samples in use
         run: python3 tools/test_lod_bias_gpu.py
+      # gl_texture_anisotropy reaches the SDL_GPU sampler's max_anisotropy,
+      # capped at RG_MaxAnisotropy's 16 (every backend's guaranteed limit:
+      # SDL 3.4 has no query), and D3D12 enables it for trilinear samplers
+      # only, since SDL's encoding of anisotropy on a point filter is no
+      # D3D12_FILTER.
+      - name: gl_texture_anisotropy reaches -gpu
+        run: python3 tools/test_rg_anisotropy.py
       # gl_max_size caps every texture upload.  Under -gpu it comes from
       # RG_MaxTextureSize (the backend's guaranteed floor: SDL 3.4 has no
       # query), never from rg_null.c's GL_MAX_TEXTURE_SIZE placeholder, and
