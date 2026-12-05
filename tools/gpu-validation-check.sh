@@ -2,7 +2,8 @@
 #
 # gpu-validation-check.sh -- -gpu on lavapipe under the Vulkan validation
 # layers: fail on any "Validation Error" (#340, docs/SDL_GPU_PLAN.md's
-# "0 validation errors" rule).
+# "0 validation errors" rule), and on more "Validation Warning" lines than
+# the warning baseline allows.
 #
 #   ./tools/gpu-validation-check.sh <engine> <basedir> [config ...]
 #
@@ -38,15 +39,38 @@
 #   OUT               default: a mktemp dir, deleted unless KEEP=1; per
 #                     config <name>.log (engine stdout/stderr, which carries
 #                     the layer's messages) and summary.txt
+#   GPU_VALIDATION_MAX_WARNINGS
+#                     the most "Validation Warning" lines one config may log
+#                     (default 0: with patches/sdl3-vk-3d-layercount.patch
+#                     every config logs none; without it, 117 across the
+#                     seven configs on retail data)
+#   GPU_VALIDATION_WARN_ALLOW
+#                     extended regex (grep -E).  A warning line it matches,
+#                     e.g. a known-benign message id such as
+#                     'WARNING-VkImageSubresourceRange-layerCount-compatibility',
+#                     goes in the summary's allowed column and is not counted
+#                     against GPU_VALIDATION_MAX_WARNINGS.  Default: none.
 #
-# Exit status: 0 when every config that ran logged 0 validation errors and
-# quit cleanly; 1 otherwise; 2 on bad usage.
+# summary.txt's valwarn column is each config's counted warnings, allowed its
+# allowlisted ones; a config fails when valwarn > GPU_VALIDATION_MAX_WARNINGS.
+#
+# Exit status: 0 when every config that ran logged 0 validation errors, no
+# more counted warnings than the baseline, and quit cleanly; 1 otherwise; 2
+# on bad usage.
 set -u
-[ $# -ge 2 ] || { sed -n '2,43p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,/^set -u$/{/^set -u$/!p}' "$0"; exit 2; }
 E=$(readlink -f "$1") BASEDIR=$(readlink -f "$2"); shift 2
 [ -x "$E" ] || { echo "gpu-validation-check: $E is not an executable" >&2; exit 2; }
 [ -d "$BASEDIR/data1" ] || { echo "gpu-validation-check: no data1 under $BASEDIR" >&2; exit 2; }
 FRAMES=${FRAMES:-40}
+MAXW=${GPU_VALIDATION_MAX_WARNINGS:-0} ALLOW=${GPU_VALIDATION_WARN_ALLOW:-}
+case $MAXW in
+  ''|*[!0-9]*) echo "gpu-validation-check: GPU_VALIDATION_MAX_WARNINGS='$MAXW' is not a count" >&2; exit 2;;
+esac
+if [ -n "$ALLOW" ]; then
+  grep -qE -- "$ALLOW" </dev/null; [ $? -le 1 ] \
+    || { echo "gpu-validation-check: GPU_VALIDATION_WARN_ALLOW='$ALLOW' is not a grep -E regex" >&2; exit 2; }
+fi
 
 unset LD_LIBRARY_PATH	# this box's value breaks the nix-built engine's driver loading
 if [ -z "${VK_ICD_FILENAMES:-}" ]; then
@@ -114,8 +138,23 @@ fi
 
 waits() { local i; for ((i = 0; i < FRAMES; i++)); do echo wait; done; }
 
-fail=0 ran=0
-printf "%-22s %6s %5s  %s\n" config valerr rc result | tee "$OUT/summary.txt"
+# warnings <log>: "<counted> <allowed>" for the log's warning lines
+warnings() {
+  local all allowed=0
+  all=$(grep -c "Validation Warning" "$1")
+  [ -n "$ALLOW" ] && allowed=$(grep "Validation Warning" "$1" | grep -cE -- "$ALLOW")
+  echo "$((all - allowed)) $allowed"
+}
+# top_ids <log> <Error|Warning>: the three commonest message ids, "id xN"
+top_ids() {
+  grep -o "Validation $2: \[ [A-Za-z0-9_-]*" "$1" | cut -d' ' -f4 | sort | uniq -c | sort -rn | head -3 \
+    | awk '{printf "%s%s x%s", (NR > 1 ? " " : ""), $2, $1}'
+}
+row() { printf "%-22s %6s %7s %7s %5s  %s\n" "$@" | tee -a "$OUT/summary.txt"; }
+
+fail=0 ran=0 totw=0
+: > "$OUT/summary.txt"
+row config valerr valwarn allowed rc result
 for c in "${CONFIGS[@]}"; do
   config "$c" || { echo "gpu-validation-check: unknown config $c" >&2; exit 2; }
   missing=
@@ -124,7 +163,7 @@ for c in "${CONFIGS[@]}"; do
     has_map "$GAME" "$m" || missing+=" $GAME/$m"
   done
   if [ -n "$missing" ]; then
-    printf "%-22s %6s %5s  %s\n" "$c" - - "SKIP (no$missing)" | tee -a "$OUT/summary.txt"
+    row "$c" - - - - "SKIP (no$missing)"
     continue
   fi
   U="$OUT/u-$c"; rm -rf "$U"; mkdir -p "$U/$GAME"
@@ -144,16 +183,20 @@ for c in "${CONFIGS[@]}"; do
   rc=$?
   [ "${KEEP:-0}" = 1 ] || rm -rf "$U"
   ve=$(grep -c "Validation Error" "$OUT/$c.log")
+  read -r vw va < <(warnings "$OUT/$c.log")
+  totw=$((totw + vw))
   result=ok
-  if [ "$ve" != 0 ]; then result="FAIL: $(grep -o 'Validation Error: \[ [A-Za-z0-9_-]*' "$OUT/$c.log" | cut -d' ' -f4 | sort | uniq -c | sort -rn | head -3 | awk '{printf "%s x%s ", $2, $1}')"
+  if [ "$ve" != 0 ]; then result="FAIL: $(top_ids "$OUT/$c.log" Error)"
+  elif [ "$vw" -gt "$MAXW" ]; then result="FAIL: $vw warnings > $MAXW: $(top_ids "$OUT/$c.log" Warning)"
   elif [ "$rc" != 0 ] || ! grep -q "^VALIDATION-CHECK-DONE" "$OUT/$c.log"; then result="FAIL: did not reach quit"
   fi
   [ "$result" = ok ] || fail=1
   ran=$((ran + 1))
-  printf "%-22s %6s %5s  %s\n" "$c" "$ve" "$rc" "$result" | tee -a "$OUT/summary.txt"
-  [ "$result" = ok ] || grep -m1 -A2 "Validation Error" "$OUT/$c.log" | cut -c1-400 >&2
+  row "$c" "$ve" "$vw" "$va" "$rc" "$result"
+  [ "$result" = ok ] || grep -m1 -A2 -E "Validation (Error|Warning)" "$OUT/$c.log" | cut -c1-400 >&2
 done
 [ $ran -gt 0 ] || { echo "gpu-validation-check: no config had its data under $BASEDIR" >&2; fail=1; }
-if [ "${KEEP:-0}" = 1 ] || [ $fail = 1 ]; then echo "gpu-validation-check: $ran ran, logs in $OUT"
-else echo "gpu-validation-check: $ran ran, all clean"; rm -rf "$OUT"; fi
+W="$totw counted warnings, max $MAXW a config"
+if [ "${KEEP:-0}" = 1 ] || [ $fail = 1 ]; then echo "gpu-validation-check: $ran ran, $W, logs in $OUT"
+else echo "gpu-validation-check: $ran ran, all clean, $W"; rm -rf "$OUT"; fi
 exit $fail
