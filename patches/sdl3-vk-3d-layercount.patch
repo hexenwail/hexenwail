@@ -1,0 +1,50 @@
+SDL_gpu_vulkan: whole-texture barriers on a 3D image cover every depth slice.
+Against SDL 3.4.20 (nixpkgs sdl3), applied after
+sdl3-vk-descriptor-cache.patch, sdl3-vk-track-resource.patch and
+sdl3-vk-defrag-while-recording.patch (it only needs their line offsets).
+Not upstream.
+
+VULKAN_CreateTexture creates every 3D image with
+VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT and stores texture->layerCount = 1
+for it (the depth goes in the extent).  VULKAN_INTERNAL_FullTextureMemoryBarrier,
+which every whole-texture layout transition goes through (creation, uploads,
+storage writes, the defragmenter's copies), passes that 1 as the barrier's
+subresourceRange.layerCount.  On a 2D_ARRAY_COMPATIBLE 3D image the meaning
+of layerCount depends on VK_KHR_maintenance9: without it the range covers
+all depth slices, with it 1 names only slice 0.  SDL does not enable
+maintenance9 today, so the barriers are correct as recorded; the validation
+layer still flags each one
+(WARNING-VkImageSubresourceRange-layerCount-compatibility) because the same
+command would leave every slice after the first in its old layout on a
+device that has maintenance9 enabled.
+
+VULKAN_INTERNAL_TextureSubresourceMemoryBarrier, a few lines below, already
+handles this case with VK_REMAINING_ARRAY_LAYERS for 3D textures.  This patch
+makes the whole-texture barrier do the same, so it means "the whole image"
+both with and without maintenance9.
+
+Found with Hexenwail -gpu -gpuheadless on lavapipe with the validation
+layers (tools/gpu-validation-check.sh, which keeps the logs with KEEP=1).
+Hexenwail's 3D textures are the post-process colormap/palette LUTs and the
+clustered-lighting grid.  On the demo data, demo1-fsaa4-bloom logged 5 of
+these warnings and demo-session 14: three at startup from the LUTs, then two
+per map load from the light grid (none of those with r_lightclusters 0).
+The full default config list on retail data logged 117.  With this patch
+every config logs 0, and no other validation message appears.  The frames
+are bit-identical outside the scrolling sky, which drifts between runs of
+one binary.  r_softemu_lutcheck's LUT CRC and lightcluster_verify's readback
+are unchanged.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -3013,7 +3013,9 @@
+         0,
+         texture->levelCount,
+         0,
+-        texture->layerCount,
++        /* A 3D image is created 2D_ARRAY_COMPATIBLE, so under VK_KHR_maintenance9 a layerCount of 1 names
++         * only its first depth slice; VK_REMAINING_ARRAY_LAYERS is the whole image with or without it. */
++        (texture->type == SDL_GPU_TEXTURETYPE_3D) ? VK_REMAINING_ARRAY_LAYERS : texture->layerCount,
+         texture);
+ }
+ 
