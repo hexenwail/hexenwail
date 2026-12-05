@@ -1,0 +1,63 @@
+# sweep-d3d12-aniso.steps -- texture filtering and anisotropy under -gpu on
+# D3D12 against Vulkan (#634), for tools/wine-d3d12-check.sh, which runs it
+# under Wine with -gpudriver direct3d12 and vulkan on lavapipe.  demo1.
+#
+# SDL's D3D12 driver ORs D3D12_ANISOTROPIC_FILTERING_BIT into the basic
+# filter, so anisotropy on a point min/mag or mip filter makes a D3D12_FILTER
+# that is undefined or needs an optional cap.  RG_AnisotropyNeedsTrilinear
+# keeps anisotropy off every sampler that is not trilinear on D3D12, so:
+#   a03 == a04 exactly on D3D12 (anisotropy 16 does nothing there), and
+#   a01 != a02 (it does work trilinear).
+# On Vulkan, lavapipe's anisotropic path ignores the NEAREST filter, so its
+# a04-a06 come out trilinear-looking; wine_d3d12_verdict.py does not compare
+# those three across drivers.  Every other frame must match Vulkan.
+#
+#   a01/a02  GL_LINEAR_MIPMAP_LINEAR, anisotropy 1 / 16
+#   a03/a04  GL_NEAREST_MIPMAP_LINEAR, anisotropy 1 / 16
+#   a05      GL_LINEAR_MIPMAP_NEAREST, anisotropy 16
+#   a06      GL_NEAREST (the engine takes GL_NEAREST_MIPMAP_LINEAR), 16
+#   a07      GL_LINEAR_MIPMAP_LINEAR, anisotropy 8 (the default)
+
+sleep 20
+cmd god
+cmd notarget
+cmd noclip
+cmd con_notifytime 0
+cmd viewsize 120
+cmd crosshair 0
+cmd showpause 0
+cmd r_skyspeed_back 0
+cmd r_skyspeed_front 0
+cmd r_flatlightstyles 1
+cmd r_dynamic 0
+cmd r_drawviewmodel 0
+cmd gl_waterwarp_speed 0
+cmd gamma 1
+cmd gpu_unrouted reset
+cmd setpos -1007 2200 -442 25 152 0
+sleep 2
+cmd pause
+cmd gl_texturemode GL_LINEAR_MIPMAP_LINEAR
+cmd gl_texture_anisotropy 1
+shot a01-trilinear-af1
+cmd gl_texture_anisotropy 16
+shot a02-trilinear-af16
+cmd gl_texturemode GL_NEAREST_MIPMAP_LINEAR
+cmd gl_texture_anisotropy 1
+shot a03-nearestmiplinear-af1
+cmd gl_texture_anisotropy 16
+shot a04-nearestmiplinear-af16
+cmd gl_texturemode GL_LINEAR_MIPMAP_NEAREST
+cmd gl_texture_anisotropy 16
+shot a05-linearmipnearest-af16
+cmd gl_texturemode GL_NEAREST
+cmd gl_texture_anisotropy 16
+shot a06-nearest-af16
+cmd gl_texturemode GL_LINEAR_MIPMAP_LINEAR
+cmd gl_texture_anisotropy 8
+shot a07-trilinear-af8
+cmd echo REPORT-ANISO-BEGIN
+cmd gpu_unrouted
+cmd renderer_status
+cmd echo REPORT-ANISO-END
+sleep 1

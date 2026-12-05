@@ -1,0 +1,30 @@
+# sweep-d3d12-fault.steps -- gpu_fault_inject's transient case on D3D12
+# (#639), for tools/wine-d3d12-check.sh.  demo1.  10 failed frames, then 29
+# (one under RGF_FAIL_FRAMES): each must log "recovered after N failed
+# frames" (a developer print), and f02/f03 must be the scene again.
+
+sleep 20
+cmd god
+cmd notarget
+cmd noclip
+cmd con_notifytime 0
+cmd viewsize 120
+cmd crosshair 0
+cmd showpause 0
+cmd r_drawviewmodel 0
+cmd developer 1
+cmd gpu_unrouted reset
+cmd setpos -1007 2200 -442 25 152 0
+sleep 2
+shot f01-before
+cmd echo REPORT-FAULT-BEGIN
+cmd gpu_fault_inject 10
+sleep 6
+shot f02-after10
+cmd gpu_fault_inject 29
+sleep 8
+shot f03-after29
+cmd echo REPORT-FAULT-END
+cmd gpu_unrouted
+cmd renderer_status
+sleep 1

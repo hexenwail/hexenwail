@@ -84,6 +84,31 @@ Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware).
 - **Not counted:** resource creation failing (textures, buffers, samplers, pipelines, transfer buffers) keeps its own per-site handling (a placeholder, a dropped draw, a `Sys_Error` where nothing can draw without it). A lost device fails the frame's submit and fence wait too, so it is caught there.
 - **Testing on a healthy device:** `gpu_fault_inject N` (test-only, `CVAR_NONE`, reads 0 again once taken) makes the next N frames' swapchain acquire (`-gpuheadless` too) and submits report failure; the work still goes out, and an injected submit's fence is waited for before release. N=3 recovers with no console message; N=40 ends the run with `-gpu failed: no swapchain texture: gpu_fault_inject; run without -gpu`. When 0 it costs one integer test per acquire and submit. Pins: `tools/test_rg_device_loss.py`. Real device loss (a driver reset, an unplugged eGPU) has not been reproduced: the box has no GPU it may use.
 
+## D3D12 under Wine
+
+`tools/wine-d3d12-check.sh` runs the `.#win64` build's `-gpu` under Wine 11 on lavapipe, `-gpudriver direct3d12` (vkd3d) against `-gpudriver vulkan`, and judges the runs with `tools/wine_d3d12_verdict.py`. No GPU is touched. Eight runs, about 5 minutes in all on this box (20-50 s each, plus a minute for the verdict):
+
+```sh
+nix build .#win64 -o result-win64
+# a basedir holding data1's paks, hexen.rc, progs.dat (and progs2.dat), strings.txt, nothing else:
+# every other data1 file is copied into each run and changes the frames
+./tools/wine-d3d12-check.sh result-win64/bin <basedir> /tmp/d3d12   # exit 0 = PASS
+```
+
+Verified on 2026-12-04 (master f616fc7, Wine 11.0, Mesa lavapipe), all PASS, once on retail data and once on the demo data (`nix build .#demodata`). The numbers below are from the retail run:
+
+- **Anisotropy (#634, `sweep-d3d12-aniso.steps`):** no sampler creation failed. On D3D12, `gl_texture_anisotropy 16` changes the trilinear frame (48.5 dB against anisotropy 1) and leaves `GL_NEAREST_MIPMAP_LINEAR` and `GL_LINEAR_MIPMAP_NEAREST` exactly as at 1: the guard keeps anisotropy to trilinear samplers. The other frames match Vulkan at 63-76 dB, except the three non-trilinear modes at anisotropy 16 (36-48 dB): lavapipe's anisotropic path ignores the NEAREST filter and draws them smooth, while D3D12 keeps them as the texture mode says. vkd3d accepts any filter with the anisotropic bit, so these runs show the guard working but cannot show it is needed. Only a native driver or the D3D12 debug layer can do that.
+- **Device failure (#639, `sweep-d3d12-fault*.steps`):** 10 and 29 injected frames log `recovered after N failed frames`, and the scene draws again. 30 frames log `direct3d12 failed 30 frames in a row`, then shut the host down and show the `Hexenwail Error` box with `-gpu failed: no swapchain texture: gpu_fault_inject; run without -gpu`. Once the box is answered the exit code is 1 and nothing hangs. `wine-drive.sh` now answers that box (saved as `errorbox.png`). Before, such a run sat in it until `TIMEOUT`. It also no longer passes `-game data1`: any `-game` folds in `portals/`, which needs the registered game, so the demo data stopped at start-up with "Portal of Praevus requires registered version". And its copies are now writable, since a read-only `maps/` from the nix store could not take its own files. Injection is the engine's own simulation, so SDL's D3D12 handling of a real `DXGI_ERROR_DEVICE_REMOVED` is still unexercised.
+- **Matrix (`sweep-d3d12-matrix.steps`, `-fsaa 0` and `4`):** base, bloom, bloom + HDR, overlapping translucent sprites and models at `r_oit 0/1/2`, bloom + HDR through two `vid_restart`s, `map demo2`. All 18 frames match Vulkan at 69-85 dB. Every run reports `gpu_unrouted` 0 routed calls unhandled (4 `glGetError` drains from demo2's load) and 0 draws dropped. No crash, hang or vkd3d `err:`.
+- **vkd3d's messages (`VKD3D_DEBUG=warn`), all from vkd3d rather than the engine:**
+  - `ResourceBarrier Unhandled sub-resource idx 1`: SDL transitions a D24S8 depth buffer's stencil plane in its own `ResourceBarrier` call, which is legal D3D12, but vkd3d only pairs planes inside one call. In vkd3d's source the depth barrier already moves both Vulkan aspects, so nothing is lost.
+  - `CopyTextureRegion Depth-stencil format ... not fully supported`: the scene depth copy (`rg_target.c`; `renderer_status` counts it under depth copies).
+  - `Ignoring MultisampleEnable` (`-fsaa 4`), unused input elements, and DXIL global flags.
+  - At `-fsaa 4` the first two vanish, since MSAA turns the depth copies off.
+- **Validation layers under vkd3d** (`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` with `+gpu_debug 1`, matrix at `-fsaa 0`): 48,287 errors on D3D12. All but 2 are image-layout mismatches, from start-up on: 26,671 `VkImageMemoryBarrier-oldLayout-01197`, 2 x 8,073 `vkCmdCopyImage-*Layout`, 3,698 `vkCmdBeginRenderPass-initialLayout-00900` and 1,770 `vkCmdDraw-None-09600`. The other 2 are `VkImageViewCreateInfo-pNext-02662`. The same run on Vulkan under Wine has 0, apart from 2 from winevulkan's own `vkCreateInstance`. These check vkd3d's translation, not the D3D12 the engine and SDL emit, so they are no oracle for D3D12 correctness. The D3D12 debug layer that `gpu_debug 1` asks SDL for lives in `d3d12sdklayers.dll`, and Wine 11 ships no such DLL, so under Wine nothing checks the D3D12 side.
+
+**Not provable here:** a native D3D12 driver (vkd3d reports a fake GTX 470), D3D12 debug-layer cleanliness, real device removal, timings, and anything lavapipe draws differently from hardware. The verdict, its PNG reader and the engine strings it matches are pinned by `tools/test_wine_d3d12_check.py` (lint).
+
 ## Next
 
 1. ~~Embed the SPIR-V (decision 6), land P1c.~~ Done, see the table above.
