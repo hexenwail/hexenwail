@@ -1544,10 +1544,12 @@ static void scenario_old_demo_pk3_mutant(void) { old_demo_pk3_case("old-demo-mut
 
 /* -testdata (tools/mk-synth-testgame.py): FS_Init accepts a data1 with no
  * Raven pak only with the flag AND data1/hexenwail-testdata.txt starting with
- * the magic line AND no pak recognised, and then grants nothing: gameflags
+ * the magic line AND no pak recognised in data1, and then grants nothing: gameflags
  * stay 0.  Each half missing is the ordinary refusal, and with Raven data
  * present the flag changes nothing.  marker: 0 none, 1 the magic, 2 a near
- * miss.  pak: 0 none, 1 the whole demo pk3, 2 a mod pk3. */
+ * miss of the same length, 3 the magic short of its newline, 4 a directory
+ * by that name, 5 the magic in userdir/data1 only.  pak: 0 none, 1 the whole
+ * demo pk3, 2 a mod pk3. */
 #define TESTDATA_MAGIC_LINE "HEXENWAIL SYNTHETIC TEST DATA 1\n"
 static void testdata_case(const char *tag, int flag, int marker, int pak)
 {
@@ -1558,12 +1560,22 @@ static void testdata_case(const char *tag, int flag, int marker, int pak)
 	mkdir(base, 0755);
 	path_join(p, sizeof p, base, "data1");
 	mkdir(p, 0755);
-	if (marker) {
-		FILE *f;
+	if (marker == 4) {
 		path_join(p, sizeof p, base, "data1/hexenwail-testdata.txt");
+		mkdir(p, 0755);
+	} else if (marker) {
+		FILE *f;
+		if (marker == 5) {
+			path_join(p, sizeof p, user, "data1");
+			mkdir(p, 0755);
+			path_join(p, sizeof p, user, "data1/hexenwail-testdata.txt");
+		} else {
+			path_join(p, sizeof p, base, "data1/hexenwail-testdata.txt");
+		}
 		f = fopen(p, "wb");
-		fputs(marker == 1 ? TESTDATA_MAGIC_LINE "generated\n"
-				  : "HEXENWAIL SYNTHETIC TEST DATA 2\n", f);
+		fputs(marker == 2 ? "HEXENWAIL SYNTHETIC TEST DATA 2\n"
+		      : marker == 3 ? "HEXENWAIL SYNTHETIC TEST DATA 1"
+				    : TESTDATA_MAGIC_LINE "generated\n", f);
 		fclose(f);
 	}
 	if (pak == 1) {
@@ -1602,6 +1614,9 @@ static void scenario_testdata_nomarker(void) { testdata_case("testdata-nomarker"
 static void scenario_testdata_badmagic(void) { testdata_case("testdata-badmagic", 1, 2, 0); }
 static void scenario_testdata_mod(void) { testdata_case("testdata-mod", 1, 1, 2); }
 static void scenario_testdata_demo(void) { testdata_case("testdata-demo", 1, 1, 1); }
+static void scenario_testdata_short(void) { testdata_case("testdata-short", 1, 3, 0); }
+static void scenario_testdata_dir(void) { testdata_case("testdata-dir", 1, 4, 0); }
+static void scenario_testdata_userdir(void) { testdata_case("testdata-userdir", 1, 5, 0); }
 
 /*----------------------------------------------------------------------------
  * case runner
@@ -1737,6 +1752,12 @@ int main(int argc, char **argv)
 		run_case("testdata-mod", scenario_testdata_mod);
 	if (!only || !strcmp(only, "testdata-demo"))
 		run_case("testdata-demo", scenario_testdata_demo);
+	if (!only || !strcmp(only, "testdata-short"))
+		run_case("testdata-short", scenario_testdata_short);
+	if (!only || !strcmp(only, "testdata-dir"))
+		run_case("testdata-dir", scenario_testdata_dir);
+	if (!only || !strcmp(only, "testdata-userdir"))
+		run_case("testdata-userdir", scenario_testdata_userdir);
 
 	rec_int(0xF1A1);
 	rec_int(checks);

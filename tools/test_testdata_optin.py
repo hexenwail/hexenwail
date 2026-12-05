@@ -9,7 +9,7 @@ install instead, because CI may not fetch or publish Raven content
 implementations:
 
   - the opt-in returns false unless the command line has -testdata AND no
-    Raven pak was recognised (gameflags == 0) AND basedir/data1/
+    pak was recognised in data1 (gameflags == 0) AND basedir/data1/
     hexenwail-testdata.txt starts with the whole magic line;
   - it is consulted only in FS_Init's no-Raven-data arm: after the
     registered, OEM and demo arms, immediately before the "Unable to find a

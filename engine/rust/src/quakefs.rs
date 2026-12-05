@@ -4058,7 +4058,8 @@ const PROTOCOL_RAVEN_111: c_int = 18;
 /// content (tools/mk-synth-testgame.py) so CI can exercise the renderer with
 /// no Raven data anywhere (uhexen2-3vmk).  Needs the flag AND
 /// basedir/data1/hexenwail-testdata.txt starting with the magic line AND no
-/// Raven pak recognised at all, so no real install reaches it.  It grants
+/// pak of any kind recognised in data1 (gameflags 0, which a mod pak sets
+/// too), so no real install reaches it.  It grants
 /// nothing else: not registered, not demo, not -game.  Absent from the
 /// browser build, as the C's `#if !defined(__EMSCRIPTEN__)` arm is.
 #[cfg(not(target_os = "emscripten"))]
