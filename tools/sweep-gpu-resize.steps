@@ -1,0 +1,164 @@
+# sweep-gpu-resize.steps -- the -gpu path's window swapchain under the things
+# a window goes through that -gpuheadless never sees: a resize while in a
+# map, vid_restart, a mode change, fullscreen and back, minimise/restore and
+# losing/regaining focus, each followed by a map change.  Demo data is enough
+# (demo1, demo2, demo3).  Run it windowed, under the validation layers, at
+# -fsaa 0 and 4 with bloom on, each once on bare Xvfb and once with a window
+# manager (WM=openbox, nixpkgs#openbox added to the nix shell): bare Xvfb has
+# no WM, so there fullscreen does nothing and `minimize` is an unmap; under
+# openbox fullscreen is real and `minimize` iconifies:
+#
+#   ICD=<mesa>/share/vulkan/icd.d/lvp_icd.x86_64.json
+#   VL=<vulkan-validation-layers>/share/vulkan/explicit_layer.d
+#   for N in 0 4; do
+#     VK_ICD_FILENAMES=$ICD VK_LAYER_PATH=$VL VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+#     VK_LAYER_ENABLE_MESSAGE_LIMIT=0 STEPS=tools/sweep-gpu-resize.steps [WM=openbox] \
+#       ./tools/headless-drive.sh script /tmp/gpu-resize-$N result-demodata/share/hexenwail \
+#       -gpu +gpu_allow_software 1 +gpu_debug 1 -fsaa $N +map demo1
+#     grep -c "Validation Error" /tmp/gpu-resize-$N/engine.stdout   # must be 0
+#     cat /tmp/gpu-resize-$N/engine.rc                              # must be 0
+#   done
+#
+# A run that does nothing still walks every step, so OPEN THE PNGs: each
+# must be the scene, not black, not a stale frame, and drawn to the window's
+# size (the root-window shots are the 800x600 Xvfb screen, so a smaller
+# window sits in its top-left corner on black).  Then in qconsole.log,
+# between REPORT-RESIZE-BEGIN and -END: gpu_unrouted (reset after the first
+# map load, so every step below counts) has 0 routed calls the backend did
+# not handle, and no GL entry point but glGetError, 16 calls: the lightmap
+# builds' error drains, 4 per map load (gl_rsurf.c), 4 loads.  Then
+# renderer_status names the SDL_GPU backend, and engine.stdout has one "Video
+# Mode Set" per restart.
+#
+# THE FRAMES
+#   01     demo1 at 800x600, bloom on (threshold 0.3, so it shows)
+#   02/03  the window resized under the engine to 640x480 and 800x450: the
+#          engine never asked, so it keeps drawing 800x600 and the present
+#          blit scales that into the new swapchain (the whole scene, squeezed
+#          in 03).  Under openbox the WM holds the window to the size hints
+#          SDL set for a non-resizable window, so 02/03 equal 01 there
+#   04     back to 800x600
+#   05     map demo2 after the resizes
+#   06-08  vid_restart x3
+#   09     vid_width 640, vid_height 480, vid_restart: the window and the
+#          scene targets at 640x480
+#   10     vid_fullscreen 1 at 640x480: under openbox, fills the 800x600
+#          screen; on bare Xvfb it stays 640x480 (no WM to honour
+#          _NET_WM_STATE_FULLSCREEN), and equals 09
+#   11     vid_fullscreen 0: windowed.  Under openbox at 800x600, not
+#          640x480, on GL as well: adopting the fullscreen window's size
+#          writes it into vid_config_glx, which mirrors into vid_width, so
+#          the windowed request is lost (vid bookkeeping, not the swapchain)
+#   12     back to 800x600, windowed
+#   13     map demo3 after the mode changes
+#   14     minimised: the window is gone (black, or openbox's root), and
+#          nothing is presented
+#   15     restored: the scene again, live (the torch flames move)
+#   16     after blur / focus
+#   17     map demo1 after the minimise and the focus round trip
+#   18     r_scale 0.5 (the scene at half size, upscaled by the chain)
+#   19     r_scale 0.5, the window resized to 640x480 under it
+#   20     r_scale 0.5 through a vid_restart to 640x480
+#   21     r_scale 1, 800x600 again: equals 17 but for what moved
+#   22     r_hdr 1 and r_oit 1 (RGBA16F scene, the two OIT targets)
+#   23     the same, the window resized to 640x480 under it
+#   24     the same through a vid_restart to 640x480
+#   25     back to 800x600
+#   26     map demo2 with HDR and OIT still up
+
+sleep 25
+cmd god
+cmd notarget
+cmd con_notifytime 0
+cmd r_bloom 1
+cmd r_bloom_threshold 0.3
+cmd vid_fullscreen 0
+sleep 2
+cmd gpu_unrouted reset
+shot 01-base
+
+# --- 1. resize while in a map ---
+resize 640 480
+shot 02-resize-640x480
+resize 800 450
+shot 03-resize-800x450
+resize 800 600
+shot 04-resize-back
+console
+enter map demo2
+sleep 25
+shot 05-resize-mapchange
+
+# --- 2. vid_restart x3, a mode change, fullscreen and back ---
+cmd vid_restart
+shot 06-restart1
+cmd vid_restart
+shot 07-restart2
+cmd vid_restart
+shot 08-restart3
+cmd vid_width 640; vid_height 480; vid_restart
+shot 09-mode-640x480
+cmd vid_fullscreen 1; vid_restart
+shot 10-fullscreen
+cmd vid_fullscreen 0; vid_restart
+shot 11-windowed
+cmd vid_width 800; vid_height 600; vid_restart
+shot 12-mode-back
+console
+enter map demo3
+sleep 25
+shot 13-mode-mapchange
+
+# --- 3. minimise / restore, blur / focus ---
+minimize
+sleep 3
+shot 14-minimized
+restore
+sleep 2
+shot 15-restored
+blur
+sleep 2
+focus
+sleep 2
+shot 16-refocused
+console
+enter map demo1
+sleep 25
+shot 17-focus-mapchange
+
+# --- 4. the same with the render-scale targets up ---
+cmd r_scale 0.5
+shot 18-scale05
+resize 640 480
+shot 19-scale05-resize-640x480
+resize 800 600
+cmd vid_width 640; vid_height 480; vid_restart
+shot 20-scale05-mode-640x480
+cmd vid_width 800; vid_height 600; vid_restart
+cmd r_scale 1
+shot 21-scale1-mode-back
+
+# --- 5. HDR and OIT targets through the same ---
+cmd r_hdr 1; r_oit 1
+sleep 1
+shot 22-hdr-oit
+resize 640 480
+shot 23-hdr-oit-resize-640x480
+resize 800 600
+cmd vid_width 640; vid_height 480; vid_restart
+shot 24-hdr-oit-mode-640x480
+cmd vid_width 800; vid_height 600; vid_restart
+shot 25-hdr-oit-mode-back
+console
+enter map demo2
+sleep 25
+shot 26-hdr-oit-mapchange
+cmd r_hdr 0; r_oit 0
+
+cmd echo REPORT-RESIZE-BEGIN
+cmd gpu_unrouted
+cmd renderer_status
+cmd echo REPORT-RESIZE-END
+console
+enter quit
+waitexit 30

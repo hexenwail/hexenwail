@@ -220,8 +220,11 @@ Step verbs: `shot NAME`, `shotf NAME` (no settle, for time series),
 `key KEYSYM`, `keyn KEYSYM N`, `type TEXT`, `enter TEXT`, `console`,
 `cmd TEXT` (console + command + console), `hold KEYSYM SECS`, `mouse X Y`,
 `click [BUTTON]`, `wipe`, `blur` / `focus` (move X input focus off the engine and back,
-which is how a window-manager-less Xvfb does alt-tab), `sleep SECS`, `# comment`. An unknown verb aborts
-the run rather than being skipped.
+which is how a window-manager-less Xvfb does alt-tab), `resize W H` (resize the window under the
+engine), `minimize` / `restore`, `waitexit [SECS]` (after `enter quit`: the engine's exit status, to
+`<outdir>/engine.rc`), `sleep SECS`, `# comment`. An unknown verb aborts
+the run rather than being skipped. `WM=openbox` (add `nixpkgs#openbox` to the shell) runs a window
+manager first, for fullscreen and a real minimise; `tools/sweep-gpu-resize.steps` uses all of these.
 
 To reach the world instead of a menu, pass `+map demo1` as a trailing engine
 argument and open with `sleep 25`:
