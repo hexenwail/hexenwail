@@ -11,7 +11,10 @@ This runs the real script against a fake engine that prints a canned
 validation-layer log, a fake ICD and a fake layer manifest, so no Vulkan, GPU
 or game data is needed: only bash, coreutils and grep.  It checks the
 summary's counts and the exit status for the default baseline, a raised
-baseline, the allowlist, bad knob values and an error line.
+baseline, the allowlist, bad knob values and an error line; and for --synth
+(SYNTH_BASEDIR, no generator run) that -testdata is passed and that a synth
+config fails on each unhealthy line of the engine's own renderer_status and
+gpu_unrouted reports, on a placeholder model, a Host_Error or a missing map.
 
   python3 tools/test_gpu_validation_check.py [script]
 
@@ -46,7 +49,18 @@ THREE = CLEAN + warn(LAYERCOUNT) + warn(LAYERCOUNT) + warn(OTHER)
 fail = []
 
 
-def run(tmp, log, env=None):
+# renderer_status and gpu_unrouted as a healthy -gpu run prints them
+HEALTHY = """[RENDERER] SDL_GPU frame: scene 640x480, last frame 30 draws (4 from buffers) in 5 segments, 0 draws dropped, 106 frames
+[RENDERER] SDL_GPU last frame: 4 indirect draws, 0 dispatches dropped, 0 asynchronous readbacks asked
+[RENDERER] postprocess=ready HDR-targets=yes OIT=yes SSBO=yes anisotropy=no lod-bias=yes FBO-test=fail sample-shading=no
+[RENDERER] shaders: 2d=ok flat=ok world=ok world_opaque=ok alias=ok particle=ok sky_layers=ok OIT=ok/ok/ok
+[RENDERER] texture-create calls naming a texture other than the one bound: 0
+gpu_unrouted: 21 calls into 5 of 155 GL entry points
+gpu_unrouted: 0 routed calls the SDL_GPU backend did not handle, 0 kinds
+"""
+
+
+def run(tmp, log, env=None, args=("demo1-fsaa4-bloom", "courtyard-fsaa4-bloom"), base=None):
     (tmp / "canned.log").write_text(log)
     e = {k: v for k, v in os.environ.items() if not k.startswith("GPU_VALIDATION_")}
     e.pop("OUT", None)
@@ -54,15 +68,14 @@ def run(tmp, log, env=None):
     e.update(VK_ICD_FILENAMES=str(tmp / "lvp_icd.x86_64.json"), VK_LAYER_PATH=str(tmp / "layers"),
              TMPDIR=str(tmp / "out"), FRAMES="1", FAKE_LOG=str(tmp / "canned.log"))
     e.update(env or {})
-    p = subprocess.run(["bash", str(SCRIPT), str(tmp / "engine"), str(tmp / "base"),
-                        "demo1-fsaa4-bloom", "courtyard-fsaa4-bloom"],
+    p = subprocess.run(["bash", str(SCRIPT), str(tmp / "engine"), base or str(tmp / "base"), *args],
                        env=e, capture_output=True, text=True, timeout=60)
-    row = re.search(r"^demo1-fsaa4-bloom +(\S+) +(\S+) +(\S+) +(\S+) +(.*)$", p.stdout, re.M)
+    row = re.search(r"^%s +(\S+) +(\S+) +(\S+) +(\S+) +(.*)$" % re.escape(args[0]), p.stdout, re.M)
     return p.returncode, row.groups() if row else None, p.stdout + p.stderr
 
 
-def case(tmp, name, log, env, want_rc, want_cols=None, want_text=()):
-    rc, cols, out = run(tmp, log, env)
+def case(tmp, name, log, env, want_rc, want_cols=None, want_text=(), **kw):
+    rc, cols, out = run(tmp, log, env, **kw)
     if rc != want_rc:
         fail.append(f"{name}: exit {rc}, want {want_rc}\n{out}")
         return
@@ -76,7 +89,11 @@ def case(tmp, name, log, env, want_rc, want_cols=None, want_text=()):
 with tempfile.TemporaryDirectory(prefix="gpu-validation-test.") as d:
     tmp = Path(d)
     engine = tmp / "engine"
-    engine.write_text('#!/usr/bin/env bash\ncat "$FAKE_LOG"\necho VALIDATION-CHECK-DONE\n')
+    # the banner only when -testdata is on the command line, as FS_Init does
+    engine.write_text('#!/usr/bin/env bash\n'
+                      'case " $* " in *" -testdata "*) [ -n "${FAKE_NO_BANNER:-}" ] || '
+                      'echo "*** TEST DATA MODE: synthetic content, not Hexen II (-testdata) ***";; esac\n'
+                      'cat "$FAKE_LOG"\necho VALIDATION-CHECK-DONE\n')
     engine.chmod(0o755)
     (tmp / "lvp_icd.x86_64.json").write_text("{}\n")
     (tmp / "layers").mkdir()
@@ -103,8 +120,51 @@ with tempfile.TemporaryDirectory(prefix="gpu-validation-test.") as d:
     case(tmp, "bad max", CLEAN, {"GPU_VALIDATION_MAX_WARNINGS": "two"}, 2)
     case(tmp, "negative max", CLEAN, {"GPU_VALIDATION_MAX_WARNINGS": "-1"}, 2)
     case(tmp, "bad allow regex", CLEAN, {"GPU_VALIDATION_WARN_ALLOW": "(unclosed"}, 2)
+    synth = tmp / "synth"
+    (synth / "data1" / "maps").mkdir(parents=True)
+    (synth / "data1" / "hexenwail-testdata.txt").write_text("HEXENWAIL SYNTHETIC TEST DATA 1\n")
+    for m in ("synth1", "synth2"):
+        (synth / "data1" / "maps" / (m + ".bsp")).write_bytes(b"")
+    SY = {"SYNTH_BASEDIR": str(synth)}
+    sk = dict(base="--synth", args=("synth-oit1",))
+
+    def sick(old, new):
+        assert old in HEALTHY, old
+        return HEALTHY.replace(old, new)
+
+    case(tmp, "synth healthy", CLEAN + HEALTHY, SY, 0, ("0", "0", "0"), **sk)
+    case(tmp, "synth session healthy", CLEAN + HEALTHY, SY, 0, ("0", "0", "0"),
+         base="--synth", args=("synth-session",))
+    case(tmp, "synth without the banner", CLEAN + HEALTHY, dict(SY, FAKE_NO_BANNER="1"), 1,
+         want_text=["FAIL: no TEST DATA MODE banner"], **sk)
+    for label, old, new, text in [
+        ("unhandled calls", "0 routed calls the SDL_GPU", "3 routed calls the SDL_GPU",
+         "gpu_unrouted: 3 routed calls"),
+        ("no unrouted report", "gpu_unrouted: 0 routed calls the SDL_GPU backend did not handle, 0 kinds\n", "",
+         "no gpu_unrouted report"),
+        ("postprocess", "postprocess=ready", "postprocess=unavailable", "postprocess not ready"),
+        ("shader", "alias=ok", "alias=fail", "a shader failed"),
+        ("no shader report", "[RENDERER] shaders:", "[RENDERER] shaderz:", "no shader report"),
+        ("draws", "0 draws dropped", "2 draws dropped", "draws dropped"),
+        ("dispatches", "0 dispatches dropped", "1 dispatches dropped", "dispatches dropped"),
+        ("texture creates", "bound: 0\n", "bound: 4\n", "mismatched texture creates"),
+    ]:
+        case(tmp, "synth " + label, CLEAN + sick(old, new), SY, 1, want_text=["FAIL: " + text], **sk)
+    case(tmp, "synth Host_Error", CLEAN + "Host_Error: Mod_LoadModel: bad\n" + HEALTHY, SY, 1,
+         want_text=["FAIL: Host_Error: Mod_LoadModel: bad"], **sk)
+    case(tmp, "synth placeholder", CLEAN + 'Warning: model "models/x.mdl" not found, using placeholder\n'
+         + HEALTHY, SY, 1, want_text=["using placeholder"], **sk)
+    case(tmp, "synth validation error", CLEAN + ERROR + HEALTHY, SY, 1, ("1", "0", "0"), **sk)
+    case(tmp, "synth unknown config", CLEAN, SY, 2, base="--synth", args=("synth-nope",))
+    case(tmp, "synth basedir without marker", CLEAN, {"SYNTH_BASEDIR": str(tmp / "base")}, 2, **sk)
+    (synth / "data1" / "maps" / "synth2.bsp").unlink()
+    case(tmp, "synth map missing fails, not skips", CLEAN + HEALTHY, SY, 1,
+         want_text=["FAIL (no data1/synth2"], base="--synth", args=("synth-session",))
+    # the retail configs never ask for -testdata, so no banner is wanted
+    case(tmp, "retail config, no banner wanted", CLEAN, {}, 0, ("0", "0", "0"))
+
     header = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)
-    for knob in ("GPU_VALIDATION_MAX_WARNINGS", "GPU_VALIDATION_WARN_ALLOW"):
+    for knob in ("GPU_VALIDATION_MAX_WARNINGS", "GPU_VALIDATION_WARN_ALLOW", "SYNTH_BASEDIR", "--synth"):
         if knob not in header.stdout:
             fail.append(f"usage header does not document {knob}")
 
@@ -112,4 +172,5 @@ if fail:
     print("FAIL:\n  " + "\n  ".join(fail))
     sys.exit(1)
 print("ok: gpu-validation-check.sh counts warnings per config, fails above "
-      "GPU_VALIDATION_MAX_WARNINGS (default 0) and skips GPU_VALIDATION_WARN_ALLOW matches")
+      "GPU_VALIDATION_MAX_WARNINGS (default 0), skips GPU_VALIDATION_WARN_ALLOW matches, "
+      "and holds --synth configs to the engine's own health reports")

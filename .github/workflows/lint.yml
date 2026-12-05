@@ -628,6 +628,18 @@ jobs:
       - name: Wine D3D12 check verdict and its engine contract
         run: python3 tools/test_wine_d3d12_check.py
 
+      # -testdata lets ci.yml's gpu-validation job run the engine on
+      # tools/mk-synth-testgame.py's install, with no Raven data.  It must
+      # stay opt-in: flag AND marker AND no Raven pak, the no-data arm only,
+      # granting nothing, not in the browser build, in quakefs.c and
+      # quakefs.rs alike.  The test mutates the sources to prove it would see
+      # each of those break.  The generator's self-test checks the files it
+      # writes without tools (palette, colormap, wad, mdl, spr, marker).
+      - name: -testdata stays an opt-in for synthetic content
+        run: |
+          python3 tools/test_testdata_optin.py
+          python3 tools/mk-synth-testgame.py --self-test
+
       # rg_target.c compiled against a fake SDL_GPU and frame recorder:
       # glDrawBuffers is the draw side's alone, a bad attachment is replaced
       # like any other, every change to the bound draw framebuffer
