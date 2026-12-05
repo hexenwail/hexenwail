@@ -74,7 +74,7 @@ Settled:
 
 7. **Pipeline pre-warm, decided 2026-11-29:** a list of the pipelines made on demand, kept per game in the user directory (`<userdir>/<game>/gpu_pipelines.txt`) and made at program creation on the next run. There is no fixed list in the source, since what a session meets depends on its maps, settings and mods. There is no driver pipeline cache either: SDL 3.4 exposes none. A new build starts its list again. See the pre-warm row in the table.
 
-Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware). Both are Josh's; see "Open" below.
+Still open: 4 (first-release scope), 8 (D3D12 Tier-1 hardware). Both are the maintainer's; see "Open" below.
 
 ## Failure handling
 
@@ -154,7 +154,7 @@ Verified on 2026-12-04 (master f616fc7, Wine 11.0, Mesa lavapipe), all PASS, onc
 
 As of master d39959994 (2026-12-04).
 
-- **Decisions, owner Josh:** 4 (first-release scope: whether `-gpu` ships, and on what) and 8 (whether D3D12 is Tier-1 without a Windows hardware run).
+- **Decisions, owner the maintainer:** 4 (first-release scope: whether `-gpu` ships, and on what) and 8 (whether D3D12 is Tier-1 without a Windows hardware run).
 - **Pending, not merged:** #641, a CI job (`gpu-validation`) that runs `tools/gpu-validation-check.sh --synth` on lavapipe with no Raven data. It adds an opt-in `-testdata` engine mode and `tools/mk-synth-testgame.py`'s generated install, and a `-gpu` fix the gate found: `r_oit 2`'s composite drew two outputs into one target (`Undefined-Value-ShaderOutputNotConsumed`). Until it lands, the validation gate runs by hand on a box with retail or demo data. Issue #587 (`r_oit 2` immediate-mode moments) is fixed by #635 and still open on GitHub.
 - **Unverified, no hardware (no GPU may be used here as of 2026-12-04):**
   - Performance against GL on a real GPU, not measured since #623. The last number here is the RTX 3060 one, added with #623: -9.1% at base on `courtyard`, patched SDL, 2 rounds (the Tesla P4's last full A/B is P6h-2's -15.4%, before #608 and the SDL patches). The perf bar is not met.
