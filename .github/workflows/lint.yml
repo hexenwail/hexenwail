@@ -945,3 +945,8 @@ jobs:
       # the same convention FS_FOpen uses (Ironwail parity, Unicode paths).
       - name: stb_image_write takes UTF-8 paths on Windows
         run: python3 tools/test_stbiw_utf8.py
+      # Windows base and exe dirs come from the W APIs as UTF-8, and every
+      # engine file open goes through Sys_fopen (_wfopen there), so a
+      # non-ASCII install directory works end to end (#647).
+      - name: Engine file opens take UTF-8 paths on Windows
+        run: python3 tools/test_sys_fopen_utf8.py

@@ -1073,7 +1073,7 @@ static void Cmd_WriteCommands_f (void)
 	cvar_t		*var;
 	cmdalias_t	*a;
 
-	FH = fopen(FS_MakePath(FS_USERDIR,NULL,"commands.txt"), "w");
+	FH = Sys_fopen(FS_MakePath(FS_USERDIR,NULL,"commands.txt"), "w");
 	if (!FH)
 	{
 		return;

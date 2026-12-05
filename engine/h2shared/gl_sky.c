@@ -1029,7 +1029,7 @@ static void Skywind_Save_f (void)
 	q_snprintf (relname, sizeof(relname), "gfx/env/%swind.cfg", skybox_name);
 	q_strlcpy (path, FS_MakePath (FS_USERDIR, NULL, relname), sizeof(path));
 
-	f = fopen (path, "wt");
+	f = Sys_fopen (path, "wt");
 	if (!f)
 	{
 		Con_Printf ("Couldn't write '%s'\n", path);

@@ -269,6 +269,9 @@ extern "C" {
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
     fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
+    // On Windows, sys_fopen.c's Sys_fopen: UTF-8 path to _wfopen (#647).  The
+    // differential harness runs on Linux and links no sys_fopen.c.
+    #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;

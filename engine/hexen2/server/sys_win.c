@@ -61,9 +61,15 @@ FILE IO
  * MUST use this rather than the static-buffer wrapper below. */
 static wchar_t *Sys_UTF8ToWideBuf (const char *utf8path, wchar_t *buf, int buflen)
 {
-	if (MultiByteToWideChar(CP_UTF8, 0, utf8path, -1, buf, buflen) == 0)
-		return NULL;
-	return buf;
+	/* A path that is not UTF-8 came from the ANSI command line or
+	 * environment, or from Sys_GetBasedir's ANSI fallback: read it in the
+	 * codepage it is in (#647). */
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8path, -1, buf, buflen) != 0)
+		return buf;
+	if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION &&
+	    MultiByteToWideChar(CP_ACP, 0, utf8path, -1, buf, buflen) != 0)
+		return buf;
+	return NULL;
 }
 
 /* Convert UTF-8 path to UTF-16 for Windows API calls.
@@ -75,14 +81,20 @@ static wchar_t *Sys_UTF8ToWide (const char *utf8path)
 	return Sys_UTF8ToWideBuf(utf8path, widepath, MAX_PATH);
 }
 
-/* Convert UTF-16 filename to UTF-8 for return to engine */
+/* Convert UTF-16 filename to UTF-8 into a caller-owned buffer. */
+static const char *Sys_WideToUTF8Buf (const wchar_t *widename, char *buf, int buflen)
+{
+	if (WideCharToMultiByte(CP_UTF8, 0, widename, -1, buf, buflen, NULL, NULL) == 0)
+		return NULL;
+	return buf;
+}
+
+/* Convert UTF-16 filename to UTF-8 for return to engine.
+ * Shared static buffer, same single-use caveat as Sys_UTF8ToWide. */
 static const char *Sys_WideToUTF8 (const wchar_t *widename)
 {
 	static char utf8name[MAX_OSPATH];
-	int len = WideCharToMultiByte(CP_UTF8, 0, widename, -1, utf8name, sizeof(utf8name), NULL, NULL);
-	if (len == 0)
-		return NULL;
-	return utf8name;
+	return Sys_WideToUTF8Buf(widename, utf8name, sizeof(utf8name));
 }
 
 int Sys_mkdir (const char *path, qboolean crash)
@@ -164,7 +176,12 @@ long Sys_filesize (const char *path)
 #endif
 int Sys_FileType (const char *path)
 {
-	DWORD result = GetFileAttributes(path);
+	wchar_t *widepath = Sys_UTF8ToWide(path);
+	DWORD result;
+
+	if (!widepath)
+		return FS_ENT_NONE;
+	result = GetFileAttributesW(widepath);
 
 	if (result == INVALID_FILE_ATTRIBUTES)
 		return FS_ENT_NONE;
@@ -176,8 +193,13 @@ int Sys_FileType (const char *path)
 
 int Sys_CopyFile (const char *frompath, const char *topath)
 {
+	wchar_t widefrom[MAX_PATH], wideto[MAX_PATH];
+
+	if (!Sys_UTF8ToWideBuf(frompath, widefrom, MAX_PATH) ||
+	    !Sys_UTF8ToWideBuf(topath, wideto, MAX_PATH))
+		return -1;
 /* 3rd param: whether to fail if 'topath' already exists */
-	if (CopyFile(frompath, topath, FALSE) != 0)
+	if (CopyFileW(widefrom, wideto, FALSE) != 0)
 		return 0;
 	return -1;
 }
@@ -186,30 +208,32 @@ int Sys_CopyFile (const char *frompath, const char *topath)
 =================================================
 simplified findfirst/findnext implementation:
 Sys_FindFirstFile and Sys_FindNextFile return
-filenames only, not a dirent struct. this is
-what we presently need in this engine.
+UTF-8 filenames only, not a dirent struct. this
+is what we presently need in this engine.
 =================================================
 */
 typedef struct
 {
 	HANDLE			handle;
-	WIN32_FIND_DATA		data;
+	WIN32_FIND_DATAW	data;
 } winfind_t;
 
 const char *Sys_FindFirstFile (fsfind_t *ctx, const char *path, const char *pattern)
 {
 	winfind_t	*fd;
-	char		findstr[MAX_OSPATH];
+	wchar_t		widepath[MAX_PATH], findstr[MAX_PATH];
 
 	ctx->priv = NULL;
 	ctx->name[0] = '\0';
 
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+		return NULL;
 	fd = (winfind_t *) malloc (sizeof(winfind_t));
 	if (!fd)
 		return NULL;
 
-	q_snprintf (findstr, sizeof(findstr), "%s/%s", path, pattern);
-	fd->handle = FindFirstFile(findstr, &fd->data);
+	q_swprintf (findstr, sizeof(findstr)/sizeof(wchar_t), L"%s/%hs", widepath, pattern);
+	fd->handle = FindFirstFileW(findstr, &fd->data);
 	if (fd->handle == INVALID_HANDLE_VALUE)
 	{
 		free (fd);
@@ -219,8 +243,7 @@ const char *Sys_FindFirstFile (fsfind_t *ctx, const char *path, const char *patt
 
 	if (fd->data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 		return Sys_FindNextFile (ctx);
-	q_strlcpy (ctx->name, fd->data.cFileName, sizeof(ctx->name));
-	return ctx->name;
+	return Sys_WideToUTF8Buf (fd->data.cFileName, ctx->name, sizeof(ctx->name));
 }
 
 const char *Sys_FindNextFile (fsfind_t *ctx)
@@ -229,12 +252,11 @@ const char *Sys_FindNextFile (fsfind_t *ctx)
 
 	if (!fd)
 		return NULL;
-	while (FindNextFile(fd->handle, &fd->data) != 0)
+	while (FindNextFileW(fd->handle, &fd->data) != 0)
 	{
 		if (fd->data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 			continue;
-		q_strlcpy (ctx->name, fd->data.cFileName, sizeof(ctx->name));
-		return ctx->name;
+		return Sys_WideToUTF8Buf (fd->data.cFileName, ctx->name, sizeof(ctx->name));
 	}
 	return NULL;
 }
@@ -482,14 +504,36 @@ void Sys_Sleep (unsigned long msecs)
 }
 
 
+/* UTF-8, like every other path the engine builds: Sys_fopen and the W calls
+ * above decode it as such (GitHub #647).  The ANSI fallback is for a
+ * directory whose UTF-8 form does not fit dstsize but whose ANSI form does;
+ * Sys_UTF8ToWideBuf and Sys_fopen read a path that is not valid UTF-8 in
+ * the ANSI codepage, so paths built on it still open. */
 static int Sys_GetBasedir (char *argv0, char *dst, size_t dstsize)
 {
 	char *tmp;
-	size_t rc;
+	wchar_t *wide;
+	DWORD rc, widelen;
+	int ok = 0;
 
-	rc = GetCurrentDirectory(dstsize, dst);
-	if (rc == 0 || rc > dstsize)
+	if (dstsize == 0 || dstsize > INT_MAX)
 		return -1;
+	widelen = GetCurrentDirectoryW(0, NULL);	/* size including the NUL */
+	if (widelen != 0 && (wide = (wchar_t *) malloc(widelen * sizeof(wchar_t))) != NULL)
+	{
+		rc = GetCurrentDirectoryW(widelen, wide);
+		/* rc >= widelen: the directory changed and grew in between */
+		if (rc != 0 && rc < widelen &&
+		    WideCharToMultiByte(CP_UTF8, 0, wide, -1, dst, (int)dstsize, NULL, NULL) != 0)
+			ok = 1;
+		free (wide);
+	}
+	if (!ok)
+	{
+		rc = GetCurrentDirectoryA((DWORD)dstsize, dst);
+		if (rc == 0 || rc >= dstsize)
+			return -1;
+	}
 
 	tmp = dst;
 	while (*tmp != 0)

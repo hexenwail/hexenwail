@@ -96,7 +96,7 @@ static qboolean RG_DirHasBlobs (const char *dir)
 	if (!dir || !*dir)
 		return false;
 	q_snprintf (path, sizeof(path), "%s/%s.vk.spv", dir, RG_PROBE_BLOB);
-	f = fopen (path, "rb");
+	f = Sys_fopen (path, "rb");
 	if (!f)
 		return false;
 	fclose (f);
@@ -159,7 +159,7 @@ static qboolean RG_PickFormat (void)
 	if (rg_spv_fromdir)
 	{
 		q_snprintf (path, sizeof(path), "%s/%s.%s", rg_spvdir, RG_PROBE_BLOB, RG_FormatExt (rg_fmt));
-		f = fopen (path, "rb");
+		f = Sys_fopen (path, "rb");
 		if (f)
 		{
 			fclose (f);

@@ -941,7 +941,7 @@ static void Host_Loadgame_f (void)
 		return;
 	}
 
-	f = fopen (savedest, "r");
+	f = Sys_fopen (savedest, "r");
 	if (!f)
 	{
 		Host_Error ("%s: ERROR: couldn't open savefile", __thisfunc__);
@@ -1106,7 +1106,7 @@ int SaveGamestate (qboolean ClientsOnly)
 		}
 	}
 
-	f = fopen (savename, "w");
+	f = Sys_fopen (savename, "w");
 	if (!f)
 	{
 		error_state = -1;
@@ -1261,7 +1261,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 			Con_Printf ("Loading game from %s...\n", savename);
 	}
 
-	f = fopen (savename, "r");
+	f = Sys_fopen (savename, "r");
 	if (!f)
 	{
 		if (ClientsMode == 2) /* caller: Host_Loadgame_f() */

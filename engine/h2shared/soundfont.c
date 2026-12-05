@@ -26,8 +26,6 @@
 #include "quakedef.h"
 #include "soundfont.h"
 
-#include <sys/stat.h>
-
 cvar_t	snd_soundfont = {"snd_soundfont", "", CVAR_ARCHIVE};
 
 /* Common SoundFont search paths.  Includes the Flatpak app prefix
@@ -64,8 +62,8 @@ void SF_RegisterCvar (void)
 /* Check if a file exists without FluidSynth's noisy error output */
 qboolean SF_FileExists (const char *path)
 {
-	struct stat st;
-	return (stat(path, &st) == 0 && S_ISREG(st.st_mode));
+	/* not stat(): the path may be UTF-8 under a non-ASCII Windows install */
+	return Sys_FileType(path) == FS_ENT_FILE;
 }
 
 /* --- SF3 (compressed SoundFont) detection --------------------------------
@@ -200,7 +198,7 @@ qboolean SF_IsCompressed (const char *path)
 	qboolean compressed = false;
 	int listtype;
 
-	f = fopen(path, "rb");
+	f = Sys_fopen(path, "rb");
 	if (!f)
 		return false;	/* unreadable: existence is SF_FileExists's job */
 

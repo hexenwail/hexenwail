@@ -1135,7 +1135,7 @@ void PR_Profile_f (void)
 
 	if (saveName)
 	{ // Create the output file
-		saveFile = fopen(saveName, "w");
+		saveFile = Sys_fopen(saveName, "w");
 		if (saveFile == NULL)
 			Con_Printf("Could not open %s\n", saveName);
 	}

@@ -1677,7 +1677,7 @@ static void M_ScanSaves (void)
 		q_strlcpy (m_filenames[i], "--- UNUSED SLOT ---", SAVEGAME_COMMENT_LENGTH+1);
 		loadable[i] = false;
 		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "s%i/info.dat", i);
-		f = fopen (name, "r");
+		f = Sys_fopen (name, "r");
 		if (!f)
 			continue;
 		(void) fscanf (f, "%i\n", &version);
@@ -1879,7 +1879,7 @@ static void M_ScanMSaves (void)
 		q_strlcpy (m_filenames[i], "--- UNUSED SLOT ---", SAVEGAME_COMMENT_LENGTH+1);
 		loadable[i] = false;
 		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "ms%i/info.dat", i);
-		f = fopen (name, "r");
+		f = Sys_fopen (name, "r");
 		if (!f)
 			continue;
 		(void) fscanf (f, "%i\n", &version);
@@ -6499,7 +6499,7 @@ static qboolean M_Mods_ReadModinfo (const char *basedir, const char *dir,
 	FILE	*f;
 
 	q_snprintf (path, sizeof(path), "%s/%s/modinfo.txt", basedir, dir);
-	f = fopen (path, "rt");
+	f = Sys_fopen (path, "rt");
 	if (!f)
 		return false;
 
@@ -9540,7 +9540,7 @@ static time_t	mapskill_lastplayed;	/* 0: unknown */
 static void M_Maps_OpenSkill (const mapentry_t *e)
 {
 	char		info[MAX_OSPATH];
-	struct stat	st;
+	time_t		mtime;
 	int		error_state;
 
 	q_strlcpy (mapskill_name, e->name, sizeof(mapskill_name));
@@ -9550,11 +9550,11 @@ static void M_Maps_OpenSkill (const mapentry_t *e)
 	mapskill_lastplayed = 0;
 	FS_MakePath_BUF (FS_USERDIR, &error_state, info, sizeof(info),
 			 va("autosave/%s/info.dat", e->name));
-	if (!error_state && stat (info, &st) == 0)
+	if (!error_state && Sys_FileMTime (info, &mtime) == 0)
 	{
 		mapskill_canresume = true;
-		if (st.st_mtime <= time (NULL))
-			mapskill_lastplayed = st.st_mtime;
+		if (mtime <= time (NULL))
+			mapskill_lastplayed = mtime;
 	}
 
 	if (mapskill_canresume)

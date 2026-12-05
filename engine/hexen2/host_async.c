@@ -85,7 +85,7 @@ void Host_SubmitSave(const savedata_t *sd) {
 	err = Host_CopyFiles(sd->userdir, "*.gip", sd->savedest);
 	if (err) { Con_Printf("Warning: save copy failed.\n"); return; }
 	if (q_snprintf(path, sizeof(path), "%s/info.dat", sd->savedest) >= (int)sizeof(path)) return;
-	f = fopen(path, "w");
+	f = Sys_fopen(path, "w");
 	if (!f) { Con_Printf("Warning: could not write info.dat.\n"); return; }
 	Host_WriteInfoDat(f, sd);
 	if (ferror(f)) Con_Printf("Warning: save write error.\n");
@@ -253,7 +253,7 @@ static int SDLCALL SaveThread_f(void *unused) {
 
 		if (q_snprintf(path, sizeof(path), "%s/info.dat", sd.savedest)
 			>= (int)sizeof(path)) { err = 1; goto done; }
-		f = fopen(path, "w");
+		f = Sys_fopen(path, "w");
 		if (!f) { err = 1; goto done; }
 		Host_WriteInfoDat(f, &sd);
 		err = ferror(f);

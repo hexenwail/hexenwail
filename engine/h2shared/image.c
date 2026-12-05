@@ -50,7 +50,7 @@ int FS_FileOpenWrite(const char *path)
 {
 	if (open_file_count >= 16)
 		return -1;
-	open_files[open_file_count] = fopen(path, "wb");
+	open_files[open_file_count] = Sys_fopen(path, "wb");
 	if (!open_files[open_file_count])
 		return -1;
 	return open_file_count++;

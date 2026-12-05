@@ -133,13 +133,13 @@ int Sys_CopyFile (const char *frompath, const char *topath)
 		Con_Printf ("%s: unable to stat %s\n", __thisfunc__, frompath);
 		return 1;
 	}
-	in = fopen (frompath, "rb");
+	in = Sys_fopen (frompath, "rb");
 	if (!in)
 	{
 		Con_Printf ("%s: unable to open %s\n", __thisfunc__, frompath);
 		return 1;
 	}
-	out = fopen (topath, "wb");
+	out = Sys_fopen (topath, "wb");
 	if (!out)
 	{
 		Con_Printf ("%s: unable to create %s\n", __thisfunc__, topath);

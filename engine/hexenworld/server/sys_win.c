@@ -49,9 +49,40 @@ FILE IO
 ===============================================================================
 */
 
+/* UTF-8 paths, as in hexen2/server/sys_win.c: basedir is UTF-8 (see
+ * Sys_GetBasedir), so every path built on it must go through the W calls.
+ * GitHub #647. */
+static wchar_t *Sys_UTF8ToWideBuf (const char *utf8path, wchar_t *buf, int buflen)
+{
+	/* A path that is not UTF-8 came from the ANSI command line or
+	 * environment, or from Sys_GetBasedir's ANSI fallback: read it in the
+	 * codepage it is in (#647). */
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8path, -1, buf, buflen) != 0)
+		return buf;
+	if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION &&
+	    MultiByteToWideChar(CP_ACP, 0, utf8path, -1, buf, buflen) != 0)
+		return buf;
+	return NULL;
+}
+
+static const char *Sys_WideToUTF8Buf (const wchar_t *widename, char *buf, int buflen)
+{
+	if (WideCharToMultiByte(CP_UTF8, 0, widename, -1, buf, buflen, NULL, NULL) == 0)
+		return NULL;
+	return buf;
+}
+
 int Sys_mkdir (const char *path, qboolean crash)
 {
-	if (CreateDirectory(path, NULL) != 0)
+	wchar_t widepath[MAX_PATH];
+
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+	{
+		if (crash)
+			Sys_Error("Unable to convert path to UTF-16: %s", path);
+		return -1;
+	}
+	if (CreateDirectoryW(widepath, NULL) != 0)
 		return 0;
 	if (GetLastError() == ERROR_ALREADY_EXISTS)
 		return 0;
@@ -62,21 +93,36 @@ int Sys_mkdir (const char *path, qboolean crash)
 
 int Sys_rmdir (const char *path)
 {
-	if (RemoveDirectory(path) != 0)
+	wchar_t widepath[MAX_PATH];
+
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+		return -1;
+	if (RemoveDirectoryW(widepath) != 0)
 		return 0;
 	return -1;
 }
 
 int Sys_unlink (const char *path)
 {
-	if (DeleteFile(path) != 0)
+	wchar_t widepath[MAX_PATH];
+
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+		return -1;
+	if (DeleteFileW(widepath) != 0)
 		return 0;
 	return -1;
 }
 
+/* Kept in step with hexen2/sys_win.c: MOVEFILE_REPLACE_EXISTING so this
+ * behaves like POSIX rename().  uhexen2-ghv0 */
 int Sys_rename (const char *oldp, const char *newp)
 {
-	if (MoveFile(oldp, newp) != 0)
+	wchar_t wideoldp[MAX_PATH], widenewp[MAX_PATH];
+
+	if (!Sys_UTF8ToWideBuf(oldp, wideoldp, MAX_PATH) ||
+	    !Sys_UTF8ToWideBuf(newp, widenewp, MAX_PATH))
+		return -1;
+	if (MoveFileExW(wideoldp, widenewp, MOVEFILE_REPLACE_EXISTING) != 0)
 		return 0;
 	return -1;
 }
@@ -84,10 +130,13 @@ int Sys_rename (const char *oldp, const char *newp)
 long Sys_filesize (const char *path)
 {
 	HANDLE fh;
-	WIN32_FIND_DATA data;
+	WIN32_FIND_DATAW data;
+	wchar_t widepath[MAX_PATH];
 	long size;
 
-	fh = FindFirstFile(path, &data);
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+		return -1;
+	fh = FindFirstFileW(widepath, &data);
 	if (fh == INVALID_HANDLE_VALUE)
 		return -1;
 	FindClose(fh);
@@ -105,7 +154,12 @@ long Sys_filesize (const char *path)
 #endif
 int Sys_FileType (const char *path)
 {
-	DWORD result = GetFileAttributes(path);
+	wchar_t widepath[MAX_PATH];
+	DWORD result;
+
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+		return FS_ENT_NONE;
+	result = GetFileAttributesW(widepath);
 
 	if (result == INVALID_FILE_ATTRIBUTES)
 		return FS_ENT_NONE;
@@ -117,57 +171,122 @@ int Sys_FileType (const char *path)
 
 int Sys_CopyFile (const char *frompath, const char *topath)
 {
+	wchar_t widefrom[MAX_PATH], wideto[MAX_PATH];
+
+	if (!Sys_UTF8ToWideBuf(frompath, widefrom, MAX_PATH) ||
+	    !Sys_UTF8ToWideBuf(topath, wideto, MAX_PATH))
+		return -1;
 /* 3rd param: whether to fail if 'topath' already exists */
-	if (CopyFile(frompath, topath, FALSE) != 0)
+	if (CopyFileW(widefrom, wideto, FALSE) != 0)
 		return 0;
 	return -1;
 }
 
 /*
 =================================================
-simplified findfirst/findnext implementation:
-Sys_FindFirstFile and Sys_FindNextFile return
-filenames only, not a dirent struct. this is
-what we presently need in this engine.
+simplified findfirst/findnext implementation.
+state lives in the caller's fsfind_t (sys.h), as
+in hexen2/sys_win.c; this file still had the old
+static-state API, so hwsv for Windows did not
+compile against sys.h.  the platform half is
+malloc'd, not Z_Malloc'd, as there.
 =================================================
 */
-static HANDLE findhandle = INVALID_HANDLE_VALUE;
-static WIN32_FIND_DATA finddata;
-static char	findstr[MAX_OSPATH];
-
-const char *Sys_FindFirstFile (const char *path, const char *pattern)
+typedef struct
 {
-	if (findhandle != INVALID_HANDLE_VALUE)
-		Sys_Error ("Sys_FindFirst without FindClose");
-	q_snprintf (findstr, sizeof(findstr), "%s/%s", path, pattern);
-	findhandle = FindFirstFile(findstr, &finddata);
-	if (findhandle == INVALID_HANDLE_VALUE)
+	HANDLE			handle;
+	WIN32_FIND_DATAW	data;
+} winfind_t;
+
+const char *Sys_FindFirstFile (fsfind_t *ctx, const char *path, const char *pattern)
+{
+	winfind_t	*fd;
+	wchar_t		widepath[MAX_PATH], findstr[MAX_PATH];
+
+	ctx->priv = NULL;
+	ctx->name[0] = '\0';
+
+	if (!Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
 		return NULL;
-	if (finddata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-		return Sys_FindNextFile();
-	return finddata.cFileName;
+	if (_snwprintf (findstr, MAX_PATH, L"%s/%hs", widepath, pattern) < 0)
+		return NULL;	/* truncated: would search some other directory */
+	findstr[MAX_PATH - 1] = L'\0';
+	fd = (winfind_t *) malloc (sizeof(winfind_t));
+	if (!fd)
+		return NULL;
+
+	fd->handle = FindFirstFileW(findstr, &fd->data);
+	if (fd->handle == INVALID_HANDLE_VALUE)
+	{
+		free (fd);
+		return NULL;
+	}
+	ctx->priv = fd;
+
+	if (fd->data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		return Sys_FindNextFile (ctx);
+	return Sys_WideToUTF8Buf (fd->data.cFileName, ctx->name, sizeof(ctx->name));
 }
 
-const char *Sys_FindNextFile (void)
+const char *Sys_FindNextFile (fsfind_t *ctx)
 {
-	if (findhandle == INVALID_HANDLE_VALUE)
+	winfind_t	*fd = (winfind_t *) ctx->priv;
+
+	if (!fd)
 		return NULL;
-	while (FindNextFile(findhandle, &finddata) != 0)
+	while (FindNextFileW(fd->handle, &fd->data) != 0)
 	{
-		if (finddata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		if (fd->data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 			continue;
-		return finddata.cFileName;
+		return Sys_WideToUTF8Buf (fd->data.cFileName, ctx->name, sizeof(ctx->name));
 	}
 	return NULL;
 }
 
-void Sys_FindClose (void)
+void Sys_FindClose (fsfind_t *ctx)
 {
-	if (findhandle != INVALID_HANDLE_VALUE)
+	winfind_t	*fd = (winfind_t *) ctx->priv;
+
+	if (fd)
 	{
-		FindClose(findhandle);
-		findhandle = INVALID_HANDLE_VALUE;
+		if (fd->handle != INVALID_HANDLE_VALUE)
+			FindClose (fd->handle);
+		free (fd);
+		ctx->priv = NULL;
 	}
+}
+
+int Sys_ListDirectories (const char *path, char dirs[][64], int maxdirs)
+{
+	WIN32_FIND_DATAW	fdata;
+	HANDLE		fh;
+	wchar_t		widepath[MAX_PATH], searchstr[MAX_PATH];
+	char		utf8name[MAX_OSPATH];
+	int		count = 0;
+
+	if (maxdirs <= 0 || !Sys_UTF8ToWideBuf(path, widepath, MAX_PATH))
+		return 0;
+	if (_snwprintf(searchstr, MAX_PATH, L"%s/*", widepath) < 0)
+		return 0;
+	searchstr[MAX_PATH - 1] = L'\0';
+	fh = FindFirstFileW(searchstr, &fdata);
+	if (fh == INVALID_HANDLE_VALUE)
+		return 0;
+
+	do
+	{
+		if (!(fdata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+			continue;
+		if (fdata.cFileName[0] == L'.')
+			continue;	/* skip ".", ".." and hidden dirs */
+		if (!Sys_WideToUTF8Buf(fdata.cFileName, utf8name, sizeof(utf8name)))
+			continue;
+		q_strlcpy(dirs[count], utf8name, 64);
+		count++;
+	} while (FindNextFileW(fh, &fdata) != 0 && count < maxdirs);
+
+	FindClose(fh);
+	return count;
 }
 
 
@@ -358,14 +477,36 @@ const char *Sys_ConsoleInput (void)
 }
 
 
+/* UTF-8, like every other path the engine builds: Sys_fopen and the W calls
+ * above decode it as such (GitHub #647).  The ANSI fallback is for a
+ * directory whose UTF-8 form does not fit dstsize but whose ANSI form does;
+ * Sys_UTF8ToWideBuf and Sys_fopen read a path that is not valid UTF-8 in
+ * the ANSI codepage, so paths built on it still open. */
 static int Sys_GetBasedir (char *argv0, char *dst, size_t dstsize)
 {
 	char *tmp;
-	size_t rc;
+	wchar_t *wide;
+	DWORD rc, widelen;
+	int ok = 0;
 
-	rc = GetCurrentDirectory(dstsize, dst);
-	if (rc == 0 || rc > dstsize)
+	if (dstsize == 0 || dstsize > INT_MAX)
 		return -1;
+	widelen = GetCurrentDirectoryW(0, NULL);	/* size including the NUL */
+	if (widelen != 0 && (wide = (wchar_t *) malloc(widelen * sizeof(wchar_t))) != NULL)
+	{
+		rc = GetCurrentDirectoryW(widelen, wide);
+		/* rc >= widelen: the directory changed and grew in between */
+		if (rc != 0 && rc < widelen &&
+		    WideCharToMultiByte(CP_UTF8, 0, wide, -1, dst, (int)dstsize, NULL, NULL) != 0)
+			ok = 1;
+		free (wide);
+	}
+	if (!ok)
+	{
+		rc = GetCurrentDirectoryA((DWORD)dstsize, dst);
+		if (rc == 0 || rc >= dstsize)
+			return -1;
+	}
 
 	tmp = dst;
 	while (*tmp != 0)
