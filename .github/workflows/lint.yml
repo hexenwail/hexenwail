@@ -47,7 +47,7 @@ jobs:
             scripts/check-rust-crc.sh scripts/check-rust-strlcpy.sh \
             scripts/check-rust-huffman.sh scripts/check-rust-mathlib.sh \
             scripts/check-rust-strlcat.sh \
-            scripts/check-rust-info-str.sh \
+            scripts/check-rust-info-str.sh tools/gpu-validation-check.sh \
             engine/rust/crc/tests/gen_fixtures.sh engine/rust/crc/tests/mutants.sh \
             engine/rust/strlcpy/tests/gen_fixtures.sh engine/rust/strlcpy/tests/mutants.sh \
             engine/rust/strlcat/tests/gen_fixtures.sh engine/rust/strlcat/tests/mutants.sh \
@@ -597,6 +597,14 @@ jobs:
       # the SDL_GPU client builds alone (#340 decision 6).
       - name: SDL_GPU backend stays in the desktop GL client
         run: python3 tools/test_rg_sources.py
+
+      # SDL's Vulkan defragmenter ran from SDL_CreateGPUTexture's own barrier
+      # submit under -gpuheadless and moved textures the open frame command
+      # buffer had sampled (VUID-vkCmdDraw-None-09600 on courtyard, -fsaa 4,
+      # bloom).  The fix is a flake patch on both patched SDLs; this keeps it
+      # there and intact.  tools/gpu-validation-check.sh is the runtime check.
+      - name: SDL defragments only with no other command buffer recording
+        run: python3 tools/test_sdl_defrag_patch.py
 
       # rg_target.c compiled against a fake SDL_GPU and frame recorder:
       # glDrawBuffers is the draw side's alone, a bad attachment is replaced
