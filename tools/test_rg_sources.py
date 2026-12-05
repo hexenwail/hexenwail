@@ -3761,13 +3761,13 @@ def check_p7b(root):
     # swap of a driver that was asked for.
     cd = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_CreateDevice") or "")
     tv = cd.find('rg_dev=RG_TryDevice(driver?driver:RG_DEFAULT_DRIVER,debug,software);')
-    fb = cd.find('if(!rg_dev&&!driver&&(RG_EmbeddedFormats()&SDL_GPU_SHADERFORMAT_DXIL)){')
+    fb = cd.find('if(!rg_dev&&!driver&&!rg_auto_decided&&(RG_EmbeddedFormats()&SDL_GPU_SHADERFORMAT_DXIL)){')
     td = cd.find('rg_dev=RG_TryDevice("direct3d12",debug,software);if(rg_dev)driver="direct3d12";}')
     sw = cd.find("if(rg_dev&&driver&&SDL_strcasecmp(SDL_GetGPUDeviceDriver(rg_dev),driver))")
     if not (0 <= tv < fb < td < sw):
         fail("engine/h2shared/rg_device.c: RG_CreateDevice must start Vulkan unless a driver is asked for, "
-             "then, with nothing asked for and DXIL embedded, try D3D12 before the GL fallback, and still "
-             "refuse a swap of an asked-for driver (#340 P7b, P7c)")
+             "then, with nothing asked for, r_renderer not auto and DXIL embedded, try D3D12 before the GL "
+             "fallback, and still refuse a swap of an asked-for driver (#340 P7b, P7c, #103)")
 
     cm = code_of("engine/CMakeLists.txt", c=False)
     cm_nc = re.sub(r"#[^\n]*", "", cm)
@@ -3823,9 +3823,10 @@ def check_p7b(root):
     # RG_ONLY (macOS): -gpu is always requested, and a device that will not
     # start is fatal, never a fallback to a GL that cannot be created there.
     rq = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_Requested") or "")
-    if rq != '{#ifdefRG_ONLYreturntrue;#elsereturnCOM_CheckParm("-gpu")!=0||RG_RendererDriver()!=NULL;#endif':
-        fail("rg_device.c: RG_Requested must be true under RG_ONLY, and elsewhere for -gpu or an r_renderer "
-             "naming an SDL_GPU driver (#340, #103)")
+    if rq != '{#ifdefRG_ONLYreturntrue;#elsereturnCOM_CheckParm("-gpu")!=0||RG_RendererDriver()!=NULL||' \
+             'RG_RendererAuto();#endif':
+        fail("rg_device.c: RG_Requested must be true under RG_ONLY, and elsewhere for -gpu, an r_renderer "
+             "naming an SDL_GPU driver, or r_renderer auto (#340, #103)")
     vs = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_SetMode") or "")
     a, b = vs.find("if(!RG_CreateDevice(window,vid_vsync.integer)){#ifdefRG_ONLYSys_Error("), \
         vs.find('Con_SafePrintf("SDL_GPUunavailable,fallingbacktoOpenGL\\n");')

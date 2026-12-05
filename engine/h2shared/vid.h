@@ -133,6 +133,9 @@ void VID_Init (const unsigned char *palette);
  * "opengl", "gles", "software", or under -gpu SDL_GPU's driver ("vulkan",
  * "direct3d12", "metal").  GitHub #103. */
 const char *VID_RendererName (void);
+/* r_renderer auto decided this run's backend (SDL_GPU if its probe passed,
+ * OpenGL if not); false on every build without SDL_GPU.  GitHub #103. */
+qboolean VID_RendererAuto (void);
 // Called at startup to set up translation tables, takes 256 8 bit RGB values
 // the palette data will go away after the call, so it must be copied off if
 // the video driver will need it again

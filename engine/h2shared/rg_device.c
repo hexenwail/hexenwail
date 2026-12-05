@@ -56,6 +56,10 @@ static qboolean		rg_vk_large_points;
 static int		RG_VulkanLargePointsAll (void);
 static SDL_GPUPresentMode	rg_present_mode = SDL_GPU_PRESENTMODE_VSYNC;
 static float		rg_clear[3] = { 0.25f, 0.5f, 0.75f };
+/* r_renderer auto decided this run's start (RG_AutoRun), and why
+ * RG_CreateDevice last refused a device, for renderer_status (#103). */
+static qboolean		rg_auto_decided;
+static char		rg_refused[512];
 
 /* #77 requires a hardware device: a software Vulkan driver would "work" at a
  * frame rate nobody can play at, and a player whose GPU driver is broken is
@@ -111,6 +115,9 @@ static void RG_FaultInject_f (cvar_t *var)
 }
 
 static const char *RG_RendererDriver (void);
+#ifndef RG_ONLY
+static qboolean RG_RendererAuto (void);
+#endif
 
 /* RGF_FrameHealth: `frames` frames failed in a row, the first with `err`.
  * SDL_GPU and GL cannot trade places in a running process (decision 5 in
@@ -124,10 +131,14 @@ void RG_DeviceFailed (int frames, const char *err)
 	Sys_Error ("SDL_GPU (%s) failed: %s; this build has no other renderer", RG_DriverName (), err);
 #else
 	/* the saved r_renderer starts SDL_GPU too, so dropping -gpu alone is not enough */
-	if (COM_CheckParm ("-gpu") && RG_RendererDriver ())
+	if (COM_CheckParm ("-gpu") && (RG_RendererDriver () || RG_RendererAuto ()))
 		Sys_Error ("-gpu failed: %s; run without -gpu and with +r_renderer opengl", err);
 	if (COM_CheckParm ("-gpu"))
 		Sys_Error ("-gpu failed: %s; run without -gpu", err);
+	/* auto would pick the same device again on the next start */
+	if (rg_auto_decided)
+		Sys_Error ("the %s renderer (r_renderer auto) failed: %s; start with +r_renderer opengl",
+			   RG_DriverName (), err);
 	Sys_Error ("the %s renderer failed: %s; start with +r_renderer opengl", RG_DriverName (), err);
 #endif
 }
@@ -230,14 +241,35 @@ static const char *RG_RendererDriver (void)
 	return NULL;
 }
 
+/* r_renderer auto (GitHub #103): SDL_GPU where RG_AutoProbe says this
+ * device meets what the engine draws with on GL, OpenGL everywhere else.
+ * Opt-in: the default stays "opengl".  Unused under RG_ONLY. */
+#ifndef RG_ONLY
+static qboolean RG_RendererAuto (void)
+{
+	return !strcmp (Cvar_VariableString ("r_renderer"), "auto");
+}
+#endif
+
+/* auto decides this run: never under -gpu (an explicit ask, with its own
+ * driver policy), and never under RG_ONLY, which has no GL to fall back to. */
+static qboolean RG_AutoRun (void)
+{
+#ifdef RG_ONLY
+	return false;
+#else
+	return RG_RendererAuto () && !COM_CheckParm ("-gpu");
+#endif
+}
+
 qboolean RG_Requested (void)
 {
 #ifdef RG_ONLY
 	/* macOS: SDL_GPU (Metal) is the only renderer, asked for or not */
 	return true;
 #else
-	/* -gpu, or the Rendering menu's choice of an SDL_GPU driver (#103) */
-	return COM_CheckParm ("-gpu") != 0 || RG_RendererDriver () != NULL;
+	/* -gpu, the Rendering menu's choice of an SDL_GPU driver, or auto (#103) */
+	return COM_CheckParm ("-gpu") != 0 || RG_RendererDriver () != NULL || RG_RendererAuto ();
 #endif
 }
 
@@ -391,14 +423,141 @@ qboolean RG_VulkanLargePoints (void)
 #define RG_DEFAULT_DRIVER	"vulkan"
 #endif
 
+/* What RG_AutoProbe asks of the device, for renderer_status. */
+#define RG_AUTO_CHECKS	"device limits read, textures to 16384, a sampled depth-stencil format, D16 shadow " \
+			"maps filtered, blending into RGBA16F/R32F/RGBA32F, the compute storage formats, 4x MSAA"
+
+/* The formats the GPU features ask R_StorageFormatOk for, as they ask. */
+static const struct {
+	GLenum		fmt, target, access;
+	const char	*what;
+} rg_auto_storage[] = {
+	{ GL_R32F,	GL_TEXTURE_2D,	GL_WRITE_ONLY,	"R32F storage (Hi-Z)" },
+	{ GL_RGBA32UI,	GL_TEXTURE_3D,	GL_WRITE_ONLY,	"RGBA32UI 3D storage (light grid)" },
+	{ GL_RG16F,	GL_TEXTURE_2D,	GL_READ_WRITE,	"RG16F storage (SSAO)" },
+	{ GL_R8,	GL_TEXTURE_2D,	GL_WRITE_ONLY,	"R8 storage (SSAO)" },
+	{ GL_R32UI,	GL_TEXTURE_2D,	GL_READ_WRITE,	"R32UI storage (SSAO)" },
+	{ GL_RGBA8,	GL_TEXTURE_3D,	GL_WRITE_ONLY,	"RGBA8 3D storage (post-process LUT)" },
+};
+
+/* The float targets HDR, bloom and OIT render and blend into. */
+static const struct {
+	SDL_GPUTextureFormat	fmt;
+	const char		*what;
+} rg_auto_blend[] = {
+	{ SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,	"RGBA16F (HDR, bloom)" },
+	{ SDL_GPU_TEXTUREFORMAT_R32_FLOAT,		"R32F (OIT moments)" },
+	{ SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT,	"RGBA32F (OIT moments)" },
+};
+
+static void RG_AutoMiss (char *why, size_t n, const char *what)
+{
+	size_t	len = strlen (why);
+
+	if (len + 1 < n)
+		q_snprintf (why + len, n - len, "%s%s", len ? "; " : "", what);
+}
+
+/* r_renderer auto's probe (GitHub #103): does the device RG_CreateDevice
+ * just made give the engine what a GL 4.3 context guarantees it, so that
+ * SDL_GPU draws everything GL would?  Asked of that device, not a throwaway
+ * one.  Not asked, because SDL makes no device without them: anisotropy
+ * (RG_MaxAnisotropy), storage buffers, compute.  Not required: Vulkan's
+ * largePoints, without which the square particles are the two-pixel quads
+ * D3D12 draws (#606).  `why` gets every miss, "; "-joined; true for none. */
+static qboolean RG_AutoProbe (char *why, size_t n)
+{
+	SDL_GPUTextureFormat	depth = SDL_GPU_TEXTUREFORMAT_INVALID;
+	char			buf[96];
+	size_t			i;
+
+	why[0] = 0;
+	/* -gpudriver or SDL_GPU_DRIVER can name another driver, which this
+	 * probe cannot ask the limits of and which auto does not start */
+	if (strcmp (RG_DriverName (), "vulkan"))
+	{
+		q_snprintf (buf, sizeof(buf), "auto starts Vulkan alone, and %s was named", RG_DriverName ());
+		RG_AutoMiss (why, n, buf);
+	}
+	/* unread, the engine runs on the spec's floors and assumes the rest */
+	else if (rg_vk_max2d <= 0 || !RG_FormatBlendsAsked () || !RG_DepthFiltersAsked ())
+		RG_AutoMiss (why, n, "the Vulkan device's limits could not be read");
+	/* GL 4.3's GL_MAX_TEXTURE_SIZE floor: below it big maps lose the lightmap atlas */
+	if (RG_MaxTextureSize () < 16384)
+	{
+		q_snprintf (buf, sizeof(buf), "textures only to %d, GL guarantees 16384", RG_MaxTextureSize ());
+		RG_AutoMiss (why, n, buf);
+	}
+	if (SDL_GPUTextureSupportsFormat (rg_dev, SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT, SDL_GPU_TEXTURETYPE_2D,
+					  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER))
+		depth = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+	else if (SDL_GPUTextureSupportsFormat (rg_dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
+					       SDL_GPU_TEXTURETYPE_2D,
+					       SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+					       SDL_GPU_TEXTUREUSAGE_SAMPLER))
+		depth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+	else
+		RG_AutoMiss (why, n, "no depth-stencil format it can sample (post-process depth, the sky's stencil)");
+	/* the dynamic lights' shadow maps are D16 (gl_shadow.c) */
+	if (!RG_DepthFiltersLinear (SDL_GPU_TEXTUREFORMAT_D16_UNORM))
+		RG_AutoMiss (why, n, "D16 depth not filtered linearly (shadow maps)");
+	for (i = 0; i < sizeof(rg_auto_blend) / sizeof(rg_auto_blend[0]); i++)
+	{
+		if (!SDL_GPUTextureSupportsFormat (rg_dev, rg_auto_blend[i].fmt, SDL_GPU_TEXTURETYPE_2D,
+						   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) ||
+		    !RG_FormatBlends (rg_auto_blend[i].fmt))
+		{
+			q_snprintf (buf, sizeof(buf), "no blended %s target", rg_auto_blend[i].what);
+			RG_AutoMiss (why, n, buf);
+		}
+	}
+	for (i = 0; i < sizeof(rg_auto_storage) / sizeof(rg_auto_storage[0]); i++)
+	{
+		if (!RG_StorageFormatOk (rg_auto_storage[i].fmt, rg_auto_storage[i].target, rg_auto_storage[i].access))
+		{
+			q_snprintf (buf, sizeof(buf), "no %s", rg_auto_storage[i].what);
+			RG_AutoMiss (why, n, buf);
+		}
+	}
+	/* GL 4.3's GL_MAX_SAMPLES floor, for the MSAA scene's formats */
+	if (!SDL_GPUTextureSupportsSampleCount (rg_dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_SAMPLECOUNT_4) ||
+	    !SDL_GPUTextureSupportsSampleCount (rg_dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_SAMPLECOUNT_4) ||
+	    (depth != SDL_GPU_TEXTUREFORMAT_INVALID &&
+	     !SDL_GPUTextureSupportsSampleCount (rg_dev, depth, SDL_GPU_SAMPLECOUNT_4)))
+		RG_AutoMiss (why, n, "no 4x MSAA for the scene's formats");
+	return why[0] == 0;
+}
+
+qboolean RG_AutoDecided (void)
+{
+	return rg_auto_decided;
+}
+
+/* renderer_status, on either backend: how a start that tried SDL_GPU went. */
+void RG_StartStatus (void)
+{
+	if (rg_auto_decided && rg_active)
+		Con_Printf ("[RENDERER] r_renderer auto: SDL_GPU on %s; the device passed the probe (%s)\n",
+			    RG_DriverName (), RG_AUTO_CHECKS);
+	else if (rg_auto_decided)
+		Con_Printf ("[RENDERER] r_renderer auto: OpenGL, because %s\n",
+			    rg_refused[0] ? rg_refused : "SDL_GPU did not start");
+	else if (!rg_active && rg_refused[0])
+		Con_Printf ("[RENDERER] SDL_GPU was asked for and did not start (%s); drawing with OpenGL\n",
+			    rg_refused);
+}
+
 qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 {
 	qboolean		debug, software;
 	const char		*name, *driver = NULL;
+	char			miss[384];
 	int			i;
 
 	debug = gpu_debug.integer || developer.integer || COM_CheckParm ("-developer");
 	software = gpu_allow_software.integer != 0;
+	rg_auto_decided = RG_AutoRun ();
+	rg_refused[0] = 0;
 
 	/* Which driver (#340 P7b).  Explicit is honoured or refused, never
 	 * swapped: a run that asked for D3D12 and got Vulkan would test the
@@ -413,7 +572,10 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	 * tries D3D12 next: since P7c the world and models draw there too
 	 * (16 scenes against Vulkan under Wine + vkd3d, 48-80 dB; square
 	 * particles are quads there, D3D12 having no point size, #606).
-	 * Only then does the caller fall back to GL. */
+	 * Only then does the caller fall back to GL.  r_renderer auto tries
+	 * Vulkan alone: D3D12 has run under Wine only, never on a native
+	 * driver (docs/SDL_GPU_PLAN.md, Open), and GL draws everything it would
+	 * (#103). */
 	{
 		const char	*hint = SDL_GetHint (SDL_HINT_GPU_DRIVER);
 
@@ -424,6 +586,8 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		{
 			Con_SafePrintf ("SDL_GPU: -gpudriver %s and SDL_GPU_DRIVER=%s disagree; refusing "
 					"rather than let SDL take the hint\n", driver, hint);
+			q_snprintf (rg_refused, sizeof(rg_refused), "-gpudriver %s and SDL_GPU_DRIVER=%s disagree",
+				    driver, hint);
 			return false;
 		}
 		if (!driver && hint && *hint)
@@ -432,7 +596,7 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 		if (!driver)
 			driver = RG_RendererDriver ();
 		rg_dev = RG_TryDevice (driver ? driver : RG_DEFAULT_DRIVER, debug, software);
-		if (!rg_dev && !driver && (RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL))
+		if (!rg_dev && !driver && !rg_auto_decided && (RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL))
 		{
 			/* the fallback, never a swap: nothing was asked for */
 			Con_SafePrintf ("SDL_GPU: no Vulkan device (%s); trying Direct3D 12\n", SDL_GetError ());
@@ -445,24 +609,28 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 			/* SDL names its drivers as asked; anything else is a swap. */
 			Con_SafePrintf ("SDL_GPU: asked for %s, SDL started %s; refusing\n", driver,
 					SDL_GetGPUDeviceDriver (rg_dev));
+			q_snprintf (rg_refused, sizeof(rg_refused), "asked for %s, SDL started %s", driver,
+				    SDL_GetGPUDeviceDriver (rg_dev));
 			SDL_DestroyGPUDevice (rg_dev);
 			rg_dev = NULL;
 			return false;
 		}
 		if (!rg_dev)
 		{
-			Con_SafePrintf ("SDL_GPU: no device on %s (%s)%s\n",
-					driver ? driver : ((RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL) ?
-							   RG_DEFAULT_DRIVER " or direct3d12" : RG_DEFAULT_DRIVER),
-					SDL_GetError (),
-					software ? "" : "; software drivers are refused unless gpu_allow_software is 1");
+			q_snprintf (rg_refused, sizeof(rg_refused), "no device on %s (%s)%s",
+				    driver ? driver : ((!rg_auto_decided && (RG_EmbeddedFormats () & SDL_GPU_SHADERFORMAT_DXIL)) ?
+						       RG_DEFAULT_DRIVER " or direct3d12" : RG_DEFAULT_DRIVER),
+				    SDL_GetError (),
+				    software ? "" : "; software drivers are refused unless gpu_allow_software is 1");
+			Con_SafePrintf ("SDL_GPU: %s\n", rg_refused);
 			return false;
 		}
 	}
 	rg_headless = COM_CheckParm ("-gpuheadless") != 0;
 	if (!rg_headless && !SDL_ClaimWindowForGPUDevice (rg_dev, window))
 	{
-		Con_SafePrintf ("SDL_GPU: cannot claim the window (%s)\n", SDL_GetError ());
+		q_snprintf (rg_refused, sizeof(rg_refused), "cannot claim the window (%s)", SDL_GetError ());
+		Con_SafePrintf ("SDL_GPU: %s\n", rg_refused);
 		SDL_DestroyGPUDevice (rg_dev);
 		rg_dev = NULL;
 		return false;
@@ -476,7 +644,8 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	if (!RG_ShaderSource ())
 	{
 		/* rg_shader.c has said which source lacked what. */
-		Con_SafePrintf ("SDL_GPU: no shaders %s can take\n", RG_DriverName ());
+		q_snprintf (rg_refused, sizeof(rg_refused), "no shaders %s can take", RG_DriverName ());
+		Con_SafePrintf ("SDL_GPU: %s\n", rg_refused);
 		if (!rg_headless)
 			SDL_ReleaseWindowFromGPUDevice (rg_dev, window);
 		SDL_DestroyGPUDevice (rg_dev);
@@ -492,6 +661,24 @@ qboolean RG_CreateDevice (SDL_Window *window, int vsync)
 	rg_vk_depth_linear = rg_vk_blend = 0;
 	rg_vk_max2d = !strcmp (RG_DriverName (), "vulkan")
 		? RG_VulkanMax2D (name, &rg_vk_depth_linear, &rg_vk_blend) : 0;
+	/* auto's probe, on this device and before anything is built on it:
+	 * a miss still leaves the window to the GL fallback (#103) */
+	if (rg_auto_decided && !RG_AutoProbe (miss, sizeof(miss)))
+	{
+		q_snprintf (rg_refused, sizeof(rg_refused), "%s on %s misses: %s", RG_DriverName (), name, miss);
+		Con_SafePrintf ("SDL_GPU: r_renderer auto: %s\n", rg_refused);
+		if (!rg_headless)
+			SDL_ReleaseWindowFromGPUDevice (rg_dev, window);
+		SDL_DestroyGPUDevice (rg_dev);
+		rg_dev = NULL;
+		rg_win = NULL;
+		rg_headless = false;
+		rg_vk_max2d = 0;
+		rg_vk_depth_linear = rg_vk_blend = 0;
+		return false;
+	}
+	if (rg_auto_decided)
+		Con_SafePrintf ("SDL_GPU: r_renderer auto: %s on %s passed the probe\n", RG_DriverName (), name);
 	Con_SafePrintf ("SDL_GPU: %s on %s, present %s, debug %s%s, shaders from %s, textures to %d\n",
 			RG_DriverName (), name, rg_headless ? "headless" : RG_PresentModeName (rg_present_mode),
 			debug ? "on" : "off", software ? ", software drivers allowed" : "",
