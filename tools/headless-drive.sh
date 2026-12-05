@@ -18,6 +18,10 @@
 #   DISPLAY_N X display number           (default: let Xvfb pick a free one)
 #   W, H      window size                (default: 800x600)
 #   STEPS     step file, for the `script` scenario only (see below)
+#   WM        a window manager command to run on the display before the
+#             engine (default: none).  Bare Xvfb has none, so fullscreen
+#             (_NET_WM_STATE) and a real minimise do nothing there; e.g.
+#             WM=openbox inside `nix shell ... nixpkgs#openbox`
 #
 # Example:
 #   nix build .#default
@@ -56,6 +60,16 @@
 #   blur               move X input focus to the root window (the engine gets
 #                      FOCUS_LOST; Xvfb has no window manager to alt-tab with)
 #   focus              give X input focus back to the engine (FOCUS_GAINED)
+#   resize W H         resize the engine's window to WxH, as a window manager
+#                      would (the engine never asked; keep it within the Xvfb
+#                      screen, W x H above, or the shots clip it)
+#   minimize           minimise the window: with WM= set, ask the WM to
+#                      iconify it; without one, unmap it, which SDL's X11
+#                      backend reads as a minimise (WINDOW_MINIMIZED)
+#   restore            map it again and give it focus (WINDOW_RESTORED)
+#   waitexit [SECS]    after an `enter quit`: wait up to SECS (default 30) for
+#                      the engine to exit, print its exit status and write it
+#                      to <outdir>/engine.rc; still running is a hard error
 #   sleep SECS         wait
 #   # ...              comment; blank lines ignored
 #
@@ -68,7 +82,7 @@
 #
 set -uo pipefail
 
-usage() { sed -n '2,64p' "$0"; exit 2; }
+usage() { sed -n '2,81p' "$0"; exit 2; }
 [ $# -ge 3 ] || usage
 
 SCEN="$1"; shift
@@ -104,11 +118,12 @@ rm -rf "$WORK"; mkdir -p "$WORK/home" "$WORK/userdir"
 # Set before the trap, and checked inside it: cleanup can fire between Xvfb
 # starting and the engine starting, and under `set -u` an unset $GPID there
 # would abort the trap before it ever reached Xvfb.
-XPID=""; GPID=""; DISP=""
+XPID=""; GPID=""; DISP=""; WMPID=""
 
 cleanup() {
   trap - EXIT INT TERM HUP
   [ -n "$GPID" ] && { kill "$GPID" 2>/dev/null; command sleep 3; kill -9 "$GPID" 2>/dev/null; }
+  [ -n "$WMPID" ] && kill "$WMPID" 2>/dev/null
   [ -n "$XPID" ] && { kill "$XPID" 2>/dev/null; command sleep 1; kill -9 "$XPID" 2>/dev/null; }
   return 0
 }
@@ -203,6 +218,18 @@ STRAY=$(xdotool search --name "." 2>/dev/null | tr '\n' ' ')
   exit 3; }
 
 echo "display $DISP, engine $ENGINE, basedir $BASEDIR"
+
+# After the exclusivity check, which a WM's own windows would trip.  A WM
+# that names a toplevel would trip the one-window check below too, so pick
+# one that does not (openbox does not).  No `eval`: WM is a command and its
+# words.
+if [ -n "${WM:-}" ]; then
+  bwrap --dev-bind / / --die-with-parent $WM >"$OUT/wm.log" 2>&1 &
+  WMPID=$!
+  sleep 2
+  kill -0 "$WMPID" 2>/dev/null || {
+    echo "headless-drive: WM '$WM' died; see $OUT/wm.log" >&2; exit 3; }
+fi
 
 # The engine writes config/savegames/qconsole.log under the userdir, and
 # -userdir "$WORK/userdir" is what pins that: the engine reads the home
@@ -356,6 +383,18 @@ case "$SCEN" in
         wipe)    wipe ;;
         blur)    xdotool windowfocus "$(xdotool search --maxdepth 0 "" 2>/dev/null | head -1)"; sleep 1 ;;
         focus)   xdotool windowfocus "$WID"; sleep 1 ;;
+        resize)  xdotool windowsize --sync "$WID" ${rest}; sleep 1 ;;
+        minimize) if [ -n "${WM:-}" ]; then xdotool windowminimize --sync "$WID"
+                  else xdotool windowunmap --sync "$WID"; fi; sleep 1 ;;
+        restore) xdotool windowmap --sync "$WID"
+                 if [ -n "${WM:-}" ]; then xdotool windowactivate --sync "$WID"
+                 else xdotool windowfocus "$WID"; fi; sleep 1 ;;
+        waitexit)
+          for _ in $(seq 1 "${rest:-30}"); do kill -0 "$GPID" 2>/dev/null || break; sleep 1; done
+          kill -0 "$GPID" 2>/dev/null && {
+            echo "headless-drive: engine still running ${rest:-30}s after waitexit" >&2; exit 5; }
+          wait "$GPID"; erc=$?; GPID=""
+          echo "  engine exited rc=$erc"; echo "$erc" >"$OUT/engine.rc" ;;
         sleep)   sleep "$rest" ;;
         *) echo "headless-drive: $STEPS:$lineno: unknown verb '$verb'" >&2; exit 2 ;;
       esac
