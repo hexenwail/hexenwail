@@ -1,0 +1,72 @@
+# sweep-d3d12-matrix.steps -- the -gpu basics on D3D12 against Vulkan, for
+# tools/wine-d3d12-check.sh (run at -fsaa 0 and 4, each driver).  demo1,
+# then demo2.  Every frame must match the other driver's.
+#
+#   m01      base
+#   m02/m03  bloom (threshold 0.3, so it shows), then bloom with r_hdr 1
+#   m04-m06  overlapping translucent sprites and sheep (sweep-oit-gpu.steps'
+#            07-09), r_oit 0 / 1 / 2
+#   m07/m08  bloom and HDR through vid_restart, twice
+#   m09      map demo2
+# Then gpu_unrouted (reset after demo1 loads; demo2's load drains glGetError
+# 4 times, and 0 routed calls may go unhandled) and renderer_status.
+
+sleep 20
+cmd god
+cmd notarget
+cmd noclip
+cmd con_notifytime 0
+cmd viewsize 120
+cmd crosshair 0
+cmd showpause 0
+cmd r_skyspeed_back 0
+cmd r_skyspeed_front 0
+cmd r_flatlightstyles 1
+cmd r_dynamic 0
+cmd r_drawviewmodel 0
+cmd gl_waterwarp_speed 0
+cmd gamma 1
+cmd gpu_unrouted reset
+cmd setpos -1007 2200 -442 25 152 0
+sleep 2
+shot m01-base
+cmd r_bloom 1
+cmd r_bloom_threshold 0.3
+shot m02-bloom
+cmd r_hdr 1
+shot m03-bloom-hdr
+cmd r_bloom 0
+cmd r_hdr 0
+cmd testentity models/s_explod.spr -1270 -1850 40 0 0 0 3 128
+cmd testentity models/s_explod.spr -1300 -1830 46 0 0 0 5 128
+cmd testentity models/s_explod.spr -1330 -1815 36 0 0 0 7 128
+cmd testentity models/sheep.mdl -1250 -1830 10 0 200 0 0 128
+cmd testentity models/sheep.mdl -1290 -1805 14 0 160 0 0 128
+cmd setpos -1150 -1800 0 0 170 0
+sleep 2
+cmd r_oit 0
+shot m04-trans-oit0
+cmd r_oit 1
+shot m05-trans-oit1
+cmd r_oit 2
+shot m06-trans-oit2
+cmd r_oit 0
+cmd setpos -1007 2200 -442 25 152 0
+cmd r_bloom 1
+cmd r_hdr 1
+cmd vid_restart
+sleep 6
+shot m07-restart1
+cmd vid_restart
+sleep 6
+shot m08-restart2
+cmd r_bloom 0
+cmd r_hdr 0
+cmd map demo2
+sleep 20
+shot m09-demo2
+cmd echo REPORT-MATRIX-BEGIN
+cmd gpu_unrouted
+cmd renderer_status
+cmd echo REPORT-MATRIX-END
+sleep 1
