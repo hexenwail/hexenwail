@@ -640,6 +640,67 @@ jobs:
           utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_jsh2colour_layout.py "$utils/bin"
 
+  # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
+  # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every
+  # config must log zero validation errors and warnings, report no unhandled
+  # routed GL calls and a healthy renderer_status, and quit cleanly.
+  #
+  # No Raven data anywhere: CI may not fetch or publish it (uhexen2-3vmk), so
+  # tools/mk-synth-testgame.py writes a synthetic install (palette, 2D art,
+  # two maps compiled with .#utils' qbsp/vis/light, an alias model, a sprite
+  # and a few dozen lines of gamecode compiled with hcc) and the engine runs
+  # it under -testdata, its explicit opt-in for that content.  Without SDL's
+  # patches/sdl3-vk-3d-layercount.patch every config fails on layerCount
+  # warnings, and without patches/sdl3-vk-defrag-while-recording.patch two
+  # fail on VUID-vkCmdDraw-None-09600, so the gate has teeth on both.
+  #
+  # mesa and the layers come from the flake's own nixpkgs (--inputs-from .),
+  # the revision the engine is built against, not the runner's registry.
+  gpu-validation:
+    name: SDL_GPU validation (lavapipe, synthetic data)
+    runs-on: ubuntu-latest
+    # The engine and utils builds are Cachix hits when `build` and `cross`
+    # have pushed them; the nine engine runs take about a minute on lavapipe.
+    # A "something is stuck" bound, not a target.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-nix
+        with:
+          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Build the engine, the map tools, lavapipe and the validation layers
+        run: |
+          set -euo pipefail
+          nix build .#nixos .#utils --no-link --print-build-logs
+          nix build --inputs-from . nixpkgs#mesa nixpkgs#vulkan-validation-layers --no-link
+
+      - name: Validation gate on synthetic content
+        run: |
+          set -euo pipefail
+          engine=$(nix build .#nixos --no-link --print-out-paths)
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
+          layers=$(nix build --inputs-from . nixpkgs#vulkan-validation-layers --no-link --print-out-paths | head -1)
+          env -u LD_LIBRARY_PATH \
+            UTILS_BIN="$utils/bin" \
+            VK_ICD_FILENAMES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json" \
+            VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d" \
+            OUT="$RUNNER_TEMP/gpu-validation" \
+            ./tools/gpu-validation-check.sh "$engine/bin/hexenwail" --synth
+
+      # The engine logs and the summary only: the generated install stays on
+      # the runner.
+      - name: Upload the validation logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-validation-logs
+          path: |
+            ${{ runner.temp }}/gpu-validation/*.log
+            ${{ runner.temp }}/gpu-validation/summary.txt
+          if-no-files-found: ignore
+
   flatpak:
     runs-on: ubuntu-latest
     timeout-minutes: 30
