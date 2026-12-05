@@ -87,7 +87,8 @@ static const char *cfgfile[] = {
 
 static int TIMIDITY_InitHelper (const char *cfgdir)
 {
-	char path[MAX_OSPATH];
+	char path[MAX_OSPATH], nativebuf[MAX_OSPATH];
+	const char *native;
 	int len;
 
 	len = q_strlcpy(path, cfgdir, sizeof(path));
@@ -102,14 +103,18 @@ static int TIMIDITY_InitHelper (const char *cfgdir)
 #ifdef PLATFORM_AMIGA
 	if (!Sys_PathExistsQuiet(path)) return -1;
 #endif
-	return mid_init(path);
+	native = Sys_NativePath(path, nativebuf, sizeof(nativebuf));
+	if (!native)
+		return -1;
+	return mid_init(native);
 }
 
 static qboolean S_TIMIDITY_CodecInitialize (void)
 {
 	const char *timi_env;
 	#if (LIBTIMIDITY_VERSION >= 0x000208L)
-	const char *sf2;
+	const char *sf2, *native;
+	char sf2native[MAX_OSPATH];
 	#endif
 	int i, err;
 	long ver;
@@ -145,7 +150,9 @@ static qboolean S_TIMIDITY_CodecInitialize (void)
 		 * automatic search rather than from the env var, so a font we cannot
 		 * load is not grounds for failing the codec: fall through to the
 		 * timidity.cfg tiers below. */
-		if (mid_set_soundfont(sf2) < 0)
+		/* libTiMidity opens with the ANSI fopen, and our paths are UTF-8 */
+		native = Sys_NativePath(sf2, sf2native, sizeof(sf2native));
+		if (!native || mid_set_soundfont(native) < 0)
 		{
 			Con_Printf("Timidity: could not load soundfont %s\n", sf2);
 		}

@@ -836,7 +836,7 @@ void CL_Record_f (void)
 	COM_AddExtension (name, ".dem", sizeof(name));
 
 	Con_Printf ("recording to %s.\n", name);
-	cls.demofile = fopen (name, "wb");
+	cls.demofile = Sys_fopen (name, "wb");
 	if (!cls.demofile)
 	{
 		Con_Printf ("ERROR: couldn't create %s\n", name);
@@ -900,7 +900,7 @@ void CL_PlayDemo_f (void)
 	if (intro_playing)
 	{
 		cls.demorecording = true;
-		cls.introdemofile = fopen("t9.dem", "wb");
+		cls.introdemofile = Sys_fopen("t9.dem", "wb");
 	}
 	*/
 

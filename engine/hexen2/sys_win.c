@@ -52,9 +52,15 @@ FILE IO
  * MUST use this rather than the static-buffer wrapper below. */
 static wchar_t *Sys_UTF8ToWideBuf (const char *utf8path, wchar_t *buf, int buflen)
 {
-	if (MultiByteToWideChar(CP_UTF8, 0, utf8path, -1, buf, buflen) == 0)
-		return NULL;
-	return buf;
+	/* A path that is not UTF-8 came from the ANSI command line or
+	 * environment, or from Sys_GetBasedir's ANSI fallback: read it in the
+	 * codepage it is in (#647). */
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8path, -1, buf, buflen) != 0)
+		return buf;
+	if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION &&
+	    MultiByteToWideChar(CP_ACP, 0, utf8path, -1, buf, buflen) != 0)
+		return buf;
+	return NULL;
 }
 
 /* Convert UTF-16 filename to UTF-8 into a caller-owned buffer. */
@@ -463,14 +469,36 @@ const char *Sys_ConsoleInput (void)
 }
 
 
+/* UTF-8, like every other path the engine builds: Sys_fopen and the W calls
+ * above decode it as such (GitHub #647).  The ANSI fallback is for a
+ * directory whose UTF-8 form does not fit dstsize but whose ANSI form does;
+ * Sys_UTF8ToWideBuf and Sys_fopen read a path that is not valid UTF-8 in
+ * the ANSI codepage, so paths built on it still open. */
 static int Sys_GetBasedir (char *argv0, char *dst, size_t dstsize)
 {
 	char *tmp;
-	size_t rc;
+	wchar_t *wide;
+	DWORD rc, widelen;
+	int ok = 0;
 
-	rc = GetCurrentDirectory(dstsize, dst);
-	if (rc == 0 || rc > dstsize)
+	if (dstsize == 0 || dstsize > INT_MAX)
 		return -1;
+	widelen = GetCurrentDirectoryW(0, NULL);	/* size including the NUL */
+	if (widelen != 0 && (wide = (wchar_t *) malloc(widelen * sizeof(wchar_t))) != NULL)
+	{
+		rc = GetCurrentDirectoryW(widelen, wide);
+		/* rc >= widelen: the directory changed and grew in between */
+		if (rc != 0 && rc < widelen &&
+		    WideCharToMultiByte(CP_UTF8, 0, wide, -1, dst, (int)dstsize, NULL, NULL) != 0)
+			ok = 1;
+		free (wide);
+	}
+	if (!ok)
+	{
+		rc = GetCurrentDirectoryA((DWORD)dstsize, dst);
+		if (rc == 0 || rc >= dstsize)
+			return -1;
+	}
 
 	tmp = dst;
 	while (*tmp != 0)
@@ -522,8 +550,8 @@ static void Sys_SetCrashReportPath (HMODULE exchndl, const char *dir, const char
 {
 	typedef BOOL (APIENTRY *setlog_t) (const char *);
 	setlog_t	setlog;
-	char		path[MAX_PATH];
-	const char	*base, *p;
+	char		path[MAX_PATH], nativebuf[MAX_PATH];
+	const char	*base, *p, *native;
 	size_t		n;
 
 	if (!exchndl || !dir[0])
@@ -547,7 +575,12 @@ static void Sys_SetCrashReportPath (HMODULE exchndl, const char *dir, const char
 	}
 	if (q_snprintf (path, sizeof(path), "%s\\%.*s.RPT", dir, (int) n, base) >= (int) sizeof(path))
 		return;	/* a truncated path would name some other file */
-	setlog (path);
+	/* dir and exe are UTF-8 and the setter is the A form.  A path the ANSI
+	 * codepage cannot spell (the report does not exist yet, so there is no
+	 * 8.3 name either) keeps Dr. MinGW's default beside the executable. */
+	native = Sys_NativePath (path, nativebuf, sizeof(nativebuf));
+	if (native)
+		setlog (native);
 }
 
 int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
@@ -586,9 +619,18 @@ int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 
 	parms.argc = 1;
 	argv[0] = prog;
-	if (GetModuleFileName(NULL, prog, sizeof(prog)) == 0)
-		prog[0] = '\0';
-	else	prog[MAX_PATH - 1] = '\0';
+	{
+		/* UTF-8 like cwd above; ANSI only if that will not fit */
+		wchar_t	wprog[MAX_PATH];
+		DWORD	n = GetModuleFileNameW(NULL, wprog, MAX_PATH);
+		if (n == 0 || n >= MAX_PATH ||
+		    WideCharToMultiByte(CP_UTF8, 0, wprog, -1, prog, sizeof(prog), NULL, NULL) == 0)
+		{
+			if (GetModuleFileNameA(NULL, prog, sizeof(prog)) == 0)
+				prog[0] = '\0';
+			else	prog[MAX_PATH - 1] = '\0';
+		}
+	}
 
 	Sys_SetCrashReportPath (exchndl, cwd, prog);
 

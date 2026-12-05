@@ -34,7 +34,7 @@
 #include "quakedef.h"
 
 #if defined(PLATFORM_WINDOWS)
-#include <windows.h>	/* GetModuleFileName: h2ded gets nothing from glheader.h */
+#include <windows.h>	/* GetModuleFileNameW: h2ded gets nothing from glheader.h */
 #define EXEDIR_SUPPORTED	1
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>	/* _NSGetExecutablePath */
@@ -59,13 +59,25 @@ const char *Sys_GetExeDir (void)
 
 #if defined(PLATFORM_WINDOWS)
 	{
-		/* ANSI form, matching Sys_GetBasedir's GetCurrentDirectory: the
-		 * two must agree on encoding or paths built from them won't. */
-		DWORD len = GetModuleFileName(NULL, exedir, sizeof(exedir));
+		/* UTF-8, matching Sys_GetBasedir's GetCurrentDirectoryW: the two
+		 * must agree on encoding or paths built from them won't (#647).
+		 * MAX_OSPATH UTF-16 units are enough: a path that does not fit
+		 * them has more than MAX_OSPATH bytes in UTF-8 and in ANSI too. */
+		wchar_t	wide[MAX_OSPATH];
+		DWORD	len = GetModuleFileNameW(NULL, wide, MAX_OSPATH);
 		/* On truncation this returns nSize (pre-Vista) or nSize with
 		 * ERROR_INSUFFICIENT_BUFFER (Vista+); both fail the same way. */
-		if (len == 0 || len >= sizeof(exedir))
+		if (len == 0 || len >= MAX_OSPATH)
 			return NULL;
+		if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, exedir, sizeof(exedir), NULL, NULL) == 0)
+		{
+			/* UTF-8 is longer than ANSI for non-Latin scripts, so this
+			 * can fail where the ANSI form fits; Sys_fopen still opens
+			 * a non-UTF-8 path through the ANSI CRT. */
+			len = GetModuleFileNameA(NULL, exedir, sizeof(exedir));
+			if (len == 0 || len >= sizeof(exedir))
+				return NULL;
+		}
 	}
 	slash = strrchr(exedir, '\\');
 	if (!slash)

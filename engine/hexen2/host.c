@@ -609,7 +609,7 @@ void Host_WriteConfiguration (const char *fname)
 	// exit finds a truncated config -- the exact loss this was meant to
 	// prevent.  Sys_rename replaces the target in one step on both POSIX
 	// and Windows, so config.cfg is never absent, only old or new.
-		f = fopen (temppath, "w");
+		f = Sys_fopen (temppath, "w");
 		if (!f)
 		{
 			Con_Printf ("Couldn't write %s.\n",fname);

@@ -808,25 +808,10 @@ const SEEK_SET: c_int = 0;
 /// `SEEK_END` from stdio.h.
 const SEEK_END: c_int = 2;
 
-#[cfg(windows)]
-const MAX_PATH: usize = 260;
-#[cfg(windows)]
-const CP_UTF8: c_uint = 65001;
-
-#[cfg(windows)]
-extern "system" {
-    fn MultiByteToWideChar(
-        code_page: c_uint,
-        flags: c_uint,
-        mbstr: *const c_char,
-        cbmb: c_int,
-        wcstr: *mut u16,
-        cchwide: c_int,
-    ) -> c_int;
-    fn _wfopen(filename: *const u16, mode: *const u16) -> *mut LibcFile;
-}
-
 extern "C" {
+    // On Windows, sys_fopen.c's Sys_fopen: UTF-8 path to _wfopen (#647).  The
+    // differential harness runs on Linux and links no sys_fopen.c.
+    #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
     fn fclose(f: *mut LibcFile) -> c_int;
     fn fread(ptr: *mut c_void, size: usize, n: usize, f: *mut LibcFile) -> usize;
@@ -4401,41 +4386,10 @@ pub unsafe extern "C" fn FS_Init() {
 // the loader group
 //============================================================================
 
-/// `FS_FOpen` -- `fopen`, except on Windows where the path is UTF-8 and the CRT
-/// wants UTF-16 (quakefs.c:38-56).
+/// `FS_FOpen` -- `Sys_fopen`: on Windows the path is UTF-8 and the CRT wants
+/// UTF-16, which the `fopen` extern above resolves to (quakefs.c:38).
 unsafe fn fs_fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile {
-    #[cfg(windows)]
-    {
-        let mut widepath = [0u16; MAX_PATH];
-        let mut widemode = [0u16; 16];
-
-        let pathlen = MultiByteToWideChar(
-            CP_UTF8,
-            0,
-            path,
-            -1,
-            widepath.as_mut_ptr(),
-            MAX_PATH as c_int,
-        );
-        let modelen = MultiByteToWideChar(
-            CP_UTF8,
-            0,
-            mode,
-            -1,
-            widemode.as_mut_ptr(),
-            16 as c_int,
-        );
-
-        if pathlen == 0 || modelen == 0 {
-            return core::ptr::null_mut();
-        }
-
-        _wfopen(widepath.as_ptr(), widemode.as_ptr())
-    }
-    #[cfg(not(windows))]
-    {
-        fopen(path, mode)
-    }
+    fopen(path, mode)
 }
 
 /// `FS_CompareZipNames` -- the `qsort` comparator the pk3 scan sorts names

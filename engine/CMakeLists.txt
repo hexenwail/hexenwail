@@ -835,6 +835,7 @@ set(COMMON_SOURCES
     ${COMMONDIR}/cfgfile.c
     ${COMMONDIR}/common.c
     ${COMMONDIR}/sys_exedir.c
+    ${COMMONDIR}/sys_fopen.c
     # From common directory
     ${UHEXEN2_SHARED}/qsnprint.c
     ${UHEXEN2_SHARED}/q_endian.c
@@ -1672,6 +1673,8 @@ else()
         # PR_FindBundleDir: hwsv falls back to the hwprogs.dat shipped
         # beside it when the gamedir has none (#37).
         ${COMMONDIR}/sys_exedir.c
+        # Sys_fopen: UTF-8 paths on Windows (#647).
+        ${COMMONDIR}/sys_fopen.c
         # HexenWorld's own shared layer.  info_str and huffman, like the
         # h2shared ports above, come from the Rust engine archive, and so do
         # the transport and the channel: net_udp.c and net_chan.c are not
