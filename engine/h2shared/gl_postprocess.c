@@ -2228,12 +2228,34 @@ static qboolean OIT_InitShader (void)
 	return true;
 }
 
+/* The per-target blend of the OIT pass being drawn, from mboit_pass:
+ *   0 WBOIT          accum ONE, ONE; revealage ZERO, ONE_MINUS_SRC_COLOR
+ *   1 MBOIT moments  b0 ONE, ONE;    moments ONE, ONE (both sum)
+ *   2 MBOIT composite accum ONE, ONE; one draw buffer, target 1 not drawn
+ * The pass transitions and GL_ImmEnd's per-draw re-assert both come here,
+ * so the re-assert cannot hand one pass another's pair: it used to apply
+ * WBOIT's unconditionally, and the moment target, blended ZERO from its
+ * clear of 0, kept no moments (#587). */
+void OIT_ApplyPassBlend (void)
+{
+	if (!oit_in_pass)
+		return;
+	R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);
+	if (mboit_pass == 0)
+		R_SetBlendFuncIndexed (1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
+	else if (mboit_pass == 1)
+		R_SetBlendFuncIndexed (1, GL_ONE, GL_ONE);
+}
+
 void OIT_BeginTranslucency (void)
 {
 	static const float zeroes[4] = {0.f, 0.f, 0.f, 0.f};
 	static const float ones[4] = {1.f, 1.f, 1.f, 1.f};
 
-	if (!oit_available || !r_oit.integer || !HW_OIT_HAS_BLEND_FUNCI)
+	/* OIT_Active, not r_oit alone: map_checks suppresses OIT, and a pass
+	 * begun anyway draws the plain programs' one output into two blended
+	 * targets, which is undefined (#587). */
+	if (!OIT_Active ())
 		return;
 
 	oit_in_pass = true;
@@ -2247,8 +2269,7 @@ void OIT_BeginTranslucency (void)
 		R_ClearBufferfv(GL_COLOR, 0, zeroes);
 		R_ClearBufferfv(GL_COLOR, 1, zeroes);
 		R_SetBlend (true);
-		R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);
-		R_SetBlendFuncIndexed (1, GL_ONE, GL_ONE);
+		OIT_ApplyPassBlend ();
 		R_SetDepthMask (false);
 		R_SetOITMode (1, OIT_MsTextures ());
 		return;
@@ -2260,10 +2281,8 @@ void OIT_BeginTranslucency (void)
 	R_ClearBufferfv(GL_COLOR, 0, zeroes);
 	R_ClearBufferfv(GL_COLOR, 1, ones);
 
-	/* Per-buffer blending for WBOIT */
 	R_SetBlend (true);
-	R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);			/* accum: additive */
-	R_SetBlendFuncIndexed (1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);	/* revealage: multiplicative */
+	OIT_ApplyPassBlend ();
 
 	/* Translucent geometry reads depth but doesn't write it */
 	R_SetDepthMask (false);
@@ -2296,7 +2315,7 @@ qboolean OIT_NextPass (void)
 	R_DrawBuffers(1, &one);
 	R_ClearBufferfv(GL_COLOR, 0, zeroes);
 	R_SetBlend (true);
-	R_SetBlendFuncIndexed (0, GL_ONE, GL_ONE);
+	OIT_ApplyPassBlend ();
 	R_SetDepthMask (false);
 
 	R_BindTextureTarget (OIT_MsTextures () ? MBOIT_TMU_B0_MS : MBOIT_TMU_B0, textarget, mboit_b0_tex);
@@ -2322,7 +2341,8 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 	qboolean cull_was_on, mboit;
 	GLint saved_viewport[4];
 
-	if (!oit_available || !r_oit.integer || !HW_OIT_HAS_BLEND_FUNCI)
+	/* pairs with OIT_BeginTranslucency, whichever way it decided */
+	if (!oit_in_pass)
 		return;
 
 	textarget = OIT_MsTextures () ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;

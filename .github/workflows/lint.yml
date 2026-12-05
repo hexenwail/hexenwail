@@ -345,6 +345,9 @@ jobs:
       # r_oit 2: moment-based OIT (#87).
       - name: Moment-based OIT
         run: python3 tools/test_mboit.py
+      # Each OIT pass blends with its own pair; map_checks draws none (#587).
+      - name: OIT pass blend
+        run: python3 tools/test_oit_pass_blend.py
 
       # The 128^3 softemu LUT's CPU builder equals a full scan (#80).
       - name: Softemu LUT builder is exact
