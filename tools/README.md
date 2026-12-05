@@ -23,6 +23,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | --- | --- |
 | `qcdis.py` | disassemble `progs.dat` bytecode |
 | `muzzle_sheet.py` | draw every `cl_muzzle` muzzle point on its retail view model frame (one SVG contact sheet; needs retail paks) |
+| `muzzle_fingerprints.py` | `cl_muzzle`'s retail mesh fingerprints (`mz_meshes`): no args checks one row per muzzle model (lint); `--check <basedir>` holds the rows to the retail paks; `--emit <basedir>` prints them |
 | `gen_icons.sh` | regenerate every application icon (Windows `.ico`, SDL window icon, Flatpak/AppImage, PWA) from `engine/resource/hexenwail.svg`; gated by `test_icons.py` in `lint.yml` |
 | `edict_pick.py` | pull entities of interest out of an `edicts` console dump |
 | `headless-cfg.sh` | generate a scripted-run config that emits those dumps |
