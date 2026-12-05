@@ -265,6 +265,75 @@ static inline int MZ_OffsetTooLong (const float offset[3])
 		> MZ_MAX_OFFSET * MZ_MAX_OFFSET;
 }
 
+/*
+ * The retail view models the muzzle points were measured on, one row per
+ * mesh: the .mdl header's triangle and frame counts and its quantisation frame
+ * (scale, scale_origin), exactly as the file stores them and the loader keeps
+ * them.  A mod that ships its own mesh under a retail name -- Storm over
+ * Thyrion's spllbook.mdl, whose casting hand is on the other side -- matches
+ * none of them, and its shots draw from the eye as vanilla's do, instead of
+ * from a point beside the gun (#567).  A reskin keeps the mesh and matches.
+ * The vertex count is not compared: Portals' RAPO copies count theirs
+ * differently from data1's IDPO ones while the mesh is the same.
+ *
+ * Written by `tools/muzzle_fingerprints.py --emit <basedir>` from the retail
+ * paks; `--check` holds them to the paks bit for bit, and its no-data mode
+ * (lint) to mz_points in cl_muzzle.c, one row per model there.
+ */
+typedef struct
+{
+	const char	*model;
+	int		numtris;
+	int		numframes;
+	float		scale[3];
+	float		scale_origin[3];
+} mz_mesh_t;
+
+static const mz_mesh_t mz_meshes[] =
+{
+	{"models/axe.mdl",	332, 20, {0.286862046f, 0.159159824f, 0.307913244f}, {-22.572998f, -31.6089993f, -53.3149986f}},
+	{"models/vorpal.mdl",	276, 41, {0.238178968f, 0.286424369f, 0.224243864f}, {-21.8220005f, -43.0369987f, -39.4230042f}},
+	{"models/purifier.mdl",	334, 37, {0.183786631f, 0.147725686f, 0.133618593f}, {-8.20899963f, -20.1760006f, -32.2169991f}},
+	{"models/crossbow.mdl",	182, 34, {0.1716685f, 0.218456432f, 0.0894533321f}, {0.573655486f, -27.7490005f, -29.3890018f}},
+	{"models/v_assgr.mdl",	443, 19, {0.162909478f, 0.20604533f, 0.149736807f}, {-13.5270004f, -32.5649986f, -25.5790005f}},
+	{"models/scarabst.mdl",	422, 44, {0.144736469f, 0.278757334f, 0.274419039f}, {4.23912764f, -44.8660011f, -63.7249985f}},
+	{"models/spllbook.mdl",	438, 118, {0.155869484f, 0.233552173f, 0.194873005f}, {-1.07000065f, -35.0960007f, -45.0040016f}},
+	{"models/ravenstf.mdl",	313, 17, {0.108198516f, 0.111688167f, 0.0472470149f}, {-0.68200016f, -11.0930004f, -16.9400005f}},
+	{"models/warhamer.mdl",	302, 71, {0.276965886f, 0.351061106f, 0.340309471f}, {-23.6955738f, -53.6057663f, -56.9872208f}},
+	{"models/icestaff.mdl",	341, 50, {0.118155427f, 0.104185231f, 0.100589618f}, {1.83240438f, -6.88000011f, -30.3090019f}},
+	{"models/meteor.mdl",	244, 28, {0.265513867f, 0.14588511f, 0.145770013f}, {-36.1969986f, -22.2360001f, -36.0009995f}},
+	{"models/sucwp1.mdl",	332, 80, {0.136451736f, 0.19999218f, 0.159660012f}, {0.0f, -15.8290005f, -36.0629997f}},
+	{"models/sucwp2.mdl",	504, 190, {0.13626416f, 0.292004704f, 0.21978116f}, {0.0f, -35.4770012f, -47.9990005f}},
+	{"models/sucwp3.mdl",	500, 190, {0.142384142f, 0.315949321f, 0.221476808f}, {0.0f, -37.3260155f, -48.7746315f}},
+	{"models/sucwp4.mdl",	388, 92, {0.0726638064f, 0.172989443f, 0.155439615f}, {9.26463509f, -24.3519993f, -33.855999f}},
+};
+#define MZ_NUMMESHES	(int)(sizeof(mz_meshes) / sizeof(mz_meshes[0]))
+
+/* Is the mesh loaded as `model` the retail one its muzzle points were read
+ * off?  Exact float compares: both sides are the file's own bits. */
+static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
+				 const float scale[3], const float scale_origin[3])
+{
+	int	i, j;
+
+	for (i = 0; i < MZ_NUMMESHES; i++)
+	{
+		const mz_mesh_t	*m = &mz_meshes[i];
+		const char	*a = m->model, *b = model;
+
+		while (*a && *a == *b)
+			a++, b++;
+		if (*a || *b || m->numtris != numtris || m->numframes != numframes)
+			continue;
+		for (j = 0; j < 3; j++)
+			if (m->scale[j] != scale[j] || m->scale_origin[j] != scale_origin[j])
+				break;
+		if (j == 3)
+			return 1;
+	}
+	return 0;
+}
+
 /* What cl_muzzle.c knows about a new entity when it decides whether it is the
  * shot the gun in view just fired. */
 typedef struct
@@ -279,6 +348,7 @@ typedef struct
 	int	dead;		/* the view entity's health <= 0 */
 	int	gun_hidden;	/* no view model, r_drawviewmodel 0, ... */
 	int	has_point;	/* the view model has a muzzle entry */
+	int	foreign_mesh;	/* ... under a retail name, but not the retail mesh */
 	int	local;		/* sv.active and an entity: the owner can be read */
 	int	gone;		/* local: the server has already freed the edict */
 	int	owned;		/* local: the server edict's owner is the player */
@@ -302,6 +372,7 @@ typedef enum
 	MZ_R_DEAD,
 	MZ_R_NOGUN,
 	MZ_R_NOPOINT,
+	MZ_R_FOREIGN,
 	MZ_R_GONE,
 	MZ_R_NOTMINE,
 	MZ_R_STILL,
@@ -327,6 +398,7 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
 	"view entity is dead",
 	"view model not drawn",
 	"view model has no muzzle entry",
+	"view model is not the retail mesh",
 	"already freed on the server",
 	"server owner is not the player",
 	"not moving: a flash, not a shot",
@@ -376,6 +448,8 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 		return MZ_R_DEAD;
 	if (c->gun_hidden)
 		return MZ_R_NOGUN;
+	if (c->foreign_mesh)
+		return MZ_R_FOREIGN;
 	if (!c->has_point)
 		return MZ_R_NOPOINT;
 

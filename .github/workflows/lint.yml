@@ -197,6 +197,13 @@ jobs:
       - name: Application icons
         run: python3 tools/test_icons.py
 
+      # cl_muzzle uses a muzzle point only on the retail mesh it was read off
+      # (#567: SoT's own spllbook.mdl drew the mage's shots beside the hand),
+      # so every model in mz_points needs its fingerprint row.  The rows are
+      # held to the retail paks by `--check <basedir>`, which needs the data.
+      - name: cl_muzzle fingerprints cover every muzzle model
+        run: python3 tools/muzzle_fingerprints.py
+
       # ci.yml splits scripts/check-rust.sh across a job matrix.  A plan that
       # dropped an item would leave every shard green, so the partition is
       # checked here, where it fails in seconds rather than never.
