@@ -854,6 +854,7 @@ static void fixture_setup(void)
 #define HARNESS_MEMSIZE (16 * 1024 * 1024)
 
 static void *membase_keep;
+static int parms_testdata;	/* parms_init adds -testdata */
 
 static void parms_init(void)
 {
@@ -869,6 +870,8 @@ static void parms_init(void)
 	h_argv[n++] = base;
 	h_argv[n++] = (char *)"-userdir";
 	h_argv[n++] = user;
+	if (parms_testdata)
+		h_argv[n++] = (char *)"-testdata";
 	h_parms.basedir = base;
 	h_parms.userdir = user;
 	h_parms.argc = n;
@@ -1539,6 +1542,67 @@ static void old_demo_pk3_case(const char *tag, int members, int mutant)
 static void scenario_old_demo_pk3(void) { old_demo_pk3_case("old-demo", 701, 0); }
 static void scenario_old_demo_pk3_mutant(void) { old_demo_pk3_case("old-demo-mutant", 701, 1); }
 
+/* -testdata (tools/mk-synth-testgame.py): FS_Init accepts a data1 with no
+ * Raven pak only with the flag AND data1/hexenwail-testdata.txt starting with
+ * the magic line AND no pak recognised, and then grants nothing: gameflags
+ * stay 0.  Each half missing is the ordinary refusal, and with Raven data
+ * present the flag changes nothing.  marker: 0 none, 1 the magic, 2 a near
+ * miss.  pak: 0 none, 1 the whole demo pk3, 2 a mod pk3. */
+#define TESTDATA_MAGIC_LINE "HEXENWAIL SYNTHETIC TEST DATA 1\n"
+static void testdata_case(const char *tag, int flag, int marker, int pak)
+{
+	char p[512];
+	int want_ok = (flag && marker == 1 && pak == 0) || pak == 1;
+
+	snprintf(base, sizeof base, "%s/base-%s", root, tag);
+	mkdir(base, 0755);
+	path_join(p, sizeof p, base, "data1");
+	mkdir(p, 0755);
+	if (marker) {
+		FILE *f;
+		path_join(p, sizeof p, base, "data1/hexenwail-testdata.txt");
+		f = fopen(p, "wb");
+		fputs(marker == 1 ? TESTDATA_MAGIC_LINE "generated\n"
+				  : "HEXENWAIL SYNTHETIC TEST DATA 2\n", f);
+		fclose(f);
+	}
+	if (pak == 1) {
+		path_join(p, sizeof p, base, "data1/000-pak0.pk3");
+		write_demo_pk3(p, 797);
+	} else if (pak == 2) {
+		path_join(p, sizeof p, base, "data1/mod.pk3");
+		write_zip_variant(p, 0);
+	}
+
+	parms_testdata = flag;
+	err_armed = 1;
+	if (setjmp(err_env)) {
+		call("FS_Init refused");
+		check(!want_ok, "%s: FS_Init refused: %s", tag, err_buf);
+		check(strstr(err_buf, "Unable to find a proper Hexen II installation") != NULL,
+		      "%s: refused for the wrong reason: %s", tag, err_buf);
+		return;
+	}
+	parms_init();
+	FS_Init();
+	call("FS_Init returned");
+	rec_getters();
+	check(want_ok, "%s: FS_Init accepted it", tag);
+	if (pak == 1)
+		check((gameflags & GAME_DEMO) && !(gameflags & (GAME_MODIFIED | GAME_REGISTERED0)),
+		      "%s: gameflags 0x%x, wanted GAME_DEMO alone", tag, (unsigned)gameflags);
+	else
+		check(gameflags == 0, "%s: test data granted gameflags 0x%x", tag,
+		      (unsigned)gameflags);
+}
+
+static void scenario_testdata(void) { testdata_case("testdata", 1, 1, 0); }
+static void scenario_testdata_noflag(void) { testdata_case("testdata-noflag", 0, 1, 0); }
+static void scenario_testdata_nomarker(void) { testdata_case("testdata-nomarker", 1, 0, 0); }
+static void scenario_testdata_badmagic(void) { testdata_case("testdata-badmagic", 1, 2, 0); }
+static void scenario_testdata_mod(void) { testdata_case("testdata-mod", 1, 1, 2); }
+static void scenario_testdata_demo(void) { testdata_case("testdata-demo", 1, 1, 1); }
+
 /*----------------------------------------------------------------------------
  * case runner
  *--------------------------------------------------------------------------*/
@@ -1661,6 +1725,18 @@ int main(int argc, char **argv)
 		run_case("old-demo-pk3", scenario_old_demo_pk3);
 	if (!only || !strcmp(only, "old-demo-pk3-mutant"))
 		run_case("old-demo-pk3-mutant", scenario_old_demo_pk3_mutant);
+	if (!only || !strcmp(only, "testdata"))
+		run_case("testdata", scenario_testdata);
+	if (!only || !strcmp(only, "testdata-noflag"))
+		run_case("testdata-noflag", scenario_testdata_noflag);
+	if (!only || !strcmp(only, "testdata-nomarker"))
+		run_case("testdata-nomarker", scenario_testdata_nomarker);
+	if (!only || !strcmp(only, "testdata-badmagic"))
+		run_case("testdata-badmagic", scenario_testdata_badmagic);
+	if (!only || !strcmp(only, "testdata-mod"))
+		run_case("testdata-mod", scenario_testdata_mod);
+	if (!only || !strcmp(only, "testdata-demo"))
+		run_case("testdata-demo", scenario_testdata_demo);
 
 	rec_int(0xF1A1);
 	rec_int(checks);

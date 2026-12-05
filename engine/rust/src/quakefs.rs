@@ -4054,6 +4054,46 @@ const ENABLE_OLD_DEMO: c_int = 0;
 /// `PROTOCOL_RAVEN_111` from engine/hexen2/protocol.h:29.
 const PROTOCOL_RAVEN_111: c_int = 18;
 
+/// `FS_TestDataOptIn` -- `-testdata`: run on synthetic, project-generated
+/// content (tools/mk-synth-testgame.py) so CI can exercise the renderer with
+/// no Raven data anywhere (uhexen2-3vmk).  Needs the flag AND
+/// basedir/data1/hexenwail-testdata.txt starting with the magic line AND no
+/// Raven pak recognised at all, so no real install reaches it.  It grants
+/// nothing else: not registered, not demo, not -game.  Absent from the
+/// browser build, as the C's `#if !defined(__EMSCRIPTEN__)` arm is.
+#[cfg(not(target_os = "emscripten"))]
+unsafe fn fs_test_data_opt_in() -> bool {
+    const MAGIC: &[u8] = b"HEXENWAIL SYNTHETIC TEST DATA 1\n";
+    let mut path = [0 as c_char; MAX_OSPATH];
+    let mut head = [0u8; MAGIC.len()];
+    let mut err: c_int = 0;
+
+    if COM_CheckParm(c"-testdata".as_ptr()) == 0 || gameflags != 0 {
+        return false;
+    }
+    FS_MakePath_BUF(
+        MAKEPATH_BASEDIR,
+        &mut err,
+        path.as_mut_ptr(),
+        MAX_OSPATH,
+        c"data1/hexenwail-testdata.txt".as_ptr(),
+    );
+    if err != 0 {
+        return false;
+    }
+    let f = fs_fopen(path.as_ptr(), c"rb".as_ptr());
+    if f.is_null() {
+        return false;
+    }
+    let got = fread(head.as_mut_ptr().cast::<c_void>(), 1, head.len(), f);
+    fclose(f);
+    got == head.len() && head == *MAGIC
+}
+#[cfg(target_os = "emscripten")]
+unsafe fn fs_test_data_opt_in() -> bool {
+    false
+}
+
 /// `FS_Init` -- the whole search path, in the C's order, because that order is
 /// what gives the paths their meaning: data1 and its paks, then the checks
 /// that decide whether this is a real installation at all, then the mission
@@ -4153,6 +4193,11 @@ pub unsafe extern "C" fn FS_Init() {
         );
     } else if (gameflags & (GAME_DEMO | GAME_OLD_DEMO)) != 0 {
         CON_Printf(PRINT_TERMONLY, c"Playing the demo version.\n".as_ptr());
+    } else if fs_test_data_opt_in() {
+        CON_Printf(
+            PRINT_TERMONLY,
+            c"*** TEST DATA MODE: synthetic content, not Hexen II (-testdata) ***\n".as_ptr(),
+        );
     } else {
         // No proper Raven data.  The Windows and Unix forms differ only in how
         // they name the fetch helper; the browser form names the launcher's
