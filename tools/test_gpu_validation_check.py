@@ -14,7 +14,8 @@ summary's counts and the exit status for the default baseline, a raised
 baseline, the allowlist, bad knob values and an error line; and for --synth
 (SYNTH_BASEDIR, no generator run) that -testdata is passed and that a synth
 config fails on each unhealthy line of the engine's own renderer_status and
-gpu_unrouted reports, on a placeholder model, a Host_Error or a missing map.
+gpu_unrouted reports, on a placeholder model, a Host_Error or a missing map;
+and that a hardware (nvidia) ICD is refused unless GPU_VALIDATION_HARDWARE=1.
 
   python3 tools/test_gpu_validation_check.py [script]
 
@@ -163,8 +164,31 @@ with tempfile.TemporaryDirectory(prefix="gpu-validation-test.") as d:
     # the retail configs never ask for -testdata, so no banner is wanted
     case(tmp, "retail config, no banner wanted", CLEAN, {}, 0, ("0", "0", "0"))
 
+    # a hardware ICD only with GPU_VALIDATION_HARDWARE=1, so CI stays on lavapipe
+    nv = tmp / "nvidia_icd.json"
+    nv.write_text("{}\n")
+    case(tmp, "nvidia ICD refused by default", CLEAN, {"VK_ICD_FILENAMES": str(nv)}, 2,
+         want_text=["refusing a hardware ICD", "GPU_VALIDATION_HARDWARE=1 allows it"])
+    case(tmp, "nvidia ICD refused with the opt-in at 0", CLEAN,
+         {"VK_ICD_FILENAMES": str(nv), "GPU_VALIDATION_HARDWARE": "0"}, 2, want_text=["refusing a hardware ICD"])
+    case(tmp, "nvidia ICD accepted with the opt-in", CLEAN,
+         {"VK_ICD_FILENAMES": str(nv), "GPU_VALIDATION_HARDWARE": "1"}, 0, ("0", "0", "0"),
+         [f"ICD {nv}"])
+    case(tmp, "nvidia ICD, opt-in still fails an error", CLEAN + ERROR,
+         {"VK_ICD_FILENAMES": str(nv), "GPU_VALIDATION_HARDWARE": "1"}, 1, ("1", "0", "0"))
+    case(tmp, "lavapipe ICD unaffected by the opt-in", CLEAN, {"GPU_VALIDATION_HARDWARE": "1"}, 0,
+         ("0", "0", "0"), ["lvp_icd.x86_64.json"])
+    case(tmp, "bad hardware value", CLEAN, {"VK_ICD_FILENAMES": str(nv), "GPU_VALIDATION_HARDWARE": "yes"}, 2)
+    # no VK_ICD_FILENAMES: the opt-in picks the NixOS NVIDIA ICD, which this
+    # box may or may not have, so pin the path it names, not the exit status
+    NIXOS_NV = "/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json"
+    rc, _, out = run(tmp, CLEAN, {"VK_ICD_FILENAMES": "", "GPU_VALIDATION_HARDWARE": "1"})
+    if NIXOS_NV not in out or rc not in (0, 2) or "refusing" in out:
+        fail.append(f"opt-in default ICD: exit {rc}, want {NIXOS_NV} named and not refused\n{out}")
+
     header = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)
-    for knob in ("GPU_VALIDATION_MAX_WARNINGS", "GPU_VALIDATION_WARN_ALLOW", "SYNTH_BASEDIR", "--synth"):
+    for knob in ("GPU_VALIDATION_MAX_WARNINGS", "GPU_VALIDATION_WARN_ALLOW", "GPU_VALIDATION_HARDWARE",
+                 "SYNTH_BASEDIR", "--synth"):
         if knob not in header.stdout:
             fail.append(f"usage header does not document {knob}")
 
@@ -173,4 +197,5 @@ if fail:
     sys.exit(1)
 print("ok: gpu-validation-check.sh counts warnings per config, fails above "
       "GPU_VALIDATION_MAX_WARNINGS (default 0), skips GPU_VALIDATION_WARN_ALLOW matches, "
-      "and holds --synth configs to the engine's own health reports")
+      "holds --synth configs to the engine's own health reports, and refuses a hardware ICD "
+      "without GPU_VALIDATION_HARDWARE=1")
