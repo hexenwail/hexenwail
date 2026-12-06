@@ -637,21 +637,30 @@ void CL_BaseMove (usercmd_t *cmd)
 }
 
 
-int CL_GetButtonBits (void)
+/* edges, if not NULL, gets the bits a press since the last call set: the
+ * state bit cleared here, which a caller that may not send this sample has
+ * to keep itself (HWCL_SendCmd, GitHub #659). */
+int CL_GetButtonBits (int *edges)
 {
-	int bits = 0;
+	int bits = 0, e = 0;
 
 	if (in_attack.state & 3)
 	{
 		bits |= 1;
 		CL_Muzzle_Attack ();
 	}
+	if (in_attack.state & 2)
+		e |= 1;
 	in_attack.state &= ~2;
 	if (in_jump.state & 3)
 		bits |= 2;
+	if (in_jump.state & 2)
+		e |= 2;
 	in_jump.state &= ~2;
 	if (in_crouch.state & 1)
 		bits |= 4;
+	if (edges)
+		*edges = e;
 	return bits;
 }
 
@@ -695,7 +704,7 @@ void CL_SendMove (const usercmd_t *cmd)
 	MSG_WriteShort (&buf, cmd->upmove);
 
 // send button bits
-	bits = CL_GetButtonBits ();
+	bits = CL_GetButtonBits (NULL);
 	MSG_WriteByte (&buf, bits);
 	MSG_WriteByte (&buf, CL_GetImpulse ());
 
