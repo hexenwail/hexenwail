@@ -356,6 +356,10 @@ jobs:
       # simulated session and pins its wiring in cl_hw.c and host.c.
       - name: HexenWorld prediction replay
         run: python3 tools/test_hw_predict_replay.py
+      # An impulse sampled on a choked tick is held until a move packet
+      # carries it, once (#570).
+      - name: HexenWorld impulse hold
+        run: python3 tools/test_hw_impulse_hold.py
 
       # r_oit 2: moment-based OIT (#87).
       - name: Moment-based OIT
