@@ -294,6 +294,8 @@ static cvar_t hw_predict_trace = {"hw_predict_trace", "0", CVAR_NONE};
 
 static hwcl_usercmd_t hwcl_cmd_history[3];
 static qboolean hwcl_have_cmd_history;
+/* An impulse waiting for a move packet to carry it: see HWCL_SendCmd. */
+static int hwcl_held_impulse;
 static qboolean hwcl_pmove_ready;
 static int hwcl_pmove_oldbuttons;
 static qboolean hwcl_predicted_valid;
@@ -658,6 +660,7 @@ static void HWCL_ParseServerData (void)
 	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
 	/* A new level: no command in the ring was run against this map. */
 	HWCL_PredReset (&hwcl_pred);
+	hwcl_held_impulse = 0;
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = playernum & 127;
@@ -844,6 +847,7 @@ static void HWCL_Changing (void)
 	cls.signon = 0;
 	cl.worldmodel = NULL;
 	HWCL_PredReset (&hwcl_pred);
+	hwcl_held_impulse = 0;
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
 	Con_Printf ("\nChanging map...\n");
 }
@@ -2668,6 +2672,12 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
 		return;
+	/* CL_GetImpulse has already cleared in_impulse, so an impulse sampled on
+	 * a tick the netchan chokes would be lost: hold it until a packet
+	 * carrying it leaves (GitHub #570).  A newer impulse replaces it, as two
+	 * in one frame always did. */
+	if (impulse)
+		hwcl_held_impulse = impulse;
 	if (!HWNetchan_CanPacket (&hwcl_netchan))
 	{
 		HWCL_PredChoke (&hwcl_pred);
@@ -2680,7 +2690,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	current.sidemove = (int)cmd->sidemove;
 	current.upmove = (int)cmd->upmove;
 	current.buttons = buttons;
-	current.impulse = impulse;
+	current.impulse = hwcl_held_impulse;
 	current.lightlevel = cmd->lightlevel;
 	current.msec = HWCL_FrameMsec (host_frametime);
 
@@ -2719,6 +2729,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 
 		HWCL_PredWireCmd (&current, &sent);
 		HWCL_PredRecord (&hwcl_pred, sequence, &sent);
+		hwcl_held_impulse = 0;
 	}
 
 	for (i = 0; i < 2; i++)
@@ -2740,6 +2751,7 @@ void HWCL_Disconnect (void)
 	hwcl_predicted_valid = false;
 	hwcl_pred_replay_ok = false;
 	HWCL_PredReset (&hwcl_pred);
+	hwcl_held_impulse = 0;
 	hwcl_local_movetype = MOVETYPE_WALK;
 	hwcl_local_hasted = 1.0f;
 	hwcl_local_dead = false;
