@@ -41,9 +41,10 @@
 //
 // The wire format is the contract: a message header of {sequence | reliable
 // bit, acknowledge | reliable-ack bit}, the reliable part always first, the
-// unreliable part only if it fits, and a reliable message resent when the peer
-// acknowledges a later sequence without the matching reliable bit.  The #if 0
-// block in the C (a rate-estimation experiment) is dead and is not ported.
+// unreliable part only if it fits (Transmit says whether it did), and a
+// reliable message resent when the peer acknowledges a later sequence without
+// the matching reliable bit.  The #if 0 block in the C (a rate-estimation
+// experiment) is dead and is not ported.
 
 const _: () = ();
 
@@ -403,13 +404,16 @@ mod imp {
 
     /// `Netchan_Transmit` -- sends an unreliable message and handles the
     /// retransmission of the reliable one.  A zero length still generates a
-    /// packet and deals with the reliable queue.
+    /// packet and deals with the reliable queue.  Returns 0 (qboolean false)
+    /// when the unreliable message did not go out: the channel overflowed and
+    /// sent nothing, or the reliable part left no room for it, in which case
+    /// the outgoing sequence still advanced.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Transmit(
         chan: *mut NetChanC,
         length: c_int,
         data: *mut u8,
-    ) {
+    ) -> c_int {
         let mut send_buf = [0u8; HWNET_MAX_MSGLEN + PACKET_HEADER];
         let mut senddata = core::mem::MaybeUninit::<SizeBufC>::zeroed().assume_init();
         let mut send_reliable: bool;
@@ -424,7 +428,7 @@ mod imp {
                 c"%s:Outgoing message overflow\n".as_ptr(),
                 HWNET_AdrToString(&(*chan).remote_address),
             );
-            return;
+            return 0;
         }
 
         // if the remote side dropped the last reliable message, resend it
@@ -473,7 +477,8 @@ mod imp {
         }
 
         // add the unreliable part if space is available
-        if senddata.maxsize - senddata.cursize >= length {
+        let sent_unreliable = senddata.maxsize - senddata.cursize >= length;
+        if sent_unreliable {
             SZ_Write(&mut senddata, data.cast::<c_void>(), length);
         }
 
@@ -508,6 +513,8 @@ mod imp {
                 senddata.cursize,
             );
         }
+
+        sent_unreliable as c_int
     }
 
     /// `Netchan_Process` -- called when the current net_message is from the

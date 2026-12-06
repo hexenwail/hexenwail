@@ -128,16 +128,16 @@ extern void HWNetchan_Init (void);
 extern void HWNetchan_Setup (netchan_t *chan, const netadr_t *adr);
 extern qboolean HWNetchan_CanPacket (const netchan_t *chan);
 extern qboolean HWNetchan_CanReliable (const netchan_t *chan);
-extern void HWNetchan_Transmit (netchan_t *chan, int length, byte *data);
+extern qboolean HWNetchan_Transmit (netchan_t *chan, int length, byte *data);
 extern qboolean HWNetchan_Process (netchan_t *chan);
 
 void Netchan_Init (void) { HWNetchan_Init (); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { HWNetchan_Setup (chan, adr); }
 qboolean Netchan_CanPacket (const netchan_t *chan) { return HWNetchan_CanPacket (chan); }
 qboolean Netchan_CanReliable (const netchan_t *chan) { return HWNetchan_CanReliable (chan); }
-void Netchan_Transmit (netchan_t *chan, int length, byte *data)
+qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data)
 {
-	HWNetchan_Transmit (chan, length, data);
+	return HWNetchan_Transmit (chan, length, data);
 }
 qboolean Netchan_Process (netchan_t *chan) { return HWNetchan_Process (chan); }
 
