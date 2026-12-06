@@ -349,6 +349,10 @@ jobs:
       # hwsv falls back to the hwprogs.dat shipped beside it (#37).
       - name: hwsv bundled gamecode fallback
         run: python3 tools/test_hwsv_bundled_progs.py
+      # Once signed on the HexenWorld client sends moves only, so hwsv's
+      # lost-move recovery (net_drop counts packets) counts moves (#652).
+      - name: HexenWorld lost-move recovery
+        run: python3 tools/test_hw_keepalive_recovery.py
 
       # HexenWorld prediction replays every command the server has not
       # acknowledged, from the acknowledged record, every frame, and blends

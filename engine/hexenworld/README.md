@@ -40,6 +40,11 @@ The client completes the connection handshake through spawn and begin for
 protocols 24/25/26/100. Gameplay state, assets and presentation messages are
 not yet routed into the Hexenwail client.
 
+Before signon the client sends an empty netchan packet every frame to carry
+the handshake. Once signed on it sends a move every tick and nothing else, so
+hwsv's lost-move recovery, which counts lost packets, counts lost moves (#652).
+`tools/test_hw_keepalive_recovery.py` is its CI gate.
+
 ## Client movement prediction
 
 The client predicts its own movement with `engine/hexenworld/shared/pmove.c`,
