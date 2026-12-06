@@ -1496,6 +1496,48 @@ static int VID_ModeForSize (int width, int height)
 
 /*
 =================
+VID_RequestSize
+VID_WriteSizeCvars
+
+vid_width / vid_height (vid_config_glx / gly) are the windowed request, and
+the size an exclusive fullscreen asks the display for.  A fullscreen window's
+drawable is the desktop (borderless, or exclusive with no matching display
+mode), so writing the drawable back while fullscreen put the desktop size into
+the request: the next `vid_fullscreen 0; vid_restart`, and config.cfg, then
+came back desktop-sized rather than at the windowed size (GitHub #645).  So
+the drawable is adopted only while windowed, where it is what the window got;
+fullscreen keeps the running mode's size.
+=================
+*/
+static void VID_RequestSize (qboolean fullscreen, int drawable_w, int drawable_h,
+			     int mode_w, int mode_h, int *out_w, int *out_h)
+{
+	if (fullscreen)
+	{
+		*out_w = mode_w;
+		*out_h = mode_h;
+	}
+	else
+	{
+		*out_w = drawable_w;
+		*out_h = drawable_h;
+	}
+}
+
+static void VID_WriteSizeCvars (void)
+{
+	int	w, h;
+
+	VID_RequestSize ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0,
+			 WRWidth, WRHeight,
+			 modelist[vid_modenum].width, modelist[vid_modenum].height,
+			 &w, &h);
+	Cvar_SetValueQuick (&vid_config_glx, w);
+	Cvar_SetValueQuick (&vid_config_gly, h);
+}
+
+/*
+=================
 VID_SyncCvars
 
 Put the mode cvars back in line with the mode that is actually running, so a
@@ -1511,8 +1553,7 @@ static void VID_SyncCvars (void)
 		return;
 
 	vid_internal_change = true;
-	Cvar_SetValueQuick (&vid_config_glx, WRWidth);
-	Cvar_SetValueQuick (&vid_config_gly, WRHeight);
+	VID_WriteSizeCvars ();
 	/* Written as vid_fullscreen rather than vid_config_fscr so the mirror
 	 * decides borderless-vs-exclusive from the stored preference: whether we
 	 * are fullscreen is a fact about the window, but which KIND to use next
@@ -1693,8 +1734,7 @@ static void VID_AdoptWindowSize (int modenum)
 	// set vid_modenum properly and adjust other vars
 	vid_modenum = modenum;
 	modestate = (is_fullscreen) ? MS_FULLDIB : MS_WINDOWED;
-	Cvar_SetValueQuick (&vid_config_glx, WRWidth);
-	Cvar_SetValueQuick (&vid_config_gly, WRHeight);
+	VID_WriteSizeCvars ();
 	if (!is_fullscreen && vid_config_fscr.integer != 0)
 		Cvar_SetValueQuick (&vid_config_fscr, 0);
 	/* Report the rate we ended up on, not the one that was asked for.  The
@@ -2918,9 +2958,9 @@ would fix it from is on that same screen.
 
 The four values are captured BEFORE the restart, not read back after it.
 VID_SetMode rewrites vid_config_fscr itself when SDL declines the fullscreen it
-was asked for, and it writes the achieved drawable size over vid_config_glx and
-vid_config_gly -- so after the restart there is nothing left that says what the
-player had.  vid_mode goes with them because the size cvars alone would not
+was asked for, and a windowed one writes the achieved drawable size over
+vid_config_glx and vid_config_gly -- so after the restart there is nothing
+left that says what the player had.  vid_mode goes with them because the size cvars alone would not
 distinguish two entries of the same size.
 
 SCR_ModalMessage's timeout is what makes this worth having over vid_restart:
@@ -3666,8 +3706,7 @@ void VID_ToggleFullscreen (void)
 		vid.width = vid.conwidth = WRWidth;
 		vid.height = vid.conheight = WRHeight;
 		VID_RecalcInterfaceSize ();
-		Cvar_SetValueQuick (&vid_config_glx, WRWidth);
-		Cvar_SetValueQuick (&vid_config_gly, WRHeight);
+		VID_WriteSizeCvars ();
 		Cvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);
 		modestate = (vid_menu_fs > 0) ? MS_FULLDIB : MS_WINDOWED;
 		vid.recalc_refdef = 1;
