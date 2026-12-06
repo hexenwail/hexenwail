@@ -43,7 +43,10 @@ not yet routed into the Hexenwail client.
 Before signon the client sends an empty netchan packet every frame to carry
 the handshake. Once signed on it sends a move every tick and nothing else, so
 hwsv's lost-move recovery, which counts lost packets, counts lost moves (#652).
-`tools/test_hw_keepalive_recovery.py` is its CI gate.
+`tools/test_hw_keepalive_recovery.py` is its CI gate. A reliable message too
+large to leave room for the move sends without it, and the netchan's
+`Transmit` reports that, so the client does not count the move as sent
+(`tools/test_hw_transmit_payload.py`).
 
 ## Client movement prediction
 

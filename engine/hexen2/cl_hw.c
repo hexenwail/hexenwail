@@ -2739,10 +2739,11 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	HWCL_WriteUsercmd (&buf, &oldcmd, false);
 	HWCL_WriteUsercmd (&buf, &current, true);
 	sequence = hwcl_netchan.outgoing_sequence;
-	HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data);
 	/* Only a command that left is one the server will run, and it runs
-	 * what MSG_ReadUsercmd decodes, not what we had. */
-	if (hwcl_netchan.outgoing_sequence != sequence)
+	 * what MSG_ReadUsercmd decodes, not what we had.  A reliable message
+	 * that fills the packet leaves the move out but still spends the
+	 * sequence (GitHub #652): for the ring that tick was choked. */
+	if (HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data))
 	{
 		hwcl_usercmd_t sent;
 
@@ -2750,6 +2751,8 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 		HWCL_PredRecord (&hwcl_pred, sequence, &sent);
 		hwcl_held_impulse = 0;
 	}
+	else
+		HWCL_PredChoke (&hwcl_pred);
 
 	for (i = 0; i < 2; i++)
 		hwcl_cmd_history[i] = hwcl_cmd_history[i + 1];

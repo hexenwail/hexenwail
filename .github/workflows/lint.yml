@@ -357,6 +357,10 @@ jobs:
       # teleport lock; compiles the real pmove.c for both sides (#652).
       - name: HexenWorld pmove carry-over
         run: python3 tools/test_hw_pmove_carry.py
+      # HWNetchan_Transmit says when a reliable message crowded the move out,
+      # and HWCL_SendCmd then does not record it as sent (#652).
+      - name: HexenWorld crowded-out move
+        run: python3 tools/test_hw_transmit_payload.py
 
       # HexenWorld prediction replays every command the server has not
       # acknowledged, from the acknowledged record, every frame, and blends
