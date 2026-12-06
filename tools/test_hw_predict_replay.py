@@ -696,8 +696,8 @@ def source_checks(clhw, inc, host, svuser, msgio):
         if "HWCL_PredAck" not in ppi or "playernum == hwcl_playernum" not in ppi:
             errs.append("HWCL_ParsePlayerInfo must ack only the local player's record")
         send = function_body(clhw, "HWCL_SendCmd")
-        if not re.search(r"sequence = hwcl_netchan\.outgoing_sequence;\n\tHWNetchan_Transmit \(&hwcl_netchan, buf\.cursize, buf\.data\);"
-                         r"\n(?:\t/\*.*\n(?:\t \*.*\n)*)?\tif \(hwcl_netchan\.outgoing_sequence != sequence\)\n\t\{\n"
+        if not re.search(r"sequence = hwcl_netchan\.outgoing_sequence;\n(?:\t/\*.*\n(?:\t \*.*\n)*)?"
+                         r"\tif \(HWNetchan_Transmit \(&hwcl_netchan, buf\.cursize, buf\.data\)\)\n\t\{\n"
                          r"\t\thwcl_usercmd_t sent;\n\n\t\tHWCL_PredWireCmd \(&current, &sent\);\n"
                          r"\t\tHWCL_PredRecord \(&hwcl_pred, sequence, &sent\);", send):
             errs.append("HWCL_SendCmd must record the command as the server decodes it, under the sequence it was "

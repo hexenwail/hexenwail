@@ -194,10 +194,16 @@ tries to send an unreliable message to a connection, and handles the
 transmition / retransmition of the reliable messages.
 
 A 0 length will still generate a packet and deal with the reliable messages.
+
+Returns false when the unreliable message did not go out: the channel had
+overflowed and sent nothing, or the reliable part left no room for it.  The
+outgoing sequence advances in the second case, so a caller that keys anything
+on the sequence must ask.
 ================
 */
-void Netchan_Transmit (netchan_t *chan, int length, byte *data)
+qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data)
 {
+	qboolean	sent_unreliable;
 	sizebuf_t	senddata;
 	byte		send_buf[HWNET_MAX_MSGLEN + PACKET_HEADER];
 	qboolean	send_reliable;
@@ -209,7 +215,7 @@ void Netchan_Transmit (netchan_t *chan, int length, byte *data)
 	{
 		chan->fatal_error = true;
 		Con_Printf ("%s:Outgoing message overflow\n", NET_AdrToString (&chan->remote_address));
-		return;
+		return false;
 	}
 
 // if the remote side dropped the last reliable message, resend it
@@ -248,7 +254,8 @@ void Netchan_Transmit (netchan_t *chan, int length, byte *data)
 	}
 
 // add the unreliable part if space is available
-	if (senddata.maxsize - senddata.cursize >= length)
+	sent_unreliable = (senddata.maxsize - senddata.cursize >= length);
+	if (sent_unreliable)
 		SZ_Write (&senddata, data, length);
 
 // send the datagram
@@ -273,6 +280,8 @@ void Netchan_Transmit (netchan_t *chan, int length, byte *data)
 				chan->incoming_reliable_sequence,
 				senddata.cursize);
 	}
+
+	return sent_unreliable;
 }
 
 

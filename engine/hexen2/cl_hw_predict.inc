@@ -13,9 +13,10 @@
  * is the state after every command sent in a packet numbered <= that ack.
  * The ring is keyed on the outgoing sequence each command went out with.
  *
- * Commands are kept in send order, not indexed by sequence: HWCL_Frame also
- * sends empty keepalive/reliable packets, so sequence numbers advance faster
- * than commands and a sequence-indexed ring would alias.
+ * Commands are kept in send order, not indexed by sequence: not every packet
+ * carries one (HWCL_Frame's empty packets before signon, HWCL_Disconnect's
+ * "drop", a move a reliable message crowded out), so a sequence-indexed ring
+ * would alias.
  *
  * The replay runs a round trip of commands, so it must collide with what the
  * server collides with: HWCL_PredSelectSolids picks the doors, plats, trains
@@ -36,6 +37,7 @@
 #define HWCL_PRED_BAD_STREAK	3	/* that many in a row and the replay stands down */
 #define HWCL_PRED_CLAMP_TIME	0.5	/* seconds of single step after that */
 #define HWCL_PRED_REACH		256.0f	/* AddLinksToPmove's box around the player */
+#define HWCL_PRED_TELEPORT_HOLD	2.0	/* s; Raven's client: cl.v.teleport_time = realtime + 2 */
 
 typedef struct
 {
@@ -46,6 +48,11 @@ typedef struct
 	 * it, so the seed comes from what our own replay produced for the
 	 * acknowledged command. */
 	int		oldbuttons;
+	/* A water jump's timer.  hwsv keeps it between commands (pmove's own
+	 * state, never sent), so the seed comes from our replay as oldbuttons'
+	 * does; PlayerMove zeroes it on landing or once falling, so a wrong seed
+	 * lasts one jump. */
+	float		waterjumptime;
 } hwcl_pred_state_t;
 
 /* PlayerMove inputs the server owns.  These are taken from the newest
@@ -58,6 +65,9 @@ typedef struct
 	qboolean	spectator;
 	int		movetype;
 	float		hasted;
+	/* The server's .teleport_time is still ahead, so PM_AirMove ignores
+	 * the move keys.  See cl_hw.c's HWCL_ParseInventoryUpdate. */
+	qboolean	teleported;
 } hwcl_pred_flags_t;
 
 typedef struct
@@ -189,6 +199,7 @@ static qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		p->error_valid = true;
 		p->ack_state.oldbuttons = last->after.oldbuttons;
 		p->ack_state.onground = last->after.onground;
+		p->ack_state.waterjumptime = last->after.waterjumptime;
 		/* Settled: the server may send several states acking the same
 		 * command, and each must count only what moved since this one. */
 		VectorCopy (origin, last->after.origin);
@@ -206,12 +217,17 @@ static qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 				VectorSubtract (c->after.origin, p->error, c->after.origin);
 		}
 	}
-	else if (last)
-		/* Never predicted (the first ack after a reset): a held jump in
-		 * the acknowledged command means the server's oldbuttons has it. */
-		p->ack_state.oldbuttons = last->cmd.buttons & 2;
 	else
-		p->ack_state.oldbuttons = oldbuttons;
+	{
+		if (last)
+			/* Never predicted (the first ack after a reset): a held jump
+			 * in the acknowledged command means the server's oldbuttons
+			 * has it. */
+			p->ack_state.oldbuttons = last->cmd.buttons & 2;
+		else
+			p->ack_state.oldbuttons = oldbuttons;
+		p->ack_state.waterjumptime = 0;
+	}
 
 	if (p->error_valid)
 	{
