@@ -89,6 +89,7 @@ static hwcl_predict_t hwcl_pred;
 static hwcl_usercmd_t hwcl_cmd_history[3];
 static qboolean hwcl_have_cmd_history;
 static int hwcl_held_impulse;
+static int hwcl_held_buttons;
 
 static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* HWNetchan_Transmit refuses (overflow) */
@@ -160,7 +161,7 @@ static void tick (int impulse)
 
 	memset (&c, 0, sizeof(c));
 	c.forwardmove = 200;
-	HWCL_SendCmd (&c, 0, impulse);
+	HWCL_SendCmd (&c, 0, 0, impulse);
 }
 
 /* What the server runs from the packets that left, none lost: the current
@@ -332,7 +333,7 @@ def source_checks(clhw, clmain):
         send = function_body(clmain, "CL_SendCmd")
         if send.count("CL_GetImpulse ()") != 1 or "impulse = CL_GetImpulse ();" not in send:
             errs.append("CL_SendCmd must sample the impulse exactly once")
-        if "HWCL_SendCmd (&cmd, buttons, impulse);" not in send:
+        if "HWCL_SendCmd (&cmd, buttons, edges, impulse);" not in send:
             errs.append("CL_SendCmd must hand the sampled impulse to HWCL_SendCmd")
     except ValueError as e:
         errs.append(str(e))
@@ -368,7 +369,7 @@ def check(cc, clhw, clmain, inc, td):
 
 HOLD = "\tif (impulse)\n\t\thwcl_held_impulse = impulse;\n"
 CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
-CLEAR = "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t\thwcl_held_impulse = 0;\n\t}\n"
+CLEAR = "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t\thwcl_held_impulse = 0;\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
@@ -378,12 +379,13 @@ MUTANTS = [
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),
     ("cleared even when the netchan refused the packet", "clhw",
-     CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t}\n\thwcl_held_impulse = 0;\n", 1),
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
+     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t}\n\n", 1),
     ("cleared when the sequence moved, though the move was crowded out (#652)", "clhw",
      "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
      "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n\n", 1),
     ("never cleared after a send", "clhw",
-     CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t}\n", 1),
+     CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n", 1),
     ("a tick sampling 0 overwrites the held impulse", "clhw",
      HOLD, "\thwcl_held_impulse = impulse;\n", 1),
     ("held while not connected", "clhw",
@@ -392,16 +394,16 @@ MUTANTS = [
     ("the backup command keeps the impulse", "clhw",
      "\toldcmd.impulse = 0;\n", "", 1),
     ("HWCL_Disconnect keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_local_movetype",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_local_movetype", 1),
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_local_movetype",
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_local_movetype", 1),
     ("HWCL_Changing keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\tcls.state = ca_connected;",
-     "\tHWCL_PredReset (&hwcl_pred);\n\tcls.state = ca_connected;", 1),
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;",
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", 1),
     ("HWCL_ParseServerData keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_model_count = 1;",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_model_count = 1;", 1),
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;",
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", 1),
     ("CL_SendCmd samples the impulse twice", "clmain",
-     "\t\tHWCL_SendCmd (&cmd, buttons, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, CL_GetImpulse ());", 1),
+     "\t\tHWCL_SendCmd (&cmd, buttons, edges, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, edges, CL_GetImpulse ());", 1),
 ]
 
 CONTROLS = [

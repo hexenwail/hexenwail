@@ -372,6 +372,10 @@ jobs:
       # carries it, once (#570).
       - name: HexenWorld impulse hold
         run: python3 tools/test_hw_impulse_hold.py
+      # So is an attack or jump press: a tap inside a choked window reaches
+      # the server once, the held key's level is not held over (#659).
+      - name: HexenWorld tap hold
+        run: python3 tools/test_hw_tap_hold.py
 
       # r_oit 2: moment-based OIT (#87).
       - name: Moment-based OIT
