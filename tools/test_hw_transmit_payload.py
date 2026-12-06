@@ -84,6 +84,7 @@ static int HWCL_FrameMsec (double s) { return (int)(s * 1000 + 0.5); }
 static qboolean hwcl_have_cmd_history;
 static hwcl_usercmd_t hwcl_cmd_history[3];
 static hwcl_predict_t hwcl_pred;
+static int hwcl_held_impulse;
 
 /* the netchan: per tick, 'o' sends, 'x' crowds the move out, 'c' chokes */
 typedef struct { int outgoing_sequence; } netchan_t;
