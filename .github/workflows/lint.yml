@@ -426,6 +426,13 @@ jobs:
       - name: Offscreen driver windowed
         run: python3 tools/test_offscreen_windowed.py
 
+      # vid_width / vid_height stay the windowed request while fullscreen,
+      # so leaving borderless comes back at the windowed size, not the
+      # desktop's (GitHub #645).  The bookkeeping runs against a model of
+      # the window, and planted bugs must fail.
+      - name: Windowed size survives fullscreen
+        run: python3 tools/test_windowed_size.py
+
       # A brush entity's abslight is lit like a lightmap sample of it, as
       # the software renderer does (GitHub #326, the dark pillars).
       - name: Brush abslight scale

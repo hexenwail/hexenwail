@@ -45,10 +45,10 @@
 #   10     vid_fullscreen 1 at 640x480: under openbox, fills the 800x600
 #          screen; on bare Xvfb it stays 640x480 (no WM to honour
 #          _NET_WM_STATE_FULLSCREEN), and equals 09
-#   11     vid_fullscreen 0: windowed.  Under openbox at 800x600, not
-#          640x480, on GL as well: adopting the fullscreen window's size
-#          writes it into vid_config_glx, which mirrors into vid_width, so
-#          the windowed request is lost (vid bookkeeping, not the swapchain)
+#   11     vid_fullscreen 0: windowed at 640x480 again.  The fullscreen
+#          window's size is not adopted into vid_width while fullscreen, so
+#          the windowed request survives (GitHub #645; before the fix this
+#          came back at 800x600 under openbox, on GL as well)
 #   12     back to 800x600, windowed
 #   13     map demo3 after the mode changes
 #   14     minimised: the window is gone (black, or openbox's root), and
