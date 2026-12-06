@@ -1299,7 +1299,10 @@ static void SV_RunCmd (usercmd_t *ucmd)
 	VectorCopy (sv_player->v.v_angle, pmove.angles);
 
 	pmove.spectator = host_client->spectator;
-//	pmove.waterjumptime = sv_player->v.teleport_time;
+	/* QuakeWorld kept this in .teleport_time, which Hexen II uses for its
+	 * own lock (below).  Left alone, the global pmove carried one player's
+	 * water jump into the next player's command.  GitHub #652. */
+	pmove.waterjumptime = host_client->waterjumptime;
 	pmove.numphysent = 1;
 	pmove.physents[0].model = sv.worldmodel;
 	pmove.cmd = *ucmd;
@@ -1341,7 +1344,7 @@ static void SV_RunCmd (usercmd_t *ucmd)
 #endif
 
 	host_client->oldbuttons = pmove.oldbuttons;
-//	sv_player->v.teleport_time = pmove.waterjumptime;
+	host_client->waterjumptime = pmove.waterjumptime;
 	sv_player->v.waterlevel = waterlevel;
 	sv_player->v.watertype = watertype;
 	if (onground != -1)

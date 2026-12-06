@@ -57,7 +57,7 @@
 	extern void P##Netchan_Setup (netchan_t *chan, const netadr_t *adr); \
 	extern qboolean P##Netchan_CanPacket (const netchan_t *chan); \
 	extern qboolean P##Netchan_CanReliable (const netchan_t *chan); \
-	extern void P##Netchan_Transmit (netchan_t *chan, int length, byte *data); \
+	extern qboolean P##Netchan_Transmit (netchan_t *chan, int length, byte *data); \
 	extern qboolean P##Netchan_Process (netchan_t *chan); \
 	extern int P##net_drop
 
@@ -70,7 +70,7 @@ extern void HWNetchan_OutOfBand (const netadr_t *adr, int length, byte *data);
 extern void HWNetchan_Setup (netchan_t *chan, const netadr_t *adr);
 extern qboolean HWNetchan_CanPacket (const netchan_t *chan);
 extern qboolean HWNetchan_CanReliable (const netchan_t *chan);
-extern void HWNetchan_Transmit (netchan_t *chan, int length, byte *data);
+extern qboolean HWNetchan_Transmit (netchan_t *chan, int length, byte *data);
 extern qboolean HWNetchan_Process (netchan_t *chan);
 extern int *NetChan_TargetDrop (void);
 
@@ -81,7 +81,7 @@ typedef struct netchan_impl_s {
 	void (*Setup)(netchan_t *, const netadr_t *);
 	qboolean (*CanPacket)(const netchan_t *);
 	qboolean (*CanReliable)(const netchan_t *);
-	void (*Transmit)(netchan_t *, int, byte *);
+	qboolean (*Transmit)(netchan_t *, int, byte *);
 	qboolean (*Process)(netchan_t *);
 	int *drop;
 } netchan_impl_t;
@@ -164,8 +164,9 @@ static byte	net_message_buffer[8192];
 netadr_t	net_from;
 double		realtime;
 
-// The datagrams the send path hands to the transport, one at a time.
-#define SENT_MAX 4096
+// The datagrams the send path hands to the transport, one at a time: up to a
+// full packet, header and HWNET_MAX_MSGLEN of payload.
+#define SENT_MAX (8 + HWNET_MAX_MSGLEN)
 static byte	sent_buf[SENT_MAX];
 static int	sent_len;
 static int	sent_count;
@@ -385,14 +386,18 @@ static void deliver_sent_to_peer (netchan_t *chan)
 		SZ_Write(&net_message, sent_buf, sent_len);
 }
 
-static void op_tx (const char *what, netchan_t *chan, const char *payload)
+static qboolean op_tx (const char *what, netchan_t *chan, const char *payload)
 {
+	qboolean sent;
+
 	rec_int(0x7A11);
 	rec_str(what);
 	sent_count = 0;
 	sent_len = 0;
-	cur->Transmit(chan, (int)strlen(payload), (byte *)payload);
+	sent = cur->Transmit(chan, (int)strlen(payload), (byte *)payload);
+	rec_int(sent);
 	rec_state(chan);
+	return sent;
 }
 
 static void op_rx (const char *what, netchan_t *chan)
@@ -606,9 +611,69 @@ static void scenario_overflow (void)
 
 	sent_count = 0;
 	sent_len = 0;
-	cur->Transmit(&chan, 0, (byte *)"");
+	{
+		qboolean sent = cur->Transmit(&chan, 0, (byte *)"");
+		check(!sent, "%s: an overflowed channel sends nothing, so nothing went out", cur->name);
+		rec_int(sent);
+	}
 	rec_int(sent_count);
 	rec_state(&chan);
+}
+
+// A reliable message that leaves no room for the unreliable one: the packet
+// goes out with the reliable part alone and the sequence advances, so Transmit
+// must say the unreliable part was dropped -- the client keys its prediction
+// ring on that sequence (GitHub #652).  An empty unreliable part is never
+// dropped, and once the peer has acknowledged the reliable message the next
+// unreliable one fits again.
+#define PACKET_HEADER	8	/* net_chan.c's */
+static void scenario_crowded (void)
+{
+	static netchan_t chan, peerchan;
+	static byte big[HWNET_MAX_MSGLEN];
+	netadr_t remote = make_adr(10, 0, 0, 7, 26006);
+	int seq;
+
+	rec_int(0x100B);
+	memset(&chan, 0, sizeof chan);
+	memset(&peerchan, 0, sizeof peerchan);
+	cur->Setup(&chan, &remote);
+	peer->Setup(&peerchan, &remote);
+	op_tx("prime the sequence", &chan, "");
+	peer_reads_sent("peer reads the empty packet", &peerchan);
+
+	memset(big, 'r', sizeof big);
+	SZ_Write(&chan.message, big, HWNET_MAX_MSGLEN - 8);
+	rec_int(chan.message.overflowed);
+	seq = chan.outgoing_sequence;
+	check(!op_tx("a move behind a 7492-byte reliable message", &chan, "a move that cannot fit"),
+		"%s: a move the reliable part crowded out was reported sent", cur->name);
+	check(chan.outgoing_sequence == seq + 1 && sent_len == PACKET_HEADER + HWNET_MAX_MSGLEN - 8,
+		"%s: the reliable part should go alone under a new sequence (%d bytes)", cur->name, sent_len);
+	rec_int(sent_len);
+	peer_reads_sent("peer reads the reliable part alone", &peerchan);
+	rec_int(peerchan.incoming_sequence);
+
+	// 8 bytes of room: exactly 8 fits, 9 does not
+	check(op_tx("nothing to drop", &chan, ""), "%s: an empty unreliable part is never dropped", cur->name);
+	// as if the peer had acked a later packet without the reliable one
+	chan.incoming_acknowledged = chan.last_reliable_sequence + 1;
+	check(!op_tx("resend with 9 bytes", &chan, "123456789"), "%s: 9 bytes fit in 8", cur->name);
+	rec_int(sent_len);
+	chan.incoming_acknowledged = chan.last_reliable_sequence + 1;
+	check(op_tx("resend with 8 bytes", &chan, "12345678") && sent_len == PACKET_HEADER + HWNET_MAX_MSGLEN,
+		"%s: 8 bytes should fill the packet exactly (%d bytes)", cur->name, sent_len);
+	rec_int(sent_len);
+
+	// the peer acknowledges it: the next move travels again
+	rec_int(0x100C);
+	peer->Transmit(&peerchan, 0, (byte *)"");
+	deliver_sent_to_peer(&peerchan);
+	rec_int(cur->Process(&chan));
+	check(op_tx("the next move after the ack", &chan, "a move that fits"),
+		"%s: the move after the ack should go", cur->name);
+	rec_int(sent_len);
+	peer_reads_sent("peer reads the move", &peerchan);
 }
 
 // The bandwidth choke as time advances: consecutive sends accumulate
@@ -798,6 +863,7 @@ int main (void)
 	run_case("loss and reorder", scenario_loss_reorder);
 	run_case("overflow", scenario_overflow);
 	run_case("rate limit", scenario_rate);
+	run_case("reliable crowds out the unreliable", scenario_crowded);
 
 	printf("checked %d expectations, %d failures, %d cases, %zu trace bytes\n",
 		checks, failures, cases_run, trace_bytes);

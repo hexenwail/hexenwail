@@ -306,6 +306,8 @@ static int hwcl_local_movetype = MOVETYPE_WALK;
 static float hwcl_local_hasted = 1.0f;
 static qboolean hwcl_local_dead;
 static qboolean hwcl_local_crouched;
+/* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
+static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
@@ -665,6 +667,7 @@ static void HWCL_ParseServerData (void)
 	hwcl_sound_count = 1;
 	hwcl_playernum = playernum & 127;
 	hwcl_spectator = (playernum & 128) != 0;
+	hwcl_teleport_until = 0;
 	q_strlcpy (cl.levelname, levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, gamedir, sizeof(cl.mod_name));
 	cl.maxclients = HWCL_MAX_CLIENTS;
@@ -844,6 +847,7 @@ static void HWCL_Changing (void)
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
 	cl.intermission = 0;
+	hwcl_teleport_until = 0;
 	cls.signon = 0;
 	cl.worldmodel = NULL;
 	HWCL_PredReset (&hwcl_pred);
@@ -1623,8 +1627,17 @@ static void HWCL_ParseInventoryUpdate (void)
 	if (sc1 & (1u << 3)) cl.v.wisdom = MSG_ReadByte ();
 	if (sc1 & (1u << 4)) cl.v.strength = MSG_ReadByte ();
 	if (sc1 & (1u << 5)) cl.v.dexterity = MSG_ReadByte ();
-	/* Bit 6 is SC1_TELEPORT_TIME in the protocol header, but this server's
-	 * writer does not serialize a payload for it. */
+	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
+	 * reliable stream every frame the player's .teleport_time is ahead, and
+	 * while it is PM_AirMove ignores the move keys (after a teleporter, a
+	 * water jump, a freeze).  The value itself is never sent, so this holds
+	 * the lock for 2 s, as Raven's client did, and HWCL_Frame ends it early
+	 * at the first reliable message that comes without the bit: one built
+	 * while the lock was on always has it.  The reliable part leads the
+	 * packet, so the svc_playerinfo after it acks with this settled.
+	 * GitHub #652. */
+	if (sc1 & (1u << 6))
+		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
 	if (sc1 & (1u << 7)) cl.v.bluemana = MSG_ReadByte ();
 	if (sc1 & (1u << 8)) cl.v.greenmana = MSG_ReadByte ();
 	if (sc1 & (1u << 9)) cl.v.experience = MSG_ReadLong ();
@@ -1684,6 +1697,7 @@ static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 	flags->movetype = hwcl_local_movetype;
 	/* hasted multiplies maxspeed, so it is 1 and never 0 when unset. */
 	flags->hasted = (hwcl_local_hasted > 0) ? hwcl_local_hasted : 1.0f;
+	flags->teleported = realtime < hwcl_teleport_until;
 }
 
 static void HWCL_ParsePlayerInfo (void)
@@ -2481,6 +2495,10 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 	pmove.movetype = flags->movetype;
 	pmove.hasted = flags->hasted;
 	pmove.spectator = flags->spectator;
+	pmove.waterjumptime = state->waterjumptime;
+	/* PM_AirMove compares it with realtime; any time ahead locks.  As a
+	 * float it must outlast its own rounding. */
+	pmove.teleport_time = flags->teleported ? (float)(realtime + 10.0) : 0;
 
 	if (hwcl_pred_numphysents < 1)
 		HWCL_PredWorldOnly ();
@@ -2502,6 +2520,7 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 	VectorCopy (pmove.origin, state->origin);
 	VectorCopy (pmove.velocity, state->velocity);
 	state->oldbuttons = pmove.oldbuttons;
+	state->waterjumptime = pmove.waterjumptime;
 	state->onground = (onground != -1);
 }
 
@@ -2720,10 +2739,11 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	HWCL_WriteUsercmd (&buf, &oldcmd, false);
 	HWCL_WriteUsercmd (&buf, &current, true);
 	sequence = hwcl_netchan.outgoing_sequence;
-	HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data);
 	/* Only a command that left is one the server will run, and it runs
-	 * what MSG_ReadUsercmd decodes, not what we had. */
-	if (hwcl_netchan.outgoing_sequence != sequence)
+	 * what MSG_ReadUsercmd decodes, not what we had.  A reliable message
+	 * that fills the packet leaves the move out but still spends the
+	 * sequence (GitHub #652): for the ring that tick was choked. */
+	if (HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data))
 	{
 		hwcl_usercmd_t sent;
 
@@ -2731,6 +2751,8 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 		HWCL_PredRecord (&hwcl_pred, sequence, &sent);
 		hwcl_held_impulse = 0;
 	}
+	else
+		HWCL_PredChoke (&hwcl_pred);
 
 	for (i = 0; i < 2; i++)
 		hwcl_cmd_history[i] = hwcl_cmd_history[i + 1];
@@ -2756,6 +2778,7 @@ void HWCL_Disconnect (void)
 	hwcl_local_hasted = 1.0f;
 	hwcl_local_dead = false;
 	hwcl_local_crouched = false;
+	hwcl_teleport_until = 0;
 	hwcl_spectator = false;
 	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
@@ -2826,6 +2849,26 @@ static void HWCL_ConnectionlessPacket (void)
 	}
 }
 
+/* HWCL_Frame's empty packet, which drives acknowledgements and reliable
+ * retransmission when no move goes out.  Before signon it is the only traffic:
+ * sequence zero is rejected by the historical receiver, so the queued "new"
+ * command must advance to sequence one on the following frame.
+ *
+ * Once signed on, CL_SendCmd sends a move every tick and each one carries the
+ * same header, so an empty packet adds nothing but a sequence number.  And
+ * that number does harm: hwsv's SV_ExecuteClientMessage counts net_drop in
+ * packets and recovers a lost move from the next move's backups by that
+ * count.  A lost empty packet made it re-run oldcmd, a command it had already
+ * run; a lost move followed by an empty packet that arrived left net_drop at 0
+ * for the next move, so the lost command never ran.  With moves alone on the
+ * wire the count is in moves again, as QuakeWorld's protocol assumes, which
+ * fixes this against every HexenWorld server.  GitHub #652. */
+static qboolean HWCL_KeepaliveDue (qboolean connected, qboolean signed_on,
+		qboolean can_packet)
+{
+	return connected && !signed_on && can_packet;
+}
+
 void HWCL_Frame (void)
 {
 	if (!hwcl_net_initialized || hwcl_state == hwcl_disconnected)
@@ -2846,6 +2889,8 @@ void HWCL_Frame (void)
 
 	while (HWNET_GetPacket ())
 	{
+		int reliable_before;
+
 		if (hw_net_message.cursize >= 4 &&
 		    hw_net_message.data[0] == 255 && hw_net_message.data[1] == 255 &&
 		    hw_net_message.data[2] == 255 && hw_net_message.data[3] == 255)
@@ -2857,8 +2902,13 @@ void HWCL_Frame (void)
 		if (hwcl_state != hwcl_connected ||
 		    !HWNET_CompareAdr (&hw_net_from, &hwcl_netchan.remote_address))
 			continue;
+		reliable_before = hwcl_netchan.incoming_reliable_sequence;
 		if (!HWNetchan_Process (&hwcl_netchan))
 			continue;
+		/* A reliable message, parsed first: no SC1_TELEPORT_TIME in it
+		 * means the lock is off (HWCL_ParseInventoryUpdate). */
+		if (hwcl_netchan.incoming_reliable_sequence != reliable_before)
+			hwcl_teleport_until = 0;
 
 		hwcl_last_received = realtime;
 		/* SCR_DrawNet reads this, and only CL_ReadFromServer's qsocket loop
@@ -2874,11 +2924,8 @@ void HWCL_Frame (void)
 		HWCL_ParseServerMessage ();
 	}
 
-	/* Drive acknowledgements and reliable retransmission even when the server
-	 * has not sent a packet this render frame.  In particular, sequence zero is
-	 * rejected by the historical receiver, so the queued "new" command must
-	 * advance to sequence one on the following frame. */
-	if (hwcl_state == hwcl_connected && HWNetchan_CanPacket (&hwcl_netchan))
+	if (HWCL_KeepaliveDue (hwcl_state == hwcl_connected,
+			cls.signon == SIGNONS, HWNetchan_CanPacket (&hwcl_netchan)))
 		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
 
 	/* More reliable data queued in one round trip than the netchan holds
