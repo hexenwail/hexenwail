@@ -10,7 +10,7 @@ on an empty packet every rendered frame, so a single `impulse` from a cfg
 or a bind could do nothing until repeated.
 
 HWCL_SendCmd now keeps a sampled impulse in hwcl_held_impulse and clears it
-only once a packet carrying it has left (the outgoing sequence advanced).
+only once a packet carrying it has left (HWNetchan_Transmit returned true).
 This compiles the real HWCL_SendCmd out of cl_hw.c, with the real
 cl_hw_predict.inc for the command ring, against a stub netchan that records
 the three usercmds of every packet, and checks:
@@ -19,7 +19,10 @@ the three usercmds of every packet, and checks:
     leaves, in the current command, once; the ticks after carry 0;
   * the ring records it once, under the sequence it left with, and a choked
     tick records nothing and marks the ring choked;
-  * a packet the netchan refuses (sequence not advanced) keeps it held;
+  * a packet the netchan refuses (overflow: nothing sent, sequence not
+    advanced) keeps it held;
+  * a packet whose reliable part crowds the move out (sequence advanced,
+    HWNetchan_Transmit false, GitHub #652) keeps it held and records nothing;
   * a tick sampling 0 does not clear a held impulse; a newer impulse
     replaces it (two in one frame always did that);
   * an unchoked impulse goes out on its own tick and is not sent twice;
@@ -89,6 +92,7 @@ static int hwcl_held_impulse;
 
 static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* HWNetchan_Transmit refuses (overflow) */
+static int crowd = 0;		/* the reliable part crowds the move out */
 #define MAXPK 64
 static int pending[3], npending;
 static int pk_impulse[MAXPK][3], pk_seq[MAXPK], npk;
@@ -104,20 +108,30 @@ static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *cmd, qboolean
 		pending[npending] = cmd->impulse;
 	npending++;
 }
-static void HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
+/* As net_chan.c: overflow sends nothing and leaves the sequence; a reliable
+ * part that leaves no room spends the sequence without the move. */
+static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 {
 	int i;
 
 	(void)len; (void)data;
-	if (!refuse && npk < MAXPK)
+	npending = 0;
+	if (refuse)
+		return false;
+	if (crowd)
+	{
+		c->outgoing_sequence++;
+		return false;
+	}
+	if (npk < MAXPK)
 	{
 		for (i = 0; i < 3; i++)
 			pk_impulse[npk][i] = pending[i];
 		pk_seq[npk] = c->outgoing_sequence;
 		npk++;
-		c->outgoing_sequence++;
 	}
-	npending = 0;
+	c->outgoing_sequence++;
+	return true;
 }
 '''
 
@@ -135,6 +149,7 @@ static void reset (void)
 	hwcl_held_impulse = 0;
 	can_packet = 1;
 	refuse = 0;
+	crowd = 0;
 	npending = 0;
 	npk = 0;
 }
@@ -225,6 +240,20 @@ int main (void)
 	CHECK (server_saw (11) == 1 && pk_impulse[1][2] == 11, "an impulse in a refused packet goes on the next one, once (%d)", server_saw (11));
 	CHECK (ring_impulses (11, &seq) == 1, "and is recorded once");
 	CHECK (backups_clean (), "no backup command carries an impulse (refused)");
+
+	/* B2: the reliable part crowds the move out: the sequence is spent, the
+	 * move never left, so nothing is recorded and the impulse stays held. */
+	reset ();
+	tick (0);
+	crowd = 1;
+	tick (17);
+	CHECK (npk == 1 && hwcl_pred.count == 1, "a crowded-out move records nothing (%d packets, %d in ring)", npk, hwcl_pred.count);
+	CHECK (hwcl_pred.choked, "a crowded-out move marks the ring choked");
+	crowd = 0;
+	tick (0);
+	tick (0);
+	CHECK (server_saw (17) == 1 && pk_impulse[1][2] == 17, "an impulse crowded out goes on the next packet, once (%d)", server_saw (17));
+	CHECK (ring_impulses (17, &seq) == 1 && seq == pk_seq[1], "and is recorded once, under the sequence it left with (seq %d)", seq);
 
 	/* C: a newer impulse during the choke replaces the held one. */
 	reset ();
@@ -350,6 +379,9 @@ MUTANTS = [
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),
     ("cleared even when the netchan refused the packet", "clhw",
      CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t}\n\thwcl_held_impulse = 0;\n", 1),
+    ("cleared when the sequence moved, though the move was crowded out (#652)", "clhw",
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n\n", 1),
     ("never cleared after a send", "clhw",
      CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t}\n", 1),
     ("a tick sampling 0 overwrites the held impulse", "clhw",
