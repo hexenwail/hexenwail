@@ -63,7 +63,8 @@ replay stands down to the old single step for half a second and stays down
 while the errors last. That happens when something solid is missing from the
 client's view, or when a mover has moved since the client last heard about
 it. A tick choked by the netchan's rate limit sends nothing, so while it lasts
-the drawn position holds rather than stepping back.
+the drawn position holds rather than stepping back. An `impulse` sampled on a
+choked tick is held and goes out, once, in the next command that leaves (#570).
 
 | cvar | default | |
 |---|---|---|
@@ -76,7 +77,8 @@ summarises it. `WALK=tools/hw-predict-door.steps MAP=egypt7 FACE=x:-1702`
 pushes into a closed door instead and checks that the client never draws the
 player past its face. With `DELAY=50ms` it runs behind netem latency inside a private
 user and network namespace, with no root needed. `tools/test_hw_predict_replay.py`
-is the CI gate for the ring and the replay.
+is the CI gate for the ring and the replay, `tools/test_hw_impulse_hold.py` for
+the held impulse.
 
 ## Runtime data
 
