@@ -13,9 +13,9 @@
  * is the state after every command sent in a packet numbered <= that ack.
  * The ring is keyed on the outgoing sequence each command went out with.
  *
- * Commands are kept in send order, not indexed by sequence: HWCL_Frame also
- * sends empty keepalive/reliable packets, so sequence numbers advance faster
- * than commands and a sequence-indexed ring would alias.
+ * Commands are kept in send order, not indexed by sequence: not every packet
+ * carries one (HWCL_Frame's empty packets before signon, HWCL_Disconnect's
+ * "drop"), so a sequence-indexed ring would alias.
  *
  * The replay runs a round trip of commands, so it must collide with what the
  * server collides with: HWCL_PredSelectSolids picks the doors, plats, trains
