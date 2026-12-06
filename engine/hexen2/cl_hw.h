@@ -21,7 +21,7 @@ void HWCL_SetInfo (const char *key, const char *value);
  * connected (still handshaking, or no HexenWorld session at all). */
 qboolean HWCL_ForwardCommand (const char *text);
 qboolean HWCL_Connect (const char *host);
-void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse);
+void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse);
 void HWCL_ApplyState (void);
 void HWCL_LinkPackedProjectiles (void);
 /* HexenWorld temp-entity explosions: advance them and link their entities.

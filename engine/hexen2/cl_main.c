@@ -1679,7 +1679,7 @@ void CL_SendCmd (void)
 {
 	usercmd_t	cmd;
 #if defined(H2W_INTEGRATED)
-	int		buttons, impulse;
+	int		buttons, edges, impulse;
 #endif
 
 #if defined(H2W_INTEGRATED)
@@ -1697,10 +1697,10 @@ void CL_SendCmd (void)
 		cmd.sidemove += cl.analogmove.sidemove;
 		cmd.upmove += cl.analogmove.upmove;
 		/* Sampled once: both of these clear the input state they read. */
-		buttons = CL_GetButtonBits ();
+		buttons = CL_GetButtonBits (&edges);
 		impulse = CL_GetImpulse ();
 		HWCL_PredictUsercmd (&cmd, buttons, impulse);
-		HWCL_SendCmd (&cmd, buttons, impulse);
+		HWCL_SendCmd (&cmd, buttons, edges, impulse);
 		return;
 	}
 #endif

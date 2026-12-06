@@ -296,6 +296,8 @@ static hwcl_usercmd_t hwcl_cmd_history[3];
 static qboolean hwcl_have_cmd_history;
 /* An impulse waiting for a move packet to carry it: see HWCL_SendCmd. */
 static int hwcl_held_impulse;
+/* Attack/jump presses (CL_GetButtonBits edges) waiting the same way. */
+static int hwcl_held_buttons;
 static qboolean hwcl_pmove_ready;
 static int hwcl_pmove_oldbuttons;
 static qboolean hwcl_predicted_valid;
@@ -663,6 +665,7 @@ static void HWCL_ParseServerData (void)
 	/* A new level: no command in the ring was run against this map. */
 	HWCL_PredReset (&hwcl_pred);
 	hwcl_held_impulse = 0;
+	hwcl_held_buttons = 0;
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = playernum & 127;
@@ -852,6 +855,7 @@ static void HWCL_Changing (void)
 	cl.worldmodel = NULL;
 	HWCL_PredReset (&hwcl_pred);
 	hwcl_held_impulse = 0;
+	hwcl_held_buttons = 0;
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
 	Con_Printf ("\nChanging map...\n");
 }
@@ -2678,8 +2682,9 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 
 /* buttons and impulse are sampled by the caller and passed in: CL_GetButtonBits
  * clears the edge-triggered bit of in_attack/in_jump and CL_GetImpulse zeroes
- * in_impulse, so calling either twice in a frame loses the input. */
-void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
+ * in_impulse, so calling either twice in a frame loses the input.  edges are
+ * the bits of buttons that a press since the last sample set. */
+void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 {
 	hwcl_usercmd_t current;
 	hwcl_usercmd_t oldest;
@@ -2697,6 +2702,10 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	 * in one frame always did. */
 	if (impulse)
 		hwcl_held_impulse = impulse;
+	/* The same for a press: an attack or jump tapped inside a choked window
+	 * is up again by the next sample (GitHub #659).  Only the press is held;
+	 * buttons is the level and stays this tick's. */
+	hwcl_held_buttons |= edges;
 	if (!HWNetchan_CanPacket (&hwcl_netchan))
 	{
 		HWCL_PredChoke (&hwcl_pred);
@@ -2708,7 +2717,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 	current.forwardmove = (int)cmd->forwardmove;
 	current.sidemove = (int)cmd->sidemove;
 	current.upmove = (int)cmd->upmove;
-	current.buttons = buttons;
+	current.buttons = buttons | hwcl_held_buttons;
 	current.impulse = hwcl_held_impulse;
 	current.lightlevel = cmd->lightlevel;
 	current.msec = HWCL_FrameMsec (host_frametime);
@@ -2750,6 +2759,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int impulse)
 		HWCL_PredWireCmd (&current, &sent);
 		HWCL_PredRecord (&hwcl_pred, sequence, &sent);
 		hwcl_held_impulse = 0;
+		hwcl_held_buttons = 0;
 	}
 	else
 		HWCL_PredChoke (&hwcl_pred);
@@ -2774,6 +2784,7 @@ void HWCL_Disconnect (void)
 	hwcl_pred_replay_ok = false;
 	HWCL_PredReset (&hwcl_pred);
 	hwcl_held_impulse = 0;
+	hwcl_held_buttons = 0;
 	hwcl_local_movetype = MOVETYPE_WALK;
 	hwcl_local_hasted = 1.0f;
 	hwcl_local_dead = false;
