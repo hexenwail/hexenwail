@@ -353,6 +353,10 @@ jobs:
       # lost-move recovery (net_drop counts packets) counts moves (#652).
       - name: HexenWorld lost-move recovery
         run: python3 tools/test_hw_keepalive_recovery.py
+      # The prediction replay carries pmove's waterjumptime and hwsv's
+      # teleport lock; compiles the real pmove.c for both sides (#652).
+      - name: HexenWorld pmove carry-over
+        run: python3 tools/test_hw_pmove_carry.py
 
       # HexenWorld prediction replays every command the server has not
       # acknowledged, from the acknowledged record, every frame, and blends
