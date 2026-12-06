@@ -77,6 +77,15 @@ choked tick is held and goes out, once, in the next command that leaves (#570).
 | `hw_predict_smooth` | 0.1 | seconds for a correction to fade to 1/e; 0 snaps. A correction over 64 units (a teleport) or a respawn always snaps |
 | `hw_predict_trace` | 0 | one console line per frame and per ack, read by `tools/hw_predict_trace.py` |
 
+The replay carries the movement state hwsv keeps between commands but never
+sends. A water jump's timer is seeded at each ack from the client's own
+replay, and hwsv keeps it per player. The teleport lock, during which hwsv
+ignores the move keys after a teleporter, a water jump or a freeze, comes from
+the `SC1_TELEPORT_TIME` bit on the reliable stream. It holds for 2 s, as in
+Raven's client, and ends at the first reliable message without the bit (#652).
+`tools/test_hw_pmove_carry.py` runs the real `pmove.c` on both sides to check
+it.
+
 `tools/hw-predict-check.sh` walks on a local hwsv with the trace on and
 summarises it. `WALK=tools/hw-predict-door.steps MAP=egypt7 FACE=x:-1702`
 pushes into a closed door instead and checks that the client never draws the
