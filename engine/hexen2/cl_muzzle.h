@@ -41,6 +41,19 @@ void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
 			  const vec3_t origin, const vec3_t velocity);
 qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent,
 				vec3_t origin, vec3_t oldorg, vec3_t real);
+/* HWCL_LinkPackedProjectiles: one server message's pooled flyers (its
+ * svc_packmissile missiles, then its svc_nails ravens), handed over once
+ * per message, before any is drawn; then, as entry `entry` is drawn with
+ * ent, its origin set, ent is moved where the slide draws it. */
+typedef struct
+{
+	vec3_t		origin;
+	int		nails;		/* 0 svc_packmissile, 1 svc_nails */
+	int		type;		/* the packed type, or the nails group */
+	qmodel_t	*model;		/* what it is drawn with; may be NULL */
+} mz_hwpooled_t;
+void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count);
+void CL_Muzzle_HWPoolSlide (int entry, entity_t *ent);
 /* CL_UpdateEffects: where ent's trail or particles go while it slides
  * (from and to are rewritten); 0 as given, 1 moved, -1 skip this frame. */
 int CL_Muzzle_EffectTrail (const entity_t *ent, vec3_t from, vec3_t to);
