@@ -1186,6 +1186,37 @@ static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
 	return NULL;
 }
 
+/* cl_muzzle_hw (#574): each server message's pooled flyers go to
+ * cl_muzzle.c once, missiles first, which follows each from one message to
+ * the next and may draw our own new one from the gun.  Nothing happens with
+ * the cvar 0. */
+static unsigned int hwcl_packed_serial, hwcl_packed_handed;
+
+static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *missile_models)
+{
+	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
+	int i, n = 0;
+
+	if (hwcl_packed_handed == hwcl_packed_serial)
+		return;
+	hwcl_packed_handed = hwcl_packed_serial;
+	for (i = 0; i < hwcl_num_packed_missiles; i++, n++)
+	{
+		VectorCopy (hwcl_packed_missiles[i].origin, pooled[n].origin);
+		pooled[n].nails = 0;
+		pooled[n].type = hwcl_packed_missiles[i].type;
+		pooled[n].model = missile_models[hwcl_packed_missiles[i].type == 1 ? 0 : 1];
+	}
+	for (i = 0; i < hwcl_num_packed_ravens; i++, n++)
+	{
+		VectorCopy (hwcl_packed_ravens[i].origin, pooled[n].origin);
+		pooled[n].nails = 1;
+		pooled[n].type = hwcl_packed_ravens[i].model;
+		pooled[n].model = raven_models[hwcl_packed_ravens[i].model];
+	}
+	CL_Muzzle_HWPool (pooled, n);
+}
+
 void HWCL_LinkPackedProjectiles (void)
 {
 	static entity_t entities[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
@@ -1203,6 +1234,7 @@ void HWCL_LinkPackedProjectiles (void)
 
 	missilestar_angles[1] += host_frametime * 300.0f;
 	missilestar_angles[2] += host_frametime * 400.0f;
+	HWCL_PackedMuzzle (raven_models, missile_models);
 
 	for (i = 0; i < hwcl_num_packed_ravens; i++)
 	{
@@ -1218,6 +1250,7 @@ void HWCL_LinkPackedProjectiles (void)
 		ent->frame = hwcl_packed_ravens[i].frame;
 		VectorCopy (hwcl_packed_ravens[i].origin, ent->origin);
 		VectorCopy (hwcl_packed_ravens[i].angles, ent->angles);
+		CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);
 		cl_visedicts[cl_numvisedicts++] = ent;
 	}
 
@@ -1239,11 +1272,13 @@ void HWCL_LinkPackedProjectiles (void)
 		VectorCopy (hwcl_packed_missiles[i].origin, ent->origin);
 		if (model == 1)
 			VectorCopy (missilestar_angles, ent->angles);
+		CL_Muzzle_HWPoolSlide (i, ent);
 		if (rand() % 10 < 3)
 		{
 			/* The legacy client passed the not-yet-filled temporary entity's
-			 * stale origin here.  Particles belong at the decoded projectile. */
-			R_RunParticleEffect4 (hwcl_packed_missiles[i].origin, 7,
+			 * stale origin here.  Particles belong at the drawn projectile:
+			 * the decoded one, or where cl_muzzle_hw slides it. */
+			R_RunParticleEffect4 (ent->origin, 7,
 					148 + (rand() % 11), pt_grav, 10 + (rand() % 10));
 		}
 		cl_visedicts[cl_numvisedicts++] = ent;
@@ -1803,6 +1838,7 @@ static void HWCL_ParseServerMessage (void)
 	 * server message, as the original HexenWorld client did. */
 	hwcl_num_packed_ravens = 0;
 	hwcl_num_packed_missiles = 0;
+	hwcl_packed_serial++;
 
 	while (msg_readcount < hw_net_message.cursize)
 	{

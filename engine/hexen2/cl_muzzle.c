@@ -139,6 +139,9 @@ typedef struct
 	unsigned int	tentgen;	/* ... and that slot's allocation */
 	int		group;		/* ... and the shot it is part of (MZ_HW_TEntJoins) */
 	vec3_t		vel;		/* ... and the velocity it came with */
+	int		pool;		/* HexenWorld pooled flyer: its track, or -1 */
+	int		poolid;		/* ... and that track's id */
+	qboolean	flown;		/* ... seen flying out along the view */
 	int		parent;		/* attached: its shot's index, else -1 */
 	const float	*tip;		/* the muzzle entry it left from; NULL attached */
 	qboolean	provisional;	/* not yet seen flying out: kept undrawn */
@@ -177,6 +180,20 @@ static int		mz_hw_tegroup;
 static int		mz_hw_tetype = -1;
 static double		mz_hw_tetime = -1;
 static vec3_t		mz_hw_teorg;
+/* The pooled flyers (cl_hw_projectiles.inc): one track per missile, followed
+ * from one server message's pool to the next (MZ_HW_PoolUpdate); the
+ * current pool's entries' tracks; the entity a new one is judged on, before
+ * it is first drawn; and the pooled shot the last new entry started, for
+ * MZ_HW_PoolJoins. */
+static mz_track_t	mz_pool[MZ_HW_POOL_TRACKS];
+static int		mz_pool_nextid;
+static int		mz_pool_of[MZ_HW_POOL_ENTRIES];
+static int		mz_pool_n;
+static double		mz_pool_offset;	/* MZ_HW_PoolClock's */
+static entity_t		mz_pool_ents[MZ_HW_POOL_TRACKS];
+static int		mz_hw_pmtype = -1;
+static double		mz_hw_pmtime = -1;
+static vec3_t		mz_hw_pmorg;
 
 
 static void MZ_Free (mzslide_t *m)
@@ -214,6 +231,7 @@ static mzslide_t *MZ_Alloc (entity_t *ent, int num, int effect)
 			m->effect = effect;
 			m->parent = -1;
 			m->tent = -1;
+			m->pool = -1;
 			mz_count++;
 			return m;
 		}
@@ -223,12 +241,12 @@ static mzslide_t *MZ_Alloc (entity_t *ent, int num, int effect)
 
 static const char *MZ_Name (const mzslide_t *m)
 {
-	return (m->tent >= 0) ? "tent" : (m->effect >= 0) ? "effect" : "ent";
+	return (m->tent >= 0) ? "tent" : (m->pool >= 0) ? "pool" : (m->effect >= 0) ? "effect" : "ent";
 }
 
 static int MZ_Id (const mzslide_t *m)
 {
-	return (m->tent >= 0) ? m->tent : (m->effect >= 0) ? m->effect : m->num;
+	return (m->tent >= 0) ? m->tent : (m->pool >= 0) ? m->poolid : (m->effect >= 0) ? m->effect : m->num;
 }
 
 /* Give up a slide: the real origin is drawn from here on. */
@@ -487,7 +505,8 @@ static mzslide_t *MZ_Inheritor (const mzslide_t *self, const vec3_t org, float e
 	{
 		mzslide_t	*m = &mz_slides[i];
 
-		if (m == self || m->state != MZ_SLIDING || !m->started || m->effect >= 0 || m->tent >= 0)
+		if (m == self || m->state != MZ_SLIDING || !m->started || m->effect >= 0 || m->tent >= 0 ||
+		    m->pool >= 0)
 			continue;
 		if (MZ_IsChild (MZ_SegmentDist (m->real, m->ent->msg_origins[0], org), eye_dist))
 			return m;
@@ -495,10 +514,11 @@ static mzslide_t *MZ_Inheritor (const mzslide_t *self, const vec3_t org, float e
 	return NULL;
 }
 
-/* Distance from org to the centre of the nearest entity already on screen
- * that is not the player, not new this frame and not one of our own slides:
- * a shot nearer one of those than the eye is that entity's.  -1 for none. */
-static float MZ_OtherDist (const mzslide_t *self, const vec3_t org)
+/* Distance from org, or with to the path from org to to, to the centre of
+ * the nearest entity already on screen that is not the player, not new this
+ * frame and not one of our own slides: a shot nearer one of those than the
+ * eye is that entity's.  -1 for none. */
+static float MZ_OtherDistPath (const mzslide_t *self, const vec3_t org, const vec3_t to)
 {
 	float	best = -1;
 	int	k, j;
@@ -514,11 +534,24 @@ static float MZ_OtherDist (const mzslide_t *self, const vec3_t org)
 			continue;
 		for (j = 0; j < 3; j++)
 			d[j] = e->origin[j] + 0.5f * (e->model->mins[j] + e->model->maxs[j]) - org[j];
-		dist = VectorLength (d);
+		if (to)
+		{
+			vec3_t	centre;
+
+			VectorAdd (org, d, centre);
+			dist = MZ_SegmentDist (org, to, centre);
+		}
+		else
+			dist = VectorLength (d);
 		if (best < 0 || dist < best)
 			best = dist;
 	}
 	return best;
+}
+
+static float MZ_OtherDist (const mzslide_t *self, const vec3_t org)
+{
+	return MZ_OtherDistPath (self, org, NULL);
 }
 
 /* The sliding first bolt of the volley m belongs to, if it was taken: of the
@@ -533,7 +566,8 @@ static mzslide_t *MZ_VolleyLead (const mzslide_t *m)
 
 		if (l != m && l->state == MZ_SLIDING && !l->follower &&
 		    ((l->effect >= 0 && l->effect == m->effect) ||
-		     (l->tent >= 0 && m->tent >= 0 && l->group == m->group)))
+		     (l->tent >= 0 && m->tent >= 0 && l->group == m->group) ||
+		     (l->pool >= 0 && m->pool >= 0 && l->group == m->group)))
 			return l;
 	}
 	return NULL;
@@ -562,7 +596,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	const float	*tip = NULL;
 	mzslide_t	*parent = NULL;
 	const float	*eye = r_refdef.vieworg, *angles = r_refdef.viewangles;
-	vec3_t		aim;
+	vec3_t		aim, from;
 
 	memset (&c, 0, sizeof(c));
 	c.enabled = cl_muzzle.integer != 0;
@@ -614,8 +648,24 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 		c.motion_known = true;
 		c.moving = MZ_FliesOut (MZ_EffectVelocity (m), 1, fwd);
 	}
+	else if (m->pool >= 0)
+	{	/* a pool carries missile models only (sv_ents.c,
+		 * SV_AddMissileUpdate), never one at rest; that ours flies out
+		 * along the view is checked on its next update (CL_Muzzle_HWPool) */
+		c.motion_known = true;
+		c.moving = true;
+	}
+	VectorCopy (org, from);
 	if (c.hexenworld)
+	{
 		MZ_ShotFromEye (org, eye, angles, &c.eye_dist, &c.front, d);
+		if (m->pool >= 0)
+		{	/* judged where it would have left, beside the eye */
+			c.pooled = true;
+			c.eye_dist = MZ_HW_OffAxis (c.eye_dist, c.front);
+			VectorMA (org, -c.front, d, from);
+		}
+	}
 	else
 	{
 		VectorSubtract (org, r_refdef.vieworg, d);
@@ -630,15 +680,16 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 		c.has_point = MZ_Muzzle (aim, muzzle, &which, &tip);
 		c.foreign_mesh = !c.has_point && MZ_GunIsForeign ();
 		if (!c.local)
-			c.other_dist = MZ_OtherDist (m, org);
+			c.other_dist = c.pooled ? MZ_OtherDistPath (m, from, org) : MZ_OtherDist (m, org);
 		v = MZ_Judge (&c);
 	}
-	if (v == MZ_ACCEPT && m->effect < 0 && m->tent < 0)
+	if (v == MZ_ACCEPT && m->effect < 0 && m->tent < 0 && m->pool < 0)
 		parent = MZ_Inheritor (m, org, c.eye_dist);
 	if (v == MZ_ACCEPT && !parent)
 	{
 		VectorSubtract (muzzle, org, m->offset);
-		if (MZ_OffsetTooLongShifted (m->offset, m->eyeshift))
+		if (m->pool >= 0 ? MZ_HW_PoolOffsetTooLong (m->offset, m->eyeshift, fwd) :
+		    MZ_OffsetTooLongShifted (m->offset, m->eyeshift))
 			v = MZ_R_OFFSET;
 		else if (MZ_WallBetween ((float *) org, muzzle))
 			v = MZ_R_WALL;
@@ -766,7 +817,8 @@ static qboolean MZ_Slide (mzslide_t *m, float *trailstart)
 		}
 		else if (m->parent >= 0 && mz_slides[m->parent].started)
 			VectorCopy (mz_slides[m->parent].offset, m->offset);
-		if (MZ_OffsetTooLongShifted (m->offset, m->eyeshift))
+		if (m->pool >= 0 ? MZ_HW_PoolOffsetTooLong (m->offset, m->eyeshift, m->fwd) :
+		    MZ_OffsetTooLongShifted (m->offset, m->eyeshift))
 		{
 			MZ_Drop (m, mz_verdict_names[MZ_R_OFFSET]);
 			return true;
@@ -1071,6 +1123,11 @@ static void MZ_HW_Reset (void)
 	mz_hw_lastack = -1;
 	mz_hw_tetype = -1;
 	mz_hw_tetime = -1;
+	mz_hw_pmtype = -1;
+	mz_hw_pmtime = -1;
+	memset (mz_pool, 0, sizeof(mz_pool));
+	mz_pool_n = 0;
+	mz_pool_offset = 0;
 	MZ_HW_RingClear (mz_hw_ring);
 }
 
@@ -1089,16 +1146,194 @@ static qboolean MZ_TEntLive (const mzslide_t *m)
 /* A slot can be dropped by CL_RelinkEntities, cleared by U_CLEAR_ENT or freed
  * by an effect ending without this module hearing of it: all of those leave
  * it without a model or with another effect type, and the entry goes.  A
- * temp entity's goes with its explosion.  The server never moves one: each
+ * temp entity's goes with its explosion: the server never moves one, each
  * 0.2 or 0.3 s of its flight comes as a new temp entity (axe.hc
- * axeblade_think, ...), and the one a slide was made for ends on its own. */
+ * axeblade_think, ...), and the one a slide was made for ends on its own.
+ * A pooled flyer's goes with its track (MZ_HW_PoolUpdate). */
 static qboolean MZ_Stale (const mzslide_t *m)
 {
 	if (m->tent >= 0)
 		return !MZ_TEntLive (m);
+	if (m->pool >= 0)
+		return !mz_pool[m->pool].live || mz_pool[m->pool].id != m->poolid;
 	if (m->effect >= 0)
 		return cl.Effects[m->effect].type != m->efftype;
 	return !m->ent->model;
+}
+
+/* The slide on pooled track k, as long as that track lives. */
+static mzslide_t *MZ_FindPool (int k)
+{
+	int	i;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		if (mz_slides[i].state != MZ_FREE && mz_slides[i].pool == k &&
+		    mz_slides[i].poolid == mz_pool[k].id)
+			return &mz_slides[i];
+	}
+	return NULL;
+}
+
+/* The proven sliding pooled shot a new entry of its kind, first seen at org,
+ * has just left (MZ_IsChild): the raven staff's shot splits in flight
+ * (ravenstf.hc, split), and its new shots start at its real origin. */
+static mzslide_t *MZ_PoolParent (const mzslide_t *self, const vec3_t org)
+{
+	vec3_t	d;
+	int	i;
+
+	if (!MZ_HW_PoolSplits (self->efftype))
+		return NULL;
+	VectorSubtract (org, r_refdef.vieworg, d);
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*l = &mz_slides[i];
+		mz_track_t	*t;
+
+		if (l == self || l->state != MZ_SLIDING || !l->started || l->pool < 0 ||
+		    l->efftype != self->efftype)
+			continue;
+		t = &mz_pool[l->pool];
+		if (MZ_IsChild (MZ_SegmentDist (t->prev, t->org, org), VectorLength (d)))
+			return l;
+	}
+	return NULL;
+}
+
+/* New track k, entry p of the pool, of a kind a gun fires: a slide to be
+ * judged, or one that carries on its parent's. */
+static void MZ_NewPooled (int k, const mz_hwpooled_t *p)
+{
+	mz_track_t	*t = &mz_pool[k];
+	entity_t	*ent = &mz_pool_ents[k];
+	mzslide_t	*m, *parent;
+
+	memset (ent, 0, sizeof(*ent));
+	ent->model = p->model;
+	VectorCopy (t->org, ent->origin);
+	if (!(m = MZ_Alloc (ent, 0, -1)))
+	{
+		if (cl_muzzle_debug.integer)
+			Con_Printf ("cl_muzzle: pool %d reject: %s\n", t->id, mz_verdict_names[MZ_R_FULL]);
+		return;
+	}
+	m->pool = k;
+	m->poolid = t->id;
+	m->efftype = t->kind;
+	VectorCopy (t->org, m->seen);
+	if ((parent = MZ_PoolParent (m, t->org)) != NULL)
+	{
+		m->follower = true;
+		m->group = parent->group;
+		m->flown = parent->flown;
+		t->group = m->group;
+		MZ_Attach (m, parent, "inherits the slide of");
+		return;
+	}
+	m->follower = MZ_HW_PoolJoins (t->kind, realtime, t->org, mz_hw_pmtype, mz_hw_pmtime, mz_hw_pmorg);
+	if (!m->follower)
+	{
+		mz_hw_tegroup++;
+		mz_hw_pmtype = t->kind;
+		mz_hw_pmtime = realtime;
+		VectorCopy (t->org, mz_hw_pmorg);
+	}
+	m->group = mz_hw_tegroup;
+}
+
+void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count)
+{
+	float	orgs[MZ_HW_POOL_ENTRIES][3];
+	int	kinds[MZ_HW_POOL_ENTRIES];
+	int	i;
+
+	if (!cl_muzzle_hw.integer)
+		return;
+	if (count > MZ_HW_POOL_ENTRIES)
+		count = MZ_HW_POOL_ENTRIES;
+	for (i = 0; i < count; i++)
+	{
+		VectorCopy (pooled[i].origin, orgs[i]);
+		kinds[i] = MZ_HW_PoolKind (pooled[i].nails, pooled[i].type);
+	}
+	{
+		const mz_hwsent_t	*s = MZ_HW_Sent (mz_hw_ring, mz_hw_lastack);
+
+		MZ_HW_PoolUpdate (mz_pool, MZ_HW_POOL_TRACKS, &mz_pool_nextid,
+				  (const float (*)[3]) orgs, kinds, count,
+				  MZ_HW_PoolClock (s ? s->time : -1, realtime, &mz_pool_offset), mz_pool_of);
+	}
+	mz_pool_n = count;
+
+	/* the slides on the tracks: gone with theirs, dropped when another
+	 * shot's track crossed theirs, or when theirs, now its velocity is
+	 * known, is not flying out along the view after all */
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*m = &mz_slides[i];
+		mz_track_t	*t;
+
+		if (m->state == MZ_FREE || m->pool < 0)
+			continue;
+		if (MZ_Stale (m))
+		{
+			if (cl_muzzle_debug.integer && m->state == MZ_SLIDING)
+				Con_Printf ("cl_muzzle: pool %d gone mid-slide\n", m->poolid);
+			MZ_Free (m);
+			continue;
+		}
+		t = &mz_pool[m->pool];
+		if (m->state != MZ_SLIDING)
+			continue;
+		if (t->ambiguous)
+			MZ_Drop (m, "another shot's missile crossed it");
+		else if (!m->flown && t->hasvel)
+		{
+			if (MZ_FliesOut (t->vel, 1, m->fwd))
+				m->flown = true;
+			else
+				MZ_Drop (m, mz_verdict_names[MZ_R_NOTOUT]);
+		}
+	}
+
+	if (!cl_muzzle.integer || cls.demoseeking)
+		return;
+	for (i = 0; i < count; i++)
+	{
+		int	k = mz_pool_of[i];
+
+		if (k >= 0 && mz_pool[k].isnew && MZ_HW_EffectGun (kinds[i]))
+			MZ_NewPooled (k, &pooled[i]);
+	}
+	/* all made just now, each volley's first in a lower slot than the rest,
+	 * so in slot order each is judged before the rest follow it */
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*m = &mz_slides[i];
+
+		if (m->state != MZ_PENDING || m->pool < 0)
+			continue;
+		MZ_Judge_Shot (m, m->seen);
+		if (m->state == MZ_SLIDING)
+			mz_pool[m->pool].group = m->group;
+	}
+}
+
+void CL_Muzzle_HWPoolSlide (int entry, entity_t *ent)
+{
+	mzslide_t	*m;
+	int		k;
+
+	if (!cl_muzzle_hw.integer || !mz_count || entry < 0 || entry >= mz_pool_n ||
+	    (k = mz_pool_of[entry]) < 0)
+		return;
+	if (!(m = MZ_FindPool (k)) || m->state != MZ_SLIDING)
+		return;
+	/* drawn with a new entity each frame: the slide writes, and
+	 * CL_Muzzle_ViewReady refits, the one drawn now */
+	m->ent = ent;
+	MZ_Slide (m, NULL);
 }
 
 /* Every effect still drawn where a slide put it goes back to its real
@@ -1258,7 +1493,8 @@ void CL_Muzzle_ViewReady (void)
 				MZ_Drop (m, "its shot was dropped");
 				continue;
 			}
-			if (MZ_OffsetTooLongShifted (offset, m->eyeshift))
+			if (m->pool >= 0 ? MZ_HW_PoolOffsetTooLong (offset, m->eyeshift, m->fwd) :
+			    MZ_OffsetTooLongShifted (offset, m->eyeshift))
 			{
 				MZ_Drop (m, mz_verdict_names[MZ_R_OFFSET]);
 				continue;
