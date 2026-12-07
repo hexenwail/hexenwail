@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cl_muzzle in HexenWorld, under cl_muzzle_hw (GitHub #574, slices 1 and 2).
+"""cl_muzzle in HexenWorld, under cl_muzzle_hw (GitHub #574, slices 1 to 3).
 
 cl_muzzle draws your own new shot leaving the view model's muzzle and slides
 it onto the real path; the server missile stays vanilla.  In single player
@@ -61,6 +61,22 @@ press, a round trip, the shot coming back) and checks:
     server resends every flyer as a new temp entity), and its parts (the
     axe tail, the ice shard's glow, the blood rain's side drops, the tomed
     axe's second blade) follow the first part (MZ_HW_TEntJoins);
+  * slice 3, the pooled flyers (the magic missile and its tomed volley,
+    the tomed ice staff's blizzard ball, the raven staff's shot): the
+    packed type and the nails group give the kind (type 1 the blizzard
+    ball, 2 the magic missile; group 1 the raven shot, group 0's ravens
+    never), each pairs with its own gun only; first seen up to two server
+    ticks out, a shot is judged off the firing eye's view axis
+    (MZ_HW_OffAxis, MZ_HW_POOL_LATERAL, MZ_HW_POOL_AHEAD), taken standing
+    and moving at every round trip, rejected as another player's (off the
+    axis, past the reach, or first seen past another entity), latched
+    once per press, a volley following its first, its slide held across
+    the view only (MZ_HW_PoolOffsetTooLong); the tracker
+    (MZ_HW_PoolUpdate) keeps a missile's track across updates and ticks,
+    turns down an entry outside its gate, never swaps two crossing
+    missiles, marks two shots that could have swapped, retires a missing
+    track after MZ_HW_POOL_LOST, and makes a fresh missile after the gap a
+    new one;
 
 It also compiles cl_muzzle.c's own slot code (MZ_Alloc, the volley lead,
 CL_Muzzle_NewHWEffect, CL_Muzzle_HWEffectMoved, MZ_PutBackEffects,
@@ -84,12 +100,29 @@ and an unproven slide is reported not slid.
 scripts/hw_tent_test.c checks the parser hands every
 part over and nothing else.
 
+For the pooled flyers it compiles cl_hw_projectiles.inc's decoder,
+cl_hw.c's HWCL_PackedMuzzle and HWCL_LinkPackedProjectiles and
+cl_muzzle.c's tracker and pooled slide code, feeds them svc_packmissile and
+svc_nails bytes as hwsv writes them, and checks with the real judge: the
+gate (nothing tracked or slid with the cvar 0), our magic missile drawn at
+the gun, half way, followed into the next message and onto its real path,
+its particles where it is drawn; one pool tracked once however many frames
+draw it; a missing missile's slide freed; one not flying out dropped;
+another player's off the axis, too far, or past someone not slid; the type
+and the gun agreeing; the latch, and a new press; the tomed volley's
+three, and another volley's follower not riding our lead; the raven
+shot's split shots carrying on its slide, a magic missile in the same
+message untouched; the ravens never slid; the cvar off mid-slide; two
+shots' missiles that could have swapped both dropped.
+
 It pins the wiring in cl_muzzle.c, cl_effect.c, cl_main.c and cl_hw.c:
 the cvar's default and registration, every HexenWorld entry point returning
 at once with the cvar 0, the HexenWorld clear in CL_Muzzle_BeginFrame, the
 latch being taken, the hooks at the four effect paths and the round trip;
 and for the temp entities, their numbers against cl_hw_tent.inc's and the
-seven hand-overs in cl_hw_tent_fx.inc (none in a stream or burst).
+seven hand-overs in cl_hw_tent_fx.inc (none in a stream or burst); for the
+pooled flyers, a new pool serial per server message, the pool handed over
+before any of it is drawn, the tracks cleared with the rest.
 
 Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
@@ -115,6 +148,8 @@ FILES = {
     "clhw": "engine/hexen2/cl_hw.c",
     "tentfx": "engine/hexen2/cl_hw_tent_fx.inc",
     "tent": "engine/hexen2/cl_hw_tent.inc",
+    "muzzleh": "engine/hexen2/cl_muzzle.h",
+    "proj": "engine/hexen2/cl_hw_projectiles.inc",
 }
 
 HARNESS = r'''
@@ -177,6 +212,12 @@ static const char *GunOf (int type)
 	for (i = 0; i < NTE; i++)
 		if (tetypes[i] == type)
 			return teguns[i];
+	if (type == MZ_PM_MAGICMISSILE)
+		return "models/spllbook.mdl";
+	if (type == MZ_PM_BLIZZARD)
+		return "models/icestaff.mdl";
+	if (type == MZ_NAIL_RAVENSHOT)
+		return "models/ravenstf.mdl";
 	return "models/none.mdl";
 }
 
@@ -375,6 +416,303 @@ static mz_verdict_t Moving (int type, const char *gun, const float vel[3],
 		shift[k] = eye_now[k] - (s ? s->eye[k] : eye_now[k]);
 	}
 	return MZ_OffsetTooLongShifted (offset, shift) ? MZ_R_OFFSET : MZ_ACCEPT;
+}
+
+/* slice 3: a pooled flyer, our own, the gun in hand, judged now: first
+ * seen `front` along the view and `side` off its axis (MZ_HW_OffAxis),
+ * nothing else near its path. */
+static mz_candidate_t Pooled (int kind, const char *gun, double attack_age, double rtt,
+			      float front, float side)
+{
+	mz_candidate_t	c = Shot (kind, gun, attack_age, -1, rtt);
+
+	c.pooled = 1;
+	c.front = front;
+	c.eye_dist = side;
+	return c;
+}
+
+/* Moving's pooled twin: the shot first seen 80 out along the view, 7 right
+ * and 5 up of the eye it left (magicmis.hc's spawn, two ticks flown);
+ * another player's from as far ahead of our camera as it moved since the
+ * press, plus a body.  Judged as cl_muzzle.c judges a pooled shot: off the
+ * view axis of the firing eye, nearer-entity distance to its path from
+ * beside that eye (the other player's centre 20 below their eye), slide
+ * length by MZ_HW_PoolOffsetTooLong. */
+static mz_verdict_t MovingPooled (int kind, const char *gun, const float vel[3], double rtt, int own)
+{
+	static mz_hwsent_t	ring[MZ_HW_RING];
+	const float		zero[3] = {0, 0, 0};
+	const double		frame = 1.0 / 72.0, press = 2.0, delay = 0.1;
+	double			fire = press + delay, now = fire + rtt;
+	float			eye_fire[3], eye_now[3], shooter[3], centre[3], org[3], muzzle[3];
+	float			offset[3], shift[3], fwd[3], from[3];
+	const mz_hwsent_t	*s;
+	mz_candidate_t		c;
+	mz_verdict_t		v;
+	int			seq, ack = -1, k;
+	double			speed = sqrt (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+
+	MZ_HW_RingClear (ring);
+	for (seq = 0; seq * frame <= now + 1e-9; seq++)
+	{
+		float	e[3];
+
+		for (k = 0; k < 3; k++)
+			e[k] = (float)(vel[k] * seq * frame);
+		MZ_HW_Record (ring, seq, seq * frame, e, zero);
+		if (seq * frame <= fire + 1e-9)
+			ack = seq;
+	}
+	for (k = 0; k < 3; k++)
+	{
+		eye_fire[k] = (float)(vel[k] * ack * frame);
+		eye_now[k] = (float)(vel[k] * now);
+		shooter[k] = own || speed <= 0 ? eye_fire[k] : eye_now[k] +
+			(float)(vel[k] * (now - press) + vel[k] / speed * 32.0);
+		centre[k] = shooter[k];
+	}
+	centre[2] -= 20;
+	org[0] = shooter[0] + 80;
+	org[1] = shooter[1] - 7;
+	org[2] = shooter[2] + 5;
+	muzzle[0] = eye_now[0] + 30;
+	muzzle[1] = eye_now[1] - 8;
+	muzzle[2] = eye_now[2] - 10;
+
+	s = MZ_HW_FiringEye (ring, ack);
+	c = Shot (kind, gun, now - (press + 0.03), -1, rtt);
+	c.pooled = 1;
+	MZ_ShotFromEye (org, s->eye, s->angles, &c.eye_dist, &c.front, fwd);
+	for (k = 0; k < 3; k++)
+		from[k] = org[k] - c.front * fwd[k];
+	c.eye_dist = MZ_HW_OffAxis (c.eye_dist, c.front);
+	c.other_dist = own ? -1 : MZ_SegmentDist (from, org, centre);
+	v = MZ_Judge (&c);
+	if (v != MZ_ACCEPT)
+		return v;
+	for (k = 0; k < 3; k++)
+	{
+		offset[k] = muzzle[k] - org[k];
+		shift[k] = eye_now[k] - s->eye[k];
+	}
+	return MZ_HW_PoolOffsetTooLong (offset, shift, fwd) ? MZ_R_OFFSET : MZ_ACCEPT;
+}
+
+/* One pooled volley of `parts` (the tomed magic missile's three): the first
+ * judged, the rest following it.  Returns the parts that slide. */
+static int PoolGroup (int kind, int parts, int lead_ok)
+{
+	int	i, lead_taken = 0, slid = 0;
+
+	for (i = 0; i < parts; i++)
+	{
+		mz_candidate_t	c = Pooled (kind, GunOf (kind), 0.15, 0.05, 60.0f + 25 * i, 9.0f);
+		mz_verdict_t	v;
+
+		if (!lead_ok && !i)
+			c.eye_dist = 60.0f;	/* the lead is not ours */
+		c.follower = i > 0;
+		c.lead_accepted = i > 0 && lead_taken;
+		if (i)
+			c.attack_fresh = 0;
+		v = MZ_Judge (&c);
+		if (!i)
+			lead_taken = v == MZ_ACCEPT;
+		else if (!lead_taken)
+			Expect (v, MZ_R_NOLEAD, "a pooled volley part whose lead was not taken");
+		if (v == MZ_ACCEPT)
+			slid++;
+	}
+	return slid;
+}
+
+/* The tracker: one update of `n` entries of kind kinds[i] at orgs[i]. */
+static mz_track_t	tracks[MZ_HW_POOL_TRACKS];
+static int		track_ids;
+static int		assigned[MZ_HW_POOL_ENTRIES];
+
+static void Pool (double now, int n, const float (*orgs)[3], const int *kinds)
+{
+	MZ_HW_PoolUpdate (tracks, MZ_HW_POOL_TRACKS, &track_ids, orgs, kinds, n, now, assigned);
+}
+
+static void Pool1 (double now, float x, float y, float z, int kind)
+{
+	float	o[1][3];
+
+	o[0][0] = x; o[0][1] = y; o[0][2] = z;
+	Pool (now, 1, (const float (*)[3]) o, &kind);
+}
+
+static void Tracking (void)
+{
+	const int	mm[4] = {MZ_PM_MAGICMISSILE, MZ_PM_MAGICMISSILE, MZ_PM_MAGICMISSILE, MZ_PM_MAGICMISSILE};
+	float		o[4][3];
+	int		id, a, b, i;
+
+	memset (o, 0, sizeof(o));
+	/* a missile persists across updates, moving or held between ticks */
+	memset (tracks, 0, sizeof(tracks));
+	Pool1 (1.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] >= 0 && tracks[assigned[0]].isnew && !tracks[assigned[0]].hasvel, "a new missile, a new track");
+	a = assigned[0];
+	id = tracks[a].id;
+	Pool1 (1.014, 14, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a && tracks[a].id == id && !tracks[a].isnew && tracks[a].hasvel &&
+	       tracks[a].vel[0] > 900 && tracks[a].vel[0] < 1100, "the next update: the same track, its speed known");
+	Pool1 (1.028, 28, 0, 0, MZ_PM_MAGICMISSILE);
+	Pool1 (1.042, 28, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a && tracks[a].id == id, "held between two physics ticks: the same track");
+	Pool1 (1.07, 70, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a && tracks[a].id == id, "a long tick on: the same track");
+	Check (tracks[a].prev[0] == 28 && tracks[a].org[0] == 70, "its last two positions");
+	/* outside the gate: a missile somewhere else is another */
+	Pool1 (1.08, 500, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] != a && tracks[assigned[0]].isnew, "far along its way, too soon: another missile");
+	Check (tracks[a].live, "the first, missing from one update, still lives");
+	Pool1 (1.085, 84, 60, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] != a && tracks[assigned[0]].isnew, "beside its path: another missile");
+	/* gone: missing MZ_HW_POOL_LOST, it is retired, and a new one in its
+	 * place after the gap is a new missile */
+	Pool (1.2, 0, (const float (*)[3]) o, mm);
+	Check (!tracks[a].live, "missing 0.13 s: retired");
+	Pool1 (1.25, 70, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] >= 0 && tracks[assigned[0]].isnew && tracks[assigned[0]].id != id,
+	       "a fresh missile after a gap, where the old one was: a new track");
+	/* a client frame stalls past MZ_HW_POOL_LOST: no update went missing,
+	 * and the missile is where it was headed */
+	memset (tracks, 0, sizeof(tracks));
+	Pool1 (6.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+	a = assigned[0];
+	id = tracks[a].id;
+	Pool1 (6.014, 14, 0, 0, MZ_PM_MAGICMISSILE);
+	Pool1 (6.3, 300, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a && tracks[a].id == id && tracks[a].live, "a 0.29 s stall: the same track");
+	Pool1 (7.5, 1500, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] >= 0 && tracks[assigned[0]].id != id, "past MZ_HW_POOL_STALE: a new track");
+	/* bunched: two messages a server tick (0.05 s) apart read 7 ms apart,
+	 * then an enemy missile head-on on our line: the speed is held to the
+	 * fastest flyer's, and our track keeps our missile.  The control is the
+	 * same three messages on the server's clock. */
+	for (i = 0; i < 2; i++)
+	{
+		const double	t1 = i ? 0.05 : 0.007, t2 = i ? 0.10 : 0.057;
+		float		sp;
+
+		memset (tracks, 0, sizeof(tracks));
+		Pool1 (8.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+		a = assigned[0];
+		Pool1 (8.0 + t1, 50, 0, 0, MZ_PM_MAGICMISSILE);
+		sp = (float)sqrt (tracks[a].vel[0] * tracks[a].vel[0] + tracks[a].vel[1] * tracks[a].vel[1]);
+		Check (sp <= MZ_HW_POOL_MAXSPEED + 1, "a sampled speed is never past the fastest flyer's");
+		o[0][0] = 350; o[0][1] = 0; o[0][2] = 0;	/* theirs, head-on */
+		o[1][0] = 100; o[1][1] = 0; o[1][2] = 0;	/* ours */
+		Pool (8.0 + t2, 2, (const float (*)[3]) o, mm);
+		Check (assigned[1] == a && assigned[0] != a,
+		       i ? "on the server's clock: our track keeps our missile"
+			 : "bunched messages: our track keeps our missile, not the one head-on");
+	}
+	/* delayed: a late message samples too low a speed, and the next one,
+	 * on time, is still inside the gate */
+	memset (tracks, 0, sizeof(tracks));
+	Pool1 (9.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+	a = assigned[0];
+	Pool1 (9.15, 50, 0, 0, MZ_PM_MAGICMISSILE);
+	Pool1 (9.16, 150, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a && !tracks[a].isnew, "after a late message: the same track");
+	/* each sample moves the speed half way */
+	memset (tracks, 0, sizeof(tracks));
+	Pool1 (10.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+	a = assigned[0];
+	Pool1 (10.05, 30, 0, 0, MZ_PM_MAGICMISSILE);
+	Pool1 (10.10, 90, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a && tracks[a].vel[0] > 850 && tracks[a].vel[0] < 950,
+	       "600 then 1200 u/s: the speed 900, smoothed");
+	/* an entry left over could have been our track's: ambiguous */
+	memset (tracks, 0, sizeof(tracks));
+	Pool1 (11.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+	a = assigned[0];
+	tracks[a].group = 1;
+	Pool1 (11.05, 50, 0, 0, MZ_PM_MAGICMISSILE);
+	o[0][0] = 100; o[0][1] = 0; o[0][2] = 0;
+	o[1][0] = 104; o[1][1] = 2; o[1][2] = 0;
+	Pool (11.10, 2, (const float (*)[3]) o, mm);
+	Check (assigned[0] == a && assigned[1] != a && tracks[a].ambiguous,
+	       "a new missile beside ours, as good a match: ambiguous");
+	o[1][0] = 200; o[1][1] = 30;
+	Pool (11.15, 2, (const float (*)[3]) o, mm);
+	Check (!tracks[a].ambiguous, "a new missile well off ours: no doubt");
+	{
+		const int	rs[2] = {MZ_NAIL_RAVENSHOT, MZ_NAIL_RAVENSHOT};
+
+		memset (tracks, 0, sizeof(tracks));
+		Pool1 (12.0, 0, 0, 0, MZ_NAIL_RAVENSHOT);
+		a = assigned[0];
+		Pool1 (12.05, 60, 0, 0, MZ_NAIL_RAVENSHOT);
+		o[0][0] = 120; o[0][1] = 0;
+		o[1][0] = 120; o[1][1] = 0;
+		Pool (12.10, 2, (const float (*)[3]) o, rs);
+		Check (assigned[0] == a && !tracks[a].ambiguous, "a raven shot's split is not a rival");
+	}
+	/* a new track's gate, speed unknown: a tick of the fastest flyer */
+	memset (tracks, 0, sizeof(tracks));
+	Pool1 (2.0, 0, 0, 0, MZ_PM_MAGICMISSILE);
+	a = assigned[0];
+	Pool1 (2.01, 400, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] != a, "400 units in 0.01 s: not the new missile");
+	Pool1 (2.02, 120, 0, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == a, "120 units in 0.02 s: the new missile");
+	/* kinds never mix */
+	Pool1 (2.03, 135, 0, 0, MZ_PM_BLIZZARD);
+	Check (assigned[0] != a && tracks[assigned[0]].kind == MZ_PM_BLIZZARD, "a blizzard ball is no magic missile's");
+
+	/* two crossing missiles do not swap */
+	memset (tracks, 0, sizeof(tracks));
+	o[0][0] = -21; o[0][1] = 0; o[0][2] = 0;
+	o[1][0] = 21;  o[1][1] = 2; o[1][2] = 0;
+	Pool (3.0, 2, (const float (*)[3]) o, mm);
+	a = assigned[0];
+	b = assigned[1];
+	tracks[a].group = 1;	/* ours, sliding */
+	o[0][0] = -7; o[1][0] = 7;
+	Pool (3.014, 2, (const float (*)[3]) o, mm);
+	Check (assigned[0] == a && assigned[1] == b, "two missiles closing: each keeps its own");
+	o[0][0] = 21; o[0][1] = 0;	/* a, past where b came from */
+	o[1][0] = -21; o[1][1] = 2;	/* b, nearer a's last place than a is */
+	Pool (3.042, 2, (const float (*)[3]) o, mm);
+	Check (assigned[0] == a && assigned[1] == b, "crossed: matched on their headings, not swapped");
+	Check (!tracks[a].ambiguous && !tracks[b].ambiguous, "crossed well apart: no doubt about it");
+	/* side by side, the same speed, a few units apart: they could have
+	 * swapped, and a slide on either must not ride the other */
+	memset (tracks, 0, sizeof(tracks));
+	o[0][0] = 0; o[0][1] = 0; o[0][2] = 0;
+	o[1][0] = 0; o[1][1] = 3; o[1][2] = 0;
+	Pool (4.0, 2, (const float (*)[3]) o, mm);
+	a = assigned[0];
+	b = assigned[1];
+	tracks[a].group = 1;
+	for (i = 0; i < 2; i++)
+		o[i][0] = 14;
+	Pool (4.014, 2, (const float (*)[3]) o, mm);
+	Check (tracks[a].ambiguous && tracks[b].ambiguous, "two shots 3 units apart: ambiguous");
+	tracks[b].group = 1;	/* one volley: they share a slide */
+	for (i = 0; i < 2; i++)
+		o[i][0] = 28;
+	Pool (4.028, 2, (const float (*)[3]) o, mm);
+	Check (!tracks[a].ambiguous && !tracks[b].ambiguous, "one volley's missiles may swap freely");
+
+	/* the table full: the rest are drawn as stock */
+	memset (tracks, 0, sizeof(tracks));
+	for (i = 0; i < MZ_HW_POOL_TRACKS; i++)
+	{
+		tracks[i].live = 1;
+		tracks[i].kind = MZ_PM_BLIZZARD;
+		tracks[i].time = tracks[i].movetime = 5.0;
+		tracks[i].org[0] = 1000.0f * i;
+	}
+	Pool1 (5.01, 0, 500, 0, MZ_PM_MAGICMISSILE);
+	Check (assigned[0] == -1, "no free track: no track");
 }
 
 int main (void)
@@ -656,6 +994,7 @@ int main (void)
 			junk.follower = 1;
 			junk.lead_accepted = 0;
 			junk.rtt = 0.4;
+			junk.pooled = 1;
 			Check (MZ_Judge (&sp) == MZ_Judge (&junk), "single player ignores the HexenWorld fields");
 			junk.follower = 0;
 			junk.attack_fresh = 0;
@@ -762,6 +1101,141 @@ int main (void)
 		Check (!MZ_HW_TEntJoins (MZ_TE_AXE, 5.0, o, -1, -1, o), "nothing before it");
 	}
 
+	/* slice 3: the pooled flyers */
+	{
+		static const int	pk[3] = {MZ_PM_MAGICMISSILE, MZ_PM_BLIZZARD, MZ_NAIL_RAVENSHOT};
+		static const char *const pg[3] = {"models/spllbook.mdl", "models/icestaff.mdl", "models/ravenstf.mdl"};
+		static const char *const pw[3] = {"models/icestaff.mdl", "models/spllbook.mdl", "models/crossbow.mdl"};
+		static const float	fronts[5] = {12, 60, 120, 190, 205};
+		static const float	speeds[3] = {0, 150, 320};
+		const double		one[1] = {0}, two[2] = {0, 0.05}, same[2] = {0, 0};
+		const double		stream[4] = {0, 0.5, 1.0, 1.5};
+		mz_verdict_t		v[4];
+		int			sp, dir, f;
+
+		/* the kinds off the wire, and the guns that fire them */
+		Check (MZ_HW_PoolKind (0, 1) == MZ_PM_BLIZZARD, "packed type 1 is the blizzard ball");
+		Check (MZ_HW_PoolKind (0, 2) == MZ_PM_MAGICMISSILE, "packed type 2 is the magic missile");
+		Check (MZ_HW_PoolKind (1, 0) == MZ_NAIL_RAVEN && MZ_HW_PoolKind (1, 1) == MZ_NAIL_RAVENSHOT,
+		       "svc_nails groups 0 and 1: the ravens and the raven shot");
+		Check (!MZ_HW_EffectGun (MZ_HW_PoolKind (0, 0)) && !MZ_HW_EffectGun (MZ_HW_PoolKind (0, 3)) &&
+		       !MZ_HW_EffectGun (MZ_HW_PoolKind (0, 15)), "no other packed type is a shot");
+		Check (!MZ_HW_GunMatches (MZ_NAIL_RAVEN, "models/ravenstf.mdl"),
+		       "the tomed staff's ravens burst half a second out: not from the gun");
+		Check (MZ_HW_GunMatches (MZ_PM_BLIZZARD, "models/icestaff.mdl") &&
+		       !MZ_HW_GunMatches (MZ_PM_BLIZZARD, "models/spllbook.mdl") &&
+		       MZ_HW_GunMatches (MZ_PM_MAGICMISSILE, "models/spllbook.mdl") &&
+		       !MZ_HW_GunMatches (MZ_PM_MAGICMISSILE, "models/icestaff.mdl"),
+		       "ball.mdl's two shots: the type and the gun agree");
+		for (t = 0; t < 3; t++)
+		{
+			snprintf (what, sizeof(what), "pooled kind %d", pk[t] - MZ_HW_POOL (0));
+			Check (MZ_HW_OncePerAttack (pk[t]), what);
+			for (r = 0; r < 4; r++)
+			{
+				snprintf (what, sizeof(what), "own pooled %d, standing, rtt %.0f ms",
+					  pk[t] - MZ_HW_POOL (0), rtts[r] * 1000);
+				for (f = 0; f < 5; f++)
+				{
+					c = Pooled (pk[t], pg[t], 0.1 + rtts[r], rtts[r], fronts[f], 9.0f);
+					Expect (MZ_Judge (&c), MZ_ACCEPT, what);
+				}
+				c = Pooled (pk[t], pg[t], 0.1 + rtts[r], rtts[r], 80.0f, MZ_HW_POOL_LATERAL - 1);
+				Expect (MZ_Judge (&c), MZ_ACCEPT, what);
+				c = Pooled (pk[t], pg[t], MZ_ATTACK_WINDOW - 0.01 + rtts[r], rtts[r], 80.0f, 9.0f);
+				Expect (MZ_Judge (&c), MZ_ACCEPT, what);
+				c = Pooled (pk[t], pg[t], MZ_ATTACK_WINDOW + 0.02 + rtts[r], rtts[r], 80.0f, 9.0f);
+				Expect (MZ_Judge (&c), MZ_R_NOATTACK, what);
+				c = Pooled (pk[t], pg[t], 0.1 + rtts[r], rtts[r], 80.0f, 9.0f);
+				c.hw_enabled = 0;
+				Expect (MZ_Judge (&c), MZ_R_HWOFF, what);
+				for (sp = 0; sp < 3; sp++)
+				for (dir = 0; dir < 2; dir++)
+				{
+					float	vel[3] = {0, 0, 0};
+
+					vel[dir ? 1 : 0] = dir ? -speeds[sp] : speeds[sp];
+					snprintf (what, sizeof(what), "own pooled %d, %s at %.0f u/s, rtt %.0f ms",
+						  pk[t] - MZ_HW_POOL (0), dir ? "strafing" : "forward", speeds[sp], rtts[r] * 1000);
+					Expect (MovingPooled (pk[t], pg[t], vel, rtts[r], 1), MZ_ACCEPT, what);
+					if (speeds[sp] > 0)
+					{
+						snprintf (what, sizeof(what), "another player's pooled %d, %s at %.0f u/s, rtt %.0f ms",
+							  pk[t] - MZ_HW_POOL (0), dir ? "strafing" : "forward", speeds[sp], rtts[r] * 1000);
+						Check (MovingPooled (pk[t], pg[t], vel, rtts[r], 0) != MZ_ACCEPT, what);
+					}
+				}
+				/* one per tap; a held button's each */
+				snprintf (what, sizeof(what), "pooled %d: one per tap, rtt %.0f ms",
+					  pk[t] - MZ_HW_POOL (0), rtts[r] * 1000);
+				Check (Session (pk[t], rtts[r], 0.1, 0.03, one, 1, v) == 1, what);
+				Check (Session (pk[t], rtts[r], 0.1, 0.03, two, 2, v) == 1, what);
+				Expect (v[1], MZ_R_LATCHED, what);
+				Check (Session (pk[t], rtts[r], 0.1, 0.03, same, 2, v) == 1, what);
+				Check (Session (pk[t], rtts[r], 0.1, 2.0, stream, 4, v) == 4, what);
+			}
+			snprintf (what, sizeof(what), "pooled kind %d", pk[t] - MZ_HW_POOL (0));
+			/* another player's: off our axis, too far out, or past someone */
+			c = Pooled (pk[t], pg[t], 0.15, 0.05, 80.0f, MZ_HW_POOL_LATERAL + 2);
+			Expect (MZ_Judge (&c), MZ_R_FAR, what);
+			c = Pooled (pk[t], pg[t], 0.15, 0.05, MZ_HW_POOL_AHEAD + 10, 9.0f);
+			Expect (MZ_Judge (&c), MZ_R_FAR, what);
+			c = Pooled (pk[t], pg[t], 0.15, 0.05, 80.0f, 9.0f);
+			c.other_dist = MZ_HW_POOL_BODY - 4;
+			Expect (MZ_Judge (&c), MZ_R_THEIRS, what);
+			c = Pooled (pk[t], pg[t], 0.15, 0.05, -5.0f, 9.0f);
+			Expect (MZ_Judge (&c), MZ_R_BEHIND, what);
+			/* the wrong weapon */
+			c = Pooled (pk[t], pw[t], 0.15, 0.05, 80.0f, 9.0f);
+			Expect (MZ_Judge (&c), MZ_R_WRONGGUN, what);
+			/* a volley follows its first */
+			Check (PoolGroup (pk[t], 3, 1) == 3 && PoolGroup (pk[t], 3, 0) == 0, what);
+		}
+		/* the pooled rules never reach a shot that is not pooled */
+		c = Shot (MZ_CE_HW_XBOWSHOOT, "models/crossbow.mdl", 0.15, -1, 0.05);
+		c.eye_dist = 40.0f;
+		c.front = 38.0f;
+		Expect (MZ_Judge (&c), MZ_ACCEPT, "a crossbow bolt 40 out: not held to the pooled axis");
+		c.other_dist = MZ_HW_POOL_BODY + 10;
+		Expect (MZ_Judge (&c), MZ_ACCEPT, "a crossbow bolt: the pooled body test does not apply");
+		/* which new entries make one volley: the tomed magic missile's three
+		 * in one update, the last a tick ahead */
+		{
+			const float	o[3] = {100, 0, 0}, newmis[3] = {150, 4, 0};
+			const float	beside[3] = {100, MZ_HW_POOL_GROUP + 1, 0};
+
+			Check (MZ_HW_PoolJoins (MZ_PM_MAGICMISSILE, 5.0, newmis, MZ_PM_MAGICMISSILE, 5.0, o),
+			       "the volley's third missile, a tick ahead, joins");
+			Check (!MZ_HW_PoolJoins (MZ_PM_MAGICMISSILE, 5.0, beside, MZ_PM_MAGICMISSILE, 5.0, o),
+			       "another player's beside it does not");
+			Check (!MZ_HW_PoolJoins (MZ_PM_MAGICMISSILE, 5.1, o, MZ_PM_MAGICMISSILE, 5.0, o),
+			       "a later update starts a shot");
+			Check (!MZ_HW_PoolJoins (MZ_PM_BLIZZARD, 5.0, o, MZ_PM_MAGICMISSILE, 5.0, o),
+			       "another kind starts a shot");
+			Check (!MZ_HW_TEntJoins (MZ_PM_MAGICMISSILE, 5.0, newmis, MZ_PM_MAGICMISSILE, 5.0, o),
+			       "a temp-entity part 50 units off does not join");
+		}
+		/* the slide length: along the view it may run back to where the
+		 * server flew it, across it no more than MZ_MAX_OFFSET */
+		{
+			const float	fwd[3] = {1, 0, 0}, none[3] = {0, 0, 0}, moved[3] = {0, 30, 0};
+			const float	back[3] = {-180, -10, -12}, side[3] = {-150, 45, 0}, ahead[3] = {50, 0, 0};
+			const float	toofar[3] = {-(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET + 5), 0, 0};
+			const float	strafed[3] = {-100, 45, 0};
+
+			Check (!MZ_HW_PoolOffsetTooLong (back, none, fwd), "180 back along the view: taken");
+			Check (MZ_HW_PoolOffsetTooLong (side, none, fwd), "45 across: too long");
+			Check (MZ_HW_PoolOffsetTooLong (ahead, none, fwd), "50 ahead of the shot: too long");
+			Check (MZ_HW_PoolOffsetTooLong (toofar, none, fwd), "back past the pooled reach: too long");
+			Check (!MZ_HW_PoolOffsetTooLong (strafed, moved, fwd), "45 across after strafing 30: taken");
+			Check (MZ_OffsetTooLongShifted (back, none), "the plain check would refuse every pooled shot");
+		}
+		Check (MZ_HW_OffAxis (13, 5) == 12 && MZ_HW_OffAxis (5, 6) == 0, "MZ_HW_OffAxis");
+		Check (MZ_HW_PoolSplits (MZ_NAIL_RAVENSHOT) && !MZ_HW_PoolSplits (MZ_PM_MAGICMISSILE) &&
+		       !MZ_HW_PoolSplits (MZ_PM_BLIZZARD), "only the raven staff's shot splits in flight");
+		Tracking ();
+	}
+
 	if (failures)
 	{
 		printf ("%d failure(s)\n", failures);
@@ -847,6 +1321,43 @@ static entity_t *CL_EffectMissileEntity (int idx, int part)
 	return part < fake_parts[idx] ? &fake_ents[idx][part] : NULL;
 }
 static void Con_Printf (const char *fmt, ...) { (void) fmt; }
+/* the pooled flyers: cl_hw_projectiles.inc's decoder reads this message,
+ * and HWCL_LinkPackedProjectiles draws with these models */
+#include <stdlib.h>
+typedef unsigned char byte;
+static byte wire[1024];
+static int wire_len, wire_pos, msg_badread;
+static int MSG_ReadByte (void)
+{
+	if (wire_pos >= wire_len)
+	{
+		msg_badread = 1;
+		return -1;
+	}
+	return wire[wire_pos++];
+}
+#define SCALE_TYPE_UNIFORM 0
+#define SCALE_ORIGIN_CENTER 2
+enum { pt_grav = 2 };
+static qmodel_t ball_model = {"models/ball.mdl", 1}, star_model = {"models/newmmis.mdl", 1},
+	raven_model = {"models/ravproj.mdl", 1}, ravenshot_model = {"models/vindsht1.mdl", 1};
+static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
+{
+	qmodel_t *all[4] = {&ball_model, &star_model, &raven_model, &ravenshot_model};
+	int i;
+	for (i = 0; i < 4; i++)
+		if (!strcmp (all[i]->name, name))
+			return all[i];
+	return NULL;
+}
+static int particles;
+static vec3_t particle_at;
+static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
+{
+	(void) radius; (void) color; (void) effect; (void) count;
+	particles++;
+	VectorCopy (org, particle_at);
+}
 """
 
 # After the slide types: the two cl_muzzle.c functions the slot code calls
@@ -874,6 +1385,15 @@ static qboolean MZ_OwnedByPlayer (int num) { (void) num; return false; }
 static qboolean MZ_GunIsForeign (void) { return false; }
 static qboolean MZ_WallBetween (vec3_t from, vec3_t to) { (void) from; (void) to; return false; }
 static float MZ_OtherDist (const mzslide_t *self, const vec3_t org) { (void) self; (void) org; return -1; }
+/* one other entity, when other_on: its centre's distance to the path */
+static int other_on;
+static vec3_t other_at;
+static float MZ_OtherDistPath (const mzslide_t *self, const vec3_t org, const vec3_t to)
+{
+	(void) self;
+	return other_on ? MZ_SegmentDist (org, to, other_at) : -1;
+}
+static void MZ_Attach (mzslide_t *m, const mzslide_t *parent, const char *why);
 static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const float **tip)
 {
 	(void) org;
@@ -1248,6 +1768,458 @@ static void TempEntities (void)
 	Check (mz_count == 0 && Near (hwcl_explosion_ents[slot].origin, 10, 0, 0), "rejected: drawn where it flies");
 }
 
+/* the pooled flyers (slice 3), through cl_hw_projectiles.inc's decoder,
+ * cl_hw.c's HWCL_LinkPackedProjectiles and cl_muzzle.c's tracker */
+static qmodel_t spllbook_model = {"models/spllbook.mdl", 118}, icestaff_model = {"models/icestaff.mdl", 50},
+	ravenstf_model = {"models/ravenstf.mdl", 17};
+/* a server message: HWCL_ParseServerMessage starts a new pool */
+static void Msg (void)
+{
+	hwcl_num_packed_ravens = 0;
+	hwcl_num_packed_missiles = 0;
+	hwcl_packed_serial++;
+}
+static void PutOrigin (byte *b, const float *o)
+{
+	int x = (int)(o[0] + 4096) >> 1, y = (int)(o[1] + 4096) >> 1, z = (int)(o[2] + 4096) >> 1;
+
+	b[0] = x;
+	b[1] = (x >> 8) | (y << 4);
+	b[2] = y >> 4;
+	b[3] = z;
+	b[4] = (z >> 8) & 15;
+}
+/* svc_packmissile as hwsv writes it (sv_ents.c, SV_EmitMissileUpdate) */
+static void SendMissiles (int n, const float (*o)[3], const int *type)
+{
+	int i;
+
+	wire_len = wire_pos = msg_badread = 0;
+	wire[wire_len++] = n;
+	for (i = 0; i < n; i++)
+	{
+		PutOrigin (&wire[wire_len], o[i]);
+		wire[wire_len + 4] |= type[i] << 4;
+		wire_len += 5;
+	}
+	HWCL_ParsePackedMissiles ();
+}
+/* svc_nails, overloaded for the ravens (SV_EmitRavenUpdate) */
+static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3])
+{
+	int i;
+
+	wire_len = wire_pos = msg_badread = 0;
+	wire[wire_len++] = n0;
+	for (i = 0; i < n0; i++, wire_len += 6)
+	{
+		PutOrigin (&wire[wire_len], o0[i]);
+		wire[wire_len + 5] = 0;
+	}
+	wire[wire_len++] = n1;
+	for (i = 0; i < n1; i++, wire_len += 6)
+	{
+		PutOrigin (&wire[wire_len], o1[i]);
+		wire[wire_len + 5] = 0;
+	}
+	HWCL_ParseNails ();
+}
+static void Missile (float x, float y, float z, int type)
+{
+	float o[1][3];
+
+	o[0][0] = x; o[0][1] = y; o[0][2] = z;
+	SendMissiles (1, (const float (*)[3]) o, &type);
+}
+static void PLink (double dt)
+{
+	cl.time += dt;
+	realtime += dt;
+	host_frametime = dt;
+	cl_numvisedicts = 0;
+	HWCL_LinkPackedProjectiles ();
+}
+/* the nth entity drawn with model mod this frame */
+static entity_t *Drawn (const qmodel_t *mod, int nth)
+{
+	int i;
+
+	for (i = 0; i < cl_numvisedicts; i++)
+		if (cl_visedicts[i]->model == mod && !nth--)
+			return cl_visedicts[i];
+	return NULL;
+}
+static int PoolSlides (mzstate_t state)
+{
+	int i, n = 0;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+		if (mz_slides[i].state == state && mz_slides[i].pool >= 0)
+			n++;
+	return n;
+}
+static mzslide_t *PoolSlide (int nth)
+{
+	int i;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+		if (mz_slides[i].state != MZ_FREE && mz_slides[i].pool >= 0 && !nth--)
+			return &mz_slides[i];
+	return NULL;
+}
+static void PReset (qmodel_t *gun)
+{
+	memset (mz_slides, 0, sizeof(mz_slides));
+	mz_count = 0;
+	memset (mz_pool, 0, sizeof(mz_pool));
+	mz_pool_n = 0;
+	mz_hw_pmtype = -1;
+	mz_hw_pmtime = -1;
+	cl_muzzle_hw.integer = 1;
+	judge_real = 1;
+	other_on = 0;
+	realtime += 1;
+	cl.time += 1;
+	cl.worldmodel = &world_model;
+	memset (r_refdef.vieworg, 0, sizeof(vec3_t));
+	memset (r_refdef.viewangles, 0, sizeof(vec3_t));
+	gun_tip[0] = 8; gun_tip[1] = -4; gun_tip[2] = -6;
+	cl.viewentity = 1;
+	cl.maxclients = 32;
+	cl.v.health = 100;
+	cl.viewent.model = gun;
+	mz_attacktime = cl.time - 0.05;
+	mz_hw_consumed = -1;
+}
+/* our own magic missile, first seen two ticks out, judged and drawn at the gun */
+static mzslide_t *OwnMissile (void)
+{
+	PReset (&spllbook_model);
+	Msg ();
+	Missile (80, -6, 4, 2);
+	PLink (0.001);
+	return PoolSlide (0);
+}
+
+static void PooledFlyers (void)
+{
+	mzslide_t	*m, *f;
+	entity_t	*e;
+	double		t0;
+	int		k, i, seen, n;
+
+	/* the gate: cvar 0 tracks and slides nothing, and draws the decoded pool */
+	PReset (&spllbook_model);
+	cl_muzzle_hw.integer = 0;
+	Msg ();
+	Missile (80, -6, 4, 2);
+	PLink (0.001);
+	e = Drawn (&star_model, 0);
+	Check (mz_count == 0 && !mz_pool[0].live && e && Near (e->origin, 80, -6, 4),
+	       "cl_muzzle_hw 0: no track, no slide, the missile drawn where it is");
+
+	/* our own magic missile: judged on its first update, drawn at the gun */
+	m = OwnMissile ();
+	e = Drawn (&star_model, 0);
+	Check (m && m->state == MZ_SLIDING && m->tip == stub_tip && !m->provisional && !m->follower &&
+	       m->efftype == MZ_PM_MAGICMISSILE, "our own magic missile: a pooled slide, motion known");
+	Check (e && Near (e->origin, 8, -4, -6), "its first frame drawn at the gun");
+	k = m->pool;
+	t0 = mz_pool[k].time;
+	/* no new message: the same pool is not tracked again; half way */
+	PLink (0.05);
+	e = Drawn (&star_model, 0);
+	Check (mz_pool[k].time == t0, "a frame with no new message tracks nothing");
+	Check (e && Near (e->origin, 44, -5, -1), "half way: half the offset");
+	/* the next message: the same missile, flying out, slides on */
+	Msg ();
+	Missile (130, -6, 4, 2);
+	PLink (0.01);
+	Check (m->state == MZ_SLIDING && m->pool == k && m->flown, "the next message: the same track, seen flying out");
+	/* particles go where it is drawn */
+	for (i = seen = 0; i < 60 && m->state == MZ_SLIDING; i++)
+	{
+		n = particles;
+		PLink (0.0005);
+		e = Drawn (&star_model, 0);
+		if (particles != n && m->state == MZ_SLIDING)
+		{
+			seen++;
+			Check (e && VectorCompare (particle_at, e->origin) && !Near (e->origin, 130, -6, 4),
+			       "its particles where it is drawn, not where it is");
+		}
+	}
+	Check (seen > 0, "a particle during the slide");
+	PLink (0.05);
+	e = Drawn (&star_model, 0);
+	Check (PoolSlides (MZ_SLIDING) == 0 && e && Near (e->origin, 130, -6, 4), "done: the real missile");
+
+	/* a missile that disappears frees its slide */
+	m = OwnMissile ();
+	Msg ();
+	PLink (0.05);
+	Check (m->state == MZ_SLIDING, "missing from one message: still sliding");
+	Msg ();
+	PLink (0.1);
+	Check (mz_count == 0, "missing for longer: its track and slide are gone");
+
+	/* not flying out along the view after all: dropped */
+	m = OwnMissile ();
+	Msg ();
+	Missile (82, 60, 4, 2);
+	PLink (0.03);
+	e = Drawn (&star_model, 0);
+	Check (mz_count == 0 && e && Near (e->origin, 82, 60, 4), "flying across the view: dropped, drawn where it is");
+
+	/* another player's: off our axis, too far, or past someone */
+	PReset (&spllbook_model);
+	Msg ();
+	Missile (80, 50, 4, 2);
+	PLink (0.001);
+	Check (mz_count == 0, "50 units off our view axis: not ours");
+	PReset (&spllbook_model);
+	Msg ();
+	Missile (300, 0, 0, 2);
+	PLink (0.001);
+	Check (mz_count == 0, "300 out: not ours");
+	PReset (&spllbook_model);
+	other_on = 1;
+	other_at[0] = 40; other_at[1] = -6; other_at[2] = -20;
+	Msg ();
+	Missile (80, -6, 4, 2);
+	PLink (0.001);
+	Check (mz_count == 0, "first seen past another player: theirs");
+
+	/* ball.mdl: the type and the gun in hand */
+	PReset (&icestaff_model);
+	Msg ();
+	Missile (80, -6, 4, 2);
+	PLink (0.001);
+	Check (mz_count == 0, "a magic missile with the ice staff in hand: not ours");
+	PReset (&icestaff_model);
+	Msg ();
+	Missile (80, 0, 6, 1);
+	PLink (0.001);
+	e = Drawn (&ball_model, 0);
+	m = PoolSlide (0);
+	Check (m && m->state == MZ_SLIDING && m->efftype == MZ_PM_BLIZZARD && e && Near (e->origin, 8, -4, -6),
+	       "the tomed ice staff's blizzard ball: ours, drawn at the gun");
+
+	/* one per attack: a second off the same press is not ours, a new press's is */
+	m = OwnMissile ();
+	Msg ();
+	Missile (94, -6, 4, 2);
+	PLink (0.014);
+	Msg ();
+	{
+		const float	o[2][3] = {{130, -6, 4}, {80, -6, 4}};
+		const int	ty[2] = {2, 2};
+
+		SendMissiles (2, o, ty);
+	}
+	PLink (0.036);
+	Check (PoolSlides (MZ_SLIDING) == 1 && m->state == MZ_SLIDING && mz_pool[m->pool].org[0] == 130,
+	       "a second missile off one press: not ours, and ours keeps its own track");
+	/* the second one hits a wall; ours flies on */
+	Msg ();
+	Missile (180, -6, 4, 2);
+	PLink (0.05);
+	Msg ();
+	Missile (230, -6, 4, 2);
+	PLink (0.05);
+	mz_attacktime = cl.time;
+	Msg ();
+	{
+		const float	o[2][3] = {{280, -6, 4}, {80, -6, 4}};
+		const int	ty[2] = {2, 2};
+
+		SendMissiles (2, o, ty);
+	}
+	PLink (0.05);
+	m = PoolSlide (0);
+	Check (PoolSlides (MZ_SLIDING) == 1 && m && mz_pool[m->pool].org[0] == 80 && mz_pool[m->pool].isnew,
+	       "a new press's missile is ours");
+
+	/* the tomed volley: three in one message, the last a tick ahead */
+	PReset (&spllbook_model);
+	Msg ();
+	{
+		const float	o[3][3] = {{60, -6, 4}, {60, -6, 4}, {110, -4, 4}};
+		const int	ty[3] = {2, 2, 2};
+
+		SendMissiles (3, o, ty);
+	}
+	PLink (0.001);
+	m = PoolSlide (0);
+	Check (PoolSlides (MZ_SLIDING) == 3 && m && !m->follower && PoolSlide (1)->follower && PoolSlide (2)->follower &&
+	       PoolSlide (1)->group == m->group && PoolSlide (2)->group == m->group,
+	       "a tomed volley: three slides, the first leading");
+	for (i = 0; i < 3; i++)
+	{
+		e = Drawn (&star_model, i);
+		Check (e && Near (e->origin, 8, -4, -6), "each missile of the volley drawn at the gun");
+	}
+	/* the next message: one volley's missiles may match each other's
+	 * entries, and none drops */
+	Msg ();
+	{
+		const float	o[3][3] = {{74, -6, 4}, {74, -6, 4}, {124, -4, 4}};
+		const int	ty[3] = {2, 2, 2};
+
+		SendMissiles (3, o, ty);
+	}
+	PLink (0.014);
+	Check (PoolSlides (MZ_SLIDING) == 3, "a volley's next message: all three slide on");
+
+	/* another volley in the same message: its follower does not ride our
+	 * lead, though it lies on our axis */
+	PReset (&spllbook_model);
+	Msg ();
+	{
+		const float	o[3][3] = {{40, -6, 4}, {150, 40, 4}, {150, 20, 4}};
+		const int	ty[3] = {2, 2, 2};
+
+		SendMissiles (3, o, ty);
+	}
+	PLink (0.001);
+	Check (PoolSlides (MZ_SLIDING) == 1 && PoolSlide (0) && !PoolSlide (0)->follower,
+	       "another volley's follower: its own lead was not taken, ours is not its");
+
+	/* the raven staff's shot, and the two it splits into, which carry on
+	 * its slide; a far magic missile in the same message, listed first */
+	PReset (&ravenstf_model);
+	Msg ();
+	{
+		const float	r[1][3] = {{60, 0, 0}};
+
+		SendNails (0, r, 1, r);
+	}
+	PLink (0.001);
+	m = PoolSlide (0);
+	e = Drawn (&ravenshot_model, 0);
+	Check (m && m->state == MZ_SLIDING && m->efftype == MZ_NAIL_RAVENSHOT && e && Near (e->origin, 8, -4, -6),
+	       "our own raven shot: drawn at the gun");
+	PLink (0.02);
+	Msg ();
+	Missile (1000, 1000, 0, 2);
+	{
+		const float	r[3][3] = {{84, 0, 0}, {84, 0, 0}, {84, 0, 0}};
+
+		SendNails (0, r, 3, r);
+	}
+	PLink (0.01);
+	Check (PoolSlides (MZ_SLIDING) == 3, "the split: three shots, each sliding");
+	for (i = 1; i < 3; i++)
+	{
+		f = PoolSlide (i);
+		Check (f && f->follower && f->parent == (int)(m - mz_slides) && f->start == m->start &&
+		       VectorCompare (f->offset, m->offset), "a split shot carries on its parent's slide");
+	}
+	for (i = 0; i < 3; i++)
+	{
+		e = Drawn (&ravenshot_model, i);
+		Check (e && Near (e->origin, m->drawn[0], m->drawn[1], m->drawn[2]) && e->origin[0] < 84 - 1,
+		       "the split shots drawn with their parent, on its slide");
+	}
+	e = Drawn (&star_model, 0);
+	Check (e && Near (e->origin, 1000, 1000, 0), "the magic missile in the same message untouched");
+
+	/* the tomed staff's ravens leave from a missile half a second out */
+	PReset (&ravenstf_model);
+	Msg ();
+	{
+		const float	r[1][3] = {{60, 0, 0}};
+
+		SendNails (1, r, 0, r);
+	}
+	PLink (0.001);
+	Check (mz_count == 0, "a raven (svc_nails group 0) is never slid");
+
+	/* cvar off mid-slide */
+	m = OwnMissile ();
+	PLink (0.02);
+	cl_muzzle_hw.integer = 0;
+	PLink (0.01);
+	e = Drawn (&star_model, 0);
+	Check (e && Near (e->origin, 80, -6, 4), "cl_muzzle_hw 0 mid-slide: drawn where it is");
+
+	/* the server's clock: each message timed by the command it answers */
+	{
+		const float	zero[3] = {0, 0, 0};
+		double		sent;
+
+		m = OwnMissile ();
+		sent = realtime;
+		MZ_HW_Record (mz_hw_ring, 1, sent, zero, zero);
+		mz_hw_lastack = 1;
+		Msg ();
+		Missile (90, -6, 4, 2);
+		PLink (0.001);
+		MZ_HW_Record (mz_hw_ring, 2, sent + 0.05, zero, zero);
+		mz_hw_lastack = 2;
+		Msg ();
+		Missile (140, -6, 4, 2);
+		PLink (0.007);	/* bunched */
+		Check (m->state == MZ_SLIDING && mz_pool[m->pool].vel[0] > 950 && mz_pool[m->pool].vel[0] < 1050,
+		       "bunched messages: the speed on the server's clock");
+		MZ_HW_Record (mz_hw_ring, 3, sent + 0.10, zero, zero);
+		mz_hw_lastack = 3;
+		Msg ();
+		Missile (190, -6, 4, 2);
+		PLink (0.15);	/* delayed */
+		Check (mz_pool[m->pool].vel[0] > 950 && mz_pool[m->pool].vel[0] < 1050,
+		       "a delayed message: the speed on the server's clock");
+		mz_hw_lastack = 99;	/* not in the ring */
+		Msg ();
+		Missile (200, -6, 4, 2);
+		PLink (0.01);
+		Check (fabs (mz_pool[m->pool].time - (sent + 0.11)) < 1e-6,
+		       "no ring entry: the clock runs on from the last, no jump");
+		MZ_HW_RingClear (mz_hw_ring);
+		mz_hw_lastack = -1;
+	}
+
+	/* a raven shot first seen on our sliding magic missile's path is not
+	 * its split shot */
+	m = OwnMissile ();
+	Msg ();
+	Missile (130, -6, 4, 2);
+	{
+		const float	r[1][3] = {{128, -6, 4}};
+
+		SendNails (0, r, 1, r);
+	}
+	PLink (0.05);
+	Check (m->state == MZ_SLIDING && PoolSlides (MZ_SLIDING) == 1,
+	       "another kind on our path does not take our slide");
+
+	/* another shot's missile comes alongside ours: its slide drops */
+	m = OwnMissile ();
+	Msg ();
+	Missile (94, -6, 4, 2);
+	PLink (0.014);
+	Msg ();
+	{
+		const float	o[2][3] = {{130, -6, 4}, {118, 4, 4}};
+		const int	ty[2] = {2, 2};
+
+		SendMissiles (2, o, ty);
+	}
+	PLink (0.036);
+	Check (m->state == MZ_SLIDING && PoolSlides (MZ_SLIDING) == 1 && mz_pool[m->pool].org[0] == 130,
+	       "a missile beside ours, not ours");
+	Msg ();
+	{
+		const float	o[2][3] = {{144, -6, 4}, {142, -4, 4}};
+		const int	ty[2] = {2, 2};
+
+		SendMissiles (2, o, ty);
+	}
+	PLink (0.014);
+	Check (PoolSlides (MZ_SLIDING) == 0, "two shots' missiles that could have swapped: no slide rides either");
+	judge_real = 0;
+}
+
 int main (void)
 {
 	mzslide_t	*a, *b, *f1, *f2;
@@ -1318,6 +2290,7 @@ int main (void)
 	       "cl_muzzle_hw 0: the trail as given");
 
 	TempEntities ();
+	PooledFlyers ();
 
 	if (failures)
 		return 1;
@@ -1330,16 +2303,18 @@ RUNTIME_FUNCS = ("MZ_Free", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ_Id", "MZ_Drop"
                  "MZ_Prove", "MZ_Slide",
                  "CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_NewHWTEnt", "MZ_FindTEnt",
                  "CL_Muzzle_HWTEntSlide", "MZ_TEntLive", "MZ_Stale", "MZ_PutBackEffects",
-                 "CL_Muzzle_EffectTrail", "CL_Muzzle_ApplyEffects")
+                 "CL_Muzzle_EffectTrail", "CL_Muzzle_ApplyEffects",
+                 "MZ_FindPool", "MZ_PoolParent", "MZ_NewPooled", "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide")
 # cl_hw_tent_fx.inc's pool and per-frame update, which the temp-entity slides
 # ride on, and cl_hw.c's HWCL_TEntLive.
 TENT_FUNCS = ("HWCL_AllocExplosion", "HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
 JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
 
-def runtime_source(mz, fx, hw):
-    """cl_muzzle.c's slide types and slot functions, and the explosion pool
-    and update of cl_hw_tent_fx.inc, as the files have them."""
+def runtime_source(mz, fx, hw, mzh, proj):
+    """cl_muzzle.c's slide types and slot functions, the explosion pool and
+    update of cl_hw_tent_fx.inc, and cl_hw_projectiles.inc with cl_hw.c's
+    HWCL_LinkPackedProjectiles, as the files have them."""
     m1 = re.search(r"^typedef enum\n\{\n\tMZ_FREE,.*?^\} mzstate_t;\n", mz, re.S | re.M)
     m2 = re.search(r"^typedef struct\n\{\n\tmzstate_t\tstate;.*?^\} mzslide_t;\n", mz, re.S | re.M)
     if not m1 or not m2:
@@ -1348,14 +2323,21 @@ def runtime_source(mz, fx, hw):
                    fx, re.S | re.M)
     if not t1:
         raise ValueError("hwcl_explosion_t and its pool not found in cl_hw_tent_fx.inc")
+    t2 = re.search(r"^typedef struct\n\{\n\tvec3_t\t\torigin;\n\tint\t\tnails;.*?^\} mz_hwpooled_t;\n", mzh, re.S | re.M)
+    t3 = re.search(r"^static unsigned int hwcl_packed_serial, hwcl_packed_handed;\n", hw, re.M)
+    if not t2 or not t3:
+        raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
+    out += proj + t2.group(0) + t3.group(0)
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
     out += "".join(re.findall(r"^static\s+(?:int|double|vec3_t|mz_hwsent_t)\s+mz_(?:hw_\w+|attacktime)\b.*\n",
                               mz, re.M))
+    out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
     out += function_body(hw, "HWCL_TEntLive") + "\n"
+    out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:
         out += function_body(mz, fn) + "\n"
     for fn in TENT_FUNCS:
@@ -1366,6 +2348,8 @@ def runtime_source(mz, fx, hw):
         if fn == "MZ_Judge_Shot":
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
+    for fn in ("HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles"):
+        out += function_body(hw, fn) + "\n"
     return out
 
 
@@ -1394,7 +2378,8 @@ def first_statement(body):
 
 
 HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent", "CL_Muzzle_HWAck",
-              "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide")
+              "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide",
+              "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide")
 
 # The temp entities cl_muzzle_hw slides, by cl_hw_tent.inc's names, and how
 # many parts each hands to HWCL_TEntMuzzle in cl_hw_tent_fx.inc (the blood
@@ -1492,6 +2477,18 @@ def source_checks(s):
                 errs.append("TE_%s is a stream or burst, not a shot: no HWCL_TEntMuzzle" % case)
         if '#include "cl_muzzle.h"' not in hw:
             errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
+        # slice 3: the pooled flyers
+        if "\thwcl_num_packed_ravens = 0;\n\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n" \
+                not in function_body(hw, "HWCL_ParseServerMessage"):
+            errs.append("HWCL_ParseServerMessage must start a new pool serial where it empties the pools")
+        link = function_body(hw, "HWCL_LinkPackedProjectiles")
+        if link.find("HWCL_PackedMuzzle (raven_models, missile_models);") < 0 or \
+                link.find("HWCL_PackedMuzzle (raven_models, missile_models);") > link.find("for (i = 0;"):
+            errs.append("HWCL_LinkPackedProjectiles must hand the pool to cl_muzzle.c before drawing any of it")
+        if "MZ_HW_Reset" in mz and "memset (mz_pool, 0, sizeof(mz_pool));" not in function_body(mz, "MZ_HW_Reset"):
+            errs.append("MZ_HW_Reset must clear the pooled tracks")
+        if mz.count("MZ_HW_PoolOffsetTooLong (") != 3:
+            errs.append("every slide length check must use MZ_HW_PoolOffsetTooLong for a pooled flyer")
     except ValueError as e:
         errs.append(str(e))
     return errs
@@ -1518,7 +2515,7 @@ def run_fixture(cc, s, td):
 def run_runtime(cc, s, td):
     """cl_muzzle.c's own slot code, compiled against stubs."""
     try:
-        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"])
+        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"], s["muzzleh"], s["proj"])
     except ValueError as e:
         return str(e)
     inc = Path(td) / "inc"
@@ -1643,7 +2640,8 @@ MUTANTS = [
      "\treturn (seq >= 0 && s->seq == seq) ? s : 0;\n",
      "\treturn (seq >= 0) ? s : 0;\n", 1),
     ("the slide length counts the eye shift", "math",
-     "\t\trest[i] = offset[i] - eyeshift[i];\n", "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n", 1),
+     "\t\trest[i] = offset[i] - eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n",
+     "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n", 1),
     ("the trail ignores the weight", "math",
      "\t\tto[i] += weight * offset[i];\n", "\t\tto[i] += 0 * weight + offset[i];\n", 1),
     ("the trail ignores last frame's drawn origin", "math",
@@ -1685,8 +2683,8 @@ MUTANTS = [
     ("a temp-entity part of a later frame joins the shot", "math",
      "\tif (efftype != lasttype || time != lasttime)\n", "\tif (efftype != lasttype || (time != lasttime && 0))\n", 1),
     ("a temp-entity part anywhere joins the shot", "math",
-     "\treturn d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= MZ_HW_GROUP_RANGE * MZ_HW_GROUP_RANGE;\n",
-     "\treturn d[0] * 0 + 1;\n", 1),
+     "\treturn d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= range * range;\n",
+     "\treturn d[0] * 0 + 1 + 0 * range;\n", 1),
     # slice 2, cl_muzzle.c
     ("a temp-entity follower takes any shot's lead", "muzzle",
      "(l->tent >= 0 && m->tent >= 0 && l->group == m->group)", "(l->tent >= 0 && m->tent >= 0)", 1),
@@ -1739,6 +2737,132 @@ MUTANTS = [
      "\t\t\tVectorCopy (ex2->avel, ex->avel);\n", 1),
     ("the hand-over passes the wrong allocation", "tentfx",
      "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
+    # slice 3: the pooled flyers, cl_muzzle_math.h
+    ("flip the type guess: type 1 the magic missile", "math",
+     "\treturn MZ_HW_POOL (type & 15);\n", "\treturn MZ_HW_POOL (type == 1 ? 2 : type == 2 ? 1 : type & 15);\n", 1),
+    ("the blizzard ball pairs with the spellbook", "math",
+     '\tcase MZ_PM_BLIZZARD:\n\t\treturn "models/icestaff.mdl";\n', '\tcase MZ_PM_BLIZZARD:\n\t\treturn "models/spllbook.mdl";\n', 1),
+    ("the ravens pair with the raven staff", "math",
+     "\tcase MZ_NAIL_RAVENSHOT:\n", "\tcase MZ_NAIL_RAVEN:\n\tcase MZ_NAIL_RAVENSHOT:\n", 1),
+    ("the nails groups swapped", "math",
+     "\t\treturn MZ_HW_POOL (16 + (type & 1));\n", "\t\treturn MZ_HW_POOL (17 - (type & 1));\n", 1),
+    ("drop the continuity check: no gate along the path", "math",
+     "\tif (along < -MZ_HW_POOL_SLACK ||\n\t    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n\t\treturn -1.0f;\n",
+     "", 1),
+    ("drop the continuity check: no gate across the path", "math",
+     "\t\tif (side2 > side * side)\n\t\t\treturn -1.0f;\n", "\t\tif (side2 > side * side && 0)\n\t\t\treturn -1.0f;\n", 1),
+    ("drop the continuity check: a new track takes anything", "math",
+     "\t\treturn dist2 > reach * reach ? -1.0f : (float)sqrt (dist2);\n", "\t\treturn (float)sqrt (dist2) + 0 * reach;\n", 1),
+    ("swap on crossing: the prediction ignores the velocity", "math",
+     "\t\terr[i] = d[i] - t->vel[i] * (float)dtm;\n", "\t\terr[i] = d[i];\n", 1),
+    ("kinds mix in the matching", "math",
+     "\t\t\t\tif (assign[i] >= 0 || kinds[i] != tracks[k].kind)\n", "\t\t\t\tif (assign[i] >= 0 || (kinds[i] != tracks[k].kind && 0))\n", 1),
+    ("skip free: a missing track lives on", "math",
+     "\t\tif (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n",
+     "\t\tif (tracks[k].live && ((0 && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n", 1),
+    ("a stall retires every track", "math",
+     "\t\tif (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n",
+     "\t\tif (tracks[k].live && ((1 && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n", 1),
+    ("a found track still counts as missing", "math",
+     "\t\tt->misses = 0;\n", "", 1),
+    ("an ancient track lives on", "math",
+     "\t\t\t\t\t!(now - tracks[k].time <= MZ_HW_POOL_STALE)))\n", "\t\t\t\t\t0))\n", 1),
+    ("the speed never learnt", "math",
+     "\t\t\tt->hasvel = 1;\n", "", 1),
+    ("never ambiguous", "math",
+     "\t\tif (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN)\n", "\t\tif (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN && 0)\n", 1),
+    ("one volley's missiles ambiguous with each other", "math",
+     "\t\tif (a->kind != b->kind || (a->group && a->group == b->group))\n", "\t\tif (a->kind != b->kind)\n", 1),
+    ("a new track reuses an id", "math",
+     "\t\tt->id = ++*nextid;\n", "\t\tt->id = 1 + 0 * ++*nextid;\n", 1),
+    ("drop the off-axis test", "math",
+     "\t    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))\n",
+     "\t    (c->front > MZ_HW_POOL_AHEAD))\n", 1),
+    ("drop the pooled reach", "math",
+     "\t    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))\n",
+     "\t    (c->eye_dist > MZ_HW_POOL_LATERAL))\n", 1),
+    ("drop the pooled path test", "math",
+     "\tif (c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)\n",
+     "\tif (0 && c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)\n", 1),
+    ("the pooled rules reach every HexenWorld shot", "math",
+     "\tif (c->hexenworld && c->pooled &&\n", "\tif (c->hexenworld &&\n", 1),
+    ("a pooled slide sideways is not held", "math",
+     "\treturn side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET || along > MZ_MAX_OFFSET ||\n",
+     "\treturn (side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET && 0) || along > MZ_MAX_OFFSET ||\n", 1),
+    ("a pooled slide ignores the eye shift", "math",
+     "\t\trest[i] = offset[i] - eyeshift[i];\n\talong", "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\talong", 1),
+    ("a pooled volley joins within a temp entity's range", "math",
+     "lastorg, MZ_HW_POOL_GROUP);", "lastorg, MZ_HW_GROUP_RANGE);", 1),
+    ("every pooled kind splits", "math",
+     "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn kind >= MZ_HW_POOL (0);\n", 1),
+    ("the raven shot never splits", "math",
+     "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn 0 && kind;\n", 1),
+    # slice 3, cl_muzzle.c
+    ("CL_Muzzle_HWPool runs with the cvar 0", "muzzle",
+     "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tif (count > MZ_HW_POOL_ENTRIES)\n",
+     "\tif (count > MZ_HW_POOL_ENTRIES)\n", 1),
+    ("the pool's entries are not mapped", "muzzle",
+     "\tmz_pool_n = count;\n", "\tmz_pool_n = 0 * count;\n", 1),
+    ("a pooled slide outlives its track", "muzzle",
+     "\tif (m->pool >= 0)\n\t\treturn !mz_pool[m->pool].live || mz_pool[m->pool].id != m->poolid;\n", "", 1),
+    ("no fly-out check", "muzzle",
+     "\t\t\telse\n\t\t\t\tMZ_Drop (m, mz_verdict_names[MZ_R_NOTOUT]);\n", "\t\t\telse\n\t\t\t\tm->flown = true;\n", 1),
+    ("no drop when another shot's track crossed", "muzzle",
+     "\t\tif (t->ambiguous)\n\t\t\tMZ_Drop", "\t\tif (0 && t->ambiguous)\n\t\t\tMZ_Drop", 1),
+    ("split shots do not inherit", "muzzle",
+     "\tif ((parent = MZ_PoolParent (m, t->org)) != NULL)\n", "\tif (0 && (parent = MZ_PoolParent (m, t->org)) != NULL)\n", 1),
+    ("a pooled volley never follows", "muzzle",
+     "\tm->follower = MZ_HW_PoolJoins (", "\tm->follower = 0 && MZ_HW_PoolJoins (", 1),
+    ("a pooled follower takes any shot's lead", "muzzle",
+     "(l->pool >= 0 && m->pool >= 0 && l->group == m->group)", "(l->pool >= 0 && m->pool >= 0)", 1),
+    ("a pooled shot judged off the eye, not the view axis", "muzzle",
+     "\t\t\tc.eye_dist = MZ_HW_OffAxis (c.eye_dist, c.front);\n", "", 1),
+    ("a pooled shot's theirs test at the shot, not its path", "muzzle",
+     "MZ_OtherDistPath (m, from, org)", "MZ_OtherDistPath (m, from[0] != from[0] ? from : org, org)", 1),
+    ("a pooled slide held to the plain length", "muzzle",
+     "\t\tif (m->pool >= 0 ? MZ_HW_PoolOffsetTooLong (m->offset, m->eyeshift, fwd) :\n\t\t    MZ_OffsetTooLongShifted (m->offset, m->eyeshift))\n\t\t\tv = MZ_R_OFFSET;",
+     "\t\tif (MZ_OffsetTooLongShifted (m->offset, m->eyeshift))\n\t\t\tv = MZ_R_OFFSET;", 1),
+    ("a pooled shot provisional, kept undrawn", "muzzle",
+     "\t\tc.motion_known = true;\n\t\tc.moving = true;\n", "\t\tc.moving = true;\n", 1),
+    ("the pooled slide writes its first entity, not the drawn one", "muzzle",
+     "\tm->ent = ent;\n\tMZ_Slide (m, NULL);\n", "\t(void) ent;\n\tMZ_Slide (m, NULL);\n", 1),
+    ("a judged pooled shot gives its track no group", "muzzle",
+     "\t\tif (m->state == MZ_SLIDING)\n\t\t\tmz_pool[m->pool].group = m->group;\n", "", 1),
+    # slice 3, cl_hw.c
+    ("the pool handed over every frame", "clhw",
+     "\tif (hwcl_packed_handed == hwcl_packed_serial)\n\t\treturn;\n", "", 1),
+    ("the ravens slid as the missiles' entries", "clhw",
+     "CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);", "CL_Muzzle_HWPoolSlide (i, ent);", 1),
+    ("no slide for the packed missiles", "clhw",
+     "\t\tCL_Muzzle_HWPoolSlide (i, ent);\n", "", 1),
+    ("particles at the decoded origin", "clhw",
+     "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[i].origin, 7,", 1),
+    ("no new pool per message", "clhw",
+     "\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n", "\thwcl_num_packed_missiles = 0;\n", 1),
+    ("the missiles handed over as nails", "clhw",
+     "\t\tpooled[n].nails = 0;\n", "\t\tpooled[n].nails = 1;\n", 1),
+    # the audit: timing, the speed clamp, contested tracks
+    ("the pool timed on the client's clock", "muzzle",
+     "MZ_HW_PoolClock (s ? s->time : -1, realtime, &mz_pool_offset)",
+     "MZ_HW_PoolClock (s ? -1 : -1, realtime, &mz_pool_offset)", 1),
+    ("the pool clock jumps on a ring miss", "math",
+     "\treturn now - *offset;\n", "\treturn now + 0 * *offset;\n", 1),
+    ("drop the speed clamp", "math",
+     "\t\t\t\tsample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];\n",
+     "\t\t\t\tsample[k] = d[k] + 0 * cap * len2;\n", 1),
+    ("the gate trusts the sampled speed", "math",
+     "\t    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n",
+     "\t    along > speed * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n", 1),
+    ("drop the unmatched-entry ambiguity", "math",
+     "\t\tif (aj >= 0 && aj <= MZ_HW_TrackCost (a, orgs[i], now) + MZ_HW_POOL_MARGIN)\n",
+     "\t\tif (aj >= 0 && 0)\n", 1),
+    ("a raven shot's split contests its track", "math",
+     "\t\tif (a->kind != kinds[j] || MZ_HW_PoolSplits (a->kind))\n", "\t\tif (a->kind != kinds[j])\n", 1),
+    ("drop the speed smoothing", "math",
+     "\t\t\t\tt->vel[k] = t->hasvel ? t->vel[k] + 0.5f * (sample[k] - t->vel[k]) : sample[k];\n",
+     "\t\t\t\tt->vel[k] = sample[k];\n", 1),
+    ("a split shot takes another kind's slide", "muzzle",
+     " ||\n\t\t    l->efftype != self->efftype)\n", ")\n", 1),
 ]
 
 CONTROLS = [
@@ -1785,7 +2909,7 @@ def main():
             err = check(cc, m, td)
             if err:
                 sys.exit("FAIL: control %s fails:\n%s" % (name, err))
-    print("PASS cl_muzzle_hw attributes HexenWorld's client-effect and temp-entity shots (#574): "
+    print("PASS cl_muzzle_hw attributes HexenWorld's client-effect, temp-entity and pooled shots (#574): "
           "%d mutants caught, %d controls pass"
           % (len(MUTANTS), len(CONTROLS)))
 
