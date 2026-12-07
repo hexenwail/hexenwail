@@ -949,6 +949,7 @@ elseif(WIN32)
     # System
     list(APPEND PLATFORM_SOURCES
         ${ENGINE_TOP}/hexen2/sys_win.c
+        ${COMMONDIR}/sys_cmdline.c
         ${COMMONDIR}/sys_sdl.c
     )
 
@@ -1503,6 +1504,7 @@ elseif(WIN32)
         opengl32
         ws2_32
         winmm
+        shell32     # CommandLineToArgvW (sys_cmdline.c)
     )
 
     # Codec libraries for Windows (pkg-config or oslibs fallback)
@@ -1611,6 +1613,7 @@ else()
             ${ENGINE_TOP}/hexen2/net_win.c
             ${ENGINE_TOP}/hexen2/net_wins.c
             ${ENGINE_TOP}/hexen2/server/sys_win.c
+            ${COMMONDIR}/sys_cmdline.c
         )
     else()
         list(APPEND SERVER_SOURCES ${ENGINE_TOP}/hexen2/server/sys_unix.c)
@@ -1623,7 +1626,7 @@ else()
 
     engine_rs_attach(h2ded h2ded ${RUST_ENGINE_H2DED_FEATURES})
     if(WIN32)
-        target_link_libraries(h2ded PRIVATE ws2_32 winmm)
+        target_link_libraries(h2ded PRIVATE ws2_32 winmm shell32)
     else()
         target_link_libraries(h2ded PRIVATE ${M_LIBRARY})
     endif()
@@ -1696,7 +1699,7 @@ else()
         ${HW_TOP}/server/world.c
     )
     if(WIN32)
-        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c)
+        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c ${COMMONDIR}/sys_cmdline.c)
     else()
         list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_unix.c)
     endif()
@@ -1713,7 +1716,7 @@ else()
         ${UHEXEN2_SHARED}
     )
     if(WIN32)
-        target_link_libraries(hwsv PRIVATE ws2_32 winmm)
+        target_link_libraries(hwsv PRIVATE ws2_32 winmm shell32)
     else()
         target_link_libraries(hwsv PRIVATE ${M_LIBRARY})
     endif()
