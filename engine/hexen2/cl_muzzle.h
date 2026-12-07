@@ -21,6 +21,19 @@ void CL_Muzzle_NewEntity (int num);
 /* CL_ParseEffect: a client-simulated projectile effect was started. */
 void CL_Muzzle_NewEffect (int idx, entity_t *ent);
 
+/* HexenWorld, under cl_muzzle_hw (#574); each returns at once with it 0.
+ * CL_ParseHWEffect: effect idx was started.  CL_UpdateHWEffect and
+ * CL_TurnHWEffect: the server is about to move ent, of effect idx.
+ * HWCL_SendCmd: packet sequence went out.  HWCL_Frame: the server has
+ * acknowledged packet ack. */
+void CL_Muzzle_NewHWEffect (int idx);
+void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent);
+void CL_Muzzle_HWSent (int sequence);
+void CL_Muzzle_HWAck (int ack);
+/* CL_UpdateEffects: where ent's trail or particles go while it slides
+ * (from and to are rewritten); 0 as given, 1 moved, -1 skip this frame. */
+int CL_Muzzle_EffectTrail (const entity_t *ent, vec3_t from, vec3_t to);
+
 /* CL_RelinkEntities: once before the entity loop, then per entity after its
  * origin is lerped and before its lights and trail.  trailstart is the
  * entity's previous origin on the way in and where its trail must start on

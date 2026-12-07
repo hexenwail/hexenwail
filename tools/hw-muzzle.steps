@@ -1,0 +1,61 @@
+# hw-muzzle.steps -- cl_muzzle_hw (#574) live, for tools/hw-drive.sh.  The
+# client must be an Assassin before it connects, so pass the class as a
+# client argument:
+#
+#   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle.steps ./tools/hw-drive.sh /tmp/out-hwm +_cl_playerclass 4
+#
+# W=400 H=300 keeps llvmpipe's frames short.  A shot is judged where it is
+# first drawn, one frame of flight out, as in single player, so on a long
+# frame a fast bolt is first drawn past 48 units, logs "too far from the
+# eye" and is drawn as stock.
+#
+# With cl_muzzle_hw 1 and cl_muzzle_debug 1, the crossbow's volley and the
+# scarab staff's drill must each log one "accept" per bolt or drill
+# ("cl_muzzle: effect N accept", after a "cl_muzzle: hw effect" line naming
+# the view model) and a "first frame on screen ... apart" line near 0.  Then
+# `j` turns cl_muzzle_hw off, and the same crossbow tap must log no
+# cl_muzzle line after "hw-muzzle: cl_muzzle_hw 0 from here".  cl_muzzle_time 3 keeps the slide on screen long enough for the
+# shots, which are taken 0.7 s after each tap.
+#
+# impulse 9 is the weapons cheat (needs deathmatch 0, coop 0, skill < 3);
+# impulse 2 is the Assassin's crossbow, impulse 4 the scarab staff, which
+# fires its drill when the button is let go.
+#
+# The connect leaves the console down (hw-drive.sh's `cmd connect` closes it,
+# the signon brings it back), so the first step puts it away; otherwise every
+# `cmd` below types into the game and its "t" opens chat.  The echo proves
+# the steps are in phase: qconsole.log must show "hw-muzzle: in phase".
+console
+cmd echo hw-muzzle: in phase
+cmd alias tapfire "+attack; wait; wait; wait; -attack"
+cmd bind f tapfire
+cmd bind g +attack
+cmd alias hwoff "echo hw-muzzle: cl_muzzle_hw 0 from here; cl_muzzle_hw 0"
+cmd bind j hwoff
+cmd cl_muzzle_debug 1
+cmd cl_muzzle_hw 1
+cmd cl_muzzle_time 3
+cmd impulse 9
+sleep 1
+cmd impulse 2
+sleep 2
+shot 01-crossbow-ready
+key f
+shotf 02-xbow-a
+shotf 03-xbow-b
+sleep 3
+cmd impulse 4
+sleep 2
+shot 04-scarab-ready
+hold g 1.5
+shotf 05-drill-a
+shotf 06-drill-b
+sleep 3
+key j
+cmd impulse 2
+sleep 2
+key f
+shotf 07-xbow-off-a
+shotf 08-xbow-off-b
+sleep 3

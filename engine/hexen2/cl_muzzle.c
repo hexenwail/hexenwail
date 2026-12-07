@@ -54,6 +54,15 @@ cvar_t	cl_muzzle_time = {"cl_muzzle_time", "0.1", CVAR_ARCHIVE};
  * 2 does the same and, FOR TESTING ONLY, judges a local game as if its server
  * were remote, so the remote-server rules can be exercised without one. */
 cvar_t	cl_muzzle_debug = {"cl_muzzle_debug", "0", CVAR_NONE};
+/* 1 lets cl_muzzle draw your own shots from the weapon in HexenWorld too, for
+ * the shots it can attribute there (cl_muzzle_math.h, #574).  0 leaves
+ * HexenWorld exactly as without it. */
+cvar_t	cl_muzzle_hw = {"cl_muzzle_hw", "0", CVAR_ARCHIVE};
+
+COMPILE_TIME_ASSERT (mz_ce_boneshard, MZ_CE_BONESHARD == CE_BONESHARD);
+COMPILE_TIME_ASSERT (mz_ce_boneball, MZ_CE_HW_BONEBALL == CE_HW_BONEBALL);
+COMPILE_TIME_ASSERT (mz_ce_xbowshoot, MZ_CE_HW_XBOWSHOOT == CE_HW_XBOWSHOOT);
+COMPILE_TIME_ASSERT (mz_ce_drilla, MZ_CE_HW_DRILLA == CE_HW_DRILLA);
 
 /*
  * Muzzle points, keyed by view model: the retail model's tip in its fire
@@ -107,6 +116,8 @@ static const mzpoint_t mz_points[] =
 /* Longest movechain followed from a shot to its attachments; the magic
  * missile's, two stars long, is the longest in the retail gamecode. */
 #define MZ_MAX_CHAIN	8
+/* The most missiles one effect carries: the tomed crossbow's bolts. */
+#define MZ_MAXBOLTS	5
 
 typedef enum
 {
@@ -122,6 +133,8 @@ typedef struct
 	int		num;		/* entity slot; 0 for an effect */
 	int		effect;		/* cl.Effects index, or -1 */
 	int		efftype;
+	int		bolt;		/* HexenWorld crossbow: which bolt of the effect */
+	qboolean	follower;	/* ... not the volley's first */
 	int		parent;		/* attached: its shot's index, else -1 */
 	const float	*tip;		/* the muzzle entry it left from; NULL attached */
 	qboolean	provisional;	/* not yet seen flying out: kept undrawn */
@@ -134,6 +147,7 @@ typedef struct
 	vec3_t		seen;		/* first-seen real origin */
 	vec3_t		fwd;		/* the view's forward then */
 	vec3_t		offset;
+	vec3_t		eyeshift;	/* HexenWorld: camera now - the eye it left from */
 	vec3_t		real;		/* the real origin, put back before the lerp */
 	vec3_t		drawn;		/* what was written over it */
 } mzslide_t;
@@ -147,6 +161,13 @@ static double		mz_attacktime = -1;
 static qmodel_t		*mz_life_model[MAX_EDICTS];
 static double		mz_life_time[MAX_EDICTS];
 static qboolean		mz_removed[MAX_EDICTS];
+/* HexenWorld, cl_muzzle_hw: the attack time the last slid shot took
+ * (MZ_HW_AttackFresh), and the round trip measured off the netchan, each
+ * outgoing sequence's send time against the ack that comes back for it. */
+static double		mz_hw_consumed = -1;
+static double		mz_hw_rtt = -1;
+static mz_hwsent_t	mz_hw_ring[MZ_HW_RING];	/* and the camera, MZ_HW_FiringEye */
+static int		mz_hw_lastack = -1;
 
 
 static void MZ_Free (mzslide_t *m)
@@ -334,12 +355,31 @@ static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const fl
 	return true;
 }
 
+/* A HexenWorld session (connect hw://). */
+static qboolean MZ_HW (void)
+{
+#if defined(H2W_INTEGRATED)
+	return HWCL_Active ();
+#else
+	return false;
+#endif
+}
+
 /* The server is in this process (single player, listen host), so the client's
  * entity numbers are its edict numbers.  Not while a demo plays, and not under
- * cl_muzzle_debug 2, the remote-server test mode. */
+ * cl_muzzle_debug 2, the remote-server test mode.  Never in HexenWorld, whose
+ * server is always another process, whatever sv still holds. */
 static qboolean MZ_Local (void)
 {
-	return sv.active && !cls.demoplayback && cl_muzzle_debug.integer < 2;
+	return sv.active && !cls.demoplayback && cl_muzzle_debug.integer < 2 && !MZ_HW ();
+}
+
+/* The velocity an effect's missile flies at: the crossbow's per bolt. */
+static const float *MZ_EffectVelocity (const mzslide_t *m)
+{
+	if (m->efftype == CE_HW_XBOWSHOOT)
+		return cl.Effects[m->effect].ef.Xbow.vel[m->bolt];
+	return cl.Effects[m->effect].ef.Missile.velocity;
 }
 
 /* The server edict in slot num, where there is one: the exact owner and
@@ -468,6 +508,33 @@ static float MZ_OtherDist (const mzslide_t *self, const vec3_t org)
 	return best;
 }
 
+/* The sliding first bolt of the volley m belongs to, if it was taken. */
+static mzslide_t *MZ_VolleyLead (const mzslide_t *m)
+{
+	int	i;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*l = &mz_slides[i];
+
+		if (l != m && l->state == MZ_SLIDING && !l->follower &&
+		    l->effect >= 0 && l->effect == m->effect)
+			return l;
+	}
+	return NULL;
+}
+
+/* cl_muzzle_debug: the HexenWorld evidence behind a decision. */
+static void MZ_PrintHW (const mzslide_t *m, const mz_candidate_t *c)
+{
+	Con_Printf ("cl_muzzle: hw effect %d type %d bolt %d: view model %s, rtt %.3f, "
+		    "window %.3f, attack %.3fs ago, fresh %d, follower %d\n",
+		    m->effect, m->efftype, m->bolt,
+		    cl.viewent.model ? cl.viewent.model->name : "none",
+		    c->rtt, MZ_HW_Window (c->rtt), c->attack_age,
+		    c->attack_fresh, c->follower);
+}
+
 /* Is m, first seen at org, the shot the gun in view just fired?  The cheap
  * rules run first; the muzzle, and off a local server the scan of every
  * other entity, only for a candidate that passed them. */
@@ -479,6 +546,8 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	int		which = -1;
 	const float	*tip = NULL;
 	mzslide_t	*parent = NULL;
+	const float	*eye = r_refdef.vieworg, *angles = r_refdef.viewangles;
+	vec3_t		aim;
 
 	memset (&c, 0, sizeof(c));
 	c.enabled = cl_muzzle.integer != 0;
@@ -498,23 +567,52 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	c.gone = c.local && !MZ_ServerEdict (m->num);
 	c.owned = c.local && MZ_OwnedByPlayer (m->num);
 	c.demo = cls.demoplayback;
-	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
+	if (MZ_HW ())
+	{
+		c.hexenworld = true;
+		c.hw_enabled = cl_muzzle_hw.integer != 0;
+		c.efftype = m->efftype;
+		c.gun_matches = cl.viewent.model &&
+				MZ_HW_GunMatches (m->efftype, cl.viewent.model->name);
+		c.attack_fresh = MZ_HW_AttackFresh (mz_attacktime, mz_hw_consumed, cl.time);
+		c.follower = m->follower;
+		c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;
+		c.rtt = mz_hw_rtt;
+		/* the eye the server fired from, not the camera now */
+		{
+			const mz_hwsent_t	*s = MZ_HW_FiringEye (mz_hw_ring, mz_hw_lastack);
+
+			if (s)
+			{
+				eye = s->eye;
+				angles = s->angles;
+			}
+		}
+	}
+	VectorSubtract (r_refdef.vieworg, eye, m->eyeshift);
+	VectorAdd (org, m->eyeshift, aim);	/* where it lies in the view now */
+	MZ_AngleVectors (angles, fwd, right, up);
 	if (c.owned)
 		c.moving = !VectorCompare (MZ_ServerEdict (m->num)->v.velocity, vec3_origin);
 	else if (m->effect >= 0)
 	{	/* an effect brings its velocity: its motion is judged now */
 		c.motion_known = true;
-		c.moving = MZ_FliesOut (cl.Effects[m->effect].ef.Missile.velocity, 1, fwd);
+		c.moving = MZ_FliesOut (MZ_EffectVelocity (m), 1, fwd);
 	}
-	VectorSubtract (org, r_refdef.vieworg, d);
-	c.eye_dist = VectorLength (d);
-	c.front = DotProduct (d, fwd);
+	if (c.hexenworld)
+		MZ_ShotFromEye (org, eye, angles, &c.eye_dist, &c.front, d);
+	else
+	{
+		VectorSubtract (org, r_refdef.vieworg, d);
+		c.eye_dist = VectorLength (d);
+		c.front = DotProduct (d, fwd);
+	}
 	c.attack_age = (mz_attacktime < 0) ? -1 : cl.time - mz_attacktime;
 
 	v = MZ_Judge (&c);
 	if (v == MZ_ACCEPT)
 	{
-		c.has_point = MZ_Muzzle (org, muzzle, &which, &tip);
+		c.has_point = MZ_Muzzle (aim, muzzle, &which, &tip);
 		c.foreign_mesh = !c.has_point && MZ_GunIsForeign ();
 		if (!c.local)
 			c.other_dist = MZ_OtherDist (m, org);
@@ -525,7 +623,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	if (v == MZ_ACCEPT && !parent)
 	{
 		VectorSubtract (muzzle, org, m->offset);
-		if (MZ_OffsetTooLong (m->offset))
+		if (MZ_OffsetTooLongShifted (m->offset, m->eyeshift))
 			v = MZ_R_OFFSET;
 		else if (MZ_WallBetween ((float *) org, muzzle))
 			v = MZ_R_WALL;
@@ -539,14 +637,16 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 
 			/* for the log only: the cheap rules may have rejected it first */
 			if (!tip)
-				MZ_Muzzle (org, muzzle, &which, &tip);
-			VectorSubtract (muzzle, org, gap);
+				MZ_Muzzle (aim, muzzle, &which, &tip);
+			VectorSubtract (muzzle, aim, gap);
 			Con_Printf ("cl_muzzle: %s %d reject: %s (%s, eye %.1f, front %.1f, other %.1f, "
 				    "muzzle %.1f, attack %.2fs ago)\n",
 				    MZ_Name (m), MZ_Id (m), mz_verdict_names[v],
 				    m->ent->model ? m->ent->model->name : "?",
 				    c.eye_dist, c.front, c.other_dist,
 				    tip ? VectorLength (gap) : -1.0, c.attack_age);
+			if (c.hexenworld)
+				MZ_PrintHW (m, &c);
 		}
 		MZ_Free (m);
 		return;
@@ -563,6 +663,11 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	m->seen_mtime = cl.mtime[0];
 	VectorCopy (org, m->seen);
 	VectorCopy (fwd, m->fwd);
+	/* this attack has slid its shot; a volley's other bolts follow it */
+	if (c.hexenworld && !c.follower)
+		mz_hw_consumed = mz_attacktime;
+	if (cl_muzzle_debug.integer && c.hexenworld)
+		MZ_PrintHW (m, &c);
 	if (cl_muzzle_debug.integer)
 		Con_Printf ("cl_muzzle: %s %d accept: %s (%s), %s point %d "
 			    "muzzle (%.3f %.3f %.3f) real (%.3f %.3f %.3f) offset %.3f\n",
@@ -646,7 +751,7 @@ static qboolean MZ_Slide (mzslide_t *m, float *trailstart)
 		}
 		else if (m->parent >= 0 && mz_slides[m->parent].started)
 			VectorCopy (mz_slides[m->parent].offset, m->offset);
-		if (MZ_OffsetTooLong (m->offset))
+		if (MZ_OffsetTooLongShifted (m->offset, m->eyeshift))
 		{
 			MZ_Drop (m, mz_verdict_names[MZ_R_OFFSET]);
 			return true;
@@ -781,6 +886,101 @@ void CL_Muzzle_NewEffect (int idx, entity_t *ent)
 	m->efftype = cl.Effects[idx].type;
 }
 
+void CL_Muzzle_NewHWEffect (int idx)
+{
+	entity_t	*ents[MZ_MAXBOLTS];
+	int		bolts[MZ_MAXBOLTS];
+	int		type, mask, n, i, k;
+	mzslide_t	*m;
+
+	if (!cl_muzzle_hw.integer)
+		return;
+	type = cl.Effects[idx].type;
+	if (type == CE_HW_XBOWSHOOT)
+		mask = MZ_HW_VolleyMask (type, cl.Effects[idx].ef.Xbow.bolts,
+					 cl.Effects[idx].ef.Xbow.turnedbolts,
+					 cl.Effects[idx].ef.Xbow.activebolts);
+	else
+		mask = MZ_HW_VolleyMask (type, 1, 0, 1);
+	for (i = n = 0; i < MZ_MAXBOLTS; i++)
+	{
+		if ((mask & (1 << i)) && (ents[n] = CL_EffectMissileEntity (idx, i)) != NULL)
+			bolts[n++] = i;
+	}
+	/* the effect slot, or its entities, were something else a moment ago */
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		m = &mz_slides[i];
+		if (m->state == MZ_FREE)
+			continue;
+		for (k = 0; k < n && m->ent != ents[k]; k++)
+			;
+		if (m->effect == idx || k < n)
+			MZ_Free (m);
+	}
+	if (!cl_muzzle.integer || cls.demoseeking)
+		return;
+	/* the first bolt is judged for the volley; the rest follow it */
+	for (k = 0; k < n; k++)
+	{
+		if (!(m = MZ_Alloc (ents[k], 0, idx)))
+		{
+			if (cl_muzzle_debug.integer)
+				Con_Printf ("cl_muzzle: effect %d reject: %s\n", idx, mz_verdict_names[MZ_R_FULL]);
+			return;
+		}
+		m->efftype = type;
+		m->bolt = bolts[k];
+		m->follower = k > 0;
+	}
+}
+
+void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent)
+{
+	int	i;
+
+	if (!cl_muzzle_hw.integer || !mz_count)
+		return;
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*m = &mz_slides[i];
+
+		if (m->state == MZ_FREE || m->effect != idx || m->ent != ent)
+			continue;
+		if (m->state == MZ_SLIDING)
+			MZ_Drop (m, "the server moved it");
+		else
+			MZ_Free (m);
+	}
+}
+
+void CL_Muzzle_HWSent (int sequence)
+{
+	if (!cl_muzzle_hw.integer)
+		return;
+	MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);
+}
+
+void CL_Muzzle_HWAck (int ack)
+{
+	const mz_hwsent_t	*s;
+
+	if (!cl_muzzle_hw.integer || ack == mz_hw_lastack)
+		return;
+	mz_hw_lastack = ack;
+	if (!(s = MZ_HW_Sent (mz_hw_ring, ack)))
+		return;		/* sent before the cvar went on, or long overwritten */
+	mz_hw_rtt = MZ_HW_RttSample (mz_hw_rtt, realtime - s->time);
+}
+
+static void MZ_HW_Reset (void)
+{
+	mz_hw_consumed = -1;
+	mz_hw_rtt = -1;
+	mz_hw_lastack = -1;
+	MZ_HW_RingClear (mz_hw_ring);
+}
+
 /* A slot can be dropped by CL_RelinkEntities, cleared by U_CLEAR_ENT or freed
  * by an effect ending without this module hearing of it: all of those leave
  * it without a model or with another effect type, and the entry goes. */
@@ -791,6 +991,42 @@ static qboolean MZ_Stale (const mzslide_t *m)
 	return !m->ent->model;
 }
 
+/* Every effect still drawn where a slide put it goes back to its real
+ * origin, before the slides are dropped wholesale; an effect moves itself on
+ * from its origin, so one left drawn would carry the offset for good. */
+static void MZ_PutBackEffects (void)
+{
+	int	i;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		mzslide_t	*m = &mz_slides[i];
+
+		if (m->state != MZ_FREE && m->effect >= 0 && !MZ_Stale (m) &&
+		    m->drawn_valid && VectorCompare (m->ent->origin, m->drawn))
+			VectorCopy (m->real, m->ent->origin);
+	}
+}
+
+/* CL_UpdateEffects, about to draw ent's trail or particles from `from` to
+ * `to` (its real origins): where to draw them while it slides.  0: as given;
+ * 1: moved onto the drawn path; -1: skip them this frame (a shot not yet
+ * judged, still drawn at the eye for this one frame). */
+int CL_Muzzle_EffectTrail (const entity_t *ent, vec3_t from, vec3_t to)
+{
+	mzslide_t	*m;
+
+	if (!cl_muzzle_hw.integer || !mz_count || !(m = MZ_Find (ent)) || m->effect < 0)
+		return 0;
+	if (m->state == MZ_PENDING)
+		return -1;
+	if (m->state != MZ_SLIDING || !m->started)
+		return 0;
+	MZ_TrailOnSlide (m->drawn_valid, m->drawn, m->offset,
+			 MZ_Weight (cl.time - m->start, cl_muzzle_time.value), from, to);
+	return 1;
+}
+
 void CL_Muzzle_BeginFrame (void)
 {
 	int	i, k;
@@ -798,9 +1034,12 @@ void CL_Muzzle_BeginFrame (void)
 	if (!mz_count)
 		return;
 #if defined(H2W_INTEGRATED)
-	/* HexenWorld's entities are not this module's (#574) */
-	if (HWCL_Active ())
+	/* HexenWorld's entities are not this module's (#574); its client-effect
+	 * shots are, under cl_muzzle_hw.  Turned off mid-slide, the drawn
+	 * origins go back first, or the effects fly on from them. */
+	if (HWCL_Active () && !cl_muzzle_hw.integer)
 	{
+		MZ_PutBackEffects ();
 		CL_Muzzle_Clear ();
 		return;
 	}
@@ -909,7 +1148,7 @@ void CL_Muzzle_ViewReady (void)
 				MZ_Drop (m, "its shot was dropped");
 				continue;
 			}
-			if (MZ_OffsetTooLong (offset))
+			if (MZ_OffsetTooLongShifted (offset, m->eyeshift))
 			{
 				MZ_Drop (m, mz_verdict_names[MZ_R_OFFSET]);
 				continue;
@@ -983,6 +1222,7 @@ void CL_Muzzle_Clear (void)
 	memset (mz_removed, 0, sizeof(mz_removed));
 	mz_count = 0;
 	mz_attacktime = -1;
+	MZ_HW_Reset ();
 }
 
 void CL_Muzzle_SaveState (demostate_t *s)
@@ -1013,4 +1253,6 @@ void CL_Muzzle_Init (void)
 	Cvar_RegisterVariable (&cl_muzzle);
 	Cvar_RegisterVariable (&cl_muzzle_time);
 	Cvar_RegisterVariable (&cl_muzzle_debug);
+	Cvar_RegisterVariable (&cl_muzzle_hw);
+	MZ_HW_Reset ();
 }

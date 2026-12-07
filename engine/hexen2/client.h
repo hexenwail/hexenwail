@@ -636,6 +636,9 @@ void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity);
 void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
 		const int slots[3]);
 void CL_UpdateEffects (void);
+/* The entity effect idx draws its missile part with, or NULL: the crossbow's
+ * bolt part, any other missile effect's one missile at part 0 (cl_muzzle). */
+entity_t *CL_EffectMissileEntity (int idx, int part);
 void CL_CreateEffectStream (int effect, int tag,
 		const vec3_t source, const vec3_t dest);
 extern	cvar_t	v_gunkick;

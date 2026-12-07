@@ -2301,6 +2301,18 @@ qboolean HWCL_Active (void)
 	return hwcl_state != hwcl_disconnected;
 }
 
+/* cl_muzzle_hw's round trip (#574): the sequence the next packet goes out
+ * with, and the newest one the server has acknowledged. */
+int HWCL_OutgoingSequence (void)
+{
+	return hwcl_netchan.outgoing_sequence;
+}
+
+int HWCL_IncomingAcknowledged (void)
+{
+	return hwcl_netchan.incoming_acknowledged;
+}
+
 qboolean HWCL_ViewModelVisible (void)
 {
 	/* The original HW view hides a dead player's weapon, but spectators keep

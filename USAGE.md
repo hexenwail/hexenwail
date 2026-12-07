@@ -226,7 +226,25 @@ not, it appears in its own place, never moved. Something that stands still,
 such as the spellbook's hand flash, therefore appears one tick late and is
 never drawn off its place. A new shot that leaves one of your sliding shots in
 flight, like the raven staff's split ravens, carries on that shot's slide.
-HexenWorld does not have it yet (#574).
+
+In HexenWorld it also needs `cl_muzzle_hw 1`. The default is `0`, which leaves
+HexenWorld drawing every shot as stock. So far it covers the shots HexenWorld
+draws as client effects: the Necromancer's bone shards and tomed bone ball, and
+the Assassin's crossbow bolts (every bolt of the volley) and scarab staff drill.
+A HexenWorld server never says whose a shot is, so a shot counts as yours when
+the weapon in your hands is the one that fires it, it first appears within 48
+units in front of your eye and nearer your eye than anything else, and it
+arrives within 0.5 seconds plus your round trip of your last attack (the round
+trip is measured on the connection and counted up to 0.5 seconds). The
+crossbow, the scarab staff and the tomed bone ball fire once per attack, so a
+second such shot off the same tap is not taken as yours; a held button fires
+again and each of its shots is, and a crossbow volley slides all its bolts.
+The bone shards spell sprays several shards per press, and each slides. Every other HexenWorld shot (the
+Paladin's, the Crusader's and the Demoness's weapons, the magic missile, the
+ravens, the grenade, the tomed scarab) is drawn as stock for now (#574). The
+shot you see is where the server fired it, one round trip ago, so moving fast
+on a high ping can put it more than 40 units from the muzzle, and then it is
+not moved.
 
 `cl_muzzle_debug 1` prints each decision and, every frame, the real and drawn
 position of each sliding shot. `cl_muzzle_debug 2` does the same and, for
