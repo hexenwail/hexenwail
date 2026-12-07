@@ -413,6 +413,11 @@ jobs:
       - name: Demo rewind
         run: python3 tools/test_demo_rewind.py
 
+      # -sndchannels 4/6/8: quad, 5.1 and 7.1 from the DMA mixer, with the
+      # default stereo output byte-identical to the frozen pre-#22 mixer (#22).
+      - name: Surround output, stereo unchanged
+        run: python3 tools/test_snd_surround.py
+
       # joy_always_active gates rumble and gyro (#409).
       - name: joy_always_active
         run: python3 tools/test_joy_always_active.py

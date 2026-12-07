@@ -108,7 +108,9 @@ static qboolean S_XMP_CodecOpenStream (snd_stream_t *stream)
 	else	stream->info.rate = shm->speed;
 	stream->info.bits = shm->samplebits;
 	stream->info.width = stream->info.bits / 8;
-	stream->info.channels = shm->channels;
+	/* music is rendered stereo at most; the mixer puts it on the front
+	   pair of a -sndchannels 4/6/8 device (GitHub #22) */
+	stream->info.channels = q_min (shm->channels, 2);
 
 	fmt = 0;
 	if (stream->info.channels == 1)
