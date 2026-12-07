@@ -376,10 +376,11 @@ jobs:
       # the server once, the held key's level is not held over (#659).
       - name: HexenWorld tap hold
         run: python3 tools/test_hw_tap_hold.py
-      # cl_muzzle_hw (default 0) slides your own client-effect shots in
-      # HexenWorld, attributed without an owner: attack window plus round
-      # trip, weapon and effect pairing, eye distance, one shot per attack
-      # (#574).  Compiles cl_muzzle_math.h and pins the wiring.
+      # cl_muzzle_hw (default 0) slides your own client-effect and
+      # temp-entity shots in HexenWorld, attributed without an owner: attack
+      # window plus round trip, weapon and effect pairing, eye distance, one
+      # shot per attack (#574).  Compiles cl_muzzle_math.h, the slide slot
+      # code with the temp-entity update, and pins the wiring.
       - name: HexenWorld cl_muzzle attribution
         run: python3 tools/test_hw_muzzle.py
 

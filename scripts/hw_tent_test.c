@@ -337,6 +337,32 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 static entity_t link_snap[MAX_VISEDICTS];
 #define HWCL_TENT_LINKED(ent)	(link_snap[cl_numvisedicts - 1] = *(ent))
 
+/* cl_muzzle.c's HexenWorld temp-entity hooks (cl_muzzle_hw, #574): every
+ * flyer part is recorded, and no slide is ever drawn here (test 19 checks
+ * what the parser hands over; tools/test_hw_muzzle.py the slide itself). */
+static struct { int type, slot; unsigned int gen; entity_t *ent; vec3_t origin, velocity; } muzzle_calls[16];
+static int muzzle_ncalls;
+static void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
+		const vec3_t origin, const vec3_t velocity)
+{
+	if (muzzle_ncalls < 16)
+	{
+		muzzle_calls[muzzle_ncalls].type = type;
+		muzzle_calls[muzzle_ncalls].slot = slot;
+		muzzle_calls[muzzle_ncalls].gen = gen;
+		muzzle_calls[muzzle_ncalls].ent = ent;
+		VectorCopy (origin, muzzle_calls[muzzle_ncalls].origin);
+		VectorCopy (velocity, muzzle_calls[muzzle_ncalls].velocity);
+	}
+	muzzle_ncalls++;
+}
+static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent,
+		vec3_t origin, vec3_t oldorg, vec3_t real)
+{
+	(void)slot; (void)gen; (void)ent; (void)origin; (void)oldorg; (void)real;
+	return false;
+}
+
 #include "../engine/hexen2/cl_hw_tent.inc"
 
 /* ------------------------------------------------------------------ */
@@ -933,6 +959,77 @@ static void test_effects (void)
 	expect (hwte_size_mismatches == 0, "fuzz: no effect read off its table size", -1);
 }
 
+/* 19. cl_muzzle_hw: each flyer temp entity hands every part it made to
+ * CL_Muzzle_NewHWTEnt, with its own slot, allocation, entity, origin and
+ * velocity, and no other temp entity hands over anything. */
+static void test_muzzle_hooks (void)
+{
+	static const struct { int type, health, parts; } flyers[] =
+	{
+		{HWTE_BLOODRAIN, 50, 1}, {HWTE_BLOODRAIN, 250, 3},
+		{HWTE_AXE, 0, 2}, {HWTE_PURIFY2_MISSILE, 0, 1},
+		{HWTE_SWORD_SHOT, 0, 1}, {HWTE_ICESHOT, 0, 2}, {HWTE_METEOR, 0, 1},
+		{HWTE_LIGHTNINGBALL, 0, 1}, {HWTE_MEGAMETEOR, 0, 1},
+		{HWTE_ACID_BALL_FLY, 0, 1}, {HWTE_ACID_BLOB_FLY, 0, 1},
+	};
+	size_t i, k;
+	int n;
+
+	for (i = 0; i < sizeof(flyers) / sizeof(flyers[0]); i++)
+	{
+		int type = flyers[i].type, ok = 1;
+
+		reset_world ();
+		muzzle_ncalls = 0;
+		begin (type);
+		put_coord3 (40, 50, 60);
+		put_byte (64);		/* travel angle: a quarter turn */
+		put_byte (0);
+		if (type == HWTE_LIGHTNINGBALL)
+			put_short (1000);
+		put_byte (100);		/* trail */
+		if (type == HWTE_BLOODRAIN)
+			put_byte (flyers[i].health);
+		run_exact (type, "flyer for cl_muzzle_hw");
+		expect (muzzle_ncalls == flyers[i].parts, "cl_muzzle_hw hears of every part", type);
+		expect (live_explosions () == flyers[i].parts, "one explosion per part", type);
+		for (k = 0; k < (size_t)muzzle_ncalls && k < 16; k++)
+		{
+			int slot = muzzle_calls[k].slot;
+			hwcl_explosion_t *ex = &hwcl_explosions[slot];
+
+			if (muzzle_calls[k].type != type || slot < 0 || slot >= HWCL_MAX_EXPLOSIONS ||
+			    !ex->model || muzzle_calls[k].gen != hwcl_explosion_gen[slot] ||
+			    muzzle_calls[k].ent != &hwcl_explosion_ents[slot] ||
+			    memcmp (muzzle_calls[k].origin, ex->origin, sizeof(vec3_t)) ||
+			    memcmp (muzzle_calls[k].velocity, ex->velocity, sizeof(vec3_t)) ||
+			    fabsf (ex->velocity[1]) < 500)
+				ok = 0;
+			for (n = 0; n < (int)k; n++)
+				if (muzzle_calls[n].slot == slot)
+					ok = 0;
+		}
+		expect (ok, "each part: its type, slot, allocation, entity, origin and velocity", type);
+	}
+
+	/* the streams, beams and bursts are not shots */
+	for (i = 0; i < sizeof(spec) / sizeof(spec[0]); i++)
+	{
+		int type = spec[i].type, flyer = 0;
+
+		for (k = 0; k < sizeof(flyers) / sizeof(flyers[0]); k++)
+			if (flyers[k].type == type)
+				flyer = 1;
+		if (flyer || type >= HWTE_COUNT || !hwte_fixed_size[type])
+			continue;
+		reset_world ();
+		muzzle_ncalls = 0;
+		put_fixed (type, spec[i].size, 5);
+		run_exact (type, "not a flyer");
+		expect (muzzle_ncalls == 0, "cl_muzzle_hw hears of no other temp entity", type);
+	}
+}
+
 int main (void)
 {
 	size_t i;
@@ -1027,6 +1124,7 @@ int main (void)
 	expect (MSG_ReadByte () == 58, "the next svc is still readable", HWTE_ICEHIT);
 
 	test_effects ();
+	test_muzzle_hooks ();
 
 	printf ("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS",
 			checks, failures);

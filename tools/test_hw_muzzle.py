@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cl_muzzle in HexenWorld, under cl_muzzle_hw (GitHub #574, first slice).
+"""cl_muzzle in HexenWorld, under cl_muzzle_hw (GitHub #574, slices 1 and 2).
 
 cl_muzzle draws your own new shot leaving the view model's muzzle and slides
 it onto the real path; the server missile stays vanilla.  In single player
@@ -53,6 +53,14 @@ press, a round trip, the shot coming back) and checks:
   * a drill or bone ball trail follows the drawn missile while it slides;
   * with hexenworld 0, MZ_Judge gives exactly what it gives with the
     HexenWorld fields zeroed (single player is untouched);
+  * slice 2, the temp-entity flyers (axe blade, vorpal shot, purifier
+    fireball, ice shard, meteor, mega meteor, blood rain, acid orb and
+    blob, lightning ball): each pairs with its own gun and no other (TE 71
+    and 73 are not CE 71 and 73), is taken standing and moving at every
+    round trip, rejected as another player's, latched once per press (the
+    server resends every flyer as a new temp entity), and its parts (the
+    axe tail, the ice shard's glow, the blood rain's side drops, the tomed
+    axe's second blade) follow the first part (MZ_HW_TEntJoins);
 
 It also compiles cl_muzzle.c's own slot code (MZ_Alloc, the volley lead,
 CL_Muzzle_NewHWEffect, CL_Muzzle_HWEffectMoved, MZ_PutBackEffects,
@@ -60,11 +68,28 @@ CL_Muzzle_EffectTrail) against stubs and a fake effect table, and checks
 the gate, one slide per bolt with bolt 0 leading, a restarted effect
 replacing its slides, a follower never taking another volley's lead, a
 moved bolt put back and dropped, the cvar-off put-back, and the trail.
+For the temp entities it compiles, with them, MZ_Slide, the temp-entity
+slot code (CL_Muzzle_NewHWTEnt, CL_Muzzle_HWTEntSlide, MZ_Stale) and
+cl_hw_tent_fx.inc's own pool and HWCL_UpdateTempEntities, and checks the
+whole lifecycle: the gate, one slide per part on its slot and allocation,
+judged where the server put it, drawn from the gun while its think trails
+there and the flyer itself keeps its real path, done onto the real path,
+cvar off mid-slide, a flyer ending mid-slide (the temp entities' update
+drop: the server never moves one, it sends the next stretch as a new temp
+entity), a freed slot reused, a slot taken by another explosion or by the
+flyer's own think.  The real MZ_Judge_Shot and MZ_EffectVelocity are
+compiled too (only the engine-bound callees stubbed): a temp entity judged
+for real is never provisional and is drawn at the gun on its first frame,
+and an unproven slide is reported not slid.
+scripts/hw_tent_test.c checks the parser hands every
+part over and nothing else.
 
 It pins the wiring in cl_muzzle.c, cl_effect.c, cl_main.c and cl_hw.c:
 the cvar's default and registration, every HexenWorld entry point returning
 at once with the cvar 0, the HexenWorld clear in CL_Muzzle_BeginFrame, the
-latch being taken, the hooks at the four effect paths and the round trip.
+latch being taken, the hooks at the four effect paths and the round trip;
+and for the temp entities, their numbers against cl_hw_tent.inc's and the
+seven hand-overs in cl_hw_tent_fx.inc (none in a stream or burst).
 
 Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
@@ -88,6 +113,8 @@ FILES = {
     "effect": "engine/hexen2/cl_effect.c",
     "clmain": "engine/hexen2/cl_main.c",
     "clhw": "engine/hexen2/cl_hw.c",
+    "tentfx": "engine/hexen2/cl_hw_tent_fx.inc",
+    "tent": "engine/hexen2/cl_hw_tent.inc",
 }
 
 HARNESS = r'''
@@ -120,6 +147,38 @@ static const int types[4] = {MZ_CE_BONESHARD, MZ_CE_HW_BONEBALL,
 			     MZ_CE_HW_XBOWSHOOT, MZ_CE_HW_DRILLA};
 static const char *const guns[4] = {"models/spllbook.mdl", "models/spllbook.mdl",
 				     "models/crossbow.mdl", "models/scarabst.mdl"};
+
+/* The temp-entity flyers (slice 2) and the gun each comes from, read off
+ * gamecode/hc/hw (axe.hc, vorpal.hc, purifier.hc, icemace.hc, meteor.hc,
+ * bldrain.hc, acidorb.hc, lightwp.hc), and for each a gun that does not
+ * fire it: for TE 71 and 73 the gun of CE 71 and 73, whose numbers they
+ * share. */
+#define NTE	10
+static const int tetypes[NTE] = {MZ_TE_AXE, MZ_TE_SWORD_SHOT, MZ_TE_PURIFY2_MISSILE,
+				 MZ_TE_ICESHOT, MZ_TE_METEOR, MZ_TE_MEGAMETEOR,
+				 MZ_TE_BLOODRAIN, MZ_TE_ACID_BALL_FLY, MZ_TE_ACID_BLOB_FLY,
+				 MZ_TE_LIGHTNINGBALL};
+static const char *const teguns[NTE] = {"models/axe.mdl", "models/vorpal.mdl", "models/purifier.mdl",
+					"models/icestaff.mdl", "models/meteor.mdl", "models/meteor.mdl",
+					"models/sucwp1.mdl", "models/sucwp2.mdl", "models/sucwp2.mdl",
+					"models/sucwp4.mdl"};
+static const char *const tewrong[NTE] = {"models/vorpal.mdl", "models/axe.mdl", "models/crossbow.mdl",
+					 "models/scarabst.mdl", "models/icestaff.mdl", "models/purifier.mdl",
+					 "models/sucwp2.mdl", "models/sucwp1.mdl", "models/sucwp4.mdl",
+					 "models/sucwp3.mdl"};
+
+static const char *GunOf (int type)
+{
+	int	i;
+
+	for (i = 0; i < 4; i++)
+		if (types[i] == type)
+			return guns[i];
+	for (i = 0; i < NTE; i++)
+		if (tetypes[i] == type)
+			return teguns[i];
+	return "models/none.mdl";
+}
 
 /* Our own shot, the gun in hand, judged now: first seen 20 units out, a
  * little below and beside the eye, flying out, nothing else near it. */
@@ -172,8 +231,7 @@ static int Session (int type, double rtt, double delay, double held,
 
 		for (t = press; t <= press + held && t <= now; t += frame)
 			last = t;
-		c = Shot (type, guns[type == MZ_CE_HW_XBOWSHOOT ? 2 :
-				     type == MZ_CE_HW_DRILLA ? 3 : 0], now - last, -1, rtt);
+		c = Shot (type, GunOf (type), now - last, -1, rtt);
 		c.attack_fresh = MZ_HW_AttackFresh (last, consumed, now);
 		verdicts[i] = MZ_Judge (&c);
 		if (verdicts[i] == MZ_ACCEPT)
@@ -214,6 +272,36 @@ static int Volley (int bolts, int turned, int active, int lead_ok)
 		if (v == MZ_ACCEPT)
 			slid++;
 		first = 0;
+	}
+	return slid;
+}
+
+/* One temp-entity shot of `parts` parts (the axe blade and tail, the blood
+ * rain's three drops): the first part judged, the rest following it, as
+ * cl_muzzle.c judges a group MZ_HW_TEntJoins made.  Returns the parts that
+ * slide. */
+static int TEGroup (int type, int parts, int lead_ok)
+{
+	int	i, lead_taken = 0, slid = 0;
+
+	for (i = 0; i < parts; i++)
+	{
+		mz_candidate_t	c = Shot (type, GunOf (type), 0.15, -1, 0.05);
+		mz_verdict_t	v;
+
+		if (!lead_ok && !i)
+			c.eye_dist = 200.0f;	/* the lead is not ours */
+		c.follower = i > 0;
+		c.lead_accepted = i > 0 && lead_taken;
+		if (i)
+			c.attack_fresh = 0;	/* the lead took the attack time */
+		v = MZ_Judge (&c);
+		if (!i)
+			lead_taken = v == MZ_ACCEPT;
+		else if (!lead_taken)
+			Expect (v, MZ_R_NOLEAD, "a temp-entity part whose lead was not taken");
+		if (v == MZ_ACCEPT)
+			slid++;
 	}
 	return slid;
 }
@@ -583,6 +671,97 @@ int main (void)
 		Expect (MZ_Judge (&c), MZ_ACCEPT, "a single-player demo is let off the attack");
 	}
 
+	/* the temp-entity flyers (slice 2) */
+	for (t = 0; t < NTE; t++)
+	{
+		static const float	speeds[3] = {0, 150, 320};
+		const double		one[1] = {0}, two[2] = {0, 0.05}, same[2] = {0, 0};
+		const double		stream[4] = {0, 0.5, 1.0, 1.5};
+		mz_verdict_t		v[4];
+		int			sp, dir;
+
+		for (r = 0; r < 4; r++)
+		{
+			snprintf (what, sizeof(what), "own temp entity %d, standing, rtt %.0f ms",
+				  tetypes[t] - MZ_HW_TENT (0), rtts[r] * 1000);
+			c = Shot (tetypes[t], teguns[t], 0.1 + rtts[r], -1, rtts[r]);
+			Expect (MZ_Judge (&c), MZ_ACCEPT, what);
+			c = Shot (tetypes[t], teguns[t], MZ_ATTACK_WINDOW - 0.01 + rtts[r], -1, rtts[r]);
+			Expect (MZ_Judge (&c), MZ_ACCEPT, what);
+			c = Shot (tetypes[t], teguns[t], MZ_ATTACK_WINDOW + 0.02 + rtts[r], -1, rtts[r]);
+			Expect (MZ_Judge (&c), MZ_R_NOATTACK, what);
+			c = Shot (tetypes[t], teguns[t], 0.1 + rtts[r], -1, rtts[r]);
+			c.hw_enabled = 0;
+			Expect (MZ_Judge (&c), MZ_R_HWOFF, what);
+			for (sp = 0; sp < 3; sp++)
+			for (dir = 0; dir < 2; dir++)
+			{
+				float	vel[3] = {0, 0, 0};
+
+				vel[dir ? 1 : 0] = dir ? -speeds[sp] : speeds[sp];
+				snprintf (what, sizeof(what), "own temp entity %d, %s at %.0f u/s, rtt %.0f ms",
+					  tetypes[t] - MZ_HW_TENT (0), dir ? "strafing" : "forward",
+					  speeds[sp], rtts[r] * 1000);
+				Expect (Moving (tetypes[t], teguns[t], vel, rtts[r], 1, 0), MZ_ACCEPT, what);
+				if (speeds[sp] > 0)
+					Check (Moving (tetypes[t], teguns[t], vel, rtts[r], 0, 0) != MZ_ACCEPT, what);
+			}
+			/* a tap fires one; a second off it is not ours, nor two in
+			 * one packet; a held button's each are */
+			snprintf (what, sizeof(what), "temp entity %d: one per tap, rtt %.0f ms",
+				  tetypes[t] - MZ_HW_TENT (0), rtts[r] * 1000);
+			Check (Session (tetypes[t], rtts[r], 0.1, 0.03, one, 1, v) == 1, what);
+			Check (Session (tetypes[t], rtts[r], 0.1, 0.03, two, 2, v) == 1, what);
+			Expect (v[1], MZ_R_LATCHED, what);
+			Check (Session (tetypes[t], rtts[r], 0.1, 0.03, same, 2, v) == 1, what);
+			Check (Session (tetypes[t], rtts[r], 0.1, 2.0, stream, 4, v) == 4, what);
+		}
+		snprintf (what, sizeof(what), "temp entity %d", tetypes[t] - MZ_HW_TENT (0));
+		/* another player's identical shot */
+		c = Shot (tetypes[t], teguns[t], 0.15, -1, 0.05);
+		c.eye_dist = 150.0f;
+		c.front = 140.0f;
+		Expect (MZ_Judge (&c), MZ_R_FAR, what);
+		c = Shot (tetypes[t], teguns[t], 0.15, -1, 0.05);
+		c.eye_dist = 40.0f;
+		c.front = 30.0f;
+		c.other_dist = 12.0f;
+		Expect (MZ_Judge (&c), MZ_R_THEIRS, what);
+		/* the wrong weapon */
+		c = Shot (tetypes[t], tewrong[t], 0.15, -1, 0.05);
+		Expect (MZ_Judge (&c), MZ_R_WRONGGUN, what);
+		Check (MZ_HW_OncePerAttack (tetypes[t]), what);
+		/* its parts follow the first, or none slides */
+		Check (TEGroup (tetypes[t], 3, 1) == 3 && TEGroup (tetypes[t], 3, 0) == 0, what);
+	}
+	/* CE and TE numbers overlap; the pairing must not */
+	Check (!MZ_HW_GunMatches (MZ_TE_PURIFY2_MISSILE, "models/crossbow.mdl") &&
+	       !MZ_HW_GunMatches (MZ_CE_HW_XBOWSHOOT, "models/purifier.mdl") &&
+	       !MZ_HW_GunMatches (MZ_TE_ICESHOT, "models/scarabst.mdl") &&
+	       !MZ_HW_GunMatches (MZ_CE_HW_DRILLA, "models/icestaff.mdl"),
+	       "TE 71 / 73 are not CE 71 / 73");
+	/* the streams and beams are no shot */
+	c = Shot (MZ_HW_TENT (65), "models/sucwp3.mdl", 0.15, -1, 0.05);
+	Expect (MZ_Judge (&c), MZ_R_WRONGGUN, "TE_FIREWALL");
+	c = Shot (MZ_HW_TENT (68), "models/sucwp3.mdl", 0.15, -1, 0.05);
+	Expect (MZ_Judge (&c), MZ_R_WRONGGUN, "TE_POWERFLAME");
+	Check (!MZ_HW_OncePerAttack (MZ_HW_TENT (65)) && !MZ_HW_OncePerAttack (MZ_CE_BONESHARD),
+	       "no latch for what no gun fires, nor the bone shard spray");
+	/* which parts make one shot */
+	{
+		const float	o[3] = {100, 200, 30}, side[3] = {100, 207, 30};
+		const float	beside[3] = {100, 200 + MZ_HW_GROUP_RANGE + 1, 30};
+
+		Check (MZ_HW_TEntJoins (MZ_TE_AXE, 5.0, o, MZ_TE_AXE, 5.0, o), "the tail joins its blade");
+		Check (MZ_HW_TEntJoins (MZ_TE_BLOODRAIN, 5.0, side, MZ_TE_BLOODRAIN, 5.0, o),
+		       "a blood rain side drop joins the first");
+		Check (!MZ_HW_TEntJoins (MZ_TE_ICESHOT, 5.0, o, MZ_TE_AXE, 5.0, o), "another type starts a shot");
+		Check (!MZ_HW_TEntJoins (MZ_TE_AXE, 5.02, o, MZ_TE_AXE, 5.0, o), "a later frame starts a shot");
+		Check (!MZ_HW_TEntJoins (MZ_TE_AXE, 5.0, beside, MZ_TE_AXE, 5.0, o),
+		       "another player's blade beside it starts a shot");
+		Check (!MZ_HW_TEntJoins (MZ_TE_AXE, 5.0, o, -1, -1, o), "nothing before it");
+	}
+
 	if (failures)
 	{
 		printf ("%d failure(s)\n", failures);
@@ -598,26 +777,69 @@ RUNTIME_PRELUDE = r"""
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
+#include <math.h>
 #include "cl_muzzle_math.h"
 typedef int qboolean;
 #define true 1
 #define false 0
 typedef float vec3_t[3];
+#define H2W_INTEGRATED 1
 #define VectorCopy(a, b) ((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
 #define VectorCompare(a, b) ((a)[0] == (b)[0] && (a)[1] == (b)[1] && (a)[2] == (b)[2])
-typedef struct qmodel_s { char name[64]; } qmodel_t;
-typedef struct { vec3_t origin; qmodel_t *model; } entity_t;
+#define VectorSubtract(a, b, c) ((c)[0] = (a)[0] - (b)[0], (c)[1] = (a)[1] - (b)[1], (c)[2] = (a)[2] - (b)[2])
+#define VectorMA(a, s, b, c) ((c)[0] = (a)[0] + (s) * (b)[0], (c)[1] = (a)[1] + (s) * (b)[1], (c)[2] = (a)[2] + (s) * (b)[2])
+#define DotProduct(a, b) ((a)[0] * (b)[0] + (a)[1] * (b)[1] + (a)[2] * (b)[2])
+static float VectorLength (const float *v) { return sqrtf (DotProduct (v, v)); }
+static float VectorNormalize (float *v)
+{
+	float l = VectorLength (v);
+	if (l) { v[0] /= l; v[1] /= l; v[2] /= l; }
+	return l;
+}
+typedef struct qmodel_s { char name[64]; int numframes; } qmodel_t;
+typedef struct {
+	vec3_t origin, angles, msg_origins[2];
+	qmodel_t *model;
+	int frame, skinnum, drawflags, abslight, scale;
+	unsigned char *colormap;
+} entity_t;
 #define CE_HW_XBOWSHOOT 71
 #define CE_HW_DRILLA 73
 #define MZ_MAX_SLIDES 64
 #define MZ_MAXBOLTS 5
 static struct { int integer; float value; } cl_muzzle = {1, 1}, cl_muzzle_hw = {1, 1},
-	cl_muzzle_debug = {0, 0}, cl_muzzle_time = {0, 0.1f};
-static struct { int demoseeking; } cls;
+	cl_muzzle_debug = {0, 0}, cl_muzzle_time = {0, 0.1f}, developer = {0, 0};
+static struct { int demoseeking, demoplayback; } cls;
 static struct {
-	double time;
-	struct { int type; union { struct { int bolts, turnedbolts, activebolts; } Xbow; } ef; } Effects[8];
+	double time, mtime[2];
+	qmodel_t *worldmodel;
+	int viewentity, maxclients, intermission;
+	struct { float health; } v;
+	entity_t viewent;
+	/* zero, right below Effects: a temp entity misread as effect -1 reads
+	 * a velocity of nothing here, not whatever else lies there */
+	float guard[64];
+	struct { int type; union { struct { int bolts, turnedbolts, activebolts; vec3_t vel[5]; } Xbow;
+		struct { vec3_t velocity; } Missile; } ef; } Effects[8];
 } cl;
+/* what MZ_Judge_Shot needs that is not a slide's */
+static struct { int integer; float value; } chase_active, r_drawviewmodel = {1, 1},
+	r_drawentities = {1, 1}, scr_viewsize = {100, 100};
+static struct { vec3_t vieworg, viewangles; } r_refdef;
+static vec3_t vec3_origin;
+#define VectorAdd(a, b, c) ((c)[0] = (a)[0] + (b)[0], (c)[1] = (a)[1] + (b)[1], (c)[2] = (a)[2] + (b)[2])
+typedef struct { struct { vec3_t velocity; } v; } edict_t;
+/* what HWCL_UpdateTempEntities needs (cl_hw_tent_fx.inc) */
+static double realtime = 50, host_frametime = 0.01;
+static struct { unsigned char *colormap; } vid;
+#define MAX_VISEDICTS 256
+#define MLS_ABSLIGHT 7
+static entity_t *cl_visedicts[MAX_VISEDICTS];
+static int cl_numvisedicts;
+#define HWCL_TENT_LINKED(ent) ((void)0)
+static void Con_DPrintf (const char *fmt, ...) { (void) fmt; }
+static int tent_empty = 1;	/* 0: every point is in a wall */
+static qboolean HWCL_TEntEmpty (vec3_t p) { (void) p; return tent_empty; }
 static entity_t fake_ents[8][5];
 static int fake_parts[8];
 static entity_t *CL_EffectMissileEntity (int idx, int part)
@@ -625,6 +847,65 @@ static entity_t *CL_EffectMissileEntity (int idx, int part)
 	return part < fake_parts[idx] ? &fake_ents[idx][part] : NULL;
 }
 static void Con_Printf (const char *fmt, ...) { (void) fmt; }
+"""
+
+# After the slide types: the two cl_muzzle.c functions the slot code calls
+# but this harness does not compile from the source.  MZ_GunPoint needs the
+# renderer; MZ_Judge_Shot is MZ_Judge's (the fixture above), and here only
+# records where it judged and takes the shot.
+RUNTIME_STUBS = r"""
+static void MZ_Free (mzslide_t *m);
+static mzslide_t *MZ_VolleyLead (const mzslide_t *m);
+/* the gun's tip, where the renderer would draw it */
+static vec3_t gun_tip;
+static const float stub_tip[3] = {30, 0, -10};
+static qboolean MZ_GunPoint (const float *tip, vec3_t out)
+{
+	(void) tip;
+	VectorCopy (gun_tip, out);
+	return true;
+}
+/* the engine-bound pieces of the judge: HexenWorld, no local server, the
+ * retail gun with one muzzle, nothing else near the shot, no wall */
+static qboolean MZ_HW (void) { return true; }
+static qboolean MZ_Local (void) { return false; }
+static edict_t *MZ_ServerEdict (int num) { (void) num; return NULL; }
+static qboolean MZ_OwnedByPlayer (int num) { (void) num; return false; }
+static qboolean MZ_GunIsForeign (void) { return false; }
+static qboolean MZ_WallBetween (vec3_t from, vec3_t to) { (void) from; (void) to; return false; }
+static float MZ_OtherDist (const mzslide_t *self, const vec3_t org) { (void) self; (void) org; return -1; }
+static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const float **tip)
+{
+	(void) org;
+	VectorCopy (gun_tip, muzzle);
+	*which = 0;
+	*tip = stub_tip;
+	return true;
+}
+/* MZ_Judge_Shot itself is compiled from cl_muzzle.c as MZ_Judge_Shot_Real;
+ * judge_real hands it every shot, else this stand-in records and takes it */
+static void MZ_Judge_Shot_Real (mzslide_t *m, const vec3_t org);
+static int judged, judge_accept = 1, judge_real;
+static vec3_t judged_at;
+static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
+{
+	if (judge_real)
+	{
+		MZ_Judge_Shot_Real (m, org);
+		return;
+	}
+	judged++;
+	VectorCopy (org, judged_at);
+	if (!judge_accept || (m->follower && !MZ_VolleyLead (m)))	/* MZ_R_NOLEAD */
+	{
+		MZ_Free (m);
+		return;
+	}
+	m->state = MZ_SLIDING;
+	m->tip = NULL;
+	VectorCopy (org, m->seen);
+	m->offset[0] = -5; m->offset[1] = 4; m->offset[2] = -3;
+}
 """
 
 RUNTIME_MAIN = r"""
@@ -668,6 +949,305 @@ static void Slid (mzslide_t *m)
 	VectorCopy (m->drawn, m->ent->origin);
 	m->offset[0] = -5; m->offset[1] = 4; m->offset[2] = -3;
 }
+/* the temp entities */
+static qmodel_t tent_model = {"models/axblade.mdl", 5}, world_model = {"maps/test.bsp", 1},
+	axe_model = {"models/axe.mdl", 20};
+static int trails;
+static vec3_t trail_from, trail_to;
+static void Trail (hwcl_explosion_t *ex)
+{
+	trails++;
+	VectorCopy (ex->oldorg, trail_from);
+	VectorCopy (ex->origin, trail_to);
+}
+static const vec3_t steal_mark = {7, 7, 7};
+/* a think that, with the pool full, takes its own slot for a new flyer */
+static void Steal (hwcl_explosion_t *ex)
+{
+	int slot = (int)(ex - hwcl_explosions);
+	memset (ex, 0, sizeof(*ex));
+	hwcl_explosion_gen[slot]++;
+	ex->model = &tent_model;
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 5;
+	VectorCopy (steal_mark, ex->origin);
+}
+static hwcl_explosion_t *Flyer (float x)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = &tent_model;
+	ex->origin[0] = x;
+	ex->velocity[0] = 1000;
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 1;
+	ex->frameFunc = Trail;
+	ex->exflags = HWEX_COLLIDE;
+	return ex;
+}
+static int SlotOf (const hwcl_explosion_t *ex) { return (int)(ex - hwcl_explosions); }
+static mzslide_t *TSlot (int slot)
+{
+	int i;
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+		if (mz_slides[i].state != MZ_FREE && mz_slides[i].tent == slot)
+			return &mz_slides[i];
+	return NULL;
+}
+static void TFrame (double dt)
+{
+	cl.time += dt;
+	realtime += dt;
+	host_frametime = dt;
+	cl_numvisedicts = 0;
+	HWCL_UpdateTempEntities ();
+}
+static int Near (const float *a, float x, float y, float z)
+{
+	return fabsf (a[0] - x) < 1e-3f && fabsf (a[1] - y) < 1e-3f && fabsf (a[2] - z) < 1e-3f;
+}
+static void TReset (void)
+{
+	memset (mz_slides, 0, sizeof(mz_slides));
+	mz_count = 0;
+	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
+	mz_hw_tetype = -1;
+	mz_hw_tetime = -1;
+	cl.worldmodel = &world_model;
+	cl_muzzle_hw.integer = 1;
+	judge_accept = 1;
+	tent_empty = 1;
+	realtime += 1;
+}
+/* a temp entity of type te in ex, judged ours and sliding by the next frame */
+static mzslide_t *Slide (hwcl_explosion_t *ex, int te)
+{
+	HWCL_TEntMuzzle (te, ex);
+	CL_Muzzle_ApplyEffects ();
+	return TSlot (SlotOf (ex));
+}
+
+static void TempEntities (void)
+{
+	hwcl_explosion_t	*ex, *tail, *other, *other_tail, *ice;
+	mzslide_t		*m, *mt;
+	entity_t		*ent;
+	unsigned int		gen;
+	int			slot;
+
+	(void) hwcl_tent_streams;
+	cl.time = 10;
+
+	/* the gate */
+	TReset ();
+	cl_muzzle_hw.integer = 0;
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	HWCL_TEntMuzzle (70, ex);
+	Check (mz_count == 0, "cl_muzzle_hw 0: a temp entity makes no slide");
+	TFrame (0.01);
+	Check (Near (hwcl_explosion_ents[slot].origin, 10, 0, 0) && Near (ex->origin, 10, 0, 0),
+	       "cl_muzzle_hw 0: drawn where it flies");
+
+	/* create: one slide per part, on its own slot and allocation */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	HWCL_TEntMuzzle (70, ex);
+	m = TSlot (slot);
+	Check (m && m->state == MZ_PENDING && m->tentgen == hwcl_explosion_gen[slot] &&
+	       m->ent == &hwcl_explosion_ents[slot] && m->efftype == MZ_TE_AXE && !m->follower &&
+	       m->seen[0] == 0 && m->vel[0] == 1000 && m->effect < 0,
+	       "a temp-entity flyer: one pending slide on its explosion slot");
+	tail = Flyer (0);
+	HWCL_TEntMuzzle (70, tail);
+	mt = TSlot (SlotOf (tail));
+	Check (mt && mt->follower && mt->group == m->group, "the axe tail follows its blade");
+	other = Flyer (300);
+	HWCL_TEntMuzzle (70, other);
+	other_tail = Flyer (305);
+	HWCL_TEntMuzzle (70, other_tail);
+	Check (TSlot (SlotOf (other)) && !TSlot (SlotOf (other))->follower &&
+	       TSlot (SlotOf (other))->group != m->group,
+	       "another player's blade in the same frame is a shot of its own");
+	ice = Flyer (0);
+	HWCL_TEntMuzzle (73, ice);
+	Check (TSlot (SlotOf (ice)) && !TSlot (SlotOf (ice))->follower, "another type is a shot of its own");
+
+	/* judged where the server put it, and slid by the update, not here */
+	hwcl_explosion_ents[slot].origin[0] = 99;
+	judged = 0;
+	CL_Muzzle_ApplyEffects ();
+	Check (judged == 5, "every pending temp entity judged");
+	Check (m->state == MZ_SLIDING && !m->drawn_valid && hwcl_explosion_ents[slot].origin[0] == 99,
+	       "CL_Muzzle_ApplyEffects leaves a temp entity's slide to HWCL_UpdateTempEntities");
+	Check (MZ_VolleyLead (mt) == m, "a follower finds its own shot's lead");
+	Check (MZ_VolleyLead (TSlot (SlotOf (other_tail))) == TSlot (SlotOf (other)),
+	       "another shot's follower finds that shot's lead");
+	Check (MZ_VolleyLead (m) == NULL, "a lead has no lead");
+
+	/* a follower the pool put ahead of its lead is still judged after it */
+	TReset ();
+	ex = Flyer (0);
+	tail = Flyer (0);
+	HWCL_TEntMuzzle (70, ex);
+	HWCL_TEntMuzzle (70, tail);
+	{
+		mzslide_t	swap = mz_slides[0];
+
+		mz_slides[0] = mz_slides[1];
+		mz_slides[1] = swap;
+	}
+	Check (mz_slides[0].follower && !mz_slides[1].follower, "the follower first in the pool");
+	CL_Muzzle_ApplyEffects ();
+	Check (mz_count == 2 && mz_slides[0].state == MZ_SLIDING && mz_slides[1].state == MZ_SLIDING,
+	       "leads are judged before followers, wherever the pool put them");
+
+	/* judged at the parse origin, not at its entity (the slot's last tenant) */
+	TReset ();
+	ex = Flyer (3);
+	slot = SlotOf (ex);
+	hwcl_explosion_ents[slot].origin[0] = 99;
+	HWCL_TEntMuzzle (72, ex);
+	CL_Muzzle_ApplyEffects ();
+	Check (Near (judged_at, 3, 0, 0), "a temp entity is judged where the server put it");
+
+	/* the slide: drawn from the gun, thinks there, real origin kept */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	ent = &hwcl_explosion_ents[slot];
+	m = Slide (ex, 70);
+	trails = 0;
+	TFrame (0.01);
+	Check (m->state == MZ_SLIDING && Near (ent->origin, 5, 4, -3), "first frame: drawn at the gun");
+	Check (Near (ex->origin, 10, 0, 0), "first frame: the flyer itself flies on from its real origin");
+	Check (trails == 1 && Near (trail_from, 5, 4, -3) && Near (trail_to, 5, 4, -3),
+	       "first frame: its think trails from the gun, not the eye");
+	TFrame (0.05);
+	Check (Near (ent->origin, 57.5f, 2, -1.5f) && Near (ex->origin, 60, 0, 0), "half way: half the offset");
+	Check (Near (trail_from, 5, 4, -3) && Near (trail_to, 57.5f, 2, -1.5f),
+	       "its trail runs from last frame's drawn origin to this one's");
+	TFrame (0.06);
+	Check (!TSlot (slot) && Near (ent->origin, 120, 0, 0) && Near (ex->origin, 120, 0, 0),
+	       "done: the real flyer, and the slide is gone");
+	Check (Near (trail_from, 57.5f, 2, -1.5f) && Near (trail_to, 120, 0, 0), "the last trail joins the real path");
+
+	/* cl_muzzle_hw 0 mid-slide: the next frame draws the real flyer */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	m = Slide (ex, 74);
+	TFrame (0.01);
+	Check (Near (hwcl_explosion_ents[slot].origin, 5, 4, -3), "sliding");
+	cl_muzzle_hw.integer = 0;
+	TFrame (0.01);
+	Check (Near (hwcl_explosion_ents[slot].origin, 20, 0, 0) && Near (ex->origin, 20, 0, 0),
+	       "turned off mid-slide: drawn on its real path, which it never left");
+	cl_muzzle_hw.integer = 1;
+
+	/* the flyer ends mid-slide (a wall, its time): the slide goes with it */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	m = Slide (ex, 70);
+	TFrame (0.01);
+	tent_empty = 0;
+	TFrame (0.01);
+	Check (!ex->model && hwcl_explosion_ents[slot].model && MZ_Stale (m),
+	       "a flyer that hit a wall: its slide is stale, whatever its entity still holds");
+	tent_empty = 1;
+	/* a freed slot reused by the next flyer */
+	gen = hwcl_explosion_gen[slot];
+	other = Flyer (0);
+	Check (other == ex, "the freed slot is reused");
+	HWCL_TEntMuzzle (73, other);
+	Check (mz_count == 1 && TSlot (slot) && TSlot (slot)->tentgen == hwcl_explosion_gen[slot] &&
+	       TSlot (slot)->tentgen != gen && TSlot (slot)->state == MZ_PENDING &&
+	       TSlot (slot)->efftype == MZ_TE_ICESHOT,
+	       "a reused slot: the old slide goes, the new flyer gets its own");
+
+	/* a slot taken by something else, no flyer of ours: not slid */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	m = Slide (ex, 70);
+	TFrame (0.01);
+	memset (ex, 0, sizeof(*ex));
+	hwcl_explosion_gen[slot]++;
+	ex->model = &tent_model;
+	ex->origin[0] = 100;
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 1;
+	Check (MZ_Stale (m), "a slot handed to another explosion: the slide is stale");
+	TFrame (0.01);
+	Check (Near (hwcl_explosion_ents[slot].origin, 100, 0, 0), "the slot's new tenant is drawn where it is");
+
+	/* its own think hands its slot to a new flyer mid-slide */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	m = Slide (ex, 70);
+	TFrame (0.01);
+	ex->frameFunc = Steal;
+	TFrame (0.01);
+	Check (Near (ex->origin, steal_mark[0], steal_mark[1], steal_mark[2]),
+	       "the new tenant keeps its own origin, not the old flyer's");
+	Check (MZ_Stale (m), "and the old slide is stale");
+
+	/* the real judge: a temp entity brings its velocity, so it is never
+	 * provisional, and its first frame is drawn at the gun */
+	TReset ();
+	judge_real = 1;
+	memset (r_refdef.vieworg, 0, sizeof(vec3_t));
+	memset (r_refdef.viewangles, 0, sizeof(vec3_t));
+	gun_tip[0] = 8; gun_tip[1] = -4; gun_tip[2] = -6;
+	cl.viewentity = 1;
+	cl.maxclients = 32;
+	cl.v.health = 100;
+	cl.viewent.model = &axe_model;
+	mz_attacktime = cl.time - 0.05;
+	mz_hw_consumed = -1;
+	ex = Flyer (10);
+	slot = SlotOf (ex);
+	HWCL_TEntMuzzle (70, ex);
+	CL_Muzzle_ApplyEffects ();
+	m = TSlot (slot);
+	Check (m && m->state == MZ_SLIDING && !m->provisional && m->tip == stub_tip,
+	       "the real judge takes our axe blade, motion known");
+	TFrame (0.01);
+	Check (m->state == MZ_SLIDING && m->started && Near (hwcl_explosion_ents[slot].origin, 8, -4, -6) &&
+	       Near (ex->origin, 20, 0, 0), "judged, then its first frame is drawn at the gun");
+	/* an unproven (provisional) slide is not drawn slid */
+	TReset ();
+	ex = Flyer (10);
+	slot = SlotOf (ex);
+	mz_attacktime = cl.time - 0.05;
+	mz_hw_consumed = -1;
+	HWCL_TEntMuzzle (70, ex);
+	CL_Muzzle_ApplyEffects ();
+	m = TSlot (slot);
+	m->provisional = true;
+	m->seen_mtime = cl.mtime[0];
+	{
+		vec3_t	org = {20, 0, 0}, old = {10, 0, 0}, real = {0, 0, 0};
+
+		Check (!CL_Muzzle_HWTEntSlide (slot, hwcl_explosion_gen[slot], &hwcl_explosion_ents[slot],
+					       org, old, real) && Near (org, 20, 0, 0) && Near (old, 10, 0, 0),
+		       "an unproven slide reports not slid and leaves the origins alone");
+	}
+	judge_real = 0;
+
+	/* rejected: nothing slides */
+	TReset ();
+	ex = Flyer (0);
+	slot = SlotOf (ex);
+	judge_accept = 0;
+	HWCL_TEntMuzzle (70, ex);
+	CL_Muzzle_ApplyEffects ();
+	TFrame (0.01);
+	Check (mz_count == 0 && Near (hwcl_explosion_ents[slot].origin, 10, 0, 0), "rejected: drawn where it flies");
+}
+
 int main (void)
 {
 	mzslide_t	*a, *b, *f1, *f2;
@@ -737,6 +1317,8 @@ int main (void)
 	Check (CL_Muzzle_EffectTrail (a->ent, from, to) == 0 && from[0] == 1 && to[0] == 2,
 	       "cl_muzzle_hw 0: the trail as given");
 
+	TempEntities ();
+
 	if (failures)
 		return 1;
 	printf ("ok\n");
@@ -745,20 +1327,45 @@ int main (void)
 """
 
 RUNTIME_FUNCS = ("MZ_Free", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ_Id", "MZ_Drop", "MZ_VolleyLead",
-                 "CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "MZ_Stale", "MZ_PutBackEffects",
-                 "CL_Muzzle_EffectTrail")
+                 "MZ_Prove", "MZ_Slide",
+                 "CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_NewHWTEnt", "MZ_FindTEnt",
+                 "CL_Muzzle_HWTEntSlide", "MZ_TEntLive", "MZ_Stale", "MZ_PutBackEffects",
+                 "CL_Muzzle_EffectTrail", "CL_Muzzle_ApplyEffects")
+# cl_hw_tent_fx.inc's pool and per-frame update, which the temp-entity slides
+# ride on, and cl_hw.c's HWCL_TEntLive.
+TENT_FUNCS = ("HWCL_AllocExplosion", "HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
+JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
 
-def runtime_source(mz):
-    """cl_muzzle.c's slide types and slot functions, as the file has them."""
+def runtime_source(mz, fx, hw):
+    """cl_muzzle.c's slide types and slot functions, and the explosion pool
+    and update of cl_hw_tent_fx.inc, as the files have them."""
     m1 = re.search(r"^typedef enum\n\{\n\tMZ_FREE,.*?^\} mzstate_t;\n", mz, re.S | re.M)
     m2 = re.search(r"^typedef struct\n\{\n\tmzstate_t\tstate;.*?^\} mzslide_t;\n", mz, re.S | re.M)
     if not m1 or not m2:
         raise ValueError("mzstate_t / mzslide_t not found in cl_muzzle.c")
-    out = m1.group(0) + m2.group(0)
+    t1 = re.search(r"^typedef struct hwcl_explosion_s hwcl_explosion_t;\n.*?^static int\thwcl_tent_linked;\n",
+                   fx, re.S | re.M)
+    if not t1:
+        raise ValueError("hwcl_explosion_t and its pool not found in cl_hw_tent_fx.inc")
+    out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
+    out += t1.group(0)
+    out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
+    out += "".join(re.findall(r"^static\s+(?:int|double|vec3_t|mz_hwsent_t)\s+mz_(?:hw_\w+|attacktime)\b.*\n",
+                              mz, re.M))
+    out += RUNTIME_STUBS
+    out += function_body(hw, "HWCL_TEntLive") + "\n"
     for fn in RUNTIME_FUNCS:
         out += function_body(mz, fn) + "\n"
+    for fn in TENT_FUNCS:
+        out += function_body(fx, fn) + "\n"
+    # the judge, for real, with only its engine-bound callees stubbed
+    for fn in JUDGE_FUNCS:
+        body = function_body(mz, fn)
+        if fn == "MZ_Judge_Shot":
+            body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
+        out += body + "\n"
     return out
 
 
@@ -772,7 +1379,8 @@ def function_body(src, name):
 
 def first_statement(body):
     """The first line of a function body after its declarations."""
-    lines = body.split("\n")[2:]
+    lines = body.split("\n")
+    lines = lines[lines.index("{") + 1:]
     for ln in lines:
         s = ln.strip()
         if not s:
@@ -786,7 +1394,16 @@ def first_statement(body):
 
 
 HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent", "CL_Muzzle_HWAck",
-              "CL_Muzzle_EffectTrail")
+              "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide")
+
+# The temp entities cl_muzzle_hw slides, by cl_hw_tent.inc's names, and how
+# many parts each hands to HWCL_TEntMuzzle in cl_hw_tent_fx.inc (the blood
+# rain's 1 or 3 drops in one loop, the axe's blade and tail, the ice shard's
+# two models, one call for the six other single-model flyers, the lightning
+# ball's own).
+TE_SLID = ("BLOODRAIN", "AXE", "PURIFY2_MISSILE", "SWORD_SHOT", "ICESHOT", "METEOR",
+           "LIGHTNINGBALL", "MEGAMETEOR", "ACID_BALL_FLY", "ACID_BLOB_FLY")
+TE_HOOKS = 7
 
 
 def source_checks(s):
@@ -855,6 +1472,26 @@ def source_checks(s):
         if "return hwcl_netchan.outgoing_sequence;" not in function_body(hw, "HWCL_OutgoingSequence") \
                 or "return hwcl_netchan.incoming_acknowledged;" not in function_body(hw, "HWCL_IncomingAcknowledged"):
             errs.append("cl_hw.c's netchan accessors must return the netchan's own sequence numbers")
+        # slice 2: the temp entities
+        fx, te, mth = s["tentfx"], s["tent"], s["math"]
+        hwte = dict((k, int(v)) for k, v in re.findall(r"\bHWTE_(\w+) = (\d+)", te))
+        mzte = dict((k, int(v)) for k, v in re.findall(r"#define MZ_TE_(\w+)\s+MZ_HW_TENT \((\d+)\)", mth))
+        if set(mzte) != set(TE_SLID):
+            errs.append("cl_muzzle_math.h must name exactly the slid temp entities %s, has %s"
+                        % (sorted(TE_SLID), sorted(mzte)))
+        for k, v in mzte.items():
+            if hwte.get(k) != v:
+                errs.append("MZ_TE_%s is %d but cl_hw_tent.inc's HWTE_%s is %r" % (k, v, k, hwte.get(k)))
+        if fx.count("HWCL_TEntMuzzle (type, ex);") != TE_HOOKS:
+            errs.append("cl_hw_tent_fx.inc must hand every flyer part to HWCL_TEntMuzzle (%d calls, has %d)"
+                        % (TE_HOOKS, fx.count("HWCL_TEntMuzzle (type, ex);")))
+        tef = function_body(fx, "HWCL_TEntEffect")
+        for case in ("FIREWALL", "POWERFLAME", "CUBEBEAM", "LIGHTNINGEXPLODE"):
+            seg = re.search(r"\tcase HWTE_%s:.*?\n\t(?:case HWTE_|\})" % case, tef, re.S)
+            if seg and "HWCL_TEntMuzzle" in seg.group(0):
+                errs.append("TE_%s is a stream or burst, not a shot: no HWCL_TEntMuzzle" % case)
+        if '#include "cl_muzzle.h"' not in hw:
+            errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
     except ValueError as e:
         errs.append(str(e))
     return errs
@@ -881,7 +1518,7 @@ def run_fixture(cc, s, td):
 def run_runtime(cc, s, td):
     """cl_muzzle.c's own slot code, compiled against stubs."""
     try:
-        body = runtime_source(s["muzzle"])
+        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"])
     except ValueError as e:
         return str(e)
     inc = Path(td) / "inc"
@@ -986,7 +1623,7 @@ MUTANTS = [
     ("a restarted effect keeps its old slides", "muzzle",
      "\t\tif (m->effect == idx || k < n)\n", "\t\tif (0)\n", 1),
     ("a follower takes any volley's lead", "muzzle",
-     "\t\t    l->effect >= 0 && l->effect == m->effect)\n", "\t\t    l->effect >= 0)\n", 1),
+     "((l->effect >= 0 && l->effect == m->effect) ||", "((l->effect >= 0) ||", 1),
     ("a moved slide is not dropped", "muzzle",
      "\t\tif (m->state == MZ_SLIDING)\n\t\t\tMZ_Drop (m, \"the server moved it\");\n\t\telse\n\t\t\tMZ_Free (m);\n",
      "\t\tcontinue;\n", 1),
@@ -1026,6 +1663,82 @@ MUTANTS = [
      "\t\tCL_Muzzle_ApplyEffects ();\t/* idle unless cl_muzzle_hw slid one */\n", "", 1),
     ("no ack fed in", "clmain",
      "\t\tCL_Muzzle_HWAck (HWCL_IncomingAcknowledged ());\n", "", 1),
+    # slice 2: the temp-entity flyers, cl_muzzle_math.h
+    ("the axe blade pairs with the vorpal sword", "math",
+     '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),
+    ("the meteors pair with the ice staff", "math",
+     '\tcase MZ_TE_MEGAMETEOR:\n\t\treturn "models/meteor.mdl";\n',
+     '\tcase MZ_TE_MEGAMETEOR:\n\t\treturn "models/icestaff.mdl";\n', 1),
+    ("the acid orbs pair with the blood rain's hand", "math",
+     '\tcase MZ_TE_ACID_BLOB_FLY:\n\t\treturn "models/sucwp2.mdl";\n',
+     '\tcase MZ_TE_ACID_BLOB_FLY:\n\t\treturn "models/sucwp1.mdl";\n', 1),
+    ("the lightning ball pairs with no gun", "math",
+     '\tcase MZ_TE_LIGHTNINGBALL:\n\t\treturn "models/sucwp4.mdl";\n', "", 1),
+    ("the ice shard pairs with the scarab staff (CE 73's gun)", "math",
+     '\tcase MZ_TE_ICESHOT:\n\t\treturn "models/icestaff.mdl";\n',
+     '\tcase MZ_TE_ICESHOT:\n\t\treturn "models/scarabst.mdl";\n', 1),
+    ("drop the latch for the temp entities", "math",
+     "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
+     "\t       (0 && MZ_HW_EffectGun (efftype));\n", 1),
+    ("a temp-entity part of another type joins the shot", "math",
+     "\tif (efftype != lasttype || time != lasttime)\n", "\tif ((efftype != lasttype && 0) || time != lasttime)\n", 1),
+    ("a temp-entity part of a later frame joins the shot", "math",
+     "\tif (efftype != lasttype || time != lasttime)\n", "\tif (efftype != lasttype || (time != lasttime && 0))\n", 1),
+    ("a temp-entity part anywhere joins the shot", "math",
+     "\treturn d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= MZ_HW_GROUP_RANGE * MZ_HW_GROUP_RANGE;\n",
+     "\treturn d[0] * 0 + 1;\n", 1),
+    # slice 2, cl_muzzle.c
+    ("a temp-entity follower takes any shot's lead", "muzzle",
+     "(l->tent >= 0 && m->tent >= 0 && l->group == m->group)", "(l->tent >= 0 && m->tent >= 0)", 1),
+    ("a temp-entity part never follows", "muzzle",
+     "\tm->follower = follower;\n", "\tm->follower = 0;\n", 1),
+    ("skip the update-drop: a retired flyer's slide lives on", "muzzle",
+     "\tif (m->tent >= 0)\n\t\treturn !MZ_TEntLive (m);\n", "", 1),
+    ("wrong slot reuse: the slide ignores the allocation", "muzzle",
+     " &&\n\t\t    mz_slides[i].tentgen == gen)\n", " &&\n\t\t    (mz_slides[i].tentgen == gen || 1))\n", 1),
+    ("a reused slot keeps the old flyer's slide", "muzzle",
+     "\t\tif (m->state != MZ_FREE && (m->tent == slot || m->ent == ent))\n",
+     "\t\tif (m->state != MZ_FREE && 0)\n", 1),
+    ("a temp entity judged at its entity, not where the server put it", "muzzle",
+     "m->tent >= 0 ? m->seen : m->ent->origin", "m->ent->origin", 1),
+    ("CL_Muzzle_ApplyEffects slides a temp entity too", "muzzle",
+     "\t\t\telse if (pass == 2 && m->state == MZ_SLIDING && m->tent < 0)\n",
+     "\t\t\telse if (pass == 2 && m->state == MZ_SLIDING)\n", 1),
+    ("followers judged in pool order, before their lead", "muzzle",
+     " && m->state == MZ_PENDING && m->follower == (pass == 1))\n", " && m->state == MZ_PENDING && pass == 0)\n", 1),
+    ("a temp entity's motion is not known: every TE slide provisional", "muzzle",
+     "\telse if (m->effect >= 0 || m->tent >= 0)\n", "\telse if (m->effect >= 0)\n", 1),
+    ("a temp entity's velocity read from the effect table", "muzzle",
+     "\tif (m->tent >= 0)\n\t\treturn m->vel;\n", "", 1),
+    ("a temp entity's velocity is not kept", "muzzle",
+     "\tVectorCopy (velocity, m->vel);\n", "\t(void) velocity;\n", 1),
+    ("an unproven slide is drawn as slid", "muzzle",
+     "\tif (!MZ_Slide (m, oldorg))\n\t\treturn false;", "\tif (!MZ_Slide (m, oldorg) && 0)\n\t\treturn false;", 1),
+    ("CL_Muzzle_NewHWTEnt runs with the cvar 0", "muzzle",
+     "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tefftype = MZ_HW_TENT (type);\n",
+     "\tefftype = MZ_HW_TENT (type);\n", 1),
+    # slice 2, cl_hw.c and cl_hw_tent_fx.inc
+    ("HWCL_TEntLive ignores the allocation", "clhw",
+     "\t       hwcl_explosion_gen[slot] == gen && hwcl_explosions[slot].model != NULL;\n",
+     "\t       (hwcl_explosion_gen[slot] == gen || 1) && hwcl_explosions[slot].model != NULL;\n", 1),
+    ("skip the restore: the flyer flies on from where it was drawn", "tentfx",
+     "\t\t\tVectorCopy (real, ex->origin);\n", "", 1),
+    ("the restore writes into the slot's new tenant", "tentfx",
+     "\t\tif (slid && hwcl_explosion_gen[i] == gen)\n", "\t\tif (slid)\n", 1),
+    ("the entity drawn at the real origin", "tentfx",
+     "\t\tVectorCopy (slid ? drawn : ex->origin, ent->origin);\n", "\t\tVectorCopy ((slid && 0) ? drawn : ex->origin, ent->origin);\n", 1),
+    ("no slide in the temp-entity update", "tentfx",
+     "\t\tslid = CL_Muzzle_HWTEntSlide (", "\t\tslid = 0 && CL_Muzzle_HWTEntSlide (", 1),
+    ("the think trails from the real origin", "tentfx",
+     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n"
+     "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n",
+     "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n"
+     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n", 1),
+    ("the ice shard's second model is not handed over", "tentfx",
+     "\t\t\tVectorCopy (ex2->avel, ex->avel);\n\t\t\tHWCL_TEntMuzzle (type, ex);\n",
+     "\t\t\tVectorCopy (ex2->avel, ex->avel);\n", 1),
+    ("the hand-over passes the wrong allocation", "tentfx",
+     "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
 ]
 
 CONTROLS = [
@@ -1072,7 +1785,8 @@ def main():
             err = check(cc, m, td)
             if err:
                 sys.exit("FAIL: control %s fails:\n%s" % (name, err))
-    print("PASS cl_muzzle_hw attributes HexenWorld's client-effect shots (#574): %d mutants caught, %d controls pass"
+    print("PASS cl_muzzle_hw attributes HexenWorld's client-effect and temp-entity shots (#574): "
+          "%d mutants caught, %d controls pass"
           % (len(MUTANTS), len(CONTROLS)))
 
 
