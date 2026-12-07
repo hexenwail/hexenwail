@@ -25,6 +25,8 @@
 #include "gl_fbo.h"	/* framebuffers and renderbuffers, through the seam (#340 P4a-1) */
 #include "gl_compute.h"	/* dispatch, barriers, program deletes, through the seam (#340 P5a-1) */
 #include "gl_ssao.h"	/* R_SSAO_WantsSceneFBO: SSAO draws through the scene FBO (#539) */
+#include "gl_sky.h"	/* gl_farclip: r_dof linearises depth against the far plane */
+#include "gl_dof_math.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): the chain's -gpu gates and uniform mirrors */
 #endif
@@ -53,6 +55,12 @@
 #endif
 #ifndef GL_TEXTURE_2D_MULTISAMPLE
 #define GL_TEXTURE_2D_MULTISAMPLE 0x9100
+#endif
+#ifndef GL_R32F
+#define GL_R32F 0x822E
+#endif
+#ifndef GL_RED
+#define GL_RED 0x1903
 #endif
 
 /* OIT needs per-draw-buffer blend equations (glBlendFunci, GL 4.0), which
@@ -133,6 +141,41 @@ typedef struct {
 
 COMPILE_TIME_ASSERT(bloomparams_size, sizeof(bloom_params_t) == 16);
 static GLuint	bloom_dummy_vao;		/* dummy VAO required for glDrawArrays in GL 4.3 core */
+
+/* Depth of field (r_dof, GitHub #181).  Desktop GL only: dof_prog is never
+ * built on the ES tier or under -gpu, and PP_DofOn reads that, so there the
+ * cvar raises nothing.  The targets exist only while r_dof is on:
+ *   dof_tex      the blurred scene, the scene's size and colour format
+ *   dof_focus    the auto-focus distance, 1x1 R32F, ping-ponged per frame
+ *   dof_depth    a 1x copy of the scene depth, under MSAA only (a
+ *                multisampled renderbuffer cannot be sampled) */
+static GLuint	dof_prog;
+#ifndef USE_GLES
+static GLint	dof_loc_scene, dof_loc_depth, dof_loc_focus;	/* PP_InitDofShader */
+#endif
+static GLuint	dof_vao;
+static GLuint	dof_fbo, dof_tex;
+static GLuint	dof_focus_fbo[2], dof_focus_tex[2];
+static int	dof_focus_cur;
+static double	dof_focus_time;		/* realtime of the last focus pass, 0 = snap */
+static GLuint	dof_depth_fbo, dof_depth_tex;
+
+/* DofParams (engine/shaders/sdof_frag.glsl), GL binding point 16: 0 Hi-Z,
+ * 1/2 the shared blocks, 3 SsaoParams, 4 CullParams, 5 LcParams,
+ * 6 BloomParams, 7 OitParams, 8/9 PpVert/PpParams, 10-15 gl_shader.h's.
+ * Its own buffer, as bloom's (see PP_PushBloomParams). */
+#define DOF_PARAMS_UBO_BINDING	16
+
+typedef struct {
+	float	p0[4];	/* za, zb, viewmodel cutoff, manual focus (0 = auto) */
+	float	p1[4];	/* range, largest circle in pixels, far plane, unused */
+	float	p2[4];	/* crosshair uv, focus ease, mode (0 blur, 1 focus) */
+	float	p3[4];	/* the 3D view in uv: x0, y0, x1, y1 (bottom-up) */
+} dof_params_t;
+
+COMPILE_TIME_ASSERT(dofparams_size, sizeof(dof_params_t) == 64);
+static dof_params_t	dof_params;
+static GLuint		dof_ubo;
 
 /* Shader state */
 static GLuint	pp_program;
@@ -356,6 +399,19 @@ cvar_t	r_oit = {"r_oit", "0", CVAR_ARCHIVE};
 cvar_t	r_bloom = {"r_bloom", "0", CVAR_ARCHIVE};		/* bloom post-process */
 cvar_t	r_bloom_intensity = {"r_bloom_intensity", "1.0", CVAR_ARCHIVE};	/* bloom glow strength */
 cvar_t	r_bloom_threshold = {"r_bloom_threshold", "1.0", CVAR_ARCHIVE};	/* luminance threshold */
+/* Depth of field (GitHub #181), desktop OpenGL only: inert on GLES/WebGL2
+ * and under -gpu (PP_DofOn).
+ *   r_dof           0 off, 1 on
+ *   r_dof_focus     focus distance in world units; 0 = auto, the depth under
+ *                   the crosshair, eased over about 0.1 s (DOF_FOCUS_TAU)
+ *   r_dof_range     units either side of the focus over which the blur grows
+ *                   from none to full
+ *   r_dof_strength  the full blur's radius, in 1% of the view height (0..4)
+ * The viewmodel stays sharp.  gl_dof_math.h has the arithmetic. */
+cvar_t	r_dof = {"r_dof", "0", CVAR_ARCHIVE};
+cvar_t	r_dof_focus = {"r_dof_focus", "0", CVAR_ARCHIVE};
+cvar_t	r_dof_range = {"r_dof_range", "512", CVAR_ARCHIVE};
+cvar_t	r_dof_strength = {"r_dof_strength", "1", CVAR_ARCHIVE};
 /* Soft particles (uhexen2-mf9u).  Default off until it has been looked at on
  * real hardware; costs one full-res depth blit per frame plus a depth fetch
  * per sprite fragment when on.
@@ -490,6 +546,13 @@ static qboolean PP_BloomOn (void)
 	return r_bloom.integer != 0;
 }
 
+/* Every "is DOF on" asks this.  r_dof first, so at r_dof 0 each ask is one
+ * integer test and nothing else is touched. */
+static qboolean PP_DofOn (void)
+{
+	return r_dof.integer != 0 && dof_prog != 0;
+}
+
 static qboolean PP_NeedsPostProcess (void)
 {
 	if (!pp_initialized)
@@ -527,6 +590,8 @@ static qboolean PP_NeedsPostProcess (void)
 		return true;
 	if (PP_BloomOn ())
 		return true;
+	if (PP_DofOn ())
+		return true;
 	/* SSAO snapshots and composites into the scene FBO, so like OIT it has
 	 * to raise the chain itself: without this r_ssao 1 on a default config
 	 * (gamma 1, nothing else on) drew nothing at all (#539).  What the chain
@@ -545,6 +610,7 @@ static qboolean PP_NeedsPostProcess (void)
 /* ------------------------------------------------------------------ */
 
 static void PP_DeleteBloomFBOs (void);	/* forward decl to avoid implicit declaration */
+static void PP_DeleteDofFBOs (void);
 
 /* r_hdr changes the FBO colour format and r_bloom decides whether the
  * pyramid exists at all, but the per-frame gate only rebuilds on a size
@@ -560,6 +626,16 @@ static void PP_FormatChanged (cvar_t *var)
 	pp_rebuild_pending = true;
 }
 
+/* r_dof rebuilds like r_bloom, and says so where it cannot run (GLES/WebGL2,
+ * -gpu), rather than be set and silently do nothing.  Only once the chain is
+ * up: before that dof_prog is not built yet anywhere. */
+static void PP_DofChanged (cvar_t *var)
+{
+	PP_FormatChanged (var);
+	if (var->integer && pp_initialized && !dof_prog)
+		Con_Printf ("r_dof: depth of field is unavailable on this renderer (desktop OpenGL only)\n");
+}
+
 static void PP_DeleteFBO (void)
 {
 	if (pp_color_tex)   { R_DeleteTextures (1, &pp_color_tex); pp_color_tex = 0; }
@@ -569,6 +645,7 @@ static void PP_DeleteFBO (void)
 	if (pp_resolve_fbo) { R_DeleteFramebuffers(1, &pp_resolve_fbo); pp_resolve_fbo = 0; }
 	if (pp_fbo)         { R_DeleteFramebuffers(1, &pp_fbo); pp_fbo = 0; }
 	PP_DeleteBloomFBOs();
+	PP_DeleteDofFBOs();
 	pp_width = pp_height = pp_samples = 0;
 }
 
@@ -698,6 +775,113 @@ static qboolean PP_CreateBloomFBOs (int width, int height)
 	}
 
 	return true;
+}
+
+static void PP_DeleteDofFBOs (void)
+{
+	int i;
+
+	if (dof_tex)       { R_DeleteTextures (1, &dof_tex); dof_tex = 0; }
+	if (dof_fbo)       { R_DeleteFramebuffers (1, &dof_fbo); dof_fbo = 0; }
+	if (dof_depth_tex) { R_DeleteTextures (1, &dof_depth_tex); dof_depth_tex = 0; }
+	if (dof_depth_fbo) { R_DeleteFramebuffers (1, &dof_depth_fbo); dof_depth_fbo = 0; }
+	for (i = 0; i < 2; i++)
+	{
+		if (dof_focus_tex[i]) { R_DeleteTextures (1, &dof_focus_tex[i]); dof_focus_tex[i] = 0; }
+		if (dof_focus_fbo[i]) { R_DeleteFramebuffers (1, &dof_focus_fbo[i]); dof_focus_fbo[i] = 0; }
+	}
+	dof_focus_time = 0.0;
+}
+
+/* One colour texture and the framebuffer around it; false when the driver
+ * calls it incomplete, leaving the caller to free what was made. */
+static qboolean PP_CreateDofTarget (GLuint *fbo, GLuint *tex, GLint ifmt, GLenum fmt, GLenum type,
+				    int w, int h, GLenum filter, const void *pixels)
+{
+	GLenum status;
+
+	R_GenTextures (1, tex);
+	R_BindTextureForEdit (GL_TEXTURE_2D, *tex);
+	R_TexImage2D (GL_TEXTURE_2D, *tex, 0, ifmt, w, h, fmt, type, pixels);
+	R_TexSetFilter (GL_TEXTURE_2D, *tex, filter, filter);
+	R_TexSetWrap (GL_TEXTURE_2D, *tex, GL_CLAMP_TO_EDGE);
+	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+	R_GenFramebuffers (1, fbo);
+	R_BindFramebuffer (GL_FRAMEBUFFER, *fbo);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
+	status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	R_BindFramebuffer (GL_FRAMEBUFFER, 0);
+	if (status != GL_FRAMEBUFFER_COMPLETE)
+	{
+		Con_DPrintf ("DOF: %dx%d target incomplete (status 0x%x)\n", w, h, status);
+		return false;
+	}
+	return true;
+}
+
+/* Called beside PP_CreateBloomFBOs, so the same rebuild (a size change, or
+ * PP_FormatChanged on an r_dof / r_hdr toggle) makes and frees these.
+ * Allocates nothing at r_dof 0. */
+static qboolean PP_CreateDofFBOs (int width, int height, int samples)
+{
+	/* A sane first focus, so a pass that finds nothing under the crosshair
+	 * (the viewmodel covering it) reads a distance, not garbage. */
+	static const float	focus_init = 256.0f;
+	GLenum	color_fmt, color_type, status;
+	int	i;
+
+	PP_DeleteDofFBOs ();
+
+	if (!PP_DofOn ())
+		return true;
+
+	color_fmt = PP_HDRActive() ? GL_RGBA16F : GL_RGBA8;
+	color_type = PP_HDRActive() ? GL_FLOAT : GL_UNSIGNED_BYTE;
+
+	if (!PP_CreateDofTarget (&dof_fbo, &dof_tex, color_fmt, GL_RGBA, color_type,
+				 width, height, GL_NEAREST, NULL))
+		goto fail;
+	for (i = 0; i < 2; i++)
+	{
+		if (!PP_CreateDofTarget (&dof_focus_fbo[i], &dof_focus_tex[i], GL_R32F, GL_RED, GL_FLOAT,
+					 1, 1, GL_NEAREST, &focus_init))
+			goto fail;
+	}
+
+	if (samples > 1)
+	{
+		/* The blit destination for the MSAA depth, as GL_SoftDepth_Capture
+		 * builds its own: packed, like pp_depth_rb, and no draw buffer. */
+		GLenum none = GL_NONE;
+
+		R_GenTextures (1, &dof_depth_tex);
+		R_BindTextureForEdit (GL_TEXTURE_2D, dof_depth_tex);
+		R_TexImage2D (GL_TEXTURE_2D, dof_depth_tex, 0, GL_DEPTH24_STENCIL8, width, height,
+				GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+		R_TexSetFilter (GL_TEXTURE_2D, dof_depth_tex, GL_NEAREST, GL_NEAREST);
+		R_TexSetWrap (GL_TEXTURE_2D, dof_depth_tex, GL_CLAMP_TO_EDGE);
+		R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+
+		R_GenFramebuffers (1, &dof_depth_fbo);
+		R_BindFramebuffer (GL_FRAMEBUFFER, dof_depth_fbo);
+		R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+					GL_TEXTURE_2D, dof_depth_tex, 0);
+		R_DrawBuffers (1, &none);
+		status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+		R_BindFramebuffer (GL_FRAMEBUFFER, 0);
+		if (status != GL_FRAMEBUFFER_COMPLETE)
+		{
+			Con_DPrintf ("DOF: depth copy target incomplete (status 0x%x)\n", status);
+			goto fail;
+		}
+	}
+	dof_focus_cur = 0;
+	return true;
+
+fail:
+	PP_DeleteDofFBOs ();
+	return false;
 }
 
 /* The MSAA sample count the scene FBO is built with: vid_config_fsaa after
@@ -830,6 +1014,7 @@ static qboolean PP_CreateFBO (int width, int height)
 			 * exactly as it does without.  Omitting this left r_bloom 1 a
 			 * silent no-op whenever vid_config_fsaa >= 2.  uhexen2-3p6p. */
 			PP_CreateBloomFBOs(width, height);
+			PP_CreateDofFBOs(width, height, samples);
 			return true;
 		}
 	}
@@ -871,6 +1056,7 @@ static qboolean PP_CreateFBO (int width, int height)
 	}  /* end color_fmt scope */
 	OIT_CreateFBO(width, height, 0, pp_depth_tex, 0);
 	PP_CreateBloomFBOs(width, height);
+	PP_CreateDofFBOs(width, height, 0);
 	return true;
 }
 
@@ -969,6 +1155,51 @@ static void PP_PushParams (void)
 	GL_BindBufferBase(GL_UNIFORM_BUFFER, PP_FRAG_UBO_BINDING, pp_frag_ubo);
 }
 
+/* r_dof's program, block and VAO.  Desktop GL only: the ES tier has no row
+ * for RPROG_DOF, and -gpu would need the pass routed through SDL_GPU, which
+ * it is not.  Leaving dof_prog 0 is what makes r_dof inert there.  Optional,
+ * like bloom: a failure costs the effect, not the chain. */
+static void PP_InitDofShader (void)
+{
+	dof_prog = 0;
+#ifndef USE_GLES
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return;
+#endif
+	dof_prog = R_Program_Create (RPROG_DOF);
+	if (!dof_prog)
+		return;
+	dof_loc_scene = R_ProgramSamplerLoc (dof_prog, "u_scene");
+	dof_loc_depth = R_ProgramSamplerLoc (dof_prog, "u_depth");
+	dof_loc_focus = R_ProgramSamplerLoc (dof_prog, "u_focus");
+	PP_BindUniformBlock (dof_prog, "DofParams", DOF_PARAMS_UBO_BINDING, sizeof(dof_params_t));
+	R_UseProgram (dof_prog);
+	R_ProgramSamplerUnit (dof_prog, dof_loc_scene, "u_scene", 0);
+	R_ProgramSamplerUnit (dof_prog, dof_loc_depth, "u_depth", 1);
+	R_ProgramSamplerUnit (dof_prog, dof_loc_focus, "u_focus", 2);
+	R_UseProgram (0);
+
+	R_GenVertexArrays (1, &dof_vao);
+	glGenBuffers_fp (1, &dof_ubo);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, dof_ubo);
+	glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(dof_params_t), NULL, GL_DYNAMIC_DRAW);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+#endif	/* !USE_GLES */
+}
+
+static void PP_PushDofParams (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return;		/* unreachable: no dof_prog under -gpu */
+#endif
+	GL_BindBuffer (GL_UNIFORM_BUFFER, dof_ubo);
+	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(dof_params), &dof_params);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	GL_BindBufferBase (GL_UNIFORM_BUFFER, DOF_PARAMS_UBO_BINDING, dof_ubo);
+}
+
 static qboolean PP_InitShader (void)
 {
 	pp_program = R_Program_Create(RPROG_POSTPROCESS);
@@ -1007,6 +1238,8 @@ static qboolean PP_InitShader (void)
 	pp_loc_bloom_tex = R_ProgramSamplerLoc(pp_program, "u_bloom");
 	R_ProgramSamplerUnit(pp_program, pp_loc_bloom_tex, "u_bloom", 2);
 	R_UseProgram (0);
+
+	PP_InitDofShader ();
 
 	/* Bloom shaders; bloom is optional, so a failure still returns true */
 	bloom_bright_prog = R_Program_Create(RPROG_BLOOM_BRIGHT);
@@ -2670,12 +2903,17 @@ void GL_PostProcess_Init (void)
 	Cvar_RegisterVariable(&r_bloom);
 	Cvar_RegisterVariable(&r_bloom_intensity);
 	Cvar_RegisterVariable(&r_bloom_threshold);
+	Cvar_RegisterVariable(&r_dof);
+	Cvar_RegisterVariable(&r_dof_focus);
+	Cvar_RegisterVariable(&r_dof_range);
+	Cvar_RegisterVariable(&r_dof_strength);
 	Cvar_RegisterVariable(&r_softparticles);
 	Cvar_RegisterVariable(&r_softparticles_scale);
 	Cvar_RegisterVariable(&r_pp_time);
 
 	Cvar_SetCallback(&r_hdr, PP_FormatChanged);
 	Cvar_SetCallback(&r_bloom, PP_FormatChanged);
+	Cvar_SetCallback(&r_dof, PP_DofChanged);
 	Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
 #ifndef USE_GLES
 	{
@@ -2728,6 +2966,9 @@ void GL_PostProcess_Init (void)
 	 * regenerate unconditionally (bloom_ubo). */
 	oit_ubo = 0;
 	bloom_ubo = 0;
+	dof_ubo = 0;
+	dof_prog = 0;
+	dof_vao = 0;
 	pp_vert_ubo = 0;
 	pp_frag_ubo = 0;
 
@@ -2796,6 +3037,9 @@ void GL_PostProcess_Shutdown (void)
 	if (oit_resolve_prog_msaa) { glDeleteProgram_fp(oit_resolve_prog_msaa); oit_resolve_prog_msaa = 0; }
 	if (oit_ubo) { GL_ForgetBuffer(oit_ubo); glDeleteBuffers_fp(1, &oit_ubo); oit_ubo = 0; }
 	if (bloom_ubo) { GL_ForgetBuffer(bloom_ubo); glDeleteBuffers_fp(1, &bloom_ubo); bloom_ubo = 0; }
+	if (dof_ubo) { GL_ForgetBuffer(dof_ubo); glDeleteBuffers_fp(1, &dof_ubo); dof_ubo = 0; }
+	if (dof_prog) { glDeleteProgram_fp(dof_prog); dof_prog = 0; }
+	if (dof_vao) { R_DeleteVertexArrays(1, &dof_vao); dof_vao = 0; }
 	if (pp_vert_ubo) { GL_ForgetBuffer(pp_vert_ubo); glDeleteBuffers_fp(1, &pp_vert_ubo); pp_vert_ubo = 0; }
 	if (pp_frag_ubo) { GL_ForgetBuffer(pp_frag_ubo); glDeleteBuffers_fp(1, &pp_frag_ubo); pp_frag_ubo = 0; }
 	PP_DeleteFBO();
@@ -3053,10 +3297,115 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	R_SetDepthTest (true);
 }
 
+/* r_dof's passes (GitHub #181): pp_color_tex blurred into dof_tex.  Only
+ * from End3D, under PP_DofOn, after the MSAA colour resolve.  False leaves
+ * the frame as it was: nothing built, a target missing, a depth copy the
+ * driver declined. */
+static qboolean PP_DofPass (void)
+{
+	GLuint		depth;
+	float		za, zb, zfar, focus_fixed;
+	qboolean	reversed = gl_clipcontrol_able;
+
+	if (!dof_fbo || !dof_focus_fbo[0] || !dof_focus_fbo[1] || pp_width <= 0 || pp_height <= 0)
+		return false;
+
+	/* The projection R_SetupGL builds: NEARCLIP 4 there, the far plane
+	 * gl_farclip clamped as it is there (gl_lightcluster.c reads the same
+	 * pair).  gldepthmin/max still hold the main view's range. */
+	zfar = gl_farclip.value;
+	if (zfar < 4096.0f) zfar = 4096.0f;
+	else if (zfar > 262144.0f) zfar = 262144.0f;
+	if (!DOF_DepthParams (4.0f, zfar, reversed, gldepthmin, gldepthmax, &za, &zb))
+		return false;
+
+	if (pp_samples > 1)
+	{
+		/* Sample 0 of each pixel, or whichever the driver picks: a blur
+		 * radius does not need the average. */
+		if (!dof_depth_fbo)
+			return false;
+		R_BindFramebuffer (GL_READ_FRAMEBUFFER, pp_fbo);
+		R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, dof_depth_fbo);
+		if (!R_BlitFramebuffer (0, 0, pp_width, pp_height, 0, 0, pp_width, pp_height,
+					GL_DEPTH_BUFFER_BIT, GL_NEAREST))
+			return false;
+		depth = dof_depth_tex;
+	}
+	else
+		depth = pp_depth_tex;
+	if (!depth)
+		return false;
+
+	focus_fixed = DOF_ManualFocus (r_dof_focus.value);
+	dof_params.p0[0] = za;
+	dof_params.p0[1] = zb;
+	dof_params.p0[2] = DOF_ViewmodelCutoff (reversed, gldepthmin, gldepthmax, za, zb);
+	dof_params.p0[3] = focus_fixed;
+	dof_params.p1[0] = (r_dof_range.value > DOF_RANGE_MIN) ? r_dof_range.value : DOF_RANGE_MIN;
+	dof_params.p1[1] = DOF_MaxCoCPixels (r_dof_strength.value, pp_height);
+	dof_params.p1[2] = zfar;
+	dof_params.p1[3] = 0.0f;
+	/* The 3D view in uv, y flipped (vrect counts down from the top, GL up
+	 * from the bottom).  Below viewsize 110 the rest of the target is not
+	 * the scene, so every tap is held inside it.  The crosshair is its
+	 * centre, which the status bar pushes off the screen's (Draw_Crosshair). */
+	dof_params.p3[0] = r_refdef.vrect.x / (float)vid.width;
+	dof_params.p3[1] = 1.0f - (r_refdef.vrect.y + r_refdef.vrect.height) / (float)vid.height;
+	dof_params.p3[2] = (r_refdef.vrect.x + r_refdef.vrect.width) / (float)vid.width;
+	dof_params.p3[3] = 1.0f - r_refdef.vrect.y / (float)vid.height;
+	dof_params.p2[0] = (r_refdef.vrect.x + r_refdef.vrect.width * 0.5f) / (float)vid.width;
+	dof_params.p2[1] = 1.0f - (r_refdef.vrect.y + r_refdef.vrect.height * 0.5f) / (float)vid.height;
+
+	R_SetDepthTest (false);
+	R_SetBlend (false);
+	R_SetCull (false);
+	R_BindVertexArray (dof_vao);
+	R_UseProgram (dof_prog);
+	R_BindTextureSlot (0, pp_color_tex);
+	R_BindTextureSlot (1, depth);
+
+	if (focus_fixed > 0.0f)
+		dof_focus_time = 0.0;	/* back to auto snaps rather than easing from stale */
+	else
+	{
+		int	next = dof_focus_cur ^ 1;
+		float	dt = (dof_focus_time > 0.0) ? (float)(realtime - dof_focus_time) : DOF_FOCUS_RESET;
+
+		dof_focus_time = realtime;
+		dof_params.p2[2] = DOF_FocusAlpha (dt);
+		dof_params.p2[3] = 1.0f;
+		R_BindTextureSlot (2, dof_focus_tex[dof_focus_cur]);
+		R_SetViewport (0, 0, 1, 1);
+		R_BindFramebuffer (GL_FRAMEBUFFER, dof_focus_fbo[next]);
+		PP_PushDofParams ();
+		R_DrawArrays (GL_TRIANGLES, 0, 3);
+		dof_focus_cur = next;
+	}
+
+	dof_params.p2[2] = 0.0f;
+	dof_params.p2[3] = 0.0f;
+	R_BindTextureSlot (2, dof_focus_tex[dof_focus_cur]);
+	R_SetViewport (0, 0, pp_width, pp_height);
+	R_BindFramebuffer (GL_FRAMEBUFFER, dof_fbo);
+	PP_PushDofParams ();
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+
+	/* Nothing left on units 1 and 2: pp_depth_tex is the scene FBO's own
+	 * attachment again next frame. */
+	R_BindTextureSlot (2, 0);
+	R_BindTextureSlot (1, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthTest (true);
+	return true;
+}
+
 void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
+	qboolean dof_done;
 	extern mleaf_t *r_viewleaf;
 
 	if (!pp_active)
@@ -3128,6 +3477,10 @@ void GL_PostProcess_End3D (void)
 	R_BuildHiZForNextFrame();
 #endif
 
+	/* Depth of field, on the 3D scene alone: here, before the 2D draws over
+	 * it.  Its result replaces pp_color_tex as what goes to native size. */
+	dof_done = PP_DofOn () && PP_DofPass ();
+
 	/* Restore native viewport */
 	glwidth = pp_saved_glwidth;
 	glheight = pp_saved_glheight;
@@ -3161,12 +3514,12 @@ void GL_PostProcess_End3D (void)
 	{
 		/* Shader blit: apply warp+blur, upscale to native res.
 		 * Identity gamma/contrast/fxaa so only 3D effects are baked in. */
-		PP_BlitWith3DEffects(pp_color_tex, native_w, native_h, warp, blur, scale);
+		PP_BlitWith3DEffects(dof_done ? dof_tex : pp_color_tex, native_w, native_h, warp, blur, scale);
 	}
 	else
 	{
 		/* Simple blit: upscale (or same-size copy) with no shader overhead */
-		GLuint src = (pp_samples > 1) ? pp_resolve_fbo : pp_fbo;
+		GLuint src = dof_done ? dof_fbo : (pp_samples > 1) ? pp_resolve_fbo : pp_fbo;
 		R_BindFramebuffer(GL_READ_FRAMEBUFFER, src);
 		R_BindFramebuffer(GL_DRAW_FRAMEBUFFER, pp_native_fbo);
 		R_BlitFramebuffer(0, 0, pp_width, pp_height,
