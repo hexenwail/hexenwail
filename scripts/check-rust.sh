@@ -80,32 +80,35 @@ ports=(hashindex mathlib sizebuf crc link-ops msg-io info-str strlcpy strlcat hu
 # The gates whose parts are items of their own.  Every other port is in core.
 split_gates=(sv-main world-trace)
 
-# CI-measured seconds per item (crate build + harness), the mean of the Rust
-# ports jobs of runs 47395993708 and 47397731270, after #629 overlapped each
-# harness's coverage pass with its optimized one.  sv-main:spawn is the
-# estimate for its three configs running at once as well (120s and 91s in
-# those runs, before that).  Balance only -- see SHARDING above.
+# CI-measured seconds per item (crate build + harness), from the Rust ports
+# jobs of run 47857538628.  Balance only -- see SHARDING above.  The
+# world-trace parts are scaled from the older per-part ratios to the measured
+# total, since a shard's first world-trace part also pays the crate compile.
 item_weight() {
 	case "$1" in
-		core) echo 85 ;;
-		sv-main:inv) echo 163 ;;
-		sv-main:spawn) echo 60 ;;
-		sv-main:connect|sv-main:datagram) echo 58 ;;
-		sv-main:sound) echo 56 ;;
-		sv-main:ents) echo 11 ;;
-		world-trace:h2/svwalk) echo 44 ;;
-		world-trace:hw/svwalk) echo 42 ;;
+		core) echo 40 ;;
+		sv-main:connect) echo 96 ;;
+		sv-main:sound) echo 68 ;;
+		sv-main:inv) echo 67 ;;
+		sv-main:spawn) echo 53 ;;
+		sv-main:datagram) echo 44 ;;
+		sv-main:ents) echo 15 ;;
+		world-trace:h2/svwalk) echo 38 ;;
+		world-trace:hw/svwalk) echo 33 ;;
 		world-trace:hw/svphys) echo 26 ;;
 		world-trace:h2/svphys) echo 19 ;;
-		world-trace:hw/svmovetype) echo 18 ;;
-		world-trace:h2/svmovetype) echo 15 ;;
-		world-trace:h2/link) echo 9 ;;
-		world-trace:hw/link) echo 8 ;;
-		world-trace:*/trace|world-trace:hw/move) echo 6 ;;
-		world-trace:h2/move) echo 5 ;;
-		world-trace:*/svmove|world-trace:*/svpush) echo 4 ;;
+		world-trace:h2/svmovetype) echo 16 ;;
+		world-trace:hw/svmovetype) echo 14 ;;
+		world-trace:h2/link) echo 8 ;;
+		world-trace:hw/link) echo 7 ;;
+		world-trace:h2/trace|world-trace:h2/move) echo 6 ;;
+		world-trace:hw/move) echo 5 ;;
+		world-trace:hw/trace) echo 5 ;;
+		world-trace:*/svmove) echo 4 ;;
+		world-trace:hw/svpush) echo 3 ;;
+		world-trace:h2/svpush) echo 3 ;;
 		world-trace:*/hull) echo 2 ;;
-		*) echo 60 ;;
+		*) echo 30 ;;
 	esac
 }
 
