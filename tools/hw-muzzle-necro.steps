@@ -1,0 +1,59 @@
+# hw-muzzle-necro.steps -- cl_muzzle_hw (#574) live for the Necromancer's bone
+# shards, for tools/hw-drive.sh.  The companion of hw-muzzle.steps (the
+# Assassin's crossbow and scarab drill); pass the class as a client argument:
+#
+#   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-necro.steps ./tools/hw-drive.sh /tmp/out-hwn +_cl_playerclass 3
+#
+# A tap, then a held stream, with cl_muzzle_hw 1 and cl_muzzle_debug 1: each
+# shard the client attributes logs "cl_muzzle: effect N accept" after its
+# "cl_muzzle: hw effect" line, then "first frame on screen ... apart 0.000".
+# The spell sprays shards, several per attack, so none of them is held to
+# one shot per attack.  A shard is judged where it is first drawn, one
+# frame of flight out, as in single player: a frame long enough (llvmpipe
+# under load, or an engine screenshot in that frame) carries a fast shard
+# past 48 units, and it logs "too far from the eye" and is drawn as stock.
+# Then `j` turns cl_muzzle_hw off and the same stream must log no cl_muzzle
+# line after "hw-muzzle: cl_muzzle_hw 0 from here".
+#
+# Once set up, everything is driven by bound keys: an X key held under Xvfb
+# reached the game as a short press, so `g` and `h` press and release the
+# attack through aliases (an alias has no automatic release).
+#
+# HexenWorld's artifact cheat gives no Tome of Power (artifact.hc,
+# Artifact_Cheat), so the tomed bone ball is not reached from here.
+#
+# impulse 9 is the weapons cheat; impulse 3 is the bone shards spell.  The
+# first step puts away the console the signon left down (see hw-muzzle.steps).
+console
+cmd echo hw-muzzle: in phase
+cmd alias tapfire "+attack; wait; wait; wait; -attack"
+cmd alias holdon "+attack"
+cmd alias holdoff "-attack"
+cmd alias hwoff "echo hw-muzzle: cl_muzzle_hw 0 from here; cl_muzzle_hw 0"
+cmd bind f tapfire
+cmd bind g holdon
+cmd bind h holdoff
+cmd bind j hwoff
+cmd cl_muzzle_debug 1
+cmd cl_muzzle_hw 1
+cmd impulse 9
+sleep 1
+cmd impulse 3
+sleep 2
+shot 01-boneshard-ready
+key f
+shotf 02-tap
+sleep 3
+key g
+shotf 03-stream
+sleep 1
+key h
+sleep 2
+key j
+key g
+shotf 04-stream-off
+sleep 1
+key h
+sleep 2
+shot 05-after
