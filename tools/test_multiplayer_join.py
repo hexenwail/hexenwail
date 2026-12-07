@@ -130,6 +130,8 @@ static void HWCL_Frame(void) {}
 static qboolean HWCL_Active(void) { return false; }
 static void HWCL_ApplyState(void) {}
 static void HWCL_LinkPackedProjectiles(void) {}
+static int HWCL_IncomingAcknowledged(void) { return 0; }
+static void CL_Muzzle_HWAck(int ack) { (void)ack; }	/* cl_muzzle_hw, #574 */
 static void HWCL_UpdateTempEntities(void) {}
 static void CL_AdvanceTime(void) {}
 static int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }

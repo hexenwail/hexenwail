@@ -1549,6 +1549,7 @@ int CL_ReadFromServer (void)
 	HWCL_Frame ();
 	if (HWCL_Active ())
 	{
+		CL_Muzzle_HWAck (HWCL_IncomingAcknowledged ());
 		/* HexenWorld owns its socket and netchan; do not ask the Hexen II
 		 * qsocket layer to read a null cls.netcon.  Its retained snapshots
 		 * feed the maintained renderer through the same relink path as H2. */
@@ -1557,6 +1558,7 @@ int CL_ReadFromServer (void)
 		CL_RelinkEntities ();
 		HWCL_LinkPackedProjectiles ();
 		CL_UpdateEffects ();
+		CL_Muzzle_ApplyEffects ();	/* idle unless cl_muzzle_hw slid one */
 		CL_UpdateTEnts ();
 		HWCL_UpdateTempEntities ();
 		CL_UpdateDevStats ();
@@ -1700,6 +1702,9 @@ void CL_SendCmd (void)
 		buttons = CL_GetButtonBits (&edges);
 		impulse = CL_GetImpulse ();
 		HWCL_PredictUsercmd (&cmd, buttons, impulse);
+		/* cl_muzzle_hw's round trip; a choked tick's stamp is
+		 * overwritten by the send that really spends the sequence */
+		CL_Muzzle_HWSent (HWCL_OutgoingSequence ());
 		HWCL_SendCmd (&cmd, buttons, edges, impulse);
 		return;
 	}

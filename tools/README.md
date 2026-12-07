@@ -23,6 +23,9 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | --- | --- |
 | `qcdis.py` | disassemble `progs.dat` bytecode |
 | `muzzle_sheet.py` | draw every `cl_muzzle` muzzle point on its retail view model frame (one SVG contact sheet; needs retail paks) |
+| `test_hw_muzzle.py` | `cl_muzzle_hw` (#574): compiles `cl_muzzle_math.h` against a HexenWorld session model (attack window plus round trip, weapon and effect pairing, eye distance, one shot per attack, crossbow volleys) and pins the wiring, with mutants; lint |
+| `hw-muzzle.steps` | step file for `hw-drive.sh`: an Assassin fires the crossbow and the scarab staff with `cl_muzzle_hw 1` and `cl_muzzle_debug 1`, then the crossbow again with `cl_muzzle_hw 0`; read `cl_muzzle:` lines in the client's `qconsole.log` |
+| `hw-muzzle-necro.steps` | its Necromancer companion: a bone shard tap and a held stream with `cl_muzzle_hw 1`, then the stream with `cl_muzzle_hw 0` |
 | `muzzle_fingerprints.py` | `cl_muzzle`'s retail mesh fingerprints (`mz_meshes`): no args checks one row per muzzle model (lint); `--check <basedir>` holds the rows to the retail paks; `--emit <basedir>` prints them |
 | `gen_icons.sh` | regenerate every application icon (Windows `.ico`, SDL window icon, Flatpak/AppImage, PWA) from `engine/resource/hexenwail.svg`; gated by `test_icons.py` in `lint.yml` |
 | `edict_pick.py` | pull entities of interest out of an `edicts` console dump |
