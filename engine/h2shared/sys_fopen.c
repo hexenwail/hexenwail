@@ -8,10 +8,10 @@
  * they are the plain calls.  GitHub #647.
  *
  * A path that is not valid UTF-8 is handed to the ANSI call unchanged.  Such
- * a path did not come from the engine's own directories; it came from the
- * one place still ANSI on Windows, the command line or the environment
- * (h2ded's main() argv, TIMIDITY_SOUNDFONT), and the ANSI call is the one
- * that can open it.
+ * a path did not come from the engine's own directories or its arguments
+ * (sys_cmdline.c reads those as UTF-8); it came from the environment
+ * (TIMIDITY_SOUNDFONT) or from the ANSI argv an entry point keeps when the
+ * W calls fail, and the ANSI call is the one that can open it.
  *
  * Copyright (C) 2026  uHexen2 contributors
  *

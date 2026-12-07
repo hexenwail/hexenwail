@@ -994,3 +994,8 @@ jobs:
       # non-ASCII install directory works end to end (#647).
       - name: Engine file opens take UTF-8 paths on Windows
         run: python3 tools/test_sys_fopen_utf8.py
+      # The Windows entry points read GetCommandLineW through
+      # CommandLineToArgvW as UTF-8: quoted paths and non-ASCII arguments
+      # reach the engine intact (#647).  Compiles the real helper.
+      - name: Windows command line is UTF-8
+        run: python3 tools/test_win_cmdline.py

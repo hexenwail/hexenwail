@@ -22,6 +22,7 @@
 #include "winquake.h"
 #include "sys_sdl.h"
 #include "debuglog.h"
+#include "sys_cmdline.h"
 #include <wchar.h>
 
 #define STD_MEM_ALLOC	0x20000000	/* 512 mb */
@@ -532,7 +533,7 @@ static void PrintVersion (void)
 WinMain
 ==================
 */
-static char	*argv[MAX_NUM_ARGVS];
+static char	*argv[MAX_NUM_ARGVS + 1];	/* + the NULL Sys_GetUTF8Argv ends it with */
 static char	cwd[1024];
 static char	prog[MAX_PATH];
 static quakeparms_t	parms;
@@ -634,23 +635,36 @@ int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 
 	Sys_SetCrashReportPath (exchndl, cwd, prog);
 
-	while (*lpCmdLine && (parms.argc < MAX_NUM_ARGVS))
+	/* UTF-8 and quote-aware (sys_cmdline.c).  argv[0] stays the full path
+	 * from GetModuleFileNameW: the command line's may be relative. */
+	i = Sys_GetUTF8Argv (argv, MAX_NUM_ARGVS);
+	if (i > 0)
 	{
-		while (*lpCmdLine && ((*lpCmdLine <= 32) || (*lpCmdLine > 126)))
-			lpCmdLine++;
-
-		if (*lpCmdLine)
+		parms.argc = i;
+		argv[0] = prog;
+	}
+	else	/* the W calls failed: the ANSI split, ASCII only, no quotes */
+	{
+		parms.argc = 1;
+		argv[0] = prog;
+		while (*lpCmdLine && (parms.argc < MAX_NUM_ARGVS))
 		{
-			argv[parms.argc] = lpCmdLine;
-			parms.argc++;
-
-			while (*lpCmdLine && ((*lpCmdLine > 32) && (*lpCmdLine <= 126)))
+			while (*lpCmdLine && ((*lpCmdLine <= 32) || (*lpCmdLine > 126)))
 				lpCmdLine++;
 
 			if (*lpCmdLine)
 			{
-				*lpCmdLine = 0;
-				lpCmdLine++;
+				argv[parms.argc] = lpCmdLine;
+				parms.argc++;
+
+				while (*lpCmdLine && ((*lpCmdLine > 32) && (*lpCmdLine <= 126)))
+					lpCmdLine++;
+
+				if (*lpCmdLine)
+				{
+					*lpCmdLine = 0;
+					lpCmdLine++;
+				}
 			}
 		}
 	}
