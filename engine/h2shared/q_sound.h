@@ -22,6 +22,8 @@
 #ifndef __HX2_SOUND_H
 #define __HX2_SOUND_H
 
+#include "snd_pan_math.h"
+
 /* !!! if this is changed, it must be changed in asm_i386.h too !!! */
 typedef struct
 {
@@ -72,6 +74,10 @@ typedef struct
 	vec3_t	origin;			/* origin of sound effect			*/
 	vec_t	dist_mult;		/* distance multiplier (attenuation/clipK)	*/
 	int	master_vol;		/* 0-255 master volume				*/
+	/* Output slots 2.. of a -sndchannels 4/6/8 device, in SDL channel
+	 * order; leftvol/rightvol stay slots 0 and 1.  Read only while
+	 * shm->channels > 2.  Kept after every field the asm reads. */
+	int	extravol[SND_EXTRA_CHANNELS];
 } channel_t;
 
 #define WAV_FORMAT_PCM	1

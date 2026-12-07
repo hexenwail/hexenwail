@@ -144,6 +144,45 @@ static qboolean S_SDL_Init (dma_t *dma)
 		obtained_channels = spec.channels;
 		fmt = spec.format;
 
+		/* The stream converts whatever we feed it to the device, so a
+		   surround request always "succeeds" on the stream's input side.
+		   Ask the device how many channels it really has, and mix for no
+		   more than that rather than have SDL fold our rear speakers down. */
+		if (obtained_channels > 2)
+		{
+			SDL_AudioSpec	devspec;
+			int		use;
+
+			if (!SDL_GetAudioDeviceFormat (SDL_GetAudioStreamDevice (audio_stream), &devspec, NULL))
+				devspec.channels = 0;
+			use = SND_NegotiateChannels (obtained_channels, devspec.channels);
+			if (use != obtained_channels)
+			{
+				SDL_AudioSpec	want = spec;
+
+				want.channels = use;
+				if (SDL_SetAudioStreamFormat (audio_stream, &want, NULL))
+				{	/* the stream now takes `use`, whatever a re-query says */
+					Con_Printf ("SDL audio: device has %d channels, mixing %s instead of %s\n",
+						    devspec.channels, SND_ChannelLayoutName (use),
+						    SND_ChannelLayoutName (obtained_channels));
+					obtained_channels = use;
+				}
+				else
+					Con_Printf ("SDL audio: device has %d channels, could not switch to %d (%s); SDL will downmix\n",
+						    devspec.channels, use, SDL_GetError());
+			}
+		}
+		/* never mix a layout the mixer cannot lay out */
+		if (obtained_channels != 1 && obtained_channels != 2 && !SND_LayoutFor (obtained_channels))
+		{
+			Con_Printf ("Unsupported channel count received (%d)\n", obtained_channels);
+			SDL_DestroyAudioStream(audio_stream);
+			audio_stream = NULL;
+			SDL_QuitSubSystem(SDL_INIT_AUDIO);
+			return false;
+		}
+
 		/* Determine bits from format */
 		switch (fmt)
 		{
@@ -189,6 +228,8 @@ static qboolean S_SDL_Init (dma_t *dma)
 			samples_per_callback = 4096;
 
 		tmp = (samples_per_callback * obtained_channels) * 10;
+		if (obtained_channels > 2)	/* frames, for now */
+			tmp = samples_per_callback * 10;
 	}
 	if (tmp & (tmp - 1))
 	{	/* make it a power of two */
@@ -198,6 +239,10 @@ static qboolean S_SDL_Init (dma_t *dma)
 
 		tmp = val;
 	}
+	/* 6 is no power of two: keep the ring a power of two in whole frames,
+	   which is what S_TransferPaintBuffer and GetSoundtime count in. */
+	if (obtained_channels > 2)
+		tmp *= obtained_channels;
 	shm->samples = tmp;
 	shm->samplepos = 0;
 	shm->submission_chunk = 1;

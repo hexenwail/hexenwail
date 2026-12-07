@@ -31,12 +31,17 @@ ASM_LINKAGE_END
 
 static int	snd_vol;
 
+/* Output slots 2.. of a -sndchannels 4/6/8 mix, frame for frame with
+ * paintbuffer, which keeps the front pair.  Untouched while shm->channels <= 2. */
+static int	paintextra[PAINTBUFFER_SIZE][SND_EXTRA_CHANNELS];
+
 /* Underwater low-pass filter state (ported from Ironwail) */
 static struct {
 	float	intensity;	/* 0 = dry, 1 = fully submerged */
 	float	alpha;		/* IIR coefficient, derived from intensity */
 	float	accum[2];	/* persistent left/right filter state */
-} underwater = {0.f, 1.f, {0.f, 0.f}};
+	float	accum_extra[SND_EXTRA_CHANNELS];	/* the same, slots 2.. */
+} underwater = {0.f, 1.f, {0.f, 0.f}, {0.f}};
 
 void S_SetUnderwaterIntensity (float target)
 {
@@ -72,6 +77,29 @@ static void S_UnderwaterFilter (int count)
 		underwater.accum[1] += underwater.alpha * (paintbuffer[i].right - underwater.accum[1]);
 		paintbuffer[i].left  = (int) underwater.accum[0];
 		paintbuffer[i].right = (int) underwater.accum[1];
+	}
+}
+
+/* S_UnderwaterFilter for the extra slots of a multichannel mix. */
+static void S_UnderwaterFilterExtra (int count, int nextra)
+{
+	int i, k;
+	if (!underwater.intensity)
+	{
+		if (count > 0)
+		{
+			for (k = 0; k < nextra; k++)
+				underwater.accum_extra[k] = paintextra[count-1][k];
+		}
+		return;
+	}
+	for (i = 0; i < count; i++)
+	{
+		for (k = 0; k < nextra; k++)
+		{
+			underwater.accum_extra[k] += underwater.alpha * (paintextra[i][k] - underwater.accum_extra[k]);
+			paintextra[i][k] = (int) underwater.accum_extra[k];
+		}
 	}
 }
 
@@ -151,6 +179,15 @@ static void S_TransferPaintBuffer (int endtime)
 	}
 #endif
 
+	if (shm->channels > 2)
+	{	/* the ring is a power-of-two number of whole frames (snd_sdl.c) */
+		SND_TransferFrames ((const int *) paintbuffer, &paintextra[0][0], SND_EXTRA_CHANNELS,
+				    endtime - paintedtime, shm->channels, shm->samplebits,
+				    shm->signed8, shm->buffer, paintedtime,
+				    shm->samples / shm->channels);
+		return;
+	}
+
 	p = (int *) paintbuffer;
 	count = (endtime - paintedtime) * shm->channels;
 	out_mask = shm->samples - 1;
@@ -217,15 +254,18 @@ CHANNEL MIXING
 static void SND_PaintChannelFrom8 (channel_t *ch, sfxcache_t *sc, int endtime);
 #endif
 static void SND_PaintChannelFrom16 (channel_t *ch, sfxcache_t *sc, int endtime);
+static void SND_PaintExtra (channel_t *ch, sfxcache_t *sc, int count, int nextra);
 
 void S_PaintChannels (int endtime)
 {
 	int		i;
 	int		end, ltime, count;
+	int		nextra;
 	channel_t	*ch;
 	sfxcache_t	*sc;
 
 	snd_vol = sfxvolume.value * 256;
+	nextra = (shm->channels > 2) ? shm->channels - 2 : 0;
 
 	while (paintedtime < endtime)
 	{
@@ -261,6 +301,9 @@ void S_PaintChannels (int endtime)
 				paintbuffer[i - paintedtime].right = 0;
 			}
 		}
+		/* streamed music is stereo: it stays on the front pair */
+		if (nextra)
+			memset (paintextra, 0, (end - paintedtime) * sizeof(paintextra[0]));
 
 	// paint in the channels.
 		ch = snd_channels;
@@ -268,7 +311,8 @@ void S_PaintChannels (int endtime)
 		{
 			if (!ch->sfx)
 				continue;
-			if (!ch->leftvol && !ch->rightvol)
+			if (!ch->leftvol && !ch->rightvol
+					&& !SND_AnyNonzero (ch->extravol, nextra))
 				continue;
 			sc = S_LoadSound (ch->sfx);
 			if (!sc)
@@ -285,6 +329,8 @@ void S_PaintChannels (int endtime)
 
 				if (count > 0)
 				{
+					if (nextra)	/* before the front pair, which advances ch->pos */
+						SND_PaintExtra (ch, sc, count, nextra);
 					if (sc->width == 1)
 						SND_PaintChannelFrom8(ch, sc, count);
 					else
@@ -312,6 +358,8 @@ void S_PaintChannels (int endtime)
 
 	// underwater low-pass filter
 		S_UnderwaterFilter(end - paintedtime);
+		if (nextra)
+			S_UnderwaterFilterExtra (end - paintedtime, nextra);
 
 	// transfer out according to DMA format
 		S_TransferPaintBuffer(end);
@@ -401,4 +449,38 @@ static void SND_PaintChannelFrom16 (channel_t *ch, sfxcache_t *sc, int count)
 	}
 
 	ch->pos += count;
+}
+
+
+/* The extra output slots of one channel, scaled exactly as the front pair's
+ * painters scale theirs, so a gain means the same level on every speaker. */
+static void SND_PaintExtra (channel_t *ch, sfxcache_t *sc, int count, int nextra)
+{
+	int	i, k, vol;
+
+	for (k = 0; k < nextra; k++)
+	{
+		if (!ch->extravol[k])
+			continue;
+		if (sc->width == 1)
+		{
+			unsigned char	*sfx = (unsigned char *)sc->data + ch->pos;
+			int		*scale;
+
+			vol = ch->extravol[k];
+			if (vol > 255)
+				vol = 255;
+			scale = snd_scaletable[vol >> 3];
+			for (i = 0; i < count; i++)
+				paintextra[i][k] += scale[sfx[i]];
+		}
+		else
+		{
+			signed short	*sfx = (signed short *)sc->data + ch->pos;
+
+			vol = (ch->extravol[k] * snd_vol) >> 8;
+			for (i = 0; i < count; i++)
+				paintextra[i][k] += sfx[i] * vol;
+		}
+	}
 }

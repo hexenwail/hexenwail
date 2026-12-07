@@ -22,6 +22,11 @@
 #             engine (default: none).  Bare Xvfb has none, so fullscreen
 #             (_NET_WM_STATE) and a real minimise do nothing there; e.g.
 #             WM=openbox inside `nix shell ... nixpkgs#openbox`
+#   SOUND     1 starts the sound system on SDL's dummy audio driver instead
+#             of passing -nosound (default: unset), for checking what the
+#             mixer reports, e.g. with -sndchannels (GitHub #22).  disk does
+#             the same on SDL's disk driver, which writes the device's raw
+#             interleaved output to <outdir>/work/userdir/audio.raw
 #
 # Example:
 #   nix build .#default
@@ -260,6 +265,8 @@ fi
 # LD_LIBRARY_PATH is dropped for the engine: a nix-built binary carries its own
 # rpath, and a host value pointing at a library built against a newer glibc
 # kills it before main() with "version `GLIBC_2.43' not found".
+AUDIODRV=dummy
+[ "${SOUND:-}" = disk ] && AUDIODRV=disk
 bwrap --dev-bind / / \
       --die-with-parent \
       --bind "$WORK/home" "$HOME" \
@@ -268,9 +275,10 @@ bwrap --dev-bind / / \
       --ro-bind "$ENGINE_DIR" "$ENGINE_DIR" \
   env -u LD_LIBRARY_PATH \
       DISPLAY="$DISP" HOME="$HOME" XDG_DATA_HOME="$HOME/.local/share" \
-      SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy \
+      SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER="$AUDIODRV" \
+      SDL_AUDIO_DISK_OUTPUT_FILE="$WORK/userdir/audio.raw" \
   "$ENGINE" -basedir "$BASEDIR" -userdir "$WORK/userdir" \
-      -width "$W" -height "$H" -window -nosound "$@" \
+      -width "$W" -height "$H" -window $(case "${SOUND:-}" in 1|disk) ;; *) echo -nosound ;; esac) "$@" \
   >"$OUT/engine.stdout" 2>&1 &
 GPID=$!
 
