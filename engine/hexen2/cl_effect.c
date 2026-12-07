@@ -732,7 +732,8 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 				 * server and drawn only as this effect, so it slides
 				 * from the hand here.  CE_BONESHRAPNEL is the tomed
 				 * lump bursting where it hit, nowhere near the gun.
-				 * HexenWorld's muzzle is #574. */
+				 * HexenWorld's goes through CL_Muzzle_NewHWEffect
+				 * below (#574). */
 				if (!hexenworld)
 					CL_Muzzle_NewEffect (idx, ent);
 			}
@@ -1325,6 +1326,34 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 	if (ImmediateFree)
 		CL_FreeEffect (idx);
+	else if (hexenworld)
+		CL_Muzzle_NewHWEffect (idx);	/* cl_muzzle_hw, #574 */
+}
+
+entity_t *CL_EffectMissileEntity (int idx, int part)
+{
+	int	e = -1;
+
+	if (idx < 0 || idx >= MAX_EFFECTS)
+		return NULL;
+	switch (cl.Effects[idx].type)
+	{
+	case CE_BONESHARD:
+	case CE_BONESHRAPNEL:
+	case CE_HW_BONEBALL:
+	case CE_HW_RAVENSTAFF:
+	case CE_HW_RAVENPOWER:
+	case CE_HW_DRILLA:
+		if (part == 0)
+			e = cl.Effects[idx].ef.Missile.entity_index;
+		break;
+	case CE_HW_XBOWSHOOT:
+	case CE_HW_SHEEPINATOR:
+		if (part >= 0 && part < 5 && part < cl.Effects[idx].ef.Xbow.bolts)
+			e = cl.Effects[idx].ef.Xbow.ent[part];
+		break;
+	}
+	return (e >= 0 && e < MAX_EFFECT_ENTITIES) ? &EffectEntities[e] : NULL;
 }
 
 void CL_EndEffect (void)
@@ -1365,6 +1394,7 @@ void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity)
 	case CE_HW_RAVENSTAFF:
 	case CE_HW_RAVENPOWER:
 		ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
+		CL_Muzzle_HWEffectMoved (idx, ent);
 		/* Compatibility: HW historically snaps to the raw server position. */
 		VectorCopy (origin, ent->origin);
 		VectorCopy (velocity, cl.Effects[idx].ef.Missile.velocity);
@@ -1405,6 +1435,7 @@ void CL_UpdateHWEffect (int idx, int type, int command,
 			return;
 		}
 		ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
+		CL_Muzzle_HWEffectMoved (idx, ent);
 		VectorCopy (angles, ent->angles);
 		VectorCopy (origin, cl.Effects[idx].ef.Missile.origin);
 		AngleVectors (angles, forward, right, up);
@@ -1418,6 +1449,7 @@ void CL_UpdateHWEffect (int idx, int type, int command,
 	if (bolt >= 5 || bolt >= cl.Effects[idx].ef.Xbow.bolts)
 		return;
 	ent = &EffectEntities[cl.Effects[idx].ef.Xbow.ent[bolt]];
+	CL_Muzzle_HWEffectMoved (idx, ent);
 	if (command & 1)
 	{
 		cl.Effects[idx].ef.Xbow.activebolts &= ~(1 << bolt);
@@ -1944,11 +1976,21 @@ void CL_UpdateEffects (void)
 					cl.Effects[idx].ef.Missile.velocity, ent->origin);
 			VectorMA (ent->angles, frametime,
 					cl.Effects[idx].ef.Missile.avelocity, ent->angles);
-			if (cl.Effects[idx].type == CE_HW_DRILLA)
-				R_RocketTrail (org, ent->origin, rt_setstaff);
-			else if (cl.Effects[idx].type == CE_HW_BONEBALL)
-				R_RunParticleEffect4 (ent->origin, 10, 368 + rand() % 16,
-						pt_slowgrav, 3);
+			if (cl.Effects[idx].type == CE_HW_DRILLA ||
+			    cl.Effects[idx].type == CE_HW_BONEBALL)
+			{
+				/* cl_muzzle_hw: while it slides, the trail follows
+				 * the drawn missile, not its real origin (#574) */
+				VectorCopy (ent->origin, org2);
+				if (CL_Muzzle_EffectTrail (ent, org, org2) >= 0)
+				{
+					if (cl.Effects[idx].type == CE_HW_DRILLA)
+						R_RocketTrail (org, org2, rt_setstaff);
+					else
+						R_RunParticleEffect4 (org2, 10, 368 + rand() % 16,
+								pt_slowgrav, 3);
+				}
+			}
 			else if (cl.Effects[idx].type == CE_HW_RAVENPOWER)
 			{
 				cl.Effects[idx].ef.Missile.time_amount += frametime;

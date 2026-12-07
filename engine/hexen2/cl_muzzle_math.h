@@ -265,6 +265,20 @@ static inline int MZ_OffsetTooLong (const float offset[3])
 		> MZ_MAX_OFFSET * MZ_MAX_OFFSET;
 }
 
+/* The same, for a shot fired from an eye eyeshift behind the camera's (a
+ * HexenWorld shot, fired where the server had us a round trip ago): the
+ * slide carries the camera's move since, and only the rest is held to
+ * MZ_MAX_OFFSET.  A zero eyeshift is MZ_OffsetTooLong. */
+static inline int MZ_OffsetTooLongShifted (const float offset[3], const float eyeshift[3])
+{
+	float	rest[3];
+	int	i;
+
+	for (i = 0; i < 3; i++)
+		rest[i] = offset[i] - eyeshift[i];
+	return MZ_OffsetTooLong (rest);
+}
+
 /*
  * The retail view models the muzzle points were measured on, one row per
  * mesh: the .mdl header's triangle and frame counts and its quantisation frame
@@ -334,6 +348,240 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
 	return 0;
 }
 
+/*
+ * HexenWorld, cl_muzzle_hw (#574).  The server there is always remote and
+ * sends no owner, so a shot is ours only by the evidence the client has:
+ * a recent attack of ours, the view model that fires this kind of shot, a
+ * first position near our eye, and one shot per attack for a weapon that
+ * fires once per attack.
+ *
+ * Covered so far: the flyers HexenWorld draws as client effects.  Not yet:
+ * the temp-entity flyers (cl_hw_tent_fx.inc: axe blade, vorpal shot,
+ * purifier fireball, ice shard, meteors, the Demoness's orbs and blood rain,
+ * lightning ball), the packed missiles (cl_hw_projectiles.inc: magic
+ * missile, blizzard ball), the ravens (svc_nails), and the packet entities
+ * (warhammer, grenade, tomed scarab).  CE_HW_SCARABCHAIN is no shot at all:
+ * the HexenWorld gamecode starts it at a hooked victim (setstaff.hc, Hook),
+ * never at the gun.
+ */
+
+/* effects.h's numbers, which cl_muzzle.c asserts equal; this header has no
+ * engine includes. */
+#define MZ_CE_BONESHARD		40
+#define MZ_CE_HW_BONEBALL	67
+#define MZ_CE_HW_XBOWSHOOT	71
+#define MZ_CE_HW_DRILLA		73
+
+/* Longest round trip the attack window stretches for.  A ping above this is
+ * a stall or a spike, and a shot that late reads as an echo, not our press. */
+#define MZ_HW_MAX_RTT		0.5
+/* Weight of a new round-trip sample in the running estimate. */
+#define MZ_HW_RTT_GAIN		0.125
+
+/* The view model that fires this effect, or NULL for an effect no gun fires
+ * (HexenWorld's gamecode, hw/boner.hc, crossbow.hc, setstaff.hc). */
+static inline const char *MZ_HW_EffectGun (int efftype)
+{
+	switch (efftype)
+	{
+	case MZ_CE_BONESHARD:
+	case MZ_CE_HW_BONEBALL:
+		return "models/spllbook.mdl";
+	case MZ_CE_HW_XBOWSHOOT:
+		return "models/crossbow.mdl";
+	case MZ_CE_HW_DRILLA:
+		return "models/scarabst.mdl";
+	}
+	return 0;
+}
+
+/* The gun in view fires this effect. */
+static inline int MZ_HW_GunMatches (int efftype, const char *viewmodel)
+{
+	const char	*a = MZ_HW_EffectGun (efftype), *b = viewmodel;
+
+	if (!a || !b)
+		return 0;
+	while (*a && *a == *b)
+		a++, b++;
+	return !*a && !*b;
+}
+
+/* Which of an effect's missiles slide, one bit each.  A single-missile
+ * effect is bit 0.  The crossbow sends its 3 bolts, or 5 tomed, in one
+ * effect (crossbow.hc, crossbow_fire); a bolt the effect already turned or
+ * stopped is not leaving the gun.  Any other bolt count is not a retail
+ * volley, and none of it slides. */
+static inline int MZ_HW_VolleyMask (int efftype, int bolts, int turnedbolts, int activebolts)
+{
+	if (efftype == MZ_CE_HW_XBOWSHOOT)
+	{
+		if (bolts != 3 && bolts != 5)
+			return 0;
+		return ((1 << bolts) - 1) & ~turnedbolts & activebolts;
+	}
+	return MZ_HW_EffectGun (efftype) ? 1 : 0;
+}
+
+/* The round trip as far as the attack window goes: unknown is none, and a
+ * spike is clamped. */
+static inline double MZ_HW_Rtt (double rtt)
+{
+	if (!(rtt > 0))
+		return 0;
+	return rtt > MZ_HW_MAX_RTT ? MZ_HW_MAX_RTT : rtt;
+}
+
+/* How long after the attack bit last went out a shot may still be ours:
+ * the fire animation's delay, as anywhere, plus the round trip, since the
+ * shot comes back from the server. */
+static inline double MZ_HW_Window (double rtt)
+{
+	return MZ_ATTACK_WINDOW + MZ_HW_Rtt (rtt);
+}
+
+/* The running round-trip estimate after one more sample; srtt < 0 is none
+ * yet.  A negative sample (a clock step) is ignored. */
+static inline double MZ_HW_RttSample (double srtt, double sample)
+{
+	if (sample < 0)
+		return srtt;
+	if (srtt < 0)
+		return sample;
+	return srtt + MZ_HW_RTT_GAIN * (sample - srtt);
+}
+
+/* Does this effect fire once per attack, so that a second one off the same
+ * attack is not ours?  The crossbow's volley, the scarab staff's drill (on
+ * the release) and the tomed bone ball do.  The bone shards spell does not:
+ * each frame of its fire animation sends a shard half the time
+ * (hw/boner.hc, boneshard_fire), so one tap sprays several, and two can
+ * come in one packet. */
+static inline int MZ_HW_OncePerAttack (int efftype)
+{
+	return efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||
+	       efftype == MZ_CE_HW_BONEBALL;
+}
+
+/* Has the attack bit gone out since the last shot we slid took it?  A held
+ * button keeps sending it, so each shot of a held stream finds a newer one,
+ * but a tap is spent by its first shot.  A consumed time ahead of now is
+ * from before cl.time restarted, and spent nothing. */
+static inline int MZ_HW_AttackFresh (double attacktime, double consumed, double now)
+{
+	if (attacktime < 0)
+		return 0;
+	if (consumed > now)
+		consumed = -1;
+	return attacktime > consumed;
+}
+
+/*
+ * The eye a HexenWorld shot left from.  The server fires from where it has
+ * us after running our command, which prediction drew a round trip ago, not
+ * from the camera now: moving at 300 u/s on a 100 ms trip, that is 60 units
+ * back.  So each packet's sequence is recorded with the camera as it went
+ * out, and a shot is judged from the eye of the newest command the server
+ * had acknowledged when it sent the shot (the packet's ack, read just before
+ * the shot is judged).  The round trip is measured off the same ring.
+ */
+#define MZ_HW_RING		64
+
+typedef struct
+{
+	int	seq;		/* netchan outgoing sequence; < 0 empty */
+	double	time;		/* realtime it went out */
+	float	eye[3];		/* the camera then */
+	float	angles[3];
+} mz_hwsent_t;
+
+static inline void MZ_HW_RingClear (mz_hwsent_t *ring)
+{
+	int	i;
+
+	for (i = 0; i < MZ_HW_RING; i++)
+		ring[i].seq = -1;
+}
+
+/* A choked tick stamps its sequence again when the packet really goes out,
+ * and the later stamp stands. */
+static inline void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time,
+				 const float eye[3], const float angles[3])
+{
+	mz_hwsent_t	*s = &ring[seq & (MZ_HW_RING - 1)];
+	int		i;
+
+	s->seq = seq;
+	s->time = time;
+	for (i = 0; i < 3; i++)
+	{
+		s->eye[i] = eye[i];
+		s->angles[i] = angles[i];
+	}
+}
+
+/* The entry for exactly this sequence, or NULL. */
+static inline const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq)
+{
+	const mz_hwsent_t	*s = &ring[seq & (MZ_HW_RING - 1)];
+
+	return (seq >= 0 && s->seq == seq) ? s : 0;
+}
+
+/* The camera of the newest recorded packet the server had acknowledged
+ * (sequence <= ack), or NULL for none: then the caller has only the camera
+ * now. */
+static inline const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack)
+{
+	const mz_hwsent_t	*best = 0;
+	int			i;
+
+	for (i = 0; i < MZ_HW_RING; i++)
+	{
+		const mz_hwsent_t	*s = &ring[i];
+
+		if (s->seq < 0 || s->seq > ack || ack - s->seq >= MZ_HW_RING)
+			continue;
+		if (!best || s->seq > best->seq)
+			best = s;
+	}
+	return best;
+}
+
+/* A sliding effect's trail or particles, drawn this frame from `from` to `to`
+ * (its real origins), moved onto the path it is drawn on: from last frame's
+ * drawn origin, when there is one, to where this frame draws it, the real
+ * origin plus weight * offset. */
+static inline void MZ_TrailOnSlide (int drawn_valid, const float drawn[3],
+				    const float offset[3], float weight,
+				    float from[3], float to[3])
+{
+	int	i;
+
+	for (i = 0; i < 3; i++)
+	{
+		if (drawn_valid)
+			from[i] = drawn[i];
+		to[i] += weight * offset[i];
+	}
+}
+
+/* Where a shot first seen at org lies from an eye looking along angles:
+ * distance, depth along the view, and the view's forward. */
+static inline void MZ_ShotFromEye (const float org[3], const float eye[3],
+				   const float angles[3], float *eye_dist,
+				   float *front, float fwd[3])
+{
+	float	right[3], up[3], d[3];
+	int	i;
+
+	MZ_AngleVectors (angles, fwd, right, up);
+	for (i = 0; i < 3; i++)
+		d[i] = org[i] - eye[i];
+	*eye_dist = (float)sqrt (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	*front = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+}
+
 /* What cl_muzzle.c knows about a new entity when it decides whether it is the
  * shot the gun in view just fired. */
 typedef struct
@@ -359,6 +607,15 @@ typedef struct
 	float	other_dist;	/* to the nearest other entity's centre; < 0 none */
 	float	front;		/* (origin - camera) . view forward */
 	double	attack_age;	/* since the attack bit last went out; < 0 never */
+	/* HexenWorld only; all 0 elsewhere, where none of them is read */
+	int	hexenworld;	/* a HexenWorld session */
+	int	hw_enabled;	/* cl_muzzle_hw */
+	int	efftype;	/* the effect's CE_ type */
+	int	gun_matches;	/* MZ_HW_GunMatches */
+	int	attack_fresh;	/* MZ_HW_AttackFresh */
+	int	follower;	/* a volley's later bolt */
+	int	lead_accepted;	/* ... whose first bolt was taken */
+	double	rtt;		/* the round trip; <= 0 unknown */
 } mz_candidate_t;
 
 typedef enum
@@ -384,6 +641,10 @@ typedef enum
 	MZ_R_OFFSET,
 	MZ_R_WALL,
 	MZ_R_FULL,
+	MZ_R_HWOFF,
+	MZ_R_WRONGGUN,
+	MZ_R_LATCHED,
+	MZ_R_NOLEAD,
 	MZ_NUM_VERDICTS
 } mz_verdict_t;
 
@@ -409,7 +670,11 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
 	"not flying out along the view",
 	"slide longer than 40 units",
 	"wall between muzzle and shot",
-	"slide pool full"
+	"slide pool full",
+	"cl_muzzle_hw is 0",
+	"view model does not fire this effect",
+	"this attack already slid a shot",
+	"its volley's first bolt was not taken"
 };
 
 /*
@@ -428,13 +693,22 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
  * it is geometry alone.  Whether it moves is known only for an effect, which
  * brings its velocity; an entity is kept undrawn until the next update shows
  * it flying out (MZ_FliesOut), and drawn untouched if it does not.
+ *
+ * HexenWorld is a remote server with more to check: the attack window
+ * stretches by the round trip, the gun in view must be the one that fires
+ * this effect, a demo is not let off the attack, and an attack slides one
+ * shot, or one volley, of a weapon that fires once per attack
+ * (MZ_HW_OncePerAttack).
  */
 static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 {
-	int	attacked = c->attack_age >= 0 && c->attack_age <= MZ_ATTACK_WINDOW;
+	double	window = c->hexenworld ? MZ_HW_Window (c->rtt) : MZ_ATTACK_WINDOW;
+	int	attacked = c->attack_age >= 0 && c->attack_age <= window;
 
 	if (!c->enabled)
 		return MZ_R_OFF;
+	if (c->hexenworld && !c->hw_enabled)
+		return MZ_R_HWOFF;
 	if (!c->duration_ok)
 		return MZ_R_NOTIME;
 	if (c->entnum == c->viewentity ||
@@ -452,6 +726,8 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 		return MZ_R_FOREIGN;
 	if (!c->has_point)
 		return MZ_R_NOPOINT;
+	if (c->hexenworld && !c->gun_matches)
+		return MZ_R_WRONGGUN;
 
 	/* where a shot leaves the gun, a tick or so of flight on */
 	if (c->eye_dist > MZ_EYE_RANGE)
@@ -459,7 +735,7 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 	if (c->front <= 0)
 		return MZ_R_BEHIND;
 
-	if (c->local)
+	if (c->local && !c->hexenworld)
 	{
 		if (c->gone)
 			return MZ_R_GONE;	/* it hit something at once */
@@ -476,8 +752,18 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 		return MZ_R_THEIRS;
 	if (c->motion_known && !c->moving)
 		return MZ_R_NOTOUT;
-	if (!c->demo && !attacked)
+	if ((!c->demo || c->hexenworld) && !attacked)
 		return MZ_R_NOATTACK;
+	if (c->hexenworld)
+	{
+		if (c->follower)
+		{
+			if (!c->lead_accepted)
+				return MZ_R_NOLEAD;
+		}
+		else if (!c->attack_fresh && MZ_HW_OncePerAttack (c->efftype))
+			return MZ_R_LATCHED;
+	}
 	return MZ_ACCEPT;
 }
 
