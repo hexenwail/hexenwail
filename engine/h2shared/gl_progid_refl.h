@@ -35,6 +35,7 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "sbloom_bright.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sbloom_down.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sbloom_up.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
+	{ "sdof.frag", RPROG_REFL_FRAGMENT, 3, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sflat.frag", RPROG_REFL_FRAGMENT, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } },
 	{ "sflat.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "softemu_lut.comp", RPROG_REFL_COMPUTE, 1, 0, 0, 1, 0, 0, { 8, 8, 4 } },

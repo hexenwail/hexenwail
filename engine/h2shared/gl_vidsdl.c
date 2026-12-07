@@ -772,6 +772,7 @@ static void GL_RendererSafe_f (void)
 	Cvar_Set("r_hdr", "0");
 	Cvar_Set("r_oit", "0");
 	Cvar_Set("r_bloom", "0");
+	Cvar_Set("r_dof", "0");
 	Cvar_Set("r_scale", "1");
 	Cvar_Set("r_softemu", "0");
 	Cvar_Set("gl_fxaa", "0");

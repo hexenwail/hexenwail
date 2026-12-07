@@ -588,6 +588,12 @@ jobs:
       - name: BloomParams block covers the bloom passes on both tiers
         run: python3 tools/test_bloomparams_block.py
 
+      # Depth of field (r_dof): the depth linearisation, circle of confusion
+      # and focus ease compiled and checked, the shader and gl_rmain.c pinned
+      # to them, and r_dof 0 drawing no pass and building no target (#181).
+      - name: Depth of field math and r_dof 0
+        run: python3 tools/test_dof.py
+
       # A pass that switches the blend func puts GL_SRC_ALPHA,
       # GL_ONE_MINUS_SRC_ALPHA back: the bloom upsample left GL_ONE, GL_ONE
       # and the sky's front layer went additive until restart (#547).

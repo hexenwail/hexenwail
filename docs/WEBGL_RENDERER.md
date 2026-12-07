@@ -21,6 +21,7 @@ self-test.
 | Gamma, contrast, render scale, water warp, FXAA, bloom, motion blur | GLSL ES 3.00 post-process |
 | Palette effects (`r_softemu`) | GLSL ES 3.00 post-process, RGB8 palette LUT |
 | HDR targets (`r_hdr`) | Only with `EXT_color_buffer_float`; reset to 0 otherwise |
+| Depth of field (`r_dof`) | Off: the pass is desktop OpenGL only, so the cvar is accepted and does nothing (the same under `-gpu`) |
 | Anisotropic filtering | Only with `EXT_texture_filter_anisotropic`; menu item hidden otherwise |
 | Compute, indirect drawing | Not compiled |
 
@@ -38,7 +39,7 @@ entire post-process program could fail to link on a conforming browser.
 - `renderer_status` prints the profile, GL/GLSL versions, drawable and viewport
   dimensions, capabilities, shader program status, and lightmap/atlas state.
 - `renderer_safe` resets the optional effects (`r_hdr`, `r_oit`, `r_bloom`,
-  `r_scale`, `r_softemu`, `gl_fxaa`, `r_motionblur`) and restores the RGBA8
+  `r_dof`, `r_scale`, `r_softemu`, `gl_fxaa`, `r_motionblur`) and restores the RGBA8
   atlas baseline.
 - `[RENDERER] First world draw completed` separates "the renderer never got
   that far" from "the renderer drew something you cannot see".

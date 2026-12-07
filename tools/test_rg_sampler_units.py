@@ -118,6 +118,9 @@ CANON.update({
     # scene, the softemu palette LUT and the bloom result; each bloom pass
     # reads its source at 0
     "scene": "0", "paletteLUT": "1", "u_bloom": "2", "u_scene": "0",
+    # depth of field (PP_InitDofShader, #181): the scene at 0 as above, its
+    # depth at 1, the 1x1 auto-focus distance at 2
+    "u_depth": "1", "u_focus": "2",
     # the SSAO composite (gl_ssao.c SS_BindSamplers, #340 P5a-1): the units
     # SS_BindTex / R_SSAO_Apply bind its four textures on, in sampler order
     "u_world_depth": "SSAO_TEX_UNIT", "u_scene_depth": "SSAO_TEX_UNIT + 1",
