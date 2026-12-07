@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cl_muzzle in HexenWorld, under cl_muzzle_hw (GitHub #574, slices 1 to 3).
+"""cl_muzzle in HexenWorld, under cl_muzzle_hw (GitHub #574, slices 1 to 4).
 
 cl_muzzle draws your own new shot leaving the view model's muzzle and slides
 it onto the real path; the server missile stays vanilla.  In single player
@@ -77,6 +77,15 @@ press, a round trip, the shot coming back) and checks:
     missiles, marks two shots that could have swapped, retires a missing
     track after MZ_HW_POOL_LOST, and makes a fresh missile after the gap a
     new one;
+  * slice 4, the packet entities (the tomed warhammer throw, the grenade
+    and the cooked one, the tomed raven staff's birdmsl2, the tomed scarab
+    ball): the model gives the kind (MZ_HW_EntKind), each pairs with its
+    own gun only, the scarab's wings with none; first seen at the spawn
+    the gamecode gives it or up to 0.1 s flown, a shot is judged off the
+    view axis like a pooled one, taken standing and moving at every round
+    trip, rejected when another player a body ahead or aside, or ahead by
+    our move, fired it, latched once per press; the wings ride their own
+    ball's slide only (MZ_HW_EntAttaches);
 
 It also compiles cl_muzzle.c's own slot code (MZ_Alloc, the volley lead,
 CL_Muzzle_NewHWEffect, CL_Muzzle_HWEffectMoved, MZ_PutBackEffects,
@@ -115,6 +124,22 @@ shot's split shots carrying on its slide, a magic missile in the same
 message untouched; the ravens never slid; the cvar off mid-slide; two
 shots' missiles that could have swapped both dropped.
 
+For the packet entities it compiles cl_hw.c's HWCL_CopyEntity and
+HWCL_ClearEntity (hwcl_entity_state_t and HWCL_ClockPushSample as the
+files have them) and cl_muzzle.c's CL_Muzzle_NewHWEntity,
+CL_Muzzle_HWEntities, CL_Muzzle_BeginFrame, CL_Muzzle_Apply and
+CL_Muzzle_Clear, drives them as HWCL_ApplyState and the relink do, and
+checks with the real judge: the gate; our grenade drawn at the gun, half
+way, seen flying out, done on its real path, the real origin back before
+every lerp and the updates never written; a cooked grenade a tick out
+taken; one not flying out dropped; another player's off the axis, too far
+or past someone, the wrong weapon, the latch and a new press; the number
+reused for another model (the slide goes, the new one judged as itself),
+removed, the cvar off mid-slide; the warhammer and the raven shot; the
+scarab ball with its wings riding its slide, numbered first, dropped
+together, wings alone or another ball's never; a model no gun fires and a
+player's slot never.
+
 It pins the wiring in cl_muzzle.c, cl_effect.c, cl_main.c and cl_hw.c:
 the cvar's default and registration, every HexenWorld entry point returning
 at once with the cvar 0, the HexenWorld clear in CL_Muzzle_BeginFrame, the
@@ -122,7 +147,9 @@ latch being taken, the hooks at the four effect paths and the round trip;
 and for the temp entities, their numbers against cl_hw_tent.inc's and the
 seven hand-overs in cl_hw_tent_fx.inc (none in a stream or burst); for the
 pooled flyers, a new pool serial per server message, the pool handed over
-before any of it is drawn, the tracks cleared with the rest.
+before any of it is drawn, the tracks cleared with the rest; for the
+packet entities, the hand-over at the end of HWCL_CopyEntity and the judge
+at the end of HWCL_ApplyState.
 
 Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
@@ -150,6 +177,7 @@ FILES = {
     "tent": "engine/hexen2/cl_hw_tent.inc",
     "muzzleh": "engine/hexen2/cl_muzzle.h",
     "proj": "engine/hexen2/cl_hw_projectiles.inc",
+    "clock": "engine/hexen2/cl_hw_clock.inc",
 }
 
 HARNESS = r'''
@@ -216,8 +244,14 @@ static const char *GunOf (int type)
 		return "models/spllbook.mdl";
 	if (type == MZ_PM_BLIZZARD)
 		return "models/icestaff.mdl";
-	if (type == MZ_NAIL_RAVENSHOT)
+	if (type == MZ_NAIL_RAVENSHOT || type == MZ_ENT_SUPERRAVEN)
 		return "models/ravenstf.mdl";
+	if (type == MZ_ENT_HAMMER)
+		return "models/warhamer.mdl";
+	if (type == MZ_ENT_GRENADE)
+		return "models/v_assgr.mdl";
+	if (type == MZ_ENT_SCARAB)
+		return "models/scarabst.mdl";
 	return "models/none.mdl";
 }
 
@@ -713,6 +747,100 @@ static void Tracking (void)
 	}
 	Pool1 (5.01, 0, 500, 0, MZ_PM_MAGICMISSILE);
 	Check (assigned[0] == -1, "no free track: no track");
+}
+
+/* slice 4: a packet-entity shot, read off gamecode/hc/hw: where it
+ * spawns from the eye (forward, right, up: proj_ofs is 6 below view_ofs)
+ * and how it flies (warhamer.hc ThrowHammer 800 u/s; assgren.hc
+ * ThrowMiniGrenade 500 to 1000 u/s plus 200 up, falling; ravenstf.hc
+ * launch_superraven 600; setstaff.hc TheOldBallAndChain 600). */
+#define NENT	5
+static const int	entkinds[NENT] = {MZ_ENT_HAMMER, MZ_ENT_GRENADE, MZ_ENT_GRENADE,
+					  MZ_ENT_SUPERRAVEN, MZ_ENT_SCARAB};
+static const float	entspawn[NENT][3] = {{2, 0, -6}, {8, 8, -6}, {8, 8, -6}, {10, 0, -6}, {12, 0, -6}};
+static const float	entvel[NENT][3] = {{800, 0, 0}, {500, 0, 200}, {1000, 0, 200}, {600, 0, 0}, {600, 0, 0}};
+/* each gun's muzzle (cl_muzzle.c mz_points), forward, right, up */
+static const float	entmuzzle[NENT][3] = {{22, 2, -6}, {11, 19, -3}, {11, 19, -3}, {18, 0, -7}, {33, 0, -12}};
+
+/* Where shot e is, flown `t` seconds from a shooter's eye looking along
+ * +x (right is -y). */
+static void EntAt (int e, const float eye[3], double t, float out[3])
+{
+	out[0] = eye[0] + entspawn[e][0] + entvel[e][0] * (float)t;
+	out[1] = eye[1] - entspawn[e][1] - entvel[e][1] * (float)t;
+	out[2] = eye[2] + entspawn[e][2] + entvel[e][2] * (float)t;
+	if (entkinds[e] == MZ_ENT_GRENADE)
+		out[2] -= (float)(400 * t * t);	/* sv_gravity 800 */
+}
+
+/* MovingPooled's twin for a packet entity, first seen `flown` seconds
+ * after its spawn (0 to sv_maxtic, as hwsv runs physics before it reads
+ * the command).  other: 0 ours; 1 another player as far ahead as our camera
+ * moved since the press, plus a body; 2 one standing a body ahead of us; 3
+ * one standing a body to our side. */
+static mz_verdict_t MovingEnt (int e, const char *gun, const float vel[3], double rtt,
+			       int other, double flown)
+{
+	static mz_hwsent_t	ring[MZ_HW_RING];
+	const float		zero[3] = {0, 0, 0};
+	const double		frame = 1.0 / 72.0, press = 2.0, delay = 0.1;
+	double			fire = press + delay, now = fire + rtt;
+	float			eye_fire[3], eye_now[3], shooter[3], centre[3], org[3], muzzle[3];
+	float			offset[3], shift[3], fwd[3], from[3];
+	const mz_hwsent_t	*s;
+	mz_candidate_t		c;
+	mz_verdict_t		v;
+	int			seq, ack = -1, k;
+	double			speed = sqrt (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+
+	MZ_HW_RingClear (ring);
+	for (seq = 0; seq * frame <= now + 1e-9; seq++)
+	{
+		float	ev[3];
+
+		for (k = 0; k < 3; k++)
+			ev[k] = (float)(vel[k] * seq * frame);
+		MZ_HW_Record (ring, seq, seq * frame, ev, zero);
+		if (seq * frame <= fire + 1e-9)
+			ack = seq;
+	}
+	for (k = 0; k < 3; k++)
+	{
+		eye_fire[k] = (float)(vel[k] * ack * frame);
+		eye_now[k] = (float)(vel[k] * now);
+		shooter[k] = eye_fire[k];
+		if (other == 1 && speed > 0)
+			shooter[k] = eye_now[k] + (float)(vel[k] * (now - press) + vel[k] / speed * 32.0);
+	}
+	if (other == 2)
+		shooter[0] = eye_now[0] + 40;
+	if (other == 3)
+		shooter[1] = eye_now[1] + 40;
+	for (k = 0; k < 3; k++)
+		centre[k] = shooter[k];
+	centre[2] -= 20;
+	EntAt (e, shooter, flown, org);
+	muzzle[0] = eye_now[0] + entmuzzle[e][0];
+	muzzle[1] = eye_now[1] - entmuzzle[e][1];
+	muzzle[2] = eye_now[2] + entmuzzle[e][2];
+
+	s = MZ_HW_FiringEye (ring, ack);
+	c = Shot (entkinds[e], gun, now - (press + 0.03), -1, rtt);
+	c.pooled = 1;
+	MZ_ShotFromEye (org, s->eye, s->angles, &c.eye_dist, &c.front, fwd);
+	for (k = 0; k < 3; k++)
+		from[k] = org[k] - c.front * fwd[k];
+	c.eye_dist = MZ_HW_OffAxis (c.eye_dist, c.front);
+	c.other_dist = other ? MZ_SegmentDist (from, org, centre) : -1;
+	v = MZ_Judge (&c);
+	if (v != MZ_ACCEPT)
+		return v;
+	for (k = 0; k < 3; k++)
+	{
+		offset[k] = muzzle[k] - org[k];
+		shift[k] = eye_now[k] - s->eye[k];
+	}
+	return MZ_HW_PoolOffsetTooLong (offset, shift, fwd) ? MZ_R_OFFSET : MZ_ACCEPT;
 }
 
 int main (void)
@@ -1236,6 +1364,104 @@ int main (void)
 		Tracking ();
 	}
 
+	/* slice 4: the packet entities */
+	{
+		static const char *const entguns[NENT] = {"models/warhamer.mdl", "models/v_assgr.mdl",
+							   "models/v_assgr.mdl", "models/ravenstf.mdl",
+							   "models/scarabst.mdl"};
+		static const char *const entwrong[NENT] = {"models/axe.mdl", "models/crossbow.mdl",
+							    "models/scarabst.mdl", "models/spllbook.mdl",
+							    "models/v_assgr.mdl"};
+		static const double	flowns[4] = {0, 0.03, 0.07, 0.1};
+		static const float	speeds[3] = {0, 150, 320};
+		const double		one[1] = {0}, two[2] = {0, 0.05}, same[2] = {0, 0};
+		const double		stream[4] = {0, 0.5, 1.0, 1.5};
+		mz_verdict_t		v[4];
+		int			e, f, sp, dir;
+
+		/* the kinds by model, and the guns that fire them */
+		Check (MZ_HW_EntKind ("models/hamthrow.mdl") == MZ_ENT_HAMMER &&
+		       MZ_HW_EntKind ("models/assgren.mdl") == MZ_ENT_GRENADE &&
+		       MZ_HW_EntKind ("models/birdmsl2.mdl") == MZ_ENT_SUPERRAVEN &&
+		       MZ_HW_EntKind ("models/scrbpbdy.mdl") == MZ_ENT_SCARAB &&
+		       MZ_HW_EntKind ("models/scrbpwng.mdl") == MZ_ENT_SCARABWINGS,
+		       "the packet-entity shots by model");
+		Check (!MZ_HW_EntKind ("models/warhamer.mdl") && !MZ_HW_EntKind ("models/assgren.md") &&
+		       !MZ_HW_EntKind ("models/ball.mdl") && !MZ_HW_EntKind ("models/vindsht1.mdl") &&
+		       !MZ_HW_EntKind (0), "no other model is a packet-entity shot");
+		Check (!MZ_HW_EffectGun (MZ_ENT_SCARABWINGS), "no gun fires the scarab's wings on their own");
+		Check (MZ_HW_GunMatches (MZ_ENT_SUPERRAVEN, "models/ravenstf.mdl") &&
+		       !MZ_HW_GunMatches (MZ_ENT_HAMMER, "models/vorpal.mdl") &&
+		       !MZ_HW_GunMatches (MZ_ENT_SCARAB, "models/crossbow.mdl"),
+		       "the packet entities and their guns");
+		for (e = 0; e < NENT; e++)
+		{
+			const float	still[3] = {0, 0, 0};
+
+			snprintf (what, sizeof(what), "packet entity %d", entkinds[e] - MZ_HW_ENT (0));
+			Check (MZ_HW_GunMatches (entkinds[e], entguns[e]) && !MZ_HW_GunMatches (entkinds[e], entwrong[e]), what);
+			Check (MZ_HW_OncePerAttack (entkinds[e]), what);
+			for (r = 0; r < 4; r++)
+			{
+				for (f = 0; f < 4; f++)
+				{
+					snprintf (what, sizeof(what), "own packet entity %d, standing, %.0f ms flown, rtt %.0f ms",
+						  entkinds[e] - MZ_HW_ENT (0), flowns[f] * 1000, rtts[r] * 1000);
+					Expect (MovingEnt (e, entguns[e], still, rtts[r], 0, flowns[f]), MZ_ACCEPT, what);
+					snprintf (what, sizeof(what), "packet entity %d off another player a body ahead, %.0f ms flown",
+						  entkinds[e] - MZ_HW_ENT (0), flowns[f] * 1000);
+					Check (MovingEnt (e, entguns[e], still, rtts[r], 2, flowns[f]) != MZ_ACCEPT, what);
+					snprintf (what, sizeof(what), "packet entity %d off another player a body aside, %.0f ms flown",
+						  entkinds[e] - MZ_HW_ENT (0), flowns[f] * 1000);
+					Check (MovingEnt (e, entguns[e], still, rtts[r], 3, flowns[f]) != MZ_ACCEPT, what);
+					snprintf (what, sizeof(what), "packet entity %d, the wrong weapon", entkinds[e] - MZ_HW_ENT (0));
+					Expect (MovingEnt (e, entwrong[e], still, rtts[r], 0, flowns[f]), MZ_R_WRONGGUN, what);
+				}
+				for (sp = 1; sp < 3; sp++)
+				for (dir = 0; dir < 2; dir++)
+				{
+					float	vel[3] = {0, 0, 0};
+
+					vel[dir ? 1 : 0] = dir ? -speeds[sp] : speeds[sp];
+					snprintf (what, sizeof(what), "own packet entity %d, %s at %.0f u/s, rtt %.0f ms",
+						  entkinds[e] - MZ_HW_ENT (0), dir ? "strafing" : "forward", speeds[sp], rtts[r] * 1000);
+					Expect (MovingEnt (e, entguns[e], vel, rtts[r], 0, 0.05), MZ_ACCEPT, what);
+					snprintf (what, sizeof(what), "another player's packet entity %d, %s at %.0f u/s, rtt %.0f ms",
+						  entkinds[e] - MZ_HW_ENT (0), dir ? "strafing" : "forward", speeds[sp], rtts[r] * 1000);
+					Check (MovingEnt (e, entguns[e], vel, rtts[r], 1, 0.05) != MZ_ACCEPT, what);
+				}
+				/* one per throw; a held button's each */
+				snprintf (what, sizeof(what), "packet entity %d: one per tap, rtt %.0f ms",
+					  entkinds[e] - MZ_HW_ENT (0), rtts[r] * 1000);
+				Check (Session (entkinds[e], rtts[r], 0.1, 0.03, one, 1, v) == 1, what);
+				Check (Session (entkinds[e], rtts[r], 0.1, 0.03, two, 2, v) == 1, what);
+				Expect (v[1], MZ_R_LATCHED, what);
+				Check (Session (entkinds[e], rtts[r], 0.1, 0.03, same, 2, v) == 1, what);
+				Check (Session (entkinds[e], rtts[r], 0.1, 2.0, stream, 4, v) == 4, what);
+				c = Pooled (entkinds[e], entguns[e], MZ_ATTACK_WINDOW + 0.02 + rtts[r], rtts[r], 40.0f, 6.0f);
+				Expect (MZ_Judge (&c), MZ_R_NOATTACK, what);
+				c = Pooled (entkinds[e], entguns[e], 0.1 + rtts[r], rtts[r], 40.0f, 6.0f);
+				c.hw_enabled = 0;
+				Expect (MZ_Judge (&c), MZ_R_HWOFF, what);
+			}
+		}
+		/* the scarab's wings ride their ball, and no other */
+		{
+			const float	ball[3] = {112, 0, -6}, wings[3] = {109, 0, -1};
+			const float	theirs[3] = {112, 40, -6};
+
+			Check (MZ_HW_EntAttaches (MZ_ENT_SCARABWINGS, 5.0, wings, MZ_ENT_SCARAB, 5.0, ball),
+			       "the wings ride their ball");
+			Check (!MZ_HW_EntAttaches (MZ_ENT_SCARABWINGS, 5.0, wings, MZ_ENT_SCARAB, 5.0, theirs),
+			       "not another player's ball beside it");
+			Check (!MZ_HW_EntAttaches (MZ_ENT_SCARABWINGS, 5.1, wings, MZ_ENT_SCARAB, 5.0, ball),
+			       "not a ball from another message");
+			Check (!MZ_HW_EntAttaches (MZ_ENT_SCARABWINGS, 5.0, wings, MZ_ENT_GRENADE, 5.0, ball) &&
+			       !MZ_HW_EntAttaches (MZ_ENT_SCARAB, 5.0, wings, MZ_ENT_SCARAB, 5.0, ball),
+			       "nothing else rides a slide");
+		}
+	}
+
 	if (failures)
 	{
 		printf ("%d failure(s)\n", failures);
@@ -1276,6 +1502,15 @@ typedef struct {
 	qmodel_t *model;
 	int frame, skinnum, drawflags, abslight, scale;
 	unsigned char *colormap;
+	/* what cl_hw.c's HWCL_CopyEntity writes */
+	vec3_t msg_angles[2];
+	double msgtime;
+	qboolean forcelink;
+	int effects;
+	void *efrag;
+	unsigned char *sourcecolormap, alpha;
+	struct { int flags, modelindex, frame, colormap, skin, effects, scale, drawflags, abslight;
+		unsigned char alpha; } baseline;
 } entity_t;
 #define CE_HW_XBOWSHOOT 71
 #define CE_HW_DRILLA 73
@@ -1287,7 +1522,7 @@ static struct { int demoseeking, demoplayback; } cls;
 static struct {
 	double time, mtime[2];
 	qmodel_t *worldmodel;
-	int viewentity, maxclients, intermission;
+	int viewentity, maxclients, intermission, num_entities;
 	struct { float health; } v;
 	entity_t viewent;
 	/* zero, right below Effects: a temp entity misread as effect -1 reads
@@ -1425,6 +1660,34 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	m->tip = NULL;
 	VectorCopy (org, m->seen);
 	m->offset[0] = -5; m->offset[1] = 4; m->offset[2] = -3;
+}
+"""
+
+# slice 4: what cl_hw.c's HWCL_CopyEntity and HWCL_ClearEntity and
+# cl_muzzle.c's CL_Muzzle_BeginFrame and CL_Muzzle_Clear need, after the
+# slide types.  hwcl_entity_state_t comes from cl_hw.c, its helpers from
+# cl_hw.c and cl_hw_clock.inc; the model lookup and the player paint are
+# stubbed.
+ENT_STUBS = r"""
+#define MAX_EDICTS 64
+#define BE_ON 1
+static entity_t cl_entities[MAX_EDICTS];
+static qmodel_t *mz_life_model[MAX_EDICTS];
+static double mz_life_time[MAX_EDICTS];
+static qboolean mz_removed[MAX_EDICTS];
+static qboolean HWCL_Active (void) { return true; }
+static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
+static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
+static void R_AddEfrags (entity_t *ent) { (void) ent; }
+static struct { qboolean translation_dirty; } hwcl_player_presentation[32];
+static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent) { (void) slot; ent->colormap = vid.colormap; }
+static qmodel_t *ent_models[16];
+"""
+ENT_STUBS_2 = r"""
+static qmodel_t *HWCL_ModelForEntity (const hwcl_entity_state_t *state, qboolean player)
+{
+	(void) player;
+	return state->modelindex > 0 && state->modelindex < 16 ? ent_models[state->modelindex] : NULL;
 }
 """
 
@@ -2100,6 +2363,7 @@ static void PooledFlyers (void)
 	Check (m && m->state == MZ_SLIDING && m->efftype == MZ_NAIL_RAVENSHOT && e && Near (e->origin, 8, -4, -6),
 	       "our own raven shot: drawn at the gun");
 	PLink (0.02);
+	m->eyeshift[1] = 45;	/* fired from an eye 45 to the side of the camera now */
 	Msg ();
 	Missile (1000, 1000, 0, 2);
 	{
@@ -2114,6 +2378,8 @@ static void PooledFlyers (void)
 		f = PoolSlide (i);
 		Check (f && f->follower && f->parent == (int)(m - mz_slides) && f->start == m->start &&
 		       VectorCompare (f->offset, m->offset), "a split shot carries on its parent's slide");
+		Check (f && VectorCompare (f->eyeshift, m->eyeshift) && f->eyeshift[1] == 45,
+		       "a split shot's slide length held from its parent's firing eye");
 	}
 	for (i = 0; i < 3; i++)
 	{
@@ -2220,6 +2486,305 @@ static void PooledFlyers (void)
 	judge_real = 0;
 }
 
+/* slice 4: the packet entities, through cl_hw.c's HWCL_CopyEntity and
+ * HWCL_ClearEntity, cl_muzzle.c's hooks, CL_Muzzle_BeginFrame and slide,
+ * and the real judge */
+static qmodel_t hamthrow_model = {"models/hamthrow.mdl", 1}, assgren_model = {"models/assgren.mdl", 1},
+	birdmsl2_model = {"models/birdmsl2.mdl", 1}, scrbpbdy_model = {"models/scrbpbdy.mdl", 1},
+	scrbpwng_model = {"models/scrbpwng.mdl", 1}, flame_model = {"models/flame.mdl", 1},
+	warhamer_model = {"models/warhamer.mdl", 71}, v_assgr_model = {"models/v_assgr.mdl", 19},
+	scarabst_model = {"models/scarabst.mdl", 44}, crossbow_model = {"models/crossbow.mdl", 34};
+enum { M_HAMMER = 1, M_GRENADE, M_RAVEN, M_BALL, M_WINGS, M_FLAME };
+#define NSTATES 48
+static hwcl_entity_state_t estates[NSTATES];
+static vec3_t lastreal[NSTATES];
+static int restore_bad, msgs_bad;
+/* One client frame: cl.time on by dt; a server message when msg (the
+ * states as they stand); HWCL_ApplyState's pass over them, the hand-over at
+ * its end; then the relink: CL_Muzzle_BeginFrame, the lerp (to the latest
+ * update), CL_Muzzle_Apply.  Each entity's origin must be back on last
+ * frame's real one before the lerp, and its updates never touched. */
+static void EFrame (double dt, int msg)
+{
+	int i;
+
+	cl.time += dt;
+	realtime += dt;
+	if (msg)
+	{
+		cl.mtime[1] = cl.mtime[0];
+		cl.mtime[0] = cl.time;
+	}
+	for (i = 33; i < NSTATES; i++)
+	{
+		if (estates[i].active)
+			HWCL_CopyEntity (i, &estates[i], false, msg);
+		else if (cl_entities[i].baseline.flags & BE_ON)
+			HWCL_ClearEntity (i);
+	}
+	cl.num_entities = NSTATES;
+	CL_Muzzle_HWEntities ();
+	CL_Muzzle_BeginFrame ();
+	for (i = 33; i < NSTATES; i++)
+	{
+		entity_t	*ent = &cl_entities[i];
+		vec3_t		oldorg;
+
+		if (!ent->model)
+			continue;
+		if (!ent->forcelink && !VectorCompare (ent->origin, lastreal[i]))
+			restore_bad++;
+		VectorCopy (ent->origin, oldorg);
+		VectorCopy (ent->msg_origins[0], ent->origin);
+		VectorCopy (ent->origin, lastreal[i]);
+		Check (CL_Muzzle_Apply (ent, oldorg), "a packet-entity slide is never kept undrawn");
+		ent->forcelink = false;
+		if (!VectorCompare (ent->msg_origins[0], estates[i].origin))
+			msgs_bad++;
+	}
+}
+static void EReset (qmodel_t *gun)
+{
+	CL_Muzzle_Clear ();
+	memset (cl_entities, 0, sizeof(cl_entities));
+	memset (estates, 0, sizeof(estates));
+	ent_models[M_HAMMER] = &hamthrow_model;
+	ent_models[M_GRENADE] = &assgren_model;
+	ent_models[M_RAVEN] = &birdmsl2_model;
+	ent_models[M_BALL] = &scrbpbdy_model;
+	ent_models[M_WINGS] = &scrbpwng_model;
+	ent_models[M_FLAME] = &flame_model;
+	cl_muzzle_hw.integer = 1;
+	judge_real = 1;
+	other_on = 0;
+	restore_bad = msgs_bad = 0;
+	cl.time += 1;
+	realtime += 1;
+	cl.worldmodel = &world_model;
+	memset (r_refdef.vieworg, 0, sizeof(vec3_t));
+	memset (r_refdef.viewangles, 0, sizeof(vec3_t));
+	gun_tip[0] = 8; gun_tip[1] = -4; gun_tip[2] = -6;
+	cl.viewentity = 1;
+	cl.maxclients = 32;
+	cl.v.health = 100;
+	cl.viewent.model = gun;
+	mz_attacktime = cl.time - 0.05;
+	mz_hw_consumed = -1;
+}
+static void Put (int n, int model, float x, float y, float z)
+{
+	estates[n].active = true;
+	estates[n].modelindex = model;
+	estates[n].origin[0] = x;
+	estates[n].origin[1] = y;
+	estates[n].origin[2] = z;
+}
+static mzslide_t *ESlide (int n)
+{
+	return MZ_Find (&cl_entities[n]);
+}
+/* our own grenade, first seen 40 out, judged and drawn at the gun */
+static mzslide_t *OwnGrenade (void)
+{
+	EReset (&v_assgr_model);
+	Put (40, M_GRENADE, 40, -8, -2);
+	EFrame (0.01, 1);
+	return ESlide (40);
+}
+
+static void PacketEntities (void)
+{
+	mzslide_t	*m, *w;
+	hwcl_entity_state_t	pst;
+
+	/* the gate: cvar 0 judges nothing, the entity drawn where it is */
+	EReset (&v_assgr_model);
+	cl_muzzle_hw.integer = 0;
+	Put (40, M_GRENADE, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0 && Near (cl_entities[40].origin, 40, -8, -2),
+	       "cl_muzzle_hw 0: no slide, the grenade drawn where it is");
+
+	/* our own grenade: judged for real, drawn at the gun, slid onto its path */
+	m = OwnGrenade ();
+	Check (m && m->state == MZ_SLIDING && m->hwent && m->tip == stub_tip && !m->provisional &&
+	       m->efftype == MZ_ENT_GRENADE && m->num == 40,
+	       "our own grenade: judged for real, a packet-entity slide, motion known");
+	Check (Near (cl_entities[40].origin, 8, -4, -6), "its first frame drawn at the gun");
+	EFrame (0.05, 0);
+	Check (Near (cl_entities[40].origin, 24, -6, -4), "half way: half the offset");
+	Put (40, M_GRENADE, 75, -8, 6);
+	EFrame (0.01, 1);
+	Check (m->state == MZ_SLIDING && m->flown, "the next update: flying out along the view, it slides on");
+	EFrame (0.05, 0);
+	Check (mz_count == 0 && Near (cl_entities[40].origin, 75, -8, 6), "done: the real grenade");
+	Check (!restore_bad && !msgs_bad,
+	       "every frame: the real origin back before the lerp, the updates never written");
+
+	/* a cooked grenade first seen a tick out: judged off the view axis */
+	EReset (&v_assgr_model);
+	Put (40, M_GRENADE, 98, -8, 14);
+	EFrame (0.01, 1);
+	Check (ESlide (40) && ESlide (40)->state == MZ_SLIDING, "a cooked grenade first seen 98 out: ours");
+
+	/* not flying out along the view after all: dropped, the real origin drawn */
+	m = OwnGrenade ();
+	Put (40, M_GRENADE, 40, 52, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0 && Near (cl_entities[40].origin, 40, 52, -2) && !restore_bad,
+	       "flying across the view: dropped, drawn where it is");
+
+	/* another player's: off our axis, too far, or past someone */
+	EReset (&v_assgr_model);
+	Put (40, M_GRENADE, 40, 50, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0, "a grenade 50 off our view axis: not ours");
+	EReset (&v_assgr_model);
+	Put (40, M_GRENADE, 300, -8, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0, "a grenade 300 out: not ours");
+	EReset (&v_assgr_model);
+	other_on = 1;
+	other_at[0] = 25; other_at[1] = 0; other_at[2] = -20;
+	Put (40, M_GRENADE, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0, "a grenade first seen past another player: theirs");
+
+	/* the wrong weapon */
+	EReset (&crossbow_model);
+	Put (40, M_GRENADE, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0, "a grenade with the crossbow in hand: not ours");
+
+	/* one per press */
+	OwnGrenade ();
+	Put (41, M_GRENADE, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (ESlide (40) && !ESlide (41), "a second grenade off the same press: not ours");
+	mz_attacktime = cl.time;
+	Put (42, M_GRENADE, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (ESlide (42) && ESlide (42)->state == MZ_SLIDING, "a new press's grenade: ours");
+
+	/* its number reused for another model mid-slide: the slide goes */
+	m = OwnGrenade ();
+	Put (40, M_FLAME, 60, 30, 0);
+	EFrame (0.01, 1);
+	Check (!ESlide (40) && mz_count == 0 && Near (cl_entities[40].origin, 60, 30, 0),
+	       "its number reused for another model: the slide goes, the new entity drawn where it is");
+	m = OwnGrenade ();
+	Put (40, M_RAVEN, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (!ESlide (40) && Near (cl_entities[40].origin, 40, -8, -2),
+	       "reused for another shot: the grenade's slide does not carry on, the new one judged as itself");
+
+	/* removed mid-slide */
+	m = OwnGrenade ();
+	estates[40].active = false;
+	EFrame (0.01, 1);
+	Check (mz_count == 0 && !cl_entities[40].model, "removed mid-slide: its slide goes with it");
+
+	/* cvar off mid-slide: the real origin back before the lerp */
+	m = OwnGrenade ();
+	cl_muzzle_hw.integer = 0;
+	EFrame (0.01, 0);
+	Check (mz_count == 0 && Near (cl_entities[40].origin, 40, -8, -2) && !restore_bad,
+	       "turned off mid-slide: put back on its real origin, then drawn where it is");
+
+	/* the other shots, each with its gun */
+	EReset (&warhamer_model);
+	Put (40, M_HAMMER, 2, 0, -6);
+	EFrame (0.01, 1);
+	m = ESlide (40);
+	Check (m && m->state == MZ_SLIDING && m->efftype == MZ_ENT_HAMMER, "the thrown warhammer at its spawn: ours");
+	EReset (&ravenstf_model);
+	Put (40, M_RAVEN, 40, 0, -6);
+	EFrame (0.01, 1);
+	m = ESlide (40);
+	Check (m && m->state == MZ_SLIDING && m->efftype == MZ_ENT_SUPERRAVEN, "the tomed raven staff's shot: ours");
+
+	/* the scarab ball and its wings, the wings numbered first */
+	EReset (&scarabst_model);
+	Put (40, M_BALL, 42, 0, -6);
+	Put (39, M_WINGS, 39, 0, -1);
+	EFrame (0.01, 1);
+	m = ESlide (40);
+	w = ESlide (39);
+	Check (m && m->state == MZ_SLIDING && m->efftype == MZ_ENT_SCARAB && w && w->state == MZ_SLIDING &&
+	       w->parent == (int)(m - mz_slides) && Near (w->seen, 39, 0, -1),
+	       "the scarab ball ours, its wings on its slide");
+	Check (Near (cl_entities[40].origin, 8, -4, -6) && Near (cl_entities[39].origin, 5, -4, -1),
+	       "the wings drawn where they sit on the ball");
+	Put (40, M_BALL, 42, 60, -6);
+	Put (39, M_WINGS, 39, 60, -1);
+	EFrame (0.01, 1);
+	Check (mz_count == 0 && Near (cl_entities[39].origin, 39, 60, -1) && Near (cl_entities[40].origin, 42, 60, -6),
+	       "the ball not flying out: dropped, and its wings with it");
+	/* strafing: the ball fired from an eye 45 to the side of the camera now.
+	 * Its slide (-87, 45, -12) is 46.6 across the view, 12 once the eye's
+	 * move is taken off: the ball slides, and its wings must with it */
+	EReset (&scarabst_model);
+	{
+		const float	firing[3] = {0, -45, 0}, flat[3] = {0, 0, 0}, off[3] = {-87, 45, -12};
+		const float	fwd[3] = {1, 0, 0}, none[3] = {0, 0, 0}, shift[3] = {0, 45, 0};
+
+		Check (!MZ_HW_PoolOffsetTooLong (off, shift, fwd) && MZ_HW_PoolOffsetTooLong (off, none, fwd),
+		       "the strafing ball's slide: taken with its eye shift, too long without");
+		MZ_HW_Record (mz_hw_ring, 5, realtime, firing, flat);
+		mz_hw_lastack = 5;
+	}
+	Put (40, M_BALL, 95, -49, 6);
+	Put (39, M_WINGS, 92, -49, 11);
+	EFrame (0.01, 1);
+	m = ESlide (40);
+	w = ESlide (39);
+	Check (m && m->state == MZ_SLIDING && Near (m->eyeshift, 0, 45, 0) && w && w->state == MZ_SLIDING &&
+	       VectorCompare (w->eyeshift, m->eyeshift),
+	       "strafing: the wings take their ball's eye shift");
+	Check (Near (cl_entities[40].origin, 8, -4, -6) && Near (cl_entities[39].origin, 5, -4, -1),
+	       "strafing: the wings slide with their ball, where they sit on it");
+	EReset (&scarabst_model);
+	Put (41, M_WINGS, 39, 0, -1);
+	EFrame (0.01, 1);
+	Check (mz_count == 0, "wings with no ball: never slid");
+
+	/* an entity removed between its hand-over and the judge: freed unjudged,
+	 * its origin untouched */
+	EReset (&v_assgr_model);
+	Put (40, M_GRENADE, 40, -8, -2);
+	HWCL_CopyEntity (40, &estates[40], false, true);
+	HWCL_ClearEntity (40);
+	CL_Muzzle_HWEntities ();
+	Check (mz_count == 0 && !cl_entities[40].model && Near (cl_entities[40].origin, 0, 0, 0),
+	       "removed before its judge: freed, never judged, its origin untouched");
+	/* and one removed mid-slide is freed by the hand-over, not left to the relink */
+	m = OwnGrenade ();
+	m->flown = true;
+	HWCL_ClearEntity (40);
+	CL_Muzzle_HWEntities ();
+	Check (mz_count == 0, "removed mid-slide: freed at once");
+	EReset (&scarabst_model);
+	Put (40, M_BALL, 42, 0, -6);
+	Put (41, M_WINGS, 40, 40, -1);
+	EFrame (0.01, 1);
+	Check (ESlide (40) && !ESlide (41), "another ball's wings do not ride ours");
+
+	/* nothing else: another model, a player's slot */
+	EReset (&v_assgr_model);
+	Put (40, M_FLAME, 40, -8, -2);
+	EFrame (0.01, 1);
+	Check (mz_count == 0, "a model no gun fires: never judged");
+	EReset (&v_assgr_model);
+	memset (&pst, 0, sizeof(pst));
+	pst.active = true;
+	pst.modelindex = M_GRENADE;
+	pst.origin[0] = 40;
+	HWCL_CopyEntity (5, &pst, true, true);
+	CL_Muzzle_HWEntities ();
+	Check (mz_count == 0, "a player's slot is never a shot");
+	judge_real = 0;
+}
+
 int main (void)
 {
 	mzslide_t	*a, *b, *f1, *f2;
@@ -2291,6 +2856,7 @@ int main (void)
 
 	TempEntities ();
 	PooledFlyers ();
+	PacketEntities ();
 
 	if (failures)
 		return 1;
@@ -2299,19 +2865,21 @@ int main (void)
 }
 """
 
-RUNTIME_FUNCS = ("MZ_Free", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ_Id", "MZ_Drop", "MZ_VolleyLead",
+RUNTIME_FUNCS = ("MZ_Free", "MZ_FarFlyer", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ_Id", "MZ_Drop", "MZ_VolleyLead",
                  "MZ_Prove", "MZ_Slide",
                  "CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_NewHWTEnt", "MZ_FindTEnt",
                  "CL_Muzzle_HWTEntSlide", "MZ_TEntLive", "MZ_Stale", "MZ_PutBackEffects",
                  "CL_Muzzle_EffectTrail", "CL_Muzzle_ApplyEffects",
-                 "MZ_FindPool", "MZ_PoolParent", "MZ_NewPooled", "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide")
+                 "MZ_FindPool", "MZ_PoolParent", "MZ_NewPooled", "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide",
+                 "CL_Muzzle_NewHWEntity", "MZ_EntParent", "MZ_DropWithChildren", "CL_Muzzle_HWEntities",
+                 "CL_Muzzle_Apply", "MZ_HW_Reset", "CL_Muzzle_Clear", "CL_Muzzle_BeginFrame")
 # cl_hw_tent_fx.inc's pool and per-frame update, which the temp-entity slides
 # ride on, and cl_hw.c's HWCL_TEntLive.
 TENT_FUNCS = ("HWCL_AllocExplosion", "HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
 JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
 
-def runtime_source(mz, fx, hw, mzh, proj):
+def runtime_source(mz, fx, hw, mzh, proj, clock):
     """cl_muzzle.c's slide types and slot functions, the explosion pool and
     update of cl_hw_tent_fx.inc, and cl_hw_projectiles.inc with cl_hw.c's
     HWCL_LinkPackedProjectiles, as the files have them."""
@@ -2336,6 +2904,12 @@ def runtime_source(mz, fx, hw, mzh, proj):
                               mz, re.M))
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
+    es = re.search(r"^typedef struct\n\{\n\tqboolean active;.*?^\} hwcl_entity_state_t;\n", hw, re.S | re.M)
+    if not es:
+        raise ValueError("hwcl_entity_state_t not found in cl_hw.c")
+    out += ENT_STUBS + es.group(0) + ENT_STUBS_2
+    out += function_body(clock, "HWCL_ClockPushSample") + "\n"
+    out += function_body(hw, "HWCL_ClampModelFrame") + "\n"
     out += function_body(hw, "HWCL_TEntLive") + "\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:
@@ -2348,7 +2922,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         if fn == "MZ_Judge_Shot":
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
-    for fn in ("HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles"):
+    for fn in ("HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity", "HWCL_ClearEntity"):
         out += function_body(hw, fn) + "\n"
     return out
 
@@ -2379,7 +2953,7 @@ def first_statement(body):
 
 HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent", "CL_Muzzle_HWAck",
               "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide",
-              "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide")
+              "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide", "CL_Muzzle_NewHWEntity", "CL_Muzzle_HWEntities")
 
 # The temp entities cl_muzzle_hw slides, by cl_hw_tent.inc's names, and how
 # many parts each hands to HWCL_TEntMuzzle in cl_hw_tent_fx.inc (the blood
@@ -2487,8 +3061,16 @@ def source_checks(s):
             errs.append("HWCL_LinkPackedProjectiles must hand the pool to cl_muzzle.c before drawing any of it")
         if "MZ_HW_Reset" in mz and "memset (mz_pool, 0, sizeof(mz_pool));" not in function_body(mz, "MZ_HW_Reset"):
             errs.append("MZ_HW_Reset must clear the pooled tracks")
-        if mz.count("MZ_HW_PoolOffsetTooLong (") != 3:
-            errs.append("every slide length check must use MZ_HW_PoolOffsetTooLong for a pooled flyer")
+        if mz.count("MZ_HW_PoolOffsetTooLong (") != 3 or mz.count("MZ_FarFlyer (m) ? MZ_HW_PoolOffsetTooLong (") != 3:
+            errs.append("every slide length check must use MZ_HW_PoolOffsetTooLong for a pooled flyer or packet entity")
+        # slice 4: the packet entities
+        cp = function_body(hw, "HWCL_CopyEntity")
+        if not cp.endswith("\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);\n}\n"):
+            errs.append("HWCL_CopyEntity must end by handing a new or re-modelled non-player slot to CL_Muzzle_NewHWEntity")
+        ap = function_body(hw, "HWCL_ApplyState")
+        if not ap.endswith("\t\tcl.num_entities = 1;\n\t/* the new packet entities judged, with the whole message in */\n"
+                           "\tCL_Muzzle_HWEntities ();\n}\n"):
+            errs.append("HWCL_ApplyState must end with CL_Muzzle_HWEntities, every entity copied")
     except ValueError as e:
         errs.append(str(e))
     return errs
@@ -2515,7 +3097,7 @@ def run_fixture(cc, s, td):
 def run_runtime(cc, s, td):
     """cl_muzzle.c's own slot code, compiled against stubs."""
     try:
-        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"], s["muzzleh"], s["proj"])
+        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"], s["muzzleh"], s["proj"], s["clock"])
     except ValueError as e:
         return str(e)
     inc = Path(td) / "inc"
@@ -2820,7 +3402,7 @@ MUTANTS = [
     ("a pooled shot's theirs test at the shot, not its path", "muzzle",
      "MZ_OtherDistPath (m, from, org)", "MZ_OtherDistPath (m, from[0] != from[0] ? from : org, org)", 1),
     ("a pooled slide held to the plain length", "muzzle",
-     "\t\tif (m->pool >= 0 ? MZ_HW_PoolOffsetTooLong (m->offset, m->eyeshift, fwd) :\n\t\t    MZ_OffsetTooLongShifted (m->offset, m->eyeshift))\n\t\t\tv = MZ_R_OFFSET;",
+     "\t\tif (MZ_FarFlyer (m) ? MZ_HW_PoolOffsetTooLong (m->offset, m->eyeshift, fwd) :\n\t\t    MZ_OffsetTooLongShifted (m->offset, m->eyeshift))\n\t\t\tv = MZ_R_OFFSET;",
      "\t\tif (MZ_OffsetTooLongShifted (m->offset, m->eyeshift))\n\t\t\tv = MZ_R_OFFSET;", 1),
     ("a pooled shot provisional, kept undrawn", "muzzle",
      "\t\tc.motion_known = true;\n\t\tc.moving = true;\n", "\t\tc.moving = true;\n", 1),
@@ -2863,6 +3445,65 @@ MUTANTS = [
      "\t\t\t\tt->vel[k] = sample[k];\n", 1),
     ("a split shot takes another kind's slide", "muzzle",
      " ||\n\t\t    l->efftype != self->efftype)\n", ")\n", 1),
+    # slice 4: the packet entities, cl_muzzle_math.h
+    ("the grenade pairs with the crossbow", "math",
+     '\tcase MZ_ENT_GRENADE:\n\t\treturn "models/v_assgr.mdl";\n', '\tcase MZ_ENT_GRENADE:\n\t\treturn "models/crossbow.mdl";\n', 1),
+    ("the warhammer throw pairs with the axe", "math",
+     '\tcase MZ_ENT_HAMMER:\n\t\treturn "models/warhamer.mdl";\n', '\tcase MZ_ENT_HAMMER:\n\t\treturn "models/axe.mdl";\n', 1),
+    ("the tomed raven staff's shot pairs with the spellbook", "math",
+     '\tcase MZ_ENT_SUPERRAVEN:\n\t\treturn "models/ravenstf.mdl";\n', '\tcase MZ_ENT_SUPERRAVEN:\n\t\treturn "models/spllbook.mdl";\n', 1),
+    ("the scarab ball pairs with the grenades", "math",
+     '\tcase MZ_ENT_SCARAB:\n\t\treturn "models/scarabst.mdl";\n', '\tcase MZ_ENT_SCARAB:\n\t\treturn "models/v_assgr.mdl";\n', 1),
+    ("the scarab's wings slide on their own", "math",
+     '\tcase MZ_ENT_SCARAB:\n\t\treturn "models/scarabst.mdl";\n', '\tcase MZ_ENT_SCARAB:\n\tcase MZ_ENT_SCARABWINGS:\n\t\treturn "models/scarabst.mdl";\n', 1),
+    ("drop the latch for the packet entities", "math",
+     "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
+     "\t       (efftype > MZ_HW_TENT (0) && efftype < MZ_HW_ENT (0) && MZ_HW_EffectGun (efftype));\n", 1),
+    ("the wings ride any ball", "math",
+     "parentorg,\n\t\t\t\t  MZ_HW_GROUP_RANGE);", "parentorg,\n\t\t\t\t  1e9f);", 1),
+    ("the grenade model is not a shot", "math",
+     '\tif (!strcmp (model, "models/assgren.mdl"))\n\t\treturn MZ_ENT_GRENADE;\n', "", 1),
+    # slice 4, cl_muzzle.c
+    ("CL_Muzzle_NewHWEntity runs with the cvar 0", "muzzle",
+     "\tif (!cl_muzzle_hw.integer || num <= 0 || num >= MAX_EDICTS)\n", "\tif (num <= 0 || num >= MAX_EDICTS)\n", 1),
+    ("CL_Muzzle_HWEntities runs with the cvar 0", "muzzle",
+     "\tif (!cl_muzzle_hw.integer || !mz_count)\n\t\treturn;\n\t/* the slides on packet entities",
+     "\tif (!mz_count)\n\t\treturn;\n\t/* the slides on packet entities", 1),
+    ("skip the reuse check: a reused slot keeps the old shot's slide", "muzzle",
+     "\tif ((m = MZ_Find (ent)) != NULL)\n\t{\n\t\tif (m->state == MZ_SLIDING)\n\t\t\tMZ_Drop (m, \"its slot holds another entity\");",
+     "\tif (0 && (m = MZ_Find (ent)) != NULL)\n\t{\n\t\tif (m->state == MZ_SLIDING)\n\t\t\tMZ_Drop (m, \"its slot holds another entity\");", 1),
+    ("no fly-out check for a packet entity", "muzzle",
+     "\t\tif (MZ_FliesOut (moved, cl.mtime[0] - m->seen_mtime, m->fwd))\n",
+     "\t\tif (1 || MZ_FliesOut (moved, cl.mtime[0] - m->seen_mtime, m->fwd))\n", 1),
+    ("a packet entity judged off the eye, not the view axis", "muzzle",
+     "\treturn m->pool >= 0 || m->hwent;\n", "\treturn m->pool >= 0;\n", 1),
+    ("a dropped ball leaves its wings sliding", "muzzle",
+     "\t\t\tMZ_Drop (&mz_slides[i], \"its shot was dropped\");\n", "\t\t\t(void) 0;\n", 1),
+    ("the wings never ride their ball", "muzzle",
+     "\t\t\telse if ((parent = MZ_EntParent (m)) != NULL)\n", "\t\t\telse if (0 && (parent = MZ_EntParent (m)) != NULL)\n", 1),
+    ("the cvar-off put-back skips the packet entities", "muzzle",
+     "(m->effect >= 0 || m->hwent) && !MZ_Stale (m)", "m->effect >= 0 && !MZ_Stale (m)", 1),
+    ("the real origin is not put back before the lerp", "muzzle",
+     "\t\tif (m->drawn_valid && VectorCompare (m->ent->origin, m->drawn))\n\t\t\tVectorCopy (m->real, m->ent->origin);\n\t\tif (!cl_muzzle.integer)",
+     "\t\tif (!cl_muzzle.integer)", 1),
+    ("the slide overwrites the real origin (the update)", "muzzle",
+     "\t\tVectorCopy (now, ent->origin);\n\t}\n", "\t\tVectorCopy (now, ent->origin);\n\t\tVectorCopy (now, ent->msg_origins[0]);\n\t}\n", 1),
+    ("an attached slide keeps no eye shift (the wings, the raven's split shots)", "muzzle",
+     "\tVectorCopy (parent->eyeshift, m->eyeshift);\n", "", 1),
+    ("a removed packet entity judged anyway", "muzzle",
+     "\t\tif (MZ_Stale (m))\n\t\t{\n\t\t\tMZ_Free (m);\n\t\t\tcontinue;\n\t\t}\n\t\tif (m->state != MZ_SLIDING || m->parent >= 0 || m->flown ||",
+     "\t\tif (m->state != MZ_SLIDING || m->parent >= 0 || m->flown ||", 1),
+    ("the wings keep the entity's stale origin as first seen", "muzzle",
+     "\t\t\t\tVectorCopy (seen, m->seen);\n", "\t\t\t\t(void) seen;\n", 1),
+    # slice 4, cl_hw.c
+    ("a model change is not a new entity", "clhw",
+     "\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", "\tif (!was_on && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", 1),
+    ("a player's slot is judged as a shot", "clhw",
+     "\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", "\tif (reset)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", 1),
+    ("no packet entity handed over", "clhw",
+     "\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);\n", "", 1),
+    ("the packet entities never judged", "clhw",
+     "\tCL_Muzzle_HWEntities ();\n", "", 1),
 ]
 
 CONTROLS = [
@@ -2909,7 +3550,7 @@ def main():
             err = check(cc, m, td)
             if err:
                 sys.exit("FAIL: control %s fails:\n%s" % (name, err))
-    print("PASS cl_muzzle_hw attributes HexenWorld's client-effect, temp-entity and pooled shots (#574): "
+    print("PASS cl_muzzle_hw attributes HexenWorld's client-effect, temp-entity, pooled and packet-entity shots (#574): "
           "%d mutants caught, %d controls pass"
           % (len(MUTANTS), len(CONTROLS)))
 
