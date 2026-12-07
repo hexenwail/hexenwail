@@ -135,6 +135,10 @@ typedef struct
 	int		efftype;
 	int		bolt;		/* HexenWorld crossbow: which bolt of the effect */
 	qboolean	follower;	/* ... not the volley's first */
+	int		tent;		/* HexenWorld temp entity: its explosion slot, or -1 */
+	unsigned int	tentgen;	/* ... and that slot's allocation */
+	int		group;		/* ... and the shot it is part of (MZ_HW_TEntJoins) */
+	vec3_t		vel;		/* ... and the velocity it came with */
 	int		parent;		/* attached: its shot's index, else -1 */
 	const float	*tip;		/* the muzzle entry it left from; NULL attached */
 	qboolean	provisional;	/* not yet seen flying out: kept undrawn */
@@ -168,6 +172,11 @@ static double		mz_hw_consumed = -1;
 static double		mz_hw_rtt = -1;
 static mz_hwsent_t	mz_hw_ring[MZ_HW_RING];	/* and the camera, MZ_HW_FiringEye */
 static int		mz_hw_lastack = -1;
+/* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
+static int		mz_hw_tegroup;
+static int		mz_hw_tetype = -1;
+static double		mz_hw_tetime = -1;
+static vec3_t		mz_hw_teorg;
 
 
 static void MZ_Free (mzslide_t *m)
@@ -204,6 +213,7 @@ static mzslide_t *MZ_Alloc (entity_t *ent, int num, int effect)
 			m->num = num;
 			m->effect = effect;
 			m->parent = -1;
+			m->tent = -1;
 			mz_count++;
 			return m;
 		}
@@ -213,12 +223,12 @@ static mzslide_t *MZ_Alloc (entity_t *ent, int num, int effect)
 
 static const char *MZ_Name (const mzslide_t *m)
 {
-	return (m->effect >= 0) ? "effect" : "ent";
+	return (m->tent >= 0) ? "tent" : (m->effect >= 0) ? "effect" : "ent";
 }
 
 static int MZ_Id (const mzslide_t *m)
 {
-	return (m->effect >= 0) ? m->effect : m->num;
+	return (m->tent >= 0) ? m->tent : (m->effect >= 0) ? m->effect : m->num;
 }
 
 /* Give up a slide: the real origin is drawn from here on. */
@@ -374,9 +384,12 @@ static qboolean MZ_Local (void)
 	return sv.active && !cls.demoplayback && cl_muzzle_debug.integer < 2 && !MZ_HW ();
 }
 
-/* The velocity an effect's missile flies at: the crossbow's per bolt. */
+/* The velocity an effect's missile flies at: the crossbow's per bolt, a
+ * temp entity's its own. */
 static const float *MZ_EffectVelocity (const mzslide_t *m)
 {
+	if (m->tent >= 0)
+		return m->vel;
 	if (m->efftype == CE_HW_XBOWSHOOT)
 		return cl.Effects[m->effect].ef.Xbow.vel[m->bolt];
 	return cl.Effects[m->effect].ef.Missile.velocity;
@@ -474,7 +487,7 @@ static mzslide_t *MZ_Inheritor (const mzslide_t *self, const vec3_t org, float e
 	{
 		mzslide_t	*m = &mz_slides[i];
 
-		if (m == self || m->state != MZ_SLIDING || !m->started || m->effect >= 0)
+		if (m == self || m->state != MZ_SLIDING || !m->started || m->effect >= 0 || m->tent >= 0)
 			continue;
 		if (MZ_IsChild (MZ_SegmentDist (m->real, m->ent->msg_origins[0], org), eye_dist))
 			return m;
@@ -508,7 +521,8 @@ static float MZ_OtherDist (const mzslide_t *self, const vec3_t org)
 	return best;
 }
 
-/* The sliding first bolt of the volley m belongs to, if it was taken. */
+/* The sliding first bolt of the volley m belongs to, if it was taken: of the
+ * same effect, or the first part of the same temp-entity shot. */
 static mzslide_t *MZ_VolleyLead (const mzslide_t *m)
 {
 	int	i;
@@ -518,7 +532,8 @@ static mzslide_t *MZ_VolleyLead (const mzslide_t *m)
 		mzslide_t	*l = &mz_slides[i];
 
 		if (l != m && l->state == MZ_SLIDING && !l->follower &&
-		    l->effect >= 0 && l->effect == m->effect)
+		    ((l->effect >= 0 && l->effect == m->effect) ||
+		     (l->tent >= 0 && m->tent >= 0 && l->group == m->group)))
 			return l;
 	}
 	return NULL;
@@ -527,9 +542,9 @@ static mzslide_t *MZ_VolleyLead (const mzslide_t *m)
 /* cl_muzzle_debug: the HexenWorld evidence behind a decision. */
 static void MZ_PrintHW (const mzslide_t *m, const mz_candidate_t *c)
 {
-	Con_Printf ("cl_muzzle: hw effect %d type %d bolt %d: view model %s, rtt %.3f, "
+	Con_Printf ("cl_muzzle: hw %s %d type %d bolt %d: view model %s, rtt %.3f, "
 		    "window %.3f, attack %.3fs ago, fresh %d, follower %d\n",
-		    m->effect, m->efftype, m->bolt,
+		    MZ_Name (m), MZ_Id (m), m->efftype, m->bolt,
 		    cl.viewent.model ? cl.viewent.model->name : "none",
 		    c->rtt, MZ_HW_Window (c->rtt), c->attack_age,
 		    c->attack_fresh, c->follower);
@@ -594,7 +609,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	MZ_AngleVectors (angles, fwd, right, up);
 	if (c.owned)
 		c.moving = !VectorCompare (MZ_ServerEdict (m->num)->v.velocity, vec3_origin);
-	else if (m->effect >= 0)
+	else if (m->effect >= 0 || m->tent >= 0)
 	{	/* an effect brings its velocity: its motion is judged now */
 		c.motion_known = true;
 		c.moving = MZ_FliesOut (MZ_EffectVelocity (m), 1, fwd);
@@ -618,7 +633,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 			c.other_dist = MZ_OtherDist (m, org);
 		v = MZ_Judge (&c);
 	}
-	if (v == MZ_ACCEPT && m->effect < 0)
+	if (v == MZ_ACCEPT && m->effect < 0 && m->tent < 0)
 		parent = MZ_Inheritor (m, org, c.eye_dist);
 	if (v == MZ_ACCEPT && !parent)
 	{
@@ -954,6 +969,82 @@ void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent)
 	}
 }
 
+void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
+			  const vec3_t origin, const vec3_t velocity)
+{
+	mzslide_t	*m;
+	qboolean	follower;
+	int		efftype, i;
+
+	if (!cl_muzzle_hw.integer)
+		return;
+	efftype = MZ_HW_TENT (type);
+	/* the explosion slot, or its entity, was another flyer a moment ago */
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		m = &mz_slides[i];
+		if (m->state != MZ_FREE && (m->tent == slot || m->ent == ent))
+			MZ_Free (m);
+	}
+	follower = MZ_HW_TEntJoins (efftype, realtime, origin,
+				    mz_hw_tetype, mz_hw_tetime, mz_hw_teorg);
+	if (!follower)
+	{
+		mz_hw_tegroup++;
+		mz_hw_tetype = efftype;
+		mz_hw_tetime = realtime;
+		VectorCopy (origin, mz_hw_teorg);
+	}
+	if (!cl_muzzle.integer || cls.demoseeking || !MZ_HW_EffectGun (efftype))
+		return;
+	if (!(m = MZ_Alloc (ent, 0, -1)))
+	{
+		if (cl_muzzle_debug.integer)
+			Con_Printf ("cl_muzzle: tent %d reject: %s\n", slot, mz_verdict_names[MZ_R_FULL]);
+		return;
+	}
+	m->tent = slot;
+	m->tentgen = gen;
+	m->group = mz_hw_tegroup;
+	m->efftype = efftype;
+	m->follower = follower;
+	/* judged where the server put it, in CL_Muzzle_ApplyEffects */
+	VectorCopy (origin, m->seen);
+	VectorCopy (velocity, m->vel);
+}
+
+/* The slide made for explosion slot's allocation gen, if any. */
+static mzslide_t *MZ_FindTEnt (int slot, unsigned int gen)
+{
+	int	i;
+
+	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	{
+		if (mz_slides[i].state != MZ_FREE && mz_slides[i].tent == slot &&
+		    mz_slides[i].tentgen == gen)
+			return &mz_slides[i];
+	}
+	return NULL;
+}
+
+qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent,
+				vec3_t origin, vec3_t oldorg, vec3_t real)
+{
+	mzslide_t	*m;
+
+	if (!cl_muzzle_hw.integer || !mz_count || !(m = MZ_FindTEnt (slot, gen)) ||
+	    m->state != MZ_SLIDING || m->ent != ent)
+		return false;
+	VectorCopy (origin, real);
+	/* MZ_Slide works on the entity: hand it the real origin, take back the
+	 * drawn one and where this frame's trail starts */
+	VectorCopy (origin, ent->origin);
+	if (!MZ_Slide (m, oldorg))
+		return false;	/* an unproven shot: never one with a velocity */
+	VectorCopy (ent->origin, origin);
+	return true;
+}
+
 void CL_Muzzle_HWSent (int sequence)
 {
 	if (!cl_muzzle_hw.integer)
@@ -978,14 +1069,33 @@ static void MZ_HW_Reset (void)
 	mz_hw_consumed = -1;
 	mz_hw_rtt = -1;
 	mz_hw_lastack = -1;
+	mz_hw_tetype = -1;
+	mz_hw_tetime = -1;
 	MZ_HW_RingClear (mz_hw_ring);
+}
+
+/* The explosion slot still holds the temp entity m was made for: not hit a
+ * wall, not run out its time, not handed to another (HWCL_AllocExplosion
+ * reuses the oldest when the pool is full). */
+static qboolean MZ_TEntLive (const mzslide_t *m)
+{
+#if defined(H2W_INTEGRATED)
+	return HWCL_TEntLive (m->tent, m->tentgen);
+#else
+	return false;
+#endif
 }
 
 /* A slot can be dropped by CL_RelinkEntities, cleared by U_CLEAR_ENT or freed
  * by an effect ending without this module hearing of it: all of those leave
- * it without a model or with another effect type, and the entry goes. */
+ * it without a model or with another effect type, and the entry goes.  A
+ * temp entity's goes with its explosion.  The server never moves one: each
+ * 0.2 or 0.3 s of its flight comes as a new temp entity (axe.hc
+ * axeblade_think, ...), and the one a slide was made for ends on its own. */
 static qboolean MZ_Stale (const mzslide_t *m)
 {
+	if (m->tent >= 0)
+		return !MZ_TEntLive (m);
 	if (m->effect >= 0)
 		return cl.Effects[m->effect].type != m->efftype;
 	return !m->ent->model;
@@ -1178,22 +1288,31 @@ qboolean CL_Muzzle_Apply (entity_t *ent, vec3_t trailstart)
 
 void CL_Muzzle_ApplyEffects (void)
 {
-	int	i;
+	int	i, pass;
 
 	if (!mz_count)
 		return;
-	for (i = 0; i < MZ_MAX_SLIDES; i++)
+	/* Pass 0 judges each volley's first bolt and each shot's first part,
+	 * pass 1 the rest, which follow it (MZ_VolleyLead) wherever the pool
+	 * put them, pass 2 slides the effects.  An effect is judged where it
+	 * is first drawn, a temp entity where the server put it; an effect
+	 * brings its velocity, so it is never provisional.  A temp entity
+	 * slides as HWCL_UpdateTempEntities moves it. */
+	for (pass = 0; pass < 3; pass++)
 	{
-		mzslide_t	*m = &mz_slides[i];
+		for (i = 0; i < MZ_MAX_SLIDES; i++)
+		{
+			mzslide_t	*m = &mz_slides[i];
 
-		if (m->state == MZ_FREE || m->effect < 0)
-			continue;
-		if (MZ_Stale (m))
-			MZ_Free (m);
-		else if (m->state == MZ_PENDING)
-			MZ_Judge_Shot (m, m->ent->origin);	/* where it is first drawn */
-		if (m->state == MZ_SLIDING)
-			MZ_Slide (m, NULL);	/* an effect brings its velocity: never provisional */
+			if (m->state == MZ_FREE || (m->effect < 0 && m->tent < 0))
+				continue;
+			if (pass == 0 && MZ_Stale (m))
+				MZ_Free (m);
+			else if (pass < 2 && m->state == MZ_PENDING && m->follower == (pass == 1))
+				MZ_Judge_Shot (m, m->tent >= 0 ? m->seen : m->ent->origin);
+			else if (pass == 2 && m->state == MZ_SLIDING && m->tent < 0)
+				MZ_Slide (m, NULL);
+		}
 	}
 }
 

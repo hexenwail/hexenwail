@@ -35,6 +35,7 @@ qboolean HWCL_Active (void);
 qboolean HWCL_ViewModelVisible (void);
 int HWCL_OutgoingSequence (void);
 int HWCL_IncomingAcknowledged (void);
+qboolean HWCL_TEntLive (int slot, unsigned int gen);
 void HWCL_Disconnect (void);
 void HWCL_Frame (void);
 void HWCL_Shutdown (void);

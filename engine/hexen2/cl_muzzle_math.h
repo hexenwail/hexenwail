@@ -355,14 +355,17 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
  * first position near our eye, and one shot per attack for a weapon that
  * fires once per attack.
  *
- * Covered so far: the flyers HexenWorld draws as client effects.  Not yet:
- * the temp-entity flyers (cl_hw_tent_fx.inc: axe blade, vorpal shot,
- * purifier fireball, ice shard, meteors, the Demoness's orbs and blood rain,
- * lightning ball), the packed missiles (cl_hw_projectiles.inc: magic
- * missile, blizzard ball), the ravens (svc_nails), and the packet entities
- * (warhammer, grenade, tomed scarab).  CE_HW_SCARABCHAIN is no shot at all:
- * the HexenWorld gamecode starts it at a hooked victim (setstaff.hc, Hook),
- * never at the gun.
+ * Covered so far: the flyers HexenWorld draws as client effects (bone
+ * shards, bone ball, crossbow bolts, scarab drill), and the single-missile
+ * temp-entity flyers (cl_hw_tent_fx.inc: axe blade and its tail, vorpal
+ * shot, purifier fireball, ice shard, meteor, mega meteor, acid orb, acid
+ * blob, lightning ball, blood rain).  Not yet: the packed missiles
+ * (cl_hw_projectiles.inc: magic missile, blizzard ball), the ravens
+ * (svc_nails), the packet entities (warhammer, grenade, tomed scarab) and
+ * the streams and beams, which leave nothing to slide (sunstaff, cube
+ * beam, chain lightning, TE_FIREWALL, TE_POWERFLAME).  CE_HW_SCARABCHAIN is
+ * no shot at all: the HexenWorld gamecode starts it at a hooked victim
+ * (setstaff.hc, Hook), never at the gun.
  */
 
 /* effects.h's numbers, which cl_muzzle.c asserts equal; this header has no
@@ -372,14 +375,37 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
 #define MZ_CE_HW_XBOWSHOOT	71
 #define MZ_CE_HW_DRILLA		73
 
+/* HexenWorld temp entities have numbers of their own that overlap the
+ * effects' (TE 71 is the purifier fireball, CE 71 the crossbow), so a temp
+ * entity is judged as type MZ_HW_TENT (its TE number).  The TE numbers are
+ * cl_hw_tent.inc's, which tools/test_hw_muzzle.py holds these to. */
+#define MZ_HW_TENT(te)		(256 + (te))
+#define MZ_TE_BLOODRAIN		MZ_HW_TENT (69)
+#define MZ_TE_AXE		MZ_HW_TENT (70)
+#define MZ_TE_PURIFY2_MISSILE	MZ_HW_TENT (71)
+#define MZ_TE_SWORD_SHOT	MZ_HW_TENT (72)
+#define MZ_TE_ICESHOT		MZ_HW_TENT (73)
+#define MZ_TE_METEOR		MZ_HW_TENT (74)
+#define MZ_TE_LIGHTNINGBALL	MZ_HW_TENT (75)
+#define MZ_TE_MEGAMETEOR	MZ_HW_TENT (76)
+#define MZ_TE_ACID_BALL_FLY	MZ_HW_TENT (79)
+#define MZ_TE_ACID_BLOB_FLY	MZ_HW_TENT (80)
+
+/* The parts of one temp-entity shot all start within this of its first: the
+ * blood rain's side drops 7 to either side, the axe blade's tail and the ice
+ * shard's glow on it, the tomed axe's second blade half a unit off. */
+#define MZ_HW_GROUP_RANGE	16.0f
+
 /* Longest round trip the attack window stretches for.  A ping above this is
  * a stall or a spike, and a shot that late reads as an echo, not our press. */
 #define MZ_HW_MAX_RTT		0.5
 /* Weight of a new round-trip sample in the running estimate. */
 #define MZ_HW_RTT_GAIN		0.125
 
-/* The view model that fires this effect, or NULL for an effect no gun fires
- * (HexenWorld's gamecode, hw/boner.hc, crossbow.hc, setstaff.hc). */
+/* The view model that fires this effect or temp entity, or NULL for one no
+ * gun fires (HexenWorld's gamecode: hw/boner.hc, crossbow.hc, setstaff.hc;
+ * axe.hc, vorpal.hc and purifier.hc tomed; icemace.hc, meteor.hc;
+ * bldrain.hc, acidorb.hc, lightwp.hc). */
 static inline const char *MZ_HW_EffectGun (int efftype)
 {
 	switch (efftype)
@@ -391,8 +417,46 @@ static inline const char *MZ_HW_EffectGun (int efftype)
 		return "models/crossbow.mdl";
 	case MZ_CE_HW_DRILLA:
 		return "models/scarabst.mdl";
+	case MZ_TE_AXE:
+		return "models/axe.mdl";
+	case MZ_TE_SWORD_SHOT:
+		return "models/vorpal.mdl";
+	case MZ_TE_PURIFY2_MISSILE:
+		return "models/purifier.mdl";
+	case MZ_TE_ICESHOT:
+		return "models/icestaff.mdl";
+	case MZ_TE_METEOR:
+	case MZ_TE_MEGAMETEOR:
+		return "models/meteor.mdl";
+	case MZ_TE_BLOODRAIN:
+		return "models/sucwp1.mdl";
+	case MZ_TE_ACID_BALL_FLY:
+	case MZ_TE_ACID_BLOB_FLY:
+		return "models/sucwp2.mdl";
+	case MZ_TE_LIGHTNINGBALL:
+		return "models/sucwp4.mdl";
 	}
 	return 0;
+}
+
+/* Is a new temp-entity part, of type efftype, first at org and parsed at
+ * time, part of the shot the last group started (type, time and origin
+ * last*)?  Then it follows that shot's lead, as a crossbow bolt does: the
+ * axe blade's tail, the ice shard's second model, the blood rain's side
+ * drops, the tomed axe's second blade (axe.hc fires both in one frame).
+ * Only a shot of the same type, parsed in the same frame and starting
+ * beside the first, is one: another player stands at least a body away. */
+static inline int MZ_HW_TEntJoins (int efftype, double time, const float org[3],
+				   int lasttype, double lasttime, const float lastorg[3])
+{
+	float	d[3];
+	int	i;
+
+	if (efftype != lasttype || time != lasttime)
+		return 0;
+	for (i = 0; i < 3; i++)
+		d[i] = org[i] - lastorg[i];
+	return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= MZ_HW_GROUP_RANGE * MZ_HW_GROUP_RANGE;
 }
 
 /* The gun in view fires this effect. */
@@ -456,11 +520,16 @@ static inline double MZ_HW_RttSample (double srtt, double sample)
  * the release) and the tomed bone ball do.  The bone shards spell does not:
  * each frame of its fire animation sends a shard half the time
  * (hw/boner.hc, boneshard_fire), so one tap sprays several, and two can
- * come in one packet. */
+ * come in one packet.  Every temp-entity flyer fires once per attack (the
+ * tomed axe's second blade follows its first), and the latch matters more
+ * there: the server sends the same flyer again as a new temp entity every
+ * 0.2 or 0.3 s of its flight (axe.hc axeblade_think, lightwp.hc
+ * lightningHomeThink, ...), and only the first is leaving the gun. */
 static inline int MZ_HW_OncePerAttack (int efftype)
 {
 	return efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||
-	       efftype == MZ_CE_HW_BONEBALL;
+	       efftype == MZ_CE_HW_BONEBALL ||
+	       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));
 }
 
 /* Has the attack bit gone out since the last shot we slid took it?  A held
