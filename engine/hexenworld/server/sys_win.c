@@ -19,6 +19,7 @@
  */
 
 #include "quakedef.h"
+#include "sys_cmdline.h"
 #include <sys/types.h>
 #include <limits.h>
 #include <windows.h>
@@ -537,10 +538,22 @@ MAIN
 static quakeparms_t	parms;
 static char	cwd[MAX_OSPATH];
 
+/* the command line as UTF-8, quotes honoured (sys_cmdline.c); + the NULL
+ * Sys_GetUTF8Argv ends it with */
+static char	*utf8_argv[MAX_NUM_ARGVS + 1];
+
 int main (int argc, char **argv)
 {
 	int			i;
 	double		newtime, time, oldtime;
+
+	/* the CRT's argv is ANSI: only if the W calls fail */
+	i = Sys_GetUTF8Argv (utf8_argv, MAX_NUM_ARGVS);
+	if (i > 0)
+	{
+		argc = i;
+		argv = utf8_argv;
+	}
 
 	hinput = GetStdHandle (STD_INPUT_HANDLE);
 	houtput = GetStdHandle (STD_OUTPUT_HANDLE);
