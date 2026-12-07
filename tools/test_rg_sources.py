@@ -2947,9 +2947,9 @@ PP_RAW_FUNCS = {}
 # (function, GL entry point) -> (calls, why) that stay raw in the rest.
 PP_RAW_OK = {
     ("GL_PostProcess_Shutdown", "glDeleteProgram"):
-        (3, "programs at shutdown, restart-only under -gpu (P4 decision 9)"),
+        (4, "programs at shutdown, restart-only under -gpu (P4 decision 9); r_dof's is desktop GL only (#181)"),
     ("GL_PostProcess_Shutdown", "glDeleteBuffers"):
-        (4, "each under `if (*_ubo)`: -gpu creates none of the four"),
+        (5, "each under `if (*_ubo)`: -gpu creates none of the five (dof_ubo: desktop GL only, #181)"),
 }
 # The GL entry point each gl_fbo.c seam is the bare call to.
 FBO_SEAMS = ("GenFramebuffers", "DeleteFramebuffers", "BindFramebuffer", "FramebufferTexture2D",

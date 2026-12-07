@@ -93,6 +93,12 @@ extern cvar_t r_oit;
 extern cvar_t r_bloom;
 extern cvar_t r_bloom_intensity;
 extern cvar_t r_bloom_threshold;
+
+/* Depth of field (GitHub #181), desktop OpenGL only; see gl_postprocess.c */
+extern cvar_t r_dof;
+extern cvar_t r_dof_focus;
+extern cvar_t r_dof_range;
+extern cvar_t r_dof_strength;
 void OIT_BeginTranslucency (void);
 void OIT_EndTranslucency (GLuint scene_fbo);
 qboolean OIT_NextPass (void);	/* r_oit 2: draw the translucents again while true (#87) */

@@ -531,10 +531,14 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 		{ GLSL_ALIAS_INST_VERT_HEADER GLSL_NOPERSP, salias_inst_vert, "salias_inst_np.vert" },
 		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP, salias_frag, "salias_np.frag" } } },
 	/* gl_postprocess.c, desktop only: the MSAA resolve (sampler2DMS is ES
-	 * 3.10) and the GPU palette-LUT builder */
+	 * 3.10), depth of field (built only for desktop GL, not -gpu) and the
+	 * GPU palette-LUT builder */
 	[RPROG_OIT_RESOLVE_MSAA] = { "oit_resolve_msaa", RPROG_LINK_PLAIN, {
 		{ PP_VERT_HEADER, soit_resolve_vert, "soit_resolve.vert" },
 		{ PP_FRAG_HEADER, soit_resolve_msaa_frag, "soit_resolve_msaa.frag" } } },
+	[RPROG_DOF] = { "dof", RPROG_LINK_PLAIN, {
+		{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },
+		{ PP_FRAG_HEADER, sdof_frag, "sdof.frag" } } },
 	[RPROG_SOFTEMU_LUT_MODE0] = { "softemu_lut_mode0", RPROG_LINK_COMPUTE, {
 		{ TIER_CORE "#define MODE 0\n" GLSL_SOFTEMU_LUT_DIM, softemu_lut_comp, "softemu_lut_mode0.comp" } } },
 	[RPROG_SOFTEMU_LUT_MODE1] = { "softemu_lut_mode1", RPROG_LINK_COMPUTE, {
