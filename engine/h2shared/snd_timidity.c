@@ -219,7 +219,9 @@ static qboolean S_TIMIDITY_CodecOpenStream (snd_stream_t *stream)
 
 	options.rate = shm->speed;
 	width = shm->samplebits / 8;
-	options.channels = shm->channels;
+	/* TiMidity renders mono or stereo only; the mixer puts it on the
+	   front pair of a -sndchannels 4/6/8 device (GitHub #22) */
+	options.channels = q_min (shm->channels, 2);
 	if (width == 1)
 		options.format = MID_AUDIO_U8;
 	else if (host_byteorder == BIG_ENDIAN)

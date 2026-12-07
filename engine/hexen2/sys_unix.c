@@ -698,6 +698,7 @@ static const char *help_strings[] = {
 #if !defined(_NO_SOUND)
 #if SOUND_NUMDRIVERS
 	"     [-s | -nosound]         Run the game without sound",
+	"     [-sndchannels N]        Speakers: 2 (default), 4, 6 (5.1), 8 (7.1)",
 #endif
 #if HAVE_SDL_SOUND
 	"     [-sndsdl]               Use SDL sound",
