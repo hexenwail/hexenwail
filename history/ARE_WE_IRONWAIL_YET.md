@@ -13,11 +13,11 @@ Legend: ✅ Ported | 🔶 Partial | ❌ Missing | ➖ N/A (Quake-specific or irr
 | Category | ✅ | 🔶 | ❌ | ➖ |
 |---|---|---|---|---|
 | Rendering — GPU Pipeline | 14 | 0 | 1 | 0 |
-| Rendering — Visual/Shading | 30 | 0 | 0 | 1 |
+| Rendering — Visual/Shading | 31 | 0 | 0 | 1 |
 | Performance / Engine | 13 | 0 | 0 | 0 |
 | UX / Menus / HUD | 47 | 0 | 0 | 1 |
 | Input / Controller | 14 | 0 | 0 | 1 |
-| Audio | 5 | 0 | 0 | 0 |
+| Audio | 6 | 0 | 0 | 0 |
 | Network / Protocol | 5 | 0 | 0 | 2 |
 | Server / Gameplay | 4 | 0 | 0 | 0 |
 | Debug / Tooling | 4 | 0 | 0 | 0 |
@@ -80,6 +80,7 @@ The one ❌ that survives from the old count is bindless textures, and it remain
 | Render scale | ✅ | `r_scale`, FBO pipeline |
 | Software rendering emulation | ✅ | `r_softemu` (dithered, banded, palette LUT).  The *knob* is what this row is about; the per-stage decomposition behind it is the *Softemu component pipeline* row below, split out on 2026-08-31 for the same reason lit water was split from per-liquid alpha — one row was standing in as evidence for two features. |
 | Post-process pipeline | ✅ | Gamma, contrast, palette, dither, HDR |
+| Depth of field | ✅ | **New 2026-12-06 (GitHub #181, #663).**  `r_dof` (off by default), `r_dof_focus` (0 = auto-focus under the crosshair), `r_dof_range`, `r_dof_strength`.  Circle-of-confusion gather blur on the scene depth in `gl_postprocess.c`; the weapon stays sharp.  Desktop OpenGL only: inert on WebGL2 and under `-gpu`. |
 | MSAA with FBO resolve | ➖ | Hexenwail uses FXAA instead. The scene FBO was never multisampled (`PP_CreateFBO` uses `samples=0`); the SDL window previously accepted MSAA hints when 'Antialiasing' was on, but that multisampled the default framebuffer only — causing the glass/screen-door bug via `GL_SAMPLE_ALPHA_TO_COVERAGE` (uhexen2-zroc). Vestigial window MSAA dropped in commit `5b6d57ec4`; 'Antialiasing' menu item now routes to FXAA. |
 | Gun FOV scale | ✅ | `cl_gun_fovscale` — 0–1 distortion correction blend |
 | Animated sky wind system | ✅ | Global `r_skyspeed_back`/`r_skyspeed_front` (defaults 8/16) plus per-skybox wind via Ironwail-format `gfx/env/<name>wind.cfg` (`skywind dist yaw period pitch`) — parsed by `Sky_LoadWindCfg`, triangle-wave phase oscillation via `Sky_UpdateWind`, scaled by global `r_skywind` (default 1), pushed to `u_wind` on both sky programs (uhexen2-typa).  The 2D-face UV slide is seam-limited by construction; uhexen2-ctk9 tracks moving it to a cubemap rotation. |
@@ -193,6 +194,7 @@ The one ❌ that survives from the old count is bindless textures, and it remain
 |---|---|---|
 | Multi-codec music | ✅ | OGG, FLAC, Opus, MP3, XMP, WAV, UMX |
 | Spatial audio / stereo separation | ✅ | Standard 3D positioning |
+| Quad, 5.1 and 7.1 output | ✅ | **New 2026-12-07 (GitHub #22, #664).**  `-sndchannels 4\|6\|8` on the SDL mixer: per-speaker gain vector, constant-power pairwise panner, LFE left silent, music on the front pair, fallback to the device's channel count.  Stereo is the default and its output is unchanged.  Verified on SDL's dummy and disk drivers only, not on real multichannel hardware. |
 | Underwater audio filter | ✅ | `snd_waterfx` — IIR low-pass on the paint buffer. Note: Ironwail also has `snd_waterfx` (`snd_dma.c`) — this is NOT a Hexenwail exclusive. Both implementations are independently convergent. |
 | Sound filter quality | ✅ | **➖ → ✅ on 2026-11-25:** shipped in `feat(sound): add snd_filterquality resampler ladder (#44)` and never moved here.  `snd_filterquality` (default 5, archived, range-checked 1-5 in `snd_dma.c`) picks the tap count of `snd_resample 1`'s polyphase sinc on Ironwail's 1..5 ladder (`SND_FilterQuality`, `snd_mem.c`).  The filter runs where our pipeline resamples, at load, rather than at paint time as upstream's does; the knob and its ladder are the same. |
 | Output mix rate (`snd_mixspeed`) | ✅ | **Reconciled 2026-10-17 (GitHub #272): ❌ → ✅.** Landed in `feat(sound): port snd_mixspeed, with the -mixspeed switch that makes it usable` (`snd_dma.c`, unarchived as upstream). The text below is the pre-port gap description.  **Added 2026-08-31.**  `cvar_t snd_mixspeed = {"snd_mixspeed", "44100", CVAR_NONE};` (`snd_dma.c`) — no output mix rate control exists here.  Keep it unarchived as upstream does, so a bad value cannot be persisted into a config and lock someone out of audio.  uhexen2-a5nn.18.  **Note the contrast with the row above:** the same inventory diff flagged both `snd_filterquality` and `snd_mixspeed` as absent names, and only one of them is an absent *capability*.  The ➖ above is correct and should not be "fixed" on the strength of a name diff. |
