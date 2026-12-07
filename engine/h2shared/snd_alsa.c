@@ -139,13 +139,18 @@ static qboolean S_ALSA_Init (dma_t *dma)
 	tmp_bits = (tmp_bits == SND_PCM_FORMAT_U8) ? 8 : 16;
 
 	tmp_chan = desired_channels;
+	if (tmp_chan > 2)
+	{	/* the mmap path below is stereo/mono only (GitHub #22) */
+		Con_Printf ("ALSA: %d channel output is not supported, using stereo (try -sndsdl)\n", tmp_chan);
+		tmp_chan = 2;
+	}
 	err = hx2snd_pcm_hw_params_set_channels (pcm, hw, tmp_chan);
 	if (err < 0)
 	{
 		Con_Printf ("Problems setting channels to %s, retrying for %s\n",
-				(desired_channels == 2) ? "stereo" : "mono",
-				(desired_channels == 2) ? "mono" : "stereo");
-		tmp_chan = (desired_channels == 2) ? 1 : 2;
+				(tmp_chan == 2) ? "stereo" : "mono",
+				(tmp_chan == 2) ? "mono" : "stereo");
+		tmp_chan = (tmp_chan == 2) ? 1 : 2;
 		err = hx2snd_pcm_hw_params_set_channels (pcm, hw, tmp_chan);
 		ALSA_CHECK_ERR(err, "unable to set desired channels. %s\n", hx2snd_strerror(err));
 	}

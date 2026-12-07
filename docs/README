@@ -116,6 +116,7 @@ Command-line switches:
  -heapsize N            Memory to allocate (KB)
  -fsaa N                Anti-aliasing samples (0, 2, 4)
  -sndspeed N            Audio sample rate (22050, 44100, etc.)
+ -sndchannels N         Speaker output: 2 stereo (default), 4 quad, 6 5.1, 8 7.1
  -nocdaudio             Disable CD music
  -nomidi                Disable MIDI
  -s | -nosound          No sound

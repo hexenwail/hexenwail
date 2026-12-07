@@ -249,6 +249,34 @@ trails the player and is *exact* at `sv_physfps 20`, that is the cause. See
 [docs/MODDING_TICKRATE.md](docs/MODDING_TICKRATE.md) for the mechanism, what to
 write instead, and how to tell it apart from client-side interpolation.
 
+## Surround sound
+
+Sound is stereo unless you ask for more at startup:
+
+```
+hexenwail -sndchannels 6     # 5.1
+hexenwail -sndchannels 8     # 7.1
+hexenwail -sndchannels 4     # quad (4.0)
+```
+
+`2` is the default and plays exactly as before; `-sndmono` still wins over
+`-sndchannels`. It is a startup switch and not a cvar because the audio device
+opens before any config runs, the same reason `-mixspeed` is one.
+
+Each sound is panned between the two speakers either side of it (constant
+power, so it does not get louder or quieter as it moves around you), with the
+centre speaker taking sources straight ahead. Your own sounds and the ambient
+water and wind stay on the front pair, as stereo plays them, and so does music.
+The LFE (subwoofer) channel gets nothing of its own; a receiver with bass
+management sends it the low end of the other speakers.
+
+The console line at startup says what you got, e.g.
+`Audio: 16 bit, 5.1 surround, 44100 Hz, using SDLAudio`. If the device has
+fewer speakers than you asked for, the engine mixes for the largest layout it
+can carry and says so (`SDL audio: device has 2 channels, mixing stereo instead
+of 5.1 surround`). Surround needs the SDL audio driver, the default; `-sndalsa`
+plays stereo.
+
 ## Steam Deck
 
 Add Hexenwail to Steam, then right-click it → Properties → Controller → set the override to **Gamepad** (or "Gamepad with Joystick Trackpad"). The default Desktop layout emulates keyboard input instead of passing the controller through to SDL.

@@ -149,7 +149,7 @@ static void S_SoundInfo_f (void)
 
 	Con_Printf("Driver: %s\n", qsnd_driver->snddrv_name);
 	Con_Printf("%d bit, %s, %d Hz\n", shm->samplebits,
-			(shm->channels == 2) ? "stereo" : "mono", shm->speed);
+			SND_ChannelLayoutName (shm->channels), shm->speed);
 	Con_Printf("%5d samples\n", shm->samples);
 	Con_Printf("%5d samplepos\n", shm->samplepos);
 	Con_Printf("%5d submission_chunk\n", shm->submission_chunk);
@@ -206,6 +206,20 @@ static void S_ProcessCmdline (void)
 		tmp = atoi(com_argv[tmp + 1]);
 		if (tmp == 16 || tmp == 8)
 			desired_bits = tmp;
+	}
+
+	/* 4.0 / 5.1 / 7.1 output, GitHub #22.  A startup switch, not a cvar, for
+	   the reason -mixspeed is: the device opens before any config runs.
+	   -sndmono below still wins, being the narrower explicit request. */
+	tmp = COM_CheckParm("-sndchannels");
+	if (tmp != 0 && tmp < com_argc - 1)
+	{
+		tmp = atoi(com_argv[tmp + 1]);
+		if (SND_ValidChannelRequest (tmp))
+			desired_channels = tmp;
+		else
+			Con_Printf ("-sndchannels %d not supported (2, 4, 6 or 8), using %d\n",
+				    tmp, desired_channels);
 	}
 
 	tmp = COM_CheckParm("-sndmono");
@@ -269,7 +283,7 @@ void S_Startup (void)
 		qsnd_driver = driver;	/* set the active driver */
 		Con_Printf("Audio: %d bit, %s, %d Hz, using %s\n",
 				shm->samplebits,
-				(shm->channels == 2) ? "stereo" : "mono",
+				SND_ChannelLayoutName (shm->channels),
 				shm->speed, qsnd_driver->snddrv_name);
 	}
 }
@@ -599,6 +613,25 @@ channel_t *SND_PickChannel (int entnum, int entchannel)
 
 /*
 =================
+SND_SpatializeSurround
+
+SND_Spatialize for a 4.0 / 5.1 / 7.1 device: the same distance falloff,
+panned across the layout's speakers by azimuth (snd_pan_math.h).
+=================
+*/
+static void SND_SpatializeSurround (channel_t *ch, vec_t dist, vec_t right, vec_t forward)
+{
+	int	vols[SND_MAX_OUTPUT_CHANNELS];
+
+	SND_PanVolumes (SND_LayoutFor (shm->channels), right, forward,
+			1.0 - dist, ch->master_vol, vols);
+	ch->leftvol = vols[0];
+	ch->rightvol = vols[1];
+	memcpy (ch->extravol, vols + 2, sizeof(ch->extravol));
+}
+
+/*
+=================
 SND_Spatialize
 
 spatializes a channel
@@ -616,6 +649,8 @@ void SND_Spatialize (channel_t *ch)
 	{
 		ch->leftvol = ch->master_vol;
 		ch->rightvol = ch->master_vol;
+		/* front pair only on a surround device, as stereo plays it */
+		memset (ch->extravol, 0, sizeof(ch->extravol));
 		return;
 	}
 
@@ -623,6 +658,12 @@ void SND_Spatialize (channel_t *ch)
 	VectorSubtract(ch->origin, listener_origin, source_vec);
 	dist = VectorNormalize(source_vec) * ch->dist_mult;
 	dot = DotProduct(listener_right, source_vec);
+
+	if (shm->channels > 2)
+	{
+		SND_SpatializeSurround (ch, dist, dot, DotProduct(listener_forward, source_vec));
+		return;
+	}
 
 	if (shm->channels == 1)
 	{
@@ -1030,6 +1071,31 @@ void S_RawSamples (int samples, int rate, int width, int channels, byte *data, f
 			s_rawsamples [dst].right = (((byte *) data)[src] - 128) * intVolume;
 		}
 	}
+	else
+	{
+		/* Every caller passes mono or stereo today.  Anything else must still
+		   advance s_rawend: BGM_UpdateStream loops until it has, so writing
+		   nothing here hangs the main loop (GitHub #22 review).  Play
+		   silence and say so once. */
+		static qboolean	warned = false;
+
+		if (!warned)
+		{
+			warned = true;
+			Con_Printf ("S_RawSamples: %d channel %d-bit stream not supported, playing silence\n",
+				    channels, width * 8);
+		}
+		for (i = 0; ; i++)
+		{
+			src = i * scale;
+			if (src >= samples)
+				break;
+			dst = s_rawend & (MAX_RAW_SAMPLES - 1);
+			s_rawend++;
+			s_rawsamples [dst].left = 0;
+			s_rawsamples [dst].right = 0;
+		}
+	}
 }
 
 /*
@@ -1043,11 +1109,14 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 {
 	int			i, j;
 	int			total;
+	int			nextra;
 	channel_t	*ch;
 	channel_t	*combine;
 
 	if (!sound_started || (snd_blocked > 0))
 		return;
+
+	nextra = (shm->channels > 2) ? shm->channels - 2 : 0;
 
 	VectorCopy(origin, listener_origin);
 	VectorCopy(forward, listener_forward);
@@ -1066,7 +1135,8 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 		if (!ch->sfx)
 			continue;
 		SND_Spatialize(ch);	// respatialize channel
-		if (!ch->leftvol && !ch->rightvol)
+		if (!ch->leftvol && !ch->rightvol
+				&& !SND_AnyNonzero (ch->extravol, nextra))
 			continue;
 
 	// try to combine static sounds with a previous channel of the same
@@ -1080,6 +1150,7 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 				combine->leftvol += ch->leftvol;
 				combine->rightvol += ch->rightvol;
 				ch->leftvol = ch->rightvol = 0;
+				SND_MoveVolumes (combine->extravol, ch->extravol, nextra);
 				continue;
 			}
 		// search for one
@@ -1101,6 +1172,7 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 					combine->leftvol += ch->leftvol;
 					combine->rightvol += ch->rightvol;
 					ch->leftvol = ch->rightvol = 0;
+					SND_MoveVolumes (combine->extravol, ch->extravol, nextra);
 				}
 				continue;
 			}
@@ -1116,7 +1188,8 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 		ch = snd_channels;
 		for (i = 0; i < total_channels; i++, ch++)
 		{
-			if (ch->sfx && (ch->leftvol || ch->rightvol) )
+			if (ch->sfx && (ch->leftvol || ch->rightvol
+					|| SND_AnyNonzero (ch->extravol, nextra)) )
 			{
 			//	Con_Printf ("%3i %3i %s\n", ch->leftvol, ch->rightvol, ch->sfx->name);
 				total++;
@@ -1200,7 +1273,7 @@ static void S_Update_ (void)
 
 // mix ahead of current position
 	endtime = soundtime + (unsigned int)(_snd_mixahead.value * shm->speed);
-	samps = shm->samples >> (shm->channels - 1);
+	samps = shm->samples / shm->channels;	/* frames in the ring */
 	endtime = q_min(endtime, (unsigned int)(soundtime + samps));
 
 	S_PaintChannels (endtime);
