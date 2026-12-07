@@ -1535,6 +1535,10 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 
 	if (model_changed && model && cl.worldmodel)
 		R_AddEfrags (ent);
+	/* cl_muzzle_hw (#574): a slot first seen, or reused for another model,
+	 * holds a new entity, maybe our own shot.  Nothing with the cvar 0. */
+	if (reset && !player)
+		CL_Muzzle_NewHWEntity (entitynum);
 }
 
 static void HWCL_ClearEntity (int entitynum)
@@ -1636,6 +1640,8 @@ void HWCL_ApplyState (void)
 	cl.num_entities = highest + 1;
 	if (cl.num_entities < 1)
 		cl.num_entities = 1;
+	/* the new packet entities judged, with the whole message in */
+	CL_Muzzle_HWEntities ();
 }
 
 float HWCL_LerpPoint (void)
