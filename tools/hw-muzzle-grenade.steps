@@ -1,0 +1,46 @@
+# hw-muzzle-grenade.steps -- cl_muzzle_hw (#574) live for a packet-entity
+# shot, for tools/hw-drive.sh: the Assassin's grenade (assgren.mdl, a plain
+# bouncing entity).  The companion of hw-muzzle.steps; pass the class as a
+# client argument:
+#
+#   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-grenade.steps ./tools/hw-drive.sh /tmp/out-hwg +_cl_playerclass 4
+#
+# With cl_muzzle_hw 1 and cl_muzzle_debug 1, a grenade tap must log a
+# "cl_muzzle: hw ent N type 770" line naming models/v_assgr.mdl and one
+# "cl_muzzle: ent N accept" line naming models/assgren.mdl; the throw comes
+# on the release, frame throw10 (assgren.hc, grenade_throw).  Then `j` turns
+# cl_muzzle_hw off, and the same tap must log no cl_muzzle line after
+# "hw-muzzle: cl_muzzle_hw 0 from here".
+#
+# The warhammer throw, the tomed scarab ball and the tomed raven staff's
+# missile need a Tome of Power, which HexenWorld's artifact cheat does not
+# give (artifact.hc, Artifact_Cheat), so they are not reached from here.
+#
+# impulse 9 is the weapons cheat; impulse 3 is the Assassin's grenades.  The
+# first step puts away the console the signon left down (see
+# hw-muzzle.steps).
+console
+cmd echo hw-muzzle: in phase
+cmd alias tapfire "+attack; wait; wait; wait; -attack"
+cmd alias hwoff "echo hw-muzzle: cl_muzzle_hw 0 from here; cl_muzzle_hw 0"
+cmd bind f tapfire
+cmd bind j hwoff
+cmd cl_muzzle_debug 1
+cmd cl_muzzle_hw 1
+cmd impulse 9
+sleep 1
+cmd impulse 3
+sleep 2
+shot 01-grenade-ready
+key f
+shotf 02-grenade-a
+shotf 03-grenade-b
+sleep 3
+key f
+shotf 04-grenade-2a
+sleep 3
+key j
+key f
+shotf 05-grenade-off
+sleep 3

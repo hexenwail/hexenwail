@@ -356,21 +356,25 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
  * first position near our eye, and one shot per attack for a weapon that
  * fires once per attack.
  *
- * Covered so far: the flyers HexenWorld draws as client effects (bone
- * shards, bone ball, crossbow bolts, scarab drill), the single-missile
- * temp-entity flyers (cl_hw_tent_fx.inc: axe blade and its tail, vorpal
- * shot, purifier fireball, ice shard, meteor, mega meteor, acid orb, acid
- * blob, lightning ball, blood rain), and the pooled flyers
- * (cl_hw_projectiles.inc: the magic missile and its tomed volley, the
- * blizzard ball, the raven staff's shot and the shots it splits into).
- * Not yet: the packet entities (warhammer, grenade, tomed scarab, the tomed
- * raven staff's birdmsl2), and never: the tomed raven staff's ravens
- * (svc_nails group 0), which burst from that missile half a second out
- * (ravenstf.hc, ravenmissile_explode), not from the gun, and the streams
- * and beams, which leave nothing to slide (sunstaff, cube beam, chain
- * lightning, TE_FIREWALL, TE_POWERFLAME).  CE_HW_SCARABCHAIN is no shot at
- * all: the HexenWorld gamecode starts it at a hooked victim (setstaff.hc,
- * Hook), never at the gun.
+ * Covered: the flyers HexenWorld draws as client effects (bone shards, bone
+ * ball, crossbow bolts, scarab drill), the single-missile temp-entity
+ * flyers (cl_hw_tent_fx.inc: axe blade and its tail, vorpal shot, purifier
+ * fireball, ice shard, meteor, mega meteor, acid orb, acid blob, lightning
+ * ball, blood rain), the pooled flyers (cl_hw_projectiles.inc: the magic
+ * missile and its tomed volley, the blizzard ball, the raven staff's shot
+ * and the shots it splits into), and the packet entities (the tomed
+ * warhammer throw, the assassin's grenade and its tomed big one, the tomed
+ * scarab staff's ball and its wings, the tomed raven staff's birdmsl2).
+ *
+ * Never: the tomed raven staff's ravens (svc_nails group 0), which burst
+ * from that missile half a second out (ravenstf.hc, ravenmissile_explode),
+ * not from the gun; the streams and beams, which leave nothing to slide
+ * (sunstaff, cube beam, chain lightning, TE_FIREWALL, TE_POWERFLAME); and
+ * CE_HW_SCARABCHAIN, no shot at all: the HexenWorld gamecode starts it at a
+ * hooked victim (setstaff.hc, Hook), never at the gun.  Nor a packet-entity
+ * shot first seen behind the eye: the warhammer spawns 2 forward of a point
+ * 6 below it (warhamer.hc, ThrowHammer; client.hc proj_ofs), so thrown more
+ * than about 20 degrees up it is judged behind and drawn as stock.
  */
 
 /* effects.h's numbers, which cl_muzzle.c asserts equal; this header has no
@@ -765,18 +769,64 @@ static inline int MZ_HW_PoolOffsetTooLong (const float offset[3], const float ey
 	       along < -(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET);
 }
 
+/*
+ * The packet entities: shots hwsv sends as ordinary entities, each with a
+ * number of its own for its whole flight (sv_ents.c, SV_WritePacketEntities;
+ * only ball.mdl, ravproj.mdl and vindsht1.mdl go to the pools).  A kind is
+ * read off the model, which in the HexenWorld gamecode only these shots use
+ * (gamecode/hc/hw: warhamer.hc ThrowHammer, assgren.hc ThrowMiniGrenade and
+ * ThrowMultiGrenade, ravenstf.hc launch_superraven, setstaff.hc
+ * TheOldBallAndChain).  The scarab's wings are an entity of their own on
+ * the ball's movechain, a few units off it: they slide with the ball when
+ * it slides (MZ_HW_EntAttaches) and never on their own.
+ *
+ * hwsv runs physics before it reads our command (sv_main.c, SV_Frame), so a
+ * packet-entity shot is first seen where the gamecode spawned it, or up to
+ * sv_maxtic of flight on when the message waited: the 1000 u/s cooked
+ * grenade 100 units out.  It is judged off the view axis, as a pooled
+ * flyer is (MZ_HW_OffAxis): each of these leaves along the view, but for
+ * the grenade's 8 to the right and its 200 u/s up (20 more in 0.1 s), and
+ * the scarab ball's veer.
+ */
+#define MZ_HW_ENT(k)		(768 + (k))
+#define MZ_ENT_HAMMER		MZ_HW_ENT (1)
+#define MZ_ENT_GRENADE		MZ_HW_ENT (2)
+#define MZ_ENT_SUPERRAVEN	MZ_HW_ENT (3)
+#define MZ_ENT_SCARAB		MZ_HW_ENT (4)
+#define MZ_ENT_SCARABWINGS	MZ_HW_ENT (5)
+
+/* The kind of packet entity drawn with this model, or 0 for none. */
+static inline int MZ_HW_EntKind (const char *model)
+{
+	if (!model)
+		return 0;
+	if (!strcmp (model, "models/hamthrow.mdl"))
+		return MZ_ENT_HAMMER;
+	if (!strcmp (model, "models/assgren.mdl"))
+		return MZ_ENT_GRENADE;
+	if (!strcmp (model, "models/birdmsl2.mdl"))
+		return MZ_ENT_SUPERRAVEN;
+	if (!strcmp (model, "models/scrbpbdy.mdl"))
+		return MZ_ENT_SCARAB;
+	if (!strcmp (model, "models/scrbpwng.mdl"))
+		return MZ_ENT_SCARABWINGS;
+	return 0;
+}
+
 /* Longest round trip the attack window stretches for.  A ping above this is
  * a stall or a spike, and a shot that late reads as an echo, not our press. */
 #define MZ_HW_MAX_RTT		0.5
 /* Weight of a new round-trip sample in the running estimate. */
 #define MZ_HW_RTT_GAIN		0.125
 
-/* The view model that fires this effect, temp entity or pooled flyer, or
- * NULL for one no gun fires (HexenWorld's gamecode: hw/boner.hc,
- * crossbow.hc, setstaff.hc; axe.hc, vorpal.hc and purifier.hc tomed;
- * icemace.hc, meteor.hc; bldrain.hc, acidorb.hc, lightwp.hc; magicmis.hc,
- * icemace.hc tomed (FireBlizzard), ravenstf.hc (launch_set); the ravens,
- * MZ_NAIL_RAVEN, leave from a missile half a second out). */
+/* The view model that fires this effect, temp entity, pooled flyer or
+ * packet entity, or NULL for one no gun fires (HexenWorld's gamecode:
+ * hw/boner.hc, crossbow.hc, setstaff.hc; axe.hc, vorpal.hc and purifier.hc
+ * tomed; icemace.hc, meteor.hc; bldrain.hc, acidorb.hc, lightwp.hc;
+ * magicmis.hc, icemace.hc tomed (FireBlizzard), ravenstf.hc (launch_set);
+ * warhamer.hc tomed (warhammer_throw), assgren.hc, ravenstf.hc and
+ * setstaff.hc tomed.  The ravens, MZ_NAIL_RAVEN, leave from a missile half a
+ * second out; the scarab's wings ride their ball). */
 static inline const char *MZ_HW_EffectGun (int efftype)
 {
 	switch (efftype)
@@ -812,6 +862,14 @@ static inline const char *MZ_HW_EffectGun (int efftype)
 		return "models/icestaff.mdl";
 	case MZ_NAIL_RAVENSHOT:
 		return "models/ravenstf.mdl";
+	case MZ_ENT_HAMMER:
+		return "models/warhamer.mdl";
+	case MZ_ENT_GRENADE:
+		return "models/v_assgr.mdl";
+	case MZ_ENT_SUPERRAVEN:
+		return "models/ravenstf.mdl";
+	case MZ_ENT_SCARAB:
+		return "models/scarabst.mdl";
 	}
 	return 0;
 }
@@ -849,6 +907,19 @@ static inline int MZ_HW_PoolJoins (int efftype, double time, const float org[3],
 				   int lasttype, double lasttime, const float lastorg[3])
 {
 	return MZ_HW_JoinsWithin (efftype, time, org, lasttype, lasttime, lastorg, MZ_HW_POOL_GROUP);
+}
+
+/* Does a new packet entity of kind `kind`, first seen at org in the message
+ * of time `time`, ride the slide of a shot of kind parentkind first seen at
+ * parentorg in the message of parenttime?  The scarab's wings do, on their
+ * ball, set 5 above it and 3 back (setstaff.hc, TheOldBallAndChain); another
+ * player's ball stands at least a body away. */
+static inline int MZ_HW_EntAttaches (int kind, double time, const float org[3],
+				     int parentkind, double parenttime, const float parentorg[3])
+{
+	return kind == MZ_ENT_SCARABWINGS && parentkind == MZ_ENT_SCARAB &&
+	       MZ_HW_JoinsWithin (parentkind, time, org, parentkind, parenttime, parentorg,
+				  MZ_HW_GROUP_RANGE);
 }
 
 /* The gun in view fires this effect. */
@@ -1077,8 +1148,9 @@ typedef struct
 	int	follower;	/* a volley's later bolt */
 	int	lead_accepted;	/* ... whose first bolt was taken */
 	double	rtt;		/* the round trip; <= 0 unknown */
-	int	pooled;		/* a pooled flyer: eye_dist is MZ_HW_OffAxis, and
-				 * other_dist to its path from beside the eye */
+	int	pooled;		/* a pooled flyer or a packet entity: eye_dist is
+				 * MZ_HW_OffAxis, and other_dist to its path from
+				 * beside the eye */
 } mz_candidate_t;
 
 typedef enum

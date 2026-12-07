@@ -54,6 +54,8 @@ typedef struct
 } mz_hwpooled_t;
 void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count);
 void CL_Muzzle_HWPoolSlide (int entry, entity_t *ent);
+void CL_Muzzle_NewHWEntity (int num);
+void CL_Muzzle_HWEntities (void);
 /* CL_UpdateEffects: where ent's trail or particles go while it slides
  * (from and to are rewritten); 0 as given, 1 moved, -1 skip this frame. */
 int CL_Muzzle_EffectTrail (const entity_t *ent, vec3_t from, vec3_t to);
