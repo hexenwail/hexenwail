@@ -227,7 +227,7 @@ such as the spellbook's hand flash, therefore appears one tick late and is
 never drawn off its place. A new shot that leaves one of your sliding shots in
 flight, like the raven staff's split ravens, carries on that shot's slide.
 
-In HexenWorld it also needs `cl_muzzle_hw 1`. The default is `0`, which leaves
+In HexenWorld it also needs `cl_muzzle_hw 1` (**Options → Game → HW Shots From**). The default is `0`, which leaves
 HexenWorld drawing every shot as stock. It covers the Necromancer's bone
 shards and tomed bone ball; the Assassin's crossbow bolts (every bolt of the
 volley), scarab staff drill, tomed scarab ball (its wings slide with it) and

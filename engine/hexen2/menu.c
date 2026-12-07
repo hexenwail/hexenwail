@@ -5049,6 +5049,7 @@ enum
 	GAME_VIEWROLL,
 	GAME_GUNKICK,
 	GAME_MUZZLE,
+	GAME_MUZZLE_HW,
 	GAME_ANIMSMOOTH,
 	GAME_LERPVIEWMDL,
 	GAME_UIPREVIEW,
@@ -5081,6 +5082,7 @@ static const char *game_labels[GAME_ITEMS] = {
 	 * Issue #280. */
 	"Screen Shake  :",	/* GAME_GUNKICK */
 	"Shots From    :",	/* GAME_MUZZLE */
+	"HW Shots From :",	/* GAME_MUZZLE_HW */
 	"Anim Smoothing:",	/* GAME_ANIMSMOOTH */
 	"Smooth Weapon :",	/* GAME_LERPVIEWMDL */
 	"Live Preview  :",	/* GAME_UIPREVIEW */
@@ -5217,6 +5219,9 @@ static void M_Game_AdjustSliders (int dir)
 	case GAME_MUZZLE:
 		Cvar_SetValue ("cl_muzzle", !Cvar_VariableValue("cl_muzzle"));
 		break;
+	case GAME_MUZZLE_HW:
+		Cvar_SetValue ("cl_muzzle_hw", !Cvar_VariableValue("cl_muzzle_hw"));
+		break;
 	case GAME_ANIMSMOOTH:
 		Cvar_SetValue ("r_lerpmodels", !Cvar_VariableValue("r_lerpmodels"));
 		break;
@@ -5301,6 +5306,7 @@ static const char *M_Game_Note (int row)
 	switch (row)
 	{
 	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
+	case GAME_MUZZLE_HW:	return "Own HW shots: looks only, hits vanilla";	/* cl_muzzle_hw */
 	default:		return NULL;
 	}
 }
@@ -5422,6 +5428,13 @@ static void M_Game_Draw (void)
 		M_Print (76, 92 + 8*GAME_MUZZLE, game_labels[GAME_MUZZLE]);
 		M_Print (220, 92 + 8*GAME_MUZZLE,
 			Cvar_VariableValue("cl_muzzle") ? "weapon" : "eye");
+	}
+
+	if (!M_Game_IsSkip(GAME_MUZZLE_HW))
+	{
+		M_Print (76, 92 + 8*GAME_MUZZLE_HW, game_labels[GAME_MUZZLE_HW]);
+		M_Print (220, 92 + 8*GAME_MUZZLE_HW,
+			Cvar_VariableValue("cl_muzzle_hw") ? "weapon" : "eye");
 	}
 
 	if (!M_Game_IsSkip(GAME_ANIMSMOOTH))
