@@ -231,9 +231,11 @@ In HexenWorld it also needs `cl_muzzle_hw 1`. The default is `0`, which leaves
 HexenWorld drawing every shot as stock. So far it covers the Necromancer's bone
 shards and tomed bone ball; the Assassin's crossbow bolts (every bolt of the
 volley) and scarab staff drill; the Paladin's axe blades and, tomed, the vorpal
-sword's shot and the purifier's fireball; the Crusader's ice mace shards and
-meteor staff meteors (tomed too); and the Demoness's blood rain, acid orb (and
-tomed blob) and lightning ball.
+sword's shot and the purifier's fireball; the Crusader's ice mace shards (and
+tomed blizzard ball) and meteor staff meteors (tomed too); the Necromancer's
+magic missile (and its tomed volley of three) and raven staff shot, whose
+shots split in flight carry on its slide; and the Demoness's blood rain, acid
+orb (and tomed blob) and lightning ball.
 A HexenWorld server never says whose a shot is, so a shot counts as yours when
 the weapon in your hands is the one that fires it, it first appears within 48
 units in front of your eye and nearer your eye than anything else, and it
@@ -245,11 +247,20 @@ again and each of its shots is, and a crossbow volley slides all its bolts.
 The bone shards spell sprays several shards per press, and each slides. The
 other weapons fire once per attack too: the tomed axe's two blades and the blood
 rain's three tomed drops slide together, and the server sending a flying shot
-again on its way (it does, every 0.2 or 0.3 seconds) does not restart it. Every
-other HexenWorld shot (the magic missile, the blizzard ball, the ravens, the
-warhammer, the grenade, the tomed scarab) is drawn as stock for now (#574), and
-the beams and streams (the sunstaff, the cube's beam, chain lightning, the
-flame orb's fire wall and power flame) have nothing to slide. The
+again on its way (it does, every 0.2 or 0.3 seconds) does not restart it.
+The magic missile, blizzard ball and raven staff shot reach the client as
+bare positions, already a server tick or two out (up to about 200 units), so
+they count as yours when they lie within 32 units of your line of sight
+rather than 48 of your eye, with nobody standing on the way out to them, and
+they leave the gun a little faster for the slide. Each is followed from one
+server update to the next by position and heading; if it turns out not to be
+flying out along your view, or another shot's missile comes close enough
+that the two could be mixed up, it goes back to its real place. Every other
+HexenWorld shot (the warhammer, the grenade, the tomed scarab, the tomed raven
+staff's missile) is drawn as stock for now (#574); the tomed raven staff's
+ravens burst from that missile half a second out, not from the gun, so they
+never slide; and the beams and streams (the sunstaff, the cube's beam, chain
+lightning, the flame orb's fire wall and power flame) have nothing to slide. The
 shot you see is where the server fired it, one round trip ago, so moving fast
 on a high ping can put it more than 40 units from the muzzle, and then it is
 not moved.
