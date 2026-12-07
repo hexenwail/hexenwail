@@ -1,0 +1,52 @@
+# hw-muzzle-crusader.steps -- cl_muzzle_hw (#574) live for the temp-entity
+# flyers, for tools/hw-drive.sh: the Crusader's ice mace shard (TE_ICESHOT,
+# two models) and meteor (TE_METEOR).  The companion of hw-muzzle.steps;
+# pass the class as a client argument:
+#
+#   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-crusader.steps ./tools/hw-drive.sh /tmp/out-hwc +_cl_playerclass 2
+#
+# With cl_muzzle_hw 1 and cl_muzzle_debug 1, an ice mace tap must log a
+# "cl_muzzle: hw tent N type 329" line naming models/icestaff.mdl and two
+# "cl_muzzle: tent N accept" lines, the shard and its glow (the second with
+# "follower 1"); a meteor tap one accept after a "type 330" line naming
+# models/meteor.mdl.  The server sends each flyer again every 0.3 s of its
+# flight; those land far from the eye ("too far from the eye") or, near it,
+# "this attack already slid a shot", and never slide.  Then `j` turns
+# cl_muzzle_hw off, and the same ice mace tap must log no cl_muzzle line
+# after "hw-muzzle: cl_muzzle_hw 0 from here".
+#
+# HexenWorld's artifact cheat gives no Tome of Power (artifact.hc,
+# Artifact_Cheat), so the tomed flyers are not reached from here.
+#
+# impulse 9 is the weapons cheat; impulse 2 is the ice mace, impulse 3 the
+# meteor staff.  The first step puts away the console the signon left down
+# (see hw-muzzle.steps).
+console
+cmd echo hw-muzzle: in phase
+cmd alias tapfire "+attack; wait; wait; wait; -attack"
+cmd alias hwoff "echo hw-muzzle: cl_muzzle_hw 0 from here; cl_muzzle_hw 0"
+cmd bind f tapfire
+cmd bind j hwoff
+cmd cl_muzzle_debug 1
+cmd cl_muzzle_hw 1
+cmd impulse 9
+sleep 1
+cmd impulse 2
+sleep 2
+shot 01-icemace-ready
+key f
+shotf 02-ice-a
+sleep 3
+cmd impulse 3
+sleep 2
+shot 03-meteor-ready
+key f
+shotf 04-meteor-a
+sleep 3
+key j
+cmd impulse 2
+sleep 2
+key f
+shotf 05-ice-off
+sleep 3

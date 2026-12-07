@@ -228,9 +228,12 @@ never drawn off its place. A new shot that leaves one of your sliding shots in
 flight, like the raven staff's split ravens, carries on that shot's slide.
 
 In HexenWorld it also needs `cl_muzzle_hw 1`. The default is `0`, which leaves
-HexenWorld drawing every shot as stock. So far it covers the shots HexenWorld
-draws as client effects: the Necromancer's bone shards and tomed bone ball, and
-the Assassin's crossbow bolts (every bolt of the volley) and scarab staff drill.
+HexenWorld drawing every shot as stock. So far it covers the Necromancer's bone
+shards and tomed bone ball; the Assassin's crossbow bolts (every bolt of the
+volley) and scarab staff drill; the Paladin's axe blades and, tomed, the vorpal
+sword's shot and the purifier's fireball; the Crusader's ice mace shards and
+meteor staff meteors (tomed too); and the Demoness's blood rain, acid orb (and
+tomed blob) and lightning ball.
 A HexenWorld server never says whose a shot is, so a shot counts as yours when
 the weapon in your hands is the one that fires it, it first appears within 48
 units in front of your eye and nearer your eye than anything else, and it
@@ -239,9 +242,14 @@ trip is measured on the connection and counted up to 0.5 seconds). The
 crossbow, the scarab staff and the tomed bone ball fire once per attack, so a
 second such shot off the same tap is not taken as yours; a held button fires
 again and each of its shots is, and a crossbow volley slides all its bolts.
-The bone shards spell sprays several shards per press, and each slides. Every other HexenWorld shot (the
-Paladin's, the Crusader's and the Demoness's weapons, the magic missile, the
-ravens, the grenade, the tomed scarab) is drawn as stock for now (#574). The
+The bone shards spell sprays several shards per press, and each slides. The
+other weapons fire once per attack too: the tomed axe's two blades and the blood
+rain's three tomed drops slide together, and the server sending a flying shot
+again on its way (it does, every 0.2 or 0.3 seconds) does not restart it. Every
+other HexenWorld shot (the magic missile, the blizzard ball, the ravens, the
+warhammer, the grenade, the tomed scarab) is drawn as stock for now (#574), and
+the beams and streams (the sunstaff, the cube's beam, chain lightning, the
+flame orb's fire wall and power flame) have nothing to slide. The
 shot you see is where the server fired it, one round trip ago, so moving fast
 on a high ping can put it more than 40 units from the muzzle, and then it is
 not moved.

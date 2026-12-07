@@ -378,6 +378,17 @@ static hwcl_explosion_t *HWCL_PlaceExplosion (const hwcl_explosion_t *t,
 	return ex;
 }
 
+/* cl_muzzle_hw (#574): ex, just filled in, is a flyer that may be the shot
+ * our own gun fired; cl_muzzle.c judges it and may draw it from the gun.
+ * Nothing happens with the cvar 0. */
+static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
+{
+	int	slot = (int)(ex - hwcl_explosions);
+
+	CL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],
+			&hwcl_explosion_ents[slot], ex->origin, ex->velocity);
+}
+
 /* FindState, range-checked.  Entity 0 is the world, which is never in a
  * packet, so the original never found it either. */
 static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
@@ -2425,6 +2436,7 @@ static void HWCL_TEntEffect (int type)
 			VectorCopy (vel, ex->velocity);
 			ex->frameFunc = HWCL_UpdateBloodRain;
 			ex->exflags |= HWEX_COLLIDE;
+			HWCL_TEntMuzzle (type, ex);
 		}
 		return;
 	}
@@ -2472,6 +2484,7 @@ static void HWCL_TEntEffect (int type)
 				ex->angles[1] = travelAng*360/6.28;
 				VectorCopy (vel, ex->velocity);
 				ex->exflags |= HWEX_COLLIDE;
+				HWCL_TEntMuzzle (type, ex);
 			}
 			ex = HWCL_NewExplosion (HWM_AXTAIL);
 			if (ex)
@@ -2487,6 +2500,7 @@ static void HWCL_TEntEffect (int type)
 				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
 				ex->abslight = 128;
 				ex->skin = 0;
+				HWCL_TEntMuzzle (type, ex);
 			}
 			return;
 
@@ -2508,6 +2522,7 @@ static void HWCL_TEntEffect (int type)
 			ex->avel[0] = 425;
 			ex->avel[1] = 425;
 			ex->avel[2] = 425;
+			HWCL_TEntMuzzle (type, ex);
 
 			ex2 = ex;
 			ex = HWCL_NewExplosion (HWM_ICESHOT2);
@@ -2524,6 +2539,7 @@ static void HWCL_TEntEffect (int type)
 			ex->abslight = 128;
 			ex->exflags = HWEX_ROTATE;
 			VectorCopy (ex2->avel, ex->avel);
+			HWCL_TEntMuzzle (type, ex);
 			return;
 
 		default:
@@ -2583,6 +2599,7 @@ static void HWCL_TEntEffect (int type)
 			ex->scale = 230;
 			break;
 		}
+		HWCL_TEntMuzzle (type, ex);
 		return;
 	}
 
@@ -2619,6 +2636,7 @@ static void HWCL_TEntEffect (int type)
 		ex->angles[1] = travelAng*360/6.28;
 		VectorCopy (vel, ex->velocity);
 		ex->exflags |= HWEX_COLLIDE;
+		HWCL_TEntMuzzle (type, ex);
 		return;
 	}
 
@@ -2742,6 +2760,8 @@ void HWCL_UpdateTempEntities (void)
 	unsigned int	gen;
 	hwcl_explosion_t	*ex;
 	entity_t	*ent;
+	qboolean	slid;
+	vec3_t	real, drawn;
 
 	if (!cl.worldmodel)
 		return;
@@ -2786,8 +2806,18 @@ void HWCL_UpdateTempEntities (void)
 			continue;
 
 		gen = hwcl_explosion_gen[i];
+		/* cl_muzzle_hw (#574): a shot of ours sliding from the gun is
+		 * drawn, and thinks (its trail, what it drops), where it is drawn;
+		 * the real origin goes back before anything else can see it. */
+		slid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],
+				ex->origin, ex->oldorg, real);
 		if (ex->frameFunc)
 			ex->frameFunc (ex);
+		if (slid && hwcl_explosion_gen[i] == gen)
+		{
+			VectorCopy (ex->origin, drawn);
+			VectorCopy (real, ex->origin);
+		}
 
 		/* The frame func may have delayed or removed it -- or, with the
 		 * pool full, allocated this very slot for something new, which
@@ -2811,11 +2841,13 @@ void HWCL_UpdateTempEntities (void)
 		/* The one place an explosion entity is written.  Cleared on
 		 * this explosion's first draw, so nothing (alias lerp state
 		 * included) carries over from the slot's previous tenant;
-		 * after that every field is refilled each frame. */
+		 * after that every field is refilled each frame.  cl_muzzle_hw
+		 * writes only the origin: before this, and again once the gun is
+		 * placed (CL_Muzzle_ViewReady), never the model. */
 		ent = &hwcl_explosion_ents[i];
 		if (!ex->drawn)
 			memset (ent, 0, sizeof(*ent));
-		VectorCopy (ex->origin, ent->origin);
+		VectorCopy (slid ? drawn : ex->origin, ent->origin);
 		VectorCopy (ex->angles, ent->angles);
 		ent->model = ex->model;
 		ent->frame = f;

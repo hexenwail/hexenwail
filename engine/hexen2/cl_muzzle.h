@@ -30,6 +30,17 @@ void CL_Muzzle_NewHWEffect (int idx);
 void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent);
 void CL_Muzzle_HWSent (int sequence);
 void CL_Muzzle_HWAck (int ack);
+/* HWCL_TEntEffect: a temp-entity flyer of TE type `type` was made in
+ * explosion slot `slot` (allocation gen), drawn with ent, at origin, flying
+ * at velocity.  HWCL_UpdateTempEntities, once it has moved that explosion to
+ * origin (its real position) from oldorg: while it slides, origin and oldorg
+ * become where it is drawn now and was drawn last frame, for its think's
+ * trail and the entity, the real origin is left in real for the caller to
+ * put back after the think, and the return is true. */
+void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
+			  const vec3_t origin, const vec3_t velocity);
+qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent,
+				vec3_t origin, vec3_t oldorg, vec3_t real);
 /* CL_UpdateEffects: where ent's trail or particles go while it slides
  * (from and to are rewritten); 0 as given, 1 moved, -1 skip this frame. */
 int CL_Muzzle_EffectTrail (const entity_t *ent, vec3_t from, vec3_t to);
