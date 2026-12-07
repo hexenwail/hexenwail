@@ -228,14 +228,16 @@ never drawn off its place. A new shot that leaves one of your sliding shots in
 flight, like the raven staff's split ravens, carries on that shot's slide.
 
 In HexenWorld it also needs `cl_muzzle_hw 1`. The default is `0`, which leaves
-HexenWorld drawing every shot as stock. So far it covers the Necromancer's bone
+HexenWorld drawing every shot as stock. It covers the Necromancer's bone
 shards and tomed bone ball; the Assassin's crossbow bolts (every bolt of the
-volley) and scarab staff drill; the Paladin's axe blades and, tomed, the vorpal
-sword's shot and the purifier's fireball; the Crusader's ice mace shards (and
-tomed blizzard ball) and meteor staff meteors (tomed too); the Necromancer's
-magic missile (and its tomed volley of three) and raven staff shot, whose
-shots split in flight carry on its slide; and the Demoness's blood rain, acid
-orb (and tomed blob) and lightning ball.
+volley), scarab staff drill, tomed scarab ball (its wings slide with it) and
+grenades (the tomed big one too); the Paladin's axe blades and, tomed, the
+vorpal sword's shot and the purifier's fireball; the Crusader's ice mace shards
+(and tomed blizzard ball), meteor staff meteors (tomed too) and tomed
+warhammer throw; the Necromancer's magic missile (and its tomed volley of
+three), raven staff shot, whose shots split in flight carry on its slide, and
+tomed raven staff missile; and the Demoness's blood rain, acid orb (and tomed
+blob) and lightning ball.
 A HexenWorld server never says whose a shot is, so a shot counts as yours when
 the weapon in your hands is the one that fires it, it first appears within 48
 units in front of your eye and nearer your eye than anything else, and it
@@ -255,9 +257,13 @@ rather than 48 of your eye, with nobody standing on the way out to them, and
 they leave the gun a little faster for the slide. Each is followed from one
 server update to the next by position and heading; if it turns out not to be
 flying out along your view, or another shot's missile comes close enough
-that the two could be mixed up, it goes back to its real place. Every other
-HexenWorld shot (the warhammer, the grenade, the tomed scarab, the tomed raven
-staff's missile) is drawn as stock for now (#574); the tomed raven staff's
+that the two could be mixed up, it goes back to its real place. The warhammer,
+the grenades, the tomed scarab ball and the tomed raven staff's missile come as
+ordinary entities, first seen where the server spawned them or a tick on, and
+are judged the same way, off your line of sight; once one has moved, if it is
+not flying out along your view, it goes back to its real place. A warhammer
+thrown more than about 20 degrees upward spawns behind your eye and is drawn
+as stock. The tomed raven staff's
 ravens burst from that missile half a second out, not from the gun, so they
 never slide; and the beams and streams (the sunstaff, the cube's beam, chain
 lightning, the flame orb's fire wall and power flame) have nothing to slide. The
