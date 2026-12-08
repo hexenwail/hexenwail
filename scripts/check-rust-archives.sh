@@ -155,14 +155,13 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     # Slice H3 likewise: the connectionless packet entry points, static in
-    # hwsv's sv_main.c before, and the rcon_password cvar; SVC_DirectConnect,
-    # which they call, stays hwsv's own C and no archive defines it.
-    for sym in SV_ConnectionlessPacket SV_CheckLog rcon_password; do
+    # hwsv's sv_main.c before, and the rcon_password cvar; and slice H4b's
+    # SVC_DirectConnect, which SV_ConnectionlessPacket calls and hwsv's own C
+    # defined until then.
+    for sym in SV_ConnectionlessPacket SV_CheckLog rcon_password SVC_DirectConnect; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
-    check_count "$archive" SVC_DirectConnect 0
-    check_count "$binary" SVC_DirectConnect "$hwents"
     # Slice H4a likewise: the frame helpers, static in hwsv's sv_main.c
     # before, and the four cvars.  SV_DropClient is the hwsv archive's alone,
     # but every binary has one: Hexen II's host.c defines its own (another

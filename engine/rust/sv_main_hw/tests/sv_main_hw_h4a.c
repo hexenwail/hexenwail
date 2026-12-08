@@ -3,8 +3,9 @@
  * frame helpers around it, moved verbatim out of
  * engine/hexenworld/server/sv_main.c: the timeout, zombietime, password and
  * spectator_password cvars, SV_DropClient, SV_CheckTimeouts,
- * SV_GetConsoleCommands and SV_CheckVars.  SVC_DirectConnect, SV_ReadPackets
- * and SV_Frame, which sit among them, stay in sv_main.c and are not here.
+ * SV_GetConsoleCommands and SV_CheckVars.  SVC_DirectConnect (slice H4b,
+ * sv_main_hw_h4b.c), SV_ReadPackets and SV_Frame, which sit among them, are
+ * not here.
  * The differential harness beside this file includes it; no engine target
  * compiles it.  The engine's implementation is engine/rust/src/sv_main_hw.rs
  * (#469 slice H4a).

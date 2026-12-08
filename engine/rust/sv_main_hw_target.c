@@ -31,6 +31,10 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (sizebuf_t), sizeof (svs.log_buf[0]),
 	C(netchan.message), C(netchan.last_received), C(download),
 	V(frags), V(puzzle_inv1),
+	C(netchan), C(netchan.remote_address), C(protocol),
+	C(datagram), C(datagram_buf), sizeof (((client_t *) 0)->datagram_buf),
+	C(whensaid), C(whensaidhead), C(lockedtill),
+	C(spawn_parms), sizeof (netadr_t),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
@@ -40,8 +44,16 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	cs_connected, _PRINT_DEVEL, RD_PACKET, src_command,
 	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
 	cs_free, cs_zombie, svc_disconnect, PRINT_HIGH,
-	CVAR_CHANGED, MAX_SERVERINFO_STRING
+	CVAR_CHANGED, MAX_SERVERINFO_STRING,
+	S2C_CONNECTION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
+	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
+	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0])
 };
+
+/* sv_main.c's: sv_protocol was static there until slice H4b, and no
+ * header declares either */
+extern int	sv_protocol;
+extern cvar_t	maxspectators;
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
 double SvMainHw_Realtime (void)		{ return realtime; }
@@ -61,3 +73,9 @@ sizebuf_t *SvMainHw_ReliableDatagram (void)	{ return &sv.reliable_datagram; }
 int *SvMainHw_GlobalSelf (void)		{ return sv_globals.self; }
 int SvMainHw_ClientDisconnect (void)	{ return *sv_globals.ClientDisconnect; }
 int SvMainHw_SpectatorDisconnect (void)	{ return SpectatorDisconnect; }
+int SvMainHw_Protocol (void)		{ return sv_protocol; }
+int SvMainHw_HighChars (void)		{ return sv_highchars.integer; }
+cvar_t *SvMainHw_MaxClients (void)	{ return &maxclients; }
+cvar_t *SvMainHw_MaxSpectators (void)	{ return &maxspectators; }
+int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
+float *SvMainHw_Parms (void)		{ return sv_globals.parm; }

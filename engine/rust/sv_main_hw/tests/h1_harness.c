@@ -83,6 +83,11 @@ sizebuf_t	net_message;
 FILE		*sv_fraglogfile;
 /* and SpectatorDisconnect, which it reads for slice H4a */
 func_t		SpectatorDisconnect;
+/* and sv_protocol, maxclients and maxspectators, which it reads for slice
+ * H4b */
+int		sv_protocol;
+cvar_t		maxclients = {"maxclients", "8", CVAR_SERVERINFO};
+cvar_t		maxspectators = {"maxspectators", "8", CVAR_SERVERINFO};
 static float	def_losses, att_losses;
 
 #define MSGMAX		1024

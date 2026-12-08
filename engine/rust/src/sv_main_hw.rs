@@ -10,7 +10,8 @@
 // dispatches to, SV_CheckLog and the rcon_password cvar), slice H3; and its
 // client drop and the frame helpers around it (SV_DropClient,
 // SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
-// zombietime, password and spectator_password cvars), slice H4a.  Of #455.
+// zombietime, password and spectator_password cvars), slice H4a; and its
+// connection request (SVC_DirectConnect), slice H4b.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -236,10 +237,10 @@
 // "status" gets the serverinfo and a line for each connected or spawned
 // player who is not a spectator (SVC_Status); "log" gets the last fraglog
 // buffer, or an A2A_NACK when the sender names that sequence already or no
-// fraglog file is open (SVC_Log); "connect" goes to SVC_DirectConnect, which
-// stays C; "rcon" runs the rest of the line as a console command when the
-// second token is rcon_password (Rcon_Validate, SVC_RemoteCommand); anything
-// else is printed as a bad packet.  The status, log refusal and rcon replies
+// fraglog file is open (SVC_Log); "connect" goes to SVC_DirectConnect
+// (slice H4b, below); "rcon" runs the rest of the line as a console command
+// when the second token is rcon_password (Rcon_Validate,
+// SVC_RemoteCommand); anything else is printed as a bad packet.  The status, log refusal and rcon replies
 // go back through the server's packet redirect.  SV_CheckLog, called each
 // frame, swaps the two fraglog buffers.  The C originals moved verbatim into
 // engine/rust/sv_main_hw/tests/sv_main_hw_h3.c.
@@ -250,15 +251,15 @@
 // SV_ReadPackets) and SV_CheckLog (by SV_Frame) are exported under their C
 // names, and sv_main.c declares them itself; the other five are private
 // here.  rcon_password is an exported cvar_t, as the C's was, which
-// SV_InitLocal registers.  SVC_DirectConnect stays in sv_main.c, no longer
-// static, and reads the tokens SV_ConnectionlessPacket made.  net_message,
-// svs (through the facts' offsets) and sv_fraglogfile come through
-// engine/rust/sv_main_hw_target.c.  msg_io.rs's readers, info_str.rs's
-// Info_ValueForKey, SV_CalcPing above and strlcat.rs's q_strlcat are this
-// crate's; Cmd_TokenizeString, Cmd_Argc, Cmd_Argv, Cmd_ExecuteString,
-// SV_BeginRedirect, SV_EndRedirect, NET_AdrToString, NET_SendPacket and
-// SVC_DirectConnect are extern "C" calls to whatever the link provides
-// (cmd.rs, sv_send.c, net_udp_hw_target.c, sv_main.c), and the variadic
+// SV_InitLocal registers.  SVC_DirectConnect, called for "connect", reads the
+// tokens SV_ConnectionlessPacket made; it stayed in sv_main.c until slice
+// H4b, which moved it here.  net_message, svs (through the facts' offsets)
+// and sv_fraglogfile come through engine/rust/sv_main_hw_target.c.
+// msg_io.rs's readers, info_str.rs's Info_ValueForKey, SV_CalcPing above and
+// strlcat.rs's q_strlcat are this crate's; Cmd_TokenizeString, Cmd_Argc,
+// Cmd_Argv, Cmd_ExecuteString, SV_BeginRedirect, SV_EndRedirect,
+// NET_AdrToString and NET_SendPacket are extern "C" calls to whatever the
+// link provides (cmd.rs, sv_send.c, net_udp_hw_target.c), and the variadic
 // CON_Printf and q_snprintf stay C, called as the C calls them.
 //
 // None of the seven depends on the tokenizer or the redirect in a way the
@@ -363,8 +364,8 @@
 // three were static and are exported under their C names for SV_Frame,
 // which sv_main.c declares itself.  The four cvars were static and are
 // exported cvar_t's, as filterban and rcon_password are: SV_InitLocal
-// registers them, and SVC_DirectConnect, which stays C for now, reads
-// password and spectator_password.  (The Rust names the two PASSWORD and
+// registers them, and SVC_DirectConnect (slice H4b) reads password and
+// spectator_password.  (The Rust names the two PASSWORD and
 // SPECTATOR_PASSWORD and exports them under the C names, because
 // Rcon_Validate has a local called password.)  sv.edicts, &sv.reliable_datagram,
 // sv_globals.self, *sv_globals.ClientDisconnect and SpectatorDisconnect come
@@ -438,16 +439,143 @@
 // edict outside sv.edicts' allocation (never, in the engine) is a pointer
 // subtraction the C leaves undefined; both compute it as the address
 // difference.
+//
+// SLICE H4b: THE CONNECTION REQUEST
+//
+// A client asks to join with the connectionless "connect <qport> <userinfo>";
+// SV_ConnectionlessPacket hands it to SVC_DirectConnect.  It copies the
+// userinfo token into a 1024-byte buffer and checks a password: with a
+// `spectator' key that is neither empty nor "0" the client wants to watch,
+// and the key's value must be spectator_password (then `*spectator' is set
+// to 1 and the key removed); otherwise the `password' key's value must be
+// password (and the key is removed).  A password cvar that is empty or
+// "none" in any case lets anyone in.  A refusal prints to the console and
+// sends the client an A2C_PRINT.  Past the password it takes the next user
+// id and builds the new client_t: zeroed, with that id, the qport as
+// portals, and the userinfo (high and control characters dropped when
+// sv_highchars is 0).  A client already on the server from the same address
+// and port is dropped (a reconnect).  Then the players and spectators are
+// counted against maxclients and maxspectators, which are clamped first, and
+// a full server refuses.  Otherwise the first free slot gets the new client:
+// its protocol (sv_protocol when -protocol set it, else from the userinfo's
+// `*cap': "A" PROTOCOL_VERSION_HEXENWAIL_1, "c" PROTOCOL_VERSION_EXT, else
+// PROTOCOL_VERSION), the S2C_CONNECTION reply, its channel, cs_connected,
+// its datagram, the spectator flag, a cleared edict, its name, rate and
+// classes (SV_ExtractFromUserinfo), the flood counters and the spawn parms
+// from the progs' SetNewParms.  The C original moved verbatim into
+// engine/rust/sv_main_hw/tests/sv_main_hw_h4b.c.
+//
+// INTERFACE (H4b)
+//
+// SVC_DirectConnect keeps its C name, exported as sv_main.c exported it for
+// slice H3; SV_ConnectionlessPacket above now calls it in the crate.
+// sv_main.c's sv_protocol, which SV_Init sets and which was static there,
+// is a plain global now and comes through engine/rust/sv_main_hw_target.c,
+// with sv_highchars.integer, the maxclients and maxspectators cvars,
+// *sv_globals.SetNewParms and sv_globals.parm, all read at call time.  The
+// function-local `static int userid' is the private static USERID, and the
+// 314 KB `client_t temp' on the C's stack is CLIENT_TEMP_BUF, a private
+// static of 1 MB (a byte buffer client_size of which is used; the harness
+// checks sizeof (client_t) fits).  q_strlcpy, Info_ValueForKey,
+// Info_SetValueForStarKey, Info_RemoveKey, SZ_Init, SV_DropClient and
+// SV_ExtractFromUserinfo are this crate's; Cmd_Argv, NET_AdrToString,
+// NET_CompareAdr, Netchan_Setup, Cvar_SetValueQuick, EDICT_NUM,
+// ED_ClearEdict, PR_ExecuteProgram, q_strcasecmp, strcmp, strstr and atoi
+// are extern "C" calls, and the variadic CON_Printf and
+// Netchan_OutOfBandPrint stay C.
+//
+// The progs run once here, SetNewParms, and once more inside SV_DropClient
+// on a reconnect.  The contract with them is which function runs under
+// which self, and that the spawn parms, the spectator flag and the name are
+// read after SetNewParms returns, and the client count, the limits and the
+// free slot after the reconnect's disconnect function returns.  The
+// differential harness's PR_ExecuteProgram stub changes each of those in
+// some cases (it moves sv_globals.parm, flips the new client's spectator
+// flag or renames it; frees a client, takes a free slot, flips a client's
+// spectator flag or moves the limits), so a port that read any of them
+// early would differ.
+//
+// C SEMANTICS KEPT (H4b)
+//
+//   * The userinfo token is cut to 1023 bytes.  The spectator test is the
+//     `spectator' value's first byte and strcmp with "0"; the passwords are
+//     "none" by q_strcasecmp (so "NONE" is none here, though SV_CheckVars
+//     counts it as a password) and compared with the value by strcmp.  The
+//     spectator refusal and the password refusal print the sender from
+//     net_from itself; everything after them uses the copy of net_from taken
+//     past the password test.  `*spectator' is set with MAX_INFO_STRING as
+//     the limit though the buffer is 1024 bytes, so a long userinfo refuses
+//     it ("Info string length exceeded") and the client still joins as a
+//     spectator, the key removed either way.
+//   * The id is taken (wrapping past INT_MAX, which the C leaves undefined)
+//     before the server-full and slot tests, so a refused client uses one.
+//     The qport is atoi of Cmd_Argv(1), read after Cmd_Argv(2).
+//   * With sv_highchars 0 the stored userinfo keeps the bytes 32 to 127
+//     (DEL among them) of the token, up to 195 of them; otherwise it is the
+//     token cut to 195 bytes, possibly inside a key.  The password tests and
+//     `*cap' read the whole token, not the stored copy.
+//   * The reconnect test skips free slots only, so a zombie from the same
+//     address and port is dropped again, and stops at the first match.  It
+//     runs before the server-full test, so a reconnect that is then refused
+//     has still dropped the old client.
+//   * Every client not free counts, zombies and states outside the enum
+//     too: as a spectator for any spectator value but 0.  The count is made
+//     after the drop and its progs.
+//   * The limits: maxclients above MAX_CLIENTS is set to MAX_CLIENTS, then
+//     maxspectators likewise, both with Cvar_SetValueQuick; then, when their
+//     sum is above MAX_CLIENTS, maxspectators is set to `MAX_CLIENTS -
+//     maxspectators + maxclients', which subtracts maxspectators where
+//     maxclients was meant: 8 and 30 become 8 and 10, 32 and 32 stay 64,
+//     and 20 and 20 raise maxspectators to 32.  The sum and the new value
+//     wrap as GCC computes them (undefined in the C past the int range,
+//     which only a console-set limit near INT_MIN or INT_MAX reaches; the
+//     harness feeds those).  The int is converted to float for
+//     Cvar_SetValueQuick.  A spectator is refused when the spectators are
+//     at maxspectators or more, a player when the players are at maxclients
+//     or more, each limit read as it stands after the clamps.
+//   * The new client is the first free slot; none ("WARNING: miscounted
+//     available clients", when zombies hold the slots the count left room
+//     for) refuses without a reply.  The slot gets every byte of the zeroed
+//     temp, then the protocol, the S2C_CONNECTION print to the copy, its
+//     edict number (slot + 1), Netchan_Setup with the copy, cs_connected,
+//     SZ_Init of its datagram with allowoverflow, the spectator flag (1 or
+//     0), EDICT_NUM and ED_ClearEdict, SV_ExtractFromUserinfo, the flood
+//     counters (0 again), SetNewParms, NUM_SPAWN_PARMS parms copied as their
+//     bit patterns (parm3 is a string_t among the floats; the C's float load
+//     and store moves any pattern unchanged), and the announcement, which
+//     reads the spectator flag and name after the progs: "Spectator %s
+//     connected" to the console, "Client %s connected" as a developer line.
+//   * `*cap' matches "A" or "c" anywhere in the value (strstr), "A" first;
+//     a nonzero sv_protocol wins over it, whatever its value.
+//   * No float arithmetic: run_h4b_harness.sh requires the engine's -O2
+//     -ffast-math build of the C to differ from the IEEE build in no case
+//     (it differs in none of 200,000).
+//
+// DEPARTURES FROM THE C (H4b): none.  The temp is a static rather than a
+// stack object, which nothing observes (the function is not reentrant).
+// Undefined behaviour: the id's increment past INT_MAX and the limits' sum
+// and new value past the int range, which both compute wrapping.
+//
+// A FLAW BELOW THIS SLICE, kept: the userinfo token reaches
+// Info_ValueForKey and Info_RemoveKey (info_str.rs, as info_str.c), whose
+// key and value buffers are 512 bytes and filled without a bound.  A
+// connect packet whose userinfo holds a key or a value of 512 bytes or more
+// (the token may be 1023) writes past them: Info_ValueForKey's `pkey' on the
+// stack or its static value buffers, Info_RemoveKey's on the stack.  The C did the same; this slice moves
+// no info_str code and does not change it.  The harness keeps keys and
+// values under 512 bytes.
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
-use crate::info_str::{Info_RemovePrefixedKeys, Info_SetValueForKey, Info_ValueForKey};
+use crate::info_str::{
+    Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey,
+};
 use crate::msg_io::{
     MSG_BeginReading, MSG_ReadLong, MSG_ReadStringLine, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong,
     MSG_WriteShort, MSG_WriteString,
 };
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::{SizeBufC, SZ_Init};
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
 #[repr(C)]
@@ -489,6 +617,17 @@ pub struct SvMainHwFacts {
     pub client_download: usize,
     pub v_frags: usize,
     pub v_puzzle_inv1: usize,
+    pub client_netchan: usize,
+    pub client_netchan_remote_address: usize,
+    pub client_protocol: usize,
+    pub client_datagram: usize,
+    pub client_datagram_buf: usize,
+    pub datagram_buf_size: usize,
+    pub client_whensaid: usize,
+    pub client_whensaidhead: usize,
+    pub client_lockedtill: usize,
+    pub client_spawn_parms: usize,
+    pub netadr_size: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -523,6 +662,12 @@ pub struct SvMainHwFacts {
     pub print_high: c_int,
     pub cvar_changed: c_int,
     pub max_serverinfo_string: c_int,
+    pub s2c_connection: c_int,
+    pub protocol_version: c_int,
+    pub protocol_version_ext: c_int,
+    pub protocol_version_hexenwail_1: c_int,
+    pub num_spawn_parms: c_int,
+    pub whensaid_count: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -544,6 +689,8 @@ accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFac
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
 accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
 accessor!(SvMainHwFacts_offsetof_max_serverinfo_string, core::mem::offset_of!(SvMainHwFacts, max_serverinfo_string));
+accessor!(SvMainHwFacts_offsetof_netadr_size, core::mem::offset_of!(SvMainHwFacts, netadr_size));
+accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
 
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
@@ -587,7 +734,6 @@ extern "C" {
     fn SV_EndRedirect();
     fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
     fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
-    fn SVC_DirectConnect();
 
     // H4a
     fn SvMainHw_SvEdicts() -> *mut u8;
@@ -601,6 +747,21 @@ extern "C" {
     fn Sys_ConsoleInput() -> *const c_char;
     fn Cbuf_AddText(text: *const c_char);
     fn va(format: *const c_char, ...) -> *mut c_char;
+
+    // H4b
+    fn SvMainHw_Protocol() -> c_int;
+    fn SvMainHw_HighChars() -> c_int;
+    fn SvMainHw_MaxClients() -> *mut CvarC;
+    fn SvMainHw_MaxSpectators() -> *mut CvarC;
+    fn SvMainHw_SetNewParms() -> c_int;
+    fn SvMainHw_Parms() -> *mut u32;
+    fn Netchan_OutOfBandPrint(adr: *const NetAdrC, format: *const c_char, ...);
+    fn Netchan_Setup(chan: *mut u8, adr: *const NetAdrC);
+    fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
+    fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
+    fn EDICT_NUM(n: c_int) -> *mut u8;
+    fn ED_ClearEdict(e: *mut u8);
+    fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -1402,8 +1563,8 @@ pub static mut timeout: CvarC = cvar_none(c"timeout", c"65");
 pub static mut zombietime: CvarC = cvar_none(c"zombietime", c"2");
 
 /// `cvar_t password = {"password", "", CVAR_NONE}`, the password for
-/// entering the game; SV_InitLocal registers it and SVC_DirectConnect, still
-/// C, reads it.  Exported as `password'; named apart here because
+/// entering the game; SV_InitLocal registers it and SVC_DirectConnect reads
+/// it.  Exported as `password'; named apart here because
 /// Rcon_Validate's local of that name may not shadow a static.
 #[export_name = "password"]
 pub static mut PASSWORD: CvarC = cvar_none(c"password", c"");
@@ -1556,6 +1717,242 @@ pub unsafe extern "C" fn SV_CheckVars() {
     }
 }
 
+// --- slice H4b: the connection request ---------------------------------------
+
+/// SVC_DirectConnect's `char userinfo[1024]`.
+const CONNECT_USERINFO: usize = 1024;
+
+/// The largest sizeof (client_t) the stand-in for the C's `client_t temp`
+/// has room for.  HexenWorld's is about 314 KB; the harness checks it fits.
+const CLIENT_TEMP: usize = 1 << 20;
+
+/// SVC_DirectConnect's `client_t temp`, built before a slot is chosen and
+/// then copied into it.  A static rather than the stack: the C's 314 KB local
+/// is more than a Rust frame should take.  The function is not reentrant
+/// (SV_ReadPackets reaches it one packet at a time, and nothing it calls
+/// reads a packet), so one buffer serves.  Aligned for any client_t member.
+#[repr(C, align(16))]
+struct ClientTemp([u8; CLIENT_TEMP]);
+
+static mut CLIENT_TEMP_BUF: ClientTemp = ClientTemp([0; CLIENT_TEMP]);
+
+/// SVC_DirectConnect's `static int userid`, so every client gets a unique
+/// id.
+static mut USERID: c_int = 0;
+
+/// SVC_DirectConnect: a connection request that did not come from the
+/// master.  Reads the tokens SV_ConnectionlessPacket made: Cmd_Argv(1) is
+/// the client's qport (stored as portals), Cmd_Argv(2) its userinfo.
+#[no_mangle]
+pub unsafe extern "C" fn SVC_DirectConnect() {
+    let h = f();
+    let mut userinfo = [0 as c_char; CONNECT_USERINFO];
+    let ui = userinfo.as_mut_ptr();
+    let spectator: c_int;
+
+    q_strlcpy(ui, Cmd_Argv(2), CONNECT_USERINFO);
+
+    // check for password or spectator_password
+    let s = Info_ValueForKey(ui, c"spectator".as_ptr());
+    if *s != 0 && strcmp(s, c"0".as_ptr()) != 0 {
+        let spw = &raw const SPECTATOR_PASSWORD;
+        if *(*spw).string != 0
+            && q_strcasecmp((*spw).string, c"none".as_ptr()) != 0
+            && strcmp((*spw).string, s) != 0
+        {
+            // failed
+            CON_Printf(print_normal(), c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
+            Netchan_OutOfBandPrint(net_from(), c"%c\nrequires a spectator password\n\n".as_ptr(), h.a2c_print);
+            return;
+        }
+        Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);
+        spectator = 1;
+        Info_RemoveKey(ui, c"spectator".as_ptr()); // remove passwd
+    } else {
+        let s = Info_ValueForKey(ui, c"password".as_ptr());
+        let pw = &raw const PASSWORD;
+        if *(*pw).string != 0 && q_strcasecmp((*pw).string, c"none".as_ptr()) != 0 && strcmp((*pw).string, s) != 0 {
+            CON_Printf(print_normal(), c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
+            Netchan_OutOfBandPrint(net_from(), c"%c\nserver requires a password\n\n".as_ptr(), h.a2c_print);
+            return;
+        }
+        spectator = 0;
+        Info_RemoveKey(ui, c"password".as_ptr()); // remove passwd
+    }
+
+    let adr: NetAdrC = core::ptr::read(net_from());
+    let userid = &raw mut USERID;
+    *userid = (*userid).wrapping_add(1); // so every client gets a unique id
+
+    let temp = (&raw mut CLIENT_TEMP_BUF).cast::<u8>();
+    core::ptr::write_bytes(temp, 0, h.client_size);
+
+    *temp.add(h.client_userid).cast::<c_int>() = *userid;
+    *temp.add(h.client_portals).cast::<c_int>() = atoi(Cmd_Argv(1));
+
+    // works properly
+    if SvMainHw_HighChars() == 0 {
+        let mut p = temp.add(h.client_userinfo);
+        let end = temp.add(h.client_userinfo + h.userinfo_size - 1);
+        let mut q = ui.cast::<u8>().cast_const();
+        while *q != 0 && p < end {
+            if *q > 31 && *q <= 127 {
+                *p = *q;
+                p = p.add(1);
+            }
+            q = q.add(1);
+        }
+    } else {
+        q_strlcpy(temp.add(h.client_userinfo).cast::<c_char>(), ui, h.userinfo_size);
+    }
+
+    // if there is already a slot for this ip, drop it
+    let clients = SvMainHw_Clients();
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let cl = clients.add(i as usize * h.client_size);
+        if int_at(cl, h.client_state) != h.cs_free
+            && NET_CompareAdr(&adr, cl.add(h.client_netchan_remote_address).cast::<NetAdrC>()) != 0
+        {
+            CON_Printf(print_normal(), c"%s:reconnect\n".as_ptr(), NET_AdrToString(&adr));
+            SV_DropClient(cl);
+            break;
+        }
+        i += 1;
+    }
+
+    // count up the clients and spectators
+    let mut nclients: c_int = 0;
+    let mut spectators: c_int = 0;
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let cl = clients.add(i as usize * h.client_size);
+        if int_at(cl, h.client_state) != h.cs_free {
+            if int_at(cl, h.client_spectator) != 0 {
+                spectators += 1;
+            } else {
+                nclients += 1;
+            }
+        }
+        i += 1;
+    }
+
+    // if at server limits, refuse connection.  The third test's new value
+    // subtracts maxspectators where maxclients was meant: see C SEMANTICS
+    // KEPT (H4b).
+    let maxclients = SvMainHw_MaxClients();
+    let maxspectators = SvMainHw_MaxSpectators();
+    if (*maxclients).integer > h.max_clients {
+        Cvar_SetValueQuick(maxclients, h.max_clients as f32);
+    }
+    if (*maxspectators).integer > h.max_clients {
+        Cvar_SetValueQuick(maxspectators, h.max_clients as f32);
+    }
+    if (*maxspectators).integer.wrapping_add((*maxclients).integer) > h.max_clients {
+        Cvar_SetValueQuick(
+            maxspectators,
+            h.max_clients.wrapping_sub((*maxspectators).integer).wrapping_add((*maxclients).integer) as f32,
+        );
+    }
+    if (spectator != 0 && spectators >= (*maxspectators).integer)
+        || (spectator == 0 && nclients >= (*maxclients).integer)
+    {
+        CON_Printf(print_normal(), c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
+        Netchan_OutOfBandPrint(&adr, c"%c\nserver is full\n\n".as_ptr(), h.a2c_print);
+        return;
+    }
+
+    // find a client slot
+    let mut newcl: *mut u8 = core::ptr::null_mut();
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let cl = clients.add(i as usize * h.client_size);
+        if int_at(cl, h.client_state) == h.cs_free {
+            newcl = cl;
+            break;
+        }
+        i += 1;
+    }
+    if newcl.is_null() {
+        CON_Printf(print_normal(), c"WARNING: miscounted available clients\n".as_ptr());
+        return;
+    }
+
+    // build a new connection
+    // accept the new client
+    // this is the only place a client_t is ever initialized
+    core::ptr::copy_nonoverlapping(temp.cast_const(), newcl, h.client_size);
+
+    let protocol = SvMainHw_Protocol();
+    let newproto = newcl.add(h.client_protocol).cast::<c_int>();
+    if protocol != 0 {
+        *newproto = protocol;
+    } else {
+        // "A" (PROTOCOL_VERSION_HEXENWAIL_1) before "c" (PROTOCOL_VERSION_EXT):
+        // the reasons are the C's comment, kept in
+        // engine/rust/sv_main_hw/tests/sv_main_hw_h4b.c
+        let s = Info_ValueForKey(ui, c"*cap".as_ptr());
+        *newproto = if !strstr(s, c"A".as_ptr()).is_null() {
+            h.protocol_version_hexenwail_1
+        } else if !strstr(s, c"c".as_ptr()).is_null() {
+            h.protocol_version_ext
+        } else {
+            h.protocol_version
+        };
+    }
+
+    Netchan_OutOfBandPrint(&adr, c"%c".as_ptr(), h.s2c_connection);
+
+    let edictnum = ((newcl as usize - clients as usize) / h.client_size) as c_int + 1;
+
+    Netchan_Setup(newcl.add(h.client_netchan), &adr);
+
+    *newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;
+
+    let datagram = newcl.add(h.client_datagram).cast::<SizeBufC>();
+    SZ_Init(datagram, newcl.add(h.client_datagram_buf), h.datagram_buf_size as c_int);
+    (*datagram).allowoverflow = 1;
+
+    // spectator mode can ONLY be set at join time
+    *newcl.add(h.client_spectator).cast::<c_int>() = spectator;
+
+    let ent = EDICT_NUM(edictnum);
+    *newcl.add(h.client_edict).cast::<*mut u8>() = ent;
+    ED_ClearEdict(ent);
+
+    // parse some info from the info strings
+    SV_ExtractFromUserinfo(newcl);
+
+    // JACK: Init the floodprot stuff.
+    let whensaid = newcl.add(h.client_whensaid).cast::<f64>();
+    let mut i: c_int = 0;
+    while i < h.whensaid_count {
+        *whensaid.add(i as usize) = 0.0;
+        i += 1;
+    }
+    *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;
+    *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;
+
+    // call the progs to get default spawn parms for the new client
+    PR_ExecuteProgram(SvMainHw_SetNewParms(), c"SetNewParms".as_ptr());
+    // copied as bits: parm3 is a string_t the progs keep among the floats,
+    // and the C's float load and store moves any bit pattern unchanged
+    let parm = SvMainHw_Parms();
+    let spawn_parms = newcl.add(h.client_spawn_parms).cast::<u32>();
+    let mut i: c_int = 0;
+    while i < h.num_spawn_parms {
+        *spawn_parms.add(i as usize) = *parm.add(i as usize);
+        i += 1;
+    }
+
+    let name = newcl.add(h.client_name).cast::<c_char>();
+    if int_at(newcl, h.client_spectator) != 0 {
+        CON_Printf(print_normal(), c"Spectator %s connected\n".as_ptr(), name);
+    } else {
+        CON_Printf(h.print_devel as c_uint, c"Client %s connected\n".as_ptr(), name);
+    }
+}
+
 // --- test hooks for the differential harness ---------------------------------
 
 /// The filter list, all MAX_IPFILTERS slots, for the harness to seed and read.
@@ -1574,4 +1971,18 @@ pub unsafe extern "C" fn SvMainHw_TestNumIpFilters() -> *mut c_int {
 #[no_mangle]
 pub extern "C" fn SvMainHw_TestMaxIpFilters() -> c_int {
     MAX_IPFILTERS as c_int
+}
+
+/// The room SVC_DirectConnect's stand-in for `client_t temp` has, for the
+/// harness to check sizeof (client_t) against.
+#[no_mangle]
+pub extern "C" fn SvMainHw_TestClientTempSize() -> usize {
+    CLIENT_TEMP
+}
+
+/// sizeof the `netadr_t` SVC_DirectConnect copies, for the harness to check
+/// against the C's.
+#[no_mangle]
+pub extern "C" fn SvMainHw_TestNetAdrSize() -> usize {
+    core::mem::size_of::<NetAdrC>()
 }

@@ -175,7 +175,8 @@ pub mod sv_ents_hw;
 // replies it dispatches to, SV_CheckLog and the rcon_password cvar; slice
 // H4a, its client drop and frame helpers, SV_DropClient, SV_CheckTimeouts,
 // SV_GetConsoleCommands, SV_CheckVars and the timeout, zombietime, password
-// and spectator_password cvars (hwsv only).
+// and spectator_password cvars; slice H4b, its connection request,
+// SVC_DirectConnect (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
 

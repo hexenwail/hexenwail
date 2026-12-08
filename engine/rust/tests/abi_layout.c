@@ -266,15 +266,15 @@ unsigned char *SvMainHw_NetFrom (void) { return NULL; }
 void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
 /* Slice H3: &net_message, &svs and sv_fraglogfile, and what the
  * connectionless handlers call outside the crate: hwsv's sv_send.c redirect
- * (its redirect_t passed as the int it is), net_udp_hw_target.c's
- * NET_AdrToString and sv_main.c's SVC_DirectConnect; none is ever used. */
+ * (its redirect_t passed as the int it is) and net_udp_hw_target.c's
+ * NET_AdrToString; none is ever used.  (SVC_DirectConnect, which they call,
+ * is the crate's since slice H4b.) */
 sizebuf_t *SvMainHw_NetMessage (void) { return NULL; }
 unsigned char *SvMainHw_Svs (void) { return NULL; }
 FILE *SvMainHw_FragLogFile (void) { return NULL; }
 void SV_BeginRedirect (int rd) { (void) rd; abort (); }
 void SV_EndRedirect (void) { abort (); }
 const char *NET_AdrToString (const netadr_t *a) { (void) a; abort (); }
-void SVC_DirectConnect (void) { abort (); }
 /* Slice H4a: sv.edicts, &sv.reliable_datagram, sv_globals.self and the two
  * disconnect functions, and what the drop and frame helpers call outside
  * the crate: hwsv's sv_send.c SV_BroadcastPrintf and sys_unix.c
@@ -287,6 +287,21 @@ int SvMainHw_ClientDisconnect (void) { return 0; }
 int SvMainHw_SpectatorDisconnect (void) { return 0; }
 void SV_BroadcastPrintf (int level, const char *fmt, ...) { (void) level; (void) fmt; abort (); }
 const char *Sys_ConsoleInput (void) { abort (); }
+/* Slice H4b: sv_protocol, sv_highchars, maxclients, maxspectators and the
+ * SetNewParms function and parms, and what SVC_DirectConnect calls outside
+ * the crate: hwsv's net_udp_hw_target.c NET_CompareAdr and
+ * net_chan_target.c Netchan_Setup and (variadic) Netchan_OutOfBandPrint
+ * (EDICT_NUM, ED_ClearEdict and PR_ExecuteProgram are stubbed below, and
+ * Cvar_SetValueQuick is the crate's); none is ever used. */
+int SvMainHw_Protocol (void) { return 0; }
+int SvMainHw_HighChars (void) { return 0; }
+cvar_t *SvMainHw_MaxClients (void) { return NULL; }
+cvar_t *SvMainHw_MaxSpectators (void) { return NULL; }
+int SvMainHw_SetNewParms (void) { return 0; }
+float *SvMainHw_Parms (void) { return NULL; }
+qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; abort (); }
+void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; abort (); }
+void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) { (void) adr; (void) format; abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -512,6 +527,9 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_max_datagram)
 /* slice H4a: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_puzzle_inv1)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_max_serverinfo_string)
+/* slice H4b: the last size_t and the last int it added */
+RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_size)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_whensaid_count)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -945,6 +963,9 @@ int main (void)
 	/* slice H4a */
 	OFF(sv_main_hw_facts_t, v_puzzle_inv1, SvMainHwFacts, v_puzzle_inv1);
 	OFF(sv_main_hw_facts_t, max_serverinfo_string, SvMainHwFacts, max_serverinfo_string);
+	/* slice H4b */
+	OFF(sv_main_hw_facts_t, netadr_size, SvMainHwFacts, netadr_size);
+	OFF(sv_main_hw_facts_t, whensaid_count, SvMainHwFacts, whensaid_count);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

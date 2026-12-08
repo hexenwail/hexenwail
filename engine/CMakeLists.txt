@@ -1112,7 +1112,9 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # status, log and rcon replies, SV_CheckLog and the rcon_password cvar).
 # H4a: the client drop and the frame helpers (SV_DropClient,
 # SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
-# zombietime, password and spectator_password cvars).  hwsv only; engine/rust/sv_main_hw_target.c carries its facts.
+# zombietime, password and spectator_password cvars).  H4b: the connection
+# request (SVC_DirectConnect).  hwsv only; engine/rust/sv_main_hw_target.c
+# carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
@@ -1728,8 +1730,9 @@ else()
         ${HW_TOP}/server/sv_init.c
         # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo
         # (#469 slice H1), the packet filtering (slice H2), the
-        # connectionless packet handlers but SVC_DirectConnect (slice H3)
-        # and the client drop and frame helpers (slice H4a), which are
+        # connectionless packet handlers (slice H3), the client drop and
+        # frame helpers (slice H4a) and the connection request,
+        # SVC_DirectConnect (slice H4b), which are
         # engine/rust/src/sv_main_hw.rs
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c

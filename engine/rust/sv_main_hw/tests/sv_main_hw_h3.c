@@ -4,7 +4,8 @@
  * rcon_password cvar, SVC_Status, LOG_HIGHWATER, LOG_FLUSH, SV_CheckLog,
  * SVC_Log, SVC_Ping, Rcon_Validate, SVC_RemoteCommand and
  * SV_ConnectionlessPacket.  SVC_DirectConnect, which sat between SVC_Ping
- * and Rcon_Validate, stays in sv_main.c and is not here.  The differential
+ * and Rcon_Validate, stayed in sv_main.c (until slice H4b, whose fixture is
+ * sv_main_hw_h4b.c) and is not here.  The differential
  * harness beside this file includes it; no engine target compiles it.  The
  * engine's implementation is engine/rust/src/sv_main_hw.rs (#469 slice H3).
  *
