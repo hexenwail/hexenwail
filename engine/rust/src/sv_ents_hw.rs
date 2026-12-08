@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Rust replacement for the first parts of engine/hexenworld/server/sv_ents.c:
-// the fat PVS (SV_AddToFatPVS, SV_FatPVS) and the packed missile and raven
-// updates (SV_AddMissileUpdate, SV_EmitMissileUpdate, SV_EmitRavenUpdate,
-// SV_EmitPackedEntities), #469 slice G1; the packet entity delta encoding
-// (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities), slice G2;
-// the inventory update (SV_WriteInventory), slice G3.  Of #455.
+// Rust replacement for the whole of what was
+// engine/hexenworld/server/sv_ents.c: the fat PVS (SV_AddToFatPVS,
+// SV_FatPVS) and the packed missile and raven updates (SV_AddMissileUpdate,
+// SV_EmitMissileUpdate, SV_EmitRavenUpdate, SV_EmitPackedEntities), #469
+// slice G1; the packet entity delta encoding (SV_ResolveAlphaField,
+// SV_WriteDelta, SV_EmitPacketEntities), slice G2; the inventory update
+// (SV_WriteInventory), slice G3; the player and entity frame
+// (SV_WriteEntitiesToClient, SV_WritePlayersToClient), slice G4, after
+// which hwsv compiles no sv_ents.c.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// SV_WriteEntitiesToClient, still C, builds each client's packet entities
-// from the edicts in that client's fat PVS.  Three kinds of edict skip the
+// SV_WriteEntitiesToClient, which sv_send.c's SV_SendClientDatagram calls
+// for each client every frame, writes the players that client can see
+// (SV_WritePlayersToClient: svc_playerinfo each, or svc_player_sound for one
+// it can only hear), then builds that frame's packet entities from the
+// edicts in its fat PVS.  Three kinds of edict skip the
 // delta-compressed packet entities: magic missiles (the ice mace's shards
 // too), sent as svc_packmissile, five bytes each; and the two raven models,
 // sent as svc_nails, which HexenWorld overloads for them, six bytes each.
@@ -26,9 +32,13 @@
 // stats and inventory (its edict's entvars) against the copy it last sent,
 // client_t's old_v, and sends the changed fields on the reliable stream as
 // svc_update_inv.  The C originals moved verbatim into
-// engine/rust/sv_ents_hw/tests/sv_ents_hw_g1.c, sv_ents_hw_g2.c and
-// sv_ents_hw_g3.c, and the differential harnesses beside them hold this
-// module to them byte for byte.
+// engine/rust/sv_ents_hw/tests/sv_ents_hw_g1.c, sv_ents_hw_g2.c,
+// sv_ents_hw_g3.c and sv_ents_hw_g4.c, and the differential harnesses beside
+// them hold this module to them byte for byte.
+//
+// sv_ents.c's MGNET arm of SV_WritePlayersToClient, with its cardioid_rating,
+// is not ported: h2config.h #undefs MGNET for every build, so no hwsv ever
+// compiled it.  Its text is kept in sv_ents_hw_g4.c.
 //
 // HexenWorld only: hwsv alone links the sv_ents_hw feature.  Hexen II's fat
 // PVS is sv_main_ents.rs's, private to that module.
@@ -36,11 +46,12 @@
 // INTERFACE
 //
 // In C the six functions and their state were sv_ents.c's statics.  Three are
-// exported now, for the still-C SV_WriteEntitiesToClient: SV_FatPVS,
-// SV_AddMissileUpdate and SV_EmitPackedEntities.  The three counters stay
-// private here, so the three assignments that emptied the lists at the start
-// of each client's frame became one call, SV_ClearPackedEntities.  Their
-// prototypes are in hexenworld/server/server.h.
+// exported, for SV_WriteEntitiesToClient while it was still C and for the
+// slice harnesses now: SV_FatPVS, SV_AddMissileUpdate and
+// SV_EmitPackedEntities.  The three counters stay private here, so the three
+// assignments that emptied the lists at the start of each client's frame
+// became one call, SV_ClearPackedEntities.  Their prototypes are in
+// hexenworld/server/server.h.
 //
 // G2: SV_ResolveAlphaField keeps its server.h prototype (sv_init.c's
 // SV_SpawnServer calls it per map); SV_EmitPacketEntities, static in C, is
@@ -51,6 +62,10 @@
 //
 // G3: SV_WriteInventory keeps its server.h prototype; sv_send.c's
 // SV_UpdateToReliableMessages calls it.
+//
+// G4: SV_WriteEntitiesToClient keeps its server.h prototype; sv_send.c's
+// SV_SendClientDatagram calls it.  SV_WritePlayersToClient, static in C,
+// stays private.
 //
 // LAYOUTS
 //
@@ -76,6 +91,16 @@
 // sv_ents_hw_target.c; sv.time from world_target.c's World_SvTime.
 // g3_harness.c checks entvars_t's size, old_v's offset and send_all_v's
 // width against the headers.
+//
+// G4: the client_t members the two functions read (state, spectator,
+// lastcmd, localtime, edict, spec_track, netchan.incoming_sequence) and its
+// size, the entvars members not already listed, cs_spawned, EF_NODRAW,
+// DM_SIEGE, CLASS_DWARF, HULL_CROUCH, MAX_CLIENTS, MAX_PACKET_ENTITIES,
+// ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
+// sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts,
+// pr_edict_size, dmMode.integer and SV_PROGS_HAVE_SIEGE, read at call time.
+// usercmd_t is msg_io.rs's UsercmdC.  sv_playermodel is sv_send.c's array,
+// declared here at MAX_PLAYER_CLASS (6), which g4_harness.c checks.
 //
 // C SEMANTICS KEPT
 //
@@ -150,6 +175,47 @@
 //     200,000 cases, every one with a NaN in a diffed field, and on none of
 //     the 175,093 cases with finite fields or the 10,619 with infinities and
 //     no NaN.
+//   * SV_WritePlayersToClient compares the float modelindex with all six
+//     sv_playermodel entries, as the C does by literal index.
+//     SV_FindModelNumbers (sv_send.c) sets the first five per map, to -1 when
+//     the model is not precached, and never touches sv_playermodel[5], the
+//     dwarf's, so it stays 0 from program start: a player edict of
+//     modelindex 0 (or -0.0) counts as wearing a player model and is sent
+//     without PF_MODEL, and the dwarf's own model never matches, so a dwarf
+//     is always sent with PF_MODEL and its modelindex (two bytes more).  The
+//     port reads entry 5 from memory rather than assuming 0, as the C does.
+//   * `playermodel' is set once any client matches a player model and never
+//     cleared for the rest of the loop, so in siege a later client with skin
+//     1 and no player model also skips PF_SKINNUM, as in C.
+//   * `(long)ent->v.effects' converts at the target's long: 64 bits on
+//     LP64, where effects from 2^31 to 2^39 in magnitude keep bits in 8..15
+//     and set PF_EFFECTS2, and 32 bits on Windows, where they are INT_MIN
+//     and do not.  cvt_c_long follows the target's c_long either way.
+//   * `1000 * (sv.time - localtime)', `scale * 100.0', `abslight * 100.0'
+//     (the player) and `abslight * 255.0' (the entity) are double, then
+//     cvttsd2si (cvt_c_f64); ENTALPHA_ENCODE clamps in float and rounds with
+//     Q_rint's `+ 0.5' in double.  A msec below 0 is written as its low byte;
+//     only above 255 is it clamped.
+//   * The corpse's usercmd zeroes angles[0] twice and keeps angles[2], and
+//     the whole lastcmd is copied before buttons and impulse are cleared, as
+//     the C writes it.  EDICT_NUM (MAX_CLIENTS + 1) is called before the
+//     entity loop's test, so a server of 33 edicts or fewer still makes the
+//     call (and stops on a bound below 34).
+//   * A negative num_leafs counts as touching the PVS: the leaf loop does not
+//     run and its counter, 0, is not equal to the count.
+//   * Undefined in the C and unreachable, and the port gives what GCC on x86
+//     gives: the float-to-int conversions of NaN or of values past the range
+//     (INT_MIN, through cvt_c, cvt_c_f64 and cvt_c_long), fed by the harness;
+//     `spec_track - 1' at INT_MIN and `sv_alpha_field_ofs * 4' past the int
+//     range (wrapping); a negative leafnum indexing before the PVS (read at
+//     the same address); and more than MAX_ENT_LEAFS leafs.
+//   * The engine's -O2 -ffast-math build of the two functions agrees with
+//     the IEEE reading on every case without a NaN in its inputs and parts
+//     from it only on NaN (fast-math assumes none, so comparisons drop their
+//     unordered check): run_g4_harness.sh counts 22,987 of 200,000 cases,
+//     every one with a NaN among the generated inputs, none of the 160,230
+//     finite cases and none of the 15,866 with infinities and no NaN.  This
+//     port takes the IEEE reading, as G1 to G3 do.
 //
 // DEPARTURES FROM THE C
 //
@@ -167,11 +233,11 @@
 //     characters and skips the digit for a name under five; every name the C
 //     handles defined, it handles the same (g2_harness.c's directed cases).
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_long};
 
 use crate::msg_io::{
     MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort,
-    MSG_WriteString,
+    MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::sizebuf::SizeBufC;
 use crate::world_hull::{cvt_c, facts};
@@ -251,6 +317,24 @@ pub struct SvEntsHwFacts {
     pub v_puzzle_inv8: usize,
     pub v_max_health: usize,
     pub v_max_mana: usize,
+    // slice G4
+    pub client_state: usize,
+    pub client_spectator: usize,
+    pub client_lastcmd: usize,
+    pub client_localtime: usize,
+    pub client_edict: usize,
+    pub client_spec_track: usize,
+    pub client_incoming_sequence: usize,
+    pub client_size: usize,
+    pub v_velocity: usize,
+    pub v_skin: usize,
+    pub v_effects: usize,
+    pub v_drawflags: usize,
+    pub v_abslight: usize,
+    pub v_weaponframe: usize,
+    pub v_playerclass: usize,
+    pub v_colormap: usize,
+    pub v_wpn_sound: usize,
     pub contents_solid: c_int,
     pub msg_nails: c_int,
     pub msg_packmissile: c_int,
@@ -336,6 +420,33 @@ pub struct SvEntsHwFacts {
     pub sc2_maxhealth: c_int,
     pub sc2_maxmana: c_int,
     pub sc2_flags: c_int,
+    // slice G4
+    pub cs_spawned: c_int,
+    pub ef_nodraw: c_int,
+    pub dm_siege: c_int,
+    pub class_dwarf: c_int,
+    pub hull_crouch: c_int,
+    pub max_clients: c_int,
+    pub max_packet_entities: c_int,
+    pub entalpha_default: c_int,
+    pub msg_playerinfo: c_int,
+    pub msg_player_sound: c_int,
+    pub pf_msec: c_int,
+    pub pf_command: c_int,
+    pub pf_velocity1: c_int,
+    pub pf_velocity2: c_int,
+    pub pf_velocity3: c_int,
+    pub pf_model: c_int,
+    pub pf_skinnum: c_int,
+    pub pf_effects: c_int,
+    pub pf_weaponframe: c_int,
+    pub pf_dead: c_int,
+    pub pf_crouch: c_int,
+    pub pf_effects2: c_int,
+    pub pf_drawflags: c_int,
+    pub pf_scale: c_int,
+    pub pf_abslight: c_int,
+    pub pf_sound: c_int,
 }
 
 /// HexenWorld's protocol.h `MAX_PACKET_ENTITIES`; the harness checks the
@@ -386,6 +497,8 @@ accessor!(SvEntsHwFacts_offsetof_msg_packmissile, core::mem::offset_of!(SvEntsHw
 accessor!(SvEntsHwFacts_offsetof_u_alpha, core::mem::offset_of!(SvEntsHwFacts, u_alpha));
 accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
 accessor!(SvEntsHwFacts_offsetof_sc2_flags, core::mem::offset_of!(SvEntsHwFacts, sc2_flags));
+accessor!(SvEntsHwFacts_offsetof_v_wpn_sound, core::mem::offset_of!(SvEntsHwFacts, v_wpn_sound));
+accessor!(SvEntsHwFacts_offsetof_pf_sound, core::mem::offset_of!(SvEntsHwFacts, pf_sound));
 // The mirrored entity_state_t and packet_entities_t, for g2_harness.c.
 accessor!(SvEntsHw_EntityState_sizeof, core::mem::size_of::<EntityStateHw>());
 accessor!(SvEntsHw_EntityState_offsetof_origin, core::mem::offset_of!(EntityStateHw, origin));
@@ -424,7 +537,21 @@ extern "C" {
     // slice G3
     /// world_target.c: sv.time, a double.
     fn World_SvTime() -> f64;
+
+    // slice G4
+    /// sv_send.c's `int sv_playermodel[MAX_PLAYER_CLASS]`, of which
+    /// SV_FindModelNumbers sets the first five per map; see the header.
+    static sv_playermodel: [c_int; PLAYER_MODELS];
+    fn SvEntsHw_Clients() -> *mut u8;
+    fn SvEntsHw_NumEdicts() -> c_int;
+    fn SvEntsHw_EdictSize() -> c_int;
+    fn SvEntsHw_DmMode() -> c_int;
+    fn SvEntsHw_ProgsHaveSiege() -> c_int;
 }
+
+/// MAX_PLAYER_CLASS: the six sv_playermodel entries SV_WritePlayersToClient
+/// compares, by literal index in the C.  The harness checks the header.
+const PLAYER_MODELS: usize = 6;
 
 #[inline(always)]
 unsafe fn hf() -> &'static SvEntsHwFacts {
@@ -1158,4 +1285,395 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
 
     // the C's `end:', reached with or without a message
     core::ptr::copy(v, old, h.entvars_size);
+}
+
+// --- the players and the entity frame (slice G4) ------------------------------
+
+/// C's `(int) d` of a double on this target: as cvt_c, for cvttsd2si.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+fn cvt_c_f64(d: f64) -> c_int {
+    if d.is_nan() || d >= 2147483648.0 || d <= -2147483649.0 {
+        c_int::MIN
+    } else {
+        d as c_int
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+fn cvt_c_f64(d: f64) -> c_int {
+    d as c_int
+}
+
+/// C's `(long) f` of a float on this target: as cvt_c, at the width of the
+/// target's `long` (64 bits on LP64, 32 on Windows).
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+fn cvt_c_long(f: f32) -> c_long {
+    let lim = (c_long::MAX as f64) + 1.0;
+    if f.is_nan() || f as f64 >= lim || (f as f64) < -lim {
+        c_long::MIN
+    } else {
+        f as c_long
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+fn cvt_c_long(f: f32) -> c_long {
+    f as c_long
+}
+
+/// HexenWorld's protocol.h ENTALPHA_ENCODE of a float: 0 (and -0) stays
+/// ENTALPHA_DEFAULT; anything else is `Q_rint (CLAMP (1, a * 254.0f + 1,
+/// 255))`, the clamp in float (a NaN passes it) and Q_rint's `+ 0.5` in
+/// double, then stored to entity_state_t's byte.
+fn entalpha_encode(default: c_int, a: f32) -> u8 {
+    if a == 0.0 {
+        return default as u8;
+    }
+    let x = a * 254.0 + 1.0;
+    let c: f32 = if x < 1.0 {
+        1.0
+    } else if x > 255.0 {
+        255.0
+    } else {
+        x
+    };
+    let r = if c > 0.0 {
+        cvt_c_f64(c as f64 + 0.5)
+    } else {
+        cvt_c_f64(c as f64 - 0.5)
+    };
+    r as u8
+}
+
+/// `ent->v.<member>[i]` for a vec3_t member.
+#[inline(always)]
+unsafe fn vf3(ent: *mut u8, member: usize, i: usize) -> f32 {
+    *ent.add(facts().edict_v + member).cast::<f32>().add(i)
+}
+
+/// The C's PV leaf test: whether any of the edict's `num_leafs` leafs has
+/// its bit set in `pvs`.  A num_leafs of 0 (or below) is not visible only
+/// when the loop counter ends equal to it: 0 is invisible, a negative count
+/// visible, as in C.
+#[inline(always)]
+unsafe fn touches_pvs(ent: *mut u8, pvs: *const u8) -> bool {
+    let w = facts();
+    let n = *ent.add(w.edict_num_leafs).cast::<c_int>();
+    let leafnums = ent.add(w.edict_leafnums).cast::<c_int>();
+    let mut i: c_int = 0;
+    while i < n {
+        let l = *leafnums.add(i as usize);
+        if *pvs.wrapping_offset((l >> 3) as isize) as c_int & (1 << (l & 7)) != 0 {
+            break;
+        }
+        i += 1;
+    }
+    i != n
+}
+
+/// `dmMode.integer == DM_SIEGE && SV_PROGS_HAVE_SIEGE`.
+#[inline(always)]
+unsafe fn siege() -> bool {
+    SvEntsHw_DmMode() == hf().dm_siege && SvEntsHw_ProgsHaveSiege() != 0
+}
+
+/// SV_WritePlayersToClient (the non-MGNET arm, the only one hwsv ever
+/// compiled): svc_playerinfo for each spawned client `client` can see,
+/// svc_player_sound for an EF_NODRAW one it can hear.
+unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u8, msg: *mut SizeBufC) {
+    let h = hf();
+    let w = facts();
+    let clients = SvEntsHw_Clients();
+    // Declared once for the whole loop in the C and never reset, so once any
+    // client matches a player model every later one counts as matching.
+    let mut playermodel = false;
+
+    for j in 0..h.max_clients {
+        let cl = clients.add(j as usize * h.client_size);
+        if *cl.add(h.client_state).cast::<c_int>() != h.cs_spawned {
+            continue;
+        }
+
+        let ent = *cl.add(h.client_edict).cast::<*mut u8>();
+        let spectator = *cl.add(h.client_spectator).cast::<c_int>() != 0;
+
+        // ZOID visibility tracking
+        let mut invis_level: c_int = 0;
+        let spec_track = *client.add(h.client_spec_track).cast::<c_int>();
+        if ent != clent && !(spec_track != 0 && spec_track.wrapping_sub(1) == j) {
+            if cvt_c(vf(ent, h.v_effects)) & h.ef_nodraw != 0 {
+                if siege() && vf(clent, h.v_playerclass) == h.class_dwarf as f32 {
+                    invis_level = 0;
+                } else {
+                    invis_level = 1; // still can hear
+                }
+            } else if spectator {
+                invis_level = 2; // no vis or weaponsound
+            } else if !touches_pvs(ent, pvs) {
+                invis_level = 2; // no vis or weaponsound
+            }
+        }
+
+        if invis_level == 1 {
+            // ok to send weaponsound
+            let wpn_sound = vf(ent, h.v_wpn_sound);
+            if wpn_sound != 0.0 {
+                MSG_WriteByte(msg, h.msg_player_sound);
+                MSG_WriteByte(msg, j);
+                for i in 0..3 {
+                    MSG_WriteCoord(msg, vf3(ent, w.v_origin, i));
+                }
+                MSG_WriteShort(msg, cvt_c(wpn_sound));
+            }
+        }
+        if invis_level > 0 {
+            continue;
+        }
+
+        let mut pflags = h.pf_msec | h.pf_command;
+
+        let modelindex = vf(ent, w.v_modelindex);
+        let pm = &*(&raw const sv_playermodel);
+        if pm.iter().all(|&m| modelindex != m as f32) {
+            pflags |= h.pf_model;
+        } else {
+            playermodel = true;
+        }
+
+        for i in 0..3 {
+            if vf3(ent, h.v_velocity, i) != 0.0 {
+                pflags |= h.pf_velocity1 << i;
+            }
+        }
+        let effects = cvt_c_long(vf(ent, h.v_effects));
+        if effects & 0xff != 0 {
+            pflags |= h.pf_effects;
+        }
+        if effects & 0xff00 != 0 {
+            pflags |= h.pf_effects2;
+        }
+        let skin = vf(ent, h.v_skin);
+        if skin != 0.0 {
+            // in siege, don't send skin if 2nd skin and using playermodel,
+            // it will know on other side
+            if !(siege() && playermodel && skin == 1.0) {
+                pflags |= h.pf_skinnum;
+            }
+        }
+        let health = vf(ent, h.v_health);
+        if health <= 0.0 {
+            pflags |= h.pf_dead;
+        }
+        if vf(ent, w.v_hull) == h.hull_crouch as f32 {
+            pflags |= h.pf_crouch;
+        }
+
+        if spectator {
+            // only sent origin and velocity to spectators
+            pflags &= h.pf_velocity1 | h.pf_velocity2 | h.pf_velocity3;
+        } else if ent == clent {
+            // don't send a lot of data on personal entity
+            pflags &= !(h.pf_msec | h.pf_command);
+            if vf(ent, h.v_weaponframe) != 0.0 {
+                pflags |= h.pf_weaponframe;
+            }
+        }
+        if vf(ent, h.v_drawflags) != 0.0 {
+            pflags |= h.pf_drawflags;
+        }
+        let scale = vf(ent, hf().v_scale);
+        if scale != 0.0 && scale as f64 != 1.0 {
+            pflags |= h.pf_scale;
+        }
+        let abslight = vf(ent, h.v_abslight);
+        if abslight != 0.0 {
+            pflags |= h.pf_abslight;
+        }
+        let wpn_sound = vf(ent, h.v_wpn_sound);
+        if wpn_sound != 0.0 {
+            pflags |= h.pf_sound;
+        }
+
+        MSG_WriteByte(msg, h.msg_playerinfo);
+        MSG_WriteByte(msg, j);
+        MSG_WriteShort(msg, pflags);
+
+        for i in 0..3 {
+            MSG_WriteCoord(msg, vf3(ent, w.v_origin, i));
+        }
+
+        MSG_WriteByte(msg, cvt_c(vf(ent, h.v_frame)));
+
+        if pflags & h.pf_msec != 0 {
+            let localtime = *cl.add(h.client_localtime).cast::<f64>();
+            let mut msec = cvt_c_f64(1000.0 * (World_SvTime() - localtime));
+            if msec > 255 {
+                msec = 255;
+            }
+            MSG_WriteByte(msg, msec);
+        }
+
+        if pflags & h.pf_command != 0 {
+            let mut cmd = core::ptr::read(cl.add(h.client_lastcmd).cast::<UsercmdC>());
+
+            if health <= 0.0 {
+                // don't show the corpse looking around...
+                cmd.angles[0] = 0.0;
+                cmd.angles[1] = vf3(ent, w.v_angles, 1);
+            }
+
+            cmd.buttons = 0; // never send buttons
+            cmd.impulse = 0; // never send impulses
+            MSG_WriteUsercmd(msg, &cmd, 0);
+        }
+
+        for i in 0..3 {
+            if pflags & (h.pf_velocity1 << i) != 0 {
+                MSG_WriteShort(msg, cvt_c(vf3(ent, h.v_velocity, i)));
+            }
+        }
+
+        // rjr
+        if pflags & h.pf_model != 0 {
+            MSG_WriteShort(msg, cvt_c(modelindex));
+        }
+        if pflags & h.pf_skinnum != 0 {
+            MSG_WriteByte(msg, cvt_c(skin));
+        }
+        if pflags & h.pf_effects != 0 {
+            MSG_WriteByte(msg, (effects & 0xff) as c_int);
+        }
+        if pflags & h.pf_effects2 != 0 {
+            MSG_WriteByte(msg, ((effects & 0xff00) >> 8) as c_int);
+        }
+        if pflags & h.pf_weaponframe != 0 {
+            MSG_WriteByte(msg, cvt_c(vf(ent, h.v_weaponframe)));
+        }
+        if pflags & h.pf_drawflags != 0 {
+            MSG_WriteByte(msg, cvt_c(vf(ent, h.v_drawflags)));
+        }
+        if pflags & h.pf_scale != 0 {
+            MSG_WriteByte(msg, cvt_c_f64(scale as f64 * 100.0) & 255);
+        }
+        if pflags & h.pf_abslight != 0 {
+            MSG_WriteByte(msg, cvt_c_f64(abslight as f64 * 100.0) & 255);
+        }
+        if pflags & h.pf_sound != 0 {
+            MSG_WriteShort(msg, cvt_c(wpn_sound));
+        }
+    }
+}
+
+/// The body of SV_WriteEntitiesToClient's entity loop for edict `e`: skip it
+/// unless it has a model, is drawn and touches the PVS; offer it to the
+/// packed lists; otherwise append its state to `pack` while there is room.
+unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs: *const u8) {
+    let h = hf();
+    let w = facts();
+
+    // ignore ents without visible models
+    let modelindex = vf(ent, w.v_modelindex);
+    if modelindex == 0.0 || *PR_GetString(*ent.add(w.edict_v + h.v_model).cast::<c_int>()) == 0 {
+        return;
+    }
+
+    if cvt_c(vf(ent, h.v_effects)) & h.ef_nodraw != 0 {
+        return;
+    }
+
+    // ignore if not touching a PV leaf
+    if !touches_pvs(ent, pvs) {
+        return; // not visible
+    }
+
+    if SV_AddMissileUpdate(ent) != 0 {
+        return; // added to the special update list
+    }
+
+    // add to the packetentities
+    let n = (*pack).num_entities;
+    if n == h.max_packet_entities {
+        return; // all full
+    }
+
+    let state = &mut (*pack).entities[n as usize];
+    (*pack).num_entities = n + 1;
+
+    state.number = e;
+    state.flags = 0;
+    for i in 0..3 {
+        state.origin[i] = vf3(ent, w.v_origin, i);
+    }
+    for i in 0..3 {
+        state.angles[i] = vf3(ent, w.v_angles, i);
+    }
+    state.modelindex = cvt_c(modelindex);
+    state.frame = cvt_c(vf(ent, h.v_frame));
+    state.colormap = cvt_c(vf(ent, h.v_colormap));
+    state.skinnum = cvt_c(vf(ent, h.v_skin));
+    state.effects = cvt_c(vf(ent, h.v_effects));
+    state.scale = cvt_c_f64(vf(ent, h.v_scale) as f64 * 100.0) & 255;
+    state.drawflags = cvt_c(vf(ent, h.v_drawflags));
+    state.abslight = cvt_c_f64(vf(ent, h.v_abslight) as f64 * 255.0) & 255;
+    // "alpha" is progs-declared, not an entvars_t member: read through the
+    // offset in floats SV_ResolveAlphaField found at map load, for every
+    // client, since SV_WriteDelta alone decides who is sent it.
+    let ofs = *(&raw const sv_alpha_field_ofs);
+    state.alpha = if ofs >= 0 {
+        let a = *ent.add(w.edict_v).wrapping_offset(ofs.wrapping_mul(4) as isize).cast::<f32>();
+        entalpha_encode(h.entalpha_default, a)
+    } else {
+        h.entalpha_default as u8
+    };
+    // clear sound so it doesn't send twice
+    state.wpn_sound = cvt_c(vf(ent, h.v_wpn_sound));
+}
+
+/// SV_WriteEntitiesToClient: the players `client` can see, then every other
+/// visible edict as packet entities (a delta from the frame it last
+/// acknowledged) or a packed missile or raven.  Builds the frame for the
+/// client's incoming sequence as it goes.
+#[no_mangle]
+pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut SizeBufC) {
+    let h = hf();
+    let w = facts();
+
+    // this is the frame we are creating
+    let sequence = *client.add(h.client_incoming_sequence).cast::<c_int>();
+    let frame = client.add(h.client_frames + (sequence & h.update_mask) as usize * h.client_frame_size);
+
+    // find the client's PVS
+    let clent = *client.add(h.client_edict).cast::<*mut u8>();
+    let org: [f32; 3] = core::array::from_fn(|i| vf3(clent, w.v_origin, i) + vf3(clent, w.v_view_ofs, i));
+    let pvs = SV_FatPVS(org.as_ptr());
+
+    // send over the players in the PVS
+    write_players_to_client(client, clent, pvs, msg);
+
+    // put other visible entities into either a packet_entities or a nails message
+    let pack = frame.add(h.client_frame_entities).cast::<PacketEntitiesHw>();
+    (*pack).num_entities = 0;
+
+    SV_ClearPackedEntities();
+
+    // EDICT_NUM runs (and can stop the server) even when the loop does not
+    let edict_size = SvEntsHw_EdictSize() as isize;
+    let mut e = h.max_clients + 1;
+    let mut ent = EDICT_NUM(e);
+    while e < SvEntsHw_NumEdicts() {
+        add_to_frame(pack, e, ent, pvs);
+        e += 1;
+        ent = ent.wrapping_offset(edict_size);
+    }
+
+    // encode the packet entities as a delta from the
+    // last packetentities acknowledged by the client
+    SV_EmitPacketEntities(client, pack, msg);
+
+    // now add the specialized nail update
+    SV_EmitPackedEntities(msg);
 }

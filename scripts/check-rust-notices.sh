@@ -88,6 +88,9 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Rust file (relative to the repo root) -> the C file it was translated from.
+# Where the whole C file has left the tree, the verbatim fixture that keeps
+# its notice block stands in: hexenworld/server/sv_ents.c is the four
+# sv_ents_hw_g*.c fixtures now, and sv_ents_hw_g4.c, the last, is listed.
 derived_map() {
 	cat <<-'EOF'
 	engine/rust/src/cmd.rs                engine/h2shared/cmd.c
@@ -116,7 +119,7 @@ derived_map() {
 	engine/rust/src/sv_main_inv.rs        engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_spawn.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_init.rs       engine/hexen2/sv_main.c
-	engine/rust/src/sv_ents_hw.rs         engine/hexenworld/server/sv_ents.c
+	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c

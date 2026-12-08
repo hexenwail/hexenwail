@@ -411,8 +411,8 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
  * for every ball.mdl edict, typed 1 when its scale is about 0.1 (the tomed
  * ice staff's blizzard ball) and 2 otherwise (the magic missile, and the
  * eidolon's), and svc_nails for ravproj.mdl (group 0) and vindsht1.mdl
- * (group 1, the raven staff's shot) (hexenworld/server/sv_ents.c,
- * SV_EmitMissileUpdate, SV_EmitRavenUpdate).  A kind is the pool and its
+ * (group 1, the raven staff's shot) (engine/rust/src/sv_ents_hw.rs, once
+ * hexenworld/server/sv_ents.c: SV_EmitMissileUpdate, SV_EmitRavenUpdate).  A kind is the pool and its
  * type.  Any other packed type is no retail shot and slides never.
  */
 #define MZ_HW_POOL(k)		(512 + (k))
