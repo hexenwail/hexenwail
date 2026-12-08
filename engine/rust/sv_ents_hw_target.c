@@ -1,7 +1,8 @@
 /* sv_ents_hw_target.c -- the facts engine/rust/src/sv_ents_hw.rs needs from
- * hwsv's own headers, the fat PVS storage and the alpha field offset.  See
- * sv_ents_hw_target.h.  Nothing here is game logic: each value is an
- * offsetof, a sizeof or a header constant.
+ * hwsv's own headers, the fat PVS storage, the alpha field offset and the
+ * server globals it reads.  See sv_ents_hw_target.h.  Nothing here is game
+ * logic: each value is an offsetof, a sizeof, a header constant or a global
+ * read as it stands.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -44,6 +45,13 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	V(ring_regeneration), V(puzzle_inv1), V(puzzle_inv2), V(puzzle_inv3),
 	V(puzzle_inv4), V(puzzle_inv5), V(puzzle_inv6), V(puzzle_inv7),
 	V(puzzle_inv8), V(max_health), V(max_mana),
+	offsetof (client_t, state), offsetof (client_t, spectator),
+	offsetof (client_t, lastcmd), offsetof (client_t, localtime),
+	offsetof (client_t, edict), offsetof (client_t, spec_track),
+	offsetof (client_t, netchan.incoming_sequence),
+	sizeof (client_t),
+	V(velocity), V(skin), V(effects), V(drawflags), V(abslight),
+	V(weaponframe), V(playerclass), V(colormap), V(wpn_sound),
 	CONTENTS_SOLID, svc_nails, svc_packmissile,
 	svc_packetentities, svc_deltapacketentities, UPDATE_MASK,
 	FL_CLASS_DEPENDENT, MAX_PLAYER_CLASS, MAX_QPATH,
@@ -66,7 +74,21 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	SC2_FLIGHT_T, SC2_WATER_T, SC2_TURNING_T, SC2_REGEN_T,
 	SC2_PUZZLE1, SC2_PUZZLE2, SC2_PUZZLE3, SC2_PUZZLE4,
 	SC2_PUZZLE5, SC2_PUZZLE6, SC2_PUZZLE7, SC2_PUZZLE8,
-	SC2_MAXHEALTH, SC2_MAXMANA, SC2_FLAGS
+	SC2_MAXHEALTH, SC2_MAXMANA, SC2_FLAGS,
+	cs_spawned, EF_NODRAW, DM_SIEGE, CLASS_DWARF, HULL_CROUCH,
+	MAX_CLIENTS, MAX_PACKET_ENTITIES, ENTALPHA_DEFAULT,
+	svc_playerinfo, svc_player_sound,
+	PF_MSEC, PF_COMMAND, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3,
+	PF_MODEL, PF_SKINNUM, PF_EFFECTS, PF_WEAPONFRAME, PF_DEAD,
+	PF_CROUCH, PF_EFFECTS2, PF_DRAWFLAGS, PF_SCALE, PF_ABSLIGHT,
+	PF_SOUND
 };
 
 unsigned char *SvEntsHw_FatPvs (void)	{ return fatpvs; }
+
+/* slice G4 */
+unsigned char *SvEntsHw_Clients (void)	{ return (unsigned char *) svs.clients; }
+int SvEntsHw_NumEdicts (void)		{ return sv.num_edicts; }
+int SvEntsHw_EdictSize (void)		{ return pr_edict_size; }
+int SvEntsHw_DmMode (void)		{ return dmMode.integer; }
+int SvEntsHw_ProgsHaveSiege (void)	{ return SV_PROGS_HAVE_SIEGE ? 1 : 0; }

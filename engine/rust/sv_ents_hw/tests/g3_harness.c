@@ -56,6 +56,10 @@ server_t	sv;
 sv_globals_t	sv_globals;
 sizebuf_t	net_message;
 int		sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS], sv_ravenmodel, sv_raven2model;
+/* what sv_ents_hw_target.c's slice G4 accessors read; unused here */
+server_static_t	svs;
+cvar_t		dmMode;
+int		pr_edict_size;
 
 #define MSGMAX		4096
 #define LOGMAX		16384

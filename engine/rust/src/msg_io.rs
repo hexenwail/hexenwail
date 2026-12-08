@@ -20,9 +20,9 @@
 //
 //    That is safe because the H2W-only functions are purely additive.  Nothing
 //    compiled without H2W calls any of them: the only callers of the two that
-//    touch a usercmd_t are hexenworld/server/sv_user.c and sv_ents.c, and
-//    MSG_ReadStringLine's only caller is hexenworld/server/sv_main.c -- all
-//    three are hwsv-only.  The HexenWorld client half that *is* linked into
+//    touch a usercmd_t are hexenworld/server/sv_user.c and sv_ents_hw.rs (once
+//    sv_ents.c), and MSG_ReadStringLine's only caller is
+//    hexenworld/server/sv_main.c -- all three are hwsv-only.  The HexenWorld client half that *is* linked into
 //    hexenwail (hexen2/cl_hw.c, built with H2W_INTEGRATED) writes and reads its
 //    usercmds by hand, precisely so it does not need the H2W msg_io.
 //
@@ -195,7 +195,7 @@ const CM_MSEC: c_int = 1 << 7;
 /// directly and nothing anglemods.  QuakeC's division is unchecked (OP_DIV_F
 /// in pr_exec.c), so a mod dividing by zero is what supplies the Inf and NaN
 /// that arrive here.  MSG_WriteAngle16 is reachable the same way, through the
-/// command sv_ents.c echoes back to clients.
+/// command sv_ents_hw.rs (once sv_ents.c) echoes back to clients.
 ///
 /// NaN and negative overflow need no special case: MSG_WriteShort truncates
 /// the saturated and the indefinite value to the same two bytes, and the angle

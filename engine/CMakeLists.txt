@@ -1096,10 +1096,12 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # through SV_Error, which hwsv alone defines (#455).
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
     info_str huffman net_udp_hw net_chan world_trace_hw)
-# HexenWorld's server entity updates, hexenworld/server/sv_ents.c (#469 slice
-# G).  G1: the fat PVS and the packed missile and raven updates.  G2: the
-# packet entity delta encoding.  G3: the inventory update.  hwsv only;
-# engine/rust/sv_ents_hw_target.c carries its facts.
+# HexenWorld's server entity updates, what was hexenworld/server/sv_ents.c
+# (#469 slice G).  G1: the fat PVS and the packed missile and raven updates.
+# G2: the packet entity delta encoding.  G3: the inventory update.  G4: the
+# player and entity frame (SV_WriteEntitiesToClient), the last of the file,
+# which hwsv no longer compiles.  hwsv only; engine/rust/sv_ents_hw_target.c
+# carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
@@ -1704,7 +1706,7 @@ else()
         # the server proper
         ${HW_TOP}/server/sv_effect.c
         ${HW_TOP}/server/sv_ccmds.c
-        ${HW_TOP}/server/sv_ents.c
+        # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         ${HW_TOP}/server/sv_init.c
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c

@@ -239,6 +239,14 @@ int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
 int sv_alpha_field_ofs;
 int ED_NumFieldDefs (void) { abort (); }
 void *ED_FieldDefAt (int i) { (void) i; abort (); }
+/* Slice G4: the player models sv_send.c sets and the server globals
+ * sv_ents_hw_target.c reads; none is ever used. */
+int sv_playermodel[6];
+unsigned char *SvEntsHw_Clients (void) { return NULL; }
+int SvEntsHw_NumEdicts (void) { return 0; }
+int SvEntsHw_EdictSize (void) { return 0; }
+int SvEntsHw_DmMode (void) { return 0; }
+int SvEntsHw_ProgsHaveSiege (void) { return 0; }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -447,6 +455,9 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_u_alpha)
 /* slice G3: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_max_mana)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_sc2_flags)
+/* slice G4: the last size_t and the last int it added */
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_wpn_sound)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_pf_sound)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -863,6 +874,9 @@ int main (void)
 	/* slice G3 */
 	OFF(sv_ents_hw_facts_t, v_max_mana, SvEntsHwFacts, v_max_mana);
 	OFF(sv_ents_hw_facts_t, sc2_flags, SvEntsHwFacts, sc2_flags);
+	/* slice G4 */
+	OFF(sv_ents_hw_facts_t, v_wpn_sound, SvEntsHwFacts, v_wpn_sound);
+	OFF(sv_ents_hw_facts_t, pf_sound, SvEntsHwFacts, pf_sound);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

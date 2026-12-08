@@ -1,4 +1,21 @@
-/* sv_ents.c -- server entities handling
+/*
+ * sv_ents_hw_g4.c -- the C original of HexenWorld's player and entity frame
+ * updates, moved verbatim out of engine/hexenworld/server/sv_ents.c, the
+ * last of it: the sv_playermodel declaration, both arms of
+ * SV_WritePlayersToClient with the MGNET arm's cardioid_rating, and
+ * SV_WriteEntitiesToClient, with the commented-out nail lines that sit in
+ * it.  The differential harness beside this file includes it; no engine
+ * target compiles it.  The engine's implementation is
+ * engine/rust/src/sv_ents_hw.rs (#469 slice G4), and sv_ents.c is gone.
+ *
+ * The MGNET arm is here as text only.  h2config.h #undefs MGNET for every
+ * build, so hwsv never compiled it, and neither does the harness; it does
+ * compile (with MGNET defined after quakedef.h, -Wall, no warnings), but it
+ * reads cl_v_psort and the tail of forcevisclient uninitialised and spins
+ * forever in its elimination loop once `cl->skipsend' is set.  The port has
+ * no MGNET arm.
+ *
+ * (from sv_ents.c -- server entities handling)
  *
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
@@ -19,24 +36,10 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
-#include "quakedef.h"
-
-/* The fat PVS (SV_AddToFatPVS, SV_FatPVS) and the packed missile and raven
- * updates (SV_AddMissileUpdate, SV_EmitMissileUpdate, SV_EmitRavenUpdate,
- * SV_EmitPackedEntities) are engine/rust/src/sv_ents_hw.rs (#469 slice G1);
- * the C original is engine/rust/sv_ents_hw/tests/sv_ents_hw_g1.c.  Their
- * prototypes, with SV_ClearPackedEntities, are in server.h.
- *
- * The packet entity delta encoding (SV_ResolveAlphaField, SV_WriteDelta,
- * SV_EmitPacketEntities) is the same module (#469 slice G2); the C original
- * is engine/rust/sv_ents_hw/tests/sv_ents_hw_g2.c.  sv_alpha_field_ofs, which
- * SV_WriteEntitiesToClient below reads, is engine/rust/sv_ents_hw_target.c's
- * now; it and SV_EmitPacketEntities are declared in server.h.
- *
- * The inventory update (SV_WriteInventory, which sv_send.c calls) is the same
- * module too (#469 slice G3); the C original is
- * engine/rust/sv_ents_hw/tests/sv_ents_hw_g3.c.  Its prototype is in
- * server.h, as before. */
+/* sv_ents.c's own include, quakedef.h, comes from the harness, and so do sv,
+ * svs, sv_playermodel and the engine functions this calls.  SV_FatPVS,
+ * SV_ClearPackedEntities, SV_AddMissileUpdate, SV_EmitPacketEntities and
+ * SV_EmitPackedEntities are slices G1 and G2's Rust, as hwsv links them. */
 
 extern	int	sv_playermodel[MAX_PLAYER_CLASS];
 
@@ -728,4 +731,3 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg)
 //	SV_EmitNailUpdate (msg);
 	SV_EmitPackedEntities (msg);
 }
-
