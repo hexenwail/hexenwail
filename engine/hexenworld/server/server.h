@@ -509,6 +509,12 @@ byte *SV_FatPVS (vec3_t org);
 qboolean SV_AddMissileUpdate (edict_t *ent);
 void SV_EmitPackedEntities (sizebuf_t *msg);
 void SV_ClearPackedEntities (void);
+/* sv_ents_hw.rs (#469 slice G2): the packet entity delta encoding.
+ * sv_alpha_field_ofs is the progs "alpha" field's offset in floats from
+ * &ent->v, or -1, which SV_ResolveAlphaField sets per map; its storage is
+ * engine/rust/sv_ents_hw_target.c. */
+extern int sv_alpha_field_ofs;
+void SV_EmitPacketEntities (client_t *client, packet_entities_t *to, sizebuf_t *msg);
 
 //
 // sv_effect.c

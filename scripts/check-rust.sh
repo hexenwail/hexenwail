@@ -99,6 +99,8 @@ item_weight() {
 		# not CI-measured yet: ~11 s locally for both passes, plus the
 		# crate build every part pays
 		sv-main:hwents) echo 15 ;;
+		# not CI-measured yet: ~20 s locally for both passes
+		sv-main:hwdelta) echo 25 ;;
 		world-trace:h2/svwalk) echo 38 ;;
 		world-trace:hw/svwalk) echo 33 ;;
 		world-trace:hw/svphys) echo 26 ;;

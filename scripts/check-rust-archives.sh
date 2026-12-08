@@ -128,10 +128,15 @@ for target in hexenwail h2ded hwsv; do
     # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's
     # archive's alone; Hexen II's fat PVS is private to sv_main_ents.rs.
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
-    for sym in SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities; do
+    # Slice G2 likewise: the packet entities.  sv_alpha_field_ofs is
+    # sv_ents_hw_target.c's, so hwsv's binary has it and no archive does.
+    for sym in SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
+            SV_ResolveAlphaField SV_EmitPacketEntities; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
+    check_count "$archive" sv_alpha_field_ofs 0
+    check_count "$binary" sv_alpha_field_ofs "$hwents"
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to
