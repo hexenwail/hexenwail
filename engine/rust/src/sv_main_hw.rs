@@ -2,8 +2,10 @@
 //
 // Rust replacement for part of engine/hexenworld/server/sv_main.c, HexenWorld's
 // server main program: the per-client scoreboard and userinfo functions
-// (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo), #469 slice H1.
-// Of #455.
+// (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo), #469 slice H1;
+// and its packet filtering (the addip, removeip, listip and writeip
+// commands, SV_SendBan, SV_FilterPacket, the filter list and the filterban
+// cvar), slice H2.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -130,9 +132,98 @@
 //     Every Info_* writer keeps it terminated inside its MAX_INFO_STRING
 //     bytes; one that was not would have run the strcpy past both arrays.
 //     The port copies at most MAX_INFO_STRING - 1 bytes and terminates.
+//
+// SLICE H2: PACKET FILTERING
+//
+// The server keeps a list of up to 1024 address filters, each a mask and a
+// compare value over the four bytes of an IPv4 address.  The addip console
+// command (SV_AddIP_f) adds one, written in dot form, where an unspecified
+// or zero byte matches anything: "addip 192.0.2" filters that whole class C
+// network.  removeip (SV_RemoveIP_f) removes a filter written the same way,
+// listip (SV_ListIP_f) prints the list, and writeip (SV_WriteIP_f) writes it
+// as addip commands to listip.cfg in the user directory.  SV_ReadPackets
+// asks SV_FilterPacket about each packet's sender: with filterban 1 (the
+// default) a sender that matches a filter is refused, with filterban 0 only
+// a sender that matches one is let in; a refused sender gets SV_SendBan's
+// "banned." print.  The C originals moved verbatim into
+// engine/rust/sv_main_hw/tests/sv_main_hw_h2.c, with the comment that
+// documents the commands.
+//
+// INTERFACE (H2)
+//
+// The six were static in sv_main.c and keep their C names, exported for its
+// two callers: SV_InitLocal registers the four commands by pointer and the
+// filterban cvar by address, and SV_ReadPackets calls SV_FilterPacket and
+// SV_SendBan; sv_main.c declares them itself, as before only it uses them.
+// StringToFilter is private here, as it was static there.  The filter list
+// and its count are private statics; the cvar is the exported `filterban',
+// a cvar_t as the C's was, which SV_InitLocal registers.  net_from comes
+// through engine/rust/sv_main_hw_target.c; Cmd_Argv, FS_MakePath and
+// NET_SendPacket (net_udp_hw_target.c's, which hands it to net_udp_hw.rs)
+// are the engine's, and CON_Printf (Con_Printf's function), Sys_fopen,
+// atoi, fprintf and fclose are called as the C calls them: the variadic
+// ones stay C.  Three test hooks let the differential harness read and seed
+// the list (SvMainHw_TestIpFilters, SvMainHw_TestNumIpFilters,
+// SvMainHw_TestMaxIpFilters).
+//
+// C SEMANTICS KEPT (H2)
+//
+//   * StringToFilter: each of up to four groups must start with a digit, or
+//     the address is refused with "Bad filter address: %s", printing the
+//     rest of the string from where it failed, and nothing is stored.  A
+//     group is atoi of its digits, kept as its low byte (256 is 0, 257 is
+//     1), and a byte that is not 0 gets a 255 mask byte, so "0" in any
+//     position matches anything.  atoi of a number past the int range is
+//     undefined in C; glibc's is (int) strtol, the long's low 32 bits, and
+//     LONG_MAX's (low byte 255) past the long range.  The port calls the
+//     same C library atoi, so the two agree there too, and the harness
+//     feeds such groups.  After a group, the string may end, or
+//     any one character (not only `.') is skipped; whatever follows the
+//     fourth group is ignored.  The mask and compare are the bytes in
+//     address order, stored as an unsigned int in the machine's order.
+//   * addip takes the first filter whose compare is 0xffffffff as a free
+//     slot, so a filter for 255.255.255.255 is overwritten by the next
+//     addip.  Otherwise it appends, refusing with "IP filter list is full"
+//     at 1024.  A refused address still takes the slot: its compare becomes
+//     0xffffffff and its mask stays what the slot held (zero at start, or a
+//     filter removeip copied down and left behind past the end).
+//   * removeip removes the first filter with the same mask and compare,
+//     shifting the rest down and leaving the old last entry past the end,
+//     and prints "Removed."; otherwise "Didn't find %s.", calling Cmd_Argv
+//     again.  A bad address prints only StringToFilter's complaint.
+//   * listip prints "Filter list:" and each compare's bytes as "%3i" in
+//     address order; writeip prints "Writing %s." with FS_MakePath's name,
+//     opens it "wb" with Sys_fopen (printing "Couldn't open %s" when that
+//     fails), writes "addip %i.%i.%i.%i" for each, and closes it.  Neither
+//     shows a mask: a filter's zero bytes are its wildcards.
+//   * SV_FilterPacket reads net_from's four bytes as an unsigned int in
+//     machine order and returns filterban.integer (the int as it stands,
+//     not 0 or 1) at the first filter the masked address equals, and
+//     !filterban.integer when none does.  The free slots stay in the list,
+//     so a sender whose masked address is 0xffffffff matches one.
+//   * SV_SendBan sends net_from the 15 bytes 0xff 0xff 0xff 0xff A2C_PRINT
+//     "\nbanned.\n" and a NUL.  The C sends them from a static array, the
+//     port from the stack; NET_SendPacket only reads them.
+//   * No float arithmetic: the engine's -ffast-math has nothing to change,
+//     and run_h2_harness.sh requires its build of the C to differ from the
+//     IEEE build in no case (it differs in none of 200,000).
+//
+// DEPARTURE FROM THE C, in undefined behaviour only (H2)
+//
+//   * StringToFilter copies each group of digits into `char num[128]' with
+//     no bound and atoi's the copy, so a group of 128 digits or more writes
+//     past the array, on the stack, from the console or over rcon.  The port
+//     calls atoi on the group where it stands in the string: for a group of
+//     127 digits or fewer that reads the same digits and gives the same int
+//     (atoi stops at the first character that is not a digit, as the copy's
+//     NUL stopped it), and a longer group gets the value of all its digits,
+//     with nothing written anywhere.  The harness holds every group of up
+//     to 127 digits byte for byte to the C, and a longer one to what the C
+//     gives for the same group's low byte written short.
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
+use crate::cvar::CvarC;
 use crate::info_str::{Info_RemovePrefixedKeys, Info_SetValueForKey, Info_ValueForKey};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
@@ -163,6 +254,7 @@ pub struct SvMainHwFacts {
     pub v_level: usize,
     pub v_health: usize,
     pub v_next_playerclass: usize,
+    pub netadr_ip: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -179,6 +271,9 @@ pub struct SvMainHwFacts {
     pub msg_updateping: c_int,
     pub msg_updateentertime: c_int,
     pub msg_updateuserinfo: c_int,
+    pub print_normal: c_int,
+    pub fs_userdir: c_int,
+    pub a2c_print: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -194,6 +289,8 @@ accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
 accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
 accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
 accessor!(SvMainHwFacts_offsetof_msg_updateuserinfo, core::mem::offset_of!(SvMainHwFacts, msg_updateuserinfo));
+accessor!(SvMainHwFacts_offsetof_netadr_ip, core::mem::offset_of!(SvMainHwFacts, netadr_ip));
+accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
 
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
@@ -215,6 +312,30 @@ extern "C" {
     fn ceil(x: f64) -> f64;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn strlen(s: *const c_char) -> usize;
+
+    // H2
+    fn SvMainHw_NetFrom() -> *mut u8;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
+    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+    fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut CFile;
+    fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
+    fn fclose(stream: *mut c_void) -> c_int;
+    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
+}
+
+/// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
+/// spell it so the crate's declarations of the same functions agree.
+type CFile = c_void;
+
+/// `netadr_t` from hexenworld/shared/net.h, as net_chan.rs spells it, for
+/// NET_SendPacket's declaration; the port reads only its ip, through the
+/// facts' netadr_ip.
+#[repr(C)]
+pub struct NetAdrC {
+    pub ip: [u8; 4],
+    pub port: u16,
+    pub pad: u16,
 }
 
 /// sv_main.c's `char newname[80]`.
@@ -495,4 +616,246 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     if *val != 0 {
         *cl.add(h.client_messagelevel).cast::<c_int>() = atoi(val);
     }
+}
+
+// --- slice H2: packet filtering ----------------------------------------------
+
+/// sv_main.c's `ipfilter_t`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IpFilter {
+    pub mask: c_uint,
+    pub compare: c_uint,
+}
+
+/// sv_main.c's MAX_IPFILTERS, which no header carries.
+const MAX_IPFILTERS: usize = 1024;
+
+/// A free slot, as SV_AddIP_f looks for one and marks a refused address.
+const FREE: c_uint = 0xffff_ffff;
+
+static mut IPFILTERS: [IpFilter; MAX_IPFILTERS] = [IpFilter { mask: 0, compare: 0 }; MAX_IPFILTERS];
+static mut NUMIPFILTERS: c_int = 0;
+
+/// `cvar_t filterban = {"filterban", "1", CVAR_NONE}`, static in the C;
+/// exported because SV_InitLocal, still C, registers it.
+#[no_mangle]
+pub static mut filterban: CvarC = CvarC {
+    name: c"filterban".as_ptr(),
+    string: c"1".as_ptr() as *mut c_char,
+    flags: 0,
+    value: 0.0,
+    integer: 0,
+    callback: None,
+    next: core::ptr::null_mut(),
+    default_string: core::ptr::null_mut(),
+};
+
+#[inline(always)]
+unsafe fn ipfilters() -> *mut IpFilter {
+    (&raw mut IPFILTERS).cast::<IpFilter>()
+}
+
+#[inline(always)]
+unsafe fn print_normal() -> c_uint {
+    f().print_normal as c_uint
+}
+
+/// StringToFilter: parses a dotted address into a mask and compare pair;
+/// false, with a console complaint and `out' untouched, when it is not one.
+unsafe fn string_to_filter(s: *const c_char, out: *mut IpFilter) -> bool {
+    let mut s = s.cast::<u8>();
+    let mut b = [0u8; 4];
+    let mut m = [0u8; 4];
+
+    let mut i = 0;
+    while i < 4 {
+        if !(*s).is_ascii_digit() {
+            CON_Printf(print_normal(), c"Bad filter address: %s\n".as_ptr(), s);
+            return false;
+        }
+
+        // atoi in place, where the C copied into an unbounded num[128]: see
+        // DEPARTURE (H2)
+        b[i] = atoi(s.cast()) as u8;
+        while (*s).is_ascii_digit() {
+            s = s.add(1);
+        }
+        if b[i] != 0 {
+            m[i] = 255;
+        }
+
+        if *s == 0 {
+            break;
+        }
+        s = s.add(1);
+        i += 1;
+    }
+
+    (*out).mask = c_uint::from_ne_bytes(m);
+    (*out).compare = c_uint::from_ne_bytes(b);
+
+    true
+}
+
+/// addip <ip>
+#[no_mangle]
+pub unsafe extern "C" fn SV_AddIP_f() {
+    let list = ipfilters();
+    let n = &raw mut NUMIPFILTERS;
+
+    let mut i: c_int = 0;
+    while i < *n {
+        if (*list.add(i as usize)).compare == FREE {
+            break; // free spot
+        }
+        i += 1;
+    }
+
+    if i == *n {
+        if *n == MAX_IPFILTERS as c_int {
+            CON_Printf(print_normal(), c"IP filter list is full\n".as_ptr());
+            return;
+        }
+        *n += 1;
+    }
+
+    let slot = list.add(i as usize);
+    if !string_to_filter(Cmd_Argv(1), slot) {
+        (*slot).compare = FREE;
+    }
+}
+
+/// removeip <ip>
+#[no_mangle]
+pub unsafe extern "C" fn SV_RemoveIP_f() {
+    let list = ipfilters();
+    let n = &raw mut NUMIPFILTERS;
+    let mut flt = IpFilter { mask: 0, compare: 0 };
+
+    if !string_to_filter(Cmd_Argv(1), &mut flt) {
+        return;
+    }
+
+    let mut i: c_int = 0;
+    while i < *n {
+        let e = *list.add(i as usize);
+        if e.mask == flt.mask && e.compare == flt.compare {
+            let mut j = i + 1;
+            while j < *n {
+                *list.add((j - 1) as usize) = *list.add(j as usize);
+                j += 1;
+            }
+            *n -= 1;
+            CON_Printf(print_normal(), c"Removed.\n".as_ptr());
+            return;
+        }
+        i += 1;
+    }
+
+    CON_Printf(print_normal(), c"Didn't find %s.\n".as_ptr(), Cmd_Argv(1));
+}
+
+/// listip
+#[no_mangle]
+pub unsafe extern "C" fn SV_ListIP_f() {
+    let list = ipfilters();
+
+    CON_Printf(print_normal(), c"Filter list:\n".as_ptr());
+    let mut i: c_int = 0;
+    while i < NUMIPFILTERS {
+        let b = (*list.add(i as usize)).compare.to_ne_bytes();
+        CON_Printf(
+            print_normal(),
+            c"%3i.%3i.%3i.%3i\n".as_ptr(),
+            b[0] as c_int,
+            b[1] as c_int,
+            b[2] as c_int,
+            b[3] as c_int,
+        );
+        i += 1;
+    }
+}
+
+/// writeip
+#[no_mangle]
+pub unsafe extern "C" fn SV_WriteIP_f() {
+    let list = ipfilters();
+
+    let name = FS_MakePath(f().fs_userdir, core::ptr::null_mut(), c"listip.cfg".as_ptr());
+    CON_Printf(print_normal(), c"Writing %s.\n".as_ptr(), name);
+
+    let fp = Sys_fopen(name, c"wb".as_ptr());
+    if fp.is_null() {
+        CON_Printf(print_normal(), c"Couldn't open %s\n".as_ptr(), name);
+        return;
+    }
+
+    let mut i: c_int = 0;
+    while i < NUMIPFILTERS {
+        let b = (*list.add(i as usize)).compare.to_ne_bytes();
+        fprintf(
+            fp,
+            c"addip %i.%i.%i.%i\n".as_ptr(),
+            b[0] as c_int,
+            b[1] as c_int,
+            b[2] as c_int,
+            b[3] as c_int,
+        );
+        i += 1;
+    }
+
+    fclose(fp);
+}
+
+/// SV_SendBan: tells net_from it is not being listened to.
+#[no_mangle]
+pub unsafe extern "C" fn SV_SendBan() {
+    #[rustfmt::skip]
+    let mut data: [u8; 15] = [
+        0xff, 0xff, 0xff, 0xff, f().a2c_print as u8,
+        b'\n', b'b', b'a', b'n', b'n', b'e', b'd', b'.', b'\n', 0,
+    ];
+
+    NET_SendPacket(15, data.as_mut_ptr().cast(), SvMainHw_NetFrom().cast::<NetAdrC>());
+}
+
+/// SV_FilterPacket: whether net_from's packet is refused.
+#[no_mangle]
+pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
+    let list = ipfilters();
+    let ip = SvMainHw_NetFrom().add(f().netadr_ip);
+    let input = c_uint::from_ne_bytes([*ip, *ip.add(1), *ip.add(2), *ip.add(3)]);
+    let ban = (*(&raw const filterban)).integer;
+
+    let mut i: c_int = 0;
+    while i < NUMIPFILTERS {
+        let e = *list.add(i as usize);
+        if (input & e.mask) == e.compare {
+            return ban;
+        }
+        i += 1;
+    }
+
+    (ban == 0) as c_int
+}
+
+// --- test hooks for the differential harness ---------------------------------
+
+/// The filter list, all MAX_IPFILTERS slots, for the harness to seed and read.
+#[no_mangle]
+pub unsafe extern "C" fn SvMainHw_TestIpFilters() -> *mut IpFilter {
+    ipfilters()
+}
+
+/// The filter count, for the harness to seed and read.
+#[no_mangle]
+pub unsafe extern "C" fn SvMainHw_TestNumIpFilters() -> *mut c_int {
+    &raw mut NUMIPFILTERS
+}
+
+/// MAX_IPFILTERS, for the harness to check against the C's.
+#[no_mangle]
+pub extern "C" fn SvMainHw_TestMaxIpFilters() -> c_int {
+    MAX_IPFILTERS as c_int
 }

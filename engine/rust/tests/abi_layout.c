@@ -260,6 +260,10 @@ float SvMainHw_Timelimit (void) { return 0; }
 float SvMainHw_Fraglimit (void) { return 0; }
 float SvMainHw_DefLosses (void) { return 0; }
 float SvMainHw_AttLosses (void) { return 0; }
+/* Slice H2: &net_from, and NET_SendPacket, hwsv's net_udp_hw_target.c
+ * wrapper that SV_SendBan calls; neither is ever used. */
+unsigned char *SvMainHw_NetFrom (void) { return NULL; }
+void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -476,6 +480,9 @@ RUST_ACCESSOR(SvMainHwFacts_sizeof)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_msg_updateuserinfo)
+/* slice H2: the last size_t and the last int it added */
+RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_ip)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -900,6 +907,9 @@ int main (void)
 	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
 	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
 	OFF(sv_main_hw_facts_t, msg_updateuserinfo, SvMainHwFacts, msg_updateuserinfo);
+	/* slice H2 */
+	OFF(sv_main_hw_facts_t, netadr_ip, SvMainHwFacts, netadr_ip);
+	OFF(sv_main_hw_facts_t, a2c_print, SvMainHwFacts, a2c_print);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

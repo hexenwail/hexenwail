@@ -1105,7 +1105,9 @@ set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # HexenWorld's server main program, hexenworld/server/sv_main.c (#469 slice
 # H).  H1: the scoreboard and userinfo functions (SV_CalcPing,
-# SV_FullClientUpdate, SV_ExtractFromUserinfo).  hwsv only;
+# SV_FullClientUpdate, SV_ExtractFromUserinfo).  H2: the packet filtering
+# (the addip, removeip, listip and writeip commands, SV_SendBan,
+# SV_FilterPacket, the filter list and the filterban cvar).  hwsv only;
 # engine/rust/sv_main_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
@@ -1720,8 +1722,9 @@ else()
         ${HW_TOP}/server/sv_ccmds.c
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         ${HW_TOP}/server/sv_init.c
-        # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo,
-        # which are engine/rust/src/sv_main_hw.rs (#469 slice H1)
+        # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo
+        # (#469 slice H1) and the packet filtering (slice H2), which are
+        # engine/rust/src/sv_main_hw.rs
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c
