@@ -38,7 +38,7 @@
  *
  * Known gap, so nobody assumes parity with the Hexen II arm: this covers
  * packet entities only, never players.  SV_WriteEntitiesToClient's loop starts
- * at MAX_CLIENTS+1 (sv_ents.c); players go out through
+ * at MAX_CLIENTS+1 (engine/rust/src/sv_ents_hw.rs); players go out through
  * SV_WritePlayersToClient as svc_playerinfo, whose pflags word is full --
  * PF_SOUND is already bit 15 (below).  So ".alpha" on a player edict silently
  * does nothing here, whereas on the Hexen II arm players are ordinary delta

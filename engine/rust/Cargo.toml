@@ -116,6 +116,47 @@ sv_main_spawn = ["world_hull"]
 # call resolved by the engine link, as in sv_main_spawn, so the harness can
 # record each one.  cvar.rs's cvar_t layout comes in through lib.rs.
 sv_main_init = []
+# Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
+# raven updates (SV_FatPVS, SV_AddMissileUpdate, SV_EmitPackedEntities and
+# their helpers); slice G2, its packet entity delta encoding
+# (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities); slice G3,
+# its inventory update (SV_WriteInventory); slice G4, the player and entity
+# frame (SV_WriteEntitiesToClient, SV_WritePlayersToClient), the last of the
+# file.  hwsv only; reads engine/rust/sv_ents_hw_target.c besides
+# world_target.c (world_hull's facts, cvt_c and sv.time) and msg_io's
+# usercmd_t.
+sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
+# Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo functions
+# (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo); slice H2, its
+# packet filtering (the addip, removeip, listip and writeip commands,
+# SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar).
+# hwsv only; reads engine/rust/sv_main_hw_target.c, and calls info_str's
+# Info_* and msg_io's writers as the C did.  H2's callees (Cmd_Argv,
+# FS_MakePath, NET_SendPacket, CON_Printf, Sys_fopen) are extern "C" calls
+# resolved by the engine link, so its harness can record each one; the
+# filterban cvar_t layout is cvar.rs's, which info_str brings in.  Slice H3,
+# its connectionless packet handlers (SV_ConnectionlessPacket and the
+# ping, status, log and rcon replies it dispatches to, SV_CheckLog and the
+# rcon_password cvar): msg_io's readers and strlcat's q_strlcat, as the C
+# called them; the tokenizer, the redirect and the variadic printers stay
+# extern "C" calls resolved by the engine link.
+# Slice H4a, its client drop and the frame helpers around it (SV_DropClient,
+# SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
+# zombietime, password and spectator_password cvars): msg_io's MSG_WriteByte
+# and info_str's Info_SetValueForKey; PR_ExecuteProgram, PR_GetString,
+# Sys_ConsoleInput, Cbuf_AddText, fclose and the variadic SV_BroadcastPrintf
+# and va are extern "C" calls resolved by the engine link.  No new feature.
+# Slice H4b, its connection request (SVC_DirectConnect, which slice H3's
+# SV_ConnectionlessPacket now calls in the crate): info_str's
+# Info_SetValueForStarKey and Info_RemoveKey and sizebuf's SZ_Init;
+# NET_CompareAdr, Netchan_Setup, Cvar_SetValueQuick, EDICT_NUM,
+# ED_ClearEdict, strstr and the variadic Netchan_OutOfBandPrint are extern
+# "C" calls resolved by the engine link.  No new feature.
+# Slice H4c, its packet reader and server frame (SV_ReadPackets, SV_Frame):
+# NET_GetPacket, Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime,
+# rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat
+# are extern "C" calls resolved by the engine link.  No new feature.
+sv_main_hw =["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]
 # Unwinding across an FFI boundary is undefined behaviour. Fatal paths go

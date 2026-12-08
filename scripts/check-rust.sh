@@ -31,7 +31,7 @@
 # so they are reported as skipped rather than run against nothing.
 #
 # SHARDING.  Run whole, this is ~24 minutes on a GitHub runner, and ~21 of
-# them are two gates' differential harnesses: sv-main's six and world-trace's
+# them are two gates' differential harnesses: sv-main's and world-trace's
 # eighteen (nine ports x the h2 and hw variants).  Each of those is already
 # independent -- its own crate build, its own target dir, its own log, its own
 # verdict -- so CI splits them across a job matrix:
@@ -96,6 +96,27 @@ item_weight() {
 		sv-main:init) echo 45 ;;
 		sv-main:datagram) echo 44 ;;
 		sv-main:ents) echo 15 ;;
+		# not CI-measured yet: ~11 s locally for both passes, plus the
+		# crate build every part pays
+		sv-main:hwents) echo 15 ;;
+		# not CI-measured yet: ~20 s locally for both passes
+		sv-main:hwdelta) echo 25 ;;
+		# not CI-measured yet: ~12 s locally for both passes
+		sv-main:hwinv) echo 15 ;;
+		# not CI-measured yet: ~50 s locally for both passes
+		sv-main:hwplayers) echo 55 ;;
+		# not CI-measured yet: ~21 s locally for both passes
+		sv-main:hwuserinfo) echo 25 ;;
+		# not CI-measured yet: ~22 s locally for both passes
+		sv-main:hwfilter) echo 25 ;;
+		# not CI-measured yet: ~45 s locally for both passes
+		sv-main:hwconnless) echo 45 ;;
+		# not CI-measured yet: ~76 s locally for both passes
+		sv-main:hwdrop) echo 76 ;;
+		# not CI-measured yet: ~106 s locally for both passes
+		sv-main:hwconnect) echo 106 ;;
+		# not CI-measured yet: ~99 s locally for both passes
+		sv-main:hwframe) echo 99 ;;
 		world-trace:h2/svwalk) echo 38 ;;
 		world-trace:hw/svwalk) echo 33 ;;
 		world-trace:hw/svphys) echo 26 ;;

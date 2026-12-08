@@ -162,6 +162,24 @@ pub mod sv_main_spawn;
 // Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;
+// Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
+// raven updates; slice G2, its packet entities; slice G3, its inventory
+// update; slice G4, its player and entity frame, the last of it (hwsv only).
+#[cfg(feature = "sv_ents_hw")]
+pub mod sv_ents_hw;
+// Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo
+// functions, SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo; slice
+// H2, its packet filtering, the addip, removeip, listip and writeip commands,
+// SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar; slice
+// H3, its connectionless packet handlers, SV_ConnectionlessPacket and the
+// replies it dispatches to, SV_CheckLog and the rcon_password cvar; slice
+// H4a, its client drop and frame helpers, SV_DropClient, SV_CheckTimeouts,
+// SV_GetConsoleCommands, SV_CheckVars and the timeout, zombietime, password
+// and spectator_password cvars; slice H4b, its connection request,
+// SVC_DirectConnect; slice H4c, its packet reader and server frame,
+// SV_ReadPackets and SV_Frame (hwsv only).
+#[cfg(feature = "sv_main_hw")]
+pub mod sv_main_hw;
 
 /// There is exactly one panic handler for every combination of Rust ports.
 /// Panics must never unwind through a C caller.
