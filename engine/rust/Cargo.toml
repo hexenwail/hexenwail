@@ -109,6 +109,13 @@ sv_main_inv = ["sv_main_sound"]
 # extern "C" calls resolved by the engine link, not feature dependencies, so
 # its differential harness can record each one.  world_hull is for cvt_c.
 sv_main_spawn = ["world_hull"]
+# Slice F of #469: Hexen II's SV_Init, the sv_protocol and sv_edicts verbs,
+# the max_edicts callback and SV_Edicts.  Reads engine/rust/sv_main_target.c
+# only; every callee (Cvar_RegisterVariable, Cmd_AddCommand, SV_ProtocolName,
+# COM_CheckParm, Sys_fopen, the C library's fprintf ...) is an extern "C"
+# call resolved by the engine link, as in sv_main_spawn, so the harness can
+# record each one.  cvar.rs's cvar_t layout comes in through lib.rs.
+sv_main_init = []
 
 [profile.release]
 # Unwinding across an FFI boundary is undefined behaviour. Fatal paths go

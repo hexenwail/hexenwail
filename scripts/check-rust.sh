@@ -91,6 +91,9 @@ item_weight() {
 		sv-main:sound) echo 68 ;;
 		sv-main:inv) echo 67 ;;
 		sv-main:spawn) echo 53 ;;
+		# not CI-measured yet: ~87 s locally for both passes, scaled
+		# by the local/CI ratio of the others
+		sv-main:init) echo 45 ;;
 		sv-main:datagram) echo 44 ;;
 		sv-main:ents) echo 15 ;;
 		world-trace:h2/svwalk) echo 38 ;;
