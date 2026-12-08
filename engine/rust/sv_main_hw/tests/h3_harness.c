@@ -88,6 +88,8 @@ static byte	msgbuf[MSGBUF + 1];	/* + a NUL no packet reaches: see gen_packet */
 netadr_t	net_from;
 sizebuf_t	net_message;
 FILE		*sv_fraglogfile;
+/* SpectatorDisconnect, which sv_main_hw_target.c reads for slice H4a */
+func_t		SpectatorDisconnect;
 server_t	sv;
 server_static_t	svs;
 sv_globals_t	sv_globals;

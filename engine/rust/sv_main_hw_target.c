@@ -29,6 +29,8 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	offsetof (server_static_t, logtime), offsetof (server_static_t, log),
 	offsetof (server_static_t, log_buf),
 	sizeof (sizebuf_t), sizeof (svs.log_buf[0]),
+	C(netchan.message), C(netchan.last_received), C(download),
+	V(frags), V(puzzle_inv1),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
@@ -36,7 +38,9 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	svc_updateentertime, svc_updateuserinfo,
 	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT,
 	cs_connected, _PRINT_DEVEL, RD_PACKET, src_command,
-	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM
+	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM,
+	cs_free, cs_zombie, svc_disconnect, PRINT_HIGH,
+	CVAR_CHANGED, MAX_SERVERINFO_STRING
 };
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
@@ -52,3 +56,8 @@ unsigned char *SvMainHw_NetFrom (void)	{ return (unsigned char *) &net_from; }
 sizebuf_t *SvMainHw_NetMessage (void)	{ return &net_message; }
 unsigned char *SvMainHw_Svs (void)	{ return (unsigned char *) &svs; }
 FILE *SvMainHw_FragLogFile (void)	{ return sv_fraglogfile; }
+unsigned char *SvMainHw_SvEdicts (void)	{ return (unsigned char *) sv.edicts; }
+sizebuf_t *SvMainHw_ReliableDatagram (void)	{ return &sv.reliable_datagram; }
+int *SvMainHw_GlobalSelf (void)		{ return sv_globals.self; }
+int SvMainHw_ClientDisconnect (void)	{ return *sv_globals.ClientDisconnect; }
+int SvMainHw_SpectatorDisconnect (void)	{ return SpectatorDisconnect; }

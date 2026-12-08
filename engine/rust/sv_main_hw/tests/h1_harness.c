@@ -81,6 +81,8 @@ cvar_t		sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 netadr_t	net_from;
 sizebuf_t	net_message;
 FILE		*sv_fraglogfile;
+/* and SpectatorDisconnect, which it reads for slice H4a */
+func_t		SpectatorDisconnect;
 static float	def_losses, att_losses;
 
 #define MSGMAX		1024

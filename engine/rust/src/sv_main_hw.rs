@@ -7,7 +7,10 @@
 // commands, SV_SendBan, SV_FilterPacket, the filter list and the filterban
 // cvar), slice H2; and its connectionless packet handlers
 // (SV_ConnectionlessPacket and the ping, status, log and rcon replies it
-// dispatches to, SV_CheckLog and the rcon_password cvar), slice H3.  Of #455.
+// dispatches to, SV_CheckLog and the rcon_password cvar), slice H3; and its
+// client drop and the frame helpers around it (SV_DropClient,
+// SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
+// zombietime, password and spectator_password cvars), slice H4a.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -334,6 +337,107 @@
 //     finite and in range.
 //
 // DEPARTURES FROM THE C (H3): none.
+//
+// SLICE H4a: THE CLIENT DROP AND THE FRAME HELPERS
+//
+// SV_DropClient takes a client off the server: it queues svc_disconnect on
+// the client's reliable channel, runs the progs' ClientDisconnect for a
+// spawned player (SpectatorDisconnect for a spawned spectator, when the
+// progs have one; ClientDisconnect for an unspawned client holding a siege
+// puzzle piece, so the piece is left behind), prints the removal, closes a
+// download, leaves the slot a zombie stamped with realtime, clears its
+// frags, name and userinfo, and sends everyone its emptied scoreboard.
+// sv_user.c (drop and the flood kicks), sv_ccmds.c (kick), sv_send.c
+// (overflowed clients), SVC_DirectConnect (a reconnect) and SV_CheckTimeouts
+// call it.  SV_CheckTimeouts, each frame, drops a connected or spawned
+// client no packet has come from in `timeout' seconds (65) and frees a
+// zombie after `zombietime' seconds (2).  SV_GetConsoleCommands passes each
+// line typed at the server's terminal to the command buffer.  SV_CheckVars
+// rewrites svs.info's needpass (1 for a game password, 2 for a spectator
+// one, both or neither) when either password cvar has changed.  The C
+// originals moved verbatim into engine/rust/sv_main_hw/tests/sv_main_hw_h4a.c.
+//
+// INTERFACE (H4a)
+//
+// SV_DropClient keeps its server.h prototype and its C name.  The other
+// three were static and are exported under their C names for SV_Frame,
+// which sv_main.c declares itself.  The four cvars were static and are
+// exported cvar_t's, as filterban and rcon_password are: SV_InitLocal
+// registers them, and SVC_DirectConnect, which stays C for now, reads
+// password and spectator_password.  (The Rust names the two PASSWORD and
+// SPECTATOR_PASSWORD and exports them under the C names, because
+// Rcon_Validate has a local called password.)  sv.edicts, &sv.reliable_datagram,
+// sv_globals.self, *sv_globals.ClientDisconnect and SpectatorDisconnect come
+// through engine/rust/sv_main_hw_target.c, the last two read at call time.
+// msg_io.rs's MSG_WriteByte, info_str.rs's Info_SetValueForKey and
+// SV_FullClientUpdate above are this crate's; PR_ExecuteProgram,
+// PR_GetString, Sys_ConsoleInput, Cbuf_AddText and fclose are extern "C"
+// calls, and the variadic CON_Printf, SV_BroadcastPrintf and va stay C.
+//
+// SV_DropClient runs QuakeC through PR_ExecuteProgram, and what the progs
+// do there is not this code.  Its contract with them is which function it
+// runs under which self, and that it reads the client's spectator flag,
+// name, download and edict after they return; the differential harness
+// records each PR_ExecuteProgram call with self as it stands, and its stub
+// then changes those fields (and the timeout and zombietime cvars, as the
+// progs' cvar_set can) in some cases, so a port that read them early would
+// differ.  The progs themselves are not run, on either side.
+//
+// C SEMANTICS KEPT (H4a)
+//
+//   * SV_DropClient writes svc_disconnect first, before any test, so even a
+//     zombie or a free slot gets one (and an overflowing channel is cleared
+//     and marked overflowed by SZ_GetSpace, as the channel allows).  Only
+//     state == cs_spawned runs a disconnect function: spectator 0 runs
+//     ClientDisconnect, any other spectator value runs SpectatorDisconnect
+//     when it is not 0, and nothing otherwise.  Any other state (zombie,
+//     free, connected, or a value outside the enum) runs ClientDisconnect
+//     only in siege with the siege progs and a non-empty
+//     PR_GetString(v.puzzle_inv1), printing why first.  self is
+//     EDICT_TO_PROG(edict): the byte difference from sv.edicts, truncated to
+//     int as GCC converts a ptrdiff_t.  The function number is read after
+//     self is written; SpectatorDisconnect is read twice, as the C does.
+//   * After the progs return, the spectator flag is read again for the
+//     "Spectator %s removed" or "Client %s removed" line, and the download,
+//     closed with fclose and cleared when not NULL.  Then state becomes
+//     cs_zombie, connection_started realtime, old_frags 0, the edict's frags
+//     0.0, name[0] 0 (the rest of the name stays) and all of userinfo 0, and
+//     SV_FullClientUpdate writes the client to sv.reliable_datagram.
+//   * SV_CheckTimeouts computes droptime once, as `float droptime =
+//     realtime - timeout.value': timeout.value widened to double, the
+//     difference in double, narrowed to float (round to nearest, an
+//     infinity past FLT_MAX).  A connected or spawned client whose
+//     netchan.last_received, a float, is below it (false for NaN) is
+//     announced to everyone at PRINT_HIGH, dropped, and set cs_free at once
+//     (no zombie time).  Then, in the same pass and on the state as it now
+//     stands, a zombie whose `realtime - connection_started' (double) is
+//     above zombietime.value (widened) is freed; zombietime.value is read
+//     for each zombie, so a progs cvar_set during an earlier drop counts, as
+//     in the C.  Both tests are strict.
+//   * SV_GetConsoleCommands passes every non-NULL line, the empty one too,
+//     until Sys_ConsoleInput returns NULL.
+//   * SV_CheckVars returns at once unless CVAR_CHANGED is set in either
+//     password's flags; otherwise it clears that bit in both, counts a
+//     password as set when it is not empty and not "none" by strcmp (so
+//     "NONE" is a password here, while SVC_DirectConnect's q_strcasecmp
+//     takes it for none), prints "Updated needpass.", and sets needpass to
+//     va("%i", v) or removes it (the empty value) with Info_SetValueForKey
+//     at MAX_SERVERINFO_STRING, which refuses a value that would not fit
+//     and says so.
+//   * The engine compiles the C with -O2 -ffast-math; this port follows the
+//     source in IEEE arithmetic.  The two could part only at
+//     SV_CheckTimeouts' two comparisons of a NaN or an infinity (and a
+//     droptime narrowed past FLT_MAX); run_h4a_harness.sh counts the cases
+//     where the engine's build differs from the IEEE one (0 of 200,000,
+//     61,151 of them with such times: GCC compiles both comparisons as
+//     comis and jbe, false for NaN either way) and fails on any with every
+//     time finite and in range.
+//
+// DEPARTURES FROM THE C (H4a): none.  Undefined behaviour, none reached by
+// the port that the C does not reach the same way: EDICT_TO_PROG of an
+// edict outside sv.edicts' allocation (never, in the engine) is a pointer
+// subtraction the C leaves undefined; both compute it as the address
+// difference.
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -380,6 +484,11 @@ pub struct SvMainHwFacts {
     pub svs_log_buf: usize,
     pub sizebuf_size: usize,
     pub log_buf_size: usize,
+    pub client_netchan_message: usize,
+    pub client_netchan_last_received: usize,
+    pub client_download: usize,
+    pub v_frags: usize,
+    pub v_puzzle_inv1: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -408,6 +517,12 @@ pub struct SvMainHwFacts {
     pub a2a_nack: c_int,
     pub a2s_echo: c_int,
     pub max_datagram: c_int,
+    pub cs_free: c_int,
+    pub cs_zombie: c_int,
+    pub msg_disconnect: c_int,
+    pub print_high: c_int,
+    pub cvar_changed: c_int,
+    pub max_serverinfo_string: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -427,6 +542,8 @@ accessor!(SvMainHwFacts_offsetof_netadr_ip, core::mem::offset_of!(SvMainHwFacts,
 accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
 accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
 accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
+accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFacts, v_puzzle_inv1));
+accessor!(SvMainHwFacts_offsetof_max_serverinfo_string, core::mem::offset_of!(SvMainHwFacts, max_serverinfo_string));
 
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
@@ -471,6 +588,19 @@ extern "C" {
     fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
     fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
     fn SVC_DirectConnect();
+
+    // H4a
+    fn SvMainHw_SvEdicts() -> *mut u8;
+    fn SvMainHw_ReliableDatagram() -> *mut SizeBufC;
+    fn SvMainHw_GlobalSelf() -> *mut c_int;
+    fn SvMainHw_ClientDisconnect() -> c_int;
+    fn SvMainHw_SpectatorDisconnect() -> c_int;
+    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
+    fn PR_GetString(num: c_int) -> *const c_char;
+    fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
+    fn Sys_ConsoleInput() -> *const c_char;
+    fn Cbuf_AddText(text: *const c_char);
+    fn va(format: *const c_char, ...) -> *mut c_char;
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -1241,6 +1371,188 @@ pub unsafe extern "C" fn SV_ConnectionlessPacket() {
             NET_AdrToString(net_from()),
             s,
         );
+    }
+}
+
+// --- slice H4a: the client drop and the frame helpers ------------------------
+
+/// A `cvar_t {name, string, CVAR_NONE}` before registration.
+const fn cvar_none(name: &'static core::ffi::CStr, string: &'static core::ffi::CStr) -> CvarC {
+    CvarC {
+        name: name.as_ptr(),
+        string: string.as_ptr() as *mut c_char,
+        flags: 0,
+        value: 0.0,
+        integer: 0,
+        callback: None,
+        next: core::ptr::null_mut(),
+        default_string: core::ptr::null_mut(),
+    }
+}
+
+/// `cvar_t timeout = {"timeout", "65", CVAR_NONE}`, seconds without any
+/// message; static in the C, exported because SV_InitLocal, still C,
+/// registers it.
+#[no_mangle]
+pub static mut timeout: CvarC = cvar_none(c"timeout", c"65");
+
+/// `cvar_t zombietime = {"zombietime", "2", CVAR_NONE}`, seconds to sink
+/// messages after disconnect; likewise.
+#[no_mangle]
+pub static mut zombietime: CvarC = cvar_none(c"zombietime", c"2");
+
+/// `cvar_t password = {"password", "", CVAR_NONE}`, the password for
+/// entering the game; SV_InitLocal registers it and SVC_DirectConnect, still
+/// C, reads it.  Exported as `password'; named apart here because
+/// Rcon_Validate's local of that name may not shadow a static.
+#[export_name = "password"]
+pub static mut PASSWORD: CvarC = cvar_none(c"password", c"");
+
+/// `cvar_t spectator_password = {"spectator_password", "", CVAR_NONE}`, the
+/// password for entering as a spectator; likewise.
+#[export_name = "spectator_password"]
+pub static mut SPECTATOR_PASSWORD: CvarC = cvar_none(c"spectator_password", c"");
+
+/// `EDICT_TO_PROG(e)`: `(byte *)e - (byte *)sv.edicts`, stored to an int.
+#[inline(always)]
+unsafe fn edict_to_prog(e: *mut u8) -> c_int {
+    (e as isize).wrapping_sub(SvMainHw_SvEdicts() as isize) as c_int
+}
+
+/// SV_DropClient: called when the player is totally leaving the server,
+/// either willingly or unwillingly.  This is NOT called if the entire server
+/// is quitting or crashing.
+#[no_mangle]
+pub unsafe extern "C" fn SV_DropClient(drop: *mut u8) {
+    let h = f();
+
+    // add the disconnect
+    MSG_WriteByte(drop.add(h.client_netchan_message).cast::<SizeBufC>(), h.msg_disconnect);
+
+    if int_at(drop, h.client_state) == h.cs_spawned {
+        if int_at(drop, h.client_spectator) == 0 {
+            // call the prog function for removing a client
+            // this will set the body to a dead frame, among other things
+            *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
+            PR_ExecuteProgram(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr());
+        } else if SvMainHw_SpectatorDisconnect() != 0 {
+            *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
+            PR_ExecuteProgram(SvMainHw_SpectatorDisconnect(), c"SpectatorDisconnect".as_ptr());
+        }
+    } else if SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 {
+        let ent = edict_of(drop);
+        if *PR_GetString(*ent.add(h.edict_v + h.v_puzzle_inv1).cast::<c_int>()) != 0 {
+            // this guy has a puzzle piece, call this function anyway
+            // to make sure he leaves it behind
+            CON_Printf(print_normal(), c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
+            *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
+            PR_ExecuteProgram(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr());
+        }
+    }
+
+    let name = drop.add(h.client_name).cast::<c_char>();
+    if int_at(drop, h.client_spectator) != 0 {
+        CON_Printf(print_normal(), c"Spectator %s removed\n".as_ptr(), name);
+    } else {
+        CON_Printf(print_normal(), c"Client %s removed\n".as_ptr(), name);
+    }
+
+    let download = drop.add(h.client_download).cast::<*mut CFile>();
+    if !(*download).is_null() {
+        fclose(*download);
+        *download = core::ptr::null_mut();
+    }
+
+    *drop.add(h.client_state).cast::<c_int>() = h.cs_zombie; // become free in a few seconds
+    *drop.add(h.client_connection_started).cast::<f64>() = SvMainHw_Realtime(); // for zombie timeout
+
+    *drop.add(h.client_old_frags).cast::<c_int>() = 0;
+    *v_float(edict_of(drop), h.v_frags) = 0.0;
+    *name = 0;
+    core::ptr::write_bytes(drop.add(h.client_userinfo), 0, h.userinfo_size);
+
+    // send notification to all remaining clients
+    SV_FullClientUpdate(drop, SvMainHw_ReliableDatagram());
+}
+
+/// SV_CheckTimeouts: drops a connected or spawned client no packet has come
+/// from in timeout.value seconds, and frees a zombie (a dropped client
+/// whose final reliable message may still need resending) after
+/// zombietime.value seconds.
+#[no_mangle]
+pub unsafe extern "C" fn SV_CheckTimeouts() {
+    let h = f();
+
+    // `float droptime = realtime - timeout.value': the double difference
+    // narrowed to float
+    let droptime = (SvMainHw_Realtime() - (*(&raw const timeout)).value as f64) as f32;
+
+    let clients = SvMainHw_Clients();
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let cl = clients.add(i as usize * h.client_size);
+        let state = int_at(cl, h.client_state);
+        if (state == h.cs_connected || state == h.cs_spawned)
+            && *cl.add(h.client_netchan_last_received).cast::<f32>() < droptime
+        {
+            SV_BroadcastPrintf(h.print_high, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
+            SV_DropClient(cl);
+            *cl.add(h.client_state).cast::<c_int>() = h.cs_free; // don't bother with zombie state
+        }
+        if int_at(cl, h.client_state) == h.cs_zombie
+            && SvMainHw_Realtime() - *cl.add(h.client_connection_started).cast::<f64>()
+                > (*(&raw const zombietime)).value as f64
+        {
+            *cl.add(h.client_state).cast::<c_int>() = h.cs_free; // can now be reused
+        }
+        i += 1;
+    }
+}
+
+/// SV_GetConsoleCommands: adds the lines typed at the server's terminal
+/// exactly as if they had been typed at the console.
+#[no_mangle]
+pub unsafe extern "C" fn SV_GetConsoleCommands() {
+    loop {
+        let cmd = Sys_ConsoleInput();
+        if cmd.is_null() {
+            break;
+        }
+        Cbuf_AddText(cmd);
+    }
+}
+
+/// SV_CheckVars: when password or spectator_password has changed, sets
+/// svs.info's needpass to which of the two are set (1 and 2), or removes it.
+#[no_mangle]
+pub unsafe extern "C" fn SV_CheckVars() {
+    let h = f();
+    let pw = &raw mut PASSWORD;
+    let spw = &raw mut SPECTATOR_PASSWORD;
+    let changed = h.cvar_changed as c_uint;
+
+    if ((*pw).flags | (*spw).flags) & changed == 0 {
+        return;
+    }
+
+    (*pw).flags &= !changed;
+    (*spw).flags &= !changed;
+
+    let mut v: c_int = 0;
+    if *(*pw).string != 0 && strcmp((*pw).string, c"none".as_ptr()) != 0 {
+        v |= 1;
+    }
+    if *(*spw).string != 0 && strcmp((*spw).string, c"none".as_ptr()) != 0 {
+        v |= 2;
+    }
+
+    CON_Printf(print_normal(), c"Updated needpass.\n".as_ptr());
+    let info = SvMainHw_Svs().add(h.svs_info).cast::<c_char>();
+    let size = h.max_serverinfo_string as usize;
+    if v == 0 {
+        Info_SetValueForKey(info, c"needpass".as_ptr(), c"".as_ptr(), size);
+    } else {
+        Info_SetValueForKey(info, c"needpass".as_ptr(), va(c"%i".as_ptr(), v), size);
     }
 }
 

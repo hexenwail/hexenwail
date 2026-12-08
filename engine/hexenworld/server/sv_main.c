@@ -51,12 +51,20 @@ cvar_t	sv_maxtic = {"sv_maxtic", "0.1", CVAR_NONE};	// physics time tic
 
 cvar_t	developer = {"developer", "0", CVAR_NONE};	// show extra messages
 
-static	cvar_t	timeout = {"timeout", "65", CVAR_NONE};		// seconds without any message
-static	cvar_t	zombietime = {"zombietime", "2", CVAR_NONE};	// seconds to sink messages
-								// after disconnect
+/* The timeout, zombietime, password and spectator_password cvars are
+ * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
+ * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.
+ * The cvars and the last three were static here; SV_InitLocal registers the
+ * cvars, SVC_DirectConnect reads the two passwords and SV_Frame calls the
+ * three.  SV_DropClient keeps its server.h prototype. */
+extern	cvar_t	timeout;
+extern	cvar_t	zombietime;
+extern	cvar_t	password;
+extern	cvar_t	spectator_password;
 
-static	cvar_t	password = {"password", "", CVAR_NONE};		// password for entering the game
-static	cvar_t	spectator_password = {"spectator_password", "", CVAR_NONE};	// password for entering as a sepctator
+void SV_CheckTimeouts (void);
+void SV_GetConsoleCommands (void);
+void SV_CheckVars (void);
 
 cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 
@@ -216,71 +224,8 @@ void SV_FinalMessage (const char *message)
 }
 
 
-/*
-=====================
-SV_DropClient
-
-Called when the player is totally leaving the server, either willingly
-or unwillingly.  This is NOT called if the entire server is quiting
-or crashing.
-=====================
-*/
-void SV_DropClient (client_t *drop)
-{
-	// add the disconnect
-	MSG_WriteByte (&drop->netchan.message, svc_disconnect);
-
-	if (drop->state == cs_spawned)
-	{
-		if (!drop->spectator)
-		{
-			// call the prog function for removing a client
-			// this will set the body to a dead frame, among other things
-			*sv_globals.self = EDICT_TO_PROG(drop->edict);
-			PR_ExecuteProgram (*sv_globals.ClientDisconnect, "ClientDisconnect");
-		}
-		else if (SpectatorDisconnect)
-		{
-			// call the prog function for removing a client
-			// this will set the body to a dead frame, among other things
-			*sv_globals.self = EDICT_TO_PROG(drop->edict);
-			PR_ExecuteProgram (SpectatorDisconnect, "SpectatorDisconnect");
-		}
-	}
-	else if (dmMode.integer == DM_SIEGE && SV_PROGS_HAVE_SIEGE)
-	{
-		if (*PR_GetString(drop->edict->v.puzzle_inv1) != '\0')
-		{
-			// this guy has a puzzle piece, call this function anyway
-			// to make sure he leaves it behind
-			Con_Printf("Client in unspawned state had puzzle piece, forcing drop\n");
-			*sv_globals.self = EDICT_TO_PROG(drop->edict);
-			PR_ExecuteProgram (*sv_globals.ClientDisconnect, "ClientDisconnect");
-		}
-	}
-
-	if (drop->spectator)
-		Con_Printf ("Spectator %s removed\n",drop->name);
-	else
-		Con_Printf ("Client %s removed\n",drop->name);
-
-	if (drop->download)
-	{
-		fclose (drop->download);
-		drop->download = NULL;
-	}
-
-	drop->state = cs_zombie;		// become free in a few seconds
-	drop->connection_started = realtime;	// for zombie timeout
-
-	drop->old_frags = 0;
-	drop->edict->v.frags = 0;
-	drop->name[0] = 0;
-	memset (drop->userinfo, 0, sizeof(drop->userinfo));
-
-	// send notification to all remaining clients
-	SV_FullClientUpdate (drop, &sv.reliable_datagram);
-}
+/* SV_DropClient is engine/rust/src/sv_main_hw.rs (#469 slice H4a); its
+ * prototype stays in server.h. */
 
 
 //====================================================================
@@ -607,92 +552,8 @@ static void SV_ReadPackets (void)
 }
 
 
-/*
-==================
-SV_CheckTimeouts
-
-If a packet has not been received from a client in timeout.value
-seconds, drop the conneciton.
-
-When a client is normally dropped, the client_t goes into a zombie state
-for a few seconds to make sure any final reliable message gets resent
-if necessary
-==================
-*/
-static void SV_CheckTimeouts (void)
-{
-	int		i;
-	client_t	*cl;
-	float	droptime;
-
-	droptime = realtime - timeout.value;
-
-	for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++)
-	{
-		if ( (cl->state == cs_connected || cl->state == cs_spawned)
-			&& cl->netchan.last_received < droptime)
-		{
-			SV_BroadcastPrintf (PRINT_HIGH, "%s timed out\n", cl->name);
-			SV_DropClient (cl);
-			cl->state = cs_free;	// don't bother with zombie state
-		}
-		if (cl->state == cs_zombie && realtime - cl->connection_started > zombietime.value)
-		{
-			cl->state = cs_free;	// can now be reused
-		}
-	}
-}
-
-
-/*
-===================
-SV_GetConsoleCommands
-
-Add them exactly as if they had been typed at the console
-===================
-*/
-static void SV_GetConsoleCommands (void)
-{
-	const char	*cmd;
-
-	while (1)
-	{
-		cmd = Sys_ConsoleInput ();
-		if (!cmd)
-			break;
-		Cbuf_AddText (cmd);
-	}
-}
-
-
-/*
-===================
-SV_CheckVars
-
-===================
-*/
-static void SV_CheckVars (void)
-{
-	int	v;
-
-	if (! ((password.flags | spectator_password.flags) & CVAR_CHANGED))
-		return;
-
-	password.flags &= ~CVAR_CHANGED;
-	spectator_password.flags &= ~CVAR_CHANGED;
-
-	v = 0;
-	if (password.string[0] && strcmp(password.string, "none"))
-		v |= 1;
-	if (spectator_password.string[0] && strcmp(spectator_password.string, "none"))
-		v |= 2;
-
-	Con_Printf ("Updated needpass.\n");
-	if (!v)
-		Info_SetValueForKey (svs.info, "needpass", "", MAX_SERVERINFO_STRING);
-	else
-		Info_SetValueForKey (svs.info, "needpass", va("%i",v), MAX_SERVERINFO_STRING);
-}
+/* SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars are
+ * engine/rust/src/sv_main_hw.rs (#469 slice H4a), declared above. */
 
 
 /*
