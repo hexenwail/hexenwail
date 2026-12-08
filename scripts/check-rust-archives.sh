@@ -163,6 +163,17 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$archive" SVC_DirectConnect 0
     check_count "$binary" SVC_DirectConnect "$hwents"
+    # Slice H4a likewise: the frame helpers, static in hwsv's sv_main.c
+    # before, and the four cvars.  SV_DropClient is the hwsv archive's alone,
+    # but every binary has one: Hexen II's host.c defines its own (another
+    # function, SV_DropClient (qboolean crash)).
+    for sym in SV_CheckTimeouts SV_GetConsoleCommands SV_CheckVars \
+        timeout zombietime password spectator_password; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    check_count "$archive" SV_DropClient "$hwents"
+    check_count "$binary" SV_DropClient 1
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

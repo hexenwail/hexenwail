@@ -275,6 +275,18 @@ void SV_BeginRedirect (int rd) { (void) rd; abort (); }
 void SV_EndRedirect (void) { abort (); }
 const char *NET_AdrToString (const netadr_t *a) { (void) a; abort (); }
 void SVC_DirectConnect (void) { abort (); }
+/* Slice H4a: sv.edicts, &sv.reliable_datagram, sv_globals.self and the two
+ * disconnect functions, and what the drop and frame helpers call outside
+ * the crate: hwsv's sv_send.c SV_BroadcastPrintf and sys_unix.c
+ * Sys_ConsoleInput (PR_ExecuteProgram, PR_GetString and va are stubbed
+ * below and above for earlier slices); none is ever used. */
+unsigned char *SvMainHw_SvEdicts (void) { return NULL; }
+sizebuf_t *SvMainHw_ReliableDatagram (void) { return NULL; }
+int *SvMainHw_GlobalSelf (void) { return NULL; }
+int SvMainHw_ClientDisconnect (void) { return 0; }
+int SvMainHw_SpectatorDisconnect (void) { return 0; }
+void SV_BroadcastPrintf (int level, const char *fmt, ...) { (void) level; (void) fmt; abort (); }
+const char *Sys_ConsoleInput (void) { abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -497,6 +509,9 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
 /* slice H3: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_log_buf_size)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_max_datagram)
+/* slice H4a: the last size_t and the last int it added */
+RUST_ACCESSOR(SvMainHwFacts_offsetof_v_puzzle_inv1)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_max_serverinfo_string)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -927,6 +942,9 @@ int main (void)
 	/* slice H3 */
 	OFF(sv_main_hw_facts_t, log_buf_size, SvMainHwFacts, log_buf_size);
 	OFF(sv_main_hw_facts_t, max_datagram, SvMainHwFacts, max_datagram);
+	/* slice H4a */
+	OFF(sv_main_hw_facts_t, v_puzzle_inv1, SvMainHwFacts, v_puzzle_inv1);
+	OFF(sv_main_hw_facts_t, max_serverinfo_string, SvMainHwFacts, max_serverinfo_string);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

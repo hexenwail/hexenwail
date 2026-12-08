@@ -42,6 +42,10 @@ typedef struct sv_main_hw_facts_s
 	size_t	client_spectator;
 	size_t	svs_info, svs_logsequence, svs_logtime, svs_log, svs_log_buf;
 	size_t	sizebuf_size, log_buf_size;
+	/* H4a: client_t's netchan.message, netchan.last_received and download;
+	 * entvars_t's frags and puzzle_inv1, relative to v */
+	size_t	client_netchan_message, client_netchan_last_received;
+	size_t	client_download, v_frags, v_puzzle_inv1;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
@@ -61,6 +65,12 @@ typedef struct sv_main_hw_facts_s
 	 * MAX_DATAGRAM, which sizes SVC_Log's buffer */
 	int	cs_connected, print_devel, rd_packet, src_command;
 	int	a2a_ping, a2a_ack, a2a_nack, a2s_echo, max_datagram;
+	/* H4a: cs_free and cs_zombie; svc_disconnect, the byte SV_DropClient
+	 * writes; PRINT_HIGH, the timeout broadcast's level; CVAR_CHANGED, the
+	 * flag SV_CheckVars tests and clears; and MAX_SERVERINFO_STRING, the
+	 * size of svs.info */
+	int	cs_free, cs_zombie, msg_disconnect, print_high;
+	int	cvar_changed, max_serverinfo_string;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -91,5 +101,16 @@ unsigned char	*SvMainHw_NetFrom (void);
 sizebuf_t	*SvMainHw_NetMessage (void);
 unsigned char	*SvMainHw_Svs (void);
 FILE		*SvMainHw_FragLogFile (void);
+
+/* H4a: sv.edicts, which EDICT_TO_PROG subtracts; &sv.reliable_datagram,
+ * where SV_DropClient's scoreboard update goes; sv_globals.self, the int
+ * the progs read as self; and the two functions SV_DropClient runs, read at
+ * call time: *sv_globals.ClientDisconnect and pr_edict.c's
+ * SpectatorDisconnect (0 when the progs have none). */
+unsigned char	*SvMainHw_SvEdicts (void);
+sizebuf_t	*SvMainHw_ReliableDatagram (void);
+int		*SvMainHw_GlobalSelf (void);
+int		SvMainHw_ClientDisconnect (void);
+int		SvMainHw_SpectatorDisconnect (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

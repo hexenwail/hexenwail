@@ -92,6 +92,8 @@ netadr_t	net_from;
 /* and what it hands slice H3, which none of these calls touches either */
 sizebuf_t	net_message;
 FILE		*sv_fraglogfile;
+/* and SpectatorDisconnect, which it reads for slice H4a */
+func_t		SpectatorDisconnect;
 server_t	sv;
 server_static_t	svs;
 sv_globals_t	sv_globals;

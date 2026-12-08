@@ -172,8 +172,10 @@ pub mod sv_ents_hw;
 // H2, its packet filtering, the addip, removeip, listip and writeip commands,
 // SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar; slice
 // H3, its connectionless packet handlers, SV_ConnectionlessPacket and the
-// replies it dispatches to, SV_CheckLog and the rcon_password cvar (hwsv
-// only).
+// replies it dispatches to, SV_CheckLog and the rcon_password cvar; slice
+// H4a, its client drop and frame helpers, SV_DropClient, SV_CheckTimeouts,
+// SV_GetConsoleCommands, SV_CheckVars and the timeout, zombietime, password
+// and spectator_password cvars (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
 

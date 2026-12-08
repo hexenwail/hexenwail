@@ -140,7 +140,13 @@ sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 # rcon_password cvar): msg_io's readers and strlcat's q_strlcat, as the C
 # called them; the tokenizer, the redirect, SVC_DirectConnect and the
 # variadic printers stay extern "C" calls resolved by the engine link.
-sv_main_hw = ["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
+# Slice H4a, its client drop and the frame helpers around it (SV_DropClient,
+# SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
+# zombietime, password and spectator_password cvars): msg_io's MSG_WriteByte
+# and info_str's Info_SetValueForKey; PR_ExecuteProgram, PR_GetString,
+# Sys_ConsoleInput, Cbuf_AddText, fclose and the variadic SV_BroadcastPrintf
+# and va are extern "C" calls resolved by the engine link.  No new feature.
+sv_main_hw =["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]
 # Unwinding across an FFI boundary is undefined behaviour. Fatal paths go
