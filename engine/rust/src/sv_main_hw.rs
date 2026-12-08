@@ -886,6 +886,7 @@ extern "C" {
     fn Cbuf_Execute();
     fn SV_SendClientMessages();
     fn Master_Heartbeat();
+    fn SV_Error(fmt: *const c_char, ...) -> !;
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -1847,7 +1848,8 @@ pub unsafe extern "C" fn SV_CheckVars() {
 const CONNECT_USERINFO: usize = 1024;
 
 /// The largest sizeof (client_t) the stand-in for the C's `client_t temp`
-/// has room for.  HexenWorld's is about 314 KB; the harness checks it fits.
+/// has room for.  HexenWorld's is about 314 KB; the harness checks it fits,
+/// and client_temp stops the server if a build's does not.
 const CLIENT_TEMP: usize = 1 << 20;
 
 /// SVC_DirectConnect's `client_t temp`, built before a slot is chosen and
@@ -1859,6 +1861,21 @@ const CLIENT_TEMP: usize = 1 << 20;
 struct ClientTemp([u8; CLIENT_TEMP]);
 
 static mut CLIENT_TEMP_BUF: ClientTemp = ClientTemp([0; CLIENT_TEMP]);
+
+/// CLIENT_TEMP_BUF, for a client_t of `client_size` bytes.  The harness
+/// checks sizeof (client_t) fits, but only where the harness runs; a
+/// client_t grown past the buffer in a build the harness never saw stops the
+/// server here rather than writing past the static.
+unsafe fn client_temp(client_size: usize) -> *mut u8 {
+    if client_size > CLIENT_TEMP {
+        SV_Error(
+            c"SVC_DirectConnect: client_t is %lu bytes, its temp buffer holds %lu".as_ptr(),
+            client_size as core::ffi::c_ulong,
+            CLIENT_TEMP as core::ffi::c_ulong,
+        );
+    }
+    (&raw mut CLIENT_TEMP_BUF).cast::<u8>()
+}
 
 /// SVC_DirectConnect's `static int userid`, so every client gets a unique
 /// id.
@@ -1908,7 +1925,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
     let userid = &raw mut USERID;
     *userid = (*userid).wrapping_add(1); // so every client gets a unique id
 
-    let temp = (&raw mut CLIENT_TEMP_BUF).cast::<u8>();
+    let temp = client_temp(h.client_size);
     core::ptr::write_bytes(temp, 0, h.client_size);
 
     *temp.add(h.client_userid).cast::<c_int>() = *userid;
@@ -2222,6 +2239,14 @@ pub extern "C" fn SvMainHw_TestMaxIpFilters() -> c_int {
 #[no_mangle]
 pub extern "C" fn SvMainHw_TestClientTempSize() -> usize {
     CLIENT_TEMP
+}
+
+/// SVC_DirectConnect's client_temp, for the harness to show its guard
+/// stops at a client_t the buffer has no room for, which no real facts
+/// table reaches.
+#[no_mangle]
+pub unsafe extern "C" fn SvMainHw_TestClientTemp(client_size: usize) -> *mut u8 {
+    client_temp(client_size)
 }
 
 /// sizeof the `netadr_t` SVC_DirectConnect copies, for the harness to check
