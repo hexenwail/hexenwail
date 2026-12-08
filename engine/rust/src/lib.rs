@@ -167,6 +167,11 @@ pub mod sv_main_init;
 // update; slice G4, its player and entity frame, the last of it (hwsv only).
 #[cfg(feature = "sv_ents_hw")]
 pub mod sv_ents_hw;
+// Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo
+// functions, SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo (hwsv
+// only).
+#[cfg(feature = "sv_main_hw")]
+pub mod sv_main_hw;
 
 /// There is exactly one panic handler for every combination of Rust ports.
 /// Panics must never unwind through a C caller.

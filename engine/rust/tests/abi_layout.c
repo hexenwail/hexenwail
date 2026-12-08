@@ -87,6 +87,7 @@ typedef struct {
 #include "phys_target.h"
 #include "sv_main_target.h"
 #include "sv_ents_hw_target.h"
+#include "sv_main_hw_target.h"
 const world_target_facts_t World_TargetFacts;
 const phys_target_facts_t Phys_TargetFacts;
 double Phys_HostFrametime (void) { return 0; }
@@ -247,6 +248,18 @@ int SvEntsHw_NumEdicts (void) { return 0; }
 int SvEntsHw_EdictSize (void) { return 0; }
 int SvEntsHw_DmMode (void) { return 0; }
 int SvEntsHw_ProgsHaveSiege (void) { return 0; }
+/* Slice H1: sv_main_hw.rs's facts and the server globals
+ * sv_main_hw_target.c reads; none is ever used. */
+const sv_main_hw_facts_t SvMainHw_TargetFacts;
+unsigned char *SvMainHw_Clients (void) { return NULL; }
+double SvMainHw_Realtime (void) { return 0; }
+double SvMainHw_SvTime (void) { return 0; }
+int SvMainHw_DmMode (void) { return 0; }
+int SvMainHw_ProgsHaveSiege (void) { return 0; }
+float SvMainHw_Timelimit (void) { return 0; }
+float SvMainHw_Fraglimit (void) { return 0; }
+float SvMainHw_DefLosses (void) { return 0; }
+float SvMainHw_AttLosses (void) { return 0; }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -458,6 +471,11 @@ RUST_ACCESSOR(SvEntsHwFacts_offsetof_sc2_flags)
 /* slice G4: the last size_t and the last int it added */
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_wpn_sound)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_pf_sound)
+/* slice H1: sv_main_hw.rs's facts table, size_ts then ints */
+RUST_ACCESSOR(SvMainHwFacts_sizeof)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_v_next_playerclass)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_cs_spawned)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_msg_updateuserinfo)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -877,6 +895,11 @@ int main (void)
 	/* slice G4 */
 	OFF(sv_ents_hw_facts_t, v_wpn_sound, SvEntsHwFacts, v_wpn_sound);
 	OFF(sv_ents_hw_facts_t, pf_sound, SvEntsHwFacts, pf_sound);
+	/* slice H1 */
+	SIZE(sv_main_hw_facts_t, SvMainHwFacts);
+	OFF(sv_main_hw_facts_t, v_next_playerclass, SvMainHwFacts, v_next_playerclass);
+	OFF(sv_main_hw_facts_t, cs_spawned, SvMainHwFacts, cs_spawned);
+	OFF(sv_main_hw_facts_t, msg_updateuserinfo, SvMainHwFacts, msg_updateuserinfo);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

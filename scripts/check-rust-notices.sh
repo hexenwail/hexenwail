@@ -120,6 +120,7 @@ derived_map() {
 	engine/rust/src/sv_main_spawn.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_init.rs       engine/hexen2/sv_main.c
 	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
+	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c

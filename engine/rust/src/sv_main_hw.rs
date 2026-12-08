@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Rust replacement for part of engine/hexenworld/server/sv_main.c, HexenWorld's
+// server main program: the per-client scoreboard and userinfo functions
+// (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo), #469 slice H1.
+// Of #455.
+//
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// SV_FullClientUpdate writes one client's scoreboard to a sizebuf: its
+// frags, class and level (svc_updatedminfo), in siege the time and frag
+// limits, its team, the two loss counts and the server time, then its ping
+// (SV_CalcPing: the mean of the frames' ping times, in milliseconds), how
+// long it has been connected, and its userinfo with the `_' keys (the
+// passwords) removed.  sv_main.c's SV_DropClient, sv_send.c's
+// SV_UpdateToReliableMessages and sv_user.c's SV_Spawn_f call it.
+// SV_ExtractFromUserinfo pulls the name, rate, player class and message
+// level out of a client's userinfo after a connect (SVC_DirectConnect) or a
+// setinfo (sv_user.c), trimming the name, renaming "console" and the empty
+// name to "unnamed", and prefixing "(1)", "(2)" ... until the name is no
+// other spawned client's.  The C originals moved verbatim into
+// engine/rust/sv_main_hw/tests/sv_main_hw_h1.c, and the differential harness
+// beside it holds this module to them byte for byte.
+//
+// HexenWorld only: hwsv alone links the sv_main_hw feature.  Hexen II's
+// server has none of these functions.
+//
+// INTERFACE
+//
+// The three keep their server.h prototypes and are exported under their C
+// names: sv_main.c's SV_DropClient and SVC_Status, sv_send.c, sv_user.c and
+// sv_ccmds.c call them, and so does the slice harness.
+//
+// LAYOUTS
+//
+// The client_t, client_frame_t, edict_t and entvars_t members, the widths of
+// name and userinfo, sizeof (client_t), the svc numbers and the other header
+// constants come from engine/rust/sv_main_hw_target.c, compiled with hwsv's
+// headers; so do svs.clients, realtime, sv.time, dmMode.integer,
+// SV_PROGS_HAVE_SIEGE, timelimit.value, fraglimit.value and the two loss
+// counts, read at call time.  Info_ValueForKey, Info_SetValueForKey and
+// Info_RemovePrefixedKeys are info_str.rs's, the MSG_Write* functions
+// msg_io.rs's, and q_strlcpy, q_strcasecmp, q_snprintf, sprintf, atoi, ceil,
+// strcmp and strlen the engine's and the C library's, called as the C calls
+// them.
+//
+// C SEMANTICS KEPT
+//
+//   * SV_CalcPing sums the positive ping times in float, in frame order,
+//     divides by the count converted to float, multiplies by 1000 in float
+//     and returns that through `(int)', cvttss2si (cvt_c): NaN or past the
+//     int range is INT_MIN.  A NaN ping time is not > 0 and is skipped; an
+//     infinite one makes the mean infinite (INT_MIN).  No positive frame is
+//     9999.
+//   * SV_FullClientUpdate: the slot is the client's index in svs.clients.
+//     `playerclass << 5' wraps as GCC's int shift does, and `(int)
+//     v.level & 31' converts through cvt_c.  In siege (dmMode DM_SIEGE and
+//     progs that have the siege globals) the limits go out as `(int)
+//     ceil(value)', the float widened to double and ceil'd by the C
+//     library, then cvttsd2si (cvt_c_f64); the two loss counts are floats
+//     passed to MSG_WriteByte's int, cvttss2si; sv.time is narrowed to float
+//     for MSG_WriteFloat.  The ping is SV_CalcPing's int, written as a short
+//     (its low 16 bits), and `realtime - connection_started' is a double
+//     difference narrowed to float.  The userinfo is copied whole and
+//     Info_RemovePrefixedKeys drops every key starting `_' from the copy.
+//   * SV_ExtractFromUserinfo makes every Info_ValueForKey call the C makes,
+//     in its order: the function rotates four static buffers, and the C reads
+//     a value after a later call has rotated past it, so the calls are part
+//     of the behaviour.  The name is copied into an 80-byte buffer (longer
+//     names truncate there), its leading spaces are dropped only when
+//     something follows them, and its trailing spaces are dropped down to
+//     the first character, so a name of spaces becomes one space.  A
+//     trimmed name that differs is written back (Info_SetValueForKey, which
+//     refuses a value of 64 characters or more and leaves the old one); then
+//     an empty name or "console" in any case becomes "unnamed".
+//   * The duplicate check walks the spawned clients other than this one,
+//     comparing names with q_strcasecmp; on a match the name is rewritten
+//     as q_snprintf's "(%d)%-.40s" into sizeof (name) bytes, dupc counting
+//     from 1, after stripping a "(n)" or "(nn)" prefix, which it detects by
+//     reading val[2] and val[3] even when the name is shorter: those bytes
+//     are what Info_ValueForKey's buffer last held there, read the same way.
+//     When one of them is the `)', the rename starts past the name's end
+//     and copies up to 40 bytes of an earlier value from that buffer into
+//     the new name, as the C does.
+//   * The check repeats until no spawned client has the name, and nothing
+//     else ends it.  When Info_SetValueForKey refuses the rename the loop
+//     can run forever, printing the refusal each time, in the C and here: a
+//     name holding a `"' is refused and left as it was, so it stays a
+//     duplicate; a userinfo with no room for the longer name loses the name
+//     instead (the key is removed before the length test), and the empty
+//     name is a duplicate in turn when another spawned client's name is
+//     empty.  By the code, a second client connecting under a spawned
+//     client's name with a `"' in it hangs the server.  A behaviour change
+//     in netcode is its own change; this port keeps it.
+//   * rate: atoi, clamped to 500..10000, `1.0 / i' in double.  playerclass:
+//     atoi; above CLASS_DEMON outside siege (or without the siege progs)
+//     becomes CLASS_PALADIN; below 0, above MAX_PLAYER_CLASS, or
+//     CLASS_DEMON without the portals pack becomes 0.  It is stored in
+//     v.next_playerclass as a float and in client_t's next_playerclass as
+//     that float converted back (cvt_c), the C's chained assignment.  When
+//     v.health is above 0 the userinfo's playerclass is rewritten from the
+//     client's current playerclass (not the next one), with sprintf's "%d".
+//     msg: atoi.
+//   * Undefined in the C and unreachable, and the port gives what GCC on x86
+//     gives: the float-to-int conversions of NaN or of values past the int
+//     range (INT_MIN), fed by the harness; `playerclass << 5' of a negative
+//     or large class (wrapping); dupc passing INT_MAX, which only the
+//     endless loop above could reach (wrapping).
+//   * The engine compiles the C with -O2 -ffast-math; this port follows the
+//     source in IEEE arithmetic, as the earlier slices do.  The two part
+//     only where the C is undefined or meets a NaN or an infinity:
+//     run_h1_harness.sh counts, over 200,000 cases, a NaN health, which the
+//     engine's build of SV_ExtractFromUserinfo takes for alive, and in
+//     SV_FullClientUpdate the conversions of NaN, the infinities and finite
+//     floats past the int range (a limit of 3e9 goes out as 1 there and as
+//     0, INT_MIN's low byte, here).  With every input finite and every
+//     conversion in range, none.
+//
+// DEPARTURES FROM THE C, in undefined behaviour only
+//
+//   * An empty name: the C's trailing-space loop starts at `newname +
+//     strlen(newname) - 1', one byte before the buffer, and reads it.  If
+//     that stack byte is not a space the loop stops at once and `p[1] = 0'
+//     rewrites the empty string's own terminator: no change.  The port makes
+//     no change.  Had the byte been a space, the C would have walked further
+//     down the stack and written a 0 there; the port does not.
+//   * SV_FullClientUpdate strcpy's the userinfo into a MAX_INFO_STRING buffer.
+//     Every Info_* writer keeps it terminated inside its MAX_INFO_STRING
+//     bytes; one that was not would have run the strcpy past both arrays.
+//     The port copies at most MAX_INFO_STRING - 1 bytes and terminates.
+
+use core::ffi::{c_char, c_int};
+
+use crate::info_str::{Info_RemovePrefixedKeys, Info_SetValueForKey, Info_ValueForKey};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString};
+use crate::sizebuf::SizeBufC;
+
+/// sv_main_hw_target.h's `sv_main_hw_facts_t`.
+#[repr(C)]
+pub struct SvMainHwFacts {
+    pub client_state: usize,
+    pub client_portals: usize,
+    pub client_userid: usize,
+    pub client_userinfo: usize,
+    pub client_edict: usize,
+    pub client_name: usize,
+    pub client_playerclass: usize,
+    pub client_siege_team: usize,
+    pub client_next_playerclass: usize,
+    pub client_messagelevel: usize,
+    pub client_connection_started: usize,
+    pub client_old_frags: usize,
+    pub client_frames: usize,
+    pub client_netchan_rate: usize,
+    pub client_size: usize,
+    pub name_size: usize,
+    pub userinfo_size: usize,
+    pub frame_size: usize,
+    pub frame_ping_time: usize,
+    pub edict_v: usize,
+    pub v_level: usize,
+    pub v_health: usize,
+    pub v_next_playerclass: usize,
+    pub cs_spawned: c_int,
+    pub max_clients: c_int,
+    pub update_backup: c_int,
+    pub max_info_string: c_int,
+    pub dm_siege: c_int,
+    pub class_paladin: c_int,
+    pub class_demon: c_int,
+    pub max_player_class: c_int,
+    pub msg_updatedminfo: c_int,
+    pub msg_updatesiegeinfo: c_int,
+    pub msg_updatesiegeteam: c_int,
+    pub msg_updatesiegelosses: c_int,
+    pub msg_time: c_int,
+    pub msg_updateping: c_int,
+    pub msg_updateentertime: c_int,
+    pub msg_updateuserinfo: c_int,
+}
+
+// Layout accessors, for engine/rust/tests/abi_layout.c.
+macro_rules! accessor {
+    ($name:ident, $e:expr) => {
+        #[no_mangle]
+        pub extern "C" fn $name() -> usize {
+            $e
+        }
+    };
+}
+accessor!(SvMainHwFacts_sizeof, core::mem::size_of::<SvMainHwFacts>());
+accessor!(SvMainHwFacts_offsetof_v_next_playerclass, core::mem::offset_of!(SvMainHwFacts, v_next_playerclass));
+accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts, cs_spawned));
+accessor!(SvMainHwFacts_offsetof_msg_updateuserinfo, core::mem::offset_of!(SvMainHwFacts, msg_updateuserinfo));
+
+extern "C" {
+    static SvMainHw_TargetFacts: SvMainHwFacts;
+    fn SvMainHw_Clients() -> *mut u8;
+    fn SvMainHw_Realtime() -> f64;
+    fn SvMainHw_SvTime() -> f64;
+    fn SvMainHw_DmMode() -> c_int;
+    fn SvMainHw_ProgsHaveSiege() -> c_int;
+    fn SvMainHw_Timelimit() -> f32;
+    fn SvMainHw_Fraglimit() -> f32;
+    fn SvMainHw_DefLosses() -> f32;
+    fn SvMainHw_AttLosses() -> f32;
+
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
+    fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
+    fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
+    fn sprintf(str: *mut c_char, format: *const c_char, ...) -> c_int;
+    fn atoi(s: *const c_char) -> c_int;
+    fn ceil(x: f64) -> f64;
+    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+    fn strlen(s: *const c_char) -> usize;
+}
+
+/// sv_main.c's `char newname[80]`.
+const NEWNAME: usize = 80;
+
+/// The largest MAX_INFO_STRING the userinfo copy has room for; HexenWorld's
+/// is 196, which the harness checks.
+const INFO_BUF: usize = 512;
+
+#[inline(always)]
+unsafe fn f() -> &'static SvMainHwFacts {
+    &*(&raw const SvMainHw_TargetFacts)
+}
+
+/// C's `(int) f` of a float as x86 performs it (world_hull.rs's cvt_c):
+/// cvttss2si, truncating, INT_MIN for NaN or anything past the int range;
+/// elsewhere Rust's saturating `as`, which is what wasm32 and aarch64 do.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+fn cvt_c(x: f32) -> c_int {
+    if x.is_nan() || x >= 2147483648.0 || x < -2147483648.0 {
+        c_int::MIN
+    } else {
+        x as c_int
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+fn cvt_c(x: f32) -> c_int {
+    x as c_int
+}
+
+/// C's `(int) d` of a double: cvttsd2si on x86, as cvt_c.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+fn cvt_c_f64(x: f64) -> c_int {
+    if x.is_nan() || x >= 2147483648.0 || x <= -2147483649.0 {
+        c_int::MIN
+    } else {
+        x as c_int
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+fn cvt_c_f64(x: f64) -> c_int {
+    x as c_int
+}
+
+#[inline(always)]
+unsafe fn int_at(p: *const u8, ofs: usize) -> c_int {
+    *p.add(ofs).cast::<c_int>()
+}
+
+#[inline(always)]
+unsafe fn edict_of(cl: *const u8) -> *mut u8 {
+    *cl.add(f().client_edict).cast::<*mut u8>()
+}
+
+/// `ent->v.<member>`, a float.
+#[inline(always)]
+unsafe fn v_float(ent: *mut u8, member: usize) -> *mut f32 {
+    ent.add(f().edict_v + member).cast::<f32>()
+}
+
+/// SV_CalcPing: the mean ping of the client's frames that have one, in
+/// milliseconds, or 9999 when none has.
+#[no_mangle]
+pub unsafe extern "C" fn SV_CalcPing(cl: *mut u8) -> c_int {
+    let h = f();
+    let mut ping: f32 = 0.0;
+    let mut count: c_int = 0;
+    let mut frame = cl.add(h.client_frames);
+    let mut i: c_int = 0;
+    while i < h.update_backup {
+        let t = *frame.add(h.frame_ping_time).cast::<f32>();
+        if t > 0.0 {
+            ping += t;
+            count += 1;
+        }
+        i += 1;
+        frame = frame.add(h.frame_size);
+    }
+    if count == 0 {
+        return 9999;
+    }
+    ping /= count as f32;
+
+    cvt_c(ping * 1000.0)
+}
+
+/// SV_FullClientUpdate: writes all of one client's scoreboard values to a
+/// sizebuf.
+#[no_mangle]
+pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC) {
+    let h = f();
+    let i = ((client as isize).wrapping_sub(SvMainHw_Clients() as isize) / h.client_size as isize) as c_int;
+    let ent = edict_of(client);
+
+    MSG_WriteByte(buf, h.msg_updatedminfo);
+    MSG_WriteByte(buf, i);
+    MSG_WriteShort(buf, int_at(client, h.client_old_frags));
+    MSG_WriteByte(
+        buf,
+        int_at(client, h.client_playerclass).wrapping_shl(5) | (cvt_c(*v_float(ent, h.v_level)) & 31),
+    );
+
+    if SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 {
+        MSG_WriteByte(buf, h.msg_updatesiegeinfo);
+        MSG_WriteByte(buf, cvt_c_f64(ceil(SvMainHw_Timelimit() as f64)));
+        MSG_WriteByte(buf, cvt_c_f64(ceil(SvMainHw_Fraglimit() as f64)));
+
+        MSG_WriteByte(buf, h.msg_updatesiegeteam);
+        MSG_WriteByte(buf, i);
+        MSG_WriteByte(buf, int_at(client, h.client_siege_team));
+
+        MSG_WriteByte(buf, h.msg_updatesiegelosses);
+        MSG_WriteByte(buf, cvt_c(SvMainHw_DefLosses()));
+        MSG_WriteByte(buf, cvt_c(SvMainHw_AttLosses()));
+
+        // send server time upon connection
+        MSG_WriteByte(buf, h.msg_time);
+        MSG_WriteFloat(buf, SvMainHw_SvTime() as f32);
+    }
+
+    MSG_WriteByte(buf, h.msg_updateping);
+    MSG_WriteByte(buf, i);
+    MSG_WriteShort(buf, SV_CalcPing(client));
+
+    MSG_WriteByte(buf, h.msg_updateentertime);
+    MSG_WriteByte(buf, i);
+    MSG_WriteFloat(
+        buf,
+        (SvMainHw_Realtime() - *client.add(h.client_connection_started).cast::<f64>()) as f32,
+    );
+
+    // strcpy (info, client->userinfo): see DEPARTURES for the bound.
+    let mut info = [0 as c_char; INFO_BUF];
+    let src = client.add(h.client_userinfo).cast::<c_char>();
+    let room = (h.max_info_string as usize).min(INFO_BUF) - 1;
+    let mut n = 0;
+    while n < room && *src.add(n) != 0 {
+        info[n] = *src.add(n);
+        n += 1;
+    }
+    info[n] = 0;
+    // server passwords, etc
+    Info_RemovePrefixedKeys(info.as_mut_ptr(), b'_' as c_char);
+
+    MSG_WriteByte(buf, h.msg_updateuserinfo);
+    MSG_WriteByte(buf, i);
+    MSG_WriteLong(buf, int_at(client, h.client_userid));
+    MSG_WriteString(buf, info.as_ptr());
+}
+
+/// SV_ExtractFromUserinfo: pulls the name, rate, player class and message
+/// level out of a newly changed userinfo string into client_t.
+#[no_mangle]
+pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
+    let h = f();
+    let userinfo = cl.add(h.client_userinfo).cast::<c_char>();
+    let maxsize = h.max_info_string as usize;
+    let mut newname = [0 as c_char; NEWNAME];
+    let nn: *mut c_char = newname.as_mut_ptr();
+    let mut dupc: c_int = 1;
+
+    // name for C code
+    let mut val = Info_ValueForKey(userinfo, c"name".as_ptr());
+
+    // trim user name (every access to newname goes through nn)
+    q_strlcpy(nn, val, NEWNAME);
+    let mut p = nn;
+    while *p == b' ' as c_char {
+        p = p.add(1);
+    }
+    if p != nn && *p != 0 {
+        let mut q = nn;
+        while *p != 0 {
+            *q = *p;
+            q = q.add(1);
+            p = p.add(1);
+        }
+        *q = 0;
+    }
+
+    let len = strlen(nn);
+    if len != 0 {
+        let mut p = nn.add(len - 1);
+        while p != nn && *p == b' ' as c_char {
+            p = p.sub(1);
+        }
+        *p.add(1) = 0;
+    }
+
+    if strcmp(val, nn) != 0 {
+        Info_SetValueForKey(userinfo, c"name".as_ptr(), nn, maxsize);
+        val = Info_ValueForKey(userinfo, c"name".as_ptr());
+    }
+
+    if *val == 0 || q_strcasecmp(val, c"console".as_ptr()) == 0 {
+        Info_SetValueForKey(userinfo, c"name".as_ptr(), c"unnamed".as_ptr(), maxsize);
+        val = Info_ValueForKey(userinfo, c"name".as_ptr());
+    }
+
+    // check to see if another user by the same name exists
+    let clients = SvMainHw_Clients();
+    loop {
+        let mut i: c_int = 0;
+        let mut client = clients;
+        while i < h.max_clients {
+            if !(int_at(client, h.client_state) != h.cs_spawned || client == cl)
+                && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), val) == 0
+            {
+                break;
+            }
+            i += 1;
+            client = client.add(h.client_size);
+        }
+        if i == h.max_clients {
+            break;
+        }
+        // dup name
+        let mut ptr = val;
+        if *val == b'(' as c_char {
+            if *val.add(2) == b')' as c_char {
+                ptr = val.add(3);
+            } else if *val.add(3) == b')' as c_char {
+                ptr = val.add(4);
+            }
+        }
+        // limit to sizeof(cl->name) here to make it fit
+        q_snprintf(nn, h.name_size, c"(%d)%-.40s".as_ptr(), dupc, ptr);
+        dupc = dupc.wrapping_add(1);
+        Info_SetValueForKey(userinfo, c"name".as_ptr(), nn, maxsize);
+        val = Info_ValueForKey(userinfo, c"name".as_ptr());
+    }
+
+    q_strlcpy(cl.add(h.client_name).cast::<c_char>(), val, h.name_size);
+
+    // rate command
+    val = Info_ValueForKey(userinfo, c"rate".as_ptr());
+    if *val != 0 {
+        let mut i = atoi(val);
+        if i < 500 {
+            i = 500;
+        }
+        if i > 10000 {
+            i = 10000;
+        }
+        *cl.add(h.client_netchan_rate).cast::<f64>() = 1.0 / i as f64;
+    }
+
+    // playerclass command
+    val = Info_ValueForKey(userinfo, c"playerclass".as_ptr());
+    if *val != 0 {
+        let mut i = atoi(val);
+        if i > h.class_demon && (SvMainHw_DmMode() != h.dm_siege || SvMainHw_ProgsHaveSiege() == 0) {
+            i = h.class_paladin;
+        }
+        if i < 0 || i > h.max_player_class || (int_at(cl, h.client_portals) == 0 && i == h.class_demon) {
+            i = 0;
+        }
+        let ent = edict_of(cl);
+        let next = i as f32;
+        *v_float(ent, h.v_next_playerclass) = next;
+        *cl.add(h.client_next_playerclass).cast::<c_int>() = cvt_c(next);
+
+        if *v_float(ent, h.v_health) > 0.0 {
+            // an int is at most 11 characters; newname has 80
+            sprintf(nn, c"%d".as_ptr(), int_at(cl, h.client_playerclass));
+            Info_SetValueForKey(userinfo, c"playerclass".as_ptr(), nn, maxsize);
+        }
+    }
+
+    // msg command
+    val = Info_ValueForKey(userinfo, c"msg".as_ptr());
+    if *val != 0 {
+        *cl.add(h.client_messagelevel).cast::<c_int>() = atoi(val);
+    }
+}
