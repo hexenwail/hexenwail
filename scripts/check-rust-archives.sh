@@ -178,6 +178,14 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SV_Frame "$hwents"
     check_count "$binary" SV_Frame "$hwents"
     check_count "$binary" SV_ReadPackets 0
+    # Slice I1 likewise: the master heartbeat, final message, shutdown and
+    # network init, which hwsv's own C defined before; Master_Shutdown,
+    # static there, is private to the Rust.
+    for sym in Master_Heartbeat SV_FinalMessage SV_Shutdown SV_InitNet; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    check_count "$binary" Master_Shutdown 0
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

@@ -59,6 +59,9 @@ typedef struct sv_main_hw_facts_s
 	size_t	client_send_message, svs_stats;
 	size_t	stats_active, stats_idle, stats_count, stats_packets;
 	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
+	/* I1: server_static_t's last_heartbeat and heartbeat_sequence;
+	 * netadr_t's port */
+	size_t	svs_last_heartbeat, svs_heartbeat_sequence, netadr_port;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
@@ -92,6 +95,11 @@ typedef struct sv_main_hw_facts_s
 	int	protocol_version_hexenwail_1, num_spawn_parms, whensaid_count;
 	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
 	int	statframes;
+	/* I1: svc_print, the byte SV_FinalMessage starts with; MAX_MASTERS,
+	 * the length of master_adr; S2M_HEARTBEAT and S2M_SHUTDOWN, the bytes
+	 * the masters are told with; and PORT_SERVER, the port SV_InitNet
+	 * opens without -port */
+	int	msg_print, max_masters, s2m_heartbeat, s2m_shutdown, port_server;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -148,5 +156,14 @@ float		*SvMainHw_Parms (void);
 /* H4c: &realtime and &sv.time, which SV_Frame advances. */
 double		*SvMainHw_RealtimeAddr (void);
 double		*SvMainHw_SvTimeAddr (void);
+
+/* I1: master_adr, the masters Master_Heartbeat and Master_Shutdown send to
+ * (sv_ccmds.c's setmaster fills it); &sv_logfile, which SV_Shutdown closes
+ * and clears (it reads sv_fraglogfile through SvMainHw_FragLogFile); and
+ * com_argc and com_argv, the command line SV_InitNet reads -port from. */
+unsigned char	*SvMainHw_MasterAdr (void);
+FILE		**SvMainHw_LogFileAddr (void);
+int		SvMainHw_Argc (void);
+char		**SvMainHw_Argv (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

@@ -10,11 +10,12 @@
  * own function-local `static double start, end'.  Their callees are not
  * renamed: SV_FilterPacket, SV_SendBan, SV_ConnectionlessPacket,
  * SV_CheckTimeouts, SV_CheckLog, SV_GetConsoleCommands and SV_CheckVars are
- * the Rust archive's (the engine's, which both sides call); NET_GetPacket,
- * NET_CompareAdr, Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime,
- * rand (wrapped), SV_Physics, Cbuf_Execute, SV_SendClientMessages and
- * Master_Heartbeat the harness's; svs, sv, realtime, net_message and
- * net_from the harness's storage.
+ * the Rust archive's (the engine's, which both sides call), and so is
+ * Master_Heartbeat since slice I1; NET_GetPacket, NET_CompareAdr,
+ * Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime, rand (wrapped),
+ * SV_Physics, Cbuf_Execute and SV_SendClientMessages the harness's; svs,
+ * sv, realtime, net_message, net_from and master_adr the harness's
+ * storage.
  */
 
 #include "quakedef.h"

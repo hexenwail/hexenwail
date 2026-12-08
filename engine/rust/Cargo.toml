@@ -156,6 +156,13 @@ sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 # NET_GetPacket, Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime,
 # rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat
 # are extern "C" calls resolved by the engine link.  No new feature.
+# Slice I1, its master heartbeat, final message, shutdown and network init
+# (Master_Heartbeat, which SV_Frame now calls in the crate, Master_Shutdown,
+# SV_FinalMessage, SV_Shutdown, SV_InitNet): sizebuf's SZ_Clear and msg_io's
+# writers; Netchan_Transmit, Netchan_Init, NET_Init, NET_Shutdown,
+# NET_AdrToString, NET_SendPacket, COM_CheckParm and the variadic CON_Printf
+# and q_snprintf are extern "C" calls resolved by the engine link.  No new
+# feature.
 sv_main_hw =["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]
