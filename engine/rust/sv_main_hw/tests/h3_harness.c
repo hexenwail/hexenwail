@@ -34,8 +34,19 @@
  * (a copy of the engine's, cmd.rs's Cmd_TokenizeString over common.c's
  * COM_Parse, so the tokens are the ones hwsv makes), Cmd_Argc, Cmd_Argv,
  * Cmd_ExecuteString, SV_BeginRedirect, SV_EndRedirect, CON_Printf,
- * NET_SendPacket, NET_AdrToString and SVC_DirectConnect, which records the
- * tokens it would read.  In a twentieth of the cases the first tokenizing
+ * NET_SendPacket, NET_AdrToString and Netchan_OutOfBandPrint.
+ *
+ * "connect" goes to SVC_DirectConnect, which is the Rust archive's since
+ * slice H4b, so both sides call the same one, as they share the other
+ * archive callees.  Its own harness is h4b_harness.c.  Here the two
+ * password cvars are set to a value no userinfo value can equal (it holds a
+ * backslash), so every connect stops at the password test, having read
+ * Cmd_Argv(2) and printed its refusal and touched nothing else, and that is
+ * what the log shows of it.  A connect packet's words are kept under 512
+ * bytes: SVC_DirectConnect hands its userinfo to Info_ValueForKey, whose key
+ * and value buffers are 512 bytes and unbounded (see sv_main_hw.rs's slice
+ * H4b notes), so a longer word would overflow them, in the C and in the
+ * port.  In a twentieth of the cases the first tokenizing
  * yields a scripted argv instead -- a first token of one character followed
  * by a newline, bytes from 0x80 up, the empty string -- which no packet can
  * produce through the engine's tokenizer, so that the checks the C makes on
@@ -53,6 +64,7 @@
  */
 
 #include "quakedef.h"
+#include "q_ctype.h"
 #include "sv_main_hw_target.h"
 
 #include <math.h>
@@ -76,6 +88,7 @@ REF_DECLS(f_)
 void SV_ConnectionlessPacket (void);
 void SV_CheckLog (void);
 extern cvar_t	rcon_password;
+extern cvar_t	password, spectator_password;	/* slice H4a's, which SVC_DirectConnect reads */
 
 /* msg_io.rs's read cursor */
 extern int	msg_readcount;
@@ -97,6 +110,12 @@ double		realtime;
 cvar_t		dmMode = {"dmmode", "0", CVAR_SERVERINFO};
 cvar_t		timelimit = {"timelimit", "0", CVAR_SERVERINFO};
 cvar_t		fraglimit = {"fraglimit", "0", CVAR_SERVERINFO};
+/* sv_protocol, sv_highchars, maxclients and maxspectators, which
+ * sv_main_hw_target.c reads for slice H4b */
+int		sv_protocol;
+cvar_t		sv_highchars = {"sv_highchars", "1", CVAR_NONE};
+cvar_t		maxclients = {"maxclients", "8", CVAR_SERVERINFO};
+cvar_t		maxspectators = {"maxspectators", "8", CVAR_SERVERINFO};
 
 #define MAXOPS		4
 #define LOGMAX		(1 << 21)
@@ -332,15 +351,55 @@ void Cmd_ExecuteString (const char *text, cmd_source_t src)
 	logf_ ("EXEC %d \"%s\" (%zu)\n", (int) src, text, strlen (text));
 }
 
-void SVC_DirectConnect (void)
+/* SVC_DirectConnect, the archive's, prints its password refusal through
+ * this; nothing it calls past the refusal is reached here */
+void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...)
 {
-	int	k;
+	char	text[256];
+	va_list	ap;
 
-	logf_ ("DIRECTCONNECT argc %d:", tok_argc);
-	for (k = 0; k < tok_argc; k++)
-		logf_ (" [%s]", tok_store[k]);
-	logf_ ("\n");
+	va_start (ap, format);
+	vsnprintf (text, sizeof (text), format, ap);
+	va_end (ap);
+	logf_ ("OOBPRINT %s \"%s\"\n", adr == &net_from ? "net_from" : "other", text);
 }
+
+/* common.c's, as the engine compiles it: the password tests call it */
+int q_strcasecmp (const char * s1, const char * s2)
+{
+	const char * p1 = s1;
+	const char * p2 = s2;
+	char c1, c2;
+
+	if (p1 == p2)
+		return 0;
+
+	do
+	{
+		c1 = q_tolower (*p1++);
+		c2 = q_tolower (*p2++);
+		if (c1 == '\0')
+			break;
+	} while (c1 == c2);
+
+	return (int)(c1 - c2);
+}
+
+/* the rest of what SVC_DirectConnect and SV_DropClient call, past the
+ * password test: never reached */
+static FUNC_NORETURN void unreached (const char *what)
+{
+	fprintf (stderr, "harness bug: %s reached\n", what);
+	abort ();
+}
+qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; unreached ("NET_CompareAdr"); }
+void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; unreached ("Netchan_Setup"); }
+void Cvar_SetValueQuick (cvar_t *var, const float value) { (void) var; (void) value; unreached ("Cvar_SetValueQuick"); }
+edict_t *EDICT_NUM (int n) { (void) n; unreached ("EDICT_NUM"); }
+void ED_ClearEdict (edict_t *e) { (void) e; unreached ("ED_ClearEdict"); }
+void PR_ExecuteProgram (func_t fnum, const char *funcname) { (void) fnum; (void) funcname; unreached ("PR_ExecuteProgram"); }
+const char *PR_GetString (int num) { (void) num; unreached ("PR_GetString"); }
+void *Hunk_AllocName (int size, const char *name) { (void) size; (void) name; unreached ("Hunk_AllocName"); }
 
 static char	adr_buf[64];
 
@@ -605,10 +664,14 @@ static void put_byte (op_t *op, byte b)
 		op->pkt[op->len++] = b;
 }
 
+/* a connect packet's words stay under 512 bytes: see the header */
+static int	connect_words;
+
 /* one argument: a word, a quoted string, a comment, a long word */
 static void put_arg (op_t *op)
 {
 	char	w[1200];
+	int	n;
 
 	put (op, chance (90) ? " " : chance (50) ? "\t" : "  ");
 	switch (irand (14))
@@ -626,7 +689,8 @@ static void put_arg (op_t *op)
 		op->g_comment = 1;
 		return;
 	case 2:
-		rand_str (w, 200 + irand (1000), "abcdefgh0123");
+		n = 200 + irand (1000);
+		rand_str (w, connect_words && n > 511 ? 511 : n, "abcdefgh0123");
 		put (op, w);
 		op->g_fill = 1;
 		return;
@@ -722,7 +786,9 @@ static void gen_packet (op_t *op)
 		break;
 	case K_CONNECT:
 		put (op, chance (90) ? "connect" : "connectx");
+		connect_words = 1;
 		put_args (op, irand (5));
+		connect_words = 0;
 		break;
 	case K_RCON:
 		put (op, chance (95) ? "rcon" : "rconx");
@@ -792,7 +858,7 @@ static void gen_packet (op_t *op)
 		put (op, "after a nul");
 		op->g_nul = 1;
 	}
-	if (chance (2))
+	if (chance (2) && op->kind != K_CONNECT)
 	{
 		/* the whole buffer, MAX_UDP_PACKET bytes */
 		while (op->len < MSGBUF)
@@ -1123,7 +1189,7 @@ static void tally (void)
 				outcomes[O_LOG_TRUNC] += strstr (p, "SEND 1464 ") != NULL;
 				outcomes[O_LOG_NOARG] += strstr (p, "ARGV 1") == NULL;
 			}
-			else if (strstr (p, "DIRECTCONNECT"))
+			else if (strstr (p, "OOBPRINT net_from"))
 				outcomes[O_CONNECT]++;
 			else if (strstr (p, "Bad rcon_password"))
 			{
@@ -1236,6 +1302,9 @@ int main (int argc, char **argv)
 		return 1;
 	}
 	printf ("layouts: client_t, server_static_t, sizebuf_t, the facts table, the log constants and the rcon_password cvar agree\n");
+	/* every connect stops at the password test: see the header */
+	password.string = (char *) "\\h3-fake";
+	spectator_password.string = (char *) "\\h3-fake";
 
 	for (i = getenv ("HARNESS_FROM") ? atol (getenv ("HARNESS_FROM")) : 0; i < ncases; i++)
 	{
@@ -1295,6 +1364,6 @@ int main (int argc, char **argv)
 		printf ("sv_main_hw differential harness (h3): FAIL (%ld mismatch(es))\n", mismatches);
 		return 1;
 	}
-	printf ("sv_main_hw differential harness (h3): PASS (%ld cases, byte for byte: every tokenizing, Cmd_Argc, Cmd_Argv and Cmd_ExecuteString call, every redirect, console line and packet sent, SVC_DirectConnect and the tokens it reads, the fraglog fields and the read cursor after each call, and the server state the calls must not write)\n", i);
+	printf ("sv_main_hw differential harness (h3): PASS (%ld cases, byte for byte: every tokenizing, Cmd_Argc, Cmd_Argv and Cmd_ExecuteString call, every redirect, console line and packet sent, SVC_DirectConnect's password refusal (the token it reads, its console line and its out-of-band print), the fraglog fields and the read cursor after each call, and the server state the calls must not write)\n", i);
 	return 0;
 }

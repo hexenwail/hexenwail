@@ -46,6 +46,13 @@ typedef struct sv_main_hw_facts_s
 	 * entvars_t's frags and puzzle_inv1, relative to v */
 	size_t	client_netchan_message, client_netchan_last_received;
 	size_t	client_download, v_frags, v_puzzle_inv1;
+	/* H4b: client_t's netchan, netchan.remote_address, protocol, datagram,
+	 * datagram_buf (and its size), whensaid, whensaidhead, lockedtill and
+	 * spawn_parms; sizeof (netadr_t), the address SVC_DirectConnect copies */
+	size_t	client_netchan, client_netchan_remote_address, client_protocol;
+	size_t	client_datagram, client_datagram_buf, datagram_buf_size;
+	size_t	client_whensaid, client_whensaidhead, client_lockedtill;
+	size_t	client_spawn_parms, netadr_size;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
@@ -71,6 +78,12 @@ typedef struct sv_main_hw_facts_s
 	 * size of svs.info */
 	int	cs_free, cs_zombie, msg_disconnect, print_high;
 	int	cvar_changed, max_serverinfo_string;
+	/* H4b: S2C_CONNECTION, the byte a new client is accepted with; the
+	 * three protocols a client can get (PROTOCOL_VERSION,
+	 * PROTOCOL_VERSION_EXT and PROTOCOL_VERSION_HEXENWAIL_1);
+	 * NUM_SPAWN_PARMS; and the length of client_t's whensaid */
+	int	s2c_connection, protocol_version, protocol_version_ext;
+	int	protocol_version_hexenwail_1, num_spawn_parms, whensaid_count;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -112,5 +125,16 @@ sizebuf_t	*SvMainHw_ReliableDatagram (void);
 int		*SvMainHw_GlobalSelf (void);
 int		SvMainHw_ClientDisconnect (void);
 int		SvMainHw_SpectatorDisconnect (void);
+
+/* H4b: what SVC_DirectConnect reads, at call time: sv_main.c's sv_protocol
+ * (0 unless -protocol set it), sv_highchars.integer, the maxclients and
+ * maxspectators cvars (whose addresses it hands Cvar_SetValueQuick),
+ * *sv_globals.SetNewParms, and sv_globals.parm, the progs' spawn parms. */
+int		SvMainHw_Protocol (void);
+int		SvMainHw_HighChars (void);
+cvar_t		*SvMainHw_MaxClients (void);
+cvar_t		*SvMainHw_MaxSpectators (void);
+int		SvMainHw_SetNewParms (void);
+float		*SvMainHw_Parms (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

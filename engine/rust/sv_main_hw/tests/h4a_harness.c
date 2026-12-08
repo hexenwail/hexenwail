@@ -105,6 +105,11 @@ cvar_t		dmMode = {"dmmode", "0", CVAR_SERVERINFO};
 cvar_t		timelimit = {"timelimit", "0", CVAR_SERVERINFO};
 cvar_t		fraglimit = {"fraglimit", "0", CVAR_SERVERINFO};
 cvar_t		sv_highchars = {"sv_highchars", "1", CVAR_NONE};
+/* and sv_protocol, maxclients and maxspectators, which sv_main_hw_target.c
+ * reads for slice H4b */
+int		sv_protocol;
+cvar_t		maxclients = {"maxclients", "8", CVAR_SERVERINFO};
+cvar_t		maxspectators = {"maxspectators", "8", CVAR_SERVERINFO};
 
 static edict_t	edicts[MAX_CLIENTS + 1];
 static int	g_self, g_clientdisconnect;

@@ -11,17 +11,18 @@
  * the harness calls the two entry points sv_main.c keeps calling
  * (SV_ConnectionlessPacket from SV_ReadPackets, SV_CheckLog from SV_Frame)
  * and seeds the cvar.  Their callees are not renamed: the Cmd_* tokenizer
- * functions, SV_BeginRedirect, SV_EndRedirect, CON_Printf, NET_SendPacket,
- * NET_AdrToString and SVC_DirectConnect are the harness's; SV_CalcPing,
- * Info_ValueForKey, q_strlcat and the MSG_* readers the Rust archive's (the
- * engine's, which both sides call); svs, realtime, net_from, net_message
+ * functions, SV_BeginRedirect, SV_EndRedirect, CON_Printf, NET_SendPacket
+ * and NET_AdrToString are the harness's; SV_CalcPing, Info_ValueForKey,
+ * q_strlcat, the MSG_* readers and (since slice H4b) SVC_DirectConnect the
+ * Rust archive's (the engine's, which both sides call); svs, realtime, net_from, net_message
  * and sv_fraglogfile the harness's storage; atoi, strcmp and q_snprintf the
  * C library's and the engine's.
  */
 
 #include "quakedef.h"
 
-/* sv_main.c defines it, between SVC_Ping and Rcon_Validate */
+/* sv_main.c defined it, between SVC_Ping and Rcon_Validate; sv_main_hw.rs
+ * does since slice H4b */
 void SVC_DirectConnect (void);
 
 #include SV_FIXTURE
