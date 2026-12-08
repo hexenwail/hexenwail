@@ -264,6 +264,17 @@ float SvMainHw_AttLosses (void) { return 0; }
  * wrapper that SV_SendBan calls; neither is ever used. */
 unsigned char *SvMainHw_NetFrom (void) { return NULL; }
 void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
+/* Slice H3: &net_message, &svs and sv_fraglogfile, and what the
+ * connectionless handlers call outside the crate: hwsv's sv_send.c redirect
+ * (its redirect_t passed as the int it is), net_udp_hw_target.c's
+ * NET_AdrToString and sv_main.c's SVC_DirectConnect; none is ever used. */
+sizebuf_t *SvMainHw_NetMessage (void) { return NULL; }
+unsigned char *SvMainHw_Svs (void) { return NULL; }
+FILE *SvMainHw_FragLogFile (void) { return NULL; }
+void SV_BeginRedirect (int rd) { (void) rd; abort (); }
+void SV_EndRedirect (void) { abort (); }
+const char *NET_AdrToString (const netadr_t *a) { (void) a; abort (); }
+void SVC_DirectConnect (void) { abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -483,6 +494,9 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_msg_updateuserinfo)
 /* slice H2: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_ip)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_a2c_print)
+/* slice H3: the last size_t and the last int it added */
+RUST_ACCESSOR(SvMainHwFacts_offsetof_log_buf_size)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_max_datagram)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -910,6 +924,9 @@ int main (void)
 	/* slice H2 */
 	OFF(sv_main_hw_facts_t, netadr_ip, SvMainHwFacts, netadr_ip);
 	OFF(sv_main_hw_facts_t, a2c_print, SvMainHwFacts, a2c_print);
+	/* slice H3 */
+	OFF(sv_main_hw_facts_t, log_buf_size, SvMainHwFacts, log_buf_size);
+	OFF(sv_main_hw_facts_t, max_datagram, SvMainHwFacts, max_datagram);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

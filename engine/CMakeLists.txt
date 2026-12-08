@@ -1107,8 +1107,10 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # H).  H1: the scoreboard and userinfo functions (SV_CalcPing,
 # SV_FullClientUpdate, SV_ExtractFromUserinfo).  H2: the packet filtering
 # (the addip, removeip, listip and writeip commands, SV_SendBan,
-# SV_FilterPacket, the filter list and the filterban cvar).  hwsv only;
-# engine/rust/sv_main_hw_target.c carries its facts.
+# SV_FilterPacket, the filter list and the filterban cvar).  H3: the
+# connectionless packet handlers (SV_ConnectionlessPacket and the ping,
+# status, log and rcon replies, SV_CheckLog and the rcon_password cvar).
+# hwsv only; engine/rust/sv_main_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
@@ -1723,8 +1725,9 @@ else()
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         ${HW_TOP}/server/sv_init.c
         # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo
-        # (#469 slice H1) and the packet filtering (slice H2), which are
-        # engine/rust/src/sv_main_hw.rs
+        # (#469 slice H1), the packet filtering (slice H2) and the
+        # connectionless packet handlers but SVC_DirectConnect (slice H3),
+        # which are engine/rust/src/sv_main_hw.rs
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c

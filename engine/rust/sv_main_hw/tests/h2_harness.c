@@ -89,6 +89,9 @@ int SvMainHw_TestMaxIpFilters (void);
 /* the engine's storage: net_from, and what sv_main_hw_target.c reads for
  * slice H1, which none of these calls touches */
 netadr_t	net_from;
+/* and what it hands slice H3, which none of these calls touches either */
+sizebuf_t	net_message;
+FILE		*sv_fraglogfile;
 server_t	sv;
 server_static_t	svs;
 sv_globals_t	sv_globals;

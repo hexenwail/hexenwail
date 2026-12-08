@@ -76,8 +76,11 @@ cvar_t		dmMode = {"dmmode", "0", CVAR_SERVERINFO};
 cvar_t		timelimit = {"timelimit", "0", CVAR_SERVERINFO};
 cvar_t		fraglimit = {"fraglimit", "0", CVAR_SERVERINFO};
 cvar_t		sv_highchars = {"sv_highchars", "1", CVAR_NONE};
-/* sv_main_hw_target.c hands slice H2 its address; none of these calls reads it */
+/* sv_main_hw_target.c hands slices H2 and H3 their addresses and
+ * sv_fraglogfile; none of these calls reads them */
 netadr_t	net_from;
+sizebuf_t	net_message;
+FILE		*sv_fraglogfile;
 static float	def_losses, att_losses;
 
 #define MSGMAX		1024

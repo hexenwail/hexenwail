@@ -154,6 +154,15 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
+    # Slice H3 likewise: the connectionless packet entry points, static in
+    # hwsv's sv_main.c before, and the rcon_password cvar; SVC_DirectConnect,
+    # which they call, stays hwsv's own C and no archive defines it.
+    for sym in SV_ConnectionlessPacket SV_CheckLog rcon_password; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    check_count "$archive" SVC_DirectConnect 0
+    check_count "$binary" SVC_DirectConnect "$hwents"
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

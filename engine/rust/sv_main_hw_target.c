@@ -24,12 +24,19 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (client_frame_t), offsetof (client_frame_t, ping_time),
 	offsetof (edict_t, v), V(level), V(health), V(next_playerclass),
 	offsetof (netadr_t, ip),
+	C(spectator),
+	offsetof (server_static_t, info), offsetof (server_static_t, logsequence),
+	offsetof (server_static_t, logtime), offsetof (server_static_t, log),
+	offsetof (server_static_t, log_buf),
+	sizeof (sizebuf_t), sizeof (svs.log_buf[0]),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
 	svc_updatesiegelosses, svc_time, svc_updateping,
 	svc_updateentertime, svc_updateuserinfo,
-	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT
+	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT,
+	cs_connected, _PRINT_DEVEL, RD_PACKET, src_command,
+	A2A_PING, A2A_ACK, A2A_NACK, A2S_ECHO, MAX_DATAGRAM
 };
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
@@ -42,3 +49,6 @@ float SvMainHw_Fraglimit (void)		{ return fraglimit.value; }
 float SvMainHw_DefLosses (void)		{ return *sv_globals.defLosses; }
 float SvMainHw_AttLosses (void)		{ return *sv_globals.attLosses; }
 unsigned char *SvMainHw_NetFrom (void)	{ return (unsigned char *) &net_from; }
+sizebuf_t *SvMainHw_NetMessage (void)	{ return &net_message; }
+unsigned char *SvMainHw_Svs (void)	{ return (unsigned char *) &svs; }
+FILE *SvMainHw_FragLogFile (void)	{ return sv_fraglogfile; }
