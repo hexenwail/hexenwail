@@ -501,6 +501,14 @@ void SV_EndRedirect (void);
 void SV_ResolveAlphaField (void);
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg);
 void SV_WriteInventory (client_t *host_cl, edict_t *ent, sizebuf_t *msg);
+/* engine/rust/src/sv_ents_hw.rs (#469 slice G1): sv_ents.c's fat PVS and its
+ * packed missile and raven updates, called by SV_WriteEntitiesToClient.
+ * SV_ClearPackedEntities empties the three lists, which SV_WriteEntitiesToClient
+ * did through the counters when they were sv_ents.c's statics. */
+byte *SV_FatPVS (vec3_t org);
+qboolean SV_AddMissileUpdate (edict_t *ent);
+void SV_EmitPackedEntities (sizebuf_t *msg);
+void SV_ClearPackedEntities (void);
 
 //
 // sv_effect.c

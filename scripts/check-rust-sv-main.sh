@@ -22,9 +22,13 @@
 # SV_MapCheckThresh, SV_MapCheckTitle; sv_main_spawn.rs), whose harness runs
 # once per way the engine compiles sv_main.c.  Slice F: the init and console
 # commands (SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts, Sv_Edicts_f;
-# sv_main_init.rs).  Hexen II only:
+# sv_main_init.rs).  Those are Hexen II's:
 # HexenWorld's server has its own sv_main.c, and its own C message functions
 # of the same names in sv_send.c, which multicast; it has no SV_Max*.
+# Slice G is HexenWorld's server entity updates, its sv_ents.c, hwsv only.
+# G1: the fat PVS and the packed missile and raven updates (SV_FatPVS,
+# SV_AddMissileUpdate, SV_EmitPackedEntities, SV_ClearPackedEntities;
+# sv_ents_hw.rs), part hwents.
 #
 # The differential half runs each slice's harness against its C original:
 # each compares the datagram the call writes, byte for byte, with its
@@ -52,7 +56,7 @@ set -euo pipefail
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
 # --shard splits this gate across CI jobs.  The symbol checks after the
 # harnesses run whatever the subset.
-all_parts=(sound ents datagram connect inv spawn init)
+all_parts=(sound ents datagram connect inv spawn init hwents)
 
 for arg in "$@"; do
 	case "$arg" in
@@ -102,8 +106,13 @@ spawn_symbols=(SV_SpawnServer SV_PrintMapCheck)
 # (HexenWorld's sv_main.c) in hwsv; SV_Edicts is Hexen II's alone.
 # SV_Protocol_f, Max_Edicts_f and Sv_Edicts_f are private to the Rust.
 init_symbols=(SV_Init SV_Edicts)
+# Slice G1: HexenWorld's alone, exported for sv_ents.c's still-C
+# SV_WriteEntitiesToClient.  SV_AddToFatPVS and the two emitters it calls
+# are private to sv_ents_hw.rs.
+hwents_symbols=(SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities)
 
 for port in "${parts[@]}"; do
+	tests=sv_main; variant=h2
 	case "$port" in
 		sound) feature=sv_main_sound; name=sv_main_sound; runner=run_diff_harness.sh; floor_digits=6 ;;
 		ents) feature=sv_main_ents; name=sv_main_ents; runner=run_ents_harness.sh; floor_digits=5 ;;
@@ -112,6 +121,10 @@ for port in "${parts[@]}"; do
 		inv) feature=sv_main_inv; name=sv_main_inv; runner=run_inv_harness.sh; floor_digits=5 ;;
 		spawn) feature=sv_main_spawn; name=sv_main_spawn; runner=run_spawn_harness.sh; floor_digits=6 ;;
 		init) feature=sv_main_init; name=sv_main_init; runner=run_init_harness.sh; floor_digits=6 ;;
+		# hwsv's archive carries world_trace_hw, which picks SV_Error over
+		# Sys_Error in the world.c ports this one reads facts from
+		hwents) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g1_harness.sh; floor_digits=6
+			tests=sv_ents_hw; variant=hw ;;
 	esac
 	echo "== $step. build the crate with $feature =="
 	step=$((step + 1))
@@ -126,11 +139,11 @@ for port in "${parts[@]}"; do
 	step=$((step + 1))
 	log="$work/diff-$port.log"
 	set +e
-	VARIANT=h2 RUST_LIB="$lib" OUT="$work/diff-$port" \
-		bash "$crate/sv_main/tests/$runner" >"$log" 2>&1
+	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$port" \
+		bash "$crate/$tests/tests/$runner" >"$log" 2>&1
 	status=$?
 	set -e
-	grep -E '^(layouts:|outcomes:|          [0-9A-Za-z-])|^sv_main_[a-z]+ differential harness|^coverage:|^RESULT:' "$log" || true
+	grep -E '^(layouts:|outcomes:|engine flags:|          [0-9A-Za-z-])|^sv_[a-z_]+ differential harness|^coverage:|^RESULT:' "$log" || true
 	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
 		echo "FAIL: $name differential harness (exit $status)" >&2
 		grep -E 'MISMATCH|COVERAGE|FAIL|#####|error|harness bug' "$log" >&2 || tail -40 "$log" >&2
@@ -141,7 +154,8 @@ for port in "${parts[@]}"; do
 	# (six digits); 12,000 for the entity updates, whose cases are whole
 	# frames of up to 8300 edicts (five); 36,000 and the directed ones for
 	# the inventory and savegame helpers (five); six digits for the map spawn;
-	# 100,000 for the init and console commands (six).
+	# 100,000 for the init and console commands (six); 200,000 for
+	# HexenWorld's fat PVS and packed updates (six).
 	count_line=$(grep -E "^$name differential harness \([a-z0-9]+\): PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
@@ -217,6 +231,15 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
+	# slice G1: hwsv's alone
+	for sym in "${hwents_symbols[@]}"; do
+		if [ "$bin" = hwsv ]; then want=1; else want=0; fi
+		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		if [ "$n" -ne "$want" ]; then
+			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
+			exit 1
+		fi
+	done
 	# E2 / slice E
 	for sym in "${spawn_symbols[@]}"; do
 		want=1
@@ -227,7 +250,7 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	echo "  $bin: each defined once$([ "$bin" = hwsv ] && echo ' (HexenWorld'"'"'s sv_send.c), SV_Max* and the entity updates absent')"
+	echo "  $bin: each defined once$([ "$bin" = hwsv ] && echo ' (HexenWorld'"'"'s sv_send.c), SV_Max* and the Hexen II entity updates absent' || echo ', the HexenWorld entity updates absent')"
 done
 # hwsv's message functions must be its sv_send.c's, not the Rust
 objects=$(find "$engine_build" -path '*hexenworld*' \( -name 'sv_send.c.o' -o -name 'sv_send.c.obj' \) | sort)
@@ -262,7 +285,22 @@ while IFS= read -r obj; do
 	done
 done <<<"$objects"
 echo "  $nobj Hexen II sv_main.c object(s): none defines the ported functions"
-stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' | wc -l)
+# Slice G1: hwsv's sv_ents.c object must define none of the moved functions,
+# the formerly static ones included.
+objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_ents.c.o' -o -name 'sv_ents.c.obj' \) | sort)
+nobj=$(printf '%s\n' "$objects" | grep -c . || true)
+if [ "$nobj" -ne 1 ]; then
+	echo "FAIL: expected one HexenWorld sv_ents.c object (hwsv's), found $nobj" >&2
+	exit 1
+fi
+for sym in "${hwents_symbols[@]}" SV_AddToFatPVS SV_EmitMissileUpdate SV_EmitRavenUpdate; do
+	if nm "$objects" | grep -qE " [Tt] $sym\$"; then
+		echo "FAIL: ${objects#"$engine_build"/} still defines $sym" >&2
+		exit 1
+	fi
+done
+echo "  HexenWorld's sv_ents.c object: none of the G1 functions"
+stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
 	exit 1
@@ -271,7 +309,8 @@ stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_
 echo "PASS: Rust sv_main.c ports (the sound and particle messages and protocol"
 echo "      limits, the entity updates, the client data and datagrams, connect and"
 echo "      signon, the inventory and savegame helpers, the map spawn and its"
-echo "      map_checks readout, the init and console commands) -- each harness"
-echo "      agrees with its C original, every line of it ran, each Hexen II"
-echo "      binary links each symbol once, hwsv only its own, and sv_main.c"
-echo "      defines none of them."
+echo "      map_checks readout, the init and console commands) and HexenWorld's"
+echo "      sv_ents.c fat PVS and packed updates -- each harness agrees with its"
+echo "      C original, every line of it ran, each binary links each symbol once"
+echo "      where it belongs and not elsewhere, and neither sv_main.c nor"
+echo "      sv_ents.c defines any of them."

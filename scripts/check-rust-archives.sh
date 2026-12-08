@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,world_trace_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,world_trace_hw,sv_ents_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -125,6 +125,13 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
+    # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's
+    # archive's alone; Hexen II's fat PVS is private to sv_main_ents.rs.
+    if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
+    for sym in SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

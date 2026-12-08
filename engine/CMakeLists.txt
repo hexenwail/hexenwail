@@ -1096,6 +1096,10 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # through SV_Error, which hwsv alone defines (#455).
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
     info_str huffman net_udp_hw net_chan world_trace_hw)
+# HexenWorld's server entity updates, hexenworld/server/sv_ents.c (#469 slice
+# G).  G1: the fat PVS and the packed missile and raven updates.  hwsv only;
+# engine/rust/sv_ents_hw_target.c carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1272,6 +1276,13 @@ function(engine_rs_attach tgt variant)
     list(FIND ARGN sv_main_spawn _h2_sv_main_spawn_feature)
     if(_h2_sv_main_spawn_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_variadic.c)
+    endif()
+
+    # HexenWorld's sv_ents.c ports (#469 slice G): hwsv's layouts and the fat
+    # PVS storage.  Only hwsv links the feature.
+    list(FIND ARGN sv_ents_hw _hw_sv_ents_feature)
+    if(_hw_sv_ents_feature GREATER -1)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_ents_hw_target.c)
     endif()
 
     list(FIND ARGN net_udp_h2 _h2_udp_feature)
