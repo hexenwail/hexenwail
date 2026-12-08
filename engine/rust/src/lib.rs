@@ -163,7 +163,8 @@ pub mod sv_main_spawn;
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;
 // Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
-// raven updates; slice G2, its packet entities (hwsv only).
+// raven updates; slice G2, its packet entities; slice G3, its inventory
+// update (hwsv only).
 #[cfg(feature = "sv_ents_hw")]
 pub mod sv_ents_hw;
 

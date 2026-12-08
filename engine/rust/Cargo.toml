@@ -119,9 +119,10 @@ sv_main_init = []
 # Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
 # raven updates (SV_FatPVS, SV_AddMissileUpdate, SV_EmitPackedEntities and
 # their helpers); slice G2, its packet entity delta encoding
-# (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities).  hwsv only;
-# reads engine/rust/sv_ents_hw_target.c besides world_target.c (world_hull's
-# facts and cvt_c).
+# (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities); slice G3,
+# its inventory update (SV_WriteInventory).  hwsv only; reads
+# engine/rust/sv_ents_hw_target.c besides world_target.c (world_hull's facts,
+# cvt_c and sv.time).
 sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 
 [profile.release]

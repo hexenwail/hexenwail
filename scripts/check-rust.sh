@@ -101,6 +101,8 @@ item_weight() {
 		sv-main:hwents) echo 15 ;;
 		# not CI-measured yet: ~20 s locally for both passes
 		sv-main:hwdelta) echo 25 ;;
+		# not CI-measured yet: ~12 s locally for both passes
+		sv-main:hwinv) echo 15 ;;
 		world-trace:h2/svwalk) echo 38 ;;
 		world-trace:hw/svwalk) echo 33 ;;
 		world-trace:hw/svphys) echo 26 ;;

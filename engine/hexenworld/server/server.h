@@ -500,6 +500,7 @@ void SV_EndRedirect (void);
 //
 void SV_ResolveAlphaField (void);
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg);
+/* engine/rust/src/sv_ents_hw.rs (#469 slice G3), called by sv_send.c */
 void SV_WriteInventory (client_t *host_cl, edict_t *ent, sizebuf_t *msg);
 /* engine/rust/src/sv_ents_hw.rs (#469 slice G1): sv_ents.c's fat PVS and its
  * packed missile and raven updates, called by SV_WriteEntitiesToClient.
