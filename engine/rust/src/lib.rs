@@ -162,6 +162,10 @@ pub mod sv_main_spawn;
 // Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;
+// Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
+// raven updates (hwsv only).
+#[cfg(feature = "sv_ents_hw")]
+pub mod sv_ents_hw;
 
 /// There is exactly one panic handler for every combination of Rust ports.
 /// Panics must never unwind through a C caller.

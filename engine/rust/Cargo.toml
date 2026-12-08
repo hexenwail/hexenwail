@@ -116,6 +116,11 @@ sv_main_spawn = ["world_hull"]
 # call resolved by the engine link, as in sv_main_spawn, so the harness can
 # record each one.  cvar.rs's cvar_t layout comes in through lib.rs.
 sv_main_init = []
+# Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
+# raven updates (SV_FatPVS, SV_AddMissileUpdate, SV_EmitPackedEntities and
+# their helpers).  hwsv only; reads engine/rust/sv_ents_hw_target.c besides
+# world_target.c (world_hull's facts and cvt_c).
+sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 
 [profile.release]
 # Unwinding across an FFI boundary is undefined behaviour. Fatal paths go

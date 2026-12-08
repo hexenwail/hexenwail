@@ -86,6 +86,7 @@ typedef struct {
 #include "world_target.h"
 #include "phys_target.h"
 #include "sv_main_target.h"
+#include "sv_ents_hw_target.h"
 const world_target_facts_t World_TargetFacts;
 const phys_target_facts_t Phys_TargetFacts;
 double Phys_HostFrametime (void) { return 0; }
@@ -228,6 +229,11 @@ void Host_Callback_Notify (void *var) { (void) var; abort (); }
 void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
 void SV_UserInit (void) { abort (); }
 FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode; abort (); }
+/* Slice G1: sv_ents_hw.rs's facts, fat PVS storage and the model indices it
+ * reads from sv_send.c; none is ever used. */
+const sv_ents_hw_facts_t SvEntsHw_TargetFacts;
+unsigned char *SvEntsHw_FatPvs (void) { return NULL; }
+int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -425,6 +431,11 @@ RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_function_s_name)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_maxvelocity)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_ce_max_size)
+/* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
+RUST_ACCESSOR(SvEntsHwFacts_sizeof)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_fatpvs_size)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_msg_packmissile)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -830,6 +841,11 @@ int main (void)
 	OFF(sv_main_init_facts_t, function_s_name, SvMainInitFacts, function_s_name);
 	OFF(sv_main_init_facts_t, sv_maxvelocity, SvMainInitFacts, sv_maxvelocity);
 	OFF(sv_main_init_facts_t, sv_ce_max_size, SvMainInitFacts, sv_ce_max_size);
+	/* slice G1 */
+	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
+	OFF(sv_ents_hw_facts_t, fatpvs_size, SvEntsHwFacts, fatpvs_size);
+	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
+	OFF(sv_ents_hw_facts_t, msg_packmissile, SvEntsHwFacts, msg_packmissile);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);
