@@ -401,6 +401,8 @@ void SV_Frame (float time);
 void SV_FinalMessage (const char *message);
 void SV_DropClient (client_t *drop);
 
+/* engine/rust/src/sv_main_hw.rs (#469 slice H1), as is SV_ExtractFromUserinfo
+ * below */
 int SV_CalcPing (client_t *cl);
 void SV_FullClientUpdate (client_t *client, sizebuf_t *buf);
 
@@ -421,7 +423,7 @@ void SV_ExecuteUserCommand (const char *s);
 void SV_InitOperatorCommands (void);
 
 void SV_SendServerinfo (client_t *client);
-void SV_ExtractFromUserinfo (client_t *cl);
+void SV_ExtractFromUserinfo (client_t *cl);	/* sv_main_hw.rs */
 
 
 void Master_Heartbeat (void);

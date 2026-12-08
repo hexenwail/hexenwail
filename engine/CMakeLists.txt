@@ -1103,6 +1103,11 @@ set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
 # which hwsv no longer compiles.  hwsv only; engine/rust/sv_ents_hw_target.c
 # carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
+# HexenWorld's server main program, hexenworld/server/sv_main.c (#469 slice
+# H).  H1: the scoreboard and userinfo functions (SV_CalcPing,
+# SV_FullClientUpdate, SV_ExtractFromUserinfo).  hwsv only;
+# engine/rust/sv_main_hw_target.c carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1286,6 +1291,13 @@ function(engine_rs_attach tgt variant)
     list(FIND ARGN sv_ents_hw _hw_sv_ents_feature)
     if(_hw_sv_ents_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_ents_hw_target.c)
+    endif()
+
+    # HexenWorld's sv_main.c ports (#469 slice H): hwsv's layouts and the
+    # server globals they read.  Only hwsv links the feature.
+    list(FIND ARGN sv_main_hw _hw_sv_main_feature)
+    if(_hw_sv_main_feature GREATER -1)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_hw_target.c)
     endif()
 
     list(FIND ARGN net_udp_h2 _h2_udp_feature)
@@ -1708,6 +1720,8 @@ else()
         ${HW_TOP}/server/sv_ccmds.c
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         ${HW_TOP}/server/sv_init.c
+        # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo,
+        # which are engine/rust/src/sv_main_hw.rs (#469 slice H1)
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c

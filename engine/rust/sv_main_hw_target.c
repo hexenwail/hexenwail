@@ -1,0 +1,41 @@
+/* sv_main_hw_target.c -- the facts engine/rust/src/sv_main_hw.rs needs from
+ * hwsv's own headers, and the server globals it reads.  See
+ * sv_main_hw_target.h.  Nothing here is game logic: each value is an
+ * offsetof, a sizeof, a header constant or a global read as it stands.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 Hexenwail contributors.
+ */
+
+#include "quakedef.h"
+#include "sv_main_hw_target.h"
+
+#define C(member)	offsetof (client_t, member)
+#define V(member)	offsetof (entvars_t, member)
+
+const sv_main_hw_facts_t SvMainHw_TargetFacts =
+{
+	C(state), C(portals), C(userid), C(userinfo),
+	C(edict), C(name), C(playerclass), C(siege_team),
+	C(next_playerclass), C(messagelevel),
+	C(connection_started), C(old_frags), C(frames),
+	C(netchan.rate), sizeof (client_t),
+	sizeof (((client_t *) 0)->name), sizeof (((client_t *) 0)->userinfo),
+	sizeof (client_frame_t), offsetof (client_frame_t, ping_time),
+	offsetof (edict_t, v), V(level), V(health), V(next_playerclass),
+	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
+	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
+	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
+	svc_updatesiegelosses, svc_time, svc_updateping,
+	svc_updateentertime, svc_updateuserinfo
+};
+
+unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
+double SvMainHw_Realtime (void)		{ return realtime; }
+double SvMainHw_SvTime (void)		{ return sv.time; }
+int SvMainHw_DmMode (void)		{ return dmMode.integer; }
+int SvMainHw_ProgsHaveSiege (void)	{ return SV_PROGS_HAVE_SIEGE ? 1 : 0; }
+float SvMainHw_Timelimit (void)		{ return timelimit.value; }
+float SvMainHw_Fraglimit (void)		{ return fraglimit.value; }
+float SvMainHw_DefLosses (void)		{ return *sv_globals.defLosses; }
+float SvMainHw_AttLosses (void)		{ return *sv_globals.attLosses; }

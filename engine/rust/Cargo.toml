@@ -126,6 +126,11 @@ sv_main_init = []
 # world_target.c (world_hull's facts, cvt_c and sv.time) and msg_io's
 # usercmd_t.
 sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
+# Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo functions
+# (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo).  hwsv only;
+# reads engine/rust/sv_main_hw_target.c, and calls info_str's Info_* and
+# msg_io's writers as the C did.
+sv_main_hw = ["info_str", "msg_io", "sizebuf", "strlcpy"]
 
 [profile.release]
 # Unwinding across an FFI boundary is undefined behaviour. Fatal paths go
