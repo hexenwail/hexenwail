@@ -20,7 +20,9 @@
 # INV_SavePages; sv_main_inv.rs).  Slice E, unit E2: the map spawn and its
 # map_checks readout (SV_SpawnServer, SV_PrintMapChecklist,
 # SV_MapCheckThresh, SV_MapCheckTitle; sv_main_spawn.rs), whose harness runs
-# once per way the engine compiles sv_main.c.  Hexen II only:
+# once per way the engine compiles sv_main.c.  Slice F: the init and console
+# commands (SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts, Sv_Edicts_f;
+# sv_main_init.rs).  Hexen II only:
 # HexenWorld's server has its own sv_main.c, and its own C message functions
 # of the same names in sv_send.c, which multicast; it has no SV_Max*.
 #
@@ -50,7 +52,7 @@ set -euo pipefail
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
 # --shard splits this gate across CI jobs.  The symbol checks after the
 # harnesses run whatever the subset.
-all_parts=(sound ents datagram connect inv spawn)
+all_parts=(sound ents datagram connect inv spawn init)
 
 for arg in "$@"; do
 	case "$arg" in
@@ -96,6 +98,10 @@ step=1
 # hwsv's own (HexenWorld's sv_init.c) in hwsv; SV_PrintMapCheck, the
 # C-variadic half of the checklist, is sv_main_variadic.c's, Hexen II only.
 spawn_symbols=(SV_SpawnServer SV_PrintMapCheck)
+# Slice F: SV_Init is the archive's in hexenwail and h2ded and hwsv's own
+# (HexenWorld's sv_main.c) in hwsv; SV_Edicts is Hexen II's alone.
+# SV_Protocol_f, Max_Edicts_f and Sv_Edicts_f are private to the Rust.
+init_symbols=(SV_Init SV_Edicts)
 
 for port in "${parts[@]}"; do
 	case "$port" in
@@ -105,6 +111,7 @@ for port in "${parts[@]}"; do
 		connect) feature=sv_main_connect; name=sv_main_connect; runner=run_connect_harness.sh; floor_digits=6 ;;
 		inv) feature=sv_main_inv; name=sv_main_inv; runner=run_inv_harness.sh; floor_digits=5 ;;
 		spawn) feature=sv_main_spawn; name=sv_main_spawn; runner=run_spawn_harness.sh; floor_digits=6 ;;
+		init) feature=sv_main_init; name=sv_main_init; runner=run_init_harness.sh; floor_digits=6 ;;
 	esac
 	echo "== $step. build the crate with $feature =="
 	step=$((step + 1))
@@ -133,7 +140,8 @@ for port in "${parts[@]}"; do
 	# floor the case count.  Observed: 120,000 for the sound messages
 	# (six digits); 12,000 for the entity updates, whose cases are whole
 	# frames of up to 8300 edicts (five); 36,000 and the directed ones for
-	# the inventory and savegame helpers (five); six digits for the map spawn.
+	# the inventory and savegame helpers (five); six digits for the map spawn;
+	# 100,000 for the init and console commands (six).
 	count_line=$(grep -E "^$name differential harness \([a-z0-9]+\): PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
@@ -193,6 +201,22 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
+	# slice F
+	for sym in "${init_symbols[@]}"; do
+		want=1
+		[ "$bin" = hwsv ] && [ "$sym" = SV_Edicts ] && want=0
+		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		if [ "$n" -ne "$want" ]; then
+			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
+			exit 1
+		fi
+	done
+	for sym in SV_Protocol_f Max_Edicts_f Sv_Edicts_f; do
+		if nm "$path" | grep -qE " [Tt] $sym\$"; then
+			echo "FAIL: $bin still defines $sym, which is private to sv_main_init.rs now" >&2
+			exit 1
+		fi
+	done
 	# E2 / slice E
 	for sym in "${spawn_symbols[@]}"; do
 		want=1
@@ -215,8 +239,11 @@ while IFS= read -r obj; do
 	}
 done <<<"$objects"
 # Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
-# none of them now.
-objects=$(find "$engine_build" -path '*hexen2*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
+# none of them now.  The pattern anchors on the object's own source directory
+# (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's
+# hexenworld/server/sv_main.c.o whenever the build tree sat under a path
+# naming the repo (uhexen2), and hwsv's object defines its own SV_Init.
+objects=$(find "$engine_build" -path '*.dir/hexen2/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -lt 2 ]; then
 	echo "FAIL: expected a Hexen II sv_main.c object per target (2), found $nobj" >&2
@@ -226,7 +253,8 @@ while IFS= read -r obj; do
 	for sym in "${sound_symbols[@]}" SV_SoundEntityFits "${ents_symbols[@]}" \
 		SV_AddToFatPVS SV_FatPVS SV_EntityUpdateSize SV_EntityPriority \
 		"${connect_symbols[@]}" "${inv_symbols[@]}" "${spawn_symbols[@]}" \
-		SV_PrintMapChecklist SV_MapCheckThresh SV_MapCheckTitle; do
+		SV_PrintMapChecklist SV_MapCheckThresh SV_MapCheckTitle \
+		"${init_symbols[@]}" SV_Protocol_f Max_Edicts_f Sv_Edicts_f; do
 		if nm "$obj" | grep -qE " [Tt] $sym\$"; then
 			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
 			exit 1
@@ -234,7 +262,7 @@ while IFS= read -r obj; do
 	done
 done <<<"$objects"
 echo "  $nobj Hexen II sv_main.c object(s): none defines the ported functions"
-stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' | wc -l)
+stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
 	exit 1
@@ -243,6 +271,7 @@ stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_
 echo "PASS: Rust sv_main.c ports (the sound and particle messages and protocol"
 echo "      limits, the entity updates, the client data and datagrams, connect and"
 echo "      signon, the inventory and savegame helpers, the map spawn and its"
-echo "      map_checks readout) -- each harness agrees with its C original, every"
-echo "      line of it ran, each Hexen II binary links each symbol once, hwsv only"
-echo "      its own, and sv_main.c defines none of them."
+echo "      map_checks readout, the init and console commands) -- each harness"
+echo "      agrees with its C original, every line of it ran, each Hexen II"
+echo "      binary links each symbol once, hwsv only its own, and sv_main.c"
+echo "      defines none of them."

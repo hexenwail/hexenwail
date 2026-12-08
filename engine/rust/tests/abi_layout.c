@@ -215,6 +215,19 @@ int *SvMainSpawn_LoadingStage (void) { return NULL; }
 void SvMainSpawn_ShowLoadingSize (void) { }
 void SvMainSpawn_EndLoadingPlaque (void) { }
 int *SvMainSpawn_FlushTextures (void) { return NULL; }
+/* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
+ * ever called. */
+const sv_main_init_facts_t SvMainInit_TargetFacts;
+int SvMainInit_Active (void) { return 0; }
+int *SvMainInit_ProtocolUserset (void) { return NULL; }
+int *SvMainInit_KingOfHill (void) { return NULL; }
+int SvMainInit_Argc (void) { return 0; }
+char **SvMainInit_Argv (void) { return NULL; }
+double SvMain_Time (void) { return 0; }
+void Host_Callback_Notify (void *var) { (void) var; abort (); }
+void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
+void SV_UserInit (void) { abort (); }
+FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode; abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -404,6 +417,14 @@ RUST_ACCESSOR(SvMainSpawnFacts_offsetof_sv_active)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_mc_skill_ents)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_g_serverflags)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
+/* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
+ * cvar pointers */
+RUST_ACCESSOR(SvMainInitFacts_sizeof)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_function_s_name)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_maxvelocity)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_ce_max_size)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -802,6 +823,13 @@ int main (void)
 	OFF(sv_main_spawn_facts_t, mc_skill_ents, SvMainSpawnFacts, mc_skill_ents);
 	OFF(sv_main_spawn_facts_t, g_serverflags, SvMainSpawnFacts, g_serverflags);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
+	/* slice F */
+	SIZE(sv_main_init_facts_t, SvMainInitFacts);
+	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
+	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
+	OFF(sv_main_init_facts_t, function_s_name, SvMainInitFacts, function_s_name);
+	OFF(sv_main_init_facts_t, sv_maxvelocity, SvMainInitFacts, sv_maxvelocity);
+	OFF(sv_main_init_facts_t, sv_ce_max_size, SvMainInitFacts, sv_ce_max_size);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);
