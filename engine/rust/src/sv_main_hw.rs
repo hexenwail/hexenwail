@@ -10,8 +10,9 @@
 // dispatches to, SV_CheckLog and the rcon_password cvar), slice H3; and its
 // client drop and the frame helpers around it (SV_DropClient,
 // SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
-// zombietime, password and spectator_password cvars), slice H4a; and its
-// connection request (SVC_DirectConnect), slice H4b.  Of #455.
+// zombietime, password and spectator_password cvars), slice H4a; its
+// connection request (SVC_DirectConnect), slice H4b; and its packet reader
+// and server frame (SV_ReadPackets, SV_Frame), slice H4c.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -564,6 +565,104 @@
 // stack or its static value buffers, Info_RemoveKey's on the stack.  The C did the same; this slice moves
 // no info_str code and does not change it.  The harness keeps keys and
 // values under 512 bytes.
+//
+// SLICE H4c: THE PACKET READER AND THE FRAME
+//
+// SV_Frame is one server frame, which sys_unix.c and sys_win.c run with the
+// frame's time.  It takes the time (Sys_DoubleTime) and adds the gap since
+// the last frame ended to svs.stats.idle, calls rand once (to keep the
+// random sequence dependent on time), advances realtime and sv.time,
+// and then runs, in this order: SV_CheckTimeouts, SV_CheckLog, SV_Physics,
+// SV_ReadPackets, SV_GetConsoleCommands, Cbuf_Execute, SV_CheckVars,
+// SV_SendClientMessages and Master_Heartbeat.  Last it takes the time again,
+// adds the frame's length to svs.stats.active and counts the frame; every
+// STATFRAMES (100) frames it latches active, idle and the packet count for
+// the serverinfo and status commands and starts the three again.
+// SV_ReadPackets reads every packet waiting: a filtered sender gets
+// SV_SendBan's reply, a connectionless packet (four 0xff bytes first) goes
+// to SV_ConnectionlessPacket, and a packet from a connected client's address
+// goes through the client's channel (Netchan_Process); a valid one counts in
+// svs.stats.packets, marks the client for a reply this frame and, unless the
+// client is a zombie, is executed (SV_ExecuteClientMessage).  Anything else
+// is dropped without a word.  The C originals moved verbatim into
+// engine/rust/sv_main_hw/tests/sv_main_hw_h4c.c.
+//
+// INTERFACE (H4c)
+//
+// SV_Frame keeps its server.h prototype and its C name.  SV_ReadPackets was
+// static in sv_main.c and is private here.  The C's function-local `static
+// double start, end' are the private statics START and END.  SV_FilterPacket,
+// SV_SendBan, SV_ConnectionlessPacket, SV_CheckTimeouts, SV_CheckLog,
+// SV_GetConsoleCommands and SV_CheckVars, which only the frame called, are
+// called in the crate now; they stay exported under their C names (the H2
+// to H4a harnesses call them, and sv_main.c registers the H2 commands
+// beside them).  &realtime and &sv.time, which the frame advances, come
+// through engine/rust/sv_main_hw_target.c, as do svs.stats' members and
+// STATFRAMES in the facts table.  NET_GetPacket, NET_CompareAdr,
+// Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime, rand,
+// SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat
+// (still sv_main.c's) are extern "C" calls resolved by the engine link.
+//
+// What those callees do is not this slice's code: physics and QuakeC,
+// the client's messages, the replies, the heartbeat, the console.  The
+// contract with them is which runs when and what the frame reads after
+// each returns.  The differential harness records every call in order, with
+// a snapshot of the state each one sees (realtime, sv.time, all of
+// svs.stats, every client's state and send_message, the fraglog sequence,
+// the password flags), and its stubs then change, in some cases, what the C
+// reads after them (realtime, sv.time, each stats field, a client's state
+// after Netchan_Process, the send_message flags), so a port that ran a call
+// out of order or read any of them early would differ.  The shared helpers
+// (slices H2 to H4a) run for real on both sides.
+//
+// C SEMANTICS KEPT (H4c)
+//
+//   * The reading loop runs until NET_GetPacket returns 0.  The engine's
+//     (net_udp_hw.rs) returns the decoded length, so a packet that decodes
+//     to nothing ends the frame's reading and any packet behind it waits
+//     for the next frame.
+//   * The filter test comes first, then `*(int *)net_message.data == -1',
+//     which reads the buffer's first four bytes whatever cursize is: a
+//     packet of 1 to 3 bytes is tested together with the bytes the earlier,
+//     longer packets left in the buffer (inside it: the engine's buffer is
+//     MAX_UDP_PACKET bytes), and the port reads the same four bytes (as an
+//     unaligned int).  The harness feeds such packets over stale bytes that
+//     do and do not make -1.
+//   * The client search runs over all MAX_CLIENTS slots in order, skips the
+//     free ones before the address test (so a free slot that still holds
+//     the sender's address is passed over), compares net_from with the
+//     client's remote address (NET_CompareAdr, in that argument order), and
+//     stops at the first client that matches, whatever Netchan_Process
+//     says; a second client on the same address and port never sees the
+//     packet.  The state is read again after Netchan_Process for the zombie
+//     test.  svs.stats.packets counts up wrapping (past INT_MAX, undefined
+//     in the C and wrapping as GCC compiles it), and send_message becomes 1.
+//   * SV_Frame: start is taken before anything else and idle grows by
+//     `start - end', end being the previous frame's (0 before the first);
+//     rand is called once, its value unused; `time' is a float widened to
+//     double for both `realtime += time' and `sv.time += time'.  The calls
+//     run in the C's order.  end is taken after Master_Heartbeat, active
+//     grows by `end - start', and count goes up (wrapping past INT_MAX,
+//     undefined in the C); at exactly STATFRAMES the three latch and active,
+//     idle, packets and count are cleared.  A count already past STATFRAMES
+//     (only a stats field written elsewhere) does not latch until it wraps.
+//     Every stats field is read from svs at the point the C reads it.
+//   * The engine compiles the C with -O2 -ffast-math; this port follows the
+//     source in IEEE arithmetic, as the earlier slices do.  Here the two
+//     part with every input finite: GCC reassociates the two timing sums,
+//     computing `idle += start - end' as `(idle - end) + start' and `active
+//     += end - start' as `(active - start) + end', which round differently.
+//     run_h4c_harness.sh counts the cases where the engine's build differs
+//     from the IEEE one: 139,720 of 200,000, every one of them only in the
+//     timing sums (idle, active and their latched copies), 124,480 of them
+//     with every input finite.  The sums are statistics the serverinfo and
+//     status commands print; nothing in the frame decides by them.  The run
+//     fails on a difference anywhere else with every input finite (there
+//     are none).
+//
+// DEPARTURES FROM THE C (H4c): none.  Undefined behaviour: svs.stats.packets
+// and svs.stats.count past INT_MAX, both computed wrapping on both sides;
+// the harness feeds both.
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -628,6 +727,15 @@ pub struct SvMainHwFacts {
     pub client_lockedtill: usize,
     pub client_spawn_parms: usize,
     pub netadr_size: usize,
+    pub client_send_message: usize,
+    pub svs_stats: usize,
+    pub stats_active: usize,
+    pub stats_idle: usize,
+    pub stats_count: usize,
+    pub stats_packets: usize,
+    pub stats_latched_active: usize,
+    pub stats_latched_idle: usize,
+    pub stats_latched_packets: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -668,6 +776,7 @@ pub struct SvMainHwFacts {
     pub protocol_version_hexenwail_1: c_int,
     pub num_spawn_parms: c_int,
     pub whensaid_count: c_int,
+    pub statframes: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -691,6 +800,8 @@ accessor!(SvMainHwFacts_offsetof_v_puzzle_inv1, core::mem::offset_of!(SvMainHwFa
 accessor!(SvMainHwFacts_offsetof_max_serverinfo_string, core::mem::offset_of!(SvMainHwFacts, max_serverinfo_string));
 accessor!(SvMainHwFacts_offsetof_netadr_size, core::mem::offset_of!(SvMainHwFacts, netadr_size));
 accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
+accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
+accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts, statframes));
 
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
@@ -762,6 +873,19 @@ extern "C" {
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn ED_ClearEdict(e: *mut u8);
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
+
+    // H4c
+    fn SvMainHw_RealtimeAddr() -> *mut f64;
+    fn SvMainHw_SvTimeAddr() -> *mut f64;
+    fn NET_GetPacket() -> c_int;
+    fn Netchan_Process(chan: *mut u8) -> c_int;
+    fn SV_ExecuteClientMessage(cl: *mut u8);
+    fn Sys_DoubleTime() -> f64;
+    fn rand() -> c_int;
+    fn SV_Physics();
+    fn Cbuf_Execute();
+    fn SV_SendClientMessages();
+    fn Master_Heartbeat();
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -1950,6 +2074,126 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
         CON_Printf(print_normal(), c"Spectator %s connected\n".as_ptr(), name);
     } else {
         CON_Printf(h.print_devel as c_uint, c"Client %s connected\n".as_ptr(), name);
+    }
+}
+
+// --- slice H4c: the packet reader and the frame -------------------------------
+
+/// SV_Frame's `static double start, end`: the times its last call began and
+/// ended, so the idle time between frames can be counted.
+static mut START: f64 = 0.0;
+static mut END: f64 = 0.0;
+
+/// `svs.stats.<member>`, at the facts' offset.
+#[inline(always)]
+unsafe fn stats_at<T>(member: usize) -> *mut T {
+    SvMainHw_Svs().add(f().svs_stats + member).cast::<T>()
+}
+
+/// SV_ReadPackets: reads every packet waiting, refusing the filtered
+/// senders, handing connectionless packets to SV_ConnectionlessPacket and a
+/// connected client's to its channel and SV_ExecuteClientMessage.
+unsafe fn sv_read_packets() {
+    let h = f();
+
+    while NET_GetPacket() != 0 {
+        if SV_FilterPacket() != 0 {
+            SV_SendBan(); // tell them we aren't listening...
+            continue;
+        }
+
+        // check for connectionless packet (0xffffffff) first.  The C reads
+        // the first four bytes as an int whatever cursize is; so does this.
+        let message = SvMainHw_NetMessage();
+        if (*message).data.cast::<c_int>().read_unaligned() == -1 {
+            SV_ConnectionlessPacket();
+            continue;
+        }
+
+        // check for packets from connected clients
+        let clients = SvMainHw_Clients();
+        let mut i: c_int = 0;
+        while i < h.max_clients {
+            let cl = clients.add(i as usize * h.client_size);
+            i += 1;
+            if int_at(cl, h.client_state) == h.cs_free {
+                continue;
+            }
+            if NET_CompareAdr(net_from(), cl.add(h.client_netchan_remote_address).cast::<NetAdrC>()) == 0 {
+                continue;
+            }
+            if Netchan_Process(cl.add(h.client_netchan)) != 0 {
+                // this is a valid, sequenced packet, so process it
+                let packets = stats_at::<c_int>(h.stats_packets);
+                *packets = (*packets).wrapping_add(1);
+                *cl.add(h.client_send_message).cast::<c_int>() = 1; // reply at end of frame
+                if int_at(cl, h.client_state) != h.cs_zombie {
+                    SV_ExecuteClientMessage(cl);
+                }
+            }
+            break;
+        }
+
+        // a packet not from a known client is dropped without a word
+    }
+}
+
+/// SV_Frame: one server frame of `time` seconds.
+#[no_mangle]
+pub unsafe extern "C" fn SV_Frame(time: f32) {
+    let h = f();
+
+    START = Sys_DoubleTime();
+    let idle = stats_at::<f64>(h.stats_idle);
+    *idle += START - END;
+
+    // keep the random time dependent
+    rand();
+
+    // decide the simulation time
+    *SvMainHw_RealtimeAddr() += time as f64;
+    *SvMainHw_SvTimeAddr() += time as f64;
+
+    // check timeouts
+    SV_CheckTimeouts();
+
+    // toggle the log buffer if full
+    SV_CheckLog();
+
+    // move autonomous things around if enough time has passed
+    SV_Physics();
+
+    // get packets
+    sv_read_packets();
+
+    // check for commands typed to the host
+    SV_GetConsoleCommands();
+
+    // process console commands
+    Cbuf_Execute();
+
+    SV_CheckVars();
+
+    // send messages back to the clients that had packets read this frame
+    SV_SendClientMessages();
+
+    // send a heartbeat to the master if needed
+    Master_Heartbeat();
+
+    // collect timing statistics
+    END = Sys_DoubleTime();
+    let active = stats_at::<f64>(h.stats_active);
+    *active += END - START;
+    let count = stats_at::<c_int>(h.stats_count);
+    *count = (*count).wrapping_add(1);
+    if *count == h.statframes {
+        *stats_at::<f64>(h.stats_latched_active) = *stats_at::<f64>(h.stats_active);
+        *stats_at::<f64>(h.stats_latched_idle) = *stats_at::<f64>(h.stats_idle);
+        *stats_at::<c_int>(h.stats_latched_packets) = *stats_at::<c_int>(h.stats_packets);
+        *stats_at::<f64>(h.stats_active) = 0.0;
+        *stats_at::<f64>(h.stats_idle) = 0.0;
+        *stats_at::<c_int>(h.stats_packets) = 0;
+        *stats_at::<c_int>(h.stats_count) = 0;
     }
 }
 

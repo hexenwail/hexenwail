@@ -53,6 +53,12 @@ typedef struct sv_main_hw_facts_s
 	size_t	client_datagram, client_datagram_buf, datagram_buf_size;
 	size_t	client_whensaid, client_whensaidhead, client_lockedtill;
 	size_t	client_spawn_parms, netadr_size;
+	/* H4c: client_t's send_message; server_static_t's stats, and svstats_t's
+	 * active, idle, count, packets, latched_active, latched_idle and
+	 * latched_packets, relative to it */
+	size_t	client_send_message, svs_stats;
+	size_t	stats_active, stats_idle, stats_count, stats_packets;
+	size_t	stats_latched_active, stats_latched_idle, stats_latched_packets;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
@@ -84,6 +90,8 @@ typedef struct sv_main_hw_facts_s
 	 * NUM_SPAWN_PARMS; and the length of client_t's whensaid */
 	int	s2c_connection, protocol_version, protocol_version_ext;
 	int	protocol_version_hexenwail_1, num_spawn_parms, whensaid_count;
+	/* H4c: STATFRAMES, the frames SV_Frame's timing statistics latch over */
+	int	statframes;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -136,5 +144,9 @@ cvar_t		*SvMainHw_MaxClients (void);
 cvar_t		*SvMainHw_MaxSpectators (void);
 int		SvMainHw_SetNewParms (void);
 float		*SvMainHw_Parms (void);
+
+/* H4c: &realtime and &sv.time, which SV_Frame advances. */
+double		*SvMainHw_RealtimeAddr (void);
+double		*SvMainHw_SvTimeAddr (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

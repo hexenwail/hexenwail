@@ -35,6 +35,11 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	C(datagram), C(datagram_buf), sizeof (((client_t *) 0)->datagram_buf),
 	C(whensaid), C(whensaidhead), C(lockedtill),
 	C(spawn_parms), sizeof (netadr_t),
+	C(send_message), offsetof (server_static_t, stats),
+	offsetof (svstats_t, active), offsetof (svstats_t, idle),
+	offsetof (svstats_t, count), offsetof (svstats_t, packets),
+	offsetof (svstats_t, latched_active), offsetof (svstats_t, latched_idle),
+	offsetof (svstats_t, latched_packets),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
@@ -47,7 +52,8 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	CVAR_CHANGED, MAX_SERVERINFO_STRING,
 	S2C_CONNECTION, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
 	PROTOCOL_VERSION_HEXENWAIL_1, NUM_SPAWN_PARMS,
-	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0])
+	sizeof (((client_t *) 0)->whensaid) / sizeof (((client_t *) 0)->whensaid[0]),
+	STATFRAMES
 };
 
 /* sv_main.c's: sv_protocol was static there until slice H4b, and no
@@ -79,3 +85,5 @@ cvar_t *SvMainHw_MaxClients (void)	{ return &maxclients; }
 cvar_t *SvMainHw_MaxSpectators (void)	{ return &maxspectators; }
 int SvMainHw_SetNewParms (void)		{ return *sv_globals.SetNewParms; }
 float *SvMainHw_Parms (void)		{ return sv_globals.parm; }
+double *SvMainHw_RealtimeAddr (void)	{ return &realtime; }
+double *SvMainHw_SvTimeAddr (void)	{ return &sv.time; }

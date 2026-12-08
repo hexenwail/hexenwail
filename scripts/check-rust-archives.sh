@@ -173,6 +173,11 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$archive" SV_DropClient "$hwents"
     check_count "$binary" SV_DropClient 1
+    # Slice H4c likewise: the server frame, which hwsv's own C defined
+    # before; its packet reader, static there, is private to the Rust.
+    check_count "$archive" SV_Frame "$hwents"
+    check_count "$binary" SV_Frame "$hwents"
+    check_count "$binary" SV_ReadPackets 0
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

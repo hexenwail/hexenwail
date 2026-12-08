@@ -115,6 +115,8 @@ item_weight() {
 		sv-main:hwdrop) echo 76 ;;
 		# not CI-measured yet: ~106 s locally for both passes
 		sv-main:hwconnect) echo 106 ;;
+		# not CI-measured yet: ~99 s locally for both passes
+		sv-main:hwframe) echo 99 ;;
 		world-trace:h2/svwalk) echo 38 ;;
 		world-trace:hw/svwalk) echo 33 ;;
 		world-trace:hw/svphys) echo 26 ;;
