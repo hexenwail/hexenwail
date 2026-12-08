@@ -152,6 +152,10 @@ sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 # NET_CompareAdr, Netchan_Setup, Cvar_SetValueQuick, EDICT_NUM,
 # ED_ClearEdict, strstr and the variadic Netchan_OutOfBandPrint are extern
 # "C" calls resolved by the engine link.  No new feature.
+# Slice H4c, its packet reader and server frame (SV_ReadPackets, SV_Frame):
+# NET_GetPacket, Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime,
+# rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat
+# are extern "C" calls resolved by the engine link.  No new feature.
 sv_main_hw =["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]

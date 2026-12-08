@@ -166,6 +166,21 @@ int NET_IsLocalConnection (void *sock) { (void) sock; return 0; }
 int NET_MaxUnreliableMessage (void *sock) { (void) sock; return 0; }
 const char *NET_QSocketGetAddressString (const void *sock) { (void) sock; return NULL; }
 int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime; return 0; }
+/* H4c (#469): hwsv's SV_Frame calls SV_SendClientMessages, which in this
+ * all-features link resolves to Hexen II's Rust version (slice C), so what
+ * that one reaches has to be stood in for here. hwsv itself links sv_send.c's
+ * C version and never sees these. */
+const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
+struct sizebuf_s *SvMain_ReliableDatagram (void) { return NULL; }
+void SvMain_SetDatagramDropped (int v) { (void) v; }
+unsigned int SvMain_InfoMask (void) { return 0; }
+unsigned int SvMain_InfoMask2 (void) { return 0; }
+int SvMain_MaxDatagramCvar (void) { return 0; }
+double SvMain_Realtime (void) { return 0.0; }
+void SV_SetIdealPitch (void) { }
+int NET_CanSendMessage (void *sock) { (void) sock; return 0; }
+int NET_SendUnreliableMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) msg; return 0; }
+int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) msg; return 0; }
 /* E1 / slice E (#469): SV_ClientInventoryPage and SV_GetLevelname, which
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
@@ -302,6 +317,18 @@ float *SvMainHw_Parms (void) { return NULL; }
 qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; abort (); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; abort (); }
 void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) { (void) adr; (void) format; abort (); }
+/* Slice H4c: &realtime and &sv.time, and what the packet reader and the
+ * frame call outside the crate: hwsv's net_udp_hw_target.c NET_GetPacket,
+ * net_chan_target.c Netchan_Process, sv_user.c SV_ExecuteClientMessage and
+ * sv_main.c Master_Heartbeat (Sys_DoubleTime is stubbed below; SV_Physics,
+ * Cbuf_Execute and SV_SendClientMessages are the crate's in this union of
+ * features, and rand the C library's); none is ever used. */
+double *SvMainHw_RealtimeAddr (void) { return NULL; }
+double *SvMainHw_SvTimeAddr (void) { return NULL; }
+int NET_GetPacket (void) { abort (); }
+qboolean Netchan_Process (netchan_t *chan) { (void) chan; abort (); }
+void SV_ExecuteClientMessage (void *cl) { (void) cl; abort (); }
+void Master_Heartbeat (void) { abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -530,6 +557,9 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_max_serverinfo_string)
 /* slice H4b: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_size)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_whensaid_count)
+/* slice H4c: the last size_t and the last int it added */
+RUST_ACCESSOR(SvMainHwFacts_offsetof_stats_latched_packets)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -966,6 +996,9 @@ int main (void)
 	/* slice H4b */
 	OFF(sv_main_hw_facts_t, netadr_size, SvMainHwFacts, netadr_size);
 	OFF(sv_main_hw_facts_t, whensaid_count, SvMainHwFacts, whensaid_count);
+	/* slice H4c */
+	OFF(sv_main_hw_facts_t, stats_latched_packets, SvMainHwFacts, stats_latched_packets);
+	OFF(sv_main_hw_facts_t, statframes, SvMainHwFacts, statframes);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

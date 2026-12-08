@@ -58,16 +58,12 @@ cvar_t	developer = {"developer", "0", CVAR_NONE};	// show extra messages
  * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.
  * The cvars and the last three were static here; SV_InitLocal registers the
  * cvars, SVC_DirectConnect (sv_main_hw.rs's too since slice H4b) reads the
- * two passwords and SV_Frame calls the three.  SV_DropClient keeps its
- * server.h prototype. */
+ * two passwords and SV_Frame (sv_main_hw.rs's since slice H4c) calls the
+ * three.  SV_DropClient keeps its server.h prototype. */
 extern	cvar_t	timeout;
 extern	cvar_t	zombietime;
 extern	cvar_t	password;
 extern	cvar_t	spectator_password;
-
-void SV_CheckTimeouts (void);
-void SV_GetConsoleCommands (void);
-void SV_CheckVars (void);
 
 cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 
@@ -254,16 +250,13 @@ CONNECTIONLESS COMMANDS
  * SVC_RemoteCommand and SV_ConnectionlessPacket are
  * engine/rust/src/sv_main_hw.rs (#469 slice H3), and so is the
  * rcon_password cvar.  They were static here; SV_ReadPackets calls
- * SV_ConnectionlessPacket, SV_Frame calls SV_CheckLog and SV_InitLocal
- * registers the cvar.  SVC_DirectConnect, which SV_ConnectionlessPacket
- * calls with the arguments it tokenized, is sv_main_hw.rs's too (slice
- * H4b); nothing here calls it.
+ * SV_ConnectionlessPacket, SV_Frame calls SV_CheckLog (both sv_main_hw.rs's
+ * too since slice H4c) and SV_InitLocal registers the cvar.
+ * SVC_DirectConnect, which SV_ConnectionlessPacket calls with the arguments
+ * it tokenized, is sv_main_hw.rs's too (slice H4b); nothing here calls it.
  */
 
 extern	cvar_t	rcon_password;
-
-void SV_CheckLog (void);
-void SV_ConnectionlessPacket (void);
 
 
 /* SVC_DirectConnect is engine/rust/src/sv_main_hw.rs (#469 slice H4b),
@@ -280,7 +273,7 @@ The filter list, the filterban cvar, the addip, removeip, listip and writeip
 commands, SV_SendBan and SV_FilterPacket are engine/rust/src/sv_main_hw.rs
 (#469 slice H2), whose header documents the commands.  They were static
 here; SV_InitLocal registers the commands and the cvar, and SV_ReadPackets
-calls the other two.
+(sv_main_hw.rs's too since slice H4c) calls the other two.
 
 ==============================================================================
 */
@@ -291,127 +284,14 @@ void SV_AddIP_f (void);
 void SV_RemoveIP_f (void);
 void SV_ListIP_f (void);
 void SV_WriteIP_f (void);
-void SV_SendBan (void);
-qboolean SV_FilterPacket (void);
 
 
 //============================================================================
 
-/*
-=================
-SV_ReadPackets
-=================
-*/
-static void SV_ReadPackets (void)
-{
-	int			i;
-	client_t	*cl;
-
-	while (NET_GetPacket ())
-	{
-		if (SV_FilterPacket ())
-		{
-			SV_SendBan ();	// tell them we aren't listening...
-			continue;
-		}
-
-		// check for connectionless packet (0xffffffff) first
-		if (*(int *)net_message.data == -1)
-		{
-			SV_ConnectionlessPacket ();
-			continue;
-		}
-
-		// check for packets from connected clients
-		for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++)
-		{
-			if (cl->state == cs_free)
-				continue;
-			if (!NET_CompareAdr (&net_from, &cl->netchan.remote_address))
-				continue;
-			if (Netchan_Process(&cl->netchan))
-			{	// this is a valid, sequenced packet, so process it
-				svs.stats.packets++;
-				cl->send_message = true;	// reply at end of frame
-				if (cl->state != cs_zombie)
-					SV_ExecuteClientMessage (cl);
-			}
-			break;
-		}
-
-		if (i != MAX_CLIENTS)
-			continue;
-
-		// packet is not from a known client
-		//	Con_Printf ("%s:sequenced packet without connection\n", NET_AdrToString(&net_from));
-	}
-}
-
-
-/* SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars are
- * engine/rust/src/sv_main_hw.rs (#469 slice H4a), declared above. */
-
-
-/*
-==================
-SV_Frame
-
-==================
-*/
-void SV_Frame (float time)
-{
-	static double	start, end;
-
-	start = Sys_DoubleTime ();
-	svs.stats.idle += start - end;
-
-// keep the random time dependent
-	rand ();
-
-// decide the simulation time
-	realtime += time;
-	sv.time += time;
-
-// check timeouts
-	SV_CheckTimeouts ();
-
-// toggle the log buffer if full
-	SV_CheckLog ();
-
-// move autonomous things around if enough time has passed
-	SV_Physics ();
-
-// get packets
-	SV_ReadPackets ();
-
-// check for commands typed to the host
-	SV_GetConsoleCommands ();
-
-// process console commands
-	Cbuf_Execute ();
-
-	SV_CheckVars ();
-
-// send messages back to the clients that had packets read this frame
-	SV_SendClientMessages ();
-
-// send a heartbeat to the master if needed
-	Master_Heartbeat ();
-
-// collect timing statistics
-	end = Sys_DoubleTime ();
-	svs.stats.active += end-start;
-	if (++svs.stats.count == STATFRAMES)
-	{
-		svs.stats.latched_active = svs.stats.active;
-		svs.stats.latched_idle = svs.stats.idle;
-		svs.stats.latched_packets = svs.stats.packets;
-		svs.stats.active = 0;
-		svs.stats.idle = 0;
-		svs.stats.packets = 0;
-		svs.stats.count = 0;
-	}
-}
+/* SV_ReadPackets and SV_Frame are engine/rust/src/sv_main_hw.rs (#469 slice
+ * H4c).  SV_ReadPackets was static here; SV_Frame keeps its server.h
+ * prototype, and sys_unix.c and sys_win.c call it.  It calls
+ * Master_Heartbeat, below. */
 
 
 /* cvar callback functions : */
