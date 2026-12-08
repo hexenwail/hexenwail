@@ -193,6 +193,9 @@ for bin in hexenwail h2ded hwsv; do
 	done
 	echo "  $bin: ${symbols[*]} ${sv_move_symbols[*]} ${sv_phys_symbols[*]} defined exactly once"
 done
+# The -q tests below read nm's output from a variable, never through a pipe:
+# grep -q exits at the match, nm dies of SIGPIPE, and pipefail turns the
+# pipeline false, so a definition went unseen.
 # Every world.c object the build made -- the client's and h2ded's hexen2 one,
 # hwsv's hexenworld one -- must only reference the two symbols now.
 objects=$(find "$engine_build" -name 'world.c.o' -o -name 'world.c.obj' | sort)
@@ -202,8 +205,9 @@ if [ "$nobj" -lt 3 ]; then
 	exit 1
 fi
 while IFS= read -r obj; do
+	syms=$(nm "$obj")
 	for sym in "${symbols[@]}" WackyBugFixer SV_HullForBox SV_CreateAreaNode SV_TouchLinks SV_FindTouchedLeafs SV_ClipMoveToEntity SV_ClipToLinks SV_MoveBounds; do
-		if nm "$obj" | grep -qE " [Tt] $sym\$"; then
+		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
 			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
 			exit 1
 		fi
@@ -218,14 +222,15 @@ if [ "$nobj" -lt 3 ]; then
 	exit 1
 fi
 while IFS= read -r obj; do
+	syms=$(nm "$obj")
 	for sym in "${sv_move_symbols[@]}" SV_StepDirection SV_NewChaseDir SV_CloseEnough SV_FixCheckBottom set_move_trace; do
-		if nm "$obj" | grep -qE " [Tt] $sym\$"; then
+		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
 			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
 			exit 1
 		fi
 	done
 	for sym in SV_DebugMoveStep_Log SV_DebugMoveStep_DumpMovers SV_DebugMoveStep_Call; do
-		nm "$obj" | grep -qE " T $sym\$" || {
+		grep -qE " T $sym\$" <<<"$syms" || {
 			echo "FAIL: ${obj#"$engine_build"/} does not export $sym, which sv_move.rs calls" >&2
 			exit 1
 		}
@@ -240,8 +245,9 @@ if [ "$nobj" -lt 3 ]; then
 	exit 1
 fi
 while IFS= read -r obj; do
+	syms=$(nm "$obj")
 	for sym in "${sv_phys_symbols[@]}" SV_FlyExtras SV_Push SV_CheckStuck SV_CheckWater SV_WallFriction SV_TryUnstick SV_WalkMove SV_ProgStartFrame SV_RunEntity SV_RunNewmis; do
-		if nm "$obj" | grep -qE " [Tt] $sym\$"; then
+		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
 			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
 			exit 1
 		fi
