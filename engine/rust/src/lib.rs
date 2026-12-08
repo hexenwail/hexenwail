@@ -170,7 +170,9 @@ pub mod sv_ents_hw;
 // Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo
 // functions, SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo; slice
 // H2, its packet filtering, the addip, removeip, listip and writeip commands,
-// SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar (hwsv
+// SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar; slice
+// H3, its connectionless packet handlers, SV_ConnectionlessPacket and the
+// replies it dispatches to, SV_CheckLog and the rcon_password cvar (hwsv
 // only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;

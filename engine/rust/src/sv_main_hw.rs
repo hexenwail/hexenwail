@@ -5,7 +5,9 @@
 // (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo), #469 slice H1;
 // and its packet filtering (the addip, removeip, listip and writeip
 // commands, SV_SendBan, SV_FilterPacket, the filter list and the filterban
-// cvar), slice H2.  Of #455.
+// cvar), slice H2; and its connectionless packet handlers
+// (SV_ConnectionlessPacket and the ping, status, log and rcon replies it
+// dispatches to, SV_CheckLog and the rcon_password cvar), slice H3.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -220,12 +222,127 @@
 //     with nothing written anywhere.  The harness holds every group of up
 //     to 127 digits byte for byte to the C, and a longer one to what the C
 //     gives for the same group's low byte written short.
+//
+// SLICE H3: CONNECTIONLESS PACKETS
+//
+// A packet whose first four bytes are 0xff is not a game channel's.
+// SV_ReadPackets hands it to SV_ConnectionlessPacket, which reads its first
+// line, tokenizes it and answers by the first token: "ping", or A2A_PING
+// alone, gets an A2A_ACK byte back (SVC_Ping); A2A_ACK alone is printed; a
+// first token starting with A2S_ECHO gets the whole packet sent back;
+// "status" gets the serverinfo and a line for each connected or spawned
+// player who is not a spectator (SVC_Status); "log" gets the last fraglog
+// buffer, or an A2A_NACK when the sender names that sequence already or no
+// fraglog file is open (SVC_Log); "connect" goes to SVC_DirectConnect, which
+// stays C; "rcon" runs the rest of the line as a console command when the
+// second token is rcon_password (Rcon_Validate, SVC_RemoteCommand); anything
+// else is printed as a bad packet.  The status, log refusal and rcon replies
+// go back through the server's packet redirect.  SV_CheckLog, called each
+// frame, swaps the two fraglog buffers.  The C originals moved verbatim into
+// engine/rust/sv_main_hw/tests/sv_main_hw_h3.c.
+//
+// INTERFACE (H3)
+//
+// The seven were static in sv_main.c.  SV_ConnectionlessPacket (called by
+// SV_ReadPackets) and SV_CheckLog (by SV_Frame) are exported under their C
+// names, and sv_main.c declares them itself; the other five are private
+// here.  rcon_password is an exported cvar_t, as the C's was, which
+// SV_InitLocal registers.  SVC_DirectConnect stays in sv_main.c, no longer
+// static, and reads the tokens SV_ConnectionlessPacket made.  net_message,
+// svs (through the facts' offsets) and sv_fraglogfile come through
+// engine/rust/sv_main_hw_target.c.  msg_io.rs's readers, info_str.rs's
+// Info_ValueForKey, SV_CalcPing above and strlcat.rs's q_strlcat are this
+// crate's; Cmd_TokenizeString, Cmd_Argc, Cmd_Argv, Cmd_ExecuteString,
+// SV_BeginRedirect, SV_EndRedirect, NET_AdrToString, NET_SendPacket and
+// SVC_DirectConnect are extern "C" calls to whatever the link provides
+// (cmd.rs, sv_send.c, net_udp_hw_target.c, sv_main.c), and the variadic
+// CON_Printf and q_snprintf stay C, called as the C calls them.
+//
+// None of the seven depends on the tokenizer or the redirect in a way the
+// differential harness cannot see: each reads the tokens only through
+// Cmd_Argc and Cmd_Argv and touches the redirect only through
+// SV_BeginRedirect and SV_EndRedirect, so the harness gives both sides the
+// same recording stubs (a copy of the engine's tokenizer, a redirect flag
+// that tags every console line) and compares the calls in order.  What it
+// cannot test is those callees themselves, which are not moved.
+//
+// C SEMANTICS KEPT (H3)
+//
+//   * The first token's bytes are read as the C's signed char.  A2A_PING
+//     and A2A_ACK match only as the whole token or followed by a newline,
+//     which the engine's tokenizer never leaves in a token (the line ends at
+//     the first newline) but which the C tests and so does the port;
+//     A2S_ECHO matches any token starting with it ("getinfo" is an echo),
+//     and the echo is net_message's own buffer, cursize bytes of it, the
+//     header included.  "ping" is tested before A2A_ACK and the echo; the
+//     words are compared case-sensitively with strcmp.
+//   * SVC_Status tokenizes "status" again before it prints (the C does,
+//     clobbering the packet's tokens; nothing reads them after), and opens
+//     the RD_PACKET redirect.  A player's line reads topcolor and
+//     bottomcolor (atoi) before SV_CalcPing and skin last, and its minutes
+//     are `(int)(realtime - connection_started)/60': the conversion first
+//     (cvt_c_f64: NaN or past the int range is INT_MIN, and INT_MIN/60 is
+//     -35791394), then the int division.
+//   * SVC_Log takes a sequence only from exactly two tokens; any other count
+//     is -1.  It NACKs when that equals logsequence-1 (wrapping, so INT_MIN's
+//     predecessor is INT_MAX) or when sv_fraglogfile is NULL; otherwise it
+//     prints "sending log" as a developer line and sends "stdlog %i\n" and
+//     log_buf[(logsequence-1)&1], cut to MAX_DATAGRAM+64-1 bytes by
+//     q_snprintf and q_strlcat, with its NUL.  q_strlcat reads the buffer to
+//     its first NUL: log_buf[0] with none runs on into log_buf[1], as in the
+//     C.  In the engine only PF_logfrag (h2shared/pr_cmds.c) writes them,
+//     with SZ_Print, which keeps the text NUL-terminated inside the buffer,
+//     so the read stops there; the harness feeds the unterminated buffer
+//     anyway.
+//   * SV_CheckLog swaps when the current buffer's cursize is above 4096 or
+//     when `realtime - logtime > 600' (double; false for NaN) and cursize is
+//     not 0: logtime takes realtime, logsequence goes up by one (wrapping at
+//     INT_MAX, undefined in the C and wrapping as GCC compiles it), the new
+//     buffer's cursize becomes 0, and the sequence is printed.  The buffers
+//     are MAX_DATAGRAM (1400) bytes, so above 4096 cannot happen in the
+//     engine; the harness feeds it anyway.
+//   * Rcon_Validate refuses when rcon_password is empty, without reading
+//     Cmd_Argv(1), and otherwise compares the whole of Cmd_Argv(1) with
+//     strcmp, as the C does (which is not constant-time).  Both rcon replies
+//     print the sender and `net_message.data + 4' with %s to the console
+//     before the redirect opens; the command is tokens 2 on, each followed
+//     by a space, q_strlcat'd into 1024 bytes (so cut at 1023), run as
+//     src_command, all of the console's commands open to it, inside the
+//     redirect, which SV_EndRedirect closes on both paths.
+//   * `net_message.data + 4' is not always a terminated string, here or in
+//     the C.  The engine's message buffer (net_udp_hw.rs, MAX_UDP_PACKET
+//     bytes) is never NUL-terminated after a packet: the %s prints the
+//     packet past its first line and past its end, through whatever bytes
+//     earlier, longer packets left, to the first 0.  The buffer starts
+//     zeroed, so a 0 is there unless some packet filled all of it with
+//     non-zero bytes; an uncompressed packet reaches at most MAX_UDP_PACKET
+//     - 2 bytes, but a Huffman-coded one may decode to all MAX_UDP_PACKET,
+//     and after such a packet the print reads past the end of the buffer
+//     (undefined, in the C and here).  The port passes the same pointer to
+//     the same CON_Printf, so the two print the same bytes; the harness
+//     ends its buffer with a NUL no packet reaches and feeds stale tails up
+//     to it.  The line goes to the server's console and log, not to the
+//     sender, and it holds the rcon password as typed.
+//   * SVC_Ping's reply byte and SVC_Log's buffer are on the stack, as in
+//     the C; NET_SendPacket only reads them.
+//   * The engine compiles the C with -O2 -ffast-math; this port follows the
+//     source in IEEE arithmetic.  The two could part only at SV_CheckLog's
+//     comparison and SVC_Status's conversion of a NaN, an infinity or a
+//     difference past the int range; run_h3_harness.sh counts the cases
+//     where the engine's build differs from the IEEE one (0 of 200,000,
+//     21,559 of them with such times) and fails on any with every time
+//     finite and in range.
+//
+// DEPARTURES FROM THE C (H3): none.
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
 use crate::info_str::{Info_RemovePrefixedKeys, Info_SetValueForKey, Info_ValueForKey};
-use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString};
+use crate::msg_io::{
+    MSG_BeginReading, MSG_ReadLong, MSG_ReadStringLine, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong,
+    MSG_WriteShort, MSG_WriteString,
+};
 use crate::sizebuf::SizeBufC;
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
@@ -255,6 +372,14 @@ pub struct SvMainHwFacts {
     pub v_health: usize,
     pub v_next_playerclass: usize,
     pub netadr_ip: usize,
+    pub client_spectator: usize,
+    pub svs_info: usize,
+    pub svs_logsequence: usize,
+    pub svs_logtime: usize,
+    pub svs_log: usize,
+    pub svs_log_buf: usize,
+    pub sizebuf_size: usize,
+    pub log_buf_size: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -274,6 +399,15 @@ pub struct SvMainHwFacts {
     pub print_normal: c_int,
     pub fs_userdir: c_int,
     pub a2c_print: c_int,
+    pub cs_connected: c_int,
+    pub print_devel: c_int,
+    pub rd_packet: c_int,
+    pub src_command: c_int,
+    pub a2a_ping: c_int,
+    pub a2a_ack: c_int,
+    pub a2a_nack: c_int,
+    pub a2s_echo: c_int,
+    pub max_datagram: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -291,6 +425,8 @@ accessor!(SvMainHwFacts_offsetof_cs_spawned, core::mem::offset_of!(SvMainHwFacts
 accessor!(SvMainHwFacts_offsetof_msg_updateuserinfo, core::mem::offset_of!(SvMainHwFacts, msg_updateuserinfo));
 accessor!(SvMainHwFacts_offsetof_netadr_ip, core::mem::offset_of!(SvMainHwFacts, netadr_ip));
 accessor!(SvMainHwFacts_offsetof_a2c_print, core::mem::offset_of!(SvMainHwFacts, a2c_print));
+accessor!(SvMainHwFacts_offsetof_log_buf_size, core::mem::offset_of!(SvMainHwFacts, log_buf_size));
+accessor!(SvMainHwFacts_offsetof_max_datagram, core::mem::offset_of!(SvMainHwFacts, max_datagram));
 
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
@@ -322,6 +458,19 @@ extern "C" {
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;
     fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
+
+    // H3
+    fn SvMainHw_NetMessage() -> *mut SizeBufC;
+    fn SvMainHw_Svs() -> *mut u8;
+    fn SvMainHw_FragLogFile() -> *mut CFile;
+    fn Cmd_TokenizeString(text: *const c_char);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_ExecuteString(text: *const c_char, src: c_int);
+    fn SV_BeginRedirect(rd: c_int);
+    fn SV_EndRedirect();
+    fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
+    fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
+    fn SVC_DirectConnect();
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -838,6 +987,261 @@ pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
     }
 
     (ban == 0) as c_int
+}
+
+// --- slice H3: connectionless packets ----------------------------------------
+
+/// `cvar_t rcon_password = {"rcon_password", "", CVAR_NONE}`, static in the
+/// C; exported because SV_InitLocal, still C, registers it.
+#[no_mangle]
+pub static mut rcon_password: CvarC = CvarC {
+    name: c"rcon_password".as_ptr(),
+    string: c"".as_ptr() as *mut c_char,
+    flags: 0,
+    value: 0.0,
+    integer: 0,
+    callback: None,
+    next: core::ptr::null_mut(),
+    default_string: core::ptr::null_mut(),
+};
+
+/// sv_main.c's LOG_HIGHWATER and LOG_FLUSH (`10*60', seconds), which no
+/// header carries.
+const LOG_HIGHWATER: c_int = 4096;
+const LOG_FLUSH: c_int = 10 * 60;
+
+/// The largest `MAX_DATAGRAM+64' SVC_Log's buffer has room for; HexenWorld's
+/// is 1464, which the harness checks.
+const LOG_DATA: usize = 4096;
+
+/// SVC_RemoteCommand's `char remaining[1024]'.
+const REMAINING: usize = 1024;
+
+#[inline(always)]
+unsafe fn net_from() -> *const NetAdrC {
+    SvMainHw_NetFrom().cast::<NetAdrC>()
+}
+
+#[inline(always)]
+unsafe fn logsequence() -> *mut c_int {
+    SvMainHw_Svs().add(f().svs_logsequence).cast::<c_int>()
+}
+
+#[inline(always)]
+unsafe fn logtime() -> *mut f64 {
+    SvMainHw_Svs().add(f().svs_logtime).cast::<f64>()
+}
+
+/// `&svs.log[n & 1]'.
+#[inline(always)]
+unsafe fn log_sizebuf(n: c_int) -> *mut SizeBufC {
+    let h = f();
+    SvMainHw_Svs().add(h.svs_log + (n & 1) as usize * h.sizebuf_size).cast::<SizeBufC>()
+}
+
+/// `svs.log_buf[n & 1]'.
+#[inline(always)]
+unsafe fn log_buf(n: c_int) -> *const c_char {
+    let h = f();
+    SvMainHw_Svs().add(h.svs_log_buf + (n & 1) as usize * h.log_buf_size).cast::<c_char>()
+}
+
+/// `c[0] == ch && (c[1] == 0 || c[1] == '\n')', c[0] read as the C's char
+/// and c[1] only when c[0] matched.
+#[inline(always)]
+unsafe fn one_char_token(c: *const c_char, ch: c_int) -> bool {
+    *c as c_int == ch && (*c.add(1) == 0 || *c.add(1) == b'\n' as c_char)
+}
+
+/// SVC_Status: responds with all the info that qplug or qspy can see.  This
+/// message can be up to around 5k with worst case string lengths.
+unsafe fn svc_status() {
+    let h = f();
+
+    Cmd_TokenizeString(c"status".as_ptr());
+    SV_BeginRedirect(h.rd_packet);
+    CON_Printf(print_normal(), c"%s\n".as_ptr(), SvMainHw_Svs().add(h.svs_info));
+    let clients = SvMainHw_Clients();
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let cl = clients.add(i as usize * h.client_size);
+        let state = int_at(cl, h.client_state);
+        if (state == h.cs_connected || state == h.cs_spawned) && int_at(cl, h.client_spectator) == 0 {
+            let userinfo = cl.add(h.client_userinfo).cast::<c_char>();
+            let top = atoi(Info_ValueForKey(userinfo, c"topcolor".as_ptr()));
+            let bottom = atoi(Info_ValueForKey(userinfo, c"bottomcolor".as_ptr()));
+            let ping = SV_CalcPing(cl);
+            // `(int)(realtime - cl->connection_started)/60': the cast binds
+            // first, so the division is the int's, truncating
+            let since = SvMainHw_Realtime() - *cl.add(h.client_connection_started).cast::<f64>();
+            CON_Printf(
+                print_normal(),
+                c"%i %i %i %i \"%s\" \"%s\" %i %i\n".as_ptr(),
+                int_at(cl, h.client_userid),
+                int_at(cl, h.client_old_frags),
+                cvt_c_f64(since) / 60,
+                ping,
+                cl.add(h.client_name).cast::<c_char>(),
+                Info_ValueForKey(userinfo, c"skin".as_ptr()),
+                top,
+                bottom,
+            );
+        }
+        i += 1;
+    }
+    SV_EndRedirect();
+}
+
+/// SV_CheckLog: swaps the fraglog buffers when the current one is almost
+/// full, or ten minutes have passed and something is still sitting there.
+#[no_mangle]
+pub unsafe extern "C" fn SV_CheckLog() {
+    let seq = logsequence();
+    let mut sz = log_sizebuf(*seq);
+
+    // bump sequence if allmost full, or ten minutes have passed and
+    // there is something still sitting there
+    if (*sz).cursize > LOG_HIGHWATER || (SvMainHw_Realtime() - *logtime() > LOG_FLUSH as f64 && (*sz).cursize != 0) {
+        // swap buffers and bump sequence
+        *logtime() = SvMainHw_Realtime();
+        *seq = (*seq).wrapping_add(1);
+        sz = log_sizebuf(*seq);
+        (*sz).cursize = 0;
+        CON_Printf(print_normal(), c"beginning fraglog sequence %i\n".as_ptr(), *seq);
+    }
+}
+
+/// SVC_Log: responds with all the logged frags for ranking programs.  If a
+/// sequence number is passed as a parameter and it is the same as the
+/// current sequence, an A2A_NACK is returned instead of the data.
+unsafe fn svc_log() {
+    let h = f();
+    let mut data = [0 as c_char; LOG_DATA];
+    let size = (h.max_datagram as usize + 64).min(LOG_DATA);
+
+    let seq = if Cmd_Argc() == 2 { atoi(Cmd_Argv(1)) } else { -1 };
+
+    if seq == (*logsequence()).wrapping_sub(1) || SvMainHw_FragLogFile().is_null() {
+        // they already have this data, or we aren't logging frags
+        data[0] = h.a2a_nack as c_char;
+        NET_SendPacket(1, data.as_mut_ptr().cast(), net_from());
+        return;
+    }
+
+    CON_Printf(
+        h.print_devel as c_uint,
+        c"sending log %i to %s\n".as_ptr(),
+        (*logsequence()).wrapping_sub(1),
+        NET_AdrToString(net_from()),
+    );
+
+    q_snprintf(data.as_mut_ptr(), size, c"stdlog %i\n".as_ptr(), (*logsequence()).wrapping_sub(1));
+    q_strlcat(data.as_mut_ptr(), log_buf((*logsequence()).wrapping_sub(1)), size);
+
+    NET_SendPacket((strlen(data.as_ptr()) + 1) as c_int, data.as_mut_ptr().cast(), net_from());
+}
+
+/// SVC_Ping: just responds with an acknowledgement.
+unsafe fn svc_ping() {
+    let mut data = f().a2a_ack as c_char;
+
+    NET_SendPacket(1, (&raw mut data).cast(), net_from());
+}
+
+/// Rcon_Validate: 1 when rcon_password is set and Cmd_Argv(1) is it.
+unsafe fn rcon_validate() -> c_int {
+    let password = (*(&raw const rcon_password)).string;
+
+    if *password == 0 {
+        return 0;
+    }
+
+    if strcmp(Cmd_Argv(1), password) != 0 {
+        return 0;
+    }
+
+    1
+}
+
+/// SVC_RemoteCommand: a client issued an rcon command.  Shift down the
+/// remaining args, redirect all printfs.
+unsafe fn svc_remote_command() {
+    let h = f();
+    let message = SvMainHw_NetMessage();
+
+    if rcon_validate() == 0 {
+        CON_Printf(
+            print_normal(),
+            c"Bad rcon from %s:\n%s\n".as_ptr(),
+            NET_AdrToString(net_from()),
+            (*message).data.add(4),
+        );
+        SV_BeginRedirect(h.rd_packet);
+        CON_Printf(print_normal(), c"Bad rcon_password.\n".as_ptr());
+    } else {
+        CON_Printf(
+            print_normal(),
+            c"Rcon from %s:\n%s\n".as_ptr(),
+            NET_AdrToString(net_from()),
+            (*message).data.add(4),
+        );
+        SV_BeginRedirect(h.rd_packet);
+        let mut remaining = [0 as c_char; REMAINING];
+
+        let mut i: c_int = 2;
+        while i < Cmd_Argc() {
+            q_strlcat(remaining.as_mut_ptr(), Cmd_Argv(i), REMAINING);
+            q_strlcat(remaining.as_mut_ptr(), c" ".as_ptr(), REMAINING);
+            i += 1;
+        }
+
+        Cmd_ExecuteString(remaining.as_ptr(), h.src_command);
+    }
+
+    SV_EndRedirect();
+}
+
+/// SV_ConnectionlessPacket: a connectionless packet has four leading 0xff
+/// characters to distinguish it from a game channel.  Clients that are in
+/// the game can still send connectionless packets.
+#[no_mangle]
+pub unsafe extern "C" fn SV_ConnectionlessPacket() {
+    let h = f();
+
+    MSG_BeginReading();
+    MSG_ReadLong(); // skip the -1 marker
+
+    let s = MSG_ReadStringLine();
+
+    Cmd_TokenizeString(s);
+
+    let c = Cmd_Argv(0);
+
+    if strcmp(c, c"ping".as_ptr()) == 0 || one_char_token(c, h.a2a_ping) {
+        svc_ping();
+        return;
+    }
+    if one_char_token(c, h.a2a_ack) {
+        CON_Printf(print_normal(), c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
+    } else if *c as c_int == h.a2s_echo {
+        let message = SvMainHw_NetMessage();
+        NET_SendPacket((*message).cursize, (*message).data.cast(), net_from());
+    } else if strcmp(c, c"status".as_ptr()) == 0 {
+        svc_status();
+    } else if strcmp(c, c"log".as_ptr()) == 0 {
+        svc_log();
+    } else if strcmp(c, c"connect".as_ptr()) == 0 {
+        SVC_DirectConnect();
+    } else if strcmp(c, c"rcon".as_ptr()) == 0 {
+        svc_remote_command();
+    } else {
+        CON_Printf(
+            print_normal(),
+            c"bad connectionless packet from %s:\n%s\n".as_ptr(),
+            NET_AdrToString(net_from()),
+            s,
+        );
+    }
 }
 
 // --- test hooks for the differential harness ---------------------------------

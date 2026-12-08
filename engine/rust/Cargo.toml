@@ -134,8 +134,13 @@ sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 # Info_* and msg_io's writers as the C did.  H2's callees (Cmd_Argv,
 # FS_MakePath, NET_SendPacket, CON_Printf, Sys_fopen) are extern "C" calls
 # resolved by the engine link, so its harness can record each one; the
-# filterban cvar_t layout is cvar.rs's, which info_str brings in.
-sv_main_hw = ["info_str", "msg_io", "sizebuf", "strlcpy"]
+# filterban cvar_t layout is cvar.rs's, which info_str brings in.  Slice H3,
+# its connectionless packet handlers (SV_ConnectionlessPacket and the
+# ping, status, log and rcon replies it dispatches to, SV_CheckLog and the
+# rcon_password cvar): msg_io's readers and strlcat's q_strlcat, as the C
+# called them; the tokenizer, the redirect, SVC_DirectConnect and the
+# variadic printers stay extern "C" calls resolved by the engine link.
+sv_main_hw = ["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]
 # Unwinding across an FFI boundary is undefined behaviour. Fatal paths go
