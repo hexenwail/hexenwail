@@ -74,6 +74,9 @@ mutants=(
 	# the id, the qport and the userinfo copy
 	'KILL|the id not counted|s/\Q*userid = (*userid).wrapping_add(1);\E/*userid = *userid;/'
 	'KILL|the id before the count|s/\Q*temp.add(h.client_userid).cast::<c_int>() = *userid;\E/*temp.add(h.client_userid).cast::<c_int>() = (*userid).wrapping_sub(1);/'
+	# the temp's guard, killed by the harness's directed check before the cases
+	'KILL|the temp unguarded|s/\Q    if client_size > CLIENT_TEMP {\E\n.*?\n    }\n//s'
+	'KILL|the temp guard a byte short|s/\Qif client_size > CLIENT_TEMP {\E/if client_size >= CLIENT_TEMP {/'
 	'KILL|temp not cleared|s/\Q    core::ptr::write_bytes(temp, 0, h.client_size);\E\n//'
 	'KILL|temp cleared up to the userinfo only|s/\Qcore::ptr::write_bytes(temp, 0, h.client_size);\E/core::ptr::write_bytes(temp, 0, h.client_userinfo);/'
 	'KILL|portals from the userinfo token|s/\Q*temp.add(h.client_portals).cast::<c_int>() = atoi(Cmd_Argv(1));\E/*temp.add(h.client_portals).cast::<c_int>() = atoi(Cmd_Argv(2));/'

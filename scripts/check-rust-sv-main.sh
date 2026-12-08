@@ -156,6 +156,10 @@ hwfilter_symbols=(SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f SV_SendBan S
 # apart.
 hwconnless_symbols=(SV_ConnectionlessPacket SV_CheckLog)
 hwconnless_private=(SVC_Ping SVC_Status SVC_Log Rcon_Validate SVC_RemoteCommand)
+# Their Rust spellings, item for item: private, they are mangled; exported by
+# mistake (#[no_mangle]), they would show under exactly these names, which
+# the C spellings alone never catch.
+hwconnless_private_rs=(svc_ping svc_status svc_log rcon_validate svc_remote_command)
 # Slice H4a: HexenWorld's alone, static in its sv_main.c before and exported
 # now for SV_Frame.  SV_DropClient is checked apart: Hexen II's host.c has a
 # function of that name too, so every binary defines one.  The four cvars
@@ -170,6 +174,7 @@ hwdrop_cvars=(timeout zombietime password spectator_password)
 # sv_main_hw.rs.
 hwframe_symbols=(SV_Frame)
 hwframe_private=(SV_ReadPackets)
+hwframe_private_rs=(sv_read_packets)
 
 for port in "${parts[@]}"; do
 	tests=sv_main; variant=h2
@@ -347,8 +352,12 @@ for bin in hexenwail h2ded hwsv; do
 		echo "FAIL: $bin: rcon_password has $n definitions, expected $want" >&2
 		exit 1
 	fi
-	for sym in "${hwconnless_private[@]}" "${hwframe_private[@]}"; do
-		if nm "$path" | grep -qE " [Tt] $sym\$"; then
+	for sym in "${hwconnless_private[@]}" "${hwframe_private[@]}" \
+		"${hwconnless_private_rs[@]}" "${hwframe_private_rs[@]}"; do
+		# grep -c, not -q: -q exits at the match, nm dies of SIGPIPE, and
+		# pipefail turns the pipeline false, so a definition went unseen.
+		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		if [ "$n" -ne 0 ]; then
 			echo "FAIL: $bin defines $sym, which is private to sv_main_hw.rs" >&2
 			exit 1
 		fi

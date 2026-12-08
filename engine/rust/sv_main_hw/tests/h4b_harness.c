@@ -58,6 +58,12 @@
  * edicts and, in one case in 31, all of svs.  Every slot is filled with
  * 0xa5 outside the fields the seed sets, so a byte the C clears and a port
  * did not shows.
+ *
+ * Rust alone, before the cases: the guard on the Rust's stand-in for
+ * `client_t temp', which no real client_t reaches, is called through
+ * SvMainHw_TestClientTemp with sizeof (client_t), the buffer's size, one
+ * byte more and SIZE_MAX, and must return the buffer for the first two and
+ * stop in SV_Error for the others.
  */
 
 #include "quakedef.h"
@@ -81,6 +87,7 @@ void SVC_DirectConnect (void);
 extern cvar_t	password, spectator_password;
 size_t SvMainHw_TestClientTempSize (void);
 size_t SvMainHw_TestNetAdrSize (void);
+void *SvMainHw_TestClientTemp (size_t client_size);
 
 /* the engine's storage the calls read, and what sv_main_hw_target.c reads
  * for the earlier slices */
@@ -647,10 +654,42 @@ FUNC_NORETURN void Sys_Error (const char *error, ...)
 	longjmp (fatal_jmp, 1);
 }
 
+/* armed only for the client_temp guard check (temp_guard_stops) */
+static jmp_buf	sv_error_jmp;
+static int	sv_error_armed;
+static char	sv_error_msg[160];
+
 FUNC_NORETURN void SV_Error (const char *error, ...)
 {
-	fprintf (stderr, "harness bug: SV_Error (%s)\n", error);
-	abort ();
+	va_list	ap;
+
+	if (!sv_error_armed)
+	{
+		fprintf (stderr, "harness bug: SV_Error (%s)\n", error);
+		abort ();
+	}
+	va_start (ap, error);
+	vsnprintf (sv_error_msg, sizeof (sv_error_msg), error, ap);
+	va_end (ap);
+	longjmp (sv_error_jmp, 1);
+}
+
+/* 1 if the Rust's client_temp stops in SV_Error for a client_t of size
+ * bytes, 0 if it returns its buffer, -1 if it returns anything else */
+static int temp_guard_stops (size_t size)
+{
+	void *volatile	buf = NULL;
+
+	sv_error_msg[0] = 0;
+	sv_error_armed = 1;
+	if (setjmp (sv_error_jmp))
+	{
+		sv_error_armed = 0;
+		return 1;
+	}
+	buf = SvMainHw_TestClientTemp (size);
+	sv_error_armed = 0;
+	return buf == SvMainHw_TestClientTemp (sizeof (client_t)) ? 0 : -1;
 }
 
 /* sizebuf.rs's SZ_Init allocates when given no buffer; both calls give one */
@@ -1311,6 +1350,36 @@ int main (int argc, char **argv)
 	}
 	printf ("layouts: client_t (%zu bytes, the Rust's temp holds %zu), netadr_t, the facts table and the constants agree\n",
 		sizeof (client_t), SvMainHw_TestClientTempSize ());
+
+	/* the guard on the temp: MISMATCH, so h4b_mutants.sh counts a kill */
+	{
+		static const char	*const what[4] = { "sizeof (client_t)", "the buffer's size", "one byte more", "SIZE_MAX" };
+		const size_t	sizes[4] = { sizeof (client_t), SvMainHw_TestClientTempSize (),
+					     SvMainHw_TestClientTempSize () + 1, SIZE_MAX };
+		const int	want[4] = { 0, 0, 1, 1 };
+		int		got;
+
+		for (j = 0; j < 4; j++)
+		{
+			got = temp_guard_stops (sizes[j]);
+			if (got != want[j])
+			{
+				printf ("MISMATCH directed: client_temp (%s, %zu) %s, expected it to %s\n", what[j], sizes[j],
+					got == 1 ? "stopped in SV_Error" : got == 0 ? "returned the buffer" : "returned another pointer",
+					want[j] ? "stop in SV_Error" : "return the buffer");
+				printf ("sv_main_hw differential harness (h4b): FAIL (the client_temp guard)\n");
+				return 1;
+			}
+			if (got == 1 && !strstr (sv_error_msg, "client_t is"))
+			{
+				printf ("MISMATCH directed: client_temp (%s) stopped with \"%s\"\n", what[j], sv_error_msg);
+				printf ("sv_main_hw differential harness (h4b): FAIL (the client_temp guard)\n");
+				return 1;
+			}
+		}
+		printf ("client_temp guard: returns the buffer for %zu and %zu bytes, stops in SV_Error for %zu and SIZE_MAX (\"%s\")\n",
+			sizes[0], sizes[1], sizes[2], sv_error_msg);
+	}
 
 	/* documentation addresses (RFC 5737), two sharing an ip */
 	for (j = 0; j < NADR; j++)
