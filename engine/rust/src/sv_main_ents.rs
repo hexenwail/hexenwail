@@ -23,7 +23,7 @@
 // sv_main_ents_h2.c.
 //
 // Hexen II only, like sv_main_sound.rs.  HexenWorld's entity updates are
-// its sv_ents.c, #469's slice G.
+// its sv_ents.c, now sv_ents_hw.rs, #469's slice G.
 //
 // LAYOUTS
 //

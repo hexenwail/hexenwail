@@ -88,6 +88,9 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Rust file (relative to the repo root) -> the C file it was translated from.
+# Where the whole C file has left the tree, the verbatim fixture that keeps
+# its notice block stands in: hexenworld/server/sv_ents.c is the four
+# sv_ents_hw_g*.c fixtures now, and sv_ents_hw_g4.c, the last, is listed.
 derived_map() {
 	cat <<-'EOF'
 	engine/rust/src/cmd.rs                engine/h2shared/cmd.c
@@ -116,6 +119,8 @@ derived_map() {
 	engine/rust/src/sv_main_inv.rs        engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_spawn.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_init.rs       engine/hexen2/sv_main.c
+	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
+	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
@@ -318,17 +323,19 @@ check_tree() {
 		hlines=$(printf '%s\n' "$header" | flat_lines)
 		hflat=$(printf '%s\n' "$header" | flat)
 
+		# (here-strings, not printf | grep -q: sv_main_hw.rs's header is long
+		# enough that an early grep exit SIGPIPEs the printf under pipefail,
+		# which read as a missing line.)
 		# 1. every upstream holder, each as a whole header line
 		while IFS= read -r line; do
-			if ! printf '%s\n' "$hlines" | grep -Fxq -- "$line"; then
+			if ! grep -Fxq -- "$line" <<<"$hlines"; then
 				echo "FAIL: $rs header lacks the line \"$line\" (from $c)"
 				bad=1
 			fi
 		done <<<"$holders"
 
 		# 2. the port's own line
-		if ! printf '%s\n' "$hlines" |
-				grep -Eq '^Copyright \(C\) [0-9]{4}(-[0-9]{4})? Hexenwail contributors\.$'; then
+		if ! grep -Eq '^Copyright \(C\) [0-9]{4}(-[0-9]{4})? Hexenwail contributors\.$' <<<"$hlines"; then
 			echo "FAIL: $rs header lacks \"Copyright (C) <year> Hexenwail contributors.\""
 			bad=1
 		fi

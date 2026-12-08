@@ -401,6 +401,8 @@ void SV_Frame (float time);
 void SV_FinalMessage (const char *message);
 void SV_DropClient (client_t *drop);
 
+/* engine/rust/src/sv_main_hw.rs (#469 slice H1), as is SV_ExtractFromUserinfo
+ * below */
 int SV_CalcPing (client_t *cl);
 void SV_FullClientUpdate (client_t *client, sizebuf_t *buf);
 
@@ -421,7 +423,7 @@ void SV_ExecuteUserCommand (const char *s);
 void SV_InitOperatorCommands (void);
 
 void SV_SendServerinfo (client_t *client);
-void SV_ExtractFromUserinfo (client_t *cl);
+void SV_ExtractFromUserinfo (client_t *cl);	/* sv_main_hw.rs */
 
 
 void Master_Heartbeat (void);
@@ -496,11 +498,28 @@ void SV_EndRedirect (void);
 //void SV_Status_f (void);
 
 //
-// sv_ents.c
+// sv_ents.c, now engine/rust/src/sv_ents_hw.rs (#469 slice G)
 //
 void SV_ResolveAlphaField (void);
+/* slice G4, called by sv_send.c */
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg);
+/* slice G3, called by sv_send.c */
 void SV_WriteInventory (client_t *host_cl, edict_t *ent, sizebuf_t *msg);
+/* slice G1: sv_ents.c's fat PVS and its packed missile and raven updates,
+ * which SV_WriteEntitiesToClient calls in the Rust; exported for the
+ * differential harnesses under engine/rust/sv_ents_hw/tests.
+ * SV_ClearPackedEntities empties the three lists, which SV_WriteEntitiesToClient
+ * did through the counters when they were sv_ents.c's statics. */
+byte *SV_FatPVS (vec3_t org);
+qboolean SV_AddMissileUpdate (edict_t *ent);
+void SV_EmitPackedEntities (sizebuf_t *msg);
+void SV_ClearPackedEntities (void);
+/* slice G2: the packet entity delta encoding, exported the same way.
+ * sv_alpha_field_ofs is the progs "alpha" field's offset in floats from
+ * &ent->v, or -1, which SV_ResolveAlphaField sets per map; its storage is
+ * engine/rust/sv_ents_hw_target.c. */
+extern int sv_alpha_field_ofs;
+void SV_EmitPacketEntities (client_t *client, packet_entities_t *to, sizebuf_t *msg);
 
 //
 // sv_effect.c

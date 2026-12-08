@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,world_trace_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,world_trace_hw,sv_ents_hw,sv_main_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -125,6 +125,59 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
+    # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's
+    # archive's alone; Hexen II's fat PVS is private to sv_main_ents.rs.
+    if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
+    # Slice G2 likewise: the packet entities.  sv_alpha_field_ofs is
+    # sv_ents_hw_target.c's, so hwsv's binary has it and no archive does.
+    # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
+    # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).
+    for sym in SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
+            SV_ResolveAlphaField SV_EmitPacketEntities SV_WriteInventory \
+            SV_WriteEntitiesToClient; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    check_count "$archive" sv_alpha_field_ofs 0
+    check_count "$binary" sv_alpha_field_ofs "$hwents"
+    # Slice H1 likewise: HexenWorld's sv_main.c scoreboard and userinfo
+    # functions, which hwsv's own C defined before.  Hexen II has none.
+    for sym in SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    # Slice H2 likewise: the packet filtering, static in hwsv's sv_main.c
+    # before, and its filterban cvar, data the archive defines for
+    # SV_InitLocal to register.
+    for sym in SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f SV_SendBan \
+        SV_FilterPacket filterban; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    # Slice H3 likewise: the connectionless packet entry points, static in
+    # hwsv's sv_main.c before, and the rcon_password cvar; and slice H4b's
+    # SVC_DirectConnect, which SV_ConnectionlessPacket calls and hwsv's own C
+    # defined until then.
+    for sym in SV_ConnectionlessPacket SV_CheckLog rcon_password SVC_DirectConnect; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    # Slice H4a likewise: the frame helpers, static in hwsv's sv_main.c
+    # before, and the four cvars.  SV_DropClient is the hwsv archive's alone,
+    # but every binary has one: Hexen II's host.c defines its own (another
+    # function, SV_DropClient (qboolean crash)).
+    for sym in SV_CheckTimeouts SV_GetConsoleCommands SV_CheckVars \
+        timeout zombietime password spectator_password; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
+    check_count "$archive" SV_DropClient "$hwents"
+    check_count "$binary" SV_DropClient 1
+    # Slice H4c likewise: the server frame, which hwsv's own C defined
+    # before; its packet reader, static there, is private to the Rust.
+    check_count "$archive" SV_Frame "$hwents"
+    check_count "$binary" SV_Frame "$hwents"
+    check_count "$binary" SV_ReadPackets 0
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

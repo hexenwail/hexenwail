@@ -1096,6 +1096,27 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # through SV_Error, which hwsv alone defines (#455).
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
     info_str huffman net_udp_hw net_chan world_trace_hw)
+# HexenWorld's server entity updates, what was hexenworld/server/sv_ents.c
+# (#469 slice G).  G1: the fat PVS and the packed missile and raven updates.
+# G2: the packet entity delta encoding.  G3: the inventory update.  G4: the
+# player and entity frame (SV_WriteEntitiesToClient), the last of the file,
+# which hwsv no longer compiles.  hwsv only; engine/rust/sv_ents_hw_target.c
+# carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
+# HexenWorld's server main program, hexenworld/server/sv_main.c (#469 slice
+# H).  H1: the scoreboard and userinfo functions (SV_CalcPing,
+# SV_FullClientUpdate, SV_ExtractFromUserinfo).  H2: the packet filtering
+# (the addip, removeip, listip and writeip commands, SV_SendBan,
+# SV_FilterPacket, the filter list and the filterban cvar).  H3: the
+# connectionless packet handlers (SV_ConnectionlessPacket and the ping,
+# status, log and rcon replies, SV_CheckLog and the rcon_password cvar).
+# H4a: the client drop and the frame helpers (SV_DropClient,
+# SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
+# zombietime, password and spectator_password cvars).  H4b: the connection
+# request (SVC_DirectConnect).  H4c: the packet reader and the server frame
+# (SV_ReadPackets, SV_Frame).  hwsv only; engine/rust/sv_main_hw_target.c
+# carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1272,6 +1293,20 @@ function(engine_rs_attach tgt variant)
     list(FIND ARGN sv_main_spawn _h2_sv_main_spawn_feature)
     if(_h2_sv_main_spawn_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_variadic.c)
+    endif()
+
+    # HexenWorld's sv_ents.c ports (#469 slice G): hwsv's layouts, the fat
+    # PVS storage and sv_alpha_field_ofs.  Only hwsv links the feature.
+    list(FIND ARGN sv_ents_hw _hw_sv_ents_feature)
+    if(_hw_sv_ents_feature GREATER -1)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_ents_hw_target.c)
+    endif()
+
+    # HexenWorld's sv_main.c ports (#469 slice H): hwsv's layouts and the
+    # server globals they read.  Only hwsv links the feature.
+    list(FIND ARGN sv_main_hw _hw_sv_main_feature)
+    if(_hw_sv_main_feature GREATER -1)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_hw_target.c)
     endif()
 
     list(FIND ARGN net_udp_h2 _h2_udp_feature)
@@ -1692,8 +1727,15 @@ else()
         # the server proper
         ${HW_TOP}/server/sv_effect.c
         ${HW_TOP}/server/sv_ccmds.c
-        ${HW_TOP}/server/sv_ents.c
+        # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         ${HW_TOP}/server/sv_init.c
+        # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo
+        # (#469 slice H1), the packet filtering (slice H2), the
+        # connectionless packet handlers (slice H3), the client drop and
+        # frame helpers (slice H4a), the connection request,
+        # SVC_DirectConnect (slice H4b), and the packet reader and the
+        # frame, SV_ReadPackets and SV_Frame (slice H4c), which are
+        # engine/rust/src/sv_main_hw.rs
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c

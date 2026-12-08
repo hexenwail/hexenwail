@@ -170,7 +170,11 @@
 /* ====================================================================
    MGNET
    Value  :	not a value, but a define or undef
-   Affects:	HexenWorld, server/sv_ents.c :: SV_WritePlayersToClient
+   Affects:	nothing now.  It selected an arm of HexenWorld's
+		server/sv_ents.c :: SV_WritePlayersToClient, which no build
+		compiled; that arm was removed when sv_ents.c became
+		engine/rust/src/sv_ents_hw.rs (#469 slice G4), and its text
+		is kept in engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c.
 
    This doesn't ~seem~ to be in the latest binary release of Raven, but
    it is in the source release and the macro is defined in qwsv.dsp ie.
