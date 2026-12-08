@@ -34,8 +34,9 @@ pub mod sizebuf;
 // `sv_highchars.integer` through Cvar_FindVar, so it needs cvar_t even in a
 // build that links only that port (the info-str-rs test crate).  Same split as sizebuf/msg_io: the
 // layout is unconditional in cvar.rs and the functions are behind
-// `feature = "cvar"`.
-#[cfg(any(feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan"))]
+// `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
+// the type the same way.
+#[cfg(any(feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init"))]
 pub mod cvar;
 
 // zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
@@ -158,6 +159,9 @@ pub mod sv_main_inv;
 // E2 / slice E of #469: Hexen II's SV_SpawnServer and the map_checks readout.
 #[cfg(feature = "sv_main_spawn")]
 pub mod sv_main_spawn;
+// Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
+#[cfg(feature = "sv_main_init")]
+pub mod sv_main_init;
 
 /// There is exactly one panic handler for every combination of Rust ports.
 /// Panics must never unwind through a C caller.

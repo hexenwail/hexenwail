@@ -381,4 +381,44 @@ void		SvMainSpawn_EndLoadingPlaque (void);	/* SCR_EndLoadingPlaque () */
 /* GLQUAKE's &flush_textures; NULL elsewhere (glquake_build is 0) */
 int		*SvMainSpawn_FlushTextures (void);
 
+/* sv_main_init.rs (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f,
+ * SV_Edicts and Sv_Edicts_f.  Besides the constants and layouts, the facts
+ * carry the address of every cvar SV_Init registers, one field per cvar, so
+ * the Rust registers the C's own objects (most are defined in other files,
+ * and sv_main.c's are its own; see sv_main_target.c). */
+typedef struct sv_main_init_facts_s
+{
+	/* printsys.h's flags */
+	int	print_normal, print_safe, print_termonly;
+	/* protocol.h's versions */
+	int	protocol_raven_111, protocol_raven_112, protocol_uqe_113;
+	int	protocol_uh2_114, protocol_hexenwail_1;
+	/* quakedef.h's MAX_MODELS and HW_VERSION_NUM; quakefs.h's FS_USERDIR */
+	int	max_models, hw_version_num, fs_userdir;
+	/* sizeof localmodels[0] */
+	size_t	localmodel_size;
+	/* edict_t's v, then entvars_t members relative to v */
+	size_t	edict_v, v_nextthink, v_classname, v_model, v_think, v_touch, v_use;
+	/* dfunction_t */
+	size_t	function_size, function_s_name;
+	/* the cvars, in the order SV_Init registers them */
+	struct cvar_s	*sv_maxvelocity, *sv_gravity, *sv_friction, *sv_edgefriction;
+	struct cvar_s	*sv_stopspeed, *sv_maxspeed, *sv_accelerate, *sv_altnoclip;
+	struct cvar_s	*sv_idealpitchscale, *sv_idealrollscale, *sv_aim, *sv_nostep;
+	struct cvar_s	*sv_walkpitch, *sv_gameplayfix_elevators, *sv_freezenonclients;
+	struct cvar_s	*max_edicts, *sv_maxdatagram, *sv_cheats, *sv_gameplayfix_random;
+	struct cvar_s	*pr_checkextension, *hexenwail_version, *sv_flypitch;
+	struct cvar_s	*sv_debugmovestep, *sv_sound_distance, *sv_update_player;
+	struct cvar_s	*sv_update_monsters, *sv_update_missiles, *sv_update_misc;
+	struct cvar_s	*sv_netsort, *sv_ce_scale, *sv_ce_max_size;
+} sv_main_init_facts_t;
+
+extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
+
+int		SvMainInit_Active (void);		/* sv.active */
+int		*SvMainInit_ProtocolUserset (void);	/* &sv_protocol_userset */
+int		*SvMainInit_KingOfHill (void);		/* &sv_kingofhill */
+int		SvMainInit_Argc (void);			/* com_argc */
+char		**SvMainInit_Argv (void);		/* com_argv */
+
 #endif	/* SV_MAIN_TARGET_H */
