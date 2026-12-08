@@ -1097,8 +1097,9 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
     info_str huffman net_udp_hw net_chan world_trace_hw)
 # HexenWorld's server entity updates, hexenworld/server/sv_ents.c (#469 slice
-# G).  G1: the fat PVS and the packed missile and raven updates.  hwsv only;
-# engine/rust/sv_ents_hw_target.c carries its facts.
+# G).  G1: the fat PVS and the packed missile and raven updates.  G2: the
+# packet entity delta encoding.  hwsv only; engine/rust/sv_ents_hw_target.c
+# carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
@@ -1278,8 +1279,8 @@ function(engine_rs_attach tgt variant)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_variadic.c)
     endif()
 
-    # HexenWorld's sv_ents.c ports (#469 slice G): hwsv's layouts and the fat
-    # PVS storage.  Only hwsv links the feature.
+    # HexenWorld's sv_ents.c ports (#469 slice G): hwsv's layouts, the fat
+    # PVS storage and sv_alpha_field_ofs.  Only hwsv links the feature.
     list(FIND ARGN sv_ents_hw _hw_sv_ents_feature)
     if(_hw_sv_ents_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_ents_hw_target.c)

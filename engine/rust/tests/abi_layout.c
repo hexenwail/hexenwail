@@ -234,6 +234,11 @@ FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode;
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts;
 unsigned char *SvEntsHw_FatPvs (void) { return NULL; }
 int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
+/* Slice G2: the alpha field offset's storage and the field table the
+ * HexenWorld SV_ResolveAlphaField walks; none is ever used. */
+int sv_alpha_field_ofs;
+int ED_NumFieldDefs (void) { abort (); }
+void *ED_FieldDefAt (int i) { (void) i; abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -436,6 +441,9 @@ RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_fatpvs_size)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_msg_packmissile)
+/* slice G2: the last size_t and the last int it added */
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_ddef_s_name)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_u_alpha)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -846,6 +854,9 @@ int main (void)
 	OFF(sv_ents_hw_facts_t, fatpvs_size, SvEntsHwFacts, fatpvs_size);
 	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
 	OFF(sv_ents_hw_facts_t, msg_packmissile, SvEntsHwFacts, msg_packmissile);
+	/* slice G2 */
+	OFF(sv_ents_hw_facts_t, ddef_s_name, SvEntsHwFacts, ddef_s_name);
+	OFF(sv_ents_hw_facts_t, u_alpha, SvEntsHwFacts, u_alpha);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);
