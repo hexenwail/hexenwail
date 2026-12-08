@@ -15,8 +15,14 @@ import sys
 
 src = (Path(__file__).resolve().parents[1] / "engine/hexen2/sv_main.c").read_text()
 errors = []
+# SV_Init is Rust now (#469 slice F): the cvar is still sv_main.c's, and
+# sv_main_init.rs registers it through the address sv_main_target.c hands over.
+root = Path(__file__).resolve().parents[1]
+init_rs = (root / "engine/rust/src/sv_main_init.rs").read_text()
+target_c = (root / "engine/rust/sv_main_target.c").read_text()
 if 'cvar_t	sv_maxdatagram		= {"sv_maxdatagram", "0", CVAR_NONE};' not in src or \
-   "Cvar_RegisterVariable (&sv_maxdatagram);" not in src:
+   "Cvar_RegisterVariable(f.sv_maxdatagram);" not in init_rs or \
+   "&max_edicts, &sv_maxdatagram," not in target_c:
     errors.append("sv_maxdatagram must be registered, default 0 (no cap)")
 if "#define	SV_MAXDATAGRAM_FLOOR	MAX_DATAGRAM_OLD" not in src:
     errors.append("the cap must be floored at MAX_DATAGRAM_OLD (1024)")

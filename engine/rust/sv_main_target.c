@@ -376,3 +376,46 @@ int *SvMainSpawn_FlushTextures (void)		{ return (int *)&flush_textures; }
 #else
 int *SvMainSpawn_FlushTextures (void)		{ return NULL; }
 #endif
+
+/* sv_main_init.rs (#469 slice F): SV_Init and its console verbs.  The cvars
+ * SV_Init registers, by address: sv_main.c had these extern declarations
+ * (they moved with SV_Init into its fixture) and defines the rest itself;
+ * none is static, so the table can name them.  sv_update_* and sv_netsort
+ * are declared above (slice B), max_edicts above (slice E), sv_maxdatagram
+ * above (slice C), pr_checkextension in progs.h. */
+extern	cvar_t	sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
+extern	cvar_t	sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
+extern	cvar_t	sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
+extern	cvar_t	sv_walkpitch, sv_gameplayfix_elevators, sv_freezenonclients;
+extern	cvar_t	sv_cheats, sv_gameplayfix_random, hexenwail_version, sv_flypitch;
+extern	cvar_t	sv_debugmovestep, sv_sound_distance, sv_ce_scale, sv_ce_max_size;
+extern	int	sv_kingofhill;
+
+#define FN(member)	offsetof (dfunction_t, member)
+
+const sv_main_init_facts_t SvMainInit_TargetFacts =
+{
+	_PRINT_NORMAL, _PRINT_SAFE, _PRINT_TERMONLY,
+	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
+	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
+	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
+	sizeof (localmodels[0]),
+	offsetof (edict_t, v), V(nextthink), V(classname), V(model), V(think),
+	V(touch), V(use),
+	sizeof (dfunction_t), FN(s_name),
+	&sv_maxvelocity, &sv_gravity, &sv_friction, &sv_edgefriction,
+	&sv_stopspeed, &sv_maxspeed, &sv_accelerate, &sv_altnoclip,
+	&sv_idealpitchscale, &sv_idealrollscale, &sv_aim, &sv_nostep,
+	&sv_walkpitch, &sv_gameplayfix_elevators, &sv_freezenonclients,
+	&max_edicts, &sv_maxdatagram, &sv_cheats, &sv_gameplayfix_random,
+	&pr_checkextension, &hexenwail_version, &sv_flypitch,
+	&sv_debugmovestep, &sv_sound_distance, &sv_update_player,
+	&sv_update_monsters, &sv_update_missiles, &sv_update_misc,
+	&sv_netsort, &sv_ce_scale, &sv_ce_max_size
+};
+
+int SvMainInit_Active (void)			{ return sv.active; }
+int *SvMainInit_ProtocolUserset (void)		{ return (int *)&sv_protocol_userset; }
+int *SvMainInit_KingOfHill (void)		{ return &sv_kingofhill; }
+int SvMainInit_Argc (void)			{ return com_argc; }
+char **SvMainInit_Argv (void)			{ return com_argv; }

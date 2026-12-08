@@ -1087,6 +1087,9 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
 # E2 / slice E: SV_SpawnServer and the map_checks readout.  hwsv keeps its own
 # SV_SpawnServer, HexenWorld's sv_init.c.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
+# Slice F: SV_Init, the sv_protocol and sv_edicts verbs, the max_edicts
+# callback and SV_Edicts.  hwsv keeps its own SV_Init, HexenWorld's sv_main.c.
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
