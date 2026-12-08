@@ -323,17 +323,19 @@ check_tree() {
 		hlines=$(printf '%s\n' "$header" | flat_lines)
 		hflat=$(printf '%s\n' "$header" | flat)
 
+		# (here-strings, not printf | grep -q: sv_main_hw.rs's header is long
+		# enough that an early grep exit SIGPIPEs the printf under pipefail,
+		# which read as a missing line.)
 		# 1. every upstream holder, each as a whole header line
 		while IFS= read -r line; do
-			if ! printf '%s\n' "$hlines" | grep -Fxq -- "$line"; then
+			if ! grep -Fxq -- "$line" <<<"$hlines"; then
 				echo "FAIL: $rs header lacks the line \"$line\" (from $c)"
 				bad=1
 			fi
 		done <<<"$holders"
 
 		# 2. the port's own line
-		if ! printf '%s\n' "$hlines" |
-				grep -Eq '^Copyright \(C\) [0-9]{4}(-[0-9]{4})? Hexenwail contributors\.$'; then
+		if ! grep -Eq '^Copyright \(C\) [0-9]{4}(-[0-9]{4})? Hexenwail contributors\.$' <<<"$hlines"; then
 			echo "FAIL: $rs header lacks \"Copyright (C) <year> Hexenwail contributors.\""
 			bad=1
 		fi
