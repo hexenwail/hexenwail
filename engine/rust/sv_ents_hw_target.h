@@ -35,6 +35,23 @@ typedef struct sv_ents_hw_facts_s
 	size_t	client_frames, client_frame_size, client_frame_entities;
 	/* G2: ddef_t members */
 	size_t	ddef_ofs, ddef_s_name;
+	/* G3: client_t's old_v and send_all_v; sizeof (entvars_t) */
+	size_t	client_old_v, client_send_all_v, entvars_size;
+	/* G3: the entvars_t members SV_WriteInventory diffs, relative to v, in
+	 * its order (movetype and flags are world_target.h's) */
+	size_t	v_health, v_level, v_intelligence, v_wisdom, v_strength;
+	size_t	v_dexterity, v_teleport_time, v_bluemana, v_greenmana;
+	size_t	v_experience, v_cnt_torch, v_cnt_h_boost, v_cnt_sh_boost;
+	size_t	v_cnt_mana_boost, v_cnt_teleport, v_cnt_tome, v_cnt_summon;
+	size_t	v_cnt_invisibility, v_cnt_glyph, v_cnt_haste, v_cnt_blast;
+	size_t	v_cnt_polymorph, v_cnt_flight, v_cnt_cubeofforce;
+	size_t	v_cnt_invincibility, v_artifact_active, v_artifact_low;
+	size_t	v_cameramode, v_hasted, v_inventory, v_rings_active;
+	size_t	v_rings_low, v_armor_amulet, v_armor_bracer, v_armor_breastplate;
+	size_t	v_armor_helmet, v_ring_flight, v_ring_water, v_ring_turning;
+	size_t	v_ring_regeneration, v_puzzle_inv1, v_puzzle_inv2, v_puzzle_inv3;
+	size_t	v_puzzle_inv4, v_puzzle_inv5, v_puzzle_inv6, v_puzzle_inv7;
+	size_t	v_puzzle_inv8, v_max_health, v_max_mana;
 	/* header constants: CONTENTS_SOLID, svc_nails and svc_packmissile (the
 	 * svc_ names are protocol.h macros, so the members cannot be) */
 	int	contents_solid, msg_nails, msg_packmissile;
@@ -48,6 +65,23 @@ typedef struct sv_ents_hw_facts_s
 	int	u_frame, u_remove, u_morebits, u_morebits2, u_scale, u_colormap;
 	int	u_skin, u_effects, u_model16, u_model, u_sound, u_drawflags;
 	int	u_abslight, u_alpha;
+	/* G3: svc_update_inv and the SC1_ and SC2_ bits SV_WriteInventory sets,
+	 * protocol.h */
+	int	msg_update_inv;
+	int	sc1_health, sc1_level, sc1_intelligence, sc1_wisdom, sc1_strength;
+	int	sc1_dexterity, sc1_teleport_time, sc1_bluemana, sc1_greenmana;
+	int	sc1_experience, sc1_cnt_torch, sc1_cnt_h_boost, sc1_cnt_sh_boost;
+	int	sc1_cnt_mana_boost, sc1_cnt_teleport, sc1_cnt_tome, sc1_cnt_summon;
+	int	sc1_cnt_invisibility, sc1_cnt_glyph, sc1_cnt_haste, sc1_cnt_blast;
+	int	sc1_cnt_polymorph, sc1_cnt_flight, sc1_cnt_cubeofforce;
+	int	sc1_cnt_invincibility, sc1_artifact_active, sc1_artifact_low;
+	int	sc1_movetype, sc1_cameramode, sc1_hasted, sc1_inventory;
+	int	sc1_rings_active;
+	int	sc2_rings_low, sc2_amulet, sc2_bracer, sc2_breastplate, sc2_helmet;
+	int	sc2_flight_t, sc2_water_t, sc2_turning_t, sc2_regen_t;
+	int	sc2_puzzle1, sc2_puzzle2, sc2_puzzle3, sc2_puzzle4;
+	int	sc2_puzzle5, sc2_puzzle6, sc2_puzzle7, sc2_puzzle8;
+	int	sc2_maxhealth, sc2_maxmana, sc2_flags;
 } sv_ents_hw_facts_t;
 
 extern const sv_ents_hw_facts_t	SvEntsHw_TargetFacts;

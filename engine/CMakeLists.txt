@@ -1098,8 +1098,8 @@ set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
     info_str huffman net_udp_hw net_chan world_trace_hw)
 # HexenWorld's server entity updates, hexenworld/server/sv_ents.c (#469 slice
 # G).  G1: the fat PVS and the packed missile and raven updates.  G2: the
-# packet entity delta encoding.  hwsv only; engine/rust/sv_ents_hw_target.c
-# carries its facts.
+# packet entity delta encoding.  G3: the inventory update.  hwsv only;
+# engine/rust/sv_ents_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a

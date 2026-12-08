@@ -30,7 +30,9 @@
 # SV_AddMissileUpdate, SV_EmitPackedEntities, SV_ClearPackedEntities;
 # sv_ents_hw.rs), part hwents.  G2: the packet entity delta encoding
 # (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities; the same
-# module and feature, its own harness), part hwdelta.
+# module and feature, its own harness), part hwdelta.  G3: the inventory
+# update (SV_WriteInventory; the same module and feature, its own harness),
+# part hwinv.
 #
 # The differential half runs each slice's harness against its C original:
 # each compares the datagram the call writes, byte for byte, with its
@@ -58,7 +60,7 @@ set -euo pipefail
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
 # --shard splits this gate across CI jobs.  The symbol checks after the
 # harnesses run whatever the subset.
-all_parts=(sound ents datagram connect inv spawn init hwents hwdelta)
+all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv)
 
 for arg in "$@"; do
 	case "$arg" in
@@ -116,6 +118,8 @@ hwents_symbols=(SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPack
 # SV_SpawnServer, SV_EmitPacketEntities for SV_WriteEntitiesToClient;
 # SV_WriteDelta is private to sv_ents_hw.rs.
 hwdelta_symbols=(SV_ResolveAlphaField SV_EmitPacketEntities)
+# Slice G3: HexenWorld's alone, for sv_send.c's SV_UpdateToReliableMessages.
+hwinv_symbols=(SV_WriteInventory)
 
 for port in "${parts[@]}"; do
 	tests=sv_main; variant=h2
@@ -132,6 +136,8 @@ for port in "${parts[@]}"; do
 		hwents) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g1_harness.sh; floor_digits=6
 			tests=sv_ents_hw; variant=hw ;;
 		hwdelta) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g2_harness.sh; floor_digits=6
+			tests=sv_ents_hw; variant=hw ;;
+		hwinv) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g3_harness.sh; floor_digits=6
 			tests=sv_ents_hw; variant=hw ;;
 	esac
 	echo "== $step. build the crate with $feature =="
@@ -163,8 +169,8 @@ for port in "${parts[@]}"; do
 	# frames of up to 8300 edicts (five); 36,000 and the directed ones for
 	# the inventory and savegame helpers (five); six digits for the map spawn;
 	# 100,000 for the init and console commands (six); 200,000 for
-	# HexenWorld's fat PVS and packed updates (six), and 200,000 for its
-	# packet entities (six).
+	# HexenWorld's fat PVS and packed updates (six), 200,000 for its packet
+	# entities (six), and 200,000 for its inventory update (six).
 	count_line=$(grep -E "^$name differential harness \([a-z0-9]+\): PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
@@ -240,8 +246,8 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	# slices G1 and G2: hwsv's alone
-	for sym in "${hwents_symbols[@]}" "${hwdelta_symbols[@]}"; do
+	# slices G1, G2 and G3: hwsv's alone
+	for sym in "${hwents_symbols[@]}" "${hwdelta_symbols[@]}" "${hwinv_symbols[@]}"; do
 		if [ "$bin" = hwsv ]; then want=1; else want=0; fi
 		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
 		if [ "$n" -ne "$want" ]; then
@@ -303,7 +309,7 @@ if [ "$nobj" -ne 1 ]; then
 	exit 1
 fi
 for sym in "${hwents_symbols[@]}" SV_AddToFatPVS SV_EmitMissileUpdate SV_EmitRavenUpdate \
-	"${hwdelta_symbols[@]}" SV_WriteDelta; do
+	"${hwdelta_symbols[@]}" SV_WriteDelta "${hwinv_symbols[@]}"; do
 	if nm "$objects" | grep -qE " [Tt] $sym\$"; then
 		echo "FAIL: ${objects#"$engine_build"/} still defines $sym" >&2
 		exit 1
@@ -314,7 +320,7 @@ if nm "$objects" | grep -qE " [BbDdCc] sv_alpha_field_ofs\$"; then
 	echo "FAIL: ${objects#"$engine_build"/} still defines sv_alpha_field_ofs" >&2
 	exit 1
 fi
-echo "  HexenWorld's sv_ents.c object: none of the G1 or G2 functions, nor sv_alpha_field_ofs"
+echo "  HexenWorld's sv_ents.c object: none of the G1, G2 or G3 functions, nor sv_alpha_field_ofs"
 stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
@@ -325,7 +331,8 @@ echo "PASS: Rust sv_main.c ports (the sound and particle messages and protocol"
 echo "      limits, the entity updates, the client data and datagrams, connect and"
 echo "      signon, the inventory and savegame helpers, the map spawn and its"
 echo "      map_checks readout, the init and console commands) and HexenWorld's"
-echo "      sv_ents.c fat PVS, packed updates and packet entities -- each harness agrees with its"
+echo "      sv_ents.c fat PVS, packed updates, packet entities and inventory update --"
+echo "      each harness agrees with its"
 echo "      C original, every line of it ran, each binary links each symbol once"
 echo "      where it belongs and not elsewhere, and neither sv_main.c nor"
 echo "      sv_ents.c defines any of them."

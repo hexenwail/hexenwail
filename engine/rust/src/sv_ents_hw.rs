@@ -4,8 +4,8 @@
 // the fat PVS (SV_AddToFatPVS, SV_FatPVS) and the packed missile and raven
 // updates (SV_AddMissileUpdate, SV_EmitMissileUpdate, SV_EmitRavenUpdate,
 // SV_EmitPackedEntities), #469 slice G1; the packet entity delta encoding
-// (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities), slice G2.
-// Of #455.
+// (SV_ResolveAlphaField, SV_WriteDelta, SV_EmitPacketEntities), slice G2;
+// the inventory update (SV_WriteInventory), slice G3.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -21,9 +21,13 @@
 // The packet entities themselves are SV_EmitPacketEntities's: a delta of the
 // frame being built against the one the client last acknowledged (or against
 // each edict's baseline when it has none), entity by entity through
-// SV_WriteDelta, which sends only the fields that changed.  The C originals
-// moved verbatim into engine/rust/sv_ents_hw/tests/sv_ents_hw_g1.c and
-// sv_ents_hw_g2.c, and the differential harnesses beside them hold this
+// SV_WriteDelta, which sends only the fields that changed.  SV_WriteInventory,
+// which sv_send.c calls for each client every frame, diffs the client's own
+// stats and inventory (its edict's entvars) against the copy it last sent,
+// client_t's old_v, and sends the changed fields on the reliable stream as
+// svc_update_inv.  The C originals moved verbatim into
+// engine/rust/sv_ents_hw/tests/sv_ents_hw_g1.c, sv_ents_hw_g2.c and
+// sv_ents_hw_g3.c, and the differential harnesses beside them hold this
 // module to them byte for byte.
 //
 // HexenWorld only: hwsv alone links the sv_ents_hw feature.  Hexen II's fat
@@ -45,6 +49,9 @@
 // SV_WriteEntitiesToClient reads per entity, is sv_ents_hw_target.c's storage
 // now (extern in server.h), so that caller still reads a global.
 //
+// G3: SV_WriteInventory keeps its server.h prototype; sv_send.c's
+// SV_UpdateToReliableMessages calls it.
+//
 // LAYOUTS
 //
 // The edict, node and world model members, and the world model itself, come
@@ -62,6 +69,13 @@
 // PROTOCOL_VERSION_HEXENWAIL_1 come from sv_ents_hw_target.c.  EDICT_NUM,
 // SV_ModelIndex, PR_GetString, ED_NumFieldDefs and ED_FieldDefAt are the
 // engine's C, called as the C calls them.
+//
+// G3: client_t's old_v and send_all_v, sizeof (entvars_t), the 50 entvars
+// members SV_WriteInventory reads besides movetype and flags (world_hull.rs's
+// facts), svc_update_inv and the SC1_ and SC2_ bits come from
+// sv_ents_hw_target.c; sv.time from world_target.c's World_SvTime.
+// g3_harness.c checks entvars_t's size, old_v's offset and send_all_v's
+// width against the headers.
 //
 // C SEMANTICS KEPT
 //
@@ -105,6 +119,37 @@
 //     build of SV_WriteDelta agrees with it on every finite input the harness
 //     tries and parts from it only on NaN and infinite origins and angles
 //     (counted in run_g2_harness.sh, not enforced).
+//   * SV_WriteInventory: each float field is compared as a float with
+//     old_v's, so -0.0 equals 0.0 and a NaN differs from everything, itself
+//     included; cameramode and the eight puzzle_inv string_t fields are ints
+//     and compare as ints.  teleport_time is not diffed: its bit is set
+//     whenever it is ahead of sv.time, the float widened to double.  Each
+//     float the C passes to MSG_WriteByte, MSG_WriteShort or MSG_WriteLong
+//     becomes their int through cvt_c, so NaN and anything past the int range
+//     is INT_MIN (low byte 0, low short 0), as cvttss2si gives; hasted and
+//     flags go out whole through MSG_WriteFloat.
+//   * send_all_v (any nonzero int, read whole) sets every bit of both masks,
+//     `sc1 = sc2 = 0xffffffff', and clears itself.  The test byte is then
+//     0xff and all eight mask bytes go out, including SC1_TELEPORT_TIME,
+//     SC2_HASTE_T, SC2_TOME_T and sc2's top ten bits, which carry no field.
+//   * old_v is refreshed from the whole of v after the message, and also when
+//     there is no message; a message SZ_GetSpace overflowed (allowoverflow)
+//     still refreshes it, and SZ_GetSpace's Sys_Error leaves it as it was,
+//     as in C.
+//   * Undefined or implementation-defined in the C, and the port gives what
+//     GCC on x86 gives: SC1_RINGS_ACTIVE is `1<<31', a shift into the sign
+//     bit (INT_MIN); `0xffffffff' stored to an int (-1); `sc1 >> 24' of a
+//     negative int (arithmetic); and the float-to-int conversion of a NaN or
+//     of a value past the int range (INT_MIN, through cvt_c).  The harness
+//     feeds every one of them.
+//   * The engine compiles the C with -O2 -ffast-math, under which GCC drops
+//     the unordered check from `!=' (comiss and setne), so a NaN compares
+//     equal to everything and a NaN stat never sets its bit; IEEE, which this
+//     port follows as G1, G2 and world_trace.rs do, sends it.  That is the
+//     whole of the difference: run_g3_harness.sh counts it on 11,434 of
+//     200,000 cases, every one with a NaN in a diffed field, and on none of
+//     the 175,093 cases with finite fields or the 10,619 with infinities and
+//     no NaN.
 //
 // DEPARTURES FROM THE C
 //
@@ -124,7 +169,10 @@
 
 use core::ffi::{c_char, c_int};
 
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteLong, MSG_WriteShort};
+use crate::msg_io::{
+    MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort,
+    MSG_WriteString,
+};
 use crate::sizebuf::SizeBufC;
 use crate::world_hull::{cvt_c, facts};
 
@@ -149,6 +197,60 @@ pub struct SvEntsHwFacts {
     pub client_frame_entities: usize,
     pub ddef_ofs: usize,
     pub ddef_s_name: usize,
+    // slice G3
+    pub client_old_v: usize,
+    pub client_send_all_v: usize,
+    pub entvars_size: usize,
+    pub v_health: usize,
+    pub v_level: usize,
+    pub v_intelligence: usize,
+    pub v_wisdom: usize,
+    pub v_strength: usize,
+    pub v_dexterity: usize,
+    pub v_teleport_time: usize,
+    pub v_bluemana: usize,
+    pub v_greenmana: usize,
+    pub v_experience: usize,
+    pub v_cnt_torch: usize,
+    pub v_cnt_h_boost: usize,
+    pub v_cnt_sh_boost: usize,
+    pub v_cnt_mana_boost: usize,
+    pub v_cnt_teleport: usize,
+    pub v_cnt_tome: usize,
+    pub v_cnt_summon: usize,
+    pub v_cnt_invisibility: usize,
+    pub v_cnt_glyph: usize,
+    pub v_cnt_haste: usize,
+    pub v_cnt_blast: usize,
+    pub v_cnt_polymorph: usize,
+    pub v_cnt_flight: usize,
+    pub v_cnt_cubeofforce: usize,
+    pub v_cnt_invincibility: usize,
+    pub v_artifact_active: usize,
+    pub v_artifact_low: usize,
+    pub v_cameramode: usize,
+    pub v_hasted: usize,
+    pub v_inventory: usize,
+    pub v_rings_active: usize,
+    pub v_rings_low: usize,
+    pub v_armor_amulet: usize,
+    pub v_armor_bracer: usize,
+    pub v_armor_breastplate: usize,
+    pub v_armor_helmet: usize,
+    pub v_ring_flight: usize,
+    pub v_ring_water: usize,
+    pub v_ring_turning: usize,
+    pub v_ring_regeneration: usize,
+    pub v_puzzle_inv1: usize,
+    pub v_puzzle_inv2: usize,
+    pub v_puzzle_inv3: usize,
+    pub v_puzzle_inv4: usize,
+    pub v_puzzle_inv5: usize,
+    pub v_puzzle_inv6: usize,
+    pub v_puzzle_inv7: usize,
+    pub v_puzzle_inv8: usize,
+    pub v_max_health: usize,
+    pub v_max_mana: usize,
     pub contents_solid: c_int,
     pub msg_nails: c_int,
     pub msg_packmissile: c_int,
@@ -180,6 +282,60 @@ pub struct SvEntsHwFacts {
     pub u_drawflags: c_int,
     pub u_abslight: c_int,
     pub u_alpha: c_int,
+    // slice G3
+    pub msg_update_inv: c_int,
+    pub sc1_health: c_int,
+    pub sc1_level: c_int,
+    pub sc1_intelligence: c_int,
+    pub sc1_wisdom: c_int,
+    pub sc1_strength: c_int,
+    pub sc1_dexterity: c_int,
+    pub sc1_teleport_time: c_int,
+    pub sc1_bluemana: c_int,
+    pub sc1_greenmana: c_int,
+    pub sc1_experience: c_int,
+    pub sc1_cnt_torch: c_int,
+    pub sc1_cnt_h_boost: c_int,
+    pub sc1_cnt_sh_boost: c_int,
+    pub sc1_cnt_mana_boost: c_int,
+    pub sc1_cnt_teleport: c_int,
+    pub sc1_cnt_tome: c_int,
+    pub sc1_cnt_summon: c_int,
+    pub sc1_cnt_invisibility: c_int,
+    pub sc1_cnt_glyph: c_int,
+    pub sc1_cnt_haste: c_int,
+    pub sc1_cnt_blast: c_int,
+    pub sc1_cnt_polymorph: c_int,
+    pub sc1_cnt_flight: c_int,
+    pub sc1_cnt_cubeofforce: c_int,
+    pub sc1_cnt_invincibility: c_int,
+    pub sc1_artifact_active: c_int,
+    pub sc1_artifact_low: c_int,
+    pub sc1_movetype: c_int,
+    pub sc1_cameramode: c_int,
+    pub sc1_hasted: c_int,
+    pub sc1_inventory: c_int,
+    pub sc1_rings_active: c_int,
+    pub sc2_rings_low: c_int,
+    pub sc2_amulet: c_int,
+    pub sc2_bracer: c_int,
+    pub sc2_breastplate: c_int,
+    pub sc2_helmet: c_int,
+    pub sc2_flight_t: c_int,
+    pub sc2_water_t: c_int,
+    pub sc2_turning_t: c_int,
+    pub sc2_regen_t: c_int,
+    pub sc2_puzzle1: c_int,
+    pub sc2_puzzle2: c_int,
+    pub sc2_puzzle3: c_int,
+    pub sc2_puzzle4: c_int,
+    pub sc2_puzzle5: c_int,
+    pub sc2_puzzle6: c_int,
+    pub sc2_puzzle7: c_int,
+    pub sc2_puzzle8: c_int,
+    pub sc2_maxhealth: c_int,
+    pub sc2_maxmana: c_int,
+    pub sc2_flags: c_int,
 }
 
 /// HexenWorld's protocol.h `MAX_PACKET_ENTITIES`; the harness checks the
@@ -228,6 +384,8 @@ accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFact
 accessor!(SvEntsHwFacts_offsetof_contents_solid, core::mem::offset_of!(SvEntsHwFacts, contents_solid));
 accessor!(SvEntsHwFacts_offsetof_msg_packmissile, core::mem::offset_of!(SvEntsHwFacts, msg_packmissile));
 accessor!(SvEntsHwFacts_offsetof_u_alpha, core::mem::offset_of!(SvEntsHwFacts, u_alpha));
+accessor!(SvEntsHwFacts_offsetof_v_max_mana, core::mem::offset_of!(SvEntsHwFacts, v_max_mana));
+accessor!(SvEntsHwFacts_offsetof_sc2_flags, core::mem::offset_of!(SvEntsHwFacts, sc2_flags));
 // The mirrored entity_state_t and packet_entities_t, for g2_harness.c.
 accessor!(SvEntsHw_EntityState_sizeof, core::mem::size_of::<EntityStateHw>());
 accessor!(SvEntsHw_EntityState_offsetof_origin, core::mem::offset_of!(EntityStateHw, origin));
@@ -262,6 +420,10 @@ extern "C" {
     fn EDICT_NUM(n: c_int) -> *mut u8;
     /// HexenWorld's sv_init.c: SV_Error for a model not precached.
     fn SV_ModelIndex(name: *const c_char) -> c_int;
+
+    // slice G3
+    /// world_target.c: sv.time, a double.
+    fn World_SvTime() -> f64;
 }
 
 #[inline(always)]
@@ -796,4 +958,204 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
     }
 
     MSG_WriteShort(msg, 0); // end of packetentities
+}
+
+// --- the inventory update (slice G3) ------------------------------------------
+
+/// `ent->v.<member> != host_cl->old_v.<member>` for a float member: a float
+/// compare, so -0.0 equals 0.0 and a NaN differs from everything.
+#[inline(always)]
+unsafe fn f_changed(v: *const u8, old: *const u8, member: usize) -> bool {
+    *v.add(member).cast::<f32>() != *old.add(member).cast::<f32>()
+}
+
+/// The same for an int member (cameramode, the string_t puzzle pieces).
+#[inline(always)]
+unsafe fn i_changed(v: *const u8, old: *const u8, member: usize) -> bool {
+    *v.add(member).cast::<c_int>() != *old.add(member).cast::<c_int>()
+}
+
+/// SV_WriteInventory: svc_update_inv with the SC1 and SC2 masks of every
+/// inventory and stat field of `ent->v` that differs from `host_cl->old_v`
+/// (every bit when `host_cl->send_all_v` is set, which it clears), then the
+/// fields; nothing when no bit is set.  Either way `ent->v` is then copied
+/// into `host_cl->old_v`.
+#[no_mangle]
+pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: *mut SizeBufC) {
+    let h = hf();
+    let w = facts();
+    let v = ent.add(w.edict_v);
+    let old = host_cl.add(h.client_old_v);
+    let send_all_v = host_cl.add(h.client_send_all_v).cast::<c_int>();
+
+    let mut sc1: c_int;
+    let mut sc2: c_int;
+    if *send_all_v != 0 {
+        // `sc1 = sc2 = 0xffffffff', an unsigned constant stored to an int
+        sc1 = -1;
+        sc2 = -1;
+        *send_all_v = 0;
+    } else {
+        sc1 = 0;
+        sc2 = 0;
+
+        macro_rules! diff {
+            ($sc:ident, $changed:ident, $member:expr, $bit:ident) => {
+                if $changed(v, old, $member) {
+                    $sc |= h.$bit;
+                }
+            };
+        }
+        diff!(sc1, f_changed, h.v_health, sc1_health);
+        diff!(sc1, f_changed, h.v_level, sc1_level);
+        diff!(sc1, f_changed, h.v_intelligence, sc1_intelligence);
+        diff!(sc1, f_changed, h.v_wisdom, sc1_wisdom);
+        diff!(sc1, f_changed, h.v_strength, sc1_strength);
+        diff!(sc1, f_changed, h.v_dexterity, sc1_dexterity);
+        // the float against the double sv.time, compared in double
+        if *v.add(h.v_teleport_time).cast::<f32>() as f64 > World_SvTime() {
+            sc1 |= h.sc1_teleport_time;
+        }
+
+        diff!(sc1, f_changed, h.v_bluemana, sc1_bluemana);
+        diff!(sc1, f_changed, h.v_greenmana, sc1_greenmana);
+        diff!(sc1, f_changed, h.v_experience, sc1_experience);
+        diff!(sc1, f_changed, h.v_cnt_torch, sc1_cnt_torch);
+        diff!(sc1, f_changed, h.v_cnt_h_boost, sc1_cnt_h_boost);
+        diff!(sc1, f_changed, h.v_cnt_sh_boost, sc1_cnt_sh_boost);
+        diff!(sc1, f_changed, h.v_cnt_mana_boost, sc1_cnt_mana_boost);
+        diff!(sc1, f_changed, h.v_cnt_teleport, sc1_cnt_teleport);
+        diff!(sc1, f_changed, h.v_cnt_tome, sc1_cnt_tome);
+        diff!(sc1, f_changed, h.v_cnt_summon, sc1_cnt_summon);
+        diff!(sc1, f_changed, h.v_cnt_invisibility, sc1_cnt_invisibility);
+        diff!(sc1, f_changed, h.v_cnt_glyph, sc1_cnt_glyph);
+        diff!(sc1, f_changed, h.v_cnt_haste, sc1_cnt_haste);
+        diff!(sc1, f_changed, h.v_cnt_blast, sc1_cnt_blast);
+        diff!(sc1, f_changed, h.v_cnt_polymorph, sc1_cnt_polymorph);
+        diff!(sc1, f_changed, h.v_cnt_flight, sc1_cnt_flight);
+        diff!(sc1, f_changed, h.v_cnt_cubeofforce, sc1_cnt_cubeofforce);
+        diff!(sc1, f_changed, h.v_cnt_invincibility, sc1_cnt_invincibility);
+        diff!(sc1, f_changed, h.v_artifact_active, sc1_artifact_active);
+        diff!(sc1, f_changed, h.v_artifact_low, sc1_artifact_low);
+        diff!(sc1, f_changed, w.v_movetype, sc1_movetype);
+        diff!(sc1, i_changed, h.v_cameramode, sc1_cameramode);
+        diff!(sc1, f_changed, h.v_hasted, sc1_hasted);
+        diff!(sc1, f_changed, h.v_inventory, sc1_inventory);
+        diff!(sc1, f_changed, h.v_rings_active, sc1_rings_active);
+
+        diff!(sc2, f_changed, h.v_rings_low, sc2_rings_low);
+        diff!(sc2, f_changed, h.v_armor_amulet, sc2_amulet);
+        diff!(sc2, f_changed, h.v_armor_bracer, sc2_bracer);
+        diff!(sc2, f_changed, h.v_armor_breastplate, sc2_breastplate);
+        diff!(sc2, f_changed, h.v_armor_helmet, sc2_helmet);
+        diff!(sc2, f_changed, h.v_ring_flight, sc2_flight_t);
+        diff!(sc2, f_changed, h.v_ring_water, sc2_water_t);
+        diff!(sc2, f_changed, h.v_ring_turning, sc2_turning_t);
+        diff!(sc2, f_changed, h.v_ring_regeneration, sc2_regen_t);
+        diff!(sc2, i_changed, h.v_puzzle_inv1, sc2_puzzle1);
+        diff!(sc2, i_changed, h.v_puzzle_inv2, sc2_puzzle2);
+        diff!(sc2, i_changed, h.v_puzzle_inv3, sc2_puzzle3);
+        diff!(sc2, i_changed, h.v_puzzle_inv4, sc2_puzzle4);
+        diff!(sc2, i_changed, h.v_puzzle_inv5, sc2_puzzle5);
+        diff!(sc2, i_changed, h.v_puzzle_inv6, sc2_puzzle6);
+        diff!(sc2, i_changed, h.v_puzzle_inv7, sc2_puzzle7);
+        diff!(sc2, i_changed, h.v_puzzle_inv8, sc2_puzzle8);
+        diff!(sc2, f_changed, h.v_max_health, sc2_maxhealth);
+        diff!(sc2, f_changed, h.v_max_mana, sc2_maxmana);
+        diff!(sc2, f_changed, w.v_flags, sc2_flags);
+    }
+
+    if sc1 != 0 || sc2 != 0 {
+        MSG_WriteByte(msg, h.msg_update_inv);
+
+        // `byte test': one bit per non-zero byte of sc1, then of sc2
+        let mut test: c_int = 0;
+        for k in 0..4 {
+            if (sc1 as u32 >> (8 * k)) & 0xff != 0 {
+                test |= 1 << k;
+            }
+            if (sc2 as u32 >> (8 * k)) & 0xff != 0 {
+                test |= 16 << k;
+            }
+        }
+
+        MSG_WriteByte(msg, test);
+
+        for k in 0..4 {
+            if test & (1 << k) != 0 {
+                MSG_WriteByte(msg, (sc1 >> (8 * k)) & 0xff);
+            }
+        }
+        for k in 0..4 {
+            if test & (16 << k) != 0 {
+                MSG_WriteByte(msg, (sc2 >> (8 * k)) & 0xff);
+            }
+        }
+
+        let fv = |member: usize| *v.add(member).cast::<f32>();
+        let iv = |member: usize| *v.add(member).cast::<c_int>();
+        macro_rules! put {
+            ($sc:ident, $bit:ident, $write:ident, $value:expr) => {
+                if $sc & h.$bit != 0 {
+                    $write(msg, $value);
+                }
+            };
+        }
+        put!(sc1, sc1_health, MSG_WriteShort, cvt_c(fv(h.v_health)));
+        put!(sc1, sc1_level, MSG_WriteByte, cvt_c(fv(h.v_level)));
+        put!(sc1, sc1_intelligence, MSG_WriteByte, cvt_c(fv(h.v_intelligence)));
+        put!(sc1, sc1_wisdom, MSG_WriteByte, cvt_c(fv(h.v_wisdom)));
+        put!(sc1, sc1_strength, MSG_WriteByte, cvt_c(fv(h.v_strength)));
+        put!(sc1, sc1_dexterity, MSG_WriteByte, cvt_c(fv(h.v_dexterity)));
+        // SC1_TELEPORT_TIME carries no field.
+        put!(sc1, sc1_bluemana, MSG_WriteByte, cvt_c(fv(h.v_bluemana)));
+        put!(sc1, sc1_greenmana, MSG_WriteByte, cvt_c(fv(h.v_greenmana)));
+        put!(sc1, sc1_experience, MSG_WriteLong, cvt_c(fv(h.v_experience)));
+        put!(sc1, sc1_cnt_torch, MSG_WriteByte, cvt_c(fv(h.v_cnt_torch)));
+        put!(sc1, sc1_cnt_h_boost, MSG_WriteByte, cvt_c(fv(h.v_cnt_h_boost)));
+        put!(sc1, sc1_cnt_sh_boost, MSG_WriteByte, cvt_c(fv(h.v_cnt_sh_boost)));
+        put!(sc1, sc1_cnt_mana_boost, MSG_WriteByte, cvt_c(fv(h.v_cnt_mana_boost)));
+        put!(sc1, sc1_cnt_teleport, MSG_WriteByte, cvt_c(fv(h.v_cnt_teleport)));
+        put!(sc1, sc1_cnt_tome, MSG_WriteByte, cvt_c(fv(h.v_cnt_tome)));
+        put!(sc1, sc1_cnt_summon, MSG_WriteByte, cvt_c(fv(h.v_cnt_summon)));
+        put!(sc1, sc1_cnt_invisibility, MSG_WriteByte, cvt_c(fv(h.v_cnt_invisibility)));
+        put!(sc1, sc1_cnt_glyph, MSG_WriteByte, cvt_c(fv(h.v_cnt_glyph)));
+        put!(sc1, sc1_cnt_haste, MSG_WriteByte, cvt_c(fv(h.v_cnt_haste)));
+        put!(sc1, sc1_cnt_blast, MSG_WriteByte, cvt_c(fv(h.v_cnt_blast)));
+        put!(sc1, sc1_cnt_polymorph, MSG_WriteByte, cvt_c(fv(h.v_cnt_polymorph)));
+        put!(sc1, sc1_cnt_flight, MSG_WriteByte, cvt_c(fv(h.v_cnt_flight)));
+        put!(sc1, sc1_cnt_cubeofforce, MSG_WriteByte, cvt_c(fv(h.v_cnt_cubeofforce)));
+        put!(sc1, sc1_cnt_invincibility, MSG_WriteByte, cvt_c(fv(h.v_cnt_invincibility)));
+        put!(sc1, sc1_artifact_active, MSG_WriteByte, cvt_c(fv(h.v_artifact_active)));
+        put!(sc1, sc1_artifact_low, MSG_WriteByte, cvt_c(fv(h.v_artifact_low)));
+        put!(sc1, sc1_movetype, MSG_WriteByte, cvt_c(fv(w.v_movetype)));
+        put!(sc1, sc1_cameramode, MSG_WriteByte, iv(h.v_cameramode));
+        put!(sc1, sc1_hasted, MSG_WriteFloat, fv(h.v_hasted));
+        put!(sc1, sc1_inventory, MSG_WriteByte, cvt_c(fv(h.v_inventory)));
+        put!(sc1, sc1_rings_active, MSG_WriteByte, cvt_c(fv(h.v_rings_active)));
+
+        put!(sc2, sc2_rings_low, MSG_WriteByte, cvt_c(fv(h.v_rings_low)));
+        put!(sc2, sc2_amulet, MSG_WriteByte, cvt_c(fv(h.v_armor_amulet)));
+        put!(sc2, sc2_bracer, MSG_WriteByte, cvt_c(fv(h.v_armor_bracer)));
+        put!(sc2, sc2_breastplate, MSG_WriteByte, cvt_c(fv(h.v_armor_breastplate)));
+        put!(sc2, sc2_helmet, MSG_WriteByte, cvt_c(fv(h.v_armor_helmet)));
+        put!(sc2, sc2_flight_t, MSG_WriteByte, cvt_c(fv(h.v_ring_flight)));
+        put!(sc2, sc2_water_t, MSG_WriteByte, cvt_c(fv(h.v_ring_water)));
+        put!(sc2, sc2_turning_t, MSG_WriteByte, cvt_c(fv(h.v_ring_turning)));
+        put!(sc2, sc2_regen_t, MSG_WriteByte, cvt_c(fv(h.v_ring_regeneration)));
+        put!(sc2, sc2_puzzle1, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv1)));
+        put!(sc2, sc2_puzzle2, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv2)));
+        put!(sc2, sc2_puzzle3, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv3)));
+        put!(sc2, sc2_puzzle4, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv4)));
+        put!(sc2, sc2_puzzle5, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv5)));
+        put!(sc2, sc2_puzzle6, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv6)));
+        put!(sc2, sc2_puzzle7, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv7)));
+        put!(sc2, sc2_puzzle8, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv8)));
+        put!(sc2, sc2_maxhealth, MSG_WriteShort, cvt_c(fv(h.v_max_health)));
+        put!(sc2, sc2_maxmana, MSG_WriteByte, cvt_c(fv(h.v_max_mana)));
+        put!(sc2, sc2_flags, MSG_WriteFloat, fv(w.v_flags));
+    }
+
+    // the C's `end:', reached with or without a message
+    core::ptr::copy(v, old, h.entvars_size);
 }

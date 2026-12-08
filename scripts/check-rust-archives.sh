@@ -130,8 +130,9 @@ for target in hexenwail h2ded hwsv; do
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
     # Slice G2 likewise: the packet entities.  sv_alpha_field_ofs is
     # sv_ents_hw_target.c's, so hwsv's binary has it and no archive does.
+    # Slice G3 likewise: the inventory update.
     for sym in SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
-            SV_ResolveAlphaField SV_EmitPacketEntities; do
+            SV_ResolveAlphaField SV_EmitPacketEntities SV_WriteInventory; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
