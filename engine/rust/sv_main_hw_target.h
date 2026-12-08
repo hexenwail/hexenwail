@@ -4,8 +4,8 @@
  *
  * hwsv alone compiles this, through engine/rust/sv_main_hw_target.c, with
  * HexenWorld's headers: client_t is hexenworld/server/server.h's, entvars_t
- * hexenworld/shared/progdefs.h's and the svc_* numbers
- * hexenworld/shared/protocol.h's.
+ * hexenworld/shared/progdefs.h's, the svc_* numbers and A2C_PRINT
+ * hexenworld/shared/protocol.h's and netadr_t hexenworld/shared/net.h's.
  *
  * Field order is the contract with sv_main_hw.rs's SvMainHwFacts, and
  * engine/rust/tests/abi_layout.c checks it either side of the size_t/int
@@ -33,6 +33,8 @@ typedef struct sv_main_hw_facts_s
 	size_t	frame_size, frame_ping_time;
 	/* H1: edict_t's v; the entvars_t members, relative to v */
 	size_t	edict_v, v_level, v_health, v_next_playerclass;
+	/* H2: netadr_t's ip, the four bytes SV_FilterPacket reads */
+	size_t	netadr_ip;
 	/* H1: cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING, DM_SIEGE,
 	 * CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS and the svc numbers
 	 * SV_FullClientUpdate writes (protocol.h macros, so the members cannot
@@ -42,6 +44,9 @@ typedef struct sv_main_hw_facts_s
 	int	msg_updatedminfo, msg_updatesiegeinfo, msg_updatesiegeteam;
 	int	msg_updatesiegelosses, msg_time, msg_updateping;
 	int	msg_updateentertime, msg_updateuserinfo;
+	/* H2: Con_Printf's flags (_PRINT_NORMAL), FS_USERDIR for writeip's
+	 * FS_MakePath, and A2C_PRINT, the fifth byte of SV_SendBan's packet */
+	int	print_normal, fs_userdir, a2c_print;
 } sv_main_hw_facts_t;
 
 extern const sv_main_hw_facts_t	SvMainHw_TargetFacts;
@@ -61,5 +66,9 @@ float		SvMainHw_Timelimit (void);
 float		SvMainHw_Fraglimit (void);
 float		SvMainHw_DefLosses (void);
 float		SvMainHw_AttLosses (void);
+
+/* H2: &net_from, the sender of the packet being read, which SV_FilterPacket
+ * reads and SV_SendBan sends to. */
+unsigned char	*SvMainHw_NetFrom (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

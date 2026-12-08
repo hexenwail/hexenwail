@@ -127,9 +127,14 @@ sv_main_init = []
 # usercmd_t.
 sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 # Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo functions
-# (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo).  hwsv only;
-# reads engine/rust/sv_main_hw_target.c, and calls info_str's Info_* and
-# msg_io's writers as the C did.
+# (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo); slice H2, its
+# packet filtering (the addip, removeip, listip and writeip commands,
+# SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar).
+# hwsv only; reads engine/rust/sv_main_hw_target.c, and calls info_str's
+# Info_* and msg_io's writers as the C did.  H2's callees (Cmd_Argv,
+# FS_MakePath, NET_SendPacket, CON_Printf, Sys_fopen) are extern "C" calls
+# resolved by the engine link, so its harness can record each one; the
+# filterban cvar_t layout is cvar.rs's, which info_str brings in.
 sv_main_hw = ["info_str", "msg_io", "sizebuf", "strlcpy"]
 
 [profile.release]

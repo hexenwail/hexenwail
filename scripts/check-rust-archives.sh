@@ -146,6 +146,14 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
+    # Slice H2 likewise: the packet filtering, static in hwsv's sv_main.c
+    # before, and its filterban cvar, data the archive defines for
+    # SV_InitLocal to register.
+    for sym in SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f SV_SendBan \
+        SV_FilterPacket filterban; do
+        check_count "$archive" "$sym" "$hwents"
+        check_count "$binary" "$sym" "$hwents"
+    done
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to

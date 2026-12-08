@@ -23,11 +23,13 @@ const sv_main_hw_facts_t SvMainHw_TargetFacts =
 	sizeof (((client_t *) 0)->name), sizeof (((client_t *) 0)->userinfo),
 	sizeof (client_frame_t), offsetof (client_frame_t, ping_time),
 	offsetof (edict_t, v), V(level), V(health), V(next_playerclass),
+	offsetof (netadr_t, ip),
 	cs_spawned, MAX_CLIENTS, UPDATE_BACKUP, MAX_INFO_STRING,
 	DM_SIEGE, CLASS_PALADIN, CLASS_DEMON, MAX_PLAYER_CLASS,
 	svc_updatedminfo, svc_updatesiegeinfo, svc_updatesiegeteam,
 	svc_updatesiegelosses, svc_time, svc_updateping,
-	svc_updateentertime, svc_updateuserinfo
+	svc_updateentertime, svc_updateuserinfo,
+	_PRINT_NORMAL, FS_USERDIR, A2C_PRINT
 };
 
 unsigned char *SvMainHw_Clients (void)	{ return (unsigned char *) svs.clients; }
@@ -39,3 +41,4 @@ float SvMainHw_Timelimit (void)		{ return timelimit.value; }
 float SvMainHw_Fraglimit (void)		{ return fraglimit.value; }
 float SvMainHw_DefLosses (void)		{ return *sv_globals.defLosses; }
 float SvMainHw_AttLosses (void)		{ return *sv_globals.attLosses; }
+unsigned char *SvMainHw_NetFrom (void)	{ return (unsigned char *) &net_from; }

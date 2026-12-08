@@ -38,7 +38,10 @@
 # Slice H is HexenWorld's server main program, its sv_main.c, hwsv only.
 # H1: the scoreboard and userinfo functions (SV_CalcPing,
 # SV_FullClientUpdate, SV_ExtractFromUserinfo; sv_main_hw.rs), part
-# hwuserinfo.
+# hwuserinfo.  H2: the packet filtering (the addip, removeip, listip and
+# writeip commands, SV_SendBan, SV_FilterPacket, the filter list and the
+# filterban cvar; the same module and feature, its own harness), part
+# hwfilter.
 #
 # The differential half runs each slice's harness against its C original:
 # each compares the datagram the call writes, byte for byte, with its
@@ -66,7 +69,7 @@ set -euo pipefail
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
 # --shard splits this gate across CI jobs.  The symbol checks after the
 # harnesses run whatever the subset.
-all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo)
+all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo hwfilter)
 
 for arg in "$@"; do
 	case "$arg" in
@@ -133,6 +136,10 @@ hwplayers_symbols=(SV_WriteEntitiesToClient)
 # Slice H1: HexenWorld's alone, for its sv_main.c, sv_send.c, sv_user.c and
 # sv_ccmds.c.
 hwuserinfo_symbols=(SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo)
+# Slice H2: HexenWorld's alone, static in its sv_main.c before and exported
+# now for SV_InitLocal (the four commands) and SV_ReadPackets.  StringToFilter
+# is private to sv_main_hw.rs.  The filterban cvar is data, checked apart.
+hwfilter_symbols=(SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f SV_SendBan SV_FilterPacket)
 
 for port in "${parts[@]}"; do
 	tests=sv_main; variant=h2
@@ -155,6 +162,8 @@ for port in "${parts[@]}"; do
 		hwplayers) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g4_harness.sh; floor_digits=6
 			tests=sv_ents_hw; variant=hw ;;
 		hwuserinfo) feature=sv_main_hw; name=sv_main_hw; runner=run_h1_harness.sh; floor_digits=6
+			tests=sv_main_hw; variant=hw ;;
+		hwfilter) feature=sv_main_hw; name=sv_main_hw; runner=run_h2_harness.sh; floor_digits=6
 			tests=sv_main_hw; variant=hw ;;
 	esac
 	echo "== $step. build the crate with $feature =="
@@ -188,8 +197,8 @@ for port in "${parts[@]}"; do
 	# 100,000 for the init and console commands (six); 200,000 for
 	# HexenWorld's fat PVS and packed updates (six), 200,000 for its packet
 	# entities (six), 200,000 for its inventory update (six), 200,000 for
-	# its player and entity frame (six), and 200,000 for its scoreboard and
-	# userinfo functions (six).
+	# its player and entity frame (six), 200,000 for its scoreboard and
+	# userinfo functions (six), and 200,000 for its packet filtering (six).
 	count_line=$(grep -E "^$name differential harness \([a-z0-9]+\): PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
@@ -266,9 +275,9 @@ for bin in hexenwail h2ded hwsv; do
 		fi
 	done
 	# slices G1 to G4: hwsv's alone
-	# and slice H1
+	# and slices H1 and H2
 	for sym in "${hwents_symbols[@]}" "${hwdelta_symbols[@]}" "${hwinv_symbols[@]}" \
-		"${hwplayers_symbols[@]}" "${hwuserinfo_symbols[@]}"; do
+		"${hwplayers_symbols[@]}" "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}"; do
 		if [ "$bin" = hwsv ]; then want=1; else want=0; fi
 		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
 		if [ "$n" -ne "$want" ]; then
@@ -276,6 +285,18 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
+	# slice H2: the filterban cvar, data defined once in hwsv (the Rust's),
+	# and StringToFilter private to the Rust
+	if [ "$bin" = hwsv ]; then want=1; else want=0; fi
+	n=$(nm "$path" | grep -cE " [BbDd] filterban\$" || true)
+	if [ "$n" -ne "$want" ]; then
+		echo "FAIL: $bin: filterban has $n definitions, expected $want" >&2
+		exit 1
+	fi
+	if nm "$path" | grep -qE " [Tt] StringToFilter\$"; then
+		echo "FAIL: $bin defines StringToFilter, which is private to sv_main_hw.rs" >&2
+		exit 1
+	fi
 	# E2 / slice E
 	for sym in "${spawn_symbols[@]}"; do
 		want=1
@@ -348,8 +369,11 @@ for bin in hexenwail h2ded hwsv; do
 	done
 done
 echo "  HexenWorld's sv_ents.c: no object in the build, none of its private functions in any binary"
-# Slice H1: hwsv's own sv_main.c object (it defines SV_Init, which is how it
-# is told from Hexen II's) must define none of the moved functions.
+# Slices H1 and H2: hwsv's own sv_main.c object (it defines SV_Init, which is
+# how it is told from Hexen II's) must define none of the moved functions,
+# nor StringToFilter, the filter list or the filterban cvar (static there
+# before, so local symbols are looked for too), and must still reference
+# the six it registers and calls, and filterban.
 objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -ne 1 ]; then
@@ -360,13 +384,20 @@ nm "$objects" | grep -qE " T SV_Init\$" || {
 	echo "FAIL: ${objects#"$engine_build"/} does not define SV_Init; is it HexenWorld's sv_main.c?" >&2
 	exit 1
 }
-for sym in "${hwuserinfo_symbols[@]}"; do
-	if nm "$objects" | grep -qE " [Tt] $sym\$"; then
+for sym in "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}" StringToFilter \
+	filterban ipfilters numipfilters; do
+	if nm --defined-only "$objects" | grep -qE " [A-Za-z] $sym\$"; then
 		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which is sv_main_hw.rs's" >&2
 		exit 1
 	fi
 done
-echo "  HexenWorld's sv_main.c object: none of the slice H1 functions"
+for sym in "${hwfilter_symbols[@]}" filterban; do
+	nm "$objects" | grep -qE " U $sym\$" || {
+		echo "FAIL: ${objects#"$engine_build"/} does not reference $sym; SV_InitLocal registers it or SV_ReadPackets calls it" >&2
+		exit 1
+	}
+done
+echo "  HexenWorld's sv_main.c object: none of the slice H1 and H2 functions or storage; it references the H2 six and filterban"
 stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' -o -name 'sv_main_hw_h[0-9]*.c.o' -o -name 'c_ref_h[0-9]*.c.o' -o -name 'h[0-9]_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
@@ -379,7 +410,7 @@ echo "      signon, the inventory and savegame helpers, the map spawn and its"
 echo "      map_checks readout, the init and console commands) and HexenWorld's"
 echo "      sv_ents.c fat PVS, packed updates, packet entities, inventory update and"
 echo "      player and entity frame, and its sv_main.c scoreboard and userinfo"
-echo "      functions -- each harness agrees with its"
+echo "      functions and packet filtering -- each harness agrees with its"
 echo "      C original, every line of it ran, each binary links each symbol once"
 echo "      where it belongs and not elsewhere, no sv_main.c defines any of them,"
 echo "      and hwsv compiles no sv_ents.c."

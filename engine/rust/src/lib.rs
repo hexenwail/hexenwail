@@ -168,7 +168,9 @@ pub mod sv_main_init;
 #[cfg(feature = "sv_ents_hw")]
 pub mod sv_ents_hw;
 // Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo
-// functions, SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo (hwsv
+// functions, SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo; slice
+// H2, its packet filtering, the addip, removeip, listip and writeip commands,
+// SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar (hwsv
 // only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
