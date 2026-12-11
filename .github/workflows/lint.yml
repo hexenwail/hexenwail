@@ -521,6 +521,11 @@ jobs:
       - name: HexenWorld edict reuse waits once a client is spawned
         run: python3 tools/test_edict_reuse.py
 
+      # HexenWorld re-resolves every class model on each load, so a slot
+      # Mod_ClearAll wiped cannot crash the Demoness's signon (#689).
+      - name: HexenWorld class models re-resolved on each load
+        run: python3 tools/test_hw_player_models.py
+
       # Dedicated servers default to the client's 512 MB heap, and running
       # out names -heapsize (in KB) (GitHub #79).
       - name: Dedicated server heap
