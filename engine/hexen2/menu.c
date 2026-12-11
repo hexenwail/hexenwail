@@ -1301,8 +1301,20 @@ static void M_Class_Key (int key)
 
 static int	m_singleplayer_cursor;
 
+/* Rows in the menu: NEW, LOAD, SAVE, the two Portals rows when it is
+ * loaded, then LEVELS, the maps browser (Ironwail's Single Player "Levels"
+ * entry; uhexen2-4hpt).  LEVELS is always the last row. */
+static int M_SinglePlayer_Items (void)
+{
+	return SINGLEPLAYER_ITEMS + ((gameflags & GAME_PORTALS) ? SP_PORTALS_ITEMS : 0) + 1;
+}
+#define SP_LEVELS_ROW	(M_SinglePlayer_Items () - 1)
+
 static void M_Menu_SinglePlayer_f (void)
 {
+	/* The row count follows GAME_PORTALS, which a gamedir change flips. */
+	if (m_singleplayer_cursor >= M_SinglePlayer_Items ())
+		m_singleplayer_cursor = 0;
 	Key_SetDest (key_menu);
 	m_state = m_singleplayer;
 	m_entersound = true;
@@ -1344,11 +1356,11 @@ static void M_SinglePlayer_Draw (void)
 		M_DrawBigString (72, 60 + (3 * 20), mod ? "START" : "OLD MISSION");
 		M_DrawBigString (72, 60 + (4 * 20), mod ? "MOD INTRO" : "PORTALS INTRO");
 	}
+	M_DrawBigString (72, 60 + (SP_LEVELS_ROW * 20), "LEVELS");
 
 	/* Mouse hover */
 	{
-		int items = (gameflags & GAME_PORTALS) ? SINGLEPLAYER_ITEMS + SP_PORTALS_ITEMS : SINGLEPLAYER_ITEMS;
-		int hover = M_MouseToMenuItem(menu_mouse_y, 60, 20, items);
+		int hover = M_MouseToMenuItem(menu_mouse_y, 60, 20, M_SinglePlayer_Items ());
 		if (hover >= 0)
 			m_singleplayer_cursor = hover;
 	}
@@ -1367,31 +1379,24 @@ static void M_SinglePlayer_Key (int key)
 		break;
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-		m_singleplayer_cursor++;
-		if (gameflags & GAME_PORTALS)
-		{
-			if (m_singleplayer_cursor >= SINGLEPLAYER_ITEMS + SP_PORTALS_ITEMS)
-				m_singleplayer_cursor = 0;
-		}
-		else
-		{
-			if (m_singleplayer_cursor >= SINGLEPLAYER_ITEMS)
-				m_singleplayer_cursor = 0;
-		}
+		if (++m_singleplayer_cursor >= M_SinglePlayer_Items ())
+			m_singleplayer_cursor = 0;
 		break;
 	case K_UPARROW:
 		S_LocalSound ("raven/menu1.wav");
 		if (--m_singleplayer_cursor < 0)
-		{
-			if (gameflags & GAME_PORTALS)
-				m_singleplayer_cursor = SINGLEPLAYER_ITEMS + SP_PORTALS_ITEMS - 1;
-			else
-				m_singleplayer_cursor = SINGLEPLAYER_ITEMS - 1;
-		}
+			m_singleplayer_cursor = M_SinglePlayer_Items () - 1;
 		break;
 	case K_ENTER:
 		m_entersound = true;
 		m_enter_portals = 0;
+		/* Before the switch: without Portals LEVELS is row 3, which the
+		 * switch treats as OLD MISSION. */
+		if (m_singleplayer_cursor == SP_LEVELS_ROW)
+		{
+			M_Menu_Maps_f ();
+			break;
+		}
 		switch (m_singleplayer_cursor)
 		{
 		case 0:
@@ -9528,7 +9533,9 @@ static void M_Maps_Key (int key)
 			M_Maps_FilterChanged ();
 			break;
 		}
-		M_Menu_Main_f ();
+		/* back to Single Player, where LEVELS opened it (Ironwail does the
+		 * same) */
+		M_Menu_SinglePlayer_f ();
 		break;
 
 	case K_DOWNARROW:
