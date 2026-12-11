@@ -20,8 +20,8 @@
 //    does, so the frozen values are the code that actually ships rather than
 //    the client variant no binary in this tree contains.
 //
-//    The client variant differs only in the high-bit filter of
-//    Info_SetValueForStarKey: it forces 7-bit characters except for the key
+//    The client variant differs only in the byte filter, Info_FilterChar
+//    (filter_char here): it forces 7-bit characters except for the key
 //    "name", lowercases "team" through q_strcasecmp, and needs neither
 //    sv_highchars nor the q_ctype helpers.  If a client ever compiles this file
 //    again, that branch has to be added here (and the q_strcasecmp/q_tolower
@@ -45,7 +45,8 @@
 //
 // The rest is deliberately literal: statement order, the parse loops, the
 // in-place rewrite boundaries (Info_RemoveKey's memmove, Info_RemovePrefixedKeys
-// restarting from `start`) and the `> 13` retention are the contract, and the
+// restarting from `start`), the filter-then-check order of the setters (#687)
+// and the `> 13` retention are the contract, and the
 // replay compares them across successive calls and against the caller's own
 // buffer, not just against a return value.
 
@@ -123,9 +124,9 @@ use crate::cvar::CvarC;
 /// returns the float `value`, so "0.5" would give 0.5 there while the C's
 /// `.integer` is 0 -- opposite filtering decisions.
 ///
-/// Read once per Info_SetValueForStarKey call rather than per copied byte as
-/// the C does: the copy loop calls nothing that could set a cvar, so the value
-/// cannot change inside it.
+/// Read once per Info_SetValueForStarKey / Info_SetValueForKey call rather than
+/// per filtered byte as the C does: the filter calls nothing that could set a
+/// cvar, so the value cannot change inside it.
 pub(crate) unsafe fn sv_highchars_integer() -> c_int {
     let var = Cvar_FindVar(c"sv_highchars".as_ptr());
 
@@ -326,8 +327,80 @@ pub unsafe extern "C" fn Info_RemovePrefixedKeys(start: *mut c_char, prefix: c_c
 // writing
 //============================================================================
 
+/// The size of C's `fkey[64]` / `fvalue[64]`: room for a 63-byte filtered key
+/// or value and its NUL.  Longer ones are still measured, then rejected.
+const FILTER_BUF: usize = 64;
+
+/// `INFO_FOUND_BACKSLASH` / `INFO_FOUND_QUOTE`: what Info_FilterString saw.
+const FOUND_BACKSLASH: c_int = 1;
+const FOUND_QUOTE: c_int = 2;
+
+/// `Info_FilterChar`, SERVERONLY variant: the byte to store for `c`, or -1 when
+/// it is dropped.  With sv_highchars set (the default) a byte is kept when it
+/// is > 13, i.e. 14..255 through; with it clear the high bit is stripped and
+/// anything below 32 or above 127 is dropped, which leaves 14..127.
+fn filter_char(highchars: c_int, c: c_int) -> c_int {
+    let mut c = c;
+
+    if highchars == 0 {
+        c &= 127;
+        if c < 32 || c > 127 {
+            return -1;
+        }
+    }
+
+    if c > 13 {
+        c
+    } else {
+        -1
+    }
+}
+
+/// `Info_FilterString`: filters all of `src`, stores at most 63 bytes and a
+/// NUL in `out`, ORs FOUND_* into `found` for every filtered byte, and returns
+/// the full filtered length, so an overlong or rejected string is still
+/// measured and scanned to its end.
+unsafe fn filter_string(
+    highchars: c_int,
+    src: *const c_char,
+    out: &mut [u8; FILTER_BUF],
+    found: &mut c_int,
+) -> usize {
+    let mut len = 0;
+    let mut p = src;
+
+    while *p != 0 {
+        let c = filter_char(highchars, *p as u8 as c_int);
+        p = p.add(1);
+        if c < 0 {
+            continue;
+        }
+        if c == b'\\' as c_int {
+            *found |= FOUND_BACKSLASH;
+        } else if c == b'"' as c_int {
+            *found |= FOUND_QUOTE;
+        }
+        if len < FILTER_BUF - 1 {
+            out[len] = c as u8;
+        }
+        len += 1;
+    }
+    out[len.min(FILTER_BUF - 1)] = 0;
+    len
+}
+
 /// `Info_SetValueForStarKey` -- the SERVERONLY variant, which is the one hwsv
 /// compiles.  See the module comment for the client variant's differences.
+///
+/// The key and value are filtered first and every check runs on what would be
+/// stored (#687).  The old order checked the caller's strings, then filtered
+/// while appending: a value made only of dropped bytes passed the empty test
+/// and was written as `\key\` with nothing after it, misaligning every later
+/// pair, and with sv_highchars 0 the high-bit strip turned 0xa2 and 0xdc into
+/// the `"` and `\` the checks had just refused.  A value that filters to ""
+/// deletes the key, as "" does.  A key that filters to "" is handled exactly
+/// as the key "" is: stored as `\\value`, which reads back and removes as the
+/// key "".
 #[no_mangle]
 pub unsafe extern "C" fn Info_SetValueForStarKey(
     s: *mut c_char,
@@ -335,11 +408,17 @@ pub unsafe extern "C" fn Info_SetValueForStarKey(
     value: *const c_char,
     maxsize: usize,
 ) {
-    // C: `char newvalue[1024]`.  Only reached with key and value <= 63 bytes,
-    // because of the length rejection below, so it holds "\key\value".
-    let mut newvalue = [0u8; 1024];
+    // Read once per call rather than per filtered byte as the C does: nothing
+    // between here and the append can set a cvar, so the value cannot change.
+    let highchars = sv_highchars_integer();
+    let mut fkey = [0u8; FILTER_BUF];
+    let mut fvalue = [0u8; FILTER_BUF];
+    let mut found: c_int = 0;
 
-    if !strstr(key, c"\\".as_ptr()).is_null() || !strstr(value, c"\\".as_ptr()).is_null() {
+    let keylen = filter_string(highchars, key, &mut fkey, &mut found);
+    let valuelen = filter_string(highchars, value, &mut fvalue, &mut found);
+
+    if found & FOUND_BACKSLASH != 0 {
         CON_Printf(
             PRINT_NORMAL,
             c"Can't use keys or values with a \\\n".as_ptr(),
@@ -347,7 +426,7 @@ pub unsafe extern "C" fn Info_SetValueForStarKey(
         return;
     }
 
-    if !strstr(key, c"\"".as_ptr()).is_null() || !strstr(value, c"\"".as_ptr()).is_null() {
+    if found & FOUND_QUOTE != 0 {
         CON_Printf(
             PRINT_NORMAL,
             c"Can't use keys or values with a \"\n".as_ptr(),
@@ -355,7 +434,7 @@ pub unsafe extern "C" fn Info_SetValueForStarKey(
         return;
     }
 
-    if strlen(key) > MAX_KEYVALUE || strlen(value) > MAX_KEYVALUE {
+    if keylen > MAX_KEYVALUE || valuelen > MAX_KEYVALUE {
         CON_Printf(
             PRINT_NORMAL,
             c"Keys and values must be < 64 characters.\n".as_ptr(),
@@ -364,73 +443,42 @@ pub unsafe extern "C" fn Info_SetValueForStarKey(
     }
 
     // The removal happens before the empty-value early return: setting a key to
-    // "" deletes it.
-    Info_RemoveKey(s, key);
-    if *value == 0 {
+    // "" (or to bytes that all filter away) deletes it.
+    Info_RemoveKey(s, fkey.as_ptr().cast::<c_char>());
+    if fvalue[0] == 0 {
         return;
     }
 
     // >= maxsize, not > maxsize, for the null termination; +1 for each of key
     // and value for the added `\` characters.  All size_t in the C, so the sum
     // is computed unsigned here too.
-    if strlen(key) + 1 + strlen(value) + 1 + strlen(s) >= maxsize {
+    if keylen + 1 + valuelen + 1 + strlen(s) >= maxsize {
         CON_Printf(PRINT_NORMAL, c"Info string length exceeded\n".as_ptr());
         return;
     }
 
-    // C: `sprintf (newvalue, "\\%s\\%s", key, value)`.  Keys and values cannot
-    // contain `\` at this point -- the check above rejected them -- so this is
-    // the same byte string sprintf produces.
-    let mut n = 0;
-    newvalue[n] = b'\\';
-    n += 1;
-    let keylen = strlen(key);
-    let mut i = 0;
-    while i < keylen {
-        newvalue[n] = *key.add(i) as u8;
-        n += 1;
-        i += 1;
+    // C: `sprintf (s + strlen(s), "\\%s\\%s", fkey, fvalue)`.  Append, do not
+    // overwrite.
+    let mut d = s.add(strlen(s)).cast::<u8>();
+    *d = b'\\';
+    d = d.add(1);
+    for &b in &fkey[..keylen] {
+        *d = b;
+        d = d.add(1);
     }
-    newvalue[n] = b'\\';
-    n += 1;
-    let vallen = strlen(value);
-    let mut i = 0;
-    while i < vallen {
-        newvalue[n] = *value.add(i) as u8;
-        n += 1;
-        i += 1;
+    *d = b'\\';
+    d = d.add(1);
+    for &b in &fvalue[..valuelen] {
+        *d = b;
+        d = d.add(1);
     }
-    newvalue[n] = 0;
-
-    // Append, do not overwrite: `s += strlen (s)` first.
-    let mut s = s.add(strlen(s));
-
-    // Only copy ascii values.  With sv_highchars set (the default) a byte is
-    // kept when it is > 13, i.e. 14..255 through; with it clear the high bit is
-    // stripped and anything below 32 or above 127 is dropped, which leaves
-    // 14..127.
-    let highchars = sv_highchars_integer();
-    let mut v = newvalue.as_ptr();
-    while *v != 0 {
-        let mut c = *v as c_int;
-        v = v.add(1);
-
-        if highchars == 0 {
-            c &= 127;
-            if c < 32 || c > 127 {
-                continue;
-            }
-        }
-
-        if c > 13 {
-            *s = c as c_char;
-            s = s.add(1);
-        }
-    }
-    *s = 0;
+    *d = 0;
 }
 
-/// `Info_SetValueForKey`
+/// `Info_SetValueForKey`.  The `*` test reads the first byte the key will be
+/// stored with (#687): now that the filtered key also removes the old pair, a
+/// dropped byte in front of the `*` (or 0xaa with sv_highchars 0) would
+/// otherwise let a client's setinfo overwrite a server-owned `*` key.
 #[no_mangle]
 pub unsafe extern "C" fn Info_SetValueForKey(
     s: *mut c_char,
@@ -438,7 +486,15 @@ pub unsafe extern "C" fn Info_SetValueForKey(
     value: *const c_char,
     maxsize: usize,
 ) {
-    if *key == b'*' as c_char {
+    let highchars = sv_highchars_integer();
+    let mut k = key;
+    let mut c: c_int = -1;
+
+    while *k != 0 && c < 0 {
+        c = filter_char(highchars, *k as u8 as c_int);
+        k = k.add(1);
+    }
+    if c == b'*' as c_int {
         CON_Printf(PRINT_NORMAL, c"Can't set * keys\n".as_ptr());
         return;
     }
