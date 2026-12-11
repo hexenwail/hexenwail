@@ -22,6 +22,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | script | what it does |
 | --- | --- |
 | `qcdis.py` | disassemble `progs.dat` bytecode |
+| `test_edict_reuse.py` | source pin for #569: in HexenWorld, `ED_Alloc`/`ED_Alloc_Temp` reuse a just-freed edict only while no client is spawned; Hexen II keeps `freetime < 2`. Run by `lint.yml` |
 | `muzzle_sheet.py` | draw every `cl_muzzle` muzzle point on its retail view model frame (one SVG contact sheet; needs retail paks) |
 | `test_hw_muzzle.py` | `cl_muzzle_hw` (#574): compiles `cl_muzzle_math.h` against a HexenWorld session model (attack window plus round trip, weapon and effect pairing, eye distance, one shot per attack, crossbow volleys, temp-entity flyers and their parts, pooled flyers judged off the view axis and tracked from one message to the next, packet-entity shots and the scarab's wings), compiles the slide slot code with `cl_hw_tent_fx.inc`'s explosion pool and update, with `cl_hw_projectiles.inc`'s decoder and `HWCL_LinkPackedProjectiles`, and with `cl_hw.c`'s `HWCL_CopyEntity`/`HWCL_ClearEntity` and the relink's `CL_Muzzle_BeginFrame`, and pins the wiring, with mutants; lint |
 | `hw-muzzle.steps` | step file for `hw-drive.sh`: an Assassin fires the crossbow and the scarab staff with `cl_muzzle_hw 1` and `cl_muzzle_debug 1`, then the crossbow again with `cl_muzzle_hw 0`; read `cl_muzzle:` lines in the client's `qconsole.log` |

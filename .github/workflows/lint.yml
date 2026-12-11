@@ -516,6 +516,11 @@ jobs:
       - name: Loading plaque stays live through a join
         run: python3 tools/test_loading_status.py
 
+      # HexenWorld reuses a freed edict at once only while no client is
+      # spawned, so none sees a new entity lerp from the old one (#569).
+      - name: HexenWorld edict reuse waits once a client is spawned
+        run: python3 tools/test_edict_reuse.py
+
       # Dedicated servers default to the client's 512 MB heap, and running
       # out names -heapsize (in KB) (GitHub #79).
       - name: Dedicated server heap
