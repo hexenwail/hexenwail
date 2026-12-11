@@ -54,6 +54,9 @@ void IN_HideMouse (void);
 
 /* gamepad */
 qboolean IN_HasGamepad (void);
+/* joy_device (Ironwail): the Controller menu's Device row */
+void IN_UseNextGamepad (int dir);
+const char *IN_GamepadName (void);	/* NULL when no pad is open */
 void IN_GPRumble (float low_freq, float high_freq, unsigned int duration_ms);
 
 /* Detected controller brand, used by display layers (menu binding view)
