@@ -265,15 +265,17 @@ echo "== $step. one definition in each binary, none in sv_main.c =="
 for bin in hexenwail h2ded hwsv; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
-	# The -q tests below read nm's output from here, never through a pipe:
+	# The tests below read nm's output from here, never through a pipe:
 	# grep -q exits at the match, nm dies of SIGPIPE, and pipefail turns the
-	# pipeline false, so a definition went unseen.
+	# pipeline false, so a definition went unseen.  The counts read it too:
+	# piped, `|| true' turned a failing nm into 0 definitions, which passes
+	# wherever 0 is the count wanted.
 	syms=$(nm "$path")
 	for sym in "${sound_symbols[@]}"; do
 		want=1
 		# hwsv: its own sv_send.c message functions, and no SV_Max*
 		[ "$bin" = hwsv ] && case "$sym" in SV_Max*) want=0 ;; esac
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
@@ -281,7 +283,7 @@ for bin in hexenwail h2ded hwsv; do
 	done
 	for sym in "${ents_symbols[@]}"; do
 		if [ "$bin" = hwsv ]; then want=0; else want=1; fi
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
@@ -292,7 +294,7 @@ for bin in hexenwail h2ded hwsv; do
 		# hwsv's own sv_init.c defines SV_ModelIndex (its SV_CreateBaseline
 		# is static and inlined away)
 		[ "$bin" = hwsv ] && [ "$sym" = SV_ModelIndex ] && want=1
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
@@ -302,7 +304,7 @@ for bin in hexenwail h2ded hwsv; do
 		if [ "$bin" = hwsv ]; then want=0; else want=1; fi
 		# hwsv's own sv_init.c defines SV_GetLevelname and SV_SaveSpawnparms
 		[ "$bin" = hwsv ] && case "$sym" in SV_GetLevelname|SV_SaveSpawnparms) want=1 ;; esac
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
@@ -312,7 +314,7 @@ for bin in hexenwail h2ded hwsv; do
 	for sym in "${init_symbols[@]}"; do
 		want=1
 		[ "$bin" = hwsv ] && [ "$sym" = SV_Edicts ] && want=0
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
@@ -331,7 +333,7 @@ for bin in hexenwail h2ded hwsv; do
 		"${hwconnless_symbols[@]}" SVC_DirectConnect "${hwdrop_symbols[@]}" \
 		"${hwframe_symbols[@]}"; do
 		if [ "$bin" = hwsv ]; then want=1; else want=0; fi
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
@@ -340,7 +342,7 @@ for bin in hexenwail h2ded hwsv; do
 	# slice H2: the filterban cvar, data defined once in hwsv (the Rust's),
 	# and StringToFilter private to the Rust
 	if [ "$bin" = hwsv ]; then want=1; else want=0; fi
-	n=$(nm "$path" | grep -cE " [BbDd] filterban\$" || true)
+	n=$(grep -cE " [BbDd] filterban\$" <<<"$syms" || true)
 	if [ "$n" -ne "$want" ]; then
 		echo "FAIL: $bin: filterban has $n definitions, expected $want" >&2
 		exit 1
@@ -354,7 +356,7 @@ for bin in hexenwail h2ded hwsv; do
 	done
 	# slice H3: the rcon_password cvar likewise, and the five handlers
 	# private to the Rust
-	n=$(nm "$path" | grep -cE " [BbDd] rcon_password\$" || true)
+	n=$(grep -cE " [BbDd] rcon_password\$" <<<"$syms" || true)
 	if [ "$n" -ne "$want" ]; then
 		echo "FAIL: $bin: rcon_password has $n definitions, expected $want" >&2
 		exit 1
@@ -363,7 +365,7 @@ for bin in hexenwail h2ded hwsv; do
 		"${hwconnless_private_rs[@]}" "${hwframe_private_rs[@]}"; do
 		# grep -c, not -q: -q exits at the match, nm dies of SIGPIPE, and
 		# pipefail turns the pipeline false, so a definition went unseen.
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne 0 ]; then
 			echo "FAIL: $bin defines $sym, which is private to sv_main_hw.rs" >&2
 			exit 1
@@ -372,13 +374,13 @@ for bin in hexenwail h2ded hwsv; do
 	# slice H4a: the four cvars likewise; SV_DropClient once in every binary
 	# (hwsv's the Rust, the others Hexen II's host.c)
 	for sym in "${hwdrop_cvars[@]}"; do
-		n=$(nm "$path" | grep -cE " [BbDd] $sym\$" || true)
+		n=$(grep -cE " [BbDd] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
 		fi
 	done
-	n=$(nm "$path" | grep -cE " [Tt] SV_DropClient\$" || true)
+	n=$(grep -cE " [Tt] SV_DropClient\$" <<<"$syms" || true)
 	if [ "$n" -ne 1 ]; then
 		echo "FAIL: $bin: SV_DropClient has $n definitions, expected 1" >&2
 		exit 1
@@ -387,7 +389,7 @@ for bin in hexenwail h2ded hwsv; do
 	for sym in "${spawn_symbols[@]}"; do
 		want=1
 		[ "$bin" = hwsv ] && [ "$sym" = SV_PrintMapCheck ] && want=0
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
+		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
 			exit 1
