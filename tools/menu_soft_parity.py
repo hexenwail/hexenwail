@@ -25,6 +25,9 @@ Per menu group whose IsSkip helper has a `#if defined(WEBSOFT)` arm:
      WEBSOFT arm, or listed in the group's `soft-ok:` comment.  This is the
      forcing function -- a new row fails the build until somebody decides
      which it is.
+     Separators and submenu links, which write no cvar, go in the group's
+     `soft-nav:` comment instead.  Enum members declared under
+     `#ifdef GLQUAKE` do not exist in the software build and are left out.
   4. Every `soft-ok:` row writes at least one cvar that a translation unit in
      the software build actually reads.  A row may write several cvars (the
      glow cycle writes four); one live reader is enough to call the row real,
@@ -137,6 +140,25 @@ def find_enums(text):
     return out
 
 
+def glquake_only(text, prefix):
+    """Members of the PREFIX_ enum declared inside `#ifdef GLQUAKE`.
+
+    WEBSOFT does not define GLQUAKE (engine/CMakeLists.txt), so these members
+    do not exist in the software build: there is nothing to classify, and a
+    WEBSOFT `case` naming one would not compile."""
+    for m in re.finditer(r'\benum\s*\{', text):
+        body = text[m.end() - 1:match_braces(text, m.end() - 1)]
+        if not re.search(r'\b%s_ITEMS\b' % prefix, body):
+            continue
+        out = set()
+        for blk in re.findall(r'#ifdef\s+GLQUAKE\b(.*?)#endif', body, re.S):
+            if '#else' in blk:
+                blk = blk.split('#else', 1)[0]
+            out |= set(re.findall(r'\b(%s_[A-Z0-9_]+)\b' % prefix, blk))
+        return out
+    return set()
+
+
 def find_function(text, pattern):
     """(body, offset) of the first *definition* matching pattern.
 
@@ -193,6 +215,16 @@ def soft_ok_members(body, prefix):
     m = re.search(r'soft-ok:(.*?)\*/', body, re.S)
     if not m:
         return None
+    return set(re.findall(r'\b%s_[A-Z0-9_]+\b' % prefix, m.group(1)))
+
+
+def soft_nav_members(body, prefix):
+    """Members listed in the group's `soft-nav:` comment: separators and
+    submenu links, rows that write no cvar and so have nothing for check 4
+    to verify.  They must not have an AdjustSliders case either."""
+    m = re.search(r'soft-nav:(.*?)\*/', body, re.S)
+    if not m:
+        return set()
     return set(re.findall(r'\b%s_[A-Z0-9_]+\b' % prefix, m.group(1)))
 
 
@@ -298,19 +330,34 @@ def main():
                  'renderer' % (lineno(text, off), group))
             continue
 
-        for name in members:
-            in_hidden, in_ok = name in hidden, name in declared
-            if not in_hidden and not in_ok:
+        nav = soft_nav_members(body, prefix)
+        gl_only = glquake_only(text, prefix)
+        soft_members = [n for n in members if n not in gl_only]
+        for name in sorted((hidden | declared | nav) & gl_only):
+            fail('menu.c:%d: %s is declared only under GLQUAKE, so it does not '
+                 'exist in the software build; leave it out of M_%s_IsSkip\'s '
+                 'WEBSOFT classification' % (lineno(text, off), name, group))
+        for name in soft_members:
+            n = (name in hidden) + (name in declared) + (name in nav)
+            if n == 0:
                 fail('menu.c:%d: %s is unclassified -- either hide it in '
                      'M_%s_IsSkip\'s WEBSOFT arm or add it to that function\'s '
-                     '`soft-ok:` list'
+                     '`soft-ok:` list (or `soft-nav:` for a separator or a '
+                     'submenu link)'
                      % (lineno(text, off), name, group))
-            elif in_hidden and in_ok:
-                fail('menu.c:%d: %s is both hidden under WEBSOFT and listed as '
-                     'soft-ok' % (lineno(text, off), name, ))
+            elif n > 1:
+                fail('menu.c:%d: %s is in more than one of: hidden under '
+                     'WEBSOFT, soft-ok, soft-nav' % (lineno(text, off), name))
 
         cvars = row_cvars(text, group, prefix)
-        for name in sorted(declared & set(members)):
+        for name in sorted(nav & set(soft_members)):
+            if cvars.get(name):
+                fail('menu.c:%d: %s is declared soft-nav, but '
+                     'M_%s_AdjustSliders writes %s for it -- a row that drives '
+                     'a cvar belongs in soft-ok, where its reader is checked'
+                     % (lineno(text, off), name, group,
+                        ', '.join(sorted(cvars[name]))))
+        for name in sorted(declared & set(soft_members)):
             driven = cvars.get(name, set())
             if not driven:
                 fail('menu.c:%d: %s is declared soft-ok but M_%s_AdjustSliders '
