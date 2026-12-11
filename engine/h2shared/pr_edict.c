@@ -1180,6 +1180,35 @@ instead of being removed and recreated, which can cause interpolated
 angles and bad trails.
 =================
 */
+/* The relaxed reuse policy below exists for the burst of freeing and
+ * allocating while a map's progs spawn its entities.  HexenWorld's delta
+ * protocol has no "new entity in this slot" marker (Hexen II's
+ * U_CLEAR_ENT), so a slot freed and reused with the same model in one
+ * update looks like one entity moving, and the client lerps the new one
+ * from the old one's place (GitHub #569).  That can only be seen by a
+ * spawned client, and SV_SpawnServer puts every client back to connected
+ * before the progs run: measured on demo1, all 410 relaxed reuses were in
+ * the spawn frame with no client spawned.  So in HexenWorld the relaxation
+ * holds only while no client is spawned, and a reuse a client could see
+ * waits the normal half second. */
+#if defined(H2W)
+static qboolean ED_RelaxedReuse (const edict_t *e)
+{
+	int	i;
+
+	if (e->freetime >= 2)
+		return false;
+	for (i = 0; i < MAX_CLIENTS; i++)
+	{
+		if (svs.clients[i].state == cs_spawned)
+			return false;
+	}
+	return true;
+}
+#else
+#define ED_RelaxedReuse(e)	((e)->freetime < 2)
+#endif
+
 edict_t *ED_Alloc (void)
 {
 	int			i;
@@ -1190,7 +1219,7 @@ edict_t *ED_Alloc (void)
 		e = EDICT_NUM(i);
 		// the first couple seconds of server time can involve a lot of
 		// freeing and allocating, so relax the replacement policy
-		if (e->free && (e->freetime < 2 || sv.time - e->freetime > 0.5))
+		if (e->free && (ED_RelaxedReuse (e) || sv.time - e->freetime > 0.5))
 		{
 			ED_ClearEdict (e);
 			e->spawnwalk = sv_physics_walk;
@@ -1233,7 +1262,7 @@ edict_t *ED_Alloc_Temp (void)
 		e = EDICT_NUM(i);
 		// the first couple seconds of server time can involve a lot of
 		// freeing and allocating, so relax the replacement policy
-		if (e->free && (e->freetime < 2 || sv.time - e->freetime > 0.5))
+		if (e->free && (ED_RelaxedReuse (e) || sv.time - e->freetime > 0.5))
 		{
 			ED_ClearEdict (e);
 			e->alloctime = sv.time;
