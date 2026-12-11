@@ -9,7 +9,7 @@ either one rebuilds `.#gamecode`. A new build-time tool must be added to the
 `gamecodeSrc` filter in `flake.nix`, or belongs in `scripts/` instead.
 
 Some scripts are CI gates, run from `.github/workflows/lint.yml`:
-`menu_soft_parity.py`, `test_software_model_flags.py`,
+`menu_soft_parity.py`, `test_soft_cvar_blocks.py`, `test_software_model_flags.py`,
 `test_multiplayer_join.py` and `ironwail_scorecard.py --check`.
 `test_hcc_tail_slack.py`, `test_jsh2colour_threads.py`,
 `test_light_threads.py` and `test_jsh2colour_layout.py` are gates in

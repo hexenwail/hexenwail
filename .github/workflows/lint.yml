@@ -190,6 +190,11 @@ jobs:
       - name: Software renderer cvar defaults match GL
         run: python3 tools/test_soft_cvar_defaults.py
 
+      # r_soft_web.c's "read by the software build" block must be read there,
+      # its GPU-only block must not be (backlog uhexen2-ibnq.4).
+      - name: Software renderer cvar blocks say what they do
+        run: python3 tools/test_soft_cvar_blocks.py
+
       # One SVG (the Hammer of Thyrion "XII" icon) feeds the Windows .ico, the
       # SDL window icon, the Flatpak/AppImage icons and the PWA icons through
       # tools/gen_icons.sh.  Checks sizes and formats, and that every build
