@@ -62,7 +62,13 @@ fi
 # than loaded by app.js (engine/CMakeLists.txt generates the shell from it,
 # #155).  Kept as a debug entry point for "does the engine load when emcc
 # places it?", under a name that cannot win the index.html slot.
-cp "$BUILD_BIN/hexenwail.html" "$DIST_DIR/engine-shell-debug.html"
+# `nix build .#wasm` installs that page as index.html (flake.nix), so its
+# output directory works as BUILD_BIN too.
+if [ -f "$BUILD_BIN/hexenwail.html" ]; then
+	cp "$BUILD_BIN/hexenwail.html" "$DIST_DIR/engine-shell-debug.html"
+else
+	cp "$BUILD_BIN/index.html" "$DIST_DIR/engine-shell-debug.html"
+fi
 
 echo "Assembled PWA artifact in $DIST_DIR (renderer: $BUILD_RENDERER):"
 ls -la "$DIST_DIR"
