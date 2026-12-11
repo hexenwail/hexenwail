@@ -271,6 +271,9 @@ modestate_t	modestate = MS_UNINIT;
 static int	vid_default = -1;	// modenum of 640x480 as a safe default
 static int	vid_modenum = -1;	// current video mode, set after mode setting succeeds
 static int	vid_maxwidth = 640, vid_maxheight = 480;
+/* The largest size the offscreen driver accepts without -force (VID_InitModes).
+ * 8192 covers an 8K capture; past it, -force still works as before. */
+#define OFFSCREEN_MAX_SIZE	8192
 static qboolean	vid_conscale = false;
 static int	WRHeight, WRWidth;
 
@@ -3122,9 +3125,24 @@ static void VID_PrepareModes (void)
 	if (!num_fmodes)
 	{
 		Con_SafePrintf ("No fullscreen video modes available\n");
-		num_wmodes = RES_640X480 + 1;
 		modelist = wmodelist;
 		nummodes = &num_wmodes;
+		/* SDL's offscreen driver has no display at all, so it lists no
+		 * modes, and its surface is whatever size the window is created
+		 * at.  There is no desktop to fit inside: keep every standard
+		 * windowed size and let -width/-height (or vid_width) ask for any
+		 * size up to OFFSCREEN_MAX_SIZE, instead of capping a headless run
+		 * at 640x480 unless -force is given.  A real display that reports
+		 * no modes is unknown territory and keeps the 640x480 cap. */
+		if (SDL_GetCurrentVideoDriver () &&
+		    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
+		{
+			vid_maxwidth = vid_maxheight = OFFSCREEN_MAX_SIZE;
+			Con_SafePrintf ("offscreen video driver: any size up to %d x %d\n",
+					vid_maxwidth, vid_maxheight);
+		}
+		else
+			num_wmodes = RES_640X480 + 1;
 		vid_default = RES_640X480;
 		Cvar_SetValueQuick (&vid_config_glx, modelist[vid_default].width);
 		Cvar_SetValueQuick (&vid_config_gly, modelist[vid_default].height);
