@@ -19,10 +19,8 @@
 # must log no cl_muzzle line after "hw-muzzle: cl_muzzle_hw 0 from here".
 #
 # impulse 9 is the weapons cheat; impulse 1 to 4 pick the four weapons.
-# Unlike hw-muzzle.steps, there is no `console' step first: as the Demoness
-# the signon has left the console up in every run so far.  00-start shows
-# which way it went; if it is down there, every `cmd' below types into the
-# game instead (the `t' of "alias tapfire" opens chat).
+# The first step puts away the console hw-drive.sh leaves down.
+console
 shot 00-start
 cmd echo hw-muzzle: in phase
 cmd alias tapfire "+attack; wait; wait; wait; -attack"
