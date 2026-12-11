@@ -713,6 +713,20 @@ jobs:
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             ./tools/gamepad-hotplug-check.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gamepad-hotplug"
 
+      # The GLES build draws what the desktop GL build draws: the same views
+      # of the synthetic maps, both on llvmpipe (GL 4.6 and GL ES 3.2), at
+      # least 40 dB PSNR and at most 50 pixels off.  Backlog uhexen2-ibnq.6;
+      # until this, .#gles was only ever compiled.
+      - name: GL and GLES render alike on synthetic content
+        run: |
+          set -euo pipefail
+          engine=$(nix build .#nixos --no-link --print-out-paths)
+          gles=$(nix build .#gles --no-link --print-out-paths)
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
+          UTILS_BIN="$utils/bin" MESA="$mesa" \
+            python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
+
       # The engine logs and the summary only: the generated install stays on
       # the runner.
       - name: Upload the validation logs
@@ -727,6 +741,9 @@ jobs:
             ${{ runner.temp }}/gl-synth-smoke/userdir/**/qconsole.log
             ${{ runner.temp }}/gamepad-hotplug/engine.stdout
             ${{ runner.temp }}/gamepad-hotplug/userdir/**/qconsole.log
+            ${{ runner.temp }}/gl-gles/gl/**/*.png
+            ${{ runner.temp }}/gl-gles/gles/**/*.png
+            ${{ runner.temp }}/gl-gles/**/engine.stdout
           if-no-files-found: ignore
 
   flatpak:
