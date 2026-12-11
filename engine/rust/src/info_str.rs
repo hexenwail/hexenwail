@@ -126,7 +126,7 @@ use crate::cvar::CvarC;
 /// Read once per Info_SetValueForStarKey call rather than per copied byte as
 /// the C does: the copy loop calls nothing that could set a cvar, so the value
 /// cannot change inside it.
-unsafe fn sv_highchars_integer() -> c_int {
+pub(crate) unsafe fn sv_highchars_integer() -> c_int {
     let var = Cvar_FindVar(c"sv_highchars".as_ptr());
 
     if var.is_null() {
