@@ -15,7 +15,7 @@ here.  An id that is no longer listed here became a GitHub issue: its body ends
 On 2026-12-11, 91 lines here were already issues (34 open, 57 closed) and were
 removed by matching that line exactly.
 
-## P2 — worth doing (9)
+## P2 — worth doing (8)
 
 - **Mod mist clumping returns at r_alias_blend_depthwrite 1 — needs a fix that is not a global depth-write ban** `uhexen2-t9uv` — uhexen2-gwtq was closed by 096ee3e5d, which banned depth writes for every blended alias branch. uhexen2-g842 reverted that to opt-in (r_alias_blend_depthwrite, default 1 = vanilla) because i…
 - **Hexen II community hub — static site** `uhexen2-96ii` — The Hexen II community has no durable home. The two hubs it has relied on are gone or going:
@@ -23,15 +23,13 @@ removed by matching that line exactly.
 - **Make stub-vs-real a declaration in r_soft_web.c, not a convention** `uhexen2-ibnq.4` — r_soft_web.c splits its cvars into two blocks by comment: 'light policy: honoured by cl_main.c / cl_effect.c' and 'GPU-only knobs: present for linkage, hidden in the menu'.
 - **Check in the GL-vs-GLES headless render comparison as a gate** `uhexen2-ibnq.6` — The burst-and-cross-match harness from the 'cross-build-headless-render-comparison-2026-08-15' memory exists only as a memory and a set of ad-hoc invocations.
 - **Port vkQuake's compute water warp (cs_tex_warp.comp)** `uhexen2-ivqh` — Source: vkQuake Shaders/cs_tex_warp.comp, 40 lines.
-- **Browser runtime smoke test of the PWA: import paks, launch engine, verify saves** `uhexen2-l55x` — All web-build verification so far has been static (builds, node tests, generated-JS inspection) — no real browser runtime testing with actual Hexen II pak data has occurred.
 - **Runtime-verify the MIDI callback deferral on Windows (uhexen2-99v0 follow-up)** `uhexen2-rr4z` *(blocked)* — Follow-up to uhexen2-99v0 / uhexen2-q646, fixed in commit c9ecbc982. engine/h2shared/midi_win.c is Windows-only (PLATFORM_SOURCES, WIN32 branch of engine/CMakeLists.txt), so nothing in that…
 - **Reply to Inky with the MapSearch suggestions he asked for** `uhexen2-wknf` — Inky closed the MapSearch naming question on Discord 2026-09-01 with an open invitation: "if Claude or you have ideas/suggestions to make the tool better or widely known, don't hesitate to t…
 
-## P3 — someday (7)
+## P3 — someday (6)
 
 - **SoT docks/winter: monsters and props embedded in world brushes at spawn** `uhexen2-1jbs` *(blocked)* — Map-side, for relay to Mathuzzz — not an engine defect, but now measurable.
 - **vid_saveresize: needs a resizable window first** `uhexen2-a5nn.28` — Split out of uhexen2-a5nn.26 (the vid_* family port).
-- **Reach the maps browser from the menu, not just the menu_maps command** `uhexen2-4hpt` — uhexen2-a5nn.13 landed menu_maps as a command only ('feat(menu): maps browser (menu_maps), Ironwail's ExtraMaps', bd07a27c4 at time of writing).
 - **WASM: quad/polygon draw path is newly reachable and has never been run in a browser** `uhexen2-7z2l` *(blocked)* — Fixing uhexen2-menr.1 (commit e13ab194c) uncovered that the WASM build had GL_QUADS and GL_POLYGON #defined to 0 in eight separate files.
 - **Triage of a5nn.23 items 6-8 (input, sound, diagnostics): one substantive item, ten small independent ones** `uhexen2-a5nn.34` — Items 6, 7 and 8 of the uhexen2-a5nn.23 queue (input, sound, diagnostics), surveyed 2026-09-02 in one pass after items 2-5 were dealt with.
 - **Listening test on snd_resample 1, then decide the default flip** `uhexen2-edqp` *(blocked)* — uhexen2-og0w landed a band-limited (Blackman-windowed sinc, 16-tap polyphase) load-time resampler behind cvar snd_resample, defaulting to 0 (legacy nearest-sample).
