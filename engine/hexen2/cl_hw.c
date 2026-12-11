@@ -471,9 +471,20 @@ static qboolean HWCL_LoadModels (void)
 		cl.model_precache[i] = model;
 	}
 
+	/* Every time, not only when the slot is NULL.  A local game before the
+	 * connect leaves these pointing at slots CL_ParseServerInfo reserved
+	 * with Mod_FindName.  Mod_ClearAll wipes, name and all, every slot that
+	 * is not a cache-held alias model: one reserved and never loaded (the
+	 * Demoness's, when the local progs did not precache her), or one held on
+	 * the hunk (an enhanced-model substitute).  The stale pointer then
+	 * reached Mod_Extradata the first time a Demoness was drawn:
+	 * "Mod_LoadModel:  not found" and the client died (#689).  Mod_ForName
+	 * returns a loaded slot at once, and NULL for a model that is not
+	 * there (succubus.mdl without the mission pack), which every user of
+	 * player_models[] already allows for.  tools/test_hw_player_models.py
+	 * pins this. */
 	for (i = 0; i < MAX_PLAYER_CLASS; i++)
-		if (!player_models[i])
-			player_models[i] = Mod_ForName (player_names[i], false);
+		player_models[i] = Mod_ForName (player_names[i], false);
 
 	if (!cl.model_precache[1])
 		return false;

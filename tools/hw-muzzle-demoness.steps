@@ -1,0 +1,74 @@
+# hw-muzzle-demoness.steps -- cl_muzzle_hw (#574) live for the Demoness's
+# temp-entity flyers, for tools/hw-drive.sh: blood rain (TE 69), acid orb
+# (TE 79), flame orb and lightning ball (TE 75), each from a stand, then the
+# acid orb while strafing.  The companion of hw-muzzle.steps; the
+# Demoness needs the Portal of Praevus data (portals/pak3.pak under BASEDIR),
+# and -portals on the client, which together set the connect packet's portals
+# flag hwsv checks:
+#
+#   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-demoness.steps ./tools/hw-drive.sh /tmp/out-hwd -portals +_cl_playerclass 5
+#
+# With cl_muzzle_hw 1 and cl_muzzle_debug 1, the blood rain, acid orb and
+# lightning ball taps must each log a "cl_muzzle: hw tent N type ..." line
+# naming the weapon's view model (sucwp1, sucwp2, sucwp4), a "cl_muzzle: tent
+# N accept" line and a "first frame on screen ... apart 0.000" line.  The
+# flame orb logs nothing: untomed it is a stream (TE_FIREWALL), which
+# cl_muzzle never slides (cl_muzzle_math.h).  The strafing tap must be
+# accepted too.  Then `j` turns cl_muzzle_hw off, and an acid orb tap
+# must log no cl_muzzle line after "hw-muzzle: cl_muzzle_hw 0 from here".
+#
+# impulse 9 is the weapons cheat; impulse 1 to 4 pick the four weapons.
+# The first step puts away the console hw-drive.sh leaves down.
+console
+shot 00-start
+cmd echo hw-muzzle: in phase
+cmd alias tapfire "+attack; wait; wait; wait; -attack"
+cmd alias hwoff "echo hw-muzzle: cl_muzzle_hw 0 from here; cl_muzzle_hw 0"
+cmd alias strafeon "echo hw-muzzle: strafing; +moveright"
+cmd bind f tapfire
+cmd bind j hwoff
+cmd bind k strafeon
+cmd bind l -moveright
+cmd cl_muzzle_debug 1
+cmd cl_muzzle_hw 1
+cmd impulse 9
+sleep 1
+cmd echo hw-muzzle: blood rain
+cmd impulse 1
+sleep 2
+shot 01-bloodrain-ready
+key f
+shotf 02-bloodrain
+sleep 3
+cmd echo hw-muzzle: acid orb
+cmd impulse 2
+sleep 2
+key f
+shotf 03-acidorb
+sleep 3
+cmd echo hw-muzzle: flame orb
+cmd impulse 3
+sleep 2
+key f
+shotf 04-flameorb
+sleep 3
+cmd echo hw-muzzle: lightning ball
+cmd impulse 4
+sleep 2
+key f
+shotf 05-lightning
+sleep 3
+cmd impulse 2
+sleep 2
+key k
+sleep 1
+key f
+shotf 06-acidorb-strafing
+sleep 1
+key l
+sleep 2
+key j
+key f
+shotf 07-acidorb-off
+sleep 3
