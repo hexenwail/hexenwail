@@ -202,7 +202,7 @@ void SV_ExtractFromUserinfo (client_t *cl)
 	// name (#679).
 	for (p = (char *) val, q = name; *p && q < name + sizeof(name) - 1; p++)
 	{
-		int	c = *p;
+		int	c = (unsigned char) *p;	// as the setter reads it
 
 		if (!sv_highchars.integer)
 		{

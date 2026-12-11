@@ -1141,17 +1141,18 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     // "(n)" no earlier pass tried and at most max_clients - 1 other clients
     // hold a name, so this ends within max_clients renames (#679).
     // The name starts as the userinfo's put through Info_SetValueForStarKey's
-    // byte filter (the byte as a signed char; with sv_highchars 0 its low
-    // seven bits, dropped below 32; kept above 13), less every `"', which the
-    // filter can make of a high byte and the setter would refuse; so a
-    // stored rename is byte for byte this name.  The trim above already
+    // byte filter (the byte read unsigned, as the setter reads it, so with
+    // sv_highchars 1 every byte above 13 is kept, 128 and up among them;
+    // with sv_highchars 0 its low seven bits, dropped below 32), less every
+    // `"', which the filter can make of a high byte and the setter would
+    // refuse; so a stored rename is byte for byte this name.  The trim above already
     // dropped the `"' unless the trimmed name was too long to store.
     {
         let highchars = sv_highchars_integer();
         let mut r = val;
         let mut w = nm;
         while *r != 0 && w < nm.add(name_size - 1) {
-            let mut c = *r as c_int;
+            let mut c = *r as u8 as c_int;
             r = r.add(1);
             if highchars == 0 {
                 c &= 127;

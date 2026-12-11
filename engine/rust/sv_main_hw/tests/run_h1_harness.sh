@@ -135,6 +135,10 @@ if [ -z "$CASES" ]; then
 	floor quote 22000
 	floor quote_dup 8000
 	floor highchars_off 16000
+	# the client's name compared with the userinfo's, and among them names
+	# with a byte of 128 or more (read signed, they were dropped)
+	floor name_checked 62000
+	floor high_name 570
 	# rate, playerclass and msg, each clamp
 	floor rate 45000
 	floor rate_low 21000

@@ -26,12 +26,20 @@
 #          fit, so the first client spawns with an empty name, and the second
 #          one's "(1)" does not fit either, so its name stays empty, a
 #          duplicate of the first's.
+#   highbyte  a name with a byte of 128 or more, which sv_highchars 1 (the
+#          default) keeps.  Not a hang: it pins that the fix keeps the byte in
+#          both names.  The first version of the fix read the byte signed and
+#          dropped it, so the names came out "bb" and "(1)bb", unique but
+#          wrong; this scenario wants the exact names.  Its userinfo is
+#          quoted, as a real client's is: unquoted, COM_Parse ends the word
+#          at the high byte (it reads a signed char), and the name is "b".
 #
 # Each scenario starts its own hwsv, spawns client A with a raw netchan (the
 # server's own `cmd ...' stufftexts drive the signon), then connects client B
 # under the same userinfo, spawns it too, and asks the server for `status'.
 # PASS needs: B accepted and spawned, `status' answered within REPLY seconds,
-# and A's and B's names in that status different.  Before the fix the
+# and A's and B's names in that status different (and, where a scenario
+# names them, exactly those).  Before the fix the
 # `status' never comes back.  Spawning B matters: the gamecode sets the
 # class on spawn, and PF_setclass copied the userinfo's name over the
 # deduplicated one, so a name the userinfo could not hold came back.
@@ -262,7 +270,14 @@ def status_names(port):
         return None
     return re.findall(r'^\d+ -?\d+ -?\d+ -?\d+ "(.*)" "', m[1:].decode("latin-1"), re.M)
 
-def scenario(label, userinfo, tmp, prespawn=False):
+def judge(names, want):
+    if len(names) != 2 or names[0].lower() == names[1].lower():
+        return False, "names not unique: %r" % names
+    if want is not None and names != want:
+        return False, "names %r, want %r" % (names, want)
+    return True, "names %r" % names
+
+def scenario(label, userinfo, tmp, prespawn=False, want=None):
     out = os.path.join(tmp, label)
     os.makedirs(out)
     port = free_port()
@@ -286,9 +301,7 @@ def scenario(label, userinfo, tmp, prespawn=False):
             names = status_names(port)
             if names is None:
                 return False, "no status after both spawned; see " + log
-            if len(names) != 2 or names[0].lower() == names[1].lower():
-                return False, "names not unique: %r" % names
-            return True, "names %r" % names
+            return judge(names, want)
         if not a.signon():
             return False, "client A did not spawn; see " + log
         t = threading.Thread(target=keepalive, args=(a, stop), daemon=True)
@@ -316,9 +329,7 @@ def scenario(label, userinfo, tmp, prespawn=False):
                            % (spam, log))
         if not accepted:
             return False, "B was not accepted, status %r" % names
-        if len(names) != 2 or names[0].lower() == names[1].lower():
-            return False, "names not unique: %r" % names
-        return True, "names %r" % names
+        return judge(names, want)
     finally:
         stop.set()
         stop_server(p)
@@ -343,10 +354,15 @@ def main():
         # 189+ bytes with the empty name: "unnamed" (13 bytes with its key)
         # does not fit once `\name\' is gone, and neither does "(1)".
         ("full", "\\name\\" + pad + pad.replace("pad", "pae") + "\\pq\\" + "y" * 47),
+        # a high byte, kept by the default sv_highchars 1, in both names.
+        # Quoted, as a real client sends it: COM_Parse reads a signed char,
+        # so an unquoted word ends at the first byte of 128 or more
+        ("highbyte", '"\\name\\b\xe9b"'),
     ]
+    want = {"highbyte": ["b\xe9b", "(1)b\xe9b"]}
     failed = 0
     for label, ui in scenarios:
-        ok, what = scenario(label, ui, tmp, prespawn=label == "prespawn")
+        ok, what = scenario(label, ui, tmp, prespawn=label == "prespawn", want=want.get(label))
         print("%s %s: %s" % ("PASS" if ok else "FAIL", label, what))
         failed += not ok
     print("output in", tmp)

@@ -116,6 +116,7 @@ mutants=(
 	'KILL|quotes kept in the compared name (#679)|s/if c != b.". as c_int && c > 13 \{/if c > 13 {/'
 	'KILL|control bytes kept in the compared name (#679)|s/if c != b.". as c_int && c > 13 \{/if c != b'"'"'"'"'"' as c_int {/'
 	'KILL|high bit kept without sv_highchars (#679)|s/                c &= 127;\n//'
+	'KILL|the name byte read signed, high bytes dropped (#679)|s/let mut c = \*r as u8 as c_int;/let mut c = *r as c_int;/'
 	'KILL|(n) not stripped|s/                ptr = nm.add\(3\);/                ptr = nm;/'
 	'KILL|(nn) not stripped|s/                ptr = nm.add\(4\);/                ptr = nm;/'
 	'KILL|(n) strip reads nm[1]|s/if \*nm.add\(2\) == b.\). as c_char \{/if *nm.add(1) == b'"'"')'"'"' as c_char {/'

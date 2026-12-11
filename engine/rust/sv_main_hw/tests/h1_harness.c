@@ -483,6 +483,7 @@ static size_t	loglen_after[3][3];
 
 /* inputs remembered for the outcome counts */
 static char	in_name[256];
+static int	name_checked, name_high;	/* name_agrees compared; a byte >= 128 in it */
 static int	in_has_name;
 static char	in_rate[32], in_class[32], in_msg[32];
 static int	in_prefixed, in_rate_empty;
@@ -984,6 +985,7 @@ enum {
 	O_CASES, O_NAME_MISSING, O_NAME_EMPTY, O_LEAD, O_TRAIL, O_ALL_SPACES, O_RENAMED, O_LONG80,
 	O_REFUSED64, O_CONSOLE, O_UNNAMED, O_DUP, O_DUP_CHAIN, O_STRIP3, O_STRIP4, O_STALE, O_ENDLESS,
 	O_REFUSED_RENAME, O_LENGTH_EXCEEDED, O_QUOTE, O_QUOTE_DUP, O_QUOTE_REFUSED, O_HIGHCHARS_OFF,
+	O_NAME_CHECKED, O_HIGH_NAME,
 	O_RATE, O_RATE_LOW, O_RATE_HIGH, O_RATE_EMPTY,
 	O_CLASS, O_CLASS_PALADIN, O_CLASS_SIEGE_HIGH, O_CLASS_RANGE0, O_CLASS_DEMON0, O_CLASS_REWRITE, O_CLASS_DEAD,
 	O_MSG,
@@ -995,6 +997,7 @@ static const char *const	outcome_names[O_NUM] = {
 	"cases", "name_missing", "name_empty", "lead", "trail", "all_spaces", "renamed", "long80",
 	"refused64", "console", "unnamed", "dup", "dup_chain", "strip3", "strip4", "stale", "endless",
 	"refused_rename", "length_exceeded", "quote", "quote_dup", "quote_refused", "highchars_off",
+	"name_checked", "high_name",
 	"rate", "rate_low", "rate_high", "rate_empty",
 	"class", "class_paladin", "class_siege_high", "class_range0", "class_demon0", "class_rewrite", "class_dead",
 	"msg",
@@ -1034,6 +1037,13 @@ static void tally (void)
 		outcomes[O_QUOTE_REFUSED]++;
 	if (!sv_highchars.integer)
 		outcomes[O_HIGHCHARS_OFF]++;
+	if (name_checked)
+	{
+		outcomes[O_NAME_CHECKED]++;
+		if (name_high)
+			outcomes[O_HIGH_NAME]++;
+	}
+	name_checked = name_high = 0;
 	{
 		char	t[256];
 
@@ -1132,24 +1142,60 @@ static void tally_update (void)
 		outcomes[O_PING_INTMIN]++;
 }
 
-/* After a rename, the client's name is the userinfo's unless the userinfo
- * had no room for it (#679: no other refusal is left).  Not asked of a
- * userinfo whose keys and values no longer pair up (an odd count of `\'):
- * Info_SetValueForStarKey tests for an empty value before its byte filter,
- * so a value of only dropped bytes is stored as a key with nothing after it,
- * and the lookup then reads the wrong pair. */
-static int rename_agrees (void)
+/* A name a client can put in its userinfo: every byte one the server keeps
+ * as it is.  With sv_highchars 0 the connect path drops every byte outside
+ * 32..127 and setinfo's Info_SetValueForStarKey masks to seven bits; with it
+ * set, the connect token holds no byte below 33 (COM_Parse ends a word
+ * there) and the setter drops 1..13.  Any other byte is the harness's own.
+ * (Turning sv_highchars off while a client holds a high byte is the one way
+ * past this, and the setter then masks 0xA2 to a `"' after refusing `"':
+ * the name and the userinfo differ by that `"' alone.  #687.) */
+static int sendable_name (const char *s)
+{
+	for ( ; *s; s++)
+	{
+		int	c = (byte) *s;
+
+		if (!sv_highchars.integer && (c > 127 || c < 32))
+			return 0;
+		if (c <= 13)
+			return 0;
+	}
+	return 1;
+}
+
+/* The client's name is the userinfo's, cut to sizeof (cl->name) - 1 bytes,
+ * whether or not it was renamed (#679).  Not asked when the userinfo could not
+ * take the last write: no room left ("Info string length exceeded"), or a
+ * trimmed name of 64 or more refused with its `"' still in it and no rename
+ * after.  Nor of a userinfo whose keys and values no longer pair up (an odd
+ * count of `'): Info_SetValueForStarKey tests for an empty value before its
+ * byte filter, so a value of only dropped bytes is stored as a key with
+ * nothing after it, and the lookup then reads the wrong pair (#687).  Nor of
+ * a name sendable_name says no client can send.
+ * Before this check covered unrenamed names, a filter that read the byte
+ * signed dropped every byte of 128 or more from the client's name while the
+ * userinfo kept it, and nothing noticed. */
+static int name_agrees (void)
 {
 	const byte	*h = head_out[SIDE_C];
 	const char	*ui = (const char *) h + offsetof (client_t, userinfo), *c;
+	char		want[sizeof (((client_t *) 0)->name)];
 	int		slashes = 0;
 
 	for (c = ui; *c; c++)
 		slashes += *c == '\\';
-	if (!renames[SIDE_C] || (slashes & 1) || strstr (logs[SIDE_C], "Info string length exceeded"))
+	if ((slashes & 1) || strstr (logs[SIDE_C], "Info string length exceeded"))
 		return 1;
-	return !strcmp ((const char *) h + offsetof (client_t, name),
-			Info_ValueForKey ((const char *) h + offsetof (client_t, userinfo), "name"));
+	if (!renames[SIDE_C] && strstr (logs[SIDE_C], "Keys and values must be < 64"))
+		return 1;
+	if (!sendable_name (in_name))
+		return 1;
+	q_strlcpy (want, Info_ValueForKey (ui, "name"), sizeof (want));
+	name_checked = 1;
+	for (c = want; *c; c++)
+		name_high |= (byte) *c >= 128;
+	return !strcmp ((const char *) h + offsetof (client_t, name), want);
 }
 
 /* No other spawned or connecting client may have the extracted client's
@@ -1259,8 +1305,8 @@ int main (int argc, char **argv)
 			mismatch (i, "a client or an edict the calls must not write");
 		else if (!fatal_hit[SIDE_C][0] && !unique_name ())
 			mismatch (i, "the extracted name is another spawned client's (#679)");
-		else if (!fatal_hit[SIDE_C][0] && !rename_agrees ())
-			mismatch (i, "a stored rename is not the client's name (#679)");
+		else if (!fatal_hit[SIDE_C][0] && !name_agrees ())
+			mismatch (i, "the client's name is not the userinfo's (#679)");
 		else
 		{
 			tally ();
