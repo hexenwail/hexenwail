@@ -3485,6 +3485,36 @@ static qboolean M_Display_IsSkip (int cursor)
 		return true;
 	if (cursor == DISP_SEP || cursor == DISP_SEP2)
 		return true;
+#if defined(WEBSOFT)
+	/* The video block of M_Display_Draw and M_Display_AdjustSliders is
+	 * GLQUAKE-only, so in the software build these rows were never drawn
+	 * and did nothing, yet the cursor still stopped on them: an invisible
+	 * stretch of the menu.  Contrast is drawn, but the software renderer
+	 * never reads v_contrast, so its slider moved nothing.  uhexen2-ibnq.7. */
+	switch (cursor)
+	{
+	case DISP_CONTRAST:
+	case DISP_FULLSCREEN:
+	case DISP_RESOLUTION:
+	case DISP_MSAA:
+	case DISP_VSYNC:
+	case DISP_MAXFPS:
+	case DISP_SHOWFPS:
+	case DISP_MENUFADE:
+	case DISP_MENUFADEALPHA:
+	case DISP_APPLY:
+		return true;
+	default:
+		break;
+	}
+	/* What stays, checked by tools/menu_soft_parity.py against the cvars
+	 * each row writes and the sources CMake compiles into the build.
+	 *
+	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE */
+	/* Separators and submenu links: no cvar to check.
+	 *
+	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP, DISP_SEP2 */
+#endif
 #ifdef GLQUAKE
 	if (cursor == DISP_APPLY && !VID_MenuNeedApply ())
 		return true;
