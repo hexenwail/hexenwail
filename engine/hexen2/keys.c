@@ -977,6 +977,41 @@ static void Key_Unbindall_f (void)
 		Key_SetBinding(i, NULL);
 }
 
+/*
+===================
+Key_Bindlist_f
+
+Ironwail's bindlist: every bound key and its command, then the count.  The
+gamepad ALT layer is part of keybindings[] (K_GP_A_ALT and up), so it is
+listed with the rest; double-tap bindings (bind2) follow, marked as such.
+===================
+*/
+static void Key_Bindlist_f (void)
+{
+	int	i, count = 0, doubles = 0;
+
+	for (i = 0; i < MAX_KEYS; i++)
+	{
+		if (keybindings[i] && *keybindings[i])
+		{
+			Con_SafePrintf ("   %s \"%s\"\n", Key_KeynumToString(i), keybindings[i]);
+			count++;
+		}
+	}
+	for (i = 0; i < MAX_KEYS; i++)
+	{
+		if (doublebindings[i] && *doublebindings[i])
+		{
+			Con_SafePrintf ("   %s \"%s\" (double-tap)\n", Key_KeynumToString(i), doublebindings[i]);
+			doubles++;
+		}
+	}
+	if (doubles)
+		Con_SafePrintf ("%i bindings, %i double-tap\n", count, doubles);
+	else
+		Con_SafePrintf ("%i bindings\n", count);
+}
+
 
 /*
 ===================
@@ -1288,6 +1323,7 @@ void Key_Init (void)
 	Cmd_AddCommand ("bind",Key_Bind_f);
 	Cmd_AddCommand ("unbind",Key_Unbind_f);
 	Cmd_AddCommand ("unbindall",Key_Unbindall_f);
+	Cmd_AddCommand ("bindlist",Key_Bindlist_f);
 	Cmd_AddCommand ("bind2",Key_Bind2_f);
 	Cmd_AddCommand ("unbind2",Key_Unbind2_f);
 
