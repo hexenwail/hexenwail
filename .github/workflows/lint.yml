@@ -435,6 +435,11 @@ jobs:
       - name: Maps browser resume
         run: python3 tools/test_maps_resume.py
 
+      # Single Player's LEVELS row opens the Maps browser, Esc comes back
+      # (uhexen2-4hpt, Ironwail's "Levels").
+      - name: Single Player LEVELS reaches the Maps browser
+        run: python3 tools/test_sp_levels.py
+
       # sv_autoload: death loads the last save on this map (#410).
       - name: sv_autoload
         run: python3 tools/test_sv_autoload.py
