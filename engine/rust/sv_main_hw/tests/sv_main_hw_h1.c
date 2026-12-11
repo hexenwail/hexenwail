@@ -7,6 +7,11 @@
  * beside this file includes it; no engine target compiles it.  The engine's
  * implementation is engine/rust/src/sv_main_hw.rs (#469 slice H1).
  *
+ * Changes from sv_main.c as it was: SV_ExtractFromUserinfo's duplicate
+ * name loop, which could spin forever and read past a short name (#679),
+ * and checked spawned clients only, not ones still connecting (#688).
+ * The Rust took the same fix, so this stays the reference it is held to.
+ *
  * (from sv_main.c -- hexenworld server main program)
  *
  * Copyright (C) 1996-1997  Id Software, Inc.
@@ -137,12 +142,20 @@ void SV_ExtractFromUserinfo (client_t *cl)
 	client_t	*client;
 	char		newname[80];	// 80 > 32 == sizeof(cl->name) because we
 							// will be trimming below
+	char		name[sizeof(cl->name)];	// the name as cl->name will hold it
 
 	// name for C code
 	val = Info_ValueForKey (cl->userinfo, "name");
 
-	// trim user name
+	// trim user name, and drop every `"': the info string refuses a value
+	// with one, so no rename of such a name could ever be stored (#679)
 	q_strlcpy(newname, val, sizeof(newname));
+	for (p = q = newname; *p; p++)
+	{
+		if (*p != '"')
+			*q++ = *p;
+	}
+	*q = 0;
 	for (p = newname; *p == ' ' && *p; p++)
 		;
 
@@ -154,10 +167,15 @@ void SV_ExtractFromUserinfo (client_t *cl)
 		*q = 0;
 	}
 
-	for (p = newname + strlen(newname) - 1; p != newname && *p == ' '; p--)
-		;
+	// (an empty name, which a name of quotes now is, read the byte before
+	// newname here: skipped, as the Rust port does)
+	if (newname[0])
+	{
+		for (p = newname + strlen(newname) - 1; p != newname && *p == ' '; p--)
+			;
 
-	p[1] = 0;
+		p[1] = 0;
+	}
 
 	if (strcmp(val, newname))
 	{
@@ -171,37 +189,65 @@ void SV_ExtractFromUserinfo (client_t *cl)
 		val = Info_ValueForKey (cl->userinfo, "name");
 	}
 
-	// check to see if another user by the same name exists
+	// check to see if another user by the same name exists.  The check is
+	// on the name as cl->name will hold it, and each pass tests its own
+	// rename whether or not the userinfo could store it: every rename is a
+	// "(n)" no earlier pass tried and at most MAX_CLIENTS - 1 other clients
+	// hold a name, so this ends within MAX_CLIENTS renames.  It retried the
+	// userinfo's name, which stays a duplicate when the rename is refused,
+	// and spun forever (#679).
+	// The name starts as the userinfo's put through Info_SetValueForStarKey's
+	// byte filter, less every `"', which the filter can make of a high byte
+	// and the setter would refuse; so a stored rename is byte for byte this
+	// name (#679).
+	for (p = (char *) val, q = name; *p && q < name + sizeof(name) - 1; p++)
+	{
+		int	c = (unsigned char) *p;	// as the setter reads it
+
+		if (!sv_highchars.integer)
+		{
+			c &= 127;
+			if (c < 32)
+				continue;
+		}
+		if (c != '"' && c > 13)
+			*q++ = c;
+	}
+	*q = 0;
 	while (1)
 	{
 		for (i = 0, client = svs.clients; i < MAX_CLIENTS; i++, client++)
 		{
-			if (client->state != cs_spawned || client == cl)
+			// spawned or still connecting: two clients joining under one
+			// name before either spawned both kept it (#688)
+			if ((client->state != cs_spawned && client->state != cs_connected) || client == cl)
 				continue;
-			if (!q_strcasecmp(client->name, val))
+			if (!q_strcasecmp(client->name, name))
 				break;
 		}
 		if (i != MAX_CLIENTS)
 		{	// dup name
-			const char	*ptr = val;
+			const char	*ptr = name;
 
-			if (val[0] == '(')
+			// a "(n)" or "(nn)" prefix, read no further than the name
+			// goes: past its end is stale bytes (#679)
+			if (name[0] == '(' && name[1])
 			{
-				if (val[2] == ')')
-					ptr = val + 3;
-				else if (val[3] == ')')
-					ptr = val + 4;
+				if (name[2] == ')')
+					ptr = name + 3;
+				else if (name[2] && name[3] == ')')
+					ptr = name + 4;
 			}
 			// limit to sizeof(cl->name) here to make it fit
 			q_snprintf(newname, sizeof(cl->name), "(%d)%-.40s", dupc++, ptr);
 			Info_SetValueForKey (cl->userinfo, "name", newname, MAX_INFO_STRING);
-			val = Info_ValueForKey (cl->userinfo, "name");
+			q_strlcpy(name, newname, sizeof(name));
 		}
 		else
 			break;
 	}
 
-	q_strlcpy (cl->name, val, sizeof(cl->name));
+	q_strlcpy (cl->name, name, sizeof(cl->name));
 
 	// rate command
 	val = Info_ValueForKey (cl->userinfo, "rate");

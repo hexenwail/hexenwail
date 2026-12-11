@@ -3816,7 +3816,9 @@ static void PF_setclass (void)
 
 	sprintf(temp,"%d",(int)newclass);
 	Info_SetValueForKey (host_client->userinfo, "playerclass", temp, MAX_INFO_STRING);
-	q_strlcpy (host_client->name, Info_ValueForKey(host_client->userinfo, "name"), sizeof(host_client->name));
+	// no copy of the userinfo's name into host_client->name here: it is
+	// SV_ExtractFromUserinfo's, deduplicated, and the userinfo cannot always
+	// hold that name, so the copy brought a duplicate back on spawn (#679)
 	host_client->sendinfo = true;
 
 	// process any changed values
