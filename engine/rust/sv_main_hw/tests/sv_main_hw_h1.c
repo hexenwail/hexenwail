@@ -147,12 +147,14 @@ void SV_ExtractFromUserinfo (client_t *cl)
 	// name for C code
 	val = Info_ValueForKey (cl->userinfo, "name");
 
-	// trim user name, and drop every `"': the info string refuses a value
-	// with one, so no rename of such a name could ever be stored (#679)
+	// trim user name, and drop every byte that is or filters to a `"': the
+	// info string refuses a value with one after its byte filter (#687;
+	// with sv_highchars 0 a byte's low seven bits, so 0xa2 is a `"'), and
+	// no rename of such a name could ever be stored (#679)
 	q_strlcpy(newname, val, sizeof(newname));
 	for (p = q = newname; *p; p++)
 	{
-		if (*p != '"')
+		if (*p != '"' && (sv_highchars.integer || (*p & 127) != '"'))
 			*q++ = *p;
 	}
 	*q = 0;

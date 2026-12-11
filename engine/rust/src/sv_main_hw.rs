@@ -1087,14 +1087,17 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     let mut val = Info_ValueForKey(userinfo, c"name".as_ptr());
 
     // trim user name (every access to newname goes through nn), and drop
-    // every `"': the info string refuses a value with one, so no rename of
-    // such a name could ever be stored (#679)
+    // every byte that is or filters to a `"': the info string refuses a value
+    // with one after its byte filter (#687; with sv_highchars 0 a byte's low
+    // seven bits, so 0xa2 is a `"'), and no rename of such a name could ever
+    // be stored (#679)
     q_strlcpy(nn, val, NEWNAME);
     {
+        let highchars = sv_highchars_integer();
         let mut r = nn;
         let mut w = nn;
         while *r != 0 {
-            if *r != b'"' as c_char {
+            if *r != b'"' as c_char && (highchars != 0 || (*r as u8 & 127) != b'"') {
                 *w = *r;
                 w = w.add(1);
             }

@@ -45,7 +45,7 @@ strings), everything else as `%xx` (NUL, space, control and high bytes, `%` and
   logs included. Serialisation is in `gen_fixtures.c` `sweep` and
   `replay.rs` `sweep_serialise`; it must change in both together.
 
-Contents (918 records): directed lookups (basic, malformed, 100-character
+Contents (1010 records): directed lookups (basic, malformed, 100-character
 key and value, the four-slot rotation with a miss in the middle, a miss that
 overwrites a held slot) and 24 seeded random runs; removal (first, middle,
 last, only, absent, duplicate, empty key, no leading backslash, trailing
@@ -54,7 +54,14 @@ removal (`_`, `*`, NUL, a high byte; adjacent and repeated keys) and 70 random;
 sets (append, replace, delete by `""`, `*` keys through both setters, the
 backslash, quote and 63/64 rejections, the `>= maxsize` boundary on both sides
 including the check running after the removal, `sv_highchars` none / 0 / 1 / 2
-and negative against 0x01, 0x0d, 0x0e, 0x1f, 0x7f, 0x80, 0xff) and 220 random;
+and negative against 0x01, 0x0d, 0x0e, 0x1f, 0x7f, 0x80, 0xff), the #687
+filter-first order at every `sv_highchars` state (a value of dropped bytes
+only deleting the key, on a fresh key and on an existing one, including the
+issue's `playerclass` string; a key of dropped bytes only acting as the key
+""; 0xa2 and 0xdc in key and value; a high-byte key re-set over its stored
+form without a duplicate; raw 64- and 65-byte keys and values that store as
+63; the `maxsize` boundary counted on stored bytes; `*` keys behind a dropped
+byte or as 0xaa through `Info_SetValueForKey`) and 220 random;
 prints (20-column padding at 19, 20, 21, missing value, trailing and doubled
 backslashes) and 40 random.
 
@@ -105,7 +112,7 @@ fixture fails the gate.
 ## Mutant check
 
 Needs perl, cargo: `bash engine/rust/info_str/tests/mutants.sh`.
-41 mutants: the 63/64 limit both ways, key and value length checks dropped,
+50 mutants: the 63/64 limit both ways, key and value length checks dropped,
 the `>= maxsize` check as `>` and with each separator forgotten, rotation of
 three slots / never advancing / advancing only on a hit / every lookup in slot
 0, the leading separator not skipped, a key mismatch returning, the removal
@@ -114,13 +121,17 @@ a backslash accepted in a removal key, prefixed removal inverted / stopping
 after one key / not restarting, `*` keys allowed through `Info_SetValueForKey`
 and `_` rejected instead, `maxsize` capped by one, an empty value not deleting,
 the old key not removed first, append turned into overwrite, the value copy cut
-at 62, the quote and backslash checks removed, `sv_highchars` inverted, the
+at 62, the quote and backslash checks removed, the value not scanned for
+either, the filtered length capped at the buffer instead of counted, and
+seven that undo #687 one rule at a time (the empty test, the quote check,
+the backslash check, the removal, the length limit, the `maxsize` sum and the
+`*` ban each reading the caller's raw bytes), `sv_highchars` inverted, the
 `c > 13` retention at 13 and 14, the `c < 32` bound at 31, the high bit not
 stripped, an unregistered cvar reading as on, a lookup of another cvar name,
 `Info_Print` padding to 19, losing the MISSING VALUE text, not skipping the
-leading or the value separator, and the CON_Printf flags word changed. All 41
-die under this replay, and all 41 died under the retired live harness (run
-first, kill command rebuilding the engine archive then running
-`run_diff_harness.sh`, baseline checked green). Two equivalent mutants are left
+leading or the value separator, and the CON_Printf flags word changed. All 50
+die under this replay. The 41 that predate #687, in their pre-#687 form, also
+died under the retired live harness (run first, kill command rebuilding the
+engine archive then running `run_diff_harness.sh`, baseline checked green). Two equivalent mutants are left
 out and noted in `mutants.sh`. A mutant that hangs the replay is killed by the
 60 s timeout.
