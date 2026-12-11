@@ -1,0 +1,68 @@
+# hw-muzzle-paladin.steps -- cl_muzzle_hw (#574) live for the Paladin's
+# tomed temp-entity flyers, for tools/hw-drive.sh: the purifier's fireball
+# (TE 71), the axe's two blades and their tails (TE 70) and the vorpal
+# sword's shot (TE 72).  The companion of hw-muzzle.steps:
+#
+#   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-paladin.steps ./tools/hw-drive.sh /tmp/out-hwp +_cl_playerclass 1
+#
+# impulse 43, the artifact cheat, gives 20 Tomes of Power (artifact.hc,
+# Artifact_Cheat), and impulse 105 uses one (inventory slot 6, INV_TOME,
+# 100 + slot - 1) for 30 s.  A second use is refused while more than 5 s are
+# left (UseInventoryItem), so all three weapons fire inside one tome: no echo
+# steps between them, the purifier first.  Each tap has a shot just before it
+# whose top-right corner shows the tome's book; if a run is slow enough that
+# the book is gone, that weapon fired untomed.
+#
+# With cl_muzzle_hw 1 and cl_muzzle_debug 1:
+#   - the purifier tap logs "hw tent N type 327" (TE 71) naming
+#     models/purifier.mdl, and an accept, "apart 0.000";
+#   - the axe tap logs type 326 (TE 70) naming models/axe.mdl, and four
+#     accepts, both blades and both tails, each "apart 0.000";
+#   - the vorpal tap logs type 328 (TE 72) and "reject: behind the eye": the
+#     tomed shot starts at the eye, so it is drawn as stock.
+# Then `j` turns cl_muzzle_hw off, and an axe tap must log no cl_muzzle line
+# after "hw-muzzle: cl_muzzle_hw 0 from here".
+#
+# The axe throws one blade untomed too (axe.hc, axeblade_fire), and the
+# untomed purifier shot is never slid.  A `cl_muzzle:' line's model in
+# brackets can name a model the explosion slot held before (a blade logged
+# as models/vorpshot.mdl): the label only.  impulse 9 gives the weapons;
+# impulse 2 to 4 are the vorpal sword, the axe and the purifier.
+#
+# The first step puts away the console hw-drive.sh leaves down.
+console
+cmd echo hw-muzzle: in phase
+cmd alias tapfire "+attack; wait; wait; wait; -attack"
+cmd alias hwoff "echo hw-muzzle: cl_muzzle_hw 0 from here; cl_muzzle_hw 0"
+cmd bind f tapfire
+cmd bind j hwoff
+cmd cl_muzzle_debug 1
+cmd cl_muzzle_hw 1
+cmd impulse 9
+cmd impulse 43
+cmd impulse 4
+sleep 1
+cmd impulse 105
+shot 01-purifier-tome
+key f
+shotf 02-purifier
+sleep 1
+cmd impulse 3
+sleep 1
+shot 03-axe-tome
+key f
+shotf 04-axe
+sleep 1
+cmd impulse 2
+sleep 1
+shot 05-vorpal-tome
+key f
+shotf 06-vorpal
+sleep 2
+key j
+cmd impulse 3
+sleep 2
+key f
+shotf 07-axe-off
+sleep 3

@@ -9,6 +9,8 @@
 #
 # impulse 43 is the everything cheat (needs deathmatch 0, coop 0, skill < 3).
 # impulse 107 uses inventory slot 8, INV_INVISIBILITY (100 + slot - 1).
+# hw-drive.sh starts the steps with the console down: put it away.
+console
 cmd impulse 43
 sleep 1
 cmd impulse 107

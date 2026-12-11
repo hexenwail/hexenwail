@@ -20,8 +20,9 @@
 # reached the game as a short press, so `g` and `h` press and release the
 # attack through aliases (an alias has no automatic release).
 #
-# HexenWorld's artifact cheat gives no Tome of Power (artifact.hc,
-# Artifact_Cheat), so the tomed bone ball is not reached from here.
+# This file does not use a Tome of Power, so the tomed bone ball is not
+# reached from here.  impulse 43 gives 20 and impulse 105 uses one for 30 s;
+# hw-muzzle-paladin.steps shows how to fit taps inside one.
 #
 # impulse 9 is the weapons cheat; impulse 3 is the bone shards spell.  The
 # first step puts away the console the signon left down (see hw-muzzle.steps).

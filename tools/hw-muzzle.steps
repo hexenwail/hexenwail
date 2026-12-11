@@ -22,9 +22,10 @@
 # impulse 2 is the Assassin's crossbow, impulse 4 the scarab staff, which
 # fires its drill when the button is let go.
 #
-# The connect leaves the console down (hw-drive.sh's `cmd connect` closes it,
-# the signon brings it back), so the first step puts it away; otherwise every
-# `cmd` below types into the game and its "t" opens chat.  The echo proves
+# hw-drive.sh starts the steps with the console down (its preamble puts it
+# there; the connect alone left it down, closed or the menu up, by timing),
+# so the first step puts it away; otherwise every `cmd` below types into the
+# game and its "t" opens chat.  The echo proves
 # the steps are in phase: qconsole.log must show "hw-muzzle: in phase".
 console
 cmd echo hw-muzzle: in phase
