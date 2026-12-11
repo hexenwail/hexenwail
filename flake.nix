@@ -276,6 +276,47 @@
           ];
         });
 
+        # The engine uses fluidsynth only as an offline synth
+        # (fluid_synth_write_s into its own mixer, midi_fluid.c), so none
+        # of its audio drivers are needed -- and nixpkgs' hard-links
+        # PulseAudio, JACK and libgomp.
+        #
+        # Nor libsndfile (GitHub #168).  fluidsynth needs it only to
+        # decode SF3 samples, and does so through sf_open_virtual with an
+        # autodetected format, so a crafted soundfont reaches every
+        # libsndfile parser -- 1.2.2, five CVEs open against the pinned
+        # nixpkgs rev (two of them backported upstream since — see
+        # docs/security/libsndfile-audit-2026-11.md), no release since
+        # 2023.  patches/fluidsynth-sf3-vorbisfile.patch decodes SF3
+        # samples with libvorbisfile instead (already shipped for music),
+        # opening Ogg Vorbis and nothing else, with libsndfile's peak
+        # normalisation reproduced sample for sample.  SF3 keeps working;
+        # libsndfile and its FLAC/mpg123/LAME codecs leave the bundle.
+        # Every Linux build links this one: linux-fhs bundles it, and the
+        # NixOS package (linuxBuildAttrs) builds against it, so no Linux
+        # build parses a soundfont with libsndfile.  disallowedRequisites
+        # below holds that.  (The NixOS closure still carries libsndfile,
+        # through SDL3 -> libpulseaudio -> libpulsecommon, which links it
+        # for PulseAudio's sample-file API.  SDL never calls that, so no
+        # game file reaches it; it is not the parse path #168 is about.)
+        fluidsynthPortable = pkgs.fluidsynth.overrideAttrs (old: {
+          patches = (old.patches or []) ++ [ ./patches/fluidsynth-sf3-vorbisfile.patch ];
+          buildInputs = (pkgs.lib.filter (p: (p.pname or "") != "libsndfile") old.buildInputs)
+            ++ [ pkgs.libvorbis pkgs.libogg ];
+          cmakeFlags = (old.cmakeFlags or []) ++ [
+            "-Denable-pulseaudio=off" "-Denable-jack=off" "-Denable-pipewire=off"
+            "-Denable-openmp=off" "-Denable-dbus=off" "-Denable-systemd=off"
+            "-Denable-sdl2=off" "-Denable-sdl3=off" "-Denable-portaudio=off"
+            "-Denable-readline=off" "-Denable-ladspa=off" "-Denable-oss=off"
+            "-Denable-libsndfile=off"
+          ];
+          env = (old.env or {}) // {
+            NIX_CFLAGS_COMPILE = "-DHEXENWAIL_VORBISFILE";
+            NIX_LDFLAGS = "-lvorbisfile -lvorbis -logg";
+          };
+          disallowedRequisites = map (o: pkgs.libsndfile.${o}) pkgs.libsndfile.outputs;
+        });
+
       in
       {
         packages = let
@@ -301,9 +342,7 @@
               libvorbis      # Vorbis support
               libogg
               alsa-lib       # ALSA audio support
-              fluidsynth     # MIDI synthesis
-              libsndfile     # transitive dep of fluidsynth pkg-config
-              flac           # transitive dep of libsndfile pkg-config
+              fluidsynthPortable # MIDI synthesis, SF3 through libvorbisfile (#168)
               libxmp         # XMP tracker music codec
               opusfile       # Opus codec support
               soundfont-fluid # GM soundfont for FluidSynth
@@ -922,38 +961,6 @@
               # SDL's own tests init subsystems, which with dlopened backends
               # find nothing to open inside the build sandbox.
               doCheck = false;
-            });
-            # The engine uses fluidsynth only as an offline synth
-            # (fluid_synth_write_s into its own mixer, midi_fluid.c), so none
-            # of its audio drivers are needed -- and nixpkgs' hard-links
-            # PulseAudio, JACK and libgomp.
-            #
-            # Nor libsndfile (GitHub #168).  fluidsynth needs it only to
-            # decode SF3 samples, and does so through sf_open_virtual with an
-            # autodetected format, so a crafted soundfont reaches every
-            # libsndfile parser -- 1.2.2, five CVEs open against the pinned
-            # nixpkgs rev (two of them backported upstream since — see
-            # docs/security/libsndfile-audit-2026-11.md), no release since
-            # 2023.  patches/fluidsynth-sf3-vorbisfile.patch decodes SF3
-            # samples with libvorbisfile instead (already shipped for music),
-            # opening Ogg Vorbis and nothing else, with libsndfile's peak
-            # normalisation reproduced sample for sample.  SF3 keeps working;
-            # libsndfile and its FLAC/mpg123/LAME codecs leave the bundle.
-            fluidsynthPortable = pkgs.fluidsynth.overrideAttrs (old: {
-              patches = (old.patches or []) ++ [ ./patches/fluidsynth-sf3-vorbisfile.patch ];
-              buildInputs = (pkgs.lib.filter (p: (p.pname or "") != "libsndfile") old.buildInputs)
-                ++ [ pkgs.libvorbis pkgs.libogg ];
-              cmakeFlags = (old.cmakeFlags or []) ++ [
-                "-Denable-pulseaudio=off" "-Denable-jack=off" "-Denable-pipewire=off"
-                "-Denable-openmp=off" "-Denable-dbus=off" "-Denable-systemd=off"
-                "-Denable-sdl2=off" "-Denable-sdl3=off" "-Denable-portaudio=off"
-                "-Denable-readline=off" "-Denable-ladspa=off" "-Denable-oss=off"
-                "-Denable-libsndfile=off"
-              ];
-              env = (old.env or {}) // {
-                NIX_CFLAGS_COMPILE = "-DHEXENWAIL_VORBISFILE";
-                NIX_LDFLAGS = "-lvorbisfile -lvorbis -logg";
-              };
             });
             # Taken from each package's library output (lib.getLib): the
             # default output of libsndfile and flac is "bin", so "${pkg}/lib"

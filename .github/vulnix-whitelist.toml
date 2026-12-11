@@ -13,11 +13,15 @@
 # CVE looks minor — that is the signal the scan exists to produce.
 #
 # Deliberately NOT whitelisted:
-#   libsndfile — reachable.  It is a load-time dependency of libfluidsynth.so.3,
-#   which the engine links directly, and FluidSynth parses SF3 soundfont sample
-#   data with it.  snd_soundfont is a live cvar and find_soundfont() probes the
-#   game directory, so a mod can ship a crafted .sf2/.sf3 and have it parsed
-#   mid-session.  Tracked separately in uhexen2-ql7h.
+#   libsndfile.  It used to be reachable: libfluidsynth.so.3 parsed SF3 sample
+#   data with it, and snd_soundfont is a live cvar that a mod's config can
+#   point at a crafted soundfont.  Every Linux build now links
+#   fluidsynthPortable, which decodes SF3 with libvorbisfile and carries
+#   disallowedRequisites on libsndfile (flake.nix, GitHub #168).  It is still
+#   in the NixOS closure through SDL3 -> libpulseaudio -> libpulsecommon,
+#   which links it for PulseAudio's sample-file API; SDL never calls that, so
+#   no game file reaches it.  Whitelisting it on that ground is a decision
+#   for #168, not made here, so the scan keeps reporting it.
 
 # --- Parsing-path libraries, verified unreachable at runtime ----------------
 
