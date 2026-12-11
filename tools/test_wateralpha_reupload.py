@@ -226,7 +226,10 @@ qboolean host_initialized;
 double realtime = 100.0;
 static void *Cache_Check (cache_user_t *c) { return c->data; }
 static void Mod_ReuploadAliasSkins (qmodel_t *m) { m->reuploads++; }
-#define Con_DPrintf(...) ((void)0)
+/* A function, not ((void)0): a macro that drops its arguments leaves the
+ * callback's count set and never read, which GCC 16 fails under -Werror. */
+#undef Con_DPrintf
+static void Con_DPrintf (const char *f, ...) { (void)f; }
 
 @HELPER@
 @CALLBACK@

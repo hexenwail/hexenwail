@@ -105,9 +105,10 @@ static int HWCL_FrameMsec (double t) { return (int)(t * 1000); }
 static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *cmd, qboolean last)
 {
 	(void)b; (void)last;
+	/* the increment inside the test: GCC 16's -Warray-bounds takes an
+	 * unbounded npending++ to wrap to INT_MIN and fails the -Werror build */
 	if (npending < 3)
-		pending[npending] = cmd->impulse;
-	npending++;
+		pending[npending++] = cmd->impulse;
 }
 /* As net_chan.c: overflow sends nothing and leaves the sequence; a reliable
  * part that leaves no room spends the sequence without the move. */
