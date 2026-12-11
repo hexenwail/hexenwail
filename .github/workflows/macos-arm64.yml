@@ -23,8 +23,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      # As ci.yml's macos-transport: the pinned toolchain, and a watchdog
-      # for the harness (macOS has no /usr/bin/timeout).
+      # As ci.yml's macos-transport: the pinned toolchain, and no Homebrew
+      # watchdog (the harness falls back to perl's alarm).
       - name: Install the pinned Rust toolchain
         run: |
           set -euo pipefail
@@ -33,7 +33,5 @@ jobs:
           rustup toolchain install "$version" --profile minimal --no-self-update
           rustup default "$version"
           rustc --version
-      - name: Ensure a watchdog for the harness
-        run: command -v timeout >/dev/null || command -v gtimeout >/dev/null || brew install coreutils
       - name: Hexen II transport differential fixture
         run: bash scripts/check-rust-net-h2-fixture.sh
