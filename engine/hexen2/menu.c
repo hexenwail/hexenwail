@@ -5665,6 +5665,7 @@ static void M_Game_Key (int k)
 enum
 {
 	GPAD_ENABLE = 0,
+	GPAD_DEVICE,		/* joy_device: which connected pad (Ironwail) */
 	GPAD_SENSX,
 	GPAD_SENSY,
 	GPAD_INVERT,
@@ -5703,6 +5704,16 @@ static void M_Gamepad_Draw (void)
 
 	M_Print (32, y + 8*GPAD_ENABLE, "Gamepad Enabled");
 	M_DrawCheckbox (220, y + 8*GPAD_ENABLE, in_gamepad.integer);
+
+	M_Print (32, y + 8*GPAD_DEVICE, "Device");
+	{
+		/* 12 columns fit right of x=220 */
+		const char	*name = IN_GamepadName ();
+		char		cut[13];
+
+		q_strlcpy (cut, name ? name : "none", sizeof(cut));
+		M_Print (220, y + 8*GPAD_DEVICE, cut);
+	}
 
 	M_Print (32, y + 8*GPAD_SENSX, "Yaw Speed");
 	r = (joy_sensitivity_yaw.value - 60) / (720 - 60);
@@ -5756,6 +5767,9 @@ static void M_Gamepad_AdjustSliders (int dir)
 	{
 	case GPAD_ENABLE:
 		Cvar_Set ("gamepad", in_gamepad.integer ? "0" : "1");
+		break;
+	case GPAD_DEVICE:
+		IN_UseNextGamepad (dir);
 		break;
 	case GPAD_SENSX:
 		f = joy_sensitivity_yaw.value + dir * 30;

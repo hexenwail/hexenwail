@@ -701,8 +701,9 @@ jobs:
             ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke"
 
       # A gamepad connected after launch is set up like one present at
-      # launch (type, gyro), and a swap carries nothing over.  An SDL virtual
-      # gamepad (in_virtualpad) drives the real hotplug events; no hardware.
+      # launch (type, gyro), a swap carries nothing over, and joy_device picks
+      # among several, falls back and keeps -1.  SDL virtual gamepads
+      # (in_virtualpad) drive the real hotplug events; no hardware.
       - name: Gamepad hotplug on synthetic content
         run: |
           set -euo pipefail
