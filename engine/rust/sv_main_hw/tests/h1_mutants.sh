@@ -24,6 +24,14 @@
 #   * "leading spaces also stop at NUL": `*p == ' '' already stops at the
 #     terminator, which is not a space, so adding `&& *p != 0' (the C's
 #     redundant second test) changes nothing.
+#   * "strip guards dropped": the "(n)"/"(nn)" test reads name[1..3] only
+#     while the name goes on (#679).  In the Rust that buffer starts zeroed
+#     and the only string shorter than 3 it can hold is the first, the
+#     userinfo's name, copied into those zeros: past its end every byte is
+#     0, never `)', so the unguarded reads decide the same.  Every later
+#     content is a rename "(k)...", whose bytes 1 and 2 are a digit and a
+#     digit or `)'.  The C fixture's buffer is not zeroed, so it keeps the
+#     guards.
 #
 # Not listed: dropping SV_FullClientUpdate's SV_PROGS_HAVE_SIEGE test.  The
 # siege block then reads *sv_globals.defLosses through the NULL that test
@@ -97,17 +105,25 @@ mutants=(
 	# the duplicate check
 	'KILL|spectators and zombies count|s/if !\(int_at\(client, h.client_state\) != h.cs_spawned \|\| client == cl\)/if !(client == cl)/'
 	'KILL|its own name is a duplicate|s/if !\(int_at\(client, h.client_state\) != h.cs_spawned \|\| client == cl\)/if !(int_at(client, h.client_state) != h.cs_spawned)/'
-	'KILL|duplicates by case|s/&& q_strcasecmp\(client.add\(h.client_name\).cast::<c_char>\(\), val\) == 0/\&\& strcmp(client.add(h.client_name).cast::<c_char>(), val) == 0/'
+	'KILL|duplicates by case|s/&& q_strcasecmp\(client.add\(h.client_name\).cast::<c_char>\(\), nm\) == 0/\&\& strcmp(client.add(h.client_name).cast::<c_char>(), nm) == 0/'
 	'KILL|first client never checked|s/let mut i: c_int = 0;\n        let mut client = clients;/let mut i: c_int = 1;\n        let mut client = clients.add(h.client_size);/'
-	'KILL|one rename only|s/        val = Info_ValueForKey\(userinfo, c"name".as_ptr\(\)\);\n    \}\n\n    q_strlcpy/        val = Info_ValueForKey(userinfo, c"name".as_ptr());\n        break;\n    }\n\n    q_strlcpy/'
-	'KILL|(n) not stripped|s/                ptr = val.add\(3\);/                ptr = val;/'
-	'KILL|(nn) not stripped|s/                ptr = val.add\(4\);/                ptr = val;/'
-	'KILL|(n) strip reads val[1]|s/if \*val.add\(2\) == b.\). as c_char \{/if *val.add(1) == b'"'"')'"'"' as c_char {/'
-	'KILL|strip only within the name|s/        if \*val == b.\(. as c_char \{/        if *val == b'"'"'('"'"' as c_char \&\& strlen(val) > 3 {/'
+	'KILL|one rename only|s/        q_strlcpy\(nm, nn, name_size\);\n    \}/        q_strlcpy(nm, nn, name_size);\n        break;\n    }/'
+	# #679: the loop retried the userinfo's name, which a refused rename leaves a duplicate
+	'KILL|retry the userinfo name (#679)|s/        q_strlcpy\(nm, nn, name_size\);\n    \}/        q_strlcpy(nm, Info_ValueForKey(userinfo, c"name".as_ptr()), name_size);\n    }/'
+	'KILL|compared untruncated (#679)|s/while \*r != 0 && w < nm.add\(name_size - 1\)/while *r != 0 \&\& w < nm.add(NEWNAME - 1)/'
+	'KILL|quotes kept (#679)|s/if \*r != b.". as c_char \{/if true {/'
+	'KILL|quotes kept in the compared name (#679)|s/if c != b.". as c_int && c > 13 \{/if c > 13 {/'
+	'KILL|control bytes kept in the compared name (#679)|s/if c != b.". as c_int && c > 13 \{/if c != b'"'"'"'"'"' as c_int {/'
+	'KILL|high bit kept without sv_highchars (#679)|s/                c &= 127;\n//'
+	'KILL|(n) not stripped|s/                ptr = nm.add\(3\);/                ptr = nm;/'
+	'KILL|(nn) not stripped|s/                ptr = nm.add\(4\);/                ptr = nm;/'
+	'KILL|(n) strip reads nm[1]|s/if \*nm.add\(2\) == b.\). as c_char \{/if *nm.add(1) == b'"'"')'"'"' as c_char {/'
+	'KILL|strip only past 3 bytes|s/if \*nm == b.\(. as c_char && \*nm.add\(1\) != 0 \{/if *nm == b'"'"'('"'"' as c_char \&\& strlen(nm) > 3 {/'
+	'EQUIVALENT|strip guards dropped|s/ && \*nm.add\(1\) != 0 \{/ {/; s/\} else if \*nm.add\(2\) != 0 && \*nm.add\(3\)/} else if *nm.add(3)/'
 	'KILL|dupc from 0|s/let mut dupc: c_int = 1;/let mut dupc: c_int = 0;/'
-	'KILL|dupc never counts|s/        dupc = dupc.wrapping_add\(1\);\n//'
+	'KILL|dupc never counts|s/        dupc \+= 1;\n//'
 	'KILL|rename into 64 bytes|s/q_snprintf\(nn, h.name_size, c"\(%d\)%-.40s".as_ptr\(\), dupc, ptr\);/q_snprintf(nn, 64, c"(%d)%-.40s".as_ptr(), dupc, ptr);/'
-	'KILL|name stored at 31|s/q_strlcpy\(cl.add\(h.client_name\).cast::<c_char>\(\), val, h.name_size\);/q_strlcpy(cl.add(h.client_name).cast::<c_char>(), val, h.name_size - 1);/'
+	'KILL|name stored at 31|s/q_strlcpy\(cl.add\(h.client_name\).cast::<c_char>\(\), nm, h.name_size\);/q_strlcpy(cl.add(h.client_name).cast::<c_char>(), nm, h.name_size - 1);/'
 	# rate, playerclass, msg
 	'KILL|rate floor 400|s/        if i < 500 \{\n            i = 500;/        if i < 400 {\n            i = 400;/'
 	'KILL|rate ceiling open|s/        if i > 10000 \{\n            i = 10000;\n        \}\n//'

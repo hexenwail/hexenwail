@@ -22,13 +22,16 @@
  * quote), and the other clients' names are drawn to match it, its trimmed
  * form and its "(1)" ... "(12)" renames; its userinfo has rate, playerclass
  * and msg keys from pools across every clamp, `_' keys, and in some cases
- * filler that leaves it nearly full, so the renames fail and the C loops
- * forever (the harness stops both sides after 64 console lines and
- * compares what they printed).  Its edict's health and level, its
+ * filler that leaves it nearly full, so the renames fail.  Before #679 the
+ * C then looped forever; now it must not, and a call that prints 64 console
+ * lines or renames past RENAME_CAP fails the run.  Its edict's health and level, its
  * playerclass and portals, dmMode, the siege globals and sv_highchars vary.
  * The four Info_ValueForKey buffers are filled with the same seeded junk
- * before each side, and the rotation set to the same slot, so the C's
- * reading past a short name's terminator reads the same bytes on each side.
+ * before each side, and the rotation set to the same slot, so a read past a
+ * value's terminator would read the same bytes on each side.  Every rename
+ * must start from the name the last comparison matched, stripped of a "(n)"
+ * or "(nn)" by the #679 rule, and the extracted name must be no other
+ * spawned client's.
  * SV_FullClientUpdate writes another (or the same) client to a sizebuf of
  * random size, fill and allowoverflow, with siege on and off and the limits,
  * loss counts, sv.time, realtime and connection_started across the float
@@ -94,7 +97,7 @@ static float	def_losses, att_losses;
 #define LOGMAX		65536
 #define HEAD		offsetof (client_t, frames)
 #define CONSOLE_CAP	64	/* console lines in one call before it counts as endless */
-#define RENAME_CAP	100	/* renames in one call: a spawned client per name is 31 at most */
+#define RENAME_CAP	MAX_CLIENTS	/* renames in one call: each is a new "(k)" and at most 31 others hold a name (#679) */
 
 enum { SIDE_C, SIDE_F, SIDE_RUST };
 
@@ -295,12 +298,18 @@ cvar_t *Cvar_FindVar (const char *var_name)
 	abort ();
 }
 
+/* the second name of the last q_strcasecmp: in the duplicate loop, the
+ * candidate the spawned client's name was compared with */
+static char	last_cmp[3][64];
+
 /* common.c's, as the engine compiles it */
 int q_strcasecmp (const char * s1, const char * s2)
 {
 	const char * p1 = s1;
 	const char * p2 = s2;
 	char c1, c2;
+
+	snprintf (last_cmp[side], sizeof (last_cmp[side]), "%s", s2);
 
 	if (p1 == p2)
 		return 0;
@@ -347,17 +356,23 @@ int __wrap_q_snprintf (char *str, size_t size, const char *format, ...)
 		(void) va_arg (ap, int);
 		ptr = va_arg (ap, const char *);
 		va_end (ap);
-		for (k = 0; k < 4; k++)
+		/* the rename strips the duplicate it was compared as: "(n)" or
+		 * "(nn)" read no further than that name goes; anything else is a
+		 * stale read (#679) */
 		{
-			ptrdiff_t	off = ptr - slot[k];
+			const char	*lc = last_cmp[side];
 
-			if (off < 0 || off >= 512)
-				continue;
-			if (off == 3)
-				strip3[side]++;
-			if (off == 4)
-				strip4[side]++;
-			if (slot[k][0] == '(' && strlen (slot[k]) < (size_t) (off == 4 ? 4 : 3))
+			k = 0;
+			if (lc[0] == '(' && lc[1])
+			{
+				if (lc[2] == ')')
+					k = 3;
+				else if (lc[2] && lc[3] == ')')
+					k = 4;
+			}
+			strip3[side] += k == 3;
+			strip4[side] += k == 4;
+			if (strcmp (ptr, lc + k))
 				stale[side]++;
 		}
 	}
@@ -476,14 +491,15 @@ static int	fcu_siege;
 
 static const char *const	name_pool[] = { "Bob", "bob", "BOB", "alice", "(1)bob", "(2)bob", "(12)bob",
 	"(123)bob", "(1)", "(", "((", ")(", "(a)", "(ab)", "unnamed", "Unnamed", "console", "CONSOLE", "Console",
-	"x", "player", "(9)player", "(10)player", "Paladin Of The Long Name Club X", "a\"b" };
+	"x", "player", "(9)player", "(10)player", "Paladin Of The Long Name Club X", "a\"b",
+	"\"bob\"", "\"\"", "b\"ob", "(1\")bob", "Paladin Of The Long Name Club XYZ" };
 static const char *const	rate_pool[] = { "0", "1", "499", "500", "501", "2500", "9999", "10000", "10001",
 	"99999999999", "-5", "abc", "25k", " 700", "-2147483648" };
 static const char *const	class_pool[] = { "0", "1", "2", "3", "4", "5", "6", "7", "-1", "x", "06", "2147483647",
 	"99999999999", "5abc", "1" };
 static const char *const	msg_pool[] = { "0", "1", "2", "3", "4", "-1", "abc", "99999999999" };
 
-static const char	namechars[] = "abcdefgXYZ019 ()_-.!~";
+static const char	namechars[] = "abcdefgXYZ019 ()_-.!~\"";
 
 /* a name for the client under SV_ExtractFromUserinfo */
 static void gen_target_name (char *out, size_t room)
@@ -499,10 +515,10 @@ static void gen_target_name (char *out, size_t room)
 	case 4:
 		body[0] = 0;
 		break;
-	case 5:	/* long: past 63, sometimes past 79 */
+	case 5:	/* long: past 63, sometimes past 79, now and then a control byte */
 		n = 60 + irand (60);
 		for (i = 0; i < n; i++)
-			body[i] = namechars[irand ((int) sizeof (namechars) - 1)];
+			body[i] = chance (3) ? (char) (1 + irand (13)) : namechars[irand ((int) sizeof (namechars) - 1)];
 		body[n] = 0;
 		break;
 	case 6:	/* high and control bytes */
@@ -538,11 +554,16 @@ static void gen_target_name (char *out, size_t room)
 }
 
 /* the name as SV_ExtractFromUserinfo will look for it: trimmed */
-static void trimmed (const char *in, char *out, size_t room)
+static void trimmed (const char *in0, char *out, size_t room)
 {
+	char		in[256];
 	const char	*p = in;
-	size_t		n;
+	size_t		n, j = 0;
 
+	for (; *in0 && j < sizeof (in) - 1; in0++)	/* every `"' dropped (#679) */
+		if (*in0 != '"')
+			in[j++] = *in0;
+	in[j] = 0;
 	while (*p == ' ')
 		p++;
 	if (!*p)
@@ -819,6 +840,7 @@ static void run_side (int s)
 	loglen[s] = 0;
 	logs[s][0] = 0;
 	renames[s] = strip3[s] = strip4[s] = stale[s] = 0;
+	last_cmp[s][0] = 0;
 	memset (fatal_hit[s], 0, sizeof (fatal_hit[s]));
 	restore ();
 
@@ -961,7 +983,7 @@ static int untouched (void)
 enum {
 	O_CASES, O_NAME_MISSING, O_NAME_EMPTY, O_LEAD, O_TRAIL, O_ALL_SPACES, O_RENAMED, O_LONG80,
 	O_REFUSED64, O_CONSOLE, O_UNNAMED, O_DUP, O_DUP_CHAIN, O_STRIP3, O_STRIP4, O_STALE, O_ENDLESS,
-	O_LENGTH_EXCEEDED, O_QUOTE, O_HIGHCHARS_OFF,
+	O_REFUSED_RENAME, O_LENGTH_EXCEEDED, O_QUOTE, O_QUOTE_DUP, O_QUOTE_REFUSED, O_HIGHCHARS_OFF,
 	O_RATE, O_RATE_LOW, O_RATE_HIGH, O_RATE_EMPTY,
 	O_CLASS, O_CLASS_PALADIN, O_CLASS_SIEGE_HIGH, O_CLASS_RANGE0, O_CLASS_DEMON0, O_CLASS_REWRITE, O_CLASS_DEAD,
 	O_MSG,
@@ -972,7 +994,7 @@ enum {
 static const char *const	outcome_names[O_NUM] = {
 	"cases", "name_missing", "name_empty", "lead", "trail", "all_spaces", "renamed", "long80",
 	"refused64", "console", "unnamed", "dup", "dup_chain", "strip3", "strip4", "stale", "endless",
-	"length_exceeded", "quote", "highchars_off",
+	"refused_rename", "length_exceeded", "quote", "quote_dup", "quote_refused", "highchars_off",
 	"rate", "rate_low", "rate_high", "rate_empty",
 	"class", "class_paladin", "class_siege_high", "class_range0", "class_demon0", "class_rewrite", "class_dead",
 	"msg",
@@ -1004,8 +1026,12 @@ static void tally (void)
 		outcomes[O_REFUSED64]++;
 	if (strstr (log, "Info string length exceeded"))
 		outcomes[O_LENGTH_EXCEEDED]++;
-	if (strstr (log, "Can't use keys or values with a \""))
+	if (strchr (in_name, '"'))
 		outcomes[O_QUOTE]++;
+	if (strchr (in_name, '"') && renames[SIDE_C])
+		outcomes[O_QUOTE_DUP]++;
+	if (strstr (log, "Can't use keys or values with a \""))
+		outcomes[O_QUOTE_REFUSED]++;
 	if (!sv_highchars.integer)
 		outcomes[O_HIGHCHARS_OFF]++;
 	{
@@ -1033,6 +1059,15 @@ static void tally (void)
 	{
 		outcomes[O_ENDLESS]++;
 		return;
+	}
+	/* a rename the userinfo could not hold, and the loop went on past it */
+	if (renames[SIDE_C])
+	{
+		const byte	*h = head_out[SIDE_C];
+
+		if (strcmp ((const char *) h + offsetof (client_t, name),
+			    Info_ValueForKey ((const char *) h + offsetof (client_t, userinfo), "name")))
+			outcomes[O_REFUSED_RENAME]++;
 	}
 	if (in_rate[0])
 	{
@@ -1095,6 +1130,38 @@ static void tally_update (void)
 		outcomes[O_PING_MEAN]++;
 	if (ping_out[SIDE_C] == INT32_MIN)
 		outcomes[O_PING_INTMIN]++;
+}
+
+/* After a rename, the client's name is the userinfo's unless the userinfo
+ * had no room for it (#679: no other refusal is left).  Not asked of a
+ * userinfo whose keys and values no longer pair up (an odd count of `\'):
+ * Info_SetValueForStarKey tests for an empty value before its byte filter,
+ * so a value of only dropped bytes is stored as a key with nothing after it,
+ * and the lookup then reads the wrong pair. */
+static int rename_agrees (void)
+{
+	const byte	*h = head_out[SIDE_C];
+	const char	*ui = (const char *) h + offsetof (client_t, userinfo), *c;
+	int		slashes = 0;
+
+	for (c = ui; *c; c++)
+		slashes += *c == '\\';
+	if (!renames[SIDE_C] || (slashes & 1) || strstr (logs[SIDE_C], "Info string length exceeded"))
+		return 1;
+	return !strcmp ((const char *) h + offsetof (client_t, name),
+			Info_ValueForKey ((const char *) h + offsetof (client_t, userinfo), "name"));
+}
+
+/* No other spawned client may have the extracted client's name. */
+static int unique_name (void)
+{
+	const char	*name = (const char *) head_out[SIDE_C] + offsetof (client_t, name);
+	int		k;
+
+	for (k = 0; k < MAX_CLIENTS; k++)
+		if (k != kx && svs.clients[k].state == cs_spawned && !q_strcasecmp (svs.clients[k].name, name))
+			return 0;
+	return 1;
 }
 
 /* --- main --------------------------------------------------------------------- */
@@ -1188,6 +1255,10 @@ int main (int argc, char **argv)
 		}
 		else if (!untouched ())
 			mismatch (i, "a client or an edict the calls must not write");
+		else if (!fatal_hit[SIDE_C][0] && !unique_name ())
+			mismatch (i, "the extracted name is another spawned client's (#679)");
+		else if (!fatal_hit[SIDE_C][0] && !rename_agrees ())
+			mismatch (i, "a stored rename is not the client's name (#679)");
 		else
 		{
 			tally ();

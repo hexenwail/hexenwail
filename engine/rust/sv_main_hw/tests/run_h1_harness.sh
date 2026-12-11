@@ -98,6 +98,19 @@ floor() { # outcome minimum
 		exit 1
 	}
 }
+never() { # outcome: what #679 made impossible, at any case count
+	local n
+	n=$(sed -n 's/^outcomes:.* '"$1"'=\([0-9]*\).*/\1/p' "$OUT/opt.log")
+	[ "$n" = 0 ] || {
+		echo "FAIL: outcome $1 is ${n:-missing}, must be 0 (#679)" >&2
+		exit 1
+	}
+}
+# A rename copied from past the name's end, a call that never ended, and a
+# name the info string refused for its `"'.
+never stale
+never endless
+never quote_refused
 if [ -z "$CASES" ]; then
 	# the name: missing, empty, trimmed, too long to store, renamed
 	floor name_missing 3100
@@ -110,17 +123,17 @@ if [ -z "$CASES" ]; then
 	floor refused64 5700
 	floor console 3400
 	floor unnamed 650
-	# the duplicate loop: one rename and a chain, the "(n)" and "(nn)" strips,
-	# a strip read from past a short name's end (the buffer's old bytes), and
-	# the endless loop when the rename cannot be stored
+	# the duplicate loop: one rename and a chain, the "(n)" and "(nn)"
+	# strips, and a rename the userinfo could not store, which the loop goes
+	# on past (before #679 it never ended); names with a `"' to drop
 	floor dup 67000
 	floor dup_chain 44000
 	floor strip3 46000
 	floor strip4 3600
-	floor stale 2300
-	floor endless 850
-	floor length_exceeded 4200
-	floor quote 1100
+	floor refused_rename 2100
+	floor length_exceeded 3800
+	floor quote 22000
+	floor quote_dup 8000
 	floor highchars_off 16000
 	# rate, playerclass and msg, each clamp
 	floor rate 45000

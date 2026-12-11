@@ -75,34 +75,43 @@
 //     difference narrowed to float.  The userinfo is copied whole and
 //     Info_RemovePrefixedKeys drops every key starting `_' from the copy.
 //   * SV_ExtractFromUserinfo makes every Info_ValueForKey call the C makes,
-//     in its order: the function rotates four static buffers, and the C reads
-//     a value after a later call has rotated past it, so the calls are part
-//     of the behaviour.  The name is copied into an 80-byte buffer (longer
+//     in its order: the function rotates four static buffers, so the calls,
+//     and what they leave in the buffers, are part of the behaviour.  The
+//     name is copied into an 80-byte buffer (longer
 //     names truncate there), its leading spaces are dropped only when
 //     something follows them, and its trailing spaces are dropped down to
 //     the first character, so a name of spaces becomes one space.  A
 //     trimmed name that differs is written back (Info_SetValueForKey, which
 //     refuses a value of 64 characters or more and leaves the old one); then
 //     an empty name or "console" in any case becomes "unnamed".
+//   * The name has every `"' dropped before the trim (#679, below).
 //   * The duplicate check walks the spawned clients other than this one,
-//     comparing names with q_strcasecmp; on a match the name is rewritten
+//     comparing with q_strcasecmp the name as client_t's name will hold it:
+//     the userinfo's, put through Info_SetValueForStarKey's byte filter less
+//     every `"', in sizeof (name) - 1 bytes; on a match the name is rewritten
 //     as q_snprintf's "(%d)%-.40s" into sizeof (name) bytes, dupc counting
-//     from 1, after stripping a "(n)" or "(nn)" prefix, which it detects by
-//     reading val[2] and val[3] even when the name is shorter: those bytes
-//     are what Info_ValueForKey's buffer last held there, read the same way.
-//     When one of them is the `)', the rename starts past the name's end
-//     and copies up to 40 bytes of an earlier value from that buffer into
-//     the new name, as the C does.
-//   * The check repeats until no spawned client has the name, and nothing
-//     else ends it.  When Info_SetValueForKey refuses the rename the loop
-//     can run forever, printing the refusal each time, in the C and here: a
-//     name holding a `"' is refused and left as it was, so it stays a
-//     duplicate; a userinfo with no room for the longer name loses the name
-//     instead (the key is removed before the length test), and the empty
-//     name is a duplicate in turn when another spawned client's name is
-//     empty.  By the code, a second client connecting under a spawned
-//     client's name with a `"' in it hangs the server.  A behaviour change
-//     in netcode is its own change; this port keeps it.
+//     from 1, after stripping a "(n)" or "(nn)" prefix, whose bytes are read
+//     only while the name has not ended.  The rename goes into the userinfo
+//     (Info_SetValueForKey) and the next pass tests the rename itself,
+//     stored or not, until no spawned client has it; that name is the
+//     client's.
+//
+// #679, A CHANGE FROM sv_main.c AS IT SHIPPED
+//
+//   The C retried the userinfo's name, compared it whole, and read val[2]
+//   and val[3] past a short name's end.  When Info_SetValueForKey refused
+//   the rename (a `"' in the name, or no room left, which also drops the
+//   key) the name stayed a duplicate and the loop never ended: two
+//   connect packets from any address hung hwsv (tools/hw-dupname-check.py
+//   reproduces it against a real server).  The prefix read copied stale
+//   bytes of an earlier Info_ValueForKey value into the new name, and two
+//   names differing only past byte 31 both passed and were stored the same.
+//   Now every rename is a "(n)" no earlier pass tried, at most
+//   max_clients - 1 other clients hold a name, and so the loop ends within
+//   max_clients renames; the `"' is dropped and the setter's byte filter
+//   applied up front, so a rename is never refused for its bytes and, when
+//   stored, is byte for byte client_t's name (the harness checks both).  The harness's C fixture,
+//   sv_main_hw_h1.c, carries the same change and the Rust is held to it.
 //   * rate: atoi, clamped to 500..10000, `1.0 / i' in double.  playerclass:
 //     atoi; above CLASS_DEMON outside siege (or without the siege progs)
 //     becomes CLASS_PALADIN; below 0, above MAX_PLAYER_CLASS, or
@@ -115,8 +124,7 @@
 //   * Undefined in the C and unreachable, and the port gives what GCC on x86
 //     gives: the float-to-int conversions of NaN or of values past the int
 //     range (INT_MIN), fed by the harness; `playerclass << 5' of a negative
-//     or large class (wrapping); dupc passing INT_MAX, which only the
-//     endless loop above could reach (wrapping).
+//     or large class (wrapping).
 //   * The engine compiles the C with -O2 -ffast-math; this port follows the
 //     source in IEEE arithmetic, as the earlier slices do.  The two part
 //     only where the C is undefined or meets a NaN or an infinity:
@@ -668,7 +676,8 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
 use crate::info_str::{
-    Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey,
+    sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
+    Info_ValueForKey,
 };
 use crate::msg_io::{
     MSG_BeginReading, MSG_ReadLong, MSG_ReadStringLine, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong,
@@ -1066,13 +1075,31 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
     let maxsize = h.max_info_string as usize;
     let mut newname = [0 as c_char; NEWNAME];
     let nn: *mut c_char = newname.as_mut_ptr();
+    // the name as client_t's name will hold it (name_size <= NEWNAME)
+    let mut name = [0 as c_char; NEWNAME];
+    let nm: *mut c_char = name.as_mut_ptr();
+    let name_size = (h.name_size as usize).min(NEWNAME);
     let mut dupc: c_int = 1;
 
     // name for C code
     let mut val = Info_ValueForKey(userinfo, c"name".as_ptr());
 
-    // trim user name (every access to newname goes through nn)
+    // trim user name (every access to newname goes through nn), and drop
+    // every `"': the info string refuses a value with one, so no rename of
+    // such a name could ever be stored (#679)
     q_strlcpy(nn, val, NEWNAME);
+    {
+        let mut r = nn;
+        let mut w = nn;
+        while *r != 0 {
+            if *r != b'"' as c_char {
+                *w = *r;
+                w = w.add(1);
+            }
+            r = r.add(1);
+        }
+        *w = 0;
+    }
     let mut p = nn;
     while *p == b' ' as c_char {
         p = p.add(1);
@@ -1106,14 +1133,44 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         val = Info_ValueForKey(userinfo, c"name".as_ptr());
     }
 
-    // check to see if another user by the same name exists
+    // check to see if another user by the same name exists.  The check is on
+    // the name as client_t's name will hold it, and each pass tests its own
+    // rename whether or not the userinfo could store it: every rename is a
+    // "(n)" no earlier pass tried and at most max_clients - 1 other clients
+    // hold a name, so this ends within max_clients renames (#679).
+    // The name starts as the userinfo's put through Info_SetValueForStarKey's
+    // byte filter (the byte as a signed char; with sv_highchars 0 its low
+    // seven bits, dropped below 32; kept above 13), less every `"', which the
+    // filter can make of a high byte and the setter would refuse; so a
+    // stored rename is byte for byte this name.  The trim above already
+    // dropped the `"' unless the trimmed name was too long to store.
+    {
+        let highchars = sv_highchars_integer();
+        let mut r = val;
+        let mut w = nm;
+        while *r != 0 && w < nm.add(name_size - 1) {
+            let mut c = *r as c_int;
+            r = r.add(1);
+            if highchars == 0 {
+                c &= 127;
+                if c < 32 {
+                    continue;
+                }
+            }
+            if c != b'"' as c_int && c > 13 {
+                *w = c as c_char;
+                w = w.add(1);
+            }
+        }
+        *w = 0;
+    }
     let clients = SvMainHw_Clients();
     loop {
         let mut i: c_int = 0;
         let mut client = clients;
         while i < h.max_clients {
             if !(int_at(client, h.client_state) != h.cs_spawned || client == cl)
-                && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), val) == 0
+                && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), nm) == 0
             {
                 break;
             }
@@ -1123,23 +1180,24 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         if i == h.max_clients {
             break;
         }
-        // dup name
-        let mut ptr = val;
-        if *val == b'(' as c_char {
-            if *val.add(2) == b')' as c_char {
-                ptr = val.add(3);
-            } else if *val.add(3) == b')' as c_char {
-                ptr = val.add(4);
+        // dup name: a "(n)" or "(nn)" prefix, read no further than the name
+        // goes (#679)
+        let mut ptr: *const c_char = nm;
+        if *nm == b'(' as c_char && *nm.add(1) != 0 {
+            if *nm.add(2) == b')' as c_char {
+                ptr = nm.add(3);
+            } else if *nm.add(2) != 0 && *nm.add(3) == b')' as c_char {
+                ptr = nm.add(4);
             }
         }
         // limit to sizeof(cl->name) here to make it fit
         q_snprintf(nn, h.name_size, c"(%d)%-.40s".as_ptr(), dupc, ptr);
-        dupc = dupc.wrapping_add(1);
+        dupc += 1;
         Info_SetValueForKey(userinfo, c"name".as_ptr(), nn, maxsize);
-        val = Info_ValueForKey(userinfo, c"name".as_ptr());
+        q_strlcpy(nm, nn, name_size);
     }
 
-    q_strlcpy(cl.add(h.client_name).cast::<c_char>(), val, h.name_size);
+    q_strlcpy(cl.add(h.client_name).cast::<c_char>(), nm, h.name_size);
 
     // rate command
     val = Info_ValueForKey(userinfo, c"rate".as_ptr());
