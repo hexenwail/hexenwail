@@ -103,8 +103,9 @@ mutants=(
 	'KILL|console case-sensitive|s/q_strcasecmp\(val, c"console".as_ptr\(\)\) == 0/strcmp(val, c"console".as_ptr()) == 0/'
 	'KILL|empty name kept|s/if \*val == 0 \|\| q_strcasecmp/if q_strcasecmp/'
 	# the duplicate check
-	'KILL|spectators and zombies count|s/if !\(int_at\(client, h.client_state\) != h.cs_spawned \|\| client == cl\)/if !(client == cl)/'
-	'KILL|its own name is a duplicate|s/if !\(int_at\(client, h.client_state\) != h.cs_spawned \|\| client == cl\)/if !(int_at(client, h.client_state) != h.cs_spawned)/'
+	'KILL|free and zombie slots count|s/if \(state == h.cs_spawned \|\| state == h.cs_connected\)\n                && client != cl/if client != cl/'
+	'KILL|connecting clients ignored (#688)|s/ \|\| state == h.cs_connected\)/)/'
+	'KILL|its own name is a duplicate|s/\n                && client != cl\n/\n/'
 	'KILL|duplicates by case|s/&& q_strcasecmp\(client.add\(h.client_name\).cast::<c_char>\(\), nm\) == 0/\&\& strcmp(client.add(h.client_name).cast::<c_char>(), nm) == 0/'
 	'KILL|first client never checked|s/let mut i: c_int = 0;\n        let mut client = clients;/let mut i: c_int = 1;\n        let mut client = clients.add(h.client_size);/'
 	'KILL|one rename only|s/        q_strlcpy\(nm, nn, name_size\);\n    \}/        q_strlcpy(nm, nn, name_size);\n        break;\n    }/'

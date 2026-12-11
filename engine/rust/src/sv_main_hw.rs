@@ -85,7 +85,9 @@
 //     refuses a value of 64 characters or more and leaves the old one); then
 //     an empty name or "console" in any case becomes "unnamed".
 //   * The name has every `"' dropped before the trim (#679, below).
-//   * The duplicate check walks the spawned clients other than this one,
+//   * The duplicate check walks the spawned and connecting clients other
+//     than this one (#688: the C walked the spawned ones only, so two
+//     clients joining under one name before either spawned both kept it),
 //     comparing with q_strcasecmp the name as client_t's name will hold it:
 //     the userinfo's, put through Info_SetValueForStarKey's byte filter less
 //     every `"', in sizeof (name) - 1 bytes; on a match the name is rewritten
@@ -1169,7 +1171,11 @@ pub unsafe extern "C" fn SV_ExtractFromUserinfo(cl: *mut u8) {
         let mut i: c_int = 0;
         let mut client = clients;
         while i < h.max_clients {
-            if !(int_at(client, h.client_state) != h.cs_spawned || client == cl)
+            // spawned or still connecting (#688): two clients joining under
+            // one name before either spawned both kept it
+            let state = int_at(client, h.client_state);
+            if (state == h.cs_spawned || state == h.cs_connected)
+                && client != cl
                 && q_strcasecmp(client.add(h.client_name).cast::<c_char>(), nm) == 0
             {
                 break;

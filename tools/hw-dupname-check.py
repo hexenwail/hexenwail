@@ -19,6 +19,9 @@
 #   longquote  the same with a name of 64 bytes once the `"' is gone: too
 #          long to store trimmed, so the userinfo keeps the quoted name (the
 #          review of the first #679 fix found this one).
+#   prespawn  an ordinary name, the second client connecting before the
+#          first has spawned: the check looked at spawned clients only, so
+#          both kept the name (#688).
 #   full   the userinfo is nearly full and the name empty: "unnamed" does not
 #          fit, so the first client spawns with an empty name, and the second
 #          one's "(1)" does not fit either, so its name stays empty, a
@@ -259,7 +262,7 @@ def status_names(port):
         return None
     return re.findall(r'^\d+ -?\d+ -?\d+ -?\d+ "(.*)" "', m[1:].decode("latin-1"), re.M)
 
-def scenario(label, userinfo, tmp):
+def scenario(label, userinfo, tmp, prespawn=False):
     out = os.path.join(tmp, label)
     os.makedirs(out)
     port = free_port()
@@ -270,6 +273,22 @@ def scenario(label, userinfo, tmp):
         a.oob("connect 1 %s" % userinfo)
         if a.wait_oob(b"j", REPLY) is None:
             return False, "client A was not accepted; see " + log
+        if prespawn:
+            # #688: B connects while A is still connecting, then both spawn
+            b = Client("B", port)
+            b.oob("connect 2 %s" % userinfo)
+            if b.wait_oob(b"j", REPLY) is None:
+                return False, "client B was not accepted; see " + log
+            if not a.signon() or not b.signon():
+                return False, "a client did not spawn; see " + log
+            for c in (a, b):
+                threading.Thread(target=keepalive, args=(c, stop), daemon=True).start()
+            names = status_names(port)
+            if names is None:
+                return False, "no status after both spawned; see " + log
+            if len(names) != 2 or names[0].lower() == names[1].lower():
+                return False, "names not unique: %r" % names
+            return True, "names %r" % names
         if not a.signon():
             return False, "client A did not spawn; see " + log
         t = threading.Thread(target=keepalive, args=(a, stop), daemon=True)
@@ -319,13 +338,15 @@ def main():
         # a `"' in a name too long to store trimmed (64 bytes once the quote
         # goes): the userinfo keeps the quoted name, and the check must not
         ("longquote", '\\name\\"' + "a" * 64),
+        # an ordinary name, B connecting before A has spawned (#688)
+        ("prespawn", "\\name\\bob"),
         # 189+ bytes with the empty name: "unnamed" (13 bytes with its key)
         # does not fit once `\name\' is gone, and neither does "(1)".
         ("full", "\\name\\" + pad + pad.replace("pad", "pae") + "\\pq\\" + "y" * 47),
     ]
     failed = 0
     for label, ui in scenarios:
-        ok, what = scenario(label, ui, tmp)
+        ok, what = scenario(label, ui, tmp, prespawn=label == "prespawn")
         print("%s %s: %s" % ("PASS" if ok else "FAIL", label, what))
         failed += not ok
     print("output in", tmp)

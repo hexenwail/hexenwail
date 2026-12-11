@@ -1152,14 +1152,16 @@ static int rename_agrees (void)
 			Info_ValueForKey ((const char *) h + offsetof (client_t, userinfo), "name"));
 }
 
-/* No other spawned client may have the extracted client's name. */
+/* No other spawned or connecting client may have the extracted client's
+ * name (#679, #688). */
 static int unique_name (void)
 {
 	const char	*name = (const char *) head_out[SIDE_C] + offsetof (client_t, name);
 	int		k;
 
 	for (k = 0; k < MAX_CLIENTS; k++)
-		if (k != kx && svs.clients[k].state == cs_spawned && !q_strcasecmp (svs.clients[k].name, name))
+		if (k != kx && (svs.clients[k].state == cs_spawned || svs.clients[k].state == cs_connected)
+		 && !q_strcasecmp (svs.clients[k].name, name))
 			return 0;
 	return 1;
 }

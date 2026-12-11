@@ -7,8 +7,9 @@
  * beside this file includes it; no engine target compiles it.  The engine's
  * implementation is engine/rust/src/sv_main_hw.rs (#469 slice H1).
  *
- * One change from sv_main.c as it was: SV_ExtractFromUserinfo's duplicate
- * name loop, which could spin forever and read past a short name (#679).
+ * Changes from sv_main.c as it was: SV_ExtractFromUserinfo's duplicate
+ * name loop, which could spin forever and read past a short name (#679),
+ * and checked spawned clients only, not ones still connecting (#688).
  * The Rust took the same fix, so this stays the reference it is held to.
  *
  * (from sv_main.c -- hexenworld server main program)
@@ -217,7 +218,9 @@ void SV_ExtractFromUserinfo (client_t *cl)
 	{
 		for (i = 0, client = svs.clients; i < MAX_CLIENTS; i++, client++)
 		{
-			if (client->state != cs_spawned || client == cl)
+			// spawned or still connecting: two clients joining under one
+			// name before either spawned both kept it (#688)
+			if ((client->state != cs_spawned && client->state != cs_connected) || client == cl)
 				continue;
 			if (!q_strcasecmp(client->name, name))
 				break;
