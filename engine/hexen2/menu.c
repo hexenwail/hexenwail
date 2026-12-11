@@ -10296,6 +10296,7 @@ void M_Init (void)
 	Cmd_AddCommand ("help", M_Menu_Help_f);
 	Cmd_AddCommand ("menu_mods", M_Menu_Mods_f);
 	Cmd_AddCommand ("menu_maps", M_Menu_Maps_f);
+	Cmd_AddCommand ("menu_gamepad", M_Menu_Gamepad_f);	/* Ironwail's; opens Options > Controller */
 	Cmd_AddCommand ("menu_quit", M_Menu_Quit_f);
 	Cmd_AddCommand ("menu_class", M_Menu_Class2_f);
 
