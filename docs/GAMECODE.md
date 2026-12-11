@@ -330,7 +330,10 @@ gamecode/
 ### Three files, not five
 
 `hw/hwprogs.dat` and `siege/hwprogs.dat` are built but **not shipped** in the
-release zips. No retail HexenWorld bytecode exists to compare them against.
+release zips. They have now been compared with Raven's HexenWorld 0.15
+bytecode, and every difference traces to Raven's source release, uHexen2 or a
+documented fix of ours ([HW_GAMECODE_AUDIT.md](HW_GAMECODE_AUDIT.md), #167);
+whether to ship them is the decision that audit was waiting for.
 The one place `hw/hwprogs.dat` does ship is `.#hwsv-bundled`, the HexenWorld
 server package: there it is the only gamecode `hwsv` can have, and `hwsv` loads
 it from beside the engine only when the gamedir holds none, so a copy the

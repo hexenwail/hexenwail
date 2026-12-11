@@ -21,6 +21,18 @@ and recording it here with the upstream ref.  See gamecode/vendor/README.md.
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-11 [GitHub #691, found missing from this file by the #167 audit]:
+- invntory.hc (h2, hw, portals, siege): Use_RingFlight sets RING_FLIGHT in
+  rings_active, which the HUD's ring icon reads (sbar.c DrawActiveRings).
+  Picking a ring up set it and expiry cleared it, but a ring used from the
+  inventory flew with no icon, so in deathmatch, where every ring goes to
+  the inventory, flight never showed one.  h2, hw and portals also clear
+  the bit when using the ring again ends the flight; siege's version has
+  no such toggle.
+- ident.hc (h2, hw, portals, siege): restamped to 20261211.  #691 changed
+  the gamecode without an entry here, so the stamp gate did not ask for one
+  and the progs it shipped still said 20261128.
+
 2026-11-28 [GitHub #567, cosmetic muzzle]:
 - muzzle.hc (h2, portals): REMOVED, with every MuzzleFix call site.  The
   weapon files are byte-for-byte what they were before 2026-11-27, so the
