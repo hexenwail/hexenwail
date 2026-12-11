@@ -689,6 +689,19 @@ jobs:
             OUT="$RUNNER_TEMP/gpu-validation" \
             ./tools/gpu-validation-check.sh "$engine/bin/hexenwail" --synth
 
+      # The default GL renderer on the same synthetic install, through Mesa's
+      # llvmpipe offscreen: two map loads, every shader program linked, a
+      # clean quit, no Host_Error (GitHub #156's map-load rung, which the
+      # Raven-data ban had blocked).  About five seconds.
+      - name: GL renderer map-load smoke on synthetic content
+        run: |
+          set -euo pipefail
+          engine=$(nix build .#nixos --no-link --print-out-paths)
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
+          UTILS_BIN="$utils/bin" MESA="$mesa" \
+            ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke"
+
       # The engine logs and the summary only: the generated install stays on
       # the runner.
       - name: Upload the validation logs
@@ -699,6 +712,8 @@ jobs:
           path: |
             ${{ runner.temp }}/gpu-validation/*.log
             ${{ runner.temp }}/gpu-validation/summary.txt
+            ${{ runner.temp }}/gl-synth-smoke/engine.stdout
+            ${{ runner.temp }}/gl-synth-smoke/userdir/**/qconsole.log
           if-no-files-found: ignore
 
   flatpak:
