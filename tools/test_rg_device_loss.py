@@ -124,7 +124,7 @@ int main (void)
 {
 	int i;
 	SDL_GPUFence f1 = { 0, 0, 0 }, *got;
-	char want[64];
+	char want[128];	/* sdl_err's size: GCC 16 flags a %s into less */
 
 	CHECK (RGF_FAIL_FRAMES == 30, "RGF_FAIL_FRAMES is 30");
 
