@@ -44,6 +44,9 @@
 #   - `cmd` steps need key_dest == key_game, so the client loads MAP locally
 #     first and connects from its console.  `+connect` on the command line
 #     connects too but leaves no console to type into.
+#   - Your first step runs with the CONSOLE DOWN, every time: the preamble
+#     puts it there (see the note at steps.txt below).  Start the step file
+#     with `console` to put it away before any `cmd`.
 #   - The server is killed by this script on the way out.  It never touches
 #     another hwsv: it kills its own process group, not a name.
 #
@@ -77,10 +80,22 @@ BASEDIR=$(readlink -f "$BASEDIR") || exit 3
 rm -rf "$OUT"; mkdir -p "$OUT/srv"
 OUT=$(readlink -f "$OUT")
 
+# The connect step's closing console key lands before or after the join
+# completes, depending on how fast it is.  Before, Con_ToggleConsole_f opens
+# the main menu instead of closing the console (cls.state is not ca_active
+# yet), so the steps used to start with the console down, closed or the menu
+# up, run to run.  Escape then the console key ends with the console down
+# from all of them (and from chat): Escape takes the console or the main
+# menu to the game, or the game to the main menu, and the console key,
+# which the menu passes through, opens the console from the game or the
+# menu.
 {
   echo "sleep $LOAD"
   echo "cmd connect hw://127.0.0.1:$PORT"
   echo "sleep $JOIN"
+  echo "key Escape"
+  echo "sleep 1"
+  echo "console"
   cat "$STEPS"
 } > "$OUT/steps.txt"
 
