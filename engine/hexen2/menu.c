@@ -612,6 +612,14 @@ void M_ToggleMenu_f (void)
 			M_Menu_Main_f ();
 			return;
 		}
+		/* Nothing to go back to: no world (the console would be forced
+		 * up, which is all "the game" is then) and no demo.  Stay on the
+		 * menu, so the console key and Esc stop bouncing the player
+		 * between the menu and a console that cannot close (GitHub #92:
+		 * after a failed map load).  At startup the attract demo is the
+		 * thing to go back to, and it still is. */
+		if (con_forcedup && !cls.demoplayback)
+			return;
 		Key_SetDest (key_game);
 		m_state = m_none;
 		Sbar_Changed ();
@@ -984,6 +992,14 @@ static void M_Main_Key (int key)
 	switch (key)
 	{
 	case K_ESCAPE:
+		/* Nothing to leave the menu for: no world, so the console would be
+		 * forced up and that is all "the game" is, and no demo to restart.
+		 * Stay here, so Esc and the console key stop bouncing the player
+		 * between this menu and a console that cannot close (GitHub #92,
+		 * after a failed map load).  At startup the demo loop is queued
+		 * (m_save_demonum), and Esc still goes back to it. */
+		if (con_forcedup && !cls.demoplayback && m_save_demonum == -1)
+			break;
 		// leaving the main menu, reactivate mouse - S.A.
 		menu_disabled_mouse = false;
 		IN_ActivateMouse ();
