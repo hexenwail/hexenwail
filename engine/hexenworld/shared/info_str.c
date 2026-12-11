@@ -164,34 +164,113 @@ void Info_RemovePrefixedKeys (char *start, char prefix)
 
 }
 
+/*
+ * The byte filter of Info_SetValueForStarKey: returns the byte to store for c,
+ * or -1 when c is dropped.  The client variant keys the rule on the caller's
+ * key, not on the filtered one.
+ */
+static int Info_FilterChar (const char *key, int c)
+{
+#ifndef SERVERONLY
+	// client only allows highbits on name
+	if (q_strcasecmp(key, "name") != 0)
+	{
+		c &= 127;
+		if (c < 32 || c > 127)
+			return -1;
+		// auto lowercase team
+		if (q_strcasecmp(key, "team") == 0)
+			c = q_tolower(c);
+	}
+#else
+	(void) key;
+	if (!sv_highchars.integer)
+	{
+		c &= 127;
+		if (c < 32 || c > 127)
+			return -1;
+	}
+#endif
+	if (c <= 13)
+		return -1;
+	return c;
+}
+
+#define INFO_FOUND_BACKSLASH	1
+#define INFO_FOUND_QUOTE	2
+
+/*
+ * Filters all of in.  Stores at most outsize - 1 bytes and a NUL in out, ORs
+ * INFO_FOUND_* into *found for every filtered byte, and returns the full
+ * filtered length, so an overlong or rejected string is still measured and
+ * scanned to its end.
+ */
+static size_t Info_FilterString (const char *key, const char *in,
+				 char *out, size_t outsize, int *found)
+{
+	size_t	len = 0;
+	int	c;
+
+	while (*in)
+	{
+		c = Info_FilterChar (key, (unsigned char)*in++);
+		if (c < 0)
+			continue;
+		if (c == '\\')
+			*found |= INFO_FOUND_BACKSLASH;
+		else if (c == '"')
+			*found |= INFO_FOUND_QUOTE;
+		if (len < outsize - 1)
+			out[len] = c;
+		len++;
+	}
+	out[len < outsize - 1 ? len : outsize - 1] = 0;
+	return len;
+}
+
+/*
+ * The key and value are filtered first and every check runs on what would be
+ * stored (#687).  The old order checked the caller's strings, then filtered
+ * while appending: a value made only of dropped bytes passed the empty test
+ * and was written as "\key\" with nothing after it, misaligning every later
+ * pair, and with sv_highchars 0 the high-bit strip turned 0xa2 and 0xdc into
+ * the '"' and '\' the checks had just refused.  A value that filters to ""
+ * deletes the key, as "" does.  A key that filters to "" is handled exactly
+ * as the key "" is: stored as "\\value", which reads back and removes as the
+ * key "".
+ */
 void Info_SetValueForStarKey (char *s, const char *key, const char *value, size_t maxsize)
 {
-	char	newvalue[1024], *v;
-	int		c;
+	char	fkey[64], fvalue[64];
+	size_t	keylen, valuelen;
+	int	found = 0;
 
-	if (strstr (key, "\\") || strstr (value, "\\") )
+	keylen = Info_FilterString (key, key, fkey, sizeof(fkey), &found);
+	valuelen = Info_FilterString (key, value, fvalue, sizeof(fvalue), &found);
+
+	if (found & INFO_FOUND_BACKSLASH)
 	{
 		Con_Printf ("Can't use keys or values with a \\\n");
 		return;
 	}
 
-	if (strstr (key, "\"") || strstr (value, "\"") )
+	if (found & INFO_FOUND_QUOTE)
 	{
 		Con_Printf ("Can't use keys or values with a \"\n");
 		return;
 	}
 
-	if (strlen(key) > 63 || strlen(value) > 63)
+	if (keylen > 63 || valuelen > 63)
 	{
 		Con_Printf ("Keys and values must be < 64 characters.\n");
 		return;
 	}
 
-	Info_RemoveKey (s, key);
-	if (!*value)
+	Info_RemoveKey (s, fkey);
+	if (!fvalue[0])
 		return;
 
-	if (strlen(key) + 1 + strlen(value) + 1 + strlen(s) >= maxsize)
+	if (keylen + 1 + valuelen + 1 + strlen(s) >= maxsize)
 	{
 	// >= maxsize, not > maxsize, for the null termination.
 	// +1 for each of key and value for the added \ characters
@@ -199,43 +278,21 @@ void Info_SetValueForStarKey (char *s, const char *key, const char *value, size_
 		return;
 	}
 
-	sprintf (newvalue, "\\%s\\%s", key, value);
-
-	// only copy ascii values
-	s += strlen(s);
-	v = newvalue;
-	while (*v)
-	{
-		c = (unsigned char)*v++;
-#ifndef SERVERONLY
-		// client only allows highbits on name
-		if (q_strcasecmp(key, "name") != 0)
-		{
-			c &= 127;
-			if (c < 32 || c > 127)
-				continue;
-			// auto lowercase team
-			if (q_strcasecmp(key, "team") == 0)
-				c = q_tolower(c);
-		}
-#else
-		if (!sv_highchars.integer)
-		{
-			c &= 127;
-			if (c < 32 || c > 127)
-				continue;
-		}
-#endif
-//		c &= 127;		// strip high bits
-		if (c > 13) // && c < 127)
-			*s++ = c;
-	}
-	*s = 0;
+	sprintf (s + strlen(s), "\\%s\\%s", fkey, fvalue);
 }
 
 void Info_SetValueForKey (char *s, const char *key, const char *value, size_t maxsize)
 {
-	if (key[0] == '*')
+	const char	*k;
+	int		c = -1;
+
+	// The '*' test reads the first byte the key will be stored with (#687):
+	// now that the filtered key also removes the old pair, a dropped byte in
+	// front of the '*' (or 0xaa with sv_highchars 0) would otherwise let a
+	// client's setinfo overwrite a server-owned * key.
+	for (k = key; *k && c < 0; k++)
+		c = Info_FilterChar (key, (unsigned char)*k);
+	if (c == '*')
 	{
 		Con_Printf ("Can't set * keys\n");
 		return;

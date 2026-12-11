@@ -314,7 +314,24 @@ mod model {
         }
     }
 
+    /// What a setter stores for the caller's bytes.  The filter is a pure
+    /// per-byte map: with sv_highchars on, control bytes 1..=13 vanish and
+    /// everything else stays; with it off (or unregistered) only the low seven
+    /// bits are stored and anything that lands below a space vanishes.
+    pub fn stored(hc: Option<i32>, raw: &[u8]) -> Vec<u8> {
+        let seven_bit = hc.unwrap_or(0) == 0;
+        raw.iter()
+            .map(|&b| if seven_bit { b & 0x7f } else { b })
+            .filter(|&b| b > 13 && !(seven_bit && b < b' '))
+            .collect()
+    }
+
     /// `hc` is sv_highchars.integer; None (not registered yet) behaves as 0.
+    ///
+    /// Every rule reads the key and value as they would be stored (#687): the
+    /// separator and quote bans, the 63-byte limit, which pair is replaced, the
+    /// empty-value delete, the size limit, and Info_SetValueForKey's `*` ban.
+    /// A key that stores as nothing is the key "".
     pub fn set(
         buf: &mut [u8],
         log: &mut Vec<u8>,
@@ -324,6 +341,8 @@ mod model {
         key: &[u8],
         value: &[u8],
     ) {
+        let key = stored(hc, key);
+        let value = stored(hc, value);
         if !star && key.first() == Some(&b'*') {
             msg(log, MSG_STAR);
             return;
@@ -340,7 +359,7 @@ mod model {
             msg(log, MSG_LENGTH);
             return;
         }
-        remove(buf, log, key);
+        remove(buf, log, &key);
         if value.is_empty() {
             return;
         }
@@ -350,25 +369,11 @@ mod model {
             return;
         }
         let mut pair = vec![b'\\'];
-        pair.extend_from_slice(key);
+        pair.extend_from_slice(&key);
         pair.push(b'\\');
-        pair.extend_from_slice(value);
-        let strip = hc.unwrap_or(0) == 0;
-        let mut w = len;
-        for &b in &pair {
-            let mut c = b as i32;
-            if strip {
-                c &= 127;
-                if c < 32 {
-                    continue;
-                }
-            }
-            if c > 13 {
-                buf[w] = c as u8;
-                w += 1;
-            }
-        }
-        buf[w] = 0;
+        pair.extend_from_slice(&value);
+        buf[len..len + pair.len()].copy_from_slice(&pair);
+        buf[len + pair.len()] = 0;
     }
 
     /// What Info_Print writes through CON_Printf, in the stub's "[flags]text"
@@ -929,11 +934,26 @@ const KEYS: &[&[u8]] = &[
     b"a", b"b", b"name", b"team", b"_pw", b"_x", b"*gamedir", b"*spectator", b"topcolor", b"k", b"", b"*", b"_",
 ];
 const VALS: &[&[u8]] = &[b"1", b"0", b"two words", b"hexenwail", b"x", b"", b"Z", b"12345678", b"-"];
-const ODD: &[u8] = &[1, 13, 14, 31, 127, 128, 200, 255];
+// 0xa2, 0xaa and 0xdc are '"', '*' and '\' once sv_highchars 0 strips the
+// high bit (#687).
+const ODD: &[u8] = &[1, 13, 14, 31, 127, 128, 162, 170, 200, 220, 255];
 
 fn rand_key(r: &mut Rng) -> Vec<u8> {
     match r.below(100) {
-        0..=69 => KEYS[r.below(KEYS.len())].to_vec(),
+        0..=61 => KEYS[r.below(KEYS.len())].to_vec(),
+        // a known key with a byte the filter may drop or rewrite in front of
+        // it or inside it, or a key made of such bytes only (#687)
+        62..=65 => {
+            let mut k = vec![ODD[r.below(ODD.len())]];
+            k.extend_from_slice(KEYS[r.below(KEYS.len())]);
+            k
+        }
+        66..=67 => {
+            let mut k = KEYS[r.below(KEYS.len())].to_vec();
+            k.insert(k.len() / 2, ODD[r.below(ODD.len())]);
+            k
+        }
+        68..=69 => (0..1 + r.below(3)).map(|_| ODD[r.below(ODD.len())]).collect(),
         70..=79 => vec![b'k'; 58 + r.below(10)],
         _ => (0..1 + r.below(5)).map(|_| b'a' + r.below(6) as u8).collect(),
     }
@@ -1135,7 +1155,9 @@ fn boundary_grid_matches_reference_model() {
         b"\\a\\1\\b",
         b"\\n\\zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\\a\\1",
     ];
-    let lens = [0usize, 1, 2, 5, 62, 63, 64, 65];
+    // 66: a value whose dropped bytes (see below) still leave it over 63
+    // in every filter mode, now that the limit counts stored bytes (#687).
+    let lens = [0usize, 1, 2, 5, 62, 63, 64, 65, 66];
     let hcs = [None, Some(0), Some(1)];
     let mut cases = 0usize;
     let mut accepted = 0usize;
@@ -1155,12 +1177,14 @@ fn boundary_grid_matches_reference_model() {
                         value[1] = 0x80;
                         value[2] = 0x01;
                     }
-                    // need = the length the check compares with maxsize
-                    let mut probe = model_buf(init);
-                    let mut sink = Vec::new();
-                    model::remove(&mut probe, &mut sink, &key);
-                    let need = kl + vl + 2 + model::strlen(&probe);
                     for hc in hcs {
+                        // need = the length the check compares with maxsize,
+                        // counted on the stored key and value (#687)
+                        let skey = model::stored(hc, &key);
+                        let mut probe = model_buf(init);
+                        let mut sink = Vec::new();
+                        model::remove(&mut probe, &mut sink, &skey);
+                        let need = skey.len() + model::stored(hc, &value).len() + 2 + model::strlen(&probe);
                         for maxsize in need.saturating_sub(2)..=need + 2 {
                             let off = cases % 8;
                             let at = format!("grid init {:?} kl {kl} vl {vl} max {maxsize}", String::from_utf8_lossy(init));

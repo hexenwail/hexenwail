@@ -564,6 +564,53 @@ static void directed_set(void)
 	do_set(1, -2, 512, "\\a\\1", "b", "\x80\x90");
 }
 
+// #687: the key and value are filtered before they are checked.  A value of
+// dropped bytes only deletes the key instead of writing "\key\" with nothing
+// after it; a key of dropped bytes only is the key ""; with sv_highchars 0 the
+// high-bit strip can no longer smuggle in the '"' (0xa2) and '\' (0xdc) the
+// checks refuse; the old pair is found by the filtered key, so re-setting a
+// high-byte key does not pile up duplicates; the length and maxsize checks
+// count what is stored; and Info_SetValueForKey's '*' test reads the first
+// stored byte.
+static void directed_set_filtered(void)
+{
+	char k63x[66], v63x[66];
+	int hc;
+
+	fill(k63x, 63, 'k');
+	strcat(k63x, "\x01");
+	fill(v63x, 63, 'v');
+	strcat(v63x, "\x0d\x0d");
+
+	for (hc = -1; hc <= 2; ++hc) {
+		do_set(1, hc, 512, "\\a\\1\\b\\2",
+			"a", "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d");
+		do_set(1, hc, 512, "\\a\\1", "b",
+			"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d");
+		do_set(1, hc, 512, "\\a\\1\\b\\2", "b", "\x80\x81\x9f");
+		do_set(1, hc, 512, "\\a\\1", "b", "\x01\x1f\x8d");
+		do_set(1, hc, 512, "\\msg\\2\\playerclass\\0", "f0", "\x06");
+		do_set(1, hc, 512, "\\a\\1", "\x01\x0d", "v");
+		do_set(1, hc, 512, "\\a\\1\\\\x", "\x0d", "y");
+		do_set(1, hc, 512, "\\a\\1\\\\x", "\x01", "");
+		do_set(1, hc, 512, "\\a\\1", "b", "x\xa2y");
+		do_set(1, hc, 512, "\\a\\1", "b", "x\xdcy");
+		do_set(1, hc, 512, "\\a\\1", "b\xa2", "v");
+		do_set(1, hc, 512, "\\a\\1", "b\xdc", "v");
+		do_set(1, hc, 512, "\\a\\1\\k\\1", "k\x80", "2");
+		do_set(1, hc, 512, "\\ki\\1\\a\\1", "k\xe9", "2");
+		do_set(1, hc, 512, "\\a\\1\\b\\2", "\x01" "b", "3");
+		do_set(1, hc, 512, "", k63x, "1");
+		do_set(1, hc, 512, "", "a", v63x);
+		do_set(0, hc, 8, "\\a\\1", "b", "v\x01\x01");
+		do_set(0, hc, 9, "\\a\\1", "b", "v\x01\x01");
+		do_set(0, hc, 512, "\\*spectator\\1", "\x01*spectator", "0");
+		do_set(0, hc, 512, "\\*spectator\\1", "\xaaspectator", "0");
+		do_set(0, hc, 512, "\\a\\1", "\x01\x0d", "v");
+		do_set(1, hc, 512, "\\*spectator\\1", "\x01*spectator", "0");
+	}
+}
+
 static void directed_print(void)
 {
 	char k20[21], k21[22], k19[20];
@@ -859,6 +906,7 @@ int main(void)
 	directed_rmp();
 	random_rmp(70);
 	directed_set();
+	directed_set_filtered();
 	random_set(220);
 	directed_print();
 	random_print(40);

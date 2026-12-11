@@ -112,7 +112,8 @@ mutants=(
 	# #679: the loop retried the userinfo's name, which a refused rename leaves a duplicate
 	'KILL|retry the userinfo name (#679)|s/        q_strlcpy\(nm, nn, name_size\);\n    \}/        q_strlcpy(nm, Info_ValueForKey(userinfo, c"name".as_ptr()), name_size);\n    }/'
 	'KILL|compared untruncated (#679)|s/while \*r != 0 && w < nm.add\(name_size - 1\)/while *r != 0 \&\& w < nm.add(NEWNAME - 1)/'
-	'KILL|quotes kept (#679)|s/if \*r != b.". as c_char \{/if true {/'
+	'KILL|quotes kept (#679)|s/if \*r != b.". as c_char && \(highchars/if true \&\& (highchars/'
+	'KILL|a byte that filters to a quote kept without sv_highchars (#687)|s/ && \(highchars != 0 \|\| \(\*r as u8 & 127\) != b.".\) \{/ {/'
 	'KILL|quotes kept in the compared name (#679)|s/if c != b.". as c_int && c > 13 \{/if c > 13 {/'
 	'KILL|control bytes kept in the compared name (#679)|s/if c != b.". as c_int && c > 13 \{/if c != b'"'"'"'"'"' as c_int {/'
 	'KILL|high bit kept without sv_highchars (#679)|s/                c &= 127;\n//'
