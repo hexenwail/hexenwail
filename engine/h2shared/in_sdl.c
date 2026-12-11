@@ -370,6 +370,135 @@ gamepad_type_t IN_GetGamepadType (void)
 	return gp_type;
 }
 
+/*
+===========
+IN_OpenGamepad / IN_CloseGamepad
+
+The one way a pad is opened and the one way it is dropped, at startup and
+on hotplug alike.  The hotplug path used to open a pad with SDL_OpenGamepad
+alone: a pad connected after launch kept the generic button names, never got
+its LED colour and never had its gyro enabled.  Its removal reset neither
+gp_type nor gp_has_gyro, so the next pad inherited the last one's button
+names and gyro flag.
+===========
+*/
+static void IN_CloseGamepad (qboolean led_off);
+
+static qboolean IN_OpenGamepad (SDL_JoystickID id, const char *verb)
+{
+	static const char *type_names[] = {
+		"unknown", "Xbox", "PlayStation", "Nintendo Switch"
+	};
+
+	if (gp_active)
+		IN_CloseGamepad (false);
+	gp_active = SDL_OpenGamepad(id);
+	if (!gp_active)
+	{
+		Con_Printf("Gamepad open failed: %s\n", SDL_GetError());
+		return false;
+	}
+	gp_active_id = id;
+	gp_type = IN_ClassifyGamepad(gp_active);
+	gp_has_gyro = false;
+	Con_Printf("Gamepad %s: \"%s\" (%s)\n", verb,
+		SDL_GetGamepadName(gp_active), type_names[gp_type]);
+	IN_ApplyGamepadLED();
+	/* Enable gyro sensor if the pad reports one (PS4/PS5/Switch
+	 * Pro/Steam Deck).  Failures are non-fatal; gp_has_gyro
+	 * stays false and IN_GyroMove becomes a no-op. */
+	if (SDL_GamepadHasSensor(gp_active, SDL_SENSOR_GYRO))
+	{
+		if (SDL_SetGamepadSensorEnabled(gp_active, SDL_SENSOR_GYRO, true))
+		{
+			gp_has_gyro = true;
+			Con_Printf("  gyro: enabled\n");
+		}
+		else
+		{
+			Con_Printf("  gyro: enable failed (%s)\n", SDL_GetError());
+		}
+	}
+	return true;
+}
+
+/* led_off: turn the LED off first, so the pad does not keep glowing after
+ * we exit.  Set directly instead of via IN_ApplyGamepadLED(), which would
+ * re-apply the user's joy_led colour.  Pads without an LED just fail the call
+ * harmlessly.  Not for a pad that was unplugged: it is gone. */
+static void IN_CloseGamepad (qboolean led_off)
+{
+	if (!gp_active)
+		return;
+	if (led_off)
+		SDL_SetGamepadLED(gp_active, 0, 0, 0);
+	SDL_CloseGamepad(gp_active);
+	gp_active = NULL;
+	gp_active_id = 0;
+	gp_type = GAMEPAD_TYPE_UNKNOWN;
+	gp_has_gyro = false;
+}
+
+/*
+===========
+IN_VirtualPad_f
+
+in_virtualpad ps5 | xbox | off -- attach or detach an SDL virtual gamepad.
+A test hook, not a player setting: it drives the real hotplug path
+(SDL_EVENT_GAMEPAD_ADDED / _REMOVED -> IN_OpenGamepad / IN_CloseGamepad)
+with no hardware, so a headless run can check what a pad connected after
+launch gets.  ps5 declares Sony's vendor/product (SDL types it PlayStation)
+and a gyro; xbox declares Microsoft's and no sensors.
+===========
+*/
+static SDL_JoystickID	vpad_id;
+
+static void IN_VirtualPad_f (void)
+{
+	SDL_VirtualJoystickDesc		desc;
+	static const SDL_VirtualJoystickSensorDesc gyro = { SDL_SENSOR_GYRO, 250.0f };
+	const char	*kind = Cmd_Argc() > 1 ? Cmd_Argv(1) : "";
+
+	if (vpad_id)
+	{
+		SDL_DetachVirtualJoystick (vpad_id);
+		vpad_id = 0;
+	}
+	if (!q_strcasecmp (kind, "off"))
+		return;
+	if (q_strcasecmp (kind, "ps5") && q_strcasecmp (kind, "xbox"))
+	{
+		Con_Printf ("usage: in_virtualpad ps5 | xbox | off\n");
+		return;
+	}
+	if (!SDL_WasInit (SDL_INIT_GAMEPAD) && !SDL_InitSubSystem (SDL_INIT_GAMEPAD))
+	{
+		Con_Printf ("in_virtualpad: %s\n", SDL_GetError ());
+		return;
+	}
+	SDL_INIT_INTERFACE (&desc);
+	desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+	desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+	desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+	if (!q_strcasecmp (kind, "ps5"))
+	{
+		desc.vendor_id = 0x054c;	/* Sony */
+		desc.product_id = 0x0ce6;	/* DualSense */
+		desc.name = "Virtual DualSense";
+		desc.nsensors = 1;
+		desc.sensors = &gyro;
+	}
+	else
+	{
+		desc.vendor_id = 0x045e;	/* Microsoft */
+		desc.product_id = 0x02ea;	/* Xbox One */
+		desc.name = "Virtual Xbox";
+	}
+	vpad_id = SDL_AttachVirtualJoystick (&desc);
+	if (!vpad_id)
+		Con_Printf ("in_virtualpad: %s\n", SDL_GetError ());
+}
+
 static void IN_StartupGamepad (void)
 {
 	int	count;
@@ -397,37 +526,7 @@ static void IN_StartupGamepad (void)
 		Con_Printf("  #%d: \"%s\"\n", i, SDL_GetGamepadNameForID(pads[i]));
 
 	if (in_gamepad.integer)
-	{
-		gp_active = SDL_OpenGamepad(pads[0]);
-		if (gp_active)
-		{
-			static const char *type_names[] = {
-				"unknown", "Xbox", "PlayStation", "Nintendo Switch"
-			};
-			gp_active_id = pads[0];
-			gp_type = IN_ClassifyGamepad(gp_active);
-			Con_Printf("Gamepad opened: \"%s\" (%s)\n",
-				SDL_GetGamepadName(gp_active), type_names[gp_type]);
-			IN_ApplyGamepadLED();
-			/* Enable gyro sensor if the pad reports one (PS4/PS5/Switch
-			 * Pro/Steam Deck).  Failures are non-fatal; gp_has_gyro
-			 * stays false and IN_GyroMove becomes a no-op. */
-			if (SDL_GamepadHasSensor(gp_active, SDL_SENSOR_GYRO))
-			{
-				if (SDL_SetGamepadSensorEnabled(gp_active, SDL_SENSOR_GYRO, true))
-				{
-					gp_has_gyro = true;
-					Con_Printf("  gyro: enabled\n");
-				}
-				else
-				{
-					Con_Printf("  gyro: enable failed (%s)\n", SDL_GetError());
-				}
-			}
-		}
-		else
-			Con_Printf("Gamepad open failed: %s\n", SDL_GetError());
-	}
+		IN_OpenGamepad(pads[0], "opened");
 
 	SDL_free(pads);
 }
@@ -439,19 +538,7 @@ qboolean IN_HasGamepad (void)
 
 static void IN_ShutdownGamepad (void)
 {
-	if (gp_active)
-	{
-		/* Turn the LED off so the pad doesn't keep glowing after we exit.
-		 * Set it directly instead of via IN_ApplyGamepadLED(), which would
-		 * re-apply the user's joy_led color.  Pads without an LED just fail
-		 * the call harmlessly. */
-		SDL_SetGamepadLED(gp_active, 0, 0, 0);
-		SDL_CloseGamepad(gp_active);
-		gp_active = NULL;
-		gp_active_id = 0;
-		gp_type = GAMEPAD_TYPE_UNKNOWN;
-		gp_has_gyro = false;
-	}
+	IN_CloseGamepad (true);
 	if (SDL_WasInit(SDL_INIT_GAMEPAD))
 		SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }
@@ -1064,6 +1151,7 @@ void IN_Init (void)
 	Cvar_RegisterVariable (&gyro_calibration_y);
 	Cvar_RegisterVariable (&gyro_calibration_z);
 	Cmd_AddCommand ("gyro_calibrate", IN_GyroCalibrate_f);
+	Cmd_AddCommand ("in_virtualpad", IN_VirtualPad_f);
 	Cmd_AddCommand ("+gyroactive", IN_GyroActiveDown_f);
 	Cmd_AddCommand ("-gyroactive", IN_GyroActiveUp_f);
 
@@ -1726,23 +1814,13 @@ void IN_SendKeyEvents (void)
 		/* hot-plug */
 		case SDL_EVENT_GAMEPAD_ADDED:
 			if (!gp_active && in_gamepad.integer)
-			{
-				gp_active = SDL_OpenGamepad(event.gdevice.which);
-				if (gp_active)
-				{
-					gp_active_id = event.gdevice.which;
-					Con_Printf("Gamepad connected: \"%s\"\n",
-						   SDL_GetGamepadName(gp_active));
-				}
-			}
+				IN_OpenGamepad(event.gdevice.which, "connected");
 			break;
 		case SDL_EVENT_GAMEPAD_REMOVED:
 			if (gp_active && event.gdevice.which == gp_active_id)
 			{
 				Con_Printf("Gamepad disconnected\n");
-				SDL_CloseGamepad(gp_active);
-				gp_active = NULL;
-				gp_active_id = 0;
+				IN_CloseGamepad (false);
 			}
 			break;
 
