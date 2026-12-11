@@ -14,6 +14,7 @@ void Use_RingFlight()
 		self.ring_flight=self.ring_flight_time=0;
 		self.rings(-)RING_FLIGHT;
 		self.rings_low (-) RING_FLIGHT;
+		self.rings_active (-) RING_FLIGHT;
 		player_stopfly();
 		self.cnt_flight -= 1;
 	}
@@ -24,6 +25,9 @@ void Use_RingFlight()
 		self.ring_flight_time = time + 1;
 		player_fly();
 		self.rings_low (-) RING_FLIGHT;
+		// the HUD's ring icon reads rings_active: picking a ring up set it,
+		// using one from the inventory did not, so flight showed no icon
+		self.rings_active (+) RING_FLIGHT;
 	}
 }
 

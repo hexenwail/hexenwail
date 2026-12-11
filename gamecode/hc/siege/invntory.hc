@@ -13,6 +13,8 @@ void Use_RingFlight()
 	self.ring_flight_time = time + 1;
 	player_fly();
 	self.rings_low (-) RING_FLIGHT;
+	// the HUD's ring icon reads rings_active; using the ring did not set it
+	self.rings_active (+) RING_FLIGHT;
 	self.cnt_flight -= 1;
 }
 
