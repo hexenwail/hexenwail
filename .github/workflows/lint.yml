@@ -47,7 +47,7 @@ jobs:
             scripts/check-rust-crc.sh scripts/check-rust-strlcpy.sh \
             scripts/check-rust-huffman.sh scripts/check-rust-mathlib.sh \
             scripts/check-rust-strlcat.sh \
-            scripts/check-rust-info-str.sh tools/gpu-validation-check.sh \
+            scripts/check-rust-info-str.sh tools/gpu-validation-check.sh tools/gl-synth-smoke.sh \
             tools/wine-d3d12-check.sh tools/hw-predict-check.sh \
             engine/rust/crc/tests/gen_fixtures.sh engine/rust/crc/tests/mutants.sh \
             engine/rust/strlcpy/tests/gen_fixtures.sh engine/rust/strlcpy/tests/mutants.sh \
