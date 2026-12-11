@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""
+gl_gles_compare.py -- the GLES build draws what the desktop GL build draws.
+
+  gl_gles_compare.py <gl-hexenwail> <gles-hexenwail> <outdir>
+
+Backlog uhexen2-ibnq.6.  CI builds .#gles, the desktop USE_GLES=ON build that
+takes the browser's GL ES 3 code paths, but nothing compared what it draws
+with the desktop GL renderer, so an ES-only rendering bug passed as long as
+it compiled.  This renders the same views with both builds, offscreen through
+Mesa's llvmpipe (desktop GL 4.6 for one, OpenGL ES 3.2 for the other), on
+tools/mk-synth-testgame.py's install, and fails when a view differs by more
+than llvmpipe's own rounding.
+
+What makes the two runs comparable:
+  host_framerate 1/72   game time advances a fixed step per frame, so the
+                        same number of frames reaches the same time and
+                        alias-model and sprite frames agree
+  r_flatlightstyles 1   no lightstyle flicker
+  r_dynamic 0           no dynamic lights
+  gl_waterwarp_speed 0, r_skyspeed_back/front 0
+                        the liquid warp and the sky scroll run on realtime,
+                        which host_framerate does not fix; frozen, their
+                        shaders still run
+  viewsize 120          no status bar
+  the same setpos and the same `wait` count before each screenshot
+
+Views (VIEWS below): synth1 from inside the room, facing the translucent
+pool, the translucent brush wall, the alias models and sprite, with the sky
+hole in the ceiling; synth2 from its spawn point, its opaque warp liquid in
+front.  Measured on llvmpipe: 52 dB PSNR between the two builds with every
+entity drawn, and 18.7 dB when the frame time was not fixed (the models were
+on different frames).  PSNR alone misses a local bug: turning the warp off
+on the GLES liquid only took synth2 from 52 to 41 dB, but moved its count of
+pixels off by more than OFF_BY from 0 to 572 (and synth1's from 0 to 127).  A view passes when PSNR
+is at least MIN_PSNR and at most MAX_OFF_PIXELS pixels are off.
+
+The comparison decodes the engine's PNGs with the standard library (8-bit
+RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
+Both screenshots and a per-view report stay in <outdir>.
+
+Environment: UTILS_BIN (default: nix build .#utils), MESA (default: nix
+build --inputs-from . nixpkgs#mesa).  LD_LIBRARY_PATH is dropped for the
+engine runs.  Exit 1 when a view is under MIN_PSNR or a run fails.
+"""
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MIN_PSNR = 40.0
+# Pixels allowed to differ by more than OFF_BY levels in any channel.  An
+# honest run differs in a handful (llvmpipe rounding at polygon edges);
+# a local bug, such as the GLES liquid losing its warp, moves a few hundred
+# while barely denting PSNR (52 -> 41 dB), so the count is the sharper test.
+OFF_BY = 5
+MAX_OFF_PIXELS = 50
+FRAMETIME = '0.0138889'
+# name, map, setpos ("" keeps the spawn point)
+VIEWS = (
+    ('synth1-room', 'synth1', '0 -300 80 10 90 0'),
+    ('synth2-spawn', 'synth2', ''),
+)
+SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
+         'viewsize 120', 'con_notifytime 0',
+         # the liquid warp and the sky scroll run on realtime, which
+         # host_framerate does not fix; at speed 0 their shaders still run
+         'gl_waterwarp_speed 0', 'r_skyspeed_back 0', 'r_skyspeed_front 0')
+W10 = ';'.join(['wait'] * 10)
+
+
+def nix_out(args):
+    r = subprocess.run(['nix', 'build'] + args + ['--no-link', '--print-out-paths'],
+                       capture_output=True, text=True, cwd=ROOT, check=True)
+    return Path(r.stdout.split()[0])
+
+
+def png_pixels(path):
+    """(width, height, bytes per pixel, rows) of an 8-bit RGB/RGBA PNG."""
+    data = Path(path).read_bytes()
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('%s: not a PNG' % path)
+    pos, idat, w = 8, b'', None
+    while pos < len(data):
+        n, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if kind == b'IHDR':
+            w, h, depth, ctype = struct.unpack('>IIBB', body[:10])
+            if depth != 8 or ctype not in (2, 6):
+                raise ValueError('%s: want 8-bit RGB/RGBA, got depth %d type %d'
+                                 % (path, depth, ctype))
+            bpp = 3 if ctype == 2 else 4
+        elif kind == b'IDAT':
+            idat += body
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    rows, prev, i = [], bytearray(stride), 0
+    for _ in range(h):
+        f = raw[i]
+        line = bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(bytes(line))
+        prev = line
+    return w, h, bpp, rows
+
+
+def psnr(a, b):
+    wa, ha, bpa, ra = png_pixels(a)
+    wb, hb, bpb, rb = png_pixels(b)
+    if (wa, ha) != (wb, hb):
+        raise ValueError('sizes differ: %dx%d against %dx%d' % (wa, ha, wb, hb))
+    se, n, differ = 0, 0, 0
+    for la, lb in zip(ra, rb):
+        for x in range(wa):
+            pa, pb = la[x * bpa:x * bpa + 3], lb[x * bpb:x * bpb + 3]
+            d = [pa[k] - pb[k] for k in range(3)]
+            se += d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+            n += 3
+            differ += max(abs(v) for v in d) > OFF_BY
+    mse = se / n
+    return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
+
+
+def render(engine, base, out, view, mesa):
+    name, mapname, pos = view
+    u = out / name / 'userdir'
+    shutil.rmtree(out / name, ignore_errors=True)
+    (u / 'data1').mkdir(parents=True)
+    cfg = [W10] + list(SETUP) + ([('setpos ' + pos)] if pos else []) + [W10, 'screenshot', 'wait;wait',
+                                                                         'echo GLESCMP-DONE', 'quit']
+    (u / 'data1' / 'x.cfg').write_text('\n'.join(cfg) + '\n')
+    env = dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy',
+               LIBGL_ALWAYS_SOFTWARE='1',
+               __EGL_VENDOR_LIBRARY_FILENAMES=str(mesa / 'share/glvnd/egl_vendor.d/50_mesa.json'))
+    env.pop('LD_LIBRARY_PATH', None)
+    with open(out / name / 'engine.stdout', 'w') as log:
+        rc = subprocess.call(['timeout', '-k', '5', '120', str(engine), '-testdata', '-basedir', str(base),
+                              '-userdir', str(u), '-nosound', '-window', '-width', '640', '-height', '480',
+                              '+host_framerate', FRAMETIME, '+map', mapname, '+exec', 'x.cfg'],
+                             env=env, stdout=log, stderr=subprocess.STDOUT)
+    shots = sorted((u / 'data1' / 'shots').glob('*.png')) if (u / 'data1' / 'shots').is_dir() else []
+    qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
+    text = qlog.read_text(errors='replace') if qlog else ''
+    renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
+    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != 1:
+        return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
+    return shots[0], renderer
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__.split('\n\n')[1])
+    gl, gles, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+    utils = Path(os.environ['UTILS_BIN']) if os.environ.get('UTILS_BIN') else nix_out(['.#utils']) / 'bin'
+    mesa = Path(os.environ['MESA']) if os.environ.get('MESA') else \
+        nix_out(['--inputs-from', '.', 'nixpkgs#mesa'])
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    base = out / 'synth-base'
+    r = subprocess.run([sys.executable, str(ROOT / 'tools/mk-synth-testgame.py'), str(base),
+                        '--utils', str(utils)], capture_output=True, text=True)
+    if r.returncode:
+        (out / 'synth-build.log').write_text(r.stdout + r.stderr)
+        sys.exit('gl_gles_compare: mk-synth-testgame.py failed; see %s' % (out / 'synth-build.log'))
+
+    failed = False
+    for view in VIEWS:
+        a, ra = render(gl, base, out / 'gl', view, mesa)
+        b, rb = render(gles, base, out / 'gles', view, mesa)
+        if a is None or b is None:
+            print('FAIL %-14s %s' % (view[0], ra if a is None else rb))
+            failed = True
+            continue
+        p, off = psnr(a, b)
+        ok = p >= MIN_PSNR and off <= MAX_OFF_PIXELS
+        failed |= not ok
+        print('%s %-14s PSNR %5.1f dB (min %.0f), %d pixels off by more than %d (max %d)'
+              % ('PASS' if ok else 'FAIL', view[0], p, MIN_PSNR, off, OFF_BY, MAX_OFF_PIXELS))
+        print('     gl:   %s  %s\n     gles: %s  %s' % (ra, a, rb, b))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
