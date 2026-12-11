@@ -188,6 +188,26 @@ Three environment knobs:
   non-black. A shot read back after the frame was presented comes out black in
   a browser; that was the bug #405 fixed.
 
+Saves in the browser: `tools/web-save-check.mjs` runs the real player on a
+served artifact, a fresh profile throughout.  It installs the free demo the
+way a first visit does, types `map demo1` and `save webcheck` into the console
+through real key events, reloads, checks the save came back from browser
+storage file for file before the engine starts, then loads it.  A few
+minutes, most of it the 13 MB demo download from archive.org.  `nix build
+.#wasm` works as the build directory.
+
+```bash
+nix build .#wasm -o result-wasm
+./scripts/wasm-assemble-artifact.sh /tmp/dist test result-wasm
+(cd /tmp/dist && python3 -m http.server 8700 --bind 127.0.0.1) &
+env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium nixpkgs#nodejs --command \
+  node tools/web-save-check.mjs http://127.0.0.1:8700/ /tmp/out-websave
+```
+
+Success ends `PASS: a save survives a reload and loads`.  A Hexen II save is a
+directory (`data1/webcheck/` holding `info.dat` and a `.gip` per map), not one
+`.sav` file.
+
 ## Run: the GUI lane (screenshots)
 
 `tools/headless-drive.sh` boots the engine under Xvfb and drives it with
