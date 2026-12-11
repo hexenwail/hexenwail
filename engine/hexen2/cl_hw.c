@@ -471,9 +471,16 @@ static qboolean HWCL_LoadModels (void)
 		cl.model_precache[i] = model;
 	}
 
+	/* Every time, not only when the slot is NULL.  A local game before the
+	 * connect leaves these pointing at slots CL_ParseServerInfo reserved
+	 * with Mod_FindName, and a reserved slot that never loaded (the
+	 * Demoness's, when the local progs did not precache her) is not an
+	 * alias model, so Mod_ClearAll wipes it name and all.  The stale
+	 * pointer then reached Mod_Extradata the first time a Demoness was
+	 * drawn: "Mod_LoadModel:  not found" and the client died (#689).  Mod_ForName
+	 * hands back a loaded slot at once. */
 	for (i = 0; i < MAX_PLAYER_CLASS; i++)
-		if (!player_models[i])
-			player_models[i] = Mod_ForName (player_names[i], false);
+		player_models[i] = Mod_ForName (player_names[i], false);
 
 	if (!cl.model_precache[1])
 		return false;
