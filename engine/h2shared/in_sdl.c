@@ -137,9 +137,19 @@ static SDL_Gamepad	*gp_active = NULL;
 static qboolean IN_JoyActive (void);
 static SDL_JoystickID	gp_active_id = 0;
 static gamepad_type_t	gp_type = GAMEPAD_TYPE_UNKNOWN;
+/* gp_active's position in SDL_GetGamepads(), which is what joy_device
+ * counts in; -1 when no pad is open.  Positions shift as pads come and go,
+ * so it is re-synced on every hotplug event. */
+static int		gp_active_index = -1;
 
 /* cvars (non-static so menu.c can read them) */
 cvar_t	in_gamepad = {"gamepad", "1", CVAR_ARCHIVE};
+/* Ironwail's joy_device: which connected pad to use, by position in the
+ * device list; -1 uses none, and a pad plugged in later does not override
+ * that.  When the pad in use is unplugged and another remains, the other
+ * is used and joy_device follows it; unplugging the last pad leaves
+ * joy_device alone, so the choice survives a cable coming loose. */
+cvar_t	joy_device = {"joy_device", "0", CVAR_ARCHIVE};
 cvar_t	joy_deadzone_look = {"joy_deadzone_look", "0.175", CVAR_ARCHIVE};
 cvar_t	joy_deadzone_move = {"joy_deadzone_move", "0.175", CVAR_ARCHIVE};
 cvar_t	joy_deadzone_trigger = {"joy_deadzone_trigger", "0.2", CVAR_ARCHIVE};
@@ -435,40 +445,197 @@ static void IN_CloseGamepad (qboolean led_off)
 	SDL_CloseGamepad(gp_active);
 	gp_active = NULL;
 	gp_active_id = 0;
+	gp_active_index = -1;
 	gp_type = GAMEPAD_TYPE_UNKNOWN;
 	gp_has_gyro = false;
 }
 
 /*
 ===========
-IN_VirtualPad_f
+joy_device
 
-in_virtualpad ps5 | xbox | off -- attach or detach an SDL virtual gamepad.
-A test hook, not a player setting: it drives the real hotplug path
-(SDL_EVENT_GAMEPAD_ADDED / _REMOVED -> IN_OpenGamepad / IN_CloseGamepad)
-with no hardware, so a headless run can check what a pad connected after
-launch gets.  ps5 declares Sony's vendor/product (SDL types it PlayStation)
-and a gyro; xbox declares Microsoft's and no sensors.
+IN_GamepadIndexOf: where a pad sits in SDL_GetGamepads(), or -1.
+IN_SyncGamepadIndex: re-read gp_active's position (pads before it may have
+come or gone) and mirror it into joy_device.
+IN_UseGamepad: open the pad at a position, or close for -1.
+IN_SetupGamepad: open the pad joy_device names, clamped to what is there.
 ===========
 */
-static SDL_JoystickID	vpad_id;
+static int IN_GamepadIndexOf (SDL_JoystickID id, int *count_out)
+{
+	int		i, count = 0, index = -1;
+	SDL_JoystickID	*pads = SDL_GetGamepads (&count);
+
+	for (i = 0; pads && i < count; i++)
+	{
+		if (pads[i] == id)
+			index = i;
+	}
+	if (pads)
+		SDL_free (pads);
+	if (count_out)
+		*count_out = count;
+	return index;
+}
+
+static void IN_SetJoyDevice (int index)
+{
+	gp_active_index = index;	/* first: the callback compares against it */
+	if ((int)joy_device.value != index)
+		Cvar_SetValueQuick (&joy_device, index);
+}
+
+static void IN_SyncGamepadIndex (void)
+{
+	int	index;
+
+	if (!gp_active)
+		return;
+	/* Not in the list: it went too, and its own REMOVED event is still
+	 * queued (two pads unplugged in one frame).  That event closes it;
+	 * writing -1 here would erase the player's choice. */
+	index = IN_GamepadIndexOf (gp_active_id, NULL);
+	if (index >= 0)
+		IN_SetJoyDevice (index);
+}
+
+static void IN_UseGamepad (int index, const char *verb)
+{
+	int		count = 0;
+	SDL_JoystickID	*pads, id = 0;
+
+	if (index < 0)
+	{
+		IN_CloseGamepad (true);
+		IN_SetJoyDevice (-1);
+		return;
+	}
+	pads = SDL_GetGamepads (&count);
+	if (pads && index < count)
+		id = pads[index];
+	if (pads)
+		SDL_free (pads);
+	if (!id)
+		return;
+	if (gp_active && id == gp_active_id)
+	{
+		IN_SetJoyDevice (index);
+		return;
+	}
+	if (IN_OpenGamepad (id, verb))
+		IN_SetJoyDevice (index);
+}
+
+static void IN_SetupGamepad (const char *verb)
+{
+	int	count = 0, index;
+	SDL_JoystickID	*pads = SDL_GetGamepads (&count);
+
+	if (pads)
+		SDL_free (pads);
+	if (count == 0)
+		return;		/* nothing to open; joy_device keeps its value */
+	index = (int)joy_device.value;
+	if (index < -1)
+		index = -1;
+	if (index >= count)
+		index = count - 1;
+	IN_UseGamepad (index, verb);
+}
+
+/* joy_device changed, from the console, a config or the menu */
+static void Joy_Device_f (cvar_t *var)
+{
+	if (!in_gamepad.integer || !SDL_WasInit (SDL_INIT_GAMEPAD))
+		return;
+	if ((int)var->value != gp_active_index)
+		IN_SetupGamepad ("opened");
+}
+
+/* The Controller menu's Device row: the next pad that opens, in dir. */
+void IN_UseNextGamepad (int dir)
+{
+	int	count = 0, i, j;
+	SDL_JoystickID	*pads = SDL_GetGamepads (&count);
+
+	if (pads)
+		SDL_free (pads);
+	if (count < 1 || !in_gamepad.integer)
+		return;
+	for (i = 0, j = gp_active_index; i < count; i++)
+	{
+		j = (j + dir + count) % count;
+		IN_UseGamepad (j, "opened");
+		if (gp_active && gp_active_index == j)
+			return;
+	}
+}
+
+const char *IN_GamepadName (void)
+{
+	return gp_active ? SDL_GetGamepadName (gp_active) : NULL;
+}
+
+/*
+===========
+IN_VirtualPad_f
+
+in_virtualpad ps5 | xbox      replace any virtual pads with one
+in_virtualpad add ps5 | xbox  attach one more
+in_virtualpad remove N        detach the Nth attached (0 = first)
+in_virtualpad off             detach all
+
+A test hook, not a player setting: SDL virtual gamepads arrive and leave
+through the real hotplug events (SDL_EVENT_GAMEPAD_ADDED / _REMOVED), so a
+headless run can check what a pad connected after launch gets, and how
+joy_device picks among several, with no hardware.  ps5 declares Sony's
+vendor/product (SDL types it PlayStation) and a gyro; xbox declares
+Microsoft's and no sensors.
+===========
+*/
+#define MAX_VPADS	4
+static SDL_JoystickID	vpad_ids[MAX_VPADS];
+static int		vpad_count;
+
+static void IN_VirtualPadDetach (int n)
+{
+	SDL_DetachVirtualJoystick (vpad_ids[n]);
+	memmove (&vpad_ids[n], &vpad_ids[n + 1], (vpad_count - n - 1) * sizeof(vpad_ids[0]));
+	vpad_count--;
+}
 
 static void IN_VirtualPad_f (void)
 {
 	SDL_VirtualJoystickDesc		desc;
 	static const SDL_VirtualJoystickSensorDesc gyro = { SDL_SENSOR_GYRO, 250.0f };
-	const char	*kind = Cmd_Argc() > 1 ? Cmd_Argv(1) : "";
+	const char	*verb = Cmd_Argc() > 1 ? Cmd_Argv(1) : "";
+	const char	*kind = verb;
+	SDL_JoystickID	id;
 
-	if (vpad_id)
+	if (!q_strcasecmp (verb, "remove"))
 	{
-		SDL_DetachVirtualJoystick (vpad_id);
-		vpad_id = 0;
-	}
-	if (!q_strcasecmp (kind, "off"))
+		int n = Cmd_Argc() > 2 ? atoi (Cmd_Argv(2)) : 0;
+		if (n >= 0 && n < vpad_count)
+			IN_VirtualPadDetach (n);
 		return;
+	}
+	if (!q_strcasecmp (verb, "add"))
+		kind = Cmd_Argc() > 2 ? Cmd_Argv(2) : "";
+	else
+	{
+		while (vpad_count)
+			IN_VirtualPadDetach (vpad_count - 1);
+		if (!q_strcasecmp (verb, "off"))
+			return;
+	}
 	if (q_strcasecmp (kind, "ps5") && q_strcasecmp (kind, "xbox"))
 	{
-		Con_Printf ("usage: in_virtualpad ps5 | xbox | off\n");
+		Con_Printf ("usage: in_virtualpad [add] ps5 | xbox, remove N, off\n");
+		return;
+	}
+	if (vpad_count == MAX_VPADS)
+	{
+		Con_Printf ("in_virtualpad: %d virtual pads already\n", MAX_VPADS);
 		return;
 	}
 	if (!SDL_WasInit (SDL_INIT_GAMEPAD) && !SDL_InitSubSystem (SDL_INIT_GAMEPAD))
@@ -494,9 +661,11 @@ static void IN_VirtualPad_f (void)
 		desc.product_id = 0x02ea;	/* Xbox One */
 		desc.name = "Virtual Xbox";
 	}
-	vpad_id = SDL_AttachVirtualJoystick (&desc);
-	if (!vpad_id)
+	id = SDL_AttachVirtualJoystick (&desc);
+	if (!id)
 		Con_Printf ("in_virtualpad: %s\n", SDL_GetError ());
+	else
+		vpad_ids[vpad_count++] = id;
 }
 
 static void IN_StartupGamepad (void)
@@ -526,7 +695,7 @@ static void IN_StartupGamepad (void)
 		Con_Printf("  #%d: \"%s\"\n", i, SDL_GetGamepadNameForID(pads[i]));
 
 	if (in_gamepad.integer)
-		IN_OpenGamepad(pads[0], "opened");
+		IN_SetupGamepad("opened");
 
 	SDL_free(pads);
 }
@@ -1120,6 +1289,8 @@ void IN_Init (void)
 
 	/* gamepad */
 	Cvar_RegisterVariable (&in_gamepad);
+	Cvar_RegisterVariable (&joy_device);
+	Cvar_SetCallback (&joy_device, Joy_Device_f);
 	Cvar_RegisterVariable (&joy_deadzone_look);
 	Cvar_RegisterVariable (&joy_deadzone_move);
 	Cvar_RegisterVariable (&joy_deadzone_trigger);
@@ -1813,15 +1984,25 @@ void IN_SendKeyEvents (void)
 
 		/* hot-plug */
 		case SDL_EVENT_GAMEPAD_ADDED:
-			if (!gp_active && in_gamepad.integer)
-				IN_OpenGamepad(event.gdevice.which, "connected");
+			/* A pad already open stays; its position may have moved.
+			 * Otherwise the new pad is the one to use (Ironwail), unless
+			 * joy_device -1 asked for none. */
+			if (gp_active)
+				IN_SyncGamepadIndex();
+			else if (in_gamepad.integer && (int)joy_device.value != -1)
+				IN_UseGamepad(IN_GamepadIndexOf(event.gdevice.which, NULL), "connected");
 			break;
 		case SDL_EVENT_GAMEPAD_REMOVED:
 			if (gp_active && event.gdevice.which == gp_active_id)
 			{
 				Con_Printf("Gamepad disconnected\n");
 				IN_CloseGamepad (false);
+				/* fall back to whichever pad joy_device now names */
+				if (in_gamepad.integer)
+					IN_SetupGamepad("opened");
 			}
+			else
+				IN_SyncGamepadIndex();
 			break;
 
 		case SDL_EVENT_MOUSE_MOTION:

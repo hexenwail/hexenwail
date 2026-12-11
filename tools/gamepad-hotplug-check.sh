@@ -13,16 +13,18 @@
 # gamepad, which arrives through the real SDL_EVENT_GAMEPAD_ADDED path.
 #
 # Runs offscreen on tools/mk-synth-testgame.py's install through Mesa's
-# llvmpipe, as gl-synth-smoke.sh does, and attaches a virtual DualSense
-# (Sony ids, a gyro), swaps it for a virtual Xbox pad (Microsoft ids, no
-# sensors), then detaches.  PASS needs, in order:
-#   Gamepad connected: "Virtual DualSense" (PlayStation)
-#     gyro: enabled
-#   Gamepad disconnected
-#   Gamepad connected: "Virtual Xbox" (Xbox)        -- and no gyro line for it
-#   Gamepad disconnected
-# and a clean quit.  Master before the fix logged both connections with no
-# type and no gyro.
+# llvmpipe, as gl-synth-smoke.sh does.  Two phases, each checked line for
+# line against the log, and a clean quit:
+#
+#   hotplug    a virtual DualSense (Sony ids, a gyro) is swapped for a
+#              virtual Xbox pad (Microsoft ids, no sensors), then detached.
+#              Each must arrive with its type; only the DualSense with a
+#              gyro.  Master before the fix logged both with neither.
+#   joy_device both pads at once: the first stays in use, `joy_device 1`
+#              switches, unplugging the pad in use falls back to the other,
+#              -1 holds even when a pad is plugged in, and unplugging every
+#              pad leaves the choice alone (Ironwail's joy_device, with -1
+#              honoured on hotplug).
 #
 # Environment: UTILS_BIN (default: nix build .#utils), MESA (default: nix
 # build --inputs-from . nixpkgs#mesa).  Requires python3 for the generator.
@@ -48,6 +50,12 @@ U=$OUT/userdir
 mkdir -p "$U/data1"
 W='wait;wait;wait;wait;wait'
 printf '%s\n' "$W" 'in_virtualpad ps5' "$W" 'in_virtualpad xbox' "$W" 'in_virtualpad off' "$W" \
+  'echo PADCHECK-DEVICE' \
+  'in_virtualpad add ps5' "$W" 'in_virtualpad add xbox' "$W" 'joy_device' \
+  'joy_device 1' "$W" 'joy_device' \
+  'in_virtualpad remove 1' "$W" 'joy_device' \
+  'joy_device -1' "$W" 'in_virtualpad add xbox' "$W" 'joy_device' \
+  'joy_device 0' "$W" 'in_virtualpad off' "$W" 'joy_device' \
   'echo PADCHECK-DONE' quit > "$U/data1/padcheck.cfg"
 
 env -u LD_LIBRARY_PATH __EGL_VENDOR_LIBRARY_FILENAMES="$VENDOR" LIBGL_ALWAYS_SOFTWARE=1 \
@@ -61,13 +69,36 @@ LOG=$U/qconsole.log
 fail=()
 [ "$rc" = 0 ] || fail+=("exit status $rc")
 grep -aq '^PADCHECK-DONE' "$LOG" 2>/dev/null || fail+=("never reached quit")
-got=$(grep -aE '^Gamepad (connected|disconnected)|^  gyro: ' "$LOG" 2>/dev/null)
+# Pad lines and joy_device readouts, split at the phase marker.  "opened"
+# is a pad taken up by fallback or by joy_device, "connected" one taken up
+# as it arrived.
+pads=$(grep -aE '^Gamepad (connected|opened|disconnected)|^  gyro: |^"joy_device" is |^PADCHECK-DEVICE' "$LOG" 2>/dev/null)
+got=$(printf '%s\n' "$pads" | sed '/^PADCHECK-DEVICE/,$d')
 want='Gamepad connected: "Virtual DualSense" (PlayStation)
   gyro: enabled
 Gamepad disconnected
-Gamepad connected: "Virtual Xbox" (Xbox)
+Gamepad opened: "Virtual Xbox" (Xbox)
 Gamepad disconnected'
-[ "$got" = "$want" ] || fail+=("hotplug log was:
+[ "$got" = "$want" ] || fail+=("hotplug phase was:
+$got
+want:
+$want")
+got=$(printf '%s\n' "$pads" | sed '1,/^PADCHECK-DEVICE/d')
+want='Gamepad connected: "Virtual DualSense" (PlayStation)
+  gyro: enabled
+"joy_device" is "0"
+Gamepad opened: "Virtual Xbox" (Xbox)
+"joy_device" is "1"
+Gamepad disconnected
+Gamepad opened: "Virtual DualSense" (PlayStation)
+  gyro: enabled
+"joy_device" is "0"
+"joy_device" is "-1"
+Gamepad opened: "Virtual DualSense" (PlayStation)
+  gyro: enabled
+Gamepad disconnected
+"joy_device" is "0"'
+[ "$got" = "$want" ] || fail+=("joy_device phase was:
 $got
 want:
 $want")
@@ -77,4 +108,4 @@ if [ ${#fail[@]} -gt 0 ]; then
   echo "log: $LOG"
   exit 1
 fi
-echo "PASS: a gamepad connected after launch is classified and gets its gyro; a swap carries nothing over"
+echo "PASS: a gamepad connected after launch is classified and gets its gyro; a swap carries nothing over; joy_device picks, falls back and keeps -1"
