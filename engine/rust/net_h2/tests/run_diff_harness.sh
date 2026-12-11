@@ -37,14 +37,19 @@ cc -o "$work/diff_harness" "$work/harness.o" "$work/loop.o" "$work/udp.o" "$work
   "$work/udp_target.o" "$lib" -lm
 # A watchdog, in case a fixture deadlocks on a socket read.  timeout(1) is GNU
 # coreutils and macOS ships no /usr/bin/timeout, which is how the first macOS
-# run of this harness died with 127 after compiling everything -- Homebrew's
-# coreutils installs the same program as gtimeout.  Neither present is not
-# fatal; it just means the caller's own time limit is the only one.
+# run of this harness died with 127 after compiling everything.  Homebrew's
+# coreutils calls it gtimeout, but installing it on the CI runner stalled the
+# macOS job past its limit again and again (#701 and four PRs before it), so
+# macOS uses perl, which every macOS has: alarm(2) survives exec, and SIGALRM's
+# default action ends the harness (exit 142).  With none of the three, the
+# caller's own time limit is the only one.
 if command -v timeout >/dev/null 2>&1; then
   timeout -k 5 60 "$work/diff_harness"
 elif command -v gtimeout >/dev/null 2>&1; then
   gtimeout -k 5 60 "$work/diff_harness"
+elif command -v perl >/dev/null 2>&1; then
+  perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' 60 "$work/diff_harness"
 else
-  echo 'warning: neither timeout(1) nor gtimeout(1) on PATH; running the fixture unbounded' >&2
+  echo 'warning: no timeout(1), gtimeout(1) or perl on PATH; running the fixture unbounded' >&2
   "$work/diff_harness"
 fi
