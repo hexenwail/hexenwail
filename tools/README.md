@@ -29,6 +29,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | `hw-muzzle-crusader.steps` | its Crusader companion, for the temp-entity flyers: an ice mace tap (shard and glow) and a meteor tap with `cl_muzzle_hw 1`, then the ice mace with `cl_muzzle_hw 0` |
 | `hw-muzzle-pooled.steps` | its Necromancer companion for the pooled flyers: magic missile taps and a raven staff tap with `cl_muzzle_hw 1`, then a magic missile with `cl_muzzle_hw 0` |
 | `hw-muzzle-grenade.steps` | its Assassin companion for the packet-entity shots: grenade taps with `cl_muzzle_hw 1`, then one with `cl_muzzle_hw 0` |
+| `hw-muzzle-paladin.steps` | its Paladin companion, for the tomed flyers: one Tome of Power (`impulse 43`, then `impulse 105`) covers a purifier, an axe and a vorpal tap with `cl_muzzle_hw 1` (the fireball and the axe's two blades and tails slide; the vorpal shot starts at the eye and is rejected), then an axe tap with `cl_muzzle_hw 0`. A shot before each tap shows the tome's book top right |
 | `muzzle_fingerprints.py` | `cl_muzzle`'s retail mesh fingerprints (`mz_meshes`): no args checks one row per muzzle model (lint); `--check <basedir>` holds the rows to the retail paks; `--emit <basedir>` prints them |
 | `gen_icons.sh` | regenerate every application icon (Windows `.ico`, SDL window icon, Flatpak/AppImage, PWA) from `engine/resource/hexenwail.svg`; gated by `test_icons.py` in `lint.yml` |
 | `edict_pick.py` | pull entities of interest out of an `edicts` console dump |
