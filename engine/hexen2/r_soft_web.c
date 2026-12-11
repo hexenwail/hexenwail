@@ -34,21 +34,40 @@
 
 #include "quakedef.h"
 
-/* --- light policy: honoured by cl_main.c / cl_effect.c ------------- */
+/* --- read by the software build ---------------------------------------
+ *
+ * Every cvar in this block is honoured here: some translation unit in the
+ * software build reads it.  tools/test_soft_cvar_blocks.py holds that, and
+ * holds the GPU-only block below to the opposite, so a cvar that starts or
+ * stops being read here fails CI until it moves.  Light policy is read by
+ * cl_main.c / cl_effect.c; the others are named where they are read. */
 cvar_t	gl_missile_glows = {"gl_missile_glows", "1", CVAR_ARCHIVE};
 cvar_t	gl_torch_dlight = {"gl_torch_dlight", "1", CVAR_ARCHIVE};
 cvar_t	gl_flashintensity = {"gl_flashintensity", "1", CVAR_ARCHIVE};
 cvar_t	gl_extra_dynamic_lights = {"gl_extra_dynamic_lights", "1", CVAR_NONE};
+
 /* Real here too: r_surf.c and r_light.c make the same one-sided test as the
  * GL renderer (GitHub #97).  Default and flags match gl_rmain.c's. */
 cvar_t	r_dlight_occlusion = {"r_dlight_occlusion", "1", CVAR_ARCHIVE};
 
+/* Read by r_part.c. */
+cvar_t	gl_particles = {"gl_particles", "1", CVAR_ARCHIVE};
+/* The particle off switch (uhexen2-a5nn.11).  Real here, not just for
+ * linkage: the software R_DrawParticles honours it too. */
+cvar_t	r_drawparticles = {"r_drawparticles", "1", CVAR_ARCHIVE};
+
+/* The demo playback bar (uhexen2-itie).  gl_screen.c owns the cvar in the GL
+ * build; the software build swaps that file for screen.c, which draws its own
+ * copy of the bar (GitHub #123), so the cvar lives here.  Default matches
+ * gl_screen.c exactly, or a config round-tripped through the software build
+ * would come back to the GL one with the bar turned off. */
+cvar_t	scr_demobar_timeout = {"scr_demobar_timeout", "1", CVAR_ARCHIVE};
+
 /* --- GPU-only knobs: present for linkage, hidden in the menu -------
  *
  * Every default here must equal the GL build's, whether or not this build
- * reads the cvar (beyond menu.c, which reads most of them to draw rows that
- * are hidden here, only gl_particles and r_drawparticles are read: by
- * r_part.c).  They are CVAR_ARCHIVE, so config.cfg carries them to whichever
+ * reads the cvar (menu.c reads most of them, to draw rows that are hidden
+ * here).  They are CVAR_ARCHIVE, so config.cfg carries them to whichever
  * build reads it next: r_wateralpha "1" and r_dither "0" here used to turn the
  * GL build's water opaque and its dithering off whenever the software build
  * wrote the config first.
@@ -67,10 +86,6 @@ cvar_t	r_softemu_dither_texture = {"r_softemu_dither_texture", "1.0", CVAR_ARCHI
 cvar_t	r_softemu_lightmap_banding = {"r_softemu_lightmap_banding", "-1", CVAR_ARCHIVE};
 cvar_t	r_softemu_metric = {"r_softemu_metric", "-1", CVAR_ARCHIVE};
 cvar_t	r_lightmap_bicubic = {"r_lightmap_bicubic", "0", CVAR_ARCHIVE};
-cvar_t	gl_particles = {"gl_particles", "1", CVAR_ARCHIVE};
-/* The particle off switch (uhexen2-a5nn.11).  Real here, not just for
- * linkage: the software R_DrawParticles honours it too. */
-cvar_t	r_drawparticles = {"r_drawparticles", "1", CVAR_ARCHIVE};
 cvar_t	gl_fullbrights = {"gl_fullbrights", "1", CVAR_ARCHIVE};
 cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
 cvar_t	gl_glows = {"gl_glows", "1", CVAR_ARCHIVE};
@@ -83,12 +98,7 @@ cvar_t	gl_coloredlight = {"gl_coloredlight", "1", CVAR_ARCHIVE};
 cvar_t	r_softparticles = {"r_softparticles", "0", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_speed = {"gl_waterwarp_speed", "0.5", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
-/* The demo playback bar (uhexen2-itie).  gl_screen.c owns the cvar in the GL
- * build; the software build swaps that file for screen.c, which draws its own
- * copy of the bar (GitHub #123), so the cvar lives here.  Default matches
- * gl_screen.c exactly, or a config round-tripped through the software build
- * would come back to the GL one with the bar turned off. */
-cvar_t	scr_demobar_timeout = {"scr_demobar_timeout", "1", CVAR_ARCHIVE};
+/* --- end of the GPU-only knobs --- */
 
 /* The renderer this build runs.  Kept out of the GPU-only block above on
  * purpose: its default deliberately differs from the GL build's ("software"
