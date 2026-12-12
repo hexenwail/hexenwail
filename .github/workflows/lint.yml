@@ -369,6 +369,13 @@ jobs:
       # lost-move recovery (net_drop counts packets) counts moves (#652).
       - name: HexenWorld lost-move recovery
         run: python3 tools/test_hw_keepalive_recovery.py
+      # FindTextBreaks never makes a line longer than the draw sites'
+      # char[80] (svc_centerprint of \1..\4 codes overflowed the client's
+      # stack), never writes CorrectionC[MAXLINES], and normal text draws
+      # exactly as before.  Compiles the real gl_screen.c and screen.c
+      # (plain and WEBSOFT) text paths under ASan/UBSan.
+      - name: centerprint and plaque line bounds
+        run: python3 tools/test_centerprint_bounds.py
       # The prediction replay carries pmove's waterjumptime and hwsv's
       # teleport lock; compiles the real pmove.c for both sides (#652).
       - name: HexenWorld pmove carry-over
