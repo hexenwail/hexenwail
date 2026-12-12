@@ -188,7 +188,7 @@ void() tornato_die = [++24 .. 47]
 void() tornato_spin = [++0 .. 23]
 {
 float distance,content;
-float pick_up;
+float pick_up, spread;
 
 	if(time>self.lifetime||self.torncount<self.owner.torncount - 1)
 	{
@@ -219,8 +219,12 @@ float pick_up;
 	if(content==CONTENT_WATER||content==CONTENT_LAVA)
 	{
 		self.velocity_z+=random(33,200);
-		particle4(self.origin,random(20),264*15,PARTICLETYPE_GRAV,random()*10);
-		particle4(self.origin,random(20),random(406,414),PARTICLETYPE_GRAV,random(10));
+		// [2026-11-12] jsH2+ the spread goes through a local: HCC passed the last
+		// argument's random() in its place
+		spread=random(20);
+		particle4(self.origin,spread,264*15,PARTICLETYPE_GRAV,random()*10);
+		spread=random(20);
+		particle4(self.origin,spread,random(406,414),PARTICLETYPE_GRAV,random(10));
 	}
 	else if(random()<0.2)
 	{
@@ -346,7 +350,8 @@ float pick_up;
 					distance=vlen(self.goalentity.origin-self.origin);//Swoop in when close!
 				if(distance<256)
 					seekspeed+=(256-distance);
-				if(self.goalentity.velocity)
+				// [2026-11-14] jsH2+ whole vector: Raven's HCC tested only x, so a target falling straight down added no catch-up speed
+				if(self.goalentity.velocity != '0 0 0')
 					seekspeed+=vlen(self.goalentity.velocity);
 				self.velocity=(self.velocity*3+normalize(self.goalentity.origin-self.origin)*seekspeed*self.scale)*0.25;//too fast?
 		}
@@ -660,8 +665,8 @@ void meteor_power_fire (void)
 
 	if(self.wfs==WF_CYCLE_WRAPPED)
 	{
-			self.last_attack=time;
-			meteor_ready_loop();
+		self.last_attack=time;
+		meteor_ready_loop();
 	}
 }
 
@@ -681,6 +686,12 @@ void meteor_fire (void)
 
 void() Cru_Met_Attack =
 {
+	// [2026-11-14] jsH2+ the tomed shot sets no cooldown, so W_Attack calls this every server frame while fire is held;
+	// its "thinktime self : 0" would step the cycle once per server frame, and the think chain already drives it.
+	// Hexenwail: Pa3PyX's 0.5 s cooldown in meteor_power_fire (uHexen2) already fixed the rate and the
+	// $fire1 timing, so b6281c9's other two hunks are not taken; this guard is kept as a second line.
+	if(self.th_weapon==meteor_power_fire)
+		return;
 	if(self.artifact_active&ART_TOMEOFPOWER)
 		self.th_weapon=meteor_power_fire;
 	else

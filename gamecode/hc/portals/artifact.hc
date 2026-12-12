@@ -413,26 +413,39 @@ void KillTorch()
 {
 	if(!self.artifact_active&ART_INVISIBILITY)
 		self.effects(-)EF_DIMLIGHT;   // Turn off lights
+	if(self.effects&EF_TORCHLIGHT)	// [2026-06-12] jsH2+ douse can arrive mid-full-burn (skipping DimTorch):
+		self.effects(-)EF_BRIGHTLIGHT;	// drop the blaze marker only when the torch owns it (not Sunstaff's)
+	self.effects(-)EF_TORCHLIGHT;	// [2026-06-12] jsH2+ complete extinguish regardless of entry path
 	self.artifact_flags(-)AFL_TORCH;  // Turn off torch flag
 	if(self.netname==STR_TORCH)
 		remove(self);
-	else
-		self.cnt_torch	-= 1;
+// [2026-06-12] jsH2+ no longer charges cnt_torch here - the torch is paid for in UseTorch,
+// like every other artifact. Paying at burn-out let a refresh keep one torch alive forever
+// for free (KillTorch never fires while you keep refreshing). Credit: Math/SoT.
 }
 
-/*
-void DouseTorch()//Never called?!
-{//water?
-	sound (self, CHAN_BODY, "raven/douse.wav", 1, ATTN_IDLE);
+// [2026-06-12] jsH2+ restored Raven's cut function (shipped commented out, "//Never called?!").
+// raven/douse.wav never shipped in any pak; misc/fout.wav is the same fizzle the
+// burn-extinguish path uses and is already precached.
+void DouseTorch()
+{
+	sound (self, CHAN_BODY, "misc/fout.wav", 1, ATTN_NORM);
 	self.torchtime = 0;
 	KillTorch();
 }
-*/
+// [2026-11-11] jsH2+ [JSH2 REDESIGN] never called: the engine lists each option only when the loaded progs defines it
+void jsp_torchblaze (void)
+{
+}
 
 void DimTorch()
 {
 	sound (self, CHAN_BODY, "raven/kiltorch.wav", 1, ATTN_IDLE);
 
+	if(self.effects&EF_TORCHLIGHT)	// [2026-11-11] jsH2+ only a blazing torch owns BRIGHT (jsp_torchblaze off: never)
+		self.effects(-)EF_BRIGHTLIGHT;	// [2026-06-12] jsH2+ drop the full-blaze marker: the guttering
+									// phase renders at vanilla torch size, so the sound cue finally
+									// matches a visible dimming.
 	self.effects(-)EF_TORCHLIGHT;
 	self.torchtime = time + 7;
 	self.torchthink = KillTorch;
@@ -442,7 +455,13 @@ void DimTorch()
 void FullTorch()
 {
 	sound (self, CHAN_BODY, "raven/fire1.wav", 1, ATTN_NORM);
-	self.effects(+)EF_TORCHLIGHT;
+	if (cvar("jsp_torchblaze"))	// [2026-11-11] jsH2+ [JSH2 REDESIGN] jsHexen2 Progs option; off = one torch size all burn (vanilla)
+	{	// EF_TORCHLIGHT and BRIGHT go together: the staff code reads TORCHLIGHT as "the torch owns BRIGHT"
+		self.effects(+)EF_TORCHLIGHT;
+		self.effects(+)EF_BRIGHTLIGHT;	// [2026-06-12] jsH2+ full-blaze marker: transmits to the client,
+										// which renders DIMLIGHT+BRIGHTLIGHT as a double-radius torch.
+										// Finishes what Raven's EF_TORCHLIGHT=6 (DIM "+" BRIGHT) implied.
+	}
 	self.torchtime = time + 23;
 	self.torchthink = DimTorch;
 }
@@ -463,7 +482,10 @@ void throw_torch (entity throwtorch)
 	if(self.effects&EF_DIMLIGHT)
 		throwtorch.effects(+)EF_DIMLIGHT;
 	if(self.effects&EF_TORCHLIGHT)
+	{
 		throwtorch.effects(+)EF_TORCHLIGHT;
+		throwtorch.effects(+)EF_BRIGHTLIGHT;	// [2026-06-12] jsH2+ the full blaze travels with the thrown torch
+	}
 	throwtorch.torchthink=self.torchthink;
 
 	throwtorch.think=thrown_torch_think;
@@ -472,6 +494,8 @@ void throw_torch (entity throwtorch)
 	if(!self.artifact_active&ART_INVISIBILITY)
 		self.effects(-)EF_DIMLIGHT;   // Turn off lights
 	self.artifact_flags(-)AFL_TORCH;  // Turn off torch flag
+	if(self.effects&EF_TORCHLIGHT)	// [2026-06-12] jsH2+ blaze left with the thrown torch (only when torch-owned)
+		self.effects(-)EF_BRIGHTLIGHT;
 	self.effects(-)EF_TORCHLIGHT;
 	self.torchtime = 0;
 }
@@ -484,15 +508,45 @@ TorchBurn
 */
 void UseTorch()
 {
-	if((self.effects!=EF_DIMLIGHT) && (self.effects!=EF_TORCHLIGHT))
+// [2026-06-12] jsH2+ rewritten from the vanilla equality test ((self.effects!=EF_DIMLIGHT)&&
+// (self.effects!=EF_TORCHLIGHT)), which reads the torch's phase from the whole effects field.
+// [2026-11-15] jsH2+ The phase now comes from torchthink. Raven's test, measured: no use during the 1s catch or the
+// gutter (effects is exactly EF_DIMLIGHT there), a refresh in the full burn (the caller allows its last 5s), and once
+// refreshed, every further use restarted the catch, because EF_TORCHLIGHT 6 left MUZZLEFLASH|BRIGHTLIGHT behind.
+// Any other effect bit (invisibility, invincibility, a muzzle flash) opened every phase the same way; reading the
+// phase keeps the rule whatever else the player has on.
+	if (self.artifact_flags & AFL_TORCH)
 	{
-		sound (self, CHAN_WEAPON, "raven/littorch.wav", 1, ATTN_NORM);
-
-		self.effects(+)EF_DIMLIGHT;   // set player to emit light
-		self.torchtime		= time + 1;
-		self.torchthink		= FullTorch;
-		self.artifact_flags (+) AFL_TORCH;   // Show the torch is in use
+		if (cvar("jsp_torchblaze"))	// [2026-11-15] jsH2+ [JSH2 REDESIGN] refresh only in the gutter, which its sound warns about
+		{
+			if (self.torchthink != KillTorch)
+				return;
+		}
+		else if (self.torchthink != DimTorch)	// [2026-11-15] jsH2+ switch off: Raven's rule, a refresh only in the full burn
+			return;
 	}
+
+	if (self.waterlevel > 2)
+	{	// [2026-06-12] jsH2+ head under water: the torch won't take - fizzle, nothing consumed
+		sound (self, CHAN_BODY, "misc/fout.wav", 1, ATTN_NORM);
+		return;
+	}
+
+	sound (self, CHAN_WEAPON, "raven/littorch.wav", 1, ATTN_NORM);
+
+	self.effects(+)EF_DIMLIGHT;   // set player to emit light
+	if (cvar("jsp_torchblaze"))	// [2026-11-11] jsH2+ [JSH2 REDESIGN] jsHexen2 Progs option (see FullTorch)
+	{
+		self.effects(+)EF_TORCHLIGHT;	// [2026-06-12] jsH2+ full blaze from the first frame (the old 1s
+		self.effects(+)EF_BRIGHTLIGHT;	// "catching" beat kept the light small, reading as a stutter now
+										// that the two states render differently; FullTorch re-sets these
+										// idempotently and brings the roar 1s in)
+	}
+	self.torchtime		= time + 1;
+	self.torchthink		= FullTorch;
+	self.artifact_flags (+) AFL_TORCH;   // Show the torch is in use
+	self.cnt_torch -= 1;	// [2026-06-12] jsH2+ pay at use (was paid at burn-out in KillTorch,
+							// which a refresh could dodge forever). Callers gate on cnt_torch >= 1.
 }
 
 

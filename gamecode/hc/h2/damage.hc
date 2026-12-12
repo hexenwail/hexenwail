@@ -391,17 +391,28 @@ float armor_calc(entity targ,float damage)
 
 	total_armor_protection = 0;
 
+	// [2026-11-11] jsH2+ the table holds four pieces per class; Raven indexed it
+	// [playerclass - 1 + piece], so every class but the Paladin read a mix of other
+	// classes' values (totals in the README row for 27e0dda). The HUD already shows
+	// these intended values. perpiece doubles as the class's table offset here (one
+	// global fewer); the damage split below sets it afresh. A class outside 1-5 reads
+	// the Paladin's block: an array index out of range is a progs error that ends the game.
+	// Hexenwail: the base game's table has four classes (16 values), so 1-4 here.
+	perpiece = (targ.playerclass - 1) * 4;
+	if (perpiece < 0 || perpiece > 12)
+		perpiece = 0;
+
 	if (targ.armor_amulet)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1]; 
+		total_armor_protection += ClassArmorProtection[perpiece];
 
 	if (targ.armor_bracer)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1 + 1];
+		total_armor_protection += ClassArmorProtection[perpiece + 1];
 
 	if (targ.armor_breastplate)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1 + 2];
+		total_armor_protection += ClassArmorProtection[perpiece + 2];
 
 	if (targ.armor_helmet)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1 + 3];
+		total_armor_protection += ClassArmorProtection[perpiece + 3];
 
 	total_armor_protection += targ.level * .001;
 
