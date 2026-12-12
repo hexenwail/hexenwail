@@ -155,17 +155,30 @@ const char *PR_BundleDir (void);
 
 #if !defined(H2W)
 /* Gamecode SOURCE selection -- which file, never whose code.  sv_gamecode
- * holds one of three states: the install's own gamedir (0), the copy bundled
- * beside the engine (1), or the pak copy specifically, stepping over a loose
- * file that would otherwise hide it (2).  See sv_gamecode's own comment in
- * pr_edict.c for why the labels name a place and not an author.
+ * holds one of four states: the install's own gamedir (0), the copy bundled
+ * beside the engine (1), the pak copy specifically, stepping over a loose
+ * file that would otherwise hide it (2), or a vendored variant bundled beside
+ * the engine under variants/<name>/ (3, jsHexen2-progs, GitHub #164).  See
+ * sv_gamecode's own comment in pr_edict.c for why the first three labels name
+ * a place and not an author.  Any other value reads as 1.
  * PR_LatchGamecode is called when a NEW GAME starts and nowhere else -- see
  * its definition for why changelevel and savegame loads must not re-latch.
  * uhexen2-vbnx, uhexen2-nt96. */
+#define	GAMECODE_INSTALL	0
+#define	GAMECODE_BUNDLE		1
+#define	GAMECODE_PAKONLY	2
+#define	GAMECODE_JSHEXEN2	3
+
 void	 PR_LatchGamecode (void);
-qboolean PR_GamecodeIsUpdated (void);	/* state 1: substitute the bundle? */
+int	 PR_GamecodeVariant (void);	/* the state in force, one of the above */
+int	 PR_GamecodeWanted (int raw);	/* a raw sv_gamecode value, clamped */
+qboolean PR_GamecodeIsUpdated (void);	/* states 1 and 3: substitute the bundle? */
 qboolean PR_GamecodeIsPakOnly (void);	/* state 2: skip the loose file? */
 qboolean PR_GamecodeAvailable (void);	/* is there a bundle to switch to? */
+/* Did this build ship the variant state names (variants/<name>/ in the
+ * bundle)?  False for states that are not variants.  Like
+ * PR_GamecodeAvailable, it does not answer per gamedir -- GitHub #163. */
+qboolean PR_GamecodeVariantAvailable (int state);
 
 /* Menu-facing pair.  The first says whether state 2 is worth offering at all:
  * where no loose file shadows a pak copy of the base game's gamecode it
