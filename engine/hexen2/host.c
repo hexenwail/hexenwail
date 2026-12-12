@@ -617,7 +617,9 @@ void Host_WriteConfiguration (const char *fname)
 		}
 
 		Key_WriteBindings (f);
+		PR_WriteJspSwitches (f);	/* hides the pool from the next call */
 		Cvar_WriteVariables (f);
+		PR_WriteJspSwitchesDone ();
 		/* No "+mlook" line any more.  Mouselook is the archived `freelook`
 		 * cvar now, which Cvar_WriteVariables has just emitted; appending
 		 * the command as well would set a state the Options row cannot

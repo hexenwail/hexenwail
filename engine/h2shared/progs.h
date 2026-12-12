@@ -204,6 +204,20 @@ const char *PR_GamecodeIdent (void);
 /* 1 if the running local game's progs defines a function of exactly this
  * name, 0 if not, -1 with no running local game (see the definition). */
 int PR_GamecodeDefines (const char *fn_name);
+
+/* jsp_* switches, the eight built-in ones included; jsHexen2's own limit. */
+#define	PR_JSP_MAX	32
+/* The jsp_* switches registered because a loaded progs defined their marker
+ * (or config.cfg named them), beyond the eight built-in ones, in the order
+ * they were registered.  They stay registered for the rest of the process. */
+int PR_JspSwitchCount (void);
+const char *PR_JspSwitchName (int i);
+/* config.cfg lines that register those switches again at the next start and
+ * set them, for the ones set non-zero or defined by a progs loaded this
+ * session.  Call before Cvar_WriteVariables and PR_WriteJspSwitchesDone after
+ * it: in between the pool is hidden from Cvar_WriteVariables. */
+void PR_WriteJspSwitches (FILE *f);
+void PR_WriteJspSwitchesDone (void);
 #endif
 
 /* Returns NULL if every lump `raw' describes lies inside `filelen', else a
