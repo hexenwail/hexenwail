@@ -361,7 +361,7 @@ Called for important messages that should stay in the center of the screen
 for a few moments
 ==============
 */
-void SCR_CenterPrint (const char *str)
+static void SCR_CenterPrintLogged (const char *str, qboolean log)
 {
 	if (!cl_showcrouchmsg.integer && strstr(str, "No room to stand up here"))
 		return;
@@ -374,8 +374,21 @@ void SCR_CenterPrint (const char *str)
 		       scr_centerstring + 1 : scr_centerstring, 38);
 	scr_center_lines = lines;
 
-	if (con_logcenterprint.integer && str[0] != '_')
+	if (log && con_logcenterprint.integer && str[0] != '_')
 		SCR_CenterPrintToConsole (str);
+}
+
+void SCR_CenterPrint (const char *str)
+{
+	SCR_CenterPrintLogged (str, true);
+}
+
+/* The "centerprint" command (cl_cmd.c): jsHexen2's progs resend the bag list
+ * every second and send the level-up to the console with "logprint", so
+ * con_logcenterprint would fill the console with copies. */
+void SCR_CenterPrintNoLog (const char *str)
+{
+	SCR_CenterPrintLogged (str, false);
 }
 
 static void SCR_DrawCenterString (void)

@@ -290,6 +290,12 @@ void SCR_CenterPrint (const char *str)
 	scr_center_lines = lines;
 }
 
+/* No console echo to leave out: this renderer has no con_logcenterprint. */
+void SCR_CenterPrintNoLog (const char *str)
+{
+	SCR_CenterPrint (str);
+}
+
 /*
 static void SCR_EraseCenterString (void)
 {
