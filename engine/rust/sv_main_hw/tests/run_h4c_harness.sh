@@ -143,6 +143,9 @@ if [ -z "$CASES" ]; then
 	floor echo 33700
 	floor ack 34100
 	floor bad 114000
+	# slice I1's Master_Heartbeat, run for real: due, and sent to a master
+	floor heartbeat 139000
+	floor hb_sent 150000
 fi
 # -ffast-math may move the timing sums; anything else only with a NaN, an
 # infinity or a huge time.

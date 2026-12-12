@@ -1114,8 +1114,10 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
 # zombietime, password and spectator_password cvars).  H4b: the connection
 # request (SVC_DirectConnect).  H4c: the packet reader and the server frame
-# (SV_ReadPackets, SV_Frame).  hwsv only; engine/rust/sv_main_hw_target.c
-# carries its facts.
+# (SV_ReadPackets, SV_Frame).  I1: the master heartbeat, final message,
+# shutdown and network init (Master_Heartbeat, Master_Shutdown,
+# SV_FinalMessage, SV_Shutdown, SV_InitNet).  hwsv only;
+# engine/rust/sv_main_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
@@ -1733,9 +1735,10 @@ else()
         # (#469 slice H1), the packet filtering (slice H2), the
         # connectionless packet handlers (slice H3), the client drop and
         # frame helpers (slice H4a), the connection request,
-        # SVC_DirectConnect (slice H4b), and the packet reader and the
-        # frame, SV_ReadPackets and SV_Frame (slice H4c), which are
-        # engine/rust/src/sv_main_hw.rs
+        # SVC_DirectConnect (slice H4b), the packet reader and the frame,
+        # SV_ReadPackets and SV_Frame (slice H4c), and the master
+        # heartbeat, final message, shutdown and network init (slice I1),
+        # which are engine/rust/src/sv_main_hw.rs
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c

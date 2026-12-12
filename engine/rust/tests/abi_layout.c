@@ -319,16 +319,29 @@ void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) 
 void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) { (void) adr; (void) format; abort (); }
 /* Slice H4c: &realtime and &sv.time, and what the packet reader and the
  * frame call outside the crate: hwsv's net_udp_hw_target.c NET_GetPacket,
- * net_chan_target.c Netchan_Process, sv_user.c SV_ExecuteClientMessage and
- * sv_main.c Master_Heartbeat (Sys_DoubleTime is stubbed below; SV_Physics,
- * Cbuf_Execute and SV_SendClientMessages are the crate's in this union of
- * features, and rand the C library's); none is ever used. */
+ * net_chan_target.c Netchan_Process and sv_user.c SV_ExecuteClientMessage
+ * (Sys_DoubleTime is stubbed below; SV_Physics, Cbuf_Execute and
+ * SV_SendClientMessages are the crate's in this union of features, rand the
+ * C library's, and Master_Heartbeat the crate's since slice I1); none is
+ * ever used. */
 double *SvMainHw_RealtimeAddr (void) { return NULL; }
 double *SvMainHw_SvTimeAddr (void) { return NULL; }
 int NET_GetPacket (void) { abort (); }
 qboolean Netchan_Process (netchan_t *chan) { (void) chan; abort (); }
 void SV_ExecuteClientMessage (void *cl) { (void) cl; abort (); }
-void Master_Heartbeat (void) { abort (); }
+/* Slice I1: master_adr, &sv_logfile and the command line, and what the
+ * heartbeat, the final message, the shutdown and the network init call
+ * outside the crate: hwsv's net_udp_hw_target.c NET_Init and NET_Shutdown
+ * and net_chan_target.c Netchan_Init and Netchan_Transmit (COM_CheckParm is
+ * stubbed below, and SZ_Clear is the crate's); none is ever used. */
+unsigned char *SvMainHw_MasterAdr (void) { return NULL; }
+FILE **SvMainHw_LogFileAddr (void) { return NULL; }
+int SvMainHw_Argc (void) { return 0; }
+char **SvMainHw_Argv (void) { return NULL; }
+void NET_Init (int port) { (void) port; abort (); }
+void NET_Shutdown (void) { abort (); }
+void Netchan_Init (void) { abort (); }
+qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) chan; (void) length; (void) data; abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -560,6 +573,9 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_whensaid_count)
 /* slice H4c: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_stats_latched_packets)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
+/* slice I1: the last size_t and the last int it added */
+RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_port)
+RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -999,6 +1015,9 @@ int main (void)
 	/* slice H4c */
 	OFF(sv_main_hw_facts_t, stats_latched_packets, SvMainHwFacts, stats_latched_packets);
 	OFF(sv_main_hw_facts_t, statframes, SvMainHwFacts, statframes);
+	/* slice I1: the last size_t and the last int */
+	OFF(sv_main_hw_facts_t, netadr_port, SvMainHwFacts, netadr_port);
+	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);
