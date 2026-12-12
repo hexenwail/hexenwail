@@ -927,10 +927,11 @@
               # restamping.  Fork entries are "YYYY-MM-DD [uhexen2-xxxx]:"; the
               # pre-fork history uses "(1.29c)"-style parens and is not matched.
               #
-              # Checking every image against that one expected value also gets
-              # "all five agree" for free -- one tree restamped and the others
-              # not would ship five images claiming different revisions, with
-              # the engine reporting whichever the player happened to load.
+              # Checking every single-player image against that one expected
+              # value also gets "all three agree" for free -- one tree
+              # restamped and the others not would ship images claiming
+              # different revisions, with the engine reporting whichever the
+              # player happened to load.
               newest=$(grep -oE '^[0-9]{4}-[0-9]{2}-[0-9]{2} \[' gamecode/README \
                        | cut -c1-10 | sort -r | head -1 | tr -d -)
               if [ -z "$newest" ]; then
@@ -939,6 +940,10 @@
               fi
               want="HexenwailGamecode_$newest"
 
+              #
+              # hw and siege are frozen (#767) and only need a marker no newer
+              # than the newest entry: their stamp says when their code last
+              # changed, so an h2 or portals entry asks for no edit to them.
               for p in gamecode/hc/h2/progs.dat gamecode/hc/h2/progs2.dat \
                        gamecode/hc/portals/progs.dat \
                        gamecode/hc/hw/hwprogs.dat gamecode/hc/siege/hwprogs.dat; do
@@ -949,10 +954,19 @@
                   echo "       See gamecode/hc/*/ident.hc and its progs.src entry." >&2
                   exit 1
                 fi
+                case $p in
+                  gamecode/hc/hw/*|gamecode/hc/siege/*)
+                    if [ "''${got#HexenwailGamecode_}" -gt "$newest" ]; then
+                      echo "ERROR: $p is stamped $got, after the newest" >&2
+                      echo "       gamecode/README entry ($newest)." >&2
+                      exit 1
+                    fi
+                    continue ;;
+                esac
                 if [ "$got" != "$want" ]; then
                   echo "ERROR: $p is stamped $got but the newest" >&2
                   echo "       gamecode/README entry is dated $newest." >&2
-                  echo "       Restamp gamecode/hc/*/ident.hc, or date the entry." >&2
+                  echo "       Restamp gamecode/hc/{h2,portals}/ident.hc, or date the entry." >&2
                   exit 1
                 fi
               done

@@ -39,6 +39,12 @@ What one normalized statement keeps:
               (a "float" that is a denormal is a string or function index,
               since hcc copies any one-word argument with STORE_F; the
               empty string reads the same at any offset, as in the engine)
+  - the first time a function names a storage operand other than a
+    parameter (L, T, G, X), the initial value of its words, written
+    "=value": hcc compiles a
+    local's initializer and a shared -oi literal only as that value, and
+    under -on a vector literal can share an initialised vector whose own
+    name is LCL+ (VEC_ORIGIN), which says nothing by itself
   - jump operands as they are stored, relative to the statement.
 "k" is a block of 1 or 3 words (a vector), so two temporaries that share
 storage in one build and not in the other still differ.  CALL1 and up carry
@@ -53,9 +59,13 @@ HexenwailGamecode_YYYYMMDD is recorded as HexenwailGamecode_*, so
 restamping ident.hc does not trip the check.
 
 It errs toward false alarms: an edit that changes no behaviour but moves
-code, such as swapping two independent statements, changes a hash.  A
-change it would miss has to leave every opcode, every operand's role and
-value, and the data layout above the same.
+code, such as swapping two independent statements, changes a hash.  What
+it cannot see is data no statement and no record reaches: the initial
+value of a global that no function names, outside the saved globals and
+arrays recorded above, and anything the engine reads by name from a
+global the game code never touches.  An earlier version also missed a
+vector literal moved onto VEC_ORIGIN's global and a changed local
+initializer; tools/test_hw_freeze.py keeps both as cases.
 
 Stock python3, no dependencies beyond tools/qcdis.py beside it.
 """
@@ -301,7 +311,26 @@ class Image:
                     name += '[%d:%s%d.%d]' % ((j, cls) + m[ofs + j])
             return name
 
+        seen_init = set()
+
+        def with_init(tok, ofs, t):
+            # A storage operand also carries the initial value of its words
+            # the first time the function names it: hcc stores a local's
+            # initializer and a shared -oi literal only as that value, and
+            # -on gives the literal's vector the name LCL+, which says
+            # nothing.  Later mentions read the same words.
+            if ofs in seen_init:
+                return tok
+            seen_init.update(range(ofs, ofs + WIDTH.get(t, 1)))
+            return '%s=%s' % (tok, self.value(ofs, t.lower()))
+
         def operand(ofs, t):
+            tok = raw_operand(ofs, t)
+            if tok is None or tok[0] not in 'LTSGX' or tok[1] not in '0123456789:':
+                return tok
+            return with_init(tok, ofs, t)
+
+        def raw_operand(ofs, t):
             if t == '-':
                 return None
             if t == 'j':

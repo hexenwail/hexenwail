@@ -12,7 +12,9 @@ gate's verdict on each edit:
         functions, whitespace, and a restamped ident.hc
   fail  a changed literal (fish_follow), #691's rings_active line put back
         (Use_RingFlight), #751's rename of imp_find_target's r2, which
-        turned a global into a local, and a new entity field; each failure
+        turned a global into a local, a vector literal changed to one that
+        -oi stores in VEC_ORIGIN's global (head.hc, medusa.hc), a changed
+        local initializer (world.hc), and a new entity field; each failure
         must name what changed
 
 With HCODE_ARCHIVE set to a checkout of sezero's uhexen2-hcode_archive, it
@@ -98,6 +100,23 @@ def local_r2(tree):
     edit(imp, "r1<0.1&&r2<0.5", "r1<0.1&&roll2<0.5")
 
 
+def vec_literal_head(tree):
+    # Under -oi '0 0 0' shares VEC_ORIGIN's global, which -on names LCL+.
+    edit(tree / "head.hc", "setsize (self, '-3 -3 -3', '3 3 3');",
+         "setsize (self, '-3 -3 -3', '0 0 0');")
+
+
+def vec_literal_medusa(tree):
+    edit(tree / "medusa.hc", "setsize (newmis, '-3 -3 -3', '3 3 3');",
+         "setsize (newmis, '-3 -3 -3', '0 0 0');")
+
+
+def local_init(tree):
+    # hcc stores a local's initializer only as the global's initial value.
+    edit(tree / "world.hc", "local float\tolddmmode = 0;",
+         "local float\tolddmmode = 5;")
+
+
 def new_field(tree):
     # entity.hc declares the fields; one more changes the field set.
     edit(tree / "entity.hc", ".float init_exp_val;\n",
@@ -113,6 +132,11 @@ CASES = [
     ("#691 rings_active in Use_RingFlight", TREES, ring_icon,
      ["func Use_RingFlight"]),
     ("#751 r2 made a local", TREES, local_r2, ["func imp_find_target"]),
+    ("a vector literal that shares VEC_ORIGIN (head.hc)", TREES,
+     vec_literal_head, ["func ThrowSolidHead"]),
+    ("a vector literal that shares VEC_ORIGIN (medusa.hc)", ("hw",),
+     vec_literal_medusa, ["func MedusaThrowHead"]),
+    ("a local's initializer (world.hc)", ("hw",), local_init, ["func "]),
     ("a new entity field", TREES, new_field, ["field "]),
 ]
 

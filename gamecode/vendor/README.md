@@ -85,5 +85,5 @@ For each commit, port it to both trees (or `portals` alone for PoP-only
 code), adapt it, or decline it, and record the upstream ref in a dated
 `gamecode/README` entry. Then bump the submodule pointer, `REVIEWED` and the
 variant's `rev` in `flake.nix` together, so the pointer means "reviewed to
-here" and "the variant ships this". Restamp `gamecode/hc/*/ident.hc` to the
-entry's date.
+here" and "the variant ships this". Restamp `gamecode/hc/{h2,portals}/ident.hc` to the
+entry's date (not `hw` or `siege`, which are frozen).

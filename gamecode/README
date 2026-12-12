@@ -10,8 +10,9 @@ Every divergence gets an entry here.  Bracketed hashes are the commits that
 carry each change.
 
 The build checks this file: the newest "YYYY-MM-DD [...]:" entry must match
-the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/*/ident.hc.  Adding an
-entry without restamping ident.hc fails the build.
+the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/{h2,portals}/ident.hc.
+Adding an entry without restamping those fails the build.  The frozen hw and
+siege stamps only must not be newer than that entry; leave them alone.
 
 Since 2026-12-12, KoMiKoZa/jsHexen2-progs (vendored as a submodule under
 gamecode/vendor/) is upstream for both the
@@ -119,7 +120,11 @@ Hexenwail fork (diverges from 1.29c):
   normalized code, fields, saved globals, arrays, progdefs CRC).
   tools/test_hw_freeze.py, in ci.yml, shows the check passes comment
   edits and a restamp and fails a changed literal, #691's line, #751's
-  r2 rename and a new field.
+  r2 rename, a vector literal moved onto VEC_ORIGIN's shared global, a
+  changed local initializer and a new field.
+- ident.hc stamps: the build's stamp gate now holds h2 and portals to the
+  newest entry's date as before, and hw and siege only to "not newer", so
+  an h2 or portals entry needs no edit to the frozen trees.
 - h2 and portals: not changed.  progs.dat, progs2.dat and portals'
   progs.dat are byte-identical to origin/master's.  ident.hc stays
   20261212.

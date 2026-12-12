@@ -663,7 +663,8 @@ jobs:
       # of both trees compiled with hcc-hw must pass with comments added and
       # ident.hc restamped, and must fail, naming what changed, with a
       # literal changed, #691's ring icon line or #751's r2 rename put back,
-      # or a new entity field.
+      # a vector literal moved onto VEC_ORIGIN's shared global, a changed
+      # local initializer, or a new entity field.
       - name: HexenWorld game code stays frozen
         run: |
           set -euo pipefail
