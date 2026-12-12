@@ -2068,13 +2068,46 @@ static void PF_localcmd (void)
 PF_cvar
 
 float cvar (string)
+
+On the Hexen II server, cvar("sv_protocol") is PR_JSHEXEN2_PROTOCOL
+(GitHub #731, decided 2026-12-12).  jsHexen2's progs (LevelUpText in
+stats.hc, gamecode/hc/{h2,portals} and the sv_gamecode 3 variant) send
+their level-up message only when cvar("sv_protocol") == 2026, which is
+jsHexen2's way of asking "does the client have centerprint and logprint".
+Ours does since #748, but sv_protocol is a console command here, not a
+cvar, so Cvar_VariableValue read 0 and the gate never opened.  A real
+cvar of that name cannot be registered beside the command
+(Cvar_RegisterVariable refuses a name Cmd_Exists knows), so the answer
+lives here, for this one name, and nothing else changes: the command,
+the sv_protocol global and the wire protocol are untouched.
+
+The answer is global, not per client: nothing tells the server which
+engine a client runs (protocols 18-21 are shared with stock engines).
+With jsp_levelup on (default off), a remote client that is not
+Hexenwail gets Unknown command "centerprint" for the level-up message.
+
+HexenWorld (hwsv) is left out: its progs never ask, and our client's
+HexenWorld path (cl_hw.c) runs only the signon stufftext, so a
+centerprint or logprint from hwsv would never reach the console.
 =================
 */
+#if !defined(H2W)
+#define	PR_JSHEXEN2_PROTOCOL	2026
+#endif
+
 static void PF_cvar (void)
 {
 	const char	*str;
 
 	str = G_STRING(OFS_PARM0);
+
+#if !defined(H2W)
+	if (!strcmp (str, "sv_protocol"))
+	{
+		G_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;
+		return;
+	}
+#endif
 
 	G_FLOAT(OFS_RETURN) = Cvar_VariableValue (str);
 }
