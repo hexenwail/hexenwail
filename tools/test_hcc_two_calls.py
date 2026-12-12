@@ -313,6 +313,47 @@ def run_case(compiler, prelude, case, work):
     return None
 
 
+# progdefs.h (the engine's globalvars_t/entvars_t) and the CRC stored in
+# the image must not change when a function with field-typed parameters
+# comes before end_sys_fields: those parameters are no entity fields.
+PROGDEFS_HEAD = "entity self;\nvoid end_sys_globals;\n.float health;\n"
+PROGDEFS_TAIL = (".vector origin;\n.float armor;\n.string netname;\n"
+                 "void end_sys_fields;\n")
+PROGDEFS_FUNCS = (
+    "float(entity e, .vector vf) peek = { return 0; };\n",
+    "float(entity e, .float f) peekf = { local .vector lv; return 0; };\n",
+)
+
+
+def compile_progdefs(compiler, work, name, src_text):
+    src = Path(work) / name
+    src.mkdir()
+    (src / "progs.src").write_text("../%s.dat\n\ncase.hc\n" % name)
+    (src / "case.hc").write_text(src_text)
+    out = Path(work) / ("%s.dat" % name)
+    r = subprocess.run([compiler, "-src", str(src)], capture_output=True,
+                       text=True)
+    if r.returncode != 0 or not out.exists():
+        return None, "does not compile: " + (r.stdout + r.stderr)[-200:]
+    return ((src / "progdefs.h").read_text(), Progs(str(out)).crc), None
+
+
+def check_progdefs(compiler, work):
+    want, err = compile_progdefs(compiler, work, "pd_plain",
+                                 PROGDEFS_HEAD + PROGDEFS_TAIL)
+    if err:
+        return err
+    for i, fn in enumerate(PROGDEFS_FUNCS):
+        got, err = compile_progdefs(compiler, work, "pd_%d" % i,
+                                    PROGDEFS_HEAD + fn + PROGDEFS_TAIL)
+        if err:
+            return err
+        if got != want:
+            return "progdefs.h or its CRC changed by %r: %r" % (
+                fn.strip(), got[0].split("entvars")[0][-200:])
+    return None
+
+
 def main(argv):
     args = [a for a in argv[1:] if a != "--dhcc"]
     if len(args) != 1:
@@ -331,6 +372,11 @@ def main(argv):
             print("%-24s %s" % (case["name"], "ok" if err is None else
                                 "BAD: " + err))
             failed += err is not None
+        ran += 1
+        err = check_progdefs(compiler, work)
+        print("%-24s %s" % ("progdefs_field_parms", "ok" if err is None else
+                            "BAD: " + err))
+        failed += err is not None
     if failed:
         sys.exit("FAIL: %d of %d cases: %s miscompiled them"
                  % (failed, ran, compiler))

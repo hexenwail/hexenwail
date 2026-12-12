@@ -395,6 +395,37 @@ float() test =
 	return pick(armor, ent) * 10 + ent.health;
 };
 
+// A .vector parameter named like a .vector field could hide the name but
+// not origin_x, which would still read the global field: refused.
+// case field_parm_shadow_vector: expect error
+.vector origin, vel;
+entity ent;
+float(entity e, .vector origin) f = { return e.origin_x; };
+float() test =
+{
+	ent.origin = '5 5 5';
+	ent.vel = '1 2 3';
+	return f(ent, vel);
+};
+
+// The same for a field local.
+// case field_local_shadow_vector: expect error
+.vector origin;
+float() test = { local .vector origin; return 0; };
+
+// A .vector parameter with no such global is fine: e.vf reads and writes
+// the whole vector.  (e.vf_x is "unknown value vf_x", as upstream has it.)
+// case field_parm_vector_named: expect 3 fields 6
+.vector origin, vel;
+entity ent;
+float(entity e, .vector origin2) f = { local vector v; v = e.origin2; return v_z; };
+float() test =
+{
+	ent.origin = '5 5 5';
+	ent.vel = '1 2 3';
+	return f(ent, vel);
+};
+
 // The parameter survives a recursive call that passes another field.
 // case field_parm_recursion: expect 77 fields 2
 .float health, armor;

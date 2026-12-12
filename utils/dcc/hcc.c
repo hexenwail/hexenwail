@@ -861,7 +861,9 @@ static int PR_WriteProgdefs (const char *filename)
 		if (!strcmp (d->name, "end_sys_fields"))
 			break;
 
-		if (d->type->type != ev_field)
+		// A field-typed parameter or local has no entity space and no
+		// _x/_y/_z defs for the vector case below to skip.
+		if (d->type->type != ev_field || d->scope != NULL)
 			continue;
 
 		switch (d->type->aux_type->type)

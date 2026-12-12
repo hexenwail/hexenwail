@@ -1497,6 +1497,17 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	if (!allocate)
 		return NULL;
 
+	// A .vector field parameter or local has no _x/_y/_z of its own, so
+	// "e.name_x" would silently read a global name_x instead.
+	if (hidesGlobal && type->aux_type->type == ev_vector)
+	{
+		sprintf (element, "%s_x", name);
+		if (PR_GetDef (NULL, element, NULL, false) != NULL)
+			PR_ParseError ("'%s' : a .vector parameter or local cannot "
+				"share its name with %s, whose components would still "
+				"name the global", name, element);
+	}
+
 	// allocate a new def
 	def = (def_t *) SafeMalloc (sizeof(def_t));
 	def->next = NULL;
