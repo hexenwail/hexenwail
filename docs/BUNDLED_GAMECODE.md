@@ -689,9 +689,17 @@ point of it.
   `variants/jshexen2/portals/progs.dat` and ends `-- jsHexen2+ 1.0.0`
   (`PR_JsHexen2Version()` reads the identity string upstream asks every build
   to keep).
+- **A damaged image falls back to ours, too.** If the variant's file cannot be
+  opened or fails `PR_CheckProgsExtents()`, `PR_LoadProgs()` says
+  `Ignoring bundled <path>: <reason>` and loads state `1`'s flat file. Only
+  if that fails as well does the install's own file load.
 - **Offered only where shipped.** The rotation includes `3` only when
   `PR_GamecodeVariantAvailable()` finds `variants/jshexen2/` in the bundle. A
-  build without it reads an archived `3` as `Bundled`, which is what loads.
+  build without it reads an archived `3` as `Bundled`, which is what loads,
+  and the console says `Gamecode jsHexen2 is not included in this build`
+  instead of pointing at `-portals`. The row, its note and its rotation all
+  read one folded value (`menu.c :: M_Game_GamecodeShown()`), so the first
+  press never lands on the state already shown.
 - **Savegames.** The variant's field set equals our portals golden (511
   fields), and its build checks that, so crossing between `1` and `3` keeps
   entity state. The latch still keeps a campaign on the variant it began with.

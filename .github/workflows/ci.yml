@@ -621,6 +621,25 @@ jobs:
           python3 tools/test_hcc_two_calls.py "$utils/bin/hcc"
           python3 tools/test_hcc_two_calls.py "$utils/bin/dhcc" --dhcc
 
+      # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
+      # ours, so the engine's globals-tail rules are applied to its image
+      # too.  Our hcc compiles the fixtures; only the image is checked.
+      # Then the release tree the appimage was built from must carry it on
+      # both layouts, so dropping a composition line fails here (#731).
+      - name: jsHexen2 variant image and its place in the release
+        run: |
+          set -euo pipefail
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          js=$(nix build .#gamecode-jshexen2 --no-link --print-out-paths)
+          python3 tools/test_hcc_tail_slack.py "$utils/bin/hcc" \
+            "$js/share/hexenwail/variants/jshexen2/portals/progs.dat"
+          rel=$(nix build .#release --no-link --print-out-paths)
+          for f in gamecode/variants/jshexen2/portals/progs.dat \
+                   linux-x86_64/share/hexenwail/variants/jshexen2/portals/progs.dat; do
+            cmp "$rel/release/$f" "$js/share/hexenwail/variants/jshexen2/portals/progs.dat" \
+              || { echo "release/$f is missing or differs from .#gamecode-jshexen2"; exit 1; }
+          done
+
       # jsh2colour must write the same .lit with -threads 8 as with -threads 1
       # (#515), with faces that share lightmap bytes too.  The fixture map is
       # generated and compiled with the qbsp and light built above; the keep2

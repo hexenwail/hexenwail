@@ -840,19 +840,6 @@ static int PR_GamecodeState (void)
 
 /*
 ===============
-PR_GamecodeVariant
-
-The state in force: latched, clamped and folded, i.e. what the next load acts
-on.  GitHub #164.
-===============
-*/
-int PR_GamecodeVariant (void)
-{
-	return PR_GamecodeState ();
-}
-
-/*
-===============
 PR_GamecodeIsUpdated
 
 Should the bundle substitute?  GAMECODE_BUNDLE, and the variant states, whose
@@ -3031,16 +3018,25 @@ not to the install's file: a player who chose a bug-fix tree asked for fixes
 over retail behaviour (GitHub #163).  Said out loud, because the menu row
 cannot say it (see PR_GamecodeVariantAvailable), and the startup
 "Gamecode:" line then names the file that really loaded.
+
+When `out' is a variant image, `fallback' gets state 1's flat file for the
+same gamedir and progname (empty if the bundle has none), so PR_LoadProgs can
+take it if the variant image turns out to be unreadable or damaged.  That
+failure, too, falls back to our gamecode before it falls back to the
+install's.  Otherwise `fallback' is empty.
 ===============
 */
 static void PR_NoteVariantFallback (int v, const char *gamedir, const char *progname);
 
-static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t outsz)
+static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t outsz,
+				     char *fallback, size_t fallbacksz)
 {
 	unsigned int	path_id, portals_id;
 	const char	*bundle;
 	const char	*gamedir;
 	int		v;
+
+	fallback[0] = '\0';
 
 	/* Hard off switch, still command line only: it exists so a packager or a
 	 * bug report can take the engine's gamecode out of the picture entirely,
@@ -3099,6 +3095,9 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 		if (Sys_FileType(out) == FS_ENT_FILE)
 		{
 			PR_NoteVariantFallback (-1, NULL, NULL);
+			q_snprintf (fallback, fallbacksz, "%s/%s/%s", bundle, gamedir, progname);
+			if (Sys_FileType(fallback) != FS_ENT_FILE)
+				fallback[0] = '\0';
 			return true;
 		}
 		PR_NoteVariantFallback (v, gamedir, progname);
@@ -3116,7 +3115,9 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 PR_NoteVariantFallback
 
 Says once that variant `v' shipped nothing for this gamedir and the bundled
-Updated file runs instead, with the variant's own account of what it covers.
+Updated file runs instead, with the variant's own account of what it covers --
+or, where this build did not ship the variant at all, that it is not included,
+since telling that player to launch with -portals would send them nowhere.
 v < 0 records that a variant image did load, so the next fallback is said
 again -- the same cadence as the "Gamecode:" line, which repeats only when
 the gamecode really changes.
@@ -3138,6 +3139,12 @@ static void PR_NoteVariantFallback (int v, const char *gamedir, const char *prog
 		return;
 	q_strlcpy (last, note, sizeof(last));
 
+	if (!PR_GamecodeVariantAvailable (pr_gamecode_variants[v].state))
+	{
+		Con_Printf ("Gamecode %s is not included in this build: running the bundled Updated copy.\n",
+			    pr_gamecode_variants[v].label);
+		return;
+	}
 	Con_Printf ("Gamecode %s ships no %s for %s: running the bundled Updated copy.\n",
 		    pr_gamecode_variants[v].label, progname, gamedir);
 	Con_Printf ("%s", pr_gamecode_variants[v].scope);
@@ -3655,6 +3662,45 @@ const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatemen
 	return NULL;
 }
 
+#if !defined(H2W)
+/*
+===============
+PR_LoadBundledImage
+
+Loads a bundled gamecode image by absolute path and vets its extents, or
+returns NULL with the hunk restored to `hunkmark'.
+
+The bundle is only ever an optimization over a file that already works, so
+anything doubtful about it surrenders -- to the next candidate, and in the
+end to the player's copy -- instead of escalating to Host_Error.  Said out
+loud because a silent fallback would leave a player whose bundle got
+truncated or quarantined with no account of why their gamecode is not the
+one they chose.  FS_LoadHunkFile() overwrites fs_filesize, file_from_pak and
+FS_LastFileSource() wholesale, so the provenance line still names what
+loaded.
+===============
+*/
+static dprograms_t *PR_LoadBundledImage (const char *path, int hunkmark)
+{
+	dprograms_t	*p;
+	const char	*bad;
+
+	p = (dprograms_t *) FS_LoadHunkFileFromOSPath (path);
+	if (!p)
+		bad = "cannot be opened for reading";
+	else
+		bad = PR_CheckProgsExtents (p, fs_filesize);
+
+	if (bad)
+	{
+		Con_Printf ("Ignoring bundled %s: %s\n", path, bad);
+		Hunk_FreeToLowMark (hunkmark);
+		return NULL;
+	}
+	return p;
+}
+#endif
+
 /*
 ===============
 PR_LoadProgs
@@ -3686,6 +3732,7 @@ void PR_LoadProgs (void)
 #if !defined(H2W)
 	{
 		char	bundled[MAX_OSPATH];
+		char	fallback[MAX_OSPATH];
 		int	hunkmark = Hunk_LowMark ();
 
 		/* Deliberately after PR_GetProgFilename() has returned: that
@@ -3694,32 +3741,17 @@ void PR_LoadProgs (void)
 		 * comparison has already run against the real searchpath.  The
 		 * bundle therefore cannot influence which file is wanted -- only
 		 * where the bytes for it come from.  Keep it in this order. */
-		if (PR_BundledProgsPath (progname, bundled, sizeof(bundled)))
+		if (PR_BundledProgsPath (progname, bundled, sizeof(bundled),
+					 fallback, sizeof(fallback)))
 		{
-			const char	*bad;
-
-			progs = (dprograms_t *) FS_LoadHunkFileFromOSPath (bundled);
-			if (!progs)
-				bad = "cannot be opened for reading";
-			else
-				bad = PR_CheckProgsExtents (progs, fs_filesize);
-
-			if (bad)
-			{
-				/* The bundle is only ever an optimization over a
-				 * file that already works, so anything doubtful
-				 * about it surrenders to the player's copy instead
-				 * of escalating to Host_Error.  Said out loud
-				 * because a silent fallback would leave a player
-				 * whose bundle got truncated or quarantined with no
-				 * account of why their gamecode is not ours.
-				 * FS_LoadHunkFile() below overwrites fs_filesize,
-				 * file_from_pak and FS_LastFileSource() wholesale,
-				 * so the provenance line still names what loaded. */
-				Con_Printf ("Ignoring bundled %s: %s\n", bundled, bad);
-				Hunk_FreeToLowMark (hunkmark);
-				progs = NULL;
-			}
+			/* A variant image first, then -- if it is unusable --
+			 * state 1's flat file it was chosen over, so a player who
+			 * picked a bug-fix variant lands on our fixes before
+			 * Raven's (GitHub #163).  The install's own copy, below,
+			 * only when both fail. */
+			progs = PR_LoadBundledImage (bundled, hunkmark);
+			if (!progs && fallback[0])
+				progs = PR_LoadBundledImage (fallback, hunkmark);
 		}
 		else if (PR_GamecodeIsPakOnly ())
 		{

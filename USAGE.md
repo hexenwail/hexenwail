@@ -147,7 +147,6 @@ the two are not the same question — see the status row below.
 | `Bundled` | the copy shipped beside the engine. The default. |
 | `Loose` | your install's own gamedir, where a loose `progs.dat` is currently sitting on top of the pak copy. |
 | `Pak` | your install's own gamedir. Shown instead of `Loose` when nothing is on top of the pak copy — and offered as a *third* setting when something is, so you can reach the retail file underneath without moving anything. |
-
 | `jsHexen2` | [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs), shipped beside the engine and built unmodified. Plays only through Portal of Praevus' gamedir: see below. |
 
 `Pak` only appears when a loose file is actually shadowing a pak copy of the

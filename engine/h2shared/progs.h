@@ -170,7 +170,6 @@ const char *PR_BundleDir (void);
 #define	GAMECODE_JSHEXEN2	3
 
 void	 PR_LatchGamecode (void);
-int	 PR_GamecodeVariant (void);	/* the state in force, one of the above */
 int	 PR_GamecodeWanted (int raw);	/* a raw sv_gamecode value, clamped */
 qboolean PR_GamecodeIsUpdated (void);	/* states 1 and 3: substitute the bundle? */
 qboolean PR_GamecodeIsPakOnly (void);	/* state 2: skip the loose file? */

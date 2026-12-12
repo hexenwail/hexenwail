@@ -8,8 +8,9 @@ now a vendored variant bundled under variants/<name>/ (3, jsHexen2-progs,
 built unmodified with upstream's compiler).  This compiles the real
 PR_GamecodeWanted, PR_GamecodeState, PR_GamecodeIsUpdated,
 PR_GamecodeAvailable, PR_GamecodeVariantAvailable, PR_BundledProgsPath,
-PR_NoteVariantFallback and PR_JsHexen2Version out of pr_edict.c, against
-stubs for the filesystem's answers and a real bundle tree on disk, and checks:
+PR_NoteVariantFallback, PR_JsHexen2Version, PR_LoadBundledImage and the
+bundle branch of PR_LoadProgs out of pr_edict.c, against stubs for the
+filesystem's answers and real bundle trees on disk, and checks:
 
   * the clamp: 0, 1, 2 and 3 are themselves, every other value is 1, so a
     config from a build with more states selects our own gamecode;
@@ -18,8 +19,11 @@ stubs for the filesystem's answers and a real bundle tree on disk, and checks:
   * state 3 in data1/ (no -portals, or -portals with no pak3.pak, which
     unwinds to data1) loads state 1's flat data1 file and says so once,
     naming -portals; said again after a variant image has loaded in between;
-  * a build that did not ship the variant falls back the same way, and
+  * a build that did not ship the variant falls back the same way, says it
+    is not included rather than pointing at -portals, and
     PR_GamecodeVariantAvailable says no (and says no for non-variant states);
+  * a damaged or unreadable variant image is refused out loud and state 1's
+    flat file loads instead -- the install's file only if that fails too;
   * every gate in front of the bundle still holds for state 3: -vanillaprogs,
     an unregistered install, a mod's file, a gamedir the player is not in,
     and the user-directory stand-down;
@@ -27,16 +31,22 @@ stubs for the filesystem's answers and a real bundle tree on disk, and checks:
   * PR_JsHexen2Version finds "jsHexen2+ Progs <version>" only at the start of
     a string, reads "?" for a build without a version, and bounds it;
 
+and compiles the real M_Game_GamecodeShown, M_Game_RotateGamecode and
+M_Game_Note out of menu.c to check that the row, its note and its rotation
+agree: 3 is offered and noted only where shipped, an archived value the build
+cannot reach reads as what loads, and no press from any state on any install
+lands on the state already shown;
+
 and pins, as source checks:
 
-  * the menu's rotation offers 3 only when PR_GamecodeVariantAvailable says
-    so, and folds archived values through PR_GamecodeWanted;
   * the jsHexen2 row note fits M_ROWNOTE_MAX (test_menu_row_notes.py cannot
     see through the conditional that returns it);
   * every jsp_* switch the shipped trees read with cvar() is registered,
     CVAR_ARCHIVE, default 0 -- including all eight upstream lists;
   * lockstep: flake.nix's jsHexen2-progs rev, the gamecode/vendor submodule
-    pointer and gamecode/vendor/REVIEWED are one commit.
+    pointer and gamecode/vendor/REVIEWED are one commit;
+  * nixos-bundled, h2ded-bundled and release compose the variant in (ci.yml
+    also inspects the built release tree).
 
 Every run also applies mutations in memory and requires each to be caught
 (a mutant that no longer compiles counts as missed), plus a control that
@@ -105,6 +115,29 @@ static int userdir_has;
 static char printed[8192];
 static char *pr_strings;
 static int pr_stringssize;
+typedef struct { int unused; } dprograms_t;
+typedef unsigned char byte;
+static long fs_filesize;
+static int hunk_freed;
+/* Reads the file whole; an image under 100 bytes stands for a damaged one. */
+static byte *FS_LoadHunkFileFromOSPath (const char *path)
+{
+	FILE *f = fopen (path, "rb");
+	byte *b;
+	if (!f) return NULL;
+	fseek (f, 0, SEEK_END); fs_filesize = ftell (f); fseek (f, 0, SEEK_SET);
+	b = malloc (fs_filesize + 1);
+	if (fread (b, 1, fs_filesize, f) != (size_t)fs_filesize) { fclose (f); free (b); return NULL; }
+	fclose (f);
+	return b;
+}
+static const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen)
+{
+	(void)raw;
+	return (filelen < 100) ? "statements go past end of file" : NULL;
+}
+static int Hunk_LowMark (void) { return 0; }
+static void Hunk_FreeToLowMark (int m) { (void)m; hunk_freed++; }
 
 static int COM_CheckParm (const char *p) { return !strcmp (p, "-vanillaprogs") && vanilla; }
 static const char *PR_FindBundleDir (void) { return bundle_dir[0] ? bundle_dir : NULL; }
@@ -136,8 +169,25 @@ HARNESS = r'''
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { printf ("FAIL line %d: ", __LINE__); printf (__VA_ARGS__); printf ("\n"); failures++; } } while (0)
 
-static char out[MAX_OSPATH];
-static char bundle_with[MAX_OSPATH], bundle_without[MAX_OSPATH];
+static char out[MAX_OSPATH], fb[MAX_OSPATH];
+static char bundle_with[MAX_OSPATH], bundle_without[MAX_OSPATH], bundle_damaged[MAX_OSPATH];
+
+/* The real bundle-load branch lifted out of PR_LoadProgs, from its call to
+ * PR_BundledProgsPath up to the pak-only branch.  Returns "good" if the
+ * image it ended on is a healthy bundled one, NULL where normal resolution
+ * (the install's own file) would run. */
+static const char *load_bundled (const char *progname)
+{
+	dprograms_t *progs = NULL;
+	char bundled[MAX_OSPATH];
+	char fallback[MAX_OSPATH];
+	int hunkmark = Hunk_LowMark ();
+	fs_filesize = 0;
+LOAD_BLOCK
+	if (!progs)
+		return NULL;
+	return (fs_filesize >= 100) ? "good" : "damaged";
+}
 
 static void reset (void)
 {
@@ -177,9 +227,10 @@ int main (int argc, char **argv)
 	const int raw[] = { 0, 1, 2, 3, 4, 5, -1, 99, 1000 };
 	const int want[] = { 0, 1, 2, 3, 1, 1, 1, 1, 1 };
 
-	if (argc < 3) return 2;
+	if (argc < 4) return 2;
 	strcpy (bundle_with, argv[1]);
 	strcpy (bundle_without, argv[2]);
+	strcpy (bundle_damaged, argv[3]);
 
 	for (i = 0; i < (int)(sizeof(raw) / sizeof(raw[0])); i++)
 		CHECK(PR_GamecodeWanted (raw[i]) == want[i], "sv_gamecode %d reads as %d, want %d",
@@ -207,71 +258,94 @@ int main (int argc, char **argv)
 
 	/* state 3 in portals: the variant image, nothing printed */
 	reset (); in_portals ();
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "state 3 substitutes in portals");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "state 3 substitutes in portals");
 	CHECK(ends (out, "/variants/jshexen2/portals/progs.dat"), "portals loads the variant, got %s", out);
 	CHECK(printed[0] == 0, "nothing to say when the variant loads, printed \"%s\"", printed);
+	CHECK(ends (fb, "/portals/progs.dat") && !strstr (fb, "variants"), "a variant image carries state 1's file as its fallback, got \"%s\"", fb);
 
 	/* state 3 in data1: state 1's file, said once, naming -portals */
 	reset (); in_data1 ();
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "state 3 substitutes in data1");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "state 3 substitutes in data1");
 	CHECK(ends (out, "/data1/progs.dat") && !strstr (out, "variants"), "data1 falls back to Updated, got %s", out);
+	CHECK(fb[0] == 0, "a flat image has no further fallback, got \"%s\"", fb);
 	CHECK(strstr (printed, "jsHexen2 ships no progs.dat for data1") != NULL, "fallback said, printed \"%s\"", printed);
 	CHECK(strstr (printed, "-portals") != NULL, "fallback names -portals, printed \"%s\"", printed);
 	printed[0] = 0;
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "again");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "again");
 	CHECK(printed[0] == 0, "fallback said once, not per map: \"%s\"", printed);
-	CHECK(PR_BundledProgsPath ("progs2.dat", out, sizeof(out)), "progs2.dat in data1");
+	CHECK(PR_BundledProgsPath ("progs2.dat", out, sizeof(out), fb, sizeof(fb)), "progs2.dat in data1");
 	CHECK(ends (out, "/data1/progs2.dat"), "progs2.dat falls back to Updated, got %s", out);
 	CHECK(strstr (printed, "ships no progs2.dat for data1") != NULL, "a new file is a new fallback: \"%s\"", printed);
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "progs.dat once more");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "progs.dat once more");
 	in_portals (); printed[0] = 0;
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)) && ends (out, "/variants/jshexen2/portals/progs.dat"), "back to portals");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)) && ends (out, "/variants/jshexen2/portals/progs.dat"), "back to portals");
 	in_data1 ();
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "data1 again");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "data1 again");
 	CHECK(strstr (printed, "ships no progs.dat for data1") != NULL, "said again after the variant loaded: \"%s\"", printed);
 
 	/* the build did not ship the variant: state 1's file, out loud */
 	reset (); strcpy (bundle_dir, bundle_without); in_portals ();
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "no variant shipped still substitutes");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "no variant shipped still substitutes");
 	CHECK(ends (out, "/portals/progs.dat") && !strstr (out, "variants"), "unshipped variant loads Updated, got %s", out);
-	CHECK(strstr (printed, "ships no progs.dat for portals") != NULL, "said: \"%s\"", printed);
+	CHECK(strstr (printed, "jsHexen2 is not included in this build") != NULL, "unshipped variant says so: \"%s\"", printed);
+	CHECK(strstr (printed, "-portals") == NULL, "and does not send the player to -portals: \"%s\"", printed);
+	CHECK(fb[0] == 0, "no variant image, no fallback: \"%s\"", fb);
+
+	/* PR_LoadProgs' bundle branch: a damaged variant image falls back to
+	 * state 1's file, not to the install's (GitHub #163) */
+	reset (); in_portals (); hunk_freed = 0;
+	v = load_bundled ("progs.dat");
+	CHECK(v && !strcmp (v, "good") && hunk_freed == 0, "a good variant image loads: %s", v ? v : "NULL");
+	CHECK(strstr (printed, "Ignoring") == NULL, "nothing ignored: \"%s\"", printed);
+	reset (); strcpy (bundle_dir, bundle_damaged); in_portals (); hunk_freed = 0;
+	v = load_bundled ("progs.dat");
+	CHECK(v && !strcmp (v, "good"), "a damaged variant falls back to state 1's file, got %s", v ? v : "NULL (the install's file)");
+	CHECK(strstr (printed, "Ignoring bundled") && strstr (printed, "variants/jshexen2/portals/progs.dat: statements go past end of file"),
+	      "the damaged image is named: \"%s\"", printed);
+	CHECK(hunk_freed == 1, "the damaged image's hunk is released once, %d", hunk_freed);
+	reset (); strcpy (bundle_dir, bundle_damaged); in_data1 (); hunk_freed = 0;
+	v = load_bundled ("progs.dat");
+	CHECK(v == NULL && hunk_freed == 1, "a damaged flat image with no fallback goes to the install's file");
+	reset (); sv_gamecode.integer = 1; strcpy (bundle_dir, bundle_damaged); in_portals (); hunk_freed = 0;
+	v = load_bundled ("progs.dat");
+	CHECK(v && !strcmp (v, "good") && hunk_freed == 0, "state 1 never touches the variant: %s", v ? v : "NULL");
 
 	/* state 1 and unknown values never look under variants/ */
 	reset (); sv_gamecode.integer = 1; in_portals ();
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)) && !strstr (out, "variants"), "state 1 is flat, got %s", out);
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)) && !strstr (out, "variants"), "state 1 is flat, got %s", out);
 	CHECK(printed[0] == 0, "state 1 prints nothing: \"%s\"", printed);
 	reset (); sv_gamecode.integer = 7; in_portals ();
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)) && !strstr (out, "variants"), "7 reads as 1, got %s", out);
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)) && !strstr (out, "variants"), "7 reads as 1, got %s", out);
 	reset (); sv_gamecode.integer = 0; in_portals ();
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "state 0 takes the install's file");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "state 0 takes the install's file");
 	reset (); sv_gamecode.integer = 2; pakonly_avail = 1; in_portals ();
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "state 2 takes the install's pak copy");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "state 2 takes the install's pak copy");
 
 	/* latch */
 	reset (); in_portals ();
 	PR_LatchGamecode ();
 	sv_gamecode.integer = 1;
-	CHECK(PR_GamecodeVariant () == GAMECODE_JSHEXEN2, "latched 3 survives the cvar moving");
-	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out)) && strstr (out, "variants"), "latched 3 loads the variant");
+	CHECK(PR_GamecodeState () == GAMECODE_JSHEXEN2, "latched 3 survives the cvar moving");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)) && strstr (out, "variants"), "latched 3 loads the variant");
 	PR_LatchGamecode ();
-	CHECK(PR_GamecodeVariant () == GAMECODE_BUNDLE, "the next new game latches 1");
+	CHECK(PR_GamecodeState () == GAMECODE_BUNDLE, "the next new game latches 1");
 	reset (); sv_gamecode.integer = 42;
 	PR_LatchGamecode ();
-	CHECK(PR_GamecodeVariant () == GAMECODE_BUNDLE, "42 latches as 1");
+	CHECK(PR_GamecodeState () == GAMECODE_BUNDLE, "42 latches as 1");
 
 	/* every gate in front of the bundle holds for state 3 */
 	reset (); in_portals (); vanilla = 1;
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "-vanillaprogs beats state 3");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "-vanillaprogs beats state 3");
 	reset (); in_portals (); gameflags = 0;
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "unregistered declines state 3");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "unregistered declines state 3");
 	reset (); in_portals (); userdir_has = 1;
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "a user-directory copy beats state 3");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "a user-directory copy beats state 3");
 	reset (); in_portals (); file_path_id = 7;
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "a mod's file is never replaced");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "a mod's file is never replaced");
 	reset (); in_portals (); strcpy (fs_gamedir_nopath, "data1");
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "a gamedir the player is not in is never replaced");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "a gamedir the player is not in is never replaced");
 	reset (); in_portals (); bundle_dir[0] = 0;
-	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out)), "no bundle, nothing to substitute");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "no bundle, nothing to substitute");
 
 	/* identity string */
 	v = jsver ("foo\0jsHexen2+ Progs 1.0.0 (based on Raven v1.12a)\n\0", 52);
@@ -303,6 +377,118 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
+MENU_PRELUDE = r'''
+#include <stdio.h>
+#include <string.h>
+typedef int qboolean;
+#define true 1
+#define false 0
+enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_GAMECODE, GAME_OTHER };
+static float sv_gamecode = 1;
+static int avail_bundle = 1, avail_pak = 0, avail_js = 1;
+static float Cvar_VariableValue (const char *n) { return strcmp (n, "sv_gamecode") ? 0 : sv_gamecode; }
+static void Cvar_SetValue (const char *n, float v) { if (!strcmp (n, "sv_gamecode")) sv_gamecode = v; }
+static qboolean PR_GamecodeAvailable (void) { return avail_bundle; }
+static qboolean PR_GamecodePakOnlyAvailable (void) { return avail_pak; }
+/* As pr_edict.c: a variant needs the bundle and its own directory. */
+static qboolean PR_GamecodeVariantAvailable (int st) { return st == GAMECODE_JSHEXEN2 && avail_bundle && avail_js; }
+'''
+
+MENU_HARNESS = r'''
+static int failures;
+#define CHECK(c, ...) do { if (!(c)) { printf ("FAIL line %d: ", __LINE__); printf (__VA_ARGS__); printf ("\n"); failures++; } } while (0)
+
+static void set (float v, int bundle, int pak, int js) { sv_gamecode = v; avail_bundle = bundle; avail_pak = pak; avail_js = js; }
+
+int main (void)
+{
+	int i, before;
+	const float vals[] = { 0, 1, 2, 3, 4, 7, -1 };
+
+	/* a shipped variant reads, notes and rotates as 3 */
+	set (3, 1, 0, 1);
+	CHECK(M_Game_GamecodeShown () == 3, "3 shows as jsHexen2");
+	CHECK(M_Game_Note (GAME_GAMECODE) != NULL, "jsHexen2 carries its scope note");
+	M_Game_RotateGamecode (1);
+	CHECK(sv_gamecode == 0, "right from jsHexen2 wraps to 0, got %g", sv_gamecode);
+	set (3, 1, 0, 1); M_Game_RotateGamecode (-1);
+	CHECK(sv_gamecode == 1, "left from jsHexen2 is Bundled, got %g", sv_gamecode);
+	set (1, 1, 0, 1); M_Game_RotateGamecode (1);
+	CHECK(sv_gamecode == 3, "right from Bundled reaches jsHexen2, got %g", sv_gamecode);
+
+	/* an archived 3 on a build without the variant reads Bundled and the
+	 * first press moves off Bundled (the audit's inert press) */
+	set (3, 1, 0, 0);
+	CHECK(M_Game_GamecodeShown () == 1, "unshipped 3 shows as Bundled");
+	CHECK(M_Game_Note (GAME_GAMECODE) == NULL, "no jsHexen2 note when it is not shipped");
+	M_Game_RotateGamecode (1);
+	CHECK(sv_gamecode == 0, "right from an unshipped 3 moves to 0, got %g", sv_gamecode);
+	set (3, 1, 0, 0); M_Game_RotateGamecode (-1);
+	CHECK(sv_gamecode == 0, "left from an unshipped 3 moves to 0, got %g", sv_gamecode);
+	set (3, 0, 0, 1);
+	CHECK(M_Game_GamecodeShown () == 0, "3 with no bundle at all shows the install's");
+	CHECK(M_Game_Note (GAME_GAMECODE) == NULL, "and has no jsHexen2 note");
+
+	/* no press is ever inert: every start moves to a state not shown */
+	for (i = 0; i < (int)(sizeof(vals) / sizeof(vals[0])); i++)
+	{
+		int b, k, j;
+		for (b = 0; b < 2; b++) for (k = 0; k < 2; k++) for (j = 0; j < 2; j++)
+		{
+			int dirn;
+			for (dirn = -1; dirn <= 1; dirn += 2)
+			{
+				set (vals[i], b, k, j);
+				before = M_Game_GamecodeShown ();
+				M_Game_RotateGamecode (dirn);
+				if (b || k)	/* more than one reachable state */
+					CHECK(M_Game_GamecodeShown () != before,
+					      "press %d from %g (bundle %d pak %d js %d) stays on %d", dirn, vals[i], b, k, j, before);
+			}
+		}
+	}
+
+	/* unknown values read as 1 */
+	set (7, 1, 0, 1);
+	CHECK(M_Game_GamecodeShown () == 1, "7 shows as Bundled");
+	CHECK(M_Game_Note (GAME_GAMECODE) == NULL, "7 has no jsHexen2 note");
+	CHECK(M_Game_Note (GAME_OTHER) == NULL, "other rows unaffected");
+
+	if (failures)
+		return 1;
+	printf ("ok\n");
+	return 0;
+}
+'''
+
+
+def run_menu_fixture(cc, s, td):
+    menu = s["menu"]
+    try:
+        note = re.search(r'^#define\tM_GAMECODE_JSHEXEN2_NOTE\t.*\n', menu, re.M)
+        if not note:
+            raise ValueError("M_GAMECODE_JSHEXEN2_NOTE not found")
+        src = (MENU_PRELUDE.replace("static float sv_gamecode", gamecode_defines(s["progs_h"])
+                                    + "int PR_GamecodeWanted (int raw);\nstatic float sv_gamecode")
+               + function_body(s["pr"], "PR_GamecodeWanted")
+               + function_body(menu, "M_Game_GamecodeShown")
+               + function_body(menu, "M_Game_RotateGamecode")
+               + note.group(0) + function_body(menu, "M_Game_Note") + MENU_HARNESS)
+    except ValueError as e:
+        return str(e)
+    c = Path(td) / "m.c"
+    exe = Path(td) / "m"
+    c.write_text(src)
+    r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                        "-o", str(exe), str(c)], capture_output=True, text=True)
+    if r.returncode:
+        return "does not build against the menu harness:\n" + r.stderr[-3000:]
+    r = subprocess.run([str(exe)], capture_output=True, text=True)
+    if r.returncode or "ok" not in r.stdout.splitlines():
+        return r.stdout[-3000:] or ("exit %d" % r.returncode)
+    return None
+
+
 def variants_table(src):
     m = re.search(r"^static const struct \{\n.*?^\} pr_gamecode_variants\[\] = \{\n.*?^\};\n", src, re.S | re.M)
     if not m:
@@ -318,9 +504,20 @@ def gamecode_defines(src):
 
 
 FUNCS = ("PR_GamecodeWanted", "PR_GamecodeVariantIndex", "PR_LatchGamecode", "PR_GamecodeState",
-         "PR_GamecodeVariant", "PR_GamecodeIsUpdated", "PR_GamecodeAvailable",
+         "PR_GamecodeIsUpdated", "PR_GamecodeAvailable",
          "PR_GamecodeVariantAvailable", "PR_BundledProgsPath", "PR_NoteVariantFallback",
-         "PR_JsHexen2Version")
+         "PR_JsHexen2Version", "PR_LoadBundledImage")
+
+
+def load_block(src):
+    """PR_LoadProgs' bundle branch, from the PR_BundledProgsPath call up to
+    the pak-only branch: the if and its body."""
+    body = function_body(src, "PR_LoadProgs")
+    a = body.find("\t\tif (PR_BundledProgsPath (progname,")
+    b = body.find("\t\telse if (PR_GamecodeIsPakOnly ())", a)
+    if a < 0 or b < 0:
+        raise ValueError("PR_LoadProgs' bundle branch not found")
+    return body[a:b]
 
 
 def run_fixture(cc, s, td):
@@ -328,7 +525,8 @@ def run_fixture(cc, s, td):
     try:
         src = (PRELUDE + gamecode_defines(s["progs_h"]) + STUBS + variants_table(s["pr"])
                + "static void PR_NoteVariantFallback (int v, const char *gamedir, const char *progname);\n"
-               + "".join(function_body(s["pr"], f) for f in FUNCS) + HARNESS)
+               + "".join(function_body(s["pr"], f) for f in FUNCS)
+               + HARNESS.replace("LOAD_BLOCK", load_block(s["pr"])))
     except ValueError as e:
         return str(e)
     c = Path(td) / "t.c"
@@ -341,15 +539,18 @@ def run_fixture(cc, s, td):
         return "does not build against the harness:\n" + r.stderr[-3000:]
     with_v = Path(td) / "with"
     without_v = Path(td) / "without"
-    for b, variant in ((with_v, True), (without_v, False)):
+    damaged = Path(td) / "damaged"
+    good, bad = b"x" * 200, b"x" * 10
+    # damaged: the variant image is truncated, and so is data1's flat one
+    for b, flat1, var in ((with_v, good, good), (without_v, good, None), (damaged, bad, bad)):
         for rel in ("data1/progs.dat", "data1/progs2.dat", "portals/progs.dat"):
             (b / rel).parent.mkdir(parents=True, exist_ok=True)
-            (b / rel).write_bytes(b"x")
-        if variant:
+            (b / rel).write_bytes(flat1 if rel.startswith("data1") else good)
+        if var is not None:
             p = b / "variants/jshexen2/portals/progs.dat"
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(b"x")
-    r = subprocess.run([str(exe), str(with_v), str(without_v)], capture_output=True, text=True)
+            p.write_bytes(var)
+    r = subprocess.run([str(exe), str(with_v), str(without_v), str(damaged)], capture_output=True, text=True)
     if r.returncode or "ok" not in r.stdout.splitlines():
         return r.stdout[-3000:] or ("exit %d" % r.returncode)
     return None
@@ -358,23 +559,13 @@ def run_fixture(cc, s, td):
 def source_checks(s):
     errs = []
     menu = s["menu"]
-    try:
-        key = menu[menu.index("\tcase GAME_GAMECODE:\n\t\t/* Takes effect"):]
-        key = key[:key.index("\t\tbreak;\n")]
-    except ValueError:
-        return ["the GAME_GAMECODE key handler was not found in menu.c"]
-    if not re.search(r"if \(PR_GamecodeVariantAvailable\(GAMECODE_JSHEXEN2\)\)\n\t+avail\[n\+\+\] = GAMECODE_JSHEXEN2;", key):
-        errs.append("the menu must offer state 3 only where PR_GamecodeVariantAvailable says the build shipped it")
-    if "v = PR_GamecodeWanted (v);" not in key:
-        errs.append("the menu rotation must fold archived values through PR_GamecodeWanted")
-    if "int\tavail[4];" not in key:
-        errs.append("the rotation holds four states")
+    case = re.search(r"\tcase GAME_GAMECODE:\n(?:\t\t[/ ].*\n)*\t\tM_Game_RotateGamecode \(dir\);\n\t\tbreak;\n", menu)
+    if not case:
+        errs.append("the GAME_GAMECODE key handler must call M_Game_RotateGamecode (dir)")
     draw = menu[menu.index("if (!M_Game_IsSkip(GAME_GAMECODE))"):]
     draw = draw[:draw.index("M_PrintWhite (220, 92 + 8*GAME_GAMECODE, src);")]
-    if "gc = PR_GamecodeWanted (gc);" not in draw or '"jsHexen2"' not in draw:
-        errs.append("the row must fold through PR_GamecodeWanted and read jsHexen2 for state 3")
-    if "!PR_GamecodeVariantAvailable(gc)" not in draw:
-        errs.append("the row must read an unshipped variant as what loads (Bundled)")
+    if "int\t\tgc = M_Game_GamecodeShown ();" not in draw or 'src = "jsHexen2";' not in draw:
+        errs.append("the row must name M_Game_GamecodeShown's state and read jsHexen2 for state 3")
     note = re.search(r'#define\tM_GAMECODE_JSHEXEN2_NOTE\t"([^"]*)"', menu)
     limit = re.search(r"#define\s+M_ROWNOTE_MAX\s+(\d+)", menu)
     if not note or not limit:
@@ -421,6 +612,40 @@ def lockstep_checks():
     reviewed = REVIEWED.read_text().strip()
     if reviewed != pin[1]:
         errs.append("gamecode/vendor/REVIEWED is %s but the submodule pins %s" % (reviewed[:7], pin[1][:7]))
+    return errs + composition_checks(FLAKE.read_text())
+
+
+def flake_block(flake, name):
+    """The text of `name = ...` up to the next sibling package definition."""
+    m = re.search(r"^          %s =" % re.escape(name), flake, re.M)
+    if not m:
+        return None
+    nxt = re.search(r"^          [\w-]+ =(?: |$)", flake[m.end():], re.M)
+    return flake[m.start():m.end() + (nxt.start() if nxt else len(flake))]
+
+
+def composition_checks(flake):
+    """Every bundled output carries the variant.  ci.yml inspects the built
+    release tree too; this catches the two bundles CI does not build."""
+    errs = []
+    want = {
+        "nixos-bundled": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
+        "h2ded-bundled": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
+        "release": ["${self.packages.${system}.gamecode-jshexen2}/share/hexenwail/variants \\\n"
+                    "              $out/release/gamecode/",
+                    "${self.packages.${system}.gamecode-jshexen2}/share/hexenwail/variants \\\n"
+                    "              $out/release/linux-x86_64/share/hexenwail/"],
+    }
+    for name, needles in want.items():
+        block = flake_block(flake, name)
+        if block is None:
+            errs.append("flake.nix: no %s package" % name)
+            continue
+        for n in needles:
+            if n not in block:
+                errs.append("flake.nix: %s does not compose the jsHexen2 variant (%s)" % (name, n.split("\n")[-1].strip()))
+        if name != "release" and "jshexen2Pkg = self.packages.${system}.gamecode-jshexen2;" not in block:
+            errs.append("flake.nix: %s does not take its variant from packages.gamecode-jshexen2" % name)
     return errs
 
 
@@ -428,16 +653,14 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
-    return run_fixture(cc, s, td)
+    return run_fixture(cc, s, td) or run_menu_fixture(cc, s, td)
 
 
-PORTALS_ONLY = '''		if (Sys_FileType(out) == FS_ENT_FILE)
+HIT = """		if (Sys_FileType(out) == FS_ENT_FILE)
 		{
 			PR_NoteVariantFallback (-1, NULL, NULL);
-			return true;
-		}
-		PR_NoteVariantFallback (v, gamedir, progname);
-'''
+"""
+MISS = "\t\tPR_NoteVariantFallback (v, gamedir, progname);\n\t}\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
@@ -448,18 +671,26 @@ MUTANTS = [
      "\treturn (raw != 0) ? GAMECODE_BUNDLE : GAMECODE_INSTALL;\n}\n\n/* The variants",
      "\treturn raw;\n}\n\n/* The variants", 1),
     ("a variant miss declines instead of falling back to Updated", "pr",
-     PORTALS_ONLY, PORTALS_ONLY.replace("\t\tPR_NoteVariantFallback (v, gamedir, progname);\n",
-                                        "\t\tPR_NoteVariantFallback (v, gamedir, progname);\n\t\treturn false;\n"), 1),
-    ("the fallback is silent", "pr",
-     "\t\tPR_NoteVariantFallback (v, gamedir, progname);\n", "", 1),
+     MISS, "\t\tPR_NoteVariantFallback (v, gamedir, progname);\n\t\treturn false;\n\t}\n", 1),
+    ("the fallback is silent", "pr", MISS, "\t}\n", 1),
     ("the fallback is said on every map", "pr",
      "\tif (!strcmp (note, last))\n\t\treturn;\n", "", 1),
     ("a loaded variant does not re-arm the note", "pr",
      "\t\tlast[0] = '\\0';\n", "", 1),
+    ("an unshipped variant is sent to -portals", "pr",
+     "\tif (!PR_GamecodeVariantAvailable (pr_gamecode_variants[v].state))\n",
+     "\tif (0)\n", 1),
     ("the variant skips the user-directory stand-down", "pr",
      "\tif (FS_UserdirHasFile (gamedir, progname))\n\t\treturn false;\n", "", 1),
     ("the variant path loses its namespace", "pr",
      '"%s/variants/%s/%s/%s"', '"%s/%s/%s/%s"', 1),
+    ("a variant image carries no fallback", "pr",
+     HIT + "\t\t\tq_snprintf (fallback, fallbacksz,", HIT + "\t\t\tif (0) q_snprintf (fallback, fallbacksz,", 1),
+    ("a damaged variant goes straight to the install's file", "pr",
+     "\t\t\tif (!progs && fallback[0])\n\t\t\t\tprogs = PR_LoadBundledImage (fallback, hunkmark);\n", "", 1),
+    # Also hits PR_LoadBundledHWProgs, which the harness does not compile.
+    ("a damaged image's hunk is not released", "pr",
+     "\t\tHunk_FreeToLowMark (hunkmark);\n\t\treturn NULL;\n", "\t\t(void)hunkmark;\n\t\treturn NULL;\n", 2),
     ("IsUpdated covers state 1 only", "pr",
      "\treturn (state == GAMECODE_BUNDLE || PR_GamecodeVariantIndex (state) >= 0);\n",
      "\treturn (state == GAMECODE_BUNDLE);\n", 1),
@@ -472,10 +703,15 @@ MUTANTS = [
     ("the identity version is unbounded", "pr",
      "\t\tif (n >= sizeof(version))\n\t\t\tn = sizeof(version) - 1;\n", "\t\tif (n >= 64)\n\t\t\tn = 63;\n", 1),
     ("the menu offers the variant unconditionally", "menu",
-     "\t\t\tif (PR_GamecodeVariantAvailable(GAMECODE_JSHEXEN2))\n\t\t\t\tavail[n++] = GAMECODE_JSHEXEN2;",
-     "\t\t\tavail[n++] = GAMECODE_JSHEXEN2;", 1),
-    ("the menu folds with its own pre-#164 rule", "menu",
-     "\t\t\tv = PR_GamecodeWanted (v);\n", "\t\t\tif (v != 0 && v != 2)\n\t\t\t\tv = 1;\n", 1),
+     "\tif (PR_GamecodeVariantAvailable(GAMECODE_JSHEXEN2))\n\t\tavail[n++] = GAMECODE_JSHEXEN2;",
+     "\tavail[n++] = GAMECODE_JSHEXEN2;", 1),
+    ("the rotation starts from the raw value (the inert press)", "menu",
+     "\tv = M_Game_GamecodeShown ();\n", "\tv = PR_GamecodeWanted ((int)Cvar_VariableValue(\"sv_gamecode\"));\n", 1),
+    ("the row shows an unshipped variant as jsHexen2", "menu",
+     "\tif (gc == GAMECODE_JSHEXEN2 && !PR_GamecodeVariantAvailable(gc))\n\t\tgc = GAMECODE_BUNDLE;\n", "", 1),
+    ("the note reads the raw cvar", "menu",
+     "\t\treturn (M_Game_GamecodeShown () == GAMECODE_JSHEXEN2)\n",
+     "\t\treturn ((int)Cvar_VariableValue(\"sv_gamecode\") == 3)\n", 1),
     ("a jsp switch goes unregistered", "pr",
      '\t{"jsp_levelup",\t\t"0", CVAR_ARCHIVE},\n', "", 1),
     ("a jsp switch defaults on", "pr",
