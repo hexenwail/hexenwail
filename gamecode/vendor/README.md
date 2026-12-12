@@ -58,8 +58,11 @@ the new output sha256.
 
 ## Syncing
 
-`REVIEWED` records the last upstream commit that has been triaged. To see
-what is outstanding:
+`REVIEWED` records the last upstream commit that has been triaged. Every
+commit from the root (78436a8, Raven's 1.12a source) up to it has been
+triaged, for both trees: the history before 3f409bc in the
+`gamecode/README` entry headed "jsHexen2-progs 78436a8..3f409bc", the rest
+in the sync entries below it. To see what is outstanding:
 
 ```sh
 git -C gamecode/vendor/jsHexen2-progs fetch

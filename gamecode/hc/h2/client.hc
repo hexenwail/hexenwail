@@ -536,6 +536,12 @@ entity() SelectSpawnPoint =
 	else if (deathmatch)
 	{
 		spot = lastspawn;
+		// [2026-10-28] jsH2+ (jsHexen2-progs e38568d) a map with no info_player_deathmatch never left the loop
+		// below (the runaway counter then killed the server). With at least one spot
+		// it always exits (its spot==lastspawn return), so skip it only when there are
+		// none and fall through to the info_player_start search below. (A wrap counter
+		// here also tripped on maps WITH spots, via the random skip - Papa.)
+		if (find(world, classname, "info_player_deathmatch"))
 		loop /*while (1)*/ {
 			spot = find(spot, classname, "info_player_deathmatch");
 			if (spot != world)
@@ -881,6 +887,15 @@ entity spot;
 	self.hull=HULL_PLAYER;
 	self.view_ofs = '0 0 50';
 	self.proj_ofs='0 0 44';
+	if(self.scale<=0)	// [2026-06-13] jsH2+ ClientReEnter (living-player level re-entry) normalizes the
+		self.scale=1;	// player's size like PutClientInServer (Client.hc:697 self.scale=1) - but it
+				// FORGOT .scale, so a corrupt negative scale from the previous level (SF
+				// uhexen2 bug #42: ~-1.568 after the Death boss) survived the transition and
+				// broke jumping (velocity_z += 270*self.scale pushed the player DOWN). Clamp
+				// matches the engine's own monster idiom (MONSTERS.hc:326). This is the
+				// symptom-robust safety net; the upstream corruptor that writes a negative
+				// player scale is still unidentified (the tornado scale-subtraction was ruled
+				// out - its .owner chain resolves to the tornato entity, not the player).
 
 	spot = SelectSpawnPoint ();
 	setorigin(self, spot.origin + '0 0 1');
