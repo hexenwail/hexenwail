@@ -9,17 +9,17 @@ under `history/` reference them.  They are breadcrumbs into the reasoning behind
 a change, not live tickets -- there is no tracker to look them up in.
 
 If one of these becomes real work, open a GitHub issue for it and delete the line
-here.  An id that is no longer listed here became a GitHub issue: its body ends
-"Tracked in beads as <id>", so search for that,
+here; delete it too once the work is done.  An id that is no longer listed here
+either became a GitHub issue, whose body ends "Tracked in beads as <id>", or was
+finished, which `git log -S'<id>' -- docs/BACKLOG.md` shows.  For the issue,
 `gh issue list --repo hexenwail/hexenwail --state all --search '"Tracked in beads as <id>" in:body'`.
 On 2026-12-11, 91 lines here were already issues (34 open, 57 closed) and were
 removed by matching that line exactly.
 
-## P2 — worth doing (6)
+## P2 — worth doing (5)
 
 - **Mod mist clumping returns at r_alias_blend_depthwrite 1 — needs a fix that is not a global depth-write ban** `uhexen2-t9uv` — uhexen2-gwtq was closed by 096ee3e5d, which banned depth writes for every blended alias branch. uhexen2-g842 reverted that to opt-in (r_alias_blend_depthwrite, default 1 = vanilla) because i…
 - **Hexen II community hub — static site** `uhexen2-96ii` — The Hexen II community has no durable home. The two hubs it has relied on are gone or going:
-- **Autosave trio (sv_autosave, sv_autosave_interval, sv_autoload) — the port is the Hexen II adaptation, not the cvars** `uhexen2-a5nn.31` *(in_progress)* — Item 4 of the uhexen2-a5nn.23 inventory queue, scoped 2026-09-02 against both trees rather than ported, because the interesting half is what does NOT transfer.
 - **Port vkQuake's compute water warp (cs_tex_warp.comp)** `uhexen2-ivqh` — Source: vkQuake Shaders/cs_tex_warp.comp, 40 lines.
 - **Runtime-verify the MIDI callback deferral on Windows (uhexen2-99v0 follow-up)** `uhexen2-rr4z` *(blocked)* — Follow-up to uhexen2-99v0 / uhexen2-q646, fixed in commit c9ecbc982. engine/h2shared/midi_win.c is Windows-only (PLATFORM_SOURCES, WIN32 branch of engine/CMakeLists.txt), so nothing in that…
 - **Reply to Inky with the MapSearch suggestions he asked for** `uhexen2-wknf` — Inky closed the MapSearch naming question on Discord 2026-09-01 with an open invitation: "if Claude or you have ideas/suggestions to make the tool better or widely known, don't hesitate to t…
@@ -33,13 +33,11 @@ removed by matching that line exactly.
 - **Listening test on snd_resample 1, then decide the default flip** `uhexen2-edqp` *(blocked)* — uhexen2-og0w landed a band-limited (Blackman-windowed sinc, 16-tap polyphase) load-time resampler behind cvar snd_resample, defaulting to 0 (legacy nearest-sample).
 - **Confirm Barbican changelevel fix with Mathuzzz on Windows** `uhexen2-i0u7` *(blocked)* — The Barbican changelevel crash fix landed in commit d46d000c5 and is on master. Ask Mathuzzz (Windows tester, Tome of Power Abuser) to re-run the reported transition (Blackmarsh → Barbican v…
 
-## P4 — parked (24)
+## P4 — parked (21)
 
 - **Decide HexenWorld target topology and the fate of the 234 H2W guards in h2shared** `uhexen2-6g8q.1` — Nothing else in uhexen2-6g8q can be sized until this is settled, so it is the epic's first move.
-- **Port HexenWorld to unified Hexenwail modern engine** `uhexen2-6g8q` — HexenWorld is Raven's QuakeWorld-derived multiplayer fork of Hexen II: client-side prediction, a delta-compressed protocol, a master server, and its own gamecode (hwprogs.dat).
 - **macOS support** `uhexen2-aoqd` *(blocked)* — Hexenwail currently has no macOS support of any kind. Scoping done 2026-08-11.
 - **Per-brush-entity liquid properties** `uhexen2-3xjw` *(blocked)* — Mappers want control over liquid properties per brush entity: transparency, shadows, lighting, warp speed, color, movement speed. Requested by Mathuzzz for SoT-style mapping flexibility.
-- **Ship ANGLE so the GLES path runs on macOS over Metal** `uhexen2-6wj4` *(superseded 2026-11-30: macOS renders through SDL_GPU's Metal driver only, `RG_ONLY` in engine/CMakeLists.txt's APPLE arm, #340)* — Depends on CHILD 1. Integrate ANGLE (GLES 3.0 -> Metal) for the darwin build: source or vendor the ANGLE dylibs, wire SDL3 to load them, and bundle them in the app.
 - **Settle HW protocol 24/25/26 against the shared msg_io layer** `uhexen2-6g8q.10` — Settle how the HexenWorld protocol coexists with the Hexen II protocol in the shared message layer.
 - **Fold HexenWorld into the unified menu: server browser, connect dialog, player setup** `uhexen2-6g8q.11` — Give HexenWorld its menu screens inside the modern menu system, rather than restoring HW's parallel one.
 - **HW status bar, player skins, and server-driven client downloads** `uhexen2-6g8q.12` — The HexenWorld client's 2D and asset-acquisition layer: status bar, player skins, and downloading content from the server.
@@ -47,7 +45,6 @@ removed by matching that line exactly.
 - **Headless HexenWorld smoke test: hwsv plus clients, protocol-level, no display** `uhexen2-6g8q.14` — Give HexenWorld the same headless test coverage the single-player engine has, so multiplayer regressions are caught by the build rather than by players.
 - **Resurrect the HexenWorld tree from a14b5eecd^ and gate it behind BUILD_HEXENWORLD** `uhexen2-6g8q.2` — Restore the HexenWorld sources deleted by a14b5eecd and put them behind a CMake option, so the rest of uhexen2-6g8q has something to work on.
 - **HW network transport: netchan, huffman, userinfo and the net_udp.c name collision** `uhexen2-6g8q.3` — HexenWorld runs a QuakeWorld-derived transport that has no counterpart in the modern engine: connectionless out-of-band messages, sequenced reliable and unreliable channels, Huffman payload…
-- **Port hwsv to build and run against modern h2shared** `uhexen2-6g8q.4` — Get the HexenWorld dedicated server building and running against modern h2shared. This lands before the client on purpose: it is the half with a proven precedent, it has no renderer to untan…
 - **Port upstream v0.12 HexenWorld progs CRC detection** `uhexen2-6g8q.5` — Port upstream's HexenWorld v0.12 progs support so a Hexenwail `hwsv` can run the older HexenWorld game bytecode, not only v0.14.
 - **Reconcile HW client-side prediction (pmove) with the 72 Hz sv_physfps tick** `uhexen2-6g8q.6` — The highest-risk issue in uhexen2-6g8q. HexenWorld's client-side prediction assumes the QuakeWorld frame model; Hexenwail's server no longer runs that model.
 - **Route the HW client through h2shared's GL 4.3 pipeline; delete HW's private renderer** `uhexen2-6g8q.7` — The core architectural work of uhexen2-6g8q, and the issue that decides whether the port is worth doing at all.
