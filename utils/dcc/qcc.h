@@ -324,6 +324,7 @@ typedef struct def_s
 	gofs_t	ofs;
 	struct def_s	*scope;	// function the var was defined in, or NULL
 	int	initialized;	// 1 when a declaration included "= immediate"
+	int	alias;		// "alias": shares another def's storage, owns none
 } def_t;
 
 typedef union eval_s
@@ -389,6 +390,7 @@ void	PR_Expect (const char *string);
 
 FUNC_NORETURN
 void	PR_ParseError (const char *error, ...) FUNC_PRINTF(1,2);
+void	PR_ParseWarning (const char *error, ...) FUNC_PRINTF(1,2);
 #ifdef __WATCOMC__
 #pragma aux PR_ParseError aborts;
 #endif
