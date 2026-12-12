@@ -626,6 +626,13 @@ float throwdist;
 
 void medusa_die (void) [++ $death01..$death20]
 {
+	if(self.frame==$death01)
+	{	// [2026-06-12] jsH2+ (HoT/uhexen2): silence any lingering attack/body sample - loop-marked
+		// sounds otherwise play on the corpse forever (her voice channel carries the death cry).
+		// Hexenwail: the base game has no stopSound builtin; misc/null.wav is its way to stop one.
+		sound (self, CHAN_WEAPON, "misc/null.wav", 1, ATTN_NONE);
+		sound (self, CHAN_BODY, "misc/null.wav", 1, ATTN_NONE);
+	}
 	medusa_check_use_model("models/medusa2.mdl");
 	if(self.decap)
 		medusa_decap_init();
