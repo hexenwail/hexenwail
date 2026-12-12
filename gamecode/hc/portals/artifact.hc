@@ -409,10 +409,26 @@ void art_torch()
 }
 
 
+// [2026-12-12] A save from before EF_TORCHLIGHT moved to its own bit (it was 6, which set
+// EF_BRIGHTLIGHT) can load with the torch's BRIGHT on and no EF_TORCHLIGHT, so the guards
+// below would never clear it and the player kept a white light until death or a new map.
+// When the torch steps down without owning BRIGHT, drop a BRIGHT no one else holds: the
+// Sunstaff sets it again on its next firing frame, so only an invincible Paladin's glow,
+// set once, must be left alone.  (Found by the audit of #734.)
+void TorchDropLegacyBlaze()
+{
+	if((self.effects & EF_TORCHLIGHT) || !(self.effects & EF_BRIGHTLIGHT))
+		return;
+	if(self.playerclass==CLASS_PALADIN && (self.artifact_active & ART_INVINCIBILITY))
+		return;
+	self.effects(-)EF_BRIGHTLIGHT;
+}
+
 void KillTorch()
 {
 	if(!self.artifact_active&ART_INVISIBILITY)
 		self.effects(-)EF_DIMLIGHT;   // Turn off lights
+	TorchDropLegacyBlaze();	// [2026-12-12] old saves: see TorchDropLegacyBlaze
 	if(self.effects&EF_TORCHLIGHT)	// [2026-06-12] jsH2+ douse can arrive mid-full-burn (skipping DimTorch):
 		self.effects(-)EF_BRIGHTLIGHT;	// drop the blaze marker only when the torch owns it (not Sunstaff's)
 	self.effects(-)EF_TORCHLIGHT;	// [2026-06-12] jsH2+ complete extinguish regardless of entry path
@@ -442,6 +458,7 @@ void DimTorch()
 {
 	sound (self, CHAN_BODY, "raven/kiltorch.wav", 1, ATTN_IDLE);
 
+	TorchDropLegacyBlaze();	// [2026-12-12] old saves: see TorchDropLegacyBlaze
 	if(self.effects&EF_TORCHLIGHT)	// [2026-11-11] jsH2+ only a blazing torch owns BRIGHT (jsp_torchblaze off: never)
 		self.effects(-)EF_BRIGHTLIGHT;	// [2026-06-12] jsH2+ drop the full-blaze marker: the guttering
 									// phase renders at vanilla torch size, so the sound cue finally
