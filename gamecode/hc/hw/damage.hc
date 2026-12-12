@@ -647,8 +647,8 @@ float armor_calc(entity targ,float damage)
 	// every class but the Paladin read a mix of other classes' values (totals
 	// in gamecode/README).  perpiece doubles as the class's table offset here
 	// (one global fewer); the damage split below sets it afresh.
-	// This table has no Demoness block, so she reads the Assassin's, as
-	// portals' table and the status bar give her.  Any other class outside
+	// This table has no Demoness block, so she reads the Assassin's: portals'
+	// table gives her exactly the Assassin's values.  Any other class outside
 	// 1-4 reads the Paladin's: an array index out of range is a progs error.
 	perpiece = (targ.playerclass - 1) * 4;
 	if (targ.playerclass == CLASS_SUCCUBUS)

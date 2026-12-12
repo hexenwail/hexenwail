@@ -558,9 +558,9 @@ float armor_calc(entity targ,float damage)
 	// in gamecode/README).  perpiece doubles as the class's table offset here
 	// (one global fewer); the damage split below sets it afresh.
 	// The fifth block is the Dwarf's (class 6), not class 5's, and there is
-	// no Demoness block, so she reads the Assassin's, as portals' table and
-	// the status bar give her.  Any other class outside 1-4 reads the
-	// Paladin's: an array index out of range is a progs error.
+	// no Demoness block, so she reads the Assassin's: portals' table gives
+	// her exactly the Assassin's values.  Any other class outside 1-4 reads
+	// the Paladin's: an array index out of range is a progs error.
 	perpiece = (targ.playerclass - 1) * 4;
 	if (targ.playerclass == CLASS_DWARF)
 		perpiece = 16;

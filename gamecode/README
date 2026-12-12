@@ -81,8 +81,9 @@ Hexenwail fork (diverges from 1.29c):
   are not one block per class number: hw has four blocks and no
   Demoness block, siege has a fifth block for the Dwarf (class 6) and
   none for the Demoness (class 5).  The Demoness reads the Assassin's
-  block in both, as portals' table and the status bar give her, the
-  siege Dwarf reads the fifth block, and any other class reads the
+  block in both, since portals' table gives her exactly the Assassin's
+  values (the status bar's AC tables only show that Raven ranked her with
+  the Assassin), the siege Dwarf reads the fifth block, and any other class reads the
   Paladin's (an out-of-range array index is a progs error).  Damage
   the armor takes with all four pieces, before -> after: Paladin and
   Demoness 55% -> 55%, Crusader 65% -> 55%, Necromancer 60% -> 55%,
