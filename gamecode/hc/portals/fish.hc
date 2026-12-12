@@ -39,20 +39,39 @@ void fish_move(void);
 float fish_friends(void)
 {
 	entity item,test;
-	float bad;
+	float bad, steps;
 
 	item = findradius(self.origin, 100);
 	while (item)
 	{
 		if (item.classname == "monster_fish" && item != self)
 		{
+			// Hexenwail (#762): the walk looks for self up item's chain of
+			// leaders, so it follows only live fish.  Any other entity's
+			// goalentity is its own business (two monsters fighting each
+			// other point at each other), and following it could loop until
+			// the runaway limit, a Host_Error.  The chain ends at the first
+			// entity that is not a fish with a model, the leader test from
+			// fish_follow.  The step cap is a second guard against a cycle of
+			// fish, which a reused slot could make: a chain of 64 fish is
+			// refused as if it led to self.  Real schools are a few fish.
 			test = item.goalentity;
 			bad = FALSE;
+			steps = 0;
 			while(test != world && bad != TRUE)
 			{
-				if (test == self) bad = TRUE;
-
-				test = test.goalentity;
+				if (test == self)
+					bad = TRUE;
+				else if (test.classname != "monster_fish" || !test.modelindex)
+					test = world;
+				else
+				{
+					steps += 1;
+					if (steps >= 64)
+						bad = TRUE;
+					else
+						test = test.goalentity;
+				}
 			}
 			if (!bad)
 			{
@@ -87,7 +106,7 @@ void fish_follow(void)
 		return;
 
 	// Hexenwail (#759): every write below goes through goalentity, and a
-	// freed leader's slot can be reused by any entity after 2 s.
+	// freed leader's slot can be reused by any entity half a second later.
 	// fish_leader_count shares its .union slot with the player's
 	// camera_time (entity.hc), so the leader, and the leader's leader
 	// before we follow it, must still be fish before anything is written

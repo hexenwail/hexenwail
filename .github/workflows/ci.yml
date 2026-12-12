@@ -639,8 +639,11 @@ jobs:
           python3 tools/hcc_liveoracle.py "${dats[@]}"
 
       # A school fish writes fish_leader_count only through leaders that are
-      # still fish; the counter shares the player's camera_time slot (#759).
-      # Runs the compiled fish_follow, and pins mezzo_reflect_trig_touch's
+      # still fish; the counter shares the player's camera_time slot (#759,
+      # #761).  fish_friends walks a chain of leaders only while they are
+      # live fish, so two monsters fighting each other cannot loop it to the
+      # runaway limit (#762).  Runs the compiled fish_follow and fish_friends
+      # in every image, and pins mezzo_reflect_trig_touch's
       # "!x.flags2&FL_ALIVE" to hcc's "!(x & F)" reading.
       - name: fish_follow writes only through live fish
         run: |
@@ -648,7 +651,8 @@ jobs:
           gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
           python3 tools/test_fish_follow_leader.py \
-            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat" \
+            "$out/hw/hwprogs.dat" "$out/siege/hwprogs.dat"
 
       # hcc puts most temporaries in a pool of globals every function
       # shares (#741), which renumbers the globals of every image.  Each

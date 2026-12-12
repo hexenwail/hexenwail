@@ -70,6 +70,33 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #761, #762]:
+- fish.hc (hw, siege): BUG FIX.  #759's fish_follow fix, ported.  These
+  trees had Raven's fish_follow, which wrote fish_leader_count through
+  its leader and its leader's leader with no test at all, so a reused
+  slot's camera_time (a player's) took the "-= 1" and "+= 1".  Now the
+  same leader test runs first, the bored branch and the hop write only
+  through live fish, and a leader that fails the test is dropped
+  without a write, back to the move stage.  That last part is new to
+  these trees (h2 and portals had it from #731): before, a fish kept
+  following whatever took its leader's slot until it got bored.
+- fish.hc (all four): BUG FIX.  fish_friends, which picks a leader whose
+  chain of leaders does not lead back to the fish, walked that chain
+  through any entity's goalentity.  Two monsters fighting each other
+  point at each other, and the walk looped on them until the runaway
+  limit, a Host_Error.  The walk now stops at the first entity that is
+  not a live fish (the fish_follow test), and a chain of 64 or more
+  fish (only a cycle gets there) is refused.  Schools of live fish are
+  walked as before.
+- Correction to the #759 entry below: a freed slot is reused half a
+  second after it is freed (ED_Alloc), not 2 s; the fish.hc comments
+  now say so.
+- Field sets and savegame globals unchanged.  Globals: h2 progs.dat
+  12075 -> 12076, progs2.dat 11691 -> 11692, portals 15112 -> 15113,
+  hw 12899 -> 12902, siege 11283 -> 11286.
+  tools/test_fish_follow_leader.py runs on all five images and covers
+  fish_friends.  ident.hc stays 20261212.
+
 2026-12-12 [GitHub #759]:
 - fish.hc (h2, portals): BUG FIX.  fish_follow wrote fish_leader_count
   through its leader, and took its leader's leader, before testing that

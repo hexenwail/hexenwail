@@ -217,6 +217,9 @@ class VM:
                            "DIVSTOREP_F": old / f(a)}[n])
                 self.ents[key] = struct.unpack("<i", struct.pack("<f", new))[0]
                 setf(c, new)
+            # f op= f on a global: b is the target, no result.
+            elif n in ("ADDSTORE_F", "SUBSTORE_F"):
+                setf(b, f32(f(b) + f(a) if n == "ADDSTORE_F" else f(b) - f(a)))
             elif n in ("EQ_E", "NE_E"):
                 setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_E")))
             elif n == "ADD_F":
