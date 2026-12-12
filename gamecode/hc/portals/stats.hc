@@ -345,8 +345,9 @@ void PlayerAdvanceLevel(float NewLevel)
 	Diff = self.level - OldLevel;
 
 	// [2026-11-16] jsH2+ [JSH2 REDESIGN] jsp_levelup: LevelUpText replaces Raven's prints below. It is
-	// built from jsHexen2 client commands, so it needs protocol 2026, where every client is jsHexen2 (the
-	// cvar, while the engine fixes the protocol when a map starts: change sv_protocol before the map).
+	// built from jsHexen2 client commands (centerprint, logprint), so it needs protocol 2026, where every
+	// client is jsHexen2.  Hexenwail's clients have both commands, so its cvar builtin always answers
+	// sv_protocol with 2026 to game code (#748, #752); the wire protocol setting is not consulted.
 	msg = cvar ("jsp_levelup");
 	if ((cvar ("sv_protocol") != 2026) || !(self.flags & FL_CLIENT) ||
 		(self.playerclass < CLASS_PALADIN) || (self.playerclass > CLASS_SUCCUBUS))
