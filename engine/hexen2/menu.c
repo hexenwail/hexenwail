@@ -5141,6 +5141,90 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Gamecode from :",	/* GAME_GAMECODE */
 };
 
+/*
+===============
+M_Game_GamecodeShown
+
+sv_gamecode folded onto what this install can actually reach: the state the
+Gamecode row names, the one its note describes and the one its rotation
+starts from.  One function for all three, so a press can never move to the
+state the row already shows.
+
+A config carrying state 1 from a bundled build, read on a build that ships
+no bundle, would otherwise read "Bundled" for a load that cannot happen:
+PR_BundledProgsPath gates on the same three conditions PR_GamecodeAvailable
+tests, so with it false the install's own file is what loads.  Rotating the
+row is not what makes this true, so the fold cannot live in the rotation --
+the row has to read correctly before it is ever touched.  Likewise a variant
+this build did not ship loads state 1's file, so it reads as that.
+===============
+*/
+static int M_Game_GamecodeShown (void)
+{
+	int	gc = PR_GamecodeWanted ((int)Cvar_VariableValue("sv_gamecode"));
+
+	if (gc == GAMECODE_JSHEXEN2 && !PR_GamecodeVariantAvailable(gc))
+		gc = GAMECODE_BUNDLE;
+	if (gc != GAMECODE_INSTALL && gc != GAMECODE_PAKONLY && !PR_GamecodeAvailable())
+		gc = GAMECODE_INSTALL;
+	if (gc == GAMECODE_PAKONLY && !PR_GamecodePakOnlyAvailable())
+		gc = GAMECODE_INSTALL;
+	return gc;
+}
+
+/*
+===============
+M_Game_RotateGamecode
+
+A rotation, not a flip, and how far it rotates depends on the install: state
+2 (the pak copy specifically) is only a distinct outcome where a loose file
+is hiding that copy.  Everywhere else it resolves the identical file state 0
+does, and stepping through a setting that changes nothing is the inert
+control M_Game_IsSkip hides the whole row to avoid.  uhexen2-nt96.
+===============
+*/
+static void M_Game_RotateGamecode (int dir)
+{
+	int	avail[4];
+	int	n = 0, cur = 0, i;
+	int	v;
+
+	/* Build the reachable states rather than assuming a count.  State 1 and
+	 * state 2 are independently available -- a bundle-less install can offer
+	 * 0 and 2, which the old fixed "2 states, and a 3rd if pak-only" shape
+	 * could not express and would have rotated into the unreachable state 1. */
+	avail[n++] = GAMECODE_INSTALL;		/* the install's own file */
+	if (PR_GamecodeAvailable())
+		avail[n++] = GAMECODE_BUNDLE;	/* the bundle beside the engine */
+	if (PR_GamecodePakOnlyAvailable())
+		avail[n++] = GAMECODE_PAKONLY;	/* the pak copy specifically */
+	/* A variant only where this build shipped it: a rotation step that names
+	 * a variant that is not there would load state 1's file under another
+	 * name.  GitHub #164. */
+	if (PR_GamecodeVariantAvailable(GAMECODE_JSHEXEN2))
+		avail[n++] = GAMECODE_JSHEXEN2;	/* jsHexen2-progs */
+
+	/* Start from the state the row shows, folded exactly as it is drawn:
+	 * CVAR_ARCHIVE means the config may come from an install with different
+	 * answers above, or from a build with other states, and starting from
+	 * anything else spends the first press moving to the state already on
+	 * screen.  Every folded state is in avail[], so cur always lands. */
+	v = M_Game_GamecodeShown ();
+	for (i = 0; i < n; i++)
+	{
+		if (avail[i] == v)
+		{
+			cur = i;
+			break;
+		}
+	}
+
+	cur = (cur + dir) % n;
+	if (cur < 0)
+		cur += n;
+	Cvar_SetValue ("sv_gamecode", avail[cur]);
+}
+
 static qboolean M_Game_IsSkip (int i)
 {
 	if (i < 0 || i >= GAME_ITEMS) return true;
@@ -5296,55 +5380,8 @@ static void M_Game_AdjustSliders (int dir)
 
 	case GAME_GAMECODE:
 		/* Takes effect on the next new game, never mid-campaign -- see
-		 * PR_LatchGamecode.  uhexen2-vbnx.
-		 *
-		 * A rotation, not a flip, and how far it rotates depends on the
-		 * install: state 2 (the pak copy specifically) is only a distinct
-		 * outcome where a loose file is hiding that copy.  Everywhere else
-		 * it resolves the identical file state 0 does, and stepping through
-		 * a setting that changes nothing is the inert control M_Game_IsSkip
-		 * hides the whole row to avoid.  uhexen2-nt96. */
-		{
-			int	avail[3];
-			int	n = 0, cur = 0, i;
-			int	v = (int)Cvar_VariableValue("sv_gamecode");
-
-			/* Build the reachable states rather than assuming a count.  State
-			 * 1 and state 2 are independently available -- a bundle-less
-			 * install can offer 0 and 2, which the old fixed "2 states, and a
-			 * 3rd if pak-only" shape could not express and would have rotated
-			 * into the unreachable state 1. */
-			avail[n++] = 0;				/* the install's own file */
-			if (PR_GamecodeAvailable())
-				avail[n++] = 1;			/* the bundle beside the engine */
-			if (PR_GamecodePakOnlyAvailable())
-				avail[n++] = 2;			/* the pak copy specifically */
-
-			/* Mirror PR_GamecodeWanted before looking v up: any nonzero
-			 * value that is not state 2 means state 1, which is what every
-			 * nonzero value meant while this was a boolean.  Without this a
-			 * config carrying such a value would sit at cur 0 and spend its
-			 * first press moving to a state the row already names. */
-			if (v != 0 && v != 2)
-				v = 1;
-
-			/* CVAR_ARCHIVE: the config may have come from an install with
-			 * different answers above, or from a build that predates a state.
-			 * Anything unreachable folds onto 0 so the row cannot get stuck. */
-			for (i = 0; i < n; i++)
-			{
-				if (avail[i] == v)
-				{
-					cur = i;
-					break;
-				}
-			}
-
-			cur = (cur + dir) % n;
-			if (cur < 0)
-				cur += n;
-			Cvar_SetValue ("sv_gamecode", avail[cur]);
-		}
+		 * PR_LatchGamecode.  uhexen2-vbnx. */
+		M_Game_RotateGamecode (dir);
 		break;
 	}
 }
@@ -5352,12 +5389,23 @@ static void M_Game_AdjustSliders (int dir)
 /* See M_DrawRowNote.  The row below the last one holds the "Gamecode loaded"
  * status, so this menu's note sits one row lower and the search prompt one
  * below that. */
+/* jsHexen2-progs ships for portals/ only; everywhere else the bundled Updated
+ * copy runs (PR_BundledProgsPath).  tools/test_gamecode_variant.py holds it
+ * to M_ROWNOTE_MAX, which test_menu_row_notes.py cannot see through the
+ * conditional. */
+#define	M_GAMECODE_JSHEXEN2_NOTE	"Plays with -portals; else Bundled"
+
 static const char *M_Game_Note (int row)
 {
 	switch (row)
 	{
 	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
 	case GAME_MUZZLE_HW:	return "Own HW shots: looks only, hits vanilla";	/* cl_muzzle_hw */
+	case GAME_GAMECODE:
+		/* Only while the row reads jsHexen2: the row cannot say which
+		 * gamedirs a variant covers (GitHub #163), so this does. */
+		return (M_Game_GamecodeShown () == GAMECODE_JSHEXEN2)
+			? M_GAMECODE_JSHEXEN2_NOTE : NULL;
 	default:		return NULL;
 	}
 }
@@ -5520,26 +5568,16 @@ static void M_Game_Draw (void)
 	 * put there by the pre-bundle install instructions, and loaded by
 	 * "Classic".  A source is something this row can state truthfully every
 	 * time.  The value column starts at x=220 on a 320-unit canvas, so 12
-	 * characters; the longest of these is 7.  uhexen2-nt96. */
+	 * characters; the longest of these, "jsHexen2" (state 3, GitHub #164), is 8.
+	 * uhexen2-nt96. */
 	if (!M_Game_IsSkip(GAME_GAMECODE))
 	{
-		int		gc = (int)Cvar_VariableValue("sv_gamecode");
+		int		gc = M_Game_GamecodeShown ();
 		const char	*src;
 
-		/* Fold the archived value onto what this install can actually reach
-		 * before naming it.  A config carrying state 1 from a bundled build,
-		 * read on a build that ships no bundle, would otherwise read
-		 * "Bundled" for a load that cannot happen: PR_BundledProgsPath gates
-		 * on the same three conditions PR_GamecodeAvailable tests, so with it
-		 * false the install's own file is what loads.  Rotating the row is
-		 * not what makes this true, so the fold cannot live in the rotation
-		 * -- the row has to read correctly before it is ever touched. */
-		if (gc != 0 && gc != 2 && !PR_GamecodeAvailable())
-			gc = 0;
-		if (gc == 2 && !PR_GamecodePakOnlyAvailable())
-			gc = 0;
-
-		if (gc == 2)
+		if (gc == GAMECODE_JSHEXEN2)
+			src = "jsHexen2";	/* plays from portals only; see M_Game_Note */
+		else if (gc == 2)
 			src = "Pak";
 		else if (gc != 0)
 			src = "Bundled";

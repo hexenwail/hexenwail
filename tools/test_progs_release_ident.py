@@ -17,6 +17,8 @@ checks:
   - the hexenwail tiers on a non-Raven image: a "_YYYYMMDD" marker gives
     "hexenwail-YYYY-MM-DD", a malformed or bare marker "hexenwail (undated)",
     and BadBackpackDump alone "hexenwail (undated)";
+  - jsHexen2-progs (sv_gamecode 3, GitHub #731): its identity string alone
+    gives "jsHexen2+ <version>", and either of ours outranks it;
   - a Raven image still reads as Raven with a marker present (the table is
     asked first).
 
@@ -49,16 +51,21 @@ MODS = {
     "GameOfTomes": (41534, 38488),
 }
 
-# (marker tail or None, BadBackpackDump present, expected) for a non-Raven image.
+# (marker tail or None, BadBackpackDump present, jsHexen2 version or None,
+# expected) for a non-Raven image.
 TIERS = [
-    (None, False, "Third-party"),
-    ("_20260815", False, "hexenwail-2026-08-15"),
-    ("_2026081", False, "hexenwail (undated)"),
-    ("_202608150", False, "hexenwail (undated)"),
-    ("_20260815x", False, "hexenwail (undated)"),
-    ("_2026O815", False, "hexenwail (undated)"),
-    ("", False, "hexenwail (undated)"),
-    (None, True, "hexenwail (undated)"),
+    (None, False, None, "Third-party"),
+    ("_20260815", False, None, "hexenwail-2026-08-15"),
+    ("_2026081", False, None, "hexenwail (undated)"),
+    ("_202608150", False, None, "hexenwail (undated)"),
+    ("_20260815x", False, None, "hexenwail (undated)"),
+    ("_2026O815", False, None, "hexenwail (undated)"),
+    ("", False, None, "hexenwail (undated)"),
+    (None, True, None, "hexenwail (undated)"),
+    (None, False, "1.0.0", "jsHexen2+ 1.0.0"),
+    (None, False, "?", "jsHexen2+ ?"),
+    ("_20260815", False, "1.0.0", "hexenwail-2026-08-15"),
+    (None, True, "1.0.0", "hexenwail (undated)"),
 ]
 
 
@@ -116,7 +123,7 @@ def main():
     gens = sorted({int(v) for v in defines.values()})
     defs = "".join("#define %s %s\n" % (k, v) for k, v in defines.items())
     rows = ",\n".join("{%d, %d, %s}" % (f, g, cstr(r)) for (f, g), (r, _) in known.items())
-    tiers = ",\n".join("{%s, %d, %s}" % (cstr(s), int(b), cstr(e)) for s, b, e in TIERS)
+    tiers = ",\n".join("{%s, %d, %s, %s}" % (cstr(s), int(b), cstr(j), cstr(e)) for s, b, j, e in TIERS)
     prog = r'''
 #include <stdio.h>
 #include <string.h>
@@ -127,8 +134,10 @@ static unsigned short pr_crc;
 static struct { int crc; } progs_s, *progs = &progs_s;
 static const char *stub_stamp;
 static int stub_backpack;
+static const char *stub_js;
 static dfunction_t stub_fn;
 static const char *PR_GamecodeStamp (void) { return stub_stamp; }
+static const char *PR_JsHexen2Version (void) { return stub_js; }
 static dfunction_t *ED_FindFunctioni (const char *name)
 {
 	return (stub_backpack && !strcmp (name, "BadBackpackDump")) ? &stub_fn : NULL;
@@ -138,16 +147,17 @@ static dfunction_t *ED_FindFunctioni (const char *name)
 static const struct { int f, g; const char *want; } known[] = {
 %s
 };
-static const struct { const char *stamp; int backpack; const char *want; } tiers[] = {
+static const struct { const char *stamp; int backpack; const char *js; const char *want; } tiers[] = {
 %s
 };
 static const int gens[] = { %s };
-static const char *classify (int f, int g, const char *stamp, int backpack)
+static const char *classify (int f, int g, const char *stamp, int backpack, const char *js)
 {
 	pr_crc = (unsigned short)f;
 	progs->crc = g;
 	stub_stamp = stamp;
 	stub_backpack = backpack;
+	stub_js = js;
 	return PR_ClassifyGamecode ();
 }
 static const char *want_for (int f, int g)
@@ -167,7 +177,7 @@ int main (void)
 		for (f = 0; f < 65536; f++)
 		{
 			const char *want = want_for (f, gens[i]);
-			const char *got = classify (f, gens[i], NULL, 0);
+			const char *got = classify (f, gens[i], NULL, 0, NULL);
 			probes++;
 			if (strcmp (got, want ? want : "Third-party"))
 			{
@@ -179,19 +189,20 @@ int main (void)
 	for (i = 0; i < sizeof(tiers) / sizeof(tiers[0]); i++)
 	{
 		/* 12345 under 38488 is not a Raven row (the sweep proves it) */
-		const char *got = classify (12345, 38488, tiers[i].stamp, tiers[i].backpack);
+		const char *got = classify (12345, 38488, tiers[i].stamp, tiers[i].backpack, tiers[i].js);
 		probes++;
 		if (strcmp (got, tiers[i].want))
 		{
-			printf ("tier stamp=%%s backpack=%%d -> %%s, want %%s\n",
+			printf ("tier stamp=%%s backpack=%%d js=%%s -> %%s, want %%s\n",
 				tiers[i].stamp ? tiers[i].stamp : "(none)",
-				tiers[i].backpack, got, tiers[i].want);
+				tiers[i].backpack, tiers[i].js ? tiers[i].js : "(none)",
+				got, tiers[i].want);
 			bad++;
 		}
 	}
 	for (i = 0; i < sizeof(known) / sizeof(known[0]); i++)
 	{
-		const char *got = classify (known[i].f, known[i].g, "_20260815", 1);
+		const char *got = classify (known[i].f, known[i].g, "_20260815", 1, "1.0.0");
 		probes++;
 		if (strcmp (got, known[i].want))
 		{

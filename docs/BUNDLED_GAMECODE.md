@@ -379,7 +379,8 @@ Where to read the code this section argues for:
 | resolving `<exedir>` | `sys_exedir.c :: Sys_GetExeDir()` |
 | the opt-out | `-vanillaprogs`, checked in `PR_BundledProgsPath()` |
 | the startup provenance line | the `Gamecode:` print, `uhexen2-zixe` / `f619026e1` |
-| the player-facing source choice | `sv_gamecode`, three states — `pr_edict.c :: PR_GamecodeState()` |
+| the player-facing source choice | `sv_gamecode`, four states — `pr_edict.c :: PR_GamecodeState()` |
+| the vendored variant (state 3) | `pr_edict.c :: PR_BundledProgsPath()`'s variant step, `PR_GamecodeVariantAvailable()` |
 | the paks-only third state | `pr_edict.c :: PR_GamecodeIsPakOnly()`, via `FS_LoadHunkFileFromPak()` |
 | whether that state is worth offering | `pr_edict.c :: PR_GamecodePakOnlyAvailable()` |
 
@@ -643,6 +644,69 @@ operation and the player needs to know which file. It rides inside the
 provenance line's existing repeat guard, so it is once per session rather than
 once per map spawn.
 
+### A fourth state: a vendored variant (GitHub #731, #164, #163, #162)
+
+| `sv_gamecode` | Menu reads | Loads |
+| --- | --- | --- |
+| `3` | `jsHexen2` | `<bundle>/variants/jshexen2/<gamedir>/<progname>` if the bundle ships it, else state `1`'s `<bundle>/<gamedir>/<progname>` |
+| anything else | as `1` | as `1` |
+
+[jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs), unmodified, built
+with its own compiler (`flake.nix :: gamecode-jshexen2`, `jshexen2-hcc`). Unlike
+`0`–`2` this one names an author, because choosing whose code runs is the
+point of it.
+
+- **The clamp.** `PR_GamecodeWanted()` keeps `0`–`3` and reads any other value
+  as `1`. A config written by a later build with more states then selects our
+  own gamecode, not a variant that is not here. The menu folds an archived
+  value through the same function.
+- **The variant adds a path, not a gate.** `PR_BundledProgsPath()` decides
+  whether the bundle substitutes exactly as before: `-vanillaprogs`,
+  registered install, both ANDed conditions and the user-directory
+  stand-down all come first. Only then does state `3` choose which bundled
+  file. The `user directory > bundle > install directory` order is unchanged.
+- **Coverage, #163.** jsHexen2-progs is one `portals/` tree whose `progs.dat`
+  plays both campaigns and needs `pak3.pak`. With `-portals` the vanilla
+  campaign runs in the `portals` gamedir too: `portals/progs.dat` outranks
+  `data1`, and `data1`'s `maplist.txt` is ignored because it comes from a
+  lower gamedir, so every map gets `progs.dat` from `portals`. So `-portals`
+  plays both campaigns on the variant. Without `-portals`, or when the mission
+  pack is missing (FS_Init then unwinds to `data1`), the gamedir is `data1`.
+  There the variant ships nothing, and the loader takes state `1`'s file and
+  says so once:
+
+  ```
+  Gamecode jsHexen2 ships no progs.dat for data1: running the bundled Updated copy.
+  jsHexen2 plays both campaigns from Portal of Praevus' gamedir:
+  launch with -portals (needs portals/pak3.pak) to run it.
+  ```
+
+  The fallback goes to Updated rather than to Classic: a player who chose a
+  bug-fix tree asked for fixes over retail behaviour. The menu row stays
+  static, per `PR_GamecodeAvailable()`'s refusal to flicker with the gamedir.
+  Its scope is stated in the row note shown while it reads `jsHexen2`, in the
+  line above, and in the `Gamecode:` line, which names
+  `variants/jshexen2/portals/progs.dat` and ends `-- jsHexen2+ 1.0.0`
+  (`PR_JsHexen2Version()` reads the identity string upstream asks every build
+  to keep).
+- **A damaged image falls back to ours, too.** If the variant's file cannot be
+  opened or fails `PR_CheckProgsExtents()`, `PR_LoadProgs()` says
+  `Ignoring bundled <path>: <reason>` and loads state `1`'s flat file. Only
+  if that fails as well does the install's own file load.
+- **Offered only where shipped.** The rotation includes `3` only when
+  `PR_GamecodeVariantAvailable()` finds `variants/jshexen2/` in the bundle. A
+  build without it reads an archived `3` as `Bundled`, which is what loads,
+  and the console says `Gamecode jsHexen2 is not included in this build`
+  instead of pointing at `-portals`. The row, its note and its rotation all
+  read one folded value (`menu.c :: M_Game_GamecodeShown()`), so the first
+  press never lands on the state already shown.
+- **Savegames.** The variant's field set equals our portals golden (511
+  fields), and its build checks that, so crossing between `1` and `3` keeps
+  entity state. The latch still keeps a campaign on the variant it began with.
+- **The audit (#162)** is recorded in `gamecode/README` under "The jsHexen2
+  variant": the image is byte-identical to upstream's own compiler output,
+  and the build pins its sha256.
+
 ## Bundle location
 
 Follow `soundfont.c :: SF_FindSoundFont()`'s layering, in
@@ -660,6 +724,18 @@ order:
    data somewhere neither of the above finds.
 
 All three resolve through `Sys_GetExeDir()` (F5), never through `basedir`.
+
+**Variants live in a sibling namespace under the same root**, so state `1`'s
+flat paths and every existing packager instruction stay valid:
+
+    <bundle>/data1/progs.dat                       state 1
+    <bundle>/data1/progs2.dat                      state 1
+    <bundle>/portals/progs.dat                     state 1
+    <bundle>/variants/jshexen2/portals/progs.dat   state 3
+
+Packagers using layer 3 add `variants/jshexen2/` from
+`packages.gamecode-jshexen2` beside the flat tree. Leaving it out is safe: the
+menu does not offer the state, and an archived `3` loads state `1`'s file.
 
 ## Packaging consequences
 
