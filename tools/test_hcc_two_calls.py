@@ -39,10 +39,18 @@ The interpreter writes vector results word by word in the engine's order,
 so a result placed over an operand it still reads goes wrong here as it
 would in the engine.
 
+Four older miscompiles (#742) have cases here too: a global string
+initialised in its declaration, the "= #1" builtin form, dhcc's "alias",
+and a parameter or local named like a same-typed global.  That last is
+still the global, as Raven's compiler had it and hw and siege's
+poly_HitEffect needs, so the compiler must warn: a case can require a
+warning naming a definition ("warns NAME").
+
 Usage:
   test_hcc_two_calls.py COMPILER [--dhcc]
 
---dhcc skips the cases that use syntax only hcc has.
+--dhcc skips the cases that use syntax only hcc has, and runs those
+marked dhcc-only.
 """
 
 from pathlib import Path
@@ -64,7 +72,9 @@ OFS_PARM0 = 4
 RANDOM = 0.25
 CASE_RE = re.compile(r"^// case (\w+): expect (?:(error)|bytes ([0-9a-f]+)|"
                      r"(think (-?[\d.]+) )?(-?[\d.]+))"
-                     r"(?: fields (\d+))?( hcc-only)?\s*$")
+                     r"(?: fields (\d+))?(?: warns (\w+))?"
+                     r"(?: with (-[\w,-]+))?"
+                     r"(?: (hcc-only|dhcc-only))?\s*$")
 # An entity field pointer (OP_ADDRESS) as the interpreter encodes it.
 PTR_SHIFT = 16
 
@@ -176,6 +186,14 @@ class VM:
                 for i in range(3):
                     self.g[c + i] = self.ents.get(
                         self.ent(self.g[a], self.g[b] + i), 0)
+            # hcc's array read; the word before the array is its last
+            # index, as pr_exec.c checks it.
+            elif n in ("FETCH_GBL_F", "FETCH_GBL_S", "FETCH_GBL_E",
+                       "FETCH_GBL_FNC"):
+                i = int(f(b))
+                if not 0 <= i <= self.g[a - 1]:
+                    raise VMError("array index %d out of bounds" % i)
+                self.g[c] = self.g[a + i]
             elif n == "ADDRESS":
                 self.ent(self.g[a], self.g[b])
                 self.g[c] = (self.g[a] << PTR_SHIFT) | self.g[b]
@@ -281,7 +299,9 @@ def parse_cases():
                    "think": float(m.group(5)) if m.group(4) else None,
                    "expect": float(m.group(6)) if m.group(6) else None,
                    "fields": int(m.group(7)) if m.group(7) else None,
-                   "hcc_only": bool(m.group(8)), "src": []}
+                   "warns": m.group(8),
+                   "flags": m.group(9).split(",") if m.group(9) else [],
+                   "only": m.group(10), "src": []}
             cases.append(cur)
         elif line.startswith("// case "):
             sys.exit("FAIL: malformed case header: %s" % line.strip())
@@ -321,7 +341,7 @@ def run_one(compiler, prelude, case, work, tag, flags):
     (src / "progs.src").write_text("../%s.dat\n\ncase.hc\n" % name)
     (src / "case.hc").write_text(prelude + "".join(case["src"]))
     out = Path(work) / ("%s.dat" % name)
-    r = subprocess.run([compiler, "-src", str(src)] + flags,
+    r = subprocess.run([compiler, "-src", str(src)] + case["flags"] + flags,
                        capture_output=True, text=True)
     if case["error"]:
         if r.returncode != 0 and not out.exists():
@@ -331,6 +351,9 @@ def run_one(compiler, prelude, case, work, tag, flags):
         log = (r.stdout + r.stderr).strip().splitlines()
         errors = [l for l in log if re.search(r"\(\d+\) :", l)] or log[-3:]
         return "does not compile: " + " | ".join(errors)[:200]
+    if case["warns"] and not re.search(r": warning : .*'%s'" % case["warns"],
+                                       r.stdout + r.stderr):
+        return "no warning naming '%s'" % case["warns"]
     progs = Progs(str(out))
     if case["fields"] is not None and progs.entityfields != case["fields"]:
         names = sorted(progs.string(s) for _, _, s in progs.fielddefs)
@@ -406,6 +429,57 @@ def check_progdefs(compiler, work):
     return None
 
 
+PR_EXEC = ROOT / "engine/h2shared/pr_exec.c"
+
+
+def check_storep_model():
+    """hcc_share_check.py and hcc_liveoracle.py take each statement's
+    writes from hcc_liveoracle.rw().  For the *STOREP_V opcodes those must
+    be the words of c that pr_exec.c writes: MULSTOREP_V writes c[0] three
+    times and leaves c[1] and c[2] alone."""
+    from hcc_liveoracle import rw
+    src = PR_EXEC.read_text()
+    for name in ("MULSTOREP_V", "ADDSTOREP_V", "SUBSTOREP_V"):
+        m = re.search(r"case OP_%s:(.*?)break;" % name, src, re.S)
+        if not m:
+            return "no case OP_%s in %s" % (name, PR_EXEC)
+        engine = {int(k) for k in re.findall(r"\bc->vector\[(\d)\]\s*=",
+                                             m.group(1))}
+        c = 1000
+        _, writes, _ = rw(name, 10, 20, c, None)
+        model = {o - c + i for o, n in writes for i in range(n) if o == c}
+        if model != engine:
+            return "rw() has %s write c words %s, pr_exec.c writes %s" % (
+                name, sorted(model), sorted(engine))
+    return None
+
+
+# dhcc's "alias" owns no storage, so progdefs.h (the engine's globalvars_t
+# and entvars_t) and its CRC must be what the same source gives without
+# the alias lines, marked "@" here (#742).
+ALIAS_PROGDEFS = (
+    "entity self;\nfloat gf;\n@float ga alias gf;\nvector gv;\n"
+    "@vector gva alias gv;\nvoid end_sys_globals;\n.float health;\n"
+    "@.float hp alias health;\n.vector org;\n@.vector o2 alias org;\n"
+    ".float armor;\nvoid end_sys_fields;\n")
+
+
+def check_alias_progdefs(compiler, work):
+    lines = ALIAS_PROGDEFS.splitlines(keepends=True)
+    want, err = compile_progdefs(compiler, work, "pd_noalias", "".join(
+        l for l in lines if not l.startswith("@")))
+    if err:
+        return err
+    got, err = compile_progdefs(compiler, work, "pd_alias", "".join(
+        l.lstrip("@") for l in lines))
+    if err:
+        return err
+    if got != want:
+        return "aliases change progdefs.h or its CRC: %r" % (
+            got[0].split("typedef")[-1][:200],)
+    return None
+
+
 def main(argv):
     args = [a for a in argv[1:] if a != "--dhcc"]
     if len(args) != 1:
@@ -417,7 +491,7 @@ def main(argv):
     ran = 0
     with tempfile.TemporaryDirectory() as work:
         for case in cases:
-            if dhcc and case["hcc_only"]:
+            if case["only"] == ("dhcc-only" if not dhcc else "hcc-only"):
                 continue
             ran += 1
             err = run_case(compiler, prelude, case, work)
@@ -429,6 +503,18 @@ def main(argv):
         print("%-24s %s" % ("progdefs_field_parms", "ok" if err is None else
                             "BAD: " + err))
         failed += err is not None
+    if dhcc:
+        with tempfile.TemporaryDirectory() as work:
+            ran += 1
+            err = check_alias_progdefs(compiler, work)
+            print("%-24s %s" % ("progdefs_alias", "ok" if err is None
+                                else "BAD: " + err))
+            failed += err is not None
+    ran += 1
+    err = check_storep_model()
+    print("%-24s %s" % ("storep_v_model", "ok" if err is None else
+                        "BAD: " + err))
+    failed += err is not None
     if failed:
         sys.exit("FAIL: %d of %d cases: %s miscompiled them"
                  % (failed, ran, compiler))

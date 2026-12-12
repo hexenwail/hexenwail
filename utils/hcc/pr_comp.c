@@ -63,6 +63,7 @@ static int ParseArray(const char *name, type_t *type);
 static def_t *NewVarDef(const char *name, type_t *type);
 static function_t *ParseImmediateStatements(type_t *type);
 static void ParseState(void);
+static void WarnGlobalNamed(const def_t *def, const char *what);
 static void RecordTemp(int ofs, int size);
 static int SaveAcrossCalls(int first, int start, int numParms,
 			   const int *parmSizes);
@@ -1292,6 +1293,25 @@ def_t *CO_SaveReturn (int at, type_t *type)
 
 //==========================================================================
 //
+// ReusableConstant
+//
+// A string literal may share only an immediate's global, never a named
+// variable initialised with the same text: "S = \"zz\";" would change
+// every later "ab".  (An initialised string held garbage until #742, so
+// none ever matched.)  Floats and vectors still share named constants
+// under -oi, as Raven's hcc did; the -oi images depend on it.
+//
+//==========================================================================
+
+static qboolean ReusableConstant (const def_t *cn)
+{
+	return cn->initialized && cn->type == pr_immediate_type
+		&& (pr_immediate_type != &type_string
+			|| !STRCMP(cn->name, IMMEDIATE_NAME));
+}
+
+//==========================================================================
+//
 // CO_ParseImmediate
 //
 // Looks for a preexisting constant.
@@ -1330,7 +1350,7 @@ def_t *CO_ParseImmediate (void)
 	for (cell = HashTable[idx]; cell != NULL; cell = cell->next)
 	{
 		cn = cell->def;
-		if (!cn->initialized || (cn->type != pr_immediate_type))
+		if (!ReusableConstant(cn))
 		{
 			continue;
 		}
@@ -1367,7 +1387,7 @@ def_t *CO_ParseImmediate (void)
 	{	// Check for a constant with the same value
 		for (cn = pr.def_head.next; cn; cn = cn->next)
 		{
-			if (!cn->initialized || (cn->type != pr_immediate_type))
+			if (!ReusableConstant(cn))
 			{
 				continue;
 			}
@@ -1578,12 +1598,14 @@ static function_t *ParseImmediateStatements (type_t *type)
 	NumTemps = 0;
 	f = (function_t *) SafeMalloc(sizeof(function_t));
 
-	// Check for builtin function definition
-	if (TK_CHECK(TK_COLON))
+	// Check for builtin function definition: hcc's ": 1" or the
+	// "#1" every other QuakeC compiler takes
+	if (TK_CHECK(TK_COLON) || TK_CHECK(TK_NUMBERSIGN))
 	{
 		if (pr_token_type != tt_immediate
 			|| pr_immediate_type != &type_float
-			|| pr_immediate._float != (int)pr_immediate._float)
+			|| pr_immediate._float != (int)pr_immediate._float
+			|| pr_immediate._float < 1)	// 0 is statement 0, not a builtin
 		{
 			PR_ParseError("bad builtin immediate");
 		}
@@ -1600,6 +1622,10 @@ static function_t *ParseImmediateStatements (type_t *type)
 	{
 		parmSizes[numParms++] = type_size[type->parm_types[i]->type];
 		defs[i] = PR_GetDef(type->parm_types[i], pr_parm_names[i], pr_scope, true);
+		if (defs[i]->scope == NULL)
+		{
+			WarnGlobalNamed(defs[i], "parameter");
+		}
 		f->parm_ofs[i] = defs[i]->ofs;
 		if (i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
 		{
@@ -1660,6 +1686,24 @@ static function_t *ParseImmediateStatements (type_t *type)
 	}
 
 	return f;
+}
+
+//==========================================================================
+//
+// WarnGlobalNamed
+//
+// A parameter or local named like a global of the same type is that
+// global (Raven's rule, which hw and siege's poly_HitEffect rely on), so
+// its function reads and writes the global.  A parameter is worse: the
+// engine copies the argument to the function's own parameter slots, so
+// the body never sees it.
+//
+//==========================================================================
+
+static void WarnGlobalNamed (const def_t *def, const char *what)
+{
+	PR_ParseWarning("%s '%s' of %s is the global %s, not a %s of its own",
+			what, def->name, pr_scope->name, def->name, what);
 }
 
 //==========================================================================
@@ -1875,6 +1919,10 @@ void CO_ParseDefs (void)
 		else
 		{
 			def = PR_GetDef(type, name, pr_scope, true);
+			if (pr_scope != NULL && def->scope == NULL)
+			{
+				WarnGlobalNamed(def, "local");
+			}
 		}
 
 		// Check for initialization
@@ -1904,6 +1952,10 @@ void CO_ParseDefs (void)
 					{
 						PR_ParseError("wrong immediate type for %s", name);
 					}
+					if (type->type == ev_string)
+					{
+						pr_immediate.string = CopyString(pr_immediate_string);
+					}
 					memcpy(pr_globals+offset, &pr_immediate, 4*type_size[pr_immediate_type->type]);
 					offset += type_size[pr_immediate_type->type];
 					i++;
@@ -1926,6 +1978,13 @@ void CO_ParseDefs (void)
 			else if (pr_immediate_type != type)
 			{
 				PR_ParseError("wrong immediate type for %s", name);
+			}
+			// The lexer leaves a string's text in pr_immediate_string;
+			// pr_immediate.string, which shares its bits with _float, still
+			// held the last number parsed.
+			if (type->type == ev_string)
+			{
+				pr_immediate.string = CopyString(pr_immediate_string);
 			}
 			def->initialized = 1;
 			memcpy(pr_globals+def->ofs, &pr_immediate, 4*type_size[pr_immediate_type->type]);

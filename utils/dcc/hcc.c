@@ -828,6 +828,9 @@ static int PR_WriteProgdefs (const char *filename)
 	{
 		if (!strcmp (d->name, "end_sys_globals"))
 			break;
+		// An alias owns no global, so it is no member here.
+		if (d->alias)
+			continue;
 
 		switch (d->type->type)
 		{
@@ -862,8 +865,9 @@ static int PR_WriteProgdefs (const char *filename)
 			break;
 
 		// A field-typed parameter or local has no entity space and no
-		// _x/_y/_z defs for the vector case below to skip.
-		if (d->type->type != ev_field || d->scope != NULL)
+		// _x/_y/_z defs for the vector case below to skip.  An alias
+		// owns no entity space either.
+		if (d->type->type != ev_field || d->scope != NULL || d->alias)
 			continue;
 
 		switch (d->type->aux_type->type)
@@ -946,6 +950,23 @@ void PR_ParseError (const char *error, ...)
 	printf ("%s(%d) : %s\n", strings+s_file, pr_source_line, string);
 
 	longjmp (pr_parse_abort, 1);
+}
+
+/*
+==============
+PR_ParseWarning
+==============
+*/
+void PR_ParseWarning (const char *error, ...)
+{
+	va_list		argptr;
+	char	string[1024];
+
+	va_start (argptr, error);
+	q_vsnprintf (string, sizeof(string), error, argptr);
+	va_end (argptr);
+
+	printf ("%s(%d) : warning : %s\n", strings+s_file, pr_source_line, string);
 }
 
 /*

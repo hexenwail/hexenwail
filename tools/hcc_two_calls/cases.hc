@@ -12,10 +12,16 @@
 // the engine's opcodes, and compares the result with "expect".  That
 // interpreter's random() always draws 0.25.
 //
-// Case header:  // case NAME: expect VALUE [hcc-only]
-//               // case NAME: expect think ENTITY VALUE [hcc-only]
+// Case header:  // case NAME: expect VALUE [fields N] [warns NAME] [ONLY]
+//               // case NAME: expect think ENTITY VALUE [ONLY]
+//               // case NAME: expect bytes HEX [ONLY]
+//               // case NAME: expect error [ONLY]
 // "think" checks the one thinktime the case runs instead of test()'s
-// result.  hcc-only cases use syntax dhcc does not have.
+// result, "bytes" the string test() returns.  "fields" pins the image's
+// entity field count and "warns" requires a compiler warning naming NAME.
+// "with -oi,-os" compiles the case with those options as well (dhcc
+// ignores options it does not know).  ONLY is hcc-only or dhcc-only, for
+// syntax just one of them has.
 
 void end_sys_globals;
 void end_sys_fields;
@@ -669,3 +675,159 @@ string() test = { return "a\nb"; };
 
 // case esc_unknown: expect error
 string() test = { return "\1"; };
+
+// Four older miscompiles (#742).
+//
+// A global string initialised in its declaration stored pr_immediate.string,
+// which the lexer never sets for a string: the bits of the last number read
+// (9 here, 0x41100000), an offset outside the string pool.
+// case global_string_init: expect bytes 6162
+float GF = 9;
+string SC = "ab";
+string() test = { return SC; };
+
+// The same for each element of an initialised string array.
+// case global_string_array: expect bytes 6364 hcc-only
+float GF = 9;
+string SA[2] = { "ab", "cd" };
+string() test = { return SA[1]; };
+
+// dhcc's "->" index takes no string array; the bare name is the first
+// element.
+// case global_string_array_dhcc: expect bytes 6162 dhcc-only
+float GF = 9;
+string SA[2] = { "ab", "cd" };
+string() test = { return SA; };
+
+// A builtin declared "= #1" with named parameters.  hcc took only ": 1",
+// so it read on for a body and said "missing return".
+// case builtin_hash: expect 7 fields 1
+.float health;
+entity(float n) num_ent = #1;
+void(float n) unused_builtin = #2;
+float() test =
+{
+	local entity e;
+	e = num_ent(3);
+	e.health = 7;
+	return e.health;
+};
+
+// dhcc's alias names another def's storage.  It gave a field alias an
+// entity field of its own (3 fields, not 2).
+// case alias_field: expect 703 fields 2 dhcc-only
+.float health, armor;
+.float h alias armor;
+entity ent;
+float() test =
+{
+	ent.health = 3;
+	ent.h = 7;
+	return ent.armor * 100 + ent.health;
+};
+
+// A vector alias's components are the aliased vector's.  They were three
+// globals of their own, past the end of the globals then in use.
+// case alias_vector: expect 321 dhcc-only
+vector gv;
+vector av alias gv;
+float() test = { gv = '1 2 3'; return av_x + av_y * 10 + av_z * 100; };
+
+// The same for a .vector: no entity fields of its own.
+// case alias_field_vector: expect 321 fields 3 dhcc-only
+.vector org;
+.vector o2 alias org;
+entity ent;
+float() test =
+{
+	ent.org = '1 2 3';
+	return ent.o2_x + ent.o2_y * 10 + ent.o2_z * 100;
+};
+
+// A parameter or local named like a global of the same type is that
+// global, as Raven's compiler had it: hw and siege's poly_HitEffect take
+// "vector v_forward" and want the global.  So it stays, with a warning.
+// A parameter gets its argument copied to the function's own slots, never
+// read: f returns the global, 5, not 3.
+// case global_parm_named: expect 5 warns health
+float health;
+float(float health) f = { return health; };
+float() test = { health = 5; return f(3); };
+
+// A local so named writes the global.
+// case global_local_named: expect 12 warns stemp
+float stemp;
+float(float x) setg = { local float stemp; stemp = x; return 0; };
+float() test = { stemp = 2; setg(12); return stemp; };
+
+// A vector's components follow the vector: gv_x names the global's, as gv
+// does.  (A .vector parameter so named is refused: field_parm_shadow_vector.)
+// case global_parm_named_vector: expect 321 warns gv
+vector gv;
+float(vector gv) f = { return gv_x + gv_y * 10 + gv_z * 100; };
+float() test = { gv = '1 2 3'; return f('7 8 9'); };
+
+// An alias of nothing, or of a name already declared, is refused.
+// case alias_undeclared: expect error dhcc-only
+.float h alias nosuch;
+float() test = { return 0; };
+
+// case alias_redeclared: expect error dhcc-only
+.float health, armor;
+.float armor alias health;
+float() test = { return 0; };
+
+// A string literal may reuse only an immediate's global, never a variable
+// initialised with the same text: once initialised strings held their
+// text, "ab" found the variable, so assigning it changed the literal.
+// hcc's hash lookup found a variable whose name is the literal's text.
+// case literal_named_like_text: expect bytes 6162
+string ab = "ab";
+string() test = { ab = "zz"; return "ab"; };
+
+// case literal_named_like_text_os: expect bytes 6162 with -os
+string ab = "ab";
+string() test = { ab = "zz"; return "ab"; };
+
+// hcc -oi, and dhcc always, search every initialised def for the value.
+// case literal_after_string_init: expect bytes 6162 with -oi
+string S = "ab";
+string() test = { S = "zz"; return "ab"; };
+
+// case literal_after_local_init: expect bytes 6162 with -oi
+string() test = { local string s = "ab"; s = "zz"; return "ab"; };
+
+// (Floats and vectors still reuse named constants under -oi and in dhcc,
+// as Raven's hcc did, and the -oi images depend on it: "float F = 5;
+// F = 7; return 5;" returns 7 there.)
+
+// A vector alias's alias_x must not take over a global of that name.
+// case alias_component_redeclared: expect error dhcc-only
+vector gv;
+float av_x;
+float() early = { av_x = 9; return 0; };
+vector av alias gv;
+float() test = { gv = '1 2 3'; early(); return av_x; };
+
+// A body for an alias would replace the aliased function.
+// case alias_function_body: expect error dhcc-only
+float() f1 = { return 1; };
+float() f2 alias f1;
+float() f2 = { return 2; };
+float() test = { return f1(); };
+
+// A value for an alias would change the aliased constant.
+// case alias_constant_value: expect error dhcc-only
+float K = 3;
+float c alias K;
+float c = 5;
+float() test = { return K; };
+
+// Builtin 0 would be a function starting at statement 0.
+// case builtin_zero: expect error
+entity(float n) b0 = #0;
+float() test = { return 0; };
+
+// case builtin_zero_colon: expect error hcc-only
+entity b0(float n) : 0;
+float() test = { return 0; };
