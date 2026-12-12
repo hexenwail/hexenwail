@@ -318,6 +318,7 @@ def scenarios(img):
 # finds; LONE a fish with no leader; SCHOOL the first of a run of fish.
 ITEM, LONE, M1, M2, F1, F2, SCHOOL = 5, 6, 7, 8, 9, 10, 20
 LONG_SCHOOL = 40        # a real school is a few fish; 40 is far past it
+FISH_WALK_CAP = 64      # the step cap in fish_friends (fish.hc, every tree)
 
 
 def friends_scenarios(img):
@@ -380,12 +381,15 @@ def friends_scenarios(img):
         img.fish(vm, ITEM, leader=F1)
         img.fish(vm, F1, leader=SELF, modelindex=0.0, count=1.0)
 
-    # A long school of live fish still ends at world and is joined.
-    def s_long_school(vm):
-        img.fish(vm, ITEM, leader=SCHOOL)
-        for e in range(SCHOOL, SCHOOL + LONG_SCHOOL):
-            last = e == SCHOOL + LONG_SCHOOL - 1
-            img.fish(vm, e, leader=WORLD if last else e + 1, count=1.0)
+    # A long school of live fish: ITEM's leader chain is n fish long and
+    # ends at world.  Joined below the step cap, refused at it.
+    def long_school(n):
+        def setup(vm):
+            img.fish(vm, ITEM, leader=SCHOOL)
+            for e in range(SCHOOL, SCHOOL + n):
+                last = e == SCHOOL + n - 1
+                img.fish(vm, e, leader=WORLD if last else e + 1, count=1.0)
+        return setup
 
     yield case("fish_friends, leader's chain is two monsters fighting",
                [ITEM], s_monsters, ITEM, {ITEM: 1.0})
@@ -399,8 +403,16 @@ def friends_scenarios(img):
     yield case("fish_friends, leader's chain runs into a removed fish",
                [ITEM], s_freed_in_chain, ITEM, {ITEM: 1.0, F1: 1.0})
     yield case("fish_friends, a school of %d" % LONG_SCHOOL, [ITEM],
-               s_long_school, ITEM,
+               long_school(LONG_SCHOOL), ITEM,
                {ITEM: 1.0, SCHOOL: 1.0, SCHOOL + LONG_SCHOOL - 1: 1.0})
+    # The cap exactly: fish_friends stops after FISH_WALK_CAP steps, so a
+    # chain one short of it is still joined and one at it is refused.
+    yield case("fish_friends, a chain of %d fish (cap - 1)" % (FISH_WALK_CAP - 1),
+               [ITEM], long_school(FISH_WALK_CAP - 1), ITEM,
+               {ITEM: 1.0, SCHOOL: 1.0})
+    yield case("fish_friends, a chain of %d fish (the cap)" % FISH_WALK_CAP,
+               [ITEM], long_school(FISH_WALK_CAP), WORLD,
+               {ITEM: 0.0, SCHOOL: 1.0})
 
 
 def mezzo_shape(img):
