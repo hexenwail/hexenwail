@@ -97,6 +97,11 @@
              sensitive; this is on here because map keys are conventionally
              lower case but their values are not. -->
         <IgnoreCase>true</IgnoreCase>
+
+        <!-- b: also search compiled maps, .bsp files and the maps/*.bsp
+             inside .pak files, so a game's shipped maps can be searched
+             without decompiling them.  Not in the original. -->
+        <CompiledMaps>false</CompiledMaps>
     </Output>
 
 </MapSearch>

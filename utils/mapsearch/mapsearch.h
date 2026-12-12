@@ -91,6 +91,21 @@ typedef qboolean (*mapentity_cb) (const mapentity_t *ent, void *userdata);
  * describes the damage in errbuf. */
 qboolean	MS_ScanMapFile (const char *filename, mapentity_cb callback,
 				void *userdata, char *errbuf, size_t errlen);
+/* The same, over text already in memory (got bytes, NUL-terminated). */
+void		MS_ScanMapText (const char *text, size_t got, mapentity_cb callback,
+				void *userdata, char *errbuf, size_t errlen);
+/* A compiled map: its entities lump, with brush entities placed at the
+ * centre of their model's bounds.  False if it is not a BSP. */
+qboolean	MS_ScanBspBuffer (const unsigned char *data, size_t len,
+				  mapentity_cb callback, void *userdata,
+				  char *errbuf, size_t errlen);
+qboolean	MS_ScanBspFile (const char *filename, mapentity_cb callback,
+				void *userdata, char *errbuf, size_t errlen);
+/* Calls onmap for each .bsp under maps/ inside a .pak.  Return false to stop. */
+typedef qboolean (*pakmap_cb) (const char *name, const unsigned char *data,
+			       size_t len, void *userdata);
+qboolean	MS_ScanPakFile (const char *filename, pakmap_cb onmap, void *userdata,
+				char *errbuf, size_t errlen);
 
 /*
  * ==========================================================================
@@ -119,6 +134,7 @@ typedef struct
 	qboolean	opt_pts;
 	qboolean	opt_developer;
 	qboolean	opt_ignorecase;
+	qboolean	opt_compiled;	/* also read .bsp and the maps in .pak */
 
 	char		logfile[1024];
 	char		ptsdir[1024];

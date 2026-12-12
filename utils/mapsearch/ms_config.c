@@ -188,6 +188,8 @@ static qboolean apply_option (const char *name, const char *value, mssettings_t 
 		return parse_bool (value, &set->opt_ignorecase);
 	if (!q_strcasecmp (name, "Developer"))
 		return parse_bool (value, &set->opt_developer);
+	if (!q_strcasecmp (name, "CompiledMaps") || !q_strcasecmp (name, "SearchBsp"))
+		return parse_bool (value, &set->opt_compiled);
 	if (!q_strcasecmp (name, "LogFile") || !q_strcasecmp (name, "LogFileName"))
 	{
 		q_strlcpy (set->logfile, value, sizeof(set->logfile));
