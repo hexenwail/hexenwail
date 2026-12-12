@@ -117,7 +117,7 @@ void linkBreakables()
 //============================================================================
 void brush_use_hierarchy()
 {
-   local entity starte, oself, other;
+   local entity starte, oself;
 	local float headNum;
 
 	oself = starte = self;
@@ -160,7 +160,7 @@ void brush_use_ordered()
 
 void brush_use()
 {
-	local entity starte, other;
+	local entity starte, next_brush;
 	
 	starte = self;
 	
@@ -170,9 +170,9 @@ void brush_use()
 	{
 		do
 		{
-			other = self.enemy;
+			next_brush = self.enemy;
 			self.th_die();	
-			self = other;
+			self = next_brush;
 		} while ( (self != starte) && (self != world) );
 	}
 	else 

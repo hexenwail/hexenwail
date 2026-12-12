@@ -430,7 +430,7 @@ Launch all ravens
 ----------------------*/
 void launch_superraven (void)
 {
-	entity newmis;
+	// newmis is the global SV_RunNewmis reads
 
 	self.attack_finished = time + 1.0;
 	self.raven_cnt += 3;	//considered from time of missile creation

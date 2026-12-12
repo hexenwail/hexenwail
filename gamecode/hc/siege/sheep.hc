@@ -876,12 +876,12 @@ void poly_RemoveBoltFromList (void)
 	}
 }
 
-void poly_HitEffect (vector v_forward)
+void poly_HitEffect (vector bolt_angles)
 {
 	vector stickspot;
 	float ttype;
 
-	stickspot = v_forward * 8;
+	stickspot = bolt_angles * 8;
 
 	//build the impact code byte now:
 
