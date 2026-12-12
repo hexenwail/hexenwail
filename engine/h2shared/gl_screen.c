@@ -251,9 +251,20 @@ static void UpdateInfoMessage (void)
 }
 #endif	/* H2W */
 
+/*
+ * FindTextBreaks splits message into lines of at most Width visible columns
+ * for the plaque and centerprint draws.  Each draw site copies a line into a
+ * char[80], so no line may be longer than 79 bytes.  The lettering codes
+ * \1..\4 (M_Print's charset selects) take no columns, so a run of them makes
+ * a line of any length: an svc_centerprint of 300 codes overflowed the
+ * client's stack.  A line that would not fit is cut at its last space within
+ * 79 bytes (else at 79 bytes, never inside a code pair) and the rest is
+ * broken afresh.  Every line that fits breaks exactly as it always has.
+ */
 static void FindTextBreaks (const char *message, int Width)
 {
-	int	pos, start, lastspace, oldlast;
+	const int	maxbytes = 79;
+	int	pos, start, lastspace, oldlast, end, i;
 
 	lines = pos = start = 0;
 	lastspace = -1;
@@ -269,12 +280,43 @@ static void FindTextBreaks (const char *message, int Width)
 			if (message[pos] == '@' || lastspace == -1 || message[pos] == 0)
 				lastspace = pos;
 
+			if (lastspace - start > maxbytes)
+			{
+				for (end = start + maxbytes; end > start && message[end] != 32; end--)
+					;
+				if (message[end] == 32)
+					pos = end + 1;
+				else
+				{
+					end = start + maxbytes;
+					if (message[end - 1] == '\\' && message[end] >= '1' && message[end] <= '4')
+						end--;
+					pos = end;
+				}
+
+				StartC[lines] = start;
+				EndC[lines] = end;
+				CorrectionC[lines] = 0;
+				for (i = start; i < end; i++)
+				{
+					if (message[i] == '\\' && message[i + 1] >= '1' && message[i + 1] <= '4')
+						CorrectionC[lines] -= 2;
+				}
+				lines++;
+				if (lines == MAXLINES)
+					return;
+				CorrectionC[lines] = 0;
+				start = pos;
+				lastspace = -1;
+				continue;
+			}
+
 			StartC[lines] = start;
 			EndC[lines] = lastspace;
 			lines++;
-			CorrectionC[lines] = 0;
 			if (lines == MAXLINES)
 				return;
+			CorrectionC[lines] = 0;
 			if (message[pos] == '@')
 				start = pos + 1;
 			else if (oldlast == -1)
@@ -292,6 +334,20 @@ static void FindTextBreaks (const char *message, int Width)
 
 		pos++;
 	}
+}
+
+/* Line i of the last FindTextBreaks, never more than size - 1 bytes. */
+static int SCR_TextLine (char *dst, size_t size, const char *message, int i)
+{
+	int	cnt = EndC[i] - StartC[i];
+
+	if (cnt < 0)
+		cnt = 0;
+	if (cnt > (int)size - 1)
+		cnt = (int)size - 1;
+	memcpy (dst, message + StartC[i], cnt);
+	dst[cnt] = 0;
+	return cnt;
 }
 
 /*
@@ -393,7 +449,7 @@ void SCR_CenterPrintNoLog (const char *str)
 
 static void SCR_DrawCenterString (void)
 {
-	int	i, cnt;
+	int	i;
 	int	bx, by;
 	char	temp[80];
 
@@ -440,9 +496,7 @@ static void SCR_DrawCenterString (void)
 
 	for (i = 0; i < lines; i++, by += 8)
 	{
-		cnt = EndC[i] - StartC[i];
-		strncpy (temp, &scr_centerstring[StartC[i]], cnt);
-		temp[cnt] = 0;
+		SCR_TextLine (temp, sizeof(temp), scr_centerstring, i);
 		bx = (40-strlen(temp) - CorrectionC[i]) * 8 / 2;
 		M_Print (bx, by, temp);
 	}
@@ -2070,7 +2124,7 @@ void SCR_SetPlaqueMessage (const char *msg)
 
 static void Plaque_Draw (const char *message, qboolean AlwaysDraw)
 {
-	int	i, cnt;
+	int	i;
 	int	bx, by;
 	char	temp[80];
 
@@ -2095,9 +2149,7 @@ static void Plaque_Draw (const char *message, qboolean AlwaysDraw)
 
 	for (i = 0; i < lines; i++, by += 8)
 	{
-		cnt = EndC[i] - StartC[i];
-		strncpy (temp, &message[StartC[i]], cnt);
-		temp[cnt] = 0;
+		SCR_TextLine (temp, sizeof(temp), message, i);
 		bx = (40-strlen(temp) - CorrectionC[i]) * 8 / 2;
 		M_Print (bx, by, temp);
 	}
@@ -2106,7 +2158,7 @@ static void Plaque_Draw (const char *message, qboolean AlwaysDraw)
 #if !defined(H2W)
 static void Info_Plaque_Draw (const char *message)
 {
-	int	i, cnt;
+	int	i;
 	int	bx, by;
 	char	temp[80];
 
@@ -2131,9 +2183,7 @@ static void Info_Plaque_Draw (const char *message)
 
 	for (i = 0; i < lines; i++, by += 8)
 	{
-		cnt = EndC[i] - StartC[i];
-		strncpy (temp, &message[StartC[i]], cnt);
-		temp[cnt] = 0;
+		SCR_TextLine (temp, sizeof(temp), message, i);
 		bx = (40-strlen(temp) - CorrectionC[i]) * 8 / 2;
 		M_Print (bx, by, temp);
 	}
@@ -2141,7 +2191,7 @@ static void Info_Plaque_Draw (const char *message)
 
 static void Bottom_Plaque_Draw (const char *message)
 {
-	int	i, cnt;
+	int	i;
 	int	bx, by;
 	char	temp[80];
 
@@ -2155,9 +2205,7 @@ static void Bottom_Plaque_Draw (const char *message)
 
 	for (i = 0; i < lines; i++, by += 8)
 	{
-		cnt = EndC[i] - StartC[i];
-		strncpy (temp, &message[StartC[i]], cnt);
-		temp[cnt] = 0;
+		SCR_TextLine (temp, sizeof(temp), message, i);
 		bx = (40-strlen(temp) - CorrectionC[i]) * 8 / 2;
 		M_Print (bx, by, temp);
 	}
@@ -2205,6 +2253,7 @@ static void SB_IntermissionOverlay (void)
 {
 	qpic_t	*pic;
 	int	elapsed, size, bx, by, i;
+	double	t;
 	char		temp[80];
 	const char	*message;
 
@@ -2241,8 +2290,16 @@ static void SB_IntermissionOverlay (void)
 	}
 
 	if (cl.intermission_flags & INTERMISSION_NOT_CONNECTED)
-		elapsed = (realtime - cl.completed_time) * 20;
-	else	elapsed = (cl.time  - cl.completed_time) * 20;
+		t = (realtime - cl.completed_time) * 20;
+	else	t = (cl.time  - cl.completed_time) * 20;
+	/* elapsed ends up indexing temp[]: a server can step svc_time back
+	 * past completed_time, or send a time no int holds */
+	if (!(t > 0))
+		elapsed = 0;
+	else if (t > 16777216)
+		elapsed = 16777216;
+	else
+		elapsed = (int)t;
 	if (cl.intermission_flags & INTERMISSION_PRINT_DELAY)
 	{
 		elapsed -= 50;	/* delay about 2.5 seconds */
@@ -2258,8 +2315,7 @@ static void SB_IntermissionOverlay (void)
 
 	for (i = 0; i < lines; i++, by += 8)
 	{
-		size = EndC[i] - StartC[i];
-		strncpy (temp, &message[StartC[i]], size);
+		size = SCR_TextLine (temp, sizeof(temp), message, i);
 
 		if (size > elapsed)
 			size = elapsed;
