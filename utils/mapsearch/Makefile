@@ -61,7 +61,8 @@ CFLAGS  += -m64
 LDFLAGS += -m64 -mconsole
 endif
 ifeq ($(TARGET_OS),unix)
-# nothing extra is needed
+# sqrt/fabs: placing brush entities (ms_map.c)
+LDLIBS  += -lm
 endif
 
 # Targets

@@ -3,8 +3,8 @@
  *
  * Only what a search needs is extracted: the key/value pairs of every
  * entity, the line each pair sits on, and a position to jump to.  Brush
- * geometry is skipped, save for the one point the origin of a brush entity
- * is guessed from.  Nothing here refuses a file: a map that qbsp would
+ * geometry is read only to place a brush entity, which has no origin key:
+ * see brush_corners().  Nothing here refuses a file: a map that qbsp would
  * reject still yields every entity ahead of the damage.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -31,6 +31,7 @@
 #include "mapsearch.h"
 
 #include <errno.h>
+#include <math.h>
 
 typedef struct
 {
@@ -157,10 +158,7 @@ static void skip_bare_token (mapreader_t *rd)
 }
 
 /*
- * The first point of the first plane of the first brush.  It is what the
- * original tool uses to place a brush entity, and it comes with the same
- * caveat: the point defines a plane, so it need not lie on the brush and can
- * land some way off.  Better than nothing, which is the alternative.
+ * One "( x y z )" point of a brush plane.  Three of them define a plane.
  */
 static qboolean read_brush_point (mapreader_t *rd, double *out)
 {
@@ -181,6 +179,180 @@ static qboolean read_brush_point (mapreader_t *rd, double *out)
 		out[i] = v;
 	}
 	return true;
+}
+
+/*
+ * ==========================================================================
+ * Placing a brush entity
+ *
+ * A brush entity has no origin key, so the original tool reports the first
+ * point of the first plane of its first brush.  That point only defines a
+ * plane: it need not lie on the brush, and on Quake maps it often lands well
+ * away from it.  Instead, the corners of every brush are found and the entity
+ * is placed at the centre of their bounding box.
+ *
+ * A brush is the space behind all of its planes.  Each corner is where three
+ * planes meet, so every triple of planes is intersected and a point is kept
+ * if it lies behind (or on) every plane of the brush.  The plane from points
+ * p0 p1 p2 is qbsp's: normal = (p0 - p1) x (p2 - p1), dist = normal . p1,
+ * and behind means normal . x - dist <= 0.  If a brush yields no corner that
+ * way, its winding is taken the other way round and tried again, so a map
+ * written with the opposite convention still places.  Only a brush with no
+ * corners at all (fewer than four planes, or degenerate ones) falls back to
+ * the first plane point, the original's answer.
+ * ==========================================================================
+ */
+
+#define BRUSH_EPSILON	0.01
+
+typedef struct
+{
+	double	*pts;		/* three per plane */
+	int	numpts;
+	int	maxpts;
+	double	mins[3], maxs[3];
+	qboolean has_bounds;
+	double	first[3];	/* the original's fallback */
+	qboolean has_first;
+} brushgeo_t;
+
+static void geo_reset (brushgeo_t *g)
+{
+	g->numpts = 0;
+	g->has_bounds = false;
+	g->has_first = false;
+}
+
+static void geo_addpoint (brushgeo_t *g, const double *p)
+{
+	if (g->numpts == g->maxpts)
+	{
+		int	newmax = g->maxpts ? g->maxpts * 2 : 96;
+		double	*grown = (double *) realloc (g->pts, newmax * 3 * sizeof(double));
+
+		if (!grown)
+			COM_Error ("%s: out of memory", __thisfunc__);
+		g->pts = grown;
+		g->maxpts = newmax;
+	}
+	memcpy (g->pts + 3 * g->numpts, p, 3 * sizeof(double));
+	g->numpts++;
+	if (!g->has_first)
+	{
+		memcpy (g->first, p, sizeof(g->first));
+		g->has_first = true;
+	}
+}
+
+static void cross3 (const double *a, const double *b, double *out)
+{
+	out[0] = a[1] * b[2] - a[2] * b[1];
+	out[1] = a[2] * b[0] - a[0] * b[2];
+	out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+static double dot3 (const double *a, const double *b)
+{
+	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/* Grow g's bounds by the corners of the brush whose planes are in g->pts,
+ * using sign (+1 qbsp's winding, -1 the other).  Returns the corner count. */
+static int brush_corners_signed (brushgeo_t *g, double sign)
+{
+	int	numplanes = g->numpts / 3;
+	int	i, j, k, m, found = 0;
+	double	*normals, *dists;
+
+	if (numplanes < 4)
+		return 0;
+	normals = (double *) SafeMalloc (numplanes * 3 * sizeof(double));
+	dists = (double *) SafeMalloc (numplanes * sizeof(double));
+	for (i = 0; i < numplanes; i++)
+	{
+		const double	*p0 = g->pts + 9 * i;
+		const double	*p1 = p0 + 3, *p2 = p0 + 6;
+		double		t1[3], t2[3], *n = normals + 3 * i, len;
+
+		for (m = 0; m < 3; m++)
+		{
+			t1[m] = p0[m] - p1[m];
+			t2[m] = p2[m] - p1[m];
+		}
+		cross3 (t1, t2, n);
+		len = sqrt (dot3 (n, n));
+		if (len < 1e-12)
+		{	/* three collinear points: a plane that is not one */
+			n[0] = n[1] = n[2] = 0.0;
+			dists[i] = 0.0;
+			continue;
+		}
+		for (m = 0; m < 3; m++)
+			n[m] *= sign / len;
+		dists[i] = dot3 (n, p1);
+	}
+
+	for (i = 0; i < numplanes; i++)
+	for (j = i + 1; j < numplanes; j++)
+	for (k = j + 1; k < numplanes; k++)
+	{
+		const double	*ni = normals + 3 * i, *nj = normals + 3 * j, *nk = normals + 3 * k;
+		double		cjk[3], cki[3], cij[3], det, x[3];
+
+		cross3 (nj, nk, cjk);
+		det = dot3 (ni, cjk);
+		if (fabs (det) < 1e-9)
+			continue;	/* two of the three are parallel */
+		cross3 (nk, ni, cki);
+		cross3 (ni, nj, cij);
+		for (m = 0; m < 3; m++)
+			x[m] = (dists[i] * cjk[m] + dists[j] * cki[m] + dists[k] * cij[m]) / det;
+		for (m = 0; m < numplanes; m++)
+		{
+			const double	*nm = normals + 3 * m;
+
+			if ((nm[0] != 0.0 || nm[1] != 0.0 || nm[2] != 0.0) &&
+			    dot3 (nm, x) - dists[m] > BRUSH_EPSILON)
+				break;	/* in front of a plane: outside the brush */
+		}
+		if (m < numplanes)
+			continue;
+		found++;
+		for (m = 0; m < 3; m++)
+		{
+			if (!g->has_bounds || x[m] < g->mins[m])
+				g->mins[m] = x[m];
+			if (!g->has_bounds || x[m] > g->maxs[m])
+				g->maxs[m] = x[m];
+		}
+		g->has_bounds = true;
+	}
+	free (normals);
+	free (dists);
+	return found;
+}
+
+/* A brush closed: fold its corners into the entity's bounds. */
+static void brush_corners (brushgeo_t *g)
+{
+	if (!brush_corners_signed (g, 1.0))
+		brush_corners_signed (g, -1.0);
+	g->numpts = 0;		/* the next brush starts empty; first[] stays */
+}
+
+/* Where to report a brush entity: the centre of its corners' bounds, or the
+ * original's first plane point when no brush had a corner. */
+static void geo_place (const brushgeo_t *g, mapentity_t *ent)
+{
+	int	m;
+
+	if (g->has_bounds)
+	{
+		for (m = 0; m < 3; m++)
+			ent->origin[m] = (g->mins[m] + g->maxs[m]) * 0.5;
+	}
+	else if (g->has_first)
+		memcpy (ent->origin, g->first, sizeof(g->first));
 }
 
 static void finish_entity (mapentity_t *ent)
@@ -226,8 +398,8 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 	mapreader_t	rd;
 	mapentity_t	ent;
 	int		depth = 0;
-	qboolean	got_brush_point = false;
 	qboolean	keep_going = true;
+	brushgeo_t	geo;
 
 	if (errbuf && errlen)
 		*errbuf = '\0';
@@ -255,6 +427,7 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 
 	memset (&ent, 0, sizeof(ent));
 	ent_reset (&ent);
+	memset (&geo, 0, sizeof(geo));
 
 	rd.p = buffer;
 	rd.end = buffer + got;
@@ -272,8 +445,10 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 			{
 				ent_reset (&ent);
 				ent.line = rd.line;
-				got_brush_point = false;
+				geo_reset (&geo);
 			}
+			else if (depth == 2)
+				geo.numpts = 0;	/* a brush opens */
 			continue;
 		}
 
@@ -281,8 +456,11 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 		{
 			rd.p++;
 			depth--;
+			if (depth == 1)
+				brush_corners (&geo);	/* a brush closed */
 			if (depth == 0)
 			{
+				geo_place (&geo, &ent);	/* an origin key overrides it */
 				finish_entity (&ent);
 				if (callback)
 					keep_going = callback (&ent, userdata);
@@ -338,10 +516,12 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 			continue;
 		}
 
-		if (c == '(' && depth >= 2 && !got_brush_point)
+		if (c == '(' && depth == 2)
 		{
-			if (read_brush_point (&rd, ent.origin))
-				got_brush_point = true;
+			double	pt[3];
+
+			if (read_brush_point (&rd, pt))
+				geo_addpoint (&geo, pt);
 			else if (errbuf && !*errbuf)
 				q_snprintf (errbuf, errlen,
 					    "malformed brush plane on line %d", rd.line);
@@ -361,6 +541,7 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 		q_snprintf (errbuf, errlen, "unexpected end of file inside an entity");
 
 	ent_free (&ent);
+	free (geo.pts);
 	free (buffer);
 	return true;
 }

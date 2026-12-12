@@ -142,8 +142,11 @@ Coordinates
 Every match prints the x y z of its entity, ready for TrenchBroom's
 Menu > View > Camera > Move Camera to... box. For a point entity that is its
 "origin". A brush entity has none, so the line is marked [brush] and shows the
-first point of its first plane, which is near the brush but can fall outside
-it.
+centre of the box around its brushes: the corners of each brush are found by
+intersecting its planes three at a time, keeping the points inside every
+plane. That lands on the entity itself. Inky's original shows the first point
+of the first plane instead, which can be far away; on demo1's doors it was up
+to 158 units off. A brush too broken to have corners still gets that point.
 
 
 Examples
