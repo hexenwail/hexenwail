@@ -9,6 +9,12 @@ thinktime.  A call in a later argument also overwrote the third and later
 arguments, already stored in their parameter globals.  When the two calls
 returned different types, the second one's type picked the opcode.
 
+A function's saved range, the globals EnterFunction pushes and
+LeaveFunction pops, also ran only up to its last "local", so a recursive
+call overwrote the caller's parameters and the temporaries it held across
+the call (#735).  The interpreter saves and restores that range as the
+engine does, so the recursive cases check it.
+
 This test compiles each case in tools/hcc_two_calls/cases.hc on its own,
 runs its test() function in a small interpreter of the engine's opcodes
 (pr_exec.c: the OP_CALLn argument copies, EnterFunction's parameter copy
@@ -265,8 +271,8 @@ def main(argv):
                                 "BAD: " + err))
             failed += err is not None
     if failed:
-        sys.exit("FAIL: %d of %d cases: %s lost a call's result to a later "
-                 "call" % (failed, ran, compiler))
+        sys.exit("FAIL: %d of %d cases: %s lost a value to a later or "
+                 "recursive call" % (failed, ran, compiler))
     print("PASS (%d cases)" % ran)
 
 

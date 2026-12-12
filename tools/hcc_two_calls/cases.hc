@@ -1,4 +1,5 @@
-// Expressions whose operands come from two calls (GitHub #731).
+// Expressions whose operands come from two calls (GitHub #731), and
+// recursive calls (GitHub #735).
 //
 // A call leaves its result in the single OFS_RETURN global, and random()
 // writes it too.  A compiler that hands the first call's result to the
@@ -187,3 +188,113 @@ float() test = { return dbl(inc(3)); };
 
 // case control_call_arg: expect 413
 float() test = { return three(4, 1, inc(2)); };
+
+// Recursion (GitHub #735).  A function's saved range, the globals
+// EnterFunction pushes and LeaveFunction pops, ran only up to its last
+// "local", so a parameter, or a temporary holding a value across a call,
+// was left for a recursive call to overwrite.
+// case fib: expect 55
+float(float n) fib = { if (n < 2) return n; return fib(n - 1) + fib(n - 2); };
+float() test = { return fib(10); };
+
+// The third argument's temporary is held across the recursive call in the
+// fourth.
+// case sumargs: expect 2430
+float(float n) sumargs =
+{
+	if (n < 1)
+		return 0;
+	return four(1, 2, n, sumargs(n - 1));
+};
+float() test = { return sumargs(2); };
+
+// case same_call_recursive: expect 3
+float(float n) rsame =
+{
+	if (n < 1)
+		return 0;
+	if (rsame(n - 1) == rsame(n - 1))
+		return n;
+	return -1;
+};
+float() test = { return rsame(3); };
+
+// No temporary at all: the parameter itself is read after the call.
+// case parm_after_recursion: expect 3
+float(float n) down =
+{
+	if (n < 1)
+		return 0;
+	down(n - 1);
+	return n;
+};
+float() test = { return down(3); };
+
+// "step" is read only before the call, so only the loop carries it over.
+// It follows "d", which a call between its references keeps saved anyway.
+// case loop_parm_recursion: expect 12
+float(float d, float step) walk =
+{
+	while (d < 10)
+	{
+		d = d + step;
+		walk(100, 5);
+	}
+	return d;
+};
+float() test = { return walk(0, 4); };
+
+// A vector temporary held across the recursive call.  The vector
+// temporary of "vec(0) * 2" comes first and is not held, so the held one
+// trades places with it.
+// case vector_temp_recursion: expect 963
+vector(float n) vrec =
+{
+	if (n < 1)
+		return vec(0) * 2;
+	return vec(n) + vrec(n - 1);
+};
+float() test =
+{
+	local vector v;
+	v = vrec(2);
+	return v_x + v_y * 10 + v_z * 100;
+};
+
+// case vector_parm_recursion: expect 9
+float(vector v, float n) vp =
+{
+	if (n < 1)
+		return 0;
+	vp('0 0 0', n - 1);
+	return v_x + n;
+};
+float() test = { return vp('7 0 0', 2); };
+
+// An operand names only a vector's first word, so a vector parameter read
+// whole after the call has to be held whole, not just its first word.  No
+// later parameter stretches the saved range over it (#739 audit).
+// case vec_parm_last: expect 2
+float(float n, vector v) vlast =
+{
+	if (n < 1)
+		return 0;
+	vlast(n - 1, '0 0 0');
+	return v * '0 1 0';
+};
+float() test = { return vlast(1, '1 2 3'); };
+
+// case vec_parm_only: expect 3
+vector(vector v) vonly =
+{
+	if (v_x < 1)
+		return '0 0 0';
+	vonly('0 0 0');
+	return v;
+};
+float() test =
+{
+	local vector r;
+	r = vonly('1 2 3');
+	return r_z;
+};
