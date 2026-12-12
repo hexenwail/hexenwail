@@ -675,7 +675,7 @@ This originally landed under `linux-x86_64-nixos/` as well. That tree has since
 been dropped from `.#release` entirely (uhexen2-2tia): `.#nixos` leaves the
 binary's RPATH pointing at absolute `/nix/store` paths, so it is startable only
 on the machine that built it, and NixOS users are served by the flake
-(`nix run github:bobberb/hexenwail`) rather than by a download.
+(`nix run github:hexenwail/hexenwail`) rather than by a download.
 
 **Nix: a composed output, not a fatter engine output** (uhexen2-9die). Making
 the flake path carry the bundle cannot be done inside `.#nixos` without

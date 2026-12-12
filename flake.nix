@@ -1537,7 +1537,7 @@
             # download can promise, not even on another NixOS box with a
             # different nixpkgs pin.  Publishing it would ship a binary that
             # fails to launch for everyone who is not the builder.  NixOS users
-            # are served by the flake instead: `nix run github:bobberb/hexenwail`
+            # are served by the flake instead: `nix run github:hexenwail/hexenwail`
             # builds against their own nixpkgs and gets correct rpaths.
             # uhexen2-2tia.
 
@@ -1796,22 +1796,35 @@ Hexenwail Release Build
 Version: ${version}
 Built: $(date -u +"%Y-%m-%d %H:%M:%S UTC")
 
-Included platforms:
-- linux-x86_64/          Linux 64-bit (portable, any distro)
-- windows-x86_64/        Windows 64-bit
+Where things are:
+- Windows zip: hexenwail.exe at the top, with its DLLs, get_demo.cmd and
+  gamecode/.  Extract it into your Hexen II folder (the one holding data1)
+  and run hexenwail.exe from there.
+- Linux zip: the engine is linux-x86_64/bin/hexenwail, with its libraries in
+  linux-x86_64/lib/ (portable, any distro).  Extract it into your Hexen II
+  folder and start it FROM that folder:
+      cd "Hexen II" && ./linux-x86_64/bin/hexenwail
+  (A tester build may unpack bin/ and lib/ at the top instead; then it is
+  ./bin/hexenwail.)
+
+The engine looks for game data in the directory it is started from, not
+where the executable is: that is the "basedir is:" line it prints first.
+Double-clicking hexenwail.exe starts it in its own folder, so on Windows the
+two are the same.  Anywhere else, cd there first or pass -basedir <folder>.
 
 On NixOS, install from the flake rather than from this zip:
-  nix run github:bobberb/hexenwail
+  nix run github:hexenwail/hexenwail
 That builds against your own nixpkgs, so the binary's rpaths point at store
 paths you actually have.  A prebuilt Nix-store binary could not.
 
 No game data is included -- Hexenwail is an engine and ships no Raven content.
 Put a "data1" directory (pak0.pak, pak1.pak) from a GOG, Steam or disc copy of
-Hexen II beside the executable.  If you don't own it, each platform directory
-carries a helper that downloads the free 1997 three-level demo and verifies it:
+Hexen II in that folder.  If you don't own it, each zip carries a helper that
+downloads the free 1997 three-level demo, verifies it and creates data1:
 
-- linux-x86_64/get_demo.sh          run it from that directory
-- windows-x86_64/get_demo.cmd       double-click, or run from cmd
+- Windows: get_demo.cmd, beside hexenwail.exe; double-click it.
+- Linux: linux-x86_64/get_demo.sh [folder]; data1 goes into the folder
+  given, or the current directory.
 
 The demo data comes from the uHexen2 project and is not ours to relicense.
 
