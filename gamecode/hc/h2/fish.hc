@@ -69,6 +69,9 @@ float fish_friends(void)
 
 void fish_follow(void)
 {
+	float leader_ok;
+	entity hop;
+
 	thinktime self : HX_FRAME_TIME;
 
 	AdvanceFrame($SWIM01,$SWIM40);
@@ -83,12 +86,23 @@ void fish_follow(void)
 	if (random() > 0.1)
 		return;
 
+	// Hexenwail (#759): every write below goes through goalentity, and a
+	// freed leader's slot can be reused by any entity after 2 s.
+	// fish_leader_count shares its .union slot with the player's
+	// camera_time (entity.hc), so the leader, and the leader's leader
+	// before we follow it, must still be fish before anything is written
+	// through them.  The test is the one #758 added; see the orphan
+	// branch below.  The parentheses matter: hcc binds "=" (priority 5)
+	// tighter than "&&" (6), so without them this is (leader_ok = a == b) && c.
+	leader_ok = (self.goalentity.classname == "monster_fish" && self.goalentity.modelindex);
+
 	if (random() < .05)
 	{
 		self.monster_duration = random(250,450);
 		self.monster_stage = FISH_STAGE_BORED;
 		self.think = fish_hover;
-		self.goalentity.fish_leader_count -= 1;
+		if (leader_ok)
+			self.goalentity.fish_leader_count -= 1;
 		self.goalentity = world;
 		//dprint("Fish got bored\n");
 		//self.drawflags (-) MLS_ABSLIGHT;
@@ -96,14 +110,18 @@ void fish_follow(void)
 	}
 
 	self.movedir = self.monster_last_seen - self.origin + randomv('-20 -20 -25', '20 20 25');
-	if (self.goalentity.goalentity)
+	if (leader_ok)
 	{
-		self.goalentity.fish_leader_count -= 1;
-		self.goalentity = self.goalentity.goalentity;
-		self.goalentity.fish_leader_count += 1;
+		hop = self.goalentity.goalentity;
+		if (hop.classname == "monster_fish" && hop.modelindex)
+		{
+			self.goalentity.fish_leader_count -= 1;
+			self.goalentity = hop;
+			self.goalentity.fish_leader_count += 1;
+		}
 	}
 
-	if (self.goalentity.classname != "monster_fish" || !self.goalentity.modelindex)
+	if (!leader_ok)
 	{	// [2026-06-12] jsH2+ (HoT/uhexen2): a dead or removed school
 		// leader read as the map origin - the whole school swam to
 		// '0 0 0'. An orphaned fish just keeps its last heading.
@@ -114,6 +132,9 @@ void fish_follow(void)
 		// A dead fish is removed at once (fish_die), and a freed or
 		// reused slot fails one of these two tests. Back to the move
 		// stage, so it looks for a new leader instead of following world.
+		// No fish_leader_count -= 1 here: the leader failed the test, so
+		// the slot is no longer the fish we counted on, and the write would
+		// land on whatever owns it now (#759).
 		self.goalentity = world;
 		self.monster_stage = FISH_STAGE_MOVE;
 	}
