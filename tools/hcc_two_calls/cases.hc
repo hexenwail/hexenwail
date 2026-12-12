@@ -299,6 +299,160 @@ float() test =
 	return r_z;
 };
 
+// Shared temporaries (GitHub #741).  hcc moves a temporary whose
+// references run straight from its write to its last read, with no call
+// or jump between, into a pool of globals every function shares, and
+// keeps the rest where they were.  Each case keeps two or more of them
+// live at once around something a careless pool would get wrong: a loop's
+// back edge, a call that holds a value while the callee uses the same
+// pool, a vector beside floats, a switch that falls through, recursion.
+// The harness also compiles each case with -noot and checks that the two
+// images move the same values.
+
+// Temporaries of one iteration, a call among them, and the loop test.
+// case share_loop: expect 90
+float(float n) sloop =
+{
+	local float i, s;
+	i = 0;
+	s = 0;
+	while (i < n)
+	{
+		s = s + (i + 1) * (i + 2) + inc(i) * (i + 3);
+		i = i + 1;
+	}
+	return s;
+};
+float() test = { return sloop(4); };
+
+// The loop test holds inc(i) across dbl(i) on every pass.
+// case share_loop_cond_calls: expect 399
+float() test =
+{
+	local float i, s;
+	i = 0;
+	s = 0;
+	while (inc(i) + dbl(i) < 20)
+	{
+		s = s + (i * 2 + 1) * (inc(i) + 3);
+		i = i + 1;
+	}
+	return s;
+};
+
+// The test is at the bottom, so the back edge jumps up into the body.
+// case share_do_while: expect 38
+float() test =
+{
+	local float i, s;
+	i = 3;
+	s = 0;
+	do
+	{
+		s = s * 2 + (i + 1) * (i - 1);
+		i = i - 1;
+	} while (i * 2 + 1 >= 2);
+	return s;
+};
+
+// "n * 3 + 1" is held across the recursive call, while the callee fills
+// the pool with the same expression's temporaries.
+// case share_held_recursion: expect 77
+float(float n) shr =
+{
+	if (n < 1)
+		return 1;
+	return (n * 3 + 1) + shr(n - 1) * (n + 2) - (n * n + inc(n));
+};
+float() test = { return shr(3); };
+
+// A vector and floats in one recursive function.
+// case share_recursion_mix: expect 224
+float(float n) srm =
+{
+	local vector v;
+	if (n < 1)
+		return 0;
+	v = (n * '1 2 3') + ((n + 1) * '1 0 0');
+	return v * '1 1 1' + srm(n - 1) * (n + 1) + v_y;
+};
+float() test = { return srm(3); };
+
+// MUL_FV writes its result word by word while reading its float operand,
+// so the result must not take the float's word even though the float is
+// last read there.
+// case share_vector_float: expect 1296
+float(float x) svf = { return ((x + 1) * '2 3 4') * '1 10 100'; };
+float() test = { return svf(2); };
+
+// Vector and float temporaries freed and taken in turn.
+// case share_vector_mix: expect 10631
+float(float a, float b) svm =
+{
+	local vector v;
+	v = (a * '1 0 0' + (b + 1) * '0 1 0') + ((a + b) * 2) * '0 0 1';
+	return v_x + v_y * 10 + v_z * 100 + (v * '1 1 1') * 1000;
+};
+float() test = { return svm(1, 2); };
+
+// Case 1 falls through into case 2.
+// case share_switch: expect 231518 hcc-only
+float(float k) ssw =
+{
+	local float r;
+	r = 0;
+	switch (k)
+	{
+	case 1:
+		r = r + (k * 2 + 1) * (k + 4);
+	case 2:
+		r = r + inc(k) * (k + 3);
+		break;
+	case 3..5:
+		r = (k + 1) * (k + 2) + dbl(k);
+		break;
+	default:
+		r = 0 - (k + 1) * 2;
+	}
+	return r;
+};
+float() test = { return ssw(1) * 10000 + ssw(2) * 100 + ssw(4) + ssw(9); };
+
+// A case label may be an expression.  Its code runs where the label
+// stands, so only when case 0 falls into it, and the case table after the
+// body reads the result, kept from the activation that last ran it, as
+// Raven's hcc compiled it.  That temporary spans jumps, so it keeps a
+// global of its own.
+// case share_case_expr: expect 1110 hcc-only
+float(float k, float base) sce =
+{
+	local float r;
+	r = 0;
+	switch (k)
+	{
+	case 0:
+		r = 1;
+	case base + 1:
+		r = r + 10;
+		break;
+	default:
+		r = 20;
+	}
+	return r;
+};
+float() test = { return sce(0, 2) * 100 + sce(3, 2); };
+
+// The condition's temporaries end at the jump; each branch makes its own.
+// case share_if_else: expect 12112
+float(float x) sie =
+{
+	if ((x + 1) * 2 > (x * 3))
+		return (x + 2) * (x + 3);
+	else
+		return (x - 1) * (x - 2) + 100;
+};
+float() test = { return sie(1) * 1000 + sie(5); };
+
 // Field-typed parameters and locals (#731).  jsHexen2-progs passes fields
 // to functions, as in BackpackTake(.float fld, ...).  hcc compiled such a
 // parameter as a parameter but also gave it an entity field of its own:

@@ -968,6 +968,7 @@ int main (int argc, char **argv)
 	if (CheckParm("-?") || CheckParm("-h") || CheckParm("-help") || CheckParm("--help"))
 	{
 		printf(" Compiles progs.dat using progs.src in the current directory\n");
+		printf(" -noot            : Give every temporary a global of its own\n");
 		printf(" -src <directory> : Specify source directory\n");
 		printf(" -name <source>   : Specify the name of the .src file\n");
 		printf(" -version <n>     : Output progs as version n (either 6 or 7)\n");
@@ -1067,6 +1068,7 @@ int main (int argc, char **argv)
 	printf("outputfile: %s\n", destfile);
 
 	hcc_OptimizeStringHeap = 1;
+	hcc_ShareTemps = CheckParm("-noot") ? false : true;
 
 	InitData ();
 
@@ -1086,6 +1088,8 @@ int main (int argc, char **argv)
 		if (!PR_CompileFile((char *)src2, nameptr))
 			exit (1);
 	} while (1);
+
+	PR_PlacePool (false);
 
 	if (!PR_FinishCompilation())
 		COM_Error ("compilation errors");

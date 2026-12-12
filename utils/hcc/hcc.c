@@ -1047,6 +1047,7 @@ int main (int argc, char **argv)
 		printf(" -oi              : Optimize Immediates\n");
 		printf(" -on              : Optimize Name Table\n");
 		printf(" -os              : Optimize String Heap\n");
+		printf(" -noot            : Give every temporary a global of its own\n");
 		printf(" -quiet           : Quiet mode\n");
 		printf(" -fileinfo        : Show object sizes per file\n");
 		printf(" -pf              : precache_file() calls go into progs (old HCC compat)\n");
@@ -1141,6 +1142,7 @@ int main (int argc, char **argv)
 	hcc_OptimizeImmediates = CheckParm("-oi");
 	hcc_OptimizeNameTable = CheckParm("-on");
 	hcc_OptimizeStringHeap = CheckParm("-os");
+	hcc_ShareTemps = CheckParm("-noot") ? false : true;
 	hcc_WarningsActive = CheckParm("-nowarnings") ? false : true;
 	hcc_ShowUnrefFuncs = CheckParm("-urfunc") ? true : false;
 
@@ -1185,6 +1187,8 @@ int main (int argc, char **argv)
 			printf("     total size: %10d bytes\n", registerSize+statementSize+functionSize);
 		}
 	} while (1);
+
+	CO_PlacePool(quiet);
 
 	if (!PR_FinishCompilation())
 		COM_Error ("compilation errors");

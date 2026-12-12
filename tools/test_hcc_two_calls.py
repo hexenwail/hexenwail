@@ -31,6 +31,14 @@ in a string is one backslash: a case can pin the bytes of the string its
 test() returns ("bytes HEX"), or require that it does not compile
 ("error").
 
+The compilers put most temporaries in a pool of globals every function
+shares (#741).  Each case is compiled twice, normally and with -noot (a
+global per temporary, as before), both must pass, and
+tools/hcc_share_check.py must find the two images moving the same values.
+The interpreter writes vector results word by word in the engine's order,
+so a result placed over an operand it still reads goes wrong here as it
+would in the engine.
+
 Usage:
   test_hcc_two_calls.py COMPILER [--dhcc]
 
@@ -47,6 +55,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from qcdis import OPS, Progs  # noqa: E402
+import hcc_share_check  # noqa: E402
 
 CASES = ROOT / "tools/hcc_two_calls/cases.hc"
 OP = {name: i for i, name in enumerate(OPS)}
@@ -139,6 +148,7 @@ class VM:
 
     def run(self, pc, depth):
         jump = self.p.jump
+        switch = None
         for _ in range(100000):
             op, a, b, c = self.p.statements[pc]
             n = OPS[op] if op < len(OPS) else "OP%d" % op
@@ -183,16 +193,22 @@ class VM:
                 setf(c, f32(f(a) * f(b)))
             elif n == "DIV_F":
                 setf(c, f32(f(a) / f(b)))
+            # Word by word, in the engine's order, so a result that
+            # overlaps an operand reads what it has already written.
             elif n == "ADD_V":
-                setv(c, [f32(x + y) for x, y in zip(v(a), v(b))])
+                for i in range(3):
+                    setf(c + i, f32(f(a + i) + f(b + i)))
             elif n == "SUB_V":
-                setv(c, [f32(x - y) for x, y in zip(v(a), v(b))])
+                for i in range(3):
+                    setf(c + i, f32(f(a + i) - f(b + i)))
             elif n == "MUL_V":
                 setf(c, f32(sum(x * y for x, y in zip(v(a), v(b)))))
             elif n == "MUL_FV":
-                setv(c, [f32(f(a) * y) for y in v(b)])
+                for i in range(3):
+                    setf(c + i, f32(f(a) * f(b + i)))
             elif n == "MUL_VF":
-                setv(c, [f32(x * f(b)) for x in v(a)])
+                for i in range(3):
+                    setf(c + i, f32(f(b) * f(a + i)))
             elif n == "BITOR":
                 setf(c, float(int(f(a)) | int(f(b))))
             elif n == "BITAND":
@@ -211,6 +227,21 @@ class VM:
                 setf(c, float((self.s(a) == self.s(b)) == (n == "EQ_S")))
             elif n == "NOT_F":
                 setf(c, float(not f(a)))
+            elif n == "NOT_V":
+                setf(c, float(not any(v(a))))
+            elif n == "SWITCH_F":
+                switch = f(a)
+                pc += jump(b) - 1
+            elif n == "CASE":
+                if switch is None:
+                    raise VMError("CASE without SWITCH_F")
+                if switch == f(a):
+                    pc += jump(b) - 1
+            elif n == "CASERANGE":
+                if switch is None:
+                    raise VMError("CASERANGE without SWITCH_F")
+                if f(a) <= switch <= f(b):
+                    pc += jump(c) - 1
             elif n in ("IF", "IFNOT"):
                 if bool(self.g[a]) == (n == "IF"):
                     pc += jump(b) - 1
@@ -264,13 +295,34 @@ def parse_cases():
 
 
 def run_case(compiler, prelude, case, work):
-    src = Path(work) / case["name"]
+    """Run the case as compiled, then with -noot, which gives every
+    temporary a global of its own (#741).  Both must pass, and the two
+    images must move the same values (tools/hcc_share_check.py)."""
+    err = run_one(compiler, prelude, case, work, "", [])
+    if err is not None:
+        return err
+    err = run_one(compiler, prelude, case, work, "_noot", ["-noot"])
+    if err is not None:
+        return "with -noot: " + err
+    if case["error"]:
+        return None
+    shared = Path(work) / ("%s.dat" % case["name"])
+    own = Path(work) / ("%s_noot.dat" % case["name"])
+    errs, _ = hcc_share_check.check(str(own), str(shared))
+    if errs:
+        return "shared temporaries change the code: " + errs[0]
+    return None
+
+
+def run_one(compiler, prelude, case, work, tag, flags):
+    name = case["name"] + tag
+    src = Path(work) / name
     src.mkdir()
-    (src / "progs.src").write_text("../%s.dat\n\ncase.hc\n" % case["name"])
+    (src / "progs.src").write_text("../%s.dat\n\ncase.hc\n" % name)
     (src / "case.hc").write_text(prelude + "".join(case["src"]))
-    out = Path(work) / ("%s.dat" % case["name"])
-    r = subprocess.run([compiler, "-src", str(src)], capture_output=True,
-                       text=True)
+    out = Path(work) / ("%s.dat" % name)
+    r = subprocess.run([compiler, "-src", str(src)] + flags,
+                       capture_output=True, text=True)
     if case["error"]:
         if r.returncode != 0 and not out.exists():
             return None

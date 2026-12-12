@@ -22,3 +22,17 @@ Language additions (dhcc has them too):
 - "\\" in a string is one backslash, so message text can carry the
   "\1" to "\4" lettering escapes as "\\1".  \n and \" are the only other
   escapes.
+
+Temporaries (dhcc does the same):
+
+- Most expression temporaries share a small pool of globals after
+  everything else, instead of each taking a global of its own: those whose
+  references run straight from the write to the last read, with no call,
+  jump or return in between, and that no jump lands inside (GitHub #741).
+  A version 6 progs can address only 65536 globals, and the Portal of
+  Praevus code needed 65513 of them without this; it needs about 15000
+  with it.  The code is the same; only the globals the temporaries live in
+  change, so every image's global numbering changes too.
+- -noot gives every temporary a global of its own, as before.
+  tools/hcc_share_check.py compares an image built that way with one
+  built normally and fails unless they move the same values.
