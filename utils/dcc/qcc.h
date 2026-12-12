@@ -324,6 +324,7 @@ typedef struct def_s
 	gofs_t	ofs;
 	struct def_s	*scope;	// function the var was defined in, or NULL
 	int	initialized;	// 1 when a declaration included "= immediate"
+	int	alias;		// "alias": shares another def's storage, owns none
 } def_t;
 
 typedef union eval_s

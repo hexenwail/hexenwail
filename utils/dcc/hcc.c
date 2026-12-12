@@ -828,6 +828,9 @@ static int PR_WriteProgdefs (const char *filename)
 	{
 		if (!strcmp (d->name, "end_sys_globals"))
 			break;
+		// An alias owns no global, so it is no member here.
+		if (d->alias)
+			continue;
 
 		switch (d->type->type)
 		{
@@ -862,8 +865,9 @@ static int PR_WriteProgdefs (const char *filename)
 			break;
 
 		// A field-typed parameter or local has no entity space and no
-		// _x/_y/_z defs for the vector case below to skip.
-		if (d->type->type != ev_field || d->scope != NULL)
+		// _x/_y/_z defs for the vector case below to skip.  An alias
+		// owns no entity space either.
+		if (d->type->type != ev_field || d->scope != NULL || d->alias)
 			continue;
 
 		switch (d->type->aux_type->type)

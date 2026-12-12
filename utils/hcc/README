@@ -23,7 +23,12 @@ Language additions (dhcc has them too):
   "\1" to "\4" lettering escapes as "\\1".  \n and \" are the only other
   escapes.
 - A builtin may be declared "entity(float n) f = #1;", as other QuakeC
-  compilers and dhcc take it, as well as with hcc's ": 1".
+  compilers and dhcc take it, as well as with hcc's ": 1".  Builtin
+  numbers start at 1.
+- A string literal shares its global only with an equal literal, never
+  with a string variable initialised to the same text, which the code may
+  assign.  Under -oi a float or vector literal still shares a named
+  constant's global, as it always has.
 
 Names (dhcc does the same):
 

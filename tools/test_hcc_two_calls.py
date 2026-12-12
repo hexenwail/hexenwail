@@ -73,6 +73,7 @@ RANDOM = 0.25
 CASE_RE = re.compile(r"^// case (\w+): expect (?:(error)|bytes ([0-9a-f]+)|"
                      r"(think (-?[\d.]+) )?(-?[\d.]+))"
                      r"(?: fields (\d+))?(?: warns (\w+))?"
+                     r"(?: with (-[\w,-]+))?"
                      r"(?: (hcc-only|dhcc-only))?\s*$")
 # An entity field pointer (OP_ADDRESS) as the interpreter encodes it.
 PTR_SHIFT = 16
@@ -299,7 +300,8 @@ def parse_cases():
                    "expect": float(m.group(6)) if m.group(6) else None,
                    "fields": int(m.group(7)) if m.group(7) else None,
                    "warns": m.group(8),
-                   "only": m.group(9), "src": []}
+                   "flags": m.group(9).split(",") if m.group(9) else [],
+                   "only": m.group(10), "src": []}
             cases.append(cur)
         elif line.startswith("// case "):
             sys.exit("FAIL: malformed case header: %s" % line.strip())
@@ -339,7 +341,7 @@ def run_one(compiler, prelude, case, work, tag, flags):
     (src / "progs.src").write_text("../%s.dat\n\ncase.hc\n" % name)
     (src / "case.hc").write_text(prelude + "".join(case["src"]))
     out = Path(work) / ("%s.dat" % name)
-    r = subprocess.run([compiler, "-src", str(src)] + flags,
+    r = subprocess.run([compiler, "-src", str(src)] + case["flags"] + flags,
                        capture_output=True, text=True)
     if case["error"]:
         if r.returncode != 0 and not out.exists():
@@ -452,6 +454,32 @@ def check_storep_model():
     return None
 
 
+# dhcc's "alias" owns no storage, so progdefs.h (the engine's globalvars_t
+# and entvars_t) and its CRC must be what the same source gives without
+# the alias lines, marked "@" here (#742).
+ALIAS_PROGDEFS = (
+    "entity self;\nfloat gf;\n@float ga alias gf;\nvector gv;\n"
+    "@vector gva alias gv;\nvoid end_sys_globals;\n.float health;\n"
+    "@.float hp alias health;\n.vector org;\n@.vector o2 alias org;\n"
+    ".float armor;\nvoid end_sys_fields;\n")
+
+
+def check_alias_progdefs(compiler, work):
+    lines = ALIAS_PROGDEFS.splitlines(keepends=True)
+    want, err = compile_progdefs(compiler, work, "pd_noalias", "".join(
+        l for l in lines if not l.startswith("@")))
+    if err:
+        return err
+    got, err = compile_progdefs(compiler, work, "pd_alias", "".join(
+        l.lstrip("@") for l in lines))
+    if err:
+        return err
+    if got != want:
+        return "aliases change progdefs.h or its CRC: %r" % (
+            got[0].split("typedef")[-1][:200],)
+    return None
+
+
 def main(argv):
     args = [a for a in argv[1:] if a != "--dhcc"]
     if len(args) != 1:
@@ -475,6 +503,13 @@ def main(argv):
         print("%-24s %s" % ("progdefs_field_parms", "ok" if err is None else
                             "BAD: " + err))
         failed += err is not None
+    if dhcc:
+        with tempfile.TemporaryDirectory() as work:
+            ran += 1
+            err = check_alias_progdefs(compiler, work)
+            print("%-24s %s" % ("progdefs_alias", "ok" if err is None
+                                else "BAD: " + err))
+            failed += err is not None
     ran += 1
     err = check_storep_model()
     print("%-24s %s" % ("storep_v_model", "ok" if err is None else

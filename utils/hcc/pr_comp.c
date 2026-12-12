@@ -1293,6 +1293,25 @@ def_t *CO_SaveReturn (int at, type_t *type)
 
 //==========================================================================
 //
+// ReusableConstant
+//
+// A string literal may share only an immediate's global, never a named
+// variable initialised with the same text: "S = \"zz\";" would change
+// every later "ab".  (An initialised string held garbage until #742, so
+// none ever matched.)  Floats and vectors still share named constants
+// under -oi, as Raven's hcc did; the -oi images depend on it.
+//
+//==========================================================================
+
+static qboolean ReusableConstant (const def_t *cn)
+{
+	return cn->initialized && cn->type == pr_immediate_type
+		&& (pr_immediate_type != &type_string
+			|| !STRCMP(cn->name, IMMEDIATE_NAME));
+}
+
+//==========================================================================
+//
 // CO_ParseImmediate
 //
 // Looks for a preexisting constant.
@@ -1331,7 +1350,7 @@ def_t *CO_ParseImmediate (void)
 	for (cell = HashTable[idx]; cell != NULL; cell = cell->next)
 	{
 		cn = cell->def;
-		if (!cn->initialized || (cn->type != pr_immediate_type))
+		if (!ReusableConstant(cn))
 		{
 			continue;
 		}
@@ -1368,7 +1387,7 @@ def_t *CO_ParseImmediate (void)
 	{	// Check for a constant with the same value
 		for (cn = pr.def_head.next; cn; cn = cn->next)
 		{
-			if (!cn->initialized || (cn->type != pr_immediate_type))
+			if (!ReusableConstant(cn))
 			{
 				continue;
 			}
@@ -1585,7 +1604,8 @@ static function_t *ParseImmediateStatements (type_t *type)
 	{
 		if (pr_token_type != tt_immediate
 			|| pr_immediate_type != &type_float
-			|| pr_immediate._float != (int)pr_immediate._float)
+			|| pr_immediate._float != (int)pr_immediate._float
+			|| pr_immediate._float < 1)	// 0 is statement 0, not a builtin
 		{
 			PR_ParseError("bad builtin immediate");
 		}

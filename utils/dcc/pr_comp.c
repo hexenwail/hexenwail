@@ -1130,6 +1130,13 @@ static def_t *PR_ParseImmediate (void)
 			continue;
 		if (cn->type != pr_immediate_type)
 			continue;
+		// A string literal may share only an immediate, never a named
+		// variable initialised with the same text: "S = \"zz\";" would
+		// change every later "ab".  Floats and vectors still share named
+		// constants, as before.
+		if (pr_immediate_type == &type_string
+				&& strcmp(cn->name, IMMEDIATE_NAME))
+			continue;
 		if (pr_immediate_type == &type_string)
 		{
 			if (!strcmp(G_STRING(cn->ofs), pr_immediate_string))
@@ -1876,7 +1883,8 @@ static function_t *PR_ParseImmediateStatements (type_t *type)
 	{
 		if (pr_token_type != tt_immediate
 				|| pr_immediate_type != &type_float
-				|| pr_immediate._float != (int)pr_immediate._float)
+				|| pr_immediate._float != (int)pr_immediate._float
+				|| pr_immediate._float < 1)	// 0 is statement 0, not a builtin
 			PR_ParseError ("Bad builtin immediate");
 		f->builtin = (int)pr_immediate._float;
 		PR_Lex ();
@@ -2186,6 +2194,7 @@ static def_t *PR_NewAliasDef (type_t *type, const char *name, gofs_t ofs)
 	def->type = type;
 	def->scope = pr_scope;
 	def->ofs = ofs;
+	def->alias = 1;
 	return def;
 }
 
@@ -2210,9 +2219,25 @@ static void PR_ParseAlias (type_t *type, const char *name)
 	int		i;
 
 	strcpy (alias, name);	// PR_ParseName reuses its buffer
-	old = PR_GetDef (NULL, alias, pr_scope, false);
-	if (old && old->scope == pr_scope)
-		PR_ParseError ("%s redeclared", alias);
+	if (type->type == ev_vector)
+		elemType = &type_float;
+	else if (type->type == ev_field && type->aux_type->type == ev_vector)
+		elemType = &type_floatfield;
+	else
+		elemType = NULL;
+
+	// Neither the alias nor, for a vector, its alias_x/_y/_z may name
+	// something already declared here: the alias would take it over.
+	for (i = -1; i < (elemType ? 3 : 0); i++)
+	{
+		if (i < 0)
+			strcpy (element, alias);
+		else
+			sprintf (element, "%s_%c", alias, comp[i]);
+		old = PR_GetDef (NULL, element, pr_scope, false);
+		if (old && old->scope == pr_scope)
+			PR_ParseError ("%s redeclared", element);
+	}
 
 	name2 = PR_ParseName ();
 	def2 = PR_GetDef (type, name2, pr_scope, false);
@@ -2220,11 +2245,7 @@ static void PR_ParseAlias (type_t *type, const char *name)
 		PR_ParseError ("can not alias %s to %s: %s is undeclared", alias, name2, name2);
 	PR_NewAliasDef (type, alias, def2->ofs);
 
-	if (type->type == ev_vector)
-		elemType = &type_float;
-	else if (type->type == ev_field && type->aux_type->type == ev_vector)
-		elemType = &type_floatfield;
-	else
+	if (!elemType)
 		return;
 	for (i = 0; i < 3; i++)
 	{
@@ -2289,6 +2310,10 @@ static void PR_ParseDefs (void)
 		else
 		{
 			def = PR_GetDef (type, name, pr_scope, true);
+			// A body or a value for an alias would land in the storage
+			// of what it aliases.
+			if (def->alias && def->scope == pr_scope)
+				PR_ParseError ("%s redeclared: it is an alias", name);
 			if (pr_scope && def->scope == NULL)
 				PR_WarnGlobalNamed (def, "local");
 		}
