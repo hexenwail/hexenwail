@@ -42,8 +42,8 @@ would in the engine.
 Four older miscompiles (#742) have cases here too: a global string
 initialised in its declaration, the "= #1" builtin form, dhcc's "alias",
 and a parameter or local named like a same-typed global.  That last is
-still the global, as Raven's compiler had it and hw and siege's
-poly_HitEffect needs, so the compiler must warn: a case can require a
+still the global, as Raven's compiler had it (kept so existing source
+compiles as before), so the compiler must warn: a case can require a
 warning naming a definition ("warns NAME").
 
 Usage:
