@@ -24,12 +24,11 @@ removed by matching that line exactly.
 - **Runtime-verify the MIDI callback deferral on Windows (uhexen2-99v0 follow-up)** `uhexen2-rr4z` *(blocked)* — Follow-up to uhexen2-99v0 / uhexen2-q646, fixed in commit c9ecbc982. engine/h2shared/midi_win.c is Windows-only (PLATFORM_SOURCES, WIN32 branch of engine/CMakeLists.txt), so nothing in that…
 - **Reply to Inky with the MapSearch suggestions he asked for** `uhexen2-wknf` — Inky closed the MapSearch naming question on Discord 2026-09-01 with an open invitation: "if Claude or you have ideas/suggestions to make the tool better or widely known, don't hesitate to t…
 
-## P3 — someday (6)
+## P3 — someday (5)
 
 - **SoT docks/winter: monsters and props embedded in world brushes at spawn** `uhexen2-1jbs` *(blocked)* — Map-side, for relay to Mathuzzz — not an engine defect, but now measurable.
 - **vid_saveresize: needs a resizable window first** `uhexen2-a5nn.28` — Split out of uhexen2-a5nn.26 (the vid_* family port).
 - **WASM: quad/polygon draw path is newly reachable and has never been run in a browser** `uhexen2-7z2l` *(blocked)* — Fixing uhexen2-menr.1 (commit e13ab194c) uncovered that the WASM build had GL_QUADS and GL_POLYGON #defined to 0 in eight separate files.
-- **Triage of a5nn.23 items 6-8 (input, sound, diagnostics): one substantive item, ten small independent ones** `uhexen2-a5nn.34` — Items 6, 7 and 8 of the uhexen2-a5nn.23 queue (input, sound, diagnostics), surveyed 2026-09-02 in one pass after items 2-5 were dealt with.
 - **Listening test on snd_resample 1, then decide the default flip** `uhexen2-edqp` *(blocked)* — uhexen2-og0w landed a band-limited (Blackman-windowed sinc, 16-tap polyphase) load-time resampler behind cvar snd_resample, defaulting to 0 (legacy nearest-sample).
 - **Confirm Barbican changelevel fix with Mathuzzz on Windows** `uhexen2-i0u7` *(blocked)* — The Barbican changelevel crash fix landed in commit d46d000c5 and is on master. Ask Mathuzzz (Windows tester, Tome of Power Abuser) to re-run the reported transition (Blackmarsh → Barbican v…
 
