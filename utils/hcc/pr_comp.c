@@ -90,6 +90,17 @@ static int PoolBusyMax;
 static int PooledTemps;
 static int OwnTemps;
 
+// Literals that -oi resolved to a named global, for -dumpaliases.
+typedef struct alias_site_s
+{
+	struct alias_site_s	*next;
+	def_t		*def;
+	string_t	file;
+	int		line;
+} alias_site_t;
+static alias_site_t *AliasSites;
+static alias_site_t **AliasTail = &AliasSites;
+
 // PUBLIC DATA DEFINITIONS -------------------------------------------------
 
 pr_info_t pr;
@@ -102,6 +113,7 @@ string_t s_file;	// filename for function definition
 int locals_end;		// for tracking local variables vs temps
 
 qboolean hcc_ShareTemps = true;	// -noot clears it
+qboolean hcc_LogAliases;		// -dumpaliases sets it
 
 jmp_buf pr_parse_abort;	// longjump with this on parse error
 
@@ -1312,13 +1324,13 @@ static qboolean ReusableConstant (const def_t *cn)
 
 //==========================================================================
 //
-// CO_ParseImmediate
+// FindImmediate
 //
 // Looks for a preexisting constant.
 //
 //==========================================================================
 
-def_t *CO_ParseImmediate (void)
+static def_t *FindImmediate (void)
 {
 	def_t	*cn = NULL;
 	int	idx = 0;
@@ -1460,6 +1472,82 @@ def_t *CO_ParseImmediate (void)
 	memcpy(pr_globals+cn->ofs, &pr_immediate, 4*type_size[pr_immediate_type->type]);
 
 	return cn;
+}
+
+//==========================================================================
+//
+// CO_ParseImmediate
+//
+// The global for the literal just lexed.  Under -dumpaliases, a literal
+// that -oi gave a named global's offset is remembered for CO_WriteAliases.
+//
+//==========================================================================
+
+def_t *CO_ParseImmediate (void)
+{
+	def_t		*cn;
+	alias_site_t	*site;
+
+	cn = FindImmediate();
+	if (hcc_LogAliases && STRCMP(cn->name, IMMEDIATE_NAME))
+	{
+		site = (alias_site_t *) SafeMalloc(sizeof(alias_site_t));
+		site->next = NULL;
+		site->def = cn;
+		site->file = s_file;
+		site->line = lx_SourceLine;
+		*AliasTail = site;
+		AliasTail = &site->next;
+	}
+	return cn;
+}
+
+//==========================================================================
+//
+// CO_WriteAliases
+//
+// Writes every literal site that -oi resolved to a named global, one per
+// line: file, line, the global's offset, type, name and value.  Run after
+// CO_PlacePool, which renumbers globals, so the offsets are the image's.
+// tools/hcc_oi_alias_check.py fails if any statement writes one (#746).
+//
+//==========================================================================
+
+void CO_WriteAliases (const char *path)
+{
+	FILE		*f;
+	alias_site_t	*site;
+	const def_t	*d;
+
+	f = fopen(path, "w");
+	if (f == NULL)
+	{
+		COM_Error("%s: couldn't open %s", __thisfunc__, path);
+	}
+	fprintf(f, "# file\tline\tofs\ttype\tname\tvalue\n");
+	for (site = AliasSites; site != NULL; site = site->next)
+	{
+		d = site->def;
+		fprintf(f, "%s\t%d\t%d\t", strings + site->file, site->line, d->ofs);
+		if (d->type->type == ev_vector)
+		{
+			fprintf(f, "vector\t%s\t%.9g %.9g %.9g\n", d->name,
+				G_FLOAT(d->ofs), G_FLOAT(d->ofs+1), G_FLOAT(d->ofs+2));
+		}
+		else if (d->type->type == ev_float)
+		{
+			fprintf(f, "float\t%s\t%.9g\n", d->name, G_FLOAT(d->ofs));
+		}
+		else
+		{
+			fprintf(f, "%s\t%s\t-\n",
+				d->type->type == ev_string ? "string" : "other", d->name);
+		}
+	}
+	if (fclose(f) != 0)
+	{
+		COM_Error("%s: couldn't write %s", __thisfunc__, path);
+	}
 }
 
 //==========================================================================

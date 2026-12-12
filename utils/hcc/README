@@ -28,7 +28,10 @@ Language additions (dhcc has them too):
 - A string literal shares its global only with an equal literal, never
   with a string variable initialised to the same text, which the code may
   assign.  Under -oi a float or vector literal still shares a named
-  constant's global, as it always has.
+  constant's global, as it always has, so writing that global changes
+  the literal too.  -dumpaliases FILE lists every literal that shares a
+  named global (file, line, offset, type, name, value), and
+  tools/hcc_oi_alias_check.py fails an image that writes one (#746).
 
 Names (dhcc does the same):
 
