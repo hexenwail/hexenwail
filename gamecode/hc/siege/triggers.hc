@@ -1863,7 +1863,6 @@ void GetPuzzle2(entity item, entity person, string which)
 
 void puzzle_touch(void)
 {
-	local entity	stemp;
 	local float	amount;
 
 	if(self.t_width>time&&other==self.enemy)
