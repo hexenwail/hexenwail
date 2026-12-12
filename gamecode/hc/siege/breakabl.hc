@@ -160,7 +160,7 @@ void brush_use_ordered()
 
 void brush_use()
 {
-	local entity starte, next_brush;
+	local entity starte, other;
 	
 	starte = self;
 	
@@ -170,9 +170,9 @@ void brush_use()
 	{
 		do
 		{
-			next_brush = self.enemy;
+			other = self.enemy;
 			self.th_die();	
-			self = next_brush;
+			self = other;
 		} while ( (self != starte) && (self != world) );
 	}
 	else 

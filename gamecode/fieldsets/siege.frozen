@@ -1,0 +1,2123 @@
+# What gamecode/hc/siege compiles to, function by function (#767).
+#
+# DO NOT REGENERATE WITHOUT THE MAINTAINER'S SIGN-OFF.  HexenWorld game code
+# is frozen for server compatibility.  If the gamecode build fails on this
+# file, the change made siege do something else: revert it, or get the
+# maintainer's agreement and record why in gamecode/README.  To regenerate:
+#   python3 tools/hw_freeze.py write <out>/siege/hwprogs.dat gamecode/fieldsets/siege.frozen
+# Comment-only and stamp-only edits leave this file as it is.
+array CheckExpAward[0] f 6 12 9 7 8 10 11
+array CheckExpAward[1] f 6 0.600000024 1.5 1.39999998 1 0.800000012 1.20000005
+array CreateEntityNew[0] f 462 25 3 0 0 2 1 25 3 13 3 2 1 25 3 13 3 2 1 20 0 0 3 1 1 20 0 0 3 1 1 1000 99999 0 2 2 1 1000 99999 0 2 11 1 1000 99999 0 2 7 1 25 7 4 3 2 1 25 10 4 3 2 1 25 10 4 3 2 1 75 200 10 2 1 1 50 1 4 3 3 1 0 99999 4 3 2 1 250 1000 0 3 3 1 200 15 4 3 9 1 10 100 4 3 6 1 10 100 4 3 6 1 10 100 4 3 6 1 1000 2000 4 3 9 1 50 1000 0 3 15 1 100 200 0 3 9 1 20 200 0 3 11 1 20 200 0 3 11 1 20 200 0 3 11 1 20 200 0 3 1 1 20 200 0 3 11 1 20 200 0 3 1 1 20 200 0 3 1 1 50 15 4 3 3 1 20 15 0 3 2 1 50 15 0 3 4 1 0 0 0 0 7 1 150 8 4 3 4 1 80 12 4 3 4 1 0 8 10 0 4 1 0 8 10 0 4 1 0 0 0 1 5 0 0 0 9 2 5 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 0 1 0 0 0 9 2 1 0 0 0 11 5 1 0 100 200 0 3 1 1 20 200 4 2 4 1 20 200 4 2 4 1 25 8 4 3 2 1 20 0 0 3 3 1 150 500 0 3 1 1 25 3 4 3 4 1 24 20 13 3 12 1 0 0 0 0 16 0 200 150 0 3 9 1 200 150 0 3 9 1 0 0 9 2 1 0 100 10 5 3 4 1 200 0 0 3 1 1 200 0 0 3 1 1 50 0 0 3 1 1 25 10 4 3 2 1 200 0 0 3 1 1 0 0 4 0 1 0 200 9999 0 3 1 1 10 3 0 3 6 1 50 8 4 3 2 1 200 0 0 3 1 1 200 0 0 3 1 1 20 0 4 3 4 1 200 0 0 3 1 1 10 9999 0 3 7 1 10 20 4 3 6 1 10 50 4 3 6 1 10 3 10 3 4 1 0 100 0 3 2 0
+array CreateEntityNew[1] v 154 '0 0 0' '0 0 0' '-10 -10 0' '10 10 40' '-10 -10 0' '10 10 32' '-8 -8 0' '8 8 10' '-8 -8 0' '8 8 10' '-42 -42 0' '42 42 160' '-32 -32 -16' '32 32 210' '-140 -140 -16' '140 140 120' '-36 -32 -10' '36 75 64' '-16 -16 0' '16 16 32' '-16 -16 0' '16 16 32' '-24 -24 -16' '24 24 16' '-16 -16 -8' '16 16 8' '-45 -45 0' '45 45 60' '-100 -100 -205' '100 100 8' '-24 -24 0' '24 24 50' '-24 -24 0' '24 24 60' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-36 -36 0' '36 36 248' '-16 -16 0' '16 16 160' '-16 -16 0' '16 16 80' '-24 -24 0' '24 24 80' '-24 -24 0' '24 24 80' '-24 -24 0' '24 24 120' '-24 -24 0' '24 24 80' '-16 -16 0' '16 16 40' '-24 -24 0' '24 24 60' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-8 -8 0' '8 8 32' '-16 -16 0' '16 16 50' '-16 -16 0' '16 16 50' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '-8 -8 0' '8 8 16' '0 0 0' '0 0 0' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '-56 -14 0' '56 14 60' '-32 -16 0' '32 16 10' '-32 -16 0' '32 16 10' '-10 -30 0' '10 30 40' '-10 -26 0' '10 26 70' '-60 -40 0' '60 40 120' '-16 -16 0' '16 16 32' '-13 -13 0' '13 13 36' '-25 -25 -25' '25 25 25' '-26 -26 0' '26 26 30' '-26 -26 0' '26 26 130' '0 0 0' '0 0 0' '-14 -14 -41' '14 14 23' '-30 -30 0' '30 30 90' '-30 -30 0' '30 30 100' '-10 -10 0' '10 10 10' '-16 -16 0' '16 16 32' '-16 -16 0' '16 16 90' '0 0 0' '0 0 0' '-44 -44 0' '44 44 90' '-8 -8 0' '8 8 16' '-16 -40 0' '16 40 50' '-40 -40 0' '40 40 130' '-30 -30 0' '30 30 80' '-8 -8 0' '8 8 16' '-30 -30 0' '30 30 120' '-10 -10 0' '10 10 20' '-10 -10 0' '10 10 40' '-24 -24 0' '24 24 90' '-8 -8 0' '8 8 16' '-33 -33 0' '33 33 5'
+array armor_calc[0] f 20 0.0500000007 0.100000001 0.25 0.150000006 0.150000006 0.0500000007 0.100000001 0.25 0.25 0.150000006 0.0500000007 0.100000001 0.100000001 0.150000006 0.25 0.0500000007 0 0.100000001 0.5 0.25
+array breakable_brush[0] f 21 0 75 50 100 30 999 25 35 35 75 35 35 75 65 90 60 10 10 50 10 10
+array imp_awaken[0] f 23 0 0 0 0 0 0 0 0 1 2 2 2 3 3 3 3 4 4 5 6 7 5 2
+array imp_set_speeds[0] f 20 -0.400000006 -0.200000003 0 0 0.200000003 0.400000006 0.400000006 0.600000024 0.600000024 0.800000012 0.600000024 0.400000006 0 0 -0.200000003 -0.400000006 -0.800000012 -0.800000012 -0.800000012 -0.400000006
+array pal_vorpal_fire[0] f 36 0.300000012 0 0.200000003 0 2 0.330000013 0.200000003 0 0 0 0 0 0.300000012 0 2.5 0.200000003 0 0 0.100000001 0 1 0 3 0 0.100000001 0 0.300000012 0 1 0.100000001 0.200000003 0 0.100000001 0 0 0
+array player_frames[0] f 280 235 235 209 209 101 165 165 165 162 103 103 103 201 227 227 201 36 49 49 62 24 0 0 0 1 0 0 0 197 197 173 173 114 149 149 149 150 91 91 91 165 189 165 165 0 12 12 24 60 48 48 48 2 0 0 0 125 125 95 95 68 126 126 126 127 68 68 68 87 117 87 87 120 135 135 150 127 112 112 112 28 28 28 28 15 15 0 0 83 161 161 161 115 60 60 60 0 15 15 0 75 83 83 91 84 72 72 72 0 0 0 0 166 166 152 152 93 141 141 141 142 83 83 83 144 158 158 144 99 106 106 113 104 96 96 96 100 0 0 0 140 0 0 0 178 0 0 0 150 91 91 91 132 0 0 0 165 0 0 0 186 0 0 0 76 0 0 0 27 0 0 0 0 0 0 0 0 0 0 0 19 0 0 0 180 0 0 0 0 0 0 0 0 0 0 0 27 0 0 0 0 0 0 0 0 0 0 0 19 0 0 0 180 0 0 0 0 0 0 0 0 0 0 0 47 0 0 0 48 0 0 0 20 0 0 0 39 0 0 0 200 0 0 0 142 0 0 0 3 0 0 0 67 0 0 0 20 0 0 0 40 0 0 0 59 0 0 0 220 0 0 0 162 0 0 0 40 0 0 0
+array player_frames[1] f 280 247 247 221 221 113 177 177 177 173 114 114 114 213 239 239 213 48 61 61 74 47 23 23 23 1 0 0 0 208 208 184 184 125 160 160 160 161 102 102 102 176 200 200 176 11 23 23 35 71 59 59 59 2 0 0 0 139 139 109 109 82 140 140 140 140 81 81 81 101 131 131 101 134 149 149 164 141 126 126 126 39 39 39 39 26 26 10 10 92 164 164 164 126 67 67 67 10 18 18 10 82 90 90 98 95 83 83 83 0 0 0 0 172 172 158 158 100 148 148 148 149 90 90 90 150 164 164 150 105 112 112 119 111 103 103 103 107 0 0 0 151 0 0 0 190 0 0 0 161 102 102 102 143 0 0 0 179 0 0 0 198 0 0 0 99 0 0 0 46 0 0 0 19 0 0 0 19 0 0 0 38 0 0 0 199 0 0 0 0 0 0 0 0 0 0 0 46 0 0 0 19 0 0 0 19 0 0 0 38 0 0 0 199 0 0 0 0 0 0 0 0 0 0 0 66 0 0 0 67 0 0 0 39 0 0 0 58 0 0 0 219 0 0 0 161 0 0 0 27 0 0 0 94 0 0 0 47 0 0 0 59 0 0 0 86 0 0 0 247 0 0 0 185 0 0 0 75 0 0 0
+array stats_NewPlayer[0] f 30 70 85 0 0 0 65 75 0 0 0 65 75 0 0 0 65 75 0 0 0 65 75 0 0 0 90 100 0 0 0
+array stats_NewPlayer[1] f 30 0 0 0 0 0 100 100 0 0 0 200 200 0 0 0 0 0 0 0 0 100 100 0 0 0 0 0 0 0 0
+array stats_NewPlayer[2] f 12 17 21 11 14 6 10 10 13 12 15 15 20
+array stats_NewPlayer[3] f 12 6 10 10 13 15 18 6 10 9 13 8 14
+array stats_NewPlayer[4] f 12 6 10 15 18 10 13 12 15 11 14 14 18
+array stats_NewPlayer[5] f 12 10 13 6 10 8 12 15 18 9 13 8 12
+builtin AdvanceFrame 2 #63
+builtin ChangeYaw 0 #49
+builtin RewindFrame 2 #65
+builtin WriteAngle 2 #57
+builtin WriteByte 2 #52
+builtin WriteChar 2 #53
+builtin WriteCoord 2 #56
+builtin WriteEntity 2 #59
+builtin WriteLong 2 #55
+builtin WriteShort 2 #54
+builtin WriteString 2 #58
+builtin advanceweaponframe 2 #83
+builtin aim 3 #44
+builtin ambientsound 4 #74
+builtin bcenterprint2 2 #110
+builtin bprint 2 #23
+builtin ceil 1 #38
+builtin centerprint 2 #73
+builtin centerprint2 3 #112
+builtin changelevel 2 #70
+builtin checkbottom 1 #40
+builtin checkclient 0 #17
+builtin concatv 2 #91
+builtin coredump 0 #28
+builtin cos 1 #61
+builtin cvar 1 #45
+builtin cvar_set 2 #72
+builtin debugbreak 0 #6
+builtin dprint 1 #25
+builtin dprintf 2 #60
+builtin dprintv 2 #64
+builtin droptofloor 0 #34
+builtin endeffect 2 #89
+builtin eprint 1 #31
+builtin error 1 #10
+builtin fabs 1 #43
+builtin find 3 #18
+builtin findradius 2 #22
+builtin floor 1 #37
+builtin ftos 1 #26
+builtin getmeid 0 #108
+builtin getstring 1 #92
+builtin infokey 2 #100
+builtin lightstyle 2 #35
+builtin lightstylestatic 2 #5
+builtin lightstylevalue 1 #71
+builtin localcmd 1 #46
+builtin logfrag 2 #99
+builtin makestatic 1 #69
+builtin makevectors 1 #1
+builtin movestep 4 #82
+builtin movetogoal 1 #67
+builtin multicast 2 #102
+builtin multieffect -1 #107
+builtin nextent 1 #47
+builtin normalize 1 #9
+builtin objerror 1 #11
+builtin particle 4 #48
+builtin particle2 6 #42
+builtin particle3 5 #85
+builtin particle4 5 #86
+builtin particleexplosion 4 #81
+builtin plaque_draw 2 #79
+builtin pointcontents 1 #41
+builtin precache_file 1 #68
+builtin precache_file2 1 #77
+builtin precache_file3 1 #98
+builtin precache_file5 1 #118
+builtin precache_model 1 #20
+builtin precache_model2 1 #75
+builtin precache_model3 1 #97
+builtin precache_model5 1 #117
+builtin precache_puzzle_model 1 #90
+builtin precache_sound 1 #19
+builtin precache_sound2 1 #76
+builtin precache_sound3 1 #96
+builtin precache_sound5 1 #116
+builtin print_indexed 3 #111
+builtin print_name 3 #113
+builtin rain_go 6 #80
+builtin random 0 #7
+builtin remove 1 #15
+builtin rint 1 #36
+builtin seedrand 0 #106
+builtin setclass 2 #66
+builtin setmodel 2 #3
+builtin setorigin 2 #2
+builtin setpuzzlemodel 2 #87
+builtin setseed 1 #105
+builtin setsiegeteam 2 #119
+builtin setsize 3 #4
+builtin setspawnparms 1 #78
+builtin sin 1 #62
+builtin sound 5 #8
+builtin spawn 0 #14
+builtin spawn_temp 0 #93
+builtin sprint 3 #24
+builtin sqrt 1 #84
+builtin starteffect -1 #88
+builtin stof 1 #101
+builtin stopSound 2 #114
+builtin stuffcmd 2 #21
+builtin tracearea 6 #33
+builtin traceline 4 #16
+builtin traceoff 0 #30
+builtin traceon 0 #29
+builtin turneffect 3 #103
+builtin updateSiegeInfo 0 #120
+builtin updateSoundPos 2 #115
+builtin updateeffect -1 #104
+builtin v_factor 1 #94
+builtin v_factorrange 2 #95
+builtin vectoangles 1 #51
+builtin vectoyaw 1 #13
+builtin vhlen 1 #50
+builtin vlen 1 #12
+builtin vtos 1 #27
+builtin walkmove 3 #32
+builtin weapon_sound 2 #109
+field 0 float modelindex
+field 0 void 
+field 1 float absmin_x
+field 1 vector absmin
+field 10 float solid
+field 100 float button2
+field 101 float impulse
+field 102 float fixangle
+field 103 float v_angle_x
+field 103 vector v_angle
+field 104 float v_angle_y
+field 105 float v_angle_z
+field 106 float idealpitch
+field 107 float idealroll
+field 108 float hoverz
+field 109 string netname
+field 11 float origin_x
+field 11 vector origin
+field 110 entity enemy
+field 111 float flags
+field 112 float flags2
+field 113 float artifact_flags
+field 114 float colormap
+field 115 float team
+field 116 float light_level
+field 117 float wpn_sound
+field 118 float targAng
+field 119 float targPitch
+field 12 float origin_y
+field 120 float targDist
+field 121 float teleport_time
+field 122 float armortype
+field 123 float armorvalue
+field 124 float waterlevel
+field 125 float watertype
+field 126 float friction
+field 127 float ideal_yaw
+field 128 float yaw_speed
+field 129 entity goalentity
+field 13 float origin_z
+field 130 float spawnflags
+field 131 string target
+field 132 string targetname
+field 133 float dmg_take
+field 134 float dmg_save
+field 135 entity dmg_inflictor
+field 136 entity owner
+field 137 float movedir_x
+field 137 vector movedir
+field 138 float movedir_y
+field 139 float movedir_z
+field 14 float oldorigin_x
+field 14 vector oldorigin
+field 140 float message
+field 141 float soundtype
+field 142 string noise
+field 143 string noise1
+field 144 string noise2
+field 145 string noise3
+field 146 float rings
+field 147 float rings_active
+field 148 float rings_low
+field 149 float artifacts
+field 15 float oldorigin_y
+field 150 float artifact_active
+field 151 float artifact_low
+field 152 float hasted
+field 153 float inventory
+field 154 float cnt_torch
+field 155 float cnt_h_boost
+field 156 float cnt_sh_boost
+field 157 float cnt_mana_boost
+field 158 float cnt_teleport
+field 159 float cnt_tome
+field 16 float oldorigin_z
+field 160 float cnt_summon
+field 161 float cnt_invisibility
+field 162 float cnt_glyph
+field 163 float cnt_haste
+field 164 float cnt_blast
+field 165 float cnt_polymorph
+field 166 float cnt_flight
+field 167 float cnt_cubeofforce
+field 168 float cnt_invincibility
+field 169 entity cameramode
+field 17 float velocity_x
+field 17 vector velocity
+field 170 entity movechain
+field 171 function chainmoved
+field 172 float string_index
+field 173 float gravity
+field 174 float siege_team
+field 175 string wad
+field 176 string map
+field 177 float worldtype
+field 178 string killtarget
+field 179 float light_lev
+field 18 float velocity_y
+field 180 float style
+field 181 function th_stand
+field 182 function th_walk
+field 183 function th_run
+field 184 function th_missile
+field 185 function th_melee
+field 186 function th_pain
+field 187 function th_die
+field 188 function th_save
+field 189 entity oldenemy
+field 19 float velocity_z
+field 190 float speed
+field 191 float lefty
+field 192 float search_time
+field 193 float attack_state
+field 194 float monster_stage
+field 195 float monster_duration
+field 196 float monster_awake
+field 197 float monster_check
+field 198 float monster_last_seen_x
+field 198 vector monster_last_seen
+field 199 float monster_last_seen_y
+field 2 float absmin_y
+field 20 float angles_x
+field 20 vector angles
+field 200 float monster_last_seen_z
+field 201 float adjust_velocity_x
+field 201 vector adjust_velocity
+field 202 float adjust_velocity_y
+field 203 float adjust_velocity_z
+field 204 entity firstbolt
+field 204 float artifact_respawn
+field 204 float beam_angle_a
+field 204 float beginframe
+field 204 float exploderadius
+field 204 float fangel_SaveFrame
+field 204 float fish_speed
+field 204 float golemSlideCounter
+field 204 float hydra_FloatTo
+field 204 float impType
+field 204 float last_health
+field 204 float next_path_1
+field 204 float parts_gone
+field 204 float pitchdowntime
+field 204 float rider_gallop_mode
+field 204 float rt_chance
+field 204 float scorpionType
+field 204 float scream_time
+field 204 float shot_cnt
+field 204 float sound_time
+field 204 float spell_angle
+field 204 float spiderType
+field 204 float splash_time
+field 204 float waraxe_offset
+field 204 float wrq_effect_id
+field 204 float z_modifier
+field 205 entity nextbolt
+field 205 float artifact_ignore_owner_time
+field 205 float beam_angle_b
+field 205 float camera_time
+field 205 float fangel_Count
+field 205 float fish_leader_count
+field 205 float golemBeamDelay
+field 205 float hydra_chargeTime
+field 205 float mummy_state
+field 205 float next_path_2
+field 205 float rider_last_y_change
+field 205 float scorpionRest
+field 205 float searchtime
+field 205 float spiderActiveCount
+field 205 float waraxe_horizontal
+field 205 float wrq_radius
+field 206 float artifact_ignore_time
+field 206 float beam_max_scale
+field 206 float boltnum
+field 206 float golemBeamOff1
+field 206 float mummy_state_time
+field 206 float next_action
+field 206 float next_path_3
+field 206 float rider_y_change
+field 206 float scorpionWalkCount
+field 206 float shoot_cnt
+field 206 float spiderGoPause
+field 206 float waraxe_track_inc
+field 206 float weaponframe_cnt
+field 206 float wrq_count
+field 207 float artifact_name
+field 207 float attack_cnt
+field 207 float beam_direction
+field 207 float damage_max
+field 207 float golemBeamOff2
+field 207 float next_path_4
+field 207 float rider_death_speed
+field 207 float shoot_time
+field 207 float spiderPauseLength
+field 207 float waraxe_track_limit
+field 207 float xbo_effect_id
+field 208 float beam_speed
+field 208 float path_id
+field 208 float raven_effect_id
+field 208 float rider_path_distance
+field 208 float ring_regen_time
+field 208 float spiderPauseCount
+field 208 float waraxe_max_speed
+field 208 float xbo_startpos_x
+field 208 float z_movement
+field 208 vector xbo_startpos
+field 209 entity raven_owner
+field 209 float next_path_5
+field 209 float rider_move_adjustment
+field 209 float ring_flight_time
+field 209 float waraxe_max_height
+field 209 float xbo_startpos_y
+field 209 float z_duration
+field 21 float angles_y
+field 210 float drop_time
+field 210 float last_vel_x
+field 210 float next_path_6
+field 210 float ring_water_time
+field 210 float xbo_startpos_z
+field 210 vector last_vel
+field 211 float fusetime
+field 211 float last_vel_y
+field 211 float ring_turning_time
+field 212 float last_vel_z
+field 212 float super_damage
+field 212 float xbo_teleported
+field 213 float super_damage_low
+field 214 float puzzles_cheat
+field 215 float camptime
+field 216 float crouch_time
+field 217 float crouch_stuck
+field 218 float divine_time
+field 219 float act_state
+field 22 float angles_z
+field 220 float raven_cnt
+field 221 float newclass
+field 222 float poweredFlags
+field 223 float last_use_time
+field 224 float jail_time
+field 225 float monsterclass
+field 226 float turn_time
+field 227 string puzzle_piece_1
+field 228 string puzzle_piece_2
+field 229 string puzzle_piece_3
+field 23 float avelocity_x
+field 23 vector avelocity
+field 230 string puzzle_piece_4
+field 231 float no_puzzle_msg
+field 232 string puzzle_id
+field 233 entity path_current
+field 234 float oldangles_x
+field 234 vector oldangles
+field 235 float oldangles_y
+field 236 float oldangles_z
+field 237 string lastweapon
+field 238 float lifetime
+field 239 float lifespan
+field 24 float avelocity_y
+field 240 float walkframe
+field 241 float wfs
+field 242 float attack_finished
+field 243 float pain_finished
+field 244 float invisible_finished
+field 245 float invincible_time
+field 246 float invincible_sound
+field 247 float invisible_time
+field 248 float super_damage_time
+field 249 float show_hostile
+field 25 float avelocity_z
+field 250 float jump_flag
+field 251 float swim_flag
+field 252 float air_finished
+field 253 float bubble_count
+field 254 string deathtype
+field 255 string mdl
+field 256 float mangle_x
+field 256 vector mangle
+field 257 float mangle_y
+field 258 float mangle_z
+field 259 float t_length
+field 26 float punchangle_x
+field 26 vector punchangle
+field 260 float t_width
+field 261 float color
+field 262 float counter
+field 263 float plaqueflg
+field 264 float plaqueangle_x
+field 264 vector plaqueangle
+field 265 float plaqueangle_y
+field 266 float plaqueangle_z
+field 267 float dest_x
+field 267 vector dest
+field 268 float dest_y
+field 269 float dest_z
+field 27 float punchangle_y
+field 270 float dest1_x
+field 270 vector dest1
+field 271 float dest1_y
+field 272 float dest1_z
+field 273 float dest2_x
+field 273 vector dest2
+field 274 float dest2_y
+field 275 float dest2_z
+field 276 float wait
+field 277 float delay
+field 278 entity trigger_field
+field 279 string noise4
+field 28 float punchangle_z
+field 280 float pausetime
+field 281 entity pathentity
+field 282 float aflag
+field 283 float dmg
+field 284 float cnt
+field 285 float thingtype
+field 286 float torchtime
+field 287 function torchthink
+field 288 float healthtime
+field 289 function think1
+field 29 string classname
+field 290 float finaldest_x
+field 290 vector finaldest
+field 291 float finaldest_y
+field 292 float finaldest_z
+field 293 float finalangle_x
+field 293 vector finalangle
+field 294 float finalangle_y
+field 295 float finalangle_z
+field 296 float count
+field 297 float spawn_health
+field 298 float lip
+field 299 float state
+field 3 float absmin_z
+field 30 string model
+field 300 float pos1_x
+field 300 vector pos1
+field 301 float pos1_y
+field 302 float pos1_z
+field 303 float pos2_x
+field 303 vector pos2
+field 304 float pos2_y
+field 305 float pos2_z
+field 306 float height
+field 307 float orgnl_mins_x
+field 307 vector orgnl_mins
+field 308 float orgnl_mins_y
+field 309 float orgnl_mins_z
+field 31 float frame
+field 310 float orgnl_maxs_x
+field 310 vector orgnl_maxs
+field 311 float orgnl_maxs_y
+field 312 float orgnl_maxs_z
+field 313 float veer
+field 314 float homerate
+field 315 float mass
+field 316 float onfire
+field 317 float o_angle_x
+field 317 vector o_angle
+field 318 float o_angle_y
+field 319 float o_angle_z
+field 32 float skin
+field 320 float bloodloss
+field 321 float oldweapon
+field 322 entity controller
+field 323 float init_modelindex
+field 324 string init_model
+field 325 function th_swim
+field 326 function th_jump
+field 327 function th_fly
+field 328 function th_die1
+field 329 function th_die2
+field 33 float effects
+field 330 function th_goredeath
+field 331 function th_possum
+field 332 function th_possum_up
+field 333 float last_attack
+field 334 entity shield
+field 335 float frozen
+field 336 float oldskin
+field 337 function oldthink
+field 338 function th_weapon
+field 339 float decap
+field 34 float scale
+field 340 string headmodel
+field 341 function oldtouch
+field 342 float oldmovetype
+field 343 float target_scale
+field 344 float scalerate
+field 345 float blizzcount
+field 346 float tripwire_cnt
+field 347 float imp_count
+field 348 float proj_ofs_x
+field 348 vector proj_ofs
+field 349 float proj_ofs_y
+field 35 float drawflags
+field 350 float proj_ofs_z
+field 351 string spawnername
+field 352 entity catapulter
+field 353 float catapult_time
+field 354 float last_onground
+field 355 float pos_ofs_x
+field 355 vector pos_ofs
+field 356 float pos_ofs_y
+field 357 float pos_ofs_z
+field 358 float angle_ofs_x
+field 358 vector angle_ofs
+field 359 float angle_ofs_y
+field 36 float abslight
+field 360 float angle_ofs_z
+field 361 float safe_time
+field 362 float absorb_time
+field 363 float mintel
+field 364 float wallspot_x
+field 364 vector wallspot
+field 365 float wallspot_y
+field 366 float wallspot_z
+field 367 float lastwaypointspot_x
+field 367 vector lastwaypointspot
+field 368 float lastwaypointspot_y
+field 369 float lastwaypointspot_z
+field 37 float mins_x
+field 37 vector mins
+field 370 entity lockentity
+field 371 float last_impact
+field 372 float inactive
+field 373 float msg2
+field 374 string msg3
+field 375 string nexttarget
+field 376 float upside_down
+field 377 float lightvalue1
+field 378 float lightvalue2
+field 379 float fadespeed
+field 38 float mins_y
+field 380 float point_seq
+field 381 float sheep_time
+field 382 float sheep_sound_time
+field 383 float still_time
+field 384 float visibility_offset
+field 385 float check_ok
+field 386 entity check_chain
+field 387 function th_spawn
+field 388 float freeze_time
+field 389 float level_frags
+field 39 float mins_z
+field 390 float visibility
+field 391 entity viewentity
+field 392 float sv_flags
+field 393 float dmgtime
+field 394 float healamount
+field 395 float healtype
+field 396 float anglespeed
+field 397 float angletime
+field 398 float movetime
+field 399 float hit_z
+field 4 float absmax_x
+field 4 vector absmax
+field 40 float maxs_x
+field 40 vector maxs
+field 400 float torncount
+field 401 entity path_last
+field 402 float dflags
+field 403 float gameFlags
+field 404 entity targetPlayer
+field 405 float fire_damage
+field 406 float standard_grav
+field 407 float init_exp_val
+field 408 entity credit_enemy
+field 409 string close_target
+field 41 float maxs_y
+field 410 float cnt_grenades
+field 411 float cnt_arrows
+field 412 float last_time
+field 413 float beast_time
+field 414 float climbing
+field 415 float climbspot_x
+field 415 vector climbspot
+field 416 float climbspot_y
+field 417 float climbspot_z
+field 418 float last_climb
+field 419 float fov_val
+field 42 float maxs_z
+field 420 float zoom_time
+field 421 float fail_chance
+field 422 function th_init
+field 423 float init_org_x
+field 423 vector init_org
+field 424 float init_org_y
+field 425 float init_org_z
+field 426 string ondeath_target
+field 427 string pain_target
+field 428 float last_up
+field 43 float size_x
+field 43 vector size
+field 44 float size_y
+field 45 float size_z
+field 46 float hull
+field 47 function touch
+field 48 function use
+field 49 function think
+field 5 float absmax_y
+field 50 function blocked
+field 51 float nextthink
+field 52 entity groundentity
+field 53 float stats_restored
+field 54 float frags
+field 55 float weapon
+field 56 string weaponmodel
+field 57 float weaponframe
+field 58 float health
+field 59 float max_health
+field 6 float absmax_z
+field 60 float playerclass
+field 61 float next_playerclass
+field 62 float has_portals
+field 63 float bluemana
+field 64 float greenmana
+field 65 float max_mana
+field 66 float armor_amulet
+field 67 float armor_bracer
+field 68 float armor_breastplate
+field 69 float armor_helmet
+field 7 float ltime
+field 70 float level
+field 71 float intelligence
+field 72 float wisdom
+field 73 float dexterity
+field 74 float strength
+field 75 float experience
+field 76 float ring_flight
+field 77 float ring_water
+field 78 float ring_turning
+field 79 float ring_regeneration
+field 8 float lastruntime
+field 80 float haste_time
+field 81 float tome_time
+field 82 string puzzle_inv1
+field 83 string puzzle_inv2
+field 84 string puzzle_inv3
+field 85 string puzzle_inv4
+field 86 string puzzle_inv5
+field 87 string puzzle_inv6
+field 88 string puzzle_inv7
+field 89 string puzzle_inv8
+field 9 float movetype
+field 90 float experience_value
+field 91 float items
+field 92 float takedamage
+field 93 entity chain
+field 94 float deadflag
+field 95 float view_ofs_x
+field 95 vector view_ofs
+field 96 float view_ofs_y
+field 97 float view_ofs_z
+field 98 float button0
+field 99 float button1
+func AddServerFlag 1 1 L0 2174d91f90dac96e
+func AllyVision 2 1,1 L3 ed6d8bc761baf664
+func ArrowFlyThink 0 - L0 1f237f6e536bb962
+func ArrowSound 0 - L0 b6716fcec9667758
+func ArrowThink 0 - L3 1234d56042106eb4
+func Artifact_Cheat 0 - L0 505d239be7f65baa
+func AssGrenExplosion 0 - L1 9817f78a0b9d3a8d
+func Ass_Change_Weapon 0 - L0 dbfdf79db07cb110
+func Ass_Pdgr_Fire 0 - L0 157f1ce9a797f6c0
+func BackpackTouch 0 - L7 a33e6490547f8f50
+func BalBoltTouch 0 - L4 b83a4f1a18af98b0
+func Beast_Front_Hit_Check 0 - L14 fe32d167812d2fdb
+func BecomeBeast 0 - L0 89f99cb1ff09571d
+func BecomeExplosion 1 1 L0 f1f0ffcc701431b7
+func BecomeImp 0 - L1 fbce209a3b94cda8
+func BloodMissileFade 0 - L0 440f984d736cbda6
+func BloodMissileTouch 0 - L0 d980d35ba57680ce
+func BloodSplat 0 - L4 ed112e84058ce8cb
+func BlowUp 0 - L0 1e3eb729ba4ae70c
+func BreakChains 0 - L0 02a3fee3c49e8e43
+func BreakChainsForEnt 1 1 L0 b0b54872e08ee46e
+func CB_BoltHit 0 - L27 4dfdc3e8c5501aa1
+func CB_BoltStick 0 - L0 019bb5d70ad519ec
+func CameraReturn 0 - L1 04ef4ebc7e97d495
+func CameraThink 0 - L9 a6f5e94dda99e9b4
+func CameraUse 0 - L1 bbce7785241a59cc
+func CameraViewAngles 2 1,1 L0 ceeb5d715687769f
+func CameraViewPort 2 1,1 L0 6a323a6dd0db7d0d
+func CanClimb 0 - L3 6d8fc63e0579ca2b
+func CanDamage 2 1,1 L13 d477d6ef0903346a
+func CastLightning 2 1,1 L12 e5115f3e044b96a9
+func ChainDie 0 - L0 c2015e890e28df9b
+func ChainThink 0 - L0 a7693659f2f70d8c
+func ChainTouch 0 - L0 a6f6713b4456cc59
+func CheatCommand 1 1 L0 fe8c4cfbc9e058fd
+func CheckAbilities 0 - L3 63f7c141316a3947
+func CheckAnyAttack 0 - L0 2fe291a667d29de8
+func CheckAttack 0 - L8 35382645bb710690
+func CheckCliffHold 0 - L60 bd823efc44b95e36
+func CheckCrouch 0 - L0 d9faf0c2ecf02318
+func CheckExpAward 5 1,1,1,1,1 L12 424fcb688a060185
+func CheckIncapacities 0 - L3 3601a20b8618fbcf
+func CheckJump 0 - L161 50b35aa15c0cbe04
+func CheckMonsterAttack 2 1,1 L10 6cad53850d2336ab
+func CheckPowerups 0 - L0 8e4d07a58d25ac66
+func CheckRings 0 - L5 50222e26a71d14e7
+func CheckRules 0 - L3 bf7ac077fd8157f2
+func CheckSniperBow 0 - L60 2b419d864df275d0
+func CheckSpawnPoint 1 3 L0 f0c9840c4e9623fb
+func CheckWaterJump 0 - L6 0b9815315295f7b6
+func ChooseTurn 1 3 L9 e85363d33d59fd33
+func ChunkRemove 0 - L0 951585087f087be5
+func ChunkVelocity 0 - L3 01af6a3126ee54a4
+func ClassChangeWeapon 0 - L0 9a386c3483e8c19b
+func ClientConnect 0 - L0 2514b84282c37a7f
+func ClientDisconnect 0 - L1 6e670f69a018e97e
+func ClientKill 0 - L0 31085cc9a705fe3a
+func ClientObituary 3 1,1,1 L11 1a508eb3304e9049
+func ClientReEnter 1 1 L2 2c0819403af4d8ea
+func Climb 0 - L3 b15c7a7b59afadea
+func ClimbDrop 0 - L3 878b298f38c2a383
+func Corpse 0 - L0 1e1fafad959a53c4
+func CorpseThink 0 - L0 6ff43139cc0c5711
+func CountSides 0 - L4 2f120c7ded96b023
+func CreateBSpark 1 3 L0 350e8359e370c2fc
+func CreateBlueExplosion 1 3 L0 9001dcd67c23d1e2
+func CreateBlueFlash 1 3 L0 6bc2791c2c40f089
+func CreateEntityNew 4 1,1,1,1 L10 04d2ba628a161544
+func CreateExplosion29 1 3 L0 8a404d0060f8cdfe
+func CreateFireCircle 1 3 L0 8e8e22832589a73f
+func CreateGreenSmoke 3 3,3,1 L0 b24ec6ce10ecbbed
+func CreateGreenSpark 1 3 L0 e373d4422a6cf108
+func CreateGreySmoke 3 3,3,1 L0 5c9569005383ffba
+func CreateLittleBlueFlash 1 3 L0 de80b8d219f7c812
+func CreateLittleWhiteFlash 1 3 L0 9d5ef2408363e93f
+func CreateModelChunks 2 3,1 L6 ab4fe00ceab58d49
+func CreateRedCloud 3 3,3,1 L0 1e7284c208a5c217
+func CreateRedFlash 1 3 L0 4111e441bcf8fc05
+func CreateRedSmoke 3 3,3,1 L0 68db0d2318d9b334
+func CreateRedSpark 1 3 L0 6b514ea64f5ffa25
+func CreateSpark 1 3 L0 03846dc9018526d3
+func CreateTeleporterBodyEffect 3 3,3,1 L0 fda6544149247bd0
+func CreateTeleporterSmokeEffect 3 3,3,1 L0 63adcbd15cbea691
+func CreateWaterSplash 1 3 L4 583f8426c3064373
+func CreateWhiteFlash 1 3 L0 affb29263598f0cd
+func CreateWhiteSmoke 3 3,3,1 L0 716748c84a757b06
+func CreateYRFlash 1 3 L0 0eab4e7d11b1d7cb
+func Create_Missile 8 1,3,3,1,1,1,1,1 L15 07856cbe35cd5c49
+func Cru_Change_Weapon 0 - L0 915a27b96ceeead2
+func Cru_Ice_Fire 0 - L0 04a6d322106d410c
+func Cru_Wham_Fire 0 - L1 1badb199f1aa96bb
+func CubeDie 0 - L0 298503d60b6a5ac6
+func CycleWeaponCommand 0 - L1 1cc48b36e1d7a918
+func CycleWeaponReverseCommand 0 - L0 283e91eb85d58ffc
+func DarkExplosion 0 - L1 63c6cbfa607c886e
+func DeathBubbles 1 1 L2 c34dac00ec59dbfd
+func DeathBubblesSpawn 0 - L4 cde07e6277682098
+func DeathSound 0 - L0 7380763f7acb6be0
+func DecapPlayer 0 - L1 fe1b339e61a4b545
+func DecrementSuperHealth 0 - L3 9a01fd1a16213c89
+func DelayThink 0 - L0 80b3cd8e18b7da31
+func DimTorch 0 - L0 f69c44b3e9d086ff
+func DispelMagic 0 - L2 14a19d69b9821440
+func DouseTorch 0 - L0 6bd4480af01a2688
+func DropBackpack 0 - L3 dcb3bc74b821ab6d
+func DropInventoryItem 0 - L5 5625e4909c312219
+func DropPuzzlePiece 1 1 L2 f2253a330ef03cb1
+func Dwf_Change_Weapon 0 - L0 d9211a62c31bc7bf
+func EntitiesTouching 2 1,1 L14 a93c10b993b9f7b1
+func ExitIntermission 0 - L0 4660809357474293
+func FacingIdeal 0 - L1 e2dc0dc3749ebd12
+func FallAndRemove 0 - L0 e6b8994cc8164e16
+func FindDMLevel 0 - L0 0f135c741c058660
+func FindExpLeader 0 - L3 424d100bf8bbcff2
+func FindIntermission 0 - L2 c79a81db79ef057a
+func FindMonsterTarget 0 - L2 d8c12dbaa1e130d5
+func FindTarget 1 1 L3 0b51616bc05223a7
+func FingerOfGod 0 - L1 34017c171e2f70e6
+func FireAmbient 0 - L0 136ae141d386fc97
+func FireBalBolt 0 - L3 2385b355c19aa919
+func FireBlizzard 0 - L0 ef36d8f38d58e506
+func FireBloodMissile 1 1 L2 60e3354923e2becf
+func FireCB_Bolt 1 1 L42 55f207744d147d91
+func FireChain 0 - L3 cf9a8109a2bd1b8e
+func FireExplosion 0 - L1 04cac59a58b6b172
+func FireFizzle 0 - L0 9a72fb130eb4eed7
+func FireFlash 0 - L3 f57b19326631ec56
+func FireFreeze 0 - L59 23f922e2a473f864
+func FireMagicMissile 1 1 L4 dd9f5ede3a5d2135
+func FireMelee 3 1,1,1 L12 ee3593ae0f279060
+func FirePoly 4 1,1,1,1 L0 4030567a84c8add1
+func FlamingArrowThink 0 - L1 a1b17626e78062fb
+func FoundTarget 0 - L0 025e63b5743c9d7d
+func FreezeAllEntities 0 - L1 7858e5601c581349
+func FreezeTouch 0 - L2 1a8d1c515fa353a8
+func FullTorch 0 - L0 bad8f35c3a262800
+func GenerateArtifactModel 3 1,1,1 L0 f9e70b6955430867
+func GenerateTeleportEffect 2 3,1 L0 d8175aaafd804457
+func GenerateTeleportSound 1 1 L3 4d24a50a66dbdeaa
+func GetImpactType 1 1 L2 0977fa78892439c4
+func GetPuzzle 2 1,1 L0 43ac2bafbc9a5654
+func GetPuzzle2 3 1,1,1 L0 9f581ccaa3fade2f
+func GetRandomTarget 1 1 L5 0b63b5b82d5c8764
+func GibPlayer 1 3 L6 e48881bbfab9021f
+func GotoNextMap 0 - L0 436c7e008b986e23
+func GrenadeTouch2 0 - L0 d04b7626ed659f3c
+func HammerTouch 0 - L1 14016f349e30a53f
+func Head 0 - L0 b8e19234b48bb23a
+func HeadThink 0 - L0 b5333304731f8ed3
+func HeaveHo 0 - L5 57b8d9c5844fc916
+func HexenwailGamecode_* 0 - L0 283e91eb85d58ffc
+func HomeFindTarget 0 - L3 91d4b9af0e25d84e
+func HomeFindTargetEnt 1 1 L4 8025d2e92d3b50cd
+func HomeThink 0 - L70 a4429e3fe01ad803
+func HomeThinkEnt 1 1 L58 6e3158731b7bf979
+func HuntTarget 0 - L0 516780f047cc879b
+func IceCubeThink 0 - L0 c727bf1967addac8
+func ImpulseCommands 0 - L0 a7e9325fbcd06e50
+func InitTrigger 0 - L0 19a8ff958b5b9a07
+func Init_Torch 0 - L0 a574e527b91d7d99
+func IntermissionThink 0 - L0 ea66979cc69295c0
+func Inventory_Quick 1 1 L2 1682bf9a8ea4fcb0
+func Invisibility 0 - L2 16131c1de45ac656
+func ItemHitFloorWait 0 - L0 25a675a5b183a4fe
+func KillTeam 1 1 L2 7f0e7b887bc193d4
+func KillTorch 0 - L0 0a7bbe4305585509
+func Killed 5 1,1,1,1,3 L9 997e48e514245181
+func LaserThink 0 - L0 c900929033f769ea
+func LaserTripped 0 - L0 2b26f8e0490492bd
+func LightningDamage 5 3,3,1,1,1 L16 c824eadc97aec4c2
+func LinkDoors 0 - L8 ce5f29321c1310d3
+func LocateTarget 0 - L0 46fa56439749993f
+func MagicMissileThink 0 - L0 cd7e6743c30904d1
+func MagicMissileTouch 0 - L0 1225bc7824ee2c68
+func MakeFlash 1 3 L0 2e4bf70ce2a50a3e
+func MakeSolidCorpse 0 - L3 45d1e900efc97891
+func MeatChunks 4 3,3,1,1 L10 2c37c59db7d05e61
+func MeleeSpark 2 1,1 L9 afb7f1c05a2da4bf
+func MetalHitSound 1 1 L0 8bbf7f8a26a74a42
+func Missile_Arc 0 - L3 eb8bc5f62f6b2c38
+func MonsterCheckContents 0 - L0 cb40f827841325f2
+func MonsterDropStuff 0 - L1 82a358454ad623ff
+func MonsterQuake 1 1 L0 0bef6304e556bbde
+func MultiExplode 0 - L1 804aec6b6bf07f11
+func Nec_Change_Weapon 0 - L0 b9378021d95e0950
+func Nec_Mis_Attack 0 - L0 0134e8b61454e320
+func NewBestWeapon 2 1,1 L4 f52e23c4de1a0228
+func NextLevel 0 - L1 d0903f53502ef3f8
+func PainSound 0 - L0 059ecea3b395dc4a
+func Pal_Change_Weapon 0 - L0 dca6b27d63f18d00
+func Pal_DivineIntervention 0 - L1 252c3feae7835405
+func PanicButton 0 - L0 50cfb7203d849d3d
+func PlaceItem 0 - L2 892c49f05fef34a7
+func PlayerAdvanceLevel 1 1 L7 34a620fa9a10a10d
+func PlayerCrouch 0 - L0 81b10052673ad07b
+func PlayerCrouching 0 - L0 82dc433424ed91f8
+func PlayerDead 0 - L0 8e3c27e1ada32cb1
+func PlayerDeathThink 0 - L1 573c915dd85476ba
+func PlayerDie 2 1,3 L0 2e41196a8b7e52d2
+func PlayerJump 0 - L1 acbfdf33a1f48dc6
+func PlayerPostThink 0 - L0 8162bb4469b5564a
+func PlayerPreThink 0 - L6 277323d18750e617
+func PlayerSpeed_Calc 1 1 L0 7408a2d00f3ca139
+func PlayerTouch 0 - L96 8f83635562f984a5
+func PlayerUnCrouching 0 - L0 f2e767e3bd11eb95
+func PolyTurn 1 1 L4 d468ea46740c4392
+func Polymorph 1 1 L0 09a80066177849a4
+func Precache_Demoness 0 - L0 6f078fc36e99170f
+func Precache_Id_mdl 0 - L0 b43452dd74764f1e
+func Precache_hw 0 - L0 3c3186a653dce51c
+func Precache_lmp 0 - L0 de35d1acdfc99d0c
+func Precache_mdl 0 - L0 491cf6575b57a8ef
+func Precache_spr 0 - L0 5dadfa40aca163e0
+func Precache_wav 0 - L0 23acf222205e04d4
+func PrintFrags 0 - L1 ad1415b2ade6985b
+func PutClientInServer 0 - L2 8ff85681ce71179b
+func RandomVector 1 3 L6 dc9a15cd1e9ac450
+func RankForWeapon 1 1 L0 765c7429d608b9cf
+func ReadySolid 0 - L0 cacc46f2bb6f75cc
+func RemoveWaypoint 0 - L0 efdf3b9993232c88
+func ResetWaypoints 0 - L0 e336128e452e3a72
+func Ring_Flight 0 - L0 3e7e831569424882
+func Ring_Init 2 1,1 L0 eaf51de236a5aa1e
+func Ring_Regeneration 0 - L0 18709c6c1e172369
+func Ring_Turning 0 - L0 388409531ac18726
+func Ring_WaterBreathing 0 - L0 28a3e2f0c23ef7f4
+func SUB_AttackFinished 1 1 L0 bd0fcbccc3fb8446
+func SUB_CalcAngleMove 3 3,1,1 L10 783b7423165552eb
+func SUB_CalcAngleMoveDone 0 - L0 5ea1193ec8483b33
+func SUB_CalcAngleOnlyDone 0 - L0 115114fb320bdc4b
+func SUB_CalcMove 3 3,1,1 L10 7153fb5a2ea73023
+func SUB_CalcMoveAndAngle 1 1 L9 23d76ec1c80efdf2
+func SUB_CalcMoveAndAngleDone 0 - L0 e290d1b8291b844c
+func SUB_CalcMoveAndAngleInit 6 3,1,3,1,1,1 L0 865bc2c7f943ef99
+func SUB_CalcMoveDone 0 - L0 c1fac92a3b3c4655
+func SUB_CalcMoveOnlyDone 0 - L0 81c56a16847032ef
+func SUB_Null 0 - L0 283e91eb85d58ffc
+func SUB_Remove 0 - L0 f60421a1fc57d955
+func SUB_UseTargets 0 - L5 9c1ffb68c2dfe02d
+func SUB_regen 0 - L1 83be4db4c904d783
+func ScaleBoundingBox 3 1,1,1 L0 92e5586c41f30c35
+func SelectSpawnPoint 0 - L8 d6c22ebcec1c7d02
+func SendPic 0 - L0 202e244075afac79
+func SetChangeParms 0 - L0 283e91eb85d58ffc
+func SetModelAndThinks 0 - L0 601481caa6ca8fc9
+func SetMovedir 0 - L0 a5465a53fd62cfe6
+func SetNewParms 0 - L0 283e91eb85d58ffc
+func SetNextWaypoint 0 - L43 489ec0461a257d9b
+func ShakeRattleAndRoll 0 - L9 e9817be10f082df0
+func SightSound 0 - L0 392015078fca979d
+func Skip 0 - L7 8372a7f754c9c5d6
+func SmallExplosion 0 - L0 a3d2f44a3aa30a70
+func SmitePlayer 0 - L0 6552dc876b67fc4d
+func SnowJob 2 1,1 L3 71ebb6fea6295741
+func SolidPlayer 0 - L1 d8fc00681cd3a663
+func SpawnPuff 4 3,3,1,1 L10 d0d9c1aa732309b7
+func SpawnSwipe 0 - L4 cf31e9aff454137d
+func SpectatorConnect 0 - L0 0cdb55c7cad1329d
+func SpectatorDisconnect 0 - L0 bb3a812ecc24a77c
+func SpectatorImpulseCommand 0 - L0 5e79b7462f20e02a
+func SpectatorThink 0 - L0 3c2ece039cd687af
+func SpewPoison 0 - L0 d82e53171cb57157
+func SpiralThink 0 - L3 abec6744d9d18394
+func SpitTouch 0 - L1 fa14d42fc8a49144
+func SprayFire 0 - L1 e686cce11b4f3af6
+func Spurt 0 - L1 35a1e85b87204d6d
+func StandardPain 0 - L0 4603cbe29df79fdb
+func StartFrame 0 - L0 abcc3c672e40e460
+func StartItem 0 - L0 882a36fdea021ef8
+func StickMineStick 0 - L0 f6017033363fc0d3
+func StickMineTouch 0 - L6 d1ad135b0ce39249
+func StringsInit 0 - L0 283e91eb85d58ffc
+func Suc_Blrn_Fire 0 - L0 fccebcaa33ba0a94
+func Suc_Change_Weapon 0 - L0 56c29919e74d7afe
+func Suc_Forb_Fire 0 - L0 6ea341f7db0e7840
+func SuperGrenadeExplode 0 - L3 915f2356f0b12d18
+func T_Damage 4 1,1,1,1 L13 aa7420a42535f036
+func T_MissileTouch 0 - L1 dab3a92a07696ef5
+func T_PhaseMissileTouch 0 - L1 cdc216cd700b5c69
+func T_RadiusDamage 4 1,1,1,1 L14 b9dfdd9a35fc48b1
+func T_RadiusDamageWater 4 1,1,1,1 L9 793c019cd7eb6e15
+func ThroughWater 1 3 L8 22ef0c2f0f304694
+func ThroughWaterZap 1 3 L6 d68f8f5b1094f99c
+func ThrowBlood 2 3,3 L7 f99b8e56f07078e5
+func ThrowGib 2 1,1 L3 ae1818a1050d1feb
+func ThrowHammer 0 - L2 f333232adf29d823
+func ThrowHammerReturn 0 - L0 c059ee43c3530221
+func ThrowHammerThink 0 - L58 380c20555951ea4c
+func ThrowHead 2 1,1 L5 170bf793937414b8
+func ThrowMiniGrenade 0 - L6 4262e7cd67ee79c7
+func ThrowMultiGrenade 0 - L1 5250c8dc8355a7dd
+func ThrowSingleChunk 4 1,3,1,1 L7 8a993749188e0ca8
+func ThrowSolidHead 1 1 L0 a07d482783a74a5b
+func TimeBombExplode 0 - L0 cc9c0431f156221e
+func TimeBombThink 0 - L3 50bd6fa44b44d581
+func TimeBombTouch 0 - L0 9a2c2c939fc29a57
+func TinySplat 1 3 L7 316a816d9e9dbba5
+func ToggleChaseCam 1 1 L0 7c4f22d925b1d205
+func TransferWaypoint 0 - L0 a69f9d10e2bc93b2
+func TripArmed 0 - L0 78ad32e3fdd8f434
+func TripDie 0 - L0 eaa08888421a0b17
+func TripTouch 0 - L0 8ae556c209e75908
+func UnBeast 1 1 L2 19ceab29bc0aacd4
+func UpdateCTT 0 - L11 073888d6fcb7f978
+func UpdateHunter 0 - L8 f5dfd8ca487a7539
+func UpdateMissileVelocity 1 1 L0 db6805d7ac4e0b31
+func UseBlast 0 - L12 15c76c6063267d8a
+func UseInventoryItem 0 - L0 81d2f9a811f4a90e
+func UseInvincibility 0 - L3 52835bbfc0bc583d
+func UseInvisibility 1 1 L0 acbc240c8543a547
+func UseKeyFinder 0 - L1 2647f09366ead573
+func UseManaBoost 0 - L0 30226941b0a8d4c9
+func UseTorch 0 - L0 1ee16a31aebcff75
+func Use_Fireball 0 - L6 3538cd9babe2fdd6
+func Use_Haste 1 1 L0 ac94fede229c39a1
+func Use_PoisonGas 0 - L5 c158aba4e24f0966
+func Use_Polymorph 0 - L2 754590c327cf8845
+func Use_Proximity_Mine 0 - L0 7219ef965e49ddac
+func Use_RingFlight 0 - L0 690008e92ff732d6
+func Use_Summoner 0 - L4 a0ce368061e2033d
+func Use_TeleportCoin 0 - L1 8f3a58b95fd99ec2
+func Use_TimeBomb 0 - L0 2fe25a13e3423119
+func Use_TomeofPower 0 - L0 5c098713ef284e77
+func Use_Tripwire 0 - L1 35bb9d97b8ce760c
+func Veer 1 1 L4 197e90affc77e311
+func VeerThink 0 - L0 7f0e95de605a53c6
+func VelocityForDamage 1 1 L4 d85041cc9d6fdb3b
+func VictoryPic 1 1 L2 ffeda91f73ad26af
+func W_Attack 0 - L3 5becb94b63b0e954
+func W_BestWeapon 0 - L0 b3af3403eeb58c13
+func W_ChangeWeapon 0 - L18 34a11a3e006eb035
+func W_CheckNoAmmo 1 1 L0 90cd80e5df28bbe5
+func W_DeselectWeapon 0 - L0 0738bc12daac7d81
+func W_Precache 0 - L0 3c13e35d4bc10b34
+func W_SetCurrentAmmo 0 - L0 680cb879789434aa
+func W_SetCurrentWeapon 0 - L0 10c3700607f8acf5
+func W_WeaponFrame 0 - L0 81e8e133b41d0082
+func WaterMove 0 - L14 c7027a81228c7316
+func WaypointTouch 0 - L0 b51ac22fb6d16f04
+func Wrath_Of_God 0 - L2 63e3eb373c733d75
+func WriteTeam 2 1,1 L3 490ca9a9d87ec59b
+func ZeBrains 5 3,3,1,1,1 L0 808d578f0e08fbdc
+func adjustInventoryCount 3 1,1,1 L5 5550c75ec5f6c9cf
+func ahead 2 1,1 L16 c27c092270dbb2b1
+func ai_attack_face 0 - L0 b4073d7610441ca0
+func ai_back 1 1 L0 64cec63287f749ce
+func ai_charge 1 1 L0 cdb194c086bc3e42
+func ai_charge_side 0 - L4 dea0d444f7407ded
+func ai_face 0 - L0 2f8338b7d3c10d42
+func ai_forward 1 1 L0 322e5390995ec6e2
+func ai_melee 0 - L7 16727bc62ef271d8
+func ai_melee_side 0 - L4 c2739b71e0b56a24
+func ai_pain 1 1 L2 7f5248c6c7a8d0b1
+func ai_painforward 1 1 L0 c67bf7db6d5055ad
+func ai_run 1 1 L0 e3c79e2996be0a0f
+func ai_run_slide 0 - L1 ac498a12f76e10b9
+func ai_stand 0 - L0 24e25af39a3df09b
+func ai_turn 0 - L0 9ca75e99b9abf26d
+func ai_walk 1 1 L0 e97bf2a8b6f0a287
+func aim_adjust 1 1 L5 7a1d9e8de6caea01
+func al_delayed_init 0 - L1 a65302e1de77e27c
+func ambient_lightfader 0 - L0 9c18228d6c16f508
+func ammo_arrows 0 - L0 b598f20542e887d0
+func ammo_grenades 0 - L0 d4b152bfaeb65842
+func anglemod 1 1 L0 456db82456138d65
+func angletrigger_blocked 0 - L0 cc1a5de78fe315d6
+func angletrigger_done 0 - L0 f4ab8e48876a9af9
+func angletrigger_use 0 - L3 7b588d974f826708
+func armor_calc 2 1,1 L7 73bb342ac0d78f8c
+func armor_inv 1 1 L2 91ade69988b8b9c6
+func armor_touch 0 - L2 b96279d8373d0179
+func art_HealthBoost 0 - L0 575a1ea5dbbac227
+func art_SuperHBoost 0 - L0 fba01fc38c0bbd08
+func art_blastradius 0 - L0 3c9e4fe7a2236779
+func art_climb 0 - L0 94d898544bf6b355
+func art_cubeofforce 0 - L0 82613c9dcaa3aec3
+func art_glyph 0 - L0 fe9576bd3f78a14b
+func art_haste 0 - L0 681f11203d97cf9b
+func art_invincibility 0 - L0 afb69248c1e9b1c9
+func art_invisibility 0 - L0 c3f6ecac8035160a
+func art_manaboost 0 - L0 abd4f7a95faa3ac0
+func art_polymorph 0 - L0 4e944aa581728096
+func art_summon 0 - L0 b2fb04b7a7d26139
+func art_sword_and_crown 0 - L0 aeb26e00d7a96907
+func art_teleport 0 - L0 3b2fb36fc4123e16
+func art_tomeofpower 0 - L0 9934fab7e6b35d09
+func art_torch 0 - L0 ecc2b42f2ee20a08
+func artifact_touch 0 - L5 fe0ecd0f11085cce
+func axe_a 0 - L0 dd1663d4753591b5
+func axe_deselect 0 - L0 8194a42d06b52e6b
+func axe_ready 0 - L0 b4ec1a237600505c
+func axe_select 0 - L0 8ed94e94527fad00
+func axeblade_fire 0 - L2 a0d029b76f77d316
+func axeblade_gone 0 - L0 69e2d21102848739
+func axeblade_think 0 - L0 88a80a814e496b53
+func ballista_fire 0 - L0 eba3c509b91f93ea
+func ballista_think 0 - L10 27bdbab1e8e90da5
+func barrel_check_float 0 - L4 0f081a37695d19da
+func barrel_die 0 - L12 ae53c695ee9f2028
+func barrel_drop 0 - L0 c1ac6b220f73836c
+func barrel_go 0 - L0 5a7d18f1cbfcf510
+func beast_charge 0 - L0 c81de2c50bc9c468
+func become_attacker 1 1 L0 35db91eb31a0a2aa
+func become_defender 1 1 L0 ba5c39abfe6dfdfe
+func become_either 1 1 L4 2d6baf6130f2c406
+func bell_attack 1 1 L10 3318ea6ccd1653c8
+func bell_bigring 0 - L0 ba222a79d81fa0e8
+func bell_ring 0 - L0 b0c0ac3e416f2bab
+func bell_smallring 0 - L0 0f1d60f3da97a0ba
+func berzerker 0 - L2 8769a999fa65e3f6
+func berzerker_spell_touch 0 - L0 f2e0a92f1e5bdc2a
+func bestow_excalibur 0 - L0 04beec7964e685e6
+func blizzard_think 0 - L7 6b41e21eaa376eac
+func blood_splatter 0 - L0 43c3d542491462ee
+func bloodrain_deselect 0 - L0 87605403be811e31
+func bloodrain_fire 0 - L0 194ef570a75838aa
+func bloodrain_jellyfingers 0 - L0 47dca672f513ebec
+func bloodrain_ready 0 - L0 f09d26d53d9a68ab
+func bloodrain_select 0 - L0 632f2edc7cb4d7f7
+func blrn_normal 0 - L0 c20dd388133a9797
+func blrn_power 1 1 L0 3cfef43438d7188d
+func bprinti 2 1,1 L0 4945ba8b82e962b8
+func bprintname 2 1,1 L0 c9ca318f2d676628
+func breakable_brush 0 - L0 51e92d76c8d56426
+func breakable_hurt_use 2 1,1 L3 8e4ce55a800c0543
+func brush_no_link_use 0 - L0 a93201ebd7acbe1d
+func brush_pushable 0 - L0 53e022a0be274973
+func brush_use 0 - L1 7ba174d924f26a9b
+func brush_use_hierarchy 0 - L3 4576311729979ea6
+func brush_use_ordered 0 - L2 9908473ee6cfa046
+func bubble_bob 0 - L4 9f14479093b2c333
+func bubble_remove 0 - L0 1e46e211b4dda618
+func bubble_split 0 - L1 89dfcb95c735502b
+func burn_it 0 - L0 19f0535032ebc962
+func burn_out 0 - L0 ce9ce0a37b8e88ee
+func burner_think 0 - L0 32717a1827e418e2
+func button_blocked 0 - L0 283e91eb85d58ffc
+func button_done 0 - L0 a66451438ef4cfd1
+func button_fire 0 - L1 ff2611ad76285404
+func button_killed 0 - L0 5217d51e4676e90f
+func button_return 0 - L0 79c2ad38e994fc21
+func button_touch 0 - L0 5486eb762ad1329e
+func button_use 0 - L0 ad044b14d2be898e
+func button_wait 0 - L0 fc993b5511a46b71
+func byte_me 1 1 L3 bbe1fd35cbf0101a
+func camera_remote 0 - L0 03dedc3ec837f6c6
+func camera_target 0 - L0 bf809309d9b1ad85
+func cant_fit 2 3,3 L16 cdbcdbbfa2dfe191
+func catapult2_touch 0 - L125 d466ad9a8cc3f9cf
+func catapult_fire 0 - L20 e726c078b90a6ada
+func catapult_pain 0 - L0 3054255e8bb1a8ee
+func catapult_ready 0 - L84 6f737cd75b6a7d0e
+func catapult_reset 0 - L0 5f60c7f5aadd2652
+func catapult_wait 0 - L2 56655468b361e113
+func cauldron_run 0 - L3 7ff7d66d72121030
+func centerprint_all_clients 2 1,1 L3 3c44ead20224ea31
+func changelevel_touch 0 - L0 9b547d5690c7fe3b
+func changelevel_use 0 - L1 73f40347f4e9f208
+func check_axis_move 3 3,1,1 L6 0adaada51f96b1b6
+func check_find_linked 0 - L2 74df26a03e9249c0
+func check_heading_left_or_right 1 1 L13 7f73a8fdb6c4d9d2
+func check_legal_spell_target_infront 0 - L0 ccf194995c779a30
+func check_pos_enemy 0 - L0 e7ec916539ff96cd
+func check_puzzle_pieces 3 1,1,1 L6 6717c42ce241a3ca
+func check_siege_team 0 - L0 3aacd191c609cc00
+func check_use 0 - L2 f8e4c44e2bac173c
+func check_view 5 1,3,3,1,1 L10 ee473810fdb27ab4
+func check_z_move 1 1 L3 982991b872d385ad
+func checkenemy 0 - L1 afdd89b7cf5ae443
+func chunk_death 0 - L106 3349fc876feb2ef7
+func chunk_reset 0 - L0 e15d5645fe28f7ce
+func clear_path 2 1,1 L8 a528bd07fcfcf160
+func client_has_piece 2 1,1 L0 c04ac8bd70a4c992
+func client_remove_piece 2 1,1 L0 6ff4bfd57fa94b80
+func control_return 0 - L0 472cff22f33d383e
+func control_touch 0 - L7 c9ddc7afb89ea255
+func corpseblink 0 - L0 4a8ca3ee5e1f00c8
+func countPlayers 0 - L1 73e4428a370b7841
+func counter_find_linked 0 - L2 9a3df379c35fe5b3
+func counter_return_buttons 0 - L1 5098c875c8c4af11
+func counter_use 0 - L0 5cab211aab11f090
+func counter_use_ordered 0 - L3 c36d2139bad9f29f
+func crandom 0 - L0 cda2136fbef69f8e
+func crossbow_deselect 0 - L0 6fbc88f038820e34
+func crossbow_fire 0 - L1 aa809ae9efaad3c9
+func crossbow_idle 0 - L0 85558b6c4f133267
+func crossbow_select 0 - L0 d9b9c39762f60d8c
+func crusader_soul_touch 0 - L0 4edde97a81d438cf
+func crusader_sphere 1 1 L4 f77bd7339bb5732c
+func crusher_crush 0 - L0 cc1a5de78fe315d6
+func crusher_go_down 0 - L0 61d36d5f2bc61465
+func crusher_go_up 0 - L0 de0c0959e4c16da7
+func crusher_hit_bottom 0 - L0 bb7d380fed596fc8
+func crusher_hit_top 0 - L0 fde37501a2f1593e
+func crusher_slide 1 3 L0 0e486b0f0122c30f
+func crusher_slide_next 0 - L5 49b49082c4b46f9e
+func crusher_trigger_use 0 - L0 b01f52dc1076c58a
+func crusher_use 0 - L0 b7e6896bcc832e01
+func cube_point_to_key 0 - L7 4ab6869dd12d9cdb
+func delete_ents 0 - L1 39128bc3cb5d6c7d
+func dispel_spell_touch 0 - L0 ea2096eb17fbd68b
+func do_contents_dam 0 - L0 0a5052b1e8c81d28
+func do_fireball 1 3 L7 b6853ad6ce06248e
+func do_lightning 8 1,1,1,1,3,3,1,1 L15 9590633775f99584
+func do_lightning_dam 3 1,1,1 L6 2536f51d45500ac2
+func do_shard 3 3,1,3 L11 3a86a51190e7f5d5
+func do_spit 1 3 L7 653982e13da281b4
+func door_blocked 0 - L0 ae5fc562fefd640d
+func door_blocked_mp 0 - L1 edfaea5d573d2c10
+func door_crash 1 3 L0 6f0668f205a97d76
+func door_crash_next 0 - L16 2c0d757476de6514
+func door_damage 0 - L0 cc1a5de78fe315d6
+func door_fire 0 - L2 e5265e146208676f
+func door_go_down 0 - L1 583648b888eaa316
+func door_go_up 0 - L0 3f3c16734ee31160
+func door_hit_bottom 0 - L0 010b962d20d5f60b
+func door_hit_top 0 - L0 a8bc26cc90427315
+func door_killed 0 - L1 bb3fdfa9ca6c1a03
+func door_rotate_incr 0 - L3 419e4715b28e8338
+func door_rotate_incr_done 0 - L0 283e91eb85d58ffc
+func door_slide 1 3 L0 eaf2f077a544ab73
+func door_slide_next 0 - L8 3c047eef57734ae0
+func door_sounds 0 - L0 25d2270874142c4e
+func door_touch 0 - L3 5b070f76ccf8862d
+func door_trigger_touch 0 - L4 1fa36c0e21d19c2b
+func door_use 0 - L1 f1e15bb7e5423dbc
+func dropStep 0 - L5 943daab2c6a9293f
+func end_siege_game 2 1,1 L3 cf4029a4638f269c
+func excal_reset 0 - L0 af5f02a75df44489
+func excal_swing1 0 - L0 b5fe41982673cd03
+func excal_swing2 0 - L0 0396bd4ecf20e5d6
+func execute_changelevel 0 - L0 2202bea0b1e5cae3
+func explosion_done 0 - L0 1026b47ea33d34a1
+func explosion_use 0 - L0 75438c661318a2cc
+func extrapolate_pos_for_speed 4 3,1,1,1 L29 a0b1b9a469a0c8f0
+func fade_down 0 - L0 7edd23ec9f8c4640
+func fade_up 0 - L0 3104c818ddf28c6a
+func fadelight 0 - L0 fb2b3926ef55cace
+func fd_secret_done 0 - L0 e3a4c2a6835064e1
+func fd_secret_move1 0 - L0 d87875f01f187d86
+func fd_secret_move2 0 - L0 52a5ae3926a78189
+func fd_secret_move3 0 - L0 1ec55c9a8afffd0f
+func fd_secret_move4 0 - L0 fb0b247bc5cefbd3
+func fd_secret_move5 0 - L0 edc797514540e31f
+func fd_secret_move6 0 - L0 0494017dede1b2de
+func fd_secret_use 0 - L1 ade20f164cf5abe5
+func fexp 2 1,1 L3 9ff164fac0f8827c
+func fire_fly 0 - L1 48f334c9978999a7
+func fire_hurt_field_touch 0 - L0 a02d2bd03d1ccb7b
+func fire_punchdagger 0 - L81 9c1a6bd0dbd3d689
+func fire_touch 0 - L0 3c58d0f5f5370cb5
+func fireballTouch 0 - L1 826254fb9b059e96
+func fireball_1 0 - L1 002434b2095a3c45
+func fireball_think 0 - L0 49f82815d84d2a76
+func fish_attack 0 - L0 dadf5c94dd34e7d0
+func fish_die 0 - L0 f60421a1fc57d955
+func fish_follow 0 - L0 9e35dae11a6fbc5f
+func fish_friends 0 - L3 e07a61f8aca4953f
+func fish_hover 0 - L1 8160e47b2fbec4bf
+func fish_melee 0 - L7 7108c817e5b2dc11
+func fish_move 0 - L1 e765a605a55f3d16
+func fish_run 0 - L0 ed70ad96535989ea
+func fish_stand 0 - L0 3296a5691535d4fb
+func fish_walk 0 - L0 eb1263a944270ff2
+func fix_vel 0 - L0 695fd4fb7ab64297
+func flameball_spawn 2 3,1 L0 a0d58998d9f13af9
+func flameball_think 0 - L0 ab47bef2e28d338a
+func flameball_touch 0 - L5 b5f659b345d9aec5
+func flameorb_deselect 0 - L0 1393057e68419e75
+func flameorb_deselect_normal 0 - L0 aa65f083cb86bb8b
+func flameorb_deselect_power 0 - L0 612814b3ba09f38b
+func flameorb_fire 0 - L0 538bef71746dd23e
+func flameorb_jellyfingers_normal 0 - L0 a4cc3dda7e0dfded
+func flameorb_jellyfingers_power 0 - L0 5eaecfe16937f514
+func flameorb_ready_normal 0 - L0 bc6224ce3fa96fb1
+func flameorb_ready_power 0 - L0 1beab4a9a258ca30
+func flameorb_select 0 - L0 8c602e8c63510576
+func flameorb_select_normal 0 - L0 1f3b44de4c176f2c
+func flameorb_select_power 0 - L0 38f45813b5f04c18
+func flameorb_to_normal 0 - L0 b96983a3f0ed3695
+func flameorb_to_power 0 - L0 d69d228e66e46c1c
+func flamestreamThink 0 - L7 106cac44dbb252e5
+func flamestream_fire 0 - L0 7821eda89b6a327b
+func flamestream_touch 0 - L11 491f2c735e7e404f
+func flameswarmBoom 0 - L3 83f910e2dc9913b5
+func flameswarmThink 0 - L0 ccec388d65b0e993
+func flameswarm_fire 0 - L0 1d128ec1c2c76f5f
+func flameswarm_touch 0 - L8 25bb3bb0cad24d2b
+func flammable 1 1 L0 c0a5ef01a30c7cbd
+func flash_remove 0 - L0 f60421a1fc57d955
+func flash_wait 0 - L0 4b974f6867f47e5f
+func flashspin 0 - L0 c278f1b4b9704e9f
+func float 0 - L7 a9c85d7f3aba1e41
+func fov 3 1,1,1 L10 b27f621851c80cb2
+func fstep_fade_out 0 - L0 433d696a0d99d6d2
+func func_angletrigger 0 - L0 fbf296ccdfb26e20
+func func_button 0 - L0 355147f6121715fd
+func func_crusher 0 - L0 cb258cbeaa816fc3
+func func_door 0 - L1 bb599eb8452f8904
+func func_door_rotating 0 - L3 b26332b9f0647112
+func func_door_secret 0 - L0 63217b9c815bcfe3
+func func_illusionary 0 - L0 fdeca1f1cbe133e6
+func func_newplat 0 - L0 df6ca181a611faf9
+func func_obstacle 0 - L0 f4e79eb37e1620a8
+func func_plat 0 - L0 d9fab01e97e8bdce
+func func_pressure 0 - L0 5f1194b243cd9d43
+func func_rotating 0 - L0 580a8c83fd018a06
+func func_rotating_movechain 0 - L0 eda44362db2937cb
+func func_train 0 - L1 9b44e225f30e466b
+func func_train_find 0 - L1 70603966576f085e
+func func_train_find_mp 0 - L1 c112f5abbaa49107
+func func_train_mp 0 - L1 0a2bc7cb7bac0f2e
+func func_wall 0 - L0 bbf70d112fe59793
+func func_wall_use 0 - L0 76dc94103c3681a5
+func fx_flash 1 3 L4 a13d6b593498578b
+func fx_smoke_generator 0 - L0 3ced40af0d1c6879
+func gauntlet_a 0 - L0 edfbfb63a0f693d9
+func gauntlet_b 0 - L0 0bd3646e0de979e4
+func gauntlet_c 0 - L0 0d4538cd14955912
+func gauntlet_d 0 - L0 797a9df8177374fe
+func gauntlet_deselect 0 - L0 e24cf221eb746240
+func gauntlet_fire 1 1 L9 08bb532efb2ef167
+func gauntlet_ready 0 - L0 4c5421b11c702320
+func gauntlet_select 0 - L0 50ab6a7893400c0c
+func gauntlet_twitch 0 - L0 d7f95f7313c25ad2
+func getBackpackSize 1 1 L2 abe6e2958e9a3514
+func getInventoryCount 2 1,1 L0 5f35bf8a51dafe26
+func get_visibility 2 1,1 L5 6a622e8f5a43f0a3
+func global_sound_ent 1 1 L2 ec5d5152911038e3
+func go_smear 0 - L0 d29c28542c99273c
+func go_smite 0 - L0 2e62a1378910eb96
+func go_up 0 - L0 eec6c76903d493ce
+func grenade_deselect 0 - L0 922690db7aabc083
+func grenade_idle 0 - L0 55159a7b3d16e8fb
+func grenade_reload 0 - L0 652d31e655329c5c
+func grenade_select 0 - L0 5a708c4550968389
+func grenade_throw 0 - L0 5a1e2a66158ce581
+func grenade_trail 0 - L0 a0193154cbf97ed4
+func gsent_go 0 - L0 64a3b9b93be479c6
+func hammer_bounce 0 - L0 754cd430d3b7c2b5
+func heading 3 1,1,1 L16 4bbea5cba847e145
+func heal 0 - L2 afbb051b387a78be
+func health_spell_touch 0 - L0 c0cd02149e355690
+func hurt_on 0 - L0 863ca182708fb1fb
+func hurt_touch 0 - L0 6da3bd236edca1c0
+func ice_hit 0 - L0 6363e8307f712335
+func ice_melt 0 - L0 fc1b10282214ef57
+func ice_slab_melt 0 - L0 f9993f63736cb894
+func ice_think 0 - L0 c8ee4e9f16160e47
+func ice_touch 0 - L0 fe23d62d5d0d002b
+func iceballThink 0 - L0 82b9aa7bd56a2543
+func icestaff_blizzard 0 - L0 d971e45731045dde
+func icestaff_deselect 0 - L0 8827f2f5576d0b10
+func icestaff_f1 0 - L0 6ea9011ce4f59256
+func icestaff_f2 0 - L0 fce155f56d4ff758
+func icestaff_f3 0 - L0 eb277a03ff142569
+func icestaff_f4 0 - L0 9837a0ef3bc2a9d2
+func icestaff_f5 0 - L0 5eed02f75ac023ba
+func icestaff_idle 0 - L0 c560eae630a19d79
+func icestaff_select 0 - L0 f7fd2887340645ae
+func icestaff_shard 0 - L1 31ab5e75f1f78e5c
+func ihealth_touch 0 - L2 6f4e29e02ef575af
+func imp_abort_swoop 0 - L0 f02dbcdb15235005
+func imp_attack 0 - L0 ff3f9438d3a84786
+func imp_attack_anim 0 - L0 05b1b0003a26ef01
+func imp_awaken 0 - L0 35b71c226f160983
+func imp_check_attack 0 - L106 11f4dd9091737024
+func imp_check_defense 0 - L17 4c031c89e9a575bc
+func imp_check_too_close 0 - L2 399f7d605defbf7b
+func imp_die 0 - L0 16eaf40f298a3e12
+func imp_die_init 0 - L0 8a618ddf75e7d82c
+func imp_dive 0 - L0 fa98e700c42179a0
+func imp_drop 0 - L0 8d044727d1d8030e
+func imp_enter_swoop 0 - L6 a00e827026d0cf2d
+func imp_ferry 0 - L4 806d59ef5895b195
+func imp_find_target 0 - L6 e378935adccc2560
+func imp_fly 0 - L0 b84f2abff7a2b15e
+func imp_hover 0 - L1 1aaded570895fbbf
+func imp_melee 0 - L54 a0f01b9568a352d3
+func imp_missile 0 - L0 1ddfd49edfde29da
+func imp_move 0 - L83 65e5a8e0b7ccb36c
+func imp_new_action 0 - L1 bf8e4893a5242494
+func imp_pain 2 1,1 L0 b692fc44afd3a8d0
+func imp_pain_anim1 0 - L0 78b7752c8c367057
+func imp_pain_anim2 0 - L0 6cfa0441564499f6
+func imp_pick_up 0 - L0 5d3b5bb2dbae6e77
+func imp_rise 0 - L0 e75a95b8b4b899c6
+func imp_set_speeds 0 - L2 ec24b586967f7870
+func imp_strafe_left 0 - L3 c14bc2be6db486e6
+func imp_strafe_right 0 - L3 40cbdb9beb085a6d
+func imp_straight_swoop 0 - L0 1cae40a4c8cb7afe
+func imp_swoop_charge 0 - L9 58d29f9af5ab0940
+func imp_swoop_end 0 - L0 0bd0f82f34b026ab
+func imp_touch 0 - L8 c28948571d8f3f4a
+func imp_up_down 0 - L6 827fb064f0237279
+func imp_use 0 - L0 4de4c58c29c4747c
+func imp_wait 0 - L0 0396fe5998065680
+func impmonster_start 0 - L0 4f8602bc87f3354c
+func impmonster_start_go 0 - L0 7b705d829e4ab625
+func info_intermission 0 - L0 283e91eb85d58ffc
+func info_null 0 - L0 f60421a1fc57d955
+func info_player_attacker 0 - L0 a5e498acf36dc57e
+func info_player_coop 0 - L0 283e91eb85d58ffc
+func info_player_deathmatch 0 - L0 c8f0472424ababb9
+func info_player_defender 0 - L0 4887b9f429c9d7f9
+func info_player_start 0 - L0 283e91eb85d58ffc
+func info_player_start2 0 - L0 283e91eb85d58ffc
+func info_teleport_destination 0 - L0 401275c8ce6b676a
+func infront 1 1 L0 c0976a5141e1ad8a
+func infront_of_ent 2 1,1 L13 f9dcfd07d33ee9ab
+func init_corpseblink 0 - L0 6d068c4dd8d03c30
+func init_imp 1 1 L0 b138076168ece091
+func initialize_lightstyle 0 - L0 5ccde2d8477df3c4
+func interval_use 0 - L0 de200a9ed495b457
+func invis_spell_touch 0 - L0 afbf30a6849c31a5
+func isFlammable 0 - L0 6132b3b732e53503
+func item_armor_amulet 0 - L0 b8ae3c1804ef899e
+func item_armor_bracer 0 - L0 2b8d0ab103dda045
+func item_armor_breastplate 0 - L0 d36cf2611aa32a5b
+func item_armor_helmet 0 - L0 3b773acedf58ca7b
+func item_health 0 - L0 6b59cdfce9af215e
+func item_mana_blue 0 - L0 10002fdb231b59a1
+func item_mana_both 0 - L0 2efdb2f3a2c46f38
+func item_mana_green 0 - L0 3a164d13020a246c
+func item_spawner 0 - L0 2fdbd5e99725c14b
+func item_spawner_use 0 - L0 abcd2c5d074816be
+func jail_touch 0 - L3 8f94a8bf44b593f4
+func key_tracker_vigil 0 - L3 8c18dc95161be426
+func launch_axe 2 3,3 L89 32a122acfa716cb0
+func launch_spike 2 3,3 L0 41dc6cdadff3fb41
+func launch_spread 1 1 L11 626b6d83ac8dd36c
+func let_go_excal 0 - L1 9d9bc69e00393e3c
+func light 0 - L0 22c7f340b18f1caf
+func light_burner 0 - L0 6ec0eb11f8479266
+func light_flame_large_yellow 0 - L0 1b61eaf5273d584b
+func light_flame_small_yellow 0 - L0 2ed3e2255dcfabd8
+func light_gem 0 - L0 883ef31984d52cf8
+func light_lantern 0 - L0 f784df37e999c5ea
+func light_palace_torch 0 - L0 22894004cc4ac140
+func light_thunderstorm 0 - L0 900026be49d8ff34
+func light_torch_castle 0 - L0 4174b823466c7af7
+func light_torch_eqypt 0 - L0 9ce052fdbadf35aa
+func light_torch_meso 0 - L0 4fc181c7acec470f
+func light_torch_rome 0 - L0 258f360b946e7f28
+func light_torch_small_walltorch 0 - L0 4f247608d3cbf79e
+func lightning_init 0 - L0 7fca79e046fc3cdc
+func lightning_strike 0 - L11 f45ddaece94922d3
+func lightstyle_change 1 1 L0 80664ee98decaad5
+func lightstyle_change_think 0 - L0 ffb36fac957dd1cc
+func lineofsight 2 1,1 L8 49815d2310d27b96
+func linkBreakables 0 - L8 d468f707fb33268e
+func locate_first_target 0 - L0 1c2435c34bd7afb8
+func longbow_deselect 0 - L0 c19b3ffceb867adb
+func longbow_fire 0 - L1 dd63c089e20fa706
+func longbow_idle 0 - L0 d87f8b56411dd459
+func longbow_select 0 - L0 a9610138c17e7360
+func look_projectiles 0 - L4 0531f2f5a97feb32
+func magicmis_deselect 0 - L0 c9f7177cb6c2cc19
+func magicmis_fire 0 - L0 cc2b4afef8849fe3
+func magicmis_jellyfingers 0 - L0 050be7c244de7df8
+func magicmis_ready 0 - L0 9a4dabf78615854e
+func magicmis_select 0 - L0 da5df3f930c18795
+func magicmis_select_from_bone 0 - L0 f3765871f3681364
+func main 0 - L0 13ac0f82b54281b8
+func make_blizzard 0 - L3 f38467f4fbcb40ef
+func make_chunk_reset 0 - L0 fb709b8e46c362bd
+func make_ripple 0 - L0 a641268c555515d8
+func make_splatter 0 - L0 421caa7077aa4de2
+func makeplayer 0 - L0 11086153988d8016
+func mana_touch 0 - L2 a4bcb6c47d44c09c
+func max_playermana 0 - L0 021f5a8b7a21f58c
+func melee_dmg_mod_for_strength 1 1 L2 701eef95ca166272
+func mercury_speed 0 - L2 85b4f4d0c7158fe9
+func mezzo_block 0 - L0 7d52bd248858008f
+func mezzo_block_return 0 - L1 478c3315ad9ce20d
+func mezzo_block_wait 0 - L0 d1a0a94c597faaaa
+func mezzo_charge 0 - L0 b80e6e85fd73b18b
+func mezzo_charge_leap 0 - L0 9c624aceb6f022dc
+func mezzo_charge_stop 0 - L0 f4db6b8a2a198b93
+func mezzo_check_defense 0 - L126 eff80823417b59fd
+func mezzo_check_duck 1 1 L20 fca433fb00e3a714
+func mezzo_check_jump 1 1 L9 e4bf487b444062aa
+func mezzo_choose_roll 1 1 L2 1eaedc8bca903f2b
+func mezzo_clobber 0 - L1 7e17cdb30c8a789f
+func mezzo_die 0 - L0 702219d3ae972635
+func mezzo_duck 0 - L4 8642760f0cdcd290
+func mezzo_idle_sound 0 - L1 3b8dfe14e596eceb
+func mezzo_in_air 0 - L0 f9f7c98bea16dadd
+func mezzo_jump 0 - L0 03d406b0ba90fbfb
+func mezzo_land 0 - L0 e96c1e852da57a17
+func mezzo_melee 0 - L0 5ffdc4e380781c84
+func mezzo_missile 0 - L0 3d23c8eb70490a5c
+func mezzo_pain 2 1,1 L0 4ebf317b7bc4e927
+func mezzo_pain_seq 0 - L0 1d0d88271920f909
+func mezzo_reflect_trig_touch 0 - L10 e432a658925a20ef
+func mezzo_roar 0 - L0 9c272c93ec4ef26f
+func mezzo_roll_forward 0 - L0 f59754a75ad869d5
+func mezzo_roll_left 0 - L3 71e9fe9efa45eec4
+func mezzo_roll_right 0 - L4 0b50fb92701b41d3
+func mezzo_run 0 - L0 127c43ddb2facbb3
+func mezzo_run_loop 0 - L0 db442d03a1fd518f
+func mezzo_run_think 0 - L32 6b07d23076914aeb
+func mezzo_skid 0 - L2 8ee9f7733f88d3ef
+func mezzo_slam 0 - L29 ae483dce6b5aa746
+func mezzo_stand 0 - L0 cd905c27d5096487
+func mezzo_stand2 0 - L0 53aebe9fb6ca8736
+func mezzo_sword 0 - L23 e168621ffb753c09
+func mezzo_twirl 0 - L0 d1a9ee4ef491a76a
+func mezzo_walk 0 - L0 cd6bfe7eaea68d5e
+func misc_fireball 0 - L0 ee862632604b81e1
+func misc_ripples 0 - L0 0fb69ebde651d5c5
+func mmis_normal 0 - L0 f10c6f7da8a4bdb6
+func mmis_power 0 - L0 8f09329ed17a8225
+func monster_death_use 0 - L0 99eed08828fdaedc
+func monster_fish 0 - L0 91859e10e7999600
+func monster_imp_fire 0 - L0 e2394dc50579a3f5
+func monster_imp_ice 0 - L0 e023f9d75a9640ce
+func monster_imp_lord 0 - L0 11962ceef0d6744b
+func monster_mezzoman 0 - L0 895eff1b1a75f910
+func monster_pirhana 0 - L0 0ad30cdc6d489548
+func monster_pissed 1 1 L0 cc769218ddbb9d3f
+func monster_rat 0 - L0 5d902fcfed09e8c4
+func monster_ratnest 0 - L0 2de2e95f7a9d82ba
+func monster_sheep_bite 0 - L0 8de350d7929a3328
+func monster_sheep_run 0 - L0 0febf5b30ab551d8
+func monster_use 0 - L0 f34f516837e5c380
+func monster_werejaguar 0 - L0 b4bc014c14e0fc9c
+func monster_werepanther 0 - L0 895eff1b1a75f910
+func moveswipe 0 - L3 d841fc3b0370796e
+func multi_killed 0 - L0 b66749fe0362b5a2
+func multi_touch 0 - L3 9e9b775d48235db7
+func multi_trigger 0 - L0 74eabf0b3307fc0f
+func multi_use 0 - L3 8612e203bd03a732
+func multi_wait 0 - L0 5eb97699a60578c1
+func navigate 1 1 L12 0fcf6b247c56a8ce
+func necro_soul_touch 0 - L0 42d3ef8e9333bbe5
+func necromancer_sphere 1 1 L4 1a5b00487bb679f1
+func new_movedir 2 3,1 L0 f7ecd21e750b054b
+func newplat_calc_down 0 - L0 c61d1814481262dd
+func newplat_calc_up 0 - L0 b395dee3dfc58858
+func newplat_center_touch 0 - L0 47692f5bc4e0bc45
+func newplat_crush 0 - L0 11fcc32696bd98f5
+func newplat_go_down 0 - L0 af8b1bdc5d8a3725
+func newplat_go_up 0 - L0 afca779dd4b2b162
+func newplat_hit_bottom 0 - L0 c1982e7966d0d2f3
+func newplat_hit_top 0 - L0 d523dd4f47eb3bbc
+func newplat_spawn_inside_trigger 0 - L1 f9141fafb78cc02e
+func newplat_trigger_use 0 - L0 e7a9581db96860aa
+func num_for_weap 1 1 L0 ebfa84d333fa6dff
+func numplayers 0 - L2 e1e4cad5e828fa22
+func obj_ballista 0 - L0 ecb85d9519e4fff7
+func obj_barrel 0 - L0 cc0a8e98753d3751
+func obj_barrel_explode 0 - L0 74beb23024b069c1
+func obj_barrel_explode_go 0 - L1 507671007fdd2d06
+func obj_barrel_exploding 0 - L0 133be1a9ba5dae9a
+func obj_barrel_fake_chunk_death 0 - L7 a8a9c647f7bd8496
+func obj_barrel_gfire 0 - L0 34998cc170ea2003
+func obj_barrel_gfire_explode 0 - L0 b11fb0cf5e35320f
+func obj_barrel_gfire_light 0 - L0 424ffaaf1879f935
+func obj_barrel_indestructible 0 - L0 3e20d4aeba7714ab
+func obj_barrel_roll 0 - L43 3e2a9940db6d6308
+func obj_barrel_shoot 0 - L0 cb2c464f5ff7c9c5
+func obj_barrel_use 0 - L0 fe414fc16fb03129
+func obj_barrel_use_explode 0 - L0 84cff0d77685eea8
+func obj_barstool 0 - L0 dcb3147adf12d809
+func obj_beefslab 0 - L0 aa6116f3c98f1702
+func obj_bell 0 - L0 93e78bf282d74594
+func obj_bench 0 - L0 1535217ccf0fdd91
+func obj_bonepile 0 - L0 2fc91640a35cee4f
+func obj_book_closed 0 - L0 b365be0b19267254
+func obj_book_open 0 - L0 66fd8b90398c6ef5
+func obj_bush1 0 - L0 b33645509d714010
+func obj_cart 0 - L0 daef65cefb485fc1
+func obj_catapult2 0 - L0 0a2f0c8213ffedc7
+func obj_cauldron 0 - L0 3e8a26badabe3520
+func obj_chair 0 - L0 a58a09cdb7baeb20
+func obj_chest1 0 - L0 9dd01ab7b89af648
+func obj_chest2 0 - L0 748c63b1c23a9acb
+func obj_chest3 0 - L0 af4103dfa88bc3b2
+func obj_corpse1 0 - L0 af7343bab4a020f3
+func obj_corpse2 0 - L0 fcd678a0b48866ac
+func obj_fence 0 - L0 fe0088a45cf497df
+func obj_flag 0 - L0 9c3a5c2014583d98
+func obj_fly_hurt 1 1 L86 ef8e6d4ac94a0ee5
+func obj_fountain 0 - L0 d776dbd1e9fd28b7
+func obj_hedge1 0 - L0 466f56ad753311a2
+func obj_hedge2 0 - L0 add813e9099604d5
+func obj_hedge3 0 - L0 518c04c163e6d861
+func obj_ice 0 - L0 4b65a2bdf39d021d
+func obj_lady_of_the_lake 0 - L0 9e6899862eea03f0
+func obj_pew 0 - L0 dd80a47135bfe1c2
+func obj_plant_generic 0 - L0 0696bb1ec1a5397e
+func obj_plant_meso 0 - L0 2bdf82a6ce6c58cb
+func obj_plant_rome 0 - L0 a89c70c7b465e120
+func obj_playerhead_assassin 0 - L0 fb1b4133218cff99
+func obj_playerhead_crusader 0 - L0 40459c9408d14442
+func obj_playerhead_necromancer 0 - L0 7eedd565db00051b
+func obj_playerhead_paladin 0 - L0 cec54abeeb5042c4
+func obj_pot1 0 - L0 90160127934c5ae3
+func obj_pot2 0 - L0 5f880e9943130e11
+func obj_pot3 0 - L0 e39ff2c83a443251
+func obj_push 0 - L174 b2270c473b72f59d
+func obj_seaweed 0 - L0 5fba51aef4c12a5d
+func obj_skeleton_throne 0 - L3 d51c3f9f77564170
+func obj_skull 0 - L0 2ceaa525fdb33305
+func obj_skull_stick2 0 - L0 3c67feb276eaebae
+func obj_skullstick 0 - L0 1c223bf28755f289
+func obj_statue_angel 0 - L0 48eced503b9e0b56
+func obj_statue_athena 0 - L0 216fa04de2bd7b3d
+func obj_statue_caesar 0 - L0 19398ec48ec01fa0
+func obj_statue_king 0 - L0 af0ef908edf7c6e4
+func obj_statue_lion 0 - L0 c16c73a9b400fbea
+func obj_statue_mars 0 - L0 cabd04ea0903b9f6
+func obj_statue_mummy 0 - L1 f0fea5339c867412
+func obj_statue_mummy_head 0 - L0 54fc015c09678325
+func obj_statue_neptune 0 - L0 0ba7b9a929af503b
+func obj_statue_olmec 0 - L0 a14467e0305a30ea
+func obj_statue_snake 0 - L0 1c0b53d3fa0a9313
+func obj_statue_snake_coil 0 - L0 c6bb30b2e2f3f314
+func obj_statue_tut 0 - L0 0da6c9d7c2ce28df
+func obj_sword 0 - L0 c12368282be35d9c
+func obj_tombstone1 0 - L0 320f63c5bf15b6ea
+func obj_tombstone2 0 - L0 207c0e796741eb14
+func obj_tree 0 - L0 1a8f7a02ef302b6a
+func obj_tree2 0 - L1 1c425b8d99d051de
+func obj_webs 0 - L0 21b33209283e0683
+func overlapped 2 1,1 L15 d4f87968eb2f2f08
+func pal_axe_fire 0 - L0 9097e4dae5f9e368
+func pal_gauntlet_fire 0 - L0 230165386e0cd7da
+func pal_vorpal_fire 0 - L1 db4004a848d010bb
+func path_corner 0 - L0 320020fad0c825be
+func pathcorner_touch 0 - L1 d99bd84e8d27bac5
+func pebble_hit 0 - L0 b28460f179d4b135
+func pirhana_check_enemy 0 - L0 16f2bce26dc12f68
+func pirhana_flop_back 0 - L0 28ee33ba53f8d816
+func pirhana_hunt 0 - L1 fd3cecf6bb48c9d5
+func pirhana_throw 0 - L0 1f419cf2ebe5f2ec
+func pitch_roll_for_slope 1 3 L17 1a72073c76fa90bb
+func plaque 0 - L0 7f652493fb3667f4
+func plaque_touch 0 - L6 10123e846cfc3f1e
+func plaque_use 0 - L0 29d1fc6607e7ca49
+func plat_center_touch 0 - L0 5d27332a97840de5
+func plat_crush 0 - L0 d7eb9c47aa3d924d
+func plat_go_down 0 - L0 4304a35ce9302886
+func plat_go_up 0 - L0 ee455e5f0fd1d04c
+func plat_hit_bottom 0 - L0 78b847515ed0476f
+func plat_hit_top 0 - L0 afcbd3789668b14e
+func plat_outside_touch 0 - L0 dcbb1fa369327d6a
+func plat_spawn_inside_trigger 0 - L7 9bd85f860fd3a68d
+func plat_trigger_use 0 - L0 7df5d76ad27e84ab
+func plat_use 0 - L0 0d850018515890e6
+func play_camera 0 - L0 f60421a1fc57d955
+func play_teleport 0 - L2 3cd4662ea969bfea
+func player_behead 0 - L0 c8c3e47971c8117b
+func player_everything_cheat 1 1 L0 c462f2f121a5a2ab
+func player_fly 0 - L0 d3b3fbaa93ff3b94
+func player_frames 0 - L11 f1f2dff0b2e44423
+func player_frames_behead 0 - L0 aced07461d8c3ac0
+func player_pain 2 1,1 L0 c21f84abe2a3a112
+func player_sheep 0 - L1 544ceb60b796ce8d
+func player_sheep_baa 0 - L0 7d75824eeca66559
+func player_sheep_jump 0 - L0 c806214e28f0d752
+func player_sheep_pain 0 - L0 0d8385f09d78fc4b
+func player_sheep_run 0 - L0 032b202f87482366
+func player_sheep_snout_bite 0 - L0 f8636a2cb1dff518
+func player_sheep_snout_fastpuff 0 - L0 a274133172981f89
+func player_sheep_snout_pain1 0 - L0 0a74d0f1edbef2f3
+func player_sheep_snout_pain2 0 - L0 8470feb00594a8c5
+func player_sheep_snout_slowpuff 0 - L0 e35895459f2b6cfa
+func player_sheep_stand 0 - L0 f46f197c0495f40d
+func player_stopfly 0 - L0 f4bfad394d9e655f
+func poison 0 - L1 c1726aabf4c21181
+func poison_spell_touch 0 - L0 d40fc1f906ab16ae
+func poison_think 0 - L0 6b6960b0fa7f81ce
+func poisong_die 0 - L0 989a4c5edb815a13
+func poly_FinishBoltEffect 0 - L1 d497befe9f4c1320
+func poly_HitEffect 1 3 L4 8c84cbf79ff9a8e3
+func poly_RemoveBoltFromList 0 - L1 616ea9bde65af226
+func poly_RemoveEffect 0 - L0 177e03185af25392
+func poly_touch 0 - L3 d9648331d40b6bd7
+func polymorph_anim 0 - L0 dbd02077b27bb885
+func precache_archer 0 - L0 1370dcb2256b4763
+func precache_spider 0 - L0 f4d2d2e9f670e6c0
+func pressure_blocked 0 - L1 abbcdf5fa613b502
+func pressure_bounds_check 0 - L20 d51b120cfdbf6fac
+func pressure_fire 0 - L0 726df88d34e4cb6a
+func pressure_touch 0 - L4 107efb1a1b86419e
+func pressure_use 0 - L0 39413cf9c50b5264
+func pressure_wait 0 - L1 b7c6e7265f062365
+func pressure_weight_check 0 - L6 6c31df06d9903815
+func proximity_explode 0 - L0 40c164009df874ef
+func proximity_think 0 - L56 19610ff5431dde7a
+func punchbk 1 1 L0 bae717dae2af42cf
+func punchdagger_a 0 - L0 04220c5f904baa0d
+func punchdagger_b 0 - L0 d3511d3a8ae7e34c
+func punchdagger_c 0 - L0 bc340b29d74746e9
+func punchdagger_d 0 - L0 cecc2b0cb48bc4b7
+func punchdagger_deselect 0 - L0 e9c2e2ad76022b65
+func punchdagger_idle 0 - L0 88d2cfea7f368836
+func punchdagger_select 0 - L0 e44d69a4d68cb612
+func punchdagger_swipeitem 2 1,1 L7 e599982b04df6d37
+func punchfwd 1 1 L0 bae717dae2af42cf
+func push_trigger_init 0 - L6 7a3a198f3e314aef
+func push_trigger_think 0 - L0 4155d6dbbf0a1baf
+func push_trigger_touch 0 - L8 d66911597a8f225f
+func puzzle_piece 0 - L0 1414be27508d9c5b
+func puzzle_static_piece 0 - L0 fe2c99c0e3e3a41a
+func puzzle_static_use 0 - L0 6c245b5bafc79597
+func puzzle_touch 0 - L1 cfa0b0576e88321a
+func puzzle_use 0 - L2 b7a65dea16e30aad
+func quake_shake 0 - L0 8fcadb09b9bafb94
+func quake_shake_next 0 - L1 f0a4305f77806473
+func quake_use 0 - L0 ddb0d006fbe46cb1
+func rain_splatter 0 - L6 f3aca93bf16a4dfe
+func rain_use 0 - L0 ca90c4995cfc53f2
+func range 1 1 L9 d9d98252bab288d1
+func rat_death 0 - L5 d5209ceb679b6f87
+func rat_die_wait 0 - L0 ea8f5cdc1568a659
+func rat_go 0 - L0 d11572d492a9203e
+func rat_make_goal 0 - L3 05db38540fecaf4e
+func rat_noise 0 - L0 e41ae91a277e5b45
+func rat_spawn 1 1 L0 add3425ea0667037
+func rat_stupor 0 - L0 088dd6125dc88e7f
+func rat_touch 0 - L0 283e91eb85d58ffc
+func rat_wait 0 - L0 f7615d32a708e190
+func ratrun 0 - L53 94b45edb14c45948
+func ready_bestow_excalibur 0 - L0 c1008cd0e019838a
+func ready_bestow_excalibur2 0 - L0 d26f6ba8b9f2995e
+func reflect_think 0 - L0 4b1c855f05e6cd58
+func remove_artflag 0 - L0 1f38b76697017edd
+func remove_invincibility 1 1 L0 ca6d8d48e084b9c5
+func rep_barrel_wait 0 - L1 bf5e7f52c981f4ab
+func reset_mangle 0 - L0 4cc3d078037e5d12
+func reset_solid 0 - L0 283e91eb85d58ffc
+func respawn 0 - L0 6e4bf4e725b8f884
+func restore_weapon 0 - L0 373598d0f03da89d
+func rider_die 0 - L0 283e91eb85d58ffc
+func riderpath_findbest 1 1 L9 7b8d1bf8a59be677
+func ring_touch 0 - L2 49ae075d9a604bad
+func rolling_thunder 0 - L9 0c25decc6317f516
+func roomForItem 2 1,1 L3 d120ec63433399a4
+func rot_mov_activate 0 - L0 665076d6f1adba68
+func rot_mov_dmg 0 - L0 56224c032aebdaf5
+func rot_mov_snd 0 - L0 e6e96263391f6772
+func rotate_reset 0 - L0 f6457161ee1da4a1
+func rotate_slowdown 0 - L0 abbd2cc4496e4819
+func rotate_startup 0 - L0 9e4aa7ca28af0250
+func rotate_wait 0 - L0 6e385f5547476f81
+func rotate_wait_startpos 0 - L0 88a9d47287aae643
+func rotating_blocked 0 - L0 a231cb7eb392263c
+func rotating_damage 1 1 L18 cf886e72071f97b9
+func rotating_touch 0 - L0 40e018521d0cd135
+func rotating_use 0 - L0 4dc7055fab09f55e
+func secret_blocked 0 - L0 7684bbebbcaafc30
+func secret_touch 0 - L1 2d9e0a310f19d036
+func see_coop_view 0 - L3 130375b49dd62be2
+func selectprint 2 1,1 L0 54054a27bf2fc9db
+func selectprinti 2 1,1 L0 196c4d020db35bed
+func selectprintname 2 1,1 L0 7c205780a3ee7d37
+func set_suicide_frame 0 - L0 1404fdafd8627159
+func shardTouch 0 - L1 3e0bd37fe2d08ab5
+func shard_1 0 - L0 2e2c01b1e7d3b1d6
+func shatter 0 - L13 0e21a2a2c991f418
+func sheep_die 0 - L1 3fbc89c76cdbadb2
+func sheep_graze_a 0 - L0 c7a92f4928339105
+func sheep_graze_b 0 - L0 3b48148f1f7e7f4a
+func sheep_gstep_a 0 - L1 f898da37130999fa
+func sheep_gstep_b 0 - L2 d1204e3089b58591
+func sheep_look 0 - L2 1e42fe02eacd50b3
+func sheep_lookdown 0 - L2 cae39da0fe1e34aa
+func sheep_lookup 0 - L0 579c9bc0f6317d03
+func sheep_move 1 1 L4 6aa0851d89e50a7b
+func sheep_pain 0 - L2 eb3c1b2ad08d1a30
+func sheep_run_use 0 - L0 66244f618baeef3b
+func sheep_sound 1 1 L3 5d10b978f007c0cc
+func sheep_think 0 - L0 82984ea621bcae07
+func sheep_tranA 0 - L2 45dbf456e0c13524
+func sheep_tranB 0 - L0 dc1e2fbba9dff2fc
+func sheep_trot 0 - L0 c419aa67a1a5a444
+func sheep_turn 0 - L0 be2d649f695ceeab
+func sheep_wait 0 - L3 8f21ca69854daf50
+func shish_ka_bob 1 1 L0 6859a16c1fbfab6d
+func shock_think 0 - L0 1682a82e8fab4170
+func shooter_think 0 - L0 78574900fc3ac138
+func sickle_a 0 - L0 df84aea47e323c4a
+func sickle_b 0 - L0 95883c774dfdf09b
+func sickle_c 0 - L0 2d7b28e9a15624f2
+func sickle_decide_attack 0 - L0 61d5d61984b6108e
+func sickle_deselect 0 - L0 60025fff42c50174
+func sickle_fire 0 - L16 c438e462af16747e
+func sickle_ready 0 - L0 615777bf2c4459e8
+func sickle_select 0 - L0 dbc5123b7b24ce7d
+func smoke_generator_run 0 - L0 b0aedaee249f9125
+func smoke_generator_use 0 - L0 8becf86ca47a0ad6
+func smolder 1 3 L0 b7a0cdc466578d28
+func smolder_think 0 - L3 020fa0060102ec35
+func solid_under 2 3,3 L10 46e11d1c787d180d
+func soul_move 0 - L4 f174714db0cc55cf
+func sound_again 0 - L1 f640c398965e73fd
+func sound_ambient 0 - L0 af6fe2adb64e3cdd
+func sound_maker 0 - L0 ec08cef2362c0c05
+func sound_maker_run 0 - L0 0a9c148cf4c9d86d
+func sound_maker_wait 0 - L0 b7357e7a0d981130
+func sparkle 0 - L0 40804ee6139b35bd
+func spawnNewDmToken 2 1,1 L4 91df2460e15b2bca
+func spawn_art_sword_and_crown 0 - L0 6e8841cbcbae394e
+func spawn_artifact 2 1,1 L0 0555594f48212e99
+func spawn_barrel 1 1 L0 f3302c058c63eef9
+func spawn_big_fire 1 3 L5 453bb070ec655881
+func spawn_burner 2 1,1 L24 477a30dd2b8fb582
+func spawn_burnfield 1 3 L4 82a044716d119f44
+func spawn_field 3 3,3,1 L14 363b616ba8a5fd4a
+func spawn_instant_health 0 - L0 9a344f31e5e31965
+func spawn_item_armor_amulet 0 - L0 edb554f66ffbfbef
+func spawn_item_armor_bracer 0 - L0 4c065eeecb62148b
+func spawn_item_armor_breastplate 0 - L0 21fadcc42e47c9ea
+func spawn_item_armor_helmet 0 - L0 af11aaf9a364e4cf
+func spawn_item_mana_blue 1 1 L0 822dd86e7f9ca794
+func spawn_item_mana_both 1 1 L0 631f4c7b868a41cc
+func spawn_item_mana_green 1 1 L0 894fa051ea7ccf50
+func spawn_key_tracker 0 - L1 4a6a2f3c494b8b43
+func spawn_poison 3 1,1,1 L4 e4e3a3c0cedddf38
+func spawn_push_trigger 1 1 L0 eba40cf1337473ce
+func spawn_reflect 0 - L0 8a91fdc3908d2736
+func spawn_rep_barrel 0 - L0 59c19a7acb65dfa7
+func spawn_replacement_key 1 3 L4 6970b5b818398710
+func spawn_tdeath 3 3,1,1 L6 31a59d0e1d384b82
+func spawn_tfog 1 3 L0 9152728d5abc8311
+func spawn_thunder 0 - L0 6efc64ca5576bdac
+func spawn_touchpuff 2 1,1 L5 f83cf7ae8f3032c7
+func spawn_weapon2 0 - L1 b783a8c5f22ee36f
+func spawn_weapon3 0 - L1 545682e3af77fe70
+func spawn_weapon4_head 0 - L1 e936f307af98e6b9
+func spawn_weapon4_staff 0 - L1 43882a3d3d7bec6d
+func spawnshockball 1 3 L0 8f68b0bea506115d
+func speed_spell_touch 0 - L0 e05678338533462e
+func spike_touch 0 - L0 6679bb4592ee0267
+func spikeshooter_use 0 - L0 7d4420dc8a34d4ca
+func spit_1 0 - L0 d3457a9dccf62872
+func splash_run 0 - L1 1983ec49b392ecd9
+func sprayshooter_think 0 - L0 77dd19ffb438ae45
+func sprayshooter_use 0 - L0 18f8a8bafd4676bd
+func sprinti 3 1,1,1 L0 9060af6039b8bcb9
+func sprintname 3 1,1,1 L0 7c0890867c5823e0
+func start_timer 0 - L4 319eefa0d00a2657
+func stats_NewClass 1 1 L4 f08c85fbd342c67e
+func stats_NewPlayer 1 1 L2 f2536d8a0f8601cd
+func stats_compute 2 1,1 L3 633a2efbf0d265fe
+func statue_death 0 - L0 eb986da88c72ad59
+func stealRandomItem 2 1,1 L3 15a2ad53b6b2f449
+func stone_imp_awaken 0 - L0 9da74565fc7b4c42
+func summoned_imp_die 0 - L0 837d8c7a62237f8d
+func swimmonster_start 0 - L0 5597f50afb9fd018
+func swimmonster_start_go 0 - L0 fb3ada78c64acd27
+func target_null 0 - L0 81f8f0f37cda2100
+func tdeath_touch 0 - L0 f2fabbcc90077b0c
+func teleport_coin_run 0 - L0 b45c2408840a7f9a
+func teleport_effect_delay 0 - L0 6a7a3a6ffea1d9b6
+func teleport_shut_off 0 - L0 2e2dbef0a5cc948f
+func teleport_touch 0 - L7 714a68f6442caa5c
+func teleport_use 0 - L0 31a2629f784162a4
+func test_traceline 0 - L6 e6d3767b27734068
+func testplayerstart 0 - L0 283e91eb85d58ffc
+func throw_shard 5 3,3,3,1,3 L14 17965c7a370fad51
+func throw_torch 1 1 L0 4ebae41120a0d2d4
+func thrown_torch_think 0 - L0 1b36fc51e02f3eb6
+func thunder_clear 0 - L0 cabcd6c8109ecb90
+func thunder_sound 0 - L1 d6d633848c295878
+func thunder_use 0 - L4 0c5b4004bebc7cb2
+func todust 0 - L0 5f353001de8ecbde
+func tokenDrop 0 - L0 7d127f47e7ccb4d4
+func torch_death 0 - L0 9500383d75a0b776
+func torch_think 0 - L1 9d8d3b31ac75d2f7
+func torch_use 0 - L0 3ddcd9b0cbc817d8
+func train_blocked 0 - L0 7684bbebbcaafc30
+func train_blocked_mp 0 - L22 f8d75811b780f5ed
+func train_next 0 - L6 01dc2bb54a3fa804
+func train_next_mp 0 - L11 ac821d1dd3cccdd4
+func train_rotate 0 - L4 b2feb9acb53c418e
+func train_rotate_mp 0 - L4 c43a812b61257aa8
+func train_use 0 - L0 fdb2534ac0b8485b
+func train_use_mp 0 - L0 a3e579390b2d96d2
+func train_wait 0 - L0 7de8547e0525b7be
+func train_wait_mp 0 - L0 408226cd2458b055
+func trap_fireball 0 - L0 37a1f08bede22ede
+func trap_fireball_use 0 - L5 7b46c5005efccbdb
+func trap_fireball_wait 0 - L0 6b975d84e6e2050b
+func trap_lightning 0 - L0 94092df8df2906ea
+func trap_lightning_track 0 - L8 b2c170a3ca6a8d18
+func trap_lightning_use 0 - L7 bbb1793e8614ced2
+func trap_shooter 0 - L0 dd3a5cfca5541ad6
+func trap_spikeshooter 0 - L0 9f8117a7c5edc626
+func trap_spikeshooter_spray 0 - L0 6e702641a25ffbef
+func tree2_death 0 - L0 db0c61906e6405bc
+func trigger_activate 0 - L1 31335c3d0d3f2cdd
+func trigger_attack 0 - L0 cc19f21a4c70e1b3
+func trigger_attack_touch 0 - L0 276072babb29906c
+func trigger_become_attacker 0 - L0 c18eef17bb598081
+func trigger_become_attacker_touch 0 - L0 87bce871378bfedb
+func trigger_become_defender 0 - L0 85f2b679b0e87222
+func trigger_become_defender_touch 0 - L0 54a47a1a0a77f317
+func trigger_changelevel 0 - L0 369deee0a5b291fe
+func trigger_check 0 - L0 831f26d55553c871
+func trigger_combination_assign 0 - L0 7c7c514299aef0d3
+func trigger_control 0 - L0 7680d858b342a1ae
+func trigger_control_find_target 0 - L0 8b854d5c6732295d
+func trigger_counter 0 - L0 b807cb0c4c3412df
+func trigger_counter_reset 0 - L0 7c7c514299aef0d3
+func trigger_crosslevel 0 - L0 56f8b145f559d09d
+func trigger_crosslevel_target 0 - L0 6f5b18cd8a039b26
+func trigger_crosslevel_target_think 0 - L1 6cbd7da3a29a3a9e
+func trigger_crosslevel_touch 0 - L0 28cb45bd41b51c0e
+func trigger_crosslevel_use 0 - L0 cbdf52a4c8bd9297
+func trigger_deactivate 0 - L0 df594624073a67b1
+func trigger_find_owner 0 - L1 300e14553f0cfdf0
+func trigger_hardfall 0 - L0 e675e25c88a2c194
+func trigger_hurt 0 - L0 c9e58f49bc8828bb
+func trigger_interval 0 - L0 5f99546fa8835aab
+func trigger_message_transfer 0 - L0 38f9d018a4936725
+func trigger_message_transfer_use 0 - L1 b8cab460b09a77dc
+func trigger_monsterjump 0 - L0 225db815b7d734f9
+func trigger_monsterjump_touch 0 - L0 d02b0c1360b20751
+func trigger_multiple 0 - L0 3c0755d592c1ee7a
+func trigger_once 0 - L0 7bf199f2db5636e1
+func trigger_push 0 - L0 b5c316113e86eaa0
+func trigger_push_gone 0 - L0 f60421a1fc57d955
+func trigger_push_touch 0 - L0 7679b319f6aadf9a
+func trigger_push_turn_on 0 - L0 b136153ad67ac870
+func trigger_quake 0 - L0 2180e238d68d5ce1
+func trigger_reactivate 0 - L0 0e78bbb73eadd8ab
+func trigger_relay 0 - L0 fb7da53f5993fb9f
+func trigger_relay_use 0 - L0 ae8c39c743405341
+func trigger_start_timer 0 - L0 5d3e5781a2d0c512
+func trigger_teleport 0 - L3 35fbfb26b0228b9e
+func turn_undead 0 - L0 63f85a8737f7229f
+func unsheep 1 1 L2 99122977ce7b5284
+func use_healthboost 0 - L0 e82b408198ea95ac
+func use_super_healthboost 0 - L0 0284527ecc9c876f
+func using_melee 1 1 L0 c09131a394365fbf
+func velocity_damage 0 - L1 f065011c2acfee2d
+func visibility_good 2 1,1 L0 236ea2bb7e431ba8
+func visible 1 1 L0 197b1a237eccb74b
+func visible2ent 2 1,1 L8 4e956b2140066d4e
+func vorpal_a 0 - L0 dce9909073cbc834
+func vorpal_deselect 0 - L0 8f518e0dd70afc5d
+func vorpal_fire 0 - L0 25a62ec257218f1e
+func vorpal_melee 0 - L11 1dd64d3abe8e453a
+func vorpal_normal_fire 0 - L3 c6fa2471d420c3ad
+func vorpal_ready 0 - L0 3aec15e300b6e829
+func vorpal_select 0 - L0 7d313dc01490720d
+func vorpal_twitch 0 - L0 457c79af0baf9326
+func wait_fade_down 0 - L0 1aa745d2dd9391f8
+func wait_fade_up 0 - L0 9cb6461f03c488e9
+func wait_for_paladin 0 - L0 7bd22dac0b532975
+func walkmonster_start 0 - L0 29816a35fc5dbab6
+func walkmonster_start_go 0 - L0 f2ac4cca283ef5cd
+func wall_velocity 0 - L3 fcbdf6eedf1d8744
+func warhammer_a 0 - L3 b17db7007093f7ba
+func warhammer_b 0 - L3 aabf07824975303f
+func warhammer_c 0 - L3 e1330f4647145416
+func warhammer_deselect 0 - L0 6db684411163b778
+func warhammer_fire 2 1,3 L17 ff4386b4d02a5b7e
+func warhammer_gone 0 - L0 919ee6d902dcf6e3
+func warhammer_idle 0 - L0 e058637853157d57
+func warhammer_return 0 - L0 ba75d624940f1532
+func warhammer_select 0 - L0 085a31eba1e5f9a4
+func warhammer_throw 0 - L0 d9d31a40005a000c
+func weapon_touch 0 - L7 4cbface8952421e2
+func weather_lightning_end 0 - L0 04cf317a5ff7b549
+func weather_lightning_start 0 - L0 a43c53980fe00a2f
+func weather_lightning_use 0 - L7 683354a7fcd7ccbe
+func weather_rain 0 - L4 4e9764c0a4339931
+func weather_sunbeam_end 0 - L0 8ea97e0dca5feeab
+func weather_sunbeam_start 0 - L0 73fd1ffaef0c6ff1
+func webs_death 0 - L0 d1cd9413aebdbfb9
+func webs_think 0 - L0 6626abfade7906ad
+func webs_touch 0 - L0 fc253781d922c958
+func wedge_run 0 - L0 c60ef0ded22777f7
+func worldspawn 0 - L0 7e3fd0e5b2f24aa4
+func wp_weapon2 0 - L0 4a30f95473cc8e4a
+func wp_weapon3 0 - L0 8384a869d2c0e6c8
+func wp_weapon4_head 0 - L0 a5b264a99a55506b
+func wp_weapon4_staff 0 - L0 dd9864b494ced368
+global START_LIT float 0
+global VEC_HULL2_MAX_x float 32
+global VEC_HULL2_MAX_y float 32
+global VEC_HULL2_MAX_z float 64
+global VEC_HULL2_MIN_x float -32
+global VEC_HULL2_MIN_y float -32
+global VEC_HULL2_MIN_z float -24
+global VEC_HULL_MAX_x float 16
+global VEC_HULL_MAX_y float 16
+global VEC_HULL_MAX_z float 32
+global VEC_HULL_MIN_x float -16
+global VEC_HULL_MIN_y float -16
+global VEC_HULL_MIN_z float -24
+global VEC_ORIGIN_x float 0
+global VEC_ORIGIN_y float 0
+global VEC_ORIGIN_z float 0
+global activator entity ent:0
+global altRespawn float 0
+global attLosses float 0
+global autoItems float 0
+global chunk_cnt float 0
+global coop float 0
+global crouch_cnt float 0
+global current_yaw float 0
+global cycle_wrapped float 0
+global damageScale float 0
+global damage_attacker entity ent:0
+global deathmatch float 0
+global defLosses float 0
+global dmMode float 0
+global done_precache float 0
+global easyFourth float 0
+global end_sys_fields void 0
+global end_sys_globals void 0
+global enemy_infront float 0
+global enemy_range float 0
+global enemy_vis float 0
+global enemy_yaw float 0
+global exp_mult float 0
+global fixedLevel float 0
+global force_retouch float 0
+global found_secrets float 0
+global framecount float 0
+global frametime float 0
+global g_fraglimit float 0
+global g_init_timelimit float 0
+global g_keymdl string ''
+global g_keyname string ''
+global g_timelimit float 0
+global gameover float 0
+global gamestarted float 0
+global intermission_exittime float 0
+global intermission_running float 0
+global killed_monsters float 0
+global lastspawn entity ent:0
+global manaScale float 0
+global mapname string ''
+global max_players float 0
+global meleeDamScale float 0
+global modelindex_assassin float 0
+global modelindex_crusader float 0
+global modelindex_necromancer float 0
+global modelindex_paladin float 0
+global modelindex_sheep float 0
+global movedist float 0
+global msg_entity entity ent:0
+global newmis entity ent:0
+global newsiege float 0
+global nextmap string ''
+global nextstartspot string ''
+global num_players float 0
+global old entity ent:0
+global otemp entity ent:0
+global other entity ent:0
+global parm1 float 0
+global parm10 float 0
+global parm11 float 0
+global parm12 float 0
+global parm13 float 0
+global parm14 float 0
+global parm15 float 0
+global parm16 float 0
+global parm2 float 0
+global parm3 string ''
+global parm4 float 0
+global parm5 float 0
+global parm6 float 0
+global parm7 float 0
+global parm8 float 0
+global parm9 float 0
+global patternRunner float 0
+global print_ent1 entity ent:0
+global print_ent2 entity ent:0
+global r2 float 0
+global randomclass float 0
+global s entity ent:0
+global self entity ent:0
+global serverflags float 0
+global shyRespawn float 0
+global sight_entity entity ent:0
+global sight_entity_time float 0
+global skill float 0
+global spartanPrint float 0
+global startspot string ''
+global stemp entity ent:0
+global string_null string ''
+global teamplay float 0
+global time float 0
+global tomeMode float 0
+global tomeRespawn float 0
+global total_monsters float 0
+global total_secrets float 0
+global trace_allsolid float 0
+global trace_endpos vector '0 0 0'
+global trace_endpos_x float 0
+global trace_endpos_y float 0
+global trace_endpos_z float 0
+global trace_ent entity ent:0
+global trace_fraction float 0
+global trace_inopen float 0
+global trace_inwater float 0
+global trace_plane_dist float 0
+global trace_plane_normal vector '0 0 0'
+global trace_plane_normal_x float 0
+global trace_plane_normal_y float 0
+global trace_plane_normal_z float 0
+global trace_startsolid float 0
+global v_forward vector '0 0 0'
+global v_forward_x float 0
+global v_forward_y float 0
+global v_forward_z float 0
+global v_right vector '0 0 0'
+global v_right_x float 0
+global v_right_y float 0
+global v_right_z float 0
+global v_up vector '0 0 0'
+global v_up_x float 0
+global v_up_y float 0
+global v_up_z float 0
+global w2Respawn float 0
+global world entity ent:0
+global wp_deselect float 0
+progs version 6 crc 25203 entityfields 429

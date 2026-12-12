@@ -39,39 +39,20 @@ void fish_move(void);
 float fish_friends(void)
 {
 	entity item,test;
-	float bad, steps;
+	float bad;
 
 	item = findradius(self.origin, 100);
 	while (item)
 	{
 		if (item.classname == "monster_fish" && item != self)
 		{
-			// Hexenwail (#762): the walk looks for self up item's chain of
-			// leaders, so it follows only live fish.  Any other entity's
-			// goalentity is its own business (two monsters fighting each
-			// other point at each other), and following it could loop until
-			// the runaway limit, a Host_Error.  The chain ends at the first
-			// entity that is not a fish with a model, the leader test from
-			// fish_follow.  The step cap is a second guard against a cycle of
-			// fish, which a reused slot could make: a chain of 64 fish is
-			// refused as if it led to self.  Real schools are a few fish.
 			test = item.goalentity;
 			bad = FALSE;
-			steps = 0;
 			while(test != world && bad != TRUE)
 			{
-				if (test == self)
-					bad = TRUE;
-				else if (test.classname != "monster_fish" || !test.modelindex)
-					test = world;
-				else
-				{
-					steps += 1;
-					if (steps >= 64)
-						bad = TRUE;
-					else
-						test = test.goalentity;
-				}
+				if (test == self) bad = TRUE;
+
+				test = test.goalentity;
 			}
 			if (!bad)
 			{
@@ -88,9 +69,6 @@ float fish_friends(void)
 
 void fish_follow(void)
 {
-	float leader_ok;
-	entity hop;
-
 	thinktime self : HX_FRAME_TIME;
 
 	AdvanceFrame($SWIM01,$SWIM40);
@@ -105,23 +83,12 @@ void fish_follow(void)
 	if (random() > 0.1)
 		return;
 
-	// Hexenwail (#761, as #759 did for h2 and portals): every write below
-	// goes through goalentity, and a freed leader's slot can be reused by
-	// any entity half a second later (ED_Alloc).  fish_leader_count shares
-	// its .union slot with the player's camera_time (entity.hc), so the
-	// leader, and the leader's leader before we follow it, must still be
-	// fish, with a model, before anything is written through them.  The
-	// parentheses matter: hcc binds "=" (priority 5) tighter than "&&" (6),
-	// so without them this is (leader_ok = a == b) && c.
-	leader_ok = (self.goalentity.classname == "monster_fish" && self.goalentity.modelindex);
-
 	if (random() < .05)
 	{
 		self.monster_duration = random(250,450);
 		self.monster_stage = FISH_STAGE_BORED;
 		self.think = fish_hover;
-		if (leader_ok)
-			self.goalentity.fish_leader_count -= 1;
+		self.goalentity.fish_leader_count -= 1;
 		self.goalentity = world;
 		//dprint("Fish got bored\n");
 		//self.drawflags (-) MLS_ABSLIGHT;
@@ -129,28 +96,14 @@ void fish_follow(void)
 	}
 
 	self.movedir = self.monster_last_seen - self.origin + randomv('-20 -20 -25', '20 20 25');
-	if (leader_ok)
+	if (self.goalentity.goalentity)
 	{
-		hop = self.goalentity.goalentity;
-		if (hop.classname == "monster_fish" && hop.modelindex)
-		{
-			self.goalentity.fish_leader_count -= 1;
-			self.goalentity = hop;
-			self.goalentity.fish_leader_count += 1;
-		}
+		self.goalentity.fish_leader_count -= 1;
+		self.goalentity = self.goalentity.goalentity;
+		self.goalentity.fish_leader_count += 1;
 	}
 
-	if (!leader_ok)
-	{	// A dead fish is removed at once (fish_die), and a freed or reused
-		// slot fails the test.  Drop the leader, with no fish_leader_count
-		// write (the slot is no longer the fish we counted on), and go back
-		// to the move stage to look for a new one.  The fish keeps its last
-		// heading rather than steering for whatever owns the slot now.
-		self.goalentity = world;
-		self.monster_stage = FISH_STAGE_MOVE;
-	}
-	else
-		self.monster_last_seen = self.goalentity.origin;
+	self.monster_last_seen = self.goalentity.origin;
 
 	self.count = 80 + random(20);
 	self.movedir_x /= self.count;

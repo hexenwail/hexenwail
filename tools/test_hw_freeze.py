@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""The HexenWorld freeze gate catches a change and lets a comment through
+(GitHub #767).
+
+gamecode/hc/hw and gamecode/hc/siege are frozen for server compatibility,
+and the gamecode build checks each image against gamecode/fieldsets/
+<tree>.frozen with tools/hw_freeze.py.  This compiles copies of the two
+trees with the given hcc (the build's hcc-hw), edits them, and checks the
+gate's verdict on each edit:
+
+  pass  the trees as they are, comments added inside and between
+        functions, whitespace, and a restamped ident.hc
+  fail  a changed literal (fish_follow), #691's rings_active line put back
+        (Use_RingFlight), #751's rename of imp_find_target's r2, which
+        turned a global into a local, and a new entity field; each failure
+        must name what changed
+
+With HCODE_ARCHIVE set to a checkout of sezero's uhexen2-hcode_archive, it
+also compiles Raven's hw-0.15 and siege-0.15 sources and checks that
+hw_freeze finds no difference from Raven's shipped hwprogs.dat: the
+normalization sees through a recompile, and this hcc compiles as Raven's
+did.
+
+Usage:
+  test_hw_freeze.py HCC
+"""
+import contextlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import hw_freeze  # noqa: E402
+
+TREES = ("hw", "siege")
+
+
+def compile_tree(hcc, src):
+    subprocess.run([hcc, "-quiet", "-src", str(src), "-os", "-oi", "-on"],
+                   check=True, stdout=subprocess.DEVNULL)
+    return src / "hwprogs.dat"
+
+
+def check(dat, baseline):
+    """(exit status, stderr text) of hw_freeze check."""
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = hw_freeze.main(["check", str(dat), str(baseline)])
+    return rc, err.getvalue()
+
+
+def edit(path, old, new):
+    text = path.read_text(encoding="latin-1")
+    if text.count(old) != 1:
+        raise SystemExit("FAIL: %s: expected one %r to edit" % (path, old))
+    path.write_text(text.replace(old, new, 1), encoding="latin-1")
+
+
+def comment_edits(tree):
+    """Comments inside and between functions, and whitespace."""
+    fish = tree / "fish.hc"
+    edit(fish, "void fish_follow(void)\n{\n",
+         "// #767 test: a comment between functions\n"
+         "void fish_follow(void)\n{\n\t/* a block comment\n\t   inside one */\n")
+    edit(fish, "\tif (random() > 0.1)\n",
+         "\t// and a line comment before a statement\n\n\tif (random() > 0.1)   \n")
+
+
+def restamp(tree):
+    ident = tree / "ident.hc"
+    text = ident.read_text(encoding="latin-1")
+    start = text.index("HexenwailGamecode_") + len("HexenwailGamecode_")
+    ident.write_text(text[:start] + "19991231" + text[start + 8:],
+                     encoding="latin-1")
+
+
+def literal(tree):
+    edit(tree / "fish.hc", "\tif (random() > 0.1)\n", "\tif (random() > 0.2)\n")
+
+
+def ring_icon(tree):
+    inv = tree / "invntory.hc"
+    text = inv.read_text(encoding="latin-1")
+    ind = "\t\t" if "\t\tplayer_fly();\n" in text else "\t"
+    old = "%splayer_fly();\n%sself.rings_low (-) RING_FLIGHT;\n" % (ind, ind)
+    edit(inv, old, old + "%sself.rings_active (+) RING_FLIGHT;\n" % ind)
+
+
+def local_r2(tree):
+    imp = tree / "imp.hc"
+    edit(imp, "enemy_dist, r1, r2;", "enemy_dist, r1, roll2;")
+    edit(imp, "\t\t\tr2=random();\n", "\t\t\troll2=random();\n")
+    edit(imp, "r1<0.1&&r2<0.5", "r1<0.1&&roll2<0.5")
+
+
+def new_field(tree):
+    # entity.hc declares the fields; one more changes the field set.
+    edit(tree / "entity.hc", ".float init_exp_val;\n",
+         ".float init_exp_val;\n.float i767_probe;\n")
+
+
+# (name, trees, edit, expected record names in the failure; None = passes)
+CASES = [
+    ("unchanged", TREES, None, None),
+    ("comments and whitespace", TREES, comment_edits, None),
+    ("restamped ident.hc", TREES, restamp, None),
+    ("literal in fish_follow", TREES, literal, ["func fish_follow"]),
+    ("#691 rings_active in Use_RingFlight", TREES, ring_icon,
+     ["func Use_RingFlight"]),
+    ("#751 r2 made a local", TREES, local_r2, ["func imp_find_target"]),
+    ("a new entity field", TREES, new_field, ["field "]),
+]
+
+
+def run_cases(hcc, work):
+    failures = []
+    for name, trees, fn, want in CASES:
+        for t in trees:
+            tree = work / ("%s-%s" % (t, len(failures)))
+            if tree.exists():
+                shutil.rmtree(tree)
+            shutil.copytree(ROOT / "gamecode/hc" / t, tree)
+            for p in tree.rglob("*"):
+                p.chmod(0o644 if p.is_file() else 0o755)
+            if fn:
+                fn(tree)
+            dat = compile_tree(hcc, tree)
+            rc, err = check(dat, ROOT / "gamecode/fieldsets" / ("%s.frozen" % t))
+            if want is None:
+                ok = rc == 0
+                why = "expected a pass, got %d:\n%s" % (rc, err)
+            else:
+                ok = rc == 1 and all(w in err for w in want)
+                why = "expected a failure naming %s, got %d:\n%s" % (want, rc, err)
+            print("%s  %-6s %s" % ("ok  " if ok else "FAIL", t, name))
+            if not ok:
+                failures.append("%s (%s): %s" % (name, t, why))
+            shutil.rmtree(tree)
+    return failures
+
+
+def raven_control(hcc, work, archive):
+    failures = []
+    for t in TREES:
+        src = archive / ("%s-0.15" % t)
+        tree = work / ("raven-%s" % t)
+        shutil.copytree(src, tree, ignore=shutil.ignore_patterns("bin"))
+        for p in tree.rglob("*"):
+            p.chmod(0o644 if p.is_file() else 0o755)
+        dat = compile_tree(hcc, tree)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = hw_freeze.main(["diff", "--brief",
+                                 str(src / "bin/hwprogs.dat"), str(dat)])
+        ok = rc == 0
+        print("%s  %-6s Raven's %s-0.15 source compiles to its shipped binary"
+              % ("ok  " if ok else "FAIL", t, t))
+        if not ok:
+            failures.append("Raven control %s:\n%s" % (t, out.getvalue()[:4000]))
+    return failures
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    hcc = argv[1]
+    with tempfile.TemporaryDirectory() as d:
+        work = Path(d)
+        failures = run_cases(hcc, work)
+        archive = os.environ.get("HCODE_ARCHIVE")
+        if archive:
+            failures += raven_control(hcc, work, Path(archive))
+        else:
+            print("skip  Raven control (set HCODE_ARCHIVE to a uhexen2-hcode_archive checkout)")
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
+    print("PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

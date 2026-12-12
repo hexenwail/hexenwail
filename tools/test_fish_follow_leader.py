@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""fish_follow writes only through leaders that are still fish (#759,
-#761), and fish_friends walks only chains of fish (#762).
+"""fish_follow writes only through leaders that are still fish (#759),
+and fish_friends walks only chains of fish, in h2 and portals.
 
 A school fish follows self.goalentity and, now and then, that leader's own
 leader.  Raven's fish_follow took the hop and wrote fish_leader_count on
@@ -38,8 +38,10 @@ parentheses.
 Usage:
   test_fish_follow_leader.py PROGS.DAT...
 
-Pass all five images: data1/progs.dat, data1/progs2.dat,
-portals/progs.dat, hw/hwprogs.dat and siege/hwprogs.dat.
+Pass the three single-player images: data1/progs.dat, data1/progs2.dat
+and portals/progs.dat.  Not hw/hwprogs.dat or siege/hwprogs.dat: HexenWorld
+game code is frozen for server compatibility (#767) and keeps Raven's
+fish_follow and fish_friends, which fail these cases by design.
 """
 
 from pathlib import Path

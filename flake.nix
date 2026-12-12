@@ -178,7 +178,10 @@
                 || rel == "gamecode/README"
                 || rel == "tools"
                 || rel == "tools/qcdis.py"
-                || rel == "tools/check_progs_fields.py";
+                || rel == "tools/check_progs_fields.py"
+                # The HexenWorld freeze gate (#767); its baselines are in
+                # gamecode/fieldsets/ with the field tables.
+                || rel == "tools/hw_freeze.py";
           };
 
         # Dr. MinGW's runtime -- the post-mortem handler we ship beside the
@@ -733,6 +736,58 @@
             };
           };
 
+          # hcc as it was when hw and siege were audited against Raven's
+          # HexenWorld 0.15 bytecode (#706, f3789138e), kept for those two
+          # trees alone (#767).  HexenWorld game code is frozen so existing
+          # servers keep their behaviour, and the compiler is part of that:
+          # hcc changes after the audit compile Raven's own 0.15 source
+          # differently from Raven's binary.  #732's two-call fix changes
+          # 11 hw and 9 siege functions (ai_pain, mezzo_run_think, ...),
+          # #739 widens what a recursive call saves, and #741 pools
+          # temporaries.  This one compiles hw-0.15 and siege-0.15 to code
+          # tools/hw_freeze.py cannot tell from Raven's (0 records differ).
+          #
+          # Fetched by hash from this repository at that commit, only the
+          # three directories hcc reads, and compiled the way
+          # utils/CMakeLists.txt compiles hcc.  Installed as hcc-hw so it
+          # cannot shadow the current hcc in a build that has both.
+          hcc-hw = pkgs.stdenv.mkDerivation {
+            pname = "hexenwail-hcc-hw";
+            version = "f3789138e";
+
+            src = pkgs.fetchFromGitHub {
+              owner = "hexenwail";
+              repo = "hexenwail";
+              rev = "f3789138ead835dc02705a3e319071c256098ccb";
+              sparseCheckout = [ "utils/hcc" "utils/common" "common" ];
+              hash = "sha256-L/8rMPA6b2HiJJyKgxHJC6tOSY4AcMY3JGS5RUQ+Rso=";
+            };
+
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              $CC -O2 -Wall -DNDEBUG=1 -Iutils/hcc -Iutils/common -Icommon \
+                -o hcc-hw utils/hcc/*.c \
+                utils/common/byteordr.c utils/common/cmdlib.c \
+                utils/common/util_io.c common/crc.c common/q_endian.c \
+                common/qsnprint.c common/strlcat.c common/strlcpy.c -lm
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 hcc-hw $out/bin/hcc-hw
+              runHook postInstall
+            '';
+
+            meta = with pkgs.lib; {
+              description = "hcc as of the HexenWorld 0.15 audit, which compiles gamecode/hc/hw and gamecode/hc/siege";
+              homepage = "https://github.com/hexenwail/hexenwail";
+              license = licenses.gpl2Plus;
+              platforms = platforms.linux;
+              mainProgram = "hcc-hw";
+            };
+          };
+
           # The HexenC gamecode, compiled to progs bytecode with hcc.
           #
           # This exists because gamecode fixes were rotting in place: nothing
@@ -746,18 +801,22 @@
           # hw/ or siege/ (uhexen2-8qp3).  See docs/GAMECODE.md for the licence
           # position, the precedence trace and the install path.
           #
-          # All four trees, not just h2, because a fix typically lands in
-          # three of them at once -- bb570666a (uhexen2-9r3n) touched h2, hw
-          # and portals -- so gating only h2 would let the other two break
-          # silently, which is the exact failure this output exists to stop.
-          # They are seconds each and pull in no dependency beyond hcc.
+          # All four trees, not just h2, because a fix lands in h2 and
+          # portals at once, and hw and siege must keep compiling to what
+          # they are (frozen, #767) -- gating only h2 would let the others
+          # break silently, which is the exact failure this output exists to
+          # stop.  They are seconds each and need only hcc and hcc-hw.
           gamecode = pkgs.stdenvNoCC.mkDerivation {
             pname = "hexenwail-gamecode";
             inherit version;
 
             src = gamecodeSrc;
 
-            nativeBuildInputs = [ self.packages.${system}.utils pkgs.python3 ];
+            nativeBuildInputs = [
+              self.packages.${system}.utils
+              self.packages.${system}.hcc-hw
+              pkgs.python3
+            ];
 
             dontConfigure = true;
 
@@ -769,14 +828,18 @@
             # h2 alone omits -oi/-on: per gamecode/COMPILE those two make the
             # engine warn when loading pre-existing Hexen II saves.  The other
             # trees have no such legacy to protect.
+            #
+            # hw and siege are compiled by hcc-hw, the compiler of the #706
+            # audit, not by the current hcc: HexenWorld game code is frozen
+            # for server compatibility (#767), see hcc-hw above.
             buildPhase = ''
               runHook preBuild
 
               hcc -src gamecode/hc/h2      -os
               hcc -src gamecode/hc/h2      -os -name progs2.src
               hcc -src gamecode/hc/portals -os -oi -on
-              hcc -src gamecode/hc/hw      -os -oi -on
-              hcc -src gamecode/hc/siege   -os -oi -on
+              hcc-hw -src gamecode/hc/hw    -os -oi -on
+              hcc-hw -src gamecode/hc/siege -os -oi -on
 
               runHook postBuild
             '';
@@ -798,10 +861,23 @@
             # against h2: it is a different campaign in its own gamedir with
             # its own 511-field layout, and no savegame crosses between them.
             # hw and siege are HexenWorld images with no savegames of this
-            # kind, so they are not gated.
+            # kind, so their field sets are not gated here; the freeze gate
+            # below pins them along with everything else.
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+
+              # HexenWorld game code is frozen (#767): existing servers run it,
+              # so hw and siege must keep doing what they do.  Each image is
+              # reduced to per-function hashes of its normalized code (fields,
+              # saved globals and progdefs CRC too) and compared with the
+              # recorded baseline.  A comment or a restamp passes; a change
+              # to what the code does fails here.  Regenerating a baseline
+              # needs the maintainer's sign-off; see tools/hw_freeze.py.
+              python3 tools/hw_freeze.py check \
+                gamecode/hc/hw/hwprogs.dat gamecode/fieldsets/hw.frozen
+              python3 tools/hw_freeze.py check \
+                gamecode/hc/siege/hwprogs.dat gamecode/fieldsets/siege.frozen
 
               python3 tools/check_progs_fields.py \
                 --golden gamecode/fieldsets/h2.fields \
