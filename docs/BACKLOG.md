@@ -32,23 +32,10 @@ removed by matching that line exactly.
 - **Listening test on snd_resample 1, then decide the default flip** `uhexen2-edqp` *(blocked)* — uhexen2-og0w landed a band-limited (Blackman-windowed sinc, 16-tap polyphase) load-time resampler behind cvar snd_resample, defaulting to 0 (legacy nearest-sample).
 - **Confirm Barbican changelevel fix with Mathuzzz on Windows** `uhexen2-i0u7` *(blocked)* — The Barbican changelevel crash fix landed in commit d46d000c5 and is on master. Ask Mathuzzz (Windows tester, Tome of Power Abuser) to re-run the reported transition (Blackmarsh → Barbican v…
 
-## P4 — parked (21)
+## P4 — parked (8)
 
-- **Decide HexenWorld target topology and the fate of the 234 H2W guards in h2shared** `uhexen2-6g8q.1` — Nothing else in uhexen2-6g8q can be sized until this is settled, so it is the epic's first move.
 - **macOS support** `uhexen2-aoqd` *(blocked)* — Hexenwail currently has no macOS support of any kind. Scoping done 2026-08-11.
 - **Per-brush-entity liquid properties** `uhexen2-3xjw` *(blocked)* — Mappers want control over liquid properties per brush entity: transparency, shadows, lighting, warp speed, color, movement speed. Requested by Mathuzzz for SoT-style mapping flexibility.
-- **Settle HW protocol 24/25/26 against the shared msg_io layer** `uhexen2-6g8q.10` — Settle how the HexenWorld protocol coexists with the Hexen II protocol in the shared message layer.
-- **Fold HexenWorld into the unified menu: server browser, connect dialog, player setup** `uhexen2-6g8q.11` — Give HexenWorld its menu screens inside the modern menu system, rather than restoring HW's parallel one.
-- **HW status bar, player skins, and server-driven client downloads** `uhexen2-6g8q.12` — The HexenWorld client's 2D and asset-acquisition layer: status bar, player skins, and downloading content from the server.
-- **Build, package and CI-gate the HexenWorld targets** `uhexen2-6g8q.13` — Make the HexenWorld targets buildable, packaged and CI-gated the same way every other Hexenwail artefact is.
-- **Headless HexenWorld smoke test: hwsv plus clients, protocol-level, no display** `uhexen2-6g8q.14` — Give HexenWorld the same headless test coverage the single-player engine has, so multiplayer regressions are caught by the build rather than by players.
-- **Resurrect the HexenWorld tree from a14b5eecd^ and gate it behind BUILD_HEXENWORLD** `uhexen2-6g8q.2` — Restore the HexenWorld sources deleted by a14b5eecd and put them behind a CMake option, so the rest of uhexen2-6g8q has something to work on.
-- **HW network transport: netchan, huffman, userinfo and the net_udp.c name collision** `uhexen2-6g8q.3` — HexenWorld runs a QuakeWorld-derived transport that has no counterpart in the modern engine: connectionless out-of-band messages, sequenced reliable and unreliable channels, Huffman payload…
-- **Port upstream v0.12 HexenWorld progs CRC detection** `uhexen2-6g8q.5` — Port upstream's HexenWorld v0.12 progs support so a Hexenwail `hwsv` can run the older HexenWorld game bytecode, not only v0.14.
-- **Reconcile HW client-side prediction (pmove) with the 72 Hz sv_physfps tick** `uhexen2-6g8q.6` — The highest-risk issue in uhexen2-6g8q. HexenWorld's client-side prediction assumes the QuakeWorld frame model; Hexenwail's server no longer runs that model.
-- **Route the HW client through h2shared's GL 4.3 pipeline; delete HW's private renderer** `uhexen2-6g8q.7` — The core architectural work of uhexen2-6g8q, and the issue that decides whether the port is worth doing at all.
-- **Port the HW client core: connection, parse, entity deltas, input, spectator** `uhexen2-6g8q.8` — Restore the HexenWorld client's connection, parsing, entity and input path against modern h2shared. This is the client's non-rendering half; the renderer routing, effects, menu and HUD are s…
-- **Reconcile the HexenWorld effects and particle tables with the modern H2 effects path** `uhexen2-6g8q.9` — The largest single body of code in uhexen2-6g8q, and the one most likely to be underestimated because it looks like duplication until you diff it.
 - **Fix macOS platform glue — executable path and audio backend** `uhexen2-h6yn` *(blocked)* — Two concrete portability defects. (1) engine/h2shared/midi_fluid.c:85 resolves the running executable's directory with readlink("/proc/self/exe"), which does not exist on macOS; it needs _NS…
 - **macOS CI runner and a test machine** `uhexen2-nqy1` *(blocked)* — Add a macOS runner to CI covering both Apple Silicon and Intel. Also flags the practical prerequisite recorded on the epic: no macOS hardware is currently available to anyone working on this…
 - **Drop the BadBackpackDump fallback from PR_ClassifyGamecode once pre-marker builds are gone** `uhexen2-ox2a` *(deferred)* — PR_ClassifyGamecode() has a second probe: if the HexenwailGamecode marker is absent it looks for BadBackpackDump, which is ours (uhexen2-hwky) and absent from both retail files, and reports…
