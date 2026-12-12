@@ -939,93 +939,34 @@ float BagListItems (entity p, entity bag, float width);
 // player): moves what fits to the player, takes it out of the bag and prints it after taken earlier
 // items. kind 0 an artifact (up to MAX_INV), 1 mana (up to max_mana), 2 armor (only if better; the
 // bag's piece goes whole). one and many are the names for one and for several. Returns the new count.
-// Hexenwail: upstream passes the bag item as a field parameter (".float fld").  Our hcc compiles a
-// field-typed parameter as a new entity field of that name, so self.fld would read one stray field
-// (it also grew the entity, which the field-set gate caught).  The item is passed as its index in
-// BagListItems' order instead, and these two read and write the field it names.
-float BagField (entity e, float fld)
+float BackpackTake (.float fld, string one, string many, float kind, float taken)
 {
-	if (fld == 0) return e.cnt_torch;
-	else if (fld == 1) return e.cnt_h_boost;
-	else if (fld == 2) return e.cnt_sh_boost;
-	else if (fld == 3) return e.cnt_mana_boost;
-	else if (fld == 4) return e.cnt_teleport;
-	else if (fld == 5) return e.cnt_tome;
-	else if (fld == 6) return e.cnt_summon;
-	else if (fld == 7) return e.cnt_flight;
-	else if (fld == 8) return e.cnt_glyph;
-	else if (fld == 9) return e.cnt_haste;
-	else if (fld == 10) return e.cnt_blast;
-	else if (fld == 11) return e.cnt_polymorph;
-	else if (fld == 12) return e.cnt_invisibility;
-	else if (fld == 13) return e.cnt_cubeofforce;
-	else if (fld == 14) return e.cnt_invincibility;
-	else if (fld == 15) return e.bluemana;
-	else if (fld == 16) return e.greenmana;
-	else if (fld == 17) return e.armor_amulet;
-	else if (fld == 18) return e.armor_bracer;
-	else if (fld == 19) return e.armor_breastplate;
-	else if (fld == 20) return e.armor_helmet;
-	return 0;
-}
+	float	n, room;
 
-void BagFieldSet (entity e, float fld, float v)
-{
-	if (fld == 0) e.cnt_torch = v;
-	else if (fld == 1) e.cnt_h_boost = v;
-	else if (fld == 2) e.cnt_sh_boost = v;
-	else if (fld == 3) e.cnt_mana_boost = v;
-	else if (fld == 4) e.cnt_teleport = v;
-	else if (fld == 5) e.cnt_tome = v;
-	else if (fld == 6) e.cnt_summon = v;
-	else if (fld == 7) e.cnt_flight = v;
-	else if (fld == 8) e.cnt_glyph = v;
-	else if (fld == 9) e.cnt_haste = v;
-	else if (fld == 10) e.cnt_blast = v;
-	else if (fld == 11) e.cnt_polymorph = v;
-	else if (fld == 12) e.cnt_invisibility = v;
-	else if (fld == 13) e.cnt_cubeofforce = v;
-	else if (fld == 14) e.cnt_invincibility = v;
-	else if (fld == 15) e.bluemana = v;
-	else if (fld == 16) e.greenmana = v;
-	else if (fld == 17) e.armor_amulet = v;
-	else if (fld == 18) e.armor_bracer = v;
-	else if (fld == 19) e.armor_breastplate = v;
-	else if (fld == 20) e.armor_helmet = v;
-}
-
-
-float BackpackTake (float fld, string one, string many, float kind, float taken)
-{
-	float	n, room, bagn, have;
-
-	bagn = BagField (self, fld);
-	n = bagn;
+	n = self.fld;
 	if (n <= 0)
 		return taken;
-	have = BagField (other, fld);
 	if (kind == 2)
 	{
-		if (n <= have)
+		if (n <= other.fld)
 			return taken;
-		BagFieldSet (other, fld, n);
-		BagFieldSet (self, fld, 0);
+		other.fld = n;
+		self.fld = 0;
 	}
 	else
 	{
 		if (kind == 0)
-			room = MAX_INV - have;
+			room = MAX_INV - other.fld;
 		else
-			room = other.max_mana - have;
+			room = other.max_mana - other.fld;
 		if (room <= 0)
 			return taken;
 		if (n > room)
 			n = room;
+		other.fld += n;
+		self.fld -= n;
 		if (kind == 1 && n == room)
-			BagFieldSet (other, fld, other.max_mana);	// exactly full, not a rounding hair under it
-		else
-			BagFieldSet (other, fld, have + n);
-		BagFieldSet (self, fld, bagn - n);
+			other.fld = other.max_mana;		// exactly full, not a rounding hair under it
 	}
 
 	if (taken)
@@ -1068,27 +1009,27 @@ void BackpackTouch(void)
 	// the Seals count) are gone with the old per-item code.
 	ItemCount = 0;
 	sprint (other, "You get ");
-	ItemCount = BackpackTake (0, STR_TORCH, "Torches", 0, ItemCount);
-	ItemCount = BackpackTake (1, STR_HEALTHBOOST, "Quartz Flasks", 0, ItemCount);
-	ItemCount = BackpackTake (2, STR_SUPERHEALTHBOOST, "Mystic Urns", 0, ItemCount);
-	ItemCount = BackpackTake (3, STR_MANABOOST, "Kraters of Might", 0, ItemCount);
-	ItemCount = BackpackTake (4, STR_TELEPORT, "Chaos Devices", 0, ItemCount);
-	ItemCount = BackpackTake (5, STR_TOME, "Tomes of Power", 0, ItemCount);
-	ItemCount = BackpackTake (6, STR_SUMMON, "Stones of Summoning", 0, ItemCount);
-	ItemCount = BackpackTake (7, STR_RINGFLIGHT, "Rings of Flight", 0, ItemCount);
-	ItemCount = BackpackTake (8, STR_GLYPH, "Glyphs Of The Ancients", 0, ItemCount);
-	ItemCount = BackpackTake (9, STR_HASTE, STR_HASTE, 0, ItemCount);
-	ItemCount = BackpackTake (10, STR_BLAST, "Discs of Repulsion", 0, ItemCount);
-	ItemCount = BackpackTake (11, STR_POLYMORPH, "Seals of the Ovinomancer", 0, ItemCount);
-	ItemCount = BackpackTake (12, STR_INVISIBILITY, "Invisibility Spheres", 0, ItemCount);
-	ItemCount = BackpackTake (13, STR_CUBEOFFORCE, "Force Cubes", 0, ItemCount);
-	ItemCount = BackpackTake (14, STR_INVINCIBILITY, "Icons of the Defender", 0, ItemCount);
-	ItemCount = BackpackTake (15, STR_BLUEMANA, STR_BLUEMANA, 1, ItemCount);
-	ItemCount = BackpackTake (16, STR_GREENMANA, STR_GREENMANA, 1, ItemCount);
-	ItemCount = BackpackTake (17, STR_ARMORAMULET, STR_ARMORAMULET, 2, ItemCount);
-	ItemCount = BackpackTake (18, STR_ARMORBRACER, STR_ARMORBRACER, 2, ItemCount);
-	ItemCount = BackpackTake (19, STR_ARMORBREASTPLATE, STR_ARMORBREASTPLATE, 2, ItemCount);
-	ItemCount = BackpackTake (20, STR_ARMORHELMET, STR_ARMORHELMET, 2, ItemCount);
+	ItemCount = BackpackTake (cnt_torch, STR_TORCH, "Torches", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_h_boost, STR_HEALTHBOOST, "Quartz Flasks", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_sh_boost, STR_SUPERHEALTHBOOST, "Mystic Urns", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_mana_boost, STR_MANABOOST, "Kraters of Might", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_teleport, STR_TELEPORT, "Chaos Devices", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_tome, STR_TOME, "Tomes of Power", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_summon, STR_SUMMON, "Stones of Summoning", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_flight, STR_RINGFLIGHT, "Rings of Flight", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_glyph, STR_GLYPH, "Glyphs Of The Ancients", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_haste, STR_HASTE, STR_HASTE, 0, ItemCount);
+	ItemCount = BackpackTake (cnt_blast, STR_BLAST, "Discs of Repulsion", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_polymorph, STR_POLYMORPH, "Seals of the Ovinomancer", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_invisibility, STR_INVISIBILITY, "Invisibility Spheres", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_cubeofforce, STR_CUBEOFFORCE, "Force Cubes", 0, ItemCount);
+	ItemCount = BackpackTake (cnt_invincibility, STR_INVINCIBILITY, "Icons of the Defender", 0, ItemCount);
+	ItemCount = BackpackTake (bluemana, STR_BLUEMANA, STR_BLUEMANA, 1, ItemCount);
+	ItemCount = BackpackTake (greenmana, STR_GREENMANA, STR_GREENMANA, 1, ItemCount);
+	ItemCount = BackpackTake (armor_amulet, STR_ARMORAMULET, STR_ARMORAMULET, 2, ItemCount);
+	ItemCount = BackpackTake (armor_bracer, STR_ARMORBRACER, STR_ARMORBRACER, 2, ItemCount);
+	ItemCount = BackpackTake (armor_breastplate, STR_ARMORBREASTPLATE, STR_ARMORBREASTPLATE, 2, ItemCount);
+	ItemCount = BackpackTake (armor_helmet, STR_ARMORHELMET, STR_ARMORHELMET, 2, ItemCount);
 
 	if (!ItemCount) sprint(other,"...Nothing!");
 
@@ -1164,21 +1105,19 @@ string jsp_baglist (void)
 // ("Name"); len is the length of name. With width 0 it returns the larger of w and this line's
 // length. Otherwise it sends the line, padded with spaces to width so the item lines line up on the
 // left while the client centers each line.
-float BagListOne (entity p, entity bag, float fld, string name, float len, float kind, float width, float w)
+float BagListOne (entity p, entity bag, .float fld, string name, float len, float kind, float width, float w)
 {
-	float	n, full, have;
+	float	n, full;
 
-	n = BagField (bag, fld);
-	have = BagField (p, fld);
-	if (kind == 2)
-		full = (n <= have);
-	n = floor (n);
+	n = floor (bag.fld);
 	if (n <= 0)
 		return w;
 	if (kind == 0)
-		full = (have >= MAX_INV);
+		full = (p.fld >= MAX_INV);
 	else if (kind == 1)
-		full = (have >= p.max_mana);
+		full = (p.fld >= p.max_mana);
+	else
+		full = (bag.fld <= p.fld);
 
 	len += 2;		// the bullet and its space
 	if (kind == 0)
@@ -1201,10 +1140,10 @@ float BagListOne (entity p, entity bag, float fld, string name, float len, float
 
 	// the byte before the space is 0x0F, conchars' small centered square (HCC has no \x escape);
 	// \1 draws a full line in the console style (\3, the message style, starts every line)
-	// Hexenwail: our hcc (utils/hcc/pr_lex.c) knows only the \n and \" escapes, so upstream's
-	// \\1 and \\3 lettering codes are left out and every line prints in the message letters.
-	// This text is built only with the jsp_ switch on, which Hexenwail's engine never registers.
-	stuffcmd (p, "@ ");
+	if (full)
+		stuffcmd (p, "@\\1 ");
+	else
+		stuffcmd (p, "@ ");
 	stuffcmd (p, name);
 	if (kind == 0)
 		stuffcmd (p, " x");
@@ -1235,27 +1174,27 @@ float BagListItems (entity p, entity bag, float width)
 	float	w;
 
 	w = 0;
-	w = BagListOne (p, bag, 0, STR_TORCH, 5, 0, width, w);
-	w = BagListOne (p, bag, 1, STR_HEALTHBOOST, 12, 0, width, w);
-	w = BagListOne (p, bag, 2, STR_SUPERHEALTHBOOST, 10, 0, width, w);
-	w = BagListOne (p, bag, 3, STR_MANABOOST, 15, 0, width, w);
-	w = BagListOne (p, bag, 4, STR_TELEPORT, 12, 0, width, w);
-	w = BagListOne (p, bag, 5, STR_TOME, 13, 0, width, w);
-	w = BagListOne (p, bag, 6, STR_SUMMON, 18, 0, width, w);
-	w = BagListOne (p, bag, 7, STR_RINGFLIGHT, 14, 0, width, w);
-	w = BagListOne (p, bag, 8, STR_GLYPH, 21, 0, width, w);
-	w = BagListOne (p, bag, 9, STR_HASTE, 14, 0, width, w);
-	w = BagListOne (p, bag, 10, STR_BLAST, 17, 0, width, w);
-	w = BagListOne (p, bag, 11, STR_POLYMORPH, 23, 0, width, w);
-	w = BagListOne (p, bag, 12, STR_INVISIBILITY, 19, 0, width, w);
-	w = BagListOne (p, bag, 13, STR_CUBEOFFORCE, 10, 0, width, w);
-	w = BagListOne (p, bag, 14, STR_INVINCIBILITY, 20, 0, width, w);
-	w = BagListOne (p, bag, 15, STR_BLUEMANA, 9, 1, width, w);
-	w = BagListOne (p, bag, 16, STR_GREENMANA, 10, 1, width, w);
-	w = BagListOne (p, bag, 17, STR_ARMORAMULET, 20, 2, width, w);
-	w = BagListOne (p, bag, 18, STR_ARMORBRACER, 7, 2, width, w);
-	w = BagListOne (p, bag, 19, STR_ARMORBREASTPLATE, 11, 2, width, w);
-	w = BagListOne (p, bag, 20, STR_ARMORHELMET, 6, 2, width, w);
+	w = BagListOne (p, bag, cnt_torch, STR_TORCH, 5, 0, width, w);
+	w = BagListOne (p, bag, cnt_h_boost, STR_HEALTHBOOST, 12, 0, width, w);
+	w = BagListOne (p, bag, cnt_sh_boost, STR_SUPERHEALTHBOOST, 10, 0, width, w);
+	w = BagListOne (p, bag, cnt_mana_boost, STR_MANABOOST, 15, 0, width, w);
+	w = BagListOne (p, bag, cnt_teleport, STR_TELEPORT, 12, 0, width, w);
+	w = BagListOne (p, bag, cnt_tome, STR_TOME, 13, 0, width, w);
+	w = BagListOne (p, bag, cnt_summon, STR_SUMMON, 18, 0, width, w);
+	w = BagListOne (p, bag, cnt_flight, STR_RINGFLIGHT, 14, 0, width, w);
+	w = BagListOne (p, bag, cnt_glyph, STR_GLYPH, 21, 0, width, w);
+	w = BagListOne (p, bag, cnt_haste, STR_HASTE, 14, 0, width, w);
+	w = BagListOne (p, bag, cnt_blast, STR_BLAST, 17, 0, width, w);
+	w = BagListOne (p, bag, cnt_polymorph, STR_POLYMORPH, 23, 0, width, w);
+	w = BagListOne (p, bag, cnt_invisibility, STR_INVISIBILITY, 19, 0, width, w);
+	w = BagListOne (p, bag, cnt_cubeofforce, STR_CUBEOFFORCE, 10, 0, width, w);
+	w = BagListOne (p, bag, cnt_invincibility, STR_INVINCIBILITY, 20, 0, width, w);
+	w = BagListOne (p, bag, bluemana, STR_BLUEMANA, 9, 1, width, w);
+	w = BagListOne (p, bag, greenmana, STR_GREENMANA, 10, 1, width, w);
+	w = BagListOne (p, bag, armor_amulet, STR_ARMORAMULET, 20, 2, width, w);
+	w = BagListOne (p, bag, armor_bracer, STR_ARMORBRACER, 7, 2, width, w);
+	w = BagListOne (p, bag, armor_breastplate, STR_ARMORBREASTPLATE, 11, 2, width, w);
+	w = BagListOne (p, bag, armor_helmet, STR_ARMORHELMET, 6, 2, width, w);
 	return w;
 }
 
