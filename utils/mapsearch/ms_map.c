@@ -388,28 +388,20 @@ static void finish_entity (mapentity_t *ent)
 	}
 }
 
-qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
-			 void *userdata, char *errbuf, size_t errlen)
+/* Reads a whole file, NUL-terminated.  NULL on failure, reason in errbuf. */
+static unsigned char *load_file (const char *filename, size_t *len,
+				 char *errbuf, size_t errlen)
 {
 	FILE		*f;
-	char		*buffer;
+	unsigned char	*buffer;
 	long		length;
-	size_t		got;
-	mapreader_t	rd;
-	mapentity_t	ent;
-	int		depth = 0;
-	qboolean	keep_going = true;
-	brushgeo_t	geo;
-
-	if (errbuf && errlen)
-		*errbuf = '\0';
 
 	f = fopen (filename, "rb");
 	if (!f)
 	{
 		if (errbuf)
 			q_snprintf (errbuf, errlen, "cannot open: %s", strerror(errno));
-		return false;
+		return NULL;
 	}
 	length = Q_filelength (f);
 	if (length < 0)
@@ -417,20 +409,46 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 		fclose (f);
 		if (errbuf)
 			q_snprintf (errbuf, errlen, "cannot determine the file size");
-		return false;
+		return NULL;
 	}
-
-	buffer = (char *) SafeMalloc ((size_t)length + 1);
-	got = fread (buffer, 1, (size_t)length, f);
+	buffer = (unsigned char *) SafeMalloc ((size_t)length + 1);
+	*len = fread (buffer, 1, (size_t)length, f);
 	fclose (f);
-	buffer[got] = '\0';
+	buffer[*len] = '\0';
+	return buffer;
+}
+
+qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
+			 void *userdata, char *errbuf, size_t errlen)
+{
+	unsigned char	*buffer;
+	size_t		len;
+
+	if (errbuf && errlen)
+		*errbuf = '\0';
+	buffer = load_file (filename, &len, errbuf, errlen);
+	if (!buffer)
+		return false;
+	MS_ScanMapText ((const char *) buffer, len, callback, userdata, errbuf, errlen);
+	free (buffer);
+	return true;
+}
+
+void MS_ScanMapText (const char *text, size_t got, mapentity_cb callback,
+		     void *userdata, char *errbuf, size_t errlen)
+{
+	mapreader_t	rd;
+	mapentity_t	ent;
+	int		depth = 0;
+	qboolean	keep_going = true;
+	brushgeo_t	geo;
 
 	memset (&ent, 0, sizeof(ent));
 	ent_reset (&ent);
 	memset (&geo, 0, sizeof(geo));
 
-	rd.p = buffer;
-	rd.end = buffer + got;
+	rd.p = text;
+	rd.end = text + got;
 	rd.line = 1;
 
 	while (keep_going && skip_blank (&rd))
@@ -542,6 +560,241 @@ qboolean MS_ScanMapFile (const char *filename, mapentity_cb callback,
 
 	ent_free (&ent);
 	free (geo.pts);
+}
+
+
+/*
+ * ==========================================================================
+ * Compiled maps: .bsp files, and the maps inside .pak files
+ *
+ * A compiled map keeps its entities as plain text in its first lump, in the
+ * same { "key" "value" } form as a .map minus the brushes, so the .map
+ * reader parses it unchanged.  Positions are better than in a .map: a brush
+ * entity names its model ("model" "*N"; worldspawn is model 0), and the
+ * models lump stores that model's exact bounds.  Hexen II's model record is
+ * 80 bytes (eight hull head nodes) and Quake's 64; which one a file uses is
+ * decided by which reading is consistent, not guessed from the version.
+ * ==========================================================================
+ */
+
+#define BSPVERSION	29
+#define BSP2_IDENT	(('B') | ('S' << 8) | ('P' << 16) | ('2' << 24))
+#define BSP2RMQ_IDENT	(('2') | ('P' << 8) | ('S' << 16) | ('B' << 24))
+#define LUMP_ENTITIES	0
+#define LUMP_MODELS	14
+#define NUM_LUMPS	15
+
+static int read_le32 (const unsigned char *p)
+{
+	return (int)((unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+		     ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24));
+}
+
+static float read_lef (const unsigned char *p)
+{
+	union { unsigned int u; float f; } v;
+
+	v.u = (unsigned int)read_le32 (p);
+	return v.f;
+}
+
+typedef struct
+{
+	const unsigned char	*models;
+	int			nummodels;
+	int			stride;		/* 80 Hexen II, 64 Quake, 0 unknown */
+	mapentity_cb		callback;
+	void			*userdata;
+} bspctx_t;
+
+/* Every record plausible at this stride: finite, ordered bounds and
+ * non-negative face ranges. */
+static qboolean models_plausible (const unsigned char *models, int len, int stride)
+{
+	int	i, j, n;
+
+	if (len <= 0 || len % stride)
+		return false;
+	n = len / stride;
+	for (i = 0; i < n; i++)
+	{
+		const unsigned char	*m = models + i * stride;
+		int			firstface, numfaces;
+
+		for (j = 0; j < 3; j++)
+		{
+			float	lo = read_lef (m + 4 * j), hi = read_lef (m + 12 + 4 * j);
+
+			if (!(lo == lo) || !(hi == hi) || lo > hi + 0.01f ||
+			    fabs (lo) > 1.0e6 || fabs (hi) > 1.0e6)
+				return false;
+		}
+		firstface = read_le32 (m + stride - 8);
+		numfaces = read_le32 (m + stride - 4);
+		if (firstface < 0 || numfaces < 0)
+			return false;
+	}
+	return true;
+}
+
+static int model_index (const mapentity_t *ent)
+{
+	int	i;
+
+	if (!q_strcasecmp (ent->classname, "worldspawn"))
+		return 0;
+	for (i = 0; i < ent->numprops; i++)
+	{
+		const char	*v = ent->props[i].value;
+
+		if (!q_strcasecmp (ent->props[i].key, "model") && v[0] == '*')
+		{
+			char	*stop;
+			long	n = strtol (v + 1, &stop, 10);
+
+			return (stop != v + 1 && *stop == '\0' && n >= 0) ? (int)n : -1;
+		}
+	}
+	return -1;
+}
+
+static qboolean bsp_entity_cb (const mapentity_t *ent, void *userdata)
+{
+	bspctx_t	*ctx = (bspctx_t *) userdata;
+	mapentity_t	copy = *ent;	/* shallow: only the position changes */
+	int		n, j;
+
+	copy.origin[0] = copy.origin[1] = copy.origin[2] = 0.0;
+	if (!ent->has_origin && ctx->stride &&
+	    (n = model_index (ent)) >= 0 && n < ctx->nummodels)
+	{
+		const unsigned char	*m = ctx->models + n * ctx->stride;
+
+		for (j = 0; j < 3; j++)
+			copy.origin[j] = (read_lef (m + 4 * j) + read_lef (m + 12 + 4 * j)) * 0.5;
+	}
+	else if (ent->has_origin)
+		memcpy (copy.origin, ent->origin, sizeof(copy.origin));
+	return ctx->callback (&copy, ctx->userdata);
+}
+
+qboolean MS_ScanBspBuffer (const unsigned char *data, size_t len, mapentity_cb callback,
+			   void *userdata, char *errbuf, size_t errlen)
+{
+	int		version, i, ofs[NUM_LUMPS], size[NUM_LUMPS];
+	bspctx_t	ctx;
+	char		*text;
+
+	if (errbuf && errlen)
+		*errbuf = '\0';
+	if (len < 4 + NUM_LUMPS * 8)
+	{
+		if (errbuf)
+			q_snprintf (errbuf, errlen, "too short to be a BSP");
+		return false;
+	}
+	version = read_le32 (data);
+	if (version != BSPVERSION && version != BSP2_IDENT && version != BSP2RMQ_IDENT)
+	{
+		if (errbuf)
+			q_snprintf (errbuf, errlen, "not a Quake or Hexen II BSP (version %d)", version);
+		return false;
+	}
+	for (i = 0; i < NUM_LUMPS; i++)
+	{
+		ofs[i] = read_le32 (data + 4 + 8 * i);
+		size[i] = read_le32 (data + 8 + 8 * i);
+		if (ofs[i] < 0 || size[i] < 0 || (size_t)ofs[i] + (size_t)size[i] > len)
+		{
+			if (errbuf)
+				q_snprintf (errbuf, errlen, "lump %d lies outside the file", i);
+			return false;
+		}
+	}
+
+	ctx.models = data + ofs[LUMP_MODELS];
+	ctx.callback = callback;
+	ctx.userdata = userdata;
+	ctx.stride = 0;
+	if (models_plausible (ctx.models, size[LUMP_MODELS], 80))
+		ctx.stride = 80;
+	else if (models_plausible (ctx.models, size[LUMP_MODELS], 64))
+		ctx.stride = 64;
+	ctx.nummodels = ctx.stride ? size[LUMP_MODELS] / ctx.stride : 0;
+
+	/* The lump is usually NUL-terminated, but nothing promises it. */
+	text = (char *) SafeMalloc ((size_t)size[LUMP_ENTITIES] + 1);
+	memcpy (text, data + ofs[LUMP_ENTITIES], (size_t)size[LUMP_ENTITIES]);
+	text[size[LUMP_ENTITIES]] = '\0';
+	MS_ScanMapText (text, strlen (text), bsp_entity_cb, &ctx, errbuf, errlen);
+	free (text);
+	if (!ctx.stride && errbuf && !*errbuf)
+		q_snprintf (errbuf, errlen, "models lump unreadable; brush entities are placed at 0 0 0");
+	return true;
+}
+
+qboolean MS_ScanBspFile (const char *filename, mapentity_cb callback,
+			 void *userdata, char *errbuf, size_t errlen)
+{
+	unsigned char	*buffer;
+	size_t		len;
+	qboolean	ok;
+
+	if (errbuf && errlen)
+		*errbuf = '\0';
+	buffer = load_file (filename, &len, errbuf, errlen);
+	if (!buffer)
+		return false;
+	ok = MS_ScanBspBuffer (buffer, len, callback, userdata, errbuf, errlen);
+	free (buffer);
+	return ok;
+}
+
+qboolean MS_ScanPakFile (const char *filename, pakmap_cb onmap, void *userdata,
+			 char *errbuf, size_t errlen)
+{
+	unsigned char	*buffer;
+	size_t		len;
+	int		dirofs, dirlen, i;
+
+	if (errbuf && errlen)
+		*errbuf = '\0';
+	buffer = load_file (filename, &len, errbuf, errlen);
+	if (!buffer)
+		return false;
+	if (len < 12 || memcmp (buffer, "PACK", 4))
+	{
+		if (errbuf)
+			q_snprintf (errbuf, errlen, "not a pak file");
+		free (buffer);
+		return false;
+	}
+	dirofs = read_le32 (buffer + 4);
+	dirlen = read_le32 (buffer + 8);
+	if (dirofs < 0 || dirlen < 0 || dirlen % 64 || (size_t)dirofs + (size_t)dirlen > len)
+	{
+		if (errbuf)
+			q_snprintf (errbuf, errlen, "pak directory lies outside the file");
+		free (buffer);
+		return false;
+	}
+	for (i = 0; i < dirlen / 64; i++)
+	{
+		const unsigned char	*e = buffer + dirofs + 64 * i;
+		char			name[57];
+		int			fofs = read_le32 (e + 56), flen = read_le32 (e + 60);
+		const char		*dot;
+
+		memcpy (name, e, 56);
+		name[56] = '\0';
+		dot = strrchr (name, '.');
+		if (q_strncasecmp (name, "maps/", 5) || !dot || q_strcasecmp (dot, ".bsp"))
+			continue;
+		if (fofs < 0 || flen < 0 || (size_t)fofs + (size_t)flen > len)
+			continue;	/* a damaged entry: skip it, read the rest */
+		if (!onmap (name, buffer + fofs, (size_t)flen, userdata))
+			break;
+	}
 	free (buffer);
 	return true;
 }

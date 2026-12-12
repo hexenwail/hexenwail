@@ -76,6 +76,10 @@ config file says.
         map and beside it. Open it in TrenchBroom to step through the hits.
     i   ignore case (on unless the config says otherwise)
     d   developer mode: report on stderr what is being read and skipped
+    b   also search compiled maps: every .bsp, and the maps/*.bsp inside
+        every .pak, so Raven's shipped maps are searched straight from
+        data1 and portals with no decompile step (see "Compiled maps"
+        below). Not in Inky's original.
 
     +l-p    write a log, no point files, default sort order
     lnp     switch on l, n and p
@@ -148,6 +152,27 @@ plane. That lands on the entity itself. Inky's original shows the first point
 of the first plane instead, which can be far away; on demo1's doors it was up
 to 158 units off. A brush too broken to have corners still gets that point.
 
+
+Compiled maps
+-------------
+With "b" (or <CompiledMaps>true</CompiledMaps>), a .bsp is read as well as a
+.map, and a .pak is opened and each maps/*.bsp in it is read where it lies.
+A compiled map keeps its entities as plain text, so everything above works
+the same, with two differences:
+
+- Line numbers count lines of the BSP's entity text, not of a .map.
+- Positions are exact. A brush entity names its model ("model" "*N"), and
+  the BSP stores that model's bounds; the reported point is their centre.
+
+Results from inside a pak are labelled "pak0.pak:maps/cath.bsp". No .pts is
+written for those (there is no file to put it beside); a loose .bsp gets one
+beside it as a .map would, which is also where the engine's "pointfile"
+command looks for it.
+
+    cd ~/hexen2/data1
+    mapsearch monster_fallen_angel_lord classname +b
+finds the three fallen angel lords in pak1.pak:maps/cath.bsp; in portals,
+the other two are in keep5.
 
 Examples
 --------
