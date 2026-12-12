@@ -854,10 +854,15 @@ static void ParseThinktime (void)
 {
 	def_t	*expr1;
 	def_t	*expr2;
+	type_t	*type1;
+	int	end1;
 
 	expr1 = EX_Expression(TOP_PRIORITY);
 	LX_Require(":");
+	end1 = numstatements;
+	type1 = expr1->type;
 	expr2 = EX_Expression(TOP_PRIORITY);
+	expr1 = EX_KeepReturn(expr1, type1, end1);
 	if (expr1->type->type != ev_entity || expr2->type->type != ev_float)
 	{
 		PR_ParseError("type mismatch for thinktime");

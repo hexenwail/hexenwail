@@ -11,7 +11,7 @@ either one rebuilds `.#gamecode`. A new build-time tool must be added to the
 Some scripts are CI gates, run from `.github/workflows/lint.yml`:
 `menu_soft_parity.py`, `test_soft_cvar_blocks.py`, `test_software_model_flags.py`,
 `test_multiplayer_join.py` and `ironwail_scorecard.py --check`.
-`test_hcc_tail_slack.py`, `test_jsh2colour_threads.py`,
+`test_hcc_tail_slack.py`, `test_hcc_two_calls.py`, `test_jsh2colour_threads.py`,
 `test_light_threads.py` and `test_jsh2colour_layout.py` are gates in
 `ci.yml`'s `cross` job instead, because they need the `hcc`, `qbsp`, `light`
 and `jsh2colour` that job builds.
@@ -163,6 +163,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | `test_win_cmdline.py` | compile the real `h2shared/sys_cmdline.c` on Linux against a stub `windows.h` (Windows' `WideCharToMultiByte` and `CommandLineToArgvW` rules) and check the Windows argv is UTF-8 (#647): unquoted ASCII splits as the old `WinMain` did, quoted paths keep their spaces, non-ASCII and surrogate pairs arrive as exact UTF-8, unpaired surrogates become U+FFFD, `MAX_NUM_ARGVS` caps it, buffers are never overrun and every failure cleans up; pins the three `sys_win.c` entry points, the CMake sources and `shell32`; mutates the sources to prove each check bites |
 | `mk-synth-testgame.py` | write a Hexen II install with no Raven content (palette, colormap, 2D art, two maps compiled with `.#utils`, an alias model, a sprite, a few dozen lines of gamecode) for `-testdata` and `gpu-validation-check.sh --synth`; `--self-test` checks the tool-free parts |
 | `test_hcc_tail_slack.py` | compile the `hcc_tail_slack/` fixtures with a given `hcc` and apply the engine's operand and function-record bounds to them and to any `progs.dat` named |
+| `test_hcc_two_calls.py` | compile each case in `hcc_two_calls/cases.hc` with a given `hcc` (or `dhcc` with `--dhcc`), run it in a small interpreter of the engine's opcodes and check that an expression or call with two calls in it keeps the first call's result (#731) |
 
 ---
 

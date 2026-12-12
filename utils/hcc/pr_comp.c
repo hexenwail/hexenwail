@@ -388,6 +388,95 @@ void CO_GenCodeDirect (opcode_t *op, def_t *var_a, def_t *var_b, def_t *var_c)
 
 //==========================================================================
 //
+// CO_NewTemp
+//
+// Allocates a temporary the way CO_GenCode allocates a result register.
+//
+//==========================================================================
+
+def_t *CO_NewTemp (type_t *type)
+{
+	def_t	*t;
+
+	t = (def_t *) SafeMalloc(sizeof(def_t));
+	t->ofs = numpr_globals;
+	t->type = type;
+	numpr_globals += type_size[type->type];
+	return t;
+}
+
+//==========================================================================
+//
+// CO_WritesReturn
+//
+// True if a statement from `first` on overwrites OFS_RETURN: a call, or
+// one of the random opcodes, which leave their value there too.  With
+// `callsOnly`, true only for a call, which can also overwrite every
+// OFS_PARM global (the callee's own calls write them).
+//
+//==========================================================================
+
+qboolean CO_WritesReturn (int first, qboolean callsOnly)
+{
+	int		i, op;
+
+	for (i = first; i < numstatements; i++)
+	{
+		op = statements[i].op;
+		if (op >= OP_CALL0 && op <= OP_CALL8)
+			return true;
+		if (!callsOnly && op >= OP_RAND0 && op <= OP_RANDV2)
+			return true;
+	}
+	return false;
+}
+
+//==========================================================================
+//
+// CO_SaveReturn
+//
+// Inserts a copy of OFS_RETURN into a new temporary as statement `at`, and
+// returns the temporary.  `at` must be inside the expression being parsed:
+// no jump targets or patch pointers have been taken past it yet, so the
+// statements after it can move up by one.
+//
+//==========================================================================
+
+def_t *CO_SaveReturn (int at, type_t *type)
+{
+	def_t	*t;
+	int	op;
+
+	switch (type->type)
+	{
+	case ev_string:		op = OP_STORE_S;	break;
+	case ev_vector:		op = OP_STORE_V;	break;
+	case ev_entity:		op = OP_STORE_ENT;	break;
+	case ev_field:		op = OP_STORE_FLD;	break;
+	case ev_function:	op = OP_STORE_FNC;	break;
+	case ev_pointer:	op = OP_STORE_ENT;	break;
+	default:		op = OP_STORE_F;	break;
+	}
+	if (numstatements >= MAX_STATEMENTS)
+	{
+		COM_Error("%s: MAX_STATEMENTS", __thisfunc__);
+	}
+	t = CO_NewTemp(type);
+	memmove(&statements[at+1], &statements[at],
+		(numstatements-at) * sizeof(statements[0]));
+	memmove(&statement_linenums[at+1], &statement_linenums[at],
+		(numstatements-at) * sizeof(statement_linenums[0]));
+	numstatements++;
+	statements[at].op = op;
+	statements[at].a = OFS_RETURN;
+	statements[at].b = t->ofs;
+	statements[at].c = 0;
+	statement_linenums[at] = statement_linenums[at-1];
+	return t;
+}
+
+//==========================================================================
+//
 // CO_ParseImmediate
 //
 // Looks for a preexisting constant.
