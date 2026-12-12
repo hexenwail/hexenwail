@@ -44,6 +44,18 @@ for fn in ("M_Display_Note", "M_Rendering_Note", "M_Graphics_Note", "M_Game_Note
         if not (slider or handled):
             errors.append(f"{fn}: {row}'s note names {cvar}, which that row does not set")
 
+# The jsHexen2 Progs submenu keeps its notes in a table beside the cvar each
+# row sets (jsp_rows), so the row and its cvar cannot drift apart; only the
+# length can go wrong.  tools/test_jsp_menu.py checks the rest (#731).
+jsp = re.search(r"\} jsp_rows\[\] =\n\{(.*?)\n\};", menu, re.S)
+if not jsp:
+    errors.append("no jsp_rows table in menu.c")
+else:
+    for cvar, text in re.findall(r'\{\s*"(jsp_\w+)",\s*"[^"]*",\s*"([^"]*)"\s*\}', jsp.group(1)):
+        notes += 1
+        if len(text) > limit:
+            errors.append(f"jsp_rows: {cvar} note is {len(text)} characters, over {limit}: \"{text}\"")
+
 if notes < 10:
     errors.append(f"only {notes} notes parsed; the pattern no longer matches the source")
 if errors:
