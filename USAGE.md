@@ -154,6 +154,10 @@ base game's gamecode; anywhere else it would load the identical file `Loose`
 does. The cvar behind the row is `sv_gamecode` (0 = your install, 1 = bundled,
 2 = pak only, 3 = jsHexen2). Any other value means 1.
 
+On a dedicated server (`h2ded`) the cvar works the same way: set it, then
+`map` starts a game on the new gamecode. `changelevel` and loading a save keep
+the gamecode the running game started with.
+
 **jsHexen2** is a third-party bug-fix tree of Raven's game code, and since
 2026-12-12 the upstream our own gamecode tracks. Its one `progs.dat` plays both
 the original campaign and Portal of Praevus and needs Portal of Praevus data, so

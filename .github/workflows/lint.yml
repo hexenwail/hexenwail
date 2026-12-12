@@ -360,6 +360,11 @@ jobs:
       # submodule pointer and REVIEWED one commit (#731, #164, #163).
       - name: jsHexen2 gamecode variant
         run: python3 tools/test_gamecode_variant.py
+      # sv_gamecode latches at `map' on the client AND on h2ded, never at
+      # changelevel, restart or load.  Source pin: no CI data can show it
+      # at runtime (tools/gamecode-latch-check.sh does, on retail) (#737).
+      - name: sv_gamecode latch on both hosts
+        run: python3 tools/test_gamecode_latch.py
       # Once signed on the HexenWorld client sends moves only, so hwsv's
       # lost-move recovery (net_drop counts packets) counts moves (#652).
       - name: HexenWorld lost-move recovery

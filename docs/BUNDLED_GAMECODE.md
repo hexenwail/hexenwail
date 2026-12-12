@@ -583,7 +583,12 @@ and no `PrintHelp` — nothing to add there.
 `uhexen2-vbnx` added the cvar this section argues against, and the argument
 above survives only half intact. The mid-campaign objection stands and is what
 `PR_LatchGamecode()` exists for: the value is frozen at *new game* and read from
-the latch thereafter, so `changelevel` and savegame loads cannot move it. The
+the latch thereafter, so `changelevel` and savegame loads cannot move it.
+*New game* means `Host_Map_f`, which exists twice: `engine/hexen2/host_cmd.c`
+for the client and `engine/hexen2/server/host_cmd.c` for `h2ded`. Until #737
+only the client's latched, so a dedicated server followed the cvar at every
+`changelevel` and load; both latch now, and `tools/test_gamecode_latch.py`
+pins it (`tools/gamecode-latch-check.sh` shows it on retail data). The
 `CVAR_ARCHIVE` objection does not survive: it is no longer a packaging decision
 leaking into the player's config, it is a player's own choice with a menu row.
 `-vanillaprogs` still outranks it outright, and stays command-line only.
