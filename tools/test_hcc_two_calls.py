@@ -23,6 +23,14 @@ expected value.  The interpreter's random() always draws 0.25 so results
 are exact.  Running the code rather than matching statement patterns means
 any correct way of compiling a case passes.
 
+The same harness checks two constructs jsHexen2-progs uses (#731).  A
+parameter or local of a field type (".float fld") holds the field passed
+to it, where hcc gave each one an entity field of its own, so a case can
+pin the image's entity field count ("fields N").  And a doubled backslash
+in a string is one backslash: a case can pin the bytes of the string its
+test() returns ("bytes HEX"), or require that it does not compile
+("error").
+
 Usage:
   test_hcc_two_calls.py COMPILER [--dhcc]
 
@@ -45,8 +53,11 @@ OP = {name: i for i, name in enumerate(OPS)}
 OFS_RETURN = 1
 OFS_PARM0 = 4
 RANDOM = 0.25
-CASE_RE = re.compile(r"^// case (\w+): expect (think (-?[\d.]+) )?(-?[\d.]+)"
-                     r"( hcc-only)?\s*$")
+CASE_RE = re.compile(r"^// case (\w+): expect (?:(error)|bytes ([0-9a-f]+)|"
+                     r"(think (-?[\d.]+) )?(-?[\d.]+))"
+                     r"(?: fields (\d+))?( hcc-only)?\s*$")
+# An entity field pointer (OP_ADDRESS) as the interpreter encodes it.
+PTR_SHIFT = 16
 
 
 def f32(x):
@@ -58,7 +69,12 @@ class VMError(Exception):
 
 
 class VM:
-    """Just enough of pr_exec.c to run the cases: no entities, no fields."""
+    """Just enough of pr_exec.c to run the cases.
+
+    An entity is its number and its fields live in self.ents, so OP_LOAD_*,
+    OP_ADDRESS and OP_STOREP_* read and write (entity, field offset) as
+    pr_exec.c does, without an edict block.
+    """
 
     def __init__(self, progs):
         self.p = progs
@@ -69,6 +85,13 @@ class VM:
             rec = struct.unpack("<7i8B", progs.buf[o:o + 36])
             self.parms.append((rec[6], rec[7:15]))
         self.thinks = []
+        self.ents = {}
+
+    def ent(self, e, fld):
+        if not 0 <= fld < self.p.entityfields:
+            raise VMError("field offset %d outside %d entity fields"
+                          % (fld, self.p.entityfields))
+        return (e, fld)
 
     def f(self, o):
         return struct.unpack("<f", struct.pack("<i", self.g[o]))[0]
@@ -136,6 +159,22 @@ class VM:
                 self.g[b] = self.g[a]
             elif n == "STORE_V":
                 self.g[b:b + 3] = self.g[a:a + 3]
+            elif n in ("LOAD_F", "LOAD_S", "LOAD_ENT", "LOAD_FLD",
+                       "LOAD_FNC"):
+                self.g[c] = self.ents.get(self.ent(self.g[a], self.g[b]), 0)
+            elif n == "LOAD_V":
+                for i in range(3):
+                    self.g[c + i] = self.ents.get(
+                        self.ent(self.g[a], self.g[b] + i), 0)
+            elif n == "ADDRESS":
+                self.ent(self.g[a], self.g[b])
+                self.g[c] = (self.g[a] << PTR_SHIFT) | self.g[b]
+            elif n in ("STOREP_F", "STOREP_S", "STOREP_ENT", "STOREP_FLD",
+                       "STOREP_FNC", "STOREP_V"):
+                ptr = self.g[b]
+                e, fld = ptr >> PTR_SHIFT, ptr & ((1 << PTR_SHIFT) - 1)
+                for i in range(3 if n == "STOREP_V" else 1):
+                    self.ents[self.ent(e, fld + i)] = self.g[a + i]
             elif n == "ADD_F":
                 setf(c, f32(f(a) + f(b)))
             elif n == "SUB_F":
@@ -205,9 +244,13 @@ def parse_cases():
         m = CASE_RE.match(line)
         if m:
             cur = {"name": m.group(1),
-                   "think": float(m.group(3)) if m.group(2) else None,
-                   "expect": float(m.group(4)),
-                   "hcc_only": bool(m.group(5)), "src": []}
+                   "error": bool(m.group(2)),
+                   "bytes": bytes.fromhex(m.group(3)) if m.group(3)
+                   else None,
+                   "think": float(m.group(5)) if m.group(4) else None,
+                   "expect": float(m.group(6)) if m.group(6) else None,
+                   "fields": int(m.group(7)) if m.group(7) else None,
+                   "hcc_only": bool(m.group(8)), "src": []}
             cases.append(cur)
         elif line.startswith("// case "):
             sys.exit("FAIL: malformed case header: %s" % line.strip())
@@ -228,11 +271,19 @@ def run_case(compiler, prelude, case, work):
     out = Path(work) / ("%s.dat" % case["name"])
     r = subprocess.run([compiler, "-src", str(src)], capture_output=True,
                        text=True)
+    if case["error"]:
+        if r.returncode != 0 and not out.exists():
+            return None
+        return "compiles, but must be rejected"
     if r.returncode != 0 or not out.exists():
         log = (r.stdout + r.stderr).strip().splitlines()
         errors = [l for l in log if re.search(r"\(\d+\) :", l)] or log[-3:]
         return "does not compile: " + " | ".join(errors)[:200]
     progs = Progs(str(out))
+    if case["fields"] is not None and progs.entityfields != case["fields"]:
+        names = sorted(progs.string(s) for _, _, s in progs.fielddefs)
+        return "%d entity fields, want %d (field defs: %s)" % (
+            progs.entityfields, case["fields"], " ".join(n for n in names if n))
     vm = VM(progs)
     fnum = progs.funcbyname.get("test")
     if fnum is None:
@@ -245,6 +296,16 @@ def run_case(compiler, prelude, case, work):
         want = [(int(case["think"]), case["expect"])]
         if vm.thinks != want:
             return "thinktime %r, want %r" % (vm.thinks, want)
+        return None
+    if case["bytes"] is not None:
+        s = vm.g[OFS_RETURN]
+        if not 0 <= s < progs.n_str:
+            return "returned string offset %d is outside the pool" % s
+        start = progs.ofs_str + s
+        got = progs.buf[start:progs.buf.index(b"\0", start)]
+        if got != case["bytes"]:
+            return "returned string %s, want %s" % (got.hex(),
+                                                    case["bytes"].hex())
         return None
     got = vm.f(OFS_RETURN)
     if abs(got - case["expect"]) > 1e-3:
@@ -271,8 +332,8 @@ def main(argv):
                                 "BAD: " + err))
             failed += err is not None
     if failed:
-        sys.exit("FAIL: %d of %d cases: %s lost a value to a later or "
-                 "recursive call" % (failed, ran, compiler))
+        sys.exit("FAIL: %d of %d cases: %s miscompiled them"
+                 % (failed, ran, compiler))
     print("PASS (%d cases)" % ran)
 
 

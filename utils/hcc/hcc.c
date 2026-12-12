@@ -398,7 +398,7 @@ static void WriteData (int crc)
 
 	for (def = pr.def_head.next; def; def = def->next)
 	{
-		if (def->type->type == ev_field)
+		if (def->type->type == ev_field && def->scope == NULL)
 		{
 			dd = &fields[numfielddefs];
 			numfielddefs++;
@@ -606,10 +606,10 @@ static const char *PR_String (const char *string)
 			*s++ = '\\';
 			*s++ = 'n';
 		}
-		else if (*string == '"')
+		else if (*string == '"' || *string == '\\')
 		{
 			*s++ = '\\';
-			*s++ = '"';
+			*s++ = *string;
 		}
 		else
 			*s++ = *string;
@@ -633,7 +633,7 @@ static def_t *PR_DefForFieldOfs (gofs_t ofs)
 
 	for (d = pr.def_head.next; d; d = d->next)
 	{
-		if (d->type->type != ev_field)
+		if (d->type->type != ev_field || d->scope != NULL)
 			continue;
 		if (((int *)pr_globals)[d->ofs] == ofs)
 			return d;
