@@ -3442,12 +3442,30 @@ void	VID_Init (const unsigned char *palette)
 	else
 		gl_library = NULL;	// trust SDL's wisdom here
 
+	Con_SafePrintf ("SDL video driver: %s\n", SDL_GetCurrentVideoDriver() ?
+			SDL_GetCurrentVideoDriver() : "(none)");
+
 	// load the opengl library -- under -gpu only if SDL_GPU fails (VID_SetMode)
 #ifdef USE_SDL_GPU
 	if (!vid_gpu_try)
 #endif
 	if (!GL_OpenLibrary(gl_library))
-		Sys_Error ("Unable to load GL library %s", (gl_library != NULL) ? gl_library : SDL_GetError());
+	{
+		/* A library the user named must load.  SDL's own default need not
+		 * load this early: SDL_CreateWindow(SDL_WINDOW_OPENGL) loads it
+		 * again, and on some setups that later load is the one that works.
+		 * Until r34 this branch never ran -- the result was tested the
+		 * SDL2 way (== -1), so every failure read as success -- and a
+		 * failure here on such a setup cost nothing.  Making it fatal
+		 * stopped those setups from starting ("Could not get EGL display"
+		 * under Wayland).  So say what failed and carry on: if the window
+		 * cannot get GL either, VID_SetMode reports that, with SDL's
+		 * error, as it always did. */
+		if (gl_library != NULL)
+			Sys_Error ("Unable to load GL library %s", gl_library);
+		Con_SafePrintf ("SDL could not load the GL library ahead of the window (%s); "
+				"it tries again when the window is created\n", SDL_GetError());
+	}
 #endif
 
 	/* bpp is always 32 — GL 4.3 requires RGBA8 + D24S8 */
