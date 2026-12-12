@@ -665,6 +665,33 @@ jobs:
           python3 tools/hcc_share_check.py "$work/hc/hw/hwprogs.dat" "$out/hw/hwprogs.dat"
           python3 tools/hcc_share_check.py "$work/hc/siege/hwprogs.dat" "$out/siege/hwprogs.dat"
 
+      # Under -oi a float or vector literal shares the global of a named
+      # global initialised to the same value, so a write to one would
+      # change every such literal in the image (#746).  Each -oi tree is
+      # compiled again with -dumpaliases, which lists those globals and
+      # must leave the image byte-identical to the shipped one; no
+      # statement may write a listed global.  The flags are the gamecode
+      # buildPhase's.
+      - name: hcc -oi literals share no global anything writes
+        run: |
+          set -euo pipefail
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          python3 tools/test_hcc_oi_alias_check.py "$utils/bin/hcc"
+          work=$(mktemp -d)
+          cp -r gamecode/hc "$work/hc"
+          chmod -R u+w "$work/hc"
+          out=$gamecode/share/hexenwail
+          args=()
+          for t in portals/progs.dat hw/hwprogs.dat siege/hwprogs.dat; do
+            dir=${t%%/*}
+            "$utils/bin/hcc" -quiet -src "$work/hc/$dir" -os -oi -on \
+              -dumpaliases "$work/$dir.tsv" > /dev/null
+            cmp "$work/hc/$t" "$out/$t"
+            args+=("$work/hc/$t" "$work/$dir.tsv")
+          done
+          python3 tools/hcc_oi_alias_check.py "${args[@]}"
+
       # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
       # ours, so the engine's globals-tail rules are applied to its image
       # too.  Our hcc compiles the fixtures; only the image is checked.

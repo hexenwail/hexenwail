@@ -218,6 +218,7 @@ qboolean CO_WritesReturn (int first, qboolean callsOnly);
 def_t	*CO_SaveReturn (int at, type_t *type);
 void	CO_PlacePool (qboolean quiet);
 def_t	*CO_ParseImmediate (void);
+void	CO_WriteAliases (const char *path);
 void	CO_ParseDefs (void);
 def_t	*PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocate);
 
@@ -240,6 +241,7 @@ extern	int	hcc_Compat_STR_SAVEGLOBL;
 extern	qboolean hcc_WarningsActive;
 extern	qboolean hcc_ShowUnrefFuncs;
 extern	qboolean hcc_ShareTemps;
+extern	qboolean hcc_LogAliases;
 
 extern	int	type_size[8];
 extern	def_t	*def_for_type[8];
