@@ -103,7 +103,22 @@ void fish_follow(void)
 		self.goalentity.fish_leader_count += 1;
 	}
 
-	self.monster_last_seen = self.goalentity.origin;
+	if (self.goalentity.classname != "monster_fish" || !self.goalentity.modelindex)
+	{	// [2026-06-12] jsH2+ (HoT/uhexen2): a dead or removed school
+		// leader read as the map origin - the whole school swam to
+		// '0 0 0'. An orphaned fish just keeps its last heading.
+		// Hexenwail: fish never carry FL_ALIVE (monster_fish sets no
+		// flags2), so upstream's "!(flags2 & FL_ALIVE)" test orphaned
+		// every follower, and the next bored roll then wrote
+		// fish_leader_count on world ("assignment to world entity").
+		// A dead fish is removed at once (fish_die), and a freed or
+		// reused slot fails one of these two tests. Back to the move
+		// stage, so it looks for a new leader instead of following world.
+		self.goalentity = world;
+		self.monster_stage = FISH_STAGE_MOVE;
+	}
+	else
+		self.monster_last_seen = self.goalentity.origin;
 
 	self.count = 80 + random(20);
 	self.movedir_x /= self.count;
