@@ -38,6 +38,7 @@ enum m_state_e
 	m_graphics,
 	m_sound,
 	m_game,
+	m_jshexen2,	/* Options > Game > jsHexen2 Progs (GitHub #731) */
 	m_video,
 	m_gamepad,
 	m_keys,

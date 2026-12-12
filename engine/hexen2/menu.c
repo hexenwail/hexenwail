@@ -2619,6 +2619,9 @@ static void M_Sound_Key (int k);
 static void M_Menu_Game_f (void);
 static void M_Game_Draw (void);
 static void M_Game_Key (int k);
+static void M_Menu_Jsp_f (void);
+static void M_Jsp_Draw (void);
+static void M_Jsp_Key (int k);
 
 // prototypes for the rendering and graphics submenus
 static void M_Menu_Rendering_f (void);
@@ -5106,6 +5109,7 @@ enum
 	GAME_UIPREVIEW,
 	GAME_CONTRANS,
 	GAME_GAMECODE,
+	GAME_JSHEXEN2,		/* enters the jsHexen2 Progs submenu */
 	GAME_ITEMS
 };
 
@@ -5139,6 +5143,7 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Live Preview  :",	/* GAME_UIPREVIEW */
 	"Console Alpha :",	/* GAME_CONTRANS */
 	"Gamecode from :",	/* GAME_GAMECODE */
+	"jsHexen2 Progs",	/* GAME_JSHEXEN2 */
 };
 
 /*
@@ -5406,6 +5411,7 @@ static const char *M_Game_Note (int row)
 		 * gamedirs a variant covers (GitHub #163), so this does. */
 		return (M_Game_GamecodeShown () == GAMECODE_JSHEXEN2)
 			? M_GAMECODE_JSHEXEN2_NOTE : NULL;
+	case GAME_JSHEXEN2:	return "Optional redesigns from jsHexen2-progs";
 	default:		return NULL;
 	}
 }
@@ -5588,6 +5594,9 @@ static void M_Game_Draw (void)
 		M_PrintWhite (220, 92 + 8*GAME_GAMECODE, src);
 	}
 
+	if (!M_Game_IsSkip(GAME_JSHEXEN2))
+		M_Print (76, 92 + 8*GAME_JSHEXEN2, "jsHexen2 Progs...");
+
 	/* Status, not a control: no enum slot, no cursor stop, nothing to press.
 	 * The row above names a SOURCE; this one names the author of what came out
 	 * of it, and the pair is only informative because the two can disagree --
@@ -5662,6 +5671,11 @@ static void M_Game_Key (int k)
 		break;
 	case K_ENTER:
 		m_entersound = true;
+		if (game_cursor == GAME_JSHEXEN2)
+		{
+			M_Menu_Jsp_f ();
+			return;
+		}
 		M_Game_AdjustSliders (1);
 		return;
 	case K_UPARROW:
@@ -5691,6 +5705,364 @@ static void M_Game_Key (int k)
 		break;
 	case K_RIGHTARROW:
 		M_Game_AdjustSliders (1);
+		break;
+	}
+}
+
+
+
+//=============================================================================
+/* JSHEXEN2 PROGS MENU */
+
+/*
+jsHexen2-progs' optional redesigns (GitHub #731): a Preset row, then one
+on/off row per jsp_* switch that pr_edict.c registers.  jsHexen2's own engine
+lists these in the "jsHexen2 Progs" category of its Options menu, and lists a
+switch only when the loaded progs defines a marker function of the switch's
+name; this menu follows the same rule through PR_GamecodeDefines:
+
+  - a running local game whose progs has the marker: the row toggles the cvar,
+    which the progs reads with cvar() the next time the mechanic runs;
+  - one whose progs lacks it (Raven's progs has none, and jsp_tempestcharge
+    lives only in Portal of Praevus' code): the row stays where it is, reads
+    "--", takes no press, and its note says why.  Kept rather than hidden so
+    the rows never move and the note can explain the gap.  The Preset row
+    goes the same way when the progs has none of the markers;
+  - no running local game, or a client attached to someone else's server:
+    no progs to ask, so every row toggles and the status line says what the
+    setting will apply to.  cvar() runs on the server, so online the host's
+    settings are the ones that count.
+
+Labels and notes are built in rather than read from the markers.  Upstream's
+markers return "Label|Tooltip" for five of the eight switches and are empty
+for the other three, whose text jsHexen2's engine supplies itself, so built-in
+text is needed regardless; and the marker text does not fit here: labels run
+to 21 characters against this menu's 14, tooltips to over 200 against
+M_ROWNOTE_MAX.  The markers decide only whether a row is live.
+
+tools/test_jsp_menu.py holds this table to the cvars pr_edict.c registers,
+one row each, and tools/test_menu_row_notes.py holds the notes to the canvas.
+*/
+static const struct
+{
+	const char	*cvar;		/* also the name of its marker function */
+	const char	*label;
+	const char	*note;
+} jsp_rows[] =
+{
+	{ "jsp_baglist",	"Bag Contents  :",	"Aim at a backpack to list its contents" },
+	{ "jsp_golembox",	"Iron Golem Box:",	"Iron golems move in the player's box" },
+	{ "jsp_hammerreturn",	"Hammer Return :",	"Tomed hammer also hits on its way back" },
+	/* Upstream's progs shows its message only where cvar("sv_protocol")
+	 * reads 2026, its own protocol, and otherwise keeps Raven's lines. */
+	{ "jsp_levelup",	"Level-Up Text :",	"One level-up message, on protocol 2026" },
+	{ "jsp_loosedrops",	"Loose Drops   :",	"Kills drop items loose, not as one bag" },
+	{ "jsp_swimstrokes",	"Swim Strokes  :",	"Swimming plays stroke sounds as you go" },
+	{ "jsp_tempestcharge",	"Tempest Charge:",	"Tempest Staff charges; release cancels" },
+	/* Read when a torch is lit, so a burning one keeps its size. */
+	{ "jsp_torchblaze",	"Torch Blaze   :",	"Next torch blazes big, last 7 s normal" },
+};
+
+/* Row 0 is the Preset; switch s is row s + 1. */
+#define	JSP_SWITCHES	((int)(sizeof(jsp_rows) / sizeof(jsp_rows[0])))
+#define	JSP_PRESET	0
+#define	JSP_ITEMS	(JSP_SWITCHES + 1)
+#define	JSP_ALL		((1u << JSP_SWITCHES) - 1)
+
+enum { JSP_CLASSIC, JSP_FULL, JSP_CUSTOM };
+
+static const char *const jsp_preset_names[] = {
+	"Raven 1.12a (Classic)",	/* JSP_CLASSIC: every switch 0 */
+	"Full",				/* JSP_FULL: every switch 1 */
+	"Custom",			/* JSP_CUSTOM: anything else */
+};
+static const char *const jsp_preset_notes[] = {
+	"Every switch off; bug fixes stay on",
+	"Every switch on; bug fixes stay on",
+	"Your own mix; bug fixes stay on",
+};
+
+#define	M_JSP_PRESET_LABEL	"Preset"
+#define	M_JSP_PRESET_NOTE2	"Unfixed game: sv_gamecode 0, Loose/Pak"
+#define	M_JSP_ABSENT_NOTE	"Not in the loaded game code"
+#define	M_JSP_NONE_STATUS	"The loaded game code has none of these"
+#define	M_JSP_REMOTE_STATUS	"Online, the host's settings apply"
+#define	M_JSP_NOGAME_STATUS	"For game code that reads them"
+
+static int	jsp_cursor;
+
+/* The last mix that was neither preset, so rotating the Preset row off
+ * Custom and back restores it.  This session only: the switches themselves
+ * are what config.cfg keeps, and the Preset row is derived from them, so it
+ * cannot disagree with what is saved.  Seeded from the registration
+ * defaults, which are a custom mix, so Custom is reachable from the start. */
+static unsigned	jsp_custom_mix;
+static qboolean	jsp_custom_known;
+
+static unsigned M_Jsp_Mix (void)
+{
+	unsigned	mix = 0;
+	int		s;
+
+	for (s = 0; s < JSP_SWITCHES; s++)
+	{
+		if (Cvar_VariableValue (jsp_rows[s].cvar))
+			mix |= 1u << s;
+	}
+	return mix;
+}
+
+static int M_Jsp_PresetOf (unsigned mix)
+{
+	if (mix == 0)
+		return JSP_CLASSIC;
+	if (mix == JSP_ALL)
+		return JSP_FULL;
+	return JSP_CUSTOM;
+}
+
+static void M_Jsp_RememberMix (unsigned mix)
+{
+	if (M_Jsp_PresetOf (mix) == JSP_CUSTOM)
+	{
+		jsp_custom_mix = mix;
+		jsp_custom_known = true;
+	}
+}
+
+static void M_Jsp_SetMix (unsigned mix)
+{
+	int	s;
+
+	for (s = 0; s < JSP_SWITCHES; s++)
+		Cvar_SetValue (jsp_rows[s].cvar, (mix >> s) & 1);
+}
+
+/* 1 the row is live in the loaded progs, 0 it is not, -1 no progs to ask.
+ * The Preset row is live where any switch is. */
+static int M_Jsp_RowDefined (int row)
+{
+	int	s, d;
+
+	if (row != JSP_PRESET)
+		return PR_GamecodeDefines (jsp_rows[row - 1].cvar);
+	for (s = 0; s < JSP_SWITCHES; s++)
+	{
+		d = PR_GamecodeDefines (jsp_rows[s].cvar);
+		if (d != 0)
+			return d;
+	}
+	return 0;
+}
+
+static const char *M_Jsp_Label (int row)
+{
+	return (row == JSP_PRESET) ? M_JSP_PRESET_LABEL : jsp_rows[row - 1].label;
+}
+
+static qboolean M_Jsp_IsSkip (int i)
+{
+	if (i < 0 || i >= JSP_ITEMS)
+		return true;
+	return M_Filter_Active() && !M_Filter_Matches(M_Jsp_Label(i));
+}
+
+static void M_Menu_Jsp_f (void)
+{
+	unsigned	defmix = 0;
+	int		s;
+
+	if (!jsp_custom_known)
+	{
+		for (s = 0; s < JSP_SWITCHES; s++)
+		{
+			cvar_t	*var = Cvar_FindVar (jsp_rows[s].cvar);
+			if (var && var->default_string && atof (var->default_string))
+				defmix |= 1u << s;
+		}
+		M_Jsp_RememberMix (defmix);
+	}
+	M_Jsp_RememberMix (M_Jsp_Mix ());
+
+	Key_SetDest (key_menu);
+	m_state = m_jshexen2;
+	m_entersound = true;
+	M_Filter_Clear ();
+}
+
+/* Classic, Full, then Custom if there is a custom mix to go back to. */
+static void M_Jsp_RotatePreset (int dir)
+{
+	unsigned	mix = M_Jsp_Mix ();
+	int		n, cur = M_Jsp_PresetOf (mix);
+
+	/* Leaving a custom mix keeps it, however it was set: a row, the
+	 * console, or a config exec'd since the last frame. */
+	M_Jsp_RememberMix (mix);
+	n = jsp_custom_known ? 3 : 2;
+	if (cur >= n)
+		cur = 0;
+	cur = (cur + dir + n) % n;
+	if (cur == JSP_CLASSIC)
+		M_Jsp_SetMix (0);
+	else if (cur == JSP_FULL)
+		M_Jsp_SetMix (JSP_ALL);
+	else
+		M_Jsp_SetMix (jsp_custom_mix);
+}
+
+static void M_Jsp_Toggle (int dir)
+{
+	const char	*cvar;
+
+	if (M_Jsp_IsSkip (jsp_cursor))
+		return;
+	/* The loaded progs never reads it: no press, as on a greyed row. */
+	if (M_Jsp_RowDefined (jsp_cursor) == 0)
+		return;
+	S_LocalSound ("raven/menu3.wav");
+	if (jsp_cursor == JSP_PRESET)
+	{
+		M_Jsp_RotatePreset (dir);
+		return;
+	}
+	cvar = jsp_rows[jsp_cursor - 1].cvar;
+	Cvar_SetValue (cvar, !Cvar_VariableValue (cvar));
+}
+
+static void M_Jsp_Draw (void)
+{
+	int		i, have = 0, game = 0, defined;
+	unsigned	mix = M_Jsp_Mix ();
+	const char	*note = NULL, *note2 = NULL, *status = NULL;
+
+	/* A mix set from the console is a custom mix too. */
+	M_Jsp_RememberMix (mix);
+
+	ScrollTitle("gfx/menu/title3.lmp");
+	M_PrintWhite (96, 72, "jsHexen2 Progs");
+
+	for (i = 0; i < JSP_ITEMS; i++)
+	{
+		defined = M_Jsp_RowDefined (i);
+		if (defined < 0)
+			game = -1;
+		else if (defined > 0 && i != JSP_PRESET)
+			have++;
+		if (M_Jsp_IsSkip (i))
+			continue;
+		M_Print (76, 92 + 8*i, M_Jsp_Label (i));
+		if (defined == 0)
+			M_Print (220, 92 + 8*i, "--");
+		/* "Raven 1.12a (Classic)" is 21 characters, past the 12 the
+		 * value column leaves, so the preset reads right after its
+		 * label and ends at x=300. */
+		else if (i == JSP_PRESET)
+			M_PrintWhite (132, 92 + 8*i, jsp_preset_names[M_Jsp_PresetOf (mix)]);
+		else
+			M_DrawCheckbox (220, 92 + 8*i, (mix >> (i - 1)) & 1);
+	}
+
+	/* Status, not a row, in the line the Game menu gives its
+	 * "Gamecode loaded" status. */
+	if (game < 0)
+		status = (cls.state == ca_connected && !cls.demoplayback)
+			? M_JSP_REMOTE_STATUS : M_JSP_NOGAME_STATUS;
+	else if (have == 0)
+		status = M_JSP_NONE_STATUS;
+	M_DrawRowNote (92 + 8*JSP_ITEMS, status);
+
+	{
+		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, JSP_ITEMS);
+		if (h >= 0 && !M_Jsp_IsSkip(h))
+			jsp_cursor = h;
+	}
+	if (!M_Jsp_IsSkip(jsp_cursor))
+	{
+		M_DrawCharacter (64, 92 + jsp_cursor*8, 12+((int)(realtime*4)&1));
+		if (M_Jsp_RowDefined (jsp_cursor) == 0)
+			note = M_JSP_ABSENT_NOTE;
+		else if (jsp_cursor == JSP_PRESET)
+		{
+			note = jsp_preset_notes[M_Jsp_PresetOf (mix)];
+			note2 = M_JSP_PRESET_NOTE2;
+		}
+		else
+			note = jsp_rows[jsp_cursor - 1].note;
+	}
+
+	/* The Preset row's note takes two lines, so the search prompt sits
+	 * one lower than in the other submenus. */
+	M_DrawRowNote (92 + 8*(JSP_ITEMS + 1), note);
+	M_DrawRowNote (92 + 8*(JSP_ITEMS + 2), note2);
+	M_Filter_Draw (76, 92 + 8*(JSP_ITEMS + 3));
+}
+
+static void M_Jsp_Key (int k)
+{
+	if (k != K_ESCAPE && k != K_ENTER &&
+	    k != K_UPARROW && k != K_DOWNARROW &&
+	    k != K_LEFTARROW && k != K_RIGHTARROW)
+	{
+		if (M_Filter_HandleKey (k))
+		{
+			int i;
+			if (M_Jsp_IsSkip (jsp_cursor))
+			{
+				for (i = 0; i < JSP_ITEMS; i++)
+				{
+					if (!M_Jsp_IsSkip (i))
+					{
+						jsp_cursor = i;
+						break;
+					}
+				}
+			}
+			return;
+		}
+	}
+
+	switch (k)
+	{
+	case K_ESCAPE:
+		if (M_Filter_Active ())
+		{
+			M_Filter_Clear ();
+			return;
+		}
+		M_Menu_Game_f ();
+		break;
+	case K_ENTER:
+		m_entersound = true;
+		M_Jsp_Toggle (1);
+		return;
+	case K_UPARROW:
+		S_LocalSound ("raven/menu1.wav");
+		{
+			int guard = JSP_ITEMS;
+			do {
+				jsp_cursor--;
+				if (jsp_cursor < 0)
+					jsp_cursor = JSP_ITEMS-1;
+			} while (M_Jsp_IsSkip (jsp_cursor) && --guard > 0);
+		}
+		break;
+	case K_DOWNARROW:
+		S_LocalSound ("raven/menu1.wav");
+		{
+			int guard = JSP_ITEMS;
+			do {
+				jsp_cursor++;
+				if (jsp_cursor >= JSP_ITEMS)
+					jsp_cursor = 0;
+			} while (M_Jsp_IsSkip (jsp_cursor) && --guard > 0);
+		}
+		break;
+	case K_LEFTARROW:
+		M_Jsp_Toggle (-1);
+		break;
+	case K_RIGHTARROW:
+		M_Jsp_Toggle (1);
 		break;
 	}
 }
@@ -10486,6 +10858,9 @@ void M_Draw (void)
 	case m_game:
 		M_Game_Draw ();
 		break;
+	case m_jshexen2:
+		M_Jsp_Draw ();
+		break;
 
 	case m_keys:
 		M_Keys_Draw ();
@@ -11030,6 +11405,9 @@ void M_Keydown (int key, qboolean repeat)
 		return;
 	case m_game:
 		M_Game_Key (key);
+		return;
+	case m_jshexen2:
+		M_Jsp_Key (key);
 		return;
 
 	case m_keys:

@@ -170,12 +170,43 @@ instead, and the console says so when the map loads:
 Gamecode jsHexen2 ships no progs.dat for data1: running the bundled Updated copy.
 ```
 
-Its optional redesigns are console variables, all off (Raven's behaviour) by
-default: `jsp_baglist`, `jsp_golembox`, `jsp_hammerreturn`, `jsp_levelup`,
-`jsp_loosedrops`, `jsp_swimstrokes`, `jsp_tempestcharge`, `jsp_torchblaze`.
-Each is described in jsHexen2-progs' README; set one to `1` to turn it on. They
-are saved in your config, and in multiplayer the host's settings apply. Our own
-gamecode reads them too, since it carries jsHexen2's code.
+### jsHexen2 Progs switches
+
+jsHexen2's optional redesigns are switches, set in **Options → Game →
+jsHexen2 Progs**. Our own gamecode reads them too, since it carries jsHexen2's
+code; Raven's original gamecode reads none of them. Each is a console variable,
+saved in your config, and in multiplayer the host's settings apply.
+
+| Row | Variable | Default | With it on |
+| --- | --- | --- | --- |
+| Bag Contents | `jsp_baglist` | 0 | Aiming at a backpack within reach lists what's inside. |
+| Iron Golem Box | `jsp_golembox` | 0 | Iron golems move in the player's box, so they follow you wherever their body fits. A golem already in play changes box the next time it walks. |
+| Hammer Return | `jsp_hammerreturn` | 1 | The Crusader's tomed hammer also strikes enemies on its way back. |
+| Level-Up Text | `jsp_levelup` | 1 | Gaining a level shows one message with your class, new level, gains and any new ability, and the console keeps it. Only on a server running protocol 2026; on any other protocol Raven's lines show. |
+| Loose Drops | `jsp_loosedrops` | 0 | A killed monster throws each dropped item out separately instead of leaving one bag. |
+| Swim Strokes | `jsp_swimstrokes` | 1 | Swimming plays stroke sounds as you move, not only when you press jump. |
+| Tempest Charge | `jsp_tempestcharge` | 1 | The Tempest Staff's normal fire charges: letting go early cancels the ball. Portal of Praevus only. |
+| Torch Blaze | `jsp_torchblaze` | 1 | A torch is a large light at full burn and the original size for its last 7 seconds. Read when a torch is lit, so a burning one keeps its size. |
+
+The **Preset** row above them reads **Raven 1.12a (Classic)** when every switch
+is off, **Full** when every switch is on, and **Custom** for anything else, so a
+fresh config reads Custom. Pressing it rotates Classic, Full, Custom; Custom
+puts back the last mix of your own from this session. The row is worked out
+from the switches each time it is drawn, so it never disagrees with them.
+Either way the bug fixes in the same code stay on; for Raven's code with no
+fixes at all, set **Gamecode from** to `Loose` or `Pak` (`sv_gamecode 0`) on an
+install whose `progs.dat` is Raven's.
+
+A switch is offered only when the loaded gamecode defines it, as in jsHexen2's
+own engine: a row the running game's code lacks reads `--` and takes no press
+(our base-game code has no Tempest Staff, so that row reads `--` outside
+Portal of Praevus). With no game running every row can be set, and connected to
+someone else's server the menu says the host's settings apply. Labels and notes
+are the engine's own; the text the gamecode carries for its switches is too long
+for these rows.
+
+The defaults changed on 2026-12-12 (they were all 0). These switches are saved
+in `config.cfg`, so a config that already stored a value keeps it.
 
 Pass `-vanillaprogs` to ignore the bundled gamecode entirely and load whatever
 your own `data1/` or `portals/` contains — worth quoting in a bug report, since

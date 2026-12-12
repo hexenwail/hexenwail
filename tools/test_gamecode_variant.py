@@ -42,7 +42,8 @@ and pins, as source checks:
   * the jsHexen2 row note fits M_ROWNOTE_MAX (test_menu_row_notes.py cannot
     see through the conditional that returns it);
   * every jsp_* switch the shipped trees read with cvar() is registered,
-    CVAR_ARCHIVE, default 0 -- including all eight upstream lists;
+    CVAR_ARCHIVE, with the maintainer's default (JSP_DEFAULTS) -- including
+    all eight upstream lists;
   * lockstep: flake.nix's jsHexen2-progs rev, the gamecode/vendor submodule
     pointer and gamecode/vendor/REVIEWED are one commit;
   * nixos-bundled, h2ded-bundled and release compose the variant in (ci.yml
@@ -73,6 +74,11 @@ SUBMODULE = "gamecode/vendor/jsHexen2-progs"
 
 JSP_UPSTREAM = ("jsp_baglist", "jsp_golembox", "jsp_hammerreturn", "jsp_levelup",
                 "jsp_loosedrops", "jsp_swimstrokes", "jsp_tempestcharge", "jsp_torchblaze")
+# The maintainer's defaults (2026-12-12, GitHub #731).  A switch added later
+# defaults to 0, Raven's behaviour, until decided otherwise.
+JSP_DEFAULTS = {"jsp_baglist": "0", "jsp_golembox": "0", "jsp_hammerreturn": "1",
+                "jsp_levelup": "1", "jsp_loosedrops": "0", "jsp_swimstrokes": "1",
+                "jsp_tempestcharge": "1", "jsp_torchblaze": "1"}
 
 PRELUDE = r'''
 #include <stdio.h>
@@ -383,7 +389,7 @@ MENU_PRELUDE = r'''
 typedef int qboolean;
 #define true 1
 #define false 0
-enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_GAMECODE, GAME_OTHER };
+enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_GAMECODE, GAME_JSHEXEN2, GAME_OTHER };
 static float sv_gamecode = 1;
 static int avail_bundle = 1, avail_pak = 0, avail_js = 1;
 static float Cvar_VariableValue (const char *n) { return strcmp (n, "sv_gamecode") ? 0 : sv_gamecode; }
@@ -587,8 +593,9 @@ def source_checks(s):
         for name in sorted(read | set(JSP_UPSTREAM)):
             if name not in reg:
                 errs.append("%s is read by the gamecode but not registered CVAR_ARCHIVE" % name)
-            elif reg[name] != "0":
-                errs.append("%s defaults to %s; defaults stay 0 until the maintainer decides" % (name, reg[name]))
+            elif reg[name] != JSP_DEFAULTS.get(name, "0"):
+                errs.append("%s defaults to %s, not the maintainer's %s"
+                            % (name, reg[name], JSP_DEFAULTS.get(name, "0")))
         if "Cvar_RegisterVariable (&pr_jsp_switches[i]);" not in s["pr"]:
             errs.append("pr_jsp_switches are never registered")
     return errs
@@ -713,9 +720,11 @@ MUTANTS = [
      "\t\treturn (M_Game_GamecodeShown () == GAMECODE_JSHEXEN2)\n",
      "\t\treturn ((int)Cvar_VariableValue(\"sv_gamecode\") == 3)\n", 1),
     ("a jsp switch goes unregistered", "pr",
-     '\t{"jsp_levelup",\t\t"0", CVAR_ARCHIVE},\n', "", 1),
+     '\t{"jsp_levelup",\t\t"1", CVAR_ARCHIVE},\n', "", 1),
     ("a jsp switch defaults on", "pr",
      '\t{"jsp_golembox",\t"0", CVAR_ARCHIVE},\n', '\t{"jsp_golembox",\t"1", CVAR_ARCHIVE},\n', 1),
+    ("a jsp switch defaults off", "pr",
+     '\t{"jsp_torchblaze",\t"1", CVAR_ARCHIVE},\n', '\t{"jsp_torchblaze",\t"0", CVAR_ARCHIVE},\n', 1),
 ]
 
 CONTROLS = [
