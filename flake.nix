@@ -811,6 +811,21 @@
                 --golden gamecode/fieldsets/portals.fields \
                 gamecode/hc/portals/progs.dat
 
+              # hcc writes a version 7 progs by itself once the globals pass
+              # the 65536 a version 6 one can address.  Our engine loads
+              # both, Raven's only version 6, and nothing else would notice
+              # the switch.  Sharing temporaries
+              # (#741) took portals from 65513 globals to about 15000.
+              for p in gamecode/hc/h2/progs.dat gamecode/hc/h2/progs2.dat \
+                       gamecode/hc/portals/progs.dat \
+                       gamecode/hc/hw/hwprogs.dat gamecode/hc/siege/hwprogs.dat; do
+                v=$(python3 -c 'import struct, sys; print(struct.unpack("<i", open(sys.argv[1], "rb").read(4))[0])' "$p")
+                if [ "$v" != 6 ]; then
+                  echo "ERROR: $p is progs version $v, not 6." >&2
+                  exit 1
+                fi
+              done
+
               # The marker PR_ClassifyGamecode() looks up to tell our gamecode
               # apart from Raven's (uhexen2-8r3e).  Losing it does not fail a
               # build or a map load -- the engine simply reports our own progs

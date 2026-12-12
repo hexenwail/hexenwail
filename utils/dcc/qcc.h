@@ -398,6 +398,7 @@ def_t	*PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 void	PR_SkipToSemicolon (void);
 void	PR_ClearGrabMacros (void);
 qboolean PR_CompileFile (const char *string, const char *filename);
+void	PR_PlacePool (qboolean quiet);
 
 // PUBLIC DATA DECLARATIONS ------------------------------------------------
 
@@ -411,6 +412,7 @@ extern def_t	def_void, def_string, def_float, def_vector, def_entity,
 		def_field, def_function, def_pointer;
 
 extern	pr_info_t	pr;
+extern	qboolean	hcc_ShareTemps;
 extern	opcode_t	pr_opcodes[99];		// sized by initialization
 
 extern	def_t	*pr_global_defs[MAX_REGS];	// to find def for a global variable
