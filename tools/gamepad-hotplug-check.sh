@@ -56,6 +56,7 @@ printf '%s\n' "$W" 'in_virtualpad ps5' "$W" 'in_virtualpad xbox' "$W" 'in_virtua
   'in_virtualpad remove 1' "$W" 'joy_device' \
   'joy_device -1' "$W" 'in_virtualpad add xbox' "$W" 'joy_device' \
   'joy_device 0' "$W" 'in_virtualpad off' "$W" 'joy_device' \
+  'echo PADCHECK-BINDS' '+gyroactive' '-gyroactive' '+gyroaction' '-gyroaction' \
   'echo PADCHECK-DONE' quit > "$U/data1/padcheck.cfg"
 
 env -u LD_LIBRARY_PATH __EGL_VENDOR_LIBRARY_FILENAMES="$VENDOR" LIBGL_ALWAYS_SOFTWARE=1 \
@@ -83,6 +84,12 @@ Gamepad disconnected'
 $got
 want:
 $want")
+# Both spellings of the gyro button are commands (Ironwail's +gyroaction
+# beside our +gyroactive).
+binds=$(sed -n '/^PADCHECK-BINDS/,/^PADCHECK-DONE/p' "$LOG" 2>/dev/null)
+[ -n "$binds" ] || fail+=("never reached the binds phase")
+printf '%s\n' "$binds" | grep -aq 'Unknown command' && fail+=("a gyro button spelling is not a command:
+$binds")
 got=$(printf '%s\n' "$pads" | sed '1,/^PADCHECK-DEVICE/d')
 want='Gamepad connected: "Virtual DualSense" (PlayStation)
   gyro: enabled
