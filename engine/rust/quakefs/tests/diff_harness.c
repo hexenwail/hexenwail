@@ -439,6 +439,7 @@ void Host_WriteConfiguration(const char *name) { (void)name; rec_int(0x4A01); }
 void BGM_Stop(void) { rec_int(0xBA01); }
 void CL_Disconnect(void) { rec_int(0xC201); }
 void M_BuildBindList(void) { rec_int(0x4D01); }
+void IN_GyroNewGame(void) { rec_int(0x6701); }
 void Con_ShowList(int num, const char **list)
 {
 	int i;

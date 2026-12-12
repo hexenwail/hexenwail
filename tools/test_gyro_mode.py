@@ -21,15 +21,22 @@ full amount reversed on both axes.  Also checks the default is 4, both
 button spellings reach the same handlers, and joy_swapmovelook moves the
 stick mode to the left stick.
 
-It also compiles the real IN_GyroPeekConfig and IN_GyroModeChanged, which
-carry an old config.cfg over (2 -> 4, 3 -> 2, only when config.cfg lacks
-the in_gyro_cfgver marker), and replays the startup order against a stub
-cvar system: peek at init, exec config.cfg, exec autoexec.cfg, then a later
-console set.  A value autoexec.cfg or the console sets is never remapped,
-and the marker is in memory afterwards so the next config write carries it.
+It also compiles the real IN_GyroPeekConfig, IN_GyroNewGame and
+IN_GyroModeChanged, which carry an old config.cfg over (2 -> 4, 3 -> 2,
+only when config.cfg lacks the in_gyro_cfgver marker), with the real
+CFG_ReadCvars out of cfgfile.c reading a config.cfg held in memory, and
+replays the engine's order against a stub cvar system: peek at init, exec
+config.cfg, exec autoexec.cfg, a later console set, then optionally a
+gamedir switch (peek the new config.cfg, exec it and the mod's
+autoexec.cfg).  Cases: old, marked and absent configs; unquoted and
+repeated gyro_mode lines (the last wins, as exec); autoexec and console
+sets, which are never remapped; switches to an old, a marked and no
+config.cfg; and the marker always ends at 1 so the next write carries it.
 Source checks pin the order the migration relies on: IN_Init peeks between
-CFG_OpenConfig and CFG_CloseConfig, and the startup scripts exec config.cfg
-before autoexec.cfg while host_startup_script is set.
+CFG_OpenConfig and CFG_CloseConfig, the startup scripts exec config.cfg
+before autoexec.cfg, and a gamedir switch (the Rust FS_Gamedir through
+QuakeFS_TargetClientReinit, and the C original) calls IN_GyroNewGame
+before queueing the startup script.
 
 Every run also applies a list of mutations in memory and requires each to
 be caught, plus a control that must still pass.
@@ -49,6 +56,11 @@ import sys
 import tempfile
 
 SRC = "engine/h2shared/in_sdl.c"
+CFG = "engine/h2shared/cfgfile.c"
+FILES = [SRC, CFG, "engine/hexen2/host.c", "engine/h2shared/cmd.c",
+         "gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc",
+         "engine/rust/src/quakefs.rs", "engine/rust/quakefs_target.c",
+         "engine/h2shared/quakefs.c"]
 
 PRELUDE = r'''
 #include <math.h>
@@ -144,21 +156,25 @@ int main (void)
 '''
 
 PRELUDE_MIG = r"""
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 typedef int qboolean;
+#define true 1
+#define false 0
+#define CVAR_REGISTERED (1U << 10)
 typedef struct cvar_s {
 	const char *name;
-	char string[32];
+	char string[64];
+	unsigned int flags;
 	float value;
 	int integer;
 	void (*callback) (struct cvar_s *);
 	const char *default_string;
 } cvar_t;
-static cvar_t gyro_mode = { "gyro_mode", "", 0, 0, NULL, "4" };
-static cvar_t in_gyro_cfgver = { "in_gyro_cfgver", "", 0, 0, NULL, "1" };
-static qboolean host_startup_script;
+static cvar_t gyro_mode = { "gyro_mode", "", CVAR_REGISTERED, 0, 0, NULL, "4" };
+static cvar_t in_gyro_cfgver = { "in_gyro_cfgver", "", CVAR_REGISTERED, 0, 0, NULL, "1" };
 static void Cvar_SetQuick (cvar_t *v, const char *s)
 {	/* as the engine: no change, no callback */
 	if (!strcmp (v->string, s))
@@ -169,6 +185,13 @@ static void Cvar_SetQuick (cvar_t *v, const char *s)
 	if (v->callback)
 		v->callback (v);
 }
+static void Cvar_Set (const char *name, const char *s)
+{
+	if (!strcmp (name, "gyro_mode"))
+		Cvar_SetQuick (&gyro_mode, s);
+	else if (!strcmp (name, "in_gyro_cfgver"))
+		Cvar_SetQuick (&in_gyro_cfgver, s);
+}
 static void Cvar_SetValueQuick (cvar_t *v, float f)
 {
 	char buf[32];
@@ -177,53 +200,112 @@ static void Cvar_SetValueQuick (cvar_t *v, float f)
 }
 static void Cvar_SetCallback (cvar_t *v, void (*f) (cvar_t *)) { v->callback = f; }
 static void Con_Printf (const char *fmt, ...) { (void)fmt; }
+static size_t q_strlcpy (char *d, const char *s, size_t n) { snprintf (d, n, "%s", s); return strlen (s); }
+static char *va (const char *fmt, ...)
+{
+	static char b[1024];
+	va_list ap;
+	va_start (ap, fmt);
+	vsnprintf (b, sizeof(b), fmt, ap);
+	va_end (ap);
+	return b;
+}
 
-/* name "value" lines, as Cvar_WriteVariables writes them */
-static void exec_text (const char *text, const char **only, int n)
+/* the real CFG_ReadCvars runs on a file in memory: the gamedir's config.cfg */
+typedef struct { const char *text; size_t pos; } fshandle_t;
+static const char *config_text;	/* NULL: no config.cfg on the searchpath */
+static fshandle_t cfg_fh, *cfg_file;
+static char *FS_fgets (char *s, int size, fshandle_t *fh)
+{
+	int n = 0;
+	if (!fh->text[fh->pos])
+		return NULL;
+	while (n < size - 1 && fh->text[fh->pos])
+	{
+		s[n++] = fh->text[fh->pos++];
+		if (s[n - 1] == '\n')
+			break;
+	}
+	s[n] = 0;
+	return s;
+}
+static int FS_feof (fshandle_t *fh) { return !fh->text[fh->pos]; }
+static int FS_ferror (fshandle_t *fh) { (void)fh; return 0; }
+static void FS_rewind (fshandle_t *fh) { fh->pos = 0; }
+static int CFG_OpenConfig (const char *name)
+{
+	(void)name;
+	cfg_fh.text = config_text;
+	cfg_fh.pos = 0;
+	cfg_file = config_text ? &cfg_fh : NULL;
+	return cfg_file ? 0 : -1;
+}
+static void CFG_CloseConfig (void) { cfg_file = NULL; }
+
+/* exec: each line's first token is the command, the value is quoted or one
+ * plain token, and a later line overrides an earlier one */
+static void exec_text (const char *text)
 {
 	char line[128], name[64], val[64];
 	const char *p = text;
-	int i;
 	while (p && *p)
 	{
 		size_t len = strcspn (p, "\n");
 		snprintf (line, sizeof(line), "%.*s", (int)len, p);
 		p += len + (p[len] == '\n');
-		if (sscanf (line, "%63s \"%63[^\"]\"", name, val) != 2)
+		if (sscanf (line, "%63s \"%63[^\"]\"", name, val) != 2
+		 && sscanf (line, "%63s %63[^ \";/]", name, val) != 2)
 			continue;
-		for (i = 0; i < n; i++)
-		{
-			if (strcmp (name, only[i]))
-				continue;
-			Cvar_SetQuick (!strcmp (name, "gyro_mode") ? &gyro_mode : &in_gyro_cfgver, val);
-		}
+		Cvar_Set (name, val);
 	}
-}
-static const char *all_vars[] = { "gyro_mode", "in_gyro_cfgver" };
-static const char *config_text;	/* NULL: no config.cfg */
-static void CFG_ReadCvars (const char **vars, int num_vars)
-{
-	exec_text (config_text, vars, num_vars);
 }
 """
 
 HARNESS_MIG = r"""
-/* config.cfg (NULL = none), whether the startup script reaches it,
- * autoexec.cfg, then a console set after startup */
-static const struct { const char *config; int exec_config; const char *autoexec, *later; } sc[] = {
-	{ "gyro_mode \"2\"\nsensitivity \"3\"\n", 1, NULL, NULL },
-	{ "gyro_mode \"3\"\n", 1, NULL, NULL },
-	{ "gyro_mode \"0\"\n", 1, NULL, NULL },
-	{ "gyro_mode \"1\"\n", 1, NULL, NULL },
-	{ "in_gyro_cfgver \"1\"\ngyro_mode \"2\"\n", 1, NULL, NULL },
-	{ "gyro_mode \"3\"\nin_gyro_cfgver \"1\"\n", 1, NULL, NULL },
-	{ "gyro_mode \"2\"\n", 1, "gyro_mode \"2\"\n", NULL },
-	{ "gyro_mode \"3\"\n", 1, "gyro_mode \"3\"\n", NULL },
-	{ NULL, 0, NULL, NULL },
-	{ NULL, 0, "gyro_mode \"2\"\n", NULL },
-	{ "gyro_mode \"2\"\n", 0, NULL, "gyro_mode \"2\"\n" },
-	{ "gyro_mode \"2\"\n", 1, NULL, "gyro_mode \"3\"\n" },
-	{ "in_gyro_cfgver \"1\"\ngyro_mode \"4\"\n", 1, NULL, NULL },
+#define NOCFG ((const char *)0)
+/* config.cfg (NOCFG = none), whether the startup script reaches it,
+ * autoexec.cfg, a console set after startup; then optionally a gamedir
+ * switch: the new searchpath's config.cfg and autoexec.cfg */
+static const struct {
+	const char *config; int exec_config; const char *autoexec, *later;
+	int sw; const char *sw_config, *sw_autoexec;
+} sc[] = {
+	{ "gyro_mode \"2\"\nsensitivity \"3\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"3\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"0\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"1\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"2\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"3\"\nin_gyro_cfgver \"1\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"2\"\n", 1, "gyro_mode \"2\"\n", NULL, 0, NULL, NULL },
+	{ "gyro_mode \"3\"\n", 1, "gyro_mode \"3\"\n", NULL, 0, NULL, NULL },
+	{ NOCFG, 0, NULL, NULL, 0, NULL, NULL },
+	{ NOCFG, 0, "gyro_mode \"2\"\n", NULL, 0, NULL, NULL },
+	{ "gyro_mode \"2\"\n", 1, NULL, "gyro_mode \"3\"\n", 0, NULL, NULL },
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"4\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	/* hand edits: unquoted, and two lines (the last wins, as exec) */
+	{ "gyro_mode 2\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"3\"\ngyro_mode \"2\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"2\"\ngyro_mode \"3\"\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode 2 // stick\n", 1, NULL, NULL, 0, NULL, NULL },
+	/* gamedir switch: marked data1 config, old mod config.cfg */
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"4\"\n", 1, NULL, NULL,
+	  1, "gyro_mode \"2\"\n", NULL },
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"1\"\n", 1, NULL, NULL,
+	  1, "gyro_mode \"3\"\n", NULL },
+	/* switch to a mod whose config.cfg is marked */
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"4\"\n", 1, NULL, NULL,
+	  1, "in_gyro_cfgver \"1\"\ngyro_mode \"2\"\n", NULL },
+	/* switch with no config.cfg anywhere: memory is kept */
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"1\"\n", 1, NULL, NULL,
+	  1, NOCFG, NULL },
+	/* switch, old mod config, the mod's autoexec.cfg sets 2 */
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"4\"\n", 1, NULL, NULL,
+	  1, "gyro_mode \"2\"\n", "gyro_mode \"2\"\n" },
+	/* old data1 config migrated at boot, then a switch to an old mod */
+	{ "gyro_mode \"3\"\n", 1, NULL, NULL, 1, "gyro_mode \"2\"\n", NULL },
+	/* boot's config.cfg never exec'd (its remap left pending), then a
+	 * switch to an old config.cfg 2 */
+	{ "gyro_mode \"2\"\n", 0, NULL, NULL, 1, "gyro_mode \"2\"\n", NULL },
 };
 int main (int argc, char **argv)
 {
@@ -234,15 +316,22 @@ int main (int argc, char **argv)
 	Cvar_SetQuick (&in_gyro_cfgver, in_gyro_cfgver.default_string);
 	/* IN_Init, while host.c holds config.cfg open */
 	config_text = sc[i].config;
+	CFG_OpenConfig ("config.cfg");
 	IN_GyroPeekConfig ();
 	Cvar_SetCallback (&gyro_mode, IN_GyroModeChanged);
+	CFG_CloseConfig ();
 	/* hexen.rc: exec default.cfg, config.cfg, autoexec.cfg */
-	host_startup_script = 1;
 	if (sc[i].exec_config)
-		exec_text (sc[i].config, all_vars, 2);
-	exec_text (sc[i].autoexec, all_vars, 2);
-	host_startup_script = 0;
-	exec_text (sc[i].later, all_vars, 2);
+		exec_text (sc[i].config);
+	exec_text (sc[i].autoexec);
+	exec_text (sc[i].later);
+	if (sc[i].sw)
+	{	/* FS_Gamedir: searchpath changed, client reinit, then the script */
+		config_text = sc[i].sw_config;
+		IN_GyroNewGame ();
+		exec_text (sc[i].sw_config);
+		exec_text (sc[i].sw_autoexec);
+	}
 	printf ("%s %s\n", gyro_mode.string, in_gyro_cfgver.string);
 	return 0;
 }
@@ -260,44 +349,68 @@ MIG_WANT = [
     ("old config 3, autoexec.cfg sets 3", "3", "1"),
     ("no config.cfg", "4", "1"),
     ("no config.cfg, autoexec.cfg sets 2", "2", "1"),
-    ("old config 2 never exec'd at startup, console sets 2 later", "2", "1"),
     ("old config 2, console sets 3 later", "3", "1"),
     ("marked config, gyro_mode 4", "4", "1"),
+    ("old config, unquoted gyro_mode 2", "4", "1"),
+    ("old config, gyro_mode 3 then 2 (exec ends on 2)", "4", "1"),
+    ("old config, gyro_mode 2 then 3 (exec ends on 3)", "2", "1"),
+    ("old config, gyro_mode 2 with a trailing comment (not peeked)", "2", "1"),
+    ("game switch to a mod with an old config, gyro_mode 2", "4", "1"),
+    ("game switch to a mod with an old config, gyro_mode 3", "2", "1"),
+    ("game switch to a mod with a marked config, gyro_mode 2", "2", "1"),
+    ("game switch with no config.cfg keeps gyro_mode 1", "1", "1"),
+    ("game switch, old mod config 2, mod autoexec.cfg sets 2", "2", "1"),
+    ("old config 3 at boot, then game switch to an old config 2", "4", "1"),
+    ("boot config never exec'd, then game switch to an old config 2", "4", "1"),
 ]
 
 
-def check_order(root, src, errors):
+def check_order(texts, errors):
+    src = texts[SRC]
     if 'cvar_t	in_gyro_cfgver         = {"in_gyro_cfgver",         "1",   CVAR_ARCHIVE};' not in src:
         errors.append("in_gyro_cfgver must default to 1, archived, so every config written carries it")
     if ("\tCvar_RegisterVariable (&in_gyro_cfgver);\n\tIN_GyroPeekConfig ();\n"
             "\tCvar_SetCallback (&gyro_mode, IN_GyroModeChanged);\n") not in src:
         errors.append("IN_Init must register in_gyro_cfgver, peek, then set the gyro_mode callback")
-    host = (root / "engine/hexen2/host.c").read_text()
+    host = texts["engine/hexen2/host.c"]
     try:
-        start = host.index("host_startup_script = true;")
         order = [host.index('CFG_OpenConfig ("config.cfg");'), host.index("IN_Init();"),
-                 host.index("CFG_CloseConfig();"), start,
-                 host.index("Cbuf_Execute ();", start),
-                 host.index("host_startup_script = false;")]
+                 host.index("CFG_CloseConfig();"), host.index("Cbuf_InsertText (Cmd_StartupScript ());")]
     except ValueError:
         order = []
     if not order or order != sorted(order):
-        errors.append("host.c must open config.cfg, IN_Init, close it, then run the startup "
-                      "script with host_startup_script set")
+        errors.append("host.c must open config.cfg, IN_Init, close it, then run the startup script")
     for rc in ("gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc", "engine/h2shared/cmd.c"):
-        t = (root / rc).read_text()
+        t = texts[rc]
         a, b = t.find("exec config.cfg"), t.find("exec autoexec.cfg")
         if a < 0 or b < a:
             errors.append(f"{rc} must exec config.cfg before autoexec.cfg")
+    # a gamedir switch peeks the new config.cfg before queueing the script:
+    # the Rust FS_Gamedir calls the client-reinit hook first, and the hook
+    # (and the C original it mirrors) ends with IN_GyroNewGame
+    rs = texts["engine/rust/src/quakefs.rs"]
+    a = rs.find("    QuakeFS_TargetClientReinit();\n")
+    b = rs.find("    Cbuf_AddText(QuakeFS_TargetStartupScript());\n")
+    if a < 0 or b < a:
+        errors.append("quakefs.rs FS_Gamedir must reinit the client before queueing the startup script")
+    shim = texts["engine/rust/quakefs_target.c"]
+    m = re.search(r"void QuakeFS_TargetClientReinit \(void\)\n\{.*?\n\}\n", shim, re.S)
+    if not m or "\t\tIN_GyroNewGame ();\n" not in m.group(0):
+        errors.append("QuakeFS_TargetClientReinit must call IN_GyroNewGame for a client")
+    if "\t\t\tIN_GyroNewGame ();\n" not in texts["engine/h2shared/quakefs.c"]:
+        errors.append("quakefs.c's Host_Game_f must call IN_GyroNewGame, as the shim does")
 
 
-def run_migration(src, cc, workdir, tag, errors):
+def run_migration(texts, cc, workdir, tag, errors):
+    src, cfgsrc = texts[SRC], texts[CFG]
     parts = []
-    for pat, what in ((r"static int\t\tgyro_mode_oldcfg = -1;\n", "gyro_mode_oldcfg"),
-                      (r"/\* gyro_mode values;[^\n]*\*/\nenum \{.*?\n\};\n", "the gyro_mode enum"),
-                      (r"static void IN_GyroPeekConfig \(void\)\n\{.*?\n\}\n", "IN_GyroPeekConfig"),
-                      (r"static void IN_GyroModeChanged \(cvar_t \*var\)\n\{.*?\n\}\n", "IN_GyroModeChanged")):
-        m = re.search(pat, src, re.S)
+    for text, pat, what in ((cfgsrc, r"void CFG_ReadCvars \(const char \*\*vars, int num_vars\)\n\{.*?\n\}\n", "CFG_ReadCvars"),
+                            (src, r"static int\t\tgyro_mode_oldcfg = -1;\n", "gyro_mode_oldcfg"),
+                            (src, r"/\* gyro_mode values;[^\n]*\*/\nenum \{.*?\n\};\n", "the gyro_mode enum"),
+                            (src, r"static void IN_GyroPeekConfig \(void\)\n\{.*?\n\}\n", "IN_GyroPeekConfig"),
+                            (src, r"void IN_GyroNewGame \(void\)\n\{.*?\n\}\n", "IN_GyroNewGame"),
+                            (src, r"static void IN_GyroModeChanged \(cvar_t \*var\)\n\{.*?\n\}\n", "IN_GyroModeChanged")):
+        m = re.search(pat, text, re.S)
         if not m:
             errors.append(f"{what} not found")
             return
@@ -306,7 +419,8 @@ def run_migration(src, cc, workdir, tag, errors):
     exe = Path(workdir) / f"{tag}-mig"
     c.write_text(PRELUDE_MIG + "\n".join(parts) + HARNESS_MIG)
     r = subprocess.run([cc, "-std=gnu99", "-Wall", "-Werror", "-Wno-unused-function",
-                        "-o", str(exe), str(c)], capture_output=True, text=True)
+                        "-Wno-missing-prototypes", "-o", str(exe), str(c)],
+                       capture_output=True, text=True)
     if r.returncode != 0:
         errors.append("migration harness does not compile:\n" + r.stderr[-2000:])
         return
@@ -362,10 +476,11 @@ def extract(src, errors):
     return "\n".join(parts)
 
 
-def run_checks(src, cc, workdir, tag, root):
+def run_checks(texts, cc, workdir, tag):
     errors = []
-    check_order(root, src, errors)
-    run_migration(src, cc, workdir, tag, errors)
+    src = texts[SRC]
+    check_order(texts, errors)
+    run_migration(texts, cc, workdir, tag, errors)
     if 'cvar_t	gyro_mode              = {"gyro_mode",              "4",   CVAR_ARCHIVE};' not in src:
         errors.append("gyro_mode must default to 4 (stick suppresses), archived")
     for spelling in ("gyroactive", "gyroaction"):
@@ -445,11 +560,29 @@ MUTANTS = [
     ("gyro_mode rounded instead of truncated",
      "\tmode = gyro_mode.integer;\n", "\tmode = (int)(gyro_mode.value + 0.5f);\n"),
     ("migration: config.cfg's own line is a no change",
-     "\tCvar_SetQuick (&gyro_mode, gyro_mode.default_string);\n", ""),
+     "pending < 0 ? mode : gyro_mode.default_string", "mode"),
+    ("migration: a switch with no config.cfg resets gyro_mode",
+     "pending < 0 ? mode : gyro_mode.default_string", "gyro_mode.default_string"),
     ("migration: marker left at 0",
-     "\tCvar_SetQuick (&in_gyro_cfgver, in_gyro_cfgver.default_string);\n", ""),
-    ("migration: remaps after startup",
-     "\tif (!host_startup_script)\n", "\tif (0)\n"),
+     "\tCvar_SetQuick (&in_gyro_cfgver, ver);\n", ""),
+    ("migration: a stale remap fires during the peek",
+     "\tgyro_mode_oldcfg = -1;\n\tq_strlcpy (mode", "\tq_strlcpy (mode"),
+    ("migration: the first set consumes it whatever its value",
+     "\tif (old < 0 || var->integer != old)\n\t\treturn;\n\tgyro_mode_oldcfg = -1;\n",
+     "\tif (old < 0)\n\t\treturn;\n\tgyro_mode_oldcfg = -1;\n\tif (var->integer != old)\n\t\treturn;\n"),
+    ("migration: a gamedir switch does not peek",
+     "\tCFG_OpenConfig (\"config.cfg\");\n\tIN_GyroPeekConfig ();\n", "\tCFG_OpenConfig (\"config.cfg\");\n"),
+    ("migration: the shim does not call IN_GyroNewGame",
+     "\t\tIN_GyroNewGame ();\n", "", "engine/rust/quakefs_target.c"),
+    ("migration: the C original does not call IN_GyroNewGame",
+     "\t\t\tIN_GyroNewGame ();\n", "", "engine/h2shared/quakefs.c"),
+    ("CFG_ReadCvars: first line wins",
+     "\t\t\t\t\tCvar_Set (vars[i], tmp);\n\t\t\t\t\tbreak;\n",
+     "\t\t\t\t\tCvar_Set (vars[i], tmp);\n\t\t\t\t\tFS_rewind (cfg_file);\n\t\t\t\t\treturn;\n", CFG),
+    ("CFG_ReadCvars: unquoted values skipped",
+     "if (!*tmp || strpbrk(tmp, \" \\\";/\"))", "if (1)", CFG),
+    ("CFG_ReadCvars: a trailing comment is read into the value",
+     "if (!*tmp || strpbrk(tmp, \" \\\";/\"))", "if (!*tmp)", CFG),
     ("migration: 2 and 3 swapped",
      "old == 2 ? GYRO_STICK_SUPPRESSES : GYRO_BUTTON_DISABLES",
      "old == 2 ? GYRO_BUTTON_DISABLES : GYRO_STICK_SUPPRESSES"),
@@ -462,7 +595,8 @@ MUTANTS = [
     ("migration: marker defaults to 0",
      '{"in_gyro_cfgver",         "1",', '{"in_gyro_cfgver",         "0",'),
     ("migration: IN_Init never peeks",
-     "\tIN_GyroPeekConfig ();\n", ""),
+     "\tCvar_RegisterVariable (&in_gyro_cfgver);\n\tIN_GyroPeekConfig ();\n",
+     "\tCvar_RegisterVariable (&in_gyro_cfgver);\n"),
     ("+gyroaction dropped",
      'Cmd_AddCommand ("+gyroaction", IN_GyroActiveDown_f);', ""),
 ]
@@ -473,24 +607,26 @@ def main():
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     args = ap.parse_args()
     root = Path(args.root)
-    src = (root / SRC).read_text()
+    texts = {f: (root / f).read_text() for f in FILES}
+    src = texts[SRC]
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler (set CC)")
 
     with tempfile.TemporaryDirectory() as tmp:
-        errors = run_checks(src, cc, tmp, "real", root)
+        errors = run_checks(texts, cc, tmp, "real")
         if errors:
             sys.exit("FAIL:\n  " + "\n  ".join(errors))
         # control: a change that means nothing must not be reported
         control = src.replace("return button_held ? 1 : 0;", "return button_held ? 1 : (0);")
-        if control == src or run_checks(control, cc, tmp, "control", root):
+        if control == src or run_checks(dict(texts, **{SRC: control}), cc, tmp, "control"):
             sys.exit("FAIL: the control mutation did not apply or was caught; the harness is broken")
         survived = []
-        for i, (name, old, new) in enumerate(MUTANTS):
-            if src.count(old) != 1:
-                sys.exit(f"FAIL: mutation '{name}' no longer applies (its text is not in {SRC} exactly once); update the test")
-            if not run_checks(src.replace(old, new), cc, tmp, f"m{i}", root):
+        for i, (name, old, new, *where) in enumerate(MUTANTS):
+            f = where[0] if where else SRC
+            if texts[f].count(old) != 1:
+                sys.exit(f"FAIL: mutation '{name}' no longer applies (its text is not in {f} exactly once); update the test")
+            if not run_checks(dict(texts, **{f: texts[f].replace(old, new)}), cc, tmp, f"m{i}"):
                 survived.append(name)
         if survived:
             sys.exit("FAIL: mutations not caught:\n  " + "\n  ".join(survived))

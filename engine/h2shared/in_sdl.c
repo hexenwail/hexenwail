@@ -269,8 +269,8 @@ static int		gyro_cal_count = 0;
 static float		gyro_cal_sum[3];
 static qboolean		gyro_button_held = false;	/* +gyroactive state */
 
-/* The pre-#723 gyro_mode config.cfg holds, while it waits for config.cfg
- * to be exec'd; -1 = nothing to carry over. */
+/* The pre-#723 gyro_mode config.cfg holds, until config.cfg sets it;
+ * -1 = nothing to carry over. */
 static int		gyro_mode_oldcfg = -1;
 
 /* gyro_mode values; 0-3 in Ironwail's gyromode_t order (input.h). */
@@ -1084,39 +1084,55 @@ IN_GyroPeekConfig  (#723)
 Before #723 gyro_mode 2 was the stick mode and 3 "off while held"; they
 are 4 and 2 now.  Every config.cfg carries gyro_mode (archived cvars are
 all written), so one without in_gyro_cfgver was written with the old
-numbering.  This peeks at config.cfg alone, at init, and remembers an old
-2 or 3; IN_GyroModeChanged rewrites it when the startup script's
-`exec config.cfg` sets it, which is before autoexec.cfg runs, so a value
-the user sets there is left alone.  in_gyro_cfgver keeps its default, so
-the next config write carries it and this happens once.
+numbering.  This peeks at config.cfg alone, just before the startup
+script execs it (at init, and on a gamedir switch through IN_GyroNewGame),
+and remembers an old 2 or 3, the file's last gyro_mode line as exec
+leaves it.  The first set to that value is the script's `exec config.cfg`
+(default.cfg does not set gyro_mode), and IN_GyroModeChanged rewrites it
+there; autoexec.cfg runs after, so a value the user sets there is left
+alone.  Keying on the value rather than on the first set keeps a
+hand-edited config with two gyro_mode lines right.  in_gyro_cfgver stays
+1 in memory, so the next config write carries it and this happens once
+per config.cfg.
 ===========
 */
 static void IN_GyroPeekConfig (void)
 {
 	static const char *vars[] = { "in_gyro_cfgver", "gyro_mode" };
+	char	mode[64], ver[64];
+	int	pending = -1;
 
+	gyro_mode_oldcfg = -1;
+	q_strlcpy (mode, gyro_mode.string, sizeof(mode));
+	q_strlcpy (ver, in_gyro_cfgver.string, sizeof(ver));
 	Cvar_SetQuick (&in_gyro_cfgver, "0");
 	CFG_ReadCvars (vars, 2);
 	if (in_gyro_cfgver.integer < 1 && (gyro_mode.integer == 2 || gyro_mode.integer == 3))
-		gyro_mode_oldcfg = gyro_mode.integer;
-	/* back to the defaults, or config.cfg's own line would be no change
-	 * and never reach the callback */
-	Cvar_SetQuick (&in_gyro_cfgver, in_gyro_cfgver.default_string);
-	Cvar_SetQuick (&gyro_mode, gyro_mode.default_string);
+		pending = gyro_mode.integer;
+	/* Put memory back.  With a remap pending gyro_mode must differ from
+	 * config.cfg's line, or exec'ing it is no change and never reaches
+	 * the callback.  A remap still pending from before was cleared above,
+	 * so CFG_ReadCvars' own set cannot fire it. */
+	Cvar_SetQuick (&in_gyro_cfgver, ver);
+	Cvar_SetQuick (&gyro_mode, pending < 0 ? mode : gyro_mode.default_string);
+	gyro_mode_oldcfg = pending;
+}
+
+/* Gamedir switch: the new searchpath's config.cfg is about to be exec'd. */
+void IN_GyroNewGame (void)
+{
+	if (!(gyro_mode.flags & CVAR_REGISTERED))
+		return;
+	CFG_OpenConfig ("config.cfg");
+	IN_GyroPeekConfig ();
+	CFG_CloseConfig ();
 }
 
 static void IN_GyroModeChanged (cvar_t *var)
 {
 	int	old = gyro_mode_oldcfg;
 
-	if (old < 0)
-		return;
-	if (!host_startup_script)
-	{	/* config.cfg never set it; do not touch a later change */
-		gyro_mode_oldcfg = -1;
-		return;
-	}
-	if (var->integer != old)
+	if (old < 0 || var->integer != old)
 		return;
 	gyro_mode_oldcfg = -1;
 	Cvar_SetValueQuick (var, old == 2 ? GYRO_STICK_SUPPRESSES : GYRO_BUTTON_DISABLES);
