@@ -1781,7 +1781,7 @@ static function_t *ParseImmediateStatements (type_t *type)
 // WarnGlobalNamed
 //
 // A parameter or local named like a global of the same type is that
-// global (Raven's rule, which hw and siege's poly_HitEffect rely on), so
+// global (Raven's rule, kept so existing source compiles as before), so
 // its function reads and writes the global.  A parameter is worse: the
 // engine copies the argument to the function's own parameter slots, so
 // the body never sees it.

@@ -2169,7 +2169,7 @@ static def_t *PR_AllocateArray (type_t *type, const char *name, def_t *scope, qb
 PR_WarnGlobalNamed
 
 A parameter or local named like a global of the same type is that global
-(Raven's rule, which hw and siege's poly_HitEffect rely on), so its
+(Raven's rule, kept so existing source compiles as before), so its
 function reads and writes the global.  A parameter is worse: the engine
 copies the argument to the function's own parameter slots, so the body
 never sees it.

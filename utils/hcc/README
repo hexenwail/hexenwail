@@ -38,10 +38,11 @@ Names (dhcc does the same):
 - A parameter or local named like a global of the same type is that
   global, as in Raven's compiler: its function reads and writes the
   global, and a parameter never sees its argument.  hcc keeps the rule,
-  because hw and siege's poly_HitEffect(vector v_forward) relies on it,
-  and warns: "parameter 'v_forward' of poly_HitEffect is the global
-  v_forward, not a parameter of its own" (GitHub #742).  Rename it to get
-  a variable of its own.  A field-typed one is the exception above.
+  so existing source compiles as it always has, and warns, e.g.
+  "parameter 'v_forward' of poly_HitEffect is the global v_forward, not a
+  parameter of its own" (GitHub #742).  Rename it to get a variable of its
+  own.  Our game code had 20 such definitions; #751 renamed them all and
+  found one real bug among them.  A field-typed one is the exception above.
 
 Temporaries (dhcc does the same):
 
