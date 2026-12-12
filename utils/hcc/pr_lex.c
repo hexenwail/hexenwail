@@ -215,6 +215,8 @@ static void LexString (void)
 				c = '\n';
 			else if (c == '"')
 				c = '"';
+			else if (c == '\\')
+				c = '\\';	// "\\1": the \1 lettering escape, as jsHexen2-hcc reads it
 			else
 				PR_ParseError("unknown escape char");
 		}

@@ -1205,6 +1205,14 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	char	key[100];
 	int			idx = 0;
 	struct hash_element *cell = NULL;
+	qboolean	hidesGlobal;
+
+	// A parameter or local of a field type (".float fld") is a new
+	// variable holding a field offset, even when a field of that name
+	// exists: taking the field for it wrote the argument into the field's
+	// own global and read the field instead of the parameter.
+	hidesGlobal = (scope != NULL && allocate && type != NULL
+			&& type->type == ev_field);
 
 	if (scope != NULL)
 	{
@@ -1223,6 +1231,10 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 		{ // Found a match
 			if (def->scope && def->scope != scope)
 			{ // In a different function
+				continue;
+			}
+			if (def->scope == NULL && hidesGlobal)
+			{
 				continue;
 			}
 			if (type && def->type != type)
@@ -1245,6 +1257,10 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 				{ // In a different function
 					continue;
 				}
+				if (def->scope == NULL && hidesGlobal)
+				{
+					continue;
+				}
 				if (type && def->type != type)
 				{ // Type mismatch
 					PR_ParseError("type mismatch on redeclaration of %s", name);
@@ -1257,6 +1273,19 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	if (allocate == false)
 	{
 		return NULL;
+	}
+
+	// A .vector field parameter or local has no _x/_y/_z of its own, so
+	// "e.name_x" would silently read a global name_x instead.
+	if (hidesGlobal && type->aux_type->type == ev_vector)
+	{
+		sprintf(element, "%s_x", name);
+		if (PR_GetDef(NULL, element, NULL, false) != NULL)
+		{
+			PR_ParseError("'%s' : a .vector parameter or local cannot "
+				"share its name with %s, whose components would still "
+				"name the global", name, element);
+		}
 	}
 
 	// Allocate a new def
@@ -1296,7 +1325,9 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 		numpr_globals += type_size[type->type];
 	}
 
-	if (type->type == ev_field)
+	// Only a global declaration makes an entity field.  A field-typed
+	// parameter or local got one too, unused, and its name in the progs.
+	if (type->type == ev_field && scope == NULL)
 	{
 		*(int *)&pr_globals[def->ofs] = pr.size_fields;
 		if (type->aux_type->type == ev_vector)
@@ -1344,9 +1375,9 @@ void CO_ParseDefs (void)
 		return;
 	}
 
-	if (pr_scope && (type->type == ev_field || type->type == ev_function))
+	if (pr_scope && type->type == ev_function)
 	{
-		PR_ParseError("fields and functions must be global");
+		PR_ParseError("functions must be global");
 	}
 
 	do
@@ -1361,6 +1392,10 @@ void CO_ParseDefs (void)
 		elementCount = 0;
 		if (TK_CHECK(TK_LBRACKET))
 		{
+			if (pr_scope && type->type == ev_field)
+			{
+				PR_ParseError("field arrays must be global");
+			}
 			def = GetArrayDef(name, type, &elementCount);
 		}
 		else

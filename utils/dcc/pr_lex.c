@@ -138,6 +138,8 @@ static void PR_LexString (void)
 				c = '\n';
 			else if (c == '"')
 				c = '"';
+			else if (c == '\\')
+				c = '\\';	// "\\1": the \1 lettering escape, as jsHexen2-hcc reads it
 			else
 				PR_ParseError ("Unknown escape char");
 		}
