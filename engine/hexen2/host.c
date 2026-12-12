@@ -617,6 +617,7 @@ void Host_WriteConfiguration (const char *fname)
 		}
 
 		Key_WriteBindings (f);
+		PR_WriteJspSwitches (f);	/* before the cvars it registers */
 		Cvar_WriteVariables (f);
 		/* No "+mlook" line any more.  Mouselook is the archived `freelook`
 		 * cvar now, which Cvar_WriteVariables has just emitted; appending

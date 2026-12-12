@@ -205,6 +205,24 @@ someone else's server the menu says the host's settings apply. Labels and notes
 are the engine's own; the text the gamecode carries for its switches is too long
 for these rows.
 
+A mod built on jsHexen2's code can add switches of its own, marked the same
+way upstream marks the eight: a gamecode function named after the switch, such
+as `jsp_fastreload`. When a map loads, the engine registers every such switch
+it does not know yet as a saved console variable, off (0) by default, and the
+menu lists it after the eight, labelled from its name (`jsp_fast_reload` reads
+**Fast Reload**) with the note "Defined by the loaded game code". The engine
+lists 32 switches at most, the eight included, as jsHexen2's own engine does;
+past that the console says once that the rest were not registered. A name that
+is already a console variable or command is left alone.
+
+These rows work like the eight. **Classic** and **Full** set them too, and the
+Preset reads Full only when they are on as well. Once seen, a switch stays
+listed: after you load a mod without it, its row reads `--`. `config.cfg`
+records each one as a `register_jsp_switch jsp_name` line ahead of its value,
+because the config runs before any gamecode loads; a mod's own config can use
+the same command to make its switches settable before the first map. With
+more rows than fit, the list scrolls.
+
 The defaults changed on 2026-12-12 (they were all 0). These switches are saved
 in `config.cfg`, so a config that already stored a value keeps it.
 
