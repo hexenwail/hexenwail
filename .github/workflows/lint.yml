@@ -604,6 +604,12 @@ jobs:
       - name: Menu row notes fit and stay true
         run: python3 tools/test_menu_row_notes.py
 
+      # Options > Game > jsHexen2 Progs: a Preset row derived from the
+      # switches, one row per registered jsp_* cvar, live only where the
+      # loaded progs defines the switch's marker (GitHub #731).
+      - name: jsHexen2 Progs submenu
+        run: python3 tools/test_jsp_menu.py
+
       # EF_TRANSPARENT alias skins have r_wateralpha baked into their alpha,
       # so a change reached world water and never the models (GitHub #124).
       # Compiles the real cache test, clamp and callback.

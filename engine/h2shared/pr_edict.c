@@ -1271,19 +1271,23 @@ cvar_t	scratch4 = {"scratch4", "0", CVAR_NONE};
  * engine reads 0").  Registered so they can be set from the console and kept
  * in config.cfg; without registration cvar() reads 0 and nothing can change
  * that.  Both the jsHexen2 variant (sv_gamecode 3) and our own trees, which
- * carry upstream's code since the 9b682a6 sync, read them.  The defaults
- * stay 0, Raven's behaviour, until the maintainer decides otherwise --
- * jsHexen2 itself defaults them on.  cvar() runs on the server, so in
- * multiplayer the host's settings apply to everyone. */
+ * carry upstream's code since the 9b682a6 sync, read them.  Options > Game >
+ * jsHexen2 Progs sets them.  cvar() runs on the server, so in multiplayer the
+ * host's settings apply to everyone.
+ *
+ * Defaults are the maintainer's pick (2026-12-12), not jsHexen2's all-on:
+ * five on, and the bag list, the golem box and loose drops left at Raven's
+ * behaviour.  A fresh config therefore shows the menu's preset as "Custom".
+ * Archived, so a config that already saved a value keeps it. */
 static cvar_t	pr_jsp_switches[] = {
 	{"jsp_baglist",		"0", CVAR_ARCHIVE},
 	{"jsp_golembox",	"0", CVAR_ARCHIVE},
-	{"jsp_hammerreturn",	"0", CVAR_ARCHIVE},
-	{"jsp_levelup",		"0", CVAR_ARCHIVE},
+	{"jsp_hammerreturn",	"1", CVAR_ARCHIVE},
+	{"jsp_levelup",		"1", CVAR_ARCHIVE},
 	{"jsp_loosedrops",	"0", CVAR_ARCHIVE},
-	{"jsp_swimstrokes",	"0", CVAR_ARCHIVE},
-	{"jsp_tempestcharge",	"0", CVAR_ARCHIVE},
-	{"jsp_torchblaze",	"0", CVAR_ARCHIVE},
+	{"jsp_swimstrokes",	"1", CVAR_ARCHIVE},
+	{"jsp_tempestcharge",	"1", CVAR_ARCHIVE},
+	{"jsp_torchblaze",	"1", CVAR_ARCHIVE},
 };
 #else /* HexenWorld: */
 func_t SpectatorConnect;
@@ -1606,6 +1610,29 @@ dfunction_t *ED_FindFunctioni (const char *fn_name)
 	}
 	return NULL;
 }
+
+#if !defined(H2W)
+/*
+============
+PR_GamecodeDefines
+
+1 if the progs the running local game loaded defines a function of exactly
+this name, 0 if it does not, -1 if there is no running local game to ask.
+The -1 is not caution: Host_ClearMemory frees the hunk the image lives in
+(after a disconnect, say) and leaves `progs' pointing into it, while it
+clears sv.active in the same breath.  A client attached to a remote server
+answers -1 too, since the progs that server runs was never loaded here.
+For the jsHexen2 Progs menu, which offers a switch only where the loaded
+progs defines its marker function (GitHub #731).
+============
+*/
+int PR_GamecodeDefines (const char *fn_name)
+{
+	if (!sv.active || !progs)
+		return -1;
+	return ED_FindFunction (fn_name) != NULL;
+}
+#endif
 
 
 eval_t *GetEdictFieldValue(edict_t *ed, const char *field)

@@ -305,6 +305,11 @@ def main():
             continue
         prefix = bound.group(1)
         members = enums.get(prefix)
+        if not members and websoft_arm(body) is None:
+            # A table-driven menu (jsp_rows, #731) counts its rows with
+            # sizeof rather than an enum.  With no software/GL split there is
+            # nothing here to classify.
+            continue
         if not members:
             fail('menu.c:%d: M_%s_IsSkip guards %s_ITEMS but no such enum was '
                  'found' % (lineno(text, off), group, prefix))

@@ -200,6 +200,10 @@ qboolean PR_GamecodeLooseShadowsPak (void);
  * from the ones above, which describe intent; a hand-copied progs.dat makes the
  * two disagree.  uhexen2-8r3e. */
 const char *PR_GamecodeIdent (void);
+
+/* 1 if the running local game's progs defines a function of exactly this
+ * name, 0 if not, -1 with no running local game (see the definition). */
+int PR_GamecodeDefines (const char *fn_name);
 #endif
 
 /* Returns NULL if every lump `raw' describes lies inside `filelen', else a
