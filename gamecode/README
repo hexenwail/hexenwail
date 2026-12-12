@@ -70,6 +70,31 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #759]:
+- fish.hc (h2, portals): BUG FIX.  fish_follow wrote fish_leader_count
+  through its leader, and took its leader's leader, before testing that
+  either was still a fish.  A freed leader's slot is reused after 2 s,
+  and fish_leader_count shares its .union slot with the player's
+  camera_time (entity.hc), so the "-= 1" and "+= 1" could land on a
+  player.  The leader is now tested first (still a fish, with a model,
+  the test from #731); the bored branch writes its count only if it
+  passes, the hop to the leader's leader happens only when that one
+  passes too, and a leader that fails is dropped without a write.  hw
+  and siege have Raven's fish_follow with no leader test at all and are
+  not changed here.  Note for HexenC: "x = a == b && c" is
+  "(x = a == b) && c" in hcc, which binds "=" (priority 5) tighter
+  than "&&" (6), so the test is parenthesized.
+- mezzoman.hc: not changed.  "!self.owner.flags2&FL_ALIVE" reads like a C
+  precedence slip, but hcc parses the operand of "!" at a priority that
+  takes in "&", as id's qcc did, so it compiles to
+  "!(flags2 & FL_ALIVE)", which is what Raven meant.  The same holds for
+  about 675 more "!x.flags&FLAG" lines across the four trees, and for
+  object.hc's "!trace_ent.movetype == MOVETYPE_NONE" ("!(movetype == 0)").
+  tools/test_fish_follow_leader.py pins that compiled shape.
+- Field sets unchanged (h2 497, portals 511).  Globals: h2 progs.dat
+  12073 -> 12075, progs2.dat 11689 -> 11691, portals 15110 -> 15112.
+  hw and siege images byte-identical.  ident.hc stays 20261212.
+
 2026-12-12 [GitHub #731, jsHexen2-progs 78436a8..3f409bc, 26e6543..3582715]:
 - Triaged upstream's history before 3f409bc, which no sync had covered.
   Its root, 78436a8, is Raven's mission-pack 1.12a source unmodified, so

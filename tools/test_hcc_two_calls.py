@@ -105,6 +105,7 @@ class VM:
             self.parms.append((rec[6], rec[7:15]))
         self.thinks = []
         self.ents = {}
+        self.world_is_readonly = False
 
     def ent(self, e, fld):
         if not 0 <= fld < self.p.entityfields:
@@ -196,6 +197,9 @@ class VM:
                 self.g[c] = self.g[a + i]
             elif n == "ADDRESS":
                 self.ent(self.g[a], self.g[b])
+                # pr_exec.c refuses this once the server is running.
+                if self.g[a] == 0 and self.world_is_readonly:
+                    raise VMError("assignment to world entity")
                 self.g[c] = (self.g[a] << PTR_SHIFT) | self.g[b]
             elif n in ("STOREP_F", "STOREP_S", "STOREP_ENT", "STOREP_FLD",
                        "STOREP_FNC", "STOREP_V"):
@@ -203,6 +207,18 @@ class VM:
                 e, fld = ptr >> PTR_SHIFT, ptr & ((1 << PTR_SHIFT) - 1)
                 for i in range(3 if n == "STOREP_V" else 1):
                     self.ents[self.ent(e, fld + i)] = self.g[a + i]
+            # e.f op= f, as pr_exec.c: the result also goes to c.
+            elif n in ("ADDSTOREP_F", "SUBSTOREP_F", "DIVSTOREP_F"):
+                ptr = self.g[b]
+                key = self.ent(ptr >> PTR_SHIFT, ptr & ((1 << PTR_SHIFT) - 1))
+                old = struct.unpack("<f", struct.pack(
+                    "<i", self.ents.get(key, 0)))[0]
+                new = f32({"ADDSTOREP_F": old + f(a), "SUBSTOREP_F": old - f(a),
+                           "DIVSTOREP_F": old / f(a)}[n])
+                self.ents[key] = struct.unpack("<i", struct.pack("<f", new))[0]
+                setf(c, new)
+            elif n in ("EQ_E", "NE_E"):
+                setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_E")))
             elif n == "ADD_F":
                 setf(c, f32(f(a) + f(b)))
             elif n == "SUB_F":
