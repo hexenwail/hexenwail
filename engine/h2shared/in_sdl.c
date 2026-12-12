@@ -210,10 +210,14 @@ cvar_t	joy_flick_adjust_speed = {"joy_flick_adjust_speed", "1.0",   CVAR_ARCHIVE
  * its yaw/pitch rates to viewangles.  Layers on top of analog/flick
  * yaw — particularly useful as a fine-aim supplement to coarse stick.
  *
- * gyro_mode: 0=always, 2=while-no-stick (gyro suppressed when the
- *            look stick is deflected past joy_deadzone_look).  Modes
- *            1/3 (button-gated) need an explicit +gyroactive binding
- *            and are not yet implemented — behave as mode 0.
+ * gyro_mode: 0 = always, 1 = only while the gyro button is held,
+ *            2 = suppressed while the look stick is deflected past
+ *            joy_deadzone_look, 3 = off while the gyro button is held.
+ *            The button is +gyroactive, or Ironwail's name for it,
+ *            +gyroaction, so an Ironwail binding works unchanged.
+ *            NOTE: Ironwail numbers the modes differently (its 2 is
+ *            "button disables", its 3 "button inverts direction"), so
+ *            an Ironwail gyro_mode value does not carry over (#723).
  * gyro_turning_axis: 0 = Y axis (rotate controller vertically), 1 = Z
  *                    (roll axis, for users who hold the pad flat).
  * gyro_noise_thresh: per-axis deg/sec threshold; rates below this are
@@ -1325,6 +1329,9 @@ void IN_Init (void)
 	Cmd_AddCommand ("in_virtualpad", IN_VirtualPad_f);
 	Cmd_AddCommand ("+gyroactive", IN_GyroActiveDown_f);
 	Cmd_AddCommand ("-gyroactive", IN_GyroActiveUp_f);
+	/* Ironwail's spelling of the same button, so its binds carry over. */
+	Cmd_AddCommand ("+gyroaction", IN_GyroActiveDown_f);
+	Cmd_AddCommand ("-gyroaction", IN_GyroActiveUp_f);
 
 	Cmd_AddCommand ("force_centerview", Force_CenterView_f);
 	Cmd_AddCommand ("+altmodifier", IN_JoyAltModifierDown);
