@@ -70,6 +70,33 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #731, jsHexen2-progs 0778bc4, e95be96, 144bb5b, 8822790]:
+- items.hc (h2, portals): BackpackTake and BagListOne are upstream's own
+  again, taking the bag item as a field parameter (".float fld"), and
+  BagListItems and BackpackTouch pass the fields themselves, as upstream
+  does.  The BagField()/BagFieldSet() helpers and the item-index
+  workaround from the sync below are removed: hcc compiles field-typed
+  parameters since #740.  Credit: KoMiKoZa/jsHexen2-progs.  From
+  BagListItems' declaration to BackpackTouch, and from BagListOne to the
+  end of BagListItems, both trees are now byte-identical to upstream
+  9b682a6.  Compiled, the four functions have the same opcodes and jumps,
+  statement for statement, as upstream's own compiler's image
+  (.#gamecode-jshexen2); h2's image also has the same operands (portals is
+  built with -on, which strips local names).  A test-only impulse that
+  drops a full bag and takes it in three touches (nothing fits, part
+  fits, all fits) printed the same messages and counts as master's image,
+  on demo1 (h2) and tibet1 (portals).
+- items.hc, stats.hc (h2, portals): the bag list's "\\1" (a full item in
+  the console letters) and the level-up text's "\\3" and "\\1" lettering
+  codes are restored as upstream has them; hcc has the "\\" escape since
+  #740.  h2's level-up keeps Pa3PyX's refill line, now with its "\\1".
+  Both texts reach the client as "centerprint" and "logprint" console
+  commands, which our client does not have: with jsp_baglist or
+  jsp_levelup on it prints "Unknown command" instead, before and after
+  this change.  Both switches default to 0.
+- Field sets unchanged (h2 497, portals 511).  ident.hc stays 20261212,
+  the date of the sync below.
+
 2026-12-12 [jsHexen2-progs 8e88d1f..9b682a6, GitHub #731]:
 - Synced h2 and portals to jsHexen2-progs main (9b682a6, 2026-11-22).  All
   66 upstream commits in that range that touch game code were triaged: 51
@@ -131,7 +158,7 @@ Hexenwail fork (diverges from 1.29c):
   through BagField()/BagFieldSet() (0778bc4, e95be96); it has no "\\"
   escape, so the bag list's and level-up's \1/\3 lettering codes are
   dropped (144bb5b, 8822790).  h2's level-up keeps Pa3PyX's version
-  (8822790, 2a4c94d).
+  (8822790, 2a4c94d).  Both workarounds are undone in the entry above.
 - Reconciled with uHexen2 code: tomed meteor (b6281c9) keeps Pa3PyX's
   0.5 s cooldown and takes only the re-entry guard; Assassin hiding
   (27888e1, bb870c4, 6c3ba31) is Pa3PyX's CheckAbilities, which has no such
