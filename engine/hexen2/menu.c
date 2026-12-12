@@ -5763,11 +5763,29 @@ static const struct
 	{ "jsp_torchblaze",	"Torch Blaze   :",	"Next torch blazes big, last 7 s normal" },
 };
 
+/* Switches past the eight: the ones pr_edict.c registered because a loaded
+ * progs defined their marker, or config.cfg named them (GitHub #754).  They
+ * follow the eight in the order they were registered, never move or go away,
+ * and get a label made from the name and a note that says where they came
+ * from; nothing about them fits a fixed table.  A row whose switch the running
+ * progs lacks (one from a mod loaded earlier) reads "--" like any other.
+ * The Preset row covers them too: Classic and Full set them, and the preset
+ * it reads counts them, since they are switches of the same kind. */
+#define	M_JSP_DYNAMIC_NOTE	"Defined by the loaded game code"
+
 /* Row 0 is the Preset; switch s is row s + 1. */
-#define	JSP_SWITCHES	((int)(sizeof(jsp_rows) / sizeof(jsp_rows[0])))
+#define	JSP_BUILTIN	((int)(sizeof(jsp_rows) / sizeof(jsp_rows[0])))
+#define	JSP_SWITCHES	(M_Jsp_Switches ())
 #define	JSP_PRESET	0
 #define	JSP_ITEMS	(JSP_SWITCHES + 1)
-#define	JSP_ALL		((1u << JSP_SWITCHES) - 1)
+#define	JSP_ALL		(M_Jsp_All ())
+#define	JSP_LABEL_COLS	14	/* "Iron Golem Box", the ':' after it is the 15th */
+
+/* Rows drawn at once.  Nine is the Preset and the eight, and keeps the
+ * status line, both note lines and the search prompt inside the 200-unit
+ * canvas the Mods menu also lays out against (M_Mods_VisibleRows); past it
+ * the list scrolls the way the Mods and Keys menus do. */
+#define	JSP_VISIBLE	9
 
 enum { JSP_CLASSIC, JSP_FULL, JSP_CUSTOM };
 
@@ -5790,6 +5808,7 @@ static const char *const jsp_preset_notes[] = {
 #define	M_JSP_NOGAME_STATUS	"For game code that reads them"
 
 static int	jsp_cursor;
+static int	jsp_top;	/* first row drawn */
 
 /* The last mix that was neither preset, so rotating the Preset row off
  * Custom and back restores it.  This session only: the switches themselves
@@ -5799,14 +5818,67 @@ static int	jsp_cursor;
 static unsigned	jsp_custom_mix;
 static qboolean	jsp_custom_known;
 
+/* One bit per switch in an unsigned, PR_JSP_MAX of them. */
+typedef char	jsp_mask_fits[(PR_JSP_MAX <= (int)sizeof(unsigned) * 8) ? 1 : -1];
+
+static int M_Jsp_Switches (void)
+{
+	int	n = JSP_BUILTIN + PR_JspSwitchCount ();
+
+	return (n > PR_JSP_MAX) ? PR_JSP_MAX : n;
+}
+
+static unsigned M_Jsp_All (void)
+{
+	int	n = JSP_SWITCHES;
+
+	/* a shift by the full width of an unsigned is undefined */
+	return (n >= (int)sizeof(unsigned) * 8) ? ~0u : (1u << n) - 1;
+}
+
+static const char *M_Jsp_Cvar (int s)
+{
+	if (s < JSP_BUILTIN)
+		return jsp_rows[s].cvar;
+	return PR_JspSwitchName (s - JSP_BUILTIN);
+}
+
+/* "jsp_fast_reload" reads "Fast Reload   :": the prefix dropped, underscores
+ * as spaces, each word capitalised, cut and padded to the label field. */
+static const char *M_Jsp_DynamicLabel (int s)
+{
+	static char	labels[PR_JSP_MAX][JSP_LABEL_COLS + 2];
+	char		*out = labels[s];
+	const char	*in = M_Jsp_Cvar (s) + 4;
+	int		n = 0;
+	qboolean	word = true;
+
+	for (; *in && n < JSP_LABEL_COLS; in++)
+	{
+		if (*in == '_')
+		{
+			out[n++] = ' ';
+			word = true;
+			continue;
+		}
+		out[n++] = word ? (char) q_toupper (*in) : *in;
+		word = false;
+	}
+	while (n < JSP_LABEL_COLS)
+		out[n++] = ' ';
+	out[n++] = ':';
+	out[n] = 0;
+	return out;
+}
+
 static unsigned M_Jsp_Mix (void)
 {
 	unsigned	mix = 0;
-	int		s;
+	int		s, n = JSP_SWITCHES;
 
-	for (s = 0; s < JSP_SWITCHES; s++)
+	for (s = 0; s < n; s++)
 	{
-		if (Cvar_VariableValue (jsp_rows[s].cvar))
+		if (Cvar_VariableValue (M_Jsp_Cvar (s)))
 			mix |= 1u << s;
 	}
 	return mix;
@@ -5832,23 +5904,24 @@ static void M_Jsp_RememberMix (unsigned mix)
 
 static void M_Jsp_SetMix (unsigned mix)
 {
-	int	s;
+	int	s, n = JSP_SWITCHES;
 
-	for (s = 0; s < JSP_SWITCHES; s++)
-		Cvar_SetValue (jsp_rows[s].cvar, (mix >> s) & 1);
+	for (s = 0; s < n; s++)
+		Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
 }
 
 /* 1 the row is live in the loaded progs, 0 it is not, -1 no progs to ask.
  * The Preset row is live where any switch is. */
 static int M_Jsp_RowDefined (int row)
 {
-	int	s, d;
+	int	s, d, n;
 
 	if (row != JSP_PRESET)
-		return PR_GamecodeDefines (jsp_rows[row - 1].cvar);
-	for (s = 0; s < JSP_SWITCHES; s++)
+		return PR_GamecodeDefines (M_Jsp_Cvar (row - 1));
+	n = JSP_SWITCHES;
+	for (s = 0; s < n; s++)
 	{
-		d = PR_GamecodeDefines (jsp_rows[s].cvar);
+		d = PR_GamecodeDefines (M_Jsp_Cvar (s));
 		if (d != 0)
 			return d;
 	}
@@ -5857,7 +5930,18 @@ static int M_Jsp_RowDefined (int row)
 
 static const char *M_Jsp_Label (int row)
 {
-	return (row == JSP_PRESET) ? M_JSP_PRESET_LABEL : jsp_rows[row - 1].label;
+	if (row == JSP_PRESET)
+		return M_JSP_PRESET_LABEL;
+	if (row - 1 < JSP_BUILTIN)
+		return jsp_rows[row - 1].label;
+	return M_Jsp_DynamicLabel (row - 1);
+}
+
+static const char *M_Jsp_Note (int row)
+{
+	if (row - 1 < JSP_BUILTIN)
+		return jsp_rows[row - 1].note;
+	return M_JSP_DYNAMIC_NOTE;
 }
 
 static qboolean M_Jsp_IsSkip (int i)
@@ -5867,16 +5951,36 @@ static qboolean M_Jsp_IsSkip (int i)
 	return M_Filter_Active() && !M_Filter_Matches(M_Jsp_Label(i));
 }
 
+/* Keep the cursor's row on screen, as M_Mods_EnsureVisible does. */
+static void M_Jsp_EnsureVisible (void)
+{
+	int	items = JSP_ITEMS;
+
+	if (items <= JSP_VISIBLE)
+	{
+		jsp_top = 0;
+		return;
+	}
+	if (jsp_cursor < jsp_top)
+		jsp_top = jsp_cursor;
+	else if (jsp_cursor >= jsp_top + JSP_VISIBLE)
+		jsp_top = jsp_cursor - JSP_VISIBLE + 1;
+	if (jsp_top > items - JSP_VISIBLE)
+		jsp_top = items - JSP_VISIBLE;
+	if (jsp_top < 0)
+		jsp_top = 0;
+}
+
 static void M_Menu_Jsp_f (void)
 {
 	unsigned	defmix = 0;
-	int		s;
+	int		s, n = JSP_SWITCHES;
 
 	if (!jsp_custom_known)
 	{
-		for (s = 0; s < JSP_SWITCHES; s++)
+		for (s = 0; s < n; s++)
 		{
-			cvar_t	*var = Cvar_FindVar (jsp_rows[s].cvar);
+			cvar_t	*var = Cvar_FindVar (M_Jsp_Cvar (s));
 			if (var && var->default_string && atof (var->default_string))
 				defmix |= 1u << s;
 		}
@@ -5926,41 +6030,75 @@ static void M_Jsp_Toggle (int dir)
 		M_Jsp_RotatePreset (dir);
 		return;
 	}
-	cvar = jsp_rows[jsp_cursor - 1].cvar;
+	cvar = M_Jsp_Cvar (jsp_cursor - 1);
 	Cvar_SetValue (cvar, !Cvar_VariableValue (cvar));
 }
 
 static void M_Jsp_Draw (void)
 {
-	int		i, have = 0, game = 0, defined;
+	int		i, y, have = 0, game = 0, defined, items, shown;
 	unsigned	mix = M_Jsp_Mix ();
 	const char	*note = NULL, *note2 = NULL, *status = NULL;
 
 	/* A mix set from the console is a custom mix too. */
 	M_Jsp_RememberMix (mix);
 
+	items = JSP_ITEMS;
+	shown = (items < JSP_VISIBLE) ? items : JSP_VISIBLE;
+	M_Jsp_EnsureVisible ();
+	{
+		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, shown);
+		if (h >= 0 && !M_Jsp_IsSkip(jsp_top + h))
+			jsp_cursor = jsp_top + h;
+	}
+
 	ScrollTitle("gfx/menu/title3.lmp");
 	M_PrintWhite (96, 72, "jsHexen2 Progs");
 
-	for (i = 0; i < JSP_ITEMS; i++)
+	for (i = 0; i < items; i++)
 	{
 		defined = M_Jsp_RowDefined (i);
 		if (defined < 0)
 			game = -1;
 		else if (defined > 0 && i != JSP_PRESET)
 			have++;
-		if (M_Jsp_IsSkip (i))
+		if (i < jsp_top || i >= jsp_top + shown || M_Jsp_IsSkip (i))
 			continue;
-		M_Print (76, 92 + 8*i, M_Jsp_Label (i));
+		y = 92 + 8*(i - jsp_top);
+		M_Print (76, y, M_Jsp_Label (i));
 		if (defined == 0)
-			M_Print (220, 92 + 8*i, "--");
+			M_Print (220, y, "--");
 		/* "Raven 1.12a (Classic)" is 21 characters, past the 12 the
 		 * value column leaves, so the preset reads right after its
 		 * label and ends at x=300. */
 		else if (i == JSP_PRESET)
-			M_PrintWhite (132, 92 + 8*i, jsp_preset_names[M_Jsp_PresetOf (mix)]);
+			M_PrintWhite (132, y, jsp_preset_names[M_Jsp_PresetOf (mix)]);
 		else
-			M_DrawCheckbox (220, 92 + 8*i, (mix >> (i - 1)) & 1);
+			M_DrawCheckbox (220, y, (mix >> (i - 1)) & 1);
+	}
+
+	/* Scroll arrows left of the cursor column and a proportional bar right
+	 * of the preset's name, as in the Keys menu. */
+	if (items > shown)
+	{
+		int	track_h = shown * 8;
+		int	thumb_h = (shown * track_h) / items;
+		int	thumb_y = 92 + (jsp_top * track_h) / items;
+		int	j;
+
+		if (jsp_top > 0)
+			M_DrawCharacter (52, 92, 128);
+		if (jsp_top + shown < items)
+			M_DrawCharacter (52, 92 + 8*(shown - 1), 129);
+		if (thumb_h < 8)
+			thumb_h = 8;
+		for (j = 0; j < track_h; j += 8)
+		{
+			if (92 + j >= thumb_y && 92 + j < thumb_y + thumb_h)
+				M_DrawCharacter (308, 92 + j, 11);	/* solid block */
+			else
+				M_DrawCharacter (308, 92 + j, '-');	/* track dash */
+		}
 	}
 
 	/* Status, not a row, in the line the Game menu gives its
@@ -5970,16 +6108,11 @@ static void M_Jsp_Draw (void)
 			? M_JSP_REMOTE_STATUS : M_JSP_NOGAME_STATUS;
 	else if (have == 0)
 		status = M_JSP_NONE_STATUS;
-	M_DrawRowNote (92 + 8*JSP_ITEMS, status);
+	M_DrawRowNote (92 + 8*shown, status);
 
-	{
-		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, JSP_ITEMS);
-		if (h >= 0 && !M_Jsp_IsSkip(h))
-			jsp_cursor = h;
-	}
 	if (!M_Jsp_IsSkip(jsp_cursor))
 	{
-		M_DrawCharacter (64, 92 + jsp_cursor*8, 12+((int)(realtime*4)&1));
+		M_DrawCharacter (64, 92 + (jsp_cursor - jsp_top)*8, 12+((int)(realtime*4)&1));
 		if (M_Jsp_RowDefined (jsp_cursor) == 0)
 			note = M_JSP_ABSENT_NOTE;
 		else if (jsp_cursor == JSP_PRESET)
@@ -5988,18 +6121,20 @@ static void M_Jsp_Draw (void)
 			note2 = M_JSP_PRESET_NOTE2;
 		}
 		else
-			note = jsp_rows[jsp_cursor - 1].note;
+			note = M_Jsp_Note (jsp_cursor);
 	}
 
 	/* The Preset row's note takes two lines, so the search prompt sits
 	 * one lower than in the other submenus. */
-	M_DrawRowNote (92 + 8*(JSP_ITEMS + 1), note);
-	M_DrawRowNote (92 + 8*(JSP_ITEMS + 2), note2);
-	M_Filter_Draw (76, 92 + 8*(JSP_ITEMS + 3));
+	M_DrawRowNote (92 + 8*(shown + 1), note);
+	M_DrawRowNote (92 + 8*(shown + 2), note2);
+	M_Filter_Draw (76, 92 + 8*(shown + 3));
 }
 
 static void M_Jsp_Key (int k)
 {
+	int	items = JSP_ITEMS;
+
 	if (k != K_ESCAPE && k != K_ENTER &&
 	    k != K_UPARROW && k != K_DOWNARROW &&
 	    k != K_LEFTARROW && k != K_RIGHTARROW)
@@ -6009,7 +6144,7 @@ static void M_Jsp_Key (int k)
 			int i;
 			if (M_Jsp_IsSkip (jsp_cursor))
 			{
-				for (i = 0; i < JSP_ITEMS; i++)
+				for (i = 0; i < items; i++)
 				{
 					if (!M_Jsp_IsSkip (i))
 					{
@@ -6018,6 +6153,7 @@ static void M_Jsp_Key (int k)
 					}
 				}
 			}
+			M_Jsp_EnsureVisible ();
 			return;
 		}
 	}
@@ -6039,21 +6175,21 @@ static void M_Jsp_Key (int k)
 	case K_UPARROW:
 		S_LocalSound ("raven/menu1.wav");
 		{
-			int guard = JSP_ITEMS;
+			int guard = items;
 			do {
 				jsp_cursor--;
 				if (jsp_cursor < 0)
-					jsp_cursor = JSP_ITEMS-1;
+					jsp_cursor = items-1;
 			} while (M_Jsp_IsSkip (jsp_cursor) && --guard > 0);
 		}
 		break;
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
 		{
-			int guard = JSP_ITEMS;
+			int guard = items;
 			do {
 				jsp_cursor++;
-				if (jsp_cursor >= JSP_ITEMS)
+				if (jsp_cursor >= items)
 					jsp_cursor = 0;
 			} while (M_Jsp_IsSkip (jsp_cursor) && --guard > 0);
 		}
@@ -6065,6 +6201,7 @@ static void M_Jsp_Key (int k)
 		M_Jsp_Toggle (1);
 		break;
 	}
+	M_Jsp_EnsureVisible ();
 }
 
 
