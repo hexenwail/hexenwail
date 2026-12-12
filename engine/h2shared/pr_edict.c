@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "q_ctype.h"
 
 #if defined(H2W) && !defined(SERVERONLY)
 #error SERVERONLY not defined for HW server
@@ -1631,6 +1632,191 @@ int PR_GamecodeDefines (const char *fn_name)
 	if (!sv.active || !progs)
 		return -1;
 	return ED_FindFunction (fn_name) != NULL;
+}
+
+/*
+============
+jsp_* switches the loaded game code defines (GitHub #754)
+
+The eight in pr_jsp_switches are the ones upstream ships.  A mod built on
+jsHexen2-progs can add its own the same way upstream does, with a marker
+function named after the switch, and jsHexen2's own engine lists whatever it
+finds, up to 32.  PR_LoadProgs calls PR_ScanJspSwitches, which registers each
+marker that is not a cvar yet as an archived cvar defaulting to 0: Raven's
+behaviour, by the same rule as the eight.
+
+Storage is a fixed pool that is never freed, because the cvar list keeps the
+cvar_t and its name for the rest of the process while the progs strings the
+name came from go with the hunk at the next map.  PR_JSP_MAX counts the eight
+too, so the menu never lists more switches than jsHexen2 does and its switch
+mask fits in an unsigned.
+
+A name that is already a cvar, a command or an alias is left alone: one of
+the eight, one this pool registered for an earlier progs, or something else's,
+which a mod's function name must not take over.  (An alias runs before a cvar
+of its name would, so a saved value could never be restored.)  Only pool
+switches get menu rows.
+
+config.cfg runs before any progs loads, so its "jsp_x" line alone would be an
+unknown command and the setting would be lost at the next start.  The config
+therefore carries "register_jsp_switch jsp_x" just ahead of the switch's value
+(PR_WriteJspSwitches), which registers it again before the value is set.
+
+The pool must not fill up for good: register_jsp_switch is an ordinary console
+command, which a server can stuff into a client.  So a switch is written back
+only while it means something, set to non-zero or defined by a progs loaded
+this session; any other is gone at the next start.
+============
+*/
+#define	PR_JSP_BUILTIN	((int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])))
+#define	PR_JSP_POOL	(PR_JSP_MAX - PR_JSP_BUILTIN)
+#define	PR_JSP_NAMELEN	32	/* with the NUL */
+#define	PR_JSP_REGISTER_CMD	"register_jsp_switch"
+
+enum { PR_JSP_ADDED, PR_JSP_EXISTS, PR_JSP_FULL, PR_JSP_BADNAME };
+
+static cvar_t	pr_jsp_pool[PR_JSP_POOL];
+static char	pr_jsp_pool_names[PR_JSP_POOL][PR_JSP_NAMELEN];
+static qboolean	pr_jsp_pool_seen[PR_JSP_POOL];	/* defined by a progs loaded this session */
+static int	pr_jsp_pool_count;
+static qboolean	pr_jsp_capped;
+
+static int PR_JspPoolIndex (const char *name)
+{
+	int	i;
+
+	for (i = 0; i < pr_jsp_pool_count; i++)
+	{
+		if (!strcmp (pr_jsp_pool_names[i], name))
+			return i;
+	}
+	return -1;
+}
+
+static int PR_AddJspSwitch (const char *name)
+{
+	size_t	i, len = strlen (name);
+	cvar_t	*var;
+
+	if (strncmp (name, "jsp_", 4) != 0 || len <= 4 || len >= PR_JSP_NAMELEN)
+		return PR_JSP_BADNAME;
+	/* written back to config.cfg unquoted, so nothing the tokenizer splits */
+	for (i = 4; i < len; i++)
+	{
+		if (!q_isalnum (name[i]) && name[i] != '_')
+			return PR_JSP_BADNAME;
+	}
+	if (Cvar_FindVar (name) || Cmd_Exists (name) || Cmd_AliasExists (name))
+		return PR_JSP_EXISTS;
+	if (pr_jsp_pool_count >= PR_JSP_POOL)
+		return PR_JSP_FULL;
+
+	q_strlcpy (pr_jsp_pool_names[pr_jsp_pool_count], name, PR_JSP_NAMELEN);
+	var = &pr_jsp_pool[pr_jsp_pool_count];
+	var->name = pr_jsp_pool_names[pr_jsp_pool_count];
+	var->string = "0";
+	var->flags = CVAR_ARCHIVE;
+	Cvar_RegisterVariable (var);
+	pr_jsp_pool_count++;
+	return PR_JSP_ADDED;
+}
+
+static void PR_ScanJspSwitches (void)
+{
+	int		i, n, full = 0;
+	const char	*name;
+
+	for (i = 0; i < progs->numfunctions; i++)
+	{
+		name = PR_GetString (pr_functions[i].s_name);
+		if (strncmp (name, "jsp_", 4) != 0)
+			continue;
+		switch (PR_AddJspSwitch (name))
+		{
+		case PR_JSP_ADDED:
+		case PR_JSP_EXISTS:
+			if ((n = PR_JspPoolIndex (name)) >= 0)
+				pr_jsp_pool_seen[n] = true;
+			break;
+		case PR_JSP_FULL:
+			full++;
+			break;
+		case PR_JSP_BADNAME:
+			Con_DPrintf ("%s: %s is not a usable switch name\n", __thisfunc__, name);
+			break;
+		}
+	}
+	/* Once a session: every map loads the progs again. */
+	if (full && !pr_jsp_capped)
+	{
+		pr_jsp_capped = true;
+		Con_Printf ("Game code defines %d jsp_* switch%s past the %d the engine lists; not registered\n",
+			    full, (full == 1) ? "" : "es", PR_JSP_MAX);
+	}
+}
+
+static void PR_RegisterJspSwitch_f (void)
+{
+	if (Cmd_Argc () != 2)
+	{
+		Con_Printf ("usage: %s <jsp_name>\n", PR_JSP_REGISTER_CMD);
+		return;
+	}
+	switch (PR_AddJspSwitch (Cmd_Argv (1)))
+	{
+	case PR_JSP_BADNAME:
+		Con_Printf ("%s: %s is not a jsp_* switch name\n", PR_JSP_REGISTER_CMD, Cmd_Argv (1));
+		break;
+	case PR_JSP_FULL:
+		Con_Printf ("%s: %s not registered, the engine lists at most %d switches\n",
+			    PR_JSP_REGISTER_CMD, Cmd_Argv (1), PR_JSP_MAX);
+		break;
+	default:	/* config.cfg runs this every start: quiet when already there */
+		break;
+	}
+}
+
+/* Writes each pool switch worth keeping as its register line and its value,
+ * and takes CVAR_ARCHIVE off the whole pool until PR_WriteJspSwitchesDone, so
+ * that Cvar_WriteVariables, called in between, neither writes the value a
+ * second time nor writes a dropped switch's value with nothing to register it.
+ * The flag stays on the rest of the time because it is what marks the config
+ * dirty on a change and what resetcfg resets. */
+void PR_WriteJspSwitches (FILE *f)
+{
+	int	i;
+	cvar_t	*var;
+
+	for (i = 0; i < pr_jsp_pool_count; i++)
+	{
+		var = &pr_jsp_pool[i];
+		if (var->value != 0 || pr_jsp_pool_seen[i])
+		{
+			fprintf (f, "%s %s\n", PR_JSP_REGISTER_CMD, var->name);
+			fprintf (f, "%s \"%s\"\n", var->name, var->string);
+		}
+		var->flags &= ~CVAR_ARCHIVE;
+	}
+}
+
+void PR_WriteJspSwitchesDone (void)
+{
+	int	i;
+
+	for (i = 0; i < pr_jsp_pool_count; i++)
+		pr_jsp_pool[i].flags |= CVAR_ARCHIVE;
+}
+
+int PR_JspSwitchCount (void)
+{
+	return pr_jsp_pool_count;
+}
+
+const char *PR_JspSwitchName (int i)
+{
+	if (i < 0 || i >= pr_jsp_pool_count)
+		return NULL;
+	return pr_jsp_pool_names[i];
 }
 #endif
 
@@ -4115,6 +4301,9 @@ void PR_LoadProgs (void)
 	if (sv_globals.cl_playerclass)
 		*sv_globals.cl_playerclass = cl_playerclass.value;
 #endif
+#if !defined(H2W)
+	PR_ScanJspSwitches ();
+#endif
 #if defined(H2W)
 	// Zoid, find the spectator functions
 	SpectatorConnect = SpectatorThink = SpectatorDisconnect = 0;
@@ -4164,6 +4353,7 @@ void PR_Init (void)
 	Cvar_RegisterVariable (&saved4);
 	for (i = 0; i < (int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])); i++)
 		Cvar_RegisterVariable (&pr_jsp_switches[i]);
+	Cmd_AddCommand (PR_JSP_REGISTER_CMD, PR_RegisterJspSwitch_f);
 #endif
 }
 
