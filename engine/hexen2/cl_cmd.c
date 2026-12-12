@@ -106,3 +106,81 @@ void CL_Cmd_Init (void)
 	Cmd_AddCommand ("cmd", Cmd_ForwardToServer_f);
 }
 
+/*
+===================
+centerprint and logprint
+
+Commands jsHexen2's progs send with stuffcmd: "centerprint <text>" for the
+bag list (jsp_baglist) and the level-up message (jsp_levelup), and
+"logprint <text>" for the level-up's console copy (GitHub #731).  The progs
+build one line out of many stuffcmd pieces, so the text is the raw rest of
+the line, not its tokens: tokenising would collapse the runs of spaces that
+line the bag list up, and drop everything past MAX_ARGS.  It keeps Raven's
+centerprint encoding, '@' for a line break and \1..\4 for the lettering.
+A line that is one quoted token is shown unquoted, so a typed or bound line
+can quote; the progs never quote.
+
+A server reaches no more through these than through svc_centerprint and
+svc_print: the text is never a format string, and a Hexen II server's
+clc_stringcmd list does not include them.
+===================
+*/
+#define CL_PRINTCMD_MAX		1024	/* scr_centerstring's size; Cbuf_Execute's line is no longer */
+
+static qboolean CL_PrintCmdText (char *buf, size_t size)
+{
+	const char	*args;
+
+	if (Cmd_Argc () < 2)
+	{
+		Con_Printf ("usage: %s <text>\n", Cmd_Argv (0));
+		return false;
+	}
+	args = Cmd_Args ();
+	if (Cmd_Argc () == 2 && args[0] == '"')
+		args = Cmd_Argv (1);
+	q_strlcpy (buf, args, size);
+	return true;
+}
+
+/* Shown as an svc_centerprint is, but not echoed to the console: the bag
+ * list is resent every second, and the level-up sends its own logprint. */
+static void CL_CenterPrint_f (void)
+{
+	char	buf[CL_PRINTCMD_MAX];
+
+	if (CL_PrintCmdText (buf, sizeof(buf)))
+		SCR_CenterPrintNoLog (buf);
+}
+
+/* To the console without the notify lines.  The lettering codes are drawn
+ * by M_Print alone, so they are dropped here as SCR_CenterPrintToConsole
+ * drops them; '@' is left as it is, nothing sends it as a break here. */
+static void CL_LogPrint_f (void)
+{
+	char	buf[CL_PRINTCMD_MAX];
+	char	*s, *d;
+
+	if (!CL_PrintCmdText (buf, sizeof(buf)))
+		return;
+	for (s = d = buf; *s; s++)
+	{
+		if (s[0] == '\\' && s[1] >= '1' && s[1] <= '4')
+		{
+			s++;
+			continue;
+		}
+		*d++ = *s;
+	}
+	*d = '\0';
+	if (buf[0])
+		CON_Printf (_PRINT_NONOTIFY, "%s\n", buf);
+}
+
+/* From CL_Init: a client command, never on a dedicated server. */
+void CL_InitPrintCommands (void)
+{
+	Cmd_AddCommand ("centerprint", CL_CenterPrint_f);
+	Cmd_AddCommand ("logprint", CL_LogPrint_f);
+}
+

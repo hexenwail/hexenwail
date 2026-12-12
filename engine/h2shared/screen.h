@@ -29,6 +29,7 @@ void SCR_UpdateScreen (void);
 void SCR_UpdateWholeScreen (void);
 
 void SCR_CenterPrint (const char *str);
+void SCR_CenterPrintNoLog (const char *str);	/* shown, never echoed to the console */
 //void SCR_BringDownConsole (void);
 
 void SCR_BeginLoadingPlaque (void);
