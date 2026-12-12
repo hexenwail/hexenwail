@@ -949,6 +949,23 @@ void PR_ParseError (const char *error, ...)
 }
 
 /*
+==============
+PR_ParseWarning
+==============
+*/
+void PR_ParseWarning (const char *error, ...)
+{
+	va_list		argptr;
+	char	string[1024];
+
+	va_start (argptr, error);
+	q_vsnprintf (string, sizeof(string), error, argptr);
+	va_end (argptr);
+
+	printf ("%s(%d) : warning : %s\n", strings+s_file, pr_source_line, string);
+}
+
+/*
 ============
 main
 ============

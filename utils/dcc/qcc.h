@@ -389,6 +389,7 @@ void	PR_Expect (const char *string);
 
 FUNC_NORETURN
 void	PR_ParseError (const char *error, ...) FUNC_PRINTF(1,2);
+void	PR_ParseWarning (const char *error, ...) FUNC_PRINTF(1,2);
 #ifdef __WATCOMC__
 #pragma aux PR_ParseError aborts;
 #endif

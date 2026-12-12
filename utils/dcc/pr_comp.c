@@ -39,6 +39,8 @@ int		locals_end;		// for tracking local variables vs temps
 jmp_buf		pr_parse_abort;		// longjump with this on parse error
 
 static void	PR_ParseDefs (void);
+static void	PR_WarnGlobalNamed (const def_t *def, const char *what);
+static void	PR_ParseAlias (type_t *type, const char *name);
 static void	PR_RecordTemp (int ofs, int size);
 static void	PR_ShareTemps (int first, int start);
 
@@ -1890,6 +1892,8 @@ static function_t *PR_ParseImmediateStatements (type_t *type)
 	{
 		parmSizes[numParms++] = type_size[type->parm_types[i]->type];
 		defs[i] = PR_GetDef (type->parm_types[i], pr_parm_names[i], pr_scope, true);
+		if (defs[i]->scope == NULL)
+			PR_WarnGlobalNamed (defs[i], "parameter");
 		f->parm_ofs[i] = defs[i]->ofs;
 		if (i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
 			COM_Error ("bad parm order");
@@ -2047,6 +2051,8 @@ static void PR_InitArray (def_t *scope,int size)
 		PR_Lex();
 		if (pr_immediate_type->type != scope->type->type)
 			PR_ParseError ("Type mismatch on redeclaration of %s", scope->name);
+		if (pr_immediate_type == &type_string)
+			pr_immediate.string = CopyString (pr_immediate_string);
 		memcpy (pr_globals + scope->ofs + (i*type_size[pr_immediate_type->type]), &pr_immediate, 4*type_size[pr_immediate_type->type]);
 		/*
 		if (pr_immediate_type->type == ev_float)
@@ -2152,6 +2158,87 @@ static def_t *PR_AllocateArray (type_t *type, const char *name, def_t *scope, qb
 
 /*
 ================
+PR_WarnGlobalNamed
+
+A parameter or local named like a global of the same type is that global
+(Raven's rule, which hw and siege's poly_HitEffect rely on), so its
+function reads and writes the global.  A parameter is worse: the engine
+copies the argument to the function's own parameter slots, so the body
+never sees it.
+================
+*/
+static void PR_WarnGlobalNamed (const def_t *def, const char *what)
+{
+	PR_ParseWarning ("%s '%s' of %s is the global %s, not a %s of its own",
+			what, def->name, pr_scope->name, def->name, what);
+}
+
+static def_t *PR_NewAliasDef (type_t *type, const char *name, gofs_t ofs)
+{
+	def_t	*def;
+
+	def = (def_t *) SafeMalloc (sizeof(def_t));
+	pr.def_tail->next = def;
+	pr.def_tail = def;
+	def->search_next = pr.search;
+	pr.search = def;
+	def->name = SafeStrdup (name);
+	def->type = type;
+	def->scope = pr_scope;
+	def->ofs = ofs;
+	return def;
+}
+
+/*
+================
+PR_ParseAlias
+
+"type name alias other;" names other's storage, and a vector's or a
+.vector's components name other's components.  It allocates nothing.
+Making the alias with PR_GetDef and taking one global back left a .float
+alias an entity field of its own, and a vector alias three component
+globals of its own.
+================
+*/
+static void PR_ParseAlias (type_t *type, const char *name)
+{
+	static const char	comp[3] = { 'x', 'y', 'z' };
+	char	alias[MAX_NAME], element[MAX_NAME + 2];
+	const char	*name2;
+	type_t	*elemType;
+	def_t	*def2, *elem, *old;
+	int		i;
+
+	strcpy (alias, name);	// PR_ParseName reuses its buffer
+	old = PR_GetDef (NULL, alias, pr_scope, false);
+	if (old && old->scope == pr_scope)
+		PR_ParseError ("%s redeclared", alias);
+
+	name2 = PR_ParseName ();
+	def2 = PR_GetDef (type, name2, pr_scope, false);
+	if (!def2)
+		PR_ParseError ("can not alias %s to %s: %s is undeclared", alias, name2, name2);
+	PR_NewAliasDef (type, alias, def2->ofs);
+
+	if (type->type == ev_vector)
+		elemType = &type_float;
+	else if (type->type == ev_field && type->aux_type->type == ev_vector)
+		elemType = &type_floatfield;
+	else
+		return;
+	for (i = 0; i < 3; i++)
+	{
+		sprintf (element, "%s_%c", def2->name, comp[i]);
+		elem = PR_GetDef (elemType, element, pr_scope, false);
+		if (!elem)
+			PR_ParseError ("can not alias %s to %s: %s is undeclared", alias, def2->name, element);
+		sprintf (element, "%s_%c", alias, comp[i]);
+		PR_NewAliasDef (elemType, element, elem->ofs);
+	}
+}
+
+/*
+================
 PR_ParseDefs
 
 Called at the outer layer and when a local statement is hit
@@ -2159,10 +2246,9 @@ Called at the outer layer and when a local statement is hit
 */
 static void PR_ParseDefs (void)
 {
-	char		a1[500];
-	const char	*name, *name2;
+	const char	*name;
 	type_t		*type;
-	def_t		*def,*def2;
+	def_t		*def;
 	function_t	*f;
 	dfunction_t	*df;
 	int			i;
@@ -2178,20 +2264,7 @@ static void PR_ParseDefs (void)
 		name = PR_ParseName ();
 		if (PR_Check ("alias"))
 		{
-			def = PR_GetDef (type, name, pr_scope, true);
-			numpr_globals--;
-			a1[0] = 0;
-			if (name)
-				strcpy(a1,name);
-			name2 = PR_ParseName ();
-			def2 = PR_GetDef (type, name2, pr_scope, false);
-			if (!def2)
-				PR_ParseError ("can not alias %s to %s\n%s is undeclared\n", name, name2, name2);
-		//	printf("%s %d %s %d\n", a1, def->ofs, name2, def2->ofs);
-		//	getche();
-			def->ofs = def2->ofs;
-		//	printf("%s %s %d %s\n", a1, def2 ? def2->name : "nope", type->type, def ? def->name : "nope");
-		//	getche();
+			PR_ParseAlias (type, name);
 			break;
 		}
 
@@ -2214,7 +2287,11 @@ static void PR_ParseDefs (void)
 				break;
 		}
 		else
+		{
 			def = PR_GetDef (type, name, pr_scope, true);
+			if (pr_scope && def->scope == NULL)
+				PR_WarnGlobalNamed (def, "local");
+		}
 
 		// check for an initialization
 		if (PR_Check ("="))
@@ -2256,6 +2333,11 @@ static void PR_ParseDefs (void)
 		//	if (pr_immediate_type->type == ev_float)
 		//		printf("init %s to %f
 
+			// The lexer leaves a string's text in pr_immediate_string;
+			// pr_immediate.string, which shares its bits with _float,
+			// still held the last number parsed.
+			if (type->type == ev_string)
+				pr_immediate.string = CopyString (pr_immediate_string);
 			PR_Lex ();
 			memcpy (pr_globals + def->ofs, &pr_immediate, 4*type_size[pr_immediate_type->type]);
 		//	printf("writing %s to %d type %d %d\n", def->name, def->ofs, pr_immediate_type->type, def->type->type);

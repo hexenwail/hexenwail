@@ -22,6 +22,18 @@ Language additions (dhcc has them too):
 - "\\" in a string is one backslash, so message text can carry the
   "\1" to "\4" lettering escapes as "\\1".  \n and \" are the only other
   escapes.
+- A builtin may be declared "entity(float n) f = #1;", as other QuakeC
+  compilers and dhcc take it, as well as with hcc's ": 1".
+
+Names (dhcc does the same):
+
+- A parameter or local named like a global of the same type is that
+  global, as in Raven's compiler: its function reads and writes the
+  global, and a parameter never sees its argument.  hcc keeps the rule,
+  because hw and siege's poly_HitEffect(vector v_forward) relies on it,
+  and warns: "parameter 'v_forward' of poly_HitEffect is the global
+  v_forward, not a parameter of its own" (GitHub #742).  Rename it to get
+  a variable of its own.  A field-typed one is the exception above.
 
 Temporaries (dhcc does the same):
 
