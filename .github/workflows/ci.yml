@@ -638,6 +638,15 @@ jobs:
           utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_jsh2colour_layout.py "$utils/bin"
 
+      # mapsearch places a brush entity at the centre of its brushes'
+      # corners, not at the first plane point, which can lie thousands of
+      # units away.  Generated .map files, no game data.
+      - name: mapsearch places brush entities on their brushes
+        run: |
+          set -euo pipefail
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          python3 tools/test_mapsearch_place.py "$utils/bin/mapsearch"
+
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
   # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every
   # config must log zero validation errors and warnings, report no unhandled
