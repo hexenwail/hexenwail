@@ -32,13 +32,18 @@ What one normalized statement keeps:
     L<k>.<i>  the function's other locals, numbered in order of first use
     T<k>.<i>  unnamed globals some statement writes (temporaries), likewise
     G:name    named globals that are variables: saved globals, the engine's
-              system globals, or anything a statement writes
+              system globals, or anything a statement writes; a vector -on
+              names LCL+ is named by its saved component (G:LCL+@VEC_ORIGIN_x)
     A:name    the base of an indexed array read (FETCH_GBL_*)
     a value   for a constant, read with the type the opcode gives the
               operand: float, vector, string text, field name, function name
               (a "float" that is a denormal is a string or function index,
-              since hcc copies any one-word argument with STORE_F; the
-              empty string reads the same at any offset, as in the engine)
+              since hcc copies any one-word argument with STORE_F; a typed
+              string operand reads "" the same at any offset, as the engine
+              does, but an untyped word reads as 0 only when it is 0, so a
+              denormal equal to an empty string's index is not 0.0;
+              diff --loose-empty-strings relaxes that for comparing with
+              Raven's binaries, whose "" is not at offset 0)
   - the first time a function names a storage operand other than a
     parameter (L, T, G, X), the initial value of its words, written
     "=value": hcc compiles a
@@ -188,8 +193,13 @@ def fmt_float(word):
 
 
 class Image:
-    def __init__(self, path, merge=False):
+    def __init__(self, path, merge=False, loose_empty_strings=False):
         self.merge = merge      # locals and temporaries as one class (diff)
+        # Read an empty string at any offset as 0 (diff --loose-empty-strings).
+        # Only for comparing with a build whose "" sits elsewhere, such as
+        # Raven's: otherwise a denormal float that happens to equal the
+        # offset of an empty string would read the same as 0.
+        self.loose_empty = loose_empty_strings
         self._array_names = None
         self.p = p = qcdis.Progs(path)
         self.path = path
@@ -200,8 +210,10 @@ class Image:
             raise qcdis.ProgsError('%s: opcodes this tool has no operand '
                                    'types for: %s' % (path, ' '.join(bad)))
         self.gflags = {}
-        for t, ofs, _s in p.globaldefs:
+        self.allnames = {}
+        for t, ofs, s in p.globaldefs:
             self.gflags.setdefault(ofs, t)
+            self.allnames.setdefault(ofs, []).append(p.string(s))
         self.end_sys = next((ofs for _t, ofs, s in p.globaldefs
                              if p.string(s) == 'end_sys_globals'), RESERVED_OFS)
         # Every global word a statement writes.
@@ -222,6 +234,17 @@ class Image:
         for i, fn in enumerate(p.functions):
             if fn[0] > 0 and self.span[i] > 0:
                 self.ranges.append((fn[1], fn[1] + self.span[i], i))
+
+    def unique_name(self, ofs, n):
+        """-on names an initialised vector LCL+ but keeps its saved
+        components' names (VEC_ORIGIN_x), so name it by those: two such
+        vectors must not read alike."""
+        if n != LOCAL_NAME:
+            return n
+        for other in self.allnames.get(ofs, ()):
+            if other and other != LOCAL_NAME and not qcdis.is_immediate(other):
+                return '%s@%s' % (n, other)
+        return n
 
     def name(self, ofs):
         n = self.p.gname.get(ofs)
@@ -275,7 +298,9 @@ class Image:
             return '0'
         if 0 < w < 0x800000:
             if w < p.n_str and p.buf[p.ofs_str + w - 1] == 0:
-                return repr(p.string(w)) if p.string(w) else '0'
+                if not p.string(w) and self.loose_empty:
+                    return '0'
+                return repr(p.string(w))
             return self.fname(w) + '()'
         return fmt_float(w)
 
@@ -375,7 +400,7 @@ class Image:
                         return 'X:%s+%d' % (self.fname(owner), ofs - lo)
             if self.is_variable(ofs, width):
                 if n is not None:
-                    return 'G:' + n
+                    return 'G:' + self.unique_name(ofs, n)
                 return block('S' if self.merge else 'T', ofs, width)
             return self.value(ofs, t)
 
@@ -534,6 +559,9 @@ def main(argv=None):
     d.add_argument('functions', nargs='*')
     d.add_argument('--brief', action='store_true',
                    help='list what differs, without the bodies')
+    d.add_argument('--loose-empty-strings', action='store_true',
+                   help='read an empty string at any offset as 0, for '
+                   'comparing with a build whose "" is elsewhere (Raven\'s)')
     d.add_argument('--merge-storage', action='store_true',
                    help='number locals and temporaries as one class, to see '
                    'through hcc moving a temporary into the locals (#739)')
@@ -578,7 +606,8 @@ def main(argv=None):
             return 0
 
         if a.cmd == 'diff':
-            old, new = Image(a.old, a.merge_storage), Image(a.new, a.merge_storage)
+            old = Image(a.old, a.merge_storage, a.loose_empty_strings)
+            new = Image(a.new, a.merge_storage, a.loose_empty_strings)
             ro, bo = old.records()
             rn, bn = new.records()
             diffs = compare(ro, rn)

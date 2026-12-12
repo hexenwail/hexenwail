@@ -15,7 +15,10 @@ gate's verdict on each edit:
         turned a global into a local, a vector literal changed to one that
         -oi stores in VEC_ORIGIN's global (head.hc, medusa.hc), a changed
         local initializer (world.hc), the y or z of a returned vector
-        constant (check_axis_move in MG_AI.hc), and a new entity field;
+        constant (check_axis_move in MG_AI.hc), a denormal literal whose
+        bits equal an empty string's index (barrel.hc, assgren.hc,
+        archer.hc's ai_run argument, allplay.hc's vector), and a new
+        entity field;
         each failure must name what changed
   pair  two builds whose starteffect origin argument differs only in y
         and z must differ from each other (starteffect is a varargs
@@ -23,7 +26,8 @@ gate's verdict on each edit:
 
 With HCODE_ARCHIVE set to a checkout of sezero's uhexen2-hcode_archive, it
 also compiles Raven's hw-0.15 and siege-0.15 sources and checks that
-hw_freeze finds no difference from Raven's shipped hwprogs.dat: the
+hw_freeze (with --loose-empty-strings, since Raven's "" is not at offset
+0) finds no difference from Raven's shipped hwprogs.dat: the
 normalization sees through a recompile, and this hcc compiles as Raven's
 did.
 
@@ -35,6 +39,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -145,6 +150,37 @@ def starteffect_origin(yz):
     return fn
 
 
+def edit_line(path, lineno, old, new):
+    lines = path.read_text(encoding="latin-1").split("\n")
+    if old not in lines[lineno - 1]:
+        raise SystemExit("FAIL: %s:%d: no %r to edit" % (path, lineno, old))
+    lines[lineno - 1] = lines[lineno - 1].replace(old, new, 1)
+    path.write_text("\n".join(lines), encoding="latin-1")
+
+
+def empty_string_denormal(hcc, tree):
+    """A decimal literal hcc compiles to the float whose bits are the
+    offset of an empty string in this tree's image (not offset 0).  hcc
+    reads string indexes and denormals alike, so this must not read as 0."""
+    import decimal
+    dat = compile_tree(hcc, tree)
+    raw = dat.read_bytes()
+    ofs_str, n_str = struct.unpack("<2i", raw[40:48])
+    pool = raw[ofs_str:ofs_str + n_str]
+    k = next(i for i in range(1, n_str) if pool[i] == 0 and pool[i - 1] == 0)
+    dat.unlink()
+    x = decimal.Decimal(k) / (decimal.Decimal(2) ** 149)
+    return format(x, "f")
+
+
+def denormal_case(fname, lineno, old, template):
+    def fn(tree, hcc):
+        lit = empty_string_denormal(hcc, tree)
+        edit_line(tree / fname, lineno, old, template % lit)
+    fn.needs_hcc = True
+    return fn
+
+
 def new_field(tree):
     # entity.hc declares the fields; one more changes the field set.
     edit(tree / "entity.hc", ".float init_exp_val;\n",
@@ -169,6 +205,18 @@ CASES = [
      returned_vector("0 0 5"), ["func check_axis_move"]),
     ("a returned vector constant's y and z (check_axis_move)", TREES,
      returned_vector("0 7 5"), ["func check_axis_move"]),
+    ("a denormal equal to an empty string's index (barrel.hc takedamage)",
+     ("hw",), denormal_case("barrel.hc", 136, "DAMAGE_NO", "%s"),
+     ["func "]),
+    ("a denormal equal to an empty string's index (assgren.hc takedamage)",
+     ("siege",), denormal_case("assgren.hc", 108, "DAMAGE_NO", "%s"),
+     ["func "]),
+    ("a denormal argument (archer.hc ai_run)", ("hw",),
+     denormal_case("archer.hc", 642, "ai_run(0)", "ai_run(%s)"),
+     ["func "]),
+    ("a denormal vector word (allplay.hc bubble velocity)", ("hw",),
+     denormal_case("allplay.hc", 165, "'0 0 17'", "'%s 0 17'"),
+     ["func "]),
     ("a new entity field", TREES, new_field, ["field "]),
 ]
 
@@ -183,7 +231,9 @@ def run_cases(hcc, work):
             shutil.copytree(ROOT / "gamecode/hc" / t, tree)
             for p in tree.rglob("*"):
                 p.chmod(0o644 if p.is_file() else 0o755)
-            if fn:
+            if fn and getattr(fn, "needs_hcc", False):
+                fn(tree, hcc)
+            elif fn:
                 fn(tree)
             dat = compile_tree(hcc, tree)
             rc, err = check(dat, ROOT / "gamecode/fieldsets" / ("%s.frozen" % t))
@@ -246,7 +296,8 @@ def raven_control(hcc, work, archive):
         dat = compile_tree(hcc, tree)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = hw_freeze.main(["diff", "--brief",
+            # Raven's "" sits at a nonzero offset, hcc-hw's at 0.
+            rc = hw_freeze.main(["diff", "--brief", "--loose-empty-strings",
                                  str(src / "bin/hwprogs.dat"), str(dat)])
         ok = rc == 0
         print("%s  %-6s Raven's %s-0.15 source compiles to its shipped binary"
