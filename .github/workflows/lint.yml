@@ -467,6 +467,10 @@ jobs:
       - name: joy_always_active
         run: python3 tools/test_joy_always_active.py
 
+      # gyro_mode 0-3 are Ironwail's, 4 is the stick mode and the default (#723).
+      - name: gyro_mode numbering
+        run: python3 tools/test_gyro_mode.py
+
       # Maps browser skill step resumes an autosave (#410).
       - name: Maps browser resume
         run: python3 tools/test_maps_resume.py
