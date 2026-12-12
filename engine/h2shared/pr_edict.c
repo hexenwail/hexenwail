@@ -1651,15 +1651,21 @@ name came from go with the hunk at the next map.  PR_JSP_MAX counts the eight
 too, so the menu never lists more switches than jsHexen2 does and its switch
 mask fits in an unsigned.
 
-A name that is already a cvar or a command is left alone: one of the eight,
-one this pool registered for an earlier progs, or something else's, which a
-mod's function name must not take over.  Only pool switches get menu rows.
+A name that is already a cvar, a command or an alias is left alone: one of
+the eight, one this pool registered for an earlier progs, or something else's,
+which a mod's function name must not take over.  (An alias runs before a cvar
+of its name would, so a saved value could never be restored.)  Only pool
+switches get menu rows.
 
 config.cfg runs before any progs loads, so its "jsp_x" line alone would be an
 unknown command and the setting would be lost at the next start.  The config
-therefore carries "register_jsp_switch jsp_x" ahead of the cvars
-(PR_WriteJspSwitches), which registers the switch again before its value is
-set.  A switch stays registered, and listed, once seen.
+therefore carries "register_jsp_switch jsp_x" just ahead of the switch's value
+(PR_WriteJspSwitches), which registers it again before the value is set.
+
+The pool must not fill up for good: register_jsp_switch is an ordinary console
+command, which a server can stuff into a client.  So a switch is written back
+only while it means something, set to non-zero or defined by a progs loaded
+this session; any other is gone at the next start.
 ============
 */
 #define	PR_JSP_BUILTIN	((int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])))
@@ -1671,8 +1677,21 @@ enum { PR_JSP_ADDED, PR_JSP_EXISTS, PR_JSP_FULL, PR_JSP_BADNAME };
 
 static cvar_t	pr_jsp_pool[PR_JSP_POOL];
 static char	pr_jsp_pool_names[PR_JSP_POOL][PR_JSP_NAMELEN];
+static qboolean	pr_jsp_pool_seen[PR_JSP_POOL];	/* defined by a progs loaded this session */
 static int	pr_jsp_pool_count;
 static qboolean	pr_jsp_capped;
+
+static int PR_JspPoolIndex (const char *name)
+{
+	int	i;
+
+	for (i = 0; i < pr_jsp_pool_count; i++)
+	{
+		if (!strcmp (pr_jsp_pool_names[i], name))
+			return i;
+	}
+	return -1;
+}
 
 static int PR_AddJspSwitch (const char *name)
 {
@@ -1687,7 +1706,7 @@ static int PR_AddJspSwitch (const char *name)
 		if (!q_isalnum (name[i]) && name[i] != '_')
 			return PR_JSP_BADNAME;
 	}
-	if (Cvar_FindVar (name) || Cmd_Exists (name))
+	if (Cvar_FindVar (name) || Cmd_Exists (name) || Cmd_AliasExists (name))
 		return PR_JSP_EXISTS;
 	if (pr_jsp_pool_count >= PR_JSP_POOL)
 		return PR_JSP_FULL;
@@ -1704,7 +1723,7 @@ static int PR_AddJspSwitch (const char *name)
 
 static void PR_ScanJspSwitches (void)
 {
-	int		i, full = 0;
+	int		i, n, full = 0;
 	const char	*name;
 
 	for (i = 0; i < progs->numfunctions; i++)
@@ -1714,6 +1733,11 @@ static void PR_ScanJspSwitches (void)
 			continue;
 		switch (PR_AddJspSwitch (name))
 		{
+		case PR_JSP_ADDED:
+		case PR_JSP_EXISTS:
+			if ((n = PR_JspPoolIndex (name)) >= 0)
+				pr_jsp_pool_seen[n] = true;
+			break;
 		case PR_JSP_FULL:
 			full++;
 			break;
@@ -1752,12 +1776,35 @@ static void PR_RegisterJspSwitch_f (void)
 	}
 }
 
+/* Writes each pool switch worth keeping as its register line and its value,
+ * and takes CVAR_ARCHIVE off the whole pool until PR_WriteJspSwitchesDone, so
+ * that Cvar_WriteVariables, called in between, neither writes the value a
+ * second time nor writes a dropped switch's value with nothing to register it.
+ * The flag stays on the rest of the time because it is what marks the config
+ * dirty on a change and what resetcfg resets. */
 void PR_WriteJspSwitches (FILE *f)
+{
+	int	i;
+	cvar_t	*var;
+
+	for (i = 0; i < pr_jsp_pool_count; i++)
+	{
+		var = &pr_jsp_pool[i];
+		if (var->value != 0 || pr_jsp_pool_seen[i])
+		{
+			fprintf (f, "%s %s\n", PR_JSP_REGISTER_CMD, var->name);
+			fprintf (f, "%s \"%s\"\n", var->name, var->string);
+		}
+		var->flags &= ~CVAR_ARCHIVE;
+	}
+}
+
+void PR_WriteJspSwitchesDone (void)
 {
 	int	i;
 
 	for (i = 0; i < pr_jsp_pool_count; i++)
-		fprintf (f, "%s %s\n", PR_JSP_REGISTER_CMD, pr_jsp_pool_names[i]);
+		pr_jsp_pool[i].flags |= CVAR_ARCHIVE;
 }
 
 int PR_JspSwitchCount (void)
