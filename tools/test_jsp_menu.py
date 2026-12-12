@@ -35,17 +35,22 @@ cvar.c does and record what is drawn, and checks:
   * the cursor wraps over all rows and the search filter hides rows;
   * a progs' own jsp_* markers: each new one is registered once, archived,
     default 0, in progs order; one that is already a cvar (built-in or
-    someone else's) or a command is left alone; malformed names are not
-    registered; loading the progs again registers nothing new;
+    someone else's), a command or an alias is left alone; malformed names
+    are not registered; loading the progs again registers nothing new;
   * their rows: a label made from the name (prefix dropped, underscores as
     spaces, words capitalised, cut to the field), the note "Defined by the
-    loaded game code", toggling their own cvar, "--" once a progs without
-    them is loaded, and the Preset row's Classic and Full setting them too;
+    loaded game code" ("Defined by game code you ran" with no game to ask),
+    toggling their own cvar, "--" once a progs without them is loaded, and
+    the Preset row's Classic and Full setting the live ones but leaving
+    stale ones (from another mod) alone, and reading past them;
   * scrolling: past nine rows the list scrolls with the cursor, rows draw at
     their window position, the arrows and scrollbar show, the footer stays
     put, the pointer maps to the window, and the filter scrolls to its row;
   * register_jsp_switch, which config.cfg uses, registers quietly, says why
-    when it cannot, and PR_WriteJspSwitches writes one line per pool switch;
+    when it cannot, and PR_WriteJspSwitches writes a register line and the
+    value for each pool switch set non-zero or defined this session, nothing
+    for the others, and hides the pool from Cvar_WriteVariables until
+    PR_WriteJspSwitchesDone;
   * the cap: 32 switches in all, the eight included; the rest are not
     registered and the console says so once; Full and Classic still work
     with all 32 bits of the mask in use.
@@ -227,6 +232,7 @@ static qboolean Cmd_Exists (const char *name)
 			return true;
 	return false;
 }
+static qboolean Cmd_AliasExists (const char *name) { return !strcmp (name, "jsp_alias"); }
 static int cmd_argc;
 static const char *cmd_argv[4];
 static int Cmd_Argc (void) { return cmd_argc; }
@@ -246,6 +252,7 @@ typedef struct cvar_s
 	void *callback;
 	struct cvar_s *next;
 	const char *default_string;
+	char buf[16];	/* the stub's own: where Cvar_SetValue points string */
 } cvar_t;
 static cvar_t *cvars[128];
 static int ncvars, refused;
@@ -280,7 +287,13 @@ static cvar_t *must_find (const char *name)
 	return v;
 }
 static float Cvar_VariableValue (const char *name) { return must_find (name)->value; }
-static void Cvar_SetValue (const char *name, float v) { must_find (name)->value = v; }
+static void Cvar_SetValue (const char *name, float v)
+{
+	cvar_t *c = must_find (name);
+	c->value = v;
+	snprintf (c->buf, sizeof (c->buf), "%g", v);
+	c->string = c->buf;
+}
 
 /* the loaded progs: its function names, for the scan */
 typedef struct { int s_name; } dfunction_t;
@@ -608,6 +621,7 @@ int main (void)
 			"jsp_fast_reload",
 			"jsp_owned",			/* someone else's cvar */
 			"jsp_cmd",			/* a command */
+			"jsp_alias",			/* an alias */
 			"jsp_",				/* no name */
 			"jsp_bad-name",			/* would not survive config.cfg */
 			"jsp_abcdefghijklmnopqrstuvwxyz12",	/* 32 characters, no room for the NUL */
@@ -620,7 +634,7 @@ int main (void)
 		const int nmod = (int)(sizeof (mod) / sizeof (mod[0]));
 		int before = ncvars, d, top;
 		cvar_t *v;
-		char buf[512];
+		char buf[1024];
 		FILE *f;
 
 		con_lines = con_dlines = 0;
@@ -640,6 +654,7 @@ int main (void)
 		if (refused) FAIL ("asked to register a name that was taken (%d)", refused);
 		if (Cvar_FindVar ("jsp_owned") != &owned || owned.value != 7) FAIL ("someone else's jsp_owned was taken over");
 		if (Cvar_FindVar ("jsp_cmd")) FAIL ("a command's name was registered as a cvar");
+		if (Cvar_FindVar ("jsp_alias")) FAIL ("an alias's name was registered as a cvar");
 		if (Cvar_FindVar ("jsp_bad-name") || Cvar_FindVar ("jsp_") || Cvar_FindVar ("jsp_abcdefghijklmnopqrstuvwxyz12") || Cvar_FindVar ("JSP_upper"))
 			FAIL ("a malformed name was registered");
 		if (con_lines) FAIL ("the scan printed \"%s\" under the cap", conbuf);
@@ -737,6 +752,15 @@ int main (void)
 		M_Jsp_Key (K_LEFTARROW);	/* Classic -> Custom */
 		if (mix_now () != (JSP_ALL & ~(7u << JSP_BUILTIN))) FAIL ("Custom does not restore the mix with the mod's switches");
 
+		/* no game to ask: a pool row's note does not speak of a loaded progs */
+		game_running = 0;
+		jsp_cursor = SW (JSP_BUILTIN);
+		draw ();
+		if (!streq (NOTE, M_JSP_DYNAMIC_NOGAME_NOTE)) FAIL ("no-game pool note \"%s\"", NOTE ? NOTE : "(none)");
+		game_running = 1;
+		draw ();
+		if (!streq (NOTE, M_JSP_DYNAMIC_NOTE)) FAIL ("pool note with the game back");
+
 		/* a progs without them: their rows read "--" like the eight's */
 		{
 			static const char *other[] = { "main", "jsp_baglist" };
@@ -757,6 +781,24 @@ int main (void)
 		}
 		d = M_Jsp_RowDefined (JSP_PRESET);
 		if (d != 1) FAIL ("Preset not live with jsp_baglist defined");
+		/* and the Preset leaves them alone: the eight on reads Full whatever
+		 * they hold, and Classic and Full do not touch them */
+		jsp_cursor = 0;
+		set_mix (all_of (JSP_BUILTIN));
+		draw ();
+		if (!streq (PRESET, "Full")) FAIL ("the eight on, stale switches off reads \"%s\"", PRESET);
+		set_mix (JSP_ALL);
+		draw ();
+		if (!streq (PRESET, "Full")) FAIL ("everything on reads \"%s\"", PRESET);
+		M_Jsp_Key (K_LEFTARROW);	/* Full -> Classic */
+		if (mix_now () != (7u << JSP_BUILTIN)) FAIL ("Classic touched stale switches (%#x)", mix_now ());
+		draw ();
+		if (!streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("the eight off, stale switches on reads \"%s\"", PRESET);
+		set_mix (0);
+		jsp_custom_known = 0;
+		M_Jsp_Key (K_RIGHTARROW);	/* Classic -> Full */
+		if (mix_now () != all_of (JSP_BUILTIN)) FAIL ("Full set stale switches (%#x)", mix_now ());
+		set_mix (0);
 
 		/* register_jsp_switch: what config.cfg runs at the next start */
 		con_lines = 0;
@@ -771,15 +813,35 @@ int main (void)
 		if (con_lines != 1 || !strstr (conbuf, "foo") || Cvar_FindVar ("foo")) FAIL ("a bad name is not refused aloud");
 		command ("register_jsp_switch", NULL);
 		if (con_lines != 2 || !strstr (conbuf, "usage")) FAIL ("no usage line");
-		f = tmpfile ();
-		if (!f) FAIL ("tmpfile");
-		PR_WriteJspSwitches (f);
-		rewind (f);
-		buf[fread (buf, 1, sizeof (buf) - 1, f)] = 0;
-		fclose (f);
-		if (strcmp (buf, "register_jsp_switch jsp_testswitch\nregister_jsp_switch jsp_fast_reload\n"
-				 "register_jsp_switch jsp_averyverylongname_x\nregister_jsp_switch jsp_fromcfg\n"))
-			FAIL ("config lines:\n%s", buf);
+		/* config.cfg: the mod's three, defined this session, are written at
+		 * 0; jsp_fromcfg, defined by nothing this session, only once set */
+		for (i = 0; i < 2; i++)
+		{
+			static const char *want[2] = {
+				"register_jsp_switch jsp_testswitch\njsp_testswitch \"0\"\n"
+				"register_jsp_switch jsp_fast_reload\njsp_fast_reload \"0\"\n"
+				"register_jsp_switch jsp_averyverylongname_x\njsp_averyverylongname_x \"0\"\n",
+				"register_jsp_switch jsp_testswitch\njsp_testswitch \"0\"\n"
+				"register_jsp_switch jsp_fast_reload\njsp_fast_reload \"0\"\n"
+				"register_jsp_switch jsp_averyverylongname_x\njsp_averyverylongname_x \"0\"\n"
+				"register_jsp_switch jsp_fromcfg\njsp_fromcfg \"1\"\n",
+			};
+			Cvar_SetValue ("jsp_fromcfg", (float)i);
+			f = tmpfile ();
+			if (!f) FAIL ("tmpfile");
+			PR_WriteJspSwitches (f);
+			for (j = 0; j < 4; j++)
+				if (must_find (PR_JspSwitchName (j))->flags & CVAR_ARCHIVE) FAIL ("%s not hidden from Cvar_WriteVariables", PR_JspSwitchName (j));
+			PR_WriteJspSwitchesDone ();
+			for (j = 0; j < 4; j++)
+				if (!(must_find (PR_JspSwitchName (j))->flags & CVAR_ARCHIVE)) FAIL ("%s not archived again", PR_JspSwitchName (j));
+			if (!(pr_jsp_switches[0].flags & CVAR_ARCHIVE)) FAIL ("a built-in switch lost CVAR_ARCHIVE");
+			rewind (f);
+			buf[fread (buf, 1, sizeof (buf) - 1, f)] = 0;
+			fclose (f);
+			if (strcmp (buf, want[i])) FAIL ("config lines with jsp_fromcfg %d:\n%s", i, buf);
+		}
+		Cvar_SetValue ("jsp_fromcfg", 0);
 
 		/* the cap: 32 in all, the eight included */
 		{
@@ -878,7 +940,8 @@ def harness_source(s):
     src += function_body(menu, "M_Game_Key")
     src += block(menu, "static const struct\n{\n\tconst char\t*cvar;", "static qboolean\tjsp_custom_known;")
     for f in ("M_Jsp_Switches", "M_Jsp_All", "M_Jsp_Cvar", "M_Jsp_DynamicLabel", "M_Jsp_Mix",
-              "M_Jsp_PresetOf", "M_Jsp_RememberMix", "M_Jsp_SetMix", "M_Jsp_RowDefined",
+              "M_Jsp_RowDefined", "M_Jsp_PresetMask", "M_Jsp_PresetOf", "M_Jsp_RememberMix",
+              "M_Jsp_SetMix",
               "M_Jsp_Label", "M_Jsp_Note", "M_Jsp_IsSkip", "M_Jsp_EnsureVisible", "M_Menu_Jsp_f",
               "M_Jsp_RotatePreset", "M_Jsp_Toggle", "M_Jsp_Draw", "M_Jsp_Key"):
         src += function_body(menu, f)
@@ -979,9 +1042,11 @@ def source_checks(s):
         if "Cmd_AddCommand (PR_JSP_REGISTER_CMD, PR_RegisterJspSwitch_f);" not in function_body(pr, "PR_Init"):
             errs.append("PR_Init does not add register_jsp_switch")
         w = function_body(s["host"], "Host_WriteConfiguration")
-        a, b = w.find("PR_WriteJspSwitches (f);"), w.find("Cvar_WriteVariables (f);")
-        if a < 0 or b < 0 or a > b:
-            errs.append("Host_WriteConfiguration does not write the pool ahead of the cvars")
+        a, b, c = (w.find("PR_WriteJspSwitches (f);"), w.find("Cvar_WriteVariables (f);"),
+                   w.find("PR_WriteJspSwitchesDone ();"))
+        if a < 0 or b < 0 or c < 0 or not a < b < c:
+            errs.append("Host_WriteConfiguration does not wrap Cvar_WriteVariables in "
+                        "PR_WriteJspSwitches / PR_WriteJspSwitchesDone")
     except ValueError as e:
         errs.append(str(e))
     if '#define\tPR_JSP_REGISTER_CMD\t"register_jsp_switch"' not in pr:
@@ -1040,11 +1105,9 @@ MUTANTS = [
     ("Left rotates forward", "menu", "\tcase K_LEFTARROW:\n\t\tM_Jsp_Toggle (-1);", "\tcase K_LEFTARROW:\n\t\tM_Jsp_Toggle (1);"),
     # #754: the pool
     ("someone else's cvar taken over", "pr",
-     "\tif (Cvar_FindVar (name) || Cmd_Exists (name))\n\t\treturn PR_JSP_EXISTS;",
-     "\tif (Cmd_Exists (name))\n\t\treturn PR_JSP_EXISTS;"),
+     "\tif (Cvar_FindVar (name) || Cmd_Exists (name) ||", "\tif (Cmd_Exists (name) ||"),
     ("a command's name registered", "pr",
-     "\tif (Cvar_FindVar (name) || Cmd_Exists (name))\n\t\treturn PR_JSP_EXISTS;",
-     "\tif (Cvar_FindVar (name))\n\t\treturn PR_JSP_EXISTS;"),
+     "\tif (Cvar_FindVar (name) || Cmd_Exists (name) ||", "\tif (Cvar_FindVar (name) ||"),
     ("any character allowed", "pr",
      "\t\tif (!q_isalnum (name[i]) && name[i] != '_')", "\t\tif (!name[i])"),
     ("names up to the buffer", "pr", "len >= PR_JSP_NAMELEN)", "len > PR_JSP_NAMELEN)"),
@@ -1068,10 +1131,34 @@ MUTANTS = [
      "\tcase PR_JSP_BADNAME:\n\t\tCon_Printf (\"%s: %s is not a jsp_* switch name\\n\", PR_JSP_REGISTER_CMD, Cmd_Argv (1));\n\t\tbreak;\n",
      ""),
     ("the config gets no register lines", "pr",
-     "\t\tfprintf (f, \"%s %s\\n\", PR_JSP_REGISTER_CMD, pr_jsp_pool_names[i]);\n", ""),
-    ("the register lines after the cvars", "host",
-     "\t\tPR_WriteJspSwitches (f);\t/* before the cvars it registers */\n\t\tCvar_WriteVariables (f);\n",
+     "\t\t\tfprintf (f, \"%s %s\\n\", PR_JSP_REGISTER_CMD, var->name);\n", ""),
+    ("the config gets no values", "pr",
+     "\t\t\tfprintf (f, \"%s \\\"%s\\\"\\n\", var->name, var->string);\n", ""),
+    ("the config writes every pool switch", "pr",
+     "\t\tif (var->value != 0 || pr_jsp_pool_seen[i])\n", "\t\tif (1)\n"),
+    ("the config keeps only non-zero switches", "pr",
+     "\t\tif (var->value != 0 || pr_jsp_pool_seen[i])\n", "\t\tif (var->value != 0)\n"),
+    ("switches defined this session not marked", "pr",
+     "\t\t\tif ((n = PR_JspPoolIndex (name)) >= 0)\n\t\t\t\tpr_jsp_pool_seen[n] = true;\n", ""),
+    ("the pool not hidden from Cvar_WriteVariables", "pr",
+     "\t\tvar->flags &= ~CVAR_ARCHIVE;\n", ""),
+    ("the pool not archived again", "pr",
+     "\t\tpr_jsp_pool[i].flags |= CVAR_ARCHIVE;\n", ""),
+    ("an alias's name registered", "pr",
+     " || Cmd_AliasExists (name))\n", ")\n"),
+    ("the Preset counts stale switches", "menu",
+     "\t\tif (M_Jsp_RowDefined (s + 1) == 0)\n\t\t\tmask &= ~(1u << s);\n", ""),
+    ("the presets set stale switches", "menu",
+     "\t\tif ((mask >> s) & 1)\n\t\t\tCvar_SetValue", "\t\tif (1)\n\t\t\tCvar_SetValue"),
+    ("the Preset leaves out live mod switches", "menu",
+     "\t\tif (M_Jsp_RowDefined (s + 1) == 0)\n", "\t\tif (1)\n"),
+    ("the no-game note speaks of a loaded progs", "menu",
+     "\tif (M_Jsp_RowDefined (row) < 0)\n\t\treturn M_JSP_DYNAMIC_NOGAME_NOTE;\n", ""),
+    ("the pool written after the cvars", "host",
+     "\t\tPR_WriteJspSwitches (f);\t/* hides the pool from the next call */\n\t\tCvar_WriteVariables (f);\n",
      "\t\tCvar_WriteVariables (f);\n\t\tPR_WriteJspSwitches (f);\n"),
+    ("the pool never archived again in the engine", "host",
+     "\t\tPR_WriteJspSwitchesDone ();\n", ""),
     # #754: the menu
     ("the menu lists only the eight", "menu",
      "\tint\tn = JSP_BUILTIN + PR_JspSwitchCount ();", "\tint\tn = JSP_BUILTIN;"),
@@ -1081,8 +1168,8 @@ MUTANTS = [
      "\tint\t\ts, n = JSP_SWITCHES;\n\n\tfor (s = 0; s < n; s++)\n\t{\n\t\tif (Cvar_VariableValue",
      "\tint\t\ts, n = JSP_BUILTIN;\n\n\tfor (s = 0; s < n; s++)\n\t{\n\t\tif (Cvar_VariableValue"),
     ("the presets leave out the mod's switches", "menu",
-     "\tint\ts, n = JSP_SWITCHES;\n\n\tfor (s = 0; s < n; s++)\n\t\tCvar_SetValue",
-     "\tint\ts, n = JSP_BUILTIN;\n\n\tfor (s = 0; s < n; s++)\n\t\tCvar_SetValue"),
+     "\tint\t\ts, n = JSP_SWITCHES;\n\n\tfor (s = 0; s < n; s++)\n\t{\n\t\tif ((mask",
+     "\tint\t\ts, n = JSP_BUILTIN;\n\n\tfor (s = 0; s < n; s++)\n\t{\n\t\tif ((mask"),
     ("Full with 32 switches shifts by 32", "menu",
      "\treturn (n >= (int)sizeof(unsigned) * 8) ? ~0u : (1u << n) - 1;", "\treturn (1u << n) - 1;"),
     ("labels not capitalised", "menu",

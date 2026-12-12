@@ -212,9 +212,12 @@ int PR_GamecodeDefines (const char *fn_name);
  * they were registered.  They stay registered for the rest of the process. */
 int PR_JspSwitchCount (void);
 const char *PR_JspSwitchName (int i);
-/* config.cfg lines that register those switches again at the next start,
- * written ahead of the cvars that set them. */
+/* config.cfg lines that register those switches again at the next start and
+ * set them, for the ones set non-zero or defined by a progs loaded this
+ * session.  Call before Cvar_WriteVariables and PR_WriteJspSwitchesDone after
+ * it: in between the pool is hidden from Cvar_WriteVariables. */
 void PR_WriteJspSwitches (FILE *f);
+void PR_WriteJspSwitchesDone (void);
 #endif
 
 /* Returns NULL if every lump `raw' describes lies inside `filelen', else a

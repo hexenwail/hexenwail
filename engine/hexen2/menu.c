@@ -5769,9 +5769,11 @@ static const struct
  * and get a label made from the name and a note that says where they came
  * from; nothing about them fits a fixed table.  A row whose switch the running
  * progs lacks (one from a mod loaded earlier) reads "--" like any other.
- * The Preset row covers them too: Classic and Full set them, and the preset
- * it reads counts them, since they are switches of the same kind. */
+ * The Preset row covers the live ones too (M_Jsp_PresetMask): Classic and
+ * Full set them, and the preset it reads counts them, since they are switches
+ * of the same kind. */
 #define	M_JSP_DYNAMIC_NOTE	"Defined by the loaded game code"
+#define	M_JSP_DYNAMIC_NOGAME_NOTE	"Defined by game code you ran"
 
 /* Row 0 is the Preset; switch s is row s + 1. */
 #define	JSP_BUILTIN	((int)(sizeof(jsp_rows) / sizeof(jsp_rows[0])))
@@ -5884,32 +5886,6 @@ static unsigned M_Jsp_Mix (void)
 	return mix;
 }
 
-static int M_Jsp_PresetOf (unsigned mix)
-{
-	if (mix == 0)
-		return JSP_CLASSIC;
-	if (mix == JSP_ALL)
-		return JSP_FULL;
-	return JSP_CUSTOM;
-}
-
-static void M_Jsp_RememberMix (unsigned mix)
-{
-	if (M_Jsp_PresetOf (mix) == JSP_CUSTOM)
-	{
-		jsp_custom_mix = mix;
-		jsp_custom_known = true;
-	}
-}
-
-static void M_Jsp_SetMix (unsigned mix)
-{
-	int	s, n = JSP_SWITCHES;
-
-	for (s = 0; s < n; s++)
-		Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
-}
-
 /* 1 the row is live in the loaded progs, 0 it is not, -1 no progs to ask.
  * The Preset row is live where any switch is. */
 static int M_Jsp_RowDefined (int row)
@@ -5928,6 +5904,56 @@ static int M_Jsp_RowDefined (int row)
 	return 0;
 }
 
+/* The switches the Preset row reads and sets: the eight always, and of the
+ * others only the ones live now (defined by the running progs, or any with no
+ * game to ask), so a switch left over from another mod neither keeps the
+ * preset from reading Full nor gets set by it. */
+static unsigned M_Jsp_PresetMask (void)
+{
+	unsigned	mask = M_Jsp_All ();
+	int		s, n = JSP_SWITCHES;
+
+	for (s = JSP_BUILTIN; s < n; s++)
+	{
+		if (M_Jsp_RowDefined (s + 1) == 0)
+			mask &= ~(1u << s);
+	}
+	return mask;
+}
+
+static int M_Jsp_PresetOf (unsigned mix)
+{
+	unsigned	mask = M_Jsp_PresetMask ();
+
+	mix &= mask;
+	if (mix == 0)
+		return JSP_CLASSIC;
+	if (mix == mask)
+		return JSP_FULL;
+	return JSP_CUSTOM;
+}
+
+static void M_Jsp_RememberMix (unsigned mix)
+{
+	if (M_Jsp_PresetOf (mix) == JSP_CUSTOM)
+	{
+		jsp_custom_mix = mix;
+		jsp_custom_known = true;
+	}
+}
+
+static void M_Jsp_SetMix (unsigned mix)
+{
+	unsigned	mask = M_Jsp_PresetMask ();
+	int		s, n = JSP_SWITCHES;
+
+	for (s = 0; s < n; s++)
+	{
+		if ((mask >> s) & 1)
+			Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
+	}
+}
+
 static const char *M_Jsp_Label (int row)
 {
 	if (row == JSP_PRESET)
@@ -5941,6 +5967,9 @@ static const char *M_Jsp_Note (int row)
 {
 	if (row - 1 < JSP_BUILTIN)
 		return jsp_rows[row - 1].note;
+	/* with no game to ask, "the loaded game code" is none at all */
+	if (M_Jsp_RowDefined (row) < 0)
+		return M_JSP_DYNAMIC_NOGAME_NOTE;
 	return M_JSP_DYNAMIC_NOTE;
 }
 
