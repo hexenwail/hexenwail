@@ -427,6 +427,191 @@ static int M_PointerCanvasX (void)
 
 /*
 ================
+Menu text backdrop (scr_menubg)
+
+A dim panel behind the menus' small 8x8 text, so the red and white labels
+stay readable over a bright or busy world.  The in-game banner's look
+(scr_centerprintbg): plain black, drawn with Draw_FillAlpha, which blends on
+GL, GLES and -gpu and stipples on the 8bpp software renderer.
+
+Text is drawn as it is printed, so a row's extent is not known until the
+row is finished, and a strip laid down then would cover whatever the menu
+drew on that row before it.  So the backdrop is drawn from the previous
+frame's layout: every glyph printed during a dispatch level of M_Draw is
+recorded, and the next frame lays the panels down before the menu draws
+anything.  A menu's layout is the same frame to frame; when it is not (a
+different menu, the first frame of one) the record is for another m_state
+and nothing is drawn, which costs one frame without a backdrop.
+
+The glyph rows are padded and merged top to bottom: rows whose padded
+strips touch or overlap become one block, as wide as the widest row in it.
+One rectangle per block means a label and its value share one strip, rows
+are all the same width, and no two rectangles overlap, so there is no
+double-dark seam anywhere.  Text inside an M_DrawTextBox box (the quit
+screen, the y/n prompts, input fields) is left alone: the box is its own
+background.  Big letters (M_DrawBigString) and pics are never recorded.
+================
+*/
+static cvar_t	scr_menubg = {"scr_menubg", "1", CVAR_ARCHIVE};
+
+/* scr_centerprintbg's box, and scr_menubgstyle 2's; scaled by scr_menubgalpha
+ * as both of those and every Ironwail Draw_PartialFadeScreen band are.  The
+ * padding is that band's (Ironwail gl_screen.c, scr_centerprintbg 2): one
+ * character either side, 4 units above and below.  Rows 8 or 16 apart
+ * merge into one panel; a gap of more than 8 between rows keeps them apart. */
+#define	MENUBG_ALPHA	0.50f
+#define	MENUBG_PADX	8
+#define	MENUBG_PADY	4
+#define	MENUBG_MAXRECTS	256
+#define	MENUBG_MAXBOXES	8
+#define	MENUBG_LEVELS	2	/* M_Quit_Draw draws the menu under it: one nested M_Draw */
+
+typedef struct
+{
+	int	x0, y0, x1, y1;
+} menubg_rect_t;
+
+typedef struct
+{
+	int		state;	/* the m_state recorded, -1 for none */
+	int		nrects;
+	menubg_rect_t	rects[MENUBG_MAXRECTS];
+	int		nboxes;
+	menubg_rect_t	boxes[MENUBG_MAXBOXES];
+} menubg_frame_t;
+
+static menubg_frame_t	menubg_last[MENUBG_LEVELS] = { { -1 }, { -1 } };
+static menubg_frame_t	menubg_cur[MENUBG_LEVELS];
+static int		menubg_level = -1;	/* outside M_Draw's dispatch: record nothing */
+
+static menubg_frame_t *M_TextBg_Recording (void)
+{
+	if (menubg_level < 0 || menubg_level >= MENUBG_LEVELS || !m_canvas_active)
+		return NULL;
+	return &menubg_cur[menubg_level];
+}
+
+static void M_TextBg_Glyph (int x, int y, int num)
+{
+	menubg_frame_t	*f = M_TextBg_Recording ();
+	menubg_rect_t	*r;
+	int		i;
+
+	if (!f || (num & 127) == ' ')
+		return;
+	for (i = 0; i < f->nboxes; i++)
+	{
+		r = &f->boxes[i];
+		if (x >= r->x0 && x + 8 <= r->x1 && y >= r->y0 && y + 8 <= r->y1)
+			return;
+	}
+	/* Same row as the last glyph: widen it.  Blocks take the union of
+	 * their rows anyway, so this loses nothing and keeps the list short. */
+	if (f->nrects > 0 && f->rects[f->nrects - 1].y0 == y)
+	{
+		r = &f->rects[f->nrects - 1];
+		if (x < r->x0)
+			r->x0 = x;
+		if (x + 8 > r->x1)
+			r->x1 = x + 8;
+		return;
+	}
+	if (f->nrects >= MENUBG_MAXRECTS)
+		return;
+	r = &f->rects[f->nrects++];
+	r->x0 = x;
+	r->y0 = y;
+	r->x1 = x + 8;
+	r->y1 = y + 8;
+}
+
+static void M_TextBg_Box (int x0, int y0, int x1, int y1)
+{
+	menubg_frame_t	*f = M_TextBg_Recording ();
+	menubg_rect_t	*r;
+
+	if (!f || f->nboxes >= MENUBG_MAXBOXES)
+		return;
+	r = &f->boxes[f->nboxes++];
+	r->x0 = x0;
+	r->y0 = y0;
+	r->x1 = x1;
+	r->y1 = y1;
+}
+
+/* The glyph rows, padded and merged into blocks that do not overlap.
+ * Returns the number of blocks written to out. */
+static int M_TextBg_Blocks (const menubg_rect_t *in, int n, menubg_rect_t *out, int maxout)
+{
+	menubg_rect_t	sorted[MENUBG_MAXRECTS], t, *b;
+	int		i, j, nout = 0;
+
+	if (n > MENUBG_MAXRECTS)
+		n = MENUBG_MAXRECTS;
+	for (i = 0; i < n; i++)
+	{
+		t = in[i];
+		for (j = i; j > 0 && sorted[j - 1].y0 > t.y0; j--)
+			sorted[j] = sorted[j - 1];
+		sorted[j] = t;
+	}
+	for (i = 0; i < n; i++)
+	{
+		t.x0 = sorted[i].x0 - MENUBG_PADX;
+		t.y0 = sorted[i].y0 - MENUBG_PADY;
+		t.x1 = sorted[i].x1 + MENUBG_PADX;
+		t.y1 = sorted[i].y1 + MENUBG_PADY;
+		b = nout ? &out[nout - 1] : NULL;
+		if (b && t.y0 <= b->y1)
+		{
+			if (t.x0 < b->x0) b->x0 = t.x0;
+			if (t.x1 > b->x1) b->x1 = t.x1;
+			if (t.y1 > b->y1) b->y1 = t.y1;
+			continue;
+		}
+		if (nout >= maxout)
+			break;
+		out[nout++] = t;
+	}
+	return nout;
+}
+
+/* Start of one dispatch level of M_Draw, in CANVAS_MENU: lay down the
+ * panels this level recorded last frame, if it was drawing the same menu,
+ * and start recording this frame's. */
+static void M_TextBg_Begin (int state)
+{
+	menubg_rect_t	blocks[MENUBG_MAXRECTS];
+	menubg_frame_t	*last;
+	int		i, n;
+
+	menubg_level++;
+	if (menubg_level >= MENUBG_LEVELS)
+		return;
+	last = &menubg_last[menubg_level];
+	if (scr_menubg.integer && scr_menubgalpha.value > 0.0f && last->state == state)
+	{
+		n = M_TextBg_Blocks (last->rects, last->nrects, blocks, MENUBG_MAXRECTS);
+		for (i = 0; i < n; i++)
+			Draw_FillAlpha (blocks[i].x0, blocks[i].y0,
+					blocks[i].x1 - blocks[i].x0, blocks[i].y1 - blocks[i].y0,
+					0.0f, 0.0f, 0.0f,
+					MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+	}
+	menubg_cur[menubg_level].state = state;
+	menubg_cur[menubg_level].nrects = 0;
+	menubg_cur[menubg_level].nboxes = 0;
+}
+
+static void M_TextBg_End (void)
+{
+	if (menubg_level >= 0 && menubg_level < MENUBG_LEVELS)
+		menubg_last[menubg_level] = menubg_cur[menubg_level];
+	menubg_level--;
+}
+
+/*
+================
 M_DrawCharacter
 
 Draws one solid graphics character, centered, on line
@@ -434,6 +619,7 @@ Draws one solid graphics character, centered, on line
 */
 void M_DrawCharacter (int cx, int line, int num)
 {
+	M_TextBg_Glyph (cx + M_CenterOfs(), line, num);
 	Draw_Character (cx + M_CenterOfs(), line, num);
 }
 
@@ -586,6 +772,8 @@ void M_DrawTextBox (int x, int y, int width, int lines)
 	}
 	p = Draw_CachePic ("gfx/box_br.lmp");
 	M_DrawTransPic (cx, cy+8, p);
+
+	M_TextBg_Box (x + M_CenterOfs(), y, cx + 8 + M_CenterOfs(), cy + 16);
 }
 
 //=============================================================================
@@ -4389,6 +4577,7 @@ static void M_Rendering_Key (int k)
 enum
 {
 	GFX_CENTERPRINTBG = 0,
+	GFX_MENUTEXTBG,
 	GFX_HUDSCALE,
 	GFX_HUDTRANS,
 	GFX_MENUSCALE,
@@ -4411,6 +4600,7 @@ static int	graphics_cursor;
 
 static const char *gfx_labels[GFX_ITEMS] = {
 	"Message Backdrop:",	/* GFX_CENTERPRINTBG */
+	"Menu Text Dim   :",	/* GFX_MENUTEXTBG */
 	"HUD Scale       :",	/* GFX_HUDSCALE */
 #if defined(WEBSOFT)
 	"HUD Transparency:",	/* GFX_HUDTRANS: sbtrans, the rasteriser's levels */
@@ -4468,14 +4658,16 @@ static qboolean M_Graphics_IsSkip (int i)
 		break;
 	}
 	/* soft-ok: GFX_HUDTRANS, GFX_CONMAXCOLS, GFX_TORCH_DLIGHT, GFX_DEMOBAR,
-	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION
+	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION,
+	 *          GFX_MENUTEXTBG
 	 *
 	 * GFX_DLOCCLUSION: r_surf.c, r_light.c and r_main.c read it (#97); the
 	 * row stops at Walls here, as on the ES tier (M_DLOCCLUSION_MAX).
 	 *
 	 * GFX_DEMOBAR: screen.c draws the bar in this build too (GitHub #123).
 	 * GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK: ported to screen.c,
-	 * the background stippled by Draw_FillAlpha (GitHub #329). */
+	 * the background stippled by Draw_FillAlpha (GitHub #329).
+	 * GFX_MENUTEXTBG: menu.c draws it, through the same Draw_FillAlpha. */
 #endif
 	return M_Filter_Active() && !M_Filter_Matches(gfx_labels[i]);
 }
@@ -4502,6 +4694,9 @@ static void M_Graphics_AdjustSliders (int dir)
 		Cvar_SetValue ("scr_centerprintbg", val);
 		break;
 	}
+	case GFX_MENUTEXTBG:
+		Cvar_SetValue ("scr_menubg", !scr_menubg.integer);
+		break;
 	case GFX_HUDSCALE:
 	{
 		int val = (int)scr_sbarscale.value + dir;
@@ -4655,6 +4850,7 @@ static const char *M_Graphics_Note (int row)
 	}
 	switch (row)
 	{
+	case GFX_MENUTEXTBG:	return "Dark strip behind small menu text";	/* scr_menubg */
 	case GFX_CONMAXCOLS:	return "Wrap console text at this width";	/* con_maxcols */
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
@@ -4677,6 +4873,12 @@ static void M_Graphics_Draw (void)
 		M_PrintWhite (220, 92 + 8*GFX_CENTERPRINTBG,
 			scr_centerprintbg.integer == 2 ? "Menu Box" :
 			scr_centerprintbg.integer == 1 ? "Simple" : "Off");
+	}
+
+	if (!M_Graphics_IsSkip(GFX_MENUTEXTBG))
+	{
+		M_Print (76, 92 + 8*GFX_MENUTEXTBG, gfx_labels[GFX_MENUTEXTBG]);
+		M_DrawCheckbox (220, 92 + 8*GFX_MENUTEXTBG, scr_menubg.integer);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_HUDSCALE))
@@ -10861,6 +11063,7 @@ void M_Init (void)
 
 	Cvar_RegisterVariable (&ui_mouse);
 	Cvar_RegisterVariable (&ui_live_preview);
+	Cvar_RegisterVariable (&scr_menubg);
 	Cvar_RegisterVariable (&ui_mouse_sound);
 	Cvar_RegisterVariable (&ui_sound_throttle);
 	Cvar_RegisterVariable (&ui_search_timeout);
@@ -10961,6 +11164,7 @@ void M_Draw (void)
 	 * fill the whole screen. */
 	GL_SetCanvas (CANVAS_MENU);
 	m_canvas_active = true;
+	M_TextBg_Begin ((int)m_state);
 
 	switch (m_state)
 	{
@@ -11098,6 +11302,7 @@ void M_Draw (void)
 #endif
 		break;
 	}
+	M_TextBg_End ();
 
 	/* Consume the motion flag now that every hover test for this frame has
 	 * run.  Held rather than cleared at the event, because input is

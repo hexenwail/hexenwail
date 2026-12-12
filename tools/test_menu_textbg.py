@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""The dim backdrop behind the menus' small text (scr_menubg, #769).
+
+The menus' 8x8 text (M_Print, M_PrintWhite, every M_DrawCharacter) used to sit
+straight on the world, hard to read over a bright or busy view.  menu.c now
+records where that text lands during M_Draw's dispatch and, the next frame,
+lays a black panel at 0.5 * scr_menubgalpha under it before the menu draws
+anything.  What can go wrong, and is checked here:
+
+  * double-dark seams: two rectangles overlapping where rows meet.  The rows
+    are padded and merged top to bottom into blocks, so no two rectangles a
+    frame draws may share a pixel;
+  * patchy rows: a label and its value on one row getting two strips, or rows
+    of one panel getting different widths.  One block is one rectangle;
+  * text left uncovered: every recorded glyph must lie inside a rectangle;
+  * backdrops where there should be none: text inside an M_DrawTextBox box,
+    text printed outside M_Draw (centerprint calls M_Print), a frame whose
+    record is for another menu, spaces, scr_menubg 0, scr_menubgalpha 0;
+  * the quit screen's nested M_Draw mixing its record with the outer one's.
+
+Part one compiles the engine's own M_TextBg_* functions, M_DrawCharacter,
+M_Print and M_PrintWhite out of menu.c against recording stubs and drives
+them through menu-shaped frames, plus a seeded fuzz of random layouts for the
+coverage and no-overlap properties.  Then it re-runs the same harness on
+mutated copies of that code, each a plausible regression, and requires every
+one to fail.
+
+Part two reads the source for the wiring the harness cannot reach: the glyph
+hook in M_DrawCharacter, the box hook at the end of M_DrawTextBox, Begin and
+End around M_Draw's dispatch, the cvar's registration and its Options row.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+from test_multiplayer_transparency import ROOT, function
+
+MENU = "engine/hexen2/menu.c"
+
+PRELUDE = r"""
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int qboolean;
+#define true 1
+#define false 0
+#define CLAMP(lo, v, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
+#define CVAR_ARCHIVE 1
+typedef struct { const char *name; const char *string; int flags; float value; int integer; } cvar_t;
+static cvar_t scr_menubgalpha = { "scr_menubgalpha", "1", 1, 1.0f, 1 };
+static qboolean m_canvas_active;
+static int M_CenterOfs (void) { return m_canvas_active ? 0 : 160; }
+
+/* What reached the screen, recorded instead of drawn. */
+typedef struct { int x, y, w, h; float a; } fill_t;
+static fill_t fills[512];
+static int nfills;
+static void Draw_FillAlpha (int x, int y, int w, int h, float r, float g, float b, float a)
+{
+    assert (r == 0.0f && g == 0.0f && b == 0.0f);
+    assert (nfills < 512);
+    fills[nfills].x = x; fills[nfills].y = y; fills[nfills].w = w; fills[nfills].h = h;
+    fills[nfills].a = a;
+    nfills++;
+}
+typedef struct { int x, y; } glyph_t;
+static glyph_t glyphs[4096];
+static int nglyphs;
+static void Draw_Character (int x, int y, unsigned int num)
+{
+    (void)num;
+    glyphs[nglyphs].x = x; glyphs[nglyphs].y = y;
+    nglyphs++;
+}
+"""
+
+TEST = r"""
+enum { m_none, m_main, m_options, m_graphics, m_quit };
+
+/* One frame of M_Draw: the dispatch level opens, the menu prints, it closes. */
+static void begin (int state) { nfills = 0; nglyphs = 0; m_canvas_active = true; M_TextBg_Begin (state); }
+static void end (void) { M_TextBg_End (); m_canvas_active = false; }
+
+static int overlaps (const fill_t *a, const fill_t *b)
+{
+    return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
+}
+static void no_overlap (void)
+{
+    int i, j;
+    for (i = 0; i < nfills; i++)
+    {
+        assert (fills[i].w > 0 && fills[i].h > 0);
+        for (j = i + 1; j < nfills; j++)
+            if (overlaps (&fills[i], &fills[j]))
+            {
+                printf ("overlap: %d,%d %dx%d and %d,%d %dx%d\n", fills[i].x, fills[i].y, fills[i].w,
+                        fills[i].h, fills[j].x, fills[j].y, fills[j].w, fills[j].h);
+                assert (!"two backdrop rectangles overlap: a double-dark seam");
+            }
+    }
+}
+static int covered (int x, int y)
+{
+    int i, n = 0;
+    for (i = 0; i < nfills; i++)
+        if (x >= fills[i].x && x + 8 <= fills[i].x + fills[i].w &&
+            y >= fills[i].y && y + 8 <= fills[i].y + fills[i].h)
+            n++;
+    return n;
+}
+
+static void options_menu (void)
+{
+    M_Print (76, 92, "Key Setup");
+    M_Print (76, 100, "Display");
+    M_Print (76, 108, "Sound");
+    M_PrintWhite (220, 108, "on");
+    M_DrawCharacter (64, 100, 12);	/* the spinning cursor */
+}
+
+static void test_options (void)
+{
+    /* First frame of a menu: nothing recorded for it yet, nothing drawn. */
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 0);
+    /* From then on: one panel for the three rows, 8 wide either side of the
+     * text and 4 above and below, at half alpha. */
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 1);
+    assert (fills[0].x == 64 - 8 && fills[0].y == 92 - 4);
+    assert (fills[0].x + fills[0].w == 220 + 16 + 8);
+    assert (fills[0].y + fills[0].h == 108 + 8 + 4);
+    assert (fills[0].a == 0.5f);
+    /* scr_menubgalpha scales it, as it scales the fade behind the menu. */
+    scr_menubgalpha.value = 0.4f;
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 1 && fills[0].a > 0.199f && fills[0].a < 0.201f);
+    scr_menubgalpha.value = 0.0f;
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 0);
+    scr_menubgalpha.value = 1.0f;
+    /* scr_menubg 0 is off. */
+    scr_menubg.integer = 0;
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 0);
+    scr_menubg.integer = 1;
+}
+
+static void test_rows (void)
+{
+    /* A label and its value on one row: one strip, not two. */
+    begin (m_graphics); M_Print (76, 92, "HUD Scale :"); M_PrintWhite (220, 92, "Auto"); end ();
+    begin (m_graphics); M_Print (76, 92, "HUD Scale :"); M_PrintWhite (220, 92, "Auto"); end ();
+    assert (nfills == 1 && fills[0].h == 16);
+    /* A header, then the list 20 units further down (Graphics: "Misc / HUD"
+     * at 72, rows from 92).  More than 8 between padded rows keeps two
+     * panels, and they do not touch. */
+    begin (m_graphics); M_PrintWhite (96, 72, "Misc / HUD"); M_Print (76, 92, "A"); M_Print (76, 100, "B"); end ();
+    begin (m_graphics); M_PrintWhite (96, 72, "Misc / HUD"); M_Print (76, 92, "A"); M_Print (76, 100, "B"); end ();
+    assert (nfills == 2);
+    no_overlap ();
+    /* Rows 16 apart touch and merge: one panel, no seam. */
+    begin (m_graphics); M_Print (76, 92, "A"); M_Print (76, 108, "B"); end ();
+    begin (m_graphics); M_Print (76, 92, "A"); M_Print (76, 108, "B"); end ();
+    assert (nfills == 1);
+    /* Rows printed bottom up merge the same way. */
+    begin (m_graphics); M_Print (76, 108, "B"); M_Print (200, 100, "x"); M_Print (76, 92, "A"); end ();
+    begin (m_graphics); M_Print (76, 108, "B"); M_Print (200, 100, "x"); M_Print (76, 92, "A"); end ();
+    assert (nfills == 1);
+    /* Spaces are not text: a blank string draws nothing, padding does not
+     * widen a row. */
+    begin (m_graphics); M_Print (76, 92, "    "); M_Print (76, 120, "  B  "); end ();
+    begin (m_graphics); M_Print (76, 92, "    "); M_Print (76, 120, "  B  "); end ();
+    assert (nfills == 1 && fills[0].x == 76 + 16 - 8 && fills[0].w == 8 + 16 && fills[0].y == 116);
+    /* \1..\4 charset switches are not glyphs. */
+    begin (m_graphics); M_Print (76, 92, "\\1AB"); end ();
+    begin (m_graphics); M_Print (76, 92, "\\1AB"); end ();
+    assert (nfills == 1 && fills[0].w == 16 + 16);
+}
+
+static void test_menu_changes (void)
+{
+    /* Last frame drew another menu: its layout is not this one's. */
+    begin (m_options); options_menu (); end ();
+    begin (m_graphics); M_Print (0, 0, "X"); end ();
+    assert (nfills == 0);
+    begin (m_options); end ();
+    assert (nfills == 0);
+}
+
+static void test_outside_m_draw (void)
+{
+    /* Centerprint prints with M_Print outside M_Draw: never recorded. */
+    begin (m_options); end ();
+    M_Print (40, 40, "centerprint");
+    m_canvas_active = true;
+    M_Print (40, 40, "centerprint");
+    m_canvas_active = false;
+    begin (m_options); end ();
+    assert (nfills == 0);
+    /* Nor text drawn inside the dispatch but outside the menu canvas
+     * (M_Help_Draw's CANVAS_DEFAULT): its coordinates are another canvas's. */
+    begin (m_options); m_canvas_active = false; M_Print (40, 40, "help"); m_canvas_active = true; end ();
+    begin (m_options); end ();
+    assert (nfills == 0);
+}
+
+static void test_text_box (void)
+{
+    /* A box's text has the box behind it; text outside the box does not. */
+    begin (m_main);
+    M_TextBg_Box (100, 50, 100 + 16 + 64, 50 + 16 + 16);
+    M_Print (108, 58, "in box");
+    M_Print (108, 120, "outside");
+    end ();
+    begin (m_main); end ();
+    assert (nfills == 1 && fills[0].y == 116);
+    /* Boxes are per frame: last frame's box does not hide this frame's text. */
+    begin (m_main); M_Print (108, 58, "in box"); end ();
+    begin (m_main); end ();
+    assert (nfills == 1 && fills[0].y == 54);
+}
+
+static void test_nested (void)
+{
+    /* The quit screen: M_Draw draws the menu under it at a second level, then
+     * prints its own text in a box.  Each level keeps its own record. */
+    int pass;
+    for (pass = 0; pass < 2; pass++)
+    {
+        begin (m_quit);
+        assert (nfills == 0);	/* the quit text is all in its box */
+        M_TextBg_Begin (m_options);
+        if (pass)
+            assert (nfills == 1 && fills[0].y == 92 - 4);
+        options_menu ();
+        M_TextBg_End ();
+        M_TextBg_Box (0, 0, 320, 200);
+        M_Print (40, 12, "Hexenwail");
+        end ();
+    }
+    /* Leaving the quit screen: the options menu at level 0 has no record
+     * there yet (level 0 held m_quit), so one bare frame, then its panel. */
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 0);
+    begin (m_options); options_menu (); end ();
+    assert (nfills == 1);
+}
+
+static void test_fuzz (void)
+{
+    /* Random layouts on random rows: every glyph covered exactly once, and no
+     * two rectangles overlapping. */
+    int round, i;
+    unsigned seed = 769;
+    for (round = 0; round < 3000; round++)
+    {
+        int n = 1 + (int)((seed = seed * 1103515245u + 12345u) >> 16) % 24;
+        int xs[24], ys[24], ls[24];
+        char buf[48];
+        for (i = 0; i < n; i++)
+        {
+            seed = seed * 1103515245u + 12345u;
+            xs[i] = (int)((seed >> 8) % 280);
+            seed = seed * 1103515245u + 12345u;
+            ys[i] = (round & 1) ? 60 + 8 * (int)((seed >> 8) % 20) : (int)((seed >> 8) % 200);
+            seed = seed * 1103515245u + 12345u;
+            ls[i] = 1 + (int)((seed >> 8) % 30);
+        }
+        for (int frame = 0; frame < 2; frame++)
+        {
+            begin (m_options);
+            for (i = 0; i < n; i++)
+            {
+                memset (buf, 'x', ls[i]); buf[ls[i]] = 0;
+                M_Print (xs[i], ys[i], buf);
+            }
+            end ();
+        }
+        no_overlap ();
+        for (i = 0; i < nglyphs; i++)
+            assert (covered (glyphs[i].x, glyphs[i].y) == 1);
+        assert (nfills >= 1);
+    }
+}
+
+int main (void)
+{
+    scr_menubg.integer = 1;
+    test_options ();
+    test_rows ();
+    test_menu_changes ();
+    test_outside_m_draw ();
+    test_text_box ();
+    test_nested ();
+    test_fuzz ();
+    puts ("ok");
+    return 0;
+}
+"""
+
+# Plausible regressions, each of which the harness must reject.
+MUTANTS = [
+    ("merge only overlapping strips, not touching ones",
+     "if (b && t.y0 <= b->y1)", "if (b && t.y0 < b->y1)"),
+    ("never merge rows into blocks",
+     "if (b && t.y0 <= b->y1)", "if (0)"),
+    ("block keeps its first row's width",
+     "if (t.x1 > b->x1) b->x1 = t.x1;", ";"),
+    ("rows left unsorted",
+     "sorted[j - 1].y0 > t.y0", "0"),
+    ("no vertical padding",
+     "t.y0 = sorted[i].y0 - MENUBG_PADY;", "t.y0 = sorted[i].y0;"),
+    ("text in a text box gets a backdrop too",
+     "y + 8 <= r->y1)\n\t\t\treturn;", "y + 8 <= r->y1)\n\t\t\t;"),
+    ("another menu's record is drawn",
+     "&& last->state == state)", ")"),
+    ("scr_menubgalpha ignored",
+     "MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f)", "MENUBG_ALPHA"),
+    ("nested level records into the outer one",
+     "return &menubg_cur[menubg_level];", "return &menubg_cur[0];"),
+    ("recorded outside the menu canvas",
+     "|| !m_canvas_active)", ")"),
+    ("spaces recorded",
+     "if (!f || (num & 127) == ' ')", "if (!f)"),
+    ("one record shared by both levels",
+     "menubg_last[menubg_level] = menubg_cur[menubg_level];",
+     "menubg_last[0] = menubg_cur[menubg_level];"),
+    ("record never reset",
+     "menubg_cur[menubg_level].nrects = 0;", ";"),
+]
+
+
+def code():
+    menu = (ROOT / MENU).read_text()
+    start = menu.index("static cvar_t\tscr_menubg =")
+    block = menu[start:menu.index("\n/*\n================\nM_DrawCharacter", start)]
+    return "\n".join([
+        block,
+        function(MENU, "void M_DrawCharacter (int cx, int line, int num)"),
+        function(MENU, "void M_Print (int cx, int cy, const char *str)"),
+        function(MENU, "void M_PrintWhite (int cx, int cy, const char *str)"),
+    ])
+
+
+def run(src, tmp, name):
+    c = os.path.join(tmp, name + ".c")
+    exe = os.path.join(tmp, name)
+    with open(c, "w") as fh:
+        fh.write(PRELUDE + src + TEST)
+    cc = subprocess.run(["cc", "-std=gnu99", "-O1", "-Wall", "-Werror", "-Wno-unused-function",
+                         "-o", exe, c], capture_output=True, text=True)
+    if cc.returncode:
+        return "compile", cc.stderr
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+    return ("ok" if r.returncode == 0 and r.stdout.strip() == "ok" else "fail"), r.stdout + r.stderr
+
+
+def check_wiring():
+    menu = (ROOT / MENU).read_text()
+    dc = function(MENU, "void M_DrawCharacter (int cx, int line, int num)")
+    assert "M_TextBg_Glyph (cx + M_CenterOfs(), line, num);" in dc, \
+        "M_DrawCharacter must record every glyph it draws, where it draws it"
+    box = function(MENU, "void M_DrawTextBox (int x, int y, int width, int lines)")
+    assert box.rstrip().endswith("M_TextBg_Box (x + M_CenterOfs(), y, cx + 8 + M_CenterOfs(), cy + 16);\n}"), \
+        "M_DrawTextBox must record the box it drew, last, so the text after it is excluded"
+    draw = function(MENU, "void M_Draw (void)\n{")
+    begin = draw.index("M_TextBg_Begin ((int)m_state);")
+    assert draw.rindex("GL_SetCanvas (CANVAS_MENU);\n\tm_canvas_active = true;\n", 0, begin) \
+        == begin - len("GL_SetCanvas (CANVAS_MENU);\n\tm_canvas_active = true;\n\t"), \
+        "the backdrop is drawn in the menu canvas, right before the dispatch"
+    switch = draw.index("switch (m_state)", begin)
+    end = draw.index("M_TextBg_End ();", switch)
+    assert draw.count("M_TextBg_Begin") == 1 and draw.count("M_TextBg_End") == 1
+    assert "menu_mouse_moved = false;" in draw[end:], "M_TextBg_End closes the dispatch, before the tail"
+    assert 'static cvar_t\tscr_menubg = {"scr_menubg", "1", CVAR_ARCHIVE};' in menu
+    assert "Cvar_RegisterVariable (&scr_menubg);" in menu
+    assert re.search(r'case GFX_MENUTEXTBG:\s*Cvar_SetValue \("scr_menubg", !scr_menubg\.integer\);', menu), \
+        "the Graphics row toggles scr_menubg"
+    for path in ("engine/h2shared/screen.c", "engine/h2shared/gl_screen.c",
+                 "engine/h2shared/gl_draw.c", "engine/h2shared/draw_soft_web.c"):
+        assert '"scr_menubg"' not in (ROOT / path).read_text(), f"{path} defines scr_menubg twice"
+
+
+def main():
+    check_wiring()
+    src = code()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            status, out = run(src, tmp, "textbg")
+        except FileNotFoundError:
+            sys.exit("FAIL: no C compiler")
+        if status != "ok":
+            sys.exit(f"FAIL: harness on menu.c as it stands ({status}):\n{out}")
+        survivors = []
+        for i, (what, old, new) in enumerate(MUTANTS):
+            if src.count(old) != 1:
+                sys.exit(f"FAIL: mutant '{what}' no longer applies: {old!r} occurs {src.count(old)} times")
+            status, out = run(src.replace(old, new), tmp, f"mutant{i}")
+            if status == "ok":
+                survivors.append(what)
+        if survivors:
+            sys.exit("FAIL: the harness accepts these regressions:\n  " + "\n  ".join(survivors))
+    print(f"PASS menu text backdrop: layouts, fuzz, wiring; {len(MUTANTS)} mutants caught (#769)")
+
+
+if __name__ == "__main__":
+    main()
