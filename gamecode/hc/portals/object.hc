@@ -153,6 +153,11 @@ vector pushdir,pushangle;
 float ontop,pushed,inertia,force,walkforce;
 float content;
 
+// [2026-11-11] jsH2+ ontop starts clear. It is only set below when something stands on top,
+// and a local keeps its old value between calls, so a side push could find it still set
+// from an earlier call and be ignored.
+	ontop=FALSE;
+
 	if(other.solid==SOLID_PHASE||other.movetype==MOVETYPE_FLYMISSILE||other.movetype==MOVETYPE_BOUNCEMISSILE)
 		return;
 
@@ -186,7 +191,10 @@ float content;
 			other.velocity=v_forward*300;
 			other.flags(-)FL_ONGROUND;
 		}
-		if(other.flags&FL_CLIENT&&!other.frozen)
+// [2026-11-11] jsH2+ a player standing on a barrel, chair, barstool or pushable brush
+// stands on it: before, every step on top pushed it the way they moved, so it slid out
+// from under them, and landing on one shoved it east.
+		if(other.flags&FL_CLIENT&&!other.frozen&&self.movetype!=MOVETYPE_PUSHPULL)
 			ontop = FALSE;
 		else
 		{
@@ -338,7 +346,7 @@ float content;
 					self.velocity_z=0;
 				self.flags(-)FL_ONGROUND;
 			}
-			if(self.velocity)
+			if(self.velocity != '0 0 0')
 				pushed=TRUE;
 		}
 		else
@@ -355,7 +363,9 @@ float content;
 //FIXME- find current think and set transition to run
 						self.think=sheep_trot;
 				}
-				else if(self.thingtype==THINGTYPE_WOOD)
+// [2026-11-15] Komi - Barrels are wood and metal, so they take the wood push sound, as in
+// Raven's HexenWorld code; without this case a pushed barrel makes no sound.
+				else if(self.thingtype==THINGTYPE_WOOD||self.thingtype==THINGTYPE_WOOD_METAL)
 				{
 					sound(self,CHAN_VOICE,"misc/pushwood.wav",1,ATTN_NORM);		
 					self.pain_finished=time + 1.041;

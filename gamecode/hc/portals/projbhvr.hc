@@ -267,11 +267,8 @@ void HomeThink()
 	{
 		updateSoundPos(self,CHAN_BODY);
 		updateSoundPos(self,CHAN_WEAPON);
-		if(self.t_width<time)
-		{
-			sound(self,CHAN_BODY,"succubus/buzz2.wav",1,ATTN_LOOP);
-			self.t_width=time+99999999;
-		}
+		// [2026-06-12] jsH2+ this started a SECOND buzz2 loop on top of the one FireLightningBall
+		// plays at spawn; removed. The spawn copy plays only with jsp_tempestcharge off.
 	}
 
 	if(self.thingtype==THINGTYPE_FIRE)

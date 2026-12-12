@@ -554,7 +554,8 @@ float r;
 		}
 //		return;
 	}
-	else if(infront(enemy_proj)&&random()<0.5)
+	// [2026-11-12] jsH2+ random() first: HCC lost infront()'s result when a call followed it
+	else if(random()<0.5&&infront(enemy_proj))
 	{
 		thinktime self : 0;
 		if(self.think==mezzo_block_wait)
@@ -686,9 +687,9 @@ float magnitude;//remainder, reflect_count,
 			}
 		}
 
-		if(other.movedir)
+		if(other.movedir != '0 0 0')
 			other.movedir=dir;
-		if(other.o_angle)
+		if(other.o_angle != '0 0 0')
 			other.o_angle=dir;
 
 		if(magnitude<other.speed)
@@ -1268,6 +1269,7 @@ void mezzo_roar () [++ $roar1 .. $roar30]
 
 void mezzo_run_think ()
 {
+float seen;
 //	if(self.shield.velocity!='0 0 0'&&self.shield.model!="models/null.spr")
 //		dprint("what the?\n");
 	mezzo_check_defense();
@@ -1294,7 +1296,10 @@ void mezzo_run_think ()
 	if(!self.enemy.flags2&FL_ALIVE&&self.enemy!=world)
 	{
 		self.monster_awake=FALSE;
-		if(visible(self.enemy)&&infront(self.enemy))
+		// [2026-11-12] jsH2+ HCC kept only the second call's result in "f() && g()",
+		// so the roar skipped the line-of-sight check
+		seen=visible(self.enemy);
+		if(seen&&infront(self.enemy))
 		{
 			self.oldthink=self.th_stand;
 			self.think=mezzo_roar;

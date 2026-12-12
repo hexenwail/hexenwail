@@ -229,7 +229,7 @@ void imp_die ()
 			self.velocity_x = self.velocity_y = 0.0;
 		}
 		else
-			self.frame==$death7;
+			self.frame=$death7;	// [2026-11-13] jsH2+ was "==": the death played out in mid-air
 	
 	MonsterCheckContents();
 	
@@ -809,6 +809,7 @@ void imp_abort_swoop () [++ $swpout1 .. $swpout15]
 	if(self.frame==$swpout15)
 	{
 		self.attack_finished=time + 1;
+		self.touch=SUB_Null;	// [2026-11-12] jsH2+ a swoop that missed ends unarmed
 		self.think=imp_fly;
 		thinktime self : 0;
 	}
@@ -957,10 +958,16 @@ void() imp_touch =
 float damg,damg_plus;
 vector punch,dir;
 
-	
-	self.touch=SUB_Null;
-	if((self.frame >= $swpcyc1 && self.frame <= $swpcyc4 )||(self.frame>=$swoop16 &&self.frame<=$swoop20))
+	if(!other.takedamage&&other.solid!=SOLID_BSP)
+		return;	// [2026-11-12] jsH2+ missiles and other undamageable entities that touch
+			// the imp don't use up the swoop's hit.
+
+	// [2026-11-12] jsH2+ only a swoop counts: the dodge dive (imp_dive) plays the same frames.
+	if((self.think==imp_enter_swoop||self.think==imp_swoop_charge)&&
+		((self.frame >= $swpcyc1 && self.frame <= $swpcyc4 )||(self.frame>=$swoop16 &&self.frame<=$swoop20)))
 	{  // If we are in swoop attack frames
+		self.touch=SUB_Null;	// [2026-11-12] jsH2+ only an attack-frame contact uses up
+					// the hit (this was the function's first line).
 		self.flags (-) FL_ONGROUND;
 		sound (self, CHAN_WEAPON, "imp/swoophit.wav", 1, ATTN_NORM);
 
@@ -1320,13 +1327,14 @@ float imp_find_target(void)
 	{	// We found a target
 		if (self.skin==2) 
 		{
-			float self_infront, self_vis, enemy_dist, r1, r2;
+			// [2026-11-15] jsH2+ not r2: HCC made a local r2 the punch dagger's swing counter
+			float self_infront, self_vis, enemy_dist, roll1, roll2;
 			self_infront=infront_of_ent(self,self.enemy);
 			self_vis=visible2ent(self,self.enemy);
 			enemy_dist=vlen(self.origin-self.enemy.origin);
-			r1=random();
-			r2=random();
-			if((self_infront&&self_vis&&r1<0.1&&r2<0.5&&enemy_dist<1000)||enemy_dist<=RANGE_MELEE)
+			roll1=random();
+			roll2=random();
+			if((self_infront&&self_vis&&roll1<0.1&&roll2<0.5&&enemy_dist<1000)||enemy_dist<=RANGE_MELEE)
 			{
 				self.goalentity = self.enemy;
 				self.think=stone_imp_awaken;

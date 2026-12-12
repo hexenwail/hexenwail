@@ -807,6 +807,8 @@ void spawn_item_armor_helmet(void)
 	self.hull=HULL_POINT;
 	self.touch = armor_touch;
 	self.netname = STR_ARMORHELMET;
+	self.classname = "item_armor_helmet";	// [2026-11-11] jsH2+ armor_touch gives armor by classname, and a
+			// dropped piece (spawn() leaves it empty) handed out nothing
 
 	StartItem ();
 }
@@ -828,6 +830,7 @@ void spawn_item_armor_breastplate (void)
 	self.hull=HULL_POINT;
 	self.touch = armor_touch;
 	self.netname = STR_ARMORBREASTPLATE;
+	self.classname = "item_armor_breastplate";
 
 	StartItem ();
 }
@@ -849,6 +852,7 @@ void spawn_item_armor_bracer(void)
 	self.hull=HULL_POINT;
 	self.touch = armor_touch;
 	self.netname = STR_ARMORBRACER;
+	self.classname = "item_armor_bracer";
 
 	StartItem ();
 }
@@ -870,6 +874,7 @@ void spawn_item_armor_amulet(void)
 	self.hull=HULL_POINT;
 	self.touch = armor_touch;
 	self.netname = STR_ARMORAMULET;
+	self.classname = "item_armor_amulet";
 
 	StartItem ();
 }
@@ -895,314 +900,195 @@ PLAYER BACKPACKS
 
 void GetPuzzle2(entity item, entity person, string which);
 
+// [2026-11-12] jsH2+ TRUE if the bag holds anything the player can still take: BackpackTouch's
+// gate, with the same limits BackpackTake uses, so a bag left on the ground keeps its contents
+// for a teammate who has room.
+float BackpackHasRoom (entity bag, entity p)
+{
+	float	newweapons;
+
+	if (bag.cnt_torch > 0 && p.cnt_torch < MAX_INV) return TRUE;
+	if (bag.cnt_h_boost > 0 && p.cnt_h_boost < MAX_INV) return TRUE;
+	if (bag.cnt_sh_boost > 0 && p.cnt_sh_boost < MAX_INV) return TRUE;
+	if (bag.cnt_mana_boost > 0 && p.cnt_mana_boost < MAX_INV) return TRUE;
+	if (bag.cnt_teleport > 0 && p.cnt_teleport < MAX_INV) return TRUE;
+	if (bag.cnt_tome > 0 && p.cnt_tome < MAX_INV) return TRUE;
+	if (bag.cnt_summon > 0 && p.cnt_summon < MAX_INV) return TRUE;
+	if (bag.cnt_flight > 0 && p.cnt_flight < MAX_INV) return TRUE;
+	if (bag.cnt_glyph > 0 && p.cnt_glyph < MAX_INV) return TRUE;
+	if (bag.cnt_haste > 0 && p.cnt_haste < MAX_INV) return TRUE;
+	if (bag.cnt_blast > 0 && p.cnt_blast < MAX_INV) return TRUE;
+	if (bag.cnt_polymorph > 0 && p.cnt_polymorph < MAX_INV) return TRUE;
+	if (bag.cnt_invisibility > 0 && p.cnt_invisibility < MAX_INV) return TRUE;
+	if (bag.cnt_cubeofforce > 0 && p.cnt_cubeofforce < MAX_INV) return TRUE;
+	if (bag.cnt_invincibility > 0 && p.cnt_invincibility < MAX_INV) return TRUE;
+	if (bag.bluemana > 0 && p.bluemana < p.max_mana) return TRUE;
+	if (bag.greenmana > 0 && p.greenmana < p.max_mana) return TRUE;
+	if (bag.armor_amulet > p.armor_amulet) return TRUE;
+	if (bag.armor_bracer > p.armor_bracer) return TRUE;
+	if (bag.armor_breastplate > p.armor_breastplate) return TRUE;
+	if (bag.armor_helmet > p.armor_helmet) return TRUE;
+	newweapons = bag.items - (bag.items & p.items);
+	if (newweapons) return TRUE;
+	return FALSE;
+}
+
+float BagListItems (entity p, entity bag, float width);
+
+// [2026-11-12] jsH2+ One bag item, fld being its field, for BackpackTouch (self the bag, other the
+// player): moves what fits to the player, takes it out of the bag and prints it after taken earlier
+// items. kind 0 an artifact (up to MAX_INV), 1 mana (up to max_mana), 2 armor (only if better; the
+// bag's piece goes whole). one and many are the names for one and for several. Returns the new count.
+// Hexenwail: upstream passes the bag item as a field parameter (".float fld").  Our hcc compiles a
+// field-typed parameter as a new entity field of that name, so self.fld would read one stray field
+// (it also grew the entity, which the field-set gate caught).  The item is passed as its index in
+// BagListItems' order instead, and these two read and write the field it names.
+float BagField (entity e, float fld)
+{
+	if (fld == 0) return e.cnt_torch;
+	else if (fld == 1) return e.cnt_h_boost;
+	else if (fld == 2) return e.cnt_sh_boost;
+	else if (fld == 3) return e.cnt_mana_boost;
+	else if (fld == 4) return e.cnt_teleport;
+	else if (fld == 5) return e.cnt_tome;
+	else if (fld == 6) return e.cnt_summon;
+	else if (fld == 7) return e.cnt_flight;
+	else if (fld == 8) return e.cnt_glyph;
+	else if (fld == 9) return e.cnt_haste;
+	else if (fld == 10) return e.cnt_blast;
+	else if (fld == 11) return e.cnt_polymorph;
+	else if (fld == 12) return e.cnt_invisibility;
+	else if (fld == 13) return e.cnt_cubeofforce;
+	else if (fld == 14) return e.cnt_invincibility;
+	else if (fld == 15) return e.bluemana;
+	else if (fld == 16) return e.greenmana;
+	else if (fld == 17) return e.armor_amulet;
+	else if (fld == 18) return e.armor_bracer;
+	else if (fld == 19) return e.armor_breastplate;
+	else if (fld == 20) return e.armor_helmet;
+	return 0;
+}
+
+void BagFieldSet (entity e, float fld, float v)
+{
+	if (fld == 0) e.cnt_torch = v;
+	else if (fld == 1) e.cnt_h_boost = v;
+	else if (fld == 2) e.cnt_sh_boost = v;
+	else if (fld == 3) e.cnt_mana_boost = v;
+	else if (fld == 4) e.cnt_teleport = v;
+	else if (fld == 5) e.cnt_tome = v;
+	else if (fld == 6) e.cnt_summon = v;
+	else if (fld == 7) e.cnt_flight = v;
+	else if (fld == 8) e.cnt_glyph = v;
+	else if (fld == 9) e.cnt_haste = v;
+	else if (fld == 10) e.cnt_blast = v;
+	else if (fld == 11) e.cnt_polymorph = v;
+	else if (fld == 12) e.cnt_invisibility = v;
+	else if (fld == 13) e.cnt_cubeofforce = v;
+	else if (fld == 14) e.cnt_invincibility = v;
+	else if (fld == 15) e.bluemana = v;
+	else if (fld == 16) e.greenmana = v;
+	else if (fld == 17) e.armor_amulet = v;
+	else if (fld == 18) e.armor_bracer = v;
+	else if (fld == 19) e.armor_breastplate = v;
+	else if (fld == 20) e.armor_helmet = v;
+}
+
+
+float BackpackTake (float fld, string one, string many, float kind, float taken)
+{
+	float	n, room, bagn, have;
+
+	bagn = BagField (self, fld);
+	n = bagn;
+	if (n <= 0)
+		return taken;
+	have = BagField (other, fld);
+	if (kind == 2)
+	{
+		if (n <= have)
+			return taken;
+		BagFieldSet (other, fld, n);
+		BagFieldSet (self, fld, 0);
+	}
+	else
+	{
+		if (kind == 0)
+			room = MAX_INV - have;
+		else
+			room = other.max_mana - have;
+		if (room <= 0)
+			return taken;
+		if (n > room)
+			n = room;
+		if (kind == 1 && n == room)
+			BagFieldSet (other, fld, other.max_mana);	// exactly full, not a rounding hair under it
+		else
+			BagFieldSet (other, fld, have + n);
+		BagFieldSet (self, fld, bagn - n);
+	}
+
+	if (taken)
+		sprint (other, ", ");
+	if (kind != 2)
+	{
+		sprint (other, ftos (n));
+		sprint (other, " ");
+	}
+	if (n > 1 && kind == 0)
+		sprint (other, many);
+	else
+		sprint (other, one);
+	return taken + 1;
+}
+
 void BackpackTouch(void)
 {
-	string	s;
 	float	old, new;
 	float	ItemCount;
-		
+
 	if (other.classname != "player"||other.model=="models/sheep.mdl")
 		return;
 	if (other.health <= 0)
 		return;
 	if (self.owner == other && self.artifact_ignore_owner_time > time)
 		return;
-	if (self.artifact_ignore_time > time) 
+	if (self.artifact_ignore_time > time)
+		return;
+	// [2026-11-12] jsH2+ a bag with nothing the player can take stays on the ground, as single
+	// mana pickups do. Raven's code took it and printed "You get ...Nothing!", so in coop a player
+	// with full mana used up a teammate's dropped pack.
+	if (!BackpackHasRoom (self, other))
 		return;
 
+	// [2026-11-12] jsH2+ the player takes what fits and the rest stays in the bag, which is removed
+	// only once it's empty. Raven's code trimmed the bag to what fitted (max_ammo2), gave that and
+	// removed the bag, so whatever didn't fit was lost. Only what was taken is printed; the stale
+	// number Raven printed before armor pieces and the Invisibility Sphere plural (which followed
+	// the Seals count) are gone with the old per-item code.
 	ItemCount = 0;
 	sprint (other, "You get ");
-
-	max_ammo2 (other,self);
-
-	if (self.cnt_torch > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_torch += self.cnt_torch;
-
-		s = ftos(self.cnt_torch);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_TORCH);
-		if (self.cnt_torch > 1)	// Plural
-			sprint(other,"es");
-	}
-	if (self.cnt_h_boost > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_h_boost += self.cnt_h_boost;
-
-		s = ftos(self.cnt_h_boost);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_HEALTHBOOST);
-		if (self.cnt_h_boost > 1)	// Plural
-			sprint(other,"s");
-	}
-	if (self.cnt_sh_boost > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_sh_boost += self.cnt_sh_boost;
-
-		s = ftos(self.cnt_sh_boost);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_SUPERHEALTHBOOST);
-		if (self.cnt_sh_boost > 1)	// Plural
-			sprint(other,"s");
-	}
-	if (self.cnt_mana_boost > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_mana_boost += self.cnt_mana_boost;
-
-		s = ftos(self.cnt_mana_boost);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_mana_boost == 1)
-			sprint(other,STR_MANABOOST);
-		else
-			sprint(other,"Kraters of Might");
-	}
-	if (self.cnt_teleport > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_teleport += self.cnt_teleport;
-
-		s = ftos(self.cnt_teleport);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_TELEPORT);
-		if (self.cnt_teleport > 1)	// Plural
-			sprint(other,"s");
-	}
-	if (self.cnt_tome > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_tome += self.cnt_tome;
-
-		s = ftos(self.cnt_tome);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_tome == 1)
-			sprint(other,STR_TOME);
-		else
-			sprint(other,"Tomes of Power");
-	}
-	if (self.cnt_summon > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_summon += self.cnt_summon;
-
-		s = ftos(self.cnt_summon);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_summon == 1)
-			sprint(other,STR_SUMMON);
-		else
-			sprint(other,"Stones of Summoning");
-
-	}
-	if (self.cnt_flight > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_flight += self.cnt_flight;
-
-		s = ftos(self.cnt_flight);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_flight == 1)
-			sprint(other,STR_RINGFLIGHT);
-		else
-			sprint(other,"Rings of Flight");
-
-	}
-	if (self.cnt_glyph > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_glyph += self.cnt_glyph;
-
-		s = ftos(self.cnt_glyph);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_glyph == 1)
-			sprint(other,STR_GLYPH);
-		else
-			sprint(other,"Glyphs Of The Ancients");
-	}
-
-	if (self.cnt_haste > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_haste += self.cnt_haste;
-
-		s = ftos(self.cnt_haste);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_HASTE);
-	}
-	if (self.cnt_blast > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_blast += self.cnt_blast;
-
-		s = ftos(self.cnt_blast);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_blast == 1)
-			sprint(other,STR_BLAST);
-		else
-			sprint(other,"Discs of Repulsion");
-	}
-	if (self.cnt_polymorph > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_polymorph += self.cnt_polymorph;
-
-		s = ftos(self.cnt_polymorph);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_polymorph == 1)
-			sprint(other,STR_POLYMORPH);
-		else
-			sprint(other,"Seals of the Ovinomancer");
-	}
-	if (self.cnt_invisibility > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_invisibility += self.cnt_invisibility;
-
-		s = ftos(self.cnt_invisibility);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_INVISIBILITY);
-		if (self.cnt_polymorph > 1)
-			sprint(other,"s"); 
-	}
-	if (self.cnt_cubeofforce > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_cubeofforce += self.cnt_cubeofforce;
-
-		s = ftos(self.cnt_cubeofforce);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_CUBEOFFORCE);
-		if (self.cnt_cubeofforce > 1)
-			sprint(other,"s"); 
-
-	}
-	if (self.cnt_invincibility > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.cnt_invincibility += self.cnt_invincibility;
-
-		s = ftos(self.cnt_invincibility);
-		sprint(other,s);
-		sprint(other," ");
-		if (self.cnt_invincibility == 1)
-			sprint(other,STR_INVINCIBILITY);
-		else
-			sprint(other,"Icons of the Defender");
-	}
-	if (self.bluemana > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.bluemana += self.bluemana;
-
-		s = ftos(self.bluemana);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_BLUEMANA);
-	}
-	if (self.greenmana > 0)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.greenmana += self.greenmana;
-
-		s = ftos(self.greenmana);
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_GREENMANA);
-	}
-	
-	if (self.armor_amulet)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.armor_amulet = self.armor_amulet;
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_ARMORAMULET);
-	}
-
-	if (self.armor_bracer)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.armor_bracer = self.armor_bracer;
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_ARMORBRACER);
-	}
-
-	if (self.armor_breastplate)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.armor_breastplate = self.armor_breastplate;
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_ARMORBREASTPLATE);
-	}
-
-	if (self.armor_helmet)
-	{
-		if (ItemCount) sprint(other,", ");
-		ItemCount += 1;
-
-		other.armor_helmet = self.armor_helmet;
-		sprint(other,s);
-		sprint(other," ");
-		sprint(other,STR_ARMORHELMET);
-	}
+	ItemCount = BackpackTake (0, STR_TORCH, "Torches", 0, ItemCount);
+	ItemCount = BackpackTake (1, STR_HEALTHBOOST, "Quartz Flasks", 0, ItemCount);
+	ItemCount = BackpackTake (2, STR_SUPERHEALTHBOOST, "Mystic Urns", 0, ItemCount);
+	ItemCount = BackpackTake (3, STR_MANABOOST, "Kraters of Might", 0, ItemCount);
+	ItemCount = BackpackTake (4, STR_TELEPORT, "Chaos Devices", 0, ItemCount);
+	ItemCount = BackpackTake (5, STR_TOME, "Tomes of Power", 0, ItemCount);
+	ItemCount = BackpackTake (6, STR_SUMMON, "Stones of Summoning", 0, ItemCount);
+	ItemCount = BackpackTake (7, STR_RINGFLIGHT, "Rings of Flight", 0, ItemCount);
+	ItemCount = BackpackTake (8, STR_GLYPH, "Glyphs Of The Ancients", 0, ItemCount);
+	ItemCount = BackpackTake (9, STR_HASTE, STR_HASTE, 0, ItemCount);
+	ItemCount = BackpackTake (10, STR_BLAST, "Discs of Repulsion", 0, ItemCount);
+	ItemCount = BackpackTake (11, STR_POLYMORPH, "Seals of the Ovinomancer", 0, ItemCount);
+	ItemCount = BackpackTake (12, STR_INVISIBILITY, "Invisibility Spheres", 0, ItemCount);
+	ItemCount = BackpackTake (13, STR_CUBEOFFORCE, "Force Cubes", 0, ItemCount);
+	ItemCount = BackpackTake (14, STR_INVINCIBILITY, "Icons of the Defender", 0, ItemCount);
+	ItemCount = BackpackTake (15, STR_BLUEMANA, STR_BLUEMANA, 1, ItemCount);
+	ItemCount = BackpackTake (16, STR_GREENMANA, STR_GREENMANA, 1, ItemCount);
+	ItemCount = BackpackTake (17, STR_ARMORAMULET, STR_ARMORAMULET, 2, ItemCount);
+	ItemCount = BackpackTake (18, STR_ARMORBRACER, STR_ARMORBRACER, 2, ItemCount);
+	ItemCount = BackpackTake (19, STR_ARMORBREASTPLATE, STR_ARMORBREASTPLATE, 2, ItemCount);
+	ItemCount = BackpackTake (20, STR_ARMORHELMET, STR_ARMORHELMET, 2, ItemCount);
 
 	if (!ItemCount) sprint(other,"...Nothing!");
 
@@ -1223,6 +1109,7 @@ void BackpackTouch(void)
 		new = other.weapon;
 	old = other.items;
 	other.items (+) new;
+	self.items = 0;		// [2026-11-12] jsH2+ a bag left with the rest doesn't give its weapons twice
 
 //	change weapons
 	sprint (other, "\n");
@@ -1231,8 +1118,17 @@ void BackpackTouch(void)
 	sound (other, CHAN_ITEM, "weapons/ammopkup.wav", 1, ATTN_NORM);
 	stuffcmd (other, "bf\n");
 
-//	remove the backpack, change self to the player
-	remove(self);
+//	remove the backpack once it's empty, change self to the player
+	if (!BagListItems (other, self, 0))		// [2026-11-12] jsH2+ was always removed
+		remove(self);
+	else
+	{
+		// [2026-11-12] jsH2+ a bag left with the rest waits a second before it gives again, so a
+		// player standing on it doesn't get a message, sound and flash for every shot that spends
+		// mana; and the bag list shows what's left at the next look
+		self.artifact_ignore_time = time + 1;
+		other.healtype = 0;
+	}
 	self = other;
 
 //	change to the weapon
@@ -1242,6 +1138,226 @@ void BackpackTouch(void)
 		NewBestWeapon (old, new);
 
 	W_SetCurrentWeapon ();
+}
+
+// [2026-11-12] jsH2+ [JSH2 REDESIGN] bag contents, the jsp_baglist option on the jsHexen2 Progs page.
+// Aiming at a backpack within reach shows its contents to that player as a centered message:
+// the header centered, then one bulleted line per item with the real count, " (full)" on items
+// the player couldn't take (BackpackHasRoom's rules). The progs can't join strings, so the text
+// is sent as a run of stuffcmd pieces that add up to one "centerprint <text>" console line on the
+// client ('@' starts a line). It is an ordinary center message, so the message background option
+// applies. State lives in Quake fields Raven's progs already declare and nothing else reads on
+// players or bags, so there are no new fields and saves load both ways: on the player,
+// scalerate = the next look, healamount = when the list was last sent, healtype = which bag it
+// showed, walkframe = until when a progs message holds the list off (set in centerprint(),
+// builtin.hc); on a bag, healtype = its id.
+// The list arrives as console text, which the client runs after the frame's other messages: a
+// progs message sent to the player later in the same frame is drawn first and then replaced.
+// Clients on other engines lack the "centerprint" command and print "Unknown command" instead.
+// Written to spend few globals: this progs is close to NHCC's 65536 limit.
+string jsp_baglist (void)
+{
+	return "Show Bag Contents|Aim at a backpack to see what's inside. Off: no list.";
+}
+
+// One bag item, fld being its field: kind 0 an artifact ("Name xN"), 1 mana ("Name N"), 2 armor
+// ("Name"); len is the length of name. With width 0 it returns the larger of w and this line's
+// length. Otherwise it sends the line, padded with spaces to width so the item lines line up on the
+// left while the client centers each line.
+float BagListOne (entity p, entity bag, float fld, string name, float len, float kind, float width, float w)
+{
+	float	n, full, have;
+
+	n = BagField (bag, fld);
+	have = BagField (p, fld);
+	if (kind == 2)
+		full = (n <= have);
+	n = floor (n);
+	if (n <= 0)
+		return w;
+	if (kind == 0)
+		full = (have >= MAX_INV);
+	else if (kind == 1)
+		full = (have >= p.max_mana);
+
+	len += 2;		// the bullet and its space
+	if (kind == 0)
+		len += 1;	// "x"
+	if (kind != 2)
+	{
+		len += 2;	// a space and the first digit
+		if (n >= 10) len += 1;
+		if (n >= 100) len += 1;
+		if (n >= 1000) len += 1;
+	}
+	if (full)
+		len += 7;
+	if (!width)
+	{
+		if (len > w)
+			return len;
+		return w;
+	}
+
+	// the byte before the space is 0x0F, conchars' small centered square (HCC has no \x escape);
+	// \1 draws a full line in the console style (\3, the message style, starts every line)
+	// Hexenwail: our hcc (utils/hcc/pr_lex.c) knows only the \n and \" escapes, so upstream's
+	// \\1 and \\3 lettering codes are left out and every line prints in the message letters.
+	// This text is built only with the jsp_ switch on, which Hexenwail's engine never registers.
+	stuffcmd (p, "@ ");
+	stuffcmd (p, name);
+	if (kind == 0)
+		stuffcmd (p, " x");
+	else if (kind == 1)
+		stuffcmd (p, " ");
+	if (kind != 2)
+		stuffcmd (p, ftos (n));
+	if (full)
+		stuffcmd (p, " (full)");
+	len = width - len;
+	while (len >= 4)
+	{
+		stuffcmd (p, "    ");
+		len -= 4;
+	}
+	while (len >= 1)
+	{
+		stuffcmd (p, " ");
+		len -= 1;
+	}
+	return w;
+}
+
+// Walks the bag in BackpackTouch's order (spawn_health isn't listed: BackpackTouch doesn't give it).
+// With width 0 it returns the widest line; otherwise it sends every line at that width.
+float BagListItems (entity p, entity bag, float width)
+{
+	float	w;
+
+	w = 0;
+	w = BagListOne (p, bag, 0, STR_TORCH, 5, 0, width, w);
+	w = BagListOne (p, bag, 1, STR_HEALTHBOOST, 12, 0, width, w);
+	w = BagListOne (p, bag, 2, STR_SUPERHEALTHBOOST, 10, 0, width, w);
+	w = BagListOne (p, bag, 3, STR_MANABOOST, 15, 0, width, w);
+	w = BagListOne (p, bag, 4, STR_TELEPORT, 12, 0, width, w);
+	w = BagListOne (p, bag, 5, STR_TOME, 13, 0, width, w);
+	w = BagListOne (p, bag, 6, STR_SUMMON, 18, 0, width, w);
+	w = BagListOne (p, bag, 7, STR_RINGFLIGHT, 14, 0, width, w);
+	w = BagListOne (p, bag, 8, STR_GLYPH, 21, 0, width, w);
+	w = BagListOne (p, bag, 9, STR_HASTE, 14, 0, width, w);
+	w = BagListOne (p, bag, 10, STR_BLAST, 17, 0, width, w);
+	w = BagListOne (p, bag, 11, STR_POLYMORPH, 23, 0, width, w);
+	w = BagListOne (p, bag, 12, STR_INVISIBILITY, 19, 0, width, w);
+	w = BagListOne (p, bag, 13, STR_CUBEOFFORCE, 10, 0, width, w);
+	w = BagListOne (p, bag, 14, STR_INVINCIBILITY, 20, 0, width, w);
+	w = BagListOne (p, bag, 15, STR_BLUEMANA, 9, 1, width, w);
+	w = BagListOne (p, bag, 16, STR_GREENMANA, 10, 1, width, w);
+	w = BagListOne (p, bag, 17, STR_ARMORAMULET, 20, 2, width, w);
+	w = BagListOne (p, bag, 18, STR_ARMORBRACER, 7, 2, width, w);
+	w = BagListOne (p, bag, 19, STR_ARMORBREASTPLATE, 11, 2, width, w);
+	w = BagListOne (p, bag, 20, STR_ARMORHELMET, 6, 2, width, w);
+	return w;
+}
+
+void BagListShow (entity p, entity bag)
+{
+	entity	e;
+	float	w, n;
+
+	w = BagListItems (p, bag, 0);
+	if (!w)
+		return;		// nothing listed: instant health or weapons only
+
+	stuffcmd (p, "centerprint ");
+	// a player number, not the player's name: the name would go into the viewer's console line,
+	// where a ';' in it would run as a command. Client edicts are 1..maxclients, so the owner's
+	// place in the entity list is its number.
+	if (coop && bag.owner.classname == "player")
+	{
+		e = nextent (world);
+		n = 1;
+		while (e != bag.owner && n < 32)
+		{
+			e = nextent (e);
+			n += 1;
+		}
+		stuffcmd (p, "Player ");
+		stuffcmd (p, ftos (n));
+		stuffcmd (p, "'s Backpack");
+	}
+	else
+		stuffcmd (p, "Backpack");
+	BagListItems (p, bag, w);
+	stuffcmd (p, "\n");
+}
+
+// Called from PlayerPostThink. Looks about five times a second, and sends the list when the aimed
+// bag changes and then once a second while the player keeps aiming at it; when they look away the
+// list is taken down.
+void BagListCheck (void)
+{
+	entity	e, bag;
+	vector	eye, d;
+	float	along, best;
+
+	if (self.scalerate > time && self.scalerate <= time + 0.2)
+		return;
+	self.scalerate = time + 0.2;
+	if (!cvar ("jsp_baglist"))
+		return;
+	if (!(self.flags & FL_CLIENT) || self.health <= 0 || self.model == "models/sheep.mdl")
+		return;
+
+	// a bag is a trigger, which traceline passes through: take the nearest bag whose box center
+	// (17.5 below its origin) lies within 32 units of the line of sight and in reach, with nothing
+	// solid in between. 32 takes in a bag on the floor seen with a level view from about 90 away.
+	makevectors (self.v_angle);
+	eye = self.origin + self.view_ofs;
+	bag = world;
+	best = 128;
+	e = findradius (eye, 160);
+	while (e)
+	{
+		if (e.touch == BackpackTouch)
+		{
+			d = e.origin - eye;
+			d_z -= 17.5;
+			along = d * v_forward;
+			if (along > 0 && along < best && d * d - along * along < 1024)
+			{
+				traceline (eye, eye + d, TRUE, self);
+				if (trace_fraction == 1)
+				{
+					bag = e;
+					best = along;
+				}
+			}
+		}
+		e = e.chain;
+	}
+
+	if (self.walkframe > time && self.walkframe <= time + 3)
+	{
+		self.healtype = 0;		// a message replaced the list; shown at once on the next aim
+		return;
+	}
+	if (bag == world)
+	{
+		// the list is still the last message: take it down rather than leave it for scr_centertime.
+		// "@" (two empty lines) because a bare "centerprint" has no text and the client can't take that.
+		if (self.healtype)
+			stuffcmd (self, "centerprint @\n");
+		self.healtype = 0;
+		return;
+	}
+
+	if (!bag.healtype)
+		bag.healtype = 1 + floor (random () * 1000000);
+	if (self.healtype == bag.healtype && self.healamount <= time && time < self.healamount + 1)
+		return;
+	self.healtype = bag.healtype;
+	self.healamount = time;
+	BagListShow (self, bag);
 }
 
 void MonsterDropStuff(void)
@@ -1410,6 +1526,151 @@ void BadBackpackDump(entity bag, float total)
 	dprint("\n");
 }
 
+// [2026-11-11] jsH2+ [JSH2 REDESIGN] loose drops, the jsp_loosedrops option on the jsHexen2 Progs page.
+// Anything that is not a player drops its contents as separate pickups instead
+// of one bag, and a monster flings them out the way Quake throws its backpack. Other
+// engines don't register the cvar, read 0, and keep the vanilla drop.
+float LOOSE_MANA_BOTH	= 100;	// kinds past the ARTIFACT_* range (1-15)
+float LOOSE_MANA_BLUE	= 101;
+float LOOSE_MANA_GREEN	= 102;
+float LOOSE_HEALTH		= 103;
+float LOOSE_AMULET		= 104;
+float LOOSE_BRACER		= 105;
+float LOOSE_BREASTPLATE	= 106;
+float LOOSE_HELMET		= 107;
+float LOOSE_MAX			= 8;	// more items than this and the drop stays one bag (see DropBackpack)
+
+// [2026-11-11] jsH2+ [JSH2 REDESIGN] never called: the engine lists the option only when the loaded progs defines this.
+void jsp_loosedrops (void)
+{
+}
+
+void LooseDropOne (float kind, float amount, float i, float a0)
+{
+entity it, oself;
+float a, s;
+
+	it = spawn();
+	setorigin(it, self.origin + '0 0 40');
+	it.flags = FL_ITEM;
+	it.solid = SOLID_TRIGGER;	// StartItem (owner set) makes it PUSHPULL and keeps this velocity
+	it.owner = self;
+	it.artifact_ignore_time = time + 0.1;
+
+	// golden-angle steps (137.5 degrees; Hexen II cos/sin take degrees) keep every
+	// heading well apart without knowing the count.
+	// Breakables and item_spawner keep the vanilla straight pop (spawner prizes sit on
+	// pedestals); from the second item on, Raven's commented-out 20 u/s spread.
+	a = a0 + i * 137.5;
+	s = 20 * (i > 0);
+	it.velocity_z = 200;
+	if (self.flags & FL_MONSTER)
+	{
+		s = random(80,120);
+		it.velocity_z = 300;
+	}
+	it.velocity_x = cos(a) * s;	// component math: vector temporaries cost three globals each
+	it.velocity_y = sin(a) * s;
+
+	oself = self;
+	self = it;
+	if (kind < LOOSE_MANA_BOTH)
+		spawn_artifact(kind, NO_RESPAWN);
+	else if (kind == LOOSE_MANA_BOTH)
+		spawn_item_mana_both(amount);
+	else if (kind == LOOSE_MANA_BLUE)
+		spawn_item_mana_blue(amount);
+	else if (kind == LOOSE_MANA_GREEN)
+		spawn_item_mana_green(amount);
+	else if (kind == LOOSE_HEALTH)
+		spawn_instant_health();
+	else if (kind == LOOSE_AMULET)
+		spawn_item_armor_amulet();
+	else if (kind == LOOSE_BRACER)
+		spawn_item_armor_bracer();
+	else if (kind == LOOSE_BREASTPLATE)
+		spawn_item_armor_breastplate();
+	else
+		spawn_item_armor_helmet();
+	self = oself;
+}
+
+float LooseDropRun (float kind, float n, float amount, float i, float a0)
+{
+	while (n > 0)
+	{
+		LooseDropOne(kind, amount, i, a0);
+		i += 1;
+		n -= 1;
+	}
+	return i;
+}
+
+void DropLooseItems (entity holder)
+{
+float i, a0;
+
+	a0 = random(360);
+	i = LooseDropRun(ARTIFACT_TORCH, holder.cnt_torch, 0, 0, a0);
+	i = LooseDropRun(ARTIFACT_HP_BOOST, holder.cnt_h_boost, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_SUPER_HP_BOOST, holder.cnt_sh_boost, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_MANA_BOOST, holder.cnt_mana_boost, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_TELEPORT, holder.cnt_teleport, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_TOME, holder.cnt_tome, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_SUMMON, holder.cnt_summon, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_INVISIBILITY, holder.cnt_invisibility, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_GLYPH, holder.cnt_glyph, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_HASTE, holder.cnt_haste, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_BLAST, holder.cnt_blast, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_POLYMORPH, holder.cnt_polymorph, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_FLIGHT, holder.cnt_flight, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_CUBEOFFORCE, holder.cnt_cubeofforce, 0, i, a0);
+	i = LooseDropRun(ARTIFACT_INVINCIBILITY, holder.cnt_invincibility, 0, i, a0);
+
+	// one each from here; equal blue and green (every random roll) is the existing
+	// combined-mana pickup
+	if (holder.bluemana && (holder.bluemana == holder.greenmana))
+	{
+		LooseDropOne(LOOSE_MANA_BOTH, holder.bluemana, i, a0);
+		i += 1;
+	}
+	else
+	{
+		if (holder.bluemana)
+		{
+			LooseDropOne(LOOSE_MANA_BLUE, holder.bluemana, i, a0);
+			i += 1;
+		}
+		if (holder.greenmana)
+		{
+			LooseDropOne(LOOSE_MANA_GREEN, holder.greenmana, i, a0);
+			i += 1;
+		}
+	}
+	if (holder.spawn_health)
+	{
+		LooseDropOne(LOOSE_HEALTH, 0, i, a0);
+		i += 1;
+	}
+	if (holder.armor_amulet)
+	{
+		LooseDropOne(LOOSE_AMULET, 0, i, a0);
+		i += 1;
+	}
+	if (holder.armor_bracer)
+	{
+		LooseDropOne(LOOSE_BRACER, 0, i, a0);
+		i += 1;
+	}
+	if (holder.armor_breastplate)
+	{
+		LooseDropOne(LOOSE_BREASTPLATE, 0, i, a0);
+		i += 1;
+	}
+	if (holder.armor_helmet)
+		LooseDropOne(LOOSE_HELMET, 0, i, a0);
+}
+
 /*
 ===============
 DropBackpack
@@ -1418,7 +1679,7 @@ DropBackpack
 void DropBackpack(void)
 {
 	entity item,old_self;
-	float total;
+	float total, loose;
 
 	item = spawn();
 
@@ -1591,7 +1852,18 @@ void DropBackpack(void)
 	item.artifact_ignore_owner_time = time + 2;
 	item.artifact_ignore_time = time + 0.1;
 
-	if ((total == 1 && !item.bluemana && !item.greenmana && !item.spawn_health) ||
+	// [2026-11-11] jsH2+ [JSH2 REDESIGN] loose drops; a player's pack stays a bag, and so does a drop of more
+	// than LOOSE_MAX items (only custom maps carry that many) so it can't flood the map.
+	// total counts artifacts and armor; mana and health add up to three more.
+	loose = (self.classname != "player") && cvar("jsp_loosedrops");
+	if (loose)
+		loose = (total + (item.bluemana > 0) + (item.greenmana > 0) + (item.spawn_health > 0) <= LOOSE_MAX);
+	if (loose)
+	{
+		DropLooseItems(item);
+		remove(item);
+	}
+	else if ((total == 1 && !item.bluemana && !item.greenmana && !item.spawn_health) ||
 	    (total == 0 &&  item.bluemana && !item.greenmana && !item.spawn_health)  ||
 		(total == 0 && !item.bluemana &&  item.greenmana && !item.spawn_health)  ||
 	    (total == 0 && !item.bluemana && !item.greenmana &&  item.spawn_health))
