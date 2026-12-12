@@ -213,6 +213,9 @@ void	CO_Init (void);
 qboolean CO_CompileFile (const char *fileText, const char *fileName);
 def_t	*CO_GenCode (opcode_t *op, def_t *var_a, def_t *var_b);
 void	CO_GenCodeDirect (opcode_t *op, def_t *var_a, def_t *var_b, def_t *var_c);
+def_t	*CO_NewTemp (type_t *type);
+qboolean CO_WritesReturn (int first, qboolean callsOnly);
+def_t	*CO_SaveReturn (int at, type_t *type);
 def_t	*CO_ParseImmediate (void);
 void	CO_ParseDefs (void);
 def_t	*PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocate);
@@ -220,6 +223,7 @@ def_t	*PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 // expr.c
 void	EX_Init (void);
 def_t	*EX_Expression (int priority);
+def_t	*EX_KeepReturn (def_t *e, type_t *type, int end);
 
 // stmt.c
 void	ST_ParseStatement (void);

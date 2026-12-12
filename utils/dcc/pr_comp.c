@@ -221,6 +221,98 @@ static def_t *PR_Statement ( opcode_t *op, def_t *var_a, def_t *var_b)
 
 /*
 ============
+PR_NewTemp
+
+Allocates a temporary the way PR_Statement allocates a result.
+============
+*/
+static def_t *PR_NewTemp (type_t *type)
+{
+	def_t	*t;
+
+	t = (def_t *) SafeMalloc (sizeof(def_t));
+	t->ofs = numpr_globals;
+	t->type = type;
+	numpr_globals += type_size[type->type];
+	return t;
+}
+
+/*
+============
+PR_WritesReturn
+
+True if a statement from `first` on overwrites OFS_RETURN: a call, or one
+of the random opcodes, which leave their value there too.  With
+`callsOnly`, true only for a call, which can also overwrite every OFS_PARM
+global (the callee's own calls write them).
+============
+*/
+static qboolean PR_WritesReturn (int first, qboolean callsOnly)
+{
+	int		i, op;
+
+	for (i = first; i < numstatements; i++)
+	{
+		op = statements[i].op;
+		if (op >= OP_CALL0 && op <= OP_CALL8)
+			return true;
+		if (!callsOnly && op >= OP_RAND0 && op <= OP_RANDV2)
+			return true;
+	}
+	return false;
+}
+
+/*
+============
+PR_KeepReturn
+
+`e` is an operand whose code ended at statement `end` and which has to
+survive the code emitted since then for a later operand (GitHub #731).  If
+`e` is a call's result, still in OFS_RETURN, and that code overwrote
+OFS_RETURN, copy it into a new temporary at `end`, ahead of the code that
+overwrote it.  `end` lies inside the expression being parsed, so no jump
+or patch pointer has been taken past it yet and the statements after it
+can move up by one.  `type` is e's type as it was at `end`: def_ret's type
+belongs to the latest call.  Only a copy that is needed is emitted, so code
+without two calls in one expression compiles exactly as before.
+============
+*/
+static def_t *PR_KeepReturn (def_t *e, type_t *type, int end)
+{
+	def_t	*t;
+	int	op;
+
+	if (e != &def_ret || type->type == ev_void || !PR_WritesReturn(end, false))
+		return e;
+
+	switch (type->type)
+	{
+	case ev_string:		op = OP_STORE_S;	break;
+	case ev_vector:		op = OP_STORE_V;	break;
+	case ev_entity:		op = OP_STORE_ENT;	break;
+	case ev_field:		op = OP_STORE_FLD;	break;
+	case ev_function:	op = OP_STORE_FNC;	break;
+	case ev_pointer:	op = OP_STORE_ENT;	break;
+	default:		op = OP_STORE_F;	break;
+	}
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error ("%s: MAX_STATEMENTS", __thisfunc__);
+	t = PR_NewTemp (type);
+	memmove (&statements[end+1], &statements[end],
+		 (numstatements-end) * sizeof(statements[0]));
+	memmove (&statement_linenums[end+1], &statement_linenums[end],
+		 (numstatements-end) * sizeof(statement_linenums[0]));
+	numstatements++;
+	statements[end].op = op;
+	statements[end].a = OFS_RETURN;
+	statements[end].b = t->ofs;
+	statements[end].c = 0;
+	statement_linenums[end] = statement_linenums[end-1];
+	return t;
+}
+
+/*
+============
 PR_ParseImmediate
 
 Looks for a preexisting constant
@@ -370,10 +462,20 @@ PR_ParseFunctionCall
 */
 static def_t *PR_ParseFunctionCall (def_t *func)
 {
-	def_t		*e, *a1 = NULL, *a2 = NULL;
-	int			arg;
+	def_t		*e, *a1 = NULL, *a2 = NULL, *kept;
+	int			arg, i, j;
+	int			argStart;
 	type_t		*t;
 	dstatement_t	*statement = NULL;
+	type_t		*argTypes[2];
+	int			argEnds[2];
+	/* Arguments from the third on are stored into OFS_PARMn as soon as
+	 * they are parsed.  A call in a later argument overwrites those
+	 * globals, so then the store goes to parmTemps[n] instead, and is
+	 * copied into OFS_PARMn just before this call. */
+	int			parmStores[MAX_PARMS];
+	int			parmOps[MAX_PARMS];
+	def_t		*parmTemps[MAX_PARMS];
 
 	t = func->type;
 
@@ -388,7 +490,44 @@ static def_t *PR_ParseFunctionCall (def_t *func)
 		{
 			if (t->num_parms != -1 && arg >= t->num_parms)
 				PR_ParseError ("too many parameters");
+			if (arg >= MAX_PARMS)
+				PR_ParseError ("More than eight parameters");
+			argStart = numstatements;
 			e = PR_Expression (TOP_PRIORITY);
+
+		// move earlier arguments out of the way of this one's calls; the
+		// stores are redirected first: they lie past argEnds[], and
+		// PR_KeepReturn inserts statements there
+			if (PR_WritesReturn (argStart, true))
+			{
+				for (i = 2; i < arg; i++)
+				{
+					if (parmTemps[i] == NULL)
+					{
+						parmTemps[i] = PR_NewTemp (parmOps[i] == OP_STORE_V ?
+								&type_vector : &type_float);
+						statements[parmStores[i]].b = parmTemps[i]->ofs;
+					}
+				}
+			}
+			for (i = (arg < 2 ? arg : 2) - 1; i >= 0; i--)
+			{
+				kept = PR_KeepReturn (i ? a2 : a1, argTypes[i], argEnds[i]);
+				if (kept == (i ? a2 : a1))
+					continue;
+			// a copy went in at argEnds[i]: what follows it moved
+				if (i)
+					a2 = kept;
+				else
+					a1 = kept;
+				for (j = i + 1; j < arg; j++)
+				{
+					if (j < 2)
+						argEnds[j]++;
+					else
+						parmStores[j]++;
+				}
+			}
 			if (arg == 0 && func->name)
 			{
 			// save information for model and sound caching
@@ -404,20 +543,21 @@ static def_t *PR_ParseFunctionCall (def_t *func)
 				PR_ParseError ("type mismatch on parm %i", arg);
 		// a vector copy will copy everything
 			def_parms[arg].type = t->parm_types[arg];
-			if (arg == 0)
+			if (arg < 2)
 			{
-				a1 = e;
-			}
-			else if (arg == 1)
-			{
-				a2 = e;
+				if (arg == 0)
+					a1 = e;
+				else
+					a2 = e;
+				argTypes[arg] = e->type;
+				argEnds[arg] = numstatements;
 			}
 			else
 			{
-				if (e->type->type == ev_vector)
-					PR_Statement (&pr_opcodes[OP_STORE_V], e, &def_parms[arg]);
-				else
-					PR_Statement (&pr_opcodes[OP_STORE_F], e, &def_parms[arg]);
+				parmOps[arg] = (e->type->type == ev_vector) ? OP_STORE_V : OP_STORE_F;
+				parmStores[arg] = numstatements;
+				parmTemps[arg] = NULL;
+				PR_Statement (&pr_opcodes[parmOps[arg]], e, &def_parms[arg]);
 			}
 			arg++;
 		} while (PR_Check (","));
@@ -429,6 +569,12 @@ static def_t *PR_ParseFunctionCall (def_t *func)
 
 	if (arg > 8)
 		PR_ParseError ("More than eight parameters");
+
+	for (i = 2; i < arg; i++)
+	{
+		if (parmTemps[i] != NULL)
+			PR_Statement (&pr_opcodes[parmOps[i]], parmTemps[i], &def_parms[i]);
+	}
 
 	statement = &statements[numstatements];
 	numstatements++;
@@ -453,6 +599,8 @@ PR_ParseRandom
 static def_t *PR_ParseRandom (void)
 {
 	def_t		*e = NULL, *e2 = NULL;
+	type_t		*type1;
+	int			end1;
 
 	PR_Expect("(");
 
@@ -467,7 +615,10 @@ static def_t *PR_ParseRandom (void)
 		e = PR_Expression (TOP_PRIORITY);
 		if (PR_Check(","))
 		{
+			end1 = numstatements;
+			type1 = e->type;
 			e2 = PR_Expression (TOP_PRIORITY);
+			e = PR_KeepReturn (e, type1, end1);
 			PR_Expect(")");
 			if (e->type == e2->type)
 			{
@@ -572,6 +723,8 @@ static def_t *PR_Expression (int priority)
 	opcode_t	*op, *oldop;
 	def_t		*e, *e2;
 	etype_t		type_a, type_b, type_c;
+	type_t		*leftType;
+	int			leftEnd;
 
 	if (priority == 0)
 		return PR_Term ();
@@ -608,7 +761,10 @@ static def_t *PR_Expression (int priority)
 			{
 				if (((op - pr_opcodes) >= OP_RAND0) && ((op - pr_opcodes) <= OP_RAND2))
 				{
+					leftEnd = numstatements;
+					leftType = e->type;
 					e2 = PR_Expression (priority);
+					e = PR_KeepReturn (e, leftType, leftEnd);
 				//	printf("finding e2 %s %dright assoc %d\n", e2 ? e2->name : "???", e2 ? e2->type->type : -1, priority);
 					PR_Statement (op, e, e2);
 				//	printf("tryying to write %d rand to ofs 1 e:%s e2: %s\n", priority, e ? e->name : "??", e2 ? e2->name : "??");
@@ -617,14 +773,20 @@ static def_t *PR_Expression (int priority)
 				}
 				else if (((op - pr_opcodes) >= OP_RANDV0) && ((op - pr_opcodes) <= OP_RANDV2))
 				{
+					leftEnd = numstatements;
+					leftType = e->type;
 					e2 = PR_Expression (priority);
+					e = PR_KeepReturn (e, leftType, leftEnd);
 				//	printf("finding e2 %s %dright assoc %d\n", e2 ? e2->name: "???", e2 ? e2->type->type : -1, priority);
 					PR_Statement (op, e, e2);
 				//	printf("tryying to write %d rand to ofs 1 e:%s e2: %s\n", priority, e ? e->name : "??", e2 ? e2->name: "??");
 					def_ret.type = e->type;
 					return &def_ret;
 				}
+				leftEnd = numstatements;
+				leftType = e->type;
 				e2 = PR_Expression (priority-1);
+				e = PR_KeepReturn (e, leftType, leftEnd);
 			}
 
 		// type check

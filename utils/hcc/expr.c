@@ -110,6 +110,30 @@ void EX_Init (void)
 
 //==========================================================================
 //
+// EX_KeepReturn
+//
+// `e` is an operand whose code ended at statement `end` and which has to
+// survive the code emitted since then for a later operand.  If `e` is a
+// call's result, still in OFS_RETURN, and that code overwrote OFS_RETURN,
+// copy it out at `end`, ahead of the code that overwrote it.  `type` is
+// e's type as it was at `end`: def_ret's type belongs to the latest call.
+//
+// Only a copy that is needed is emitted, so code without two calls in one
+// expression compiles exactly as before.
+//
+//==========================================================================
+
+def_t *EX_KeepReturn (def_t *e, type_t *type, int end)
+{
+	if (e != &def_ret || type->type == ev_void || !CO_WritesReturn(end, false))
+	{
+		return e;
+	}
+	return CO_SaveReturn(end, type);
+}
+
+//==========================================================================
+//
 // EX_Expression
 //
 //==========================================================================
@@ -124,6 +148,8 @@ def_t *EX_Expression (int priority)
 	etype_t	type_c;
 	int	tag;
 	int	opIndex;
+	int	leftEnd;
+	type_t	*leftType;
 
 	if (priority == 0)
 	{
@@ -177,7 +203,10 @@ def_t *EX_Expression (int priority)
 			}
 			else
 			{
+				leftEnd = numstatements;
+				leftType = e->type;
 				e2 = EX_Expression(priority-1);
+				e = EX_KeepReturn(e, leftType, leftEnd);
 			}
 
 			// Set types a, b, and c
@@ -366,7 +395,19 @@ static def_t *ParseFunctionCall (def_t *func)
 {
 	def_t	*e;
 	def_t	*args[2];
+	type_t	*argTypes[2];
+	int	argEnds[2];
+	// Arguments from the third on are stored into OFS_PARMn as soon as
+	// they are parsed.  A call in a later argument overwrites those
+	// globals, so then the store goes to parmTemps[n] instead, and is
+	// copied into OFS_PARMn just before this call.
+	int	parmStores[MAX_PARMS];
+	int	parmOps[MAX_PARMS];
+	def_t	*parmTemps[MAX_PARMS];
+	def_t	*kept;
 	int	argCount;
+	int	argStart;
+	int	i, j;
 	type_t	*t;
 
 	t = func->type;
@@ -396,7 +437,41 @@ static def_t *ParseFunctionCall (def_t *func)
 			{
 				PR_ParseError("too many parameters");
 			}
+			argStart = numstatements;
 			e = EX_Expression(TOP_PRIORITY);
+
+			// Move earlier arguments out of the way of this one's
+			// calls.  The stores are redirected first: they lie past
+			// argEnds[], and EX_KeepReturn inserts statements there.
+			if (CO_WritesReturn(argStart, true))
+			{
+				for (i = 2; i < argCount; i++)
+				{
+					if (parmTemps[i] == NULL)
+					{
+						parmTemps[i] = CO_NewTemp(parmOps[i] == OP_STORE_V ?
+								&type_vector : &type_float);
+						statements[parmStores[i]].b = parmTemps[i]->ofs;
+					}
+				}
+			}
+			for (i = (argCount < 2 ? argCount : 2) - 1; i >= 0; i--)
+			{
+				kept = EX_KeepReturn(args[i], argTypes[i], argEnds[i]);
+				if (kept == args[i])
+				{
+					continue;
+				}
+				// A copy went in at argEnds[i]: what follows it moved.
+				args[i] = kept;
+				for (j = i + 1; j < argCount; j++)
+				{
+					if (j < 2)
+						argEnds[j]++;
+					else
+						parmStores[j]++;
+				}
+			}
 
 			if (argCount == 0 && func->name)
 			{ // Check for sound / model / file caching
@@ -423,20 +498,24 @@ static def_t *ParseFunctionCall (def_t *func)
 			if (argCount < 2)
 			{
 				args[argCount] = e;
+				argTypes[argCount] = e->type;
+				argEnds[argCount] = numstatements;
 			}
 			else
 			{
 				if (t->parm_types[argCount] == NULL ||		// Variable args
 				    t->parm_types[argCount]->type == ev_vector)
 				{
-					CO_GenCode(&pr_opcodes[OP_STORE_V], e,
-							&def_parms[argCount]);
+					parmOps[argCount] = OP_STORE_V;
 				}
 				else
 				{
-					CO_GenCode(&pr_opcodes[OP_STORE_F], e,
-							&def_parms[argCount]);
+					parmOps[argCount] = OP_STORE_F;
 				}
+				parmStores[argCount] = numstatements;
+				parmTemps[argCount] = NULL;
+				CO_GenCode(&pr_opcodes[parmOps[argCount]], e,
+						&def_parms[argCount]);
 			}
 			argCount++;
 		} while (TK_CHECK(TK_COMMA));
@@ -446,6 +525,15 @@ static def_t *ParseFunctionCall (def_t *func)
 	if (t->num_parms != -1 && argCount != t->num_parms)
 	{
 		PR_ParseError("too few parameters");
+	}
+
+	for (i = 2; i < argCount; i++)
+	{
+		if (parmTemps[i] != NULL)
+		{
+			CO_GenCode(&pr_opcodes[parmOps[i]], parmTemps[i],
+					&def_parms[i]);
+		}
 	}
 
 	CO_GenCodeDirect(&pr_opcodes[OP_CALL0+argCount], func, args[0], args[1]);
@@ -600,6 +688,8 @@ static void PrecacheFile (def_t *e, int ch)
 static def_t *ParseIntrinsicFunc (const char *name)
 {
 	def_t	*expr1, *expr2;
+	type_t	*type1;
+	int	end1;
 
 	if (strcmp(name, "random") == 0)
 	{
@@ -617,7 +707,10 @@ static def_t *ParseIntrinsicFunc (const char *name)
 			}
 			if (TK_CHECK(TK_COMMA))
 			{
+				end1 = numstatements;
+				type1 = expr1->type;
 				expr2 = EX_Expression(TOP_PRIORITY);
+				expr1 = EX_KeepReturn(expr1, type1, end1);
 				if (expr2->type->type != ev_float)
 				{
 					PR_ParseError("'random' : incompatible parameter type");
@@ -651,7 +744,10 @@ static def_t *ParseIntrinsicFunc (const char *name)
 			}
 			if (TK_CHECK(TK_COMMA))
 			{
+				end1 = numstatements;
+				type1 = expr1->type;
 				expr2 = EX_Expression(TOP_PRIORITY);
+				expr1 = EX_KeepReturn(expr1, type1, end1);
 				if (expr2->type->type != ev_vector)
 				{
 					PR_ParseError("'randomv' : incompatible parameter type");
