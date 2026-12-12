@@ -14,12 +14,57 @@ the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/*/ident.hc.  Adding an
 entry without restamping ident.hc fails the build.
 
 Since 2026-12-12, KoMiKoZa/jsHexen2-progs (vendored as a submodule under
-gamecode/vendor/, never compiled from there) is upstream for both the
+gamecode/vendor/) is upstream for both the
 base-game tree (h2) and the Portal of Praevus tree (portals): its one
 portals/ progs plays both campaigns.  Its commits are ported into both
 trees, and our own documented fixes stay on top.  Each sync records the
 upstream refs here, with the reason for anything adapted or not taken.
 See gamecode/vendor/README.md.
+
+The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
+-------------------------------------------------------------------
+The same pinned commit also ships whole, as a game-code setting of its own:
+flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
+unmodified, with upstream's compiler (jsHexen2-hcc 1.0.2, built from source
+as packages.jshexen2-hcc; our hcc cannot build it), and installs
+share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
+portals gamedir; data1 falls back to our flat bundled copy, out loud.
+
+Audit of the image before it shipped (GitHub #162), at 9b682a6:
+- Same bytes as upstream's own build.  Upstream publishes no progs.dat,
+  so its compiler is the reference: our Linux build of jsHexen2-hcc and
+  upstream's released win32 hcc.exe (run under Wine) compile 9b682a6 to the
+  same file, 1036288 bytes, sha256 20358fc6b16f022d2ce86fd238622b85
+  e4d6434cf1279bd920eea1efc63fdb34, file crc 14722, progdefs crc 26905.
+  The build pins that sha256, so a new rev cannot ship unaudited.
+- Field set: unchanged.  511 fields, identical to fieldsets/portals.fields,
+  which is our portals tree's and retail's.  A savegame crosses between
+  sv_gamecode 1 and 3 without dropping entity state (the build checks this
+  too).  Upstream's README promises the same.
+- Function table (tools/progs_audit.py), against retail portals 1.12 (file
+  crc 20799): 2040 shared, none missing, 29 added (the jsp_* markers and the
+  helpers behind its redesigns: bag list, loose drops, level-up text, swim
+  strokes, golem hull, torch douse, centerprint_builtin, and others), 3
+  signatures changed (RandomMonsterGoodies and monster_death_use take a
+  parameter; centerprint is a QC wrapper around builtin 73).  Against our
+  own portals at the same sync (23611d1e6, file crc 10576): 2066 shared;
+  only ours has BadBackpackDump, BagField, BagFieldSet, TorchDropLegacyBlaze
+  and eidolon_enemy (our fixes and our adaptations for our hcc); only theirs
+  has ServerflagsCommand, find_path and monster_checkpos; CheckJump takes a
+  parameter in theirs.
+- Opcode streams differ in about 1200 of the 1935-1961 compared functions
+  either way.  That is the compiler, not the source: jsHexen2-hcc pools
+  temporaries (-ot, 39 registers) and repairs Raven HCC's two-call and
+  if(vector) code generation, so a per-function opcode diff across the two
+  compilers cannot separate source changes from code generation.  The
+  source-level account is upstream's changelog and `git diff 78436a8` in
+  its repository (78436a8 is Raven's v1.12a source, unmodified).
+- CLASS_HENCHMAN drop tail: upstream keeps Raven's "else if (chance < .90)",
+  so 10% of a henchman's 15% drop rolls still give nothing (it only stopped
+  counting that window as a drop).  Ours closes it with a bare else
+  (uhexen2-h77u).  A deliberate balance difference between settings 1 and 3.
+- Engine requirements: no builtin beyond the ones our trees use.  The jsp_*
+  switches it reads are registered by the engine (pr_edict.c), default 0.
 
 
 Hexenwail fork (diverges from 1.29c):
@@ -78,8 +123,8 @@ Hexenwail fork (diverges from 1.29c):
 - jsHexen2 Progs switches, carried with upstream's code: jsp_loosedrops,
   jsp_tempestcharge (portals), jsp_torchblaze, jsp_hammerreturn,
   jsp_baglist, jsp_swimstrokes, jsp_golembox, jsp_levelup.  jsHexen2 turns
-  each on by default; our engine registers none of them, so cvar() reads 0
-  and each plays as Raven's.  centerprint() is now a QC wrapper around
+  each on by default; our engine registers them (CVAR_ARCHIVE) at 0, so each
+  plays as Raven's until set from the console or config.  centerprint() is now a QC wrapper around
   builtin 73 (e95be96).
 - Adapted for our hcc: it compiles a ".float fld" parameter as a new
   entity field, so BackpackTake and BagListOne take an item index and go

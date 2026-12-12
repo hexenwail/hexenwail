@@ -446,6 +446,7 @@
             let
               nixosPkg = self.packages.${system}.nixos;
               gamecodePkg = self.packages.${system}.gamecode;
+              jshexen2Pkg = self.packages.${system}.gamecode-jshexen2;
             in pkgs.runCommand "hexenwail-bundled-${nixosPkg.version}" {
               meta = nixosPkg.meta // {
                 description = "${nixosPkg.meta.description} (with bundled gamecode)";
@@ -470,6 +471,9 @@
                 -t $out/share/hexenwail/hw
               install -Dm644 ${gamecodePkg}/share/hexenwail/siege/strings.txt \
                 -t $out/share/hexenwail/siege
+              # sv_gamecode 3, jsHexen2-progs (GitHub #731): a sibling
+              # namespace, so value 1's flat paths above are unchanged.
+              cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
 
           # Same composition for the dedicated server.  h2ded runs
@@ -481,6 +485,7 @@
             let
               h2dedPkg = self.packages.${system}.h2ded;
               gamecodePkg = self.packages.${system}.gamecode;
+              jshexen2Pkg = self.packages.${system}.gamecode-jshexen2;
             in pkgs.runCommand "hexenwail-h2ded-bundled-${h2dedPkg.version}" {
               meta = h2dedPkg.meta // {
                 description = "${h2dedPkg.meta.description} (with bundled gamecode)";
@@ -498,6 +503,7 @@
               install -Dm644 \
                 ${gamecodePkg}/share/hexenwail/portals/progs.dat \
                 -t $out/share/hexenwail/portals
+              cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
 
           # HexenWorld dedicated server with bundled gamecode.  hwsv needs
@@ -921,6 +927,181 @@
               license = licenses.gpl2Plus;
               platforms = platforms.linux;
               maintainers = [ ];
+            };
+          };
+
+          # jsHexen2-hcc, the HexenC compiler jsHexen2-progs is written for
+          # (GitHub #731).  Used for the jsHexen2 variant below and for
+          # nothing else: our own trees keep our hcc and every gate on it.
+          #
+          # Why a second compiler at all: upstream's source at 9b682a6 does
+          # not build with ours.  Our hcc has no "\\" string escape (hard
+          # error in items.hc) and compiles a ".float fld" parameter as a
+          # new entity field (silently wrong), and without -ot's shared temps
+          # the tree needs 65,518 of the 65,536 globals a progs can address.
+          # Upstream's README names jsHexen2-hcc 1.0.2 as the compiler, so
+          # building with it is what "unmodified" means here.
+          #
+          # Built from source, unpatched.  The tree is written for MSVC, so
+          # two things are supplied from outside it: -std=gnu89, because its
+          # `typedef enum { false, true } qboolean` is not valid C23, and
+          # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
+          # the files are HCC.H-cased, so the build adds lowercase links.
+          # Checked against upstream's own win32 hcc.exe (v1.0.2 release,
+          # run under Wine): both compile 9b682a6 to the same bytes.
+          jshexen2-hcc = pkgs.stdenv.mkDerivation {
+            pname = "jshexen2-hcc";
+            version = "1.0.2";
+
+            src = pkgs.fetchFromGitHub {
+              owner = "KoMiKoZa";
+              repo = "jsHexen2-hcc";
+              rev = "016eb99d6825bac3563a0f6490c8865ee6ce6d9b";	# v1.0.2
+              hash = "sha256-Up7ppvpc/DbmxxffeyGcnBXp5TiRQAUY6m9kuJBypC4=";
+            };
+
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              for f in *.H; do
+                l=$(printf %s "$f" | tr A-Z a-z)
+                [ -e "$l" ] || ln -s "$f" "$l"
+              done
+              $CC -std=gnu89 -O2 -w -Dstrcmpi=strcasecmp -o hcc \
+                -x c hcc.C -x c PR_COMP.C -x c PR_LEX.C -x c CMDLIB.C \
+                -x c expr.c -x c stmt.c -lm
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 hcc $out/bin/jshexen2-hcc
+              runHook postInstall
+            '';
+
+            meta = with pkgs.lib; {
+              description = "jsHexen2's HexenC compiler (HCC), used to build the jsHexen2 gamecode variant";
+              homepage = "https://github.com/KoMiKoZa/jsHexen2-hcc";
+              license = licenses.gpl2Only;
+              platforms = platforms.linux;
+              mainProgram = "jshexen2-hcc";
+            };
+          };
+
+          # jsHexen2-progs' gamecode, built unmodified: sv_gamecode 3
+          # (GitHub #731, #164).  Its own package so packages.gamecode, its
+          # hcc and its gates stay exactly as they are, and the bundled
+          # outputs compose this in beside it.
+          #
+          # The source is fetched at the commit the gamecode/vendor submodule
+          # pins, not read through the submodule: a flake fetched by git URL
+          # or github: carries no submodule content, and `nix build .#default`
+          # has to work from one.  tools/test_gamecode_variant.py keeps this
+          # rev, the submodule pointer and gamecode/vendor/REVIEWED equal --
+          # one pointer, meaning both "our trees are synced to here" and
+          # "the variant ships this" (gamecode/vendor/README.md).
+          #
+          # One tree, portals/, whose progs.dat plays both the original
+          # campaign and Portal of Praevus and needs pak3.pak.  It installs
+          # as variants/jshexen2/portals/progs.dat; the engine runs it in the
+          # portals gamedir (so the vanilla campaign gets it through
+          # -portals) and falls back to our flat data1 copy elsewhere.
+          #
+          # Built as upstream's README says (cd portals; hcc), with
+          # Progs.src named because Linux is case-sensitive.  Upstream's
+          # files are Windows-cased (SUBS.hc, Ai.hc) while Progs.src names
+          # them in lowercase; the build copies each one under the name
+          # Progs.src uses.  No file content changes.
+          gamecode-jshexen2 = let
+            rev = "9b682a6e1041084c754604cf7d4f508d4aa7c709";
+            checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
+              name = "jshexen2-check-src";
+              src = ./.;
+              filter = path: type:
+                let rel = pkgs.lib.removePrefix (root + "/") (toString path);
+                in builtins.elem rel [
+                  "tools" "tools/qcdis.py" "tools/check_progs_fields.py"
+                  "gamecode" "gamecode/fieldsets" "gamecode/fieldsets/portals.fields"
+                ];
+            };
+          in pkgs.stdenvNoCC.mkDerivation {
+            pname = "hexenwail-gamecode-jshexen2";
+            version = builtins.substring 0 7 rev;
+
+            src = pkgs.fetchFromGitHub {
+              owner = "KoMiKoZa";
+              repo = "jsHexen2-progs";
+              inherit rev;
+              hash = "sha256-zcwY5G+P0L9D3KA2HiVr4zb0QkZey/59ES+DP8ZLHJ0=";
+            };
+
+            nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
+            dontConfigure = true;
+
+            buildPhase = ''
+              runHook preBuild
+              cd portals
+              for f in $(grep -oE '^[A-Za-z0-9_]+\.hc' Progs.src); do
+                [ -e "$f" ] && continue
+                m=$(ls | grep -ix -- "$f")
+                if [ -z "$m" ]; then
+                  echo "ERROR: Progs.src names $f and no file matches it." >&2
+                  exit 1
+                fi
+                cp -- "$m" "$f"
+              done
+              jshexen2-hcc -name Progs.src
+              cd ..
+              runHook postBuild
+            '';
+
+            # Two gates.  The field set must be our portals one exactly
+            # (511 fields): a savegame stores entity state by field name, so
+            # a variant that moved a field would drop state silently when a
+            # player crosses between sv_gamecode 1 and 3 (uhexen2-acew).
+            # Upstream's README promises "no entity fields are added or
+            # reordered"; this holds it to that.
+            #
+            # And the bytes are pinned: the sha256 below is the file the
+            # #162 audit compared, byte-identical to upstream's own win32
+            # hcc.exe output for this commit.  Bumping the rev means redoing
+            # that audit, and this makes it impossible to forget.
+            doCheck = true;
+            checkPhase = ''
+              runHook preCheck
+              python3 ${checkSrc}/tools/check_progs_fields.py \
+                --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
+                portals/progs.dat
+              want=20358fc6b16f022d2ce86fd238622b85e4d6434cf1279bd920eea1efc63fdb34
+              got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
+              if [ "$got" != "$want" ]; then
+                echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
+                echo "       A new rev needs the #162 audit redone; see" >&2
+                echo "       docs/BUNDLED_GAMECODE.md, then update this hash." >&2
+                exit 1
+              fi
+              runHook postCheck
+            '';
+
+            installPhase = ''
+              runHook preInstall
+              d=$out/share/hexenwail/variants/jshexen2
+              install -Dm644 portals/progs.dat -t $d/portals
+              install -Dm644 LICENSE $d/LICENSE
+              {
+                echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
+                echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.2 (016eb99)"
+                echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
+                echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
+              } > $d/SOURCE.txt
+              runHook postInstall
+            '';
+
+            meta = with pkgs.lib; {
+              description = "jsHexen2-progs gamecode, unmodified, as Hexenwail's sv_gamecode 3 variant";
+              homepage = "https://github.com/KoMiKoZa/jsHexen2-progs";
+              license = licenses.gpl2Only;
+              platforms = platforms.linux;
             };
           };
 
@@ -1612,6 +1793,11 @@
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/siege/strings.txt \
               -t $out/release/gamecode/siege
+            # sv_gamecode 3, jsHexen2-progs (GitHub #731), under variants/ so
+            # the flat paths above stay what every instruction names.
+            cp -r ${self.packages.${system}.gamecode-jshexen2}/share/hexenwail/variants \
+              $out/release/gamecode/
+            chmod -R u+w $out/release/gamecode/variants
 
             cat > $out/release/gamecode/README.txt <<'EOF'
 Hexenwail compiled gamecode (progs.dat)
@@ -1661,6 +1847,17 @@ and uses whatever gamecode your Hexen II install provides.
 Nothing is moved or deleted, so this is a per-launch decision -- drop the
 switch and you are back on ours.  Use it when you want Raven's 1997 behaviour,
 and when you are reporting a bug and want to say whether it happens both ways.
+
+JSHEXEN2 (variants/jshexen2/)
+-----------------------------
+variants/jshexen2/portals/progs.dat is jsHexen2-progs by KoMiKoZa, unmodified,
+the upstream our own gamecode follows.  Pick it in Options > Game > Gamecode
+from (or sv_gamecode 3); it takes effect on the next new game.  It plays both
+the original campaign and Portal of Praevus, but only through Portal of
+Praevus' game folder: launch with -portals, with portals/pak3.pak installed.
+Without that the engine runs our own gamecode instead and says so in the
+console.  Its optional redesigns are the jsp_* console variables, all off by
+default.  SOURCE.txt in that folder names the exact source and compiler.
 
 RUNNING SOME OTHER GAMECODE
 ---------------------------
@@ -1780,6 +1977,9 @@ EOF
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/siege/strings.txt \
               -t $out/release/linux-x86_64/share/hexenwail/siege
+            cp -r ${self.packages.${system}.gamecode-jshexen2}/share/hexenwail/variants \
+              $out/release/linux-x86_64/share/hexenwail/
+            chmod -R u+w $out/release/linux-x86_64/share/hexenwail/variants
 
             # License files
             mkdir -p $out/release/licenses

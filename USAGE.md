@@ -147,20 +147,40 @@ the two are not the same question — see the status row below.
 | `Bundled` | the copy shipped beside the engine. The default. |
 | `Loose` | your install's own gamedir, where a loose `progs.dat` is currently sitting on top of the pak copy. |
 | `Pak` | your install's own gamedir. Shown instead of `Loose` when nothing is on top of the pak copy — and offered as a *third* setting when something is, so you can reach the retail file underneath without moving anything. |
+| `jsHexen2` | [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs), shipped beside the engine and built unmodified. Plays only through Portal of Praevus' gamedir: see below. |
 
 `Pak` only appears when a loose file is actually shadowing a pak copy of the
 base game's gamecode; anywhere else it would load the identical file `Loose`
 does. The cvar behind the row is `sv_gamecode` (0 = your install, 1 = bundled,
-2 = pak only).
+2 = pak only, 3 = jsHexen2). Any other value means 1.
+
+**jsHexen2** is a third-party bug-fix tree of Raven's game code, and since
+2026-12-12 the upstream our own gamecode tracks. Its one `progs.dat` plays both
+the original campaign and Portal of Praevus and needs Portal of Praevus data, so
+it runs only in the `portals` gamedir: launch with `-portals` (and
+`portals/pak3.pak` installed) and both campaigns run on it. Without `-portals`,
+or without `pak3.pak`, the game runs in `data1` and gets our bundled gamecode
+instead, and the console says so when the map loads:
+
+```
+Gamecode jsHexen2 ships no progs.dat for data1: running the bundled Updated copy.
+```
+
+Its optional redesigns are console variables, all off (Raven's behaviour) by
+default: `jsp_baglist`, `jsp_golembox`, `jsp_hammerreturn`, `jsp_levelup`,
+`jsp_loosedrops`, `jsp_swimstrokes`, `jsp_tempestcharge`, `jsp_torchblaze`.
+Each is described in jsHexen2-progs' README; set one to `1` to turn it on. They
+are saved in your config, and in multiplayer the host's settings apply. Our own
+gamecode reads them too, since it carries jsHexen2's code.
 
 Pass `-vanillaprogs` to ignore the bundled gamecode entirely and load whatever
 your own `data1/` or `portals/` contains — worth quoting in a bug report, since
-it says precisely which gamecode you reproduced against. It outranks all three
-settings above. Deleting the bundled directory has the same effect.
+it says precisely which gamecode you reproduced against. It outranks every
+setting above. Deleting the bundled directory has the same effect.
 
 Which gamecode actually loaded is printed to the console at map load, ending in
-whose code it is (`Raven 1.11`, `hexenwail-<date>`, `hexenwail (undated)` or
-`Third-party`) — the same string the **Gamecode loaded** row in that menu shows:
+whose code it is (`Raven 1.11`, `hexenwail-<date>`, `hexenwail (undated)`,
+`jsHexen2+ <version>` or `Third-party`) — the same string the **Gamecode loaded** row in that menu shows:
 
 ```
 Gamecode: progs.dat from /path/to/progs.dat (H2/v1.11, file crc 12345) -- Raven 1.11

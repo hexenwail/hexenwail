@@ -674,7 +674,7 @@ static const char def_progname[] = "hwprogs.dat";
 #endif
 
 #if !defined(H2W)
-/* WHERE the gamecode about to load should come from.  The three states name a
+/* WHERE the gamecode about to load should come from.  The first three states name a
  * SOURCE, not an author, and that is the whole point of the naming: the first
  * cut called 0 "Classic" and 1 "Updated", which is a claim about whose code
  * runs, and it is false on any install that has a loose copy of OURS sitting in
@@ -692,10 +692,20 @@ static const char def_progname[] = "hwprogs.dat";
  *                           file that would otherwise hide it.  Offered only
  *                           where something IS hiding it, because everywhere
  *                           else it resolves the identical file state 0 does.
+ *   GAMECODE_JSHEXEN2 (3) -- a vendored VARIANT shipped beside the engine:
+ *                           jsHexen2-progs, built unmodified from
+ *                           gamecode/vendor (GitHub #731, #164).  This one
+ *                           does name an author, because choosing whose code
+ *                           runs is the point of it.  It ships for portals/
+ *                           only; every other gamedir falls back to state 1's
+ *                           file, out loud -- see PR_BundledProgsPath.
  *
  * 0 and 1 keep the meanings they were written with, so a config from an older
- * build still says what it always said.  2 is new; it was a synonym for 1
- * before (any nonzero meant "bundle"), which nothing shipped ever wrote.
+ * build still says what it always said.  2 and 3 were synonyms for 1 before
+ * (any nonzero meant "bundle").  Any value this build does not know still
+ * reads as 1, so a config written by a later build with more states selects
+ * our own gamecode rather than a variant that is not here.  The numbers live
+ * in progs.h, where the menu can see them.
  *
  * PR_BundledProgsPath's -vanillaprogs comment argued against ever making this
  * a cvar, on two grounds.  The first still stands and is handled below by
@@ -705,9 +715,22 @@ static const char def_progname[] = "hwprogs.dat";
  * no longer applies now that it is a deliberate player choice with a menu
  * entry rather than something the packager decided for them.  -vanillaprogs
  * still wins outright over all three. */
-#define	GAMECODE_INSTALL	0
-#define	GAMECODE_BUNDLE		1
-#define	GAMECODE_PAKONLY	2
+/* The variant states, and where each one's images live: the bundle's
+ * variants/<dir>/<gamedir>/<progname>.  GAMECODE_BUNDLE is the flat layout
+ * and has no entry; that keeps every path packagers already ship unchanged.
+ * `scope' is the line PR_BundledProgsPath prints when the variant ships no
+ * image for the gamedir being played, and it is the variant's to say: only it
+ * knows what it covers.  GitHub #164, #163. */
+static const struct {
+	int		state;
+	const char	*dir;
+	const char	*label;
+	const char	*scope;
+} pr_gamecode_variants[] = {
+	{ GAMECODE_JSHEXEN2, "jshexen2", "jsHexen2",
+	  "jsHexen2 plays both campaigns from Portal of Praevus' gamedir:\n"
+	  "launch with -portals (needs portals/pak3.pak) to run it.\n" },
+};
 
 cvar_t	sv_gamecode = {"sv_gamecode", "1", CVAR_ARCHIVE};
 
@@ -724,16 +747,31 @@ static const char *PR_FindBundleDir (void);
 ===============
 PR_GamecodeWanted
 
-The cvar's raw integer folded onto one of the three states.  Anything else
+The cvar's raw integer clamped onto one of the four states.  Anything else
 nonzero is GAMECODE_BUNDLE: that is what every nonzero value meant while this
-was a boolean, and a config carrying one predates the third state.
+was a boolean, and it is the safe reading of a value from a build with more
+states than this one -- our own gamecode, never a variant that is not here.
+Public so the menu folds an archived value exactly the way the loader does.
 ===============
 */
-static int PR_GamecodeWanted (int raw)
+int PR_GamecodeWanted (int raw)
 {
-	if (raw == GAMECODE_PAKONLY)
-		return GAMECODE_PAKONLY;
+	if (raw == GAMECODE_PAKONLY || raw == GAMECODE_JSHEXEN2)
+		return raw;
 	return (raw != 0) ? GAMECODE_BUNDLE : GAMECODE_INSTALL;
+}
+
+/* The variants table entry for `state', or -1 if it is not a variant. */
+static int PR_GamecodeVariantIndex (int state)
+{
+	int	i;
+
+	for (i = 0; i < (int)(sizeof(pr_gamecode_variants) / sizeof(pr_gamecode_variants[0])); i++)
+	{
+		if (pr_gamecode_variants[i].state == state)
+			return i;
+	}
+	return -1;
 }
 
 /*
@@ -804,15 +842,19 @@ static int PR_GamecodeState (void)
 ===============
 PR_GamecodeIsUpdated
 
-Should the bundle substitute?  GAMECODE_BUNDLE and nothing else: the other two
-states both load the install's own file, they only disagree about which of the
-install's copies.  Deliberately not widened to "not GAMECODE_INSTALL" -- every
-caller of this is asking about the bundle specifically.
+Should the bundle substitute?  GAMECODE_BUNDLE, and the variant states, whose
+images also come from the bundle (and which fall back to GAMECODE_BUNDLE's
+file where the variant ships none).  The other two states both load the
+install's own file, they only disagree about which of the install's copies.
+Deliberately not widened to "not GAMECODE_INSTALL" -- every caller of this is
+asking about the bundle specifically.
 ===============
 */
 qboolean PR_GamecodeIsUpdated (void)
 {
-	return (PR_GamecodeState() == GAMECODE_BUNDLE);
+	int	state = PR_GamecodeState ();
+
+	return (state == GAMECODE_BUNDLE || PR_GamecodeVariantIndex (state) >= 0);
 }
 
 /*
@@ -848,6 +890,30 @@ qboolean PR_GamecodeAvailable (void)
 	if (!(gameflags & GAME_REGISTERED))
 		return false;
 	return (PR_FindBundleDir() != NULL);
+}
+
+/*
+===============
+PR_GamecodeVariantAvailable
+
+Did this build ship the variant `state' names?  Asked of the directory
+variants/<dir>/ in the bundle, not of any one image in it: which gamedirs a
+variant covers is PR_BundledProgsPath's question, answered per map spawn, and
+repeating it here would make the menu row appear and vanish as the player
+moved between data1 and portals -- the flicker PR_GamecodeAvailable refuses.
+GitHub #163.
+===============
+*/
+qboolean PR_GamecodeVariantAvailable (int state)
+{
+	char	path[MAX_OSPATH];
+	int	v = PR_GamecodeVariantIndex (state);
+
+	if (v < 0 || !PR_GamecodeAvailable())
+		return false;
+	q_snprintf (path, sizeof(path), "%s/variants/%s",
+		    PR_FindBundleDir(), pr_gamecode_variants[v].dir);
+	return (Sys_FileType(path) == FS_ENT_DIRECTORY);
 }
 
 /*
@@ -991,6 +1057,10 @@ reads as the same string at a glance.  A reporter on a build with no stamp
 flipped the source row back and forth, saw the row below apparently not move,
 and concluded the control was broken.  uhexen2-nt96.
 
+After ours, jsHexen2-progs, which sv_gamecode 3 ships: "jsHexen2+ 1.0.0", from
+the identity string its builds carry (PR_JsHexen2Version).  Without this the
+variant a player picked by name in the menu would read back as "Third-party".
+
 Anything unrecognised reads as third-party rather than as Raven: the mods
 measured in the verification matrix (sot 28154, soc 58269, karma2 22850,
 GameOfTomes 41534) all land here correctly.  A Raven build missing from the
@@ -1073,6 +1143,47 @@ static const struct {
 	{ 16640U, PROGS_V111_CRC, "Raven demo" },
 };
 
+/*
+===============
+PR_JsHexen2Version
+
+jsHexen2-progs' version ("1.0.0") if the image just loaded is a build of it,
+else NULL.  Recognised the way jsHexen2's own engine recognises it: its
+README asks every build to keep the first 16 characters of the connect
+message, "jsHexen2+ Progs ", exactly, so a string that starts with them is
+the mark.  Only string starts are tested, so the text inside a longer string
+does not count.  The version is the token after the prefix, digits and dots
+only and at most 15 of them; a build without one reads as "?".  GitHub #731.
+===============
+*/
+static const char *PR_JsHexen2Version (void)
+{
+	static const char	prefix[] = "jsHexen2+ Progs ";
+	static char		version[16];
+	int			i;
+
+	for (i = 0; i + (int)sizeof(prefix) - 1 < pr_stringssize; i++)
+	{
+		const char	*str = pr_strings + i;
+		size_t		n;
+
+		if (i > 0 && pr_strings[i - 1] != '\0')
+			continue;
+		if (strncmp (str, prefix, sizeof(prefix) - 1) != 0)
+			continue;
+		str += sizeof(prefix) - 1;
+		n = strspn (str, "0123456789.");
+		if (n == 0)
+			return "?";
+		if (n >= sizeof(version))
+			n = sizeof(version) - 1;
+		memcpy (version, str, n);
+		version[n] = '\0';
+		return version;
+	}
+	return NULL;
+}
+
 static const char *PR_ClassifyGamecode (void)
 {
 	size_t	i;
@@ -1113,6 +1224,18 @@ static const char *PR_ClassifyGamecode (void)
 	if (ED_FindFunctioni ("BadBackpackDump") != NULL)
 		return "hexenwail (undated)";
 
+	{
+		const char	*js = PR_JsHexen2Version ();
+
+		if (js)
+		{
+			static char	ident[32];
+
+			q_snprintf (ident, sizeof(ident), "jsHexen2+ %s", js);
+			return ident;
+		}
+	}
+
 	return "Third-party";
 }
 
@@ -1142,6 +1265,26 @@ cvar_t	scratch1 = {"scratch1", "0", CVAR_NONE};
 cvar_t	scratch2 = {"scratch2", "0", CVAR_NONE};
 cvar_t	scratch3 = {"scratch3", "0", CVAR_NONE};
 cvar_t	scratch4 = {"scratch4", "0", CVAR_NONE};
+
+/* jsHexen2-progs' optional redesigns (GitHub #731).  The progs read each with
+ * cvar(), and 0 is Raven's behaviour by upstream's own rule ("every other
+ * engine reads 0").  Registered so they can be set from the console and kept
+ * in config.cfg; without registration cvar() reads 0 and nothing can change
+ * that.  Both the jsHexen2 variant (sv_gamecode 3) and our own trees, which
+ * carry upstream's code since the 9b682a6 sync, read them.  The defaults
+ * stay 0, Raven's behaviour, until the maintainer decides otherwise --
+ * jsHexen2 itself defaults them on.  cvar() runs on the server, so in
+ * multiplayer the host's settings apply to everyone. */
+static cvar_t	pr_jsp_switches[] = {
+	{"jsp_baglist",		"0", CVAR_ARCHIVE},
+	{"jsp_golembox",	"0", CVAR_ARCHIVE},
+	{"jsp_hammerreturn",	"0", CVAR_ARCHIVE},
+	{"jsp_levelup",		"0", CVAR_ARCHIVE},
+	{"jsp_loosedrops",	"0", CVAR_ARCHIVE},
+	{"jsp_swimstrokes",	"0", CVAR_ARCHIVE},
+	{"jsp_tempestcharge",	"0", CVAR_ARCHIVE},
+	{"jsp_torchblaze",	"0", CVAR_ARCHIVE},
+};
 #else /* HexenWorld: */
 func_t SpectatorConnect;
 func_t SpectatorThink;
@@ -2862,13 +3005,38 @@ make the bundle dead code.  But nothing creates ~/.hexen2/data1/progs.dat:
 not retail, not any installer.  A file there is a deliberate act, and it is
 the only statement of intent the engine gets, so it wins.  Windows has no
 user directory, so there the ordering is just bundle > install directory.
+
+Only once all of that has said the bundle substitutes does the variant
+(GAMECODE_JSHEXEN2) come in, and only to pick WHICH bundled file: the
+variant's variants/<dir>/<gamedir>/<progname> if it ships one, else state 1's
+flat <gamedir>/<progname>.  It is an addition to the path and never a change
+to whether substitution happens, so none of the conditions above learns
+about it.  The fallback is for gamedirs a variant does not cover --
+jsHexen2-progs ships portals/ only, so the vanilla campaign gets it through
+-portals and data1 gets our own gamecode -- and it falls back to Updated,
+not to the install's file: a player who chose a bug-fix tree asked for fixes
+over retail behaviour (GitHub #163).  Said out loud, because the menu row
+cannot say it (see PR_GamecodeVariantAvailable), and the startup
+"Gamecode:" line then names the file that really loaded.
+
+When `out' is a variant image, `fallback' gets state 1's flat file for the
+same gamedir and progname (empty if the bundle has none), so PR_LoadProgs can
+take it if the variant image turns out to be unreadable or damaged.  That
+failure, too, falls back to our gamecode before it falls back to the
+install's.  Otherwise `fallback' is empty.
 ===============
 */
-static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t outsz)
+static void PR_NoteVariantFallback (int v, const char *gamedir, const char *progname);
+
+static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t outsz,
+				     char *fallback, size_t fallbacksz)
 {
 	unsigned int	path_id, portals_id;
 	const char	*bundle;
 	const char	*gamedir;
+	int		v;
+
+	fallback[0] = '\0';
 
 	/* Hard off switch, still command line only: it exists so a packager or a
 	 * bug report can take the engine's gamecode out of the picture entirely,
@@ -2919,11 +3087,67 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 	if (FS_UserdirHasFile (gamedir, progname))
 		return false;
 
+	v = PR_GamecodeVariantIndex (PR_GamecodeState());
+	if (v >= 0)
+	{
+		q_snprintf (out, outsz, "%s/variants/%s/%s/%s",
+			    bundle, pr_gamecode_variants[v].dir, gamedir, progname);
+		if (Sys_FileType(out) == FS_ENT_FILE)
+		{
+			PR_NoteVariantFallback (-1, NULL, NULL);
+			q_snprintf (fallback, fallbacksz, "%s/%s/%s", bundle, gamedir, progname);
+			if (Sys_FileType(fallback) != FS_ENT_FILE)
+				fallback[0] = '\0';
+			return true;
+		}
+		PR_NoteVariantFallback (v, gamedir, progname);
+	}
+
 	q_snprintf (out, outsz, "%s/%s/%s", bundle, gamedir, progname);
 
 	/* Per-file, not per-install: a bundle carrying data1/progs.dat but not
 	 * portals/progs.dat must degrade for portals alone. */
 	return (Sys_FileType(out) == FS_ENT_FILE);
+}
+
+/*
+===============
+PR_NoteVariantFallback
+
+Says once that variant `v' shipped nothing for this gamedir and the bundled
+Updated file runs instead, with the variant's own account of what it covers --
+or, where this build did not ship the variant at all, that it is not included,
+since telling that player to launch with -portals would send them nowhere.
+v < 0 records that a variant image did load, so the next fallback is said
+again -- the same cadence as the "Gamecode:" line, which repeats only when
+the gamecode really changes.
+===============
+*/
+static void PR_NoteVariantFallback (int v, const char *gamedir, const char *progname)
+{
+	static char	last[MAX_QPATH * 2];
+	char		note[MAX_QPATH * 2];
+
+	if (v < 0)
+	{
+		last[0] = '\0';
+		return;
+	}
+	q_snprintf (note, sizeof(note), "%s/%s/%s",
+		    pr_gamecode_variants[v].dir, gamedir, progname);
+	if (!strcmp (note, last))
+		return;
+	q_strlcpy (last, note, sizeof(last));
+
+	if (!PR_GamecodeVariantAvailable (pr_gamecode_variants[v].state))
+	{
+		Con_Printf ("Gamecode %s is not included in this build: running the bundled Updated copy.\n",
+			    pr_gamecode_variants[v].label);
+		return;
+	}
+	Con_Printf ("Gamecode %s ships no %s for %s: running the bundled Updated copy.\n",
+		    pr_gamecode_variants[v].label, progname, gamedir);
+	Con_Printf ("%s", pr_gamecode_variants[v].scope);
 }
 #endif	/* !H2W */
 
@@ -3438,6 +3662,45 @@ const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatemen
 	return NULL;
 }
 
+#if !defined(H2W)
+/*
+===============
+PR_LoadBundledImage
+
+Loads a bundled gamecode image by absolute path and vets its extents, or
+returns NULL with the hunk restored to `hunkmark'.
+
+The bundle is only ever an optimization over a file that already works, so
+anything doubtful about it surrenders -- to the next candidate, and in the
+end to the player's copy -- instead of escalating to Host_Error.  Said out
+loud because a silent fallback would leave a player whose bundle got
+truncated or quarantined with no account of why their gamecode is not the
+one they chose.  FS_LoadHunkFile() overwrites fs_filesize, file_from_pak and
+FS_LastFileSource() wholesale, so the provenance line still names what
+loaded.
+===============
+*/
+static dprograms_t *PR_LoadBundledImage (const char *path, int hunkmark)
+{
+	dprograms_t	*p;
+	const char	*bad;
+
+	p = (dprograms_t *) FS_LoadHunkFileFromOSPath (path);
+	if (!p)
+		bad = "cannot be opened for reading";
+	else
+		bad = PR_CheckProgsExtents (p, fs_filesize);
+
+	if (bad)
+	{
+		Con_Printf ("Ignoring bundled %s: %s\n", path, bad);
+		Hunk_FreeToLowMark (hunkmark);
+		return NULL;
+	}
+	return p;
+}
+#endif
+
 /*
 ===============
 PR_LoadProgs
@@ -3469,6 +3732,7 @@ void PR_LoadProgs (void)
 #if !defined(H2W)
 	{
 		char	bundled[MAX_OSPATH];
+		char	fallback[MAX_OSPATH];
 		int	hunkmark = Hunk_LowMark ();
 
 		/* Deliberately after PR_GetProgFilename() has returned: that
@@ -3477,32 +3741,17 @@ void PR_LoadProgs (void)
 		 * comparison has already run against the real searchpath.  The
 		 * bundle therefore cannot influence which file is wanted -- only
 		 * where the bytes for it come from.  Keep it in this order. */
-		if (PR_BundledProgsPath (progname, bundled, sizeof(bundled)))
+		if (PR_BundledProgsPath (progname, bundled, sizeof(bundled),
+					 fallback, sizeof(fallback)))
 		{
-			const char	*bad;
-
-			progs = (dprograms_t *) FS_LoadHunkFileFromOSPath (bundled);
-			if (!progs)
-				bad = "cannot be opened for reading";
-			else
-				bad = PR_CheckProgsExtents (progs, fs_filesize);
-
-			if (bad)
-			{
-				/* The bundle is only ever an optimization over a
-				 * file that already works, so anything doubtful
-				 * about it surrenders to the player's copy instead
-				 * of escalating to Host_Error.  Said out loud
-				 * because a silent fallback would leave a player
-				 * whose bundle got truncated or quarantined with no
-				 * account of why their gamecode is not ours.
-				 * FS_LoadHunkFile() below overwrites fs_filesize,
-				 * file_from_pak and FS_LastFileSource() wholesale,
-				 * so the provenance line still names what loaded. */
-				Con_Printf ("Ignoring bundled %s: %s\n", bundled, bad);
-				Hunk_FreeToLowMark (hunkmark);
-				progs = NULL;
-			}
+			/* A variant image first, then -- if it is unusable --
+			 * state 1's flat file it was chosen over, so a player who
+			 * picked a bug-fix variant lands on our fixes before
+			 * Raven's (GitHub #163).  The install's own copy, below,
+			 * only when both fail. */
+			progs = PR_LoadBundledImage (bundled, hunkmark);
+			if (!progs && fallback[0])
+				progs = PR_LoadBundledImage (fallback, hunkmark);
 		}
 		else if (PR_GamecodeIsPakOnly ())
 		{
@@ -3860,6 +4109,10 @@ PR_Init
 */
 void PR_Init (void)
 {
+#if !defined(H2W)
+	int	i;
+#endif
+
 	Cmd_AddCommand ("edict", ED_PrintEdict_f);
 	Cmd_AddCommand ("edicts", ED_PrintEdicts);
 	Cmd_AddCommand ("edictcount", ED_Count);
@@ -3882,6 +4135,8 @@ void PR_Init (void)
 	Cvar_RegisterVariable (&saved2);
 	Cvar_RegisterVariable (&saved3);
 	Cvar_RegisterVariable (&saved4);
+	for (i = 0; i < (int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])); i++)
+		Cvar_RegisterVariable (&pr_jsp_switches[i]);
 #endif
 }
 
