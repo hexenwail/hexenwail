@@ -11,7 +11,7 @@ either one rebuilds `.#gamecode`. A new build-time tool must be added to the
 Some scripts are CI gates, run from `.github/workflows/lint.yml`:
 `menu_soft_parity.py`, `test_soft_cvar_blocks.py`, `test_software_model_flags.py`,
 `test_multiplayer_join.py` and `ironwail_scorecard.py --check`.
-`test_hcc_tail_slack.py`, `test_hcc_two_calls.py`, `test_jsh2colour_threads.py`,
+`test_hcc_tail_slack.py`, `test_hcc_two_calls.py`, `hcc_liveoracle.py`, `test_jsh2colour_threads.py`,
 `test_light_threads.py` and `test_jsh2colour_layout.py` are gates in
 `ci.yml`'s `cross` job instead, because they need the `hcc`, `qbsp`, `light`
 and `jsh2colour` that job builds.
@@ -165,6 +165,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | `mk-synth-testgame.py` | write a Hexen II install with no Raven content (palette, colormap, 2D art, two maps compiled with `.#utils`, an alias model, a sprite, a few dozen lines of gamecode) for `-testdata` and `gpu-validation-check.sh --synth`; `--self-test` checks the tool-free parts |
 | `test_hcc_tail_slack.py` | compile the `hcc_tail_slack/` fixtures with a given `hcc` and apply the engine's operand and function-record bounds to them and to any `progs.dat` named |
 | `test_hcc_two_calls.py` | compile each case in `hcc_two_calls/cases.hc` with a given `hcc` (or `dhcc` with `--dhcc`), run it in a small interpreter of the engine's opcodes and check that an expression or call with two calls in it keeps the first call's result (#731), and that a recursive call leaves its caller's parameters and temporaries intact (#735) |
+| `hcc_liveoracle.py` | for each `progs.dat` named, compute liveness and reaching definitions over every function's control flow and fail if a parameter or temporary is still needed after a call but lies outside the globals `EnterFunction` saves (#735); an independent check of hcc's `SaveAcrossCalls`, written by the audit of #739 |
 
 ---
 

@@ -270,3 +270,31 @@ float(vector v, float n) vp =
 	return v_x + n;
 };
 float() test = { return vp('7 0 0', 2); };
+
+// An operand names only a vector's first word, so a vector parameter read
+// whole after the call has to be held whole, not just its first word.  No
+// later parameter stretches the saved range over it (#739 audit).
+// case vec_parm_last: expect 2
+float(float n, vector v) vlast =
+{
+	if (n < 1)
+		return 0;
+	vlast(n - 1, '0 0 0');
+	return v * '0 1 0';
+};
+float() test = { return vlast(1, '1 2 3'); };
+
+// case vec_parm_only: expect 3
+vector(vector v) vonly =
+{
+	if (v_x < 1)
+		return '0 0 0';
+	vonly('0 0 0');
+	return v;
+};
+float() test =
+{
+	local vector r;
+	r = vonly('1 2 3');
+	return r_z;
+};

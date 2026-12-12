@@ -60,7 +60,8 @@ static def_t *NewVarDef(const char *name, type_t *type);
 static function_t *ParseImmediateStatements(type_t *type);
 static void ParseState(void);
 static void RecordTemp(int ofs, int size);
-static int SaveAcrossCalls(int first, int start, int parmWords);
+static int SaveAcrossCalls(int first, int start, int numParms,
+			   const int *parmSizes);
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
 
@@ -489,13 +490,16 @@ static int JumpOperand (const dstatement_t *st)
 // restored too, harmlessly.
 //
 // `first` is the function's first statement, `start` its parm_start, and
-// `parmWords` the globals its parameters take from there.
+// `parmSizes` the sizes of its `numParms` parameters, which lie from there.
+// A vector parameter is held whole when any word of it is: an operand
+// names only a vector's first word.
 //
 //==========================================================================
 
-static int SaveAcrossCalls (int first, int start, int parmWords)
+static int SaveAcrossCalls (int first, int start, int numParms,
+			   const int *parmSizes)
 {
-	int	words, count, end, need;
+	int	words, count, end, need, parmWords;
 	int	i, j, n, t, s, w, o, lo, hi, loop, jumpOp;
 	int	*calls, *jumps, *targets, *firstRef, *lastRef, *map, *slot;
 	char	*inCallLoop, *loopRef, *held;
@@ -503,6 +507,11 @@ static int SaveAcrossCalls (int first, int start, int parmWords)
 	dstatement_t	*st;
 	int	*operand[3];
 
+	parmWords = 0;
+	for (i = 0; i < numParms; i++)
+	{
+		parmWords += parmSizes[i];
+	}
 	end = numpr_globals;
 	words = end - start;
 	count = numstatements - first;
@@ -605,13 +614,20 @@ static int SaveAcrossCalls (int first, int start, int parmWords)
 #define CALL_BETWEEN(lo, hi) ((hi) > (lo) + 1 && calls[hi] - calls[(lo) + 1] > 0)
 
 	need = start;
-	for (w = 0; w < parmWords && w < words; w++)
+	w = 0;
+	for (i = 0; i < numParms; i++)
 	{
-		if (lastRef[w] >= 0
-			&& (loopRef[w] || CALL_BETWEEN(firstRef[w], lastRef[w])))
+		for (j = 0; j < parmSizes[i] && w + j < words; j++)
 		{
-			need = start + w + 1;
+			o = w + j;
+			if (lastRef[o] >= 0
+				&& (loopRef[o] || CALL_BETWEEN(firstRef[o], lastRef[o])))
+			{
+				need = start + w + parmSizes[i];
+				break;
+			}
 		}
+		w += parmSizes[i];
 	}
 
 	// A temporary is first referenced where it is written.  When no jump
@@ -1082,7 +1098,8 @@ static function_t *ParseImmediateStatements (type_t *type)
 	def_t	*defs[MAX_PARMS];
 	def_t	*scopeDef;
 	def_t	*searchDef;
-	int		start, parmWords, end;
+	int		start, numParms, end;
+	int		parmSizes[MAX_PARMS];
 
 	start = numpr_globals;
 	NumTemps = 0;
@@ -1105,10 +1122,10 @@ static function_t *ParseImmediateStatements (type_t *type)
 	f->builtin = 0;
 
 	// Define the parms
-	parmWords = 0;
+	numParms = 0;
 	for (i = 0; i < type->num_parms; i++)
 	{
-		parmWords += type_size[type->parm_types[i]->type];
+		parmSizes[numParms++] = type_size[type->parm_types[i]->type];
 		defs[i] = PR_GetDef(type->parm_types[i], pr_parm_names[i], pr_scope, true);
 		f->parm_ofs[i] = defs[i]->ofs;
 		if (i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
@@ -1162,7 +1179,7 @@ static function_t *ParseImmediateStatements (type_t *type)
 	// Emit an end of statements opcode
 	CO_GenCode(pr_opcodes, NULL, NULL);
 
-	end = SaveAcrossCalls(f->code, start, parmWords);
+	end = SaveAcrossCalls(f->code, start, numParms, parmSizes);
 	if (end > locals_end)
 	{
 		locals_end = end;

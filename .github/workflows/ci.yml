@@ -623,6 +623,19 @@ jobs:
           python3 tools/test_hcc_two_calls.py "$utils/bin/hcc"
           python3 tools/test_hcc_two_calls.py "$utils/bin/dhcc" --dhcc
 
+      # A recursive call overwrites whatever a function keeps outside the
+      # globals EnterFunction saves, so every parameter or temporary still
+      # needed after a call must lie in [parm_start, parm_start + locals)
+      # (#735).  Checked with liveness over each function's control flow,
+      # not with hcc's own rule, on every image we ship.
+      - name: hcc saves every value held across a call
+        run: |
+          set -euo pipefail
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          mapfile -t dats < <(find "$gamecode/share/hexenwail" -name '*.dat' | sort)
+          [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
+          python3 tools/hcc_liveoracle.py "${dats[@]}"
+
       # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
       # ours, so the engine's globals-tail rules are applied to its image
       # too.  Our hcc compiles the fixtures; only the image is checked.
