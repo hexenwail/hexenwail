@@ -1038,6 +1038,7 @@ int main (int argc, char **argv)
 	int		functionCount, functionSize;
 	int		fileInfo;
 	int		quiet;
+	const char	*aliasFile;
 
 	myargc = argc;
 	myargv = argv;
@@ -1048,6 +1049,7 @@ int main (int argc, char **argv)
 		printf(" -on              : Optimize Name Table\n");
 		printf(" -os              : Optimize String Heap\n");
 		printf(" -noot            : Give every temporary a global of its own\n");
+		printf(" -dumpaliases <f> : List literals -oi gave a named global to file f\n");
 		printf(" -quiet           : Quiet mode\n");
 		printf(" -fileinfo        : Show object sizes per file\n");
 		printf(" -pf              : precache_file() calls go into progs (old HCC compat)\n");
@@ -1145,6 +1147,15 @@ int main (int argc, char **argv)
 	hcc_ShareTemps = CheckParm("-noot") ? false : true;
 	hcc_WarningsActive = CheckParm("-nowarnings") ? false : true;
 	hcc_ShowUnrefFuncs = CheckParm("-urfunc") ? true : false;
+	aliasFile = NULL;
+	p = CheckParm("-dumpaliases");
+	if (p != 0)
+	{
+		if (p >= argc - 1)
+			COM_Error("-dumpaliases needs a file name");
+		aliasFile = argv[p + 1];
+		hcc_LogAliases = true;
+	}
 
 	fileInfo = CheckParm("-fileinfo");
 	quiet = CheckParm("-quiet");
@@ -1203,6 +1214,10 @@ int main (int argc, char **argv)
 			PrintFunction(argv[p]);
 		}
 	}
+
+	// before WriteData, which compacts the string heap under -os
+	if (aliasFile != NULL)
+		CO_WriteAliases(aliasFile);
 
 	// write progdefs.h
 	strcpy(nameptr, "progdefs.h");

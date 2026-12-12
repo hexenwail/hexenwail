@@ -797,9 +797,13 @@ string() test = { S = "zz"; return "ab"; };
 // case literal_after_local_init: expect bytes 6162 with -oi
 string() test = { local string s = "ab"; s = "zz"; return "ab"; };
 
-// (Floats and vectors still reuse named constants under -oi and in dhcc,
-// as Raven's hcc did, and the -oi images depend on it: "float F = 5;
-// F = 7; return 5;" returns 7 there.)
+// Floats and vectors still reuse named constants under -oi and in dhcc,
+// as Raven's hcc did, and the -oi images depend on it, so a write to such
+// a constant changes the literal too.  tools/hcc_oi_alias_check.py fails
+// any shipped image with such a write (#746); this is the hazard it is for.
+// case literal_after_float_init: expect 8 with -oi
+float F = 7;
+float() test = { F = 8; return 7; };
 
 // A vector alias's alias_x must not take over a global of that name.
 // case alias_component_redeclared: expect error dhcc-only
