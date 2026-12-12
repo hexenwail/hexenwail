@@ -954,6 +954,14 @@
                   echo "       See gamecode/hc/*/ident.hc and its progs.src entry." >&2
                   exit 1
                 fi
+                # Exactly one marker, eight digits: the numeric test below
+                # would otherwise error out and read as "not newer".
+                if ! printf '%s\n' "$got" | grep -qxE 'HexenwailGamecode_[0-9]{8}' \
+                   || [ "$(printf '%s\n' "$got" | wc -l)" -ne 1 ]; then
+                  echo "ERROR: $p carries more than one marker or a malformed one:" >&2
+                  echo "       $got" >&2
+                  exit 1
+                fi
                 case $p in
                   gamecode/hc/hw/*|gamecode/hc/siege/*)
                     if [ "''${got#HexenwailGamecode_}" -gt "$newest" ]; then

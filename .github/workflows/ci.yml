@@ -664,7 +664,9 @@ jobs:
       # ident.hc restamped, and must fail, naming what changed, with a
       # literal changed, #691's ring icon line or #751's r2 rename put back,
       # a vector literal moved onto VEC_ORIGIN's shared global, a changed
-      # local initializer, or a new entity field.
+      # local initializer, a returned vector's y or z, or a new entity
+      # field; and two builds whose varargs starteffect argument differs
+      # only in y and z must differ.
       - name: HexenWorld game code stays frozen
         run: |
           set -euo pipefail

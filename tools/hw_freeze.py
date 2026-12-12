@@ -49,7 +49,10 @@ What one normalized statement keeps:
 "k" is a block of 1 or 3 words (a vector), so two temporaries that share
 storage in one build and not in the other still differ.  CALL1 and up carry
 their first two arguments in b and c (pr_exec.c copies them to OFS_PARM0
-and OFS_PARM1), so those are operands too.
+and OFS_PARM1), so those are operands too, read as the callee's parameter
+size says, or as all three words when the call does not name a callee with
+known sizes (a function pointer, a varargs builtin).  RETURN's operand is
+always three words, since OP_RETURN copies three.
 
 Outside the bodies it keeps: the progdefs CRC, each field's name, type and
 offset, each saved global's name, type and initial value, each indexed
@@ -96,7 +99,8 @@ def _sig(names, a, b, c):
 
 
 _sig('DONE', '-', '-', '-')
-_sig('RETURN', 'w', '-', '-')
+# OP_RETURN copies three words whatever the function returns.
+_sig('RETURN', 'u', '-', '-')
 _sig('MUL_F DIV_F ADD_F SUB_F BITAND BITOR AND OR LE GE LT GT EQ_F NE_F',
      'f', 'f', 'F')
 _sig('MUL_V EQ_V NE_V', 'v', 'v', 'F')
@@ -167,7 +171,9 @@ _sig('SWITCH_FNC', 'n', 'j', '-')
 _sig('CASE', 'f', 'j', '-')
 _sig('CASERANGE', 'f', 'f', 'j')
 
-WIDTH = {'v': 3, 'V': 3}
+# 'u': three words of a type the opcode does not say (RETURN, an argument
+# whose callee is not known), each read as 'w'.
+WIDTH = {'v': 3, 'V': 3, 'u': 3}
 
 
 def f32(word):
@@ -243,8 +249,10 @@ class Image:
         # is a denormal is a string or function index: read it as 'w'.
         if t in 'fF' and not 0 < w < 0x800000:
             return fmt_float(w)
+        # Each word as 'f', so a word that is really a string or function
+        # index (storage a vector shares with one) reads as that.
         if t in 'vV':
-            return "'%s %s %s'" % tuple(fmt_float(p.gint(ofs + i))
+            return "'%s %s %s'" % tuple(self.value(ofs + i, 'f')
                                         for i in range(3))
         # The engine reads string 0 as "" (NOT_S, EQ_S compare text), so
         # an empty string reads the same at any offset.
@@ -258,7 +266,9 @@ class Image:
             return 'ent:%d' % w
         if t in 'pP':
             return 'ptr:%d' % w
-        # 'w': RETURN of a constant, whose type the opcode does not say.  No
+        if t == 'u':
+            return '<%s>' % '|'.join(self.value(ofs + i, 'w') for i in range(3))
+        # 'w': a word whose type the opcode does not say.  No
         # float constant is a denormal, so a small nonzero word is a string
         # or a function.
         if w == 0:
@@ -270,16 +280,22 @@ class Image:
         return fmt_float(w)
 
     def call_sig(self, a, sig):
-        """A constant argument in b or c of a call is read as a vector when
-        the callee, if the call names one, takes a vector there."""
-        if self.is_variable(a) or self.name(a) == LOCAL_NAME:
-            return sig
-        callee = self.p.gint(a)
-        if not 0 < callee < self.p.n_fn:
-            return sig
-        sizes = self.parm_size[callee]
-        return (sig[0],) + tuple('v' if t == 'w' and sizes[i] == 3 else t
-                                 for i, t in enumerate(sig[1:]))
+        """The argument in b or c of a call is read as a vector or one word
+        when the call names its callee and the callee's parameter size says
+        which; otherwise (a function pointer, a varargs builtin) as all
+        three words the engine copies."""
+        sizes = None
+        if not (self.is_variable(a) or self.name(a) == LOCAL_NAME):
+            callee = self.p.gint(a)
+            if 0 < callee < self.p.n_fn:
+                sizes = self.parm_size[callee]
+        out = [sig[0]]
+        for i, t in enumerate(sig[1:]):
+            if t == 'w':
+                size = sizes[i] if sizes else 0
+                t = 'v' if size == 3 else 'w' if size == 1 else 'u'
+            out.append(t)
+        return tuple(out)
 
     def body(self, fi):
         """The normalized statements of function index fi."""
@@ -319,9 +335,10 @@ class Image:
             # initializer and a shared -oi literal only as that value, and
             # -on gives the literal's vector the name LCL+, which says
             # nothing.  Later mentions read the same words.
-            if ofs in seen_init:
+            words = range(ofs, ofs + WIDTH.get(t, 1))
+            if all(o in seen_init for o in words):
                 return tok
-            seen_init.update(range(ofs, ofs + WIDTH.get(t, 1)))
+            seen_init.update(words)
             return '%s=%s' % (tok, self.value(ofs, t.lower()))
 
         def operand(ofs, t):
@@ -337,7 +354,9 @@ class Image:
                 return '%+d' % p.jump(ofs)
             if t == 'A':
                 return 'A:' + self.array_name(ofs)
-            width = WIDTH.get(t, 1)
+            # A 'u' operand is classified, and numbered, by its first word;
+            # its value and initial value still cover all three.
+            width = 1 if t == 'u' else WIDTH.get(t, 1)
             if ofs < RESERVED_OFS:
                 return 'R%d' % ofs
             # hcc interleaves immediates with locals, so the locals span

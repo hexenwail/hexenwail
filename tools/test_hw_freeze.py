@@ -14,8 +14,12 @@ gate's verdict on each edit:
         (Use_RingFlight), #751's rename of imp_find_target's r2, which
         turned a global into a local, a vector literal changed to one that
         -oi stores in VEC_ORIGIN's global (head.hc, medusa.hc), a changed
-        local initializer (world.hc), and a new entity field; each failure
-        must name what changed
+        local initializer (world.hc), the y or z of a returned vector
+        constant (check_axis_move in MG_AI.hc), and a new entity field;
+        each failure must name what changed
+  pair  two builds whose starteffect origin argument differs only in y
+        and z must differ from each other (starteffect is a varargs
+        builtin, so nothing types that argument)
 
 With HCODE_ARCHIVE set to a checkout of sezero's uhexen2-hcode_archive, it
 also compiles Raven's hw-0.15 and siege-0.15 sources and checks that
@@ -117,6 +121,30 @@ def local_init(tree):
          "local float\tolddmmode = 5;")
 
 
+def returned_vector(yz):
+    # OP_RETURN copies three words; check_axis_move ends "return '0 0 0';"
+    # (hw MG_AI.hc:714, siege :725), so a change in y or z must show.
+    def fn(tree):
+        mg = tree / "MG_AI.hc"
+        text = mg.read_text(encoding="latin-1")
+        old = "\t\treturn checkdir;\n\t}\n\treturn '0 0 0';\n}"
+        if text.count(old) != 1:
+            raise SystemExit("FAIL: %s: expected one check_axis_move tail" % mg)
+        mg.write_text(text.replace(old, old.replace("'0 0 0'", "'%s'" % yz)),
+                      encoding="latin-1")
+    return fn
+
+
+def starteffect_origin(yz):
+    # starteffect is "(...) : 88", so the call's c operand (the origin) has
+    # no parameter size to type it: all three words must still count.
+    def fn(tree):
+        edit(tree / "bldrain.hc",
+             "\n\tstarteffect(CE_BLDRN_EXPL, self.origin-self.movedir*6,'0 0 0', HX_FRAME_TIME);",
+             "\n\tstarteffect(CE_BLDRN_EXPL, '%s','0 0 0', HX_FRAME_TIME);" % yz)
+    return fn
+
+
 def new_field(tree):
     # entity.hc declares the fields; one more changes the field set.
     edit(tree / "entity.hc", ".float init_exp_val;\n",
@@ -137,6 +165,10 @@ CASES = [
     ("a vector literal that shares VEC_ORIGIN (medusa.hc)", ("hw",),
      vec_literal_medusa, ["func MedusaThrowHead"]),
     ("a local's initializer (world.hc)", ("hw",), local_init, ["func "]),
+    ("a returned vector constant's z (check_axis_move)", TREES,
+     returned_vector("0 0 5"), ["func check_axis_move"]),
+    ("a returned vector constant's y and z (check_axis_move)", TREES,
+     returned_vector("0 7 5"), ["func check_axis_move"]),
     ("a new entity field", TREES, new_field, ["field "]),
 ]
 
@@ -165,6 +197,41 @@ def run_cases(hcc, work):
             if not ok:
                 failures.append("%s (%s): %s" % (name, t, why))
             shutil.rmtree(tree)
+    return failures
+
+
+# Two edits that must compile to different records from each other (not
+# from the baseline, which both already differ from).
+PAIRS = [
+    ("a varargs builtin's vector argument, y and z only (starteffect)",
+     TREES, starteffect_origin("1 2 3"), starteffect_origin("1 9 9"),
+     "func BloodMissileTouch"),
+]
+
+
+def run_pairs(hcc, work):
+    failures = []
+    for name, trees, fa, fb, want in PAIRS:
+        for t in trees:
+            dats = []
+            for i, fn in enumerate((fa, fb)):
+                tree = work / ("pair-%s-%d" % (t, i))
+                shutil.copytree(ROOT / "gamecode/hc" / t, tree)
+                for p in tree.rglob("*"):
+                    p.chmod(0o644 if p.is_file() else 0o755)
+                fn(tree)
+                dats.append(compile_tree(hcc, tree))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = hw_freeze.main(["diff", "--brief", str(dats[0]), str(dats[1])])
+            text = out.getvalue()
+            ok = rc == 1 and want in text
+            print("%s  %-6s %s" % ("ok  " if ok else "FAIL", t, name))
+            if not ok:
+                failures.append("%s (%s): expected %s to differ, got %d:\n%s"
+                                % (name, t, want, rc, text[:2000]))
+            for i in (0, 1):
+                shutil.rmtree(work / ("pair-%s-%d" % (t, i)))
     return failures
 
 
@@ -197,6 +264,7 @@ def main(argv):
     with tempfile.TemporaryDirectory() as d:
         work = Path(d)
         failures = run_cases(hcc, work)
+        failures += run_pairs(hcc, work)
         archive = os.environ.get("HCODE_ARCHIVE")
         if archive:
             failures += raven_control(hcc, work, Path(archive))
