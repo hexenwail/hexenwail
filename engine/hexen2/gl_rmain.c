@@ -281,7 +281,13 @@ cvar_t	r_lerp_viewmodel = {"r_lerp_viewmodel", "0", CVAR_ARCHIVE};
  * rests crisply on any keyframe (uhexen2-1bki).  Halving completes the
  * blend in 1.5 frames at 30 Hz, 3.0 at 60, 4.5 at 90, 6.0 at 120, 7.2
  * at 144 — pose lands at every refresh in the 30–144 Hz range.  Set
- * 0 for the legacy buttery full-duration blend. */
+ * 0 for the legacy buttery full-duration blend.
+ *
+ * NOTE: the ratios above were worked out when the listen server ran at
+ * 20 Hz.  It has run at sv_physfps (72 Hz by default) since
+ * 0.8.0-beta.r16, so a pose now changes on a 1/72 s boundary and 60 Hz
+ * vsync is no longer a clean ratio.  The default has not been re-measured
+ * at 72 Hz; that is the question to answer before changing it. */
 cvar_t	r_lerp_complete = {"r_lerp_complete", "1", CVAR_ARCHIVE};
 /* Comma-separated list of model names that bypass animation lerp — torches
  * and self-animating flames want discrete pose switching to keep the flame
@@ -2235,9 +2241,10 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 		 * viewmodel (large pose-to-pose deltas read as a stuttery
 		 * wobble at full lerptime, uhexen2-43f8); driven by
 		 * r_lerp_complete for world entities, which at clean
-		 * render:physics ratios (notably 60 Hz vsync vs 20 Hz
-		 * physics) otherwise stop short of blend=1.0 and never land
-		 * on a keyframe (uhexen2-1bki). */
+		 * render:physics ratios (notably 60 Hz vsync vs the 20 Hz
+		 * physics of the time; sv_physfps is 72 Hz now, see the
+		 * cvar's comment) otherwise stop short of blend=1.0 and
+		 * never land on a keyframe (uhexen2-1bki). */
 		float effective_lerptime = (e == &cl.viewent || r_lerp_complete.integer)
 				? e->lerptime * 0.5f
 				: e->lerptime;
