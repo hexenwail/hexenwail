@@ -638,6 +638,18 @@ jobs:
           [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
           python3 tools/hcc_liveoracle.py "${dats[@]}"
 
+      # A school fish writes fish_leader_count only through leaders that are
+      # still fish; the counter shares the player's camera_time slot (#759).
+      # Runs the compiled fish_follow, and pins mezzo_reflect_trig_touch's
+      # "!x.flags2&FL_ALIVE" to hcc's "!(x & F)" reading.
+      - name: fish_follow writes only through live fish
+        run: |
+          set -euo pipefail
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          out=$gamecode/share/hexenwail
+          python3 tools/test_fish_follow_leader.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
       # hcc puts most temporaries in a pool of globals every function
       # shares (#741), which renumbers the globals of every image.  Each
       # tree compiled again with -noot, a global per temporary as before,
