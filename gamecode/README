@@ -6,20 +6,99 @@ Changes
 
 Everything from 2022-06-12 (1.29c) down is Raven's and uHexen2's history.
 Above it are the Hexenwail fork's own divergences from 1.29c, newest first.
-Our .hc wins, and every divergence gets an entry here.  Bracketed hashes are
-the commits that carry each change.
+Every divergence gets an entry here.  Bracketed hashes are the commits that
+carry each change.
 
 The build checks this file: the newest "YYYY-MM-DD [...]:" entry must match
 the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/*/ident.hc.  Adding an
 entry without restamping ident.hc fails the build.
 
-Sibling forks are vendored under gamecode/vendor/ as reference trees only;
-nothing there is compiled.  Importing from them means writing our own hunk
-and recording it here with the upstream ref.  See gamecode/vendor/README.md.
+Since 2026-12-12, KoMiKoZa/jsHexen2-progs (vendored as a submodule under
+gamecode/vendor/, never compiled from there) is upstream for both the
+base-game tree (h2) and the Portal of Praevus tree (portals): its one
+portals/ progs plays both campaigns.  Its commits are ported into both
+trees, and our own documented fixes stay on top.  Each sync records the
+upstream refs here, with the reason for anything adapted or not taken.
+See gamecode/vendor/README.md.
 
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-12 [jsHexen2-progs 8e88d1f..9b682a6, GitHub #731]:
+- Synced h2 and portals to jsHexen2-progs main (9b682a6, 2026-11-22).  All
+  66 upstream commits in that range that touch game code were triaged: 51
+  adopted, 9 adapted, 2 already present, 2 superseded by our code, 1
+  declined, 1 not game code.  The full table, with the trees each change
+  landed in, is in the PR for #731.  Credit for every change below:
+  KoMiKoZa/jsHexen2-progs.  Upstream's own "[date] jsH2+" comments are
+  kept verbatim at each change so later syncs diff cleanly; our
+  reconciliations are marked "Hexenwail:".
+- Bug fixes, both trees unless noted: HeaveHo lifts straight up (6419bcb);
+  dropped armor gives its armor (28d692c); a monster that loses its enemy
+  returns to its path or stands, instead of pacing at the corpse (7bd2a94,
+  ai.hc and progs2's ai2.hc); the last path_corner ends the path instead of
+  leading to the player (79aefbf); armor_calc reads each class's own four
+  values (27e0dda, 9662622; h2's clamp is 0-12, its table has 4 classes);
+  FindTarget's sight shortcut needs a live enemy (b9c19e1); a thrown item
+  spawns where its box fits (1fb7bf7); Scarab Staff charge pace and sound
+  (3540d74, 3a2360b); standing on a barrel no longer pushes it (abb3791)
+  and pushing one scrapes (8d014e1); imp swoop hit (de01716); the returning
+  tomed hammer no longer shoves its thrower (a099c06); backpacks: a bag
+  with nothing takeable stays, you take what fits and the rest stays, a
+  partly taken bag waits 1 s (8d98ee4, 0778bc4, dcedcb5); Raven's "=="
+  for "=", missing "()" and "=" in an if (607a622): door_crash_next,
+  floating barrels, imp death frame, medusa sidestep; medusa hunts again
+  out of sight (286a21c); gauntlet punch 2 and reusable monster-jump spots
+  (2a97ca9; tibet2 and tibet9 monsters now jump every time), portals' bubble
+  emitters (2a97ca9; h2's are disabled code); vector tests written as
+  != '0 0 0' (e8f8d81); ice mace repeated swing fires (163ec37); medusa
+  gaze beam message order (267c8db); jump grunt, glide and splashes on
+  their own channels, CHAN_JUMP 5 and CHAN_SPLASH 6 (2b4eff2, dc983a9).
+  Portals only (Demoness): Tempest Staff pacing (2081855) and flame orb
+  cast (c533f4a).
+- HCC two-call expressions (9fbe0c6, dd3347c) and locals named like
+  globals (ddac294): rewritten in both trees as upstream did.  Our hcc has
+  the two-call bug as well; the compiler fix is GitHub #732.
+- Torch, both trees: EF_TORCHLIGHT is its own server-only bit, 1024, not 6
+  (MUZZLEFLASH|BRIGHTLIGHT); world.hc's lightstyle 6 is now a literal
+  (jsHexen2-progs 660f17b, a prerequisite from before 8e88d1f).  This also
+  repairs our 2026-10-28 port of the Tempest Staff light guard, whose
+  EF_TORCHLIGHT test matched the staff's own BRIGHTLIGHT while the
+  constant was 6.  DouseTorch is restored and always on: going under water
+  puts the torch out and it cannot be lit there (68cc25e, 288dc7a).
+  UseTorch reads the burn phase from torchthink (943d0a0); with
+  jsp_torchblaze off that is Raven's rule, a refresh only in the full burn.
+  Portals also takes f997888 (pay at use; h2 always paid at use).
+- Tempest Staff, portals only: upstream's lightwp.hc as of 9b682a6, which
+  carries the pre-range 03db4a6 base that cfc07ce, 2081855 and 3802965
+  build on: Suc_Litn_Fire re-entry guard, one hum per ball, one fire sound,
+  the charge light dropped on a weapon switch.  Our uHexen2 drawflags line
+  for the ball is kept.
+- jsHexen2 Progs switches, carried with upstream's code: jsp_loosedrops,
+  jsp_tempestcharge (portals), jsp_torchblaze, jsp_hammerreturn,
+  jsp_baglist, jsp_swimstrokes, jsp_golembox, jsp_levelup.  jsHexen2 turns
+  each on by default; our engine registers none of them, so cvar() reads 0
+  and each plays as Raven's.  centerprint() is now a QC wrapper around
+  builtin 73 (e95be96).
+- Adapted for our hcc: it compiles a ".float fld" parameter as a new
+  entity field, so BackpackTake and BagListOne take an item index and go
+  through BagField()/BagFieldSet() (0778bc4, e95be96); it has no "\\"
+  escape, so the bag list's and level-up's \1/\3 lettering codes are
+  dropped (144bb5b, 8822790).  h2's level-up keeps Pa3PyX's version
+  (8822790, 2a4c94d).
+- Reconciled with uHexen2 code: tomed meteor (b6281c9) keeps Pa3PyX's
+  0.5 s cooldown and takes only the re-entry guard; Assassin hiding
+  (27888e1, bb870c4, 6c3ba31) is Pa3PyX's CheckAbilities, which has no such
+  bug; eae4f6a sets still_time to 0, not -1, because Pa3PyX's version
+  keeps a start time there.  The previous-weapon guard (ad82a1b) was
+  already in both trees.
+- Not taken: 557e205 (a comment on jsHexen2's connect line, which we do
+  not print); 1274d58 in h2 only (current_yaw is a saved global, and h2
+  keeps retail's).
+- Field sets unchanged (h2 497, portals 511).  portals uses 65499 of the
+  65536 globals a version 6 progs can address.
+- ident.hc (h2, hw, portals, siege): restamped to 20261212.
 
 2026-12-11 [GitHub #691, found missing from this file by the #167 audit]:
 - invntory.hc (h2, hw, portals, siege): Use_RingFlight sets RING_FLIGHT in

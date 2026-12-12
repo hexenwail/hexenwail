@@ -315,7 +315,7 @@ void pent_keep_vel ()
 	self.think=pent_keep_vel;
 	if(self.velocity!='0 0 0')
 		self.movedir=normalize(self.velocity);
-	else if(self.movedir)
+	else if(self.movedir != '0 0 0')
 		self.velocity=self.movedir*500;
 //	else
 //		dprint("pent in air with no vel!\n");
@@ -327,7 +327,7 @@ void pent_ball () [++ $ball000 .. $ball010]
 	self.movechain.frame=self.frame;
 	if(self.velocity!='0 0 0')
 		self.movedir=normalize(self.velocity);
-	else if(self.movedir)
+	else if(self.movedir != '0 0 0')
 		self.velocity=self.movedir*500;
 //	else//remdp
 //		dprint("pent in air with no vel!\n");
@@ -807,7 +807,8 @@ float goalheight,dot,goaldist;
 				{
 					if(!movestep(0,0,movespeed, FALSE))
 					{
-						if(movestep(0,0,0 - movespeed, FALSE)&&random()<0.5)
+						// [2026-11-12] jsH2+ random() first: HCC lost movestep()'s result when a call followed it
+						if(random()<0.5&&movestep(0,0,0 - movespeed, FALSE))
 						{
 							self.level=0 - movespeed;
 							self.t_width=time+7;

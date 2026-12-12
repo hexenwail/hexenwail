@@ -321,9 +321,10 @@ void MedusaGaze (vector org, vector destiny, entity loser) [++ $medusa1 .. $medu
 	ai_face();
 	WriteByte (MSG_BROADCAST, SVC_TEMPENTITY);
 	WriteByte (MSG_BROADCAST, TE_STREAM_GAZE);
+	// [2026-11-18] jsH2+ entity first, as every engine reads a stream: Raven wrote it after the flags and duration, so the beam only flickered
+	WriteEntity (MSG_BROADCAST, self);
 	WriteByte (MSG_BROADCAST, 1+STREAM_ATTACHED);
 	WriteByte (MSG_BROADCAST, 4);
-	WriteEntity (MSG_BROADCAST, self);
 	WriteCoord (MSG_BROADCAST, org_x);
 	WriteCoord (MSG_BROADCAST, org_y);
 	WriteCoord (MSG_BROADCAST, org_z);
@@ -479,12 +480,13 @@ float r, loscheck1,loscheck2;
 	traceline (org, dir, FALSE, self);
 	if (trace_ent != self.enemy)
 	{	// don't have a clear shot, so move to a side
+		// [2026-11-13] jsH2+ these two were "==", so the medusa never stepped aside
 		if (self.attack_state != AS_SLIDING)
-			self.attack_state == AS_SLIDING;
+			self.attack_state = AS_SLIDING;
 		return FALSE;
 	}
 	else
-		self.attack_state == AS_STRAIGHT;
+		self.attack_state = AS_STRAIGHT;
 			
 	destiny = self.enemy.origin+self.enemy.view_ofs;
 //FIXME: account for z difference
@@ -823,6 +825,11 @@ void medusa_hunt () [++ $medusa1 .. $medusa29]
 		ai_run(0);
 	else
 		ai_run(self.speed);
+
+	// [2026-11-13] jsH2+ only MedusaCheckAttack sets her back to straight, and it doesn't run
+	// while she can't see you, so she would keep sidestepping instead of hunting you
+	if(!enemy_vis&&self.attack_state==AS_SLIDING)
+		self.attack_state=AS_STRAIGHT;
 
 	if(!enemy_vis)
 		if(random()<0.1&&random()<0.5)

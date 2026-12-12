@@ -863,7 +863,9 @@ entity spot;
 	self.absorb_time+= TimeDiff;
 	self.last_impact+= TimeDiff;
 	self.sheep_sound_time+= TimeDiff;
-	self.still_time+= TimeDiff;
+	self.still_time=0;	// [2026-11-22] jsH2+ (jsHexen2-progs eae4f6a) arriving starts the hiding wait over.
+				// Hexenwail: 0, not upstream's -1: Pa3PyX's CheckAbilities (specials.hc) keeps the start
+				// time here with 0 for not started, and shifting that 0 by TimeDiff made a start long past
 	self.last_onground+= TimeDiff;
 	self.invincible_time+= TimeDiff;
 	self.show_hostile+= TimeDiff;
@@ -1147,10 +1149,20 @@ void() PlayerJump =
 		if (self.swim_flag < time)
 		{
 			self.swim_flag = time + 1;
+			// [2026-11-13] jsH2+ [JSH2 REDESIGN] jsp_swimstrokes: wait out the sample as SwimStroke does (same
+			// waits), so the next stroke neither cuts it nor plays over it; swim2 lasts 1.23 s, past Raven's 1 s
 			if (random() < 0.5)
+			{
 				sound (self, CHAN_BODY, "player/swim1.wav", 1, ATTN_NORM);
+				if (cvar("jsp_swimstrokes"))
+					self.swim_flag = time + random(1.1,1.4);
+			}
 			else
+			{
 				sound (self, CHAN_BODY, "player/swim2.wav", 1, ATTN_NORM);
+				if (cvar("jsp_swimstrokes"))
+					self.swim_flag = time + random(1.35,1.65);
+			}
 		}
 
 		return;
@@ -1176,9 +1188,9 @@ void() PlayerJump =
 	if(self.model=="models/sheep.mdl")//self.modelindex==modelindex_sheep)
 		sheep_sound(1);
 	else if(self.playerclass==CLASS_ASSASSIN)
-		sound (self, CHAN_BODY,"player/assjmp.wav", 1, ATTN_NORM);
+		sound (self, CHAN_JUMP,"player/assjmp.wav", 1, ATTN_NORM);	// [2026-11-22] jsH2+ was CHAN_BODY
 	else
-		sound (self, CHAN_BODY,"player/paljmp.wav", 1, ATTN_NORM);
+		sound (self, CHAN_JUMP,"player/paljmp.wav", 1, ATTN_NORM);	// [2026-11-22] jsH2+ was CHAN_BODY
 
 //	if (self.playerclass == CLASS_PALADIN)				// Can't put this in until SV_GetSpace is fixed
 //		sound (self, CHAN_BODY, "player/pa1jmp.wav", 1, ATTN_NORM);
@@ -1275,7 +1287,7 @@ void() WaterMove =
 	{  // Getting out of the water
 		if (self.flags & FL_INWATER)
 		{	// play leave water sound
-			sound (self, CHAN_BODY, "raven/outwater.wav", 1, ATTN_NORM);
+			sound (self, CHAN_SPLASH, "raven/outwater.wav", 1, ATTN_NORM);	// [2026-11-22] jsH2+ was CHAN_BODY
 			self.flags(-)FL_INWATER;
 			self.lefty = 0;
 		}
@@ -1308,23 +1320,62 @@ void() WaterMove =
 	{
 		self.splash_time = time + .05;
 
-		// player enter water sound
+		// player enter water sound ([2026-11-22] jsH2+ on CHAN_SPLASH, was CHAN_BODY)
 		if (self.watertype == CONTENT_LAVA)
-			sound (self, CHAN_BODY, "raven/inlava.wav", 1, ATTN_NORM);
+			sound (self, CHAN_SPLASH, "raven/inlava.wav", 1, ATTN_NORM);
 		else if (self.watertype == CONTENT_WATER)
 		{
-			sound (self, CHAN_BODY, "raven/inh2o.wav", 1, ATTN_NORM);
+			sound (self, CHAN_SPLASH, "raven/inh2o.wav", 1, ATTN_NORM);
 		}
 		else if (self.watertype == CONTENT_SLIME)
-			sound (self, CHAN_BODY, "player/slimbrn1.wav", 1, ATTN_NORM);
+			sound (self, CHAN_SPLASH, "player/slimbrn1.wav", 1, ATTN_NORM);
 
 		self.flags(+)FL_INWATER;
 		self.dmgtime = 0;
+
+		if (cvar("jsp_swimstrokes"))	// [2026-11-13] jsH2+ [JSH2 REDESIGN] no stroke over the splash
+			self.swim_flag = time + 1.3;
 	}
 
 	if (! (self.flags & FL_WATERJUMP) )
 		self.velocity = self.velocity - 0.8*self.waterlevel*frametime*self.velocity;
 };
+
+// [2026-11-13] jsH2+ [JSH2 REDESIGN] never called: the engine lists the option only when the loaded progs defines this
+string jsp_swimstrokes (void)
+{
+	return "Swim Strokes|Swimming in water or slime plays stroke sounds as you move. Off: only when you press jump to swim up.";
+}
+
+// [2026-11-13] jsH2+ [JSH2 REDESIGN] jsp_swimstrokes: Raven played a stroke only from PlayerJump.
+// 80 u/s is above the idle drift to the bottom (60 at most), so floating still is silent; wading
+// waist-deep on the floor is walking. CHAN_AUTO: the body channel carries the low-air beep.
+// The next stroke waits for the sample to finish (swim1 0.99 s, swim2 1.23 s) plus a short gap.
+// PlayerJump's stroke uses the same waits under the switch; keep the two in step.
+void SwimStroke (void)
+{
+	if (!cvar("jsp_swimstrokes"))
+		return;
+	if (self.waterlevel < 2 || self.watertype == CONTENT_LAVA)
+		return;
+	if (self.waterlevel == 2 && (self.flags & FL_ONGROUND))
+		return;
+	if (self.movetype != MOVETYPE_WALK || (self.flags & FL_WATERJUMP))
+		return;
+	if (self.swim_flag >= time || vlen(self.velocity) < 80)
+		return;
+
+	if (random() < 0.5)
+	{
+		sound (self, CHAN_AUTO, "player/swim1.wav", 1, ATTN_NORM);
+		self.swim_flag = time + random(1.1,1.4);
+	}
+	else
+	{
+		sound (self, CHAN_AUTO, "player/swim2.wav", 1, ATTN_NORM);
+		self.swim_flag = time + random(1.35,1.65);
+	}
+}
 
 void CheckCrouch (void)
 {
@@ -1583,6 +1634,8 @@ void() PlayerPreThink =
 		PlayerJump ();
 	else
 		self.flags(+)FL_JUMPRELEASED;
+
+	SwimStroke ();	// [2026-11-13] jsH2+ [JSH2 REDESIGN] after the jump, which plays its own stroke first
 
 // teleporters can force a non-moving pause time
 	if (time < self.pausetime)
@@ -1946,7 +1999,7 @@ void() PlayerPostThink =
 		if(self.absorb_time>=time)
 			self.jump_flag/=2;
 		if (self.watertype == CONTENT_WATER)
-			sound (self, CHAN_BODY, "player/h2ojmp.wav", 1, ATTN_NORM);
+			sound (self, CHAN_SPLASH, "player/h2ojmp.wav", 1, ATTN_NORM);	// [2026-11-22] jsH2+ was CHAN_BODY
 		else if (self.jump_flag*(self.mass/10) < -500)//was -650
 		{
 //			T_Damage (self, world, world, 5); 
@@ -1970,11 +2023,16 @@ void() PlayerPostThink =
 
 	CheckPowerups ();
 
+	if ((self.artifact_flags & AFL_TORCH) && (self.waterlevel > 2))
+		DouseTorch ();	// [2026-06-12] jsH2+ submerging extinguishes the torch (Raven's cut feature, restored)
+
 	if ((self.artifact_flags & AFL_TORCH) && (self.torchtime < time))
 		self.torchthink ();
 
 	if ((self.artifact_flags & AFL_SUPERHEALTH) && (self.healthtime < time))
 		DecrementSuperHealth ();
+
+	BagListCheck ();	// [2026-11-12] jsH2+ [JSH2 REDESIGN] jsp_baglist, Items.hc
 };
 
 

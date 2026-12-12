@@ -277,7 +277,7 @@ Mapping tools:
 - [MapSearch](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/) by Inky — the entity search in `utils/mapsearch` is his design, carried into the uHexen2 toolchain with his permission and under his name. See [Inky's Hexen II Mapping Corner](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/) for the original, a Windows build, and the rest of his mapping documentation — also the source of the [PimpModel](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/mapping-tricks-pimp.html) trick we implement, and of [Wheel of Karma](https://www.moddb.com/mods/wheel-of-karma-a-tulku-odyssey).
 
 Gamecode fixes:
-- [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs) by KoMiKoZa — a curated bugfix fork of the Portal of Praevus HexenC source. Its diagnosis of `RandomMonsterGoodies` rolling monster loot onto the corpse instead of onto the dropped item — the root cause behind "Bad backpack!", present since Raven shipped it in 1997 — is the basis of our fix in `gamecode/hc/portals/items.hc`. Where its choices differ from ours, ours are the ones recorded in `gamecode/README`.
+- [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs) by KoMiKoZa — a curated bugfix fork of Raven's HexenC, and the upstream of our game code for both the original Hexen II campaign and Portal of Praevus. We track it and port its fixes into both trees, keeping our own documented fixes on top; each sync and every place we adapted or declined a change is recorded in `gamecode/README`. Its diagnosis of `RandomMonsterGoodies` rolling monster loot onto the corpse, the root cause behind "Bad backpack!", is the basis of our fix in `gamecode/hc/portals/items.hc`.
 
 ---
 

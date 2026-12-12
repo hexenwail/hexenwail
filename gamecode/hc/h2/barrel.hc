@@ -112,7 +112,7 @@ float content;
 	content=pointcontents(org);
 	if(content==CONTENT_WATER||content==CONTENT_SLIME||content==CONTENT_LAVA&&(!self.spawnflags&BARREL_SINK))
 	{
-		self.classname=="barrel_floating";
+		self.classname="barrel_floating";	// [2026-11-13] jsH2+ was "==", which set nothing
 		self.think=float;
 		thinktime self : 0;
 	}

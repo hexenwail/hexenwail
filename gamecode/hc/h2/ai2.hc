@@ -330,7 +330,11 @@ float		r;
 	if(!deathmatch&&(self.classname=="monster_imp_lord"||self.classname=="cube_of_force"))
 		return FindMonsterTarget();
 
-	if (sight_entity_time >= time)
+	// [2026-11-11] jsH2+ the sight shortcut copies another monster's enemy; when that
+	// enemy is dead (or none), skip it and search clients as usual. Vanilla took it
+	// anyway: idle imps flipped onto a dead player's corpse and back for up to 1 s, and
+	// with both enemies world the equality below returned TRUE, so ai_walk skipped its move.
+	if (sight_entity_time >= time&&(sight_entity.enemy.flags2 & FL_ALIVE))
 	{
 		client = sight_entity;
 		if (client.enemy == self.enemy)
@@ -433,7 +437,10 @@ void(float dist) ai_pain =
 //	ai_back (dist);
 float	away;
 	
-	away = vectoyaw (self.origin - self.enemy.origin)+90*random(0.5,-0.5);
+	// [2026-11-12] jsH2+ in "f() + g()" HCC kept only the second call's result,
+	// so the stagger lost its direction away from the enemy
+	away = vectoyaw (self.origin - self.enemy.origin);
+	away += 90*random(0.5,-0.5);
 	
 	walkmove (away, dist,FALSE);
 };
@@ -649,6 +656,30 @@ ai_run
 The monster has an enemy it is trying to kill
 =============
 */
+// [2026-11-11] jsH2+ The enemy is gone (dead or stoned) and nothing else is in
+// sight: go back to the patrol, or stand for good. Vanilla left goalentity on
+// the dead enemy, so any monster that went back to walking - a path patroller,
+// or an archer whose between-shots pause had run out (archer.hc sets pausetime,
+// and ai_stand walks once it passes) - walked at the corpse forever: through
+// it, on to the next wall, and back. movetogoal never stops at its goal while
+// enemy is world, and the chase code won't turn around, so it paces. This is
+// what spawning without a path, or reaching the end of one, already does.
+void ai_lost_enemy ()
+{
+	if (self.pathentity.classname == "path_corner")
+	{
+		self.goalentity = self.pathentity;
+		self.ideal_yaw = vectoyaw(self.goalentity.origin - self.origin);
+		self.th_walk ();
+	}
+	else
+	{
+		self.goalentity = world;
+		self.pausetime = 99999999;
+		self.th_stand ();
+	}
+}
+
 void(float dist) ai_run =
 {
 	
@@ -669,19 +700,13 @@ void(float dist) ai_run =
 		{
 			if(!FindTarget(TRUE))	//Look for other enemies in the area
 			{
-				if (self.pathentity)
-					self.th_walk ();
-				else
-					self.th_stand ();
+				ai_lost_enemy ();
 				return;
 			}
 		}
 		else
 		{
-			if (self.pathentity)
-				self.th_walk ();
-			else
-				self.th_stand ();
+			ai_lost_enemy ();
 			return;
 		}
 	}

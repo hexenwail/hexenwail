@@ -201,6 +201,106 @@ void player_experience_cheat(void)
 	AwardExperience(self,self,350);
 }
 
+// [2026-11-16] jsH2+ [JSH2 REDESIGN] never called: the engine lists the option only when the loaded progs defines this
+string jsp_levelup (void)
+{
+	return "Level-Up Message|Gaining a level shows one message with your class, your new level, the health and mana you gained and any new ability, and the console keeps it. Off: Raven's 'gained a level' message, with the stats in lines at the top of the screen.";
+}
+
+string LevelUpClassName (float pc)
+{
+	if (pc == CLASS_PALADIN)
+		return "Paladin";
+	if (pc == CLASS_CRUSADER)
+		return "Crusader";
+	if (pc == CLASS_NECROMANCER)
+		return "Necromancer";
+	return "Assassin";
+}
+
+// What a class gains on reaching level 3 (FL_SPECIAL_ABILITY1 and the level >= 3 checks) or level 6
+// (FL_SPECIAL_ABILITY2 and the level >= 6 checks); "" when it gains nothing new there.
+string LevelUpAbility (float pc, float lev)
+{
+	// Hexenwail: the base game's thresholds, which Pa3PyX (uHexen2) moved: the Crusader's Holy
+	// Strength spheres come at level 6 (damage.hc), and there is no Demoness.
+	if (lev == 3)
+	{
+		if (pc == CLASS_PALADIN)
+			return "You can no longer drown";				// client.hc, the drowning check
+		if (pc == CLASS_NECROMANCER)
+			return "Kills can leave soul spheres";			// damage.hc, necromancer_sphere
+		if (pc == CLASS_ASSASSIN)
+			return "Stand still in the dark to hide";		// specials.hc, CheckAbilities
+		return "";
+	}
+	if (pc == CLASS_PALADIN)
+		return "A chance to survive a killing blow";		// combat.hc, the level > 5 check
+	if (pc == CLASS_CRUSADER)
+		return "Kills can leave Holy Strength";			// damage.hc, crusader_sphere
+	if (pc == CLASS_NECROMANCER)
+		return "The sickle can drain life";					// sickle.hc
+	return "Dagger backstabs can hit hard";					// punchdgr.hc
+}
+
+// One line of the level-up for each thing gained, as the centered message (msg TRUE: \3 for the first line in
+// the message letters, \1 for the rest in the console letters, '@' between) or as one console line.
+// Sent with stuffcmd, one piece at a time, since ftos has a single buffer.
+// Hexenwail: our hcc (utils/hcc/pr_lex.c) knows only the \n and \" escapes, so upstream's
+// \\1 and \\3 lettering codes are left out and every line prints in the message letters.
+// This text is built only with the jsp_ switch on, which Hexenwail's engine never registers.
+void LevelUpText (float StartLevel, float HealthGain, float ManaGain, float msg)
+{
+	string	ability;	// Hexenwail: not "s", a float global in this tree
+	float	lev;
+
+	if (msg)
+		stuffcmd (self, "centerprint ");
+	else
+		stuffcmd (self, "logprint ");
+	stuffcmd (self, LevelUpClassName (self.playerclass));
+	stuffcmd (self, " is now level ");
+	stuffcmd (self, ftos (self.level));
+	if (msg)
+		stuffcmd (self, "@");
+	else
+		stuffcmd (self, ": ");
+	if (HealthGain > 0)
+	{
+		stuffcmd (self, "+");
+		stuffcmd (self, ftos (HealthGain));
+		stuffcmd (self, " health, ");
+	}
+	stuffcmd (self, "+");
+	stuffcmd (self, ftos (ManaGain));
+	stuffcmd (self, " mana");
+	if ((self.playerclass == CLASS_CRUSADER) && !self.newclass && (self.level > 2))
+	{	// Hexenwail: Pa3PyX's refill, from level 3, with full health
+		if (msg)
+			stuffcmd (self, "@Mana and health refilled");
+		else
+			stuffcmd (self, ", mana and health refilled");
+	}
+	lev = 3;
+	while (lev <= 6)
+	{
+		if ((StartLevel < lev) && (self.level >= lev))
+		{
+			ability = LevelUpAbility (self.playerclass, lev);
+			if (ability != "")
+			{
+				if (msg)
+					stuffcmd (self, "@");
+				else
+					stuffcmd (self, ". ");
+				stuffcmd (self, ability);
+			}
+		}
+		lev += 3;
+	}
+	stuffcmd (self, "\n");
+}
+
 /*
 ================
 PlayerAdvanceLevel
@@ -214,24 +314,41 @@ void PlayerAdvanceLevel(float NewLevel)
 	string s2;
 	float OldLevel,Diff;
 	float index,HealthInc,ManaInc;
+	float msg,StartLevel,StartHealth,StartMana;
 
 	OldLevel = self.level;
 	self.level = NewLevel;
 	Diff = self.level - OldLevel;
 
-	sprint(self,"You are now level ");
-	s2 = ftos(self.level);
-	sprint(self,s2);
-	sprint(self,"!\n");
+	// [2026-11-16] jsH2+ [JSH2 REDESIGN] jsp_levelup: LevelUpText replaces Raven's prints below. It is
+	// built from jsHexen2 client commands, so it needs protocol 2026, where every client is jsHexen2 (the
+	// cvar, while the engine fixes the protocol when a map starts: change sv_protocol before the map).
+	msg = cvar ("jsp_levelup");
+	if ((cvar ("sv_protocol") != 2026) || !(self.flags & FL_CLIENT) ||
+		(self.playerclass < CLASS_PALADIN) || (self.playerclass > CLASS_ASSASSIN))
+		msg = FALSE;
+	StartLevel = OldLevel;
+	StartHealth = self.max_health;
+	StartMana = self.max_mana;
+
+	if (!msg)
+	{
+		sprint(self,"You are now level ");
+		s2 = ftos(self.level);
+		sprint(self,s2);
+		sprint(self,"!\n");
+	}
 
 	if(!self.newclass)
 		if (self.playerclass == CLASS_PALADIN)
 		{
-		   sprint(self,"Paladin gained a level\n");
+			if (!msg)
+				sprint(self,"Paladin gained a level\n");
 		}
 		else if (self.playerclass == CLASS_CRUSADER)
 		{
-		   sprint(self,"Crusader gained a level\n");
+			if (!msg)
+				sprint(self,"Crusader gained a level\n");
 
 			// Special ability #1, full mana at level advancement
 			// Pa3PyX: only do this at level 3 and on, and also
@@ -246,11 +363,13 @@ void PlayerAdvanceLevel(float NewLevel)
 		}
 		else if (self.playerclass == CLASS_NECROMANCER)
 		{
-		   sprint(self,"Necromancer gained a level\n");
+			if (!msg)
+				sprint(self,"Necromancer gained a level\n");
 		}
 		else if (self.playerclass == CLASS_ASSASSIN)
 		{
-		   sprint(self,"Assassin gained a level\n");
+			if (!msg)
+				sprint(self,"Assassin gained a level\n");
 		}
 
 	if (self.playerclass < CLASS_PALADIN ||
@@ -295,6 +414,17 @@ void PlayerAdvanceLevel(float NewLevel)
 
 	if (self.level >5)
 		self.flags(+)FL_SPECIAL_ABILITY2;
+
+	if (msg)
+	{
+		// a class change (newclass) re-counts its levels: Raven shows no center message for it, so only the console gets one
+		if (!self.newclass)
+		{
+			LevelUpText (StartLevel, self.max_health - StartHealth, self.max_mana - StartMana, TRUE);
+			self.walkframe = time + 3;	// holds the bag list off, as centerprint() does
+		}
+		LevelUpText (StartLevel, self.max_health - StartHealth, self.max_mana - StartMana, FALSE);
+	}
 }
 
 
