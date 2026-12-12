@@ -82,8 +82,8 @@ Hexenwail fork (diverges from 1.29c):
   passes too, and a leader that fails is dropped without a write.  hw
   and siege have Raven's fish_follow with no leader test at all and are
   not changed here.  Note for HexenC: "x = a == b && c" is
-  "(x = a == b) && c" in hcc, as in id's qcc ("=" and "&&" share a
-  priority), so the test is parenthesized.
+  "(x = a == b) && c" in hcc, which binds "=" (priority 5) tighter
+  than "&&" (6), so the test is parenthesized.
 - mezzoman.hc: not changed.  "!self.owner.flags2&FL_ALIVE" reads like a C
   precedence slip, but hcc parses the operand of "!" at a priority that
   takes in "&", as id's qcc did, so it compiles to

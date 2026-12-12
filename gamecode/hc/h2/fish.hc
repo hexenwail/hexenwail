@@ -92,8 +92,8 @@ void fish_follow(void)
 	// camera_time (entity.hc), so the leader, and the leader's leader
 	// before we follow it, must still be fish before anything is written
 	// through them.  The test is the one #758 added; see the orphan
-	// branch below.  The parentheses matter: "=" and "&&" share a
-	// priority in hcc, so without them this is (leader_ok = a == b) && c.
+	// branch below.  The parentheses matter: hcc binds "=" (priority 5)
+	// tighter than "&&" (6), so without them this is (leader_ok = a == b) && c.
 	leader_ok = (self.goalentity.classname == "monster_fish" && self.goalentity.modelindex);
 
 	if (random() < .05)
