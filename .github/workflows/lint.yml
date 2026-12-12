@@ -372,6 +372,12 @@ jobs:
       # path (#731).
       - name: centerprint and logprint client commands
         run: python3 tools/test_client_print_cmds.py
+      # jsHexen2's LevelUpText sends that message only when
+      # cvar("sv_protocol") == 2026; sv_protocol is a command here, so
+      # PF_cvar answers 2026 for that one name on the Hexen II server, not
+      # hwsv.  Compiles the real PF_cvar both ways (#731).
+      - name: cvar("sv_protocol") for jsHexen2's progs
+        run: python3 tools/test_pf_cvar_sv_protocol.py
       # Once signed on the HexenWorld client sends moves only, so hwsv's
       # lost-move recovery (net_drop counts packets) counts moves (#652).
       - name: HexenWorld lost-move recovery
