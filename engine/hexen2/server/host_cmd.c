@@ -238,6 +238,11 @@ static void Host_Map_f (void)
 	svs.serverflags = 0;		// haven't completed an episode yet
 	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
 
+	/* Same latch point as the client's Host_Map_f: a new game, nothing
+	 * mid-campaign.  changelevel and loads stay unlatched so a campaign
+	 * finishes on the gamecode it began with.  GitHub #737. */
+	PR_LatchGamecode ();
+
 	SV_SpawnServer (name, NULL);
 }
 
