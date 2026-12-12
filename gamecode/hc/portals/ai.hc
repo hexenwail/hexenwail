@@ -1021,6 +1021,10 @@ float have_monsters;
 		precache_model4 ("models/snowleopard.mdl");
 		precache_model2 ("models/mezzoref.spr");
 		precache_model2 ("models/h_mez.mdl");
+		precache_model4 ("models/h_mez2.mdl");	// [2026-06-12] jsH2+ (HoT/uhexen2): the weretiger
+						// class uses the h_mez2 head gib, whose own precache is
+						// skipped for summoned spawns - head-gibbing a summoned
+						// weretiger hit an unprecached model.
 		precache_sound2 ("mezzo/skid.wav");
 		precache_sound2 ("mezzo/roar.wav");
 		precache_sound2 ("mezzo/reflect.wav");

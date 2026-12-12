@@ -70,6 +70,73 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #731, jsHexen2-progs 78436a8..3f409bc, 26e6543..3582715]:
+- Triaged upstream's history before 3f409bc, which no sync had covered.
+  Its root, 78436a8, is Raven's mission-pack 1.12a source unmodified, so
+  where our trees differ from it without a later upstream commit, the
+  difference is uHexen2's or ours (for example the "else" before each
+  increment in artifact_touch: Raven's 1.12a has it, uHexen2 dropped it,
+  and each such "if (...) return; else n += 1;" runs the same as ours,
+  so there is nothing to port).  Of the 46 commits after the root, 19
+  touch only upstream's README and LICENSE.  The 27 that touch game code:
+  5 ported, 3 adapted, 14 already present, 1 superseded, 2 a change and
+  its revert, 2 not taken.  The full table is in the PR for #731.
+  Credit for every change below: KoMiKoZa/jsHexen2-progs.  Upstream's
+  "[date] jsH2+" comments are kept verbatim; our reconciliations are
+  marked "Hexenwail:".
+- Ported, both trees unless noted: the scorpion's swipe retries aimed at
+  the enemy's center when the floor-level trace misses on a slope
+  (9bf5d28); h2's T_Damage reads super_damage only from players (f49860e;
+  portals had it, and h2 has no camera_time gate to change); rotating
+  plats set FL_MOVECHAIN_ANGLE with (+), not += (a97a976); portals'
+  summon path precaches the weretiger's h_mez2.mdl head (a97a976,
+  portals only); a normal Vorpal hit costs 2 blue mana, not 4, and the
+  splash costs 2 only when it hits something (b9e5573); ClientReEnter
+  sets a non-positive player scale back to 1 (0a3304f).
+- Adapted, both trees: the mezzoman's reflect trigger returns after
+  removing itself (uHexen2 had that return commented out), and each
+  shield removal clears the reference (09450d3); uHexen2's classname and
+  owner test before the remove stays, and a reference that fails it is
+  cleared as well.  The ascending imp death clears FL_ALIVE and stops its
+  wing loop, and medusa_die silences CHAN_WEAPON and CHAN_BODY (1dd0d6e);
+  h2 has no stopSound builtin, so there it plays misc/null.wav on the
+  channel, as its imp chunk death already does.  A stuck bolt or mine
+  detaches from a removed host, as upstream (f4f79a2).  A school fish
+  whose leader is gone goes back to looking for one (f4f79a2): upstream
+  tests the leader's FL_ALIVE, which monster_fish never sets, so its test
+  orphans every follower, and the next bored roll writes
+  fish_leader_count on world, a Host_Error.  Ours tests that the leader
+  is still a fish with a model (fish_die removes at once; a freed slot
+  has modelindex 0).
+- Not taken from 1dd0d6e: the snake's alive gate in wake_effect.  The
+  snake only gets FL_ALIVE in wake_effect itself (uHexen2's fix, from
+  Thomas Freundt), so the gate would stop it ever waking, and a dead
+  snake is removed by chunk_death in the same frame, so there is nothing
+  left to re-wake.  Upstream's monster_snake sets no FL_ALIVE at all, so
+  its snake cannot wake either.
+- Already present: 660f17b, 68cc25e, f997888 (portals; h2 always paid at
+  use) and 03db4a6 (portals, Tempest Staff) from the syncs below; from
+  uHexen2: d78477a, 25962aa, 10cdf83, 9afccb3, c36b473 (see
+  devel/buddha.txt), 24efda5, b40cabd, 856878a (Pa3PyX), ddbc82d (its
+  CheckAbilities fix is superseded by Pa3PyX's rewrite), and the
+  mezzoman, skullwiz and webs_touch parts of 1dd0d6e, f4f79a2 and
+  a97a976; a97a976's newai.hc and shield.hc are not in either progs.src.
+  22b5c8a is 2026-08-14's fix, with our own henchman tail.  Superseded:
+  91e0c39 (a comment in UseTorch, rewritten since).  df8dc35 and its
+  revert 0074023 leave corpses as Raven had them, as ours are.  Not
+  taken: e872eb7 and 054f4bb (jsHexen2's connect line, as with 557e205).
+- h2 now has the 2026-10-28 port as well, which went into portals only:
+  SUB_CalcAngleMove's zero-travel guard (26e6543), the rat leap (6fd1e2e),
+  DeferChainedExplosion in Killed (922564c), MultiExplode and DarkExplosion
+  clearing takedamage first (a51d7e1), SelectSpawnPoint skipping the
+  deathmatch search on a map without info_player_deathmatch (e507ce9,
+  e38568d), and no weappkup.wav on the tomed hammer's catch (3582715).
+  The comments are portals', verbatim.  e2e0748 is the Tempest Staff
+  (portals only).
+- Field sets unchanged (h2 497, portals 511).  Globals: h2 progs.dat
+  12066 -> 12073, progs2.dat 11685 -> 11689, portals 15107 -> 15110.
+  ident.hc stays 20261212.
+
 2026-12-12 [GitHub #745]:
 - imp.hc (hw, siege): BUG FIX.  imp_find_target's local r2 was the global
   r2 that Ass_Pdgr_Fire (punchdgr.hc) steps 1, 2, 3, 4 to pick the
