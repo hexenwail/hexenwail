@@ -552,17 +552,34 @@ float armor_calc(entity targ,float damage)
 
 	total_armor_protection = 0;
 
+	// Hexenwail (#731, jsHexen2-progs 27e0dda and 9662622): the table holds
+	// four pieces per class; Raven indexed it [playerclass - 1 + piece], so
+	// every class but the Paladin read a mix of other classes' values (totals
+	// in gamecode/README).  perpiece doubles as the class's table offset here
+	// (one global fewer); the damage split below sets it afresh.
+	// The fifth block is the Dwarf's (class 6), not class 5's, and there is
+	// no Demoness block, so she reads the Assassin's, as portals' table and
+	// the status bar give her.  Any other class outside 1-4 reads the
+	// Paladin's: an array index out of range is a progs error.
+	perpiece = (targ.playerclass - 1) * 4;
+	if (targ.playerclass == CLASS_DWARF)
+		perpiece = 16;
+	else if (targ.playerclass == CLASS_SUCCUBUS)
+		perpiece = 12;
+	else if (perpiece < 0 || perpiece > 12)
+		perpiece = 0;
+
 	if (targ.armor_amulet)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1]; 
+		total_armor_protection += ClassArmorProtection[perpiece];
 
 	if (targ.armor_bracer)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1 + 1];
+		total_armor_protection += ClassArmorProtection[perpiece + 1];
 
 	if (targ.armor_breastplate)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1 + 2];
+		total_armor_protection += ClassArmorProtection[perpiece + 2];
 
 	if (targ.armor_helmet)
-		total_armor_protection += ClassArmorProtection[targ.playerclass - 1 + 3];
+		total_armor_protection += ClassArmorProtection[perpiece + 3];
 
 	total_armor_protection += targ.level * .001;
 

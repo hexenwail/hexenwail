@@ -654,6 +654,18 @@ jobs:
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat" \
             "$out/hw/hwprogs.dat" "$out/siege/hwprogs.dat"
 
+      # armor_calc in hw and siege reads each class's own four
+      # ClassArmorProtection values (#731, jsHexen2-progs 27e0dda): Raven
+      # indexed [playerclass - 1 + piece].  Runs the compiled armor_calc for
+      # every class and piece, including classes outside the table.
+      - name: armor_calc reads each class's own armor values
+        run: |
+          set -euo pipefail
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          out=$gamecode/share/hexenwail
+          python3 tools/test_armor_calc_class.py \
+            "$out/hw/hwprogs.dat" "$out/siege/hwprogs.dat"
+
       # hcc puts most temporaries in a pool of globals every function
       # shares (#741), which renumbers the globals of every image.  Each
       # tree compiled again with -noot, a global per temporary as before,

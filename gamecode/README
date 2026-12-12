@@ -70,6 +70,29 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #731]:
+- damage.hc (hw, siege): BUG FIX.  KoMiKoZa's jsHexen2-progs 27e0dda
+  (with its clamp, 9662622), which h2 and portals took in #734, ported.
+  ClassArmorProtection holds four values per class (amulet, bracer,
+  breastplate, helmet), but Raven's armor_calc indexed it
+  [playerclass - 1 + piece], so every class but the Paladin read a mix
+  of other classes' values.  It now reads [(playerclass - 1) * 4 +
+  piece], with perpiece as the offset (no new global).  These tables
+  are not one block per class number: hw has four blocks and no
+  Demoness block, siege has a fifth block for the Dwarf (class 6) and
+  none for the Demoness (class 5).  The Demoness reads the Assassin's
+  block in both, as portals' table and the status bar give her, the
+  siege Dwarf reads the fifth block, and any other class reads the
+  Paladin's (an out-of-range array index is a progs error).  Damage
+  the armor takes with all four pieces, before -> after: Paladin and
+  Demoness 55% -> 55%, Crusader 65% -> 55%, Necromancer 60% -> 55%,
+  Assassin 45% -> 55%, siege Dwarf 65% -> 85%.  Single pieces change
+  for every class but the Paladin.  This changes multiplayer balance.
+- Field sets and savegame globals unchanged.  Globals unchanged (hw
+  12902, siege 11286); statements hw 68077 -> 68083, siege
+  56388 -> 56399.  tools/test_armor_calc_class.py runs armor_calc in
+  both images for every class and piece.  ident.hc stays 20261212.
+
 2026-12-12 [GitHub #761, #762]:
 - fish.hc (hw, siege): BUG FIX.  #759's fish_follow fix, ported.  These
   trees had Raven's fish_follow, which wrote fish_leader_count through
