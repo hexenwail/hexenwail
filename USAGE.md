@@ -182,7 +182,7 @@ saved in your config, and in multiplayer the host's settings apply.
 | Bag Contents | `jsp_baglist` | 0 | Aiming at a backpack within reach lists what's inside. |
 | Iron Golem Box | `jsp_golembox` | 0 | Iron golems move in the player's box, so they follow you wherever their body fits. A golem already in play changes box the next time it walks. |
 | Hammer Return | `jsp_hammerreturn` | 1 | The Crusader's tomed hammer also strikes enemies on its way back. |
-| Level-Up Text | `jsp_levelup` | 1 | Gaining a level shows one message with your class, new level, gains and any new ability, and the console keeps it. Only on a server running protocol 2026; on any other protocol Raven's lines show. |
+| Level-Up Text | `jsp_levelup` | 1 | Gaining a level shows one message with your class, new level, gains and any new ability, and the console keeps it, instead of Raven's lines at the top of the screen. |
 | Loose Drops | `jsp_loosedrops` | 0 | A killed monster throws each dropped item out separately instead of leaving one bag. |
 | Swim Strokes | `jsp_swimstrokes` | 1 | Swimming plays stroke sounds as you move, not only when you press jump. |
 | Tempest Charge | `jsp_tempestcharge` | 1 | The Tempest Staff's normal fire charges: letting go early cancels the ball. Portal of Praevus only. |

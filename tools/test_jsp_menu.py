@@ -379,6 +379,11 @@ int main (void)
 		for (j = 0; j < JSP_SWITCHES; j++)
 			if (j != s && check_at (ROWY (SW (j))) != 0) FAIL ("switch %d lost its checkbox", j);
 		if (!streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("Preset not live with some markers present");
+		/* switched on (the defaults switch most on): still "--", never its value */
+		cvar_values[cvar_index (jsp_rows[s].cvar)] = 1;
+		draw ();
+		if (!streq (at (220, ROWY (SW (s))), "--") || check_at (ROWY (SW (s))) != -1)
+			FAIL ("absent switch %d, switched on, does not read --", s);
 	}
 
 	/* Raven's progs: none of them, the Preset included */
@@ -515,6 +520,11 @@ def source_checks(s):
             errs.append("%s label \"%s\" is not %d columns ending in ':'" % (c, label, LABEL_COLS))
         if len(note) > limit:
             errs.append("%s note is %d characters, over %d" % (c, len(note), limit))
+        # The engine answers cvar("sv_protocol") with 2026 for game code (#752),
+        # so a note conditioned on the protocol would describe a state no
+        # player can reach.
+        if "protocol" in note.lower():
+            errs.append("%s note names the protocol: \"%s\"" % (c, note))
     for macro in re.findall(r'#define\tM_JSP_\w+\t"([^"]*)"', menu):
         if len(macro) > limit:
             errs.append("\"%s\" is over %d characters" % (macro, limit))
@@ -578,6 +588,11 @@ MUTANTS = [
      "\t\tM_Menu_Options_f ();\n\t\tbreak;\n\tcase K_ENTER:\n\t\tm_entersound = true;\n\t\tM_Jsp_Toggle"),
     ("toggle writes the wrong value", "menu",
      "Cvar_SetValue (cvar, !Cvar_VariableValue (cvar));", "Cvar_SetValue (cvar, 1);"),
+    ("an absent row shows its value when on", "menu",
+     '\t\tif (defined == 0)\n\t\t\tM_Print (220, 92 + 8*i, "--");\n',
+     '\t\tif (defined == 0 && (i == JSP_PRESET || !((mix >> (i - 1)) & 1)))\n\t\t\tM_Print (220, 92 + 8*i, "--");\n'),
+    ("the level-up note names the protocol", "menu",
+     '"One message with level, health, mana"', '"One level-up message, on protocol 2026"'),
     ("note too long", "menu", '"Aim at a backpack to list its contents"',
      '"Aim at a backpack to list all its contents"'),
     ("remote reads as no game", "menu", "? M_JSP_REMOTE_STATUS : M_JSP_NOGAME_STATUS", "? M_JSP_NOGAME_STATUS : M_JSP_NOGAME_STATUS"),

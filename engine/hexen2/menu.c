@@ -5753,9 +5753,9 @@ static const struct
 	{ "jsp_baglist",	"Bag Contents  :",	"Aim at a backpack to list its contents" },
 	{ "jsp_golembox",	"Iron Golem Box:",	"Iron golems move in the player's box" },
 	{ "jsp_hammerreturn",	"Hammer Return :",	"Tomed hammer also hits on its way back" },
-	/* Upstream's progs shows its message only where cvar("sv_protocol")
-	 * reads 2026, its own protocol, and otherwise keeps Raven's lines. */
-	{ "jsp_levelup",	"Level-Up Text :",	"One level-up message, on protocol 2026" },
+	/* The progs also gates this on cvar("sv_protocol") == 2026, which the
+	 * engine answers for game code (#752), so the note gives only the effect. */
+	{ "jsp_levelup",	"Level-Up Text :",	"One message with level, health, mana" },
 	{ "jsp_loosedrops",	"Loose Drops   :",	"Kills drop items loose, not as one bag" },
 	{ "jsp_swimstrokes",	"Swim Strokes  :",	"Swimming plays stroke sounds as you go" },
 	{ "jsp_tempestcharge",	"Tempest Charge:",	"Tempest Staff charges; release cancels" },
