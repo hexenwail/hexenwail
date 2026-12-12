@@ -100,6 +100,12 @@ int		sv_protocol;
 cvar_t		sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 cvar_t		maxclients = {"maxclients", "8", CVAR_SERVERINFO};
 cvar_t		maxspectators = {"maxspectators", "8", CVAR_SERVERINFO};
+/* and, for slice I1, master_adr, sv_logfile and host_parms (com_argc and
+ * com_argv), which sv_main_hw_target.c also reads; none of these calls
+ * does */
+netadr_t	master_adr[MAX_MASTERS];
+FILE		*sv_logfile;
+quakeparms_t	*host_parms;
 server_t	sv;
 server_static_t	svs;
 sv_globals_t	sv_globals;

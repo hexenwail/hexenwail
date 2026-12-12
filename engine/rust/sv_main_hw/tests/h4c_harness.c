@@ -38,21 +38,25 @@
  * The callees the sides share are the Rust archive's: SV_FilterPacket,
  * SV_SendBan, SV_ConnectionlessPacket (and the MSG readers it uses),
  * SV_CheckTimeouts and SV_DropClient, SV_CheckLog, SV_GetConsoleCommands
- * and SV_CheckVars, which slices H2 to H4a hold to their C originals.  The
- * rest record their calls: NET_GetPacket (scripted), NET_CompareAdr (the
+ * and SV_CheckVars, which slices H2 to H4a hold to their C originals, and
+ * Master_Heartbeat, which slice I1 holds to its own (the masters and the
+ * heartbeat time are seeded so that it sends now and then).  The rest
+ * record their calls: NET_GetPacket (scripted), NET_CompareAdr (the
  * engine's comparison), Netchan_Process (scripted), SV_ExecuteClientMessage,
  * Sys_DoubleTime (scripted), rand (wrapped, -Wl,--wrap=rand), SV_Physics,
- * Cbuf_Execute, SV_SendClientMessages, Master_Heartbeat, NET_SendPacket,
- * NET_AdrToString, CON_Printf, SV_BroadcastPrintf, the tokenizer (a copy
- * of the engine's), Sys_ConsoleInput, Cbuf_AddText, va, PR_ExecuteProgram,
- * PR_GetString and fclose (wrapped).  Each of the four frame stubs and the
- * Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime and rand stubs
- * logs a snapshot of the state (realtime, sv.time, all of svs.stats, every
- * client's state and send_message, the fraglog sequence, the password
- * flags); the first six then, in some cases, change what the C reads after
- * the call: realtime, a stats
- * field, a client's state, all send_message flags.  A port that read any of
- * them early, or ran the calls in another order, would differ.
+ * Cbuf_Execute, SV_SendClientMessages, NET_SendPacket, NET_AdrToString,
+ * CON_Printf, SV_BroadcastPrintf, the tokenizer (a copy of the engine's),
+ * Sys_ConsoleInput, Cbuf_AddText, va, PR_ExecuteProgram, PR_GetString and
+ * fclose (wrapped).  Each of the three frame stubs and the Netchan_Process,
+ * SV_ExecuteClientMessage, Sys_DoubleTime and rand stubs logs a snapshot of
+ * the state (realtime, sv.time, all of svs.stats, every client's state and
+ * send_message, the fraglog sequence, the password flags, the heartbeat's
+ * time and sequence); the first five, and Sys_DoubleTime's second call
+ * (the first after Master_Heartbeat, whose stub's change it took over when
+ * slice I1 made Master_Heartbeat the archive's), then, in some cases,
+ * change what the C reads after the call: realtime, a stats field, a
+ * client's state, all send_message flags.  A port that read any of them
+ * early, or ran the calls in another order, would differ.
  *
  * Compared byte for byte, C against Rust: every call above in order with its
  * arguments and snapshots; after each frame, realtime and sv.time and every
@@ -111,6 +115,11 @@ cvar_t		sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 int		sv_protocol;
 cvar_t		maxclients = {"maxclients", "8", CVAR_SERVERINFO};
 cvar_t		maxspectators = {"maxspectators", "8", CVAR_SERVERINFO};
+/* slice I1's: master_adr, which Master_Heartbeat reads; sv_logfile and
+ * host_parms, which sv_main_hw_target.c also reads and nothing here does */
+netadr_t	master_adr[MAX_MASTERS];
+FILE		*sv_logfile;
+quakeparms_t	*host_parms;
 
 static edict_t	edicts[MAX_CLIENTS + 1];
 static int	g_self, g_clientdisconnect;
@@ -199,6 +208,7 @@ enum {
 	O_ZOMBIE_SKIP, O_NC_MUTATE, O_EX_MUTATE, O_PACKETS_WRAP,
 	O_LATCH, O_COUNT_PAST, O_COUNT_WRAP, O_STUB_MUTATE, O_ODD_FRAME,
 	O_TIMEOUT_DROP, O_LOG_SWAP, O_NEEDPASS, O_CONSOLE_LINES, O_PING, O_ECHO, O_ACK, O_BAD,
+	O_HEARTBEAT, O_HB_SENT,
 	O_NUM
 };
 static const char *const	outcome_names[O_NUM] = {
@@ -208,6 +218,7 @@ static const char *const	outcome_names[O_NUM] = {
 	"zombie_skip", "nc_mutate", "ex_mutate", "packets_wrap",
 	"latch", "count_past", "count_wrap", "stub_mutate", "odd_frame",
 	"timeout_drop", "log_swap", "needpass", "console_lines", "ping", "echo", "ack", "bad",
+	"heartbeat", "hb_sent",
 };
 static long	outcomes[O_NUM];
 
@@ -244,7 +255,7 @@ typedef struct
 	pkt_t		pkts[MAXPKTS];
 	int		nlines;
 	const char	*lines[MAXLINES];
-	int		act[4];		/* SV_Physics, Cbuf_Execute, SV_SendClientMessages, Master_Heartbeat */
+	int		act[4];		/* SV_Physics, Cbuf_Execute, SV_SendClientMessages, the second Sys_DoubleTime */
 } frame_t;
 
 typedef struct
@@ -274,6 +285,9 @@ static struct
 	char		info[MAX_SERVERINFO_STRING];
 	int		dm;
 	int		odd;		/* a NaN, an infinity or a huge time somewhere */
+	double		last_heartbeat;
+	int		heartbeat_sequence;
+	netadr_t	masters[MAX_MASTERS];
 } proto;
 
 static frame_t	frames[MAXFRAMES];
@@ -403,6 +417,27 @@ static void gen_state (void)
 	proto.log_cursize[1] = chance (70) ? irand (40) : 0;
 	snprintf (proto.info, sizeof (proto.info), "\\hostname\\fake");
 	proto.dm = chance (20) ? DM_SIEGE : irand (3);
+
+	/* slice I1's heartbeat, which the frame now runs for real: due in some
+	 * frames, sent to a master or two in some cases.  From a generator of
+	 * its own, so the rest of the case is what it was before. */
+	{
+		uint64_t	saved = rng;
+		static const byte	ips[2][4] = { { 192, 0, 2, 50 }, { 198, 51, 100, 60 } };
+
+		rng ^= 0x3c6ef372fe94f82bull;
+		rnd ();
+		proto.last_heartbeat = proto.realtime - (chance (50) ? 300.0 + (double) irand (5) : (double) irand (299));
+		proto.heartbeat_sequence = chance (5) ? INT_MAX : irand (1000);
+		memset (proto.masters, 0, sizeof (proto.masters));
+		for (k = 0; k < MAX_MASTERS; k++)
+			if (chance (15))
+			{
+				memcpy (proto.masters[k].ip, ips[irand (2)], 4);
+				proto.masters[k].port = (unsigned short) (1 + irand (65535));
+			}
+		rng = saved;
+	}
 }
 
 static void put_long (byte *p, int v)
@@ -562,9 +597,10 @@ static void snap (void)
 		send[k] = (char) (svs.clients[k].send_message ? '1' : '0');
 	}
 	states[MAX_CLIENTS] = send[MAX_CLIENTS] = 0;
-	logf_ ("  snap realtime %016llx svtime %016llx count %d packets %d latched_packets %d states %s send %s logseq %d pwflags %08x %08x\n",
+	logf_ ("  snap realtime %016llx svtime %016llx count %d packets %d latched_packets %d states %s send %s logseq %d pwflags %08x %08x heartbeat %016llx %d\n",
 		bits64 (realtime), bits64 (sv.time), svs.stats.count, svs.stats.packets, svs.stats.latched_packets,
-		states, send, svs.logsequence, password.flags, spectator_password.flags);
+		states, send, svs.logsequence, password.flags, spectator_password.flags,
+		bits64 (svs.last_heartbeat), svs.heartbeat_sequence);
 	/* the timing sums, on a line of their own (see the header) */
 	logf_ ("  fstats active %016llx idle %016llx latched_active %016llx latched_idle %016llx\n",
 		bits64 (svs.stats.active), bits64 (svs.stats.idle),
@@ -605,6 +641,8 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 		count (O_ACK);
 	else if (!strncmp (fmt, "bad connectionless packet", 25))
 		count (O_BAD);
+	else if (!strcmp (fmt, "Sending heartbeat to %s\n"))
+		count (O_HB_SENT);
 }
 
 void SV_BroadcastPrintf (int level, const char *fmt, ...)
@@ -1008,6 +1046,20 @@ double Sys_DoubleTime (void)
 	t = ticks++ ? cur_frame->t1 : cur_frame->t0;
 	logf_ ("DOUBLETIME %d -> %016llx\n", ticks, bits64 (t));
 	snap ();
+	if (ticks == 2)
+	{
+		/* the first call after Master_Heartbeat, the last before the
+		 * statistics: what its stub did before slice I1 */
+		if (bits64 (svs.last_heartbeat) == bits64 (realtime))
+			count (O_HEARTBEAT);
+		stub_act (cur_frame->act[3]);
+		if (svs.stats.count == INT_MAX)
+			count (O_COUNT_WRAP);
+		else if (svs.stats.count + 1 == STATFRAMES)
+			count (O_LATCH);
+		else if (svs.stats.count + 1 > STATFRAMES)
+			count (O_COUNT_PAST);
+	}
 	return t;
 }
 
@@ -1043,20 +1095,6 @@ void SV_SendClientMessages (void)
 	if (cur_frame->act[2] & 1)
 		for (k = 0; k < MAX_CLIENTS; k++)
 			svs.clients[k].send_message = false;
-}
-
-void Master_Heartbeat (void)
-{
-	logf_ ("HEARTBEAT\n");
-	snap ();
-	stub_act (cur_frame->act[3]);
-	/* the last call before the statistics */
-	if (svs.stats.count == INT_MAX)
-		count (O_COUNT_WRAP);
-	else if (svs.stats.count + 1 == STATFRAMES)
-		count (O_LATCH);
-	else if (svs.stats.count + 1 > STATFRAMES)
-		count (O_COUNT_PAST);
 }
 
 /* --- one side ------------------------------------------------------------------ */
@@ -1111,6 +1149,9 @@ static void seed (void)
 	sv_globals.attLosses = &att_losses;
 	SpectatorDisconnect = 0;
 	dmMode.integer = proto.dm;
+	svs.last_heartbeat = proto.last_heartbeat;
+	svs.heartbeat_sequence = proto.heartbeat_sequence;
+	memcpy (master_adr, proto.masters, sizeof (master_adr));
 	realtime = proto.realtime;
 
 	svs.stats.active = proto.active;
@@ -1388,6 +1429,6 @@ int main (int argc, char **argv)
 		printf ("sv_main_hw differential harness (h4c): FAIL (%ld mismatch(es))\n", mismatches);
 		return 1;
 	}
-	printf ("sv_main_hw differential harness (h4c): PASS (%ld cases, byte for byte: every packet read, filter, ban, connectionless reply, address comparison, Netchan_Process and SV_ExecuteClientMessage call, every Sys_DoubleTime, rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat call with the state each saw, the calls the shared helpers make, realtime, sv.time and all of svs.stats as bit patterns, each client the frame changed, the edicts, sv.reliable_datagram, the fraglog and svs.info after each frame, and all of svs in one case in 97)\n", i);
+	printf ("sv_main_hw differential harness (h4c): PASS (%ld cases, byte for byte: every packet read, filter, ban, connectionless reply, address comparison, Netchan_Process and SV_ExecuteClientMessage call, every Sys_DoubleTime, rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages call with the state each saw, every heartbeat Master_Heartbeat sent, the calls the shared helpers make, realtime, sv.time and all of svs.stats as bit patterns, each client the frame changed, the edicts, sv.reliable_datagram, the fraglog and svs.info after each frame, and all of svs in one case in 97)\n", i);
 	return 0;
 }

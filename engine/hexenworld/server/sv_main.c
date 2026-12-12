@@ -115,8 +115,6 @@ cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;
 
-static void Master_Shutdown (void);
-
 
 //
 // external cvars
@@ -137,29 +135,9 @@ extern void SV_DebugMoveStep_Changed (cvar_t *var);
 
 //============================================================================
 
-/*
-================
-SV_Shutdown
-
-Quake calls this before calling Sys_Quit or Sys_Error
-================
-*/
-void SV_Shutdown (void)
-{
-	Master_Shutdown ();
-	if (sv_logfile)
-	{
-		fclose (sv_logfile);
-		sv_logfile = NULL;
-	}
-	if (sv_fraglogfile)
-	{
-		fclose (sv_fraglogfile);
-		sv_logfile = NULL;
-	}
-	NET_Shutdown ();
-}
-
+/* SV_Shutdown is engine/rust/src/sv_main_hw.rs (#469 slice I1), and so is
+ * Master_Shutdown, static here before, which it calls.  It keeps its
+ * server.h prototype; SV_Error below calls it. */
 
 /*
 ================
@@ -194,33 +172,9 @@ void SV_Error (const char *error, ...)
 }
 
 
-/*
-==================
-SV_FinalMessage
-
-Used by SV_Error and SV_Quit_f to send a final message to all connected
-clients before the server goes down.  The messages are sent immediately,
-not just stuck on the outgoing message list, because the server is going
-to totally exit after returning from this function.
-==================
-*/
-void SV_FinalMessage (const char *message)
-{
-	int			i;
-	client_t	*cl;
-
-	SZ_Clear (&net_message);
-	MSG_WriteByte (&net_message, svc_print);
-	MSG_WriteByte (&net_message, PRINT_HIGH);
-	MSG_WriteString (&net_message, message);
-	MSG_WriteByte (&net_message, svc_disconnect);
-
-	for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++)
-	{
-		if (cl->state >= cs_spawned)
-			Netchan_Transmit (&cl->netchan, net_message.cursize, net_message.data);
-	}
-}
+/* SV_FinalMessage is engine/rust/src/sv_main_hw.rs (#469 slice I1); it
+ * keeps its server.h prototype, and SV_Error above and sv_ccmds.c's quit
+ * command call it. */
 
 
 /* SV_DropClient is engine/rust/src/sv_main_hw.rs (#469 slice H4a); its
@@ -291,7 +245,7 @@ void SV_WriteIP_f (void);
 /* SV_ReadPackets and SV_Frame are engine/rust/src/sv_main_hw.rs (#469 slice
  * H4c).  SV_ReadPackets was static here; SV_Frame keeps its server.h
  * prototype, and sys_unix.c and sys_win.c call it.  It calls
- * Master_Heartbeat, below. */
+ * Master_Heartbeat, sv_main_hw.rs's too since slice I1. */
 
 
 /* cvar callback functions : */
@@ -441,73 +395,10 @@ static void SV_InitLocal (void)
 
 //============================================================================
 
-/*
-================
-Master_Heartbeat
-
-Send a message to the master every few minutes to
-let it know we are alive, and log information
-================
-*/
-#define	HEARTBEAT_SECONDS	300
-void Master_Heartbeat (void)
-{
-	char	text[32];
-	int	i, active;
-
-	if (realtime - svs.last_heartbeat < HEARTBEAT_SECONDS)
-		return;		// not time to send yet
-
-	svs.last_heartbeat = realtime;
-
-	//
-	// count active users
-	//
-	active = 0;
-	for (i = 0; i < MAX_CLIENTS; i++)
-	{
-		if (svs.clients[i].state == cs_connected || svs.clients[i].state == cs_spawned )
-			active++;
-	}
-
-	svs.heartbeat_sequence++;
-	q_snprintf (text, sizeof(text), "%c\n%i\n%i\n", S2M_HEARTBEAT,
-			svs.heartbeat_sequence, active);
-
-	// send to group master
-	for (i = 0; i < MAX_MASTERS; i++)
-	{
-		if (master_adr[i].port)
-		{
-			Con_Printf ("Sending heartbeat to %s\n", NET_AdrToString (&master_adr[i]));
-			NET_SendPacket (strlen(text), text, &master_adr[i]);
-		}
-	}
-}
-
-
-/*
-=================
-Master_Shutdown
-
-Informs all masters that this server is going down
-=================
-*/
-static void Master_Shutdown (void)
-{
-	static char	text[] = { S2M_SHUTDOWN, '\n', '\0', '\0' };
-	int			i;
-
-	// send to group master
-	for (i = 0; i < MAX_MASTERS; i++)
-	{
-		if (master_adr[i].port)
-		{
-			Con_Printf ("Sending heartbeat to %s\n", NET_AdrToString (&master_adr[i]));
-			NET_SendPacket (3, text, &master_adr[i]);
-		}
-	}
-}
+/* Master_Heartbeat and Master_Shutdown are engine/rust/src/sv_main_hw.rs
+ * (#469 slice I1).  Master_Heartbeat keeps its server.h prototype, and
+ * SV_Frame (sv_main_hw.rs's too) calls it; Master_Shutdown was static here,
+ * and SV_Shutdown calls it. */
 
 
 /* SV_ExtractFromUserinfo is engine/rust/src/sv_main_hw.rs (#469 slice H1);
@@ -516,29 +407,9 @@ static void Master_Shutdown (void)
 
 //============================================================================
 
-/*
-====================
-SV_InitNet
-====================
-*/
-static void SV_InitNet (void)
-{
-	int	port;
-	int	p;
-
-	port = PORT_SERVER;
-	p = COM_CheckParm ("-port");
-	if (p && p < com_argc-1)
-	{
-		port = atoi(com_argv[p+1]);
-		Con_Printf ("Port: %i\n", port);
-	}
-	NET_Init (port);
-
-	Netchan_Init ();
-
-	svs.last_heartbeat = -99999;	// send immediately
-}
+/* SV_InitNet is engine/rust/src/sv_main_hw.rs (#469 slice I1).  It was
+ * static here; SV_Init, below, calls it. */
+void SV_InitNet (void);
 
 
 /*

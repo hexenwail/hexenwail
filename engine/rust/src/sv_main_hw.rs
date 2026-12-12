@@ -11,8 +11,11 @@
 // client drop and the frame helpers around it (SV_DropClient,
 // SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
 // zombietime, password and spectator_password cvars), slice H4a; its
-// connection request (SVC_DirectConnect), slice H4b; and its packet reader
-// and server frame (SV_ReadPackets, SV_Frame), slice H4c.  Of #455.
+// connection request (SVC_DirectConnect), slice H4b; its packet reader
+// and server frame (SV_ReadPackets, SV_Frame), slice H4c; and its master
+// heartbeat, final message, shutdown and network init (Master_Heartbeat,
+// Master_Shutdown, SV_FinalMessage, SV_Shutdown, SV_InitNet), slice I1.
+// Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -610,8 +613,9 @@
 // through engine/rust/sv_main_hw_target.c, as do svs.stats' members and
 // STATFRAMES in the facts table.  NET_GetPacket, NET_CompareAdr,
 // Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime, rand,
-// SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat
-// (still sv_main.c's) are extern "C" calls resolved by the engine link.
+// SV_Physics, Cbuf_Execute and SV_SendClientMessages are extern "C" calls
+// resolved by the engine link; Master_Heartbeat, sv_main.c's until slice
+// I1, is called in the crate now.
 //
 // What those callees do is not this slice's code: physics and QuakeC,
 // the client's messages, the replies, the heartbeat, the console.  The
@@ -673,6 +677,86 @@
 // DEPARTURES FROM THE C (H4c): none.  Undefined behaviour: svs.stats.packets
 // and svs.stats.count past INT_MAX, both computed wrapping on both sides;
 // the harness feeds both.
+//
+// SLICE I1: THE MASTERS, THE FINAL MESSAGE, THE SHUTDOWN AND THE NETWORK
+//
+// A HexenWorld server can report to up to MAX_MASTERS (8) master servers,
+// which the setmaster command (sv_ccmds.c) fills in.  Master_Heartbeat, the
+// last call of every SV_Frame, does nothing until HEARTBEAT_SECONDS (300)
+// have passed since the last heartbeat; then it notes the time, counts the
+// connected and spawned clients, and sends each master with a port the
+// text "a\n<sequence>\n<count>\n" (S2M_HEARTBEAT, the heartbeat's number,
+// the count), printing "Sending heartbeat to <address>".  Master_Shutdown
+// sends each such master S2M_SHUTDOWN and a newline.  SV_FinalMessage, which
+// SV_Error and the quit command call, writes a high-priority print of its
+// message and a disconnect into net_message and sends that, at once, on
+// every spawned client's channel.  SV_Shutdown, which SV_Error, the quit
+// command and the platform's Sys_Quit and Sys_Error call, tells the
+// masters, closes the console log and the frag log, and shuts the socket.
+// SV_InitNet, which SV_Init calls, opens the socket on PORT_SERVER (26950)
+// or the port after -port on the command line, sets up the channels and
+// dates the last heartbeat far enough back that the first frame sends one.
+// The C originals moved verbatim into
+// engine/rust/sv_main_hw/tests/sv_main_hw_i1.c.
+//
+// INTERFACE (I1)
+//
+// Master_Heartbeat, SV_FinalMessage and SV_Shutdown keep their server.h
+// prototypes and C names.  SV_InitNet was static in sv_main.c and is
+// exported under its C name for SV_Init, still C there, which declares it
+// itself; Master_Shutdown was static there and is private here.  master_adr,
+// &sv_logfile, com_argc and com_argv come through
+// engine/rust/sv_main_hw_target.c, read at call time, as do svs.last_heartbeat
+// and svs.heartbeat_sequence (the facts' offsets), netadr_t's port and the
+// header constants (svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN,
+// PORT_SERVER) in the facts table.  sizebuf.rs's SZ_Clear and msg_io.rs's
+// writers are this crate's; Netchan_Transmit, Netchan_Init, NET_Init,
+// NET_Shutdown (net_chan_target.c's and net_udp_hw_target.c's forwarders),
+// NET_AdrToString, NET_SendPacket, COM_CheckParm, atoi, strlen and fclose
+// are extern "C" calls; the variadic CON_Printf and q_snprintf stay C.
+// SV_Error, variadic, stays in sv_main.c and calls the two here.
+//
+// C SEMANTICS KEPT (I1)
+//
+//   * Master_Heartbeat's test is `realtime - svs.last_heartbeat < 300' in
+//     double: false for NaN, so a NaN in either time sends a heartbeat (a
+//     NaN realtime is then stored, and sends one every frame after).  Only
+//     state == cs_connected or cs_spawned counts.  The sequence goes up
+//     before the text is made (wrapping past INT_MAX, undefined in the C
+//     and wrapping as GCC compiles it).  The text is q_snprintf's into 32 bytes; its strlen,
+//     without the NUL, is sent.  The masters are tried in order and each
+//     port is read when its turn comes.
+//   * Master_Shutdown sends 3 bytes, prints the same "Sending heartbeat to"
+//     line the heartbeat prints, and sends from the stack where the C sends
+//     a static array; NET_SendPacket only reads it.
+//   * SV_FinalMessage clears net_message (cursize and the overflow flag
+//     0), writes svc_print, PRINT_HIGH, the message with its NUL (an
+//     empty string for NULL, as MSG_WriteString does) and svc_disconnect.
+//     A message too long for net_message is SZ_GetSpace's: fatal when the
+//     buffer does not allow overflow, else cleared and flagged.  The test
+//     is `cl->state >= cs_spawned', and client_state_t has no negative
+//     enumerator, so GCC gives it an unsigned type: a negative state is
+//     above cs_spawned and that client is sent to.  cursize and data are
+//     read again for each client.
+//   * SV_Shutdown tells the masters first, then closes sv_logfile and
+//     clears it, then, when sv_fraglogfile is not NULL, closes it and clears
+//     sv_logfile again, not sv_fraglogfile: a C bug, kept.  sv_fraglogfile
+//     is left pointing at the closed file, so a second SV_Shutdown closes it
+//     again.  NET_Shutdown is last.
+//   * SV_InitNet: COM_CheckParm's first -port, taken only when a word
+//     follows it (`p < com_argc - 1', com_argc read after the search), as
+//     atoi of that word, and printed; NET_Init, Netchan_Init, then
+//     last_heartbeat -99999.
+//   * The engine compiles the C with -O2 -ffast-math; this port follows the
+//     source in IEEE arithmetic.  The only float operation is the
+//     heartbeat's test; run_i1_harness.sh counts the cases where the
+//     engine's build differs from the IEEE one (0 of 200,000, 6,035 of
+//     them with a NaN or an infinity among the times) and fails on any with
+//     every time finite.
+//
+// DEPARTURES FROM THE C (I1): none.  Undefined behaviour: the heartbeat
+// sequence past INT_MAX, computed wrapping on both sides; the harness feeds
+// it.
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -685,7 +769,7 @@ use crate::msg_io::{
     MSG_BeginReading, MSG_ReadLong, MSG_ReadStringLine, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong,
     MSG_WriteShort, MSG_WriteString,
 };
-use crate::sizebuf::{SizeBufC, SZ_Init};
+use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
 #[repr(C)]
@@ -747,6 +831,9 @@ pub struct SvMainHwFacts {
     pub stats_latched_active: usize,
     pub stats_latched_idle: usize,
     pub stats_latched_packets: usize,
+    pub svs_last_heartbeat: usize,
+    pub svs_heartbeat_sequence: usize,
+    pub netadr_port: usize,
     pub cs_spawned: c_int,
     pub max_clients: c_int,
     pub update_backup: c_int,
@@ -788,6 +875,11 @@ pub struct SvMainHwFacts {
     pub num_spawn_parms: c_int,
     pub whensaid_count: c_int,
     pub statframes: c_int,
+    pub msg_print: c_int,
+    pub max_masters: c_int,
+    pub s2m_heartbeat: c_int,
+    pub s2m_shutdown: c_int,
+    pub port_server: c_int,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c.
@@ -813,6 +905,8 @@ accessor!(SvMainHwFacts_offsetof_netadr_size, core::mem::offset_of!(SvMainHwFact
 accessor!(SvMainHwFacts_offsetof_whensaid_count, core::mem::offset_of!(SvMainHwFacts, whensaid_count));
 accessor!(SvMainHwFacts_offsetof_stats_latched_packets, core::mem::offset_of!(SvMainHwFacts, stats_latched_packets));
 accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts, statframes));
+accessor!(SvMainHwFacts_offsetof_netadr_port, core::mem::offset_of!(SvMainHwFacts, netadr_port));
+accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
 
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
@@ -896,8 +990,18 @@ extern "C" {
     fn SV_Physics();
     fn Cbuf_Execute();
     fn SV_SendClientMessages();
-    fn Master_Heartbeat();
     fn SV_Error(fmt: *const c_char, ...) -> !;
+
+    // I1
+    fn SvMainHw_MasterAdr() -> *mut u8;
+    fn SvMainHw_LogFileAddr() -> *mut *mut CFile;
+    fn SvMainHw_Argc() -> c_int;
+    fn SvMainHw_Argv() -> *const *const c_char;
+    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
+    fn NET_Shutdown();
+    fn NET_Init(port: c_int);
+    fn Netchan_Init();
+    fn COM_CheckParm(parm: *const c_char) -> c_int;
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -2280,6 +2384,158 @@ pub unsafe extern "C" fn SV_Frame(time: f32) {
         *stats_at::<c_int>(h.stats_packets) = 0;
         *stats_at::<c_int>(h.stats_count) = 0;
     }
+}
+
+// --- slice I1: the masters, the final message, the shutdown and the network --
+
+/// sv_main.c's HEARTBEAT_SECONDS, which no header carries.
+const HEARTBEAT_SECONDS: c_int = 300;
+
+/// `&svs.last_heartbeat`.
+#[inline(always)]
+unsafe fn last_heartbeat() -> *mut f64 {
+    SvMainHw_Svs().add(f().svs_last_heartbeat).cast::<f64>()
+}
+
+/// `&master_adr[i]`.
+#[inline(always)]
+unsafe fn master_adr(i: c_int) -> *mut NetAdrC {
+    SvMainHw_MasterAdr().add(i as usize * f().netadr_size).cast::<NetAdrC>()
+}
+
+/// `master_adr[i].port`, at the facts' offset.
+#[inline(always)]
+unsafe fn master_port(a: *const NetAdrC) -> u16 {
+    a.cast::<u8>().add(f().netadr_port).cast::<u16>().read_unaligned()
+}
+
+/// Master_Heartbeat: every HEARTBEAT_SECONDS, tells each master the server
+/// is up and how many clients it has.
+#[no_mangle]
+pub unsafe extern "C" fn Master_Heartbeat() {
+    let h = f();
+    let mut text = [0 as c_char; 32];
+
+    if SvMainHw_Realtime() - *last_heartbeat() < HEARTBEAT_SECONDS as f64 {
+        return; // not time to send yet
+    }
+
+    *last_heartbeat() = SvMainHw_Realtime();
+
+    // count active users
+    let clients = SvMainHw_Clients();
+    let mut active: c_int = 0;
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let state = int_at(clients.add(i as usize * h.client_size), h.client_state);
+        if state == h.cs_connected || state == h.cs_spawned {
+            active += 1;
+        }
+        i += 1;
+    }
+
+    let sequence = SvMainHw_Svs().add(h.svs_heartbeat_sequence).cast::<c_int>();
+    *sequence = (*sequence).wrapping_add(1);
+    q_snprintf(
+        text.as_mut_ptr(),
+        text.len(),
+        c"%c\n%i\n%i\n".as_ptr(),
+        h.s2m_heartbeat,
+        *sequence,
+        active,
+    );
+
+    // send to group master
+    let mut i: c_int = 0;
+    while i < h.max_masters {
+        let adr = master_adr(i);
+        if master_port(adr) != 0 {
+            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
+            NET_SendPacket(strlen(text.as_ptr()) as c_int, text.as_mut_ptr().cast(), adr);
+        }
+        i += 1;
+    }
+}
+
+/// Master_Shutdown: tells each master the server is going down.
+unsafe fn master_shutdown() {
+    let h = f();
+    // The C sends a static array; NET_SendPacket only reads it.
+    let mut text: [c_char; 4] = [h.s2m_shutdown as c_char, b'\n' as c_char, 0, 0];
+
+    // send to group master
+    let mut i: c_int = 0;
+    while i < h.max_masters {
+        let adr = master_adr(i);
+        if master_port(adr) != 0 {
+            // "heartbeat", as the C prints it
+            CON_Printf(print_normal(), c"Sending heartbeat to %s\n".as_ptr(), NET_AdrToString(adr));
+            NET_SendPacket(3, text.as_mut_ptr().cast(), adr);
+        }
+        i += 1;
+    }
+}
+
+/// SV_FinalMessage: sends `message` and a disconnect to every spawned
+/// client at once, through net_message, before the server goes down.
+#[no_mangle]
+pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
+    let h = f();
+    let msg = SvMainHw_NetMessage();
+
+    SZ_Clear(msg);
+    MSG_WriteByte(msg, h.msg_print);
+    MSG_WriteByte(msg, h.print_high);
+    MSG_WriteString(msg, message);
+    MSG_WriteByte(msg, h.msg_disconnect);
+
+    let clients = SvMainHw_Clients();
+    let mut i: c_int = 0;
+    while i < h.max_clients {
+        let cl = clients.add(i as usize * h.client_size);
+        // client_state_t has no negative enumerator, so GCC compares it unsigned
+        if int_at(cl, h.client_state) as c_uint >= h.cs_spawned as c_uint {
+            Netchan_Transmit(cl.add(h.client_netchan), (*msg).cursize, (*msg).data);
+        }
+        i += 1;
+    }
+}
+
+/// SV_Shutdown: tells the masters, closes the log files and shuts the
+/// network down, before Sys_Quit or Sys_Error.
+#[no_mangle]
+pub unsafe extern "C" fn SV_Shutdown() {
+    master_shutdown();
+    let logfile = SvMainHw_LogFileAddr();
+    if !(*logfile).is_null() {
+        fclose(*logfile);
+        *logfile = core::ptr::null_mut();
+    }
+    if !SvMainHw_FragLogFile().is_null() {
+        fclose(SvMainHw_FragLogFile());
+        // sv_logfile, not sv_fraglogfile: kept as the C does
+        *logfile = core::ptr::null_mut();
+    }
+    NET_Shutdown();
+}
+
+/// SV_InitNet: opens the server's port (PORT_SERVER, or -port's) and the
+/// channels, and has the first heartbeat go out at once.
+#[no_mangle]
+pub unsafe extern "C" fn SV_InitNet() {
+    let h = f();
+
+    let mut port = h.port_server;
+    let p = COM_CheckParm(c"-port".as_ptr());
+    if p != 0 && p < SvMainHw_Argc().wrapping_sub(1) {
+        port = atoi(*SvMainHw_Argv().offset(p as isize + 1));
+        CON_Printf(print_normal(), c"Port: %i\n".as_ptr(), port);
+    }
+    NET_Init(port);
+
+    Netchan_Init();
+
+    *last_heartbeat() = -99999.0; // send immediately
 }
 
 // --- test hooks for the differential harness ---------------------------------
