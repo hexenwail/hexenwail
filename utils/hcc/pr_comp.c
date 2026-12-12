@@ -59,6 +59,8 @@ static int ParseArray(const char *name, type_t *type);
 static def_t *NewVarDef(const char *name, type_t *type);
 static function_t *ParseImmediateStatements(type_t *type);
 static void ParseState(void);
+static void RecordTemp(int ofs, int size);
+static int SaveAcrossCalls(int first, int start, int parmWords);
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
 
@@ -66,6 +68,11 @@ static void ParseState(void);
 
 static int FrameIndex;
 static struct hash_element *HashTable[HASH_TABLE_SIZE];
+
+// Temporaries allocated since the current function body began, in order.
+static int TempOfs[MAX_REGS];
+static int TempSize[MAX_REGS];
+static int NumTemps;
 
 // PUBLIC DATA DEFINITIONS -------------------------------------------------
 
@@ -361,6 +368,7 @@ def_t *CO_GenCode (opcode_t *op, def_t *var_a, def_t *var_b)
 	var_c->type = op->type_c->type;
 
 	statement->c = numpr_globals;
+	RecordTemp(numpr_globals, type_size[op->type_c->type->type]);
 	numpr_globals += type_size[op->type_c->type->type];
 
 	return var_c;
@@ -401,8 +409,326 @@ def_t *CO_NewTemp (type_t *type)
 	t = (def_t *) SafeMalloc(sizeof(def_t));
 	t->ofs = numpr_globals;
 	t->type = type;
+	RecordTemp(numpr_globals, type_size[type->type]);
 	numpr_globals += type_size[type->type];
 	return t;
+}
+
+//==========================================================================
+//
+// RecordTemp
+//
+//==========================================================================
+
+static void RecordTemp (int ofs, int size)
+{
+	if (NumTemps >= MAX_REGS)
+	{
+		COM_Error("%s: too many temporaries", __thisfunc__);
+	}
+	TempOfs[NumTemps] = ofs;
+	TempSize[NumTemps] = size;
+	NumTemps++;
+}
+
+//==========================================================================
+//
+// JumpOperand
+//
+// Which operand of statement `st` (0 = a, 1 = b, 2 = c) is a relative
+// statement offset rather than a global, or -1 if none is.
+//
+//==========================================================================
+
+static int JumpOperand (const dstatement_t *st)
+{
+	switch (st->op)
+	{
+	case OP_GOTO:
+		return 0;
+	case OP_IF:
+	case OP_IFNOT:
+	case OP_CASE:
+	case OP_SWITCH_F:
+	case OP_SWITCH_V:
+	case OP_SWITCH_S:
+	case OP_SWITCH_E:
+	case OP_SWITCH_FNC:
+		return 1;
+	case OP_CASERANGE:
+		return 2;
+	}
+	return -1;
+}
+
+//==========================================================================
+//
+// SaveAcrossCalls
+//
+// The engine saves a function's globals [parm_start, parm_start + locals)
+// when the function is entered and restores them when it returns, so a
+// recursive call (directly, or through a builtin that runs a touch or think
+// function) leaves the caller's copy of that range alone and overwrites
+// any other global the function uses.  hcc gives each operator a fresh
+// temporary at the end of the globals, so a value held across a call, such
+// as f's result in "f(n - 1) + f(n - 2)", sits past the range ending at the
+// last "local" declaration (GitHub #735).
+//
+// Counting the whole body into the range would multiply the engine's
+// local stack use by about ten, since temporaries are never reused, so
+// only what must be saved is: the parameters and temporaries whose value
+// may be live across a call.  A global is treated as live across a call
+// when a call lies strictly between its first and last reference, or when
+// it is referenced inside a backward jump's span that also holds a call;
+// every path that carries a value over a call is one or the other.  A
+// temporary whose references lie in one stretch that no jump enters or
+// leaves needs only the first test.  The temporaries found are swapped into
+// the earliest temporary slots of their size, which renames them and
+// changes nothing else, and the returned end of the range covers them.
+// Immediates and other globals that fall inside the range are saved and
+// restored too, harmlessly.
+//
+// `first` is the function's first statement, `start` its parm_start, and
+// `parmWords` the globals its parameters take from there.
+//
+//==========================================================================
+
+static int SaveAcrossCalls (int first, int start, int parmWords)
+{
+	int	words, count, end, need;
+	int	i, j, n, t, s, w, o, lo, hi, loop, jumpOp;
+	int	*calls, *jumps, *targets, *firstRef, *lastRef, *map, *slot;
+	char	*inCallLoop, *loopRef, *held;
+	int	nslot, nheld, out, in;
+	dstatement_t	*st;
+	int	*operand[3];
+
+	end = numpr_globals;
+	words = end - start;
+	count = numstatements - first;
+	if (words <= 0 || count <= 0)
+	{
+		return start;
+	}
+
+	calls = (int *) SafeMalloc((count + 1) * sizeof(int));
+	jumps = (int *) SafeMalloc((count + 1) * sizeof(int));
+	targets = (int *) SafeMalloc((count + 2) * sizeof(int));
+	inCallLoop = (char *) SafeMalloc(count);
+	firstRef = (int *) SafeMalloc(words * sizeof(int));
+	lastRef = (int *) SafeMalloc(words * sizeof(int));
+	loopRef = (char *) SafeMalloc(words);
+	map = (int *) SafeMalloc(words * sizeof(int));
+	held = (char *) SafeMalloc(NumTemps + 1);
+	slot = (int *) SafeMalloc((NumTemps + 1) * sizeof(int));
+
+	// calls[i] and jumps[i] count the calls and jumps among the first i
+	// statements; targets[i] the jump targets among them.
+	memset(targets, 0, (count + 2) * sizeof(int));
+	memset(inCallLoop, 0, count);
+	calls[0] = 0;
+	jumps[0] = 0;
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		calls[i + 1] = calls[i] + (st->op >= OP_CALL0 && st->op <= OP_CALL8);
+		jumps[i + 1] = jumps[i] + (JumpOperand(st) >= 0);
+	}
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		jumpOp = JumpOperand(st);
+		if (jumpOp < 0)
+		{
+			continue;
+		}
+		t = i + (jumpOp == 0 ? st->a : jumpOp == 1 ? st->b : st->c);
+		if (t < 0)
+		{
+			t = 0;
+		}
+		if (t > count)
+		{
+			t = count;
+		}
+		targets[t + 1]++;
+		// a backward jump whose span holds a call
+		if (t <= i && calls[i + 1] - calls[t] > 0)
+		{
+			memset(inCallLoop + t, 1, i - t + 1);
+		}
+	}
+	for (i = 0; i <= count; i++)
+	{
+		targets[i + 1] += targets[i];
+	}
+
+	// Parameters hold a value from entry, before the first statement.
+	for (w = 0; w < words; w++)
+	{
+		firstRef[w] = w < parmWords ? -1 : count;
+		lastRef[w] = -1;
+		loopRef[w] = 0;
+		map[w] = start + w;
+	}
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		jumpOp = JumpOperand(st);
+		operand[0] = &st->a;
+		operand[1] = &st->b;
+		operand[2] = &st->c;
+		for (n = 0; n < 3; n++)
+		{
+			o = *operand[n];
+			if (n == jumpOp || o < start || o >= end)
+			{
+				continue;
+			}
+			w = o - start;
+			if (i < firstRef[w])
+			{
+				firstRef[w] = i;
+			}
+			if (i > lastRef[w])
+			{
+				lastRef[w] = i;
+			}
+			if (inCallLoop[i])
+			{
+				loopRef[w] = 1;
+			}
+		}
+	}
+
+	// A call among statements lo+1 .. hi-1.
+#define CALL_BETWEEN(lo, hi) ((hi) > (lo) + 1 && calls[hi] - calls[(lo) + 1] > 0)
+
+	need = start;
+	for (w = 0; w < parmWords && w < words; w++)
+	{
+		if (lastRef[w] >= 0
+			&& (loopRef[w] || CALL_BETWEEN(firstRef[w], lastRef[w])))
+		{
+			need = start + w + 1;
+		}
+	}
+
+	// A temporary is first referenced where it is written.  When no jump
+	// leaves or enters between that and its last reference, each read
+	// sees the value written in the same pass, and only a call in between
+	// can disturb it; otherwise a loop with a call may carry it over too.
+	for (i = 0; i < NumTemps; i++)
+	{
+		held[i] = 0;
+		if (TempOfs[i] < start || TempOfs[i] + TempSize[i] > end)
+		{
+			continue;
+		}
+		lo = count;
+		hi = -1;
+		loop = 0;
+		for (j = 0; j < TempSize[i]; j++)
+		{
+			w = TempOfs[i] - start + j;
+			if (firstRef[w] < lo)
+			{
+				lo = firstRef[w];
+			}
+			if (lastRef[w] > hi)
+			{
+				hi = lastRef[w];
+			}
+			loop |= loopRef[w];
+		}
+		if (hi < 0)
+		{
+			continue;
+		}
+		held[i] = CALL_BETWEEN(lo, hi)
+			|| (loop && (jumps[hi] - jumps[lo] > 0
+				|| targets[hi + 1] - targets[lo + 1] > 0));
+	}
+#undef CALL_BETWEEN
+
+	for (s = 1; s <= 3; s++)
+	{
+		nslot = 0;
+		nheld = 0;
+		for (i = 0; i < NumTemps; i++)
+		{
+			if (TempSize[i] == s && TempOfs[i] >= start
+				&& TempOfs[i] + s <= end)
+			{
+				slot[nslot++] = i;
+				nheld += held[i];
+			}
+		}
+		if (nheld == 0)
+		{
+			continue;
+		}
+
+		// Swap each held temporary past the first nheld slots with a
+		// free one inside them, in order.
+		out = nheld;
+		for (in = 0; in < nheld; in++)
+		{
+			i = slot[in];
+			if (held[i])
+			{
+				continue;
+			}
+			while (out < nslot && !held[slot[out]])
+			{
+				out++;
+			}
+			if (out >= nslot)
+			{
+				COM_Error("%s: lost a held temporary", __thisfunc__);
+			}
+			t = slot[out++];
+			for (j = 0; j < s; j++)
+			{
+				map[TempOfs[i] - start + j] = TempOfs[t] + j;
+				map[TempOfs[t] - start + j] = TempOfs[i] + j;
+			}
+		}
+		o = TempOfs[slot[nheld - 1]] + s;
+		if (o > need)
+		{
+			need = o;
+		}
+	}
+
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		jumpOp = JumpOperand(st);
+		operand[0] = &st->a;
+		operand[1] = &st->b;
+		operand[2] = &st->c;
+		for (n = 0; n < 3; n++)
+		{
+			o = *operand[n];
+			if (n != jumpOp && o >= start && o < end)
+			{
+				*operand[n] = map[o - start];
+			}
+		}
+	}
+
+	free(calls);
+	free(jumps);
+	free(targets);
+	free(inCallLoop);
+	free(firstRef);
+	free(lastRef);
+	free(loopRef);
+	free(map);
+	free(held);
+	free(slot);
+	return need;
 }
 
 //==========================================================================
@@ -756,7 +1082,10 @@ static function_t *ParseImmediateStatements (type_t *type)
 	def_t	*defs[MAX_PARMS];
 	def_t	*scopeDef;
 	def_t	*searchDef;
+	int		start, parmWords, end;
 
+	start = numpr_globals;
+	NumTemps = 0;
 	f = (function_t *) SafeMalloc(sizeof(function_t));
 
 	// Check for builtin function definition
@@ -776,8 +1105,10 @@ static function_t *ParseImmediateStatements (type_t *type)
 	f->builtin = 0;
 
 	// Define the parms
+	parmWords = 0;
 	for (i = 0; i < type->num_parms; i++)
 	{
+		parmWords += type_size[type->parm_types[i]->type];
 		defs[i] = PR_GetDef(type->parm_types[i], pr_parm_names[i], pr_scope, true);
 		f->parm_ofs[i] = defs[i]->ofs;
 		if (i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
@@ -830,6 +1161,12 @@ static function_t *ParseImmediateStatements (type_t *type)
 
 	// Emit an end of statements opcode
 	CO_GenCode(pr_opcodes, NULL, NULL);
+
+	end = SaveAcrossCalls(f->code, start, parmWords);
+	if (end > locals_end)
+	{
+		locals_end = end;
+	}
 
 	return f;
 }

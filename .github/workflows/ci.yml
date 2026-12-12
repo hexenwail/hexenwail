@@ -613,7 +613,9 @@ jobs:
       # A call's result lives in OFS_RETURN until the next call or random()
       # overwrites it, so "f(a) + g(b)" must copy f's result out first, and
       # a call in a later argument must not overwrite arguments already in
-      # their OFS_PARM globals (#731).  The test runs each case it compiles.
+      # their OFS_PARM globals (#731).  A recursive call must not overwrite
+      # its caller's parameters or temporaries either (#735).  The test runs
+      # each case it compiles.
       - name: hcc keeps a call's result past a second call
         run: |
           set -euo pipefail
