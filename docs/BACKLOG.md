@@ -15,12 +15,11 @@ here.  An id that is no longer listed here became a GitHub issue: its body ends
 On 2026-12-11, 91 lines here were already issues (34 open, 57 closed) and were
 removed by matching that line exactly.
 
-## P2 — worth doing (7)
+## P2 — worth doing (6)
 
 - **Mod mist clumping returns at r_alias_blend_depthwrite 1 — needs a fix that is not a global depth-write ban** `uhexen2-t9uv` — uhexen2-gwtq was closed by 096ee3e5d, which banned depth writes for every blended alias branch. uhexen2-g842 reverted that to opt-in (r_alias_blend_depthwrite, default 1 = vanilla) because i…
 - **Hexen II community hub — static site** `uhexen2-96ii` — The Hexen II community has no durable home. The two hubs it has relied on are gone or going:
 - **Autosave trio (sv_autosave, sv_autosave_interval, sv_autoload) — the port is the Hexen II adaptation, not the cvars** `uhexen2-a5nn.31` *(in_progress)* — Item 4 of the uhexen2-a5nn.23 inventory queue, scoped 2026-09-02 against both trees rather than ported, because the interesting half is what does NOT transfer.
-- **Make stub-vs-real a declaration in r_soft_web.c, not a convention** `uhexen2-ibnq.4` — r_soft_web.c splits its cvars into two blocks by comment: 'light policy: honoured by cl_main.c / cl_effect.c' and 'GPU-only knobs: present for linkage, hidden in the menu'.
 - **Port vkQuake's compute water warp (cs_tex_warp.comp)** `uhexen2-ivqh` — Source: vkQuake Shaders/cs_tex_warp.comp, 40 lines.
 - **Runtime-verify the MIDI callback deferral on Windows (uhexen2-99v0 follow-up)** `uhexen2-rr4z` *(blocked)* — Follow-up to uhexen2-99v0 / uhexen2-q646, fixed in commit c9ecbc982. engine/h2shared/midi_win.c is Windows-only (PLATFORM_SOURCES, WIN32 branch of engine/CMakeLists.txt), so nothing in that…
 - **Reply to Inky with the MapSearch suggestions he asked for** `uhexen2-wknf` — Inky closed the MapSearch naming question on Discord 2026-09-01 with an open invitation: "if Claude or you have ideas/suggestions to make the tool better or widely known, don't hesitate to t…
