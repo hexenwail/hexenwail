@@ -34,6 +34,10 @@
 #define MAX_ARRAY_ELEMENTS 1024
 #define SPECIAL_ASSIGN_OP 500
 
+// A pooled temporary's operand until CO_PlacePool knows where the pool is:
+// past every global, so no range test mistakes it for one.
+#define POOL_OFS MAX_REGS
+
 // TYPES -------------------------------------------------------------------
 
 struct hash_element
@@ -62,6 +66,7 @@ static void ParseState(void);
 static void RecordTemp(int ofs, int size);
 static int SaveAcrossCalls(int first, int start, int numParms,
 			   const int *parmSizes);
+static void ShareTemps(int first, int start);
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
 
@@ -75,6 +80,15 @@ static int TempOfs[MAX_REGS];
 static int TempSize[MAX_REGS];
 static int NumTemps;
 
+// The pool ShareTemps puts temporaries in: cells used by the function that
+// needs the most, and the last statement reading each cell in the function
+// being shared.
+static int PoolSize;
+static int *PoolBusy;
+static int PoolBusyMax;
+static int PooledTemps;
+static int OwnTemps;
+
 // PUBLIC DATA DEFINITIONS -------------------------------------------------
 
 pr_info_t pr;
@@ -85,6 +99,8 @@ def_t *pr_scope;	// the function being parsed, or NULL
 string_t s_file;	// filename for function definition
 
 int locals_end;		// for tracking local variables vs temps
+
+qboolean hcc_ShareTemps = true;	// -noot clears it
 
 jmp_buf pr_parse_abort;	// longjump with this on parse error
 
@@ -749,6 +765,463 @@ static int SaveAcrossCalls (int first, int start, int numParms,
 
 //==========================================================================
 //
+// WritesTemp
+//
+// True if statement `st` sets every word of the `size`-word global at
+// `ofs` without reading it: an operator whose result operand it is, or a
+// STORE into it.  Only opcodes the engine (pr_exec.c) carries out that way
+// are listed.  OP_MULSTOREP_V writes the first word of its result three
+// times and OP_BITSETP and OP_BITCLRP none, so they are not.
+//
+//==========================================================================
+
+static qboolean WritesTemp (const dstatement_t *st, int ofs, int size)
+{
+	int	words;
+
+	switch (st->op)
+	{
+	case OP_STORE_F:
+	case OP_STORE_S:
+	case OP_STORE_ENT:
+	case OP_STORE_FLD:
+	case OP_STORE_FNC:
+		return size == 1 && st->b == ofs && st->a != ofs;
+	case OP_STORE_V:
+		return size == 3 && st->b == ofs && st->a != ofs;
+	case OP_MUL_F: case OP_MUL_V: case OP_DIV_F:
+	case OP_ADD_F: case OP_SUB_F:
+	case OP_EQ_F: case OP_EQ_V: case OP_EQ_S: case OP_EQ_E: case OP_EQ_FNC:
+	case OP_NE_F: case OP_NE_V: case OP_NE_S: case OP_NE_E: case OP_NE_FNC:
+	case OP_LE: case OP_GE: case OP_LT: case OP_GT:
+	case OP_LOAD_F: case OP_LOAD_S: case OP_LOAD_ENT: case OP_LOAD_FLD:
+	case OP_LOAD_FNC: case OP_ADDRESS:
+	case OP_NOT_F: case OP_NOT_V: case OP_NOT_S: case OP_NOT_ENT:
+	case OP_NOT_FNC:
+	case OP_AND: case OP_OR: case OP_BITAND: case OP_BITOR:
+	case OP_FETCH_GBL_F: case OP_FETCH_GBL_S: case OP_FETCH_GBL_E:
+	case OP_FETCH_GBL_FNC:
+	case OP_MULSTOREP_F: case OP_DIVSTOREP_F: case OP_ADDSTOREP_F:
+	case OP_SUBSTOREP_F:
+		words = 1;
+		break;
+	case OP_MUL_FV: case OP_MUL_VF: case OP_ADD_V: case OP_SUB_V:
+	case OP_LOAD_V: case OP_FETCH_GBL_V:
+	case OP_ADDSTOREP_V: case OP_SUBSTOREP_V:
+		words = 3;
+		break;
+	default:
+		return false;
+	}
+	return size == words && st->c == ofs && st->a != ofs && st->b != ofs;
+}
+
+//==========================================================================
+//
+// ShareTemps
+//
+// hcc gives every operator a new global of its own and never reuses one,
+// so a big progs runs past the 65536 globals a version 6 file can address
+// (GitHub #741).  This moves each temporary it can prove safe into one
+// pool of globals that every function shares, placed after everything
+// else by CO_PlacePool, and closes the gaps they leave in the function's
+// globals.  The code is unchanged; only operands are renumbered.
+//
+// A temporary T goes into the pool when, with lo and hi its first and last
+// reference among the function's statements:
+//   1. the statement at lo writes all of T and does not read it
+//      (WritesTemp);
+//   2. no statement strictly between lo and hi is a call, a jump, a RETURN
+//      or a DONE;
+//   3. no jump in the function lands in (lo, hi].
+// Every run through T's statements then enters at lo and falls through to
+// hi, and nothing but those statements runs in between: there is no call,
+// and the engine writes the globals only from a builtin, which only a call
+// runs.  So for all of [lo, hi] T's words hold what T's own statements put
+// there, whatever uses the same words at other times, in this function or
+// any other, and T is not read outside [lo, hi].  Within a function two
+// pooled temporaries share a word only when one's last reference comes
+// strictly before the other's first: an operator that writes its result
+// word by word while reading its operands (MUL_FV) would otherwise read
+// what it had just written.
+//
+// Of test 2 only the call is needed: a jump or return that leaves the span
+// can come back into it only through lo, by test 3.  The jumps and returns
+// of test 2, and test 3, change nothing in any tree we build.  They are
+// kept for a temporary that does span a jump, such as a case label that
+// is an expression: the case table reads it after the switch body.
+//
+// A pooled temporary is live across no call, so it never needs the range
+// the engine saves on entry (SaveAcrossCalls), and the pool lies outside
+// every function's range.  A temporary that fails a test keeps a global of
+// its own as before, and SaveAcrossCalls then moves the held ones into the
+// saved range.  A temporary nothing references is dropped.
+//
+// Closing the gaps moves the function's other globals down: its locals,
+// the immediates and the globals first named inside it.  Their defs, the
+// function's statements, the initial values and locals_end follow.  No
+// earlier function can name them, and later ones find them through their
+// defs.
+//
+//==========================================================================
+
+static int *SortLo;
+
+static int CompareLo (const void *a, const void *b)
+{
+	int	x = SortLo[*(const int *)a], y = SortLo[*(const int *)b];
+
+	if (x != y)
+	{
+		return x < y ? -1 : 1;
+	}
+	return *(const int *)a - *(const int *)b;
+}
+
+static void ShareTemps (int first, int start)
+{
+	int	words, count, end, kept;
+	int	i, j, n, k, t, w, o, lo, hi, jumpOp, cell;
+	int	*barriers, *targets, *firstRef, *lastRef, *tLo, *tHi, *order;
+	int	*newOfs, *cellOf;
+	char	*isTarget;
+	dstatement_t	*st;
+	def_t	*d;
+	int	*operand[3];
+
+	end = numpr_globals;
+	words = end - start;
+	count = numstatements - first;
+	if (!hcc_ShareTemps || NumTemps == 0 || words <= 0 || count <= 0)
+	{
+		OwnTemps += NumTemps;
+		return;
+	}
+
+	barriers = (int *) SafeMalloc((count + 1) * sizeof(int));
+	targets = (int *) SafeMalloc((count + 2) * sizeof(int));
+	isTarget = (char *) SafeMalloc(count + 1);
+	firstRef = (int *) SafeMalloc(words * sizeof(int));
+	lastRef = (int *) SafeMalloc(words * sizeof(int));
+	newOfs = (int *) SafeMalloc(words * sizeof(int));
+	cellOf = (int *) SafeMalloc(words * sizeof(int));
+	tLo = (int *) SafeMalloc(NumTemps * sizeof(int));
+	tHi = (int *) SafeMalloc(NumTemps * sizeof(int));
+	order = (int *) SafeMalloc(NumTemps * sizeof(int));
+
+	// barriers[i] counts the calls, jumps, returns and DONEs among the
+	// first i statements; targets[i] the jump targets among them.
+	memset(isTarget, 0, count + 1);
+	barriers[0] = 0;
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		jumpOp = JumpOperand(st);
+		barriers[i + 1] = barriers[i] + (jumpOp >= 0
+			|| (st->op >= OP_CALL0 && st->op <= OP_CALL8)
+			|| st->op == OP_RETURN || st->op == OP_DONE);
+		if (jumpOp < 0)
+		{
+			continue;
+		}
+		t = i + (jumpOp == 0 ? st->a : jumpOp == 1 ? st->b : st->c);
+		if (t < 0)
+		{
+			t = 0;
+		}
+		if (t > count)
+		{
+			t = count;
+		}
+		isTarget[t] = 1;
+	}
+	targets[0] = 0;
+	for (i = 0; i <= count; i++)
+	{
+		targets[i + 1] = targets[i] + isTarget[i];
+	}
+
+	for (w = 0; w < words; w++)
+	{
+		firstRef[w] = count;
+		lastRef[w] = -1;
+		cellOf[w] = -1;
+		newOfs[w] = 0;
+	}
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		jumpOp = JumpOperand(st);
+		operand[0] = &st->a;
+		operand[1] = &st->b;
+		operand[2] = &st->c;
+		for (n = 0; n < 3; n++)
+		{
+			o = *operand[n];
+			if (n == jumpOp || o < start || o >= end)
+			{
+				continue;
+			}
+			w = o - start;
+			if (i < firstRef[w])
+			{
+				firstRef[w] = i;
+			}
+			if (i > lastRef[w])
+			{
+				lastRef[w] = i;
+			}
+		}
+	}
+
+	for (i = 0; i < NumTemps; i++)
+	{
+		lo = count;
+		hi = -1;
+		for (j = 0; j < TempSize[i]; j++)
+		{
+			w = TempOfs[i] - start + j;
+			if (firstRef[w] < lo)
+			{
+				lo = firstRef[w];
+			}
+			if (lastRef[w] > hi)
+			{
+				hi = lastRef[w];
+			}
+		}
+		tLo[i] = lo;
+		tHi[i] = hi;
+		order[i] = i;
+	}
+	SortLo = tLo;
+	qsort(order, NumTemps, sizeof(int), CompareLo);
+
+	// First fit, in order of first reference.  Until the layout below,
+	// newOfs[w] is 1 for each word leaving the function.
+	for (k = 0; k < NumTemps; k++)
+	{
+		i = order[k];
+		lo = tLo[i];
+		hi = tHi[i];
+		w = TempOfs[i] - start;
+		if (hi < 0)
+		{
+			for (j = 0; j < TempSize[i]; j++)
+			{
+				newOfs[w + j] = 1;
+			}
+			continue;
+		}
+		if (!WritesTemp(&statements[first + lo], TempOfs[i], TempSize[i])
+			|| (hi > lo + 1 && barriers[hi] - barriers[lo + 1] > 0)
+			|| targets[hi + 1] - targets[lo + 1] > 0)
+		{
+			OwnTemps++;
+			continue;
+		}
+		for (cell = 0; ; cell++)
+		{
+			for (j = 0; j < TempSize[i]; j++)
+			{
+				if (cell + j < PoolBusyMax && PoolBusy[cell + j] >= lo)
+				{
+					break;
+				}
+			}
+			if (j == TempSize[i])
+			{
+				break;
+			}
+		}
+		while (cell + TempSize[i] > PoolBusyMax)
+		{
+			n = PoolBusyMax ? PoolBusyMax * 2 : 256;
+			PoolBusy = (int *) realloc(PoolBusy, n * sizeof(int));
+			if (PoolBusy == NULL)
+			{
+				COM_Error("%s: out of memory", __thisfunc__);
+			}
+			for (j = PoolBusyMax; j < n; j++)
+			{
+				PoolBusy[j] = -1;
+			}
+			PoolBusyMax = n;
+		}
+		for (j = 0; j < TempSize[i]; j++)
+		{
+			PoolBusy[cell + j] = hi;
+			cellOf[w + j] = cell + j;
+			newOfs[w + j] = 1;
+		}
+		if (cell + TempSize[i] > PoolSize)
+		{
+			PoolSize = cell + TempSize[i];
+		}
+		PooledTemps++;
+	}
+	for (j = 0; j < PoolBusyMax; j++)
+	{
+		PoolBusy[j] = -1;
+	}
+
+	// The new layout: the words that stay, in their old order.
+	kept = 0;
+	for (w = 0; w < words; w++)
+	{
+		newOfs[w] = newOfs[w] ? -1 : start + kept++;
+	}
+
+	for (i = 0; i < count; i++)
+	{
+		st = &statements[first + i];
+		jumpOp = JumpOperand(st);
+		operand[0] = &st->a;
+		operand[1] = &st->b;
+		operand[2] = &st->c;
+		for (n = 0; n < 3; n++)
+		{
+			o = *operand[n];
+			if (n == jumpOp || o < start || o >= end)
+			{
+				continue;
+			}
+			w = o - start;
+			if (newOfs[w] >= 0)
+			{
+				*operand[n] = newOfs[w];
+			}
+			else if (cellOf[w] >= 0)
+			{
+				*operand[n] = POOL_OFS + cellOf[w];
+			}
+			else
+			{
+				COM_Error("%s: lost a temporary", __thisfunc__);
+			}
+		}
+	}
+
+	for (d = pr.def_head.next; d != NULL; d = d->next)
+	{
+		if (d->ofs >= start && d->ofs < end)
+		{
+			if (newOfs[d->ofs - start] < 0)
+			{
+				COM_Error("%s: %s is in a temporary", __thisfunc__,
+					d->name);
+			}
+			d->ofs = newOfs[d->ofs - start];
+		}
+	}
+
+	// newOfs[w] <= start + w, so moving from the bottom up overwrites only
+	// words already moved.
+	for (w = 0; w < words; w++)
+	{
+		if (newOfs[w] >= 0)
+		{
+			pr_globals[newOfs[w]] = pr_globals[start + w];
+			pr_global_defs[newOfs[w]] = pr_global_defs[start + w];
+		}
+	}
+	for (o = start + kept; o < end; o++)
+	{
+		pr_globals[o] = 0;
+		pr_global_defs[o] = NULL;
+	}
+
+	// locals_end is one past the last local's last word.
+	if (locals_end > start && locals_end <= end)
+	{
+		n = 0;
+		for (w = 0; w < locals_end - start; w++)
+		{
+			n += newOfs[w] >= 0;
+		}
+		locals_end = start + n;
+	}
+
+	// SaveAcrossCalls sees only the temporaries left.
+	n = 0;
+	for (i = 0; i < NumTemps; i++)
+	{
+		w = TempOfs[i] - start;
+		if (newOfs[w] >= 0)
+		{
+			TempOfs[n] = newOfs[w];
+			TempSize[n] = TempSize[i];
+			n++;
+		}
+	}
+	NumTemps = n;
+	numpr_globals = start + kept;
+
+	free(barriers);
+	free(targets);
+	free(isTarget);
+	free(firstRef);
+	free(lastRef);
+	free(newOfs);
+	free(cellOf);
+	free(tLo);
+	free(tHi);
+	free(order);
+}
+
+//==========================================================================
+//
+// CO_PlacePool
+//
+// Called once every function is compiled: gives the temporary pool its
+// globals after everything else and points the pooled operands at them.
+// ReserveGlobalTail pads past it later, for a RETURN of its top word.
+//
+//==========================================================================
+
+void CO_PlacePool (qboolean quiet)
+{
+	int	i, n, o, base, jumpOp;
+	dstatement_t	*st;
+	int	*operand[3];
+
+	base = numpr_globals;
+	if (base + PoolSize > MAX_REGS)
+	{
+		COM_Error("%s: no room for %d pooled temporaries", __thisfunc__,
+			PoolSize);
+	}
+	for (i = 0; i < numstatements; i++)
+	{
+		st = &statements[i];
+		jumpOp = JumpOperand(st);
+		operand[0] = &st->a;
+		operand[1] = &st->b;
+		operand[2] = &st->c;
+		for (n = 0; n < 3; n++)
+		{
+			o = *operand[n];
+			if (n == jumpOp || o < POOL_OFS)
+			{
+				continue;
+			}
+			if (o - POOL_OFS >= PoolSize)
+			{
+				COM_Error("%s: bad pool operand", __thisfunc__);
+			}
+			*operand[n] = base + o - POOL_OFS;
+		}
+	}
+	numpr_globals += PoolSize;
+	if (!quiet)
+	{
+		printf("    temporaries: %d in %d shared globals, %d with their own\n",
+			PooledTemps, PoolSize, OwnTemps);
+	}
+}
+
+//==========================================================================
+//
 // CO_WritesReturn
 //
 // True if a statement from `first` on overwrites OFS_RETURN: a call, or
@@ -1179,6 +1652,7 @@ static function_t *ParseImmediateStatements (type_t *type)
 	// Emit an end of statements opcode
 	CO_GenCode(pr_opcodes, NULL, NULL);
 
+	ShareTemps(f->code, start);
 	end = SaveAcrossCalls(f->code, start, numParms, parmSizes);
 	if (end > locals_end)
 	{

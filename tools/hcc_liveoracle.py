@@ -9,9 +9,13 @@ builtin that runs a touch or think function (GitHub #735).  hcc's
 SaveAcrossCalls decides which globals to hold with a cheap interval rule;
 this is an independent check of its output with a different method.
 
-For each function, the candidates are its private globals outside the
-saved range: its parameters, and the globals only it references and that
-it writes.  For those, the check computes liveness and reaching
+For each function, the candidates are the globals outside its saved
+range that a call may disturb: its parameters, the globals only it
+references and that it writes, and the unnamed globals it writes that
+other functions reference too.  The last are hcc's shared temporaries
+(GitHub #741): every function uses the same few, so one held across a
+call would be overwritten by whatever the callee computes, recursive or
+not.  For those, the check computes liveness and reaching
 definitions over the function's control-flow graph, with each opcode's
 reads and writes taken from pr_exec.c.  It reports every CALL after which
 a candidate is live and has a definition reaching it.
@@ -141,12 +145,46 @@ def analyse(path):
                 vecstart.add(o)
             o += s
 
+    # Shared temporaries hold a vector in one expression and a float in
+    # the next, so for them the width of a value comes from the last write
+    # before the read in the same function, or, with none before it, from
+    # any write in the function.
+    fn_of = {}
+    for i, (s0, s1) in rng.items():
+        for k in range(s0, s1):
+            fn_of[k] = i
+    named_by = {}
+    for k, (n, r, w, j) in enumerate(raw):
+        if k in fn_of:
+            for o, _ in r + w:
+                named_by.setdefault(o, set()).add(fn_of[k])
+    shared = set(o for o, fs in named_by.items()
+                 if len(fs) > 1 and o >= RESERVED_OFS and o not in p.gname)
+    vec_in = {}
+    for k, (n, r, w, j) in enumerate(raw):
+        for o, s in w:
+            if s == 3 and o in shared and k in fn_of:
+                vec_in.setdefault(fn_of[k], set()).add(o)
+
     stinfo = []
+    last_w = {}
     for k, (n, r, w, j) in enumerate(raw):
         b = p.statements[k][2]
+        if k in fn_of and fn_of[k] != fn_of.get(k - 1):
+            last_w = {}
         if (n.startswith('CALL') or n in ('RETURN', 'DONE', 'CASE')
                 or (n == 'STORE_V' and OFS_PARM0 <= b < RESERVED_OFS)):
-            r = [(o, s if (s == 1 or o in vecstart) else 1) for o, s in r]
+            def width(o, s):
+                if s == 1:
+                    return 1
+                if o in shared:
+                    if o in last_w:
+                        return last_w[o]
+                    return 3 if o in vec_in.get(fn_of.get(k), ()) else 1
+                return s if o in vecstart else 1
+            r = [(o, width(o, s)) for o, s in r]
+        for o, s in w:
+            last_w[o] = s
         stinfo.append((n, words(r), words(w), j))
 
     refby = {}
@@ -167,6 +205,9 @@ def analyse(path):
             written |= stinfo[k][2]
         cand = set(g for g in params | written
                    if g >= parm_start and refby.get(g) == {i})
+        cand |= set(g for g in written
+                    if g >= RESERVED_OFS and g not in p.gname
+                    and len(refby.get(g, ())) > 1)
         cand -= set(range(parm_start, parm_start + nloc))
         if not cand:
             continue

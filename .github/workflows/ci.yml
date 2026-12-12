@@ -638,6 +638,33 @@ jobs:
           [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
           python3 tools/hcc_liveoracle.py "${dats[@]}"
 
+      # hcc puts most temporaries in a pool of globals every function
+      # shares (#741), which renumbers the globals of every image.  Each
+      # tree compiled again with -noot, a global per temporary as before,
+      # must do the same thing: same statements, the same named globals,
+      # and every read of a temporary reached by the same writes.  The
+      # flags are the gamecode buildPhase's, plus -noot.
+      - name: hcc's shared temporaries change no value
+        run: |
+          set -euo pipefail
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          work=$(mktemp -d)
+          cp -r gamecode/hc "$work/hc"
+          chmod -R u+w "$work/hc"
+          hcc() { "$utils/bin/hcc" -noot -quiet "$@" > /dev/null; }
+          hcc -src "$work/hc/h2"      -os
+          hcc -src "$work/hc/h2"      -os -name progs2.src
+          hcc -src "$work/hc/portals" -os -oi -on
+          hcc -src "$work/hc/hw"      -os -oi -on
+          hcc -src "$work/hc/siege"   -os -oi -on
+          out=$gamecode/share/hexenwail
+          python3 tools/hcc_share_check.py "$work/hc/h2/progs.dat" "$out/data1/progs.dat"
+          python3 tools/hcc_share_check.py "$work/hc/h2/progs2.dat" "$out/data1/progs2.dat"
+          python3 tools/hcc_share_check.py "$work/hc/portals/progs.dat" "$out/portals/progs.dat"
+          python3 tools/hcc_share_check.py "$work/hc/hw/hwprogs.dat" "$out/hw/hwprogs.dat"
+          python3 tools/hcc_share_check.py "$work/hc/siege/hwprogs.dat" "$out/siege/hwprogs.dat"
+
       # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
       # ours, so the engine's globals-tail rules are applied to its image
       # too.  Our hcc compiles the fixtures; only the image is checked.

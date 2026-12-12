@@ -402,6 +402,11 @@ def pseudo(p, name, maxst=400):
             lines.append('case %s .. %s -> %d' % (val(a), val(b), pc + p.jump(c)))
         elif nm.endswith('STOREP_F') or nm.endswith('STOREP_V'):
             lines.append('%s %s= %s' % (val(b).lstrip('&'), nm[:3], val(a)))
+            expr[c] = val(b).lstrip('&')
+        elif nm.startswith('NOT_'):
+            expr[c] = '!%s' % val(a)
+        elif nm.startswith('FETCH_GBL_'):
+            expr[c] = '%s[%s]' % (val(a), val(b))
         elif nm in ('BITSETP', 'BITCLRP'):
             lines.append('%s %s= %s' % (val(b).lstrip('&'), nm[:6], val(a)))
         elif nm == 'RETURN':
