@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""fish_follow writes only through leaders that are still fish (#759).
+"""fish_follow writes only through leaders that are still fish (#759,
+#761), and fish_friends walks only chains of fish (#762).
 
 A school fish follows self.goalentity and, now and then, that leader's own
 leader.  Raven's fish_follow took the hop and wrote fish_leader_count on
 both entities before it checked that either was still a fish.  A freed
-leader's slot is reused by any entity after 2 s, and fish_leader_count
-shares its .union slot with the player's camera_time (entity.hc), so the
-"+= 1" and "-= 1" landed on whatever owned the slot.  The bored branch
-wrote the same way.
+leader's slot is reused by any entity half a second later (ED_Alloc),
+and fish_leader_count shares its .union slot with the player's
+camera_time (entity.hc), so the "+= 1" and "-= 1" landed on whatever
+owned the slot.  The bored branch wrote the same way.
+
+fish_friends picks a leader near the fish, but not one whose chain of
+leaders leads back to the fish itself.  Raven's walk up that chain went
+through any entity's goalentity, so two monsters fighting each other
+(each one's goalentity is the other) looped it until the runaway limit,
+a Host_Error.  It now stops at the first entity that is not a live fish,
+and gives up on a chain of fish longer than 64 (a cycle).  The cases run
+the compiled fish_friends with findradius stubbed to return a fixed list.
 
 This test runs the compiled fish_follow from each image given, in the
 interpreter tools/test_hcc_two_calls.py uses (pr_exec.c's opcodes, and
@@ -29,9 +38,8 @@ parentheses.
 Usage:
   test_fish_follow_leader.py PROGS.DAT...
 
-Pass the h2 and portals images (data1/progs.dat, data1/progs2.dat,
-portals/progs.dat).  hw and siege carry Raven's fish_follow without the
-#758 leader test at all, and are not checked here.
+Pass all five images: data1/progs.dat, data1/progs2.dat,
+portals/progs.dat, hw/hwprogs.dat and siege/hwprogs.dat.
 """
 
 from pathlib import Path
@@ -69,10 +77,19 @@ class FishVM(two_calls.VM):
         self.world_is_readonly = True
         self.builtins = {-fn[0]: progs.string(fn[4])
                          for fn in progs.functions if fn[0] < 0}
+        self.radius = []        # what findradius returns, in order
+        self.chain = None       # the .chain field offset, set by Image.vm
 
     def builtin(self, num):
         name = self.builtins.get(num)
-        if name == "AdvanceFrame":
+        if name == "findradius":
+            # As pr_cmds.c: link the list through .chain, world-terminated.
+            nxt = WORLD
+            for e in reversed(self.radius):
+                self.ents[(e, self.chain)] = nxt
+                nxt = e
+            self.g[OFS_RETURN] = nxt
+        elif name == "AdvanceFrame":
             self.setf(OFS_RETURN, 0.0)
         elif name == "vhlen":
             x, y, _ = self.v(OFS_PARM0)
@@ -101,9 +118,11 @@ class Image:
 
         self.str_fish = string_ofs("monster_fish")
         self.str_player = string_ofs("player")
+        self.str_spider = string_ofs("monster_spider")
 
     def vm(self):
         vm = FishVM(self.p)
+        vm.chain = self.fld["chain"]
         vm.g[self.glob["self"]] = SELF
         vm.g[self.glob["world"]] = WORLD
         vm.setf(self.glob["time"], 10.0)
@@ -136,9 +155,21 @@ class Image:
         self.sete(vm, e, "goalentity", goal)
         self.setf(vm, e, "camera_time", CAMERA_TIME)
 
+    def monster(self, vm, e, goal):
+        # A monster that is not a fish, fighting another: goal is its enemy.
+        vm.ents[(e, self.fld["classname"])] = self.str_spider
+        self.setf(vm, e, "modelindex", 1.0)
+        self.sete(vm, e, "goalentity", goal)
+
     def run(self, vm, rand):
         two_calls.RANDOM = rand
         vm.call(self.p.funcbyname["fish_follow"])
+
+    def friends(self, vm, near):
+        """Run fish_friends with findradius returning `near`; its result."""
+        vm.radius = near
+        vm.call(self.p.funcbyname["fish_friends"])
+        return vm.f(OFS_RETURN)
 
 
 def scenarios(img):
@@ -283,6 +314,107 @@ def scenarios(img):
     yield case("live leader, bored", BORED, s_bored, c_bored)
 
 
+# fish_friends entities, past fish_follow's.  ITEM is the fish findradius
+# finds; LONE a fish with no leader; SCHOOL the first of a run of fish.
+ITEM, LONE, M1, M2, F1, F2, SCHOOL = 5, 6, 7, 8, 9, 10, 20
+LONG_SCHOOL = 40        # a real school is a few fish; 40 is far past it
+FISH_WALK_CAP = 64      # the step cap in fish_friends (fish.hc, every tree)
+
+
+def friends_scenarios(img):
+    """Yield (name, failure or None) for each fish_friends case."""
+
+    def case(name, near, setup, want_leader, counts):
+        """Run fish_friends from SELF, a fish with no leader, with
+        findradius returning `near`.  Want it to take `want_leader` (WORLD
+        for none) and leave the fish_leader_count of each entity in
+        `counts` at the value given."""
+        vm = img.vm()
+        img.fish(vm, SELF)
+        setup(vm)
+        try:
+            got = img.friends(vm, near)
+        except two_calls.VMError as e:
+            return name, "VM error: %s" % e
+        bad = []
+        if got != float(want_leader != WORLD):
+            bad.append("returned %g" % got)
+        if img.gete(vm, SELF, "goalentity") != want_leader:
+            bad.append("goalentity %d, want %d"
+                       % (img.gete(vm, SELF, "goalentity"), want_leader))
+        for e, want in counts.items():
+            if img.getf(vm, e, "fish_leader_count") != want:
+                bad.append("entity %d count %g, want %g"
+                           % (e, img.getf(vm, e, "fish_leader_count"), want))
+        return name, "; ".join(bad) or None
+
+    # ITEM follows a monster fighting another monster, each the other's
+    # goalentity.  Old code walked M1, M2, M1, ... to the runaway limit.
+    def s_monsters(vm):
+        img.fish(vm, ITEM, leader=M1)
+        img.monster(vm, M1, M2)
+        img.monster(vm, M2, M1)
+
+    # ITEM and F1 are fish following each other, a cycle a reused slot can
+    # make.  The step cap refuses ITEM; LONE, next in the list, is taken.
+    def s_fish_cycle(vm):
+        img.fish(vm, ITEM, leader=F1)
+        img.fish(vm, F1, leader=ITEM, count=1.0)
+        img.fish(vm, LONE)
+
+    # A school: ITEM -> F1 -> F2.  SELF joins it at ITEM.
+    def s_school(vm):
+        img.fish(vm, ITEM, leader=F1)
+        img.fish(vm, F1, leader=F2, count=1.0)
+        img.fish(vm, F2, count=1.0)
+
+    # ITEM's school is led by SELF: following ITEM would make a cycle.
+    def s_led_by_self(vm):
+        img.fish(vm, ITEM, leader=F1)
+        img.fish(vm, F1, leader=SELF, count=1.0)
+
+    # ITEM follows a removed fish: ED_Free zeroes modelindex but leaves
+    # classname and goalentity, here SELF.  The stale goalentity says
+    # nothing about ITEM's school, so the walk stops there and SELF joins
+    # ITEM (which drops its dead leader on its next fish_follow).
+    def s_freed_in_chain(vm):
+        img.fish(vm, ITEM, leader=F1)
+        img.fish(vm, F1, leader=SELF, modelindex=0.0, count=1.0)
+
+    # A long school of live fish: ITEM's leader chain is n fish long and
+    # ends at world.  Joined below the step cap, refused at it.
+    def long_school(n):
+        def setup(vm):
+            img.fish(vm, ITEM, leader=SCHOOL)
+            for e in range(SCHOOL, SCHOOL + n):
+                last = e == SCHOOL + n - 1
+                img.fish(vm, e, leader=WORLD if last else e + 1, count=1.0)
+        return setup
+
+    yield case("fish_friends, leader's chain is two monsters fighting",
+               [ITEM], s_monsters, ITEM, {ITEM: 1.0})
+    yield case("fish_friends, leader's chain is a cycle of fish",
+               [ITEM, LONE], s_fish_cycle, LONE,
+               {ITEM: 0.0, F1: 1.0, LONE: 1.0})
+    yield case("fish_friends, a school", [ITEM], s_school, ITEM,
+               {ITEM: 1.0, F1: 1.0, F2: 1.0})
+    yield case("fish_friends, a school led by self", [ITEM], s_led_by_self,
+               WORLD, {ITEM: 0.0, F1: 1.0, SELF: 0.0})
+    yield case("fish_friends, leader's chain runs into a removed fish",
+               [ITEM], s_freed_in_chain, ITEM, {ITEM: 1.0, F1: 1.0})
+    yield case("fish_friends, a school of %d" % LONG_SCHOOL, [ITEM],
+               long_school(LONG_SCHOOL), ITEM,
+               {ITEM: 1.0, SCHOOL: 1.0, SCHOOL + LONG_SCHOOL - 1: 1.0})
+    # The cap exactly: fish_friends stops after FISH_WALK_CAP steps, so a
+    # chain one short of it is still joined and one at it is refused.
+    yield case("fish_friends, a chain of %d fish (cap - 1)" % (FISH_WALK_CAP - 1),
+               [ITEM], long_school(FISH_WALK_CAP - 1), ITEM,
+               {ITEM: 1.0, SCHOOL: 1.0})
+    yield case("fish_friends, a chain of %d fish (the cap)" % FISH_WALK_CAP,
+               [ITEM], long_school(FISH_WALK_CAP), WORLD,
+               {ITEM: 0.0, SCHOOL: 1.0})
+
+
 def mezzo_shape(img):
     """None if mezzo_reflect_trig_touch tests NOT_F(BITAND(flags2,
     FL_ALIVE)) and never BITAND(NOT_F(...), FL_ALIVE); else the reason.
@@ -334,6 +466,10 @@ def main(argv):
             if why:
                 failed += 1
                 print("FAIL %s: fish_follow, %s: %s" % (path, name, why))
+        for name, why in friends_scenarios(img):
+            if why:
+                failed += 1
+                print("FAIL %s: %s: %s" % (path, name, why))
         why = mezzo_shape(img)
         if why:
             failed += 1
