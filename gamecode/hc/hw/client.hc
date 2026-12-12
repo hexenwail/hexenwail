@@ -2272,7 +2272,7 @@ called when a player dies
 */
 void(entity targ, entity attacker, entity inflictor) ClientObituary =
 {
-float rnum,tclass,aclass,reversed,powered_up, exp_mult;
+float rnum,tclass,aclass,reversed,powered_up;	// exp_mult is the global: CheckExpAward() reads it
 string iclass;
 float deathstring, deathstring2;
 

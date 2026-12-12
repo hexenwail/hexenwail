@@ -102,12 +102,12 @@ void CB_RemoveBoltFromList (void)
 	self.xbo_effect_id = -1;
 }
 
-void CB_HitEffect (vector v_forward)
+void CB_HitEffect (vector bolt_dir)
 {
 	vector stickspot;
 	float ttype;
 
-	stickspot = v_forward * 8;
+	stickspot = bolt_dir * 8;
 
 	//build the impact code byte now:
 

@@ -70,6 +70,43 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #745]:
+- imp.hc (hw, siege): BUG FIX.  imp_find_target's local r2 was the global
+  r2 that Ass_Pdgr_Fire (punchdgr.hc) steps 1, 2, 3, 4 to pick the
+  Assassin's next punch dagger swing (a, b, c, d).  Each time a stone imp
+  saw a target it wrote random() there, so the next swings matched none
+  of 1, 2, 3 and played swing d until the counter passed 4, up to four in
+  a row.  The imp's roll is now roll2, a local of its own.
+- hcc warns (since #744) when a parameter or local has the name and type
+  of a global, because it then is that global (Raven's rule).  The other
+  18 such declarations change nothing the game does:
+  - Unused, removed: stemp in puzzle_touch (h2, hw, siege), other in
+    brush_use_hierarchy (hw, siege).
+  - The global is meant, so the local declaration is removed and the body
+    uses the global as before: exp_mult in ClientObituary (h2: Killed reads
+    it next; hw: CheckExpAward; siege: nothing reads it, kept as hw has
+    it), enemy_range in archermissile (hw; the range every monster's attack
+    code shares), newmis in launch_superraven and snake_missile_shoot (hw;
+    the engine's SV_RunNewmis runs the missile newmis names straight away).
+    These images are byte-identical: h2's progs.dat and progs2.dat as a
+    whole, and in hw and siege these functions' code.
+  - Renamed: movedist in func_door (hw, siege) is now door_dist.  The global
+    is ai_run's walk distance; its only reader, ai_run_slide, runs after
+    ai_run or imp_move has set it, so the door's value was never seen.
+    brush_use's chain walk (hw, siege) uses next_brush.  `activator = other`
+    still reads the global, the entity that fired the brush; chunk_death
+    and SUB_Remove leave other as they found it, and SUB_UseTargets, the
+    only caller, restores other after use() returns.
+  - Renamed: the v_forward parameter of poly_HitEffect (hw, siege) and
+    CB_HitEffect (hw).  A parameter that is a global does not receive the
+    argument: the engine copies it to the function's first local
+    (stickspot), and the body reads the global.  Either way the body
+    computes stickspot = v_forward * 8 and overwrites it before reading it.
+    The global v_forward was never written by these calls.
+- hw and siege images: only brush_use, func_door, imp_find_target,
+  poly_HitEffect and CB_HitEffect differ from master's, opcode for opcode.
+  Field sets unchanged.  ident.hc stays 20261212.
+
 2026-12-12 [GitHub #731, jsHexen2-progs 0778bc4, e95be96, 144bb5b, 8822790]:
 - items.hc (h2, portals): BackpackTake and BagListOne are upstream's own
   again, taking the bag item as a field parameter (".float fld"), and

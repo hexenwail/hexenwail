@@ -2087,7 +2087,7 @@ called when a player dies
 */
 void(entity targ, entity attacker, entity inflictor) ClientObituary =
 {
-float rnum,tclass,aclass,reversed,powered_up, exp_mult;
+float rnum,tclass,aclass,reversed,powered_up;	// exp_mult is the global: Killed() reads it
 string deathstring, deathstring2,iclass;
 
 	if (targ.classname != "player")
