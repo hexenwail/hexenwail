@@ -271,23 +271,20 @@ string LevelUpAbility (float pc, float lev)
 // One line of the level-up for each thing gained, as the centered message (msg TRUE: \3 for the first line in
 // the message letters, \1 for the rest in the console letters, '@' between) or as one console line.
 // Sent with stuffcmd, one piece at a time, since ftos has a single buffer.
-// Hexenwail: our hcc (utils/hcc/pr_lex.c) knows only the \n and \" escapes, so upstream's
-// \\1 and \\3 lettering codes are left out and every line prints in the message letters.
-// This text is built only with the jsp_ switch on, which Hexenwail's engine never registers.
 void LevelUpText (float StartLevel, float HealthGain, float ManaGain, float msg)
 {
 	string	s;
 	float	lev;
 
 	if (msg)
-		stuffcmd (self, "centerprint ");
+		stuffcmd (self, "centerprint \\3");
 	else
 		stuffcmd (self, "logprint ");
 	stuffcmd (self, LevelUpClassName (self.playerclass));
 	stuffcmd (self, " is now level ");
 	stuffcmd (self, ftos (self.level));
 	if (msg)
-		stuffcmd (self, "@");
+		stuffcmd (self, "@\\1");
 	else
 		stuffcmd (self, ": ");
 	if (HealthGain > 0)
@@ -302,7 +299,7 @@ void LevelUpText (float StartLevel, float HealthGain, float ManaGain, float msg)
 	if ((self.playerclass == CLASS_CRUSADER) && !self.newclass)
 	{
 		if (msg)
-			stuffcmd (self, "@Mana refilled");
+			stuffcmd (self, "@\\1Mana refilled");
 		else
 			stuffcmd (self, ", mana refilled");
 	}
@@ -315,7 +312,7 @@ void LevelUpText (float StartLevel, float HealthGain, float ManaGain, float msg)
 			if (s != "")
 			{
 				if (msg)
-					stuffcmd (self, "@");
+					stuffcmd (self, "@\\1");
 				else
 					stuffcmd (self, ". ");
 				stuffcmd (self, s);
