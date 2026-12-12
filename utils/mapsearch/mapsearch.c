@@ -156,6 +156,8 @@ static void usage (void)
 "  p  write a TrenchBroom .pts point file beside each matching map\n"
 "  i  ignore case when matching (on unless the config says otherwise)\n"
 "  d  report what is being read and skipped, on stderr\n"
+"  b  also search compiled maps: .bsp files, and maps/*.bsp inside .pak\n"
+"     files, so Raven's shipped maps can be searched straight from data1\n"
 "\n"
 "  --config=FILE   read this config instead of looking for one\n"
 "  --help          this text\n"
@@ -418,6 +420,9 @@ static void write_pts (search_t *s, const char *mapfile)
 	dev ("wrote %s (%d point%s)\n", path, written, written == 1 ? "" : "s");
 }
 
+/* Matches inside a .pak have no file of their own to put a .pts beside. */
+static qboolean pts_suppressed;
+
 static void report_file (search_t *s, const char *mapfile)
 {
 	int	i;
@@ -430,7 +435,7 @@ static void report_file (search_t *s, const char *mapfile)
 
 	/* The point file has to follow the map, not the display order, so it
 	 * is written while the matches are still in the order they were found. */
-	if (s->set->opt_pts)
+	if (s->set->opt_pts && !pts_suppressed)
 		write_pts (s, mapfile);
 
 	qsort (s->matches, s->nummatches, sizeof(match_t), match_cmp);
@@ -510,22 +515,32 @@ static qboolean is_excluded (search_t *s, const char *path, const char *name)
 	return false;
 }
 
-static qboolean has_map_extension (const char *name)
+static qboolean has_extension (const char *name, const char *ext)
 {
 	const char	*dot = strrchr (name, '.');
 
-	return (dot && !q_strcasecmp (dot, ".map"));
+	return (dot && !q_strcasecmp (dot, ext));
+}
+
+static qboolean has_map_extension (const char *name)
+{
+	return has_extension (name, ".map");
 }
 
 static void scan_file (search_t *s, const char *path)
 {
-	char	errbuf[512];
+	char		errbuf[512];
+	qboolean	ok;
 
 	s->files_scanned++;
 	s->entseq = 0;
 	free_matches (s);
 
-	if (!MS_ScanMapFile (path, entity_cb, s, errbuf, sizeof(errbuf)))
+	if (has_extension (path, ".bsp"))
+		ok = MS_ScanBspFile (path, entity_cb, s, errbuf, sizeof(errbuf));
+	else
+		ok = MS_ScanMapFile (path, entity_cb, s, errbuf, sizeof(errbuf));
+	if (!ok)
 	{
 		fprintf (stderr, "mapsearch: %s: %s\n", path, errbuf);
 		return;
@@ -535,6 +550,50 @@ static void scan_file (search_t *s, const char *path)
 
 	report_file (s, path);
 	free_matches (s);
+}
+
+typedef struct
+{
+	search_t	*s;
+	const char	*pakpath;
+} pakscan_t;
+
+static qboolean pak_map_cb (const char *name, const unsigned char *data,
+			    size_t len, void *userdata)
+{
+	pakscan_t	*ps = (pakscan_t *) userdata;
+	search_t	*s = ps->s;
+	char		label[1100];
+	char		errbuf[512];
+
+	q_snprintf (label, sizeof(label), "%s:%s", ps->pakpath, name);
+	dev ("reading %s\n", label);
+	s->files_scanned++;
+	s->entseq = 0;
+	free_matches (s);
+	if (!MS_ScanBspBuffer (data, len, entity_cb, s, errbuf, sizeof(errbuf)))
+	{
+		fprintf (stderr, "mapsearch: %s: %s\n", label, errbuf);
+		return true;
+	}
+	if (errbuf[0])
+		fprintf (stderr, "mapsearch: %s: %s\n", label, errbuf);
+	pts_suppressed = true;
+	report_file (s, label);
+	pts_suppressed = false;
+	free_matches (s);
+	return true;
+}
+
+static void scan_pak (search_t *s, const char *path)
+{
+	char		errbuf[512];
+	pakscan_t	ps;
+
+	ps.s = s;
+	ps.pakpath = path;
+	if (!MS_ScanPakFile (path, pak_map_cb, &ps, errbuf, sizeof(errbuf)))
+		fprintf (stderr, "mapsearch: %s: %s\n", path, errbuf);
 }
 
 /* Reads every name in a directory.  Q_FindFirstFile cannot be used here: it
@@ -609,7 +668,10 @@ static void walk_dir (search_t *s, const char *dir, int depth)
 			}
 			walk_dir (s, path, depth + 1);
 		}
-		else if (type == FS_ENT_FILE && has_map_extension (names.items[i]))
+		else if (type == FS_ENT_FILE &&
+			 (has_map_extension (names.items[i]) ||
+			  (s->set->opt_compiled && (has_extension (names.items[i], ".bsp") ||
+						    has_extension (names.items[i], ".pak")))))
 		{
 			if (is_excluded (s, path, names.items[i]))
 			{
@@ -617,7 +679,10 @@ static void walk_dir (search_t *s, const char *dir, int depth)
 				continue;
 			}
 			dev ("reading %s\n", path);
-			scan_file (s, path);
+			if (has_extension (names.items[i], ".pak"))
+				scan_pak (s, path);
+			else
+				scan_file (s, path);
 		}
 	}
 
@@ -653,7 +718,7 @@ static msregex_t *compile_or_die (const char *pattern, qboolean ignorecase,
 	return re;
 }
 
-#define	OPT_LETTERS	"lnpdi"
+#define	OPT_LETTERS	"lnpdib"
 
 static qboolean is_option_token (const char *arg, qboolean positionals_full)
 {
@@ -695,7 +760,7 @@ static qboolean looks_like_option (const char *arg)
 }
 
 /* -1 means "not mentioned on the command line; keep whatever the config says" */
-static int opt_state[5];
+static int opt_state[6];
 
 static int opt_index (char letter)
 {
@@ -863,6 +928,8 @@ int main (int argc, char **argv)
 		settings.opt_developer = opt_state[opt_index('d')];
 	if (opt_state[opt_index('i')] >= 0)
 		settings.opt_ignorecase = opt_state[opt_index('i')];
+	if (opt_state[opt_index('b')] >= 0)
+		settings.opt_compiled = opt_state[opt_index('b')];
 
 	developer = settings.opt_developer;
 	sort_byline = settings.opt_sortbyline;
