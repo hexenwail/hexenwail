@@ -522,6 +522,7 @@ extern	entity_t	*cl_visedicts[MAX_VISEDICTS];
 //
 void Cmd_ForwardToServer (void);
 void CL_Cmd_Init (void);
+void CL_InitPrintCommands (void);
 
 //
 // cl_input

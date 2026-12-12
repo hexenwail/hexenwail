@@ -1948,5 +1948,6 @@ void CL_Init (void)
 	Cmd_AddCommand ("r_pos", CL_Viewpos_f);
 	Cmd_AddCommand ("tracepos", CL_Tracepos_f);
 	Cmd_AddCommand ("testentity", CL_TestEntity_f);
+	CL_InitPrintCommands ();
 }
 
