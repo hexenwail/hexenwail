@@ -37,8 +37,10 @@ reach the server as `setinfo`. Other server commands (`say`, `say_team`,
 `scripts/hw-cmd-check.sh` checks that on a live server (#212).
 
 The client completes the connection handshake through spawn and begin for
-protocols 24/25/26/100. Gameplay state, assets and presentation messages are
-not yet routed into the Hexenwail client.
+protocols 24/25/26/100, then plays: players, packet entities, projectiles,
+temp entities and effects reach the normal renderer through `cl_hw.c` and
+its `cl_hw_*.inc` parts. `tools/hw-drive.sh` runs a connected client
+against a local `hwsv` and screenshots it in game.
 
 Before signon the client sends an empty netchan packet every frame to carry
 the handshake. Once signed on it sends a move every tick and nothing else, so
