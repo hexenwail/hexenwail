@@ -298,3 +298,220 @@ float() test =
 	r = vonly('1 2 3');
 	return r_z;
 };
+
+// Field-typed parameters and locals (#731).  jsHexen2-progs passes fields
+// to functions, as in BackpackTake(.float fld, ...).  hcc compiled such a
+// parameter as a parameter but also gave it an entity field of its own:
+// one more slot on every entity and one more field name in the progs.  So
+// these cases pin the image's entity field count as well as the result.
+// case field_parm_read: expect 7 fields 2
+.float health, armor;
+entity ent;
+float(entity e, .float fld) getf = { return e.fld; };
+float() test =
+{
+	ent.health = 3;
+	ent.armor = 7;
+	return getf(ent, armor);
+};
+
+// e.fld = v compiles to OP_ADDRESS with the parameter as the field.
+// case field_parm_write: expect 21 fields 2
+.float health, armor;
+entity ent;
+void(entity e, .float fld, float v) addf = { e.fld = e.fld + v; };
+float() test =
+{
+	ent.health = 1;
+	ent.armor = 2;
+	addf(ent, armor, 18);
+	return ent.health + ent.armor;
+};
+
+// A field parameter handed on to another function's field parameter.
+// case field_parm_pass: expect 73 fields 2
+.float health, armor;
+entity ent;
+float(entity e, .float fld) getf = { return e.fld; };
+float(entity e, .float f2) outer =
+{
+	return getf(e, f2) * 10 + getf(e, health);
+};
+float() test =
+{
+	ent.health = 3;
+	ent.armor = 7;
+	return outer(ent, armor);
+};
+
+// hcc also gave a .vector parameter the fields vf_x, vf_y and vf_z.
+// case field_parm_vector: expect 654 fields 6
+.vector org, vel;
+entity ent;
+float(entity e, .vector vf) vsum =
+{
+	local vector v;
+	v = e.vf;
+	e.vf = '4 5 6';
+	return v_x + v_y * 10 + v_z * 100;
+};
+float() test =
+{
+	local vector v;
+	ent.org = '1 2 3';
+	ent.vel = '7 8 9';
+	vsum(ent, org);
+	v = ent.org;
+	return v_x + v_y * 10 + v_z * 100;
+};
+
+// A field parameter named like a field is the parameter.  hcc took it
+// for the field itself: e.health read health, not the field passed in,
+// and the argument landed in the next parameter's global.
+// case field_parm_shadow: expect 7303 fields 2
+.float health, armor;
+entity ent;
+float(entity e, .float health, float n) pick =
+{
+	return e.health * 1000 + n;
+};
+float() test =
+{
+	ent.health = 3;
+	ent.armor = 7;
+	return pick(ent, armor, 300) + ent.health;
+};
+
+// The same as the first parameter, where hcc raised no "bad parm order"
+// and compiled it silently wrong.
+// case field_parm_shadow_first: expect 73 fields 2
+.float health, armor;
+entity ent;
+float(.float health, entity e) pick = { return e.health; };
+float() test =
+{
+	ent.health = 3;
+	ent.armor = 7;
+	return pick(armor, ent) * 10 + ent.health;
+};
+
+// A .vector parameter named like a .vector field could hide the name but
+// not origin_x, which would still read the global field: refused.
+// case field_parm_shadow_vector: expect error
+.vector origin, vel;
+entity ent;
+float(entity e, .vector origin) f = { return e.origin_x; };
+float() test =
+{
+	ent.origin = '5 5 5';
+	ent.vel = '1 2 3';
+	return f(ent, vel);
+};
+
+// The same for a field local.
+// case field_local_shadow_vector: expect error
+.vector origin;
+float() test = { local .vector origin; return 0; };
+
+// A .vector parameter with no such global is fine: e.vf reads and writes
+// the whole vector.  (e.vf_x is "unknown value vf_x", as upstream has it.)
+// case field_parm_vector_named: expect 3 fields 6
+.vector origin, vel;
+entity ent;
+float(entity e, .vector origin2) f = { local vector v; v = e.origin2; return v_z; };
+float() test =
+{
+	ent.origin = '5 5 5';
+	ent.vel = '1 2 3';
+	return f(ent, vel);
+};
+
+// The parameter survives a recursive call that passes another field.
+// case field_parm_recursion: expect 77 fields 2
+.float health, armor;
+entity ent;
+float(entity e, .float fld, float n) rf =
+{
+	if (n < 1)
+		return e.fld;
+	rf(e, health, n - 1);
+	return e.fld * 10 + e.fld;
+};
+float() test =
+{
+	ent.health = 3;
+	ent.armor = 7;
+	return rf(ent, armor, 2);
+};
+
+// A field-typed local.  hcc refused it: "fields and functions must be
+// global".
+// case field_local: expect 79 fields 2
+.float health, armor;
+entity ent;
+float() test =
+{
+	local .float f;
+	f = armor;
+	ent.f = 7;
+	f = health;
+	ent.health = 9;
+	ent.f = ent.f + 70;
+	return ent.health;
+};
+
+// An array of field locals would need entity fields: still refused.
+// case field_local_array: expect error
+.float health;
+float() test = { local .float fa[2]; return 0; };
+
+// A function returning a field.
+// case field_return: expect 37 fields 2 hcc-only
+.float health, armor;
+entity ent;
+.float pickfld(float n) { if (n) return armor; return health; }
+float() test =
+{
+	ent.health = 3;
+	ent.armor = 7;
+	return ent.(pickfld(0)) * 10 + ent.(pickfld(1));
+};
+
+// Upstream's BackpackTake shape: a C-style definition with a field
+// parameter among others.
+// case field_parm_cstyle: expect 7 fields 2 hcc-only
+.float health, armor;
+entity ent;
+float getf2(entity e, .float fld, float scale) { return e.fld * scale; }
+float() test =
+{
+	ent.armor = 7;
+	return getf2(ent, armor, 1);
+};
+
+// String escapes (#731).  jsHexen2-hcc reads \n, \" and \\, and a doubled
+// backslash is one backslash in the string, which the engine's message
+// code reads as a lettering escape ("\\1").  Any other escape is an error
+// there and here.
+// case esc_backslash: expect bytes 615c62
+string() test = { return "a\\b"; };
+
+// case esc_lettering: expect bytes 405c3120
+string() test = { return "@\\1 "; };
+
+// A backslash as the string's last character.
+// case esc_trailing: expect bytes 5c
+string() test = { return "\\"; };
+
+// case esc_backslash_quote: expect bytes 5c22
+string() test = { return "\\\""; };
+
+// A backslash and an n, not a newline.
+// case esc_backslash_n: expect bytes 5c6e
+string() test = { return "\\n"; };
+
+// case esc_control_newline: expect bytes 610a62
+string() test = { return "a\nb"; };
+
+// case esc_unknown: expect error
+string() test = { return "\1"; };

@@ -9,3 +9,16 @@ If you use the -oi and -on optimizations, loading old saves make
 the engine to emit warnings at runtime which are actually harmless,
 but annoying...
 
+Language additions (dhcc has them too):
+
+- A parameter or local of a field type, such as ".float fld", holds the
+  field passed to it or assigned to it ("e.fld" reads and writes that
+  field).  It makes no entity field of its own, and it hides a field of
+  the same name inside its function, except that a .vector one may not
+  share its name with a global whose name_x exists (name_x would still
+  mean the global).  It is not in progdefs.h.  jsHexen2-hcc 1.0.2 compiles such
+  parameters the same way; it has no field-typed locals, and there a
+  parameter named like a field is that field.
+- "\\" in a string is one backslash, so message text can carry the
+  "\1" to "\4" lettering escapes as "\\1".  \n and \" are the only other
+  escapes.

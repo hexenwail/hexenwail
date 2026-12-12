@@ -2246,10 +2246,10 @@ static const char *PR_String (const char *string)
 			*s++ = '\\';
 			*s++ = 'n';
 		}
-		else if (*string == '"')
+		else if (*string == '"' || *string == '\\')
 		{
 			*s++ = '\\';
-			*s++ = '"';
+			*s++ = *string;
 		}
 		else
 			*s++ = *string;

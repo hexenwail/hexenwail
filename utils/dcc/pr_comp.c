@@ -1463,6 +1463,14 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 {
 	def_t		*def, **old;
 	char	element[MAX_NAME];
+	qboolean	hidesGlobal;
+
+	// A parameter or local of a field type (".float fld") is a new
+	// variable holding a field offset, even when a field of that name
+	// exists: taking the field for it wrote the argument into the field's
+	// own global and read the field instead of the parameter.
+	hidesGlobal = (scope != NULL && allocate && type != NULL
+			&& type->type == ev_field);
 
 	// see if the name is already in use
 	old = &pr.search;
@@ -1472,6 +1480,8 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 		{
 			if (def->scope && def->scope != scope)
 				continue;	// in a different function
+			if (def->scope == NULL && hidesGlobal)
+				continue;
 
 			if (type && def->type != type)
 				PR_ParseError ("Type mismatch on redeclaration of %s", name);
@@ -1486,6 +1496,17 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 
 	if (!allocate)
 		return NULL;
+
+	// A .vector field parameter or local has no _x/_y/_z of its own, so
+	// "e.name_x" would silently read a global name_x instead.
+	if (hidesGlobal && type->aux_type->type == ev_vector)
+	{
+		sprintf (element, "%s_x", name);
+		if (PR_GetDef (NULL, element, NULL, false) != NULL)
+			PR_ParseError ("'%s' : a .vector parameter or local cannot "
+				"share its name with %s, whose components would still "
+				"name the global", name, element);
+	}
 
 	// allocate a new def
 	def = (def_t *) SafeMalloc (sizeof(def_t));
@@ -1521,7 +1542,9 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	else
 		numpr_globals += type_size[type->type];
 
-	if (type->type == ev_field)
+	// Only a global declaration makes an entity field.  A field-typed
+	// parameter or local got one too, unused, and its name in the progs.
+	if (type->type == ev_field && scope == NULL)
 	{
 		*(int *)&pr_globals[def->ofs] = pr.size_fields;
 
@@ -1676,8 +1699,8 @@ static void PR_ParseDefs (void)
 
 	type = PR_ParseType ();
 
-	if (pr_scope && (type->type == ev_field || type->type == ev_function))
-		PR_ParseError ("Fields and functions must be global");
+	if (pr_scope && type->type == ev_function)
+		PR_ParseError ("Functions must be global");
 
 	do
 	{
@@ -1703,6 +1726,8 @@ static void PR_ParseDefs (void)
 
 		if (PR_Check("["))
 		{
+				if (pr_scope && type->type == ev_field)
+					PR_ParseError ("Field arrays must be global");
 				PR_Lex();
 				def = PR_AllocateArray (type, name, pr_scope, true, (int)pr_immediate._float);
 				def->initialized = 1;
