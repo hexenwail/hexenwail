@@ -3602,7 +3602,7 @@ static const char *M_Display_Note (int row)
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #endif
 	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
-	case DISP_TEXTCOLOR:	return "Yellow highlight font drawn by Inky";	/* scr_conchars_yellow */
+	case DISP_TEXTCOLOR:	return "Highlighted text in yellow, not red";	/* scr_conchars_yellow */
 	default:		return NULL;
 	}
 }
