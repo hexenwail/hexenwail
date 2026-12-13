@@ -335,6 +335,17 @@ static const char cmd_engine_defaults[] =
  * ' in hw, PGUP/PGDN in siege -- including keys in a stale user config.cfg. */
 	"alias zoom_in \"togglezoom\"\n"
 	"alias zoom_out \"togglezoom\"\n"
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+/* Music Type "ALL CODECS".  Raven's default.cfg in pak0.pak and pak3.pak says
+ * "bgmtype cd", a mode whose only working path left is music/trackNN.<ext>:
+ * the SDL3 builds have no CD playback (cd_sdl.c falls back to cd_null.c), and
+ * the trackNN fallback hands a Portals map Hexen II's rips whenever they are the only ones
+ * installed.  "midi" plays the music each map names, as music/<name>.<ext>
+ * when ripped and the original MIDI otherwise.  Servers have no music cvars,
+ * and a no-sound client keeps the null drivers' own defaults.  #786. */
+	"bgmtype midi\n"
+	"bgm_extmusic 1\n"
+#endif
 ;
 
 #ifdef __EMSCRIPTEN__
