@@ -25,9 +25,15 @@ so their shape is pinned against the source instead:
 * gl_rmisc.c registers r_texture_external_hud BEFORE setting its callback:
   Cvar_RegisterVariable clears var->callback.
 
+* Each rebuild path (Draw_ReInit, VID_ChangeVideoMode) calls
+  Draw_CheckStaticSet at the end of its static block and then
+  Draw_ApplyExternalFonts exactly once, last; engine-wide, the apply has
+  exactly four call sites and Draw_ExternalHud_f is never called directly.
+
 Each check was confirmed to fail against a copy of the source with that
 piece of wiring removed or altered (including an early return in
-Draw_ApplyExternalFonts and an extra condition on the fallback guard).
+Draw_ApplyExternalFonts, an extra condition on the fallback guard, and an
+extra or indirect apply earlier in a rebuild path).
 """
 from pathlib import Path
 import re
@@ -107,8 +113,9 @@ def main():
     draw = source("engine/h2shared/gl_draw.c")
     init = function(draw, "void Draw_Init (void)")
     require(r"conback_lmp\s*=\s*conback\s*;", init, "Draw_Init records the LMP textures")
-    if "Draw_ApplyExternalFonts" in init:
-        errors.append("Draw_Init applies the overrides: they would land inside the static set")
+    for name in ("Draw_ApplyExternalFonts", "Draw_ExternalHud_f"):
+        if name in init:
+            errors.append("Draw_Init mentions %s: the overrides would land inside the static set" % name)
 
     apply_ = function(draw, "void Draw_ApplyExternalFonts (void)")
     body = apply_[apply_.index("{") + 1:-1]
@@ -132,13 +139,49 @@ def main():
                       "or nothing resolved (guards: %s)" % guards)
 
     reinit = function(draw, "void Draw_ReInit (void)")
-    require(r"R_InitExtraTextures\s*\(\s*\)\s*;.*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
-            reinit, "Draw_ReInit applies the overrides after its last static")
+    require(r"R_InitExtraTextures\s*\(\s*\)\s*;.*Draw_CheckStaticSet\s*\([^;]*\)\s*;\s*"
+            r"Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
+            reinit, "Draw_ReInit checks the static set, then applies the overrides, as its last texture work")
 
     vid = source("engine/h2shared/gl_vidsdl.c")
     change = function(vid, "static void VID_ChangeVideoMode (int newmode)")
-    require(r"Draw_Init\s*\(\s*\).*Mod_ReloadTextures\s*\(\s*\).*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
-            change, "VID_ChangeVideoMode applies the overrides after every static and the map's textures")
+    require(r"Draw_Init\s*\(\s*\).*Sbar_Init\s*\(\s*\)\s*;\s*Draw_CheckStaticSet\s*\([^;]*\)\s*;"
+            r".*Mod_ReloadTextures\s*\(\s*\).*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
+            change, "VID_ChangeVideoMode checks the static set after Sbar_Init and applies the overrides last")
+
+    # Exactly one apply, and no indirect one, in each rebuild path: an extra
+    # call anywhere earlier lands overrides inside the static set even while
+    # the final call is still where the patterns above look for it.
+    for label, body in (("Draw_ReInit", reinit), ("VID_ChangeVideoMode", change)):
+        n_apply = len(re.findall(r"\bDraw_ApplyExternalFonts\s*\(", body))
+        n_hud = len(re.findall(r"\bDraw_ExternalHud_f\b", body))
+        if n_apply != 1 or n_hud:
+            errors.append("%s must call Draw_ApplyExternalFonts exactly once and Draw_ExternalHud_f never "
+                          "(found %d and %d)" % (label, n_apply, n_hud))
+
+    # Engine-wide: the only callers of Draw_ApplyExternalFonts are the cvar
+    # callback, D_FlushCaches and the two rebuild paths; Draw_ExternalHud_f is
+    # only ever registered, never called.
+    calls = {}
+    hud_calls = []
+    for path in sorted((ROOT / "engine").rglob("*.c")):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith("engine/tests/"):
+            continue
+        text = strip_comments(path.read_text(errors="replace"))
+        n = len(re.findall(r"\bDraw_ApplyExternalFonts\s*\(\s*\)\s*;", text))
+        if n:
+            calls[rel] = n
+        for m in re.finditer(r"\bDraw_ExternalHud_f\s*\(", text):
+            if not re.match(r"void\s+Draw_ExternalHud_f\s*\(", text[max(0, m.start() - 5):m.end()]):
+                hud_calls.append(rel)
+    want_calls = {"engine/h2shared/gl_draw.c": 2,		# Draw_ExternalHud_f, Draw_ReInit
+                  "engine/h2shared/gl_vidsdl.c": 1,	# VID_ChangeVideoMode
+                  "engine/hexen2/gl_rmisc.c": 1}		# D_FlushCaches
+    if calls != want_calls:
+        errors.append("Draw_ApplyExternalFonts call sites %s, want %s" % (calls, want_calls))
+    if hud_calls:
+        errors.append("Draw_ExternalHud_f is called directly in %s; it is only a cvar callback" % hud_calls)
 
     if errors:
         sys.exit("FAIL:\n  " + "\n  ".join(errors))

@@ -2837,6 +2837,9 @@ static void VID_ChangeVideoMode (int newmode)
 	R_InitNetgraphTexture();
 #endif	/* H2W */
 	Sbar_Init();
+	/* The static set is complete here; the map's textures and the font
+	 * overrides come after it (#785). */
+	Draw_CheckStaticSet ("VID_ChangeVideoMode");
 	vid.recalc_refdef = 1;
 
 	IN_ReInit ();

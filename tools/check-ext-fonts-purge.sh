@@ -10,7 +10,9 @@
 #   Cases: maps, vid, game (default: all three).  maps always runs first, as
 #   the HUD reference the other two are compared against.  Each run is made in
 #   a fresh mktemp directory under <parent-dir>, printed at the start; nothing
-#   else under <parent-dir> is touched, and the script never deletes anything.
+#   else under <parent-dir> is touched.  Nothing outside that directory is
+#   ever deleted: headless-drive.sh clears its <outdir> and WORK, and both are
+#   passed in explicitly as subdirectories of it.
 #
 # Environment: ENGINE (default ./result/bin/hexenwail), as for headless-drive.sh.
 #
@@ -46,7 +48,10 @@
 #      pure-green pixels (the planted glyph colour);
 #   4. vid, game: the HP field of a `give h 99` screenshot matches the maps
 #      case's (ImageMagick AE at 2% fuzz <= HUD_MAX_DIFF).  The digits are
-#      static textures; displaced and deleted, they draw a world texture.
+#      static textures; displaced and deleted, they draw a world texture;
+#   5. no "WARNING: ... static textures, gl_texlevel is" line: the engine's
+#      own check (Draw_CheckStaticSet) that a vid_restart or game change
+#      rebuilt exactly gl_texlevel statics.
 #
 # Everything is driven by +exec cfg files and `wait` aliases, not by typed
 # keys: a vid_restart recreates the window, and keystrokes sent with xdotool
@@ -57,7 +62,7 @@
 # ImageMagick) and python3.
 set -uo pipefail
 
-[ $# -ge 2 ] || { sed -n '2,57p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,62p' "$0"; exit 2; }
 PARENT=$1; DATA1=$2; shift 2
 REQ=("$@"); [ ${#REQ[@]} -gt 0 ] || REQ=(maps vid game)
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -182,7 +187,11 @@ else:
         n = sum(1 for s, nm in allocs if nm in overrides)
         print('ok: %d override allocations, all at slot >= gl_texlevel %d' % (n, k))
 
-# 2. no named static dropped by a map-change purge
+# 2. no named static dropped by a map-change purge.  imagelist shows only named
+# textures and no slot numbers, so the first k NAMED entries stand in for
+# slots 0..k-1.  Named statics keep their order and are all among them; any
+# named late texture swept in as well can only make this check stricter
+# (a spurious failure), never let a dropped static through.
 listing = []
 for l in lines[:end]:
     m = re.match(r'\s*\d+\s+\S+\s+\d+\s*x\s*\d+\s+(\S.*?)\s*$', l)
@@ -203,6 +212,13 @@ if bad:
 else:
     print('ok: named statics %s survive %d map-change purge(s)' % (sorted(statics), purges))
 
+# 2b. the engine's own invariant check (Draw_CheckStaticSet)
+warn = [l.strip() for l in lines if 'static textures, gl_texlevel is' in l]
+if warn:
+    fail('static set rebuilt to the wrong size: %s' % warn[0])
+else:
+    print('ok: no static-set size warning')
+
 # 3a. conchars resolved again after the last purge
 last = max(i for i, l in enumerate(lines) if re.search(r'keep first [1-9]', l))
 if any('IMG: "gfx/menu/conchars" replaced' in l for l in lines[last:]):
@@ -218,7 +234,10 @@ shot_of () { find "$RUN/$1/work/userdir" -name "$2.png" | head -1; }
 fail=0
 for c in "${CASES[@]}"; do
 	echo "== case $c"
-	STEPS="$RUN/steps" "$HERE/headless-drive.sh" script "$RUN/$c" "$BASE" \
+	# WORK, W and H are pinned, not inherited: headless-drive.sh does
+	# rm -rf "$WORK", and a different window size would move HUD_GEOM.
+	WORK="$RUN/$c/work" W=800 H=600 STEPS="$RUN/steps" \
+		"$HERE/headless-drive.sh" script "$RUN/$c" "$BASE" \
 		-condebug +developer 1 +gl_log_texgen 2 +gl_purge_maptex 1 \
 		+exec "fp_$c.cfg" >"$RUN/$c.drive.log" 2>&1
 	log="$RUN/$c/qconsole.log"

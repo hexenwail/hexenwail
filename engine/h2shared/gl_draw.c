@@ -1035,6 +1035,7 @@ void Draw_ReInit (void)
 #ifdef H2W
 	R_InitNetgraphTexture();
 #endif
+	Draw_CheckStaticSet ("Draw_ReInit");
 	/* After the last static: see Draw_ApplyExternalFonts.  #785 */
 	Draw_ApplyExternalFonts ();
 
@@ -1144,6 +1145,27 @@ void Draw_ApplyExternalFonts (void)
 						  TEX_LINEAR|TEX_UNCOMPRESSED, true);
 	conback = Draw_ExternalFont ("gfx/menu/conback", conback_lmp,
 				     TEX_LINEAR|TEX_UNCOMPRESSED, false);
+}
+
+/*
+===============
+Draw_CheckStaticSet
+
+Call where a full rebuild of the static textures has just finished (the end
+of the static block in VID_ChangeVideoMode and Draw_ReInit, before anything
+late is loaded).  The rebuilt set must occupy exactly the gl_texlevel slots
+host.c counted at startup: D_ClearOpenGLTextures keeps slots below that and
+purges the rest.  More than gl_texlevel and the next map change deletes the
+statics past it; fewer, and late textures land below it and are never
+purged.  Printed always, not just with developer: a mismatch is
+an engine bug, and tools/check-ext-fonts-purge.sh fails on this line.  #785
+===============
+*/
+void Draw_CheckStaticSet (const char *where)
+{
+	if (numgltextures != gl_texlevel)
+		Con_Printf ("WARNING: %s rebuilt %d static textures, gl_texlevel is %d\n",
+			    where, numgltextures, gl_texlevel);
 }
 
 /*
