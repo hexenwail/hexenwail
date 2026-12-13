@@ -251,6 +251,31 @@ void Mod_RestoreAliasModelDefaults (void)
 
 /*
 ==================
+Mod_FindExisting
+
+The entry Mod_FindName would return for a name it already knows, loaded or
+not, and NULL instead of allocating one for a name it does not.  For callers
+that must not grow mod_known, such as the pimpmodel() builtin (#801).
+==================
+*/
+qmodel_t *Mod_FindExisting (const char *name)
+{
+	int		i, key;
+
+	if (!name[0])
+		return NULL;
+
+	key = Hash_GenerateKeyString (&hash_mod, name, true);
+	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
+	{
+		if (!strcmp (mod_known[i].name, name))
+			return &mod_known[i];
+	}
+	return NULL;
+}
+
+/*
+==================
 Mod_FindName
 
 ==================
@@ -266,16 +291,11 @@ qmodel_t *Mod_FindName (const char *name)
 //
 // search the currently loaded models
 //
-	key = Hash_GenerateKeyString (&hash_mod, name, true);
-	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
-	{
-		mod = &mod_known[i];
-		if (!strcmp (mod->name, name) )
-			break;
-	}
+	mod = Mod_FindExisting (name);
 
-	if (i == -1)
+	if (!mod)
 	{
+		key = Hash_GenerateKeyString (&hash_mod, name, true);
 		if (mod_numknown == MAX_MOD_KNOWN)
 		{
 			for (i = 0; i < mod_numknown; i++)

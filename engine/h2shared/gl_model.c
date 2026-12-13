@@ -328,6 +328,31 @@ void Mod_ClearAll (void)
 
 /*
 ==================
+Mod_FindExisting
+
+The entry Mod_FindName would return for a name it already knows, loaded or
+not, and NULL instead of allocating one for a name it does not.  For callers
+that must not grow mod_known, such as the pimpmodel() builtin (#801).
+==================
+*/
+qmodel_t *Mod_FindExisting (const char *name)
+{
+	int		i, key;
+
+	if (!name[0])
+		return NULL;
+
+	key = Hash_GenerateKeyString (&hash_mod, name, true);
+	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
+	{
+		if (!strcmp(mod_known[i].name, name))
+			return &(mod_known[i]);
+	}
+	return NULL;
+}
+
+/*
+==================
 Mod_FindName
 
 ==================
@@ -344,38 +369,30 @@ qmodel_t *Mod_FindName (const char *name)
 // search the currently loaded models
 //
 	// allow recycling of model handles (Pa3PyX)
-	key = Hash_GenerateKeyString (&hash_mod, name, true);
-	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
-	{
-		if (!strcmp(mod_known[i].name, name))
-		{
-			mod = &(mod_known[i]);
-			return mod;
-		}
-	}
+	mod = Mod_FindExisting (name);
+	if (mod)
+		return mod;
 
-	if (i == -1)
+	key = Hash_GenerateKeyString (&hash_mod, name, true);
+	if (mod_numknown == MAX_MOD_KNOWN)
 	{
-		if (mod_numknown == MAX_MOD_KNOWN)
+		for (i = 0; i < mod_numknown; i++)
 		{
-			for (i = 0; i < mod_numknown; i++)
-			{
-				if (mod_known[i].needload == NL_UNREFERENCED)
-					break;
-			}
-			if (i < mod_numknown)
-			{
-				Hash_Add (&hash_mod, key, i);
-				mod = &(mod_known[i]);
-			}
-			else // No free model handle
-				Sys_Error ("mod_numknown == MAX_MOD_KNOWN");
+			if (mod_known[i].needload == NL_UNREFERENCED)
+				break;
 		}
-		else
+		if (i < mod_numknown)
 		{
-			Hash_Add (&hash_mod, key, mod_numknown);
-			mod = &(mod_known[mod_numknown++]);
+			Hash_Add (&hash_mod, key, i);
+			mod = &(mod_known[i]);
 		}
+		else // No free model handle
+			Sys_Error ("mod_numknown == MAX_MOD_KNOWN");
+	}
+	else
+	{
+		Hash_Add (&hash_mod, key, mod_numknown);
+		mod = &(mod_known[mod_numknown++]);
 	}
 	q_strlcpy (mod->name, name, MAX_QPATH);
 	mod->needload = NL_NEEDS_LOADED;

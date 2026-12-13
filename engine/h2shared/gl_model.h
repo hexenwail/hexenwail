@@ -955,6 +955,7 @@ qmodel_t *Mod_ForName (const char *name, qboolean crash);
  * Mod_ForName(..., true) -- see the note on the definition. */
 qmodel_t *Mod_ForNamePlaceholder (const char *name);
 qmodel_t *Mod_FindName (const char *name);
+qmodel_t *Mod_FindExisting (const char *name);	/* never allocates, #801 */
 void	*Mod_Extradata (qmodel_t *mod);	// handles caching
 void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);
