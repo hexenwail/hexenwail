@@ -15,6 +15,11 @@
 #include "quakedef.h"
 #include "img_load.h"
 
+/* Without a cap a PNG or JPEG header can claim up to 2^24 per side, and
+ * stb allocates for it before reading a pixel.  8192, not the 4096 that
+ * IMG_LoadTGA and IMG_LoadPCX enforce: gl_sky.c loads skybox faces through
+ * IMG_LoadPNG, and an 8K PNG sky worked before this cap existed.  #785. */
+#define STBI_MAX_DIMENSIONS	8192
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
@@ -35,12 +40,12 @@ byte *IMG_LoadPCX (const char *filename, int *width, int *height)
 	byte	*rawdata;
 	byte	*palette;
 	byte	*rgba;
-	int		x, y, i;
+	int		y, i;
 	int		x_min, y_min, x_max, y_max;
 	int		size, bytes_per_scanline;
 	byte	pixel;
 	int	run_length;
-	int		src, dst;
+	int		src;
 
 	size = FS_OpenFileHandle_Silent (filename, &fh, NULL);
 	if (size < 0)
@@ -113,7 +118,6 @@ byte *IMG_LoadPCX (const char *filename, int *width, int *height)
 	for (y = 0; y < *height; y++)
 	{
 		int	x = 0;
-		int	scan_start = src;
 
 		while (x < bytes_per_scanline && src < size - 768)
 		{
@@ -240,10 +244,9 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	fshandle_t	fh;
 	byte	*data;
 	byte	*rgba = NULL;
-	int		x, y, i;
+	int		x, y;
 	int		id_len, cmap_type, image_type;
-	int		cmap_first, cmap_len, cmap_entry_size;
-	int		origin_x, origin_y, img_w, img_h;
+	int		img_w, img_h;
 	int		bpp, descriptor;
 	int		pixel_size;
 	int		flip_vert;
@@ -282,21 +285,17 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	*width = img_w;
 	*height = img_h;
 
-	/* Uncompressed truecolour is decoded below.  Anything else -- above all
-	 * type 10, run-length truecolour -- goes to stb_image, which reads every
-	 * TGA variant.  620 of the 1522 TGAs in the jsHexen2 retexture pack are
-	 * type 10, and rejecting them here left those surfaces on their
-	 * embedded art with no message.  #785. */
-	if (image_type != 2)
+	/* Uncompressed 24/32-bit truecolour with no colour map is decoded
+	 * below.  Anything else -- above all type 10, run-length truecolour, but
+	 * also 15/16-bit, grey, colour-mapped, or a type 2 file that carries a
+	 * colour map the loop below would read as pixels -- goes to stb_image,
+	 * which reads every TGA variant.  620 of the 1522 TGAs in the jsHexen2
+	 * retexture pack are type 10, and rejecting them here left those
+	 * surfaces on their embedded art with no message.  #785. */
+	if (image_type != 2 || cmap_type != 0 || (bpp != 24 && bpp != 32))
 	{
 		FS_fclose(&fh);
 		return IMG_LoadSTB (filename, width, height, has_alpha);
-	}
-
-	if (bpp != 24 && bpp != 32)
-	{
-		FS_fclose(&fh);
-		return NULL;
 	}
 
 	pixel_size = bpp / 8;
@@ -1045,6 +1044,45 @@ qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
 		return false;
 	}
 
+	return true;
+}
+
+/*
+=================
+IMG_AverageOpaqueColor
+
+Mean colour of the texels that are not fully transparent, 0..1 per channel:
+the r_fastsky fill for a replaced sky front layer, the same statistic
+R_InitSky takes from the embedded one (index 0 transparent).  False, with
+rgb untouched, for a compressed image or one with no visible texel.
+=================
+*/
+qboolean IMG_AverageOpaqueColor (const imgreplace_t *r, float rgb[3])
+{
+	double	sum[3] = { 0.0, 0.0, 0.0 };
+	long	i, n, count = 0;
+
+	if (!r->rgba)
+		return false;
+
+	n = (long) r->width * r->height;
+	for (i = 0; i < n; i++)
+	{
+		const byte	*px = r->rgba + i * 4;
+
+		if (px[3] == 0)
+			continue;
+		sum[0] += px[0];
+		sum[1] += px[1];
+		sum[2] += px[2];
+		count++;
+	}
+	if (count == 0)
+		return false;
+
+	rgb[0] = (float)(sum[0] / (count * 255.0));
+	rgb[1] = (float)(sum[1] / (count * 255.0));
+	rgb[2] = (float)(sum[2] / (count * 255.0));
 	return true;
 }
 

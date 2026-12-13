@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <ftw.h>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -90,7 +91,7 @@ qboolean IMG_LoadKTX (const char *filename, imgreplace_t *out) { (void) out; Pro
 
 unsigned int	d_8to24table[256];
 GLint		gl_max_size = 4096;
-cvar_t		r_external_textures = {"r_external_textures", "1", CVAR_ARCHIVE};
+cvar_t		r_external_textures;	/* only .integer is read; main sets it */
 
 /* --- helpers ----------------------------------------------------------- */
 
@@ -391,11 +392,122 @@ static void Case_Disabled (void)
 	r_external_textures.integer = 1;
 }
 
+/* A 16-bit (A1R5G5B5) type 2 TGA, which stb_image_write cannot produce:
+ * 2x2, top row red, bottom row blue, stored bottom-up. */
+static void Case_Tga16 (void)
+{
+	static const byte hdr[18] = {
+		0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		2, 0, 2, 0, 16, 0
+	};
+	static const byte px[8] = {
+		0x1f, 0x80, 0x1f, 0x80,		/* bottom row: blue, opaque */
+		0x00, 0xfc, 0x00, 0xfc,		/* top row: red, opaque */
+	};
+	char		path[1024];
+	FILE		*f;
+	imgreplace_t	rep;
+
+	MkdirP ("textures");
+	snprintf (path, sizeof(path), "%s/textures/tga16.tga", root);
+	f = fopen (path, "wb");
+	if (!f || fwrite (hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+	    fwrite (px, 1, sizeof(px), f) != sizeof(px))
+	{
+		fprintf (stderr, "cannot write fixture %s\n", path);
+		exit (2);
+	}
+	fclose (f);
+
+	if (!IMG_LoadReplacement ("tga16", NULL, true, &rep) || !rep.rgba)
+	{
+		fprintf (stderr, "FAIL: tga: 16-bit type 2 did not decode\n");
+		failures++;
+		return;
+	}
+	Check (rep.width == 2 && rep.height == 2, "tga16: dimensions");
+	Check (rep.rgba[0] > 200 && rep.rgba[2] < 50, "tga16: top row red");
+	Check (rep.rgba[3 * 4 + 2] > 200 && rep.rgba[3 * 4 + 0] < 50, "tga16: bottom row blue");
+	IMG_FreeReplacement (&rep);
+}
+
+/* STBI_MAX_DIMENSIONS: one past the cap is refused, the cap itself loads.
+ * Width 8193 by height 1 keeps the fixtures a few KB. */
+static void Case_DimensionCap (void)
+{
+	static byte	row[8193 * 4];
+	char		path[1024];
+	imgreplace_t	rep;
+	int		w, ok;
+
+	memset (row, 128, sizeof(row));
+	MkdirP ("textures");
+	for (w = 8192; w <= 8193; w++)
+	{
+		snprintf (path, sizeof(path), "%s/textures/wide%d.png", root, w);
+		ok = stbi_write_png (path, w, 1, 4, row, w * 4);
+		snprintf (path, sizeof(path), "%s/textures/widej%d.jpg", root, w);
+		ok = ok && stbi_write_jpg (path, w, 1, 3, row, 90);
+		if (!ok)
+		{
+			fprintf (stderr, "cannot write fixture %s\n", path);
+			exit (2);
+		}
+	}
+
+	Check (IMG_LoadReplacement ("wide8192", NULL, true, &rep) && rep.width == 8192,
+	       "cap: an 8192-wide PNG loads");
+	IMG_FreeReplacement (&rep);
+	Check (!IMG_LoadReplacement ("wide8193", NULL, true, &rep), "cap: an 8193-wide PNG is refused");
+	Check (IMG_LoadReplacement ("widej8192", NULL, true, &rep) && rep.width == 8192,
+	       "cap: an 8192-wide JPEG loads");
+	IMG_FreeReplacement (&rep);
+	Check (!IMG_LoadReplacement ("widej8193", NULL, true, &rep), "cap: an 8193-wide JPEG is refused");
+}
+
+/* The r_fastsky fill R_InitSkyReplacement takes from a replaced front layer. */
+static void Case_AverageColor (void)
+{
+	byte		px[4 * 4];
+	imgreplace_t	r;
+	float		rgb[3] = { -1.0f, -1.0f, -1.0f };
+
+	memset (&r, 0, sizeof(r));
+	r.width = 4;
+	r.height = 1;
+	r.rgba = px;
+	/* two visible texels, red and blue; two holes full of white that must
+	 * not count */
+	px[0] = 255; px[1] = 0;   px[2] = 0;   px[3] = 255;
+	px[4] = 0;   px[5] = 0;   px[6] = 255; px[7] = 1;
+	px[8] = 255; px[9] = 255; px[10] = 255; px[11] = 0;
+	px[12] = 255; px[13] = 255; px[14] = 255; px[15] = 0;
+	Check (IMG_AverageOpaqueColor (&r, rgb), "flat: visible texels give a colour");
+	Check (rgb[0] > 0.49f && rgb[0] < 0.51f && rgb[1] == 0.0f && rgb[2] > 0.49f && rgb[2] < 0.51f,
+	       "flat: mean of the visible texels only");
+
+	px[3] = px[7] = 0;
+	rgb[0] = -1.0f;
+	Check (!IMG_AverageOpaqueColor (&r, rgb) && rgb[0] == -1.0f,
+	       "flat: a fully transparent layer leaves the colour alone");
+
+	r.rgba = NULL;
+	Check (!IMG_AverageOpaqueColor (&r, rgb), "flat: no texels, no colour");
+}
+
+static int RemoveEntry (const char *path, const struct stat *st, int flag, struct FTW *ftw)
+{
+	(void) st; (void) flag; (void) ftw;
+	return remove (path);
+}
+
 int main (void)
 {
-	char	tmpl[] = "/tmp/imgcheck.XXXXXX";
-	char	cmd[600];
+	const char	*tmpdir = getenv ("TMPDIR");
+	char		tmpl[512];
 
+	snprintf (tmpl, sizeof(tmpl), "%s/imgcheck.XXXXXX",
+		  (tmpdir && *tmpdir) ? tmpdir : "/tmp");
 	if (!mkdtemp (tmpl))
 	{
 		perror ("mkdtemp");
@@ -412,10 +524,12 @@ int main (void)
 	Case_SpriteFrame ();
 	Case_Sky ();
 	Case_2D ();
+	Case_Tga16 ();
+	Case_DimensionCap ();
+	Case_AverageColor ();
 	Case_Disabled ();
 
-	snprintf (cmd, sizeof(cmd), "rm -rf '%s'", root);
-	if (system (cmd) != 0)
+	if (nftw (root, RemoveEntry, 16, FTW_DEPTH | FTW_PHYS) != 0)
 		fprintf (stderr, "warning: could not remove %s\n", root);
 
 	if (failures)
