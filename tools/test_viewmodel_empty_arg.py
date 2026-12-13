@@ -52,11 +52,12 @@ typedef struct {
 	} v;
 } edict_t;
 
-static struct { int num_edicts; } sv;
+#define MAX_MODELS 4
+static struct { int active; int num_edicts; } sv;
 static edict_t edicts[2];
 #define EDICT_NUM(n) (&edicts[(n)])
 
-static struct { qmodel_t *model_precache[4]; } cl;
+static struct { qmodel_t *model_precache[MAX_MODELS]; } cl;
 static qmodel_t old_model, new_model;
 
 /* offset 0 is "", 1 is "worldspawn", 12 is "viewthing" */
@@ -105,6 +106,7 @@ static void run (int i, int viewthing)
 	edicts[1].v.classname = viewthing ? 12 : 1;
 	edicts[1].v.frame = 5;
 	edicts[1].v.modelindex = 2;
+	sv.active = 1;
 	sv.num_edicts = 2;
 	memset (&cl, 0, sizeof(cl));
 	cl.model_precache[2] = &old_model;
