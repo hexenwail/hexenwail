@@ -43,6 +43,17 @@ Names (dhcc does the same):
   parameter of its own" (GitHub #742).  Rename it to get a variable of its
   own.  Our game code had 20 such definitions; #751 renamed them all and
   found one real bug among them.  A field-typed one is the exception above.
+  Such a parameter still takes its slot, because the engine copies the
+  arguments into consecutive slots from the function's parm_start
+  whatever the parameters are named.  Raven's compiler gave it none,
+  so every later parameter received the argument before its own, and the
+  copy for the last one overwrote the global that followed, which can be
+  the next function's.  jsHexen2-hcc refuses the shape when a field
+  parameter follows (its e89afbc); hcc compiles it correctly instead.
+- A vector (global, parameter or local) or a global .vector field whose
+  name_x, name_y or name_z is already declared is refused: that component took no word of its own, so the
+  vector ran into whatever was defined after it, and a vector parameter
+  moved every later parameter by one word.
 
 Temporaries (dhcc does the same):
 
