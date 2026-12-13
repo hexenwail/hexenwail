@@ -2357,6 +2357,13 @@ static void Host_Viewmodel_f (void)
 	edict_t		*e;
 	qmodel_t	*m;
 
+	/* Mod_FindName("") is Sys_Error("NULL name"), crash=false or not (#800). */
+	if (Cmd_Argc() < 2 || !*Cmd_Argv(1))
+	{
+		Con_Printf ("usage: viewmodel <modelname>\n");
+		return;
+	}
+
 	e = FindViewthing ();
 	if (!e)
 		return;
