@@ -1,17 +1,33 @@
 In order to compile the hcode (the HexenC *.hc files) into the progs.dat
-files, you need the hcc program (the hcode compiler). You can find the
-sources for this utility either in released uhexen2 sources, or in the
-uhexen2 svn repository.
+files, you need a HexenC compiler.  Since 2026-12-13 (GitHub #796) the
+bundled Hexen II and Portal of Praevus gamecode is built with upstream
+jsHexen2-hcc (https://github.com/KoMiKoZa/jsHexen2-hcc), which `nix build
+.#utils` installs as jshexen2-hcc.  Our own hcc and dhcc (utils/hcc)
+still ship, frozen except for crash fixes, for mods that need what
+upstream lacks (version 7 progs, -os, dhcc); hcc builds these trees too,
+but not to the bytes we ship.
+
+Run jshexen2-hcc from inside the tree.  Do not use -src: it puts the path
+into every function's file name in the image.
 
 In order to compile the original hexen2 hcode, don't use the -oi and -on
-command line switches of hcc for compatibility with old saved games.  If
+command line switches for compatibility with old saved games.  If
 you use the -oi and -on optimizations, loading old saves make the engine
 to emit warnings at runtime. They are actually harmless, but annoying...
 
-$  hcc -os				# this compiles progs.dat
-$  hcc -os -name progs2.src		# this compiles progs2.dat
+$  cd hc/h2
+$  jshexen2-hcc				# this compiles progs.dat
+$  jshexen2-hcc -name progs2.src	# this compiles progs2.dat
 
-In order to compile the mission pack, hexenworld or siege hcode, do:
+In order to compile the mission pack hcode, do:
 
-$  hcc -os -oi -on
+$  cd hc/portals
+$  jshexen2-hcc -oi -on
 
+The hexenworld and siege hcode is frozen for server compatibility and
+is compiled with hcc-hw (`nix build .#hcc-hw`), the hcc of the #706 audit:
+
+$  hcc-hw -src hc/hw -os -oi -on
+$  hcc-hw -src hc/siege -os -oi -on
+
+`nix build .#gamecode` runs exactly these commands and checks the result.

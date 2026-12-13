@@ -31,7 +31,8 @@ count as a difference.  A function present on one side only is "added" or
 Exit status: 0 when nothing is in the hexenwail class, 1 when something is
 (each needs a reason in gamecode/README), 2 on a usage error.
 
-The compiled baselines come from hcc, as .#gamecode builds ours:
+The compiled baselines come from hcc, as .#gamecode builds hw and siege
+(with hcc-hw; h2 and portals are built by jsHexen2-hcc since #796):
   hcc -src <tree> -os -oi -on
 docs/HW_GAMECODE_AUDIT.md has the full recipe, the provenance of the
 reference files, and the result for hw/ and siege/.

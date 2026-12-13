@@ -43,7 +43,8 @@ The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 The same pinned commit also ships whole, as a game-code setting of its own:
 flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
 unmodified, with upstream's compiler (jsHexen2-hcc 1.0.5, built from source
-as packages.jshexen2-hcc; our hcc cannot build it), and installs
+as packages.jshexen2-hcc, which also builds our h2 and portals since
+GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
@@ -172,6 +173,131 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-13 [GitHub #796]:
+- h2 (progs.dat, progs2.dat) and portals are now compiled by upstream
+  jsHexen2-hcc 1.0.5 (KoMiKoZa/jsHexen2-hcc 00925e7, packages.jshexen2-hcc,
+  unpatched) instead of our fork's hcc.  One compiler for the
+  single-player gamecode: upstream's fixes arrive as-is, and our compiler
+  findings go upstream (#792) instead of being ported.  hw and siege are
+  unchanged: still hcc-hw, images byte-identical.  No .hc changed.
+- How it runs: from inside each tree, `jshexen2-hcc`,
+  `jshexen2-hcc -name progs2.src`, and `jshexen2-hcc -oi -on` for portals
+  (h2 still omits -oi/-on).  Not with -src: upstream puts that path into
+  every function's file name in the string table, so the bytes would
+  depend on where the tree sits.  From the tree the build is
+  deterministic (two directory depths, and an ASan/UBSan build of the
+  compiler, give the same bytes).
+- N16, accepted by the maintainer: upstream has no -os.  Our build passed
+  -os, which put "" at string offset 0 and shared every string.  Upstream,
+  like Raven's HCC (see tools/hw_freeze.py), gives each "" literal its
+  own nonzero offset.  Content tests (==, !=, !s, find, the builtins) see
+  no difference.  Raw-word tests (if (s), &&, ||) and the savegame writer
+  do.  Taint analysis from every "" literal to every raw test found:
+  - Fields that receive "": h2 deathtype, headmodel, model (InitTrigger,
+    item_spawner, info_teleport_destination, weather_rain), msg3, noise,
+    targetname (imp_use), weaponmodel; progs2 also target
+    (eidolon_darken_sky); portals also target (eidolon,
+    find_enemy_target), targetname (Killed on monsters.bsp,
+    SUB_UseTargets killtarget, trigger_deathtouch), netname (camera.hc,
+    restored three lines later), puzzle_id (triggers.hc).
+  - Every raw "if (field)" that can see one of those is in a spawn
+    function that runs before any gamecode store, tests another entity
+    class's field, or is written "!self.target", which compiles to the
+    content test NOT_S.
+  - One reachable difference, portals only, and it is retail's
+    behaviour: on the Portal of Praevus map maps/monsters.bsp,
+    find_enemy_target blanks self.target.  At skill 4 and up a dead
+    monster respawns, and a pentacle (or a sheep, where
+    world.target == "sheep") copies target to its replacement (portals
+    monsters.hc).  That replacement's walkmonster_start_go tests
+    "if (self.target)" raw.  It is now true, so find(world, targetname,
+    "") returns the first entity with no targetname, usually the player,
+    and the respawned pentacle or sheep hunts the player at once instead
+    of standing.  Raven's retail progs do the same.
+  - Saves: an entity whose model, deathtype or similar field was set to
+    "" is now written with a "model" "" (etc.) line that our old images
+    left out.  Both images load both kinds of save (below).  The engine
+    side of an empty-string model is GitHub #798.
+  - The string heap grows: 77508 -> 122704 bytes (progs.dat), 74584 ->
+    114832 (progs2.dat), 70076 -> 102928 (portals).
+- Audit (GitHub #796 feasibility audit, at 685c7eec2; the h2 and portals
+  sources are unchanged since, and the images below are the same bytes):
+  - All three compile with rc 0.  Field set, field offsets and order,
+    system globals, saved globals (name, type, order) and progdefs CRC
+    are identical to the images our hcc built: progs.dat and progs2.dat
+    497 fields, CRC 38488, 83 system globals, 124 and 127 saved globals;
+    portals 511 fields, CRC 26905, 80 system globals, 118 saved globals.
+    Saved globals that are not system globals moved (25, 28 and 22 of
+    them; in h2 enemy_vis 3095 -> 2937 first); saves and the engine address
+    them by name.  tools/hw_freeze.py diff: 0 non-function records differ
+    (fields, saved globals with initial values, arrays, builtins, CRC).
+  - Function by function (tools/hw_freeze.py diff): 362 / 346 / 503
+    functions differ in hash, none added or removed, and no opcode stream
+    or jump differs.  Each was classified by a value-flow comparison (same
+    opcodes and jumps, every operand compared by the value it reads:
+    constants by value, named globals by name, locals and temporaries by
+    reaching definition, a call clobbering every non-local word) and by
+    tools/hcc_share_check.py: every one is layout or temporary placement
+    only, except the three "" sites under N16.  Causes: upstream's frame
+    layout (largest frame 56 / 56 / 53 -> 29 locals; 57 / 53 / 57
+    functions now save parameters ours left unsaved where no call
+    follows), pooled
+    temporaries, string offsets, and in portals three -oi constants that
+    upstream keeps in their own global (it shares a literal with no
+    array or vector: CubeDirection, ScorpionStandFrames,
+    player_start_frames).  No function changes behaviour: upstream's
+    -noifvecfix and -noretfix give the same code for all three images (0
+    vector-condition and 0 held-call sites), and our pre-#794 hcc builds
+    the old images byte for byte (0 assignment-in-argument sites).
+  - tools/hcc_share_check.py on our hcc without -os against upstream:
+    same code, same value flow (37740 / 35972 temporary reads, portals
+    only the three -oi globals above).  So the old image is upstream's
+    image plus the -os string effect.
+  - Saves, run on the engine (offscreen driver, demo1 from .#demodata,
+    progs in -userdir data1): the old image and the new image each load a
+    save written by the other, play about 800 frames with +attack, and
+    save again, with no "is not a field/global" line and no error.  The
+    save written after the new image loaded an old save is byte-identical
+    to the one the old image wrote from the same save (6596 lines).  A new
+    save differs from an old one only by its timestamp and 25 added
+    "field" "" lines (24 "model" "", 1 "deathtype" "").
+  - Upstream's win32 hcc.exe (v1.0.5 release zip, sha256
+    5c0ec78df2c8874b7dc7f5dea99f6a589c3baafe758c7829bcebb2fc738df1af;
+    hcc.exe 3b7527e7...ec1dc8; Wine 11) compiles the three trees to the
+    same bytes as packages.jshexen2-hcc, with the same warnings.
+- Warnings.  Our hcc printed none for these trees; upstream prints eight,
+  each with a verdict:
+  - imp.hc 1028 (h2, progs.dat and progs2.dat) and 1040 (portals): a
+    callback field supplies no arguments to a handler that expects 2.
+    self.think = self.th_pain runs imp_pain(attacker, damage) with none.
+    Benign: attacker is read only in a && chain whose earlier
+    "self.pain_finished != -666" is false, because pain_finished was set
+    to -666 the line before.  Raven's code, same under both compilers.
+  - golem.hc 1254 (h2 progs.dat; progs2.src leaves golem.hc out) and 1325
+    (portals): local numSolid gets its value when the progs loads, not
+    from code.  A real bug, the same in both compilers' images: GitHub
+    #793, fixed separately.
+  - client.hc 801, 804, 807 (portals): overlapping case ranges 0..1,
+    1..2, 2..3, 3..4 on random(0,5).  Only an exact integer hits two
+    ranges and the first wins, as it always did.
+- Gates (flake.nix packages.gamecode): the build pins the three images'
+  sha256 (progs.dat 82c1025b...21fcd6, progs2.dat a245c06b...5021bb,
+  portals 9308dd34...a92237) and fails on any warning not in its
+  allowlist, so a source edit or a compiler bump is checked before the
+  pin moves.  ci.yml: tools/hcc_share_check.py now compares each image
+  with jsHexen2-hcc -noot; the portals -dumpaliases image check is gone
+  (upstream's -oi shares a literal only with a global past
+  end_sys_globals that is not a local, array, vector component or
+  assigned, PR_COMP.C), and its fixture test on our hcc stays; the
+  globals-tail, held-across-a-call, fish and sync tests run unchanged
+  on the new images and pass.
+- utils: installs jshexen2-hcc as the recommended compiler.  Our hcc and
+  dhcc still ship, frozen except for crash fixes, for version 7 progs,
+  dhcc, -os, -dumpaliases, field-typed locals and #1 builtins, which
+  upstream lacks.
+- Field sets unchanged (h2 497, portals 511).  hw and siege images
+  byte-identical.  ident.hc not restamped: it already reads 20261213.
 
 2026-12-13 [jsHexen2-progs 9b682a6..fbbfb36]:
 - Synced h2 and portals to jsHexen2-progs main (fbbfb36, 2026-12-13).  Of
