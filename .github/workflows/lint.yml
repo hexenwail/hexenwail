@@ -264,6 +264,13 @@ jobs:
       - name: misc_modelpimp spawnflags alone decide orb and spin
         run: python3 tools/test_modelpimp_spawnflags.py
 
+      # pimpmodel() on an entity whose model is "" at a nonzero offset
+      # (setmodel(e, ""), or a "" literal from Raven's or jsHexen2's hcc)
+      # returns 0 on the client and h2ded alike, instead of reaching
+      # Mod_FindName("") and Sys_Error (#798).  Lifts both PF_pimpmodel bodies.
+      - name: pimpmodel on an empty model name fails quietly
+        run: python3 tools/test_pimpmodel_empty_model.py
+
       # maplist, the map menu and the other name listings must see inside
       # mounted .pk3s, in the shipped Rust quakefs and the C reference (#129).
       - name: Name listings see inside pk3 archives
