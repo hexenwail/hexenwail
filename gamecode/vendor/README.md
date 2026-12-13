@@ -23,9 +23,9 @@ The policy now: track upstream, and keep our documented deltas on top.
   `gamecode/README`, reconcile the two so both intents hold, or decline
   with a written reason.
 - Port by meaning, not by blind patch. Our trees still differ from
-  upstream around the changed lines, and our `hcc` differs from the
-  jsHexen2-hcc upstream builds with (see the 2026-12-12 entry in
-  `gamecode/README` for the constructs it cannot compile).
+  upstream around the changed lines.  Since GitHub #796 both trees are
+  built with the jsHexen2-hcc upstream builds with, so a construct that
+  compiles there compiles here.
 
 ## Never into hw or siege
 
@@ -48,7 +48,8 @@ as `gamecode/README` records.
 ## Our gamecode does not build from it
 
 Our `progs.dat` files are compiled only from `gamecode/hc/{h2,portals,hw,siege}`
-(`hw` and `siege` with `hcc-hw`, the hcc of the #706 audit).
+(`h2` and `portals` with jsHexen2-hcc since GitHub #796, `hw` and `siege`
+with `hcc-hw`, the hcc of the #706 audit).
 The `gamecodeSrc` filter in `flake.nix` does not include this directory.
 
 ## The variant ships the pinned commit, built with upstream's compiler
@@ -58,7 +59,7 @@ The pinned commit also ships unmodified, as the `jsHexen2` game-code setting
 pinned commit by hash, so a flake fetched without submodules still builds. It
 compiles `portals/` the way upstream's README says, with upstream's compiler,
 jsHexen2-hcc 1.0.5 (`packages.jshexen2-hcc`, built from source with no
-patches; our hcc cannot build this source). The result installs as
+patches, and the compiler of our own `h2` and `portals` images too). The result installs as
 `share/hexenwail/variants/jshexen2/portals/progs.dat`. The only change at
 build time is copies of the Windows-cased files under the lowercase names
 `Progs.src` uses, because Linux is case-sensitive. No file content changes.
