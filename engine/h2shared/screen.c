@@ -129,9 +129,12 @@ static	cvar_t	alias_scr_clock = {"scr_clock", "0", CVAR_NONE};
 /* Owned by gl_screen.c in every GL build; the software renderer draws its 2D
  * through this screen module, so it owns them here.
  * scr_centerprintbg: 0 = off, 1 = full-width thin dim strip, 2 = text-width dim box.
- * scr_menubgstyle:   0 = no dim, 1 = simple dim, 2 = dim + translucent menu-area box. */
+ * scr_menubgstyle:   0 = off, 1 = Raven's fade, 2 = fade + menu-area box,
+ *                    3 = Panel around the menu text (default), 4 = Ironwail's
+ *                    black fade; gl_screen.c has the full list.  Stippled here
+ *                    by Draw_FillAlpha wherever GL blends. */
 cvar_t		scr_centerprintbg = {"scr_centerprintbg", "2", CVAR_ARCHIVE};
-cvar_t		scr_menubgstyle = {"scr_menubgstyle", "1", CVAR_ARCHIVE};
+cvar_t		scr_menubgstyle = {"scr_menubgstyle", "3", CVAR_ARCHIVE};
 /* Same name and default as the GL renderer's, and it has to exist here or
  * menu.c does not link for the 8bpp/WEBSOFT target -- the three renderer
  * pathways share menu.c and only this file or gl_screen.c is compiled.

@@ -427,12 +427,17 @@ static int M_PointerCanvasX (void)
 
 /*
 ================
-Menu text backdrop (scr_menubg)
+Menu text backdrop (scr_menubg, scr_menubgstyle 3)
 
-A dim panel behind the menus' small 8x8 text, so the red and white labels
-stay readable over a bright or busy world.  The in-game banner's look
-(scr_centerprintbg): plain black, drawn with Draw_FillAlpha, which blends on
-GL, GLES and -gpu and stipples on the 8bpp software renderer.
+A dark backdrop behind the menus' small 8x8 text, so the red and white
+labels stay readable over a bright or busy world.  Plain black, drawn with
+Draw_FillAlpha, which blends on GL, GLES and -gpu and stipples on the 8bpp
+software renderer.  Two shapes, from one record:
+
+  * scr_menubgstyle 3 (Panel, the default): one rectangle, the bounding box
+    of every text block below, so the menu's content area sits on one
+    panel and the world stays visible around it.  It replaces the strips.
+  * any other style, with scr_menubg 1: one strip per block of rows.
 
 Text is drawn as it is printed, so a row's extent is not known until the
 row is finished, and a strip laid down then would cover whatever the menu
@@ -452,14 +457,56 @@ screen, the y/n prompts, input fields) is left alone: the box is its own
 background.  Big letters (M_DrawBigString) and pics are never recorded.
 ================
 */
+/* scr_menubg: the per-row strips, 0 off, 1 on.  Drawn black at alpha
+ *   MENUBG_ALPHA * clamp(scr_menubgalpha, 0, 1) = 0.7 * scr_menubgalpha,
+ * which is 0.7 at the default scr_menubgalpha 1, Ironwail's menu fade
+ * (Draw_FadeScreen(1) * its scr_menubgalpha default 0.7).  The Panel style
+ * uses the same alpha, and draws instead of the strips whatever this says. */
 static cvar_t	scr_menubg = {"scr_menubg", "1", CVAR_ARCHIVE};
 
-/* scr_centerprintbg's box, and scr_menubgstyle 2's; scaled by scr_menubgalpha
- * as both of those and every Ironwail Draw_PartialFadeScreen band are.  The
- * padding is that band's (Ironwail gl_screen.c, scr_centerprintbg 2): one
- * character either side, 4 units above and below.  Rows 8 or 16 apart
- * merge into one panel; a gap of more than 8 between rows keeps them apart. */
-#define	MENUBG_ALPHA	0.50f
+/* scr_menubgstyle's values.  The cvar is defined by the renderer's screen
+ * file (gl_screen.c, screen.c), default 3; a config that archived another
+ * value keeps it. */
+enum
+{
+	MENUBG_STYLE_OFF,	/* no backdrop behind the world */
+	MENUBG_STYLE_RAVEN,	/* Raven's amber wash and specks (Draw_FadeScreen) */
+	MENUBG_STYLE_RAVENBOX,	/* the amber fade plus a 0.5 box over y 80..168 */
+	MENUBG_STYLE_PANEL,	/* one 0.7 panel around the menu's text */
+	MENUBG_STYLE_DARK,	/* Ironwail's: the whole screen black at 0.7 */
+	MENUBG_STYLE_COUNT
+};
+
+#ifdef GLQUAKE	/* the Menu Backdrop row is in Display's GL-only video block */
+static const char *M_MenuBgStyleName (int style)
+{
+	switch (style)
+	{
+	case MENUBG_STYLE_RAVEN:	return "Raven";
+	case MENUBG_STYLE_RAVENBOX:	return "Raven + Box";
+	case MENUBG_STYLE_PANEL:	return "Panel";
+	case MENUBG_STYLE_DARK:		return "Dark";
+	default:			return "Off";
+	}
+}
+#endif
+
+static int M_MenuBgStyle (void)
+{
+	int	style = scr_menubgstyle.integer;
+
+	/* Ironwail clamps its style the same way. */
+	if (style < MENUBG_STYLE_OFF)
+		return MENUBG_STYLE_OFF;
+	if (style >= MENUBG_STYLE_COUNT)
+		return MENUBG_STYLE_COUNT - 1;
+	return style;
+}
+
+/* The padding is Ironwail's text band's (gl_screen.c, scr_centerprintbg 2):
+ * one character either side, 4 units above and below.  Rows 8 or 16 apart
+ * merge into one block; a gap of more than 8 between rows keeps them apart. */
+#define	MENUBG_ALPHA	0.70f
 #define	MENUBG_PADX	8
 #define	MENUBG_PADY	4
 #define	MENUBG_MAXRECTS	256
@@ -583,15 +630,29 @@ static void M_TextBg_Begin (int state)
 {
 	menubg_rect_t	blocks[MENUBG_MAXRECTS];
 	menubg_frame_t	*last;
+	qboolean	panel = (M_MenuBgStyle () == MENUBG_STYLE_PANEL);
 	int		i, n;
 
 	menubg_level++;
 	if (menubg_level >= MENUBG_LEVELS)
 		return;
 	last = &menubg_last[menubg_level];
-	if (scr_menubg.integer && scr_menubgalpha.value > 0.0f && last->state == state)
+	if ((panel || scr_menubg.integer) && scr_menubgalpha.value > 0.0f && last->state == state)
 	{
 		n = M_TextBg_Blocks (last->rects, last->nrects, blocks, MENUBG_MAXRECTS);
+		if (panel && n > 1)
+		{
+			/* One rectangle: blocks never overlap, so their bounding
+			 * box covers each exactly once. */
+			for (i = 1; i < n; i++)
+			{
+				if (blocks[i].x0 < blocks[0].x0) blocks[0].x0 = blocks[i].x0;
+				if (blocks[i].y0 < blocks[0].y0) blocks[0].y0 = blocks[i].y0;
+				if (blocks[i].x1 > blocks[0].x1) blocks[0].x1 = blocks[i].x1;
+				if (blocks[i].y1 > blocks[0].y1) blocks[0].y1 = blocks[i].y1;
+			}
+			n = 1;
+		}
 		for (i = 0; i < n; i++)
 			Draw_FillAlpha (blocks[i].x0, blocks[i].y0,
 					blocks[i].x1 - blocks[i].x0, blocks[i].y1 - blocks[i].y0,
@@ -3464,9 +3525,9 @@ static void M_Display_AdjustSliders (int dir)
 		break;
 	case DISP_MENUFADE:
 	{
-		int val = scr_menubgstyle.integer + dir;
-		if (val > 2) val = 0;
-		if (val < 0) val = 2;
+		int val = M_MenuBgStyle () + dir;
+		if (val >= MENUBG_STYLE_COUNT) val = 0;
+		if (val < 0) val = MENUBG_STYLE_COUNT - 1;
 		Cvar_SetValue ("scr_menubgstyle", val);
 		break;
 	}
@@ -3490,6 +3551,7 @@ static const char *M_Display_Note (int row)
 	{
 #ifdef GLQUAKE
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
+	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
 #endif
 	default:		return NULL;
 	}
@@ -3646,8 +3708,7 @@ static void M_Display_Draw (void)
 		{
 			M_Print (76, 92 + 8*DISP_MENUFADE, disp_labels[DISP_MENUFADE]);
 			M_PrintWhite (220, 92 + 8*DISP_MENUFADE,
-				scr_menubgstyle.integer == 2 ? "Menu Box" :
-				scr_menubgstyle.integer == 1 ? "Simple" : "Off");
+				M_MenuBgStyleName (M_MenuBgStyle ()));
 		}
 		if (!M_Display_IsSkip(DISP_MENUFADEALPHA))
 		{
@@ -3717,7 +3778,7 @@ static qboolean M_Display_IsSkip (int cursor)
 #endif
 	/* Nothing to dim when the backdrop is off, and a slider that visibly
 	 * does nothing is worse than an absent one. */
-	if (cursor == DISP_MENUFADEALPHA && scr_menubgstyle.integer < 1)
+	if (cursor == DISP_MENUFADEALPHA && M_MenuBgStyle () == MENUBG_STYLE_OFF)
 		return true;
 	if (M_Filter_Active() && !M_Filter_Matches(disp_labels[cursor]))
 		return true;
@@ -4850,7 +4911,7 @@ static const char *M_Graphics_Note (int row)
 	}
 	switch (row)
 	{
-	case GFX_MENUTEXTBG:	return "Dark strip behind small menu text";	/* scr_menubg */
+	case GFX_MENUTEXTBG:	return "Row strips; Panel style has its own";	/* scr_menubg */
 	case GFX_CONMAXCOLS:	return "Wrap console text at this width";	/* con_maxcols */
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
@@ -11117,9 +11178,14 @@ void M_Draw (void)
 			 * (no version watermark, full opacity, full screen). */
 			Draw_MenuBackdrop ();
 		}
-		else if (scr_menubgstyle.integer >= 1)
+		else if (M_MenuBgStyle () != MENUBG_STYLE_OFF
+			 && M_MenuBgStyle () != MENUBG_STYLE_PANEL)
 		{
-			/* Demo/game world is behind — dim it with the amber fade.
+			/* Demo/game world is behind — dim it with the amber fade,
+			 * or Ironwail's black one.  The Panel style dims no world:
+			 * its panel goes around the text with the menu (see "Menu
+			 * text backdrop"), live preview or not, since the world
+			 * stays visible around it.
 			 *
 			 * ui_live_preview: the Display submenus skip the fade so
 			 * a setting is judged against a clean game view while it
@@ -11132,12 +11198,19 @@ void M_Draw (void)
 			if (!ui_live_preview.integer
 			    || (m_state != m_display && m_state != m_video
 			        && m_state != m_rendering && m_state != m_graphics))
-				Draw_FadeScreen ();
+			{
+				if (M_MenuBgStyle () == MENUBG_STYLE_DARK)
+					Draw_FillAlpha (0, 0, vid.width, vid.height,
+						0.0f, 0.0f, 0.0f,
+						MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+				else
+					Draw_FadeScreen ();
+			}
 
 			/* Mode 2: also draw a translucent backdrop quad over the
 			 * typical menu-item area (CANVAS_MENU is 320x200 — most
 			 * menus draw items in roughly y=80..168). Ironwail parity. */
-			if (scr_menubgstyle.integer >= 2)
+			if (M_MenuBgStyle () == MENUBG_STYLE_RAVENBOX)
 			{
 				const int bg_x0 = 32, bg_y0 = 80;
 				const int bg_x1 = 288, bg_y1 = 168;

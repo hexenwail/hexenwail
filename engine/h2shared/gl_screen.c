@@ -138,9 +138,16 @@ static	cvar_t	scr_showturtle = {"showturtle", "0", CVAR_NONE};
 static	cvar_t	scr_showpause = {"showpause", "1", CVAR_NONE};
 static	cvar_t	scr_showfps = {"showfps", "0", CVAR_ARCHIVE};
 static	cvar_t	scr_showspeed = {"scr_showspeed", "0", CVAR_ARCHIVE};
-/* scr_menubgstyle: 0 = no dim, 1 = simple dim (Draw_FadeScreen), 2 = dim + translucent menu-area box (Ironwail parity).
- * Default 1 preserves the previous scr_menufade=1 default. */
-cvar_t		scr_menubgstyle = {"scr_menubgstyle", "1", CVAR_ARCHIVE};
+/* scr_menubgstyle, drawn by M_Draw / M_TextBg_Begin (menu.c):
+ *   0 = no backdrop
+ *   1 = Raven's amber wash and specks (Draw_FadeScreen)
+ *   2 = the amber fade plus a translucent box over the menu-item area
+ *   3 = Panel: one black panel at 0.7 * scr_menubgalpha around the menu's
+ *       text, the world left undimmed around it (the default)
+ *   4 = Dark: Ironwail's fade, the whole screen black at 0.7 * scr_menubgalpha
+ * Values outside 0..4 clamp, as Ironwail's do.  The default was 1 until
+ * #769; a config that archived 1 or 2 keeps it. */
+cvar_t		scr_menubgstyle = {"scr_menubgstyle", "3", CVAR_ARCHIVE};
 /* How strongly the engine dims the world behind an overlay, as a multiplier on
  * whatever Draw_FadeScreen and the menu-box quad would otherwise use.  Ironwail
  * spells it the same and defaults it to 0.7; this defaults to 1 so a existing

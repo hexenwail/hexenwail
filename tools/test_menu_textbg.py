@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""The dim backdrop behind the menus' small text (scr_menubg, #769).
+"""The dark backdrop behind the menus' small text (scr_menubg, scr_menubgstyle 3; #769).
 
 The menus' 8x8 text (M_Print, M_PrintWhite, every M_DrawCharacter) used to sit
 straight on the world, hard to read over a bright or busy view.  menu.c now
 records where that text lands during M_Draw's dispatch and, the next frame,
-lays a black panel at 0.5 * scr_menubgalpha under it before the menu draws
-anything.  What can go wrong, and is checked here:
+lays black at 0.7 * scr_menubgalpha under it before the menu draws anything:
+one strip per block of rows (scr_menubg), or, with scr_menubgstyle 3 (Panel,
+the default), one panel bounding all of them instead.  What can go wrong, and
+is checked here:
 
   * double-dark seams: two rectangles overlapping where rows meet.  The rows
     are padded and merged top to bottom into blocks, so no two rectangles a
@@ -16,7 +18,9 @@ anything.  What can go wrong, and is checked here:
   * backdrops where there should be none: text inside an M_DrawTextBox box,
     text printed outside M_Draw (centerprint calls M_Print), a frame whose
     record is for another menu, spaces, scr_menubg 0, scr_menubgalpha 0;
-  * the quit screen's nested M_Draw mixing its record with the outer one's.
+  * the quit screen's nested M_Draw mixing its record with the outer one's;
+  * the Panel style: one rectangle around every block, drawn whatever
+    scr_menubg says, never stacked on strips; out-of-range styles clamp.
 
 Part one compiles the engine's own M_TextBg_* functions, M_DrawCharacter,
 M_Print and M_PrintWhite out of menu.c against recording stubs and drives
@@ -51,6 +55,7 @@ typedef int qboolean;
 #define CVAR_ARCHIVE 1
 typedef struct { const char *name; const char *string; int flags; float value; int integer; } cvar_t;
 static cvar_t scr_menubgalpha = { "scr_menubgalpha", "1", 1, 1.0f, 1 };
+static cvar_t scr_menubgstyle = { "scr_menubgstyle", "1", 1, 1.0f, 1 };
 static qboolean m_canvas_active;
 static int M_CenterOfs (void) { return m_canvas_active ? 0 : 160; }
 
@@ -127,18 +132,18 @@ static void test_options (void)
     /* First frame of a menu: nothing recorded for it yet, nothing drawn. */
     begin (m_options); options_menu (); end ();
     assert (nfills == 0);
-    /* From then on: one panel for the three rows, 8 wide either side of the
-     * text and 4 above and below, at half alpha. */
+    /* From then on: one block for the three rows, 8 wide either side of the
+     * text and 4 above and below, at 0.7. */
     begin (m_options); options_menu (); end ();
     assert (nfills == 1);
     assert (fills[0].x == 64 - 8 && fills[0].y == 92 - 4);
     assert (fills[0].x + fills[0].w == 220 + 16 + 8);
     assert (fills[0].y + fills[0].h == 108 + 8 + 4);
-    assert (fills[0].a == 0.5f);
+    assert (fills[0].a > 0.6999f && fills[0].a < 0.7001f);
     /* scr_menubgalpha scales it, as it scales the fade behind the menu. */
     scr_menubgalpha.value = 0.4f;
     begin (m_options); options_menu (); end ();
-    assert (nfills == 1 && fills[0].a > 0.199f && fills[0].a < 0.201f);
+    assert (nfills == 1 && fills[0].a > 0.2799f && fills[0].a < 0.2801f);
     scr_menubgalpha.value = 0.0f;
     begin (m_options); options_menu (); end ();
     assert (nfills == 0);
@@ -251,6 +256,61 @@ static void test_nested (void)
     assert (nfills == 1);
 }
 
+static void graphics_menu (void)
+{
+    M_PrintWhite (96, 72, "Misc / HUD");
+    M_Print (76, 92, "Message Backdrop:");
+    M_PrintWhite (220, 92, "Menu Box");
+    M_Print (76, 100, "A");
+    M_Print (40, 140, "a centred row note");
+}
+
+static void test_panel (void)
+{
+    int i;
+    /* Strips first: the header, the list and the note are three blocks. */
+    begin (m_graphics); graphics_menu (); end ();
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 3);
+    /* Panel: one rectangle bounding all three, never stacked on strips. */
+    scr_menubgstyle.integer = 3;
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 1);
+    assert (fills[0].x == 40 - 8 && fills[0].y == 72 - 4);
+    assert (fills[0].x + fills[0].w == 220 + 64 + 8 && fills[0].y + fills[0].h == 140 + 8 + 4);
+    assert (fills[0].a > 0.6999f && fills[0].a < 0.7001f);
+    for (i = 0; i < nglyphs; i++)
+        assert (covered (glyphs[i].x, glyphs[i].y) == 1);
+    /* The panel is the style's, not scr_menubg's. */
+    scr_menubg.integer = 0;
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 1);
+    /* ...but scr_menubgalpha 0 turns it off like every other backdrop. */
+    scr_menubgalpha.value = 0.0f;
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 0);
+    scr_menubgalpha.value = 1.0f;
+    /* Other styles: strips, and only with scr_menubg on. */
+    for (i = -2; i < 9; i++)
+    {
+        int want_panel = (i == 3);
+        scr_menubgstyle.integer = i;
+        scr_menubg.integer = 0;
+        begin (m_graphics); graphics_menu (); end ();
+        assert (nfills == want_panel);
+        scr_menubg.integer = 1;
+        begin (m_graphics); graphics_menu (); end ();
+        assert (nfills == (want_panel ? 1 : 3));
+    }
+    /* Out-of-range styles clamp to the ends, as Ironwail's do. */
+    scr_menubgstyle.integer = -5; assert (M_MenuBgStyle () == MENUBG_STYLE_OFF);
+    scr_menubgstyle.integer = 99; assert (M_MenuBgStyle () == MENUBG_STYLE_DARK);
+    scr_menubgstyle.integer = 3; assert (M_MenuBgStyle () == MENUBG_STYLE_PANEL);
+    assert (MENUBG_STYLE_OFF == 0 && MENUBG_STYLE_RAVEN == 1 && MENUBG_STYLE_RAVENBOX == 2 &&
+            MENUBG_STYLE_PANEL == 3 && MENUBG_STYLE_DARK == 4 && MENUBG_STYLE_COUNT == 5);
+    scr_menubgstyle.integer = 1;
+}
+
 static void test_fuzz (void)
 {
     /* Random layouts on random rows: every glyph covered exactly once, and no
@@ -285,6 +345,14 @@ static void test_fuzz (void)
         for (i = 0; i < nglyphs; i++)
             assert (covered (glyphs[i].x, glyphs[i].y) == 1);
         assert (nfills >= 1);
+        /* The same layout as a panel: one rectangle covering every glyph. */
+        scr_menubgstyle.integer = 3;
+        begin (m_options); end ();
+        assert (nfills == 1);
+        for (i = 0; i < nglyphs; i++)
+            assert (covered (glyphs[i].x, glyphs[i].y) == 1);
+        scr_menubgstyle.integer = 1;
+        begin (m_options); end ();	/* that frame recorded nothing: re-prime */
     }
 }
 
@@ -297,6 +365,7 @@ int main (void)
     test_outside_m_draw ();
     test_text_box ();
     test_nested ();
+    test_panel ();
     test_fuzz ();
     puts ("ok");
     return 0;
@@ -321,6 +390,20 @@ MUTANTS = [
      "&& last->state == state)", ")"),
     ("scr_menubgalpha ignored",
      "MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f)", "MENUBG_ALPHA"),
+    ("strips at the old 0.5",
+     "#define\tMENUBG_ALPHA\t0.70f", "#define\tMENUBG_ALPHA\t0.50f"),
+    ("panel draws the blocks instead of their bounding box",
+     "if (panel && n > 1)", "if (0)"),
+    ("panel bound misses a side",
+     "if (blocks[i].y1 > blocks[0].y1) blocks[0].y1 = blocks[i].y1;", ";"),
+    ("panel gated by scr_menubg",
+     "if ((panel || scr_menubg.integer) &&", "if (scr_menubg.integer &&"),
+    ("panel stacked on the strips",
+     "\t\t\tn = 1;\n", "\t\t\tn = n;\n"),
+    ("styles above the last do not clamp",
+     "return MENUBG_STYLE_COUNT - 1;", "return style;"),
+    ("negative styles do not clamp",
+     "return MENUBG_STYLE_OFF;", "return style;"),
     ("nested level records into the outer one",
      "return &menubg_cur[menubg_level];", "return &menubg_cur[0];"),
     ("recorded outside the menu canvas",
@@ -381,6 +464,30 @@ def check_wiring():
     assert "Cvar_RegisterVariable (&scr_menubg);" in menu
     assert re.search(r'case GFX_MENUTEXTBG:\s*Cvar_SetValue \("scr_menubg", !scr_menubg\.integer\);', menu), \
         "the Graphics row toggles scr_menubg"
+    # The style switch in M_Draw: no world dim for Off and Panel, Ironwail's
+    # black fade for Dark, the box for Raven + Box only.
+    assert ("else if (M_MenuBgStyle () != MENUBG_STYLE_OFF\n\t\t\t && M_MenuBgStyle () != MENUBG_STYLE_PANEL)"
+            in draw), "M_Draw dims the world for every style but Off and Panel"
+    dark = draw.index("if (M_MenuBgStyle () == MENUBG_STYLE_DARK)")
+    assert re.match(r"if \(M_MenuBgStyle \(\) == MENUBG_STYLE_DARK\)\s*Draw_FillAlpha \(0, 0, vid\.width, vid\.height,"
+                    r"\s*0\.0f, 0\.0f, 0\.0f,\s*MENUBG_ALPHA \* CLAMP\(0\.0f, scr_menubgalpha\.value, 1\.0f\)\);"
+                    r"\s*else\s*Draw_FadeScreen \(\);", draw[dark:]), \
+        "Dark is a full-screen black fill at 0.7 * scr_menubgalpha; Raven keeps Draw_FadeScreen"
+    assert "if (M_MenuBgStyle () == MENUBG_STYLE_RAVENBOX)" in draw, "only Raven + Box draws the box"
+    assert draw.index("ui_live_preview.integer") < dark, "the live-preview skip still guards both fades"
+    assert "scr_menubgstyle.integer" not in draw, "M_Draw reads the style through the clamp"
+    adjust = function(MENU, "static void M_Display_AdjustSliders (int dir)")
+    assert ("int val = M_MenuBgStyle () + dir;\n\t\tif (val >= MENUBG_STYLE_COUNT) val = 0;\n"
+            "\t\tif (val < 0) val = MENUBG_STYLE_COUNT - 1;") in adjust, "the row cycles through every style"
+    names = function(MENU, "static const char *M_MenuBgStyleName (int style)")
+    for style, name in (("RAVEN", "Raven"), ("RAVENBOX", "Raven + Box"), ("PANEL", "Panel"), ("DARK", "Dark")):
+        assert re.search(r'case MENUBG_STYLE_%s:\s*return "%s";' % (style, re.escape(name)), names), \
+            f"the row names style {style}"
+    # A fresh install gets the Panel; both renderers agree.  An archived value
+    # is not touched by anything here: the default string is the only change.
+    for path in ("engine/h2shared/screen.c", "engine/h2shared/gl_screen.c"):
+        assert 'cvar_t\t\tscr_menubgstyle = {"scr_menubgstyle", "3", CVAR_ARCHIVE};' in (ROOT / path).read_text(), \
+            f"{path}: scr_menubgstyle must default to 3 (Panel)"
     for path in ("engine/h2shared/screen.c", "engine/h2shared/gl_screen.c",
                  "engine/h2shared/gl_draw.c", "engine/h2shared/draw_soft_web.c"):
         assert '"scr_menubg"' not in (ROOT / path).read_text(), f"{path} defines scr_menubg twice"
