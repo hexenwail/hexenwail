@@ -20,7 +20,13 @@ is checked here:
     record is for another menu, spaces, scr_menubg 0, scr_menubgalpha 0;
   * the quit screen's nested M_Draw mixing its record with the outer one's;
   * the Panel style: one rectangle around every block, drawn whatever
-    scr_menubg says, never stacked on strips; out-of-range styles clamp.
+    scr_menubg says, never stacked on strips; out-of-range styles clamp;
+  * strips on top of what M_Draw's background already dimmed (Dark's whole
+    screen, Raven + Box's box): they are cut out of that area, so no text
+    sits on a double-dark block;
+  * Display presets switching the backdrop off (they used to write
+    scr_menubgstyle 0), the Backdrop Dim slider hidden while strips still
+    use it, and the backdrop rows hidden on the software renderer.
 
 Part one compiles the engine's own M_TextBg_* functions, M_DrawCharacter,
 M_Print and M_PrintWhite out of menu.c against recording stubs and drives
@@ -52,6 +58,8 @@ typedef int qboolean;
 #define true 1
 #define false 0
 #define CLAMP(lo, v, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
+#define q_min(a, b) (((a) < (b)) ? (a) : (b))
+#define q_max(a, b) (((a) > (b)) ? (a) : (b))
 #define CVAR_ARCHIVE 1
 typedef struct { const char *name; const char *string; int flags; float value; int integer; } cvar_t;
 static cvar_t scr_menubgalpha = { "scr_menubgalpha", "1", 1, 1.0f, 1 };
@@ -311,6 +319,55 @@ static void test_panel (void)
     scr_menubgstyle.integer = 1;
 }
 
+/* Is pixel (x, y) under exactly one backdrop: one fill, or the dimmed area? */
+static int px_cover (int x, int y, int dx0, int dy0, int dx1, int dy1, int dimmed)
+{
+    int i, n = 0;
+    for (i = 0; i < nfills; i++)
+        if (x >= fills[i].x && x < fills[i].x + fills[i].w && y >= fills[i].y && y < fills[i].y + fills[i].h)
+            n++;
+    if (dimmed && x >= dx0 && x < dx1 && y >= dy0 && y < dy1)
+        n++;
+    return n;
+}
+
+static void test_dimmed (void)
+{
+    int i;
+    /* Raven + Box: the 0.5 box over 32..288 x 80..168 was drawn this frame.
+     * A block straddling it is cut into pieces around it. */
+    begin (m_graphics); graphics_menu (); end ();
+    M_TextBg_Dimmed (32, 80, 288, 168);
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills > 0);
+    no_overlap ();
+    for (i = 0; i < nfills; i++)
+    {
+        fill_t box = { 32, 80, 256, 88, 0 };
+        assert (!overlaps (&fills[i], &box));
+    }
+    for (i = 0; i < nglyphs; i++)
+    {
+        int x = glyphs[i].x, y = glyphs[i].y, u, v;
+        for (v = 0; v < 8; v++)
+            for (u = 0; u < 8; u++)
+                assert (px_cover (x + u, y + v, 32, 80, 288, 168, 1) == 1);
+    }
+    /* Dark: everything dimmed, no strips at all. */
+    M_TextBg_Dimmed (-0x7fff, -0x7fff, 0x7fff, 0x7fff);
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 0);
+    /* Live preview skips the fade: nothing dimmed, the strips come back. */
+    M_TextBg_ClearDimmed ();
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 3);
+    /* A dimmed area clear of the text changes nothing. */
+    M_TextBg_Dimmed (0, 190, 320, 200);
+    begin (m_graphics); graphics_menu (); end ();
+    assert (nfills == 3);
+    M_TextBg_ClearDimmed ();
+}
+
 static void test_fuzz (void)
 {
     /* Random layouts on random rows: every glyph covered exactly once, and no
@@ -345,6 +402,31 @@ static void test_fuzz (void)
         for (i = 0; i < nglyphs; i++)
             assert (covered (glyphs[i].x, glyphs[i].y) == 1);
         assert (nfills >= 1);
+        /* The same layout over a random dimmed area: strips and that area
+         * together cover each glyph pixel exactly once. */
+        {
+            int dx0, dy0, dx1, dy1, k;
+            seed = seed * 1103515245u + 12345u; dx0 = (int)((seed >> 8) % 300) - 10;
+            seed = seed * 1103515245u + 12345u; dy0 = (int)((seed >> 8) % 210) - 10;
+            seed = seed * 1103515245u + 12345u; dx1 = dx0 + 1 + (int)((seed >> 8) % 200);
+            seed = seed * 1103515245u + 12345u; dy1 = dy0 + 1 + (int)((seed >> 8) % 120);
+            M_TextBg_Dimmed (dx0, dy0, dx1, dy1);
+            begin (m_options);
+            for (k = 0; k < n; k++)
+            {
+                memset (buf, 'x', ls[k]); buf[ls[k]] = 0;
+                M_Print (xs[k], ys[k], buf);
+            }
+            end ();
+            M_TextBg_ClearDimmed ();
+            no_overlap ();
+            for (i = 0; i < nglyphs; i++)
+            {
+                int cx[5] = { 0, 7, 0, 7, 3 }, cy[5] = { 0, 0, 7, 7, 4 };
+                for (k = 0; k < 5; k++)
+                    assert (px_cover (glyphs[i].x + cx[k], glyphs[i].y + cy[k], dx0, dy0, dx1, dy1, 1) == 1);
+            }
+        }
         /* The same layout as a panel: one rectangle covering every glyph. */
         scr_menubgstyle.integer = 3;
         begin (m_options); end ();
@@ -366,6 +448,7 @@ int main (void)
     test_text_box ();
     test_nested ();
     test_panel ();
+    test_dimmed ();
     test_fuzz ();
     puts ("ok");
     return 0;
@@ -404,6 +487,17 @@ MUTANTS = [
      "return MENUBG_STYLE_COUNT - 1;", "return style;"),
     ("negative styles do not clamp",
      "return MENUBG_STYLE_OFF;", "return style;"),
+    ("strips drawn over the dimmed area",
+     "if (!menubg_dimmed || d->x0", "if (1 || d->x0"),
+    ("band below the dimmed area dropped",
+     "M_TextBg_FillRect (b->x0, y1, b->x1, b->y1);", ";"),
+    ("piece right of the dimmed area dropped",
+     "M_TextBg_FillRect (q_max (b->x0, d->x1), y0, b->x1, y1);", ";"),
+    ("side pieces span the whole block height",
+     "M_TextBg_FillRect (b->x0, y0, q_min (b->x1, d->x0), y1);",
+     "M_TextBg_FillRect (b->x0, b->y0, q_min (b->x1, d->x0), b->y1);"),
+    ("dimmed area never cleared",
+     "\tmenubg_dimmed = false;", "\t;"),
     ("nested level records into the outer one",
      "return &menubg_cur[menubg_level];", "return &menubg_cur[0];"),
     ("recorded outside the menu canvas",
@@ -469,14 +563,42 @@ def check_wiring():
     assert ("else if (M_MenuBgStyle () != MENUBG_STYLE_OFF\n\t\t\t && M_MenuBgStyle () != MENUBG_STYLE_PANEL)"
             in draw), "M_Draw dims the world for every style but Off and Panel"
     dark = draw.index("if (M_MenuBgStyle () == MENUBG_STYLE_DARK)")
-    assert re.match(r"if \(M_MenuBgStyle \(\) == MENUBG_STYLE_DARK\)\s*Draw_FillAlpha \(0, 0, vid\.width, vid\.height,"
+    assert re.match(r"if \(M_MenuBgStyle \(\) == MENUBG_STYLE_DARK\)\s*\{\s*Draw_FillAlpha \(0, 0, vid\.width, vid\.height,"
                     r"\s*0\.0f, 0\.0f, 0\.0f,\s*MENUBG_ALPHA \* CLAMP\(0\.0f, scr_menubgalpha\.value, 1\.0f\)\);"
+                    r"\s*M_TextBg_Dimmed \(-0x7fff, -0x7fff, 0x7fff, 0x7fff\);\s*\}"
                     r"\s*else\s*Draw_FadeScreen \(\);", draw[dark:]), \
-        "Dark is a full-screen black fill at 0.7 * scr_menubgalpha; Raven keeps Draw_FadeScreen"
+        "Dark is a full-screen black fill at 0.7 * scr_menubgalpha that marks everything dimmed; Raven keeps Draw_FadeScreen"
+    assert re.search(r"Draw_FillAlpha \(bg_x0, bg_y0,[^;]*;\s*M_TextBg_Dimmed \(bg_x0, bg_y0, bg_x1, bg_y1\);", draw), \
+        "Raven + Box marks its box dimmed right after drawing it"
+    assert re.search(r"if \(!m_recursiveDraw\)\s*\{\s*scr_copyeverything = 1;\s*M_TextBg_ClearDimmed \(\);", draw), \
+        "each frame's background starts with nothing dimmed (not the nested quit-screen draw)"
+    assert draw.count("M_TextBg_Dimmed") == 2 and draw.count("M_TextBg_ClearDimmed") == 1
+    # Display presets leave the backdrop alone: the Panel default must not be
+    # switched off by picking one (it used to, through PRESET_COMMON).
+    adjust_d = function(MENU, "static void M_Display_AdjustSliders (int dir)\n{")
+    preset = adjust_d[adjust_d.index("case DISP_PRESET:"):adjust_d.index("#undef PRESET_COMMON")]
+    assert "scr_menubgstyle" not in preset and "scr_menubg\"" not in preset, \
+        "a Display preset writes the menu backdrop"
+    # The Backdrop Dim slider hides only when nothing it scales is drawn.
+    skip = function(MENU, "static qboolean M_Display_IsSkip (int cursor)\n{")
+    assert ("if (cursor == DISP_MENUFADEALPHA && M_MenuBgStyle () == MENUBG_STYLE_OFF\n"
+            "\t    && !scr_menubg.integer)\n\t\treturn true;") in skip, \
+        "Backdrop Dim hides only with style Off and scr_menubg 0"
+    # Both backdrop rows exist on the software renderer.
+    soft = skip[skip.index("#if defined(WEBSOFT)"):skip.index("#endif")]
+    hidden = soft[:soft.index("return true;")]
+    assert "DISP_MENUFADE" not in hidden, "the backdrop rows are hidden on WEBSOFT"
+    disp = function(MENU, "static void M_Display_Draw (void)\n{")
+    tail = disp[disp.rindex("#endif"):]
+    assert "M_MenuBgStyleName (M_MenuBgStyle ())" in tail and "DISP_MENUFADEALPHA" in tail, \
+        "the backdrop rows are drawn outside the GL-only video block"
+    adj_tail = adjust_d[adjust_d.rindex("#endif"):]
+    assert "case DISP_MENUFADE:" in adj_tail and "case DISP_MENUFADEALPHA:" in adj_tail, \
+        "the backdrop rows adjust outside the GL-only video block"
     assert "if (M_MenuBgStyle () == MENUBG_STYLE_RAVENBOX)" in draw, "only Raven + Box draws the box"
     assert draw.index("ui_live_preview.integer") < dark, "the live-preview skip still guards both fades"
     assert "scr_menubgstyle.integer" not in draw, "M_Draw reads the style through the clamp"
-    adjust = function(MENU, "static void M_Display_AdjustSliders (int dir)")
+    adjust = function(MENU, "static void M_Display_AdjustSliders (int dir)\n{")
     assert ("int val = M_MenuBgStyle () + dir;\n\t\tif (val >= MENUBG_STYLE_COUNT) val = 0;\n"
             "\t\tif (val < 0) val = MENUBG_STYLE_COUNT - 1;") in adjust, "the row cycles through every style"
     names = function(MENU, "static const char *M_MenuBgStyleName (int style)")

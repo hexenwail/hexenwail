@@ -57,8 +57,10 @@ NOT_A_READER = {os.path.join(REPO, 'engine', 'hexen2', 'menu.c')}
 # read it -- not the row's draw or AdjustSliders code, which would make the
 # exception trivially true.  scr_menubg: the dim panel behind menu text,
 # drawn by M_TextBg_Begin through Draw_FillAlpha, which the software build
-# has (draw_soft_web.c).
-MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin'}
+# has (draw_soft_web.c).  scr_menubgstyle: which backdrop M_Draw draws, read
+# through M_MenuBgStyle; Raven's styles go through draw.c's Draw_FadeScreen,
+# the rest through that same Draw_FillAlpha.
+MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle'}
 
 errors = []
 
@@ -291,7 +293,7 @@ def menu_draws(cvar, text):
     fn = MENU_DRAWN.get(cvar)
     if not fn:
         return False
-    body, _ = find_function(text, r'static\s+void\s+%s\s*\([^)]*\)' % fn)
+    body, _ = find_function(text, r'static\s+\w+\s+%s\s*\([^)]*\)' % fn)
     if body is None:
         fail('menu.c: MENU_DRAWN names %s for %s, but no such function is '
              'defined' % (fn, cvar))

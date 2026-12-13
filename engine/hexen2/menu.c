@@ -477,7 +477,6 @@ enum
 	MENUBG_STYLE_COUNT
 };
 
-#ifdef GLQUAKE	/* the Menu Backdrop row is in Display's GL-only video block */
 static const char *M_MenuBgStyleName (int style)
 {
 	switch (style)
@@ -489,7 +488,6 @@ static const char *M_MenuBgStyleName (int style)
 	default:			return "Off";
 	}
 }
-#endif
 
 static int M_MenuBgStyle (void)
 {
@@ -526,6 +524,12 @@ typedef struct
 	int		nboxes;
 	menubg_rect_t	boxes[MENUBG_MAXBOXES];
 } menubg_frame_t;
+
+/* What M_Draw's background already dimmed this frame, in CANVAS_MENU units:
+ * the Raven + Box box, or everything under Dark.  Strips are cut out of it,
+ * not drawn on top of it, so no text sits on a double-dark block. */
+static qboolean		menubg_dimmed;
+static menubg_rect_t	menubg_dimmed_rect;
 
 static menubg_frame_t	menubg_last[MENUBG_LEVELS] = { { -1 }, { -1 } };
 static menubg_frame_t	menubg_cur[MENUBG_LEVELS];
@@ -623,6 +627,48 @@ static int M_TextBg_Blocks (const menubg_rect_t *in, int n, menubg_rect_t *out, 
 	return nout;
 }
 
+static void M_TextBg_ClearDimmed (void)
+{
+	menubg_dimmed = false;
+}
+
+static void M_TextBg_Dimmed (int x0, int y0, int x1, int y1)
+{
+	menubg_dimmed = true;
+	menubg_dimmed_rect.x0 = x0;
+	menubg_dimmed_rect.y0 = y0;
+	menubg_dimmed_rect.x1 = x1;
+	menubg_dimmed_rect.y1 = y1;
+}
+
+static void M_TextBg_FillRect (int x0, int y0, int x1, int y1)
+{
+	if (x1 > x0 && y1 > y0)
+		Draw_FillAlpha (x0, y0, x1 - x0, y1 - y0, 0.0f, 0.0f, 0.0f,
+				MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+}
+
+/* b minus the dimmed area: up to four pieces that do not overlap each other
+ * or it -- the full-width bands above and below, then left and right of it
+ * between them. */
+static void M_TextBg_Fill (const menubg_rect_t *b)
+{
+	const menubg_rect_t	*d = &menubg_dimmed_rect;
+	int			y0, y1;
+
+	if (!menubg_dimmed || d->x0 >= b->x1 || d->x1 <= b->x0 || d->y0 >= b->y1 || d->y1 <= b->y0)
+	{
+		M_TextBg_FillRect (b->x0, b->y0, b->x1, b->y1);
+		return;
+	}
+	y0 = q_max (b->y0, d->y0);
+	y1 = q_min (b->y1, d->y1);
+	M_TextBg_FillRect (b->x0, b->y0, b->x1, y0);
+	M_TextBg_FillRect (b->x0, y1, b->x1, b->y1);
+	M_TextBg_FillRect (b->x0, y0, q_min (b->x1, d->x0), y1);
+	M_TextBg_FillRect (q_max (b->x0, d->x1), y0, b->x1, y1);
+}
+
 /* Start of one dispatch level of M_Draw, in CANVAS_MENU: lay down the
  * panels this level recorded last frame, if it was drawing the same menu,
  * and start recording this frame's. */
@@ -654,10 +700,7 @@ static void M_TextBg_Begin (int state)
 			n = 1;
 		}
 		for (i = 0; i < n; i++)
-			Draw_FillAlpha (blocks[i].x0, blocks[i].y0,
-					blocks[i].x1 - blocks[i].x0, blocks[i].y1 - blocks[i].y0,
-					0.0f, 0.0f, 0.0f,
-					MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+			M_TextBg_Fill (&blocks[i]);
 	}
 	menubg_cur[menubg_level].state = state;
 	menubg_cur[menubg_level].nrects = 0;
@@ -3290,8 +3333,7 @@ static void M_Display_AdjustSliders (int dir)
 #define PRESET_COMMON \
 	Cvar_SetValue ("gl_flashblend", 0); \
 	Cvar_SetValue ("r_dynamic", 1); \
-	Cvar_SetValue ("gl_torch_dlight", 1); \
-	Cvar_SetValue ("scr_menubgstyle", 0);
+	Cvar_SetValue ("gl_torch_dlight", 1);
 
 		if (preset == 1)	/* Crunchy — 25% scale, maximum lo-fi */
 		{
@@ -3523,6 +3565,9 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_SHOWFPS:
 		Cvar_Set ("showfps", Cvar_VariableValue("showfps") ? "0" : "1");
 		break;
+#endif
+	/* Every style draws on the software renderer too: Raven's fade is
+	 * draw.c's palette translation, the rest Draw_FillAlpha's stipple. */
 	case DISP_MENUFADE:
 	{
 		int val = M_MenuBgStyle () + dir;
@@ -3539,7 +3584,6 @@ static void M_Display_AdjustSliders (int dir)
 		Cvar_SetValue ("scr_menubgalpha", val);
 		break;
 	}
-#endif
 	}
 }
 
@@ -3551,8 +3595,8 @@ static const char *M_Display_Note (int row)
 	{
 #ifdef GLQUAKE
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
-	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
 #endif
+	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
 	default:		return NULL;
 	}
 }
@@ -3704,23 +3748,24 @@ static void M_Display_Draw (void)
 			M_DrawCheckbox (220, 92 + 8*DISP_SHOWFPS, (int)Cvar_VariableValue("showfps"));
 		}
 
-		if (!M_Display_IsSkip(DISP_MENUFADE))
-		{
-			M_Print (76, 92 + 8*DISP_MENUFADE, disp_labels[DISP_MENUFADE]);
-			M_PrintWhite (220, 92 + 8*DISP_MENUFADE,
-				M_MenuBgStyleName (M_MenuBgStyle ()));
-		}
-		if (!M_Display_IsSkip(DISP_MENUFADEALPHA))
-		{
-			M_Print (76, 92 + 8*DISP_MENUFADEALPHA, disp_labels[DISP_MENUFADEALPHA]);
-			M_DrawSliderValue (220, 92 + 8*DISP_MENUFADEALPHA,
-				scr_menubgalpha.value, "%.1f", scr_menubgalpha.value);
-		}
-
 		if (!M_Display_IsSkip(DISP_APPLY) && VID_MenuNeedApply ())
 			M_Print (76, 92 + 8*DISP_APPLY, disp_labels[DISP_APPLY]);
 	}
 #endif
+
+	/* Out of the GL-only video block: every style draws in software too. */
+	if (!M_Display_IsSkip(DISP_MENUFADE))
+	{
+		M_Print (76, 92 + 8*DISP_MENUFADE, disp_labels[DISP_MENUFADE]);
+		M_PrintWhite (220, 92 + 8*DISP_MENUFADE,
+			M_MenuBgStyleName (M_MenuBgStyle ()));
+	}
+	if (!M_Display_IsSkip(DISP_MENUFADEALPHA))
+	{
+		M_Print (76, 92 + 8*DISP_MENUFADEALPHA, disp_labels[DISP_MENUFADEALPHA]);
+		M_DrawSliderValue (220, 92 + 8*DISP_MENUFADEALPHA,
+			scr_menubgalpha.value, "%.1f", scr_menubgalpha.value);
+	}
 
 	/* Mouse hover */
 	{
@@ -3757,8 +3802,6 @@ static qboolean M_Display_IsSkip (int cursor)
 	case DISP_VSYNC:
 	case DISP_MAXFPS:
 	case DISP_SHOWFPS:
-	case DISP_MENUFADE:
-	case DISP_MENUFADEALPHA:
 	case DISP_APPLY:
 		return true;
 	default:
@@ -3767,7 +3810,12 @@ static qboolean M_Display_IsSkip (int cursor)
 	/* What stays, checked by tools/menu_soft_parity.py against the cvars
 	 * each row writes and the sources CMake compiles into the build.
 	 *
-	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE */
+	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_MENUFADE,
+	 *          DISP_MENUFADEALPHA
+	 *
+	 * DISP_MENUFADE, DISP_MENUFADEALPHA: menu.c draws every backdrop style
+	 * itself, Raven's through draw.c's Draw_FadeScreen and the rest through
+	 * draw_soft_web.c's stippled Draw_FillAlpha. */
 	/* Separators and submenu links: no cvar to check.
 	 *
 	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP, DISP_SEP2 */
@@ -3776,9 +3824,11 @@ static qboolean M_Display_IsSkip (int cursor)
 	if (cursor == DISP_APPLY && !VID_MenuNeedApply ())
 		return true;
 #endif
-	/* Nothing to dim when the backdrop is off, and a slider that visibly
-	 * does nothing is worse than an absent one. */
-	if (cursor == DISP_MENUFADEALPHA && M_MenuBgStyle () == MENUBG_STYLE_OFF)
+	/* Nothing to dim when there is no backdrop at all -- style Off and no
+	 * text strips (scr_menubg) either; the strips are scaled by it too.  A
+	 * slider that visibly does nothing is worse than an absent one. */
+	if (cursor == DISP_MENUFADEALPHA && M_MenuBgStyle () == MENUBG_STYLE_OFF
+	    && !scr_menubg.integer)
 		return true;
 	if (M_Filter_Active() && !M_Filter_Matches(disp_labels[cursor]))
 		return true;
@@ -4911,7 +4961,7 @@ static const char *M_Graphics_Note (int row)
 	}
 	switch (row)
 	{
-	case GFX_MENUTEXTBG:	return "Row strips; Panel style has its own";	/* scr_menubg */
+	case GFX_MENUTEXTBG:	return "Row strips; the Panel style ignores it";	/* scr_menubg */
 	case GFX_CONMAXCOLS:	return "Wrap console text at this width";	/* con_maxcols */
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
@@ -11170,6 +11220,7 @@ void M_Draw (void)
 	if (!m_recursiveDraw)
 	{
 		scr_copyeverything = 1;
+		M_TextBg_ClearDimmed ();
 
 		if (!cl.worldmodel || cls.signon != SIGNONS)
 		{
@@ -11200,9 +11251,12 @@ void M_Draw (void)
 			        && m_state != m_rendering && m_state != m_graphics))
 			{
 				if (M_MenuBgStyle () == MENUBG_STYLE_DARK)
+				{
 					Draw_FillAlpha (0, 0, vid.width, vid.height,
 						0.0f, 0.0f, 0.0f,
 						MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+					M_TextBg_Dimmed (-0x7fff, -0x7fff, 0x7fff, 0x7fff);
+				}
 				else
 					Draw_FadeScreen ();
 			}
@@ -11222,6 +11276,7 @@ void M_Draw (void)
 					bg_x1 - bg_x0, bg_y1 - bg_y0,
 					0.0f, 0.0f, 0.0f,
 					0.5f * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+				M_TextBg_Dimmed (bg_x0, bg_y0, bg_x1, bg_y1);
 			}
 		}
 		if (scr_viewsize.integer < 110)
