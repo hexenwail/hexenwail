@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/siege/medusa.hc,v 1.1 2005-01-26 17:26:11 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 Q:\art\models\monsters\medusa\medusa.hc

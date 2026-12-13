@@ -1,3 +1,6 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/siege/items.hc,v 1.2 2007-02-07 17:01:18 sezero Exp $
+ */
 void() W_SetCurrentAmmo;
 void() W_SetCurrentWeapon;
 void() ring_touch;
@@ -5,6 +8,7 @@ void()puzzle_touch;
 void (entity spawnSpot, float persists) spawnNewDmToken;
 /* ALL LIGHTS SHOULD BE 0 1 0 IN COLOR ALL OTHER ITEMS SHOULD
 BE .8 .3 .4 IN COLOR */
+
 
 
 void() SUB_regen =
@@ -64,7 +68,8 @@ void ItemHitFloorWait ()
 		self.nextthink=-1;
 		return;
 	}
-	thinktime self : 0.05;
+	else
+		thinktime self : 0.05;
 }
 
 float getBackpackSize(entity item)
@@ -406,14 +411,17 @@ void weapon_touch (void)
 		return;
 	}
 
+
 	if (deathmatch == 2 || coop)
 	{
 		if(other.items&self.items)
 			return;
-		leave = 1;
+		else
+			leave = 1;
 	}
 	else
 		leave = 0;
+
 
 	new = self.items;
 	// Give player weapon and mana
@@ -2499,11 +2507,7 @@ void DropBackpack(void)
 		}
 		else
 		{
-			dprint("Bad backpack! From entity: ");
-			dprint(old_self.classname);
-			dprint(" at ");
-			dprint(vtos(old_self.origin));
-			dprint("\n");
+			dprint("Bad backpack!");
 			remove(item);
 			self = old_self;
 			return;

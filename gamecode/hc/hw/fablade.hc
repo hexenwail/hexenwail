@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/fablade.hc,v 1.2 2007-02-07 16:57:53 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 Q:\art\models\monsters\Fangel\wingblad\FAblade.hc

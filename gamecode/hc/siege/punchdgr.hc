@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/siege/punchdgr.hc,v 1.2 2007-02-07 17:01:22 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 Q:\art\models\weapons\pnchdagr\final\punchdgr.hc

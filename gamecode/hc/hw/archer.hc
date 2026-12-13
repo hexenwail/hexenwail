@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/archer.hc,v 1.2 2007-02-07 16:57:48 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 Q:\art\models\monsters\archerK\final\archer.hc
@@ -369,7 +373,7 @@ void archerdrawdone () [-- $tranA7..$tranA1]
   -----------------------------------------*/
 void archermissile () [++ $fire1..$fire4]
 {
-float chance,ok,tspeed;	// enemy_range is the global every monster sets
+float enemy_range,chance,ok,tspeed;
 vector spot1, spot2;
 
 	self.attack_state = AS_MISSILE;

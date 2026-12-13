@@ -1,4 +1,11 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/artifact.hc,v 1.2 2007-02-07 16:57:49 sezero Exp $
+ */
+
+
+
+
+/*
  * artifact_touch() -- Called when an artifact is being touched.
  *                     Awards players random amounts of whatever they represent.
  */
@@ -14,61 +21,66 @@ float getInventoryCount(entity who, float itemType)
 	{
 		return who.cnt_torch;
 	}
-	if(itemType == STR_HEALTHBOOST)
+	else if(itemType == STR_HEALTHBOOST)
 	{
 		return who.cnt_h_boost;
 	}
-	if(itemType == STR_SUPERHEALTHBOOST) // 5 limit
+	else if(itemType == STR_SUPERHEALTHBOOST) // 5 limit
 	{
 		return who.cnt_sh_boost;
 	}
-	if(itemType == STR_MANABOOST)
+	else if(itemType == STR_MANABOOST)
 	{
 		return who.cnt_mana_boost;
 	}
-	if(itemType == STR_TELEPORT)
+	else if(itemType == STR_TELEPORT)
 	{
 		return who.cnt_teleport;
 	}
-	if(itemType == STR_TOME)
+	else if(itemType == STR_TOME)
 	{
 		if(tomeMode == 2)//how many tomes do i really have? um er...none?
+		{
 			return 0;
-		return who.cnt_tome;
+		}
+		else
+		{
+			return who.cnt_tome;
+		}
 	}
-	if(itemType == STR_SUMMON)
+	else if(itemType == STR_SUMMON)
 	{
 		return who.cnt_summon;
 	}
-	if(itemType == STR_INVISIBILITY)
+	else if(itemType == STR_INVISIBILITY)
 	{
 		return who.cnt_invisibility;
 	}
-	if(itemType == STR_GLYPH)
+	else if(itemType == STR_GLYPH)
 	{
 		return who.cnt_glyph;
 	}
-	if(itemType == STR_RINGFLIGHT)
+	else if(itemType == STR_RINGFLIGHT)
 	{
 		return who.cnt_flight;
 	}
-	if(itemType == STR_HASTE)
+	else if(itemType == STR_HASTE)
 	{
 		return who.cnt_haste;
 	}
-	if(itemType == STR_BLAST)
+	else if(itemType == STR_BLAST)
 	{
 		return who.cnt_blast;
 	}
-	if(itemType == STR_POLYMORPH)
+	else if(itemType == STR_POLYMORPH)
 	{
 		return who.cnt_polymorph;
 	}
-	if(itemType == STR_CUBEOFFORCE)
+	else if(itemType == STR_CUBEOFFORCE)
 	{
 		return who.cnt_cubeofforce;
 	}
-	if(itemType == STR_INVINCIBILITY)
+	else if(itemType == STR_INVINCIBILITY)
 	{
 		if(dmMode == DM_CAPTURE_THE_TOKEN)
 		{
@@ -76,9 +88,13 @@ float getInventoryCount(entity who, float itemType)
 			{
 				return 1;//but it's not a real invincibility...
 			}
-			return 0;
+			else
+			{
+				return 0;
+			}
 		}
-		return who.cnt_invincibility;
+		else
+			return who.cnt_invincibility;
 	}
 	return 0;
 }
@@ -313,6 +329,7 @@ void adjustInventoryCount(entity who, float itemType, float numba)
 				who.cnt_invincibility = 0;
 		}
 	}
+
 }
 
 
@@ -328,6 +345,7 @@ float countPlayers(void)
 		if(lastent.classname=="player")
 		{
 			num_players+=1;
+
 		}
 		lastent=find(lastent,classname,"player");
 	}
@@ -367,7 +385,7 @@ void artifact_touch()
 			remove(self);
 			return;
 		}
-		if(self.flags&FL_ONGROUND)
+		else if(self.flags&FL_ONGROUND)
 		{
 			oldself = spawn();
 			oldself.goalentity = SelectSpawnPoint ();
@@ -405,7 +423,9 @@ void artifact_touch()
 		return;
 
 	if ((dmMode == DM_CAPTURE_THE_TOKEN) && (other.gameFlags & GF_HAS_TOKEN))
+	{
 		return;
+	}
 
 	if (roomForItem(other,self.artifact_name)<=0)
 		return;
@@ -449,6 +469,7 @@ void artifact_touch()
 			{
 				self.inventory = INV_INVINCIBILITY;
 			}
+
 
 			UseInventoryItem();
 
@@ -700,6 +721,7 @@ void art_SuperHBoost()
 
 
 
+
 /*
 ====================================================================================================
 
@@ -716,9 +738,9 @@ void use_healthboost()
 	}
 	self.cnt_h_boost -= 1;
 	self.health += 25;
-	if(self.health > self.max_health)
+  	if(self.health > self.max_health)
 	{
-		self.health = self.max_health;
+  		self.health = self.max_health;
 	}
 
 	if(self.flags2&FL2_POISONED)
@@ -739,6 +761,7 @@ void art_HealthBoost()
 {
 	spawn_artifact(ARTIFACT_HP_BOOST,RESPAWN);
 }
+
 
 
 
@@ -965,15 +988,13 @@ void spawn_art_sword_and_crown(void)
 	StartItem();
 }
 */
-
-/*QUAKED art_sword_and_crown (.0 .0 .5) (-8 -8 -44) (8 8 20) FLOATING
+/*QUAK-ED art_sword_and_crown (.0 .0 .5) (-8 -8 -44) (8 8 20) FLOATING
 Artifact for Sword and Crown
 -------------------------FIELDS-------------------------
 None
 --------------------------------------------------------
 */
-/*
-void art_sword_and_crown()
+/*void art_sword_and_crown()
 {
 	precache_model2("models/xcalibur.mdl");
 	self.artifact_respawn = deathmatch;
