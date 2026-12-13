@@ -24,6 +24,8 @@
 #include "gl_vbo.h"
 #include "gl_postprocess.h"
 #include "gl_uniforms.h"	/* R_SetWorldLiquid */
+#include "gl_sky.h"	/* R_InitSkyReplacement */
+#include "img_load.h"
 
 int		skytexturenum;
 
@@ -2069,4 +2071,38 @@ void R_InitSky (texture_t *mt)
 	skyflatcolor[2] = (float)b / (count * 255);
 
 	alphaskytexture = GL_LoadTexture("lowsky", (byte *)trans, 128, 128, TEX_ALPHA|TEX_RGBA|TEX_LINEAR);
+}
+
+/*
+=============
+R_InitSkyReplacement
+
+Replace the two layers R_InitSky built from the miptex with external images,
+the jsHexen2 sky layout (#785): textures/[<map>/]<skyname>_solid and _alpha.
+Runs after R_InitSky, so with nothing on disk the embedded sky stands as-is.
+
+The shaders address both layers in normalized texcoords, so a replacement may
+be any size.  The r_fastsky colour is re-derived from the new front layer the
+way R_InitSky derives it, or the flat sky would keep the old art's tint.
+=============
+*/
+void R_InitSkyReplacement (const char *skyname, const char *modelname)
+{
+	imgreplace_t	solid, alpha;
+	char		ident[MAX_QPATH];
+
+	if (!IMG_LoadSkyReplacement (skyname, modelname, &solid, &alpha))
+		return;
+
+	q_snprintf (ident, sizeof(ident), "%s_solid", skyname);
+	solidskytexture = GL_LoadReplacement (ident, &solid, TEX_LINEAR);
+	q_snprintf (ident, sizeof(ident), "%s_alpha", skyname);
+	alphaskytexture = GL_LoadReplacement (ident, &alpha, TEX_LINEAR);
+
+	/* Written in place, and left alone when the layer has no visible
+	 * texel (then the embedded sky's colour from R_InitSky stands). */
+	IMG_AverageOpaqueColor (&alpha, skyflatcolor);
+
+	IMG_FreeReplacement (&solid);
+	IMG_FreeReplacement (&alpha);
 }

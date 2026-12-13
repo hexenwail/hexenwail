@@ -341,6 +341,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
 	Cvar_RegisterVariable (&r_texture_external_hud);
+	Cvar_SetCallback (&r_texture_external_hud, Draw_ExternalHud_f);
 	Cvar_RegisterVariable (&r_materialmaps);
 	Cvar_RegisterVariable (&r_normalmap_intensity);
 	Cvar_RegisterVariable (&r_gloss_intensity);
@@ -688,6 +689,12 @@ void D_ClearOpenGLTextures (int last_tex)
 void D_FlushCaches (void)
 {
 	if (numgltextures - gl_texlevel > 0 && flush_textures && gl_purge_maptex.integer)
+	{
 		D_ClearOpenGLTextures (gl_texlevel);
+		/* The font/conback overrides were loaded after the watermark
+		 * and just went with the range; without this the fonts keep
+		 * names the driver hands to the next map's textures.  #785 */
+		Draw_ApplyExternalFonts ();
+	}
 }
 

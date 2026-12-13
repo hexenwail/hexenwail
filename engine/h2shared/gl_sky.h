@@ -36,6 +36,9 @@ void Sky_Init (void);
 void Sky_NewMap (void);
 void Sky_DrawSky (void);
 void Sky_LoadTexture (texture_t *mt);
+/* Swap the classic sky layers R_InitSky just built for <skyname>_solid /
+ * <skyname>_alpha when a pack ships both (gl_warp.c, #785). */
+void R_InitSkyReplacement (const char *skyname, const char *modelname);
 void Sky_LoadSkyBox (const char *name);
 void Sky_LoadWindCfg (const char *name);
 void Sky_UpdateWind (void);
