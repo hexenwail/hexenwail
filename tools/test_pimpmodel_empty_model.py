@@ -86,7 +86,18 @@ static qmodel_t *Mod_FindName (const char *n)
 		longjmp (sys_error, 1);	/* gl_model.c: Sys_Error ("NULL name") */
 	return &the_model;
 }
+/* PF_pimpmodel looks the name up here since #801.  The real one answers
+ * NULL for "" rather than dying, which would hide a missing guard, so this
+ * one dies like Mod_FindName to keep the guard pinned. */
+static qmodel_t *Mod_FindExisting (const char *n)
+{
+	findname_calls++;
+	if (!n[0])
+		longjmp (sys_error, 1);
+	return &the_model;
+}
 static void Con_Printf (const char *f, ...) { (void)f; prints++; }
+static void Con_DPrintf (const char *f, ...) { (void)f; prints++; }
 static pimp_override_t *R_GetPimpOverride (int n) { (void)n; return &the_pimp; }
 static void R_AddPimpSelfOnly (int n) { (void)n; }
 static void Mod_ReuploadAliasSkins (qmodel_t *m) { (void)m; }

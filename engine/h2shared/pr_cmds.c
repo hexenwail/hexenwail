@@ -521,11 +521,15 @@ static void PF_pimpmodel (void)
 		return;
 	}
 
-	/* Find the model */
-	mod = Mod_FindName(model_name);
+	/* Only a model the engine already knows.  Mod_FindName never returns
+	 * NULL: for a name nothing precached it allocates a mod_known slot that
+	 * never loads, and enough of them is Sys_Error("mod_numknown ==
+	 * MAX_MOD_KNOWN").  Every precached name is known, so they are
+	 * unaffected (#801). */
+	mod = Mod_FindExisting(model_name);
 	if (!mod)
 	{
-		Con_Printf("%s: model %s not found\n", __thisfunc__, model_name);
+		Con_DPrintf("%s: model %s not precached\n", __thisfunc__, model_name);
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}

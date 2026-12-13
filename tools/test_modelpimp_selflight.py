@@ -405,7 +405,7 @@ int main (void)
 	PF_pimpmodel ();
 	frame ("failnomodel");
 	pimp (10, false, true, 100, 200, 300);
-	edicts[10].v.model = 2;			/* a name Mod_FindName cannot find */
+	edicts[10].v.model = 2;			/* a name Mod_FindExisting cannot find */
 	PF_pimpmodel ();
 	frame ("failmissing");
 	pimp (10, false, true, 100, 200, 300);
@@ -455,8 +455,7 @@ static int g_return;
 #define __thisfunc__ "PF_pimpmodel"
 static qmodel_t loadable;
 static const char *PR_GetString (int s) { return s == 1 ? "models/ok.mdl" : "models/missing.mdl"; }
-static qmodel_t *Mod_FindName (const char *n) { return strcmp (n, "models/ok.mdl") ? NULL : &loadable; }
-static void Con_Printf (const char *fmt, ...) { (void)fmt; }
+static qmodel_t *Mod_FindExisting (const char *n) { return strcmp (n, "models/ok.mdl") ? NULL : &loadable; }
 """
 
 

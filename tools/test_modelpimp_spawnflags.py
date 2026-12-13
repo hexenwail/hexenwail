@@ -96,8 +96,8 @@ static int self_only_registered;
 #define G_INT(o) (the_return)
 #define NUM_FOR_EDICT(e) 1
 static const char *PR_GetString (int s) { (void)s; return "models/test.mdl"; }
-static qmodel_t *Mod_FindName (const char *n) { (void)n; return &the_model; }
-static void Con_Printf (const char *f, ...) { (void)f; }
+static qmodel_t *Mod_FindExisting (const char *n) { (void)n; return &the_model; }
+static void Con_DPrintf (const char *f, ...) { (void)f; }
 static pimp_override_t *R_GetPimpOverride (int n) { (void)n; return &the_pimp; }
 static void R_AddPimpSelfOnly (int n) { (void)n; self_only_registered = 1; }
 static void Mod_ReuploadAliasSkins (qmodel_t *m) { (void)m; }
