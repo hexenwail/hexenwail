@@ -31,12 +31,22 @@ nothing. See [Shipping](#shipping-in-the-release-bundle) and
 nix build .#gamecode
 ```
 
-Needs only `hcc` from `.#utils`; no SDL, GL or codecs. A few seconds per tree.
+Needs only `hcc` from `.#utils` and `.#hcc-hw`; no SDL, GL or codecs. A few
+seconds per tree.
 
-All four HexenC trees are compiled, not just Hexen II's. A gamecode fix
-normally has to land in three of them at once — `bb570666a` touched `h2`, `hw`
-and `portals` — so gating only `h2` would let the other two break silently,
+All four HexenC trees are compiled, not just Hexen II's. A gamecode fix lands
+in `h2` and `portals`, so gating only `h2` would let `portals` break silently,
 which is the failure this output exists to prevent.
+
+`hw` and `siege` are frozen for HexenWorld server compatibility (#767): no
+fixes, no ports, the bugs stay. They are compiled by `hcc-hw`, the hcc of the
+#706 audit, because later hcc changes compile Raven's own 0.15 source
+differently from Raven's binaries. The build checks both images against
+`gamecode/fieldsets/{hw,siege}.frozen` with `tools/hw_freeze.py`, which hashes
+each function's code with comments, renames and renumbering taken out, so a
+comment edit or a restamp passes and a change to what the code does fails.
+Regenerating a baseline needs the maintainer's sign-off; the policy is at the
+top of `gamecode/README`.
 
 `h2` alone omits `-oi`/`-on`. Per `gamecode/COMPILE`, those two optimizations
 make the engine emit warnings when loading pre-existing Hexen II saves. The
@@ -333,7 +343,8 @@ gamecode/
 release zips. They have now been compared with Raven's HexenWorld 0.15
 bytecode, and every difference traces to Raven's source release, uHexen2 or a
 documented fix of ours ([HW_GAMECODE_AUDIT.md](HW_GAMECODE_AUDIT.md), #167);
-whether to ship them is the decision that audit was waiting for.
+whether to ship them is the decision that audit was waiting for. Since #767
+they are frozen at what that audit found, less #691's ring icon.
 The one place `hw/hwprogs.dat` does ship is `.#hwsv-bundled`, the HexenWorld
 server package: there it is the only gamecode `hwsv` can have, and `hwsv` loads
 it from beside the engine only when the gamedir holds none, so a copy the

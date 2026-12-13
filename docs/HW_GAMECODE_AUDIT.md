@@ -44,6 +44,37 @@ changed `Use_RingFlight` with no entry there, so the stamp gate in `flake.nix`
 asked for a restamp, and the progs shipped after it still said 20261128.  The
 entry and a restamp to 20261211 land with this audit.
 
+## Since the audit: frozen (#767)
+
+The maintainer froze hw and siege on 2026-12-12: HexenWorld servers run this
+game code, so it keeps doing what it does.  Changes made after this audit were
+compared function by function with `tools/hw_freeze.py diff`, each commit's
+image against its parent's:
+
+| change | hw, siege functions that differ | done |
+|---|---|---|
+| #573, #589, #706, #734 (stamp only), #436, #479 | none | kept |
+| #691 ring icon | `Use_RingFlight` | reverted |
+| #751 globals as locals | `imp_find_target`, `func_door`, `brush_use`, `poly_HitEffect`, `CB_HitEffect` (hw) | reverted; the other #751 edits compile to the same code and stay |
+| #763 fish guards | `fish_follow`, `fish_friends` | reverted |
+| hcc #732, #739, #741 | 11 hw and 9 siege functions, recursion saves, temporaries | hw and siege compiled by `hcc-hw`, the hcc of this audit |
+
+`hw_freeze`'s normalization is stricter than `progs_audit`'s: it keeps the
+first two call arguments, which Raven's HCC passes in the CALL statement's b
+and c operands and `qcdis --pseudo` does not show, and it keeps every
+temporary's identity rather than collapsing expressions.  The control above
+holds under it too: Raven's hw-0.15 and siege-0.15 sources compiled with
+`hcc-hw` match the 0.15 binaries with 0 records different (fields, saved
+globals, arrays, every function).  With today's hcc, 1361 hw and 1046 siege
+functions differ.  Built with `-noot` and compared with locals and
+temporaries numbered as one class (`--merge-storage`), 11 and 9 remain, the
+#732 ones above, and `tools/hcc_share_check.py` finds the `-noot` and the
+shared builds the same in value flow.  The rest is renamed temporaries.
+
+After #767, hw and siege compile to the images built just before #691:
+statements and globals byte-identical, only the stamp string differs.  So
+the tables above hold, without the `Use_RingFlight` row.
+
 ## Reference files and provenance
 
 uHexen2's maintainer publishes `hcode_archive.tar.gz` on SourceForge
