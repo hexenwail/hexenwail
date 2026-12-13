@@ -427,11 +427,12 @@ void snake_think (void)
 
 void wake_effect (void)
 {
-	entity newent;
+	// [2026-12-13] Komi - This boss never sets FL_ALIVE, so use its saved health to keep a dead snake asleep.
+	// Hexenwail: it gets FL_ALIVE below, but only once awake, so health is
+	// still the test.  Raven's unused spawn() here, never removed, is gone.
+	if (self.health <= 0)
+		return;
 
-	newent = spawn();
-
-	setorigin(newent,self.origin);
 	sound (self, CHAN_BODY, "snake/life.wav", 1, ATTN_NORM);
 
 	if (self.colormap != float_null)

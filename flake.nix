@@ -1128,7 +1128,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "9b682a6e1041084c754604cf7d4f508d4aa7c709";
+            rev = "fbbfb365e735196f4ea5d29835bea692844a8939";
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1147,7 +1147,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-zcwY5G+P0L9D3KA2HiVr4zb0QkZey/59ES+DP8ZLHJ0=";
+              hash = "sha256-uyNz8K9ehLtW0yoES48STFUEYQLE58CPjRYd9vtsnbc=";
             };
 
             nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
@@ -1187,7 +1187,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=29ecdf0eb4782a8fb8d1262a5d17553b7546d4b4b42ae8eba61b04bea8912c72
+              want=95fb2008abe046ecc7f0e54115be300bab9575725fcbf5038e67b20804f77483
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
