@@ -12,15 +12,22 @@ so their shape is pinned against the source instead:
 * Mod_UploadBrushTexture runs R_InitSkyReplacement after R_InitSky, so the
   embedded sky is built first and a replacement can only displace it.
 * R_InitSkyReplacement uploads nothing unless IMG_LoadSkyReplacement found
-  both layers, and takes the r_fastsky colour from IMG_AverageOpaqueColor.
-* D_FlushCaches re-applies the font/conback overrides straight after the
-  map-texture purge.  They are loaded above gl_texlevel, so without this the
-  fonts keep GL names the next map's textures are handed (the #785 review).
+  both layers, and has IMG_AverageOpaqueColor write skyflatcolor in place
+  (no per-index copy to get wrong; imgcheck covers the average itself).
+* Font/conback overrides (gl_draw.c) are never allocated between two static
+  textures, because the purge works by slot below gl_texlevel:
+  - Draw_Init does NOT apply them; it is in the middle of the static set;
+  - Draw_ReInit applies them after its last static, VID_ChangeVideoMode
+    after the map's textures, and D_FlushCaches straight after each purge;
+  - Draw_ApplyExternalFonts assigns all four handles and never returns
+    early; Draw_ExternalFont falls back to the LMP texture only when the
+    cvar is off or no file resolved.
 * gl_rmisc.c registers r_texture_external_hud BEFORE setting its callback:
   Cvar_RegisterVariable clears var->callback.
 
 Each check was confirmed to fail against a copy of the source with that
-piece of wiring removed.
+piece of wiring removed or altered (including an early return in
+Draw_ApplyExternalFonts and an extra condition on the fallback guard).
 """
 from pathlib import Path
 import re
@@ -84,8 +91,10 @@ def main():
             sky, "R_InitSkyReplacement returns before touching either layer when the pair is incomplete")
     require(r"return\s*;.*solidskytexture\s*=.*alphaskytexture\s*=",
             sky, "both layers are replaced only after the pair resolved")
-    require(r"IMG_AverageOpaqueColor\s*\(\s*&alpha\s*,\s*flat\s*\).*skyflatcolor\[0\]\s*=\s*flat\[0\]",
-            sky, "skyflatcolor comes from the replaced front layer")
+    require(r"IMG_AverageOpaqueColor\s*\(\s*&alpha\s*,\s*skyflatcolor\s*\)\s*;",
+            sky, "IMG_AverageOpaqueColor writes skyflatcolor in place, from the front layer")
+    if re.search(r"skyflatcolor\s*\[", sky):
+        errors.append("R_InitSkyReplacement copies skyflatcolor per index; let IMG_AverageOpaqueColor write it")
 
     rmisc = source("engine/hexen2/gl_rmisc.c")
     flush = function(rmisc, "void D_FlushCaches (")
@@ -97,8 +106,39 @@ def main():
 
     draw = source("engine/h2shared/gl_draw.c")
     init = function(draw, "void Draw_Init (void)")
-    require(r"conback_lmp\s*=\s*conback\s*;\s*Draw_ApplyExternalFonts\s*\(\s*\)",
-            init, "Draw_Init records the LMP textures and then applies the overrides")
+    require(r"conback_lmp\s*=\s*conback\s*;", init, "Draw_Init records the LMP textures")
+    if "Draw_ApplyExternalFonts" in init:
+        errors.append("Draw_Init applies the overrides: they would land inside the static set")
+
+    apply_ = function(draw, "void Draw_ApplyExternalFonts (void)")
+    body = apply_[apply_.index("{") + 1:-1]
+    want = [
+        r'char_texture\s*=\s*Draw_ExternalFont\s*\(\s*""\s*,\s*char_texture_lmp\s*,',
+        r'char_smalltexture\s*=\s*Draw_ExternalFont\s*\(\s*""\s*,\s*char_smalltexture_lmp\s*,',
+        r'char_menufonttexture\s*=\s*Draw_ExternalFont\s*\(\s*""\s*,\s*char_menufonttexture_lmp\s*,',
+        r'conback\s*=\s*Draw_ExternalFont\s*\(\s*""\s*,\s*conback_lmp\s*,',
+    ]
+    for w in want:
+        require(w, body, "Draw_ApplyExternalFonts assigns " + w.split("\\s")[0])
+    statements = [x.strip() for x in body.split(";") if x.strip()]
+    if len(statements) != 4 or re.search(r"\breturn\b|\bif\b|\bgoto\b", body):
+        errors.append("Draw_ApplyExternalFonts must be exactly the four assignments, no early exit "
+                      "(found %d statements)" % len(statements))
+
+    font = function(draw, "static GLuint Draw_ExternalFont (")
+    guards = re.findall(r"if\s*\(([^)]*\)?)\)\s*return\s+embedded\s*;", font)
+    if [g.replace(" ", "") for g in guards] != ["!r_texture_external_hud.integer", "!data"]:
+        errors.append("Draw_ExternalFont falls back to the LMP texture only when the cvar is off "
+                      "or nothing resolved (guards: %s)" % guards)
+
+    reinit = function(draw, "void Draw_ReInit (void)")
+    require(r"R_InitExtraTextures\s*\(\s*\)\s*;.*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
+            reinit, "Draw_ReInit applies the overrides after its last static")
+
+    vid = source("engine/h2shared/gl_vidsdl.c")
+    change = function(vid, "static void VID_ChangeVideoMode (int newmode)")
+    require(r"Draw_Init\s*\(\s*\).*Mod_ReloadTextures\s*\(\s*\).*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
+            change, "VID_ChangeVideoMode applies the overrides after every static and the map's textures")
 
     if errors:
         sys.exit("FAIL:\n  " + "\n  ".join(errors))

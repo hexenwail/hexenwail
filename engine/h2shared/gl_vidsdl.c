@@ -2864,6 +2864,10 @@ static void VID_ChangeVideoMode (int newmode)
 		R_BuildWorldCull ();
 #endif
 	}
+	/* The font/conback overrides go last, after every static and the map's
+	 * own textures, so none of them lands inside the static set (see
+	 * Draw_ApplyExternalFonts).  #785 */
+	Draw_ApplyExternalFonts ();
 	// finished reloading all images
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;
