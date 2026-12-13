@@ -225,7 +225,9 @@ void sunstaff_select (void)
 
 void sunstaff_deselect (void)
 {
-//go to ready loop, not relaxed?
+	// [2026-12-13] Komi - Switching away can skip the end of the firing loop after the torch handed its light to the staff.
+	if (self.th_weapon == sunstaff_fire_loop && !(self.effects & EF_TORCHLIGHT))
+		self.effects(-)EF_BRIGHTLIGHT;
 	self.wfs = advanceweaponframe($select14,$select1);
 	self.th_weapon=sunstaff_deselect;
 	if(self.wfs==WF_CYCLE_WRAPPED)

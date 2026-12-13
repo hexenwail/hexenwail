@@ -47,6 +47,31 @@ as packages.jshexen2-hcc; our hcc cannot build it), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for fbbfb36 (the 2026-12-13 sync), the same compiler:
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.3 and
+  upstream's win32 hcc.exe (v1.0.3, sha256 f9dd4b9b...ef51fd, under Wine)
+  compile fbbfb36 to the same file, 1035696 bytes, sha256
+  95fb2008abe046ecc7f0e54115be300bab9575725fcbf5038e67b20804f77483, file
+  crc 40348, progdefs crc 26905 (unchanged).  The build pins that sha256.
+- Against the 9b682a6 image (tools/progs_audit.py): 2069 functions
+  shared with the same signatures, 3 added (DropTorchBlaze,
+  TempestChargeLit, fish_is_live), none removed.  Of the 1964 compared,
+  9 differ, exactly the ones the six code commits touch: DimTorch,
+  KillTorch, throw_torch, Use_RingFlight, sunstaff_deselect, fish_follow,
+  fish_friends, wake_effect, rider_eol.  Every other function is
+  unchanged.
+- Field set unchanged: 511 fields, identical to fieldsets/portals.fields.
+  The 106 saved globals are the same, by name and type; the image has 4
+  more globals (12723 -> 12727 words) for the new functions and locals.
+  Old saves load.
+- Against retail portals 1.12: 2040 shared, none missing, 32 added (the
+  29 below plus the three above), the same 3 signatures changed.
+  Against our portals at this sync: only ours has BadBackpackDump and
+  eidolon_enemy (TorchDropLegacyBlaze is gone, replaced by upstream's
+  DropTorchBlaze); only theirs has ServerflagsCommand, find_path and
+  monster_checkpos; CheckJump takes a parameter in theirs.
+- No new jsp_* switch; no new builtin.
+
 Audit of the image before it shipped (GitHub #162), at 9b682a6, redone
 for jsHexen2-hcc 1.0.3:
 - Same bytes as upstream's own build.  Upstream publishes no progs.dat,
@@ -123,6 +148,69 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-13 [jsHexen2-progs 9b682a6..fbbfb36]:
+- Synced h2 and portals to jsHexen2-progs main (fbbfb36, 2026-12-13).  Of
+  the nine upstream commits, three touch only upstream's README (e27e192,
+  c24d5f0, fbbfb36).  The six that touch game code: 4 ported, 1 adapted,
+  1 already present.  Credit for every change below:
+  KoMiKoZa/jsHexen2-progs.  Upstream's "[2026-12-13] Komi" comments are
+  kept verbatim; our reconciliations are marked "Hexenwail:".
+- Torch light (0245829, 7caf329), both trees: DropTorchBlaze is now the one
+  place the torch gives up its light, from DimTorch, KillTorch and, in
+  portals, throw_torch (which now drops it before clearing AFL_TORCH).  It
+  replaces our TorchDropLegacyBlaze (2026-12-12, audit of #734), which
+  handled the same old saves (EF_TORCHLIGHT was 6 before 660f17b, so the
+  torch's BRIGHT loads without its own bit) but cleared any BRIGHT nobody
+  claimed.  Now: nothing happens without a torch (AFL_TORCH or
+  EF_TORCHLIGHT), so another effect's BRIGHT on a torchless player stays;
+  an invincible Paladin's glow and the firing Sunstaff keep a BRIGHT they
+  share with a blazing torch when it dims, where it was cleared before.
+  Portals also has upstream's TempestChargeLit: a lit Tempest Staff charge
+  takes the light over (lefty cleared) and turns it off on release.  h2
+  has no Tempest Staff (it is the Demoness's), so its DropTorchBlaze has
+  no charge test.  sunstaff_deselect drops the Sunstaff's BRIGHT when a
+  weapon switch cuts the firing loop short, unless a blazing torch owns
+  it (both trees).
+- Snake boss (8a79edd), both trees: wake_effect does nothing once the
+  snake's health is gone, and Raven's spawn() there, an entity nobody used
+  or removed, is gone (one leaked per wake or sleep).  This supersedes the
+  "not taken" note on 1dd0d6e in the 2026-12-12 entry: a health test, unlike
+  the FL_ALIVE gate, never stops a living snake from waking.  Our
+  "flags2 (+) FL_ALIVE" on waking (uHexen2's) stays.
+- Rider exit (01294a9), progs2.dat and portals (data1/progs.dat has no
+  rider.hc): in single player, a player who dies before a Rider's
+  intermission stays on the death screen, where respawning restarts the
+  level, instead of entering the next hub at full health.  Coop,
+  deathmatch and a Rider with no destination map (the endings) are as
+  before.
+- Adapted, fish schools (2b2a1c9), both trees: upstream's fish_is_live
+  test (classname and modelindex, the one we added in #758) is now the
+  helper both functions use.  Taken: a follower whose leader is no longer
+  a live fish, or is itself, leaves the school at once, back to the move
+  stage, before the bored roll, and a hop to the leader's leader is not
+  taken when that is the fish itself.  Kept: uHexen2's goalentity == world
+  check at the top of fish_follow (Rugxulo) and our 64-step cap in
+  fish_friends (#762).  Upstream has no cap, so a cycle of fish that does
+  not pass through the searching fish loops its walk to the runaway limit
+  (tools/test_fish_follow_leader.py reproduces it on the variant image);
+  no map is known to make one.
+- Already present: 41d89bd (Use_RingFlight sets rings_active), which is
+  our #691 (2026-12-11).
+- Tests: tools/test_jsp_sync_fixes.py runs the compiled DimTorch, KillTorch,
+  throw_torch, sunstaff_deselect, wake_effect and rider_eol on each
+  single-player image; 29 of its 52 cases fail on the images before this
+  sync.  tools/test_fish_follow_leader.py has two new cases (a fish that
+  follows itself, two fish following each other), and a reused leader
+  slot on a bored roll now expects the move stage.  The interpreter both
+  use (tools/test_hcc_two_calls.py) gains BITSET, BITCLR, their pointer
+  forms, EQ_FNC and NE_FNC, as pr_exec.c runs them.
+- Field sets unchanged (h2 497, portals 511), and so are the saved globals
+  by name and type.  Globals: h2 progs.dat 12076, progs2.dat 11692 (both
+  unchanged), portals 15113 -> 15114.  hw and siege images byte-identical.
+- jsHexen2 variant bumped to fbbfb36; see its re-audit at the top of this
+  file.
+- ident.hc (h2, portals): restamped to 20261213.
 
 2026-12-12 [GitHub #773]:
 - hw, siege: now uHexen2's released 1.29b game code, the code deployed

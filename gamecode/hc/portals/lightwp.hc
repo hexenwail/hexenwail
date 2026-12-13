@@ -477,6 +477,15 @@ float charge;
 	}
 }
 
+// [2026-12-13] Komi - The torch can go out between charges, when the firing loop is running but the staff is dark.
+float TempestChargeLit()
+{
+	if (self.th_weapon != lightning_fire_normal)
+		return FALSE;
+	return ((self.weaponframe >= $normal2 && self.weaponframe <= $normal15) ||
+		(self.weaponframe >= $fidle1 && self.weaponframe <= $fidle16));
+}
+
 // [2026-06-12] jsH2+ cancel transition: reverse the charge anim back to the closed rest pose
 // (one frame per think, like the charge). A re-press mid-close goes through Suc_Litn_Fire as usual and
 // resumes the charge from the current frame - the guard there deliberately excludes this state.
