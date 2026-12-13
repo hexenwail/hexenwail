@@ -24,6 +24,8 @@ negative known-string "" offset, and at a real model name.  It requires:
   - every empty name returns 0, never reaches Mod_FindName, prints nothing
     and leaves the per-entity override inactive;
   - a real model name still returns 1 on both sides;
+  - a name the map never precached returns 0 on both sides, reaches no
+    model lookup and leaves the override inactive (#801);
   - the client and h2ded return the same value for every case.
 
 An optional argument names another pr_cmds.c, for showing the test fails
@@ -71,7 +73,11 @@ static jmp_buf sys_error;
 /* pr_strings[0] is "" by progs convention; offset 7 stands for a compiled ""
  * literal elsewhere in the string table; -1 is the engine's known string for
  * sv.model_precache[0], the static "" that setmodel(e, "") hands back. */
-static const char pr_strings[] = "\0models\0\0models/test.mdl";
+static const char pr_strings[] = "\0models\0\0models/test.mdl\0models/unknown.mdl";
+/* What the server precached: index 0 is its "" placeholder, 1 the map. */
+#define MAX_MODELS 8
+static struct { const char *model_precache[MAX_MODELS]; } sv =
+	{ { "", "maps/test.bsp", "models/test.mdl" } };
 static const char *const known[] = { "" };
 static const char *PR_GetString (int s)
 {
@@ -97,7 +103,7 @@ static qmodel_t *Mod_FindExisting (const char *n)
 	return &the_model;
 }
 static void Con_Printf (const char *f, ...) { (void)f; prints++; }
-static void Con_DPrintf (const char *f, ...) { (void)f; prints++; }
+static void Con_DPrintf (const char *f, ...) { (void)f; }	/* developer only */
 static pimp_override_t *R_GetPimpOverride (int n) { (void)n; return &the_pimp; }
 static void R_AddPimpSelfOnly (int n) { (void)n; }
 static void Mod_ReuploadAliasSkins (qmodel_t *m) { (void)m; }
@@ -110,6 +116,7 @@ static const struct { int ofs; const char *what; } cases[] = {
 	{ 7,  "\"\" literal at a nonzero offset" },
 	{ -1, "setmodel(e, \"\") known string" },
 	{ 9,  "models/test.mdl" },
+	{ 25, "models/unknown.mdl (not precached)" },
 };
 
 static void run (void (*fn) (void), const char *side, int i)
@@ -177,7 +184,8 @@ def main():
     sf_defs, _ = pimp.lift(src)
     client, h2ded = lift_both(src)
     program = "\n".join([pimp.PRELUDE, pimp.constants(), pimp.override_struct(),
-                         STUBS, sf_defs, client, h2ded, MAIN])
+                         STUBS, sf_defs, pimp.precache_helper(src), client,
+                         h2ded, MAIN])
 
     with tempfile.TemporaryDirectory() as work:
         c = Path(work) / "pimpempty.c"
@@ -213,7 +221,7 @@ def main():
         if ret != "0":
             errors.append("%s: returned %s, want 0" % (tag, ret))
         if calls != "0":
-            errors.append("%s: Mod_FindName called %s times" % (tag, calls))
+            errors.append("%s: model lookup called %s times" % (tag, calls))
         if prints != "0":
             errors.append("%s: printed %s console lines" % (tag, prints))
         if active != "0":

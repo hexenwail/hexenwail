@@ -25,6 +25,8 @@ few names through the real Mod_FindName, and requires:
     leaves a flushed alias model) still pimps, exactly as before;
   - an unknown name returns 0, leaves the override inactive, and changes no
     byte of mod_known and not mod_numknown;
+  - a name still in mod_known from an earlier map, but not precached on this
+    one, returns 0 too, as h2ded answers for it;
   - twice MAX_MOD_KNOWN distinct unknown names never reach Sys_Error;
   - Mod_FindExisting answers the same entry as Mod_FindName for every known
     name, NULL for "" and for an unknown name, and allocates nothing.
@@ -103,6 +105,13 @@ static pimp_override_t the_pimp;
 #define G_INT(o) (the_return)
 #define NUM_FOR_EDICT(e) 1
 
+/* What this map precached: index 0 is the server's "" placeholder, 1 the
+ * map.  models/oldmap.mdl is in mod_known but not here. */
+#define MAX_MODELS 16
+static struct { const char *model_precache[MAX_MODELS]; } sv = { {
+	"", "maps/test.bsp", "models/loaded.mdl", "models/flushed.mdl",
+	"models/other.mdl" } };
+
 /* .model is an index into this; 0 is the progs' "" at offset 0. */
 static char strings[8][MAX_QPATH] = { "" };
 static const char *PR_GetString (int s) { return strings[s]; }
@@ -164,6 +173,7 @@ int main (void)
 	loaded = precache ("models/loaded.mdl", NL_PRESENT, EF_ROTATE);
 	flushed = precache ("models/flushed.mdl", NL_NEEDS_LOADED, EF_ROTATE);
 	precache ("models/other.mdl", NL_PRESENT, 0);
+	precache ("models/oldmap.mdl", NL_PRESENT, 0);
 
 	ret = pimp_call ("models/loaded.mdl", PIMP_SF_SPIN);
 	printf ("loaded|%d|%d|%d\n", ret, the_pimp.active,
@@ -178,6 +188,10 @@ int main (void)
 			 PIMP_SF_SPIN | PIMP_SF_FLOAT | PIMP_SF_GLOW);
 	printf ("unknown|%d|%d|%d|%d\n", ret, the_pimp.active, untouched (),
 		mod_numknown - before_num);
+
+	snap ();
+	ret = pimp_call ("models/oldmap.mdl", PIMP_SF_SPIN);
+	printf ("stale|%d|%d|%d\n", ret, the_pimp.active, untouched ());
 
 	snap ();
 	died = nonzero = 0;
@@ -210,6 +224,7 @@ WANT = {
     "loaded": "1|1|1",
     "flushed": "1|1|1",
     "unknown": "0|0|1|0",
+    "stale": "0|0|1",
     "parity": "1|1|1|1|1",
 }
 WHY = {
@@ -219,6 +234,8 @@ WHY = {
                "before #801 (return, active, float on the model)",
     "unknown": "an unknown name must return 0, stay inactive and leave "
                "mod_known as it was (return, active, untouched, slots added)",
+    "stale": "a name in mod_known from an earlier map but not precached on "
+             "this one must return 0, as on h2ded (return, active, untouched)",
     "parity": "Mod_FindExisting must agree with Mod_FindName on known names "
               "and answer NULL for unknown and \"\", allocating nothing",
 }
@@ -272,7 +289,8 @@ def run_table(table, pr_cmds, cc):
         pimp.PRELUDE, "#define MAX_MOD_KNOWN %d" % max_known,
         pimp.constants(), pimp.override_struct(), STUBS,
         "qmodel_t *Mod_FindExisting (const char *name);",
-        existing, findname, sf_defs, lift_client_pimpmodel(pr_cmds), MAIN])
+        existing, findname, sf_defs, pimp.precache_helper(pr_cmds),
+        lift_client_pimpmodel(pr_cmds), MAIN])
 
     with tempfile.TemporaryDirectory() as work:
         c = Path(work) / "pimpunknown.c"

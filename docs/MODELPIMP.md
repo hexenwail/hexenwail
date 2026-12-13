@@ -36,7 +36,7 @@ flames.
 
 | Field on `ref` | Meaning |
 |---|---|
-| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0. An empty name (`setmodel(e, "")`, `e.model = ""`) counts as no model, on the client and on `h2ded` alike (#798). So does a name the engine has never precached (`e.model = "models/x.mdl"` with no `precache_model`): the client returns 0 without adding it to the model table (#801). `h2ded` still answers 1 for any non-empty name, since it has no model table to ask |
+| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0. An empty name (`setmodel(e, "")`, `e.model = ""`) counts as no model, on the client and on `h2ded` alike (#798). So does a name this map never precached (`e.model = "models/x.mdl"` with no `precache_model`): both return 0, and the client adds nothing to its model table (#801) |
 | `spawnflags` | which effects to grant, and how far they reach (below) |
 | `flags` | trail / transparency bits OR-ed into the model's MDL flags |
 | `abslight` | glow alpha; `0` means 0.75 |
