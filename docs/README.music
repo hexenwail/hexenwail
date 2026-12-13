@@ -37,7 +37,9 @@ website's Music page.
    data1\music is the most common mistake (see section 7).
 
 4. Start the game and check Options > Sound > Music Type. It should read
-   ALL CODECS, which is the default. Leave Music Volume above zero.
+   ALL CODECS, which is the default (but see section 4 if your data1 or
+   portals folder has a loose default.cfg). Raise Music Volume above
+   zero; a new Hexen II install starts at 0.
 
 
 2. Where the files go
@@ -78,8 +80,9 @@ Linux and other Unix systems
     ~/.local/share/hexen2/portals/music/tulku1.ogg
 
 macOS
-  As Linux, with the user folder at
-  ~/Library/Application Support/Hexen2.
+  There is no released macOS build; the engine only builds for macOS
+  in CI. A build of your own uses the user folder
+  ~/Library/Application Support/Hexen2, otherwise as Linux.
 
 Subfolders
   The engine also looks one level down, in any subfolder of a music
@@ -129,14 +132,19 @@ well.
 Both tables match the rip scripts in scripts/ (below), and were
 spot-checked against the retail maps, each of which names its song (the
 "MIDI" worldspawn key) and its CD track (the "CD" key). The maps in
-pak0.pak, pak1.pak and pak3.pak agree with every pair above, with two
-exceptions:
+pak0.pak, pak1.pak and pak3.pak agree with every pair above, with
+three exceptions:
   - No map uses CD track 15, so track15 -> casb1 rests on the rip
     script alone. casb1 is still worth ripping: Portal of Praevus'
     keep5 plays it.
-  - pak1.pak's tower.bsp names the song casb2 but CD track 3 (casa2),
-    so that one map plays a different song in CD ONLY than in ALL
-    CODECS.
+  - pak1.pak's tower.bsp names the song casb2 but asks for CD track 3,
+    which is casa2.
+  - pak3.pak's keep1 to keep4 name casa1 to casa4 with CD tracks 2 to
+    5, and keep5 names casb1 with CD track 6. Those are Hexen II's
+    track numbers, but on the Portal of Praevus disc tracks 2 to 6 are
+    tulku7, tulku1, tulku4, tulku2 and tulku9.
+  Each of these maps plays a different song in CD ONLY than in ALL
+  CODECS.
 
 Hexen II, Xplosiv budget re-release:
   The audio tracks are in the reverse order of the original release.
@@ -205,9 +213,9 @@ MIDI ONLY
 
 CD ONLY
   For a map that sets CD track 3, the engine first tries to play track 3
-  from a real audio CD. Hexenwail's SDL3 builds have no CD audio
-  support, so on Windows, macOS and the web build that step always
-  fails (on Linux it can reach a CD drive directly). It then looks for:
+  from a real audio CD. The Linux build (cd_linux.c) and BSD builds
+  (cd_bsd.c) can play a disc; the Windows, macOS and web builds cannot,
+  so there that step always fails. It then looks for:
 
     music/track03.ogg, .opus, .mp3, .flac or .wav
     (and the same in music/<subfolder>/)
@@ -225,8 +233,9 @@ CD ONLY
   data1/music/trackNN for every map, Hexen II's own maps included, and
   a Portal of Praevus map gets Hexen II's data1/music/trackNN whenever
   portals/music has no file for that number. The keep1 to keep5 maps
-  ask for tracks 2 to 6 and get the Portal of Praevus disc's tracks,
-  as the original game did with that CD in the drive.
+  ask for tracks 2 to 6 and get the Portal of Praevus disc's tracks
+  (tulku7, tulku1, tulku4, tulku2, tulku9) instead of the Hexen II
+  songs they name, as the original game did with that CD in the drive.
 
   Prefer ALL CODECS. Use CD ONLY only if you want to keep your files
   named trackNN, or want the original game's CD behaviour.
@@ -243,6 +252,16 @@ A config.cfg saved by an older build holds bgmtype "cd" (the old
 default), so an existing install stays on CD ONLY until you change
 Music Type in the menu once, in each game you play (Hexen II and Portal
 of Praevus keep separate config.cfg files).
+
+A loose default.cfg replaces Raven's. Hexen II searches a game folder's
+loose files before its pak files, so a default.cfg sitting directly in
+data1 or portals (some repacks ship one) is the one that runs, and the
+Music Type it sets is kept, CD ONLY included. Set Music Type once in
+the menu, or delete that file or fix its bgmtype line.
+
+Options > Reset to Defaults runs default.cfg again. After Raven's own
+file that sets Music Type to ALL CODECS, and it also puts Music Volume
+back to Raven's value: 0 for Hexen II, 1 for Portal of Praevus.
 
 
 5. Supported formats
@@ -349,13 +368,16 @@ for the extra "BGM:" lines below, and "condump" to save the console
 to a file you can attach to a bug report.
 
 Portal of Praevus plays Hexen II music
-  The Portal of Praevus rips are not where the engine looks for them.
+  The Portal of Praevus rips are not where the engine looks for them,
+  or Music Type is CD ONLY.
   - Check that they are in portals\music (or portals/music in your
     user folder), not in data1\music.
   - Check Music Type. On CD ONLY, a Portal of Praevus map asking for
     track 3 gets data1\music\track03 (a Hexen II song) when there is no
     portals\music\track03. Switch to ALL CODECS and rename the Portal of
-    Praevus files to tulku1 ... tulku10 (section 3).
+    Praevus files to tulku1 ... tulku10 (section 3). A fresh install
+    can start on CD ONLY when the portals folder has a loose
+    default.cfg that says so (section 4).
   - On ALL CODECS, rips named tulkuN but stored in data1\music lose to
     the original MIDI inside portals\pak3.pak, so you hear MIDI instead.
     Move them to portals\music.
