@@ -1,30 +1,47 @@
 #!/usr/bin/env python3
-"""viewframe, viewnext and viewprev only act on a viewthing that holds an
-alias model, and keep its frame inside [0, numframes-1] (GitHub #805).
+"""The viewthing console commands (viewmodel, viewframe, viewnext, viewprev)
+only touch a live server's viewthing, only through a model slot inside
+cl.model_precache, only act on an alias model, and keep its frame inside
+[0, numframes-1] (GitHub #805).
 
-Three bugs in the console commands:
+Bugs this pins:
 
   - cl.model_precache[0] is never filled, so a viewthing with modelindex 0
     handed NULL to m->numframes (viewframe, viewnext) or to PrintFrameName
     (viewprev): a client crash;
+  - a modelindex below 1 or at/after MAX_MODELS was read (frame commands)
+    or written (viewmodel) outside the slot range;
   - viewframe clamped only from above, so `viewframe -5` stored -5 and the
-    next viewnext printed hdr->frames[-4], out of bounds;
+    next viewnext printed hdr->frames[-4], out of bounds; a NaN frame
+    passed every clamp;
   - PrintFrameName reads an alias header, so a viewthing holding a .bsp or
-    a .spr reached Mod_Extradata's "caching failed" or misread sprite data.
+    a .spr reached Mod_Extradata's "caching failed" or misread sprite data;
+  - FindViewthing walked sv's edicts after a disconnect, when they are
+    stale.
 
 This lifts the source from FindViewthing through Host_Viewprev_f out of
-engine/hexen2/host_cmd.c verbatim (so any helper between them comes along),
-compiles it against stubs, and runs every case in a forked child so a NULL
-dereference shows up as a crash instead of killing the test.  The stub
-Mod_Extradata stops on a non-alias model the way the real one does, and the
-alias header sits after a block of frame names reading "OOB", so a negative
-index prints "OOB".  It requires:
+engine/hexen2/host_cmd.c verbatim (so Host_Viewmodel_f, PrintFrameName and
+any helper between them come along), compiles it against stubs, and runs
+every case in a forked child so a bad dereference shows up as a crash
+instead of killing the test.
 
-  - no alias model (slot 0, out of range, brush, sprite, zero frames): no
-    crash, no Mod_Extradata, one console line, frame untouched;
-  - viewframe clamps to [0, numframes-1] from both sides;
+The stubs are built to make mistakes visible rather than lucky:
+
+  - cl.model_precache sits between two arrays of pointers to a bogus but
+    valid alias model, and slot 0 holds one too, so reading a slot outside
+    1..MAX_MODELS-1 acts on it and writing one changes the arrays;
+  - Mod_Extradata stops on a non-alias model the way the real one does;
+  - the alias header sits after frame names reading "OOB", so a negative
+    index prints "OOB".
+
+It requires:
+
+  - no live server, or no usable slot or alias model: no crash, no
+    Mod_Extradata, one console line, frame and every slot untouched;
+  - viewframe clamps to [0, numframes-1] from both sides, NaN to 0;
   - viewnext and viewprev step by one, stop at both ends, and print the
-    name of the frame they land on.
+    name of the frame they land on;
+  - viewmodel into a valid slot loads the model there and resets the frame.
 
 An optional argument names another host_cmd.c, for showing the test fails
 without the fix.
@@ -42,7 +59,7 @@ FIRST = "static edict_t *FindViewthing (void)\n{"
 LAST = "static void Host_Viewprev_f (void)\n{"
 
 PRELUDE = r'''
-#include <setjmp.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,10 +80,16 @@ typedef struct {
 } edict_t;
 
 #define MAX_MODELS 8
-static struct { int num_edicts; } sv;
+static struct { int active; int num_edicts; } sv;
 static edict_t edicts[2];
 #define EDICT_NUM(n) (&edicts[(n)])
-static struct { qmodel_t *model_precache[MAX_MODELS]; } cl;
+/* before[] and after[] catch any slot read or write outside
+ * model_precache; pointer arrays pack with no padding. */
+static struct {
+	qmodel_t *before[MAX_MODELS];
+	qmodel_t *model_precache[MAX_MODELS];
+	qmodel_t *after[MAX_MODELS];
+} cl, cl_want;
 
 /* offset 0 is "", 1 is "worldspawn", 12 is "viewthing" */
 static const char pr_strings[] = "\0worldspawn\0viewthing";
@@ -76,7 +99,7 @@ static const char *argv1 = "";
 static int Cmd_Argc (void) { return 2; }
 static const char *Cmd_Argv (int i) { return i == 1 ? argv1 : ""; }
 
-/* Frame names "f0".."f7" preceded by 8 frames named "OOB", so a negative
+/* Frame names "f0".."f7" preceded by frames named "OOB", so a negative
  * index lands on "OOB" instead of off the end of a real allocation. */
 static struct {
 	maliasframedesc_t below[8];
@@ -84,7 +107,7 @@ static struct {
 	maliasframedesc_t more[7];
 } alias_data;
 
-static int extradata_calls, prints;
+static int extradata_calls, forname_calls, prints;
 static char last_print[256];
 static void Con_Printf (const char *f, ...)
 {
@@ -108,21 +131,24 @@ static void *Mod_Extradata (qmodel_t *m)
 	}
 	return &alias_data.hdr;
 }
+static qmodel_t loaded = { mod_alias, 4 };
 static qmodel_t *Mod_ForName (const char *n, qboolean crash)
 {
 	(void)n; (void)crash;
-	return NULL;
+	forname_calls++;
+	return &loaded;
 }
 '''
 
 MAIN = r'''
-enum { CMD_FRAME, CMD_NEXT, CMD_PREV };
-static const char *const cmd_names[] = { "viewframe", "viewnext", "viewprev" };
+enum { CMD_MODEL, CMD_FRAME, CMD_NEXT, CMD_PREV };
+static const char *const cmd_names[] = { "viewmodel", "viewframe", "viewnext", "viewprev" };
 
 static qmodel_t brush = { mod_brush, 1 };
 static qmodel_t sprite = { mod_sprite, 3 };
 static qmodel_t alias4 = { mod_alias, 4 };
 static qmodel_t alias0 = { mod_alias, 0 };
+static qmodel_t bogus = { mod_alias, 4 };	/* in every slot that must not be used */
 
 static const struct {
 	const char *what;
@@ -131,34 +157,47 @@ static const struct {
 	int modelindex;
 	qmodel_t *model;	/* put in cl.model_precache[modelindex] if in range */
 	float start;
+	int dead;		/* sv.active false: disconnected */
 } cases[] = {
-	{ "slot 0",        CMD_FRAME, "2",  0, NULL,    1 },
-	{ "slot 0",        CMD_NEXT,  "",   0, NULL,    1 },
-	{ "slot 0",        CMD_PREV,  "",   0, NULL,    1 },
-	{ "slot empty",    CMD_NEXT,  "",   3, NULL,    1 },
-	{ "slot past end", CMD_PREV,  "",   9, NULL,    1 },
-	{ "brush",         CMD_FRAME, "2",  1, &brush,  1 },
-	{ "brush",         CMD_NEXT,  "",   1, &brush,  1 },
-	{ "brush",         CMD_PREV,  "",   1, &brush,  1 },
-	{ "sprite",        CMD_NEXT,  "",   1, &sprite, 1 },
-	{ "sprite",        CMD_PREV,  "",   1, &sprite, 1 },
-	{ "alias 0 frames", CMD_FRAME, "2", 1, &alias0, 1 },
-	{ "alias 0 frames", CMD_NEXT,  "",  1, &alias0, 1 },
-	{ "alias 0 frames", CMD_PREV,  "",  1, &alias0, 1 },
-	{ "alias",         CMD_FRAME, "-5", 1, &alias4, 1 },
-	{ "alias",         CMD_FRAME, "99", 1, &alias4, 1 },
-	{ "alias",         CMD_FRAME, "2",  1, &alias4, 0 },
-	{ "alias",         CMD_NEXT,  "",   1, &alias4, 1 },
-	{ "alias",         CMD_NEXT,  "",   1, &alias4, 3 },
-	{ "alias",         CMD_NEXT,  "",   1, &alias4, -5 },
-	{ "alias",         CMD_PREV,  "",   1, &alias4, 2 },
-	{ "alias",         CMD_PREV,  "",   1, &alias4, 0 },
-	{ "alias",         CMD_PREV,  "",   1, &alias4, 9 },
+	{ "slot 0",         CMD_FRAME, "2",  0, NULL,    1 },
+	{ "slot 0",         CMD_NEXT,  "",   0, NULL,    1 },
+	{ "slot 0",         CMD_PREV,  "",   0, NULL,    1 },
+	{ "slot -1",        CMD_FRAME, "2", -1, NULL,    1 },
+	{ "slot -1",        CMD_NEXT,  "",  -1, NULL,    1 },
+	{ "slot empty",     CMD_NEXT,  "",   3, NULL,    1 },
+	{ "slot past end",  CMD_PREV,  "",   9, NULL,    1 },
+	{ "slot MAX_MODELS", CMD_NEXT, "",   8, NULL,    1 },
+	{ "brush",          CMD_FRAME, "2",  1, &brush,  1 },
+	{ "brush",          CMD_NEXT,  "",   1, &brush,  1 },
+	{ "brush",          CMD_PREV,  "",   1, &brush,  1 },
+	{ "sprite",         CMD_NEXT,  "",   1, &sprite, 1 },
+	{ "sprite",         CMD_PREV,  "",   1, &sprite, 1 },
+	{ "alias 0 frames", CMD_FRAME, "2",  1, &alias0, 1 },
+	{ "alias 0 frames", CMD_NEXT,  "",   1, &alias0, 1 },
+	{ "alias 0 frames", CMD_PREV,  "",   1, &alias0, 1 },
+	{ "server off",     CMD_FRAME, "2",  1, &alias4, 1, 1 },
+	{ "server off",     CMD_NEXT,  "",   1, &alias4, 1, 1 },
+	{ "server off",     CMD_MODEL, "m",  1, &alias4, 1, 1 },
+	{ "slot 0",         CMD_MODEL, "m",  0, NULL,    1 },
+	{ "slot -1",        CMD_MODEL, "m", -1, NULL,    1 },
+	{ "slot MAX_MODELS", CMD_MODEL, "m", 8, NULL,    1 },
+	{ "alias",          CMD_MODEL, "m",  2, &alias4, 1 },
+	{ "alias",          CMD_FRAME, "-5", 1, &alias4, 1 },
+	{ "alias",          CMD_FRAME, "99", 1, &alias4, 1 },
+	{ "alias",          CMD_FRAME, "2",  1, &alias4, 0 },
+	{ "alias",          CMD_NEXT,  "",   1, &alias4, 1 },
+	{ "alias",          CMD_NEXT,  "",   1, &alias4, 3 },
+	{ "alias",          CMD_NEXT,  "",   1, &alias4, -5 },
+	{ "alias",          CMD_NEXT,  "",   1, &alias4, NAN },
+	{ "alias",          CMD_PREV,  "",   1, &alias4, 2 },
+	{ "alias",          CMD_PREV,  "",   1, &alias4, 0 },
+	{ "alias",          CMD_PREV,  "",   1, &alias4, 9 },
+	{ "alias",          CMD_PREV,  "",   1, &alias4, NAN },
 };
 
 static void run (int i)
 {
-	int k;
+	int k, mi = cases[i].modelindex;
 
 	memset (&alias_data, 0, sizeof(alias_data));
 	for (k = 0; k < 8; k++)
@@ -171,23 +210,33 @@ static void run (int i)
 	edicts[0].v.classname = 1;
 	edicts[1].v.classname = 12;
 	edicts[1].v.frame = cases[i].start;
-	edicts[1].v.modelindex = cases[i].modelindex;
+	edicts[1].v.modelindex = mi;
+	sv.active = !cases[i].dead;
 	sv.num_edicts = 2;
-	memset (&cl, 0, sizeof(cl));
-	if (cases[i].modelindex >= 0 && cases[i].modelindex < MAX_MODELS)
-		cl.model_precache[cases[i].modelindex] = cases[i].model;
+	for (k = 0; k < MAX_MODELS; k++)
+		cl.before[k] = cl.after[k] = &bogus;
+	memset (cl.model_precache, 0, sizeof(cl.model_precache));
+	cl.model_precache[0] = &bogus;
+	if (mi > 0 && mi < MAX_MODELS)
+		cl.model_precache[mi] = cases[i].model;
+	cl_want = cl;
+	if (cases[i].cmd == CMD_MODEL && !cases[i].dead && mi > 0 && mi < MAX_MODELS)
+		cl_want.model_precache[mi] = &loaded;
 	argv1 = cases[i].arg;
-	extradata_calls = prints = 0;
+	extradata_calls = forname_calls = prints = 0;
 	last_print[0] = 0;
 
 	switch (cases[i].cmd)
 	{
+	case CMD_MODEL: Host_Viewmodel_f (); break;
 	case CMD_FRAME: Host_Viewframe_f (); break;
 	case CMD_NEXT:  Host_Viewnext_f (); break;
 	case CMD_PREV:  Host_Viewprev_f (); break;
 	}
-	printf ("ok|%g|%d|%d|%s\n", edicts[1].v.frame, extradata_calls,
-		prints, last_print);
+	printf ("ok|%g|%d|%d|%s|%s\n", edicts[1].v.frame,
+		extradata_calls + forname_calls, prints,
+		memcmp (&cl, &cl_want, sizeof(cl)) ? "changed" : "as-wanted",
+		last_print);
 }
 
 int main (void)
@@ -214,19 +263,27 @@ int main (void)
 }
 '''
 
+# What a case that must do nothing prints, by model.
+REFUSAL = {
+    "server off": "No viewthing on map",
+}
 NO_MODEL = "viewthing has no alias model"
+NO_SLOT = "viewthing has no model slot"
 
-# (model, command, argument, start frame) -> (frame after, frame name printed)
+# Valid alias model: (command, argument, start) -> (frame after, line printed)
 ALIAS = {
+    ("viewmodel", "m", "1"): ("0", None),
     ("viewframe", "-5", "1"): ("0", None),
     ("viewframe", "99", "1"): ("3", None),
     ("viewframe", "2", "0"): ("2", None),
     ("viewnext", "", "1"): ("2", "frame 2: f2"),
     ("viewnext", "", "3"): ("3", "frame 3: f3"),
     ("viewnext", "", "-5"): ("0", "frame 0: f0"),
+    ("viewnext", "", "nan"): ("0", "frame 0: f0"),
     ("viewprev", "", "2"): ("1", "frame 1: f1"),
     ("viewprev", "", "0"): ("0", "frame 0: f0"),
     ("viewprev", "", "9"): ("3", "frame 3: f3"),
+    ("viewprev", "", "nan"): ("0", "frame 0: f0"),
 }
 
 
@@ -253,7 +310,7 @@ def main():
         exe = Path(work) / "viewframe"
         c.write_text(program)
         r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-w",
-                            "-o", str(exe), str(c)],
+                            "-o", str(exe), str(c), "-lm"],
                            capture_output=True, text=True)
         if r.returncode:
             fail("the lifted view commands no longer compile against the "
@@ -262,35 +319,38 @@ def main():
                              text=True).stdout.splitlines()
 
     errors = []
-    print("%-15s %-10s %-4s %-6s %-10s %-6s %-9s %-6s %s" % (
-        "model", "command", "arg", "start", "result", "frame", "extradata",
-        "prints", "last line"))
+    fmt = "%-16s %-10s %-4s %-6s %-10s %-6s %-6s %-6s %-10s %s"
+    print(fmt % ("model", "command", "arg", "start", "result", "frame",
+                 "loads", "prints", "slots", "last line"))
     for line in out:
         what, cmd, arg, start, result, *rest = line.split("|")
-        frame, calls, prints, last = (rest + ["-", "-", "-", ""])[:4]
-        print("%-15s %-10s %-4s %-6s %-10s %-6s %-9s %-6s %s" % (
-            what, cmd, arg, start, result, frame, calls, prints, last))
+        frame, loads, prints, slots, last = (rest + ["-"] * 4 + [""])[:5]
+        print(fmt % (what, cmd, arg, start, result, frame, loads, prints,
+                     slots, last))
         tag = "%s %s%s on %s from frame %s" % (cmd, arg, " " if arg else "",
                                                  what, start)
         if result != "ok":
             errors.append("%s: %s" % (tag, result))
             continue
+        if slots != "as-wanted":
+            errors.append("%s: model slots %s" % (tag, slots))
         if what == "alias":
-            want_frame, want_name = ALIAS[(cmd, arg, start)]
+            want_frame, want_line = ALIAS[(cmd, arg, start)]
             if frame != want_frame:
                 errors.append("%s: frame %s, want %s" % (tag, frame, want_frame))
-            if want_name and last != want_name:
-                errors.append("%s: printed %r, want %r" % (tag, last, want_name))
-            if not want_name and prints != "0":
+            if want_line and last != want_line:
+                errors.append("%s: printed %r, want %r" % (tag, last, want_line))
+            if not want_line and prints != "0":
                 errors.append("%s: printed %r, want nothing" % (tag, last))
             continue
-        if calls != "0":
-            errors.append("%s: Mod_Extradata called" % tag)
+        want = REFUSAL.get(what, NO_SLOT if cmd == "viewmodel" else NO_MODEL)
+        if loads != "0":
+            errors.append("%s: loaded a model (Mod_Extradata/Mod_ForName)" % tag)
         if frame != start:
             errors.append("%s: frame changed to %s" % (tag, frame))
-        if prints != "1" or last != NO_MODEL:
+        if prints != "1" or last != want:
             errors.append("%s: want one %r line, got %s lines, last %r"
-                          % (tag, NO_MODEL, prints, last))
+                          % (tag, want, prints, last))
 
     for e in errors:
         print("FAIL: " + e)

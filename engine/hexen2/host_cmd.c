@@ -2337,7 +2337,8 @@ static edict_t *FindViewthing (void)
 	int		i;
 	edict_t	*e;
 
-	for (i = 0; i < sv.num_edicts; i++)
+	/* sv.num_edicts and the edicts outlive a disconnect (#805). */
+	for (i = 0; sv.active && i < sv.num_edicts; i++)
 	{
 		e = EDICT_NUM(i);
 		if ( !strcmp (PR_GetString(e->v.classname), "viewthing") )
@@ -2368,7 +2369,7 @@ static float ClampViewframe (qmodel_t *m, float f)
 {
 	if (f >= m->numframes)
 		f = m->numframes - 1;
-	if (f < 0)
+	if (!(f >= 0))	/* NaN too */
 		f = 0;
 	return f;
 }
@@ -2382,6 +2383,7 @@ static void Host_Viewmodel_f (void)
 {
 	edict_t		*e;
 	qmodel_t	*m;
+	int		i;
 
 	/* Mod_FindName("") is Sys_Error("NULL name"), crash=false or not (#800). */
 	if (Cmd_Argc() < 2 || !*Cmd_Argv(1))
@@ -2393,6 +2395,12 @@ static void Host_Viewmodel_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
+	i = (int)e->v.modelindex;
+	if (i <= 0 || i >= MAX_MODELS)
+	{
+		Con_Printf ("viewthing has no model slot\n");
+		return;
+	}
 
 	m = Mod_ForName (Cmd_Argv(1), false);
 	if (!m)
@@ -2402,7 +2410,7 @@ static void Host_Viewmodel_f (void)
 	}
 
 	e->v.frame = 0;
-	cl.model_precache[(int)e->v.modelindex] = m;
+	cl.model_precache[i] = m;
 }
 
 /*
