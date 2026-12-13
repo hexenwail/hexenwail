@@ -36,6 +36,12 @@ void fish_hover(void);
 void fish_move(void);
 
 
+// [2026-12-13] Komi - Fish never set FL_ALIVE, and a removed leader's slot can belong to another entity.
+float fish_is_live(entity fish)
+{
+	return (fish.classname == "monster_fish" && fish.modelindex);
+}
+
 float fish_friends(void)
 {
 	entity item,test;
@@ -44,26 +50,25 @@ float fish_friends(void)
 	item = findradius(self.origin, 100);
 	while (item)
 	{
-		if (item.classname == "monster_fish" && item != self)
+		if (fish_is_live(item) && item != self)
 		{
 			// Hexenwail (#762): the walk looks for self up item's chain of
 			// leaders, so it follows only live fish.  Any other entity's
 			// goalentity is its own business (two monsters fighting each
 			// other point at each other), and following it could loop until
-			// the runaway limit, a Host_Error.  The chain ends at the first
-			// entity that is not a fish with a model, the leader test from
-			// fish_follow.  The step cap is a second guard against a cycle of
-			// fish, which a reused slot could make: a chain of 64 fish is
-			// refused as if it led to self.  Real schools are a few fish.
+			// the runaway limit, a Host_Error.  The step cap is a second
+			// guard, against a cycle of fish that does not pass through
+			// self, which a reused slot could make (upstream's walk, which
+			// has no cap, runs on one until the runaway limit).  A chain of
+			// 64 fish is refused as if it led to self.  Real schools are a
+			// few fish.
 			test = item.goalentity;
 			bad = FALSE;
 			steps = 0;
-			while(test != world && bad != TRUE)
+			while (fish_is_live(test) && !bad)
 			{
 				if (test == self)
 					bad = TRUE;
-				else if (test.classname != "monster_fish" || !test.modelindex)
-					test = world;
 				else
 				{
 					steps += 1;
@@ -88,7 +93,6 @@ float fish_friends(void)
 
 void fish_follow(void)
 {
-	float leader_ok;
 	entity hop;
 
 	thinktime self : HX_FRAME_TIME;
@@ -105,23 +109,24 @@ void fish_follow(void)
 	if (random() > 0.1)
 		return;
 
-	// Hexenwail (#759): every write below goes through goalentity, and a
-	// freed leader's slot can be reused by any entity half a second later.
-	// fish_leader_count shares its .union slot with the player's
-	// camera_time (entity.hc), so the leader, and the leader's leader
-	// before we follow it, must still be fish before anything is written
-	// through them.  The test is the one #758 added; see the orphan
-	// branch below.  The parentheses matter: hcc binds "=" (priority 5)
-	// tighter than "&&" (6), so without them this is (leader_ok = a == b) && c.
-	leader_ok = (self.goalentity.classname == "monster_fish" && self.goalentity.modelindex);
+	// [2026-12-13] Komi - Leave the school before writing a counter that would now belong to world or another entity.
+	// Hexenwail (#759): fish_leader_count shares its .union slot with the
+	// player's camera_time (entity.hc), so nothing below may write through
+	// a leader, or a leader's leader, that is no longer a fish.
+	if (!fish_is_live(self.goalentity) || self.goalentity == self)
+	{
+		self.goalentity = world;
+		self.monster_stage = FISH_STAGE_MOVE;
+		self.think = fish_hover;
+		return;
+	}
 
 	if (random() < .05)
 	{
 		self.monster_duration = random(250,450);
 		self.monster_stage = FISH_STAGE_BORED;
 		self.think = fish_hover;
-		if (leader_ok)
-			self.goalentity.fish_leader_count -= 1;
+		self.goalentity.fish_leader_count -= 1;
 		self.goalentity = world;
 		//dprint("Fish got bored\n");
 		//self.drawflags (-) MLS_ABSLIGHT;
@@ -129,36 +134,14 @@ void fish_follow(void)
 	}
 
 	self.movedir = self.monster_last_seen - self.origin + randomv('-20 -20 -25', '20 20 25');
-	if (leader_ok)
+	hop = self.goalentity.goalentity;
+	if (fish_is_live(hop) && hop != self)
 	{
-		hop = self.goalentity.goalentity;
-		if (hop.classname == "monster_fish" && hop.modelindex)
-		{
-			self.goalentity.fish_leader_count -= 1;
-			self.goalentity = hop;
-			self.goalentity.fish_leader_count += 1;
-		}
+		self.goalentity.fish_leader_count -= 1;
+		self.goalentity = hop;
+		self.goalentity.fish_leader_count += 1;
 	}
-
-	if (!leader_ok)
-	{	// [2026-06-12] jsH2+ (HoT/uhexen2): a dead or removed school
-		// leader read as the map origin - the whole school swam to
-		// '0 0 0'. An orphaned fish just keeps its last heading.
-		// Hexenwail: fish never carry FL_ALIVE (monster_fish sets no
-		// flags2), so upstream's "!(flags2 & FL_ALIVE)" test orphaned
-		// every follower, and the next bored roll then wrote
-		// fish_leader_count on world ("assignment to world entity").
-		// A dead fish is removed at once (fish_die), and a freed or
-		// reused slot fails one of these two tests. Back to the move
-		// stage, so it looks for a new leader instead of following world.
-		// No fish_leader_count -= 1 here: the leader failed the test, so
-		// the slot is no longer the fish we counted on, and the write would
-		// land on whatever owns it now (#759).
-		self.goalentity = world;
-		self.monster_stage = FISH_STAGE_MOVE;
-	}
-	else
-		self.monster_last_seen = self.goalentity.origin;
+	self.monster_last_seen = self.goalentity.origin;
 
 	self.count = 80 + random(20);
 	self.movedir_x /= self.count;

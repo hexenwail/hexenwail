@@ -238,6 +238,20 @@ class VM:
                 setf(b, f32(f(b) + f(a) if n == "ADDSTORE_F" else f(b) - f(a)))
             elif n in ("EQ_E", "NE_E"):
                 setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_E")))
+            elif n in ("EQ_FNC", "NE_FNC"):
+                setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_FNC")))
+            # x (+) f and x (-) f: b is the target, no result.
+            elif n in ("BITSET", "BITCLR"):
+                x, m = int(f(b)), int(f(a))
+                setf(b, float(x | m if n == "BITSET" else x & ~m))
+            elif n in ("BITSETP", "BITCLRP"):
+                ptr = self.g[b]
+                key = self.ent(ptr >> PTR_SHIFT, ptr & ((1 << PTR_SHIFT) - 1))
+                x = int(struct.unpack("<f", struct.pack(
+                    "<i", self.ents.get(key, 0)))[0])
+                m = int(f(a))
+                self.ents[key] = struct.unpack("<i", struct.pack(
+                    "<f", float(x | m if n == "BITSETP" else x & ~m)))[0]
             elif n == "ADD_F":
                 setf(c, f32(f(a) + f(b)))
             elif n == "SUB_F":

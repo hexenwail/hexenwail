@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""Behaviour checks for jsHexen2-progs changes ported into h2 and portals.
+
+Each case runs a compiled function from the images given, in the
+interpreter tools/test_hcc_two_calls.py uses (pr_exec.c's opcodes), with
+the builtins it reaches stubbed, and checks what it wrote.  Running the
+code rather than matching statement patterns means any correct way of
+writing the change passes.  A function an image does not have (h2's
+progs.dat has no rider.hc; only portals has the Tempest Staff or a thrown
+torch) is skipped for that image.
+
+Sync of 2026-12-13 (jsHexen2-progs 9b682a6..fbbfb36):
+
+  Torch light (0245829, 7caf329).  DropTorchBlaze is the one place the
+  torch gives up its light, from DimTorch, KillTorch and throw_torch.  It
+  acts only while the player has a torch (AFL_TORCH or EF_TORCHLIGHT), so
+  another effect's EF_BRIGHTLIGHT on a player without one is left alone.
+  It drops a BRIGHT the torch left without its EF_TORCHLIGHT bit (a save
+  from before 660f17b, where EF_TORCHLIGHT was 6), even in a save made
+  after the torch dimmed and in throw_torch, which used to clear AFL_TORCH
+  first.  It leaves BRIGHT on while an invincible Paladin's glow, the
+  firing Sunstaff or a lit Tempest Staff charge shares it; the charge then
+  owns the light (lefty cleared) and turns it off on release.
+  sunstaff_deselect drops the Sunstaff's BRIGHT when a weapon switch cuts
+  the firing loop short, unless a blazing torch owns it.
+
+  Snake (8a79edd).  wake_effect does nothing for a snake with no health
+  left, and no longer spawns an entity it never uses or removes.
+
+  Rider exit (01294a9).  In single player, rider_eol leaves a dead player
+  on the death screen instead of starting the intermission to the next
+  hub.  Coop, deathmatch and a Rider with no destination map (the endings)
+  go on as before.
+
+Usage:
+  test_jsp_sync_fixes.py PROGS.DAT...
+
+Pass the three single-player images: data1/progs.dat, data1/progs2.dat
+and portals/progs.dat.  Not hw/hwprogs.dat or siege/hwprogs.dat:
+HexenWorld game code is frozen for server compatibility (#767).
+"""
+
+from pathlib import Path
+import re
+import struct
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from qcdis import Progs  # noqa: E402
+import test_hcc_two_calls as two_calls  # noqa: E402
+
+OFS_RETURN = two_calls.OFS_RETURN
+OFS_PARM0 = two_calls.OFS_PARM0
+WORLD, SELF, OTHER = 0, 1, 2
+
+
+def constants():
+    """Values from constant.hc, by name: portals is built with -on, which
+    drops the names from the image.  h2 and portals agree on every one
+    used here; the test refuses to run if they do not."""
+    want = ("EF_BRIGHTLIGHT EF_DIMLIGHT EF_TORCHLIGHT AFL_TORCH "
+            "ART_INVINCIBILITY ART_INVISIBILITY CLASS_PALADIN DEAD_DEAD "
+            "DAMAGE_YES FL_ALIVE").split()
+    got = {}
+    for tree in ("h2", "portals"):
+        text = (ROOT / "gamecode/hc" / tree / "constant.hc").read_text(errors="replace")
+        vals = {}
+        for name in want:
+            m = re.search(r"^\s*float\s+%s\s*=\s*([0-9.]+)\s*;" % name, text, re.M)
+            if not m:
+                raise SystemExit("%s/constant.hc: no %s" % (tree, name))
+            vals[name] = float(m.group(1))
+        if got and got != vals:
+            raise SystemExit("h2 and portals constant.hc disagree: %s, %s" % (got, vals))
+        got = vals
+    return got
+
+
+def frames(path):
+    """$frame name -> index, in declaration order, as hcc numbers them."""
+    names = []
+    for line in path.read_text(errors="replace").splitlines():
+        if line.startswith("$frame"):
+            names += line.split()[1:]
+    return {n: i for i, n in enumerate(names)}
+
+
+C = constants()
+LW = frames(ROOT / "gamecode/hc/portals/lightwp.hc")
+EF_BRIGHT, EF_DIM, EF_TORCH = C["EF_BRIGHTLIGHT"], C["EF_DIMLIGHT"], C["EF_TORCHLIGHT"]
+
+# QC functions run as stubs: they only record that they were called.
+STUB_FUNCS = ("CreateGreySmoke", "snake_wake", "snake_sleep",
+              "FreezeAllEntities", "W_SetCurrentAmmo")
+
+
+def bits(x):
+    return struct.unpack("<i", struct.pack("<f", x))[0]
+
+
+def flt(i):
+    return struct.unpack("<f", struct.pack("<i", i))[0]
+
+
+class SyncVM(two_calls.VM):
+    def __init__(self, img):
+        super().__init__(img.p)
+        self.img = img
+        self.world_is_readonly = True
+        self.builtins = {-fn[0]: img.p.string(fn[4])
+                         for fn in img.p.functions if fn[0] < 0}
+        self.stubs = {img.p.funcbyname[n]: n for n in STUB_FUNCS
+                      if n in img.p.funcbyname}
+        self.called = []
+        self.cvars = {}
+        self.next_ent = 10
+
+    def call(self, fnum, depth=0):
+        if fnum in self.stubs:
+            self.called.append(self.stubs[fnum])
+            return
+        super().call(fnum, depth)
+
+    def builtin(self, num):
+        name = self.builtins.get(num)
+        self.called.append(name)
+        if name == "spawn":
+            self.next_ent += 1
+            self.g[OFS_RETURN] = self.next_ent
+        elif name == "find":
+            start, fld = self.g[OFS_PARM0], self.g[OFS_PARM0 + 3]
+            match = self.p.string(self.g[OFS_PARM0 + 6])
+            ents = sorted({e for e, _ in self.ents if e > start})
+            self.g[OFS_RETURN] = next(
+                (e for e in ents
+                 if self.p.string(self.ents.get((e, fld), 0)) == match), WORLD)
+        elif name == "cvar":
+            self.setf(OFS_RETURN, self.cvars.get(self.s(OFS_PARM0), 0.0))
+        elif name in ("advanceweaponframe", "AdvanceFrame"):
+            self.setf(OFS_RETURN, 0.0)      # WF_NORMAL_ADVANCE
+        elif name in ("sound", "stopSound", "setorigin", "makevectors",
+                      "WriteByte", "dprint", "remove"):
+            pass
+        else:
+            raise two_calls.VMError("builtin %r (#%d) is not stubbed" % (name, num))
+
+
+class Image:
+    def __init__(self, path):
+        self.path = path
+        self.p = p = Progs(path)
+        self.glob = {}
+        for _t, ofs, s in p.globaldefs:
+            self.glob.setdefault(p.string(s), ofs)
+        self.fld = {}
+        for _t, ofs, s in p.fielddefs:
+            self.fld.setdefault(p.string(s), ofs)
+        self.strings = p.buf[p.ofs_str:p.ofs_str + p.n_str]
+
+    def string_ofs(self, text):
+        i = self.strings.find(b"\0" + text.encode() + b"\0")
+        if i < 0:
+            raise SystemExit("%s: no string %r" % (self.path, text))
+        return i + 1
+
+    def has(self, *names):
+        return all(n in self.p.funcbyname for n in names)
+
+    def vm(self):
+        vm = SyncVM(self)
+        vm.g[self.glob["self"]] = SELF
+        vm.g[self.glob["world"]] = WORLD
+        vm.setf(self.glob["time"], 10.0)
+        return vm
+
+    def setf(self, vm, e, name, x):
+        vm.ents[(e, self.fld[name])] = bits(x)
+
+    def getf(self, vm, e, name):
+        return flt(vm.ents.get((e, self.fld[name]), 0))
+
+    def sets(self, vm, e, name, text):
+        vm.ents[(e, self.fld[name])] = self.string_ofs(text) if text else 0
+
+    def setfn(self, vm, e, name, func):
+        vm.ents[(e, self.fld[name])] = self.p.funcbyname[func]
+
+    def run(self, vm, func, parm0=None):
+        if parm0 is not None:
+            vm.g[OFS_PARM0] = parm0
+        vm.call(self.p.funcbyname[func])
+
+
+def expect(bad, label, got, want):
+    if got != want:
+        bad.append("%s %g, want %g" % (label, got, want))
+
+
+# ---- torch ----------------------------------------------------------------
+
+def torch_cases(img):
+    """Yield (name, failure or None)."""
+
+    def case(name, func, player, want_effects, extra=None, parm0=None):
+        if not img.has(func):
+            return None
+        vm = img.vm()
+        img.sets(vm, SELF, "classname", "player")
+        img.setf(vm, SELF, "effects", player.get("effects", 0.0))
+        img.setf(vm, SELF, "artifact_flags", player.get("flags", 0.0))
+        img.setf(vm, SELF, "artifact_active", player.get("active", 0.0))
+        img.setf(vm, SELF, "playerclass", player.get("class", 2.0))
+        img.setf(vm, SELF, "weaponframe", player.get("frame", 0.0))
+        img.setf(vm, SELF, "lefty", player.get("lefty", 0.0))
+        if "weapon" in player:
+            img.setfn(vm, SELF, "th_weapon", player["weapon"])
+        try:
+            img.run(vm, func, parm0)
+        except two_calls.VMError as e:
+            return name, "VM error: %s" % e
+        bad = []
+        expect(bad, "effects", img.getf(vm, SELF, "effects"), want_effects)
+        if extra:
+            extra(vm, bad)
+        return name, "; ".join(bad) or None
+
+    def no_torch_flag(vm, bad):
+        expect(bad, "artifact_flags", img.getf(vm, SELF, "artifact_flags"), 0.0)
+
+    def lefty_cleared(vm, bad):
+        expect(bad, "lefty", img.getf(vm, SELF, "lefty"), 0.0)
+
+    torch = C["AFL_TORCH"]
+    blaze = EF_DIM + EF_BRIGHT + EF_TORCH
+    legacy = EF_DIM + EF_BRIGHT              # BRIGHT, no EF_TORCHLIGHT
+    paladin = {"class": C["CLASS_PALADIN"], "active": C["ART_INVINCIBILITY"]}
+    cases = [
+        case("DimTorch, blazing torch", "DimTorch",
+             {"effects": blaze, "flags": torch}, EF_DIM),
+        case("DimTorch, old save's BRIGHT", "DimTorch",
+             {"effects": legacy, "flags": torch}, EF_DIM),
+        case("KillTorch, old save's BRIGHT after the dim", "KillTorch",
+             {"effects": legacy, "flags": torch}, 0.0, no_torch_flag),
+        case("KillTorch, no torch: another effect's BRIGHT stays", "KillTorch",
+             {"effects": EF_BRIGHT}, EF_BRIGHT),
+        case("DimTorch, invincible Paladin keeps the glow", "DimTorch",
+             dict(paladin, effects=blaze, flags=torch), EF_DIM + EF_BRIGHT),
+        case("DimTorch, firing Sunstaff keeps its light", "DimTorch",
+             {"effects": blaze, "flags": torch, "weapon": "sunstaff_fire_loop"},
+             EF_DIM + EF_BRIGHT),
+    ]
+    if img.has("lightning_fire_normal"):
+        cases += [
+            case("DimTorch, lit Tempest charge takes the light", "DimTorch",
+                 {"effects": blaze, "flags": torch, "lefty": 1.0,
+                  "weapon": "lightning_fire_normal", "frame": LW["normal5"]},
+                 EF_DIM + EF_BRIGHT, lefty_cleared),
+            case("DimTorch, Tempest held between balls takes the light", "DimTorch",
+                 {"effects": blaze, "flags": torch, "lefty": 1.0,
+                  "weapon": "lightning_fire_normal", "frame": LW["fidle3"]},
+                 EF_DIM + EF_BRIGHT, lefty_cleared),
+            case("DimTorch, dark Tempest loop", "DimTorch",
+                 {"effects": blaze, "flags": torch,
+                  "weapon": "lightning_fire_normal", "frame": LW["normal16"]},
+                 EF_DIM),
+        ]
+    if img.has("throw_torch"):
+        cases += [
+            case("throw_torch, old save's BRIGHT", "throw_torch",
+                 {"effects": legacy, "flags": torch}, 0.0, no_torch_flag,
+                 parm0=OTHER),
+            case("throw_torch, blazing torch", "throw_torch",
+                 {"effects": blaze, "flags": torch}, 0.0, no_torch_flag,
+                 parm0=OTHER),
+        ]
+    if img.has("sunstaff_deselect", "sunstaff_fire_loop"):
+        cases += [
+            case("sunstaff_deselect mid-fire drops the staff's light",
+                 "sunstaff_deselect",
+                 {"effects": EF_BRIGHT, "weapon": "sunstaff_fire_loop"}, 0.0),
+            case("sunstaff_deselect mid-fire, blazing torch keeps it",
+                 "sunstaff_deselect",
+                 {"effects": EF_BRIGHT + EF_TORCH + EF_DIM, "flags": torch,
+                  "weapon": "sunstaff_fire_loop"}, EF_BRIGHT + EF_TORCH + EF_DIM),
+            case("sunstaff_deselect at rest leaves BRIGHT",
+                 "sunstaff_deselect",
+                 {"effects": EF_BRIGHT, "weapon": "sunstaff_select"}, EF_BRIGHT),
+        ]
+    for c in cases:
+        if c is not None:
+            yield c
+
+
+# ---- snake ----------------------------------------------------------------
+
+def snake_cases(img):
+    if not img.has("wake_effect"):
+        return
+
+    def case(name, health, colormap, check):
+        vm = img.vm()
+        img.setf(vm, SELF, "health", health)
+        img.setf(vm, SELF, "colormap", colormap)
+        img.setfn(vm, SELF, "use", "wake_effect")
+        try:
+            img.run(vm, "wake_effect")
+        except two_calls.VMError as e:
+            return name, "VM error: %s" % e
+        bad = []
+        if "spawn" in vm.called:
+            bad.append("spawned an entity")
+        check(vm, bad)
+        return name, "; ".join(bad) or None
+
+    def c_dead(vm, bad):
+        if vm.called:
+            bad.append("called %s" % ", ".join(vm.called))
+        expect(bad, "colormap", img.getf(vm, SELF, "colormap"), 3.0)
+
+    def c_wakes(vm, bad):
+        if "snake_wake" not in vm.called:
+            bad.append("snake_wake not called")
+        expect(bad, "colormap", img.getf(vm, SELF, "colormap"), 0.0)
+        expect(bad, "takedamage", img.getf(vm, SELF, "takedamage"), C["DAMAGE_YES"])
+
+    def c_sleeps(vm, bad):
+        if "snake_sleep" not in vm.called:
+            bad.append("snake_sleep not called")
+        expect(bad, "colormap", img.getf(vm, SELF, "colormap"), 3.0)
+
+    yield case("wake_effect, no health left", 0.0, 3.0, c_dead)
+    yield case("wake_effect, negative health", -40.0, 3.0, c_dead)
+    yield case("wake_effect, asleep: wakes", 1200.0, 3.0, c_wakes)
+    yield case("wake_effect, awake: sleeps", 1200.0, 0.0, c_sleeps)
+
+
+# ---- rider exit -----------------------------------------------------------
+
+def rider_cases(img):
+    if not img.has("rider_eol"):
+        return
+
+    def case(name, deadflag, coop, has_map, want_intermission):
+        vm = img.vm()
+        img.setf(vm, SELF, "count", 1.0)
+        img.sets(vm, SELF, "classname", "rider_death")
+        # Any non-empty string will do for a destination map.
+        img.sets(vm, SELF, "map", "player" if has_map else "")
+        img.sets(vm, OTHER, "classname", "player")
+        img.setf(vm, OTHER, "deadflag", deadflag)
+        vm.setf(img.glob["coop"], coop)
+        vm.cvars["registered"] = 1.0
+        try:
+            img.run(vm, "rider_eol")
+        except two_calls.VMError as e:
+            return name, "VM error: %s" % e
+        bad = []
+        expect(bad, "intermission_running",
+               vm.f(img.glob["intermission_running"]), want_intermission)
+        return name, "; ".join(bad) or None
+
+    dead = C["DEAD_DEAD"]
+    yield case("rider_eol, single player, dead: stays on the death screen",
+               dead, 0.0, True, 0.0)
+    yield case("rider_eol, single player, alive: intermission", 0.0, 0.0, True, 1.0)
+    yield case("rider_eol, coop, dead: intermission", dead, 1.0, True, 1.0)
+    yield case("rider_eol, no destination map, dead: intermission",
+               dead, 0.0, False, 1.0)
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    failed = ran = 0
+    for path in argv[1:]:
+        img = Image(path)
+        for gen in (torch_cases, snake_cases, rider_cases):
+            for name, why in gen(img):
+                ran += 1
+                if why:
+                    failed += 1
+                    print("FAIL %s: %s: %s" % (path, name, why))
+    if failed:
+        print("%d failure(s) of %d cases" % (failed, ran))
+        return 1
+    if not ran:
+        print("FAIL: no case ran")
+        return 1
+    print("PASS (%d cases, %d images)" % (ran, len(argv) - 1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
