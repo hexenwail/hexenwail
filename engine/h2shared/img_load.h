@@ -11,6 +11,18 @@
  * 16 covers 32768x32768, far past anything gl_max_size will accept. */
 #define IMG_MAX_MIPS	16
 
+/* Largest PNG/JPEG side stb_image will decode (STBI_MAX_DIMENSIONS).  A worst
+ * case 8192x8192 decode peaks above 512 MiB, which the browser build's 2 GB
+ * heap cannot spare, so the web gets the 4096 that TGA and PCX already use.
+ * #ifndef so a test can build the other value. */
+#ifndef IMG_MAX_DECODE_DIM
+#if defined(__EMSCRIPTEN__)
+#define IMG_MAX_DECODE_DIM	4096
+#else
+#define IMG_MAX_DECODE_DIM	8192
+#endif
+#endif
+
 /* Extension-less paths probed for one texture name: the per-map override
  * directory, then the shared textures/ pool. */
 #define IMG_MAX_CANDIDATES	2
