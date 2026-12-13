@@ -42,12 +42,36 @@ The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 -------------------------------------------------------------------
 The same pinned commit also ships whole, as a game-code setting of its own:
 flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
-unmodified, with upstream's compiler (jsHexen2-hcc 1.0.3, built from source
+unmodified, with upstream's compiler (jsHexen2-hcc 1.0.5, built from source
 as packages.jshexen2-hcc; our hcc cannot build it), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
-Re-audit for fbbfb36 (the 2026-12-13 sync), the same compiler:
+Re-audit for jsHexen2-hcc 1.0.5 (00925e7), same source (fbbfb36):
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.5 and
+  upstream's win32 hcc.exe (v1.0.5 release; zip sha256 5c0ec78d...38df1af,
+  the asset digest GitHub lists; hcc.exe sha256 3b7527e7...ec1dc8; under
+  Wine 11) compile fbbfb36 to the same file, 1035696 bytes, sha256
+  6f3f0deaacfc3f41b81eb3a3489bda5742b389adfb7a80f310aaf857f7f58617, file
+  crc 33079, progdefs crc 26905 (unchanged).  The build pins that sha256.
+- Against the 1.0.3 image of the same source (sha256 95fb2008..., file crc
+  40348): one byte differs.  It is in the compiler's stamp, the last
+  string in the string table ("jsHexen2-hcc 1.0.3 -ot" now reads 1.0.5),
+  which no def, function or global refers to.  Statements, functions,
+  field defs, global defs, initial globals and the progdefs CRC are
+  identical, so the code, the 511 fields and the 106 saved globals are
+  unchanged and old saves load.  None of 1.0.4's code generation fixes
+  applies to this tree.  Each upstream commit in v1.0.3..v1.0.5 was built
+  and run on fbbfb36: the stamp is the only change (1ac1c39 makes it
+  1.0.4, 00925e7 1.0.5).
+- 1.0.4 prints four new warnings for unchanged source; none changes
+  code.  client.hc 808, 811 and 814 (PutClientInServer's random class
+  pick): the ranges 0..1, 1..2, 2..3 and 3..4 share their ends, and the
+  first matching case wins, as it always did.  imp.hc 1041 (imp_touch):
+  self.think = self.th_pain runs a two-argument pain handler with none,
+  as Raven's code does.
+
+Re-audit for fbbfb36 (the 2026-12-13 sync), with jsHexen2-hcc 1.0.3:
 - Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.3 and
   upstream's win32 hcc.exe (v1.0.3, sha256 f9dd4b9b...ef51fd, under Wine)
   compile fbbfb36 to the same file, 1035696 bytes, sha256
