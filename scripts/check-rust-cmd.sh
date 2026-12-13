@@ -109,8 +109,8 @@ grep -q '^RESULT: PASS$' "$diff_log" || {
 # RESULT alone would still pass if the case list were cut down to nothing, so
 # both are floored one decimal place below what the arms produce today rather
 # than pinned, which would mean editing the gate every time a case is added.
-# Observed today: client 9 cases / 23792 bytes, client-nosound 9 / 23784,
-# serveronly 8 / 19803, hwsv 9 / 20363.
+# Observed today: client 9 cases / 24726 bytes, client-nosound 9 / 24714,
+# serveronly 8 / 20733, hwsv 9 / 21293.
 arm_lines=$(grep -cE '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
 if [ "$arm_lines" -lt 4 ]; then
 	echo "FAIL: expected four arm summaries, found $arm_lines" >&2
