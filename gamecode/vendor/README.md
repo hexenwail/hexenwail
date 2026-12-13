@@ -54,7 +54,7 @@ The pinned commit also ships unmodified, as the `jsHexen2` game-code setting
 (`sv_gamecode 3`, GitHub #731). `packages.gamecode-jshexen2` fetches the
 pinned commit by hash, so a flake fetched without submodules still builds. It
 compiles `portals/` the way upstream's README says, with upstream's compiler,
-jsHexen2-hcc 1.0.2 (`packages.jshexen2-hcc`, built from source with no
+jsHexen2-hcc 1.0.3 (`packages.jshexen2-hcc`, built from source with no
 patches; our hcc cannot build this source). The result installs as
 `share/hexenwail/variants/jshexen2/portals/progs.dat`. The only change at
 build time is copies of the Windows-cased files under the lowercase names

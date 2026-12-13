@@ -16,9 +16,11 @@ Language additions (dhcc has them too):
   field).  It makes no entity field of its own, and it hides a field of
   the same name inside its function, except that a .vector one may not
   share its name with a global whose name_x exists (name_x would still
-  mean the global).  It is not in progdefs.h.  jsHexen2-hcc 1.0.2 compiles such
-  parameters the same way; it has no field-typed locals, and there a
-  parameter named like a field is that field.
+  mean the global).  It is not in progdefs.h.  jsHexen2-hcc compiles such
+  parameters the same way; since 1.0.3 (its issue #3) a parameter named
+  like a field is its own parameter there too, and it rejects an ordinary
+  parameter whose global alias would shift a field argument.  It has no
+  field-typed locals.
 - "\\" in a string is one backslash, so message text can carry the
   "\1" to "\4" lettering escapes as "\\1".  \n and \" are the only other
   escapes.
