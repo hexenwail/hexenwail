@@ -51,9 +51,10 @@ Names (dhcc does the same):
   the next function's.  jsHexen2-hcc refuses the shape when a field
   parameter follows (its e89afbc); hcc compiles it correctly instead.
 - A vector (global, parameter or local) or a global .vector field whose
-  name_x, name_y or name_z is already declared is refused: that component took no word of its own, so the
-  vector ran into whatever was defined after it, and a vector parameter
-  moved every later parameter by one word.
+  name_x, name_y or name_z is already declared is refused: that
+  component took no word of its own, so the vector ran into whatever was
+  defined after it, and a vector parameter moved every later parameter
+  by one word.
 
 Temporaries (dhcc does the same):
 

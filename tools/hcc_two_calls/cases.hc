@@ -799,6 +799,14 @@ float(float health) f = { return health; };
 float() g = { return 4; };
 float() test = { health = 5; f(3); return g(); };
 
+// The same slot, when it is the function's only parameter: the argument
+// went into the first word the function allocated, here the immediate
+// 2, so f(99) returned 101 instead of 42 (audit of #775).
+// case global_parm_only_immediate: expect 42 warns health
+float health;
+float(float health) f = { return 40 + 2; };
+float() test = { return f(99); };
+
 // A vector whose component name is taken got no word for that component,
 // so it ran into the next definition, and a vector parameter moved every
 // later parameter a word: f returned 33, not 713.  Refused.
