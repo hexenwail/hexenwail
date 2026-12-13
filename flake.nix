@@ -320,6 +320,16 @@
           disallowedRequisites = map (o: pkgs.libsndfile.${o}) pkgs.libsndfile.outputs;
         });
 
+        # The launcher environment that makes `nix run` load the Mesa from
+        # this flake's pin instead of the host's driver.  Why, and what is
+        # kept from the host: scripts/nix-gl-env.sh.  packages.nixos-bundled
+        # sources it; checks.portable-gl tests the very same file.
+        glEnv = pkgs.runCommand "hexenwail-gl-env" { } ''
+          substitute ${./scripts/nix-gl-env.sh} $out \
+            --subst-var-by mesa ${pkgs.mesa} \
+            --subst-var-by mesaVersion ${pkgs.mesa.version}
+        '';
+
       in
       {
         packages = let
@@ -456,9 +466,24 @@
               };
               passthru = { inherit (nixosPkg) version; };
             } ''
-              mkdir -p $out/bin
-              cp ${nixosPkg}/bin/hexenwail $out/bin/hexenwail
-              chmod +w $out/bin/hexenwail
+              # bin/hexenwail is the launcher that points the GL and Vulkan
+              # loaders at our own Mesa (glEnv, scripts/nix-gl-env.sh) and
+              # execs the engine, libexec/hexenwail/bin/hexenwail.  Still
+              # named hexenwail, so `pkill -x hexenwail` and the process list
+              # read as before.  PR_FindBundleDir looks in
+              # <exedir>/../share/hexenwail, which from there is
+              # libexec/hexenwail/share: a symlink to the real share/ below.
+              mkdir -p $out/bin $out/libexec/hexenwail/bin
+              cp ${nixosPkg}/bin/hexenwail $out/libexec/hexenwail/bin/hexenwail
+              chmod +w $out/libexec/hexenwail/bin/hexenwail
+              ln -s ../../share $out/libexec/hexenwail/share
+              install -Dm644 ${glEnv} $out/libexec/hexenwail/gl-env.sh
+              cat > $out/bin/hexenwail <<EOF
+              #!${pkgs.runtimeShell}
+              . $out/libexec/hexenwail/gl-env.sh
+              exec -a "\$0" $out/libexec/hexenwail/bin/hexenwail "\$@"
+              EOF
+              chmod 755 $out/bin/hexenwail
 
               install -Dm644 \
                 ${gamecodePkg}/share/hexenwail/data1/progs.dat \
@@ -2236,6 +2261,27 @@ EOF
         # would conflate engine-build and gamecode-copy failures.
         checks = {
           nixos = self.packages.${system}.nixos;
+
+          # The `nix run` launcher loads our own Mesa, on a host with no
+          # driver at all (the sandbox) and ahead of a stale host Mesa, and
+          # keeps a host NVIDIA driver in front.  No game data and no engine
+          # build: it tests glEnv, the file bin/hexenwail sources, with
+          # eglinfo/vulkaninfo from the same pin standing in for the engine.
+          # The full engine run is scripts/portable-gl-smoke.sh.
+          #
+          # launcherenv_test is the engine's half: Sys_OpenURL's header,
+          # run under this same launcher env, must hand a spawned browser
+          # the player's environment back.
+          portable-gl = pkgs.runCommandCC "hexenwail-check-portable-gl" {
+            nativeBuildInputs = [ pkgs.mesa-demos pkgs.vulkan-tools ];
+          } ''
+            cp ${./engine/h2shared/sys_launcherenv.h} sys_launcherenv.h
+            $CC -std=gnu99 -Wall -Wextra -Werror -I. \
+              -o launcherenv_test ${./engine/tests/launcherenv_test.c}
+            bash ${./scripts/check-nix-gl-env.sh} ${glEnv} ${pkgs.mesa} \
+              $PWD/launcherenv_test > $out || { cat $out; exit 1; }
+            cat $out
+          '';
         };
 
         # Development shell for building and testing
