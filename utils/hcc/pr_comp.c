@@ -1261,16 +1261,47 @@ qboolean CO_WritesReturn (int first, qboolean callsOnly)
 
 //==========================================================================
 //
-// CO_SaveReturn
+// CO_WritesVar
 //
-// Inserts a copy of OFS_RETURN into a new temporary as statement `at`, and
-// returns the temporary.  `at` must be inside the expression being parsed:
-// no jump targets or patch pointers have been taken past it yet, so the
-// statements after it can move up by one.
+// True if a statement from `first` on may write any of the `size` words
+// at `ofs`, a named variable: a call, which can write any global, or a
+// store or non-pointer compound assignment to one of those words.  No
+// other statement writes a named variable; their results go to new
+// temporaries.
 //
 //==========================================================================
 
-def_t *CO_SaveReturn (int at, type_t *type)
+qboolean CO_WritesVar (int first, int ofs, int size)
+{
+	int		i, n;
+	const opcode_t	*op;
+
+	for (i = first; i < numstatements; i++)
+	{
+		if (statements[i].op >= OP_CALL0 && statements[i].op <= OP_CALL8)
+			return true;
+		op = &pr_opcodes[statements[i].op];
+		if (!op->right_associative || op->type_a == &def_pointer)
+			continue;
+		n = type_size[op->type_c->type->type];
+		if (statements[i].b < ofs + size && ofs < statements[i].b + n)
+			return true;
+	}
+	return false;
+}
+
+//==========================================================================
+//
+// InsertCopy
+//
+// Inserts a copy of the global at `src` into a new temporary as statement
+// `at`, and returns the temporary.  `at` must be inside the expression
+// being parsed: no jump targets or patch pointers have been taken past it
+// yet, so the statements after it can move up by one.
+//
+//==========================================================================
+
+static def_t *InsertCopy (int at, int src, type_t *type)
 {
 	def_t	*t;
 	int	op;
@@ -1296,11 +1327,38 @@ def_t *CO_SaveReturn (int at, type_t *type)
 		(numstatements-at) * sizeof(statement_linenums[0]));
 	numstatements++;
 	statements[at].op = op;
-	statements[at].a = OFS_RETURN;
+	statements[at].a = src;
 	statements[at].b = t->ofs;
 	statements[at].c = 0;
 	statement_linenums[at] = statement_linenums[at-1];
 	return t;
+}
+
+//==========================================================================
+//
+// CO_SaveReturn
+//
+// Copies OFS_RETURN into a new temporary at statement `at` (InsertCopy).
+//
+//==========================================================================
+
+def_t *CO_SaveReturn (int at, type_t *type)
+{
+	return InsertCopy(at, OFS_RETURN, type);
+}
+
+//==========================================================================
+//
+// CO_SaveValue
+//
+// Copies variable `src` into a new temporary at statement `at`
+// (InsertCopy).
+//
+//==========================================================================
+
+def_t *CO_SaveValue (int at, def_t *src)
+{
+	return InsertCopy(at, src->ofs, src->type);
 }
 
 //==========================================================================

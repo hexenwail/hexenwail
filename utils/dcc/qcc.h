@@ -325,6 +325,10 @@ typedef struct def_s
 	struct def_s	*scope;	// function the var was defined in, or NULL
 	int	initialized;	// 1 when a declaration included "= immediate"
 	int	alias;		// "alias": shares another def's storage, owns none
+	// An assignment's value is the variable it wrote, read where the
+	// value is used; PR_KeepReturn copies it out if code in between may
+	// write the variable again (#782).
+	int	assignedValue;
 } def_t;
 
 typedef union eval_s
@@ -383,6 +387,7 @@ typedef enum
 
 int	CopyString (const char *str);
 type_t	*PR_ParseType (void);
+type_t	*PR_FindType (type_t *type);
 const char	*PR_ParseName (void);
 void	PR_Lex (void);	// reads the next token into pr_token and classifies its type
 qboolean PR_Check (const char *string);

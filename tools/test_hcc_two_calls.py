@@ -52,6 +52,10 @@ RETURN and the OP_CALLn argument copies read three words whatever the
 operand's type, so the interpreter refuses one that runs past the globals
 (jsHexen2-hcc's a708f3b; hcc's ReserveGlobalTail, #120, pads for it).
 
+An assignment's value is the value assigned, even when a later argument
+or operand writes its variable again (#782, the asg_* cases), and an
+assignment in a precache call still puts its name in files.dat.
+
 Usage:
   test_hcc_two_calls.py COMPILER [--dhcc]
 
@@ -236,6 +240,16 @@ class VM:
             # f op= f on a global: b is the target, no result.
             elif n in ("ADDSTORE_F", "SUBSTORE_F"):
                 setf(b, f32(f(b) + f(a) if n == "ADDSTORE_F" else f(b) - f(a)))
+            elif n in ("MULSTORE_F", "DIVSTORE_F"):
+                setf(b, f32(f(b) * f(a) if n == "MULSTORE_F" else f(b) / f(a)))
+            # v op= v and v *= f, word by word as pr_exec.c.
+            elif n in ("ADDSTORE_V", "SUBSTORE_V"):
+                for i in range(3):
+                    setf(b + i, f32(f(b + i) + f(a + i) if n == "ADDSTORE_V"
+                                    else f(b + i) - f(a + i)))
+            elif n == "MULSTORE_V":
+                for i in range(3):
+                    setf(b + i, f32(f(b + i) * f(a)))
             elif n in ("EQ_E", "NE_E"):
                 setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_E")))
             elif n in ("EQ_FNC", "NE_FNC"):
@@ -478,6 +492,40 @@ def check_progdefs(compiler, work):
     return None
 
 
+# The precache lists (files.dat) come from the first argument of a call to
+# a function named precache_sound, precache_model or precache_file.  An
+# assignment there, or as the function called, must still name the
+# literal and the builtin (#782; jsHexen2-hcc e532c22 restored this after
+# its copies of assigned values had lost it).
+PRECACHE_SRC = (
+    "void end_sys_globals;\nvoid end_sys_fields;\n"
+    "void(string s) precache_sound = #1;\n"
+    "void(string s) precache_model = #2;\n"
+    "void(string s) f = {};\n"
+    "string snd = \"splash.wav\";\n"
+    "string mdl = \"thing.mdl\";\n"
+    "void() test = { local string x;\n"
+    "\t(f = precache_sound)(x = snd);\n"
+    "\tprecache_model(x = mdl);\n"
+    "};\n")
+PRECACHE_WANT = "1\n1 splash.wav\n1\n1 thing.mdl\n0\n"
+
+
+def check_precache(compiler, work):
+    src = Path(work) / "precache"
+    src.mkdir()
+    (src / "progs.src").write_text("../precache.dat\n\ncase.hc\n")
+    (src / "case.hc").write_text(PRECACHE_SRC)
+    r = subprocess.run([compiler, "-src", str(src)], capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        return "does not compile: " + (r.stdout + r.stderr)[-200:]
+    got = (src / "files.dat").read_text()
+    if got != PRECACHE_WANT:
+        return "files.dat is %r, want %r" % (got, PRECACHE_WANT)
+    return None
+
+
 PR_EXEC = ROOT / "engine/h2shared/pr_exec.c"
 
 
@@ -550,6 +598,11 @@ def main(argv):
         ran += 1
         err = check_progdefs(compiler, work)
         print("%-24s %s" % ("progdefs_field_parms", "ok" if err is None else
+                            "BAD: " + err))
+        failed += err is not None
+        ran += 1
+        err = check_precache(compiler, work)
+        print("%-24s %s" % ("precache_assigned", "ok" if err is None else
                             "BAD: " + err))
         failed += err is not None
     if dhcc:
