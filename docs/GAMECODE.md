@@ -1,7 +1,9 @@
 # Gamecode (`progs.dat`) — building, installing, precedence
 
-`gamecode/` holds the HexenC sources for the Hexen II game logic. `hcc`
-compiles them to the progs bytecode the server VM runs. This document covers
+`gamecode/` holds the HexenC sources for the Hexen II game logic. A HexenC
+compiler turns them into the progs bytecode the server VM runs: upstream
+jsHexen2-hcc for Hexen II and Portal of Praevus (#796), the frozen `hcc-hw` for
+HexenWorld and Siege. This document covers
 the `gamecode` flake output added under `uhexen2-zmb3`: how to build it, how to
 install the result, what it overrides, and what is still undecided.
 
@@ -31,8 +33,35 @@ nothing. See [Shipping](#shipping-in-the-release-bundle) and
 nix build .#gamecode
 ```
 
-Needs only `hcc` from `.#utils` and `.#hcc-hw`; no SDL, GL or codecs. A few
+Needs only `.#jshexen2-hcc` and `.#hcc-hw`; no SDL, GL or codecs. A few
 seconds per tree.
+
+`h2` (`progs.dat`, `progs2.dat`) and `portals` are compiled by upstream
+[jsHexen2-hcc](https://github.com/KoMiKoZa/jsHexen2-hcc) 1.0.5, consumed as-is
+(#796): one compiler for the single-player gamecode, maintained upstream, with
+our findings reported there (#792) rather than ported into our fork's `hcc`.
+It runs from inside each tree, because `-src` would put the path into every
+function's file name in the image. The build pins the three images' sha256s
+and fails on any compiler warning not in its allowlist; both lists, and why
+each allowed warning is benign or tracked, are in `flake.nix`'s
+`packages.gamecode` and the 2026-12-13 `gamecode/README` entry. Any `h2` or
+`portals` source edit therefore updates the pins, after checking what the new
+image does.
+
+Upstream has no `-os`, so every `""` literal gets its own nonzero string
+offset, as Raven's compiler gave it. Content tests see no difference; a raw
+`if (s)` on a field set to `""` does, and a save now writes `"model" ""` and
+similar keys. The 2026-12-13 `gamecode/README` entry lists every reachable
+case.
+
+Our `hcc` and `dhcc` still ship in `.#utils` beside `jshexen2-hcc`, frozen
+except for crash fixes, for mods that need what upstream lacks (version 7
+progs, `dhcc`, `-os`, `-dumpaliases`, and the language additions listed in
+`utils/hcc/README`, such as field-typed locals and `#1` builtins).
+`jshexen2-hcc` is the recommended compiler: it builds what we ship, so a mod
+built with it gets the code generation our images have. New compiler findings
+are reported upstream (#792) rather than ported into `utils/hcc`. HexenWorld
+and Siege are built by `hcc-hw`, our hcc as of the #706 audit (#768).
 
 All four HexenC trees are compiled, not just Hexen II's. A gamecode fix lands
 in `h2` and `portals`, so gating only `h2` would let `portals` break silently,
@@ -60,13 +89,13 @@ other trees have no such legacy to protect. Do not "make it consistent".
 The layout matches gamedir names, so the tree drops straight onto an install.
 It is also the layout upstream uses in `gamedata-all-1.29b.tgz`.
 
-| Path under `result/share/hexenwail/` | Source tree | Bytes at `ce8c9d1c4` |
+| Path under `result/share/hexenwail/` | Source tree | Bytes at #796 |
 |---|---|---|
-| `data1/progs.dat` | `gamecode/hc/h2` | 888,368 |
-| `data1/progs2.dat` | `gamecode/hc/h2` (`-name progs2.src`) | 838,712 |
-| `portals/progs.dat` | `gamecode/hc/portals` | 1,147,444 |
-| `hw/hwprogs.dat` | `gamecode/hc/hw` | 953,380 |
-| `siege/hwprogs.dat` | `gamecode/hc/siege` | 796,276 |
+| `data1/progs.dat` | `gamecode/hc/h2` | 795,864 |
+| `data1/progs2.dat` | `gamecode/hc/h2` (`-name progs2.src`) | 746,848 |
+| `portals/progs.dat` | `gamecode/hc/portals` | 988,188 |
+| `hw/hwprogs.dat` | `gamecode/hc/hw` | 951,168 |
+| `siege/hwprogs.dat` | `gamecode/hc/siege` | 796,188 |
 
 Those sizes are a snapshot for sanity-checking a build, not a contract — any
 gamecode edit moves them.
@@ -94,7 +123,8 @@ toolchain, and invalidate every cached build of them for every user — while a
 
 ### CI
 
-`ci.yml` runs `nix build .#gamecode`, so a `.hc` change that breaks `hcc` fails
+`ci.yml` runs `nix build .#gamecode`, so a `.hc` change that breaks the
+compiler, adds a warning or changes an image without updating its pin fails
 the build. `ci.yml` and `release.yml` build named packages one at a time and
 never sweep all of `packages` — a new output is invisible to CI until it is
 named explicitly. Keep it that way.
@@ -550,9 +580,9 @@ forever, together with the progdefs CRC each declares: `pr_raven_images[]` in
 through 1.11 share one, as do 1.12 and 1.12a), and the first cut, which read
 the release off it, called the CD's portals "1.12a". GitHub #160.
 Ours is matched on `HexenwailGamecode_YYYYMMDD`, a marker function every tree
-carries via `gamecode/hc/<tree>/ident.hc` — a *function* because `hcc` strips
-global names under `-on` (`hcc.c :: WriteData()`) in exactly the trees that need
-it, while function names always survive. That is also why the date rides in the
+carries via `gamecode/hc/<tree>/ident.hc` — a *function* because `-on` strips
+global names (our `hcc.c :: WriteData()`, and jsHexen2-hcc's "locals and
+unsaved globals get no names") in exactly the trees that need it, while function names always survive. That is also why the date rides in the
 name: the one form that could hold a value is the one that loses its name. It
 perturbs neither the entity field table nor the progdefs CRC; see that file for
 why. Older builds of ours, which predate the marker, still identify through a

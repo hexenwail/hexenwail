@@ -675,7 +675,7 @@
           # at all, so this needs neither buildInputs nor pkg-config, and
           # skipping the engine keeps SDL3/OpenGL/ALSA out of the closure.
           # install(TARGETS) in the two CMakeLists means the stock installPhase
-          # already places all 19 binaries in $out/bin.
+          # already places all 19 binaries in $out/bin; postInstall adds a 20th.
           utils = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-utils";
             inherit version;
@@ -689,11 +689,22 @@
               "-DBUILD_UTILS=ON"
             ];
 
+            # jshexen2-hcc is the recommended HexenC compiler: it builds the
+            # gamecode we ship (#796), so a mod built with it gets the same
+            # code generation.  Our hcc and dhcc still ship, frozen except
+            # for crash fixes, for what upstream lacks: version 7 progs,
+            # dhcc, -os, -dumpaliases, field-typed locals, #1 builtins.
+            postInstall = ''
+              install -Dm755 ${self.packages.${system}.jshexen2-hcc}/bin/jshexen2-hcc \
+                -t $out/bin
+            '';
+
             meta = with pkgs.lib; {
-              description = "Hexen II map, model and server tools (qbsp, light, vis, hcc, ...)";
+              description = "Hexen II map, model and server tools (qbsp, light, vis, jshexen2-hcc, hcc, ...)";
               longDescription = ''
                 The Hexen II mapping and modding toolchain: qbsp, light, vis and
-                jsh2colour for compiling maps, hcc/dhcc for HexenC bytecode,
+                jsh2colour for compiling maps, jshexen2-hcc (recommended; it
+                builds the bundled gamecode) and hcc/dhcc for HexenC bytecode,
                 genmodel for .mdl files, pak/qfiles for archives, plus the
                 HexenWorld master server and rcon clients.
               '';
@@ -813,13 +824,14 @@
             };
           };
 
-          # The HexenC gamecode, compiled to progs bytecode with hcc.
+          # The HexenC gamecode, compiled to progs bytecode: h2 and portals
+          # with upstream jsHexen2-hcc (#796), hw and siege with hcc-hw.
           #
           # This exists because gamecode fixes were rotting in place: nothing
           # in the build touched gamecode/, so a .hc edit that did not even
           # parse would land green, and every fix we made was inert for
           # players -- who run Raven's retail 1997 progs.dat.  Wiring it into
-          # CI makes hcc the gate.  uhexen2-zmb3.
+          # CI makes the compiler the gate.  uhexen2-zmb3.
           #
           # `release` stages three of these files for the player to copy --
           # data1/progs.dat, data1/progs2.dat and portals/progs.dat, and not
@@ -830,7 +842,8 @@
           # portals at once, and hw and siege must keep compiling to what
           # they are (frozen, #767) -- gating only h2 would let the others
           # break silently, which is the exact failure this output exists to
-          # stop.  They are seconds each and need only hcc and hcc-hw.
+          # stop.  They are seconds each and need only jshexen2-hcc and
+          # hcc-hw.
           gamecode = pkgs.stdenvNoCC.mkDerivation {
             pname = "hexenwail-gamecode";
             inherit version;
@@ -838,31 +851,56 @@
             src = gamecodeSrc;
 
             nativeBuildInputs = [
-              self.packages.${system}.utils
+              self.packages.${system}.jshexen2-hcc
               self.packages.${system}.hcc-hw
               pkgs.python3
             ];
 
             dontConfigure = true;
 
-            # hcc resolves progs.src's first token against -src and writes the
-            # .dat there, plus progdefs.h and files.dat beside it -- so it
-            # needs a writable tree.  stdenv's unpack already gave us one (the
-            # store copy is chmod u+w), hence no extra copy here.
+            # Both compilers write the .dat where progs.src's first token
+            # says, plus files.dat beside it, so they need a writable tree.
+            # stdenv's unpack already gave us one (the store copy is
+            # chmod u+w), hence no extra copy here.
+            #
+            # h2 and portals are compiled by upstream jsHexen2-hcc, run from
+            # inside each tree (#796).  Not with -src: upstream puts that
+            # path into every function's file name in the string table, so
+            # the bytes would depend on where the tree sits.  Upstream has
+            # no -os, so each "" literal gets its own nonzero string offset,
+            # as Raven's HCC gave it; the 2026-12-13 gamecode/README entry
+            # lists what that changes.  Upstream never fails a build on a
+            # warning, so each run's warnings are collected here and the
+            # checkPhase compares them with an allowlist.
             #
             # h2 alone omits -oi/-on: per gamecode/COMPILE those two make the
             # engine warn when loading pre-existing Hexen II saves.  The other
             # trees have no such legacy to protect.
             #
             # hw and siege are compiled by hcc-hw, the compiler of the #706
-            # audit, not by the current hcc: HexenWorld game code is frozen
-            # for server compatibility (#767), see hcc-hw above.
+            # audit: HexenWorld game code is frozen for server compatibility
+            # (#767), see hcc-hw above.  Their two lines must not change.
             buildPhase = ''
               runHook preBuild
 
-              hcc -src gamecode/hc/h2      -os
-              hcc -src gamecode/hc/h2      -os -name progs2.src
-              hcc -src gamecode/hc/portals -os -oi -on
+              warnings=$TMPDIR/hcc-warnings
+              : > "$warnings"
+              js() {
+                local image=$1; shift
+                local log
+                log=$TMPDIR/$(printf %s "$image" | tr / _).log
+                jshexen2-hcc -quiet "$@" > "$log" 2>&1 || {
+                  cat "$log" >&2
+                  exit 1
+                }
+                cat "$log"
+                # "imp.hc(1028) : warning : ..." -> "h2/progs.dat imp.hc : warning : ..."
+                grep ' : warning : ' "$log" \
+                  | sed -E "s|^([^(]+)\([0-9]+\)|$image \1|" >> "$warnings" || true
+              }
+              (cd gamecode/hc/h2      && js h2/progs.dat)
+              (cd gamecode/hc/h2      && js h2/progs2.dat -name progs2.src)
+              (cd gamecode/hc/portals && js portals/progs.dat -oi -on)
               hcc-hw -src gamecode/hc/hw    -os -oi -on
               hcc-hw -src gamecode/hc/siege -os -oi -on
 
@@ -912,11 +950,61 @@
                 --golden gamecode/fieldsets/portals.fields \
                 gamecode/hc/portals/progs.dat
 
-              # hcc writes a version 7 progs by itself once the globals pass
-              # the 65536 a version 6 one can address.  Our engine loads
-              # both, Raven's only version 6, and nothing else would notice
-              # the switch.  Sharing temporaries
-              # (#741) took portals from 65513 globals to about 15000.
+              # Every warning upstream's compiler prints for h2 and portals,
+              # by image, file and message.  The "(line)" after the file is
+              # dropped so an edit elsewhere in the file does not trip it;
+              # client.hc's messages still name a line.  A new warning fails
+              # the build: upstream's diagnostics found #793, and a warning
+              # nobody reads finds nothing.  Each entry here has a verdict in
+              # the 2026-12-13 gamecode/README entry; fix the source or add
+              # one with its verdict.
+              #   imp.hc   callback field: benign, see that entry.
+              #   golem.hc numSolid: the real bug #793; drop when it lands.
+              #   client.hc overlapping case ranges: benign, first one wins.
+              cat > "$TMPDIR/hcc-warnings.allowed" <<'EOF'
+              h2/progs.dat golem.hc : warning : local 'numSolid' gets its value when the progs loads, not from code: a nested call into this function starts with the outer call's value; assign it in the function body
+              h2/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
+              h2/progs2.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
+              portals/progs.dat client.hc : warning : overlapping case range (previous case on line 798). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case on line 801). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case on line 804). The first matching case wins
+              portals/progs.dat golem.hc : warning : local 'numSolid' gets its value when the progs loads, not from code: a nested call into this function starts with the outer call's value; assign it in the function body
+              portals/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
+              EOF
+              if ! diff -u "$TMPDIR/hcc-warnings.allowed" \
+                     <(LC_ALL=C sort "$TMPDIR/hcc-warnings"); then
+                echo "ERROR: jshexen2-hcc's warnings for h2/portals changed (diff above," >&2
+                echo "       - allowed, + printed).  Fix the source, or give the new" >&2
+                echo "       warning a verdict in gamecode/README and allow it here." >&2
+                exit 1
+              fi
+
+              # The three single-player images, pinned to the bytes the #796
+              # audit (gamecode/README, 2026-12-13) compared with the images
+              # our own hcc built.  Any change to h2 or portals source, or a
+              # jshexen2-hcc bump, changes them: check what the new image
+              # does (tools/hw_freeze.py diff, tools/hcc_share_check.py,
+              # check_progs_fields), then update the hash it prints here.
+              # A jshexen2-hcc bump also moves gamecode-jshexen2's pin.
+              while read -r want p; do
+                got=$(sha256sum "$p" | cut -d' ' -f1)
+                if [ "$got" != "$want" ]; then
+                  echo "ERROR: $p is $got, pinned $want." >&2
+                  echo "       See the comment above this check before updating the pin." >&2
+                  exit 1
+                fi
+              done <<'EOF'
+              82c1025be5118a26ff6502bf614468406aad45542bd26aa5177c0caa2be1fcd6 gamecode/hc/h2/progs.dat
+              a245c06b42df8b40eb99f64fafb7299881b5c5b3a463c3bf7c489cddcb5021bb gamecode/hc/h2/progs2.dat
+              9308dd34ac5c43b1e1155c36b7f9e3da0b32894ef491ec438e586a7098a92237 gamecode/hc/portals/progs.dat
+              EOF
+
+              # Our engine loads version 6 and 7 progs, Raven's only version
+              # 6.  jshexen2-hcc writes only version 6 and refuses a tree
+              # past its 65536 globals, but hcc-hw, like our hcc, switches
+              # to version 7 by itself, and nothing else would notice.
+              # Upstream's shared temporaries keep portals at about 12600
+              # globals.
               for p in gamecode/hc/h2/progs.dat gamecode/hc/h2/progs2.dat \
                        gamecode/hc/portals/progs.dat \
                        gamecode/hc/hw/hwprogs.dat gamecode/hc/siege/hwprogs.dat; do
@@ -1041,9 +1129,10 @@
             meta = with pkgs.lib; {
               description = "Hexen II gamecode (progs.dat) built from the HexenC sources";
               longDescription = ''
-                The uHexen2 HexenC gamecode compiled with hcc: progs.dat and
-                progs2.dat for Hexen II, progs.dat for the Portal of Praevus
-                mission pack, and hwprogs.dat for HexenWorld and Siege.
+                The uHexen2 HexenC gamecode compiled to progs bytecode:
+                progs.dat and progs2.dat for Hexen II and progs.dat for the
+                Portal of Praevus mission pack with jsHexen2-hcc, and
+                hwprogs.dat for HexenWorld and Siege with hcc-hw.
 
                 This carries the Hammer of Thyrion gamecode fixes through
                 1.29c plus Hexenwail's own, none of which are in the retail
@@ -1069,16 +1158,20 @@
           };
 
           # jsHexen2-hcc, the HexenC compiler jsHexen2-progs is written for
-          # (GitHub #731).  Used for the jsHexen2 variant below and for
-          # nothing else: our own trees keep our hcc and every gate on it.
+          # (GitHub #731).  It compiles the jsHexen2 variant below and, since
+          # #796, our own h2 and portals trees in packages.gamecode, consumed
+          # as-is: one compiler for the single-player gamecode, with fixes
+          # reported upstream (#792) instead of ported into our fork.  hw and
+          # siege stay on hcc-hw.  utils ships it beside our frozen hcc.
           #
-          # Why a second compiler at all: upstream's source at 9b682a6 does
-          # not build with ours.  Our hcc has no "\\" string escape (hard
-          # error in items.hc) and compiles a ".float fld" parameter as a
-          # new entity field (silently wrong), and without -ot's shared temps
-          # the tree needs 65,518 of the 65,536 globals a progs can address.
-          # Upstream's README names jsHexen2-hcc as the compiler, so building
-          # with it is what "unmodified" means here.  Pinned at 1.0.5.  1.0.3
+          # It was first brought in for the variant because upstream's
+          # source at 9b682a6 did not build with our hcc then (no "\\"
+          # escape, ".float fld" parameters made new fields; #740 fixed
+          # both), and upstream's README names jsHexen2-hcc as the
+          # compiler, so building with it is what "unmodified" means for
+          # the variant.  A bump changes four pinned images (the three in
+          # packages.gamecode and the variant's) and needs one audit
+          # covering all of them, as #796's did.  Pinned at 1.0.5.  1.0.3
           # fixed the three miscompiles we reported upstream (jsHexen2-hcc
           # issues #1 to #3: temporaries across recursion, arguments 3+
           # overwritten by a later call, field parameters named like fields),
@@ -1122,7 +1215,7 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "jsHexen2's HexenC compiler (HCC), used to build the jsHexen2 gamecode variant";
+              description = "jsHexen2's HexenC compiler (HCC), which builds the bundled Hexen II and Portal of Praevus gamecode and the jsHexen2 variant";
               homepage = "https://github.com/KoMiKoZa/jsHexen2-hcc";
               license = licenses.gpl2Only;
               platforms = platforms.linux;

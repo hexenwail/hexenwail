@@ -491,8 +491,10 @@ jobs:
       # builtin is refused by PR_ValidateBytecode (#120).  Here rather than in
       # the gamecode checkPhase: the test reads the engine's operand table from
       # pr_edict.c, which is deliberately not an input to that derivation.
-      # Both builds above are store hits by now.
-      - name: hcc leaves the globals tail the engine reads
+      # Both builds above are store hits by now.  Our hcc and dhcc compile
+      # the fixtures; the five shipped images, built by jsHexen2-hcc (h2,
+      # portals, #796) and hcc-hw (hw, siege), are held to the same rule.
+      - name: hcc and the shipped images leave the globals tail the engine reads
         run: |
           set -euo pipefail
           utils=$(nix build .#utils --no-link --print-out-paths)
@@ -522,10 +524,11 @@ jobs:
       # globals EnterFunction saves, so every parameter or temporary still
       # needed after a call must lie in [parm_start, parm_start + locals)
       # (#735).  Checked with liveness over each function's control flow,
-      # not with hcc's own rule, on every image our hcc builds.  Not hw and
-      # siege: they are frozen (#767) and built by hcc-hw, which saves what
-      # Raven's HCC saved; the HexenWorld freeze step below pins them.
-      - name: hcc saves every value held across a call
+      # not with the compiler's own rule, on the h2 and portals images,
+      # which jsHexen2-hcc builds (#796).  Not hw and siege: they are
+      # frozen (#767) and built by hcc-hw, which saves what Raven's HCC
+      # saved; the HexenWorld freeze step below pins them.
+      - name: Shipped h2 and portals images save every value held across a call
         run: |
           set -euo pipefail
           gamecode=$(nix build .#gamecode --no-link --print-out-paths)
@@ -539,7 +542,8 @@ jobs:
       # so two monsters fighting each other cannot loop it to the runaway
       # limit.  Runs the compiled fish_follow and fish_friends in the h2 and
       # portals images, and pins mezzo_reflect_trig_touch's
-      # "!x.flags2&FL_ALIVE" to hcc's "!(x & F)" reading.  Not hw and
+      # "!x.flags2&FL_ALIVE" to the "!(x & F)" reading our hcc and
+      # jsHexen2-hcc both give it.  Not hw and
       # siege: they keep Raven's fish code, frozen for server compatibility
       # (#767), and fail these cases by design.
       - name: fish_follow writes only through live fish
@@ -581,25 +585,26 @@ jobs:
           hcc_hw=$(nix build .#hcc-hw --no-link --print-out-paths)
           python3 tools/test_hw_freeze.py "$hcc_hw/bin/hcc-hw"
 
-      # hcc puts most temporaries in a pool of globals every function
-      # shares (#741), which renumbers the globals of every image.  Each
-      # tree compiled again with -noot, a global per temporary as before,
-      # must do the same thing: same statements, the same named globals,
-      # and every read of a temporary reached by the same writes.  The
-      # flags are the gamecode buildPhase's, plus -noot.  hw and siege are
-      # built by hcc-hw, which has no pool (#767).
-      - name: hcc's shared temporaries change no value
+      # jsHexen2-hcc, which builds h2 and portals (#796), puts most
+      # temporaries in globals that statements share, as our hcc did since
+      # #741.  Each tree compiled again with -noot, a global per temporary
+      # as Raven's HCC gave, must do the same thing: same statements, the
+      # same named globals, and every read of a temporary reached by the
+      # same writes.  Run from inside each tree with the gamecode
+      # buildPhase's flags plus -noot (-src would put the path into the
+      # image).  hw and siege are built by hcc-hw, which has no pool (#767).
+      - name: jsHexen2-hcc's shared temporaries change no value
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
+          jshcc=$(nix build .#jshexen2-hcc --no-link --print-out-paths)
           gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           work=$(mktemp -d)
           cp -r gamecode/hc "$work/hc"
           chmod -R u+w "$work/hc"
-          hcc() { "$utils/bin/hcc" -noot -quiet "$@" > /dev/null; }
-          hcc -src "$work/hc/h2"      -os
-          hcc -src "$work/hc/h2"      -os -name progs2.src
-          hcc -src "$work/hc/portals" -os -oi -on
+          hcc() { "$jshcc/bin/jshexen2-hcc" -noot -quiet "$@" > /dev/null; }
+          (cd "$work/hc/h2"      && hcc)
+          (cd "$work/hc/h2"      && hcc -name progs2.src)
+          (cd "$work/hc/portals" && hcc -oi -on)
           out=$gamecode/share/hexenwail
           python3 tools/hcc_share_check.py "$work/hc/h2/progs.dat" "$out/data1/progs.dat"
           python3 tools/hcc_share_check.py "$work/hc/h2/progs2.dat" "$out/data1/progs2.dat"
@@ -607,32 +612,21 @@ jobs:
 
       # Under -oi a float or vector literal shares the global of a named
       # global initialised to the same value, so a write to one would
-      # change every such literal in the image (#746).  Each -oi tree our
-      # hcc builds is compiled again with -dumpaliases, which lists those
-      # globals and must leave the image byte-identical to the shipped
-      # one; no statement may write a listed global.  The flags are the
-      # gamecode buildPhase's.  hw and siege are built by hcc-hw (#767),
-      # which has no -dumpaliases; whatever sharing it does is Raven's
-      # and is pinned by the HexenWorld freeze step.
+      # change every such literal in the image (#746).  Our hcc, which
+      # utils still ships, compiles the fixtures with -dumpaliases, which
+      # lists those globals; no statement may write a listed global.  No
+      # shipped image is checked here any more: portals is built by
+      # jsHexen2-hcc (#796), which has no -dumpaliases and shares a
+      # literal only with a global past end_sys_globals that is not a
+      # local, an array, a vector component or assigned anywhere
+      # (PR_COMP.C), so the rule is enforced in that compiler.  hw and
+      # siege are built by hcc-hw (#767); whatever sharing it does is
+      # Raven's and is pinned by the HexenWorld freeze step.
       - name: hcc -oi literals share no global anything writes
         run: |
           set -euo pipefail
           utils=$(nix build .#utils --no-link --print-out-paths)
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           python3 tools/test_hcc_oi_alias_check.py "$utils/bin/hcc"
-          work=$(mktemp -d)
-          cp -r gamecode/hc "$work/hc"
-          chmod -R u+w "$work/hc"
-          out=$gamecode/share/hexenwail
-          args=()
-          for t in portals/progs.dat; do
-            dir=${t%%/*}
-            "$utils/bin/hcc" -quiet -src "$work/hc/$dir" -os -oi -on \
-              -dumpaliases "$work/$dir.tsv" > /dev/null
-            cmp "$work/hc/$t" "$out/$t"
-            args+=("$work/hc/$t" "$work/$dir.tsv")
-          done
-          python3 tools/hcc_oi_alias_check.py "${args[@]}"
 
       # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
       # ours, so the engine's globals-tail rules are applied to its image
