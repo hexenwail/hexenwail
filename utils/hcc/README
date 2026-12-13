@@ -87,3 +87,32 @@ Calls (dhcc does the same):
   value as it was, copy it to a local first.  tools/hcc_two_calls/cases.hc
   pins both rules (parm_global_changed_later, parm12_global_changed_later,
   parm2_global_changed_later).
+
+Loops and switches (dhcc has no break, continue or switch):
+
+- A loop owns its body even without braces, so in
+  "while (x < 10) if (x == 4) break; else x = x + 1;" the break leaves
+  this loop.  hcc raised the break level only at a "{", so such a break
+  took the level of the code around the loop: at function level nothing
+  patched its GOTO, which jumped to itself until the runaway-loop error,
+  and inside a braced loop it left that loop instead.  continue counts
+  loops only, so one inside a switch still reaches the loop around it.
+  This holds for while, until, loop, do ... while and do ... until
+  (GitHub #782, ported from jsHexen2-hcc c34d8a6).
+- A switch's case table follows its body, so a body that can fall off
+  its end gets a GOTO past the table.  hcc left it out whenever the last
+  statement compiled to any GOTO, such as a loop's back edge or the break
+  inside "if (k == 5) break;", and the switch then fell into its own table
+  and dispatched again.  Now only a final break or continue counts.
+- A second default in one switch, or a default outside a switch body, is
+  an error ("duplicate default", "misplaced default").  A second default
+  used to replace the first without a word.
+- A case label may still be any expression, as in Raven's compiler.  Its
+  code runs where the label stands, and the table reads the result
+  (share_case_expr in tools/hcc_two_calls/cases.hc pins it).  jsHexen2-hcc
+  1.0.4 rejects such labels instead; hcc keeps them.
+- None of this changes the h2 or portals images; no shipped code had
+  these shapes.  hw and siege are built by the frozen hcc-hw (#768),
+  which this does not change.  tools/hcc_two_calls/cases.hc pins the new
+  rules (loop_*_single_*, switch_tail_*, switch_duplicate_default,
+  default_outside_switch).

@@ -459,6 +459,142 @@ float(float x) sie =
 };
 float() test = { return sie(1) * 1000 + sie(5); };
 
+// break and continue in a loop body without braces (#782, ported from
+// jsHexen2-hcc c34d8a6).  hcc raised the break level only at a "{", so a
+// break in an unbraced body took the level of the code around the loop.
+// At function level nothing patched its GOTO, which jumped to itself
+// until the runaway-loop error; inside a braced loop it left that loop
+// instead.  dhcc has no break, continue or switch, so these are hcc-only.
+// case loop_while_single_break: expect 4 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	while (x < 10) if (x == 4) break; else x = x + 1;
+	return x;
+};
+
+// case loop_while_single_continue: expect 8 hcc-only
+float() test =
+{
+	local float x, y;
+	x = 0;
+	y = 0;
+	while (x < 4) if ((x = x + 1) == 2) continue; else y = y + x;
+	return y;
+};
+
+// The inner break left the outer loop, so x was never incremented.
+// case loop_nested_single_break: expect 2 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	while (x < 2) { while (1) break; x = x + 1; }
+	return x;
+};
+
+// case loop_until_single_break: expect 5 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	until (x >= 10) if (x == 5) break; else x = x + 1;
+	return x;
+};
+
+// case loop_loop_single_break: expect 6 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	loop if (x == 6) break; else x = x + 1;
+	return x;
+};
+
+// case loop_do_while_single_break: expect 3 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	do if (x == 3) break; else x = x + 1; while (x < 10);
+	return x;
+};
+
+// case loop_do_until_single_continue: expect 8 hcc-only
+float() test =
+{
+	local float x, y;
+	x = 0;
+	y = 0;
+	do if ((x = x + 1) == 2) continue; else y = y + x; until (x >= 4);
+	return y;
+};
+
+// A continue inside a switch goes to the loop around it, here a loop
+// whose body is the switch.
+// case loop_single_switch_continue: expect 4 hcc-only
+float() test =
+{
+	local float x, y;
+	x = 0;
+	y = 0;
+	while (x < 3) switch (x = x + 1) { case 2: continue; default: y = y + x; }
+	return y;
+};
+
+// case switch_continue_no_loop: expect error hcc-only
+float() test =
+{
+	switch (1) { case 1: continue; }
+	return 0;
+};
+
+// The switch table follows the body, so a body that can fall off its end
+// needs a GOTO past the table.  hcc left it out when the last statement
+// was any GOTO, here the loop's back edge or the break of an "if", so
+// sw(2) fell into the table, matched default again and looped.
+// case switch_tail_while_break: expect 79 hcc-only
+float(float k) sw =
+{
+	local float x;
+	x = 9;
+	switch (k) { case 1: x = 7; break; default: while (0) break; }
+	return x;
+};
+float() test = { return sw(1) * 10 + sw(2); };
+
+// case switch_tail_if_break: expect 79 hcc-only
+float(float k) sw =
+{
+	local float x;
+	x = 9;
+	switch (k) { case 1: x = 7; break; default: if (k == 5) break; }
+	return x;
+};
+float() test = { return sw(1) * 10 + sw(2); };
+
+// A second default silently replaced the first; jsHexen2-hcc rejects it.
+// case switch_duplicate_default: expect error hcc-only
+float(float k) sw =
+{
+	local float x;
+	x = 0;
+	switch (k) { case 1: x = 1; break; default: x = 2; break; default: x = 3; }
+	return x;
+};
+float() test = { return sw(5); };
+
+// A default outside a switch body was accepted and ignored.
+// case default_outside_switch: expect error hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	while (x < 1) { default: x = x + 1; }
+	return x;
+};
+
 // Field-typed parameters and locals (#731).  jsHexen2-progs passes fields
 // to functions, as in BackpackTake(.float fld, ...).  hcc compiled such a
 // parameter as a parameter but also gave it an entity field of its own:
