@@ -5266,56 +5266,60 @@ static void M_Menu_Sound_f (void)
 	}
 }
 
+/* Music Type, in the order Right steps through it.  Every state sets both
+ * cvars, so it lands on the same pair whichever side it is entered from:
+ * flipping only the cvar that differed once carried MIDI ONLY's
+ * bgm_extmusic 0 through None into CD ONLY, which turned off CD ONLY's
+ * music/trackNN fallback and bgm_remap's rips (#789). */
+enum
+{
+	MUSICTYPE_ALL = 0,
+	MUSICTYPE_CD,
+	MUSICTYPE_NONE,
+	MUSICTYPE_MIDI,
+	MUSICTYPE_COUNT
+};
+
+static const struct
+{
+	const char	*label;
+	const char	*bgmtype;
+	const char	*extmusic;
+} m_musictypes[] =
+{
+	{ "ALL CODECS",	"midi",	"1" },	/* MUSICTYPE_ALL */
+	{ "CD ONLY",	"cd",	"1" },	/* MUSICTYPE_CD */
+	{ "None",	"none",	"1" },	/* MUSICTYPE_NONE */
+	{ "MIDI ONLY",	"midi",	"0" },	/* MUSICTYPE_MIDI */
+};
+
+/* bgm_extmusic tells only the two midi states apart.  An unknown bgmtype
+ * draws as MIDI ONLY, as it always has. */
+static int M_MusicType_Index (const char *type, int extmusic)
+{
+	if (q_strcasecmp(type, "none") == 0)
+		return MUSICTYPE_NONE;
+	if (q_strcasecmp(type, "cd") == 0)
+		return MUSICTYPE_CD;
+	if (q_strcasecmp(type, "midi") == 0 && extmusic)
+		return MUSICTYPE_ALL;
+	return MUSICTYPE_MIDI;
+}
+
 static void M_Sound_AdjustSliders (int dir)
 {
 	float	f;
+	int	i;
 
 	S_LocalSound ("raven/menu3.wav");
 
 	switch (sound_cursor)
 	{
 	case SND_MUSICTYPE:
-		if (q_strcasecmp(bgmtype.string,"midi") == 0)
-		{
-			if (bgm_extmusic.integer)
-			{
-			    if (dir < 0)
-				Cvar_Set("bgm_extmusic","0");
-			    else
-				Cvar_Set("bgmtype","cd");
-			}
-			else
-			{
-			    if (dir < 0)
-				Cvar_Set("bgmtype","none");
-			    else
-				Cvar_Set("bgm_extmusic","1");
-			}
-		}
-		else if (q_strcasecmp(bgmtype.string,"cd") == 0)
-		{
-			if (dir < 0)
-			{
-				Cvar_Set("bgmtype","midi");
-				Cvar_Set("bgm_extmusic","1");
-			}
-			else
-			{
-				Cvar_Set("bgmtype","none");
-			}
-		}
-		else
-		{
-			if (dir < 0)
-			{
-				Cvar_Set("bgmtype","cd");
-			}
-			else
-			{
-				Cvar_Set("bgm_extmusic","0");
-				Cvar_Set("bgmtype","midi");
-			}
-		}
+		i = M_MusicType_Index (bgmtype.string, bgm_extmusic.integer);
+		i = (i + (dir < 0 ? MUSICTYPE_COUNT - 1 : 1)) % MUSICTYPE_COUNT;
+		Cvar_Set ("bgmtype", m_musictypes[i].bgmtype);
+		Cvar_Set ("bgm_extmusic", m_musictypes[i].extmusic);
 		break;
 	case SND_MUSICVOL:
 		f = bgmvolume.value + dir * 0.1;
@@ -5346,19 +5350,8 @@ static void M_Sound_Draw (void)
 	M_PrintWhite (96, 72, "Sound Options");
 
 	M_Print (76, 92 + 8*SND_MUSICTYPE,	"Music Type    :");
-	if (q_strcasecmp(bgmtype.string, "none") == 0)
-		M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "None");
-	else if (q_strcasecmp(bgmtype.string, "cd") == 0)
-		M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "CD ONLY");
-	else if (q_strcasecmp(bgmtype.string, "midi") == 0)
-	{
-		if (bgm_extmusic.integer)
-			M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "ALL CODECS");
-		else
-			M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "MIDI ONLY");
-	}
-	else
-		M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "MIDI ONLY");
+	M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE,
+		m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.integer)].label);
 
 	M_Print (76, 92 + 8*SND_MUSICVOL,	"Music Volume  :");
 	r = bgmvolume.value;

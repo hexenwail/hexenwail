@@ -321,8 +321,11 @@ void Cmd_StuffCmds_f (void)
  * default.cfg: "reset to defaults" in the options menu and a gamedir change.
  *
  * Keep this minimal -- only defaults the engine has genuinely replaced.  Set
- * cfg_enginedefaults 0 (from the command line, since it is read before
- * autoexec.cfg runs) for the unmodified retail defaults.
+ * cfg_enginedefaults 0 for the unmodified retail defaults on the later
+ * default.cfg runs (reset to defaults, gamedir change).  It cannot reach the
+ * startup one: hexen.rc runs "exec default.cfg" before config.cfg,
+ * autoexec.cfg and stuffcmds (where "+" commands land), and
+ * CFG_ReadCvarOverrides does not pre-read this cvar.
  */
 static cvar_t	cfg_enginedefaults = {"cfg_enginedefaults", "1", CVAR_NONE};
 
