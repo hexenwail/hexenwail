@@ -21,28 +21,42 @@ it searches for a replacement texture, in what order, and which file wins.
   all. A per-map `_alpha` pairs with a shared `_solid`, which is how the
   jsHexen2 pack ships some maps.
 - **2D.** `gfx/menu/conback.jpg` is found by the HUD/menu loader.
+- **TGA types.** A type 2 file at 16 bits per pixel decodes too (through
+  stb_image), the right way up.
+- **Size cap.** An 8192-pixel-wide PNG or JPEG loads and an 8193-wide one is
+  refused (`STBI_MAX_DIMENSIONS`).
+- **Sky fill colour.** `IMG_AverageOpaqueColor`, which gives a replaced sky
+  its `r_fastsky` colour, averages only texels with non-zero alpha and leaves
+  the colour alone for a fully transparent or compressed layer.
 - **Off switch.** With `r_external_textures 0`, nothing is probed.
 
 The filesystem, the DDS/KTX parsers and the console are stubs. The test
-writes its own images with `stb_image_write` into a `mkdtemp` directory and
-removes it afterwards, so the tree holds no binary fixtures.
+writes its own images with `stb_image_write` into a `mkdtemp` directory under
+`$TMPDIR` (else `/tmp`) and removes it afterwards, so the tree holds no binary
+fixtures.
+
+The GL-side call sites (sprite upload, sky order, font re-apply after a map
+change) are pinned by `tools/test_ext_texture_wiring.py`. The font fix is
+checked at run time by `tools/check-ext-fonts-purge.sh`, which needs the
+retail data.
 
 ## Build and run
 
 From the repository root, as CI does:
 
 ```bash
-nix develop --command sh -c "cc -o imgcheck \
+nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
   engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
   common/strlcpy.c common/strlcat.c common/qsnprint.c \
   -Iengine/hexen2 -Iengine/h2shared -Icommon \
   -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
-  \$(pkg-config --cflags sdl3) -w -lm"
+  \$(pkg-config --cflags sdl3) -lm"
 ./imgcheck
 ```
 
-It exits 0 and prints `imgcheck: all cases passed`, or names each failed check
-and exits 1.
+It builds with no warnings at `-Wall -Wextra`, and is also clean under
+`-fsanitize=address,undefined`. It exits 0 and prints `imgcheck: all cases
+passed`, or names each failed check and exits 1.
 
 Built against the `img_load.c` from before #785 (with the two new functions
 stubbed out so it links), 13 checks fail. That run is how the test was shown

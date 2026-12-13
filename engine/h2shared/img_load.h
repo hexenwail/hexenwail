@@ -93,6 +93,10 @@ qboolean IMG_LoadSpriteFrameReplacement (const char *modelname, int framenum, im
 qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
 				 imgreplace_t *solid, imgreplace_t *alpha);
 
+/* Mean 0..1 colour of the texels with non-zero alpha; false for a compressed
+ * image or a fully transparent one (the r_fastsky fill of a replaced sky). */
+qboolean IMG_AverageOpaqueColor (const imgreplace_t *r, float rgb[3]);
+
 void IMG_FreeReplacement (imgreplace_t *r);
 
 /* Load external texture with automatic format detection (PNG/TGA/JPG/PCX).
