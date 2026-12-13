@@ -69,7 +69,7 @@ int Cmd_TargetHasBuiltinStartupScript (void)
 
 #endif	/* __EMSCRIPTEN__ */
 
-/* Whether cmd_engine_defaults carries the music-type lines (cmd.c, under
+/* Whether this target compiles cmd_engine_music_defaults (cmd.c, under
  * !SERVERONLY && !_NO_SOUND): only a client with real sound sets Music Type
  * "ALL CODECS" over the retail default.cfg's "bgmtype cd".  #786. */
 #if defined(SERVERONLY) || defined(_NO_SOUND)
