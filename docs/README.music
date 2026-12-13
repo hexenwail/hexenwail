@@ -183,12 +183,13 @@ Rip scripts (Linux and other Unix systems)
 4. Music Type: what each setting looks for
 ------------------------------------------
 
-Options > Sound > Music Type has four settings, stored in two cvars:
+Options > Sound > Music Type has four settings, stored in two cvars.
+Picking a setting in the menu sets both:
 
   ALL CODECS   bgmtype midi, bgm_extmusic 1    (the default)
   MIDI ONLY    bgmtype midi, bgm_extmusic 0
-  CD ONLY      bgmtype cd    (bgm_extmusic unchanged)
-  None         bgmtype none
+  CD ONLY      bgmtype cd,   bgm_extmusic 1
+  None         bgmtype none, bgm_extmusic 1
 
 Every map tells the client two things: a song name (casa1, tulku3, ...)
 and a CD track number. ALL CODECS and MIDI ONLY use the song name. CD
@@ -222,7 +223,8 @@ CD ONLY
 
   using the same game folder priority as above. Only those five formats
   count as CD rips here: no trackers, no MIDI. This step needs
-  bgm_extmusic 1; with it at 0 the engine prints
+  bgm_extmusic 1, which the menu's CD ONLY sets; with it at 0 (from the
+  console or a config file) the engine prints
   "BGM: external music disabled" and plays nothing.
 
   CD ONLY wants files named trackNN, not song names. The two naming
@@ -329,9 +331,9 @@ bgm_remap <track> <name>
   ONLY can use files named after songs. Track is 0 to 255; the name is
   looked up as in ALL CODECS (rips first, then the MIDI), so it obeys
   bgm_extmusic: with bgm_extmusic 0 a remap skips your rips and plays
-  only the MIDI. Stepping left in the menu from ALL CODECS through MIDI
-  ONLY and None to CD ONLY leaves bgm_extmusic at 0, so set
-  bgm_extmusic 1 along with your remaps.
+  only the MIDI. The menu's CD ONLY sets bgm_extmusic 1; if you set
+  bgmtype cd from the console or a config instead, set bgm_extmusic 1
+  along with your remaps.
   "bgm_remap <track> -" removes one remap, "bgm_remap reset" removes
   them all, and "bgm_remap list" shows them. Remaps are not saved, so
   put them in autoexec.cfg. Example, the original Hexen II CD under CD
@@ -409,9 +411,9 @@ No music at all
       "BGM: no music file for track 3 (looked in music/ for track03...)"
         No trackNN file. Rename your rips or use ALL CODECS.
       "BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)"
-        Set bgm_extmusic 1, or use ALL CODECS. Stepping left in the menu
-        from ALL CODECS through MIDI ONLY and None to CD ONLY leaves
-        bgm_extmusic at 0.
+        Set bgm_extmusic 1, or pick CD ONLY or ALL CODECS in the menu,
+        which set it. Only a console command or a config file leaves CD
+        ONLY with bgm_extmusic 0.
       "BGM: couldn't decode music/track03.ogg"
         The file was found but is damaged or not really that format.
   - With developer 1, CD ONLY also prints which track it was asked for
