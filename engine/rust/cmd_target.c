@@ -69,6 +69,25 @@ int Cmd_TargetHasBuiltinStartupScript (void)
 
 #endif	/* __EMSCRIPTEN__ */
 
+/* Whether this target compiles cmd_engine_music_defaults (cmd.c, under
+ * !SERVERONLY && !_NO_SOUND): only a client with real sound sets Music Type
+ * "ALL CODECS" over the retail default.cfg's "bgmtype cd".  #786. */
+#if defined(SERVERONLY) || defined(_NO_SOUND)
+
+int Cmd_TargetHasMusicDefaults (void)
+{
+	return 0;
+}
+
+#else
+
+int Cmd_TargetHasMusicDefaults (void)
+{
+	return 1;
+}
+
+#endif	/* SERVERONLY || _NO_SOUND */
+
 /* Whether this target is the HexenWorld build -- hwsv, and only hwsv, in this
  * tree: hexenwail is GLQUAKE + H2W_INTEGRATED and never H2W. */
 #if defined(H2W)
