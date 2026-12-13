@@ -280,6 +280,7 @@ extern "C" {
     fn Cmd_TargetHasClientLists() -> c_int;
     fn Cmd_TargetIsH2W() -> c_int;
     fn Cmd_TargetHasBuiltinStartupScript() -> c_int;
+    fn Cmd_TargetHasMusicDefaults() -> c_int;
 }
 
 //============================================================================
@@ -351,6 +352,30 @@ static mut CFG_ENGINEDEFAULTS: CvarC = CvarC {
 /// `cmd_engine_defaults[]` -- injected right after default.cfg.
 static CMD_ENGINE_DEFAULTS: &[u8] =
     b"alias zoom_in \"togglezoom\"\nalias zoom_out \"togglezoom\"\n\0";
+
+/// `cmd_engine_music_defaults[]` -- Music Type "ALL CODECS", injected after
+/// Raven's own default.cfg only, and only where the shim says this target
+/// compiles it (a client with sound).  CD ONLY plays a real disc only on Linux
+/// (cd_linux.c); elsewhere cd_sdl.c falls back to cd_null.c.  #786.
+static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
+
+/// `cmd_retail_defaultcfg[]` -- Raven's default.cfg bodies as (length, FNV-1a
+/// 32 of the exact bytes): v1.11 data1/pak0.pak (also the Nov. 1997 demo's)
+/// and portals/pak3.pak.
+static CMD_RETAIL_DEFAULTCFG: [(usize, u32); 2] = [(2793, 0x203a_21dd), (3164, 0xf647_24a0)];
+
+/// `Cmd_IsRetailDefaultCfg` -- whether `text` is one of Raven's default.cfg.
+unsafe fn cmd_is_retail_default_cfg(text: *const c_char) -> bool {
+    let bytes = core::ffi::CStr::from_ptr(text).to_bytes();
+    let mut h: u32 = 2_166_136_261;
+    for &b in bytes {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    CMD_RETAIL_DEFAULTCFG
+        .iter()
+        .any(|&(len, fnv)| len == bytes.len() && fnv == h)
+}
 
 /// `cmd_builtin_hexenrc[]` -- the `__EMSCRIPTEN__` fallback for a missing
 /// hexen.rc.  Compiled in every target but returned only where the shim says
@@ -623,11 +648,15 @@ unsafe extern "C" fn Cmd_Exec_f() {
     }
     CON_Printf(PRINT_NORMAL, c"execing %s\n".as_ptr(), Cmd_Argv(1));
 
-    // Two inserts, defaults first: Cbuf_InsertText prepends, so the file body
-    // ends up ahead of the engine defaults, which end up ahead of the rest of
-    // the buffer.  Order is default.cfg -> engine defaults -> config.cfg.
+    // Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
+    // body ends up ahead of the engine defaults (zoom, then music), which end
+    // up ahead of the rest of the buffer.  Order is default.cfg -> engine
+    // defaults -> config.cfg.
     let cfg = &raw const CFG_ENGINEDEFAULTS;
     if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
+        if Cmd_TargetHasMusicDefaults() != 0 && cmd_is_retail_default_cfg(f) {
+            Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast::<c_char>());
+        }
         Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());
     }
 

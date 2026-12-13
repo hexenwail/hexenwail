@@ -337,6 +337,54 @@ static const char cmd_engine_defaults[] =
 	"alias zoom_out \"togglezoom\"\n"
 ;
 
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+/* Music Type "ALL CODECS", over Raven's "bgmtype cd".  CD ONLY plays a real
+ * disc only on Linux (cd_linux.c); the Windows, macOS and web builds take
+ * cd_sdl.c, which falls back to cd_null.c, so there CD ONLY is just the
+ * music/trackNN.<ext> fallback, and that hands a Portals map Hexen II's rips
+ * whenever they are the only ones installed.  "midi" plays the music each map
+ * names, as music/<name>.<ext> when ripped and the original MIDI otherwise.
+ *
+ * Only after Raven's own default.cfg (Cmd_IsRetailDefaultCfg): a mod that ships
+ * a default.cfg choosing bgmtype keeps its choice.  Servers have no music
+ * cvars, and a no-sound client keeps the null drivers' own defaults.  #786. */
+static const char cmd_engine_music_defaults[] =
+	"bgmtype midi\n"
+	"bgm_extmusic 1\n"
+;
+
+/* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
+ * data1/pak0.pak of v1.11 (byte-identical in the Nov. 1997 demo's pak0) and
+ * portals/pak3.pak.  The lengths are the content marks quakefs.c records. */
+static const struct
+{
+	size_t		len;
+	unsigned int	fnv1a;
+} cmd_retail_defaultcfg[] =
+{
+	{ 2793, 0x203a21ddu },
+	{ 3164, 0xf64724a0u },
+};
+
+static qboolean Cmd_IsRetailDefaultCfg (const char *text)
+{
+	size_t		i, len = strlen(text);
+	unsigned int	h = 2166136261u;
+
+	for (i = 0; i < len; i++)
+	{
+		h ^= (unsigned char)text[i];
+		h *= 16777619u;
+	}
+	for (i = 0; i < sizeof(cmd_retail_defaultcfg) / sizeof(cmd_retail_defaultcfg[0]); i++)
+	{
+		if (cmd_retail_defaultcfg[i].len == len && cmd_retail_defaultcfg[i].fnv1a == h)
+			return true;
+	}
+	return false;
+}
+#endif	/* !SERVERONLY && !_NO_SOUND */
+
 #ifdef __EMSCRIPTEN__
 /*
  * Fallback for a missing hexen.rc, which on the web is the normal case.
@@ -410,11 +458,18 @@ static void Cmd_Exec_f (void)
 	}
 	Con_Printf ("execing %s\n", Cmd_Argv(1));
 
-/* Two inserts, defaults first: Cbuf_InsertText prepends, so the file body ends
- * up ahead of the engine defaults, which end up ahead of the rest of the
- * buffer.  Order is default.cfg -> engine defaults -> config.cfg. */
+/* Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
+ * body ends up ahead of the engine defaults (zoom, then music), which end up
+ * ahead of the rest of the buffer.  Order is default.cfg -> engine defaults ->
+ * config.cfg. */
 	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "default.cfg"))
+	{
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+		if (Cmd_IsRetailDefaultCfg(f))
+			Cbuf_InsertText (cmd_engine_music_defaults);
+#endif
 		Cbuf_InsertText (cmd_engine_defaults);
+	}
 
 	Cbuf_InsertText (f);
 	Hunk_FreeToLowMark (mark);

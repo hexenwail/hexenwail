@@ -6,8 +6,9 @@
 # The differential half compiles the C original with every exported name
 # renamed and runs it beside the Rust module in one binary, comparing the two
 # byte for byte after every call.  cmd.c really does differ per target, so it
-# runs three arms -- client (-DGLQUAKE), SERVERONLY (-DSERVERONLY) and hwsv
-# (-DH2W -DSERVERONLY) -- with engine/rust/cmd_target.c compiled with the same
+# runs four arms -- client (-DGLQUAKE), client without sound (-DGLQUAKE
+# -D_NO_SOUND, where the music-type engine defaults drop out, #786), SERVERONLY
+# (-DSERVERONLY) and hwsv (-DH2W -DSERVERONLY) -- with engine/rust/cmd_target.c compiled with the same
 # defines as the C it is compared against, and compares the arms where the
 # variants must agree before comparing either with Rust.
 #
@@ -59,7 +60,7 @@ symbols=(
 )
 predicates=(
 	Cmd_TargetHasClientLists Cmd_TargetIsH2W
-	Cmd_TargetHasBuiltinStartupScript
+	Cmd_TargetHasBuiltinStartupScript Cmd_TargetHasMusicDefaults
 )
 accessors=(
 	CmdFunctionC_sizeof CmdFunctionC_alignof CmdFunctionC_offsetof_next
@@ -84,7 +85,7 @@ cargo build --release --offline \
 	--features cmd,sizebuf,zone
 
 echo
-echo "== 2. differential harness: three arms, the C original and Rust =="
+echo "== 2. differential harness: four arms, the C original and Rust =="
 diff_log="$work/diff.log"
 set +e
 RUST_LIB="$crate/target/release/libengine_rs.a" \
@@ -108,11 +109,11 @@ grep -q '^RESULT: PASS$' "$diff_log" || {
 # RESULT alone would still pass if the case list were cut down to nothing, so
 # both are floored one decimal place below what the arms produce today rather
 # than pinned, which would mean editing the gate every time a case is added.
-# Observed today: client 8 cases / 19385 bytes, serveronly 7 / 15404,
-# hwsv 8 / 15964.
+# Observed today: client 9 cases / 24726 bytes, client-nosound 9 / 24714,
+# serveronly 8 / 20733, hwsv 9 / 21293.
 arm_lines=$(grep -cE '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
-if [ "$arm_lines" -lt 3 ]; then
-	echo "FAIL: expected three arm summaries, found $arm_lines" >&2
+if [ "$arm_lines" -lt 4 ]; then
+	echo "FAIL: expected four arm summaries, found $arm_lines" >&2
 	cat "$diff_log" >&2
 	exit 1
 fi
@@ -214,6 +215,6 @@ echo "  $(printf '%s\n' "$c_legacy" | wc -l) legacy names match the C's, in orde
 echo
 echo "PASS: Rust cmd -- the C original and the Rust module agree byte for byte"
 echo "      across the registry, the tokenizer, the command buffer, the aliases,"
-echo "      every removed legacy name and the diagnostics, in all three target"
+echo "      every removed legacy name and the diagnostics, in all four target"
 echo "      arms; the per-target predicates are compiled into every binary; no"
 echo "      cmd.c object is left in the engine build."
