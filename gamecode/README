@@ -37,18 +37,54 @@ The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 -------------------------------------------------------------------
 The same pinned commit also ships whole, as a game-code setting of its own:
 flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
-unmodified, with upstream's compiler (jsHexen2-hcc 1.0.2, built from source
+unmodified, with upstream's compiler (jsHexen2-hcc 1.0.3, built from source
 as packages.jshexen2-hcc; our hcc cannot build it), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
-Audit of the image before it shipped (GitHub #162), at 9b682a6:
+Audit of the image before it shipped (GitHub #162), at 9b682a6, redone
+for jsHexen2-hcc 1.0.3:
 - Same bytes as upstream's own build.  Upstream publishes no progs.dat,
-  so its compiler is the reference: our Linux build of jsHexen2-hcc and
-  upstream's released win32 hcc.exe (run under Wine) compile 9b682a6 to the
-  same file, 1036288 bytes, sha256 20358fc6b16f022d2ce86fd238622b85
-  e4d6434cf1279bd920eea1efc63fdb34, file crc 14722, progdefs crc 26905.
-  The build pins that sha256, so a new rev cannot ship unaudited.
+  so its compiler is the reference: our Linux build of jsHexen2-hcc 1.0.3
+  and upstream's released win32 hcc.exe (v1.0.3, sha256 f9dd4b9b...ef51fd,
+  run under Wine) compile 9b682a6 to the same file, 1034904 bytes, sha256
+  29ecdf0eb4782a8fb8d1262a5d17553b7546d4b4b42ae8eba61b04bea8912c72, file
+  crc 34446, progdefs crc 26905.  The build pins that sha256, so a new rev
+  or compiler cannot ship unaudited.
+- 1.0.3 against 1.0.2 (sha256 20358fc6..., 1036288 bytes, file crc
+  14722), same source.  1.0.3 fixes the three miscompiles reported
+  upstream (jsHexen2-hcc issues #1 to #3).  Compared function by function
+  with tools/hw_freeze.py and a value-flow comparison built on
+  tools/hcc_share_check.py's reaching definitions:
+  - Function table, field set and global defs unchanged: 2069 functions,
+    same names and signatures; 511 fields at the same offsets; 9839 global
+    defs with the same names, types and initial values, the 106 saved
+    globals among them.  Saved globals moved down (the image has 348 fewer
+    globals), but a savegame stores globals and fields by name
+    (ED_WriteGlobals, ED_ParseGlobals), so old saves load: a keep1 save
+    written on the 1.0.2 image loads on 1.0.3 with the player's state
+    intact.
+  - ThrowHead gains one statement, the only change in code.  Its
+    ZeBrains call computes argument 3 with random() and then calls rint()
+    for argument 4; 1.0.3 holds argument 3 aside and copies it in last
+    (issue #2).  rint is a builtin and never wrote it, so the head still
+    gets the same arguments.
+  - Every other function has the same opcodes, jumps and named operands,
+    and 388 of them place temporaries differently.  In 383 of those, and
+    in ThrowHead, a value held across a call moves into the function's
+    saved locals (issue #1): tools/hcc_liveoracle.py finds 544 such call
+    sites on 1.0.2, in exactly those 384 functions, and none on 1.0.3.
+    With a call that does not re-enter the caller, every read of a
+    temporary is reached by the same writes on both images; only re-entry
+    (recursion, or a builtin running a touch or think function) could see
+    the old value overwritten.  FireFreeze, imp_move, obj_push and
+    tornato_spin reuse temporaries differently with the same value flow.
+    buddha_recharge_wait differs only in the two globals after the
+    constant 44, which its starteffect call copies three words wide and
+    the builtin never reads.
+  - Issue #3 (field parameters named like fields) changes nothing here:
+    the two field parameters (".float fld" in BackpackTake and
+    BagListOne) are not named like a field.
 - Field set: unchanged.  511 fields, identical to fieldsets/portals.fields,
   which is our portals tree's and retail's.  A savegame crosses between
   sv_gamecode 1 and 3 without dropping entity state (the build checks this
@@ -63,7 +99,8 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
   only ours has BadBackpackDump, BagField, BagFieldSet, TorchDropLegacyBlaze
   and eidolon_enemy (our fixes and our adaptations for our hcc); only theirs
   has ServerflagsCommand, find_path and monster_checkpos; CheckJump takes a
-  parameter in theirs.
+  parameter in theirs.  The 1.0.3 image gives the same table against
+  retail (2040 shared, 29 added, 3 signatures).
 - Opcode streams differ in about 1200 of the 1935-1961 compared functions
   either way.  That is the compiler, not the source: jsHexen2-hcc pools
   temporaries (-ot, 39 registers) and repairs Raven HCC's two-call and

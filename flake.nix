@@ -1052,25 +1052,28 @@
           # error in items.hc) and compiles a ".float fld" parameter as a
           # new entity field (silently wrong), and without -ot's shared temps
           # the tree needs 65,518 of the 65,536 globals a progs can address.
-          # Upstream's README names jsHexen2-hcc 1.0.2 as the compiler, so
-          # building with it is what "unmodified" means here.
+          # Upstream's README names jsHexen2-hcc as the compiler, so building
+          # with it is what "unmodified" means here.  Pinned at 1.0.3, which
+          # fixes the three miscompiles we reported upstream (jsHexen2-hcc
+          # issues #1 to #3: temporaries across recursion, arguments 3+
+          # overwritten by a later call, field parameters named like fields).
           #
           # Built from source, unpatched.  The tree is written for MSVC, so
           # two things are supplied from outside it: -std=gnu89, because its
           # `typedef enum { false, true } qboolean` is not valid C23, and
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
-          # Checked against upstream's own win32 hcc.exe (v1.0.2 release,
+          # Checked against upstream's own win32 hcc.exe (v1.0.3 release,
           # run under Wine): both compile 9b682a6 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
-            version = "1.0.2";
+            version = "1.0.3";
 
             src = pkgs.fetchFromGitHub {
               owner = "KoMiKoZa";
               repo = "jsHexen2-hcc";
-              rev = "016eb99d6825bac3563a0f6490c8865ee6ce6d9b";	# v1.0.2
-              hash = "sha256-Up7ppvpc/DbmxxffeyGcnBXp5TiRQAUY6m9kuJBypC4=";
+              rev = "807361a354970e0b3bd00317672fd5aff9b28ce6";	# v1.0.3
+              hash = "sha256-/4v7zQfQE9UpuIT9Gv9043lfI2zc3QVxOYMmD7kDPRI=";
             };
 
             dontConfigure = true;
@@ -1184,7 +1187,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=20358fc6b16f022d2ce86fd238622b85e4d6434cf1279bd920eea1efc63fdb34
+              want=29ecdf0eb4782a8fb8d1262a5d17553b7546d4b4b42ae8eba61b04bea8912c72
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
@@ -1203,7 +1206,7 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.2 (016eb99)"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.3 (807361a)"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt
