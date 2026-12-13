@@ -273,6 +273,109 @@ qboolean RG_Requested (void)
 #endif
 }
 
+/* r_renderer is a choice about this machine's GPU and drivers, not about the
+ * mod being played, so it is kept in one file at the root of the user
+ * directory, shared by every gamedir: <userdir>/renderer.cfg.  config.cfg is
+ * per gamedir, and while it was the only home, Vulkan picked while playing a
+ * mod (-game sot) was saved to sot/config.cfg alone, and the next start of the
+ * base game read data1/config.cfg and came up on OpenGL again.
+ *
+ * The file wins over the gamedir's config.cfg; the command line wins over
+ * both.  r_renderer stays archived, so each config.cfg still carries a copy,
+ * but every copy is ignored while the shared file names a renderer, and
+ * RG_Init keeps the cvar locked through the startup exec of config.cfg so a
+ * stale copy cannot move it (VID_Lock does the same across a game switch). */
+#define RG_RENDERER_FILE	"renderer.cfg"
+
+/* The quoted value of an `r_renderer "<name>"` line, as Cvar_WriteVariables
+ * writes it, or NULL.  Strict on purpose: anything else in the file is
+ * ignored rather than guessed at. */
+static const char *RG_ParseRendererLine (char *line)
+{
+	char	*p = line, *end;
+
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (strncmp (p, "r_renderer", 10) || (p[10] != ' ' && p[10] != '\t'))
+		return NULL;
+	p += 10;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p++ != '\"')
+		return NULL;
+	end = strchr (p, '\"');
+	if (!end || end == p)
+		return NULL;
+	*end = '\0';
+	return p;
+}
+
+/* The shared choice, copied into buf; false when the file is missing or
+ * names nothing. */
+static qboolean RG_ReadSharedRenderer (char *buf, size_t size)
+{
+	char		path[MAX_OSPATH], line[256];
+	const char	*value;
+	FILE		*f;
+	int		err = 0;
+	qboolean	found = false;
+
+	FS_MakePath_BUF (FS_USERBASE, &err, path, sizeof(path), RG_RENDERER_FILE);
+	if (err || !(f = Sys_fopen (path, "r")))
+		return false;
+	while (fgets (line, sizeof(line), f))
+	{
+		value = RG_ParseRendererLine (line);
+		if (value)
+		{
+			q_strlcpy (buf, value, size);
+			found = true;
+		}
+	}
+	fclose (f);
+	return found;
+}
+
+/* Through a temporary and a rename, as Host_WriteConfiguration does, so the
+ * file is only ever old or new, never truncated. */
+static void RG_WriteSharedRenderer (const char *value)
+{
+	char	path[MAX_OSPATH], temppath[MAX_OSPATH];
+	FILE	*f;
+	int	err = 0, err2 = 0;
+
+	FS_MakePath_BUF (FS_USERBASE, &err, path, sizeof(path), RG_RENDERER_FILE);
+	FS_MakePath_BUF (FS_USERBASE, &err2, temppath, sizeof(temppath), RG_RENDERER_FILE ".tmp");
+	if (err || err2 || !(f = Sys_fopen (temppath, "w")))
+	{
+		Con_Printf ("Couldn't write %s\n", RG_RENDERER_FILE);
+		return;
+	}
+	fprintf (f, "// The renderer every game and mod starts with; the Rendering menu writes\n"
+		    "// this file.  It wins over r_renderer in any config.cfg.\n"
+		    "r_renderer \"%s\"\n", value);
+	err = ferror (f);
+	if (fclose (f) != 0)
+		err = 1;
+	if (err || Sys_rename (temppath, path) != 0)
+	{
+		Con_Printf ("Couldn't write %s\n", RG_RENDERER_FILE);
+		Sys_unlink (temppath);
+	}
+}
+
+/* Any change once startup is done -- the Rendering menu, the console -- is
+ * saved for every gamedir at once.  The startup reads happen before this is
+ * installed, and a locked cvar refuses the set before the callback runs. */
+static void RG_Renderer_f (cvar_t *var)
+{
+	char	saved[64];
+
+	if (RG_ReadSharedRenderer (saved, sizeof(saved)) && !strcmp (saved, var->string))
+		return;
+	RG_WriteSharedRenderer (var->string);
+}
+
 void RG_Init (void)
 {
 	/* VID_Init runs before the command line's +commands are executed, and
@@ -292,7 +395,29 @@ void RG_Init (void)
 	Cvar_SetCallback (&gpu_fault_inject, RG_FaultInject_f);
 	CFG_ReadCvarOverrides (early, (int)(sizeof(early) / sizeof(early[0])));
 	CFG_ReadCvars (renderer, 1);
-	CFG_ReadCvarOverrides (renderer, 1);
+	{
+		char		shared[64];
+		qboolean	have = RG_ReadSharedRenderer (shared, sizeof(shared));
+		cvar_t		*var = Cvar_FindVar ("r_renderer");
+
+		/* the shared file over this gamedir's config.cfg (see above) */
+		if (have)
+			Cvar_Set ("r_renderer", shared);
+		CFG_ReadCvarOverrides (renderer, 1);
+		/* Save what this start settled on whenever it differs from the file:
+		 * the first start after upgrading moves a choice that only lived in
+		 * this gamedir's config.cfg into the shared file, and a
+		 * +r_renderer on the command line sticks, as it did when config.cfg
+		 * archived it.  A missing file at the default stays missing. */
+		if (var && (have ? strcmp (shared, var->string)
+				 : strcmp (var->string, var->default_string)))
+			RG_WriteSharedRenderer (var->string);
+		/* Hold it through the startup exec of config.cfg, whose own copy may
+		 * be stale; Host_Init's Cvar_UnlockAll releases it afterwards. */
+		Cvar_LockVar ("r_renderer");
+		if (var)
+			Cvar_SetCallback (var, RG_Renderer_f);
+	}
 	RG_ClearColor_f (&gpu_clearcolor);
 
 	Cmd_AddCommand ("gpu_unrouted", RG_Unrouted_f);

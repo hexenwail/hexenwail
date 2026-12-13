@@ -3696,9 +3696,25 @@ def check_renderer_menu(root):
     SDL_GPU's drivers -- and the Rendering menu's Renderer row cycles it."""
     rd, mn = "engine/h2shared/rg_device.c", "engine/hexen2/menu.c"
     ini = squash(body_named(root, rd, "RG_Init") or "")
-    if 'constchar*renderer[]={"r_renderer"};' not in ini or "CFG_ReadCvars(renderer,1);CFG_ReadCvarOverrides(renderer,1);" not in ini:
+    if 'constchar*renderer[]={"r_renderer"};' not in ini or "CFG_ReadCvars(renderer,1);" not in ini \
+            or "CFG_ReadCvarOverrides(renderer,1);" not in ini:
         fail("%s: RG_Init must read r_renderer from config.cfg and the command line before RG_Requested runs "
              "(#103)" % rd)
+    # The renderer is the machine's, not the mod's: one shared file read over
+    # config.cfg, the command line over both, then held through the startup
+    # exec so a gamedir's stale copy cannot move it.
+    order = ["CFG_ReadCvars(renderer,1);", "have=RG_ReadSharedRenderer(shared,sizeof(shared));",
+             'if(have)Cvar_Set("r_renderer",shared);', "CFG_ReadCvarOverrides(renderer,1);",
+             'Cvar_LockVar("r_renderer");', "Cvar_SetCallback(var,RG_Renderer_f);"]
+    at = [ini.find(s) for s in order]
+    if -1 in at or at != sorted(at):
+        fail("%s: RG_Init must read config.cfg, then the shared renderer.cfg over it, then the command line, "
+             "then lock r_renderer and install the saving callback, in that order (renderer per machine)" % rd)
+    vl = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_Lock") or "")
+    vu = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_Unlock_f") or "")
+    if 'Cvar_LockVar("r_renderer");' not in vl or 'Cvar_UnlockVar("r_renderer");' not in vu:
+        fail("engine/h2shared/gl_vidsdl.c: VID_Lock must hold r_renderer across a game switch's config.cfg "
+             "exec, and vid_unlock release it (renderer per machine)")
     dv = squash(body_named(root, rd, "RG_RendererDriver") or "")
     if 'if(!strcmp(r,"vulkan")||!strcmp(r,"direct3d12")||!strcmp(r,"metal"))returnr;returnNULL;' not in dv:
         fail("%s: RG_RendererDriver must name SDL_GPU's drivers alone (#103)" % rd)
