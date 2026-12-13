@@ -432,17 +432,19 @@ static void Case_Tga16 (void)
 }
 
 /* STBI_MAX_DIMENSIONS: one past the cap is refused, the cap itself loads.
- * Width 8193 by height 1 keeps the fixtures a few KB. */
+ * IMG_MAX_DECODE_DIM is 8192 natively and 4096 in the browser build; build
+ * with -DIMG_MAX_DECODE_DIM=4096 to check the web value.  Height 1 keeps the
+ * fixtures a few KB. */
 static void Case_DimensionCap (void)
 {
-	static byte	row[8193 * 4];
-	char		path[1024];
+	static byte	row[(IMG_MAX_DECODE_DIM + 1) * 4];
+	char		path[1024], name[64], what[128];
 	imgreplace_t	rep;
 	int		w, ok;
 
 	memset (row, 128, sizeof(row));
 	MkdirP ("textures");
-	for (w = 8192; w <= 8193; w++)
+	for (w = IMG_MAX_DECODE_DIM; w <= IMG_MAX_DECODE_DIM + 1; w++)
 	{
 		snprintf (path, sizeof(path), "%s/textures/wide%d.png", root, w);
 		ok = stbi_write_png (path, w, 1, 4, row, w * 4);
@@ -455,14 +457,122 @@ static void Case_DimensionCap (void)
 		}
 	}
 
-	Check (IMG_LoadReplacement ("wide8192", NULL, true, &rep) && rep.width == 8192,
-	       "cap: an 8192-wide PNG loads");
+	w = IMG_MAX_DECODE_DIM;
+	snprintf (name, sizeof(name), "wide%d", w);
+	snprintf (what, sizeof(what), "cap: a %d-wide PNG loads", w);
+	Check (IMG_LoadReplacement (name, NULL, true, &rep) && rep.width == w, what);
 	IMG_FreeReplacement (&rep);
-	Check (!IMG_LoadReplacement ("wide8193", NULL, true, &rep), "cap: an 8193-wide PNG is refused");
-	Check (IMG_LoadReplacement ("widej8192", NULL, true, &rep) && rep.width == 8192,
-	       "cap: an 8192-wide JPEG loads");
+	snprintf (name, sizeof(name), "wide%d", w + 1);
+	snprintf (what, sizeof(what), "cap: a %d-wide PNG is refused", w + 1);
+	Check (!IMG_LoadReplacement (name, NULL, true, &rep), what);
+	snprintf (name, sizeof(name), "widej%d", w);
+	snprintf (what, sizeof(what), "cap: a %d-wide JPEG loads", w);
+	Check (IMG_LoadReplacement (name, NULL, true, &rep) && rep.width == w, what);
 	IMG_FreeReplacement (&rep);
-	Check (!IMG_LoadReplacement ("widej8193", NULL, true, &rep), "cap: an 8193-wide JPEG is refused");
+	snprintf (name, sizeof(name), "widej%d", w + 1);
+	snprintf (what, sizeof(what), "cap: a %d-wide JPEG is refused", w + 1);
+	Check (!IMG_LoadReplacement (name, NULL, true, &rep), what);
+}
+
+static unsigned long Crc32 (const byte *p, size_t n)
+{
+	unsigned long	c = 0xffffffffUL;
+	size_t		i;
+	int		k;
+
+	for (i = 0; i < n; i++)
+	{
+		c ^= p[i];
+		for (k = 0; k < 8; k++)
+			c = (c >> 1) ^ (0xedb88320UL & (0UL - (c & 1)));
+	}
+	return c ^ 0xffffffffUL;
+}
+
+static void Put32 (byte *p, unsigned long v)
+{
+	p[0] = (byte)(v >> 24); p[1] = (byte)(v >> 16); p[2] = (byte)(v >> 8); p[3] = (byte) v;
+}
+
+/* Write a 2x1 PNG of comp channels (1 grey, 3 RGB) whose first pixel is the
+ * tRNS colour key, as textures/<name>.png.  key is the chunk body. */
+static void WriteKeyedPng (const char *name, const byte *px, int comp,
+			   const byte *key, int keylen)
+{
+	byte		*png, chunk[12 + 6];
+	int		len;
+	char		path[1024];
+	FILE		*f;
+
+	png = stbi_write_png_to_mem (px, 2 * comp, 2, 1, comp, &len);
+	if (!png || len < 33)
+	{
+		fprintf (stderr, "cannot encode %s\n", name);
+		exit (2);
+	}
+
+	Put32 (chunk, (unsigned long) keylen);
+	memcpy (chunk + 4, "tRNS", 4);
+	memcpy (chunk + 8, key, (size_t) keylen);
+	Put32 (chunk + 8 + keylen, Crc32 (chunk + 4, 4 + (size_t) keylen));
+
+	MkdirP ("textures");
+	snprintf (path, sizeof(path), "%s/textures/%s.png", root, name);
+	f = fopen (path, "wb");
+	/* signature (8) + IHDR (4 + 4 + 13 + 4) = 33: tRNS goes right after */
+	if (!f || fwrite (png, 1, 33, f) != 33 ||
+	    fwrite (chunk, 1, (size_t)(12 + keylen), f) != (size_t)(12 + keylen) ||
+	    fwrite (png + 33, 1, (size_t)(len - 33), f) != (size_t)(len - 33))
+	{
+		fprintf (stderr, "cannot write fixture %s\n", path);
+		exit (2);
+	}
+	fclose (f);
+	STBIW_FREE (png);
+}
+
+/* An RGB or grey PNG whose transparency is a tRNS colour key: the keyed
+ * texel comes back with alpha 0, so the image must count as having alpha
+ * or it uploads without TEX_ALPHA.  stb 2.30 reports such a file as 4 (or
+ * 2) channels; this pins that, so a different stb cannot quietly drop it. */
+static void Case_PngTrns (void)
+{
+	static const byte	rgb[2 * 3] = { 10, 20, 30, 200, 0, 0 };
+	static const byte	rgbkey[6] = { 0, 10, 0, 20, 0, 30 };
+	static const byte	grey[2] = { 40, 220 };
+	static const byte	greykey[2] = { 0, 40 };
+	imgreplace_t		rep;
+	int			len;
+	byte			*png;
+	char			path[1024];
+	FILE			*f;
+
+	WriteKeyedPng ("keyedrgb", rgb, 3, rgbkey, 6);
+	WriteKeyedPng ("keyedgrey", grey, 1, greykey, 2);
+
+	Check (IMG_LoadReplacement ("keyedrgb", NULL, true, &rep) && rep.rgba &&
+	       rep.has_alpha && rep.rgba[3] == 0 && rep.rgba[7] == 255,
+	       "trns: an RGB PNG with a tRNS key has alpha, the key texel transparent");
+	IMG_FreeReplacement (&rep);
+	Check (IMG_LoadReplacement ("keyedgrey", NULL, true, &rep) && rep.rgba &&
+	       rep.has_alpha && rep.rgba[3] == 0 && rep.rgba[7] == 255,
+	       "trns: a grey PNG with a tRNS key has alpha, the key texel transparent");
+	IMG_FreeReplacement (&rep);
+
+	/* the same RGB image without the chunk stays opaque */
+	png = stbi_write_png_to_mem (rgb, 2 * 3, 2, 1, 3, &len);
+	snprintf (path, sizeof(path), "%s/textures/unkeyed.png", root);
+	f = fopen (path, "wb");
+	if (!png || !f || fwrite (png, 1, (size_t) len, f) != (size_t) len)
+	{
+		fprintf (stderr, "cannot write fixture %s\n", path);
+		exit (2);
+	}
+	fclose (f);
+	STBIW_FREE (png);
+	Check (IMG_LoadReplacement ("unkeyed", NULL, true, &rep) && !rep.has_alpha,
+	       "trns: an RGB PNG without tRNS has no alpha");
+	IMG_FreeReplacement (&rep);
 }
 
 /* The r_fastsky fill R_InitSkyReplacement takes from a replaced front layer. */
@@ -526,6 +636,7 @@ int main (void)
 	Case_2D ();
 	Case_Tga16 ();
 	Case_DimensionCap ();
+	Case_PngTrns ();
 	Case_AverageColor ();
 	Case_Disabled ();
 

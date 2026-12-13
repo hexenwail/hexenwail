@@ -16,10 +16,10 @@
 #include "img_load.h"
 
 /* Without a cap a PNG or JPEG header can claim up to 2^24 per side, and
- * stb allocates for it before reading a pixel.  8192, not the 4096 that
- * IMG_LoadTGA and IMG_LoadPCX enforce: gl_sky.c loads skybox faces through
- * IMG_LoadPNG, and an 8K PNG sky worked before this cap existed.  #785. */
-#define STBI_MAX_DIMENSIONS	8192
+ * stb allocates for it before reading a pixel.  IMG_MAX_DECODE_DIM is set in
+ * img_load.h: 8192 on desktop, where gl_sky.c loads 8K PNG skybox faces
+ * through IMG_LoadPNG, 4096 in the browser.  #785. */
+#define STBI_MAX_DIMENSIONS	IMG_MAX_DECODE_DIM
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
@@ -382,6 +382,9 @@ static byte *IMG_LoadSTB (const char *filename, int *width, int *height, int *ha
 	if (!rgba)
 		return NULL;
 
+	/* channels is the file's own count.  stb 2.30 already counts a tRNS
+	 * colour key as an alpha channel (RGB+tRNS reports 4, grey+tRNS 2),
+	 * so keyed PNGs get TEX_ALPHA; imgcheck pins that.  #785 */
 	*has_alpha = (channels == 4 || channels == 2);
 	return rgba;
 }

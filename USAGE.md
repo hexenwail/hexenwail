@@ -21,7 +21,8 @@ be any type, including run-length encoded. Earlier builds skipped RLE TGAs,
 so if a pack ships both `name.tga` (RLE) and `name.pcx`, the `.tga` now wins.
 Sky layers, sprite frames and the 2D assets take only the decoded formats
 (`png`, `tga`, `jpg`, `pcx`). PNG and JPEG images larger than 8192 pixels on
-a side, and TGA or PCX images larger than 4096, are refused.
+a side (4096 in the browser build), and TGA or PCX images larger than 4096,
+are refused.
 
 Each format is a separate file lookup. Without a pack installed this only
 adds a few failed lookups per texture at load time; nothing changes on screen.
@@ -115,7 +116,8 @@ HUD pictures already on screen keep the version they were loaded with until
 the next map, `game` change or `vid_restart`.
 
 Font images (`conchars`, `tinyfont`, `bigfont2`) and the sky's `_alpha` layer
-need an alpha channel: a 32-bit TGA or a PNG with transparency. Without one,
+need an alpha channel: a 32-bit TGA, or a PNG with an alpha channel or a
+`tRNS` transparent colour. Without one,
 black is drawn as black rather than see-through, so a JPEG or 24-bit TGA
 font shows solid cells. jsHexen2 does the same, and the retexture pack ships
 all of these as 32-bit TGA.

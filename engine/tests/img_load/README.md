@@ -23,8 +23,13 @@ it searches for a replacement texture, in what order, and which file wins.
 - **2D.** `gfx/menu/conback.jpg` is found by the HUD/menu loader.
 - **TGA types.** A type 2 file at 16 bits per pixel decodes too (through
   stb_image), the right way up.
-- **Size cap.** An 8192-pixel-wide PNG or JPEG loads and an 8193-wide one is
-  refused (`STBI_MAX_DIMENSIONS`).
+- **Size cap.** A PNG or JPEG exactly `IMG_MAX_DECODE_DIM` wide loads and one
+  a pixel wider is refused (`STBI_MAX_DIMENSIONS`). The cap is 8192 natively and
+  4096 in the browser build; CI builds the test a second time with
+  `-DIMG_MAX_DECODE_DIM=4096` to cover the web value.
+- **tRNS.** An RGB or grey PNG whose transparency is a `tRNS` colour key
+  counts as having alpha, and the keyed texel decodes transparent. stb 2.30
+  already reports such files as 4 or 2 channels; this pins it.
 - **Sky fill colour.** `IMG_AverageOpaqueColor`, which gives a replaced sky
   its `r_fastsky` colour, averages only texels with non-zero alpha and leaves
   the colour alone for a fully transparent or compressed layer.
@@ -36,9 +41,10 @@ writes its own images with `stb_image_write` into a `mkdtemp` directory under
 fixtures.
 
 The GL-side call sites (sprite upload, sky order, font re-apply after a map
-change) are pinned by `tools/test_ext_texture_wiring.py`. The font fix is
-checked at run time by `tools/check-ext-fonts-purge.sh`, which needs the
-retail data.
+change, override placement after the static textures) are pinned by
+`tools/test_ext_texture_wiring.py`. The font overrides are checked at run time
+by `tools/check-ext-fonts-purge.sh` across map changes, `vid_restart` and a
+`game` change; it needs the retail data.
 
 ## Build and run
 

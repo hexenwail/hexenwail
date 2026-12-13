@@ -385,6 +385,14 @@ jobs:
             -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
             \$(pkg-config --cflags sdl3) -lm"
           TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck
+          # The browser build caps decodes at 4096 (img_load.h); same test.
+          nix develop --command sh -c "cc -Wall -Wextra -DIMG_MAX_DECODE_DIM=4096 \
+            -o imgcheck4k engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            \$(pkg-config --cflags sdl3) -lm"
+          TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck4k
 
   # The Rust gate and the Windows/tools/gamecode loop share nothing with the
   # steps in `build` -- check-rust.sh builds its own tree under mktemp and
