@@ -25,6 +25,7 @@
 #include "quakedef.h"
 #include "hashindex.h"
 #include "r_shared.h"
+#include "draw_charset.h"
 
 typedef struct {
 	vrect_t	rect;
@@ -38,6 +39,8 @@ static rectdesc_t	r_rectdesc;
 
 static byte	*draw_smallchars;	// Small characters for status bar
 static byte	*draw_chars;		// 8*8 graphic characters
+static byte	*draw_chars_orig;	// draw_chars as loaded, for scr_conchars_yellow
+static int	draw_chars_size;
 static qpic_t	*draw_backtile;
 #if defined(DRAW_LOADINGSKULL)
 static qpic_t	*draw_disc[MAX_DISC] =
@@ -241,6 +244,24 @@ qpic_t *Draw_CachePicResize (const char *path, int targetWidth, int targetHeight
 
 /*
 ===============
+Draw_RefreshCharset
+
+Rebuild draw_chars from the charset as loaded, in the scr_conchars_yellow
+variant.  Draw_Character reads draw_chars every frame, so this takes effect
+on the next one.
+===============
+*/
+void Draw_RefreshCharset (void)
+{
+	if (!draw_chars || !draw_chars_orig)
+		return;
+	Draw_ApplyCharsetVariant (draw_chars, draw_chars_orig, draw_chars_size,
+				  scr_conchars_yellow.integer ? CHARSET_VARIANT_YELLOW
+							     : CHARSET_VARIANT_ORIGINAL);
+}
+
+/*
+===============
 Draw_Init
 ===============
 */
@@ -284,6 +305,15 @@ void Draw_Init (void)
 			fs_filesize, 256*128);
 	}
 	Con_DPrintf("conchars.lmp: loaded %d bytes (raw charset data)\n", fs_filesize);
+
+	if (draw_chars_orig)
+		free (draw_chars_orig);
+	draw_chars_size = (int) fs_filesize;
+	draw_chars_orig = (byte *) malloc (draw_chars_size);
+	if (!draw_chars_orig)
+		Sys_Error ("gfx/menu/conchars.lmp: out of memory");
+	memcpy (draw_chars_orig, draw_chars, draw_chars_size);
+	Draw_RefreshCharset ();
 
 	draw_smallchars = (byte *) W_GetLumpName("tinyfont");
 

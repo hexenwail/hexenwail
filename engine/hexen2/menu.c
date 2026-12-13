@@ -3232,6 +3232,7 @@ enum
 	DISP_SHOWFPS,
 	DISP_MENUFADE,
 	DISP_MENUFADEALPHA,
+	DISP_TEXTCOLOR,
 	DISP_SEP2,		/* separator before apply */
 	DISP_APPLY,
 	DISP_ITEMS
@@ -3262,6 +3263,7 @@ static const char *disp_labels[DISP_ITEMS] = {
 	"Show FPS      :",	/* DISP_SHOWFPS */
 	"Menu Backdrop :",	/* DISP_MENUFADE */
 	"Backdrop Dim  :",	/* DISP_MENUFADEALPHA */
+	"Text Color    :",	/* DISP_TEXTCOLOR */
 	NULL,			/* DISP_SEP2 */
 	"APPLY CHANGES",	/* DISP_APPLY */
 };
@@ -3584,6 +3586,9 @@ static void M_Display_AdjustSliders (int dir)
 		Cvar_SetValue ("scr_menubgalpha", val);
 		break;
 	}
+	case DISP_TEXTCOLOR:
+		Cvar_Set ("scr_conchars_yellow", scr_conchars_yellow.integer ? "0" : "1");
+		break;
 	}
 }
 
@@ -3597,6 +3602,7 @@ static const char *M_Display_Note (int row)
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #endif
 	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
+	case DISP_TEXTCOLOR:	return "Yellow highlight font drawn by Inky";	/* scr_conchars_yellow */
 	default:		return NULL;
 	}
 }
@@ -3766,6 +3772,12 @@ static void M_Display_Draw (void)
 		M_DrawSliderValue (220, 92 + 8*DISP_MENUFADEALPHA,
 			scr_menubgalpha.value, "%.1f", scr_menubgalpha.value);
 	}
+	if (!M_Display_IsSkip(DISP_TEXTCOLOR))
+	{
+		M_Print (76, 92 + 8*DISP_TEXTCOLOR, disp_labels[DISP_TEXTCOLOR]);
+		M_PrintWhite (220, 92 + 8*DISP_TEXTCOLOR,
+			scr_conchars_yellow.integer ? "Yellow" : "Red");
+	}
 
 	/* Mouse hover */
 	{
@@ -3811,11 +3823,13 @@ static qboolean M_Display_IsSkip (int cursor)
 	 * each row writes and the sources CMake compiles into the build.
 	 *
 	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_MENUFADE,
-	 *          DISP_MENUFADEALPHA
+	 *          DISP_MENUFADEALPHA, DISP_TEXTCOLOR
 	 *
 	 * DISP_MENUFADE, DISP_MENUFADEALPHA: menu.c draws every backdrop style
 	 * itself, Raven's through draw.c's Draw_FadeScreen and the rest through
-	 * draw_soft_web.c's stippled Draw_FillAlpha. */
+	 * draw_soft_web.c's stippled Draw_FillAlpha.
+	 *
+	 * DISP_TEXTCOLOR: draw.c's Draw_RefreshCharset swaps the glyphs. */
 	/* Separators and submenu links: no cvar to check.
 	 *
 	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP, DISP_SEP2 */

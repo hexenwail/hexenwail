@@ -146,6 +146,7 @@ extern cvar_t scr_crosshairscale;
 extern cvar_t scr_infoscale;
 extern cvar_t scr_conalpha;
 extern cvar_t scr_conbrightness;
+extern cvar_t scr_conchars_yellow;
 
 /* The framebuffer squashed by scr_pixelaspect -- the logical extent the scaled
  * canvases size themselves against, and what SCR_CalcUIScale's auto reads.

@@ -101,6 +101,9 @@ void Sky_LoadSkyBox (const char *name);
 /* Implemented by draw_soft_web.c; called once from Draw_Init(). */
 void Draw_SoftWebInit (void);
 
+/* draw.c: re-apply scr_conchars_yellow to the loaded charset. */
+void Draw_RefreshCharset (void);
+
 /* Does pixel (x, y) survive the current Draw_SetCharacterAlpha?  The same
  * ordered stipple Draw_AlphaPic uses, for glyph paths that write the
  * framebuffer directly (draw.c's Draw_BigCharacter).  GitHub #171. */

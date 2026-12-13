@@ -706,6 +706,7 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_screen.c
     ${COMMONDIR}/gl_warp.c
     ${COMMONDIR}/gl_draw.c
+    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/gl_fog.c
     ${COMMONDIR}/gl_mesh.c
     ${COMMONDIR}/gl_model.c
@@ -780,6 +781,7 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/model.c
     ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/draw.c
+    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/screen.c
     # Browser adapters
     ${COMMONDIR}/draw_soft_web.c
@@ -1495,6 +1497,11 @@ if(BUILD_TESTING)
     # Menu pointer geometry (issue #137): header-only, same cheap shape.
     add_executable(menu_pointer_test tests/menu_pointer_test.c)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)
+    # scr_conchars_yellow's per-glyph swap: draw_charset.c includes no engine
+    # header, so the test links the real file.
+    add_executable(draw_charset_test tests/draw_charset_test.c h2shared/draw_charset.c)
+    target_include_directories(draw_charset_test PRIVATE h2shared)
+    add_test(NAME draw_charset COMMAND draw_charset_test)
     # vid_restart GL-context lifetime (issue #205).  Same source-text shape as
     # brush_render_state_test: the caches are file-static in TUs that need SDL
     # and the GL backend to link.

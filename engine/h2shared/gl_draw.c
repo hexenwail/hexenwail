@@ -30,6 +30,7 @@
 #include "gl_matrix.h"
 #include "image.h"	/* imagedump's writer */
 #include "gl_postprocess.h"	/* PP_SceneSamples, for gl_lodbias auto */
+#include "draw_charset.h"
 
 #ifdef __SSE2__
 #include <emmintrin.h>
@@ -106,6 +107,8 @@ cvar_t	scr_infoscale       = {"scr_infoscale",       "0", CVAR_ARCHIVE};
  * RGB so users can darken or lighten it independent of alpha. */
 cvar_t	scr_conalpha        = {"scr_conalpha",        "1", CVAR_ARCHIVE};
 cvar_t	scr_conbrightness   = {"scr_conbrightness",   "1", CVAR_ARCHIVE};
+/* Inky's yellow highlight font in place of the stock red (draw_charset.c). */
+cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
 
 /* Hexen II statusbar logical dimensions (see sbar.c).
    The CANVAS_SBAR canvas reserves room for the top bumps above the
@@ -119,6 +122,12 @@ static GLuint		menuplyr_textures[MAX_PLAYER_CLASS];	// player textures in multip
 static GLuint		draw_backtile;
 static GLuint		conback;
 static GLuint		char_texture;
+/* The charset as loaded, before any variant or the 0 -> 255 transparency
+ * remap, and the bytes last uploaded.  Static rather than on the stack: 32 KB
+ * is more than Draw_Init's frame should carry, and scr_conchars_yellow
+ * rebuilds charbuf from charorig long after Draw_Init has returned. */
+static byte		charorig[CONCHARS_BYTES];
+static byte		charbuf[CONCHARS_BYTES];
 static GLuint		cs_texture;	// crosshair texture
 static GLuint		char_smalltexture;
 static GLuint		char_menufonttexture;
@@ -1053,6 +1062,66 @@ static void SCR_AutoScale_f (void)
 
 /*
 ===============
+Draw_BuildCharset
+
+charorig through the scr_conchars_yellow variant into charbuf, then index 0
+to 255, the transparent colour.  The variant is matched against the stock
+glyphs' own index 0, so it has to run before the remap.
+===============
+*/
+static void Draw_BuildCharset (void)
+{
+	int	i, swapped;
+
+	swapped = Draw_ApplyCharsetVariant (charbuf, charorig, CONCHARS_BYTES,
+					    scr_conchars_yellow.integer ? CHARSET_VARIANT_YELLOW
+								       : CHARSET_VARIANT_ORIGINAL);
+	if (scr_conchars_yellow.integer)
+		Con_DPrintf ("conchars: %d highlight glyphs drawn yellow\n", swapped);
+	for (i = 0; i < CONCHARS_BYTES; i++)
+	{
+		if (charbuf[i] == 0)
+			charbuf[i] = 255;	// proper transparent color
+	}
+}
+
+/*
+===============
+Draw_ConcharsYellow_f
+
+Re-upload the charset into its existing texture rather than through
+GL_LoadTexture: a changed CRC there would retire the slot Draw_Init made
+below gl_texlevel and hand out a new one above it, which the next map change
+purges, leaving the console with a deleted texture.
+===============
+*/
+static void Draw_ConcharsYellow_f (cvar_t *var)
+{
+	gltexture_t	*glt;
+	int		i;
+
+	(void)var;
+	if (!char_texture || char_texture == GL_UNUSED_TEXTURE)
+		return;	/* set from a config before Draw_Init loaded it */
+
+	for (i = 0, glt = gltextures; i < numgltextures; i++, glt++)
+	{
+		if (glt->texnum == char_texture && !strcmp (glt->identifier, "charset"))
+			break;
+	}
+	if (i == numgltextures)
+		return;
+
+	Draw_FlushCharBatch ();
+	Draw_BuildCharset ();
+	glt->crc = CRC_Block (charbuf, CONCHARS_BYTES);
+	R_BindTextureSlot (0, glt->texnum);
+	GL_Upload8 (charbuf, glt);
+	R_TexSetWrap (GL_TEXTURE_2D, char_texture, GL_CLAMP_TO_EDGE);
+}
+
+/*
+===============
 Draw_Init
 ===============
 */
@@ -1063,11 +1132,6 @@ void Draw_Init (void)
 	byte		*chars;
 	int		i;
 	int		charsofs, charsavail;
-	/* Static rather than on the stack: 32 KB is more than this thread's
-	 * frame should carry, and GL_LoadTexture may hold the pointer for a
-	 * later reload — the temp-file buffer it used to be handed is a good
-	 * deal more volatile than this. */
-	static byte	charbuf[CONCHARS_BYTES];
 
 	if (!draw_reinit)
 	{
@@ -1088,6 +1152,8 @@ void Draw_Init (void)
 		Cvar_RegisterVariable (&scr_infoscale);
 		Cvar_RegisterVariable (&scr_conalpha);
 		Cvar_RegisterVariable (&scr_conbrightness);
+		Cvar_RegisterVariable (&scr_conchars_yellow);
+		Cvar_SetCallback (&scr_conchars_yellow, Draw_ConcharsYellow_f);
 		Cvar_SetCallback (&gl_texturemode, Draw_TextureMode_f);
 		Cvar_SetCallback (&gl_texture_anisotropy, Draw_Anisotropy_f);
 		Cvar_SetCallback (&gl_lodbias, Draw_LodBias_f);
@@ -1154,16 +1220,10 @@ void Draw_Init (void)
 			    "bytes) — some characters will be blank\n",
 			    charsavail, CONCHARS_BYTES);
 
-	memcpy (charbuf, chars + charsofs, charsavail);
-	memset (charbuf + charsavail, 255, CONCHARS_BYTES - charsavail);
-	chars = charbuf;
-
-	for (i = 0; i < CONCHARS_BYTES; i++)
-	{
-		if (chars[i] == 0)
-			chars[i] = 255;	// proper transparent color
-	}
-	char_texture = GL_LoadTexture ("charset", chars, CONCHARS_W, CONCHARS_H,
+	memcpy (charorig, chars + charsofs, charsavail);
+	memset (charorig + charsavail, 255, CONCHARS_BYTES - charsavail);
+	Draw_BuildCharset ();
+	char_texture = GL_LoadTexture ("charset", charbuf, CONCHARS_W, CONCHARS_H,
 				       TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED);
 	/* Set CLAMP_TO_EDGE on charset atlas to prevent edge sampling artifacts */
 	R_BindTextureSlot (0, char_texture);
