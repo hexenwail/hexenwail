@@ -660,6 +660,21 @@ jobs:
           python3 tools/test_fish_follow_leader.py \
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
 
+      # Behaviour ported from jsHexen2-progs in each sync, run in the
+      # compiled h2 and portals images: the torch gives up only its own
+      # light (an old save's too) and leaves a light it shares with the
+      # Paladin's invincibility, the Sunstaff or a lit Tempest charge; the
+      # snake stays asleep with no health and spawns nothing; a Rider's
+      # exit leaves a dead single player on the death screen.  Not hw and
+      # siege, which are frozen (#767).
+      - name: jsHexen2-progs sync behaviour
+        run: |
+          set -euo pipefail
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          out=$gamecode/share/hexenwail
+          python3 tools/test_jsp_sync_fixes.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
       # HexenWorld game code is frozen for server compatibility (#767).  The
       # gamecode build checks hw and siege against
       # gamecode/fieldsets/{hw,siege}.frozen; this checks the check.  Copies
