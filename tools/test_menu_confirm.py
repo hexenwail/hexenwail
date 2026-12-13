@@ -708,7 +708,10 @@ def check_wiring():
     # The harness's M_Draw stub and redraw() copy the canvas M_Draw dispatches
     # in and the canvas it leaves in.
     draw_fn = squash(live(function(MENU, "void M_Draw (void)\n{")))
-    assert "GL_SetCanvas (CANVAS_MENU); m_canvas_active = true; switch (m_state) {" in draw_fn, \
+    # M_TextBg_Begin lays down the text backdrop (scr_menubg) in that canvas
+    # first; tools/test_menu_textbg.py holds what it draws.
+    assert ("GL_SetCanvas (CANVAS_MENU); m_canvas_active = true; "
+            "M_TextBg_Begin ((int)m_state); switch (m_state) {") in draw_fn, \
         "M_Draw must dispatch inside the menu canvas"
     assert ("menu_mouse_moved = false; m_canvas_active = false; "
             "GL_SetCanvas (CANVAS_DEFAULT);") in draw_fn, \

@@ -52,6 +52,16 @@ MENU = os.path.join(REPO, 'engine', 'hexen2', 'menu.c')
 # check 4 -- without this every row trivially passes.
 NOT_A_READER = {os.path.join(REPO, 'engine', 'hexen2', 'menu.c')}
 
+# The one exception: a cvar whose effect IS the menu's own drawing, so menu.c
+# is its renderer in every build.  Each names the menu.c function that must
+# read it -- not the row's draw or AdjustSliders code, which would make the
+# exception trivially true.  scr_menubg: the dim panel behind menu text,
+# drawn by M_TextBg_Begin through Draw_FillAlpha, which the software build
+# has (draw_soft_web.c).  scr_menubgstyle: which backdrop M_Draw draws, read
+# through M_MenuBgStyle; Raven's styles go through draw.c's Draw_FadeScreen,
+# the rest through that same Draw_FillAlpha.
+MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle'}
+
 errors = []
 
 
@@ -278,6 +288,20 @@ def cvar_has_software_reader(cvar, sources):
     return False
 
 
+def menu_draws(cvar, text):
+    """Is cvar a MENU_DRAWN one that its named menu.c function reads?"""
+    fn = MENU_DRAWN.get(cvar)
+    if not fn:
+        return False
+    body, _ = find_function(text, r'static\s+\w+\s+%s\s*\([^)]*\)' % fn)
+    if body is None:
+        fail('menu.c: MENU_DRAWN names %s for %s, but no such function is '
+             'defined' % (fn, cvar))
+        return False
+    return re.search(r'\b%s\.(?:integer|value)\b' % re.escape(cvar),
+                     body) is not None
+
+
 def main():
     with open(MENU, encoding='utf-8') as fh:
         text = fh.read()
@@ -368,6 +392,8 @@ def main():
                 fail('menu.c:%d: %s is declared soft-ok but M_%s_AdjustSliders '
                      'has no case for it, so there is nothing to verify'
                      % (lineno(text, off), name, group))
+                continue
+            if any(menu_draws(c, text) for c in sorted(driven)):
                 continue
             if not any(cvar_has_software_reader(c, sources) for c in sorted(driven)):
                 fail('menu.c:%d: %s is declared soft-ok, but no translation '
