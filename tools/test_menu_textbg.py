@@ -613,6 +613,18 @@ def check_wiring():
     for path in ("engine/h2shared/screen.c", "engine/h2shared/gl_screen.c",
                  "engine/h2shared/gl_draw.c", "engine/h2shared/draw_soft_web.c"):
         assert '"scr_menubg"' not in (ROOT / path).read_text(), f"{path} defines scr_menubg twice"
+    # Every renderer draws the Backdrop Dim row, so its drag entry must not sit
+    # behind a renderer #if: on WEBSOFT a tap would otherwise only step it up.
+    sliders = menu[menu.index("static const menuslider_t\tdisp_sliders[] =") :]
+    sliders = sliders[: sliders.index("};") + 2]
+    entry = sliders.index("DISP_MENUFADEALPHA")
+    depth = 0
+    for line in sliders[:entry].splitlines():
+        if line.startswith("#if"):
+            depth += 1
+        elif line.startswith("#endif"):
+            depth -= 1
+    assert depth == 0, "disp_sliders' DISP_MENUFADEALPHA entry must not be inside an #if"
 
 
 def main():

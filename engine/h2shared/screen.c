@@ -139,11 +139,12 @@ cvar_t		scr_menubgstyle = {"scr_menubgstyle", "3", CVAR_ARCHIVE};
  * menu.c does not link for the 8bpp/WEBSOFT target -- the three renderer
  * pathways share menu.c and only this file or gl_screen.c is compiled.
  *
- * What it can express here is narrower, and deliberately so: the software fade
- * is a palette translation through mainTransTable, not a blend, so there is no
- * alpha to scale.  0 means no dim and anything above it means the classic
- * Hexen II fade.  Interpolating the translation table to get intermediate
- * levels would change a look that is deliberate.  uhexen2-a5nn.33 */
+ * For the Raven style (1) it is on/off here: the software fade is a palette
+ * translation through mainTransTable, not a blend, so 0 means no dim and
+ * anything above it means the classic Hexen II fade (interpolating the table
+ * would change a deliberate look; uhexen2-a5nn.33).  Since #769 it also
+ * scales the Panel, Dark, Raven + Box and row-strip backdrops, which this
+ * renderer draws as a stippled Draw_FillAlpha. */
 cvar_t		scr_menubgalpha = {"scr_menubgalpha", "1", CVAR_ARCHIVE};
 #endif
 

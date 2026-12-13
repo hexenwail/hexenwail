@@ -11494,10 +11494,10 @@ static const menuslider_t	disp_sliders[] =
 {
 	{ DISP_GAMMA,		"gamma",	1.0f, 0.3f,	0.3f, 1.0f,	0.05f, NULL },
 	{ DISP_CONTRAST,	"contrast",	1.0f, 2.0f,	1.0f, 2.0f,	0.05f, NULL },
-#ifdef GLQUAKE
-	/* DISP_CONSCALE steps through VID_ChangeConsize, not a cvar: keys only */
+	/* every renderer draws this row since #769, so mouse and touch drag it
+	 * too.  DISP_CONSCALE (GL only) steps through VID_ChangeConsize, not a
+	 * cvar, so it is keys only and has no entry here. */
 	{ DISP_MENUFADEALPHA,	"scr_menubgalpha", 0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
-#endif
 };
 
 static const menuslider_t	snd_sliders[] =
