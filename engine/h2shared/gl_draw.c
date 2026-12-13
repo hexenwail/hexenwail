@@ -1035,6 +1035,8 @@ void Draw_ReInit (void)
 #ifdef H2W
 	R_InitNetgraphTexture();
 #endif
+	/* After the last static: see Draw_ApplyExternalFonts.  #785 */
+	Draw_ApplyExternalFonts ();
 
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;
@@ -1118,14 +1120,18 @@ Draw_Init rather than through Draw_CachePic, so the 2D override never reached
 them.  jsHexen2 packs replace all of them (gfx/menu/conchars.tga,
 bigfont2.tga, conback.jpg; #785), under the same names its engine probes.
 
-An override is usually loaded by the cvar callback, after host.c has set
-gl_texlevel, so it sits above the static-texture watermark and every map
-change purges it.  D_FlushCaches therefore calls this again straight after
-the purge, the way menu_cachepics is dropped with the same range and rebuilt
-on demand.  The LMP textures it falls back to were loaded by Draw_Init, below
-the watermark, and survive.  Re-applying an override that did survive (one
-loaded at a vid_restart, say) finds it by identifier and CRC and uploads
-nothing.
+Invariant: an override is never allocated between two static textures.
+gl_texlevel is the count of the static set host.c loaded at startup, and
+D_ClearOpenGLTextures purges by slot, so a texture allocated inside that set
+pushes the statics after it past the watermark, where the next map change
+deletes them (the HUD digits, after a vid_restart; #785 review).  So this
+runs only once the whole static set is loaded: from the cvar callback (after
+startup), at the end of VID_ChangeVideoMode and Draw_ReInit, and from
+D_FlushCaches straight after each purge -- the way menu_cachepics is dropped
+with the same range and rebuilt on demand.  Overrides therefore always sit
+above the watermark and are always re-applied after they are purged.  The
+LMP textures they fall back to were loaded by Draw_Init, below the
+watermark, and survive.
 ===============
 */
 void Draw_ApplyExternalFonts (void)
@@ -1307,11 +1313,15 @@ void Draw_Init (void)
 	conback = GL_LoadTexture ("conback", p->data, p->width, p->height,
 				  TEX_LINEAR|TEX_UNCOMPRESSED);
 
+	/* Recorded only.  The overrides are applied by whoever finishes the
+	 * static set (VID_ChangeVideoMode, Draw_ReInit) or by the cvar
+	 * callback, never from here: Draw_Init is in the middle of that set,
+	 * and an override allocated here would push every later static past
+	 * gl_texlevel, into the range the next map change purges.  #785 */
 	char_texture_lmp = char_texture;
 	char_smalltexture_lmp = char_smalltexture;
 	char_menufonttexture_lmp = char_menufonttexture;
 	conback_lmp = conback;
-	Draw_ApplyExternalFonts ();
 
 	// load the backtile
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/backtile.lmp", NULL);
@@ -3548,6 +3558,13 @@ static GLuint GL_LoadTextureEx (const char *identifier, byte *data, int width, i
 		slot = numgltextures++;
 	}
 
+	/* Slot numbers matter: D_ClearOpenGLTextures purges from gl_texlevel
+	 * up, so a late texture allocated below it displaces a static.  This
+	 * line is what tools/check-ext-fonts-purge.sh checks that against.
+	 * #785 */
+	if (gl_log_texgen.integer >= 2)
+		Con_Printf ("[texgen] f=%d new slot %d '%s' (gl_texlevel %d)\n",
+			    host_framecount, slot, identifier, gl_texlevel);
 	Hash_Add (&hash_gltextures, key, slot);
 	glt = &gltextures[slot];
 	q_strlcpy (glt->identifier, identifier, MAX_QPATH);

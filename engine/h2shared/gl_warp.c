@@ -2089,7 +2089,6 @@ way R_InitSky derives it, or the flat sky would keep the old art's tint.
 void R_InitSkyReplacement (const char *skyname, const char *modelname)
 {
 	imgreplace_t	solid, alpha;
-	float		flat[3];
 	char		ident[MAX_QPATH];
 
 	if (!IMG_LoadSkyReplacement (skyname, modelname, &solid, &alpha))
@@ -2100,12 +2099,9 @@ void R_InitSkyReplacement (const char *skyname, const char *modelname)
 	q_snprintf (ident, sizeof(ident), "%s_alpha", skyname);
 	alphaskytexture = GL_LoadReplacement (ident, &alpha, TEX_LINEAR);
 
-	if (IMG_AverageOpaqueColor (&alpha, flat))
-	{
-		skyflatcolor[0] = flat[0];
-		skyflatcolor[1] = flat[1];
-		skyflatcolor[2] = flat[2];
-	}
+	/* Written in place, and left alone when the layer has no visible
+	 * texel (then the embedded sky's colour from R_InitSky stands). */
+	IMG_AverageOpaqueColor (&alpha, skyflatcolor);
 
 	IMG_FreeReplacement (&solid);
 	IMG_FreeReplacement (&alpha);
