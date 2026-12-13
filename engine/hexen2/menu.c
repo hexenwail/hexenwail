@@ -11181,7 +11181,7 @@ void M_Draw (void)
 		else if (M_MenuBgStyle () != MENUBG_STYLE_OFF
 			 && M_MenuBgStyle () != MENUBG_STYLE_PANEL)
 		{
-			/* Demo/game world is behind — dim it with the amber fade,
+			/* Demo/game world is behind: dim it with the amber fade,
 			 * or Ironwail's black one.  The Panel style dims no world:
 			 * its panel goes around the text with the menu (see "Menu
 			 * text backdrop"), live preview or not, since the world
