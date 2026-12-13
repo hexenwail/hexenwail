@@ -105,7 +105,11 @@ Hexenwail fork (diverges from 1.29c):
 - Every other difference from Raven's 0.15 binaries is uHexen2's, or
   Raven's own later source releases': built with hcc-hw, the hw and
   siege trees now compile to the same code as uHexen2's own trees
-  (sezero/uhexen2 cdf678862), apart from the ident marker.  Each
+  (sezero/uhexen2 cdf678862, its unreleased 1.5.10 HEAD), apart from
+  the ident marker.  uHexen2's last released gamedata (1.29b, ff84be3ae,
+  shipped with HoT 1.5.9) differs from that by 37 records per tree from
+  its 2022 commits, a few behavioural (webs_touch, bell_attack,
+  ice_touch, obj_push); see docs/HW_GAMECODE_AUDIT.md.  Each
   difference is listed, with the commit that made it and a verdict, in
   docs/HW_GAMECODE_AUDIT.md.  Not reverted: the non-cosmetic ones are
   reported on GitHub #771 for the maintainer.

@@ -20,7 +20,7 @@ See "Raven parity (#771)" below.
 
 | | hw | siege |
 |---|---|---|
-| functions, Raven 0.15 / ours | 1783 / 1790 | 1400 / 1402 |
+| functions, Raven 0.15 / ours (as of this 2026-12-11 audit) | 1783 / 1790 | 1400 / 1402 |
 | identical | 1550 | 1124 |
 | as in Raven's source release (`raven-source`) | 5 | 74 |
 | as in uHexen2 (`upstream`) | 117 | 90 |
@@ -39,7 +39,7 @@ already has it.
 | `BadBackpackDump` | hw | `ac8bc42d4`: "Bad backpack!" no longer destroys the loot; this dumps the entity that dropped it (uhexen2-hwky).  **Reverted by #771** |
 | `DropBackpack` | hw | `ac8bc42d4`: same fix, the fallthrough keeps the bag (uhexen2-hwky).  **Reverted by #771** |
 | `FindMonsterTarget` | hw, siege | `4bea4b8e0`: a summoned minion skips `FL_NOTARGET` targets, so the `notarget` cheat works on it.  **Reverted by #771** |
-| `HexenwailGamecode_20261211` | hw, siege | the build stamp `ident.hc` defines (`c562af1be`), so a loaded progs says whose it is; restamped from 20261128 with this audit, see below |
+| `HexenwailGamecode_20261211` (now `20261212`) | hw, siege | the build stamp `ident.hc` defines (`c562af1be`), so a loaded progs says whose it is; restamped from 20261128 with this audit, see below |
 | `MonsterDropStuff` | hw, siege | `d95a5b23b`: the CLASS_HENCHMAN drop chain ends in a bare `else`, closing a 10% dead zone (uhexen2-h77u).  **Reverted by #771** |
 | `Use_RingFlight` | hw, siege | #691: a Ring of Flight used from the inventory sets `rings_active`, so its HUD icon shows.  **Reverted by #767** |
 
@@ -107,7 +107,13 @@ images are byte-identical to origin/master's.
 
 Everything else is uHexen2's.  Built with `hcc-hw`, our hw and siege trees
 now compile to the same code as uHexen2's own trees at
-sezero/uhexen2 `cdf678862`, apart from the ident marker: 1 record each.
+sezero/uhexen2 `cdf678862` (unreleased 1.5.10 HEAD), apart from the ident
+marker: 1 record each.  uHexen2's last released gamedata, 1.29b
+(`ff84be3ae`, shipped with HoT 1.5.9), differs from that by 37 records per
+tree, all from its 2022 commits `7b2c25fae`..`42f80c4f6`.  Most are
+cosmetic; `webs_touch`, `bell_attack`, `ice_touch` and `obj_push`
+(`9a64dd55a`) change behaviour, and the `obj_*` drawflags,
+`ClientObituary` and `ballista_think` are edge cases.
 And `hcc-hw` compiles Raven's 0.15 sources to code that matches the 0.15
 binaries (0 records, the #767 control).  So each remaining difference was
 made by one or more uHexen2 commits, Raven's own source releases among
