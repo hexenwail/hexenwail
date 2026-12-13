@@ -54,6 +54,14 @@ cvar_t	scr_menuscale = {"scr_menuscale", "0", CVAR_ARCHIVE};
 cvar_t	scr_crosshairscale = {"scr_crosshairscale", "0", CVAR_ARCHIVE};
 cvar_t	scr_conalpha = {"scr_conalpha", "1", CVAR_ARCHIVE};
 cvar_t	scr_conbrightness = {"scr_conbrightness", "1", CVAR_ARCHIVE};
+/* Read here, unlike the five above: draw.c draws the yellow glyphs too. */
+cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
+
+static void Draw_ConcharsYellow_f (cvar_t *var)
+{
+	(void)var;
+	Draw_RefreshCharset ();
+}
 
 static float	draw_charalpha = 1.0f;
 
@@ -81,6 +89,8 @@ void Draw_SoftWebInit (void)
 	Cvar_RegisterVariable (&scr_crosshairscale);
 	Cvar_RegisterVariable (&scr_conalpha);
 	Cvar_RegisterVariable (&scr_conbrightness);
+	Cvar_RegisterVariable (&scr_conchars_yellow);
+	Cvar_SetCallback (&scr_conchars_yellow, Draw_ConcharsYellow_f);
 }
 
 /*
