@@ -1591,12 +1591,19 @@ player is looking at.  Host_Game_f queues the unlock behind the exec.
 void VID_Lock (void)
 {
 	vid_locked = true;
+	/* The incoming config.cfg carries its own r_renderer too, maybe one
+	 * saved before the choice was shared between gamedirs (rg_device.c,
+	 * RG_RENDERER_FILE).  The renderer belongs to the machine, not the mod,
+	 * so it is held as well, and that copy can neither move it nor be
+	 * saved over the shared one. */
+	Cvar_LockVar ("r_renderer");
 }
 
 static void VID_Unlock_f (void)
 {
 	VID_SyncCvars ();
 	vid_locked = false;
+	Cvar_UnlockVar ("r_renderer");
 }
 
 /* Apply vsync setting, falling back from adaptive to normal if needed */
