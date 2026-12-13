@@ -1484,6 +1484,14 @@ if(BUILD_TESTING)
         target_link_libraries(cl_muzzle_test PRIVATE m)
     endif()
     add_test(NAME cl_muzzle COMMAND cl_muzzle_test)
+    # Sys_OpenURL's undo of the nix launcher's GL environment for a spawned
+    # browser (sys_launcherenv.h): header-only, POSIX setenv/popen.
+    # checks.portable-gl also runs it under the real scripts/nix-gl-env.sh.
+    if(UNIX)
+        add_executable(launcherenv_test tests/launcherenv_test.c)
+        target_include_directories(launcherenv_test PRIVATE h2shared)
+        add_test(NAME launcherenv COMMAND launcherenv_test)
+    endif()
     # Menu pointer geometry (issue #137): header-only, same cheap shape.
     add_executable(menu_pointer_test tests/menu_pointer_test.c)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)

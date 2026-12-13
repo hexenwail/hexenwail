@@ -42,6 +42,7 @@ jobs:
             scripts/wasm-validate-artifact.sh scripts/webgl-smoke-test.sh \
             scripts/demo-playback-smoke.sh scripts/wasm-boot-smoke.sh \
             scripts/quit-smoke.sh scripts/package-release.sh \
+            scripts/nix-gl-env.sh scripts/check-nix-gl-env.sh scripts/portable-gl-smoke.sh \
             scripts/check-rust.sh scripts/check-rust-abi.sh \
             scripts/check-rust-notices.sh scripts/lib/rust-gate.sh \
             scripts/check-rust-crc.sh scripts/check-rust-strlcpy.sh \

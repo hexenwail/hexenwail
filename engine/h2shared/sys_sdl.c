@@ -23,6 +23,9 @@
 #endif
 
 #include <time.h>
+#if defined(PLATFORM_UNIX) && !defined(__EMSCRIPTEN__)
+#include "sys_launcherenv.h"
+#endif
 
 #define PAUSE_SLEEP		50	/* sleep time on pause or minimization		*/
 #define NOT_FOCUS_SLEEP		20	/* sleep time when not focus			*/
@@ -55,6 +58,32 @@ Sys_SendKeyEvents
 void Sys_SendKeyEvents (void)
 {
 	IN_SendKeyEvents();
+}
+
+/*
+================
+Sys_OpenURL
+
+SDL_OpenURL, with the player's own environment for whatever it spawns:
+xdg-open and the browser are host programs, and the nix launcher's GL
+overrides (scripts/nix-gl-env.sh) would hand them a Mesa built for our glibc.
+SDL forks from this thread and the child takes the environment as it is at
+that moment, so the player's values are put back for the length of the call.
+sys_launcherenv.h has the protocol; without the launcher this is SDL_OpenURL.
+================
+*/
+void Sys_OpenURL (const char *url)
+{
+#if defined(PLATFORM_UNIX) && !defined(__EMSCRIPTEN__)
+	launcherenv_t	env;
+
+	LauncherEnv_Restore (&env);
+#endif
+	if (!SDL_OpenURL (url))
+		Con_Printf ("Could not open %s: %s\n", url, SDL_GetError ());
+#if defined(PLATFORM_UNIX) && !defined(__EMSCRIPTEN__)
+	LauncherEnv_Reapply (&env);
+#endif
 }
 
 /*

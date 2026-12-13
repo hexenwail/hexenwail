@@ -56,6 +56,8 @@ There are three living branches of the Hexen II engine, depending on what you wa
 
 On Linux, the AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep the game data in `~/.hexen2/data1/`; `--get-demo` fetches the free demo. It needs the same desktop libraries as the tarball (X11 or Wayland, OpenGL, audio). `nix build .#appimage` builds it.
 
+With Nix, `nix run github:hexenwail/hexenwail` runs on any x86_64 Linux, NixOS or not, from inside your Hexen II folder (or pass `-basedir`). The package brings its own Mesa graphics driver, from the same nixpkgs it was built with, so it does not depend on the driver your system has installed or on how old that driver is. It prints one line saying which driver it picked. Intel, AMD and other Mesa-supported GPUs need nothing else. On NixOS, an NVIDIA proprietary driver is tried first and used if it loads. On other distros, NVIDIA's driver needs [nixGL](https://github.com/nix-community/nixGL), e.g. `nixGLNvidia hexenwail`: whichever API nixGL sets up (GL or Vulkan) is left to it, and the other still gets the bundled Mesa. `HEXENWAIL_HOST_GL=1` makes it use your system's driver for both, for example for a GPU newer than the bundled Mesa supports. Tags up to and including 0.8.0-beta.r36 predate this. On a NixOS host updated past their nixpkgs (r35 and earlier already are) they stop with `Could not get EGL display`. On a flake-based NixOS, run them with `--override-input nixpkgs nixpkgs`, which builds them against your system's nixpkgs.
+
 On Windows, run `hexenwail.exe`. You can extract the ZIP into an existing Hexen II directory without replacing vanilla `glh2.exe`; keep the bundled DLLs and `gamecode/` beside `hexenwail.exe`.
 
 Planned:
