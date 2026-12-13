@@ -7,10 +7,12 @@
 #   python3 tools/hw_freeze.py write <out>/hw/hwprogs.dat gamecode/fieldsets/hw.frozen
 # Comment-only and stamp-only edits leave this file as it is.
 #
-# Regenerated 2026-12-12 with the maintainer's approval (GitHub #771): the
-# FL_NOTARGET test in FindMonsterTarget, the CLASS_HENCHMAN dead-zone fix
-# in MonsterDropStuff and the Bad backpack loot fix (DropBackpack,
-# BadBackpackDump) were reverted to Raven's 0.15 code.
+# Regenerated 2026-12-12 with the maintainer's approval (GitHub #773):
+# gamecode/hc/hw is now uHexen2's released 1.29b game code (sezero/uhexen2
+# ff84be3ae, shipped with Hammer of Thyrion 1.5.9) plus ident.hc, which is
+# what deployed servers run.  Against uHexen2's own 1.29b hwprogs.dat
+# (gamedata-all-1.29b.tgz) this image differs only in the
+# HexenwailGamecode_* marker.
 array CheckExpAward[0] f 25 70 85 8 13 4 65 75 5 10 3 65 75 5 10 3 65 75 5 10 3 65 75 5 10 3
 array CreateEntityNew[0] f 456 25 3 0 0 2 1 25 3 13 3 2 1 25 3 13 3 2 1 20 0 0 3 1 1 20 0 0 3 1 1 1000 99999 0 2 2 1 1000 99999 0 2 11 1 1000 99999 0 2 7 1 25 7 4 3 2 1 25 10 4 3 2 1 25 10 4 3 2 1 75 200 10 2 1 1 50 1 4 3 3 1 0 99999 4 3 2 1 250 1000 0 3 3 1 200 15 4 3 9 1 10 100 4 3 6 1 10 100 4 3 6 1 10 100 4 3 6 1 1000 2000 4 3 9 1 50 1000 0 3 15 1 100 200 0 3 9 1 20 200 0 3 11 1 20 200 0 3 11 1 20 200 0 3 11 1 20 200 0 3 1 1 20 200 0 3 11 1 20 200 0 3 1 1 20 200 0 3 1 1 50 15 4 3 3 1 20 15 0 3 2 1 50 15 0 3 4 1 0 0 0 0 7 1 150 8 4 3 4 1 80 12 4 3 4 1 0 8 10 0 4 1 0 8 10 0 4 1 0 0 0 1 5 0 0 0 9 2 5 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 0 1 0 0 0 9 2 1 0 0 0 11 5 1 0 100 200 0 3 1 1 20 200 4 2 4 1 20 200 4 2 4 1 25 8 4 3 2 1 20 0 0 3 3 1 150 500 0 3 1 1 25 3 4 3 4 1 24 20 13 3 12 1 0 0 0 0 16 0 200 150 0 3 9 1 200 150 0 3 9 1 0 0 9 2 1 0 100 10 5 3 4 1 200 0 0 3 1 1 200 0 0 3 1 1 50 0 0 3 1 1 25 10 4 3 2 1 200 0 0 3 1 1 0 0 4 0 1 0 200 9999 0 3 1 1 10 3 0 3 6 1 50 8 4 3 2 1 200 0 0 3 1 1 200 0 0 3 1 1 20 0 4 3 4 1 200 0 0 3 1 1 10 9999 0 3 7 1 10 20 4 3 6 1 10 50 4 3 6 1 10 3 10 3 4 1
 array CreateEntityNew[1] v 152 '0 0 0' '0 0 0' '-10 -10 0' '10 10 40' '-10 -10 0' '10 10 32' '-8 -8 0' '8 8 10' '-8 -8 0' '8 8 10' '-42 -42 0' '42 42 160' '-32 -32 -16' '32 32 210' '-140 -140 -16' '140 140 120' '-36 -32 -10' '36 75 64' '-16 -16 0' '16 16 32' '-16 -16 0' '16 16 32' '-24 -24 -16' '24 24 16' '-16 -16 -8' '16 16 8' '-45 -45 0' '45 45 60' '-100 -100 -205' '100 100 8' '-24 -24 0' '24 24 50' '-24 -24 0' '24 24 60' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-36 -36 0' '36 36 248' '-16 -16 0' '16 16 160' '-16 -16 0' '16 16 80' '-24 -24 0' '24 24 80' '-24 -24 0' '24 24 80' '-24 -24 0' '24 24 120' '-24 -24 0' '24 24 80' '-16 -16 0' '16 16 40' '-24 -24 0' '24 24 60' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-8 -8 0' '8 8 32' '-16 -16 0' '16 16 50' '-16 -16 0' '16 16 50' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '-8 -8 0' '8 8 16' '0 0 0' '0 0 0' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '-56 -14 0' '56 14 60' '-32 -16 0' '32 16 10' '-32 -16 0' '32 16 10' '-10 -30 0' '10 30 40' '-10 -26 0' '10 26 70' '-60 -40 0' '60 40 120' '-16 -16 0' '16 16 32' '-13 -13 0' '13 13 36' '-25 -25 -25' '25 25 25' '-26 -26 0' '26 26 30' '-26 -26 0' '26 26 130' '0 0 0' '0 0 0' '-14 -14 -41' '14 14 23' '-30 -30 0' '30 30 90' '-30 -30 0' '30 30 100' '-10 -10 0' '10 10 10' '-16 -16 0' '16 16 32' '-16 -16 0' '16 16 90' '0 0 0' '0 0 0' '-44 -44 0' '44 44 90' '-8 -8 0' '8 8 16' '-16 -40 0' '16 40 50' '-40 -40 0' '40 40 130' '-30 -30 0' '30 30 80' '-8 -8 0' '8 8 16' '-30 -30 0' '30 30 120' '-10 -10 0' '10 10 20' '-10 -10 0' '10 10 40' '-24 -24 0' '24 24 90' '-8 -8 0' '8 8 16'
@@ -737,7 +739,7 @@ func CheckAttack 0 - L8 1b591416f1932c50
 func CheckCrouch 0 - L0 dd3aa51390e3bbdf
 func CheckExpAward 4 1,1,1,1 L11 56b55b3eb4fd85ce
 func CheckIncapacities 0 - L3 752683702b8f9a49
-func CheckJump 0 - L188 a02e2e3679348944
+func CheckJump 0 - L12 201e671ca8e970ed
 func CheckMonsterAttack 2 1,1 L10 2091db1824cf25a1
 func CheckPowerups 0 - L0 000d184773b8b9aa
 func CheckRings 0 - L5 c744d16f0a05ced4
@@ -752,7 +754,7 @@ func ClearMultDamg 0 - L0 bd2938851fa2e3d4
 func ClientConnect 0 - L0 5e6cd57ae038553e
 func ClientDisconnect 0 - L3 ffd57b7a15e0df5a
 func ClientKill 0 - L2 54a5be86aa092b22
-func ClientObituary 3 1,1,1 L11 e737e7657a3a5525
+func ClientObituary 3 1,1,1 L11 411354a79a0c0dc5
 func ClientReEnter 1 1 L2 8f8a4639598bde8c
 func Corpse 0 - L0 1e1fafad959a53c4
 func CorpseThink 0 - L0 cd72a562f0b17324
@@ -903,20 +905,20 @@ func Hook 6 3,3,1,1,1,1 L12 56674af354d99217
 func HookHome 0 - L3 56c700918a4b56af
 func HuntTarget 0 - L0 82605bde34a5301e
 func IceCubeThink 0 - L0 37daae6634663a80
-func ImpulseCommands 0 - L2 e3b283fae4ec5ff2
+func ImpulseCommands 0 - L2 bd1fed4e37012b4a
 func InitTrigger 0 - L0 6e7fa8cbe9724e3c
 func Init_Torch 0 - L0 9cc531da46a55361
 func InstantDamage 3 1,3,3 L13 08c5f5eae51935ed
 func IntermissionThink 0 - L0 0447c00d257b16a0
 func Inventory_Quick 1 1 L2 e24f3e7776bcb31e
-func ItemHitFloorWait 0 - L0 18fb0ef3d30cd5cc
+func ItemHitFloorWait 0 - L0 a04e8b12dde3a491
 func KillTorch 0 - L0 bb4798ffd46c6c80
 func Killed 5 1,1,1,1,3 L9 6e747aa69e2da3c2
 func LaserThink 0 - L0 ff97850feb7fbae2
 func LaserTripped 0 - L0 3f9c54ea2fbc6991
 func LatchOn 0 - L0 5b60c2ad16b03e72
 func LightningBallTouch 0 - L1 4221212464a30d69
-func LightningDamage 5 3,3,1,1,1 L16 04d02479d538b7f7
+func LightningDamage 5 3,3,1,1,1 L15 906a32e8c1c0a741
 func LightningDamage2 4 3,3,1,1 L14 e73ea5b6350319b9
 func LilLightningThink 0 - L0 498610ee72007994
 func LinkDoors 0 - L8 523fd7338575002a
@@ -1091,9 +1093,9 @@ func T_Damage 4 1,1,1,1 L17 ab888ab1847ebc8f
 func T_MissileTouch 0 - L1 aa9be64f44b738cd
 func T_PhaseMissileTouch 0 - L1 539a14d1b745a23b
 func T_RadiusDamage 4 1,1,1,1 L14 86b00c4aa088c6d0
-func T_RadiusDamageWater 4 1,1,1,1 L9 81926f10b1e88475
+func T_RadiusDamageWater 4 1,1,1,1 L9 2076b47f5a26436d
 func TheOldBallAndChain 0 - L1 96afa8848e998aeb
-func ThroughWater 1 3 L8 869c755a1aebd7a6
+func ThroughWater 1 3 L7 fe683168c9638ea6
 func ThroughWaterZap 1 3 L6 1d54730869cab526
 func ThrowBlood 2 3,3 L7 b7f95759c5f4d7c1
 func ThrowGib 2 1,1 L3 807b5e09ff97e6a5
@@ -1227,7 +1229,7 @@ func art_summon 0 - L0 b2fb04b7a7d26139
 func art_teleport 0 - L0 6801c4c16d71e815
 func art_tomeofpower 0 - L0 9934fab7e6b35d09
 func art_torch 0 - L0 ecc2b42f2ee20a08
-func artifact_touch 0 - L5 bcbcf9a1b322ce0f
+func artifact_touch 0 - L5 58879a08428a545d
 func ass_setstaff_fire 0 - L0 6051c0a910942903
 func axe_a 0 - L0 010f240f488e183f
 func axe_deselect 0 - L0 72b44716a835fb35
@@ -1237,10 +1239,10 @@ func axeblade_fire 0 - L0 2a996696ec6d65df
 func axeblade_gone 0 - L0 f658da6092e22e78
 func axeblade_think 0 - L0 f446f69b7fb260d5
 func ballista_fire 0 - L0 d7effd7e97f49ca5
-func ballista_think 0 - L10 a52dc8d53f5646e7
-func barrel_check_float 0 - L4 ee5dd880c3dc6bb3
+func ballista_think 0 - L11 882c4a10961339ea
+func barrel_check_float 0 - L3 39d694869e11544d
 func barrel_die 0 - L10 b539a98656f940d4
-func bell_attack 1 1 L10 f955742bf7d623a2
+func bell_attack 1 1 L10 2d8527b2dce7642a
 func bell_bigring 0 - L0 963ff7b856305da3
 func bell_ring 0 - L0 7b0b2caa20f3ea1e
 func bell_smallring 0 - L0 7f5e504ca5404054
@@ -1305,9 +1307,9 @@ func check_axis_move 3 3,1,1 L6 525fe621ec3755c1
 func check_defense_blink 0 - L10 7a2f041f2de24de6
 func check_find_linked 0 - L2 13b672138209bed5
 func check_heading_left_or_right 1 1 L13 d0521e920c7a1a69
-func check_monsterspawn_ok 0 - L65 99cfc79feb4acd05
+func check_monsterspawn_ok 0 - L66 6756382690921409
 func check_pos_enemy 0 - L0 8a38d03f3da7a373
-func check_puzzle_pieces 3 1,1,1 L6 b430f1b1b922aef7
+func check_puzzle_pieces 3 1,1,1 L6 c9ef7f2e106fd0cc
 func check_use 0 - L2 004293e911d1364f
 func check_view 5 1,3,3,1,1 L10 e13f38da2d1b3388
 func check_z_move 1 1 L3 f91131bfe9f4a8bb
@@ -1315,7 +1317,7 @@ func checkenemy 0 - L1 ebd3207538ae3ef2
 func chunk_death 0 - L6 6cec37cd569ce57a
 func chunk_reset 0 - L0 4a08c74c81605aba
 func clear_path 2 1,1 L8 b72de33aad085f9b
-func client_has_piece 2 1,1 L0 8c49fb708bf70c4e
+func client_has_piece 2 1,1 L0 3189445b6797d429
 func client_remove_piece 2 1,1 L0 32116852b69f4d40
 func control_return 0 - L0 34590b1cdeceb98e
 func control_touch 0 - L7 1536507613fd0e52
@@ -1458,7 +1460,7 @@ func flameswarm_fire 0 - L0 3f663894fb1da7a5
 func flameswarm_touch 0 - L8 6639c6c6e5ff74df
 func flash_remove 0 - L0 6f5b48fe4dcb6080
 func flash_wait 0 - L0 a1de1d56d9ee03f1
-func float 0 - L7 9ef4a870c8d01a19
+func float 0 - L6 e5c0860836a1585c
 func fov 3 1,1,1 L10 31598e5a1661b935
 func fstep_fade_out 0 - L0 2a4c5c2f5c8a7447
 func func_angletrigger 0 - L0 ad26f069f0878216
@@ -1493,7 +1495,7 @@ func gauntlet_ready 0 - L0 fe34d4e6b962998a
 func gauntlet_select 0 - L0 c00377c7e6ba2d89
 func gauntlet_twitch 0 - L0 454929d5679fb317
 func getBackpackSize 1 1 L2 c5be2b4f6e1ef01a
-func getInventoryCount 2 1,1 L0 93f81a443d0d339e
+func getInventoryCount 2 1,1 L0 0d7751d3d68ca31b
 func get_visibility 2 1,1 L5 4947ff21890e009b
 func grenade_deselect 0 - L0 3b40266830d24428
 func grenade_idle 0 - L0 aa776177489c1397
@@ -1537,7 +1539,7 @@ func ice_hit 0 - L0 d9fef7ba13c86d43
 func ice_melt 0 - L0 ef43c32ae86a7252
 func ice_slab_melt 0 - L0 a3d097f0be486f40
 func ice_think 0 - L0 747ba20c98689537
-func ice_touch 0 - L0 d01fcdf5ac1adfdd
+func ice_touch 0 - L0 4491194c9cfc5d7b
 func iceballThink 0 - L0 31748c0f7e740996
 func icestaff_blizzard 0 - L0 f43f3322380ac14a
 func icestaff_deselect 0 - L0 ec3b2fcfd24fdc0b
@@ -1829,13 +1831,13 @@ func obj_barstool 0 - L0 da94cd716b8a4c02
 func obj_beefslab 0 - L0 9790f4900435e58d
 func obj_bell 0 - L0 00f2da5cabf8e06e
 func obj_bench 0 - L0 85dd2e8e493f4def
-func obj_bonepile 0 - L0 474b670f8271f202
+func obj_bonepile 0 - L0 7b876c6905ea7de5
 func obj_book_closed 0 - L0 c184b6159b4ad126
 func obj_book_open 0 - L0 76bc742df509df20
 func obj_bush1 0 - L0 179098fae7ff7cb6
 func obj_cart 0 - L0 e29893dd680f9cf7
 func obj_catapult2 0 - L0 878ed7b454bb0ffd
-func obj_cauldron 0 - L0 afc24bb3d8231ce0
+func obj_cauldron 0 - L0 cfebe798361df68f
 func obj_chair 0 - L0 75d17ee714afec89
 func obj_chest1 0 - L0 1a9f628ad53136c7
 func obj_chest2 0 - L0 3959a7d36a8863ac
@@ -1849,7 +1851,7 @@ func obj_fountain 0 - L0 3b11a707ad9a193b
 func obj_hedge1 0 - L0 9d22ddd674bae721
 func obj_hedge2 0 - L0 02213d22f2ac631e
 func obj_hedge3 0 - L0 bccbda20d2e96605
-func obj_ice 0 - L0 f7d7f573ffa973bd
+func obj_ice 0 - L0 7e60ec50c7f12f73
 func obj_pew 0 - L0 c7922469da3acbd5
 func obj_plant_generic 0 - L0 c816dc4e04f5f9b9
 func obj_plant_meso 0 - L0 4b924acefbfa27d5
@@ -1858,27 +1860,27 @@ func obj_playerhead_assassin 0 - L0 2c69d3cceb2f6a7e
 func obj_playerhead_crusader 0 - L0 102bc86cfdabda16
 func obj_playerhead_necromancer 0 - L0 6851928841b5064f
 func obj_playerhead_paladin 0 - L0 96bda82016166166
-func obj_pot1 0 - L0 18b45f50c3a94eb9
-func obj_pot2 0 - L0 1caafff5cdad88a5
-func obj_pot3 0 - L0 2644815eeb1b1bcb
-func obj_push 0 - L170 01e636deccce9e55
+func obj_pot1 0 - L0 0e8560990b5d242e
+func obj_pot2 0 - L0 d95482f50a68a823
+func obj_pot3 0 - L0 24019d382e702622
+func obj_push 0 - L175 68d5a4f5349dba6a
 func obj_seaweed 0 - L0 4c97d7d7c4804a05
 func obj_skull 0 - L0 7cd095720b881066
 func obj_skull_stick2 0 - L0 2a734bf029925fbb
 func obj_skullstick 0 - L0 e1517d6b1d361e47
 func obj_statue_angel 0 - L0 f1e321b7c2fa7e58
-func obj_statue_athena 0 - L0 3d1018023f5a13ef
-func obj_statue_caesar 0 - L0 bf4bb47c0f1eee5a
+func obj_statue_athena 0 - L0 b27dec5c0892300d
+func obj_statue_caesar 0 - L0 611e3728144c21d0
 func obj_statue_king 0 - L0 e58fb67a29c16f2c
-func obj_statue_lion 0 - L0 f5573e5ea76c2fb5
+func obj_statue_lion 0 - L0 f42f1e19da5ae0ae
 func obj_statue_mars 0 - L0 9a02dc56dbd5c5ba
-func obj_statue_mummy 0 - L1 4fccfea922f4b8d5
-func obj_statue_mummy_head 0 - L0 5cc8b4ebb8b68e83
-func obj_statue_neptune 0 - L0 7ea89e1062646ed8
+func obj_statue_mummy 0 - L1 cb8c3fad92f3fb90
+func obj_statue_mummy_head 0 - L0 bd3e542e62fbe538
+func obj_statue_neptune 0 - L0 033f8561ba8dcb8b
 func obj_statue_olmec 0 - L0 223e8d31041c0e65
 func obj_statue_snake 0 - L0 d8b62298a1415451
-func obj_statue_snake_coil 0 - L0 70113305fa1b6f40
-func obj_statue_tut 0 - L0 4320a5ff14499f8d
+func obj_statue_snake_coil 0 - L0 595b9b1a9831313d
+func obj_statue_tut 0 - L0 c01fda420909e5ac
 func obj_sword 0 - L0 428b38adb103e007
 func obj_tombstone1 0 - L0 1a7650e13567f32a
 func obj_tombstone2 0 - L0 d4804691c5a85228
@@ -2283,9 +2285,9 @@ func trigger_control 0 - L0 a41d0724c7feace3
 func trigger_control_find_target 0 - L0 1143d393042cdaa2
 func trigger_counter 0 - L0 39597b971422e58c
 func trigger_counter_reset 0 - L0 7c7c514299aef0d3
-func trigger_crosslevel 0 - L0 0122d383e5aafa97
+func trigger_crosslevel 0 - L0 8f5411efcd27cc8f
 func trigger_crosslevel_target 0 - L0 1a0006b79383102b
-func trigger_crosslevel_target_think 0 - L1 cf90c72537762acb
+func trigger_crosslevel_target_think 0 - L1 55fdc970384838a0
 func trigger_crosslevel_touch 0 - L0 4d3233d47c3c9456
 func trigger_crosslevel_use 0 - L0 b57650fab80002c0
 func trigger_deactivate 0 - L0 df594624073a67b1
@@ -2337,7 +2339,7 @@ func warhammer_idle 0 - L0 b76ead450373154e
 func warhammer_return 0 - L0 2dc2f2e88fbc49ed
 func warhammer_select 0 - L0 3f30b3ed36d1d013
 func warhammer_throw 0 - L0 119ca451c90002d2
-func weapon_touch 0 - L7 1895d8263cf20141
+func weapon_touch 0 - L7 da8c7b2735265a1a
 func weather_lightning_end 0 - L0 549ac6191d157b40
 func weather_lightning_start 0 - L0 520a4cef7d2302ac
 func weather_lightning_use 0 - L7 4092dbb6d8f75e54
@@ -2346,7 +2348,7 @@ func weather_sunbeam_end 0 - L0 8ea97e0dca5feeab
 func weather_sunbeam_start 0 - L0 25ad69c89be32609
 func webs_death 0 - L0 e1f58b04fa7e9562
 func webs_think 0 - L0 9b31d4aaa1ea2660
-func webs_touch 0 - L0 01ead21b358c25cf
+func webs_touch 0 - L0 e2fbf30a71da9e1b
 func wedge_run 0 - L0 b12bb848c2787585
 func worldspawn 0 - L0 24147bdce4428fcd
 func wp_weapon2 0 - L0 43516688ea20cc00
@@ -2380,6 +2382,7 @@ global VEC_ORIGIN_z float 0
 global activator entity ent:0
 global altRespawn float 0
 global attLosses float 0
+global attck_cnt float 0
 global autoItems float 0
 global chunk_cnt float 0
 global coop float 0

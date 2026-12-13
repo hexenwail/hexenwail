@@ -1,3 +1,7 @@
+/*
+ * siege/triggers.hc
+ */
+
 void() button_return;
 void() multi_touch;
 
@@ -98,21 +102,14 @@ void() multi_killed =
 
 float client_has_piece(entity client, string piece)
 {
-	if (client.puzzle_inv1 == piece)
-		return 1;
-	if (client.puzzle_inv2 == piece)
-		return 1;
-	if (client.puzzle_inv3 == piece)
-		return 1;
-	if (client.puzzle_inv4 == piece)
-		return 1;
-	if (client.puzzle_inv5 == piece)
-		return 1;
-	if (client.puzzle_inv6 == piece)
-		return 1;
-	if (client.puzzle_inv7 == piece)
-		return 1;
-	if (client.puzzle_inv8 == piece)
+	if (client.puzzle_inv1 == piece ||
+		client.puzzle_inv2 == piece ||
+		client.puzzle_inv3 == piece ||
+		client.puzzle_inv4 == piece ||
+		client.puzzle_inv5 == piece ||
+		client.puzzle_inv6 == piece ||
+		client.puzzle_inv7 == piece ||
+		client.puzzle_inv8 == piece)
 		return 1;
 
 	if (client.puzzles_cheat) // Did they cheat to get through
@@ -176,7 +173,7 @@ float check_puzzle_pieces(entity client, float remove_pieces, float inverse)
 
 	if (!inverse && required != has)
 		return 0;
-	if (inverse && required == has)
+	else if (inverse && required == has)
 		return 0;
 
 	if (remove_pieces)
@@ -1570,7 +1567,7 @@ void() trigger_magicfield_touch =
 	{
 		if (other.artifact_active & ART_TOMEOFPOWER)
 			return;
-		other.velocity = self.speed * self.movedir * 10;
+		else other.velocity = self.speed * self.movedir * 10;
 
 		if (other.classname == "player" && !deathmatch)
 		{
@@ -1668,49 +1665,14 @@ Once this trigger is touched/used, any trigger_crosslevel_target with the same t
 */
 void() trigger_crosslevel =
 {
-	if ((self.spawnflags & 1) && (serverflags & SFL_CROSS_TRIGGER_1))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 2) && (serverflags & SFL_CROSS_TRIGGER_2))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 4) && (serverflags & SFL_CROSS_TRIGGER_3))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 8) && (serverflags & SFL_CROSS_TRIGGER_4))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 16) && (serverflags & SFL_CROSS_TRIGGER_5))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 32) && (serverflags & SFL_CROSS_TRIGGER_6))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 64) && (serverflags & SFL_CROSS_TRIGGER_7))
-	{
-		self.solid = SOLID_NOT;
-		self.flags(+)FL_ARCHIVE_OVERRIDE;
-		return;
-	}
-	if ((self.spawnflags & 128) && (serverflags & SFL_CROSS_TRIGGER_8))
+	if (((self.spawnflags & 1) && (serverflags & SFL_CROSS_TRIGGER_1)) ||
+		((self.spawnflags & 2) && (serverflags & SFL_CROSS_TRIGGER_2)) ||
+		((self.spawnflags & 4) && (serverflags & SFL_CROSS_TRIGGER_3)) ||
+		((self.spawnflags & 8) && (serverflags & SFL_CROSS_TRIGGER_4)) ||
+		((self.spawnflags & 16) && (serverflags & SFL_CROSS_TRIGGER_5)) ||
+		((self.spawnflags & 32) && (serverflags & SFL_CROSS_TRIGGER_6)) ||
+		((self.spawnflags & 64) && (serverflags & SFL_CROSS_TRIGGER_7)) ||
+		((self.spawnflags & 128) && (serverflags & SFL_CROSS_TRIGGER_8)))
 	{
 		self.solid = SOLID_NOT;
 		self.flags(+)FL_ARCHIVE_OVERRIDE;
@@ -1734,49 +1696,14 @@ entity found;
 //		bprint("Postponing check\n");
 		thinktime self : 3;
 	}
-	else if ((self.spawnflags & 1) && (serverflags & SFL_CROSS_TRIGGER_1))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 2) && (serverflags & SFL_CROSS_TRIGGER_2))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 4) && (serverflags & SFL_CROSS_TRIGGER_3))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 8) && (serverflags & SFL_CROSS_TRIGGER_4))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 16) && (serverflags & SFL_CROSS_TRIGGER_5))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 32) && (serverflags & SFL_CROSS_TRIGGER_6))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 64) && (serverflags & SFL_CROSS_TRIGGER_7))
-	{
-		activator = world;
-		self.check_ok=TRUE;
-		SUB_UseTargets();
-	}
-	else if ((self.spawnflags & 128) && (serverflags & SFL_CROSS_TRIGGER_8))
+	else if (((self.spawnflags & 1) && (serverflags & SFL_CROSS_TRIGGER_1)) ||
+		((self.spawnflags & 2) && (serverflags & SFL_CROSS_TRIGGER_2)) ||
+		((self.spawnflags & 4) && (serverflags & SFL_CROSS_TRIGGER_3)) ||
+		((self.spawnflags & 8) && (serverflags & SFL_CROSS_TRIGGER_4)) ||
+		((self.spawnflags & 16) && (serverflags & SFL_CROSS_TRIGGER_5)) ||
+		((self.spawnflags & 32) && (serverflags & SFL_CROSS_TRIGGER_6)) ||
+		((self.spawnflags & 64) && (serverflags & SFL_CROSS_TRIGGER_7)) ||
+		((self.spawnflags & 128) && (serverflags & SFL_CROSS_TRIGGER_8)))
 	{
 		activator = world;
 		self.check_ok=TRUE;
@@ -1863,6 +1790,7 @@ void GetPuzzle2(entity item, entity person, string which)
 
 void puzzle_touch(void)
 {
+	local entity	stemp;
 	local float	amount;
 
 	if(self.t_width>time&&other==self.enemy)

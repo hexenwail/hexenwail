@@ -1,4 +1,7 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/light.hc,v 1.2 2007-02-07 16:57:56 sezero Exp $
+ */
+/*
 ==========================================================
 LIGHT.HC
 MG

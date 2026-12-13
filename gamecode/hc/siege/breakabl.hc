@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/siege/breakabl.hc,v 1.2 2007-02-07 17:00:33 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 BREAKABLE BRUSHES
@@ -117,7 +121,7 @@ void linkBreakables()
 //============================================================================
 void brush_use_hierarchy()
 {
-   local entity starte, oself;
+   local entity starte, oself, other;
 	local float headNum;
 
 	oself = starte = self;

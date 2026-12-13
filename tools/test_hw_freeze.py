@@ -31,6 +31,12 @@ hw_freeze (with --loose-empty-strings, since Raven's "" is not at offset
 normalization sees through a recompile, and this hcc compiles as Raven's
 did.
 
+With UHEXEN2_GAMEDATA set to an unpacked gamedata-all-1.29b.tgz
+(sourceforge.net/projects/uhexen2, "Hexen2 GameData/gamedata-1.29b"), it
+compiles our two trees without ident.hc and checks that they match
+uHexen2's released hw/hwprogs.dat and siege/hwprogs.dat (#773): the trees
+are that release's sources, the code deployed servers run.
+
 Usage:
   test_hw_freeze.py HCC
 """
@@ -128,7 +134,7 @@ def local_init(tree):
 
 def returned_vector(yz):
     # OP_RETURN copies three words; check_axis_move ends "return '0 0 0';"
-    # (hw MG_AI.hc:714, siege :725), so a change in y or z must show.
+    # (hw MG_AI.hc:711, siege :722), so a change in y or z must show.
     def fn(tree):
         mg = tree / "MG_AI.hc"
         text = mg.read_text(encoding="latin-1")
@@ -161,13 +167,20 @@ def edit_line(path, lineno, old, new):
 def empty_string_denormal(hcc, tree):
     """A decimal literal hcc compiles to the float whose bits are the
     offset of an empty string in this tree's image (not offset 0).  hcc
-    reads string indexes and denormals alike, so this must not read as 0."""
+    reads string indexes and denormals alike, so this must not read as 0.
+
+    The only nonzero empty strings hcc writes are the NULs that pad the
+    pool to four bytes, so whether one exists depends on the pool's length:
+    the #772 trees had two, uHexen2 1.29b's (#773) end on a single NUL.
+    Without one the case falls back to that last NUL, which the engine also
+    reads as "", so the mutant is still a denormal that must not read as 0."""
     import decimal
     dat = compile_tree(hcc, tree)
     raw = dat.read_bytes()
     ofs_str, n_str = struct.unpack("<2i", raw[40:48])
     pool = raw[ofs_str:ofs_str + n_str]
-    k = next(i for i in range(1, n_str) if pool[i] == 0 and pool[i - 1] == 0)
+    k = next((i for i in range(1, n_str) if pool[i] == 0 and pool[i - 1] == 0),
+             n_str - 1)
     dat.unlink()
     x = decimal.Decimal(k) / (decimal.Decimal(2) ** 149)
     return format(x, "f")
@@ -206,13 +219,13 @@ CASES = [
     ("a returned vector constant's y and z (check_axis_move)", TREES,
      returned_vector("0 7 5"), ["func check_axis_move"]),
     ("a denormal equal to an empty string's index (barrel.hc takedamage)",
-     ("hw",), denormal_case("barrel.hc", 136, "DAMAGE_NO", "%s"),
+     ("hw",), denormal_case("barrel.hc", 134, "DAMAGE_NO", "%s"),
      ["func "]),
     ("a denormal equal to an empty string's index (assgren.hc takedamage)",
-     ("siege",), denormal_case("assgren.hc", 108, "DAMAGE_NO", "%s"),
+     ("siege",), denormal_case("assgren.hc", 109, "DAMAGE_NO", "%s"),
      ["func "]),
     ("a denormal argument (archer.hc ai_run)", ("hw",),
-     denormal_case("archer.hc", 642, "ai_run(0)", "ai_run(%s)"),
+     denormal_case("archer.hc", 646, "ai_run(0)", "ai_run(%s)"),
      ["func "]),
     ("a denormal vector word (allplay.hc bubble velocity)", ("hw",),
      denormal_case("allplay.hc", 165, "'0 0 17'", "'%s 0 17'"),
@@ -307,6 +320,31 @@ def raven_control(hcc, work, archive):
     return failures
 
 
+def release_control(hcc, work, gamedata):
+    """Our trees without ident.hc against uHexen2's released 1.29b binaries
+    (#773): hw and siege are that release's sources, so the only allowed
+    difference is the marker, and removing it leaves none."""
+    failures = []
+    for t in TREES:
+        tree = work / ("release-%s" % t)
+        shutil.copytree(ROOT / "gamecode/hc" / t, tree)
+        for p in tree.rglob("*"):
+            p.chmod(0o644 if p.is_file() else 0o755)
+        (tree / "ident.hc").unlink()
+        edit(tree / "progs.src", "\nident.hc\n", "\n")
+        dat = compile_tree(hcc, tree)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = hw_freeze.main(["diff", "--brief", "--loose-empty-strings",
+                                 str(gamedata / t / "hwprogs.dat"), str(dat)])
+        ok = rc == 0
+        print("%s  %-6s gamecode/hc/%s without ident.hc compiles to uHexen2 "
+              "1.29b's binary" % ("ok  " if ok else "FAIL", t, t))
+        if not ok:
+            failures.append("1.29b control %s:\n%s" % (t, out.getvalue()[:4000]))
+    return failures
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -321,6 +359,12 @@ def main(argv):
             failures += raven_control(hcc, work, Path(archive))
         else:
             print("skip  Raven control (set HCODE_ARCHIVE to a uhexen2-hcode_archive checkout)")
+        gamedata = os.environ.get("UHEXEN2_GAMEDATA")
+        if gamedata:
+            failures += release_control(hcc, work, Path(gamedata))
+        else:
+            print("skip  1.29b control (set UHEXEN2_GAMEDATA to an unpacked "
+                  "gamedata-all-1.29b.tgz)")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1

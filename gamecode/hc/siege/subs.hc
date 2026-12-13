@@ -1,3 +1,7 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/siege/subs.hc,v 1.2 2007-02-07 17:01:25 sezero Exp $
+ */
+
 float SPAWNFLAG_ACTIVATED	= 8;
 
 

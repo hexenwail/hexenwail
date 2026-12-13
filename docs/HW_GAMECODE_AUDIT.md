@@ -16,7 +16,9 @@ is unexplained.
 Since #767 and #771 (both 2026-12-12) the Hexenwail changes are gone from
 hw and siege: what is left is Raven 0.15, Raven's later source releases,
 uHexen2's changes and the stamp.
-See "Raven parity (#771)" below.
+See "Raven parity (#771)" below.  Since #773 (also 2026-12-12) hw and
+siege are exactly uHexen2's released 1.29b game code plus the stamp, the
+code deployed HexenWorld servers run; see "uHexen2 1.29b (#773)" below.
 
 | | hw | siege |
 |---|---|---|
@@ -105,8 +107,10 @@ images are byte-identical to origin/master's.
 
 ### What still differs from Raven's 0.15 binaries
 
-Everything else is uHexen2's.  Built with `hcc-hw`, our hw and siege trees
-now compile to the same code as uHexen2's own trees at
+Everything else is uHexen2's.  (This section describes the trees #771 left;
+#773 then moved them to uHexen2's 1.29b release, which undoes the 2022
+rows below.  See "uHexen2 1.29b (#773)".)  Built with `hcc-hw`, our hw and
+siege trees after #771 compiled to the same code as uHexen2's own trees at
 sezero/uhexen2 `cdf678862` (unreleased 1.5.10 HEAD), apart from the ident
 marker: 1 record each.  uHexen2's last released gamedata, 1.29b
 (`ff84be3ae`, shipped with HoT 1.5.9), differs from that by 37 records per
@@ -254,6 +258,58 @@ release added.
 - needed by the engine (0): 
 - cosmetic (33): `DeathSound`, `HeaveHo`, `ItemHitFloorWait`, `LightningDamage`, `LinkDoors`, `SUB_UseTargets`, `T_RadiusDamageWater`, `ThroughWater`, `UseInvisibility`, `Use_Haste`, `Use_TomeofPower`, `art_teleport`, `barrel_check_float`, `check_puzzle_pieces`, `client_has_piece`, `float`, `func_door`, `getInventoryCount`, `global attck_cnt`, `hurt_touch`, `linkBreakables`, `obj_barstool`, `obj_cart`, `obj_chair`, `obj_chest1`, `obj_chest2`, `obj_chest3`, `obj_push`, `quake_shake_next`, `rat_touch`, `ring_touch`, `trigger_crosslevel_target_think`, `weapon_touch`
 - allowed (ident marker) (1): `HexenwailGamecode_*`
+
+## uHexen2 1.29b (#773)
+
+On 2026-12-12 the maintainer decided that multiplayer game code maximizes
+compatibility with existing servers: Hexenwail can be modern for
+single-player and legacy-compatible for multiplayer.  Servers run uHexen2's
+last released game data, 1.29b (sezero/uhexen2 `ff84be3ae`, 2018-02-20,
+shipped with Hammer of Thyrion 1.5.9), not the unreleased HEAD `cdf678862`
+that #771 left the trees matching.  So `gamecode/hc/hw` and
+`gamecode/hc/siege` are now `git archive ff84be3ae gamecode/hc/hw
+gamecode/hc/siege`, plus `ident.hc` and its `progs.src` line, and nothing
+else.  They move only when uHexen2 ships a release.
+
+Evidence:
+
+| check | hw | siege |
+|---|---|---|
+| `git diff ff84be3ae` on the trees | `ident.hc` added, 1 `progs.src` line | same |
+| 1.29b's own tree plus our `ident.hc`/`progs.src`, and ours, built with `hcc-hw`: `cmp` | identical (sha256 `084f6886...`) | identical (sha256 `fca2afc5...`) |
+| uHexen2's released binary (`gamedata-all-1.29b.tgz`) vs our tree without `ident.hc`, `hw_freeze.py diff --loose-empty-strings` | 0 records | 0 records |
+| the same binary vs our image, untyped words compared by number or name | 1 record, `HexenwailGamecode_*` | 1 record, `HexenwailGamecode_*` |
+| the released tarball's source (`gamedata-src-1.29b.tgz`) vs `ff84be3ae` | one expanded `$Id$` comment in `mezzoman.hc` | same |
+| our image vs #771's (master), number or name | 37 records | 37 records |
+
+`tools/test_hw_freeze.py` repeats the release comparison when
+`UHEXEN2_GAMEDATA` points at the unpacked `gamedata-all-1.29b.tgz`
+(sourceforge.net/projects/uhexen2, "Hexen2 GameData/gamedata-1.29b").
+
+The 37 records are the 2022 rows of the table above (`7b2c25fae` through
+`42f80c4f6`), now back at 1.29b's code: `9a64dd55a`'s `webs_touch` sets
+`FL_ONGROUND` only when `other.flags` is 0 again (1.29b's
+`!other.flags&FL_ONGROUND` parses as `(!other.flags)&FL_ONGROUND`), and
+`bell_attack`, `ice_touch` and `obj_push` go back to a guarded
+`-= FL_ONGROUND`, which clears the same bit; the `obj_*` drawflags `+=`,
+`ClientObituary`'s fall-through and `ballista_think`'s search that tests
+`world` before stopping are the edge cases; the rest are cosmetic.  The
+other uHexen2 commits after 1.29b that touch these trees change no code:
+`b4c3e786c` removed the CVS keywords, and `85244498c` edits a commented-out
+block in `projbhvr.hc`.  With those rows gone, the number-or-name count of
+records that differ from Raven's 0.15 binaries falls from 133 to 107 (hw)
+and 180 to 157 (siege).  This count does not also try field names, so it
+is a few records above the table in "Raven parity (#771)" (130 and 179),
+which is otherwise still correct for everything older than 2022.
+
+Engine side, nothing changes: the field sets (531 hw, 553 siege fields),
+the builtins (#1 to #120, all bound in hwsv's `pr_builtin[]`), the function
+names and the progdefs CRC (25203) are the same as #771's images, so every
+field the engine reads by name (`gravity`, `maxspeed`, `map`) and every
+function it looks up (`SpectatorConnect`, `SpectatorThink`,
+`SpectatorDisconnect`) is still there.  `EF_ONFIRE` and `EF_BRIGHTFIELD`
+are as before: hw has 1 and 1024 like `engine/h2shared/model.h:347`, and
+siege keeps Raven's Siege values, 1024 and 1, as uHexen2 does.
 
 ## Reference files and provenance
 
