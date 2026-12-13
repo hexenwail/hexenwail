@@ -1053,7 +1053,7 @@ Puzzle Pieces (use the puzzle_id value from the pieces)
 */
 void func_door()
 {
-float door_dist, num_axes;
+float movedist, num_axes;
 	door_sounds();
 
 	SetMovedir ();
@@ -1099,36 +1099,36 @@ float door_dist, num_axes;
 	{
 //		dprint("Using new door code\n");
 		if(self.level)
-			door_dist = self.level - self.lip;
+			movedist = self.level - self.lip;
 		else
 		{
-			//was: door_dist=fabs(self.movedir*self.size) - self.lip;
+			//was: movedist=fabs(self.movedir*self.size) - self.lip;
 //			dprintv("Door movedir = %s\n",self.movedir);
 //			dprintv("Door size = %s\n",self.size);
 			num_axes=0;
-			door_dist=0;
+			movedist=0;
 			if(fabs(self.movedir_x)>0.001)
 			{
 //				dprint("X axis\n");
-				door_dist+=fabs(self.movedir_x*self.size_x);
+				movedist+=fabs(self.movedir_x*self.size_x);
 				num_axes+=1;
 			}
 			if(fabs(self.movedir_y)>0.001)
 			{
 //				dprint("Y axis\n");
-				door_dist+=fabs(self.movedir_y*self.size_y);
+				movedist+=fabs(self.movedir_y*self.size_y);
 				num_axes+=1;
 			}
 			if(fabs(self.movedir_z)>0.001)
 			{
 //				dprint("Z axis\n");
-				door_dist+=fabs(self.movedir_z*self.size_z);
+				movedist+=fabs(self.movedir_z*self.size_z);
 				num_axes+=1;
 			}
-			door_dist=door_dist/num_axes - self.lip;
-//			dprintf("Door movedist = %s\n",door_dist);
+			movedist=movedist/num_axes - self.lip;
+//			dprintf("Door movedist = %s\n",movedist);
 		}
-		self.pos2 = self.pos1 + self.movedir*door_dist;
+		self.pos2 = self.pos1 + self.movedir*movedist;
 	}
 	else
 	{

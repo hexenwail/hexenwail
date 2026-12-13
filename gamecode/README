@@ -10,8 +10,9 @@ Every divergence gets an entry here.  Bracketed hashes are the commits that
 carry each change.
 
 The build checks this file: the newest "YYYY-MM-DD [...]:" entry must match
-the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/*/ident.hc.  Adding an
-entry without restamping ident.hc fails the build.
+the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/{h2,portals}/ident.hc.
+Adding an entry without restamping those fails the build.  The frozen hw and
+siege stamps only must not be newer than that entry; leave them alone.
 
 Since 2026-12-12, KoMiKoZa/jsHexen2-progs (vendored as a submodule under
 gamecode/vendor/) is upstream for both the
@@ -20,6 +21,17 @@ portals/ progs plays both campaigns.  Its commits are ported into both
 trees, and our own documented fixes stay on top.  Each sync records the
 upstream refs here, with the reason for anything adapted or not taken.
 See gamecode/vendor/README.md.
+
+POLICY (GitHub #767): the HexenWorld trees, hc/hw and hc/siege, are frozen.
+Existing HexenWorld servers run this game code, so it must keep doing what
+it does: no upstream fixes, no bug fixes, no ports from the single-player
+trees.  Fixes go to h2 and portals only.  A bug found in hw or siege is
+filed as an issue for the record and left in the code.  hw and siege are
+compiled by hcc-hw (flake.nix), the hcc of the #706 audit, and the build
+checks both images against gamecode/fieldsets/{hw,siege}.frozen with
+tools/hw_freeze.py.  Comments and the ident.hc stamp may change; anything
+the code does may not.  Regenerating those baselines needs the
+maintainer's sign-off.
 
 The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 -------------------------------------------------------------------
@@ -70,7 +82,55 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #767]:
+- hw, siege: FROZEN for HexenWorld server compatibility (the policy at the
+  top of this file).  Every change since the #706 audit against Raven's
+  HexenWorld 0.15 bytecode was compared function by function, each
+  commit's image against its parent's (tools/hw_freeze.py diff):
+  - #436, #479, #573, #589, #706, #734: no function differs.  Comments
+    and the ident.hc restamp only.  #573's sv_muzzlespawn never reached
+    hw or siege game code, and #589 removed the cvar from the engine.
+  - #691 (Use_RingFlight sets rings_active): reverted in hw and siege.
+  - #751: reverted where the code changed: imp_find_target (its r2 is
+    the global Ass_Pdgr_Fire steps again, as in Raven's), func_door
+    (writes the global movedist), brush_use (walks the chain through the
+    global other) and poly_HitEffect, CB_HitEffect (parameter v_forward).
+    Kept where it compiles to the same code: archermissile,
+    ClientObituary, launch_superraven, snake_missile_shoot, puzzle_touch,
+    brush_use_hierarchy.
+  - #763 (fish_follow leader test, fish_friends walk guard and step cap):
+    reverted in hw and siege; fish.hc is Raven's again there.  h2 and
+    portals keep it, and tools/test_fish_follow_leader.py runs on those
+    three images only.
+  - hcc itself: #732 (a call's result kept past a second call), #739
+    (parameters and temporaries saved across a recursive call) and #741
+    (shared temporaries) compile Raven's own hw-0.15 and siege-0.15
+    source differently from Raven's binaries, in 11 hw and 9 siege
+    functions (ai_pain, mezzo_run_think, GolemBBeamFire, PlayerTouch,
+    ...) plus what a recursive call saves.  hw and siege are now
+    compiled by hcc-hw, hcc as of the audit (f3789138e), fetched and
+    built by flake.nix.  It compiles Raven's 0.15 sources to code
+    hw_freeze cannot tell from Raven's binaries: 0 records differ.
+- Result: hw and siege compile to the images built just before #691,
+  statement for statement and global for global; only the stamp string
+  differs.  The #706 audit's table holds again without the
+  Use_RingFlight row.
+- Guard: the gamecode build checks both images against
+  gamecode/fieldsets/{hw,siege}.frozen (per-function hashes of
+  normalized code, fields, saved globals, arrays, progdefs CRC).
+  tools/test_hw_freeze.py, in ci.yml, shows the check passes comment
+  edits and a restamp and fails a changed literal, #691's line, #751's
+  r2 rename, a vector literal moved onto VEC_ORIGIN's shared global, a
+  changed local initializer and a new field.
+- ident.hc stamps: the build's stamp gate now holds h2 and portals to the
+  newest entry's date as before, and hw and siege only to "not newer", so
+  an h2 or portals entry needs no edit to the frozen trees.
+- h2 and portals: not changed.  progs.dat, progs2.dat and portals'
+  progs.dat are byte-identical to origin/master's.  ident.hc stays
+  20261212.
+
 2026-12-12 [GitHub #761, #762]:
+- NOTE: the hw and siege half of this entry was reverted by #767, above.
 - fish.hc (hw, siege): BUG FIX.  #759's fish_follow fix, ported.  These
   trees had Raven's fish_follow, which wrote fish_leader_count through
   its leader and its leader's leader with no test at all, so a reused
@@ -190,6 +250,8 @@ Hexenwail fork (diverges from 1.29c):
   ident.hc stays 20261212.
 
 2026-12-12 [GitHub #745]:
+- NOTE: #767 reverted the hw and siege changes below that change code
+  (imp_find_target, func_door, brush_use, poly_HitEffect, CB_HitEffect).
 - imp.hc (hw, siege): BUG FIX.  imp_find_target's local r2 was the global
   r2 that Ass_Pdgr_Fire (punchdgr.hc) steps 1, 2, 3, 4 to pick the
   Assassin's next punch dagger swing (a, b, c, d).  Each time a stone imp
@@ -329,6 +391,7 @@ Hexenwail fork (diverges from 1.29c):
 - ident.hc (h2, hw, portals, siege): restamped to 20261212.
 
 2026-12-11 [GitHub #691, found missing from this file by the #167 audit]:
+- NOTE: #767 reverted the hw and siege half below; h2 and portals keep it.
 - invntory.hc (h2, hw, portals, siege): Use_RingFlight sets RING_FLIGHT in
   rings_active, which the HUD's ring icon reads (sbar.c DrawActiveRings).
   Picking a ring up set it and expiry cleared it, but a ring used from the

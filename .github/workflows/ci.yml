@@ -629,37 +629,57 @@ jobs:
       # globals EnterFunction saves, so every parameter or temporary still
       # needed after a call must lie in [parm_start, parm_start + locals)
       # (#735).  Checked with liveness over each function's control flow,
-      # not with hcc's own rule, on every image we ship.
+      # not with hcc's own rule, on every image our hcc builds.  Not hw and
+      # siege: they are frozen (#767) and built by hcc-hw, which saves what
+      # Raven's HCC saved; the HexenWorld freeze step below pins them.
       - name: hcc saves every value held across a call
         run: |
           set -euo pipefail
           gamecode=$(nix build .#gamecode --no-link --print-out-paths)
-          mapfile -t dats < <(find "$gamecode/share/hexenwail" -name '*.dat' | sort)
-          [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
-          python3 tools/hcc_liveoracle.py "${dats[@]}"
+          out=$gamecode/share/hexenwail
+          python3 tools/hcc_liveoracle.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
 
       # A school fish writes fish_leader_count only through leaders that are
-      # still fish; the counter shares the player's camera_time slot (#759,
-      # #761).  fish_friends walks a chain of leaders only while they are
-      # live fish, so two monsters fighting each other cannot loop it to the
-      # runaway limit (#762).  Runs the compiled fish_follow and fish_friends
-      # in every image, and pins mezzo_reflect_trig_touch's
-      # "!x.flags2&FL_ALIVE" to hcc's "!(x & F)" reading.
+      # still fish; the counter shares the player's camera_time slot (#759).
+      # fish_friends walks a chain of leaders only while they are live fish,
+      # so two monsters fighting each other cannot loop it to the runaway
+      # limit.  Runs the compiled fish_follow and fish_friends in the h2 and
+      # portals images, and pins mezzo_reflect_trig_touch's
+      # "!x.flags2&FL_ALIVE" to hcc's "!(x & F)" reading.  Not hw and
+      # siege: they keep Raven's fish code, frozen for server compatibility
+      # (#767), and fail these cases by design.
       - name: fish_follow writes only through live fish
         run: |
           set -euo pipefail
           gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
           python3 tools/test_fish_follow_leader.py \
-            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat" \
-            "$out/hw/hwprogs.dat" "$out/siege/hwprogs.dat"
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
+      # HexenWorld game code is frozen for server compatibility (#767).  The
+      # gamecode build checks hw and siege against
+      # gamecode/fieldsets/{hw,siege}.frozen; this checks the check.  Copies
+      # of both trees compiled with hcc-hw must pass with comments added and
+      # ident.hc restamped, and must fail, naming what changed, with a
+      # literal changed, #691's ring icon line or #751's r2 rename put back,
+      # a vector literal moved onto VEC_ORIGIN's shared global, a changed
+      # local initializer, a returned vector's y or z, or a new entity
+      # field; and two builds whose varargs starteffect argument differs
+      # only in y and z must differ.
+      - name: HexenWorld game code stays frozen
+        run: |
+          set -euo pipefail
+          hcc_hw=$(nix build .#hcc-hw --no-link --print-out-paths)
+          python3 tools/test_hw_freeze.py "$hcc_hw/bin/hcc-hw"
 
       # hcc puts most temporaries in a pool of globals every function
       # shares (#741), which renumbers the globals of every image.  Each
       # tree compiled again with -noot, a global per temporary as before,
       # must do the same thing: same statements, the same named globals,
       # and every read of a temporary reached by the same writes.  The
-      # flags are the gamecode buildPhase's, plus -noot.
+      # flags are the gamecode buildPhase's, plus -noot.  hw and siege are
+      # built by hcc-hw, which has no pool (#767).
       - name: hcc's shared temporaries change no value
         run: |
           set -euo pipefail
@@ -672,22 +692,20 @@ jobs:
           hcc -src "$work/hc/h2"      -os
           hcc -src "$work/hc/h2"      -os -name progs2.src
           hcc -src "$work/hc/portals" -os -oi -on
-          hcc -src "$work/hc/hw"      -os -oi -on
-          hcc -src "$work/hc/siege"   -os -oi -on
           out=$gamecode/share/hexenwail
           python3 tools/hcc_share_check.py "$work/hc/h2/progs.dat" "$out/data1/progs.dat"
           python3 tools/hcc_share_check.py "$work/hc/h2/progs2.dat" "$out/data1/progs2.dat"
           python3 tools/hcc_share_check.py "$work/hc/portals/progs.dat" "$out/portals/progs.dat"
-          python3 tools/hcc_share_check.py "$work/hc/hw/hwprogs.dat" "$out/hw/hwprogs.dat"
-          python3 tools/hcc_share_check.py "$work/hc/siege/hwprogs.dat" "$out/siege/hwprogs.dat"
 
       # Under -oi a float or vector literal shares the global of a named
       # global initialised to the same value, so a write to one would
-      # change every such literal in the image (#746).  Each -oi tree is
-      # compiled again with -dumpaliases, which lists those globals and
-      # must leave the image byte-identical to the shipped one; no
-      # statement may write a listed global.  The flags are the gamecode
-      # buildPhase's.
+      # change every such literal in the image (#746).  Each -oi tree our
+      # hcc builds is compiled again with -dumpaliases, which lists those
+      # globals and must leave the image byte-identical to the shipped
+      # one; no statement may write a listed global.  The flags are the
+      # gamecode buildPhase's.  hw and siege are built by hcc-hw (#767),
+      # which has no -dumpaliases; whatever sharing it does is Raven's
+      # and is pinned by the HexenWorld freeze step.
       - name: hcc -oi literals share no global anything writes
         run: |
           set -euo pipefail
@@ -699,7 +717,7 @@ jobs:
           chmod -R u+w "$work/hc"
           out=$gamecode/share/hexenwail
           args=()
-          for t in portals/progs.dat hw/hwprogs.dat siege/hwprogs.dat; do
+          for t in portals/progs.dat; do
             dir=${t%%/*}
             "$utils/bin/hcc" -quiet -src "$work/hc/$dir" -os -oi -on \
               -dumpaliases "$work/$dir.tsv" > /dev/null
