@@ -850,6 +850,25 @@ float(float a, float b, float c, vector d, float e) take =
 float() change = { x = 9; v = '9 9 9'; return 4; };
 float() test = { x = 1; v = '2 2 2'; return take(1, 2, x, v, change()); };
 
+// The first two arguments are the OP_CALLn statement's own operands, so the
+// engine reads them when the call runs, after every later argument: a later
+// argument's call that changes the variable passed first or second gives
+// the callee the new value.  Raven's HCC, dhcc and jsHexen2-hcc 1.0.3 all
+// compile it this way, and hcc keeps it (GitHub #777): left to right would
+// give 14 here and 114 below.  No call in our h2 or portals code passes a
+// variable that a later argument can change.
+// case parm12_global_changed_later: expect 94
+float x;
+float() change = { x = 9; return 4; };
+float(float a, float b) pass2 = { return a * 10 + b; };
+float() test = { x = 1; return pass2(x, change()); };
+
+// case parm2_global_changed_later: expect 194
+float x;
+float() change = { x = 9; return 4; };
+float(float a, float b, float c) pass3 = { return a * 100 + b * 10 + c; };
+float() test = { x = 1; return pass3(1, x, change()); };
+
 // RETURN and the OP_CALLn argument copies read three words whatever the
 // type.  With nothing after it, a 1-word temporary at the end of the
 // globals was read past the end (jsHexen2-hcc's a708f3b, under -noot);
