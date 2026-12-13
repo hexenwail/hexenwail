@@ -56,8 +56,12 @@ case.
 
 Our `hcc` and `dhcc` still ship in `.#utils` beside `jshexen2-hcc`, frozen
 except for crash fixes, for mods that need what upstream lacks (version 7
-progs, `dhcc`, `-os`, `-dumpaliases`, field-typed locals, `#1` builtins).
-`jshexen2-hcc` is the recommended compiler: it builds what we ship.
+progs, `dhcc`, `-os`, `-dumpaliases`, and the language additions listed in
+`utils/hcc/README`, such as field-typed locals and `#1` builtins).
+`jshexen2-hcc` is the recommended compiler: it builds what we ship, so a mod
+built with it gets the code generation our images have. New compiler findings
+are reported upstream (#792) rather than ported into `utils/hcc`. HexenWorld
+and Siege are built by `hcc-hw`, our hcc as of the #706 audit (#768).
 
 All four HexenC trees are compiled, not just Hexen II's. A gamecode fix lands
 in `h2` and `portals`, so gating only `h2` would let `portals` break silently,

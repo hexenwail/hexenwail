@@ -1,17 +1,6 @@
 This is the latest version of HCC, the hcode (HexenC) compiler.
 use -oi, -on and -os to reduce the size of the progs.dat .
 
-Since 2026-12-13 (GitHub #796) the gamecode Hexenwail ships for Hexen II
-and Portal of Praevus is built with upstream jsHexen2-hcc
-(https://github.com/KoMiKoZa/jsHexen2-hcc), which `nix build .#utils`
-installs beside this one as jshexen2-hcc and which is the recommended
-compiler: a mod built with it gets the code generation our images have.
-This hcc and dhcc still ship, frozen except for crash fixes, for what
-upstream lacks: version 7 progs, dhcc, -os, -dumpaliases, the language
-additions below.  New compiler findings are reported upstream (#792)
-rather than ported here.  HexenWorld and Siege are built by hcc-hw, this
-compiler as of the #706 audit (#768).
-
 Run "hcc -h" to see the tool's command line options.
 
 If you use this new version for compiling the progs for original

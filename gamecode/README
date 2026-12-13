@@ -292,6 +292,12 @@ Hexenwail fork (diverges from 1.29c):
   assigned, PR_COMP.C), and its fixture test on our hcc stays; the
   globals-tail, held-across-a-call, fish and sync tests run unchanged
   on the new images and pass.
+- Gate scope, accepted risks: the warning allowlist has no line numbers,
+  so a new warning of an allowed kind in the same file passes it (the
+  sha256 pins still stop the image from changing unseen); no check reads
+  the shipped images for -oi aliasing any more (upstream's rule above,
+  that a literal shares only a global nothing assigns, stands in); and
+  our hcc now runs only on test fixtures, not on the real trees.
 - utils: installs jshexen2-hcc as the recommended compiler.  Our hcc and
   dhcc still ship, frozen except for crash fixes, for version 7 progs,
   dhcc, -os, -dumpaliases, field-typed locals and #1 builtins, which

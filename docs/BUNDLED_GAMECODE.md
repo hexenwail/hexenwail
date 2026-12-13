@@ -659,7 +659,9 @@ once per map spawn.
 [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs), unmodified, built
 with upstream's compiler (`flake.nix :: gamecode-jshexen2`, `jshexen2-hcc`),
 the same pinned compiler that has built our own `h2` and `portals` images since
-#796, so the two differ in source only. Unlike
+#796. The compiler is the same; the source differs, and so do the flags: our
+`portals` is built with `-oi -on`, the variant with upstream's plain
+`-name Progs.src`. Unlike
 `0`–`2` this one names an author, because choosing whose code runs is the
 point of it.
 
