@@ -689,6 +689,12 @@ void D_ClearOpenGLTextures (int last_tex)
 void D_FlushCaches (void)
 {
 	if (numgltextures - gl_texlevel > 0 && flush_textures && gl_purge_maptex.integer)
+	{
 		D_ClearOpenGLTextures (gl_texlevel);
+		/* The font/conback overrides were loaded after the watermark
+		 * and just went with the range; without this the fonts keep
+		 * names the driver hands to the next map's textures.  #785 */
+		Draw_ApplyExternalFonts ();
+	}
 }
 

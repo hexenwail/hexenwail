@@ -17,8 +17,14 @@ directory to replace internal assets:
 | Console font, menu font, console background | `gfx/menu/conchars`, `gfx/menu/bigfont2`, `gfx/menu/tinyfont`, `gfx/menu/conback` (`.<ext>`) | `r_texture_external_hud 1` |
 
 `<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `jpg`, `pcx`. TGA may
-be uncompressed or run-length encoded. Sky layers, sprite frames and the 2D
-assets take only the decoded formats (`png`, `tga`, `jpg`, `pcx`).
+be any type, including run-length encoded. Earlier builds skipped RLE TGAs,
+so if a pack ships both `name.tga` (RLE) and `name.pcx`, the `.tga` now wins.
+Sky layers, sprite frames and the 2D assets take only the decoded formats
+(`png`, `tga`, `jpg`, `pcx`). PNG and JPEG images larger than 8192 pixels on
+a side, and TGA or PCX images larger than 4096, are refused.
+
+Each format is a separate file lookup. Without a pack installed this only
+adds a few failed lookups per texture at load time; nothing changes on screen.
 
 On Linux and other case-sensitive systems, file and directory names are
 matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
@@ -82,7 +88,7 @@ four folders from `DATA1` into your `data1` folder:
 | `Textures/` | world textures, per-map folders, sky layers |
 | `Models/` | model skins and sprite frames |
 | `gfx/` | menu art, class portraits, console and menu fonts |
-| `Maps/` | coloured lighting (`.lit`) for the retail maps |
+| `Maps/` | coloured lighting (`.lit`) for the retail maps; each one matches its retail map |
 
 On Linux, if `data1` already has a folder with the same name in different
 case (`textures` next to the pack's `Textures`, say), put the pack's files
@@ -102,6 +108,17 @@ The menu art and fonts need `r_texture_external_hud 1`. World textures, skies,
 skins and sprites load as soon as the files are there. To check that a file
 was picked up, set `developer 1` and load a map: every replacement prints a
 line such as `IMG: "rtex008" replaced by textures/rtex008.tga (256x256)`.
+
+Setting `r_texture_external_hud` while the game is running swaps the console
+font, the menu font and the console background straight away. Other menu and
+HUD pictures already on screen keep the version they were loaded with until
+the next map, `game` change or `vid_restart`.
+
+Font images (`conchars`, `tinyfont`, `bigfont2`) and the sky's `_alpha` layer
+need an alpha channel: a 32-bit TGA or a PNG with transparency. Without one,
+black is drawn as black rather than see-through, so a JPEG or 24-bit TGA
+font shows solid cells. jsHexen2 does the same, and the retexture pack ships
+all of these as 32-bit TGA.
 
 ### Compressed textures (DDS/KTX)
 
