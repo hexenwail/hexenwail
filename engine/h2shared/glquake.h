@@ -501,6 +501,7 @@ extern	cvar_t	r_texture_external;
 extern	cvar_t	r_texture_external_hud;
 void Draw_ExternalHud_f (cvar_t *var);	/* re-applies the font/conback overrides (#785) */
 void Draw_ApplyExternalFonts (void);	/* also after every map-texture purge (#785) */
+void Draw_CheckStaticSet (const char *where);	/* warns if a rebuild != gl_texlevel (#785) */
 extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss sidecars (uhexen2-mfql) */
 extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;
