@@ -767,6 +767,108 @@ vector gv;
 float(vector gv) f = { return gv_x + gv_y * 10 + gv_z * 100; };
 float() test = { gv = '1 2 3'; return f('7 8 9'); };
 
+// The engine copies argument i to the i'th parameter slot from parm_start
+// whatever the parameter is named.  A parameter that is the global took no
+// slot, so the next parameter's slot got its argument: n read 3, not 7.
+// jsHexen2-hcc refuses this shape when a field parameter follows (its
+// e89afbc); hcc gives the global-named parameter its slot instead.
+// case global_parm_shift: expect 7 warns health
+float health;
+float(float health, float n) f = { return n; };
+float() test = { health = 5; return f(3, 7); };
+
+// The same in front of a field parameter: fld read the float 1 as a field.
+// case global_parm_shift_field: expect 7 fields 2 warns value
+.float hp, armor;
+float value;
+entity ent;
+float(float value, .float fld) pick = { return ent.fld; };
+float() test = { ent.hp = 3; ent.armor = 7; return pick(1, armor); };
+
+// After it, the argument used to be "bad parm order".
+// case global_parm_second: expect 37 warns health
+float health;
+float(float n, float health) f = { return n * 10 + health; };
+float() test = { health = 7; return f(3, 9); };
+
+// With no slot, the argument's copy landed on the next global: here g, so
+// calling g ran function number 3.0f.
+// case global_parm_clobber: expect 4 warns health
+float health;
+float(float health) f = { return health; };
+float() g = { return 4; };
+float() test = { health = 5; f(3); return g(); };
+
+// The same slot, when it is the function's only parameter: the argument
+// went into the first word the function allocated, here the immediate
+// 2, so f(99) returned 101 instead of 42 (audit of #775).
+// case global_parm_only_immediate: expect 42 warns health
+float health;
+float(float health) f = { return 40 + 2; };
+float() test = { return f(99); };
+
+// A vector whose component name is taken got no word for that component,
+// so it ran into the next definition, and a vector parameter moved every
+// later parameter a word: f returned 33, not 713.  Refused.
+// case vector_component_taken: expect error
+float value_y;
+float(vector value, float n) f = { return n * 100 + value_x * 10 + value_z; };
+float() test = { return f('1 2 3', 7); };
+
+// case vector_component_taken_field_parm: expect error
+.float hp, armor;
+float value_y;
+entity ent;
+float(vector value, .float fld) pick = { return ent.fld; };
+float() test = { ent.hp = 3; ent.armor = 7; return pick('1 2 3', armor); };
+
+// case vector_component_taken_local: expect error
+float v_y;
+float() test = { local vector v; local float k; k = 5; v = '1 2 3'; return k; };
+
+// case vector_component_taken_global: expect error
+float g_y;
+vector g;
+float() test = { return 0; };
+
+// case vector_component_taken_field: expect error
+.float org_y;
+.vector org;
+float() test = { return 0; };
+
+// The third and later arguments are read when they are evaluated, left to
+// right, even when a later argument's call changes the variable: c is x's
+// 1 and d is v's '2 2 2', not change()'s 9s.  (The first two arguments are
+// the call's own operands and are read at the call, as Raven's had it.)
+// case parm_global_changed_later: expect 124
+float x;
+vector v;
+float(float a, float b, float c, vector d, float e) take =
+{
+	return c * 100 + d_z * 10 + e;
+};
+float() change = { x = 9; v = '9 9 9'; return 4; };
+float() test = { x = 1; v = '2 2 2'; return take(1, 2, x, v, change()); };
+
+// RETURN and the OP_CALLn argument copies read three words whatever the
+// type.  With nothing after it, a 1-word temporary at the end of the
+// globals was read past the end (jsHexen2-hcc's a708f3b, under -noot);
+// hcc's ReserveGlobalTail pads the block, and the interpreter refuses a
+// read past it.
+// case tail_call1: expect 3
+float x;
+void(float n) foo = { x = n; };
+float() test = { foo(x + 1); x = 2; x = 3; return x; };
+
+// case tail_call2: expect 1
+float x;
+void(float a, float b) foo = { x = b; };
+float() test = { foo(x, x + 1); return x; };
+
+// case tail_return: expect 7
+float x;
+float() test = { x = 6; return x + 1; };
+
 // An alias of nothing, or of a name already declared, is refused.
 // case alias_undeclared: expect error dhcc-only
 .float h alias nosuch;

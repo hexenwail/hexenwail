@@ -44,7 +44,13 @@ initialised in its declaration, the "= #1" builtin form, dhcc's "alias",
 and a parameter or local named like a same-typed global.  That last is
 still the global, as Raven's compiler had it (kept so existing source
 compiles as before), so the compiler must warn: a case can require a
-warning naming a definition ("warns NAME").
+warning naming a definition ("warns NAME").  Such a parameter still takes
+its slot, or later parameters shift, and a vector whose component name is
+taken is refused (jsHexen2-hcc's e89afbc found the shift).
+
+RETURN and the OP_CALLn argument copies read three words whatever the
+operand's type, so the interpreter refuses one that runs past the globals
+(jsHexen2-hcc's a708f3b; hcc's ReserveGlobalTail, #120, pads for it).
 
 Usage:
   test_hcc_two_calls.py COMPILER [--dhcc]
@@ -129,6 +135,13 @@ class VM:
     def s(self, o):
         return self.p.string(self.g[o])
 
+    def wide(self, pc, o):
+        """RETURN and the OP_CALLn argument copies read three words
+        whatever the type; a slice past the end would quietly shorten."""
+        if not 0 <= o <= len(self.g) - 3:
+            raise VMError("statement %d reads globals %d..%d of %d"
+                          % (pc, o, o + 2, len(self.g)))
+
     def builtin(self, num):
         if num == 1:                    # entity(float n) num_ent
             self.g[OFS_RETURN] = int(self.f(OFS_PARM0))
@@ -166,10 +179,13 @@ class VM:
             f, setf, v, setv = self.f, self.setf, self.v, self.setv
             pc += 1
             if n in ("RETURN", "DONE"):
+                self.wide(pc - 1, a)
                 self.g[OFS_RETURN:OFS_RETURN + 3] = self.g[a:a + 3]
                 return
             if n.startswith("CALL"):
                 argc = int(n[4:])
+                for o in (b, c)[:argc]:
+                    self.wide(pc - 1, o)
                 if argc >= 2:
                     self.g[OFS_PARM0 + 3:OFS_PARM0 + 6] = self.g[c:c + 3]
                 if argc >= 1:
