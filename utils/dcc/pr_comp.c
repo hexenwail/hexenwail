@@ -1901,8 +1901,18 @@ static function_t *PR_ParseImmediateStatements (type_t *type)
 		parmSizes[numParms++] = type_size[type->parm_types[i]->type];
 		defs[i] = PR_GetDef (type->parm_types[i], pr_parm_names[i], pr_scope, true);
 		if (defs[i]->scope == NULL)
+		{
 			PR_WarnGlobalNamed (defs[i], "parameter");
-		f->parm_ofs[i] = defs[i]->ofs;
+			// EnterFunction copies argument i to the i'th slot from
+			// parm_start whatever the name is.  Without a slot here every
+			// later parameter read the argument before its own, and the
+			// last copy landed on whatever global came next, such as the
+			// next function's.
+			f->parm_ofs[i] = numpr_globals;
+			numpr_globals += parmSizes[numParms - 1];
+		}
+		else
+			f->parm_ofs[i] = defs[i]->ofs;
 		if (i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
 			COM_Error ("bad parm order");
 	}
@@ -1947,6 +1957,7 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	def_t		*def, **old;
 	char	element[MAX_NAME];
 	qboolean	hidesGlobal;
+	int		i;
 
 	// A parameter or local of a field type (".float fld") is a new
 	// variable holding a field offset, even when a field of that name
@@ -1989,6 +2000,23 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 			PR_ParseError ("'%s' : a .vector parameter or local cannot "
 				"share its name with %s, whose components would still "
 				"name the global", name, element);
+	}
+
+	// A vector's three words are allocated one component at a time, and a
+	// component name already in use allocated nothing: the vector then ran
+	// one word into the next definition, and for a parameter every later
+	// parameter moved a word.
+	if (type->type == ev_vector || (type->type == ev_field && scope == NULL
+			&& type->aux_type->type == ev_vector))
+	{
+		for (i = 0; i < 3; i++)
+		{
+			sprintf (element, "%s_%c", name, "xyz"[i]);
+			if (PR_GetDef (NULL, element, scope, false) != NULL)
+				PR_ParseError ("'%s' : %s is already declared, so the "
+					"vector's components would not be its own", name,
+					element);
+		}
 	}
 
 	// allocate a new def
