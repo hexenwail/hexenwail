@@ -511,13 +511,15 @@ static void PF_pimpmodel (void)
 	}
 	pimp->self_orb = pimp->self_light = false;
 
-	/* Get model name from the entity */
-	if (ref_ent->v.model == 0)
+	/* An empty name is no model, the same as offset 0: setmodel(e, "") and
+	 * any compiled "" literal give a nonzero offset, and Mod_FindName("")
+	 * is a Sys_Error (#798). */
+	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
+	if (!model_name[0])
 	{
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
-	model_name = PR_GetString(ref_ent->v.model);
 
 	/* Find the model */
 	mod = Mod_FindName(model_name);
@@ -708,7 +710,8 @@ Storm Over Thyrion at all (uhexen2-ti8y).
 
 Same shape as set_extra_flags (#107) and set_fx_color (#108), which have always
 compiled under SERVERONLY with their renderer writes gated out.  The one branch
-worth keeping is the client's early-out for an entity with no model, so the
+worth keeping is the client's early-out for an entity with no model (offset 0
+or an empty string, #798), so the
 value the QC sees does not depend on which build answered.  Mod_FindName() is
 deliberately not called: on this side it allocates an entry for a model the
 server may never load, and Host_Error()s if the table is full, which would turn
@@ -718,7 +721,8 @@ static void PF_pimpmodel (void)
 {
 	edict_t	*ref_ent = G_EDICT(OFS_PARM0);
 
-	G_INT(OFS_RETURN) = (ref_ent->v.model != 0) ? 1 : 0;
+	G_INT(OFS_RETURN) = (ref_ent->v.model != 0 &&
+			     PR_GetString(ref_ent->v.model)[0]) ? 1 : 0;
 }
 #endif
 

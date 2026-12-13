@@ -36,7 +36,7 @@ flames.
 
 | Field on `ref` | Meaning |
 |---|---|
-| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0 |
+| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0. An empty name (`setmodel(e, "")`, `e.model = ""`) counts as no model, on the client and on `h2ded` alike (#798) |
 | `spawnflags` | which effects to grant, and how far they reach (below) |
 | `flags` | trail / transparency bits OR-ed into the model's MDL flags |
 | `abslight` | glow alpha; `0` means 0.75 |
