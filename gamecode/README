@@ -22,9 +22,14 @@ trees, and our own documented fixes stay on top.  Each sync records the
 upstream refs here, with the reason for anything adapted or not taken.
 See gamecode/vendor/README.md.
 
-POLICY (GitHub #767): the HexenWorld trees, hc/hw and hc/siege, are frozen.
-Existing HexenWorld servers run this game code, so it must keep doing what
-it does: no upstream fixes, no bug fixes, no ports from the single-player
+POLICY (GitHub #767, #773): the HexenWorld trees, hc/hw and hc/siege, are
+frozen.  Hexenwail can be modern for single-player and legacy-compatible
+for multiplayer.  Multiplayer game code tracks uHexen2's released game
+data, which is what existing HexenWorld servers run: today 1.29b
+(sezero/uhexen2 ff84be3ae, shipped with Hammer of Thyrion 1.5.9), plus
+our ident.hc and nothing else.  It moves only when uHexen2 ships a
+release, and then to that release's sources.  No upstream fixes from
+unreleased uHexen2 commits, no bug fixes, no ports from the single-player
 trees.  Fixes go to h2 and portals only.  A bug found in hw or siege is
 filed as an issue for the record and left in the code.  hw and siege are
 compiled by hcc-hw (flake.nix), the hcc of the #706 audit, and the build
@@ -118,6 +123,56 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-12 [GitHub #773]:
+- hw, siege: now uHexen2's released 1.29b game code, the code deployed
+  HexenWorld servers run, on the maintainer's decision of 2026-12-12
+  ("for multiplayer's sake we should maximize compat").  Both trees are
+  `git archive ff84be3ae gamecode/hc/hw gamecode/hc/siege` (sezero/uhexen2,
+  1.29b, shipped with Hammer of Thyrion 1.5.9) plus ident.hc and its
+  progs.src line.  No other file differs from that commit, so the
+  comment-only differences #767 and #771 left (the CVS $Header$ lines,
+  #751's removed shadowing locals, siege's commented-out dprint) are
+  1.29b's text again.
+- What changes in play, against #771's trees (uHexen2's unreleased HEAD
+  cdf678862): the 37 records per tree uHexen2 changed after 1.29b, in
+  its 2022 commits 7b2c25fae..42f80c4f6, go back to 1.29b's code.
+  - 9a64dd55a: webs_touch adds FL_ONGROUND only when other.flags is 0
+    again (1.29b's "!other.flags&FL_ONGROUND" parses as
+    "(!other.flags)&FL_ONGROUND").  bell_attack, ice_touch and obj_push
+    go back to "if (flags & FL_ONGROUND) flags -= FL_ONGROUND", which
+    clears the same bit as HEAD's (-).
+  - Edge cases: the obj_* statues, pots, cauldron, bonepile and ice set
+    drawflags with += again, which differs only if the map already set
+    SCALE_ORIGIN_BOTTOM (7a3ee751b); ClientObituary falls through after
+    an attacker match again, which differs only for a sheep-model
+    attacker that also has a listed monster classname (4d91f0b99);
+    ballista_think's target search tests world once more before it
+    stops (42f80c4f6).
+  - The rest compile to the same values: cached pointcontents(), split
+    SFL_CROSS_TRIGGER tests, else after return, FL_SUMMONED (+), the
+    impulse 0 early return, and the unused global attck_cnt, which
+    1.29b still declares.
+- Proof.  1.29b's own trees with our ident.hc and progs.src line, and
+  our trees, compiled with hcc-hw: `cmp` identical.  uHexen2's released
+  binaries (gamedata-all-1.29b.tgz: hw/hwprogs.dat, siege/hwprogs.dat)
+  against our trees without ident.hc: 0 records differ (tools/hw_freeze.py
+  diff --loose-empty-strings), and byte for byte the files are the same
+  apart from numglobals +2, two trailing zero globals: header,
+  statements, globaldefs, fielddefs, functions and strings are
+  identical.  With ident.hc the only record is the
+  HexenwailGamecode_* marker, once untyped words are compared by number
+  or name.  tools/test_hw_freeze.py runs the release comparison when
+  UHEXEN2_GAMEDATA points at the unpacked tarball.
+- Engine: field set (531 hw, 553 siege), builtins (#1..#120, all bound
+  in hwsv), function names and progdefs CRC 25203 are unchanged from
+  #771's images.  EF_ONFIRE/EF_BRIGHTFIELD are as before (hw 1/1024 like
+  engine/h2shared/model.h; siege keeps Raven's 1024/1).
+- gamecode/fieldsets/{hw,siege}.frozen regenerated with the maintainer's
+  approval (GitHub #773, 2026-12-12).
+- h2 and portals: not changed.  progs.dat, progs2.dat and portals'
+  progs.dat are byte-identical to origin/master's, as is the jsHexen2
+  variant.  ident.hc stays 20261212 in all four trees.
 
 2026-12-12 [GitHub #771]:
 - hw, siege: the three Hexenwail changes older than the #706 audit are

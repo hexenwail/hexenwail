@@ -1,4 +1,7 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/snake.hc,v 1.2 2007-02-07 16:58:02 sezero Exp $
+ */
+/*
 ==============================================================================
 
 SNAKE
@@ -189,7 +192,7 @@ void snake_missile_think (void)
 
 void snake_missile_shoot(vector spot1)
 {
-	// newmis is the global SV_RunNewmis reads
+	entity newmis;
 	vector diff;
 
 	newmis = spawn ();
@@ -501,3 +504,4 @@ void() monster_snake =
 
 	self.counter = 0;
 };
+

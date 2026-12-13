@@ -33,7 +33,10 @@ Upstream fixes go into `h2` and `portals` only. The HexenWorld trees,
 `gamecode/hc/hw` and `gamecode/hc/siege`, are frozen (GitHub #767):
 existing HexenWorld servers run that game code, so it must keep behaving
 as it does, and that includes keeping its bugs. Do not port an upstream
-commit there, even one whose code is the same in all four trees. The
+commit there, even one whose code is the same in all four trees. Since
+GitHub #773 they are uHexen2's released 1.29b game code plus our
+`ident.hc`, and they move only when uHexen2 ships a release, to that
+release's sources; unreleased uHexen2 commits do not go there either. The
 build fails if hw or siege compiles to different code
 (`tools/hw_freeze.py`, `gamecode/fieldsets/{hw,siege}.frozen`). See the
 policy at the top of `gamecode/README`.

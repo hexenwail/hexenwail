@@ -1,3 +1,7 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/ravenstf.hc,v 1.2 2007-02-07 16:58:01 sezero Exp $
+ */
+
 // For building the model
 $cd Q:\art\models\weapons\newass
 $origin 0 0 0
@@ -430,7 +434,7 @@ Launch all ravens
 ----------------------*/
 void launch_superraven (void)
 {
-	// newmis is the global SV_RunNewmis reads
+	entity newmis;
 
 	self.attack_finished = time + 1.0;
 	self.raven_cnt += 3;	//considered from time of missile creation

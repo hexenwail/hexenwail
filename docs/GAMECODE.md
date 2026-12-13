@@ -39,7 +39,10 @@ in `h2` and `portals`, so gating only `h2` would let `portals` break silently,
 which is the failure this output exists to prevent.
 
 `hw` and `siege` are frozen for HexenWorld server compatibility (#767): no
-fixes, no ports, the bugs stay. They are compiled by `hcc-hw`, the hcc of the
+fixes, no ports, the bugs stay. Since #773 they are uHexen2's released 1.29b
+game code (sezero/uhexen2 `ff84be3ae`, shipped with Hammer of Thyrion 1.5.9)
+plus our `ident.hc`, which is what deployed servers run, and they move only
+when uHexen2 ships a release. They are compiled by `hcc-hw`, the hcc of the
 #706 audit, because later hcc changes compile Raven's own 0.15 source
 differently from Raven's binaries. The build checks both images against
 `gamecode/fieldsets/{hw,siege}.frozen` with `tools/hw_freeze.py`, which hashes
@@ -344,7 +347,9 @@ release zips. They have now been compared with Raven's HexenWorld 0.15
 bytecode, and every difference traces to Raven's source release, uHexen2 or a
 documented fix of ours ([HW_GAMECODE_AUDIT.md](HW_GAMECODE_AUDIT.md), #167);
 whether to ship them is the decision that audit was waiting for. Since #767
-they are frozen at what that audit found, less #691's ring icon.
+they are frozen, and since #773 they are uHexen2's 1.29b release plus our
+`ident.hc`: against uHexen2's own 1.29b binaries only the ident marker
+differs.
 The one place `hw/hwprogs.dat` does ship is `.#hwsv-bundled`, the HexenWorld
 server package: there it is the only gamecode `hwsv` can have, and `hwsv` loads
 it from beside the engine only when the gamedir holds none, so a copy the
