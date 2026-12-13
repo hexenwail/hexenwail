@@ -18,6 +18,10 @@ errors = []
 
 impl_units = []
 for p in sorted((ROOT / "engine").rglob("*.c")):
+    # engine/tests/ holds standalone harnesses (imgcheck.c writes its own
+    # fixture images), never linked into the engine binary this pins.
+    if p.relative_to(ROOT).parts[:2] == ("engine", "tests"):
+        continue
     if re.search(r"^\s*#\s*define\s+STB_IMAGE_WRITE_IMPLEMENTATION\b", p.read_text(errors="replace"), re.M):
         impl_units.append(p.relative_to(ROOT).as_posix())
 if impl_units != ["engine/h2shared/image.c"]:
