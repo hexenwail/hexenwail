@@ -276,8 +276,14 @@ Hexenwail fork (diverges from 1.29c):
     to -666 the line before.  Raven's code, same under both compilers.
   - golem.hc 1254 (h2 progs.dat; progs2.src leaves golem.hc out) and 1325
     (portals): local numSolid gets its value when the progs loads, not
-    from code.  A real bug, the same in both compilers' images: GitHub
-    #793, fixed separately.
+    from code.  Benign (GitHub #793, first filed as a bug): numSolid is
+    in the function's local frame, which EnterFunction saves and
+    LeaveFunction restores (engine/h2shared/pr_exec.c), so every call
+    starts at 4 and the decrements do not outlive it.  Only a nested
+    call would see a decremented value, and GolemCheckSolidGround calls
+    only the makevectors and traceline builtins.  Run in that model on
+    both images, calls after no-ground probes still return 1 on solid
+    ground.  Same in both compilers' images.
   - client.hc 801, 804, 807 (portals): overlapping case ranges 0..1,
     1..2, 2..3, 3..4 on random(0,5).  Only an exact integer hits two
     ranges and the first wins, as it always did.
