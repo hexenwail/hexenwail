@@ -280,6 +280,7 @@ extern "C" {
     fn Cmd_TargetHasClientLists() -> c_int;
     fn Cmd_TargetIsH2W() -> c_int;
     fn Cmd_TargetHasBuiltinStartupScript() -> c_int;
+    fn Cmd_TargetHasMusicDefaults() -> c_int;
 }
 
 //============================================================================
@@ -348,9 +349,13 @@ static mut CFG_ENGINEDEFAULTS: CvarC = CvarC {
     default_string: core::ptr::null_mut(),
 };
 
-/// `cmd_engine_defaults[]` -- injected right after default.cfg.
+/// `cmd_engine_defaults[]` -- injected right after default.cfg.  The C string
+/// is preprocessed per target, so there are two: the music-type lines exist
+/// only where the shim says this target compiles them (a client with sound).
 static CMD_ENGINE_DEFAULTS: &[u8] =
     b"alias zoom_in \"togglezoom\"\nalias zoom_out \"togglezoom\"\n\0";
+static CMD_ENGINE_DEFAULTS_MUSIC: &[u8] =
+    b"alias zoom_in \"togglezoom\"\nalias zoom_out \"togglezoom\"\nbgmtype midi\nbgm_extmusic 1\n\0";
 
 /// `cmd_builtin_hexenrc[]` -- the `__EMSCRIPTEN__` fallback for a missing
 /// hexen.rc.  Compiled in every target but returned only where the shim says
@@ -628,7 +633,12 @@ unsafe extern "C" fn Cmd_Exec_f() {
     // the buffer.  Order is default.cfg -> engine defaults -> config.cfg.
     let cfg = &raw const CFG_ENGINEDEFAULTS;
     if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
-        Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());
+        let defaults = if Cmd_TargetHasMusicDefaults() != 0 {
+            CMD_ENGINE_DEFAULTS_MUSIC
+        } else {
+            CMD_ENGINE_DEFAULTS
+        };
+        Cbuf_InsertText(defaults.as_ptr().cast::<c_char>());
     }
 
     Cbuf_InsertText(f);
