@@ -499,6 +499,7 @@ extern	cvar_t	r_external_textures;
 void R_TextureExternal_Deprecated (cvar_t *var);	/* uhexen2-yz1b */
 extern	cvar_t	r_texture_external;
 extern	cvar_t	r_texture_external_hud;
+void Draw_ExternalHud_f (cvar_t *var);	/* re-applies the font/conback overrides (#785) */
 extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss sidecars (uhexen2-mfql) */
 extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;

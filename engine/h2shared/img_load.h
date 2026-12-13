@@ -84,9 +84,18 @@ qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, img
  * spelling is in circulation. */
 qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out);
 
+/* Sprite frame: models/<sprite>_<framenum>, the .spr extension dropped.
+ * Group members are framenum*100+i.  Decoded only. */
+qboolean IMG_LoadSpriteFrameReplacement (const char *modelname, int framenum, imgreplace_t *out);
+
+/* Classic sky layers: <skyname>_solid and <skyname>_alpha, per-map then
+ * shared.  True only when both resolve; on false neither is allocated. */
+qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
+				 imgreplace_t *solid, imgreplace_t *alpha);
+
 void IMG_FreeReplacement (imgreplace_t *r);
 
-/* Load external texture with automatic format detection (PNG/TGA/PCX only).
+/* Load external texture with automatic format detection (PNG/TGA/JPG/PCX).
  * Returns allocated RGBA buffer, caller must free().
  * Retained for the 2D/HUD and particle callers, which never want a
  * block-compressed source. */
@@ -96,6 +105,7 @@ byte *IMG_LoadExternalTexture (const char *name, int *width, int *height, qboole
 byte *IMG_LoadPCX (const char *filename, int *width, int *height);
 byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha);
 byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha);
+byte *IMG_LoadJPG (const char *filename, int *width, int *height, int *has_alpha);
 
 /* Block-compressed container loaders (img_dds.c).  Both return false unless
  * the file exists, parses, and uses a format this GL context supports. */

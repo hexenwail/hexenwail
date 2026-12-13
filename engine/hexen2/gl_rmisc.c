@@ -341,6 +341,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
 	Cvar_RegisterVariable (&r_texture_external_hud);
+	Cvar_SetCallback (&r_texture_external_hud, Draw_ExternalHud_f);
 	Cvar_RegisterVariable (&r_materialmaps);
 	Cvar_RegisterVariable (&r_normalmap_intensity);
 	Cvar_RegisterVariable (&r_gloss_intensity);

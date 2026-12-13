@@ -290,6 +290,61 @@ qpic_t *Draw_PicFromWad (const char *name)
 
 /*
 ================
+Draw_CachePicExternal
+
+Fill pic from an external image for path ("gfx/foo.lmp" -> gfx/foo.<ext>)
+when r_texture_external_hud allows it.  The LMP's own dimensions stay the
+layout size; the image is only the texture.  Shared by both cache-pic
+loaders so a pic resolves the same way whichever reaches it first -- the
+class portraits gfx/cport*.lmp are cached by the class menu through
+Draw_CachePicNoTrans and by the status bar through Draw_CachePic.  #785.
+================
+*/
+static qboolean Draw_CachePicExternal (const char *path, const qpic_t *dat, cachepic_t *pic)
+{
+	char		extname[MAX_QPATH];
+	int		ext_w, ext_h, len;
+	qboolean	has_alpha;
+	byte		*ext_data;
+	unsigned int	flags;
+	glpic_t		gl;
+
+	if (!r_texture_external_hud.integer)
+		return false;
+
+	q_strlcpy (extname, path, sizeof(extname));
+	len = (int)strlen(extname);
+	if (len > 4 && !strcmp(extname + len - 4, ".lmp"))
+		extname[len - 4] = '\0';
+
+	ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
+	if (!ext_data)
+		return false;
+
+	flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
+	if (has_alpha)
+		flags |= TEX_ALPHA;
+
+	pic->pic.width = dat->width;
+	pic->pic.height = dat->height;
+
+	gl.texnum = GL_LoadTexture (extname, ext_data, ext_w, ext_h, flags);
+	gl.sl = 0;
+	gl.sh = 1;
+	gl.tl = 0;
+	gl.th = 1;
+	memcpy (pic->pic.data, &gl, sizeof(glpic_t));
+
+	free (ext_data);
+
+	if (developer.value >= 2)
+		Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
+
+	return true;
+}
+
+/*
+================
 Draw_CachePic
 ================
 */
@@ -326,45 +381,8 @@ qpic_t	*Draw_CachePic (const char *path)
 // try external texture override (e.g. gfx/menu/conback.tga)
 // keep original LMP dimensions for layout, use hi-res for GL texture
 //
-	if (r_texture_external_hud.integer)
-	{
-		char	extname[MAX_QPATH];
-		int		ext_w, ext_h;
-		qboolean has_alpha;
-		byte	*ext_data;
-
-		// Strip .lmp extension if present
-		q_strlcpy (extname, path, sizeof(extname));
-		i = (int)strlen(extname);
-		if (i > 4 && !strcmp(extname + i - 4, ".lmp"))
-			extname[i - 4] = '\0';
-
-		ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
-		if (ext_data)
-		{
-			unsigned int flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
-			if (has_alpha)
-				flags |= TEX_ALPHA;
-
-			// Use original LMP dimensions for layout
-			pic->pic.width = dat->width;
-			pic->pic.height = dat->height;
-
-			gl.texnum = GL_LoadTexture (extname, ext_data, ext_w, ext_h, flags);
-			gl.sl = 0;
-			gl.sh = 1;
-			gl.tl = 0;
-			gl.th = 1;
-			memcpy (pic->pic.data, &gl, sizeof(glpic_t));
-
-			free (ext_data);
-
-			if (developer.value >= 2)
-				Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
-
-			return &pic->pic;
-		}
-	}
+	if (Draw_CachePicExternal (path, dat, pic))
+		return &pic->pic;
 
 	// HACK HACK HACK --- we need to keep the bytes for
 	// the translatable player picture just for the menu
@@ -1051,6 +1069,82 @@ static void SCR_AutoScale_f (void)
 	VID_AutoConScale ();
 }
 
+/* What Draw_Init built from the LMPs, so turning r_texture_external_hud back
+ * off can return to it without reloading anything. */
+static GLuint	char_texture_lmp, char_smalltexture_lmp, char_menufonttexture_lmp, conback_lmp;
+
+/*
+===============
+Draw_ExternalFont
+
+The image at name (no extension) as an RGBA texture, or embedded when the
+cvar is off or nothing is on disk.  Every glyph is addressed in fractions of
+the atlas, so a replacement need only keep the LMP's grid, not its size.
+===============
+*/
+static GLuint Draw_ExternalFont (const char *name, GLuint embedded, unsigned int flags, qboolean clamp)
+{
+	byte		*data;
+	int		w, h;
+	qboolean	has_alpha;
+	GLuint		tex;
+
+	if (!r_texture_external_hud.integer)
+		return embedded;
+
+	data = IMG_LoadExternalTexture (name, &w, &h, &has_alpha);
+	if (!data)
+		return embedded;
+
+	if (has_alpha)
+		flags |= TEX_ALPHA;
+	tex = GL_LoadTexture (name, data, w, h, flags | TEX_RGBA);
+	free (data);
+
+	if (clamp)
+	{
+		R_BindTextureSlot (0, tex);
+		R_TexSetWrap (GL_TEXTURE_2D, tex, GL_CLAMP_TO_EDGE);
+	}
+	return tex;
+}
+
+/*
+===============
+Draw_ApplyExternalFonts
+
+The console and menu fonts and the console background are loaded once in
+Draw_Init rather than through Draw_CachePic, so the 2D override never reached
+them.  jsHexen2 packs replace all of them (gfx/menu/conchars.tga,
+bigfont2.tga, conback.jpg; #785), under the same names its engine probes.
+===============
+*/
+static void Draw_ApplyExternalFonts (void)
+{
+	char_texture = Draw_ExternalFont ("gfx/menu/conchars", char_texture_lmp,
+					  TEX_NEAREST|TEX_UNCOMPRESSED, true);
+	char_smalltexture = Draw_ExternalFont ("gfx/menu/tinyfont", char_smalltexture_lmp,
+					       TEX_NEAREST|TEX_UNCOMPRESSED, true);
+	char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,
+						  TEX_LINEAR|TEX_UNCOMPRESSED, true);
+	conback = Draw_ExternalFont ("gfx/menu/conback", conback_lmp,
+				     TEX_LINEAR|TEX_UNCOMPRESSED, false);
+}
+
+/*
+===============
+Draw_ExternalHud_f
+
+r_texture_external_hud callback.  Draw_Init runs before config.cfg, so at
+startup it always sees the default 0; this is what applies an archived 1.
+===============
+*/
+void Draw_ExternalHud_f (cvar_t *var)
+{
+	(void) var;
+	Draw_ApplyExternalFonts ();
+}
+
 /*
 ===============
 Draw_Init
@@ -1203,6 +1297,12 @@ void Draw_Init (void)
 	SwapPic (p);
 	conback = GL_LoadTexture ("conback", p->data, p->width, p->height,
 				  TEX_LINEAR|TEX_UNCOMPRESSED);
+
+	char_texture_lmp = char_texture;
+	char_smalltexture_lmp = char_smalltexture;
+	char_menufonttexture_lmp = char_menufonttexture;
+	conback_lmp = conback;
+	Draw_ApplyExternalFonts ();
 
 	// load the backtile
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/backtile.lmp", NULL);
@@ -1660,6 +1760,9 @@ qpic_t *Draw_CachePicNoTrans (const char *path)
 	dat = (qpic_t *)FS_LoadTempFile (path, NULL);
 	Draw_PicCheckError (dat, path);
 	SwapPic (dat);
+
+	if (Draw_CachePicExternal (path, dat, pic))
+		return &pic->pic;
 
 	pic->pic.width = dat->width;
 	pic->pic.height = dat->height;

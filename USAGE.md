@@ -9,11 +9,20 @@ directory to replace internal assets:
 |------------|--------------|------|
 | BSP textures | `textures/<name>.<ext>` | always on |
 | BSP textures, one map only | `textures/<mapname>/<name>.<ext>` | always on |
+| Sky, both layers | `textures/[<mapname>/]<sky>_solid.<ext>` and `<sky>_alpha.<ext>` | always on |
 | Model skins | `models/<model>_<skin>.<ext>` | always on |
+| Sprite frames | `models/<sprite>_<frame>.<ext>` | always on |
 | Particles | `particles/<name>.<ext>` | always on |
 | HUD/menu graphics | `gfx/<name>.<ext>` | `r_texture_external_hud 1` |
+| Console font, menu font, console background | `gfx/menu/conchars`, `gfx/menu/bigfont2`, `gfx/menu/tinyfont`, `gfx/menu/conback` (`.<ext>`) | `r_texture_external_hud 1` |
 
-`<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `pcx`.
+`<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `jpg`, `pcx`. TGA may
+be uncompressed or run-length encoded. Sky layers, sprite frames and the 2D
+assets take only the decoded formats (`png`, `tga`, `jpg`, `pcx`).
+
+On Linux and other case-sensitive systems, file and directory names are
+matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
+`textures/keep1/rtex395`.
 
 ### Search order
 
@@ -44,9 +53,55 @@ textures/torch_side_glow.png   the bits that stay lit
 ```
 
 `_luma` is accepted as a synonym for `_glow`, so packs built for FTE or
-jsHexen2 work unmodified. Model skins use the same convention
+DarkPlaces work unmodified. Model skins use the same convention
 (`models/mummy_0_glow.png`). Without a companion file a replaced texture simply
 has no glow layer — `gl_fullbrights 0` disables the whole feature.
+
+### Sky layers and sprite frames
+
+The classic scrolling sky has two layers: a solid one behind and a masked one
+in front. Replace them together as `<sky>_solid` and `<sky>_alpha`, where
+`<sky>` is the BSP's sky texture name (`sky000`, `sky001`, ...). The `_alpha`
+file needs an alpha channel. Each layer is looked up in the per-map directory
+first, then in `textures/`, so a map can override one layer and take the other
+from the shared pool. If either layer is missing, the map keeps its own sky.
+
+Sprite frames are named after the `.spr` file without its extension, plus the
+frame number: `models/bspark_0.tga` for the first frame of `models/bspark.spr`.
+A frame inside an animated group is numbered `group * 100 + index`. Only the
+texture changes, so the frame keeps the size and origin it has in the `.spr`.
+
+### jsHexen2 texture packs
+
+Packs made for jsHexen2, such as jeank's Hexen II retexture, load without
+renaming. They ship a whole game folder, `Hexen II/DATA1/`. Copy only these
+four folders from `DATA1` into your `data1` folder:
+
+| From the pack | What it is |
+|---------------|------------|
+| `Textures/` | world textures, per-map folders, sky layers |
+| `Models/` | model skins and sprite frames |
+| `gfx/` | menu art, class portraits, console and menu fonts |
+| `Maps/` | coloured lighting (`.lit`) for the retail maps |
+
+On Linux, if `data1` already has a folder with the same name in different
+case (`textures` next to the pack's `Textures`, say), put the pack's files
+into the existing folder rather than beside it. Only one of two folders that
+differ only in case is searched.
+
+The pack's `Portals/Maps/` folder holds the coloured lighting for the Portal
+of Praevus maps; copy it into your `portals` folder. The Portal of Praevus
+textures are in `DATA1/Textures` with the rest.
+
+Do **not** copy the pack's `pak0.pak`, `pak1.pak`, `PROGS.DAT`, `config.cfg`,
+`AUTOEXEC.CFG` or `jsHexen2.exe`. They would replace your own game data and
+settings. The `TextEff/` folder (caustics, detail and chrome effect maps) is
+for jsHexen2's own effects and Hexenwail does not use it.
+
+The menu art and fonts need `r_texture_external_hud 1`. World textures, skies,
+skins and sprites load as soon as the files are there. To check that a file
+was picked up, set `developer 1` and load a map: every replacement prints a
+line such as `IMG: "rtex008" replaced by textures/rtex008.tga (256x256)`.
 
 ### Compressed textures (DDS/KTX)
 
