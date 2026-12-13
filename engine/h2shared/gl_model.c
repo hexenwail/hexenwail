@@ -963,7 +963,10 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 	tx->gl_gloss_texturenum = 0;
 
 	if (!strncmp(tx->name,"sky",3))
+	{
 		R_InitSky (tx);
+		R_InitSkyReplacement (tx->name, modelname);
+	}
 	else
 	{
 		/* An external replacement wins over the miptex data embedded
@@ -5390,7 +5393,26 @@ static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int frame
 	pspriteframe->right = width + origin[0];
 
 	q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
-	pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1), width, height, TEX_MIPMAP | TEX_ALPHA | TEX_HOLEY);
+
+	/* An external frame wins over the embedded one; the quad keeps the
+	 * .spr's own size and origin, so only the texels change.  #785. */
+	{
+		imgreplace_t	rep;
+		int		flags = TEX_MIPMAP | TEX_ALPHA;
+
+		if (IMG_LoadSpriteFrameReplacement (loadmodel->name, framenum, &rep))
+		{
+			/* As for an EF_HOLEY skin (uhexen2-5zv5): TEX_HOLEY binarizes
+			 * alpha at upload, which would square off a soft-edged frame
+			 * a pack authored for blending. */
+			if (!IMG_ReplacementHasSoftAlpha (&rep))
+				flags |= TEX_HOLEY;
+			pspriteframe->gl_texturenum = GL_LoadReplacement (name, &rep, flags);
+			IMG_FreeReplacement (&rep);
+		}
+		else
+			pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1), width, height, flags | TEX_HOLEY);
+	}
 
 	return (void *)((byte *)pinframe + sizeof (dspriteframe_t) + size);
 }
