@@ -87,6 +87,34 @@ Calls (dhcc does the same):
   value as it was, copy it to a local first.  tools/hcc_two_calls/cases.hc
   pins both rules (parm_global_changed_later, parm12_global_changed_later,
   parm2_global_changed_later).
+- That rule is for a plain variable.  An assignment's value is the value
+  it assigned: "f(x = g, change())" passes g as it was assigned to x,
+  and "two(g += 2, g = 9)" passes 3 and 9.  hcc handed on the variable
+  itself (g in both), so a later argument that wrote it changed the
+  earlier argument too: 9 in the first call, 909 for "two(x = g, g = 9)"
+  instead of 109.  Now such a value is copied to a temporary when the
+  code before it is used can write the variable (a call, or a store to
+  it); otherwise the code is as before.  The same holds for an operator's
+  left operand, as in "(x = g) + change()", and for the function called,
+  as in "(f = g)(change())" (GitHub #782, ported from jsHexen2-hcc
+  aa31e2f).
+- An assignment's target is a field only when it was the last thing
+  compiled.  In "two(ent.health, x = inc(0))" the first argument's field
+  read turned the second argument's "x =" into a store into ent.health.
+  A field assignment nested in another one's right side, as in
+  "e.org = (e.health = 2) * '1 2 3'", no longer fails with "type
+  mismatch for =".
+- dhcc's "v op= x" has hcc's value now: the new value of v.  It was x,
+  and for a field ("e.f += 2") the engine also wrote the result over
+  global 0.
+- Precaching still sees through an assignment: "(f = precache_sound)(x =
+  snd)" lists snd's sound.
+- None of this changes the h2 or portals images: no shipped code holds
+  an assignment's value across a write to its variable.  hw and siege
+  are built by the frozen hcc-hw (#768), which this does not change.
+  tools/hcc_two_calls/cases.hc pins it (asg_*), and
+  tools/test_hcc_two_calls.py checks the precache lists
+  (precache_assigned).
 
 Loops and switches (dhcc has no break, continue or switch):
 
