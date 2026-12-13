@@ -1040,7 +1040,7 @@ void Con_UpdateMouseState (void)
 			// Check if clicking on a URL
 			if (url_index >= 0)
 			{
-				SDL_OpenURL(con_urls[url_index].url);
+				Sys_OpenURL (con_urls[url_index].url);
 				con_mouse_state = CMS_PRESSED;
 			}
 			else

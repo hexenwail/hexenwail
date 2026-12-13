@@ -1356,7 +1356,7 @@ static void M_Main_Key (int key)
 
 		case 5:
 			SDL_MinimizeWindow (VID_GetWindow());
-			SDL_OpenURL ("https://www.youtube.com/watch?v=3bJcIeH5r38&t=141s");
+			Sys_OpenURL ("https://www.youtube.com/watch?v=3bJcIeH5r38&t=141s");
 			break;
 
 		case 6:
