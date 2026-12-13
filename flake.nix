@@ -954,12 +954,14 @@
               # by image, file and message.  The "(line)" after the file is
               # dropped so an edit elsewhere in the file does not trip it;
               # client.hc's messages still name a line.  A new warning fails
-              # the build: upstream's diagnostics found #793, and a warning
-              # nobody reads finds nothing.  Each entry here has a verdict in
+              # the build: a warning nobody reads finds nothing.  Each entry here has a verdict in
               # the 2026-12-13 gamecode/README entry; fix the source or add
               # one with its verdict.
               #   imp.hc   callback field: benign, see that entry.
-              #   golem.hc numSolid: the real bug #793; drop when it lands.
+              #   golem.hc numSolid: benign (#793).  The local frame is saved on
+              #     entry and restored on return, so each call starts at 4;
+              #     only a nested call would see a decremented value, and
+              #     none exists.
               #   client.hc overlapping case ranges: benign, first one wins.
               cat > "$TMPDIR/hcc-warnings.allowed" <<'EOF'
               h2/progs.dat golem.hc : warning : local 'numSolid' gets its value when the progs loads, not from code: a nested call into this function starts with the outer call's value; assign it in the function body
