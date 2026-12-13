@@ -277,7 +277,8 @@ Evidence:
 |---|---|---|
 | `git diff ff84be3ae` on the trees | `ident.hc` added, 1 `progs.src` line | same |
 | 1.29b's own tree plus our `ident.hc`/`progs.src`, and ours, built with `hcc-hw`: `cmp` | identical (sha256 `084f6886...`) | identical (sha256 `fca2afc5...`) |
-| uHexen2's released binary (`gamedata-all-1.29b.tgz`) vs our tree without `ident.hc`, `hw_freeze.py diff --loose-empty-strings` | 0 records | 0 records |
+| uHexen2's released binary (`gamedata-all-1.29b.tgz`, sha256 `54d4a42d...` hw, `368a3381...` siege) vs our tree without `ident.hc`, `hw_freeze.py diff --loose-empty-strings` | 0 records | 0 records |
+| the same, byte for byte, section by section | header, statements, globaldefs, fielddefs, functions and strings identical; `numglobals` +2, two trailing zero globals (8 bytes) | same |
 | the same binary vs our image, untyped words compared by number or name | 1 record, `HexenwailGamecode_*` | 1 record, `HexenwailGamecode_*` |
 | the released tarball's source (`gamedata-src-1.29b.tgz`) vs `ff84be3ae` | one expanded `$Id$` comment in `mezzoman.hc` | same |
 | our image vs #771's (master), number or name | 37 records | 37 records |
@@ -304,10 +305,12 @@ which is otherwise still correct for everything older than 2022.
 
 Engine side, nothing changes: the field sets (531 hw, 553 siege fields),
 the builtins (#1 to #120, all bound in hwsv's `pr_builtin[]`), the function
-names and the progdefs CRC (25203) are the same as #771's images, so every
-field the engine reads by name (`gravity`, `maxspeed`, `map`) and every
-function it looks up (`SpectatorConnect`, `SpectatorThink`,
-`SpectatorDisconnect`) is still there.  `EF_ONFIRE` and `EF_BRIGHTFIELD`
+names and the progdefs CRC (25203) are the same as #771's images.  Of
+the fields the engine looks up by name, `gravity` and `map` are there;
+`maxspeed` is not, in #771's images or in 1.29b's, and hwsv NULL-checks it
+(`sv_send.c:998`, `sv_user.c:362`), so its absence is the 1.29b
+behaviour.  The functions it looks up (`SpectatorConnect`,
+`SpectatorThink`, `SpectatorDisconnect`) are all there.  `EF_ONFIRE` and `EF_BRIGHTFIELD`
 are as before: hw has 1 and 1024 like `engine/h2shared/model.h:347`, and
 siege keeps Raven's Siege values, 1024 and 1, as uHexen2 does.
 

@@ -15,14 +15,15 @@ gate's verdict on each edit:
         turned a global into a local, a vector literal changed to one that
         -oi stores in VEC_ORIGIN's global (head.hc, medusa.hc), a changed
         local initializer (world.hc), the y or z of a returned vector
-        constant (check_axis_move in MG_AI.hc), a denormal literal whose
-        bits equal an empty string's index (barrel.hc, assgren.hc,
-        archer.hc's ai_run argument, allplay.hc's vector), and a new
-        entity field;
+        constant (check_axis_move in MG_AI.hc), and a new entity field;
         each failure must name what changed
   pair  two builds whose starteffect origin argument differs only in y
         and z must differ from each other (starteffect is a varargs
-        builtin, so nothing types that argument)
+        builtin, so nothing types that argument); and two builds whose
+        string pools are padded to hold an empty string at a nonzero
+        offset, one with a literal replaced by the denormal equal to that
+        offset (barrel.hc, assgren.hc, archer.hc's ai_run argument,
+        allplay.hc's vector), must differ in a function
 
 With HCODE_ARCHIVE set to a checkout of sezero's uhexen2-hcode_archive, it
 also compiles Raven's hw-0.15 and siege-0.15 sources and checks that
@@ -35,7 +36,8 @@ With UHEXEN2_GAMEDATA set to an unpacked gamedata-all-1.29b.tgz
 (sourceforge.net/projects/uhexen2, "Hexen2 GameData/gamedata-1.29b"), it
 compiles our two trees without ident.hc and checks that they match
 uHexen2's released hw/hwprogs.dat and siege/hwprogs.dat (#773): the trees
-are that release's sources, the code deployed servers run.
+are that release's sources, the code deployed servers run.  The two
+binaries are pinned by sha256, so a different tarball fails by name.
 
 Usage:
   test_hw_freeze.py HCC
@@ -164,33 +166,75 @@ def edit_line(path, lineno, old, new):
     path.write_text("\n".join(lines), encoding="latin-1")
 
 
-def empty_string_denormal(hcc, tree):
-    """A decimal literal hcc compiles to the float whose bits are the
-    offset of an empty string in this tree's image (not offset 0).  hcc
-    reads string indexes and denormals alike, so this must not read as 0.
-
-    The only nonzero empty strings hcc writes are the NULs that pad the
-    pool to four bytes, so whether one exists depends on the pool's length:
-    the #772 trees had two, uHexen2 1.29b's (#773) end on a single NUL.
-    Without one the case falls back to that last NUL, which the engine also
-    reads as "", so the mutant is still a denormal that must not read as 0."""
-    import decimal
-    dat = compile_tree(hcc, tree)
+def string_pool(dat):
     raw = dat.read_bytes()
     ofs_str, n_str = struct.unpack("<2i", raw[40:48])
-    pool = raw[ofs_str:ofs_str + n_str]
-    k = next((i for i in range(1, n_str) if pool[i] == 0 and pool[i - 1] == 0),
-             n_str - 1)
-    dat.unlink()
-    x = decimal.Decimal(k) / (decimal.Decimal(2) ** 149)
-    return format(x, "f")
+    return raw[ofs_str:ofs_str + n_str]
+
+
+def empty_string_offset(pool):
+    """The first nonzero offset where an empty string starts: a NUL whose
+    previous byte is also NUL.  None if there is none."""
+    return next((i for i in range(1, len(pool))
+                 if pool[i] == 0 and pool[i - 1] == 0), None)
+
+
+def pad_pool(hcc, tree):
+    """Make the image's string pool hold an empty string at a nonzero
+    offset, and return that offset.
+
+    hcc's only nonzero empty strings are the NULs that pad the pool to four
+    bytes (hcc.c, strofs + 3 & ~3), so whether one exists depends on the
+    pool's length: #772's trees had one, uHexen2 1.29b's (#773) have none.
+    One uninitialised global, whose name -on keeps in the pool, after
+    end_sys_globals (so the progdefs CRC holds), is lengthened a character
+    at a time until the padding leaves two or more NULs.  Both builds of a
+    denormal pair carry it, so it never shows in their diff."""
+    ident = tree / "ident.hc"
+    base = ident.read_text(encoding="latin-1")
+    for n in range(1, 5):
+        ident.write_text(base + "\nfloat i773pad%s;\n" % ("x" * n),
+                         encoding="latin-1")
+        dat = compile_tree(hcc, tree)
+        k = empty_string_offset(string_pool(dat))
+        dat.unlink()
+        if k is not None:
+            return k
+    raise SystemExit("FAIL: %s: no global name length leaves an empty string "
+                     "at a nonzero offset in the string pool" % tree)
+
+
+def denormal_literal(k):
+    """The decimal literal hcc compiles to the float whose bits are k."""
+    import decimal
+    return format(decimal.Decimal(k) / (decimal.Decimal(2) ** 149), "f")
 
 
 def denormal_case(fname, lineno, old, template):
-    def fn(tree, hcc):
-        lit = empty_string_denormal(hcc, tree)
-        edit_line(tree / fname, lineno, old, template % lit)
-    fn.needs_hcc = True
+    """Two builds, both padded so the pool has an empty string at offset k:
+    one as it is, one with a literal replaced by the denormal whose bits
+    are k.  hcc reads string indexes and denormals alike, so hw_freeze must
+    not read that word as 0 (which an empty string at any offset reads as
+    under --loose-empty-strings only)."""
+    def fn(hcc, work, t):
+        dats, ks = [], []
+        for i in (0, 1):
+            tree = work / ("denormal-%s-%d" % (t, i))
+            shutil.copytree(ROOT / "gamecode/hc" / t, tree)
+            for p in tree.rglob("*"):
+                p.chmod(0o644 if p.is_file() else 0o755)
+            k = pad_pool(hcc, tree)
+            if i:
+                edit_line(tree / fname, lineno, old,
+                          template % denormal_literal(ks[0]))
+            dat = compile_tree(hcc, tree)
+            pool = string_pool(dat)
+            if not (pool[k - 1] == 0 and pool[k] == 0) or (i and k != ks[0]):
+                raise SystemExit("FAIL: %s: the mutant moved the empty string "
+                                 "at %d; the case would test nothing" % (tree, ks[0]))
+            ks.append(k)
+            dats.append(dat)
+        return dats
     return fn
 
 
@@ -218,20 +262,41 @@ CASES = [
      returned_vector("0 0 5"), ["func check_axis_move"]),
     ("a returned vector constant's y and z (check_axis_move)", TREES,
      returned_vector("0 7 5"), ["func check_axis_move"]),
-    ("a denormal equal to an empty string's index (barrel.hc takedamage)",
-     ("hw",), denormal_case("barrel.hc", 134, "DAMAGE_NO", "%s"),
-     ["func "]),
-    ("a denormal equal to an empty string's index (assgren.hc takedamage)",
-     ("siege",), denormal_case("assgren.hc", 109, "DAMAGE_NO", "%s"),
-     ["func "]),
-    ("a denormal argument (archer.hc ai_run)", ("hw",),
-     denormal_case("archer.hc", 646, "ai_run(0)", "ai_run(%s)"),
-     ["func "]),
-    ("a denormal vector word (allplay.hc bubble velocity)", ("hw",),
-     denormal_case("allplay.hc", 165, "'0 0 17'", "'%s 0 17'"),
-     ["func "]),
     ("a new entity field", TREES, new_field, ["field "]),
 ]
+
+
+# A denormal literal equal to an empty string's offset: each pair must
+# differ, naming a function.
+DENORMALS = [
+    ("a denormal equal to an empty string's index (barrel.hc takedamage)",
+     ("hw",), denormal_case("barrel.hc", 134, "DAMAGE_NO", "%s")),
+    ("a denormal equal to an empty string's index (assgren.hc takedamage)",
+     ("siege",), denormal_case("assgren.hc", 109, "DAMAGE_NO", "%s")),
+    ("a denormal argument (archer.hc ai_run)", ("hw",),
+     denormal_case("archer.hc", 646, "ai_run(0)", "ai_run(%s)")),
+    ("a denormal vector word (allplay.hc bubble velocity)", ("hw",),
+     denormal_case("allplay.hc", 165, "'0 0 17'", "'%s 0 17'")),
+]
+
+
+def run_denormals(hcc, work):
+    failures = []
+    for name, trees, fn in DENORMALS:
+        for t in trees:
+            dats = fn(hcc, work, t)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = hw_freeze.main(["diff", "--brief", str(dats[0]), str(dats[1])])
+            text = out.getvalue()
+            ok = rc == 1 and "func " in text
+            print("%s  %-6s %s" % ("ok  " if ok else "FAIL", t, name))
+            if not ok:
+                failures.append("%s (%s): expected the denormal to differ, got "
+                                "%d:\n%s" % (name, t, rc, text[:2000]))
+            for i in (0, 1):
+                shutil.rmtree(work / ("denormal-%s-%d" % (t, i)))
+    return failures
 
 
 def run_cases(hcc, work):
@@ -244,9 +309,7 @@ def run_cases(hcc, work):
             shutil.copytree(ROOT / "gamecode/hc" / t, tree)
             for p in tree.rglob("*"):
                 p.chmod(0o644 if p.is_file() else 0o755)
-            if fn and getattr(fn, "needs_hcc", False):
-                fn(tree, hcc)
-            elif fn:
+            if fn:
                 fn(tree)
             dat = compile_tree(hcc, tree)
             rc, err = check(dat, ROOT / "gamecode/fieldsets" / ("%s.frozen" % t))
@@ -320,12 +383,29 @@ def raven_control(hcc, work, archive):
     return failures
 
 
+# sha256 of hw/hwprogs.dat and siege/hwprogs.dat in uHexen2's
+# gamedata-all-1.29b.tgz (itself sha256 a1ac5f4d...63ff6), so a wrong or
+# different tarball fails by name instead of as a pile of records.
+RELEASE_129B_SHA256 = {
+    "hw": "54d4a42db7593f55c06aebc1dca71bfde0f9c40f8820aa7456a204b3d9c432b4",
+    "siege": "368a3381af508196cc370b61eb8e8037450605be71dc095fa40e8b0fc180a1f3",
+}
+
+
 def release_control(hcc, work, gamedata):
     """Our trees without ident.hc against uHexen2's released 1.29b binaries
     (#773): hw and siege are that release's sources, so the only allowed
     difference is the marker, and removing it leaves none."""
     failures = []
+    import hashlib
     for t in TREES:
+        rel = gamedata / t / "hwprogs.dat"
+        got = hashlib.sha256(rel.read_bytes()).hexdigest()
+        if got != RELEASE_129B_SHA256[t]:
+            print("FAIL  %-6s %s is not uHexen2 1.29b's (sha256 %s)" % (t, rel, got))
+            failures.append("1.29b control %s: %s has sha256 %s, want %s"
+                            % (t, rel, got, RELEASE_129B_SHA256[t]))
+            continue
         tree = work / ("release-%s" % t)
         shutil.copytree(ROOT / "gamecode/hc" / t, tree)
         for p in tree.rglob("*"):
@@ -354,6 +434,7 @@ def main(argv):
         work = Path(d)
         failures = run_cases(hcc, work)
         failures += run_pairs(hcc, work)
+        failures += run_denormals(hcc, work)
         archive = os.environ.get("HCODE_ARCHIVE")
         if archive:
             failures += raven_control(hcc, work, Path(archive))

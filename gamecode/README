@@ -157,7 +157,10 @@ Hexenwail fork (diverges from 1.29c):
   our trees, compiled with hcc-hw: `cmp` identical.  uHexen2's released
   binaries (gamedata-all-1.29b.tgz: hw/hwprogs.dat, siege/hwprogs.dat)
   against our trees without ident.hc: 0 records differ (tools/hw_freeze.py
-  diff --loose-empty-strings).  With ident.hc the only record is the
+  diff --loose-empty-strings), and byte for byte the files are the same
+  apart from numglobals +2, two trailing zero globals: header,
+  statements, globaldefs, fielddefs, functions and strings are
+  identical.  With ident.hc the only record is the
   HexenwailGamecode_* marker, once untyped words are compared by number
   or name.  tools/test_hw_freeze.py runs the release comparison when
   UHEXEN2_GAMEDATA points at the unpacked tarball.
