@@ -1117,9 +1117,18 @@ The console and menu fonts and the console background are loaded once in
 Draw_Init rather than through Draw_CachePic, so the 2D override never reached
 them.  jsHexen2 packs replace all of them (gfx/menu/conchars.tga,
 bigfont2.tga, conback.jpg; #785), under the same names its engine probes.
+
+An override is usually loaded by the cvar callback, after host.c has set
+gl_texlevel, so it sits above the static-texture watermark and every map
+change purges it.  D_FlushCaches therefore calls this again straight after
+the purge, the way menu_cachepics is dropped with the same range and rebuilt
+on demand.  The LMP textures it falls back to were loaded by Draw_Init, below
+the watermark, and survive.  Re-applying an override that did survive (one
+loaded at a vid_restart, say) finds it by identifier and CRC and uploads
+nothing.
 ===============
 */
-static void Draw_ApplyExternalFonts (void)
+void Draw_ApplyExternalFonts (void)
 {
 	char_texture = Draw_ExternalFont ("gfx/menu/conchars", char_texture_lmp,
 					  TEX_NEAREST|TEX_UNCOMPRESSED, true);
