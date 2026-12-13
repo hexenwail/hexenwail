@@ -1005,6 +1005,158 @@ float() change = { x = 9; return 4; };
 float(float a, float b, float c) pass3 = { return a * 100 + b * 10 + c; };
 float() test = { x = 1; return pass3(1, x, change()); };
 
+// An assignment inside an argument (#782; the first four cases are from
+// jsHexen2-hcc aa31e2f).  The value of "x = g" is the value assigned, not
+// whatever g holds when the call runs: hcc handed on g itself, so a later
+// argument that wrote g changed the first argument too.  "g += 2" handed
+// on g the same way.  Unlike a plain variable (above), the value is
+// copied out when a later argument may write it.
+// case asg_global_then_change: expect 1
+float g = 1;
+float() change = { g = 9; return 2; };
+float(float a, float b) pick = { return a; };
+float() test = { local float x; return pick(x = g, change()); };
+
+// case asg_reassign_same_expr: expect 109
+float g;
+float() test = { local float x; g = 1; return two(x = g, g = 9); };
+
+// case asg_addstore_same_expr: expect 309
+float g;
+float() test = { g = 1; return two(g += 2, g = 9); };
+
+// A field read left its load as the last statement, so the assignment in
+// the next argument turned it into a store through that field: this wrote
+// 1 into ent.health and made x a pointer.
+// case asg_field_read_then_assign: expect 301
+.float health;
+entity ent;
+float() test = { local float x; ent.health = 3; return two(ent.health, x = inc(0)); };
+
+// case asg_subassign_same_expr: expect 209
+float g;
+float() test = { g = 3; return two(g -= 1, g = 9); };
+
+// case asg_mulassign_same_expr: expect 609
+float g;
+float() test = { g = 2; return two(g *= 3, g = 9); };
+
+// case asg_divassign_same_expr: expect 409
+float g;
+float() test = { g = 8; return two(g /= 2, g = 9); };
+
+// case asg_second_arg_then_change: expect 112
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return three(1, x = g, change()); };
+
+// The third and later arguments are stored as they are evaluated, so these
+// were right already.
+// case asg_third_arg_then_change: expect 1212
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return four(1, 2, x = g, change()); };
+
+// case asg_third_arg_after_field_read: expect 1313
+.float health;
+entity ent;
+float() test =
+{
+	local float x;
+	ent.health = 3;
+	return three(1, ent.health, x = inc(0)) * 10 + ent.health;
+};
+
+// case asg_vector_then_change: expect 123
+vector g = '1 2 3';
+float() change = { g = '4 5 6'; return 2; };
+float(vector a, float b) vpick = { return a_x * 100 + a_y * 10 + a_z; };
+float() test = { local vector x; return vpick(x = g, change()); };
+
+// case asg_vector_addstore_same_expr: expect 2349
+vector g;
+float(vector a, vector b) vtwo = { return (a_x * 100 + a_y * 10 + a_z) * 10 + b_x; };
+float() test = { g = '1 2 3'; return vtwo(g += '1 1 1', g = '9 9 9'); };
+
+// A store through a field hands on its source, here g.
+// case asg_field_global_then_change: expect 1021
+.float health;
+entity ent;
+float g;
+float() change = { g = 9; return 2; };
+float() test =
+{
+	local float r;
+	g = 1;
+	r = two(ent.health = g, change());
+	return r * 10 + ent.health;
+};
+
+// case asg_field_literal_then_change: expect 5029
+.float health;
+entity ent;
+float() change = { ent.health = 9; return 2; };
+float() test =
+{
+	local float r;
+	r = two(ent.health = 5, change());
+	return r * 10 + ent.health;
+};
+
+// case asg_field_addstore_same_expr: expect 3099
+.float health;
+entity ent;
+float() test =
+{
+	local float r;
+	ent.health = 1;
+	r = two(ent.health += 2, ent.health = 9);
+	return r * 10 + ent.health;
+};
+
+// A field assignment nested in another one's right side: hcc refused it
+// ("type mismatch for =") because the inner one changed the field type
+// the outer one checked against.
+// case asg_field_nested: expect 246
+.float health;
+.vector org;
+entity ent;
+float() test =
+{
+	ent.org = (ent.health = 2) * '1 2 3';
+	return ent.org_x * 100 + ent.org_y * 10 + ent.org_z;
+};
+
+// case asg_nested_call: expect 202
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return two(1, two(x = g, change())); };
+
+// case asg_chain_then_change: expect 102
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x, y; g = 1; return two(x = y = g, change()); };
+
+// The same holds for an operator's left operand.
+// case asg_operand_then_change: expect 3
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return (x = g) + change(); };
+
+// case asg_operand_after_field_read: expect 4
+.float health;
+entity ent;
+float() test = { local float x; ent.health = 3; return ent.health + (x = inc(0)); };
+
+// And for the function called: the call statement reads it after the
+// arguments.
+// case asg_function_then_change: expect 1
+float(float a) fb = { return 2; };
+float(float a) fg = { return 1; };
+float(float a) fv = { return 0; };
+float() change = { fg = fb; return 0; };
+float() test = { return (fv = fg)(change()); };
+
 // RETURN and the OP_CALLn argument copies read three words whatever the
 // type.  With nothing after it, a 1-word temporary at the end of the
 // globals was read past the end (jsHexen2-hcc's a708f3b, under -noot);

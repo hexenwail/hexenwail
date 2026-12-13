@@ -205,6 +205,29 @@ static def_t	junkdef;
 
 /*
 ============
+PR_PointerOpStore
+
+True for "e.f op= x", whose new value pr_exec.c also writes to its c
+operand.  That is the expression's value, as in hcc, so c gets a
+temporary.  dhcc left c at 0, so the engine wrote the value over global
+0 (and, for a vector, OFS_RETURN's first two words), and the
+expression's value was x instead (#782).
+============
+*/
+static qboolean PR_PointerOpStore (int op)
+{
+	switch (op)
+	{
+	case OP_MULSTOREP_F: case OP_MULSTOREP_V: case OP_DIVSTOREP_F:
+	case OP_ADDSTOREP_F: case OP_ADDSTOREP_V:
+	case OP_SUBSTOREP_F: case OP_SUBSTOREP_V:
+		return true;
+	}
+	return false;
+}
+
+/*
+============
 PR_Statement
 
 Emits a primitive statement, returning the var it places it's value in
@@ -222,7 +245,8 @@ static def_t *PR_Statement ( opcode_t *op, def_t *var_a, def_t *var_b)
 	statement->op = op - pr_opcodes;
 	statement->a = var_a ? var_a->ofs : 0;
 	statement->b = var_b ? var_b->ofs : 0;
-	if (((op->type_c == &def_void) ^ op->right_associative) || statement->op == OP_BITSETP)
+	if (!PR_PointerOpStore(statement->op)
+		&& (((op->type_c == &def_void) ^ op->right_associative) || statement->op == OP_BITSETP))
 	{
 		var_c = NULL;
 		statement->c = 0;	// ifs, gotos, and assignments
@@ -239,6 +263,10 @@ static def_t *PR_Statement ( opcode_t *op, def_t *var_a, def_t *var_b)
 		numpr_globals += type_size[op->type_c->type->type];
 	}
 
+	if (PR_PointerOpStore(statement->op))
+		return var_c;
+	if (statement->op >= OP_MULSTORE_F && statement->op <= OP_SUBSTOREP_V)
+		return var_b;	// v op= x: the value is v's new value, as in hcc
 	if (op->right_associative)
 		return var_a;
 	return var_c;
@@ -1065,6 +1093,35 @@ static qboolean PR_WritesReturn (int first, qboolean callsOnly)
 
 /*
 ============
+PR_WritesVar
+
+True if a statement from `first` on may write any of the `size` words at
+`ofs`, a named variable: a call, which can write any global, or a store or
+non-pointer compound assignment to one of those words.  No other
+statement writes a named variable; their results go to new temporaries.
+============
+*/
+static qboolean PR_WritesVar (int first, int ofs, int size)
+{
+	int		i, n;
+	const opcode_t	*op;
+
+	for (i = first; i < numstatements; i++)
+	{
+		if (statements[i].op >= OP_CALL0 && statements[i].op <= OP_CALL8)
+			return true;
+		op = &pr_opcodes[statements[i].op];
+		if (!op->right_associative || op->type_a == &def_pointer)
+			continue;
+		n = type_size[op->type_c->type->type];
+		if (statements[i].b < ofs + size && ofs < statements[i].b + n)
+			return true;
+	}
+	return false;
+}
+
+/*
+============
 PR_KeepReturn
 
 `e` is an operand whose code ended at statement `end` and which has to
@@ -1076,15 +1133,32 @@ or patch pointer has been taken past it yet and the statements after it
 can move up by one.  `type` is e's type as it was at `end`: def_ret's type
 belongs to the latest call.  Only a copy that is needed is emitted, so code
 without two calls in one expression compiles exactly as before.
+
+The value of an assignment such as "x = g" or "g += 2" is the variable it
+wrote (PR_AssignedValue).  If the code since `end` may write that variable
+again, as in "f(x = g, change())" or "f(g += 2, g = 9)", the value is
+copied out at `end` the same way (#782).  A plain variable operand is not:
+it is read where it is used (#777).
 ============
 */
 static def_t *PR_KeepReturn (def_t *e, type_t *type, int end)
 {
 	def_t	*t;
-	int	op;
+	int	op, src;
 
-	if (e != &def_ret || type->type == ev_void || !PR_WritesReturn(end, false))
-		return e;
+	if (e->assignedValue)
+	{
+		if (!PR_WritesVar(end, e->ofs, type_size[e->type->type]))
+			return e;
+		type = e->type;
+		src = e->ofs;
+	}
+	else
+	{
+		if (e != &def_ret || type->type == ev_void || !PR_WritesReturn(end, false))
+			return e;
+		src = OFS_RETURN;
+	}
 
 	switch (type->type)
 	{
@@ -1105,7 +1179,7 @@ static def_t *PR_KeepReturn (def_t *e, type_t *type, int end)
 		 (numstatements-end) * sizeof(statement_linenums[0]));
 	numstatements++;
 	statements[end].op = op;
-	statements[end].a = OFS_RETURN;
+	statements[end].a = src;
 	statements[end].b = t->ofs;
 	statements[end].c = 0;
 	statement_linenums[end] = statement_linenums[end-1];
@@ -1284,7 +1358,9 @@ static def_t *PR_ParseFunctionCall (def_t *func)
 	int			parmStores[MAX_PARMS];
 	int			parmOps[MAX_PARMS];
 	def_t		*parmTemps[MAX_PARMS];
+	int			funcEnd;
 
+	funcEnd = numstatements;
 	t = func->type;
 
 	if (t->type != ev_function)
@@ -1383,6 +1459,12 @@ static def_t *PR_ParseFunctionCall (def_t *func)
 		if (parmTemps[i] != NULL)
 			PR_Statement (&pr_opcodes[parmOps[i]], parmTemps[i], &def_parms[i]);
 	}
+
+// the call statement reads the function when it runs, after the arguments:
+// "(f = g)(change())" must call what was assigned (#782); only an
+// assignment's value, the rest is as before
+	if (func->assignedValue)
+		func = PR_KeepReturn (func, func->type, funcEnd);
 
 	statement = &statements[numstatements];
 	numstatements++;
@@ -1522,6 +1604,69 @@ static def_t *PR_Term (void)
 }
 
 /*
+============
+PR_AddressOf
+
+Makes `e` an assignment's target.  A field read such as "e.health" is an
+OP_LOAD_* into a new temporary; as a target, that statement becomes
+OP_ADDRESS and the temporary a pointer to the field.  Only when `e` is
+that statement's result: in "two(ent.health, x = inc(0))" the first
+argument's load was still the last statement when "x" was parsed, so the
+store went through it into ent.health, and x became a pointer (#782, from
+jsHexen2-hcc aa31e2f).  The pointer type is one per field type rather than
+def_pointer's, whose field type a field assignment nested in the right
+side, as in "e.v = (e.f = 2) * '1 2 3'", replaced before the outer store's
+type check.
+============
+*/
+static def_t *PR_AddressOf (def_t *e)
+{
+	dstatement_t	*s;
+	type_t		pointer;
+
+	s = &statements[numstatements-1];
+	if ((unsigned int)(s->op - OP_LOAD_F) < 6 && e->name == NULL
+		&& s->c == e->ofs)
+	{
+		memset (&pointer, 0, sizeof(pointer));
+		pointer.type = ev_pointer;
+		pointer.aux_type = e->type;
+		s->op = OP_ADDRESS;
+		e->type = PR_FindType (&pointer);
+	}
+	return e;
+}
+
+/*
+============
+PR_AssignedValue
+
+`e` is what PR_Statement returned for an assignment, and the value of the
+assignment expression: the source of a plain one ("x = g" gives g), the
+target of a non-pointer compound one ("g += 2" gives g), or a new
+temporary.  A named variable holds that value only until something writes
+it again, so it is returned as a copy of its def marked assignedValue,
+which PR_KeepReturn saves to a temporary if the code before the value is
+used may write the variable (#782).  The copy's ofs, type and name are
+the variable's, so the code is the same until a save is needed.
+============
+*/
+static def_t *PR_AssignedValue (def_t *e)
+{
+	def_t	*v;
+
+	if (e == NULL || e == &def_ret || e->name == NULL
+		|| !strcmp(e->name, IMMEDIATE_NAME))
+		return e;
+	v = (def_t *) SafeMalloc (sizeof(def_t));
+	*v = *e;
+	v->next = NULL;
+	v->search_next = NULL;
+	v->assignedValue = true;
+	return v;
+}
+
+/*
 ==============
 PR_Expression
 ==============
@@ -1554,15 +1699,7 @@ static def_t *PR_Expression (int priority)
 				continue;
 			if ( op->right_associative )
 			{
-			// if last statement is an indirect, change it to an address of
-				if ((unsigned int)(statements[numstatements-1].op - OP_LOAD_F) < 6)
-				{
-				//	printf("op was %s %s %d \n", pr_opcodes[statements[numstatements-1].op].opname, pr_opcodes[statements[numstatements-1].op].name, statements[numstatements-1].op);
-				//	getche();
-					statements[numstatements-1].op = OP_ADDRESS;
-					def_pointer.type->aux_type = e->type;
-					e->type = def_pointer.type;
-				}
+				e = PR_AddressOf (e);
 				e2 = PR_Expression (priority);
 			}
 			else
@@ -1634,7 +1771,7 @@ static def_t *PR_Expression (int priority)
 				PR_ParseError ("type mismatch for %s", op->name);
 
 			if (op->right_associative)
-				e = PR_Statement (op, e2, e);
+				e = PR_AssignedValue (PR_Statement (op, e2, e));
 			else
 				e = PR_Statement (op, e, e2);
 
