@@ -1,0 +1,189 @@
+name: macOS
+
+# Every macOS job lives here, nightly and on demand, never on push or PR: they
+# were ci.yml's slowest jobs, advisory only (continue-on-error), and held every
+# merge until they finished.  Moved out of ci.yml on 2026-12-13.
+#
+# The Intel jobs run on macos-15-intel: GitHub's arm64 pool
+# (macos-latest) left them unacquired for capacity on every master run of
+# 2026-11-30, and a job cancelled that way turned the whole CI run red even
+# with continue-on-error.  Apple silicon still has its own ABI -- the variadic
+# fcntl declaration in engine/rust/src/net_udp_hw.rs is one arm64 caught --
+# so the transport fixture runs here too: nightly and on demand, in its own
+# workflow, where a capacity cancellation marks nothing on master red.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64-transport:
+    name: macOS arm64 transport fixture
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      # As macos-transport below: the pinned toolchain, and no Homebrew
+      # watchdog (the harness falls back to perl's alarm).
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          rustc --version
+      - name: Hexen II transport differential fixture
+        run: bash scripts/check-rust-net-h2-fixture.sh
+
+  # The Hexen II transport is Rust on every Unix now, not only Linux.  What
+  # ci.yml's Linux gate cannot show is that the port still computes the C's
+  # bytes where the address layout differs: under HAVE_SA_LEN -- macOS and the
+  # BSDs -- sockaddr_in carries an sa_len byte, so the family sits at offset 1
+  # and is one byte wide, and the ioctl request numbers and the errno values
+  # compared against are different numbers again.
+  #
+  # Only the differential fixture runs here, not scripts/check-rust.sh.  The
+  # engine does not build on macOS yet -- hexenwail is behind ANGLE
+  # (uhexen2-6wj4, and docs/COMPILE still lists Linux and Windows) -- and the
+  # fixture does not need it: it links the Rust archive against the C originals
+  # compiled by the same host compiler, which is the comparison that decides
+  # whether the port is portable.
+  #
+  # continue-on-error: GitHub's hosted macOS arm64 pool has run out of
+  # capacity often enough ("The job was not acquired by Runner of type hosted
+  # even after multiple attempts") that this job was cancelled on four PRs in
+  # a row in Nov. 2026 without ever starting.  A missing runner says nothing
+  # about the code, so it no longer fails the workflow; the job still runs
+  # and reports when a runner turns up, and a real fixture failure shows as
+  # a failed job in the run.
+  macos-transport:
+    name: macOS transport fixture
+    # Intel, as the Metal client build: the arm64 pool (macos-latest) left
+    # this job unacquired for capacity on every master run of 2026-11-30, and
+    # each one turned the run red.  The fixture compares this host's C with
+    # its Rust, which an x86_64 Darwin answers as well as an arm64 one.
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      # rustup ships on the runner, but not the version engine/rust/
+      # rust-toolchain.toml pins.  Installing it is not ceremony: the fixture
+      # compares this compiler's Rust against this host's C, and the pin is
+      # what every other target in this workflow uses.
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          rustc --version
+      # No Homebrew step for a watchdog: macOS has no timeout(1), and the
+      # harness falls back to perl's alarm (run_diff_harness.sh).  Installing
+      # coreutils stalled this job past its limit on #685, #686, #691, #694
+      # and #701.
+      - name: Hexen II transport differential fixture
+        run: bash scripts/check-rust-net-h2-fixture.sh
+
+  # The macOS client, which renders through SDL_GPU's Metal driver only
+  # (RG_ONLY, engine/CMakeLists.txt's APPLE arm; #340).  Build only: no
+  # runner has a GPU worth drawing on, and macOS has never been built before
+  # this, so the first runs are expected to find platform glue beyond the
+  # renderer (docs/BACKLOG.md's macOS entries) -- hence continue-on-error
+  # until it is green once.  The MSL blobs need shadercross, which Homebrew
+  # does not carry: it is built here with DXC off, SPIR-V -> MSL being all a
+  # Metal client asks of it.
+  macos-metal:
+    name: macOS Metal client (build only)
+    # Intel: a compile check needs no Apple silicon, and on 2026-11-30 the
+    # arm64 pool (macos-latest) refused this job three times for capacity
+    # ("not acquired by Runner of type hosted").
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      # flake.nix's sdl3-shadercross pin; keep the two in step
+      SC_REV: 1ff05bec573988a98ef9e0260b4da44f512b8367
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+      - name: Install SDL3, glslang and the build tools
+        run: brew install sdl3 glslang cmake ninja pkg-config
+      # shadercross was ~200 s of this job's ~350 s, rebuilt from upstream
+      # HEAD every run.  Pinned to flake.nix's sdl3-shadercross rev (same
+      # shadercross source as the Linux builds; the SPIRV-Cross here is the
+      # vendored one), and the installed prefix is cached.  The key carries brew's SDL3 version
+      # because the CLI links brew's libSDL3; bump the recipe tag (r1) when
+      # the cmake flags below change.
+      - name: Resolve the shadercross cache key
+        id: sc-key
+        run: |
+          set -euo pipefail
+          sdl3=$(brew list --versions sdl3 | awk '{print $2}')
+          test -n "$sdl3"
+          echo "key=shadercross-r1-${RUNNER_OS}-${RUNNER_ARCH}-${SC_REV}-sdl3-${sdl3}" >> "$GITHUB_OUTPUT"
+      - name: Restore shadercross
+        id: sc-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/sc
+          key: ${{ steps.sc-key.outputs.key }}
+      - name: Build shadercross (MSL only)
+        if: steps.sc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/shadercross"
+          git init -q "$src"
+          git -C "$src" remote add origin https://github.com/libsdl-org/SDL_shadercross
+          git -C "$src" fetch -q --depth 1 origin "$SC_REV"
+          git -C "$src" checkout -q FETCH_HEAD
+          # the DXC submodule is unused with DXC=OFF, but VENDORED=ON still
+          # checks that every external/ project is present
+          git -C "$src" submodule update -q --init --recursive --depth 1
+          cmake -S "$RUNNER_TEMP/shadercross" -B "$RUNNER_TEMP/shadercross/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DSDLSHADERCROSS_VENDORED=ON -DSDLSHADERCROSS_DXC=OFF \
+            -DSDLSHADERCROSS_CLI=ON -DSDLSHADERCROSS_INSTALL=ON \
+            -DCMAKE_INSTALL_RPATH="@executable_path/../lib" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sc"
+          cmake --build "$RUNNER_TEMP/shadercross/build"
+          cmake --install "$RUNNER_TEMP/shadercross/build"
+      # A real SPIR-V -> MSL conversion, so a cached prefix whose dylibs no
+      # longer resolve fails here, by name, before it is saved or used.
+      - name: Check shadercross runs
+        run: |
+          set -euo pipefail
+          # it runs from where it is installed, finding its dylib through the
+          # rpath above (without it: "Library not loaded: @rpath/...")
+          echo "$RUNNER_TEMP/sc/bin" >> "$GITHUB_PATH"
+          t="$RUNNER_TEMP/sc-check"
+          mkdir -p "$t"
+          printf '#version 450\nlayout(location=0) out vec4 c;\nvoid main(){c=vec4(1.0);}\n' > "$t/check.frag"
+          glslangValidator -V "$t/check.frag" -o "$t/check.spv"
+          "$RUNNER_TEMP/sc/bin/shadercross" "$t/check.spv" -s SPIRV -d MSL -t fragment -e main --msl-version 2.1.0 -o "$t/check.msl"
+          grep -q "fragment" "$t/check.msl"
+      # Saved now rather than in the post step, which a failed client build
+      # (this job is continue-on-error) would skip.  Best effort.
+      - name: Save shadercross
+        if: steps.sc-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sc
+          key: ${{ steps.sc-key.outputs.key }}
+      - name: Configure and build the client
+        run: |
+          set -euo pipefail
+          cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
