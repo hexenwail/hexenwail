@@ -36,7 +36,7 @@ flames.
 
 | Field on `ref` | Meaning |
 |---|---|
-| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0. An empty name (`setmodel(e, "")`, `e.model = ""`) counts as no model, on the client and on `h2ded` alike (#798) |
+| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0. An empty name (`setmodel(e, "")`, `e.model = ""`) counts as no model, on the client and on `h2ded` alike (#798). So does a name this map never precached (`e.model = "models/x.mdl"` with no `precache_model`): both return 0, and the client adds nothing to its model table (#801) |
 | `spawnflags` | which effects to grant, and how far they reach (below) |
 | `flags` | trail / transparency bits OR-ed into the model's MDL flags |
 | `abslight` | glow alpha; `0` means 0.75 |
@@ -182,9 +182,9 @@ into a recycled edict slot that once held an entity the client saw stays dark.
 Map-placed controllers, and every controller after a savegame load, are not
 affected.
 
-A `pimpmodel` call that fails (no model, or one that will not load) clears the
-self-only orb and light, so a controller that re-pimps with a bad model loses
-both instead of keeping the last good call's.
+A `pimpmodel` call that fails (no model, or a name never precached) clears
+the self-only orb and light, so a controller that re-pimps with a bad model
+loses both instead of keeping the last good call's.
 
 `r_glowinfo` lists the orbs the last frame drew (entity number, effects, radius,
 colour, origin, model) and `r_dlightinfo` the live dynamic lights (key, radius,

@@ -479,6 +479,25 @@ pimpmodel(entity reference, vector glow_color)
 Returns: float (1 on success, 0 on failure)
 =================
 */
+#if !defined(H2W)
+/* Whether the server precached this name.  Both PF_pimpmodel bodies ask it,
+ * so the client and h2ded give the QC the same answer (#801); mod_known alone
+ * would not, since it keeps names from earlier maps.  Index 0 is the ""
+ * placeholder.  Not SV_ModelIndex, which prints a line per miss, and a
+ * controller re-pimps every wait. */
+static qboolean PF_PimpModelPrecached (const char *name)
+{
+	int	i;
+
+	for (i = 1; i < MAX_MODELS && sv.model_precache[i]; i++)
+	{
+		if (!strcmp(sv.model_precache[i], name))
+			return true;
+	}
+	return false;
+}
+#endif
+
 /* Renderer-only: pimp_override_t and the EF_* trail flags live in gl_model.h,
  * which SERVERONLY builds replace with sv_model.h.  See the stub below for what
  * h2ded does with the call instead. */
@@ -521,11 +540,15 @@ static void PF_pimpmodel (void)
 		return;
 	}
 
-	/* Find the model */
-	mod = Mod_FindName(model_name);
+	/* Only a model this map precached, looked up without allocating.
+	 * Mod_FindName never returns NULL: for a name nothing precached it
+	 * allocates a mod_known slot that never loads, and enough of them is
+	 * Sys_Error("mod_numknown == MAX_MOD_KNOWN").  Precaching enters the
+	 * name in mod_known, so every precached model is unaffected (#801). */
+	mod = PF_PimpModelPrecached(model_name) ? Mod_FindExisting(model_name) : NULL;
 	if (!mod)
 	{
-		Con_Printf("%s: model %s not found\n", __thisfunc__, model_name);
+		Con_DPrintf("%s: model %s not precached\n", __thisfunc__, model_name);
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
@@ -709,20 +732,22 @@ misc_modelpimper.hc calls it during spawn.  Leaving slot #111 as PF_Fixme meant
 Storm Over Thyrion at all (uhexen2-ti8y).
 
 Same shape as set_extra_flags (#107) and set_fx_color (#108), which have always
-compiled under SERVERONLY with their renderer writes gated out.  The one branch
-worth keeping is the client's early-out for an entity with no model (offset 0
-or an empty string, #798), so the
-value the QC sees does not depend on which build answered.  Mod_FindName() is
-deliberately not called: on this side it allocates an entry for a model the
-server may never load, and Host_Error()s if the table is full, which would turn
-a cosmetic builtin back into the abort this fixes.
+compiled under SERVERONLY with their renderer writes gated out.  The branches
+worth keeping are the client's early-outs: no model (offset 0 or an empty
+string, #798) and a name this map never precached (#801), so the value the QC
+sees does not depend on which build answered.  Mod_FindName() is deliberately
+not called: on this side it allocates an entry for a model the server may
+never load, and Host_Error()s if the table is full, which would turn a
+cosmetic builtin back into the abort this fixes.
 */
 static void PF_pimpmodel (void)
 {
 	edict_t	*ref_ent = G_EDICT(OFS_PARM0);
+	const char	*model_name;
 
-	G_INT(OFS_RETURN) = (ref_ent->v.model != 0 &&
-			     PR_GetString(ref_ent->v.model)[0]) ? 1 : 0;
+	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
+	G_INT(OFS_RETURN) = (model_name[0] &&
+			     PF_PimpModelPrecached(model_name)) ? 1 : 0;
 }
 #endif
 

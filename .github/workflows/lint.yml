@@ -277,6 +277,14 @@ jobs:
       - name: viewmodel with no model name prints usage
         run: python3 tools/test_viewmodel_empty_arg.py
 
+      # pimpmodel() on a model name this map never precached returns 0 and
+      # allocates no mod_known slot, where Mod_FindName took one per name
+      # until Sys_Error("mod_numknown == MAX_MOD_KNOWN") (#801).  Lifts the
+      # client PF_pimpmodel and both tables' Mod_FindExisting / Mod_FindName.
+      # test_pimpmodel_empty_model.py checks h2ded gives the same answer.
+      - name: pimpmodel on an unprecached model name allocates nothing
+        run: python3 tools/test_pimpmodel_unknown_model.py
+
       # maplist, the map menu and the other name listings must see inside
       # mounted .pk3s, in the shipped Rust quakefs and the C reference (#129).
       - name: Name listings see inside pk3 archives
