@@ -2347,6 +2347,32 @@ static edict_t *FindViewthing (void)
 	return NULL;
 }
 
+/* cl.model_precache[0] is never filled, and PrintFrameName reads an alias
+ * header, so the frame commands need an alias model with frames (#805). */
+static qmodel_t *ViewthingAliasModel (edict_t *e)
+{
+	int		i = (int)e->v.modelindex;
+	qmodel_t	*m = NULL;
+
+	if (i > 0 && i < MAX_MODELS)
+		m = cl.model_precache[i];
+	if (!m || m->type != mod_alias || m->numframes <= 0)
+	{
+		Con_Printf ("viewthing has no alias model\n");
+		return NULL;
+	}
+	return m;
+}
+
+static float ClampViewframe (qmodel_t *m, float f)
+{
+	if (f >= m->numframes)
+		f = m->numframes - 1;
+	if (f < 0)
+		f = 0;
+	return f;
+}
+
 /*
 ==================
 Host_Viewmodel_f
@@ -2393,13 +2419,12 @@ static void Host_Viewframe_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
-	m = cl.model_precache[(int)e->v.modelindex];
+	m = ViewthingAliasModel (e);
+	if (!m)
+		return;
 
 	f = atoi(Cmd_Argv(1));
-	if (f >= m->numframes)
-		f = m->numframes-1;
-
-	e->v.frame = f;
+	e->v.frame = ClampViewframe (m, f);
 }
 
 
@@ -2429,11 +2454,11 @@ static void Host_Viewnext_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
-	m = cl.model_precache[(int)e->v.modelindex];
+	m = ViewthingAliasModel (e);
+	if (!m)
+		return;
 
-	e->v.frame = e->v.frame + 1;
-	if (e->v.frame >= m->numframes)
-		e->v.frame = m->numframes - 1;
+	e->v.frame = ClampViewframe (m, e->v.frame + 1);
 
 	PrintFrameName (m, e->v.frame);
 }
@@ -2451,12 +2476,11 @@ static void Host_Viewprev_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
+	m = ViewthingAliasModel (e);
+	if (!m)
+		return;
 
-	m = cl.model_precache[(int)e->v.modelindex];
-
-	e->v.frame = e->v.frame - 1;
-	if (e->v.frame < 0)
-		e->v.frame = 0;
+	e->v.frame = ClampViewframe (m, e->v.frame - 1);
 
 	PrintFrameName (m, e->v.frame);
 }

@@ -282,6 +282,12 @@ jobs:
       - name: Name listings see inside pk3 archives
         run: python3 tools/test_pk3_listing.py
 
+      # viewframe, viewnext and viewprev do nothing on a viewthing without
+      # an alias model (slot 0 is NULL) and clamp the frame to
+      # [0, numframes-1] (#805).  Lifts FindViewthing..Host_Viewprev_f.
+      - name: viewthing frame commands guard model and frame
+        run: python3 tools/test_viewframe_guards.py
+
       # pak -> pk3 keeps duplicate members, exact sizes and pak order (#129).
       # Synthetic paks, no game data.
       - name: pak2pk3 converter
