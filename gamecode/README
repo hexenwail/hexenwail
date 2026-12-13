@@ -82,6 +82,39 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-12 [GitHub #771]:
+- hw, siege: the three Hexenwail changes older than the #706 audit are
+  reverted to Raven's HexenWorld 0.15 code, on the maintainer's decision
+  of 2026-12-12 ("revert them in hw/siege if they are not cosmetic").
+  None was cosmetic; each compiled to code that plays differently:
+  - items.hc DropBackpack (hw): the "Bad backpack!" fallthrough
+    remove()s the item again instead of dropping a bag, the !total test
+    that deletes a mana/health-only bag is back, the dprint is Raven's
+    one line again, and BadBackpackDump is gone (ac8bc42d4, c4e19b71d,
+    036a0b531; entries 2026-08-11, 2026-08-13, 2026-03-21).
+  - MG_AI.hc FindMonsterTarget (hw, siege): a summoned minion targets
+    FL_NOTARGET entities again (4bea4b8e0, entry 2026-03-22).
+  - items.hc MonsterDropStuff (hw, siege): the CLASS_HENCHMAN chain ends
+    at "else if (chance < .90)" again, so a 10% band of henchman drop
+    rolls gives nothing (d95a5b23b, entry 2026-08-14).
+  hw's DropBackpack, FindMonsterTarget and MonsterDropStuff and siege's
+  MonsterDropStuff now match Raven's 0.15 binaries record for record
+  (tools/hw_freeze.py diff --loose-empty-strings).  siege's
+  FindMonsterTarget still differs: its "if(found.siege_team)" test is in
+  Raven's Siege source release, not in the 0.15 binary (below).
+- Every other difference from Raven's 0.15 binaries is uHexen2's, or
+  Raven's own later source releases': built with hcc-hw, the hw and
+  siege trees now compile to the same code as uHexen2's own trees
+  (sezero/uhexen2 cdf678862), apart from the ident marker.  Each
+  difference is listed, with the commit that made it and a verdict, in
+  docs/HW_GAMECODE_AUDIT.md.  Not reverted: the non-cosmetic ones are
+  reported on GitHub #771 for the maintainer.
+- gamecode/fieldsets/{hw,siege}.frozen regenerated with the maintainer's
+  approval (GitHub #771, 2026-12-12).
+- h2 and portals: not changed.  progs.dat, progs2.dat and portals'
+  progs.dat are byte-identical to origin/master's.  ident.hc stays
+  20261212 in all four trees.
+
 2026-12-12 [GitHub #767]:
 - hw, siege: FROZEN for HexenWorld server compatibility (the policy at the
   top of this file).  Every change since the #706 audit against Raven's
@@ -504,6 +537,8 @@ Hexenwail fork (diverges from 1.29c):
   CLASS_HENCHMAN tail is deliberately NOT taken; see the next entry.
 
 2026-08-14 [d95a5b23b]:
+- NOTE: reverted in hw and siege by GitHub #771 (2026-12-12).  h2 and
+  portals keep it.
 - items.hc (h2, hw, portals, siege): MonsterDropStuff's CLASS_HENCHMAN chain
   ended at "else if (chance < .90)", so 1.5% of henchman kills earned a drop
   and got nothing.  Raven's since 1997.  That branch is now a bare "else",
@@ -518,11 +553,14 @@ Hexenwail fork (diverges from 1.29c):
   2026-03-22 changes below were wrong.  hw/ and siege/ never had them.
 
 2026-08-13 [bb570666a]:
+- NOTE: reverted in hw by GitHub #771 (2026-12-12).  h2 and portals keep it.
 - items.hc (h2, hw, portals): DropBackpack no longer deletes the bag it has
   just built.  A drop carrying two or more of bluemana, greenmana and
   spawn_health, and nothing else, was silently removed.
 
 2026-08-11 [fe1f2bdc1]:
+- NOTE: reverted in hw by GitHub #771 (2026-12-12), BadBackpackDump
+  included.  h2 and portals keep it.
 - items.hc (h2, hw, portals): the "Bad backpack!" fallthrough in DropBackpack
   no longer remove()s the item; it drops a normal bag.mdl backpack.  Added
   BadBackpackDump(), which prints 'total' and every nonzero inventory field
@@ -536,6 +574,8 @@ Hexenwail fork (diverges from 1.29c):
   point on a 5 second fuse.  Reverted on 2026-08-13, above.
 
 2026-03-22 [e9731510a]:
+- NOTE: the FindMonsterTarget change was reverted in hw and siege by
+  GitHub #771 (2026-12-12).  h2 and portals keep it.
 - MG_AI.hc (h2, hw, portals, siege): FindMonsterTarget() now tests
   FL_NOTARGET, so summoned monsters -- imp lords, cubes of force -- respect
   the notarget cheat like everything else does.
@@ -552,6 +592,8 @@ Hexenwail fork (diverges from 1.29c):
   MOVETYPE_BOUNCE fuse; reverted on 2026-08-13, above.
 
 2026-03-21 [a14b5eecd]:
+- NOTE: reverted in hw by GitHub #771 (2026-12-12).  siege keeps the
+  inert lines inside its comment block.
 - items.hc (h2, hw, portals, siege): the "Bad backpack!" dprint now names the
   entity's classname and origin.  Kept deliberately: it prints only when
   developer is set, and together with BadBackpackDump() it says which entity

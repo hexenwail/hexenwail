@@ -6,6 +6,11 @@
 # maintainer's agreement and record why in gamecode/README.  To regenerate:
 #   python3 tools/hw_freeze.py write <out>/hw/hwprogs.dat gamecode/fieldsets/hw.frozen
 # Comment-only and stamp-only edits leave this file as it is.
+#
+# Regenerated 2026-12-12 with the maintainer's approval (GitHub #771): the
+# FL_NOTARGET test in FindMonsterTarget, the CLASS_HENCHMAN dead-zone fix
+# in MonsterDropStuff and the Bad backpack loot fix (DropBackpack,
+# BadBackpackDump) were reverted to Raven's 0.15 code.
 array CheckExpAward[0] f 25 70 85 8 13 4 65 75 5 10 3 65 75 5 10 3 65 75 5 10 3 65 75 5 10 3
 array CreateEntityNew[0] f 456 25 3 0 0 2 1 25 3 13 3 2 1 25 3 13 3 2 1 20 0 0 3 1 1 20 0 0 3 1 1 1000 99999 0 2 2 1 1000 99999 0 2 11 1 1000 99999 0 2 7 1 25 7 4 3 2 1 25 10 4 3 2 1 25 10 4 3 2 1 75 200 10 2 1 1 50 1 4 3 3 1 0 99999 4 3 2 1 250 1000 0 3 3 1 200 15 4 3 9 1 10 100 4 3 6 1 10 100 4 3 6 1 10 100 4 3 6 1 1000 2000 4 3 9 1 50 1000 0 3 15 1 100 200 0 3 9 1 20 200 0 3 11 1 20 200 0 3 11 1 20 200 0 3 11 1 20 200 0 3 1 1 20 200 0 3 11 1 20 200 0 3 1 1 20 200 0 3 1 1 50 15 4 3 3 1 20 15 0 3 2 1 50 15 0 3 4 1 0 0 0 0 7 1 150 8 4 3 4 1 80 12 4 3 4 1 0 8 10 0 4 1 0 8 10 0 4 1 0 0 0 1 5 0 0 0 9 2 5 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 1 3 0 0 0 0 0 1 0 0 0 9 2 1 0 0 0 11 5 1 0 100 200 0 3 1 1 20 200 4 2 4 1 20 200 4 2 4 1 25 8 4 3 2 1 20 0 0 3 3 1 150 500 0 3 1 1 25 3 4 3 4 1 24 20 13 3 12 1 0 0 0 0 16 0 200 150 0 3 9 1 200 150 0 3 9 1 0 0 9 2 1 0 100 10 5 3 4 1 200 0 0 3 1 1 200 0 0 3 1 1 50 0 0 3 1 1 25 10 4 3 2 1 200 0 0 3 1 1 0 0 4 0 1 0 200 9999 0 3 1 1 10 3 0 3 6 1 50 8 4 3 2 1 200 0 0 3 1 1 200 0 0 3 1 1 20 0 4 3 4 1 200 0 0 3 1 1 10 9999 0 3 7 1 10 20 4 3 6 1 10 50 4 3 6 1 10 3 10 3 4 1
 array CreateEntityNew[1] v 152 '0 0 0' '0 0 0' '-10 -10 0' '10 10 40' '-10 -10 0' '10 10 32' '-8 -8 0' '8 8 10' '-8 -8 0' '8 8 10' '-42 -42 0' '42 42 160' '-32 -32 -16' '32 32 210' '-140 -140 -16' '140 140 120' '-36 -32 -10' '36 75 64' '-16 -16 0' '16 16 32' '-16 -16 0' '16 16 32' '-24 -24 -16' '24 24 16' '-16 -16 -8' '16 16 8' '-45 -45 0' '45 45 60' '-100 -100 -205' '100 100 8' '-24 -24 0' '24 24 50' '-24 -24 0' '24 24 60' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-36 -36 0' '36 36 248' '-16 -16 0' '16 16 160' '-16 -16 0' '16 16 80' '-24 -24 0' '24 24 80' '-24 -24 0' '24 24 80' '-24 -24 0' '24 24 120' '-24 -24 0' '24 24 80' '-16 -16 0' '16 16 40' '-24 -24 0' '24 24 60' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-16 -16 0' '16 16 40' '-8 -8 0' '8 8 32' '-16 -16 0' '16 16 50' '-16 -16 0' '16 16 50' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '-8 -8 0' '8 8 16' '0 0 0' '0 0 0' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '-8 -8 -44' '8 8 20' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '0 0 0' '-56 -14 0' '56 14 60' '-32 -16 0' '32 16 10' '-32 -16 0' '32 16 10' '-10 -30 0' '10 30 40' '-10 -26 0' '10 26 70' '-60 -40 0' '60 40 120' '-16 -16 0' '16 16 32' '-13 -13 0' '13 13 36' '-25 -25 -25' '25 25 25' '-26 -26 0' '26 26 30' '-26 -26 0' '26 26 130' '0 0 0' '0 0 0' '-14 -14 -41' '14 14 23' '-30 -30 0' '30 30 90' '-30 -30 0' '30 30 100' '-10 -10 0' '10 10 10' '-16 -16 0' '16 16 32' '-16 -16 0' '16 16 90' '0 0 0' '0 0 0' '-44 -44 0' '44 44 90' '-8 -8 0' '8 8 16' '-16 -40 0' '16 40 50' '-40 -40 0' '40 40 130' '-30 -30 0' '30 30 80' '-8 -8 0' '8 8 16' '-30 -30 0' '30 30 120' '-10 -10 0' '10 10 20' '-10 -10 0' '10 10 40' '-24 -24 0' '24 24 90' '-8 -8 0' '8 8 16'
@@ -697,7 +702,6 @@ func Ass_Pdgr_Fire 0 - L0 e32e0571ae6f1c8d
 func AttachLilLightning 3 1,1,1 L4 62eeb818dbd0dbce
 func AwardExperience 3 1,1,1 L13 da3dd51d9fa0d3b1
 func BackpackTouch 0 - L6 cfafe467613cc098
-func BadBackpackDump 2 1,1 L0 939436d457f38b38
 func BalBoltTouch 0 - L4 42ffebc2b010677d
 func BecomeExplosion 1 1 L0 a47d8f5b1aae7e61
 func BecomeImp 0 - L114 7690715b07be9517
@@ -798,7 +802,7 @@ func DoHook 2 3,1 L7 d578aeb49230ea25
 func DouseTorch 0 - L0 0f8e663bc2c701bc
 func Drilla 1 1 L0 63489c4e210f5556
 func DrillaTurn 1 1 L4 4d02fe09a3ce307c
-func DropBackpack 0 - L4 9270ddbb862b6687
+func DropBackpack 0 - L4 c5df9c006fde2e7c
 func DropInventoryItem 0 - L3 536830e7ee66193f
 func EntitiesTouching 2 1,1 L14 b58e44e5006cc0e0
 func ExitIntermission 0 - L0 992966287ff6bbd8
@@ -807,7 +811,7 @@ func FindDMLevel 0 - L0 815bfde1c2e29370
 func FindExpLeader 0 - L3 a9dfd9af4bb52c93
 func FindIntermission 0 - L2 9236696ec43b7b6c
 func FindLevel 1 1 L5 150d3fb3a617bea3
-func FindMonsterTarget 0 - L2 e7882364935ffdce
+func FindMonsterTarget 0 - L2 1e408770426121ef
 func FindTarget 1 1 L3 24da1d0a9e70e8a4
 func FireAcidBlob 1 1 L83 c449fe45e80bc958
 func FireAcidMissile 1 1 L82 a36e6723f3212450
@@ -941,7 +945,7 @@ func MeteorTouch 0 - L19 672db3f77b1c7c9f
 func MeteoriteFizzle 0 - L0 c772460e3e6adb76
 func Missile_Arc 0 - L3 e0960d67a1f6c4cd
 func MonsterCheckContents 0 - L0 f818558c2e62e8ce
-func MonsterDropStuff 0 - L1 a8970fca4bd10615
+func MonsterDropStuff 0 - L1 d44623b98f3b6d5b
 func MonsterQuake 1 1 L0 2fccfc08521381ab
 func MultiExplode 0 - L1 a3695b4b7e07908e
 func Nec_Bon_Attack 0 - L0 bbea50e103d2a297
@@ -1358,10 +1362,10 @@ func do_spit 1 3 L7 f877a1951b3987ab
 func door_blocked 0 - L0 b93868650aa57e11
 func door_blocked_mp 0 - L1 c7f591a3d58f4814
 func door_crash 1 3 L0 bf237d00145fa991
-func door_crash_next 0 - L16 3433ffe91c177b42
+func door_crash_next 0 - L16 e650c2d281e8b70a
 func door_damage 0 - L0 00aad999ddc40c6b
 func door_fire 0 - L2 a9c4649ee946e239
-func door_go_down 0 - L1 0981d26c0be08cf3
+func door_go_down 0 - L1 b01ff267cefd0019
 func door_go_up 0 - L0 0c6c1e926c0debdc
 func door_hit_bottom 0 - L0 f3546ab117484dd0
 func door_hit_top 0 - L0 ebc98abede6d6578
@@ -1369,7 +1373,7 @@ func door_killed 0 - L1 9804f365b978d8dc
 func door_rotate_incr 0 - L3 3fb9786856f578d4
 func door_rotate_incr_done 0 - L0 283e91eb85d58ffc
 func door_slide 1 3 L0 6ab7f93401579cab
-func door_slide_next 0 - L8 f90d8ab21f15a069
+func door_slide_next 0 - L8 1f4038c766c366eb
 func door_sounds 0 - L0 4e4374c47de81cbe
 func door_touch 0 - L3 d98383d47873db5c
 func door_trigger_touch 0 - L4 114e717e9201411e
@@ -1411,10 +1415,10 @@ func fd_secret_done 0 - L0 7b9d31115a0dc9da
 func fd_secret_move1 0 - L0 41b27404d097fd96
 func fd_secret_move2 0 - L0 682b198b908cc043
 func fd_secret_move3 0 - L0 872cb7db38c49847
-func fd_secret_move4 0 - L0 1844f1f78f48a81d
+func fd_secret_move4 0 - L0 084b88c1577bbac4
 func fd_secret_move5 0 - L0 96c5337ddbce943a
 func fd_secret_move6 0 - L0 185e70f06fcad70b
-func fd_secret_use 0 - L1 609c91ac15829b7c
+func fd_secret_use 0 - L1 eedb6a34f43a9784
 func fexp 2 1,1 L3 26c109cbb2ae012d
 func fire_bone_shrapnel 0 - L3 5f92a7b133dac2d5
 func fire_fly 0 - L1 1dec5c6a1df74007
@@ -1593,7 +1597,7 @@ func info_teleport_destination 0 - L0 563653d16619d002
 func infront 1 1 L0 b3a13e85cbb069f5
 func infront_of_ent 2 1,1 L13 25ab7fdee8ef4e47
 func init_corpseblink 0 - L0 a0de2150bbaa61b0
-func init_fangel 0 - L0 21804f7151d390db
+func init_fangel 0 - L0 5bb735173585c553
 func init_fire_hurt_field 0 - L0 1adcb8432f04dea5
 func init_hydra 0 - L0 aea997b241a4e42d
 func init_imp 1 1 L0 6fdd945881e043ec
@@ -1615,7 +1619,7 @@ func launch_mumshot 0 - L3 4ed47ad682d6a965
 func launch_mumshot2 0 - L3 357a958ed1ac68f6
 func launch_pmissile1 0 - L4 f18da43945768083
 func launch_pmissile2 0 - L62 1ae15727d2bf7b17
-func launch_set 1 3 L0 af85e6d312d170f6
+func launch_set 1 3 L0 bf1d65e29d0a49fd
 func launch_skullshot 0 - L3 d9ae3393d974c388
 func launch_spike 2 3,3 L0 17364368d390e1bc
 func launch_spread 1 1 L11 670bb4037f3d8a28
@@ -1879,7 +1883,7 @@ func obj_sword 0 - L0 428b38adb103e007
 func obj_tombstone1 0 - L0 1a7650e13567f32a
 func obj_tombstone2 0 - L0 d4804691c5a85228
 func obj_tree 0 - L0 8d6ca615413f393f
-func obj_tree2 0 - L1 8d780aacdeec7c0d
+func obj_tree2 0 - L1 99380062fbd318b6
 func obj_webs 0 - L0 51f0fa9be9052eba
 func pal_axe_fire 0 - L0 11b446dadae3867e
 func pal_gauntlet_fire 0 - L0 22b032e95ea56479
@@ -1934,7 +1938,7 @@ func pmissile_gone 0 - L0 d8cf673203f124f3
 func poison_think 0 - L0 d55e3b83868f9306
 func poisong_die 0 - L0 431708711ac1308e
 func poly_FinishBoltEffect 0 - L1 c175bf01c98af492
-func poly_HitEffect 1 3 L4 cb2cc9fb596d647f
+func poly_HitEffect 1 3 L4 c65062c7b30c2408
 func poly_RemoveBoltFromList 0 - L1 050f9671ae52ac4f
 func poly_RemoveEffect 0 - L0 ecab0ba83dc0094f
 func poly_touch 0 - L3 8a98b7edd4ae9b76
@@ -2214,7 +2218,7 @@ func spikeshooter_use 0 - L0 080231b3876f9ad0
 func spit_1 0 - L0 26d57162756d2ad8
 func spit_touch 0 - L4 2fb79c68633b718d
 func splash_run 0 - L1 d3ab0ec9a278e078
-func split 0 - L3 163b5dc4051a2a38
+func split 0 - L3 4fa6074c93f48549
 func sprayshooter_think 0 - L0 8f10d30167dc57a7
 func sprayshooter_use 0 - L0 d9a1e4a6345668a7
 func sprinti 3 1,1,1 L0 69d4309acd23f06b
