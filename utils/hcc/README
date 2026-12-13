@@ -71,3 +71,19 @@ Temporaries (dhcc does the same):
 - -noot gives every temporary a global of its own, as before.
   tools/hcc_share_check.py compares an image built that way with one
   built normally and fails unless they move the same values.
+
+Calls (dhcc does the same):
+
+- Arguments are not all read at the same moment.  The third and later
+  are copied to their parameter slots as they are evaluated, left to
+  right.  The first two are the call statement's own operands, and the
+  engine reads them when the call runs, after every later argument has
+  been evaluated.  So if a later argument calls something that changes
+  the variable passed first or second, the callee gets the new value:
+  with "x = 1;", "f(x, change())" passes 9 if change() sets x to 9.
+  Raven's HCC and jsHexen2-hcc 1.0.3 compile it the same way, and hcc
+  keeps it so every image stays as it is (GitHub #777).  A scan of our
+  h2 and portals code found no call that depends on it.  To pass the
+  value as it was, copy it to a local first.  tools/hcc_two_calls/cases.hc
+  pins both rules (parm_global_changed_later, parm12_global_changed_later,
+  parm2_global_changed_later).
