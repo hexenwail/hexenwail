@@ -376,6 +376,32 @@ jobs:
             ./${k}check engine/tests/$k
           done
 
+      # Replacement-image search in img_load.c against a recording FS stub:
+      # probe order (per-map, shared; dds ktx png tga jpg pcx), JPEG and every
+      # TGA type, the stb size cap, sprite frames, sky layers and their
+      # r_fastsky colour -- the jsHexen2 pack layouts (#785).  Writes its own
+      # images under $TMPDIR, so there are no fixtures.  Unlike the MD3/MD5
+      # step this one builds with warnings on: img_load.c and the test are
+      # clean at -Wall -Wextra.
+      - name: Unit test replacement image search
+        run: |
+          set -euo pipefail
+          nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
+            engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            \$(pkg-config --cflags sdl3) -lm"
+          TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck
+          # The browser build caps decodes at 4096 (img_load.h); same test.
+          nix develop --command sh -c "cc -Wall -Wextra -DIMG_MAX_DECODE_DIM=4096 \
+            -o imgcheck4k engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            \$(pkg-config --cflags sdl3) -lm"
+          TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck4k
+
   # The Rust gate and the Windows/tools/gamecode loop share nothing with the
   # steps in `build` -- check-rust.sh builds its own tree under mktemp and
   # every target in the loop is its own derivation; neither reads ./result --

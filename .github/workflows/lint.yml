@@ -321,6 +321,13 @@ jobs:
       - name: r_fastsky reaches the classic sky
         run: python3 tools/test_fastsky_classic.py
 
+      # jsHexen2 pack layouts (#785): the sprite-frame upload, the sky-layer
+      # call order and both-or-neither, and the font/conback overrides being
+      # re-applied after every map-texture purge (they load above
+      # gl_texlevel and were left holding deleted GL names).
+      - name: External texture wiring (sprites, sky, font overrides)
+        run: python3 tools/test_ext_texture_wiring.py
+
       # The scrolling sky ignored r_skyfog under fog: R_SetSkyFog had no
       # caller and the two-pass layers had no fog pass (GitHub #486).  Pins
       # the per-frame write in Fog_SetupFrame and both two-pass fog passes;

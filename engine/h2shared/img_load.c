@@ -1,13 +1,13 @@
 /*
- * img_load.c - External image loading (PCX, TGA, PNG)
+ * img_load.c - External image loading (PNG, TGA, JPG, PCX)
  *
  * Supports loading external textures to override internal BSP textures.
- * Decoded formats live here (.pcx, .tga, .png); the block-compressed
+ * Decoded formats live here (.png, .tga, .jpg, .pcx); the block-compressed
  * containers (.dds, .ktx) are parsed in img_dds.c and preferred over these
  * when both are present.  Search order for a world texture is
  *
- *     textures/<mapname>/<texname>.{dds,ktx,png,tga,pcx}
- *     textures/<texname>.{dds,ktx,png,tga,pcx}
+ *     textures/<mapname>/<texname>.{dds,ktx,png,tga,jpg,pcx}
+ *     textures/<texname>.{dds,ktx,png,tga,jpg,pcx}
  *
  * Copyright (C) 2025 uHexen2 project
  */
@@ -15,8 +15,15 @@
 #include "quakedef.h"
 #include "img_load.h"
 
+/* Without a cap a PNG or JPEG header can claim up to 2^24 per side, and
+ * stb allocates for it before reading a pixel.  IMG_MAX_DECODE_DIM is set in
+ * img_load.h: 8192 on desktop, where gl_sky.c loads 8K PNG skybox faces
+ * through IMG_LoadPNG, 4096 in the browser.  #785. */
+#define STBI_MAX_DIMENSIONS	IMG_MAX_DECODE_DIM
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
+
+static byte *IMG_LoadSTB (const char *filename, int *width, int *height, int *has_alpha);
 
 /*
 =================
@@ -33,12 +40,12 @@ byte *IMG_LoadPCX (const char *filename, int *width, int *height)
 	byte	*rawdata;
 	byte	*palette;
 	byte	*rgba;
-	int		x, y, i;
+	int		y, i;
 	int		x_min, y_min, x_max, y_max;
 	int		size, bytes_per_scanline;
 	byte	pixel;
 	int	run_length;
-	int		src, dst;
+	int		src;
 
 	size = FS_OpenFileHandle_Silent (filename, &fh, NULL);
 	if (size < 0)
@@ -111,7 +118,6 @@ byte *IMG_LoadPCX (const char *filename, int *width, int *height)
 	for (y = 0; y < *height; y++)
 	{
 		int	x = 0;
-		int	scan_start = src;
 
 		while (x < bytes_per_scanline && src < size - 768)
 		{
@@ -229,7 +235,7 @@ byte *IMG_LoadPCX (const char *filename, int *width, int *height)
 =================
 IMG_LoadTGA
 
-Load a TGA file (24-bit RGB or 32-bit RGBA).
+Load a TGA file: uncompressed 24/32-bit here, every other type via stb_image.
 Returns allocated buffer, caller must free.
 =================
 */
@@ -238,10 +244,9 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	fshandle_t	fh;
 	byte	*data;
 	byte	*rgba = NULL;
-	int		x, y, i;
+	int		x, y;
 	int		id_len, cmap_type, image_type;
-	int		cmap_first, cmap_len, cmap_entry_size;
-	int		origin_x, origin_y, img_w, img_h;
+	int		img_w, img_h;
 	int		bpp, descriptor;
 	int		pixel_size;
 	int		flip_vert;
@@ -280,17 +285,17 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	*width = img_w;
 	*height = img_h;
 
-	// Check image type - support uncompressed RGB/RGBA
-	if (image_type != 2)	// 2 = uncompressed RGB
+	/* Uncompressed 24/32-bit truecolour with no colour map is decoded
+	 * below.  Anything else -- above all type 10, run-length truecolour, but
+	 * also 15/16-bit, grey, colour-mapped, or a type 2 file that carries a
+	 * colour map the loop below would read as pixels -- goes to stb_image,
+	 * which reads every TGA variant.  620 of the 1522 TGAs in the jsHexen2
+	 * retexture pack are type 10, and rejecting them here left those
+	 * surfaces on their embedded art with no message.  #785. */
+	if (image_type != 2 || cmap_type != 0 || (bpp != 24 && bpp != 32))
 	{
 		FS_fclose(&fh);
-		return NULL;
-	}
-
-	if (bpp != 24 && bpp != 32)
-	{
-		FS_fclose(&fh);
-		return NULL;
+		return IMG_LoadSTB (filename, width, height, has_alpha);
 	}
 
 	pixel_size = bpp / 8;
@@ -342,13 +347,14 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 
 /*
 =================
-IMG_LoadPNG
+IMG_LoadSTB
 
-Load a PNG file using stb_image.
+Load any format stb_image decodes (PNG, JPEG) into RGBA.  stb sniffs the
+format from the bytes, so the extension only decides which file is opened.
 Returns allocated buffer, caller must free.
 =================
 */
-byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha)
+static byte *IMG_LoadSTB (const char *filename, int *width, int *height, int *has_alpha)
 {
 	int		channels;
 	byte	*rgba;
@@ -376,8 +382,23 @@ byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha
 	if (!rgba)
 		return NULL;
 
+	/* channels is the file's own count.  stb 2.30 already counts a tRNS
+	 * colour key as an alpha channel (RGB+tRNS reports 4, grey+tRNS 2),
+	 * so keyed PNGs get TEX_ALPHA; imgcheck pins that.  #785 */
 	*has_alpha = (channels == 4 || channels == 2);
 	return rgba;
+}
+
+byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha)
+{
+	return IMG_LoadSTB (filename, width, height, has_alpha);
+}
+
+/* jsHexen2 packs ship their menu art (gfx/menu/conback, gfx/cport*) and a
+ * few effect maps as JPEG.  #785. */
+byte *IMG_LoadJPG (const char *filename, int *width, int *height, int *has_alpha)
+{
+	return IMG_LoadSTB (filename, width, height, has_alpha);
 }
 
 /*
@@ -501,6 +522,19 @@ static byte *IMG_TryDecoded (const char *base, int *width, int *height, qboolean
 
 	q_snprintf (path, sizeof(path), "%s.tga", base);
 	data = IMG_LoadTGA (path, width, height, &alpha);
+	if (data)
+	{
+		*has_alpha = alpha ? true : false;
+		q_strlcpy (pathout, path, pathoutsize);
+		return data;
+	}
+
+	/* After the lossless formats, so a pack that ships both keeps the
+	 * sharper file; before PCX, which is 8-bit.  jsHexen2 itself probes
+	 * tga, jpg, png, pcx -- the relative order of jpg and pcx is the part
+	 * that agrees, and the part a mixed pack could notice.  #785. */
+	q_snprintf (path, sizeof(path), "%s.jpg", base);
+	data = IMG_LoadJPG (path, width, height, &alpha);
 	if (data)
 	{
 		*has_alpha = alpha ? true : false;
@@ -756,8 +790,9 @@ which an RGBA replacement no longer has -- so once a texture is replaced, its
 glow can only come from a companion file.  Without this, dropping a HD pack in
 puts out every torch, rune and monster eye in the game (uhexen2-0vgo.1).
 
-_glow is our name; _luma is what FTE and jsHexen2 packs ship.  Both are
-accepted so an existing pack works unmodified.
+_glow is our name; _luma is what FTE and DarkPlaces packs ship.  Both are
+accepted so an existing pack works unmodified.  (jsHexen2 has no glow
+sidecar at all: its 1.21 binary references neither suffix.  #785.)
 =================
 */
 qboolean IMG_LoadReplacementGlow (const char *name, const char *modelname, imgreplace_t *out)
@@ -939,6 +974,119 @@ qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgr
 
 	q_snprintf (buf, sizeof(buf), "%s_gloss", name);
 	return IMG_LoadReplacement (buf, modelname, true, out);
+}
+
+/*
+=================
+IMG_LoadSpriteFrameReplacement
+
+Resolve a replacement for one .spr frame: "models/bspark.spr" frame 3 is
+models/bspark_3.<ext>.  A frame inside a group is numbered framenum*100+i by
+Mod_LoadSpriteGroup, the GLQuake numbering jsHexen2 kept, so its packs name
+group members the same way.
+
+This is the jsHexen2 layout (#785), and it mirrors the alias skin naming --
+the model path with its extension dropped, then _<index> -- so one rule
+covers every models/ replacement a pack ships.  Decoded only: sprite frames
+are alpha-tested, see IMG_LoadReplacement.
+=================
+*/
+qboolean IMG_LoadSpriteFrameReplacement (const char *modelname, int framenum, imgreplace_t *out)
+{
+	char		name[MAX_QPATH];
+	const char	*slash, *dot;
+	size_t		len;
+
+	slash = strrchr (modelname, '/');
+	dot = strrchr (slash ? slash : modelname, '.');
+	len = dot ? (size_t)(dot - modelname) : strlen (modelname);
+	if (len >= sizeof(name))
+	{
+		memset (out, 0, sizeof(*out));
+		return false;
+	}
+
+	memcpy (name, modelname, len);
+	q_snprintf (name + len, sizeof(name) - len, "_%i", framenum);
+	return IMG_LoadReplacement (name, NULL, false, out);
+}
+
+/*
+=================
+IMG_LoadSkyReplacement
+
+Resolve replacements for both layers of a classic scrolling sky:
+<skyname>_solid behind and <skyname>_alpha in front, each through the usual
+per-map-then-shared search, e.g. textures/village1/sky001_alpha.tga.
+
+Both or neither.  A lone layer cannot be paired with half of the embedded
+256x128 miptex without a scale mismatch between the two, and jsHexen2 -- whose
+packs this layout comes from -- drops the pair the same way when either file
+is missing.  Its packs rely on that together with the shared fallback: a
+per-map directory may ship only the _alpha layer and take _solid from
+textures/.  #785.
+
+Decoded only: the layers are uploaded unmipped, like the embedded sky.
+=================
+*/
+qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
+				 imgreplace_t *solid, imgreplace_t *alpha)
+{
+	char	buf[MAX_QPATH];
+
+	memset (alpha, 0, sizeof(*alpha));
+
+	q_snprintf (buf, sizeof(buf), "%s_solid", skyname);
+	if (!IMG_LoadReplacement (buf, modelname, false, solid))
+		return false;
+
+	q_snprintf (buf, sizeof(buf), "%s_alpha", skyname);
+	if (!IMG_LoadReplacement (buf, modelname, false, alpha))
+	{
+		IMG_FreeReplacement (solid);
+		return false;
+	}
+
+	return true;
+}
+
+/*
+=================
+IMG_AverageOpaqueColor
+
+Mean colour of the texels that are not fully transparent, 0..1 per channel:
+the r_fastsky fill for a replaced sky front layer, the same statistic
+R_InitSky takes from the embedded one (index 0 transparent).  False, with
+rgb untouched, for a compressed image or one with no visible texel.
+=================
+*/
+qboolean IMG_AverageOpaqueColor (const imgreplace_t *r, float rgb[3])
+{
+	double	sum[3] = { 0.0, 0.0, 0.0 };
+	long	i, n, count = 0;
+
+	if (!r->rgba)
+		return false;
+
+	n = (long) r->width * r->height;
+	for (i = 0; i < n; i++)
+	{
+		const byte	*px = r->rgba + i * 4;
+
+		if (px[3] == 0)
+			continue;
+		sum[0] += px[0];
+		sum[1] += px[1];
+		sum[2] += px[2];
+		count++;
+	}
+	if (count == 0)
+		return false;
+
+	rgb[0] = (float)(sum[0] / (count * 255.0));
+	rgb[1] = (float)(sum[1] / (count * 255.0));
+	rgb[2] = (float)(sum[2] / (count * 255.0));
+	return true;
 }
 
 /*

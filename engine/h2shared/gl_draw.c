@@ -299,6 +299,61 @@ qpic_t *Draw_PicFromWad (const char *name)
 
 /*
 ================
+Draw_CachePicExternal
+
+Fill pic from an external image for path ("gfx/foo.lmp" -> gfx/foo.<ext>)
+when r_texture_external_hud allows it.  The LMP's own dimensions stay the
+layout size; the image is only the texture.  Shared by both cache-pic
+loaders so a pic resolves the same way whichever reaches it first -- the
+class portraits gfx/cport*.lmp are cached by the class menu through
+Draw_CachePicNoTrans and by the status bar through Draw_CachePic.  #785.
+================
+*/
+static qboolean Draw_CachePicExternal (const char *path, const qpic_t *dat, cachepic_t *pic)
+{
+	char		extname[MAX_QPATH];
+	int		ext_w, ext_h, len;
+	qboolean	has_alpha;
+	byte		*ext_data;
+	unsigned int	flags;
+	glpic_t		gl;
+
+	if (!r_texture_external_hud.integer)
+		return false;
+
+	q_strlcpy (extname, path, sizeof(extname));
+	len = (int)strlen(extname);
+	if (len > 4 && !strcmp(extname + len - 4, ".lmp"))
+		extname[len - 4] = '\0';
+
+	ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
+	if (!ext_data)
+		return false;
+
+	flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
+	if (has_alpha)
+		flags |= TEX_ALPHA;
+
+	pic->pic.width = dat->width;
+	pic->pic.height = dat->height;
+
+	gl.texnum = GL_LoadTexture (extname, ext_data, ext_w, ext_h, flags);
+	gl.sl = 0;
+	gl.sh = 1;
+	gl.tl = 0;
+	gl.th = 1;
+	memcpy (pic->pic.data, &gl, sizeof(glpic_t));
+
+	free (ext_data);
+
+	if (developer.value >= 2)
+		Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
+
+	return true;
+}
+
+/*
+================
 Draw_CachePic
 ================
 */
@@ -335,45 +390,8 @@ qpic_t	*Draw_CachePic (const char *path)
 // try external texture override (e.g. gfx/menu/conback.tga)
 // keep original LMP dimensions for layout, use hi-res for GL texture
 //
-	if (r_texture_external_hud.integer)
-	{
-		char	extname[MAX_QPATH];
-		int		ext_w, ext_h;
-		qboolean has_alpha;
-		byte	*ext_data;
-
-		// Strip .lmp extension if present
-		q_strlcpy (extname, path, sizeof(extname));
-		i = (int)strlen(extname);
-		if (i > 4 && !strcmp(extname + i - 4, ".lmp"))
-			extname[i - 4] = '\0';
-
-		ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
-		if (ext_data)
-		{
-			unsigned int flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
-			if (has_alpha)
-				flags |= TEX_ALPHA;
-
-			// Use original LMP dimensions for layout
-			pic->pic.width = dat->width;
-			pic->pic.height = dat->height;
-
-			gl.texnum = GL_LoadTexture (extname, ext_data, ext_w, ext_h, flags);
-			gl.sl = 0;
-			gl.sh = 1;
-			gl.tl = 0;
-			gl.th = 1;
-			memcpy (pic->pic.data, &gl, sizeof(glpic_t));
-
-			free (ext_data);
-
-			if (developer.value >= 2)
-				Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
-
-			return &pic->pic;
-		}
-	}
+	if (Draw_CachePicExternal (path, dat, pic))
+		return &pic->pic;
 
 	// HACK HACK HACK --- we need to keep the bytes for
 	// the translatable player picture just for the menu
@@ -1026,6 +1044,9 @@ void Draw_ReInit (void)
 #ifdef H2W
 	R_InitNetgraphTexture();
 #endif
+	Draw_CheckStaticSet ("Draw_ReInit");
+	/* After the last static: see Draw_ApplyExternalFonts.  #785 */
+	Draw_ApplyExternalFonts ();
 
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;
@@ -1058,6 +1079,116 @@ static void SCR_AutoScale_f (void)
 	Cvar_SetValueQuick (&scr_crosshairscale, 0);
 	Cvar_SetValueQuick (&scr_infoscale, 0);
 	VID_AutoConScale ();
+}
+
+/* What Draw_Init built from the LMPs, so turning r_texture_external_hud back
+ * off can return to it without reloading anything. */
+static GLuint	char_texture_lmp, char_smalltexture_lmp, char_menufonttexture_lmp, conback_lmp;
+
+/*
+===============
+Draw_ExternalFont
+
+The image at name (no extension) as an RGBA texture, or embedded when the
+cvar is off or nothing is on disk.  Every glyph is addressed in fractions of
+the atlas, so a replacement need only keep the LMP's grid, not its size.
+===============
+*/
+static GLuint Draw_ExternalFont (const char *name, GLuint embedded, unsigned int flags, qboolean clamp)
+{
+	byte		*data;
+	int		w, h;
+	qboolean	has_alpha;
+	GLuint		tex;
+
+	if (!r_texture_external_hud.integer)
+		return embedded;
+
+	data = IMG_LoadExternalTexture (name, &w, &h, &has_alpha);
+	if (!data)
+		return embedded;
+
+	if (has_alpha)
+		flags |= TEX_ALPHA;
+	tex = GL_LoadTexture (name, data, w, h, flags | TEX_RGBA);
+	free (data);
+
+	if (clamp)
+	{
+		R_BindTextureSlot (0, tex);
+		R_TexSetWrap (GL_TEXTURE_2D, tex, GL_CLAMP_TO_EDGE);
+	}
+	return tex;
+}
+
+/*
+===============
+Draw_ApplyExternalFonts
+
+The console and menu fonts and the console background are loaded once in
+Draw_Init rather than through Draw_CachePic, so the 2D override never reached
+them.  jsHexen2 packs replace all of them (gfx/menu/conchars.tga,
+bigfont2.tga, conback.jpg; #785), under the same names its engine probes.
+
+Invariant: an override is never allocated between two static textures.
+gl_texlevel is the count of the static set host.c loaded at startup, and
+D_ClearOpenGLTextures purges by slot, so a texture allocated inside that set
+pushes the statics after it past the watermark, where the next map change
+deletes them (the HUD digits, after a vid_restart; #785 review).  So this
+runs only once the whole static set is loaded: from the cvar callback (after
+startup), at the end of VID_ChangeVideoMode and Draw_ReInit, and from
+D_FlushCaches straight after each purge -- the way menu_cachepics is dropped
+with the same range and rebuilt on demand.  Overrides therefore always sit
+above the watermark and are always re-applied after they are purged.  The
+LMP textures they fall back to were loaded by Draw_Init, below the
+watermark, and survive.
+===============
+*/
+void Draw_ApplyExternalFonts (void)
+{
+	char_texture = Draw_ExternalFont ("gfx/menu/conchars", char_texture_lmp,
+					  TEX_NEAREST|TEX_UNCOMPRESSED, true);
+	char_smalltexture = Draw_ExternalFont ("gfx/menu/tinyfont", char_smalltexture_lmp,
+					       TEX_NEAREST|TEX_UNCOMPRESSED, true);
+	char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,
+						  TEX_LINEAR|TEX_UNCOMPRESSED, true);
+	conback = Draw_ExternalFont ("gfx/menu/conback", conback_lmp,
+				     TEX_LINEAR|TEX_UNCOMPRESSED, false);
+}
+
+/*
+===============
+Draw_CheckStaticSet
+
+Call where a full rebuild of the static textures has just finished (the end
+of the static block in VID_ChangeVideoMode and Draw_ReInit, before anything
+late is loaded).  The rebuilt set must occupy exactly the gl_texlevel slots
+host.c counted at startup: D_ClearOpenGLTextures keeps slots below that and
+purges the rest.  More than gl_texlevel and the next map change deletes the
+statics past it; fewer, and late textures land below it and are never
+purged.  Printed always, not just with developer: a mismatch is
+an engine bug, and tools/check-ext-fonts-purge.sh fails on this line.  #785
+===============
+*/
+void Draw_CheckStaticSet (const char *where)
+{
+	if (numgltextures != gl_texlevel)
+		Con_Printf ("WARNING: %s rebuilt %d static textures, gl_texlevel is %d\n",
+			    where, numgltextures, gl_texlevel);
+}
+
+/*
+===============
+Draw_ExternalHud_f
+
+r_texture_external_hud callback.  Draw_Init runs before config.cfg, so at
+startup it always sees the default 0; this is what applies an archived 1.
+===============
+*/
+void Draw_ExternalHud_f (cvar_t *var)
+{
+	(void) var;
+	Draw_ApplyExternalFonts ();
 }
 
 /*
@@ -1263,6 +1394,16 @@ void Draw_Init (void)
 	SwapPic (p);
 	conback = GL_LoadTexture ("conback", p->data, p->width, p->height,
 				  TEX_LINEAR|TEX_UNCOMPRESSED);
+
+	/* Recorded only.  The overrides are applied by whoever finishes the
+	 * static set (VID_ChangeVideoMode, Draw_ReInit) or by the cvar
+	 * callback, never from here: Draw_Init is in the middle of that set,
+	 * and an override allocated here would push every later static past
+	 * gl_texlevel, into the range the next map change purges.  #785 */
+	char_texture_lmp = char_texture;
+	char_smalltexture_lmp = char_smalltexture;
+	char_menufonttexture_lmp = char_menufonttexture;
+	conback_lmp = conback;
 
 	// load the backtile
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/backtile.lmp", NULL);
@@ -1720,6 +1861,9 @@ qpic_t *Draw_CachePicNoTrans (const char *path)
 	dat = (qpic_t *)FS_LoadTempFile (path, NULL);
 	Draw_PicCheckError (dat, path);
 	SwapPic (dat);
+
+	if (Draw_CachePicExternal (path, dat, pic))
+		return &pic->pic;
 
 	pic->pic.width = dat->width;
 	pic->pic.height = dat->height;
@@ -3496,6 +3640,13 @@ static GLuint GL_LoadTextureEx (const char *identifier, byte *data, int width, i
 		slot = numgltextures++;
 	}
 
+	/* Slot numbers matter: D_ClearOpenGLTextures purges from gl_texlevel
+	 * up, so a late texture allocated below it displaces a static.  This
+	 * line is what tools/check-ext-fonts-purge.sh checks that against.
+	 * #785 */
+	if (gl_log_texgen.integer >= 2)
+		Con_Printf ("[texgen] f=%d new slot %d '%s' (gl_texlevel %d)\n",
+			    host_framecount, slot, identifier, gl_texlevel);
 	Hash_Add (&hash_gltextures, key, slot);
 	glt = &gltextures[slot];
 	q_strlcpy (glt->identifier, identifier, MAX_QPATH);

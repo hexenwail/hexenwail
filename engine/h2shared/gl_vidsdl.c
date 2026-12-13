@@ -2844,6 +2844,9 @@ static void VID_ChangeVideoMode (int newmode)
 	R_InitNetgraphTexture();
 #endif	/* H2W */
 	Sbar_Init();
+	/* The static set is complete here; the map's textures and the font
+	 * overrides come after it (#785). */
+	Draw_CheckStaticSet ("VID_ChangeVideoMode");
 	vid.recalc_refdef = 1;
 
 	IN_ReInit ();
@@ -2871,6 +2874,10 @@ static void VID_ChangeVideoMode (int newmode)
 		R_BuildWorldCull ();
 #endif
 	}
+	/* The font/conback overrides go last, after every static and the map's
+	 * own textures, so none of them lands inside the static set (see
+	 * Draw_ApplyExternalFonts).  #785 */
+	Draw_ApplyExternalFonts ();
 	// finished reloading all images
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;

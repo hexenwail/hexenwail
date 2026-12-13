@@ -11,6 +11,18 @@
  * 16 covers 32768x32768, far past anything gl_max_size will accept. */
 #define IMG_MAX_MIPS	16
 
+/* Largest PNG/JPEG side stb_image will decode (STBI_MAX_DIMENSIONS).  A worst
+ * case 8192x8192 decode peaks above 512 MiB, which the browser build's 2 GB
+ * heap cannot spare, so the web gets the 4096 that TGA and PCX already use.
+ * #ifndef so a test can build the other value. */
+#ifndef IMG_MAX_DECODE_DIM
+#if defined(__EMSCRIPTEN__)
+#define IMG_MAX_DECODE_DIM	4096
+#else
+#define IMG_MAX_DECODE_DIM	8192
+#endif
+#endif
+
 /* Extension-less paths probed for one texture name: the per-map override
  * directory, then the shared textures/ pool. */
 #define IMG_MAX_CANDIDATES	2
@@ -84,9 +96,22 @@ qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, img
  * spelling is in circulation. */
 qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out);
 
+/* Sprite frame: models/<sprite>_<framenum>, the .spr extension dropped.
+ * Group members are framenum*100+i.  Decoded only. */
+qboolean IMG_LoadSpriteFrameReplacement (const char *modelname, int framenum, imgreplace_t *out);
+
+/* Classic sky layers: <skyname>_solid and <skyname>_alpha, per-map then
+ * shared.  True only when both resolve; on false neither is allocated. */
+qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
+				 imgreplace_t *solid, imgreplace_t *alpha);
+
+/* Mean 0..1 colour of the texels with non-zero alpha; false for a compressed
+ * image or a fully transparent one (the r_fastsky fill of a replaced sky). */
+qboolean IMG_AverageOpaqueColor (const imgreplace_t *r, float rgb[3]);
+
 void IMG_FreeReplacement (imgreplace_t *r);
 
-/* Load external texture with automatic format detection (PNG/TGA/PCX only).
+/* Load external texture with automatic format detection (PNG/TGA/JPG/PCX).
  * Returns allocated RGBA buffer, caller must free().
  * Retained for the 2D/HUD and particle callers, which never want a
  * block-compressed source. */
@@ -96,6 +121,7 @@ byte *IMG_LoadExternalTexture (const char *name, int *width, int *height, qboole
 byte *IMG_LoadPCX (const char *filename, int *width, int *height);
 byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha);
 byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha);
+byte *IMG_LoadJPG (const char *filename, int *width, int *height, int *has_alpha);
 
 /* Block-compressed container loaders (img_dds.c).  Both return false unless
  * the file exists, parses, and uses a format this GL context supports. */
