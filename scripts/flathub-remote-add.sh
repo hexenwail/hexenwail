@@ -43,6 +43,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 key="$tmp/flathub.gpg"
 curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --max-redirs 5 \
+  --proto '=https' --proto-redir '=https' \
   -o "$key" "$key_url"
 # Flathub's key is a 2844-byte binary OpenPGP public key.  The bounds reject an
 # empty or truncated download; flatpak itself rejects anything that is not a
