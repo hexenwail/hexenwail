@@ -57,3 +57,4 @@ engine/build*/
 # self-checks do) leaves a bytecode cache behind.
 __pycache__/
 *.pyc
+.claude/projects/
