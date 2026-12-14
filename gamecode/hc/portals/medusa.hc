@@ -802,7 +802,10 @@ float dot;
 	}
 	else if(dot<-0.3)
 	{
-		self.angle_ofs_y=-90;
+		// [2026-12-13] Hexenwail: was -90, the right side's offset, so MedusaAttacks
+		// traced her left headbutt out of her right flank: it never hit an enemy on
+		// her left, and a wall on her right made her flinch (medusa_pain) instead
+		self.angle_ofs_y=90;
 		if(action>=MEDUSA_HEADBUTT)
 			self.think=medusa_attack_left;
 		else if(action==MEDUSA_RATTLE)
