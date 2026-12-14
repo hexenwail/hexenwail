@@ -995,9 +995,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              d0a6333a7e661ad29e6e9fd53a3787bdb335b44bb0c274814cda888bdd067421 gamecode/hc/h2/progs.dat
-              a245c06b42df8b40eb99f64fafb7299881b5c5b3a463c3bf7c489cddcb5021bb gamecode/hc/h2/progs2.dat
-              15b4ab3b848c6e6ec320808b85e0f8b45c85b843d93d73138a3279745114bf0c gamecode/hc/portals/progs.dat
+              fd56ca32fc8eb20f589a52a17569c4c2368620071c5a481d62e1b25a9858fd90 gamecode/hc/h2/progs.dat
+              b2e54fdd9cd84458aec69a313932be647eb9f0e90897e2cfe3b712289976dc22 gamecode/hc/h2/progs2.dat
+              d750a38babca543bb40cb8ed82bf7ac61460cecba9c0755dcfc71ff4d1a99fb1 gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1172,29 +1172,32 @@
           # compiler, so building with it is what "unmodified" means for
           # the variant.  A bump changes four pinned images (the three in
           # packages.gamecode and the variant's) and needs one audit
-          # covering all of them, as #796's did.  Pinned at 1.0.5.  1.0.3
+          # covering all of them, as #796's did.  Pinned at 1.0.6.  1.0.3
           # fixed the three miscompiles we reported upstream (jsHexen2-hcc
           # issues #1 to #3: temporaries across recursion, arguments 3+
           # overwritten by a later call, field parameters named like fields),
           # 1.0.4 the next two (#4, #5: a parameter named like a global, or
           # a vector whose component name is taken, shifted later arguments).
+          # 1.0.6 reads builtin numbers exactly and rejects #0 and negative
+          # ones (#6, a builtin given a different entry point per build); it
+          # changed only the version stamp in our four images.
           #
           # Built from source, unpatched.  The tree is written for MSVC, so
           # two things are supplied from outside it: -std=gnu89, because its
           # `typedef enum { false, true } qboolean` is not valid C23, and
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
-          # Checked against upstream's own win32 hcc.exe (v1.0.5 release,
+          # Checked against upstream's own win32 hcc.exe (v1.0.6 release,
           # run under Wine): both compile fbbfb36 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
-            version = "1.0.5";
+            version = "1.0.6";
 
             src = pkgs.fetchFromGitHub {
               owner = "KoMiKoZa";
               repo = "jsHexen2-hcc";
-              rev = "00925e714d8a6ba4b12f3bea6ea6c6f42267f55b";	# v1.0.5
-              hash = "sha256-+KmyRGPK26tGaIFJo3IOGoMIdl4Rq2zaKckBgyI1bzw=";
+              rev = "8488abe9dd52cd0af4420abe15ef938a70e033fe";	# v1.0.6
+              hash = "sha256-NlCLXD0f1fItNuiBTihUMuJHwrTwtlDN9hfTQelJcYY=";
             };
 
             dontConfigure = true;
@@ -1308,7 +1311,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=6f3f0deaacfc3f41b81eb3a3489bda5742b389adfb7a80f310aaf857f7f58617
+              want=291847a1a4510bbdb84165f1edca87515c60647a64534f61340237debba47ea7
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
@@ -1327,7 +1330,7 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.5 (00925e7)"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.6 (8488abe)"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt

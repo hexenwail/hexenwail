@@ -37,7 +37,7 @@ Needs only `.#jshexen2-hcc` and `.#hcc-hw`; no SDL, GL or codecs. A few
 seconds per tree.
 
 `h2` (`progs.dat`, `progs2.dat`) and `portals` are compiled by upstream
-[jsHexen2-hcc](https://github.com/KoMiKoZa/jsHexen2-hcc) 1.0.5, consumed as-is
+[jsHexen2-hcc](https://github.com/KoMiKoZa/jsHexen2-hcc) 1.0.6, consumed as-is
 (#796): one compiler for the single-player gamecode, maintained upstream, with
 our findings reported there (#792) rather than ported into our fork's `hcc`.
 It runs from inside each tree, because `-src` would put the path into every

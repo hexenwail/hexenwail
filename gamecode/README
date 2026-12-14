@@ -42,11 +42,27 @@ The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 -------------------------------------------------------------------
 The same pinned commit also ships whole, as a game-code setting of its own:
 flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
-unmodified, with upstream's compiler (jsHexen2-hcc 1.0.5, built from source
+unmodified, with upstream's compiler (jsHexen2-hcc 1.0.6, built from source
 as packages.jshexen2-hcc, which also builds our h2 and portals since
 GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
+
+Re-audit for jsHexen2-hcc 1.0.6 (8488abe), same source (fbbfb36):
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.6 and
+  upstream's win32 hcc.exe (v1.0.6 release; zip sha256 9e461d4d...51e7e,
+  the asset digest GitHub lists; hcc.exe sha256 3879dd69...910aa, the one
+  the release notes give; under Wine 11) compile fbbfb36 to the same file,
+  1035696 bytes, sha256
+  291847a1a4510bbdb84165f1edca87515c60647a64534f61340237debba47ea7.
+- Against the 1.0.5 image of the same source: one byte differs, the
+  compiler's stamp ("jsHexen2-hcc 1.0.5 -ot" now reads 1.0.6), which no
+  def, function or global refers to.  The same holds for our three images
+  of unchanged source: h2 progs.dat, progs2.dat and portals progs.dat
+  each differ from their 1.0.5 build in that one byte and nothing else.
+  1.0.6's fixes (builtin numbers read exactly, #0 and negative ones
+  rejected, -asm, frame-name storage) change no code in any tree, and the
+  hcc warning allowlist still matches.
 
 Re-audit for jsHexen2-hcc 1.0.5 (00925e7), same source (fbbfb36):
 - Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.5 and
