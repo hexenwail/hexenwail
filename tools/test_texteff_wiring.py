@@ -248,17 +248,58 @@ for path in (W, WO, A):
 for path in (W, WO):
     if frag_tex(path, "u_detailtex") is None:
         errors.append(f"{path}: no u_detailtex sampler")
-    if not re.search(r"CausticsColor\s*\(\s*u_caustictex", strip(read(path))):
-        errors.append(f"{path}: caustics do not go through CausticsColor")
+    if not re.search(r"texture\s*\(\s*u_detailtex\s*,\s*DetailUV\s*\(", strip(read(path))):
+        errors.append(f"{path}: the detail texture must tile in texel space (DetailUV)")
 if frag_tex(W, "u_caustictex") != frag_tex(WO, "u_caustictex") or \
    frag_tex(W, "u_detailtex") != frag_tex(WO, "u_detailtex"):
     errors.append("sworld_frag / sworld_opaque_frag: the TextEff samplers must share slots")
-if not re.search(r"CausticsColor\s*\(\s*u_caustictex", strip(read(A))):
-    errors.append(f"{A}: caustics do not go through CausticsColor")
+
+# The procedural caustics stay bit-identical to master's, so a player without
+# the pack sees exactly what master drew: the value computed as
+# `c = Caustics(v_worldxy, <time>);` and applied in master's evaluation order,
+# (rgb * c) * intensity.  `rgb * (c * intensity)` rounds differently in about
+# a third of float32 inputs, and the two world twins must not differ.  The
+# textured arm is the only other one: a modulate around the frame mean.
+PROC = {W: "u_caustics", WO: "u_caustics", A: "u_alias_caustics"}
+for path, u in PROC.items():
+    code = re.sub(r"\s+", " ", strip(read(path)))
+    if not re.search(r"\bc = Caustics\(v_worldxy, %s\.y\);" % u, code):
+        errors.append(f"{path}: the procedural value must be `c = Caustics(v_worldxy, {u}.y);`")
+    apply = re.findall(r"color\.rgb \+= color\.rgb \* [^;]*;", code)
+    want = f"color.rgb += color.rgb * c * {u}.x;"
+    if apply != [want]:
+        errors.append(f"{path}: the procedural caustics must be applied exactly as master, `{want}` "
+                      f"(found {apply})")
+    if len(re.findall(r"color\.rgb \*= CausticsModulate\(", code)) != 1:
+        errors.append(f"{path}: the TextEff caustics must be one CausticsModulate")
+    if not re.search(r"if \(u_caustics_tex\.x > 0\.0\) (?:\{ )?color\.rgb \*= CausticsModulate\([^;]*; "
+                     r"(?:\} )?else (?:\{ )?(?:float c = Caustics\([^;]*; )?" + re.escape(want), code):
+        errors.append(f"{path}: the textured and procedural arms must be one if/else on u_caustics_tex.x")
 inc = strip(read("engine/shaders/caustics.inc"))
-cc = body_of(inc, r"vec3\s+CausticsColor\s*\([^)]*\)")
-if cc is None or not re.search(r"return\s+vec3\s*\(\s*Caustics\s*\(", cc):
-    errors.append("caustics.inc: CausticsColor must fall back to the procedural Caustics()")
+mod = body_of(inc, r"vec3\s+CausticsModulate\s*\([^)]*\)")
+if mod is None or not re.search(r"vec3\(1\.0\) \+ \(texel - vec3\(0\.5\)\)", mod):
+    errors.append("caustics.inc: CausticsModulate must modulate around 0.5, the re-centred mean")
+gl = strip(read(GL_TEXTEFF))
+lc = body_of(gl, r"static\s+int\s+R_TextEff_LoadCaustics\s*\(\s*void\s*\)")
+if lc is None or not re.search(r"TextEff_MeanLuma\s*\(", lc) or \
+        not re.search(r"TextEff_CenterOnMean\s*\([^;]*\);\s*tex\s*=\s*GL_LoadTexture", lc):
+    errors.append("gl_texteff.c: the caustic frames must be re-centred on the set's mean before upload")
+ap = body_of(gl, r"void\s+R_TextEff_Apply\s*\(\s*void\s*\)")
+if ap is None or not re.search(r"R_SetCausticsTexture\s*\(\s*0\.0f", ap) or \
+        not re.search(r"R_SetWorldDetail\s*\(\s*0\.0f", ap):
+    errors.append("gl_texteff.c: R_TextEff_Apply must clear the uniform side's caustic and detail state")
+# NaN-proof cvar reads: every float cvar the draws read goes through the clamp
+for cv in ("r_detail_alpha", "r_detail_scale", "crosshair_image_size", "crosshair_image_alpha",
+           "r_bloodscreen_alpha"):
+    if not re.search(r"R_TextEff_Clamp\s*\(\s*%s\.value" % cv, gl):
+        errors.append(f"gl_texteff.c: {cv} must be read through R_TextEff_Clamp (NaN-safe)")
+clp = body_of(gl, r"static\s+float\s+R_TextEff_Clamp\s*\([^)]*\)")
+if clp is None or "!(v == v)" not in clp:
+    errors.append("gl_texteff.c: R_TextEff_Clamp must reject NaN")
+# the blood pick must not draw from libc's stream, which gamecode shares
+pd = body_of(strip(read(VIEW)), r"void\s+V_ParseDamage\s*\(\s*void\s*\)")
+if pd is None or re.search(r"\brand\s*\(", pd) or not re.search(r"TextEff_Rand\s*\(", pd):
+    errors.append("view.c: V_ParseDamage must pick the blood image with TextEff_Rand, never rand ()")
 if not re.search(r"highp\s+vec4\s+u_ftexeff\s*;\s*/\*\s*144", read("engine/shaders/uniforms.inc")):
     errors.append("uniforms.inc: FragParams must carry u_ftexeff at 144")
 if not re.search(r"float\s+texeff\[4\]\s*;\s*/\*\s*144", read("engine/h2shared/gl_uniforms.h")):

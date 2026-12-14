@@ -76,6 +76,7 @@ static	cvar_t	alias_bloodscr = {"bloodscr", "0", CVAR_NONE};
 static	cvar_t	alias_bloodscrtime = {"bloodscrtime", "1", CVAR_NONE};
 static	cvar_t	alias_bloodscralpha = {"bloodscralpha", "1", CVAR_NONE};
 texteff_blood_t	v_bloodscreen;
+static unsigned int	v_bloodscreen_rng = 0x2545F491u;	/* TextEff_Rand, not rand (): see texteff.h */
 
 /* v_gunkick -- ported from Ironwail / QuakeSpasm (johnfitz).  uhexen2-g7a9
  *   0  no weapon kick at all
@@ -437,7 +438,7 @@ void V_ParseDamage (void)
 	 * says: only the GL and SDL_GPU renderers draw it, and they read the
 	 * cvar there. */
 	TextEff_BloodHit (&v_bloodscreen, cl.time, TextEff_BloodAmount (armor, blood),
-			  r_bloodscreen_time.value, rand ());
+			  r_bloodscreen_time.value, (int) (TextEff_Rand (&v_bloodscreen_rng) >> 1));
 
 	cl.cshifts[CSHIFT_DAMAGE].percent += 3 * count;
 	if (cl.cshifts[CSHIFT_DAMAGE].percent < 0)

@@ -152,10 +152,14 @@ void main() {
     vec3 matspec = vec3(0.0);
     /* The caustic light, fetched here, before the discard, for the reason
      * the material maps below are (a TextEff frame is a texture read). */
-    vec3 caust = vec3(0.0);
-    if (u_alias_caustics.x > 0.0)
-        caust = CausticsColor(u_caustictex, v_worldxy, u_alias_caustics.y, u_caustics_tex)
-              * u_alias_caustics.x;
+    vec3 causttex = vec3(0.5);
+    float c = 0.0;
+    if (u_alias_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+        else
+            c = Caustics(v_worldxy, u_alias_caustics.y);
+    }
     if (u_alias_material.x > 0.0 || u_alias_material.y > 0.0) {
         vec4 m = MaterialShadeDir(u_texture3, u_texture4, uv, v_matpos,
                                   u_alias_lightdir,
@@ -185,8 +189,14 @@ void main() {
      * identical highlight band.  v_worldxy is world space on every vertex
      * shader that links against this fragment shader.  Gated by
      * u_alias_caustics.x, which C leaves at 0 for every non-alias batch that
-     * shares this program.  uhexen2-0gn3. */
-    color.rgb += color.rgb * caust;
+     * shares this program.  uhexen2-0gn3.  A TextEff frame modulates around
+     * its mean instead, as sworld_frag's does (#808). */
+    if (u_alias_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            color.rgb *= CausticsModulate(causttex, u_alias_caustics.x);
+        else
+            color.rgb += color.rgb * c * u_alias_caustics.x;
+    }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);
     color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));

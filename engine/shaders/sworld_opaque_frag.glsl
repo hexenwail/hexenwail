@@ -133,13 +133,19 @@ void main() {
     vec4 color = tex * lm * v_color;
     /* TextEff detail and caustics (#808); see sworld_frag. */
     if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
-        color.rgb *= mix(vec3(1.0), texture(u_detailtex, tc * u_detail.y).rgb * 2.0, u_detail.x);
+        color.rgb *= mix(vec3(1.0), texture(u_detailtex, DetailUV(tc, u_texture0, u_detail.y)).rgb * 2.0, u_detail.x);
     color.rgb *= u_overbright;      /* Ironwail-style overbright (uhexen2-f29y) */
     vec3 fb = texture(u_texture2, tc).rgb * (1.0 - u_lightdebug.y);
     color.rgb += fb;
     color.rgb += matspec;
-    if (u_caustics.x > 0.0)
-        color.rgb += color.rgb * CausticsColor(u_caustictex, v_worldxy, u_caustics.y, u_caustics_tex) * u_caustics.x;
+    if (u_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0) {
+            color.rgb *= CausticsModulate(CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex), u_caustics.x);
+        } else {
+            float c = Caustics(v_worldxy, u_caustics.y);
+            color.rgb += color.rgb * c * u_caustics.x;
+        }
+    }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);
     color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));

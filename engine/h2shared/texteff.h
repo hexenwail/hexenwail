@@ -78,6 +78,26 @@ int	TextEff_LoadSequence (const char *base, unsigned int *out, int max,
 int	TextEff_CausticFrame (double t, int count);
 
 /*
+ * Caustic frames are drawn as a modulate around their own average
+ * (engine/shaders/caustics.inc CausticsModulate), so the floor keeps its
+ * brightness and the pattern carries the effect.  The renderer re-centres
+ * the frames before upload: TextEff_MeanLuma accumulates the Rec. 601
+ * luminance of `npix` RGBA texels into *sum / *count (call it once per frame
+ * of the set), and TextEff_CenterOnMean shifts every channel so that mean
+ * lands on 128, clamped to 0..255.  0.5 in the shader is then "average".
+ */
+void	TextEff_MeanLuma (const unsigned char *rgba, int npix, double *sum, double *count);
+void	TextEff_CenterOnMean (unsigned char *rgba, int npix, double mean);
+
+/*
+ * The client's own random numbers (xorshift32), for the blood screen's image
+ * pick.  Not rand(): libc's stream is the one the server's gamecode draws
+ * from (PF_random in a listen server), and a damage event must not move it.
+ * *state must be nonzero; 0 is replaced by a fixed seed.
+ */
+unsigned int	TextEff_Rand (unsigned int *state);
+
+/*
  * Blood screen state.  One per client, written on every damage event, read
  * by the renderer each frame.  Semantics (jsHexen2's own are not known):
  *

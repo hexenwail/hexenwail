@@ -142,7 +142,7 @@ r_bloodscreen 1       // blood screen on damage
 | `r_caustics_texture` | 1 | `gl_caustictexture` | 1: the pack's caustic frames when present. 0: the built-in pattern |
 | `r_caustics_intensity` | 0.35 | `gl_causticalpha` | Strength of the caustics, either kind |
 | `r_detail` | 0 | `gl_detailtexture` | Detail texture on world surfaces (not on liquids) |
-| `r_detail_scale` | 4 | `gl_detailscale` | Detail repeats per repeat of the wall's own texture; higher is finer |
+| `r_detail_scale` | 8 | `gl_detailscale` | Detail repeats per 256 pixels of the wall's own texture; higher is finer |
 | `r_detail_alpha` | 0.5 | `gl_detailalpha` | Strength of the detail grain, 0 to 1 |
 | `crosshair_image` | -1 | `crosshairtype` | Which `crossNN` image to draw; -1 for the built-in crosshair. Needs `crosshair` set to 1 or 2 |
 | `crosshair_image_size` | 1 | `crosshairsize` | Scale of the image's own size. `scr_crosshairscale` still applies on top |
@@ -164,11 +164,23 @@ known. Where it mattered, Hexenwail picked the following:
   splatter is still more than half visible keeps the same image, so steady
   damage (lava, a lightning stream) builds up one splatter instead of
   flickering between them.
+- **Caustics.** The pack's frames darken and brighten the surface around
+  its own colour, so the floor keeps its overall brightness and the light
+  pattern carries the effect. (The built-in pattern only brightens, as it
+  always has.)
 - **Detail texture.** The image is a grey grain around mid-grey, and it
   darkens or brightens the wall around its own colour, so the overall
-  brightness stays about the same.
+  brightness stays about the same. The grain is sized by the wall
+  texture's pixels, so it is the same size on every wall. A replacement
+  pack with textures four times as large makes it four times finer; divide
+  `r_detail_scale` by four to match.
 - **Crosshair image.** The image is drawn at its own pixel size, centred
   where the built-in crosshair goes.
+
+Known behaviour of the blood screen: it runs on the game clock, so a
+splatter on screen when you pause stays there, unfaded, until you unpause.
+When you skip through a demo, splatters follow the demo's clock, so one can
+appear already partly faded, or not at all.
 
 `r_texteff` in the console lists what loaded, and prints
 `No detail texture loaded` when `detail` is missing. The images are loaded

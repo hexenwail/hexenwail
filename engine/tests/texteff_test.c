@@ -226,6 +226,66 @@ static void TestBlood (void)
 	CHECK (b.pick == 9 && b.start == 11.5, "an armor-only hit restarted the fade");
 }
 
+/* The caustic frames are re-centred so their mean luminance lands on 128
+ * (the shader's 0.5), with the spread kept and clamped at the ends. */
+static void TestCenterOnMean (void)
+{
+	unsigned char	a[4 * 4], b[4 * 4];
+	double		sum = 0.0, count = 0.0, s2 = 0.0, c2 = 0.0;
+	int		i;
+
+	for (i = 0; i < 4; i++)
+	{
+		a[i * 4 + 0] = a[i * 4 + 1] = a[i * 4 + 2] = (unsigned char) (150 + 20 * i);	/* 150..210 */
+		b[i * 4 + 0] = b[i * 4 + 1] = b[i * 4 + 2] = (unsigned char) (160 + 20 * i);	/* 160..220 */
+		a[i * 4 + 3] = b[i * 4 + 3] = 255;
+	}
+	/* the mean is the whole set's: (180 + 190) / 2 = 185 */
+	TextEff_MeanLuma (a, 4, &sum, &count);
+	TextEff_MeanLuma (b, 4, &sum, &count);
+	CHECK (count == 8.0 && sum / count > 184.99 && sum / count < 185.01, "set mean %f", sum / count);
+	TextEff_CenterOnMean (a, 4, sum / count);
+	TextEff_CenterOnMean (b, 4, sum / count);
+	CHECK (a[0] == 93 && a[12] == 153 && b[0] == 103 && b[12] == 163, "shift by -57: %d %d %d %d",
+	       a[0], a[12], b[0], b[12]);
+	CHECK (a[3] == 255, "alpha is not shifted");
+	TextEff_MeanLuma (a, 4, &s2, &c2);
+	TextEff_MeanLuma (b, 4, &s2, &c2);
+	CHECK (s2 / c2 > 127.99 && s2 / c2 < 128.01, "re-centred mean %f", s2 / c2);
+	/* clamped, not wrapped */
+	a[0] = 250;
+	TextEff_CenterOnMean (a, 1, 10.0);
+	CHECK (a[0] == 255, "a texel past 255 wrapped to %d", a[0]);
+	a[0] = 5;
+	TextEff_CenterOnMean (a, 1, 250.0);
+	CHECK (a[0] == 0, "a texel below 0 wrapped to %d", a[0]);
+	/* a nonsense mean leaves the frame alone */
+	a[0] = 77;
+	TextEff_CenterOnMean (a, 1, 0.0 / 0.0);
+	CHECK (a[0] == 77, "a NaN mean moved the texel");
+}
+
+/* The client's generator: deterministic, never stuck at 0, and not libc's. */
+static void TestRand (void)
+{
+	unsigned int	s = 1, t = 1, z = 0, v, w;
+	int		i, same = 1;
+
+	srand (12345);
+	v = (unsigned int) rand ();
+	srand (12345);
+	for (i = 0; i < 100; i++)
+	{
+		if (TextEff_Rand (&s) != TextEff_Rand (&t))
+			same = 0;
+	}
+	w = (unsigned int) rand ();
+	CHECK (same, "two generators from one seed disagree");
+	CHECK (v == w, "TextEff_Rand moved libc's rand () stream");
+	CHECK (TextEff_Rand (&z) != 0 && z != 0, "a zero state stays zero");
+	CHECK (s != 1, "the state did not advance");
+}
+
 int main (void)
 {
 	TestFrameNames ();
@@ -235,6 +295,8 @@ int main (void)
 	TestAbsent ();
 	TestCausticFrame ();
 	TestBlood ();
+	TestCenterOnMean ();
+	TestRand ();
 
 	if (failures)
 	{

@@ -27,10 +27,11 @@
  * r_caustics already draws, with the pack's art in place of the procedural
  * pattern.  0 keeps the procedural one. */
 cvar_t	r_caustics_texture = {"r_caustics_texture", "1", CVAR_ARCHIVE};
-/* Detail texture: strength 0..1 of the modulate, and repeats per diffuse
- * texture repeat.  Off by default: it changes how every wall looks. */
+/* Detail texture: strength 0..1 of the modulate, and repeats per 256 texels
+ * of the wall's own texture (caustics.inc DetailUV), so the grain is one size
+ * on every wall.  Off by default: it changes how every wall looks. */
 cvar_t	r_detail = {"r_detail", "0", CVAR_ARCHIVE};
-cvar_t	r_detail_scale = {"r_detail_scale", "4", CVAR_ARCHIVE};
+cvar_t	r_detail_scale = {"r_detail_scale", "8", CVAR_ARCHIVE};
 cvar_t	r_detail_alpha = {"r_detail_alpha", "0.5", CVAR_ARCHIVE};
 /* Image crosshair: the TextEff/crossNN to draw, -1 for the built-in one.
  * Size multiplies the image's own pixel size, on the crosshair canvas
@@ -44,7 +45,7 @@ cvar_t	crosshair_image_alpha = {"crosshair_image_alpha", "1", CVAR_ARCHIVE};
 static cvar_t	alias_gl_caustictexture = {"gl_caustictexture", "1", CVAR_NONE};
 static cvar_t	alias_gl_causticalpha = {"gl_causticalpha", "0.35", CVAR_NONE};
 static cvar_t	alias_gl_detailtexture = {"gl_detailtexture", "0", CVAR_NONE};
-static cvar_t	alias_gl_detailscale = {"gl_detailscale", "4", CVAR_NONE};
+static cvar_t	alias_gl_detailscale = {"gl_detailscale", "8", CVAR_NONE};
 static cvar_t	alias_gl_detailalpha = {"gl_detailalpha", "0.5", CVAR_NONE};
 static cvar_t	alias_crosshairtype = {"crosshairtype", "-1", CVAR_NONE};
 static cvar_t	alias_crosshairsize = {"crosshairsize", "1", CVAR_NONE};
@@ -69,6 +70,13 @@ typedef struct
 	qboolean clamp;		/* a screen image, not a tiled one */
 	int	*w, *h;		/* per frame, or NULL */
 	int	count, max;
+	/* Decode only, upload later (the caustics, re-centred on the whole
+	 * set's mean first): the frames are kept here and the "handle"
+	 * returned is the frame number plus one. */
+	qboolean defer;
+	byte	*pixels[TEXTEFF_MAX_CAUSTICS];
+	char	names[TEXTEFF_MAX_CAUSTICS][MAX_QPATH];
+	qboolean alpha[TEXTEFF_MAX_CAUSTICS];
 } texeff_load_t;
 
 static unsigned int R_TextEff_Load (const char *name, void *vctx)
@@ -82,6 +90,20 @@ static unsigned int R_TextEff_Load (const char *name, void *vctx)
 	data = IMG_LoadExternalTexture (name, &w, &h, &has_alpha);
 	if (!data)
 		return 0;
+	if (ctx->defer)
+	{
+		if (ctx->count >= ctx->max)
+		{
+			free (data);
+			return 0;
+		}
+		ctx->pixels[ctx->count] = data;
+		ctx->alpha[ctx->count] = has_alpha;
+		q_strlcpy (ctx->names[ctx->count], name, MAX_QPATH);
+		ctx->w[ctx->count] = w;
+		ctx->h[ctx->count] = h;
+		return (unsigned int) ++ctx->count;
+	}
 	flags = ctx->flags | TEX_RGBA;
 	if (has_alpha)
 		flags |= TEX_ALPHA;
@@ -103,20 +125,61 @@ static unsigned int R_TextEff_Load (const char *name, void *vctx)
 	return tex;
 }
 
+/* The caustic frames: decoded, re-centred on the set's mean luminance
+ * (TextEff_CenterOnMean, for the shader's CausticsModulate), uploaded. */
+static int R_TextEff_LoadCaustics (void)
+{
+	static texeff_load_t	c;	/* 64 frame names: off the stack */
+	unsigned int		handles[TEXTEFF_MAX_CAUSTICS];
+	int			cw[TEXTEFF_MAX_CAUSTICS], ch[TEXTEFF_MAX_CAUSTICS];
+	double			sum = 0.0, count = 0.0;
+	int			i, n, loaded = 0;
+	GLuint			tex;
+
+	memset (&c, 0, sizeof(c));
+	c.defer = true;
+	c.w = cw;
+	c.h = ch;
+	c.max = TEXTEFF_MAX_CAUSTICS;
+	n = TextEff_LoadSequence ("caust", handles, TEXTEFF_MAX_CAUSTICS, R_TextEff_Load, &c);
+	for (i = 0; i < n; i++)
+		TextEff_MeanLuma (c.pixels[i], cw[i] * ch[i], &sum, &count);
+	for (i = 0; i < n; i++)
+	{
+		if (count > 0.0)
+			TextEff_CenterOnMean (c.pixels[i], cw[i] * ch[i], sum / count);
+		tex = GL_LoadTexture (c.names[i], c.pixels[i], cw[i], ch[i],
+				      TEX_MIPMAP | TEX_UNCOMPRESSED | TEX_RGBA | (c.alpha[i] ? TEX_ALPHA : 0));
+		free (c.pixels[i]);
+		/* a frame that failed to upload ends the set, as a missing one does */
+		if (loaded == i && tex && tex != GL_UNUSED_TEXTURE)
+			caust_tex[loaded++] = tex;
+	}
+	return loaded;
+}
+
 void R_TextEff_Apply (void)
 {
-	texeff_load_t	tiled = { TEX_MIPMAP | TEX_UNCOMPRESSED, false, NULL, NULL, 0, 0 };
-	texeff_load_t	screen = { TEX_LINEAR | TEX_UNCOMPRESSED, true, NULL, NULL, 0, 0 };
+	static texeff_load_t	tiled, screen;	/* the deferral arrays: off the stack */
+
+	memset (&tiled, 0, sizeof(tiled));
+	tiled.flags = TEX_MIPMAP | TEX_UNCOMPRESSED;
+	memset (&screen, 0, sizeof(screen));
+	screen.flags = TEX_LINEAR | TEX_UNCOMPRESSED;
+	screen.clamp = true;
 
 	/* The names held from before this call were purged with the range
-	 * they sat in, or are about to be found again by identifier. */
+	 * they sat in, or are about to be found again by identifier.  The
+	 * uniform side forgets them too, so nothing samples a dead name before
+	 * the next R_TextEff_SetupFrame. */
 	caust_count = cross_count = blood_count = 0;
 	detail_tex = cur_caustic = cur_detail = 0;
+	R_SetCausticsTexture (0.0f, 1.0f / TEXTEFF_CAUSTIC_TILE);
+	R_SetWorldDetail (0.0f, 1.0f);
 	if (cls.state == ca_dedicated)
 		return;
 
-	caust_count = TextEff_LoadSequence ("caust", caust_tex, TEXTEFF_MAX_CAUSTICS,
-					    R_TextEff_Load, &tiled);
+	caust_count = R_TextEff_LoadCaustics ();
 	detail_tex = R_TextEff_Load (TEXTEFF_DIR "detail", &tiled);
 
 	screen.w = cross_w;
@@ -188,6 +251,19 @@ void R_TextEff_InitProgram (GLuint program)
 	R_ProgramSamplerUnit (program, loc, "u_detailtex", TEXEFF_DETAIL_TMU);
 }
 
+/* v in [lo, hi], or fallback when it is not a number at all: every test is
+ * written so NaN fails it (a cvar set to "nan" parses as NaN). */
+static float R_TextEff_Clamp (float v, float lo, float hi, float fallback)
+{
+	if (!(v == v))
+		return fallback;
+	if (!(v >= lo))
+		return lo;
+	if (!(v <= hi))
+		return hi;
+	return v;
+}
+
 void R_TextEff_SetupFrame (double time)
 {
 	float	strength;
@@ -196,12 +272,10 @@ void R_TextEff_SetupFrame (double time)
 		    ? caust_tex[TextEff_CausticFrame (time, caust_count)] : 0;
 	R_SetCausticsTexture (cur_caustic ? 1.0f : 0.0f, 1.0f / TEXTEFF_CAUSTIC_TILE);
 
-	strength = r_detail_alpha.value;
-	if (strength > 1.0f)
-		strength = 1.0f;
+	strength = R_TextEff_Clamp (r_detail_alpha.value, 0.0f, 1.0f, 0.0f);
 	cur_detail = (r_detail.integer && detail_tex && strength > 0.0f) ? detail_tex : 0;
 	R_SetWorldDetail (cur_detail ? strength : 0.0f,
-			  r_detail_scale.value > 0.0f ? r_detail_scale.value : 1.0f);
+			  R_TextEff_Clamp (r_detail_scale.value, 0.01f, 4096.0f, 1.0f));
 }
 
 void R_TextEff_BindUnits (void)
@@ -242,11 +316,9 @@ qboolean R_TextEff_DrawCrosshair (int x, int y)
 
 	if (i < 0 || i >= cross_count)
 		return false;
-	s = crosshair_image_size.value > 0.0f ? crosshair_image_size.value : 1.0f;
-	a = crosshair_image_alpha.value;
-	if (a > 1.0f)
-		a = 1.0f;
-	if (a <= 0.0f)
+	s = R_TextEff_Clamp (crosshair_image_size.value, 0.01f, 64.0f, 1.0f);
+	a = R_TextEff_Clamp (crosshair_image_alpha.value, 0.0f, 1.0f, 0.0f);
+	if (!(a > 0.0f))
 		return true;	/* asked for, and asked to be invisible */
 	w = cross_w[i] * s;
 	h = cross_h[i] * s;
@@ -261,11 +333,11 @@ void R_TextEff_DrawBlood (void)
 	if (!r_bloodscreen.integer || !blood_count || cl.intermission)
 		return;
 	a = TextEff_BloodStrength (&v_bloodscreen, cl.time, r_bloodscreen_time.value)
-	  * r_bloodscreen_alpha.value;
+	  * R_TextEff_Clamp (r_bloodscreen_alpha.value, 0.0f, 1.0f, 0.0f);
+	if (!(a > 0.0f))
+		return;
 	if (a > 1.0f)
 		a = 1.0f;
-	if (a <= 0.0f)
-		return;
 	GL_SetCanvas (CANVAS_DEFAULT);
 	R_TextEff_Quad (blood_tex[v_bloodscreen.pick % blood_count], 0, 0, vid.width, vid.height, a);
 }

@@ -66,6 +66,44 @@ int TextEff_CausticFrame (double t, int count)
 	return (int) fmod (floor (t * TEXTEFF_CAUSTIC_FPS), (double) count);
 }
 
+void TextEff_MeanLuma (const unsigned char *rgba, int npix, double *sum, double *count)
+{
+	int	i;
+
+	for (i = 0; i < npix; i++, rgba += 4)
+		*sum += 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2];
+	if (npix > 0)
+		*count += npix;
+}
+
+void TextEff_CenterOnMean (unsigned char *rgba, int npix, double mean)
+{
+	int	i, c, v, shift;
+
+	if (!(mean >= 0.0 && mean <= 255.0))
+		return;
+	shift = 128 - (int) floor (mean + 0.5);
+	for (i = 0; i < npix; i++, rgba += 4)
+	{
+		for (c = 0; c < 3; c++)
+		{
+			v = rgba[c] + shift;
+			rgba[c] = (unsigned char) (v < 0 ? 0 : v > 255 ? 255 : v);
+		}
+	}
+}
+
+unsigned int TextEff_Rand (unsigned int *state)
+{
+	unsigned int	x = *state ? *state : 0x9E3779B9u;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	*state = x;
+	return x;
+}
+
 void TextEff_BloodReset (texteff_blood_t *b)
 {
 	b->start = -1.0;

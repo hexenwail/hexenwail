@@ -262,13 +262,13 @@ def digest(fns):
 # offset (ClusteredDlight hands DlShadowFactor its world normal; front-facing
 # lights only, capped, toward the light's side, after review); ES untouched.
 # All four moved with #808's jsHexen2 TextEff maps, which both tiers draw: the
-# detail modulate and the caustics through CausticsColor (caustics.inc), whose
-# procedural arm is the old Caustics() call unchanged.
+# detail modulate (DetailUV) and the TextEff caustics modulate (caustics.inc);
+# the procedural arm keeps master's expression (tools/test_texteff_wiring.py).
 GOLDEN = {
-    ("sworld_frag", "desk"): "3f762a07c3990b94",
-    ("sworld_frag", "es"): "aea8f60a80d35d2a",
-    ("sworld_opaque_frag", "desk"): "5ec6be1b7c61ca8b",
-    ("sworld_opaque_frag", "es"): "8f370c8258ddc0b4",
+    ("sworld_frag", "desk"): "6010ea620a1de7d2",
+    ("sworld_frag", "es"): "63a8203080034e3f",
+    ("sworld_opaque_frag", "desk"): "4ae31170468ea0a8",
+    ("sworld_opaque_frag", "es"): "5ea61d52043e7a17",
 }
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}

@@ -173,15 +173,23 @@ void main() {
     vec3 fb = texture(u_texture2, uv).rgb * (1.0 - u_lightdebug.y);
     /* jsHexen2 TextEff maps (#808), fetched before the discard for the
      * reason above.  Detail: a grey grain around 0.5, so x2 is a modulate
-     * that leaves the average where it was; off in the r_lightmap view,
-     * which has no diffuse to modulate.  Caustics: the frame C bound, or the
-     * procedural pattern, scaled by the intensity (0 = not underwater). */
+     * that leaves the average where it was; tiled in the diffuse texture's
+     * texel space (a Quake texel is about a world unit), u_detail.y repeats
+     * per 256 texels, so the grain is one size across walls whose textures
+     * differ in size; off in the r_lightmap view, which has no diffuse to
+     * modulate.  Caustics: the TextEff frame C bound, or the procedural
+     * pattern (0 intensity = not underwater). */
     vec3 detail = vec3(1.0);
     if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
-        detail = mix(vec3(1.0), texture(u_detailtex, uv * u_detail.y).rgb * 2.0, u_detail.x);
-    vec3 caust = vec3(0.0);
-    if (u_caustics.x > 0.0)
-        caust = CausticsColor(u_caustictex, v_worldxy, u_caustics.y, u_caustics_tex) * u_caustics.x;
+        detail = mix(vec3(1.0), texture(u_detailtex, DetailUV(uv, u_texture0, u_detail.y)).rgb * 2.0, u_detail.x);
+    vec3 causttex = vec3(0.5);
+    float c = 0.0;
+    if (u_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+        else
+            c = Caustics(v_worldxy, u_caustics.y);
+    }
     /* Material maps.  Branch is uniform-static and therefore coherent across
      * the whole draw, so a map with no _norm/_bump/_gloss anywhere -- or a
      * user with r_materialmaps 0 -- pays one scalar compare per fragment and
@@ -209,10 +217,16 @@ void main() {
     color.rgb += matspec;
     /* Underwater caustics: gated by u_caustics.x (set to 0 by C when the
      * view leaf is not CONTENTS_WATER or the cvar is off, otherwise to
-     * r_caustics_intensity), sampled into caust above.  Applied as a
-     * brightness multiplier so dark areas still receive a visible highlight
-     * band.  uhexen2-6bfm. */
-    color.rgb += color.rgb * caust;
+     * r_caustics_intensity), sampled above.  Applied as a brightness
+     * multiplier so dark areas still receive a visible highlight band.
+     * uhexen2-6bfm.  A TextEff frame modulates around its mean instead
+     * (caustics.inc, #808). */
+    if (u_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            color.rgb *= CausticsModulate(causttex, u_caustics.x);
+        else
+            color.rgb += color.rgb * c * u_caustics.x;
+    }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);
     color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));
