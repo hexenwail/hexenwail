@@ -109,7 +109,7 @@ presses.
 
 ### 1. Hexen II retail data — `data1/pak0.pak`, `data1/pak1.pak`
 
-From your own Hexen II copy, patched to v1.11. A CD install needs uHexen2's `h2patch` for that; it ships with its `patchdat/` files in the [Hammer of Thyrion 1.5.9 packages](https://sourceforge.net/projects/uhexen2/files/Hammer%20of%20Thyrion/1.5.9/). Not redistributable. Without it:
+From your own Hexen II copy (not redistributable), patched to v1.11. A CD install needs uHexen2's `h2patch` for that; it ships with its `patchdat/` files in the [Hammer of Thyrion 1.5.9 packages](https://sourceforge.net/projects/uhexen2/files/Hammer%20of%20Thyrion/1.5.9/). Without it:
 
     FATAL ERROR: Unable to find a proper Hexen II installation.
 
