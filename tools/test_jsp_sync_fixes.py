@@ -115,6 +115,28 @@ class SyncVM(two_calls.VM):
         self.called = []
         self.cvars = {}
         self.next_ent = 10
+        self.real_vectors = False   # makevectors sets v_forward/right/up
+        self.origins = []           # setorigin calls: (entity, vector)
+        self.trace_fractions = []   # trace_fraction of each trace, then 1.0
+
+    def vec(self, ofs):
+        return [self.f(ofs + i) for i in range(3)]
+
+    def setvec(self, ofs, v):
+        for i in range(3):
+            self.setf(ofs + i, v[i])
+
+    def makevectors(self, ang):
+        """mathlib.c AngleVectors, into the v_* globals."""
+        import math
+        p, y, r = (math.radians(a) for a in ang)
+        sp, cp, sy, cy, sr, cr = (math.sin(p), math.cos(p), math.sin(y),
+                                  math.cos(y), math.sin(r), math.cos(r))
+        self.setvec(self.img.glob["v_forward"], [cp * cy, cp * sy, -sp])
+        self.setvec(self.img.glob["v_right"], [-sr * sp * cy + cr * sy,
+                                               -sr * sp * sy - cr * cy, -sr * cp])
+        self.setvec(self.img.glob["v_up"], [cr * sp * cy + sr * sy,
+                                            cr * sp * sy - sr * cy, cr * cp])
 
     def call(self, fnum, depth=0):
         if fnum in self.stubs:
@@ -139,8 +161,23 @@ class SyncVM(two_calls.VM):
             self.setf(OFS_RETURN, self.cvars.get(self.s(OFS_PARM0), 0.0))
         elif name in ("advanceweaponframe", "AdvanceFrame"):
             self.setf(OFS_RETURN, 0.0)      # WF_NORMAL_ADVANCE
-        elif name in ("sound", "stopSound", "setorigin", "makevectors",
-                      "WriteByte", "dprint", "remove"):
+        elif name == "makevectors" and self.real_vectors:
+            self.makevectors(self.vec(OFS_PARM0))
+        elif name == "setorigin":
+            self.origins.append((self.g[OFS_PARM0], self.vec(OFS_PARM0 + 3)))
+        elif name in ("traceline", "tracearea"):
+            self.setf(self.img.glob["trace_fraction"], self.trace_fractions.pop(0)
+                      if self.trace_fractions else 1.0)
+            for g in ("trace_allsolid", "trace_startsolid"):
+                self.setf(self.img.glob[g], 0.0)
+        elif name == "vlen":
+            self.setf(OFS_RETURN, sum(c * c for c in self.vec(OFS_PARM0)) ** 0.5)
+        elif name == "normalize":
+            v = self.vec(OFS_PARM0)
+            n = sum(c * c for c in v) ** 0.5
+            self.setvec(OFS_RETURN, [c / n for c in v] if n else [0.0] * 3)
+        elif name in ("sound", "stopSound", "makevectors", "WriteByte", "dprint",
+                      "remove", "dprintf", "setmodel", "setsize", "vectoangles"):
             pass
         else:
             raise two_calls.VMError("builtin %r (#%d) is not stubbed" % (name, num))
@@ -182,6 +219,13 @@ class Image:
 
     def sets(self, vm, e, name, text):
         vm.ents[(e, self.fld[name])] = self.string_ofs(text) if text else 0
+
+    def setv(self, vm, e, name, v):
+        for i in range(3):
+            vm.ents[(e, self.fld[name] + i)] = bits(v[i])
+
+    def setent(self, vm, e, name, target):
+        vm.ents[(e, self.fld[name])] = target
 
     def setfn(self, vm, e, name, func):
         vm.ents[(e, self.fld[name])] = self.p.funcbyname[func]
@@ -369,6 +413,121 @@ def rider_cases(img):
                dead, 0.0, False, 1.0)
 
 
+# ---- golem ground (7d6e538) -------------------------------------------------
+
+def golem_cases(img):
+    """GolemCheckSolidGround counts the four probes that find ground.  Its
+    counter was declared "float numSolid = 4", which hcc initialises once,
+    at load.  That was benign (GitHub #793): pr_exec.c saves a function's
+    locals on entry and restores them on return, so every call still
+    started at 4.  Upstream now assigns it in the body (7d6e538).  This
+    holds the behaviour either way: consecutive calls do not share a count."""
+    if not img.has("GolemCheckSolidGround"):
+        return
+    vm = img.vm()
+    img.setv(vm, SELF, "size", (48.0, 48.0, 100.0))
+    results = []
+    try:
+        for fractions in ([1.0] * 4, [0.5] * 4, [0.5] * 4):
+            vm.trace_fractions = list(fractions)
+            img.run(vm, "GolemCheckSolidGround")
+            results.append(vm.f(OFS_RETURN))
+    except two_calls.VMError as e:
+        yield "GolemCheckSolidGround", "VM error: %s" % e
+        return
+    yield ("GolemCheckSolidGround, over a gap: no ground",
+           None if results[0] == 0.0 else "returned %g, want 0" % results[0])
+    yield ("GolemCheckSolidGround, then on ground: ground (counter reset)",
+           None if results[1] == 1.0 else "returned %g, want 1" % results[1])
+    yield ("GolemCheckSolidGround, on ground again: ground",
+           None if results[2] == 1.0 else "returned %g, want 1" % results[2])
+
+
+# ---- Eidolon's rider paths (e02759c, 51d62a3) --------------------------------
+
+def riderpath_cases(img):
+    """riderpath_findbest picks the linked path nearest Eidolon's enemy.  A
+    path with no exits, or an exit naming a path that does not exist, used
+    to remove(self): Eidolon vanished.  Now he stays, guarding the arena,
+    and a broken link is skipped in favour of a good one."""
+    if not img.has("riderpath_findbest"):
+        return
+    PATH_A, PATH_B, PATH_C, ENEMY = 3, 4, 5, 6
+
+    def case(name, links, want, ids=None):
+        vm = img.vm()
+        img.setv(vm, SELF, "origin", (0.0, 0.0, 0.0))
+        img.setv(vm, SELF, "mins", (-16.0, -16.0, 0.0))
+        img.setv(vm, SELF, "maxs", (16.0, 16.0, 56.0))
+        img.setv(vm, SELF, "size", (32.0, 32.0, 56.0))
+        img.setent(vm, SELF, "goalentity", ENEMY)
+        img.setv(vm, ENEMY, "origin", (1000.0, 0.0, 0.0))
+        ids = ids or {PATH_A: 1.0, PATH_B: 2.0, PATH_C: 3.0}
+        where = {PATH_A: (0.0, 0.0, 0.0), PATH_B: (500.0, 0.0, 0.0),
+                 PATH_C: (900.0, 0.0, 0.0)}
+        for e, pid in ids.items():
+            img.sets(vm, e, "classname", "rider_path")
+            img.setf(vm, e, "path_id", pid)
+            img.setv(vm, e, "origin", where[e])
+        for i, nxt in enumerate(links, 1):
+            img.setf(vm, PATH_A, "next_path_%d" % i, nxt)
+        try:
+            img.run(vm, "riderpath_findbest", PATH_A)
+        except two_calls.VMError as e:
+            return name, "VM error: %s" % e
+        bad = []
+        if "remove" in vm.called:
+            bad.append("removed Eidolon")
+        got = vm.g[OFS_RETURN]
+        if got != want:
+            bad.append("chose entity %d, want %d" % (got, want))
+        return name, "; ".join(bad) or None
+
+    yield case("riderpath_findbest, dead end: Eidolon stays", [], WORLD)
+    yield case("riderpath_findbest, broken link only: Eidolon stays", [9.0], WORLD)
+    yield case("riderpath_findbest, broken link then a good one: takes it",
+               [9.0, 2.0], PATH_B)
+    yield case("riderpath_findbest, two exits: the one nearer the enemy",
+               [2.0, 3.0], PATH_C)
+
+
+# ---- Medusa's snakes (ac72b7e) -------------------------------------------------
+
+def medusa_cases(img):
+    """MedusaAttacks fires three snakes, offset up, right and left of her
+    eyes.  The first offset, v_up*12, was evaluated before anything had
+    called makevectors for her, so it used the last entity's v_up."""
+    if not img.has("MedusaAttacks", "FireSnakeArrow"):
+        return
+    vm = img.vm()
+    vm.real_vectors = True
+    TARGET = 3
+    img.setf(vm, SELF, "monster_stage", 3.0)            # MEDUSA_SNAKES
+    img.setv(vm, SELF, "angles", (0.0, 90.0, 0.0))      # facing +y
+    img.setv(vm, SELF, "origin", (0.0, 0.0, 0.0))
+    img.setv(vm, SELF, "view_ofs", (0.0, 0.0, 53.0))
+    img.setent(vm, SELF, "goalentity", TARGET)
+    img.setent(vm, SELF, "enemy", TARGET)
+    img.setv(vm, TARGET, "origin", (0.0, 500.0, 0.0))
+    vm.setvec(img.glob["v_up"], [1.0, 0.0, 0.0])        # another entity's
+    try:
+        img.run(vm, "MedusaAttacks")
+    except two_calls.VMError as e:
+        yield "MedusaAttacks, snakes", "VM error: %s" % e
+        return
+    shots = [v for e, v in vm.origins if e != SELF]
+    if len(shots) != 3:
+        yield "MedusaAttacks, three snakes", "%d setorigin calls" % len(shots)
+        return
+    # eyes (0 0 53) + v_forward*8 (0 8 0) + offset; v_right facing +y is +x
+    want = [(0.0, 8.0, 65.0), (12.0, 8.0, 53.0), (-12.0, 8.0, 53.0)]
+    for label, got, w in zip(("up", "right", "left"), shots, want):
+        off = max(abs(a - b) for a, b in zip(got, w))
+        yield ("MedusaAttacks, %s snake starts at her own %s" % (label, label),
+               None if off < 0.01 else "at %s, want %s" % (
+                   tuple(round(c, 2) for c in got), w))
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -376,7 +535,8 @@ def main(argv):
     failed = ran = 0
     for path in argv[1:]:
         img = Image(path)
-        for gen in (torch_cases, snake_cases, rider_cases):
+        for gen in (torch_cases, snake_cases, rider_cases, golem_cases,
+                    riderpath_cases, medusa_cases):
             for name, why in gen(img):
                 ran += 1
                 if why:

@@ -48,6 +48,24 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for af9be56 (the 2026-12-14 sync), with jsHexen2-hcc 1.0.6:
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.6 and
+  upstream's win32 hcc.exe 1.0.6 (as below, under Wine 11) compile
+  af9be56 to the same file, 1037188 bytes, sha256
+  c211567a52f70afdc143213bb285236679ce13fe1aad5e7c998d9fd8598290d0.
+  The build pins that sha256.
+- Against the fbbfb36 image, same compiler (tools/progs_audit.py): 2072
+  functions shared with the same signatures, 1 added (eidolon_path_clear),
+  none removed.  Of the 1967 compared, 6 differ, exactly the ones the
+  code commits touch: GolemCheckSolidGround, riderpath_findbest,
+  eidolon_riderpath_move, MedusaSelectDir, MedusaAttacks, FireSnakeArrow.
+- Field set unchanged: 511 fields, identical to fieldsets/portals.fields.
+  The 106 saved globals are the same by name and type; the image has 20
+  more globals (12727 -> 12747) for the new function and its locals.  Old
+  saves load.
+- No new jsp_* switch; no new builtin (tracearea, the one the new code
+  calls, is retail's).
+
 Re-audit for jsHexen2-hcc 1.0.6 (8488abe), same source (fbbfb36):
 - Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.6 and
   upstream's win32 hcc.exe (v1.0.6 release; zip sha256 9e461d4d...51e7e,
@@ -189,6 +207,66 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-14 [jsHexen2-progs fbbfb36..af9be56]:
+- Synced h2 and portals to jsHexen2-progs main (af9be56, 2026-12-14).  Of
+  the nine upstream commits, four touch only upstream's README (89d61a3,
+  10f9e61, 14f3b4d, af9be56).  The five that touch game code: 4 ported, 1
+  already present.  Credit for every change below:
+  KoMiKoZa/jsHexen2-progs.  Upstream's "[2026-12-14] Komi" comments are
+  kept verbatim.
+- Eidolon's rider paths (e02759c, 51d62a3), progs2.dat and portals (h2's
+  progs.dat has no eidolon.hc, but its MG_AI.hc carries the shared
+  riderpath_findbest):
+  - riderpath_findbest no longer removes Eidolon when a path has no exits
+    or an exit names a path that does not exist.  A broken link is
+    skipped, and a dead end leaves him guarding the arena.
+  - He chooses his next point from the one he reached (path_current), not
+    from the one before it.
+  - New eidolon_path_clear sweeps his footprint (four offset traces of the
+    map's 48-unit hull cover his 54-unit radius; narrow variants also
+    sweep the player hull 56 units up) for both waypoint choices and each
+    step.  Blocked steps turn in place, back out of an existing overlap a
+    checked step at a time, or try another exit from the last waypoint;
+    the forced move after a failed walkmove goes to the checked step_end.
+    He no longer walks through the arena pillars.
+  - Only Eidolon calls riderpath_findbest and eidolon_path_clear; the
+    four Riders use rider.hc's own path code.
+  - Our uHexen2 landing fix in eidolon_riderpath_move (checkbottom, else
+    droptofloor, devel/eidolon.txt) stays in place of upstream's bare
+    "self.flags(+)FL_ONGROUND" before the forward walkmove.  Upstream's
+    back-out path sets FL_ONGROUND directly, as written.
+- Golem (7d6e538), progs.dat and portals: GolemCheckSolidGround assigns
+  numSolid in the body.  Behaviour is unchanged (#793 found the old
+  initialiser benign, the local frame being restored per call); the
+  change removes the compiler warning, so both numSolid lines leave the
+  allowlist in flake.nix.
+- Medusa (ac72b7e), both trees: MedusaAttacks calls makevectors for her
+  before the first FireSnakeArrow, whose v_up*12 offset used to come from
+  whichever entity last set the v_* globals.  FireSnakeArrow no longer
+  calls makevectors itself; nothing between the three calls changes them.
+- Already present: 963297d (the left headbutt's yaw offset, 90), our
+  80a742592, reported upstream as jsHexen2-progs#6.
+- Tests: tools/test_jsp_sync_fixes.py gains ten cases: GolemCheckSolidGround
+  across three calls, riderpath_findbest at a dead end, a broken link
+  alone, a broken link before a good one, and two good exits, and the
+  three MedusaAttacks snake origins with a foreign v_up.  11 of its 76
+  cases fail on the images before this sync (the three bad-route cases on
+  each image, the first snake on h2 and portals); all pass after.  The
+  golem case passes on both, as #793 predicts.  The interpreter
+  (tools/test_hcc_two_calls.py) gains NOT_ENT and NOT_FNC.
+- Images (tools/progs_audit.py, against the same sources' build before
+  the sync, same compiler): h2 progs.dat differs in FireSnakeArrow,
+  GolemCheckSolidGround, MedusaAttacks and riderpath_findbest; progs2.dat
+  in eidolon_riderpath_move and riderpath_findbest; portals in all five.
+  Each gains eidolon_path_clear.  Nothing else changes.
+- Field sets unchanged (h2 497, portals 511), and so are the saved globals
+  by name and type.  Globals: h2 progs.dat 10406 -> 10421, progs2.dat
+  9932 -> 9952, portals 12601 -> 12621.  hw and siege images
+  byte-identical.
+- jsHexen2 variant bumped to af9be56; see its re-audit at the top of this
+  file.
+- ident.hc (h2, portals): restamped to 20261214.
 
 2026-12-13 [GitHub #796]:
 - h2 (progs.dat, progs2.dat) and portals are now compiled by upstream

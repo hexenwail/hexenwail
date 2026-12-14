@@ -199,7 +199,6 @@ void FireSnakeArrow (vector offset)
 {
 //FIXME: add a greenish particle trail?
 		self.last_attack=time;
-		makevectors(self.angles);
 //identity
         newmis=spawn();
         newmis.owner=self;
@@ -240,6 +239,8 @@ float damg;
 	{
 		self.attack_finished=time+2;
 		sound (self,CHAN_WEAPON,"medusa/attack2.wav",1,ATTN_NORM);
+		// [2026-12-14] Komi - Set Medusa's axes before the first snake can inherit another entity's up vector.
+		makevectors(self.angles);
 		FireSnakeArrow(v_up*12);
 		FireSnakeArrow(v_right*12);
 		FireSnakeArrow(v_right*-12);

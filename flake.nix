@@ -957,19 +957,13 @@
               # the 2026-12-13 gamecode/README entry; fix the source or add
               # one with its verdict.
               #   imp.hc   callback field: benign, see that entry.
-              #   golem.hc numSolid: benign (#793).  The local frame is saved on
-              #     entry and restored on return, so each call starts at 4;
-              #     only a nested call would see a decremented value, and
-              #     none exists.
               #   client.hc overlapping case ranges: benign, first one wins.
               cat > "$TMPDIR/hcc-warnings.allowed" <<'EOF'
-              h2/progs.dat golem.hc : warning : local 'numSolid' gets its value when the progs loads, not from code: a nested call into this function starts with the outer call's value; assign it in the function body
               h2/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
               h2/progs2.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
               portals/progs.dat client.hc : warning : overlapping case range (previous case on line 798). The first matching case wins
               portals/progs.dat client.hc : warning : overlapping case range (previous case on line 801). The first matching case wins
               portals/progs.dat client.hc : warning : overlapping case range (previous case on line 804). The first matching case wins
-              portals/progs.dat golem.hc : warning : local 'numSolid' gets its value when the progs loads, not from code: a nested call into this function starts with the outer call's value; assign it in the function body
               portals/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
               EOF
               if ! diff -u "$TMPDIR/hcc-warnings.allowed" \
@@ -995,9 +989,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              fd56ca32fc8eb20f589a52a17569c4c2368620071c5a481d62e1b25a9858fd90 gamecode/hc/h2/progs.dat
-              b2e54fdd9cd84458aec69a313932be647eb9f0e90897e2cfe3b712289976dc22 gamecode/hc/h2/progs2.dat
-              d750a38babca543bb40cb8ed82bf7ac61460cecba9c0755dcfc71ff4d1a99fb1 gamecode/hc/portals/progs.dat
+              5eae342f75e90660fcb3d0e823fe28acb9f2cfd24e69bd8b60af1dbb2c3a5b74 gamecode/hc/h2/progs.dat
+              0922b7bff805c50850626b6950598dd68a59b92ce64cdc5aac4188599e756e0e gamecode/hc/h2/progs2.dat
+              7ebac6287264ca08440dd1148a5a879619b023c440aab557e4b66b3c3e32e6b6 gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1252,7 +1246,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "fbbfb365e735196f4ea5d29835bea692844a8939";
+            rev = "af9be569e2c713c44a143a4980b79dc860df3ac9";
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1271,7 +1265,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-uyNz8K9ehLtW0yoES48STFUEYQLE58CPjRYd9vtsnbc=";
+              hash = "sha256-M4Qm9ni3LYGKWpWTrVU13s9xUbki57mIBDS+o6T4wWk=";
             };
 
             nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
@@ -1311,7 +1305,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=291847a1a4510bbdb84165f1edca87515c60647a64534f61340237debba47ea7
+              want=c211567a52f70afdc143213bb285236679ce13fe1aad5e7c998d9fd8598290d0
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2

@@ -310,6 +310,10 @@ class VM:
                 setf(c, float(not f(a)))
             elif n == "NOT_V":
                 setf(c, float(not any(v(a))))
+            elif n in ("NOT_ENT", "NOT_FNC"):
+                # pr_exec.c: an entity is false when it is world (0), a
+                # function when it is null (0); both are raw ints here.
+                setf(c, float(self.g[a] == 0))
             elif n == "SWITCH_F":
                 switch = f(a)
                 pc += jump(b) - 1

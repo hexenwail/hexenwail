@@ -559,7 +559,9 @@ jobs:
       # light (an old save's too) and leaves a light it shares with the
       # Paladin's invincibility, the Sunstaff or a lit Tempest charge; the
       # snake stays asleep with no health and spawns nothing; a Rider's
-      # exit leaves a dead single player on the death screen.  Not hw and
+      # exit leaves a dead single player on the death screen; Eidolon stays
+      # put at a dead end or a broken rider-path link; the Medusa launches
+      # her first snake along her own up axis.  Not hw and
       # siege, which are frozen (#767).
       - name: jsHexen2-progs sync behaviour
         run: |
