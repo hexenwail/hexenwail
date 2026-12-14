@@ -99,7 +99,7 @@
         # Deliberately absent, and the reason it is safe: flake.nix,
         # flake.lock and shell-wasm.nix (a source copy of the recipe is not a
         # build input -- keeping them meant every flake edit rebuilt every
-        # package from scratch), assets, patches, tools, h2patch, LICENSE and
+        # package from scratch), assets, patches, tools, LICENSE and
         # the legacy top-level Makefile (not read by any CMake build).  The
         # release package reaches scripts/, oslibs/ and COPYING through
         # ${self}, which is the unfiltered flake source, so trimming here
@@ -141,8 +141,7 @@
         # engine's input hash untouched by anything under gamecode/.
         #
         # Scoped to gamecode/hc, not gamecode/: the siblings are res/, devel/,
-        # mapfixes/, hc-unused/ and patch111/ (which carries xdelta binaries),
-        # none of which hcc reads.
+        # mapfixes/ and hc-unused/, none of which hcc reads.
         gamecodeSrc =
           let
             root = toString ./.;
