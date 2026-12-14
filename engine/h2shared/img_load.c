@@ -460,13 +460,28 @@ IMG_BuildCandidates
 Fill in the extension-less paths to probe for a replacement, in search order,
 and return how many there are.
 
-Names that already carry their own directory (models/, gfx/, particles/) are
-used as-is -- they are full paths from the game directory and were never part
-of the flat textures/ pool.  Everything else is a world texture out of the BSP
+Names that already carry their own directory (models/, gfx/, particles/,
+TextEff/) are used as-is -- they are full paths from the game directory and
+were never part of the flat textures/ pool.  TextEff/ is jsHexen2's folder of
+effect maps (#808), matched in any case because packs ship it as "TextEff"
+and the filesystem resolves the case of the rest.  Everything else is a world texture out of the BSP
 miptex lump, which gets the per-map directory first so two maps can disagree
 about what "wall01" looks like, then the shared pool.
 =================
 */
+/* ASCII, so it needs nothing from common.c (imgcheck links this file alone). */
+static qboolean IMG_DirPrefixNoCase (const char *s, const char *dir)
+{
+	for ( ; *dir; s++, dir++)
+	{
+		int	a = (*s >= 'A' && *s <= 'Z') ? *s + ('a' - 'A') : *s;
+
+		if (a != *dir)
+			return false;
+	}
+	return true;
+}
+
 static int IMG_BuildCandidates (const char *name, const char *modelname,
 				char paths[IMG_MAX_CANDIDATES][MAX_OSPATH])
 {
@@ -478,7 +493,8 @@ static int IMG_BuildCandidates (const char *name, const char *modelname,
 
 	if (!strncmp (safename, "models/", 7) ||
 	    !strncmp (safename, "gfx/", 4) ||
-	    !strncmp (safename, "particles/", 10))
+	    !strncmp (safename, "particles/", 10) ||
+	    IMG_DirPrefixNoCase (safename, "texteff/"))
 	{
 		q_snprintf (paths[n++], MAX_OSPATH, "%s", safename);
 		return n;

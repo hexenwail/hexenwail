@@ -95,6 +95,8 @@ static void CL_ClearTEnts(void) {}
 static void CL_ClearEffects(void) {}
 static void CL_Muzzle_Clear(void) {}
 static void CL_DemoKeys_Clear(void) {}	/* demo rewind keyframes, #76 */
+static struct { double start; } v_bloodscreen;	/* the TextEff blood screen, #808 */
+static void TextEff_BloodReset(void *b) { (void)b; }
 static void SCR_SetPlaqueMessage(const char *message) { (void)message; }
 static void SB_InvReset(void) {}
 #define VectorCopy(a,b) memcpy((b), (a), sizeof(vec3_t))

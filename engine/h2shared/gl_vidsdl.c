@@ -48,6 +48,7 @@
 #include "gl_pipeline.h"
 #include "gl_vbo.h"
 #include "gl_uniforms.h"
+#include "gl_texteff.h"		/* R_TextEff_Apply after the static rebuild (#808) */
 #include "gl_sky.h"		/* Sky_ContextLost/Restored across the context teardown */
 #include "filenames.h"
 #ifdef USE_SDL_GPU
@@ -2878,6 +2879,8 @@ static void VID_ChangeVideoMode (int newmode)
 	 * own textures, so none of them lands inside the static set (see
 	 * Draw_ApplyExternalFonts).  #785 */
 	Draw_ApplyExternalFonts ();
+	/* The TextEff images likewise, and for the same reason.  #808 */
+	R_TextEff_Apply ();
 	// finished reloading all images
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;

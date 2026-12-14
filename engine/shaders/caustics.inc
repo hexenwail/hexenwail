@@ -19,4 +19,17 @@ float Caustics(vec2 p, float t) {
     return pow(max(c1 * c2 * 0.5 + 0.5, 0.0), 4.0);
 }
 
+/* The caustic light at world position p, before the intensity: a jsHexen2
+ * TextEff frame (#808) when params.x is set, sampled at params.y repeats per
+ * world unit, else the procedural pattern above.  C picks the frame and binds
+ * it to tex (TextEff_CausticFrame, R_TextEff_BindUnits), so time only drives
+ * the procedural one.  A sampler argument rather than a global, so each
+ * includer keeps its own declaration and slot.  Call it before any discard:
+ * the texture fetch takes implicit derivatives. */
+vec3 CausticsColor(sampler2D tex, vec2 p, float t, vec2 params) {
+    if (params.x > 0.0)
+        return texture(tex, p * params.y).rgb;
+    return vec3(Caustics(p, t));
+}
+
 #endif /* CAUSTICS_INC */

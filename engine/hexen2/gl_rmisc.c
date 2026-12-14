@@ -27,6 +27,7 @@
 #include "img_load.h"
 #include "gl_sky.h"
 #include "gl_pipeline.h"	/* R_SetClearColor */
+#include "gl_texteff.h"	/* R_TextEff_Init, R_TextEff_Apply after a purge (#808) */
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
 
@@ -309,6 +310,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_turbtjunc);
 	Cvar_RegisterVariable (&r_caustics);
 	Cvar_RegisterVariable (&r_caustics_intensity);
+	R_TextEff_Init ();	/* after r_caustics_intensity, which it aliases (#808) */
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
 	Cvar_RegisterVariable (&r_lerp_viewmodel);
@@ -695,6 +697,8 @@ void D_FlushCaches (void)
 		 * and just went with the range; without this the fonts keep
 		 * names the driver hands to the next map's textures.  #785 */
 		Draw_ApplyExternalFonts ();
+		/* The TextEff images went with it too, for the same reason.  #808 */
+		R_TextEff_Apply ();
 	}
 }
 

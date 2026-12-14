@@ -26,6 +26,7 @@
 #include "cl_csqc.h"
 #include "cl_muzzle.h"
 #include "cl_hw.h"
+#include "texteff.h"	/* TextEff_BloodReset (#808) */
 
 // we need to declare some mouse variables here, because the menu system
 // references them even when on a unix system.
@@ -183,6 +184,9 @@ void CL_ClearState (void)
 // wipe the entire cl structure
 	memset (&cl, 0, sizeof(cl));
 	V_ResetPunchAngle ();
+	/* cl.time restarts with the level, so a hit timed on the last one would
+	 * come back once the clock caught up with it.  #808 */
+	TextEff_BloodReset (&v_bloodscreen);
 	CL_DemoKeys_Clear ();	/* keyframes belong to the level they were taken on (#76) */
 
 	SZ_Clear (&cls.message);

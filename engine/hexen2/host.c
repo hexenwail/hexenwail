@@ -31,6 +31,9 @@
 extern int VID_MenuGetVSync (void);
 #include "cdaudio.h"
 #include "host_tick.h"
+#ifdef GLQUAKE
+#include "gl_texteff.h"	/* R_TextEff_Apply (#808) */
+#endif
 #include <setjmp.h>
 
 /*
@@ -1611,6 +1614,8 @@ void Host_Init (void)
 /* analogous to host_hunklevel, this will mark OpenGL texture
  * beyond which everything will need to be purged on new map */
 	gl_texlevel = numgltextures;
+	/* Above the watermark, like every late texture (gl_texteff.h).  #808 */
+	R_TextEff_Apply ();
 #endif
 
 	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");

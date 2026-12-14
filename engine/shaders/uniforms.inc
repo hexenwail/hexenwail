@@ -84,7 +84,10 @@ FRAG_UBO(0) uniform FragParams {
     highp vec4 u_fsky;          /* 96  xy sky wind uv offset */
     highp vec4 u_fdebug;        /* 112 x r_fullbright, y r_lightmap */
     highp vec4 u_fskydir;       /* 128 xyz cubemap wind direction, w cubemap yaw */
-};                              /* 144 bytes */
+    highp vec4 u_ftexeff;       /* 144 jsHexen2 TextEff maps (#808): x 1 = caustics
+                                 *     sample u_caustictex, y its uv per world unit,
+                                 *     z detail strength (0 = off), w detail uv scale */
+};                              /* 160 bytes */
 
 #define u_eyepos              u_fscene.xyz
 #define u_time                u_fscene.w
@@ -102,4 +105,6 @@ FRAG_UBO(0) uniform FragParams {
 #define u_lightdebug          u_fdebug.xy
 #define u_wind3               u_fskydir.xyz
 #define u_skyrot              u_fskydir.w
+#define u_caustics_tex        u_ftexeff.xy
+#define u_detail              u_ftexeff.zw
 #endif  /* UNIFORMS_FRAG */

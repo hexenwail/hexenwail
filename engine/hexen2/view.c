@@ -29,6 +29,7 @@
 #include "quakedef.h"
 #include "input.h"
 #include "cl_muzzle.h"
+#include "texteff.h"	/* the blood screen state (#808) */
 #if defined(H2W_INTEGRATED)
 #include "cl_hw.h"
 #endif
@@ -63,6 +64,18 @@ cvar_t	crosshair = {"crosshair", "0", CVAR_ARCHIVE};
 cvar_t	cl_crossx = {"cl_crossx", "0", CVAR_ARCHIVE};
 cvar_t	cl_crossy = {"cl_crossy", "0", CVAR_ARCHIVE};
 cvar_t	crosshaircolor = {"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright
+
+/* jsHexen2 TextEff blood screen (#808): a full-screen TextEff/bloodNN image
+ * on damage, fading out over r_bloodscreen_time seconds at up to
+ * r_bloodscreen_alpha.  Off by default: it changes the look.  jsHexen2's own
+ * names are accepted, so its config.cfg applies. */
+cvar_t	r_bloodscreen = {"r_bloodscreen", "0", CVAR_ARCHIVE};
+cvar_t	r_bloodscreen_time = {"r_bloodscreen_time", "1", CVAR_ARCHIVE};
+cvar_t	r_bloodscreen_alpha = {"r_bloodscreen_alpha", "1", CVAR_ARCHIVE};
+static	cvar_t	alias_bloodscr = {"bloodscr", "0", CVAR_NONE};
+static	cvar_t	alias_bloodscrtime = {"bloodscrtime", "1", CVAR_NONE};
+static	cvar_t	alias_bloodscralpha = {"bloodscralpha", "1", CVAR_NONE};
+texteff_blood_t	v_bloodscreen;
 
 /* v_gunkick -- ported from Ironwail / QuakeSpasm (johnfitz).  uhexen2-g7a9
  *   0  no weapon kick at all
@@ -419,6 +432,12 @@ void V_ParseDamage (void)
 		count = 10;
 
 	cl.faceanimtime = cl.time + 0.2;	// put sbar face into pain frame
+
+	/* The TextEff blood screen's hit (#808), recorded whatever r_bloodscreen
+	 * says: only the GL and SDL_GPU renderers draw it, and they read the
+	 * cvar there. */
+	TextEff_BloodHit (&v_bloodscreen, cl.time, TextEff_BloodAmount (armor, blood),
+			  r_bloodscreen_time.value, rand ());
 
 	cl.cshifts[CSHIFT_DAMAGE].percent += 3 * count;
 	if (cl.cshifts[CSHIFT_DAMAGE].percent < 0)
@@ -1313,6 +1332,13 @@ void V_Init (void)
 	Cvar_RegisterVariable (&cl_crossx);
 	Cvar_RegisterVariable (&cl_crossy);
 	Cvar_RegisterVariable (&crosshaircolor);
+	Cvar_RegisterVariable (&r_bloodscreen);
+	Cvar_RegisterVariable (&r_bloodscreen_time);
+	Cvar_RegisterVariable (&r_bloodscreen_alpha);
+	Cvar_RegisterAlias (&alias_bloodscr, &r_bloodscreen);
+	Cvar_RegisterAlias (&alias_bloodscrtime, &r_bloodscreen_time);
+	Cvar_RegisterAlias (&alias_bloodscralpha, &r_bloodscreen_alpha);
+	TextEff_BloodReset (&v_bloodscreen);
 
 	Cvar_RegisterVariable (&scr_ofsx);
 	Cvar_RegisterVariable (&scr_ofsy);

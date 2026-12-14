@@ -379,6 +379,42 @@ static void Case_2D (void)
 	free (data);
 }
 
+/* jsHexen2's TextEff/ effect maps (#808) are full paths from the gamedir, like
+ * gfx/: never looked for under textures/, in whatever case the caller spells
+ * the folder.  (On disk the case is FS_ResolveCasePath's, not this stub's.) */
+static void Case_TextEff (void)
+{
+	static const char *expect[] = {
+		"TextEff/caust07.png", "TextEff/caust07.tga",
+		"TextEff/caust07.jpg", "TextEff/caust07.pcx",
+	};
+	int		w, h, i, ok;
+	qboolean	a;
+	byte		*data;
+
+	WriteImage ("TextEff/caust00.tga", 10, 200, 30, 255);
+	ResetProbes ();
+	data = IMG_LoadExternalTexture ("TextEff/caust00", &w, &h, &a);
+	Check (data && w == 4 && h == 4 && Near (data[1], 200),
+	       "texteff: TextEff/caust00.tga is found as-is");
+	Check (ProbeIs (0, "TextEff/caust00.png") && ProbeIs (1, "TextEff/caust00.tga"),
+	       "texteff: probed in the gamedir root, png then tga");
+	free (data);
+
+	ResetProbes ();
+	Check (!IMG_LoadExternalTexture ("TextEff/caust07", &w, &h, &a), "texteff: absent frame");
+	ok = (numprobes == (int)(sizeof(expect) / sizeof(expect[0])));
+	for (i = 0; ok && i < numprobes; i++)
+		ok = ProbeIs (i, expect[i]);
+	if (!ok)
+		DumpProbes ();
+	Check (ok, "texteff: an absent frame probes png tga jpg pcx there, and never textures/");
+
+	ResetProbes ();
+	IMG_LoadExternalTexture ("texteff/detail", &w, &h, &a);
+	Check (ProbeIs (0, "texteff/detail.png"), "texteff: the folder is matched in any case");
+}
+
 static void Case_Disabled (void)
 {
 	imgreplace_t	rep;
@@ -638,6 +674,7 @@ int main (void)
 	Case_DimensionCap ();
 	Case_PngTrns ();
 	Case_AverageColor ();
+	Case_TextEff ();
 	Case_Disabled ();
 
 	if (nftw (root, RemoveEntry, 16, FTW_DEPTH | FTW_PHYS) != 0)

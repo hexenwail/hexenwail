@@ -45,6 +45,11 @@ FRAG_TEX(1) uniform sampler2D u_texture1;   /* lightmap atlas */
 FRAG_TEX(2) uniform sampler2D u_texture2;   /* fullbright mask (uhexen2-sjvf) */
 FRAG_TEX(3) uniform sampler2D u_texture3;   /* normal map, flat sentinel when absent (uhexen2-mfql) */
 FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when absent (uhexen2-mfql) */
+/* jsHexen2 TextEff maps (#808), units TEXEFF_CAUSTIC_TMU / TEXEFF_DETAIL_TMU:
+ * the current caustic frame and the detail texture, each a white sentinel
+ * when the pack has none.  Both tiers, so ahead of the desktop-only block. */
+FRAG_TEX(5) uniform sampler2D u_caustictex;
+FRAG_TEX(6) uniform sampler2D u_detailtex;
 #ifndef GL_ES
 /* Clustered dynamic lighting (uhexen2-26bm) and GPU lightstyles (#439),
  * desktop only: both read the light-cluster SSBO, which the ES tier does not
@@ -53,12 +58,12 @@ FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when ab
  * choice. */
 /* u_lightgrid, the per-froxel light bitmasks, is declared in lightgrid.inc:
  * under VULKAN it is a read-only storage texture, which SDL_GPU numbers
- * after every sampler (#340 P7c), so the samplers here count 0..8 densely. */
-FRAG_TEX(5) uniform sampler2D u_lmlayer1;
-FRAG_TEX(6) uniform sampler2D u_lmlayer2;
-FRAG_TEX(7) uniform sampler2D u_lmlayer3;
+ * after every sampler (#340 P7c), so the samplers here count 0..10 densely. */
+FRAG_TEX(7) uniform sampler2D u_lmlayer1;
+FRAG_TEX(8) uniform sampler2D u_lmlayer2;
+FRAG_TEX(9) uniform sampler2D u_lmlayer3;
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(8) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(10) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 #endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
@@ -68,7 +73,7 @@ FRAG_IN(3) in float v_fogdist;
 FRAG_IN(4) in vec2 v_worldxy;
 FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql) */
 #ifdef OIT
-#define OIT_TEX0 9
+#define OIT_TEX0 11
 #define OIT_UBO 2
 #include "oit.inc"
 #else
@@ -82,7 +87,7 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "softemu_noise.inc"
 #include "material.inc"
 #ifndef GL_ES
-#define LIGHTGRID_SSBO_SLOT 10
+#define LIGHTGRID_SSBO_SLOT 12
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
 #include "dlshadow.inc"
@@ -166,6 +171,17 @@ void main() {
      * fullbright pixels the engine binds a 1x1 black sentinel at unit 2
      * so the sample contributes 0.  uhexen2-9a1l. */
     vec3 fb = texture(u_texture2, uv).rgb * (1.0 - u_lightdebug.y);
+    /* jsHexen2 TextEff maps (#808), fetched before the discard for the
+     * reason above.  Detail: a grey grain around 0.5, so x2 is a modulate
+     * that leaves the average where it was; off in the r_lightmap view,
+     * which has no diffuse to modulate.  Caustics: the frame C bound, or the
+     * procedural pattern, scaled by the intensity (0 = not underwater). */
+    vec3 detail = vec3(1.0);
+    if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
+        detail = mix(vec3(1.0), texture(u_detailtex, uv * u_detail.y).rgb * 2.0, u_detail.x);
+    vec3 caust = vec3(0.0);
+    if (u_caustics.x > 0.0)
+        caust = CausticsColor(u_caustictex, v_worldxy, u_caustics.y, u_caustics_tex) * u_caustics.x;
     /* Material maps.  Branch is uniform-static and therefore coherent across
      * the whole draw, so a map with no _norm/_bump/_gloss anywhere -- or a
      * user with r_materialmaps 0 -- pays one scalar compare per fragment and
@@ -186,18 +202,17 @@ void main() {
         lm.rgb *= m.x;
     }
     vec4 color = tex * lm * v_color;
+    color.rgb *= detail;
     color.rgb *= u_overbright;      /* Ironwail-style overbright (uhexen2-f29y) */
     if (color.a < u_alpha_threshold) discard;
     color.rgb += fb;
     color.rgb += matspec;
     /* Underwater caustics: gated by u_caustics.x (set to 0 by C when the
      * view leaf is not CONTENTS_WATER or the cvar is off, otherwise to
-     * r_caustics_intensity).  Applied as a brightness multiplier so dark
-     * areas still receive a visible highlight band.  uhexen2-6bfm. */
-    if (u_caustics.x > 0.0) {
-        float c = Caustics(v_worldxy, u_caustics.y);
-        color.rgb += color.rgb * c * u_caustics.x;
-    }
+     * r_caustics_intensity), sampled into caust above.  Applied as a
+     * brightness multiplier so dark areas still receive a visible highlight
+     * band.  uhexen2-6bfm. */
+    color.rgb += color.rgb * caust;
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);
     color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));
