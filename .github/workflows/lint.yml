@@ -645,6 +645,10 @@ jobs:
       # row sets, so a rewired row cannot keep a stale note (GitHub #98).
       - name: Menu row notes fit and stay true
         run: python3 tools/test_menu_row_notes.py
+      # Raven gave the medusa's left headbutt the right one's yaw offset, so it
+      # was traced out of her other flank and never hit (h2, portals).
+      - name: Medusa side headbutts trace toward the enemy
+        run: python3 tools/test_medusa_headbutt_side.py
 
       # Options > Game > jsHexen2 Progs: a Preset row derived from the
       # switches, one row per registered jsp_* cvar, live only where the
