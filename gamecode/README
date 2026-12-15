@@ -208,6 +208,16 @@ for jsHexen2-hcc 1.0.3:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-15 [r37 audit]:
+- Eidolon (progs2.dat and portals), eidolon_riderpath_move: the
+  turn-in-place test upstream added on 2026-12-14 compared
+  fabs(angles_y - ideal_yaw) without wrapping, so a facing of 360 against
+  an ideal yaw of 0 read as 360 degrees out and he kept "turning" while
+  already lined up.  The difference is now wrapped into -180..180 with
+  anglemod before the 1-degree test.  Ours, not upstream's; the "Komi"
+  comment above it is kept verbatim.  (hcc reads ")-180" as ")" followed
+  by the literal -180, hence the spaces.)
+
 2026-12-14 [jsHexen2-progs fbbfb36..af9be56]:
 - Synced h2 and portals to jsHexen2-progs main (af9be56, 2026-12-14).  Of
   the nine upstream commits, four touch only upstream's README (89d61a3,
