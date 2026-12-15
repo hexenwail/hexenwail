@@ -11998,21 +11998,6 @@ static void BGM_RestartMusic (void)
 {
 	// called after exitting the menus and changing the music type
 	// this is pretty crude, but doen't seem to break anything S.A
-
-	if (q_strcasecmp(bgmtype.string,"midi") == 0)
-	{
-		CDAudio_Stop();
-		BGM_PlayMIDIorMusic(cl.midi_name);
-	}
-	else if (q_strcasecmp(bgmtype.string,"cd") == 0)
-	{
-		BGM_Stop();
-		BGM_PlayCDtrack ((byte)cl.cdtrack, true);
-	}
-	else
-	{
-		CDAudio_Stop();
-		BGM_Stop();
-	}
+	BGM_PlayMapMusic (cl.midi_name, (byte)cl.cdtrack, true);
 }
 

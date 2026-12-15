@@ -42,7 +42,12 @@ void BGM_Shutdown (void)
 {
 }
 
-void BGM_PlayMIDIorMusic (const char *filename)
+qboolean BGM_PlayMIDIorMusic (const char *filename)
+{
+	return false;
+}
+
+void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
 {
 }
 

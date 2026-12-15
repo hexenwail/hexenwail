@@ -323,6 +323,13 @@ static void CL_KeepaliveMessage (void)
 	SZ_Clear (&cls.message);
 }
 
+/* True from svc_serverinfo until its svc_midi_name: the svc_cdtrack in
+ * between is the map's music, which svc_midi_name starts with both names.
+ * Any other svc_cdtrack is a mid-level track change from progs.  A flag and
+ * not cls.signon, because demo playback crosses a changelevel without
+ * dropping the signon (Host_Reconnect_f).  #819. */
+static qboolean	cl_music_from_serverinfo;
+
 /*
 ==================
 CL_ParseServerInfo
@@ -332,6 +339,8 @@ static void CL_ParseServerInfo (void)
 {
 	const char	*str;
 	int		i, j;
+
+	cl_music_from_serverinfo = true;
 	int		nummodels, numsounds, numfx, numitems;
 	int		maxsounds;
 	/* static, not automatic: 2048 models + 1024 sounds at MAX_QPATH each is
@@ -1988,23 +1997,31 @@ void CL_ParseServerMessage (void)
 		case svc_cdtrack:
 			cl.cdtrack = MSG_ReadByte ();
 			cl.looptrack = MSG_ReadByte ();
-			if (cls.demoseeking)
-				break;	/* the track is state; restarting it is not (#76) */
-			if (q_strcasecmp(bgmtype.string,"cd") != 0)
-				CDAudio_Stop ();
-			else if ((cls.demoplayback || cls.demorecording) &&
-						cls.forcetrack != -1)
-				BGM_PlayCDtrack ((byte)cls.forcetrack, true);
-			else	BGM_PlayCDtrack ((byte)cl.cdtrack, true);
+			/* In the serverinfo nothing starts here: every server sends
+			 * svc_midi_name right after this, and the music is chosen
+			 * there with both names known, so either one can stand in for
+			 * the other (BGM_PlayMapMusic).  Starting the CD track here
+			 * used to be undone at once: svc_midi_name's BGM_Stop under CD
+			 * ONLY closed the trackNN stream this had just opened.
+			 *
+			 * Mid-level, from progs that switch music for a fight, no
+			 * svc_midi_name follows.  CD ONLY switches to the new track as
+			 * it always did, with the map's named music as the fallback;
+			 * the other types keep playing the named music.  #819. */
+			if (cls.demoseeking || cl_music_from_serverinfo)
+				break;
+			if (!q_strcasecmp(bgmtype.string, "cd"))
+				BGM_PlayMapMusic (cl.midi_name, (byte)cl.cdtrack, true);
 			break;
 
 		case svc_midi_name:
 			q_strlcpy (cl.midi_name, MSG_ReadString(), sizeof(cl.midi_name));
+			cl_music_from_serverinfo = false;
 			if (cls.demoseeking)
-				break;
-			if (q_strcasecmp(bgmtype.string,"midi") != 0)
-				BGM_Stop();
-			else	BGM_PlayMIDIorMusic(cl.midi_name);
+				break;	/* the music is state; restarting it is not (#76) */
+			if ((cls.demoplayback || cls.demorecording) && cls.forcetrack != -1)
+				BGM_PlayMapMusic (cl.midi_name, (byte)cls.forcetrack, true);
+			else	BGM_PlayMapMusic (cl.midi_name, (byte)cl.cdtrack, true);
 			break;
 
 		case svc_toggle_statbar:

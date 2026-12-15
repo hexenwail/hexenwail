@@ -1247,6 +1247,93 @@ static void scenario_engine_defaults(void)
 	fs_config_cfg = NULL;
 }
 
+/* The config.cfg hook (#819): a client with sound runs "bgm_cfgversion 0"
+ * ahead of config.cfg and "bgm_cfgmigrate" right after it, so the migration
+ * sees 0 for a file saved before bgm_cfgversion existed and the file's own
+ * value otherwise.  snd_dma.c owns the migration itself; this stand-in only
+ * records each run and the version it saw.  Servers and no-sound clients get
+ * neither line, and nothing runs when there is no config.cfg. */
+static cvar_t harness_bgm_cfgversion = {"bgm_cfgversion", "1", 1};
+static int harness_migrate_runs;
+static int harness_migrate_saw;
+
+static void harness_cfgmigrate(void)
+{
+	harness_migrate_runs++;
+	harness_migrate_saw = (int)harness_bgm_cfgversion.value;
+}
+
+static void exec_config_hook(const char *what, const char *config_text)
+{
+	fs_config_cfg = config_text;
+	harness_migrate_runs = 0;
+	harness_migrate_saw = -1;
+	call(what);
+	cur->Cbuf_AddText("exec config.cfg\n");
+	cur->Cbuf_Execute();
+	rec_int(harness_migrate_runs);
+	rec_int(harness_migrate_saw);
+	rec_str(harness_bgm_cfgversion.string);
+	rec_state();
+}
+
+static void expect_migrate(const char *what, int runs, int saw)
+{
+	check(harness_migrate_runs == runs && harness_migrate_saw == saw,
+		"%s: bgm_cfgmigrate ran %d time(s) seeing %d, expected %d seeing %d",
+		what, harness_migrate_runs, harness_migrate_saw, runs, saw);
+}
+
+static void scenario_config_music_hook(void)
+{
+	const int music = Cmd_TargetHasMusicDefaults();
+
+	guarded("Cbuf_Init", cur->Cbuf_Init);
+	guarded("Cmd_Init", cur->Init);
+	Cvar_RegisterVariable(&harness_bgmtype);
+	Cvar_RegisterVariable(&harness_bgm_cfgversion);
+	if (music)
+		cur->AddCommand("bgm_cfgmigrate", harness_cfgmigrate);
+
+	/* Saved before bgm_cfgversion existed, while the cvar already reads 1
+	 * from an earlier config: the reset ahead of the file must win. */
+	exec_config_hook("config.cfg from an older engine",
+		"bgmtype \"cd\"\n");
+	expect_migrate("older config.cfg", music ? 1 : 0, music ? 0 : -1);
+
+	/* Saved by this engine: the file's own version reaches the migration. */
+	exec_config_hook("config.cfg from this engine",
+		"bgmtype \"cd\"\nbgm_cfgversion \"1\"\n");
+	expect_migrate("current config.cfg", music ? 1 : 0, music ? 1 : -1);
+
+	/* No config.cfg: "couldn't exec", no hook lines. */
+	cur->ExecuteString("bgm_cfgversion 1", src_command);
+	exec_config_hook("no config.cfg", NULL);
+	expect_migrate("no config.cfg", 0, -1);
+	check(!strcmp(harness_bgm_cfgversion.string, "1"),
+		"no config.cfg: bgm_cfgversion %s, expected 1 untouched",
+		harness_bgm_cfgversion.string);
+
+	/* cfg_enginedefaults 0 turns the hook off with the other engine lines. */
+	cur->ExecuteString("cfg_enginedefaults 0", src_command);
+	exec_config_hook("cfg_enginedefaults 0", "bgmtype \"cd\"\n");
+	expect_migrate("cfg_enginedefaults 0", 0, -1);
+	cur->ExecuteString("cfg_enginedefaults 1", src_command);
+
+	/* Only config.cfg: another file is not a saved config. */
+	fs_config_cfg = NULL;
+	fs_default_cfg = "bgmtype cd\n";
+	harness_migrate_runs = 0;
+	call("exec default.cfg");
+	cur->Cbuf_AddText("exec default.cfg\n");
+	cur->Cbuf_Execute();
+	rec_int(harness_migrate_runs);
+	rec_state();
+	check(harness_migrate_runs == 0,
+		"default.cfg ran bgm_cfgmigrate %d time(s)", harness_migrate_runs);
+	fs_default_cfg = NULL;
+}
+
 // A command registered with a NULL handler.  In hwsv the C prints the H2W
 // diagnostic; in the other arms it calls through NULL, which is why this case
 // only runs in the H2W arm.
@@ -1550,6 +1637,7 @@ int main(void)
 	run_case("startup and stuffcmds", scenario_startup);
 	run_case("add after host_initialized", scenario_after_init);
 	run_case("engine defaults after default.cfg", scenario_engine_defaults);
+	run_case("music migration around config.cfg", scenario_config_music_hook);
 #ifndef SERVERONLY
 	run_case("listing surface", scenario_lists);
 #endif

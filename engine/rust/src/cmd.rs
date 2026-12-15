@@ -369,6 +369,13 @@ static CMD_ENGINE_DEFAULTS: &[u8] =
 /// (cd_linux.c); elsewhere cd_sdl.c falls back to cd_null.c.  #786.
 static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
 
+/// `cmd_config_music_pre[]` / `cmd_config_music_post[]` -- around config.cfg,
+/// where the shim says this target has music: bgm_cfgversion reads 0 unless
+/// the file sets it, and bgm_cfgmigrate (snd_dma.c) moves an older file's
+/// "bgmtype cd" to ALL CODECS once.  #819.
+static CMD_CONFIG_MUSIC_PRE: &[u8] = b"bgm_cfgversion 0\n\0";
+static CMD_CONFIG_MUSIC_POST: &[u8] = b"bgm_cfgmigrate\n\0";
+
 /// `cmd_retail_defaultcfg[]` -- Raven's default.cfg bodies as (length, FNV-1a
 /// 32 of the exact bytes): v1.11 data1/pak0.pak (also the Nov. 1997 demo's)
 /// and portals/pak3.pak.
@@ -676,6 +683,17 @@ unsafe extern "C" fn Cmd_Exec_f() {
             Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast::<c_char>());
         }
         Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());
+    }
+    if (*cfg).integer != 0
+        && Cmd_TargetHasMusicDefaults() != 0
+        && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
+    {
+        // pre -> config.cfg -> post, inserted in reverse
+        Cbuf_InsertText(CMD_CONFIG_MUSIC_POST.as_ptr().cast::<c_char>());
+        Cbuf_InsertText(f);
+        Cbuf_InsertText(CMD_CONFIG_MUSIC_PRE.as_ptr().cast::<c_char>());
+        Hunk_FreeToLowMark(mark);
+        return;
     }
 
     Cbuf_InsertText(f);

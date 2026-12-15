@@ -357,6 +357,13 @@ static const char cmd_engine_music_defaults[] =
 	"bgm_extmusic 1\n"
 ;
 
+/* Around config.cfg: bgm_cfgversion reads 0 unless the file sets it, and
+ * bgm_cfgmigrate (snd_dma.c) moves an older file's "bgmtype cd" to ALL CODECS
+ * once.  Every config.cfg saved before #786 carried Raven's cd whether the
+ * player chose it or not.  #819. */
+static const char cmd_config_music_pre[] = "bgm_cfgversion 0\n";
+static const char cmd_config_music_post[] = "bgm_cfgmigrate\n";
+
 /* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
  * data1/pak0.pak of v1.11 (byte-identical in the Nov. 1997 demo's pak0) and
  * portals/pak3.pak.  The lengths are the content marks quakefs.c records. */
@@ -480,6 +487,16 @@ static void Cmd_Exec_f (void)
 #endif
 		Cbuf_InsertText (cmd_engine_defaults);
 	}
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "config.cfg"))
+	{	/* pre -> config.cfg -> post, inserted in reverse */
+		Cbuf_InsertText (cmd_config_music_post);
+		Cbuf_InsertText (f);
+		Cbuf_InsertText (cmd_config_music_pre);
+		Hunk_FreeToLowMark (mark);
+		return;
+	}
+#endif
 
 	Cbuf_InsertText (f);
 	Hunk_FreeToLowMark (mark);

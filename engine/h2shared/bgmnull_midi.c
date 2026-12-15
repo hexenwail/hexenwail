@@ -125,13 +125,13 @@ void BGM_Shutdown (void)
 	midi_drivers = NULL;
 }
 
-void BGM_PlayMIDIorMusic (const char *filename)
+qboolean BGM_PlayMIDIorMusic (const char *filename)
 {
 	midi_driver_t *drv;
 	char tmp[MAX_QPATH];
 
 	if (midi_drivers == NULL)
-		return;
+		return false;
 
 	drv = midi_drivers;
 	q_snprintf(tmp, sizeof(tmp), "%s/%s.%s", MIDI_DIRNAME, filename, "mid");
@@ -143,13 +143,22 @@ void BGM_PlayMIDIorMusic (const char *filename)
 			if (midi_handle.handle != NULL)
 			{
 				midi_handle.driver = drv;
-				return;
+				return true;
 			}
 		}
 		drv = drv->next;
 	}
 
 	Con_Printf("Couldn't open music file %s\n", filename);
+	return false;
+}
+
+/* No sound, so no streamed rips: the MIDI name is the only source. */
+void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
+{
+	BGM_Stop ();
+	if (midi_name && *midi_name && !q_strcasecmp(bgmtype.string, "midi"))
+		BGM_PlayMIDIorMusic (midi_name);
 }
 
 void BGM_Stop (void)
