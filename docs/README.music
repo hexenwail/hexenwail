@@ -24,8 +24,9 @@ website's Music page.
 
 2. Rename each file from its track number to the song name the maps ask
    for, using the tables in section 3: track02.ogg becomes casa1.ogg,
-   and so on. The renaming is required. Hexen II maps name their song,
-   they do not give a CD track number to the music player.
+   and so on. The renaming is required. ALL CODECS looks up the song
+   name first, and Raven's own MIDI of every song is always there in
+   the pak files, so a file still named trackNN is never reached.
 
 3. Put the files in a "music" folder inside the game folder they belong
    to (section 2):
@@ -192,8 +193,11 @@ Picking a setting in the menu sets both:
   None         bgmtype none, bgm_extmusic 1
 
 Every map tells the client two things: a song name (casa1, tulku3, ...)
-and a CD track number. ALL CODECS and MIDI ONLY use the song name. CD
-ONLY uses the track number. None plays nothing.
+and a CD track number. ALL CODECS and MIDI ONLY try the song name first.
+CD ONLY tries the track number first. Whichever comes first, the other
+is the fallback when nothing is found for it, so a mod that ships only
+song-named files (Storm Over Thyrion) or only trackNN rips plays under
+both. None plays nothing.
 
 ALL CODECS (recommended)
   For a map that names the song casa1, the engine looks for:
@@ -208,9 +212,13 @@ ALL CODECS (recommended)
   a rip beats the MIDI from that folder's pak, and an .ogg beats an
   .mp3 of the same song. With no rip anywhere, the original MIDI plays.
 
+  If none of those exist, ALL CODECS falls back to the map's CD track:
+  a bgm_remap for it, or music/trackNN as CD ONLY looks it up below. It
+  never spins a real disc; only CD ONLY does that.
+
 MIDI ONLY
   As ALL CODECS, but only midi/<song>.mid is considered. Your rips are
-  ignored.
+  ignored, and so are trackNN rips in the fallback.
 
 CD ONLY
   For a map that sets CD track 3, the engine first tries to play track 3
@@ -224,12 +232,20 @@ CD ONLY
   using the same game folder priority as above. Only those five formats
   count as CD rips here: no trackers, no MIDI. This step needs
   bgm_extmusic 1, which the menu's CD ONLY sets; with it at 0 (from the
-  console or a config file) the engine prints
-  "BGM: external music disabled" and plays nothing.
+  console or a config file) it is skipped, and with developer 1 the
+  engine prints "BGM: external music disabled".
 
-  CD ONLY wants files named trackNN, not song names. The two naming
-  schemes do not mix: rips renamed for ALL CODECS are invisible to CD
-  ONLY, and the other way round.
+  If no track plays, CD ONLY falls back to the song name, looked up as
+  ALL CODECS does (with bgm_extmusic 0, the MIDI only). Song-named rips
+  therefore still play under CD ONLY for a map whose track has no
+  trackNN file, but a trackNN file always wins when it exists, even if
+  it belongs to the other game (see the Portal of Praevus note below).
+
+  A real disc that is already playing the track a new map asks for
+  keeps playing, so changing level in a hub or loading a save does not
+  restart the song. Game code can also switch the CD track in the
+  middle of a level; CD ONLY follows it, the other types keep the
+  map's named music.
 
   With Portal of Praevus running, portals/music/trackNN beats
   data1/music/trackNN for every map, Hexen II's own maps included, and
@@ -250,10 +266,18 @@ binds. It does so only after Raven's own default.cfg, recognised by
 its exact contents: a mod that ships its own default.cfg keeps
 whatever Music Type that file sets. Your own config.cfg and
 autoexec.cfg still run afterwards, so a Music Type you picked is kept.
-A config.cfg saved by an older build holds bgmtype "cd" (the old
-default), so an existing install stays on CD ONLY until you change
-Music Type in the menu once, in each game you play (Hexen II and Portal
-of Praevus keep separate config.cfg files).
+
+A config.cfg saved by 0.8.0-beta.r37 or earlier that holds bgmtype
+"cd" almost always copied it from Raven's old default; nothing in the
+file says whether anyone chose it. The first time a newer build reads
+such a file, it switches it to ALL CODECS once, deliberate r37 choices
+included, and prints
+
+  Music Type: CD ONLY from an older config.cfg is now ALL CODECS
+
+The file is saved with bgm_cfgversion "1" from then on, so if you pick
+CD ONLY again in the menu, it stays. A "bgmtype cd" line in your
+autoexec.cfg runs after the switch and also stays.
 
 A loose default.cfg replaces Raven's. Hexen II searches a game folder's
 loose files before its pak files, so a default.cfg sitting directly in
@@ -350,6 +374,11 @@ bgmtype <midi|cd|none>, bgm_extmusic <0|1>
   The two cvars behind Music Type (section 4). Both are saved in
   config.cfg.
 
+bgm_cfgversion
+  Which one-time Music Type migrations config.cfg has been through
+  (section 4). Saved in config.cfg; leave it alone. Setting it to 0 and
+  restarting re-runs the switch from CD ONLY to ALL CODECS.
+
 bgmvolume <0 to 1>
   Music volume (Options > Sound > Music Volume). Saved in config.cfg.
 
@@ -405,11 +434,13 @@ No music at all
         No MIDI synthesizer and no fallback: only rips can play.
       "BGM: stream codecs: none"
         This build cannot decode any rip format.
-  - "Couldn't handle music file casa1" when a map starts means nothing
-    by that name was found in any music or midi folder.
-  - On CD ONLY:
+  - "BGM: no music for this map (MIDI "casa1", CD track 3, Music Type
+    ALL CODECS)" when a map starts means neither the song name nor the
+    CD track found anything, in any music or midi folder. With
+    developer 1, the lines before it say what each lookup tried.
+  - On CD ONLY, with developer 1:
       "BGM: no music file for track 3 (looked in music/ for track03...)"
-        No trackNN file. Rename your rips or use ALL CODECS.
+        No trackNN file. The song name is tried next.
       "BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)"
         Set bgm_extmusic 1, or pick CD ONLY or ALL CODECS in the menu,
         which set it. Only a console command or a config file leaves CD
@@ -419,6 +450,9 @@ No music at all
   - With developer 1, CD ONLY also prints which track it was asked for
     ("BGM: PlayCDtrack 3"), any remap ("BGM: remap track 3 -> casa2"),
     and the file it opened ("BGM: opening ...", "BGM: playing ...").
+    Every Music Type prints "BGM: playing <file>" for what it started,
+    and a fallback says so: "BGM: CD track 3 has no music, playing
+    "casa1"" or "BGM: no music named "casa1", playing CD track 3".
 
 Which folders does the engine search?
   Type "path" in the console. It lists every folder and pak file being

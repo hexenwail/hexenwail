@@ -239,6 +239,13 @@ jobs:
       - name: Music Type menu states map to fixed cvar pairs
         run: python3 tools/test_music_type_cycle.py
 
+      # A map's named music and its CD track stand in for each other, so a
+      # mod with only one kind plays under every Music Type, and an older
+      # config.cfg's CD ONLY moves to ALL CODECS once (#819).  Compiles the
+      # real BGM_PlayMapMusic and S_MusicCfgMigrate_f against fake sources.
+      - name: Map music falls back between named music and CD track
+        run: python3 tools/test_map_music_fallback.py
+
       # misc_modelpimp spawnflag 64 suppresses every standing dlight an
       # entity casts, and deliberately not the muzzle flash (#140).  Lifts
       # the dlight block out of CL_RelinkEntities and counts allocations.

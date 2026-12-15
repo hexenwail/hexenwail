@@ -37,6 +37,26 @@ cvar_t		bgm_extmusic = {"bgm_extmusic", "1", CVAR_ARCHIVE};
 static qboolean	no_extmusic= false;
 static float	old_volume = -1.0f;
 
+/* Set by BGM_PlayMapMusic around a lookup that has a fallback after it, so
+ * the first source's "not found" lines drop to developer output and only the
+ * last miss reaches the console.  BGM_Warn is the one place that reads it. */
+static qboolean	bgm_quiet = false;
+
+static void BGM_Warn (const char *fmt, ...) FUNC_PRINTF(1,2);
+static void BGM_Warn (const char *fmt, ...)
+{
+	va_list		argptr;
+	char		msg[MAX_QPATH + 128];
+
+	va_start (argptr, fmt);
+	q_vsnprintf (msg, sizeof(msg), fmt, argptr);
+	va_end (argptr);
+	if (bgm_quiet)
+		Con_DPrintf ("%s", msg);
+	else
+		Con_Printf ("%s", msg);
+}
+
 static midi_driver_t *midi_drivers = NULL;
 
 typedef enum _bgm_player
@@ -102,6 +122,7 @@ static char bgm_remap_names[BGM_NUM_REMAPS][32];
 
 static void BGM_Play_f (void)
 {
+	bgm_quiet = false;	/* a typed command always reports a miss */
 	if (Cmd_Argc() == 2) {
 		BGM_Play (Cmd_Argv(1));
 	}
@@ -334,7 +355,7 @@ static int BGM_Play_mididrv (const char *filename)
 	return -1;
 }
 
-static void BGM_Play_noext (const char *filename, unsigned int allowed_types)
+static qboolean BGM_Play_noext (const char *filename, unsigned int allowed_types)
 {
 	char tmp[MAX_QPATH];
 	music_handler_t *handler;
@@ -358,7 +379,7 @@ static void BGM_Play_noext (const char *filename, unsigned int allowed_types)
 		{
 		case BGM_MIDIDRV:
 			if (BGM_Play_mididrv(tmp) == 0)
-				return;		/* success */
+				return true;		/* success */
 			/* BGM_MIDIDRV is followed by CODECTYPE_MID streamer.
 			 * Even if the midi driver failed, we may still have
 			 * a chance with the streamer if it's available... */
@@ -368,7 +389,7 @@ static void BGM_Play_noext (const char *filename, unsigned int allowed_types)
 		case BGM_STREAMER:
 			bgmstream = S_CodecOpenStreamType(tmp, handler->type, bgmloop);
 			if (bgmstream)
-				return;		/* success */
+				return true;		/* success */
 			break;
 		case BGM_NONE:
 		default:
@@ -377,10 +398,11 @@ static void BGM_Play_noext (const char *filename, unsigned int allowed_types)
 		handler = handler->next;
 	}
 
-	Con_Printf("Couldn't handle music file %s\n", filename);
+	BGM_Warn("Couldn't handle music file %s\n", filename);
+	return false;
 }
 
-void BGM_Play (const char *filename)
+qboolean BGM_Play (const char *filename)
 {
 	char tmp[MAX_QPATH];
 	const char *ext;
@@ -389,20 +411,17 @@ void BGM_Play (const char *filename)
 	BGM_Stop();
 
 	if (music_handlers == NULL)
-		return;
+		return false;
 
 	if (!filename || !*filename)
 	{
 		Con_DPrintf("null music file name\n");
-		return;
+		return false;
 	}
 
 	ext = COM_FileGetExtension(filename);
 	if (! *ext)	/* try all things */
-	{
-		BGM_Play_noext(filename, ANY_CODECTYPE);
-		return;
-	}
+		return BGM_Play_noext(filename, ANY_CODECTYPE);
 
 	/* use the filename as is */
 	handler = music_handlers;
@@ -415,15 +434,15 @@ void BGM_Play (const char *filename)
 	}
 	if (!handler)
 	{
-		Con_Printf("Unhandled extension for %s\n", filename);
-		return;
+		BGM_Warn("Unhandled extension for %s\n", filename);
+		return false;
 	}
 	q_snprintf(tmp, sizeof(tmp), "%s/%s", handler->dir, filename);
 	switch (handler->player)
 	{
 	case BGM_MIDIDRV:
 		if (BGM_Play_mididrv(tmp) == 0)
-			return;		/* success */
+			return true;		/* success */
 		/* BGM_MIDIDRV is followed by CODECTYPE_MID streamer.
 		 * Even if the midi driver failed, we may still have
 		 * a chance with the streamer if it's available... */
@@ -433,17 +452,18 @@ void BGM_Play (const char *filename)
 	case BGM_STREAMER:
 		bgmstream = S_CodecOpenStreamType(tmp, handler->type, bgmloop);
 		if (bgmstream)
-			return;		/* success */
+			return true;		/* success */
 		break;
 	case BGM_NONE:
 	default:
 		break;
 	}
 
-	Con_Printf("Couldn't handle music file %s\n", filename);
+	BGM_Warn("Couldn't handle music file %s\n", filename);
+	return false;
 }
 
-void BGM_PlayMIDIorMusic (const char *filename)
+qboolean BGM_PlayMIDIorMusic (const char *filename)
 {
 /* instead of searching by the order of music_handlers, do so by
  * the order of searchpath priority: the file from the searchpath
@@ -459,22 +479,19 @@ void BGM_PlayMIDIorMusic (const char *filename)
 	music_handler_t *handler;
 
 	if (music_handlers == NULL)
-		return;
+		return false;
 
 	BGM_Stop();
 
 	if (!filename || !*filename)
 	{
 		Con_DPrintf("null music file name\n");
-		return;
+		return false;
 	}
 
 	ext = COM_FileGetExtension(filename);
 	if (*ext != '\0')
-	{
-		BGM_Play(filename);
-		return;
-	}
+		return BGM_Play(filename);
 
 	{
 	char subdirs[8][64];
@@ -533,7 +550,7 @@ void BGM_PlayMIDIorMusic (const char *filename)
 		handler = handler->next;
 	}
 	if (ext == NULL)
-		Con_Printf("Couldn't handle music file %s\n", filename);
+		BGM_Warn("Couldn't handle music file %s\n", filename);
 	else
 	{
 		if (*chosen_sub)
@@ -544,7 +561,10 @@ void BGM_PlayMIDIorMusic (const char *filename)
 		{
 		case MIDIDRIVER_MID:
 			if (BGM_Play_mididrv(tmp) == 0)
-				return;		/* success */
+			{
+				Con_DPrintf("BGM: playing %s\n", tmp);
+				return true;		/* success */
+			}
 			/* BGM_MIDIDRV is followed by CODECTYPE_MID streamer.
 			 * Even if the midi driver failed, we may still have
 			 * a chance with the streamer if it's available... */
@@ -554,14 +574,18 @@ void BGM_PlayMIDIorMusic (const char *filename)
 		default:
 			bgmstream = S_CodecOpenStreamType(tmp, type, bgmloop);
 			if (bgmstream)
-				return;		/* success */
+			{
+				Con_DPrintf("BGM: playing %s\n", tmp);
+				return true;		/* success */
+			}
 		}
-		Con_Printf("Couldn't handle music file %s\n", tmp);
+		BGM_Warn("Couldn't handle music file %s\n", tmp);
 	}
 	}
+	return false;
 }
 
-void BGM_PlayCDtrack (byte track, qboolean looping)
+static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc)
 {
 /* instead of searching by the order of music_handlers, do so by
  * the order of searchpath priority: the file from the searchpath
@@ -594,25 +618,28 @@ void BGM_PlayCDtrack (byte track, qboolean looping)
 	{
 		const char *name = bgm_remap_names[track];
 		Con_DPrintf("BGM: remap track %d -> %s\n", (int)track, name);
-		BGM_PlayMIDIorMusic(name);
-		return;
+		CDAudio_Stop ();	/* the file replaces any disc track */
+		return BGM_PlayMIDIorMusic(name);
 	}
 
-	if (CDAudio_Play(track, looping) == 0)
-		return;			/* success */
-	Con_DPrintf("BGM: CD audio failed, trying file fallback\n");
+	if (allow_disc)
+	{
+		if (CDAudio_Play(track, looping) == 0)
+			return true;		/* success */
+		Con_DPrintf("BGM: CD audio failed, trying file fallback\n");
+	}
 
 	if (music_handlers == NULL)
 	{
-		Con_Printf("BGM: no music handlers registered\n");
-		return;
+		BGM_Warn("BGM: no music handlers registered\n");
+		return false;
 	}
 
 	if (no_extmusic || !bgm_extmusic.value)
 	{
-		Con_Printf("BGM: external music disabled (bgm_extmusic=%g, no_extmusic=%d)\n",
+		BGM_Warn("BGM: external music disabled (bgm_extmusic=%g, no_extmusic=%d)\n",
 			   bgm_extmusic.value, (int)no_extmusic);
-		return;
+		return false;
 	}
 
 	num_subdirs = FS_ListSearchSubdirs(MUSIC_DIRNAME, subdirs, 8);
@@ -652,7 +679,7 @@ void BGM_PlayCDtrack (byte track, qboolean looping)
 		handler = handler->next;
 	}
 	if (ext == NULL)
-		Con_Printf("BGM: no music file for track %d (looked in %s/ for track%02d.{ogg,mp3,flac,wav,...})\n",
+		BGM_Warn("BGM: no music file for track %d (looked in %s/ for track%02d.{ogg,mp3,flac,wav,...})\n",
 			   (int)track, MUSIC_DIRNAME, (int)track);
 	else
 	{
@@ -665,10 +692,98 @@ void BGM_PlayCDtrack (byte track, qboolean looping)
 		Con_DPrintf("BGM: opening %s\n", tmp);
 		bgmstream = S_CodecOpenStreamType(tmp, type, bgmloop);
 		if (! bgmstream)
-			Con_Printf("BGM: couldn't decode %s\n", tmp);
+			BGM_Warn("BGM: couldn't decode %s\n", tmp);
 		else
+		{
 			Con_DPrintf("BGM: playing %s\n", tmp);
+			return true;
+		}
 	}
+	return false;
+}
+
+qboolean BGM_PlayCDtrack (byte track, qboolean looping)
+{
+	return BGM_PlayTrack (track, looping, true);
+}
+
+/*
+ * BGM_PlayMapMusic
+ *
+ * A map names its music twice: a MIDI name (worldspawn "MIDI", sent as
+ * svc_midi_name) and a CD track (worldspawn "CD", sent as svc_cdtrack).  Music
+ * Type picks which one goes first, and the other is the fallback, so a mod
+ * that ships only one kind still plays under either type (#819):
+ *
+ *   ALL CODECS / MIDI ONLY: music/<name>.<ext> or midi/<name>.mid, then the
+ *	CD track's bgm_remap or music/trackNN.<ext> rip.  The disc itself is
+ *	not tried; it plays only under CD ONLY.  MIDI ONLY's bgm_extmusic 0
+ *	still keeps every streamed file out, rips included.
+ *   CD ONLY: the disc, bgm_remap or music/trackNN.<ext>, then the named
+ *	music.  Storm Over Thyrion ships named oggs only, so a saved CD ONLY
+ *	was silent there.
+ *   None: stops both.
+ *
+ * A miss is reported once, after the last source, so a fallback that plays
+ * leaves no "Couldn't handle" line behind it.
+ */
+void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
+{
+	qboolean	have_name = (midi_name != NULL && *midi_name);
+	qboolean	cd_first, ok = false;
+
+	cd_first = (q_strcasecmp(bgmtype.string, "cd") == 0);
+
+	/* The last map's music stops whatever comes next, including nothing.
+	 * The disc is the exception: under CD ONLY with a track to ask for,
+	 * CDAudio_Play keeps a disc that is already on that track playing
+	 * (cd_linux.c), so a hub's changelevels and a save load do not restart
+	 * the song.  It is stopped below if the track does not play. */
+	if (!cd_first || cdtrack == 0)
+		CDAudio_Stop ();
+	BGM_Stop ();
+	if (!cd_first && q_strcasecmp(bgmtype.string, "midi") != 0)
+		return;		/* Music Type None */
+	if (!have_name && cdtrack == 0)
+		return;		/* the map has no music */
+
+	bgmloop = looping;	/* map music loops, whichever source plays it */
+	bgm_quiet = true;
+	if (cd_first)
+	{
+		if (cdtrack != 0)
+			ok = BGM_PlayTrack (cdtrack, looping, true);
+		if (!ok && cdtrack != 0)
+			CDAudio_Stop ();	/* the last map's track, if any */
+		if (!ok && have_name)
+		{
+			ok = BGM_PlayMIDIorMusic (midi_name);
+			if (ok && cdtrack != 0)
+				Con_DPrintf ("BGM: CD track %d has no music, playing \"%s\"\n",
+						(int)cdtrack, midi_name);
+			else if (ok)
+				Con_DPrintf ("BGM: map names no CD track, playing \"%s\"\n",
+						midi_name);
+		}
+	}
+	else
+	{
+		if (have_name)
+			ok = BGM_PlayMIDIorMusic (midi_name);
+		if (!ok && cdtrack != 0)
+		{
+			ok = BGM_PlayTrack (cdtrack, looping, false);
+			if (ok)
+				Con_DPrintf ("BGM: no music named \"%s\", playing CD track %d\n",
+						have_name ? midi_name : "", (int)cdtrack);
+		}
+	}
+	bgm_quiet = false;
+
+	if (!ok)
+		Con_Printf ("BGM: no music for this map (MIDI \"%s\", CD track %d, Music Type %s)\n",
+				have_name ? midi_name : "", (int)cdtrack,
+				cd_first ? "CD ONLY" : (bgm_extmusic.integer && !no_extmusic) ? "ALL CODECS" : "MIDI ONLY");
 }
 
 void BGM_Stop (void)
