@@ -1965,7 +1965,8 @@ void R_DrawSkyBox (void)
 	int		i;
 
 	/* gl_shader_world, so no texture's shine (#809) may carry over */
-	R_TextEff_BindWorldClass (0);
+	if (r_texeff_live)
+		R_TextEff_BindWorldClass (0);
 
 #if 0
 	R_SetBlend (true);

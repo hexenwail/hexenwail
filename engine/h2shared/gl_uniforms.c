@@ -306,7 +306,8 @@ void R_SetAliasCausticsU (float intensity, float time)
 	 * is where the caustic frame reaches its unit, and the entity's chrome
 	 * (#809) its unit and both blocks. */
 	R_TextEff_BindUnits ();
-	R_TextEff_BindAliasChrome ();
+	if (r_texeff_live)
+		R_TextEff_BindAliasChrome ();
 }
 
 void R_SetCausticsTexture (float textured, float uvscale)
@@ -532,8 +533,13 @@ void R_SetWorldFrag (float fog_density, const float *fog_rgb,
 
 	w.warp[0] = turb_amplitude;
 	w.warp[1] = turb_time;
-	memcpy (w.shiny, worldsurf_shiny, sizeof(w.shiny));
-	memcpy (w.rusty, worldsurf_rusty, sizeof(w.rusty));
+	/* (off, both stay the frame record's zeros: R_TextEff_SetupFrame put
+	 * the per-texture state back to zero before r_texeff_live went off) */
+	if (r_texeff_live)
+	{
+		memcpy (w.shiny, worldsurf_shiny, sizeof(w.shiny));
+		memcpy (w.rusty, worldsurf_rusty, sizeof(w.rusty));
+	}
 	if (memcmp (&worldfrag, &w, sizeof(w)))
 	{
 		worldfrag = w;

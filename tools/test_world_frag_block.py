@@ -416,7 +416,14 @@ for w in (r"r_worldfrag_t\s+w = worldframe;", r"R_SetFog \(fog_density, fog_rgb\
           r"if \(memcmp \(&worldfrag, &w, sizeof\(w\)\)\)\s*\{\s*worldfrag = w;\s*wfrag_dirty = true;\s*\}"):
     if not re.search(w, wf):
         errors.append(f"R_SetWorldFrag must run {w}")
-if re.search(r"\b(?:return|goto)\b|\bif\s*\((?!memcmp)", wf):
+# The one other branch: #809's shine and overlay members, copied only while
+# an effect can be live (review round 3, #815).  Off, they stay worldframe's
+# zeros, which is what R_TextEff_BindWorldClass left in the block.
+TEXEFF_COPY = (r"if \(r_texeff_live\)\s*\{\s*memcpy \(w\.shiny, worldsurf_shiny, sizeof\(w\.shiny\)\);\s*"
+               r"memcpy \(w\.rusty, worldsurf_rusty, sizeof\(w\.rusty\)\);\s*\}")
+if not re.search(TEXEFF_COPY, wf):
+    errors.append("R_SetWorldFrag must copy the shine and overlay members, and only them, behind r_texeff_live")
+if re.search(r"\b(?:return|goto)\b|\bif\s*\((?!memcmp)", re.sub(TEXEFF_COPY, "", wf)):
     errors.append("R_SetWorldFrag must write everything, unconditionally (its one compare is the dirty check)")
 if re.search(r"\bw\.warp\[2\]|\bw\.(?!warp\[[01]\])\w+\s*(?:\[\d+\])?\s*=", wf):
     errors.append("R_SetWorldFrag may override only the liquid warp from its arguments; the rest is the frame record's")

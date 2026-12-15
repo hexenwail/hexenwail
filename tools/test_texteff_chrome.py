@@ -714,15 +714,13 @@ if dam:
     # included (0x4175c0 follows the translucent and opaque branches alike),
     # so the set is not behind any alpha / translucency test.  (The OIT pass
     # and r_softemu's affine twins draw without it: R_AliasProgram.)
-    pre = dam[:i_set] if i_set >= 0 else ""
-    stmt_start = max(pre.rfind(c) for c in ";{}") + 1
-    if re.search(r"\bif\s*\(", pre[stmt_start:]) or gate_of(dam, i_set) is not None:
+    if gate_of(dam, i_set) != "r_texeff_live":
         errors.append("R_DrawAliasModel: R_TextEff_SetAliasChrome must run for every entity "
                       "(jsHexen2 chromes translucent models too)")
 else:
     errors.append("R_DrawAliasModel: not found")
 need(body_of(rmain, r"static qboolean R_CollectAliasInstance\s*\("),
-     "if (R_TextEff_ChromeWanted (clmodel)) return false;", "R_CollectAliasInstance")
+     "if (r_texeff_live && R_TextEff_ChromeWanted (clmodel)) return false;", "R_CollectAliasInstance")
 # the first definition is the storage-buffer arm; the ES stub follows it
 skel = body_of(rmain, r"static void GL_DrawAliasSkeletal\s*\(")
 if skel:
@@ -741,12 +739,55 @@ for fn in (r"static void GL_DrawAliasFrame\s*\(", r"static void GL_DrawAliasFram
 need(body_of(rmain, r"static qboolean GL_AliasChromeSetup\s*\("),
      "if (!R_TextEff_AliasChrome (&c->scale, c->drift)) return false;", "GL_AliasChromeSetup")
 need(body_of(rmain, r"static void GL_DrawAliasFrameMD3\s*\("),
-     "do_chrome = GL_AliasChromeSetup (", "GL_DrawAliasFrameMD3")
+     "do_chrome = r_texeff_live && GL_AliasChromeSetup (", "GL_DrawAliasFrameMD3")
 need(body_of(rmain, r"static void GL_DrawAliasFrame\s*\("),
-     "qboolean do_chrome = GL_AliasChromeSetup (", "GL_DrawAliasFrame")
+     "qboolean do_chrome = r_texeff_live && GL_AliasChromeSetup (", "GL_DrawAliasFrame")
 need(body_of(strip(read("engine/h2shared/gl_model.c")), r"static void Mod_LoadTextures\s*\("),
      "loadmodel->textures[i]->texeff_class = TextEff_AnimSurfaceClass (loadmodel->textures[i]->name);",
      "Mod_LoadTextures")
+
+# Every per-texture, per-entity and per-draw #809 call sits behind the one
+# flag R_TextEff_SetupFrame computes, so with the effects off the frame makes
+# none of them (review round 3, #815).
+LIVE_SITES = {
+    "engine/hexen2/gl_rsurf.c": [r"R_TextEff_BindWorldTexture\s*\(", r"R_TextEff_BindWorldClass\s*\("],
+    "engine/hexen2/gl_rmain.c": [r"R_TextEff_BindWorldClass\s*\(", r"R_TextEff_SetAliasChrome\s*\(",
+                                 r"GL_GetModelview\s*\(\s*cmv\s*\)"],
+    "engine/h2shared/gl_worldcull.c": [r"R_TextEff_BindWorldTexture\s*\("],
+    "engine/h2shared/gl_warp.c": [r"R_TextEff_BindWorldClass\s*\("],
+    "engine/h2shared/gl_uniforms.c": [r"R_TextEff_BindAliasChrome\s*\(", r"memcpy\s*\(\s*w\.shiny"],
+}
+n_live = 0
+for f, rxs in LIVE_SITES.items():
+    code = strip(read(f))
+    for rx in rxs:
+        for m in re.finditer(rx, code):
+            if re.match(r"\s*\w+\s+R_TextEff_\w+\s*\(", code[max(0, code.rfind("\n", 0, m.start())):m.end()]) \
+                    and code[m.end():].lstrip().startswith(("const", "int", "void")):
+                continue          # a declaration or definition, not a call
+            n_live += 1
+            g = gate_of(code, m.start())
+            if g != "r_texeff_live":
+                errors.append(f"{f}: `{code[m.start():m.start() + 40].strip()}` is guarded by {g!r}, "
+                              "not `if (r_texeff_live)`")
+dam_body = body_of(rmain, r"void R_DrawAliasModel\s*\(")
+n_clear = 0
+for m in re.finditer(r"R_TextEff_ClearAliasChrome\s*\(", dam_body):
+    n_clear += 1
+    n_live += 1
+    if gate_of(dam_body, m.start()) != "r_texeff_live":
+        errors.append("R_DrawAliasModel: a R_TextEff_ClearAliasChrome call is not behind `if (r_texeff_live)`")
+if n_clear != 2:
+    errors.append(f"R_DrawAliasModel: expected 2 R_TextEff_ClearAliasChrome calls (fullbright pass, restore), found {n_clear}")
+for f, line in (("engine/hexen2/gl_rmain.c", "do_chrome = r_texeff_live && GL_AliasChromeSetup (md3_one, md3_zero, &chrome);"),
+                ("engine/hexen2/gl_rmain.c", "qboolean do_chrome = r_texeff_live && GL_AliasChromeSetup (paliashdr->scale,"),
+                ("engine/hexen2/gl_rmain.c", "if (r_texeff_live && R_TextEff_ChromeWanted (clmodel)) return false;")):
+    need(strip(read(f)), line, f)
+    n_live += 1
+need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("),
+     "r_texeff_live = world || chrome || world_shine_live || alias_chrome_live;", "R_TextEff_SetupFrame")
+if n_live < 14:
+    errors.append(f"only {n_live} r_texeff_live-guarded call sites found; the scan is broken")
 
 # the vertex stages feed the varyings the fragment stages read
 for f, line in (("salias_vert", "v_chromeuv = a_lmcoord;"),
@@ -779,13 +820,14 @@ if len(re.findall(r"GLSL_TEXEFF", gsh)) != 9:
 need(body_of(gsh, r"qboolean GL_SelectWorldTexEff\s*\("),
      "gl_shader_world = on ? gl_shader_world_texeff : gl_shader_world_base;", "GL_SelectWorldTexEff")
 need(body_of(gsh, r"void GL_Shaders_Shutdown\s*\("), "GL_SelectWorldTexEff (false);", "GL_Shaders_Shutdown")
-need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "GL_SelectWorldTexEff ((r_shiny.integer || r_rusty.integer) &&",
+need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "qboolean world = (r_shiny.integer || r_rusty.integer) &&",
      "R_TextEff_SetupFrame")
+need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "GL_SelectWorldTexEff (world);", "R_TextEff_SetupFrame")
 need(body_of(rmain, r"static const glprogram_t \*R_AliasProgram\s*\("),
-     "if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program) "
+     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program) "
      "return &gl_shader_alias_texeff;", "R_AliasProgram")
 need(body_of(rmain, r"static const glprogram_t \*R_SkeletalProgram\s*\("),
-     "if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program) "
+     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program) "
      "return &gl_shader_skeletal_texeff;", "R_SkeletalProgram")
 vt = read("engine/shaders/variants.txt")
 for st in ("sworld.vert", "sworld.frag", "sworld_opaque.frag", "salias.vert", "salias.frag", "sskeletal.vert"):

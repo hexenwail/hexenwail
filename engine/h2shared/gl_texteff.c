@@ -170,6 +170,16 @@ static int	cross_count;
 static GLuint	blood_tex[TEXTEFF_MAX_BLOOD];
 static int	blood_count;
 
+/* Whether units 16 / 17 or WorldFrag's shine and overlay members hold
+ * anything but the off state.  While both switches are off and this is
+ * false, a texture bind costs nothing here: no lookup, no bind (under -gpu
+ * RT_Bind does not fold a repeated bind, so r_speeds would count it), no
+ * compare, no flush.  The first bind after the switches go off still runs
+ * once, to put the off state back. */
+static qboolean	world_shine_live;
+qboolean	r_texeff_live;
+static qboolean	alias_chrome_live;	/* the same, for unit 16 and the chrome members */
+
 /* What R_TextEff_BindUnits puts on the two units this view; 0 = sentinel. */
 static GLuint	cur_caustic, cur_detail;
 
@@ -478,13 +488,22 @@ void R_TextEff_SetupFrame (double time)
 
 	/* The world programs for this view (#809): the TextEff twins only while
 	 * a shine or overlay map can be drawn, master's pair otherwise. */
-	GL_SelectWorldTexEff ((r_shiny.integer || r_rusty.integer) &&
-			      (texeff_loaded & ~((1u << TEXEFF_MAP_SHINYMODEL) | (1u << TEXEFF_MAP_SHINYMODEL2))));
+	{
+		qboolean world = (r_shiny.integer || r_rusty.integer) &&
+				 (texeff_loaded & ~((1u << TEXEFF_MAP_SHINYMODEL) | (1u << TEXEFF_MAP_SHINYMODEL2)));
+		qboolean chrome = r_chrome.integer &&
+				  (texeff_loaded & ((1u << TEXEFF_MAP_SHINYMODEL) | (1u << TEXEFF_MAP_SHINYMODEL2)));
+
+		GL_SelectWorldTexEff (world);
+		/* live also while last view's state still has to be put back */
+		r_texeff_live = world || chrome || world_shine_live || alias_chrome_live;
+	}
 
 	/* No texture is bound yet this view, so nothing may shine: a world
 	 * path that draws without R_TextEff_BindWorldTexture must not inherit
 	 * the last texture of the previous view. */
-	R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);
+	if (r_texeff_live)
+		R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);
 }
 
 void R_TextEff_BindUnits (void)
@@ -555,14 +574,6 @@ void R_TextEff_DrawBlood (void)
  * Shiny / rusty world surfaces (#809)
  * ------------------------------------------------------------------------ */
 
-/* Whether units 16 / 17 or WorldFrag's shine and overlay members hold
- * anything but the off state.  While both switches are off and this is
- * false, a texture bind costs nothing here: no lookup, no bind (under -gpu
- * RT_Bind does not fold a repeated bind, so r_speeds would count it), no
- * compare, no flush.  The first bind after the switches go off still runs
- * once, to put the off state back. */
-static qboolean	world_shine_live;
-static qboolean	alias_chrome_live;	/* the same, for unit 16 and the chrome members */
 
 void R_TextEff_BindWorldClass (int surfclass)
 {

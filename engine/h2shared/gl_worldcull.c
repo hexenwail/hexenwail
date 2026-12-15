@@ -1510,7 +1510,8 @@ void R_DrawWorldCulled (void)
 		R_BindTextureSlot (0, t->gl_texturenum);
 		R_BindTextureSlot (2, t->gl_fb_texturenum ? t->gl_fb_texturenum : gl_null_fb_texture);
 		/* and the texture's jsHexen2 shine and overlay (#809) */
-		R_TextEff_BindWorldTexture (t);
+		if (r_texeff_live)
+			R_TextEff_BindWorldTexture (t);
 
 		/* Issue indirect draw for this bucket */
 		R_DrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT,

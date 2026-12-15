@@ -117,6 +117,11 @@ void	R_TextEff_Counts (int *caustics, int *detail, int *crosshairs, int *blood);
  * never draws a chrome entity (R_TextEff_ChromeWanted keeps them out of the
  * batch: its MDL records carry only the anorm index, no normal). */
 extern cvar_t	r_shiny, r_rusty, r_chrome;
+/* Whether any #809 effect can draw this view, or something of one is still
+ * bound and has to be put back to off once: R_TextEff_SetupFrame sets it.
+ * Every per-texture and per-entity call site tests it inline first, so with
+ * the effects off the frame makes none of those calls (master's CPU work). */
+extern qboolean	r_texeff_live;
 
 int	R_TextEff_MapCount (void);
 void	R_TextEff_BindWorldClass (int surfclass);

@@ -282,9 +282,12 @@ chromed as a cross (interior), and the snow leopard as furniture.
 
 The chrome multiplies the lit model by twice the map's colour times the
 strength, with jsHexen2's coordinates from the model's normals and your
-view. It is not added to a model's glowing (fullbright) parts. Translucent
-models (an invisible player's weapon, a ghostly monster) take it too, as in
-jsHexen2.
+view. It is not added to a model's glowing (fullbright) parts. With
+`r_oit 0`, the default, translucent models (an invisible player's weapon, a
+ghostly monster) take it too, as in jsHexen2. Two paths draw models without
+chrome: the order-independent transparency pass (`r_oit 1` or `2`), which draws
+the translucent ones there, and the affine model warp of the software look
+(`r_softemu 3`, or `r_softemu_mdl_warp` above 0).
 
 The effects cost some speed while they are on. A chromed model leaves the
 batched (instanced) model path, and its chrome coordinates are worked out
@@ -295,7 +298,8 @@ about 17% (Mission Pack `monsters` map) to 22% (`village1`) longer with
 With `r_shiny`, `r_rusty` and `r_chrome` at 0, or without the maps, the
 game draws exactly as before, with the same shader programs it always used:
 the effects live in separate shader variants that are only selected while
-an effect is on. `r_texteff` lists how many of the twelve maps loaded.
+an effect is on, and the renderer skips every per-texture and per-model
+effect step. `r_texteff` lists how many of the twelve maps loaded.
 
 The menu art and fonts need `r_texture_external_hud 1`. World textures, skies,
 skins and sprites load as soon as the files are there. To check that a file

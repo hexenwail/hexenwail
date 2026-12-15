@@ -1365,7 +1365,7 @@ static const glprogram_t *R_AliasProgram (void)
 
 	/* A chromed entity takes the TextEff twin (#809); everything else the
 	 * program it always did.  The OIT and affine twins carry no chrome. */
-	if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program)
+	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program)
 		return &gl_shader_alias_texeff;
 	if (R_SoftEmuMdlWarp())
 	{
@@ -1381,7 +1381,7 @@ static const glprogram_t *R_SkeletalProgram (void)
 {
 	qboolean oit = OIT_InPass();
 
-	if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program)
+	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program)
 		return &gl_shader_skeletal_texeff;	/* #809, as R_AliasProgram */
 	if (R_SoftEmuMdlWarp())
 	{
@@ -1573,6 +1573,7 @@ static void GL_DrawAliasSkeletal (entity_t *e, aliashdr_t *paliashdr,
 	/* TextEff chrome (#809): the eye in the skinned model's space, for
 	 * sskeletal_vert's ChromeUV.  R_SetAliasCausticsU below writes it with
 	 * the rest of the entity's chrome (0 strength for a model without). */
+	if (r_texeff_live)
 	{
 		float	cmv[16], eye[3];
 
@@ -1738,7 +1739,7 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 	lastposenum = posenum;
 	/* MD3 positions are already model space once scaled by MD3_XYZ_SCALE,
 	 * which tmp_pos applies: unit scale, no origin. */
-	do_chrome = GL_AliasChromeSetup (md3_one, md3_zero, &chrome);
+	do_chrome = r_texeff_live && GL_AliasChromeSetup (md3_one, md3_zero, &chrome);
 
 	verts = (const md3Vertex_t *)((byte *)paliashdr + paliashdr->posedata);
 	verts += posenum * paliashdr->poseverts;
@@ -1990,7 +1991,8 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 	static float tmp_chrome[MAX_ALIAS_STRIP_VERTS][2];	/* #809 */
 	int vi;
 	aliaschrome_t	chrome;
-	qboolean	do_chrome = GL_AliasChromeSetup (paliashdr->scale, paliashdr->scale_origin, &chrome);
+	qboolean	do_chrome = r_texeff_live &&
+				    GL_AliasChromeSetup (paliashdr->scale, paliashdr->scale_origin, &chrome);
 
 	GL_ImmBegin ();
 
@@ -3353,7 +3355,8 @@ static void R_DrawAliasModel (entity_t *e)
 	/* jsHexen2 TextEff chrome (#809): this entity's category, map and
 	 * strength, read by every flush of the base pass below; cleared before
 	 * the fullbright re-draw (the glow is emissive) and on the way out. */
-	R_TextEff_SetAliasChrome (e);
+	if (r_texeff_live)
+		R_TextEff_SetAliasChrome (e);
 
 	/* Once per draw, and both passes draw this pair: the glow has to sit on
 	 * the blend the skin under it was drawn at.  A second resolve is also
@@ -3434,7 +3437,8 @@ static void R_DrawAliasModel (entity_t *e)
 			 * relief and add the specular a second time.
 			 * uhexen2-4kcb. */
 			R_ClearAliasMaterial ();
-			R_TextEff_ClearAliasChrome ();	/* #809, same reasoning */
+			if (r_texeff_live)
+				R_TextEff_ClearAliasChrome ();	/* #809, same reasoning */
 
 			model_fullbright_pass = true;
 			R_SetupAliasFrame (e, paliashdr, lerp_prevpose, lerp_pose, lerp_blend);
@@ -3511,7 +3515,8 @@ static void R_DrawAliasModel (entity_t *e)
 		GL_SetAliasModelMatrix(ident);
 		GL_SetAliasDlight(0.0f);	/* uhexen2-waum, same reasoning */
 		R_ClearAliasMaterial();		/* uhexen2-4kcb, same reasoning */
-		R_TextEff_ClearAliasChrome ();	/* #809, same reasoning */
+		if (r_texeff_live)
+			R_TextEff_ClearAliasChrome ();	/* #809, same reasoning */
 	}
 
 	GL_PopMatrix();
@@ -3983,7 +3988,8 @@ static void R_DispatchBrushInstancedPass (
 			 * group, then the diffuse at TU0.  uhexen2-61bb. */
 			R_BindTextureSlot (2, cur_fb);
 			R_BindTextureSlot (0, cur_tex);
-			R_TextEff_BindWorldClass (keys[i].texeff_class);	/* #809 */
+			if (r_texeff_live)
+				R_TextEff_BindWorldClass (keys[i].texeff_class);	/* #809 */
 			while (i < num_keys && keys[i].instance == inst &&
 			       keys[i].tex == cur_tex)
 			{
@@ -4191,7 +4197,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * each vertex's normal, which an MDL instance record does not carry
 	 * (only the anorm index for the shadedots lookup), so a chrome model
 	 * takes R_DrawAliasModel instead.  Never true with r_chrome 0. */
-	if (R_TextEff_ChromeWanted (clmodel))
+	if (r_texeff_live && R_TextEff_ChromeWanted (clmodel))
 		return false;
 
 	/* Skip entities with special skin handling (extra textures,
