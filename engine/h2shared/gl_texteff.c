@@ -550,14 +550,26 @@ void R_TextEff_DrawBlood (void)
  * Shiny / rusty world surfaces (#809)
  * ------------------------------------------------------------------------ */
 
+/* Whether units 16 / 17 or WorldFrag's shine and overlay members hold
+ * anything but the off state.  While both switches are off and this is
+ * false, a texture bind costs nothing here: no lookup, no bind (under -gpu
+ * RT_Bind does not fold a repeated bind, so r_speeds would count it), no
+ * compare, no flush.  The first bind after the switches go off still runs
+ * once, to put the off state back. */
+static qboolean	world_shine_live;
+static qboolean	alias_chrome_live;	/* the same, for unit 16 and the chrome members */
+
 void R_TextEff_BindWorldClass (int surfclass)
 {
-	const texeff_surfrule_t	*rule = TextEff_SurfaceRule (surfclass);
+	const texeff_surfrule_t	*rule;
 	float	shiny[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	float	rusty = 0.0f;
 	GLuint	env = 0, overlay = 0;
 	int	m;
 
+	if (!r_shiny.integer && !r_rusty.integer && !world_shine_live)
+		return;
+	rule = TextEff_SurfaceRule (surfclass);
 	if (rule && r_shiny.integer)
 	{
 		m = TextEff_PickMap (rule->shiny_maps, 2, texeff_loaded);
@@ -586,6 +598,7 @@ void R_TextEff_BindWorldClass (int surfclass)
 	 * here, every time (a flush with nothing dirty is a few compares), so no
 	 * caller has to know.  tools/test_world_vert_block.py's flow pass counts
 	 * this function as a write and a flush. */
+	world_shine_live = (env || overlay);
 	R_SetWorldShiny (shiny, rusty);
 	R_FlushUniforms ();
 }
@@ -693,7 +706,14 @@ void R_TextEff_SetChromeEye (const float *eye3)
 
 void R_TextEff_BindAliasChrome (void)
 {
+	qboolean	on = alias_chrome.strength2 > 0.0f;
+
+	/* r_chrome 0, or an entity without chrome after one without: the unit
+	 * and both blocks already hold the off state (see world_shine_live). */
+	if (!on && !alias_chrome_live)
+		return;
 	R_BindTextureSlot (TEXEFF_SHINY_TMU, alias_chrome.tex ? alias_chrome.tex : gl_solid_white_texture);
 	R_SetAliasChromeU (alias_chrome.strength2);
-	R_SetAliasChromeVert (alias_chrome.eye, alias_chrome.scale, alias_chrome.drift);
+	R_SetAliasChromeVert (alias_chrome.eye, alias_chrome.scale, alias_chrome.drift, on);
+	alias_chrome_live = on;
 }

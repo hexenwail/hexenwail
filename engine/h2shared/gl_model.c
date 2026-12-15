@@ -1239,10 +1239,14 @@ bsp_tex_internal:
 	}
 
 	/* The jsHexen2 shine / overlay class (#809), by name, for the WAL and
-	 * the BSP texture alike; the dedicated server skips this with the
-	 * upload above, and nothing there reads it. */
+	 * the BSP texture alike.  A dedicated server never draws, so it skips
+	 * the lookup as it skips the upload above. */
 	for (i = 0; i < m->nummiptex; i++)
 	{
+#if !defined (H2W)
+		if (cls.state == ca_dedicated)
+			break;
+#endif
 		if (loadmodel->textures[i])
 			loadmodel->textures[i]->texeff_class = TextEff_AnimSurfaceClass (loadmodel->textures[i]->name);
 	}

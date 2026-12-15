@@ -75,6 +75,11 @@ def squash(t):
     return re.sub(r"\s+", "", t)
 
 
+def squash_keep(t):
+    """Whitespace runs to one space."""
+    return " ".join(t.split())
+
+
 def need(text, what, where):
     """`what` must appear in `text`, whitespace aside."""
     if text is None:
@@ -84,6 +89,61 @@ def need(text, what, where):
         errors.append(f"{where}: missing `{what}`")
         return False
     return True
+
+
+
+def gate_of(code, pos):
+    """The condition that lexically guards the statement at `pos` in a
+    function body: the `if (...)` right before it when the `if` has no
+    braces, else the `if (...)` that opens the innermost `{` around it.
+    None when that innermost block is the function's own."""
+    # the statement's start: just after the previous ; { or }
+    st = max(code.rfind(c, 0, pos) for c in ";{}") + 1
+    head = re.sub(r"(?m)^\s*#.*$", "", code[st:pos])   # preprocessor lines are not code
+    # `if (cond) stmt` with no braces, the statement possibly an assignment
+    # whose right-hand side holds `pos`
+    m = re.match(r"\s*if\s*\((.*)\)\s*(?:[\w.\[\]]+\s*[-+*/]?=\s*)?$", head, re.S)
+    if m:
+        return " ".join(m.group(1).split())
+    depth = 0
+    for i in range(pos - 1, -1, -1):
+        c = code[i]
+        if c == "}":
+            depth += 1
+        elif c == "{":
+            if depth == 0:
+                b = max(code.rfind(ch, 0, i) for ch in ";{}") + 1
+                m = re.search(r"\bif\s*\((.*)\)\s*$", re.sub(r"(?m)^\s*#.*$", "", code[b:i]), re.S)
+                return " ".join(m.group(1).split()) if m else None
+            depth -= 1
+    return None
+
+
+# every statement #809 added, and the condition that must guard it: a read or
+# a write outside its branch would run (and, for a write, change the frame)
+# with the effect off.  Any of these moved out of its branch fails here.
+GATED = {
+    "world": [(r"texture\s*\(\s*u_shinytex", "u_shiny.x > 0.0 && u_lightdebug.y < 0.5"),
+              (r"\bShinyUV\s*\(", "u_shiny.x > 0.0 && u_lightdebug.y < 0.5"),
+              (r"dFdx\s*\(\s*v_localview", "u_shiny.x > 0.0 && u_lightdebug.y < 0.5"),
+              (r"texture\s*\(\s*u_rustytex", "u_rusty > 0.0 && u_lightdebug.y < 0.5"),
+              (r"tex\.rgb\s*=\s*mix\s*\(\s*tex\.rgb\s*,\s*rust", "u_rusty > 0.0 && u_lightdebug.y < 0.5"),
+              (r"color\.rgb\s*\*=\s*shine", "u_shiny.x > 0.0")],
+    "alias": [(r"texture\s*\(\s*u_chrometex", "u_alias_chrome > 0.0"),
+              (r"color\.rgb\s*\*=\s*chrome", "u_alias_chrome > 0.0")],
+}
+
+
+def check_gated(name, code, kind):
+    for rx, want in GATED[kind]:
+        hits = list(re.finditer(rx, code))
+        if not hits:
+            errors.append(f"{name}: no `{rx}` to check")
+        for h in hits:
+            g = gate_of(code, h.start())
+            if g != want:
+                errors.append(f"{name}: `{code[h.start():h.start() + 30].strip()}` is guarded by "
+                              f"{g!r}, not `if ({want})`")
 
 
 TEXTEFF_C = strip(read("engine/h2shared/texteff.c"))
@@ -120,6 +180,111 @@ for e in ("v[i] = eye[i] - pos[i];",
           "out[1] = (0.5f - rz * 0.5f) * scale + drift[1];"):
     need(chrome_c, e, "texteff.c TextEff_ChromeUV")
 
+# The same expressions, numerically: texteff.inc's two functions run through
+# a small evaluator for the GLSL they are written in (vec2/vec3 with swizzles,
+# dot, normalize, abs, roundEven -- Python's round() is half-to-even too), and
+# texteff.c's, compiled with cc, at the same fixed inputs.  Text pins above
+# catch an edit to one side; this catches two edits that agree in shape but
+# not in value.
+class V:
+    def __init__(self, *c):
+        self.c = [float(x) for x in c]
+
+    def __getattr__(self, name):
+        idx = ["xyzw".index(ch) for ch in name]
+        return self.c[idx[0]] if len(idx) == 1 else V(*[self.c[i] for i in idx])
+
+    def _op(self, o, f):
+        oc = o.c if isinstance(o, V) else [o] * len(self.c)
+        return V(*[f(a, b) for a, b in zip(self.c, oc)])
+
+    __add__ = lambda s, o: s._op(o, lambda a, b: a + b)
+    __sub__ = lambda s, o: s._op(o, lambda a, b: a - b)
+    __mul__ = lambda s, o: s._op(o, lambda a, b: a * b)
+    __rmul__ = __mul__
+    __neg__ = lambda s: V(*[-a for a in s.c])
+    __rsub__ = lambda s, o: V(*[o - a for a in s.c])
+    __radd__ = __add__
+
+
+def _len(v):
+    return sum(a * a for a in v.c) ** 0.5
+
+
+GLSL_ENV = {"vec2": V, "vec3": V, "dot": lambda a, b: sum(x * y for x, y in zip(a.c, b.c)),
+            "normalize": lambda v: V(*[a / _len(v) for a in v.c]),
+            "abs": lambda v: V(*[abs(a) for a in v.c]) if isinstance(v, V) else abs(v),
+            "roundEven": lambda v: V(*[float(round(a)) for a in v.c])}
+
+
+def glsl_fn(src, name):
+    m = re.search(r"\bhighp\s+vec2\s+%s\s*\(([^)]*)\)\s*\{" % name, src)
+    if not m:
+        return None
+    params = [p.split()[-1] for p in m.group(1).split(",")]
+    body = body_of(src, r"\bhighp\s+vec2\s+%s\s*\(" % name)[1:-1]
+    lines = []
+    for stmt in [x.strip() for x in body.split(";") if x.strip()]:
+        stmt = " ".join(stmt.split())
+        stmt = re.sub(r"^(?:highp\s+)?(?:vec2|vec3|float)\s+", "", stmt)
+        mm = re.match(r"if \((.*?)\) (.*)$", stmt)
+        if mm:
+            lines.append(f"    if {mm.group(1)}: {mm.group(2)}")
+        else:
+            lines.append("    " + stmt)
+    code = f"def {name}({', '.join(params)}):\n" + "\n".join(lines) + "\n"
+    ns = dict(GLSL_ENV)
+    exec(code, ns)
+    return ns[name]
+
+
+def check_uv_numbers():
+    import shutil
+    import subprocess
+    import tempfile
+    cc = shutil.which("cc") or shutil.which("gcc")
+    shiny, chrome = glsl_fn(INC, "ShinyUV"), glsl_fn(INC, "ChromeUV")
+    if not shiny or not chrome:
+        errors.append("texteff.inc: cannot evaluate ShinyUV / ChromeUV")
+        return
+    cases_s = [((1, 0, 1), (0, 0, 1), 0.5, 1, 2.0), ((3, -2, 5), (1, 0, 0), 0.25, 0, 6.0),
+               ((-4, 7, 1), (0.6, 0.8, 0), 1.0, 1, 1.0), ((0, 1, 0), (0.5, 0.5, 0.70710678), 0.5, 0, 8.0),
+               ((2, 2, -9), (0, -1, 0), 0.75, 1, 4.0)]
+    cases_c = [((100, 0, 0), (0, 0, 0), (1, 0, 0), 2.0, (0, 0)), ((5, -8, 20), (1, 2, 3), (0, 0, 1), 0.2, (0.3, 0.9)),
+               ((-30, 12, 4), (2, -1, 0), (0.267261, 0.534522, 0.801784), 8.0, (0.5, 1.0))]
+    drv = ["#include <stdio.h>", '#include "texteff.h"', "int main (void) { float o[2];"]
+    for v, n, f, nz, sc in cases_s:
+        drv.append("{ const float v[3] = {%r,%r,%r}, n[3] = {%r,%r,%r}; TextEff_ShinyUV (v, n, %rf, %d, %rf, o);"
+                   ' printf ("%%.6f %%.6f\\n", o[0], o[1]); }' % (*map(float, v), *map(float, n), f, nz, sc))
+    for e, p, n, sc, d in cases_c:
+        drv.append("{ const float e[3] = {%r,%r,%r}, p[3] = {%r,%r,%r}, n[3] = {%r,%r,%r}, d[2] = {%r,%r};"
+                   ' TextEff_ChromeUV (e, p, n, %rf, d, o); printf ("%%.6f %%.6f\\n", o[0], o[1]); }'
+                   % (*map(float, e), *map(float, p), *map(float, n), *map(float, d), sc))
+    drv.append("return 0; }")
+    if not cc:
+        errors.append("no cc: cannot run texteff.c's uv functions against texteff.inc's")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / "d.c").write_text("\n".join(drv) + "\n")
+        r = subprocess.run([cc, "-O0", f"-I{ROOT}/engine/h2shared", "-o", str(t / "d"), str(t / "d.c"),
+                            str(ROOT / "engine/h2shared/texteff.c"), "-lm"], capture_output=True, text=True)
+        if r.returncode:
+            errors.append("cannot build the uv driver: " + r.stderr.strip()[-200:])
+            return
+        got = [tuple(map(float, l.split())) for l in
+               subprocess.run([str(t / "d")], capture_output=True, text=True).stdout.split("\n") if l.strip()]
+    want = [shiny(V(*v), V(*n), V(sc, f, float(nz))) for v, n, f, nz, sc in cases_s]
+    want += [chrome(V(*e), V(*p), V(*n), sc, V(*d)) for e, p, n, sc, d in cases_c]
+    for i, (g, w) in enumerate(zip(got, want)):
+        if any(abs(a - b) > 2e-4 for a, b in zip(g, w.c)):
+            errors.append(f"uv case {i}: texteff.c gives {g}, texteff.inc {tuple(round(x, 6) for x in w.c)}")
+    if len(got) != len(want):
+        errors.append(f"uv driver printed {len(got)} results, want {len(want)}")
+
+
+check_uv_numbers()
+
 # ------------------------------------------------------------ off means off
 WORLD = {"sworld_frag": strip(read("engine/shaders/sworld_frag.glsl")),
          "sworld_opaque_frag": strip(read("engine/shaders/sworld_opaque_frag.glsl"))}
@@ -128,12 +293,8 @@ for name, src in WORLD.items():
     if not main:
         errors.append(f"{name}: no main")
         continue
-    # every use of the new samplers / the shine is inside its own branch
-    for m in re.finditer(r"texture\s*\(\s*u_shinytex", main):
-        pre = main[:m.start()]
-        if pre.rfind("if (u_shiny.x > 0.0 && u_lightdebug.y < 0.5) {") < pre.rfind("}") and \
-                pre.rfind("if (u_shiny.x > 0.0 && u_lightdebug.y < 0.5) {") < 0:
-            errors.append(f"{name}: u_shinytex read outside `if (u_shiny.x > 0.0 ...)`")
+    # every new read and write is lexically inside its own gate
+    check_gated(name, main, "world")
     need(main, "if (u_shiny.x > 0.0 && u_lightdebug.y < 0.5) {", name)
     need(main, "if (u_rusty > 0.0 && u_lightdebug.y < 0.5) {", name)
     need(main, "if (u_shiny.x > 0.0) color.rgb *= shine;", name)
@@ -159,6 +320,10 @@ for name, src in WORLD.items():
 
 alias = strip(read("engine/shaders/salias_frag.glsl"))
 amain = body_of(alias, r"void\s+main\s*\(\s*\)")
+if amain:
+    check_gated("salias_frag", amain, "alias")
+if re.search(r"#ifndef OIT[^#]*u_chrometex", read("engine/shaders/salias_frag.glsl")):
+    errors.append("salias_frag: the chrome must not be under #ifndef OIT: translucent models take it too")
 need(amain, "if (u_alias_chrome > 0.0) chrome = texture(u_chrometex, v_chromeuv).rgb * u_alias_chrome;",
      "salias_frag")
 need(amain, "if (u_alias_chrome > 0.0) color.rgb *= chrome;", "salias_frag")
@@ -431,6 +596,21 @@ need(bwc, "R_BindTextureSlot (TEXEFF_RUSTY_TMU, overlay ? overlay : gl_solid_whi
      "R_TextEff_BindWorldClass")
 need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);",
      "R_TextEff_SetupFrame")
+# Zero cost when off: with both world switches off and nothing live, a bind
+# returns before the lookup, the binds, the compare and the flush (under -gpu
+# a repeated bind is not folded, so it would show in r_speeds); the alias
+# flush likewise for an entity without chrome after one without.
+if bwc and not re.match(r"\{[^;]*?;?\s*(?:\w[\w\s*,=\[\]{}.0-9f]*;\s*)*"
+                        r"if \(!r_shiny\.integer && !r_rusty\.integer && !world_shine_live\)\s*return;",
+                        squash_keep(bwc)):
+    errors.append("R_TextEff_BindWorldClass must start (after its declarations) with "
+                  "`if (!r_shiny.integer && !r_rusty.integer && !world_shine_live) return;`")
+need(bwc, "world_shine_live = (env || overlay);", "R_TextEff_BindWorldClass")
+bac = body_of(GL_TEXTEFF, r"void R_TextEff_BindAliasChrome\s*\(")
+need(bac, "if (!on && !alias_chrome_live) return;", "R_TextEff_BindAliasChrome")
+need(bac, "alias_chrome_live = on;", "R_TextEff_BindAliasChrome")
+if bac and bac.find("if (!on && !alias_chrome_live)") > bac.find("R_BindTextureSlot"):
+    errors.append("R_TextEff_BindAliasChrome: the off early-out must come before any bind or write")
 app = body_of(GL_TEXTEFF, r"void R_TextEff_Apply\s*\(")
 need(app, "texeff_loaded = 0;", "R_TextEff_Apply")
 need(app, "R_TextEff_ClearAliasChrome ();", "R_TextEff_Apply")
@@ -450,6 +630,15 @@ if dam:
         errors.append("R_DrawAliasModel: the chrome must be cleared before the fullbright re-draw")
     if not (i_restore > i_fb):
         errors.append("R_DrawAliasModel: the chrome must be cleared again on the way out")
+    # jsHexen2's chrome pass runs on every model with chrome, translucent ones
+    # included (0x4175c0 follows the translucent and opaque branches alike),
+    # so the set is not behind any alpha / translucency / OIT test, and the
+    # alias stage applies it in the OIT twins too.
+    pre = dam[:i_set] if i_set >= 0 else ""
+    stmt_start = max(pre.rfind(c) for c in ";{}") + 1
+    if re.search(r"\bif\s*\(", pre[stmt_start:]) or gate_of(dam, i_set) is not None:
+        errors.append("R_DrawAliasModel: R_TextEff_SetAliasChrome must run for every entity "
+                      "(jsHexen2 chromes translucent models too)")
 else:
     errors.append("R_DrawAliasModel: not found")
 need(body_of(rmain, r"static qboolean R_CollectAliasInstance\s*\("),
@@ -461,6 +650,8 @@ if skel:
     i_caus = skel.find("R_SetAliasCausticsU (")
     if not (0 <= i_eye < i_caus):
         errors.append("GL_DrawAliasSkeletal: the chrome eye must be set before R_SetAliasCausticsU writes it")
+    need(skel, "if (R_TextEff_ModelEye (cmv, eye)) R_TextEff_SetChromeEye (eye); "
+               "else R_TextEff_ClearAliasChrome ();", "GL_DrawAliasSkeletal (a singular modelview drops the chrome)")
 else:
     errors.append("GL_DrawAliasSkeletal (the storage-buffer arm): not found")
 for fn in (r"static void GL_DrawAliasFrame\s*\(", r"static void GL_DrawAliasFrameMD3\s*\("):
@@ -480,7 +671,8 @@ need(body_of(strip(read("engine/h2shared/gl_model.c")), r"static void Mod_LoadTe
 # the vertex stages feed the varyings the fragment stages read
 for f, line in (("salias_vert", "v_chromeuv = a_lmcoord;"),
                 ("salias_inst_vert", "v_chromeuv = vec2(0.0);"),
-                ("sskeletal_vert", "v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, "
+                ("sskeletal_vert", "v_chromeuv = vec2(0.0); if (u_chrome_on > 0.5) "
+                                   "v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, "
                                    "u_chrome_scale, u_chrome_drift);"),
                 ("sworld_vert", "v_localview = -(transpose(mat3(u_modelview)) * u_modelview[3].xyz) - a_position;")):
     need(strip(read(f"engine/shaders/{f}.glsl")), line, f)

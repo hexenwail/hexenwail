@@ -122,7 +122,7 @@ typedef struct {
 	float	shade[4];	/*  64  xyz model-space shade vector, w fullbright pass */
 	float	light[4];	/*  80  rgb light (tint and scale folded in), a entity alpha */
 	float	chrome[4];	/*  96  TextEff chrome (#809): xyz eye in model space, w uv scale */
-	float	chromed[4];	/* 112  xy chrome uv drift */
+	float	chromed[4];	/* 112  xy chrome uv drift, z 1 = chrome on */
 } r_aliasvert_t;		/* 128 */
 
 /* WorldFrag (engine/shaders/world.inc), the world fragment stages' own block,
@@ -288,8 +288,9 @@ void	R_SetAliasChromeU (float strength2);
  * skeletal draw. */
 void	R_SetSkelLight (const float *shadevec3, const float *light4, float fullbright);
 /* AliasVert: sskeletal_vert's chrome uv inputs (#809), the eye in the
- * skinned model's space, the uv scale and drift.  R_TextEff_BindAliasChrome. */
-void	R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2);
+ * skinned model's space, the uv scale and drift, and whether the entity has
+ * chrome at all (the stage skips the uv otherwise).  R_TextEff_BindAliasChrome. */
+void	R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2, qboolean on);
 
 /* The world frame record (#450 W2).  These write no block and dirty nothing:
  * they fill the record R_SetWorldFrag copies into FragParams and WorldFrag on

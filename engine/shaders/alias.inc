@@ -79,7 +79,7 @@ VERT_UBO(1) uniform AliasVert {
     highp vec4 u_avlight;       /*  80  rgb light (tint and scale folded in), a entity alpha */
     highp vec4 u_avchrome;      /*  96  TextEff chrome (#809), sskeletal_vert's: xyz the eye in
                                  *      model space, w uv scale */
-    highp vec4 u_avchromed;     /* 112  xy the uv drift */
+    highp vec4 u_avchromed;     /* 112  xy the uv drift, z 1 = the entity has chrome */
 };                              /* 128 bytes */
 
 #define u_lightview       u_avlightview
@@ -89,6 +89,7 @@ VERT_UBO(1) uniform AliasVert {
 #define u_chrome_eye      u_avchrome.xyz
 #define u_chrome_scale    u_avchrome.w
 #define u_chrome_drift    u_avchromed.xy
+#define u_chrome_on       u_avchromed.z
 #endif  /* UNIFORMS_VERT */
 
 #endif /* ALIAS_INC */

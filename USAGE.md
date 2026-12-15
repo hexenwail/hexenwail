@@ -282,7 +282,14 @@ chromed as a cross (interior), and the snow leopard as furniture.
 
 The chrome multiplies the lit model by twice the map's colour times the
 strength, with jsHexen2's coordinates from the model's normals and your
-view. It is not added to a model's glowing (fullbright) parts.
+view. It is not added to a model's glowing (fullbright) parts. Translucent
+models (an invisible player's weapon, a ghostly monster) take it too, as in
+jsHexen2.
+
+Chrome costs some speed. A chromed model leaves the batched (instanced)
+model path, and its chrome coordinates are worked out for every vertex on
+the CPU. On the Mission Pack's `monsters` test map, 1280x720, one test
+machine drew about 15% fewer frames with `r_chrome 1` than with it off.
 
 With `r_shiny`, `r_rusty` and `r_chrome` at 0, or without the maps, the
 game draws exactly as before. `r_texteff` lists how many of the twelve maps

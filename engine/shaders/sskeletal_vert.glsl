@@ -121,7 +121,11 @@ void main() {
     v_matpos = eyepos.xyz;
     v_eyepos = eyepos.xyz;
     v_dlightscale = u_alias_dlight;
-    v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, u_chrome_scale, u_chrome_drift);
+    /* Only for a chrome entity: off, the stage does no chrome ALU, and a
+     * cleared eye at a vertex on the origin cannot NaN.  */
+    v_chromeuv = vec2(0.0);
+    if (u_chrome_on > 0.5)
+        v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, u_chrome_scale, u_chrome_drift);
     gl_Position = u_mvp * vec4(skinned_pos, 1.0);
     VK_FLIP_Y()
 }

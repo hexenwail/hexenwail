@@ -1573,6 +1573,8 @@ static void GL_DrawAliasSkeletal (entity_t *e, aliashdr_t *paliashdr,
 		GL_GetModelview (cmv);
 		if (R_TextEff_ModelEye (cmv, eye))
 			R_TextEff_SetChromeEye (eye);
+		else
+			R_TextEff_ClearAliasChrome ();	/* no eye to reflect: no chrome, never a stale one */
 	}
 	/* uhexen2-waum.  This path bypasses GL_ImmEnd -- there is no streamed
 	 * vertex data to end -- so it owns pushing the per-batch state itself.

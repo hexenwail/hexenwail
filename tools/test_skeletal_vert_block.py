@@ -154,6 +154,7 @@ READS = {
                        r"R_SetAliasCausticsU \(caustics\[0\], caustics\[1\]\);"),
     "u_chrome_scale": (uvt,          "u_avchrome.w",  "chrome",    "R_SetAliasChromeVert", None),
     "u_chrome_drift": (uvt,          "u_avchromed.xy", "chromed",  "R_SetAliasChromeVert", None),
+    "u_chrome_on":    (uvt,          "u_avchromed.z", "chromed",   "R_SetAliasChromeVert", None),
 }
 for old, (text, new, _, _, _) in READS.items():
     if not re.search(rf"#define\s+{old}\s+{re.escape(new)}\s*\n", text):
@@ -174,9 +175,9 @@ SETTERS = {
                        [r"\bRU_Set4\(aliasvert\.shade, shadevec3\[0\], shadevec3\[1\], shadevec3\[2\], fullbright\)",
                         r"\bRU_Set4\(aliasvert\.light, light4\[0\], light4\[1\], light4\[2\], light4\[3\]\)",
                         r"\bavert_dirty = true;"], "avert_dirty"),
-    "R_SetAliasChromeVert": (r"\(const float \*eye3, float scale, const float \*drift2\)",
+    "R_SetAliasChromeVert": (r"\(const float \*eye3, float scale, const float \*drift2, qboolean on\)",
                              [r"\bRU_Set4\(aliasvert\.chrome, eye3\[0\], eye3\[1\], eye3\[2\], scale\)",
-                              r"\bRU_Set4\(aliasvert\.chromed, drift2\[0\], drift2\[1\], 0\.0f, 0\.0f\)",
+                              r"\bRU_Set4\(aliasvert\.chromed, drift2\[0\], drift2\[1\], on \? 1\.0f : 0\.0f, 0\.0f\)",
                               r"\bavert_dirty = true;"], "avert_dirty"),
     "R_SetMVP": (r"\(const float \*m16\)", [r"\bRU_SetMat\(vertparams\.mvp, m16\)"], "vert_dirty"),
     "R_SetModelView": (r"\(const float \*m16\)", [r"\bRU_SetMat\(vertparams\.modelview, m16\)"], "vert_dirty"),
@@ -349,6 +350,7 @@ GOLDEN = {
         "v_matpos = eyepos . xyz ; "
         "v_eyepos = eyepos . xyz ; "
         "v_dlightscale = u_alias_dlight ; "
+        "v_chromeuv = vec2 ( 0.0 ) ; if ( u_chrome_on > 0.5 ) "
         "v_chromeuv = ChromeUV ( u_chrome_eye , skinned_pos , skinned_normal , u_chrome_scale , u_chrome_drift ) ; "
         "gl_Position = u_mvp * vec4 ( skinned_pos , 1.0 ) ; }",
 }

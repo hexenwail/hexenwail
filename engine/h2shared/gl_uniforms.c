@@ -431,12 +431,12 @@ void R_SetSkelLight (const float *shadevec3, const float *light4, float fullbrig
 		avert_dirty = true;
 }
 
-void R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2)
+void R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2, qboolean on)
 {
 	int changed = 0;
 
 	changed |= RU_Set4(aliasvert.chrome, eye3[0], eye3[1], eye3[2], scale);
-	changed |= RU_Set4(aliasvert.chromed, drift2[0], drift2[1], 0.0f, 0.0f);
+	changed |= RU_Set4(aliasvert.chromed, drift2[0], drift2[1], on ? 1.0f : 0.0f, 0.0f);
 	if (changed)
 		avert_dirty = true;
 }
