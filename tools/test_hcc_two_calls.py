@@ -129,6 +129,11 @@ class VM:
     def setf(self, o, v):
         self.g[o] = struct.unpack("<i", struct.pack("<f", v))[0]
 
+    def cstate(self, start, end):
+        """OP_CSTATE, the [++ a .. b] frame cycle: needs the frame and
+        think fields by name, which a subclass knows."""
+        raise VMError("opcode CSTATE is not implemented")
+
     def v(self, o):
         return [self.f(o + i) for i in range(3)]
 
@@ -348,6 +353,8 @@ class VM:
                                   for x, y in zip(v(a), v(b))])
             elif n == "THINKTIME":
                 self.thinks.append((self.g[a], f(b)))
+            elif n == "CSTATE":
+                self.cstate(f(a), f(b))
             else:
                 raise VMError("opcode %s is not implemented" % n)
         raise VMError("runaway loop")
@@ -536,8 +543,8 @@ PR_EXEC = ROOT / "engine/h2shared/pr_exec.c"
 def check_storep_model():
     """hcc_share_check.py and hcc_liveoracle.py take each statement's
     writes from hcc_liveoracle.rw().  For the *STOREP_V opcodes those must
-    be the words of c that pr_exec.c writes: MULSTOREP_V writes c[0] three
-    times and leaves c[1] and c[2] alone."""
+    be the words of c that pr_exec.c writes, read from its source: all
+    three for each (MULSTOREP_V wrote c[0] three times until #818)."""
     from hcc_liveoracle import rw
     src = PR_EXEC.read_text()
     for name in ("MULSTOREP_V", "ADDSTOREP_V", "SUBSTOREP_V"):

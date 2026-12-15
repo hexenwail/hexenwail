@@ -814,7 +814,7 @@ int main (void)
 RAW_STUBS = r'''
 typedef enum { STREAM_NONE = -1, STREAM_INIT, STREAM_PAUSE, STREAM_PLAY } stream_status_t;
 typedef struct { int rate, bits, width, channels; } snd_info_t;
-typedef struct { snd_info_t info; stream_status_t status; } snd_stream_t;
+typedef struct { char name[64]; snd_info_t info; stream_status_t status; } snd_stream_t;
 volatile dma_t	*shm;
 static dma_t	dma;
 int		paintedtime, s_rawend;

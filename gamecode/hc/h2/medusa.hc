@@ -533,7 +533,30 @@ void MedusaHeadDying () [++ 46 .. 105]
 		return;
 	}
 
+	// Hexenwail: bounce physics stops the head only on a floor (normal z
+	// above 0.7).  In a crease of two steep faces it never lands, and it
+	// spun through these frames forever.  A cycle is 3 s and the highest
+	// throw lands in about 3; after two cycles still moving, stop it where
+	// it is.
 	if(self.velocity=='0 0 0')
+		self.cnt=0;
+	else if(cycle_wrapped)
+	{
+		self.cnt+=1;
+		if(self.cnt>=2)
+		{
+			self.velocity='0 0 0';
+			self.avelocity='0 0 0';
+			self.flags(+)FL_ONGROUND;
+		}
+	}
+
+	if(self.velocity=='0 0 0')
+	{
+		// Hexenwail: from Portal of Praevus.  The head flew as a point; give
+		// it its hit box once it rests.
+		if(self.size!='6 6 6')
+			setsize (self, '-3 -3 -3', '3 3 3');
 		if(!self.aflag)
 		{
 			if(self.angles_x<-10||self.angles_x>10)
@@ -550,6 +573,7 @@ void MedusaHeadDying () [++ 46 .. 105]
 			self.think=init_corpseblink;
 			thinktime self : 5;
 		}
+	}
 }
 
 void MedusaThrowHead ()
@@ -560,8 +584,18 @@ void MedusaThrowHead ()
 	newmis.yaw_speed=3;
 	setmodel (newmis, self.headmodel);
 	self.headmodel="";
-	setsize (newmis, '-3 -3 -3', '3 3 3');
-	setorigin(newmis,self.absmax - '0 0 15');
+	// Hexenwail: from Portal of Praevus.  A +-3 box is 6 wide, so the head
+	// moved with hull 3 (32x32x28) laid from its mins corner, 29 units past
+	// its origin, and spawned at absmax, her bbox corner 28 units out.  It
+	// started inside a nearby wall that pointcontents(origin) could not see,
+	// and wedged there spinning.  Shorten her for the lost head and fly the
+	// head as a point from her centre line, inside her own box (the trace
+	// skips its owner); the hit box comes back when it rests
+	// (MedusaHeadDying).
+	setsize (self, self.mins, self.maxs-'0 0 18');
+	setsize (newmis, '0 0 0', '0 0 0');
+	newmis.hull=HULL_POINT;
+	setorigin(newmis,self.origin+('0 0 1'*self.maxs_z)-'0 0 15');
 	newmis.velocity = randomv('-200 -200 200','200 200 600');
 	newmis.movetype = MOVETYPE_BOUNCE;
 	if(pointcontents(newmis.origin)==CONTENT_SOLID)
