@@ -37,7 +37,7 @@ static char	loadname[MAX_QPATH];	/* for hunk tags */
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash);
 static void Mod_ClearLerpPairs (qmodel_t *mod);
 static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer);
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer);
+static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize);
 static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer);
 static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer);
 static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs);
@@ -246,24 +246,34 @@ Mod_DecompressVis
 static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 {
 	static byte	decompressed[MAX_MAP_LEAFS/8];
-	int		c;
+	int		c, numleafs, row;
 	byte	*out;
-	int		row;
 
-	row = (model->numleafs+7)>>3;
+	/* numleafs comes from the map (or a submodel record in it), and the
+	 * row it sizes lands in a fixed static buffer: clamp it to the
+	 * format's leaf cap before it sizes anything.  A map past the cap
+	 * was already unrepresentable here -- decompressed[] is the cap. */
+	numleafs = model->numleafs;
+	if (numleafs < 0)
+		numleafs = 0;
+	else if (numleafs > MAX_MAP_LEAFS)
+		numleafs = MAX_MAP_LEAFS;
+	row = (numleafs + 7) >> 3;
 	out = decompressed;
 
 	if (!in)
 	{	// no vis info, so make all visible
-		while (row)
-		{
-			*out++ = 0xff;
-			row--;
-		}
+		memset (decompressed, 0xff, row);
 		return decompressed;
 	}
 
-	do
+	/* The zero-run count is a file byte, so one run can claim up to 255
+	 * bytes past the row.  Bound each write by what the row still owes
+	 * instead of checking after a whole run has been written.  (The
+	 * input side has no end pointer to check against -- compressed_vis
+	 * is a bare offset into visdata -- so a truncated vis lump can
+	 * still be read past; the output can no longer be written past.) */
+	while (out - decompressed < row)
 	{
 		if (*in)
 		{
@@ -273,12 +283,11 @@ static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 
 		c = in[1];
 		in += 2;
-		while (c)
-		{
-			*out++ = 0;
-			c--;
-		}
-	} while (out - decompressed < row);
+		if (c > row - (out - decompressed))
+			c = row - (out - decompressed);
+		memset (out, 0, c);
+		out += c;
+	}
 
 	return decompressed;
 }
@@ -890,7 +899,7 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 		Mod_LoadSpriteModel (mod, buf);
 		break;
 	default:
-		Mod_LoadBrushModel (mod, buf);
+		Mod_LoadBrushModel (mod, buf, filesize);
 		break;
 	}
 
@@ -1139,37 +1148,83 @@ static void Mod_LoadTextures (lump_t *l)
 	if (!l->filelen)
 	{
 		loadmodel->textures = NULL;
+		loadmodel->numtextures = 0;
 		return;
 	}
+	if (l->filelen < (int) sizeof(int))
+		Sys_Error ("%s: %s texture lump is too small (%i bytes)",
+			   __thisfunc__, loadmodel->name, l->filelen);
 	m = (dmiptexlump_t *)(mod_base + l->fileofs);
 
 	m->nummiptex = LittleLong (m->nummiptex);
+
+	/* nummiptex sizes the allocation below and bounds the dataofs[]
+	 * table read in the loop; neither was checked, so a negative or
+	 * huge count truncated the allocation and the table walk ran off
+	 * the lump.  MAX_MAP_TEXTURES is the format's design bound. */
+	if (m->nummiptex < 0 || m->nummiptex > MAX_MAP_TEXTURES ||
+	    l->filelen < (int) sizeof(int) + m->nummiptex * (int) sizeof(int))
+		Sys_Error ("%s: %s has %i textures in a %i byte lump",
+			   __thisfunc__, loadmodel->name, m->nummiptex, l->filelen);
 
 	loadmodel->numtextures = m->nummiptex;
 	loadmodel->textures = (texture_t **) Hunk_AllocName (m->nummiptex * sizeof(*loadmodel->textures), "texture");
 
 	for (i = 0; i < m->nummiptex; i++)
 	{
+		long long	pixels64;
+
 		m->dataofs[i] = LittleLong(m->dataofs[i]);
 		if (m->dataofs[i] == -1)
 			continue;
+		/* dataofs is dereferenced and endian-written in place below;
+		 * it has to land a whole miptex_t inside the lump. */
+		if (m->dataofs[i] < 0 ||
+		    m->dataofs[i] > l->filelen - (int) sizeof(miptex_t))
+			Sys_Error ("%s: %s texture %i offset %i is outside the lump",
+				   __thisfunc__, loadmodel->name, i, m->dataofs[i]);
 		mt = (miptex_t *)((byte *)m + m->dataofs[i]);
 		mt->width = LittleLong (mt->width);
 		mt->height = LittleLong (mt->height);
 		for (j = 0; j < MIPLEVELS; j++)
 			mt->offsets[j] = LittleLong (mt->offsets[j]);
 
+		/* width/height are unsigned in the file, so the old & 15
+		 * alignment test passed huge values whose pixel count then
+		 * overflowed int on its way into Hunk_AllocName/memcpy.
+		 * Compute the count wide and require the pixels the memcpy
+		 * below copies to actually be in the lump. */
+		if (!mt->width || !mt->height ||
+		    (mt->width & 15) || (mt->height & 15))
+			Sys_Error ("Texture %.16s is not 16 aligned", mt->name);
+		pixels64 = (long long) mt->width * mt->height / 64 * 85;
+		if (pixels64 > l->filelen - m->dataofs[i] - (int) sizeof(miptex_t))
+			Sys_Error ("%s: %s texture %i is %ux%u but its pixels run past the lump",
+				   __thisfunc__, loadmodel->name, i,
+				   mt->width, mt->height);
+		for (j = 0; j < MIPLEVELS; j++)
+		{
+			long long	level = (long long) (mt->width >> j) * (mt->height >> j);
+
+			if ((long long) mt->offsets[j] + level >
+			    (long long) sizeof(miptex_t) + pixels64)
+				Sys_Error ("%s: %s texture %i mip %i runs past its pixels",
+					   __thisfunc__, loadmodel->name, i, j);
+		}
+
 #ifdef WAL_TEXTURES
 		if (!r_external_textures.integer)
 			goto bsp_tex_internal;
 		// try an external wal texture file first
-		q_snprintf (texname, sizeof(texname), "textures/%s.wal", mt->name);
+		q_snprintf (texname, sizeof(texname), "textures/%.16s.wal", mt->name);
 		if (texname[sizeof(WAL_EXT_DIRNAME)] == '*')
 			texname[sizeof(WAL_EXT_DIRNAME)] = WAL_REPLACE_ASTERIX;
 		mark = Hunk_LowMark ();
 		mt_wal = (miptex_wal_t *)FS_LoadHunkFile(texname, NULL);
 		if (mt_wal != NULL)
 		{
+			long	wal_size = fs_filesize;
+
 			mt_wal->ident = LittleLong (mt_wal->ident);
 			mt_wal->version = LittleLong (mt_wal->version);
 			if (mt_wal->ident == IDWALHEADER && mt_wal->version == WALVERSION)
@@ -1178,18 +1233,26 @@ static void Mod_LoadTextures (lump_t *l)
 				mt_wal->height = LittleLong (mt_wal->height);
 				for (j = 0; j < MIPLEVELS; j++)
 					mt_wal->offsets[j] = LittleLong (mt_wal->offsets[j]);
-				if ( (mt_wal->width & 15) || (mt_wal->height & 15) )
+				/* Same shape as the embedded path: unsigned
+				 * dimensions, a pixel count that must not
+				 * overflow int, and pixels that must be in
+				 * the file that was just loaded. */
+				if (!mt_wal->width || !mt_wal->height ||
+				    (mt_wal->width & 15) || (mt_wal->height & 15) ||
+				    (long long) mt_wal->width * mt_wal->height / 64 * 85 >
+					wal_size - (long) sizeof(miptex_wal_t))
 				{
 					Hunk_FreeToLowMark (mark);
 					Sys_Printf ("Texture %s is not 16 aligned", texname);
 					goto bsp_tex_internal;
 				}
 
-				pixels = mt_wal->width*mt_wal->height/64*85;
+				pixels = (int) ((long long) mt_wal->width * mt_wal->height / 64 * 85);
 				tx = (texture_t *) Hunk_AllocName (sizeof(texture_t) +pixels, "texture");
 				loadmodel->textures[i] = tx;
 
 				memcpy (tx->name, mt_wal->name, sizeof(tx->name));
+				tx->name[sizeof(tx->name) - 1] = '\0';
 
 				tx->width = mt_wal->width;
 				tx->height = mt_wal->height;
@@ -1212,13 +1275,14 @@ static void Mod_LoadTextures (lump_t *l)
 		{	// load internal bsp pixel data
 bsp_tex_internal:
 #endif /* WAL_TEXTURES */
-			if ( (mt->width & 15) || (mt->height & 15) )
-				Sys_Error ("Texture %s is not 16 aligned", mt->name);
-			pixels = mt->width*mt->height/64*85;
+			/* Dimensions and pixel count were validated above,
+			 * before the WAL branch could divert here. */
+			pixels = (int) ((long long) mt->width * mt->height / 64 * 85);
 			tx = (texture_t *) Hunk_AllocName (sizeof(texture_t) +pixels, "texture" );
 			loadmodel->textures[i] = tx;
 
 			memcpy (tx->name, mt->name, sizeof(tx->name));
+			tx->name[sizeof(tx->name) - 1] = '\0';
 			tx->width = mt->width;
 			tx->height = mt->height;
 			for (j = 0; j < MIPLEVELS; j++)
@@ -2909,7 +2973,7 @@ static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs)
 Mod_LoadBrushModel
 =================
 */
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
+static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 {
 	int			i, j;
 	dheader_t	*header;
@@ -2917,6 +2981,16 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
 	qboolean	bsp2 = false;
 
 	loadmodel->type = mod_brush;
+
+	/* The header read below is the first of many unchecked ones: every
+	 * lump loader dereferences mod_base + lump.fileofs for lump.filelen
+	 * bytes.  Nothing here used to know how big the file was, so a
+	 * crafted header pointed those reads (and the in-place endian
+	 * writes) anywhere.  The caller has the size; check the header and
+	 * every lump against it before any lump is touched. */
+	if (filesize < (long) sizeof(dheader_t))
+		Sys_Error ("%s: %s is too small to be a BSP (%ld bytes)",
+			   __thisfunc__, mod->name, filesize);
 
 	header = (dheader_t *)buffer;
 
@@ -2936,6 +3010,20 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
 
 	for (i = 0; i < (int) sizeof(dheader_t) / 4; i++)
 		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
+
+	for (i = 0; i < HEADER_LUMPS; i++)
+	{
+		lump_t	*l = &header->lumps[i];
+
+		/* An empty lump's offset is never dereferenced, and some
+		 * compilers leave it past EOF; only its sign is checked. */
+		if (l->fileofs < 0 || l->filelen < 0 ||
+		    (l->filelen > 0 &&
+		     (l->fileofs > filesize || l->filelen > filesize - l->fileofs)))
+			Sys_Error ("%s: %s lump %i (%i+%i) is outside the file (%ld bytes)",
+				   __thisfunc__, mod->name, i, l->fileofs, l->filelen,
+				   filesize);
+	}
 
 // load into heap
 	/* Mod_SetDrawingFlags raises this while reading the faces below; a
@@ -3155,7 +3243,10 @@ static void *Mod_LoadAliasFrame (void *pin, maliasframedesc_t *frame)
 
 	pdaliasframe = (daliasframe_t *)pin;
 
-	strcpy (frame->name, pdaliasframe->name);
+	/* Both fields are char[16] and the file's need not hold a NUL:
+	 * strcpy read on into the vertex data and wrote past frame->name. */
+	memcpy (frame->name, pdaliasframe->name, sizeof(frame->name) - 1);
+	frame->name[sizeof(frame->name) - 1] = '\0';
 	frame->firstpose = posenum;
 	frame->numposes = 1;
 
@@ -3217,6 +3308,12 @@ static void *Mod_LoadAliasGroup (void *pin,  maliasframedesc_t *frame)
 	pingroup = (daliasgroup_t *)pin;
 
 	numframes = LittleLong (pingroup->numframes);
+
+	/* A negative count walked pin_intervals backwards into the
+	 * previous frame's data; a huge one is bounded by the pose cap
+	 * the loop below already enforces one pose at a time. */
+	if (numframes < 1 || numframes > MAXALIASFRAMES - posenum)
+		Sys_Error ("%s: Invalid # of group frames: %d", __thisfunc__, numframes);
 
 	frame->firstpose = posenum;
 	frame->numposes = numframes;
@@ -5003,8 +5100,16 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 // allocate space for a working header, plus all the data except the frames,
 // skin and group info
 //
-	size = 	sizeof (aliashdr_t) 
-			+ (LittleLong (pinmodel->numframes) - 1) * sizeof (pheader->frames[0]);
+	/* Validate before the count sizes the allocation: near 2^27 the
+	 * int size wrapped small and the frame loop then wrote far past
+	 * it.  MAXALIASFRAMES is not a new limit -- every frame carries
+	 * at least one pose and poses already cap there. */
+	numframes = LittleLong (pinmodel->numframes);
+	if (numframes < 1 || numframes > MAXALIASFRAMES)
+		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
+
+	size = 	sizeof (aliashdr_t)
+			+ (numframes - 1) * sizeof (pheader->frames[0]);
 	pheader = (aliashdr_t *) Hunk_AllocName (size, loadname);
 
 	mod->flags = LittleLong (pinmodel->flags);
@@ -5092,6 +5197,11 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 		{
 			triangles[i].vertindex[j] = LittleShort (pintriangles[i].vertindex[j]);
 			triangles[i].stindex[j]	  = LittleShort (pintriangles[i].stindex[j]);
+			/* Counts are capped, indices were not: consumers
+			 * index poseverts/stverts with these unchecked. */
+			if (triangles[i].vertindex[j] >= pheader->numverts ||
+			    triangles[i].stindex[j] >= pheader->version)
+				Sys_Error ("model %s has a triangle index out of range", mod->name);
 		}
 	}
 
@@ -5208,8 +5318,16 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 // allocate space for a working header, plus all the data except the frames,
 // skin and group info
 //
-	size = 	sizeof (aliashdr_t) 
-			+ (LittleLong (pinmodel->numframes) - 1) * sizeof (pheader->frames[0]);
+	/* Validate before the count sizes the allocation: near 2^27 the
+	 * int size wrapped small and the frame loop then wrote far past
+	 * it.  MAXALIASFRAMES is not a new limit -- every frame carries
+	 * at least one pose and poses already cap there. */
+	numframes = LittleLong (pinmodel->numframes);
+	if (numframes < 1 || numframes > MAXALIASFRAMES)
+		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
+
+	size = 	sizeof (aliashdr_t)
+			+ (numframes - 1) * sizeof (pheader->frames[0]);
 	pheader = (aliashdr_t *) Hunk_AllocName (size, loadname);
 
 	mod->flags = LittleLong (pinmodel->flags);
@@ -5289,7 +5407,13 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 
 		for (j = 0; j < 3; j++)
 		{
-			triangles[i].vertindex[j] = (unsigned short)LittleLong (pintriangles[i].vertindex[j]);
+			int	index = LittleLong (pintriangles[i].vertindex[j]);
+
+			/* Range-check the file's int before the cast
+			 * truncates it into a plausible-looking index. */
+			if (index < 0 || index >= pheader->numverts)
+				Sys_Error ("model %s has a triangle index out of range", mod->name);
+			triangles[i].vertindex[j] = (unsigned short)index;
 			triangles[i].stindex[j]	  = triangles[i].vertindex[j];
 		}
 	}
@@ -5453,6 +5577,12 @@ static void *Mod_LoadSpriteGroup (void *pin, mspriteframe_t **ppframe, int frame
 
 	numframes = LittleLong (pingroup->numframes);
 
+	/* mspritegroup_t.numframes is a short; past that the count the
+	 * allocation is sized from and the count stored disagree, and
+	 * near 2^28 the int size wrapped outright. */
+	if (numframes < 1 || numframes > 32767)
+		Sys_Error ("%s: Invalid # of group frames: %d", __thisfunc__, numframes);
+
 	if (spr_reload_only && (*ppframe))
 	{
 		pspritegroup = (mspritegroup_t *)(*ppframe);
@@ -5521,6 +5651,11 @@ static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer)
 				 "(%i should be %i)", mod->name, version, SPRITE_VERSION);
 
 	numframes = LittleLong (pin->numframes);
+
+	/* Before the count sizes the allocation, for the reason on
+	 * Mod_LoadSpriteGroup: msprite_t.numframes is a short. */
+	if (numframes < 1 || numframes > 32767)
+		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
 
 	size = sizeof (msprite_t) + (numframes - 1) * sizeof (psprite->frames);
 
