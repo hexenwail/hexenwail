@@ -31,6 +31,7 @@
 #include "gl_sky.h"
 #include "mod_placeholder.h"
 #include "texteff.h"		/* TextEff_AnimSurfaceClass (#809) */
+#include "mdl_warp_math.h"
 
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
@@ -824,6 +825,10 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	 * Mod_ComputeFlipbookRatio, and must not inherit the .mdl's table
 	 * (GitHub #94). */
 	Mod_ClearLerpPairs (mod);
+	/* Same for the affine-warp size: an MD3/MD5 substitute is not measured,
+	 * and keeps r_softemu_mdl_warp as a .mdl of size 0 would. */
+	mod->alias_warp.size = 0.0f;
+	mod->alias_warp.flat = 1.0f;
 
 //
 // fill it in
@@ -4508,6 +4513,36 @@ static void Mod_ClearLerpPairs (qmodel_t *mod)
 	}
 }
 
+/*
+=================
+Mod_ComputeAliasTriSize
+
+Pose 0's median longest triangle edge and flatness (MdlWarp_Measure), stored
+on mod->alias_warp.  R_AliasWarp reads it to keep r_softemu_mdl_warp's affine
+mapping off scenery planes built as models; mdl_warp_math.h has the rule and
+the measurements behind its thresholds.
+
+Like Mod_ComputeFlipbookRatio, call it BEFORE Hunk_FreeToLowMark, while
+poseverts[] and triangles[] still hold this model.
+=================
+*/
+static void Mod_ComputeAliasTriSize (qmodel_t *mod, const aliashdr_t *hdr)
+{
+	extern trivertx_t *poseverts[];
+	static float	scratch[MAXALIASTRIS];
+
+	mod->alias_warp.size = 0.0f;
+	mod->alias_warp.flat = 1.0f;
+	if (!hdr || hdr->numposes < 1 || !poseverts[0])
+		return;
+
+	mod->alias_warp = MdlWarp_Measure (
+		(const unsigned char *)poseverts[0]->v, sizeof(trivertx_t), hdr->numverts,
+		(const unsigned char *)triangles[0].vertindex, sizeof(mtriangle_t),
+		hdr->numtris < MAXALIASTRIS ? hdr->numtris : MAXALIASTRIS,
+		hdr->scale, hdr->scale_origin, scratch);
+}
+
 static void Mod_ComputeFlipbookRatio (qmodel_t *mod, aliashdr_t *hdr)
 {
 	extern trivertx_t *poseverts[];
@@ -5309,6 +5344,7 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 	 * (poseverts[] points into the working buffer) and re-apply the
 	 * MOD_NOLERP bit now that mod->flipbook_max_ratio is known. */
 	Mod_ComputeFlipbookRatio (mod, pheader);
+	Mod_ComputeAliasTriSize (mod, pheader);
 	Mod_SetExtraFlags (mod);
 
 	Hunk_FreeToLowMark (start);
@@ -5521,6 +5557,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 
 	/* uhexen2-f807: see matching note in Mod_LoadAliasModelNew. */
 	Mod_ComputeFlipbookRatio (mod, pheader);
+	Mod_ComputeAliasTriSize (mod, pheader);
 	Mod_SetExtraFlags (mod);
 
 	Hunk_FreeToLowMark (start);
@@ -5806,6 +5843,12 @@ static void Mod_Print (void)
 			MOD_Printf (FH, " flipratio=%.3f", mod->flipbook_max_ratio);
 		if (mod->type == mod_alias && (mod->flags & MOD_NOLERP))
 			MOD_Printf (FH, " NOLERP");
+		/* r_softemu_mdl_warp's measure (mdl_warp_math.h), and whether the
+		 * model is exempt at scale 1. */
+		if (mod->type == mod_alias && mod->alias_warp.size > 0.0f)
+			MOD_Printf (FH, " warpsize=%.1f flat=%.3f%s", mod->alias_warp.size,
+				    mod->alias_warp.flat,
+				    MdlWarp_Exempt (mod->alias_warp, 0, 0) ? " NOWARP" : "");
 		/* Pairs r_lerp_autodetect snaps instead of blending (GitHub #94). */
 		if (mod->type == mod_alias)
 		{

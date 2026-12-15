@@ -823,11 +823,14 @@ need(body_of(gsh, r"void GL_Shaders_Shutdown\s*\("), "GL_SelectWorldTexEff (fals
 need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "qboolean world = (r_shiny.integer || r_rusty.integer) &&",
      "R_TextEff_SetupFrame")
 need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "GL_SelectWorldTexEff (world);", "R_TextEff_SetupFrame")
+# Chrome yields to the affine twin only where THIS entity draws affine:
+# R_AliasWarp(e) is r_softemu_mdl_warp less the scenery-sized models it
+# exempts (mdl_warp_math.h), so an exempt chromed model keeps its chrome.
 need(body_of(rmain, r"static const glprogram_t \*R_AliasProgram\s*\("),
-     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program) "
+     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_alias_texeff.program) "
      "return &gl_shader_alias_texeff;", "R_AliasProgram")
 need(body_of(rmain, r"static const glprogram_t \*R_SkeletalProgram\s*\("),
-     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program) "
+     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_skeletal_texeff.program) "
      "return &gl_shader_skeletal_texeff;", "R_SkeletalProgram")
 vt = read("engine/shaders/variants.txt")
 for st in ("sworld.vert", "sworld.frag", "sworld_opaque.frag", "salias.vert", "salias.frag", "sskeletal.vert"):

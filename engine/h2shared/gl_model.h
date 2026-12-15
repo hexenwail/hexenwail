@@ -25,6 +25,7 @@
 
 #include "genmodel.h"
 #include "spritegn.h"
+#include "mdl_warp_math.h"
 
 /*
 
@@ -845,6 +846,13 @@ typedef struct qmodel_s
 	 * (GitHub #94).  Zero for non-alias models or models with one pose.
 	 * uhexen2-f807. */
 	float		flipbook_max_ratio;
+
+	/* Pose 0's median longest triangle edge and flatness, measured at load
+	 * (Mod_ComputeAliasTriSize).  Scenery-sized models keep perspective-
+	 * correct mapping under r_softemu_mdl_warp (mdl_warp_math.h has the rule
+	 * and the measurements behind it).  {0, 1}, never exempt, for anything not
+	 * loaded from a .mdl. */
+	mdlwarp_measure_t	alias_warp;
 
 	/* The same measurement, kept per pair so one violent transition does
 	 * not cost the model its smoothness everywhere (GitHub #94).  For pose

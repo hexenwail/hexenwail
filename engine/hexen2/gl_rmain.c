@@ -32,6 +32,7 @@
 #include "gl_postprocess.h"
 #include "texteff.h"	/* TextEff_ChromeUV (#809) */
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
+#include "mdl_warp_math.h"
 
 /* ES 3.0 compatibility */
 #ifdef USE_GLES
@@ -1357,17 +1358,30 @@ interpolation, which is a qualifier and therefore a separate compiled program
 rather than a uniform.  Falls back to the perspective-correct twin if the
 affine one failed to build, so a shader problem costs the effect and not the
 models.  uhexen2-ktjv.
+
+R_AliasWarp is the per-entity half: r_softemu_mdl_warp's frame-wide answer,
+less the models whose triangles are scenery-sized (mdl_warp_math.h).  Affine
+mapping on Storm over Thyrion's fog_90.mdl, an 18-triangle floor plane, slid
+the whole mist texture across the floor as the view turned.
 =================
 */
-static const glprogram_t *R_AliasProgram (void)
+static qboolean R_AliasWarp (const entity_t *e)
+{
+	if (!R_SoftEmuMdlWarp())
+		return false;
+	return !(e && e->model && MdlWarp_Exempt (e->model->alias_warp, e->scale, e->drawflags));
+}
+
+static const glprogram_t *R_AliasProgram (const entity_t *e)
 {
 	qboolean oit = OIT_InPass();
 
 	/* A chromed entity takes the TextEff twin (#809); everything else the
-	 * program it always did.  The OIT and affine twins carry no chrome. */
-	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program)
+	 * program it always did.  The OIT and affine twins carry no chrome, so
+	 * chrome yields only where THIS entity would draw affine. */
+	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_alias_texeff.program)
 		return &gl_shader_alias_texeff;
-	if (R_SoftEmuMdlWarp())
+	if (R_AliasWarp(e))
 	{
 		const glprogram_t *np = oit ? &gl_shader_alias_np_oit : &gl_shader_alias_np;
 		if (np->program)
@@ -1377,13 +1391,13 @@ static const glprogram_t *R_AliasProgram (void)
 }
 
 #ifndef USE_GLES
-static const glprogram_t *R_SkeletalProgram (void)
+static const glprogram_t *R_SkeletalProgram (const entity_t *e)
 {
 	qboolean oit = OIT_InPass();
 
-	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program)
+	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_skeletal_texeff.program)
 		return &gl_shader_skeletal_texeff;	/* #809, as R_AliasProgram */
-	if (R_SoftEmuMdlWarp())
+	if (R_AliasWarp(e))
 	{
 		const glprogram_t *np = oit ? &gl_shader_skeletal_np_oit : &gl_shader_skeletal_np;
 		if (np->program)
@@ -1515,7 +1529,7 @@ static void GL_DrawAliasSkeletal (entity_t *e, aliashdr_t *paliashdr,
 	if (!gm || !gm->valid || !gm->ssbo_bones || !gm->num_indices)
 		return;
 
-	prog = R_SkeletalProgram();
+	prog = R_SkeletalProgram(e);
 	if (!prog->program)
 		return;
 
@@ -1876,7 +1890,7 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 
 		if (GL_ImmCount() + (count - 2) * 3 >= GL_IMM_MAX_VERTS - 6)
 		{
-			GL_ImmEnd (GL_TRIANGLES, R_AliasProgram());
+			GL_ImmEnd (GL_TRIANGLES, R_AliasProgram(e));
 			GL_ImmBegin ();
 		}
 
@@ -1916,7 +1930,7 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 #undef EMIT_VERT
 	}
 
-	GL_ImmEnd (GL_TRIANGLES, R_AliasProgram());
+	GL_ImmEnd (GL_TRIANGLES, R_AliasProgram(e));
 }
 
 /*
@@ -2077,7 +2091,7 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 		/* Check buffer space */
 		if (GL_ImmCount() + (count - 2) * 3 >= GL_IMM_MAX_VERTS - 6)
 		{
-			GL_ImmEnd (GL_TRIANGLES, R_AliasProgram());
+			GL_ImmEnd (GL_TRIANGLES, R_AliasProgram(e));
 			GL_ImmBegin ();
 		}
 
@@ -2119,7 +2133,7 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 		}
 	}
 
-	GL_ImmEnd (GL_TRIANGLES, R_AliasProgram());
+	GL_ImmEnd (GL_TRIANGLES, R_AliasProgram(e));
 	}
 }
 
@@ -4198,6 +4212,12 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * (only the anorm index for the shadedots lookup), so a chrome model
 	 * takes R_DrawAliasModel instead.  Never true with r_chrome 0. */
 	if (r_texeff_live && R_TextEff_ChromeWanted (clmodel))
+		return false;
+
+	/* The instanced draw picks one program, affine or not, for every batch.
+	 * A model R_AliasWarp exempts while the warp is on goes to the legacy
+	 * path, which decides per entity. */
+	if (R_SoftEmuMdlWarp() && !R_AliasWarp(e))
 		return false;
 
 	/* Skip entities with special skin handling (extra textures,
