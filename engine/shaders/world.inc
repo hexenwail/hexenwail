@@ -46,7 +46,10 @@ FRAG_UBO(1) uniform WorldFrag {
     highp vec4 u_wfmaterial;    /* 112  xyz normal-map and gloss intensity, gloss exponent */
     highp vec4 u_wfsoftemu;     /* 128  software emulation: texture dither, banding, screen dither, any live */
     highp vec4 u_wflmstyles;    /* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
-};                              /* 160 bytes */
+    highp vec4 u_wfshiny;       /* 160  jsHexen2 TextEff shine (#809), per texture: x 2 * alpha
+                                 *      (0 = off), y uv scale, z distance factor, w normalize */
+    highp vec4 u_wfrusty;       /* 176  TextEff overlay (#809), per texture: x uv scale (0 = off) */
+};                              /* 192 bytes */
 
 #define u_lightview     u_wflightview
 #define u_lightgrid_xy  u_wfgrid
@@ -58,6 +61,8 @@ FRAG_UBO(1) uniform WorldFrag {
 #define u_material      u_wfmaterial.xyz
 #define u_softemu       u_wfsoftemu
 #define u_lmstyles      u_wflmstyles.xy
+#define u_shiny         u_wfshiny
+#define u_rusty         u_wfrusty.x
 #endif  /* UNIFORMS_FRAG */
 
 #endif /* WORLD_INC */

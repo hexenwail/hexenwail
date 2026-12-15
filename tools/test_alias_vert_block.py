@@ -74,7 +74,7 @@ if re.search(r"^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?(?!sampler|usampler|i
 # std140 offsets.  A scalar or vec2/vec3 member would break that silently.
 if vb and re.search(r"\b(float|int|uint|bool|vec2|vec3|ivec2|ivec3|mat3)\s+\w+\s*;", vb.group(1)):
     errors.append("VertParams gained a non-vec4/mat4 member; this check's offset arithmetic no longer holds")
-m = re.search(r"#ifndef GL_ES\n(.*?)#endif", code, re.S)
+m = re.search(r"#ifndef GL_ES\n(.*?)#endif", re.sub(r"#ifdef TEXEFF\n.*?#endif\n", "", code, flags=re.S), re.S)
 if not m or "v_dlightscale" not in m.group(1) or "v_eyepos" not in m.group(1):
     errors.append("the dlight varyings must be declared under #ifndef GL_ES")
 
@@ -101,17 +101,20 @@ def varyings(text, kw):
             found[m.group(3)] = (m.group(2), frozenset(quals))
     return found
 sf = ROOT / "engine/shaders/salias_frag.glsl"
-fi = varyings(strip(sf.read_text()), "in") if sf.exists() else {}
-files = {"salias_vert.glsl": strip(body)}
+# the plain programs: #809's TEXEFF twins add v_chromeuv on both sides
+# (tools/test_texteff_chrome.py pins those)
+NOTEXEFF = lambda t: re.sub(r"#ifdef TEXEFF\n.*?#endif\n", "", t, flags=re.S)
+fi = varyings(strip(NOTEXEFF(sf.read_text())), "in") if sf.exists() else {}
+files = {"salias_vert.glsl": strip(NOTEXEFF(body))}
 for fname in ("salias_inst_vert.glsl", "sskeletal_vert.glsl"):
     fp = ROOT / "engine/shaders" / fname
-    files[fname] = strip(fp.read_text()) if fp.exists() else ""
+    files[fname] = strip(NOTEXEFF(fp.read_text())) if fp.exists() else ""
     if not files[fname]:
         errors.append(f"engine/shaders/{fname} is missing")
 stages = {name: varyings(text, "out") for name, text in files.items()}
 # Vulkan links varyings by location, not name: every file must agree slot for
 # slot with salias_frag.glsl too, or a -V build swaps two of them silently.
-floc = locations(strip(sf.read_text()), "FRAG_IN") if sf.exists() else {}
+floc = locations(strip(NOTEXEFF(sf.read_text())), "FRAG_IN") if sf.exists() else {}
 if len(floc) != 7:
     errors.append(f"could not parse salias_frag.glsl's seven FRAG_IN locations: {floc}")
 for name, text in files.items():
@@ -140,6 +143,9 @@ builds = [
      r"GL_InitOITProgramSplit\(&gl_shader_alias_oit, RPROG_ALIAS_OIT\);"),
     (r'\[RPROG_ALIAS_NP_OIT\] = \{ "alias_np_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_NOPERSP, salias_vert, "salias_np.vert" \},',
      r"GL_InitOITProgramSplit\(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT\);"),
+    # the jsHexen2 TextEff twin (#809)
+    (r'\[RPROG_ALIAS_TEXEFF\] = \{ "alias_texeff", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, salias_vert, "salias_texeff.vert" \},',
+     r"GL_InitProgramSplit\(&gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF\);"),
 ]
 for row, call in builds:
     if not re.search(row, src):
@@ -147,7 +153,7 @@ for row, call in builds:
     if not re.search(call, src):
         errors.append(f"alias build not found: {call[:60]}...")
 if len(re.findall(r"\bsalias_vert\b", strip(src))) != len(builds):
-    errors.append("salias_vert must be the vertex stage of exactly the four alias rows")
+    errors.append("salias_vert must be the vertex stage of exactly the five alias rows")
 # The fragment headers are test_alias_frag_block.py's to pin (#450 S2).
 
 vbo = (ROOT / "engine/h2shared/gl_vbo.c").read_text()

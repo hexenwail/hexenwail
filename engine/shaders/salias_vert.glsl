@@ -38,6 +38,12 @@
 
 VERT_IN(0) in vec3 a_position;
 VERT_IN(1) in vec2 a_texcoord;
+#ifdef TEXEFF
+/* The TextEff chrome uv (#809): GL_DrawAliasFrame computes it per vertex
+ * on the CPU (TextEff_ChromeUV) and streams it in the immediate vertex's
+ * lmcoord slot, which no other alias-program batch reads. */
+VERT_IN(2) in vec2 a_lmcoord;
+#endif
 VERT_IN(3) in vec4 a_color;
 /* u_alias_model: model-only matrix (entity rotation + scale_origin + scale,
  * no view).  u_modelview is view*model, so it lands vertices in EYE space --
@@ -54,6 +60,9 @@ VERT_OUT(3) out vec2 v_worldxy;
  * preceded it, this lands camera-relative with the camera at the origin.
  * u_alias_lightdir is uploaded in the matching frame.  uhexen2-4kcb. */
 VERT_OUT(4) out highp vec3 v_matpos;
+#ifdef TEXEFF
+VERT_OUT(7) out highp vec2 v_chromeuv;
+#endif
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only:
  * the ES tier has no SSBO and no compute pass to fill the grid.  This was
@@ -70,6 +79,9 @@ void main() {
     vec4 eyepos = u_modelview * vec4(a_position, 1.0);
     v_fogdist = length(eyepos.xyz);
     v_matpos = eyepos.xyz;
+#ifdef TEXEFF
+    v_chromeuv = a_lmcoord;
+#endif
 #ifndef GL_ES
     v_eyepos = eyepos.xyz;
     v_dlightscale = u_alias_dlight;

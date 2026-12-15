@@ -98,7 +98,8 @@ typedef struct {
 	float	warp[4];	/*  96  xy liquid warp (amplitude, time), z span cell */
 	float	material[4];	/* 112  xyz normal-map, gloss intensity, gloss exponent */
 	float	lightdir[4];	/* 128  xyz model light direction */
-} r_aliasfrag_t;		/* 144 */
+	float	chrome[4];	/* 144  TextEff chrome (#809): x 2 * strength, 0 = off */
+} r_aliasfrag_t;		/* 160 */
 
 /* AliasVert (engine/shaders/alias.inc), the alias vertex stages' own block, at
  * UBO_BINDING_ALIAS_VERT (#450, alias slices S3 and S4):
@@ -120,7 +121,9 @@ typedef struct {
 	float	lightview[16];	/*   0  world -> eye, no entity transform */
 	float	shade[4];	/*  64  xyz model-space shade vector, w fullbright pass */
 	float	light[4];	/*  80  rgb light (tint and scale folded in), a entity alpha */
-} r_aliasvert_t;		/* 96 */
+	float	chrome[4];	/*  96  TextEff chrome (#809): xyz eye in model space, w uv scale */
+	float	chromed[4];	/* 112  xy chrome uv drift, z 1 = chrome on */
+} r_aliasvert_t;		/* 128 */
 
 /* WorldFrag (engine/shaders/world.inc), the world fragment stages' own block,
  * at UBO_BINDING_WORLD_FRAG (#450, world slice W2).  sworld_frag and
@@ -161,7 +164,10 @@ typedef struct {
 	float	material[4];	/* 112  xyz normal-map, gloss intensity, gloss exponent */
 	float	softemu[4];	/* 128  texture dither, banding, screen dither, any live */
 	float	lmstyles[4];	/* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
-} r_worldfrag_t;		/* 160 */
+	float	shiny[4];	/* 160  TextEff shine (#809): x 2 * alpha (0 = off), y uv scale,
+				 *      z distance factor, w normalize; per texture */
+	float	rusty[4];	/* 176  TextEff overlay (#809): x uv scale (0 = off); per texture */
+} r_worldfrag_t;		/* 192 */
 
 /* OitFrag (engine/shaders/oit.inc), the OIT twins' own block, at
  * UBO_BINDING_OIT_FRAG (#450 W3): what the six OIT programs' fragment stages
@@ -271,6 +277,9 @@ void	R_SetAliasTurb (float amplitude, float time);
 void	R_SetAliasSpans (float cell);
 void	R_SetAliasMaterialU (float normal, float gloss, float glossexp);
 void	R_SetAliasLightDirU (const float *dir3);
+/* TextEff chrome (#809): 2 * the category strength, 0 for every draw that is
+ * not a chrome model.  Written by R_TextEff_BindAliasChrome only. */
+void	R_SetAliasChromeU (float strength2);
 
 /* AliasVert: sskeletal_vert's lighting (#450 S4).  shadevec3 is the model-
  * space shade vector, light4 the rgb light with tint and scale folded in plus
@@ -278,6 +287,10 @@ void	R_SetAliasLightDirU (const float *dir3);
  * call writes the whole set, so none of it can be inherited from the last
  * skeletal draw. */
 void	R_SetSkelLight (const float *shadevec3, const float *light4, float fullbright);
+/* AliasVert: sskeletal_vert's chrome uv inputs (#809), the eye in the
+ * skinned model's space, the uv scale and drift, and whether the entity has
+ * chrome at all (the stage skips the uv otherwise).  R_TextEff_BindAliasChrome. */
+void	R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2, qboolean on);
 
 /* The world frame record (#450 W2).  These write no block and dirty nothing:
  * they fill the record R_SetWorldFrag copies into FragParams and WorldFrag on
@@ -296,6 +309,13 @@ void	R_SetWorldLMStyles (float on, float shift);
 /* TextEff detail texture (#808): strength 0 is off.  R_SetWorldFrag writes it
  * into FragParams' texeff.zw, as 0 inside the R_SetWorldLiquid bracket. */
 void	R_SetWorldDetail (float strength, float scale);
+/* TextEff shine and overlay (#809) of the texture about to be drawn:
+ * shiny4 x 2 * alpha (0 = off), y uv scale, z distance factor, w normalize;
+ * rusty the overlay uv scale (0 = off).  Unlike the frame record this lands in
+ * WorldFrag at once (and R_SetWorldFrag carries it from then on), because the
+ * per-texture binds come after the batch's flush on most paths.  True when
+ * WorldFrag changed, so the caller must flush before its draw. */
+qboolean R_SetWorldShiny (const float *shiny4, float rusty);
 
 /* Everything the world fragment stages read, for the draw about to be made:
  * the per-draw values given here, and the frame record's.  The only writer of

@@ -45,6 +45,15 @@
 
 #define TEXEFF_CAUSTIC_TMU	10
 #define TEXEFF_DETAIL_TMU	11
+/* #809.  Units 0-15 were all spoken for (12-15 are the MBOIT targets, bound
+ * once per OIT pass and read by every OIT draw in it, so a non-OIT world draw
+ * there could not borrow them), so these are 16 and 17: GL guarantees 32
+ * combined units on ES 3.0 / WebGL2 and 80 on 4.3, and RT_MAX_TEXTURE_UNITS
+ * (gl_texbind.h) was raised to cover them.  The shine map and the chrome map
+ * share 16: one belongs to the world programs, the other to the alias ones,
+ * and every draw binds its own. */
+#define TEXEFF_SHINY_TMU	16
+#define TEXEFF_RUSTY_TMU	17
 
 extern cvar_t	r_caustics_texture;
 extern cvar_t	r_detail;
@@ -83,5 +92,51 @@ void	R_TextEff_DrawBlood (void);
 
 /* How many frames of each set loaded, for the status line and the tests. */
 void	R_TextEff_Counts (int *caustics, int *detail, int *crosshairs, int *blood);
+
+/* ---- #809: shiny / rusty world surfaces, chrome alias models ----------
+ *
+ * World.  Each texture_t carries its jsHexen2 class (texteff_class, from
+ * TextEff_AnimSurfaceClass at load).  Every world path that binds a texture
+ * calls R_TextEff_BindWorldTexture with it (GL_BindMaterialMaps does, and the
+ * paths that bind without it call it themselves): that binds the class's shine
+ * and overlay maps on TEXEFF_SHINY_TMU / TEXEFF_RUSTY_TMU, or white, writes
+ * WorldFrag's shiny / rusty members and flushes if they changed, since most
+ * paths flush once per batch before their per-texture binds.  R_SetWorldFrag
+ * carries the members from then on, and R_TextEff_SetupFrame resets them to
+ * off at the start of each view.  The OIT twins declare neither sampler:
+ * jsHexen2 draws no shine on a translucent surface, and the world OIT stage
+ * already uses 15 of SDL_GPU's 16 sampler slots.
+ *
+ * Alias.  R_DrawAliasModel calls R_TextEff_SetAliasChrome per entity and
+ * R_TextEff_ClearAliasChrome after it; every alias-family flush passes
+ * R_SetAliasCausticsU, which calls R_TextEff_BindAliasChrome, so the strength
+ * (0 for every other draw), the map and sskeletal_vert's inputs always come
+ * from the entity being drawn.  The immediate path computes each vertex's uv
+ * on the CPU (TextEff_ChromeUV) and streams it as the lmcoord attribute; the
+ * skeletal stage computes it from its skinned normal; the instanced path
+ * never draws a chrome entity (R_TextEff_ChromeWanted keeps them out of the
+ * batch: its MDL records carry only the anorm index, no normal). */
+extern cvar_t	r_shiny, r_rusty, r_chrome;
+/* Whether any #809 effect can draw this view, or something of one is still
+ * bound and has to be put back to off once: R_TextEff_SetupFrame sets it.
+ * Every per-texture and per-entity call site tests it inline first, so with
+ * the effects off the frame makes none of those calls (master's CPU work). */
+extern qboolean	r_texeff_live;
+
+int	R_TextEff_MapCount (void);
+void	R_TextEff_BindWorldClass (int surfclass);
+void	R_TextEff_BindWorldTexture (const texture_t *t);
+
+qboolean	R_TextEff_ChromeWanted (const qmodel_t *m);
+qboolean	R_TextEff_SetAliasChrome (const entity_t *e);
+void		R_TextEff_ClearAliasChrome (void);
+/* Whether the entity being drawn has chrome: R_AliasProgram's pick (#809). */
+qboolean	R_TextEff_AliasChromeOn (void);
+/* The current entity's uv scale and drift, false when it has no chrome. */
+qboolean	R_TextEff_AliasChrome (float *scale, float *drift2);
+/* The eye in the space a column-major modelview maps from; false if singular. */
+qboolean	R_TextEff_ModelEye (const float *mv, float *eye3);
+void		R_TextEff_SetChromeEye (const float *eye3);
+void		R_TextEff_BindAliasChrome (void);
 
 #endif	/* GL_TEXTEFF_H */

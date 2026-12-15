@@ -3,7 +3,7 @@
 
 Checks the pieces that have to move together:
   * AliasFrag in engine/shaders/alias.inc and r_aliasfrag_t in gl_uniforms.h
-    agree member for member (std140 sizes, int/float kinds, 144 bytes; FragParams
+    agree member for member (std140 sizes, int/float kinds, 160 bytes; FragParams
     160 since the TextEff maps, #808), and
     FragParams and r_fragparams_t likewise; each alias names the member the
     old loose uniform's value now lives in, and each setter writes that slot;
@@ -35,6 +35,32 @@ tools/test_alias_vert_block.py's.
 from pathlib import Path
 import re
 import sys
+
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
 
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
@@ -102,7 +128,7 @@ def check_mirror(glsl_text, block, cstruct, total):
     return g
 
 
-af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 144)
+af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 160)
 fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 
 # Sizes and kinds alone let two same-shaped members swap places (material and
@@ -110,7 +136,8 @@ fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 # the C wrote the other.  Pin each GLSL member to its C field by name.
 NAMES = {
     "r_aliasfrag_t": {"u_aflightview": "lightview", "u_afgrid": "grid", "u_afgridz": "gridz",
-                      "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir"},
+                      "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir",
+                      "u_afchrome": "chrome"},   # TextEff chrome, #809
     "r_fragparams_t": {"u_fscene": "scene", "u_ffogv": "fog", "u_fmask": "mask",
                        "u_fcaustics": "caustics", "u_fsoft": "soft", "u_fskyfog": "skyfog",
                        "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir",
@@ -132,8 +159,8 @@ fl = re.search(r"if \(afrag_dirty[^{]*\{(.*?)\n\t\}", uc, re.S)
 if not fl or not re.search(r"GL_BindBuffer\s*\(\s*GL_UNIFORM_BUFFER\s*,\s*ubo_afrag\s*\)", fl.group(1)) \
         or re.search(r"\bubo_(?:vert|frag)\b", fl.group(1)):
     errors.append("R_FlushUniforms' afrag branch must bind and fill ubo_afrag, and only ubo_afrag")
-if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 5 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 5*16")
+if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 6*16")
 if not re.search(r"FRAG_UBO\(1\) uniform AliasFrag", alias_inc):
     errors.append("AliasFrag must be FRAG_UBO(1), after FragParams' 0")
 
@@ -142,6 +169,7 @@ ALIASES = {
     "u_lightview": "u_aflightview", "u_lightgrid_xy": "u_afgrid", "u_lightgrid_z": "u_afgridz.xy",
     "u_turb": "u_afwarp.xy", "u_spans": "u_afwarp.z",
     "u_alias_material": "u_afmaterial.xyz", "u_alias_lightdir": "u_aflightdir.xyz",
+    "u_alias_chrome": "u_afchrome.x",
 }
 for old, new in ALIASES.items():
     if not re.search(rf"#define\s+{old}\s+{re.escape(new)}\s*\n", alias_inc):
@@ -227,7 +255,7 @@ if sorted(int(b) for b, _, _ in samplers) != list(range(len(samplers))):
 if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", fcode):
     errors.append(f"LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures and the light "
                   f"grid's storage texture in set 2 ({len(samplers) + 1})")
-desk = re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", fcode, re.S)
+desk = gles_desk_blocks(fcode)
 deskall = "".join(desk)
 for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
              '#include "alias_dlight.inc"', "ClusteredAliasDlight(lit, v_eyepos, v_dlightscale)"):
@@ -368,6 +396,13 @@ builds = {
                      r"GL_InitOITProgramSplit\(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT\);"),
     "skeletal": (row("RPROG_SKELETAL", V, "sskeletal_vert", "sskeletal.vert", H, "salias.frag"),
                  r"GL_InitProgramSplit\(&gl_shader_skeletal, RPROG_SKELETAL\);"),
+    # the jsHexen2 TextEff twins (#809)
+    "alias_texeff": (row("RPROG_ALIAS_TEXEFF", V + " GLSL_TEXEFF", "salias_vert", "salias_texeff.vert",
+                         H + " GLSL_TEXEFF", "salias_texeff.frag"),
+                     r"GL_InitProgramSplit\(&gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF\);"),
+    "skeletal_texeff": (row("RPROG_SKELETAL_TEXEFF", V + " GLSL_TEXEFF", "sskeletal_vert", "sskeletal_texeff.vert",
+                            H + " GLSL_TEXEFF", "salias_texeff.frag"),
+                        r"GL_InitProgramSplit\(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF\);"),
     "skeletal_np": (row("RPROG_SKELETAL_NP", VNP, "sskeletal_vert", "sskeletal_np.vert", NP,
                         "salias_np.frag"),
                     r"GL_InitProgramSplit\(&gl_shader_skeletal_np, RPROG_SKELETAL_NP\);"),

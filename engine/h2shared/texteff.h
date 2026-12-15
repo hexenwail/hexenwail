@@ -135,4 +135,207 @@ float	TextEff_BloodStrength (const texteff_blood_t *b, double now, float duratio
  */
 float	TextEff_BloodAmount (int armor, int blood);
 
+/* ------------------------------------------------------------------------
+ * Shiny / rusty world surfaces and chrome alias models (#809).
+ *
+ * The rules below were read out of jsHexen2.exe (2010 build, the one the v38
+ * pack ships): Mod_LoadFaces at 0x424600 classifies every world texture by
+ * name, Mod_LoadAliasModel's helper at 0x426b50 every model, the shiny pass
+ * at 0x41a960 and the overlay pass at 0x41b0e0 draw the surfaces, and the
+ * chrome pass at 0x415a60 the models.  The tables in texteff.c carry the
+ * per-row detail; tools/test_texteff_chrome.py and engine/tests/texteff_test.c
+ * pin them.
+ * ------------------------------------------------------------------------ */
+
+/* jsHexen2's surface classes, 0 for none.  Its own numbers, kept so the
+ * tables read against the disassembly. */
+enum
+{
+	TEXEFF_SURF_NONE = 0,
+	TEXEFF_SURF_GLASS1,		/* 1  shiny, no overlay */
+	TEXEFF_SURF_GLASS2,		/* 2  shiny + scratchglass */
+	TEXEFF_SURF_GLASS3,		/* 3  shiny + scratchglass2 */
+	TEXEFF_SURF_METAL,		/* 4  shiny2 */
+	TEXEFF_SURF_RUSTED1,		/* 5  shiny2 + rustmetal */
+	TEXEFF_SURF_RUSTED2,		/* 6  shiny2 + rustmetal2 */
+	TEXEFF_SURF_SHINY,		/* 7  shiny3, no overlay */
+	TEXEFF_SURF_CRACKED1,		/* 8  shiny3 + crackstone */
+	TEXEFF_SURF_CRACKED2,		/* 9  shiny3 + crackstone2 */
+	TEXEFF_SURF_STONE,		/* 10 shiny3 + crackstone3 */
+	TEXEFF_SURF_COUNT
+};
+
+/* The cvar group a class reads its shine alpha and scale from: jsHexen2's
+ * gl_shiny{glass,metal,metalrusted,cracked,}{alpha,scale}. */
+enum
+{
+	TEXEFF_SHINY_GLASS,
+	TEXEFF_SHINY_METAL,
+	TEXEFF_SHINY_RUSTED,
+	TEXEFF_SHINY_CRACKED,
+	TEXEFF_SHINY_STONE,		/* gl_shinyalpha / gl_shinyscale, no qualifier */
+	TEXEFF_SHINY_GROUPS
+};
+
+/* The overlay scale group: gl_rusty{glass,metal,}scale. */
+enum
+{
+	TEXEFF_RUSTY_NONE = -1,
+	TEXEFF_RUSTY_GLASS,
+	TEXEFF_RUSTY_METAL,
+	TEXEFF_RUSTY_STONE,		/* gl_rustyscale, no qualifier */
+	TEXEFF_RUSTY_GROUPS
+};
+
+/* The effect maps, in the order R_TextEff_Apply loads them.  The names are
+ * jsHexen2's lookups, TEXTEFF_DIR plus TextEff_MapName (). */
+enum
+{
+	TEXEFF_MAP_SHINY,		/* TextEff/shiny */
+	TEXEFF_MAP_SHINY2,
+	TEXEFF_MAP_SHINY3,
+	TEXEFF_MAP_RUSTMETAL,
+	TEXEFF_MAP_RUSTMETAL2,
+	TEXEFF_MAP_CRACKSTONE,
+	TEXEFF_MAP_CRACKSTONE2,
+	TEXEFF_MAP_CRACKSTONE3,
+	TEXEFF_MAP_SCRATCHGLASS,
+	TEXEFF_MAP_SCRATCHGLASS2,
+	TEXEFF_MAP_SHINYMODEL,
+	TEXEFF_MAP_SHINYMODEL2,
+	TEXEFF_MAP_COUNT
+};
+
+#define TEXEFF_MAP_NONE		(-1)
+
+const char	*TextEff_MapName (int map);
+
+/* A world texture's class from its name, jsHexen2's rule exactly: nothing
+ * for "sky*" or "*" (liquid) names, else the first chain (classes 1-6) and
+ * then the second (7-10), which overrides it; each entry is a
+ * case-insensitive PREFIX of the given length, first match wins.  So
+ * "marbleseam" is class 9, matched by "marble" before its own entry. */
+int	TextEff_SurfaceClass (const char *texname);
+
+/* The class a texture_t gets.  jsHexen2 classifies a surface by the texture
+ * the map gave it, so an animated "+0wat" face keeps class 7 through every
+ * frame it shows.  Hexenwail binds per animation frame, so every frame of a
+ * "+" sequence takes its sequence's first frame's class: "+3wat" is classified
+ * as "+0wat", "+cwat" as "+awat".  Anything else is TextEff_SurfaceClass. */
+int	TextEff_AnimSurfaceClass (const char *texname);
+
+/* What a class draws with.  shiny_maps[] / overlay_maps[] are the maps in
+ * jsHexen2's fallback order, TEXEFF_MAP_NONE padded: the first one loaded is
+ * used, none loaded means that half is off. */
+typedef struct
+{
+	int	shiny_group;			/* TEXEFF_SHINY_* */
+	int	shiny_maps[2];
+	int	rusty_group;			/* TEXEFF_RUSTY_*, NONE: no overlay */
+	int	overlay_maps[3];
+} texeff_surfrule_t;
+
+/* NULL for TEXEFF_SURF_NONE or out of range. */
+const texeff_surfrule_t	*TextEff_SurfaceRule (int surfclass);
+
+/* The first of maps[0..n) whose bit is set in `loaded` (1 << TEXEFF_MAP_*),
+ * TEXEFF_MAP_NONE when none is. */
+int	TextEff_PickMap (const int *maps, int n, unsigned int loaded);
+
+/* The shine's strength, jsHexen2's floor: the alpha cvar, or 0.1 when it is
+ * below that (or not a number). */
+float	TextEff_ShinyAlpha (float alpha);
+
+/* The overlay's texcoord scale, clamped to jsHexen2's 0.1 .. 16 (0.1 for a
+ * value that is not a number). */
+float	TextEff_RustyScale (float scale);
+
+/*
+ * The shine's texture coordinate for one point, jsHexen2's shiny pass with
+ * every quantity in the surface's own (entity-local) space:
+ *
+ *   v = normalize (eye - point),  N the face normal (unit),  d = v . N
+ *   r = 2 d N - 0.2 v,  normalized when `normalize` is set
+ *   a = |round (N)|
+ *   s = ((r . N.yzx) f + (1 - f)) * scale
+ *   t = ((1 - f) - (r . a.zxy) f) * scale
+ *
+ * with f the distance factor.  engine/shaders/texteff.inc's ShinyUV is the
+ * same expression per fragment; the gate pins the two together.
+ */
+void	TextEff_ShinyUV (const float view[3], const float normal[3], float f,
+			 int normalize, float scale, float out[2]);
+
+/* Chrome categories: the bits jsHexen2 sets on a model by name, in the order
+ * its chrome pass tests them (the first set bit decides). */
+#define TEXEFF_CHROME_POWERUP		0x0001
+#define TEXEFF_CHROME_WEAPON		0x0002
+#define TEXEFF_CHROME_BONUS		0x0004	/* tested, never set by any name */
+#define TEXEFF_CHROME_MONSTER		0x0008
+#define TEXEFF_CHROME_MONSTERTOXIC	0x0010
+#define TEXEFF_CHROME_MONSTERSHINED	0x0020
+#define TEXEFF_CHROME_MONSTERWATER	0x0040
+#define TEXEFF_CHROME_STATUE		0x0080
+#define TEXEFF_CHROME_ARCYELLOW		0x0100
+#define TEXEFF_CHROME_INTERIOR		0x0200
+#define TEXEFF_CHROME_PLAYERWPN		0x0400
+#define TEXEFF_CHROME_PUZZLE		0x0800
+#define TEXEFF_CHROME_HEALTH		0x1000
+#define TEXEFF_CHROME_BLUMANA		0x2000
+#define TEXEFF_CHROME_GRNMANA		0x4000
+#define TEXEFF_CHROME_REDMANA		0x8000
+
+/* The six strength cvars (gl_*_chrome) the categories share. */
+enum
+{
+	TEXEFF_CHROMEGROUP_POWER,
+	TEXEFF_CHROMEGROUP_WEAPON,
+	TEXEFF_CHROMEGROUP_BONUS,
+	TEXEFF_CHROMEGROUP_MONSTER,
+	TEXEFF_CHROMEGROUP_INTERIOR,
+	TEXEFF_CHROMEGROUP_PLAYER,
+	TEXEFF_CHROMEGROUPS
+};
+
+/* A model's category bits from its name ("models/imp.mdl"), jsHexen2's rule:
+ * a case-insensitive prefix table, first match wins.  0: no chrome. */
+unsigned int	TextEff_ModelChrome (const char *modelname);
+
+/* How the category that decides for `bits` draws. */
+typedef struct
+{
+	unsigned int	bit;		/* the deciding TEXEFF_CHROME_* bit */
+	int		group;		/* TEXEFF_CHROMEGROUP_*, the strength cvar */
+	int		scale;		/* index of its gl_*_chromescale, TextEff_ChromeScaleName */
+	int		map2;		/* 1: Shinymodel2 first (else Shinymodel first) */
+	float		spin;		/* rad/s of the uv drift, 0 for none */
+} texeff_chromerule_t;
+
+#define TEXEFF_CHROME_SCALES	16
+
+/* NULL when bits has no category. */
+const texeff_chromerule_t	*TextEff_ChromeRule (unsigned int bits);
+
+/* jsHexen2's gl_<name>_chromescale for scale index i, "monstertoxic" etc. */
+const char	*TextEff_ChromeScaleName (int i);
+
+/* The chrome map's uv drift at time t for a rule's spin (jsHexen2's toxic and
+ * water monsters): ((sin (t k) + 1) / 2, (cos (t k) + 1) / 2), or (0, 0). */
+void	TextEff_ChromeDrift (float spin, double t, float out[2]);
+
+/*
+ * The chrome map's texture coordinate for one vertex, jsHexen2's chrome pass
+ * in model space:
+ *
+ *   v = normalize (eye - pos),  n the vertex normal,  d = v . n
+ *   r = 2 d n - 0.2 v
+ *   s = (r.y + 1) / 2 * scale + drift.s
+ *   t = (1/2 - r.z / 2) * scale + drift.t
+ *
+ * The CPU arm of GL_DrawAliasFrame calls this per vertex; sskeletal_vert's
+ * ChromeUV (texteff.inc) is the same expression.
+ */
+void	TextEff_ChromeUV (const float eye[3], const float pos[3], const float normal[3],
+			  float scale, const float drift[2], float out[2]);
+
 #endif	/* H2_TEXTEFF_H */

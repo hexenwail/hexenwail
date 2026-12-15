@@ -1025,6 +1025,15 @@ jobs:
       - name: TextEff effect maps wiring
         run: python3 tools/test_texteff_wiring.py
 
+      # jsHexen2 TextEff shine, overlay and chrome (#809): texteff.inc's uv
+      # maths spells texteff.c's, every new shader statement sits behind its
+      # own uniform (and with them taken out the world stages hash to #808's
+      # pins), the shine and overlay samplers stay out of the world OIT stage
+      # (15 of SDL_GPU's 16), units 16 and 17, the 40 jsHexen2 cvar names,
+      # and the world, alias, skeletal and instanced wiring.
+      - name: TextEff shine, overlay and chrome wiring
+        run: python3 tools/test_texteff_chrome.py
+
       # The OIT twins' output stage is engine/shaders/oit.inc, taken under
       # #ifdef OIT, and its mode switches are OitFrag's: the mirror and
       # binding, R_SetOITMode as the one writer at the four pass transitions,
