@@ -129,6 +129,11 @@ class VM:
     def setf(self, o, v):
         self.g[o] = struct.unpack("<i", struct.pack("<f", v))[0]
 
+    def cstate(self, start, end):
+        """OP_CSTATE, the [++ a .. b] frame cycle: needs the frame and
+        think fields by name, which a subclass knows."""
+        raise VMError("opcode CSTATE is not implemented")
+
     def v(self, o):
         return [self.f(o + i) for i in range(3)]
 
@@ -348,6 +353,8 @@ class VM:
                                   for x, y in zip(v(a), v(b))])
             elif n == "THINKTIME":
                 self.thinks.append((self.g[a], f(b)))
+            elif n == "CSTATE":
+                self.cstate(f(a), f(b))
             else:
                 raise VMError("opcode %s is not implemented" % n)
         raise VMError("runaway loop")

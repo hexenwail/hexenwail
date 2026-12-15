@@ -208,6 +208,29 @@ for jsHexen2-hcc 1.0.3:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-15 [Discord report, the Medusa's head stuck spinning]:
+- A decapitated or gibbed Medusa's head could stay stuck in a wall or on a
+  slope, spinning forever.  h2 and portals (medusa.hc).
+- h2, MedusaThrowHead: the head had a +-3 box.  6 units is past the
+  3-unit point-hull cutoff, so the engine moved it with hull 3, the
+  32x32x28 half-player hull, laid from its mins corner (29 units past the
+  origin on each axis), and it spawned at absmax, her box corner 28 units
+  out.  It often started inside a nearby wall that pointcontents(origin)
+  could not see, never moved, and spun.  Ported Portal of Praevus's own
+  version: she shrinks by 18 for the lost head, and the head flies with
+  zero size and hull HULL_POINT from her centre line, inside her own box
+  (the trace skips its owner).  MedusaHeadDying gives it back its +-3 hit
+  box once it rests, as portals does, so it is as easy to shoot.
+- h2 and portals, MedusaHeadDying: toss physics stops a bouncing entity
+  only on a floor (normal z above 0.7).  In a crease of two steep faces
+  the head never landed and looped frames 46..105 spinning forever, and
+  never faded.  It now counts frame cycles (3 s each, in .cnt) while it
+  moves; after two (6 s; the highest throw lands in about 3) it is
+  stopped where it is and lands as usual.  A head at rest resets the
+  count.
+- Test: tools/test_medusa_head.py runs both functions from the built
+  images (ci.yml).  hw and siege keep Raven's code (#767).
+
 2026-12-14 [jsHexen2-progs fbbfb36..af9be56]:
 - Synced h2 and portals to jsHexen2-progs main (af9be56, 2026-12-14).  Of
   the nine upstream commits, four touch only upstream's README (89d61a3,
