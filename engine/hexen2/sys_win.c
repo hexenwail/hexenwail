@@ -159,6 +159,13 @@ long Sys_filesize (const char *path)
 	FindClose(fh);
 	if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 		return -1;
+	/* long is 32-bit on Windows, so a file of 2 GB or more has no
+	 * representable size: nFileSizeLow alone reads negative at
+	 * 2-4 GB and wraps modulo 4 GB past that, and either way the
+	 * caller sizes a buffer from a lie.  Report it missing, the
+	 * same answer a directory gets, rather than a wrong size. */
+	if (data.nFileSizeHigh != 0 || data.nFileSizeLow > 0x7fffffff)
+		return -1;
 	size = (long) data.nFileSizeLow;
 	return size;
 }

@@ -580,7 +580,8 @@ Takes a path to a pak file.  Loads the header and directory.
 static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_fs)
 {
 	dpackheader_t	header;
-	int	i, numpackfiles, key;
+	int	i, numpackfiles, numfiles, key;
+	long	paksize;
 	pakfiles_t	*newfiles;
 	pack_t		*pack;
 	FILE		*packhandle;
@@ -591,8 +592,16 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	if (!packhandle)
 		return NULL;
 
-	fread (&header, 1, sizeof(header), packhandle);
-	if (header.id[0] != 'P' || header.id[1] != 'A' ||
+	if (fseek (packhandle, 0, SEEK_END) != 0 ||
+	    (paksize = ftell (packhandle)) <= 0 ||
+	    fseek (packhandle, 0, SEEK_SET) != 0)
+	{
+		Sys_Printf ("WARNING: %s is not a packfile, ignored\n", packfile);
+		goto pak_error;
+	}
+
+	if (fread (&header, 1, sizeof(header), packhandle) != sizeof(header) ||
+	    header.id[0] != 'P' || header.id[1] != 'A' ||
 	    header.id[2] != 'C' || header.id[3] != 'K')
 	{
 		Sys_Printf ("WARNING: %s is not a packfile, ignored\n", packfile);
@@ -602,22 +611,27 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	header.dirofs = LittleLong (header.dirofs);
 	header.dirlen = LittleLong (header.dirlen);
 
+	/* The directory is read into info[] above, so dirlen itself has to
+	 * fit it, not just the entry count dirlen / sizeof(dpackfile_t)
+	 * rounds down to: dirlen = 131135 claims 2048 entries and then
+	 * writes 63 bytes past the array.  A ragged dirlen is not a whole
+	 * number of entries either.  And the directory has to lie inside
+	 * the file, or the fread below parses whatever the stack held. */
+	if (header.dirlen < 0 || header.dirofs < 0 ||
+	    header.dirlen % (int) sizeof(dpackfile_t) != 0 ||
+	    header.dirlen > MAX_FILES_IN_PACK * (int) sizeof(dpackfile_t) ||
+	    (long) header.dirofs + header.dirlen > paksize)
+	{
+		Sys_Printf ("WARNING: %s has a bad directory (dirlen: %i, dirofs: %i), ignored\n",
+					packfile, header.dirlen, header.dirofs);
+		goto pak_error;
+	}
+
 	numpackfiles = header.dirlen / sizeof(dpackfile_t);
 
-	if (header.dirlen < 0 || header.dirofs < 0)
-	{
-		Sys_Error ("Invalid packfile %s (dirlen: %i, dirofs: %i)",
-					packfile, header.dirlen, header.dirofs);
-	}
 	if (!numpackfiles)
 	{
 		Sys_Printf ("WARNING: %s has no files, ignored\n", packfile);
-		goto pak_error;
-	}
-	if (numpackfiles > MAX_FILES_IN_PACK)
-	{
-		Sys_Printf ("WARNING: %s has %i files (max. allowed is %i), ignored\n",
-					packfile, numpackfiles, MAX_FILES_IN_PACK);
 		goto pak_error;
 	}
 
@@ -630,8 +644,13 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	if (!newfiles)
 		Sys_Error ("%s: out of memory for %i pak entries", __thisfunc__, numpackfiles);
 
-	fseek (packhandle, header.dirofs, SEEK_SET);
-	fread (info,  1, header.dirlen, packhandle);
+	if (fseek (packhandle, header.dirofs, SEEK_SET) != 0 ||
+	    fread (info, 1, header.dirlen, packhandle) != (size_t) header.dirlen)
+	{
+		Sys_Printf ("WARNING: %s: short read on directory, ignored\n", packfile);
+		free (newfiles);
+		goto pak_error;
+	}
 
 	/* crc the directory */
 	CRC_Init (&crc);
@@ -652,22 +671,65 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	}
 	Hash_Allocate(&pack->hash, i);
 
-	/* parse the directory */
+	/* Parse the directory, skipping entries that cannot be served --
+	 * the same per-entry refusal the zip path makes, for the same
+	 * reason: one bad member should not cost the whole archive, and a
+	 * member kept with a bogus offset or length fails much later and
+	 * much stranger (a negative filelen leaks the reopened FILE *, a
+	 * negative filepos serves the pak header as file content). */
+	numfiles = 0;
 	for (i = 0; i < numpackfiles; i++)
 	{
-		qerr_strlcpy(__thisfunc__, __LINE__, newfiles[i].name, info[i].name, MAX_QPATH);
-		newfiles[i].filepos = LittleLong(info[i].filepos);
-		newfiles[i].filelen = LittleLong(info[i].filelen);
-		key = Hash_GenerateKeyString (&pack->hash, newfiles[i].name, false);
-		Hash_Add (&pack->hash, key, i);
+		const char	*nul;
+		size_t		namelen;
+		int		filepos, filelen;
+
+		/* The name field is PAK_PATH_LENGTH bytes and need not be
+		 * NUL-terminated -- a name using all 56 is legitimate -- so
+		 * copy it bounded instead of handing it to a string copy
+		 * that reads on into filepos/filelen and the next entries.
+		 * 56 < MAX_QPATH, so the result always fits. */
+		nul = (const char *) memchr (info[i].name, '\0', PAK_PATH_LENGTH);
+		namelen = nul ? (size_t) (nul - info[i].name) : PAK_PATH_LENGTH;
+		if (!namelen)
+		{
+			Sys_Printf ("WARNING: %s: entry %i has no name, skipped\n",
+						packfile, i);
+			continue;
+		}
+		filepos = LittleLong(info[i].filepos);
+		filelen = LittleLong(info[i].filelen);
+		if (filepos < 0 || filelen < 0 ||
+		    (long) filepos + filelen > paksize)
+		{
+			Sys_Printf ("WARNING: %s: entry %.*s lies outside the packfile, skipped\n",
+						packfile, (int) namelen, info[i].name);
+			continue;
+		}
+		memcpy (newfiles[numfiles].name, info[i].name, namelen);
+		newfiles[numfiles].name[namelen] = '\0';
+		newfiles[numfiles].filepos = filepos;
+		newfiles[numfiles].filelen = filelen;
+		key = Hash_GenerateKeyString (&pack->hash, newfiles[numfiles].name, false);
+		Hash_Add (&pack->hash, key, numfiles);
+		numfiles++;
+	}
+
+	if (!numfiles)
+	{
+		Sys_Printf ("WARNING: %s has no usable files, ignored\n", packfile);
+		Hash_Free (&pack->hash);
+		Z_Free (pack);
+		free (newfiles);
+		goto pak_error;
 	}
 
 	qerr_strlcpy(__thisfunc__, __LINE__, pack->filename, packfile, MAX_OSPATH);
 	pack->handle = packhandle;
-	pack->numfiles = numpackfiles;
+	pack->numfiles = numfiles;
 	pack->files = newfiles;
 
-	Sys_Printf ("Added packfile %s (%i files)\n", packfile, numpackfiles);
+	Sys_Printf ("Added packfile %s (%i files)\n", packfile, numfiles);
 	return pack;
 pak_error:
 	fclose (packhandle);
@@ -1992,6 +2054,18 @@ static byte *FS_AllocLoadBuffer (const char *path, int usehunk, long len)
 {
 	byte	*buf;
 	char	base[32];
+
+	/* Every allocator below but malloc takes an int size, and the
+	 * terminator write at the end indexes by the full long.  A loose
+	 * file past 2 GB -- Sys_filesize reports its real size on Unix --
+	 * would truncate len+1 to a small or negative int, get a buffer
+	 * to match, and then write the terminator gigabytes past it.
+	 * Nothing loadable whole can be that large anyway: the zip path
+	 * already refuses entries over 0x7fffffff, and len+1 has to fit
+	 * the int as well, so the line is one byte lower here. */
+	if (len < 0 || len >= 0x7fffffffL)
+		Sys_Error ("%s: %s is too large to load (%ld bytes)",
+					__thisfunc__, path, len);
 
 /* extract the file's base name for hunk tag */
 	COM_FileBase (path, base, sizeof(base));
