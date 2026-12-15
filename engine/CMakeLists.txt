@@ -1490,6 +1490,16 @@ if(BUILD_TESTING)
         target_link_libraries(cl_muzzle_test PRIVATE m)
     endif()
     add_test(NAME cl_muzzle COMMAND cl_muzzle_test)
+    # r_softemu_mdl_warp's scenery exemption (mdl_warp_math.h): the rule is
+    # header-only; the wiring is read from gl_rmain.c / gl_model.c as text.
+    add_executable(mdl_warp_test tests/mdl_warp_test.c)
+    target_include_directories(mdl_warp_test PRIVATE h2shared)
+    target_compile_definitions(mdl_warp_test PRIVATE
+        MDLWARP_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(NOT MSVC)
+        target_link_libraries(mdl_warp_test PRIVATE m)
+    endif()
+    add_test(NAME mdl_warp COMMAND mdl_warp_test)
     # Sys_OpenURL's undo of the nix launcher's GL environment for a spawned
     # browser (sys_launcherenv.h): header-only, POSIX setenv/popen.
     # checks.portable-gl also runs it under the real scripts/nix-gl-env.sh.
