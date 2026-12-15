@@ -210,6 +210,8 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
     '2d', 'flat', 'world', 'world_opaque', 'alias', 'particle',
     'sky_layers', 'sky_boxside', 'sky_cubemap',
     'postprocess', 'bloom_bright', 'bloom_down', 'bloom_up', 'oit_resolve',
+    // The TextEff shine and overlay variants (#809, #815).
+    'world_texeff', 'world_opaque_texeff', 'alias_texeff',
   ]);
   // The bloom and OIT-resolve stages are engine/shaders files since #450:
   // their bodies must arrive with the ES PP_*_HEADER in front and the block
