@@ -123,6 +123,17 @@ v=$(probe HEXENWAIL_ORIG_GBM_BACKENDS_PATH HEXENWAIL_HOST_DRIVER_DIR="$NOHOST")
 expect_eq "$v" "<unset>" "a variable the player never had gets no HEXENWAIL_ORIG_<name>"
 v=$(probe HEXENWAIL_ORIG_LD_LIBRARY_PATH HEXENWAIL_HOST_DRIVER_DIR="$NOHOST" LD_LIBRARY_PATH=)
 expect_eq "$v" "" "set-but-empty is saved as empty, not as unset"
+# A caller-chosen GBM backend is an escape hatch of its own: kept as-is, and
+# not recorded as launcher-set (a child inherits the caller's value anyway).
+v=$(probe GBM_BACKENDS_PATH HEXENWAIL_HOST_DRIVER_DIR="$NOHOST" GBM_BACKENDS_PATH=/keep/gbm)
+expect_eq "$v" "/keep/gbm" "a caller's GBM_BACKENDS_PATH is kept, not overwritten"
+v=$(probe HEXENWAIL_LAUNCHER_ENV HEXENWAIL_HOST_DRIVER_DIR="$NOHOST" GBM_BACKENDS_PATH=/keep/gbm)
+expect_eq "$v" "__EGL_VENDOR_LIBRARY_FILENAMES LD_LIBRARY_PATH VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_IMPLICIT_LAYER_PATH" \
+	"a kept GBM_BACKENDS_PATH is not named in HEXENWAIL_LAUNCHER_ENV"
+v=$(probe HEXENWAIL_ORIG_GBM_BACKENDS_PATH HEXENWAIL_HOST_DRIVER_DIR="$NOHOST" GBM_BACKENDS_PATH=/keep/gbm)
+expect_eq "$v" "<unset>" "a kept GBM_BACKENDS_PATH gets no HEXENWAIL_ORIG_<name>"
+v=$(probe GBM_BACKENDS_PATH HEXENWAIL_HOST_DRIVER_DIR="$NOHOST" GBM_BACKENDS_PATH=)
+expect_eq "$v" "" "set-but-empty GBM_BACKENDS_PATH is kept empty, not filled in"
 
 # --- 3. the escape hatches, per API --------------------------------------------
 # HEXENWAIL_HOST_GL=1: nothing at all is changed.

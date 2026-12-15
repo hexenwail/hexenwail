@@ -313,6 +313,78 @@ static void Case_TgaTypes (void)
 	stbi_write_tga_with_rle = 0;
 }
 
+/* The raw TGA decoder's 4096 cap must not reject the variants stb_image
+ * decodes, and a truncated raw TGA must fail rather than convert the unread
+ * tail of its pixel buffer. */
+static void Case_TgaEdges (void)
+{
+	static const byte hdr[18] = {
+		0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		2, 0, 2, 0, 24, 0
+	};
+	static const byte px[3] = { 0, 0, 255 };
+	char		path[1024];
+	FILE		*f;
+	imgreplace_t	rep;
+
+	if (IMG_MAX_DECODE_DIM > 4096)
+	{
+		static byte row[4097 * 3];
+
+		memset (row, 128, sizeof(row));
+		MkdirP ("textures");
+		snprintf (path, sizeof(path), "%s/textures/widerle.tga", root);
+		stbi_write_tga_with_rle = 1;
+		if (!stbi_write_tga (path, 4097, 1, 3, row))
+		{
+			fprintf (stderr, "cannot write fixture %s\n", path);
+			exit (2);
+		}
+		stbi_write_tga_with_rle = 0;
+		Check (IMG_LoadReplacement ("widerle", NULL, true, &rep) &&
+		       rep.width == 4097 && rep.height == 1,
+		       "tga: a 4097-wide RLE TGA reaches stb_image");
+		IMG_FreeReplacement (&rep);
+	}
+
+	MkdirP ("textures");
+	snprintf (path, sizeof(path), "%s/textures/truncated.tga", root);
+	f = fopen (path, "wb");
+	if (!f || fwrite (hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+	    fwrite (px, 1, sizeof(px), f) != sizeof(px))
+	{
+		fprintf (stderr, "cannot write fixture %s\n", path);
+		exit (2);
+	}
+	fclose (f);
+	Check (!IMG_LoadReplacement ("truncated", NULL, true, &rep),
+	       "tga: a truncated raw TGA is refused");
+}
+
+/* A replacement suffix that cannot fit MAX_QPATH whole is not probed under
+ * its truncated spelling. */
+static void Case_LongReplacementNames (void)
+{
+	char		model[80], sky[64];
+	imgreplace_t	rep, solid, alpha;
+
+	memset (model, 'a', sizeof(model));
+	memcpy (model, "models/", 7);
+	strcpy (model + 62, ".spr");	/* base 62 + "_3" needs 65 with the NUL */
+	ResetProbes ();
+	Check (!IMG_LoadSpriteFrameReplacement (model, 3, &rep) && numprobes == 0,
+	       "sprite: an overlong frame name probes nothing");
+
+	memset (sky, 'a', sizeof(sky));
+	sky[58] = '\0';			/* 58 + "_solid" needs 65 with the NUL */
+	memset (&solid, 0xAA, sizeof(solid));
+	memset (&alpha, 0xAA, sizeof(alpha));
+	ResetProbes ();
+	Check (!IMG_LoadSkyReplacement (sky, NULL, &solid, &alpha) &&
+	       numprobes == 0 && solid.rgba == NULL && alpha.rgba == NULL,
+	       "sky: an overlong layer name probes nothing");
+}
+
 static void Case_SpriteFrame (void)
 {
 	static const char *expect[] = {
@@ -667,8 +739,10 @@ int main (void)
 	Case_JpgDecodes ();
 	Case_JpgRanksBelowPngAndTga ();
 	Case_TgaTypes ();
+	Case_TgaEdges ();
 	Case_SpriteFrame ();
 	Case_Sky ();
+	Case_LongReplacementNames ();
 	Case_2D ();
 	Case_Tga16 ();
 	Case_DimensionCap ();

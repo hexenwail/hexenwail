@@ -23,6 +23,12 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
+/* stb_image takes the encoded length as an int, and the whole file is read
+ * into memory before it decodes.  256 MiB is already the size of the largest
+ * RGBA image the desktop dimension cap admits (8192x8192x4); a larger encoded
+ * replacement cannot yield a usable texture and only risks the allocation. */
+#define IMG_MAX_STB_FILE_SIZE	(256 * 1024 * 1024)
+
 static byte *IMG_LoadSTB (const char *filename, int *width, int *height, int *has_alpha);
 
 /*
@@ -250,6 +256,7 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	int		bpp, descriptor;
 	int		pixel_size;
 	int		flip_vert;
+	size_t	pixel_bytes;
 	long	size;
 
 	size = FS_OpenFileHandle_Silent (filename, &fh, NULL);
@@ -276,7 +283,7 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	bpp = FS_fgetc(&fh);
 	descriptor = FS_fgetc(&fh);
 
-	if (img_w <= 0 || img_h <= 0 || img_w > 4096 || img_h > 4096)
+	if (img_w <= 0 || img_h <= 0)
 	{
 		FS_fclose(&fh);
 		return NULL;
@@ -298,10 +305,22 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 		return IMG_LoadSTB (filename, width, height, has_alpha);
 	}
 
+	/* The 4096 cap belongs to this raw decoder and its two full-image
+	 * allocations.  It must not run before the routing above: stb_image has
+	 * its own dimension cap (IMG_MAX_DECODE_DIM), and applying 4096 first
+	 * made large RLE/grey/16-bit/colour-mapped TGAs silently fall back to
+	 * embedded art even where stb could decode them. */
+	if (img_w > 4096 || img_h > 4096)
+	{
+		FS_fclose(&fh);
+		return NULL;
+	}
+
 	pixel_size = bpp / 8;
 	flip_vert = !(descriptor & 0x20);	// bit 5 = top-to-bottom
 
-	data = (byte *) malloc (img_w * img_h * pixel_size);
+	pixel_bytes = (size_t)img_w * (size_t)img_h * (size_t)pixel_size;
+	data = (byte *) malloc (pixel_bytes);
 	if (!data)
 	{
 		FS_fclose(&fh);
@@ -312,7 +331,14 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 	if (id_len > 0)
 		FS_fseek(&fh, id_len, SEEK_CUR);
 
-	FS_fread(data, 1, img_w * img_h * pixel_size, &fh);
+	/* A truncated file must fail here.  Converting whatever malloc left in
+	 * the unread tail would upload uninitialized heap as texture pixels. */
+	if (FS_fread(data, 1, pixel_bytes, &fh) != pixel_bytes)
+	{
+		free (data);
+		FS_fclose(&fh);
+		return NULL;
+	}
 	FS_fclose(&fh);
 
 	// Convert to RGBA
@@ -365,18 +391,28 @@ static byte *IMG_LoadSTB (const char *filename, int *width, int *height, int *ha
 	size = FS_OpenFileHandle_Silent (filename, &fh, NULL);
 	if (size < 0)
 		return NULL;
+	if (size == 0 || size > IMG_MAX_STB_FILE_SIZE)
+	{
+		FS_fclose(&fh);
+		return NULL;
+	}
 
-	file_data = (byte *) malloc (size);
+	file_data = (byte *) malloc ((size_t)size);
 	if (!file_data)
 	{
 		FS_fclose(&fh);
 		return NULL;
 	}
 
-	FS_fread(file_data, 1, size, &fh);
+	if (FS_fread(file_data, 1, (size_t)size, &fh) != (size_t)size)
+	{
+		free (file_data);
+		FS_fclose(&fh);
+		return NULL;
+	}
 	FS_fclose(&fh);
 
-	rgba = stbi_load_from_memory (file_data, size, width, height, &channels, 4);
+	rgba = stbi_load_from_memory (file_data, (int)size, width, height, &channels, 4);
 	free (file_data);
 
 	if (!rgba)
@@ -1023,7 +1059,14 @@ qboolean IMG_LoadSpriteFrameReplacement (const char *modelname, int framenum, im
 	}
 
 	memcpy (name, modelname, len);
-	q_snprintf (name + len, sizeof(name) - len, "_%i", framenum);
+	/* Reject a suffix that does not fit whole: probing the truncated name
+	 * would look for a different frame's replacement. */
+	if (q_snprintf (name + len, sizeof(name) - len, "_%i", framenum) >=
+	    (int)(sizeof(name) - len))
+	{
+		memset (out, 0, sizeof(*out));
+		return false;
+	}
 	return IMG_LoadReplacement (name, NULL, false, out);
 }
 
@@ -1050,7 +1093,13 @@ qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
 {
 	char	buf[MAX_QPATH];
 
+	memset (solid, 0, sizeof(*solid));
 	memset (alpha, 0, sizeof(*alpha));
+
+	/* Both suffixes are six bytes.  Reject a sky name they cannot join
+	 * whole rather than probing a truncated layer name. */
+	if (strlen (skyname) + strlen ("_solid") >= sizeof(buf))
+		return false;
 
 	q_snprintf (buf, sizeof(buf), "%s_solid", skyname);
 	if (!IMG_LoadReplacement (buf, modelname, false, solid))

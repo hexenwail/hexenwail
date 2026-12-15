@@ -405,7 +405,7 @@ void check_use_model (string whichmodel)
 float eidolon_riderpath_move(float move_speed)
 {
 entity next_path;
-float distance;
+float distance,yaw_delta;
 vector displace,step_end;
 
 	if(self.movetype==MOVETYPE_NOCLIP)
@@ -468,7 +468,10 @@ vector displace,step_end;
 	}
 
 	// [2026-12-14] Komi - Finish turning in place if a sideways step would cut off the clear route around a pillar.
-	if(fabs(self.angles_y-self.ideal_yaw)>1)
+	// Wrap across 0/360 first: facing 359 with an ideal yaw of 1 is 2 degrees
+	// out, not 358.
+	yaw_delta=anglemod(self.angles_y-self.ideal_yaw+180)-180;
+	if(fabs(yaw_delta)>1)
 		if(!eidolon_path_clear(step_end,self.path_current.origin))
 			if(eidolon_path_clear(self.origin,self.path_current.origin))
 				return TRUE;
