@@ -905,7 +905,7 @@ static void Host_Loadgame_f (void)
 	char		mapname[MAX_QPATH];
 	float		playtime;
 	char		str[32768];
-	int		version;
+	int		version = -1;
 	int		i, error_state;
 	int		tempi;
 	float		tempf;
@@ -948,19 +948,26 @@ static void Host_Loadgame_f (void)
 		return;
 	}
 
-	fscanf (f, "%i\n", &version);
-
-	if (version != SAVEGAME_VERSION)
+	if (fscanf (f, "%i\n", &version) != 1 || version != SAVEGAME_VERSION)
 	{
 		fclose (f);
 		Host_Error ("Savegame is version %i, not %i", version, SAVEGAME_VERSION);
 		return;
 	}
-	fscanf (f, "%s\n", str);
+	/* Width-limited: a save is untrusted input, and an unbounded
+	 * %s into a stack buffer is a smash, not a parse error.  The
+	 * comment itself is discarded; a missing one is caught by the
+	 * checked reads below. */
+	fscanf (f, "%32767s\n", str);
 	for (i = 0; i < NUM_SPAWN_PARMS; i++)
 		fscanf (f, "%f\n", &spawn_parms[i]);
 // this silliness is so we can load 1.06 save files, which have float skill values
-	fscanf (f, "%f\n", &tempf);
+	if (fscanf (f, "%f\n", &tempf) != 1)
+	{
+		fclose (f);
+		Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+		return;
+	}
 	current_skill = (int)(tempf + 0.1);
 	Cvar_SetValue ("skill", current_skill);
 
@@ -969,13 +976,27 @@ static void Host_Loadgame_f (void)
 	Cvar_Set ("teamplay", "0");
 	Cvar_Set ("randomclass", "0");
 
-	fscanf (f, "%s\n", mapname);
+	/* mapname is MAX_QPATH; without the width limit a long token
+	 * in info.dat overflowed it, and without the return check a
+	 * truncated one left it uninitialised for LoadGamestate(). */
+	if (fscanf (f, "%63s\n", mapname) != 1)
+	{
+		fclose (f);
+		Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+		return;
+	}
 	fscanf (f, "%f\n", &playtime);
 
 	tempi = -1;
 	fscanf (f, "%d\n", &tempi);
+	/* svs.clients was allocated for maxclientslimit at startup
+	 * (Host_FindMaxClients), and that is the hard limit: a save
+	 * asking for more -- a coop save loaded into a single-player
+	 * start, or a corrupt count -- walked every client loop past
+	 * the allocation.  Clamp to what exists, as MaxPlayers_f
+	 * does for the console command. */
 	if (tempi >= 1)
-		svs.maxclients = tempi;
+		svs.maxclients = tempi > svs.maxclientslimit ? svs.maxclientslimit : tempi;
 
 	tempf = -1;
 	fscanf (f, "%f\n", &tempf);
@@ -1230,7 +1251,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 	int		i, r;
 	edict_t		*ent;
 	int		entnum;
-	int		version;
+	int		version = -1;
 //	float		spawn_parms[NUM_SPAWN_PARMS];
 	qboolean	auto_correct = false;
 
@@ -1270,9 +1291,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 		return -1;
 	}
 
-	fscanf (f, "%i\n", &version);
-
-	if (version != SAVEGAME_VERSION)
+	if (fscanf (f, "%i\n", &version) != 1 || version != SAVEGAME_VERSION)
 	{
 		fclose (f);
 		Host_Error ("Savegame is version %i, not %i", version, SAVEGAME_VERSION);
@@ -1281,14 +1300,23 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 
 	if (ClientsMode != 1)
 	{
-		fscanf (f, "%s\n", str);
+		/* Width-limited and checked, as in Host_Loadgame_f():
+		 * mapname is MAX_QPATH, str is the 32K edict buffer, and
+		 * sk/playtime feed Cvar_SetValue and sv.time, so a
+		 * truncated .gip must fail here rather than spawn a map
+		 * named by stack garbage. */
+		fscanf (f, "%32767s\n", str);
 	//	for (i = 0; i < NUM_SPAWN_PARMS; i++)
 	//		fscanf (f, "%f\n", &spawn_parms[i]);
-		fscanf (f, "%f\n", &sk);
+		if (fscanf (f, "%f\n", &sk) != 1 ||
+		    fscanf (f, "%63s\n", mapname) != 1 ||
+		    fscanf (f, "%f\n", &playtime) != 1)
+		{
+			fclose (f);
+			Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+			return -1;
+		}
 		Cvar_SetValue ("skill", sk);
-
-		fscanf (f, "%s\n", mapname);
-		fscanf (f, "%f\n", &playtime);
 
 		SV_SpawnServer (mapname, startspot);
 		if (!sv.active)
@@ -1302,7 +1330,15 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 	// load the light styles
 		for (i = 0; i < MAX_LIGHTSTYLES; i++)
 		{
-			fscanf (f, "%s\n", str);
+			/* Width-limited like the header reads; without the
+			 * return check a truncated .gip strdup'd whatever
+			 * the previous iteration left in str. */
+			if (fscanf (f, "%32767s\n", str) != 1)
+			{
+				fclose (f);
+				Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+				return -1;
+			}
 			sv.lightstyles[i] = (const char *)Hunk_Strdup (str, "lightstyles");
 		}
 		SV_LoadEffects(f);
