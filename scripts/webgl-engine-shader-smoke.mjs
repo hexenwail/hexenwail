@@ -57,6 +57,10 @@ const PROGRAM_SPECS = [
   // twin (soit_resolve_msaa_frag) is desktop-only -- sampler2DMS is ES 3.10 --
   // and deliberately not listed.
   ['oit_resolve', 'RPROG_OIT_RESOLVE', 'soit_resolve_vert', 'soit_resolve_frag'],
+  // The jsHexen2 TextEff twins (#809), both tiers: "#define TEXEFF 1" on both stages.
+  ['world_texeff', 'RPROG_WORLD_TEXEFF', 'sworld_vert', 'sworld_frag'],
+  ['world_opaque_texeff', 'RPROG_WORLD_OPAQUE_TEXEFF', 'sworld_vert', 'sworld_opaque_frag'],
+  ['alias_texeff', 'RPROG_ALIAS_TEXEFF', 'salias_vert', 'salias_frag'],
 ];
 
 function tokenize(expression) {

@@ -30,6 +30,8 @@
 #include "gl_postprocess.h"
 #include "gl_lightcluster.h"
 #include "r_dlightmark.h"
+#include "texteff.h"
+#include "gl_texteff.h"		/* R_TextEff_BindWorldTexture (#809) */
 
 /* fog globals from gl_fog.c */
 extern float r_fog_density;
@@ -312,6 +314,10 @@ static inline void GL_BindMaterialMaps (const texture_t *t)
 		t->gl_norm_texturenum ? t->gl_norm_texturenum : gl_flat_normal_texture);
 	R_BindTextureSlot (4,
 		t->gl_gloss_texturenum ? t->gl_gloss_texturenum : gl_null_gloss_texture);
+	/* The texture's jsHexen2 shine and overlay ride the same per-texture
+	 * bind (#809): units 16 / 17 and WorldFrag, flushed when they change. */
+	if (r_texeff_live)
+		R_TextEff_BindWorldTexture (t);
 }
 
 /* Sentinels at units 3 and 4, for the world-state setup sites.  Every fragment
@@ -321,6 +327,8 @@ static inline void GL_BindMaterialDefaults (void)
 {
 	R_BindTextureSlot (3, gl_flat_normal_texture);
 	R_BindTextureSlot (4, gl_null_gloss_texture);
+	if (r_texeff_live)
+		R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);	/* #809 */
 }
 
 /*
@@ -2881,6 +2889,8 @@ static void DrawTextureChains (entity_t *e)
 				{
 					texture_t *tt = R_TextureAnimation (e, s->texinfo->texture);
 					R_BindTextureSlot (0, tt->gl_texturenum);
+					if (r_texeff_live)
+						R_TextEff_BindWorldTexture (tt);	/* #809 */
 				}
 				R_BindTextureSlot (1, lm_atlas_texture);
 
@@ -2896,6 +2906,8 @@ static void DrawTextureChains (entity_t *e)
 						{
 							texture_t *tt = R_TextureAnimation (e, s->texinfo->texture);
 							R_BindTextureSlot (0, tt->gl_texturenum);
+							if (r_texeff_live)
+								R_TextEff_BindWorldTexture (tt);	/* #809 */
 						}
 						GL_ImmBegin ();
 						continue;

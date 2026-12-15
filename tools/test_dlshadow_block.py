@@ -51,6 +51,32 @@ import random
 import re
 import sys
 
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
+
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
 errors = []
@@ -398,8 +424,12 @@ def es_arm(text):
 for st, inc in WS.items():
     text = read(f"engine/shaders/{st}.glsl")
     code = strip(text)
-    desk = "".join(re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", code, re.S))
+    desk = "".join(gles_desk_blocks(code))
     tex = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
+    # the world stages' TextEff shine and overlay (#809) come after it: both
+    # tiers read them, and they are not in the OIT twin, whose oit.inc
+    # samplers follow u_dlshadowmap directly
+    tex = [t for t in tex if t[2] not in ("u_shinytex", "u_rustytex", "u_chrometex")]
     if not tex or tex[-1][1:] != ("samplerCubeArrayShadow", "u_dlshadowmap"):
         errors.append(f"{st}: u_dlshadowmap must be the last plain sampler (FRAG_TEX before oit.inc's)")
     if "uniform highp samplerCubeArrayShadow u_dlshadowmap;" not in desk:

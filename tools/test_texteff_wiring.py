@@ -89,6 +89,13 @@ EXPECT = {
     "bloodscr": "r_bloodscreen",
     "bloodscrtime": "r_bloodscreen_time",
     "bloodscralpha": "r_bloodscreen_alpha",
+    # #809's scalar spellings; its array-registered ones (the per-group
+    # alphas and scales) are test_texteff_chrome.py's
+    "gl_shinytexture": "r_shiny",
+    "gl_shinynormalize": "r_shiny_normalize",
+    "gl_shinydistancefactor": "r_shiny_distance",
+    "gl_rustytexture": "r_rusty",
+    "gl_alias_chrome": "r_chrome",
 }
 DEFAULTS = {
     "r_caustics_texture": "1",   # same feature, the pack's art
@@ -139,9 +146,15 @@ for name, want in DEFAULTS.items():
         errors.append(f"{name} default must be {want}, found {got}")
 
 # every alias the GL client registers, against both copies of the limit
+# (an alias registered from an array in a loop, #809's, counts its array's
+# length: the call is one line, the table entries are many)
 total = 0
 for f in ("engine/h2shared/gl_screen.c", "engine/h2shared/gl_vidsdl.c", GL_TEXTEFF, VIEW):
-    total += len(re.findall(r"Cvar_RegisterAlias\s*\(", strip(read(f))))
+    t = strip(read(f))
+    arrays = {m.group(1): len(re.findall(r'\{\s*"', m.group(2))) for m in
+              re.finditer(r"cvar_t\s+(\w+)\s*\[[^\]]*\]\s*=\s*\{(.*?)\n\};", t, re.S)}
+    for m in re.finditer(r"Cvar_RegisterAlias\s*\(\s*&(\w+)(\s*\[)?", t):
+        total += arrays.get(m.group(1), 1) if m.group(2) else 1
 lim_c = re.search(r"#define\s+MAX_CVAR_ALIASES\s+(\d+)", read("engine/h2shared/cvar.c"))
 lim_rs = re.search(r"const MAX_CVAR_ALIASES: c_int = (\d+);", read("engine/rust/src/cvar.rs"))
 for name, lim in (("cvar.c", lim_c), ("cvar.rs", lim_rs)):
@@ -206,7 +219,9 @@ if callers != want_callers:
 hdr = read("engine/h2shared/gl_texteff.h")
 units = {m.group(1): int(m.group(2)) for m in
          re.finditer(r"#define\s+(TEXEFF_\w+_TMU)\s+(\d+)", hdr)}
-if units != {"TEXEFF_CAUSTIC_TMU": 10, "TEXEFF_DETAIL_TMU": 11}:
+# (#809's shine and overlay units, 16 and 17, are test_texteff_chrome.py's)
+if {k: v for k, v in units.items() if k in ("TEXEFF_CAUSTIC_TMU", "TEXEFF_DETAIL_TMU")} != \
+        {"TEXEFF_CAUSTIC_TMU": 10, "TEXEFF_DETAIL_TMU": 11}:
     errors.append(f"gl_texteff.h: units {units}, want caustic 10 and detail 11")
 for p in (ROOT / "engine").rglob("*.c"):
     s = strip(p.read_text(errors="replace"))

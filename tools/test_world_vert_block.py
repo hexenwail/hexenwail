@@ -195,7 +195,9 @@ if not re.search(r"^invariant gl_Position;\s*$", vcode, re.M):
     errors.append("sworld_vert.glsl lost `invariant gl_Position` (uhexen2-mf45: brush ents and world share depth)")
 GOLDEN = ("void main ( ) { v_texcoord = a_texcoord ; v_lmcoord = a_lmcoord ; v_color = a_color ; "
           "v_worldxy = a_position . xy ; vec4 eyepos = u_modelview * vec4 ( a_position , 1.0 ) ; "
-          "v_eyepos = eyepos . xyz ; v_fogdist = length ( eyepos . xyz ) ; "
+          "v_eyepos = eyepos . xyz ; "
+          "# ifdef TEXEFF v_localview = - ( transpose ( mat3 ( u_modelview ) ) * u_modelview [ 3 ] . xyz ) - a_position ; # endif "
+          "v_fogdist = length ( eyepos . xyz ) ; "
           "gl_Position = u_mvp * vec4 ( a_position , 1.0 ) ; }")
 TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S"
 mains = list(re.finditer(r"\bvoid\s+main\s*\(", vcode))
@@ -320,6 +322,14 @@ BUILDS = {
     "world_oit": (r'\[RPROG_WORLD_OIT\] = \{ "world_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
                   r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_OIT_TWIN, sworld_frag, "sworld_oit.frag" \} \} \},',
                   r"GL_InitOITProgramSplit\(&gl_shader_world_oit, RPROG_WORLD_OIT\);"),
+    # the jsHexen2 TextEff twins (#809): both tiers, swapped in per view by
+    # GL_SelectWorldTexEff
+    "world_texeff": (r'\[RPROG_WORLD_TEXEFF\] = \{ "world_texeff", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, sworld_vert, "sworld_texeff.vert" \},'
+                     r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_TEXEFF, sworld_frag, "sworld_texeff.frag" \} \} \},',
+                     r"GL_InitProgramSplit\(&gl_shader_world_texeff, RPROG_WORLD_TEXEFF\);"),
+    "world_opaque_texeff": (r'\[RPROG_WORLD_OPAQUE_TEXEFF\] = \{ "world_opaque_texeff", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, sworld_vert, "sworld_texeff.vert" \},'
+                            r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_TEXEFF, sworld_opaque_frag, "sworld_opaque_texeff.frag" \} \} \},',
+                            r"GL_InitProgramSplit\(&gl_shader_world_opaque_texeff, RPROG_WORLD_OPAQUE_TEXEFF\);"),
 }
 
 
@@ -348,8 +358,8 @@ for name, (row, b) in BUILDS.items():
             errors.append(f"world_oit's {what} is outside #ifndef USE_GLES; the OIT programs are desktop-only")
         elif name != "world_oit" and desktop_only(gs_lit, at + found[0].start()):
             errors.append(f"{name}'s {what} is inside #ifndef USE_GLES; the ES tier needs it")
-if len(re.findall(r"\bsworld_vert\b", gsc)) != 3:
-    errors.append(f"sworld_vert is named {len(re.findall(r'sworld_vert', gsc))} times in gl_shader.c code, expected the 3 rows")
+if len(re.findall(r"\bsworld_vert\b", gsc)) != 5:
+    errors.append(f"sworld_vert is named {len(re.findall(r'sworld_vert', gsc))} times in gl_shader.c code, expected the 5 rows")
 if re.search(r"\bGL_CompileOITFragShader\w*\b", gsc):
     errors.append("GL_CompileOITFragShader is back; every OIT twin is the file with GLSL_OIT_TWIN after "
                   "its header (#450 W3: the splice had no use left)")
@@ -1581,7 +1591,11 @@ while moved:
                 ENTRY[id(g)] = moved = True
 
 # GL_ImmEnd keeps the last shader it saw only to compare the next one with.
-CACHE_OK = {("engine/h2shared/gl_vbo.c", "GL_ImmEnd", "imm_cache_shader")}
+CACHE_OK = {("engine/h2shared/gl_vbo.c", "GL_ImmEnd", "imm_cache_shader"),
+            # the plain world pair, kept for GL_SelectWorldTexEff to copy back
+            # into gl_shader_world / _opaque between views (#809)
+            ("engine/h2shared/gl_shader.c", "GL_Shaders_Init", "gl_shader_world_base"),
+            ("engine/h2shared/gl_shader.c", "GL_Shaders_Init", "gl_shader_world_opaque_base")}
 vbo_c = strip_c(read("engine/h2shared/gl_vbo.c"))
 uses = re.findall(r"[^;{}]*\bimm_cache_shader\b[^;{}]*", vbo_c)
 # Gone since #450 W2 took the last per-program cache with it; if it comes
@@ -1755,6 +1769,23 @@ SHADOW = {"vertparams": "r_vertparams_t", "fragparams": "r_fragparams_t", "world
 BLOCK_OF = {"VertParams": ("uniforms.inc", "vertparams"), "FragParams": ("uniforms.inc", "fragparams"),
             "WorldFrag": ("world.inc", "worldfrag")}
 GOOD = {"R_SetWorldFrag", "R_SetMVP", "R_SetModelView"}
+# A per-texture bind that writes WorldFrag's TextEff shine / overlay members
+# and flushes them itself (#809), reached through GL_BindMaterialMaps and the
+# paths that bind a texture without it: its write is the path's own and is
+# fresh at once, and its flush flushes whatever else the path had pending.
+# Pinned below: the function must end in that write and an unconditional flush.
+FLUSHING = {"R_TextEff_BindWorldClass"}
+_bwc = INDEX.get("R_TextEff_BindWorldClass", [None])[0]
+if not _bwc or not re.search(r"\bR_SetWorldShiny\s*\(\s*shiny\s*,\s*rusty\s*\)\s*;\s*"
+                             r"R_FlushUniforms\s*\(\s*\)\s*;\s*\}?\s*\Z", strip(_bwc.body)):
+    errors.append("R_TextEff_BindWorldClass must end with R_SetWorldShiny (shiny, rusty); R_FlushUniforms (); "
+                  "-- the flow pass counts it as a write and a flush")
+
+
+def flushing(g):
+    return g.name in FLUSHING or any(h.name in FLUSHING for h in reached(g).values())
+
+
 INLINE = {"GL_ImmPushBlocks"}
 WORLD_UB = {"ub_vert": True, "ub_frag": True, "ub_wfrag": True, "ub_afrag": False}
 SWZ = {"x": 0, "y": 1, "z": 2, "w": 3, "r": 0, "g": 1, "b": 2, "a": 3}
@@ -1930,6 +1961,8 @@ class MemDom:
                 continue
             if name in GOOD and not mem:
                 st = frozenset((pend | w, fresh) for pend, fresh in st)
+            elif gs and not mem and all(flushing(g) for g in gs):
+                st = frozenset((frozenset(), fresh | pend | w) for pend, fresh in st)
             else:
                 st = frozenset((pend - w, fresh - w) for pend, fresh in st)
         return st

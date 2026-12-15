@@ -9,6 +9,7 @@
  * resolves to (png, tga, jpg, pcx; any case) is img_load.c's, covered by
  * engine/tests/img_load/imgcheck.c's TextEff case.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -286,6 +287,301 @@ static void TestRand (void)
 	CHECK (s != 1, "the state did not advance");
 }
 
+/* --- #809: surface classes, rules, uv maths, chrome ----------------------- */
+
+/* Every name jsHexen2.exe's Mod_LoadFaces compares, with the class the
+ * disassembly gives it (the match's jump target's store to surf+0x58). */
+static const struct { const char *name; int cls; } surf_cases[] = {
+	{ "rtex199", 1 }, { "rtex018", 2 }, { "rtex083", 3 }, { "rtex467", 3 },
+	{ "rtex105", 4 }, { "eviltex", 4 }, { "rtex386", 4 }, { "rtex201", 4 },
+	{ "rtex099", 5 }, { "rtex054", 5 }, { "rtex120", 5 }, { "rtex121", 5 },
+	{ "rtex011", 5 }, { "rtex012", 5 }, { "rtex072", 5 }, { "rtex104", 5 },
+	{ "rtex073", 6 }, { "rtex075", 6 }, { "rtex094", 6 }, { "rtex096", 6 },
+	{ "rtex102", 6 }, { "rtex103", 6 }, { "rtex100", 6 }, { "rtex119", 6 },
+	{ "ttex247", 6 },
+	{ "+0air", 7 }, { "+0fire", 7 }, { "+0steam", 7 }, { "+0tria", 7 }, { "+0wat", 7 },
+	{ "+aair", 7 }, { "+afire", 7 }, { "+asteam", 7 }, { "+atria", 7 }, { "+awat", 7 },
+	{ "mtex481", 7 }, { "mtex482", 7 }, { "rtex015", 7 }, { "rtex047", 7 },
+	{ "rtex085", 7 }, { "rtex518", 7 },
+	{ "ttex376", 8 }, { "ttex386", 8 }, { "ttex387", 8 }, { "ttex388", 8 },
+	{ "ttex389", 8 }, { "ttex390", 8 }, { "ttex391", 8 }, { "ttex392", 8 },
+	{ "marble", 9 }, { "rpal316", 9 }, { "rpal317", 9 }, { "rpal318", 9 },
+	{ "rpal319", 9 }, { "rpal320", 9 }, { "rtex010", 9 }, { "rtex074", 9 },
+	{ "rtex095", 9 }, { "rtex097", 9 }, { "rtex122", 9 },
+	{ "celtbrown", 10 }, { "mtex510", 10 }, { "rpal239", 10 },
+	{ "rpal281", 10 }, { "rpal282", 10 }, { "rpal314", 10 }, { "rpal315", 10 },
+	{ "rtex123", 10 }, { "rtex126", 10 }, { "rtex129", 10 }, { "rtex130", 10 },
+	{ "rtex131", 10 }, { "rtex348", 10 }, { "rtex466", 10 }, { "rtex513", 10 },
+	{ "rtex514", 10 }, { "rtex520", 10 }, { "thronetex1", 10 },
+	/* the prefix rule's consequences */
+	{ "marbleseam", 9 },	/* "marble" is compared first */
+	{ "RTEX126", 10 },	/* any case */
+	{ "rtex1261", 10 },	/* a prefix, not a whole name */
+	{ "+0water", 7 },
+	{ "rtex12", 0 }, { "rtex999", 0 }, { "", 0 },
+	{ "sky4", 0 }, { "skyrtex126", 0 },	/* sky names never shine */
+	{ "*rtex078", 0 }, { "*lowlight", 0 },	/* nor liquids */
+	{ NULL, 0 }
+};
+
+static void TestSurfaceClass (void)
+{
+	int	i;
+
+	for (i = 0; surf_cases[i].name; i++)
+		CHECK (TextEff_SurfaceClass (surf_cases[i].name) == surf_cases[i].cls,
+		       "class of \"%s\" is %d, want %d", surf_cases[i].name,
+		       TextEff_SurfaceClass (surf_cases[i].name), surf_cases[i].cls);
+	CHECK (TextEff_SurfaceClass (NULL) == 0, "NULL name must have no class");
+
+	/* Animation frames take their sequence's first frame's class. */
+	CHECK (TextEff_SurfaceClass ("+3wat") == 0, "jsHexen2 itself gives \"+3wat\" no class");
+	CHECK (TextEff_AnimSurfaceClass ("+3wat") == 7, "frame 3 of +0wat must keep class 7");
+	CHECK (TextEff_AnimSurfaceClass ("+cwat") == 7, "alternate frame c of +awat must keep class 7");
+	CHECK (TextEff_AnimSurfaceClass ("+5tria") == 7, "frame 5 of +0tria must keep class 7");
+	CHECK (TextEff_AnimSurfaceClass ("+3misc") == 0, "an unlisted sequence has no class");
+	CHECK (TextEff_AnimSurfaceClass ("rtex126") == 10, "a plain name is classified as itself");
+	/* a texture_t name may fill its 16 bytes with no terminator */
+	{
+		char	full[17] = "+9wat56789abcdef";
+
+		full[16] = 'X';		/* must not be read */
+		CHECK (TextEff_AnimSurfaceClass (full) == 7, "a 16-byte +9wat... name must be class 7");
+	}
+}
+
+static void TestSurfaceRules (void)
+{
+	const texeff_surfrule_t	*r;
+	unsigned int		all = (1u << TEXEFF_MAP_COUNT) - 1;
+	int			c;
+
+	CHECK (TextEff_SurfaceRule (0) == NULL, "class 0 has no rule");
+	CHECK (TextEff_SurfaceRule (TEXEFF_SURF_COUNT) == NULL, "out of range has no rule");
+	for (c = 1; c < TEXEFF_SURF_COUNT; c++)
+		CHECK (TextEff_SurfaceRule (c) != NULL, "class %d has no rule", c);
+
+	/* shine groups and first maps, the shiny pass's switch */
+	r = TextEff_SurfaceRule (1);
+	CHECK (r->shiny_group == TEXEFF_SHINY_GLASS && r->shiny_maps[0] == TEXEFF_MAP_SHINY &&
+	       r->shiny_maps[1] == TEXEFF_MAP_NONE && r->rusty_group == TEXEFF_RUSTY_NONE,
+	       "class 1: glass alpha/scale, TextEff/shiny alone, no overlay");
+	r = TextEff_SurfaceRule (3);
+	CHECK (r->rusty_group == TEXEFF_RUSTY_GLASS && r->overlay_maps[0] == TEXEFF_MAP_SCRATCHGLASS2,
+	       "class 3: scratchglass2 at gl_rustyglassscale");
+	r = TextEff_SurfaceRule (4);
+	CHECK (r->shiny_group == TEXEFF_SHINY_METAL && r->shiny_maps[0] == TEXEFF_MAP_SHINY2 &&
+	       r->shiny_maps[1] == TEXEFF_MAP_SHINY3 && r->rusty_group == TEXEFF_RUSTY_NONE,
+	       "class 4: metal, shiny2 then shiny3, no overlay");
+	for (c = 5; c <= 6; c++)
+	{
+		r = TextEff_SurfaceRule (c);
+		CHECK (r->shiny_group == TEXEFF_SHINY_RUSTED && r->rusty_group == TEXEFF_RUSTY_METAL,
+		       "class %d: rusted metal shine, gl_rustymetalscale overlay", c);
+	}
+	CHECK (TextEff_SurfaceRule (5)->overlay_maps[0] == TEXEFF_MAP_RUSTMETAL &&
+	       TextEff_SurfaceRule (6)->overlay_maps[0] == TEXEFF_MAP_RUSTMETAL2,
+	       "class 5 starts at rustmetal, 6 at rustmetal2");
+	r = TextEff_SurfaceRule (7);
+	CHECK (r->shiny_group == TEXEFF_SHINY_STONE && r->shiny_maps[0] == TEXEFF_MAP_SHINY3 &&
+	       r->rusty_group == TEXEFF_RUSTY_NONE, "class 7: gl_shinyalpha, shiny3, no overlay");
+	for (c = 8; c <= 9; c++)
+		CHECK (TextEff_SurfaceRule (c)->shiny_group == TEXEFF_SHINY_CRACKED &&
+		       TextEff_SurfaceRule (c)->rusty_group == TEXEFF_RUSTY_STONE,
+		       "class %d: cracked shine, gl_rustyscale overlay", c);
+	r = TextEff_SurfaceRule (10);
+	CHECK (r->shiny_group == TEXEFF_SHINY_STONE && r->overlay_maps[0] == TEXEFF_MAP_CRACKSTONE3 &&
+	       r->overlay_maps[1] == TEXEFF_MAP_CRACKSTONE2 && r->overlay_maps[2] == TEXEFF_MAP_CRACKSTONE,
+	       "class 10: crackstone3, then 2, then crackstone");
+
+	/* fallbacks, as the exe's tests of each handle */
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (4)->shiny_maps, 2, all) == TEXEFF_MAP_SHINY2,
+	       "metal prefers shiny2");
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (4)->shiny_maps, 2, 1u << TEXEFF_MAP_SHINY3) == TEXEFF_MAP_SHINY3,
+	       "metal falls back to shiny3");
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (1)->shiny_maps, 2, all & ~(1u << TEXEFF_MAP_SHINY)) == TEXEFF_MAP_NONE,
+	       "glass has no fallback for a missing TextEff/shiny");
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (6)->overlay_maps, 3, 1u << TEXEFF_MAP_RUSTMETAL) == TEXEFF_MAP_RUSTMETAL,
+	       "class 6 falls back to rustmetal");
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (10)->overlay_maps, 3, 1u << TEXEFF_MAP_CRACKSTONE) == TEXEFF_MAP_CRACKSTONE,
+	       "class 10 falls back to crackstone");
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (2)->overlay_maps, 3, all & ~(1u << TEXEFF_MAP_SCRATCHGLASS)) == TEXEFF_MAP_NONE,
+	       "class 2 has nothing but scratchglass (the v38 pack ships only scratchglass2)");
+	CHECK (TextEff_PickMap (TextEff_SurfaceRule (10)->overlay_maps, 3, 0) == TEXEFF_MAP_NONE,
+	       "no pack, no overlay");
+
+	CHECK (!strcmp (TextEff_MapName (TEXEFF_MAP_SHINY), "shiny") &&
+	       !strcmp (TextEff_MapName (TEXEFF_MAP_SCRATCHGLASS2), "scratchglass2") &&
+	       !strcmp (TextEff_MapName (TEXEFF_MAP_SHINYMODEL2), "shinymodel2") &&
+	       TextEff_MapName (TEXEFF_MAP_COUNT) == NULL && TextEff_MapName (-1) == NULL,
+	       "map names are jsHexen2's TextEff/ lookups");
+}
+
+static void TestClamps (void)
+{
+	float	nan = 0.0f / 0.0f;
+
+	CHECK (Near (TextEff_ShinyAlpha (0.6f), 0.6f), "alpha 0.6 stays");
+	CHECK (Near (TextEff_ShinyAlpha (0.1f), 0.1f), "alpha 0.1 stays");
+	CHECK (Near (TextEff_ShinyAlpha (0.0f), 0.1f), "alpha floors at 0.1");
+	CHECK (Near (TextEff_ShinyAlpha (-3.0f), 0.1f), "a negative alpha floors at 0.1");
+	CHECK (Near (TextEff_ShinyAlpha (nan), 0.1f), "a NaN alpha floors at 0.1");
+	CHECK (Near (TextEff_RustyScale (0.5f), 0.5f), "scale 0.5 stays");
+	CHECK (Near (TextEff_RustyScale (0.01f), 0.1f), "scale clamps up to 0.1");
+	CHECK (Near (TextEff_RustyScale (40.0f), 16.0f), "scale clamps down to 16");
+	CHECK (Near (TextEff_RustyScale (nan), 0.1f), "a NaN scale is 0.1");
+}
+
+static void TestShinyUV (void)
+{
+	const float	up[3] = { 0.0f, 0.0f, 1.0f };
+	float		uv[2];
+
+	/* straight down at a floor: r along N, both terms (1 - f) */
+	{
+		const float	view[3] = { 0.0f, 0.0f, 5.0f };
+
+		TextEff_ShinyUV (view, up, 0.5f, 1, 2.0f, uv);
+		CHECK (Near (uv[0], 1.0f) && Near (uv[1], 1.0f),
+		       "floor seen from above: (%g, %g), want (1, 1)", uv[0], uv[1]);
+	}
+	/* 45 degrees off +x, unnormalized: r = (-0.2 v.x, 0, 2 d - 0.2 v.z),
+	 * s reads r.y (0), t reads r.x through |round (N)|.zxy */
+	{
+		const float	view[3] = { 1.0f, 0.0f, 1.0f };
+		float		vx = 0.70710678f;
+
+		TextEff_ShinyUV (view, up, 0.5f, 0, 1.0f, uv);
+		CHECK (Near (uv[0], 0.5f) && Near (uv[1], 0.5f + 0.2f * vx * 0.5f),
+		       "floor at 45 degrees: (%g, %g), want (0.5, %g)", uv[0], uv[1], 0.5f + 0.2f * vx * 0.5f);
+	}
+	/* a wall facing +x: s reads r.z (N.yzx), t reads r.y (a.zxy = (0, 1, 0)) */
+	{
+		const float	east[3] = { 1.0f, 0.0f, 0.0f };
+		const float	view[3] = { 1.0f, 0.0f, 1.0f };
+		float		vz = 0.70710678f, d = 0.70710678f;
+
+		TextEff_ShinyUV (view, east, 0.0f, 0, 3.0f, uv);
+		CHECK (Near (uv[0], 3.0f) && Near (uv[1], 3.0f), "f 0 leaves only (1 - f) * scale");
+		TextEff_ShinyUV (view, east, 1.0f, 0, 1.0f, uv);
+		CHECK (Near (uv[0], 2.0f * d * 0.0f - 0.2f * vz) && Near (uv[1], 0.0f),
+		       "east wall, f 1: (%g, %g), want (%g, 0)", uv[0], uv[1], -0.2f * vz);
+	}
+	/* round to nearest EVEN, as the exe's FISTP: a 0.5 component selects
+	 * no axis.  N = (0.5, 0.5, 0.70710678): a = (0, 0, 1). */
+	{
+		const float	n[3] = { 0.5f, 0.5f, 0.70710678f };
+		const float	view[3] = { 0.0f, 1.0f, 0.0f };
+		float		d = 0.5f, rx = 2.0f * d * 0.5f;
+
+		TextEff_ShinyUV (view, n, 1.0f, 0, 1.0f, uv);
+		/* t = -(r . a.zxy) = -(r.x * a.z) = -rx with a = (0, 0, 1) */
+		CHECK (Near (uv[1], -rx), "a 0.5 normal component must round to 0: t %g, want %g", uv[1], -rx);
+	}
+}
+
+static const struct { const char *name; unsigned int bits; } chrome_cases[] = {
+	{ "models/imp.mdl", TEXEFF_CHROME_MONSTER },
+	{ "models/archer.mdl", TEXEFF_CHROME_MONSTER },
+	{ "models/necro.mdl", TEXEFF_CHROME_MONSTER },
+	{ "models/spider.mdl", TEXEFF_CHROME_MONSTERTOXIC },
+	{ "models/golem_b.mdl", TEXEFF_CHROME_MONSTERSHINED },
+	{ "models/g-head.mdl", TEXEFF_CHROME_MONSTERSHINED },
+	{ "models/hydra.mdl", TEXEFF_CHROME_MONSTERWATER },
+	{ "models/medusa2.mdl", TEXEFF_CHROME_MONSTERWATER },
+	{ "models/athena.mdl", TEXEFF_CHROME_STATUE },
+	{ "models/bellring.mdl", TEXEFF_CHROME_ARCYELLOW },
+	{ "models/chest1.mdl", TEXEFF_CHROME_INTERIOR },
+	{ "models/snowleopard.mdl", TEXEFF_CHROME_INTERIOR },	/* "models/snow" */
+	{ "models/pot3.mdl", TEXEFF_CHROME_INTERIOR },
+	{ "models/vorpal.mdl", TEXEFF_CHROME_PLAYERWPN },
+	{ "models/sucwp2.mdl", TEXEFF_CHROME_PLAYERWPN },
+	{ "models/crossbow.mdl", TEXEFF_CHROME_PLAYERWPN | TEXEFF_CHROME_ARCYELLOW },
+	{ "models/gauntlet.mdl", 0 },
+	{ "models/spllbook.mdl", 0 },
+	{ "models/puzzle/keep1.mdl", TEXEFF_CHROME_PUZZLE },
+	{ "models/puzzle.mdl", 0 },
+	{ "models/i_hboost.mdl", TEXEFF_CHROME_HEALTH },
+	{ "models/a_hboost.mdl", TEXEFF_CHROME_HEALTH },
+	{ "models/i_bmana.mdl", TEXEFF_CHROME_BLUMANA },
+	{ "models/i_gmana.mdl", TEXEFF_CHROME_GRNMANA },
+	{ "models/i_btmana.mdl", TEXEFF_CHROME_REDMANA },
+	{ "models/i_amulet.mdl", TEXEFF_CHROME_POWERUP },
+	{ "models/a_glyph.mdl", TEXEFF_CHROME_POWERUP },
+	{ "models/w_l2_c1.mdl", TEXEFF_CHROME_WEAPON },
+	{ "MODELS/IMP.MDL", TEXEFF_CHROME_MONSTER },
+	{ "progs/imp.mdl", 0 },
+	{ "models/player.mdl", 0 },
+	{ NULL, 0 }
+};
+
+static void TestModelChrome (void)
+{
+	const texeff_chromerule_t	*r;
+	int	i;
+
+	for (i = 0; chrome_cases[i].name; i++)
+		CHECK (TextEff_ModelChrome (chrome_cases[i].name) == chrome_cases[i].bits,
+		       "chrome bits of %s are 0x%x, want 0x%x", chrome_cases[i].name,
+		       TextEff_ModelChrome (chrome_cases[i].name), chrome_cases[i].bits);
+	CHECK (TextEff_ModelChrome (NULL) == 0, "NULL model has no chrome");
+
+	CHECK (TextEff_ChromeRule (0) == NULL, "no bits, no rule");
+	/* the crossbow: arcyellow is tested before the player's weapon bit */
+	r = TextEff_ChromeRule (TextEff_ModelChrome ("models/crossbow.mdl"));
+	CHECK (r && r->bit == TEXEFF_CHROME_ARCYELLOW && r->group == TEXEFF_CHROMEGROUP_INTERIOR &&
+	       !strcmp (TextEff_ChromeScaleName (r->scale), "arcyellow"),
+	       "the crossbow draws as arcyellow under gl_interior_chrome");
+	r = TextEff_ChromeRule (TEXEFF_CHROME_PLAYERWPN);
+	CHECK (r && r->group == TEXEFF_CHROMEGROUP_PLAYER && !strcmp (TextEff_ChromeScaleName (r->scale), "playerwpn"),
+	       "player weapons: gl_player_chrome, gl_playerwpn_chromescale");
+	r = TextEff_ChromeRule (TEXEFF_CHROME_MONSTERTOXIC);
+	CHECK (r && r->map2 && Near (r->spin, 0.1f) && r->group == TEXEFF_CHROMEGROUP_MONSTER,
+	       "toxic monsters: Shinymodel2, drifting at 0.1");
+	r = TextEff_ChromeRule (TEXEFF_CHROME_MONSTERWATER);
+	CHECK (r && r->map2 && Near (r->spin, 0.2f), "water monsters: Shinymodel2, drifting at 0.2");
+	r = TextEff_ChromeRule (TEXEFF_CHROME_HEALTH);
+	CHECK (r && r->map2 && r->spin == 0.0f && r->group == TEXEFF_CHROMEGROUP_BONUS, "health: Shinymodel2, still");
+	r = TextEff_ChromeRule (TEXEFF_CHROME_PUZZLE);
+	CHECK (r && r->group == TEXEFF_CHROMEGROUP_POWER && !strcmp (TextEff_ChromeScaleName (r->scale), "pazzles"),
+	       "puzzle pieces: gl_power_chrome, gl_pazzles_chromescale");
+	r = TextEff_ChromeRule (TEXEFF_CHROME_POWERUP | TEXEFF_CHROME_MONSTER);
+	CHECK (r && r->bit == TEXEFF_CHROME_POWERUP, "the lowest tested bit decides");
+	CHECK (TextEff_ChromeScaleName (TEXEFF_CHROME_SCALES) == NULL, "scale names stop at 16");
+}
+
+static void TestChromeUV (void)
+{
+	const float	zero[2] = { 0.0f, 0.0f };
+	float		uv[2], drift[2];
+
+	/* seen along its own normal (+x): r has no y or z, the map's centre */
+	{
+		const float	eye[3] = { 100.0f, 0.0f, 0.0f }, pos[3] = { 0.0f, 0.0f, 0.0f };
+		const float	n[3] = { 1.0f, 0.0f, 0.0f };
+
+		TextEff_ChromeUV (eye, pos, n, 2.0f, zero, uv);
+		CHECK (Near (uv[0], 1.0f) && Near (uv[1], 1.0f), "head-on: (%g, %g), want (1, 1)", uv[0], uv[1]);
+	}
+	/* a top face seen from above: rz = 2 - 0.2 */
+	{
+		const float	eye[3] = { 0.0f, 0.0f, 10.0f }, pos[3] = { 0.0f, 0.0f, 0.0f };
+		const float	n[3] = { 0.0f, 0.0f, 1.0f };
+		const float	d2[2] = { 0.25f, 0.5f };
+
+		TextEff_ChromeUV (eye, pos, n, 1.0f, d2, uv);
+		CHECK (Near (uv[0], 0.5f + 0.25f) && Near (uv[1], 0.5f - 0.9f + 0.5f),
+		       "top face: (%g, %g), want (0.75, 0.1)", uv[0], uv[1]);
+	}
+	TextEff_ChromeDrift (0.0f, 12.0, drift);
+	CHECK (drift[0] == 0.0f && drift[1] == 0.0f, "no spin, no drift");
+	TextEff_ChromeDrift (0.1f, 0.0, drift);
+	CHECK (Near (drift[0], 0.5f) && Near (drift[1], 1.0f), "spin at t 0: (0.5, 1)");
+	TextEff_ChromeDrift (0.2f, 5.0, drift);
+	CHECK (Near (drift[0], (float) ((sin (1.0) + 1.0) * 0.5)) && Near (drift[1], (float) ((cos (1.0) + 1.0) * 0.5)),
+	       "spin 0.2 at t 5");
+}
+
 int main (void)
 {
 	TestFrameNames ();
@@ -297,6 +593,12 @@ int main (void)
 	TestBlood ();
 	TestCenterOnMean ();
 	TestRand ();
+	TestSurfaceClass ();
+	TestSurfaceRules ();
+	TestClamps ();
+	TestShinyUV ();
+	TestModelChrome ();
+	TestChromeUV ();
 
 	if (failures)
 	{

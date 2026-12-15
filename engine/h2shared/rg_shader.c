@@ -1130,7 +1130,7 @@ void RG_ProgramSamplerUnit (GLuint program, const char *name, GLint unit)
 		return;
 	if (unit < 0 || unit >= RT_MAX_TEXTURE_UNITS)
 	{
-		RG_NoteUnhandled ("sampler pointed at a texture unit above 15 (left unmapped)");
+		RG_NoteUnhandled ("sampler pointed past the last texture unit (left unmapped)");
 		return;
 	}
 	p = rg_progs[program - 1];

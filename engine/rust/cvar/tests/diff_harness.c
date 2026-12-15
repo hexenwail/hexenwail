@@ -459,7 +459,7 @@ static void rec_state(void)
 	while (p) {
 		rec_str(p->name);
 		order_n++;
-		if (order_n > NODE_MAX + 2) {
+		if (order_n > NODE_MAX + 2 * 72 + 2) {	/* nodes, scenario_alias_limit's targets and aliases */
 			fail("the cvar list does not terminate");
 			break;
 		}
@@ -963,33 +963,48 @@ static void scenario_aliases(void)
 	rec_counters();
 }
 
-// The maximum alias count is a fixed 32, so the 33rd is refused with a
-// diagnostic rather than corrupting the table.
+// The alias table holds MAX_CVAR_ALIASES, 64 in cvar.c and cvar.rs since
+// #809, so the 65th registration is refused with a diagnostic rather than
+// corrupting the table.  Each alias gets a target of its own: a target that
+// is already aliased is refused for that reason instead ("already aliased"),
+// which is all this scenario exercised when every alias shared "base".
 static void scenario_alias_limit(void)
 {
-	static cvar_t many[40];
+	static cvar_t targets[72];
+	static cvar_t many[72];
 	int i;
 
+	memset(targets, 0, sizeof targets);
 	memset(many, 0, sizeof many);
 	node_init(0, "base", "0", 0);
 	cur->RegisterVariable(&nodes[0]);
 
-	for (i = 0; i < 33; i++) {
+	for (i = 0; i < 65; i++) {
 		char name[32];
 		char value[8];
 
-		snprintf(name, sizeof name, "alias_%d", i);
+		snprintf(name, sizeof name, "target_%d", i);
 		snprintf(value, sizeof value, "%d", i);
+		targets[i].name = strdup(name);
+		targets[i].string = strdup(value);
+		targets[i].flags = 0;
+		cur->RegisterVariable(&targets[i]);
+
+		snprintf(name, sizeof name, "alias_%d", i);
 		many[i].name = strdup(name);
 		many[i].string = strdup(value);
 		many[i].flags = 0;
-		cur->RegisterAlias(&many[i], &nodes[0]);
+		cur->RegisterAlias(&many[i], &targets[i]);
 	}
 
-	call("the alias table after 33 registrations");
+	call("the alias table after 65 registrations");
 	rec_int(node_index(cur->FindVar("alias_0")));
-	rec_int(node_index(cur->FindVar("alias_31")));
-	rec_int(node_index(cur->FindVar("alias_32")));
+	rec_int(node_index(cur->FindVar("alias_63")));
+	rec_int(node_index(cur->FindVar("alias_64")));
+	// Not only "the two agree": the 64th is in and the 65th refused, so the
+	// refusal path really runs at the cap both copies declare.
+	check(cur->FindVar("alias_63") != NULL, "alias_63, the 64th alias, must be registered");
+	check(cur->FindVar("alias_64") == NULL, "alias_64, the 65th alias, must be refused");
 	rec_state();
 	rec_counters();
 }

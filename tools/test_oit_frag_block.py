@@ -322,6 +322,12 @@ for st in STAGES:
                       "#include \"oit.inc\"`")
         continue
     code = strip_glsl(text)
+    # What the OIT twin compiles: a stage may keep samplers out of it under
+    # #ifndef OIT (sworld_frag's TextEff shine and overlay, #809, which would
+    # take the world OIT stage past SDL_GPU's 16), and OIT_TEX0 follows the
+    # ones it does declare.
+    code = re.sub(r"#ifndef OIT\n.*?#endif\n", "", code, flags=re.S)
+    code = re.sub(r"#ifdef TEXEFF\n.*?#endif\n", "", code, flags=re.S)   # never in a twin (#809)
     tex = [int(x) for x in re.findall(r"\bFRAG_TEX\((\d+)\)", code)]
     if tex != list(range(len(tex))):
         errors.append(f"{st}: FRAG_TEX must be 0..n-1 in order, is {tex}")

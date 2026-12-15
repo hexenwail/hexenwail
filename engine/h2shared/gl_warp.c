@@ -26,6 +26,7 @@
 #include "gl_uniforms.h"	/* R_SetWorldLiquid */
 #include "gl_sky.h"	/* R_InitSkyReplacement */
 #include "img_load.h"
+#include "gl_texteff.h"	/* R_TextEff_BindWorldClass (#809) */
 
 int		skytexturenum;
 
@@ -1962,6 +1963,10 @@ static int	skytexorder[6] = {0, 2, 1, 3, 4, 5};
 void R_DrawSkyBox (void)
 {
 	int		i;
+
+	/* gl_shader_world, so no texture's shine (#809) may carry over */
+	if (r_texeff_live)
+		R_TextEff_BindWorldClass (0);
 
 #if 0
 	R_SetBlend (true);
