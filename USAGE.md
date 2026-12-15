@@ -82,7 +82,7 @@ texture changes, so the frame keeps the size and origin it has in the `.spr`.
 
 Packs made for jsHexen2, such as jeank's Hexen II retexture, load without
 renaming. They ship a whole game folder, `Hexen II/DATA1/`. Copy only these
-four folders from `DATA1` into your `data1` folder:
+five folders from `DATA1` into your `data1` folder:
 
 | From the pack | What it is |
 |---------------|------------|
@@ -90,6 +90,7 @@ four folders from `DATA1` into your `data1` folder:
 | `Models/` | model skins and sprite frames |
 | `gfx/` | menu art, class portraits, console and menu fonts |
 | `Maps/` | coloured lighting (`.lit`) for the retail maps; each one matches its retail map |
+| `TextEff/` | effect maps: caustics, detail texture, crosshairs, blood screen (see below) |
 
 On Linux, if `data1` already has a folder with the same name in different
 case (`textures` next to the pack's `Textures`, say), put the pack's files
@@ -102,8 +103,96 @@ textures are in `DATA1/Textures` with the rest.
 
 Do **not** copy the pack's `pak0.pak`, `pak1.pak`, `PROGS.DAT`, `config.cfg`,
 `AUTOEXEC.CFG` or `jsHexen2.exe`. They would replace your own game data and
-settings. The `TextEff/` folder (caustics, detail and chrome effect maps) is
-for jsHexen2's own effects and Hexenwail does not use it.
+settings.
+
+#### Effect maps (`TextEff/`)
+
+The pack's `TextEff/` folder holds the art for jsHexen2's own effects. Copy
+it into your `data1` folder as well, and Hexenwail uses four of its sets:
+
+| Files | Effect | Default |
+|-------|--------|---------|
+| `caust00` to `caust31` | Underwater caustics, animated at 16 frames a second, in place of the built-in pattern | **on** when the files are there |
+| `detail` | A fine grain tiled over walls and floors, close up | off |
+| `cross00` to `cross17` | Image crosshairs | off |
+| `blood00` to `blood07` | A blood splatter over the screen when you take damage | off |
+
+Without the folder, nothing changes: the caustics are the built-in
+procedural ones, the crosshair is the built-in one, and there is no detail
+texture or blood screen. The images are not part of Hexenwail; they come
+only from the pack.
+
+Caustics show only underwater, and `r_caustics` and `r_caustics_intensity`
+still switch them and set their strength. The pack's art replaces the
+built-in pattern as soon as the files are there, because it is the same
+effect. `r_caustics_texture 0` brings the built-in pattern back.
+
+The other three change how the game looks, so they are off until you turn
+them on:
+
+```
+r_detail 1            // detail texture on walls and floors
+crosshair 1           // a crosshair at all, then pick an image:
+crosshair_image 3     // TextEff/cross03; -1 is the built-in crosshair
+r_bloodscreen 1       // blood screen on damage
+```
+
+| Cvar | Default | jsHexen2 name | What it does |
+|------|---------|---------------|--------------|
+| `r_caustics_texture` | 1 | `gl_caustictexture` | 1: the pack's caustic frames when present. 0: the built-in pattern |
+| `r_caustics_intensity` | 0.35 | `gl_causticalpha` | Strength of the caustics, either kind |
+| `r_detail` | 0 | `gl_detailtexture` | Detail texture on world surfaces (not on liquids) |
+| `r_detail_scale` | 8 | `gl_detailscale` | Detail repeats per 256 pixels of the wall's own texture; higher is finer |
+| `r_detail_alpha` | 0.5 | `gl_detailalpha` | Strength of the detail grain, 0 to 1 |
+| `crosshair_image` | -1 | `crosshairtype` | Which `crossNN` image to draw; -1 for the built-in crosshair. Needs `crosshair` set to 1 or 2 |
+| `crosshair_image_size` | 1 | `crosshairsize` | Scale of the image's own size. `scr_crosshairscale` still applies on top |
+| `crosshair_image_alpha` | 1 | `crosshairalpha` | Opacity of the crosshair image |
+| `r_bloodscreen` | 0 | `bloodscr` | Blood screen on damage |
+| `r_bloodscreen_time` | 1 | `bloodscrtime` | Seconds the splatter takes to fade |
+| `r_bloodscreen_alpha` | 1 | `bloodscralpha` | Opacity of the splatter after the heaviest hits |
+
+The jsHexen2 names are accepted, so a jsHexen2 `config.cfg` applies, and
+setting either name sets both. Hexenwail saves only its own name. jsHexen2's
+source is not public, so what each of its settings did exactly is not
+known. Where it mattered, Hexenwail picked the following:
+
+- **Blood screen.** Each hit that takes health picks one of the splatters at
+  random and shows it at full strength. The splatter then fades out over
+  `r_bloodscreen_time` seconds. A hit of 20 health or more shows at
+  `r_bloodscreen_alpha`, and smaller hits show fainter, down to about half
+  of it. Damage that only your armour takes draws no blood. A new hit while the
+  splatter is still more than half visible keeps the same image, so steady
+  damage (lava, a lightning stream) builds up one splatter instead of
+  flickering between them.
+- **Caustics.** The pack's frames darken and brighten the surface around
+  its own colour, so the floor keeps its overall brightness and the light
+  pattern carries the effect. (The built-in pattern only brightens, as it
+  always has.)
+- **Detail texture.** The image is a grey grain around mid-grey, and it
+  darkens or brightens the wall around its own colour, so the overall
+  brightness stays about the same. The grain is sized by the wall
+  texture's pixels, so it is the same size on every wall. A replacement
+  pack with textures four times as large makes it four times finer; divide
+  `r_detail_scale` by four to match.
+- **Crosshair image.** The image is drawn at its own pixel size, centred
+  where the built-in crosshair goes.
+
+Known behaviour of the blood screen: it runs on the game clock, so a
+splatter on screen when you pause stays there, unfaded, until you unpause.
+When you skip through a demo, splatters follow the demo's clock, so one can
+appear already partly faded, or not at all.
+
+`r_texteff` in the console lists what loaded, and prints
+`No detail texture loaded` when `detail` is missing. The images are loaded
+whenever they are present, whatever the settings say, so turning an effect
+on takes effect at once. The full v38 set uses about 4 MB of video memory.
+
+All four effects work with the OpenGL renderer, the GLES/WebGL2 build and
+`-gpu`. The 8-bit software renderer in the browser draws none of them. The
+pack's other effect maps (`Shiny*`, `rustmetal*`, `crackstone*`,
+`scratchglass2`) are for jsHexen2's chrome and surface effects. Hexenwail
+does not use them yet: that is
+[#809](https://github.com/hexenwail/hexenwail/issues/809).
 
 The menu art and fonts need `r_texture_external_hud 1`. World textures, skies,
 skins and sprites load as soon as the files are there. To check that a file

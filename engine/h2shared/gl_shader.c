@@ -16,6 +16,7 @@
 #include "gl_lightcluster.h"	/* froxel grid dimensions and binding points (uhexen2-26bm) */
 #include "gl_uniforms.h"	/* the two shared std140 blocks (uhexen2-p4ln) */
 #include "gl_shadow.h"		/* DlShadow and u_dlshadowmap, world and alias stages (#97) */
+#include "gl_texteff.h"		/* u_caustictex / u_detailtex units, world and alias stages (#808) */
 #include "gl_postprocess.h"	/* PP_LUT_DIM, the palette-LUT builder's LUT_DIM (#340 P1b) */
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU (), RG_ProgramCreate (#340 P1c) */
@@ -139,6 +140,7 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 		R_ProgramSamplerUnit (p->program, p->u_mboit_b0_ms, "u_mboit_b0_ms", MBOIT_TMU_B0_MS);
 		R_ProgramSamplerUnit (p->program, p->u_mboit_mom_ms, "u_mboit_mom_ms", MBOIT_TMU_MOM_MS);
 		R_Shadow_InitProgram (p->program);	/* #97 */
+		R_TextEff_InitProgram (p->program);	/* #808 */
 		R_UseProgram (0);
 		Con_SafePrintf ("  %s: OK (prog=%u)\n", name, p->program);
 	}
@@ -818,6 +820,9 @@ static qboolean GL_InitProgramSplit (glprogram_t *p, rprog_id_t id)
 	/* The cube shadow maps' block and sampler, on the world and alias
 	 * programs that declare them (#97). */
 	R_Shadow_InitProgram (p->program);
+	/* The TextEff caustic frame and detail texture, on the world and alias
+	 * programs that declare them (#808). */
+	R_TextEff_InitProgram (p->program);
 	R_UseProgram (0);
 
 	Con_SafePrintf("  shader '%s' loaded (program %u)\n", name, p->program);
@@ -923,6 +928,7 @@ static qboolean GL_InitAliasInstProgram (gl_alias_inst_prog_t *p, rprog_id_t id)
 	 * GL_InitProgramSplit does this for every other program that declares it. */
 	R_ProgramSamplerUnit (p->program, p->u_lightgrid, "u_lightgrid", LIGHT_GRID_TMU);	/* uhexen2-waum */
 	R_Shadow_InitProgram (prog);	/* #97: salias_frag's DlShadow and u_dlshadowmap */
+	R_TextEff_InitProgram (prog);	/* #808: salias_frag's u_caustictex */
 	R_UseProgram (0);
 
 	/* Create and fill shadedots SSBO (static data, upload once).

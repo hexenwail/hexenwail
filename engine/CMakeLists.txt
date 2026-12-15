@@ -729,6 +729,7 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_compute.c
     ${COMMONDIR}/gl_texcreate.c
     ${COMMONDIR}/gl_vbo.c
+    ${COMMONDIR}/gl_texteff.c
     ${COMMONDIR}/image.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
@@ -808,6 +809,9 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/chase.c
     ${ENGINE_TOP}/hexen2/cl_csqc.c
     ${COMMONDIR}/pr_csqc.c
+    # jsHexen2 TextEff naming and the blood screen's timing (#808): pure C,
+    # read by view.c and cl_main.c, so every client build links it.
+    ${COMMONDIR}/texteff.c
 )
 
 # Server and common sources
@@ -1502,6 +1506,14 @@ if(BUILD_TESTING)
     add_executable(draw_charset_test tests/draw_charset_test.c h2shared/draw_charset.c)
     target_include_directories(draw_charset_test PRIVATE h2shared)
     add_test(NAME draw_charset COMMAND draw_charset_test)
+    # jsHexen2 TextEff frame names, sequences and the blood screen's timing
+    # (#808): texteff.c includes no engine header either.
+    add_executable(texteff_test tests/texteff_test.c h2shared/texteff.c)
+    target_include_directories(texteff_test PRIVATE h2shared)
+    if(NOT MSVC)
+        target_link_libraries(texteff_test PRIVATE m)
+    endif()
+    add_test(NAME texteff COMMAND texteff_test)
     # vid_restart GL-context lifetime (issue #205).  Same source-text shape as
     # brush_render_state_test: the caches are file-static in TUs that need SDL
     # and the GL backend to link.

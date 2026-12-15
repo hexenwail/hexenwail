@@ -319,6 +319,16 @@ jobs:
             engine/tests/draw_charset_test.c engine/h2shared/draw_charset.c
           ./draw_charset_test
 
+      # jsHexen2 TextEff/ names, sequences and the blood screen's timing
+      # (#808): texteff.c includes no engine header.
+      - name: Unit test TextEff effect-map naming and timing
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o texteff_test \
+            engine/tests/texteff_test.c engine/h2shared/texteff.c -lm
+          ./texteff_test
+
       - name: Unit test vid_restart context lifetime
         run: |
           set -euo pipefail

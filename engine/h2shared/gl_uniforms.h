@@ -67,7 +67,9 @@ typedef struct {
 	float	sky[4];		/*  96  xy sky wind uv offset */
 	float	debug[4];	/* 112  x r_fullbright, y r_lightmap */
 	float	skydir[4];	/* 128  xyz cubemap wind direction, w cubemap yaw */
-} r_fragparams_t;		/* 144 */
+	float	texeff[4];	/* 144  TextEff maps (#808): x caustics textured, y caustic
+				 *      uv per world unit, z detail strength, w detail scale */
+} r_fragparams_t;		/* 160 */
 
 /* AliasFrag (engine/shaders/alias.inc), salias_frag's own block, at
  * UBO_BINDING_ALIAS_FRAG (#450, alias slice S2).  A block member is GLOBAL,
@@ -251,6 +253,10 @@ void	R_SetOverbright (float v);
 void	R_SetLightmapBicubic (float v);
 void	R_SetWorldCaustics (float intensity, float time);
 void	R_SetAliasCausticsU (float intensity, float time);
+/* TextEff caustics (#808): textured 1 makes both families sample the frame
+ * R_TextEff_BindUnits puts on TEXEFF_CAUSTIC_TMU instead of the procedural
+ * pattern, at uvscale texture repeats per world unit.  Frame-level. */
+void	R_SetCausticsTexture (float textured, float uvscale);
 void	R_SetSoftParams (float x, float y, float z);
 void	R_SetSkyFog (float r, float g, float b, float a);
 void	R_SetSkyWind (float u, float v);
@@ -287,6 +293,9 @@ void	R_SetWorldDlight (float scale, const float *view16, const float *grid4,
  * frame's back. */
 void	R_SetWorldLiquid (qboolean liquid);
 void	R_SetWorldLMStyles (float on, float shift);
+/* TextEff detail texture (#808): strength 0 is off.  R_SetWorldFrag writes it
+ * into FragParams' texeff.zw, as 0 inside the R_SetWorldLiquid bracket. */
+void	R_SetWorldDetail (float strength, float scale);
 
 /* Everything the world fragment stages read, for the draw about to be made:
  * the per-draw values given here, and the frame record's.  The only writer of

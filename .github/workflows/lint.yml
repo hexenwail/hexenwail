@@ -1017,6 +1017,14 @@ jobs:
       - name: World fragment stages on FragParams + WorldFrag
         run: python3 tools/test_world_frag_block.py
 
+      # jsHexen2 TextEff/ effect maps (#808): the jsHexen2 cvar names alias
+      # the right Hexenwail cvars, the images reload after every static
+      # rebuild and purge and never land inside the static set, the two
+      # texture units are bound by every world and alias path, and the
+      # stages declare the samplers.
+      - name: TextEff effect maps wiring
+        run: python3 tools/test_texteff_wiring.py
+
       # The OIT twins' output stage is engine/shaders/oit.inc, taken under
       # #ifdef OIT, and its mode switches are OitFrag's: the mirror and
       # binding, R_SetOITMode as the one writer at the four pass transitions,

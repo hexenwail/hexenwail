@@ -69,6 +69,7 @@
 #include "gl_pipeline.h"
 #include "gl_fbo.h"
 #include "gl_vbo.h"
+#include "gl_texteff.h"	/* the blood screen (#808) */
 #include "draw.h"
 #include "image.h"
 #if !defined(SERVERONLY) && !defined(H2W)
@@ -2554,6 +2555,9 @@ void SCR_UpdateScreen (void)
 
 		if (have_world)
 		{
+			/* Under the HUD, so the health readout stays legible
+			 * through it (#808). */
+			R_TextEff_DrawBlood ();
 			if (crosshair.integer && !cls.demoplayback)
 				Draw_Crosshair();
 

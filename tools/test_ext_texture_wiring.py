@@ -140,14 +140,17 @@ def main():
 
     reinit = function(draw, "void Draw_ReInit (void)")
     require(r"R_InitExtraTextures\s*\(\s*\)\s*;.*Draw_CheckStaticSet\s*\([^;]*\)\s*;\s*"
-            r"Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
-            reinit, "Draw_ReInit checks the static set, then applies the overrides, as its last texture work")
+            r"Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*R_TextEff_Apply\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
+            reinit, "Draw_ReInit checks the static set, then applies the overrides and the TextEff images (#808), "
+            "as its last texture work")
 
     vid = source("engine/h2shared/gl_vidsdl.c")
     change = function(vid, "static void VID_ChangeVideoMode (int newmode)")
     require(r"Draw_Init\s*\(\s*\).*Sbar_Init\s*\(\s*\)\s*;\s*Draw_CheckStaticSet\s*\([^;]*\)\s*;"
-            r".*Mod_ReloadTextures\s*\(\s*\).*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*draw_reinit\s*=\s*false",
-            change, "VID_ChangeVideoMode checks the static set after Sbar_Init and applies the overrides last")
+            r".*Mod_ReloadTextures\s*\(\s*\).*Draw_ApplyExternalFonts\s*\(\s*\)\s*;\s*R_TextEff_Apply\s*\(\s*\)\s*;"
+            r"\s*draw_reinit\s*=\s*false",
+            change, "VID_ChangeVideoMode checks the static set after Sbar_Init and applies the overrides and "
+            "the TextEff images (#808) last")
 
     # Exactly one apply, and no indirect one, in each rebuild path: an extra
     # call anywhere earlier lands overrides inside the static set even while

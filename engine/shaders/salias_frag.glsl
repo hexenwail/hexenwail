@@ -58,6 +58,10 @@ FRAG_TEX(1) uniform highp sampler2D u_soft_depth;
  * for the instanced one.  See R_AliasMaterialLightDir. */
 FRAG_TEX(2) uniform sampler2D u_texture3;
 FRAG_TEX(3) uniform sampler2D u_texture4;
+/* The jsHexen2 TextEff caustic frame (#808), unit TEXEFF_CAUSTIC_TMU, the
+ * world stages' u_caustictex; a white sentinel when the pack has none.  Both
+ * tiers. */
+FRAG_TEX(4) uniform sampler2D u_caustictex;
 
 FRAG_IN(0) TCQUAL in vec2 v_texcoord;
 FRAG_IN(1) in vec4 v_color;
@@ -80,11 +84,11 @@ FRAG_IN(5) in highp vec3 v_eyepos;
 FRAG_IN(6) flat in float v_dlightscale;
 /* u_lightgrid: lightgrid.inc, after the samplers under VULKAN (#340 P7c) */
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(4) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 #endif
 
 #ifdef OIT
-#define OIT_TEX0 5
+#define OIT_TEX0 6
 #define OIT_UBO 2
 #include "oit.inc"
 #else
@@ -96,7 +100,7 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "material.inc"
 #ifndef GL_ES
-#define LIGHTGRID_SSBO_SLOT 6
+#define LIGHTGRID_SSBO_SLOT 7
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
 #include "dlshadow.inc"
@@ -146,6 +150,16 @@ void main() {
      * already discarded.  Sampling after the discard draws dark outlines along
      * every cutout edge (Ironwail 017fdd2). */
     vec3 matspec = vec3(0.0);
+    /* The caustic light, fetched here, before the discard, for the reason
+     * the material maps below are (a TextEff frame is a texture read). */
+    vec3 causttex = vec3(0.5);
+    float c = 0.0;
+    if (u_alias_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+        else
+            c = Caustics(v_worldxy, u_alias_caustics.y);
+    }
     if (u_alias_material.x > 0.0 || u_alias_material.y > 0.0) {
         vec4 m = MaterialShadeDir(u_texture3, u_texture4, uv, v_matpos,
                                   u_alias_lightdir,
@@ -175,10 +189,13 @@ void main() {
      * identical highlight band.  v_worldxy is world space on every vertex
      * shader that links against this fragment shader.  Gated by
      * u_alias_caustics.x, which C leaves at 0 for every non-alias batch that
-     * shares this program.  uhexen2-0gn3. */
+     * shares this program.  uhexen2-0gn3.  A TextEff frame modulates around
+     * its mean instead, as sworld_frag's does (#808). */
     if (u_alias_caustics.x > 0.0) {
-        float c = Caustics(v_worldxy, u_alias_caustics.y);
-        color.rgb += color.rgb * c * u_alias_caustics.x;
+        if (u_caustics_tex.x > 0.0)
+            color.rgb *= CausticsModulate(causttex, u_alias_caustics.x);
+        else
+            color.rgb += color.rgb * c * u_alias_caustics.x;
     }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);

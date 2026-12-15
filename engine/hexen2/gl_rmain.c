@@ -30,6 +30,7 @@
 #include "gl_vbo.h"
 #include "gl_matrix.h"
 #include "gl_postprocess.h"
+#include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
 
 /* ES 3.0 compatibility */
 #ifdef USE_GLES
@@ -6395,6 +6396,9 @@ static void R_SetupWorldFrame (void)
 				 r_fullbright.integer ? 1.0f : 0.0f,
 				 r_lightmap.integer ? 1.0f : 0.0f, mat, se);
 		R_SetWorldSpans (R_SpanCell (false));
+		/* The TextEff caustic frame and detail texture (#808), here
+		 * with the caustics they modify. */
+		R_TextEff_SetupFrame (cl.time);
 		/* Nothing bound on the way out, as when this block ended its
 		 * per-program uploads; tools/test_world_vert_block.py's flow pass
 		 * counts on it, since the cheat clamp above may run a cvar

@@ -31,6 +31,7 @@
 #include "image.h"	/* imagedump's writer */
 #include "gl_postprocess.h"	/* PP_SceneSamples, for gl_lodbias auto */
 #include "draw_charset.h"
+#include "gl_texteff.h"	/* image crosshairs, R_TextEff_Apply (#808) */
 
 #ifdef __SSE2__
 #include <emmintrin.h>
@@ -1047,6 +1048,8 @@ void Draw_ReInit (void)
 	Draw_CheckStaticSet ("Draw_ReInit");
 	/* After the last static: see Draw_ApplyExternalFonts.  #785 */
 	Draw_ApplyExternalFonts ();
+	/* The new gamedir's TextEff images, after the statics too.  #808 */
+	R_TextEff_Apply ();
 
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;
@@ -1602,7 +1605,11 @@ void Draw_Crosshair (void)
 	x = (scr_vrect.x + scr_vrect.width/2)  * canvas_w / vid.width  + (int)cl_crossx.value;
 	y = (scr_vrect.y + scr_vrect.height/2) * canvas_h / vid.height + (int)cl_crossy.value;
 
-	if (crosshair.integer == 2)
+	/* A jsHexen2 TextEff image in place of either built-in one, when
+	 * crosshair_image names a loaded image (#808). */
+	if (R_TextEff_DrawCrosshair (x, y))
+		;
+	else if (crosshair.integer == 2)
 	{
 		pColor = (unsigned char *) &d_8to24table[(byte) crosshaircolor.integer];
 

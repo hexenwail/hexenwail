@@ -261,11 +261,14 @@ def digest(fns):
 # those); the ES pair, again, did not.  And again with #616's receiver normal
 # offset (ClusteredDlight hands DlShadowFactor its world normal; front-facing
 # lights only, capped, toward the light's side, after review); ES untouched.
+# All four moved with #808's jsHexen2 TextEff maps, which both tiers draw: the
+# detail modulate (DetailUV) and the TextEff caustics modulate (caustics.inc);
+# the procedural arm keeps master's expression (tools/test_texteff_wiring.py).
 GOLDEN = {
-    ("sworld_frag", "desk"): "4061bc983cafc64d",
-    ("sworld_frag", "es"): "20aa06ceead5c04e",
-    ("sworld_opaque_frag", "desk"): "86c19efb359228d5",
-    ("sworld_opaque_frag", "es"): "63569b0838c0cfaa",
+    ("sworld_frag", "desk"): "6010ea620a1de7d2",
+    ("sworld_frag", "es"): "63a8203080034e3f",
+    ("sworld_opaque_frag", "desk"): "4ae31170468ea0a8",
+    ("sworld_opaque_frag", "es"): "5ea61d52043e7a17",
 }
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
@@ -376,6 +379,8 @@ for w in (r"r_worldfrag_t\s+w = worldframe;", r"R_SetFog \(fog_density, fog_rgb\
           r"R_SetLightmapBicubic \(worldframe_bicubic\);",
           r"R_SetWorldCaustics \(worldframe_caustics\[0\], worldframe_caustics\[1\]\);",
           r"R_SetLightDebug \(worldframe_debug\[0\], worldframe_debug\[1\]\);",
+          r"R_SetTextEffU \(texeff_caustics\[0\], texeff_caustics\[1\],\s*"
+          r"worldframe_liquid \? 0\.0f : worldframe_detail\[0\], worldframe_detail\[1\]\);",
           r"w\.warp\[0\] = turb_amplitude;", r"w\.warp\[1\] = turb_time;",
           r"if \(memcmp \(&worldfrag, &w, sizeof\(w\)\)\)\s*\{\s*worldfrag = w;\s*wfrag_dirty = true;\s*\}"):
     if not re.search(w, wf):
@@ -396,7 +401,11 @@ FRAME = {
                          r"RU_Set4 \(worldframe\.gridz, zlogscale, zlogbias, scale, onesided\);",
                          r"worldframe_onesided = onesided;"],
     # Lit water's bracket around its batches (GitHub #97): 0 = light both sides.
-    "R_SetWorldLiquid": [r"worldframe\.gridz\[3\] = liquid \? 0\.0f : worldframe_onesided;"],
+    # It also keeps the TextEff detail off liquids (#808).
+    "R_SetWorldLiquid": [r"worldframe\.gridz\[3\] = liquid \? 0\.0f : worldframe_onesided;",
+                         r"worldframe_liquid = liquid;"],
+    # The TextEff detail texture's strength and scale (#808).
+    "R_SetWorldDetail": [r"worldframe_detail\[0\] = strength;", r"worldframe_detail\[1\] = scale;"],
     "R_SetWorldLMStyles": [r"RU_Set4 \(worldframe\.lmstyles, on, shift, 0\.0f, 0\.0f\);"],
 }
 for fn, wants in FRAME.items():

@@ -3,7 +3,8 @@
 
 Checks the pieces that have to move together:
   * AliasFrag in engine/shaders/alias.inc and r_aliasfrag_t in gl_uniforms.h
-    agree member for member (std140 sizes, int/float kinds, 144 bytes), and
+    agree member for member (std140 sizes, int/float kinds, 144 bytes; FragParams
+    160 since the TextEff maps, #808), and
     FragParams and r_fragparams_t likewise; each alias names the member the
     old loose uniform's value now lives in, and each setter writes that slot;
   * AliasFrag has a binding point of its own that no other uniform block
@@ -102,7 +103,7 @@ def check_mirror(glsl_text, block, cstruct, total):
 
 
 af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 144)
-fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 144)
+fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 
 # Sizes and kinds alone let two same-shaped members swap places (material and
 # lightdir, grid and gridz) and still pass, while the shader reads one where
@@ -112,7 +113,8 @@ NAMES = {
                       "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir"},
     "r_fragparams_t": {"u_fscene": "scene", "u_ffogv": "fog", "u_fmask": "mask",
                        "u_fcaustics": "caustics", "u_fsoft": "soft", "u_fskyfog": "skyfog",
-                       "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir"},
+                       "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir",
+                       "u_ftexeff": "texeff"},
 }
 for cstruct, glsl_members in (("r_aliasfrag_t", af), ("r_fragparams_t", fp)):
     cm = re.search(rf"typedef struct \{{([^{{}}]*)\}} {cstruct};", uh)

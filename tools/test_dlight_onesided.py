@@ -572,7 +572,9 @@ def check_gpu():
             or "worldframe_onesided = onesided;" not in wd:
         errors.append("R_SetWorldDlight must take the tolerance and write it to gridz.w and worldframe_onesided")
     wl = body_of(uc, r"\nvoid R_SetWorldLiquid \(qboolean liquid\)\s*\{") or ""
-    if not re.fullmatch(r"\{\s*worldframe\.gridz\[3\] = liquid \? 0\.0f : worldframe_onesided;\s*\}", wl):
+    # the second statement keeps the TextEff detail texture off liquids (#808)
+    if not re.fullmatch(r"\{\s*worldframe\.gridz\[3\] = liquid \? 0\.0f : worldframe_onesided;\s*"
+                        r"worldframe_liquid = liquid;\s*\}", wl):
         errors.append("R_SetWorldLiquid must write 0 (both sides) for a liquid and the frame's tolerance after")
     lc = strip_comments(read("engine/h2shared/gl_lightcluster.c"))
     bfw = body_of(lc, r"void R_LightCluster_BindForWorld \(void\)\s*\{") or ""
