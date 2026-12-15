@@ -59,7 +59,7 @@ static cvar_t	external_ents = {"external_ents", "1", CVAR_ARCHIVE};
  * to miss: `scripts/wasm-build.sh software` is the only build that reaches it. */
 static cvar_t	external_vis  = {"external_vis", "1", CVAR_ARCHIVE};
 
-static byte	mod_novis[MAX_MAP_LEAFS/8];
+static byte	mod_novis[(MAX_MAP_LEAFS+7)/8];
 
 #define	MAX_MOD_KNOWN	2048
 static qmodel_t	mod_known[MAX_MOD_KNOWN];
@@ -151,7 +151,7 @@ Mod_DecompressVis
 */
 static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 {
-	static byte	decompressed[MAX_MAP_LEAFS/8];
+	static byte	decompressed[(MAX_MAP_LEAFS+7)/8];
 	int		c, numleafs, row;
 	byte	*out;
 
@@ -579,12 +579,12 @@ static void Mod_LoadTextures (lump_t *l)
 
 	m->nummiptex = LittleLong (m->nummiptex);
 
-	/* Same checks as gl_model.c: nummiptex sizes the allocation and
-	 * bounds the dataofs[] table; dataofs is dereferenced and
-	 * endian-written in place; the unsigned dimensions' pixel count
-	 * must not overflow int and the pixels must be in the lump. */
-	if (m->nummiptex < 0 || m->nummiptex > MAX_MAP_TEXTURES ||
-	    l->filelen < (int) sizeof(int) + m->nummiptex * (int) sizeof(int))
+	/* The offset table has to be in the lump; nothing else bounds the
+	 * count.  No texture cap: master had none, nothing is sized by
+	 * MAX_MAP_TEXTURES, and SoT's courtyard.bsp has 522.  A division,
+	 * so the bound cannot overflow. */
+	if (m->nummiptex < 0 ||
+	    m->nummiptex > (l->filelen - (int) sizeof(int)) / (int) sizeof(int))
 		Sys_Error ("%s: %s has %i textures in a %i byte lump",
 			   __thisfunc__, loadmodel->name, m->nummiptex, l->filelen);
 
@@ -593,37 +593,66 @@ static void Mod_LoadTextures (lump_t *l)
 
 	for (i = 0; i < m->nummiptex; i++)
 	{
-		long long	pixels64;
+		long long	pixels64, avail;
 
 		m->dataofs[i] = LittleLong(m->dataofs[i]);
 		if (m->dataofs[i] == -1)
 			continue;
+		/* An offset that does not put a whole miptex_t inside the lump
+		 * is a missing texture, like -1: its texinfo gets the
+		 * checkerboard (Mod_LoadTexinfo). */
 		if (m->dataofs[i] < 0 ||
 		    m->dataofs[i] > l->filelen - (int) sizeof(miptex_t))
-			Sys_Error ("%s: %s texture %i offset %i is outside the lump",
-				   __thisfunc__, loadmodel->name, i, m->dataofs[i]);
+		{
+			Con_DPrintf ("%s: texture %i offset %i is outside the lump\n",
+				     loadmodel->name, i, m->dataofs[i]);
+			continue;
+		}
 		mt = (miptex_t *)((byte *)m + m->dataofs[i]);
 		mt->width = LittleLong (mt->width);
 		mt->height = LittleLong (mt->height);
 		for (j = 0; j < MIPLEVELS; j++)
 			mt->offsets[j] = LittleLong (mt->offsets[j]);
 
-		if (!mt->width || !mt->height ||
-		    (mt->width & 15) || (mt->height & 15))
+		if ((mt->width & 15) || (mt->height & 15))
 			Sys_Error ("Texture %.16s is not 16 aligned", mt->name);
-		pixels64 = (long long) mt->width * mt->height / 64 * 85;
-		if (pixels64 > l->filelen - m->dataofs[i] - (int) sizeof(miptex_t))
-			Sys_Error ("%s: %s texture %i is %ux%u but its pixels run past the lump",
-				   __thisfunc__, loadmodel->name, i,
-				   mt->width, mt->height);
-		for (j = 0; j < MIPLEVELS; j++)
+		/* The dimensions are unsigned in the file, and their pixel
+		 * count went into an int allocation.  16384 is far past any
+		 * real texture and keeps the count well inside an int. */
+		if (mt->width > 16384 || mt->height > 16384)
 		{
-			long long	level = (long long) (mt->width >> j) * (mt->height >> j);
+			Con_Printf ("%s: texture %.16s is %ux%u, ignored\n",
+				    loadmodel->name, mt->name, mt->width, mt->height);
+			continue;
+		}
+		pixels64 = (long long) mt->width * mt->height / 64 * 85;
+		/* Pixels running past the end of the lump appear in the wild,
+		 * from common Q1 compilers (QuakeSpasm and Ironwail name
+		 * jam2_tronyn.bsp and kellbase1.bsp).  As there, copy what the
+		 * lump has; the hunk is zeroed, so the rest is black. */
+		avail = (long long) l->filelen - m->dataofs[i] - (long long) sizeof(miptex_t);
+		if (pixels64 > avail)
+			Con_DPrintf ("%s: texture %.16s extends past the end of the lump\n",
+				     loadmodel->name, mt->name);
+		/* The renderer reads each mip at its offset.  One that would
+		 * read past the pixels gets the layout every compiler writes,
+		 * the mips back to back after the header. */
+		{
+			long long	std_ofs = (long long) sizeof(miptex_t);
 
-			if ((long long) mt->offsets[j] + level >
-			    (long long) sizeof(miptex_t) + pixels64)
-				Sys_Error ("%s: %s texture %i mip %i runs past its pixels",
-					   __thisfunc__, loadmodel->name, i, j);
+			for (j = 0; j < MIPLEVELS; j++)
+			{
+				long long	level = (long long) (mt->width >> j) * (mt->height >> j);
+
+				if ((long long) mt->offsets[j] + level >
+				    (long long) sizeof(miptex_t) + pixels64)
+				{
+					Con_DPrintf ("%s: texture %.16s mip %i offset is out of range\n",
+						     loadmodel->name, mt->name, j);
+					mt->offsets[j] = (unsigned int) std_ofs;
+				}
+				std_ofs += level;
+			}
 		}
 #ifdef WAL_TEXTURES
 		if (!r_external_textures.integer)
@@ -696,7 +725,7 @@ bsp_tex_internal:
 			for (j = 0; j < MIPLEVELS; j++)
 				tx->offsets[j] = mt->offsets[j] + sizeof(texture_t) - sizeof(miptex_t);
 			// the pixels immediately follow the structures
-			memcpy ( tx+1, mt+1, pixels);
+			memcpy (tx+1, mt+1, (size_t) (pixels64 < avail ? pixels64 : avail));
 #ifdef WAL_TEXTURES
 		}
 #endif

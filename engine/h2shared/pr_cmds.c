@@ -518,13 +518,13 @@ static void PF_pimpmodel (void)
 	ref_ent = G_EDICT(OFS_PARM0);
 	glow_color = G_VECTOR(OFS_PARM1);
 
-	/* Per-entity overrides instead of modifying the shared model.  Clear
-	 * the whole slot up front: a call that fails below -- empty name,
-	 * unprecached model -- must not leave an earlier call's override
-	 * active, and the success path only rewrites some fields (trail_flags
-	 * only when new_flags is nonzero), so anything not cleared here is
-	 * stale state the renderer keeps applying.  The self-only list
-	 * notices the cleared active/self flags and drops the entry (#522). */
+	/* Per-entity overrides instead of modifying the shared model.  A call
+	 * that fails below -- empty name, unprecached model -- clears the whole
+	 * slot, so an earlier call's override cannot stay active on an entity
+	 * this call refused (r37 audit); the self-only list notices the cleared
+	 * active/self flags and drops the entry (#522).  A call that succeeds
+	 * rewrites the slot exactly as before: trail_flags only when new_flags
+	 * is nonzero, so a re-pimp without flags keeps an earlier trail. */
 	entnum = NUM_FOR_EDICT(ref_ent);
 	pimp = R_GetPimpOverride(entnum);
 	if (!pimp)
@@ -532,7 +532,7 @@ static void PF_pimpmodel (void)
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
-	memset (pimp, 0, sizeof(*pimp));
+	pimp->self_orb = pimp->self_light = false;
 
 	/* An empty name is no model, the same as offset 0: setmodel(e, "") and
 	 * any compiled "" literal give a nonzero offset, and Mod_FindName("")
@@ -540,6 +540,7 @@ static void PF_pimpmodel (void)
 	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
 	if (!model_name[0])
 	{
+		memset (pimp, 0, sizeof(*pimp));
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
@@ -553,6 +554,7 @@ static void PF_pimpmodel (void)
 	if (!mod)
 	{
 		Con_DPrintf("%s: model %s not precached\n", __thisfunc__, model_name);
+		memset (pimp, 0, sizeof(*pimp));
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
@@ -1937,7 +1939,10 @@ static void PF_checkpos (void)
 
 //============================================================================
 
-static byte	checkpvs[MAX_MAP_LEAFS/8];
+/* A whole vis row: Mod_LeafPVS hands out (MAX_MAP_LEAFS+7)/8 bytes at most,
+ * and a map with more leafs than that has the rest of its row clamped away
+ * there, so it is clamped here too rather than copied off the end. */
+static byte	checkpvs[(MAX_MAP_LEAFS+7)/8];
 
 static int PF_newcheckclient (int check)
 {
@@ -1984,7 +1989,7 @@ static int PF_newcheckclient (int check)
 	VectorAdd (ent->v.origin, ent->v.view_ofs, org);
 	leaf = Mod_PointInLeaf (org, sv.worldmodel);
 	pvs = Mod_LeafPVS (leaf, sv.worldmodel);
-	memcpy (checkpvs, pvs, (sv.worldmodel->numleafs+7)>>3 );
+	memcpy (checkpvs, pvs, q_min ((size_t) (sv.worldmodel->numleafs+7)>>3, sizeof(checkpvs)));
 
 	return i;
 }
@@ -2033,7 +2038,7 @@ static void PF_checkclient (void)
 	VectorAdd (self->v.origin, self->v.view_ofs, view);
 	leaf = Mod_PointInLeaf (view, sv.worldmodel);
 	l = (leaf - sv.worldmodel->leafs) - 1;
-	if ( (l < 0) || !(checkpvs[l>>3] & (1 << (l & 7))) )
+	if ( (l < 0) || l >= MAX_MAP_LEAFS || !(checkpvs[l>>3] & (1 << (l & 7))) )
 	{
 		c_notvis++;
 		RETURN_EDICT(sv.edicts);

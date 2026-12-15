@@ -42,7 +42,7 @@ static cvar_t	external_ents = {"external_ents", "1", CVAR_ARCHIVE};
  * connected client, not merely draws wrongly for one. */
 static cvar_t	external_vis  = {"external_vis", "1", CVAR_ARCHIVE};
 
-static byte	mod_novis[MAX_MAP_LEAFS/8];
+static byte	mod_novis[(MAX_MAP_LEAFS+7)/8];
 static int	*surfedges;
 static medge_t	*edges;
 
@@ -94,7 +94,7 @@ Mod_DecompressVis
 */
 static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 {
-	static byte	decompressed[MAX_MAP_LEAFS/8];
+	static byte	decompressed[(MAX_MAP_LEAFS+7)/8];
 	int		c, numleafs, row;
 	byte	*out;
 

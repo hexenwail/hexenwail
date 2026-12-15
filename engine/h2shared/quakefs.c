@@ -620,7 +620,9 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	if (header.dirlen < 0 || header.dirofs < 0 ||
 	    header.dirlen % (int) sizeof(dpackfile_t) != 0 ||
 	    header.dirlen > MAX_FILES_IN_PACK * (int) sizeof(dpackfile_t) ||
-	    (long) header.dirofs + header.dirlen > paksize)
+	    /* long long, not long: long is 32 bits on Windows, where two
+	     * in-range ints can sum past it. */
+	    (long long) header.dirofs + header.dirlen > (long long) paksize)
 	{
 		Sys_Printf ("WARNING: %s has a bad directory (dirlen: %i, dirofs: %i), ignored\n",
 					packfile, header.dirlen, header.dirofs);
@@ -700,7 +702,7 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 		filepos = LittleLong(info[i].filepos);
 		filelen = LittleLong(info[i].filelen);
 		if (filepos < 0 || filelen < 0 ||
-		    (long) filepos + filelen > paksize)
+		    (long long) filepos + filelen > (long long) paksize)
 		{
 			Sys_Printf ("WARNING: %s: entry %.*s lies outside the packfile, skipped\n",
 						packfile, (int) namelen, info[i].name);

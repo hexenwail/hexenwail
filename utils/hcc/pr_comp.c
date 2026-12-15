@@ -783,8 +783,11 @@ static int SaveAcrossCalls (int first, int start, int numParms,
 // True if statement `st` sets every word of the `size`-word global at
 // `ofs` without reading it: an operator whose result operand it is, or a
 // STORE into it.  Only opcodes the engine (pr_exec.c) carries out that way
-// are listed.  OP_MULSTOREP_V writes the first word of its result three
-// times and OP_BITSETP and OP_BITCLRP none, so they are not.
+// are listed.  OP_BITSETP and OP_BITCLRP write none, so they are not.
+// OP_MULSTOREP_V is not listed either: until the r37 audit the engine wrote
+// the first word of its result three times, and engines that still do are
+// in the wild, so its result temp keeps words of its own rather than being
+// pooled on the strength of a write some engines do not make.
 //
 //==========================================================================
 

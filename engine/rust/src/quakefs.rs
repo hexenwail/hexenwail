@@ -4695,7 +4695,9 @@ unsafe fn fs_load_pack_file(
         || header.dirofs < 0
         || header.dirlen % entsize != 0
         || header.dirlen > MAX_FILES_IN_PACK * entsize
-        || header.dirofs as c_long + header.dirlen as c_long > paksize
+        // In i64, not c_long: c_long is 32 bits on Windows, where the sum of
+        // two in-range ints can wrap negative and pass.
+        || header.dirofs as i64 + header.dirlen as i64 > paksize as i64
     {
         sys_print_pakfiles(
             c"WARNING: %s has a bad directory (dirlen: %i, dirofs: %i), ignored\n".as_ptr(),
@@ -4787,7 +4789,7 @@ unsafe fn fs_load_pack_file(
         }
         let filepos = little_long(info[n].filepos);
         let filelen = little_long(info[n].filelen);
-        if filepos < 0 || filelen < 0 || filepos as c_long + filelen as c_long > paksize {
+        if filepos < 0 || filelen < 0 || filepos as i64 + filelen as i64 > paksize as i64 {
             CON_Printf(
                 PRINT_TERMONLY,
                 c"WARNING: %s: entry %.*s lies outside the packfile, skipped\n".as_ptr(),

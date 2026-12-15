@@ -1068,6 +1068,14 @@ static void CL_ParseBaseline (entity_t *ent)
 	int	i;
 
 	ent->baseline.modelindex = MSG_ReadShort ();
+	/* Checked here rather than at each use: CL_ParseStatic indexes
+	 * model_precache[] with it directly, and an entity update without
+	 * U_MODEL (CL_ParseUpdate) or a svc_reference state inherits it the
+	 * same way.  A hostile server or demo sends -1 or 0xffff. */
+	if (ent->baseline.modelindex < 0 ||
+	    ent->baseline.modelindex >= MAX_MODELS)
+		Host_Error ("%s: bad modelindex %i", __thisfunc__,
+			    ent->baseline.modelindex);
 	ent->baseline.frame = MSG_ReadByte ();
 	ent->baseline.colormap = MSG_ReadByte();
 	ent->baseline.skin = MSG_ReadByte();
@@ -1362,11 +1370,7 @@ static void CL_ParseStatic (void)
 	cl.num_statics++;
 	CL_ParseBaseline (ent);
 
-// copy it to the current state
-	if (ent->baseline.modelindex < 0 ||
-	    ent->baseline.modelindex >= MAX_MODELS)
-		Host_Error ("%s: bad modelindex %i", __thisfunc__,
-			    ent->baseline.modelindex);
+// copy it to the current state (CL_ParseBaseline bounded modelindex)
 	ent->model = cl.model_precache[ent->baseline.modelindex];
 	ent->frame = ent->baseline.frame;
 	ent->colormap = vid.colormap;
@@ -2090,9 +2094,19 @@ void CL_ParseServerMessage (void)
 			//		cl.current_sequence, cl.current_frame, cl.reference_frame);
 				if (cl.reference_frame >= 1 && cl.reference_frame <= MAX_FRAMES)
 				{
+					/* The merge is bounded by frames[2]'s capacity,
+					 * not by num_entities (up to 32000): a hostile
+					 * server or demo can fill frames[0] and frames[1]
+					 * with 16384 disjoint states each.  Past capacity
+					 * the rest are dropped, as CL_ParseUpdate drops
+					 * them into its dummy.  And OrigPlace/NewPlace
+					 * reach their counts, so the advance below reads
+					 * states[] only under them. */
 					RemovePlace = OrigPlace = NewPlace = AddedIndex = 0;
 					for (i = 0; i < cl.num_entities; i++)
 					{
+						if (AddedIndex >= MAX_CLIENT_STATES*2)
+							break;
 						if (RemovePlace >= cl.NumToRemove ||
 						    cl.RemoveList[RemovePlace] != i)
 						{
@@ -2115,9 +2129,11 @@ void CL_ParseServerMessage (void)
 						}
 						else	RemovePlace++;
 
-						if (cl.frames[0].states[OrigPlace].index == i)
+						if (OrigPlace < cl.frames[0].count &&
+						    cl.frames[0].states[OrigPlace].index == i)
 							OrigPlace++;
-						if (cl.frames[1].states[NewPlace].index == i)
+						if (NewPlace < cl.frames[1].count &&
+						    cl.frames[1].states[NewPlace].index == i)
 							NewPlace++;
 					}
 					cl.frames[0] = cl.frames[2];
