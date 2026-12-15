@@ -794,6 +794,10 @@ void QuakeFS_TargetBeginDisc (const char *name) { (void)name; abort(); }
 void QuakeFS_TargetEndDisc (void) { abort(); }
 int QuakeFS_TargetOldProtocolRequest (void) { abort(); }
 const char *QuakeFS_TargetStartupScript (void) { abort(); }
+/* cmd.rs's Cmd_Exec_f asks quakefs_target.c whether config.cfg is the mission
+ * pack's shared one (engine/h2shared/cfgshare.h); never called here. */
+int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size)
+{ (void)name; (void)for_write; (void)buf; (void)size; abort(); }
 
 /* The filesystem surface quakefs.rs reaches, with the signatures sys.h
  * declares (fsfind_t is the caller's enumeration state). */
