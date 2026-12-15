@@ -49,6 +49,15 @@
 
 static void MD3_LoadSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
 
+/* Does [ofs, ofs + bytes) lie inside a file of `size` bytes?  Written
+ * as subtractions so a hostile offset near INT_MAX cannot wrap the
+ * sum negative and pass, which the open-coded `ofs + bytes > size`
+ * tests below used to allow. */
+static qboolean MD3_RangeFits (int ofs, int bytes, int size)
+{
+	return ofs >= 0 && bytes >= 0 && ofs <= size && bytes <= size - ofs;
+}
+
 /*
 =================
 MD3_ReadVertex
@@ -165,9 +174,9 @@ aliashdr_t *MD3_LoadMesh (const char *name, const byte *buffer, int size,
 			    name, numframes, numsurfaces);
 		return NULL;
 	}
-	if (ofs_frames < 0 || ofs_surfaces < 0 ||
-	    ofs_frames + numframes * (int) sizeof(md3Frame_t) > size ||
-	    ofs_surfaces >= size)
+	if (!MD3_RangeFits (ofs_frames,
+			    numframes * (int) sizeof(md3Frame_t), size) ||
+	    ofs_surfaces < 0 || ofs_surfaces >= size)
 	{
 		Con_Printf ("MD3_LoadMesh: %s has offsets outside the file\n", name);
 		return NULL;
@@ -186,7 +195,7 @@ aliashdr_t *MD3_LoadMesh (const char *name, const byte *buffer, int size,
 		int	sframes, sverts, stris, snext;
 		int	ofs_tris, ofs_st, ofs_verts, ofs_shaders, nshaders;
 
-		if (sofs + (int) sizeof(md3Surface_t) > size)
+		if (!MD3_RangeFits (sofs, (int) sizeof(md3Surface_t), size))
 		{
 			Con_Printf ("MD3_LoadMesh: %s surface %d runs past the end\n", name, s);
 			return NULL;
@@ -224,10 +233,21 @@ aliashdr_t *MD3_LoadMesh (const char *name, const byte *buffer, int size,
 				    name, s, sverts, stris);
 			return NULL;
 		}
-		if (snext < (int) sizeof(md3Surface_t) || sofs + snext > size ||
-		    sofs + ofs_tris + stris * (int) sizeof(md3Triangle_t) > size ||
-		    sofs + ofs_st + sverts * (int) sizeof(md3St_t) > size ||
-		    sofs + ofs_verts + numframes * sverts * (int) sizeof(md3Vertex_t) > size)
+		/* Every sub-offset is checked for sign and with
+		 * overflow-safe arithmetic: a negative offset read before
+		 * the surface, and a large one wrapped the old sums
+		 * negative and passed.  The counts are capped above, so
+		 * the byte products here cannot overflow int. */
+		if (snext < (int) sizeof(md3Surface_t) ||
+		    !MD3_RangeFits (sofs, snext, size) ||
+		    ofs_tris < 0 || ofs_st < 0 || ofs_verts < 0 ||
+		    !MD3_RangeFits (ofs_tris,
+				    stris * (int) sizeof(md3Triangle_t), size - sofs) ||
+		    !MD3_RangeFits (ofs_st,
+				    sverts * (int) sizeof(md3St_t), size - sofs) ||
+		    !MD3_RangeFits (ofs_verts,
+				    numframes * sverts * (int) sizeof(md3Vertex_t),
+				    size - sofs))
 		{
 			Con_Printf ("MD3_LoadMesh: %s surface %d has offsets outside the file\n", name, s);
 			return NULL;
@@ -236,8 +256,9 @@ aliashdr_t *MD3_LoadMesh (const char *name, const byte *buffer, int size,
 		/* First surface with a shader names the skin.  Multi-material
 		 * models lose their later materials -- an aliashdr_t draws one
 		 * skin per model and there is nowhere to put a second. */
-		if (!shadername[0] && nshaders > 0 &&
-		    sofs + ofs_shaders + (int) sizeof(md3Shader_t) <= size)
+		if (!shadername[0] && nshaders > 0 && ofs_shaders >= 0 &&
+		    MD3_RangeFits (ofs_shaders,
+				   (int) sizeof(md3Shader_t), size - sofs))
 		{
 			const md3Shader_t *sh = (const md3Shader_t *) ((const byte *) surf + ofs_shaders);
 

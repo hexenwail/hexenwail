@@ -12,7 +12,9 @@ The real M_Sound_AdjustSliders, plus the m_musictypes table and the
 M_MusicType_* helpers when present, are lifted out of engine/hexen2/menu.c,
 compiled with the host C compiler ($CC, default cc) against fake cvars, and
 stepped from every state, and from the off-menu values a console can leave
-(bgmtype cd or none with bgm_extmusic 0), in both directions.  Every step must
+(bgmtype cd or none with bgm_extmusic 0; midi with bgm_extmusic 0.5, which
+plays external music because bgmusic.c reads .value, so it is ALL CODECS),
+in both directions.  Every step must
 land on the state's own pair:
 
   ALL CODECS  midi 1    CD ONLY  cd 1    None  none 1    MIDI ONLY  midi 0
@@ -41,7 +43,8 @@ STATES = [
 PAIR = {name: (t, e) for name, t, e in STATES}
 # What a console or an old config.cfg can leave behind; each draws as the
 # named state, so a step from it must behave like a step from that state.
-STRAYS = [("cd", "0", "CD ONLY"), ("none", "0", "None")]
+STRAYS = [("cd", "0", "CD ONLY"), ("none", "0", "None"),
+          ("midi", "0.5", "ALL CODECS")]
 
 PRELUDE = r'''
 #include <stdio.h>
@@ -167,7 +170,7 @@ def main():
         rows = re.findall(r'\{\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)"\s*\}', table.group(1))
         if rows != [tuple(s) for s in STATES]:
             errors.append("m_musictypes is %r, want %r" % (rows, STATES))
-        if "m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.integer)].label" not in text:
+        if "m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0)].label" not in text:
             errors.append("M_Sound_Draw must draw m_musictypes[M_MusicType_Index (...)].label")
 
     for e in errors:

@@ -519,8 +519,12 @@ static void PF_pimpmodel (void)
 	glow_color = G_VECTOR(OFS_PARM1);
 
 	/* Per-entity overrides instead of modifying the shared model.  A call
-	 * that fails below grants nothing self-only, so whatever an earlier call
-	 * registered drops off the self-only list (#522). */
+	 * that fails below -- empty name, unprecached model -- clears the whole
+	 * slot, so an earlier call's override cannot stay active on an entity
+	 * this call refused (r37 audit); the self-only list notices the cleared
+	 * active/self flags and drops the entry (#522).  A call that succeeds
+	 * rewrites the slot exactly as before: trail_flags only when new_flags
+	 * is nonzero, so a re-pimp without flags keeps an earlier trail. */
 	entnum = NUM_FOR_EDICT(ref_ent);
 	pimp = R_GetPimpOverride(entnum);
 	if (!pimp)
@@ -536,6 +540,7 @@ static void PF_pimpmodel (void)
 	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
 	if (!model_name[0])
 	{
+		memset (pimp, 0, sizeof(*pimp));
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
@@ -549,6 +554,7 @@ static void PF_pimpmodel (void)
 	if (!mod)
 	{
 		Con_DPrintf("%s: model %s not precached\n", __thisfunc__, model_name);
+		memset (pimp, 0, sizeof(*pimp));
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
@@ -1933,7 +1939,10 @@ static void PF_checkpos (void)
 
 //============================================================================
 
-static byte	checkpvs[MAX_MAP_LEAFS/8];
+/* A whole vis row: Mod_LeafPVS hands out (MAX_MAP_LEAFS+7)/8 bytes at most,
+ * and a map with more leafs than that has the rest of its row clamped away
+ * there, so it is clamped here too rather than copied off the end. */
+static byte	checkpvs[(MAX_MAP_LEAFS+7)/8];
 
 static int PF_newcheckclient (int check)
 {
@@ -1980,7 +1989,7 @@ static int PF_newcheckclient (int check)
 	VectorAdd (ent->v.origin, ent->v.view_ofs, org);
 	leaf = Mod_PointInLeaf (org, sv.worldmodel);
 	pvs = Mod_LeafPVS (leaf, sv.worldmodel);
-	memcpy (checkpvs, pvs, (sv.worldmodel->numleafs+7)>>3 );
+	memcpy (checkpvs, pvs, q_min ((size_t) (sv.worldmodel->numleafs+7)>>3, sizeof(checkpvs)));
 
 	return i;
 }
@@ -2029,7 +2038,7 @@ static void PF_checkclient (void)
 	VectorAdd (self->v.origin, self->v.view_ofs, view);
 	leaf = Mod_PointInLeaf (view, sv.worldmodel);
 	l = (leaf - sv.worldmodel->leafs) - 1;
-	if ( (l < 0) || !(checkpvs[l>>3] & (1 << (l & 7))) )
+	if ( (l < 0) || l >= MAX_MAP_LEAFS || !(checkpvs[l>>3] & (1 << (l & 7))) )
 	{
 		c_notvis++;
 		RETURN_EDICT(sv.edicts);
@@ -2220,6 +2229,48 @@ static void PF_dprint (void)
 	Con_DPrintf ("%s",PF_VarString(0));
 }
 
+/* dprintf/dprintv take a QC format string with exactly one value to
+ * substitute, spelled %s in the gamecode that uses them.  Handing the string
+ * to Con_DPrintf as the format itself lets any further conversion consume
+ * varargs that were never passed -- %n included, where libc allows it.
+ * Expand the one %s (and %% for a literal percent) by hand and print every
+ * other byte as data, which keeps the intended substitution and nothing
+ * else. */
+static void PF_DPrintFormat (const char *fmt, const char *value)
+{
+	const char	*p = fmt;
+	qboolean	substituted = false;
+
+	while (*p)
+	{
+		const char	*percent = strchr (p, '%');
+
+		if (!percent)
+		{
+			Con_DPrintf ("%s", p);
+			return;
+		}
+		if (percent > p)
+			Con_DPrintf ("%.*s", (int)(percent - p), p);
+		if (percent[1] == 's' && !substituted)
+		{
+			Con_DPrintf ("%s", value);
+			substituted = true;
+			p = percent + 2;
+		}
+		else if (percent[1] == '%')
+		{
+			Con_DPrintf ("%%");
+			p = percent + 2;
+		}
+		else
+		{
+			Con_DPrintf ("%%");
+			p = percent + 1;
+		}
+	}
+}
+
 static void PF_dprintf (void)
 {
 	char temp[256];
@@ -2232,7 +2283,7 @@ static void PF_dprintf (void)
 	else
 		sprintf (temp, "%5.1f",v);
 
-	Con_DPrintf (G_STRING(OFS_PARM0),temp);
+	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
 
 static void PF_dprintv (void)
@@ -2241,7 +2292,7 @@ static void PF_dprintv (void)
 
 	sprintf (temp, "'%5.1f %5.1f %5.1f'", G_VECTOR(OFS_PARM1)[0], G_VECTOR(OFS_PARM1)[1], G_VECTOR(OFS_PARM1)[2]);
 
-	Con_DPrintf (G_STRING(OFS_PARM0),temp);
+	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
 
 static void PF_ftos (void)
@@ -2785,6 +2836,15 @@ static void PF_lightstylestatic(void)
 	const char	*styleString;
 	client_t	*client;
 
+	/* PF_lightstyle bounds-checks its style; this sibling never did, so a
+	 * QC-supplied styleNumber wrote a known pointer over whatever follows
+	 * sv.lightstyles.  Check the float before casting: an out-of-range or
+	 * NaN float-to-int conversion is undefined before any int check runs. */
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
+	{
+		Con_DPrintf ("%s: style = %g\n", __thisfunc__, G_FLOAT(OFS_PARM0));
+		return;
+	}
 	styleNumber = G_FLOAT(OFS_PARM0);
 	value = G_FLOAT(OFS_PARM1);
 	if (value < 0)
@@ -3966,7 +4026,12 @@ static void PF_endeffect (void)
 {
 	int idx;
 
-	idx = G_FLOAT(OFS_PARM0);
+	/* The index handed back to QC by starteffect is trusted on return;
+	 * check it (as a float, before the cast) rather than indexing
+	 * sv.Effects with whatever the QC passes.  Same in turneffect and
+	 * updateeffect below. */
+	if (!(G_FLOAT(OFS_PARM1) >= 0 && G_FLOAT(OFS_PARM1) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM1);
 
 	if (!sv.Effects[idx].type)
@@ -3989,6 +4054,8 @@ static void PF_turneffect (void)
 	float *dir, *pos;
 	int idx;
 
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM0);
 	pos = G_VECTOR(OFS_PARM1);
 	dir = G_VECTOR(OFS_PARM2);
@@ -4018,6 +4085,8 @@ static void PF_updateeffect (void)
 	vec3_t tvec;
 
 	// the effect we're lookin to change is parm 0
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM0);
 	// the type of effect that it had better be is parm 1
 	type = G_FLOAT(OFS_PARM1);

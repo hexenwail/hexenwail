@@ -193,7 +193,8 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inwidth, byte *data)
 	int		srcsample;
 	float	stepscale;
 	int		i;
-	int		sample, samplefrac, fracstep;
+	int		sample;
+	long long	samplefrac, fracstep;
 	sfxcache_t	*sc;
 
 	sc = (sfxcache_t *) Cache_Check (&sfx->cache);
@@ -205,8 +206,19 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inwidth, byte *data)
 	insamples = sc->length;
 	outcount = sc->length / stepscale;
 	sc->length = outcount;
-	if (sc->loopstart != -1)
+	if (sc->loopstart >= 0)
+	{
 		sc->loopstart = sc->loopstart / stepscale;
+		/* The two divisions truncate independently, so a loop
+		 * point near the end can land on outcount itself when
+		 * downsampling.  The mixer restarts at loopstart and
+		 * needs length - loopstart > 0 to make progress; a loop
+		 * point at or past the end is no loop at all. */
+		if (sc->loopstart >= outcount)
+			sc->loopstart = -1;
+	}
+	else
+		sc->loopstart = -1;
 
 	sc->speed = shm->speed;
 	sc->width = SND_ResampledWidth (inwidth, stepscale);
@@ -265,11 +277,18 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inwidth, byte *data)
 	else
 	{
 // general case
+		/* samplefrac/fracstep in 64-bit: the accumulator totals
+		 * roughly insamples * 256, which overflows a 32-bit int
+		 * past ~8.39M input samples (a 16-bit 44.1 kHz sound
+		 * longer than ~190 s) and then indexes before the
+		 * source buffer. */
 		samplefrac = 0;
 		fracstep = stepscale*256;
 		for (i = 0; i < outcount; i++)
 		{
-			srcsample = samplefrac >> 8;
+			srcsample = (int)(samplefrac >> 8);
+			if (srcsample >= insamples)
+				srcsample = insamples - 1;
 			samplefrac += fracstep;
 			if (inwidth == 2)
 				sample = LittleShort ( ((short *)data)[srcsample] );
@@ -334,17 +353,48 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 		return NULL;
 	}
 
-	stepscale = (float)info.rate / shm->speed;
-	len = info.samples / stepscale;
+	/* A zero, negative or absurdly low rate makes stepscale zero or
+	 * near it, and info.samples / stepscale below then converts an
+	 * infinity (or a huge float) to int -- UB, and in practice a
+	 * negative len that Cache_Alloc Sys_Errors on.  Reject it like
+	 * the stereo and width cases above.  1000 Hz is far below any
+	 * real sfx (retail is 11025) and still keeps the resampled
+	 * length within a sane multiple of the source. */
+	if (info.rate < 1000)
+	{
+		Con_Printf("%s has invalid sample rate %d\n", s->name, info.rate);
+		return NULL;
+	}
 
-	/* Must be the width ResampleSfx will actually store with, not the
-	 * source width: the band-limited path widens 8-bit input to 16. */
-	len = len * SND_ResampledWidth (info.width, stepscale) * info.channels;
-
-	if (info.samples == 0 || len == 0)
+	if (info.samples == 0)
 	{
 		Con_Printf("%s has zero samples\n", s->name);
 		return NULL;
+	}
+
+	stepscale = (float)info.rate / shm->speed;
+
+	/* Must be the width ResampleSfx will actually store with, not the
+	 * source width: the band-limited path widens 8-bit input to 16.
+	 * Range-check in float before the int conversion: a long sound
+	 * at a low rate resamples to more samples than len can hold. */
+	{
+		float outcount = (float)info.samples / stepscale;
+		int storewidth = SND_ResampledWidth (info.width, stepscale)
+				 * info.channels;
+
+		if (outcount < 1.0f)
+		{
+			Con_Printf("%s has zero samples\n", s->name);
+			return NULL;
+		}
+		if (outcount > (float)((INT_MAX - (int)sizeof(sfxcache_t))
+					/ storewidth))
+		{
+			Con_Printf("%s is too large to resample\n", s->name);
+			return NULL;
+		}
+		len = (int)outcount * storewidth;
 	}
 
 	sc = (sfxcache_t *) Cache_Alloc ( &s->cache, len + sizeof(sfxcache_t), s->name);
@@ -461,8 +511,9 @@ wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength)
 	int	samples;
 
 	memset (&info, 0, sizeof(info));
+	info.loopstart = -1;
 
-	if (!wav)
+	if (!wav || wavlength <= 0)
 		return info;
 
 	iff_data = wav;
@@ -470,7 +521,12 @@ wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength)
 
 // find "RIFF" chunk
 	FindChunk("RIFF");
-	if (!(data_p && !strncmp((char *)data_p + 8, "WAVE", 4)))
+	/* FindNextChunk bounds the declared chunk length against the
+	 * file, but the fixed-offset reads below need the chunk to be
+	 * at least as long as the fields they touch: "WAVE" is the
+	 * first 4 body bytes. */
+	if (!(data_p && iff_chunk_len >= 4 &&
+	      !strncmp((char *)data_p + 8, "WAVE", 4)))
 	{
 		Con_Printf("%s missing RIFF/WAVE chunks\n", name);
 		return info;
@@ -486,6 +542,15 @@ wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength)
 	if (!data_p)
 	{
 		Con_Printf("%s is missing fmt chunk\n", name);
+		return info;
+	}
+	if (iff_chunk_len < 16)
+	{
+		/* The reads below touch 16 body bytes (format, channels,
+		 * rate, byte rate, block align, bits); a shorter chunk
+		 * would walk off the end of the file image. */
+		Con_Printf("%s has short fmt chunk (%d bytes)\n", name,
+			   iff_chunk_len);
 		return info;
 	}
 	data_p += 8;
@@ -506,7 +571,11 @@ wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength)
 
 // get cue chunk
 	FindChunk("cue ");
-	if (data_p)
+	/* The loop point is the sample offset of the first cue point:
+	 * body bytes 24..27, so the chunk must hold at least the count
+	 * plus one 24-byte cue point.  A shorter cue chunk is ignored
+	 * (no loop) rather than read past the end of the file. */
+	if (data_p && iff_chunk_len >= 28)
 	{
 		data_p += 32;
 		info.loopstart = GetLittleLong();
@@ -514,19 +583,21 @@ wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength)
 
 	// if the next chunk is a LIST chunk, look for a cue length marker
 		FindNextChunk ("LIST");
-		if (data_p)
+		/* "mark" sits at body bytes 20..23 and the loop length
+		 * at 16..19, so the LIST body must be at least 24. */
+		if (data_p && iff_chunk_len >= 24)
 		{
 			if (!strncmp((char *)data_p + 28, "mark", 4))
 			{	// this is not a proper parse, but it works with cooledit...
 				data_p += 24;
 				i = GetLittleLong();	// samples in loop
-				info.samples = info.loopstart + i;
+				if (info.loopstart >= 0 && i > 0 &&
+				    i <= INT_MAX - info.loopstart)
+					info.samples = info.loopstart + i;
 		//		Con_Printf("looped length: %i\n", i);
 			}
 		}
 	}
-	else
-		info.loopstart = -1;
 
 // find data chunk
 	FindChunk("data");
@@ -539,13 +610,26 @@ wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength)
 	data_p += 4;
 	samples = GetLittleLong() / info.width;
 
-	if (info.samples)
+	if (info.samples && samples >= info.samples)
 	{
-		if (samples < info.samples)
-			Sys_Error ("%s has a bad loop length", name);
+		/* cue/mark length: the sound is truncated to the loop end */
 	}
 	else
+	{
+		if (info.samples)
+			Con_Printf("%s has a bad loop length, ignoring it\n",
+				   name);
 		info.samples = samples;
+	}
+
+	/* A loop point at or past the end hangs the mixer: it restarts
+	 * at loopstart with length - loopstart <= 0 samples to paint,
+	 * so paintedtime never advances.  Any other negative value is
+	 * likewise not a loop point -- S_StaticSound and the mixer
+	 * only agree on -1 meaning "not looped".  Normalise both to
+	 * -1 and let the sound play once. */
+	if (info.loopstart < 0 || info.loopstart >= info.samples)
+		info.loopstart = -1;
 
 	info.dataofs = data_p - wav;
 

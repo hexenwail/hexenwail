@@ -1143,7 +1143,9 @@ static char	old_bgmtype[20];	// S.A
 /* Snapshotted alongside old_bgmtype: the MIDI ONLY <-> ALL CODECS menu item
  * only flips bgm_extmusic and leaves bgmtype at "midi", so watching the
  * bgmtype string alone never noticed that change and the music was not
- * refreshed until the next level load.  -1 = nothing snapshotted, matching
+ * refreshed until the next level load.  The snapshot is the boolean the music
+ * code reads (bgm_extmusic.value != 0), not .integer: a console-set 0.5 plays
+ * external music but truncates to 0.  -1 = nothing snapshotted, matching
  * old_bgmtype[0] == 0.  uhexen2-3j53. */
 static int	old_extmusic = -1;
 
@@ -1298,7 +1300,7 @@ static void M_Main_Key (int key)
 		// and check we haven't changed the music type
 		if (old_bgmtype[0] != 0 &&
 		    (strcmp(old_bgmtype,bgmtype.string) != 0 ||
-		     old_extmusic != bgm_extmusic.integer))
+		     old_extmusic != (bgm_extmusic.value != 0)))
 			BGM_RestartMusic ();
 		old_bgmtype[0] = 0;
 		old_extmusic = -1;
@@ -5262,7 +5264,7 @@ static void M_Menu_Sound_f (void)
 	if (old_bgmtype[0] == 0)
 	{
 		q_strlcpy(old_bgmtype, bgmtype.string, sizeof(old_bgmtype));
-		old_extmusic = bgm_extmusic.integer;
+		old_extmusic = (bgm_extmusic.value != 0);
 	}
 }
 
@@ -5293,8 +5295,9 @@ static const struct
 	{ "MIDI ONLY",	"midi",	"0" },	/* MUSICTYPE_MIDI */
 };
 
-/* bgm_extmusic tells only the two midi states apart.  An unknown bgmtype
- * draws as MIDI ONLY, as it always has. */
+/* bgm_extmusic tells only the two midi states apart; callers pass the
+ * boolean bgmusic.c reads (value != 0), so 0.5 is ALL CODECS, as it plays.
+ * An unknown bgmtype draws as MIDI ONLY, as it always has. */
 static int M_MusicType_Index (const char *type, int extmusic)
 {
 	if (q_strcasecmp(type, "none") == 0)
@@ -5316,7 +5319,7 @@ static void M_Sound_AdjustSliders (int dir)
 	switch (sound_cursor)
 	{
 	case SND_MUSICTYPE:
-		i = M_MusicType_Index (bgmtype.string, bgm_extmusic.integer);
+		i = M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0);
 		i = (i + (dir < 0 ? MUSICTYPE_COUNT - 1 : 1)) % MUSICTYPE_COUNT;
 		Cvar_Set ("bgmtype", m_musictypes[i].bgmtype);
 		Cvar_Set ("bgm_extmusic", m_musictypes[i].extmusic);
@@ -5351,7 +5354,7 @@ static void M_Sound_Draw (void)
 
 	M_Print (76, 92 + 8*SND_MUSICTYPE,	"Music Type    :");
 	M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE,
-		m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.integer)].label);
+		m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0)].label);
 
 	M_Print (76, 92 + 8*SND_MUSICVOL,	"Music Volume  :");
 	r = bgmvolume.value;

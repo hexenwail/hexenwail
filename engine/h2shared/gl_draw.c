@@ -1223,10 +1223,16 @@ static void Draw_BuildCharset (void)
 ===============
 Draw_ConcharsYellow_f
 
-Re-upload the charset into its existing texture rather than through
+Re-upload the LMP charset into its existing texture rather than through
 GL_LoadTexture: a changed CRC there would retire the slot Draw_Init made
 below gl_texlevel and hand out a new one above it, which the next map change
 purges, leaving the console with a deleted texture.
+
+Target char_texture_lmp, not whichever texture is current.  With an external
+HUD font current, the visible atlas is the pack's and does not take the
+variant, but the LMP texture underneath still has to follow the cvar;
+otherwise turning the external font off resurrects whichever variant it last
+held, which may be the opposite of scr_conchars_yellow.
 ===============
 */
 static void Draw_ConcharsYellow_f (cvar_t *var)
@@ -1235,12 +1241,12 @@ static void Draw_ConcharsYellow_f (cvar_t *var)
 	int		i;
 
 	(void)var;
-	if (!char_texture || char_texture == GL_UNUSED_TEXTURE)
+	if (!char_texture_lmp || char_texture_lmp == GL_UNUSED_TEXTURE)
 		return;	/* set from a config before Draw_Init loaded it */
 
 	for (i = 0, glt = gltextures; i < numgltextures; i++, glt++)
 	{
-		if (glt->texnum == char_texture && !strcmp (glt->identifier, "charset"))
+		if (glt->texnum == char_texture_lmp && !strcmp (glt->identifier, "charset"))
 			break;
 	}
 	if (i == numgltextures)
@@ -1251,7 +1257,7 @@ static void Draw_ConcharsYellow_f (cvar_t *var)
 	glt->crc = CRC_Block (charbuf, CONCHARS_BYTES);
 	R_BindTextureSlot (0, glt->texnum);
 	GL_Upload8 (charbuf, glt);
-	R_TexSetWrap (GL_TEXTURE_2D, char_texture, GL_CLAMP_TO_EDGE);
+	R_TexSetWrap (GL_TEXTURE_2D, glt->texnum, GL_CLAMP_TO_EDGE);
 }
 
 /*

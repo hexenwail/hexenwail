@@ -30,8 +30,9 @@ Written by the adversarial audit of PR #739, and adopted with these
 changes:
   - read-modify-write opcodes count as writes, so a global changed only by
     them is still a candidate
-  - ADDSTOREP_V and SUBSTOREP_V write all three words of c; MULSTOREP_V
-    writes c[0] three times and never c[1] or c[2], as pr_exec.c has it
+  - ADDSTOREP_V, SUBSTOREP_V and MULSTOREP_V write all three words of c,
+    as pr_exec.c has it (MULSTOREP_V wrote c[0] three times until the r37
+    audit, #818)
   - exit status 1 on any finding
 
 Usage:
@@ -83,8 +84,9 @@ def rw(n, a, b, c, p):
     if n in ('ADDSTORE_V', 'SUBSTORE_V'):
         return [(a, 3), (b, 3)], [(b, 3)], None
     if 'STOREP' in n:   # MULSTOREP_F, ADDSTOREP_V, ...: e.f op= a, c = result
-        v = n in ('ADDSTOREP_V', 'SUBSTOREP_V')
-        return [(a, 3 if v else 1), (b, 1)], [(c, 3 if v else 1)], None
+        v = n in ('ADDSTOREP_V', 'SUBSTOREP_V')        # e.v op= v
+        cv = v or n == 'MULSTOREP_V'                     # e.v *= f writes c[0..2]
+        return [(a, 3 if v else 1), (b, 1)], [(c, 3 if cv else 1)], None
     if n in ('BITSETP', 'BITCLRP', 'STATE', 'CSTATE', 'CWSTATE', 'THINKTIME'):
         return [(a, 1), (b, 1)], [], None
     if n.startswith('RAND'):

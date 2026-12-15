@@ -723,6 +723,7 @@ static void BGM_UpdateStream (void)
 	int	bufferSamples;
 	int	fileSamples;
 	int	fileBytes;
+	int	frameBytes;
 	byte	raw[16384];
 
 	if (bgmstream->status != STREAM_PLAY)
@@ -732,6 +733,22 @@ static void BGM_UpdateStream (void)
 	if (bgmvolume.value <= 0)
 		return;
 
+	/* The codecs hand us whatever rate the file claims -- a 384 kHz
+	 * FLAC/WAV is valid hi-res audio, a zero or negative rate is not
+	 * audio at all.  Reject the nonsense here, once, for every codec,
+	 * rather than trusting each decoder to have checked. */
+	if (bgmstream->info.rate <= 0 || shm->speed <= 0 ||
+	    (bgmstream->info.width != 1 && bgmstream->info.width != 2) ||
+	    (bgmstream->info.channels != 1 && bgmstream->info.channels != 2))
+	{
+		Con_Printf("Stream %s has unsupported format (%d Hz, %d channels, %d-bit), stopping.\n",
+			   bgmstream->name, bgmstream->info.rate,
+			   bgmstream->info.channels, bgmstream->info.width * 8);
+		BGM_Stop();
+		return;
+	}
+	frameBytes = bgmstream->info.width * bgmstream->info.channels;
+
 	/* see how many samples should be copied into the raw buffer */
 	if (s_rawend < paintedtime)
 		s_rawend = paintedtime;
@@ -740,35 +757,57 @@ static void BGM_UpdateStream (void)
 	{
 		bufferSamples = MAX_RAW_SAMPLES - (s_rawend - paintedtime);
 
-		/* decide how much data needs to be read from the file */
-		fileSamples = bufferSamples * bgmstream->info.rate / shm->speed;
-		if (!fileSamples)
-			return;
-
-		/* our max buffer size */
-		fileBytes = fileSamples * (bgmstream->info.width * bgmstream->info.channels);
-		if (fileBytes > (int) sizeof(raw))
+		/* Decide how much data needs to be read from the file.  In
+		 * 64-bit: bufferSamples alone is up to MAX_RAW_SAMPLES, and
+		 * 8192 * 384000 overflows a 32-bit int, wrapping negative.
+		 * The old clamp only caught fileBytes > sizeof(raw), so a
+		 * negative count reached the codec, whose frame count is
+		 * unsigned -- it then decoded into raw[] until EOF. */
 		{
-			fileBytes = (int) sizeof(raw);
-			fileSamples = fileBytes /
-					  (bgmstream->info.width * bgmstream->info.channels);
+			long long wantSamples = (long long)bufferSamples *
+						bgmstream->info.rate / shm->speed;
+			long long wantBytes;
+
+			if (!wantSamples)
+				return;
+
+			/* our max buffer size, whole frames only */
+			wantBytes = wantSamples * frameBytes;
+			if (wantBytes > (long long)sizeof(raw))
+				wantBytes = sizeof(raw) - sizeof(raw) % frameBytes;
+			fileBytes = (int)wantBytes;
+			fileSamples = fileBytes / frameBytes;
+			fileBytes = fileSamples * frameBytes;
 		}
 
 		/* Read */
 		res = S_CodecReadStream(bgmstream, fileBytes, raw);
+		if (res > fileBytes)
+			res = fileBytes;	/* a codec cannot return more than asked */
 		if (res < fileBytes)
 		{
 			fileBytes = res;
-			fileSamples = res / (bgmstream->info.width * bgmstream->info.channels);
+			fileSamples = res / frameBytes;
 		}
 
 		if (res > 0)	/* data: add to raw buffer */
 		{
+			int before = s_rawend;
+
 			S_RawSamples(fileSamples, bgmstream->info.rate,
 							bgmstream->info.width,
 							bgmstream->info.channels,
 							raw, bgmvolume.value);
 			did_rewind = false;
+			if (s_rawend == before)
+			{
+				/* Rate so high that a whole raw buffer is
+				 * less than one output sample: looping
+				 * here would spin through the file (and,
+				 * with bgmloop, rewind and spin again)
+				 * without ever filling the ring. */
+				return;
+			}
 		}
 		else if (res == 0)	/* EOF */
 		{

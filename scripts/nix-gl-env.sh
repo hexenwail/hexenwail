@@ -44,7 +44,9 @@
 # one that chose Vulkan drivers (VK_DRIVER_FILES or VK_ICD_FILENAMES) keeps
 # its Vulkan choice; the other API still gets our Mesa.  That is how nixGL
 # composes: `nixGLNvidia hexenwail` sets the EGL list, `nixVulkanIntel
-# hexenwail` only the Vulkan one.
+# hexenwail` only the Vulkan one.  Likewise a caller-set GBM_BACKENDS_PATH
+# (even empty) is kept as its GBM choice; only an unset one is pointed at the
+# bundled backend.
 #
 # CHILD PROCESSES.  These values are right for the engine and wrong for any
 # host program it starts (the browser behind a console link would load our
@@ -118,8 +120,12 @@ if [ "$_hw_gl" = bundled ]; then
 	# server on NVIDIA names "nvidia", which is not in our lib/ and is
 	# still found through libGLX's own RUNPATH, /run/opengl-driver/lib.
 	_hw_set LD_LIBRARY_PATH "$_hw_mesa/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-	# libgbm's backend (dri_gbm.so), for SDL's KMSDRM video driver.
-	_hw_set GBM_BACKENDS_PATH "$_hw_mesa/lib/gbm"
+	# libgbm's backend (dri_gbm.so), for SDL's KMSDRM video driver.  Only
+	# when the caller has not chosen one: overwriting a set value left no
+	# way to point GBM at another backend short of HEXENWAIL_HOST_GL=1.
+	if [ -z "${GBM_BACKENDS_PATH+set}" ]; then
+		_hw_set GBM_BACKENDS_PATH "$_hw_mesa/lib/gbm"
+	fi
 fi
 
 if [ "$_hw_vk" = bundled ]; then

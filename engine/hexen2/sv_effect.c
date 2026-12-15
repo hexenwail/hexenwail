@@ -778,8 +778,14 @@ void SV_SaveEffects (FILE *FH)
 		case CE_GRAVITYWELL:
 			fprintf(FH, "%f ", sv.Effects[idx].ef.RD.origin[0]);
 			fprintf(FH, "%f ", sv.Effects[idx].ef.RD.origin[1]);
-			fprintf(FH, "%f", sv.Effects[idx].ef.RD.origin[2]);
-			fprintf(FH, "%d", sv.Effects[idx].ef.RD.color);
+			/* Separators, where the original wrote "%f%d%f" run
+			 * together: origin[2]=10, color=5, lifetime=2.5 came
+			 * out as "10.00000052.500000" and loaded back as
+			 * origin 10.00000052, no color, lifetime 0.5.  Saves
+			 * written before this hold that corrupt form; their
+			 * gravity wells never restored correctly. */
+			fprintf(FH, "%f ", sv.Effects[idx].ef.RD.origin[2]);
+			fprintf(FH, "%d ", sv.Effects[idx].ef.RD.color);
 			fprintf(FH, "%f\n", sv.Effects[idx].ef.RD.lifetime);
 			break;
 
@@ -1025,8 +1031,8 @@ void SV_LoadEffects (FILE *FH)
 		case CE_GRAVITYWELL:
 			fscanf(FH, "%f ", &sv.Effects[idx].ef.RD.origin[0]);
 			fscanf(FH, "%f ", &sv.Effects[idx].ef.RD.origin[1]);
-			fscanf(FH, "%f", &sv.Effects[idx].ef.RD.origin[2]);
-			fscanf(FH, "%d", &sv.Effects[idx].ef.RD.color);
+			fscanf(FH, "%f ", &sv.Effects[idx].ef.RD.origin[2]);
+			fscanf(FH, "%d ", &sv.Effects[idx].ef.RD.color);
 			fscanf(FH, "%f\n", &sv.Effects[idx].ef.RD.lifetime);
 			break;
 

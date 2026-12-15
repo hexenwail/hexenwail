@@ -37,9 +37,9 @@
 //     -32769..65536, MSG_WriteLong INT_MIN..INT_MAX);
 //   * NaN and Inf bit patterns, including a signalling NaN and a denormal,
 //     through MSG_WriteFloat/MSG_ReadFloat (exact bits, no conversion);
-//   * truncation: every fixed-width reader at cursize one byte short, plus the
-//     one reader that has no bounds check at all (MSG_ReadFloat) and the
-//     2047-byte cap on MSG_ReadString;
+//   * truncation: every fixed-width reader at cursize one byte short,
+//     MSG_ReadFloat included (it had no bounds check until the r37 audit),
+//     and the 2047-byte cap on MSG_ReadString;
 //   * bad-read state: the -1 return, the unchanged read cursor, the sticky
 //     flag, and the rewind cl_hw.c performs by assigning msg_readcount;
 //   * the reader's buffer selection: MSG_BeginReadingFrom reads the buffer it
@@ -970,17 +970,29 @@ static void scenario_read_truncated(void)
 
 static void scenario_read_float_unchecked(void)
 {
-	// MSG_ReadFloat has no bounds check at all: it takes the four bytes past
-	// the end of the message and leaves msg_badread clear.  The bytes here
-	// are the 0xcc fill, i.e. the bit pattern 0xcccccccc.
-	static const unsigned char data[] = { 0x00 };
+	// MSG_ReadFloat is bounds-checked like its siblings (r37 audit, bug 19):
+	// it used to take the four bytes past the end of the message and leave
+	// msg_badread clear.  Now a short read returns 0 (+0.0, all bits clear),
+	// sets the sticky flag and leaves the cursor where it was -- on an empty
+	// message, on one three bytes long, and when the float fits exactly.
+	static const unsigned char data[] = { 0xdb, 0x0f, 0x49, 0x40 };
 
 	net_reset(data, 0);
 	cur->BeginReadingFrom(&net_message);
-	expect_bits("MSG_ReadFloat(empty, unchecked)", cur->ReadFloat(), 0xcccccccc);
-	expect_state("ReadFloat past the end", 4, 0);
-	expect_bits("MSG_ReadFloat(again)", cur->ReadFloat(), 0xcccccccc);
-	expect_state("ReadFloat past the end twice", 8, 0);
+	expect_bits("MSG_ReadFloat(empty)", cur->ReadFloat(), 0x00000000);
+	expect_state("ReadFloat past the end", 0, 1);
+	expect_bits("MSG_ReadFloat(again)", cur->ReadFloat(), 0x00000000);
+	expect_state("ReadFloat past the end twice", 0, 1);
+
+	net_reset(data, 3);
+	cur->BeginReadingFrom(&net_message);
+	expect_bits("MSG_ReadFloat(one byte short)", cur->ReadFloat(), 0x00000000);
+	expect_state("ReadFloat one byte short", 0, 1);
+
+	net_reset(data, 4);
+	cur->BeginReadingFrom(&net_message);
+	expect_bits("MSG_ReadFloat(exactly fits)", cur->ReadFloat(), 0x40490fdb);
+	expect_state("ReadFloat exactly fits", 4, 0);
 }
 
 static void scenario_begin_reading(void)
@@ -1135,7 +1147,7 @@ static void read_cases(void)
 	run_read_case("MSG_ReadString cap", scenario_read_string_cap, 0);
 	run_read_case("MSG_ReadStringLine", scenario_read_string_line, 1);
 	run_read_case("truncation", scenario_read_truncated, 0);
-	run_read_case("MSG_ReadFloat unchecked", scenario_read_float_unchecked, 0);
+	run_read_case("MSG_ReadFloat truncated", scenario_read_float_unchecked, 0);
 	run_read_case("MSG_BeginReading/rewind", scenario_begin_reading, 0);
 	run_read_case("MSG_BeginReadingFrom argument", scenario_begin_reading_from_argument, 0);
 	run_read_case("badread stickiness", scenario_badread_sticky, 0);

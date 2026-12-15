@@ -543,8 +543,8 @@ PR_EXEC = ROOT / "engine/h2shared/pr_exec.c"
 def check_storep_model():
     """hcc_share_check.py and hcc_liveoracle.py take each statement's
     writes from hcc_liveoracle.rw().  For the *STOREP_V opcodes those must
-    be the words of c that pr_exec.c writes: MULSTOREP_V writes c[0] three
-    times and leaves c[1] and c[2] alone."""
+    be the words of c that pr_exec.c writes, read from its source: all
+    three for each (MULSTOREP_V wrote c[0] three times until #818)."""
     from hcc_liveoracle import rw
     src = PR_EXEC.read_text()
     for name in ("MULSTOREP_V", "ADDSTOREP_V", "SUBSTOREP_V"):
