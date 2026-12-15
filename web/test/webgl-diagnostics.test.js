@@ -210,7 +210,8 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
     '2d', 'flat', 'world', 'world_opaque', 'alias', 'particle',
     'sky_layers', 'sky_boxside', 'sky_cubemap',
     'postprocess', 'bloom_bright', 'bloom_down', 'bloom_up', 'oit_resolve',
-    // The TextEff shine and overlay variants (#809, #815).
+    // jsHexen2 TextEff shine and crack overlays (#815): world and alias
+    // programs built with the texture-effect stage, so they reach WebGL too.
     'world_texeff', 'world_opaque_texeff', 'alias_texeff',
   ]);
   // The bloom and OIT-resolve stages are engine/shaders files since #450:
