@@ -474,12 +474,18 @@ pub unsafe extern "C" fn MSG_ReadLong() -> c_int {
     c
 }
 
-/// There is deliberately no bounds check here, and the C has none either: a
-/// truncated float read takes the four bytes past the end of the message and
-/// leaves msg_badread clear.  Callers detect that by the reader that follows.
+/// Bounds-checked like every sibling reader: a truncated float read sets
+/// msg_badread and returns 0 rather than taking the four bytes past the end
+/// of the message.  It used to have no check at all (r37 audit, bug 19).
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadFloat() -> c_float {
     let msg = MSG_READBUF;
+
+    if msg_readcount + 4 > (*msg).cursize {
+        msg_badread = 1;
+        return 0.0;
+    }
+
     let data = (*msg).data;
     let i = msg_readcount as usize;
 
