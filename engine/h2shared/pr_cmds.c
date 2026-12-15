@@ -518,9 +518,13 @@ static void PF_pimpmodel (void)
 	ref_ent = G_EDICT(OFS_PARM0);
 	glow_color = G_VECTOR(OFS_PARM1);
 
-	/* Per-entity overrides instead of modifying the shared model.  A call
-	 * that fails below grants nothing self-only, so whatever an earlier call
-	 * registered drops off the self-only list (#522). */
+	/* Per-entity overrides instead of modifying the shared model.  Clear
+	 * the whole slot up front: a call that fails below -- empty name,
+	 * unprecached model -- must not leave an earlier call's override
+	 * active, and the success path only rewrites some fields (trail_flags
+	 * only when new_flags is nonzero), so anything not cleared here is
+	 * stale state the renderer keeps applying.  The self-only list
+	 * notices the cleared active/self flags and drops the entry (#522). */
 	entnum = NUM_FOR_EDICT(ref_ent);
 	pimp = R_GetPimpOverride(entnum);
 	if (!pimp)
@@ -528,7 +532,7 @@ static void PF_pimpmodel (void)
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
-	pimp->self_orb = pimp->self_light = false;
+	memset (pimp, 0, sizeof(*pimp));
 
 	/* An empty name is no model, the same as offset 0: setmodel(e, "") and
 	 * any compiled "" literal give a nonzero offset, and Mod_FindName("")
@@ -2220,6 +2224,48 @@ static void PF_dprint (void)
 	Con_DPrintf ("%s",PF_VarString(0));
 }
 
+/* dprintf/dprintv take a QC format string with exactly one value to
+ * substitute, spelled %s in the gamecode that uses them.  Handing the string
+ * to Con_DPrintf as the format itself lets any further conversion consume
+ * varargs that were never passed -- %n included, where libc allows it.
+ * Expand the one %s (and %% for a literal percent) by hand and print every
+ * other byte as data, which keeps the intended substitution and nothing
+ * else. */
+static void PF_DPrintFormat (const char *fmt, const char *value)
+{
+	const char	*p = fmt;
+	qboolean	substituted = false;
+
+	while (*p)
+	{
+		const char	*percent = strchr (p, '%');
+
+		if (!percent)
+		{
+			Con_DPrintf ("%s", p);
+			return;
+		}
+		if (percent > p)
+			Con_DPrintf ("%.*s", (int)(percent - p), p);
+		if (percent[1] == 's' && !substituted)
+		{
+			Con_DPrintf ("%s", value);
+			substituted = true;
+			p = percent + 2;
+		}
+		else if (percent[1] == '%')
+		{
+			Con_DPrintf ("%%");
+			p = percent + 2;
+		}
+		else
+		{
+			Con_DPrintf ("%%");
+			p = percent + 1;
+		}
+	}
+}
+
 static void PF_dprintf (void)
 {
 	char temp[256];
@@ -2232,7 +2278,7 @@ static void PF_dprintf (void)
 	else
 		sprintf (temp, "%5.1f",v);
 
-	Con_DPrintf (G_STRING(OFS_PARM0),temp);
+	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
 
 static void PF_dprintv (void)
@@ -2241,7 +2287,7 @@ static void PF_dprintv (void)
 
 	sprintf (temp, "'%5.1f %5.1f %5.1f'", G_VECTOR(OFS_PARM1)[0], G_VECTOR(OFS_PARM1)[1], G_VECTOR(OFS_PARM1)[2]);
 
-	Con_DPrintf (G_STRING(OFS_PARM0),temp);
+	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
 
 static void PF_ftos (void)
@@ -2785,6 +2831,15 @@ static void PF_lightstylestatic(void)
 	const char	*styleString;
 	client_t	*client;
 
+	/* PF_lightstyle bounds-checks its style; this sibling never did, so a
+	 * QC-supplied styleNumber wrote a known pointer over whatever follows
+	 * sv.lightstyles.  Check the float before casting: an out-of-range or
+	 * NaN float-to-int conversion is undefined before any int check runs. */
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
+	{
+		Con_DPrintf ("%s: style = %g\n", __thisfunc__, G_FLOAT(OFS_PARM0));
+		return;
+	}
 	styleNumber = G_FLOAT(OFS_PARM0);
 	value = G_FLOAT(OFS_PARM1);
 	if (value < 0)
@@ -3966,7 +4021,12 @@ static void PF_endeffect (void)
 {
 	int idx;
 
-	idx = G_FLOAT(OFS_PARM0);
+	/* The index handed back to QC by starteffect is trusted on return;
+	 * check it (as a float, before the cast) rather than indexing
+	 * sv.Effects with whatever the QC passes.  Same in turneffect and
+	 * updateeffect below. */
+	if (!(G_FLOAT(OFS_PARM1) >= 0 && G_FLOAT(OFS_PARM1) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM1);
 
 	if (!sv.Effects[idx].type)
@@ -3989,6 +4049,8 @@ static void PF_turneffect (void)
 	float *dir, *pos;
 	int idx;
 
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM0);
 	pos = G_VECTOR(OFS_PARM1);
 	dir = G_VECTOR(OFS_PARM2);
@@ -4018,6 +4080,8 @@ static void PF_updateeffect (void)
 	vec3_t tvec;
 
 	// the effect we're lookin to change is parm 0
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM0);
 	// the type of effect that it had better be is parm 1
 	type = G_FLOAT(OFS_PARM1);

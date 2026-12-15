@@ -241,6 +241,16 @@ const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatemen
 				 const dfunction_t *functions, int numfunctions,
 				 int numglobals, qboolean v6, int tail_slack);
 
+/* Returns NULL if every globaldef/fielddef has a known type and an offset --
+ * width included -- inside the globals/entityfields it indexes, else a reason
+ * string.  The defs are write targets for map/savegame parsing (ED_ParseEpair)
+ * and type_size[] indices for ED_Write/ED_Print, so an unchecked ofs/type is
+ * an arbitrary-offset write from an otherwise validated image.  Call after the
+ * byteswap loops, like PR_ValidateBytecode(). */
+const char *PR_ValidateDefs (const ddef_t *globaldefs, int numglobaldefs,
+			     const ddef_t *fielddefs, int numfielddefs,
+			     int numglobals, int entityfields);
+
 /* A vector is three words, so a vector operand on the last global reaches two
  * past it.  Older hcc builds could leave one there (`fix(hcc): pad the globals
  * block past every read the engine checks (#120)' stopped that). */

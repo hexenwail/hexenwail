@@ -2671,9 +2671,16 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 
 		if (anglehack)
 		{
+			/* com_token holds up to 1023 chars of map/savegame
+			 * text; a scalar angle needs a handful.  Copy
+			 * bounded rather than trusting the value to be
+			 * short -- an overlong one truncates and then
+			 * fails to parse as a vector, instead of smashing
+			 * this frame. */
 			char	temp[32];
-			strcpy (temp, com_token);
-			sprintf (com_token, "0 %s 0", temp);
+			q_strlcpy (temp, com_token, sizeof(temp));
+			q_snprintf (com_token, sizeof(com_token),
+				    "0 %s 0", temp);
 		}
 
 		if (!ED_ParseEpair ((void *)&ent->v, key, com_token))
@@ -3445,6 +3452,18 @@ The header is byteswapped into a local copy so this can run before PR_LoadProgs(
 has committed to the image, which is what lets the bundled-progs path reject a
 file and fall back rather than die.  CL_LoadCSProgs() relies on the same property
 for csprogs.dat.
+
+Fitting inside the file is not enough on its own: the lumps also have to be
+disjoint from each other and from the header, and the word-sized ones 4-byte
+aligned.  PR_LoadProgs() points pr_statements and pr_globals into the same
+image and QC stores write through pr_globals in place, so an image that lays
+the globals lump over the statements lump is self-modifying -- a validated
+store rewrites the operand of a statement PR_ValidateBytecode() already
+approved, and the rewritten statement then runs unchecked.  Overlap with the
+header is the same trick against the counts themselves.  hcc writes the lumps
+back to back after a string pool padded to a word boundary, so every real
+image is already disjoint and aligned; an empty lump has no bytes to overlap
+or misalign and is skipped, wherever its offset points.
 ===============
 */
 const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen)
@@ -3512,6 +3531,136 @@ const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen)
 	if (hdr.numstrings > 0 &&
 	    ((const byte *)raw)[(long)hdr.ofs_strings + hdr.numstrings - 1] != 0)
 		return "string pool is not null-terminated";
+
+	/* Disjointness and alignment, per the header comment.  The fits checks
+	 * above have already bounded every end by filelen, so the long long
+	 * products below cannot overflow and the casts back to long are safe. */
+	{
+		struct {
+			const char	*name;
+			long		start, end;
+			qboolean	align;
+		} lumps[] = {
+			{ "header", 0, (long)sizeof(hdr), false },
+			{ "statements", hdr.ofs_statements,
+			  (long)(hdr.ofs_statements +
+				 (long long)hdr.numstatements * (long long)stmtsize),
+			  true },
+			{ "globaldefs", hdr.ofs_globaldefs,
+			  (long)(hdr.ofs_globaldefs +
+				 (long long)hdr.numglobaldefs * (long long)defsize),
+			  true },
+			{ "fielddefs", hdr.ofs_fielddefs,
+			  (long)(hdr.ofs_fielddefs +
+				 (long long)hdr.numfielddefs * (long long)defsize),
+			  true },
+			{ "functions", hdr.ofs_functions,
+			  (long)(hdr.ofs_functions +
+				 (long long)hdr.numfunctions *
+				 (long long)sizeof(dfunction_t)),
+			  true },
+			{ "strings", hdr.ofs_strings,
+			  (long)hdr.ofs_strings + hdr.numstrings, false },
+			{ "globals", hdr.ofs_globals,
+			  (long)(hdr.ofs_globals +
+				 (long long)hdr.numglobals * (long long)sizeof(int)),
+			  true },
+		};
+		int		j, nlumps = (int)(sizeof(lumps) / sizeof(lumps[0]));
+
+		for (i = 0; i < nlumps; i++)
+		{
+			if (lumps[i].end == lumps[i].start)
+				continue;	/* empty: nothing to overlap */
+			if (lumps[i].align && (lumps[i].start & 3))
+			{
+				q_snprintf (reason, sizeof(reason),
+					    "%s lump is not 4-byte aligned",
+					    lumps[i].name);
+				return reason;
+			}
+			for (j = i + 1; j < nlumps; j++)
+			{
+				if (lumps[j].end == lumps[j].start)
+					continue;
+				if (lumps[i].start < lumps[j].end &&
+				    lumps[j].start < lumps[i].end)
+				{
+					q_snprintf (reason, sizeof(reason),
+						    "%s lump overlaps %s lump",
+						    lumps[i].name, lumps[j].name);
+					return reason;
+				}
+			}
+		}
+	}
+
+	return NULL;
+}
+
+/*
+===============
+PR_ValidateDefs
+
+Returns NULL if every globaldef and fielddef names a type the engine knows and
+a slot inside the lump it indexes, or a reason string naming the first one
+that does not.  Call after the byteswap loops (and after the v6 conversion,
+which produces this same ddef_t shape), like PR_ValidateBytecode().
+
+Nothing checked these before beyond fielddefs not carrying DEF_SAVEGLOBAL, yet
+the defs are dereferenced all over: ED_ParseEpair() writes a parsed map or
+savegame value at (int *)&ent->v + key->ofs, ED_Write()/ED_Print() index
+type_size[type] and scan from &ed->v + d->ofs, and the savegame globals path
+does the same into pr_globals.  A forged ofs is therefore a write at an
+attacker-chosen offset from every edict the map spawns, and a forged type an
+out-of-bounds read of the eight-entry type_size table -- from an image whose
+bytecode PR_ValidateBytecode() has just approved, because that walk never
+looks at the defs.  Width counts: a vector def on the last slot reaches two
+words past it, so ofs + type_size[type] has to fit, not just ofs.  hcc only
+emits defs for slots it allocated, so real images pass by construction.
+===============
+*/
+const char *PR_ValidateDefs (const ddef_t *globaldefs, int numglobaldefs,
+			     const ddef_t *fielddefs, int numfielddefs,
+			     int numglobals, int entityfields)
+{
+	static char	reason[128];
+	const struct {
+		const char	*name;
+		const ddef_t	*defs;
+		int		numdefs;
+		int		limit;	/* words in the lump ofs indexes */
+	} tables[] = {
+		{ "globaldef", globaldefs, numglobaldefs, numglobals },
+		{ "fielddef", fielddefs, numfielddefs, entityfields },
+	};
+	int		t, i;
+
+	for (t = 0; t < 2; t++)
+	{
+		for (i = 0; i < tables[t].numdefs; i++)
+		{
+			const ddef_t	*d = &tables[t].defs[i];
+			int		type = d->type & ~DEF_SAVEGLOBAL;
+
+			if (type > ev_pointer)
+			{
+				q_snprintf (reason, sizeof(reason),
+					    "%s %d has bad type %d",
+					    tables[t].name, i, d->type);
+				return reason;
+			}
+			if (d->ofs < 0 ||
+			    d->ofs > tables[t].limit - type_size[type])
+			{
+				q_snprintf (reason, sizeof(reason),
+					    "%s %d offset %d is outside its %d words",
+					    tables[t].name, i, d->ofs,
+					    tables[t].limit);
+				return reason;
+			}
+		}
+	}
 
 	return NULL;
 }
@@ -4050,14 +4199,23 @@ void PR_LoadProgs (void)
 	}
 
 	/* entityfields lies inside no lump, so PR_CheckProgsExtents() cannot
-	 * speak for it, yet pr_edict_size below is computed straight from it:
-	 * a negative value makes that size negative and a large one overflows
-	 * the multiply, and every edict memset() in the engine -- ED_Alloc(),
+	 * speak for it, yet pr_edict_size below is computed straight from it,
+	 * and every edict memset() in the engine -- ED_Alloc(),
 	 * ED_ClearEdict(), the savegame loader -- is sized from the result.
-	 * This is the guard CL_LoadCSProgs() already applies to csprogs.dat,
-	 * on the path that loads progs.dat.  uhexen2-6z5o. */
-	if (progs->entityfields < 0 ||
-	    progs->entityfields > (INT_MAX - (int)sizeof(edict_t)) / 4)
+	 * uhexen2-6z5o put a ceiling on it; the bounds that actually bite are
+	 * tighter at both ends.  Below sizeof(entvars_t) the edict stride
+	 * cuts through entvars_t itself -- v is edict_t's last member -- so
+	 * engine e->v writes land in the next edict's header, and past the
+	 * array for the last one.  Above INT_MAX/MAX_EDICTS the allocation
+	 * product (sv_max_edicts, itself clamped to MAX_EDICTS, times
+	 * pr_edict_size, an int product in both servers) wraps, and a
+	 * wrapped-to-small allocation is then memset at the full stride.
+	 * The progdefs CRC checked below already pins the entvars layout,
+	 * so no image that passes it can legitimately declare fewer fields
+	 * than entvars_t holds, and real gamecode declares a few hundred. */
+	if (progs->entityfields < (int)((sizeof(entvars_t) + 3) / 4) ||
+	    progs->entityfields >
+		(INT_MAX / MAX_EDICTS - (int)sizeof(edict_t)) / 4)
 		Host_Error ("%s has bad entityfields (%d)", progname, progs->entityfields);
 
 	switch (progs->crc) {
@@ -4282,9 +4440,15 @@ void PR_LoadProgs (void)
 	 * that has been shown to index outside the image.  uhexen2-1p3o,
 	 * uhexen2-im9e. */
 	{
-		const char	*bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
-							    pr_functions, progs->numfunctions,
-							    progs->numglobals, is_progs_v6, 0);
+		const char	*bad = PR_ValidateDefs (pr_globaldefs, progs->numglobaldefs,
+							pr_fielddefs, progs->numfielddefs,
+							progs->numglobals,
+							progs->entityfields);
+
+		if (!bad)
+			bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
+						   pr_functions, progs->numfunctions,
+						   progs->numglobals, is_progs_v6, 0);
 		if (bad)
 			Host_Error ("%s: %s", progname, bad);
 	}

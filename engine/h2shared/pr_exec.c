@@ -162,7 +162,10 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	float	switch_float = 0;
 	char	error_msg[256];
 
-	if (!fnum || fnum >= progs->numfunctions)
+	/* fnum reaches here from QC-writable fields (ent->v.think and
+	 * friends), so a negative value is as reachable as an oversized one
+	 * and indexes pr_functions from below. */
+	if (fnum <= 0 || fnum >= progs->numfunctions)
 	{
 		if (sv_globals.self && *sv_globals.self)
 		{
@@ -379,8 +382,8 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	case OP_MULSTOREP_V:	// e.v *= f
 		ptr = (eval_t *)((byte *)sv.edicts + b->_int);
 		c->vector[0] = (ptr->vector[0] *= a->_float);
-		c->vector[0] = (ptr->vector[1] *= a->_float);
-		c->vector[0] = (ptr->vector[2] *= a->_float);
+		c->vector[1] = (ptr->vector[1] *= a->_float);
+		c->vector[2] = (ptr->vector[2] *= a->_float);
 		break;
 
 	case OP_DIVSTORE_F:	// f /= f
