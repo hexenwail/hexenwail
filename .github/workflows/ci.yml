@@ -595,6 +595,14 @@ jobs:
       # same writes.  Run from inside each tree with the gamecode
       # buildPhase's flags plus -noot (-src would put the path into the
       # image).  hw and siege are built by hcc-hw, which has no pool (#767).
+      #
+      # Portals with -noot no longer fits the progs format: a statement
+      # operand is 16 bits, so 65536 globals at most.  It took 65523 before
+      # the jsHexen2-progs af9be56 sync added the Eidolon riderpath code,
+      # and overflows after it; the shipped portals image, built without
+      # -noot, has about 12600.  So portals is checked whenever its -noot
+      # build fits, skipped with a warning while it overflows, and any
+      # other compile failure still fails the step.
       - name: jsHexen2-hcc's shared temporaries change no value
         run: |
           set -euo pipefail
@@ -603,14 +611,26 @@ jobs:
           work=$(mktemp -d)
           cp -r gamecode/hc "$work/hc"
           chmod -R u+w "$work/hc"
-          hcc() { "$jshcc/bin/jshexen2-hcc" -noot -quiet "$@" > /dev/null; }
-          (cd "$work/hc/h2"      && hcc)
-          (cd "$work/hc/h2"      && hcc -name progs2.src)
-          (cd "$work/hc/portals" && hcc -oi -on)
+          # hcc LOG ARGS...: compile with -noot, output kept in LOG
+          hcc() {
+            local log=$1; shift
+            "$jshcc/bin/jshexen2-hcc" -noot -quiet "$@" > "$log" 2>&1
+          }
+          (cd "$work/hc/h2" && hcc "$work/h2.log") \
+            || { cat "$work/h2.log"; exit 1; }
+          (cd "$work/hc/h2" && hcc "$work/h2p2.log" -name progs2.src) \
+            || { cat "$work/h2p2.log"; exit 1; }
           out=$gamecode/share/hexenwail
           python3 tools/hcc_share_check.py "$work/hc/h2/progs.dat" "$out/data1/progs.dat"
           python3 tools/hcc_share_check.py "$work/hc/h2/progs2.dat" "$out/data1/progs2.dat"
-          python3 tools/hcc_share_check.py "$work/hc/portals/progs.dat" "$out/portals/progs.dat"
+          if (cd "$work/hc/portals" && hcc "$work/portals.log" -oi -on); then
+            python3 tools/hcc_share_check.py "$work/hc/portals/progs.dat" "$out/portals/progs.dat"
+          elif grep -q 'too many globals' "$work/portals.log"; then
+            echo "::warning::portals not checked: $(grep 'too many globals' "$work/portals.log")"
+          else
+            cat "$work/portals.log"
+            exit 1
+          fi
 
       # Under -oi a float or vector literal shares the global of a named
       # global initialised to the same value, so a write to one would
