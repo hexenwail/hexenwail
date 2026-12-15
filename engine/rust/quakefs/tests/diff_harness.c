@@ -218,6 +218,8 @@ static void normalize_diag(char *buf)
 static int err_armed;
 static int err_calls;
 static char err_buf[1024];
+/* Everything CON_Printf printed in this case, for check()s on the wording. */
+static char con_log[16384];
 
 void CON_Printf(unsigned int flags, const char *fmt, ...)
 {
@@ -230,6 +232,8 @@ void CON_Printf(unsigned int flags, const char *fmt, ...)
 	normalize_diag(err_buf);
 	rec_int(0x9911);
 	rec_str(err_buf);
+	if (strlen(con_log) + strlen(err_buf) < sizeof con_log)
+		strcat(con_log, err_buf);
 }
 
 FUNC_NORETURN void Sys_Error(const char *fmt, ...)
@@ -1465,6 +1469,150 @@ static void scenario_case_path(void)
 	rec_getters();
 }
 
+/* Malformed paks (r37 audit, bugs 13, 21 and 22).  FS_LoadPackFile used to
+ * trust the header: dirlen = 131135 claims 2048 entries and read 63 bytes past
+ * the stack directory, a truncated pak parsed uninitialised stack, a 56-byte
+ * name with no NUL was string-copied into the entries after it, and entries
+ * with a negative length or an offset past the end were kept.  Now a bad
+ * directory or a short read costs the pak and a warning, never a Sys_Error,
+ * and a bad entry is skipped on its own.  Five paks in a userdir of the
+ * case's own, so no other case sees them.  The demo base refuses a modified
+ * data1, which the one pak with good entries is, but only once every pak is
+ * mounted, so the lookups below still see exactly what was mounted. */
+static void le32(unsigned char *p, int v)
+{
+	p[0] = (unsigned char)v;
+	p[1] = (unsigned char)(v >> 8);
+	p[2] = (unsigned char)(v >> 16);
+	p[3] = (unsigned char)((unsigned)v >> 24);
+}
+
+static void pak_entry(unsigned char *e, const char *name, size_t namelen,
+		      int filepos, int filelen)
+{
+	memset(e, 0, 64);
+	memcpy(e, name, namelen);	/* namelen 56 leaves no NUL, on purpose */
+	le32(e + 56, filepos);
+	le32(e + 60, filelen);
+}
+
+static const char badpak_payload[] = "GOOD PAYLOAD";	/* 12 bytes + NUL */
+static const char badpak_longname[] =
+	"a_name_that_uses_all_fifty_six_bytes_of_the_field_x.lum";
+
+static void write_bad_paks(const char *dir)
+{
+	unsigned char b[12 + 16 + 5 * 64];
+	char p[512];
+
+	/* pak5: dirlen 131135, the stack overflow; whole file is the header. */
+	memset(b, 0, sizeof b);
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 12);
+	le32(b + 8, 131135);
+	snprintf(p, sizeof p, "%s/pak5.pak", dir);
+	write_bytes(p, b, 12);
+
+	/* pak6: one entry's worth of dirlen, but the directory is past EOF. */
+	le32(b + 8, 64);
+	le32(b + 4, 4096);
+	snprintf(p, sizeof p, "%s/pak6.pak", dir);
+	write_bytes(p, b, 12 + 64);
+
+	/* pak7: payload at 12, directory at 28: two good entries (one with a
+	 * 56-byte unterminated name) and three bad ones. */
+	memset(b, 0, sizeof b);
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 28);
+	le32(b + 8, 5 * 64);
+	memcpy(b + 12, badpak_payload, 12);
+	pak_entry(b + 28 + 0 * 64, "good.lum", 8, 12, 12);
+	pak_entry(b + 28 + 1 * 64, badpak_longname, 56, 12, 12);
+	pak_entry(b + 28 + 2 * 64, "neglen.lum", 10, 12, -1);
+	pak_entry(b + 28 + 3 * 64, "pastend.lum", 11, 1 << 20, 12);
+	pak_entry(b + 28 + 4 * 64, "", 0, 12, 12);
+	snprintf(p, sizeof p, "%s/pak7.pak", dir);
+	write_bytes(p, b, 28 + 5 * 64);
+
+	/* pak8: eight bytes, a truncated header. */
+	snprintf(p, sizeof p, "%s/pak8.pak", dir);
+	write_bytes(p, b, 8);
+
+	/* pak9: a valid directory whose only entry is unusable. */
+	memset(b, 0, sizeof b);
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 12);
+	le32(b + 8, 64);
+	pak_entry(b + 12, "allbad.lum", 10, -5, 12);
+	snprintf(p, sizeof p, "%s/pak9.pak", dir);
+	write_bytes(p, b, 12 + 64);
+}
+
+static void scenario_bad_paks(void)
+{
+	char dir[512];
+	long len;
+	unsigned int path_id = 0;
+	int refused;
+
+	snprintf(user, sizeof user, "%s/user-badpak", root);
+	mkdir(user, 0755);
+	path_join(dir, sizeof dir, user, "data1");
+	mkdir(dir, 0755);
+	write_bad_paks(dir);
+
+	con_log[0] = '\0';
+	err_armed = 1;
+	refused = setjmp(err_env) != 0;
+	if (!refused) {
+		parms_init();
+		FS_Init();
+	}
+	call(refused ? "FS_Init refused (modified demo)" : "FS_Init returned");
+	check(err_calls == 0 || strstr(err_buf, "modified games") != NULL,
+	      "bad-paks: Sys_Error for something other than the modified check: %s",
+	      err_buf);
+	err_armed = 0;
+
+	check(strstr(con_log, "pak5.pak has a bad directory (dirlen: 131135, dirofs: 12), ignored") != NULL,
+	      "bad-paks: the dirlen overflow was not refused");
+	check(strstr(con_log, "pak6.pak has a bad directory (dirlen: 64, dirofs: 4096), ignored") != NULL,
+	      "bad-paks: a directory past EOF was not refused");
+	check(strstr(con_log, "pak8.pak is not a packfile, ignored") != NULL,
+	      "bad-paks: a truncated header was not refused");
+	check(strstr(con_log, "pak9.pak: entry allbad.lum lies outside the packfile, skipped") != NULL
+	      && strstr(con_log, "pak9.pak has no usable files, ignored") != NULL,
+	      "bad-paks: a pak with no usable entries was kept");
+	check(strstr(con_log, "pak7.pak: entry neglen.lum lies outside the packfile, skipped") != NULL,
+	      "bad-paks: a negative filelen was kept");
+	check(strstr(con_log, "pak7.pak: entry pastend.lum lies outside the packfile, skipped") != NULL,
+	      "bad-paks: an entry past EOF was kept");
+	check(strstr(con_log, "pak7.pak: entry 4 has no name, skipped") != NULL,
+	      "bad-paks: a nameless entry was kept");
+	check(strstr(con_log, "pak7.pak (2 files)") != NULL,
+	      "bad-paks: pak7 should mount with exactly its two good entries");
+
+	call("look up what pak7 kept and what it skipped");
+	len = FS_OpenFile("good.lum", NULL, &path_id);
+	rec_long(len);
+	check(len == 12, "bad-paks: good.lum length %ld, want 12", len);
+	len = FS_OpenFile(badpak_longname, NULL, &path_id);
+	rec_long(len);
+	check(len == 12, "bad-paks: the 56-byte name was not found (%ld)", len);
+	{
+		byte *p = FS_LoadMallocFile("good.lum", &path_id);
+		check(p && !strcmp((char *)p, badpak_payload), "bad-paks: good.lum content");
+		if (p) { rec_str((char *)p); free(p); } else rec_int(-1);
+	}
+	rec_long(FS_OpenFile("neglen.lum", NULL, &path_id));
+	rec_long(FS_OpenFile("pastend.lum", NULL, &path_id));
+	rec_long(FS_OpenFile("allbad.lum", NULL, &path_id));
+	check(FS_OpenFile("neglen.lum", NULL, &path_id) < 0
+	      && FS_OpenFile("pastend.lum", NULL, &path_id) < 0
+	      && FS_OpenFile("allbad.lum", NULL, &path_id) < 0,
+	      "bad-paks: a skipped entry is still reachable");
+}
+
 /* The demo as a pk3 (#130), on a base of its own.  797 members is the demo
  * pak's count, so the archive is a whole Raven pak and FS_Init must say demo
  * and not modified; 796 is not, and anything beside it is a mod: the demo
@@ -1724,6 +1872,7 @@ int main(int argc, char **argv)
 		run_case("init", scenario_init);
 	if (!only || !strcmp(only, "pak"))
 		run_case("pak", scenario_pak);
+		run_case("bad-paks", scenario_bad_paks);
 	if (!only || !strcmp(only, "zip"))
 		run_case("zip", scenario_zip);
 	if (!only || !strcmp(only, "lists"))
