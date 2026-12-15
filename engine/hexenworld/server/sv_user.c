@@ -1541,7 +1541,7 @@ void SV_ExecuteClientMessage (client_t *cl)
 
 		case clc_get_effect:
 			c = MSG_ReadByte();
-			if (sv.Effects[c].type)
+			if (c >= 0 && c < MAX_EFFECTS && sv.Effects[c].type)
 			{
 				Con_Printf("Getting effect %d\n",(int)c);
 				SV_SendEffect(&host_client->netchan.message, c);

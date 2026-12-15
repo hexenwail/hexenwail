@@ -183,6 +183,11 @@ This error checks and tracks the total number of entities
 */
 static entity_t *CL_EntityNum (int num)
 {
+	/* Entity numbers arrive as signed shorts (or -1 from a truncated
+	 * packet); only the upper bound was checked, so a negative number
+	 * indexed before cl_entities[]. */
+	if (num < 0)
+		Host_Error ("%s: %i is an invalid number", __thisfunc__, num);
 	if (num >= cl.num_entities)
 	{
 		if (num >= MAX_EDICTS)
@@ -810,11 +815,14 @@ static void CL_ParseUpdate (int bits)
 		build_ent.alpha = ent->baseline.alpha;
 	}
 
-	if (cl.need_build)
+	if (cl.need_build && cl.frames[1].count < MAX_CLIENT_STATES*2)
 	{	// new sequence, first valid frame
 		set_ent = &cl.frames[1].states[cl.frames[1].count];
 		cl.frames[1].count++;
 	}
+	/* Past capacity the state is dropped into dummy: a server that
+	 * never sends svc_reference must not walk count off the array.
+	 * The entity itself is still updated below. */
 	else
 		set_ent = &dummy;
 
@@ -845,7 +853,7 @@ static void CL_ParseUpdate (int bits)
 	if (bits & U_MODEL)
 	{
 		modnum = MSG_ReadShort ();
-		if (modnum >= MAX_MODELS)
+		if (modnum < 0 || modnum >= MAX_MODELS)
 			Host_Error ("%s: bad modnum", __thisfunc__);
 	}
 	else	modnum = ref_ent->modelindex;
@@ -1083,7 +1091,7 @@ Server information pertaining to this client only
 */
 static void CL_ParseClientdata (int bits)
 {
-	int	i, j;
+	int	i;
 
 	if (bits & SU_VIEWHEIGHT)
 	{
@@ -1127,19 +1135,9 @@ static void CL_ParseClientdata (int bits)
 		cl.punchtime = cl.time;
 	}
 
-	/*
-	if (bits & SU_ITEMS)
-		i = MSG_ReadLong ();
-	*/
-
-	if (cl.items != i)
-	{	// set flash times
-		Sbar_Changed();
-		for (j = 0; j < 32; j++)
-			if ((i & (1<<j)) && !(cl.items & (1<<j)))
-				cl.ex_inventory[0].item_gettime[j] = cl.time;
-		cl.items = i;
-	}
+	/* No SU_ITEMS on the wire any more (the bit was recycled); the
+	 * old compare/flash block here read the punchangle loop counter
+	 * and forced cl.items = 3 on every packet.  Removed. */
 
 	cl.onground = ((bits & SU_ONGROUND) != 0);
 	cl.inwater  = ((bits & SU_INWATER)  != 0);
@@ -1299,7 +1297,7 @@ void CL_NewTranslation (int slot)
 	byte	*dest, *source, *sourceA, *sourceB, *colorA, *colorB;
 #endif
 
-	if (slot >= cl.maxclients)
+	if (slot < 0 || slot >= cl.maxclients)
 		Sys_Error ("%s: slot > cl.maxclients", __thisfunc__);
 	if (!cl.scores[slot].playerclass)
 		return;
@@ -1365,6 +1363,10 @@ static void CL_ParseStatic (void)
 	CL_ParseBaseline (ent);
 
 // copy it to the current state
+	if (ent->baseline.modelindex < 0 ||
+	    ent->baseline.modelindex >= MAX_MODELS)
+		Host_Error ("%s: bad modelindex %i", __thisfunc__,
+			    ent->baseline.modelindex);
 	ent->model = cl.model_precache[ent->baseline.modelindex];
 	ent->frame = ent->baseline.frame;
 	ent->colormap = vid.colormap;
@@ -1808,12 +1810,15 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_setview:
-			cl.viewentity = MSG_ReadShort ();
+			i = MSG_ReadShort ();
+			/* Dereferenced every frame; clamp like the HW client. */
+			if (i >= 0 && i < MAX_EDICTS)
+				cl.viewentity = i;
 			break;
 
 		case svc_lightstyle:
 			i = MSG_ReadByte ();
-			if (i >= MAX_LIGHTSTYLES)
+			if (i < 0 || i >= MAX_LIGHTSTYLES)
 				Sys_Error ("svc_lightstyle > MAX_LIGHTSTYLES");
 			q_strlcpy (cl_lightstyle[i].map, MSG_ReadString(), MAX_STYLESTRING);
 			cl_lightstyle[i].length = strlen(cl_lightstyle[i].map);
@@ -1868,7 +1873,7 @@ void CL_ParseServerMessage (void)
 		case svc_updatename:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updatename > MAX_CLIENTS", __thisfunc__);
 			q_strlcpy (cl.scores[i].name, MSG_ReadString(), MAX_SCOREBOARDNAME);
 			break;
@@ -1876,7 +1881,7 @@ void CL_ParseServerMessage (void)
 		case svc_updateclass:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updateclass > MAX_CLIENTS", __thisfunc__);
 			cl.scores[i].playerclass = (float)MSG_ReadByte();
 			CL_NewTranslation(i); // update the color
@@ -1885,7 +1890,7 @@ void CL_ParseServerMessage (void)
 		case svc_updatefrags:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updatefrags > MAX_CLIENTS", __thisfunc__);
 			cl.scores[i].frags = MSG_ReadShort ();
 			break;
@@ -1897,7 +1902,7 @@ void CL_ParseServerMessage (void)
 		case svc_updatecolors:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updatecolors > MAX_CLIENTS", __thisfunc__);
 			cl.scores[i].colors = MSG_ReadByte ();
 			CL_NewTranslation (i);
@@ -2152,7 +2157,7 @@ void CL_ParseServerMessage (void)
 				k = MSG_ReadShort();
 				if (cl.need_build)
 					cl.RemoveList[i] = k;
-				if (k >= MAX_EDICTS)
+				if (k < 0 || k >= MAX_EDICTS)
 					Host_Error("%s: Entity %d exceeds MAX_EDICTS (%d)", __thisfunc__, k, MAX_EDICTS);
 				ent = CL_EntityNum (k);
 				ent->baseline.flags &= ~BE_ON;

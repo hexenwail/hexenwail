@@ -290,6 +290,9 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 	idx = MSG_ReadByte();
 	wire_type = MSG_ReadByte();
+	/* -1 is MSG_ReadByte's truncated-packet sentinel, not a slot. */
+	if (idx < 0 || idx >= MAX_EFFECTS)
+		return;
 	if (cl.Effects[idx].type)
 		CL_FreeEffect(idx);
 
@@ -1362,6 +1365,8 @@ void CL_EndEffect (void)
 
 	idx = MSG_ReadByte();
 
+	if (idx < 0 || idx >= MAX_EFFECTS)
+		return;
 	CL_FreeEffect(idx);
 }
 
