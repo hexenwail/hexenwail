@@ -117,9 +117,6 @@ VERT_OUT(3) out vec2 v_worldxy;
  * program to match; the tangent-space maths is invariant under the pure
  * rotation between the two frames.  uhexen2-4kcb. */
 VERT_OUT(4) out highp vec3 v_matpos;
-/* TextEff chrome (#809): R_TextEff_ChromeWanted keeps chrome models out of
- * this path, so the fragment stage never reads it here. */
-VERT_OUT(7) out highp vec2 v_chromeuv;
 /* Clustered dynamic lighting on alias models (uhexen2-waum).  No #ifndef
  * GL_ES around these, unlike salias_vert.glsl: this stage has no ES arm. */
 VERT_OUT(5) out highp vec3 v_eyepos;
@@ -227,7 +224,6 @@ void main() {
     v_worldxy = world_pos.xy;
     v_fogdist = distance(world_pos, u_eyepos);
     v_matpos = world_pos - u_eyepos;
-    v_chromeuv = vec2(0.0);
     v_eyepos = (u_lightview * vec4(world_pos, 1.0)).xyz;
     /* Per instance, because one instanced draw mixes entities whose CPU
      * lighting came from different arms of R_DrawAliasModel's branch chain

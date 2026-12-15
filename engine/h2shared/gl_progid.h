@@ -71,6 +71,10 @@ typedef enum {
 	RPROG_PARTICLE_GPU,
 	RPROG_ALIAS_INSTANCED,
 	RPROG_ALIAS_INSTANCED_NP,
+	RPROG_WORLD_TEXEFF,		/* jsHexen2 TextEff shine / overlay / chrome twins (#809): */
+	RPROG_WORLD_OPAQUE_TEXEFF,	/* "#define TEXEFF 1" on both stages, picked only while */
+	RPROG_ALIAS_TEXEFF,		/* an effect is on, so off draws master's programs */
+	RPROG_SKELETAL_TEXEFF,
 	/* gl_postprocess.c */
 	RPROG_POSTPROCESS,
 	RPROG_BLOOM_BRIGHT,

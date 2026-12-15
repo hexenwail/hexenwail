@@ -476,6 +476,11 @@ void R_TextEff_SetupFrame (double time)
 	R_SetWorldDetail (cur_detail ? strength : 0.0f,
 			  R_TextEff_Clamp (r_detail_scale.value, 0.01f, 4096.0f, 1.0f));
 
+	/* The world programs for this view (#809): the TextEff twins only while
+	 * a shine or overlay map can be drawn, master's pair otherwise. */
+	GL_SelectWorldTexEff ((r_shiny.integer || r_rusty.integer) &&
+			      (texeff_loaded & ~((1u << TEXEFF_MAP_SHINYMODEL) | (1u << TEXEFF_MAP_SHINYMODEL2))));
+
 	/* No texture is bound yet this view, so nothing may shine: a world
 	 * path that draws without R_TextEff_BindWorldTexture must not inherit
 	 * the last texture of the previous view. */
@@ -658,6 +663,11 @@ qboolean R_TextEff_SetAliasChrome (const entity_t *e)
 void R_TextEff_ClearAliasChrome (void)
 {
 	memset (&alias_chrome, 0, sizeof(alias_chrome));
+}
+
+qboolean R_TextEff_AliasChromeOn (void)
+{
+	return alias_chrome.strength2 > 0.0f;
 }
 
 qboolean R_TextEff_AliasChrome (float *scale, float *drift2)

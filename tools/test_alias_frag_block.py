@@ -36,6 +36,32 @@ from pathlib import Path
 import re
 import sys
 
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
+
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
 errors = []
@@ -229,7 +255,7 @@ if sorted(int(b) for b, _, _ in samplers) != list(range(len(samplers))):
 if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", fcode):
     errors.append(f"LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures and the light "
                   f"grid's storage texture in set 2 ({len(samplers) + 1})")
-desk = re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", fcode, re.S)
+desk = gles_desk_blocks(fcode)
 deskall = "".join(desk)
 for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
              '#include "alias_dlight.inc"', "ClusteredAliasDlight(lit, v_eyepos, v_dlightscale)"):
@@ -370,6 +396,13 @@ builds = {
                      r"GL_InitOITProgramSplit\(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT\);"),
     "skeletal": (row("RPROG_SKELETAL", V, "sskeletal_vert", "sskeletal.vert", H, "salias.frag"),
                  r"GL_InitProgramSplit\(&gl_shader_skeletal, RPROG_SKELETAL\);"),
+    # the jsHexen2 TextEff twins (#809)
+    "alias_texeff": (row("RPROG_ALIAS_TEXEFF", V + " GLSL_TEXEFF", "salias_vert", "salias_texeff.vert",
+                         H + " GLSL_TEXEFF", "salias_texeff.frag"),
+                     r"GL_InitProgramSplit\(&gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF\);"),
+    "skeletal_texeff": (row("RPROG_SKELETAL_TEXEFF", V + " GLSL_TEXEFF", "sskeletal_vert", "sskeletal_texeff.vert",
+                            H + " GLSL_TEXEFF", "salias_texeff.frag"),
+                        r"GL_InitProgramSplit\(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF\);"),
     "skeletal_np": (row("RPROG_SKELETAL_NP", VNP, "sskeletal_vert", "sskeletal_np.vert", NP,
                         "salias_np.frag"),
                     r"GL_InitProgramSplit\(&gl_shader_skeletal_np, RPROG_SKELETAL_NP\);"),

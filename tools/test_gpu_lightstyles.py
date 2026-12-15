@@ -32,6 +32,32 @@ from pathlib import Path
 import re
 import sys
 
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
+
 ROOT = Path(__file__).resolve().parents[1]
 rs = (ROOT / "engine/hexen2/gl_rsurf.c").read_text()
 SH = ROOT / "engine/shaders"
@@ -73,7 +99,7 @@ if "if (surf->flags & SURF_DRAWTILED)" not in reb or "SURF_DRAWTURB" in reb:
 
 for frag in ("sworld_frag", "sworld_opaque_frag"):
     body = (SH / f"{frag}.glsl").read_text()
-    desk = "".join(re.findall(r"#ifndef GL_ES\n(.*?)#endif", body, re.S))
+    desk = "".join(gles_desk_blocks(body, upto_else=False))
     for need in ('#include "lmstyles.inc"', "uniform sampler2D u_lmlayer1;", "uniform sampler2D u_lmlayer2;",
                  "uniform sampler2D u_lmlayer3;"):
         if need not in desk:

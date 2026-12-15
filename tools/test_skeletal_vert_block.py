@@ -350,8 +350,8 @@ GOLDEN = {
         "v_matpos = eyepos . xyz ; "
         "v_eyepos = eyepos . xyz ; "
         "v_dlightscale = u_alias_dlight ; "
-        "v_chromeuv = vec2 ( 0.0 ) ; if ( u_chrome_on > 0.5 ) "
-        "v_chromeuv = ChromeUV ( u_chrome_eye , skinned_pos , skinned_normal , u_chrome_scale , u_chrome_drift ) ; "
+        "# ifdef TEXEFF v_chromeuv = vec2 ( 0.0 ) ; if ( u_chrome_on > 0.5 ) "
+        "v_chromeuv = ChromeUV ( u_chrome_eye , skinned_pos , skinned_normal , u_chrome_scale , u_chrome_drift ) ; # endif "
         "gl_Position = u_mvp * vec4 ( skinned_pos , 1.0 ) ; }",
 }
 TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S"
@@ -466,6 +466,9 @@ BUILDS = {
                      r"GL_InitOITProgramSplit\(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT\);"),
     "skeletal_np_oit": (row("RPROG_SKELETAL_NP_OIT", "GLSL_VERT_HEADER GLSL_NOPERSP", "sskeletal_np.vert"),
                         r"GL_InitOITProgramSplit\(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT\);"),
+    # the jsHexen2 TextEff twin (#809)
+    "skeletal_texeff": (row("RPROG_SKELETAL_TEXEFF", "GLSL_VERT_HEADER GLSL_TEXEFF", "sskeletal_texeff.vert"),
+                        r"GL_InitProgramSplit\(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF\);"),
 }
 gsc = strip(gl_shader)
 
@@ -491,8 +494,8 @@ for name, pair in BUILDS.items():
             errors.append(f"{name}: expected one {what} {b[:70]}..., found {len(found)}")
         elif not desktop_only(found[0].start()):
             errors.append(f"{name}'s {what} is outside #ifndef USE_GLES; shader storage blocks are not ES 3.00")
-if len(re.findall(r"\bsskeletal_vert\b", gsc)) != 4:
-    errors.append(f"sskeletal_vert is referenced {len(re.findall(r'sskeletal_vert', gsc))} times in gl_shader.c code, expected the 4 rows")
+if len(re.findall(r"\bsskeletal_vert\b", gsc)) != 5:
+    errors.append(f"sskeletal_vert is referenced {len(re.findall(r'sskeletal_vert', gsc))} times in gl_shader.c code, expected the 5 rows")
 
 gp = re.search(r"typedef struct glprogram_s \{(.*?)\} glprogram_t;", shader_h, re.S)
 gpf = set(re.findall(r"GLint\s+(\w+)", strip(gp.group(1)))) if gp else set()

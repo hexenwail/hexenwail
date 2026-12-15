@@ -38,6 +38,32 @@ import hashlib
 import re
 import sys
 
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
+
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
 errors = []
@@ -266,14 +292,14 @@ def digest(fns):
 # All four moved with #808's jsHexen2 TextEff maps, which both tiers draw: the
 # detail modulate (DetailUV) and the TextEff caustics modulate (caustics.inc);
 # the procedural arm keeps master's expression (tools/test_texteff_wiring.py).
-# All four moved again with #809's TextEff shine and overlay (texteff.inc
-# ShinyUV): every added statement is behind u_shiny.x / u_rusty, and with them
-# taken out the bodies hash to #808's pins (tools/test_texteff_chrome.py).
+# #809's TextEff shine and overlay sit under #ifdef TEXEFF, which only the
+# world_texeff twins define, so these pins (the plain programs) are #808's
+# unchanged; tools/test_texteff_chrome.py pins the twins' code.
 GOLDEN = {
-    ("sworld_frag", "desk"): "d397e5097784c045",
-    ("sworld_frag", "es"): "be5acdd5481e677a",
-    ("sworld_opaque_frag", "desk"): "c1a1f61caa6a05aa",
-    ("sworld_opaque_frag", "es"): "04c635728a580632",
+    ("sworld_frag", "desk"): "6010ea620a1de7d2",
+    ("sworld_frag", "es"): "63a8203080034e3f",
+    ("sworld_opaque_frag", "desk"): "4ae31170468ea0a8",
+    ("sworld_opaque_frag", "es"): "5ea61d52043e7a17",
 }
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
@@ -323,7 +349,7 @@ for f in FRAGS:
     if f == "sworld_opaque_frag" and (arm or "oit.inc" in code
                                       or text.count("FRAG_OUT(0) out vec4 fragColor;\n") != 1):
         errors.append("sworld_opaque_frag.glsl has no OIT twin: one plain colour output, no oit.inc")
-    desk = "".join(re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", code, re.S))
+    desk = "".join(gles_desk_blocks(code))
     for want in ("sampler2D u_lmlayer1", "sampler2D u_lmlayer2", "sampler2D u_lmlayer3",
                  "samplerCubeArrayShadow u_dlshadowmap", '#include "dlshadow.inc"',
                  '#include "lightgrid.inc"', '#include "world_dlight.inc"', '#include "lmstyles.inc"',
@@ -356,7 +382,7 @@ for f in FRAGS:
                           "updates GOLDEN (--golden)")
     ez = re.findall(r"layout\s*\(\s*early_fragment_tests\s*\)\s*in\s*;", code)
     if f == "sworld_opaque_frag":
-        if len(ez) != 1 or "layout(early_fragment_tests) in;" not in "".join(re.findall(r"#ifndef GL_ES\n(.*?)#endif", code, re.S)):
+        if len(ez) != 1 or "layout(early_fragment_tests) in;" not in "".join(gles_desk_blocks(code, upto_else=False)):
             errors.append("sworld_opaque_frag.glsl must declare early_fragment_tests once, under #ifndef GL_ES "
                           "(Hi-Z on the opaque world, uhexen2-5c6r)")
         if re.search(r"\bdiscard\b", code):

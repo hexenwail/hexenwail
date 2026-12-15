@@ -1363,6 +1363,10 @@ static const glprogram_t *R_AliasProgram (void)
 {
 	qboolean oit = OIT_InPass();
 
+	/* A chromed entity takes the TextEff twin (#809); everything else the
+	 * program it always did.  The OIT and affine twins carry no chrome. */
+	if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program)
+		return &gl_shader_alias_texeff;
 	if (R_SoftEmuMdlWarp())
 	{
 		const glprogram_t *np = oit ? &gl_shader_alias_np_oit : &gl_shader_alias_np;
@@ -1377,6 +1381,8 @@ static const glprogram_t *R_SkeletalProgram (void)
 {
 	qboolean oit = OIT_InPass();
 
+	if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program)
+		return &gl_shader_skeletal_texeff;	/* #809, as R_AliasProgram */
 	if (R_SoftEmuMdlWarp())
 	{
 		const glprogram_t *np = oit ? &gl_shader_skeletal_np_oit : &gl_shader_skeletal_np;

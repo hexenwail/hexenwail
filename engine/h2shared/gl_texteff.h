@@ -125,6 +125,8 @@ void	R_TextEff_BindWorldTexture (const texture_t *t);
 qboolean	R_TextEff_ChromeWanted (const qmodel_t *m);
 qboolean	R_TextEff_SetAliasChrome (const entity_t *e);
 void		R_TextEff_ClearAliasChrome (void);
+/* Whether the entity being drawn has chrome: R_AliasProgram's pick (#809). */
+qboolean	R_TextEff_AliasChromeOn (void);
 /* The current entity's uv scale and drift, false when it has no chrome. */
 qboolean	R_TextEff_AliasChrome (float *scale, float *drift2);
 /* The eye in the space a column-major modelview maps from; false if singular. */

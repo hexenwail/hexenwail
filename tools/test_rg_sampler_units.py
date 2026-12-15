@@ -403,6 +403,8 @@ def header_defines(header):
         d["NOPERSP"] = "1"
     if "GLSL_OIT_TWIN" in header:
         d["OIT"] = "1"
+    if "GLSL_TEXEFF" in header:
+        d["TEXEFF"] = "1"     # the jsHexen2 TextEff twins (#809)
     for m in re.finditer(r'#define (\w+) (\w+)\\n', header):
         d[m.group(1)] = m.group(2)
     return d

@@ -90,6 +90,12 @@ extern glprogram_t	gl_shader_skeletal;	/* PV_IQM bone-weighted skinning (desktop
  * draw by R_SoftEmuMdlWarp; identical to their siblings otherwise.  uhexen2-ktjv. */
 extern glprogram_t	gl_shader_alias_np;
 extern glprogram_t	gl_shader_skeletal_np;
+/* The jsHexen2 TextEff twins (#809), "#define TEXEFF 1": chrome on the alias
+ * pair, picked by R_AliasProgram / R_SkeletalProgram for a chromed entity;
+ * the world pair is swapped in per view by GL_SelectWorldTexEff. */
+extern glprogram_t	gl_shader_alias_texeff;
+extern glprogram_t	gl_shader_skeletal_texeff;
+qboolean	GL_SelectWorldTexEff (qboolean on);
 
 extern GLuint		gl_null_fb_texture;	/* 1x1 black sentinel for u_texture2 (uhexen2-sjvf) */
 extern GLuint		gl_flat_normal_texture;	/* 1x1 (128,128,255) flat normal, sentinel for u_texture3 (uhexen2-mfql) */

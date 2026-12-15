@@ -44,7 +44,10 @@ import sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
-ROOT = Path(ap.parse_args().root)
+ap.add_argument("--print-off-pins", metavar="SHADER_DIR",
+                help="print stage_digest pins for the stages in SHADER_DIR (master's) and exit")
+ARGS = ap.parse_args()
+ROOT = Path(ARGS.root)
 errors = []
 
 
@@ -340,78 +343,155 @@ if amain:
     if not (0 <= i_ms < i_ch < i_ca):
         errors.append("salias_frag: the chrome must multiply after `+= matspec`, before the caustics")
 
-# With #809's statements taken back out, both world stages hash to #808's
-# pins: everything else in them is token for token what #812 merged, on both
-# tiers.  (test_world_frag_block.py's own GOLDEN pins the whole of the new
-# bodies.)  Its digest is run on a scratch copy holding the stripped stages.
-PINS_808 = {("sworld_frag", "desk"): "6010ea620a1de7d2", ("sworld_frag", "es"): "63a8203080034e3f",
-            ("sworld_opaque_frag", "desk"): "4ae31170468ea0a8", ("sworld_opaque_frag", "es"): "5ea61d52043e7a17"}
+
+# ------------------------------------------------- off is master's program
+# Every #809 statement, varying, sampler and include is under #ifdef TEXEFF,
+# and only the TEXEFF twins define it, so the programs the GPU runs while the
+# effects are off are the stages as master (#812) had them.  Pinned: each
+# affected stage, as each arm the engine and the offline builds compile it
+# (desktop, ES, Vulkan, OIT, affine, affine OIT), preprocessed with its
+# includes expanded and comments out, hashes to what master's sources gave.
+# The one allowance is the uniform blocks' new trailing members (and their
+# alias #defines): a block is one layout for every program that reads it, so
+# the off programs declare them and read none.
+OFF_ALLOWED = re.compile(r"\b(u_wfshiny|u_wfrusty|u_afchrome|u_avchrome|u_avchromed|u_shiny|u_rusty|"
+                         r"u_alias_chrome|u_chrome_eye|u_chrome_scale|u_chrome_drift|u_chrome_on)\b")
+OFF_ARMS = {"desk": (), "es": ("GL_ES",), "vk": ("VULKAN",), "oit": ("OIT",), "np": ("NOPERSP",),
+            "np_oit": ("NOPERSP", "OIT")}
+OFF_STAGES = {"sworld_vert": ("desk", "es", "vk"), "sworld_frag": ("desk", "es", "vk", "oit"),
+              "sworld_opaque_frag": ("desk", "es", "vk"),
+              "salias_vert": ("desk", "es", "vk", "np"),
+              "salias_frag": ("desk", "es", "vk", "oit", "np", "np_oit"),
+              "sskeletal_vert": ("desk", "vk", "np"), "salias_inst_vert": ("desk", "vk", "np")}
+# master 4110ffa95's stages through stage_digest, frozen (regenerate with
+# --print-off-pins <dir holding master's engine/shaders>)
+OFF_PINS = {
+    ("sworld_vert", "desk"): "2339c1ac32cbc530",
+    ("sworld_vert", "es"): "2339c1ac32cbc530",
+    ("sworld_vert", "vk"): "bb60a4e938c81f0d",
+    ("sworld_frag", "desk"): "b5968e156f05c960",
+    ("sworld_frag", "es"): "7f0a4f48d01abd23",
+    ("sworld_frag", "vk"): "0010a7c24a6357d2",
+    ("sworld_frag", "oit"): "451d8ba666f56ada",
+    ("sworld_opaque_frag", "desk"): "56edcd5138ab3495",
+    ("sworld_opaque_frag", "es"): "7ea117a3fa33c3e3",
+    ("sworld_opaque_frag", "vk"): "f9d14c806e07eff4",
+    ("salias_vert", "desk"): "6ac21817e6a646c7",
+    ("salias_vert", "es"): "456e90b9ab536ce8",
+    ("salias_vert", "vk"): "101c401be5b41bdc",
+    ("salias_vert", "np"): "7dfd1b439ea6919b",
+    ("salias_frag", "desk"): "2b6f854431c35030",
+    ("salias_frag", "es"): "b11a59e7d708105d",
+    ("salias_frag", "vk"): "a1cd9b96c9b642ee",
+    ("salias_frag", "oit"): "d5784ab5201bedcc",
+    ("salias_frag", "np"): "12cf8f89353b23ee",
+    ("salias_frag", "np_oit"): "6e8d48d16bf5dd28",
+    ("sskeletal_vert", "desk"): "264d5289b26872f7",
+    ("sskeletal_vert", "vk"): "3920d2be766e7b92",
+    ("sskeletal_vert", "np"): "64ca250fdccc1703",
+    ("salias_inst_vert", "desk"): "955468813a027c36",
+    ("salias_inst_vert", "vk"): "9407362f20d83130",
+    ("salias_inst_vert", "np"): "e2b1090ba84f48ba",
+}
 
 
-def strip809(s, oit):
-    s = s.replace('#include "texteff.inc"\n', "")
-    s, k1 = re.subn(r"(#ifndef OIT\n)?    /\* jsHexen2 TextEff shine and overlay \(#809\).*?"
-                    r"        tex\.rgb = mix\(tex\.rgb, rust\.rgb, rust\.a\);\n    \}\n(#endif\n)?", "", s, flags=re.S)
-    s, k2 = re.subn(r"(#ifndef OIT\n)?    /\* The shine multiplies everything.*?color\.rgb \*= shine;\n(#endif\n)?",
-                    "", s, flags=re.S)
-    return s, k1 == 1 and k2 == 1
+def _expand(text, shdir):
+    for _ in range(32):
+        m = re.search(r'#include "([^"]+)"', text)
+        if not m:
+            break
+        text = text.replace(f'#include "{m.group(1)}"\n', (shdir / m.group(1)).read_text())
+    return text
 
 
-def check_808_pins():
-    import shutil
-    import subprocess
-    import tempfile
-    with tempfile.TemporaryDirectory() as tmp:
-        t = Path(tmp)
-        for d in ("engine/shaders", "engine/h2shared", "tools"):
-            shutil.copytree(ROOT / d, t / d)
-        for f in ("sworld_frag", "sworld_opaque_frag"):
-            p = t / f"engine/shaders/{f}.glsl"
-            s, ok = strip809(p.read_text(), f == "sworld_frag")
-            if not ok:
-                errors.append(f"{f}: cannot find #809's fetch and apply blocks to strip (the gate pins their text)")
-                return
-            p.write_text(s)
-        r = subprocess.run([sys.executable, "-I", str(t / "tools/test_world_frag_block.py"), "--golden"],
-                           capture_output=True, text=True)
-        got = {(m.group(1), m.group(2)): m.group(3) for m in
-               re.finditer(r"\('(\w+)', '(\w+)'\) ([0-9a-f]{16})", r.stdout)}
-        for k, want in PINS_808.items():
-            if got.get(k) != want:
-                errors.append(f"{k[0]} ({k[1]}) without #809's statements hashes to {got.get(k)}, #808 pinned "
-                              f"{want}: something outside the u_shiny / u_rusty branches changed")
+def _preprocess(text, defined):
+    out, stack, defs = [], [], set(defined)
+
+    def live():
+        return all(x[0] for x in stack)
+
+    def ev(expr):
+        e = re.sub(r"defined\s*\(\s*(\w+)\s*\)|defined\s+(\w+)",
+                   lambda m: "1" if (m.group(1) or m.group(2)) in defs else "0", expr)
+        e = re.sub(r"\b[A-Za-z_]\w*\b", "0", e)
+        return bool(eval(e.replace("&&", " and ").replace("||", " or ").replace("!", " not ")))
+    for line in text.split("\n"):
+        m = re.match(r"\s*#\s*(ifdef|ifndef|if|elif|else|endif|define|undef)\b\s*(.*)", line)
+        if not m:
+            if live():
+                out.append(line)
+            continue
+        d, rest = m.group(1), m.group(2).strip()
+        if d in ("ifdef", "ifndef"):
+            v = (rest.split()[0] in defs) == (d == "ifdef")
+            stack.append([v, v])
+        elif d == "if":
+            v = ev(rest)
+            stack.append([v, v])
+        elif d == "elif":
+            v = not stack[-1][1] and ev(rest)
+            stack[-1] = [v, stack[-1][1] or v]
+        elif d == "else":
+            stack[-1] = [not stack[-1][1], True]
+        elif d == "endif":
+            stack.pop()
+        elif d == "define" and live():
+            defs.add(rest.split("(")[0].split()[0])
+            out.append(line)
+        elif d == "undef" and live():
+            defs.discard(rest.split()[0])
+    return "\n".join(out)
 
 
-check_808_pins()
+def stage_digest(shdir, stage, arm):
+    import hashlib
+    t = strip(_preprocess(strip(_expand((shdir / f"{stage}.glsl").read_text(), shdir)), OFF_ARMS[arm]))
+    lines = [" ".join(l.split()) for l in t.split("\n")]
+    lines = [l for l in lines if l and not OFF_ALLOWED.search(l)]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+
+
+_pins_dir = ARGS.print_off_pins
+if _pins_dir:
+    for st, arms in OFF_STAGES.items():
+        for arm in arms:
+            print(f'    ("{st}", "{arm}"): "{stage_digest(Path(_pins_dir), st, arm)}",')
+    sys.exit(0)
+for st, arms in OFF_STAGES.items():
+    for arm in arms:
+        got = stage_digest(ROOT / "engine/shaders", st, arm)
+        if got != OFF_PINS.get((st, arm)):
+            errors.append(f"{st} ({arm}) without TEXEFF hashes to {got}, master's was {OFF_PINS.get((st, arm))}: "
+                          "an effects-off program is no longer master's")
+for st in ("sworld_vert", "sworld_frag", "sworld_opaque_frag", "salias_vert", "salias_frag", "sskeletal_vert"):
+    if "#ifdef TEXEFF" not in read(f"engine/shaders/{st}.glsl"):
+        errors.append(f"{st}: the #809 code must sit under #ifdef TEXEFF")
 
 # ------------------------------------------------------------ sampler budget
 for name, src in WORLD.items():
     raw = read(f"engine/shaders/{name}.glsl")
-    decl = [m.start() for m in re.finditer(r"FRAG_TEX\((\d+)\) uniform sampler2D u_(shiny|rusty)tex;", raw)]
-    if len(decl) != 2:
-        errors.append(f"{name}: want u_shinytex and u_rustytex declared once each")
-    slots = sorted(int(m.group(1)) for m in re.finditer(r"FRAG_TEX\((\d+)\) uniform \w+ \w*\s*u_(shiny|rusty)tex", raw))
-    if slots != [11, 12]:
-        errors.append(f"{name}: shine and overlay samplers at {slots}, want [11, 12] after the 0..10 block")
-src = read("engine/shaders/sworld_frag.glsl")
-m = re.search(r"#ifndef OIT\s*\nFRAG_TEX\(11\) uniform sampler2D u_shinytex;\s*\nFRAG_TEX\(12\) uniform sampler2D u_rustytex;\s*\n#endif", src)
-if not m:
-    errors.append("sworld_frag: the shine and overlay samplers must be under #ifndef OIT (the OIT stage is at 15 of 16)")
-if not re.search(r"#ifdef OIT\s*\n#define LIGHTGRID_SSBO_SLOT 12\s*\n#else\s*\n#define LIGHTGRID_SSBO_SLOT 14", src):
-    errors.append("sworld_frag: LIGHTGRID_SSBO_SLOT must be 12 under OIT, 14 (13 samplers + u_lightgrid) without")
-if not re.search(r"#define LIGHTGRID_SSBO_SLOT 14\b", read("engine/shaders/sworld_opaque_frag.glsl")):
-    errors.append("sworld_opaque_frag: LIGHTGRID_SSBO_SLOT must be 14 (13 samplers + u_lightgrid)")
-if not re.search(r"FRAG_TEX\(5\) uniform sampler2D u_chrometex;", read("engine/shaders/salias_frag.glsl")):
-    errors.append("salias_frag: u_chrometex must be FRAG_TEX(5), with the both-tier samplers")
-for want in (r"FRAG_TEX\(6\) uniform highp samplerCubeArrayShadow u_dlshadowmap;", r"#define OIT_TEX0 7\b",
-             r"#define LIGHTGRID_SSBO_SLOT 8\b"):
-    if not re.search(want, read("engine/shaders/salias_frag.glsl")):
-        errors.append(f"salias_frag: after u_chrometex, want `{want}`")
+    m = re.search(r"#ifdef TEXEFF\s*\nFRAG_TEX\(11\) uniform sampler2D u_shinytex;\s*\n"
+                  r"FRAG_TEX\(12\) uniform sampler2D u_rustytex;\s*\n#endif", raw)
+    if not m or len(re.findall(r"uniform sampler2D u_(?:shiny|rusty)tex;", raw)) != 2:
+        errors.append(f"{name}: u_shinytex / u_rustytex at 11 / 12, once each, under #ifdef TEXEFF "
+                      "(after the 0..10 block; the OIT twin, at 15 of 16, never defines TEXEFF)")
+    if not re.search(r"#ifdef TEXEFF\s*\n#define LIGHTGRID_SSBO_SLOT 14\b[^\n]*\n#else\s*\n"
+                     r"#define LIGHTGRID_SSBO_SLOT 12\s*\n#endif", raw):
+        errors.append(f"{name}: LIGHTGRID_SSBO_SLOT must be 14 under TEXEFF (13 samplers + u_lightgrid), 12 without")
+araw = read("engine/shaders/salias_frag.glsl")
+if not re.search(r"#ifdef TEXEFF\s*\nFRAG_TEX\(6\) uniform sampler2D u_chrometex;\s*\n#endif", araw):
+    errors.append("salias_frag: u_chrometex must be FRAG_TEX(6), after the desktop block, under #ifdef TEXEFF")
+for want in (r"FRAG_TEX\(5\) uniform highp samplerCubeArrayShadow u_dlshadowmap;", r"#define OIT_TEX0 6\b",
+             r"#ifdef TEXEFF\s*\n#define LIGHTGRID_SSBO_SLOT 8\b[^\n]*\n#else\s*\n#define LIGHTGRID_SSBO_SLOT 7\s*\n#endif"):
+    if not re.search(want, araw):
+        errors.append(f"salias_frag: want `{want}` (master's numbering, plus the chrome sampler under TEXEFF)")
 refl = read("engine/h2shared/gl_progid_refl.h")
 rows = {m.group(1): int(m.group(2)) for m in
         re.finditer(r'\{\s*"([\w.]+\.frag)",\s*RPROG_REFL_FRAGMENT,\s*(\d+),', refl)}
-for blob, want in (("sworld_oit.frag", 15), ("sworld.frag", 13), ("sworld_opaque.frag", 13),
-                   ("salias.frag", 7), ("salias_oit.frag", 11)):
+# master's counts for the off programs, plus the effect twins'
+for blob, want in (("sworld_oit.frag", 15), ("sworld.frag", 11), ("sworld_opaque.frag", 11),
+                   ("salias.frag", 6), ("salias_oit.frag", 10), ("salias_np.frag", 6),
+                   ("sworld_texeff.frag", 13), ("sworld_opaque_texeff.frag", 13), ("salias_texeff.frag", 7)):
     if rows.get(blob) != want:
         errors.append(f"gl_progid_refl.h: {blob} has {rows.get(blob)} samplers, want {want} "
                       "(regenerate with tools/gen_program_reflection.py)")
@@ -632,8 +712,8 @@ if dam:
         errors.append("R_DrawAliasModel: the chrome must be cleared again on the way out")
     # jsHexen2's chrome pass runs on every model with chrome, translucent ones
     # included (0x4175c0 follows the translucent and opaque branches alike),
-    # so the set is not behind any alpha / translucency / OIT test, and the
-    # alias stage applies it in the OIT twins too.
+    # so the set is not behind any alpha / translucency test.  (The OIT pass
+    # and r_softemu's affine twins draw without it: R_AliasProgram.)
     pre = dam[:i_set] if i_set >= 0 else ""
     stmt_start = max(pre.rfind(c) for c in ";{}") + 1
     if re.search(r"\bif\s*\(", pre[stmt_start:]) or gate_of(dam, i_set) is not None:
@@ -670,15 +750,47 @@ need(body_of(strip(read("engine/h2shared/gl_model.c")), r"static void Mod_LoadTe
 
 # the vertex stages feed the varyings the fragment stages read
 for f, line in (("salias_vert", "v_chromeuv = a_lmcoord;"),
-                ("salias_inst_vert", "v_chromeuv = vec2(0.0);"),
                 ("sskeletal_vert", "v_chromeuv = vec2(0.0); if (u_chrome_on > 0.5) "
                                    "v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, "
                                    "u_chrome_scale, u_chrome_drift);"),
                 ("sworld_vert", "v_localview = -(transpose(mat3(u_modelview)) * u_modelview[3].xyz) - a_position;")):
     need(strip(read(f"engine/shaders/{f}.glsl")), line, f)
-for f in ("salias_vert", "salias_inst_vert", "sskeletal_vert"):
-    if not re.search(r"VERT_OUT\(7\) out highp vec2 v_chromeuv;", read(f"engine/shaders/{f}.glsl")):
-        errors.append(f"{f}: v_chromeuv must be VERT_OUT(7), salias_frag's FRAG_IN(7)")
+for f in ("salias_vert", "sskeletal_vert"):
+    if not re.search(r"#ifdef TEXEFF\s*\nVERT_OUT\(7\) out highp vec2 v_chromeuv;", strip(read(f"engine/shaders/{f}.glsl")).replace(" \n", "\n").replace("\n\n", "\n")):
+        errors.append(f"{f}: v_chromeuv must be VERT_OUT(7), salias_frag's FRAG_IN(7), under #ifdef TEXEFF")
+if "v_chromeuv" in strip(read("engine/shaders/salias_inst_vert.glsl")):
+    errors.append("salias_inst_vert: the instanced path never draws chrome and links the plain fragment stage; "
+                  "it declares no v_chromeuv")
+
+# the variant programs and their selection
+gsh = strip(read("engine/h2shared/gl_shader.c"))
+need(gsh, '#define GLSL_TEXEFF "#define TEXEFF 1\\n"', "gl_shader.c")
+for row, (vs, fs, vb, fb) in {"RPROG_WORLD_TEXEFF": ("sworld_vert", "sworld_frag", "sworld_texeff.vert", "sworld_texeff.frag"),
+                              "RPROG_WORLD_OPAQUE_TEXEFF": ("sworld_vert", "sworld_opaque_frag", "sworld_texeff.vert",
+                                                            "sworld_opaque_texeff.frag"),
+                              "RPROG_ALIAS_TEXEFF": ("salias_vert", "salias_frag", "salias_texeff.vert", "salias_texeff.frag"),
+                              "RPROG_SKELETAL_TEXEFF": ("sskeletal_vert", "salias_frag", "sskeletal_texeff.vert",
+                                                        "salias_texeff.frag")}.items():
+    if not re.search(r"\[%s\] = \{ \"\w+\", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, %s, \"%s\" \},"
+                     r"\s*\{ GLSL_(?:WORLD|ALIAS)_FRAG_HEADER GLSL_TEXEFF, %s, \"%s\" \} \} \}," % (row, vs, vb, fs, fb), gsh):
+        errors.append(f"gl_shader.c: the {row} row must build {vb} + {fb} with GLSL_TEXEFF on both stages")
+if len(re.findall(r"GLSL_TEXEFF", gsh)) != 9:
+    errors.append("gl_shader.c: GLSL_TEXEFF belongs to the four TextEff rows only (8 uses and its #define)")
+need(body_of(gsh, r"qboolean GL_SelectWorldTexEff\s*\("),
+     "gl_shader_world = on ? gl_shader_world_texeff : gl_shader_world_base;", "GL_SelectWorldTexEff")
+need(body_of(gsh, r"void GL_Shaders_Shutdown\s*\("), "GL_SelectWorldTexEff (false);", "GL_Shaders_Shutdown")
+need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "GL_SelectWorldTexEff ((r_shiny.integer || r_rusty.integer) &&",
+     "R_TextEff_SetupFrame")
+need(body_of(rmain, r"static const glprogram_t \*R_AliasProgram\s*\("),
+     "if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_alias_texeff.program) "
+     "return &gl_shader_alias_texeff;", "R_AliasProgram")
+need(body_of(rmain, r"static const glprogram_t \*R_SkeletalProgram\s*\("),
+     "if (!oit && R_TextEff_AliasChromeOn () && !R_SoftEmuMdlWarp() && gl_shader_skeletal_texeff.program) "
+     "return &gl_shader_skeletal_texeff;", "R_SkeletalProgram")
+vt = read("engine/shaders/variants.txt")
+for st in ("sworld.vert", "sworld.frag", "sworld_opaque.frag", "salias.vert", "salias.frag", "sskeletal.vert"):
+    if not re.search(r"^variant %s\s+texeff\s+TEXEFF=1$" % re.escape(st), vt, re.M):
+        errors.append(f"variants.txt: no `variant {st} texeff TEXEFF=1` (SDL_GPU needs the blob)")
 if not re.search(r"VERT_IN\(2\) in vec2 a_lmcoord;", read("engine/shaders/salias_vert.glsl")):
     errors.append("salias_vert: the immediate path streams the chrome uv as ATTR_LMCOORD (2)")
 

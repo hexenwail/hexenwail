@@ -42,6 +42,15 @@ variant salias.frag        np      NOPERSP=1
 variant salias.frag        np_oit  NOPERSP=1 OIT=1
 variant sskeletal.vert     np      NOPERSP=1
 variant salias_inst.vert   np      NOPERSP=1
+# jsHexen2 TextEff (#809): the shine and overlay twins of the world pair and
+# the chrome twins of alias and skeletal, chosen only while an effect is on.
+# gl_shader.c (GLSL_TEXEFF).
+variant sworld.vert        texeff  TEXEFF=1
+variant sworld.frag        texeff  TEXEFF=1
+variant sworld_opaque.frag texeff  TEXEFF=1
+variant salias.vert        texeff  TEXEFF=1
+variant salias.frag        texeff  TEXEFF=1
+variant sskeletal.vert     texeff  TEXEFF=1
 
 # r_ssao, clamped to 1-3, indexes ss_eval_prog[quality - 1]; all three are
 # built together in SS_BuildPrograms.  gl_ssao.c.
