@@ -19,6 +19,7 @@
  */
 
 #include "quakedef.h"
+#include "cfgshare.h"
 
 #define	MAX_ALIAS_NAME	32
 #define	MAX_ARGS	80
@@ -443,6 +444,7 @@ Cmd_Exec_f
 static void Cmd_Exec_f (void)
 {
 	char	*f;
+	char	cfgpath[MAX_OSPATH];
 	int		mark;
 
 	if (Cmd_Argc () != 2)
@@ -453,7 +455,12 @@ static void Cmd_Exec_f (void)
 
 	// FIXME: is this safe freeing the hunk here???
 	mark = Hunk_LowMark ();
-	f = (char *)FS_LoadHunkFile (Cmd_Argv(1), NULL);
+	/* config.cfg in the mission pack is data1's, not the searchpath's first
+	 * hit: see cfgshare.h. */
+	if (FS_SharedConfigPath (Cmd_Argv(1), false, cfgpath, sizeof(cfgpath)))
+		f = (char *)FS_LoadHunkFileFromOSPath (cfgpath);
+	else
+		f = (char *)FS_LoadHunkFile (Cmd_Argv(1), NULL);
 	if (!f)
 	{
 		Con_Printf ("couldn't exec %s\n",Cmd_Argv(1));

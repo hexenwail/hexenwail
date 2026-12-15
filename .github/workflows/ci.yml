@@ -329,6 +329,15 @@ jobs:
             engine/tests/texteff_test.c engine/h2shared/texteff.c -lm
           ./texteff_test
 
+      # The mission pack reads and writes data1's config.cfg, so binds made in
+      # either game hold in both: cfgshare.h includes no engine header.
+      - name: Unit test shared mission-pack config.cfg rules
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o cfgshare_test \
+            engine/tests/cfgshare_test.c
+          ./cfgshare_test
       - name: Unit test vid_restart context lifetime
         run: |
           set -euo pipefail

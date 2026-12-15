@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "cfgshare.h"
 
 
 static fshandle_t		*cfg_file;
@@ -153,6 +154,7 @@ void CFG_CloseConfig (void)
 int CFG_OpenConfig (const char *cfg_name)
 {
 	long	length;
+	char	cfgpath[MAX_OSPATH];
 
 	CFG_CloseConfig ();
 
@@ -160,8 +162,21 @@ int CFG_OpenConfig (const char *cfg_name)
 
 	/* FS_OpenFileHandle fills the handle for every backing, including a
 	 * deflated .pk3 entry, which the FS_OpenFile + ftell() pair this replaced
-	 * could not express.  uhexen2-pzha. */
-	length = FS_OpenFileHandle (cfg_name, cfg_file, NULL);
+	 * could not express.  uhexen2-pzha.  The mission pack's config.cfg is
+	 * data1's (cfgshare.h), and this early read must agree with the exec
+	 * that follows it. */
+	if (FS_SharedConfigPath (cfg_name, false, cfgpath, sizeof(cfgpath)))
+	{
+		/* A loose file: a plain FILE-backed handle at offset 0. */
+		memset (cfg_file, 0, sizeof(*cfg_file));
+		length = Sys_filesize (cfgpath);
+		if (length >= 0 && (cfg_file->file = Sys_fopen (cfgpath, "rb")) != NULL)
+			cfg_file->length = length;
+		else
+			length = -1;
+	}
+	else
+		length = FS_OpenFileHandle (cfg_name, cfg_file, NULL);
 	if (length < 0)
 	{
 		Z_Free (cfg_file);
