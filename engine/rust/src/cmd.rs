@@ -72,6 +72,11 @@ const MAX_ALIAS_NAME: usize = 32;
 /// `MAX_ARGS` from cmd.c -- the tokenizer drops tokens beyond this.
 const MAX_ARGS: usize = 80;
 
+/// Room for the OS path FS_SharedConfigPath writes.  The C's MAX_OSPATH is
+/// PATH_MAX, 4096 on Linux; the size travels with the buffer, so a larger
+/// one is always safe.
+const CFG_OSPATH: usize = 4096;
+
 /// `MAX_MATCHES` from cmd.h -- what ListCommands/ListCvars/ListAlias cap at.
 const MAX_MATCHES: c_int = 128;
 
@@ -241,6 +246,11 @@ extern "C" {
     fn COM_Parse(data: *const c_char) -> *const c_char;
     static mut com_token: [c_char; 1024];
     fn FS_LoadHunkFile(path: *const c_char, path_id: *mut u32) -> *mut u8;
+    fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mut u8;
+    /// engine/rust/quakefs_target.c: the mission pack's config.cfg is data1's
+    /// (engine/h2shared/cfgshare.h).  Nonzero with `buf` set to the OS path to
+    /// read when `name` is redirected; a constant 0 in h2ded and hwsv.
+    fn FS_SharedConfigPath(name: *const c_char, for_write: c_int, buf: *mut c_char, size: usize) -> c_int;
     fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn FS_FileExists(filename: *const c_char, path_id: *mut u32) -> c_int;
 
@@ -641,7 +651,15 @@ unsafe extern "C" fn Cmd_Exec_f() {
 
     // FIXME: is this safe freeing the hunk here???
     let mark = Hunk_LowMark();
-    let f = FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut()).cast::<c_char>();
+    // config.cfg in the mission pack is data1's, not the searchpath's first
+    // hit: see engine/h2shared/cfgshare.h.
+    let mut cfgpath = [0 as c_char; CFG_OSPATH];
+    let f = if FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) != 0 {
+        FS_LoadHunkFileFromOSPath(cfgpath.as_ptr())
+    } else {
+        FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut())
+    }
+    .cast::<c_char>();
     if f.is_null() {
         CON_Printf(PRINT_NORMAL, c"couldn't exec %s\n".as_ptr(), Cmd_Argv(1));
         return;

@@ -24,6 +24,7 @@
 
 #include "quakedef.h"
 #include "cfgfile.h"
+#include "cfgshare.h"
 #include "debuglog.h"
 #include "bgmusic.h"
 #include "cl_hw.h"
@@ -598,8 +599,18 @@ void Host_WriteConfiguration (const char *fname)
 // config.cfg cvars
 	if (host_initialized && !isDedicated && !host_parms->errstate)
 	{
-		FS_MakePath_BUF (FS_USERDIR, &patherr, path, sizeof(path), fname);
-		FS_MakePath_VABUF (FS_USERDIR, &err, temppath, sizeof(temppath), "%s.tmp", fname);
+		/* The mission pack writes data1's config.cfg, not its own, so
+		 * binds made in either game hold in both (cfgshare.h). */
+		if (FS_SharedConfigPath (fname, true, path, sizeof(path)))
+		{
+			if (q_snprintf (temppath, sizeof(temppath), "%s.tmp", path) >= (int)sizeof(temppath))
+				err = 1;
+		}
+		else
+		{
+			FS_MakePath_BUF (FS_USERDIR, &patherr, path, sizeof(path), fname);
+			FS_MakePath_VABUF (FS_USERDIR, &err, temppath, sizeof(temppath), "%s.tmp", fname);
+		}
 		if (patherr || err)
 		{
 			Con_Printf ("Couldn't write %s: path too long.\n", fname);

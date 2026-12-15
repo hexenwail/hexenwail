@@ -448,6 +448,29 @@ byte *FS_LoadHunkFile(const char *path, unsigned int *path_id)
 	return NULL;
 }
 
+// engine/rust/quakefs_target.c's FS_SharedConfigPath: in the mission pack
+// config.cfg is data1's file, read by OS path instead of through the
+// searchpath (engine/h2shared/cfgshare.h).  The harness redirects config.cfg
+// to fs_shared_ospath while that is set, and serves fs_shared_text for it.
+static const char *fs_shared_ospath;
+static const char *fs_shared_text;
+
+int FS_SharedConfigPath(const char *name, int for_write, char *buf, size_t size)
+{
+	(void)for_write;
+	if (!fs_shared_ospath || strcmp(name, "config.cfg"))
+		return 0;
+	snprintf(buf, size, "%s", fs_shared_ospath);
+	return 1;
+}
+
+byte *FS_LoadHunkFileFromOSPath(const char *ospath)
+{
+	if (fs_shared_ospath && fs_shared_text && !strcmp(ospath, fs_shared_ospath))
+		return (byte *)fs_shared_text;
+	return NULL;
+}
+
 char *FS_MakePath(int base, int *error, const char *path)
 {
 	(void)base;
@@ -1200,6 +1223,28 @@ static void scenario_engine_defaults(void)
 	exec_startup_configs("cfg_enginedefaults 0",
 		"exec default.cfg\nexec config.cfg\n");
 	expect_music("cfg_enginedefaults 0", "cd", "1");
+	cur->ExecuteString("cfg_enginedefaults 1", src_command);
+
+	/* The mission pack: exec config.cfg reads data1's file by its OS path,
+	 * not the stale portals/config.cfg the searchpath would find first. */
+	fs_config_cfg = "bgmtype \"cd\"\nbgm_extmusic \"0\"\n";
+	fs_shared_ospath = "/userdir/data1/config.cfg";
+	fs_shared_text = "bgmtype \"midi\"\nbgm_extmusic \"1\"\n";
+	exec_startup_configs("portals reads data1's config.cfg",
+		"exec default.cfg\nexec config.cfg\n");
+	expect_music("portals shared config.cfg", "midi", "1");
+
+	/* The redirect names a file that cannot be read: "couldn't exec", and
+	 * nothing from the searchpath's copy leaks in. */
+	fs_shared_text = NULL;
+	cur->ExecuteString("bgmtype midi", src_command);
+	exec_startup_configs("shared config.cfg unreadable",
+		"exec config.cfg\n");
+	check(!strcmp(harness_bgmtype.string, "midi"),
+		"unreadable shared config.cfg: bgmtype %s, expected midi untouched",
+		harness_bgmtype.string);
+	fs_shared_ospath = NULL;
+	fs_config_cfg = NULL;
 }
 
 // A command registered with a NULL handler.  In hwsv the C prints the H2W

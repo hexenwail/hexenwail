@@ -250,3 +250,89 @@ void QuakeFS_TargetEndDisc (void)
 }
 
 #endif	/* !SERVERONLY */
+
+/*============================================================================
+ * the mission pack's config.cfg is data1's
+ *==========================================================================*/
+
+#include "cfgshare.h"
+
+/* Portal of Praevus keeps its config.cfg in data1's directory, so binds and
+ * settings made in either game hold in both; the rules, and the bug behind
+ * them, are in cfgshare.h.  Returns 1 and fills buf with the OS path to use
+ * when `name' is redirected, 0 when the caller should do what it always did
+ * (write into fs_userdir, or read through the searchpath).
+ *
+ * C, not Rust, and here rather than in quakefs.rs: it is client policy built
+ * entirely on the FS's public surface, and this file is already compiled into
+ * every binary the Rust archive links into, so cmd.rs can call it from h2ded
+ * and hwsv as well, where it is a constant 0.
+ *
+ * Writing: only in the mission pack, always to data1 under the user
+ * directory, which is where the base game writes it too.
+ *
+ * Reading: data1's file as the base game would find it (the userdir copy,
+ * else a basedir one) in the mission pack, and in any gamedir whose ordinary
+ * lookup would land on a portals/config.cfg -- a mod launched on top of the
+ * mission pack with no config.cfg of its own.  The searchpath alone cannot do
+ * this: portals sits above data1 on it, so <userdir>/portals/config.cfg, or a
+ * loose <basedir>/portals/config.cfg, shadows data1's for good. */
+#if defined(SERVERONLY) || defined(H2W)
+
+int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size)
+{
+	(void) name; (void) for_write; (void) buf; (void) size;
+	return 0;	/* no config.cfg is read or written by a dedicated server */
+}
+
+#else
+
+int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size)
+{
+	char		path[MAX_OSPATH];
+	const char	*own_path = NULL;
+	int		have_base = 0;
+	int		err = 0;
+
+	if (!CfgShare_IsConfigName (name))
+		return 0;
+	if (for_write && !CfgShare_GamedirUsesBase (fs_gamedir_nopath))
+		return 0;
+
+	FS_MakePath_BUF (FS_USERBASE, &err, path, sizeof(path), "data1/config.cfg");
+	if (err)
+		return 0;
+
+	if (for_write)
+	{
+		q_strlcpy (buf, path, size);
+		return 1;
+	}
+
+	if (Sys_FileType (path) & FS_ENT_FILE)
+		have_base = 1;
+	else
+	{
+		err = 0;
+		FS_MakePath_BUF (FS_BASEDIR, &err, path, sizeof(path), "data1/config.cfg");
+		if (!err && (Sys_FileType (path) & FS_ENT_FILE))
+			have_base = 1;
+	}
+	if (!have_base)
+		return 0;	/* nothing to share yet: the ordinary lookup stands */
+
+	/* What the ordinary lookup reads.  Silent: a miss is normal here. */
+	if (FS_OpenFile_Silent (name, NULL, NULL) >= 0 && !file_from_pak)
+		own_path = FS_LastFileSource ();
+
+	if (!CfgShare_ReadBase (fs_gamedir_nopath, have_base, own_path))
+		return 0;
+
+	if (own_path && CfgShare_PathInPortals (own_path))
+		Con_DPrintf ("%s: reading %s, the base game's; %s is no longer used\n",
+			     name, path, own_path);
+	q_strlcpy (buf, path, size);
+	return 1;
+}
+
+#endif	/* SERVERONLY || H2W */
