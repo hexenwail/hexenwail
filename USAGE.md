@@ -90,7 +90,7 @@ five folders from `DATA1` into your `data1` folder:
 | `Models/` | model skins and sprite frames |
 | `gfx/` | menu art, class portraits, console and menu fonts |
 | `Maps/` | coloured lighting (`.lit`) for the retail maps; each one matches its retail map |
-| `TextEff/` | effect maps: caustics, detail texture, crosshairs, blood screen (see below) |
+| `TextEff/` | effect maps: caustics, detail texture, crosshairs, blood screen, shiny and rusty surfaces, chrome models (see below) |
 
 On Linux, if `data1` already has a folder with the same name in different
 case (`textures` next to the pack's `Textures`, say), put the pack's files
@@ -108,7 +108,7 @@ settings.
 #### Effect maps (`TextEff/`)
 
 The pack's `TextEff/` folder holds the art for jsHexen2's own effects. Copy
-it into your `data1` folder as well, and Hexenwail uses four of its sets:
+it into your `data1` folder as well, and Hexenwail uses these sets:
 
 | Files | Effect | Default |
 |-------|--------|---------|
@@ -116,6 +116,9 @@ it into your `data1` folder as well, and Hexenwail uses four of its sets:
 | `detail` | A fine grain tiled over walls and floors, close up | off |
 | `cross00` to `cross17` | Image crosshairs | off |
 | `blood00` to `blood07` | A blood splatter over the screen when you take damage | off |
+| `Shiny`, `Shiny2`, `Shiny3` | A reflection over metal, glass, marble and polished stone | off |
+| `rustmetal`, `rustmetal2`, `crackstone` to `crackstone3`, `scratchglass2` | Rust, cracks and scratches over those same surfaces | off |
+| `Shinymodel`, `Shinymodel2` | Chrome on monsters, weapons, pickups, statues and furniture | off |
 
 Without the folder, nothing changes: the caustics are the built-in
 procedural ones, the crosshair is the built-in one, and there is no detail
@@ -187,12 +190,103 @@ appear already partly faded, or not at all.
 whenever they are present, whatever the settings say, so turning an effect
 on takes effect at once. The full v38 set uses about 4 MB of video memory.
 
-All four effects work with the OpenGL renderer, the GLES/WebGL2 build and
+All of these effects work with the OpenGL renderer, the GLES/WebGL2 build and
 `-gpu`. The 8-bit software renderer in the browser draws none of them. The
-pack's other effect maps (`Shiny*`, `rustmetal*`, `crackstone*`,
-`scratchglass2`) are for jsHexen2's chrome and surface effects. Hexenwail
-does not use them yet: that is
-[#809](https://github.com/hexenwail/hexenwail/issues/809).
+pack's `Shinywater` map is for jsHexen2's water reflection, a separate
+feature (`gl_water_reflection`) that Hexenwail does not have.
+
+#### Shiny surfaces, rust and chrome
+
+jsHexen2 makes some walls and floors shine, puts rust, cracks or scratches
+over them, and makes some models look like polished metal. Hexenwail does
+the same with the pack's maps. All three change how the game looks, so they
+are off until you turn them on:
+
+```
+r_shiny 1             // reflections on metal, glass, marble and stone
+r_rusty 1             // rust, cracks and scratches over them
+r_chrome 1            // chrome on models
+```
+
+Which surfaces and models take an effect is decided by name, the way
+jsHexen2 does it. jsHexen2's source is not public, so the lists, the maps
+and the maths below were read out of `jsHexen2.exe` itself.
+
+| Surface class | Textures (any case; each is a name prefix) | Reflection map, strength, scale | Overlay |
+|---|---|---|---|
+| Glass | `rtex199`, `rtex018`, `rtex083`, `rtex467` | `Shiny`, glass | `scratchglass` (`rtex018`), `scratchglass2` (`rtex083`, `rtex467`), glass scale |
+| Metal | `rtex105`, `eviltex`, `rtex386`, `rtex201` | `Shiny2` (else `Shiny3`), metal | none |
+| Rusted metal | `rtex099` `rtex054` `rtex120` `rtex121` `rtex011` `rtex012` `rtex072` `rtex104`; `rtex073` `rtex075` `rtex094` `rtex096` `rtex102` `rtex103` `rtex100` `rtex119` `ttex247` | `Shiny2` (else `Shiny3`), rusted | `rustmetal` (first group) or `rustmetal2` (second), metal scale |
+| Shiny, no overlay | animated `+0air` `+0fire` `+0steam` `+0tria` `+0wat` and their `+a` twins, `mtex481` `mtex482` `rtex015` `rtex047` `rtex085` `rtex518` | `Shiny3` (else `Shiny2`), plain | none |
+| Cracked stone | `ttex376`, `ttex386` to `ttex392`; `marble` `rpal316` to `rpal320` `rtex010` `rtex074` `rtex095` `rtex097` `rtex122` | `Shiny3` (else `Shiny2`), cracked | `crackstone` (first group) or `crackstone2` (second), plain scale |
+| Stone | `celtbrown` `marbleseam` `mtex510` `rpal239` `rpal281` `rpal282` `rpal314` `rpal315` `rtex123` `rtex126` `rtex129` `rtex130` `rtex131` `rtex348` `rtex466` `rtex513` `rtex514` `rtex520` `thronetex1` | `Shiny3` (else `Shiny2`), plain | `crackstone3` (else `crackstone2`, `crackstone`), plain scale |
+
+`marbleseam` is listed under Stone but shines as Cracked stone: jsHexen2
+compares `marble` first, and it matches the start of `marbleseam`. Sky and
+liquid (`*`) textures never shine, and neither does a translucent surface.
+
+- **Reflection.** The map slides across the surface as you move: its
+  coordinate is jsHexen2's, the reflection of your view in the face,
+  `r_shiny_distance` setting how far it moves. It multiplies the lit wall
+  by twice its own colour times the strength, so bright parts of the map
+  brighten the wall and dark parts darken it.
+- **Overlay.** The rust, crack or scratch image is laid over the wall's own
+  texture by its alpha channel, repeating once per repeat of the wall
+  texture times its scale. Hexenwail lays it under the lighting, so a rust
+  patch in a dark room is dark; jsHexen2 drew it on top, unlit.
+
+| Cvar | Default | jsHexen2 name | What it does |
+|------|---------|---------------|--------------|
+| `r_shiny` | 0 | `gl_shinytexture` | Reflections on the surfaces above |
+| `r_shiny_distance` | 0.5 | `gl_shinydistancefactor` | How far the reflection moves with your view; 0 holds it still |
+| `r_shiny_normalize` | 1 | `gl_shinynormalize` | 1: normalize the reflection vector, as jsHexen2 does by default |
+| `r_shiny_alpha`, `r_shiny_scale` | 0.6, 2 | `gl_shinyalpha`, `gl_shinyscale` | Strength and repeats of the plain (Shiny and Stone) reflection |
+| `r_shiny_cracked_alpha`, `r_shiny_cracked_scale` | 0.5, 1 | `gl_shinycrackedalpha`, `gl_shinycrackedscale` | The same, cracked stone |
+| `r_shiny_metal_alpha`, `r_shiny_metal_scale` | 0.9, 6 | `gl_shinymetalalpha`, `gl_shinymetalscale` | The same, metal |
+| `r_shiny_rusted_alpha`, `r_shiny_rusted_scale` | 0.6, 4 | `gl_shinymetalrustedalpha`, `gl_shinymetalrustedscale` | The same, rusted metal |
+| `r_shiny_glass_alpha`, `r_shiny_glass_scale` | 0.6, 8 | `gl_shinyglassalpha`, `gl_shinyglassscale` | The same, glass |
+| `r_rusty` | 0 | `gl_rustytexture` | Rust, crack and scratch overlays |
+| `r_rusty_scale` | 0.5 | `gl_rustyscale` | Overlay repeats on cracked stone and stone, 0.1 to 16 |
+| `r_rusty_metal_scale` | 1 | `gl_rustymetalscale` | The same, rusted metal |
+| `r_rusty_glass_scale` | 0.5 | `gl_rustyglassscale` | The same, glass |
+
+A strength below 0.1 counts as 0.1, as in jsHexen2; turn the effect off
+with `r_shiny 0` instead.
+
+**Chrome.** jsHexen2 sorts models into sixteen categories by file name and
+gives each a strength (one of six) and a scale (its own):
+
+| Category | Models | Strength cvar (default 0.8) | Scale cvar, default |
+|---|---|---|---|
+| Power-ups | `models/a_*`, `models/i_*` (the rest) | `r_chrome_power` (`gl_power_chrome`) | `r_chrome_scale_powerup` (`gl_powerup_chromescale`), 1.4 |
+| Puzzle pieces | `models/puzzle/*` | `r_chrome_power` | `r_chrome_scale_puzzle` (`gl_pazzles_chromescale`), 0.5 |
+| Weapon pickups | `models/w_*` | `r_chrome_weapon` (`gl_weapon_chrome`) | `r_chrome_scale_weapon` (`gl_weapon_chromescale`), 8 |
+| Health | `a_hboost`, `i_hboost` | `r_chrome_bonus` (`gl_bonus_chrome`) | `r_chrome_scale_health` (`gl_health_chromescale`), 0.12 |
+| Blue, green, combined mana | `i_bmana`, `i_gmana`, `i_btmana` | `r_chrome_bonus` | `r_chrome_scale_blumana`, `_grnmana`, `_redmana` (`gl_*mana_chromescale`), 1 |
+| (bonus) | none in Raven's data | `r_chrome_bonus` | `r_chrome_scale_bonus` (`gl_bonus_chromescale`), 0.1 |
+| Monsters | archer, imp, necromancer | `r_chrome_monster` (`gl_monster_chrome`) | `r_chrome_scale_monster` (`gl_monster_chromescale`), 0.2 |
+| Toxic monsters | spider, scorpion | `r_chrome_monster` | `r_chrome_scale_monstertoxic` (`gl_monstertoxic_chromescale`), 0.1 |
+| Shined monsters | golems | `r_chrome_monster` | `r_chrome_scale_monstershined` (`gl_monstershined_chromescale`), 0.2 |
+| Water monsters | fish, hydra, medusa | `r_chrome_monster` | `r_chrome_scale_monsterwater` (`gl_monsterwater_chromescale`), 0.1 |
+| Statues | `anglstat` `athena` `king` `lion` `mars` `neptune` `samurai` | `r_chrome_interior` (`gl_interior_chrome`) | `r_chrome_scale_statue` (`gl_statue_chromescale`), 0.3 |
+| Bells, crosses, gem lights | `bellring`, `cross*`, `gemlight` | `r_chrome_interior` | `r_chrome_scale_arcyellow` (`gl_arcyellow_chromescale`), 0.2 |
+| Furniture | `bench` `burner` `candle` `castrch` `cauldron` `cflmtrch` `chest1` `cube` `fountain` `lantern` `pot*` `rflmtrch` `snow*` | `r_chrome_interior` | `r_chrome_scale_interior` (`gl_interior_chromescale`), 0.1 |
+| Your weapon (player hands) | the weapons you hold, but not the Paladin's gauntlets or the Necromancer's spell book | `r_chrome_player` (`gl_player_chrome`) | `r_chrome_scale_playerwpn` (`gl_playerwpn_chromescale`), 0.2 |
+
+`r_chrome` (`gl_alias_chrome`) switches all of it, default 0. A strength of
+0 turns its categories off. Health, green mana and the toxic and water
+monsters use `Shinymodel2`, the others `Shinymodel`; the toxic and water
+monsters' chrome drifts slowly. The name matching is jsHexen2's, quirks
+included: the Assassin's crossbow starts with `models/cross`, so it is
+chromed as a cross (interior), and the snow leopard as furniture.
+
+The chrome multiplies the lit model by twice the map's colour times the
+strength, with jsHexen2's coordinates from the model's normals and your
+view. It is not added to a model's glowing (fullbright) parts.
+
+With `r_shiny`, `r_rusty` and `r_chrome` at 0, or without the maps, the
+game draws exactly as before. `r_texteff` lists how many of the twelve maps
+loaded.
 
 The menu art and fonts need `r_texture_external_hud 1`. World textures, skies,
 skins and sprites load as soon as the files are there. To check that a file

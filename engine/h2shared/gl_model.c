@@ -30,6 +30,7 @@
 #include "img_load.h"
 #include "gl_sky.h"
 #include "mod_placeholder.h"
+#include "texteff.h"		/* TextEff_AnimSurfaceClass (#809) */
 
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
@@ -1235,6 +1236,15 @@ bsp_tex_internal:
 #endif
 
 		Mod_UploadBrushTexture (tx, loadmodel->name);
+	}
+
+	/* The jsHexen2 shine / overlay class (#809), by name, for the WAL and
+	 * the BSP texture alike; the dedicated server skips this with the
+	 * upload above, and nothing there reads it. */
+	for (i = 0; i < m->nummiptex; i++)
+	{
+		if (loadmodel->textures[i])
+			loadmodel->textures[i]->texeff_class = TextEff_AnimSurfaceClass (loadmodel->textures[i]->name);
 	}
 
 //

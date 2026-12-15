@@ -69,6 +69,12 @@ static float		worldframe_debug[2];
 static float		worldframe_onesided;	/* the frame's, for R_SetWorldLiquid (false) */
 static float		worldframe_detail[2];	/* TextEff detail strength, scale (#808) */
 static qboolean		worldframe_liquid;	/* inside lit water's R_SetWorldLiquid bracket */
+/* The TextEff shine and overlay of the texture bound last (#809): per
+ * texture, not per frame, so kept beside the record rather than in it, and
+ * carried by R_SetWorldFrag into every world draw until the next texture's
+ * R_SetWorldShiny replaces it. */
+static float		worldsurf_shiny[4];
+static float		worldsurf_rusty[4];
 /* The TextEff caustics' frame-level pair, textured and uv scale (#808).  Not
  * part of the world frame record: the alias stages read it too, so both
  * R_SetWorldFrag and R_SetAliasCausticsU copy it into FragParams. */
@@ -89,13 +95,13 @@ static qboolean		ofrag_layout_checked;
 
 /* The mirrors are only trustworthy if they are the size std140 says they are.
  * All are built from vec4/mat4/ivec4 only, so this is arithmetic rather than
- * hope: 4 mat4 + 6 vec4 + 1 ivec4, 10 vec4, 1 mat4 + 5 vec4, 1 mat4 +
- * 2 vec4, 1 mat4 + 6 vec4, and 1 ivec4. */
+ * hope: 4 mat4 + 6 vec4 + 1 ivec4, 10 vec4, 1 mat4 + 6 vec4, 1 mat4 +
+ * 4 vec4, 1 mat4 + 8 vec4, and 1 ivec4. */
 COMPILE_TIME_ASSERT(vertparams_size, sizeof(r_vertparams_t) == 4 * 64 + 7 * 16);
 COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 10 * 16);
-COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 5 * 16);
-COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 2 * 16);
-COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 6 * 16);
+COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16);
+COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 4 * 16);
+COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 8 * 16);
 COMPILE_TIME_ASSERT(oitfrag_size, sizeof(r_oitfrag_t) == 16);
 
 /* ------------------------------------------------------------------ */
@@ -297,8 +303,10 @@ void R_SetAliasCausticsU (float intensity, float time)
 		frag_dirty = true;
 	}
 	/* Every alias-family path comes through here before it flushes, so this
-	 * is where the caustic frame reaches its unit. */
+	 * is where the caustic frame reaches its unit, and the entity's chrome
+	 * (#809) its unit and both blocks. */
 	R_TextEff_BindUnits ();
+	R_TextEff_BindAliasChrome ();
 }
 
 void R_SetCausticsTexture (float textured, float uvscale)
@@ -403,6 +411,12 @@ void R_SetAliasLightDirU (const float *dir3)
 		afrag_dirty = true;
 }
 
+void R_SetAliasChromeU (float strength2)
+{
+	if (RU_Set4(aliasfrag.chrome, strength2, 0.0f, 0.0f, 0.0f))
+		afrag_dirty = true;
+}
+
 /* ------------------------------------------------------------------ */
 /* AliasVert setters (R_SetAliasLightGrid above writes its lightview)  */
 /* ------------------------------------------------------------------ */
@@ -413,6 +427,16 @@ void R_SetSkelLight (const float *shadevec3, const float *light4, float fullbrig
 
 	changed |= RU_Set4(aliasvert.shade, shadevec3[0], shadevec3[1], shadevec3[2], fullbright);
 	changed |= RU_Set4(aliasvert.light, light4[0], light4[1], light4[2], light4[3]);
+	if (changed)
+		avert_dirty = true;
+}
+
+void R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2)
+{
+	int changed = 0;
+
+	changed |= RU_Set4(aliasvert.chrome, eye3[0], eye3[1], eye3[2], scale);
+	changed |= RU_Set4(aliasvert.chromed, drift2[0], drift2[1], 0.0f, 0.0f);
 	if (changed)
 		avert_dirty = true;
 }
@@ -460,6 +484,26 @@ void R_SetWorldDetail (float strength, float scale)
 	worldframe_detail[1] = scale;
 }
 
+qboolean R_SetWorldShiny (const float *shiny4, float rusty)
+{
+	qboolean changed = false;
+
+	if (memcmp (worldsurf_shiny, shiny4, sizeof(worldsurf_shiny)) || worldsurf_rusty[0] != rusty)
+	{
+		memcpy (worldsurf_shiny, shiny4, sizeof(worldsurf_shiny));
+		worldsurf_rusty[0] = rusty;
+	}
+	if (memcmp (worldfrag.shiny, worldsurf_shiny, sizeof(worldfrag.shiny)) ||
+	    memcmp (worldfrag.rusty, worldsurf_rusty, sizeof(worldfrag.rusty)))
+	{
+		memcpy (worldfrag.shiny, worldsurf_shiny, sizeof(worldfrag.shiny));
+		memcpy (worldfrag.rusty, worldsurf_rusty, sizeof(worldfrag.rusty));
+		wfrag_dirty = true;
+		changed = true;
+	}
+	return changed;
+}
+
 void R_SetWorldLMStyles (float on, float shift)
 {
 	RU_Set4 (worldframe.lmstyles, on, shift, 0.0f, 0.0f);
@@ -488,6 +532,8 @@ void R_SetWorldFrag (float fog_density, const float *fog_rgb,
 
 	w.warp[0] = turb_amplitude;
 	w.warp[1] = turb_time;
+	memcpy (w.shiny, worldsurf_shiny, sizeof(w.shiny));
+	memcpy (w.rusty, worldsurf_rusty, sizeof(w.rusty));
 	if (memcmp (&worldfrag, &w, sizeof(w)))
 	{
 		worldfrag = w;

@@ -61,6 +61,13 @@ VERT_OUT(4) out vec2 v_worldxy;
  * made of noise.  Desktop GLSL accepts and ignores the qualifier.
  * uhexen2-mfql. */
 VERT_OUT(5) out highp vec3 v_eyepos;
+/* The eye minus this vertex in the surface's own (entity-local) space, for
+ * the jsHexen2 TextEff shine (#809, texteff.inc ShinyUV): linear in the
+ * position, so it interpolates exactly, and the fragment stage takes the face
+ * normal from its derivatives.  The eye is -R^T t of the modelview [R t]: R
+ * is a rotation (or a mirror's reflection), never scaled, on every world and
+ * brush-entity draw. */
+VERT_OUT(6) out highp vec3 v_localview;
 /* invariant gl_Position: pin position math so within-shader vertex
  * transforms produce stable depth across draw calls.  Brush ents share this
  * same compiled program (uhexen2-mf45), so the within-shader guarantee covers
@@ -74,6 +81,7 @@ void main() {
     v_worldxy = a_position.xy;
     vec4 eyepos = u_modelview * vec4(a_position, 1.0);
     v_eyepos = eyepos.xyz;
+    v_localview = -(transpose(mat3(u_modelview)) * u_modelview[3].xyz) - a_position;
     v_fogdist = length(eyepos.xyz);
     gl_Position = u_mvp * vec4(a_position, 1.0);
     VK_FLIP_Y()

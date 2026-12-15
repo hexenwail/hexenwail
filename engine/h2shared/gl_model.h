@@ -93,6 +93,7 @@ typedef struct texture_s
 	unsigned int	offsets[MIPLEVELS];	// four mip maps stored
 	int		content_class;	// CONTENTS_WATER/LAVA/SLIME, 0=unknown (uhexen2-8nvj)
 	qboolean	translucent_turb; // vanilla SURF_TRANSLUCENT propagated to texture (uhexen2-ft2q)
+	int		texeff_class;	// jsHexen2 shine / overlay class, TEXEFF_SURF_* (#809)
 } texture_t;
 
 

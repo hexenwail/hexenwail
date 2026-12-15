@@ -1056,7 +1056,7 @@ void RG_BindTexture (GLuint unit, GLenum target, GLuint tex)
 
 	if (unit >= RT_MAX_TEXTURE_UNITS)
 	{
-		RG_NoteUnhandled ("texture unit above 15");
+		RG_NoteUnhandled ("texture unit past RT_MAX_TEXTURE_UNITS");
 		return;
 	}
 	if (!RGT_Target (target, &type, &layer))

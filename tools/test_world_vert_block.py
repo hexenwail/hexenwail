@@ -195,7 +195,9 @@ if not re.search(r"^invariant gl_Position;\s*$", vcode, re.M):
     errors.append("sworld_vert.glsl lost `invariant gl_Position` (uhexen2-mf45: brush ents and world share depth)")
 GOLDEN = ("void main ( ) { v_texcoord = a_texcoord ; v_lmcoord = a_lmcoord ; v_color = a_color ; "
           "v_worldxy = a_position . xy ; vec4 eyepos = u_modelview * vec4 ( a_position , 1.0 ) ; "
-          "v_eyepos = eyepos . xyz ; v_fogdist = length ( eyepos . xyz ) ; "
+          "v_eyepos = eyepos . xyz ; "
+          "v_localview = - ( transpose ( mat3 ( u_modelview ) ) * u_modelview [ 3 ] . xyz ) - a_position ; "
+          "v_fogdist = length ( eyepos . xyz ) ; "
           "gl_Position = u_mvp * vec4 ( a_position , 1.0 ) ; }")
 TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S"
 mains = list(re.finditer(r"\bvoid\s+main\s*\(", vcode))
@@ -1755,6 +1757,23 @@ SHADOW = {"vertparams": "r_vertparams_t", "fragparams": "r_fragparams_t", "world
 BLOCK_OF = {"VertParams": ("uniforms.inc", "vertparams"), "FragParams": ("uniforms.inc", "fragparams"),
             "WorldFrag": ("world.inc", "worldfrag")}
 GOOD = {"R_SetWorldFrag", "R_SetMVP", "R_SetModelView"}
+# A per-texture bind that writes WorldFrag's TextEff shine / overlay members
+# and flushes them itself (#809), reached through GL_BindMaterialMaps and the
+# paths that bind a texture without it: its write is the path's own and is
+# fresh at once, and its flush flushes whatever else the path had pending.
+# Pinned below: the function must end in that write and an unconditional flush.
+FLUSHING = {"R_TextEff_BindWorldClass"}
+_bwc = INDEX.get("R_TextEff_BindWorldClass", [None])[0]
+if not _bwc or not re.search(r"\bR_SetWorldShiny\s*\(\s*shiny\s*,\s*rusty\s*\)\s*;\s*"
+                             r"R_FlushUniforms\s*\(\s*\)\s*;\s*\}?\s*\Z", strip(_bwc.body)):
+    errors.append("R_TextEff_BindWorldClass must end with R_SetWorldShiny (shiny, rusty); R_FlushUniforms (); "
+                  "-- the flow pass counts it as a write and a flush")
+
+
+def flushing(g):
+    return g.name in FLUSHING or any(h.name in FLUSHING for h in reached(g).values())
+
+
 INLINE = {"GL_ImmPushBlocks"}
 WORLD_UB = {"ub_vert": True, "ub_frag": True, "ub_wfrag": True, "ub_afrag": False}
 SWZ = {"x": 0, "y": 1, "z": 2, "w": 3, "r": 0, "g": 1, "b": 2, "a": 3}
@@ -1930,6 +1949,8 @@ class MemDom:
                 continue
             if name in GOOD and not mem:
                 st = frozenset((pend | w, fresh) for pend, fresh in st)
+            elif gs and not mem and all(flushing(g) for g in gs):
+                st = frozenset((frozenset(), fresh | pend | w) for pend, fresh in st)
             else:
                 st = frozenset((pend - w, fresh - w) for pend, fresh in st)
         return st

@@ -400,6 +400,10 @@ for st, inc in WS.items():
     code = strip(text)
     desk = "".join(re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", code, re.S))
     tex = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
+    # the world stages' TextEff shine and overlay (#809) come after it: both
+    # tiers read them, and they are not in the OIT twin, whose oit.inc
+    # samplers follow u_dlshadowmap directly
+    tex = [t for t in tex if t[2] not in ("u_shinytex", "u_rustytex")]
     if not tex or tex[-1][1:] != ("samplerCubeArrayShadow", "u_dlshadowmap"):
         errors.append(f"{st}: u_dlshadowmap must be the last plain sampler (FRAG_TEX before oit.inc's)")
     if "uniform highp samplerCubeArrayShadow u_dlshadowmap;" not in desk:

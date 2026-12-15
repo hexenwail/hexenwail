@@ -4,7 +4,7 @@ world slice W2).
 
 Checks the pieces that have to move together:
   * WorldFrag in engine/shaders/world.inc and r_worldfrag_t in gl_uniforms.h
-    agree member for member by name, size and int/float kind (160 bytes), each
+    agree member for member by name, size and int/float kind (192 bytes), each
     old loose name aliases the member its value now lives in (world.inc for
     WorldFrag, uniforms.inc for the FragParams slots the world shares), and
     the block has a binding of its own, bound, uploaded with glBufferData into
@@ -75,7 +75,8 @@ for f in FRAGS:
 SIZE = {"mat4": 64, "vec4": 16, "ivec4": 16}
 KIND = {"mat4": "float", "vec4": "float", "ivec4": "int"}
 CNAME = {"u_wflightview": "lightview", "u_wfgrid": "grid", "u_wfgridz": "gridz", "u_wfwarp": "warp",
-         "u_wfmaterial": "material", "u_wfsoftemu": "softemu", "u_wflmstyles": "lmstyles"}
+         "u_wfmaterial": "material", "u_wfsoftemu": "softemu", "u_wflmstyles": "lmstyles",
+         "u_wfshiny": "shiny", "u_wfrusty": "rusty"}   # TextEff shine / overlay, #809
 wb = re.search(r"uniform WorldFrag \{(.*?)\};", strip(world_inc), re.S)
 if not wb:
     errors.append("no uniform WorldFrag block in world.inc")
@@ -87,19 +88,20 @@ else:
     c = [(n, 4 * int(k), t) for t, n, k in re.findall(r"\b(float|int)\s+(\w+)\[(\d+)\];", cm.group(1))] if cm else []
     if [(s, k) for _, s, k in g] != [(s, k) for _, s, k in c]:
         errors.append(f"WorldFrag {g} and r_worldfrag_t {c} differ in size/kind/order")
-    if sum(s for _, s, _ in g) != 160:
-        errors.append(f"WorldFrag is {sum(s for _, s, _ in g)} bytes, expected 160")
+    if sum(s for _, s, _ in g) != 192:
+        errors.append(f"WorldFrag is {sum(s for _, s, _ in g)} bytes, expected 192")
     if [CNAME.get(n, f"?{n}") for n, _, _ in g] != [n for n, _, _ in c]:
         errors.append(f"r_worldfrag_t fields {[n for n, _, _ in c]} are not the C names of WorldFrag's members")
 if not re.search(r"FRAG_UBO\(1\) uniform WorldFrag", world_inc):
     errors.append("WorldFrag must be FRAG_UBO(1), after FragParams' 0")
-if "COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 6 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_worldfrag_t at 64 + 6*16")
+if "COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 8 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_worldfrag_t at 64 + 8*16")
 # Old loose name -> where its value lives now.
 WORLD_ALIASES = {"u_lightview": "u_wflightview", "u_lightgrid_xy": "u_wfgrid", "u_lightgrid_z": "u_wfgridz.xy",
                  "u_dlight_scale": "u_wfgridz.z", "u_dlight_onesided": "u_wfgridz.w",
                  "u_turb": "u_wfwarp.xy", "u_spans": "u_wfwarp.z",
-                 "u_material": "u_wfmaterial.xyz", "u_softemu": "u_wfsoftemu", "u_lmstyles": "u_wflmstyles.xy"}
+                 "u_material": "u_wfmaterial.xyz", "u_softemu": "u_wfsoftemu", "u_lmstyles": "u_wflmstyles.xy",
+                 "u_shiny": "u_wfshiny", "u_rusty": "u_wfrusty.x"}
 FRAG_ALIASES = {"u_fog_color": "u_ffogv.xyz", "u_fog_density": "u_ffogv.w", "u_alpha_threshold": "u_fmask.x",
                 "u_force_opaque_alpha": "u_fmask.y", "u_overbright": "u_fmask.z", "u_lightmap_bicubic": "u_fmask.w",
                 "u_caustics": "u_fcaustics.xy", "u_lightdebug": "u_fdebug.xy"}
@@ -264,11 +266,14 @@ def digest(fns):
 # All four moved with #808's jsHexen2 TextEff maps, which both tiers draw: the
 # detail modulate (DetailUV) and the TextEff caustics modulate (caustics.inc);
 # the procedural arm keeps master's expression (tools/test_texteff_wiring.py).
+# All four moved again with #809's TextEff shine and overlay (texteff.inc
+# ShinyUV): every added statement is behind u_shiny.x / u_rusty, and with them
+# taken out the bodies hash to #808's pins (tools/test_texteff_chrome.py).
 GOLDEN = {
-    ("sworld_frag", "desk"): "6010ea620a1de7d2",
-    ("sworld_frag", "es"): "63a8203080034e3f",
-    ("sworld_opaque_frag", "desk"): "4ae31170468ea0a8",
-    ("sworld_opaque_frag", "es"): "5ea61d52043e7a17",
+    ("sworld_frag", "desk"): "d397e5097784c045",
+    ("sworld_frag", "es"): "be5acdd5481e677a",
+    ("sworld_opaque_frag", "desk"): "c1a1f61caa6a05aa",
+    ("sworld_opaque_frag", "es"): "04c635728a580632",
 }
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
@@ -547,5 +552,5 @@ if re.search(r"static const char sworld_frag(?:_opaque)?\[\]", gl_shader):
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(dict.fromkeys(errors)))
-print(f"PASS sworld_frag / sworld_opaque_frag read FragParams + WorldFrag (160 bytes); files, both tiers, the frame "
+print(f"PASS sworld_frag / sworld_opaque_frag read FragParams + WorldFrag (192 bytes); files, both tiers, the frame "
       f"record and all six paths' arguments agree (#450 W2)")

@@ -3,7 +3,7 @@
 
 Checks the pieces that have to move together:
   * AliasFrag in engine/shaders/alias.inc and r_aliasfrag_t in gl_uniforms.h
-    agree member for member (std140 sizes, int/float kinds, 144 bytes; FragParams
+    agree member for member (std140 sizes, int/float kinds, 160 bytes; FragParams
     160 since the TextEff maps, #808), and
     FragParams and r_fragparams_t likewise; each alias names the member the
     old loose uniform's value now lives in, and each setter writes that slot;
@@ -102,7 +102,7 @@ def check_mirror(glsl_text, block, cstruct, total):
     return g
 
 
-af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 144)
+af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 160)
 fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 
 # Sizes and kinds alone let two same-shaped members swap places (material and
@@ -110,7 +110,8 @@ fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 # the C wrote the other.  Pin each GLSL member to its C field by name.
 NAMES = {
     "r_aliasfrag_t": {"u_aflightview": "lightview", "u_afgrid": "grid", "u_afgridz": "gridz",
-                      "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir"},
+                      "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir",
+                      "u_afchrome": "chrome"},   # TextEff chrome, #809
     "r_fragparams_t": {"u_fscene": "scene", "u_ffogv": "fog", "u_fmask": "mask",
                        "u_fcaustics": "caustics", "u_fsoft": "soft", "u_fskyfog": "skyfog",
                        "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir",
@@ -132,8 +133,8 @@ fl = re.search(r"if \(afrag_dirty[^{]*\{(.*?)\n\t\}", uc, re.S)
 if not fl or not re.search(r"GL_BindBuffer\s*\(\s*GL_UNIFORM_BUFFER\s*,\s*ubo_afrag\s*\)", fl.group(1)) \
         or re.search(r"\bubo_(?:vert|frag)\b", fl.group(1)):
     errors.append("R_FlushUniforms' afrag branch must bind and fill ubo_afrag, and only ubo_afrag")
-if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 5 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 5*16")
+if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 6*16")
 if not re.search(r"FRAG_UBO\(1\) uniform AliasFrag", alias_inc):
     errors.append("AliasFrag must be FRAG_UBO(1), after FragParams' 0")
 
@@ -142,6 +143,7 @@ ALIASES = {
     "u_lightview": "u_aflightview", "u_lightgrid_xy": "u_afgrid", "u_lightgrid_z": "u_afgridz.xy",
     "u_turb": "u_afwarp.xy", "u_spans": "u_afwarp.z",
     "u_alias_material": "u_afmaterial.xyz", "u_alias_lightdir": "u_aflightdir.xyz",
+    "u_alias_chrome": "u_afchrome.x",
 }
 for old, new in ALIASES.items():
     if not re.search(rf"#define\s+{old}\s+{re.escape(new)}\s*\n", alias_inc):

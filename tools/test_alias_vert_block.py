@@ -112,8 +112,8 @@ stages = {name: varyings(text, "out") for name, text in files.items()}
 # Vulkan links varyings by location, not name: every file must agree slot for
 # slot with salias_frag.glsl too, or a -V build swaps two of them silently.
 floc = locations(strip(sf.read_text()), "FRAG_IN") if sf.exists() else {}
-if len(floc) != 7:
-    errors.append(f"could not parse salias_frag.glsl's seven FRAG_IN locations: {floc}")
+if len(floc) != 8:   # v_chromeuv (TextEff chrome, #809) is the eighth
+    errors.append(f"could not parse salias_frag.glsl's eight FRAG_IN locations: {floc}")
 for name, text in files.items():
     vloc = locations(text, "VERT_OUT")
     if vloc != floc:

@@ -32,7 +32,8 @@ python3 plus a C compiler (lint.yml):
       constant that sampler
       is bound at (CANON: u_textureN literally N, u_lightgrid LIGHT_GRID_TMU,
       the lightstyle layers LMSTYLE_TMU + k, the MBOIT targets MBOIT_TMU_*,
-      the shadow maps DLSHADOW_TMU, u_soft_depth 1), each in 0..15;
+      the shadow maps DLSHADOW_TMU, u_soft_depth 1), each below
+      RT_MAX_TEXTURE_UNITS (18 since #809's TextEff units 16 and 17);
   the programs
     * each graphics program in gl_shader.c's rprog_defs is linked to the
       function that sets it up (a call passing its id, or an
@@ -116,6 +117,10 @@ CANON.update({
     "u_dlshadowmap": "DLSHADOW_TMU", "u_shadowdbg": "DLSHADOW_TMU",
     # the jsHexen2 TextEff caustic frame and detail texture (gl_texteff.c, #808)
     "u_caustictex": "TEXEFF_CAUSTIC_TMU", "u_detailtex": "TEXEFF_DETAIL_TMU",
+    # its shine, overlay and chrome maps (#809): the world programs' shine and
+    # the alias programs' chrome share unit 16, never in one program
+    "u_shinytex": "TEXEFF_SHINY_TMU", "u_rustytex": "TEXEFF_RUSTY_TMU",
+    "u_chrometex": "TEXEFF_SHINY_TMU",
     # unit 1, which no program declaring it also uses (gl_shader.c, uhexen2-mf9u)
     "u_soft_depth": "1",
     # the post-process chain (gl_postprocess.c, #340 P4a-1): the composited
@@ -599,7 +604,7 @@ def check_call_sites(setups, allfns, defs):
                 fail('%s: sampler "%s" gets unit `%s`; it is bound at %s' % (fn, name, unit, want))
             v = unit_value(unit, defs)
             if v is None or not 0 <= v < defs.get("RT_MAX_TEXTURE_UNITS", 16):
-                fail('%s: sampler "%s" unit `%s` is not a texture unit 0..15' % (fn, name, unit))
+                fail('%s: sampler "%s" unit `%s` is not a texture unit below RT_MAX_TEXTURE_UNITS' % (fn, name, unit))
 
 
 def check_programs(root, rows, setups, defs):
@@ -843,7 +848,7 @@ int main (int argc, char **argv)
 	RG_ProgramSamplerUnit (1, "u_lightgrid", 5);
 	RG_ProgramSamplerUnit (1, "u_both", 9);
 	notes = 0;
-	RG_ProgramSamplerUnit (1, "u_texture3", 16);
+	RG_ProgramSamplerUnit (1, "u_texture3", RT_MAX_TEXTURE_UNITS);
 	printf ("NOTES-AT-BADUNIT %d\n", notes);
 	for (s = 0; s < 2; s++)
 		for (i = 0; i < prog.stage[s].num_samplers; i++)
@@ -987,7 +992,14 @@ def check_backend(root, verbose):
             fail("rg_internal.h: cannot lift %s" % t)
         else:
             parts.append(m.group(0))
-    prelude = PRELUDE + "\n".join(parts) + "\n"
+    # the unit cap is the engine's (gl_texbind.h), so the bad-unit probe above
+    # tests the real first unit past it
+    cap = re.search(r"#define\s+RT_MAX_TEXTURE_UNITS\s+(\d+)", (root / "engine/h2shared/gl_texbind.h").read_text())
+    if not cap:
+        fail("gl_texbind.h: no RT_MAX_TEXTURE_UNITS")
+    prelude = PRELUDE.replace("#define RT_MAX_TEXTURE_UNITS 16",
+                              "#define RT_MAX_TEXTURE_UNITS %s" % (cap.group(1) if cap else "16"))
+    prelude += "\n".join(parts) + "\n"
     shader = "\n".join([
         lift(rgs, r"^enum \{\s*SPV_OpName", "rg_shader.c's SPIR-V enum"),
         re.search(r"typedef struct \{[^{}]*\} spvid_t;", rgs).group(0) if re.search(
@@ -1098,7 +1110,7 @@ def check_backend(root, verbose):
     if "NOTES-AT-REFLECT 0" not in out:
         fail("RG_Reflect notes an unhandled request: the unmapped-sampler note belongs at draw time")
     if "NOTES-AT-BADUNIT 1" not in out:
-        fail("RG_ProgramSamplerUnit must refuse (and count) a unit above 15")
+        fail("RG_ProgramSamplerUnit must refuse (and count) a unit past RT_MAX_TEXTURE_UNITS")
     # u_lightgrid: a read-only storage texture after the 8 samplers, slot 0
     # once RG_CheckStage's renumbering is applied -- so location 8.
     for name, v in (("u_lightgrid", "8"), ("u_vertsamp", "1"), ("u_missing", "-1"), ("badprog", "-1")):

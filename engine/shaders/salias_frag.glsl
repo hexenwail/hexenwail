@@ -62,6 +62,10 @@ FRAG_TEX(3) uniform sampler2D u_texture4;
  * world stages' u_caustictex; a white sentinel when the pack has none.  Both
  * tiers. */
 FRAG_TEX(4) uniform sampler2D u_caustictex;
+/* The jsHexen2 TextEff chrome map (#809), unit TEXEFF_SHINY_TMU, Shinymodel
+ * or Shinymodel2 for a chrome model and a white sentinel for every other
+ * draw.  Both tiers. */
+FRAG_TEX(5) uniform sampler2D u_chrometex;
 
 FRAG_IN(0) TCQUAL in vec2 v_texcoord;
 FRAG_IN(1) in vec4 v_color;
@@ -74,6 +78,11 @@ FRAG_IN(3) in vec2 v_worldxy;
  * unconditionally by all three vertex shaders, each in its own native frame.
  * uhexen2-4kcb. */
 FRAG_IN(4) in highp vec3 v_matpos;
+/* The chrome map's uv (#809), jsHexen2's per-vertex sphere-ish mapping
+ * (texteff.inc ChromeUV): the CPU's for the immediate path, sskeletal_vert's
+ * own, 0 from salias_inst_vert, which never draws a chrome model.  Read only
+ * where u_alias_chrome > 0. */
+FRAG_IN(7) in highp vec2 v_chromeuv;
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only: the
  * ES tier has no SSBO and no compute pass to fill the grid, and an `in` with no
@@ -84,11 +93,11 @@ FRAG_IN(5) in highp vec3 v_eyepos;
 FRAG_IN(6) flat in float v_dlightscale;
 /* u_lightgrid: lightgrid.inc, after the samplers under VULKAN (#340 P7c) */
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(6) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 #endif
 
 #ifdef OIT
-#define OIT_TEX0 6
+#define OIT_TEX0 7
 #define OIT_UBO 2
 #include "oit.inc"
 #else
@@ -100,7 +109,7 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "material.inc"
 #ifndef GL_ES
-#define LIGHTGRID_SSBO_SLOT 7
+#define LIGHTGRID_SSBO_SLOT 8
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
 #include "dlshadow.inc"
@@ -160,6 +169,10 @@ void main() {
         else
             c = Caustics(v_worldxy, u_alias_caustics.y);
     }
+    /* The chrome (#809), fetched before the discard with the rest. */
+    vec3 chrome = vec3(1.0);
+    if (u_alias_chrome > 0.0)
+        chrome = texture(u_chrometex, v_chromeuv).rgb * u_alias_chrome;
     if (u_alias_material.x > 0.0 || u_alias_material.y > 0.0) {
         vec4 m = MaterialShadeDir(u_texture3, u_texture4, uv, v_matpos,
                                   u_alias_lightdir,
@@ -184,6 +197,11 @@ void main() {
     /* Added rather than multiplied, and after the alpha test, exactly where
      * sworld_frag adds its own.  uhexen2-4kcb. */
     color.rgb += matspec;
+    /* jsHexen2's chrome pass blended its map over the finished model at
+     * 2 * strength (DST_COLOR, SRC_COLOR), so it multiplies everything the
+     * model shows, here at the same point.  u_alias_chrome is 2 * strength. */
+    if (u_alias_chrome > 0.0)
+        color.rgb *= chrome;
     /* Underwater caustics, same formula and same pre-fog position in the chain
      * as sworld_frag so a model and the floor it stands on receive the
      * identical highlight band.  v_worldxy is world space on every vertex
