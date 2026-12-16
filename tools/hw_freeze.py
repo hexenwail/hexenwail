@@ -12,7 +12,14 @@ records those hashes, and `check` fails when a build no longer matches.
   check PROGS BASELINE      exit 1 when PROGS drifts from BASELINE
   write PROGS BASELINE      record PROGS as the baseline
   diff  OLD NEW [FUNC...]   what differs between two images, with the
-                            normalized bodies of each differing function
+                            normalized bodies of each differing function;
+                            --untyped-by-name compares a word STORE_F copied
+                            (field offset, function or string index) by every
+                            name it could be, so a renumbered function table
+                            or string pool is not a difference (#774).  It
+                            can in principle miss a change whose old and new
+                            words differ in what they are but coincide in
+                            something they could be; check never uses it
   dump  PROGS FUNC...       print the normalized bodies
 
 REGENERATING A BASELINE NEEDS THE MAINTAINER'S SIGN-OFF.  A failing check
@@ -81,6 +88,7 @@ import argparse
 import difflib
 import hashlib
 import os
+import re
 import struct
 import sys
 
@@ -181,6 +189,50 @@ _sig('CASERANGE', 'f', 'f', 'j')
 WIDTH = {'v': 3, 'V': 3, 'u': 3}
 
 
+# diff --untyped-by-name: an untyped word's possible names (Image.alt_token).
+# Characters no string repr, function or field name here contains.
+ALT_OPEN, ALT_SEP, ALT_CLOSE = '⟦', ' ‖ ', '⟧'
+ALT_RE = re.compile(ALT_OPEN + '(.*?)' + ALT_CLOSE)
+
+
+def lines_match(x, y):
+    """x == y, except that two alt tokens at the same place match when they
+    share a reading (#774).  Everything outside the tokens must be equal."""
+    if x == y:
+        return True
+    xa, ya = ALT_RE.split(x), ALT_RE.split(y)
+    if len(xa) != len(ya):
+        return False
+    # split() puts the text between tokens at even indexes, the tokens' contents
+    # at odd ones.
+    for i, (s, t) in enumerate(zip(xa, ya)):
+        if i % 2 == 0:
+            if s != t:
+                return False
+        elif not set(s.split(ALT_SEP)) & set(t.split(ALT_SEP)):
+            return False
+    return True
+
+
+def bodies_match(x, y):
+    return x is not None and y is not None and len(x) == len(y) and \
+        all(lines_match(s, t) for s, t in zip(x, y))
+
+
+def renumbered_only(k, x, y, bo, bn):
+    """Whether a diff entry (key, old lines, new lines) is renumbering alone:
+    every line matches by name, and for a function, the record matches up to
+    its hash and the bodies match by name."""
+    if not x or not y or len(x) != len(y):
+        return False
+    if k.startswith('func '):
+        fn = k.split(' ', 1)[1]
+        # record: func NAME NUMPARMS SIZES LOCALS HASH -- all but the hash
+        return all(s.rsplit(' ', 1)[0] == t.rsplit(' ', 1)[0]
+                   for s, t in zip(x, y)) and bodies_match(bo.get(fn), bn.get(fn))
+    return all(lines_match(s, t) for s, t in zip(x, y))
+
+
 def f32(word):
     return struct.unpack('<f', struct.pack('<i', word))[0]
 
@@ -193,8 +245,12 @@ def fmt_float(word):
 
 
 class Image:
-    def __init__(self, path, merge=False, loose_empty_strings=False):
+    def __init__(self, path, merge=False, loose_empty_strings=False,
+                 untyped_by_name=False):
         self.merge = merge      # locals and temporaries as one class (diff)
+        # Read an untyped word as every string, function and field it could
+        # name (diff --untyped-by-name, #774); see alt_token.
+        self.untyped_by_name = untyped_by_name
         # Read an empty string at any offset as 0 (diff --loose-empty-strings).
         # Only for comparing with a build whose "" sits elsewhere, such as
         # Raven's: otherwise a denormal float that happens to equal the
@@ -296,6 +352,8 @@ class Image:
         # or a function.
         if w == 0:
             return '0'
+        if 0 < w < 0x800000 and self.untyped_by_name:
+            return self.alt_token(w)
         if 0 < w < 0x800000:
             if w < p.n_str and p.buf[p.ofs_str + w - 1] == 0:
                 if not p.string(w) and self.loose_empty:
@@ -303,6 +361,31 @@ class Image:
                 return repr(p.string(w))
             return self.fname(w) + '()'
         return fmt_float(w)
+
+    def alt_token(self, w):
+        """An untyped small word as every name it could be (#774).
+
+        STORE_F copies field offsets, function indexes and string offsets
+        alike, and nothing in the image says which one a word is.  Read by
+        number, a word means a different name whenever the function table
+        or the string pool is renumbered, so one function inserted or
+        removed makes every function holding such a word "differ" (41 hw and
+        45 siege records against Raven's 0.15; 10 when BadBackpackDump went).
+        This lists them all, ALT_OPEN fn:..|fld:..|str:.. ALT_CLOSE, and
+        bodies_match counts two such tokens equal when they share one.  The
+        raw number is left out on purpose: it is what renumbering changes."""
+        p = self.p
+        alts = []
+        if w < p.n_str and p.buf[p.ofs_str + w - 1] == 0:
+            s = p.string(w)
+            alts.append('str:0' if not s and self.loose_empty else 'str:' + repr(s))
+        if w < p.n_fn:
+            alts.append('fn:' + self.fname(w))
+        if w in p.fname:
+            alts.append('fld:.' + p.fname[w])
+        if not alts:
+            return fmt_float(w)
+        return ALT_OPEN + ALT_SEP.join(sorted(alts)) + ALT_CLOSE
 
     def call_sig(self, a, sig):
         """The argument in b or c of a call is read as a vector or one word
@@ -565,6 +648,11 @@ def main(argv=None):
     d.add_argument('--merge-storage', action='store_true',
                    help='number locals and temporaries as one class, to see '
                    'through hcc moving a temporary into the locals (#739)')
+    d.add_argument('--untyped-by-name', action='store_true',
+                   help='compare an untyped word (a field offset, function or '
+                   'string index copied with STORE_F) by every name it could '
+                   'be, not by number, so a renumbered function table or '
+                   'string pool is not a difference (#774)')
     u = sub.add_parser('dump')
     u.add_argument('progs')
     u.add_argument('functions', nargs='+')
@@ -606,11 +694,16 @@ def main(argv=None):
             return 0
 
         if a.cmd == 'diff':
-            old = Image(a.old, a.merge_storage, a.loose_empty_strings)
-            new = Image(a.new, a.merge_storage, a.loose_empty_strings)
+            old = Image(a.old, a.merge_storage, a.loose_empty_strings,
+                        a.untyped_by_name)
+            new = Image(a.new, a.merge_storage, a.loose_empty_strings,
+                        a.untyped_by_name)
             ro, bo = old.records()
             rn, bn = new.records()
             diffs = compare(ro, rn)
+            if a.untyped_by_name:
+                diffs = [(k, x, y) for k, x, y in diffs
+                         if not renumbered_only(k, x, y, bo, bn)]
             names = set(a.functions)
             for k, x, y in diffs:
                 if names and k.split(' ', 1)[-1] not in names:
