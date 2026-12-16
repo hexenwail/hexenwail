@@ -1107,6 +1107,7 @@ static cvar_t harness_bgm_extmusic = {"bgm_extmusic", "1", 1};
  * a meet-in-the-middle search over [A-Za-z0-9_-]. */
 static char retail_pak0_standin[2793 + 1];
 static char retail_pak3_standin[3164 + 1];
+static char retail_aug97_standin[2646 + 1];	/* the Aug. 1997 demo's, #790 */
 
 static void retail_standin(char *buf, size_t len, const char *tail)
 {
@@ -1176,6 +1177,7 @@ static void scenario_engine_defaults(void)
 
 	retail_standin(retail_pak0_standin, 2793, "5LEj6Y");
 	retail_standin(retail_pak3_standin, 3164, "E8cqZw");
+	retail_standin(retail_aug97_standin, 2646, "uQ7Dwi");
 
 	/* data1/pak0.pak's default.cfg, after MIDI ONLY had cleared bgm_extmusic:
 	 * "reset to defaults" must land on ALL CODECS, not MIDI ONLY. */
@@ -1194,6 +1196,15 @@ static void scenario_engine_defaults(void)
 	cur->ExecuteString("bgm_extmusic 0", src_command);
 	exec_startup_configs("exec retail portals default.cfg", "exec default.cfg\n");
 	expect_music("retail portals default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+
+	/* The Aug. 1997 demo's data1/pak0.pak default.cfg (#790), after MIDI
+	 * ONLY: "reset to defaults" lands on ALL CODECS, as on retail data.  The
+	 * real file says "bgmtype midi"; the stand-in's "cd" makes the outcome
+	 * tell a recognised file from an unrecognised one in the music arms. */
+	fs_default_cfg = retail_aug97_standin;
+	cur->ExecuteString("bgm_extmusic 0", src_command);
+	exec_startup_configs("exec Aug. 1997 demo default.cfg", "exec default.cfg\n");
+	expect_music("Aug. 1997 demo default.cfg", music ? "midi" : "cd", music ? "1" : "0");
 
 	/* A mod's own default.cfg choosing CD ONLY keeps it, in every arm. */
 	fs_default_cfg = "bgmtype cd\n";
