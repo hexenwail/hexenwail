@@ -5,6 +5,8 @@ on:
     tags:
       - '[0-9][0-9].[0-9][0-9]-*'
       - '[0-9]*.[0-9]*.[0-9]*-*'
+      # Bare X.Y.Z (0.8.1 on): the pattern above needs a hyphen.
+      - '[0-9]*.[0-9]*.[0-9]*'
 
 # Read by default.  Only `publish` creates the release, and it is the one job
 # that touches nothing but already-built artifacts -- where flatpak and build
