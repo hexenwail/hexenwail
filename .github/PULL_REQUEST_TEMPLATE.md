@@ -37,6 +37,10 @@ audio, input, or asset loading. Say what you actually ran.
 
 - [ ] Builds locally (`nix build`, or CMake if you are not on Nix)
 - [ ] Ran the game and reached the affected feature — not just compiled it
+- [ ] For changes to `engine/h2shared/`, I described the effect on Hexen II and
+      HexenWorld (`hwsv`) above. Guard Hexen II-only fields and builtins with
+      `#ifndef H2W`. For shared changes, check both games' callers, cvar
+      registration and protocol assumptions (see #42).
 - [ ] Tested at least one mod, if this touches asset loading, the HUD, gamecode or the renderer
 - [ ] No legacy OpenGL introduced — no immediate mode, fixed-function state, or hardware matrix stack
 - [ ] Uses `__EMSCRIPTEN__`, not bare `EMSCRIPTEN`, in any new C guards (CI enforces this)
@@ -46,8 +50,8 @@ audio, input, or asset loading. Say what you actually ran.
 - [ ] Unrelated cleanup is in separate commits, so a regression can be bisected
 
 <!--
-CI will build seven targets, not just the desktop client: .#nixos, .#h2ded,
-.#win64, .#h2ded-win64, .#utils, .#utils-win64, and the Flatpak bundle. Shared
-code that compiles for the client can still break the dedicated server or the
-map/model tools, which link no SDL, GL or codecs.
+The dedicated servers and map/model tools link no SDL, GL or codecs.
+CI builds both servers (`.#h2ded` and `.#hwsv`), but the hwsv smoke stops
+before gamecode loads. Say how you checked the affected behaviour or why
+the change cannot reach that server.
 -->
