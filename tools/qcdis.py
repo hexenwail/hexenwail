@@ -52,6 +52,16 @@ T_STRING, T_FLOAT, T_VECTOR, T_FUNCTION = 1, 2, 3, 6
 # OFS_PARM0..7 from common/pr_comp.h: 3 globals per slot so a vector fits.
 PARM_OFS = [4, 7, 10, 13, 16, 19, 22, 25]
 RESERVED_OFS = 28       # globals below this are the reserved return/parm block
+
+
+def call_arg_ofs(n, b, c):
+    """Where a CALLn's arguments are read from.  CALL1 and up copy the first
+    argument from operand b, CALL2 and up the second from c, three words
+    each, over OFS_PARM0 and OFS_PARM1 (pr_exec.c OP_CALL*: unconditionally,
+    so whatever was stored to those slots before is overwritten).  Raven's
+    HCC passes them that way and stores only the rest to OFS_PARM2 on, so
+    reading PARM0/1 would miss a change to either (GitHub #774)."""
+    return ([b, c][:n] + PARM_OFS[2:n]) if n else []
 DEF_SAVEGLOBAL = 1 << 15
 
 
@@ -284,7 +294,7 @@ class Progs:
             fname = self.func_name(self.gint(a))
             if fname is None:
                 fname = g(a)
-            args = ', '.join(g(o) for o in PARM_OFS[:n])
+            args = ', '.join(g(o) for o in call_arg_ofs(n, b, c))
             return '%s(%s)' % (fname, args)
         if nm in ('IF', 'IFNOT'):
             return '%s -> %d' % (g(a), pc + self.jump(b))
@@ -385,9 +395,21 @@ def pseudo(p, name, maxst=400):
             fname = p.func_name(p.gint(a))
             if fname is None:
                 fname = val(a)
-            args = ', '.join(val(o) for o in PARM_OFS[:n])
+            # The engine copies b and c over OFS_PARM0/1 before the call, so
+            # that is what the callee sees there from now on too.
+            if n >= 1:
+                expr[PARM_OFS[0]] = val(b)
+            if n >= 2:
+                expr[PARM_OFS[1]] = val(c)
+            args = ', '.join(val(o) for o in call_arg_ofs(n, b, c))
             lines.append('%s(%s)' % (fname, args))
             expr[1] = '%s(...)' % fname       # OFS_RETURN
+        elif nm.startswith('RAND'):
+            # RAND0..2 / RANDV0..2 write OFS_RETURN, like a call.  Without
+            # this a later "random() > 0.5" read as whatever call came last.
+            k = int(nm[-1])
+            expr[1] = '%s(%s)' % ('vrandom' if nm.startswith('RANDV') else 'random',
+                                  ', '.join(val(o) for o in (a, b)[:k]))
         elif nm == 'THINKTIME':
             lines.append('%s.nextthink = time + %s' % (val(a), val(b)))
         elif nm in ('IF', 'IFNOT'):

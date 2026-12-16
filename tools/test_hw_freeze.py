@@ -361,6 +361,90 @@ def run_pairs(hcc, work):
     return failures
 
 
+# #774: StandardPain's palpain1 call, the only one under this else-if.
+PAIN_CALL = ('\telse if (random() > 0.5)\n'
+             '\t\tsound (self, CHAN_VOICE, "player/palpain1.wav", 1, ATTN_NORM);\n')
+
+
+def renumber(tree):
+    """An unused function before SUB_Null: every later function index moves
+    up by one, and nothing else changes."""
+    edit(tree / "subs.hc", "void SUB_Null() {}\n",
+         "void Freeze774Probe() {}\nvoid SUB_Null() {}\n")
+
+
+def call_arg(which):
+    """StandardPain's sound() call with its first (self -> other) or second
+    (CHAN_VOICE -> CHAN_BODY) argument changed: hcc passes both in the
+    CALL statement's b and c operands, not through OFS_PARM0/1 (#774)."""
+    def fn(tree):
+        new = PAIN_CALL.replace("sound (self, CHAN_VOICE",
+                                "sound (other, CHAN_VOICE" if which == 1
+                                else "sound (self, CHAN_BODY")
+        edit(tree / "allplay.hc", PAIN_CALL, new)
+    return fn
+
+
+def build_pair(hcc, work, t, tag, fb):
+    dats = []
+    for i, fn in enumerate((None, fb)):
+        tree = work / ("%s-%s-%d" % (tag, t, i))
+        shutil.copytree(ROOT / "gamecode/hc" / t, tree)
+        for p in tree.rglob("*"):
+            p.chmod(0o644 if p.is_file() else 0o755)
+        if fn:
+            fn(tree)
+        dats.append(compile_tree(hcc, tree))
+    return dats
+
+
+def run_774(hcc, work):
+    """GitHub #774: hw_freeze diff --untyped-by-name sees through a
+    renumbered function table and still catches real changes, and
+    progs_audit (through qcdis --pseudo) sees a call's first two arguments."""
+    import progs_audit
+    failures = []
+
+    def report(ok, t, what, text):
+        print("%s  %-6s %s" % ("ok  " if ok else "FAIL", t, what))
+        if not ok:
+            failures.append("%s (%s):\n%s" % (what, t, text[:3000]))
+
+    for t in TREES:
+        dats = build_pair(hcc, work, t, "renum", renumber)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = hw_freeze.main(["diff", "--brief", "--untyped-by-name",
+                                 str(dats[0]), str(dats[1])])
+        text = out.getvalue()
+        heads = [ln for ln in text.splitlines()
+                 if ln and not ln.startswith(" ") and not ln.endswith("differ")]
+        report(rc == 1 and heads == ["func Freeze774Probe"]
+               and text.rstrip().endswith("1 records differ"), t,
+               "renumbered functions: --untyped-by-name reports only the new one",
+               text)
+
+        for which in (1, 2):
+            dats = build_pair(hcc, work, t, "arg%d" % which, call_arg(which))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = progs_audit.main(["--allow-own-build", str(dats[0]), str(dats[1])])
+            text = out.getvalue()
+            report(rc == 1 and "differs: StandardPain" in text
+                   and "differing 1" in text, t,
+                   "call argument %d changed: progs_audit names StandardPain" % which,
+                   text)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = hw_freeze.main(["diff", "--brief", "--untyped-by-name",
+                                     str(dats[0]), str(dats[1])])
+            text = out.getvalue()
+            report(rc == 1 and "func StandardPain" in text, t,
+                   "call argument %d changed: --untyped-by-name still differs" % which,
+                   text)
+    return failures
+
+
 def raven_control(hcc, work, archive):
     failures = []
     for t in TREES:
@@ -435,6 +519,7 @@ def main(argv):
         failures = run_cases(hcc, work)
         failures += run_pairs(hcc, work)
         failures += run_denormals(hcc, work)
+        failures += run_774(hcc, work)
         archive = os.environ.get("HCODE_ARCHIVE")
         if archive:
             failures += raven_control(hcc, work, Path(archive))
