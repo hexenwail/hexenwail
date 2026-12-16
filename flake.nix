@@ -269,6 +269,18 @@
         # (msvcrt and Win32, no MinGW runtime) and carries the same Vulkan and
         # D3D12 GPU drivers.  A CMake build on Windows without these flags
         # still takes the vendored copy.
+        #
+        # OpenGL has to be switched back on by hand.  nixpkgs gates it on
+        # `availableOn hostPlatform libGL`, and Mesa does not build for
+        # MinGW, so the cross SDL3 comes out with SDL_OPENGL=OFF -- no WGL
+        # at all, although WGL needs nothing but opengl32.dll, which every
+        # Windows has.  That shipped from #623 until this fix: the default
+        # GL renderer died at startup with "Couldn't set video mode: SDL not
+        # configured with OpenGL/WGL support", and only -gpu worked.  The
+        # vendored DLL has always had it.  GLES stays off: on Windows it
+        # needs ANGLE's EGL, which we do not ship, and no Windows build
+        # takes the GLES path.  postInstall fails the build if WGL goes
+        # missing again, so this cannot ship silently twice.
         sdl3PatchedWin64 = pkgsCross64.sdl3.overrideAttrs (old: {
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
@@ -276,6 +288,22 @@
             ./patches/sdl3-vk-defrag-while-recording.patch
             ./patches/sdl3-vk-3d-layercount.patch
           ];
+          # A later -D wins in CMake, so this overrides nixpkgs' OFF.
+          cmakeFlags = (old.cmakeFlags or []) ++ [ "-DSDL_OPENGL=ON" ];
+          postInstall = (old.postInstall or "") + ''
+            dll=$out/bin/SDL3.dll
+            [ -f "$dll" ] || { echo "sdl3PatchedWin64: no $dll" >&2; exit 1; }
+            for sym in wglCreateContext wglGetProcAddress; do
+              grep -qa "$sym" "$dll" || {
+                echo "sdl3PatchedWin64: $sym missing from SDL3.dll -- built without WGL, the GL renderer cannot start" >&2
+                exit 1
+              }
+            done
+            if grep -qa "SDL not configured with OpenGL/WGL support" "$dll"; then
+              echo "sdl3PatchedWin64: SDL3.dll carries the no-WGL stub" >&2
+              exit 1
+            fi
+          '';
         });
 
         # The engine uses fluidsynth only as an offline synth
