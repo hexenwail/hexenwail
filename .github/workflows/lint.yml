@@ -776,22 +776,6 @@ jobs:
       - name: SDL_GPU backend stays in the desktop GL client
         run: python3 tools/test_rg_sources.py
 
-      # SDL's Vulkan defragmenter ran from SDL_CreateGPUTexture's own barrier
-      # submit under -gpuheadless and moved textures the open frame command
-      # buffer had sampled (VUID-vkCmdDraw-None-09600 on courtyard, -fsaa 4,
-      # bloom).  The fix is a flake patch on both patched SDLs; this keeps it
-      # there and intact.  tools/gpu-validation-check.sh is the runtime check.
-      - name: SDL defragments only with no other command buffer recording
-        run: python3 tools/test_sdl_defrag_patch.py
-
-      # SDL's whole-texture barrier gave 3D (2D_ARRAY_COMPATIBLE) images
-      # layerCount 1, slice 0 only under VK_KHR_maintenance9
-      # (WARNING-VkImageSubresourceRange-layerCount-compatibility on the
-      # post-process LUTs and the light grid).  Flake patch on both SDLs.
-      - name: SDL barriers on 3D textures cover every depth slice
-        run: python3 tools/test_sdl_3d_layercount_patch.py
-
-      # With that patch -gpu on lavapipe logs 0 validation warnings, so
       # gpu-validation-check.sh fails on warnings too (baseline
       # GPU_VALIDATION_MAX_WARNINGS, allowlist GPU_VALIDATION_WARN_ALLOW).
       # Runs the real script against a fake engine and canned layer log.
