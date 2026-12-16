@@ -48,8 +48,8 @@ set -euo pipefail
 # One part per variant/port harness, h2 first then hw, the order this gate
 # has always run them in.  --list-parts prints them; RUST_GATE_PARTS
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
-# --shard splits this gate across CI jobs.  The symbol checks after the
-# harnesses run whatever the subset.
+# --shard splits this gate across CI jobs. Only core needs the part-independent
+# symbol checks; standalone runs still check both by default.
 all_parts=()
 for variant in h2 hw; do
 	for port in trace hull link move svmove svphys svpush svwalk svmovetype; do
@@ -57,9 +57,11 @@ for variant in h2 hw; do
 	done
 done
 
+mode=both
 for arg in "$@"; do
 	case "$arg" in
 		-h|--help) sed -n '2,/^# SPDX/p' "$0"; exit 0 ;;
+		--harness-only|--symbols-only) mode=$arg ;;
 		--list-parts) printf '%s\n' "${all_parts[@]}"; exit 0 ;;
 		*) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
 	esac
@@ -70,6 +72,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$root/scripts/lib/rust-gate.sh"
 selected=$(rust_gate_parts_selected "${all_parts[@]}") || exit 2
 mapfile -t parts <<<"$selected"
+if [ "$mode" = --symbols-only ]; then parts=(); fi
 crate="$root/engine/rust"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
@@ -163,6 +166,11 @@ for part in "${parts[@]}"; do
 	fi
 	echo
 done
+
+if [ "$mode" = --harness-only ]; then
+	echo "PASS: selected world-trace harnesses (symbols checked on core)"
+	exit 0
+fi
 
 echo "== $step. the engine build: hexenwail, h2ded and hwsv =="
 step=$((step + 1))
@@ -260,6 +268,10 @@ stray=$(find "$engine_build" -name 'world_trace_*.c.o' -o -name 'world_hull_*.c.
 	exit 1
 }
 
+if [ "$mode" = --symbols-only ]; then
+	echo "PASS: world-trace engine checks"
+	exit 0
+fi
 echo "PASS: Rust world.c ports (traces, hull selection, area linking, moves), sv_move.c's"
 echo "      monster movement and all of sv_phys.c -- each harness agrees with"
 echo "      both C originals, every reachable line of them ran, each binary links"

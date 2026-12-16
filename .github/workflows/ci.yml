@@ -454,8 +454,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-    # One shared cmake build of three engine targets plus this shard's
-    # harnesses.  A "something is stuck" bound, not a target.
+    # Core builds three engine targets; every shard runs its own harnesses.
+    # A "something is stuck" bound, not a target.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -479,7 +479,14 @@ jobs:
       # gen_fixtures.sh --check) -- live in the header of
       # each scripts/check-rust-<port>.sh.
       - name: Rust ports (differential harnesses, symbols, ABI)
-        run: nix develop .#default -c bash ./scripts/check-rust.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          # Core moves when the planner rebalances. Use the same plan as
+          # --shard rather than tying a particular runner to the full shell.
+          core=$(bash ./scripts/check-rust.sh --plan ${{ strategy.job-total }} | awk '$2 == "core" {print $1}')
+          test -n "$core"
+          shell=rust-harness
+          if [ "$core" = "${{ matrix.shard }}" ]; then shell=default; fi
+          nix develop ".#$shell" -c bash ./scripts/check-rust.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The macOS jobs (transport fixture, Metal client build) run in macos.yml,
   # nightly and on demand, not on every push and PR: on hosted runners they

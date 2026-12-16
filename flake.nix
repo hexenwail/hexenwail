@@ -2404,6 +2404,14 @@ EOF
         };
 
         # Development shell for building and testing
+        # Rust differential harnesses compile their own C references and
+        # archives. Only the core shard builds the engine and needs patched
+        # SDL, the shader tools and the rest of the default shell (#832).
+        devShells.rust-harness = pkgs.mkShell {
+          # sv-main's spawn fixture also compiles the GLQUAKE client arm.
+          buildInputs = with pkgs; [ gcc gnumake cmake cargo rustc libGL ];
+        };
+
         devShells.default = pkgs.mkShell {
           # Built from the engine package: inputsFrom pulls in its
           # buildInputs and nativeBuildInputs, so the shell can no longer
