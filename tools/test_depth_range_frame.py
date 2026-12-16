@@ -124,9 +124,8 @@ def branches(expr):
     return [expr.strip()]
 
 
-def check(path, rel):
+def check(path, rel, code):
     errors = []
-    code = strip(path.read_text(errors="replace"))
     # Struct members R_GetDepthRange fills (s->znear) carry across functions:
     # SH_SaveState fills what SH_RestoreState puts back.  Plain names do not.
     members = set()
@@ -137,8 +136,12 @@ def check(path, rel):
             line = code.count("\n", 0, m.start()) + 1
             errors.append(f"{rel}:{line}: glDepthRange called directly; go through "
                           "R_SetDepthRange so the pipeline shadow (and -gpu) follow it")
+    # Direct GL calls above are errors even in files with no setter. Only
+    # setter arguments need the more expensive per-function data flow.
+    if "R_SetDepthRange" not in code:
+        return errors
     for func, off, body in bodies(code):
-        if (path.name, func) in EXEMPT_FUNCS:
+        if "R_SetDepthRange" not in body or (path.name, func) in EXEMPT_FUNCS:
             continue
         ok = SOURCES | members
         for m in GETTER.finditer(body):
@@ -168,7 +171,7 @@ def main(argv):
     for path, rel in files:
         text = strip(path.read_text(errors="replace"))
         seen += len(list(calls(text, "R_SetDepthRange")))
-        errors += check(path, rel)
+        errors += check(path, rel, text)
     # The pin must see the calls it is about, or it proves nothing.
     if not argv:
         sky = strip((ROOT / "engine/h2shared/gl_sky.c").read_text())

@@ -39,14 +39,14 @@
 #   --plan N        print the item each of N shards runs (no tools needed)
 #   --shard I/N     run shard I of N (1-based)
 #
-# The items are "core" (steps 1, 2, the archive gate, every other port, 5
-# and 6) plus one item per sv-main and world-trace part, as each of those
-# scripts lists them with --list-parts.  Shards are filled longest-first,
+# The items are "core" (steps 1-3, the archive gate, ALL engine symbol
+# checks, the unsplit ports, 5 and 6) plus one item per sv-main and
+# world-trace part, as listed by --list-parts.  Shards are filled longest-first,
 # each item to the least-loaded shard, using the CI-measured seconds in
 # item_weight below; ties go to the lower shard.  Every shard computes the
 # same plan, so N shards cover every item exactly once by construction, and
 # a part added to either script, or a port added to the list below, is
-# picked up with no edit here (unknown items weigh 60s, new ports ride in
+# picked up with no edit here (unknown items weigh 30s, new ports ride in
 # core).  The weights only balance the shards; a stale one costs minutes,
 # never coverage.  tools/test_rust_gate_shards.py checks the partition.
 #
@@ -80,62 +80,50 @@ ports=(hashindex mathlib sizebuf crc link-ops msg-io info-str strlcpy strlcat hu
 # The gates whose parts are items of their own.  Every other port is in core.
 split_gates=(sv-main world-trace)
 
-# CI-measured seconds per item (crate build + harness), from the Rust ports
-# jobs of run 47857538628.  Balance only -- see SHARDING above.  The
-# world-trace parts are scaled from the older per-part ratios to the measured
-# total, since a shard's first world-trace part also pays the crate compile.
+# Median seconds from each "build the crate" to the next crate or engine
+# check in CI runs 49893449649, 49891276778 and 49874525967. Balance only.
+# Core is an estimate: ~40s engine build, ~75s remaining checks and some
+# allowance for starting the full shell instead of the harness shell.
 item_weight() {
 	case "$1" in
-		core) echo 40 ;;
-		sv-main:connect) echo 96 ;;
-		sv-main:sound) echo 68 ;;
-		sv-main:inv) echo 67 ;;
-		sv-main:spawn) echo 53 ;;
-		# not CI-measured yet: ~87 s locally for both passes, scaled
-		# by the local/CI ratio of the others
-		sv-main:init) echo 45 ;;
-		sv-main:datagram) echo 44 ;;
-		sv-main:ents) echo 15 ;;
-		# not CI-measured yet: ~11 s locally for both passes, plus the
-		# crate build every part pays
-		sv-main:hwents) echo 15 ;;
-		# not CI-measured yet: ~20 s locally for both passes
-		sv-main:hwdelta) echo 25 ;;
-		# not CI-measured yet: ~12 s locally for both passes
-		sv-main:hwinv) echo 15 ;;
-		# not CI-measured yet: ~50 s locally for both passes
-		sv-main:hwplayers) echo 55 ;;
-		# not CI-measured yet: ~21 s locally for both passes
-		sv-main:hwuserinfo) echo 25 ;;
-		# not CI-measured yet: ~22 s locally for both passes
-		sv-main:hwfilter) echo 25 ;;
-		# not CI-measured yet: ~45 s locally for both passes
-		sv-main:hwconnless) echo 45 ;;
-		# not CI-measured yet: ~76 s locally for both passes
-		sv-main:hwdrop) echo 76 ;;
-		# not CI-measured yet: ~106 s locally for both passes
-		sv-main:hwconnect) echo 106 ;;
-		# not CI-measured yet: ~99 s locally for both passes
-		sv-main:hwframe) echo 99 ;;
-		# not CI-measured yet: ~60 s locally for both passes
-		sv-main:hwmaster) echo 60 ;;
-		# not CI-measured yet: ~75 s locally for both passes
+		core) echo 130 ;;
+		sv-main:connect) echo 56 ;;
+		sv-main:sound) echo 40 ;;
+		sv-main:inv) echo 55 ;;
+		sv-main:spawn) echo 52 ;;
+		sv-main:init) echo 90 ;;
+		sv-main:datagram) echo 56 ;;
+		sv-main:ents) echo 12 ;;
+		sv-main:hwents) echo 7 ;;
+		sv-main:hwdelta) echo 19 ;;
+		sv-main:hwinv) echo 11 ;;
+		sv-main:hwplayers) echo 54 ;;
+		sv-main:hwuserinfo) echo 75 ;;
+		sv-main:hwfilter) echo 18 ;;
+		sv-main:hwconnless) echo 37 ;;
+		sv-main:hwdrop) echo 79 ;;
+		sv-main:hwconnect) echo 76 ;;
+		sv-main:hwframe) echo 85 ;;
+		sv-main:hwmaster) echo 64 ;;
+		# Not CI-measured yet: ~75 s locally for both passes.
 		sv-main:hwinit) echo 75 ;;
-		world-trace:h2/svwalk) echo 38 ;;
-		world-trace:hw/svwalk) echo 33 ;;
-		world-trace:hw/svphys) echo 26 ;;
-		world-trace:h2/svphys) echo 19 ;;
+		world-trace:*/svwalk) echo 35 ;;
+		world-trace:hw/svphys) echo 35 ;;
+		world-trace:h2/svphys) echo 18 ;;
 		world-trace:h2/svmovetype) echo 16 ;;
-		world-trace:hw/svmovetype) echo 14 ;;
-		world-trace:h2/link) echo 8 ;;
+		world-trace:hw/svmovetype) echo 15 ;;
+		world-trace:h2/link) echo 9 ;;
 		world-trace:hw/link) echo 7 ;;
-		world-trace:h2/trace|world-trace:h2/move) echo 6 ;;
+		world-trace:h2/trace) echo 6 ;;
+		world-trace:h2/move) echo 4 ;;
 		world-trace:hw/move) echo 5 ;;
 		world-trace:hw/trace) echo 5 ;;
-		world-trace:*/svmove) echo 4 ;;
+		world-trace:h2/svmove) echo 4 ;;
+		world-trace:hw/svmove) echo 5 ;;
 		world-trace:hw/svpush) echo 3 ;;
 		world-trace:h2/svpush) echo 3 ;;
-		world-trace:*/hull) echo 2 ;;
+		world-trace:h2/hull) echo 2 ;;
+		world-trace:hw/hull) echo 1 ;;
 		*) echo 30 ;;
 	esac
 }
@@ -226,15 +214,17 @@ is_split() {
 	return 1
 }
 
-# The gates this run executes, each with the RUST_GATE_PARTS it gets ("" = all).
+# A split gate checks the same binaries regardless of its harness parts.
+# Run those checks once, even when core owns no parts of that gate.
 run_ports=()
 declare -A run_parts=()
 for port in "${ports[@]}"; do
 	if [ "$sharded" -eq 0 ]; then
 		run_ports+=("$port"); run_parts[$port]=""
 	elif is_split "$port"; then
-		if [ -n "${parts_for[$port]:-}" ]; then
-			run_ports+=("$port"); run_parts[$port]="${parts_for[$port]% }"
+		parts=${parts_for[$port]:-}
+		if [ -n "$parts" ] || [ "$run_core" -eq 1 ]; then
+			run_ports+=("$port"); run_parts[$port]="${parts% }"
 		fi
 	elif [ "$run_core" -eq 1 ]; then
 		run_ports+=("$port"); run_parts[$port]=""
@@ -271,13 +261,10 @@ if [ "$run_core" -eq 1 ]; then
 		echo "  -DUSE_CRC_RS=OFF stops at configure with the explanation"
 	fi
 	echo
-fi
-
-echo "== 3. the shared engine build =="
-if ENGINE_BUILD=$(rust_gate_engine_build "$work"); then
-	export ENGINE_BUILD
-	echo "  $ENGINE_BUILD"
-	if [ "$run_core" -eq 1 ]; then
+	echo "== 3. the shared engine build =="
+	if ENGINE_BUILD=$(rust_gate_engine_build "$work"); then
+		export ENGINE_BUILD
+		echo "  $ENGINE_BUILD"
 		echo
 		echo "== 4. per-target Rust archives =="
 		if WORKDIR="$work/archives" bash "$root/scripts/check-rust-archives.sh"; then
@@ -285,12 +272,11 @@ if ENGINE_BUILD=$(rust_gate_engine_build "$work"); then
 		else
 			failed+=(archives)
 		fi
+	else
+		# The layout and notices checks below can still run.
+		failed+=(engine-build "${run_ports[@]/#/skipped:}")
+		run_ports=()
 	fi
-else
-	# Every per-port gate checks symbols in this build, so none can run; the
-	# layout check below does not need it and still does.
-	failed+=(engine-build "${run_ports[@]/#/skipped:}")
-	run_ports=()
 fi
 
 echo
@@ -302,8 +288,14 @@ for port in "${run_ports[@]}"; do
 	else
 		echo "---- $port"
 	fi
+	args=()
+	if [ "$run_core" -eq 0 ]; then
+		args=(--harness-only)
+	elif [ "$sharded" -eq 1 ] && is_split "$port" && [ -z "${run_parts[$port]}" ]; then
+		args=(--symbols-only)
+	fi
 	if WORKDIR="$work/$port" RUST_GATE_PARTS="${run_parts[$port]}" \
-			bash "$root/scripts/check-rust-$port.sh"; then
+			bash "$root/scripts/check-rust-$port.sh" "${args[@]}"; then
 		:
 	else
 		failed+=("$port")

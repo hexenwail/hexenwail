@@ -83,13 +83,15 @@ set -euo pipefail
 
 # One part per slice harness.  --list-parts prints them; RUST_GATE_PARTS
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
-# --shard splits this gate across CI jobs.  The symbol checks after the
-# harnesses run whatever the subset.
+# --shard splits this gate across CI jobs. Only core needs the part-independent
+# symbol checks; standalone runs still check both by default.
 all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo hwfilter hwconnless hwdrop hwconnect hwframe hwmaster hwinit)
 
+mode=both
 for arg in "$@"; do
 	case "$arg" in
 		-h|--help) sed -n '2,/^# SPDX/p' "$0"; exit 0 ;;
+		--harness-only|--symbols-only) mode=$arg ;;
 		--list-parts) printf '%s\n' "${all_parts[@]}"; exit 0 ;;
 		*) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
 	esac
@@ -100,6 +102,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$root/scripts/lib/rust-gate.sh"
 selected=$(rust_gate_parts_selected "${all_parts[@]}") || exit 2
 mapfile -t parts <<<"$selected"
+if [ "$mode" = --symbols-only ]; then parts=(); fi
 crate="$root/engine/rust"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
@@ -281,6 +284,11 @@ for port in "${parts[@]}"; do
 	fi
 	echo
 done
+
+if [ "$mode" = --harness-only ]; then
+	echo "PASS: selected sv-main harnesses (symbols checked on core)"
+	exit 0
+fi
 
 echo "== $step. the engine build: hexenwail, h2ded and hwsv =="
 step=$((step + 1))
@@ -565,6 +573,10 @@ stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_
 	exit 1
 }
 
+if [ "$mode" = --symbols-only ]; then
+	echo "PASS: sv-main engine checks"
+	exit 0
+fi
 echo "PASS: Rust sv_main.c ports (the sound and particle messages and protocol"
 echo "      limits, the entity updates, the client data and datagrams, connect and"
 echo "      signon, the inventory and savegame helpers, the map spawn and its"
