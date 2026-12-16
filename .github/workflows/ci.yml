@@ -517,6 +517,12 @@ jobs:
           for target in win64 h2ded-win64 utils utils-win64 gamecode linux-fhs appimage; do
             echo "::group::Build .$target"
             nix build ".#$target" --print-build-logs
+            # Record the immutable output before the next build replaces result.
+            case "$target" in
+              utils|gamecode)
+                output=$(readlink -e result)
+                echo "$target=$output" >> "$GITHUB_ENV" ;;
+            esac
             echo "::endgroup::"
           done
 
@@ -531,8 +537,6 @@ jobs:
       - name: hcc and the shipped images leave the globals tail the engine reads
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           mapfile -t dats < <(find "$gamecode/share/hexenwail" -name '*.dat' | sort)
           # Five images today; zero would check only the fixtures.
           [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
@@ -550,7 +554,6 @@ jobs:
       - name: hcc keeps a call's result past a second call
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_hcc_two_calls.py "$utils/bin/hcc"
           python3 tools/test_hcc_two_calls.py "$utils/bin/dhcc" --dhcc
 
@@ -565,7 +568,6 @@ jobs:
       - name: Shipped h2 and portals images save every value held across a call
         run: |
           set -euo pipefail
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
           python3 tools/hcc_liveoracle.py \
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
@@ -583,7 +585,6 @@ jobs:
       - name: fish_follow writes only through live fish
         run: |
           set -euo pipefail
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
           python3 tools/test_fish_follow_leader.py \
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
@@ -600,7 +601,6 @@ jobs:
       - name: jsHexen2-progs sync behaviour
         run: |
           set -euo pipefail
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
           python3 tools/test_jsp_sync_fixes.py \
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
@@ -611,7 +611,6 @@ jobs:
       - name: Medusa head comes to rest
         run: |
           set -euo pipefail
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
           python3 tools/test_medusa_head.py \
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
@@ -655,7 +654,6 @@ jobs:
         run: |
           set -euo pipefail
           jshcc=$(nix build .#jshexen2-hcc --no-link --print-out-paths)
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           work=$(mktemp -d)
           cp -r gamecode/hc "$work/hc"
           chmod -R u+w "$work/hc"
@@ -705,7 +703,6 @@ jobs:
       - name: hcc -oi literals share no global anything writes
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_hcc_oi_alias_check.py "$utils/bin/hcc"
 
       # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
@@ -716,7 +713,6 @@ jobs:
       - name: jsHexen2 variant image and its place in the release
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           js=$(nix build .#gamecode-jshexen2 --no-link --print-out-paths)
           python3 tools/test_hcc_tail_slack.py "$utils/bin/hcc" \
             "$js/share/hexenwail/variants/jshexen2/portals/progs.dat"
@@ -734,7 +730,6 @@ jobs:
       - name: jsh2colour output does not depend on thread count
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_jsh2colour_threads.py "$utils/bin"
 
       # light must write the same BSP with -threads 8 as with -threads 1
@@ -742,7 +737,6 @@ jobs:
       - name: light output does not depend on thread count
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_light_threads.py "$utils/bin"
 
       # jsh2colour lays each face's colour out at the engine's lightmap size
@@ -752,7 +746,6 @@ jobs:
       - name: jsh2colour lays faces out as the engine reads them
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_jsh2colour_layout.py "$utils/bin"
 
       # mapsearch places a brush entity at the centre of its brushes'
@@ -761,7 +754,6 @@ jobs:
       - name: mapsearch places brush entities on their brushes
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_mapsearch_place.py "$utils/bin/mapsearch"
 
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
@@ -806,6 +798,8 @@ jobs:
           utils=$(nix build .#utils --no-link --print-out-paths)
           mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           layers=$(nix build --inputs-from . nixpkgs#vulkan-validation-layers --no-link --print-out-paths | head -1)
+          # The remaining smoke tests use these same store paths on this runner.
+          printf 'engine=%s\nutils=%s\nmesa=%s\n' "$engine" "$utils" "$mesa" >> "$GITHUB_ENV"
           env -u LD_LIBRARY_PATH \
             UTILS_BIN="$utils/bin" \
             VK_ICD_FILENAMES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json" \
@@ -820,9 +814,6 @@ jobs:
       - name: GL renderer map-load smoke on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke"
 
@@ -833,9 +824,6 @@ jobs:
       - name: Gamepad hotplug on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             ./tools/gamepad-hotplug-check.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gamepad-hotplug"
 
@@ -846,10 +834,7 @@ jobs:
       - name: GL and GLES render alike on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
           gles=$(nix build .#gles --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
 
