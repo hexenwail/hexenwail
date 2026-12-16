@@ -254,12 +254,17 @@
         # VK_REMAINING_ARRAY_LAYERS as SDL's subresource barrier already
         # does.  Clears WARNING-VkImageSubresourceRange-layerCount-compatibility
         # on the LUTs and the light grid.  Drop once upstream has it.
+        #
+        # sdl3-vk-bind-changed-sets.patch: a draw rebinds only the graphics
+        # descriptor sets that changed (from the first changed set to the
+        # last), not all four on every binding change.
         sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
           patches = (old.patches or []) ++ [
             ./patches/sdl3-vk-descriptor-cache.patch
             ./patches/sdl3-vk-track-resource.patch
             ./patches/sdl3-vk-defrag-while-recording.patch
             ./patches/sdl3-vk-3d-layercount.patch
+            ./patches/sdl3-vk-bind-changed-sets.patch
           ];
         });
 
@@ -287,6 +292,7 @@
             ./patches/sdl3-vk-track-resource.patch
             ./patches/sdl3-vk-defrag-while-recording.patch
             ./patches/sdl3-vk-3d-layercount.patch
+            ./patches/sdl3-vk-bind-changed-sets.patch
           ];
           # A later -D wins in CMake, so this overrides nixpkgs' OFF.
           cmakeFlags = (old.cmakeFlags or []) ++ [ "-DSDL_OPENGL=ON" ];

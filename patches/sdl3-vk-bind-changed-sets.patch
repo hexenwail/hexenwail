@@ -1,0 +1,171 @@
+SDL_gpu_vulkan: rebind only the graphics descriptor sets that changed.
+Against SDL 3.4.20 (nixpkgs sdl3), after sdl3-vk-descriptor-cache.patch.
+Not upstream.
+
+VULKAN_INTERNAL_BindGraphicsDescriptorSets runs before a draw whenever any
+binding changed (a texture, a uniform push, even only a vertex buffer), and
+it always called vkCmdBindDescriptorSets for all four sets (vertex
+resources, vertex uniforms, fragment resources, fragment uniforms) with
+every dynamic offset. A draw that changed only its fragment textures still
+rebound the other three, and a draw that changed only its vertex buffer
+rebound all four.
+
+The command buffer now remembers the pipeline layout, the four sets and the
+dynamic offsets it last bound for graphics, and binds only the range from
+the first changed set to the last, with the dynamic offsets of the uniform
+sets (1 and 3) inside that range. If nothing changed it binds nothing.
+Leaving the other sets bound is valid because they were bound with the same
+pipeline layout, which is compatible for every set number; any layout
+change, and every new command buffer and render pass end, rebinds all four.
+A set that was just written is always rebound.
+
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 8047a82..f1ecb85 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -1049,6 +1049,13 @@ typedef struct VulkanCommandBuffer
+     VkDescriptorSet fragmentResourceDescriptorSet;
+     VkDescriptorSet fragmentUniformDescriptorSet;
+ 
++    /* What vkCmdBindDescriptorSets last bound for graphics, so a draw that
++     * changed one set rebinds that one and not all four. VK_NULL_HANDLE
++     * layout means nothing is known to be bound. */
++    VkPipelineLayout boundGraphicsPipelineLayout;
++    VkDescriptorSet boundGraphicsDescriptorSets[4];
++    Uint32 boundGraphicsDynamicOffsets[MAX_UNIFORM_BUFFERS_PER_STAGE * 2];
++
+     VkDescriptorSet computeReadOnlyDescriptorSet;
+     VkDescriptorSet computeReadWriteDescriptorSet;
+     VkDescriptorSet computeUniformDescriptorSet;
+@@ -5615,6 +5622,7 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+     Uint64 key[MAX_TEXTURE_SAMPLERS_PER_STAGE * 2 + MAX_STORAGE_TEXTURES_PER_STAGE + MAX_STORAGE_BUFFERS_PER_STAGE];
+     Uint32 keyLength;
+     bool needsWrite;
++    bool written[4] = { false, false, false, false };
+ 
+     if (
+         !commandBuffer->needVertexBufferBind &&
+@@ -5666,6 +5674,7 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+             key,
+             keyLength,
+             &needsWrite);
++        written[0] = needsWrite;
+ 
+         if (needsWrite) {
+             for (Uint32 i = 0; i < resourceLayout->vertexSamplerCount; i += 1) {
+@@ -5757,6 +5766,7 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+             key,
+             keyLength,
+             &needsWrite);
++        written[1] = needsWrite;
+ 
+         if (needsWrite) {
+             for (Uint32 i = 0; i < resourceLayout->vertexUniformBufferCount; i += 1) {
+@@ -5816,6 +5826,7 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+             key,
+             keyLength,
+             &needsWrite);
++        written[2] = needsWrite;
+ 
+         if (needsWrite) {
+             for (Uint32 i = 0; i < resourceLayout->fragmentSamplerCount; i += 1) {
+@@ -5907,6 +5918,7 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+             key,
+             keyLength,
+             &needsWrite);
++        written[3] = needsWrite;
+ 
+         if (needsWrite) {
+             for (Uint32 i = 0; i < resourceLayout->fragmentUniformBufferCount; i += 1) {
+@@ -5956,15 +5968,66 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+     sets[2] = commandBuffer->fragmentResourceDescriptorSet;
+     sets[3] = commandBuffer->fragmentUniformDescriptorSet;
+ 
+-    renderer->vkCmdBindDescriptorSets(
+-        commandBuffer->commandBuffer,
+-        VK_PIPELINE_BIND_POINT_GRAPHICS,
+-        resourceLayout->pipelineLayout,
+-        0,
+-        4,
+-        sets,
+-        dynamicOffsetCount,
+-        dynamicOffsets);
++    /* Rebind only the range of sets that changed. Sets outside the range stay
++     * valid: they were bound with this same pipeline layout, so it is
++     * compatible for every set number. Sets 1 and 3 carry the dynamic
++     * offsets, vertex first, so the range takes the offsets of the dynamic
++     * sets inside it. */
++    {
++        const Uint32 vertexUniformCount = resourceLayout->vertexUniformBufferCount;
++        const Uint32 fragmentUniformCount = resourceLayout->fragmentUniformBufferCount;
++        const bool relayout = commandBuffer->boundGraphicsPipelineLayout != resourceLayout->pipelineLayout;
++        Uint32 *boundOffsets = commandBuffer->boundGraphicsDynamicOffsets;
++        Uint32 firstSet = 4;
++        Uint32 lastSet = 0;
++        Uint32 offsetStart;
++        Uint32 offsetEnd;
++
++        for (Uint32 s = 0; s < 4; s += 1) {
++            bool dirty = relayout || written[s] || commandBuffer->boundGraphicsDescriptorSets[s] != sets[s];
++            if (s == 1) {
++                for (Uint32 i = 0; i < vertexUniformCount; i += 1) {
++                    dirty = dirty || boundOffsets[i] != dynamicOffsets[i];
++                }
++            } else if (s == 3) {
++                for (Uint32 i = 0; i < fragmentUniformCount; i += 1) {
++                    dirty = dirty || boundOffsets[MAX_UNIFORM_BUFFERS_PER_STAGE + i] != dynamicOffsets[vertexUniformCount + i];
++                }
++            }
++            if (dirty) {
++                if (firstSet == 4) {
++                    firstSet = s;
++                }
++                lastSet = s;
++            }
++        }
++
++        if (firstSet < 4) {
++            offsetStart = (firstSet <= 1) ? 0 : vertexUniformCount;
++            offsetEnd = (lastSet >= 3) ? vertexUniformCount + fragmentUniformCount : (lastSet >= 1) ? vertexUniformCount : 0;
++
++            renderer->vkCmdBindDescriptorSets(
++                commandBuffer->commandBuffer,
++                VK_PIPELINE_BIND_POINT_GRAPHICS,
++                resourceLayout->pipelineLayout,
++                firstSet,
++                lastSet - firstSet + 1,
++                &sets[firstSet],
++                offsetEnd > offsetStart ? offsetEnd - offsetStart : 0,
++                &dynamicOffsets[offsetStart]);
++
++            commandBuffer->boundGraphicsPipelineLayout = resourceLayout->pipelineLayout;
++            for (Uint32 s = firstSet; s <= lastSet; s += 1) {
++                commandBuffer->boundGraphicsDescriptorSets[s] = sets[s];
++            }
++            for (Uint32 i = 0; i < vertexUniformCount; i += 1) {
++                boundOffsets[i] = dynamicOffsets[i];
++            }
++            for (Uint32 i = 0; i < fragmentUniformCount; i += 1) {
++                boundOffsets[MAX_UNIFORM_BUFFERS_PER_STAGE + i] = dynamicOffsets[vertexUniformCount + i];
++            }
++        }
++    }
+ 
+     commandBuffer->needNewVertexUniformOffsets = false;
+     commandBuffer->needNewFragmentUniformOffsets = false;
+@@ -8755,6 +8818,7 @@ static void VULKAN_EndRenderPass(
+     }
+ 
+     vulkanCommandBuffer->currentGraphicsPipeline = NULL;
++    vulkanCommandBuffer->boundGraphicsPipelineLayout = VK_NULL_HANDLE;
+ 
+     vulkanCommandBuffer->vertexResourceDescriptorSet = VK_NULL_HANDLE;
+     vulkanCommandBuffer->vertexUniformDescriptorSet = VK_NULL_HANDLE;
+@@ -10201,6 +10265,7 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+ 
+     commandBuffer->currentComputePipeline = NULL;
+     commandBuffer->currentGraphicsPipeline = NULL;
++    commandBuffer->boundGraphicsPipelineLayout = VK_NULL_HANDLE;
+ 
+     SDL_zeroa(commandBuffer->colorAttachmentSubresources);
+     SDL_zeroa(commandBuffer->resolveAttachmentSubresources);
