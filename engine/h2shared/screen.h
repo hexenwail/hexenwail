@@ -27,6 +27,9 @@
 void SCR_Init (void);
 void SCR_UpdateScreen (void);
 void SCR_UpdateWholeScreen (void);
+/* tan(zoomed fov/2) / tan(fov/2): 1 unless +zoom narrows the view.  Mouse
+ * and gyro turning scale by it, as Ironwail's IN_FovScale.  #766 */
+float SCR_ZoomFovScale (void);
 
 void SCR_CenterPrint (const char *str);
 void SCR_CenterPrintNoLog (const char *str);	/* shown, never echoed to the console */

@@ -516,6 +516,12 @@ jobs:
       - name: joy_always_active
         run: python3 tools/test_joy_always_active.py
 
+      # Gyro stops while paused / in menus / in cutscenes, and mouse and gyro
+      # slow with +zoom, as Ironwail (#766).  Compiles the shipped
+      # SCR_ZoomFovScale with cc.
+      - name: Gyro gates and zoom scale
+        run: python3 tools/test_gyro_gates.py
+
       # Maps browser skill step resumes an autosave (#410).
       - name: Maps browser resume
         run: python3 tools/test_maps_resume.py

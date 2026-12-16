@@ -615,6 +615,43 @@ static void SCR_PublishEffectiveFov (void)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
 
+/*
+====================
+SCR_ZoomedFov
+
+The unadapted (4:3) field of view this frame renders with: fov, eased
+toward zoom_fov by +zoom.  The one place that blend is computed, so the
+view and the input scale below cannot disagree about it.
+====================
+*/
+static float SCR_ZoomedFov (void)
+{
+	float zoom = cl.zoom;
+	zoom = zoom * zoom * (3.f - 2.f * zoom);	/* smoothstep */
+	return scr_fov.value + (scr_zoomfov.value - scr_fov.value) * zoom;
+}
+
+/*
+====================
+SCR_ZoomFovScale
+
+Ironwail's IN_FovScale (Quake/in_sdl.c): how much narrower the view is
+than fov, as tan(zoomed/2) / tan(fov/2).  1 when not zoomed.  Mouse and
+gyro turning multiply by it, so a zoomed view turns proportionally
+slower and the crosshair tracks the same target at the same hand speed.
+Ironwail does not apply it to the look stick, and neither do we.  #766
+====================
+*/
+float SCR_ZoomFovScale (void)
+{
+	float base = scr_fov.value, zoomed = SCR_ZoomedFov ();
+
+	/* inside (0, 180) both tangents are finite and positive */
+	if (base <= 0.f || base >= 180.f || zoomed <= 0.f || zoomed >= 180.f)
+		return 1.f;
+	return tanf (zoomed * (float)(M_PI / 360.0)) / tanf (base * (float)(M_PI / 360.0));
+}
+
 static void SCR_CalcRefdef (void)
 {
 	float	size;
@@ -690,10 +727,7 @@ static void SCR_CalcRefdef (void)
 	r_refdef.vrect.y = (h - r_refdef.vrect.height) / 2;
 
 	{
-		float fov, zoom;
-		zoom = cl.zoom;
-		zoom = zoom * zoom * (3.f - 2.f * zoom);	/* smoothstep */
-		fov = scr_fov.value + (scr_zoomfov.value - scr_fov.value) * zoom;
+		float fov = SCR_ZoomedFov ();
 		r_refdef.fov_x = AdaptFovx (fov, r_refdef.vrect.width, r_refdef.vrect.height);
 		r_refdef.fov_y = CalcFovy (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
 	}

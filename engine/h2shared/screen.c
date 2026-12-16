@@ -505,6 +505,13 @@ zoom does, so the usual frame does a float compare and nothing else.
 uhexen2-vsxi
 ====================
 */
+/* gl_screen.c's SCR_ZoomFovScale (#766).  This renderer draws fov and
+ * never zoom_fov, so input never needs scaling for a narrower view. */
+float SCR_ZoomFovScale (void)
+{
+	return 1.f;
+}
+
 static void SCR_PublishEffectiveFov (void)
 {
 	if (scr_fov_effective.value != r_refdef.fov_x)
