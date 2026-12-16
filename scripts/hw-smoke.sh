@@ -149,6 +149,12 @@ SRV_PID=""; CA_PID=""; CB_PID=""; CP_PID=""; SIEGE_PID=""; XV_PID=""; FAKE_PID="
 MSRV_PID=""; CC_PID=""; CD_PID=""; CE_PID=""
 LAST_PID=""
 
+# script supplies a pty, but hwsv still disables console input if it
+# inherits TERM=dumb or raw from a headless runner.
+case ${TERM:-} in
+	dumb|raw) export TERM=xterm ;;
+esac
+
 cleanup() {
 	for pid in "$SRV_PID" "$CA_PID" "$CB_PID" "$CP_PID" "$SIEGE_PID" \
 			"$FAKE_PID" "$MSRV_PID" "$CC_PID" "$CD_PID" "$CE_PID" "$XV_PID"; do
@@ -285,7 +291,7 @@ if [ "$SKIP_BASE" -eq 0 ]; then
 mkfifo "$FIFO"
 exec 3<>"$FIFO"		# keep a writer open so the reader never sees EOF
 
-script -qefc "$SERVER -basedir $BASEDIR -game hw +map $MAP" "$SLOG" < "$FIFO" >/dev/null 2>&1 &
+script -qefc "$SERVER -basedir $BASEDIR -userdir $WORK/user-server -game hw +map $MAP" "$SLOG" < "$FIFO" >/dev/null 2>&1 &
 SRV_PID=$!
 
 wait_for "$SLOG" 'Building PHS' || { tail -40 "$SLOG"; fail "server did not reach map spawn"; }
@@ -315,7 +321,8 @@ sleep 1
 # either, for the same reason: it makes NET_Datagram_Init bail (net_dgrm.c),
 # so there is no Hexen II attempt left to reject and every phase-2 assertion
 # on client A fails.
-launch_client "$ALOG" -basedir "$BASEDIR" -hwport 27001 +developer 1 \
+# R_DrawWorld emits its one-shot first-draw marker only at developer 2.
+launch_client "$ALOG" -basedir "$BASEDIR" -userdir "$WORK/user-a" -hwport 27001 +developer 2 \
 	+connect "127.0.0.1"
 CA_PID=$LAST_PID
 
@@ -334,7 +341,7 @@ no_badness "$ALOG" || fail "client A hit a protocol abort"
 
 # --- client B ---
 sleep 2
-launch_client "$BLOG" -basedir "$BASEDIR" -nolan -hwport 27002 +developer 1 \
+launch_client "$BLOG" -basedir "$BASEDIR" -userdir "$WORK/user-b" -nolan -hwport 27002 +developer 2 \
 	+connect "hw://127.0.0.1"
 CB_PID=$LAST_PID
 
@@ -405,7 +412,7 @@ if [ -d "$BASEDIR/siege" ] && [ -f "$BASEDIR/siege/maps/siege.bsp" ]; then
 	wait_for "$WORK/server-siege.log" 'Building PHS' || fail "siege server did not spawn its map"
 
 	launch_client "$SIEGELOG" -basedir "$BASEDIR" -userdir "$WORK/user-siege" \
-		-nolan -hwport 27004 +developer 1 +connect "127.0.0.1:27003"
+		-nolan -hwport 27004 +developer 2 +connect "127.0.0.1:27003"
 	CP_PID=$LAST_PID
 
 	wait_for "$SIEGELOG" 'HexenWorld server set the gamedir to siege' 120 || fail "siege client did not mount the siege gamedir"
