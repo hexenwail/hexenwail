@@ -1088,7 +1088,8 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
 # SV_SpawnServer, HexenWorld's sv_init.c.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # Slice F: SV_Init, the sv_protocol and sv_edicts verbs, the max_edicts
-# callback and SV_Edicts.  hwsv keeps its own SV_Init, HexenWorld's sv_main.c.
+# callback and SV_Edicts.  hwsv's SV_Init is HexenWorld's own, sv_main_hw's
+# since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
@@ -1116,7 +1117,8 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # request (SVC_DirectConnect).  H4c: the packet reader and the server frame
 # (SV_ReadPackets, SV_Frame).  I1: the master heartbeat, final message,
 # shutdown and network init (Master_Heartbeat, Master_Shutdown,
-# SV_FinalMessage, SV_Shutdown, SV_InitNet).  hwsv only;
+# SV_FinalMessage, SV_Shutdown, SV_InitNet).  I2: the server init (SV_Init,
+# SV_InitLocal, SV_Callback_Serverinfo).  hwsv only;
 # engine/rust/sv_main_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
@@ -1767,9 +1769,11 @@ else()
         # connectionless packet handlers (slice H3), the client drop and
         # frame helpers (slice H4a), the connection request,
         # SVC_DirectConnect (slice H4b), the packet reader and the frame,
-        # SV_ReadPackets and SV_Frame (slice H4c), and the master
-        # heartbeat, final message, shutdown and network init (slice I1),
-        # which are engine/rust/src/sv_main_hw.rs
+        # SV_ReadPackets and SV_Frame (slice H4c), the master heartbeat,
+        # final message, shutdown and network init (slice I1), and the
+        # server init (slice I2), which are engine/rust/src/sv_main_hw.rs:
+        # what is left is the server's globals, its cvars and SV_Error
+        # (variadic)
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c

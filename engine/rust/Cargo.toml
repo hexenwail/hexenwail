@@ -163,6 +163,11 @@ sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
 # NET_AdrToString, NET_SendPacket, COM_CheckParm and the variadic CON_Printf
 # and q_snprintf are extern "C" calls resolved by the engine link.  No new
 # feature.
+# Slice I2, its server init (SV_Init, SV_InitLocal, SV_Callback_Serverinfo):
+# info_str's Info_SetValueForKey and Info_SetValueForStarKey and sizebuf's
+# SZ_Init; the cvar, command, hunk and subsystem init calls, sprintf and
+# the variadic CON_Printf, va, Sys_Error, SV_Error and SV_BroadcastCommand
+# are extern "C" calls resolved by the engine link.  No new feature.
 sv_main_hw =["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]

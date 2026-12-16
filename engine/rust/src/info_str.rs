@@ -104,15 +104,16 @@ use crate::cvar::CvarC;
 /// and the reason is init ordering, not luck:
 ///
 ///   * `cvar_t sv_highchars = {"sv_highchars", "1", CVAR_NONE}` is registered by
-///     pointer -- `Cvar_RegisterVariable(&sv_highchars)`, sv_main.c:1393, inside
-///     SV_InitLocal.  So Cvar_FindVar("sv_highchars") returns exactly
+///     pointer -- `Cvar_RegisterVariable(&sv_highchars)`, inside SV_InitLocal
+///     (sv_main_hw.rs since #469 slice I2).  So Cvar_FindVar("sv_highchars") returns exactly
 ///     &sv_highchars after that call, and `.integer` is the same field of the
 ///     same object the C reads.
 ///   * Registration cannot fail or land on another variable: the two ways
 ///     Cvar_RegisterVariable bails out are an existing cvar of that name and a
 ///     command of that name, and everything that could create either -- server
 ///     configs (`exec server.cfg`) and the command line's +commands -- is
-///     stuffed strictly after SV_InitLocal, at sv_main.c:1699 and :1701.
+///     stuffed strictly after SV_InitLocal, by SV_Init's Cbuf_InsertText and
+///     Cmd_StuffCmds_f.
 ///   * Before registration the two agree as well: Cvar_FindVar returns NULL
 ///     and the answer is 0, which is what the C global's `.integer` holds --
 ///     the brace initialiser sets only name, string and flags, so the rest of

@@ -22,7 +22,7 @@
 //    implementations stay interchangeable if both ever run in one process.
 //
 // 3. Callbacks re-enter.  Cvar_SetQuick calls `var->callback(var)` as its last
-//    act, and SV_Callback_Serverinfo (hexenworld/server/sv_main.c) reads other
+//    act, and SV_Callback_Serverinfo (sv_main_hw.rs, HexenWorld's) reads other
 //    cvars from inside that call.  Nothing here holds Rust-owned state across
 //    the callback: the list is walked with raw pointers into caller-owned
 //    nodes, and cvar_vars is re-read rather than captured.  Cvar_MoveToFront,

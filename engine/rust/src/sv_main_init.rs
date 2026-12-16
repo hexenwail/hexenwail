@@ -18,7 +18,8 @@
 // C originals moved verbatim into engine/rust/sv_main/tests/sv_main_init_h2.c.
 //
 // Hexen II only, like the other sv_main_* slices.  HexenWorld's server has its
-// own SV_Init (hexenworld/server/sv_main.c) and none of the rest.  The
+// own SV_Init (hexenworld/server/sv_main.c's, sv_main_hw.rs's since #469
+// slice I2) and none of the rest.  The
 // constants, layouts and globals come through engine/rust/sv_main_target.c,
 // which also hands over every cvar by address: the cvars stay C objects
 // (most are defined in sv_phys.c, sv_user.c, pr_cmds.c and sv_move.c, the rest

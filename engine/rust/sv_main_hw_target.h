@@ -1,6 +1,6 @@
 /* sv_main_hw_target.h -- the per-target facts engine/rust/src/sv_main_hw.rs
  * reads: HexenWorld's server main program, engine/hexenworld/server/
- * sv_main.c (#469 slice H).
+ * sv_main.c (#469 slices H and I).
  *
  * hwsv alone compiles this, through engine/rust/sv_main_hw_target.c, with
  * HexenWorld's headers: client_t is hexenworld/server/server.h's, entvars_t
@@ -165,5 +165,55 @@ unsigned char	*SvMainHw_MasterAdr (void);
 FILE		**SvMainHw_LogFileAddr (void);
 int		SvMainHw_Argc (void);
 char		**SvMainHw_Argv (void);
+
+/* I2: what SV_Init and SV_InitLocal read besides the table above, in a table
+ * of their own: sizeof (localmodels[0]), the stride of localmodels;
+ * ENGINE_VERSION, the "*version" star key's value, as the double va's
+ * "%4.2f" is passed; MAX_MODELS, ss_dead and Sys_Printf's flags
+ * (_PRINT_TERMONLY); and every cvar SV_InitLocal registers or hands a
+ * callback, each once, in the order it first names them.  The cvars stay C
+ * objects where they are defined (sv_main.c, sys_unix.c or sys_win.c,
+ * sv_phys.c, h2shared/pr_cmds.c, sv_move.c) or the Rust statics they are
+ * (sv_main_hw.rs's timeout, zombietime, password, spectator_password,
+ * rcon_password, filterban). */
+typedef struct sv_main_hw_init_facts_s
+{
+	size_t		localmodel_size;
+	double		engine_version;
+	int		max_models, ss_dead, print_termonly;
+	struct cvar_s	*developer, *sys_nostdout, *rcon_password, *password;
+	struct cvar_s	*spectator_password, *sv_mintic, *sv_maxtic;
+	struct cvar_s	*deathmatch, *coop, *fraglimit, *timelimit, *teamplay;
+	struct cvar_s	*samelevel, *maxclients, *maxspectators, *randomclass;
+	struct cvar_s	*damagescale, *shyrespawn, *spartanprint, *meleedamscale;
+	struct cvar_s	*manascale, *tomemode, *tomerespawn, *w2respawn;
+	struct cvar_s	*altrespawn, *fixedlevel, *autoitems, *dmmode, *easyfourth;
+	struct cvar_s	*patternrunner, *spawn, *hostname, *noexit, *sv_maxspeed;
+	struct cvar_s	*skill, *timeout, *zombietime, *sv_maxvelocity, *sv_gravity;
+	struct cvar_s	*sv_stopspeed, *sv_spectatormaxspeed, *sv_accelerate;
+	struct cvar_s	*sv_airaccelerate, *sv_wateraccelerate, *sv_friction;
+	struct cvar_s	*sv_waterfriction, *sv_aim, *sv_debugmovestep, *filterban;
+	struct cvar_s	*allow_download, *allow_download_skins;
+	struct cvar_s	*allow_download_models, *allow_download_sounds;
+	struct cvar_s	*allow_download_maps, *sv_highchars, *sv_phs;
+	struct cvar_s	*sv_namedistance, *sv_ce_scale, *sv_ce_max_size;
+} sv_main_hw_init_facts_t;
+
+extern const sv_main_hw_init_facts_t	SvMainHw_InitFacts;
+
+/* I2: the server globals SV_Init and SV_InitLocal read and write, at call
+ * time: localmodels; &sv_protocol, which -protocol sets;
+ * host_parms->membase and host_parms->memsize; &host_hunklevel and
+ * &host_initialized; sv.state; and "Exe: " __TIME__ " " __DATE__ "\n", the
+ * line SV_Init prints as its own format, compiled here: it is this file's
+ * build stamp, where the C's was sv_main.c's. */
+char		*SvMainHw_LocalModels (void);
+int		*SvMainHw_ProtocolAddr (void);
+void		*SvMainHw_MemBase (void);
+int		SvMainHw_MemSize (void);
+int		*SvMainHw_HostHunkLevel (void);
+int		*SvMainHw_HostInitialized (void);
+int		SvMainHw_SvState (void);
+const char	*SvMainHw_ExeStamp (void);
 
 #endif	/* SV_MAIN_HW_TARGET_H */

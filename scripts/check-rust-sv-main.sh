@@ -54,7 +54,10 @@
 # module and feature, its own harness), part hwframe.  I1: the master
 # heartbeat, final message, shutdown and network init (Master_Heartbeat,
 # Master_Shutdown, SV_FinalMessage, SV_Shutdown, SV_InitNet; the same module
-# and feature, its own harness), part hwmaster.
+# and feature, its own harness), part hwmaster.  I2: the server init
+# (SV_Init, SV_InitLocal, SV_Callback_Serverinfo; the same module and
+# feature, its own harness), part hwinit, after which hwsv's sv_main.c keeps
+# only its globals, its cvars and SV_Error.
 #
 # The differential half runs each slice's harness against its C original:
 # each compares the datagram the call writes, byte for byte, with its
@@ -82,7 +85,7 @@ set -euo pipefail
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
 # --shard splits this gate across CI jobs.  The symbol checks after the
 # harnesses run whatever the subset.
-all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo hwfilter hwconnless hwdrop hwconnect hwframe hwmaster)
+all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo hwfilter hwconnless hwdrop hwconnect hwframe hwmaster hwinit)
 
 for arg in "$@"; do
 	case "$arg" in
@@ -128,8 +131,9 @@ step=1
 # hwsv's own (HexenWorld's sv_init.c) in hwsv; SV_PrintMapCheck, the
 # C-variadic half of the checklist, is sv_main_variadic.c's, Hexen II only.
 spawn_symbols=(SV_SpawnServer SV_PrintMapCheck)
-# Slice F: SV_Init is the archive's in hexenwail and h2ded and hwsv's own
-# (HexenWorld's sv_main.c) in hwsv; SV_Edicts is Hexen II's alone.
+# Slice F: SV_Init is the archive's in hexenwail and h2ded; SV_Edicts is
+# Hexen II's alone.  hwsv's SV_Init is the archive's too since slice I2
+# (sv_main_hw.rs, HexenWorld's), so every binary has one.
 # SV_Protocol_f, Max_Edicts_f and Sv_Edicts_f are private to the Rust.
 init_symbols=(SV_Init SV_Edicts)
 # Slice G1: HexenWorld's alone, called by the Rust SV_WriteEntitiesToClient
@@ -186,6 +190,12 @@ hwframe_private_rs=(sv_read_packets)
 hwmaster_symbols=(Master_Heartbeat SV_FinalMessage SV_Shutdown SV_InitNet)
 hwmaster_private=(Master_Shutdown)
 hwmaster_private_rs=(master_shutdown)
+# Slice I2: SV_Init keeps its host.h prototype (sys_unix.c and sys_win.c
+# call it) and is counted with slice F's, once in every binary;
+# SV_InitLocal and SV_Callback_Serverinfo, static in sv_main.c before, are
+# private to sv_main_hw.rs.
+hwinit_private=(SV_InitLocal SV_Callback_Serverinfo)
+hwinit_private_rs=(sv_init_local sv_callback_serverinfo)
 
 for port in "${parts[@]}"; do
 	tests=sv_main; variant=h2
@@ -220,6 +230,8 @@ for port in "${parts[@]}"; do
 		hwframe) feature=sv_main_hw; name=sv_main_hw; runner=run_h4c_harness.sh; floor_digits=6
 			tests=sv_main_hw; variant=hw ;;
 		hwmaster) feature=sv_main_hw; name=sv_main_hw; runner=run_i1_harness.sh; floor_digits=6
+			tests=sv_main_hw; variant=hw ;;
+		hwinit) feature=sv_main_hw; name=sv_main_hw; runner=run_i2_harness.sh; floor_digits=6
 			tests=sv_main_hw; variant=hw ;;
 	esac
 	echo "== $step. build the crate with $feature =="
@@ -257,9 +269,9 @@ for port in "${parts[@]}"; do
 	# userinfo functions (six), 200,000 for its packet filtering (six),
 	# 200,000 for its connectionless packet handlers (six), 200,000 for its
 	# client drop and frame helpers (six), 200,000 for its connection
-	# request (six), 200,000 for its packet reader and frame (six), and
+	# request (six), 200,000 for its packet reader and frame (six),
 	# 200,000 for its master heartbeat, final message, shutdown and network
-	# init (six).
+	# init (six), and 200,000 for its server init (six).
 	count_line=$(grep -E "^$name differential harness \([a-z0-9]+\): PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
@@ -377,7 +389,8 @@ for bin in hexenwail h2ded hwsv; do
 		exit 1
 	fi
 	for sym in "${hwconnless_private[@]}" "${hwframe_private[@]}" "${hwmaster_private[@]}" \
-		"${hwconnless_private_rs[@]}" "${hwframe_private_rs[@]}" "${hwmaster_private_rs[@]}"; do
+		"${hwinit_private[@]}" "${hwconnless_private_rs[@]}" "${hwframe_private_rs[@]}" \
+		"${hwmaster_private_rs[@]}" "${hwinit_private_rs[@]}"; do
 		# grep -c, not -q: -q exits at the match, nm dies of SIGPIPE, and
 		# pipefail turns the pipeline false, so a definition went unseen.
 		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
@@ -426,7 +439,7 @@ done <<<"$objects"
 # none of them now.  The pattern anchors on the object's own source directory
 # (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's
 # hexenworld/server/sv_main.c.o whenever the build tree sat under a path
-# naming the repo (uhexen2), and hwsv's object defines its own SV_Init.
+# naming the repo (uhexen2), and hwsv's object is not a Hexen II one.
 objects=$(find "$engine_build" -path '*.dir/hexen2/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -lt 2 ]; then
@@ -475,21 +488,22 @@ for bin in hexenwail h2ded hwsv; do
 	done
 done
 echo "  HexenWorld's sv_ents.c: no object in the build, none of its private functions in any binary"
-# Slices H1 to H4c and I1: hwsv's own sv_main.c object (it defines SV_Init,
-# which is how it is told from Hexen II's) must define none of the moved
-# functions, nor StringToFilter, the filter list, or the filterban,
-# rcon_password and H4a cvars (static there before, so local symbols are
-# looked for too); must still reference the four H2 commands, filterban,
-# rcon_password and the H4a cvars, which SV_InitLocal registers, and
-# SV_FinalMessage and SV_Shutdown (SV_Error calls them) and SV_InitNet
-# (SV_Init does); must not reference what only the moved SV_ReadPackets and
-# SV_Frame called (SV_SendBan, SV_FilterPacket, the H3 two, the H4a three,
-# Master_Heartbeat), nor SV_DropClient or SVC_DirectConnect (its
-# SVC_DirectConnect, which dropped a reconnecting client, is the Rust's
-# since H4b); and must define as global data sv_protocol, which SV_Init sets
-# and the Rust SVC_DirectConnect reads, and master_adr, sv_logfile and
-# sv_fraglogfile, which the Rust slice I1 reads (uninitialised, so a common
-# symbol under -fcommon).
+# Slices H1 to I2: hwsv's own sv_main.c object (the one under
+# hexenworld/server; it defines SV_Error, which is how it is told apart) must
+# define none of the moved functions, nor StringToFilter, the filter list, or
+# the filterban, rcon_password and H4a cvars (static there before, so local
+# symbols are looked for too); since slice I2 it registers nothing, so it
+# must reference none of the four H2 commands, filterban, rcon_password, the
+# H4a cvars or SV_InitNet, and nothing SV_Init called; it must still
+# reference SV_FinalMessage and SV_Shutdown (SV_Error calls them); must not
+# reference what only the moved SV_ReadPackets and SV_Frame called
+# (SV_SendBan, SV_FilterPacket, the H3 two, the H4a three, Master_Heartbeat),
+# nor SV_DropClient or SVC_DirectConnect; and must define as global data
+# sv_protocol (SV_Init sets it, SVC_DirectConnect reads it), master_adr,
+# sv_logfile and sv_fraglogfile (the Rust slice I1 reads them), and
+# host_hunklevel, host_initialized and the cvars sv_main_hw_target.c's I2
+# table hands SV_InitLocal (uninitialised ones are common symbols under
+# -fcommon).
 objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -ne 1 ]; then
@@ -498,44 +512,53 @@ if [ "$nobj" -ne 1 ]; then
 fi
 syms=$(nm "$objects")
 defined=$(nm --defined-only "$objects")
-grep -qE " T SV_Init\$" <<<"$syms" || {
-	echo "FAIL: ${objects#"$engine_build"/} does not define SV_Init; is it HexenWorld's sv_main.c?" >&2
+grep -qE " T SV_Error\$" <<<"$syms" || {
+	echo "FAIL: ${objects#"$engine_build"/} does not define SV_Error; is it HexenWorld's sv_main.c?" >&2
 	exit 1
 }
 for sym in "${hwuserinfo_symbols[@]}" "${hwfilter_symbols[@]}" StringToFilter \
 	filterban ipfilters numipfilters "${hwconnless_symbols[@]}" "${hwconnless_private[@]}" \
 	rcon_password "${hwdrop_symbols[@]}" SV_DropClient "${hwdrop_cvars[@]}" SVC_DirectConnect \
-	"${hwframe_symbols[@]}" "${hwframe_private[@]}" "${hwmaster_symbols[@]}" "${hwmaster_private[@]}"; do
+	"${hwframe_symbols[@]}" "${hwframe_private[@]}" "${hwmaster_symbols[@]}" "${hwmaster_private[@]}" \
+	SV_Init "${hwinit_private[@]}"; do
 	if grep -qE " [A-Za-z] $sym\$" <<<"$defined"; then
 		echo "FAIL: ${objects#"$engine_build"/} still defines $sym, which is sv_main_hw.rs's" >&2
 		exit 1
 	fi
 done
-for sym in SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f filterban rcon_password \
-	"${hwdrop_cvars[@]}" SV_FinalMessage SV_Shutdown SV_InitNet; do
+for sym in SV_FinalMessage SV_Shutdown; do
 	grep -qE " U $sym\$" <<<"$syms" || {
-		echo "FAIL: ${objects#"$engine_build"/} does not reference $sym; SV_InitLocal registers it, or SV_Error or SV_Init calls it" >&2
+		echo "FAIL: ${objects#"$engine_build"/} does not reference $sym; SV_Error calls it" >&2
 		exit 1
 	}
 done
 for sym in SV_SendBan SV_FilterPacket "${hwconnless_symbols[@]}" "${hwdrop_symbols[@]}" \
-	SV_DropClient SVC_DirectConnect Master_Heartbeat; do
+	SV_DropClient SVC_DirectConnect Master_Heartbeat \
+	SV_AddIP_f SV_RemoveIP_f SV_ListIP_f SV_WriteIP_f filterban rcon_password "${hwdrop_cvars[@]}" \
+	SV_InitNet SV_BroadcastCommand Cvar_RegisterVariable Cvar_SetCallback Cmd_AddCommand \
+	Memory_Init HuffInit Pmove_Init Cbuf_InsertText Cmd_StuffCmds_f Info_SetValueForStarKey; do
 	if grep -qE " U $sym\$" <<<"$syms"; then
-		echo "FAIL: ${objects#"$engine_build"/} references $sym; nothing left in it should call it" >&2
+		echo "FAIL: ${objects#"$engine_build"/} references $sym; nothing left in it should call or register it" >&2
 		exit 1
 	fi
 done
 grep -qE " [BD] sv_protocol\$" <<<"$syms" || {
-	echo "FAIL: ${objects#"$engine_build"/} does not define sv_protocol as global data, which the Rust SVC_DirectConnect reads" >&2
+	echo "FAIL: ${objects#"$engine_build"/} does not define sv_protocol as global data, which the Rust SV_Init sets and SVC_DirectConnect reads" >&2
 	exit 1
 }
-for sym in master_adr sv_logfile sv_fraglogfile; do
+for sym in master_adr sv_logfile sv_fraglogfile host_hunklevel host_initialized \
+	developer sv_mintic sv_maxtic sv_highchars sv_phs sv_namedistance \
+	allow_download allow_download_skins allow_download_models allow_download_sounds \
+	allow_download_maps fraglimit timelimit teamplay samelevel maxclients maxspectators \
+	skill coop deathmatch randomclass damageScale shyRespawn spartanPrint meleeDamScale \
+	manaScale tomeMode tomeRespawn w2Respawn altRespawn fixedLevel autoItems dmMode \
+	easyFourth patternRunner spawn hostname sv_ce_scale sv_ce_max_size noexit; do
 	grep -qE " [BCD] $sym\$" <<<"$syms" || {
-		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slice I1 reads" >&2
+		echo "FAIL: ${objects#"$engine_build"/} does not define $sym as global data, which the Rust slices I1 and I2 read" >&2
 		exit 1
 	}
 done
-echo "  HexenWorld's sv_main.c object: none of the slice H1 to H4c and I1 functions or storage; it references the four H2 commands, filterban, rcon_password, the H4a cvars, SV_FinalMessage, SV_Shutdown and SV_InitNet, none of what only the moved frame called, neither SV_DropClient nor SVC_DirectConnect, and defines sv_protocol, master_adr, sv_logfile and sv_fraglogfile"
+echo "  HexenWorld's sv_main.c object: none of the slice H1 to I2 functions or storage; it references SV_FinalMessage and SV_Shutdown and nothing the moved init registered or called, nor what only the moved frame called, neither SV_DropClient nor SVC_DirectConnect, and defines sv_protocol, master_adr, sv_logfile, sv_fraglogfile, host_hunklevel, host_initialized and its cvars"
 stray=$(find "$engine_build" -name 'sv_main_sound_*.c.o' -o -name 'sv_main_ents_*.c.o' -o -name 'sv_main_datagram_*.c.o' -o -name 'sv_main_connect_*.c.o' -o -name 'sv_main_inv_*.c.o' -o -name 'sv_main_spawn_*.c.o' -o -name 'sv_main_init_*.c.o' -o -name 'c_ref_init.c.o' -o -name 'init_harness.c.o' -o -name 'c_ref_ents.c.o' -o -name 'c_ref_connect.c.o' -o -name 'c_ref_inv.c.o' -o -name 'c_ref_spawn.c.o' -o -name 'inv_harness.c.o' -o -name 'spawn_harness.c.o' -o -name 'sv_ents_hw_g[0-9]*.c.o' -o -name 'c_ref_g[0-9]*.c.o' -o -name 'g[0-9]_harness.c.o' -o -name 'sv_main_hw_h[0-9]*.c.o' -o -name 'c_ref_h[0-9]*.c.o' -o -name 'h[0-9]*_harness.c.o' -o -name 'sv_main_hw_i[0-9]*.c.o' -o -name 'c_ref_i[0-9]*.c.o' -o -name 'i[0-9]*_harness.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
@@ -550,8 +573,8 @@ echo "      sv_ents.c fat PVS, packed updates, packet entities, inventory update
 echo "      player and entity frame, and its sv_main.c scoreboard and userinfo"
 echo "      functions, packet filtering, connectionless packet handlers, client"
 echo "      drop and frame helpers, connection request, packet reader and frame,"
-echo "      and master heartbeat, final message, shutdown and network init -- each"
-echo "      harness agrees with its"
+echo "      master heartbeat, final message, shutdown and network init, and server"
+echo "      init -- each harness agrees with its"
 echo "      C original, every line of it ran, each binary links each symbol once"
 echo "      where it belongs and not elsewhere, no sv_main.c defines any of them,"
 echo "      and hwsv compiles no sv_ents.c."
