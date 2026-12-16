@@ -984,6 +984,18 @@ static void IN_GyroMove (void)
 	if (!IN_JoyActive ())
 		return;
 
+	/* Ironwail's IN_GyroMove gates (#766): no turning while paused, outside
+	 * key_game (menus, console, chat), or in a cutscene.  host.c already
+	 * calls IN_Move only in key_game and IN_Move already stops for a
+	 * camera, so those two are the cheap belt to its braces; cl.paused is
+	 * the one nothing caught, and a paused game kept turning under a gyro.
+	 * Hexen II's cutscenes are cl.v.cameramode and the intermission
+	 * screens, where the view is not the player's to turn. */
+	if (cl.paused || Key_GetDest () != key_game)
+		return;
+	if (cl.v.cameramode || cl.intermission)
+		return;
+
 	ratex -= gyro_calibration_x.value;
 	ratey -= gyro_calibration_y.value;
 	ratez -= gyro_calibration_z.value;
@@ -1028,6 +1040,13 @@ static void IN_GyroMove (void)
 			   : 1.0f;
 			pitchrate *= gp;
 		}
+	}
+
+	/* Zoom narrows the view, so turn proportionally slower (#766). */
+	{
+		float fovscale = SCR_ZoomFovScale ();
+		yawrate   *= fovscale;
+		pitchrate *= fovscale;
 	}
 
 	cl.viewangles[YAW]   -= yawrate   * gyro_yawsensitivity.value   * host_frametime;
@@ -1375,8 +1394,10 @@ static void IN_MouseMove (usercmd_t *cmd, int mx, int my)
 	old_mouse_x = mx;
 	old_mouse_y = my;
 
-	mouse_x *= sensitivity.value;
-	mouse_y *= sensitivity.value;
+	/* Ironwail: sens = sensitivity * IN_FovScale (), so +zoom slows the
+	 * mouse with the view (#766).  1 when not zoomed. */
+	mouse_x *= sensitivity.value * SCR_ZoomFovScale ();
+	mouse_y *= sensitivity.value * SCR_ZoomFovScale ();
 
 	/* CL_MouseLookActive, not the button state: freelook means the same thing
 	 * to all three of these tests, and reading the raw state at any one of
