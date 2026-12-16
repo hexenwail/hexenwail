@@ -89,6 +89,7 @@ Planned:
 - Correct index-0 transparency for all model skins (fixes black backgrounds on projectiles, weapons, items)
 - MD3 model format support (Quake 3 models with GPU-compressed vertex decoding)
 - External texture overrides for BSP textures, skies, model skins, sprite frames, particles, fonts and HUD graphics (DDS/KTX/PNG/TGA/JPG/PCX), with per-map override directories, `_glow`/`_luma` sidecars, and block-compressed (BC1–BC7) sources that cut HD-pack VRAM by 4–8x; jsHexen2 texture packs load without renaming (see [USAGE.md](USAGE.md#jshexen2-texture-packs))
+- jsHexen2 `TextEff/` effect maps from those packs: animated caustics (`r_caustics_texture`, on when the files exist), detail texture (`r_detail`), image crosshairs (`crosshair_image`), blood-splatter screen (`r_bloodscreen`), shiny and rusty surfaces (`r_shiny`, `r_rusty`) and chrome models (`r_chrome`); all but the caustics off by default, jsHexen2's own cvar names accepted as aliases, `r_texteff` lists what loaded
 - Physics/render decoupling with entity and lightstyle interpolation; pose-driven alias animation lerp (`r_lerpmodels`, `r_lerp_viewmodel`)
 - FOV slider, FPS limiter, HUD modes (Full/Mini/Off/Clean)
 - HUD / menu / crosshair / console scale sliders (auto by framebuffer height)
@@ -128,7 +129,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 - Runs [Wheel of Karma](https://www.moddb.com/mods/wheel-of-karma-a-tulku-odyssey) and [Storm over Thyrion](https://www.moddb.com/mods/storm-over-thyrion) out of the box
 - [PimpModel](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/mapping-tricks-pimp.html) entity overrides
 - Extended QuakeC builtins (`SOLID_GHOST`, entity alpha)
-- 8192 max entities, 2048 sound channels
+- Up to 32000 entities in Hexen II (`max_edicts`, default 16384, applied at the next map load), 2048 sound channels
 - Mods menu (up to 128 entries, scrollable with PgUp/PgDn/Home/End/mousewheel), per-mod config, portals data toggle
 - Per-liquid alpha (`r_wateralpha`, `r_lavaalpha`, `r_slimealpha`, `r_telealpha`) + `r_turbalpha` catch-all for custom-named mod liquids
 - TrueLightning (`cl_truelightning`)
@@ -149,7 +150,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 </table>
 
 ### Audio
-- OGG Vorbis, Opus, MP3, FLAC, WAV music (CD track fallback)
+- OGG Vorbis, Opus, MP3, FLAC, WAV music; a map's named music and its CD track fall back to each other, so a mod with only `music/trackNN` rips or only named songs plays under ALL CODECS and CD ONLY alike (old CD ONLY configs move to ALL CODECS once)
 - Tracker music via libxmp (MOD/S3M/XM/IT) and UMX containers
 - MIDI via FluidSynth (Linux) or native Windows MIDI, with soundfont auto-detection; libTiMidity plays the same soundfont as a fallback wherever FluidSynth isn't found
 - Per-mod music subdirs (`<gamedir>/music/<author>/`)
