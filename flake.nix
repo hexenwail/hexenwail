@@ -93,8 +93,7 @@
         #   oslibs          NOT optional despite no literal path in any
         #                   CMakeLists: engine/CMakeLists.txt reaches it as
         #                   ${UHEXEN2_TOP}/oslibs for the codecs, and for the
-        #                   prebuilt Windows SDL3 a non-nix Windows build
-        #                   takes (.#win64 links sdl3PatchedWin64 instead)
+        #                   prebuilt Windows SDL3 used by .#win64
         #
         # Deliberately absent, and the reason it is safe: flake.nix,
         # flake.lock and shell-wasm.nix (a source copy of the recipe is not a
@@ -223,89 +222,6 @@
           meta.description = "Dr. MinGW post-mortem exception handler (runtime DLLs)";
         };
 
-        # SDL3 with its Vulkan GPU backend reusing descriptor sets that were
-        # already written with the same resources.  Stock SDL allocates and
-        # rewrites a set on every texture change, ~7200 descriptor writes a
-        # frame on courtyard under -gpu; with the patch 99.8% of fetches hit
-        # and a frame gets ~0.13 ms cheaper on the Tesla P4 (417 -> 443 fps,
-        # paired A/B medians, 2026-11-30).  Linux and the nix Windows build
-        # (sdl3PatchedWin64 below); macOS uses Homebrew's SDL, so it gets it
-        # only from an SDL release.  Drop once upstream SDL has it (the patch
-        # header says what it does).
-        #
-        # sdl3-vk-track-resource.patch replaces the linear scan SDL does
-        # over a command buffer's used textures/samplers/buffers on every
-        # binding change with a hash set.  Independent of the first patch;
-        # either can be dropped on its own.  Same box and view, paired
-        # rounds: stock 414 fps, descriptor cache 437, both patches 453
-        # (+8.3%, 0.2 ms a frame); GL 488.
-        #
-        # sdl3-vk-defrag-while-recording.patch is a fix, not a speedup:
-        # with no window claimed (-gpuheadless) SDL_CreateGPUTexture's own
-        # barrier submit ran the memory defragmenter while the engine's
-        # frame command buffer was still recording, moving textures that
-        # buffer had already sampled (VUID-vkCmdDraw-None-09600 on courtyard
-        # at -fsaa 4 with bloom; tools/gpu-validation-check.sh).  Keep it
-        # until upstream SDL defers the defragmenter the same way.
-        #
-        # sdl3-vk-3d-layercount.patch: SDL's whole-texture barrier gave a
-        # 3D (2D_ARRAY_COMPATIBLE) image layerCount 1, which under
-        # VK_KHR_maintenance9 means slice 0 only; it now passes
-        # VK_REMAINING_ARRAY_LAYERS as SDL's subresource barrier already
-        # does.  Clears WARNING-VkImageSubresourceRange-layerCount-compatibility
-        # on the LUTs and the light grid.  Drop once upstream has it.
-        sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
-          patches = (old.patches or []) ++ [
-            ./patches/sdl3-vk-descriptor-cache.patch
-            ./patches/sdl3-vk-track-resource.patch
-            ./patches/sdl3-vk-defrag-while-recording.patch
-            ./patches/sdl3-vk-3d-layercount.patch
-          ];
-        });
-
-        # The same SDL3, cross-built for .#win64, whose -gpu also starts on
-        # Vulkan.  It replaces the vendored oslibs/windows/SDL3 (stock 3.4.12)
-        # in the nix Windows build only: it imports the same system DLLs
-        # (msvcrt and Win32, no MinGW runtime) and carries the same Vulkan and
-        # D3D12 GPU drivers.  A CMake build on Windows without these flags
-        # still takes the vendored copy.
-        #
-        # OpenGL has to be switched back on by hand.  nixpkgs gates it on
-        # `availableOn hostPlatform libGL`, and Mesa does not build for
-        # MinGW, so the cross SDL3 comes out with SDL_OPENGL=OFF -- no WGL
-        # at all, although WGL needs nothing but opengl32.dll, which every
-        # Windows has.  That shipped from #623 until this fix: the default
-        # GL renderer died at startup with "Couldn't set video mode: SDL not
-        # configured with OpenGL/WGL support", and only -gpu worked.  The
-        # vendored DLL has always had it.  GLES stays off: on Windows it
-        # needs ANGLE's EGL, which we do not ship, and no Windows build
-        # takes the GLES path.  postInstall fails the build if WGL goes
-        # missing again, so this cannot ship silently twice.
-        sdl3PatchedWin64 = pkgsCross64.sdl3.overrideAttrs (old: {
-          patches = (old.patches or []) ++ [
-            ./patches/sdl3-vk-descriptor-cache.patch
-            ./patches/sdl3-vk-track-resource.patch
-            ./patches/sdl3-vk-defrag-while-recording.patch
-            ./patches/sdl3-vk-3d-layercount.patch
-          ];
-          # A later -D wins in CMake, so this overrides nixpkgs' OFF.
-          cmakeFlags = (old.cmakeFlags or []) ++ [ "-DSDL_OPENGL=ON" ];
-          postInstall = (old.postInstall or "") + ''
-            dll=$out/bin/SDL3.dll
-            [ -f "$dll" ] || { echo "sdl3PatchedWin64: no $dll" >&2; exit 1; }
-            for sym in wglCreateContext wglGetProcAddress; do
-              grep -qa "$sym" "$dll" || {
-                echo "sdl3PatchedWin64: $sym missing from SDL3.dll -- built without WGL, the GL renderer cannot start" >&2
-                exit 1
-              }
-            done
-            if grep -qa "SDL not configured with OpenGL/WGL support" "$dll"; then
-              echo "sdl3PatchedWin64: SDL3.dll carries the no-WGL stub" >&2
-              exit 1
-            fi
-          '';
-        });
-
         # The engine uses fluidsynth only as an offline synth
         # (fluid_synth_write_s into its own mixer, midi_fluid.c), so none
         # of its audio drivers are needed -- and nixpkgs' hard-links
@@ -377,7 +293,7 @@
             ];
 
             buildInputs = with pkgs; [
-              sdl3Patched
+              pkgs.sdl3
               libGL
               libvorbis      # Vorbis support
               libogg
@@ -1397,7 +1313,7 @@
             # wrong for a download, where a host missing any one of them then
             # cannot start the game at all.  Upstream's default dlopens them,
             # so a missing backend only disables that backend.  GitHub #424.
-            sdl3Portable = sdl3Patched.overrideAttrs (old: {
+            sdl3Portable = pkgs.sdl3.overrideAttrs (old: {
               cmakeFlags = map (f: if f == "-DSDL_DEPS_SHARED:BOOL=FALSE"
                                    then "-DSDL_DEPS_SHARED:BOOL=TRUE" else f)
                                old.cmakeFlags;
@@ -1554,9 +1470,6 @@
               "-DUSE_CODEC_OPUS=ON"
               "-DUSE_CODEC_XMP=ON"
               "-DUSE_DEBUGINFO=ON"
-              # the patched SDL3 (sdl3PatchedWin64), not the vendored copy
-              "-DWIN_SDL3_INCLUDE_DIR=${pkgs.lib.getDev sdl3PatchedWin64}/include"
-              "-DWIN_SDL3_LIBRARY=${pkgs.lib.getLib sdl3PatchedWin64}/lib/libSDL3.dll.a"
             ];
 
             # Tidy the paths the DWARF we now ship records.  Mapping the
@@ -1602,8 +1515,17 @@
                 [ -f "$dll" ] && install -Dm755 "$dll" $out/bin/
               done
 
-              # Bundle SDL3: the patched build it was linked against
-              install -Dm755 ${sdl3PatchedWin64.out}/bin/SDL3.dll $out/bin/SDL3.dll
+              # Ship the upstream DLL matching the headers and import library.
+              dll=$out/bin/SDL3.dll
+              install -Dm755 ../../oslibs/windows/SDL3/lib64/SDL3.dll "$dll"
+              # Catch a missing WGL backend (#823) or Vulkan loader at packaging time.
+              for sym in wglCreateContext wglGetProcAddress vkCreateInstance; do
+                grep -qa "$sym" "$dll" || { echo "SDL3.dll lacks $sym" >&2; exit 1; }
+              done
+              if grep -qa 'SDL not configured with OpenGL/WGL support' "$dll"; then
+                echo 'SDL3.dll carries the no-WGL stub' >&2
+                exit 1
+              fi
 
               # Bundle codec DLLs from nix cross-compiled packages
               # libogg exports as "ogg.dll" in nix meson builds
@@ -1633,7 +1555,8 @@
                 fi
               done
 
-              # Skip Dr. MinGW's runtime.  dbghelp.dll and dbgcore.dll in that
+              # Keep the upstream SDL3.dll byte-for-byte intact. Also skip
+              # Dr. MinGW's runtime.  dbghelp.dll and dbgcore.dll in that
               # set are redistributed *Microsoft* binaries, and running GNU
               # strip across a signed MS PE is a good way to ship a DLL that
               # no longer loads -- which would silently disable exactly the
@@ -1641,7 +1564,7 @@
               # upstream anyway, so there is nothing to gain.
               for f in $out/bin/*.dll; do
                 case "''${f##*/}" in
-                  exchndl.dll|mgwhelp.dll|dbghelp.dll|dbgcore.dll) continue ;;
+                  SDL3.dll|exchndl.dll|mgwhelp.dll|dbghelp.dll|dbgcore.dll) continue ;;
                 esac
                 $STRIP -S -p "$f" 2>/dev/null || true
               done
