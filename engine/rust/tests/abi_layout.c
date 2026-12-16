@@ -342,6 +342,25 @@ void NET_Init (int port) { (void) port; abort (); }
 void NET_Shutdown (void) { abort (); }
 void Netchan_Init (void) { abort (); }
 qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data) { (void) chan; (void) length; (void) data; abort (); }
+/* Slice I2: sv_main_hw.rs's init facts table and the server globals it
+ * reads, and what SV_Init, SV_InitLocal and the serverinfo callback call
+ * outside the crate (the cvar, command, hunk, Huffman and filesystem calls
+ * are the crate's in this union of features); none is ever used. */
+const sv_main_hw_init_facts_t SvMainHw_InitFacts;
+char *SvMainHw_LocalModels (void) { return NULL; }
+int *SvMainHw_ProtocolAddr (void) { return NULL; }
+void *SvMainHw_MemBase (void) { return NULL; }
+int SvMainHw_MemSize (void) { return 0; }
+int *SvMainHw_HostHunkLevel (void) { return NULL; }
+int *SvMainHw_HostInitialized (void) { return NULL; }
+int SvMainHw_SvState (void) { return 0; }
+const char *SvMainHw_ExeStamp (void) { return NULL; }
+void SV_BroadcastCommand (const char *fmt, ...) { (void) fmt; abort (); }
+void SV_InitOperatorCommands (void) { abort (); }
+void COM_Init (void) { abort (); }
+void PR_Init (void) { abort (); }
+void Mod_Init (void) { abort (); }
+void Pmove_Init (void) { abort (); }
 void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
@@ -576,6 +595,13 @@ RUST_ACCESSOR(SvMainHwFacts_offsetof_statframes)
 /* slice I1: the last size_t and the last int it added */
 RUST_ACCESSOR(SvMainHwFacts_offsetof_netadr_port)
 RUST_ACCESSOR(SvMainHwFacts_offsetof_port_server)
+/* slice I2: sv_main_hw.rs's init facts table: a size_t, a double, ints,
+ * then pointers */
+RUST_ACCESSOR(SvMainHwInitFacts_sizeof)
+RUST_ACCESSOR(SvMainHwInitFacts_offsetof_engine_version)
+RUST_ACCESSOR(SvMainHwInitFacts_offsetof_print_termonly)
+RUST_ACCESSOR(SvMainHwInitFacts_offsetof_developer)
+RUST_ACCESSOR(SvMainHwInitFacts_offsetof_sv_ce_max_size)
 STRUCT_ACCESSORS(WorldAreaNode)
 RUST_ACCESSOR(WorldAreaNode_offsetof_dist)
 RUST_ACCESSOR(WorldAreaNode_offsetof_children)
@@ -1023,6 +1049,13 @@ int main (void)
 	/* slice I1: the last size_t and the last int */
 	OFF(sv_main_hw_facts_t, netadr_port, SvMainHwFacts, netadr_port);
 	OFF(sv_main_hw_facts_t, port_server, SvMainHwFacts, port_server);
+	/* slice I2: the init table, either side of its double and its
+	 * int/pointer seam, and the last pointer */
+	SIZE(sv_main_hw_init_facts_t, SvMainHwInitFacts);
+	OFF(sv_main_hw_init_facts_t, engine_version, SvMainHwInitFacts, engine_version);
+	OFF(sv_main_hw_init_facts_t, print_termonly, SvMainHwInitFacts, print_termonly);
+	OFF(sv_main_hw_init_facts_t, developer, SvMainHwInitFacts, developer);
+	OFF(sv_main_hw_init_facts_t, sv_ce_max_size, SvMainHwInitFacts, sv_ce_max_size);
 
 	SIZE(abi_areanode_t, WorldAreaNode);
 	OFF(abi_areanode_t, dist, WorldAreaNode, dist);

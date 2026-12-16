@@ -2,6 +2,8 @@
 
 GitHub #340, under the decision in #447: SDL_GPU is the route to Vulkan, D3D12 and Metal. It is a fourth renderer pathway. GL 4.3, GLES3/WebGL2 and WEBSOFT all stay. The issue thread holds the full design notes. This file is the short version, kept next to the code.
 
+**SDL dependency update (#834):** Windows ships the upstream SDL3 DLL in `oslibs/windows/SDL3`; Linux uses nixpkgs SDL3 without local Vulkan patches. References below to patched SDL, its benchmarks and patch tests describe earlier builds. CI now validates the normal swapchain path on lavapipe and reports SDL's known 3D barrier warning separately. The `-gpuheadless` defragmentation issue and upstream follow-up are tracked in #835.
+
 ## Done
 
 | Phase | What | Where |
