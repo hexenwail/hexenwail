@@ -105,6 +105,8 @@ item_weight() {
 		sv-main:hwconnect) echo 76 ;;
 		sv-main:hwframe) echo 85 ;;
 		sv-main:hwmaster) echo 64 ;;
+		# Not CI-measured yet: ~75 s locally for both passes.
+		sv-main:hwinit) echo 75 ;;
 		world-trace:*/svwalk) echo 35 ;;
 		world-trace:hw/svphys) echo 35 ;;
 		world-trace:h2/svphys) echo 18 ;;

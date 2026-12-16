@@ -2328,7 +2328,7 @@ EOF
 
         # Development shell for building and testing
         # Rust differential harnesses compile their own C references and
-        # archives. Only the core shard builds the engine and needs patched
+        # archives. Only the core shard builds the engine and needs
         # SDL, the shader tools and the rest of the default shell (#832).
         devShells.rust-harness = pkgs.mkShell {
           # sv-main's spawn fixture also compiles the GLQUAKE client arm.

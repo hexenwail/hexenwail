@@ -85,7 +85,7 @@ set -euo pipefail
 # (space-separated) runs a subset, which is how scripts/check-rust.sh
 # --shard splits this gate across CI jobs. Only core needs the part-independent
 # symbol checks; standalone runs still check both by default.
-all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo hwfilter hwconnless hwdrop hwconnect hwframe hwmaster)
+all_parts=(sound ents datagram connect inv spawn init hwents hwdelta hwinv hwplayers hwuserinfo hwfilter hwconnless hwdrop hwconnect hwframe hwmaster hwinit)
 
 mode=both
 for arg in "$@"; do
