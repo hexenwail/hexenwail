@@ -94,3 +94,59 @@ unsigned char *SvMainHw_MasterAdr (void)	{ return (unsigned char *) master_adr; 
 FILE **SvMainHw_LogFileAddr (void)	{ return &sv_logfile; }
 int SvMainHw_Argc (void)		{ return com_argc; }
 char **SvMainHw_Argv (void)		{ return com_argv; }
+
+/* I2: the cvars SV_InitLocal registers that no header declares.
+ * sv_main.c's own are declared in host.h, server.h and net.h, or here;
+ * sv_phys.c's, pr_cmds.c's sv_aim and sv_move.c's sv_debugmovestep were
+ * declared in sv_main.c for SV_InitLocal;
+ * the six that are sv_main_hw.rs's statics are the Rust's. */
+extern cvar_t	timeout, zombietime, password, spectator_password;
+extern cvar_t	rcon_password, filterban;
+extern cvar_t	coop, deathmatch, fraglimit, timelimit, teamplay, samelevel;
+extern cvar_t	randomclass, damageScale, shyRespawn, spartanPrint;
+extern cvar_t	meleeDamScale, manaScale, tomeMode, tomeRespawn, w2Respawn;
+extern cvar_t	altRespawn, fixedLevel, autoItems, easyFourth, patternRunner;
+extern cvar_t	spawn;
+extern cvar_t	sv_maxvelocity, sv_gravity, sv_aim, sv_stopspeed;
+extern cvar_t	sv_spectatormaxspeed, sv_accelerate, sv_airaccelerate;
+extern cvar_t	sv_wateraccelerate, sv_friction, sv_waterfriction;
+extern cvar_t	sv_debugmovestep;
+extern cvar_t	allow_download, allow_download_skins, allow_download_models;
+extern cvar_t	allow_download_sounds, allow_download_maps;
+extern cvar_t	sv_phs, sv_namedistance, sv_ce_scale, sv_ce_max_size;
+extern int	host_hunklevel;
+
+const sv_main_hw_init_facts_t SvMainHw_InitFacts =
+{
+	sizeof (localmodels[0]),
+	ENGINE_VERSION,
+	MAX_MODELS, ss_dead, _PRINT_TERMONLY,
+	&developer, &sys_nostdout, &rcon_password, &password,
+	&spectator_password, &sv_mintic, &sv_maxtic,
+	&deathmatch, &coop, &fraglimit, &timelimit, &teamplay,
+	&samelevel, &maxclients, &maxspectators, &randomclass,
+	&damageScale, &shyRespawn, &spartanPrint, &meleeDamScale,
+	&manaScale, &tomeMode, &tomeRespawn, &w2Respawn,
+	&altRespawn, &fixedLevel, &autoItems, &dmMode, &easyFourth,
+	&patternRunner, &spawn, &hostname, &noexit, &sv_maxspeed,
+	&skill, &timeout, &zombietime, &sv_maxvelocity, &sv_gravity,
+	&sv_stopspeed, &sv_spectatormaxspeed, &sv_accelerate,
+	&sv_airaccelerate, &sv_wateraccelerate, &sv_friction,
+	&sv_waterfriction, &sv_aim, &sv_debugmovestep, &filterban,
+	&allow_download, &allow_download_skins,
+	&allow_download_models, &allow_download_sounds,
+	&allow_download_maps, &sv_highchars, &sv_phs,
+	&sv_namedistance, &sv_ce_scale, &sv_ce_max_size
+};
+
+char *SvMainHw_LocalModels (void)	{ return localmodels[0]; }
+int *SvMainHw_ProtocolAddr (void)	{ return &sv_protocol; }
+void *SvMainHw_MemBase (void)		{ return host_parms->membase; }
+int SvMainHw_MemSize (void)		{ return host_parms->memsize; }
+int *SvMainHw_HostHunkLevel (void)	{ return &host_hunklevel; }
+/* qboolean is a 4-byte enum, which GCC gives unsigned int: written as an
+ * int, true (1) is the same bytes */
+int *SvMainHw_HostInitialized (void)	{ return (int *) &host_initialized; }
+int SvMainHw_SvState (void)		{ return sv.state; }
+/* the C printed sv_main.c's own stamp; this is this file's */
+const char *SvMainHw_ExeStamp (void)	{ return "Exe: " __TIME__ " " __DATE__ "\n"; }

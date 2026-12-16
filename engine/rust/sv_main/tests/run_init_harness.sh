@@ -7,8 +7,8 @@
 #
 #   VARIANT=h2  sv_main_init_h2.c (hexen2/sv_main.c's), -DSERVERONLY as h2ded
 #               compiles it, against an archive built with sv_main_init.
-#               Hexen II only: HexenWorld's server has its own SV_Init and
-#               none of the rest.  Nothing in these five functions depends on
+#               Hexen II only: HexenWorld's server has its own SV_Init
+#               (sv_main_hw.rs's since slice I2) and none of the rest.  Nothing in these five functions depends on
 #               the target's #ifdefs, so one build stands for every target.
 #
 # RUST_LIB names the archive.  The binary also compiles the real

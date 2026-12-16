@@ -89,6 +89,11 @@ FILE		*sv_logfile;
 FILE		*sv_fraglogfile;
 netadr_t	master_adr[MAX_MASTERS];
 quakeparms_t	*host_parms;
+/* and, for slice I2, localmodels, host_hunklevel and host_initialized,
+ * which sv_main_hw_target.c also reads; none of these calls does */
+char		localmodels[MAX_MODELS][8];
+int		host_hunklevel;
+qboolean	host_initialized;
 server_t	sv;
 server_static_t	svs;
 sv_globals_t	sv_globals;

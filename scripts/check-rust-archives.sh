@@ -119,9 +119,11 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_SpawnServer 1
     check_count "$archive" SV_PrintMapCheck 0
     check_count "$binary" SV_PrintMapCheck "$h2"
-    # slice F: SV_Init is the archive's in the Hexen II targets and hwsv's own
-    # C (HexenWorld's sv_main.c) in hwsv; SV_Edicts is Hexen II's alone.
-    check_count "$archive" SV_Init "$h2"
+    # slice F: SV_Init is the archive's in the Hexen II targets
+    # (sv_main_init.rs); SV_Edicts is Hexen II's alone.  Slice I2: hwsv's
+    # SV_Init is its archive's too (sv_main_hw.rs, HexenWorld's), so every
+    # archive and every binary has exactly one.
+    check_count "$archive" SV_Init 1
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
@@ -186,6 +188,14 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     check_count "$binary" Master_Shutdown 0
+    # Slice I2: SV_Init is counted with slice F's above; SV_InitLocal and
+    # SV_Callback_Serverinfo, static in hwsv's sv_main.c before, are private
+    # to the Rust in every binary.  SvMainHw_InitFacts is
+    # sv_main_hw_target.c's, so hwsv's binary has it and no archive does.
+    check_count "$binary" SV_InitLocal 0
+    check_count "$binary" SV_Callback_Serverinfo 0
+    check_count "$archive" SvMainHw_InitFacts 0
+    check_count "$binary" SvMainHw_InitFacts "$hwents"
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to
