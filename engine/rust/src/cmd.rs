@@ -377,9 +377,13 @@ static CMD_CONFIG_MUSIC_PRE: &[u8] = b"bgm_cfgversion 0\n\0";
 static CMD_CONFIG_MUSIC_POST: &[u8] = b"bgm_cfgmigrate\n\0";
 
 /// `cmd_retail_defaultcfg[]` -- Raven's default.cfg bodies as (length, FNV-1a
-/// 32 of the exact bytes): v1.11 data1/pak0.pak (also the Nov. 1997 demo's)
-/// and portals/pak3.pak.
-static CMD_RETAIL_DEFAULTCFG: [(usize, u32); 2] = [(2793, 0x203a_21dd), (3164, 0xf647_24a0)];
+/// 32 of the exact bytes): v1.11 data1/pak0.pak (also the Nov. 1997 demo's),
+/// portals/pak3.pak, and the Aug. 1997 demo's data1/pak0.pak (#790).
+static CMD_RETAIL_DEFAULTCFG: [(usize, u32); 3] = [
+    (2793, 0x203a_21dd),
+    (3164, 0xf647_24a0),
+    (2646, 0x552c_3693),
+];
 
 /// `Cmd_IsRetailDefaultCfg` -- whether `text` is one of Raven's default.cfg.
 unsafe fn cmd_is_retail_default_cfg(text: *const c_char) -> bool {

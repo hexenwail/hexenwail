@@ -365,8 +365,13 @@ static const char cmd_config_music_pre[] = "bgm_cfgversion 0\n";
 static const char cmd_config_music_post[] = "bgm_cfgmigrate\n";
 
 /* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
- * data1/pak0.pak of v1.11 (byte-identical in the Nov. 1997 demo's pak0) and
- * portals/pak3.pak.  The lengths are the content marks quakefs.c records. */
+ * data1/pak0.pak of v1.11 (byte-identical in the Nov. 1997 demo's pak0),
+ * portals/pak3.pak, and the Aug. 1997 demo's data1/pak0.pak (sourceforge
+ * uhexen2 Hexen2Demo-Aug.1997, linux-i586 tgz sha256 86e46973...16d92c2).
+ * The Aug. demo's sets "bgmtype midi" rather than cd, so it already starts
+ * on ALL CODECS; recognising it makes "reset to defaults" after MIDI ONLY
+ * land on ALL CODECS there too, as it does on retail data.  #790.  The
+ * lengths are the content marks quakefs.c records. */
 static const struct
 {
 	size_t		len;
@@ -375,6 +380,7 @@ static const struct
 {
 	{ 2793, 0x203a21ddu },
 	{ 3164, 0xf64724a0u },
+	{ 2646, 0x552c3693u },
 };
 
 static qboolean Cmd_IsRetailDefaultCfg (const char *text)
