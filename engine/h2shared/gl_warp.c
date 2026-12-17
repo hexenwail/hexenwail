@@ -2046,6 +2046,7 @@ void R_InitSky (texture_t *mt)
 	unsigned int	transpix;
 	int		r, g, b, count;
 	unsigned int	*rgba;
+	unsigned int *pal = mt->quake_palette ? gl_quakepalette : d_8to24table;
 
 	src = (byte *)mt + mt->offsets[0];
 
@@ -2057,7 +2058,7 @@ void R_InitSky (texture_t *mt)
 		for (j = 0; j < 128; j++)
 		{
 			p = src[i*256 + j + 128];
-			rgba = &d_8to24table[p];
+			rgba = &pal[p];
 			trans[(i*128) + j] = *rgba;
 			r += ((byte *)rgba)[0];
 			g += ((byte *)rgba)[1];
@@ -2086,7 +2087,7 @@ void R_InitSky (texture_t *mt)
 				trans[(i*128) + j] = transpix;
 			else
 			{
-				rgba = &d_8to24table[p];
+				rgba = &pal[p];
 				trans[(i*128) + j] = *rgba;
 				r += ((byte *)rgba)[0];
 				g += ((byte *)rgba)[1];

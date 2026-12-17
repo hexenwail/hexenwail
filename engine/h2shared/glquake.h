@@ -628,6 +628,8 @@ GLuint GL_LoadTexture (const char *identifier, byte *data,
 /* UI sampler overrides; retain TEX_NEAREST/TEX_LINEAR as the native mode. */
 #define	TEX_UI_FONT		(1 << 19)
 #define	TEX_UI_PIC		(1 << 20)
+#define	TEX_QUAKE_PALETTE	(1 << 21)
+extern unsigned int gl_quakepalette[256];
 
 /* Block-compressed internal formats, for the DDS/KTX replacement path
  * (uhexen2-0vgo.5).  Spelled out here rather than taken from the system GL

@@ -25,6 +25,7 @@
 
 #include "quakedef.h"
 #include "bsp_submodels.h"
+#include "bsp_palette.h"
 #include "hashindex.h"
 #include "hwal.h"
 #include "img_load.h"
@@ -1004,6 +1005,8 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name)
 */
 
 static byte	*mod_base;
+unsigned int gl_quakepalette[256];
+static GLuint Mod_FullbrightMask (const char *, byte *, int, int, int);
 
 
 /*
@@ -1089,6 +1092,8 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 		{
 			// Fall back to internal BSP texture
 			int tex_flags = TEX_MIPMAP | TEX_EMBEDDED_MIPS;
+			if (tx->quake_palette)
+				tex_flags |= TEX_QUAKE_PALETTE;
 			// Check for fence texture (name starts with '{')
 			// Per Spoike: index 255 is alpha=0, hexenwail also uses index 0
 			if (tx->name[0] == '{')
@@ -1105,8 +1110,8 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 			{
 				char fbname[32];
 				q_snprintf(fbname, sizeof(fbname), "%s_glow", tx->name);
-				tx->gl_fb_texturenum = Mod_LoadFullbrightTexture(
-					fbname, (byte *)(tx+1), tx->width, tx->height);
+				tx->gl_fb_texturenum = Mod_FullbrightMask(
+					fbname, (byte *)(tx+1), tx->width, tx->height, tex_flags & TEX_QUAKE_PALETTE);
 			}
 		}
 
@@ -1170,6 +1175,7 @@ Mod_LoadTextures
 static void Mod_LoadTextures (lump_t *l)
 {
 	int		i, j, pixels, num, maxanim, altmax;
+	const byte *pal = Mod_QuakePalette (loadmodel->path_id);
 	miptex_t	*mt;
 	texture_t	*tx, *tx2;
 	texture_t	*anims[10];
@@ -1191,6 +1197,15 @@ static void Mod_LoadTextures (lump_t *l)
 	if (l->filelen < (int) sizeof(int))
 		Sys_Error ("%s: %s texture lump is too small (%i bytes)",
 			   __thisfunc__, loadmodel->name, l->filelen);
+	if (pal)
+	{
+		for (i = 0; i < 256; i++)
+		{
+			byte *rgba = (byte *)&gl_quakepalette[i];
+			memcpy (rgba, pal + 3*i, 3);
+			rgba[3] = i == 255 ? 0 : 255;
+		}
+	}
 	m = (dmiptexlump_t *)(mod_base + l->fileofs);
 
 	m->nummiptex = LittleLong (m->nummiptex);
@@ -1348,6 +1363,7 @@ bsp_tex_internal:
 				tx->offsets[j] = mt->offsets[j] + sizeof(texture_t) - sizeof(miptex_t);
 			// the pixels immediately follow the structures
 			memcpy (tx+1, mt+1, (size_t) (pixels64 < avail ? pixels64 : avail));
+			tx->quake_palette = pal != NULL;
 #ifdef WAL_TEXTURES
 		}
 #endif
@@ -3546,12 +3562,17 @@ all others become transparent. Returns 0 if no fullbright pixels found.
 */
 GLuint Mod_LoadFullbrightTexture (const char *name, byte *data, int width, int height)
 {
+	return Mod_FullbrightMask (name, data, width, height, 0);
+}
+
+static GLuint Mod_FullbrightMask (const char *name, byte *data, int width, int height, int flags)
+{
 	int	i, j, s;
 	byte	*fbdata;
 	qboolean has_fb = false;
 
-	/* Safety: vid.fullbright must be valid (224-255 range) */
-	if (vid.fullbright < 1 || vid.fullbright > 255 || !gl_fullbrights.integer)
+	int first = flags & TEX_QUAKE_PALETTE ? 224 : vid.fullbright;
+	if (first < 1 || first > 255 || !gl_fullbrights.integer)
 		return 0;
 
 	s = width * height;
@@ -3559,7 +3580,7 @@ GLuint Mod_LoadFullbrightTexture (const char *name, byte *data, int width, int h
 	/* Quick scan: any fullbright pixels? */
 	for (i = 0; i < s; i++)
 	{
-		if (data[i] >= vid.fullbright && data[i] < 255)
+		if (data[i] >= first && data[i] < 255)
 		{
 			has_fb = true;
 			break;
@@ -3574,13 +3595,13 @@ GLuint Mod_LoadFullbrightTexture (const char *name, byte *data, int width, int h
 	fbdata = (byte *) Hunk_AllocName(s, "fb_skin");
 	for (i = 0; i < s; i++)
 	{
-		if (data[i] >= vid.fullbright && data[i] < 255)
+		if (data[i] >= first && data[i] < 255)
 			fbdata[i] = data[i];
 		else
 			fbdata[i] = 255;	/* transparent */
 	}
 
-	i = GL_LoadTexture (name, fbdata, width, height, TEX_MIPMAP | TEX_ALPHA);
+	i = GL_LoadTexture (name, fbdata, width, height, TEX_MIPMAP | TEX_ALPHA | flags);
 	Hunk_FreeToLowMark(j);
 	return i;
 }

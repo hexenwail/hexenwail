@@ -4871,10 +4871,13 @@ unsafe fn fs_load_pack_file(
             );
             continue;
         }
+        // Give the map palette a private name. Never shadow gfx/palette.lmp
+        // or serve Quake's gamecode, configuration or other resources.
+        let mut path = core::slice::from_raw_parts(name.as_ptr().cast::<u8>(), namelen);
         if maps_only {
-            // Never serve Quake's progs.dat, configuration or palette.
-            let path = core::slice::from_raw_parts(name.as_ptr().cast::<u8>(), namelen);
-            if !path.starts_with(b"maps/") || !path.ends_with(b".bsp") {
+            if path == b"gfx/palette.lmp" {
+                path = b"gfx/quakepal.lmp";
+            } else if !path.starts_with(b"maps/") || !path.ends_with(b".bsp") {
                 continue;
             }
         }
@@ -4891,8 +4894,8 @@ unsafe fn fs_load_pack_file(
             continue;
         }
         let dst = newfiles.add(numfiles as usize);
-        core::ptr::copy_nonoverlapping(name.as_ptr(), (*dst).name.as_mut_ptr(), namelen);
-        (*dst).name[namelen] = 0;
+        core::ptr::copy_nonoverlapping(path.as_ptr().cast(), (*dst).name.as_mut_ptr(), path.len());
+        (*dst).name[path.len()] = 0;
         (*dst).filepos = filepos;
         (*dst).filelen = filelen;
         let key = hash_generate_key_string(&mut (*pack).hash, (*dst).name.as_ptr(), 0);

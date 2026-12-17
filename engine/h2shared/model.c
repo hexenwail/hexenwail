@@ -24,6 +24,7 @@
 
 #include "quakedef.h"
 #include "bsp_submodels.h"
+#include "bsp_palette.h"
 #include "hashindex.h"
 #include "hwal.h"
 #include "r_local.h"	/* MAXALIASVERTS, ALIAS_BASE_SIZE_RATIO */
@@ -555,6 +556,8 @@ Mod_LoadTextures
 static void Mod_LoadTextures (lump_t *l)
 {
 	int		i, j, pixels, num, maxanim, altmax;
+	const byte *pal = Mod_QuakePalette (loadmodel->path_id);
+	byte remap[256];
 	miptex_t	*mt;
 	texture_t	*tx, *tx2;
 	texture_t	*anims[10];
@@ -576,6 +579,29 @@ static void Mod_LoadTextures (lump_t *l)
 	if (l->filelen < (int) sizeof(int))
 		Sys_Error ("%s: %s texture lump is too small (%i bytes)",
 			   __thisfunc__, loadmodel->name, l->filelen);
+	/* The 8-bit framebuffer has one palette for world, models and HUD.
+	 * Translate the BSP mip levels once, preserving sky/fence keys. */
+	if (pal)
+	{
+		remap[0] = 0;
+		remap[255] = 255;
+		for (i = 1; i < 255; i++)
+		{
+			int best = 3*255*255 + 1;
+			for (j = 1; j < 255; j++)
+			{
+				int r = pal[3*i] - host_basepal[3*j];
+				int g = pal[3*i+1] - host_basepal[3*j+1];
+				int b = pal[3*i+2] - host_basepal[3*j+2];
+				int distance = r*r + g*g + b*b;
+				if (distance < best)
+				{
+					remap[i] = j;
+					best = distance;
+				}
+			}
+		}
+	}
 	m = (dmiptexlump_t *)(mod_base + l->fileofs);
 
 	m->nummiptex = LittleLong (m->nummiptex);
@@ -727,6 +753,12 @@ bsp_tex_internal:
 				tx->offsets[j] = mt->offsets[j] + sizeof(texture_t) - sizeof(miptex_t);
 			// the pixels immediately follow the structures
 			memcpy (tx+1, mt+1, (size_t) (pixels64 < avail ? pixels64 : avail));
+			if (pal)
+			{
+				byte *texels = (byte *)(tx + 1);
+				for (j = 0; j < pixels; j++)
+					texels[j] = remap[texels[j]];
+			}
 #ifdef WAL_TEXTURES
 		}
 #endif

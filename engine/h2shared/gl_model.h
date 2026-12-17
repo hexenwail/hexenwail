@@ -95,6 +95,7 @@ typedef struct texture_s
 	int		content_class;	// CONTENTS_WATER/LAVA/SLIME, 0=unknown (uhexen2-8nvj)
 	qboolean	translucent_turb; // vanilla SURF_TRANSLUCENT propagated to texture (uhexen2-ft2q)
 	int		texeff_class;	// jsHexen2 shine / overlay class, TEXEFF_SURF_* (#809)
+	qboolean	quake_palette;	// embedded miptex only, retained across vid_restart
 } texture_t;
 
 

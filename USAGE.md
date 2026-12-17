@@ -22,11 +22,12 @@ the bar with `+showinfo`.
 
 With registered Hexen II data, run
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
-Only `maps/*.bsp` files are mounted, below Hexen II content. The first
+The engine reads the archive's `maps/*.bsp` files and automatically uses
+its `gfx/palette.lmp` for their textures. Hexen II models, HUD and native
+maps keep their own colors. The first
 level uses Hexen II archers and small red spiders in place of soldiers
 and dogs, with Quake's difficulty filters. This is not Quake gamecode:
-Quake-only weapons and pickups are unsupported and textures use the
-Hexen II palette.
+Quake-only weapons and pickups are unsupported.
 
 ## External textures
 
