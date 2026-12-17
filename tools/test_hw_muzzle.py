@@ -155,7 +155,7 @@ Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
 control that must still pass, so a check that has gone blind fails here.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 
   python3 tools/test_hw_muzzle.py
 """

@@ -649,6 +649,8 @@ entity found;
 	if(cycle_wrapped)
 	{
 		self.scale=2.55;
+		self.monster_last_seen='0 0 0';
+		self.monster_check=FALSE;
 		self.rider_path_distance=64;
 		self.weapon=0;
 		self.health=10000;
@@ -797,7 +799,7 @@ void eidolon_pain () [++ $painA1 .. $painA9]
 
 void eidolon_check_fake (entity attacker,float total_damage)
 {
-float pain_chance;
+float pain_chance, fake_death;
 	if(self.controller.flags2&FL_ALIVE||self.scale<1)
 	{//orb alive or still small
 		self.dmg+=self.max_health-self.health;
@@ -822,12 +824,14 @@ float pain_chance;
 	if(self.movetype!=MOVETYPE_NONE)
 		return;
 
-	if(self.pain_finished>time)
+	// [2026-12-17] On Nightmare each hit renews the pain delay, so steady damage could keep Eidolon small forever.
+	fake_death = self.dmg>=2000 && self.scale<1;
+	if(self.pain_finished>time && !(skill>=3 && fake_death))
 		return;
 
 	self.pain_finished=time+3+skill;
 
-	if(self.dmg>=2000&&self.scale<1)
+	if(fake_death)
 	{
 	/* see devel/eidolon.txt for why god mode is needed. */
 		self.flags(+)FL_GODMODE;

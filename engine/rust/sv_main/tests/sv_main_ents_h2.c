@@ -4,8 +4,7 @@
  * SV_FatPVS), SV_EntityUpdateSize, SV_EntityPriority, SV_PrepareClientEntities
  * and SV_CleanupEnts.  The differential harness beside this file includes it;
  * no engine target compiles it.  The engine's implementation is
- * engine/rust/src/sv_main_ents.rs (#469 slice B).  tools/test_sv_maxdatagram.py
- * pins SV_PrepareClientEntities' trailer reserve here.
+ * engine/rust/src/sv_main_ents.rs (#469 slice B).
  *
  * One edit since the move: SV_EntityPriority's clamp takes a NaN key (#471),
  * as the port does, so the two are compared on a NaN box instead of the

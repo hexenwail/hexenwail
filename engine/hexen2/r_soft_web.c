@@ -37,9 +37,7 @@
 /* --- read by the software build ---------------------------------------
  *
  * Every cvar in this block is honoured here: some translation unit in the
- * software build reads it.  tools/test_soft_cvar_blocks.py holds that, and
- * holds the GPU-only block below to the opposite, so a cvar that starts or
- * stops being read here fails CI until it moves.  Light policy is read by
+ * software build reads it.  Light policy is read by
  * cl_main.c / cl_effect.c; the others are named where they are read. */
 cvar_t	gl_missile_glows = {"gl_missile_glows", "1", CVAR_ARCHIVE};
 cvar_t	gl_torch_dlight = {"gl_torch_dlight", "1", CVAR_ARCHIVE};

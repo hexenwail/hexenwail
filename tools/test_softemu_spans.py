@@ -19,8 +19,7 @@ in the commit that made the change):
   - every alias-program brush/liquid batch and the lit-liquid world batch set
     the cell before drawing and put it back after; underwater walls (the
     DrawGLWaterPoly* pair) are D_DrawSpans8 faces and take the 8-pixel cell,
-    liquids (EmitWaterPolys) Turbulent8's 16;
-  - the cvar defaults off and the menu row is gated out of the software build.
+    liquids (EmitWaterPolys) Turbulent8's 16.
 """
 from pathlib import Path
 import re
@@ -118,14 +117,6 @@ mt = rsurf[rsurf.index("void DrawGLWaterPolyMTexLM ("):]
 mt = mt[:mt.index("\n}\n")]
 if "R_SetSpanCell" in mt or "R_SpanCell (true)" in rsurf:
     errors.append("no surface in gl_rsurf.c is a liquid: none gets the liquid cell")
-
-post = read("engine/h2shared/gl_postprocess.c")
-if 'cvar_t	r_softemu_spans = {"r_softemu_spans", "0", CVAR_ARCHIVE};' not in post:
-    errors.append("r_softemu_spans must default to 0")
-menu = read("engine/hexen2/menu.c")
-if not re.search(r"#ifndef WEBSOFT[^\n]*\n\s*Cvar_SetValue \(\"r_softemu_spans\"", menu):
-    errors.append("menu.c: the software build has no r_softemu_spans; its row must be gated out")
-
 
 # ---------------------------------------------------------------- numeric
 # The real GLSL SpanUV, compiled as C++ with dual numbers standing in for

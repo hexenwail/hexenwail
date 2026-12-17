@@ -1,0 +1,96 @@
+name: Compatibility
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      # Run the regression cases on the real sources. Extended CI also
+      # rebuilds deliberately broken variants to test the tests themselves.
+      - name: rg_frame.c's readback ring keeps its promises
+        run: python3 tools/test_rg_readback_ring.py
+
+      - name: Multiplayer join and content-path regression
+        run: python3 tools/test_multiplayer_join.py
+
+      - name: pimpmodel on an empty model name fails quietly
+        run: python3 tools/test_pimpmodel_empty_model.py
+
+      - name: viewmodel with no model name prints usage
+        run: python3 tools/test_viewmodel_empty_arg.py
+
+      - name: pimpmodel on an unprecached model name allocates nothing
+        run: python3 tools/test_pimpmodel_unknown_model.py
+
+      - name: viewthing frame commands guard model and frame
+        run: python3 tools/test_viewframe_guards.py
+
+      - name: Demos read svc_update_inv as recorded
+        run: python3 tools/test_demo_update_inv_tail.py
+
+      - name: jsHexen2 gamecode variant
+        run: python3 tools/test_gamecode_variant.py --no-mutants
+
+      - name: centerprint and logprint client commands
+        run: python3 tools/test_client_print_cmds.py --no-mutants
+
+      - name: cvar("sv_protocol") for jsHexen2's progs
+        run: python3 tools/test_pf_cvar_sv_protocol.py --no-mutants
+
+      - name: HexenWorld lost-move recovery
+        run: python3 tools/test_hw_keepalive_recovery.py --no-mutants
+
+      - name: centerprint and plaque line bounds
+        run: python3 tools/test_centerprint_bounds.py --no-mutants
+
+      - name: HexenWorld pmove carry-over
+        run: python3 tools/test_hw_pmove_carry.py --no-mutants
+
+      - name: HexenWorld crowded-out move
+        run: python3 tools/test_hw_transmit_payload.py --no-mutants
+
+      - name: HexenWorld prediction replay
+        run: python3 tools/test_hw_predict_replay.py
+
+      - name: HexenWorld impulse hold
+        run: python3 tools/test_hw_impulse_hold.py --no-mutants
+
+      - name: HexenWorld tap hold
+        run: python3 tools/test_hw_tap_hold.py --no-mutants
+
+      - name: Old-hcc CSQC images load safely
+        run: python3 tools/test_csqc_tail_slack.py
+
+      - name: -testdata stays an opt-in for synthetic content
+        run: |
+          python3 tools/test_testdata_optin.py --no-mutants
+          python3 tools/mk-synth-testgame.py --self-test
+
+      - name: SDL_GPU D3D12 descriptor budget
+        run: python3 tools/test_rg_descriptor_budget.py
+
+      - uses: ./.github/actions/setup-nix
+
+      - name: Unit test hexenwail version cvar
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -o version_cvar_test \
+            engine/tests/version_cvar_test.c
+          ./version_cvar_test
+
+      - name: Host Rust/C ABI and upstream notices
+        run: |
+          nix develop -c bash scripts/check-rust-abi.sh
+          nix develop -c bash scripts/check-rust-notices.sh
+
+      - name: Savegame and inventory boundaries and round trips
+        run: nix develop -c bash engine/rust/sv_main/tests/run_inv_harness.sh --smoke

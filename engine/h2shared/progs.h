@@ -200,15 +200,16 @@ qboolean PR_GamecodeLooseShadowsPak (void);
  * from the ones above, which describe intent; a hand-copied progs.dat makes the
  * two disagree.  uhexen2-8r3e. */
 const char *PR_GamecodeIdent (void);
+void PR_ChangePlayerWeapon (void);
 
 /* 1 if the running local game's progs defines a function of exactly this
  * name, 0 if not, -1 with no running local game (see the definition). */
 int PR_GamecodeDefines (const char *fn_name);
 
-/* jsp_* switches, the eight built-in ones included; jsHexen2's own limit. */
+/* jsp_* switches, built-in ones included; jsHexen2's own limit. */
 #define	PR_JSP_MAX	32
 /* The jsp_* switches registered because a loaded progs defined their marker
- * (or config.cfg named them), beyond the eight built-in ones, in the order
+ * (or config.cfg named them), beyond the built-in ones, in the order
  * they were registered.  They stay registered for the rest of the process. */
 int PR_JspSwitchCount (void);
 const char *PR_JspSwitchName (int i);

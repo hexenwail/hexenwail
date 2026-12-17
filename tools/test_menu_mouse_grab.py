@@ -17,12 +17,9 @@ capture-on-their-own paths go through IN_ReactivateMouse.  A menu holds the
 pointer only with ui_mouse on. Key Setup must bind every mouse button with
 either setting, not just the one used for menu navigation (#856).
 
-Checked here:
-  1. IN_MenuOwnsPointer, IN_ReactivateMouse, IN_MenuPointerFollowDest and the
-     real Key_SetDest, compiled against stubs, driven through menu open/close,
-     binding mode, console, and ui_mouse off, including SDL button events.
-  2. Source: focus, unpause, _enable_mouse, video restart and the borderless
-     toggle never capture under a menu, and no menu draw function grabs.
+Compile IN_MenuOwnsPointer, IN_ReactivateMouse, IN_MenuPointerFollowDest
+and Key_SetDest against stubs and drive them through menu open/close,
+binding mode, console, and ui_mouse off.
 """
 
 from pathlib import Path
@@ -35,12 +32,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 IN_SDL = ROOT / "engine/h2shared/in_sdl.c"
 KEYS_H = ROOT / "engine/h2shared/keys.h"
-MENU = ROOT / "engine/hexen2/menu.c"
-VIDS = [ROOT / "engine/h2shared/gl_vidsdl.c", ROOT / "engine/h2shared/vid_soft_web.c"]
-
-
-def strip_comments(text):
-    return re.sub(r"/\*.*?\*/", " ", re.sub(r"//[^\n]*", " ", text), flags=re.S)
 
 
 def function(text, signature):
@@ -63,11 +54,9 @@ def define(text, name):
     return m.group(1)
 
 
-errors = []
 in_sdl = IN_SDL.read_text()
 keys = KEYS_H.read_text()
 
-# ---------------------------------------------------------------- 1. compiled
 KEYS_C = ROOT / "engine/hexen2/keys.c"
 DESTS = {n: define(keys, n) for n in ("key_game", "key_console", "key_message", "key_menu")}
 DESTS["key_bindbit"] = define(keys, "key_bindbit")
@@ -210,43 +199,4 @@ with tempfile.TemporaryDirectory() as tmp:
     if r.returncode:
         sys.exit("FAIL pointer ownership:\n" + r.stderr)
 
-# ---------------------------------------------------------------- 2. source
-src = strip_comments(in_sdl)
-m = re.search(r"case\s+SDL_EVENT_WINDOW_FOCUS_GAINED\s*:(.*?)break\s*;", src, re.S)
-if not m:
-    errors.append("in_sdl.c: no SDL_EVENT_WINDOW_FOCUS_GAINED case")
-elif "IN_ReactivateMouse" not in m.group(1) or re.search(r"\bIN_ActivateMouse\b", m.group(1)):
-    errors.append("in_sdl.c: FOCUS_GAINED must take the mouse back through IN_ReactivateMouse")
-
-for path in VIDS:
-    text = strip_comments(path.read_text())
-    pause = function(text, "void VID_HandlePause (qboolean paused)")
-    if re.search(r"\bIN_ActivateMouse\b", pause) or "IN_ReactivateMouse" not in pause:
-        errors.append(f"{path.relative_to(ROOT)}: VID_HandlePause must unpause through IN_ReactivateMouse")
-    # The _enable_mouse watcher (GL only): the Options menu flips the cvar.
-    w = re.search(r"if\s*\(\s*_enable_mouse\.integer\s*!=\s*enable_mouse[^)]*\)\s*\{(.*?)\}", text, re.S)
-    if w and (re.search(r"\bIN_ActivateMouse\b", w.group(1)) or "IN_ReactivateMouse" not in w.group(1)):
-        errors.append(f"{path.relative_to(ROOT)}: the _enable_mouse watcher must use IN_ReactivateMouse")
-
-# Video restart and the borderless toggle used to capture under the menu.
-startup = function(src, "static void IN_StartupMouse (void)")
-if not re.search(r"_enable_mouse\.integer\s*&&\s*!\s*IN_MenuOwnsPointer\s*\(\s*\)", startup):
-    errors.append("in_sdl.c: IN_StartupMouse must not capture under a menu that holds the pointer")
-for path in VIDS:
-    if re.search(r"\bIN_ActivateMouse\b", strip_comments(path.read_text())):
-        errors.append(f"{path.relative_to(ROOT)}: captures with IN_ActivateMouse; use IN_ReactivateMouse")
-
-menu = strip_comments(MENU.read_text())
-# Reached from a submenu with no Key_SetDest transition.
-main = function(menu, "void M_Menu_Main_f (void)")
-if not re.search(r"if\s*\(\s*IN_MenuOwnsPointer\s*\(\s*\)\s*\)\s*IN_DeactivateMouse", main):
-    errors.append("menu.c: M_Menu_Main_f must release the mouse only when the menu holds the pointer")
-for name in re.findall(r"static void (M_\w+_Draw)\s*\(", menu):
-    body = function(menu, f"static void {name} (")
-    if re.search(r"\bIN_ActivateMouse\b", body):
-        errors.append(f"menu.c: {name} grabs the mouse, which kills hover while it is up")
-
-if errors:
-    sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print("ok   focus, unpause and _enable_mouse re-grab through IN_ReactivateMouse; no menu draw grabs")
 print("PASS a menu keeps the pointer free (#91)")

@@ -26,7 +26,7 @@ counted, the embedded SPIR-V a two-row table) and checks, case by case:
   * -gpunoprewarm replays nothing, but the list is still read and still
     recorded into.
 
-Stock python3 and a C compiler (cc / gcc / clang); lint.yml.
+Stock python3 and a C compiler (cc / gcc / clang); extended.yml.
 """
 from pathlib import Path
 import re

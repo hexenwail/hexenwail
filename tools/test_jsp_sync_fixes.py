@@ -61,7 +61,8 @@ def constants():
     used here; the test refuses to run if they do not."""
     want = ("EF_BRIGHTLIGHT EF_DIMLIGHT EF_TORCHLIGHT AFL_TORCH "
             "ART_INVINCIBILITY ART_INVISIBILITY CLASS_PALADIN DEAD_DEAD "
-            "DAMAGE_YES FL_ALIVE").split()
+            "DAMAGE_YES FL_ALIVE CLASS_CRUSADER IT_WEAPON3 ACT_ATTACK "
+            "MOVETYPE_TOSS SOLID_BBOX").split()
     got = {}
     for tree in ("h2", "portals"):
         text = (ROOT / "gamecode/hc" / tree / "constant.hc").read_text(errors="replace")
@@ -528,6 +529,60 @@ def medusa_cases(img):
                    tuple(round(c, 2) for c in got), w))
 
 
+def tornado_cases(img):
+    for kind, alive, movement, priority in (
+            ("fixed scenery", 0, 0, 0),
+            ("loose object", 0, C["MOVETYPE_TOSS"], 1),
+            ("living target", C["FL_ALIVE"], C["MOVETYPE_TOSS"], 2)):
+        vm = img.vm()
+        img.setent(vm, SELF, "owner", 3)
+        img.setf(vm, SELF, "scale", 1)
+        img.setf(vm, OTHER, "takedamage", C["DAMAGE_YES"])
+        img.setf(vm, OTHER, "health", 10)
+        img.setf(vm, OTHER, "solid", C["SOLID_BBOX"])
+        img.setf(vm, OTHER, "flags2", alive)
+        img.setf(vm, OTHER, "movetype", movement)
+        vm.g[OFS_PARM0 + 3] = OTHER
+        img.run(vm, "tornado_priority", SELF)
+        got = vm.f(OFS_RETURN)
+        yield ("tornado priority: " + kind,
+               None if got == priority else "priority %g, want %g" % (got, priority))
+
+    for fraction in (0.5, 1.0):
+        vm = img.vm()
+        vm.trace_fractions = [fraction]
+        dest = [8.0, 0.0, 72.0]
+        vm.setvec(OFS_PARM0 + 3, dest)
+        img.run(vm, "tornado_place", OTHER)
+        want = [(OTHER, dest)] if fraction == 1 else []
+        yield ("tornado passenger, fraction %g" % fraction,
+               None if vm.origins == want else "setorigin calls %s" % vm.origins)
+
+
+def restore_weapon_cases(img):
+    for state in (0, C["ACT_ATTACK"]):
+        vm = img.vm()
+        vm.stubs[img.p.funcbyname["ClassChangeWeapon"]] = "ClassChangeWeapon"
+        img.setf(vm, SELF, "health", 100)
+        img.setf(vm, SELF, "playerclass", C["CLASS_CRUSADER"])
+        img.setf(vm, SELF, "weapon", C["IT_WEAPON3"])
+        img.setf(vm, SELF, "oldweapon", C["IT_WEAPON3"])
+        img.setf(vm, SELF, "act_state", state)
+        img.setf(vm, SELF, "button0", 1)
+        img.setf(vm, SELF, "attack_finished", 11)
+        img.sets(vm, SELF, "model", "models/crusader.mdl")
+        img.sets(vm, SELF, "weaponmodel", "models/meteor.mdl")
+        img.setfn(vm, SELF, "th_weapon", "meteor_ready_loop")
+        img.run(vm, "JSH2_RestoreWeapon")
+        redraw = "ClassChangeWeapon" in vm.called
+        if state == C["ACT_ATTACK"]:
+            yield "interrupted attack redraws", None if redraw else "did not redraw"
+        else:
+            ready = (not redraw and not img.getf(vm, SELF, "button0")
+                     and img.getf(vm, SELF, "attack_finished") == 11)
+            yield "idle Meteor keeps recovery", None if ready else "redrew or lost saved input state"
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -536,7 +591,7 @@ def main(argv):
     for path in argv[1:]:
         img = Image(path)
         for gen in (torch_cases, snake_cases, rider_cases, golem_cases,
-                    riderpath_cases, medusa_cases):
+                    riderpath_cases, medusa_cases, tornado_cases, restore_weapon_cases):
             for name, why in gen(img):
                 ran += 1
                 if why:

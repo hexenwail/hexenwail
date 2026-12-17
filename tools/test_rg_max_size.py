@@ -12,7 +12,7 @@ requirements guarantee, and on Vulkan the device's own maxImageDimension2D,
 asked through an instance of the engine's (rg_vk_max2d, #340 P5f: at the
 4096 floor Storm over Thyrion's courtyard lost the lightmap atlas, and with
 it GPU lightstyles and the world cull).  Checked, stock python3 plus a C
-compiler (lint.yml):
+compiler (extended.yml):
 
   * GL_Init dispatches to GL_Init_NullGL under R_GPU () and returns, so
     the GL arm's GL_MAX_TEXTURE_SIZE query never runs under -gpu;

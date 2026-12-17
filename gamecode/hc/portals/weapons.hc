@@ -1127,6 +1127,9 @@ void ClassChangeWeapon(void)
 			self.weaponmodel = "models/icestaff.mdl";
 		break;
 		case IT_WEAPON3:
+			// [2026-12-17] Komi - A saved fire button can launch another tornado during redraw before the first live input arrives.
+			if(self.th_weapon==meteor_power_fire)
+				self.button0=FALSE;
 			self.th_weapon=meteor_select;
 			self.weaponmodel = "models/meteor.mdl";
 		break;
@@ -1208,6 +1211,81 @@ void ClassChangeWeapon(void)
 	self.act_state=ACT_STAND;
 }
 
+
+// [2026-12-17] Komi - Only a matching idle weapon can resume without the draw that some weapons count as a recent attack.
+float W_SavedWeaponReady (void)
+{
+	if(self.health<=0 || self.oldweapon!=self.weapon || self.act_state==ACT_ATTACK || self.sheep_time>time)
+		return FALSE;
+
+	if(self.playerclass==CLASS_PALADIN && self.model=="models/paladin.mdl")
+	{
+		if(self.weapon==IT_WEAPON1 && self.weaponmodel=="models/gauntlet.mdl")
+			return (self.th_weapon==gauntlet_ready || self.th_weapon==gauntlet_twitch);
+		if(self.weapon==IT_WEAPON2 && self.weaponmodel=="models/vorpal.mdl")
+			return (self.th_weapon==vorpal_ready || self.th_weapon==vorpal_twitch);
+		if(self.weapon==IT_WEAPON3 && self.weaponmodel=="models/axe.mdl")
+			return (self.th_weapon==axe_ready);
+		if(self.weapon==IT_WEAPON4 && self.weaponmodel=="models/purifier.mdl")
+			return (self.th_weapon==purifier_ready);
+	}
+	if(self.playerclass==CLASS_CRUSADER && self.model=="models/crusader.mdl")
+	{
+		if(self.weapon==IT_WEAPON1 && self.weaponmodel=="models/warhamer.mdl")
+			return (self.th_weapon==warhammer_idle);
+		if(self.weapon==IT_WEAPON2 && self.weaponmodel=="models/icestaff.mdl")
+			return (self.th_weapon==icestaff_idle);
+		if(self.weapon==IT_WEAPON3 && self.weaponmodel=="models/meteor.mdl")
+			return (self.th_weapon==meteor_ready_loop);
+		if(self.weapon==IT_WEAPON4 && self.weaponmodel=="models/sunstaff.mdl")
+			return (self.th_weapon==sunstaff_ready_loop);
+	}
+	if(self.playerclass==CLASS_NECROMANCER && self.model=="models/necro.mdl")
+	{
+		if(self.weapon==IT_WEAPON1 && self.weaponmodel=="models/sickle.mdl")
+			return (self.th_weapon==sickle_ready);
+		if(self.weapon==IT_WEAPON2 && self.weaponmodel=="models/spllbook.mdl")
+			return (self.th_weapon==magicmis_ready || self.th_weapon==magicmis_jellyfingers);
+		if(self.weapon==IT_WEAPON3 && self.weaponmodel=="models/spllbook.mdl")
+			return (self.th_weapon==boneshard_ready || self.th_weapon==boneshard_jellyfingers);
+		if(self.weapon==IT_WEAPON4 && self.weaponmodel=="models/ravenstf.mdl")
+			return (self.th_weapon==ravenstaff_idle);
+	}
+	if(self.playerclass==CLASS_ASSASSIN && self.model=="models/assassin.mdl")
+	{
+		if(self.weapon==IT_WEAPON1 && self.weaponmodel=="models/punchdgr.mdl")
+			return (self.th_weapon==punchdagger_idle);
+		if(self.weapon==IT_WEAPON2 && self.weaponmodel=="models/crossbow.mdl")
+			return (self.th_weapon==crossbow_idle);
+		if(self.weapon==IT_WEAPON3 && self.weaponmodel=="models/v_assgr.mdl")
+			return (self.th_weapon==grenade_idle);
+		if(self.weapon==IT_WEAPON4 && self.weaponmodel=="models/scarabst.mdl")
+			return (self.th_weapon==setstaff_idle);
+	}
+	if(self.playerclass==CLASS_SUCCUBUS && self.model=="models/succubus.mdl")
+	{
+		if(self.weapon==IT_WEAPON1 && self.weaponmodel=="models/sucwp1.mdl")
+			return (self.th_weapon==bloodrain_ready || self.th_weapon==bloodrain_jellyfingers);
+		if(self.weapon==IT_WEAPON2 && self.weaponmodel=="models/sucwp2.mdl")
+			return (self.th_weapon==acidorb_ready_normal || self.th_weapon==acidorb_ready_power ||
+				self.th_weapon==acidorb_jellyfingers_normal || self.th_weapon==acidorb_jellyfingers_power);
+		if(self.weapon==IT_WEAPON3 && self.weaponmodel=="models/sucwp3.mdl")
+			return (self.th_weapon==flameorb_ready_normal || self.th_weapon==flameorb_ready_power ||
+				self.th_weapon==flameorb_jellyfingers_normal || self.th_weapon==flameorb_jellyfingers_power);
+		if(self.weapon==IT_WEAPON4 && self.weaponmodel=="models/sucwp4.mdl")
+			return (self.th_weapon==lightning_ready_normal || self.th_weapon==lightning_ready_power || self.th_weapon==lightning_ready_flip);
+	}
+	return FALSE;
+}
+
+// [2026-12-17] Komi - Sign-on restores an idle weapon in place, while interrupted attacks and switches still use Raven's recovery.
+void JSH2_RestoreWeapon (void)
+{
+	if(W_SavedWeaponReady())
+		self.button0=FALSE;
+	else
+		ClassChangeWeapon();
+}
 
 void W_SetCurrentWeapon (void) 
 {

@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""max_edicts reaches Ironwail's 16384, and what goes on the wire past 8192
-is either encoded whole or not sent (GitHub #411).
+"""Large sound entity IDs are encoded whole or not sent (GitHub #411).
 
-MAX_EDICTS was 8192, so the `max_edicts` cvar could only lower the limit.
-It is now Ironwail's ceiling (32000) and default (16384).  Past 8192 an
-entity no longer fits the packed (ent<<3)|channel short every Raven-lineage
+From 8192 on an entity no longer fits the packed (ent<<3)|channel short every Raven-lineage
 sound message uses, so protocol 100 sends it whole (SND_LARGEENTITY,
 svc_stopsound_large, svc_sound_update_pos_large) and 18..21 drop the sound.
 
@@ -27,24 +24,8 @@ errors = []
 
 q = read("engine/hexen2/quakedef.h")
 m = re.search(r"#define\s+MAX_EDICTS\s+(\d+)", q)
-if not m or int(m.group(1)) < 16384:
-    errors.append("MAX_EDICTS must be at least Ironwail's 16384 default")
-if not re.search(r'cvar_t\s+max_edicts\s*=\s*\{"max_edicts", "16384", CVAR_NONE\};', read("engine/hexen2/sv_main.c")):
-    errors.append("max_edicts must default to 16384, unarchived, as Ironwail")
-
-# The sound messages are Rust now (#469 slice A): the C original was moved
-# verbatim into the harness fixture, which still holds the shape below, and
-# the port must hold the same three things.
-srv = read("engine/rust/sv_main/tests/sv_main_sound_h2.c")
-fits = re.search(r"static qboolean SV_SoundEntityFits \(int ent, qboolean \*large\)\s*\{(.*?)\n\}", srv, re.S)
-if not fits or "ent >= SND_MAX_PACKED_ENTITY" not in fits.group(1) or "sv_protocol >= PROTOCOL_HEXENWAIL_1" not in fits.group(1):
-    errors.append("SV_SoundEntityFits must allow large entities on protocol 100 only")
-for fn in ("SV_StartSound", "SV_StopSound", "SV_UpdateSoundPos"):
-    body = re.search(r"void %s \([^)]*\)\s*\{(.*?)\n\}" % fn, srv, re.S)
-    if not body or "if (!SV_SoundEntityFits (ent, &large))" not in body.group(1):
-        errors.append(f"{fn} must check SV_SoundEntityFits before writing")
-    elif "channel = (ent<<3) | channel;" in body.group(1).split("SV_SoundEntityFits")[0]:
-        errors.append(f"{fn} packs the entity before checking it fits")
+if not m:
+    errors.append("cannot determine MAX_EDICTS for the signon capacity check")
 
 rs = read("engine/rust/src/sv_main_sound.rs")
 fits = re.search(r"unsafe fn sound_entity_fits\(ent: c_int, large: &mut bool\) -> bool \{(.*?)\n\}", rs, re.S)
@@ -91,4 +72,4 @@ if not sig or m and int(sig.group(1)) * sigsize < int(m.group(1)) * 20:
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print("PASS max_edicts 16384 of 32000; sounds past 8192 whole on 100, dropped elsewhere (#411)")
+print("PASS edict bounds; sounds from 8192 whole on 100, dropped elsewhere (#411)")

@@ -1276,9 +1276,9 @@ cvar_t	scratch4 = {"scratch4", "0", CVAR_NONE};
  * jsHexen2 Progs sets them.  cvar() runs on the server, so in multiplayer the
  * host's settings apply to everyone.
  *
- * Defaults are the maintainer's pick (2026-12-12), not jsHexen2's all-on:
- * five on, and the bag list, the golem box and loose drops left at Raven's
- * behaviour.  A fresh config therefore shows the menu's preset as "Custom".
+ * Keep the maintainer's five opt-ins (2026-12-12). New switches such as
+ * smart tornado targeting default to Raven's behaviour. A fresh config
+ * therefore shows the menu's preset as "Custom".
  * Archived, so a config that already saved a value keeps it. */
 static cvar_t	pr_jsp_switches[] = {
 	{"jsp_baglist",		"0", CVAR_ARCHIVE},
@@ -1289,6 +1289,7 @@ static cvar_t	pr_jsp_switches[] = {
 	{"jsp_swimstrokes",	"1", CVAR_ARCHIVE},
 	{"jsp_tempestcharge",	"1", CVAR_ARCHIVE},
 	{"jsp_torchblaze",	"1", CVAR_ARCHIVE},
+	{"jsp_tornado",		"0", CVAR_ARCHIVE},
 };
 #else /* HexenWorld: */
 func_t SpectatorConnect;
@@ -1613,6 +1614,23 @@ dfunction_t *ED_FindFunctioni (const char *fn_name)
 }
 
 #if !defined(H2W)
+/* The playerclass message also arrives on signon after loading a save.
+ * Let gamecode that knows the saved weapon frames keep an idle weapon
+ * ready instead of replaying a draw that alerts nearby monsters. */
+void PR_ChangePlayerWeapon (void)
+{
+	if (sv.loadgame && !host_client->spawned)
+	{
+		dfunction_t *restore = ED_FindFunction ("JSH2_RestoreWeapon");
+		if (restore && restore->first_statement > 0 && restore->numparms == 0)
+		{
+			PR_ExecuteProgram (restore - pr_functions, "JSH2_RestoreWeapon");
+			return;
+		}
+	}
+	PR_ExecuteProgram (*sv_globals.ClassChangeWeapon, "ClassChangeWeapon");
+}
+
 /*
 ============
 PR_GamecodeDefines
@@ -1638,21 +1656,21 @@ int PR_GamecodeDefines (const char *fn_name)
 ============
 jsp_* switches the loaded game code defines (GitHub #754)
 
-The eight in pr_jsp_switches are the ones upstream ships.  A mod built on
+pr_jsp_switches holds the built-in switches. A mod built on
 jsHexen2-progs can add its own the same way upstream does, with a marker
 function named after the switch, and jsHexen2's own engine lists whatever it
 finds, up to 32.  PR_LoadProgs calls PR_ScanJspSwitches, which registers each
 marker that is not a cvar yet as an archived cvar defaulting to 0: Raven's
-behaviour, by the same rule as the eight.
+behaviour.
 
 Storage is a fixed pool that is never freed, because the cvar list keeps the
 cvar_t and its name for the rest of the process while the progs strings the
-name came from go with the hunk at the next map.  PR_JSP_MAX counts the eight
+name came from go with the hunk at the next map. PR_JSP_MAX counts built-ins
 too, so the menu never lists more switches than jsHexen2 does and its switch
 mask fits in an unsigned.
 
 A name that is already a cvar, a command or an alias is left alone: one of
-the eight, one this pool registered for an earlier progs, or something else's,
+the built-ins, one this pool registered for an earlier progs, or something else's,
 which a mod's function name must not take over.  (An alias runs before a cvar
 of its name would, so a saved value could never be restored.)  Only pool
 switches get menu rows.
@@ -1730,6 +1748,11 @@ static void PR_ScanJspSwitches (void)
 	{
 		name = PR_GetString (pr_functions[i].s_name);
 		if (strncmp (name, "jsp_", 4) != 0)
+			continue;
+		/* This marker needs jsHexen2's extended movetogoal (#67).
+		 * Without pr_monstermovement and pr_flymovement, the progs
+		 * use classic movement regardless of the switch. */
+		if (!strcmp (name, "jsp_monstermovement"))
 			continue;
 		switch (PR_AddJspSwitch (name))
 		{

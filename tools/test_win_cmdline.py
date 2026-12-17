@@ -39,7 +39,7 @@ shell32.
 
 Every run also applies a list of mutations to the sources and requires each
 to be caught, so a check that has gone blind fails here.  Stock python3 and
-a C compiler; lint.yml.
+a C compiler; extended.yml.
 
   python3 tools/test_win_cmdline.py
 """

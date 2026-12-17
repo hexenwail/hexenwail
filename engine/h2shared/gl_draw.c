@@ -894,8 +894,8 @@ static float GL_ResolveLodBias (void)
 	return gl_lodbias.value;
 }
 
-/* The only place GL_TEXTURE_LOD_BIAS may be set (tools/test_lod_bias_gate.py
- * enforces it): ES 3.0/WebGL2 reject the enum, so an unguarded call there
+/* The only place GL_TEXTURE_LOD_BIAS may be set: ES 3.0/WebGL2 reject
+ * the enum, so an unguarded call there
  * raises GL_INVALID_ENUM on every mipmapped upload (GitHub #149). */
 static void GL_ApplyLodBias (GLuint texnum)
 {

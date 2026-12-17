@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# check-rust.sh -- the whole Rust gate, as CI runs it.
+# check-rust.sh -- the whole Rust gate, as Extended CI runs it.
 #
 # The engine links engine/rust into every target, so the Rust ports are not a
 # configuration to test on the side; they are the build.  This runs, in order:
@@ -21,10 +21,8 @@
 #   5. the Rust/C struct layouts on the host (scripts/check-rust-abi.sh; the
 #      PWA job runs the same check for wasm32).
 #   6. every port carries its C original's copyright notices
-#      (scripts/check-rust-notices.sh).  That gate's own --self-test runs in
-#      .github/workflows/rust-notices-selftest.yml, only when the checker or
-#      a file it reads changes: it tests the checker, not the tree, and took
-#      27s of every run here.
+#      (scripts/check-rust-notices.sh). Extended CI runs the checker’s
+#      own --self-test separately.
 #
 # Every check runs even after one fails, so a red run lists all of them.  The
 # one exception is a failed shared build: the per-port gates all inspect it,

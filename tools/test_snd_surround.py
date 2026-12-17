@@ -38,7 +38,7 @@ Every run also applies mutations in memory (flip a speaker, swap left and
 right, drop a channel, break the stereo identity, skip the clamp, ...) and
 requires each to be caught, plus a control that must still pass.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 
   python3 tools/test_snd_surround.py [-v]   # -v: how each mutant was caught
 """

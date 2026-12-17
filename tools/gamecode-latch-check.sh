@@ -14,8 +14,7 @@
 # `map:' marker means the same file as before.
 #
 # Retail only, because every sv_gamecode state but 0 is gated on a registered
-# install; CI pins the same contract at source level instead
-# (tools/test_gamecode_latch.py).
+# install.
 #
 # Usage:
 #   tools/gamecode-latch-check.sh <outdir> [basedir]

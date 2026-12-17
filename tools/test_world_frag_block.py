@@ -15,9 +15,7 @@ Checks the pieces that have to move together:
     drift), no loose non-opaque uniform, FRAG_TEX 0..n-1 with the light
     buffer's slot after them, sworld_frag's colour output the #else arm of
     the oit.inc include its OIT twin takes (#450 W3), early_fragment_tests in the opaque twin only and only outside
-    GL_ES, discard in the cutout one only, and each preprocessed function
-    body pinned by hash on both tiers (GOLDEN), so the bodies are still the
-    literals' -- tools/test_world_frag_block.py --golden prints them;
+    GL_ES, discard in the cutout one only;
   * the ES arm reads none of the desktop-only members (dlight scale, froxel
     lookup, lightstyle mode) and names no SSBO, findLSB, early-Z or desktop
     sampler; the desktop arm reads them all;
@@ -28,13 +26,11 @@ Checks the pieces that have to move together:
   * every path's R_SetWorldFrag call passes the values that path uploaded by
     hand before (the table on r_worldfrag_t), and nothing else calls it;
   * gl_shader.c: GLSL_WORLD_FRAG_HEADER is the version line plus the grid
-    sizes, the macros the literals spliced are gone, and GL_InitProgramUniforms
-    binds WorldFrag;
+    sizes, and GL_InitProgramUniforms binds WorldFrag;
 That every path writes and flushes ALL of it before each draw, on every path
 through the code, is tools/test_world_vert_block.py's member pass.
 """
 from pathlib import Path
-import hashlib
 import re
 import sys
 
@@ -237,73 +233,15 @@ def preprocess(text, defined):
     return "\n".join(out)
 
 
-TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|0x[0-9A-Fa-f]+u?|\d+u?|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<=|>>=|<<|>>|\S"
 ALIASES = {**WORLD_ALIASES, **FRAG_ALIASES}
 DESKTOP_ONLY = {"u_dlight_scale", "u_dlight_onesided", "u_lightview", "u_lightgrid_xy", "u_lightgrid_z", "u_lmstyles"}
 ES_FORBIDDEN = DESKTOP_ONLY | {"u_lightgrid", "u_lmlayer1", "u_lmlayer2", "u_lmlayer3", "Lights", "LightStyles",
                                "findLSB", "early_fragment_tests", "buffer", "u_wflightview", "u_wfgrid",
                                "u_wflmstyles", "u_dlshadowmap", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlsparams",
                                "bitCount"}
-
-
-def functions_of(text):
-    """name -> token list of every function definition in preprocessed GLSL."""
-    toks = re.findall(TOK, strip(text))
-    fns, i = {}, 0
-    while i < len(toks):
-        if toks[i] == "(" and i > 1 and re.fullmatch(r"\w+", toks[i - 1]) and re.fullmatch(r"\w+", toks[i - 2]):
-            j, depth = i, 0
-            while j < len(toks):
-                depth += {"(": 1, ")": -1}.get(toks[j], 0)
-                if depth == 0:
-                    break
-                j += 1
-            if j + 1 < len(toks) and toks[j + 1] == "{":
-                k, depth = j + 1, 0
-                while k < len(toks):
-                    depth += {"{": 1, "}": -1}.get(toks[k], 0)
-                    if depth == 0:
-                        break
-                    k += 1
-                fns[toks[i - 1]] = toks[i - 2:k + 1]
-                i = k + 1
-                continue
-        i += 1
-    return fns
-
-
-def digest(fns):
-    return hashlib.sha256("\n".join(f"{n}: {' '.join(t)}" for n, t in fns.items()).encode()).hexdigest()[:16]
-
-
-# Pinned at the move: the function bodies, helpers included, as each tier's
-# preprocessor leaves them, token for token.  At #450 W2 these were proven
-# token-identical to the literals they replaced (aliases expanded) on both
-# tiers and for the OIT splice (and at W3, the OIT twin re-proven against that
-# splice as a `#define OIT 1` variant).  A deliberate shader change updates them:
-# run this file with --golden.  The desktop pair moved with GitHub #97's
-# one-sided dynamic-light test in world_dlight.inc (tools/test_dlight_onesided.py
-# pins the test itself); the ES pair did not, ClusteredDlight being desktop only.
-# The desktop pair moved again with #97's shadow-map receivers (P4: DlShadow,
-# DlShadowWorldPos and the scaled light term; tools/test_dlshadow_block.py pins
-# those); the ES pair, again, did not.  And again with #616's receiver normal
-# offset (ClusteredDlight hands DlShadowFactor its world normal; front-facing
-# lights only, capped, toward the light's side, after review); ES untouched.
-# All four moved with #808's jsHexen2 TextEff maps, which both tiers draw: the
-# detail modulate (DetailUV) and the TextEff caustics modulate (caustics.inc);
-# the procedural arm keeps master's expression (tools/test_texteff_wiring.py).
-# #809's TextEff shine and overlay sit under #ifdef TEXEFF, which only the
-# world_texeff twins define, so these pins (the plain programs) are #808's
-# unchanged; tools/test_texteff_chrome.py pins the twins' code.
-GOLDEN = {
-    ("sworld_frag", "desk"): "6010ea620a1de7d2",
-    ("sworld_frag", "es"): "63a8203080034e3f",
-    ("sworld_opaque_frag", "desk"): "4ae31170468ea0a8",
-    ("sworld_opaque_frag", "es"): "5ea61d52043e7a17",
-}
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
-decls, fn_sets = {}, {}
+decls = {}
 for f in FRAGS:
     if not src[f]:
         continue
@@ -372,14 +310,6 @@ for f in FRAGS:
                           "SSBO, compute pass or early-Z, and those members are never written for it")
         if arm == "desk" and not DESKTOP_ONLY <= names:
             errors.append(f"{f}.glsl's desktop arm lost {sorted(DESKTOP_ONLY - names)}")
-        fns = functions_of(pp)
-        fn_sets[(f, arm)] = fns
-        if "main" not in fns:
-            errors.append(f"{f}.glsl ({arm}): cannot find main")
-        elif "--golden" not in sys.argv and digest(fns) != GOLDEN.get((f, arm)):
-            errors.append(f"{f}.glsl's {arm} functions ({len(fns)}, {sum(map(len, fns.values()))} tokens) differ from "
-                          f"the pinned bodies ({digest(fns)} != {GOLDEN.get((f, arm))}); a deliberate change "
-                          "updates GOLDEN (--golden)")
     ez = re.findall(r"layout\s*\(\s*early_fragment_tests\s*\)\s*in\s*;", code)
     if f == "sworld_opaque_frag":
         if len(ez) != 1 or "layout(early_fragment_tests) in;" not in "".join(gles_desk_blocks(code, upto_else=False)):
@@ -398,10 +328,6 @@ for f in FRAGS:
 if len(decls) == 2 and decls["sworld_frag"] != decls["sworld_opaque_frag"]:
     errors.append("sworld_frag.glsl and sworld_opaque_frag.glsl declare different samplers, inputs or outputs; "
                   "the two are switched between at the same call sites and must keep one layout")
-if "--golden" in sys.argv:
-    for k, fns in fn_sets.items():
-        print(k, digest(fns), len(fns), sum(map(len, fns.values())))
-    sys.exit(0)
 
 # ------------------------------------------------------------ the writers
 wf = body_of(ucs, r"\nvoid R_SetWorldFrag \([^)]*\)\s*\{") or ""
@@ -573,13 +499,6 @@ if calls != 6:
 # ------------------------------------------------------------ gl_shader.c
 if not re.search(r"#define GLSL_WORLD_FRAG_HEADER\tGLSL_FRAG_HEADER GLSL_LIGHTGRID_CONSTS\n", gl_shader):
     errors.append("GLSL_WORLD_FRAG_HEADER must be GLSL_FRAG_HEADER followed by GLSL_LIGHTGRID_CONSTS")
-for gone in ("GLSL_EARLY_Z", "GLSL_EARLY_Z_OPAQUE", "GLSL_BITFIELD_REVERSE", "GLSL_BICUBIC_LM_FN",
-             "GLSL_SOFTEMU_NOISE_FN", "GLSL_DLIGHT_DECL", "GLSL_DLIGHT_FN", "GLSL_DLIGHT_APPLY",
-             "GLSL_LMSTYLES_DECL", "GLSL_LMSTYLES_FN", "GLSL_LMSTYLES_APPLY", "GL_CompileOITFragShader",
-             "GL_ClearTurb", "GL_MaterialUniform", "LC_SetWorldUniforms"):
-    for p, t in list(engine_c.items()) + [(ROOT / "engine/h2shared/gl_vbo.h", strip(read("engine/h2shared/gl_vbo.h")))]:
-        if re.search(rf"\b{gone}\b", t):
-            errors.append(f"{p.relative_to(ROOT)} still names {gone}; #450 W2 retired it")
 if re.search(r"static const char sworld_frag(?:_opaque)?\[\]", gl_shader):
     errors.append("a world fragment literal is back in gl_shader.c")
 

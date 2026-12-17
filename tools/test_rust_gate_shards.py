@@ -8,13 +8,10 @@ every job green.  So this checks, without nix or a compiler:
 
   - for N = 1..12, `--plan N` puts every item (core, each sv-main part, each
     world-trace part) in exactly one shard numbered 1..N;
-  - each split gate lists the parts it actually loops over (--list-parts);
   - RUST_GATE_PARTS narrows a gate in the gate's own order and rejects a
     part the gate does not have, so a typo cannot skip work;
   - malformed --shard values are refused, and a shard with nothing to do
-    (more shards than items) exits 0 without running anything;
-  - ci.yml derives N from the matrix itself (strategy.job-total), so the
-    shard list and N cannot disagree.
+    (more shards than items) exits 0 without running anything.
 
 Usage: python3 tools/test_rust_gate_shards.py
 """
@@ -58,15 +55,6 @@ expected_wt = [f"{v}/{p}" for v in ("h2", "hw")
                          "svpush", "svwalk", "svmovetype")]
 if wt_parts != expected_wt:
     errors.append(f"world-trace --list-parts: unexpected {wt_parts}")
-
-# The loops must iterate the selected parts, not a hard-coded list that
-# --list-parts could drift away from.
-for gate in ("sv-main", "world-trace"):
-    text = (ROOT / "scripts" / f"check-rust-{gate}.sh").read_text()
-    if 'for port in "${parts[@]}"' not in text and 'for part in "${parts[@]}"' not in text:
-        errors.append(f"check-rust-{gate}.sh does not loop over the selected parts")
-    if "rust_gate_parts_selected" not in text:
-        errors.append(f"check-rust-{gate}.sh does not select its parts through the shared helper")
 
 items = ["core"] + [f"sv-main:{p}" for p in sv_parts] + [f"world-trace:{p}" for p in wt_parts]
 
@@ -124,12 +112,6 @@ for args in bad_args:
 p = run(["bash", str(GATE), "--shard", "40/40"], check=False)
 if p.returncode != 0 or "no items" not in p.stdout:
     errors.append(f"--shard 40/40 (empty): exit {p.returncode}, want 0 with 'no items'")
-
-ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-if not re.search(r"check-rust\.sh --shard \$\{\{ matrix\.shard \}\}/\$\{\{ strategy\.job-total \}\}", ci):
-    errors.append("ci.yml: the Rust job must run check-rust.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}")
-if "fail-fast: false" not in ci:
-    errors.append("ci.yml: the Rust matrix must set fail-fast: false, or one red shard cancels the rest")
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))

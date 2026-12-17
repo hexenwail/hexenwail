@@ -857,6 +857,20 @@ float margin,overlap;
 	return TRUE;
 }
 
+// [2026-12-16] Komi - Check both the eye and the shot from the projected floor position without firing or changing the attack rules.
+float eidolon_firing_position(vector spot, vector sighting)
+{
+vector shot_target;
+
+	spot_z = self.origin_z;
+	traceline(spot + self.view_ofs, sighting + self.enemy.view_ofs, TRUE, self);
+	if (trace_fraction < 1 || trace_startsolid || trace_allsolid)
+		return FALSE;
+	shot_target = sighting + (self.enemy.mins + self.enemy.maxs) * 0.5;
+	traceline(spot + self.proj_ofs, shot_target, TRUE, self);
+	return trace_fraction == 1 && !trace_startsolid && !trace_allsolid;
+}
+
 /*
 =====================================================
 entity riderpath_findbest(entity subject_path)
@@ -867,12 +881,32 @@ leads to.  Used for Rider Bosses.
 */
 entity riderpath_findbest(entity subject_path)
 {
-entity search,found,best_path;
-float next,position,bestdist,lastdist;
+entity search,found,best_path,detour,backtrack;
+float next,position,bestdist,lastdist,detourdist,searching,known;
+vector sighting;
 
-	bestdist=vlen(self.goalentity.origin-self.origin);
+	searching = FALSE;
+	if (!enemy_vis && self.goalentity == self.enemy && self.enemy != world && self.movetype == MOVETYPE_NONE)
+	if (self.classname == "monster_eidolon" && (self.enemy.flags2 & FL_ALIVE))
+		searching = cvar("pr_monstermovement");
+
+	sighting = self.goalentity.origin;
+	known = FALSE;
+	if (searching)
+	{
+		if (subject_path == self.path_current && self.monster_check > time)
+			return world;
+		if (self.monster_last_seen != '0 0 0')
+		{
+			sighting = self.monster_last_seen;
+			known = TRUE;
+		}
+	}
+
+	bestdist=vlen(sighting-self.origin);
 	position=0;
-	best_path=world;
+	detourdist=0;
+	best_path=detour=backtrack=world;
 	// [2026-12-14] Komi - Skip empty or broken links so a dead end leaves Eidolon guarding the arena.
 	while(position<6)
 	{
@@ -903,22 +937,54 @@ float next,position,bestdist,lastdist;
 			}
 		}
 
-		if (found)
+		if (!found || (searching && found == subject_path))
+			continue;
+
+		lastdist=vlen(sighting-found.origin);
+		if (lastdist < bestdist)
 		{
-			lastdist=vlen(self.goalentity.origin-found.origin);
-			if(lastdist<bestdist)
+			if (eidolon_path_clear(self.origin, found.origin))
 			{
-				if(eidolon_path_clear(self.origin,found.origin))
-				{
-					best_path=found;
-					bestdist=lastdist;
-				}
+				best_path=found;
+				bestdist=lastdist;
 			}
+			continue;
+		}
+
+		// [2026-12-16] Komi - Detours start at a reached junction, never from the previous point during a blocked step.
+		if (!searching || subject_path != self.path_current || best_path != world)
+			continue;
+		if (vhlen(found.origin-self.origin) < self.rider_path_distance)
+			continue;
+		if (!eidolon_path_clear(self.origin, found.origin))
+			continue;
+		if (known)
+		{
+			if (!eidolon_firing_position(found.origin, sighting))
+				continue;
+		}
+		// [2026-12-16] Komi - With no recorded sighting in an older save, try one unvisited exit in authored order.
+		if (found == self.path_last)
+			backtrack = found;
+		else if (!detour || (known && lastdist < detourdist))
+		{
+			detour = found;
+			detourdist = lastdist;
 		}
 	}
-	if (!best_path)
-		return world;
-	return best_path;
+	if (best_path)
+		return best_path;
+	if (!detour)
+		detour = backtrack;
+	// [2026-12-16] Komi - Pause before reversing an unsuccessful detour and retry blocked exits without delaying attack checks.
+	if (searching && subject_path == self.path_current)
+	{
+		if (detour)
+			self.monster_check = time + 4;
+		else
+			self.monster_check = time + 0.5;
+	}
+	return detour;
 }
 
 /*

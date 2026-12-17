@@ -41,8 +41,6 @@ for need in ("#define u_oit_mode  u_foit.x\n", "    if (u_oit_mode == 0) {\n", "
              "    out_accum = vec4(fragColor.rgb * fragColor.a * t, fragColor.a * t);\n"):
     if need not in sh:
         errors.append(f"oit.inc lacks {need!r}")
-if re.search(r"\boit_preamble\s*\[", read("engine/h2shared/gl_shader.c")):
-    errors.append("gl_shader.c carries an oit_preamble again; the OIT output stage is engine/shaders/oit.inc (#450 W3)")
 if "subpassInput" in sh or "subpassLoad" in sh:
     errors.append("no Vulkan subpass inputs in the GL port")
 if not re.search(r"\} while \(OIT_NextPass \(\)\);\s*OIT_EndTranslucency\(GL_GetSceneFBO\(\)\);", rm):

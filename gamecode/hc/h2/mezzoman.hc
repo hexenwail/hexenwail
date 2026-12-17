@@ -102,7 +102,6 @@ void() mezzo_block_wait;
 void() mezzo_jump;
 void() mezzo_roar;
 void() mezzo_in_air;
-void() mezzo_run_loop;
 void()mezzo_charge;
 
 void mezzo_idle_sound ()
@@ -204,6 +203,19 @@ void mezzo_roll_forward () [++ $dive1 .. $dive18]
 	}
 }
 
+// [2026-12-17] Komi - A duck can end under a low ceiling or be interrupted by pain, so retry while pursuing.
+void mezzo_try_stand (void)
+{
+vector newmaxs;
+	if (self.maxs_z != 28)
+		return;
+	newmaxs=self.maxs;
+	newmaxs_z=56;
+	tracearea(self.origin,self.origin,self.mins,newmaxs,FALSE,self);
+	if (!trace_startsolid && !trace_allsolid && trace_fraction == 1)
+		setsize(self,self.mins,newmaxs);
+}
+
 void mezzo_duck () [++ $jump13 .. $jump22]
 {
 //FIXME:  Have him keep checking for befense when staying down for .5 sec
@@ -211,15 +223,11 @@ vector newmaxs;
 	if(self.frame==$jump14)
 	{
 		newmaxs=self.maxs;
-		newmaxs_z=self.maxs_z*0.5;
+		newmaxs_z=28;
 		setsize(self,self.mins,newmaxs);
 	}
 	else if(self.frame==$jump18)
-	{
-		newmaxs=self.maxs;
-		newmaxs_z=self.maxs_z*2;
-		setsize(self,self.mins,newmaxs);
-	}
+		mezzo_try_stand();
 	else if(self.frame==$jump16)
 		thinktime self : 0.5;
 	else if(cycle_wrapped)
@@ -1247,6 +1255,7 @@ void mezzo_roar () [++ $roar1 .. $roar30]
 void mezzo_run_think ()
 {
 float seen;
+	mezzo_try_stand();
 //	if(self.shield.velocity!='0 0 0'&&self.shield.model!="models/null.spr")
 //		dprint("what the?\n");
 	mezzo_check_defense();

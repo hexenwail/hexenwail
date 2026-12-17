@@ -839,7 +839,7 @@
                 cat "$log"
                 # "imp.hc(1028) : warning : ..." -> "h2/progs.dat imp.hc : warning : ..."
                 grep ' : warning : ' "$log" \
-                  | sed -E "s|^([^(]+)\([0-9]+\)|$image \1|" >> "$warnings" || true
+                  | sed -E "s|^([^(]+)\([0-9]+\)|$image \1|; s|previous case on line [0-9]+|previous case|" >> "$warnings" || true
               }
               (cd gamecode/hc/h2      && js h2/progs.dat)
               (cd gamecode/hc/h2      && js h2/progs2.dat -name progs2.src)
@@ -894,10 +894,9 @@
                 gamecode/hc/portals/progs.dat
 
               # Every warning upstream's compiler prints for h2 and portals,
-              # by image, file and message.  The "(line)" after the file is
-              # dropped so an edit elsewhere in the file does not trip it;
-              # client.hc's messages still name a line.  A new warning fails
-              # the build: a warning nobody reads finds nothing.  Each entry here has a verdict in
+              # by image, file, message and count. Drop both source line
+              # numbers so an unrelated edit cannot move a warning out of
+              # the allowlist. A new warning fails the build. Each entry here has a verdict in
               # the 2026-12-13 gamecode/README entry; fix the source or add
               # one with its verdict.
               #   imp.hc   callback field: benign, see that entry.
@@ -905,9 +904,9 @@
               cat > "$TMPDIR/hcc-warnings.allowed" <<'EOF'
               h2/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
               h2/progs2.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
-              portals/progs.dat client.hc : warning : overlapping case range (previous case on line 798). The first matching case wins
-              portals/progs.dat client.hc : warning : overlapping case range (previous case on line 801). The first matching case wins
-              portals/progs.dat client.hc : warning : overlapping case range (previous case on line 804). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case). The first matching case wins
               portals/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
               EOF
               if ! diff -u "$TMPDIR/hcc-warnings.allowed" \
@@ -933,9 +932,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              5fd7316726f70ff7b24aaa085297e0b28c27cd67e0cbfb04af4b35b282b95439 gamecode/hc/h2/progs.dat
-              43d6c573da295d747615dc0f7274e8b51913e22fa86914a707f24075d594e966 gamecode/hc/h2/progs2.dat
-              df5ecbe41b12d790966d91e6722334c93d06673cc4ae2c8b7e2385243e060453 gamecode/hc/portals/progs.dat
+              db4734d4fe5990f26493c1c80f66ffb549e4928cc3dc6d129cca306ee723f3d5 gamecode/hc/h2/progs.dat
+              1ccacaf1b23b59ecf34646c5a738b7717f8044b19e9486d6cc06af6ac06588d4 gamecode/hc/h2/progs2.dat
+              30f484674d759b0cb2d716ffcc6c87e22e8b4c6aafc19ae338daca65c03d7d4a gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1190,7 +1189,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "af9be569e2c713c44a143a4980b79dc860df3ac9";
+            rev = "4e7dd191a83490ac473a0e5cead19c81796d984d";
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1209,7 +1208,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-M4Qm9ni3LYGKWpWTrVU13s9xUbki57mIBDS+o6T4wWk=";
+              hash = "sha256-d77mJa6QuhXBtgZBEKTjIJ9vv7QVEERIfjYPT2uLs9c=";
             };
 
             nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
@@ -1249,7 +1248,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=c211567a52f70afdc143213bb285236679ce13fe1aad5e7c998d9fd8598290d0
+              want=41276b1c454ed52169c10d3ddb81516d693211746966a73d7dbaa908776c3eb0
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2

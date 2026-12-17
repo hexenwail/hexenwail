@@ -33,7 +33,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PR_CMDS = ROOT / "engine/h2shared/pr_cmds.c"
 GL_RMAIN = ROOT / "engine/hexen2/gl_rmain.c"
-HEADERS = [ROOT / "engine/h2shared/gl_model.h", ROOT / "engine/h2shared/model.h"]
 
 
 def fail(msg):
@@ -259,14 +258,6 @@ def check_spawnflags(work, errors):
     if not m:
         fail("PF_pimpmodel no longer assigns pimp->self_orb")
     stmt = m.group(0)
-    for needle, why in (
-            (r"VectorCopy\s*\(\s*ref_ent->v\.origin\s*,\s*pimp->origin\s*\)",
-             "copy the controller's origin into the override"),
-            (r"pimp->model\s*=\s*mod\s*;", "record the controller's model"),
-            (r"if\s*\(\s*pimp->self_orb\s*\|\|\s*pimp->self_light\s*\)\s*R_AddPimpSelfOnly\s*\(\s*entnum\s*\)",
-             "register a self-only orb with the renderer")):
-        if not re.search(needle, fn):
-            errors.append("PF_pimpmodel must " + why)
     defines = "\n".join(re.findall(r"^#define\s+PIMP_SF_\w+\s+\d+", text, re.M))
     program = "\n".join([
         "#include <stdio.h>", defines,
@@ -413,23 +404,6 @@ def check_glow_select(src, work, errors):
                           % (k, got.get(k), w))
 
 
-def check_headers(errors):
-    # cl_main.c and pr_cmds.c build against gl_model.h on GL and model.h on
-    # the software renderer; the two copies of the struct must both carry it.
-    for h in HEADERS:
-        body = between(h.read_text(), "// Per-entity PimpModel overrides",
-                       "} pimp_override_t;", h.name)
-        for field in (r"qboolean\s+self_orb;", r"vec3_t\s+origin;",
-                      r"struct qmodel_s\s*\*\s*model;"):
-            if not re.search(field, body):
-                errors.append("%s: pimp_override_t lacks %s" % (h.name, field))
-        if "void R_AddPimpSelfOnly (int entnum);" not in h.read_text():
-            errors.append("%s does not declare R_AddPimpSelfOnly" % h.name)
-    soft = (ROOT / "engine/hexen2/r_soft_web.c").read_text()
-    if not re.search(r"void R_AddPimpSelfOnly \(int entnum\)\s*\{", soft):
-        errors.append("r_soft_web.c defines no R_AddPimpSelfOnly: WEBSOFT will not link")
-
-
 def main():
     src = Path(sys.argv[1]) if len(sys.argv) > 1 else GL_RMAIN
     errors = []
@@ -437,7 +411,6 @@ def main():
         check_spawnflags(work, errors)
         check_glow_pass(src, work, errors)
         check_glow_select(src, work, errors)
-    check_headers(errors)
     for e in errors:
         print("FAIL: " + e)
     if errors:

@@ -567,11 +567,73 @@ float player_end_frames[160] =
 	$adecap28,0,0,0							//Assassin
 };
 
+// [2026-12-17] Komi - These attacks used to advance with every held input, so give them the pace of a 72 Hz game without speeding up the player's body.
+float FastWeaponInterval ()
+{
+	if(self.th_weapon==meteor_power_fire)
+		return 0.015;
+	if(self.th_weapon==setstaff_readyfire)
+		return 1 / 72;
+	return 0;
+}
+
+void PlayerWeaponFrames (float interval)
+{
+	float steps;
+
+	if(!interval)
+	{
+		self.th_weapon();
+		return;
+	}
+
+	// [2026-12-17] Komi - At low physics rates more than one weapon frame can fall in a tick, but a delayed tick must never replay a whole attack.
+	steps=1;
+	if(frametime>interval)
+	{
+		steps=floor(time/interval);
+		steps-=floor((time-frametime)/interval);
+		if(steps>8)
+			steps=8;
+	}
+	while(steps>0)
+	{
+		self.th_weapon();
+		if(FastWeaponInterval()!=interval)
+			return;
+		steps-=1;
+	}
+	thinktime self : interval;
+}
+
 void player_frames ()
 {
 float weapmod, startframe,endframe,framestate;
+float animate_weapon, interval, elapsed, body_frame;
+
 	if(self.deadflag)
 		self.act_state=ACT_DEAD;
+
+	self.think=player_frames;
+	thinktime self : HX_FRAME_TIME;
+	animate_weapon=self.act_state!=ACT_DEAD && (self.viewentity==self||self.viewentity.classname=="chasecam");
+	if(animate_weapon)
+	{
+		interval=FastWeaponInterval();
+		if(interval)
+		{
+			// [2026-12-17] Komi - Extra weapon updates advance the body only when they cross a normal 50 ms frame boundary.
+			elapsed=interval;
+			if(frametime>elapsed)
+				elapsed=frametime;
+			body_frame=floor(time/HX_FRAME_TIME);
+			if(body_frame==floor((time-elapsed)/HX_FRAME_TIME))
+			{
+				PlayerWeaponFrames(interval);
+				return;
+			}
+		}
+	}
 
 	if(self.act_state<ACT_JUMP||(self.playerclass==CLASS_NECROMANCER&&self.act_state<=ACT_JUMP))
 	{
@@ -596,12 +658,8 @@ float weapmod, startframe,endframe,framestate;
 	if(self.act_state!=ACT_CROUCH_STAND)
 		framestate=AdvanceFrame(startframe,endframe);
 
-	self.think=player_frames;
-	thinktime self : HX_FRAME_TIME;
-
-	if(self.act_state!=ACT_DEAD)
-		if(self.viewentity==self||self.viewentity.classname=="chasecam")
-			self.th_weapon();
+	if(animate_weapon)
+		PlayerWeaponFrames(interval);
 
 	if(self.act_state==ACT_SWIM_FLY)
 	{

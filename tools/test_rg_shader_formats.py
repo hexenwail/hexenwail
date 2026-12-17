@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """rg_shader.c hands SDL_GPU the shader format its driver takes (#340 P7b).
 
-tools/test_rg_sources.py pins the source text; this runs it.  The functions
-that pick and load the format -- RG_EmbeddedBlob, RG_EmbeddedFormats,
+The functions that pick and load the format -- RG_EmbeddedBlob, RG_EmbeddedFormats,
 RG_FormatExt, RG_PickFormat, RG_NativeBlob -- are lifted out of the real
 engine/h2shared/rg_shader.c and compiled against the real rg_spirv.h, a
 fake embedded table and fake SDL / console calls, then driven case by case:
@@ -18,7 +17,7 @@ fake embedded table and fake SDL / console calls, then driven case by case:
     to the embedded table whole (rg_spv_fromdir cleared), never mixing the
     directory's SPIR-V with the table's DXIL.
 
-Stock python3 and a C compiler (cc / gcc / clang); lint.yml.
+Stock python3 and a C compiler (cc / gcc / clang); extended.yml.
 """
 from pathlib import Path
 import re

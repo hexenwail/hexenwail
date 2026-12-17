@@ -16,7 +16,7 @@ above that.  Raising the cap makes reachable a D3D12 encoding SDL gets
 wrong: it ORs the anisotropic bit into a point filter, which is no
 D3D12_FILTER, so there anisotropy is enabled for trilinear samplers only.
 
-Checked, stock python3 plus a C compiler (lint.yml):
+Checked, stock python3 plus a C compiler (extended.yml):
 
   * GL_Init_NullGL sets gl_renderer_caps.anisotropy and takes
     gl_max_anisotropy from RG_MaxAnisotropy (), both after its caps memset,
