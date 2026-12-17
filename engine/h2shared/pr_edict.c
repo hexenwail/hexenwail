@@ -2874,6 +2874,27 @@ static qboolean ED_IsSkillSelector (const edict_t *ent)
 }
 
 
+#ifndef H2W
+/* Only the maps-only PAK mounted by -quakemaps has path_id zero. */
+static void ED_TranslateQuakeSpawn (edict_t *ent)
+{
+	const char *name = PR_GetString(ent->v.classname);
+	int flags = (int)ent->v.spawnflags;
+
+	/* Quake's skill and deathmatch bits occupy Hexen II's class bits. */
+	ent->v.spawnflags = (flags & 255) | ((flags & 0xf00) << 4);
+	if (!strcmp(name, "monster_army"))
+		ent->v.classname = PR_SetEngineString("monster_archer");
+	else if (!strcmp(name, "monster_dog"))
+		ent->v.classname = PR_SetEngineString("monster_spider_red_small");
+	else if (strncmp(name, "info_player_", 12))
+		return;
+
+	/* Quake places the origin 24 units above the feet. */
+	ent->v.origin[2] -= 24;
+}
+#endif
+
 /*
 ================
 ED_LoadFromFile
@@ -2925,6 +2946,10 @@ void ED_LoadFromFile (const char *data)
 		else
 			ent = ED_Alloc ();
 		data = ED_ParseEdict (data, ent);
+#ifndef H2W
+		if (sv.worldmodel->path_id == 0 && ent->v.classname)
+			ED_TranslateQuakeSpawn (ent);
+#endif
 
 #if 0
 		//jfm fuckup test

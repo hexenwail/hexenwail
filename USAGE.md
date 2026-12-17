@@ -18,6 +18,16 @@ FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
 
+## Quake shareware maps
+
+With registered Hexen II data, run
+`hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
+Only `maps/*.bsp` files are mounted, below Hexen II content. The first
+level uses Hexen II archers and small red spiders in place of soldiers
+and dogs, with Quake's difficulty filters. This is not Quake gamecode:
+Quake-only weapons and pickups are unsupported and textures use the
+Hexen II palette.
+
 ## External textures
 
 Hexenwail supports external texture overrides — drop hi-res files into the game
