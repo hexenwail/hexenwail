@@ -149,23 +149,13 @@ static stringtab_t	**stringtablist;
 
 int CopyString (const char *str)
 {
-	int	ofs, l;
-/*	char		*s;*/
+	int	ofs, l = strlen(str);
 	unsigned char	key;
 	stringtab_t	*t;
 
 	if (hcc_OptimizeStringHeap)
 	{
 		if (!*str) return 0;
-		/*
-		for (ofs = 0, s = strings; ofs < strofs; ofs += l, s += l)
-		{
-			if (!strcmp(s, str))
-				return ofs;
-			l = strlen(s) + 1;
-		}
-		*/
-		l = strlen(str);
 		key = str [l-1];
 		for (t = stringtablist[key]; t; t = t->prev)
 		{
@@ -192,9 +182,12 @@ int CopyString (const char *str)
 		t->len = l;
 	}
 
+	/* An interned string can still be reused when the heap is full. */
+	if (l >= MAX_STRINGS - strofs)
+		COM_Error("string heap exceeds %d bytes", MAX_STRINGS);
 	ofs = strofs;
-	strcpy (strings+strofs, str);
-	strofs += strlen(str)+1;
+	memcpy(strings + ofs, str, l + 1);
+	strofs += l + 1;
 	return ofs;
 }
 
@@ -400,6 +393,8 @@ static void WriteData (int crc)
 	{
 		if (def->type->type == ev_field && def->scope == NULL)
 		{
+			if (numfielddefs >= MAX_FIELDS)
+				COM_Error("too many field definitions (maximum %d)", MAX_FIELDS - 1);
 			dd = &fields[numfielddefs];
 			numfielddefs++;
 			dd->type = def->type->aux_type->type;
@@ -407,6 +402,8 @@ static void WriteData (int crc)
 						/* name gets copied below : */ strofs;
 			dd->ofs = G_INT(def->ofs);
 		}
+		if (numglobaldefs >= MAX_GLOBALS)
+			COM_Error("too many global definitions (maximum %d)", MAX_GLOBALS - 1);
 		dd = &globals[numglobaldefs];
 		numglobaldefs++;
 		dd->type = def->type->type;
