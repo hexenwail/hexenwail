@@ -30,6 +30,7 @@
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
 #include "world.inc"
+#include "fog.inc"
 
 #ifndef GL_ES
 /* GLSL ES 3.00 has no early_fragment_tests.  Safe here because nothing in this
@@ -182,9 +183,8 @@ void main() {
             color.rgb += color.rgb * c * u_caustics.x;
         }
     }
-    float fogfac = u_fog_density * v_fogdist;
-    float fog = exp(-fogfac * fogfac);
-    color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));
+    float fog = FogVisibility(v_fogdist, 1.0 / gl_FragCoord.w, u_fog_start, u_fog_density);
+    color.rgb = mix(u_fog_color, color.rgb, fog);
     /* The DITHER == 1 tail; see sworld_frag for what the two noises are for. */
     if (u_softemu.x > 0.0 || u_softemu.z > 0.0) {
         vec3 dpos = fwidth(v_eyepos);

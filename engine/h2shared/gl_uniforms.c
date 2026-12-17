@@ -247,6 +247,15 @@ void R_SetFog (float density, const float *rgb)
 		frag_dirty = true;
 }
 
+void R_SetFogStart (float start)
+{
+	if (fragparams.sky[2] != start)
+	{
+		fragparams.sky[2] = start;
+		frag_dirty = true;
+	}
+}
+
 void R_SetAlphaMask (float threshold, float force_opaque)
 {
 	if (fragparams.mask[0] != threshold || fragparams.mask[1] != force_opaque)
@@ -344,7 +353,7 @@ void R_SetSkyFog (float r, float g, float b, float a)
 
 void R_SetSkyWind (float u, float v)
 {
-	if (RU_Set4(fragparams.sky, u, v, 0.0f, 0.0f))
+	if (RU_Set4(fragparams.sky, u, v, fragparams.sky[2], 0.0f))
 		frag_dirty = true;
 }
 

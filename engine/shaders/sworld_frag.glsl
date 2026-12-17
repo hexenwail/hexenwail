@@ -39,6 +39,7 @@
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
 #include "world.inc"
+#include "fog.inc"
 
 FRAG_TEX(0) uniform sampler2D u_texture0;   /* diffuse */
 FRAG_TEX(1) uniform sampler2D u_texture1;   /* lightmap atlas */
@@ -294,9 +295,8 @@ void main() {
         else
             color.rgb += color.rgb * c * u_caustics.x;
     }
-    float fogfac = u_fog_density * v_fogdist;
-    float fog = exp(-fogfac * fogfac);
-    color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));
+    float fog = FogVisibility(v_fogdist, 1.0 / gl_FragCoord.w, u_fog_start, u_fog_density);
+    color.rgb = mix(u_fog_color, color.rgb, fog);
     /* Texture-space dither.  Two noises blended by how much world space one
      * pixel covers: up close, white noise keyed to the LIGHTMAP coordinate,
      * so the grain sticks to the surface the way the software renderer's

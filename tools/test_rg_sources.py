@@ -2449,7 +2449,7 @@ def check_points(root):
 
 
 # Every fog read in a shader, the eye distance the stages hand on included.
-FOG_READ = re.compile(r"\b(?:u_fog_density|u_fog_color|u_skyfog|u_ffogv|u_fskyfog|v_fogdist)\b")
+FOG_READ = re.compile(r"\b(?:FogVisibility|u_fog_start|u_fog_density|u_fog_color|u_skyfog|u_ffogv|u_fskyfog|v_fogdist)\b")
 # What tells the two compiles apart: the macros only the SPIR-V compile
 # defines (glslang predefines both), and the version (the GL tier header is
 # 430, the Vulkan copy 450).
@@ -2480,7 +2480,7 @@ FOG_BLENDS = (
     ("ssky_layers_frag.glsl", r"\bcolor\s*=\s*mix\s*\(\s*color\s*,\s*u_skyfog\.rgb\s*,\s*u_skyfog\.a\s*\)"),
 )
 # A C function that touches fog in any of these ways never names the backend.
-FOG_C_SYMBOL = re.compile(r"\b(?:Fog_\w+|r_skyfog|skyfog|fogdensity|r_fog_density|r_fog_color|R_SetFog|"
+FOG_C_SYMBOL = re.compile(r"\b(?:Fog_\w+|r_skyfog|skyfog|r_fog_start|r_fog_density|r_fog_color|R_SetFog|R_SetFogStart|"
                           r"R_SetSkyFog|R_SetWorldFrag|Sky_LayerFogAlpha|Sky_LayerFogColor|Sky_FastColor)\b")
 BACKEND_C = re.compile(r"\bR_GPU\b|\brg_active\b|\bUSE_SDL_GPU\b")
 
@@ -2559,11 +2559,12 @@ def check_fog(root):
         blk = re.search(r"FRAG_UBO\s*\(\s*0\s*\)\s*uniform\s+FragParams\s*\{([^}]*)\}", src)
         defs = all(re.search(r"#\s*define\s+%s\s+%s\s*$" % (a, re.escape(b)), src, re.M)
                    for a, b in (("u_fog_color", "u_ffogv.xyz"), ("u_fog_density", "u_ffogv.w"),
-                                ("u_skyfog", "u_fskyfog")))
+                                ("u_fog_start", "u_fsky.z"), ("u_skyfog", "u_fskyfog")))
         if not blk or not re.search(r"\bvec4\s+u_ffogv\s*;", blk.group(1)) or \
+           not re.search(r"\bvec4\s+u_fsky\s*;", blk.group(1)) or \
            not re.search(r"\bvec4\s+u_fskyfog\s*;", blk.group(1)) or not defs:
-            fail("engine/shaders/uniforms.inc: u_ffogv and u_fskyfog must be FragParams members, with "
-                 "u_fog_color / u_fog_density / u_skyfog their #defines -- the block R_FlushUniforms "
+            fail("engine/shaders/uniforms.inc: u_ffogv, u_fsky and u_fskyfog must be FragParams members, with "
+                 "u_fog_color / u_fog_density / u_fog_start / u_skyfog their #defines -- the block R_FlushUniforms "
                  "hands SDL_GPU, and the only route fog has to a -gpu draw (#340 P3c)")
     else:
         fail("engine/shaders/uniforms.inc: missing -- the #340 P3c fog pin has nothing to read")

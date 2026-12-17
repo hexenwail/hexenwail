@@ -44,8 +44,7 @@
 /* gl_fog.c */
 void Fog_SetupFrame (void);
 void Fog_EnableGFog (void);
-float Fog_GetDensity (void);
-float *Fog_GetColor (void);
+float Fog_GlowVisibility (float distance, const vec3_t offset);
 void Fog_DisableGFog (void);
 void Fog_StartAdditive (void);
 void Fog_StopAdditive (void);
@@ -4828,7 +4827,7 @@ static void R_DrawAliasInstanced (void)
 	 * untouched zeros for the warp, the soft fade and the span cell, which a
 	 * shared block would have replaced with a water poly's (hazard 1).  Same
 	 * values the loose writes and those zeros gave. */
-	/* Use r_fog_density (pre-scaled by Fog_SetupFrame) not raw Fog_GetDensity() */
+	/* Fog_SetupFrame has already scaled the density for the shader. */
 	R_SetFog (r_fog_density, r_fog_color);
 	/* R_CollectAliasInstance filters out EF_HOLEY/EF_TRANSPARENT/translucent
 	 * entities, so every batch here is opaque. Use the inert 0.01 threshold
@@ -5065,8 +5064,7 @@ static void R_DrawAliasInstanced (void)
 			 * through GL_ImmEnd, which rewrites FragParams, so nothing
 			 * the main pass left there can be assumed to have survived.
 			 *
-			 * Use r_fog_density (pre-scaled by Fog_SetupFrame) not raw
-			 * Fog_GetDensity(). This pass blends GL_ONE,GL_ONE, so fog
+			 * This pass blends GL_ONE,GL_ONE, so fog
 			 * must fade to black — a non-black fog color would be ADDED
 			 * over the whole silhouette. See Fog_StartAdditive.  Put back
 			 * after the pass: FragParams' fog is every block program's. */
@@ -6117,6 +6115,7 @@ static void R_DrawGlow (entity_t *e, int entnum)
 
 		if (distance > radius)
 		{
+			float visibility = Fog_GlowVisibility (distance, vp2);
 			R_RecordGlow (e, entnum, radius, gsettings);
 			VectorNormalizeFast(vp2);
 			GL_PushMatrix();
@@ -6185,19 +6184,7 @@ static void R_DrawGlow (entity_t *e, int entnum)
 			if (!(glow_flags & XF_TORCH_GLOW) && gl_glow_intensity.value < 1.0f)
 				intensity *= gl_glow_intensity.value;
 
-			// Attenuate glow by fog so it doesn't shine through.
-			// EXP2 form (matches the shader path in gl_shader.c).
-			{
-				float fogdensity = Fog_GetDensity() / 64.0f;
-				if (fogdensity > 0)
-				{
-					float fogfac = fogdensity * distance;
-					float fogfactor = exp(-fogfac * fogfac);
-					if (fogfactor < 0) fogfactor = 0;
-					if (fogfactor > 1) fogfactor = 1;
-					intensity *= fogfactor;
-				}
-			}
+			intensity *= visibility;
 
 			GL_ImmBegin ();
 
@@ -7085,6 +7072,7 @@ static void R_Mirror (void)
 	VectorCopy (right, vright);
 	VectorCopy (up, vup);
 	r_viewleaf = viewleaf;
+	Fog_SetupFrame ();
 	cl.cshifts[CSHIFT_CONTENTS] = contents;
 	memcpy (v_blend, blend, sizeof(blend));
 

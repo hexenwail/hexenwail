@@ -58,13 +58,13 @@ typedef struct {
 
 typedef struct {
 	float	scene[4];	/*   0  xyz eye position, w cl.time */
-	float	fog[4];		/*  16  xyz fog color, w fog density */
+	float	fog[4];		/*  16  xyz fog color, w density or inverse linear range */
 	float	mask[4];	/*  32  x alpha threshold, y force-opaque alpha,
 				 *      z lightmap overbright, w bicubic lightmap */
 	float	caustics[4];	/*  48  xy world caustics, zw alias caustics */
 	float	soft[4];	/*  64  xyz soft-particle params */
 	float	skyfog[4];	/*  80  rgb sky fog color, a blend */
-	float	sky[4];		/*  96  xy sky wind uv offset */
+	float	sky[4];		/*  96  xy sky wind uv offset, z linear fog start (0 = EXP2) */
 	float	debug[4];	/* 112  x r_fullbright, y r_lightmap */
 	float	skydir[4];	/* 128  xyz cubemap wind direction, w cubemap yaw */
 	float	texeff[4];	/* 144  TextEff maps (#808): x caustics textured, y caustic
@@ -246,6 +246,7 @@ void	R_SetFrameTime (float t);
 
 /* FragParams */
 void	R_SetFog (float density, const float *rgb);
+void	R_SetFogStart (float start);
 /* ONE setter for the alpha-mask pair, and deliberately not two.  A loose
  * uniform is per-PROGRAM state, so a draw path that set only the threshold
  * inherited its own program's last force-opaque value -- which was usually the

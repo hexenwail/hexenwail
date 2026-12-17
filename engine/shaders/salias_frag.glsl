@@ -30,6 +30,7 @@
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
 #include "alias.inc"
+#include "fog.inc"
 
 /* Affine texture mapping, the way the software rasteriser did it
  * (uhexen2-ktjv).  An interpolation qualifier is not something a uniform can
@@ -244,9 +245,8 @@ void main() {
         else
             color.rgb += color.rgb * c * u_alias_caustics.x;
     }
-    float fogfac = u_fog_density * v_fogdist;
-    float fog = exp(-fogfac * fogfac);
-    color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));
+    float fog = FogVisibility(v_fogdist, 1.0 / gl_FragCoord.w, u_fog_start, u_fog_density);
+    color.rgb = mix(u_fog_color, color.rgb, fog);
     /* Soft particles (uhexen2-mf9u).  A view-parallel billboard whose origin
      * sits on an impact surface has up to half its quad behind that surface at
      * any oblique view angle; depth-testing it per fragment slices the sprite

@@ -872,14 +872,13 @@ and Ironwail makes for both.  GitHub #323.
 */
 extern cvar_t	r_fastsky;
 extern GLfloat	skyflatcolor[3];
-float Fog_GetDensity (void);
-float *Fog_GetColor (void);
+extern float r_fog_density, r_fog_color[3];
 
 static void Sky_FastColor (void)
 {
-	if (Fog_GetDensity() > 0)
+	if (r_fog_density > 0)
 	{
-		float *c = Fog_GetColor();
+		const float *c = r_fog_color;
 		GL_ImmColor4f (c[0], c[1], c[2], 1.0f);
 	}
 	else
@@ -902,14 +901,14 @@ extern float	skyfog;
 
 static float Sky_LayerFogAlpha (void)
 {
-	if (Fog_GetDensity() > 0 && skyfog > 0)
+	if (r_fog_density > 0 && skyfog > 0)
 		return CLAMP(0.0f, skyfog, 1.0f);
 	return 0.0f;
 }
 
 static void Sky_LayerFogColor (float a)
 {
-	float *c = Fog_GetColor();
+	const float *c = r_fog_color;
 	GL_ImmColor4f (c[0], c[1], c[2], a);
 }
 
