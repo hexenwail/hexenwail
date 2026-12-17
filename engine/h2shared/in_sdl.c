@@ -1204,6 +1204,9 @@ void IN_DeactivateMouse (void)
 		mouseactivatetoggle = false;
 		mouseactive = false;
 		SDL_SetWindowRelativeMouseMode(VID_GetWindow(), false);
+		/* Releasing relative mode can report the window centre as a
+		 * motion. Establish a baseline before it can select a menu row. */
+		IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
 		Con_DPrintf ("mouse: released\n");
 	    }
 	}
@@ -1856,6 +1859,13 @@ void IN_SendKeyEvents (void)
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 			S_UnblockSound();
 			IN_ReactivateMouse();
+			if (IN_MenuOwnsPointer ())
+			{
+				/* Initial focus can arrive after the menu opened. The
+				 * pointer found there is not a hover gesture. */
+				IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
+				menu_mouse_moved = false;
+			}
 			scr_skipupdate = 0;
 			break;
 		case SDL_EVENT_WINDOW_FOCUS_LOST:

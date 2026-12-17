@@ -31,6 +31,7 @@
 #include "image.h"	/* imagedump's writer */
 #include "gl_postprocess.h"	/* PP_SceneSamples, for gl_lodbias auto */
 #include "draw_charset.h"
+#include "menu_pointer.h"
 #include "gl_texteff.h"	/* image crosshairs, R_TextEff_Apply (#808) */
 
 #ifdef __SSE2__
@@ -94,7 +95,7 @@ cvar_t	gl_lodbias = {"gl_lodbias", "0", CVAR_ARCHIVE};
 #define GL_TEXTURE_LOD_BIAS	0x8501
 #endif
 
-/* 0 = auto (1x at 480p, 2x at 960p, ...). Non-zero overrides. */
+/* 0 = auto: one step per 360 logical lines for menus, 480 for the rest. */
 cvar_t	scr_sbarscale       = {"scr_sbarscale",       "0", CVAR_ARCHIVE};
 cvar_t	scr_menuscale       = {"scr_menuscale",       "0", CVAR_ARCHIVE};
 cvar_t	scr_crosshairscale  = {"scr_crosshairscale",  "0", CVAR_ARCHIVE};
@@ -2260,9 +2261,8 @@ void Draw_MenuBackdrop (void)
 ================
 Draw_MenuReachesLine
 
-Whether the menu's 320x200 canvas, as GL_SetCanvas places it, reaches down to
-line y of CANVAS_DEFAULT.  Both canvases span the screen height, the menu one
-at gh/s logical units, so its 200-unit bottom lands at 200*s/gh of the height.
+Whether the centred main menu reaches line y of CANVAS_DEFAULT. Convert its
+bottom edge from the menu's gh/s units to the default canvas.
 At 320x200 that is the whole screen, and the bottom-line labels (renderer name,
 version watermark) would print over the menu's last row.  GitHub #135.
 ================
@@ -2275,7 +2275,7 @@ qboolean Draw_MenuReachesLine (int y)
 	SCR_GuiSize (&gw, &gh);
 	s = SCR_CalcUIScale (&scr_menuscale);
 	s = q_min (s, (float)gw / 320.0f);
-	return 200.0f * s / (float)gh * (float)vid.height > (float)y;
+	return (MenuCanvas_MainTop (gh, s) + 200) * s / (float)gh * (float)vid.height > (float)y;
 }
 
 static void Draw_ConsoleVersionInfo (int lines)
@@ -2495,13 +2495,20 @@ SCR_CalcUIScale
 
 Resolves a UI scale cvar. Zero (default) means "auto" — picks an
 integer multiple based on framebuffer height so the UI stays a
-reasonable size on high-DPI displays. Non-zero is taken verbatim
-but clamped to keep the canvas on-screen.
+reasonable size on high-DPI displays. Menus also fit manual choices to the
+available space; the other canvases apply their own bounds.
 ================
 */
 float SCR_CalcUIScale (cvar_t *user)
 {
 	float s = (user) ? user->value : 0.0f;
+
+	if (user == &scr_menuscale)
+	{
+		int	gw, gh;
+		SCR_GuiSize (&gw, &gh);
+		return (float)MenuCanvas_Scale (gw, gh, user->integer);
+	}
 	if (s <= 0.0f)
 	{
 		/* auto: 1x up to 480p, 2x at 960p, 3x at 1440p, ...

@@ -1,5 +1,19 @@
 # Usage
 
+## Menu size and contrast
+
+In **Options → Display → Misc → Menu Scale**, **Auto** (`scr_menuscale 0`)
+uses whole steps of 360 lines after 2D aspect correction. With square pixels
+that gives 2× at 720p and 900p, 3× at 1080p, 4× at 1440p and 6× at 4K.
+Choose 1× through 8× manually where the full menu fits (up to 7× at 4K).
+If you shrink the window, the game uses a smaller scale as needed and restores
+your choice when there is room. HUD and console size are independent.
+The web software renderer uses its native 1× menu.
+
+The main menu is vertically centred. Adjust **Options → Display → Backdrop Dim**
+to change the contrast behind the lettering, or set it to zero to remove the
+shading.
+
 ## External textures
 
 Hexenwail supports external texture overrides — drop hi-res files into the game
