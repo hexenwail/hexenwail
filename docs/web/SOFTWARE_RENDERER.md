@@ -172,11 +172,12 @@ dropped the player's GL values. In the other direction, `gl_extra_dynamic_lights
 was archived here and is not archived in the GL build. It now matches GL, so its
 value no longer persists in either build.
 
-`tools/test_soft_cvar_defaults.py` fails on any of these. The one listed
-exception is `r_waterwarp`: one Water Warp row, implemented twice, defaulting on
-in the restored `r_main.c` (as shipped) and off in the GL build. By the rule
-above, the software build's "on" takes effect only in a config the GL build has
-never written. That makes it a policy question, not a fix.
+`tools/test_soft_cvar_defaults.py` fails on any archive flag mismatch for
+shared cvars. It allows just two differences in defaults:
+- `r_waterwarp` starts on (`1`) in software and off (`0`) in WebGL2. The
+  first build to save the setting decides it for both.
+- `r_renderer` identifies the running backend (`software` or `gles`), not a
+  preference that switches the running build.
 
 **An archived cvar only one build registers: erased by the other.** The other
 build never writes it, so whenever a session there saves `config.cfg` -- in
@@ -184,7 +185,7 @@ practice every session, since loading the config marks it changed and
 `Host_WriteConfiguration` then flushes it -- the cvar is dropped. The
 gate counts these without failing (`python3 tools/test_soft_cvar_defaults.py -v`
 lists them), and they are a known, accepted cost (#362, below):
-- 91 that only the webgl2 build archives: `zoom_fov`, `r_viewmodel_fov`,
+- Settings only the WebGL2 build archives include `zoom_fov`, `r_viewmodel_fov`,
   `gl_texturemode`, `scr_conscale`, `scr_pixelaspect`, the `vid_*` window
   settings, most of the GL renderer's options (`showclock` and
   `scr_showspeed` left this list when the software build gained the readouts,
@@ -338,8 +339,8 @@ extra steps. These keep this one alive:
 - **It links.** Shared code names renderer-policy symbols directly, so a cvar the
   GL renderer gains and the software build lacks is a link error there.
 - **Its cvars match the GL build's.** `tools/test_soft_cvar_defaults.py`
-  (extended.yml): every cvar a software-only file defines, default and archive flag,
-  against the GL definition; see [above](#one-config-two-builds-cvar-defaults).
+  (extended.yml) compares defaults and archive flags for cvars both builds
+  register; see [above](#one-config-two-builds-cvar-defaults).
 - **Its menus are honest, where they say so.** `tools/menu_soft_parity.py`
   (extended.yml) catches what the linker cannot: a menu row whose cvar no software
   translation unit reads. It checks each menu group that has a `WEBSOFT` arm:
