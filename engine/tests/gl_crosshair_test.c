@@ -89,7 +89,7 @@ static void Preview (GLuint tex, int w, int h, float alpha)
 	assert (draws == 1 && texture == tex);
 	assert (xy[0][0] == 276 - w/2 && xy[0][1] == 140 - h/2);
 	assert (xy[2][0] == 276 + w/2 && xy[2][1] == 140 + h/2);
-	if (tex != char_texture)
+	if (tex != char_texture.texnum)
 		assert (opacity == alpha);
 }
 
@@ -171,7 +171,7 @@ int main (void)
 	/* Missing on gamedir switch: show the actual built-in fallback. A
 	 * reload must sample the new texture, never a cached menu handle. */
 	cross_count = 0;
-	Preview (char_texture, 8, 8, 1);
+	Preview (char_texture.texnum, 8, 8, 1);
 	cross_count = 1;
 	cross_tex[0] = 4;
 	crosshair_image_alpha.value = 1;
