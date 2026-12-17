@@ -4489,7 +4489,9 @@ PR_Init
 */
 void PR_Init (void)
 {
-#if !defined(H2W)
+#ifdef H2W
+	extern cvar_t	sv_gameplayfix_random;	/* pr_cmds.c */
+#else
 	int	i;
 #endif
 
@@ -4499,7 +4501,11 @@ void PR_Init (void)
 	Cmd_AddCommand ("profile", PR_Profile_f);
 
 	Cvar_RegisterVariable (&max_temp_edicts);
-#if !defined(H2W)
+#ifdef H2W
+	/* Hexen II registers these in SV_Init. */
+	Cvar_RegisterVariable (&sv_gameplayfix_random);
+	Cvar_RegisterVariable (&pr_checkextension);
+#else
 	Cvar_RegisterVariable (&sv_gamecode);
 #endif
 

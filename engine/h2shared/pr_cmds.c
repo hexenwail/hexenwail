@@ -1187,6 +1187,12 @@ Returns a number from 0 <= num < 1
 random()
 =================
 */
+/* Keep hwsv's original rolls and silent extension queries unless the
+ * operator opts in. Before registration both numeric fields were zero. */
+#ifdef H2W
+cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "0", CVAR_ARCHIVE};
+cvar_t	pr_checkextension = {"pr_checkextension", "0", CVAR_NONE};
+#else
 cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "1", CVAR_ARCHIVE};
 
 /* Spike's master switch over QuakeC extension negotiation.  Ironwail's name
@@ -1194,6 +1200,7 @@ cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "1", CVAR_ARCHIVE};
  * including anything we might later advertise, which is the one place to reach
  * for when a mod misreads the answer.  uhexen2-a5nn.35 */
 cvar_t	pr_checkextension = {"pr_checkextension", "1", CVAR_NONE};
+#endif
 
 /*
 =================
