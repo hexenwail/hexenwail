@@ -16,7 +16,9 @@ import tempfile
 def launch(exe, cwd, *args):
     log = cwd / 'qconsole.log'
     log.unlink(missing_ok=True)
-    cmd = [exe, '-dedicated', '-nolan', '-testdata', *args, '+map', 'synth1', '+status', '+quit']
+    # Dedicated servers require a network driver. Only listen on loopback.
+    cmd = [exe, '-dedicated', '-ip', '127.0.0.1', '-testdata', *args,
+           '+map', 'synth1', '+status', '+quit']
     print(subprocess.list2cmdline(cmd), flush=True)
     try:
         subprocess.run(cmd, cwd=cwd, timeout=30, check=True)
