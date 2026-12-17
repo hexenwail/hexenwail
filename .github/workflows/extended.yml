@@ -352,6 +352,13 @@ jobs:
             engine/tests/brush_render_state_test.c
           ./brush_render_state_test
 
+      - name: Test HUD readout stacking
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -o scr_readouts_test \
+            engine/tests/scr_readouts_test.c common/qsnprint.c -lm
+          ./scr_readouts_test
+
       - name: Unit test lightmap gutter invariant
         run: |
           set -euo pipefail

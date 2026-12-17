@@ -375,10 +375,9 @@ These follow from the design rather than being bugs:
 - no multithreading: the rasterizer runs on the main wasm thread, which is why
   auto mode stops at 1024x768.
 
-The Graphics menu's Center Print BG, Show Speed and Show Clock rows work here:
-`screen.c` draws the clock and speed readouts stacked above `showfps` as
-`gl_screen.c` does, and the centerprint background through `Draw_FillAlpha`'s
-stipple (#329).
+The Graphics menu's Show Speed and Show Clock readouts stack above `showfps`.
+Wall-clock modes put host uptime on a separate line between the clock and
+speed. Center Print BG uses the same stipple as other translucent panels.
 
 The remaining hidden Graphics rows are for UI scaling, coloured lightmaps,
 model overbright and glow, none of which the classic rasterizer supports.
