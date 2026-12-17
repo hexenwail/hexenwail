@@ -103,7 +103,8 @@ With Bundled gamecode, retail v1.11 needs only pak0.pak and pak1.pak.
 Keep the loose files too if you want to use the original gamecode.
 You should see data1\pak0.pak, not data1\data1\pak0.pak.
 
-For Portal of Praevus, put the complete portals folder beside data1.
+For Portal of Praevus with Bundled gamecode, put pak3.pak in a portals
+folder beside data1 and launch with -portals.
 For the free demo, see BUILD_INFO.txt. Use a separate installation
 without retail data.
 EOF

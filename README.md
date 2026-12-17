@@ -15,7 +15,9 @@ For the base game with **Bundled** gamecode, put your retail v1.11 `pak0.pak` an
 
 If the game or mod supplies `hexen.rc`, that script controls startup. Otherwise the client runs `default.cfg`, `config.cfg`, `autoexec.cfg` and then any `+` commands from the command line.
 
-Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run. For Portal of Praevus, add the complete `portals` folder alongside `data1`; it is auto-included when you launch with `-game modname` / `-mod modname` (use `-noportals` to opt out), and is toggleable from the Mods menu. Portal of Praevus shares the base game's `data1/config.cfg`, so your key bindings and settings are the same in both; a mod keeps its own `config.cfg`.
+Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run.
+
+For **Portal of Praevus** with Bundled gamecode, add `portals/pak3.pak` alongside the `data1/` folder and launch with `-portals` or select the expansion in Mods. Keep the complete expansion folder for original gamecode. Portal of Praevus is auto-included with `-game modname` / `-mod modname` (use `-noportals` to opt out). It shares the base game's `data1/config.cfg`; mods keep their own.
 
 **Music from your CDs:** Put Hexen II rips in `data1/music/` and Portal of Praevus rips in `portals/music/`. Use the [track rename tables and setup guide](docs/README.music) — track 3 is `casa2` on the original Hexen II CD but `tulku1` on the mission pack CD. In **Options → Sound**, select **ALL CODECS** and turn up **Music Volume**. To play the mission pack, select **Portal of Praevus** in **Mods** or start with `-portals`.
 

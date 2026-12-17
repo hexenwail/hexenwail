@@ -95,21 +95,51 @@ int Host_ParseStrings (char *data, qboolean caret_newlines)
 }
 
 #ifndef H2W
-/* Only after a VFS miss. Both the menu and the map parser split the
- * table in place, with different lifetimes. Never lend either the literal. */
-char *Host_RetailStrings (qboolean use_malloc, long *size)
+/* The mission pack inherits data1's search path, not its table indices.
+ * Treat compiled tables as the lowest priority files in portals/,
+ * above data1 but below any installed expansion table. */
+char *Host_LoadGameTable (const char *name, qboolean use_malloc, unsigned int *path, long *size)
 {
+	const char *src = NULL;
 	char *data;
+	unsigned int id = 0;
+	size_t len;
 
-	if (!(gameflags & GAME_REGISTERED) || q_strcasecmp (fs_gamedir_nopath, "data1"))
-		return NULL;
-	data = use_malloc ? (char *)malloc (sizeof(h2_strings)) :
-		(char *)Hunk_AllocName (sizeof(h2_strings), "strings.txt");
+	if ((gameflags & GAME_PORTALS) && !q_strcasecmp (fs_gamedir_nopath, "portals") &&
+	    (!FS_FileExists (name, &id) || id == 1U))
+	{
+		id = FS_GetPortalsPathID ();
+		if (!strcmp (name, "strings.txt"))
+			src = portals_strings;
+		else if (!strcmp (name, "puzzles.txt"))
+			src = portals_puzzles;
+		else if (!strcmp (name, "infolist.txt"))
+			src = portals_infolist;
+	}
+	if (!src)
+	{
+		data = use_malloc ? (char *)FS_LoadMallocFile (name, path) :
+			(char *)FS_LoadHunkFile (name, path);
+		if (size)
+			*size = fs_filesize;
+		if (data || !(gameflags & GAME_REGISTERED) ||
+		    q_strcasecmp (fs_gamedir_nopath, "data1") || strcmp (name, "strings.txt"))
+			return data;
+		id = 1U;
+		src = h2_strings;
+	}
+
+	/* Menu and map parsers split their private copies in place. */
+	len = strlen (src);
+	data = use_malloc ? (char *)malloc (len + 1) :
+		(char *)Hunk_AllocName ((int)len + 1, name);
 	if (!data)
 		return NULL;
+	if (path)
+		*path = id;
 	if (size)
-		*size = sizeof(h2_strings) - 1;
-	return (char *)memcpy (data, h2_strings, sizeof(h2_strings));
+		*size = (long)len;
+	return (char *)memcpy (data, src, len + 1);
 }
 #endif
 
@@ -117,12 +147,10 @@ void Host_LoadStrings (void)
 {
 	char	*data;
 
-#if defined(SERVERONLY) || defined(H2W)
+#ifdef H2W
 	data = (char *)FS_LoadHunkFile ("strings.txt", NULL);
-#ifndef H2W
-	if (!data)
-		data = Host_RetailStrings (false, NULL);
-#endif
+#elif defined(SERVERONLY)
+	data = Host_LoadGameTable ("strings.txt", false, NULL, NULL);
 #else
 	data = CL_LoadGameStrings (false);
 #endif
