@@ -33,7 +33,6 @@
 
 #include "quakedef.h"
 #include "r_local.h"
-#include "menu_pointer.h"
 
 /* Screen extents, mirrored from vid so shared client code can use the
  * historical names. Refreshed on every Draw_SoftWebInit()/present. */
@@ -159,10 +158,10 @@ float SCR_CalcUIScale (cvar_t *user)
 	return 1.0f;
 }
 
-/* Same centred main menu as gl_draw.c, at native scale. */
+/* Same top-aligned main menu as gl_draw.c, at native scale. */
 qboolean Draw_MenuReachesLine (int y)
 {
-	return MenuCanvas_MainTop (vid.height, 1.0f) + 200 > y;
+	return 200 > y;
 }
 
 /* No scr_pixelaspect on this target (see vid_soft_web.c), so the gui extent is

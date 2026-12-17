@@ -1204,13 +1204,7 @@ static qboolean M_ModsAvailable (void)
 	return (gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD)) != 0;
 }
 
-static int M_MainFirstRow (void)
-{
-	menu_canvas_t	c;
-
-	M_MenuCanvas (&c);
-	return MenuCanvas_MainTop (c.gh, c.scale) + 60;
-}
+enum { MAIN_FIRST_ROW = 60 };
 
 static int M_MainHover (int first)
 {
@@ -1224,18 +1218,9 @@ static int M_MainHover (int first)
 static void M_Main_Draw (void)
 {
 	int		f;
-	int		first = M_MainFirstRow ();
-	const menubg_rect_t panel = { 64, first - MENUBG_PADY, 292,
-				      first + MAIN_ITEMS * 20 + MENUBG_PADY };
+	const int	first = MAIN_FIRST_ROW;
 
-	M_ScrollTitleAt ("gfx/menu/title0.lmp", first - 60);
-	/* The big font bypasses glyph recording. Its seven rows have fixed
-	 * bounds, so draw the panel even on the first frame after a resize.
-	 * The demo's small hint shares it, not a second strip. */
-	if ((M_MenuBgStyle () == MENUBG_STYLE_PANEL || scr_menubg.integer)
-	    && scr_menubgalpha.value > 0.0f)
-		M_TextBg_Fill (&panel);
-	M_TextBg_Box (panel.x0, panel.y0, panel.x1, panel.y1);
+	ScrollTitle ("gfx/menu/title0.lmp");
 	M_DrawBigString (72, first, "SINGLE PLAYER");
 	M_DrawBigString (72, first + 20, "MULTIPLAYER");
 	M_DrawBigString (72, first + 40, "OPTIONS");
@@ -12168,7 +12153,7 @@ static qboolean M_MousePress (void)
 	/* Resolve the press, not the last frame's hover. A click in the
 	 * margin above Main must not activate a stale row. */
 	if (m_state == m_main)
-		return M_MainHover (M_MainFirstRow ()) < 0;
+		return M_MainHover (MAIN_FIRST_ROW) < 0;
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
 #ifdef GLQUAKE
