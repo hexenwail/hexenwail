@@ -29,6 +29,8 @@
 #define BAR_BOTTOM_HEIGHT		98.0
 #define BAR_TOTAL_HEIGHT		(BAR_TOP_HEIGHT+BAR_BOTTOM_HEIGHT)
 #define BAR_BUMP_HEIGHT			23.0
+#define SBAR_TOTAL_HEIGHT	(BAR_BUMP_HEIGHT + BAR_TOP_HEIGHT + BAR_BOTTOM_HEIGHT)
+#define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 #define INVENTORY_DISPLAY_TIME		4
 
 #define RING_FLIGHT			1
@@ -88,7 +90,7 @@ static void InvRight_f(void);
 static void InvUse_f(void);
 static void InvOff_f(void);
 
-static void DrawArtifactInventory(void);
+static int DrawArtifactInventory(void);
 
 // PUBLIC DATA DEFINITIONS -------------------------------------------------
 
@@ -246,30 +248,31 @@ static void Sbar_BarAlpha (qboolean on)
 #endif
 }
 
-void Sbar_Draw(void)
+int Sbar_Draw(void)
 {
 	float	delta;
 	char	tempStr[80];
 	int	mana, maxMana;
+	int	occupied;
 
 	if (intro_playing)		// the mission pack intro is active
 	{
 		scr_fullupdate = 0;
 		scr_copyeverything = 1;
-		return;
+		return 0;
 	}
 
 	if ((int)Cvar_VariableValue("hide_hud"))
-		return;
+		return 0;
 
 	/* Protocol 21 demos: hide HUD for cinematic playback */
 	if (cls.demoplayback && cl_protocol >= PROTOCOL_UH2_114)
-		return;
+		return 0;
 
 	if (scr_con_current == vid.height)	// console is full screen
-		return;
+		return 0;
 
-	DrawArtifactInventory();
+	occupied = DrawArtifactInventory();
 
 	DrawActiveRings();
 	DrawActiveArtifacts();
@@ -311,6 +314,13 @@ void Sbar_Draw(void)
 			BarHeight = BarTargetHeight;
 	}
 
+	/* The skulls extend above the bar, even while it slides. Count them
+	 * on cached software frames too: the art is still on screen. */
+#ifdef GLQUAKE
+	if (scr_sbaralpha.value > 0)
+#endif
+		occupied = q_max (occupied, UI_SBAR_CANVAS_HEIGHT - SBAR_Y((int)-BAR_BUMP_HEIGHT));
+
 	Sbar_BarAlpha (true);
 	Sbar_DrawTransPic(0, -23, Draw_CachePic("gfx/topbumpl.lmp"));
 	Sbar_DrawTransPic(138, -8, Draw_CachePic("gfx/topbumpm.lmp"));
@@ -323,7 +333,7 @@ void Sbar_Draw(void)
 	if (sb_updates >= vid.numpages)
 	{
 		Sbar_BarAlpha (false);
-		return;
+		return occupied;
 	}
 #endif
 
@@ -338,7 +348,8 @@ void Sbar_Draw(void)
 		Sbar_BarAlpha (false);	/* the minimal HUD is not the bar */
 		SetChainPosition(cl.v.health, cl.v.max_health, true);
 		DrawFullScreenInfo();
-		return;
+		/* Only the selected artifact reaches the right edge. */
+		return cl.inv_selected >= 0 ? q_max (occupied, 30) : occupied;
 	}
 
 	Sbar_DrawPic(0, 0, Draw_CachePic("gfx/topbar1.lmp"));
@@ -402,6 +413,7 @@ void Sbar_Draw(void)
 		DrawBarArtifactIcon(144, 3, cl.inv_selected);
 	}
 	Sbar_BarAlpha (false);
+	return occupied;
 }
 
 //==========================================================================
@@ -1381,7 +1393,7 @@ static void DrawBarArtifactIcon(int x, int y, int position)
 //
 //==========================================================================
 
-static void DrawArtifactInventory(void)
+static int DrawArtifactInventory(void)
 {
 	int	i;
 	int	x, y;
@@ -1389,14 +1401,14 @@ static void DrawArtifactInventory(void)
 	if (InventoryHideTime < cl.time)
 	{
 		Inv_Update(false);
-		return;
+		return 0;
 	}
 	if (!inv_flg)
-		return;
+		return 0;
 	if (!cl.inv_count)
 	{
 		Inv_Update(false);
-		return;
+		return 0;
 	}
 
 	if (BarHeight < 0)
@@ -1426,6 +1438,7 @@ static void DrawArtifactInventory(void)
 	if (cl.inv_startpos + INV_MAX_ICON < cl.inv_count)
 		Draw_Fill ( x + 200, y - 5 , 3, 1, 30);
 	*/
+	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(y - 12);
 }
 
 //==========================================================================
@@ -1985,9 +1998,6 @@ void SB_ViewSizeChanged(void)
 // canvas y = total_h - BAR_TOP_HEIGHT (just above the lower-bar region).
 //
 //==========================================================================
-
-#define SBAR_TOTAL_HEIGHT	(BAR_BUMP_HEIGHT + BAR_TOP_HEIGHT + BAR_BOTTOM_HEIGHT)
-#define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 
 /* GL_SetCanvas places the status bar canvas on the screen from its own copy
  * of these dimensions; the two must not drift apart. */

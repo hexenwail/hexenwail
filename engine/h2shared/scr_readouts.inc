@@ -1,13 +1,37 @@
-/* Bottom-right readouts for gl_screen.c and screen.c. The caller supplies
- * the corner above the status bar in the current canvas. Consume one row
- * per string actually drawn, including the extra wall-clock line (#895). */
-static void SCR_ReadoutLine (int right, int *bottom, const char *text)
+/* Readouts are right-aligned on the info canvas. The centered status bar
+ * can have a different scale and overlaps the view at viewsize 110, so
+ * sb_lines (the 3D viewport reservation) cannot tell us where it ends. */
+typedef struct
 {
-	*bottom -= 8;
-	Draw_String (right - (int)strlen(text) * 8 - 8, *bottom, text);
+	int right, bottom;
+	int bar_right, bar_top;
+} scr_readouts_t;
+
+static scr_readouts_t SCR_ReadoutCorner (int w, int h, int screenw, int screenh,
+					int barw, int barh, int occupied)
+{
+	scr_readouts_t corner = {w, h, 0, h};
+	if (occupied > 0)
+	{
+		int end = (screenw - barw) / 2 + barw;
+		/* Round outward, including fractional scales and odd gutters. */
+		corner.bar_right = (int)ceil ((double)end * w / screenw);
+		corner.bar_top = h - (int)ceil ((double)occupied * barh * h /
+						(UI_SBAR_CANVAS_HEIGHT * (double)screenh));
+	}
+	return corner;
 }
 
-static void SCR_DrawFPS (int right, int *bottom)
+static void SCR_ReadoutLine (scr_readouts_t *corner, const char *text)
+{
+	int x = corner->right - (int)strlen(text) * 8 - 8;
+	if (x < corner->bar_right && corner->bottom > corner->bar_top)
+		corner->bottom = corner->bar_top;
+	corner->bottom -= 8;
+	Draw_String (x, corner->bottom, text);
+}
+
+static void SCR_DrawFPS (scr_readouts_t *corner)
 {
 	static double oldtime, lastfps;
 	static int oldframecount;
@@ -28,10 +52,10 @@ static void SCR_DrawFPS (int right, int *bottom)
 		oldframecount = r_framecount;
 	}
 	q_snprintf (text, sizeof(text), "%4.0f FPS", lastfps);
-	SCR_ReadoutLine (right, bottom, text);
+	SCR_ReadoutLine (corner, text);
 }
 
-static void SCR_DrawClock (int right, int *bottom, int mode)
+static void SCR_DrawClock (scr_readouts_t *corner, int mode)
 {
 	char text[16];
 	int minutes, seconds;
@@ -46,7 +70,7 @@ static void SCR_DrawClock (int right, int *bottom, int mode)
 			q_snprintf (text, sizeof(text), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
 		else
 			q_snprintf (text, sizeof(text), "%02d:%02d", ti->tm_hour, ti->tm_min);
-		SCR_ReadoutLine (right, bottom, text);
+		SCR_ReadoutLine (corner, text);
 	}
 
 	/* Level time in game-clock mode, host uptime above the wall clock. */
@@ -57,10 +81,10 @@ static void SCR_DrawClock (int right, int *bottom, int mode)
 		q_snprintf (text, sizeof(text), "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
 	else
 		q_snprintf (text, sizeof(text), "%d:%02d", minutes, seconds);
-	SCR_ReadoutLine (right, bottom, text);
+	SCR_ReadoutLine (corner, text);
 }
 
-static void SCR_DrawSpeed (int right, int *bottom)
+static void SCR_DrawSpeed (scr_readouts_t *corner)
 {
 	static float display_speed = -1, maxspeed;
 	static double lasttime;
@@ -84,16 +108,15 @@ static void SCR_DrawSpeed (int right, int *bottom)
 	if (display_speed < 0)
 		return;
 	q_snprintf (text, sizeof(text), "%d", (int)display_speed);
-	SCR_ReadoutLine (right, bottom, text);
+	SCR_ReadoutLine (corner, text);
 }
 
-static int SCR_DrawReadouts (int right, int bottom, int fps, int clockmode, int speed)
+static void SCR_DrawReadouts (scr_readouts_t *corner, int fps, int clockmode, int speed)
 {
 	if (fps)
-		SCR_DrawFPS (right, &bottom);
+		SCR_DrawFPS (corner);
 	if (clockmode)
-		SCR_DrawClock (right, &bottom, clockmode);
+		SCR_DrawClock (corner, clockmode);
 	if (speed && cls.state == ca_active)
-		SCR_DrawSpeed (right, &bottom);
-	return bottom;
+		SCR_DrawSpeed (corner);
 }

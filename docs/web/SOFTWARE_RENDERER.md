@@ -377,7 +377,9 @@ These follow from the design rather than being bugs:
 
 The Graphics menu's Show Speed and Show Clock readouts stack above `showfps`.
 Wall-clock modes put host uptime on a separate line between the clock and
-speed. Center Print BG uses the same stipple as other translucent panels.
+speed. Readouts sit beside the status bar where they fit and above the
+skulls on narrower screens. Center Print BG uses the same stipple as other
+translucent panels.
 
 The remaining hidden Graphics rows are for UI scaling, coloured lightmaps,
 model overbright and glow, none of which the classic rasterizer supports.

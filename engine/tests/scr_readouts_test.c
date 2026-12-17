@@ -10,22 +10,34 @@ client_static_t cls;
 double realtime;
 int r_framecount;
 
-enum { RIGHT = 320, BOTTOM = 194 };
+static int right, bottom;
 static int rows;
 static char labels[4][32];
 
 void Draw_String (int x, int y, const char *text)
 {
 	assert (rows < 4);
-	assert (x + (int)strlen(text)*8 == RIGHT - 8);
-	assert (y == BOTTOM - (rows + 1)*8);
+	assert (x + (int)strlen(text)*8 == right - 8);
+	assert (y == bottom - (rows + 1)*8);
 	assert (strlen(text) < sizeof(labels[0]));
 	strcpy (labels[rows++], text);
+}
+
+static void check_corner (int w, int h, int screenw, int screenh, int barw, int barh,
+			  int occupied, int expected)
+{
+	scr_readouts_t corner = SCR_ReadoutCorner (w, h, screenw, screenh, barw, barh, occupied);
+	right = w;
+	bottom = expected;
+	rows = 0;
+	SCR_DrawReadouts (&corner, 1, 0, 0);
+	assert (rows == 1 && corner.bottom == expected - 8);
 }
 
 int main (void)
 {
 	int fps, clockmode, speed;
+	scr_readouts_t corner;
 
 	cls.state = ca_active;
 	cl.time = 125;
@@ -33,17 +45,34 @@ int main (void)
 	cl.velocity[1] = 40;
 	cl.velocity[2] = 500;
 	/* No speed sample yet: don't reserve a blank line above the clock. */
-	assert (SCR_DrawReadouts (RIGHT, BOTTOM, 0, 1, 1) == BOTTOM - 8);
+	right = 320;
+	bottom = 171;
+	corner = SCR_ReadoutCorner (320, 240, 320, 240, 320, 167, 69);
+	SCR_DrawReadouts (&corner, 0, 1, 1);
+	assert (corner.bottom == bottom - 8);
 	assert (rows == 1 && !strcmp (labels[0], "2:05"));
 	realtime = 3723;
 	r_framecount = 60 * 3723;
+	/* FPS needs 64 units plus its 8-unit right margin. */
+	check_corner (320, 240, 320, 240, 320, 167, 69, 171);
+	check_corner (320, 240, 320, 240, 320, 167, 167, 73);
+	check_corner (320, 240, 320, 240, 320, 167, 30, 210);
+	check_corner (320, 240, 320, 240, 320, 167, 0, 240);
+	check_corner (462, 300, 462, 300, 320, 167, 69, 231);
+	check_corner (463, 300, 463, 300, 320, 167, 69, 300);
+	check_corner (400, 300, 800, 600, 640, 334, 69, 231);
+	check_corner (400, 300, 800, 600, 320, 167, 69, 300);
+	check_corner (320, 240, 800, 600, 640, 334, 69, 184);
+	right = 320;
+	bottom = 171;
 	for (fps = 0; fps <= 1; fps++)
 	for (clockmode = 0; clockmode <= 3; clockmode++)
 	for (speed = 0; speed <= 1; speed++)
 	{
-		int bottom, i = 0;
+		int i = 0;
 		rows = 0;
-		bottom = SCR_DrawReadouts (RIGHT, BOTTOM, fps, clockmode, speed);
+		corner = SCR_ReadoutCorner (320, 240, 320, 240, 320, 167, 69);
+		SCR_DrawReadouts (&corner, fps, clockmode, speed);
 		if (fps)
 			assert (strstr (labels[i++], "60 FPS"));
 		if (clockmode == 1)
@@ -55,11 +84,13 @@ int main (void)
 		}
 		if (speed)
 			assert (!strcmp (labels[i++], "50"));
-		assert (rows == i && bottom == BOTTOM - 8*i);
+		assert (rows == i && corner.bottom == (i ? bottom - 8*i : 240));
 	}
 	cls.state = ca_disconnected;
 	rows = 0;
-	assert (SCR_DrawReadouts (RIGHT, BOTTOM, 0, 0, 1) == BOTTOM);
+	corner = SCR_ReadoutCorner (320, 240, 320, 240, 320, 167, 69);
+	SCR_DrawReadouts (&corner, 0, 0, 1);
+	assert (corner.bottom == 240);
 	assert (rows == 0);
 	return 0;
 }
