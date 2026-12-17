@@ -64,9 +64,17 @@ if (-not (Test-Path -LiteralPath $Destination -PathType Container)) {
 $Destination = (Resolve-Path -LiteralPath $Destination).Path
 
 $data = Join-Path $Destination 'data1'
-if (Test-Path -LiteralPath (Join-Path $data 'pak0.pak')) {
-    Die "$data\pak0.pak already exists -- refusing to overwrite it.`nRemove that data1 folder first if you really want to replace it."
+# A pak2pk3 --loose install can share no filenames with the demo. Check
+# both base names before downloading and again before moving any files.
+function Assert-NoBaseGame {
+    foreach ($name in 'pak0.pak', '000-pak0.pk3') {
+        $base = Join-Path $data $name
+        if (Test-Path -LiteralPath $base) {
+            Die "$base already exists. Install the demo in a separate folder."
+        }
+    }
 }
+Assert-NoBaseGame
 
 if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
     Die 'tar.exe not found. It ships with Windows 10 1803 and newer; on older Windows, unpack the archive by hand (7-Zip opens .tgz) and copy its data1 folder here.'
@@ -108,6 +116,7 @@ try {
     # The Windows zip already contains data1 with a README. Moving the
     # directory there would create data1\data1. Check for conflicts before
     # moving any children, then make the game discoverable last.
+    Assert-NoBaseGame
     $source = Join-Path $work 'data1'
     $items = Get-ChildItem -LiteralPath $source -Force
     foreach ($item in $items) {

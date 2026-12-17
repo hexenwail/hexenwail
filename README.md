@@ -23,7 +23,7 @@ Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run
 
 **[Play it in your browser](https://hexenwail.github.io/hexenwail/)** — nothing to install. The page fetches Raven's free November 1997 three-level demo (13 MB, from archive.org) on your first visit and drops you at the start prompt; add your own `data1` (the **files** button, or drop it on the page) for the full game. It keeps working offline after the first load and installs to the home screen on iOS and Android.
 
-The free three-level demo Raven released in November 1997 runs on Hexenwail, and a fetch helper ships beside the executable in every release. Unpack the release, then from that directory:
+The free three-level demo Raven released in November 1997 runs on Hexenwail. Unpack the release in a separate directory: the demo installers refuse to mix the demo with an existing `data1/pak0.pak` or `data1/000-pak0.pk3`. From the unpacked directory:
 
 | | |
 |---|---|
