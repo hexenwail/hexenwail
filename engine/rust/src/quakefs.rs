@@ -4297,6 +4297,9 @@ pub unsafe extern "C" fn FS_Init() {
         }
     }
     let maps = COM_CheckParm(c"-quakemaps".as_ptr());
+    if maps == 0 && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
+        Sys_Error(c"-quakeprogs requires -quakemaps <pak>".as_ptr());
+    }
     if maps != 0 && QuakeFS_TargetIsH2W() == 0 {
         if maps >= (*host_parms).argc - 1 {
             Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr());
@@ -4860,6 +4863,7 @@ unsafe fn fs_load_pack_file(
     // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
     // result always fits.
     let mut numfiles: c_int = 0;
+    let native = maps_only && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0;
     for n in 0..numpackfiles as usize {
         let name = &info[n].name;
         let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);
@@ -4871,14 +4875,22 @@ unsafe fn fs_load_pack_file(
             );
             continue;
         }
-        // Give the map palette a private name. Never shadow gfx/palette.lmp
-        // or serve Quake's gamecode, configuration or other resources.
+        // Private names keep Quake out of the normal palette and VM search.
+        // Never expose startup scripts or configuration from a map archive.
         let mut path = core::slice::from_raw_parts(name.as_ptr().cast::<u8>(), namelen);
         if maps_only {
             if path == b"gfx/palette.lmp" {
                 path = b"gfx/quakepal.lmp";
-            } else if !path.starts_with(b"maps/") || !path.ends_with(b".bsp") {
-                continue;
+            } else if native && path == b"progs.dat" {
+                path = b"quake/progs.dat";
+            } else {
+                let bsp = path.starts_with(b"maps/") && path.ends_with(b".bsp");
+                let model = path.starts_with(b"progs/")
+                    && (path.ends_with(b".mdl") || path.ends_with(b".spr"));
+                let sound = path.starts_with(b"sound/") && path.ends_with(b".wav");
+                if !bsp && !(native && (model || sound)) {
+                    continue;
+                }
             }
         }
         let filepos = little_long(info[n].filepos);

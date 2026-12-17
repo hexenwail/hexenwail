@@ -46,6 +46,15 @@
 #define SV_CL_OK(_c)	(_c)->state == cs_spawned
 #endif
 
+static qboolean PF_QuakeProgs (void)
+{
+#ifndef H2W
+	return progs && progs->crc == 5927;
+#else
+	return false;
+#endif
+}
+
 #define	STRINGTEMP_BUFFERS		16
 #define	STRINGTEMP_LENGTH		1024
 static	char	pr_string_temp[STRINGTEMP_BUFFERS][STRINGTEMP_LENGTH];
@@ -382,7 +391,7 @@ static void PF_setmodel (void)
 	e->v.model = PR_SetEngineString(*check);
 	e->v.modelindex = i; //SV_ModelIndex (m);
 
-	/* This applies mod->mins/maxs to EVERY model type, alias included, so
+	/* Hexen II applies mod->mins/maxs to EVERY model type, alias included, so
 	 * the loader's box is the entity's physics box until the progs calls
 	 * setsize(). Dedicated and listen servers disagree about what that box
 	 * is for a .mdl: on a dedicated server sv.models[] stays NULL for
@@ -397,6 +406,15 @@ static void PF_setmodel (void)
 	 * see docs/SrcNotes.txt, "Alias model bounds: h2ded vs. the listen
 	 * server" (uhexen2-3coq). */
 	mod = sv.models[ (int)e->v.modelindex];	// Mod_ForName (m, true);
+
+	/* Original Quake gives alias models a fixed box until setsize, not
+	 * Hexen II's padded render bounds. Dedicated servers don't load MDLs. */
+	if (PF_QuakeProgs () && (mod ? mod->type == mod_alias : !q_strcasecmp (COM_FileGetExtension (m), "mdl")))
+	{
+		vec3_t mins = {-16, -16, -16}, maxs = {16, 16, 16};
+		SetMinMaxSize (e, mins, maxs, true);
+		return;
+	}
 
 	if (mod)
 		SetMinMaxSize (e, mod->mins, mod->maxs, true);
@@ -2577,7 +2595,7 @@ static void PF_precache_sound (void)
 
 static void PF_precache_sound2 (void)
 {
-	if (!registered.integer)
+	if (!registered.integer && !PF_QuakeProgs ())
 		return;
 
 	PF_precache_sound();
@@ -2628,7 +2646,7 @@ static void PF_precache_model (void)
 
 static void PF_precache_model2 (void)
 {
-	if (!registered.integer)
+	if (!registered.integer && !PF_QuakeProgs ())
 		return;
 
 	PF_precache_model();
@@ -2715,11 +2733,14 @@ static void PF_walkmove (void)
 	dfunction_t	*oldf;
 	int	oldself;
 	qboolean set_trace;
+	const qboolean quake = PF_QuakeProgs ();
 
 	ent = PROG_TO_EDICT(*sv_globals.self);
 	yaw = G_FLOAT(OFS_PARM0);
 	dist = G_FLOAT(OFS_PARM1);
-	set_trace = G_FLOAT(OFS_PARM2);
+	/* Quake walkmove has only yaw and distance. It also lets flying and
+	 * swimming monsters adjust their height relative to their enemy. */
+	set_trace = quake ? false : G_FLOAT(OFS_PARM2);
 
 	if ( !( (int)ent->v.flags & (FL_ONGROUND|FL_FLY|FL_SWIM) ) )
 	{
@@ -2737,7 +2758,7 @@ static void PF_walkmove (void)
 	oldf = pr_xfunction;
 	oldself = *sv_globals.self;
 
-	G_FLOAT(OFS_RETURN) = SV_movestep(ent, move, true, true, set_trace);
+	G_FLOAT(OFS_RETURN) = SV_movestep(ent, move, true, !quake, set_trace);
 
 // restore program state
 	pr_xfunction = oldf;
@@ -2930,14 +2951,15 @@ static void PF_rint (void)
 	float	f;
 
 	f = G_FLOAT(OFS_PARM0);
-	#ifndef H2W
-	/* H2 version differs from H2W (and) Quake versions.
-	 * Maybe a change done with mission pack?  (because
-	 * H2W seem to have derived from H2 v1.11 code...) */
-	G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + 0.1) : (int)(f - 0.1);
-	#else
+#ifndef H2W
+	/* Hexen II alone uses a tenth rather than rounding to nearest. */
+	if (!PF_QuakeProgs ())
+	{
+		G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + 0.1) : (int)(f - 0.1);
+		return;
+	}
+#endif
 	G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + 0.5) : (int)(f - 0.5);
-	#endif
 }
 
 static void PF_floor (void)
@@ -3021,20 +3043,19 @@ cvar_t	sv_aim = {"sv_aim", "0.93", CVAR_NONE};
 static void PF_aim (void)
 {
 	edict_t	*ent, *check, *bestent;
-	vec3_t	start, dir, end, bestdir,hold_org;
+	vec3_t	start, dir, end, bestdir;
 	int		i, j;
 	trace_t	tr;
 	float	dist, bestdist;
-	float	speed;
+	const qboolean quake = PF_QuakeProgs ();
+	const int aim_damage = quake ? 2 : DAMAGE_YES;	/* Quake DAMAGE_AIM */
 	float	*shot_org;
 	float	save_hull;
 
 	ent = G_EDICT(OFS_PARM0);
-	shot_org = G_VECTOR(OFS_PARM1);
-	speed = G_FLOAT(OFS_PARM2);
-	(void) speed; /* variable set but not used */
-
-//	VectorCopy (ent->v.origin, start);
+	/* Quake aim(entity, speed) shoots from the entity. Hexen II inserts
+	 * a shot origin before speed. Neither uses the missile speed. */
+	shot_org = quake ? ent->v.origin : G_VECTOR(OFS_PARM1);
 	VectorCopy (shot_org, start);
 	start[2] += 20;
 
@@ -3047,7 +3068,7 @@ static void PF_aim (void)
 	tr = SV_Move (start, vec3_origin, vec3_origin, end, false, ent);
 	ent->v.hull = save_hull;
 
-	if (tr.ent && tr.ent->v.takedamage == DAMAGE_YES
+	if (tr.ent && tr.ent->v.takedamage == aim_damage
 		&& (!teamplay.integer || ent->v.team <= 0 || ent->v.team != tr.ent->v.team) )
 	{
 		VectorCopy (*sv_globals.v_forward, G_VECTOR(OFS_RETURN));
@@ -3062,7 +3083,7 @@ static void PF_aim (void)
 	check = NEXT_EDICT(sv.edicts);
 	for (i = 1; i < sv.num_edicts; i++, check = NEXT_EDICT(check) )
 	{
-		if (check->v.takedamage != DAMAGE_YES)
+		if (check->v.takedamage != aim_damage)
 			continue;
 		if (check == ent)
 			continue;
@@ -3087,12 +3108,16 @@ static void PF_aim (void)
 	}
 
 	if (bestent)
-	{	// Since all origins are at the base, move the point to the middle of the victim model
-		hold_org[0] =bestent->v.origin[0];
-		hold_org[1] =bestent->v.origin[1];
-		hold_org[2] =bestent->v.origin[2] + (0.5 * bestent->v.maxs[2]);
-
-		VectorSubtract (hold_org,shot_org,dir);
+	{
+		if (quake)
+			VectorSubtract (bestent->v.origin, shot_org, dir);
+		else
+		{	/* Hexen II origins are at the base; aim at the middle. */
+			vec3_t hold_org;
+			VectorCopy (bestent->v.origin, hold_org);
+			hold_org[2] += 0.5 * bestent->v.maxs[2];
+			VectorSubtract (hold_org, shot_org, dir);
+		}
 		dist = DotProduct (dir, *sv_globals.v_forward);
 		VectorScale (*sv_globals.v_forward, dist, end);
 		end[2] = dir[2];
@@ -3402,6 +3427,11 @@ static void PF_changelevel (void)
 	// HW's map carries clients across every exit; only H2 has hub saves.
 	command = "map";
 #else
+	if (PF_QuakeProgs ())
+	{
+		Cbuf_AddText (va("changelevel %s\n", G_STRING(OFS_PARM0)));
+		return;
+	}
 	if ((int)*sv_globals.serverflags & (SFL_NEW_UNIT | SFL_NEW_EPISODE))
 		command = "changelevel";
 	else

@@ -941,13 +941,15 @@ static void CL_ParseUpdate (int bits)
 		set_ent->colormap = i = MSG_ReadByte();
 	else	i = ref_ent->colormap;
 
-	if (num && num <= cl.maxclients)
+	/* Quake's player colormap is a slot, not a Hexen II color shade. */
+	if (model && !model->path_id)
+	{
+		i = 0;
+		ent->sourcecolormap = vid.colormap;
+	}
+	else if (num && num <= cl.maxclients)
 		ent->colormap = ent->sourcecolormap = cl.scores[num-1].translations;
 	else	ent->sourcecolormap = vid.colormap;
-
-#ifdef GLQUAKE
-//	ent->colormap = vid.colormap;
-#endif
 
 	if (!i)
 	{

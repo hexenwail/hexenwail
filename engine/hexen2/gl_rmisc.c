@@ -624,6 +624,11 @@ void R_TranslatePlayerSkin (int playernum)
 	int		s;
 //	char		texname[20];
 
+	/* Only Hexen II class skins have saved translation texels. */
+	model = cl_entities[1+playernum].model;
+	if (!model || !model->path_id || playerclass < 1 || playerclass > MAX_PLAYER_CLASS)
+		return;
+
 	for (i = 0; i < 256; i++)
 		translate[i] = i;
 
@@ -653,10 +658,6 @@ void R_TranslatePlayerSkin (int playernum)
 	//
 	// locate the original skin pixels
 	//
-	model = cl_entities[1+playernum].model;
-	if (!model)
-		return;		// player doesn't have a model yet
-
 	// class limit is mission pack dependant
 	s = (gameflags & GAME_PORTALS) ? MAX_PLAYER_CLASS : MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
 	if (playerclass >= 1 && playerclass <= s)

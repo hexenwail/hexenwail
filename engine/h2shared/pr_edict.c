@@ -1623,6 +1623,8 @@ dfunction_t *ED_FindFunctioni (const char *fn_name)
  * ready instead of replaying a draw that alerts nearby monsters. */
 void PR_ChangePlayerWeapon (void)
 {
+	if (progs->crc == 5927)
+		return;	/* Quake has no class changes. */
 	if (sv.loadgame && !host_client->spawned)
 	{
 		dfunction_t *restore = ED_FindFunction ("JSH2_RestoreWeapon");
@@ -1633,6 +1635,20 @@ void PR_ChangePlayerWeapon (void)
 		}
 	}
 	PR_ExecuteProgram (*sv_globals.ClassChangeWeapon, "ClassChangeWeapon");
+}
+
+void PR_InitSpawnParms (void)
+{
+	if (progs->crc == 5927)
+	{
+		dfunction_t *fn = ED_FindFunction ("SetNewParms");
+		if (!fn || fn->first_statement <= 0 || fn->numparms)
+			Host_Error ("Quake gamecode has no valid SetNewParms");
+		PR_ExecuteProgram (fn - pr_functions, "SetNewParms");
+		memcpy (host_client->spawn_parms, sv_globals.parm, sizeof(host_client->spawn_parms));
+	}
+	else
+		memcpy (sv_globals.parm, host_client->spawn_parms, sizeof(host_client->spawn_parms));
 }
 
 static qboolean PR_JspMarker (const dfunction_t *fn)
@@ -2883,6 +2899,18 @@ static void ED_TranslateQuakeSpawn (edict_t *ent)
 
 	/* Quake's skill and deathmatch bits occupy Hexen II's class bits. */
 	ent->v.spawnflags = (flags & 255) | ((flags & 0xf00) << 4);
+	if (progs->crc == 5927)
+	{
+		if (ent == sv.edicts)
+		{
+			/* SV_GetLevelname falls back to netname. Quake stores a
+			 * string in .message, not a Hexen II strings.txt index. */
+			eval_t *title = GetEdictFieldValue (ent, "message");
+			if (title)
+				ent->v.netname = title->string;
+		}
+		return;
+	}
 	if (!strcmp(name, "monster_army"))
 		ent->v.classname = PR_SetEngineString("monster_archer");
 	else if (!strcmp(name, "monster_dog"))
@@ -4249,6 +4277,21 @@ static dprograms_t *PR_LoadBundledImage (const char *path, int hunkmark)
 }
 #endif
 
+#ifndef H2W
+#include "pr_quake_abi.h"
+
+static qboolean PR_UseQuakeProgs (void)
+{
+	char map[MAX_QPATH];
+	unsigned int id;
+
+	if (!COM_CheckParm("-quakeprogs"))
+		return false;
+	q_snprintf (map, sizeof(map), "maps/%s.bsp", sv.name);
+	return FS_FileExists (map, &id) && id == 0;
+}
+#endif
+
 /*
 ===============
 PR_LoadProgs
@@ -4261,6 +4304,9 @@ void PR_LoadProgs (void)
 	const char	*progvstr;
 	char		progsource[MAX_OSPATH];
 	sv_def_t	*def;
+#ifndef H2W
+	qboolean quake = PR_UseQuakeProgs ();
+#endif
 	#if defined(H2W)
 	char		num[32];
 	dfunction_t	*f;
@@ -4281,6 +4327,15 @@ void PR_LoadProgs (void)
 	progname = PR_GetProgFilename();
 	progs = NULL;
 #if !defined(H2W)
+	if (quake)
+	{
+		unsigned int source;
+		progname = "quake/progs.dat";
+		progs = (dprograms_t *)FS_LoadHunkFile (progname, &source);
+		if (!progs || source != 0)
+			Host_Error ("-quakeprogs needs progs.dat from the mounted Quake PAK");
+	}
+	else
 	{
 		char	bundled[MAX_OSPATH];
 		char	fallback[MAX_OSPATH];
@@ -4409,6 +4464,12 @@ void PR_LoadProgs (void)
 
 	switch (progs->crc) {
 	#if !defined(H2W) /* HEXEN2 PROGS: */
+	case 5927:
+		if (!quake || !is_progs_v6)
+			Host_Error ("Quake v6 gamecode requires -quakeprogs and a mounted Quake map");
+		def = NULL;
+		progvstr = "Quake/v6";
+		break;
 	case PROGS_V103_CRC:
 		def = globals_v103;
 		progvstr = "H2/v1.03";
@@ -4449,6 +4510,10 @@ void PR_LoadProgs (void)
 		Host_Error ("Unexpected crc ( %d ) for %s", progs->crc, progname);
 		return; /* silence compiler */
 	}
+#ifndef H2W
+	if (quake && progs->crc != 5927)
+		Host_Error ("Not Quake gamecode in the mounted PAK");
+#endif
 
 	pr_functions = (dfunction_t *)((byte *)progs + progs->ofs_functions);
 	pr_strings = (char *)progs + progs->ofs_strings;
@@ -4502,7 +4567,7 @@ void PR_LoadProgs (void)
 #if !defined(H2W)
 		/* Latched for the menu before the report is built, so a caller that
 		 * never reaches the print still gets a current answer. */
-		pr_gamecode_ident = PR_ClassifyGamecode ();
+		pr_gamecode_ident = quake ? "Quake" : PR_ClassifyGamecode ();
 		q_snprintf (report, sizeof(report), "Gamecode: %s from %s (%s, file crc %u) -- %s\n",
 			    progname, (progsource[0]) ? progsource : "unknown", progvstr, pr_crc,
 			    pr_gamecode_ident);
@@ -4553,6 +4618,7 @@ void PR_LoadProgs (void)
 	 * whole life of the server.  Measure the table's own reach instead of
 	 * trusting the CRC for it; `def' itself is the walk's cursor, so the
 	 * measurement takes its own.  uhexen2-w70p. */
+	if (def)
 	{
 		const sv_def_t	*d;
 		int		need = 0;
@@ -4574,7 +4640,7 @@ void PR_LoadProgs (void)
 
 	memset (&sv_globals, 0, sizeof(sv_globals));
 	pr_globals = (float *)((byte *)progs + progs->ofs_globals);
-	for (; def->field; def++)
+	for (; def && def->field; def++)
 		set_address (def, &G_FLOAT(def->offset));
 
 	// byte swap the lumps
@@ -4642,6 +4708,10 @@ void PR_LoadProgs (void)
 			Host_Error ("%s: %s", progname, bad);
 	}
 
+#ifndef H2W
+	if (quake)
+		PR_BindQuakeABI ();
+#endif
 	pr_edict_size = progs->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
 	// round off to next highest whole word address (esp for Alpha)
 	// this ensures that pointers in the engine data area are always

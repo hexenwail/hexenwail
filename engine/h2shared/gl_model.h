@@ -68,12 +68,6 @@ typedef struct mplane_s
 	byte	pad[2];
 } mplane_t;
 
-/* Build a fullbright mask texture from indexed (palette) pixel data.
- * Pixels with index >= vid.fullbright (typically 224) are kept; others
- * become transparent.  Returns 0 if no fullbright pixels.  Used by
- * both alias-skin loading and BSP miptex loading.  uhexen2-sjvf. */
-GLuint Mod_LoadFullbrightTexture (const char *name, byte *data, int width, int height);
-
 typedef struct texture_s
 {
 	char		name[16];

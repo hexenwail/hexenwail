@@ -24,10 +24,14 @@ With registered Hexen II data, run
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
 The engine reads the archive's `maps/*.bsp` files and automatically uses
 its `gfx/palette.lmp` for their textures. Hexen II models, HUD and native
-maps keep their own colors. The first
-level uses Hexen II archers and small red spiders in place of soldiers
-and dogs, with Quake's difficulty filters. This is not Quake gamecode:
-Quake-only weapons and pickups are unsupported.
+maps keep their own colors. By default E1M1 uses Hexen II archers and
+small red spiders in place of soldiers and dogs.
+
+For native soldiers and dogs, use
+`hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.
+This experimental mode runs the archive's QuakeC gamecode on its maps,
+so use a trusted Quake 1.06 shareware PAK. The HUD and network protocol
+are still Hexen II's. Loading a Hexen II map selects its usual gamecode.
 
 ## External textures
 

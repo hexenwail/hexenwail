@@ -1986,9 +1986,7 @@ static void Host_Spawn_f (void)
 			ent->v.netname = PR_SetEngineString(host_client->name);
 			ent->v.playerclass = host_client->playerclass;
 
-			// copy spawn parms out of the client_t
-			for (i = 0; i < NUM_SPAWN_PARMS; i++)
-				sv_globals.parm[i] = host_client->spawn_parms[i];
+			PR_InitSpawnParms ();
 			// call the spawn function
 			*sv_globals.time = sv.time;
 			*sv_globals.self = EDICT_TO_PROG(sv_player);
