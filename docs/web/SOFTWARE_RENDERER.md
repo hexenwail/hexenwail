@@ -51,7 +51,10 @@ models' dynamic lights asking whether the light can see them (#97, `r_main.c`), 
 loader and the missing-precache placeholder (`model.{c,h}`), and the #104 cvar
 flags (`r_main.c`). `git log` on each file has the full list. Engine-wide work has also reached six that came back byte for
 byte:
-- `r_alias.c`: misc_modelpimp effect flags (#70);
+- `r_alias.c`: misc_modelpimp effect flags (#70) and **Game → Gun FOV Scale**
+  (`cl_gun_fovscale`, #923). Above `fov 90`, this slider blends from no
+  correction to keeping the first-person weapon at its 90° size (the default).
+  It does not change the world view;
 - `r_draw.c`: the unified brush-state classification, and the poly count moved
   after the zero-alpha visibility check;
 - `r_efrag.c`: devstats;

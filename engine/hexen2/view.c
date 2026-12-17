@@ -43,6 +43,7 @@ static	cvar_t	scr_ofsz = {"scr_ofsz", "0", CVAR_NONE};
 static	cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_NONE};
 static	cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
 static	cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
+static	cvar_t	cl_gun_fovscale = {"cl_gun_fovscale", "1", CVAR_ARCHIVE};
 
 static	cvar_t	v_kicktime = {"v_kicktime", "0.5", CVAR_NONE};
 static	cvar_t	v_kickroll = {"v_kickroll", "0.6", CVAR_NONE};
@@ -857,6 +858,19 @@ static float angledelta (float a)
 	return a;
 }
 
+/* Both renderers and the drawn muzzle need the same local side/up scale.
+ * Use the player's FOV, not the aspect-adjusted projection: at full
+ * correction the gun keeps its apparent size as FOV rises above 90. */
+float V_GunFovScale (void)
+{
+	float	scale;
+
+	if (scr_fov.value <= 90.f || !cl_gun_fovscale.value)
+		return 1.f;
+	scale = tan(scr_fov.value * (0.5f * M_PI / 180.f));
+	return 1.f + (scale - 1.f) * cl_gun_fovscale.value;
+}
+
 /*
 ==================
 CalcGunAngle
@@ -1326,6 +1340,7 @@ void V_Init (void)
 
 	Cvar_RegisterVariable (&v_idlescale);
 	Cvar_RegisterVariable (&v_gunkick);
+	Cvar_RegisterVariable (&cl_gun_fovscale);
 	Cvar_RegisterVariable (&crosshair);
 	Cvar_RegisterVariable (&cl_crossx);
 	Cvar_RegisterVariable (&cl_crossy);

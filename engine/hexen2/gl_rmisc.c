@@ -304,7 +304,6 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_viewmodel_fov);
 	Cvar_RegisterVariable (&r_menupanel_dist);
 	Cvar_RegisterVariable (&r_menupanel_lift);
-	Cvar_RegisterVariable (&cl_gun_fovscale);
 	Cvar_RegisterVariable (&cl_gun_x);	/* uhexen2-a5nn.16 */
 	Cvar_RegisterVariable (&cl_gun_y);
 	Cvar_RegisterVariable (&cl_gun_z);

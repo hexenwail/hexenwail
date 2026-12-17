@@ -223,15 +223,14 @@ cvar_t	r_menupanel_dist = {"r_menupanel_dist", "24", CVAR_ARCHIVE};
  * height.  Held in screen terms rather than units so it stays put across fov,
  * aspect and resolution changes.  See R_MenuPanelOrigin. */
 cvar_t	r_menupanel_lift = {"r_menupanel_lift", "0.1", CVAR_ARCHIVE};
-cvar_t	cl_gun_fovscale = {"cl_gun_fovscale", "1", CVAR_ARCHIVE};
 /* Viewmodel position offsets, Ironwail parity (uhexen2-a5nn.16).  Named in
  * SCREEN terms, as upstream's are: x = right, y = up, z = forward.
  *
  * Upstream displaces lerpdata.origin in world space with three VectorMAs along
  * vright/vup/vpn.  We have no origin to displace at that point -- the viewmodel
- * is positioned by rewriting the translation column of its transform (see the
- * cl_gun_fovscale block in R_SetupAliasFrame's caller) -- so the offsets go
- * into that column instead, in the entity-local frame R_RotateForEntity2 has
+ * is positioned by rewriting the translation column of its transform in
+ * R_AliasModelTransform -- so the offsets go into that column instead, in the
+ * entity-local frame R_RotateForEntity2 has
  * already established.  In that frame Quake's model axes are +X forward, +Y
  * LEFT and +Z up, so vright is -Y, vup is +Z and vpn is +X: the three cvars do
  * not land on the matching matrix index and the sign on x is negative.
@@ -2749,19 +2748,7 @@ static void R_AliasModelTransform (entity_t *e, aliashdr_t *paliashdr,
 	}
 
 	{
-		/* Ironwail-style viewmodel distortion correction: blend factor
-		 * 0 = no correction (gun stretches with FOV), 1 = full correction
-		 * (gun stays same apparent size as at 90 FOV).  Hoisted out of the
-		 * old if/else so cl_gun_x/y below can reuse the same number: their
-		 * FOV correction has to be the same one the gun itself got, or the
-		 * offset and the model disagree about where "the same place" is. */
-		float fovscale = 1.f;
-
-		if (e == &cl.viewent && scr_fov.value > 90.f && cl_gun_fovscale.value)
-		{
-			fovscale = tan(scr_fov.value * (0.5f * M_PI / 180.f));
-			fovscale = 1.f + (fovscale - 1.f) * cl_gun_fovscale.value;
-		}
+		float fovscale = e == &cl.viewent ? V_GunFovScale () : 1.f;
 
 		mdl_t[0] = tmatrix[0][3];
 		mdl_t[1] = tmatrix[1][3] * fovscale;
