@@ -105,10 +105,9 @@ differences), so a local build and CI's produce identical bytes. Worth knowing
 for the bundling question: it means an artifact can be verified against a
 rebuild rather than trusted.
 
-`hw/` and `siege/` are HexenWorld progs and this fork builds no HexenWorld
-engine, so today they are compile-gate artefacts only. They are installed
-rather than discarded so a HexenWorld server operator can use them, and so
-nobody is tempted to "simplify" away the build steps that gate them.
+`hw/` and `siege/` also contain the corresponding `strings.txt` from
+`gamecode/res/`. For which files to install on a HexenWorld server, see
+[HexenWorld and Siege](#hexenworld-and-siege).
 
 ### Source filtering
 
@@ -363,45 +362,72 @@ different engine. Nothing on the normal Hexenwail path performs it.
 
 ## Shipping in the release bundle
 
-`uhexen2-8qp3`. Both release zips carry a top-level `gamecode/` directory:
+Both release zips carry this `gamecode/` tree (`uhexen2-8qp3`):
 
 ```
 gamecode/
   README.txt
-  data1/progs.dat      888,368
-  data1/progs2.dat     838,712
-  portals/progs.dat  1,147,444
+  data1/progs.dat
+  data1/progs2.dat
+  portals/progs.dat
+  variants/jshexen2/
+  hw/strings.txt
+  siege/strings.txt
 ```
 
-### Three files, not five
+Windows loads it beside `hexenwail.exe`. Linux loads the copy under
+`linux-x86_64/share/hexenwail/`; the top-level tree is a spare.
 
-`hw/hwprogs.dat` and `siege/hwprogs.dat` are built but **not shipped** in the
-release zips. They have now been compared with Raven's HexenWorld 0.15
-bytecode, and every difference traces to Raven's source release, uHexen2 or a
-documented fix of ours ([HW_GAMECODE_AUDIT.md](HW_GAMECODE_AUDIT.md), #167);
-whether to ship them is the decision that audit was waiting for. Since #767
-they are frozen, and since #773 they are uHexen2's 1.29b release plus our
-`ident.hc`: against uHexen2's own 1.29b binaries only the ident marker
-differs.
-The one place `hw/hwprogs.dat` does ship is `.#hwsv-bundled`, the HexenWorld
-server package: there it is the only gamecode `hwsv` can have, and `hwsv` loads
-it from beside the engine only when the gamedir holds none, so a copy the
-player installed always wins (#37). `siege/hwprogs.dat` ships nowhere yet. `flake.nix` names the three shipped files individually rather
-than copying the tree, so adding a sixth is a deliberate edit and a vanished
-path fails the build.
+### HexenWorld and Siege
 
-### Why one shared directory, not one per platform
+**Decision (#167): keep both `hwprogs.dat` files out of the player zips
+and `.#nixos-bundled`.** When you join a HexenWorld game, the server runs
+the rules. The client needs the two `strings.txt` tables to display indexed
+messages such as pickups and obituaries (#214), not the server bytecode.
+Both client and server also have compiled-in fallback tables.
 
-Progs bytecode is platform-independent. Three per-platform copies would add
-~5.7 MB to the download to say the same thing three times. More importantly the
-files do not belong beside the executable at all — they belong in the player's
-*game data* directory, which is a different place from the engine on every
-platform.
+This is a choice about who runs the code, not a missing reference.
+The [Raven 0.15 audit](HW_GAMECODE_AUDIT.md) accounted for every difference.
+Both trees now track released uHexen2 1.29b, with only our identifying
+function added (#767, #773). Keep the choice of mod and rules with the
+server operator:
 
-So the layout is the instruction: the tree under `gamecode/` mirrors the game
-directory, and `gamecode/data1/progs.dat` → `<install>/data1/progs.dat` needs no
-explanation beyond itself. This matches `packages.gamecode`'s own gamedir layout
-and `packages.demodata`'s "gamedirs under a basedir" convention.
+- **Base HexenWorld:** `.#hwsv-bundled` supplies both string tables and
+  `share/hexenwail/hw/hwprogs.dat`. The server searches installed files first.
+  Only if that fails does it look under the **active gamedir** in its bundle
+  (#37). `-vanillaprogs` disables that fallback. Bare `.#hwsv` supplies no
+  external gamecode; provide your own `hw/hwprogs.dat` or use `.#gamecode`.
+- **Siege:** `.#hwsv-bundled` has no `siege/hwprogs.dat`. Use the mod's own
+  file or install the Siege image from `.#gamecode` explicitly. `-game siege`
+  alone does not supply Siege rules: an installed base `hw/hwprogs.dat` can
+  still be found below the mod, or the load can fail if neither is installed.
+
+For example, set `base` to your install with `data1/pak0.pak`,
+`data1/pak1.pak` and `hw/pak4.pak`. Neither package supplies these assets.
+For a base server:
+
+```sh
+base="$HOME/hexen2"
+nix build .#hwsv-bundled -o result-hwsv
+./result-hwsv/bin/hwsv -basedir "$base" +map demo1
+```
+
+For Siege, stop the base server and install the mod's assets first (including
+`siege/maps/siege.bsp`). To use the frozen rules on an install without its
+own Siege gamecode:
+
+```sh
+nix build .#gamecode -o result-gamecode
+code=result-gamecode/share/hexenwail
+cp -n "$code/siege/hwprogs.dat" "$base/siege/"
+cmp "$code/siege/hwprogs.dat" "$base/siege/hwprogs.dat" &&
+  ./result-hwsv/bin/hwsv -basedir "$base" -game siege +map siege
+```
+
+The copy skips existing files. If `cmp` reports a difference, decide which
+rules you want before replacing anything. Check `Gamecode: hwprogs.dat from`
+in the server console: expect the installed or bundled `hw/` path for base
+play and the mod's `siege/` path for Siege.
 
 ### Why it is staged, not overlaid
 
@@ -420,9 +446,7 @@ irreversible overwrite would have contradicted it.
 Of the two honest ways out named here — an installer that backs up first, or an
 engine that loads our progs from its own directory rather than the game's —
 `uhexen2-xsmc` took the second. It reaches every player without writing to the
-game folder at all, so the overwrite hazard above never arises and the staged
-tree stops being an instruction: it is now only a source for hand-feeding a
-different engine.
+game folder at all, so the overwrite hazard above never arises.
 
 ### Verified end-to-end
 

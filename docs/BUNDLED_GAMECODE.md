@@ -1227,11 +1227,10 @@ reasonable, and each is wrong for a reason recorded above.
   gamecode into the engine's input hash and makes every `.hc` edit rebuild the
   entire toolchain — the exact outcome `gamecodeSrc` was written to prevent.
 
-- **Never ship `hw` or `siege` progs in the bundle.** No retail HexenWorld
-  bytecode exists to compare them against and this fork builds no HexenWorld
-  engine (`flake.nix`, and `uhexen2-nr9l`). Gate the whole feature
-  `#if !defined(H2W)` so this stays true by construction rather than by the
-  packaging script's choice of filenames.
+- **Keep `hwprogs.dat` out of the player bundle.** HexenWorld clients
+  use the HW and Siege string tables; only the server runs the bytecode.
+  `.#hwsv-bundled` has a separate, fallback-only base image. Siege is an
+  explicit mod install. See the [#167 decision](GAMECODE.md#hexenworld-and-siege).
 
 ## Prerequisites
 
