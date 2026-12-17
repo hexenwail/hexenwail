@@ -29,7 +29,8 @@ a macro the model does not know keeping both branches -- and a cvar counts as
 registered when its Cvar_RegisterVariable (&var) survives.  The file sets come
 from CMakeLists.txt too: each renderer's source list plus the PLATFORM_SOURCES
 its WEB_RENDERER branch appends, and every other .c file in engine/hexen2 and
-engine/h2shared except NOT_WEB (files neither web build compiles).  One build
+engine/h2shared except NOT_WEB (files neither web build compiles). Active
+quoted .inc fragments belong to the .c file that includes them. One build
 registering a name from two files that disagree fails as ambiguous.
 
   test_soft_cvar_defaults.py [--engine DIR] [-v]
@@ -90,6 +91,7 @@ EXCEPTIONS = {
 DECL = re.compile(r'\bcvar_t\s+(\w+)\s*=\s*\{')
 CVAR = re.compile(r'\bcvar_t\s+(\w+)\s*=\s*\{\s*"(\w+)"\s*,\s*"([^"]*)"\s*,\s*([^}]*)\}')
 REG = re.compile(r'Cvar_RegisterVariable\s*\(\s*&\s*(\w+)\s*\)')
+INC = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+\.inc)"[ \t]*$', re.M)
 
 
 def strip_comments(text):
@@ -218,6 +220,28 @@ def build_files(engine):
     return {"software": shared | soft_r, "webgl2": shared | gl_r}, soft_r - gl_r
 
 
+def translation_unit(path, build, errors, stack=()):
+    """Expand active .inc files in place so statics stay local to their .c file."""
+    text = active_text(strip_comments(path.read_text(errors="replace")), *BUILDS[build])
+    if ".inc" not in text:
+        return text
+    stack = (*stack, path)
+
+    def include(match):
+        fragment = (path.parent / match.group(1)).resolve()
+        if fragment in stack:
+            errors.append("%s: include cycle: %s" %
+                          (build, " -> ".join(str(p) for p in (*stack, fragment))))
+            return ""
+        try:
+            return translation_unit(fragment, build, errors, stack)
+        except OSError as exc:
+            errors.append("%s: %s cannot include %s: %s" % (build, path, fragment, exc.strerror))
+            return ""
+
+    return INC.sub(include, text)
+
+
 def registered(engine, files, build, strict, errors):
     """name -> [(default, archived, file)] for every cvar this build registers.
 
@@ -225,12 +249,11 @@ def registered(engine, files, build, strict, errors):
     variable name, because a cvar is often defined in one file and registered
     from another (gl_rmain.c's, from gl_rmisc.c's R_Init).  A static of the same
     name in two files is resolved to the definition in the registering file."""
-    defined, undefined = BUILDS[build]
     defs, regs_at = {}, []
     for path in sorted(files):
         if not path.exists():
             continue
-        text = active_text(strip_comments(path.read_text(errors="replace")), defined, undefined)
+        text = translation_unit(path, build, errors)
         decls = {m.group(1) for m in DECL.finditer(text)}
         found = {}
         for var, name, default, flags in CVAR.findall(text):
