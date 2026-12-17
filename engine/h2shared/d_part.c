@@ -49,6 +49,58 @@ void D_StartParticles (void)
 
 #if	!id386 && !id68k
 
+static inline void D_ParticleSpan (byte *pdest, short *pz, int start, int end,
+				   int izi, int color, qboolean is_trans)
+{
+	int	x;
+
+	for (x = start; x < end; x++)
+	{
+		if (pz[x] <= izi)
+		{
+			pz[x] = izi;
+			pdest[x] = is_trans ? transTable[color + pdest[x]] : color;
+		}
+	}
+}
+
+/* Walk from the middle to the edge, mirroring each span. Test pixel
+ * centres in doubled coordinates against the aspect-corrected ellipse.
+ * The inset only increases; no square roots or per-pixel mask tests.
+ * At MAXWIDTH the largest footprint is 16 by 32. */
+static void D_DrawRoundParticle (byte *dest, short *depth, int width, int height,
+				int izi, int color, qboolean is_trans)
+{
+	int	y, inset = 0;
+	int	h2 = height * height;
+
+	for (y = (height - 1) >> 1; y >= 0; y--)
+	{
+		int	dy = height - 1 - 2 * y;
+		int	limit = width * width * (h2 - dy * dy);
+		int	dx = width - 1 - 2 * inset;
+
+		while (dx * dx * h2 > limit)
+		{
+			inset++;
+			dx -= 2;
+		}
+		/* A 3x3 disc otherwise includes all four corners. */
+		if (width == 3 && height == 3 && y == 0)
+			inset = 1;
+
+		D_ParticleSpan (dest + y * screenwidth, depth + y * d_zwidth,
+				inset, width - inset, izi, color, is_trans);
+		if (dy)	/* blend the centre row only once */
+		{
+			int	bottom = height - 1 - y;
+			D_ParticleSpan (dest + bottom * screenwidth, depth + bottom * d_zwidth,
+					inset, width - inset, izi, color, is_trans);
+		}
+	}
+}
+
+
 /*
 ==============
 D_DrawParticle
@@ -60,7 +112,7 @@ void D_DrawParticle (particle_t *pparticle)
 	float	zi;
 	byte	*pdest;
 	short	*pz;
-	int		i, izi, pix, count, u, v;
+	int		izi, pix, count, u, v;
 	int		color;
 	qboolean	is_trans;
 
@@ -104,12 +156,21 @@ void D_DrawParticle (particle_t *pparticle)
 	if ((is_trans = (color >= 256)))
 		color = (color - 256) << 8;	/* << 8 for transTable idx */
 
+	count = (pix << d_y_aspect_shift) >> d_y_aspect_rshift;
+	if (gl_particles.integer)
+	{
+		if (pix >= 3 && count >= 3)
+		{
+			D_DrawRoundParticle (pdest, pz, pix, count, izi, color, is_trans);
+			return;
+		}
+		if (!count)
+			count = 1;
+	}
+
 	switch (pix)
 	{
 	case 1:
-		count = 1 << d_y_aspect_shift;
-		count >>= d_y_aspect_rshift;
-
 		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
 		{
 			if (pz[0] <= izi)
@@ -121,9 +182,6 @@ void D_DrawParticle (particle_t *pparticle)
 		break;
 
 	case 2:
-		count = 2 << d_y_aspect_shift;
-		count >>= d_y_aspect_rshift;
-
 		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
 		{
 			if (pz[0] <= izi)
@@ -140,9 +198,6 @@ void D_DrawParticle (particle_t *pparticle)
 		break;
 
 	case 3:
-		count = 3 << d_y_aspect_shift;
-		count >>= d_y_aspect_rshift;
-
 		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
 		{
 			if (pz[0] <= izi)
@@ -164,9 +219,6 @@ void D_DrawParticle (particle_t *pparticle)
 		break;
 
 	case 4:
-		count = 4 << d_y_aspect_shift;
-		count >>= d_y_aspect_rshift;
-
 		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
 		{
 			if (pz[0] <= izi)
@@ -193,19 +245,9 @@ void D_DrawParticle (particle_t *pparticle)
 		break;
 
 	default:
-		count = pix << d_y_aspect_shift;
-		count >>= d_y_aspect_rshift;
-
 		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
 		{
-			for (i = 0 ; i < pix ; i++)
-			{
-				if (pz[i] <= izi)
-				{
-					pz[i] = izi;
-					pdest[i] = (!is_trans) ? color : transTable[color + pdest[i]];
-				}
-			}
+			D_ParticleSpan (pdest, pz, 0, pix, izi, color, is_trans);
 		}
 		break;
 	}

@@ -31,6 +31,9 @@ jobs:
       - name: Software alias models cast switchable torch lights
         run: python3 tools/test_soft_torch.py
 
+      - name: Software particle shapes, depth and palette
+        run: python3 tools/test_soft_particles.py
+
       - name: Application icons
         run: python3 tools/test_icons.py
 

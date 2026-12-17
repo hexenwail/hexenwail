@@ -107,8 +107,9 @@ void D_ViewChanged (void)
 	d_vrectbottom_particle =
 			r_refdef.vrectbottom - (d_pix_max << d_y_aspect_shift);
 #else
-	d_vrectbottom_particle =
-			r_refdef.vrectbottom - ((d_pix_max << d_y_aspect_shift) >> d_y_aspect_rshift);
+	/* Even the most compressed round particle needs one scanline. */
+	i = (d_pix_max << d_y_aspect_shift) >> d_y_aspect_rshift;
+	d_vrectbottom_particle = r_refdef.vrectbottom - (i ? i : 1);
 #endif
 
 	for (i = 0; i < vid.height; i++)
