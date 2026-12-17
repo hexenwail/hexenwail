@@ -26,7 +26,9 @@ jobs:
         run: python3 tools/menu_soft_parity.py
 
       - name: Software renderer cvar defaults match GL
-        run: python3 tools/test_soft_cvar_defaults.py
+        run: |
+          python3 tools/test_soft_cvar_defaults.py
+          python3 tools/test_soft_cvar_exceptions.py
 
       - name: Software alias models cast switchable torch lights
         run: python3 tools/test_soft_torch.py

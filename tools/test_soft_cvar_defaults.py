@@ -18,9 +18,9 @@ Two consequences:
     the first build loses the player's value.  r_dynamic, r_clearcolor and
     showfps were archived only by the GL build.
 
-This FAILS on the first kind and on a cvar registered by both whose archive
-flag differs (except EXCEPTIONS, each with its reason), and REPORTS the second
-kind for cvars only one build registers: that half is open as GitHub #362.
+This FAILS on differing defaults (except the pairs in EXCEPTIONS) and on any
+archive flag mismatch between builds. Cvars archived in just one build because
+the other does not register them are reported, not failed (GitHub #362).
 
 How it knows what each build registers: every client source under
 engine/hexen2 and engine/h2shared is read through a small preprocessor model of
@@ -79,17 +79,12 @@ BUILDS = {
                  COMMON_UNDEF | {"GLQUAKE", "USE_GLES"}),
 }
 
-# name -> why the two builds keep different defaults.
+# Allowed (software, webgl2) defaults. Never exempt a difference in persistence.
 EXCEPTIONS = {
-    "r_waterwarp": "one Water Warp row implemented twice; the restored r_main.c "
-                   "defaults it on as shipped, the GL build off.  Whichever build "
-                   "writes config.cfg first decides for both -- a policy question "
-                   "for GitHub #362.",
-    "r_renderer": "the default names the backend this binary runs -- gles on the "
-                  "webgl2 build, software here -- so the two builds cannot agree "
-                  "on it by design.  The value is per-build identity, not a player "
-                  "setting: a config carrying one build's value reads back as that "
-                  "build's name on the other.  GitHub #103.",
+    # Classic water warp starts on; whichever build writes first wins (#362).
+    "r_waterwarp": ("1", "0"),
+    # Backend identity, not a player preference (#103).
+    "r_renderer": ("software", "gles"),
 }
 
 DECL = re.compile(r'\bcvar_t\s+(\w+)\s*=\s*\{')
@@ -272,6 +267,34 @@ def same(a, b):
         return a == b
 
 
+def compare_shared(soft, gl, errors):
+    """Check shared registrations. Only the documented default pairs may differ."""
+    stale = set(EXCEPTIONS)
+    excused = []
+    shared = soft.keys() & gl.keys()
+    for name in sorted(shared):
+        (sd, sa, sw), (gd, ga, gw) = soft[name][0], gl[name][0]
+        defaults_differ = not same(sd, gd)
+        if not defaults_differ and sa == ga:
+            continue
+        where = "%s (%s vs %s): " % (name, sw, gw)
+        if defaults_differ:
+            stale.discard(name)
+            pair = EXCEPTIONS.get(name)
+            line = where + 'default "%s", GL "%s"' % (sd, gd)
+            if pair and same(sd, pair[0]) and same(gd, pair[1]):
+                excused.append(line)
+            else:
+                errors.append(line)
+        if sa != ga:
+            errors.append(where + "%sarchived, GL %sarchived" %
+                          ("" if sa else "not ", "" if ga else "not "))
+    if stale:
+        errors.append("EXCEPTIONS lists %s without differing defaults in both builds: "
+                      "check registration or drop the exception" % ", ".join(sorted(stale)))
+    return len(shared), excused
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--engine", type=Path, default=ROOT / "engine")
@@ -293,18 +316,7 @@ def main():
                               "definitions; add the uncompiled file to NOT_WEB, or fix the "
                               "conflict" % (name, build, ", ".join(str(w) for _, _, w in rs)))
 
-    excused, compared = [], 0
-    for name in sorted(set(soft) & set(gl)):
-        compared += 1
-        (sd, sa, sw), (gd, ga, gw) = soft[name][0], gl[name][0]
-        problems = []
-        if not same(sd, gd):
-            problems.append('default "%s", GL "%s"' % (sd, gd))
-        if sa != ga:
-            problems.append("%sarchived, GL %sarchived" % ("" if sa else "not ", "" if ga else "not "))
-        if problems:
-            line = "%s (%s vs %s): %s" % (name, sw, gw, "; ".join(problems))
-            (excused if name in EXCEPTIONS else errors).append(line)
+    compared, excused = compare_shared(soft, gl, errors)
 
     gl_only = sorted(n for n in set(gl) - set(soft) if gl[n][0][1])
     soft_only_names = sorted(n for n in set(soft) - set(gl) if soft[n][0][1])
@@ -312,17 +324,14 @@ def main():
     print("compared %d cvars both web builds register" % compared)
     for line in excused:
         print("excepted: " + line)
-    print("open (#362), not failed: %d archived cvars only the webgl2 build registers; "
+    print("accepted (#362): %d archived cvars only the webgl2 build registers; "
           "a software session drops them from config.cfg" % len(gl_only))
     if args.v:
         print("  " + " ".join(gl_only))
-    print("open (#362), not failed: %d archived cvars only the software build registers; "
+    print("accepted (#362): %d archived cvars only the software build registers; "
           "a webgl2 session drops them" % len(soft_only_names))
     if args.v:
         print("  " + " ".join(soft_only_names))
-    stale = sorted(set(EXCEPTIONS) - {l.split(" ")[0] for l in excused})
-    if stale:
-        errors.append("EXCEPTIONS lists %s, which no longer differ: drop them" % ", ".join(stale))
     if compared < 100:
         errors.append("compared only %d cvars; the model is broken" % compared)
     if errors:
