@@ -2716,6 +2716,9 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 
 qboolean OIT_Active (void)
 {
+	/* The cube target has its own depth, not the scene's OIT attachments. */
+	if (r_envmap)
+		return false;
 	/* map_checks suppresses the pass without tearing the pipeline down, so
 	 * the mapper sees unordered translucency the way a plain blend gives it
 	 * and toggling the mode back off restores OIT with no vid_restart.
@@ -2781,6 +2784,8 @@ void GL_SoftDepth_Capture (void)
 	qboolean	packed;
 
 	soft_depth_valid = false;
+	if (r_envmap)
+		return;
 
 	if (!r_softparticles.integer || !glBlitFramebuffer_fp || w <= 0 || h <= 0)
 		return;

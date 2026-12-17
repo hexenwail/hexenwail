@@ -482,7 +482,7 @@ HUD picture. `gl_texturemode` is not an independent font filter.
 | Caustics and grain | `r_caustics_texture 2` matches the loop period; `r_caustics 0` disables the effect. The pattern stays aligned across underwater models and walls in world space, not above water on individual wetted faces. Detail uses texture pixels rather than material-specific tile counts. |
 | Ice and other trails | Keep Hexen II's ice particles, spacing and gravity effects. `gl_particles` selects round or square sprites; it doesn't convert ice to snow like `r_particle_adv`. |
 | Pose and lighting smoothing | `r_lerpmodels` and `r_lerp_viewmodel` control interpolation. Keep game animation intervals and muzzle effects, not a forced 0.05-second cadence. `r_lerplightstyles` smooths light styles, not each moving model's lighting. |
-| `envmap` | Use `screenshot` for a view. There is no six-face exporter; six ordinary captures are not a ready-to-use cubemap. |
+| `envmap` | In a map, `envmap` writes or replaces `env0.rgb` through `env5.rgb` in the current game's user directory. Each file is **raw 256×256 RGBA8**, bottom row first, without a header, HUD or weapon. Face order: +X, +Y, −X, −Y, +Z, −Z (yaw 0 for both poles). This is an offline capture, not reflections. |
 
 ### Game text and sound
 
