@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "particle_profile.h"
 #if defined(WEBSOFT)
 #include "r_local.h"	/* D_DrawParticle and the software particle state */
 #endif
@@ -153,6 +154,9 @@ static	vec3_t	rider_origin;
 cvar_t		leak_color = {"leak_color", "251", CVAR_ARCHIVE};
 static	cvar_t	snow_flurry= {"snow_flurry", "1", CVAR_ARCHIVE};
 static	cvar_t	snow_active= {"snow_active", "1", CVAR_ARCHIVE};
+static	cvar_t	r_particle_adv = {"r_particle_adv", "0", CVAR_ARCHIVE};
+static	cvar_t	r_particle_jstrails = {"r_particle_jstrails", "0", CVAR_ARCHIVE};
+static	cvar_t	r_particle_jsradius = {"r_particle_jsradius", "0", CVAR_ARCHIVE};
 /* Rain shipped with no collision test whatsoever, so drops fell through
  * floors, ceilings and everything else and expired purely on a timer.  That
  * confined the effect to open sky -- the reason SoT only uses it in a couple
@@ -395,6 +399,9 @@ void R_InitParticles (void)
 	Cvar_RegisterVariable (&r_raincollide);
 	Cvar_RegisterVariable (&r_rainintensity);
 	Cvar_RegisterVariable (&r_snowintensity);
+	Cvar_RegisterVariable (&r_particle_adv);
+	Cvar_RegisterVariable (&r_particle_jstrails);
+	Cvar_RegisterVariable (&r_particle_jsradius);
 	Cmd_AddCommand ("testparticles", R_TestParticles_f);
 #ifdef GLQUAKE
 	R_GPU_Particles_Init();
@@ -1186,7 +1193,7 @@ void R_SunStaffTrail(vec3_t source, vec3_t dest)
 	float		length, size;
 
 	VectorSubtract(dest, source, vec);
-	length = VectorNormalizeFast(vec);
+	length = r_particle_jstrails.integer ? VectorNormalize(vec) : VectorNormalizeFast(vec);
 	dist[0] = vec[0];
 	dist[1] = vec[1];
 	dist[2] = vec[2];
@@ -1240,7 +1247,7 @@ void RiderParticle (int count, vec3_t origin)
 		p->ramp = 0;
 
 		angle = (rand() % 360) / (2 * M_PI);
-		radius = 300 + (rand() & 255);
+		radius = Particle_OrbitRadius (rand(), r_particle_jsradius.integer);
 		q_sincosrad(angle, &p->org[0], &p->org[1]);
 		p->org[0] *= radius;
 		p->org[1] *= radius;
@@ -1275,7 +1282,7 @@ void GravityWellParticle (int count, vec3_t origin, int color)
 		p->ramp = 0;
 
 		angle = (rand() % 360) / (2 * M_PI);
-		radius = 300 + (rand() & 255);
+		radius = Particle_OrbitRadius (rand(), r_particle_jsradius.integer);
 		q_sincosrad(angle, &p->org[0], &p->org[1]);
 		p->org[0] *= radius;
 		p->org[1] *= radius;
@@ -1299,67 +1306,27 @@ R_RocketTrail
 void R_RocketTrail (vec3_t start, vec3_t end, int type)
 {
 	vec3_t	vec, dist;
-	float	len, size, lifetime;
+	float	len;
+	const int js = r_particle_jstrails.integer && type != rt_grensmoke && type != rt_purify;
+	const particle_trail_t trail = Particle_Trail (type, js);
 	int			j;
 	particle_t	*p;
 	static int tracercount;
 
 	VectorSubtract (end, start, vec);
-	len = VectorNormalizeFast (vec);
-	dist[0] = vec[0];
-	dist[1] = vec[1];
-	dist[2] = vec[2];
-	size = 1;
-	lifetime = 2;
-	switch (type)
-	{
-		case 9:
-		// Spit
-			break;
-
-		case 8:
-		// Ice
-			size *= 5 * 3;
-			dist[0] *= 5 * 3;
-			dist[1] *= 5 * 3;
-			dist[2] *= 5 * 3;
-			break;
-
-		case rt_acidball:
-		// Ice
-			size = 5;
-			lifetime = .8;
-			break;
-
-		case rt_grensmoke:
-			size = 5;
-			VectorScale (dist, 5, dist);
-			break;
-
-		case rt_purify:
-			size = 5;
-			lifetime = .5;
-			VectorScale (dist, 5, dist);
-			break;
-
-		default:
-			size = 3;
-			dist[0] *= 3;
-			dist[1] *= 3;
-			dist[2] *= 3;
-			break;
-	}
+	len = js ? VectorNormalize (vec) : VectorNormalizeFast (vec);
+	VectorScale (vec, trail.step, dist);
 
 	while (len > 0)
 	{
-		len -= size;
+		len -= trail.cost;
 
 		p = AllocParticle();
 		if (!p)
 			return;
 
 		VectorClear (p->vel);
-		p->die = cl.time + lifetime;
+		p->die = cl.time + trail.lifetime;
 
 		switch (type)
 		{
@@ -1420,7 +1387,6 @@ void R_RocketTrail (vec3_t start, vec3_t end, int type)
 				p->color = 134 + (rand() & 7);
 				for (j = 0; j < 3; j++)
 					p->org[j] = start[j] + ((rand() % 6) - 3);
-				len -= size;
 				break;
 
 			case rt_bloodshot:
@@ -1429,7 +1395,6 @@ void R_RocketTrail (vec3_t start, vec3_t end, int type)
 				p->color = 136 + (rand() & 5);
 				for (j = 0; j < 3; j++)
 					p->org[j] = start[j] + ((rand() & 3) - 2);
-				len -= size;
 				break;
 
 			case rt_voor_trail:
@@ -1927,6 +1892,7 @@ static void R_DrawParticles_Real (qboolean showtris)
     particle_t      *p;
     int             color;
     qboolean        square = !gl_particles.integer && !showtris;
+    GLuint          atlas = square ? 0 : R_JSParticleTexture ();
 #define SCALE_BASE  ((p->type == pt_snow) ? p->count/10 : 1)
 
     if (!active_particles)
@@ -1953,7 +1919,7 @@ static void R_DrawParticles_Real (qboolean showtris)
      * Reported against SoT by Garrett; uhexen2-2rxl. */
     if (!showtris)
     {
-    R_BindTextureSlot (0, square ? gl_solid_white_texture : particletexture);
+    R_BindTextureSlot (0, square ? gl_solid_white_texture : atlas ? atlas : particletexture);
     R_SetBlend (true);
     /* Inside an OIT pass, OIT_BeginTranslucency already configured the
      * per-buffer blend funcs (accum: ONE/ONE, reveal: ZERO/ONE_MINUS_SRC_COLOR).
@@ -1963,8 +1929,8 @@ static void R_DrawParticles_Real (qboolean showtris)
     GL_SetAlphaThreshold(0.0f);
     }
 
-    VectorScale(vup, 1.5, r_pup);
-    VectorScale(vright, 1.5, r_pright);
+    VectorScale(vup, atlas ? 2.0f : 1.5f, r_pup);
+    VectorScale(vright, atlas ? 2.0f : 1.5f, r_pright);
 
     {
         glprogram_t *prog = showtris ? &gl_shader_flat
@@ -2067,8 +2033,7 @@ static void R_DrawParticles_Real (qboolean showtris)
             const float *pup = r_pup, *pright = r_pright;
             vec3_t rain_up, rain_side;
 
-            /* Flush batch before overflow (3 verts per particle) */
-            if (GL_ImmCount() >= GL_IMM_MAX_VERTS - 3)
+            if (GL_ImmCount() >= GL_IMM_MAX_VERTS - (atlas ? 6 : 3))
             {
                 GL_ImmEnd(GL_TRIANGLES, prog);
                 GL_ImmBegin();
@@ -2085,6 +2050,31 @@ static void R_DrawParticles_Real (qboolean showtris)
             scale = (p->org[0] - r_origin[0])*vpn[0] +
                     (p->org[1] - r_origin[1])*vpn[1] +
                     (p->org[2] - r_origin[2])*vpn[2];
+            if (atlas)
+            {
+                /* Clockwise quad. Rain rotates the strip through 90 degrees;
+                 * every flake uses the same scale and sprite. */
+                static const int corners[6] = {0, 1, 3, 0, 3, 2};
+                static const float uv[3][4][2] = {
+                    {{.95f,.05f}, {.95f,.45f}, {.55f,.05f}, {.55f,.45f}},
+                    {{.45f,.05f}, {.45f,.45f}, {.05f,.05f}, {.05f,.45f}},
+                    {{.45f,.55f}, {.05f,.55f}, {.45f,.95f}, {.05f,.95f}}
+                };
+                int tile = p->type == pt_rain ? 2 : p->type == pt_snow ? 1 : 0;
+                vec3_t v[4];
+                scale = scale < 20 ? 1 : 1 + scale * 0.004;
+                VectorCopy(p->org, v[0]);
+                VectorMA(p->org, scale, pup, v[1]);
+                VectorMA(p->org, scale, pright, v[2]);
+                VectorMA(v[1], scale, pright, v[3]);
+                for (i = 0; i < 6; ++i)
+                {
+                    int k = corners[i];
+                    GL_ImmTexCoord2f(uv[tile][k][0], uv[tile][k][1]);
+                    GL_ImmVertex3f(v[k][0], v[k][1], v[k][2]);
+                }
+                continue;
+            }
             if (scale < 20)
                 scale = SCALE_BASE;
             else
@@ -2642,6 +2632,8 @@ void R_UpdateParticles (void)
 			break;
 
 		case pt_ice:
+			if (r_particle_adv.value == 1)
+				Particle_IceToSnow (p);
 			p->ramp += time4;
 			if ((int)p->ramp >= 16)
 				p->die = -1;

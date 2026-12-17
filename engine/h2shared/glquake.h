@@ -214,6 +214,7 @@ typedef struct
 
 /* gl texture objects */
 extern	GLuint		particletexture;
+GLuint R_JSParticleTexture (void);
 extern	GLuint		lightmap_textures[MAX_LIGHTMAPS];
 extern	GLuint		playertextures[MAX_CLIENTS];
 extern	GLuint		gl_extra_textures[MAX_EXTRA_TEXTURES];	// generic textures for models
