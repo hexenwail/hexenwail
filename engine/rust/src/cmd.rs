@@ -430,7 +430,8 @@ static LEGACY_CMDS: [&[u8]; 14] = [
 #[no_mangle]
 pub unsafe extern "C" fn Cbuf_Init() {
     // SZ_Init allocates through Hunk_AllocName when given a NULL buffer.
-    SZ_Init(&raw mut CMD_TEXT, core::ptr::null_mut(), 8192);
+    // A config can include archived switches from multiple mods (#904).
+    SZ_Init(&raw mut CMD_TEXT, core::ptr::null_mut(), 64 * 1024);
 }
 
 /// `Cbuf_Clear`
