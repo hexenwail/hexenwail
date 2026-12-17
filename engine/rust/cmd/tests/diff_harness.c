@@ -1108,19 +1108,23 @@ static void scenario_startup(void)
  * used to leave a PAK-only desktop client without binds or +commands. */
 static void scenario_client_startup(void)
 {
-	static char *args[] = {"hexenwail", "+alias", "from_args", "echo"};
+	static char *args[] = {"hexenwail", "+mark_args"};
 
 	guarded("Cbuf_Init", cur->Cbuf_Init);
 	guarded("Cmd_Init", cur->Init);
-	host_parms->argc = 4;
+	host_parms->argc = sizeof args / sizeof args[0];
 	host_parms->argv = args;
-	fs_default_cfg = "alias from_defaults echo\n";
-	fs_config_cfg = "alias from_config echo\n";
+
+	/* Each stage calls an alias defined by its predecessor, so running
+	 * every config in the wrong order also fails. */
+	fs_default_cfg = "alias mark_config \"alias from_config echo\"\n";
+	fs_config_cfg = "mark_config\nalias mark_autoexec \"alias from_autoexec echo\"\n";
+	fs_autoexec_cfg = "mark_autoexec\nalias mark_args \"alias from_args echo\"\n";
 	cur->Cbuf_AddText(cur->StartupScript());
 	cur->Cbuf_Execute();
-	check(cur->AliasExists("from_defaults"), "PAK-only startup skipped default.cfg");
-	check(cur->AliasExists("from_config"), "PAK-only startup skipped config.cfg");
-	check(cur->AliasExists("from_args"), "PAK-only startup ignored +commands");
+	check(cur->AliasExists("from_config"), "config.cfg did not run after default.cfg");
+	check(cur->AliasExists("from_autoexec"), "autoexec.cfg did not run after config.cfg");
+	check(cur->AliasExists("from_args"), "+commands did not run after autoexec.cfg");
 
 	/* Change to a mod with its own script; it controls what runs. */
 	fs_file_exists = 1;
