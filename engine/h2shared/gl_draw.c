@@ -1562,6 +1562,26 @@ void Draw_RedString (int x, int y, const char *str)
 	}
 }
 
+static qboolean Draw_CrosshairCoord (int origin, int extent, int canvas, int screen,
+				     float offset, int *coord)
+{
+	int64_t	pixel;
+
+	/* IS_NAN tests the exponent even under -ffast-math.  Compare in double
+	 * because INT_MAX rounds up to 2^31 as a float. */
+	if (IS_NAN (offset) || offset < INT_MIN || (double)offset > INT_MAX)
+		return false;
+
+	/* Truncate the offset separately, as before. Leave room for the built-in
+	 * quad (-7..+9) and glyph (-4..+4), but don't clip to the canvas: a
+	 * much larger TextEff image can still straddle an edge. */
+	pixel = ((int64_t)origin + extent/2) * canvas / screen + (int)offset;
+	if (pixel < INT_MIN + 7 || pixel > INT_MAX - 9)
+		return false;
+	*coord = (int)pixel;
+	return true;
+}
+
 /*
 ================
 Draw_Crosshair
@@ -1583,14 +1603,12 @@ void Draw_Crosshair (void)
 	float		s;
 	int		canvas_w, canvas_h;
 
-	GL_SetCanvas (CANVAS_CROSSHAIR);
-
 	/* The CROSSHAIR canvas uses framebuffer-aligned coords scaled by
 	 * scr_crosshairscale, so map scr_vrect from vid space into the
 	 * canvas's logical pixels. */
 	s = SCR_CalcUIScale (&scr_crosshairscale);
 	{
-		/* Same numbers GL_SetCanvas just used for CANVAS_CROSSHAIR; they
+		/* Same numbers GL_SetCanvas uses for CANVAS_CROSSHAIR; they
 		 * have to agree or the crosshair leaves the view centre.
 		 * uhexen2-a5nn.37 */
 		int	gw, gh;
@@ -1601,8 +1619,11 @@ void Draw_Crosshair (void)
 		canvas_h = (int)(gh / s);
 	}
 
-	x = (scr_vrect.x + scr_vrect.width/2)  * canvas_w / vid.width  + (int)cl_crossx.value;
-	y = (scr_vrect.y + scr_vrect.height/2) * canvas_h / vid.height + (int)cl_crossy.value;
+	if (!Draw_CrosshairCoord (scr_vrect.x, scr_vrect.width, canvas_w, vid.width, cl_crossx.value, &x) ||
+	    !Draw_CrosshairCoord (scr_vrect.y, scr_vrect.height, canvas_h, vid.height, cl_crossy.value, &y))
+		return;
+
+	GL_SetCanvas (CANVAS_CROSSHAIR);
 
 	/* A jsHexen2 TextEff image in place of either built-in one, when
 	 * crosshair_image names a loaded image (#808). */
