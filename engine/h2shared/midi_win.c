@@ -162,9 +162,7 @@ qboolean MIDI_Init(void)
 	if (midi_win_ms.available)
 		return true;
 
-	BGM_RegisterMidiDRV(&midi_win_ms);
-
-	if (safemode || COM_CheckParm("-nomidi"))
+	if (safemode || COM_CheckParm("-nomidi") || COM_CheckParm("-nosound") || COM_CheckParm("-s"))
 		return false;
 
 	hBufferReturnEvent = CreateEvent(NULL, FALSE, FALSE, "uHexen2 Midi: Wait For Buffer Return");
@@ -173,6 +171,7 @@ qboolean MIDI_Init(void)
 	if (mmr != MMSYSERR_NOERROR)
 	{
 		MidiErrorMessageBox(mmr);
+		CloseHandle(hBufferReturnEvent);
 		return false;
 	}
 
@@ -181,6 +180,7 @@ qboolean MIDI_Init(void)
 	midi_paused = false;
 	callback_status = 0;
 	midi_win_ms.available = true;
+	BGM_RegisterMidiDRV(&midi_win_ms);
 
 	Con_Printf("%s initialized.\n", midi_win_ms.desc);
 
@@ -225,22 +225,21 @@ static void *MIDI_Play (const char *filename)
 	midi_file_open = true;
 	callback_status = 0;
 
-	mmr = midiStreamRestart(hStream);
-	if (mmr != MMSYSERR_NOERROR)
-	{
-		MidiErrorMessageBox(mmr);
-		return NULL;
-	}
-
+	/* Set all channels before the first note and leave the new stream
+	   stopped while muted. BGM will resume it when its level rises. */
 	midi_playing = true;
-	midi_paused = false;
-	/* NULL, not (void **)&hStream: the parameter is a slot that
-	 * CHECK_MIDI_ALIVE zeroes to tell BGM the track is gone, and hStream is
-	 * the live HMIDISTRM rather than such a slot -- passing it meant one
-	 * tripped check away from nulling the stream handle itself.  Every other
-	 * caller passes &midi_handle.handle, which BGM has not been given yet at
-	 * this point, so there is nothing to invalidate.  uhexen2-q646 */
-	MIDI_SetVolume (NULL, bgmvolume.value);
+	midi_paused = S_MidiVolume () == 0;
+	MIDI_SetVolume (NULL, S_MidiVolume ());
+	if (!midi_paused)
+	{
+		mmr = midiStreamRestart(hStream);
+		if (mmr != MMSYSERR_NOERROR)
+		{
+			MidiErrorMessageBox(mmr);
+			MIDI_Stop (NULL);
+			return NULL;
+		}
+	}
 
 	return hStream;
 }
@@ -534,7 +533,7 @@ static void MidiVolume_CB (void *param)
 	DWORD channel = packed & (MIDI_CHANNELS - 1);
 
 	volume_cache[channel] = (packed >> 8) & 0x7F;
-	MIDI_SetChannelVolume(channel, (DWORD) (bgmvolume.value * 1000.0f));
+	MIDI_SetChannelVolume(channel, (DWORD) (S_MidiVolume () * 1000.0f));
 }
 
 /* MidiProc
@@ -641,7 +640,7 @@ static void CALLBACK MidiProc(HMIDIIN hMidi, UINT uMsg, DWORD_PTR dwInstance, DW
 				break;
 
 			/* Caching the volume byte and rescaling the channel by
-			 * bgmvolume both move to the main thread: midiOutShortMsg from
+			 * MIDI volume both move to the main thread: midiOutShortMsg from
 			 * inside a MIDI callback can deadlock, and it raced the main
 			 * thread's own midiOutShortMsg calls on the same stream.  A
 			 * dropped APC (queue full) only costs one volume update, so

@@ -23,6 +23,10 @@
 #include "quakedef.h"
 
 cvar_t		bgmvolume = {"bgmvolume", "1", CVAR_ARCHIVE};
+cvar_t		midi_volume = {"midi_volume", "-1", CVAR_ARCHIVE};
+cvar_t		snd_mixspeed = {"snd_mixspeed", STRINGIFY(SND_DEFAULT_SPEED), CVAR_ARCHIVE};
+cvar_t		snd_waterfx = {"snd_waterfx", "1", CVAR_ARCHIVE};
+int		snd_mute_starts;
 cvar_t		bgmtype = {"bgmtype", "cd", CVAR_ARCHIVE};	// cd or midi
 cvar_t		sfxvolume = {"volume", "0.7", CVAR_ARCHIVE};
 cvar_t		precache = {"precache", "1", CVAR_NONE};
@@ -31,6 +35,12 @@ cvar_t		precache = {"precache", "1", CVAR_NONE};
 void S_Init (void)
 {
 	Cvar_RegisterVariable(&precache);
+	Cvar_RegisterVariable(&bgmtype);
+	Cvar_RegisterVariable(&bgmvolume);
+	Cvar_RegisterVariable(&midi_volume);
+	Cvar_RegisterVariable(&sfxvolume);
+	Cvar_RegisterVariable(&snd_mixspeed);
+	Cvar_RegisterVariable(&snd_waterfx);
 	Con_Printf("SOUND: disabled at compile time\n");
 }
 

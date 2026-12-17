@@ -33,7 +33,7 @@ static int		fs_rate = 0;		/* synth render rate; matches shm->speed so S_RawSampl
 static qboolean		fs_paused = false;	/* when set, FMIDI_Advance renders nothing (silence) */
 static qboolean		fs_loop_applied = false;	/* last bgmloop value pushed to the player */
 
-/* Synth output gain is held constant; bgmvolume is applied downstream in
+/* Synth output gain is held constant; MIDI volume is applied downstream in
  * S_RawSamples (see FMIDI_Advance), so applying it here too would double it. */
 #define FS_SYNTH_GAIN		1.0f
 /* Per-write render block (stereo frames).  Kept small so the scratch buffer
@@ -121,6 +121,8 @@ static void FMIDI_SoundFontChanged (cvar_t *var)
 static qboolean FMIDI_Init (void)
 {
 	SF_RegisterCvar();
+	if (!shm || safemode || COM_CheckParm("-nomidi"))
+		return false;
 	Cvar_SetCallback(&snd_soundfont, FMIDI_SoundFontChanged);
 
 	/* suppress FluidSynth's built-in logging */
@@ -141,9 +143,8 @@ static qboolean FMIDI_Init (void)
 	 * FMIDI_Advance) instead of spinning up FluidSynth's own audio thread.
 	 * That thread can fail to reach the device inside the Flatpak sandbox,
 	 * killing MIDI even though SFX/OGG (which use the SDL mixer) play fine.
-	 * shm is set by S_Init, which runs before MIDI_Init; fall back to a sane
-	 * rate if sound failed to start (in which case FMIDI_Advance also bails). */
-	fs_rate = (shm && shm->speed) ? shm->speed : 44100;
+	 * S_Init opened the mixer before MIDI_Init. */
+	fs_rate = shm->speed;
 	fluid_settings_setnum(fs_settings, "synth.sample-rate", (double)fs_rate);
 	fluid_settings_setint(fs_settings, "synth.audio-channels", 1);	/* one stereo pair */
 	/* Advance the song by samples rendered (manual pull), not by a wall-clock
@@ -160,7 +161,7 @@ static qboolean FMIDI_Init (void)
 		return false;
 	}
 
-	/* Fixed gain; bgmvolume is applied in S_RawSamples downstream. */
+	/* Fixed gain; MIDI volume is applied in S_RawSamples downstream. */
 	fluid_synth_set_gain(fs_synth, FS_SYNTH_GAIN);
 
 	/* A missing soundfont is no longer fatal.  Failing init here unregistered
@@ -278,12 +279,13 @@ static void FMIDI_Advance (void **handle)
 {
 	int	bufferSamples;
 	int	frames;
+	float	volume = S_MidiVolume ();
 
 	(void)handle;
 
 	if (!fs_synth || !fs_player || fs_paused || !shm)
 		return;
-	if (bgmvolume.value <= 0)	/* paused-equivalent: emit nothing */
+	if (volume <= 0)	/* paused-equivalent: emit nothing */
 		return;
 	/* "music_loop" can flip bgmloop mid-track; push the change through so
 	 * the toggle takes effect on the current song rather than the next. */
@@ -310,8 +312,7 @@ static void FMIDI_Advance (void **handle)
 		frames = (bufferSamples > FS_RENDER_FRAMES) ? FS_RENDER_FRAMES : bufferSamples;
 
 		fluid_synth_write_s16(fs_synth, frames, fs_buf, 0, 2, fs_buf, 1, 2);
-		/* rate == shm->speed -> no resample; bgmvolume baked in here. */
-		S_RawSamples(frames, fs_rate, 2, 2, (byte *)fs_buf, bgmvolume.value);
+		S_RawSamples(frames, fs_rate, 2, 2, (byte *)fs_buf, volume);
 	}
 }
 
@@ -345,6 +346,7 @@ static void FMIDI_Pause (void **handle)
 	/* With sample-timed playback the song only advances when FMIDI_Advance
 	 * renders; gating on this flag freezes it and emits silence. */
 	fs_paused = true;
+	s_rawend = 0;
 	(void)handle;
 }
 
@@ -356,7 +358,7 @@ static void FMIDI_Resume (void **handle)
 
 static void FMIDI_SetVol (void **handle, float value)
 {
-	/* No-op: bgmvolume is applied in S_RawSamples (FMIDI_Advance); synth gain
+	/* No-op: MIDI volume is applied in S_RawSamples (FMIDI_Advance); synth gain
 	 * stays fixed so volume isn't applied twice. */
 	(void)handle;
 	(void)value;

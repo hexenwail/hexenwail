@@ -7,8 +7,8 @@ CDs. The CD tracks and the MIDI files are the same songs. Hexenwail
 plays the MIDI by default, and plays your CD rips instead when it finds
 them, under the right names, in the right folder.
 
-If you hear nothing, raise Music Volume in Options > Sound. A saved
-volume of zero keeps music muted at startup.
+If you hear nothing, check Music Volume and MIDI Volume in Options >
+Sound. A saved volume of zero keeps that source muted at startup.
 
 
 1. Quick start
@@ -401,6 +401,19 @@ bgm_cfgversion
 bgmvolume <0 to 1>
   Music volume (Options > Sound > Music Volume). Saved in config.cfg.
 
+midi_volume <-1 or 0 to 100>
+  MIDI Volume follows Music Volume by default (-1, Same as Music).
+  Choose a percentage to set MIDI independently. This affects the
+  original MIDI, not a rip that replaces it. Step left past 0% to link
+  them again. The mute command silences and restores both.
+
+snd_mixspeed <8000 to 192000>
+  Sample Rate in Hz, saved for the next launch. Options > Sound offers
+  11025, 22050, 44100 (default) and 48000. A +snd_mixspeed setting takes
+  precedence over config.cfg and is saved like other cvars. -sndspeed
+  overrides that choice for one launch, and -mixspeed wins over both.
+  Type soundinfo to check the rate the mixer actually opened.
+
 -noextmusic
   Command line option. Skips numbered rips and restricts bare song
   names to MIDI, regardless of bgm_extmusic. Does not disable a real
@@ -448,7 +461,8 @@ My rips are ignored and I hear MIDI
 
 No music at all
   - Music Volume is 0. Raise it in Options > Sound. A saved 0 or
-    +bgmvolume 0 on the command line mutes music at startup too.
+    +bgmvolume 0 mutes linked MIDI and other music at startup too.
+    If MIDI Volume is set separately, check it as well.
   - Music Type is None.
   - Look at the startup lines:
       "BGM: MIDI driver: none (midi-named music will not play)"

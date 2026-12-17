@@ -24,6 +24,7 @@
 
 #include "quakedef.h"
 #include "snd_codec.h"
+#include "snd_codeci.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "midi_drv.h"
@@ -35,7 +36,6 @@ qboolean	bgmloop;
 cvar_t		bgm_extmusic = {"bgm_extmusic", "1", CVAR_ARCHIVE};
 
 static qboolean	no_extmusic= false;
-static float	old_volume = -1.0f;
 /* An explicit music/music_stop in the startup script wins. Once the
  * startup stream has stopped it must not come back on returning to a menu. */
 static enum { STARTUP_PENDING, STARTUP_PLAYING, STARTUP_DONE } startup_music;
@@ -105,12 +105,6 @@ static music_handler_t *music_handlers = NULL;
 #define MIDITYPE(x)	(((x) & MIDI_TYPES) != 0)
 #define CDRIP_TYPES	(CODECTYPE_VORBIS | CODECTYPE_MP3 | CODECTYPE_FLAC | CODECTYPE_WAV | CODECTYPE_OPUS)
 #define CDRIPTYPE(x)	(((x) & CDRIP_TYPES) != 0)
-
-typedef struct midi_handle_s
-{
-	void	*handle;
-	midi_driver_t	*driver;
-} midi_handle_t;
 
 /* only one of bgmstream and mid_handle is supposed to be
  * active, not both. */
@@ -347,9 +341,7 @@ static int BGM_Play_mididrv (const char *filename)
 			midi_handle.handle = drv->mididrv_open (filename);
 			if (midi_handle.handle != NULL)
 			{
-				midi_handle.driver = drv;
-				if (bgmvolume.value == 0.0f) /* don't bother advancing */
-					drv->mididrv_pause(&midi_handle.handle);
+				BGM_MidiOpened (&midi_handle, drv);
 				return 0;
 			}
 		}
@@ -893,7 +885,7 @@ void BGM_Stop (void)
 void BGM_Pause (void)
 {
 	if (midi_handle.handle)
-		midi_handle.driver->mididrv_pause (& midi_handle.handle);
+		BGM_MidiPause (&midi_handle, true);
 	if (bgmstream)
 	{
 		if (bgmstream->status == STREAM_PLAY)
@@ -904,7 +896,7 @@ void BGM_Pause (void)
 void BGM_Resume (void)
 {
 	if (midi_handle.handle)
-		midi_handle.driver->mididrv_resume (& midi_handle.handle);
+		BGM_MidiPause (&midi_handle, false);
 	if (bgmstream)
 	{
 		if (bgmstream->status == STREAM_PAUSE)
@@ -921,12 +913,16 @@ static void BGM_UpdateStream (void)
 	int	fileBytes;
 	int	frameBytes;
 	byte	raw[16384];
+	/* Select by the codec actually playing: a map's MIDI name may
+	   resolve to an external rip, and a CD remap may resolve to MIDI. */
+	float	volume = bgmstream->codec->type == CODECTYPE_MID ? S_MidiVolume () : bgmvolume.value;
 
-	if (bgmstream->status != STREAM_PLAY)
+	if (volume <= 0)
+	{
+		s_rawend = 0;
 		return;
-
-	/* don't bother playing anything if musicvolume is 0 */
-	if (bgmvolume.value <= 0)
+	}
+	if (bgmstream->status != STREAM_PLAY)
 		return;
 
 	/* The codecs hand us whatever rate the file claims -- a 384 kHz
@@ -993,7 +989,7 @@ static void BGM_UpdateStream (void)
 			S_RawSamples(fileSamples, bgmstream->info.rate,
 							bgmstream->info.width,
 							bgmstream->info.channels,
-							raw, bgmvolume.value);
+							raw, volume);
 			did_rewind = false;
 			if (s_rawend == before)
 			{
@@ -1044,24 +1040,8 @@ void BGM_Update (void)
 {
 	if (startup_music == STARTUP_PLAYING && !BGM_AllowStartupMusic ())
 		BGM_Stop ();
-	if (old_volume != bgmvolume.value)
-	{
-		if (bgmvolume.value < 0)
-			Cvar_SetQuick (&bgmvolume, "0");
-		else if (bgmvolume.value > 1)
-			Cvar_SetQuick (&bgmvolume, "1");
-		old_volume = bgmvolume.value;
-		if (midi_handle.handle)
-		{
-			midi_handle.driver->mididrv_setvol (& midi_handle.handle, bgmvolume.value);
-			if (bgmvolume.value == 0.0f) /* don't bother advancing */
-				midi_handle.driver->mididrv_pause (& midi_handle.handle);
-			else
-				midi_handle.driver->mididrv_resume(& midi_handle.handle);
-		}
-	}
 	if (midi_handle.handle)
-		midi_handle.driver->mididrv_advance (& midi_handle.handle);
+		BGM_UpdateMidi (&midi_handle);
 	if (bgmstream)
 		BGM_UpdateStream ();
 }

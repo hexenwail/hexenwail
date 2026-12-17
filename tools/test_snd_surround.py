@@ -59,6 +59,7 @@ FILES = {
     "sdl": H2 / "snd_sdl.c",
     "alsa": H2 / "snd_alsa.c",
     "bgm": H2 / "bgmusic.c",
+    "midi": H2 / "midi_drv.h",
     "xmp": H2 / "snd_xmp.c",
     "tim": H2 / "snd_timidity.c",
 }
@@ -602,9 +603,7 @@ static int COM_CheckParm (const char *p)
 			return i;
 	return 0;
 }
-static cvar_t snd_mixspeed = {"snd_mixspeed", "44100", 0, 44100.f, 44100};
-static void Cvar_SetValueQuick (cvar_t *v, float f) { v->value = f; v->integer = (int) f; }
-static void Cvar_SetQuick (cvar_t *v, const char *s) { v->value = (float) atof (s); v->integer = atoi (s); }
+cvar_t snd_mixspeed = {"snd_mixspeed", "44100", 0, 44100.f, 44100};
 int desired_speed = 44100, desired_bits = 16, desired_channels = 2;
 const int tryrates[] = { 44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000 };
 const int MAX_TRYRATES = 8;
@@ -645,6 +644,17 @@ int main (void)
 		CHECK (got == cases[i].want && p == cases[i].prints, "\"%s\": %d channels, %d console lines; want %d, %d",
 		       cases[i].args, got, p, cases[i].want, cases[i].prints);
 	}
+	snd_mixspeed.integer = 22050;
+	run ("", &p);
+	CHECK (desired_speed == 22050, "saved rate ignored");
+	run ("-sndspeed 48000", &p);
+	CHECK (desired_speed == 48000, "-sndspeed lost to saved rate");
+	run ("-mixspeed 32000 -sndspeed 48000", &p);
+	CHECK (desired_speed == 32000 && snd_mixspeed.integer == 22050, "-mixspeed precedence or preference clobbered");
+	run ("-mixspeed 96000junk -sndspeed 32000", &p);
+	CHECK (desired_speed == 22050, "malformed or non-whitelisted rate displaced preference");
+	run ("-mixspeed 192001 -sndspeed 48000", &p);
+	CHECK (desired_speed == 48000, "out-of-range override displaced valid switch");
 	if (failures)
 		return 1;
 	printf ("ok\n");
@@ -674,6 +684,7 @@ static int buffersize;
 static SDL_AudioStream *audio_stream;
 static SDL_AudioStream fake;
 static int fake_dev_channels, fake_query_fails, fake_set_fails, fake_get_fails_after_set, fake_did_set;
+static int max_rate = 192000;
 static char conlog[4096];
 
 static void Con_Printf (const char *fmt, ...)
@@ -694,6 +705,7 @@ static SDL_AudioStream *SDL_OpenAudioDeviceStream (SDL_AudioDeviceID id, const S
 						   SDL_AudioStreamCallback cb, void *ud)
 {
 	(void) id; (void) cb; (void) ud;
+	if (spec->freq > max_rate) return NULL;
 	fake.src = *spec;
 	fake.open = 1;
 	return &fake;
@@ -797,6 +809,13 @@ int main (void)
 		free (shm->buffer);
 		shm = NULL;
 	}
+	desired_speed = 48000;
+	max_rate = 44100;
+	CHECK (S_SDL_Init (&d) && shm && shm->speed == 44100, "rejected rate: no fallback");
+	if (shm) free (shm->buffer);
+	shm = NULL;
+	max_rate = 0;
+	CHECK (!S_SDL_Init (&d) && !shm && !audio_stream, "unavailable device left an active mixer");
 	if (failures)
 		return 1;
 	printf ("ok\n");
@@ -814,12 +833,27 @@ int main (void)
 RAW_STUBS = r'''
 typedef enum { STREAM_NONE = -1, STREAM_INIT, STREAM_PAUSE, STREAM_PLAY } stream_status_t;
 typedef struct { int rate, bits, width, channels; } snd_info_t;
-typedef struct { char name[64]; snd_info_t info; stream_status_t status; } snd_stream_t;
+#define CODECTYPE_MID 1
+static struct codec { unsigned type; } codec;
+typedef struct { char name[64]; snd_info_t info; stream_status_t status; struct codec *codec; } snd_stream_t;
 volatile dma_t	*shm;
 static dma_t	dma;
 int		paintedtime, s_rawend;
 portable_samplepair_t	s_rawsamples[MAX_RAW_SAMPLES];
 cvar_t		bgmvolume = {"bgmvolume", "1", 0, 1.f, 1};
+cvar_t		midi_volume = {"midi_volume", "-1", 0, -1.f, -1};
+cvar_t		sfxvolume, sfx_mutedvol, bgm_mutedvol, midi_mutedvol;
+#define CVAR_LOCKED 256
+static void Cvar_UnlockVar (const char *s) { if (!strcmp (s, "midi_volume")) midi_volume.flags &= ~CVAR_LOCKED; }
+static void Cvar_LockVar (const char *s) { if (!strcmp (s, "midi_volume")) midi_volume.flags |= CVAR_LOCKED; }
+static void Cvar_SetValueQuick (cvar_t *v, float f) { if (!(v->flags & CVAR_LOCKED)) v->value = f; }
+static void Cvar_SetQuick (cvar_t *v, const char *s) { Cvar_SetValueQuick (v, (float) atof (s)); }
+static int paused;
+static float gain;
+static void pause_midi (void **p) { paused = 1; }
+static void resume_midi (void **p) { paused = 0; }
+static void advance_midi (void **p) { }
+static void gain_midi (void **p, float v) { gain = v; }
 qboolean	bgmloop = true;
 static snd_stream_t	stream, *bgmstream = &stream;
 static long	reads;
@@ -848,6 +882,10 @@ int main (void)
 	static byte data[64 * 8 * 2];
 	int ni, width, ch;
 
+	midi_driver_t driver = { .mididrv_pause = pause_midi, .mididrv_resume = resume_midi,
+		.mididrv_setvol = gain_midi, .mididrv_advance = advance_midi };
+	midi_handle_t midi = { .handle = &driver };
+	stream.codec = &codec;
 	shm = &dma;
 	dma.speed = 44100;
 	for (ni = 0; ni < 5; ni++)
@@ -872,6 +910,40 @@ int main (void)
 			       ns[ni], width * 8, s_rawend, paintedtime + MAX_RAW_SAMPLES);
 		}
 	}
+	/* Same decoder output, different winning codecs. Only MIDI follows
+	 * the override, even with ordinary music turned all the way down. */
+	stream.info.channels = 2;
+	bgmvolume.value = 0;
+	midi_volume.value = 25;
+	BGM_UpdateStream ();
+	CHECK (!s_rawend, "muted rip retained queued PCM");
+	codec.type = CODECTYPE_MID;
+	BGM_UpdateStream ();
+	CHECK (s_rawend > paintedtime && s_rawsamples[paintedtime & (MAX_RAW_SAMPLES - 1)].left == 0x4040 * 64,
+	       "streamed MIDI did not mix at independent 25%%");
+	midi_volume.flags |= CVAR_LOCKED;
+	S_ToggleMute ();
+	BGM_UpdateStream ();
+	CHECK (!s_rawend && !midi_volume.value, "MIDI-only mute left PCM");
+	CHECK (midi_volume.flags & CVAR_LOCKED, "startup mute leaked the MIDI lock");
+	midi_volume.flags &= ~CVAR_LOCKED;
+	BGM_MidiOpened (&midi, &driver);
+	CHECK (paused, "driver started unmuted");
+	BGM_MidiPause (&midi, false);
+	CHECK (paused, "resume bypassed mute");
+	S_ToggleMute ();
+	BGM_UpdateMidi (&midi);
+	CHECK (!paused && gain == 0.25f && !bgmvolume.value, "driver didn't restore independent gain");
+	BGM_MidiPause (&midi, true);
+	midi_volume.value = -1;
+	BGM_UpdateMidi (&midi);
+	bgmvolume.value = 0.5f;
+	BGM_UpdateMidi (&midi);
+	CHECK (paused && gain == 0.5f, "changing gain bypassed explicit pause or lost linked volume");
+	S_ToggleMute ();
+	S_ToggleMute ();
+	CHECK (midi_volume.value == -1 && S_MidiVolume () == 0.5f, "mute broke linked mode");
+	nprints = 0;	/* don't count mute/unmute feedback as stream warnings */
 	/* S_RawSamples itself, for a stream no caller sends today: it must
 	 * still advance (silently), or the next codec that does hangs. */
 	for (ch = 3; ch <= 8; ch++)
@@ -980,9 +1052,11 @@ def check(cc, s, ref_mix, ref_spat, td):
                      + "#define VectorCopy3(a,b) ((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])\n"
                      + function_body(s["dma"], "SND_SpatializeSurround")
                      + function_body(s["dma"], "SND_Spatialize") + spat_ref + SPAT_MAIN)
-        proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_ProcessCmdline") + PROC_MAIN)
+        proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_ParseMixSpeed")
+                     + function_body(s["dma"], "S_ProcessCmdline") + PROC_MAIN)
         sdl = build(cc, td, "sdl", head + SDL_STUBS + function_body(s["sdl"], "S_SDL_Init") + SDL_MAIN)
         raw = build(cc, td, "raw", head + RAW_STUBS
+                    + s["midi"] + function_body(s["dma"], "S_MuteLevel") + function_body(s["dma"], "S_ToggleMute")
                     + "#define XMP_CHANNELS (%s)\n" % assigned_expr(s["xmp"], "stream->info.channels", "snd_xmp.c")
                     + "#define TIM_CHANNELS (%s)\n" % assigned_expr(s["tim"], "options.channels", "snd_timidity.c")
                     + function_body(s["dma"], "S_RawSamples") + function_body(s["bgm"], "BGM_UpdateStream") + RAW_MAIN)

@@ -442,7 +442,7 @@ Try changes in a running level and put non-saved choices in your own
 | `show_fps`, `gl_fpslimit`, `gl_vsync` | `showfps`, `host_maxfps 72` (a rate, not a switch), `vid_vsync` |
 | `gl_screen_width`, `gl_screen_height`, `vid_describemode` | `vid_width`, `vid_height`, `vid_describemodes`, `vid_describecurrentmode` |
 | `r_menusize` | `scr_menuscale`, `scr_conscale` and `scr_sbarscale` size different parts of the screen |
-| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`; file paths and loop settings can differ |
+| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`, `midi_volume`; file paths and loop settings can differ |
 
 These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
 `joyadvancedupdate` and FMOD driver restart commands have no equivalent.
@@ -507,9 +507,12 @@ the choice to English (`language 0`). `infolist.txt` and `puzzles.txt`
 in that directory fall back separately. This doesn't translate the menus
 or enable Unicode input.
 
-Set `-mixspeed 44100` (or `-sndspeed 44100`) in the launcher to keep a
-sample rate across restarts. Audio opens before the config runs. MIDI
-shares `bgmvolume` with other music; `volume` controls sound effects.
+In **Options → Sound**, set **Sample Rate** (`snd_mixspeed`, the counterpart
+of `s_samplerate`) and restart the game. The default is 44100 Hz. `-mixspeed`
+overrides `-sndspeed`, which overrides the saved rate for that launch only.
+Use `soundinfo` to see the active rate. **MIDI Volume** (`midi_volume`, 0–100%)
+follows `bgmvolume` by default (`-1`, or step left past 0%); `volume`
+controls sound effects.
 Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
 MCI CD playback on SDL3. Put `trackNN.ogg` or `trackNN.mp3` in
 `music/hexen2/` or `music/portal/`. `music/menu.ogg` or `music/menu.mp3`
@@ -862,8 +865,7 @@ hexenwail -sndchannels 4     # quad (4.0)
 ```
 
 `2` is the default and plays exactly as before; `-sndmono` still wins over
-`-sndchannels`. It is a startup switch and not a cvar because the audio device
-opens before any config runs, the same reason `-mixspeed` is one.
+`-sndchannels`. Unlike Sample Rate, the speaker layout is a launcher setting only.
 
 Each sound is panned between the two speakers either side of it (constant
 power, so it does not get louder or quieter as it moves around you), with the

@@ -5598,12 +5598,15 @@ enum
 {
 	SND_MUSICTYPE = 0,
 	SND_MUSICVOL,
+	SND_MIDIVOL,
 	SND_SFXVOL,
 	SND_WATERFX,
+	SND_RATE,
 	SND_ITEMS
 };
 
 static int	sound_cursor;
+enum { SND_SLIDER_X = 176 };
 
 static void M_Menu_Sound_f (void)
 {
@@ -5684,6 +5687,40 @@ static void M_Sound_AdjustSliders (int dir)
 		else if (f > 1)	f = 1;
 		Cvar_SetValue ("bgmvolume", f);
 		break;
+	case SND_MIDIVOL:
+		f = midi_volume.value;
+		if (f < 0)
+			f = dir < 0 ? 100 : 0;
+		else if ((dir < 0 && f == 0) || (dir > 0 && f == 100))
+			f = -1;
+		else
+		{
+			f += dir * 10;
+			if (f < 0)	f = 0;
+			if (f > 100)	f = 100;
+		}
+		Cvar_SetValue ("midi_volume", f);
+		break;
+	case SND_RATE:
+		{
+			static const int rates[] = {11025, 22050, 44100, 48000};
+			int count = (int)(sizeof(rates) / sizeof(rates[0]));
+			/* A custom console rate steps to its nearest neighbour. */
+			if (dir < 0)
+			{
+				for (i = count-1; i >= 0 && rates[i] >= snd_mixspeed.integer; --i)
+					;
+				if (i < 0) i = count-1;
+			}
+			else
+			{
+				for (i = 0; i < count && rates[i] <= snd_mixspeed.integer; ++i)
+					;
+				if (i == count) i = 0;
+			}
+			Cvar_SetValue ("snd_mixspeed", rates[i]);
+		}
+		break;
 	case SND_SFXVOL:
 		f = sfxvolume.value + dir * 0.1;
 		if (f < 0)	f = 0;
@@ -5706,24 +5743,35 @@ static void M_Sound_Draw (void)
 	ScrollTitle("gfx/menu/title3.lmp");
 	M_PrintWhite (96, 72, "Sound Options");
 
-	M_Print (76, 92 + 8*SND_MUSICTYPE,	"Music Type    :");
-	M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE,
+	M_Print (32, 92 + 8*SND_MUSICTYPE,	"Music Type    :");
+	M_PrintWhite (SND_SLIDER_X, 92 + 8*SND_MUSICTYPE,
 		m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0)].label);
 
-	M_Print (76, 92 + 8*SND_MUSICVOL,	"Music Volume  :");
+	M_Print (32, 92 + 8*SND_MUSICVOL,	"Music Volume  :");
 	r = bgmvolume.value;
-	M_DrawSliderValue (220, 92 + 8*SND_MUSICVOL, r, "%.0f%%", r * 100);
+	M_DrawSliderValue (SND_SLIDER_X, 92 + 8*SND_MUSICVOL, r, "%.0f%%", r * 100);
 
-	M_Print (76, 92 + 8*SND_SFXVOL,	"Sound Volume  :");
+	M_Print (32, 92 + 8*SND_MIDIVOL,	"MIDI Volume   :");
+	r = midi_volume.value;
+	if (r < 0)
+		M_PrintWhite (SND_SLIDER_X, 92 + 8*SND_MIDIVOL, "Same as Music");
+	else
+		M_DrawSliderValue (SND_SLIDER_X, 92 + 8*SND_MIDIVOL, r / 100, "%.0f%%", r);
+
+	M_Print (32, 92 + 8*SND_SFXVOL,	"Sound Volume  :");
 	r = sfxvolume.value;
-	M_DrawSliderValue (220, 92 + 8*SND_SFXVOL, r, "%.0f%%", r * 100);
+	M_DrawSliderValue (SND_SLIDER_X, 92 + 8*SND_SFXVOL, r, "%.0f%%", r * 100);
 
-	M_Print (76, 92 + 8*SND_WATERFX,	"Water Muffle  :");
+	M_Print (32, 92 + 8*SND_WATERFX,	"Water Muffle  :");
 	r = snd_waterfx.value;
-	M_DrawSliderValue (220, 92 + 8*SND_WATERFX, r / 2, "%.0f%%", r * 50);
+	M_DrawSliderValue (SND_SLIDER_X, 92 + 8*SND_WATERFX, r / 2, "%.0f%%", r * 50);
+
+	M_Print (32, 92 + 8*SND_RATE,	"Sample Rate   :");
+	M_PrintWhite (SND_SLIDER_X, 92 + 8*SND_RATE, va ("%d Hz", snd_mixspeed.integer));
+	M_PrintWhite (32, 148, "Rate applies on game restart");
 
 	{ int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, SND_ITEMS); if (h >= 0) sound_cursor = h; }
-	M_DrawCharacter (64, 92 + sound_cursor*8, 12+((int)(realtime*4)&1));
+	M_DrawCharacter (20, 92 + sound_cursor*8, 12+((int)(realtime*4)&1));
 }
 
 static void M_Sound_Key (int k)
@@ -11958,6 +12006,7 @@ static const menuslider_t	disp_sliders[] =
 static const menuslider_t	snd_sliders[] =
 {
 	{ SND_MUSICVOL,		"bgmvolume",	0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
+	{ SND_MIDIVOL,		"midi_volume",	0.0f, 100.f,	-1.f, 100.f,	1.f, NULL, true },
 	{ SND_SFXVOL,		"volume",	0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
 	{ SND_WATERFX,		"snd_waterfx",	0.0f, 2.0f,	0.0f, 2.0f,	0.1f, NULL },
 };
@@ -12004,7 +12053,8 @@ static const menuslider_t	gpad_sliders[] =
 };
 
 static const menusliderset_t	disp_sliderset = MENU_SLIDERSET (disp_sliders, display_cursor, M_Display_IsSkip);
-static const menusliderset_t	snd_sliderset = MENU_SLIDERSET (snd_sliders, sound_cursor, NULL);
+static const menusliderset_t	snd_sliderset =
+	{ snd_sliders, (int)(sizeof(snd_sliders) / sizeof(snd_sliders[0])), &sound_cursor, SND_SLIDER_X, NULL };
 static const menusliderset_t	rend_sliderset = MENU_SLIDERSET (rend_sliders, rendering_cursor, M_Rendering_IsSkip);
 static const menusliderset_t	gfx_sliderset = MENU_SLIDERSET (gfx_sliders, graphics_cursor, M_Graphics_IsSkip);
 static const menusliderset_t	game_sliderset = MENU_SLIDERSET (game_sliders, game_cursor, M_Game_IsSkip);

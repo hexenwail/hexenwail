@@ -988,10 +988,10 @@ elseif(UNIX)
     find_package(PkgConfig)
     # -DUSE_FLUIDSYNTH=OFF makes the fallback arm reachable on machines that
     # do have FluidSynth, which is the only way to exercise it in a test.
-    if(PKG_CONFIG_FOUND AND USE_FLUIDSYNTH)
+    if(USE_SOUND AND PKG_CONFIG_FOUND AND USE_FLUIDSYNTH)
         pkg_check_modules(FLUIDSYNTH fluidsynth)
     endif()
-    if(FLUIDSYNTH_FOUND)
+    if(USE_SOUND AND FLUIDSYNTH_FOUND)
         list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_fluid.c)
         set(SOUNDFONT_SOURCES ${COMMONDIR}/soundfont.c)
         include_directories(${FLUIDSYNTH_INCLUDE_DIRS})
@@ -1640,7 +1640,7 @@ elseif(UNIX)
 endif()
 
 # FluidSynth MIDI
-if(FLUIDSYNTH_FOUND)
+if(USE_SOUND AND FLUIDSYNTH_FOUND)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_LIBRARIES})
     target_include_directories(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_INCLUDE_DIRS})
 endif()
