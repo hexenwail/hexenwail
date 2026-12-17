@@ -107,8 +107,11 @@ Their declarations are in `engine/h2shared/soft_web.h` and
 
 In **Display → Rendering**, **Particles** turns particle drawing on or off
 without changing the GL renderer's Round/Square choice. **Muzzle Flashes**
-controls the muzzle light and acid flash sprite. The software renderer has
-no glow orbs or glow intensity setting.
+controls the muzzle light and acid flash sprite. **Wall Torch DLs** controls
+dynamic lights on live torch entities, including models added through
+[`r_dlight_model_list`](../MODELPIMP.md#adding-your-own-light-casting-models-r_dlight_model_list).
+It does not change baked lighting on static scenery. The software renderer
+has no glow orbs or glow intensity setting.
 
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
