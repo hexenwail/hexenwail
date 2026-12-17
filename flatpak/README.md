@@ -38,13 +38,13 @@ flatpak run io.github.hexenwail.hexenwail
 
 ## Game Data
 
-Place your Hexen II game data in
-`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/`:
-- `pak0.pak` (required)
-- `pak1.pak` (required)
+Copy the **contents** of your retail Hexen II `data1` folder to
+`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/`. Keep the loose
+files (`PROGS.DAT`, `PROGS2.DAT`, `Hexen.rc`, `Strings.txt`) alongside
+`pak0.pak` and `pak1.pak`. The paks alone cannot start a map.
 
-For Portal of Praevus, add
-`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/portals/pak3.pak`.
+For Portal of Praevus, copy the entire `portals` folder to
+`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/` alongside `data1`.
 
 That is the host side of the sandbox's `--persist=.hexen2`: inside the
 sandbox it is `~/.hexen2`, but the app cannot see your real `~/.hexen2`.

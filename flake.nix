@@ -322,8 +322,8 @@
                 the definitive Hexen II engine. SDL3, GLSL shaders, gamepad support,
                 and a clean codebase for Linux and Windows.
 
-                Note: This package only provides the game engine. You need the original
-                game data files (pak0.pak, pak1.pak) from the commercial game to play.
+                For retail play, supply the complete Hexen II data1 directory,
+                including loose game files as well as the paks.
               '';
               homepage = "https://github.com/hexenwail/hexenwail";
               license = licenses.gpl2Plus;
@@ -555,8 +555,8 @@
                 Headless Hexen II server built from the shared engine sources
                 with -DSERVERONLY: no renderer, video, sound or input.
 
-                Note: you still need the original game data files (pak0.pak,
-                pak1.pak) from the commercial game to host a server.
+                Supply the complete retail data1 directory, including the loose
+                gamecode as well as the paks, to host a server.
               '';
               mainProgram = "h2ded";
             };
@@ -2181,9 +2181,12 @@ That builds against your own nixpkgs, so the binary's rpaths point at store
 paths you actually have.  A prebuilt Nix-store binary could not.
 
 No game data is included -- Hexenwail is an engine and ships no Raven content.
-Put a "data1" directory (pak0.pak, pak1.pak) from a GOG, Steam or disc copy of
-Hexen II in that folder.  If you don't own it, each zip carries a helper that
-downloads the free 1997 three-level demo, verifies it and creates data1:
+Copy the entire retail data1 folder from GOG, Steam or disc into that folder.
+If data1 already exists, copy its contents directly into data1, not data1/data1.
+Keep PROGS.DAT, PROGS2.DAT, Hexen.rc and Strings.txt alongside the paks.
+For Portal of Praevus, copy the entire portals folder alongside data1.
+For the free 1997 three-level demo instead, start in a separate folder
+without retail data. Each zip includes a helper to download and verify it:
 
 - Windows: get_demo.cmd, beside hexenwail.exe; double-click it.
 - Linux: linux-x86_64/get_demo.sh [folder]; data1 goes into the folder

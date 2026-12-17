@@ -52,8 +52,8 @@ Requires OpenGL 4.3 (2012+), SDL3, libvorbis, libogg, libopus, opusfile, libxmp.
 ALSA and FluidSynth are optional; without FluidSynth (or without a soundfont)
 there is no MIDI music on Linux.
 
-Hexenwail ships no game assets. You need `data1/pak0.pak` and `data1/pak1.pak`
-from a retail copy to run anything.
+Hexenwail ships no game assets. For retail play, use the complete `data1`
+directory, including the loose gamecode and startup files, not just the paks.
 
 ## What CI will check
 
