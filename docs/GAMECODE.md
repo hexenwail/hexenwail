@@ -314,9 +314,11 @@ Two consequences:
    gamecode the way it would in Quake. This is why the release bundle stages the
    files for a deliberate copy instead of overlaying `data1/` directly — on
    Windows an overlay would destroy the retail gamecode at unzip time.
-2. **A fresh install made only from `pak0.pak` + `pak1.pak` has no gamecode
-   at all** and cannot start a map. Anyone assembling `data1/` by hand needs
-   the loose files too.
+2. **The two retail v1.11 paks contain no gamecode.** In `data1`, Bundled
+   mode can supply both missing programs, including `progs2.dat` for maps
+   selected by `maplist.txt`. A missing base string table falls back to
+   `gamecode/res/h2/strings.txt` compiled into the engine. For vanilla
+   gamecode or an engine without bundled programs, keep the loose files.
 
 ### Case: our lowercase `progs.dat` beats retail's `PROGS.DAT`, deterministically
 

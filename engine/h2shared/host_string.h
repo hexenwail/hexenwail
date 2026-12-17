@@ -24,6 +24,9 @@
 
 extern	int		host_string_count;
 
+#ifndef H2W
+char *Host_RetailStrings (qboolean use_malloc, long *size);
+#endif
 void Host_LoadStrings (void);
 void Host_ClearStrings (void);
 int Host_ParseStrings (char *data, qboolean caret_newlines);

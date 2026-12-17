@@ -242,7 +242,7 @@ jobs:
             echo "- **Linux AppImage** — \`chmod +x\` it and put it beside \`data1/\`, or run it with \`--get-demo\`. The default data location is \`~/.local/share/hexen2/\` (under \`XDG_DATA_HOME\` if set to an absolute path). An existing \`~/.hexen2/\` takes precedence."
             echo "- **Windows x86_64** — extract into your Hexen II folder, beside \`data1/\`, then run \`hexenwail.exe\`. For the free demo, see \`BUILD_INFO.txt\`."
             echo ""
-            echo "For retail play, keep the complete contents of \`data1/\`, including loose files such as \`PROGS.DAT\` and \`Hexen.rc\`. The two paks alone cannot start a map. For Portal of Praevus, add the complete \`portals/\` folder beside \`data1/\`."
+            echo "With Bundled gamecode, retail v1.11 needs only \`data1/pak0.pak\` and \`data1/pak1.pak\`. Keep the loose files for original gamecode. For Portal of Praevus, add the complete \`portals/\` folder beside \`data1/\`."
             echo ""
             echo "### Compiled gamecode — included, and already in use"
             echo ""
