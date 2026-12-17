@@ -125,6 +125,10 @@ static qboolean S_TIMIDITY_CodecInitialize (void)
 	err = -1;
 	#if (LIBTIMIDITY_VERSION >= 0x000208L)
 	SF_RegisterCvar();
+	#endif
+	if (COM_CheckParm("-nomidi"))
+		return false;
+	#if (LIBTIMIDITY_VERSION >= 0x000208L)
 	/* SF2 is the format we actually ship, and it is the same file FluidSynth
 	 * uses, so prefer it over timidity.cfg -- that describes GUS patch sets,
 	 * which are a different format we bundle nowhere.  Env var stays the

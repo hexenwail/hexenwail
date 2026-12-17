@@ -624,6 +624,9 @@ GLuint GL_LoadTexture (const char *identifier, byte *data,
  * the alpha test is supposed to make crisp.  Ironwail 1011ff8 / 74d8e74;
  * uhexen2-r7zu. */
 #define	TEX_UNCOMPRESSED	(1 << 18)
+/* UI sampler overrides; retain TEX_NEAREST/TEX_LINEAR as the native mode. */
+#define	TEX_UI_FONT		(1 << 19)
+#define	TEX_UI_PIC		(1 << 20)
 
 /* Block-compressed internal formats, for the DDS/KTX replacement path
  * (uhexen2-0vgo.5).  Spelled out here rather than taken from the system GL

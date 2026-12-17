@@ -50,6 +50,9 @@ void Draw_TransPic (int x, int y, qpic_t *pic);
 void Draw_TransPicCropped (int x, int y, qpic_t *pic);
 void Draw_ConsoleBackground (int lines);
 void Draw_Crosshair (void);
+#ifdef GLQUAKE
+void Draw_CrosshairPreview (int x, int y, int extent);
+#endif
 
 /* The web builds publish the same extended 2D API as the GL build: the WebGL2
  * configuration because it *is* the GL renderer, the software configuration
@@ -94,7 +97,7 @@ void Draw_MenuBackdrop (void);	/* full-screen conback for main-menu backdrop */
 #endif
 
 void Draw_Character (int x, int y, unsigned int num);
-void Draw_SetPicAlpha (float a);	/* GL: pic alpha for scr_sbaralpha (GitHub #83); caller restores to 1 */
+void Draw_SetPicAlpha (float a);	/* GL: HUD picture opacity; caller restores to 1 */
 void Draw_SetCharacterAlpha (float a);	/* per-quad alpha for Draw_Character/String; caller restores to 1 */
 void Draw_String (int x, int y, const char *str);
 void Draw_SmallCharacter (int x, int y, int num);
@@ -134,11 +137,10 @@ void GL_SetCanvas (canvastype newcanvas);
 /* Logical size of the fixed 320-wide UI canvases, in canvas units.
    CANVAS_SBAR is anchored to the bottom of the screen and horizontally
    centred; CANVAS_MENU is anchored to the top and horizontally centred.
-   The status bar canvas is tall enough for the bumps above the main bar
-   and for the lower info bar that drops down on showinfo -- it must match
-   BAR_BUMP_HEIGHT + BAR_TOP_HEIGHT + BAR_BOTTOM_HEIGHT in sbar.c. */
+   The status bar canvas must fit the inventory strip and its selector
+   above the fully extended bar, not just the 23-unit skulls. */
 #define UI_CANVAS_WIDTH		320
-#define UI_SBAR_CANVAS_HEIGHT	(23 + 46 + 98)
+#define UI_SBAR_CANVAS_HEIGHT	(12 + 37 + 46 + 98)
 
 extern cvar_t scr_sbarscale;
 extern cvar_t scr_menuscale;

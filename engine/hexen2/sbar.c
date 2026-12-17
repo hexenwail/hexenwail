@@ -29,7 +29,9 @@
 #define BAR_BOTTOM_HEIGHT		98.0
 #define BAR_TOTAL_HEIGHT		(BAR_TOP_HEIGHT+BAR_BOTTOM_HEIGHT)
 #define BAR_BUMP_HEIGHT			23.0
-#define SBAR_TOTAL_HEIGHT	(BAR_BUMP_HEIGHT + BAR_TOP_HEIGHT + BAR_BOTTOM_HEIGHT)
+#define INV_ICON_LIFT			37
+#define INV_SELECTOR_LIFT		12
+#define SBAR_TOTAL_HEIGHT	(INV_SELECTOR_LIFT + INV_ICON_LIFT + BAR_TOTAL_HEIGHT)
 #define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 #define INVENTORY_DISPLAY_TIME		4
 
@@ -106,13 +108,13 @@ static float BarTargetHeight;
 static cvar_t BarSpeed = {"barspeed", "5", CVAR_NONE};
 static cvar_t DMMode = {"dm_mode", "1", CVAR_ARCHIVE};
 cvar_t sbtrans = {"sbtrans", "0", CVAR_ARCHIVE};	/* the software renderer's levels */
-/* Ironwail's scr_sbaralpha, for the GL renderer, which never read sbtrans
- * (only draw.c does).  The bottom bar only -- the bar, its top bumps, its
- * numbers and the lower bar -- by the decision on GitHub #83: the edge ring and
- * artifact indicators, the inventory strip, the deathmatch overlays and the
- * minimal full-screen HUD stay opaque.  Default 1, not upstream's 0.75: Hexen
- * II's bar is ornate art and has always been solid. */
+/* Separate from sbtrans (software). Edge indicators and scoreboards
+ * stay opaque, and existing scr_sbaralpha configs still affect only the bar. */
 cvar_t scr_sbaralpha = {"scr_sbaralpha", "1", CVAR_ARCHIVE};
+#ifdef GLQUAKE
+static cvar_t scr_minialpha = {"scr_minialpha", "1", CVAR_ARCHIVE};
+static cvar_t scr_inventoryalpha = {"scr_inventoryalpha", "1", CVAR_ARCHIVE};
+#endif
 static cvar_t dmtrans = {"dmtrans", "0", CVAR_ARCHIVE};
 static cvar_t hide_hud = {"hide_hud", "0", CVAR_NONE};
 
@@ -215,6 +217,10 @@ void Sbar_Init(void)
 	Cvar_RegisterVariable(&DMMode);
 	Cvar_RegisterVariable(&sbtrans);
 	Cvar_RegisterVariable(&scr_sbaralpha);
+#ifdef GLQUAKE
+	Cvar_RegisterVariable(&scr_minialpha);
+	Cvar_RegisterVariable(&scr_inventoryalpha);
+#endif
 	Cvar_RegisterVariable(&dmtrans);
 	Cvar_RegisterVariable(&BarSpeed);
 	Cvar_RegisterVariable(&hide_hud);
@@ -228,26 +234,13 @@ void Sbar_Init(void)
 //
 //==========================================================================
 
-/* The bar's pics and glyphs at scr_sbaralpha, or back to opaque.  GL only:
- * the software renderer has sbtrans, and its Draw_SetCharacterAlpha stipples,
- * which would fade the bar's numbers but not its art.  GitHub #83. */
-static void Sbar_BarAlpha (qboolean on)
+#ifdef GLQUAKE
+static void Sbar_SetAlpha (float a)
 {
-#if defined(GLQUAKE)
-	float	a = 1.0f;
-
-	if (on)
-	{
-		a = scr_sbaralpha.value;
-		if (a < 0.0f) a = 0.0f;
-		if (a > 1.0f) a = 1.0f;
-	}
 	Draw_SetPicAlpha (a);
 	Draw_SetCharacterAlpha (a);
-#else
-	(void) on;
-#endif
 }
+#endif
 
 int Sbar_Draw(void)
 {
@@ -318,11 +311,11 @@ int Sbar_Draw(void)
 	/* The skulls extend above the bar, even while it slides. Count them
 	 * on cached software frames too: the art is still on screen. */
 #ifdef GLQUAKE
+	Sbar_SetAlpha (scr_sbaralpha.value);
 	if (scr_sbaralpha.value > 0)
 #endif
 		occupied = q_max (occupied, UI_SBAR_CANVAS_HEIGHT - SBAR_Y((int)-BAR_BUMP_HEIGHT));
 
-	Sbar_BarAlpha (true);
 	Sbar_DrawTransPic(0, -23, Draw_CachePic("gfx/topbumpl.lmp"));
 	Sbar_DrawTransPic(138, -8, Draw_CachePic("gfx/topbumpm.lmp"));
 	Sbar_DrawTransPic(269, -23, Draw_CachePic("gfx/topbumpr.lmp"));
@@ -333,7 +326,7 @@ int Sbar_Draw(void)
 #ifndef GLQUAKE
 	if (sb_updates >= vid.numpages)
 	{
-		Sbar_BarAlpha (false);
+		/* Software keeps the previously drawn bar. */
 		return occupied;
 	}
 #endif
@@ -346,9 +339,19 @@ int Sbar_Draw(void)
 
 	if (BarHeight < 0 && scr_viewsize.integer <= 120)
 	{
-		Sbar_BarAlpha (false);	/* the minimal HUD is not the bar */
 		SetChainPosition(cl.v.health, cl.v.max_health, true);
+#ifdef GLQUAKE
+		if (scr_minialpha.value <= 0)
+		{
+			Sbar_SetAlpha (1);
+			return occupied;
+		}
+		Sbar_SetAlpha (scr_minialpha.value);
+#endif
 		DrawFullScreenInfo();
+#ifdef GLQUAKE
+		Sbar_SetAlpha (1);
+#endif
 		/* Only the selected artifact reaches the right edge. */
 		return cl.inv_selected >= 0 ? q_max (occupied, 30) : occupied;
 	}
@@ -413,7 +416,9 @@ int Sbar_Draw(void)
 	{
 		DrawBarArtifactIcon(144, 3, cl.inv_selected);
 	}
-	Sbar_BarAlpha (false);
+#ifdef GLQUAKE
+	Sbar_SetAlpha (1);
+#endif
 	return occupied;
 }
 
@@ -1412,34 +1417,34 @@ static int DrawArtifactInventory(void)
 		return 0;
 	}
 
-	if (BarHeight < 0)
-		y = BarHeight-34;
-	else
-		y = -37;
+#ifdef GLQUAKE
+	/* Even a hidden strip must still time out and commit the selection. */
+	if (scr_inventoryalpha.value <= 0)
+		return 0;
+	Sbar_SetAlpha (scr_inventoryalpha.value);
+#endif
+	/* The mini HUD's three health digits reach x=77. Fit all six
+	 * slots between them and the selected artifact at x=288. */
+	x = BarHeight < 0 ? 84 : 64;
+	y = BarHeight < 0 ? BarHeight - 34 : -INV_ICON_LIFT;
 
 	// InvLeft_f and InvRight_f scrolls the inventory as needed - S.A.
-	for (i = 0, x = 64; i < INV_MAX_ICON; i++, x += 33)
+	for (i = 0; i < INV_MAX_ICON; i++, x += 33)
 	{
 		if (i >= cl.inv_count)
 			break;
 
 		if ((cl.inv_startpos + i) % cl.inv_count == cl.inv_selected)
 		{ // Highlight icon
-			Sbar_DrawTransPic(x+9, y-12, Draw_CachePic("gfx/artisel.lmp"));
+			Sbar_DrawTransPic(x+9, y-INV_SELECTOR_LIFT, Draw_CachePic("gfx/artisel.lmp"));
 		}
 		DrawBarArtifactIcon(x, y, (cl.inv_startpos + i) % cl.inv_count);
 	}
 
-	/*
-	//Inv_DrawArrows (x, y);
-	// Left arrow showing there are icons to the left
-	if (cl.inv_startpos)
-		Draw_Fill ( x , y - 5, 3, 1, 30);
-	// Right arrow showing there are icons to the right
-	if (cl.inv_startpos + INV_MAX_ICON < cl.inv_count)
-		Draw_Fill ( x + 200, y - 5 , 3, 1, 30);
-	*/
-	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(y - 12);
+#ifdef GLQUAKE
+	Sbar_SetAlpha (1);
+#endif
+	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(y - INV_SELECTOR_LIFT);
 }
 
 //==========================================================================
@@ -1995,8 +2000,7 @@ void SB_ViewSizeChanged(void)
 // the original sbar coords (where 0 is top of main bar, -BAR_BUMP_HEIGHT
 // is top of bumps) into that range while preserving the BarHeight slide
 // gives:  canvas_y = y + (total_h - BarHeight)
-// — fully extended (BarHeight = BAR_TOP_HEIGHT) puts top of main bar at
-// canvas y = total_h - BAR_TOP_HEIGHT (just above the lower-bar region).
+// — fully extended, the inventory selector lands at canvas y = 0.
 //
 //==========================================================================
 

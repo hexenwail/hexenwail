@@ -31,6 +31,7 @@ def check():
 #include "scr_zoom.inc"
 
 client_state_t cl;
+client_static_t cls;
 double host_frametime;
 viddef_t vid;
 cvar_t scr_fov, sensitivity, lookstrafe, freelook;
@@ -39,10 +40,16 @@ cvar_t m_yaw, m_pitch, m_side, m_forward;
 static keydest_t dest = key_game;
 static int menu_key;
 static Sint16 axes[SDL_GAMEPAD_AXIS_COUNT];
+static Sint16 raw_samples[6];
 static float gyro_x;
 struct SDL_Gamepad { int id; };
 static SDL_Gamepad pad;
 
+Sint16 SDL_GetJoystickAxis (SDL_Joystick *stick, int axis)
+{
+	assert(axis >= 0 && axis < 6);
+	return raw_samples[axis];
+}
 Sint16 SDL_GetGamepadAxis (SDL_Gamepad *gp, SDL_GamepadAxis axis)
 {
 	return axes[axis];
@@ -217,10 +224,79 @@ static void inputs (void)
 	assert(cmd.sidemove == 18 && cmd.forwardmove == 24);
 	assert(cl.viewangles[YAW] == -4 && cl.viewangles[PITCH] == -7);
 }
+
+static void joystick_inputs (void)
+{
+	usercmd_t keyboard;
+	const int mapping[] = {4, 1, 2, 3, 1, 4};
+
+	raw_axes = 6;
+	host_frametime = 0.125;
+	cl_yawspeed.value = cl_pitchspeed.value = 160;
+	cl.viewangles[YAW] = cl.viewangles[PITCH] = 0;
+	cl.analogmove.forwardmove = cl.analogmove.sidemove = 0;
+	in_strafe.state = freelook.integer = 0;
+	for (int i = 0; i < 4; ++i)
+	{
+		joy_control[i].threshold.value = 0.25f;
+		joy_control[i].sensitivity.value = i == JOY_PITCH - 1 ? 1 : -1;
+	}
+	/* Basic X and Y, inclusive deadband. A held keyboard key is still
+	 * sampled independently; disabling analog input needs no rebind. */
+	cls.signon = SIGNONS;
+	in_forward.state = 1;
+	raw_samples[0] = -8192;
+	raw_samples[1] = -16384;
+	IN_JoystickMove ();
+	CL_BaseMove (&keyboard);
+	assert(keyboard.forwardmove == 200 && cl.analogmove.forwardmove == 100);
+	assert(cl.viewangles[YAW] == 0);
+	in_strafe.state = freelook.integer = 1;
+	raw_samples[0] = 16384;
+	IN_JoystickMove ();
+	assert(cl.analogmove.sidemove == 112.5f && cl.viewangles[PITCH] == -10);
+
+	/* Sum all six axes on top of this frame's mapped pad sample. */
+	joyadvanced.integer = 1;
+	in_strafe.state = 0;
+	cl.analogmove.forwardmove = 25;
+	cl.analogmove.sidemove = -10;
+	cl.viewangles[PITCH] = 0;
+	for (int i = 0; i < 6; ++i)
+	{
+		joyadvaxis[i].integer = mapping[i];
+		raw_samples[i] = i & 1 ? -16384 : 16384;
+	}
+	raw_samples[4] = -16384;
+	raw_samples[5] = 16384;
+	joy_control[JOY_SIDE - 1].sensitivity.value = 2;
+	IN_JoystickMove ();
+	assert(cl.analogmove.forwardmove == 225 && cl.analogmove.sidemove == -235);
+	assert(cl.viewangles[YAW] == -20 && cl.viewangles[PITCH] == 10);
+
+	/* Disable one channel, suppress another, and ignore bad assignments. */
+	joyadvaxis[0].integer = 255;
+	joyadvaxis[1].integer = 0;
+	joyadvaxis[3].integer = -1;
+	joy_control[JOY_FORWARD - 1].threshold.value = 0.5f;
+	joy_control[JOY_YAW - 1].threshold.value = 0.75f;
+	freelook.integer = 0;
+	IN_JoystickMove ();
+	assert(cl.analogmove.forwardmove == 225 && cl.analogmove.sidemove == -235);
+	assert(cl.viewangles[YAW] == -20 && cl.viewangles[PITCH] == 10);
+	joyadvaxis[2].integer = 18;
+	joyadvaxis[5].integer = 20;
+	raw_relative[2] = raw_relative[5] = 0.5f;
+	freelook.integer = 1;
+	cl_maxpitch.value = 42;
+	IN_JoystickMove ();
+	assert(cl.viewangles[YAW] == -110 && cl.viewangles[PITCH] == 42);
+}
 int main (int argc, char **argv)
 {
 	if (argc == 1) {
 		inputs ();
+		joystick_inputs ();
 		return 0;
 	}
 	scr_fov.value = (float)atof (argv[1]);
@@ -283,4 +359,4 @@ int main (int argc, char **argv)
 check()
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print("PASS pitch limits, mouse acceleration and zoom sensitivity (#904, #766)")
+print("PASS pitch limits, mouse acceleration, zoom sensitivity and six-axis input (#904, #766, #941)")

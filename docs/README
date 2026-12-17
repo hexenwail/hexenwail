@@ -175,15 +175,10 @@ Resolution and mouse settings are also in the menu.
 
 1.8 Joystick (gamepad)
 
-Supported through SDL. Set "joystick 1" in console to enable.
-Use -nojoy to disable probing entirely.
-
-Axis mapping (set via console, -1 = none):
-  joy_axisside (0), joy_axisforward (1), joy_axisyaw (2),
-  joy_axispitch (3), joy_axisup (-1)
-
-Per-axis deadzone and sensitivity cvars also available
-(joy_deadzone*, joy_sensitivity*).
+SDL-mapped pads use GP_* bindings and joy_deadzone*/joy_sensitivity*.
+For an unmapped stick, set "joystick 1" in the console (default off).
+See USAGE.md, Controls, for JOY/AUX bindings, joyadvanced axis mapping
+and thresholds. Use -nojoy to disable probing entirely.
 
 
 ================================================================

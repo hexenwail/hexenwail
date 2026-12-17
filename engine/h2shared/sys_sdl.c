@@ -157,7 +157,9 @@ void Sys_SDLInit (void)
 	 * backend. */
 	SDL_SetAppMetadata("Hexenwail", HW_BASE_VERSION, "io.github.hexenwail.hexenwail");
 
-	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS))
+	/* S_SDL_Init owns SDL_INIT_AUDIO. A missing driver must not prevent
+	 * video startup, including when the user requested -nosound. */
+	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
 		Sys_Error("SDL failed to initialize: %s", SDL_GetError());
 }
 

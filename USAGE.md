@@ -442,10 +442,10 @@ Try changes in a running level and put non-saved choices in your own
 | `show_fps`, `gl_fpslimit`, `gl_vsync` | `showfps`, `host_maxfps 72` (a rate, not a switch), `vid_vsync` |
 | `gl_screen_width`, `gl_screen_height`, `vid_describemode` | `vid_width`, `vid_height`, `vid_describemodes`, `vid_describecurrentmode` |
 | `r_menusize` | `scr_menuscale`, `scr_conscale` and `scr_sbarscale` size different parts of the screen |
-| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`; file paths and loop settings can differ |
+| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`, `midi_volume`; file paths and loop settings can differ |
 
-These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
-`joyadvancedupdate` and FMOD driver restart commands have no equivalent.
+These are alternatives, not aliases. Old 3dfx `vid_switch` and FMOD driver
+restart commands have no equivalent.
 
 ### Controls
 
@@ -459,21 +459,46 @@ These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
   `m_fullangles 1` allows ±90° on keyboard, mouse, stick, gyro and touch;
   0 restores your limits. `m_accel 1` adds mouse speed times `m_accelscale`
   to sensitivity before zoom scaling. Acceleration is off by default.
-- Use SDL's gamepad mapping or Steam Input for unmapped sticks. There is
-  no raw six-axis calibration page. Old `JOY`/`AUX` names aren't aliases
-  for gamepad events: rebind in Options or try `bind GP_A +jump`. Keep
-  a keyboard binding such as `bind SPACE +jump` for use without the pad.
+- SDL-mapped pads still use `GP_*` (e.g. `bind GP_A +jump`). `joystick 1`
+  also opens the first **unmapped** SDL stick, including on hotplug.
+  `joystick 0` (default) releases it; `-nojoy` disables both. Keep a keyboard
+  binding such as `bind SPACE +jump` alongside `bind JOY1 +jump`.
+- Buttons 1–4 are `JOY1`–`JOY4`; 5–32 use the same number after `AUX`.
+  If there's a hat, its up/right/down/left take `AUX29`–`AUX32` instead.
+  Use `in_debugkeys 1` to identify buttons, `joyadvancedupdate` to read axes.
+- With `joyadvanced 0`, X turns (strafes with `+strafe`), Y moves forward/back
+  or pitches while looking. Set `joyadvanced 1` to assign the first six axes
+  with `joyadvaxisx`, `joyadvaxisy`, `joyadvaxisz`, `joyadvaxisr`, `joyadvaxisu`
+  and `joyadvaxisv`: 0 off, 1 forward, 2 pitch (`+mlook` or `freelook 1`),
+  3 strafe, 4 turn. Use 18/20 for relative pitch/turn reports. For example,
+  `joyadvaxisx 4; joyadvaxisy 1; joyadvaxisr 3; joysidesensitivity 1`.
+- `joyforwardthreshold`, `joypitchthreshold`, `joysidethreshold` and
+  `joyyawthreshold` ignore travel up to 0.15 by default (1 = full travel).
+  Replace `threshold` with `sensitivity` for signed gain (respectively
+  −1, 1, −1, −1). Changes apply immediately and are saved.
 
 ### Picture and HUD
 
-Use Options search for the built-in controls. For image crosshairs use
-`r_texteff`, then try `crosshair 1`, `crosshair_image 0`, `crosshairsize 48`
-and `crosshairalpha 0.8` in the level. `crosshair_image -1` selects the
-built-in sight. There is no separate preview or second set of advanced
-menus: use the console for blood, detail, caustics, reflections, rust,
-shine and chrome. **Progs** changes gameplay, not rendering.
-`scr_sbaralpha` adjusts the full status bar, not every inventory or mini
-HUD picture. `gl_texturemode` is not an independent font filter.
+Open **Options → Display → Advanced Graphics** on GL, GLES/WebGL2 or
+SDL_GPU. Type an effect name in Display or on that page to search. Use
+Left/Right or the D-pad to cycle Crosshair Image through Off, both built-in
+sights and the loaded images. The preview follows Image Size (Native or
+16–64 pixels) and Image Opacity; oversized art shrinks to fit. Without
+`TextEff/cross` images only the built-ins are available. The page also
+controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
+Fog density changes the current map only; projected shadows last for the
+session. **Progs** changes gameplay, not rendering.
+
+In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
+pictures (including large number graphics). Use `0` for sharp pixels or `1`
+for smoothing. Defaults: `gl_menu_linear -1` keeps only the big menu font
+smooth; `gl_hud_linear 0` keeps pictures sharp. Both apply immediately,
+including to replacement art, independently of `gl_texturemode`.
+
+Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
+(`viewsize 120`) and `scr_inventoryalpha` for the inventory strip. Each
+runs from `0` (hidden) to `1` (solid, default). At low resolutions try
+`scr_sbarscale 1` and sharp fonts. Software rendering keeps `sbtrans`.
 
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|
@@ -495,9 +520,12 @@ the choice to English (`language 0`). `infolist.txt` and `puzzles.txt`
 in that directory fall back separately. This doesn't translate the menus
 or enable Unicode input.
 
-Set `-mixspeed 44100` (or `-sndspeed 44100`) in the launcher to keep a
-sample rate across restarts. Audio opens before the config runs. MIDI
-shares `bgmvolume` with other music; `volume` controls sound effects.
+In **Options → Sound**, set **Sample Rate** (`snd_mixspeed`, the counterpart
+of `s_samplerate`) and restart the game. The default is 44100 Hz. `-mixspeed`
+overrides `-sndspeed`, which overrides the saved rate for that launch only.
+Use `soundinfo` to see the active rate. **MIDI Volume** (`midi_volume`, 0–100%)
+follows `bgmvolume` by default (`-1`, or step left past 0%); `volume`
+controls sound effects.
 Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
 MCI CD playback on SDL3. Put `trackNN.ogg` or `trackNN.mp3` in
 `music/hexen2/` or `music/portal/`. `music/menu.ogg` or `music/menu.mp3`
@@ -865,8 +893,7 @@ hexenwail -sndchannels 4     # quad (4.0)
 ```
 
 `2` is the default and plays exactly as before; `-sndmono` still wins over
-`-sndchannels`. It is a startup switch and not a cvar because the audio device
-opens before any config runs, the same reason `-mixspeed` is one.
+`-sndchannels`. Unlike Sample Rate, the speaker layout is a launcher setting only.
 
 Each sound is panned between the two speakers either side of it (constant
 power, so it does not get louder or quieter as it moves around you), with the

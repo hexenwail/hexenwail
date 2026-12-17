@@ -147,6 +147,7 @@ extern	channel_t	snd_channels[MAX_CHANNELS];
 
 extern	volatile dma_t	*shm;
 
+#define SND_DEFAULT_SPEED	44100
 extern	const int	MAX_TRYRATES;
 extern	const int	tryrates[];
 extern	int		desired_bits, desired_speed, desired_channels;
@@ -171,7 +172,17 @@ extern	portable_samplepair_t	s_rawsamples[MAX_RAW_SAMPLES];
 
 extern	cvar_t		bgmtype;
 extern	cvar_t		bgmvolume;
+extern	cvar_t		midi_volume;
+extern	cvar_t		snd_mixspeed;
 
+/* jsHexen2's MIDI control uses percent. Keep existing configs linked to
+ * Music Volume until the player explicitly selects a separate level. */
+static inline float S_MidiVolume (void)
+{
+	float level = midi_volume.value < 0 ? bgmvolume.value : midi_volume.value / 100.0f;
+	/* A standalone MIDI driver can run without the mixer's cvar callbacks. */
+	return CLAMP (0.0f, level, 1.0f);
+}
 
 void S_LocalSound (const char *name);
 sfxcache_t *S_LoadSound (sfx_t *s);

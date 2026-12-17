@@ -33,12 +33,6 @@ cvar_t		bgm_extmusic = {"bgm_extmusic", "0", CVAR_ARCHIVE};
 
 static float	old_volume = -1.0f;
 
-typedef struct midi_handle_s
-{
-	void	*handle;
-	midi_driver_t	*driver;
-} midi_handle_t;
-
 static midi_driver_t *midi_drivers = NULL;
 static midi_handle_t midi_handle;
 
@@ -142,7 +136,7 @@ qboolean BGM_PlayMIDIorMusic (const char *filename)
 			midi_handle.handle = drv->mididrv_open (filename);
 			if (midi_handle.handle != NULL)
 			{
-				midi_handle.driver = drv;
+				BGM_MidiOpened (&midi_handle, drv);
 				return true;
 			}
 		}
@@ -175,13 +169,13 @@ void BGM_Stop (void)
 void BGM_Pause (void)
 {
 	if (midi_handle.handle)
-		midi_handle.driver->mididrv_pause (& midi_handle.handle);
+		BGM_MidiPause (&midi_handle, true);
 }
 
 void BGM_Resume (void)
 {
 	if (midi_handle.handle)
-		midi_handle.driver->mididrv_resume (& midi_handle.handle);
+		BGM_MidiPause (&midi_handle, false);
 }
 
 void BGM_Update (void)
@@ -193,16 +187,8 @@ void BGM_Update (void)
 		else if (bgmvolume.value > 1)
 			Cvar_SetQuick (&bgmvolume, "1");
 		old_volume = bgmvolume.value;
-		if (midi_handle.handle)
-		{
-			midi_handle.driver->mididrv_setvol (& midi_handle.handle, bgmvolume.value);
-			if (bgmvolume.value == 0.0f) /* don't bother advancing */
-				midi_handle.driver->mididrv_pause (& midi_handle.handle);
-			else
-				midi_handle.driver->mididrv_resume(& midi_handle.handle);
-		}
 	}
 	if (midi_handle.handle)
-		midi_handle.driver->mididrv_advance (& midi_handle.handle);
+		BGM_UpdateMidi (&midi_handle);
 }
 
