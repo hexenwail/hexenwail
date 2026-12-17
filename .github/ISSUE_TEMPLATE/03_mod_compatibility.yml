@@ -49,7 +49,7 @@ body:
     id: launch
     attributes:
       label: How do you launch it?
-      description: The exact command line, or the entry you pick from the Mods menu.
+      description: The launch options, omitting passwords and private paths, or the entry you pick from the Mods menu.
       placeholder: "hexenwail -game sot  /  selected from the Mods menu"
     validations:
       required: true
@@ -113,11 +113,13 @@ body:
     attributes:
       label: Log file (qconsole.log)
       description: |
-        Attach the log from a session where the problem happened. It lists which pak files
-        and mod directories were loaded, which is frequently the whole answer.
+        **Copy the log before restarting.** The next launch replaces it. Reports are public:
+        remove passwords, private addresses, personal paths and typed text from your copy.
+        Check the `Command line:` near the top. Attach the edited copy, keeping the
+        names of the pak files and mod directories that loaded.
 
-        - **Windows** — next to `hexenwail.exe`
-        - **Linux** — `~/.hexen2/qconsole.log`
+        - **Windows** — `qconsole.log` in the working directory, usually beside `hexenwail.exe`
+        - **Linux** — `~/.hexen2/` if it exists, otherwise `$XDG_DATA_HOME/hexen2/` (normally `~/.local/share/hexen2/`). If you used `-userdir`, look there instead.
         - **Flatpak** — `~/.var/app/io.github.hexenwail.hexenwail/.hexen2/qconsole.log`
     validations:
       required: true
