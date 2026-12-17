@@ -54,13 +54,15 @@ There are three living branches of the Hexen II engine, depending on what you wa
 
 | Platform | Renderer | Packaging | Status |
 |----------|----------|-----------|--------|
-| 64-bit Linux / SDL3 | OpenGL 4.3 | Nix, Flatpak, AppImage, tarball | Supported |
+| 64-bit Linux / SDL3 | OpenGL 4.3 | Nix, Flatpak, AppImage, ZIP | Supported |
 | 64-bit Windows / SDL3 | OpenGL 4.3 | ZIP (cross-compiled from Nix) | Supported |
 | Web / WASM (Emscripten) | WebGL2, or the classic 8bpp software rasterizer | PWA, deployed to GitHub Pages | Supported — [play it in a browser](https://hexenwail.github.io/hexenwail/) |
 | 64-bit Linux / SDL3, GLES tier | OpenGL ES 3.0 (the WebGL2 path, natively) | Nix (`.#gles`), built in CI | Build from source |
 | Dedicated servers | — | Nix: `.#h2ded` (Hexen II), `.#hwsv` (HexenWorld), `.#h2ded-win64` | Supported |
 
-On Linux, the AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep the game data in `~/.hexen2/data1/`; `--get-demo` fetches the free demo. It needs the same desktop libraries as the tarball (X11 or Wayland, OpenGL, audio). `nix build .#appimage` builds it.
+The Linux ZIP and AppImage target **glibc 2.41 or newer** (Debian 13) and need desktop libraries for X11 or Wayland, OpenGL and audio. On Debian, install `libopengl0` if `libOpenGL.so.0` is missing. The 0.8.1.3 downloads require glibc 2.43. If your distribution has an older glibc, use the Flatpak rather than replacing system libraries.
+
+The AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep the game data in `~/.hexen2/data1/`; `--get-demo` fetches the free demo. `nix build .#appimage` builds it.
 
 With Nix, `nix run github:hexenwail/hexenwail` runs on any x86_64 Linux, NixOS or not, from inside your Hexen II folder (or pass `-basedir`). The package brings its own Mesa graphics driver, from the same nixpkgs it was built with, so it does not depend on the driver your system has installed or on how old that driver is. It prints one line saying which driver it picked. Intel, AMD and other Mesa-supported GPUs need nothing else. On NixOS, an NVIDIA proprietary driver is tried first and used if it loads. On other distros, NVIDIA's driver needs [nixGL](https://github.com/nix-community/nixGL), e.g. `nixGLNvidia hexenwail`: whichever API nixGL sets up (GL or Vulkan) is left to it, and the other still gets the bundled Mesa. `HEXENWAIL_HOST_GL=1` makes it use your system's driver for both, for example for a GPU newer than the bundled Mesa supports. Tags up to and including 0.8.0-beta.r36 predate this. On a NixOS host updated past their nixpkgs (r35 and earlier already are) they stop with `Could not get EGL display`. On a flake-based NixOS, run them with `--override-input nixpkgs nixpkgs`, which builds them against your system's nixpkgs.
 

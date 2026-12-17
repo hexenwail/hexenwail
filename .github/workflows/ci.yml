@@ -352,7 +352,7 @@ jobs:
             nix build ".#$target" --print-build-logs
             # Record the immutable output before the next build replaces result.
             case "$target" in
-              utils|gamecode)
+              utils|gamecode|appimage)
                 output=$(readlink -e result)
                 echo "$target=$output" >> "$GITHUB_ENV" ;;
             esac
@@ -499,6 +499,12 @@ jobs:
             cmp "$rel/release/$f" "$js/share/hexenwail/variants/jshexen2/portals/progs.dat" \
               || { echo "release/$f is missing or differs from .#gamecode-jshexen2"; exit 1; }
           done
+
+      - name: Boot Linux ZIP and AppImage on Debian 13
+        run: |
+          rel=$(nix build .#release --no-link --print-out-paths)
+          bash scripts/package-release.sh --zip smoke "$rel/release" "$RUNNER_TEMP/pkg"
+          tools/linux-package-smoke.sh "$utils/bin" "$RUNNER_TEMP/pkg/"*-linux-x86_64.zip "$appimage/"*.AppImage
 
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
   # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every

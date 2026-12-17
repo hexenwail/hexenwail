@@ -1314,7 +1314,7 @@ def check_flake_glslang(root):
     pk = text.find("packages = let")
     text = text[pk:] if pk >= 0 else text
     nocomment = lambda s: re.sub(r"(?m)(^|\s)#.*$", r"\1", s or "")
-    for name in ("nixos", "win64"):
+    for name in ("linuxClient", "win64"):
         b = nix_attr_block(text, name)
         nbi = nocomment(nix_attr_block(b or "", "nativeBuildInputs"))
         if b is None:
@@ -3751,8 +3751,8 @@ def check_p7b(root):
     if not w or "self.packages.${system}.sdl3-shadercross" not in re.sub(r"#[^\n]*", "", w.group(1)):
         fail("flake.nix: .#win64's nativeBuildInputs must carry sdl3-shadercross: the .exe embeds "
              "DXIL (#340 P7b)")
-    n = re.search(r"\n\s*nixos = pkgs\.stdenv\.mkDerivation \(linuxBuildAttrs // \{(.*?)\n\s*\}\);", flake, re.S)
-    if n and "shadercross" in re.sub(r"#[^\n]*", "", n.group(1)):
+    n = nix_attr_block(flake, "linuxClient")
+    if n and "shadercross" in re.sub(r"#[^\n]*", "", n):
         fail("flake.nix: .#nixos takes no shadercross -- SDL on Linux has Vulkan alone, so the Linux "
              "client embeds no DXIL/MSL (#340 P7b)")
 
