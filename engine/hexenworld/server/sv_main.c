@@ -56,14 +56,10 @@ cvar_t	developer = {"developer", "0", CVAR_NONE};	// show extra messages
 /* The timeout, zombietime, password and spectator_password cvars are
  * engine/rust/src/sv_main_hw.rs (#469 slice H4a), as are SV_DropClient,
  * SV_CheckTimeouts, SV_GetConsoleCommands and SV_CheckVars, which read them.
- * The cvars and the last three were static here; SV_InitLocal registers the
- * cvars, SVC_DirectConnect (sv_main_hw.rs's too since slice H4b) reads the
- * two passwords and SV_Frame (sv_main_hw.rs's since slice H4c) calls the
+ * The cvars and the last three were static here; SV_InitLocal (sv_main_hw.rs's
+ * too since slice I2) registers the cvars, SVC_DirectConnect (since slice
+ * H4b) reads the two passwords and SV_Frame (since slice H4c) calls the
  * three.  SV_DropClient keeps its server.h prototype. */
-extern	cvar_t	timeout;
-extern	cvar_t	zombietime;
-extern	cvar_t	password;
-extern	cvar_t	spectator_password;
 
 cvar_t	sv_highchars = {"sv_highchars", "1", CVAR_NONE};
 
@@ -115,22 +111,12 @@ cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;
 
-
-//
-// external cvars
-//
-extern	cvar_t	sv_maxvelocity;
-extern	cvar_t	sv_gravity;
-extern	cvar_t	sv_aim;
-extern	cvar_t	sv_stopspeed;
-extern	cvar_t	sv_spectatormaxspeed;
-extern	cvar_t	sv_accelerate;
-extern	cvar_t	sv_airaccelerate;
-extern	cvar_t	sv_wateraccelerate;
-extern	cvar_t	sv_friction;
-extern	cvar_t	sv_waterfriction;
-extern	cvar_t	sv_debugmovestep;
-extern void SV_DebugMoveStep_Changed (cvar_t *var);
+/* The cvars above stay here, C objects as before: SV_InitLocal, which is
+ * engine/rust/src/sv_main_hw.rs's since #469 slice I2, registers them by the
+ * addresses engine/rust/sv_main_hw_target.c hands it.  The external cvars
+ * declared here for it (sv_phys.c's, h2shared/pr_cmds.c's sv_aim and
+ * sv_move.c's sv_debugmovestep) are declared there now, and sv_move.c's
+ * SV_DebugMoveStep_Changed in sv_main_hw.rs. */
 
 
 //============================================================================
@@ -205,12 +191,11 @@ CONNECTIONLESS COMMANDS
  * engine/rust/src/sv_main_hw.rs (#469 slice H3), and so is the
  * rcon_password cvar.  They were static here; SV_ReadPackets calls
  * SV_ConnectionlessPacket, SV_Frame calls SV_CheckLog (both sv_main_hw.rs's
- * too since slice H4c) and SV_InitLocal registers the cvar.
- * SVC_DirectConnect, which SV_ConnectionlessPacket calls with the arguments
- * it tokenized, is sv_main_hw.rs's too (slice H4b); nothing here calls it.
+ * too since slice H4c) and SV_InitLocal (since slice I2) registers the
+ * cvar.  SVC_DirectConnect, which SV_ConnectionlessPacket calls with the
+ * arguments it tokenized, is sv_main_hw.rs's too (slice H4b); nothing here
+ * calls it.
  */
-
-extern	cvar_t	rcon_password;
 
 
 /* SVC_DirectConnect is engine/rust/src/sv_main_hw.rs (#469 slice H4b),
@@ -226,18 +211,12 @@ PACKET FILTERING
 The filter list, the filterban cvar, the addip, removeip, listip and writeip
 commands, SV_SendBan and SV_FilterPacket are engine/rust/src/sv_main_hw.rs
 (#469 slice H2), whose header documents the commands.  They were static
-here; SV_InitLocal registers the commands and the cvar, and SV_ReadPackets
-(sv_main_hw.rs's too since slice H4c) calls the other two.
+here; SV_InitLocal (sv_main_hw.rs's too since slice I2) registers the
+commands and the cvar, and SV_ReadPackets (since slice H4c) calls the other
+two.
 
 ==============================================================================
 */
-
-extern	cvar_t	filterban;
-
-void SV_AddIP_f (void);
-void SV_RemoveIP_f (void);
-void SV_ListIP_f (void);
-void SV_WriteIP_f (void);
 
 
 //============================================================================
@@ -248,150 +227,12 @@ void SV_WriteIP_f (void);
  * Master_Heartbeat, sv_main_hw.rs's too since slice I1. */
 
 
-/* cvar callback functions : */
-static void SV_Callback_Serverinfo (cvar_t *var)
-{
-	Info_SetValueForKey (svs.info, var->name, var->string, MAX_SERVERINFO_STRING);
-	SV_BroadcastCommand ("fullserverinfo \"%s\"\n", svs.info);
-}
-
-/*
-===============
-SV_InitLocal
-===============
-*/
-static void SV_InitLocal (void)
-{
-	int		i;
-
-	SV_InitOperatorCommands	();
-	SV_UserInit ();
-
-	Cvar_RegisterVariable (&developer);
-	if (COM_CheckParm("-developer"))
-	{
-		Cvar_Set ("developer", "1");
-		Cvar_LockVar ("developer");
-	}
-
-	Cvar_RegisterVariable (&sys_nostdout);
-
-	Cvar_RegisterVariable (&rcon_password);
-	Cvar_RegisterVariable (&password);
-	Cvar_RegisterVariable (&spectator_password);
-
-	Cvar_RegisterVariable (&sv_mintic);
-	Cvar_RegisterVariable (&sv_maxtic);
-
-	Cvar_SetCallback (&deathmatch, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&coop, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&fraglimit, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&timelimit, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&teamplay, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&samelevel, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&maxclients, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&maxspectators, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&randomclass, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&damageScale, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&shyRespawn, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&spartanPrint, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&meleeDamScale, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&manaScale, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&tomeMode, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&tomeRespawn, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&w2Respawn, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&altRespawn, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&fixedLevel, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&autoItems, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&dmMode, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&easyFourth, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&patternRunner, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&spawn, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&hostname, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&noexit, SV_Callback_Serverinfo);
-	Cvar_SetCallback (&sv_maxspeed, SV_Callback_Serverinfo);
-
-	Cvar_RegisterVariable (&fraglimit);
-	Cvar_RegisterVariable (&timelimit);
-	Cvar_RegisterVariable (&teamplay);
-	Cvar_RegisterVariable (&samelevel);
-	Cvar_RegisterVariable (&maxclients);
-	Cvar_RegisterVariable (&maxspectators);
-	Cvar_RegisterVariable (&hostname);
-	Cvar_RegisterVariable (&skill);
-	Cvar_RegisterVariable (&coop);
-	Cvar_RegisterVariable (&deathmatch);
-	Cvar_RegisterVariable (&randomclass);
-	Cvar_RegisterVariable (&damageScale);
-	Cvar_RegisterVariable (&meleeDamScale);
-	Cvar_RegisterVariable (&shyRespawn);
-	Cvar_RegisterVariable (&spartanPrint);
-	Cvar_RegisterVariable (&manaScale);
-	Cvar_RegisterVariable (&tomeMode);
-	Cvar_RegisterVariable (&tomeRespawn);
-	Cvar_RegisterVariable (&w2Respawn);
-	Cvar_RegisterVariable (&altRespawn);
-	Cvar_RegisterVariable (&fixedLevel);
-	Cvar_RegisterVariable (&autoItems);
-	Cvar_RegisterVariable (&dmMode);
-	Cvar_RegisterVariable (&easyFourth);
-	Cvar_RegisterVariable (&patternRunner);
-	Cvar_RegisterVariable (&spawn);
-	Cvar_RegisterVariable (&noexit);
-
-	Cvar_RegisterVariable (&timeout);
-	Cvar_RegisterVariable (&zombietime);
-
-	Cvar_RegisterVariable (&sv_maxvelocity);
-	Cvar_RegisterVariable (&sv_gravity);
-	Cvar_RegisterVariable (&sv_stopspeed);
-	Cvar_RegisterVariable (&sv_maxspeed);
-	Cvar_RegisterVariable (&sv_spectatormaxspeed);
-	Cvar_RegisterVariable (&sv_accelerate);
-	Cvar_RegisterVariable (&sv_airaccelerate);
-	Cvar_RegisterVariable (&sv_wateraccelerate);
-	Cvar_RegisterVariable (&sv_friction);
-	Cvar_RegisterVariable (&sv_waterfriction);
-
-	Cvar_RegisterVariable (&sv_aim);
-	Cvar_RegisterVariable (&sv_debugmovestep);
-	Cvar_SetCallback (&sv_debugmovestep, SV_DebugMoveStep_Changed);
-
-	Cvar_RegisterVariable (&filterban);
-
-	Cvar_RegisterVariable (&allow_download);
-	Cvar_RegisterVariable (&allow_download_skins);
-	Cvar_RegisterVariable (&allow_download_models);
-	Cvar_RegisterVariable (&allow_download_sounds);
-	Cvar_RegisterVariable (&allow_download_maps);
-
-	Cvar_RegisterVariable (&sv_highchars);
-
-	Cvar_RegisterVariable (&sv_phs);
-	Cvar_RegisterVariable (&sv_namedistance);
-
-	Cvar_RegisterVariable (&sv_ce_scale);
-	Cvar_RegisterVariable (&sv_ce_max_size);
-
-	Cmd_AddCommand ("addip", SV_AddIP_f);
-	Cmd_AddCommand ("removeip", SV_RemoveIP_f);
-	Cmd_AddCommand ("listip", SV_ListIP_f);
-	Cmd_AddCommand ("writeip", SV_WriteIP_f);
-
-	for (i = 0; i < MAX_MODELS; i++)
-		sprintf (localmodels[i], "*%i", i);
-
-	Info_SetValueForStarKey (svs.info, "*version", va("%4.2f", ENGINE_VERSION), MAX_SERVERINFO_STRING);
-
-	// init fraglog stuff
-	svs.logsequence = 1;
-	svs.logtime = realtime;
-	SZ_Init (&svs.log[0], svs.log_buf[0], sizeof(svs.log_buf[0]));
-	SZ_Init (&svs.log[1], svs.log_buf[1], sizeof(svs.log_buf[1]));
-	svs.log[0].allowoverflow = true;
-	svs.log[1].allowoverflow = true;
-}
-
+/* SV_Callback_Serverinfo and SV_InitLocal are engine/rust/src/sv_main_hw.rs
+ * (#469 slice I2).  Both were static here: SV_Init, sv_main_hw.rs's too,
+ * calls SV_InitLocal, which hands the callback to Cvar_SetCallback for the
+ * cvars mirrored in svs.info.  The callback's SV_BroadcastCommand, variadic,
+ * stays C (sv_send.c) and the Rust calls it.  The C originals moved verbatim
+ * into engine/rust/sv_main_hw/tests/sv_main_hw_i2.c. */
 
 //============================================================================
 
@@ -408,75 +249,14 @@ static void SV_InitLocal (void)
 //============================================================================
 
 /* SV_InitNet is engine/rust/src/sv_main_hw.rs (#469 slice I1).  It was
- * static here; SV_Init, below, calls it. */
-void SV_InitNet (void);
+ * static here; SV_Init, sv_main_hw.rs's too since slice I2, calls it. */
 
 
-/*
-====================
-SV_Init
-====================
-*/
-void SV_Init (void)
-{
-	int i;
-
-	Sys_Printf ("Host_Init\n");
-
-	i = COM_CheckParm ("-protocol");
-	if (i && i < com_argc - 1) {
-		/* -protocol forces the value on every client regardless of what it
-		 * advertised, so -protocol 100 will break a stock 25/26 client the same
-		 * way -protocol 26 already breaks a 25-only one.  It stays an explicit
-		 * operator action; the default (sv_protocol 0) negotiates from "*cap". */
-		switch ((sv_protocol = atoi (com_argv[i + 1]))) {
-		case PROTOCOL_VERSION_HEXENWAIL_1:
-		case PROTOCOL_VERSION_EXT:
-		case PROTOCOL_VERSION:
-			Sys_Printf ("Server using protocol %i\n", sv_protocol);
-			break;
-		default:
-			Sys_Error ("Bad protocol version request %i. Accepted values: %i, %i, %i.",
-					sv_protocol, PROTOCOL_VERSION, PROTOCOL_VERSION_EXT,
-					PROTOCOL_VERSION_HEXENWAIL_1);
-		}
-	}
-
-	Memory_Init (host_parms->membase, host_parms->memsize);
-	HuffInit ();
-	Cbuf_Init ();
-	Cmd_Init ();
-
-	COM_Init ();
-	FS_Init ();
-
-	PR_Init ();
-	Mod_Init ();
-
-	SV_InitNet ();
-
-	SV_InitLocal ();
-	Pmove_Init ();
-
-	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
-	host_hunklevel = Hunk_LowMark ();
-
-	host_initialized = true;
-	Con_Printf ("Exe: " __TIME__ " " __DATE__ "\n");
-	Con_Printf ("%4.1f megabyte heap\n", host_parms->memsize/(1024*1024.0));
-	Con_Printf ("======== HexenWorld Initialized ========\n");
-
-	Cvar_UnlockAll ();			/* unlock the early-set cvars after init */
-
-	Cbuf_InsertText ("exec server.cfg\n");
-	Cbuf_Execute ();
-
-	Cmd_StuffCmds_f ();				/* process command line arguments */
-	Cbuf_Execute ();
-
-	if (sv.state == ss_dead)	/* no map specified on the command line: spawn demo1.map */
-		Cmd_ExecuteString ("map demo1", src_command);
-	if (sv.state == ss_dead)
-		SV_Error ("Couldn't spawn a server");
-}
+/* SV_Init is engine/rust/src/sv_main_hw.rs (#469 slice I2), and keeps its
+ * host.h prototype: sys_unix.c and sys_win.c call it.  It sets sv_protocol
+ * from -protocol, and host_hunklevel and host_initialized, which stay
+ * here.  Its "Exe:" line prints sv_main_hw_target.c's __TIME__ and
+ * __DATE__, the build stamp of that file rather than of this one.  The C
+ * original moved verbatim into engine/rust/sv_main_hw/tests/sv_main_hw_i2.c.
+ * SV_Error, above, stays C: it is variadic, and the Rust SV_Init calls it. */
 

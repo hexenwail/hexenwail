@@ -10,10 +10,9 @@ Checks the pieces that have to move together:
   * engine/shaders/salias_vert.glsl includes uniforms.inc, declares no loose
     non-opaque uniform, and keeps the dlight varyings desktop-only (#ifndef
     GL_ES), as the GLSL_ALIAS_DLIGHT_VS_* splices did;
-  * the inline literal is gone, and all four alias programs (alias, alias_np,
-    and both OIT twins) are program-table rows (#340 P1b) that compile the
-    file through GLSL_VERT_HEADER, with GLSL_NOPERSP after it for the two
-    affine ones;
+  * the inline literal is gone, and the alias programs are program-table
+    rows (#340 P1b) that compile the file through GLSL_VERT_HEADER, with
+    GLSL_NOPERSP for affine mapping and GLSL_TEXEFF for chrome;
   * the varyings of all three vertex stages that link salias_frag (this file,
     engine/shaders/salias_inst_vert.glsl (#450 S3) and
     engine/shaders/sskeletal_vert.glsl (S4)) match the inputs of
@@ -25,6 +24,8 @@ Checks the pieces that have to move together:
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import model_program_builds
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -74,7 +75,7 @@ if re.search(r"^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?(?!sampler|usampler|i
 # std140 offsets.  A scalar or vec2/vec3 member would break that silently.
 if vb and re.search(r"\b(float|int|uint|bool|vec2|vec3|ivec2|ivec3|mat3)\s+\w+\s*;", vb.group(1)):
     errors.append("VertParams gained a non-vec4/mat4 member; this check's offset arithmetic no longer holds")
-m = re.search(r"#ifndef GL_ES\n(.*?)#endif", code, re.S)
+m = re.search(r"#ifndef GL_ES\n(.*?)#endif", re.sub(r"#ifdef TEXEFF\n.*?#endif\n", "", code, flags=re.S), re.S)
 if not m or "v_dlightscale" not in m.group(1) or "v_eyepos" not in m.group(1):
     errors.append("the dlight varyings must be declared under #ifndef GL_ES")
 
@@ -101,17 +102,20 @@ def varyings(text, kw):
             found[m.group(3)] = (m.group(2), frozenset(quals))
     return found
 sf = ROOT / "engine/shaders/salias_frag.glsl"
-fi = varyings(strip(sf.read_text()), "in") if sf.exists() else {}
-files = {"salias_vert.glsl": strip(body)}
+# the plain programs: #809's TEXEFF twins add v_chromeuv on both sides
+# (tools/test_texteff_chrome.py pins those)
+NOTEXEFF = lambda t: re.sub(r"#ifdef TEXEFF\n.*?#endif\n", "", t, flags=re.S)
+fi = varyings(strip(NOTEXEFF(sf.read_text())), "in") if sf.exists() else {}
+files = {"salias_vert.glsl": strip(NOTEXEFF(body))}
 for fname in ("salias_inst_vert.glsl", "sskeletal_vert.glsl"):
     fp = ROOT / "engine/shaders" / fname
-    files[fname] = strip(fp.read_text()) if fp.exists() else ""
+    files[fname] = strip(NOTEXEFF(fp.read_text())) if fp.exists() else ""
     if not files[fname]:
         errors.append(f"engine/shaders/{fname} is missing")
 stages = {name: varyings(text, "out") for name, text in files.items()}
 # Vulkan links varyings by location, not name: every file must agree slot for
 # slot with salias_frag.glsl too, or a -V build swaps two of them silently.
-floc = locations(strip(sf.read_text()), "FRAG_IN") if sf.exists() else {}
+floc = locations(strip(NOTEXEFF(sf.read_text())), "FRAG_IN") if sf.exists() else {}
 if len(floc) != 7:
     errors.append(f"could not parse salias_frag.glsl's seven FRAG_IN locations: {floc}")
 for name, text in files.items():
@@ -129,26 +133,15 @@ for name, vo in stages.items():
 
 if re.search(r"static const char salias_vert\[\]", src):
     errors.append("the inline salias_vert literal is back in gl_shader.c")
-# The four programs are rows of gl_shader.c's program table (#340 P1b),
-# built by id; the row's first stage is this file with its header chunk.
-builds = [
-    (r'\[RPROG_ALIAS\] = \{ "alias", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, salias_vert, "salias.vert" \},',
-     r"GL_InitProgramSplit\(&gl_shader_alias, RPROG_ALIAS\);"),
-    (r'\[RPROG_ALIAS_NP\] = \{ "alias_np", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_NOPERSP, salias_vert, "salias_np.vert" \},',
-     r"GL_InitProgramSplit\(&gl_shader_alias_np, RPROG_ALIAS_NP\);"),
-    (r'\[RPROG_ALIAS_OIT\] = \{ "alias_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, salias_vert, "salias.vert" \},',
-     r"GL_InitOITProgramSplit\(&gl_shader_alias_oit, RPROG_ALIAS_OIT\);"),
-    (r'\[RPROG_ALIAS_NP_OIT\] = \{ "alias_np_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_NOPERSP, salias_vert, "salias_np.vert" \},',
-     r"GL_InitOITProgramSplit\(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT\);"),
-]
-for row, call in builds:
+# The OIT twin must use the same vertex stage as its non-OIT counterpart.
+builds = model_program_builds("alias")
+for row, call in builds.values():
     if not re.search(row, src):
         errors.append(f"alias program row not found: {row[:70]}...")
     if not re.search(call, src):
         errors.append(f"alias build not found: {call[:60]}...")
 if len(re.findall(r"\bsalias_vert\b", strip(src))) != len(builds):
-    errors.append("salias_vert must be the vertex stage of exactly the four alias rows")
-# The fragment headers are test_alias_frag_block.py's to pin (#450 S2).
+    errors.append(f"salias_vert must be the vertex stage of exactly the {len(builds)} alias rows")
 
 vbo = (ROOT / "engine/h2shared/gl_vbo.c").read_text()
 push = re.search(r"static void GL_ImmPushBlocks \([^)]*\)\s*\{(.*?)\n\}", vbo, re.S)

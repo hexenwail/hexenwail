@@ -256,6 +256,11 @@ float		ideal, move;
 
 void() HuntTarget =
 {
+	if (self.classname == "monster_eidolon")
+	{
+		self.monster_last_seen = '0 0 0';
+		self.monster_check = FALSE;
+	}
 	self.goalentity = self.enemy;
 	if(self.spawnflags&PLAY_DEAD)
 	{
@@ -682,7 +687,8 @@ void ai_lost_enemy ()
 
 void(float dist) ai_run =
 {
-	
+entity previous_enemy;
+
 	MonsterCheckContents();
 	
 	movedist = dist;
@@ -715,6 +721,25 @@ void(float dist) ai_run =
 
 // check knowledge of enemy
 	enemy_vis = visible(self.enemy);
+	// [2026-12-16] Komi - [JSH2 REDESIGN] Remember only what Eidolon saw, and discard the detour delay on load without losing that sighting.
+	if (self.classname == "monster_eidolon")
+	{
+		if (self.stats_restored)
+		{
+			self.monster_check = 0;
+			self.stats_restored = FALSE;
+		}
+		if (!cvar("pr_monstermovement") || self.goalentity != self.enemy || self.movetype != MOVETYPE_NONE)
+		{
+			self.monster_last_seen = '0 0 0';
+			self.monster_check = FALSE;
+		}
+		else if (enemy_vis)
+		{
+			self.monster_last_seen = self.enemy.origin;
+			self.monster_check = FALSE;
+		}
+	}
 	if (enemy_vis)
 	{
 		self.search_time = time + 5;
@@ -728,14 +753,25 @@ void(float dist) ai_run =
 	{
 		if(coop)
 		{
+			previous_enemy = self.enemy;
 			if(!FindTarget(TRUE))
+			{
 				if(self.model=="models/spider.mdl")
 				{
 					if(random()<0.5)
 						SetNextWaypoint();
 				}
-				else 
+				else
 					SetNextWaypoint();
+			}
+			// [2026-12-16] Komi - FindTarget can spot another player without calling HuntTarget, so switch only an active chase and leave scripted goals alone.
+			else if (self.classname == "monster_eidolon" && self.movetype == MOVETYPE_NONE)
+			if (self.enemy != previous_enemy && self.goalentity == previous_enemy && cvar("pr_monstermovement"))
+			{
+				self.goalentity = self.enemy;
+				self.monster_last_seen = self.enemy.origin;
+				self.monster_check = 0;
+			}
 		}
 		if(self.mintel)
 			if(self.model=="models/spider.mdl")
@@ -794,7 +830,7 @@ void(float dist) ai_run =
 			self.th_run();
 	}
 	else
-		movetogoal (dist);		// done in C code...
+		ai_pursue(dist, self.think == self.th_run);
 };
 
 //FAKE FUNCTIONS

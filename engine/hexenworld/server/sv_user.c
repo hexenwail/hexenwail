@@ -165,7 +165,6 @@ static void SV_SoundlistChunks (void)
 static void SV_Soundlist_f (void)
 {
 	int		i;
-	const char	**s;
 
 	if (host_client->protocol >= PROTOCOL_VERSION_EXT)
 	{
@@ -188,8 +187,9 @@ static void SV_Soundlist_f (void)
 	}
 
 	MSG_WriteByte (&host_client->netchan.message, svc_soundlist);
-	for (i = 1, s = sv.sound_precache + 1; i < MAX_SOUNDS && *s; s++)
-		MSG_WriteString (&host_client->netchan.message, *s);
+	/* A full co-op precache has no trailing NULL. */
+	for (i = 1; i < MAX_SOUNDS && sv.sound_precache[i]; i++)
+		MSG_WriteString (&host_client->netchan.message, sv.sound_precache[i]);
 	MSG_WriteByte (&host_client->netchan.message, 0);
 }
 
@@ -1541,7 +1541,7 @@ void SV_ExecuteClientMessage (client_t *cl)
 
 		case clc_get_effect:
 			c = MSG_ReadByte();
-			if (sv.Effects[c].type)
+			if (c >= 0 && c < MAX_EFFECTS && sv.Effects[c].type)
 			{
 				Con_Printf("Getting effect %d\n",(int)c);
 				SV_SendEffect(&host_client->netchan.message, c);

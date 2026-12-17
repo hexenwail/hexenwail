@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """tools/gpu-validation-check.sh counts validation warnings against a baseline.
 
-The script fails a -gpu config on any "Validation Error" and, since the
-layerCount fix (patches/sdl3-vk-3d-layercount.patch) took the warning count
-on lavapipe to 0, also on more "Validation Warning" lines than
+The script fails a -gpu config on any "Validation Error" and on more
+"Validation Warning" lines than
 GPU_VALIDATION_MAX_WARNINGS (default 0), not counting lines that match the
 GPU_VALIDATION_WARN_ALLOW regex.
 
@@ -92,6 +91,7 @@ with tempfile.TemporaryDirectory(prefix="gpu-validation-test.") as d:
     engine = tmp / "engine"
     # the banner only when -testdata is on the command line, as FS_Init does
     engine.write_text('#!/usr/bin/env bash\n'
+                      'printf "%s\\n" "$@" > "$FAKE_LOG.args"\n'
                       'case " $* " in *" -testdata "*) [ -n "${FAKE_NO_BANNER:-}" ] || '
                       'echo "*** TEST DATA MODE: synthetic content, not Hexen II (-testdata) ***";; esac\n'
                       'cat "$FAKE_LOG"\necho VALIDATION-CHECK-DONE\n')
@@ -105,6 +105,11 @@ with tempfile.TemporaryDirectory(prefix="gpu-validation-test.") as d:
 
     case(tmp, "clean log", CLEAN, {}, 0, ("0", "0", "0"),
          ["0 counted warnings, max 0 a config", "SKIP (no sot/courtyard)"])
+    for swapchain, expected in (("0", "-gpuheadless"), ("1", "-window")):
+        case(tmp, expected, CLEAN, {"GPU_VALIDATION_SWAPCHAIN": swapchain}, 0)
+        args = (tmp / "canned.log.args").read_text().splitlines()
+        if "-gpu" not in args or set(args) & {"-gpuheadless", "-window"} != {expected}:
+            fail.append(f"expected -gpu {expected}, got {args}")
     case(tmp, "3 warnings, default baseline 0", THREE, {}, 1, ("0", "3", "0"),
          [f"FAIL: 3 warnings > 0: {LAYERCOUNT} x2 {OTHER} x1"])
     case(tmp, "3 warnings, max 3", THREE, {"GPU_VALIDATION_MAX_WARNINGS": "3"}, 0, ("0", "3", "0"))

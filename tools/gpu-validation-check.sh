@@ -8,7 +8,7 @@
 #   ./tools/gpu-validation-check.sh <engine> <basedir> [config ...]
 #   ./tools/gpu-validation-check.sh <engine> --synth [config ...]
 #
-# Each config is one engine start: -gpu -gpuheadless on Mesa's lavapipe (a
+# Each config is one engine start: -gpu on Mesa's lavapipe (a
 # CPU Vulkan driver, so no GPU is touched; GPU_VALIDATION_HARDWARE=1 below
 # runs it on the real NVIDIA driver instead), the validation layers loaded,
 # a fresh -userdir, host_framerate pinned, a few frames, quit.  A config
@@ -53,9 +53,8 @@
 #
 # courtyard-fsaa4-bloom, courtyard-fsaa4-hdr and demo-session are the ones
 # that catch SDL's defragmenter moving textures under the frame's open
-# command buffer (patches/sdl3-vk-defrag-while-recording.patch): without the
-# patch 22, 22 and 26-82 VUID-vkCmdDraw-None-09600 errors a run, 3 runs of 3;
-# with it 0.  demo-session's map changes are what fragment memory enough on
+# command buffer under -gpuheadless (VUID-vkCmdDraw-None-09600, #835).
+# demo-session's map changes are what fragment memory enough on
 # the demo data; demo1-fsaa4-bloom alone does not.
 #
 # Environment:
@@ -69,11 +68,11 @@
 #                     driver (lavapipe cannot show what one does).  Default
 #                     unset: software only, for CI and boxes whose GPU is
 #                     off limits.  The run is short, but it does take VRAM.
-#                     On an RTX 3060 (NVIDIA 620.73.04) every --synth and
-#                     retail config logs 0 errors and 0 warnings.  SDL's
-#                     offscreen driver logs "Installed Vulkan doesn't
-#                     implement the VK_EXT_headless_surface extension" there;
-#                     -gpuheadless makes no surface, so it is harmless.
+#                     The default -gpuheadless mode needs no surface, even
+#                     on drivers without VK_EXT_headless_surface.
+#   GPU_VALIDATION_SWAPCHAIN
+#                     1: claim the offscreen window like a normal -gpu run.
+#                     Requires VK_EXT_headless_surface (e.g. lavapipe).
 #   VK_LAYER_PATH     default: nixpkgs vulkan-validation-layers
 #   FRAMES            frames per level (default 40, at host_framerate 1/72)
 #   UTILS_BIN         --synth only: the directory holding qbsp, vis, light
@@ -85,9 +84,7 @@
 #                     the layer's messages) and summary.txt
 #   GPU_VALIDATION_MAX_WARNINGS
 #                     the most "Validation Warning" lines one config may log
-#                     (default 0: with patches/sdl3-vk-3d-layercount.patch
-#                     every config logs none; without it, 117 across the
-#                     seven configs on retail data)
+#                     (default 0)
 #   GPU_VALIDATION_WARN_ALLOW
 #                     extended regex (grep -E).  A warning line it matches,
 #                     e.g. a known-benign message id such as
@@ -119,6 +116,8 @@ if [ -n "$ALLOW" ]; then
 fi
 
 unset LD_LIBRARY_PATH	# this box's value breaks the nix-built engine's driver loading
+PRESENT=-gpuheadless
+[ "${GPU_VALIDATION_SWAPCHAIN:-0}" = 1 ] && PRESENT=-window
 HW=${GPU_VALIDATION_HARDWARE:-0}
 case $HW in
   0|1) ;;
@@ -287,7 +286,7 @@ for c in "${CONFIGS[@]}"; do
   GA=(); [ "$GAME" != data1 ] && GA=(-game "$GAME")
   [ $TESTDATA = 1 ] && GA+=(-testdata)
   SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 600 "$E" \
-    -gpu -gpuheadless +gpu_allow_software 1 +gpu_debug 1 \
+    -gpu "$PRESENT" +gpu_allow_software 1 +gpu_debug 1 \
     -basedir "$BASEDIR" -userdir "$U" "${GA[@]}" -nosound "${ARGS[@]}" \
     +map "${MAPS[0]}" +exec valcheck.cfg > "$OUT/$c.log" 2>&1
   rc=$?

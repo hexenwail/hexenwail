@@ -5,6 +5,8 @@ on:
     tags:
       - '[0-9][0-9].[0-9][0-9]-*'
       - '[0-9]*.[0-9]*.[0-9]*-*'
+      # Bare X.Y.Z (0.8.1 on): the pattern above needs a hyphen.
+      - '[0-9]*.[0-9]*.[0-9]*'
 
 # Read by default.  Only `publish` creates the release, and it is the one job
 # that touches nothing but already-built artifacts -- where flatpak and build
@@ -22,19 +24,15 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  # Same gate ci.yml runs, called from here so it applies to the tag too.
-  # ci.yml is `tags-ignore: **`, so shellcheck, the metainfo validation and
-  # the bare-EMSCRIPTEN guard used to be skipped on the one build that
-  # reaches users -- covered only by the convention that a tag sits on a
-  # commit master already saw, which nothing enforced.  uhexen2-5zei.
+  # Tags do not trigger ci.yml. Check the tagged tree before packaging.
   lint:
     uses: ./.github/workflows/lint.yml
+  compatibility:
+    uses: ./.github/workflows/compatibility.yml
 
   flatpak:
     runs-on: ubuntu-latest
-    # Gated on lint so a red gate costs seconds, not a full flatpak-builder
-    # run -- and, through publish's needs, cannot reach a published release.
-    needs: [lint]
+    needs: [lint, compatibility]
     # Observed runtime is well under a minute to a few minutes; this is a
     # "something is stuck" threshold, not a target, and is sized to leave
     # room for a cold cache.  Without it the job inherits GitHub's 6-hour
@@ -108,7 +106,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    needs: [lint]
+    needs: [lint, compatibility]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -156,6 +154,11 @@ jobs:
         run: |
           nix build .#appimage -o result-appimage --print-build-logs
           cp result-appimage/*.AppImage "pkg/hexenwail-$VERSION-x86_64.AppImage"
+
+      - name: Boot packaged Linux downloads on Debian 13
+        run: |
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          tools/linux-package-smoke.sh "$utils/bin" pkg/*-linux-x86_64.zip pkg/*.AppImage
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
@@ -233,12 +236,13 @@ jobs:
             echo ""
             echo "### Downloads"
             echo ""
-            echo "- **Linux x86_64** — extract and run \`hexenwail\` from your Hexen II data directory"
-            echo "- **Linux Flatpak** — \`flatpak install hexenwail-*.flatpak\`, then place game data in \`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/\`"
+            echo "- **Linux x86_64** — extract into your Hexen II folder and run \`./linux-x86_64/bin/hexenwail\` there. The ZIP and AppImage target glibc 2.41 or newer (Debian 13). On older systems use the Flatpak."
+            echo "- **Linux Flatpak** — download this bundle and run \`flatpak install hexenwail-$TAG.flatpak\`. Put game data in \`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/\`."
+            echo "  **No MIDI music?** Bundles before 0.7.8-beta.r24 lacked a soundfont. GitHub bundles do not update automatically; [install the new bundle](https://github.com/hexenwail/hexenwail/blob/$TAG/flatpak/README.md#updating-a-release-bundle)."
             echo "- **Linux AppImage** — one file: \`chmod +x\` it and put it in your Hexen II folder (beside \`data1/\`), or keep game data in \`~/.hexen2/data1/\`; run it with \`--get-demo\` to fetch the free demo"
-            echo "- **Windows x86_64** — extract anywhere, drop \`pak0.pak\`/\`pak1.pak\` into the included \`data1/\` folder, run \`hexenwail.exe\`"
+            echo "- **Windows x86_64** — extract into your Hexen II folder, beside \`data1/\`, then run \`hexenwail.exe\`. For the free demo instead, extract separately and run \`get_demo.cmd\`."
             echo ""
-            echo "Requires game data files (\`data1/pak0.pak\`, \`data1/pak1.pak\`)."
+            echo "For retail play, keep the complete contents of \`data1/\`, including loose files such as \`PROGS.DAT\` and \`Hexen.rc\`. The two paks alone cannot start a map. For Portal of Praevus, add the complete \`portals/\` folder beside \`data1/\`."
             echo ""
             echo "### Compiled gamecode — included, and already in use"
             echo ""

@@ -108,6 +108,16 @@ static const char *svc_strings[] =
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
 
+/* The .dem framing and protocol number are identical. Never guess the
+ * dialect from angle bytes: only offer this hint on a parse failure. */
+static const char *CL_Protocol19Hint (void)
+{
+	if (cl_protocol != PROTOCOL_RAVEN_112)
+		return "";
+	return "\nRaven protocol 19 requires byte angles. "
+	       "jsHexen2 demos and servers use incompatible float angles.";
+}
+
 /* Whether this stream's svc_update_inv ends in the extended-inventory pages.
  * A property of the server that wrote the stream, so a demo recorded from a
  * protocol 21/100 server has them exactly as the live game did.  Keying the
@@ -183,10 +193,15 @@ This error checks and tracks the total number of entities
 */
 static entity_t *CL_EntityNum (int num)
 {
+	/* Entity numbers arrive as signed shorts (or -1 from a truncated
+	 * packet); only the upper bound was checked, so a negative number
+	 * indexed before cl_entities[]. */
+	if (num < 0)
+		Host_Error ("%s: %i is an invalid number%s", __thisfunc__, num, CL_Protocol19Hint ());
 	if (num >= cl.num_entities)
 	{
 		if (num >= MAX_EDICTS)
-			Host_Error ("%s: %i is an invalid number", __thisfunc__, num);
+			Host_Error ("%s: %i is an invalid number%s", __thisfunc__, num, CL_Protocol19Hint ());
 		while (cl.num_entities <= num)
 		{
 			cl_entities[cl.num_entities].colormap = vid.colormap;
@@ -323,6 +338,25 @@ static void CL_KeepaliveMessage (void)
 	SZ_Clear (&cls.message);
 }
 
+/* True from svc_serverinfo until its svc_midi_name: the svc_cdtrack in
+ * between is the map's music, which svc_midi_name starts with both names.
+ * Any other svc_cdtrack is a mid-level track change from progs.  A flag and
+ * not cls.signon, because demo playback crosses a changelevel without
+ * dropping the signon (Host_Reconnect_f).  #819. */
+static qboolean	cl_music_from_serverinfo;
+
+static qboolean CL_ForcedMusicTrack (void)
+{
+	return (cls.demoplayback || cls.demorecording) && cls.forcetrack != -1;
+}
+
+/* Use the same demo override on signon and after a Music Type change. */
+void CL_PlayMapMusic (void)
+{
+	int track = CL_ForcedMusicTrack () ? cls.forcetrack : cl.cdtrack;
+	BGM_PlayMapMusic (cl.midi_name, (byte)track, true);
+}
+
 /*
 ==================
 CL_ParseServerInfo
@@ -332,6 +366,8 @@ static void CL_ParseServerInfo (void)
 {
 	const char	*str;
 	int		i, j;
+
+	cl_music_from_serverinfo = true;
 	int		nummodels, numsounds, numfx, numitems;
 	int		maxsounds;
 	/* static, not automatic: 2048 models + 1024 sounds at MAX_QPATH each is
@@ -733,6 +769,31 @@ static void CL_ParseServerInfo (void)
 }
 
 
+/* Shared by the applying and skipping paths, before signon or entity
+ * changes. Bit 20 is not an alpha byte on Raven's wire. jsHexen2 uses
+ * it for an interpolation deadline BEFORE scale, not after it (#904). */
+static int CL_ReadUpdateBits (int bits)
+{
+	if (bits & U_MOREBITS)
+	{
+		int b = MSG_ReadByte ();
+		if (b < 0)
+			Host_Error ("Truncated entity update%s", CL_Protocol19Hint ());
+		bits |= b << 8;
+	}
+	if (bits & U_MOREBITS2)
+	{
+		int b = MSG_ReadByte ();
+		if (b < 0)
+			Host_Error ("Truncated entity update%s", CL_Protocol19Hint ());
+		bits |= b << 16;
+		if ((bits & U_ALPHA) && cl_protocol != PROTOCOL_HEXENWAIL_1)
+			Host_Error ("Unsupported entity update bit 20 on protocol %i%s",
+				    cl_protocol, CL_Protocol19Hint ());
+	}
+	return bits;
+}
+
 /*
 ==================
 CL_ParseUpdate
@@ -758,18 +819,6 @@ static void CL_ParseUpdate (int bits)
 	{	// first update is the final signon stage
 		cls.signon = SIGNONS;
 		CL_SignonReply ();
-	}
-
-	if (bits & U_MOREBITS)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<8);
-	}
-
-	if (bits & U_MOREBITS2)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<16);
 	}
 
 	if (bits & U_LONGENTITY)
@@ -810,11 +859,14 @@ static void CL_ParseUpdate (int bits)
 		build_ent.alpha = ent->baseline.alpha;
 	}
 
-	if (cl.need_build)
+	if (cl.need_build && cl.frames[1].count < MAX_CLIENT_STATES*2)
 	{	// new sequence, first valid frame
 		set_ent = &cl.frames[1].states[cl.frames[1].count];
 		cl.frames[1].count++;
 	}
+	/* Past capacity the state is dropped into dummy: a server that
+	 * never sends svc_reference must not walk count off the array.
+	 * The entity itself is still updated below. */
 	else
 		set_ent = &dummy;
 
@@ -845,8 +897,8 @@ static void CL_ParseUpdate (int bits)
 	if (bits & U_MODEL)
 	{
 		modnum = MSG_ReadShort ();
-		if (modnum >= MAX_MODELS)
-			Host_Error ("%s: bad modnum", __thisfunc__);
+		if (modnum < 0 || modnum >= MAX_MODELS)
+			Host_Error ("%s: bad modnum%s", __thisfunc__, CL_Protocol19Hint ());
 	}
 	else	modnum = ref_ent->modelindex;
 
@@ -1003,18 +1055,6 @@ static void CL_ParseUpdate (int bits)
 
 static void CL_ParseUpdate2 (int bits)
 {
-	int	i;
-
-	if (bits & U_MOREBITS)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<8);
-	}
-	if (bits & U_MOREBITS2)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<16);
-	}
 	if (bits & U_LONGENTITY)
 		MSG_ReadShort ();
 	else	MSG_ReadByte ();
@@ -1048,6 +1088,8 @@ static void CL_ParseUpdate2 (int bits)
 		MSG_ReadByte();
 		MSG_ReadByte();
 	}
+	if (bits & U_ALPHA)
+		MSG_ReadByte();
 }
 
 /*
@@ -1060,6 +1102,14 @@ static void CL_ParseBaseline (entity_t *ent)
 	int	i;
 
 	ent->baseline.modelindex = MSG_ReadShort ();
+	/* Checked here rather than at each use: CL_ParseStatic indexes
+	 * model_precache[] with it directly, and an entity update without
+	 * U_MODEL (CL_ParseUpdate) or a svc_reference state inherits it the
+	 * same way.  A hostile server or demo sends -1 or 0xffff. */
+	if (ent->baseline.modelindex < 0 ||
+	    ent->baseline.modelindex >= MAX_MODELS)
+		Host_Error ("%s: bad modelindex %i%s", __thisfunc__,
+			    ent->baseline.modelindex, CL_Protocol19Hint ());
 	ent->baseline.frame = MSG_ReadByte ();
 	ent->baseline.colormap = MSG_ReadByte();
 	ent->baseline.skin = MSG_ReadByte();
@@ -1083,7 +1133,7 @@ Server information pertaining to this client only
 */
 static void CL_ParseClientdata (int bits)
 {
-	int	i, j;
+	int	i;
 
 	if (bits & SU_VIEWHEIGHT)
 	{
@@ -1127,19 +1177,9 @@ static void CL_ParseClientdata (int bits)
 		cl.punchtime = cl.time;
 	}
 
-	/*
-	if (bits & SU_ITEMS)
-		i = MSG_ReadLong ();
-	*/
-
-	if (cl.items != i)
-	{	// set flash times
-		Sbar_Changed();
-		for (j = 0; j < 32; j++)
-			if ((i & (1<<j)) && !(cl.items & (1<<j)))
-				cl.ex_inventory[0].item_gettime[j] = cl.time;
-		cl.items = i;
-	}
+	/* No SU_ITEMS on the wire any more (the bit was recycled); the
+	 * old compare/flash block here read the punchangle loop counter
+	 * and forced cl.items = 3 on every packet.  Removed. */
 
 	cl.onground = ((bits & SU_ONGROUND) != 0);
 	cl.inwater  = ((bits & SU_INWATER)  != 0);
@@ -1299,7 +1339,7 @@ void CL_NewTranslation (int slot)
 	byte	*dest, *source, *sourceA, *sourceB, *colorA, *colorB;
 #endif
 
-	if (slot >= cl.maxclients)
+	if (slot < 0 || slot >= cl.maxclients)
 		Sys_Error ("%s: slot > cl.maxclients", __thisfunc__);
 	if (!cl.scores[slot].playerclass)
 		return;
@@ -1364,7 +1404,7 @@ static void CL_ParseStatic (void)
 	cl.num_statics++;
 	CL_ParseBaseline (ent);
 
-// copy it to the current state
+// copy it to the current state (CL_ParseBaseline bounded modelindex)
 	ent->model = cl.model_precache[ent->baseline.modelindex];
 	ent->frame = ent->baseline.frame;
 	ent->colormap = vid.colormap;
@@ -1607,7 +1647,7 @@ void CL_ParseServerMessage (void)
 	while (1)
 	{
 		if (msg_badread)
-			Host_Error ("%s: Bad server message", __thisfunc__);
+			Host_Error ("%s: Bad server message%s", __thisfunc__, CL_Protocol19Hint ());
 
 		prev_cmd = cur_cmd;
 		prev_pos = cur_pos;
@@ -1627,14 +1667,16 @@ void CL_ParseServerMessage (void)
 	// if the high bit of the command byte is set, it is a fast update
 		if (cmd & 128)
 		{
+			int bits;
 			before = msg_readcount;
 			/* not an svc code -- flag it so a later parse failure reports
 			 * "entity fast update" rather than a meaningless byte value */
 			cur_cmd = -2;
 			SHOWNET("fast update");
+			bits = CL_ReadUpdateBits (cmd & 127);
 			if (packet_loss)
-				CL_ParseUpdate2 (cmd & 127);
-			else	CL_ParseUpdate (cmd & 127);
+				CL_ParseUpdate2 (bits);
+			else	CL_ParseUpdate (bits);
 
 			EntityCount++;
 			EntitySize += msg_readcount - before + 1;
@@ -1685,7 +1727,8 @@ void CL_ParseServerMessage (void)
 				Con_Printf ("  previous message: entity fast update at offset %d\n",
 					    prev_pos);
 			CL_DumpMessageContext (cur_pos);
-			Host_Error ("%s: Illegible server message %d", __thisfunc__, cmd);
+			Host_Error ("%s: Illegible server message %d%s", __thisfunc__, cmd,
+				    CL_Protocol19Hint ());
 			break;
 
 		case svc_nop:
@@ -1808,12 +1851,15 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_setview:
-			cl.viewentity = MSG_ReadShort ();
+			i = MSG_ReadShort ();
+			/* Dereferenced every frame; clamp like the HW client. */
+			if (i >= 0 && i < MAX_EDICTS)
+				cl.viewentity = i;
 			break;
 
 		case svc_lightstyle:
 			i = MSG_ReadByte ();
-			if (i >= MAX_LIGHTSTYLES)
+			if (i < 0 || i >= MAX_LIGHTSTYLES)
 				Sys_Error ("svc_lightstyle > MAX_LIGHTSTYLES");
 			q_strlcpy (cl_lightstyle[i].map, MSG_ReadString(), MAX_STYLESTRING);
 			cl_lightstyle[i].length = strlen(cl_lightstyle[i].map);
@@ -1868,7 +1914,7 @@ void CL_ParseServerMessage (void)
 		case svc_updatename:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updatename > MAX_CLIENTS", __thisfunc__);
 			q_strlcpy (cl.scores[i].name, MSG_ReadString(), MAX_SCOREBOARDNAME);
 			break;
@@ -1876,7 +1922,7 @@ void CL_ParseServerMessage (void)
 		case svc_updateclass:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updateclass > MAX_CLIENTS", __thisfunc__);
 			cl.scores[i].playerclass = (float)MSG_ReadByte();
 			CL_NewTranslation(i); // update the color
@@ -1885,7 +1931,7 @@ void CL_ParseServerMessage (void)
 		case svc_updatefrags:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updatefrags > MAX_CLIENTS", __thisfunc__);
 			cl.scores[i].frags = MSG_ReadShort ();
 			break;
@@ -1897,7 +1943,7 @@ void CL_ParseServerMessage (void)
 		case svc_updatecolors:
 			Sbar_Changed();
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
+			if (i < 0 || i >= cl.maxclients)
 				Host_Error ("%s: svc_updatecolors > MAX_CLIENTS", __thisfunc__);
 			cl.scores[i].colors = MSG_ReadByte ();
 			CL_NewTranslation (i);
@@ -1988,23 +2034,29 @@ void CL_ParseServerMessage (void)
 		case svc_cdtrack:
 			cl.cdtrack = MSG_ReadByte ();
 			cl.looptrack = MSG_ReadByte ();
-			if (cls.demoseeking)
-				break;	/* the track is state; restarting it is not (#76) */
-			if (q_strcasecmp(bgmtype.string,"cd") != 0)
-				CDAudio_Stop ();
-			else if ((cls.demoplayback || cls.demorecording) &&
-						cls.forcetrack != -1)
-				BGM_PlayCDtrack ((byte)cls.forcetrack, true);
-			else	BGM_PlayCDtrack ((byte)cl.cdtrack, true);
+			/* In the serverinfo nothing starts here: every server sends
+			 * svc_midi_name right after this, and the music is chosen
+			 * there with both names known, so either one can stand in for
+			 * the other (BGM_PlayMapMusic).  Starting the CD track here
+			 * used to be undone at once: svc_midi_name's BGM_Stop under CD
+			 * ONLY closed the trackNN stream this had just opened.
+			 *
+			 * Mid-level, from progs that switch music for a fight, no
+			 * svc_midi_name follows. Only numbered modes follow changes;
+			 * don't interrupt a forced demo track. #819, #904. */
+			if (cls.demoseeking || cl_music_from_serverinfo)
+				break;
+			if (!CL_ForcedMusicTrack () && (!q_strcasecmp(bgmtype.string, "cd") ||
+							!q_strcasecmp(bgmtype.string, "mp3")))
+				CL_PlayMapMusic ();
 			break;
 
 		case svc_midi_name:
 			q_strlcpy (cl.midi_name, MSG_ReadString(), sizeof(cl.midi_name));
+			cl_music_from_serverinfo = false;
 			if (cls.demoseeking)
-				break;
-			if (q_strcasecmp(bgmtype.string,"midi") != 0)
-				BGM_Stop();
-			else	BGM_PlayMIDIorMusic(cl.midi_name);
+				break;	/* the music is state; restarting it is not (#76) */
+			CL_PlayMapMusic ();
 			break;
 
 		case svc_toggle_statbar:
@@ -2085,9 +2137,19 @@ void CL_ParseServerMessage (void)
 			//		cl.current_sequence, cl.current_frame, cl.reference_frame);
 				if (cl.reference_frame >= 1 && cl.reference_frame <= MAX_FRAMES)
 				{
+					/* The merge is bounded by frames[2]'s capacity,
+					 * not by num_entities (up to 32000): a hostile
+					 * server or demo can fill frames[0] and frames[1]
+					 * with 16384 disjoint states each.  Past capacity
+					 * the rest are dropped, as CL_ParseUpdate drops
+					 * them into its dummy.  And OrigPlace/NewPlace
+					 * reach their counts, so the advance below reads
+					 * states[] only under them. */
 					RemovePlace = OrigPlace = NewPlace = AddedIndex = 0;
 					for (i = 0; i < cl.num_entities; i++)
 					{
+						if (AddedIndex >= MAX_CLIENT_STATES*2)
+							break;
 						if (RemovePlace >= cl.NumToRemove ||
 						    cl.RemoveList[RemovePlace] != i)
 						{
@@ -2110,9 +2172,11 @@ void CL_ParseServerMessage (void)
 						}
 						else	RemovePlace++;
 
-						if (cl.frames[0].states[OrigPlace].index == i)
+						if (OrigPlace < cl.frames[0].count &&
+						    cl.frames[0].states[OrigPlace].index == i)
 							OrigPlace++;
-						if (cl.frames[1].states[NewPlace].index == i)
+						if (NewPlace < cl.frames[1].count &&
+						    cl.frames[1].states[NewPlace].index == i)
 							NewPlace++;
 					}
 					cl.frames[0] = cl.frames[2];
@@ -2152,7 +2216,7 @@ void CL_ParseServerMessage (void)
 				k = MSG_ReadShort();
 				if (cl.need_build)
 					cl.RemoveList[i] = k;
-				if (k >= MAX_EDICTS)
+				if (k < 0 || k >= MAX_EDICTS)
 					Host_Error("%s: Entity %d exceeds MAX_EDICTS (%d)", __thisfunc__, k, MAX_EDICTS);
 				ent = CL_EntityNum (k);
 				ent->baseline.flags &= ~BE_ON;

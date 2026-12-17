@@ -28,10 +28,8 @@ Per menu group whose IsSkip helper has a `#if defined(WEBSOFT)` arm:
      Separators and submenu links, which write no cvar, go in the group's
      `soft-nav:` comment instead.  Enum members declared under
      `#ifdef GLQUAKE` do not exist in the software build and are left out.
-  4. Every `soft-ok:` row writes at least one cvar that a translation unit in
-     the software build actually reads.  A row may write several cvars (the
-     glow cycle writes four); one live reader is enough to call the row real,
-     because the rest degrade rather than lie.
+  4. Every `soft-ok:` row writes cvars the software build actually reads.
+     Only the cross-renderer display presets may also set GPU-only options.
 
 Reads engine/CMakeLists.txt for the source sets rather than globbing, so the
 "software build" this checks against is the one CMake actually compiles.
@@ -39,18 +37,24 @@ Reads engine/CMakeLists.txt for the source sets rather than globbing, so the
 Exit status 1 on any violation, silent on success.
 """
 
-import os
+from pathlib import Path
 import re
 import sys
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CMAKE = os.path.join(REPO, 'engine', 'CMakeLists.txt')
-MENU = os.path.join(REPO, 'engine', 'hexen2', 'menu.c')
+from test_soft_cvar_defaults import BUILDS, active_text, cmake_files, renderer_files, strip_comments
 
-# menu.c reads cvars to render their own rows, which proves nothing about
-# whether the renderer honours them.  Excluded from the reader search for
-# check 4 -- without this every row trivially passes.
-NOT_A_READER = {os.path.join(REPO, 'engine', 'hexen2', 'menu.c')}
+ENGINE = Path(__file__).resolve().parents[1] / 'engine'
+MENU = ENGINE / 'hexen2/menu.c'
+
+# The one exception: a cvar whose effect IS the menu's own drawing, so menu.c
+# is its renderer in every build.  Each names the menu.c function that must
+# read it -- not the row's draw or AdjustSliders code, which would make the
+# exception trivially true.  scr_menubg: the dim panel behind menu text,
+# drawn by M_TextBg_Begin through Draw_FillAlpha, which the software build
+# has (draw_soft_web.c).  scr_menubgstyle: which backdrop M_Draw draws, read
+# through M_MenuBgStyle; Raven's styles go through draw.c's Draw_FadeScreen,
+# the rest through that same Draw_FillAlpha.
+MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle'}
 
 errors = []
 
@@ -67,41 +71,17 @@ def lineno(text, pos):
 # CMake source sets
 # --------------------------------------------------------------------------
 
-def cmake_lists(text):
-    """Every set(NAME a b c) in the file, as {NAME: [resolved path, ...]}."""
-    vars_ = {
-        'ENGINE_TOP': os.path.join(REPO, 'engine'),
-        'COMMONDIR': os.path.join(REPO, 'engine', 'h2shared'),
-    }
-    out = {}
-    for m in re.finditer(r'^set\((\w+)\n(.*?)^\)', text, re.M | re.S):
-        name, body = m.group(1), m.group(2)
-        paths = []
-        for raw in body.split('\n'):
-            raw = raw.split('#', 1)[0].strip()
-            if not raw:
-                continue
-            for var, val in vars_.items():
-                raw = raw.replace('${%s}' % var, val)
-            if raw.endswith('.c') and '${' not in raw:
-                paths.append(os.path.normpath(raw))
-        out[name] = paths
-    return out
-
-
 def software_translation_units():
-    with open(CMAKE, encoding='utf-8') as fh:
-        sets = cmake_lists(fh.read())
-    missing = [n for n in ('CLIENT_SOURCES', 'COMMON_SOURCES',
-                           'SOFT_RENDERER_SOURCES') if n not in sets]
-    if missing:
-        fail('engine/CMakeLists.txt: no set(%s ...) found -- has the source '
-             'set been renamed?' % ', '.join(missing))
-        return []
-    tus = []
-    for name in ('CLIENT_SOURCES', 'COMMON_SOURCES', 'SOFT_RENDERER_SOURCES'):
-        tus.extend(sets[name])
-    return [p for p in tus if p not in NOT_A_READER and os.path.exists(p)]
+    cmake = (ENGINE / 'CMakeLists.txt').read_text()
+    tus, _ = renderer_files(ENGINE, cmake)
+    for name in ('CLIENT_SOURCES', 'COMMON_SOURCES'):
+        block = re.search(r'^set\(%s\n(.*?)^\)' % name, cmake, re.M | re.S)
+        if not block:
+            fail('engine/CMakeLists.txt: no set(%s ...) found' % name)
+            continue
+        tus.update(cmake_files(ENGINE, re.sub(r'#.*', '', block.group(1))))
+    # Drawing the current settings in menu.c is not evidence of their use.
+    return tus - {MENU}
 
 
 # --------------------------------------------------------------------------
@@ -228,8 +208,8 @@ def soft_nav_members(body, prefix):
     return set(re.findall(r'\b%s_[A-Z0-9_]+\b' % prefix, m.group(1)))
 
 
-def row_cvars(text, group, prefix):
-    """{member: {cvar names the row writes or reads}} from M_<group>_AdjustSliders."""
+def row_cvars(text, group, prefix, video_writes):
+    """{member: {console names written}} from M_<group>_AdjustSliders."""
     body, _ = find_function(
         text, r'static\s+void\s+M_%s_AdjustSliders\s*\([^)]*\)' % group)
     if body is None:
@@ -240,42 +220,64 @@ def row_cvars(text, group, prefix):
         end = cases[i + 1].start() if i + 1 < len(cases) else len(body)
         block = body[case.end():end]
         names = set(re.findall(r'Cvar_Set\w*\s*\(\s*"([^"]+)"', block))
-        names |= set(re.findall(r'\b([a-z_][a-z0-9_]*)\.(?:integer|value|string)\b',
-                                block))
+        for fn in re.findall(r'\b(VID_MenuAdjust\w+)\s*\(', block):
+            names.update(video_writes.get(fn, ()))
         out.setdefault(case.group(1), set()).update(names)
     return out
 
 
-def cvar_has_software_reader(cvar, sources):
-    """Does any translation unit in the software build consume this cvar?
+def software_text(text):
+    return active_text(strip_comments(text), *BUILDS['software'])
 
-    Two idioms count: a direct .integer/.value/.string field read, and passing
-    the cvar by address to a helper that reads it (SCR_CalcUIScale is the one
-    that matters).  Registration is deliberately not a read -- r_soft_web.c
-    registers the whole GPU-only block precisely so that shared code links,
-    and counting that would make every row pass.
-    """
-    texts = []
+
+def software_readers(sources):
+    """Index field reads once. Registration, setters and callback installation
+    all take a cvar's address without consuming its value."""
+    fields = set()
+    declarations = {}
+    video_writes = {}
     for path in sources:
         with open(path, encoding='utf-8', errors='replace') as fh:
-            texts.append(fh.read())
-    # A row names the cvar by its console name, which need not be its C
-    # identifier: "showclock" is declared as scr_showclock.  Resolve through
-    # every `cvar_t ident = {"name", ...}` in the software build.
-    idents = {cvar}
-    decl = re.compile(r'cvar_t\s+(\w+)\s*=\s*\{\s*"%s"' % re.escape(cvar))
-    for src in texts:
-        idents.update(decl.findall(src))
-    for ident in idents:
-        field = re.compile(r'\b%s\.(?:integer|value|string)\b' % re.escape(ident))
-        byref = re.compile(r'&\s*%s\b' % re.escape(ident))
-        for src in texts:
-            for line in src.split('\n'):
-                if 'cvar_t ' in line or 'Cvar_Register' in line:
-                    continue
-                if field.search(line) or byref.search(line):
-                    return True
-    return False
+            src = software_text(fh.read())
+        if path.name == 'vid_soft_web.c':
+            # Follow menu setters into the video backend. Neither the getters
+            # nor the toggles themselves prove the presenter reads the cvar.
+            parts = []
+            start = 0
+            for fn in re.finditer(r'\b(VID_Menu\w+)\s*\([^)]*\)\s*\{', src):
+                parts.append(src[start:fn.start()])
+                start = match_braces(src, fn.end() - 1)
+                if fn[1].startswith('VID_MenuAdjust'):
+                    video_writes[fn[1]] = re.findall(
+                        r'\bCvar_Set\w*Quick\s*\(\s*&\s*(\w+)', src[fn.end():start])
+            parts.append(src[start:])
+            src = ''.join(parts)
+        # Reflecting the archived style into r_particles isn't drawing it.
+        if path.name == 'r_part.c':
+            body, start = find_function(src, r'static\s+void\s+R_ParticlesCompat_f\s*\([^)]*\)')
+            if body:
+                src = src[:start] + src[start + len(body):]
+        # Console names can differ from identifiers (showclock / scr_showclock).
+        declarations.update(re.findall(r'\bcvar_t\s+(\w+)\s*=\s*\{\s*"(\w+)"', src))
+        code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', src)
+        fields.update(re.findall(r'\b(\w+)\s*\.\s*(?:integer|value|string)\b', code))
+    readers = {declarations.get(ident, ident) for ident in fields}
+    return readers, {fn: {declarations.get(v, v) for v in writes}
+                     for fn, writes in video_writes.items()}
+
+
+def menu_draws(cvar, text):
+    """Is cvar a MENU_DRAWN one that its named menu.c function reads?"""
+    fn = MENU_DRAWN.get(cvar)
+    if not fn:
+        return False
+    body, _ = find_function(text, r'static\s+\w+\s+%s\s*\([^)]*\)' % fn)
+    if body is None:
+        fail('menu.c: MENU_DRAWN names %s for %s, but no such function is '
+             'defined' % (fn, cvar))
+        return False
+    return re.search(r'\b%s\.(?:integer|value)\b' % re.escape(cvar),
+                     body) is not None
 
 
 def main():
@@ -283,7 +285,8 @@ def main():
         text = fh.read()
 
     enums = find_enums(text)
-    sources = software_translation_units()
+    soft_menu = software_text(text)
+    readers, video_writes = software_readers(software_translation_units())
 
     groups = []
     for m in re.finditer(r'static\s+qboolean\s+M_(\w+)_IsSkip\s*\([^)]*\)\s*\{',
@@ -354,7 +357,7 @@ def main():
                 fail('menu.c:%d: %s is in more than one of: hidden under '
                      'WEBSOFT, soft-ok, soft-nav' % (lineno(text, off), name))
 
-        cvars = row_cvars(text, group, prefix)
+        cvars = row_cvars(soft_menu, group, prefix, video_writes)
         for name in sorted(nav & set(soft_members)):
             if cvars.get(name):
                 fail('menu.c:%d: %s is declared soft-nav, but '
@@ -366,14 +369,14 @@ def main():
             driven = cvars.get(name, set())
             if not driven:
                 fail('menu.c:%d: %s is declared soft-ok but M_%s_AdjustSliders '
-                     'has no case for it, so there is nothing to verify'
+                     'writes no cvar for it in the software build'
                      % (lineno(text, off), name, group))
                 continue
-            if not any(cvar_has_software_reader(c, sources) for c in sorted(driven)):
-                fail('menu.c:%d: %s is declared soft-ok, but no translation '
-                     'unit in the software build reads any of the cvars it '
-                     'drives (%s) -- the row is a dead knob there'
-                     % (lineno(text, off), name, ', '.join(sorted(driven))))
+            unread = {c for c in driven - readers if not menu_draws(c, soft_menu)}
+            if unread and (name != 'DISP_PRESET' or unread == driven):
+                fail('menu.c:%d: %s is declared soft-ok, but the software '
+                     'build does not read %s'
+                     % (lineno(text, off), name, ', '.join(sorted(unread))))
 
     if not checked:
         fail('no menu group with a `#if defined(WEBSOFT)` arm was found in '

@@ -30,9 +30,8 @@
 #      cl.time ever expired.
 #
 # Requires what tools/headless-drive.sh needs (Xvfb, xdotool, ImageMagick 7,
-# bubblewrap), plus util-linux script and python3, and a retail install:
-# data1/pak0.pak + pak1.pak and hw/pak4.pak + hw/hwprogs.dat under --basedir.
-# Without HexenWorld data it prints SKIP and exits 77.
+# bubblewrap), plus util-linux script and python3, and retail Hexen II and
+# HexenWorld archives (PAK or PK3) under --basedir. Without data it exits 77.
 #
 # Usage:
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick \
@@ -81,14 +80,13 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$BASEDIR" ] || { echo "hw-hud-check: --basedir is required" >&2; exit 2; }
+. "$HERE/lib/hw-data.sh" || exit 2
+hw_require_data "$BASEDIR" || { echo "hw-hud-check: SKIP: missing game data"; exit 77; }
 BASEDIR=$(readlink -f "$BASEDIR")
-if [ ! -f "$BASEDIR/data1/pak0.pak" ] || [ ! -f "$BASEDIR/hw/pak4.pak" ]; then
-	echo "hw-hud-check: SKIP: need data1/pak0.pak and hw/pak4.pak under $BASEDIR"
-	exit 77
-fi
 for bin in "$CLIENT" "$SERVER"; do
 	[ -x "$bin" ] || { echo "hw-hud-check: no executable at $bin" >&2; exit 2; }
 done
+hw_probe "$SERVER" "$BASEDIR" || exit 1
 for tool in Xvfb xdotool magick bwrap script python3; do
 	command -v "$tool" >/dev/null 2>&1 ||
 		{ echo "hw-hud-check: cannot find $tool on PATH" >&2; exit 2; }

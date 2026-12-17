@@ -37,14 +37,14 @@
 /* --- read by the software build ---------------------------------------
  *
  * Every cvar in this block is honoured here: some translation unit in the
- * software build reads it.  tools/test_soft_cvar_blocks.py holds that, and
- * holds the GPU-only block below to the opposite, so a cvar that starts or
- * stops being read here fails CI until it moves.  Light policy is read by
+ * software build reads it.  Light policy is read by
  * cl_main.c / cl_effect.c; the others are named where they are read. */
 cvar_t	gl_missile_glows = {"gl_missile_glows", "1", CVAR_ARCHIVE};
 cvar_t	gl_torch_dlight = {"gl_torch_dlight", "1", CVAR_ARCHIVE};
 cvar_t	gl_flashintensity = {"gl_flashintensity", "1", CVAR_ARCHIVE};
 cvar_t	gl_extra_dynamic_lights = {"gl_extra_dynamic_lights", "1", CVAR_NONE};
+/* Add custom torches at alias model load, just as in GL. */
+cvar_t	r_dlight_model_list = {"r_dlight_model_list", "", CVAR_ARCHIVE};
 
 /* Real here too: r_surf.c and r_light.c make the same one-sided test as the
  * GL renderer (GitHub #97).  Default and flags match gl_rmain.c's. */
@@ -128,6 +128,7 @@ void R_SoftWebInitCvars (void)
 
 	Cvar_RegisterVariable (&gl_missile_glows);
 	Cvar_RegisterVariable (&gl_torch_dlight);
+	Cvar_RegisterVariable (&r_dlight_model_list);
 	Cvar_RegisterVariable (&gl_flashintensity);
 	Cvar_RegisterVariable (&gl_extra_dynamic_lights);
 	Cvar_RegisterVariable (&r_dlight_occlusion);

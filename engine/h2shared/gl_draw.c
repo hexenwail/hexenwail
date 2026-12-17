@@ -30,6 +30,9 @@
 #include "gl_matrix.h"
 #include "image.h"	/* imagedump's writer */
 #include "gl_postprocess.h"	/* PP_SceneSamples, for gl_lodbias auto */
+#include "draw_charset.h"
+#include "menu_pointer.h"
+#include "gl_texteff.h"	/* image crosshairs, R_TextEff_Apply (#808) */
 
 #ifdef __SSE2__
 #include <emmintrin.h>
@@ -92,7 +95,7 @@ cvar_t	gl_lodbias = {"gl_lodbias", "0", CVAR_ARCHIVE};
 #define GL_TEXTURE_LOD_BIAS	0x8501
 #endif
 
-/* 0 = auto (1x at 480p, 2x at 960p, ...). Non-zero overrides. */
+/* 0 = auto: one step per 360 logical lines for menus, 480 for the rest. */
 cvar_t	scr_sbarscale       = {"scr_sbarscale",       "0", CVAR_ARCHIVE};
 cvar_t	scr_menuscale       = {"scr_menuscale",       "0", CVAR_ARCHIVE};
 cvar_t	scr_crosshairscale  = {"scr_crosshairscale",  "0", CVAR_ARCHIVE};
@@ -106,19 +109,19 @@ cvar_t	scr_infoscale       = {"scr_infoscale",       "0", CVAR_ARCHIVE};
  * RGB so users can darken or lighten it independent of alpha. */
 cvar_t	scr_conalpha        = {"scr_conalpha",        "1", CVAR_ARCHIVE};
 cvar_t	scr_conbrightness   = {"scr_conbrightness",   "1", CVAR_ARCHIVE};
-
-/* Hexen II statusbar logical dimensions (see sbar.c).
-   The CANVAS_SBAR canvas reserves room for the top bumps above the
-   main bar and for the lower info bar that drops down on showinfo. */
-#define SBAR_CANVAS_W		320
-#define SBAR_CANVAS_TOP_H	46		/* main bar height (BAR_TOP_HEIGHT) */
-#define SBAR_CANVAS_BUMP_H	23		/* bumps above the main bar */
-#define SBAR_CANVAS_BOT_H	98		/* lower bar height (BAR_BOTTOM_HEIGHT) */
+/* Inky's yellow highlight font in place of the stock red (draw_charset.c). */
+cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
 
 static GLuint		menuplyr_textures[MAX_PLAYER_CLASS];	// player textures in multiplayer config screens
 static GLuint		draw_backtile;
 static GLuint		conback;
 static GLuint		char_texture;
+/* The charset as loaded, before any variant or the 0 -> 255 transparency
+ * remap, and the bytes last uploaded.  Static rather than on the stack: 32 KB
+ * is more than Draw_Init's frame should carry, and scr_conchars_yellow
+ * rebuilds charbuf from charorig long after Draw_Init has returned. */
+static byte		charorig[CONCHARS_BYTES];
+static byte		charbuf[CONCHARS_BYTES];
 static GLuint		cs_texture;	// crosshair texture
 static GLuint		char_smalltexture;
 static GLuint		char_menufonttexture;
@@ -290,6 +293,61 @@ qpic_t *Draw_PicFromWad (const char *name)
 
 /*
 ================
+Draw_CachePicExternal
+
+Fill pic from an external image for path ("gfx/foo.lmp" -> gfx/foo.<ext>)
+when r_texture_external_hud allows it.  The LMP's own dimensions stay the
+layout size; the image is only the texture.  Shared by both cache-pic
+loaders so a pic resolves the same way whichever reaches it first -- the
+class portraits gfx/cport*.lmp are cached by the class menu through
+Draw_CachePicNoTrans and by the status bar through Draw_CachePic.  #785.
+================
+*/
+static qboolean Draw_CachePicExternal (const char *path, const qpic_t *dat, cachepic_t *pic)
+{
+	char		extname[MAX_QPATH];
+	int		ext_w, ext_h, len;
+	qboolean	has_alpha;
+	byte		*ext_data;
+	unsigned int	flags;
+	glpic_t		gl;
+
+	if (!r_texture_external_hud.integer)
+		return false;
+
+	q_strlcpy (extname, path, sizeof(extname));
+	len = (int)strlen(extname);
+	if (len > 4 && !strcmp(extname + len - 4, ".lmp"))
+		extname[len - 4] = '\0';
+
+	ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
+	if (!ext_data)
+		return false;
+
+	flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
+	if (has_alpha)
+		flags |= TEX_ALPHA;
+
+	pic->pic.width = dat->width;
+	pic->pic.height = dat->height;
+
+	gl.texnum = GL_LoadTexture (extname, ext_data, ext_w, ext_h, flags);
+	gl.sl = 0;
+	gl.sh = 1;
+	gl.tl = 0;
+	gl.th = 1;
+	memcpy (pic->pic.data, &gl, sizeof(glpic_t));
+
+	free (ext_data);
+
+	if (developer.value >= 2)
+		Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
+
+	return true;
+}
+
+/*
+================
 Draw_CachePic
 ================
 */
@@ -326,45 +384,8 @@ qpic_t	*Draw_CachePic (const char *path)
 // try external texture override (e.g. gfx/menu/conback.tga)
 // keep original LMP dimensions for layout, use hi-res for GL texture
 //
-	if (r_texture_external_hud.integer)
-	{
-		char	extname[MAX_QPATH];
-		int		ext_w, ext_h;
-		qboolean has_alpha;
-		byte	*ext_data;
-
-		// Strip .lmp extension if present
-		q_strlcpy (extname, path, sizeof(extname));
-		i = (int)strlen(extname);
-		if (i > 4 && !strcmp(extname + i - 4, ".lmp"))
-			extname[i - 4] = '\0';
-
-		ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
-		if (ext_data)
-		{
-			unsigned int flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
-			if (has_alpha)
-				flags |= TEX_ALPHA;
-
-			// Use original LMP dimensions for layout
-			pic->pic.width = dat->width;
-			pic->pic.height = dat->height;
-
-			gl.texnum = GL_LoadTexture (extname, ext_data, ext_w, ext_h, flags);
-			gl.sl = 0;
-			gl.sh = 1;
-			gl.tl = 0;
-			gl.th = 1;
-			memcpy (pic->pic.data, &gl, sizeof(glpic_t));
-
-			free (ext_data);
-
-			if (developer.value >= 2)
-				Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
-
-			return &pic->pic;
-		}
-	}
+	if (Draw_CachePicExternal (path, dat, pic))
+		return &pic->pic;
 
 	// HACK HACK HACK --- we need to keep the bytes for
 	// the translatable player picture just for the menu
@@ -866,8 +887,8 @@ static float GL_ResolveLodBias (void)
 	return gl_lodbias.value;
 }
 
-/* The only place GL_TEXTURE_LOD_BIAS may be set (tools/test_lod_bias_gate.py
- * enforces it): ES 3.0/WebGL2 reject the enum, so an unguarded call there
+/* The only place GL_TEXTURE_LOD_BIAS may be set: ES 3.0/WebGL2 reject
+ * the enum, so an unguarded call there
  * raises GL_INVALID_ENUM on every mipmapped upload (GitHub #149). */
 static void GL_ApplyLodBias (GLuint texnum)
 {
@@ -1017,6 +1038,11 @@ void Draw_ReInit (void)
 #ifdef H2W
 	R_InitNetgraphTexture();
 #endif
+	Draw_CheckStaticSet ("Draw_ReInit");
+	/* After the last static: see Draw_ApplyExternalFonts.  #785 */
+	Draw_ApplyExternalFonts ();
+	/* The new gamedir's TextEff images, after the statics too.  #808 */
+	R_TextEff_Apply ();
 
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;
@@ -1051,6 +1077,182 @@ static void SCR_AutoScale_f (void)
 	VID_AutoConScale ();
 }
 
+/* What Draw_Init built from the LMPs, so turning r_texture_external_hud back
+ * off can return to it without reloading anything. */
+static GLuint	char_texture_lmp, char_smalltexture_lmp, char_menufonttexture_lmp, conback_lmp;
+
+/*
+===============
+Draw_ExternalFont
+
+The image at name (no extension) as an RGBA texture, or embedded when the
+cvar is off or nothing is on disk.  Every glyph is addressed in fractions of
+the atlas, so a replacement need only keep the LMP's grid, not its size.
+===============
+*/
+static GLuint Draw_ExternalFont (const char *name, GLuint embedded, unsigned int flags, qboolean clamp)
+{
+	byte		*data;
+	int		w, h;
+	qboolean	has_alpha;
+	GLuint		tex;
+
+	if (!r_texture_external_hud.integer)
+		return embedded;
+
+	data = IMG_LoadExternalTexture (name, &w, &h, &has_alpha);
+	if (!data)
+		return embedded;
+
+	if (has_alpha)
+		flags |= TEX_ALPHA;
+	tex = GL_LoadTexture (name, data, w, h, flags | TEX_RGBA);
+	free (data);
+
+	if (clamp)
+	{
+		R_BindTextureSlot (0, tex);
+		R_TexSetWrap (GL_TEXTURE_2D, tex, GL_CLAMP_TO_EDGE);
+	}
+	return tex;
+}
+
+/*
+===============
+Draw_ApplyExternalFonts
+
+The console and menu fonts and the console background are loaded once in
+Draw_Init rather than through Draw_CachePic, so the 2D override never reached
+them.  jsHexen2 packs replace all of them (gfx/menu/conchars.tga,
+bigfont2.tga, conback.jpg; #785), under the same names its engine probes.
+
+Invariant: an override is never allocated between two static textures.
+gl_texlevel is the count of the static set host.c loaded at startup, and
+D_ClearOpenGLTextures purges by slot, so a texture allocated inside that set
+pushes the statics after it past the watermark, where the next map change
+deletes them (the HUD digits, after a vid_restart; #785 review).  So this
+runs only once the whole static set is loaded: from the cvar callback (after
+startup), at the end of VID_ChangeVideoMode and Draw_ReInit, and from
+D_FlushCaches straight after each purge -- the way menu_cachepics is dropped
+with the same range and rebuilt on demand.  Overrides therefore always sit
+above the watermark and are always re-applied after they are purged.  The
+LMP textures they fall back to were loaded by Draw_Init, below the
+watermark, and survive.
+===============
+*/
+void Draw_ApplyExternalFonts (void)
+{
+	char_texture = Draw_ExternalFont ("gfx/menu/conchars", char_texture_lmp,
+					  TEX_NEAREST|TEX_UNCOMPRESSED, true);
+	char_smalltexture = Draw_ExternalFont ("gfx/menu/tinyfont", char_smalltexture_lmp,
+					       TEX_NEAREST|TEX_UNCOMPRESSED, true);
+	char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,
+						  TEX_LINEAR|TEX_UNCOMPRESSED, true);
+	conback = Draw_ExternalFont ("gfx/menu/conback", conback_lmp,
+				     TEX_LINEAR|TEX_UNCOMPRESSED, false);
+}
+
+/*
+===============
+Draw_CheckStaticSet
+
+Call where a full rebuild of the static textures has just finished (the end
+of the static block in VID_ChangeVideoMode and Draw_ReInit, before anything
+late is loaded).  The rebuilt set must occupy exactly the gl_texlevel slots
+host.c counted at startup: D_ClearOpenGLTextures keeps slots below that and
+purges the rest.  More than gl_texlevel and the next map change deletes the
+statics past it; fewer, and late textures land below it and are never
+purged.  Printed always, not just with developer: a mismatch is
+an engine bug, and tools/check-ext-fonts-purge.sh fails on this line.  #785
+===============
+*/
+void Draw_CheckStaticSet (const char *where)
+{
+	if (numgltextures != gl_texlevel)
+		Con_Printf ("WARNING: %s rebuilt %d static textures, gl_texlevel is %d\n",
+			    where, numgltextures, gl_texlevel);
+}
+
+/*
+===============
+Draw_ExternalHud_f
+
+r_texture_external_hud callback.  Draw_Init runs before config.cfg, so at
+startup it always sees the default 0; this is what applies an archived 1.
+===============
+*/
+void Draw_ExternalHud_f (cvar_t *var)
+{
+	(void) var;
+	Draw_ApplyExternalFonts ();
+}
+
+/*
+===============
+Draw_BuildCharset
+
+charorig through the scr_conchars_yellow variant into charbuf, then index 0
+to 255, the transparent colour.  The variant is matched against the stock
+glyphs' own index 0, so it has to run before the remap.
+===============
+*/
+static void Draw_BuildCharset (void)
+{
+	int	i, swapped;
+
+	swapped = Draw_ApplyCharsetVariant (charbuf, charorig, CONCHARS_BYTES,
+					    scr_conchars_yellow.integer ? CHARSET_VARIANT_YELLOW
+								       : CHARSET_VARIANT_ORIGINAL);
+	if (scr_conchars_yellow.integer)
+		Con_DPrintf ("conchars: %d highlight glyphs drawn yellow\n", swapped);
+	for (i = 0; i < CONCHARS_BYTES; i++)
+	{
+		if (charbuf[i] == 0)
+			charbuf[i] = 255;	// proper transparent color
+	}
+}
+
+/*
+===============
+Draw_ConcharsYellow_f
+
+Re-upload the LMP charset into its existing texture rather than through
+GL_LoadTexture: a changed CRC there would retire the slot Draw_Init made
+below gl_texlevel and hand out a new one above it, which the next map change
+purges, leaving the console with a deleted texture.
+
+Target char_texture_lmp, not whichever texture is current.  With an external
+HUD font current, the visible atlas is the pack's and does not take the
+variant, but the LMP texture underneath still has to follow the cvar;
+otherwise turning the external font off resurrects whichever variant it last
+held, which may be the opposite of scr_conchars_yellow.
+===============
+*/
+static void Draw_ConcharsYellow_f (cvar_t *var)
+{
+	gltexture_t	*glt;
+	int		i;
+
+	(void)var;
+	if (!char_texture_lmp || char_texture_lmp == GL_UNUSED_TEXTURE)
+		return;	/* set from a config before Draw_Init loaded it */
+
+	for (i = 0, glt = gltextures; i < numgltextures; i++, glt++)
+	{
+		if (glt->texnum == char_texture_lmp && !strcmp (glt->identifier, "charset"))
+			break;
+	}
+	if (i == numgltextures)
+		return;
+
+	Draw_FlushCharBatch ();
+	Draw_BuildCharset ();
+	glt->crc = CRC_Block (charbuf, CONCHARS_BYTES);
+	R_BindTextureSlot (0, glt->texnum);
+	GL_Upload8 (charbuf, glt);
+	R_TexSetWrap (GL_TEXTURE_2D, glt->texnum, GL_CLAMP_TO_EDGE);
+}
+
 /*
 ===============
 Draw_Init
@@ -1063,11 +1265,6 @@ void Draw_Init (void)
 	byte		*chars;
 	int		i;
 	int		charsofs, charsavail;
-	/* Static rather than on the stack: 32 KB is more than this thread's
-	 * frame should carry, and GL_LoadTexture may hold the pointer for a
-	 * later reload — the temp-file buffer it used to be handed is a good
-	 * deal more volatile than this. */
-	static byte	charbuf[CONCHARS_BYTES];
 
 	if (!draw_reinit)
 	{
@@ -1088,6 +1285,8 @@ void Draw_Init (void)
 		Cvar_RegisterVariable (&scr_infoscale);
 		Cvar_RegisterVariable (&scr_conalpha);
 		Cvar_RegisterVariable (&scr_conbrightness);
+		Cvar_RegisterVariable (&scr_conchars_yellow);
+		Cvar_SetCallback (&scr_conchars_yellow, Draw_ConcharsYellow_f);
 		Cvar_SetCallback (&gl_texturemode, Draw_TextureMode_f);
 		Cvar_SetCallback (&gl_texture_anisotropy, Draw_Anisotropy_f);
 		Cvar_SetCallback (&gl_lodbias, Draw_LodBias_f);
@@ -1154,16 +1353,10 @@ void Draw_Init (void)
 			    "bytes) — some characters will be blank\n",
 			    charsavail, CONCHARS_BYTES);
 
-	memcpy (charbuf, chars + charsofs, charsavail);
-	memset (charbuf + charsavail, 255, CONCHARS_BYTES - charsavail);
-	chars = charbuf;
-
-	for (i = 0; i < CONCHARS_BYTES; i++)
-	{
-		if (chars[i] == 0)
-			chars[i] = 255;	// proper transparent color
-	}
-	char_texture = GL_LoadTexture ("charset", chars, CONCHARS_W, CONCHARS_H,
+	memcpy (charorig, chars + charsofs, charsavail);
+	memset (charorig + charsavail, 255, CONCHARS_BYTES - charsavail);
+	Draw_BuildCharset ();
+	char_texture = GL_LoadTexture ("charset", charbuf, CONCHARS_W, CONCHARS_H,
 				       TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED);
 	/* Set CLAMP_TO_EDGE on charset atlas to prevent edge sampling artifacts */
 	R_BindTextureSlot (0, char_texture);
@@ -1203,6 +1396,16 @@ void Draw_Init (void)
 	SwapPic (p);
 	conback = GL_LoadTexture ("conback", p->data, p->width, p->height,
 				  TEX_LINEAR|TEX_UNCOMPRESSED);
+
+	/* Recorded only.  The overrides are applied by whoever finishes the
+	 * static set (VID_ChangeVideoMode, Draw_ReInit) or by the cvar
+	 * callback, never from here: Draw_Init is in the middle of that set,
+	 * and an override allocated here would push every later static past
+	 * gl_texlevel, into the range the next map change purges.  #785 */
+	char_texture_lmp = char_texture;
+	char_smalltexture_lmp = char_smalltexture;
+	char_menufonttexture_lmp = char_menufonttexture;
+	conback_lmp = conback;
 
 	// load the backtile
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/backtile.lmp", NULL);
@@ -1401,7 +1604,11 @@ void Draw_Crosshair (void)
 	x = (scr_vrect.x + scr_vrect.width/2)  * canvas_w / vid.width  + (int)cl_crossx.value;
 	y = (scr_vrect.y + scr_vrect.height/2) * canvas_h / vid.height + (int)cl_crossy.value;
 
-	if (crosshair.integer == 2)
+	/* A jsHexen2 TextEff image in place of either built-in one, when
+	 * crosshair_image names a loaded image (#808). */
+	if (R_TextEff_DrawCrosshair (x, y, canvas_w, canvas_h))
+		;
+	else if (crosshair.integer == 2)
 	{
 		pColor = (unsigned char *) &d_8to24table[(byte) crosshaircolor.integer];
 
@@ -1660,6 +1867,9 @@ qpic_t *Draw_CachePicNoTrans (const char *path)
 	dat = (qpic_t *)FS_LoadTempFile (path, NULL);
 	Draw_PicCheckError (dat, path);
 	SwapPic (dat);
+
+	if (Draw_CachePicExternal (path, dat, pic))
+		return &pic->pic;
 
 	pic->pic.width = dat->width;
 	pic->pic.height = dat->height;
@@ -2043,9 +2253,8 @@ void Draw_MenuBackdrop (void)
 ================
 Draw_MenuReachesLine
 
-Whether the menu's 320x200 canvas, as GL_SetCanvas places it, reaches down to
-line y of CANVAS_DEFAULT.  Both canvases span the screen height, the menu one
-at gh/s logical units, so its 200-unit bottom lands at 200*s/gh of the height.
+Whether the centred main menu reaches line y of CANVAS_DEFAULT. Convert its
+bottom edge from the menu's gh/s units to the default canvas.
 At 320x200 that is the whole screen, and the bottom-line labels (renderer name,
 version watermark) would print over the menu's last row.  GitHub #135.
 ================
@@ -2058,7 +2267,7 @@ qboolean Draw_MenuReachesLine (int y)
 	SCR_GuiSize (&gw, &gh);
 	s = SCR_CalcUIScale (&scr_menuscale);
 	s = q_min (s, (float)gw / 320.0f);
-	return 200.0f * s / (float)gh * (float)vid.height > (float)y;
+	return (MenuCanvas_MainTop (gh, s) + 200) * s / (float)gh * (float)vid.height > (float)y;
 }
 
 static void Draw_ConsoleVersionInfo (int lines)
@@ -2278,13 +2487,20 @@ SCR_CalcUIScale
 
 Resolves a UI scale cvar. Zero (default) means "auto" — picks an
 integer multiple based on framebuffer height so the UI stays a
-reasonable size on high-DPI displays. Non-zero is taken verbatim
-but clamped to keep the canvas on-screen.
+reasonable size on high-DPI displays. Menus also fit manual choices to the
+available space; the other canvases apply their own bounds.
 ================
 */
 float SCR_CalcUIScale (cvar_t *user)
 {
 	float s = (user) ? user->value : 0.0f;
+
+	if (user == &scr_menuscale)
+	{
+		int	gw, gh;
+		SCR_GuiSize (&gw, &gh);
+		return (float)MenuCanvas_Scale (gw, gh, user->integer);
+	}
 	if (s <= 0.0f)
 	{
 		/* auto: 1x up to 480p, 2x at 960p, 3x at 1440p, ...
@@ -2334,6 +2550,19 @@ float SCR_InfoCanvasSize (int *w, int *h)
 	return s;
 }
 
+/* Use the same rounded viewport for the bar and for readouts that need
+ * to avoid it. The GUI aspect correction applies to both axes. */
+void SCR_SbarCanvasSize (int *w, int *h)
+{
+	int gw, gh;
+	float s = SCR_CalcUIScale (&scr_sbarscale);
+
+	SCR_GuiSize (&gw, &gh);
+	s = q_min (s, (float)gw / UI_CANVAS_WIDTH);
+	*w = (int)(UI_CANVAS_WIDTH * s * ((float)glwidth / gw));
+	*h = (int)(UI_SBAR_CANVAS_HEIGHT * s * ((float)glheight / gh));
+}
+
 /*
 ================
 GL_SetCanvas
@@ -2349,18 +2578,10 @@ void GL_SetCanvas (canvastype newcanvas)
 {
 	float	s;
 	int	w, h;
-	/* The canvas's logical extent is the framebuffer squashed by
-	 * scr_pixelaspect; its VIEWPORT is still in real pixels.  px/py convert
-	 * between the two, and are 1 at the default aspect.  uhexen2-a5nn.37 */
 	int	gw, gh;
-	float	px, py;
 
 	if (newcanvas == currentcanvas)
 		return;
-
-	SCR_GuiSize (&gw, &gh);
-	px = (float)glwidth  / (float)gw;
-	py = (float)glheight / (float)gh;
 
 	/* Flush any pending glyph quads under the OLD projection before
 	 * we reload the matrices for the new canvas. */
@@ -2378,26 +2599,21 @@ void GL_SetCanvas (canvastype newcanvas)
 		GL_Ortho (0, vid.width, vid.height, 0, -99999, 99999);
 		break;
 	case CANVAS_SBAR:
-		s = SCR_CalcUIScale (&scr_sbarscale);
-		/* clamp so the canvas always fits horizontally */
-		s = q_min (s, (float)gw / (float)SBAR_CANVAS_W);
-		w = (int)((float)SBAR_CANVAS_W * s * px);
-		h = (int)((float)(SBAR_CANVAS_BUMP_H + SBAR_CANVAS_TOP_H + SBAR_CANVAS_BOT_H) * s * py);
+		SCR_SbarCanvasSize (&w, &h);
 		/* viewport anchored to the bottom of the screen, centered horizontally */
 		R_SetViewport (glx + (glwidth - w) / 2, gly, w, h);
 		/* logical y: [0, total_h]. y=0 is the top of the canvas (top of bumps
 		   when the lower info bar is fully extended), y=total_h is the screen
 		   bottom. All-positive coords keep Draw_PicCropped's "y < 0 means
 		   off-screen-top" cropping path from triggering on the top bumps. */
-		GL_Ortho (0, SBAR_CANVAS_W,
-			  SBAR_CANVAS_BUMP_H + SBAR_CANVAS_TOP_H + SBAR_CANVAS_BOT_H,
-			  0, -99999, 99999);
+		GL_Ortho (0, UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT, 0, -99999, 99999);
 		break;
 	case CANVAS_MENU:
+		SCR_GuiSize (&gw, &gh);
 		s = SCR_CalcUIScale (&scr_menuscale);
 		/* Clamp horizontally so the 320-wide canvas fits the screen. */
 		s = q_min (s, (float)gw / 320.0f);
-		w = (int)(320.0f * s * px);
+		w = (int)(320.0f * s * ((float)glwidth / gw));
 		/* Canvas fills the screen vertically — same convention as the
 		 * pre-canvas menu (logical y maps 1:1 onto pixel y at scale=1,
 		 * grows with scale). Logical height = glheight / s so items
@@ -2415,6 +2631,7 @@ void GL_SetCanvas (canvastype newcanvas)
 		GL_Ortho (0, w, h, 0, -99999, 99999);
 		break;
 	case CANVAS_CROSSHAIR:
+		SCR_GuiSize (&gw, &gh);
 		s = SCR_CalcUIScale (&scr_crosshairscale);
 		s = q_min (s, (float)gw / 32.0f);
 		s = q_min (s, (float)gh / 32.0f);
@@ -3436,6 +3653,13 @@ static GLuint GL_LoadTextureEx (const char *identifier, byte *data, int width, i
 		slot = numgltextures++;
 	}
 
+	/* Slot numbers matter: D_ClearOpenGLTextures purges from gl_texlevel
+	 * up, so a late texture allocated below it displaces a static.  This
+	 * line is what tools/check-ext-fonts-purge.sh checks that against.
+	 * #785 */
+	if (gl_log_texgen.integer >= 2)
+		Con_Printf ("[texgen] f=%d new slot %d '%s' (gl_texlevel %d)\n",
+			    host_framecount, slot, identifier, gl_texlevel);
 	Hash_Add (&hash_gltextures, key, slot);
 	glt = &gltextures[slot];
 	q_strlcpy (glt->identifier, identifier, MAX_QPATH);

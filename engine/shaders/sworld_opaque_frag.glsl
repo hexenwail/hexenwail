@@ -42,13 +42,22 @@ FRAG_TEX(1) uniform sampler2D u_texture1;   /* lightmap atlas */
 FRAG_TEX(2) uniform sampler2D u_texture2;   /* fullbright mask */
 FRAG_TEX(3) uniform sampler2D u_texture3;   /* normal map, flat sentinel when absent (uhexen2-mfql) */
 FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when absent (uhexen2-mfql) */
+/* jsHexen2 TextEff maps (#808); see sworld_frag. */
+FRAG_TEX(5) uniform sampler2D u_caustictex;
+FRAG_TEX(6) uniform sampler2D u_detailtex;
 #ifndef GL_ES
 /* Desktop only, as in sworld_frag. */
 /* u_lightgrid: lightgrid.inc, after the samplers under VULKAN (#340 P7c) */
-FRAG_TEX(5) uniform sampler2D u_lmlayer1;
-FRAG_TEX(6) uniform sampler2D u_lmlayer2;
-FRAG_TEX(7) uniform sampler2D u_lmlayer3;
-FRAG_TEX(8) uniform highp samplerCubeArrayShadow u_dlshadowmap;   /* #97 P4 */
+FRAG_TEX(7) uniform sampler2D u_lmlayer1;
+FRAG_TEX(8) uniform sampler2D u_lmlayer2;
+FRAG_TEX(9) uniform sampler2D u_lmlayer3;
+FRAG_TEX(10) uniform highp samplerCubeArrayShadow u_dlshadowmap;   /* #97 P4 */
+#endif
+/* jsHexen2 TextEff shine and overlay maps (#809), TEXEFF variant only; see
+ * sworld_frag. */
+#ifdef TEXEFF
+FRAG_TEX(11) uniform sampler2D u_shinytex;
+FRAG_TEX(12) uniform sampler2D u_rustytex;
 #endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
@@ -57,6 +66,9 @@ FRAG_IN(2) in vec4 v_color;
 FRAG_IN(3) in float v_fogdist;
 FRAG_IN(4) in vec2 v_worldxy;
 FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql) */
+#ifdef TEXEFF
+FRAG_IN(6) in highp vec3 v_localview;   /* TextEff shine (#809), see sworld_vert */
+#endif
 FRAG_OUT(0) out vec4 fragColor;
 
 #include "bicubic_lm.inc"
@@ -64,8 +76,15 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "softemu_noise.inc"
 #include "material.inc"
+#ifdef TEXEFF
+#include "texteff.inc"
+#endif
 #ifndef GL_ES
-#define LIGHTGRID_SSBO_SLOT 10
+#ifdef TEXEFF
+#define LIGHTGRID_SSBO_SLOT 14
+#else
+#define LIGHTGRID_SSBO_SLOT 12
+#endif
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
 #include "dlshadow.inc"
@@ -108,6 +127,20 @@ void main() {
         lm.rgb = floor(lm.rgb * 63.0 + 0.5) * (1.0/63.0);
     lm.rgb = mix(lm.rgb, vec3(1.0), u_lightdebug.x);    /* uhexen2-isq7 */
     tex.rgb = mix(tex.rgb, vec3(1.0), u_lightdebug.y);
+#ifdef TEXEFF
+    /* jsHexen2 TextEff shine and overlay (#809), per texture; the same
+     * code as sworld_frag's, which says why. */
+    vec3 shine = vec3(1.0);
+    if (u_shiny.x > 0.0 && u_lightdebug.y < 0.5) {
+        highp vec3 sn = normalize(cross(dFdx(v_localview), dFdy(v_localview)));
+        if (dot(sn, v_localview) < 0.0) sn = -sn;
+        shine = texture(u_shinytex, ShinyUV(v_localview, sn, u_shiny.yzw)).rgb * u_shiny.x;
+    }
+    if (u_rusty > 0.0 && u_lightdebug.y < 0.5) {
+        vec4 rust = texture(u_rustytex, tc * u_rusty);
+        tex.rgb = mix(tex.rgb, rust.rgb, rust.a);
+    }
+#endif
     /* Material maps.  Branch is uniform-static and therefore coherent across
      * the whole draw, so a map with no _norm/_bump/_gloss anywhere -- or a
      * user with r_materialmaps 0 -- pays one scalar compare per fragment and
@@ -128,13 +161,26 @@ void main() {
         lm.rgb *= m.x;
     }
     vec4 color = tex * lm * v_color;
+    /* TextEff detail and caustics (#808); see sworld_frag. */
+    if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
+        color.rgb *= mix(vec3(1.0), texture(u_detailtex, DetailUV(tc, u_texture0, u_detail.y)).rgb * 2.0, u_detail.x);
     color.rgb *= u_overbright;      /* Ironwail-style overbright (uhexen2-f29y) */
     vec3 fb = texture(u_texture2, tc).rgb * (1.0 - u_lightdebug.y);
     color.rgb += fb;
     color.rgb += matspec;
+#ifdef TEXEFF
+    /* The shine multiplies everything the wall shows, fullbright and gloss
+     * included, as jsHexen2's 2x modulate pass over the framebuffer did. */
+    if (u_shiny.x > 0.0)
+        color.rgb *= shine;
+#endif
     if (u_caustics.x > 0.0) {
-        float c = Caustics(v_worldxy, u_caustics.y);
-        color.rgb += color.rgb * c * u_caustics.x;
+        if (u_caustics_tex.x > 0.0) {
+            color.rgb *= CausticsModulate(CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex), u_caustics.x);
+        } else {
+            float c = Caustics(v_worldxy, u_caustics.y);
+            color.rgb += color.rgb * c * u_caustics.x;
+        }
     }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);

@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/crossbow.hc,v 1.2 2007-02-07 16:57:52 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 Q:\art\models\weapons\crossbow\final\crossbow.hc
@@ -102,12 +106,12 @@ void CB_RemoveBoltFromList (void)
 	self.xbo_effect_id = -1;
 }
 
-void CB_HitEffect (vector bolt_dir)
+void CB_HitEffect (vector v_forward)
 {
 	vector stickspot;
 	float ttype;
 
-	stickspot = bolt_dir * 8;
+	stickspot = v_forward * 8;
 
 	//build the impact code byte now:
 

@@ -82,7 +82,7 @@ const MAX_LISTNAMES: usize = 256;
 const MAX_MATCHES: c_int = 128;
 /// `MAX_PAKDATA` and `MAX_CONTENTDATA` from quakefs.c.
 const MAX_PAKDATA: usize = 5;
-const MAX_CONTENTDATA: usize = 6;
+const MAX_CONTENTDATA: usize = 7;
 
 /// `IDPAKHEADER` from common/pakfile.h.
 const IDPAKHEADER: u32 = (b'K' as u32) << 24 | (b'C' as u32) << 16 | (b'A' as u32) << 8 | (b'P' as u32);
@@ -404,7 +404,8 @@ static MARK_DATA1_OLD_DEMO: [ContentMarkC; 5] = [
     ContentMarkC { name: c"models/h_ogre.mdl", filelen: 14900 },
 ];
 
-/// `mark_hw_pak4[]` -- HexenWorld 0.14 - 0.15's hw/pak4 fingerprint (#130).
+/// `mark_hw_pak4[]` -- HexenWorld 0.11 and 0.14 - 0.15 share all 98 of
+/// 0.11's names and sizes, hence two whole-pak counts for one fingerprint (#130).
 static MARK_HW_PAK4: [ContentMarkC; 5] = [
     ContentMarkC { name: c"maps/hwdm1.bsp", filelen: 1066196 },
     ContentMarkC { name: c"maps/hwdm3.bsp", filelen: 620284 },
@@ -450,6 +451,13 @@ static CONTENTDATA: [ContentDataC; MAX_CONTENTDATA] = [
         gameflag: GAME_PORTALS,
         supersedes: 0,
         numfiles: 245,
+    },
+    ContentDataC {
+        marks: &MARK_HW_PAK4,
+        dirname: c"hw",
+        gameflag: GAME_HEXENWORLD,
+        supersedes: 0,
+        numfiles: 98,
     },
     ContentDataC {
         marks: &MARK_HW_PAK4,
@@ -1428,6 +1436,58 @@ pub unsafe extern "C" fn FS_FileExists(
     }
 }
 
+/// A loose directory or an implicit one in a PAK/PK3. Called at map load,
+/// not per image: a negative answer requires scanning all archive names.
+#[no_mangle]
+pub unsafe extern "C" fn FS_DirectoryExists(dirname: *const c_char) -> c_int {
+    let len = strlen(dirname);
+    let mut path = [0 as c_char; MAX_OSPATH];
+    let mut search = FS_SEARCHPATHS;
+    while !search.is_null() {
+        let pack = (*search).pack;
+        let zip = (*search).zip;
+        if !pack.is_null() || !zip.is_null() {
+            let count = if !pack.is_null() {
+                (*pack).numfiles
+            } else {
+                (*zip).numfiles
+            };
+            for i in 0..count as usize {
+                let name = if !pack.is_null() {
+                    (*(*pack).files.add(i)).name.as_ptr()
+                } else {
+                    (*(*zip).files.add(i)).name.as_ptr()
+                };
+                if q_strncasecmp(name, dirname, len) == 0 && *name.add(len) == b'/' as c_char {
+                    return 1;
+                }
+            }
+        } else {
+            let base = (*search).filename.as_ptr();
+            if q_snprintf(
+                path.as_mut_ptr(),
+                MAX_OSPATH,
+                c"%s/%s".as_ptr(),
+                base,
+                dirname,
+            ) < MAX_OSPATH as c_int
+            {
+                if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
+                    return 1;
+                }
+                #[cfg(not(windows))]
+                if FS_ResolveCasePath(base, dirname, path.as_mut_ptr()) != 0
+                    && Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY
+                {
+                    return 1;
+                }
+            }
+        }
+        search = (*search).next;
+    }
+    0
+}
+
 /// `FS_FileExistsInPak` -- is there a copy inside some pak, whether or not a
 /// loose file is hiding it?  No syscalls, so ask it first.
 #[no_mangle]
@@ -2260,6 +2320,21 @@ extern "C" {
 /// archive path can obtain a buffer by exactly the same rules before inflating
 /// into it (uhexen2-pzha).
 unsafe fn fs_alloc_load_buffer(path: *const c_char, usehunk: c_int, len: c_long) -> *mut u8 {
+    // Every allocator below but malloc takes an int size, and the terminator
+    // write at the end indexes by the full long.  A loose file past 2 GB
+    // would truncate len+1 to a small or negative int, get a buffer to
+    // match, and then write the terminator gigabytes past it.  The zip path
+    // already refuses entries over 0x7fffffff, and len+1 has to fit the int
+    // as well, so the line is one byte lower here (r37 audit, bug 23).
+    if len < 0 || len >= 0x7fff_ffff {
+        Sys_Error(
+            c"%s: %s is too large to load (%ld bytes)".as_ptr(),
+            c"FS_AllocLoadBuffer".as_ptr(),
+            path,
+            len,
+        );
+    }
+
     let mut base = [0 as c_char; 32];
 
     // extract the file's base name for the hunk tag
@@ -4637,13 +4712,27 @@ unsafe fn fs_load_pack_file(
         return core::ptr::null_mut();
     }
 
-    fread(
+    // The pak's size bounds its directory and every entry in it (r37 audit,
+    // bugs 13, 21, 22).  quakefs.c:FS_LoadPackFile, line for line.
+    if fseek(packhandle, 0, SEEK_END) != 0 {
+        sys_print1(c"WARNING: %s is not a packfile, ignored\n".as_ptr(), packfile);
+        fclose(packhandle);
+        return core::ptr::null_mut();
+    }
+    let paksize: c_long = ftell(packhandle);
+    if paksize <= 0 || fseek(packhandle, 0, SEEK_SET) != 0 {
+        sys_print1(c"WARNING: %s is not a packfile, ignored\n".as_ptr(), packfile);
+        fclose(packhandle);
+        return core::ptr::null_mut();
+    }
+
+    if fread(
         (&mut header as *mut PackHeaderC).cast::<c_void>(),
         1,
         core::mem::size_of::<PackHeaderC>(),
         packhandle,
-    );
-    if header.id[0] != b'P' as c_char
+    ) != core::mem::size_of::<PackHeaderC>()
+        || header.id[0] != b'P' as c_char
         || header.id[1] != b'A' as c_char
         || header.id[2] != b'C' as c_char
         || header.id[3] != b'K' as c_char
@@ -4656,28 +4745,34 @@ unsafe fn fs_load_pack_file(
     header.dirofs = little_long(header.dirofs);
     header.dirlen = little_long(header.dirlen);
 
-    let numpackfiles = header.dirlen / core::mem::size_of::<PackFileC>() as c_int;
-
-    if header.dirlen < 0 || header.dirofs < 0 {
-        Sys_Error(
-            c"Invalid packfile %s (dirlen: %i, dirofs: %i)".as_ptr(),
+    // The directory is read into info[] below, so dirlen itself has to fit
+    // it, not just the entry count dirlen / sizeof(dpackfile_t) rounds down
+    // to: dirlen = 131135 claims 2048 entries and then writes 63 bytes past
+    // the array.  A ragged dirlen is not a whole number of entries either.
+    // And the directory has to lie inside the file.
+    let entsize = core::mem::size_of::<PackFileC>() as c_int;
+    if header.dirlen < 0
+        || header.dirofs < 0
+        || header.dirlen % entsize != 0
+        || header.dirlen > MAX_FILES_IN_PACK * entsize
+        // In i64, not c_long: c_long is 32 bits on Windows, where the sum of
+        // two in-range ints can wrap negative and pass.
+        || header.dirofs as i64 + header.dirlen as i64 > paksize as i64
+    {
+        sys_print_pakfiles(
+            c"WARNING: %s has a bad directory (dirlen: %i, dirofs: %i), ignored\n".as_ptr(),
             packfile,
             header.dirlen,
             header.dirofs,
         );
-    }
-    if numpackfiles == 0 {
-        sys_print1(c"WARNING: %s has no files, ignored\n".as_ptr(), packfile);
         fclose(packhandle);
         return core::ptr::null_mut();
     }
-    if numpackfiles > MAX_FILES_IN_PACK {
-        sys_print_pakfiles(
-            c"WARNING: %s has %i files (max. allowed is %i), ignored\n".as_ptr(),
-            packfile,
-            numpackfiles,
-            MAX_FILES_IN_PACK,
-        );
+
+    let numpackfiles = header.dirlen / entsize;
+
+    if numpackfiles == 0 {
+        sys_print1(c"WARNING: %s has no files, ignored\n".as_ptr(), packfile);
         fclose(packhandle);
         return core::ptr::null_mut();
     }
@@ -4693,13 +4788,22 @@ unsafe fn fs_load_pack_file(
         );
     }
 
-    fseek(packhandle, header.dirofs as c_long, SEEK_SET);
-    fread(
-        info.as_mut_ptr().cast::<c_void>(),
-        1,
-        header.dirlen as usize,
-        packhandle,
-    );
+    if fseek(packhandle, header.dirofs as c_long, SEEK_SET) != 0
+        || fread(
+            info.as_mut_ptr().cast::<c_void>(),
+            1,
+            header.dirlen as usize,
+            packhandle,
+        ) != header.dirlen as usize
+    {
+        sys_print1(
+            c"WARNING: %s: short read on directory, ignored\n".as_ptr(),
+            packfile,
+        );
+        free(newfiles.cast::<c_void>());
+        fclose(packhandle);
+        return core::ptr::null_mut();
+    }
 
     // crc the directory
     let mut crc: u16 = 0;
@@ -4726,23 +4830,55 @@ unsafe fn fs_load_pack_file(
     }
     Hash_Allocate(&mut (*pack).hash, i);
 
-    // parse the directory
+    // Parse the directory, skipping entries that cannot be served -- the same
+    // per-entry refusal the zip path makes.  The name field is
+    // PAK_PATH_LENGTH bytes and need not be NUL-terminated (a name using all
+    // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
+    // result always fits.
+    let mut numfiles: c_int = 0;
     for n in 0..numpackfiles as usize {
-        qerr_strlcpy(
-            c"FS_LoadPackFile".as_ptr(),
-            604,
-            (*newfiles.add(n)).name.as_mut_ptr(),
-            info[n].name.as_ptr(),
-            MAX_QPATH,
+        let name = &info[n].name;
+        let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);
+        if namelen == 0 {
+            sys_print2i(
+                c"WARNING: %s: entry %i has no name, skipped\n".as_ptr(),
+                packfile,
+                n as c_int,
+            );
+            continue;
+        }
+        let filepos = little_long(info[n].filepos);
+        let filelen = little_long(info[n].filelen);
+        if filepos < 0 || filelen < 0 || filepos as i64 + filelen as i64 > paksize as i64 {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"WARNING: %s: entry %.*s lies outside the packfile, skipped\n".as_ptr(),
+                packfile,
+                namelen as c_int,
+                name.as_ptr(),
+            );
+            continue;
+        }
+        let dst = newfiles.add(numfiles as usize);
+        core::ptr::copy_nonoverlapping(name.as_ptr(), (*dst).name.as_mut_ptr(), namelen);
+        (*dst).name[namelen] = 0;
+        (*dst).filepos = filepos;
+        (*dst).filelen = filelen;
+        let key = hash_generate_key_string(&mut (*pack).hash, (*dst).name.as_ptr(), 0);
+        Hash_Add(&mut (*pack).hash, key, numfiles);
+        numfiles += 1;
+    }
+
+    if numfiles == 0 {
+        sys_print1(
+            c"WARNING: %s has no usable files, ignored\n".as_ptr(),
+            packfile,
         );
-        (*newfiles.add(n)).filepos = little_long(info[n].filepos);
-        (*newfiles.add(n)).filelen = little_long(info[n].filelen);
-        let key = hash_generate_key_string(
-            &mut (*pack).hash,
-            (*newfiles.add(n)).name.as_ptr(),
-            0,
-        );
-        Hash_Add(&mut (*pack).hash, key, n as c_int);
+        Hash_Free(&mut (*pack).hash);
+        Z_Free(pack.cast::<c_void>());
+        free(newfiles.cast::<c_void>());
+        fclose(packhandle);
+        return core::ptr::null_mut();
     }
 
     qerr_strlcpy(
@@ -4753,13 +4889,13 @@ unsafe fn fs_load_pack_file(
         MAX_OSPATH,
     );
     (*pack).handle = packhandle;
-    (*pack).numfiles = numpackfiles;
+    (*pack).numfiles = numfiles;
     (*pack).files = newfiles;
 
     sys_print2i(
         c"Added packfile %s (%i files)\n".as_ptr(),
         packfile,
-        numpackfiles,
+        numfiles,
     );
     pack
 }

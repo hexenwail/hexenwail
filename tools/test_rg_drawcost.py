@@ -20,7 +20,7 @@ times a frame:
   * RG_PipelineFor (rg_pipeline.c): the last key's fast path compares the
     whole key and is cleared wherever the cache is (init and shutdown).
 
-Stock python3 and a C compiler (cc / gcc / clang); lint.yml.
+Stock python3 and a C compiler (cc / gcc / clang); extended.yml.
 """
 from pathlib import Path
 import re

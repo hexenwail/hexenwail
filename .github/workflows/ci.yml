@@ -35,6 +35,9 @@ jobs:
   lint:
     uses: ./.github/workflows/lint.yml
 
+  compatibility:
+    uses: ./.github/workflows/compatibility.yml
+
   # The browser build has its own compiler, its own GL tier (USE_GLES) and its
   # own set of things that are compile-time no-op macros rather than function
   # pointers, so none of the seven native targets below can catch a regression
@@ -85,27 +88,6 @@ jobs:
         with:
           cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
-      - name: Test multiplayer transparency state
-        run: nix develop -c python3 tools/test_multiplayer_transparency.py
-
-      - name: Test brush and liquid alpha policy
-        run: nix develop -c python3 tools/test_brush_alpha.py
-
-      - name: Test menu confirmation prompts
-        run: nix develop -c python3 tools/test_menu_confirm.py
-
-      - name: Test HexenWorld local presentation state
-        run: nix develop -c python3 tools/test_hw_viewmodel_feedback.py
-
-      - name: Test vid_restart re-uploads every brush model's textures
-        run: nix develop -c python3 tools/test_vid_restart_brush_textures.py
-
-      - name: Test texture LOD bias capability gate
-        run: nix develop -c python3 tools/test_lod_bias_gate.py
-
-      - name: Test GL model loader invariants
-        run: nix develop -c python3 tools/test_gl_model_loaders.py
-
       # EmbedSpirv.cmake, run on fixtures: the table the USE_SDL_GPU client
       # links has every gl_progid_refl.h blob, word-exact, and the script
       # refuses a missing or broken one (#340 decision 6).  Needs cmake and
@@ -124,11 +106,7 @@ jobs:
       - name: Build Linux
         run: nix build .#nixos --print-build-logs
 
-      # This is the only step in the pipeline that runs the engine rather than
-      # compiling it, and until now it could not fail: with no pipefail the
-      # pipeline reported head's status, and `|| true` swallowed whatever
-      # survived that.  A binary that segfaulted on startup passed.
-      #
+      # A crash on startup must fail even if some help text was printed.
       # -k 5 because the engine ignores SIGTERM during shutdown, so a plain
       # `timeout` can wait forever on a wedged process -- which, with no
       # timeout-minutes on the job, is a six-hour run.
@@ -203,9 +181,6 @@ jobs:
       - name: Evaluate the wasm dev shell
         run: nix eval --raw .#devShells.x86_64-linux.wasm.drvPath
 
-      # The one part of the HexenWorld client that CI can test properly: the
-      # signon download parser and packed projectile handling need no game data,
-      # display or network.
       - name: Unit test HexenWorld download parsing
         run: |
           set -euo pipefail
@@ -239,16 +214,6 @@ jobs:
             -o hw_ce_test scripts/hw_ce_test.c
           ./hw_ce_test
 
-      # Structural gate on the GL buffer binding cache (#203).  Caching the
-      # generic (non-indexed) binding point is what produced both
-      # "glBufferSubData(offset 0 + size 1024 > buffer size 288)" and
-      # "glBufferSubData(no buffer bound)": ~40 raw glBindBuffer_fp calls
-      # elsewhere in the engine bypass any such cache and make it lie.
-      - name: GL buffer binding cache gate
-        run: |
-          set -euo pipefail
-          nix develop --command python3 scripts/gl_binding_cache_check.py
-
       - name: Unit test HexenWorld packed projectiles
         run: |
           set -euo pipefail
@@ -268,22 +233,6 @@ jobs:
             -o hw_clock_test scripts/hw_clock_test.c -lm
           ./hw_clock_test
 
-      - name: Unit test brush render state
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -Icommon -o brush_render_state_test \
-            engine/tests/brush_render_state_test.c
-          ./brush_render_state_test
-
-      - name: Unit test lightmap gutter invariant
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -o lightmap_gutter_test \
-            engine/tests/lightmap_gutter_test.c
-          ./lightmap_gutter_test
-
       - name: Unit test BSP submodel layouts (Hexen II / Quake)
         run: |
           set -euo pipefail
@@ -300,21 +249,15 @@ jobs:
             engine/tests/host_tick_test.c
           ./host_tick_test
 
-      - name: Unit test menu pointer geometry
+      # The mission pack reads and writes data1's config.cfg, so binds made in
+      # either game hold in both: cfgshare.h includes no engine header.
+      - name: Unit test shared mission-pack config.cfg rules
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o menu_pointer_test \
-            engine/tests/menu_pointer_test.c
-          ./menu_pointer_test
-
-      - name: Unit test vid_restart context lifetime
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o vid_restart_context_test \
-            engine/tests/vid_restart_context_test.c
-          ./vid_restart_context_test
+            -Iengine/h2shared -o cfgshare_test \
+            engine/tests/cfgshare_test.c
+          ./cfgshare_test
 
       - name: Unit test SV_CheckBottom corner box
         run: |
@@ -324,33 +267,19 @@ jobs:
             engine/tests/sv_checkbottom_test.c
           ./sv_checkbottom_test
 
-      - name: Unit test cl_muzzle arithmetic and rules
+      - name: Unit test desktop GL loader diagnostics
         run: |
           set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/hexen2 -o cl_muzzle_test \
-            engine/tests/cl_muzzle_test.c -lm
-          ./cl_muzzle_test
-
-      - name: Unit test hexenwail version cvar
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -o version_cvar_test \
-            engine/tests/version_cvar_test.c
-          ./version_cvar_test
-
-      - name: Unit test HexenWorld particle type map
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/hexen2 -o hw_particle_map_test \
-            engine/tests/hw_particle_map_test.c
-          ./hw_particle_map_test
+          nix develop --command sh -c 'cc -Wall -Werror -o gl_loader_test \
+            scripts/gl_loader_test.c -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            $(pkg-config --cflags sdl3)'
+          ./gl_loader_test
 
       # The .md3 and .md5mesh loaders, linked against stubs per each test's
       # README: vertex order and normals for MD3, bind-pose joints for MD5,
-      # and for both the skin and its _glow / _luma sidecar in every slot.
+      # and for both the skin, glow, normal and gloss maps in every slot.
       # -w as in the READMEs: the loaders pull in the whole engine header set.
       - name: Unit test MD3 and MD5 loaders
         run: |
@@ -358,6 +287,7 @@ jobs:
           for k in md3 md5; do
             nix develop --command sh -c "cc -o ${k}check \
               engine/tests/$k/${k}check.c engine/h2shared/${k}mesh.c \
+              engine/h2shared/gl_alias_skin.c \
               common/strlcpy.c common/qsnprint.c \
               -Iengine/hexen2 -Iengine/h2shared -Icommon \
               -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
@@ -365,205 +295,35 @@ jobs:
             ./${k}check engine/tests/$k
           done
 
-  # The Rust gate and the Windows/tools/gamecode loop share nothing with the
-  # steps in `build` -- check-rust.sh builds its own tree under mktemp and
-  # every target in the loop is its own derivation; neither reads ./result --
-  # so each is a job of its own.  Serial, `build` was the critical path at
-  # 295-344s, ~130s of it this gate and ~75-90s that loop.
-  #
-  # Sharded.  Whole, this job was ~24 minutes -- the whole CI run's critical
-  # path, next to ~2.5 for every other job -- and ~21 of them were sv-main's
-  # and world-trace's differential harnesses running one after another.  Each
-  # harness is independent (own crate build, target dir, log and verdict), so
-  # check-rust.sh --shard I/N runs a balanced share of them per job; see its
-  # SHARDING header.  N is strategy.job-total, the length of the list below,
-  # so adding or removing a shard number needs no other edit, and every
-  # shard computes the same plan, so the jobs cover every item exactly once
-  # (tools/test_rust_gate_shards.py, in lint, checks that partition).  Six
-  # is where the largest single harness (sv_main_inv, ~3.6 min) becomes the
-  # floor; more shards would mostly add per-job setup.  fail-fast is off so
-  # one red shard does not cancel the others' verdicts.
-  rust:
-    name: Rust ports (${{ matrix.shard }}/${{ strategy.job-total }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    # One shared cmake build of three engine targets plus this shard's
-    # harnesses.  A "something is stuck" bound, not a target.
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/setup-nix
-        with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+      # Replacement-image search in img_load.c against a recording FS stub:
+      # probe order (per-map, shared; dds ktx png tga jpg pcx), JPEG and every
+      # TGA type, the stb size cap, sprite frames, sky layers and their
+      # r_fastsky colour -- the jsHexen2 pack layouts (#785).  Writes its own
+      # images under $TMPDIR, so there are no fixtures.  Unlike the MD3/MD5
+      # step this one builds with warnings on: img_load.c and the test are
+      # clean at -Wall -Wextra.
+      - name: Unit test replacement image search
+        run: |
+          set -euo pipefail
+          nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
+            engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            \$(pkg-config --cflags sdl3) -lm"
+          TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck
+          # The browser build caps decodes at 4096 (img_load.h); same test.
+          nix develop --command sh -c "cc -Wall -Wextra -DIMG_MAX_DECODE_DIM=4096 \
+            -o imgcheck4k engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            \$(pkg-config --cflags sdl3) -lm"
+          TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck4k
 
-      # engine/rust is linked into every engine target on every platform; there
-      # is no C fallback to build.  What the nix builds in `build` cannot show
-      # is that each port still computes what its C original computed, so this
-      # runs the differential harnesses against that C (crc, strlcpy, strlcat, huffman,
-      # mathlib, hashindex and info_str instead replay frozen fixtures, and rebuild the C to
-      # re-check those fixtures with tests/gen_fixtures.sh --check), the
-      # per-port symbol and stray-object checks, the Rust/C struct layouts, the
-      # toolchain pin and the rejection of the removed -DUSE_*_RS=OFF switches
-      # -- on one shared engine build.  (Before the archive was mandatory this was eleven
-      # steps that each built the engine twice, once per flag setting:
-      # twenty-two builds of one tree.)  Per-port notes -- msg_io's three-way
-      # H2/H2W/Rust comparison, info_str's hwsv-only shape, huffman's guard-page
-      # decode and its two C allocation strategies (checked by its
-      # gen_fixtures.sh --check) -- live in the header of
-      # each scripts/check-rust-<port>.sh.
-      - name: Rust ports (differential harnesses, symbols, ABI)
-        run: nix develop .#default -c bash ./scripts/check-rust.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-
-  # The Hexen II transport is Rust on every Unix now, not only Linux.  What
-  # the Linux gate above cannot show is that the port still computes the C's
-  # bytes where the address layout differs: under HAVE_SA_LEN -- macOS and the
-  # BSDs -- sockaddr_in carries an sa_len byte, so the family sits at offset 1
-  # and is one byte wide, and the ioctl request numbers and the errno values
-  # compared against are different numbers again.
-  #
-  # Only the differential fixture runs here, not scripts/check-rust.sh.  The
-  # engine does not build on macOS yet -- hexenwail is behind ANGLE
-  # (uhexen2-6wj4, and docs/COMPILE still lists Linux and Windows) -- and the
-  # fixture does not need it: it links the Rust archive against the C originals
-  # compiled by the same host compiler, which is the comparison that decides
-  # whether the port is portable.
-  #
-  # continue-on-error: GitHub's hosted macOS arm64 pool has run out of
-  # capacity often enough ("The job was not acquired by Runner of type hosted
-  # even after multiple attempts") that this job was cancelled on four PRs in
-  # a row in Nov. 2026 without ever starting.  A missing runner says nothing
-  # about the code, so it no longer fails the workflow; the job still runs
-  # and reports when a runner turns up, and a real fixture failure shows as
-  # a failed job in the run.
-  macos-transport:
-    name: macOS transport fixture
-    # Intel, as the Metal client build: the arm64 pool (macos-latest) left
-    # this job unacquired for capacity on every master run of 2026-11-30, and
-    # each one turned the run red.  The fixture compares this host's C with
-    # its Rust, which an x86_64 Darwin answers as well as an arm64 one.
-    runs-on: macos-15-intel
-    timeout-minutes: 20
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v6
-      # rustup ships on the runner, but not the version engine/rust/
-      # rust-toolchain.toml pins.  Installing it is not ceremony: the fixture
-      # compares this compiler's Rust against this host's C, and the pin is
-      # what every other target in this workflow uses.
-      - name: Install the pinned Rust toolchain
-        run: |
-          set -euo pipefail
-          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
-          test -n "$version"
-          rustup toolchain install "$version" --profile minimal --no-self-update
-          rustup default "$version"
-          rustc --version
-      # No Homebrew step for a watchdog: macOS has no timeout(1), and the
-      # harness falls back to perl's alarm (run_diff_harness.sh).  Installing
-      # coreutils stalled this job past its limit on #685, #686, #691, #694
-      # and #701.
-      - name: Hexen II transport differential fixture
-        run: bash scripts/check-rust-net-h2-fixture.sh
-
-  # The macOS client, which renders through SDL_GPU's Metal driver only
-  # (RG_ONLY, engine/CMakeLists.txt's APPLE arm; #340).  Build only: no
-  # runner has a GPU worth drawing on, and macOS has never been built before
-  # this, so the first runs are expected to find platform glue beyond the
-  # renderer (docs/BACKLOG.md's macOS entries) -- hence continue-on-error
-  # until it is green once.  The MSL blobs need shadercross, which Homebrew
-  # does not carry: it is built here with DXC off, SPIR-V -> MSL being all a
-  # Metal client asks of it.
-  macos-metal:
-    name: macOS Metal client (build only)
-    # Intel: a compile check needs no Apple silicon, and on 2026-11-30 the
-    # arm64 pool (macos-latest) refused this job three times for capacity
-    # ("not acquired by Runner of type hosted").
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    continue-on-error: true
-    env:
-      # flake.nix's sdl3-shadercross pin; keep the two in step
-      SC_REV: 1ff05bec573988a98ef9e0260b4da44f512b8367
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install the pinned Rust toolchain
-        run: |
-          set -euo pipefail
-          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' engine/rust/rust-toolchain.toml)
-          test -n "$version"
-          rustup toolchain install "$version" --profile minimal --no-self-update
-          rustup default "$version"
-      - name: Install SDL3, glslang and the build tools
-        run: brew install sdl3 glslang cmake ninja pkg-config
-      # shadercross was ~200 s of this job's ~350 s, rebuilt from upstream
-      # HEAD every run.  Pinned to flake.nix's sdl3-shadercross rev (same
-      # shadercross source as the Linux builds; the SPIRV-Cross here is the
-      # vendored one), and the installed prefix is cached.  The key carries brew's SDL3 version
-      # because the CLI links brew's libSDL3; bump the recipe tag (r1) when
-      # the cmake flags below change.
-      - name: Resolve the shadercross cache key
-        id: sc-key
-        run: |
-          set -euo pipefail
-          sdl3=$(brew list --versions sdl3 | awk '{print $2}')
-          test -n "$sdl3"
-          echo "key=shadercross-r1-${RUNNER_OS}-${RUNNER_ARCH}-${SC_REV}-sdl3-${sdl3}" >> "$GITHUB_OUTPUT"
-      - name: Restore shadercross
-        id: sc-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/sc
-          key: ${{ steps.sc-key.outputs.key }}
-      - name: Build shadercross (MSL only)
-        if: steps.sc-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          src="$RUNNER_TEMP/shadercross"
-          git init -q "$src"
-          git -C "$src" remote add origin https://github.com/libsdl-org/SDL_shadercross
-          git -C "$src" fetch -q --depth 1 origin "$SC_REV"
-          git -C "$src" checkout -q FETCH_HEAD
-          # the DXC submodule is unused with DXC=OFF, but VENDORED=ON still
-          # checks that every external/ project is present
-          git -C "$src" submodule update -q --init --recursive --depth 1
-          cmake -S "$RUNNER_TEMP/shadercross" -B "$RUNNER_TEMP/shadercross/build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DSDLSHADERCROSS_VENDORED=ON -DSDLSHADERCROSS_DXC=OFF \
-            -DSDLSHADERCROSS_CLI=ON -DSDLSHADERCROSS_INSTALL=ON \
-            -DCMAKE_INSTALL_RPATH="@executable_path/../lib" \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sc"
-          cmake --build "$RUNNER_TEMP/shadercross/build"
-          cmake --install "$RUNNER_TEMP/shadercross/build"
-      # A real SPIR-V -> MSL conversion, so a cached prefix whose dylibs no
-      # longer resolve fails here, by name, before it is saved or used.
-      - name: Check shadercross runs
-        run: |
-          set -euo pipefail
-          # it runs from where it is installed, finding its dylib through the
-          # rpath above (without it: "Library not loaded: @rpath/...")
-          echo "$RUNNER_TEMP/sc/bin" >> "$GITHUB_PATH"
-          t="$RUNNER_TEMP/sc-check"
-          mkdir -p "$t"
-          printf '#version 450\nlayout(location=0) out vec4 c;\nvoid main(){c=vec4(1.0);}\n' > "$t/check.frag"
-          glslangValidator -V "$t/check.frag" -o "$t/check.spv"
-          "$RUNNER_TEMP/sc/bin/shadercross" "$t/check.spv" -s SPIRV -d MSL -t fragment -e main --msl-version 2.1.0 -o "$t/check.msl"
-          grep -q "fragment" "$t/check.msl"
-      # Saved now rather than in the post step, which a failed client build
-      # (this job is continue-on-error) would skip.  Best effort.
-      - name: Save shadercross
-        if: steps.sc-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/sc
-          key: ${{ steps.sc-key.outputs.key }}
-      - name: Configure and build the client
-        run: |
-          set -euo pipefail
-          cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+  # The macOS jobs (transport fixture, Metal client build) run in macos.yml,
+  # nightly and on demand, not on every push and PR: on hosted runners they
+  # were the slowest jobs here and only ever advisory (continue-on-error).
 
   cross:
     name: Windows, tools and gamecode
@@ -590,6 +350,12 @@ jobs:
           for target in win64 h2ded-win64 utils utils-win64 gamecode linux-fhs appimage; do
             echo "::group::Build .$target"
             nix build ".#$target" --print-build-logs
+            # Record the immutable output before the next build replaces result.
+            case "$target" in
+              utils|gamecode|appimage)
+                output=$(readlink -e result)
+                echo "$target=$output" >> "$GITHUB_ENV" ;;
+            esac
             echo "::endgroup::"
           done
 
@@ -598,12 +364,12 @@ jobs:
       # builtin is refused by PR_ValidateBytecode (#120).  Here rather than in
       # the gamecode checkPhase: the test reads the engine's operand table from
       # pr_edict.c, which is deliberately not an input to that derivation.
-      # Both builds above are store hits by now.
-      - name: hcc leaves the globals tail the engine reads
+      # Both builds above are store hits by now.  Our hcc and dhcc compile
+      # the fixtures; the five shipped images, built by jsHexen2-hcc (h2,
+      # portals, #796) and hcc-hw (hw, siege), are held to the same rule.
+      - name: hcc and the shipped images leave the globals tail the engine reads
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           mapfile -t dats < <(find "$gamecode/share/hexenwail" -name '*.dat' | sort)
           # Five images today; zero would check only the fixtures.
           [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
@@ -621,92 +387,100 @@ jobs:
       - name: hcc keeps a call's result past a second call
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           python3 tools/test_hcc_two_calls.py "$utils/bin/hcc"
           python3 tools/test_hcc_two_calls.py "$utils/bin/dhcc" --dhcc
+
+      - name: hcc and dhcc reject oversized declarations and full tables without crashing
+        run: python3 tools/test_hcc_limits.py "$utils/bin/hcc" "$utils/bin/dhcc"
 
       # A recursive call overwrites whatever a function keeps outside the
       # globals EnterFunction saves, so every parameter or temporary still
       # needed after a call must lie in [parm_start, parm_start + locals)
       # (#735).  Checked with liveness over each function's control flow,
-      # not with hcc's own rule, on every image we ship.
-      - name: hcc saves every value held across a call
+      # not with the compiler's own rule, on the h2 and portals images,
+      # which jsHexen2-hcc builds (#796).  Not hw and siege: they are
+      # frozen (#767) and built by hcc-hw, which saves what Raven's HCC
+      # saved; the HexenWorld freeze step below pins them.
+      - name: Shipped h2 and portals images save every value held across a call
         run: |
           set -euo pipefail
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
-          mapfile -t dats < <(find "$gamecode/share/hexenwail" -name '*.dat' | sort)
-          [ "${#dats[@]}" -ge 5 ] || { echo "found ${#dats[@]} gamecode images, expected 5"; exit 1; }
-          python3 tools/hcc_liveoracle.py "${dats[@]}"
-
-      # A school fish writes fish_leader_count only through leaders that are
-      # still fish; the counter shares the player's camera_time slot (#759,
-      # #761).  fish_friends walks a chain of leaders only while they are
-      # live fish, so two monsters fighting each other cannot loop it to the
-      # runaway limit (#762).  Runs the compiled fish_follow and fish_friends
-      # in every image, and pins mezzo_reflect_trig_touch's
-      # "!x.flags2&FL_ALIVE" to hcc's "!(x & F)" reading.
-      - name: fish_follow writes only through live fish
-        run: |
-          set -euo pipefail
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           out=$gamecode/share/hexenwail
-          python3 tools/test_fish_follow_leader.py \
-            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat" \
-            "$out/hw/hwprogs.dat" "$out/siege/hwprogs.dat"
+          python3 tools/hcc_liveoracle.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
 
-      # hcc puts most temporaries in a pool of globals every function
-      # shares (#741), which renumbers the globals of every image.  Each
-      # tree compiled again with -noot, a global per temporary as before,
-      # must do the same thing: same statements, the same named globals,
-      # and every read of a temporary reached by the same writes.  The
-      # flags are the gamecode buildPhase's, plus -noot.
-      - name: hcc's shared temporaries change no value
+      # jsHexen2-hcc, which builds h2 and portals (#796), puts most
+      # temporaries in globals that statements share, as our hcc did since
+      # #741.  Each tree compiled again with -noot, a global per temporary
+      # as Raven's HCC gave, must do the same thing: same statements, the
+      # same named globals, and every read of a temporary reached by the
+      # same writes.  Run from inside each tree with the gamecode
+      # buildPhase's flags plus -noot (-src would put the path into the
+      # image).  hw and siege are built by hcc-hw, which has no pool (#767).
+      #
+      # Portals with -noot no longer fits the progs format: a statement
+      # operand is 16 bits, so 65536 globals at most.  It took 65523 before
+      # the jsHexen2-progs af9be56 sync added the Eidolon riderpath code,
+      # and overflows after it; the shipped portals image, built without
+      # -noot, has about 12600.  So each tree is checked whenever its -noot
+      # build fits, skipped with a warning while it overflows, and any
+      # other compile failure still fails the step.  h2 and progs2 get the
+      # same skip portals has: they are on the same 65536-global cliff, and
+      # hard-failing there would only report the format limit, not a
+      # sharing bug.
+      - name: jsHexen2-hcc's shared temporaries change no value
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          jshcc=$(nix build .#jshexen2-hcc --no-link --print-out-paths)
           work=$(mktemp -d)
           cp -r gamecode/hc "$work/hc"
           chmod -R u+w "$work/hc"
-          hcc() { "$utils/bin/hcc" -noot -quiet "$@" > /dev/null; }
-          hcc -src "$work/hc/h2"      -os
-          hcc -src "$work/hc/h2"      -os -name progs2.src
-          hcc -src "$work/hc/portals" -os -oi -on
-          hcc -src "$work/hc/hw"      -os -oi -on
-          hcc -src "$work/hc/siege"   -os -oi -on
+          # hcc LOG ARGS...: compile with -noot, output kept in LOG
+          hcc() {
+            local log=$1; shift
+            "$jshcc/bin/jshexen2-hcc" -noot -quiet "$@" > "$log" 2>&1
+          }
           out=$gamecode/share/hexenwail
-          python3 tools/hcc_share_check.py "$work/hc/h2/progs.dat" "$out/data1/progs.dat"
-          python3 tools/hcc_share_check.py "$work/hc/h2/progs2.dat" "$out/data1/progs2.dat"
-          python3 tools/hcc_share_check.py "$work/hc/portals/progs.dat" "$out/portals/progs.dat"
-          python3 tools/hcc_share_check.py "$work/hc/hw/hwprogs.dat" "$out/hw/hwprogs.dat"
-          python3 tools/hcc_share_check.py "$work/hc/siege/hwprogs.dat" "$out/siege/hwprogs.dat"
+          if (cd "$work/hc/h2" && hcc "$work/h2.log"); then
+            python3 tools/hcc_share_check.py "$work/hc/h2/progs.dat" "$out/data1/progs.dat"
+          elif grep -q 'too many globals' "$work/h2.log"; then
+            echo "::warning::h2 not checked: $(grep 'too many globals' "$work/h2.log")"
+          else
+            cat "$work/h2.log"
+            exit 1
+          fi
+          if (cd "$work/hc/h2" && hcc "$work/h2p2.log" -name progs2.src); then
+            python3 tools/hcc_share_check.py "$work/hc/h2/progs2.dat" "$out/data1/progs2.dat"
+          elif grep -q 'too many globals' "$work/h2p2.log"; then
+            echo "::warning::progs2 not checked: $(grep 'too many globals' "$work/h2p2.log")"
+          else
+            cat "$work/h2p2.log"
+            exit 1
+          fi
+          if (cd "$work/hc/portals" && hcc "$work/portals.log" -oi -on); then
+            python3 tools/hcc_share_check.py "$work/hc/portals/progs.dat" "$out/portals/progs.dat"
+          elif grep -q 'too many globals' "$work/portals.log"; then
+            echo "::warning::portals not checked: $(grep 'too many globals' "$work/portals.log")"
+          else
+            cat "$work/portals.log"
+            exit 1
+          fi
 
       # Under -oi a float or vector literal shares the global of a named
       # global initialised to the same value, so a write to one would
-      # change every such literal in the image (#746).  Each -oi tree is
-      # compiled again with -dumpaliases, which lists those globals and
-      # must leave the image byte-identical to the shipped one; no
-      # statement may write a listed global.  The flags are the gamecode
-      # buildPhase's.
+      # change every such literal in the image (#746).  Our hcc, which
+      # utils still ships, compiles the fixtures with -dumpaliases, which
+      # lists those globals; no statement may write a listed global.  No
+      # shipped image is checked here any more: portals is built by
+      # jsHexen2-hcc (#796), which has no -dumpaliases and shares a
+      # literal only with a global past end_sys_globals that is not a
+      # local, an array, a vector component or assigned anywhere
+      # (PR_COMP.C), so the rule is enforced in that compiler.  hw and
+      # siege are built by hcc-hw (#767); whatever sharing it does is
+      # Raven's and is pinned by the HexenWorld freeze step.
       - name: hcc -oi literals share no global anything writes
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           python3 tools/test_hcc_oi_alias_check.py "$utils/bin/hcc"
-          work=$(mktemp -d)
-          cp -r gamecode/hc "$work/hc"
-          chmod -R u+w "$work/hc"
-          out=$gamecode/share/hexenwail
-          args=()
-          for t in portals/progs.dat hw/hwprogs.dat siege/hwprogs.dat; do
-            dir=${t%%/*}
-            "$utils/bin/hcc" -quiet -src "$work/hc/$dir" -os -oi -on \
-              -dumpaliases "$work/$dir.tsv" > /dev/null
-            cmp "$work/hc/$t" "$out/$t"
-            args+=("$work/hc/$t" "$work/$dir.tsv")
-          done
-          python3 tools/hcc_oi_alias_check.py "${args[@]}"
 
       # The jsHexen2 variant (sv_gamecode 3) is built by jsHexen2-hcc, not
       # ours, so the engine's globals-tail rules are applied to its image
@@ -716,7 +490,6 @@ jobs:
       - name: jsHexen2 variant image and its place in the release
         run: |
           set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
           js=$(nix build .#gamecode-jshexen2 --no-link --print-out-paths)
           python3 tools/test_hcc_tail_slack.py "$utils/bin/hcc" \
             "$js/share/hexenwail/variants/jshexen2/portals/progs.dat"
@@ -727,56 +500,25 @@ jobs:
               || { echo "release/$f is missing or differs from .#gamecode-jshexen2"; exit 1; }
           done
 
-      # jsh2colour must write the same .lit with -threads 8 as with -threads 1
-      # (#515), with faces that share lightmap bytes too.  The fixture map is
-      # generated and compiled with the qbsp and light built above; the keep2
-      # and demo1 halves need retail data and skip here.
-      - name: jsh2colour output does not depend on thread count
+      - name: Boot Linux ZIP and AppImage on Debian 13
         run: |
-          set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          python3 tools/test_jsh2colour_threads.py "$utils/bin"
-
-      # light must write the same BSP with -threads 8 as with -threads 1
-      # (#530): lightmap space goes out in face order, not finishing order.
-      - name: light output does not depend on thread count
-        run: |
-          set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          python3 tools/test_light_threads.py "$utils/bin"
-
-      # jsh2colour lays each face's colour out at the engine's lightmap size
-      # and in the BSP's style order, inside the space light gave the face
-      # (#531).  Compiles the layout code against the engine's own; the rest
-      # runs on the generated fixture, no game data.
-      - name: jsh2colour lays faces out as the engine reads them
-        run: |
-          set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          python3 tools/test_jsh2colour_layout.py "$utils/bin"
-
-      # mapsearch places a brush entity at the centre of its brushes'
-      # corners, not at the first plane point, which can lie thousands of
-      # units away.  Generated .map files, no game data.
-      - name: mapsearch places brush entities on their brushes
-        run: |
-          set -euo pipefail
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          python3 tools/test_mapsearch_place.py "$utils/bin/mapsearch"
+          rel=$(nix build .#release --no-link --print-out-paths)
+          bash scripts/package-release.sh --zip smoke "$rel/release" "$RUNNER_TEMP/pkg"
+          tools/linux-package-smoke.sh "$utils/bin" "$RUNNER_TEMP/pkg/"*-linux-x86_64.zip "$appimage/"*.AppImage
 
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
   # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every
-  # config must log zero validation errors and warnings, report no unhandled
+  # config must log zero errors and unexpected warnings, report no unhandled
   # routed GL calls and a healthy renderer_status, and quit cleanly.
   #
   # No Raven data anywhere: CI may not fetch or publish it (uhexen2-3vmk), so
   # tools/mk-synth-testgame.py writes a synthetic install (palette, 2D art,
   # two maps compiled with .#utils' qbsp/vis/light, an alias model, a sprite
   # and a few dozen lines of gamecode compiled with hcc) and the engine runs
-  # it under -testdata, its explicit opt-in for that content.  Without SDL's
-  # patches/sdl3-vk-3d-layercount.patch every config fails on layerCount
-  # warnings, and without patches/sdl3-vk-defrag-while-recording.patch two
-  # fail on VUID-vkCmdDraw-None-09600, so the gate has teeth on both.
+  # it under -testdata, its explicit opt-in for that content. Use lavapipe's
+  # offscreen swapchain: stock SDL can defragment textures mid-frame when
+  # no window is claimed (#835). Count its known 3D barrier warning separately;
+  # all validation errors and other warnings still fail the job.
   #
   # mesa and the layers come from the flake's own nixpkgs (--inputs-from .),
   # the revision the engine is built against, not the runner's registry.
@@ -806,10 +548,14 @@ jobs:
           utils=$(nix build .#utils --no-link --print-out-paths)
           mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           layers=$(nix build --inputs-from . nixpkgs#vulkan-validation-layers --no-link --print-out-paths | head -1)
+          # The remaining smoke tests use these same store paths on this runner.
+          printf 'engine=%s\nutils=%s\nmesa=%s\n' "$engine" "$utils" "$mesa" >> "$GITHUB_ENV"
           env -u LD_LIBRARY_PATH \
             UTILS_BIN="$utils/bin" \
             VK_ICD_FILENAMES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d" \
+            GPU_VALIDATION_SWAPCHAIN=1 \
+            GPU_VALIDATION_WARN_ALLOW='WARNING-VkImageSubresourceRange-layerCount-compatibility' \
             OUT="$RUNNER_TEMP/gpu-validation" \
             ./tools/gpu-validation-check.sh "$engine/bin/hexenwail" --synth
 
@@ -820,24 +566,8 @@ jobs:
       - name: GL renderer map-load smoke on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke"
-
-      # A gamepad connected after launch is set up like one present at
-      # launch (type, gyro), a swap carries nothing over, and joy_device picks
-      # among several, falls back and keeps -1.  SDL virtual gamepads
-      # (in_virtualpad) drive the real hotplug events; no hardware.
-      - name: Gamepad hotplug on synthetic content
-        run: |
-          set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
-          UTILS_BIN="$utils/bin" MESA="$mesa" \
-            ./tools/gamepad-hotplug-check.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gamepad-hotplug"
 
       # The GLES build draws what the desktop GL build draws: the same views
       # of the synthetic maps, both on llvmpipe (GL 4.6 and GL ES 3.2), at
@@ -846,10 +576,7 @@ jobs:
       - name: GL and GLES render alike on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
           gles=$(nix build .#gles --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
 
@@ -865,8 +592,6 @@ jobs:
             ${{ runner.temp }}/gpu-validation/summary.txt
             ${{ runner.temp }}/gl-synth-smoke/engine.stdout
             ${{ runner.temp }}/gl-synth-smoke/userdir/**/qconsole.log
-            ${{ runner.temp }}/gamepad-hotplug/engine.stdout
-            ${{ runner.temp }}/gamepad-hotplug/userdir/**/qconsole.log
             ${{ runner.temp }}/gl-gles/gl/**/*.png
             ${{ runner.temp }}/gl-gles/gles/**/*.png
             ${{ runner.temp }}/gl-gles/**/engine.stdout

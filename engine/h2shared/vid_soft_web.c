@@ -198,13 +198,19 @@ static int VID_AutoMode (void)
 	return 0;
 }
 
-static int VID_WantedMode (void)
+/* Invalid archived values select Auto, including when stepping from it. */
+static int VID_SoftModeSetting (void)
 {
 	int	mode = vid_soft_mode.integer;
 
-	if (mode >= 1 && mode <= NUM_SOFTMODES)
-		return mode - 1;
-	return VID_AutoMode ();
+	return mode >= 1 && mode <= NUM_SOFTMODES ? mode : 0;
+}
+
+static int VID_WantedMode (void)
+{
+	int	mode = VID_SoftModeSetting ();
+
+	return mode ? mode - 1 : VID_AutoMode ();
 }
 
 /*
@@ -669,15 +675,9 @@ void VID_MenuReset (void) { vid_menu_mode = vid_current_mode; }
 
 const char *VID_MenuGetResolution (qboolean *is_current)
 {
-	static char	desc[48];
-
 	if (is_current)
 		*is_current = true;
-	if (vid_soft_mode.integer == 0)
-		q_snprintf (desc, sizeof(desc), "auto (%s)", softmodes[vid_current_mode].desc);
-	else
-		q_strlcpy (desc, softmodes[vid_current_mode].desc, sizeof(desc));
-	return desc;
+	return VID_SoftModeSetting () ? softmodes[vid_current_mode].desc : "Auto";
 }
 
 const char *VID_MenuGetAspect (void)
@@ -715,7 +715,7 @@ void VID_MenuAdjustAspect (int dir)
 
 void VID_MenuAdjustResolution (int dir)
 {
-	int	mode = vid_soft_mode.integer + (dir > 0 ? 1 : -1);
+	int	mode = VID_SoftModeSetting () + (dir > 0 ? 1 : -1);
 
 	if (mode < 0)
 		mode = NUM_SOFTMODES;

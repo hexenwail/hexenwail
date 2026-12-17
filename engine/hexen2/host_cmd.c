@@ -905,7 +905,7 @@ static void Host_Loadgame_f (void)
 	char		mapname[MAX_QPATH];
 	float		playtime;
 	char		str[32768];
-	int		version;
+	int		version = -1;
 	int		i, error_state;
 	int		tempi;
 	float		tempf;
@@ -948,19 +948,26 @@ static void Host_Loadgame_f (void)
 		return;
 	}
 
-	fscanf (f, "%i\n", &version);
-
-	if (version != SAVEGAME_VERSION)
+	if (fscanf (f, "%i\n", &version) != 1 || version != SAVEGAME_VERSION)
 	{
 		fclose (f);
 		Host_Error ("Savegame is version %i, not %i", version, SAVEGAME_VERSION);
 		return;
 	}
-	fscanf (f, "%s\n", str);
+	/* Width-limited: a save is untrusted input, and an unbounded
+	 * %s into a stack buffer is a smash, not a parse error.  The
+	 * comment itself is discarded; a missing one is caught by the
+	 * checked reads below. */
+	fscanf (f, "%32767s\n", str);
 	for (i = 0; i < NUM_SPAWN_PARMS; i++)
 		fscanf (f, "%f\n", &spawn_parms[i]);
 // this silliness is so we can load 1.06 save files, which have float skill values
-	fscanf (f, "%f\n", &tempf);
+	if (fscanf (f, "%f\n", &tempf) != 1)
+	{
+		fclose (f);
+		Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+		return;
+	}
 	current_skill = (int)(tempf + 0.1);
 	Cvar_SetValue ("skill", current_skill);
 
@@ -969,13 +976,27 @@ static void Host_Loadgame_f (void)
 	Cvar_Set ("teamplay", "0");
 	Cvar_Set ("randomclass", "0");
 
-	fscanf (f, "%s\n", mapname);
+	/* mapname is MAX_QPATH; without the width limit a long token
+	 * in info.dat overflowed it, and without the return check a
+	 * truncated one left it uninitialised for LoadGamestate(). */
+	if (fscanf (f, "%63s\n", mapname) != 1)
+	{
+		fclose (f);
+		Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+		return;
+	}
 	fscanf (f, "%f\n", &playtime);
 
 	tempi = -1;
 	fscanf (f, "%d\n", &tempi);
+	/* svs.clients was allocated for maxclientslimit at startup
+	 * (Host_FindMaxClients), and that is the hard limit: a save
+	 * asking for more -- a coop save loaded into a single-player
+	 * start, or a corrupt count -- walked every client loop past
+	 * the allocation.  Clamp to what exists, as MaxPlayers_f
+	 * does for the console command. */
 	if (tempi >= 1)
-		svs.maxclients = tempi;
+		svs.maxclients = tempi > svs.maxclientslimit ? svs.maxclientslimit : tempi;
 
 	tempf = -1;
 	fscanf (f, "%f\n", &tempf);
@@ -1230,7 +1251,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 	int		i, r;
 	edict_t		*ent;
 	int		entnum;
-	int		version;
+	int		version = -1;
 //	float		spawn_parms[NUM_SPAWN_PARMS];
 	qboolean	auto_correct = false;
 
@@ -1270,9 +1291,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 		return -1;
 	}
 
-	fscanf (f, "%i\n", &version);
-
-	if (version != SAVEGAME_VERSION)
+	if (fscanf (f, "%i\n", &version) != 1 || version != SAVEGAME_VERSION)
 	{
 		fclose (f);
 		Host_Error ("Savegame is version %i, not %i", version, SAVEGAME_VERSION);
@@ -1281,14 +1300,23 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 
 	if (ClientsMode != 1)
 	{
-		fscanf (f, "%s\n", str);
+		/* Width-limited and checked, as in Host_Loadgame_f():
+		 * mapname is MAX_QPATH, str is the 32K edict buffer, and
+		 * sk/playtime feed Cvar_SetValue and sv.time, so a
+		 * truncated .gip must fail here rather than spawn a map
+		 * named by stack garbage. */
+		fscanf (f, "%32767s\n", str);
 	//	for (i = 0; i < NUM_SPAWN_PARMS; i++)
 	//		fscanf (f, "%f\n", &spawn_parms[i]);
-		fscanf (f, "%f\n", &sk);
+		if (fscanf (f, "%f\n", &sk) != 1 ||
+		    fscanf (f, "%63s\n", mapname) != 1 ||
+		    fscanf (f, "%f\n", &playtime) != 1)
+		{
+			fclose (f);
+			Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
+			return -1;
+		}
 		Cvar_SetValue ("skill", sk);
-
-		fscanf (f, "%s\n", mapname);
-		fscanf (f, "%f\n", &playtime);
 
 		SV_SpawnServer (mapname, startspot);
 		if (!sv.active)
@@ -1299,12 +1327,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 			return -1;
 		}
 
-	// load the light styles
-		for (i = 0; i < MAX_LIGHTSTYLES; i++)
-		{
-			fscanf (f, "%s\n", str);
-			sv.lightstyles[i] = (const char *)Hunk_Strdup (str, "lightstyles");
-		}
+		SV_LoadLightstyles (f, str);
 		SV_LoadEffects(f);
 		SV_LoadInventory(f);
 	}
@@ -1599,7 +1622,7 @@ static void Host_Class_f (void)
 
 	// Change the weapon model used
 	*sv_globals.self = EDICT_TO_PROG(host_client->edict);
-	PR_ExecuteProgram (*sv_globals.ClassChangeWeapon, "ClassChangeWeapon");
+	PR_ChangePlayerWeapon ();
 
 // send notification to all clients
 	MSG_WriteByte (&sv.reliable_datagram, svc_updateclass);
@@ -1905,6 +1928,8 @@ static void Host_PreSpawn_f (void)
 		Con_Printf ("prespawn not valid -- already spawned\n");
 		return;
 	}
+
+	host_client->printcmds = !strcmp (Cmd_Argv(1), "printcmds");
 
 	/* Start the signon list.  SV_SendSignonBuffer writes this one and
 	 * SV_SendClientMessages walks out the rest, one reliable message each,
@@ -2337,7 +2362,8 @@ static edict_t *FindViewthing (void)
 	int		i;
 	edict_t	*e;
 
-	for (i = 0; i < sv.num_edicts; i++)
+	/* sv.num_edicts and the edicts outlive a disconnect (#805). */
+	for (i = 0; sv.active && i < sv.num_edicts; i++)
 	{
 		e = EDICT_NUM(i);
 		if ( !strcmp (PR_GetString(e->v.classname), "viewthing") )
@@ -2345,6 +2371,32 @@ static edict_t *FindViewthing (void)
 	}
 	Con_Printf ("No viewthing on map\n");
 	return NULL;
+}
+
+/* cl.model_precache[0] is never filled, and PrintFrameName reads an alias
+ * header, so the frame commands need an alias model with frames (#805). */
+static qmodel_t *ViewthingAliasModel (edict_t *e)
+{
+	int		i = (int)e->v.modelindex;
+	qmodel_t	*m = NULL;
+
+	if (i > 0 && i < MAX_MODELS)
+		m = cl.model_precache[i];
+	if (!m || m->type != mod_alias || m->numframes <= 0)
+	{
+		Con_Printf ("viewthing has no alias model\n");
+		return NULL;
+	}
+	return m;
+}
+
+static float ClampViewframe (qmodel_t *m, float f)
+{
+	if (f >= m->numframes)
+		f = m->numframes - 1;
+	if (!(f >= 0))	/* NaN too */
+		f = 0;
+	return f;
 }
 
 /*
@@ -2356,10 +2408,24 @@ static void Host_Viewmodel_f (void)
 {
 	edict_t		*e;
 	qmodel_t	*m;
+	int		i;
+
+	/* Mod_FindName("") is Sys_Error("NULL name"), crash=false or not (#800). */
+	if (Cmd_Argc() < 2 || !*Cmd_Argv(1))
+	{
+		Con_Printf ("usage: viewmodel <modelname>\n");
+		return;
+	}
 
 	e = FindViewthing ();
 	if (!e)
 		return;
+	i = (int)e->v.modelindex;
+	if (i <= 0 || i >= MAX_MODELS)
+	{
+		Con_Printf ("viewthing has no model slot\n");
+		return;
+	}
 
 	m = Mod_ForName (Cmd_Argv(1), false);
 	if (!m)
@@ -2369,7 +2435,7 @@ static void Host_Viewmodel_f (void)
 	}
 
 	e->v.frame = 0;
-	cl.model_precache[(int)e->v.modelindex] = m;
+	cl.model_precache[i] = m;
 }
 
 /*
@@ -2386,13 +2452,12 @@ static void Host_Viewframe_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
-	m = cl.model_precache[(int)e->v.modelindex];
+	m = ViewthingAliasModel (e);
+	if (!m)
+		return;
 
 	f = atoi(Cmd_Argv(1));
-	if (f >= m->numframes)
-		f = m->numframes-1;
-
-	e->v.frame = f;
+	e->v.frame = ClampViewframe (m, f);
 }
 
 
@@ -2422,11 +2487,11 @@ static void Host_Viewnext_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
-	m = cl.model_precache[(int)e->v.modelindex];
+	m = ViewthingAliasModel (e);
+	if (!m)
+		return;
 
-	e->v.frame = e->v.frame + 1;
-	if (e->v.frame >= m->numframes)
-		e->v.frame = m->numframes - 1;
+	e->v.frame = ClampViewframe (m, e->v.frame + 1);
 
 	PrintFrameName (m, e->v.frame);
 }
@@ -2444,12 +2509,11 @@ static void Host_Viewprev_f (void)
 	e = FindViewthing ();
 	if (!e)
 		return;
+	m = ViewthingAliasModel (e);
+	if (!m)
+		return;
 
-	m = cl.model_precache[(int)e->v.modelindex];
-
-	e->v.frame = e->v.frame - 1;
-	if (e->v.frame < 0)
-		e->v.frame = 0;
+	e->v.frame = ClampViewframe (m, e->v.frame - 1);
 
 	PrintFrameName (m, e->v.frame);
 }
@@ -2484,7 +2548,19 @@ static void Host_Startdemos_f (void)
 	Con_Printf ("%i demo(s) in loop\n", c);
 
 	for (i = 1; i < c + 1; i++)
-		q_strlcpy (cls.demos[i-1], Cmd_Argv(i), sizeof(cls.demos[0]));
+	{
+		const char *name = Cmd_Argv(i);
+		if (strpbrk (name, "\"\r\n") ||
+		    q_strlcpy (cls.demos[i-1], name, sizeof(cls.demos[0])) >= sizeof(cls.demos[0]))
+		{
+			Con_Printf ("Invalid or overlong demo name\n");
+			cls.demos[0][0] = '\0';
+			cls.demonum = -1;
+			return;
+		}
+	}
+	if (c < MAX_DEMOS)
+		cls.demos[c][0] = '\0';
 
 	if (!sv.active && cls.demonum != -1 && !cls.demoplayback)
 	{

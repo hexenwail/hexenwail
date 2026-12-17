@@ -55,7 +55,7 @@ static qboolean	rawinput_active;
  * units.  See IN_MouseWheel below.  uhexen2-a5nn.38 */
 static float	mwheel_accum;
 
-static int	mouse_x, mouse_y, old_mouse_x, old_mouse_y;
+static int	old_mouse_x, old_mouse_y;
 /* True only while Hexenwail_TouchKey is delivering a key.  K_MOUSE1 reaches
  * the menu from three places -- a pointer click (menu_mouse_buttons bit set),
  * a click with ui_mouse off (no bit) and the web touch overlay's attack
@@ -119,11 +119,11 @@ static qboolean	mouseinitialized = false;
 static qboolean	mouseactivatetoggle = false;
 static qboolean	mouseshowtoggle = true;
 
-static int buttonremap[] =
+static const int buttonremap[] =
 {
 	K_MOUSE1,
-	K_MOUSE3,	/* right button		*/
-	K_MOUSE2,	/* middle button	*/
+	K_MOUSE3,	/* SDL middle button */
+	K_MOUSE2,	/* SDL right button */
 	K_MOUSE4,
 	K_MOUSE5
 };
@@ -835,14 +835,9 @@ static void IN_GPMove (void)
 	cl.viewangles[PITCH] += look.y * joy_sensitivity_pitch.value * host_frametime *
 				(joy_invert.integer ? -1.0f : 1.0f);
 
-	/* Gyro contribution layered on top of analog/flick yaw + analog pitch. */
-	IN_GyroMove();
-
-	/* bounds check pitch */
-	if (cl.viewangles[PITCH] > 80.0f)
-		cl.viewangles[PITCH] = 80.0f;
-	if (cl.viewangles[PITCH] < -70.0f)
-		cl.viewangles[PITCH] = -70.0f;
+	/* Clamp the combined stick and gyro motion, not the two separately. */
+	IN_GyroMove ();
+	CL_ClampPitch ();
 }
 
 /*
@@ -1024,6 +1019,18 @@ static void IN_GyroMove (void)
 	if (!IN_JoyActive ())
 		return;
 
+	/* Ironwail's IN_GyroMove gates (#766): no turning while paused, outside
+	 * key_game (menus, console, chat), or in a cutscene.  host.c already
+	 * calls IN_Move only in key_game and IN_Move already stops for a
+	 * camera, so those two are the cheap belt to its braces; cl.paused is
+	 * the one nothing caught, and a paused game kept turning under a gyro.
+	 * Hexen II's cutscenes are cl.v.cameramode and the intermission
+	 * screens, where the view is not the player's to turn. */
+	if (cl.paused || Key_GetDest () != key_game)
+		return;
+	if (cl.v.cameramode || cl.intermission)
+		return;
+
 	ratex -= gyro_calibration_x.value;
 	ratey -= gyro_calibration_y.value;
 	ratez -= gyro_calibration_z.value;
@@ -1065,16 +1072,19 @@ static void IN_GyroMove (void)
 		}
 	}
 
-	yawrate   *= sign;
-	pitchrate *= sign;
+	/* Zoom narrows the view, so turn proportionally slower (#766). */
+	{
+		float fovscale = SCR_ZoomFovScale ();
+		yawrate   *= fovscale;
+		pitchrate *= fovscale;
+	}
+
 	cl.viewangles[YAW]   -= yawrate   * gyro_yawsensitivity.value   * host_frametime;
 	cl.viewangles[PITCH] += pitchrate * gyro_pitchsensitivity.value * host_frametime *
 				(joy_invert.integer ? -1.0f : 1.0f);
 
 	if (yawrate != 0 || pitchrate != 0)
 		V_StopPitchDrift();
-	if (cl.viewangles[PITCH] >  80.0f) cl.viewangles[PITCH] =  80.0f;
-	if (cl.viewangles[PITCH] < -70.0f) cl.viewangles[PITCH] = -70.0f;
 }
 
 /*
@@ -1285,6 +1295,9 @@ void IN_DeactivateMouse (void)
 		mouseactivatetoggle = false;
 		mouseactive = false;
 		SDL_SetWindowRelativeMouseMode(VID_GetWindow(), false);
+		/* Releasing relative mode can report the window centre as a
+		 * motion. Establish a baseline before it can select a menu row. */
+		IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
 		Con_DPrintf ("mouse: released\n");
 	    }
 	}
@@ -1311,10 +1324,8 @@ Now the transition decides: Key_SetDest calls IN_MenuPointerFollowDest when
 the destination enters or leaves key_menu, and the capture-on-their-own paths
 go through IN_ReactivateMouse.
 
-A menu holds the pointer only with ui_mouse on.  With it off the menus take
-no pointer input, and a captured mouse is what lets Key Setup bind a mouse
-button: with the mouse released, the button handler drops presses unless
-ui_mouse forwards them, and it forwards only button 1.
+A menu holds the pointer only with ui_mouse on.  Key Setup accepts mouse
+buttons with or without pointer capture.
 
 Keyed on the key destination rather than menu_disabled_mouse: that flag is
 written in five places and read in one, while key_menu is what the menu
@@ -1464,22 +1475,31 @@ void IN_ReInit (void)
 
 static void IN_MouseMove (usercmd_t *cmd, int mx, int my)
 {
+	float	accel = CL_MouseAccel (mx, my);
+	float	scale = (sensitivity.value + accel) * SCR_ZoomFovScale ();
+	float	mouse_x = mx, mouse_y = my;
+
 	if (m_filter.integer)
 	{
-		mouse_x = (mx + old_mouse_x) * 0.5;
-		mouse_y = (my + old_mouse_y) * 0.5;
-	}
-	else
-	{
-		mouse_x = mx;
-		mouse_y = my;
+		mouse_x = (mouse_x + old_mouse_x) * 0.5f;
+		mouse_y = (mouse_y + old_mouse_y) * 0.5f;
 	}
 
 	old_mouse_x = mx;
 	old_mouse_y = my;
 
-	mouse_x *= sensitivity.value;
-	mouse_y *= sensitivity.value;
+	/* Keep the original whole-count filter and sensitivity rounding when
+	 * acceleration is off. jsHexen2 retains fractional movement. */
+	if (accel)
+	{
+		mouse_x *= scale;
+		mouse_y *= scale;
+	}
+	else
+	{
+		mouse_x = truncf (truncf (mouse_x) * scale);
+		mouse_y = truncf (truncf (mouse_y) * scale);
+	}
 
 	/* CL_MouseLookActive, not the button state: freelook means the same thing
 	 * to all three of these tests, and reading the raw state at any one of
@@ -1498,10 +1518,7 @@ static void IN_MouseMove (usercmd_t *cmd, int mx, int my)
 	if ( CL_MouseLookActive() && !(in_strafe.state & 1))
 	{
 		cl.viewangles[PITCH] += m_pitch.value * mouse_y;
-		if (cl.viewangles[PITCH] > 80)
-			cl.viewangles[PITCH] = 80;
-		if (cl.viewangles[PITCH] < -70)
-			cl.viewangles[PITCH] = -70;
+		CL_ClampPitch ();
 	}
 	else
 	{
@@ -1544,10 +1561,7 @@ static void IN_TouchLook (void)
 
 	cl.viewangles[YAW] -= touch_lookspeed.value * dx;
 	cl.viewangles[PITCH] += (m_pitch.value < 0 ? -1.0f : 1.0f) * touch_lookspeed.value * dy;
-	if (cl.viewangles[PITCH] > 80)
-		cl.viewangles[PITCH] = 80;
-	if (cl.viewangles[PITCH] < -70)
-		cl.viewangles[PITCH] = -70;
+	CL_ClampPitch ();
 	V_StopPitchDrift ();
 }
 #endif
@@ -1938,6 +1952,13 @@ void IN_SendKeyEvents (void)
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 			S_UnblockSound();
 			IN_ReactivateMouse();
+			if (IN_MenuOwnsPointer ())
+			{
+				/* Initial focus can arrive after the menu opened. The
+				 * pointer found there is not a hover gesture. */
+				IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
+				menu_mouse_moved = false;
+			}
 			scr_skipupdate = 0;
 			break;
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -2013,53 +2034,53 @@ void IN_SendKeyEvents (void)
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 		case SDL_EVENT_MOUSE_BUTTON_UP:
 			in_lastactive = IN_LAST_MOUSE;
+			if (event.button.button < 1 ||
+			    event.button.button > sizeof(buttonremap) / sizeof(buttonremap[0]))
+				break;
+			key = buttonremap[event.button.button - 1];
+			if (in_debugkeys.integer)
+				Con_Printf ("in_debugkeys: %s mouse button %d -> %s (dest %d, captured %d)\n",
+					    event.button.down ? "down" : "up", (int)event.button.button,
+					    Key_KeynumToString (key), (int)Key_GetDest(), (int)mouseactive);
 			/* A release always clears, whoever it is routed to, so a press
 			 * that began in the menu can never stay held after it. */
-			if (!event.button.down && event.button.button >= 1 &&
-			    event.button.button <= 16)
+			if (!event.button.down)
 				menu_mouse_buttons &= ~MENU_MOUSE_BUTTON(event.button.button);
-			/* In menu mode, allow mouse clicks even when mouse is "inactive" */
-			if ((Key_GetDest() & key_menu) && ui_mouse.integer)
+			if (IN_MenuOwnsPointer ())
 			{
-				/* Before Key_Event: M_Keydown reads the bit to tell a
-				 * pointer press from Enter. */
-				if (event.button.down && event.button.button >= 1 &&
-				    event.button.button <= 16)
+				/* A binding is not a navigation click. In particular, its
+				 * release may arrive back in key_menu and must not move
+				 * the selection to the row under a resting pointer. */
+				if (event.button.down)
+				{
+					if (Key_GetDest() != key_menubind)
+					{
+						if (key != K_MOUSE1)
+							break;
+						IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
+						menu_mouse_moved = true;
+					}
 					menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button);
-				IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
-				/* A click is a positioning event too: without this the
-				 * hover test would ignore it (it is gated on the moved
-				 * flag) and a click-without-motion could not select. */
-				menu_mouse_moved = true;
-				if (event.button.button == 1)  /* left click */
-					Key_Event(K_MOUSE1, event.button.down);
-				break;
+				}
 			}
 			/* In console mode, route mouse to console */
-			if (Key_GetDest() == key_console && event.button.button == 1)
+			else if (Key_GetDest() == key_console && key == K_MOUSE1)
 			{
 				float mx, my;
 				SDL_GetMouseState(&mx, &my);
 				Con_MouseMove((int)mx, (int)my);
 				con_mouse_button_down = event.button.down;
-				/* a press delivered elsewhere still needs its release */
-				if (!event.button.down)
-					Key_Event(K_MOUSE1, false);
-				break;
-			}
-			if (event.button.button < 1 ||
-			    event.button.button > sizeof(buttonremap) / sizeof(buttonremap[0]))
-			{
-				break;
+				if (event.button.down)
+					break;
 			}
 			/* Releases are delivered even while the mouse is inactive: the
 			 * press may have gone through before it was deactivated (a
 			 * menu click, an in-game attack), and a key left down keeps
 			 * its binding held and its key_repeats count, which turns the
 			 * next menu click into a dropped auto-repeat. */
-			if (event.button.down && (!mouseactive || in_mode_set))
+			else if (event.button.down && (!mouseactive || in_mode_set))
 				break;
-			Key_Event(buttonremap[event.button.button - 1], event.button.down);
+			Key_Event(key, event.button.down);
 			break;
 
 		case SDL_EVENT_MOUSE_WHEEL:

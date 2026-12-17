@@ -11,9 +11,23 @@
  * 16 covers 32768x32768, far past anything gl_max_size will accept. */
 #define IMG_MAX_MIPS	16
 
-/* Extension-less paths probed for one texture name: the per-map override
- * directory, then the shared textures/ pool. */
-#define IMG_MAX_CANDIDATES	2
+/* Largest PNG/JPEG side stb_image will decode (STBI_MAX_DIMENSIONS).  A worst
+ * case 8192x8192 decode peaks above 512 MiB, which the browser build's 2 GB
+ * heap cannot spare, so the web gets the 4096 that TGA and PCX already use.
+ * #ifndef so a test can build the other value. */
+#ifndef IMG_MAX_DECODE_DIM
+#if defined(__EMSCRIPTEN__)
+#define IMG_MAX_DECODE_DIM	4096
+#else
+#define IMG_MAX_DECODE_DIM	8192
+#endif
+#endif
+
+/* Set the BSP whose directory also supplies model and effect fallbacks.
+ * NULL clears it. The return bits identify caches that can vary by map. */
+#define IMG_MAP_MODELS		(1u << 0)
+#define IMG_MAP_TEXTEFF		(1u << 1)
+unsigned int IMG_SetTextureMap (const char *worldname);
 
 /*
  * A replacement image resolved from disk.  Exactly one of rgba / blocks is
@@ -39,10 +53,10 @@ typedef struct imgreplace_s
 } imgreplace_t;
 
 /*
- * Resolve a replacement image for a texture name, preferring a compressed
- * container over a decoded one and a per-map override over the shared pool.
- * modelname is the owning model's path (e.g. "maps/demo1.bsp") and may be
- * NULL; it only selects the per-map search directory.
+ * Resolve within the highest-priority gamedir first. Prefer a per-map
+ * override over the shared pool, and compressed over decoded in each.
+ * modelname is the owning BSP's path (e.g. "maps/demo1.bsp"); NULL uses
+ * the current world for the legacy per-map fallbacks.
  *
  * Pass allow_compressed = false for a texture the engine will alpha-test.
  * BC1/BC3/BC7 interpolate alpha inside each 4x4 block, so a cutout mask comes
@@ -54,7 +68,7 @@ typedef struct imgreplace_s
  * this is the last point where the decoded alternative is still reachable.
  * A '{' fence name is recognized without being told.  uhexen2-r7zu.
  *
- * Returns false and leaves *out untouched when nothing is on disk.
+ * Returns false and clears *out when nothing usable is found.
  */
 qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 			      qboolean allow_compressed, imgreplace_t *out);
@@ -84,9 +98,22 @@ qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, img
  * spelling is in circulation. */
 qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out);
 
+/* Sprite frame: models/<sprite>_<framenum>, the .spr extension dropped.
+ * Group members are framenum*100+i.  Decoded only. */
+qboolean IMG_LoadSpriteFrameReplacement (const char *modelname, int framenum, imgreplace_t *out);
+
+/* Classic sky layers: <skyname>_solid and <skyname>_alpha, per-map then
+ * shared.  True only when both resolve; on false neither is allocated. */
+qboolean IMG_LoadSkyReplacement (const char *skyname, const char *modelname,
+				 imgreplace_t *solid, imgreplace_t *alpha);
+
+/* Mean 0..1 colour of the texels with non-zero alpha; false for a compressed
+ * image or a fully transparent one (the r_fastsky fill of a replaced sky). */
+qboolean IMG_AverageOpaqueColor (const imgreplace_t *r, float rgb[3]);
+
 void IMG_FreeReplacement (imgreplace_t *r);
 
-/* Load external texture with automatic format detection (PNG/TGA/PCX only).
+/* Load external texture with automatic format detection (PNG/TGA/JPG/PCX).
  * Returns allocated RGBA buffer, caller must free().
  * Retained for the 2D/HUD and particle callers, which never want a
  * block-compressed source. */
@@ -96,6 +123,7 @@ byte *IMG_LoadExternalTexture (const char *name, int *width, int *height, qboole
 byte *IMG_LoadPCX (const char *filename, int *width, int *height);
 byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha);
 byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha);
+byte *IMG_LoadJPG (const char *filename, int *width, int *height, int *has_alpha);
 
 /* Block-compressed container loaders (img_dds.c).  Both return false unless
  * the file exists, parses, and uses a format this GL context supports. */

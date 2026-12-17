@@ -431,12 +431,48 @@ int q_strncasecmp(const char *s1, const char *s2, size_t n)
 static char fs_path_buf[256];
 static const char *fs_hunk_text;	// what FS_LoadHunkFile returns
 static int fs_file_exists;
+// The configs the startup script execs:
+// Cmd_Exec_f injects its defaults after a file named default.cfg only.
+static const char *fs_default_cfg;
+static const char *fs_config_cfg;
+static const char *fs_autoexec_cfg;
 
 byte *FS_LoadHunkFile(const char *path, unsigned int *path_id)
 {
 	(void)path_id;
 	if (fs_hunk_text && !strcmp(path, "test.cfg"))
 		return (byte *)fs_hunk_text;
+	if (fs_file_exists && !strcmp(path, "hexen.rc"))
+		return (byte *)fs_hunk_text;
+	if (fs_default_cfg && !strcmp(path, "default.cfg"))
+		return (byte *)fs_default_cfg;
+	if (fs_config_cfg && !strcmp(path, "config.cfg"))
+		return (byte *)fs_config_cfg;
+	if (fs_autoexec_cfg && !strcmp(path, "autoexec.cfg"))
+		return (byte *)fs_autoexec_cfg;
+	return NULL;
+}
+
+// engine/rust/quakefs_target.c's FS_SharedConfigPath: in the mission pack
+// config.cfg is data1's file, read by OS path instead of through the
+// searchpath (engine/h2shared/cfgshare.h).  The harness redirects config.cfg
+// to fs_shared_ospath while that is set, and serves fs_shared_text for it.
+static const char *fs_shared_ospath;
+static const char *fs_shared_text;
+
+int FS_SharedConfigPath(const char *name, int for_write, char *buf, size_t size)
+{
+	(void)for_write;
+	if (!fs_shared_ospath || strcmp(name, "config.cfg"))
+		return 0;
+	snprintf(buf, size, "%s", fs_shared_ospath);
+	return 1;
+}
+
+byte *FS_LoadHunkFileFromOSPath(const char *ospath)
+{
+	if (fs_shared_ospath && fs_shared_text && !strcmp(ospath, fs_shared_ospath))
+		return (byte *)fs_shared_text;
 	return NULL;
 }
 
@@ -537,9 +573,22 @@ cvar_t *Cvar_FindVarAfter(const char *prev_name, unsigned int with_flags)
 	return v;
 }
 
+/* As cvar.c does for "<name> <value>": set a registered cvar and claim the
+ * line.  Shared substrate, so both arms reach it through their own Argv.  Only
+ * the engine-defaults case registers cvars a script line can name. */
 qboolean Cvar_Command(void)
 {
-	return false;
+	cvar_t *v = find_var(cur->Argv(0));
+
+	if (!v)
+		return false;
+	if (cur->Argc() >= 2) {
+		free((void *)v->string);
+		v->string = strdup(cur->Argv(1));
+		v->value = (float)atof(v->string);
+		v->integer = (int)v->value;
+	}
+	return true;
 }
 
 static void cvar_reset(void)
@@ -607,7 +656,7 @@ qboolean host_initialized;
  * here so the harness never needs its own copy. */
 extern int Cmd_TargetHasClientLists(void);
 extern int Cmd_TargetIsH2W(void);
-extern int Cmd_TargetHasBuiltinStartupScript(void);
+extern int Cmd_TargetHasMusicDefaults(void);
 
 /*----------------------------------------------------------------------------
  * state recording
@@ -672,6 +721,9 @@ static void op_reset(void)
 	err_buf[0] = 0;
 	printf_buf[0] = 0;
 	fs_hunk_text = NULL;
+	fs_default_cfg = NULL;
+	fs_config_cfg = NULL;
+	fs_autoexec_cfg = NULL;
 	fs_file_exists = 0;
 	cmd_initialized = 0;
 }
@@ -1009,15 +1061,23 @@ static void scenario_dispatch(void)
 // controls.
 static void scenario_startup(void)
 {
+	const char *script;
+
 	guarded("Cmd_Init", cur->Init);
 
-	call("startup script");
-	rec_str(cur->StartupScript());
+	call("startup script without hexen.rc");
+	script = cur->StartupScript();
+	rec_str(script);
+#ifdef SERVERONLY
+	check(!strcmp(script, "exec hexen.rc\n"), "server selected a client startup script");
+#endif
 	rec_state();
 
 	call("startup script with hexen.rc present");
 	fs_file_exists = 1;
-	rec_str(cur->StartupScript());
+	script = cur->StartupScript();
+	rec_str(script);
+	check(!strcmp(script, "exec hexen.rc\n"), "installed hexen.rc was bypassed");
 	rec_state();
 
 	call("stuffcmds with no +commands");
@@ -1041,6 +1101,311 @@ static void scenario_startup(void)
 	host_parms->argv = argv_plus;
 	guarded("stuffcmds again (one shot)", cur->StuffCmds_f);
 	rec_state();
+}
+
+#ifndef SERVERONLY
+/* Execute the selected script, not just the C/Rust traces: both ports
+ * used to leave a PAK-only desktop client without binds or +commands. */
+static void scenario_client_startup(void)
+{
+	static char *args[] = {"hexenwail", "+mark_args"};
+
+	guarded("Cbuf_Init", cur->Cbuf_Init);
+	guarded("Cmd_Init", cur->Init);
+	host_parms->argc = sizeof args / sizeof args[0];
+	host_parms->argv = args;
+
+	/* Each stage calls an alias defined by its predecessor, so running
+	 * every config in the wrong order also fails. */
+	fs_default_cfg = "alias mark_config \"alias from_config echo\"\n";
+	fs_config_cfg = "mark_config\nalias mark_autoexec \"alias from_autoexec echo\"\n";
+	fs_autoexec_cfg = "mark_autoexec\nalias mark_args \"alias from_args echo\"\n";
+	cur->Cbuf_AddText(cur->StartupScript());
+	cur->Cbuf_Execute();
+	check(cur->AliasExists("from_config"), "config.cfg did not run after default.cfg");
+	check(cur->AliasExists("from_autoexec"), "autoexec.cfg did not run after config.cfg");
+	check(cur->AliasExists("from_args"), "+commands did not run after autoexec.cfg");
+
+	/* Change to a mod with its own script; it controls what runs. */
+	fs_file_exists = 1;
+	fs_hunk_text = "alias from_mod echo\n";
+	fs_default_cfg = "alias unwanted echo\n";
+	cur->Cbuf_AddText(cur->StartupScript());
+	cur->Cbuf_Execute();
+	check(cur->AliasExists("from_mod") && !cur->AliasExists("unwanted"),
+		"installed hexen.rc must replace the fallback");
+	rec_state();
+}
+#endif
+
+/* The engine defaults injected after default.cfg (#786).  Raven's default.cfg
+ * in pak0.pak and pak3.pak sets "bgmtype cd"; a client with sound must come
+ * out of it on Music Type "ALL CODECS" (bgmtype midi, bgm_extmusic 1), and the
+ * player's config.cfg must still win.  The music lines follow Raven's own
+ * default.cfg only, matched by exact length and FNV-1a 32: a mod's default.cfg
+ * that says "bgmtype cd" keeps it.  Servers and no-sound clients get no music
+ * lines.  The checks pin the absolute outcome, not just C/Rust parity. */
+static cvar_t harness_bgmtype = {"bgmtype", "midi", 1};
+static cvar_t harness_bgm_extmusic = {"bgm_extmusic", "1", 1};
+
+/* Stand-ins for Raven's default.cfg without shipping Raven's files: same length
+ * as the real body, and a 6-byte tail chosen so the FNV-1a 32 matches too.
+ * Layout: "bgmtype        cd\n", 64-byte "//xxx...\n" comment lines while more
+ * than 70 bytes remain, then "//xxx..." and the tail.  The tails were found by
+ * a meet-in-the-middle search over [A-Za-z0-9_-]. */
+static char retail_pak0_standin[2793 + 1];
+static char retail_pak3_standin[3164 + 1];
+static char retail_aug97_standin[2646 + 1];	/* the Aug. 1997 demo's, #790 */
+
+static void retail_standin(char *buf, size_t len, const char *tail)
+{
+	size_t n, at;
+
+	strcpy(buf, "bgmtype        cd\n");
+	at = strlen(buf);
+	n = len - at;
+	while (n > 70) {
+		buf[at++] = '/';
+		buf[at++] = '/';
+		memset(buf + at, 'x', 61);
+		at += 61;
+		buf[at++] = '\n';
+		n -= 64;
+	}
+	buf[at++] = '/';
+	buf[at++] = '/';
+	memset(buf + at, 'x', n - 8);
+	at += n - 8;
+	memcpy(buf + at, tail, 6);
+	at += 6;
+	buf[at] = '\0';
+	check(at == len, "stand-in length %zu, expected %zu", at, len);
+}
+
+static void exec_startup_configs(const char *what, const char *script)
+{
+	call(what);
+	cur->Cbuf_AddText(script);
+	cur->Cbuf_Execute();
+	rec_str(harness_bgmtype.string);
+	rec_str(harness_bgm_extmusic.string);
+	rec_state();
+}
+
+static void expect_music(const char *what, const char *type, const char *ext)
+{
+	check(!strcmp(harness_bgmtype.string, type)
+		&& !strcmp(harness_bgm_extmusic.string, ext),
+		"%s: bgmtype %s, bgm_extmusic %s, expected %s, %s", what,
+		harness_bgmtype.string, harness_bgm_extmusic.string, type, ext);
+}
+
+static void scenario_engine_defaults(void)
+{
+	const int music = Cmd_TargetHasMusicDefaults();
+	static char near_miss[sizeof retail_pak0_standin];
+	cvar_t *ced;
+
+	guarded("Cbuf_Init", cur->Cbuf_Init);
+	guarded("Cmd_Init", cur->Init);
+	Cvar_RegisterVariable(&harness_bgmtype);
+	Cvar_RegisterVariable(&harness_bgm_extmusic);
+	ced = Cvar_FindVarAfter("", 0);
+	while (ced && strcmp(ced->name, "cfg_enginedefaults"))
+		ced = ced->next;
+	check(ced != NULL, "cfg_enginedefaults is not registered");
+
+	check(music == (
+#if defined(SERVERONLY) || defined(_NO_SOUND)
+		0
+#else
+		1
+#endif
+		), "Cmd_TargetHasMusicDefaults disagrees with this arm's defines");
+
+	retail_standin(retail_pak0_standin, 2793, "5LEj6Y");
+	retail_standin(retail_pak3_standin, 3164, "E8cqZw");
+	retail_standin(retail_aug97_standin, 2646, "uQ7Dwi");
+
+	/* data1/pak0.pak's default.cfg, after MIDI ONLY had cleared bgm_extmusic:
+	 * "reset to defaults" must land on ALL CODECS, not MIDI ONLY. */
+	fs_default_cfg = retail_pak0_standin;
+	cur->ExecuteString("bgm_extmusic 0", src_command);
+	exec_startup_configs("exec retail data1 default.cfg", "exec default.cfg\n");
+	expect_music("retail data1 default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+
+	/* hexen.rc's order with no config.cfg yet: a fresh install. */
+	exec_startup_configs("fresh install",
+		"exec default.cfg\nexec config.cfg\n");
+	expect_music("fresh install", music ? "midi" : "cd", music ? "1" : "0");
+
+	/* portals/pak3.pak's default.cfg. */
+	fs_default_cfg = retail_pak3_standin;
+	cur->ExecuteString("bgm_extmusic 0", src_command);
+	exec_startup_configs("exec retail portals default.cfg", "exec default.cfg\n");
+	expect_music("retail portals default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+
+	/* The Aug. 1997 demo's data1/pak0.pak default.cfg (#790), after MIDI
+	 * ONLY: "reset to defaults" lands on ALL CODECS, as on retail data.  The
+	 * real file says "bgmtype midi"; the stand-in's "cd" makes the outcome
+	 * tell a recognised file from an unrecognised one in the music arms. */
+	fs_default_cfg = retail_aug97_standin;
+	cur->ExecuteString("bgm_extmusic 0", src_command);
+	exec_startup_configs("exec Aug. 1997 demo default.cfg", "exec default.cfg\n");
+	expect_music("Aug. 1997 demo default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+
+	/* A mod's own default.cfg choosing CD ONLY keeps it, in every arm. */
+	fs_default_cfg = "bgmtype cd\n";
+	cur->ExecuteString("bgmtype midi", src_command);
+	exec_startup_configs("exec a mod's default.cfg", "exec default.cfg\n");
+	expect_music("mod default.cfg", "cd", music ? "1" : "0");
+
+	/* So does one that differs from Raven's by a single byte, same length. */
+	memcpy(near_miss, retail_pak0_standin, sizeof near_miss);
+	near_miss[100] = 'y';
+	fs_default_cfg = near_miss;
+	cur->ExecuteString("bgmtype midi", src_command);
+	exec_startup_configs("exec a near-miss default.cfg", "exec default.cfg\n");
+	expect_music("near-miss default.cfg", "cd", music ? "1" : "0");
+
+	/* A saved Music Type survives: config.cfg runs after the defaults. */
+	fs_default_cfg = retail_pak0_standin;
+	fs_config_cfg = "bgmtype \"cd\"\nbgm_extmusic \"0\"\n";
+	exec_startup_configs("config.cfg chooses CD ONLY",
+		"exec default.cfg\nexec config.cfg\n");
+	expect_music("config.cfg CD ONLY", "cd", "0");
+
+	/* cfg_enginedefaults 0 is the unmodified retail default.cfg. */
+	fs_config_cfg = NULL;
+	cur->ExecuteString("bgm_extmusic 1", src_command);
+	cur->ExecuteString("cfg_enginedefaults 0", src_command);
+	exec_startup_configs("cfg_enginedefaults 0",
+		"exec default.cfg\nexec config.cfg\n");
+	expect_music("cfg_enginedefaults 0", "cd", "1");
+	cur->ExecuteString("cfg_enginedefaults 1", src_command);
+
+	/* The mission pack: exec config.cfg reads data1's file by its OS path,
+	 * not the stale portals/config.cfg the searchpath would find first. */
+	fs_config_cfg = "bgmtype \"cd\"\nbgm_extmusic \"0\"\n";
+	fs_shared_ospath = "/userdir/data1/config.cfg";
+	fs_shared_text = "bgmtype \"midi\"\nbgm_extmusic \"1\"\n";
+	exec_startup_configs("portals reads data1's config.cfg",
+		"exec default.cfg\nexec config.cfg\n");
+	expect_music("portals shared config.cfg", "midi", "1");
+
+	/* The redirect names a file that cannot be read: "couldn't exec", and
+	 * nothing from the searchpath's copy leaks in. */
+	fs_shared_text = NULL;
+	cur->ExecuteString("bgmtype midi", src_command);
+	exec_startup_configs("shared config.cfg unreadable",
+		"exec config.cfg\n");
+	check(!strcmp(harness_bgmtype.string, "midi"),
+		"unreadable shared config.cfg: bgmtype %s, expected midi untouched",
+		harness_bgmtype.string);
+	fs_shared_ospath = NULL;
+	fs_config_cfg = NULL;
+}
+
+/* The config.cfg hook (#819): a client with sound runs "bgm_cfgversion 0"
+ * ahead of config.cfg and "bgm_cfgmigrate" right after it, so the migration
+ * sees 0 for a file saved before bgm_cfgversion existed and the file's own
+ * value otherwise.  snd_dma.c owns the migration itself; this stand-in only
+ * records each run and the version it saw.  Servers and no-sound clients get
+ * neither line, and nothing runs when there is no config.cfg. */
+static cvar_t harness_bgm_cfgversion = {"bgm_cfgversion", "1", 1};
+static int harness_migrate_runs;
+static int harness_migrate_saw;
+
+static void harness_cfgmigrate(void)
+{
+	harness_migrate_runs++;
+	harness_migrate_saw = (int)harness_bgm_cfgversion.value;
+}
+
+static void exec_config_hook(const char *what, const char *config_text)
+{
+	fs_config_cfg = config_text;
+	harness_migrate_runs = 0;
+	harness_migrate_saw = -1;
+	call(what);
+	cur->Cbuf_AddText("exec config.cfg\n");
+	cur->Cbuf_Execute();
+	rec_int(harness_migrate_runs);
+	rec_int(harness_migrate_saw);
+	rec_str(harness_bgm_cfgversion.string);
+	rec_state();
+}
+
+static void expect_migrate(const char *what, int runs, int saw)
+{
+	check(harness_migrate_runs == runs && harness_migrate_saw == saw,
+		"%s: bgm_cfgmigrate ran %d time(s) seeing %d, expected %d seeing %d",
+		what, harness_migrate_runs, harness_migrate_saw, runs, saw);
+}
+
+static void scenario_config_music_hook(void)
+{
+	const int music = Cmd_TargetHasMusicDefaults();
+
+	guarded("Cbuf_Init", cur->Cbuf_Init);
+	guarded("Cmd_Init", cur->Init);
+	Cvar_RegisterVariable(&harness_bgmtype);
+	Cvar_RegisterVariable(&harness_bgm_cfgversion);
+	if (music)
+		cur->AddCommand("bgm_cfgmigrate", harness_cfgmigrate);
+
+	/* Saved before bgm_cfgversion existed, while the cvar already reads 1
+	 * from an earlier config: the reset ahead of the file must win. */
+	exec_config_hook("config.cfg from an older engine",
+		"bgmtype \"cd\"\n");
+	expect_migrate("older config.cfg", music ? 1 : 0, music ? 0 : -1);
+
+	/* Saved by this engine: the file's own version reaches the migration. */
+	exec_config_hook("config.cfg from this engine",
+		"bgmtype \"cd\"\nbgm_cfgversion \"1\"\n");
+	expect_migrate("current config.cfg", music ? 1 : 0, music ? 1 : -1);
+
+	/* A shared config can carry hundreds of jsp_* choices. A large file
+	 * must still reach its last setting, including with the hook queued. */
+	{
+		char large[24576];
+		int i;
+		for (i = 0; i < 24000; i += 80) {
+			memset(large + i, ' ', 79);
+			large[i + 79] = '\n';
+		}
+		strcpy(large + i, "bgmtype \"midi\"\n");
+		exec_config_hook("large config.cfg", large);
+		check(!strcmp(harness_bgmtype.string, "midi"),
+			"large config.cfg lost its last setting");
+	}
+
+	/* No config.cfg: "couldn't exec", no hook lines. */
+	cur->ExecuteString("bgm_cfgversion 1", src_command);
+	exec_config_hook("no config.cfg", NULL);
+	expect_migrate("no config.cfg", 0, -1);
+	check(!strcmp(harness_bgm_cfgversion.string, "1"),
+		"no config.cfg: bgm_cfgversion %s, expected 1 untouched",
+		harness_bgm_cfgversion.string);
+
+	/* cfg_enginedefaults 0 turns the hook off with the other engine lines. */
+	cur->ExecuteString("cfg_enginedefaults 0", src_command);
+	exec_config_hook("cfg_enginedefaults 0", "bgmtype \"cd\"\n");
+	expect_migrate("cfg_enginedefaults 0", 0, -1);
+	cur->ExecuteString("cfg_enginedefaults 1", src_command);
+
+	/* Only config.cfg: another file is not a saved config. */
+	fs_config_cfg = NULL;
+	fs_default_cfg = "bgmtype cd\n";
+	harness_migrate_runs = 0;
+	call("exec default.cfg");
+	cur->Cbuf_AddText("exec default.cfg\n");
+	cur->Cbuf_Execute();
+	rec_int(harness_migrate_runs);
+	rec_state();
+	check(harness_migrate_runs == 0,
+		"default.cfg ran bgm_cfgmigrate %d time(s)", harness_migrate_runs);
+	fs_default_cfg = NULL;
 }
 
 // A command registered with a NULL handler.  In hwsv the C prints the H2W
@@ -1329,6 +1694,8 @@ int main(void)
 		"H2W + SERVERONLY"
 #elif defined(SERVERONLY)
 		"SERVERONLY"
+#elif defined(_NO_SOUND)
+		"client, no sound"
 #else
 		"client"
 #endif
@@ -1343,7 +1710,10 @@ int main(void)
 	run_case("dispatch", scenario_dispatch);
 	run_case("startup and stuffcmds", scenario_startup);
 	run_case("add after host_initialized", scenario_after_init);
+	run_case("engine defaults after default.cfg", scenario_engine_defaults);
+	run_case("music migration around config.cfg", scenario_config_music_hook);
 #ifndef SERVERONLY
+	run_case("PAK-only startup then mod switch", scenario_client_startup);
 	run_case("listing surface", scenario_lists);
 #endif
 #ifdef H2W

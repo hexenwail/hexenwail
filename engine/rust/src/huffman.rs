@@ -257,7 +257,7 @@ unsafe fn build_tree(freq: &[f32; 256]) {
 //============================================================================
 
 /// `HuffInit` -- called once per process from HWCL_InitNet (cl_hw.c) and
-/// SV_InitLocal (sv_main.c).
+/// HexenWorld's SV_Init (sv_main_hw.rs, sv_main.c's before #469 slice I2).
 #[no_mangle]
 pub unsafe extern "C" fn HuffInit() {
     build_tree(&HUFF_FREQ);

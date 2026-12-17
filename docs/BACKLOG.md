@@ -16,11 +16,9 @@ finished, which `git log -S'<id>' -- docs/BACKLOG.md` shows.  For the issue,
 On 2026-12-11, 91 lines here were already issues (34 open, 57 closed) and were
 removed by matching that line exactly.
 
-## P2 — worth doing (5)
+## P2 — worth doing (3)
 
 - **Mod mist clumping returns at r_alias_blend_depthwrite 1 — needs a fix that is not a global depth-write ban** `uhexen2-t9uv` — uhexen2-gwtq was closed by 096ee3e5d, which banned depth writes for every blended alias branch. uhexen2-g842 reverted that to opt-in (r_alias_blend_depthwrite, default 1 = vanilla) because i…
-- **Hexen II community hub — static site** `uhexen2-96ii` — The Hexen II community has no durable home. The two hubs it has relied on are gone or going:
-- **Port vkQuake's compute water warp (cs_tex_warp.comp)** `uhexen2-ivqh` — Source: vkQuake Shaders/cs_tex_warp.comp, 40 lines.
 - **Runtime-verify the MIDI callback deferral on Windows (uhexen2-99v0 follow-up)** `uhexen2-rr4z` *(blocked)* — Follow-up to uhexen2-99v0 / uhexen2-q646, fixed in commit c9ecbc982. engine/h2shared/midi_win.c is Windows-only (PLATFORM_SOURCES, WIN32 branch of engine/CMakeLists.txt), so nothing in that…
 - **Reply to Inky with the MapSearch suggestions he asked for** `uhexen2-wknf` — Inky closed the MapSearch naming question on Discord 2026-09-01 with an open invitation: "if Claude or you have ideas/suggestions to make the tool better or widely known, don't hesitate to t…
 

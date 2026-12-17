@@ -347,6 +347,12 @@ qboolean CO_CompileFile (const char *fileText, const char *fileName)
 	return (pr_error_count == 0);
 }
 
+static void CheckRegisters (int words)
+{
+	if (words > MAX_REGS - numpr_globals)
+		COM_Error("too many global registers (maximum %d)", MAX_REGS);
+}
+
 //==========================================================================
 //
 // CO_GenCode
@@ -360,6 +366,8 @@ def_t *CO_GenCode (opcode_t *op, def_t *var_a, def_t *var_b)
 	dstatement_t	*statement;
 	def_t	*var_c;
 
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error("%s: MAX_STATEMENTS", __thisfunc__);
 	statement = &statements[numstatements];
 	numstatements++;
 
@@ -414,6 +422,8 @@ void CO_GenCodeDirect (opcode_t *op, def_t *var_a, def_t *var_b, def_t *var_c)
 {
 	dstatement_t	*statement;
 
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error("%s: MAX_STATEMENTS", __thisfunc__);
 	statement = &statements[numstatements];
 	numstatements++;
 
@@ -452,6 +462,7 @@ def_t *CO_NewTemp (type_t *type)
 
 static void RecordTemp (int ofs, int size)
 {
+	CheckRegisters(size);
 	if (NumTemps >= MAX_REGS)
 	{
 		COM_Error("%s: too many temporaries", __thisfunc__);
@@ -783,8 +794,11 @@ static int SaveAcrossCalls (int first, int start, int numParms,
 // True if statement `st` sets every word of the `size`-word global at
 // `ofs` without reading it: an operator whose result operand it is, or a
 // STORE into it.  Only opcodes the engine (pr_exec.c) carries out that way
-// are listed.  OP_MULSTOREP_V writes the first word of its result three
-// times and OP_BITSETP and OP_BITCLRP none, so they are not.
+// are listed.  OP_BITSETP and OP_BITCLRP write none, so they are not.
+// OP_MULSTOREP_V is not listed either: until the r37 audit the engine wrote
+// the first word of its result three times, and engines that still do are
+// in the wild, so its result temp keeps words of its own rather than being
+// pooled on the strength of a write some engines do not make.
 //
 //==========================================================================
 
@@ -1261,16 +1275,47 @@ qboolean CO_WritesReturn (int first, qboolean callsOnly)
 
 //==========================================================================
 //
-// CO_SaveReturn
+// CO_WritesVar
 //
-// Inserts a copy of OFS_RETURN into a new temporary as statement `at`, and
-// returns the temporary.  `at` must be inside the expression being parsed:
-// no jump targets or patch pointers have been taken past it yet, so the
-// statements after it can move up by one.
+// True if a statement from `first` on may write any of the `size` words
+// at `ofs`, a named variable: a call, which can write any global, or a
+// store or non-pointer compound assignment to one of those words.  No
+// other statement writes a named variable; their results go to new
+// temporaries.
 //
 //==========================================================================
 
-def_t *CO_SaveReturn (int at, type_t *type)
+qboolean CO_WritesVar (int first, int ofs, int size)
+{
+	int		i, n;
+	const opcode_t	*op;
+
+	for (i = first; i < numstatements; i++)
+	{
+		if (statements[i].op >= OP_CALL0 && statements[i].op <= OP_CALL8)
+			return true;
+		op = &pr_opcodes[statements[i].op];
+		if (!op->right_associative || op->type_a == &def_pointer)
+			continue;
+		n = type_size[op->type_c->type->type];
+		if (statements[i].b < ofs + size && ofs < statements[i].b + n)
+			return true;
+	}
+	return false;
+}
+
+//==========================================================================
+//
+// InsertCopy
+//
+// Inserts a copy of the global at `src` into a new temporary as statement
+// `at`, and returns the temporary.  `at` must be inside the expression
+// being parsed: no jump targets or patch pointers have been taken past it
+// yet, so the statements after it can move up by one.
+//
+//==========================================================================
+
+static def_t *InsertCopy (int at, int src, type_t *type)
 {
 	def_t	*t;
 	int	op;
@@ -1296,11 +1341,38 @@ def_t *CO_SaveReturn (int at, type_t *type)
 		(numstatements-at) * sizeof(statement_linenums[0]));
 	numstatements++;
 	statements[at].op = op;
-	statements[at].a = OFS_RETURN;
+	statements[at].a = src;
 	statements[at].b = t->ofs;
 	statements[at].c = 0;
 	statement_linenums[at] = statement_linenums[at-1];
 	return t;
+}
+
+//==========================================================================
+//
+// CO_SaveReturn
+//
+// Copies OFS_RETURN into a new temporary at statement `at` (InsertCopy).
+//
+//==========================================================================
+
+def_t *CO_SaveReturn (int at, type_t *type)
+{
+	return InsertCopy(at, OFS_RETURN, type);
+}
+
+//==========================================================================
+//
+// CO_SaveValue
+//
+// Copies variable `src` into a new temporary at statement `at`
+// (InsertCopy).
+//
+//==========================================================================
+
+def_t *CO_SaveValue (int at, def_t *src)
+{
+	return InsertCopy(at, src->ofs, src->type);
 }
 
 //==========================================================================
@@ -1462,6 +1534,7 @@ static def_t *FindImmediate (void)
 	cn->scope = NULL; // Always share immediates
 
 	// Copy the immediate to the global area
+	CheckRegisters(type_size[pr_immediate_type->type]);
 	cn->ofs = numpr_globals;
 	pr_global_defs[cn->ofs] = cn;
 	numpr_globals += type_size[pr_immediate_type->type];
@@ -1713,8 +1786,19 @@ static function_t *ParseImmediateStatements (type_t *type)
 		if (defs[i]->scope == NULL)
 		{
 			WarnGlobalNamed(defs[i], "parameter");
+			// EnterFunction copies argument i to the i'th slot from
+			// parm_start whatever the name is.  Without a slot here every
+			// later parameter read the argument before its own, and the
+			// last copy landed on whatever global came next, such as the
+			// next function's.
+			CheckRegisters(parmSizes[numParms - 1]);
+			f->parm_ofs[i] = numpr_globals;
+			numpr_globals += parmSizes[numParms - 1];
 		}
-		f->parm_ofs[i] = defs[i]->ofs;
+		else
+		{
+			f->parm_ofs[i] = defs[i]->ofs;
+		}
 		if (i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
 		{
 			PR_ParseError("bad parm order");
@@ -1810,6 +1894,7 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	char	element[MAX_NAME];
 	char	key[100];
 	int			idx = 0;
+	int			i;
 	struct hash_element *cell = NULL;
 	qboolean	hidesGlobal;
 
@@ -1894,6 +1979,25 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 		}
 	}
 
+	// A vector's three words are allocated one component at a time, and a
+	// component name already in use allocated nothing: the vector then ran
+	// one word into the next definition, and for a parameter every later
+	// parameter moved a word.
+	if (type->type == ev_vector || (type->type == ev_field && scope == NULL
+			&& type->aux_type->type == ev_vector))
+	{
+		for (i = 0; i < 3; i++)
+		{
+			sprintf(element, "%s_%c", name, "xyz"[i]);
+			if (PR_GetDef(NULL, element, scope, false) != NULL)
+			{
+				PR_ParseError("'%s' : %s is already declared, so the "
+					"vector's components would not be its own", name,
+					element);
+			}
+		}
+	}
+
 	// Allocate a new def
 	def = (def_t *) SafeMalloc(sizeof(def_t));
 	def->next = NULL;
@@ -1911,6 +2015,7 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 
 	def->scope = scope;
 
+	CheckRegisters(type_size[type->type]);
 	def->ofs = numpr_globals;
 	pr_global_defs[numpr_globals] = def;
 
@@ -2032,6 +2137,8 @@ void CO_ParseDefs (void)
 				offset = def->ofs;
 				do
 				{
+					if (i >= elementCount)
+						PR_ParseError("element count mismatch in array initialization");
 					if (pr_token_type != tt_immediate)
 					{
 						PR_ParseError("immediate type required for %s", name);
@@ -2111,12 +2218,13 @@ static def_t *GetArrayDef (const char *name, type_t *type, int *elementCount)
 
 	// Precede the array register storage with the element count
 	// for run-time boundary checking.
+	regCount = count*type_size[type->type];
+	CheckRegisters(1 + regCount);
 	G_INT(numpr_globals) = count-1;
 	numpr_globals++;
 
 	def->ofs = numpr_globals;
 
-	regCount = count*type_size[type->type];
 	do
 	{
 		pr_global_defs[numpr_globals] = def;
@@ -2142,6 +2250,7 @@ static def_t *GetFieldArrayDef (const char *name, type_t *type, int *elementCoun
 
 	def = NewVarDef(name, type);
 
+	CheckRegisters(1);
 	def->ofs = numpr_globals;
 	pr_global_defs[numpr_globals] = def;
 	G_INT(numpr_globals) = pr.size_fields;
@@ -2337,6 +2446,8 @@ static void ParseFunctionDef (def_t *def, type_t *type)
 	pr_scope = def;
 	f = ParseImmediateStatements(type);
 	pr_scope = NULL;
+	if (numfunctions >= MAX_FUNCTIONS)
+		COM_Error("too many functions (maximum %d)", MAX_FUNCTIONS - 1);
 	def->initialized = 1;
 	G_FUNCTION(def->ofs) = numfunctions;
 	f->def = def;
@@ -2372,14 +2483,10 @@ static void ParseFunctionDef (def_t *def, type_t *type)
 
 static void ParseCStyleFunctionDef (const char *funcName, type_t *type)
 {
-	int		i;
 	const char	*name = "???";	// FIXME: init to "???", silence compiler
 	type_t	newType;
 	type_t	*funcType;
 	def_t	*def;
-	function_t	*f;
-	dfunction_t	*df;
-	int	locals_start;
 	char	funcIdent[MAX_NAME];
 	int	initClass;
 
@@ -2398,6 +2505,8 @@ static void ParseCStyleFunctionDef (const char *funcName, type_t *type)
 		{
 			do
 			{
+				if (newType.num_parms >= MAX_PARMS)
+					PR_ParseError("more than %d parameters", MAX_PARMS);
 				type = PR_ParseType();
 				name = PR_ParseName();
 				strcpy(pr_parm_names[newType.num_parms], name);
@@ -2421,38 +2530,7 @@ static void ParseCStyleFunctionDef (const char *funcName, type_t *type)
 		|| TK_TEST(TK_COLON))
 	{
 		initClass = pr_tokenclass;
-		if (def->initialized)
-		{
-			PR_ParseError("%s redeclared", name);
-		}
-		locals_start = locals_end = numpr_globals;
-		pr_scope = def;
-		f = ParseImmediateStatements(funcType);
-		pr_scope = NULL;
-		def->initialized = 1;
-		G_FUNCTION(def->ofs) = numfunctions;
-		f->def = def;
-		df = &functions[numfunctions];
-		numfunctions++;
-		if (f->builtin)
-		{
-			df->first_statement = -f->builtin;
-			def->referenceCount++;
-		}
-		else
-		{
-			df->first_statement = f->code;
-		}
-		df->s_name = CopyString(f->def->name);
-		df->s_file = s_file;
-		df->numparms =  f->def->type->num_parms;
-		df->locals = locals_end - locals_start;
-		df->parm_start = locals_start;
-		for (i = 0; i < df->numparms; i++)
-		{
-			df->parm_size[i] =
-				type_size[f->def->type->parm_types[i]->type];
-		}
+		ParseFunctionDef(def, funcType);
 		if (initClass == TK_COLON)
 		{
 			LX_Require(";");

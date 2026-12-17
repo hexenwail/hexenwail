@@ -1,7 +1,9 @@
 # Gamecode (`progs.dat`) — building, installing, precedence
 
-`gamecode/` holds the HexenC sources for the Hexen II game logic. `hcc`
-compiles them to the progs bytecode the server VM runs. This document covers
+`gamecode/` holds the HexenC sources for the Hexen II game logic. A HexenC
+compiler turns them into the progs bytecode the server VM runs: upstream
+jsHexen2-hcc for Hexen II and Portal of Praevus (#796), the frozen `hcc-hw` for
+HexenWorld and Siege. This document covers
 the `gamecode` flake output added under `uhexen2-zmb3`: how to build it, how to
 install the result, what it overrides, and what is still undecided.
 
@@ -31,12 +33,52 @@ nothing. See [Shipping](#shipping-in-the-release-bundle) and
 nix build .#gamecode
 ```
 
-Needs only `hcc` from `.#utils`; no SDL, GL or codecs. A few seconds per tree.
+Needs only `.#jshexen2-hcc` and `.#hcc-hw`; no SDL, GL or codecs. A few
+seconds per tree.
 
-All four HexenC trees are compiled, not just Hexen II's. A gamecode fix
-normally has to land in three of them at once — `bb570666a` touched `h2`, `hw`
-and `portals` — so gating only `h2` would let the other two break silently,
+`h2` (`progs.dat`, `progs2.dat`) and `portals` are compiled by upstream
+[jsHexen2-hcc](https://github.com/KoMiKoZa/jsHexen2-hcc) 1.0.6, consumed as-is
+(#796): one compiler for the single-player gamecode, maintained upstream, with
+our findings reported there (#792) rather than ported into our fork's `hcc`.
+It runs from inside each tree, because `-src` would put the path into every
+function's file name in the image. The build pins the three images' sha256s
+and fails on any compiler warning not in its allowlist; both lists, and why
+each allowed warning is benign or tracked, are in `flake.nix`'s
+`packages.gamecode` and the 2026-12-13 `gamecode/README` entry. Any `h2` or
+`portals` source edit therefore updates the pins, after checking what the new
+image does.
+
+Upstream has no `-os`, so every `""` literal gets its own nonzero string
+offset, as Raven's compiler gave it. Content tests see no difference; a raw
+`if (s)` on a field set to `""` does, and a save now writes `"model" ""` and
+similar keys. The 2026-12-13 `gamecode/README` entry lists every reachable
+case.
+
+Our `hcc` and `dhcc` still ship in `.#utils` beside `jshexen2-hcc`, frozen
+except for crash fixes, for mods that need what upstream lacks (version 7
+progs, `dhcc`, `-os`, `-dumpaliases`, and the language additions listed in
+`utils/hcc/README`, such as field-typed locals and `#1` builtins).
+`jshexen2-hcc` is the recommended compiler: it builds what we ship, so a mod
+built with it gets the code generation our images have. New compiler findings
+are reported upstream (#792) rather than ported into `utils/hcc`. HexenWorld
+and Siege are built by `hcc-hw`, our hcc as of the #706 audit (#768).
+
+All four HexenC trees are compiled, not just Hexen II's. A gamecode fix lands
+in `h2` and `portals`, so gating only `h2` would let `portals` break silently,
 which is the failure this output exists to prevent.
+
+`hw` and `siege` are frozen for HexenWorld server compatibility (#767): no
+fixes, no ports, the bugs stay. Since #773 they are uHexen2's released 1.29b
+game code (sezero/uhexen2 `ff84be3ae`, shipped with Hammer of Thyrion 1.5.9)
+plus our `ident.hc`, which is what deployed servers run, and they move only
+when uHexen2 ships a release. They are compiled by `hcc-hw`, the hcc of the
+#706 audit, because later hcc changes compile Raven's own 0.15 source
+differently from Raven's binaries. The build checks both images against
+`gamecode/fieldsets/{hw,siege}.frozen` with `tools/hw_freeze.py`, which hashes
+each function's code with comments, renames and renumbering taken out, so a
+comment edit or a restamp passes and a change to what the code does fails.
+Regenerating a baseline needs the maintainer's sign-off; the policy is at the
+top of `gamecode/README`.
 
 `h2` alone omits `-oi`/`-on`. Per `gamecode/COMPILE`, those two optimizations
 make the engine emit warnings when loading pre-existing Hexen II saves. The
@@ -47,13 +89,13 @@ other trees have no such legacy to protect. Do not "make it consistent".
 The layout matches gamedir names, so the tree drops straight onto an install.
 It is also the layout upstream uses in `gamedata-all-1.29b.tgz`.
 
-| Path under `result/share/hexenwail/` | Source tree | Bytes at `ce8c9d1c4` |
+| Path under `result/share/hexenwail/` | Source tree | Bytes at #796 |
 |---|---|---|
-| `data1/progs.dat` | `gamecode/hc/h2` | 888,368 |
-| `data1/progs2.dat` | `gamecode/hc/h2` (`-name progs2.src`) | 838,712 |
-| `portals/progs.dat` | `gamecode/hc/portals` | 1,147,444 |
-| `hw/hwprogs.dat` | `gamecode/hc/hw` | 953,380 |
-| `siege/hwprogs.dat` | `gamecode/hc/siege` | 796,276 |
+| `data1/progs.dat` | `gamecode/hc/h2` | 795,864 |
+| `data1/progs2.dat` | `gamecode/hc/h2` (`-name progs2.src`) | 746,848 |
+| `portals/progs.dat` | `gamecode/hc/portals` | 988,188 |
+| `hw/hwprogs.dat` | `gamecode/hc/hw` | 951,168 |
+| `siege/hwprogs.dat` | `gamecode/hc/siege` | 796,188 |
 
 Those sizes are a snapshot for sanity-checking a build, not a contract — any
 gamecode edit moves them.
@@ -63,10 +105,9 @@ differences), so a local build and CI's produce identical bytes. Worth knowing
 for the bundling question: it means an artifact can be verified against a
 rebuild rather than trusted.
 
-`hw/` and `siege/` are HexenWorld progs and this fork builds no HexenWorld
-engine, so today they are compile-gate artefacts only. They are installed
-rather than discarded so a HexenWorld server operator can use them, and so
-nobody is tempted to "simplify" away the build steps that gate them.
+`hw/` and `siege/` also contain the corresponding `strings.txt` from
+`gamecode/res/`. For which files to install on a HexenWorld server, see
+[HexenWorld and Siege](#hexenworld-and-siege).
 
 ### Source filtering
 
@@ -81,7 +122,8 @@ toolchain, and invalidate every cached build of them for every user — while a
 
 ### CI
 
-`ci.yml` runs `nix build .#gamecode`, so a `.hc` change that breaks `hcc` fails
+`ci.yml` runs `nix build .#gamecode`, so a `.hc` change that breaks the
+compiler, adds a warning or changes an image without updating its pin fails
 the build. `ci.yml` and `release.yml` build named packages one at a time and
 never sweep all of `packages` — a new output is invisible to CI until it is
 named explicitly. Keep it that way.
@@ -104,7 +146,11 @@ directory outranks it. To use it from a checkout:
 ```sh
 nix build .#gamecode
 # An existing ~/.hexen2 wins; otherwise the XDG location is used.
-USERDIR=$([ -d ~/.hexen2 ] && echo ~/.hexen2 || echo "${XDG_DATA_HOME:-$HOME/.local/share}/hexen2")
+case ${XDG_DATA_HOME-} in
+  /*) USERDIR=$XDG_DATA_HOME/hexen2 ;;
+  *)  USERDIR=$HOME/.local/share/hexen2 ;;
+esac
+if [ -d ~/.hexen2 ]; then USERDIR=~/.hexen2; fi
 mkdir -p "$USERDIR/data1"
 cp result/share/hexenwail/data1/progs.dat  "$USERDIR/data1/"
 cp result/share/hexenwail/data1/progs2.dat "$USERDIR/data1/"
@@ -112,10 +158,9 @@ cp result/share/hexenwail/data1/progs2.dat "$USERDIR/data1/"
 
 The per-user data directory on Unix is `~/.hexen2` when that directory already
 exists, and otherwise `$XDG_DATA_HOME/hexen2` (`~/.local/share/hexen2` when the
-variable is unset), so an upgrade never moves anyone's files
-(`engine/h2shared/userdir.h :: SYS_USERDIR_UNIX` / `SYS_USERDIR_XDG`,
-`engine/hexen2/sys_unix.c`). `-userdir <path>` overrides both. Demo builds use
-`hexen2demo` in place of `hexen2` (same macros, demo `#ifdef`). The flatpak
+variable is unset, empty or relative), so an upgrade never moves anyone's files.
+Hexen II and the HexenWorld server use the same directory. `-userdir <path>`
+overrides both locations. Demo builds use `hexen2demo` in place of `hexen2`. The flatpak
 always uses `~/.hexen2`, which its manifest persists. Windows and OS/2 have no user
 directory — `engine/h2shared/sys.h :: DO_USERDIRS` is forced to 0 there — so on
 those a build-tree run needs the files beside the executable, in
@@ -317,42 +362,72 @@ different engine. Nothing on the normal Hexenwail path performs it.
 
 ## Shipping in the release bundle
 
-`uhexen2-8qp3`. Both release zips carry a top-level `gamecode/` directory:
+Both release zips carry this `gamecode/` tree (`uhexen2-8qp3`):
 
 ```
 gamecode/
   README.txt
-  data1/progs.dat      888,368
-  data1/progs2.dat     838,712
-  portals/progs.dat  1,147,444
+  data1/progs.dat
+  data1/progs2.dat
+  portals/progs.dat
+  variants/jshexen2/
+  hw/strings.txt
+  siege/strings.txt
 ```
 
-### Three files, not five
+Windows loads it beside `hexenwail.exe`. Linux loads the copy under
+`linux-x86_64/share/hexenwail/`; the top-level tree is a spare.
 
-`hw/hwprogs.dat` and `siege/hwprogs.dat` are built but **not shipped** in the
-release zips. They have now been compared with Raven's HexenWorld 0.15
-bytecode, and every difference traces to Raven's source release, uHexen2 or a
-documented fix of ours ([HW_GAMECODE_AUDIT.md](HW_GAMECODE_AUDIT.md), #167);
-whether to ship them is the decision that audit was waiting for.
-The one place `hw/hwprogs.dat` does ship is `.#hwsv-bundled`, the HexenWorld
-server package: there it is the only gamecode `hwsv` can have, and `hwsv` loads
-it from beside the engine only when the gamedir holds none, so a copy the
-player installed always wins (#37). `siege/hwprogs.dat` ships nowhere yet. `flake.nix` names the three shipped files individually rather
-than copying the tree, so adding a sixth is a deliberate edit and a vanished
-path fails the build.
+### HexenWorld and Siege
 
-### Why one shared directory, not one per platform
+**Decision (#167): keep both `hwprogs.dat` files out of the player zips
+and `.#nixos-bundled`.** When you join a HexenWorld game, the server runs
+the rules. The client needs the two `strings.txt` tables to display indexed
+messages such as pickups and obituaries (#214), not the server bytecode.
+Both client and server also have compiled-in fallback tables.
 
-Progs bytecode is platform-independent. Three per-platform copies would add
-~5.7 MB to the download to say the same thing three times. More importantly the
-files do not belong beside the executable at all — they belong in the player's
-*game data* directory, which is a different place from the engine on every
-platform.
+This is a choice about who runs the code, not a missing reference.
+The [Raven 0.15 audit](HW_GAMECODE_AUDIT.md) accounted for every difference.
+Both trees now track released uHexen2 1.29b, with only our identifying
+function added (#767, #773). Keep the choice of mod and rules with the
+server operator:
 
-So the layout is the instruction: the tree under `gamecode/` mirrors the game
-directory, and `gamecode/data1/progs.dat` → `<install>/data1/progs.dat` needs no
-explanation beyond itself. This matches `packages.gamecode`'s own gamedir layout
-and `packages.demodata`'s "gamedirs under a basedir" convention.
+- **Base HexenWorld:** `.#hwsv-bundled` supplies both string tables and
+  `share/hexenwail/hw/hwprogs.dat`. The server searches installed files first.
+  Only if that fails does it look under the **active gamedir** in its bundle
+  (#37). `-vanillaprogs` disables that fallback. Bare `.#hwsv` supplies no
+  external gamecode; provide your own `hw/hwprogs.dat` or use `.#gamecode`.
+- **Siege:** `.#hwsv-bundled` has no `siege/hwprogs.dat`. Use the mod's own
+  file or install the Siege image from `.#gamecode` explicitly. `-game siege`
+  alone does not supply Siege rules: an installed base `hw/hwprogs.dat` can
+  still be found below the mod, or the load can fail if neither is installed.
+
+For example, set `base` to your install with `data1/pak0.pak`,
+`data1/pak1.pak` and `hw/pak4.pak`. Neither package supplies these assets.
+For a base server:
+
+```sh
+base="$HOME/hexen2"
+nix build .#hwsv-bundled -o result-hwsv
+./result-hwsv/bin/hwsv -basedir "$base" +map demo1
+```
+
+For Siege, stop the base server and install the mod's assets first (including
+`siege/maps/siege.bsp`). To use the frozen rules on an install without its
+own Siege gamecode:
+
+```sh
+nix build .#gamecode -o result-gamecode
+code=result-gamecode/share/hexenwail
+cp -n "$code/siege/hwprogs.dat" "$base/siege/"
+cmp "$code/siege/hwprogs.dat" "$base/siege/hwprogs.dat" &&
+  ./result-hwsv/bin/hwsv -basedir "$base" -game siege +map siege
+```
+
+The copy skips existing files. If `cmp` reports a difference, decide which
+rules you want before replacing anything. Check `Gamecode: hwprogs.dat from`
+in the server console: expect the installed or bundled `hw/` path for base
+play and the mod's `siege/` path for Siege.
 
 ### Why it is staged, not overlaid
 
@@ -371,9 +446,7 @@ irreversible overwrite would have contradicted it.
 Of the two honest ways out named here — an installer that backs up first, or an
 engine that loads our progs from its own directory rather than the game's —
 `uhexen2-xsmc` took the second. It reaches every player without writing to the
-game folder at all, so the overwrite hazard above never arises and the staged
-tree stops being an instruction: it is now only a source for hand-feeding a
-different engine.
+game folder at all, so the overwrite hazard above never arises.
 
 ### Verified end-to-end
 
@@ -534,9 +607,9 @@ forever, together with the progdefs CRC each declares: `pr_raven_images[]` in
 through 1.11 share one, as do 1.12 and 1.12a), and the first cut, which read
 the release off it, called the CD's portals "1.12a". GitHub #160.
 Ours is matched on `HexenwailGamecode_YYYYMMDD`, a marker function every tree
-carries via `gamecode/hc/<tree>/ident.hc` — a *function* because `hcc` strips
-global names under `-on` (`hcc.c :: WriteData()`) in exactly the trees that need
-it, while function names always survive. That is also why the date rides in the
+carries via `gamecode/hc/<tree>/ident.hc` — a *function* because `-on` strips
+global names (our `hcc.c :: WriteData()`, and jsHexen2-hcc's "locals and
+unsaved globals get no names") in exactly the trees that need it, while function names always survive. That is also why the date rides in the
 name: the one form that could hold a value is the one that loses its name. It
 perturbs neither the entity field table nor the progdefs CRC; see that file for
 why. Older builds of ours, which predate the marker, still identify through a
@@ -591,3 +664,11 @@ server used. Think intervals and effect durations are unaffected, and the shippe
 `velocity = delta * 20` was a hardcoded `1 / frametime` and no longer snaps.
 [MODDING_TICKRATE.md](MODDING_TICKRATE.md) has the mechanism, the correct idioms,
 the audit, and the escape hatches for a mod that cannot be changed.
+
+HexenWorld keeps two HexenC switches off by default for compatibility.
+Set either in `server.cfg` to opt into the Hexen II default:
+
+- `sv_gameplayfix_random 1` makes builtin `random()` (#7) return values
+  strictly between 0 and 1. It does not change the VM's `OP_RAND` instructions.
+- `pr_checkextension 1` lets `developer 1` log what mods ask for through
+  `checkextension()` (#130). The builtin still returns 0 for every name.

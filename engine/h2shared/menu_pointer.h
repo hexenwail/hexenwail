@@ -52,12 +52,54 @@ static inline float MenuPointer_UnLetterbox (float device, int dest_off,
 	return f;
 }
 
+/* Main is a 320x200 composition, but Rendering needs room through its
+ * search row. Fit the whole stack so entering a submenu never changes
+ * the size of the controls. */
+#define MENU_CONTENT_HEIGHT	308
+#define MENU_MANUAL_MAX		8
+
+static inline int MenuCanvas_MaxScale (int gw, int gh)
+{
+	int	s = gh / MENU_CONTENT_HEIGHT;
+
+	if (gw / 320 < s)
+		s = gw / 320;
+	return s > 0 ? s : 1;
+}
+
+static inline int MenuCanvas_Scale (int gw, int gh, int requested)
+{
+	int	limit = MenuCanvas_MaxScale (gw, gh);
+	int	s = requested > 0 ? requested : gh / 360;
+
+	if (requested > MENU_MANUAL_MAX)
+		s = MENU_MANUAL_MAX;
+	if (s > limit)
+		s = limit;
+	return s > 0 ? s : 1;
+}
+
+static inline int MenuCanvas_MainTop (int gh, float scale)
+{
+	int	room = (int)((float)gh / scale) - 200;
+
+	return room > 0 ? room / 2 : 0;
+}
+
+/* Include status, note and search lines in rows, not just selectable items. */
+static inline int MenuCanvas_OptionsFirst (int height, int rows)
+{
+	int	first = height - 8 * rows;
+
+	return first < 92 ? first : 92;
+}
+
 /* ---------------------------------------------------------------------------
  * Framebuffer pixel -> menu canvas unit.  The exact inverse of CANVAS_MENU in
  * GL_SetCanvas (gl_draw.c):
  *
  *	s = SCR_CalcUIScale (&scr_menuscale);
- *	s = q_min (s, (float)gw / 320.0f);	// width is the ONLY clamp
+ *	s = q_min (s, (float)gw / 320.0f);	// below native width
  *	w = (int)(320.0f * s * px);		// px = glwidth / gw
  *	h = glheight;
  *	glViewport (glx + (glwidth - w) / 2, gly, w, h);
@@ -73,7 +115,7 @@ typedef struct
 {
 	int	glwidth, glheight;	/* framebuffer, pixels */
 	int	gw, gh;			/* SCR_GuiSize */
-	float	scale;			/* SCR_CalcUIScale (&scr_menuscale), unclamped */
+	float	scale;			/* SCR_CalcUIScale (&scr_menuscale) */
 } menu_canvas_t;
 
 static inline int MenuPointer_Floor (float v)

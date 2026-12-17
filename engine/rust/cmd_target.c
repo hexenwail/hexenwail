@@ -46,14 +46,9 @@ int Cmd_TargetHasClientLists (void)
 
 #endif	/* SERVERONLY */
 
-/* Whether this target compiles the __EMSCRIPTEN__ fallback startup script.
- * Cmd_StartupScript returns `cmd_builtin_hexenrc` instead of "exec hexen.rc"
- * only there (cmd.c:357-390), because a browser build normally has no loose
- * hexen.rc: without it nothing execs default.cfg or config.cfg and the game is
- * unplayable.  The predicate is what lets one Rust implementation serve both
- * without changing behaviour on the desktop, where the C never makes that
- * check. */
-#if defined(__EMSCRIPTEN__)
+/* A client with only the PAKs still needs default.cfg, config.cfg and
+ * stuffcmds. Dedicated servers process their own command line instead. */
+#ifndef SERVERONLY
 
 int Cmd_TargetHasBuiltinStartupScript (void)
 {
@@ -67,7 +62,26 @@ int Cmd_TargetHasBuiltinStartupScript (void)
 	return 0;
 }
 
-#endif	/* __EMSCRIPTEN__ */
+#endif	/* !SERVERONLY */
+
+/* Whether this target compiles cmd_engine_music_defaults (cmd.c, under
+ * !SERVERONLY && !_NO_SOUND): only a client with real sound sets Music Type
+ * "ALL CODECS" over the retail default.cfg's "bgmtype cd".  #786. */
+#if defined(SERVERONLY) || defined(_NO_SOUND)
+
+int Cmd_TargetHasMusicDefaults (void)
+{
+	return 0;
+}
+
+#else
+
+int Cmd_TargetHasMusicDefaults (void)
+{
+	return 1;
+}
+
+#endif	/* SERVERONLY || _NO_SOUND */
 
 /* Whether this target is the HexenWorld build -- hwsv, and only hwsv, in this
  * tree: hexenwail is GLQUAKE + H2W_INTEGRATED and never H2W. */

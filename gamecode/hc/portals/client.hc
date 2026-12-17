@@ -714,6 +714,7 @@ float pclass;
 	self.torchtime=
 	self.healthtime=
 	self.catapult_time=
+	self.upside_down=
 	self.safe_time=
 	self.absorb_time=
 	self.last_impact=
@@ -1012,6 +1013,7 @@ entity spot;
 	self.attack_finished += TimeDiff;
 	self.catapult_time+= TimeDiff;
 	self.safe_time+= TimeDiff;
+	self.upside_down=0;	// [2026-12-17] jsH2+ Leave tornado contacts on the previous map.
 	self.absorb_time+= TimeDiff;
 	self.last_impact+= TimeDiff;
 	self.sheep_sound_time+= TimeDiff;

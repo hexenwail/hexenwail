@@ -52,45 +52,38 @@ Requires OpenGL 4.3 (2012+), SDL3, libvorbis, libogg, libopus, opusfile, libxmp.
 ALSA and FluidSynth are optional; without FluidSynth (or without a soundfont)
 there is no MIDI music on Linux.
 
-Hexenwail ships no game assets. You need `data1/pak0.pak` and `data1/pak1.pak`
-from a retail copy to run anything.
+Hexenwail ships no game assets. For retail play, use the complete `data1`
+directory, including the loose gamecode and startup files, not just the paks.
 
 ## What CI will check
 
-Every PR against `master` runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
-Running the equivalent locally before you push saves a round trip:
+Every pull request against `master` runs [CI](.github/workflows/ci.yml):
 
-- **Eight build targets**, not just the one you tested:
-  `.#nixos`, `.#h2ded` (dedicated server), `.#hwsv` (HexenWorld server),
-  `.#win64`, `.#h2ded-win64`, `.#utils` (map/model toolchain), `.#utils-win64`
-  and `.#gamecode` — plus the Flatpak bundle in its own job. The server and
-  tools targets exist because they link no SDL, GL or codecs and therefore rot
-  silently when someone edits shared code; `.#hwsv` is there because
-  `engine/h2shared/` is compiled by HexenWorld too, and a change that is right
-  for Hexen II can fail to build for it (see issue #42).
-- **The PWA / WebAssembly job**, which builds the WebAssembly client and runs
-  `scripts/wasm-validate-artifact.sh` over the assembled artifact. Native
-  targets cannot catch a browser regression, which is the entire reason this
-  job exists.
-- **`shellcheck`** on `scripts/mkrelease.sh`, `flatpak/hexenwail.sh` and the
-  four `scripts/wasm-*.sh` / `scripts/webgl-smoke-test.sh` helpers.
-- **AppStream metainfo validation** (`appstreamcli validate`), because that file
-  is what GNOME Software and KDE Discover read.
-- **Software-renderer menu parity** (`tools/menu_soft_parity.py`) and the
-  **Ironwail scorecard** self-check (`tools/ironwail_scorecard.py --check`).
-- **No bare `EMSCRIPTEN` in C sources.** Use `__EMSCRIPTEN__`. `emscripten.h`
-  defines a bare `EMSCRIPTEN` alias under a deprecation pragma, so a guard spelled
-  that way only works in translation units that happen to include the header — it
-  fails silently rather than loudly. (The `if(EMSCRIPTEN)` uses in
-  `engine/CMakeLists.txt` are CMake variables and are fine.)
-- A headless **smoke test** that launches the built binary.
-- **Compilation only, by design.** CI verifies that the engine builds and that
-  the built binary launches — it does not load a map. A map-load rung cannot
-  run here: the engine reaches GL init only after loading game data, and the
-  only licence covering that data forbids redistribution (`uhexen2-3vmk`; see
-  GitHub issue #156). Map loading is tested by hand instead, with the headless
-  harness (`tools/headless-drive.sh`, `scripts/demo-playback-smoke.sh`) and
-  your own demo or retail data.
+- Linux GL and GLES, both dedicated servers, Windows, the map tools,
+  gamecode, Linux bundles, Flatpak and the WebAssembly client. The web job
+  also boots the assembled PWA. On master pushes, Pages runs that job.
+- Startup and map loads with synthetic game data, GL/GLES image comparison
+  and Vulkan validation on lavapipe. Retail data is not needed or distributed.
+- Protocol and asset parsing, compiler and gamecode compatibility, host
+  and WebAssembly Rust/C layouts, and inventory save/load boundaries and
+  round trips. Run the savegame smoke locally with
+  `nix develop -c bash engine/rust/sv_main/tests/run_inv_harness.sh --smoke`.
+- [Lint](.github/workflows/lint.yml) checks static rules, including ShellCheck,
+  AppStream, renderer boundaries and shader interfaces. [Compatibility](.github/workflows/compatibility.yml)
+  runs the fast safety and compatibility tests, including the engine version.
+  Release tags run both before packaging.
+
+[Windows paths](.github/workflows/windows-paths.yml) runs on PRs touching
+Windows path handling and on demand. It launches `hexenwail.exe -dedicated`
+and `h2ded.exe` on Windows, loading a synthetic map from a Unicode install
+directory and from a quoted `-basedir`. It does not test graphics drivers.
+
+[Extended CI](.github/workflows/extended.yml) runs nightly and on demand.
+Use **Actions → Extended CI → Run workflow** and select your branch for
+feature regressions, mutation tests and the full Rust differential harnesses.
+These do not block PRs or releases. Run the relevant tests locally when
+changing a feature; the workflow lists each command. For new tests, check
+observable behaviour, not the spelling or placement of source code.
 
 ## Code style
 

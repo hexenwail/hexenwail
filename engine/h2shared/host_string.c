@@ -98,7 +98,11 @@ void Host_LoadStrings (void)
 {
 	char	*data;
 
+#if defined(SERVERONLY) || defined(H2W)
 	data = (char *)FS_LoadHunkFile ("strings.txt", NULL);
+#else
+	data = CL_LoadGameStrings (false);
+#endif
 	if (!data)
 		Host_Error ("%s: couldn't load strings.txt", __thisfunc__);
 #if defined(H2W)

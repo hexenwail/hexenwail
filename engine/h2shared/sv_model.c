@@ -31,7 +31,7 @@
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
 
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer);
+static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize);
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash);
 
 static cvar_t	external_ents = {"external_ents", "1", CVAR_ARCHIVE};
@@ -42,7 +42,7 @@ static cvar_t	external_ents = {"external_ents", "1", CVAR_ARCHIVE};
  * connected client, not merely draws wrongly for one. */
 static cvar_t	external_vis  = {"external_vis", "1", CVAR_ARCHIVE};
 
-static byte	mod_novis[MAX_MAP_LEAFS/8];
+static byte	mod_novis[(MAX_MAP_LEAFS+7)/8];
 static int	*surfedges;
 static medge_t	*edges;
 
@@ -94,25 +94,35 @@ Mod_DecompressVis
 */
 static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 {
-	static byte	decompressed[MAX_MAP_LEAFS/8];
-	int		c;
+	static byte	decompressed[(MAX_MAP_LEAFS+7)/8];
+	int		c, numleafs, row;
 	byte	*out;
-	int		row;
 
-	row = (model->numleafs+7)>>3;
+	/* numleafs comes from the map (or a submodel record in it), and the
+	 * row it sizes lands in a fixed static buffer: clamp it to the
+	 * format's leaf cap before it sizes anything.  A map past the cap
+	 * was already unrepresentable here -- decompressed[] is the cap. */
+	numleafs = model->numleafs;
+	if (numleafs < 0)
+		numleafs = 0;
+	else if (numleafs > MAX_MAP_LEAFS)
+		numleafs = MAX_MAP_LEAFS;
+	row = (numleafs + 7) >> 3;
 	out = decompressed;
 
 	if (!in)
 	{	// no vis info, so make all visible
-		while (row)
-		{
-			*out++ = 0xff;
-			row--;
-		}
+		memset (decompressed, 0xff, row);
 		return decompressed;
 	}
 
-	do
+	/* The zero-run count is a file byte, so one run can claim up to 255
+	 * bytes past the row.  Bound each write by what the row still owes
+	 * instead of checking after a whole run has been written.  (The
+	 * input side has no end pointer to check against -- compressed_vis
+	 * is a bare offset into visdata -- so a truncated vis lump can
+	 * still be read past; the output can no longer be written past.) */
+	while (out - decompressed < row)
 	{
 		if (*in)
 		{
@@ -122,12 +132,11 @@ static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 
 		c = in[1];
 		in += 2;
-		while (c)
-		{
-			*out++ = 0;
-			c--;
-		}
-	} while (out - decompressed < row);
+		if (c > row - (out - decompressed))
+			c = row - (out - decompressed);
+		memset (out, 0, c);
+		out += c;
+	}
 
 	return decompressed;
 }
@@ -198,6 +207,7 @@ Loads a model into the cache
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 {
 	byte	*buf;
+	long	filesize;
 
 	if (mod->needload == NL_PRESENT)
 		return mod;
@@ -206,6 +216,7 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 // load the file
 //
 	buf = FS_LoadTempFile (mod->name, & mod->path_id);
+	filesize = fs_filesize;	/* describes the call above and nothing else */
 	if (!buf)
 	{
 		if (crash)
@@ -231,7 +242,7 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	 * nothing, and the NL_PRESENT early-out above then hands that empty struct
 	 * to every later Mod_ForName for the name.  uhexen2-pc83. */
 
-	Mod_LoadBrushModel (mod, buf);
+	Mod_LoadBrushModel (mod, buf, filesize);
 
 	mod->needload = NL_PRESENT;
 
@@ -1267,7 +1278,7 @@ static void Mod_LoadPlanes (lump_t *l)
 Mod_LoadBrushModel
 =================
 */
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
+static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 {
 	int			i, j;
 	dheader_t	*header;
@@ -1275,6 +1286,14 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
 	qboolean	bsp2 = false;
 
 	loadmodel->type = mod_brush;
+
+	/* Same guard as gl_model.c's loader: every lump loader below
+	 * dereferences mod_base + lump.fileofs for lump.filelen bytes,
+	 * and nothing here used to know how big the file was.  A hostile
+	 * map reaches this loader on a dedicated server, too. */
+	if (filesize < (long) sizeof(dheader_t))
+		Host_Error ("%s: %s is too small to be a BSP (%ld bytes)",
+			    __thisfunc__, mod->name, filesize);
 
 	header = (dheader_t *)buffer;
 
@@ -1294,6 +1313,20 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
 
 	for (i = 0; i < (int) sizeof(dheader_t) / 4; i++)
 		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
+
+	for (i = 0; i < HEADER_LUMPS; i++)
+	{
+		lump_t	*l = &header->lumps[i];
+
+		/* An empty lump's offset is never dereferenced, and some
+		 * compilers leave it past EOF; only its sign is checked. */
+		if (l->fileofs < 0 || l->filelen < 0 ||
+		    (l->filelen > 0 &&
+		     (l->fileofs > filesize || l->filelen > filesize - l->fileofs)))
+			Host_Error ("%s: %s lump %i (%i+%i) is outside the file (%ld bytes)",
+				    __thisfunc__, mod->name, i, l->fileofs, l->filelen,
+				    filesize);
+	}
 
 // load into heap
 	Mod_LoadVertexes (&header->lumps[LUMP_VERTEXES]);

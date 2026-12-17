@@ -64,6 +64,7 @@ PRELUDE = r'''
 #include <string.h>
 typedef float vec3_t[3];
 typedef int qboolean;
+static qboolean isDedicated;
 #define true 1
 #define false 0
 #define VectorCopy(a,b) ((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2])
@@ -96,8 +97,11 @@ static int self_only_registered;
 #define G_INT(o) (the_return)
 #define NUM_FOR_EDICT(e) 1
 static const char *PR_GetString (int s) { (void)s; return "models/test.mdl"; }
-static qmodel_t *Mod_FindName (const char *n) { (void)n; return &the_model; }
-static void Con_Printf (const char *f, ...) { (void)f; }
+#define MAX_MODELS 8
+static struct { const char *model_precache[MAX_MODELS]; } sv =
+	{ { "", "maps/test.bsp", "models/test.mdl" } };
+static qmodel_t *Mod_FindExisting (const char *n) { (void)n; return &the_model; }
+static void Con_DPrintf (const char *f, ...) { (void)f; }
 static pimp_override_t *R_GetPimpOverride (int n) { (void)n; return &the_pimp; }
 static void R_AddPimpSelfOnly (int n) { (void)n; self_only_registered = 1; }
 static void Mod_ReuploadAliasSkins (qmodel_t *m) { (void)m; }
@@ -156,6 +160,18 @@ def override_struct():
     return text[a:b + len("} pimp_override_t;")]
 
 
+def precache_helper(src):
+    """PF_PimpModelPrecached, which both PF_pimpmodel bodies call (#801).
+    Callers stub `sv.model_precache` and MAX_MODELS."""
+    text = Path(src).read_text()
+    sig = "static qboolean PF_PimpModelPrecached (const char *name)\n{"
+    a = text.find(sig)
+    if a < 0:
+        return ""	# an older pr_cmds.c, from before the helper
+    b = text.find("\n}\n", a)
+    return text[a:b + 3]
+
+
 def lift(src):
     text = src.read_text()
     sf = "\n".join(re.findall(r"^#define\s+PIMP_SF_\w+.*$", text, re.M))
@@ -173,7 +189,7 @@ def main():
     src = Path(sys.argv[1]) if len(sys.argv) > 1 else PR_CMDS
     sf_defs, func = lift(src)
     program = "\n".join([PRELUDE, constants(), override_struct(), STUBS,
-                         sf_defs, func, MAIN])
+                         sf_defs, precache_helper(src), func, MAIN])
 
     with tempfile.TemporaryDirectory() as work:
         c = Path(work) / "pimpflags.c"

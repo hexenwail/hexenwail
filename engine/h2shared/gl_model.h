@@ -25,6 +25,7 @@
 
 #include "genmodel.h"
 #include "spritegn.h"
+#include "mdl_warp_math.h"
 
 /*
 
@@ -93,6 +94,7 @@ typedef struct texture_s
 	unsigned int	offsets[MIPLEVELS];	// four mip maps stored
 	int		content_class;	// CONTENTS_WATER/LAVA/SLIME, 0=unknown (uhexen2-8nvj)
 	qboolean	translucent_turb; // vanilla SURF_TRANSLUCENT propagated to texture (uhexen2-ft2q)
+	int		texeff_class;	// jsHexen2 shine / overlay class, TEXEFF_SURF_* (#809)
 } texture_t;
 
 
@@ -594,6 +596,9 @@ void GL_AliasGPUMeshes_ContextLost (void);
 void GL_ReleaseAliasGPUMesh (int slot, int gen);	/* GitHub #387 */
 extern	aliashdr_t	*pheader;
 
+void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *gloss_out);
+void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
+
 /* MD5mesh skeletal model loader.  out_mins/out_maxs receive the union of the
  * sibling .md5anim's per-frame bounds, or an all-zero box when the model has
  * no animation (or the anim carried no bounds block) — the caller then falls
@@ -845,6 +850,13 @@ typedef struct qmodel_s
 	 * uhexen2-f807. */
 	float		flipbook_max_ratio;
 
+	/* Pose 0's median longest triangle edge and flatness, measured at load
+	 * (Mod_ComputeAliasTriSize).  Scenery-sized models keep perspective-
+	 * correct mapping under r_softemu_mdl_warp (mdl_warp_math.h has the rule
+	 * and the measurements behind it).  {0, 1}, never exempt, for anything not
+	 * loaded from a .mdl. */
+	mdlwarp_measure_t	alias_warp;
+
 	/* The same measurement, kept per pair so one violent transition does
 	 * not cost the model its smoothness everywhere (GitHub #94).  For pose
 	 * P, lerp_next[P] is the pose Mod_ComputeFlipbookRatio measured it
@@ -955,6 +967,7 @@ qmodel_t *Mod_ForName (const char *name, qboolean crash);
  * Mod_ForName(..., true) -- see the note on the definition. */
 qmodel_t *Mod_ForNamePlaceholder (const char *name);
 qmodel_t *Mod_FindName (const char *name);
+qmodel_t *Mod_FindExisting (const char *name);	/* never allocates, #801 */
 void	*Mod_Extradata (qmodel_t *mod);	// handles caching
 void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);

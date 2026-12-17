@@ -40,11 +40,10 @@ and, from the source:
     line on either backend; the software web build answers no for auto;
   * the Rendering menu offers "auto" on the desktop SDL_GPU build alone, and
     every value and note it can draw fits the 320-wide panel (12 columns
-    right of x=220, 40 for a note);
-  * README, docs/SDL_GPU_PLAN.md and lint.yml carry it.
+    right of x=220, 40 for a note).
 
 The checks then run on mutants that must fail (`--no-mutants` skips them).
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 """
 from pathlib import Path
 import os
@@ -59,9 +58,6 @@ DEVICE = "engine/h2shared/rg_device.c"
 VIDSDL = "engine/h2shared/gl_vidsdl.c"
 SOFTWEB = "engine/h2shared/vid_soft_web.c"
 MENU = "engine/hexen2/menu.c"
-README = "README.md"
-PLAN = "docs/SDL_GPU_PLAN.md"
-LINT = ".github/workflows/lint.yml"
 
 PRELUDE = r'''
 #include <stdio.h>
@@ -535,30 +531,17 @@ def source_checks(root, t):
             'if(COM_CheckParm("-gpu"))return' not in note:
         errs.append("menu.c: the Renderer row's note must explain auto")
     draw = squash(function(mn, r"^static void M_Rendering_Draw \(void\)\n\{", "M_Rendering_Draw"))
-    da, dv = draw.find('if(!strcmp(cur,"auto"))M_PrintWhite(220,92+8*REND_RENDERER,M_RendererAutoValue());'), \
+    da, dv = draw.find('if(!strcmp(cur,"auto"))M_PrintWhite(220,first+8*REND_RENDERER,M_RendererAutoValue());'), \
         draw.find("if(!strcmp(cur,VID_RendererName()))")
     if not (0 <= da < dv):
         errs.append("menu.c: the Renderer row must draw auto's value ahead of the VID_RendererName compare, "
                     "which would mark auto pending for ever")
-
-    # docs and CI
-    rd = t[README]
-    sec = rd[rd.find("### SDL_GPU renderer (opt-in, experimental)"):]
-    sec = sec[:sec.find("\n### ", 5)]
-    if "r_renderer auto" not in sec or "renderer_status" not in sec:
-        errs.append('README.md: the "SDL_GPU renderer (opt-in, experimental)" section must describe '
-                    "r_renderer auto and where to see its choice (renderer_status)")
-    pl = t[PLAN]
-    if "r_renderer auto" not in pl or "RG_AutoProbe" not in pl or "test_renderer_auto.py" not in pl:
-        errs.append("docs/SDL_GPU_PLAN.md must record r_renderer auto, its probe and this test")
-    if "python3 tools/test_renderer_auto.py" not in t[LINT]:
-        errs.append("lint.yml must run tools/test_renderer_auto.py")
     return errs
 
 
 def read_all(root):
     return {rel: (root / rel).read_text(errors="replace")
-            for rel in (DEVICE, VIDSDL, SOFTWEB, MENU, README, PLAN, LINT)}
+            for rel in (DEVICE, VIDSDL, SOFTWEB, MENU)}
 
 
 def run(root, t, cc):
@@ -615,9 +598,7 @@ MUTANTS = [
     ("auto note too long", MENU, '"Auto: SDL_GPU if supported, else OpenGL"',
      '"Auto: SDL_GPU if the device supports it, else OpenGL"'),
     ("auto drawn after the compare", MENU,
-     '#ifdef M_RENDERER_AUTO\n\t\tif (!strcmp (cur, "auto"))\n\t\t\tM_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererAutoValue ());\n\t\telse\n#endif\n', ""),
-    ("README silent", README, "- `r_renderer auto` (the menu's", "- `r_renderer` (the menu's"),
-    ("lint.yml does not run it", LINT, "python3 tools/test_renderer_auto.py", "true"),
+     '#ifdef M_RENDERER_AUTO\n\t\tif (!strcmp (cur, "auto"))\n\t\t\tM_PrintWhite (220, first + 8*REND_RENDERER, M_RendererAutoValue ());\n\t\telse\n#endif\n', ""),
 ]
 
 

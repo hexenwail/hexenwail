@@ -10,7 +10,11 @@ When a demo named `DEMONAME.dem` is played, the engine automatically executes co
 2. **Demo plays**
 3. **End**: `DEMONAMEend.cfg` (after demo playback ends)
 
-Config files are optional—if they don't exist, no error occurs. The `exec` command silently succeeds.
+The configs are optional. A missing file logs `couldn't exec` but does not
+interrupt playback. Use the full demo name, including any subdirectory:
+`playdemo "reels/Blackmarsh run.02"` looks for `reels/Blackmarsh run.02.dem`,
+`reels/Blackmarsh run.02start.cfg` and `reels/Blackmarsh run.02end.cfg`.
+Only the playback bar shortens long names and leaves out the directory.
 
 ## Use Cases
 

@@ -62,7 +62,7 @@ typedef enum {
 	RPROG_SKY_LAYERS,
 	RPROG_SKY_BOXSIDE,
 	RPROG_SKY_CUBEMAP,
-	RPROG_WORLD_OIT,		/* the six OIT twins: "#define OIT 1" on the fragment stage */
+	RPROG_WORLD_OIT,		/* OIT twins: "#define OIT 1" on the fragment stage */
 	RPROG_ALIAS_OIT,
 	RPROG_ALIAS_NP_OIT,
 	RPROG_SKELETAL_OIT,
@@ -71,6 +71,20 @@ typedef enum {
 	RPROG_PARTICLE_GPU,
 	RPROG_ALIAS_INSTANCED,
 	RPROG_ALIAS_INSTANCED_NP,
+	RPROG_WORLD_WATER,		/* TextEff/Shinywater on lit and unlit liquids */
+	RPROG_ALIAS_WATER,
+	RPROG_WORLD_WATER_OIT,
+	RPROG_ALIAS_WATER_OIT,
+	RPROG_WORLD_TEXEFF,		/* jsHexen2 TextEff shine / overlay / chrome twins (#809): */
+	RPROG_WORLD_OPAQUE_TEXEFF,	/* "#define TEXEFF 1" on both stages, picked only while */
+	RPROG_ALIAS_TEXEFF,		/* an effect is on, so off draws master's programs */
+	RPROG_SKELETAL_TEXEFF,
+	RPROG_ALIAS_NP_TEXEFF,
+	RPROG_SKELETAL_NP_TEXEFF,
+	RPROG_ALIAS_TEXEFF_OIT,
+	RPROG_ALIAS_NP_TEXEFF_OIT,
+	RPROG_SKELETAL_TEXEFF_OIT,
+	RPROG_SKELETAL_NP_TEXEFF_OIT,
 	/* gl_postprocess.c */
 	RPROG_POSTPROCESS,
 	RPROG_BLOOM_BRIGHT,

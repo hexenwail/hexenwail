@@ -1,3 +1,7 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/impulse.hc,v 1.4 2007-02-07 16:57:55 sezero Exp $
+ */
+
 void PlayerAdvanceLevel(float NewLevel);
 void player_level_cheat(void);
 void player_experience_cheat(void);
@@ -236,9 +240,7 @@ void() ImpulseCommands =
 {
 	entity search;
 	float total;
-
-	if(!self.impulse)
-		return;
+//	string s2;
 
 //Have to allow panic button and QuickInventory impulses to work as well as impulse 23
 //	if(self.flags2&FL_CHAINED&&self.impulse!=23)
@@ -315,8 +317,11 @@ void() ImpulseCommands =
 			self.impulse=0;
 			return;
 		}
-		self.cnt_tome += 1;
-		Use_TomeofPower();
+		else
+		{
+			self.cnt_tome += 1;
+			Use_TomeofPower();
+		}
 	}
 	else if(self.impulse==39&&skill<3)
 	{
@@ -325,11 +330,13 @@ void() ImpulseCommands =
 			self.impulse=0;
 			return;
 		}
-		// Toggle flight
-		if (self.movetype != MOVETYPE_FLY)
-			player_fly();
-		else
-			player_stopfly();
+		else	// Toggle flight
+		{
+			if (self.movetype != MOVETYPE_FLY)
+				player_fly();
+			else
+				player_stopfly();
+		}
 	}
 	else if(self.impulse==40&&skill<3)
 	{
@@ -338,7 +345,8 @@ void() ImpulseCommands =
 			self.impulse=0;
 			return;
 		}
-		player_level_cheat();
+		else
+			player_level_cheat();
 	}
 	else if(self.impulse==41&&skill<3)
 	{
@@ -347,7 +355,8 @@ void() ImpulseCommands =
 			self.impulse=0;
 			return;
 		}
-		player_experience_cheat();
+		else
+			player_experience_cheat();
 	}
 	else if (self.impulse == 42)
 	{
@@ -384,6 +393,7 @@ void() ImpulseCommands =
 			self.impulse=0;
 			return;
 		}
+
 		if(self.level<3)
 		{
 			centerprint(self,"You must have achieved level 3 or higher to change class!\n");
@@ -392,50 +402,45 @@ void() ImpulseCommands =
 		}
 
 		if(self.impulse==171)//Quick Class-change hot-keys
-		{
 			if(self.playerclass==CLASS_PALADIN)
 			{
 				self.impulse=0;
 				return;
 			}
-			self.newclass=CLASS_PALADIN;
-		}
+			else
+				self.newclass=CLASS_PALADIN;
 		else if(self.impulse==172)
-		{
 			if(self.playerclass==CLASS_CRUSADER)
 			{
 				self.impulse=0;
 				return;
 			}
-			self.newclass=CLASS_CRUSADER;
-		}
+			else
+				self.newclass=CLASS_CRUSADER;
 		else if(self.impulse==173)
-		{
 			if(self.playerclass==CLASS_NECROMANCER)
 			{
 				self.impulse=0;
 				return;
 			}
-			self.newclass=CLASS_NECROMANCER;
-		}
+			else
+				self.newclass=CLASS_NECROMANCER;
 		else if(self.impulse==174)
-		{
 			if(self.playerclass==CLASS_ASSASSIN)
 			{
 				self.impulse=0;
 				return;
 			}
-			self.newclass=CLASS_ASSASSIN;
-		}
+			else
+				self.newclass=CLASS_ASSASSIN;
 		else if(self.impulse==175)
-		{
 			if(self.playerclass==CLASS_SUCCUBUS)
 			{
 				self.impulse=0;
 				return;
 			}
-			self.newclass=CLASS_SUCCUBUS;
-		}
+			else
+				self.newclass=CLASS_SUCCUBUS;
 		self.effects=self.drawflags=FALSE;
 		remove_invincibility(self);
 		self.playerclass=self.newclass;//So it drops exp the right amount
@@ -462,8 +467,7 @@ void() ImpulseCommands =
 		self.impulse=0;
 		return;
 	}
-
-	if (self.impulse >= 1 && self.impulse <= 4)
+	else if (self.impulse >= 1 && self.impulse <= 4)
 		W_ChangeWeapon ();
 	else if ((self.impulse == 10) && (wp_deselect == 0))
 		CycleWeaponCommand ();

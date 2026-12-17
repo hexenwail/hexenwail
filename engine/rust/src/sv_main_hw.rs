@@ -14,8 +14,10 @@
 // connection request (SVC_DirectConnect), slice H4b; its packet reader
 // and server frame (SV_ReadPackets, SV_Frame), slice H4c; and its master
 // heartbeat, final message, shutdown and network init (Master_Heartbeat,
-// Master_Shutdown, SV_FinalMessage, SV_Shutdown, SV_InitNet), slice I1.
-// Of #455.
+// Master_Shutdown, SV_FinalMessage, SV_Shutdown, SV_InitNet), slice I1; and
+// its server init (SV_Init, SV_InitLocal, SV_Callback_Serverinfo), slice
+// I2, the last of the file's functions but SV_Error, which is variadic and
+// stays C.  Of #455.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -174,7 +176,9 @@
 // The six were static in sv_main.c and keep their C names, exported for its
 // two callers: SV_InitLocal registers the four commands by pointer and the
 // filterban cvar by address, and SV_ReadPackets calls SV_FilterPacket and
-// SV_SendBan; sv_main.c declares them itself, as before only it uses them.
+// SV_SendBan.  (Both callers are this module's since slices H4c and I2; the
+// four commands stay exported for the slice harnesses, and filterban for
+// sv_main_hw_target.c's I2 table, which hands SV_InitLocal its address.)
 // StringToFilter is private here, as it was static there.  The filter list
 // and its count are private statics; the cvar is the exported `filterban',
 // a cvar_t as the C's was, which SV_InitLocal registers.  net_from comes
@@ -703,8 +707,9 @@
 //
 // Master_Heartbeat, SV_FinalMessage and SV_Shutdown keep their server.h
 // prototypes and C names.  SV_InitNet was static in sv_main.c and is
-// exported under its C name for SV_Init, still C there, which declares it
-// itself; Master_Shutdown was static there and is private here.  master_adr,
+// exported under its C name for SV_Init (still C then, this module's since
+// slice I2, and the I2 harness's C original calls it too);
+// Master_Shutdown was static there and is private here.  master_adr,
 // &sv_logfile, com_argc and com_argv come through
 // engine/rust/sv_main_hw_target.c, read at call time, as do svs.last_heartbeat
 // and svs.heartbeat_sequence (the facts' offsets), netadr_t's port and the
@@ -757,6 +762,110 @@
 // DEPARTURES FROM THE C (I1): none.  Undefined behaviour: the heartbeat
 // sequence past INT_MAX, computed wrapping on both sides; the harness feeds
 // it.
+//
+// SLICE I2: THE SERVER INIT
+//
+// SV_Init is hwsv's start, which sys_unix.c and sys_win.c call once.  It
+// prints "Host_Init" to the terminal, takes -protocol from the command line
+// when a word follows it (the first one; the value is stored in sv_protocol
+// whatever it is, and anything but 25, 26 or 100 stops the server through
+// Sys_Error), then brings up the zone and hunk (Memory_Init on host_parms'
+// membase and memsize), Huffman, the command buffer and commands, COM and
+// the filesystem, progs, models, the network (SV_InitNet, slice I1),
+// SV_InitLocal, and the player movement code.  It marks the hunk
+// ("-HOST_HUNKLEVEL-", host_hunklevel), sets host_initialized, prints the
+// "Exe:" build stamp, the heap size and the banner, unlocks the cvars set
+// early, runs server.cfg and then the command line (each through the
+// command buffer), and, with no map up after that, runs "map demo1"; with
+// still none, SV_Error ("Couldn't spawn a server").  SV_InitLocal registers
+// the operator and user commands, the server's cvars (developer, locked at 1
+// by -developer), the serverinfo callback on the 27 cvars mirrored in
+// svs.info, the four packet-filter commands, names the inline models "*0"
+// to "*511", sets the "*version" star key to ENGINE_VERSION as "%4.2f", and
+// sets up the two fraglog buffers.  SV_Callback_Serverinfo writes a changed
+// cvar into svs.info and sends every client "fullserverinfo".  The C
+// originals moved verbatim into engine/rust/sv_main_hw/tests/sv_main_hw_i2.c.
+//
+// INTERFACE (I2)
+//
+// SV_Init keeps its host.h prototype and C name.  SV_InitLocal and
+// SV_Callback_Serverinfo were static in sv_main.c and are private here: the
+// engine reaches the callback only through the pointer SV_InitLocal hands
+// Cvar_SetCallback, and the harness calls it the same way.  The cvars stay
+// C objects where they were defined (sv_main.c's, sys_unix.c's or
+// sys_win.c's sys_nostdout, sv_phys.c's, pr_cmds.c's sv_aim and
+// sv_move.c's sv_debugmovestep) or this
+// module's statics (timeout, zombietime, password, spectator_password,
+// rcon_password, filterban); engine/rust/sv_main_hw_target.c hands their
+// addresses over in a table of their own (sv_main_hw_init_facts_t), with
+// sizeof (localmodels[0]), ENGINE_VERSION, MAX_MODELS, ss_dead and
+// _PRINT_TERMONLY, and accessors for localmodels, &sv_protocol,
+// host_parms' membase and memsize, &host_hunklevel, &host_initialized and
+// sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
+// line comes from the same file (SvMainHw_ExeStamp), so it is that file's
+// build stamp where the C printed sv_main.c's; in a nix build every stamp
+// is SOURCE_DATE_EPOCH's, so the bytes are the same.  info_str.rs's
+// Info_SetValueForKey and Info_SetValueForStarKey, sizebuf.rs's SZ_Init and
+// SV_InitNet are this crate's; the cvar, command, hunk and subsystem init
+// calls (Cvar_*, Cmd_*, Cbuf_*, Memory_Init, Hunk_*, HuffInit, COM_Init,
+// FS_Init, PR_Init, Mod_Init, Pmove_Init, SV_InitOperatorCommands,
+// SV_UserInit), COM_CheckParm, atoi and the C library's sprintf are extern
+// "C" calls resolved by the engine link, and so are the variadic
+// CON_Printf, va, Sys_Error, SV_Error and SV_BroadcastCommand, which stay
+// C: Rust calls a C variadic, it does not define one.  SV_Error, variadic,
+// stays in sv_main.c, with the globals and cvars.
+//
+// sv_main_init.rs exports Hexen II's SV_Init under the same name.  No engine
+// archive has both features; the ABI probe's union of every feature does,
+// and there this one is left mangled (#[cfg_attr(not(feature =
+// "sv_main_init"), no_mangle)]).
+//
+// C SEMANTICS KEPT (I2)
+//
+//   * -protocol: COM_CheckParm's first, taken only when `i < com_argc - 1'
+//     with com_argc read after the search; sv_protocol is stored with atoi's
+//     value before the test, so a refused value is left in it when
+//     Sys_Error is reached (it does not return), and the protocol line
+//     prints sv_protocol as stored.  Sys_Error names the accepted values 25,
+//     26, 100 in that order.
+//   * Memory_Init reads host_parms->membase and memsize after the -protocol
+//     test; the heap line reads memsize again, after every init, and prints
+//     `memsize / (1024 * 1024.0)', the int widened to double, with "%4.1f".
+//   * The calls run in the C's order: the harness records every one, and
+//     its stubs change, in some cases, what the code reads after them
+//     (argc, membase, memsize, realtime, svs.info, sv_protocol, sv.state,
+//     host_hunklevel, host_initialized, Hunk_LowMark's value).
+//     host_hunklevel is Hunk_LowMark's value after the "-HOST_HUNKLEVEL-"
+//     mark; host_initialized is set (1) after it, before the banner.
+//   * sv.state is read twice at the end, once before the "map demo1"
+//     fallback and again after it, and compared with ss_dead.
+//   * SV_InitLocal's cvar registrations and callbacks run in the C's order,
+//     the 27 serverinfo callbacks before the registrations, and the
+//     sv_debugmovestep callback (sv_move.c's SV_DebugMoveStep_Changed) after
+//     its registration.  -developer is COM_CheckParm's, so "-developer"
+//     exactly; Cvar_Set ("developer", "1") comes before Cvar_LockVar.
+//   * localmodels is written with the C library's sprintf ("*%i"), every
+//     one of MAX_MODELS (512) entries, at sizeof (localmodels[0]) apart.
+//   * "*version" is va ("%4.2f", ENGINE_VERSION), the double the C passes,
+//     through Info_SetValueForStarKey into MAX_SERVERINFO_STRING bytes:
+//     refused, with its message, when svs.info has no room.  logsequence
+//     is 1, logtime realtime (read there, after every registration), and
+//     the two log sizebufs are SZ_Init'd on their own log_buf, then both
+//     allowed to overflow.
+//   * SV_Callback_Serverinfo passes svs.info, the cvar's name and string,
+//     and MAX_SERVERINFO_STRING to Info_SetValueForKey, then
+//     SV_BroadcastCommand ("fullserverinfo \"%s\"\n", svs.info), whether or
+//     not the value was stored.
+//   * The engine compiles the C with -O2 -ffast-math; the only float
+//     arithmetic is the heap line's division, by a power of two, and
+//     run_i2_harness.sh finds the engine's build and the IEEE one differ in
+//     0 of 200,000 cases.
+//
+// DEPARTURES FROM THE C (I2): one, in what is printed rather than how: the
+// "Exe:" stamp is sv_main_hw_target.c's __TIME__ and __DATE__, not
+// sv_main.c's (above).  Undefined behaviour: none the engine reaches;
+// atoi of a -protocol value past the int range is glibc's, the same call on
+// both sides, and the harness feeds it.
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -908,6 +1017,81 @@ accessor!(SvMainHwFacts_offsetof_statframes, core::mem::offset_of!(SvMainHwFacts
 accessor!(SvMainHwFacts_offsetof_netadr_port, core::mem::offset_of!(SvMainHwFacts, netadr_port));
 accessor!(SvMainHwFacts_offsetof_port_server, core::mem::offset_of!(SvMainHwFacts, port_server));
 
+/// sv_main_hw_target.h's `sv_main_hw_init_facts_t` (slice I2).
+#[repr(C)]
+pub struct SvMainHwInitFacts {
+    pub localmodel_size: usize,
+    pub engine_version: f64,
+    pub max_models: c_int,
+    pub ss_dead: c_int,
+    pub print_termonly: c_int,
+    pub developer: *mut CvarC,
+    pub sys_nostdout: *mut CvarC,
+    pub rcon_password: *mut CvarC,
+    pub password: *mut CvarC,
+    pub spectator_password: *mut CvarC,
+    pub sv_mintic: *mut CvarC,
+    pub sv_maxtic: *mut CvarC,
+    pub deathmatch: *mut CvarC,
+    pub coop: *mut CvarC,
+    pub fraglimit: *mut CvarC,
+    pub timelimit: *mut CvarC,
+    pub teamplay: *mut CvarC,
+    pub samelevel: *mut CvarC,
+    pub maxclients: *mut CvarC,
+    pub maxspectators: *mut CvarC,
+    pub randomclass: *mut CvarC,
+    pub damagescale: *mut CvarC,
+    pub shyrespawn: *mut CvarC,
+    pub spartanprint: *mut CvarC,
+    pub meleedamscale: *mut CvarC,
+    pub manascale: *mut CvarC,
+    pub tomemode: *mut CvarC,
+    pub tomerespawn: *mut CvarC,
+    pub w2respawn: *mut CvarC,
+    pub altrespawn: *mut CvarC,
+    pub fixedlevel: *mut CvarC,
+    pub autoitems: *mut CvarC,
+    pub dmmode: *mut CvarC,
+    pub easyfourth: *mut CvarC,
+    pub patternrunner: *mut CvarC,
+    pub spawn: *mut CvarC,
+    pub hostname: *mut CvarC,
+    pub noexit: *mut CvarC,
+    pub sv_maxspeed: *mut CvarC,
+    pub skill: *mut CvarC,
+    pub timeout: *mut CvarC,
+    pub zombietime: *mut CvarC,
+    pub sv_maxvelocity: *mut CvarC,
+    pub sv_gravity: *mut CvarC,
+    pub sv_stopspeed: *mut CvarC,
+    pub sv_spectatormaxspeed: *mut CvarC,
+    pub sv_accelerate: *mut CvarC,
+    pub sv_airaccelerate: *mut CvarC,
+    pub sv_wateraccelerate: *mut CvarC,
+    pub sv_friction: *mut CvarC,
+    pub sv_waterfriction: *mut CvarC,
+    pub sv_aim: *mut CvarC,
+    pub sv_debugmovestep: *mut CvarC,
+    pub filterban: *mut CvarC,
+    pub allow_download: *mut CvarC,
+    pub allow_download_skins: *mut CvarC,
+    pub allow_download_models: *mut CvarC,
+    pub allow_download_sounds: *mut CvarC,
+    pub allow_download_maps: *mut CvarC,
+    pub sv_highchars: *mut CvarC,
+    pub sv_phs: *mut CvarC,
+    pub sv_namedistance: *mut CvarC,
+    pub sv_ce_scale: *mut CvarC,
+    pub sv_ce_max_size: *mut CvarC,
+}
+
+accessor!(SvMainHwInitFacts_sizeof, core::mem::size_of::<SvMainHwInitFacts>());
+accessor!(SvMainHwInitFacts_offsetof_engine_version, core::mem::offset_of!(SvMainHwInitFacts, engine_version));
+accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMainHwInitFacts, print_termonly));
+accessor!(SvMainHwInitFacts_offsetof_developer, core::mem::offset_of!(SvMainHwInitFacts, developer));
+accessor!(SvMainHwInitFacts_offsetof_sv_ce_max_size, core::mem::offset_of!(SvMainHwInitFacts, sv_ce_max_size));
+
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
     fn SvMainHw_Clients() -> *mut u8;
@@ -1002,6 +1186,41 @@ extern "C" {
     fn NET_Init(port: c_int);
     fn Netchan_Init();
     fn COM_CheckParm(parm: *const c_char) -> c_int;
+
+    // I2
+    static SvMainHw_InitFacts: SvMainHwInitFacts;
+    fn SvMainHw_LocalModels() -> *mut c_char;
+    fn SvMainHw_ProtocolAddr() -> *mut c_int;
+    fn SvMainHw_MemBase() -> *mut c_void;
+    fn SvMainHw_MemSize() -> c_int;
+    fn SvMainHw_HostHunkLevel() -> *mut c_int;
+    fn SvMainHw_HostInitialized() -> *mut c_int;
+    fn SvMainHw_SvState() -> c_int;
+    fn SvMainHw_ExeStamp() -> *const c_char;
+    fn SV_BroadcastCommand(fmt: *const c_char, ...);
+    fn SV_InitOperatorCommands();
+    fn SV_UserInit();
+    fn Cvar_RegisterVariable(variable: *mut CvarC);
+    fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
+    fn Cvar_Set(var_name: *const c_char, value: *const c_char);
+    fn Cvar_LockVar(var_name: *const c_char);
+    fn Cvar_UnlockAll();
+    fn SV_DebugMoveStep_Changed(var: *mut CvarC);
+    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn Sys_Error(fmt: *const c_char, ...) -> !;
+    fn Memory_Init(buf: *mut c_void, size: c_int);
+    fn HuffInit();
+    fn Cbuf_Init();
+    fn Cmd_Init();
+    fn COM_Init();
+    fn FS_Init();
+    fn PR_Init();
+    fn Mod_Init();
+    fn Pmove_Init();
+    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
+    fn Hunk_LowMark() -> c_int;
+    fn Cbuf_InsertText(text: *const c_char);
+    fn Cmd_StuffCmds_f();
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
@@ -1375,7 +1594,8 @@ static mut IPFILTERS: [IpFilter; MAX_IPFILTERS] = [IpFilter { mask: 0, compare: 
 static mut NUMIPFILTERS: c_int = 0;
 
 /// `cvar_t filterban = {"filterban", "1", CVAR_NONE}`, static in the C;
-/// exported because SV_InitLocal, still C, registers it.
+/// exported because sv_main_hw_target.c's I2 table names it, by which
+/// SV_InitLocal registers it.
 #[no_mangle]
 pub static mut filterban: CvarC = CvarC {
     name: c"filterban".as_ptr(),
@@ -1580,7 +1800,8 @@ pub unsafe extern "C" fn SV_FilterPacket() -> c_int {
 // --- slice H3: connectionless packets ----------------------------------------
 
 /// `cvar_t rcon_password = {"rcon_password", "", CVAR_NONE}`, static in the
-/// C; exported because SV_InitLocal, still C, registers it.
+/// C; exported because sv_main_hw_target.c's I2 table names it, by which
+/// SV_InitLocal registers it.
 #[no_mangle]
 pub static mut rcon_password: CvarC = CvarC {
     name: c"rcon_password".as_ptr(),
@@ -1849,8 +2070,8 @@ const fn cvar_none(name: &'static core::ffi::CStr, string: &'static core::ffi::C
 }
 
 /// `cvar_t timeout = {"timeout", "65", CVAR_NONE}`, seconds without any
-/// message; static in the C, exported because SV_InitLocal, still C,
-/// registers it.
+/// message; static in the C, exported because sv_main_hw_target.c's I2
+/// table names it, by which SV_InitLocal registers it.
 #[no_mangle]
 pub static mut timeout: CvarC = cvar_none(c"timeout", c"65");
 
@@ -2536,6 +2757,251 @@ pub unsafe extern "C" fn SV_InitNet() {
     Netchan_Init();
 
     *last_heartbeat() = -99999.0; // send immediately
+}
+
+// --- slice I2: the server init -------------------------------------------------
+
+#[inline(always)]
+unsafe fn fi() -> &'static SvMainHwInitFacts {
+    &*(&raw const SvMainHw_InitFacts)
+}
+
+/// SV_Callback_Serverinfo: a serverinfo cvar changed; mirror it in svs.info
+/// and send every client the whole string again.
+unsafe extern "C" fn sv_callback_serverinfo(var: *mut CvarC) {
+    let h = f();
+    let info = SvMainHw_Svs().add(h.svs_info).cast::<c_char>();
+
+    Info_SetValueForKey(info, (*var).name, (*var).string, h.max_serverinfo_string as usize);
+    SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), info);
+}
+
+/// SV_InitLocal: the server's commands and cvars, the inline model names,
+/// the "*version" star key and the frag log buffers.
+unsafe fn sv_init_local() {
+    let h = f();
+    let g = fi();
+
+    SV_InitOperatorCommands();
+    SV_UserInit();
+
+    Cvar_RegisterVariable(g.developer);
+    if COM_CheckParm(c"-developer".as_ptr()) != 0 {
+        Cvar_Set(c"developer".as_ptr(), c"1".as_ptr());
+        Cvar_LockVar(c"developer".as_ptr());
+    }
+
+    Cvar_RegisterVariable(g.sys_nostdout);
+
+    Cvar_RegisterVariable(g.rcon_password);
+    Cvar_RegisterVariable(g.password);
+    Cvar_RegisterVariable(g.spectator_password);
+
+    Cvar_RegisterVariable(g.sv_mintic);
+    Cvar_RegisterVariable(g.sv_maxtic);
+
+    let serverinfo: Option<unsafe extern "C" fn(*mut CvarC)> = Some(sv_callback_serverinfo);
+    for var in [
+        g.deathmatch,
+        g.coop,
+        g.fraglimit,
+        g.timelimit,
+        g.teamplay,
+        g.samelevel,
+        g.maxclients,
+        g.maxspectators,
+        g.randomclass,
+        g.damagescale,
+        g.shyrespawn,
+        g.spartanprint,
+        g.meleedamscale,
+        g.manascale,
+        g.tomemode,
+        g.tomerespawn,
+        g.w2respawn,
+        g.altrespawn,
+        g.fixedlevel,
+        g.autoitems,
+        g.dmmode,
+        g.easyfourth,
+        g.patternrunner,
+        g.spawn,
+        g.hostname,
+        g.noexit,
+        g.sv_maxspeed,
+    ] {
+        Cvar_SetCallback(var, serverinfo);
+    }
+
+    for var in [
+        g.fraglimit,
+        g.timelimit,
+        g.teamplay,
+        g.samelevel,
+        g.maxclients,
+        g.maxspectators,
+        g.hostname,
+        g.skill,
+        g.coop,
+        g.deathmatch,
+        g.randomclass,
+        g.damagescale,
+        g.meleedamscale,
+        g.shyrespawn,
+        g.spartanprint,
+        g.manascale,
+        g.tomemode,
+        g.tomerespawn,
+        g.w2respawn,
+        g.altrespawn,
+        g.fixedlevel,
+        g.autoitems,
+        g.dmmode,
+        g.easyfourth,
+        g.patternrunner,
+        g.spawn,
+        g.noexit,
+        g.timeout,
+        g.zombietime,
+        g.sv_maxvelocity,
+        g.sv_gravity,
+        g.sv_stopspeed,
+        g.sv_maxspeed,
+        g.sv_spectatormaxspeed,
+        g.sv_accelerate,
+        g.sv_airaccelerate,
+        g.sv_wateraccelerate,
+        g.sv_friction,
+        g.sv_waterfriction,
+        g.sv_aim,
+        g.sv_debugmovestep,
+    ] {
+        Cvar_RegisterVariable(var);
+    }
+    Cvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed));
+
+    for var in [
+        g.filterban,
+        g.allow_download,
+        g.allow_download_skins,
+        g.allow_download_models,
+        g.allow_download_sounds,
+        g.allow_download_maps,
+        g.sv_highchars,
+        g.sv_phs,
+        g.sv_namedistance,
+        g.sv_ce_scale,
+        g.sv_ce_max_size,
+    ] {
+        Cvar_RegisterVariable(var);
+    }
+
+    Cmd_AddCommand(c"addip".as_ptr(), Some(SV_AddIP_f));
+    Cmd_AddCommand(c"removeip".as_ptr(), Some(SV_RemoveIP_f));
+    Cmd_AddCommand(c"listip".as_ptr(), Some(SV_ListIP_f));
+    Cmd_AddCommand(c"writeip".as_ptr(), Some(SV_WriteIP_f));
+
+    // The C library's sprintf, as the C calls it: "*0" to "*511" fit the
+    // 8-byte names with room to spare.
+    let localmodels = SvMainHw_LocalModels();
+    let mut i: c_int = 0;
+    while i < g.max_models {
+        sprintf(localmodels.add(i as usize * g.localmodel_size), c"*%i".as_ptr(), i);
+        i += 1;
+    }
+
+    Info_SetValueForStarKey(
+        SvMainHw_Svs().add(h.svs_info).cast::<c_char>(),
+        c"*version".as_ptr(),
+        va(c"%4.2f".as_ptr(), g.engine_version),
+        h.max_serverinfo_string as usize,
+    );
+
+    // init fraglog stuff
+    *logsequence() = 1;
+    *logtime() = SvMainHw_Realtime();
+    SZ_Init(log_sizebuf(0), log_buf(0) as *mut u8, h.log_buf_size as c_int);
+    SZ_Init(log_sizebuf(1), log_buf(1) as *mut u8, h.log_buf_size as c_int);
+    (*log_sizebuf(0)).allowoverflow = 1;
+    (*log_sizebuf(1)).allowoverflow = 1;
+}
+
+/// SV_Init: the server's start, from the command line to the first map.
+///
+/// Exported as `SV_Init` for hwsv, whose sys_unix.c and sys_win.c call it.
+/// sv_main_init.rs exports Hexen II's under the same name; no engine archive
+/// has both features, but the ABI probe's union of every feature
+/// (scripts/check-rust-abi.sh) does, and there this one stays mangled.
+#[cfg_attr(not(feature = "sv_main_init"), no_mangle)]
+pub unsafe extern "C" fn SV_Init() {
+    let h = f();
+    let g = fi();
+    let termonly = g.print_termonly as c_uint;
+
+    CON_Printf(termonly, c"Host_Init\n".as_ptr());
+
+    let i = COM_CheckParm(c"-protocol".as_ptr());
+    if i != 0 && i < SvMainHw_Argc().wrapping_sub(1) {
+        let protocol = SvMainHw_ProtocolAddr();
+        *protocol = atoi(*SvMainHw_Argv().offset(i as isize + 1));
+        let p = *protocol;
+        if p == h.protocol_version_hexenwail_1 || p == h.protocol_version_ext || p == h.protocol_version {
+            CON_Printf(termonly, c"Server using protocol %i\n".as_ptr(), *protocol);
+        } else {
+            Sys_Error(
+                c"Bad protocol version request %i. Accepted values: %i, %i, %i.".as_ptr(),
+                *protocol,
+                h.protocol_version,
+                h.protocol_version_ext,
+                h.protocol_version_hexenwail_1,
+            );
+        }
+    }
+
+    Memory_Init(SvMainHw_MemBase(), SvMainHw_MemSize());
+    HuffInit();
+    Cbuf_Init();
+    Cmd_Init();
+
+    COM_Init();
+    FS_Init();
+
+    PR_Init();
+    Mod_Init();
+
+    SV_InitNet();
+
+    sv_init_local();
+    Pmove_Init();
+
+    Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
+    *SvMainHw_HostHunkLevel() = Hunk_LowMark();
+
+    *SvMainHw_HostInitialized() = 1;
+    // the C's literal "Exe: " __TIME__ " " __DATE__ "\n", from the target file
+    CON_Printf(print_normal(), SvMainHw_ExeStamp());
+    CON_Printf(
+        print_normal(),
+        c"%4.1f megabyte heap\n".as_ptr(),
+        SvMainHw_MemSize() as f64 / (1024.0 * 1024.0),
+    );
+    CON_Printf(print_normal(), c"======== HexenWorld Initialized ========\n".as_ptr());
+
+    Cvar_UnlockAll(); // unlock the early-set cvars after init
+
+    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());
+    Cbuf_Execute();
+
+    Cmd_StuffCmds_f(); // process command line arguments
+    Cbuf_Execute();
+
+    if SvMainHw_SvState() == g.ss_dead {
+        // no map specified on the command line: spawn demo1.map
+        Cmd_ExecuteString(c"map demo1".as_ptr(), h.src_command);
+    }
+    if SvMainHw_SvState() == g.ss_dead {
+        SV_Error(c"Couldn't spawn a server".as_ptr());
+    }
 }
 
 // --- test hooks for the differential harness ---------------------------------

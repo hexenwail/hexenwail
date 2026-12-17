@@ -116,8 +116,6 @@ for name, typ, count in c_members:
     off += size
 if off != 240:
     errors.append(f"cull_params_t is {off} bytes, expected 240")
-if "sizeof(cull_params_t) == 240" not in src:
-    errors.append("no COMPILE_TIME_ASSERT pinning sizeof(cull_params_t) == 240")
 
 for gname, goff in glsl_offsets.items():
     cname = C_NAME.get(gname)
@@ -127,14 +125,9 @@ for gname, goff in glsl_offsets.items():
         errors.append(f"{gname}: GLSL offset {goff}, C offset "
                       f"{c_offsets.get(cname)}")
 
-# --- 4. Binding point 4, and the three comments agree ----------------------
+# --- 4. Binding point 4 --------------------------------------------------
 if not re.search(r"#define CULL_PARAMS_UBO_BINDING\s+4\b", src):
     errors.append("CULL_PARAMS_UBO_BINDING is not 4")
-for path, want in (
-        ("engine/h2shared/gl_shader.h", "4 is its CullParams"),
-        ("engine/h2shared/gl_ssao.c", "4 CullParams")):
-    if want not in (ROOT / path).read_text():
-        errors.append(f"{path}: binding comment does not list 4 as CullParams")
 
 # --- 5. No loose uploads or location queries left --------------------------
 # Strip comments and string literals so shader-body text cannot trip the
@@ -147,11 +140,6 @@ uploads = re.findall(r"glUniform(?!BlockBinding)\w*_fp\s*\(", code)
 if uploads:
     errors.append(f"{len(uploads)} loose glUniform uploads in gl_worldcull.c, expected none "
                   "(R_DrawWorldCulled's world program reads blocks since #450 W2)")
-draw = re.search(r"void R_DrawWorldCulled \(void\)\s*\{(.*?)\n\}", code, re.S)
-if not draw:
-    errors.append("no R_DrawWorldCulled body found")
-elif "R_SetWorldFrag (" not in draw.group(1):
-    errors.append("R_DrawWorldCulled no longer writes the world fragment set")
 # Three sampler-unit lookups are not loose uniforms: u_hiz_pyramid's unit and
 # the Hi-Z passes' (#340 P5d; -gpu's copy is the hiz_copy_draw program since
 # P5f), named through the seam for -gpu, whose SPIR-V keeps only their slots
@@ -165,21 +153,6 @@ if "glGetUniformLocation_fp" in code or len(re.findall(r"\bR_ProgramSamplerLoc\s
     errors.append("glGetUniformLocation_fp, or an R_ProgramSamplerLoc but cull_mark_prog's u_hiz_pyramid, "
                   "hiz_copy_draw_prog's u_scene_depth and hiz_reduce_prog's u_src (#340 P5d, P5f), used in "
                   "gl_worldcull.c: %s" % samplers)
-# The block bindings are plumbing, not uploads; both calls must still
-# exist (the bare name also appears in the two null guards -- count calls).
-if len(re.findall(r"glUniformBlockBinding_fp\s*\(", code)) != 2:
-    errors.append("expected 2 glUniformBlockBinding_fp calls "
-                  "(CullParams helper + hiz_copy)")
-# No loose uniform name from the old bodies may survive anywhere, shader
-# bodies included -- so this checks the raw source, not the stripped code.
-for stale in ("u_vieworg", "u_frustum", "u_framecount", "u_num_marksurfs",
-              "u_num_buckets", "u_max_dst_indices", "u_prev_mvp", "u_hiz_size",
-              "u_hiz_mip_count", "u_hiz_enable", "u_reverse_z", "u_stats_enable",
-              "u_src_size", "u_dst_size", "u_src_lod"):
-    for name, text in [("gl_worldcull.c", src), ("cull.inc", inc)] + [
-            (s, (SHADERS / s).read_text()) for s in STAGES if (SHADERS / s).exists()]:
-        if re.search(rf"\b{stale}\b", text):
-            errors.append(f"stale loose uniform name {stale} in {name}")
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))

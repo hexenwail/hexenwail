@@ -92,7 +92,7 @@ float		scr_conlines;		// lines of console to display
 int		trans_level = 0;
 
 cvar_t		scr_viewsize = {"viewsize", "110", CVAR_ARCHIVE};
-cvar_t		scr_fov = {"fov", "90", CVAR_NONE};	// 10 - 170
+cvar_t		scr_fov = {"fov", "90", CVAR_NONE};	// 10 - 130
 cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
 
 /* Read-only mirrors of the field of view the engine actually renders with,
@@ -129,18 +129,22 @@ static	cvar_t	alias_scr_clock = {"scr_clock", "0", CVAR_NONE};
 /* Owned by gl_screen.c in every GL build; the software renderer draws its 2D
  * through this screen module, so it owns them here.
  * scr_centerprintbg: 0 = off, 1 = full-width thin dim strip, 2 = text-width dim box.
- * scr_menubgstyle:   0 = no dim, 1 = simple dim, 2 = dim + translucent menu-area box. */
+ * scr_menubgstyle:   0 = off, 1 = Raven's fade, 2 = fade + menu-area box,
+ *                    3 = Panel around the menu text (default), 4 = Ironwail's
+ *                    black fade; gl_screen.c has the full list.  Stippled here
+ *                    by Draw_FillAlpha wherever GL blends. */
 cvar_t		scr_centerprintbg = {"scr_centerprintbg", "2", CVAR_ARCHIVE};
-cvar_t		scr_menubgstyle = {"scr_menubgstyle", "1", CVAR_ARCHIVE};
+cvar_t		scr_menubgstyle = {"scr_menubgstyle", "3", CVAR_ARCHIVE};
 /* Same name and default as the GL renderer's, and it has to exist here or
  * menu.c does not link for the 8bpp/WEBSOFT target -- the three renderer
  * pathways share menu.c and only this file or gl_screen.c is compiled.
  *
- * What it can express here is narrower, and deliberately so: the software fade
- * is a palette translation through mainTransTable, not a blend, so there is no
- * alpha to scale.  0 means no dim and anything above it means the classic
- * Hexen II fade.  Interpolating the translation table to get intermediate
- * levels would change a look that is deliberate.  uhexen2-a5nn.33 */
+ * For the Raven style (1) it is on/off here: the software fade is a palette
+ * translation through mainTransTable, not a blend, so 0 means no dim and
+ * anything above it means the classic Hexen II fade (interpolating the table
+ * would change a deliberate look; uhexen2-a5nn.33).  Since #769 it also
+ * scales the Panel, Dark, Raven + Box and row-strip backdrops, which this
+ * renderer draws as a stippled Draw_FillAlpha. */
 cvar_t		scr_menubgalpha = {"scr_menubgalpha", "1", CVAR_ARCHIVE};
 #endif
 
@@ -509,6 +513,8 @@ static void SCR_PublishEffectiveFov (void)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
 
+#include "scr_zoom.inc"
+
 static void SCR_CalcRefdef (void)
 {
 	vrect_t		vrect;
@@ -522,10 +528,8 @@ static void SCR_CalcRefdef (void)
 		Cvar_SetQuick (&scr_viewsize, "140");
 
 // bound field of view
-	if (scr_fov.integer < 10)
-		Cvar_SetQuick (&scr_fov, "10");
-	else if (scr_fov.integer > 130)
-		Cvar_SetQuick (&scr_fov, "130");
+	SCR_ClampFov (&scr_fov, 130);
+	SCR_ClampFov (&scr_zoomfov, 130);
 
 	vid.recalc_refdef = 0;
 
@@ -548,7 +552,7 @@ static void SCR_CalcRefdef (void)
 
 	R_SetVrect (&vrect, &scr_vrect, sb_lines);
 	r_refdef.vrect = scr_vrect;
-	r_refdef.fov_x = AdaptFovx (scr_fov.value, r_refdef.vrect.width, r_refdef.vrect.height);
+	r_refdef.fov_x = AdaptFovx (SCR_ZoomedFov (), r_refdef.vrect.width, r_refdef.vrect.height);
 	r_refdef.fov_y = CalcFovy (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
 
 	SCR_PublishEffectiveFov ();
@@ -612,6 +616,7 @@ void SCR_Init (void)
 		return;
 
 	Cvar_SetCallback (&scr_fov, SCR_Callback_refdef);
+	Cvar_SetCallback (&scr_zoomfov, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_fov_adapt, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_viewsize, SCR_Callback_refdef);
 	Cvar_RegisterVariable (&scr_fov);
@@ -619,6 +624,8 @@ void SCR_Init (void)
 	Cvar_RegisterVariable (&scr_fov_effective_y);
 	Cvar_RegisterVariable (&scr_fov_adapt);
 	Cvar_RegisterVariable (&scr_viewsize);
+	Cvar_RegisterVariable (&scr_zoomfov);
+	Cvar_RegisterVariable (&scr_zoomspeed);
 	Cvar_RegisterVariable (&scr_contrans);
 	Cvar_RegisterVariable (&scr_conspeed);
 	Cvar_RegisterVariable (&scr_showram);
@@ -639,6 +646,9 @@ void SCR_Init (void)
 	Cmd_AddCommand ("screenshot",SCR_ScreenShot_f);
 	Cmd_AddCommand ("sizeup",SCR_SizeUp_f);
 	Cmd_AddCommand ("sizedown",SCR_SizeDown_f);
+	Cmd_AddCommand ("+zoom", SCR_ZoomDown_f);
+	Cmd_AddCommand ("-zoom", SCR_ZoomUp_f);
+	Cmd_AddCommand ("togglezoom", SCR_ToggleZoom_f);
 
 	scr_initialized = true;
 	con_forcedup = true;	// we're just initialized and not connected yet
@@ -753,144 +763,7 @@ static void SCR_DrawDevStats (void)
 	Draw_String (x, y, str);
 }
 
-static void SCR_DrawFPS (void)
-{
-	static double	oldtime = 0;
-	static double	lastfps = 0;
-	static int	oldframecount = 0;
-	double	elapsed_time;
-	int	frames;
-	char	st[16];
-	int	x, y;
-
-	if (!scr_showfps.integer)
-		return;
-
-	elapsed_time = realtime - oldtime;
-	frames = r_framecount - oldframecount;
-
-	if (elapsed_time < 0 || frames < 0)
-	{
-		oldtime = realtime;
-		oldframecount = r_framecount;
-		return;
-	}
-	// update value every 3/4 second
-	if (elapsed_time > 0.75)
-	{
-		lastfps = frames / elapsed_time;
-		oldtime = realtime;
-		oldframecount = r_framecount;
-	}
-
-	sprintf(st, "%4.0f FPS", lastfps);
-	x = vid.width - strlen(st) * 8 - 8;
-	y = vid.height - sb_lines - 8;
-//	Draw_TileClear(x, y, strlen(st) * 8, 8);
-	Draw_String(x, y, st);
-}
-
-/* SCR_DrawClock / SCR_DrawSpeed: gl_screen.c's, stacked the same way above
- * the FPS line, in this module's bottom-right corner (vid size less the
- * status bar) since there is no SCR_InfoCorner canvas here.  #329 */
-static void SCR_DrawClock (void)
-{
-	char	st[16];
-	int	x, y, right;
-	int	minutes, seconds;
-
-	if (!scr_showclock.integer)
-		return;
-
-	if (scr_showclock.integer >= 2)
-	{
-		/* Wall clock (real time) */
-		time_t	rawtime;
-		struct tm *ti;
-		time(&rawtime);
-		ti = localtime(&rawtime);
-		if (!ti) return;
-		if (scr_showclock.integer == 3)
-			sprintf(st, "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
-		else
-			sprintf(st, "%02d:%02d", ti->tm_hour, ti->tm_min);
-	}
-	else
-	{
-		/* Game time (level elapsed) */
-		seconds = (int)cl.time;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-	}
-
-	right = vid.width;
-	y = vid.height - sb_lines;
-	x = right - strlen(st) * 8 - 8;
-	y -= 16 + (scr_showfps.integer ? 8 : 0);
-	Draw_String(x, y, st);
-
-	/* Also show host uptime below the clock */
-	if (scr_showclock.integer >= 2)
-	{
-		seconds = (int)realtime;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-		x = right - strlen(st) * 8 - 8;
-		y -= 8;
-		Draw_String(x, y, st);
-	}
-}
-
-static void SCR_DrawSpeed (void)
-{
-	static float	display_speed = -1;
-	static float	maxspeed = 0;
-	static double	lasttime = 0;
-	vec3_t		vel;
-	float		speed;
-	char		st[12];
-	int		x, y;
-
-	if (!scr_showspeed.integer)
-		return;
-	if (cls.state != ca_active)
-		return;
-
-	/* horizontal speed only (no vertical component) */
-	vel[0] = cl.velocity[0];
-	vel[1] = cl.velocity[1];
-	vel[2] = 0;
-	speed = VectorLength (vel);
-	if (speed > maxspeed)
-		maxspeed = speed;
-
-	/* update display value every 0.1 seconds */
-	if (realtime - lasttime >= 0.1)
-	{
-		display_speed = maxspeed;
-		maxspeed = 0;
-		lasttime = realtime;
-	}
-	if (display_speed < 0)
-		return;
-
-	sprintf (st, "%d", (int)display_speed);
-	x = vid.width - strlen(st) * 8 - 8;
-	y = vid.height - sb_lines - 8;
-	if (scr_showfps.integer)
-		y -= 8;
-	if (scr_showclock.integer)
-		y -= 8;
-	Draw_String (x, y, st);
-}
+#include "scr_readouts.inc"
 
 /*
 ==============
@@ -1202,12 +1075,14 @@ WritePCXfile
 */
 static int WritePCXfile (const char *filename, byte *data, int width, int height, int rowbytes, byte *palette)
 {
+	const int pad = width & 1;	// PCX scanlines must be even
 	int	i, j;
 	size_t	length;
 	pcx_t	*pcx;
 	byte	*pack;
 
-	pcx = (pcx_t *) Hunk_TempAlloc (width*height*2+1000);
+	// Header, worst case (every pixel escaped) plus literal row padding, VGA palette.
+	pcx = (pcx_t *) Hunk_TempAlloc (128 + (width * 2 + pad) * height + 1 + 768);
 	if (pcx == NULL)
 	{
 		Con_Printf("%s: not enough memory\n", __thisfunc__);
@@ -1216,7 +1091,7 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 
 	pcx->manufacturer = 0x0a;	// PCX id
 	pcx->version = 5;		// 256 color
-	pcx->encoding = 1;		// uncompressed
+	pcx->encoding = 1;		// RLE
 	pcx->bits_per_pixel = 8;	// 256 color
 	pcx->xmin = 0;
 	pcx->ymin = 0;
@@ -1225,8 +1100,9 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 	pcx->hres = LittleShort((short)width);
 	pcx->vres = LittleShort((short)height);
 	memset (pcx->palette, 0, sizeof(pcx->palette));
+	pcx->reserved = 0;
 	pcx->color_planes = 1;		// chunky image
-	pcx->bytes_per_line = LittleShort((short)width);
+	pcx->bytes_per_line = LittleShort((short)(width + pad));
 	pcx->palette_type = LittleShort(2);	// not a grey scale
 	memset (pcx->filler, 0, sizeof(pcx->filler));
 
@@ -1245,6 +1121,8 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 				*pack++ = *data++;
 			}
 		}
+		if (pad)
+			*pack++ = 0;
 
 		data += rowbytes - width;
 	}
@@ -1850,6 +1728,8 @@ void SCR_UpdateScreen (void)
 	if (!scr_initialized || !con_initialized)
 		return;		// not initialized yet
 
+	SCR_UpdateZoom ();
+
 //
 // check for vid changes
 //
@@ -1932,6 +1812,8 @@ void SCR_UpdateScreen (void)
 #endif	/* H2W */
 	else
 	{
+		int occupied = 0;
+
 		if (crosshair.integer && !cls.demoplayback)
 			Draw_Crosshair();
 
@@ -1941,14 +1823,17 @@ void SCR_UpdateScreen (void)
 			SCR_DrawNet();
 			SCR_DrawTurtle();
 			SCR_DrawPause();
-			Sbar_Draw();
+			occupied = Sbar_Draw();
 		}
 		SCR_DrawDemoBar ();
 		GL_SetCanvas (CANVAS_DEFAULT);
 		SCR_CheckDrawCenterString();
-		SCR_DrawFPS();
-		SCR_DrawClock();
-		SCR_DrawSpeed();
+		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer)
+		{
+			scr_readouts_t corner = SCR_ReadoutCorner (vid.width, vid.height, vid.width, vid.height,
+								  UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT, occupied);
+			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
+		}
 		SCR_DrawDevStats();
 
 		Plaque_Draw(plaquemessage, false);

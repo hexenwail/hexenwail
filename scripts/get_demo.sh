@@ -43,7 +43,7 @@ die () {
 
 [ -d "$dest" ] || die "no such directory: $dest"
 
-if [ -e "$dest/data1/pak0.pak" ]; then
+if [ -e "$dest/data1/pak0.pak" ] || [ -L "$dest/data1/pak0.pak" ]; then
 	die "$dest/data1/pak0.pak already exists -- refusing to overwrite it.
 Remove that data1 directory first if you really want to replace it."
 fi
@@ -71,7 +71,7 @@ command -v tar >/dev/null 2>&1 || die 'need tar to unpack.'
 
 # --- fetch -----------------------------------------------------------------
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/hexenwail-demo.XXXXXX") || die 'mktemp failed'
+work=$(mktemp -d "$dest/hexenwail-demo.XXXXXX") || die 'mktemp failed'
 trap 'rm -rf "$work"' EXIT INT TERM
 
 echo "Downloading the Hexen II demo (13 MB) from the uHexen2 project..."
@@ -95,7 +95,27 @@ tar -xzf "$work/$TARBALL" -C "$work" --strip-components=1 "$MEMBER" \
 	|| die "could not extract $MEMBER from the archive."
 [ -f "$work/data1/pak0.pak" ] || die 'archive did not contain data1/pak0.pak.'
 
-mv "$work/data1" "$dest/data1" || die "could not move data1 into $dest"
+# Moving data1 into an existing data1 would nest it. Check for conflicts
+# before installing anything and make the game discoverable last.
+mkdir -p "$dest/data1"
+for item in "$work/data1/"*; do
+	target=$dest/data1/${item##*/}
+	if [ -e "$target" ] || [ -L "$target" ]; then
+		die "$target already exists -- refusing to overwrite it."
+	fi
+done
+
+install_item () {
+	# A second installer could have won the race after preflight.
+	# Some versions of mv -n report success even when they skipped a file.
+	mv -n "$1" "$dest/data1/"
+	[ ! -e "$1" ] || die "could not install ${1##*/} without overwriting existing data."
+}
+
+for item in "$work/data1/"*; do
+	[ "${item##*/}" = pak0.pak ] || install_item "$item"
+done
+install_item "$work/data1/pak0.pak"
 
 cat <<EOF
 

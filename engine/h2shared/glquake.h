@@ -438,8 +438,17 @@ extern	cvar_t	r_waterwarp;
 extern	cvar_t	r_fullbright;
 extern	cvar_t	r_lightmap;
 extern	cvar_t	r_shadows;
+extern	cvar_t	gl_shadowalpha, gl_shadowstencil;
 extern	cvar_t	r_mirroralpha;
 extern	cvar_t	r_wateralpha;
+extern	cvar_t	r_brush_alpha, r_model_alpha, r_fx_alpha;
+
+/* Negative keeps Hexen II's shared water/entity slider. */
+static inline float R_TranslucentAlpha (float value)
+{
+	return value < 0 ? r_wateralpha.value : (value > 1 ? 1 : value);
+}
+
 extern	cvar_t	r_litwater;
 extern	cvar_t	r_skyalpha;
 extern	cvar_t	r_dynamic;
@@ -453,7 +462,6 @@ extern	cvar_t	r_viewmodel_fov;
 extern	cvar_t	r_menupanel_dist;
 extern	cvar_t	r_menupanel_lift;
 qboolean R_IsMenuPanel (entity_t *e);
-extern	cvar_t	cl_gun_fovscale;
 extern	cvar_t	cl_gun_x;		/* viewmodel offsets, uhexen2-a5nn.16 */
 extern	cvar_t	cl_gun_y;
 extern	cvar_t	cl_gun_z;
@@ -499,6 +507,9 @@ extern	cvar_t	r_external_textures;
 void R_TextureExternal_Deprecated (cvar_t *var);	/* uhexen2-yz1b */
 extern	cvar_t	r_texture_external;
 extern	cvar_t	r_texture_external_hud;
+void Draw_ExternalHud_f (cvar_t *var);	/* re-applies the font/conback overrides (#785) */
+void Draw_ApplyExternalFonts (void);	/* also after every map-texture purge (#785) */
+void Draw_CheckStaticSet (const char *where);	/* warns if a rebuild != gl_texlevel (#785) */
 extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss sidecars (uhexen2-mfql) */
 extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;

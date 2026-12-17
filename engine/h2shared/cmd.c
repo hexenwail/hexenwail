@@ -19,12 +19,12 @@
  */
 
 #include "quakedef.h"
+#include "cfgshare.h"
 
 #define	MAX_ALIAS_NAME	32
 #define	MAX_ARGS	80
 
 static sizebuf_t	cmd_text;
-//static byte	cmd_text_buf[8192];
 
 cmd_source_t	cmd_source;
 
@@ -84,8 +84,9 @@ Cbuf_Init
 */
 void Cbuf_Init (void)
 {
-//	SZ_Init (&cmd_text, cmd_text_buf, sizeof(cmd_text_buf));
-	SZ_Init (&cmd_text, NULL, 8192);
+	/* exec inserts the entire config ahead of pending commands. Allow for
+	 * archived switches from multiple mods as well as bindings and cvars. */
+	SZ_Init (&cmd_text, NULL, 64 * 1024);
 }
 
 
@@ -169,7 +170,7 @@ void Cbuf_Execute (void)
 {
 	int		i;
 	char	*text;
-	char	line[1024];
+	char	line[CMD_LINE_SIZE];
 	int		quotes;
 
 	while (cmd_text.cursize)
@@ -321,8 +322,11 @@ void Cmd_StuffCmds_f (void)
  * default.cfg: "reset to defaults" in the options menu and a gamedir change.
  *
  * Keep this minimal -- only defaults the engine has genuinely replaced.  Set
- * cfg_enginedefaults 0 (from the command line, since it is read before
- * autoexec.cfg runs) for the unmodified retail defaults.
+ * cfg_enginedefaults 0 for the unmodified retail defaults on the later
+ * default.cfg runs (reset to defaults, gamedir change).  It cannot reach the
+ * startup one: hexen.rc runs "exec default.cfg" before config.cfg,
+ * autoexec.cfg and stuffcmds (where "+" commands land), and
+ * CFG_ReadCvarOverrides does not pre-read this cvar.
  */
 static cvar_t	cfg_enginedefaults = {"cfg_enginedefaults", "1", CVAR_NONE};
 
@@ -337,21 +341,75 @@ static const char cmd_engine_defaults[] =
 	"alias zoom_out \"togglezoom\"\n"
 ;
 
-#ifdef __EMSCRIPTEN__
-/*
- * Fallback for a missing hexen.rc, which on the web is the normal case.
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+/* Music Type "ALL CODECS", over Raven's "bgmtype cd".  CD ONLY plays a real
+ * disc only on Linux (cd_linux.c); the Windows, macOS and web builds take
+ * cd_sdl.c, which falls back to cd_null.c, so there CD ONLY is just the
+ * music/trackNN.<ext> fallback, and that hands a Portals map Hexen II's rips
+ * whenever they are the only ones installed.  "midi" plays the music each map
+ * names, as music/<name>.<ext> when ripped and the original MIDI otherwise.
  *
- * hexen.rc is a loose file in every retail install and is in none of the paks,
- * so the browser build only gets one if the player imports a whole data1 folder
- * -- a ZIP of the paks, which is what the launcher asks for, carries no such
- * file.  Losing it is not a small degradation: nothing execs default.cfg, so
- * Key_Init's console/pause/gamepad binds are the entire keyboard and the game
- * cannot be played, and nothing execs config.cfg, so last session's settings
- * are written and never read back.
+ * Only after Raven's own default.cfg (Cmd_IsRetailDefaultCfg): a mod that ships
+ * a default.cfg choosing bgmtype keeps its choice.  Servers have no music
+ * cvars, and a no-sound client keeps the null drivers' own defaults.  #786. */
+static const char cmd_engine_music_defaults[] =
+	"bgmtype midi\n"
+	"bgm_extmusic 1\n"
+;
+
+/* Around config.cfg: bgm_cfgversion reads 0 unless the file sets it, and
+ * bgm_cfgmigrate (snd_dma.c) moves an older file's "bgmtype cd" to ALL CODECS
+ * once.  Every config.cfg saved before #786 carried Raven's cd whether the
+ * player chose it or not.  #819. */
+static const char cmd_config_music_pre[] = "bgm_cfgversion 0\n";
+static const char cmd_config_music_post[] = "bgm_cfgmigrate\n";
+
+/* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
+ * data1/pak0.pak of v1.11 (byte-identical in the Nov. 1997 demo's pak0),
+ * portals/pak3.pak, and the Aug. 1997 demo's data1/pak0.pak (sourceforge
+ * uhexen2 Hexen2Demo-Aug.1997, linux-i586 tgz sha256 86e46973...16d92c2).
+ * The Aug. demo's sets "bgmtype midi" rather than cd, so it already starts
+ * on ALL CODECS; recognising it makes "reset to defaults" after MIDI ONLY
+ * land on ALL CODECS there too, as it does on retail data.  #790.  The
+ * lengths are the content marks quakefs.c records. */
+static const struct
+{
+	size_t		len;
+	unsigned int	fnv1a;
+} cmd_retail_defaultcfg[] =
+{
+	{ 2793, 0x203a21ddu },
+	{ 3164, 0xf64724a0u },
+	{ 2646, 0x552c3693u },
+};
+
+static qboolean Cmd_IsRetailDefaultCfg (const char *text)
+{
+	size_t		i, len = strlen(text);
+	unsigned int	h = 2166136261u;
+
+	for (i = 0; i < len; i++)
+	{
+		h ^= (unsigned char)text[i];
+		h *= 16777619u;
+	}
+	for (i = 0; i < sizeof(cmd_retail_defaultcfg) / sizeof(cmd_retail_defaultcfg[0]); i++)
+	{
+		if (cmd_retail_defaultcfg[i].len == len && cmd_retail_defaultcfg[i].fnv1a == h)
+			return true;
+	}
+	return false;
+}
+#endif	/* !SERVERONLY && !_NO_SOUND */
+
+#ifndef SERVERONLY
+/*
+ * A PAK-only install lacks the loose hexen.rc, on desktop as well as
+ * on the web. Without its exec chain the client has no default bindings,
+ * never reads saved settings and ignores +commands.
  *
  * This is retail data1/hexen.rc verbatim, less the startdemos line that ships
- * commented out there (and in the mission pack's copy) -- the web build has no
- * more business autoplaying demos at startup than the desktop one does.
+ * commented out there and in the mission pack's copy.
  * uhexen2-g2i8
  */
 static const char cmd_builtin_hexenrc[] =
@@ -362,7 +420,7 @@ static const char cmd_builtin_hexenrc[] =
 	"menu_main\n"
 	"stuffcmds\n"
 ;
-#endif	/* __EMSCRIPTEN__ */
+#endif	/* !SERVERONLY */
 
 /*
 ===============
@@ -371,7 +429,7 @@ Cmd_StartupScript
 */
 const char *Cmd_StartupScript (void)
 {
-#ifdef __EMSCRIPTEN__
+#ifndef SERVERONLY
 /* Asked of the current searchpath, so a player who did import a real hexen.rc
  * still gets theirs, and a gamedir change re-asks for the new gamedir (the
  * mission pack ships its own copy next to pak3.pak). */
@@ -392,6 +450,7 @@ Cmd_Exec_f
 static void Cmd_Exec_f (void)
 {
 	char	*f;
+	char	cfgpath[MAX_OSPATH];
 	int		mark;
 
 	if (Cmd_Argc () != 2)
@@ -402,7 +461,12 @@ static void Cmd_Exec_f (void)
 
 	// FIXME: is this safe freeing the hunk here???
 	mark = Hunk_LowMark ();
-	f = (char *)FS_LoadHunkFile (Cmd_Argv(1), NULL);
+	/* config.cfg in the mission pack is data1's, not the searchpath's first
+	 * hit: see cfgshare.h. */
+	if (FS_SharedConfigPath (Cmd_Argv(1), false, cfgpath, sizeof(cfgpath)))
+		f = (char *)FS_LoadHunkFileFromOSPath (cfgpath);
+	else
+		f = (char *)FS_LoadHunkFile (Cmd_Argv(1), NULL);
 	if (!f)
 	{
 		Con_Printf ("couldn't exec %s\n",Cmd_Argv(1));
@@ -410,11 +474,28 @@ static void Cmd_Exec_f (void)
 	}
 	Con_Printf ("execing %s\n", Cmd_Argv(1));
 
-/* Two inserts, defaults first: Cbuf_InsertText prepends, so the file body ends
- * up ahead of the engine defaults, which end up ahead of the rest of the
- * buffer.  Order is default.cfg -> engine defaults -> config.cfg. */
+/* Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
+ * body ends up ahead of the engine defaults (zoom, then music), which end up
+ * ahead of the rest of the buffer.  Order is default.cfg -> engine defaults ->
+ * config.cfg. */
 	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "default.cfg"))
+	{
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+		if (Cmd_IsRetailDefaultCfg(f))
+			Cbuf_InsertText (cmd_engine_music_defaults);
+#endif
 		Cbuf_InsertText (cmd_engine_defaults);
+	}
+#if !defined(SERVERONLY) && !defined(_NO_SOUND)
+	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "config.cfg"))
+	{	/* pre -> config.cfg -> post, inserted in reverse */
+		Cbuf_InsertText (cmd_config_music_post);
+		Cbuf_InsertText (f);
+		Cbuf_InsertText (cmd_config_music_pre);
+		Hunk_FreeToLowMark (mark);
+		return;
+	}
+#endif
 
 	Cbuf_InsertText (f);
 	Hunk_FreeToLowMark (mark);

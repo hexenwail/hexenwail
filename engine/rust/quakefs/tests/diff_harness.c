@@ -94,6 +94,7 @@
 #define FS_OpenFile		CAT(IMPL, FS_OpenFile)
 #define FS_OpenFile_Silent	CAT(IMPL, FS_OpenFile_Silent)
 #define FS_FileExists		CAT(IMPL, FS_FileExists)
+#define FS_DirectoryExists	CAT(IMPL, FS_DirectoryExists)
 #define FS_FileExistsInPak	CAT(IMPL, FS_FileExistsInPak)
 #define FS_FileInGamedir	CAT(IMPL, FS_FileInGamedir)
 #define FS_LastFileSource	CAT(IMPL, FS_LastFileSource)
@@ -218,6 +219,8 @@ static void normalize_diag(char *buf)
 static int err_armed;
 static int err_calls;
 static char err_buf[1024];
+/* Everything CON_Printf printed in this case, for check()s on the wording. */
+static char con_log[16384];
 
 void CON_Printf(unsigned int flags, const char *fmt, ...)
 {
@@ -230,6 +233,8 @@ void CON_Printf(unsigned int flags, const char *fmt, ...)
 	normalize_diag(err_buf);
 	rec_int(0x9911);
 	rec_str(err_buf);
+	if (strlen(con_log) + strlen(err_buf) < sizeof con_log)
+		strcat(con_log, err_buf);
 }
 
 FUNC_NORETURN void Sys_Error(const char *fmt, ...)
@@ -673,10 +678,9 @@ static void write_zip_variant(const char *path, int variant)
 	write_bytes(path, buf, n);
 }
 
-/* A pk3 shaped like the Nov. 1997 demo's pak0 repacked (#130): the members
- * mark_data1_pak0[] and mark_data1_demo[] look for, at their sizes, padded
- * with one-byte fillers to `members` entries.  Identification reads only the
- * central directory, so the payloads are zeros; the CRCs are still right. */
+/* Synthetic Raven pk3s (#130): the marked members at their sizes, padded
+ * with one-byte fillers.  Identification reads only the central directory,
+ * so the payloads are zeros; the CRCs are still right. */
 static unsigned long crc32_zeros(size_t n)
 {
 	unsigned long c = 0xFFFFFFFFUL;
@@ -689,9 +693,14 @@ static unsigned long crc32_zeros(size_t n)
 	return c ^ 0xFFFFFFFFUL;
 }
 
+struct pk3_mark { const char *name; size_t size; };
+
+static void write_marked_pk3(const char *path, int members,
+			     const struct pk3_mark *marks, int nmarks, int mutant);
+
 static void write_demo_pk3(const char *path, int members)
 {
-	static const struct { const char *name; size_t size; } marks[] = {
+	static const struct pk3_mark marks[] = {
 		{ "maplist.txt", 193 }, { "puzzles.txt", 1131 },
 		{ "default.cfg", 2793 }, { "gfx.wad", 10732 },
 		{ "gfx/palette.lmp", 768 }, { "maps/demo1.bsp", 1896452 },
@@ -699,50 +708,7 @@ static void write_demo_pk3(const char *path, int members)
 		{ "models/h_nec.mdl", 8052 }, { "models/castrch.mdl", 16996 },
 		{ "gfx/menu/netp2.lmp", 7760 }
 	};
-	const int nmarks = (int)(sizeof marks / sizeof marks[0]);
-	unsigned char hdr[512], *central;
-	static unsigned char zeros[65536];
-	size_t cd = 0, off = 0, left;
-	unsigned long crc;
-	char name[64];
-	int i;
-	FILE *f = fopen(path, "wb");
-
-	if (!f) {
-		fprintf(stderr, "harness: cannot write %s\n", path);
-		exit(2);
-	}
-	central = malloc((size_t)members * 128);
-	for (i = 0; i < members; i++) {
-		size_t size, n;
-
-		if (i < nmarks) {
-			snprintf(name, sizeof name, "%s", marks[i].name);
-			size = marks[i].size;
-		} else {
-			snprintf(name, sizeof name, "filler/%04d.txt", i);
-			size = 1;
-		}
-		crc = crc32_zeros(size);
-		/* zip_local copies the payload too; write the header alone and
-		 * stream the zeros after it. */
-		n = zip_local(hdr, name, zeros, 0, size, crc, 0);
-		put32(hdr + 18, (unsigned long)size);	/* compressed size */
-		fwrite(hdr, 1, n, f);
-		for (left = size; left; left -= (left < sizeof zeros ? left : sizeof zeros))
-			fwrite(zeros, 1, left < sizeof zeros ? left : sizeof zeros, f);
-		cd += zip_central(central + cd, name, off, size, size, crc, 0);
-		off += n + size;
-	}
-	fwrite(central, 1, cd, f);
-	put32(hdr, 0x06054b50UL);
-	put16(hdr + 4, 0); put16(hdr + 6, 0);
-	put16(hdr + 8, (unsigned int)members); put16(hdr + 10, (unsigned int)members);
-	put32(hdr + 12, (unsigned long)cd); put32(hdr + 16, (unsigned long)off);
-	put16(hdr + 20, 0);
-	fwrite(hdr, 1, 22, f);
-	fclose(f);
-	free(central);
+	write_marked_pk3(path, members, marks, sizeof marks / sizeof marks[0], 0);
 }
 
 /* A pk3 shaped like the Aug. 1997 (0.42) demo's pak0 repacked (#130): the
@@ -751,12 +717,17 @@ static void write_demo_pk3(const char *path, int members)
  * first marker, which must drop the identification entirely. */
 static void write_old_demo_pk3(const char *path, int members, int mutant)
 {
-	static const struct { const char *name; size_t size; } marks[] = {
+	static const struct pk3_mark marks[] = {
 		{ "default.cfg", 2646 }, { "strings.txt", 12300 },
 		{ "gfx.wad", 112732 }, { "maps/demo1.bsp", 2440396 },
 		{ "models/h_ogre.mdl", 14900 }
 	};
-	const int nmarks = (int)(sizeof marks / sizeof marks[0]);
+	write_marked_pk3(path, members, marks, sizeof marks / sizeof marks[0], mutant);
+}
+
+static void write_marked_pk3(const char *path, int members,
+			     const struct pk3_mark *marks, int nmarks, int mutant)
+{
 	unsigned char hdr[512], *central;
 	static unsigned char zeros[65536];
 	size_t cd = 0, off = 0, left;
@@ -995,6 +966,8 @@ static void scenario_pak(void)
 	rec_int(FS_FileExistsInPak("harness.lum", &path_id));
 	rec_int(FS_FileInGamedir("harness.lum"));
 	rec_int(FS_FileExists("no-such-file.xyz", &path_id));
+	check(FS_DirectoryExists("MaPs"), "implicit directory in demo pak");
+	check(!FS_DirectoryExists("map"), "partial archive directory name");
 
 	call("load variants");
 	{
@@ -1349,6 +1322,8 @@ static void scenario_case_path(void)
 	case_file("MoveDir/Moved.txt");
 	case_file("Alpha/a.txt");
 	case_file("Beta/b.txt");
+	check(FS_DirectoryExists("casetree/subdir"), "case-folded loose directory");
+	check(!FS_DirectoryExists("casetree/plain.dat"), "loose file is not a directory");
 
 	/* A listing is kept only once its directory's stamps are more than two
 	 * whole seconds behind the clock (the racy rule), so wait that out:
@@ -1466,6 +1441,150 @@ static void scenario_case_path(void)
 	rec_getters();
 }
 
+/* Malformed paks (r37 audit, bugs 13, 21 and 22).  FS_LoadPackFile used to
+ * trust the header: dirlen = 131135 claims 2048 entries and read 63 bytes past
+ * the stack directory, a truncated pak parsed uninitialised stack, a 56-byte
+ * name with no NUL was string-copied into the entries after it, and entries
+ * with a negative length or an offset past the end were kept.  Now a bad
+ * directory or a short read costs the pak and a warning, never a Sys_Error,
+ * and a bad entry is skipped on its own.  Five paks in a userdir of the
+ * case's own, so no other case sees them.  The demo base refuses a modified
+ * data1, which the one pak with good entries is, but only once every pak is
+ * mounted, so the lookups below still see exactly what was mounted. */
+static void le32(unsigned char *p, int v)
+{
+	p[0] = (unsigned char)v;
+	p[1] = (unsigned char)(v >> 8);
+	p[2] = (unsigned char)(v >> 16);
+	p[3] = (unsigned char)((unsigned)v >> 24);
+}
+
+static void pak_entry(unsigned char *e, const char *name, size_t namelen,
+		      int filepos, int filelen)
+{
+	memset(e, 0, 64);
+	memcpy(e, name, namelen);	/* namelen 56 leaves no NUL, on purpose */
+	le32(e + 56, filepos);
+	le32(e + 60, filelen);
+}
+
+static const char badpak_payload[] = "GOOD PAYLOAD";	/* 12 bytes + NUL */
+static const char badpak_longname[] =
+	"a_name_that_uses_all_fifty_six_bytes_of_the_field_x.lum";
+
+static void write_bad_paks(const char *dir)
+{
+	unsigned char b[12 + 16 + 5 * 64];
+	char p[512];
+
+	/* pak5: dirlen 131135, the stack overflow; whole file is the header. */
+	memset(b, 0, sizeof b);
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 12);
+	le32(b + 8, 131135);
+	snprintf(p, sizeof p, "%s/pak5.pak", dir);
+	write_bytes(p, b, 12);
+
+	/* pak6: one entry's worth of dirlen, but the directory is past EOF. */
+	le32(b + 8, 64);
+	le32(b + 4, 4096);
+	snprintf(p, sizeof p, "%s/pak6.pak", dir);
+	write_bytes(p, b, 12 + 64);
+
+	/* pak7: payload at 12, directory at 28: two good entries (one with a
+	 * 56-byte unterminated name) and three bad ones. */
+	memset(b, 0, sizeof b);
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 28);
+	le32(b + 8, 5 * 64);
+	memcpy(b + 12, badpak_payload, 12);
+	pak_entry(b + 28 + 0 * 64, "good.lum", 8, 12, 12);
+	pak_entry(b + 28 + 1 * 64, badpak_longname, 56, 12, 12);
+	pak_entry(b + 28 + 2 * 64, "neglen.lum", 10, 12, -1);
+	pak_entry(b + 28 + 3 * 64, "pastend.lum", 11, 1 << 20, 12);
+	pak_entry(b + 28 + 4 * 64, "", 0, 12, 12);
+	snprintf(p, sizeof p, "%s/pak7.pak", dir);
+	write_bytes(p, b, 28 + 5 * 64);
+
+	/* pak8: eight bytes, a truncated header. */
+	snprintf(p, sizeof p, "%s/pak8.pak", dir);
+	write_bytes(p, b, 8);
+
+	/* pak9: a valid directory whose only entry is unusable. */
+	memset(b, 0, sizeof b);
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 12);
+	le32(b + 8, 64);
+	pak_entry(b + 12, "allbad.lum", 10, -5, 12);
+	snprintf(p, sizeof p, "%s/pak9.pak", dir);
+	write_bytes(p, b, 12 + 64);
+}
+
+static void scenario_bad_paks(void)
+{
+	char dir[512];
+	long len;
+	unsigned int path_id = 0;
+	int refused;
+
+	snprintf(user, sizeof user, "%s/user-badpak", root);
+	mkdir(user, 0755);
+	path_join(dir, sizeof dir, user, "data1");
+	mkdir(dir, 0755);
+	write_bad_paks(dir);
+
+	con_log[0] = '\0';
+	err_armed = 1;
+	refused = setjmp(err_env) != 0;
+	if (!refused) {
+		parms_init();
+		FS_Init();
+	}
+	call(refused ? "FS_Init refused (modified demo)" : "FS_Init returned");
+	check(err_calls == 0 || strstr(err_buf, "modified games") != NULL,
+	      "bad-paks: Sys_Error for something other than the modified check: %s",
+	      err_buf);
+	err_armed = 0;
+
+	check(strstr(con_log, "pak5.pak has a bad directory (dirlen: 131135, dirofs: 12), ignored") != NULL,
+	      "bad-paks: the dirlen overflow was not refused");
+	check(strstr(con_log, "pak6.pak has a bad directory (dirlen: 64, dirofs: 4096), ignored") != NULL,
+	      "bad-paks: a directory past EOF was not refused");
+	check(strstr(con_log, "pak8.pak is not a packfile, ignored") != NULL,
+	      "bad-paks: a truncated header was not refused");
+	check(strstr(con_log, "pak9.pak: entry allbad.lum lies outside the packfile, skipped") != NULL
+	      && strstr(con_log, "pak9.pak has no usable files, ignored") != NULL,
+	      "bad-paks: a pak with no usable entries was kept");
+	check(strstr(con_log, "pak7.pak: entry neglen.lum lies outside the packfile, skipped") != NULL,
+	      "bad-paks: a negative filelen was kept");
+	check(strstr(con_log, "pak7.pak: entry pastend.lum lies outside the packfile, skipped") != NULL,
+	      "bad-paks: an entry past EOF was kept");
+	check(strstr(con_log, "pak7.pak: entry 4 has no name, skipped") != NULL,
+	      "bad-paks: a nameless entry was kept");
+	check(strstr(con_log, "pak7.pak (2 files)") != NULL,
+	      "bad-paks: pak7 should mount with exactly its two good entries");
+
+	call("look up what pak7 kept and what it skipped");
+	len = FS_OpenFile("good.lum", NULL, &path_id);
+	rec_long(len);
+	check(len == 12, "bad-paks: good.lum length %ld, want 12", len);
+	len = FS_OpenFile(badpak_longname, NULL, &path_id);
+	rec_long(len);
+	check(len == 12, "bad-paks: the 56-byte name was not found (%ld)", len);
+	{
+		byte *p = FS_LoadMallocFile("good.lum", &path_id);
+		check(p && !strcmp((char *)p, badpak_payload), "bad-paks: good.lum content");
+		if (p) { rec_str((char *)p); free(p); } else rec_int(-1);
+	}
+	rec_long(FS_OpenFile("neglen.lum", NULL, &path_id));
+	rec_long(FS_OpenFile("pastend.lum", NULL, &path_id));
+	rec_long(FS_OpenFile("allbad.lum", NULL, &path_id));
+	check(FS_OpenFile("neglen.lum", NULL, &path_id) < 0
+	      && FS_OpenFile("pastend.lum", NULL, &path_id) < 0
+	      && FS_OpenFile("allbad.lum", NULL, &path_id) < 0,
+	      "bad-paks: a skipped entry is still reachable");
+}
+
 /* The demo as a pk3 (#130), on a base of its own.  797 members is the demo
  * pak's count, so the archive is a whole Raven pak and FS_Init must say demo
  * and not modified; 796 is not, and anything beside it is a mod: the demo
@@ -1500,6 +1619,7 @@ static void demo_pk3_case(const char *tag, int members, int with_mod)
 	FS_Init();
 	call("FS_Init returned");
 	rec_getters();
+	check(FS_DirectoryExists("MAPS"), "%s: implicit directory in demo pk3", tag);
 	check(members == 797 && !with_mod,
 	      "%s: FS_Init accepted a modified demo", tag);
 	check((gameflags & GAME_DEMO) && !(gameflags & (GAME_MODIFIED | GAME_REGISTERED0)),
@@ -1548,6 +1668,42 @@ static void old_demo_pk3_case(const char *tag, int members, int mutant)
 
 static void scenario_old_demo_pk3(void) { old_demo_pk3_case("old-demo", 701, 0); }
 static void scenario_old_demo_pk3_mutant(void) { old_demo_pk3_case("old-demo-mutant", 701, 1); }
+
+/* Both hw/pak4 releases carry the same marks.  A different member count
+ * still identifies the content, but must set GAME_MODIFIED.  A wrong marker
+ * size must instead make hwsv reject the install, even at the right count. */
+static void hw_pk3_case(int members, int mutant, int modified)
+{
+	static const struct pk3_mark marks[] = {
+		{ "maps/hwdm1.bsp", 1066196 }, { "maps/hwdm3.bsp", 620284 },
+		{ "maps/hwdm5.bsp", 1521668 }, { "sound/taunt/taunt001.wav", 9996 },
+		{ "models/h_suc.mdl", 6268 }
+	};
+	char p[512];
+
+	path_join(p, sizeof p, user, "hw");
+	mkdir(p, 0755);
+	path_join(p, sizeof p, user, "hw/000-pak4.pk3");
+	write_marked_pk3(p, members, marks, sizeof marks / sizeof marks[0], mutant);
+
+	err_armed = 1;
+	if (setjmp(err_env)) {
+		check(mutant && strstr(err_buf, "You must have the HexenWorld data installed"),
+		      "hw/%d: unexpected refusal: %s", members, err_buf);
+		return;
+	}
+	parms_init();
+	FS_Init();
+	rec_getters();
+	check(!mutant && (gameflags & GAME_HEXENWORLD) &&
+	      !!(gameflags & GAME_MODIFIED) == modified,
+	      "hw/%d: unexpected gameflags 0x%x", members, (unsigned)gameflags);
+}
+
+static void scenario_hw_beta(void) { hw_pk3_case(98, 0, 0); }
+static void scenario_hw_latest(void) { hw_pk3_case(102, 0, 0); }
+static void scenario_hw_modified(void) { hw_pk3_case(99, 0, 1); }
+static void scenario_hw_mutant(void) { hw_pk3_case(98, 1, 0); }
 
 /* -testdata (tools/mk-synth-testgame.py): FS_Init accepts a data1 with no
  * Raven pak only with the flag AND data1/hexenwail-testdata.txt starting with
@@ -1721,10 +1877,21 @@ int main(int argc, char **argv)
 #endif
 	);
 
+	/* hwsv requires hw/ and has different modified-game rules. */
+	if (!only && QuakeFS_TargetIsH2W())
+		only = "hw-pk3";
+	if (only && !strcmp(only, "hw-pk3")) {
+		run_case("hw-beta", scenario_hw_beta);
+		run_case("hw-latest", scenario_hw_latest);
+		run_case("hw-modified", scenario_hw_modified);
+		run_case("hw-mutant", scenario_hw_mutant);
+	}
 	if (!only || !strcmp(only, "init"))
 		run_case("init", scenario_init);
-	if (!only || !strcmp(only, "pak"))
+	if (!only || !strcmp(only, "pak")) {
 		run_case("pak", scenario_pak);
+		run_case("bad-paks", scenario_bad_paks);
+	}
 	if (!only || !strcmp(only, "zip"))
 		run_case("zip", scenario_zip);
 	if (!only || !strcmp(only, "lists"))

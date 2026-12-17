@@ -51,7 +51,10 @@ models' dynamic lights asking whether the light can see them (#97, `r_main.c`), 
 loader and the missing-precache placeholder (`model.{c,h}`), and the #104 cvar
 flags (`r_main.c`). `git log` on each file has the full list. Engine-wide work has also reached six that came back byte for
 byte:
-- `r_alias.c`: misc_modelpimp effect flags (#70);
+- `r_alias.c`: misc_modelpimp effect flags (#70) and **Game → Gun FOV Scale**
+  (`cl_gun_fovscale`, #923). Above `fov 90`, this slider blends from no
+  correction to keeping the first-person weapon at its 90° size (the default).
+  It does not change the world view;
 - `r_draw.c`: the unified brush-state classification, and the poly count moved
   after the zero-alpha visibility check;
 - `r_efrag.c`: devstats;
@@ -105,6 +108,20 @@ Their declarations are in `engine/h2shared/soft_web.h` and
 
 ### r_soft_web.c
 
+In **Display → Rendering**, **Particles** turns particle drawing on or off
+without changing the shape. In the console, `r_particles 1` draws round
+particles, `r_particles 2` draws squares, and `r_particles 0` turns them off.
+Both renderers share the saved shape (`gl_particles 1` for round, `0` for
+square) and on/off switch (`r_drawparticles`). Very small particles look
+the same in both styles.
+
+**Muzzle Flashes** controls the muzzle light and acid flash sprite.
+**Wall Torch DLs** controls
+dynamic lights on live torch entities, including models added through
+[`r_dlight_model_list`](../MODELPIMP.md#adding-your-own-light-casting-models-r_dlight_model_list).
+It does not change baked lighting on static scenery. The software renderer
+has no glow orbs or glow intensity setting.
+
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
   build (`gl_rmain.c`), and the client honours them. So does `r_dlight_occlusion`
@@ -112,11 +129,15 @@ Their declarations are in `engine/h2shared/soft_web.h` and
   make the GL renderer's one-sided test, and `r_light.c` and `r_main.c` ask the
   shared `r_dlightvis.c` whether the light can see the surface or model, so a
   dynamic light stops at the wall it stands against, and at any other, here too. The GPU-only ones (`gl_fxaa`,
-  `r_hdr`, `r_softemu`, `r_softemu_mdl_warp`, `scr_demobar_timeout`, ...) exist so
+  `r_hdr`, `r_softemu`, `r_softemu_mdl_warp`, ...) exist so
   shared code links, and the other four `r_softemu_*` sub-cvars only so a GL
   config round-trips; the menu
   rows that drive them are hidden under `WEBSOFT`. `R_SoftWebInitCvars` registers them from
   `VID_Init`, before config execution, which the fork declared but never called.
+- **Demo playback.** `scr_demobar_timeout` sets how many seconds the bar stays
+  visible after playback activity. The text, progress indicator and background
+  fade together over the last half-second. Set it to 0 to keep the bar visible
+  or -1 to hide it.
 - **PimpModel overrides.** The `pimp_override_t` table `model.h` declares
   renderer-owned. It must behave exactly like `gl_rmain.c`'s copy, because QuakeC
   drives it through `pr_cmds.c`/`pr_edict.c`.
@@ -127,6 +148,13 @@ Their declarations are in `engine/h2shared/soft_web.h` and
   classic two-layer scrolling sky (`r_sky.c`, `d_sky.c`). `Mod_ReuploadAliasSkins`
   does nothing because software skins are never uploaded anywhere. The water-warp
   preview calls are no-ops: `d_scan.c` warps during rasterization.
+
+### Zoom
+
+Bind a key to `+zoom` to zoom while held, or to `togglezoom` to switch
+between views. `zoom_fov` sets the target angle (default 30°, range 10–130°
+in software). `zoom_speed` defaults to 8; set it to 0 for an instant change.
+Mouse and gyro sensitivity follow the zoom, as in WebGL2.
 
 ### One config, two builds: cvar defaults
 
@@ -154,11 +182,12 @@ dropped the player's GL values. In the other direction, `gl_extra_dynamic_lights
 was archived here and is not archived in the GL build. It now matches GL, so its
 value no longer persists in either build.
 
-`tools/test_soft_cvar_defaults.py` fails on any of these. The one listed
-exception is `r_waterwarp`: one Water Warp row, implemented twice, defaulting on
-in the restored `r_main.c` (as shipped) and off in the GL build. By the rule
-above, the software build's "on" takes effect only in a config the GL build has
-never written. That makes it a policy question, not a fix.
+`tools/test_soft_cvar_defaults.py` fails on any archive flag mismatch for
+shared cvars. It allows just two differences in defaults:
+- `r_waterwarp` starts on (`1`) in software and off (`0`) in WebGL2. The
+  first build to save the setting decides it for both.
+- `r_renderer` identifies the running backend (`software` or `gles`), not a
+  preference that switches the running build.
 
 **An archived cvar only one build registers: erased by the other.** The other
 build never writes it, so whenever a session there saves `config.cfg` -- in
@@ -166,7 +195,7 @@ practice every session, since loading the config marks it changed and
 `Host_WriteConfiguration` then flushes it -- the cvar is dropped. The
 gate counts these without failing (`python3 tools/test_soft_cvar_defaults.py -v`
 lists them), and they are a known, accepted cost (#362, below):
-- 91 that only the webgl2 build archives: `zoom_fov`, `r_viewmodel_fov`,
+- Settings only the WebGL2 build archives include `r_viewmodel_fov`,
   `gl_texturemode`, `scr_conscale`, `scr_pixelaspect`, the `vid_*` window
   settings, most of the GL renderer's options (`showclock` and
   `scr_showspeed` left this list when the software build gained the readouts,
@@ -180,7 +209,7 @@ webgl2 alone, and the software build is for development and for comparing
 against the original renderer. So running both against one `/persistent` tree
 costs settings, in both directions, and that is acceptable:
 
-- a software session drops the 92 webgl2-only settings above from
+- a software session drops the webgl2-only settings above from
   `config.cfg`, and the next webgl2 session starts them at their defaults;
 - a webgl2 session drops the software build's 4.
 
@@ -213,8 +242,17 @@ ordered stipple, plus colormap darkening.
   draws land in the wrong place.
 - `SCR_CalcUIScale` is always 1 and `SCR_GuiSize` is the framebuffer: the UI is
   drawn unscaled into an image the presenter then scales as a whole.
+- `cl_crossx` and `cl_crossy` move the crosshair in render pixels. With
+  `crosshair 2`, dots beyond the screen edge disappear rather than wrapping
+  to another row.
 - `Draw_FillAlpha` and `Draw_SetCharacterAlpha` stipple partial alpha;
   `Draw_FlushCharBatch` is a no-op, since glyphs go straight to the framebuffer.
+- In **Misc / HUD**, **Console Alpha** (`scr_conalpha`) sets how much of the
+  game the console background covers. **Console Bright** (`scr_conbrightness`)
+  darkens or brightens the background without changing the text. Both default
+  to 1. **Console Blend** (`contrans`) still selects the classic Opaque, Light
+  or Clear blend for the covered pixels. With no game behind it, the console
+  stays opaque.
 
 ### vid_soft_web.c
 
@@ -234,9 +272,17 @@ inside the rasterizer's `MAXWIDTH`/`MAXHEIGHT` (1280x1024, `r_shared.h`). They a
 render resolutions, not display modes: the canvas always runs at the panel's
 full device resolution and the presenter scales the image to it.
 
+In **Options → Display**, change **Canvas Aspect**, **Resolution** or **Scale
+Filter** without restarting. The filter scales the whole frame, including the
+HUD and menus, rather than individual textures. **FPS Limit** caps the game
+below the browser's own frame rate; **Show FPS** displays the measured rate.
+
 - `vid_soft_mode 0` (the default) picks automatically, `1`..`10` pins a rung (a
   pinned rung larger than the canvas is scaled down), and `vid_softmode` with no
   argument lists them.
+  At 320x240, the Rendering, Misc / HUD and Game Options menus move their
+  rows up to keep the last setting and search prompt on screen. Game Options
+  drops the decorative banner to make room.
 - **Auto** (`VID_AutoMode`) considers rungs of at most 1024x768 pixels
   (`AUTO_MAX_PIXELS`: the rasterizer is single-threaded on the main wasm thread,
   so pixel count is the frame budget, and that is what an M1-class core sustains
@@ -303,17 +349,15 @@ extra steps. These keep this one alive:
 - **It links.** Shared code names renderer-policy symbols directly, so a cvar the
   GL renderer gains and the software build lacks is a link error there.
 - **Its cvars match the GL build's.** `tools/test_soft_cvar_defaults.py`
-  (lint.yml): every cvar a software-only file defines, default and archive flag,
-  against the GL definition; see [above](#one-config-two-builds-cvar-defaults).
+  (extended.yml) compares defaults and archive flags for cvars both builds
+  register; see [above](#one-config-two-builds-cvar-defaults).
 - **Its menus are honest, where they say so.** `tools/menu_soft_parity.py`
-  (lint.yml) catches what the linker cannot: a menu row whose cvar no software
+  (extended.yml) catches what the linker cannot: a menu row whose cvar no software
   translation unit reads. It checks each menu group that has a `WEBSOFT` arm:
   every row must be either hidden by that arm or listed as `soft-ok`, and every
-  `soft-ok` row must reach a live reader. A group with no `WEBSOFT` arm is not
-  checked. The Display group is one: its Preset row still writes GPU-only cvars in
-  this build (`uhexen2-ibnq.7` in [`../BACKLOG.md`](../BACKLOG.md)).
-- **Model effects match.** `tools/test_software_model_flags.py` (lint.yml) pins
-  `r_alias.c` to the GL renderer's handling of `EF_SPIN` and `EF_FLOAT`.
+  `soft-ok` row must reach a live reader. Reading a setting to display its value
+  or toggle it does not count. A group with no `WEBSOFT` arm is not checked.
+  Display presets may also write GPU-only settings for use by the GL build.
 - **The launcher asks for what this build needs.** CMake writes the
   configuration to `hexenwail-renderer.txt`; `scripts/wasm-assemble-artifact.sh`
   stamps it into the site's `web/app.js` as `BUILD_RENDERER_STAMP`. For a software
@@ -348,11 +392,11 @@ These follow from the design rather than being bugs:
 - no multithreading: the rasterizer runs on the main wasm thread, which is why
   auto mode stops at 1024x768.
 
-The Graphics menu's Center Print BG, Show Speed and Show Clock rows work here:
-`screen.c` draws the clock and speed readouts stacked above `showfps` as
-`gl_screen.c` does, and the centerprint background through `Draw_FillAlpha`'s
-stipple (#329).
+The Graphics menu's Show Speed and Show Clock readouts stack above `showfps`.
+Wall-clock modes put host uptime on a separate line between the clock and
+speed. Readouts sit beside the status bar where they fit and above the
+skulls on narrower screens. Center Print BG uses the same stipple as other
+translucent panels.
 
-Open work on this configuration: the Software Graphics menu's remaining hidden
-rows (#329), the Display Preset row (`uhexen2-ibnq.7`), and the demo playback bar
-(#123).
+The remaining hidden Graphics rows are for UI scaling, coloured lightmaps,
+model overbright and glow, none of which the classic rasterizer supports.

@@ -174,9 +174,13 @@ runs:
         # install and flatpak-builder's own unprivileged `flatpak --system
         # update`, that update needs to deploy and fails on polkit.  Saving
         # runs widen the window by the staging copy.  A re-run fixes it.
+        #
+        # The remote is added by scripts/flathub-remote-add.sh, which falls
+        # back to the repo URL and flathub.gpg when the .flatpakrepo
+        # descriptor cannot be fetched (it redirect-looped in December 2026).
         install_refs() {
           # shellcheck disable=SC2086
-          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo &&
+          "$GITHUB_WORKSPACE/scripts/flathub-remote-add.sh" sudo flatpak --system &&
             sudo flatpak install -y --noninteractive --or-update --no-related flathub $REFS
         }
         if ! install_refs; then

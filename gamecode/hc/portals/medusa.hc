@@ -199,7 +199,6 @@ void FireSnakeArrow (vector offset)
 {
 //FIXME: add a greenish particle trail?
 		self.last_attack=time;
-		makevectors(self.angles);
 //identity
         newmis=spawn();
         newmis.owner=self;
@@ -243,6 +242,8 @@ float damg;
 		else
 			self.attack_finished=time+2;
 		sound (self,CHAN_WEAPON,"medusa/attack2.wav",1,ATTN_NORM);
+		// [2026-12-14] Komi - Set Medusa's axes before the first snake can inherit another entity's up vector.
+		makevectors(self.angles);
 		FireSnakeArrow(v_up*12);
 		FireSnakeArrow(v_right*12);
 		FireSnakeArrow(v_right*-12);
@@ -548,8 +549,29 @@ void MedusaHeadDying () [++ 46 .. 105]
 		return;
 	}
 
+	// [2026-12-16] A head wedged between steep faces can keep its speed without going
+	// anywhere. Give it two full cycles (60 frames each) within 4 units of one spot.
+	// Check every frame so a long low-gravity throw can't use up the timeout in flight.
+	if(self.velocity!='0 0 0')
+	{
+		if(!self.cnt||vlen(self.origin-self.pos1)>4)
+		{
+			self.pos1=self.origin;
+			self.cnt=2*60;
+		}
+		else
+			self.cnt-=1;
+		if(!self.cnt)
+		{
+			self.velocity='0 0 0';
+			self.avelocity='0 0 0';
+			self.flags(+)FL_ONGROUND;
+		}
+	}
+
 	if(self.velocity=='0 0 0')
 	{
+		self.cnt=0;
 		if(self.size!='6 6 6')
 			setsize (self, '-3 -3 -3', '3 3 3');
 		if(!self.aflag)
@@ -802,7 +824,10 @@ float dot;
 	}
 	else if(dot<-0.3)
 	{
-		self.angle_ofs_y=-90;
+		// [2026-12-13] Hexenwail: was -90, the right side's offset, so MedusaAttacks
+		// traced her left headbutt out of her right flank: it never hit an enemy on
+		// her left, and a wall on her right made her flinch (medusa_pain) instead
+		self.angle_ofs_y=90;
 		if(action>=MEDUSA_HEADBUTT)
 			self.think=medusa_attack_left;
 		else if(action==MEDUSA_RATTLE)

@@ -27,6 +27,12 @@ extern	cvar_t		crosshair;
 extern	cvar_t		cl_crossx, cl_crossy;
 extern	cvar_t		crosshaircolor;
 
+/* The jsHexen2 TextEff blood screen (#808).  The state and cvars live with the
+ * damage hook, which every client build compiles; only the GL and SDL_GPU
+ * renderers draw it (gl_texteff.c).  texteff.h has the semantics. */
+extern	cvar_t		r_bloodscreen, r_bloodscreen_time, r_bloodscreen_alpha;
+extern	struct texteff_blood_s	v_bloodscreen;
+
 #ifdef GLQUAKE
 extern	float		v_blend[4];
 #endif
@@ -38,6 +44,7 @@ void V_Init (void);
 void V_RenderView (void);
 void V_CalcBlend (void);
 float V_CalcRoll (vec3_t angles, vec3_t velocity);
+float V_GunFovScale (void);
 void V_UpdatePalette (void);
 
 #endif	/* __HX2_VIEW_H */

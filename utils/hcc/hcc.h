@@ -92,6 +92,10 @@ typedef struct def_s
 	int	initialized;	// 1 when a declaration included "= immediate"
 	int	referenceCount;
 	struct def_s	*parentVector;
+	// An assignment's value is the variable it wrote, read where the
+	// value is used; EX_KeepReturn copies it out if code in between may
+	// write the variable again (#782).
+	qboolean	assignedValue;
 } def_t;
 
 typedef union eval_s
@@ -216,6 +220,8 @@ void	CO_GenCodeDirect (opcode_t *op, def_t *var_a, def_t *var_b, def_t *var_c);
 def_t	*CO_NewTemp (type_t *type);
 qboolean CO_WritesReturn (int first, qboolean callsOnly);
 def_t	*CO_SaveReturn (int at, type_t *type);
+qboolean CO_WritesVar (int first, int ofs, int size);
+def_t	*CO_SaveValue (int at, def_t *src);
 void	CO_PlacePool (qboolean quiet);
 def_t	*CO_ParseImmediate (void);
 void	CO_WriteAliases (const char *path);

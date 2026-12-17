@@ -1095,6 +1095,192 @@ static void boarding_case (int deck_top)
 	}
 }
 
+#ifndef SV_HW
+/* Advanced pursuit has no C reference.  Run it after the parity cases,
+ * checking where the monster actually gets with the same world and VM. */
+static void pursuit_node (int n, int axis, float dist, int front, int back)
+{
+	mclipnode_t	*node = &clipnodes[1][0][n];
+	board_plane (&planes[1][n], axis, dist);
+	node->planenum = n;
+	node->children[0] = front;
+	node->children[1] = back;
+}
+
+static void pursuit_world (int stairs, int flying)
+{
+	edict_t	*ent = &edicts[BOARD_MONSTER], *enemy = &edicts[3];
+	int	h;
+
+	gen_boarding_world (BOARD_DECK_TOP_FLUSH);
+	SV_ClearPursuit (NULL);
+	SV_UnlinkEdict (&edicts[BOARD_DECK]);
+	/* Replace the deck and its hole with a continuous floor.  On the
+	 * stairs map the straight path drops 48; only y >= 32 has treads. */
+	if (stairs)
+	{
+		pursuit_node (0, 0, 64, 1, 4);
+		pursuit_node (1, 1, 32, 2, 7);
+		pursuit_node (2, 0, 104, 3, 5);
+		pursuit_node (3, 0, 144, 7, 6);
+		pursuit_node (4, 2, 48, CONTENTS_EMPTY, CONTENTS_SOLID);
+		pursuit_node (5, 2, 32, CONTENTS_EMPTY, CONTENTS_SOLID);
+		pursuit_node (6, 2, 16, CONTENTS_EMPTY, CONTENTS_SOLID);
+		pursuit_node (7, 2, 0, CONTENTS_EMPTY, CONTENTS_SOLID);
+	}
+	else
+		pursuit_node (0, 2, 0, CONTENTS_EMPTY, CONTENTS_SOLID);
+	for (h = 0; h < MAX_MAP_HULLS; h++)
+	{
+		models[1].hulls[h].clipnodes = clipnodes[1][0];
+		models[1].hulls[h].lastclipnode = stairs ? 7 : 0;
+	}
+
+	enemy->v.solid = SOLID_SLIDEBOX;
+	VectorCopy (ent->v.mins, enemy->v.mins);
+	VectorCopy (ent->v.maxs, enemy->v.maxs);
+	VectorCopy (ent->v.size, enemy->v.size);
+	enemy->v.origin[0] = 224;
+	enemy->v.health = 100;
+	SV_LinkEdict (enemy, false);
+	ent->v.enemy = ent->v.goalentity = EDICT_TO_PROG (enemy);
+	ent->v.yaw_speed = 15;
+	ent->v.origin[2] = (stairs ? 48 : 0) + 0.03125f;
+	if (flying)
+	{
+		ent->v.flags = FL_MONSTER | FL_FLY;
+		ent->v.origin[2] = 64;
+	}
+	SV_LinkEdict (ent, false);
+	g.self = EDICT_TO_PROG (ent);
+	g.time = 0;
+	dbg_len = 0;
+	dbg[0] = 0;
+}
+
+static void pursuit_wall (float halfwidth, float height)
+{
+	edict_t	*wall = &edicts[4];
+	int	k;
+	wall->v.solid = SOLID_BBOX;
+	wall->v.origin[0] = 80;
+	wall->v.mins[0] = -16;
+	wall->v.maxs[0] = 16;
+	wall->v.mins[1] = -halfwidth;
+	wall->v.maxs[1] = halfwidth;
+	wall->v.maxs[2] = height;
+	for (k = 0; k < 3; k++)
+		wall->v.size[k] = wall->v.maxs[k] - wall->v.mins[k];
+	SV_LinkEdict (wall, false);
+}
+
+static int pursue (int visible, const float *destination)
+{
+	sv.time += 0.1;
+	g.time = (float) sv.time;
+	return SV_PursueGoal (&edicts[BOARD_MONSTER], &edicts[3], 12, visible, destination);
+}
+
+static void pursuit_check (int ok, const char *what)
+{
+	entvars_t	*v = &edicts[BOARD_MONSTER].v;
+	if (ok)
+		return;
+	fprintf (stderr, "PURSUIT: %s: origin %.2f %.2f %.2f, yaw %.2f, time %.1f\n",
+		 what, v->origin[0], v->origin[1], v->origin[2], v->angles[1], g.time);
+	n_fail++;
+}
+
+static void pursuit_cases (void)
+{
+	entvars_t	*v = &edicts[BOARD_MONSTER].v;
+	float		*p = v->origin;
+	const vec3_t	spot = { 187, 0, 64 };
+	int		i, ok, around, hidden, descended, over;
+
+	pursuit_world (0, 0);
+	ok = pursue (1, NULL);
+	pursuit_check (ok && fabsf (p[0] - 12) < 0.01f && fabsf (p[1]) < 0.01f,
+		       "one straight stride");
+
+	pursuit_world (0, 0);
+	v->angles[1] = 45;
+	ok = pursue (1, NULL);
+	pursuit_check (ok && fabsf (v->angles[1] - 30) < 0.01f && p[0] > 0 && p[1] > 0
+		       && hypotf (p[0], p[1]) < 12, "short stride while turning");
+
+	pursuit_world (0, 0);
+	v->angles[1] = 180;
+	ok = pursue (1, NULL);
+	pursuit_check (ok && fabsf (fabsf (v->angles[1] - 180) - 15) < 0.01f
+		       && p[0] == 0 && p[1] == 0, "turn in place toward enemy behind");
+
+	pursuit_world (0, 0);
+	pursuit_wall (48, 256);
+	around = 0;
+	for (i = 0; i < 60 && p[0] < 168; i++)
+	{
+		pursue (1, NULL);
+		if (p[0] >= 64 && p[0] <= 96 && fabsf (p[1]) >= 64)
+			around = 1;
+	}
+	pursuit_check (around && p[0] >= 168 && fabsf (p[1]) < 64, "round wall and close again");
+
+	pursuit_world (1, 0);
+	hidden = descended = 0;
+	for (i = 0; i < 60 && p[0] < 168; i++)
+	{
+		/* Lose sight on the approach, without losing the enemy. */
+		if (p[1] > 16 && !descended)
+			hidden = 1;
+		pursue (!hidden, NULL);
+		if (hidden && p[1] >= 32 && fabsf (p[2] - 32) < 0.1f)
+		{
+			hidden = 0;
+			descended = 1;
+		}
+	}
+	pursuit_check (descended && p[0] >= 168 && fabsf (p[2]) < 0.1f,
+		       "continue unseen onto stairs and reach lower floor");
+
+	/* The attack point is level, but classical enemy-height correction
+	 * would subtract another eight.  It is not a whole number of strides. */
+	pursuit_world (0, 1);
+	ok = pursue (1, spot);
+	pursuit_check (ok && p[0] > 0 && p[2] == spot[2], "level flight toward attack point");
+	for (i = 0; i < 30; i++)
+	{
+		pursue (1, spot);
+		if (p[0] > spot[0] + 1)
+			break;
+	}
+	pursuit_check (fabsf (p[0] - spot[0]) <= 1 && fabsf (p[1]) <= 1 && fabsf (p[2] - spot[2]) <= 1,
+		       "settle into hover without overshooting");
+
+	pursuit_world (0, 1);
+	pursuit_wall (16, 256);
+	around = 0;
+	for (i = 0; i < 40 && p[0] < 144; i++)
+	{
+		pursue (1, spot);
+		if (p[0] >= 64 && p[0] <= 96 && fabsf (p[1]) >= 32)
+			around = 1;
+	}
+	pursuit_check (around && p[0] >= 144, "fly around tall pillar");
+
+	pursuit_world (0, 1);
+	pursuit_wall (512, 80);
+	over = 0;
+	for (i = 0; i < 40 && p[0] < 144; i++)
+	{
+		pursue (1, spot);
+		if (p[0] >= 64 && p[0] <= 96 && p[2] >= 80)
+			over = 1;
+	}
+	pursuit_check (over && p[0] >= 144, "fly over low wall");
+}
+#endif
+
 static void floor_check (const char *name, long have, long want)
 {
 	if (have < want)
@@ -1141,6 +1327,9 @@ int main (void)
 		for (k = 0; k < 60; k++)
 			compare_case ();
 	}
+#ifndef SV_HW
+	pursuit_cases ();
+#endif
 
 	printf ("outcomes: movetogoal %ld, walkmove %ld (true %ld, false %ld), checkbottom %ld;\n"
 		"          moved %ld, relinked %ld, ran a touch %ld, set the trace globals %ld; %ld log lines\n",

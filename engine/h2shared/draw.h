@@ -146,6 +146,7 @@ extern cvar_t scr_crosshairscale;
 extern cvar_t scr_infoscale;
 extern cvar_t scr_conalpha;
 extern cvar_t scr_conbrightness;
+extern cvar_t scr_conchars_yellow;
 
 /* The framebuffer squashed by scr_pixelaspect -- the logical extent the scaled
  * canvases size themselves against, and what SCR_CalcUIScale's auto reads.
@@ -159,6 +160,9 @@ float SCR_CalcUIScale (cvar_t *user);
  * be NULL.  The debug readouts anchor to this canvas' edges, so they have to ask
  * for its size rather than assume vid.width/vid.height. */
 float SCR_InfoCanvasSize (int *w, int *h);
+#ifdef GLQUAKE
+void SCR_SbarCanvasSize (int *w, int *h);	/* actual viewport in framebuffer pixels */
+#endif
 #endif	/* GLQUAKE || WEBQUAKE */
 
 #endif	/* __HX2_DRAW_H */

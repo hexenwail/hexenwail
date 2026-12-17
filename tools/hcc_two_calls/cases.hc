@@ -459,6 +459,142 @@ float(float x) sie =
 };
 float() test = { return sie(1) * 1000 + sie(5); };
 
+// break and continue in a loop body without braces (#782, ported from
+// jsHexen2-hcc c34d8a6).  hcc raised the break level only at a "{", so a
+// break in an unbraced body took the level of the code around the loop.
+// At function level nothing patched its GOTO, which jumped to itself
+// until the runaway-loop error; inside a braced loop it left that loop
+// instead.  dhcc has no break, continue or switch, so these are hcc-only.
+// case loop_while_single_break: expect 4 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	while (x < 10) if (x == 4) break; else x = x + 1;
+	return x;
+};
+
+// case loop_while_single_continue: expect 8 hcc-only
+float() test =
+{
+	local float x, y;
+	x = 0;
+	y = 0;
+	while (x < 4) if ((x = x + 1) == 2) continue; else y = y + x;
+	return y;
+};
+
+// The inner break left the outer loop, so x was never incremented.
+// case loop_nested_single_break: expect 2 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	while (x < 2) { while (1) break; x = x + 1; }
+	return x;
+};
+
+// case loop_until_single_break: expect 5 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	until (x >= 10) if (x == 5) break; else x = x + 1;
+	return x;
+};
+
+// case loop_loop_single_break: expect 6 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	loop if (x == 6) break; else x = x + 1;
+	return x;
+};
+
+// case loop_do_while_single_break: expect 3 hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	do if (x == 3) break; else x = x + 1; while (x < 10);
+	return x;
+};
+
+// case loop_do_until_single_continue: expect 8 hcc-only
+float() test =
+{
+	local float x, y;
+	x = 0;
+	y = 0;
+	do if ((x = x + 1) == 2) continue; else y = y + x; until (x >= 4);
+	return y;
+};
+
+// A continue inside a switch goes to the loop around it, here a loop
+// whose body is the switch.
+// case loop_single_switch_continue: expect 4 hcc-only
+float() test =
+{
+	local float x, y;
+	x = 0;
+	y = 0;
+	while (x < 3) switch (x = x + 1) { case 2: continue; default: y = y + x; }
+	return y;
+};
+
+// case switch_continue_no_loop: expect error hcc-only
+float() test =
+{
+	switch (1) { case 1: continue; }
+	return 0;
+};
+
+// The switch table follows the body, so a body that can fall off its end
+// needs a GOTO past the table.  hcc left it out when the last statement
+// was any GOTO, here the loop's back edge or the break of an "if", so
+// sw(2) fell into the table, matched default again and looped.
+// case switch_tail_while_break: expect 79 hcc-only
+float(float k) sw =
+{
+	local float x;
+	x = 9;
+	switch (k) { case 1: x = 7; break; default: while (0) break; }
+	return x;
+};
+float() test = { return sw(1) * 10 + sw(2); };
+
+// case switch_tail_if_break: expect 79 hcc-only
+float(float k) sw =
+{
+	local float x;
+	x = 9;
+	switch (k) { case 1: x = 7; break; default: if (k == 5) break; }
+	return x;
+};
+float() test = { return sw(1) * 10 + sw(2); };
+
+// A second default silently replaced the first; jsHexen2-hcc rejects it.
+// case switch_duplicate_default: expect error hcc-only
+float(float k) sw =
+{
+	local float x;
+	x = 0;
+	switch (k) { case 1: x = 1; break; default: x = 2; break; default: x = 3; }
+	return x;
+};
+float() test = { return sw(5); };
+
+// A default outside a switch body was accepted and ignored.
+// case default_outside_switch: expect error hcc-only
+float() test =
+{
+	local float x;
+	x = 0;
+	while (x < 1) { default: x = x + 1; }
+	return x;
+};
+
 // Field-typed parameters and locals (#731).  jsHexen2-progs passes fields
 // to functions, as in BackpackTake(.float fld, ...).  hcc compiled such a
 // parameter as a parameter but also gave it an entity field of its own:
@@ -766,6 +902,279 @@ float() test = { stemp = 2; setg(12); return stemp; };
 vector gv;
 float(vector gv) f = { return gv_x + gv_y * 10 + gv_z * 100; };
 float() test = { gv = '1 2 3'; return f('7 8 9'); };
+
+// The engine copies argument i to the i'th parameter slot from parm_start
+// whatever the parameter is named.  A parameter that is the global took no
+// slot, so the next parameter's slot got its argument: n read 3, not 7.
+// jsHexen2-hcc refuses this shape when a field parameter follows (its
+// e89afbc); hcc gives the global-named parameter its slot instead.
+// case global_parm_shift: expect 7 warns health
+float health;
+float(float health, float n) f = { return n; };
+float() test = { health = 5; return f(3, 7); };
+
+// The same in front of a field parameter: fld read the float 1 as a field.
+// case global_parm_shift_field: expect 7 fields 2 warns value
+.float hp, armor;
+float value;
+entity ent;
+float(float value, .float fld) pick = { return ent.fld; };
+float() test = { ent.hp = 3; ent.armor = 7; return pick(1, armor); };
+
+// After it, the argument used to be "bad parm order".
+// case global_parm_second: expect 37 warns health
+float health;
+float(float n, float health) f = { return n * 10 + health; };
+float() test = { health = 7; return f(3, 9); };
+
+// With no slot, the argument's copy landed on the next global: here g, so
+// calling g ran function number 3.0f.
+// case global_parm_clobber: expect 4 warns health
+float health;
+float(float health) f = { return health; };
+float() g = { return 4; };
+float() test = { health = 5; f(3); return g(); };
+
+// The same slot, when it is the function's only parameter: the argument
+// went into the first word the function allocated, here the immediate
+// 2, so f(99) returned 101 instead of 42 (audit of #775).
+// case global_parm_only_immediate: expect 42 warns health
+float health;
+float(float health) f = { return 40 + 2; };
+float() test = { return f(99); };
+
+// A vector whose component name is taken got no word for that component,
+// so it ran into the next definition, and a vector parameter moved every
+// later parameter a word: f returned 33, not 713.  Refused.
+// case vector_component_taken: expect error
+float value_y;
+float(vector value, float n) f = { return n * 100 + value_x * 10 + value_z; };
+float() test = { return f('1 2 3', 7); };
+
+// case vector_component_taken_field_parm: expect error
+.float hp, armor;
+float value_y;
+entity ent;
+float(vector value, .float fld) pick = { return ent.fld; };
+float() test = { ent.hp = 3; ent.armor = 7; return pick('1 2 3', armor); };
+
+// case vector_component_taken_local: expect error
+float v_y;
+float() test = { local vector v; local float k; k = 5; v = '1 2 3'; return k; };
+
+// case vector_component_taken_global: expect error
+float g_y;
+vector g;
+float() test = { return 0; };
+
+// case vector_component_taken_field: expect error
+.float org_y;
+.vector org;
+float() test = { return 0; };
+
+// The third and later arguments are read when they are evaluated, left to
+// right, even when a later argument's call changes the variable: c is x's
+// 1 and d is v's '2 2 2', not change()'s 9s.  (The first two arguments are
+// the call's own operands and are read at the call, as Raven's had it.)
+// case parm_global_changed_later: expect 124
+float x;
+vector v;
+float(float a, float b, float c, vector d, float e) take =
+{
+	return c * 100 + d_z * 10 + e;
+};
+float() change = { x = 9; v = '9 9 9'; return 4; };
+float() test = { x = 1; v = '2 2 2'; return take(1, 2, x, v, change()); };
+
+// The first two arguments are the OP_CALLn statement's own operands, so the
+// engine reads them when the call runs, after every later argument: a later
+// argument's call that changes the variable passed first or second gives
+// the callee the new value.  Raven's HCC, dhcc and jsHexen2-hcc 1.0.3 all
+// compile it this way, and hcc keeps it (GitHub #777): left to right would
+// give 14 here and 114 below.  No call in our h2 or portals code passes a
+// variable that a later argument can change.
+// case parm12_global_changed_later: expect 94
+float x;
+float() change = { x = 9; return 4; };
+float(float a, float b) pass2 = { return a * 10 + b; };
+float() test = { x = 1; return pass2(x, change()); };
+
+// case parm2_global_changed_later: expect 194
+float x;
+float() change = { x = 9; return 4; };
+float(float a, float b, float c) pass3 = { return a * 100 + b * 10 + c; };
+float() test = { x = 1; return pass3(1, x, change()); };
+
+// An assignment inside an argument (#782; the first four cases are from
+// jsHexen2-hcc aa31e2f).  The value of "x = g" is the value assigned, not
+// whatever g holds when the call runs: hcc handed on g itself, so a later
+// argument that wrote g changed the first argument too.  "g += 2" handed
+// on g the same way.  Unlike a plain variable (above), the value is
+// copied out when a later argument may write it.
+// case asg_global_then_change: expect 1
+float g = 1;
+float() change = { g = 9; return 2; };
+float(float a, float b) pick = { return a; };
+float() test = { local float x; return pick(x = g, change()); };
+
+// case asg_reassign_same_expr: expect 109
+float g;
+float() test = { local float x; g = 1; return two(x = g, g = 9); };
+
+// case asg_addstore_same_expr: expect 309
+float g;
+float() test = { g = 1; return two(g += 2, g = 9); };
+
+// A field read left its load as the last statement, so the assignment in
+// the next argument turned it into a store through that field: this wrote
+// 1 into ent.health and made x a pointer.
+// case asg_field_read_then_assign: expect 301
+.float health;
+entity ent;
+float() test = { local float x; ent.health = 3; return two(ent.health, x = inc(0)); };
+
+// case asg_subassign_same_expr: expect 209
+float g;
+float() test = { g = 3; return two(g -= 1, g = 9); };
+
+// case asg_mulassign_same_expr: expect 609
+float g;
+float() test = { g = 2; return two(g *= 3, g = 9); };
+
+// case asg_divassign_same_expr: expect 409
+float g;
+float() test = { g = 8; return two(g /= 2, g = 9); };
+
+// case asg_second_arg_then_change: expect 112
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return three(1, x = g, change()); };
+
+// The third and later arguments are stored as they are evaluated, so these
+// were right already.
+// case asg_third_arg_then_change: expect 1212
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return four(1, 2, x = g, change()); };
+
+// case asg_third_arg_after_field_read: expect 1313
+.float health;
+entity ent;
+float() test =
+{
+	local float x;
+	ent.health = 3;
+	return three(1, ent.health, x = inc(0)) * 10 + ent.health;
+};
+
+// case asg_vector_then_change: expect 123
+vector g = '1 2 3';
+float() change = { g = '4 5 6'; return 2; };
+float(vector a, float b) vpick = { return a_x * 100 + a_y * 10 + a_z; };
+float() test = { local vector x; return vpick(x = g, change()); };
+
+// case asg_vector_addstore_same_expr: expect 2349
+vector g;
+float(vector a, vector b) vtwo = { return (a_x * 100 + a_y * 10 + a_z) * 10 + b_x; };
+float() test = { g = '1 2 3'; return vtwo(g += '1 1 1', g = '9 9 9'); };
+
+// A store through a field hands on its source, here g.
+// case asg_field_global_then_change: expect 1021
+.float health;
+entity ent;
+float g;
+float() change = { g = 9; return 2; };
+float() test =
+{
+	local float r;
+	g = 1;
+	r = two(ent.health = g, change());
+	return r * 10 + ent.health;
+};
+
+// case asg_field_literal_then_change: expect 5029
+.float health;
+entity ent;
+float() change = { ent.health = 9; return 2; };
+float() test =
+{
+	local float r;
+	r = two(ent.health = 5, change());
+	return r * 10 + ent.health;
+};
+
+// case asg_field_addstore_same_expr: expect 3099
+.float health;
+entity ent;
+float() test =
+{
+	local float r;
+	ent.health = 1;
+	r = two(ent.health += 2, ent.health = 9);
+	return r * 10 + ent.health;
+};
+
+// A field assignment nested in another one's right side: hcc refused it
+// ("type mismatch for =") because the inner one changed the field type
+// the outer one checked against.
+// case asg_field_nested: expect 246
+.float health;
+.vector org;
+entity ent;
+float() test =
+{
+	ent.org = (ent.health = 2) * '1 2 3';
+	return ent.org_x * 100 + ent.org_y * 10 + ent.org_z;
+};
+
+// case asg_nested_call: expect 202
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return two(1, two(x = g, change())); };
+
+// case asg_chain_then_change: expect 102
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x, y; g = 1; return two(x = y = g, change()); };
+
+// The same holds for an operator's left operand.
+// case asg_operand_then_change: expect 3
+float g;
+float() change = { g = 9; return 2; };
+float() test = { local float x; g = 1; return (x = g) + change(); };
+
+// case asg_operand_after_field_read: expect 4
+.float health;
+entity ent;
+float() test = { local float x; ent.health = 3; return ent.health + (x = inc(0)); };
+
+// And for the function called: the call statement reads it after the
+// arguments.
+// case asg_function_then_change: expect 1
+float(float a) fb = { return 2; };
+float(float a) fg = { return 1; };
+float(float a) fv = { return 0; };
+float() change = { fg = fb; return 0; };
+float() test = { return (fv = fg)(change()); };
+
+// RETURN and the OP_CALLn argument copies read three words whatever the
+// type.  With nothing after it, a 1-word temporary at the end of the
+// globals was read past the end (jsHexen2-hcc's a708f3b, under -noot);
+// hcc's ReserveGlobalTail pads the block, and the interpreter refuses a
+// read past it.
+// case tail_call1: expect 3
+float x;
+void(float n) foo = { x = n; };
+float() test = { foo(x + 1); x = 2; x = 3; return x; };
+
+// case tail_call2: expect 1
+float x;
+void(float a, float b) foo = { x = b; };
+float() test = { foo(x, x + 1); return x; };
+
+// case tail_return: expect 7
+float x;
+float() test = { x = 6; return x + 1; };
 
 // An alias of nothing, or of a name already declared, is refused.
 // case alias_undeclared: expect error dhcc-only

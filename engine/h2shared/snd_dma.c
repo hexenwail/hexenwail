@@ -95,12 +95,43 @@ const int	tryrates[] = { 44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000 }
 const int	MAX_TRYRATES = sizeof(tryrates)/sizeof(tryrates[0]);
 
 cvar_t		bgmvolume = {"bgmvolume", "1", CVAR_ARCHIVE};
-cvar_t		bgmtype = {"bgmtype", "midi", CVAR_ARCHIVE};	// cd or midi -- defaults to midi:
-								// SDL3 dropped CD-audio support (cd_sdl.c falls back to
-								// cd_null), so "cd" has no working playback path. "midi"
-								// drives the native synth (Windows) / FluidSynth (Linux)
-								// and, with bgm_extmusic, named ogg/mp3/flac in music/.
+/* Default to named music; cd and mp3 prefer numbered tracks, none disables. */
+cvar_t		bgmtype = {"bgmtype", "midi", CVAR_ARCHIVE};
 cvar_t		sfxvolume = {"volume", "0.7", CVAR_ARCHIVE};
+
+/* Which Music Type migrations a config.cfg has been through.  Cmd_Exec_f sets
+ * it to 0 ahead of every config.cfg and runs bgm_cfgmigrate right after it,
+ * so a file written before this cvar existed (no line for it) reads as 0 and
+ * is migrated once.  The default is the current version, so a fresh install
+ * with no config.cfg is never migrated and writes the current version.  #819. */
+#define	BGM_CFGVERSION	1
+static cvar_t	bgm_cfgversion = {"bgm_cfgversion", "1", CVAR_ARCHIVE};
+
+/*
+=================
+S_MusicCfgMigrate_f
+
+Version 1: Raven's default.cfg said "bgmtype cd", and every config.cfg saved
+before #786 copied it, whether the player chose it or not.  CD ONLY skips a
+map's named music, which is all some mods ship (Storm Over Thyrion), so move
+such a file to ALL CODECS once.  A player who picks CD ONLY again keeps it:
+the file is then saved with bgm_cfgversion 1.  autoexec.cfg runs after this,
+so a "bgmtype cd" there still wins.
+=================
+*/
+static void S_MusicCfgMigrate_f (void)
+{
+	if (bgm_cfgversion.integer < 1 && !q_strcasecmp(bgmtype.string, "cd"))
+	{
+		Cvar_Set ("bgmtype", "midi");
+		if (Cvar_FindVar ("bgm_extmusic"))
+			Cvar_Set ("bgm_extmusic", "1");
+		Con_Printf ("Music Type: CD ONLY from an older config.cfg is now "
+			    "ALL CODECS (Options > Sound to change it back)\n");
+	}
+	if (bgm_cfgversion.integer != BGM_CFGVERSION)
+		Cvar_SetValue ("bgm_cfgversion", BGM_CFGVERSION);
+}
 
 cvar_t		precache = {"precache", "1", CVAR_NONE};
 cvar_t		loadas8bit = {"loadas8bit", "0", CVAR_NONE};
@@ -354,6 +385,8 @@ void S_Init (void)
 
 	Cvar_RegisterVariable(&precache);
 	Cvar_RegisterVariable(&bgmtype);
+	Cvar_RegisterVariable(&bgm_cfgversion);
+	Cmd_AddCommand("bgm_cfgmigrate", S_MusicCfgMigrate_f);
 	Cvar_RegisterVariable(&nosound);
 	Cvar_RegisterVariable(&sfxvolume);
 	Cvar_RegisterVariable(&sfx_mutedvol);
@@ -401,8 +434,9 @@ void S_Init (void)
 		Cvar_SetQuick(&sfxvolume, "0");
 	else if (sfxvolume.value > 1)
 		Cvar_SetQuick(&sfxvolume, "1");
-	if (bgmvolume.value <= 0)
-		Cvar_SetQuick(&bgmvolume, "0.7");
+	/* A saved or command-line zero is an explicit mute, including at startup. */
+	if (bgmvolume.value < 0)
+		Cvar_SetQuick(&bgmvolume, "0");
 	else if (bgmvolume.value > 1)
 		Cvar_SetQuick(&bgmvolume, "1");
 

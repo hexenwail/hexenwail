@@ -306,13 +306,7 @@ endif()
 # Find Dependencies
 #============================================================================
 # SDL3 is required
-if(WIN32 AND WIN_SDL3_INCLUDE_DIR AND WIN_SDL3_LIBRARY)
-    # A given SDL3: the nix .#win64 build passes its patched SDL3 here
-    # (flake.nix sdl3PatchedWin64), and ships that SDL3.dll.
-    set(SDL_INCLUDE_DIR ${WIN_SDL3_INCLUDE_DIR})
-    set(SDL_LIBRARY ${WIN_SDL3_LIBRARY})
-    set(SDL_FOUND TRUE)
-elseif(WIN32)
+if(WIN32)
     # Use prebuilt SDL3 from oslibs for Windows
     set(SDL_INCLUDE_DIR ${OSLIBS}/windows/SDL3/include)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -706,9 +700,11 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_screen.c
     ${COMMONDIR}/gl_warp.c
     ${COMMONDIR}/gl_draw.c
+    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/gl_fog.c
     ${COMMONDIR}/gl_mesh.c
     ${COMMONDIR}/gl_model.c
+    ${COMMONDIR}/gl_alias_skin.c
     ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/md5mesh.c
     ${COMMONDIR}/md3mesh.c
@@ -728,6 +724,7 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_compute.c
     ${COMMONDIR}/gl_texcreate.c
     ${COMMONDIR}/gl_vbo.c
+    ${COMMONDIR}/gl_texteff.c
     ${COMMONDIR}/image.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
@@ -780,6 +777,7 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/model.c
     ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/draw.c
+    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/screen.c
     # Browser adapters
     ${COMMONDIR}/draw_soft_web.c
@@ -806,6 +804,9 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/chase.c
     ${ENGINE_TOP}/hexen2/cl_csqc.c
     ${COMMONDIR}/pr_csqc.c
+    # jsHexen2 TextEff naming and the blood screen's timing (#808): pure C,
+    # read by view.c and cl_main.c, so every client build links it.
+    ${COMMONDIR}/texteff.c
 )
 
 # Server and common sources
@@ -1088,7 +1089,8 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
 # SV_SpawnServer, HexenWorld's sv_init.c.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # Slice F: SV_Init, the sv_protocol and sv_edicts verbs, the max_edicts
-# callback and SV_Edicts.  hwsv keeps its own SV_Init, HexenWorld's sv_main.c.
+# callback and SV_Edicts.  hwsv's SV_Init is HexenWorld's own, sv_main_hw's
+# since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
@@ -1116,7 +1118,8 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # request (SVC_DirectConnect).  H4c: the packet reader and the server frame
 # (SV_ReadPackets, SV_Frame).  I1: the master heartbeat, final message,
 # shutdown and network init (Master_Heartbeat, Master_Shutdown,
-# SV_FinalMessage, SV_Shutdown, SV_InitNet).  hwsv only;
+# SV_FinalMessage, SV_Shutdown, SV_InitNet).  I2: the server init (SV_Init,
+# SV_InitLocal, SV_Callback_Serverinfo).  hwsv only;
 # engine/rust/sv_main_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
 
@@ -1477,6 +1480,10 @@ if(BUILD_TESTING)
     add_test(NAME bsp_submodels COMMAND bsp_submodels_test)
     add_executable(host_tick_test tests/host_tick_test.c)
     add_test(NAME host_tick COMMAND host_tick_test)
+    add_executable(language_test tests/language_test.c hexen2/cl_string.c
+        h2shared/host_string.c ${UHEXEN2_SHARED}/qsnprint.c)
+    target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
+    add_test(NAME language COMMAND language_test)
     # cl_muzzle's arithmetic and rules (#567): header-only, like host_tick.
     add_executable(cl_muzzle_test tests/cl_muzzle_test.c)
     target_include_directories(cl_muzzle_test PRIVATE hexen2)
@@ -1484,9 +1491,40 @@ if(BUILD_TESTING)
         target_link_libraries(cl_muzzle_test PRIVATE m)
     endif()
     add_test(NAME cl_muzzle COMMAND cl_muzzle_test)
+    # r_softemu_mdl_warp's scenery exemption (mdl_warp_math.h): the rule is
+    # header-only; the wiring is read from gl_rmain.c / gl_model.c as text.
+    add_executable(mdl_warp_test tests/mdl_warp_test.c)
+    target_include_directories(mdl_warp_test PRIVATE h2shared)
+    target_compile_definitions(mdl_warp_test PRIVATE
+        MDLWARP_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(NOT MSVC)
+        target_link_libraries(mdl_warp_test PRIVATE m)
+    endif()
+    add_test(NAME mdl_warp COMMAND mdl_warp_test)
+    # Sys_OpenURL's undo of the nix launcher's GL environment for a spawned
+    # browser (sys_launcherenv.h): header-only, POSIX setenv/popen.
+    # checks.portable-gl also runs it under the real scripts/nix-gl-env.sh.
+    if(UNIX)
+        add_executable(launcherenv_test tests/launcherenv_test.c)
+        target_include_directories(launcherenv_test PRIVATE h2shared)
+        add_test(NAME launcherenv COMMAND launcherenv_test)
+    endif()
     # Menu pointer geometry (issue #137): header-only, same cheap shape.
     add_executable(menu_pointer_test tests/menu_pointer_test.c)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)
+    # scr_conchars_yellow's per-glyph swap: draw_charset.c includes no engine
+    # header, so the test links the real file.
+    add_executable(draw_charset_test tests/draw_charset_test.c h2shared/draw_charset.c)
+    target_include_directories(draw_charset_test PRIVATE h2shared)
+    add_test(NAME draw_charset COMMAND draw_charset_test)
+    # jsHexen2 TextEff frame names, sequences and the blood screen's timing
+    # (#808): texteff.c includes no engine header either.
+    add_executable(texteff_test tests/texteff_test.c h2shared/texteff.c)
+    target_include_directories(texteff_test PRIVATE h2shared)
+    if(NOT MSVC)
+        target_link_libraries(texteff_test PRIVATE m)
+    endif()
+    add_test(NAME texteff COMMAND texteff_test)
     # vid_restart GL-context lifetime (issue #205).  Same source-text shape as
     # brush_render_state_test: the caches are file-static in TUs that need SDL
     # and the GL backend to link.
@@ -1736,9 +1774,11 @@ else()
         # connectionless packet handlers (slice H3), the client drop and
         # frame helpers (slice H4a), the connection request,
         # SVC_DirectConnect (slice H4b), the packet reader and the frame,
-        # SV_ReadPackets and SV_Frame (slice H4c), and the master
-        # heartbeat, final message, shutdown and network init (slice I1),
-        # which are engine/rust/src/sv_main_hw.rs
+        # SV_ReadPackets and SV_Frame (slice H4c), the master heartbeat,
+        # final message, shutdown and network init (slice I1), and the
+        # server init (slice I2), which are engine/rust/src/sv_main_hw.rs:
+        # what is left is the server's globals, its cvars and SV_Error
+        # (variadic)
         ${HW_TOP}/server/sv_main.c
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c

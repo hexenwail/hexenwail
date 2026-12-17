@@ -27,6 +27,7 @@
 #include "img_load.h"
 #include "gl_sky.h"
 #include "gl_pipeline.h"	/* R_SetClearColor */
+#include "gl_texteff.h"	/* R_TextEff_Init, R_TextEff_Apply after a purge (#808) */
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
 
@@ -274,6 +275,11 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_drawentities);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_shadows);
+	Cvar_RegisterVariable (&gl_shadowalpha);
+	Cvar_RegisterVariable (&gl_shadowstencil);
+	Cvar_RegisterVariable (&r_brush_alpha);
+	Cvar_RegisterVariable (&r_model_alpha);
+	Cvar_RegisterVariable (&r_fx_alpha);
 	Cvar_RegisterVariable (&r_mirroralpha);
 	Cvar_RegisterVariable (&r_wateralpha);
 	Cvar_SetCallback (&r_wateralpha, Mod_WaterAlphaChanged);
@@ -298,7 +304,6 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_viewmodel_fov);
 	Cvar_RegisterVariable (&r_menupanel_dist);
 	Cvar_RegisterVariable (&r_menupanel_lift);
-	Cvar_RegisterVariable (&cl_gun_fovscale);
 	Cvar_RegisterVariable (&cl_gun_x);	/* uhexen2-a5nn.16 */
 	Cvar_RegisterVariable (&cl_gun_y);
 	Cvar_RegisterVariable (&cl_gun_z);
@@ -309,6 +314,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_turbtjunc);
 	Cvar_RegisterVariable (&r_caustics);
 	Cvar_RegisterVariable (&r_caustics_intensity);
+	R_TextEff_Init ();	/* after r_caustics_intensity, which it aliases (#808) */
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
 	Cvar_RegisterVariable (&r_lerp_viewmodel);
@@ -341,6 +347,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
 	Cvar_RegisterVariable (&r_texture_external_hud);
+	Cvar_SetCallback (&r_texture_external_hud, Draw_ExternalHud_f);
 	Cvar_RegisterVariable (&r_materialmaps);
 	Cvar_RegisterVariable (&r_normalmap_intensity);
 	Cvar_RegisterVariable (&r_gloss_intensity);
@@ -688,6 +695,14 @@ void D_ClearOpenGLTextures (int last_tex)
 void D_FlushCaches (void)
 {
 	if (numgltextures - gl_texlevel > 0 && flush_textures && gl_purge_maptex.integer)
+	{
 		D_ClearOpenGLTextures (gl_texlevel);
+		/* The font/conback overrides were loaded after the watermark
+		 * and just went with the range; without this the fonts keep
+		 * names the driver hands to the next map's textures.  #785 */
+		Draw_ApplyExternalFonts ();
+		/* The TextEff images went with it too, for the same reason.  #808 */
+		R_TextEff_Apply ();
+	}
 }
 

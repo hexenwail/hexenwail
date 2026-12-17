@@ -63,17 +63,17 @@ if (-not (Test-Path -LiteralPath $Destination -PathType Container)) {
 }
 $Destination = (Resolve-Path -LiteralPath $Destination).Path
 
-if (Test-Path -LiteralPath (Join-Path $Destination 'data1\pak0.pak')) {
-    Die "$Destination\data1\pak0.pak already exists -- refusing to overwrite it.`nRemove that data1 folder first if you really want to replace it."
+$data = Join-Path $Destination 'data1'
+if (Test-Path -LiteralPath (Join-Path $data 'pak0.pak')) {
+    Die "$data\pak0.pak already exists -- refusing to overwrite it.`nRemove that data1 folder first if you really want to replace it."
 }
 
 if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
     Die 'tar.exe not found. It ships with Windows 10 1803 and newer; on older Windows, unpack the archive by hand (7-Zip opens .tgz) and copy its data1 folder here.'
 }
 
-# Unpack in a scratch folder and move into place, so an interrupted run cannot
-# leave a half-populated data1 that the engine would then try to load.
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("hexenwail-demo-" + [System.Guid]::NewGuid().ToString('N'))
+# Stage on the same volume so the final move of pak0.pak is a rename.
+$work = Join-Path $Destination ("hexenwail-demo-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 
 try {
@@ -105,7 +105,27 @@ try {
         Die 'archive did not contain data1/pak0.pak.'
     }
 
-    Move-Item -LiteralPath (Join-Path $work 'data1') -Destination (Join-Path $Destination 'data1')
+    # The Windows zip already contains data1 with a README. Moving the
+    # directory there would create data1\data1. Check for conflicts before
+    # moving any children, then make the game discoverable last.
+    $source = Join-Path $work 'data1'
+    $items = Get-ChildItem -LiteralPath $source -Force
+    foreach ($item in $items) {
+        if (Test-Path -LiteralPath (Join-Path $data $item.Name)) {
+            Die "$data\$($item.Name) already exists -- refusing to overwrite it."
+        }
+    }
+    [System.IO.Directory]::CreateDirectory($data) | Out-Null
+    foreach ($item in $items) {
+        if ($item.Name -eq 'pak0.pak') { continue }
+        $target = Join-Path $data $item.Name
+        if ($item.PSIsContainer) {
+            [System.IO.Directory]::Move($item.FullName, $target)
+        } else {
+            [System.IO.File]::Move($item.FullName, $target)
+        }
+    }
+    [System.IO.File]::Move((Join-Path $source 'pak0.pak'), (Join-Path $data 'pak0.pak'))
 }
 finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -3,7 +3,8 @@
 
 Checks the pieces that have to move together:
   * AliasFrag in engine/shaders/alias.inc and r_aliasfrag_t in gl_uniforms.h
-    agree member for member (std140 sizes, int/float kinds, 144 bytes), and
+    agree member for member (std140 sizes, int/float kinds, 160 bytes; FragParams
+    160 since the TextEff maps, #808), and
     FragParams and r_fragparams_t likewise; each alias names the member the
     old loose uniform's value now lives in, and each setter writes that slot;
   * AliasFrag has a binding point of its own that no other uniform block
@@ -17,11 +18,11 @@ Checks the pieces that have to move together:
     material, lightgrid) are one copy, included by both families, with no
     GLSL_* macro copy left in gl_shader.c (#450 W2 retired the last), and the
     froxel-grid sizes agree with the C side;
-  * the literal and its alias-only macros are gone, and all ten programs'
-    rows in gl_shader.c's program table (rprog_defs, #340 P1b) compile the
-    file through GLSL_ALIAS_FRAG_HEADER (GLSL_NOPERSP after it for the five
-    affine twins, GLSL_OIT_TWIN for the four OIT ones), each built by its
-    id, the instanced pair binding its blocks by hand;
+  * the literal and its alias-only macros are gone, and every program's
+    row in gl_shader.c's program table (rprog_defs, #340 P1b) compiles the
+    file through GLSL_ALIAS_FRAG_HEADER, with affine, chrome and OIT flags
+    as appropriate, each built by its id, the instanced pair binding its
+    blocks by hand;
   * every draw path that uses those programs writes the members it reads
     before it draws (the hazards in the #450 alias plan):
       GL_ImmPushBlocks (8), the skeletal draw (2, 5), the instanced main pass
@@ -34,6 +35,34 @@ tools/test_alias_vert_block.py's.
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import model_program_builds
+
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
 
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
@@ -101,18 +130,20 @@ def check_mirror(glsl_text, block, cstruct, total):
     return g
 
 
-af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 144)
-fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 144)
+af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 160)
+fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 
 # Sizes and kinds alone let two same-shaped members swap places (material and
 # lightdir, grid and gridz) and still pass, while the shader reads one where
 # the C wrote the other.  Pin each GLSL member to its C field by name.
 NAMES = {
     "r_aliasfrag_t": {"u_aflightview": "lightview", "u_afgrid": "grid", "u_afgridz": "gridz",
-                      "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir"},
+                      "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir",
+                      "u_afchrome": "chrome"},   # TextEff chrome, #809
     "r_fragparams_t": {"u_fscene": "scene", "u_ffogv": "fog", "u_fmask": "mask",
                        "u_fcaustics": "caustics", "u_fsoft": "soft", "u_fskyfog": "skyfog",
-                       "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir"},
+                       "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir",
+                       "u_ftexeff": "texeff"},
 }
 for cstruct, glsl_members in (("r_aliasfrag_t", af), ("r_fragparams_t", fp)):
     cm = re.search(rf"typedef struct \{{([^{{}}]*)\}} {cstruct};", uh)
@@ -130,8 +161,8 @@ fl = re.search(r"if \(afrag_dirty[^{]*\{(.*?)\n\t\}", uc, re.S)
 if not fl or not re.search(r"GL_BindBuffer\s*\(\s*GL_UNIFORM_BUFFER\s*,\s*ubo_afrag\s*\)", fl.group(1)) \
         or re.search(r"\bubo_(?:vert|frag)\b", fl.group(1)):
     errors.append("R_FlushUniforms' afrag branch must bind and fill ubo_afrag, and only ubo_afrag")
-if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 5 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 5*16")
+if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 6*16")
 if not re.search(r"FRAG_UBO\(1\) uniform AliasFrag", alias_inc):
     errors.append("AliasFrag must be FRAG_UBO(1), after FragParams' 0")
 
@@ -140,6 +171,7 @@ ALIASES = {
     "u_lightview": "u_aflightview", "u_lightgrid_xy": "u_afgrid", "u_lightgrid_z": "u_afgridz.xy",
     "u_turb": "u_afwarp.xy", "u_spans": "u_afwarp.z",
     "u_alias_material": "u_afmaterial.xyz", "u_alias_lightdir": "u_aflightdir.xyz",
+    "u_alias_chrome": "u_afchrome.x",
 }
 for old, new in ALIASES.items():
     if not re.search(rf"#define\s+{old}\s+{re.escape(new)}\s*\n", alias_inc):
@@ -218,6 +250,8 @@ loose = [m.group(1) for m in re.finditer(
 if set(loose) - ALLOWED_LOOSE:
     errors.append(f"salias_frag.glsl declares loose non-opaque uniforms {sorted(set(loose) - ALLOWED_LOOSE)}")
 samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", fcode)
+# The mutually exclusive water layout is checked with its active defines in test_oit_frag_block.
+samplers = [s for s in samplers if s[2] != "u_watertex"]
 if sorted(int(b) for b, _, _ in samplers) != list(range(len(samplers))):
     errors.append(f"FRAG_TEX bindings must be 0..n-1 in set 2: {samplers}")
 # The light buffer follows the sampled textures and u_lightgrid, which
@@ -225,19 +259,20 @@ if sorted(int(b) for b, _, _ in samplers) != list(range(len(samplers))):
 if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", fcode):
     errors.append(f"LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures and the light "
                   f"grid's storage texture in set 2 ({len(samplers) + 1})")
-desk = re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", fcode, re.S)
+desk = gles_desk_blocks(fcode)
 deskall = "".join(desk)
 for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
              '#include "alias_dlight.inc"', "ClusteredAliasDlight(lit, v_eyepos, v_dlightscale)"):
     if want not in deskall:
         errors.append(f"salias_frag.glsl: {want} must sit under #ifndef GL_ES")
 es = re.search(r"#else\n(.*?)#endif", fcode[fcode.index("ClusteredAliasDlight(lit"):] if "ClusteredAliasDlight(lit" in fcode else "", re.S)
-if not es or "vec4 color = tex * v_color;" not in es.group(1):
-    errors.append("the ES arm must be the plain `vec4 color = tex * v_color;`")
+if not es or "vec4 color = tex * tint;" not in es.group(1):
+    errors.append("the ES arm must be the plain `vec4 color = tex * tint;`")
 # The OIT twins are `#define OIT 1` variants: the colour output is the #else
 # arm of the oit.inc include (#450 W3; tools/test_oit_frag_block.py pins the
 # arm's slot counts and the C side).
-if not re.search(r'#ifdef OIT\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
+if not re.search(r'#ifdef OIT\s*\n\s*#if defined\(TEXEFF\) \|\| defined\(WATER_REFLECTION\)\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n'
+                 r'\s*#define OIT_TEX0 \d+\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                  r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', frag):
     errors.append("salias_frag.glsl: the colour output must be the #else arm of `#ifdef OIT ... #include \"oit.inc\"`")
 
@@ -352,29 +387,9 @@ def row(rid, vhdr, vsym, vblob, fhdr, fblob, link="RPROG_LINK_ATTRIBS"):
 
 
 H, NP = "GLSL_ALIAS_FRAG_HEADER", "GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP"
-V, VNP = "GLSL_VERT_HEADER", "GLSL_VERT_HEADER GLSL_NOPERSP"
-OIT, NPOIT = H + " GLSL_OIT_TWIN", NP + " GLSL_OIT_TWIN"
 builds = {
-    "alias": (row("RPROG_ALIAS", V, "salias_vert", "salias.vert", H, "salias.frag"),
-              r"GL_InitProgramSplit\(&gl_shader_alias, RPROG_ALIAS\);"),
-    "alias_np": (row("RPROG_ALIAS_NP", VNP, "salias_vert", "salias_np.vert", NP, "salias_np.frag"),
-                 r"GL_InitProgramSplit\(&gl_shader_alias_np, RPROG_ALIAS_NP\);"),
-    "alias_oit": (row("RPROG_ALIAS_OIT", V, "salias_vert", "salias.vert", OIT, "salias_oit.frag"),
-                  r"GL_InitOITProgramSplit\(&gl_shader_alias_oit, RPROG_ALIAS_OIT\);"),
-    "alias_np_oit": (row("RPROG_ALIAS_NP_OIT", VNP, "salias_vert", "salias_np.vert", NPOIT,
-                         "salias_np_oit.frag"),
-                     r"GL_InitOITProgramSplit\(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT\);"),
-    "skeletal": (row("RPROG_SKELETAL", V, "sskeletal_vert", "sskeletal.vert", H, "salias.frag"),
-                 r"GL_InitProgramSplit\(&gl_shader_skeletal, RPROG_SKELETAL\);"),
-    "skeletal_np": (row("RPROG_SKELETAL_NP", VNP, "sskeletal_vert", "sskeletal_np.vert", NP,
-                        "salias_np.frag"),
-                    r"GL_InitProgramSplit\(&gl_shader_skeletal_np, RPROG_SKELETAL_NP\);"),
-    "skeletal_oit": (row("RPROG_SKELETAL_OIT", V, "sskeletal_vert", "sskeletal.vert", OIT,
-                         "salias_oit.frag"),
-                     r"GL_InitOITProgramSplit\(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT\);"),
-    "skeletal_np_oit": (row("RPROG_SKELETAL_NP_OIT", VNP, "sskeletal_vert", "sskeletal_np.vert", NPOIT,
-                            "salias_np_oit.frag"),
-                        r"GL_InitOITProgramSplit\(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT\);"),
+    **model_program_builds("alias"),
+    **model_program_builds("skeletal"),
     "alias_instanced": (row("RPROG_ALIAS_INSTANCED", "GLSL_ALIAS_INST_VERT_HEADER", "salias_inst_vert",
                             "salias_inst.vert", H, "salias.frag", "RPROG_LINK_TEXCOORD"),
                         r"GL_InitAliasInstProgram\(&gl_shader_alias_inst, RPROG_ALIAS_INSTANCED\)"),

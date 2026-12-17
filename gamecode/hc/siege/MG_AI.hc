@@ -134,13 +134,12 @@ float okay;
 	while(found!=world)
 	{
 		if(found.flags2&FL_ALIVE)
-			if(!(found.flags & FL_NOTARGET))
-				if(found!=self)
-					if(found!=self.controller)
-					    if(found.siege_team)
-						if(found.controller!=self.controller)
-							if(visible(found))
-							{
+			if(found!=self)
+				if(found!=self.controller)
+				    if(found.siege_team)
+					if(found.controller!=self.controller)
+						if(visible(found))
+						{
 							if(coop)
 							{
 								if(found.classname!="player")
@@ -289,8 +288,6 @@ float jump_height, jumpup, ignore_height;
 
 	if(!jumpup)
 	{
-		float content;
-
 //		spot1+=normalize(v_forward)*((self.maxs_x+self.maxs_y)*0.5);
 		spot1+=jumpdir*((self.maxs_x+self.maxs_y)*0.5);
 
@@ -303,8 +300,8 @@ float jump_height, jumpup, ignore_height;
 		}
 
 		traceline(spot1,spot1+jumpdir*64 - '0 0 500',FALSE,self);
-		content=pointcontents(trace_endpos);
-		if(content==CONTENT_WATER||content==CONTENT_SLIME||content==CONTENT_LAVA)
+
+		if(pointcontents(trace_endpos)==CONTENT_WATER||pointcontents(trace_endpos)==CONTENT_SLIME||pointcontents(trace_endpos)==CONTENT_LAVA)
 		{
 //			dprint("won't jump in water\n");
 			return FALSE;

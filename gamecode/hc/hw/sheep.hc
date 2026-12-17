@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/sheep.hc,v 1.1.1.1 2004-11-29 11:29:23 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 Q:\art\models\players\SHEEP\ambient\sheep.hc
@@ -709,12 +713,12 @@ void poly_RemoveBoltFromList (void)
 		curbolt.nextbolt = self.nextbolt;
 	}
 }
-void poly_HitEffect (vector bolt_angles)
+void poly_HitEffect (vector v_forward)
 {
 	vector stickspot;
 	float ttype;
 
-	stickspot = bolt_angles * 8;
+	stickspot = v_forward * 8;
 
 	//build the impact code byte now:
 

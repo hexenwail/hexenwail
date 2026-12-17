@@ -15,14 +15,14 @@
 //    translation units under engine/ reference it, nearly all as file-scope
 //    globals that Cvar_RegisterVariable links into the list by pointer.  Rust
 //    never allocates, copies, moves or frees one; it owns only the list head,
-//    the 32-entry alias table and the two strings hanging off each node.
+//    the 64-entry alias table and the two strings hanging off each node.
 //
 // 2. `string` and `default_string` are allocated with the engine's Z_Malloc /
 //    Z_Strdup and released with Z_Free, not with a Rust allocator, so the two
 //    implementations stay interchangeable if both ever run in one process.
 //
 // 3. Callbacks re-enter.  Cvar_SetQuick calls `var->callback(var)` as its last
-//    act, and SV_Callback_Serverinfo (hexenworld/server/sv_main.c) reads other
+//    act, and SV_Callback_Serverinfo (sv_main_hw.rs, HexenWorld's) reads other
 //    cvars from inside that call.  Nothing here holds Rust-owned state across
 //    the callback: the list is walked with raw pointers into caller-owned
 //    nodes, and cvar_vars is re-read rather than captured.  Cvar_MoveToFront,
@@ -189,7 +189,7 @@ const CVAR_CALLBACK: c_uint = 1 << 16;
 
 /// `MAX_CVAR_ALIASES` from cvar.c.
 #[cfg(feature = "cvar")]
-const MAX_CVAR_ALIASES: c_int = 32;
+const MAX_CVAR_ALIASES: c_int = 64;
 
 /// `sizeof(value)` for the two `char value[512]` locals in the C.
 #[cfg(feature = "cvar")]
@@ -268,7 +268,7 @@ const EMPTY_ALIAS: CvarAliasC = CvarAliasC {
 };
 
 #[cfg(feature = "cvar")]
-static mut CVAR_ALIASES: [CvarAliasC; MAX_CVAR_ALIASES as usize] = [EMPTY_ALIAS; 32];
+static mut CVAR_ALIASES: [CvarAliasC; MAX_CVAR_ALIASES as usize] = [EMPTY_ALIAS; MAX_CVAR_ALIASES as usize];
 #[cfg(feature = "cvar")]
 static mut NUM_CVAR_ALIASES: c_int = 0;
 

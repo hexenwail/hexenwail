@@ -31,6 +31,7 @@ requires each to be caught, so a check that has gone blind fails here.
 """
 from pathlib import Path
 import re
+import argparse
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,6 +189,9 @@ def mutants(src):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-mutants", action="store_true", help="run only the regression cases")
+    args = parser.parse_args()
     src = {p: (ROOT / p).read_text() for p in (C, RS, GEN)}
     others = [(str(p.relative_to(ROOT)), p.read_text(errors="replace"))
               for p in sorted((ROOT / "engine").rglob("*")) if p.suffix in (".c", ".h", ".rs")]
@@ -195,6 +199,8 @@ def main():
     if fails:
         print("FAIL:\n  " + "\n  ".join(fails))
         return 1
+    if args.no_mutants:
+        return 0
     blind = []
     for name, path, old, new in mutants(src):
         if old not in src[path]:

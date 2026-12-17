@@ -48,8 +48,8 @@
 # engine/hexenworld/shared/huffman.c into a scratch libhuff.so and decodes with
 # it; what it sends starts with 0xff, which HuffDecode passes through raw.
 #
-# Requires cc, script (util-linux) and retail data (hw/pak4.pak): hwsv refuses
-# the demo data.  The server is killed by process group on the way out.
+# Requires cc, script (util-linux) and retail Hexen II and HexenWorld archives
+# (PAK or PK3): hwsv refuses the demo. The server is killed by process group.
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -229,7 +229,10 @@ def start_server(out, port):
     end = time.time() + 40
     while time.time() < end:
         if p.poll() is not None:
-            raise SystemExit("hwsv exited early; see " + log)
+            if os.path.isfile(log):
+                with open(log, "rb") as f:
+                    sys.stderr.buffer.write(f.read())
+            raise SystemExit("hwsv exited early with basedir %s; see %s" % (basedir, log))
         try:
             if b"Building PHS" in open(log, "rb").read():
                 time.sleep(2)
@@ -339,8 +342,8 @@ def main():
     global HUFF
     if not os.access(server, os.X_OK):
         raise SystemExit("no hwsv at %s (set SERVER=)" % server)
-    if not os.path.exists(os.path.join(basedir, "hw/pak4.pak")):
-        raise SystemExit("no hw/pak4.pak under %s: hwsv needs retail data" % basedir)
+    if not basedir or not all(os.path.isdir(os.path.join(basedir, d)) for d in ("data1", "hw")):
+        raise SystemExit("hwsv needs retail data in data1/ and hw/ under %r" % basedir)
     tmp = tempfile.mkdtemp(prefix="hw-dupname.")
     HUFF = load_huff(tmp)
     pad = "\\pad\\" + "x" * 63

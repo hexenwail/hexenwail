@@ -14,9 +14,9 @@ This compiles the real PF_cvar out of engine/h2shared/pr_cmds.c twice,
 as the Hexen II server and as hwsv (-DH2W -DSERVERONLY), against a stub
 Cvar_VariableValue that records every name it is asked for, and checks:
 
-  * Hexen II: cvar("sv_protocol") is 2026 without asking the cvar system,
-    whatever network protocol the server speaks (the sv_protocol global
-    is 19, 21 or 100 and is never written);
+  * Hexen II: the 2026 probe follows the recipient's prespawn capability,
+    independent of the wire protocol; stock clients get Raven's text;
+  * both movement probes follow jsp_monstermovement in Hexen II only;
   * every other name, "SV_PROTOCOL" and "sv_protocolx" included, is
     Cvar_VariableValue's answer, exactly as before;
   * hwsv: cvar("sv_protocol") is Cvar_VariableValue's answer (HexenWorld's
@@ -36,7 +36,7 @@ Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
 control that must still pass, so a check that has gone blind fails here.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; compatibility.yml.
 
   python3 tools/test_pf_cvar_sv_protocol.py
 """
@@ -44,6 +44,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import argparse
 import sys
 import tempfile
 
@@ -71,16 +72,25 @@ static const char *parm0;
 #define G_FLOAT(o) (pr_globals[o])
 #define G_STRING(o) (parm0)
 int sv_protocol = 19;
+static int recipient;
+struct { int *self; } sv_globals = { &recipient };
+#define PROG_TO_EDICT(n) (n)
+#define NUM_FOR_EDICT(n) (n)
+#define SV_MAXCLIENTS 2
+struct { struct { int printcmds; } clients[2]; } svs;
 static char asked[16][64];
 static int nasked;
 static int nset;
+static float movement;
+static float levelup = 1;
 static float Cvar_VariableValue (const char *name)
 {
 	if (nasked < 16)
 		snprintf (asked[nasked], sizeof(asked[0]), "%s", name);
 	nasked++;
 	if (!strcmp (name, "skill")) return 2;
-	if (!strcmp (name, "jsp_levelup")) return 1;
+	if (!strcmp (name, "jsp_levelup")) return levelup;
+	if (!strcmp (name, "jsp_monstermovement")) return movement;
 	if (!strcmp (name, "SV_PROTOCOL")) return 7;
 	if (!strcmp (name, "sv_protocolx")) return 8;
 	return 0;
@@ -118,14 +128,47 @@ int main (void)
 		EXPECT (v == @DECIDED@, "cvar(\"sv_protocol\") is %g with the server on protocol %d, want @DECIDED@",
 			v, protocols[i]);
 		EXPECT (nasked == 0, "cvar(\"sv_protocol\") asked the cvar system");
+		svs.clients[0].printcmds = 0;
+		svs.clients[1].printcmds = 1;
+		for (recipient = 1; recipient <= SV_MAXCLIENTS; ++recipient)
+		{
+			for (int on = 0; on <= 1; on++)
+			{
+				levelup = on;
+				int enhanced = ask ("jsp_levelup") && ask ("sv_protocol") == @DECIDED@;
+				EXPECT (enhanced == (on && recipient == 2),
+					"wrong level-up text for client %d with switch %d", recipient, on);
+			}
+		}
+		recipient = 0;
 #endif
 		EXPECT (sv_protocol == protocols[i], "PF_cvar changed the sv_protocol global");
+	}
+	{
+		static const char *probes[] = { "pr_monstermovement", "pr_flymovement" };
+		int on;
+		for (i = 0; i < sizeof(probes) / sizeof(probes[0]); i++)
+		{
+			for (on = 1; on >= 0; on--)
+			{
+				movement = on;
+				v = ask (probes[i]);
+#if defined(H2W)
+				EXPECT (v == 0 && nasked == 1 && !strcmp (asked[0], probes[i]),
+					"hwsv: %s must use ordinary cvar lookup", probes[i]);
+#else
+				EXPECT (v == movement && nasked == 1 && !strcmp (asked[0], "jsp_monstermovement"),
+					"%s returned %g with movement %d", probes[i], v, on);
+#endif
+			}
+		}
 	}
 	EXPECT (nset == 0, "PF_cvar called Cvar_Set");
 	{
 		static const struct { const char *name; float want; } other[] = {
 			{ "skill", 2 }, { "jsp_levelup", 1 }, { "SV_PROTOCOL", 7 },
 			{ "sv_protocolx", 8 }, { "sv_protocol ", 0 }, { "sv_", 0 }, { "", 0 },
+			{ "pr_monstermovementx", 0 }, { "PR_FLYMOVEMENT", 0 },
 		};
 		for (i = 0; i < sizeof(other) / sizeof(other[0]); i++)
 		{
@@ -240,8 +283,8 @@ def check(cc, s, td):
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("no override (master)", "prcmds",
-     '\tif (!strcmp (str, "sv_protocol"))\n\t{\n\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n\t\treturn;\n\t}\n', "", 1),
+    ("ignores client capability", "prcmds",
+     " && !svs.clients[player - 1].printcmds", " && 0", 1),
     ("the override falls through", "prcmds",
      "\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n\t\treturn;\n",
      "\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n", 1),
@@ -289,6 +332,9 @@ def apply(srcs, which, old, new, count):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-mutants", action="store_true", help="run only the regression cases")
+    args = parser.parse_args()
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
@@ -297,6 +343,8 @@ def main():
         err = check(cc, srcs, td)
         if err:
             sys.exit('FAIL: cvar("sv_protocol") for jsHexen2\'s progs (#731):\n' + err)
+        if args.no_mutants:
+            return
         blind = []
         for name, which, old, new, count in MUTANTS:
             try:

@@ -55,13 +55,13 @@ typedef struct glprogram_s {
 	 * uniforms, and on any stage that declares no block at all. */
 	GLint	ub_vert;	    /* VertParams, at UBO_BINDING_VERT */
 	GLint	ub_frag;	    /* FragParams, at UBO_BINDING_FRAG */
-	GLint	ub_afrag;	    /* AliasFrag, at UBO_BINDING_ALIAS_FRAG: the ten programs linking salias_frag (#450) */
+	GLint	ub_afrag;	    /* AliasFrag, at UBO_BINDING_ALIAS_FRAG: programs linking salias_frag (#450) */
 	GLint	ub_wfrag;	    /* WorldFrag, at UBO_BINDING_WORLD_FRAG: the three world programs (#450 W2) */
-	GLint	ub_ofrag;	    /* OitFrag, at UBO_BINDING_OIT_FRAG: the six OIT twins (#450 W3) */
+	GLint	ub_ofrag;	    /* OitFrag, at UBO_BINDING_OIT_FRAG: the OIT twins (#450 W3) */
 } glprogram_t;
 
 /* Texture units of the MBOIT moment targets during the composite pass (#87);
- * above everything a translucent draw binds (0-5, LIGHT_GRID_TMU 5). */
+ * separate from the TextEff chrome sampler at unit 16. */
 /* GPU lightstyle layer atlases (gl_rsurf.c, #439): units 6, 7, 8. */
 #define LMSTYLE_TMU		6
 #define MBOIT_TMU_B0		12
@@ -90,6 +90,17 @@ extern glprogram_t	gl_shader_skeletal;	/* PV_IQM bone-weighted skinning (desktop
  * draw by R_SoftEmuMdlWarp; identical to their siblings otherwise.  uhexen2-ktjv. */
 extern glprogram_t	gl_shader_alias_np;
 extern glprogram_t	gl_shader_skeletal_np;
+/* TextEff chrome (#809, #868) on the immediate and skeletal paths.
+ * The world pair is swapped in per view by GL_SelectWorldTexEff. */
+extern glprogram_t	gl_shader_alias_texeff;
+extern glprogram_t	gl_shader_skeletal_texeff;
+extern glprogram_t	gl_shader_alias_np_texeff;
+extern glprogram_t	gl_shader_skeletal_np_texeff;
+extern glprogram_t	gl_shader_alias_texeff_oit;
+extern glprogram_t	gl_shader_alias_np_texeff_oit;
+extern glprogram_t	gl_shader_skeletal_texeff_oit;
+extern glprogram_t	gl_shader_skeletal_np_texeff_oit;
+qboolean	GL_SelectWorldTexEff (qboolean on);
 
 extern GLuint		gl_null_fb_texture;	/* 1x1 black sentinel for u_texture2 (uhexen2-sjvf) */
 extern GLuint		gl_flat_normal_texture;	/* 1x1 (128,128,255) flat normal, sentinel for u_texture3 (uhexen2-mfql) */
@@ -99,11 +110,35 @@ extern gl_particle_gpu_prog_t gl_shader_particle_gpu; /* SSBO billboard particle
 
 /* OIT variants — same shaders but output to MRT accum+revealage */
 extern glprogram_t	gl_shader_world_oit;
+extern glprogram_t	gl_shader_world_water, gl_shader_world_water_oit;
+extern glprogram_t	gl_shader_alias_water, gl_shader_alias_water_oit;
 extern glprogram_t	gl_shader_alias_oit;
 extern glprogram_t	gl_shader_skeletal_oit;
 extern glprogram_t	gl_shader_alias_np_oit;
 extern glprogram_t	gl_shader_skeletal_np_oit;
 extern glprogram_t	gl_shader_particle_oit;
+
+/* One row per output pass. A missing optional variant can cost us chrome
+ * or affine mapping, but never change which framebuffer outputs we write.
+ * GLES has only the perspective programs in the first row. */
+typedef struct {
+	const glprogram_t	*base, *affine, *chrome, *affine_chrome;
+} gl_modelprograms_t;
+
+static inline const glprogram_t *GL_SelectModelProgram (const gl_modelprograms_t passes[2],
+						       qboolean oit, qboolean warp, qboolean chrome)
+{
+	const gl_modelprograms_t *p = &passes[oit ? 1 : 0];
+
+	if (warp)
+	{
+		if (chrome && p->affine_chrome->program)
+			return p->affine_chrome;
+		if (p->affine->program)
+			return p->affine;
+	}
+	return chrome && p->chrome->program ? p->chrome : p->base;
+}
 
 /* Instanced alias program (GL 4.3 SSBO — pose + instances in SSBOs) */
 typedef struct {

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { nonBlackPixelRatio } from '../lib/webgl-diagnostics.js';
-import { extractEngineWebGLPrograms, expandShaderExpression } from '../../scripts/webgl-engine-shader-smoke.mjs';
+import { extractEngineWebGLPrograms, expandShaderExpression, readShaderStage } from '../../scripts/webgl-engine-shader-smoke.mjs';
 
 test('black-frame detector distinguishes visible and dark frames', () => {
   // Guard cases: null, undefined, empty, and a buffer shorter than one pixel.
@@ -210,6 +212,10 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
     '2d', 'flat', 'world', 'world_opaque', 'alias', 'particle',
     'sky_layers', 'sky_boxside', 'sky_cubemap',
     'postprocess', 'bloom_bright', 'bloom_down', 'bloom_up', 'oit_resolve',
+    // jsHexen2 TextEff shine and crack overlays (#815): world and alias
+    // programs built with the texture-effect stage, so they reach WebGL too.
+    'world_texeff', 'world_opaque_texeff', 'alias_texeff',
+    'world_water', 'alias_water',
   ]);
   // The bloom and OIT-resolve stages are engine/shaders files since #450:
   // their bodies must arrive with the ES PP_*_HEADER in front and the block
@@ -237,6 +243,29 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
     assert.doesNotMatch(program.vertex, /#version 430/);
     assert.doesNotMatch(program.fragment, /#version 430/);
   }
+  for (const name of ['world', 'world_opaque', 'alias']) {
+    for (const stage of ['vertex', 'fragment']) {
+      assert.doesNotMatch(byName[name][stage], /^#define TEXEFF /m);
+      const variant = byName[`${name}_texeff`][stage];
+      assert.match(variant, /^#define TEXEFF 1$/m);
+      assert.equal(variant.replace(/^#define TEXEFF 1\n/m, ''), byName[name][stage]);
+    }
+  }
+  for (const name of ['world', 'alias']) {
+    const water = byName[`${name}_water`];
+    assert.equal(water.vertex, byName[name].vertex);
+    assert.match(water.fragment, /^#define WATER_REFLECTION 1$/m);
+    assert.equal(water.fragment.replace(/^#define WATER_REFLECTION 1\n/m, ''), byName[name].fragment);
+  }
+});
+
+test('CRLF stages expand nested includes as literal GLSL, not replacement patterns', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'webgl-stage-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'test_vert.glsl'), '#include "outer.inc"\r\nvoid main() {}\r\n');
+  await writeFile(join(dir, 'outer.inc'), '#include "inner.inc"\r\n');
+  await writeFile(join(dir, 'inner.inc'), '// $& and $$\r\n');
+  assert.equal(await readShaderStage(dir, 'test_vert'), '// $& and $$\nvoid main() {}\n');
 });
 
 // uhexen2-rnzi.  The extractor used to carry a hardcoded list of the GLSL
@@ -263,6 +292,11 @@ test('a discovered macro may itself reference another discovered macro', () => {
     '',
   ].join('\n');
   assert.equal(expandShaderExpression('GLSL_OUTER', source), 'before\ninner\nafter\n');
+});
+
+test('shader headers reject pointer arithmetic instead of dropping the offset', () => {
+  assert.throws(() => expandShaderExpression('GLSL_HEADER + 1', '#define GLSL_HEADER "text"'),
+    /unsupported shader header expression at \+ 1/);
 });
 
 test('a tier-specific macro is refused with the fix, not a bare "unknown"', () => {

@@ -183,10 +183,11 @@ Three environment knobs:
   `SMOKE_ARGS="-fsaa 0 +gamma 0.6 +contrast 1.5 +r_softemu 1 +r_dither 1"`, and
   the post-process chain shows as a brighter, posterized frame.
 - `SMOKE_SCREENSHOT=1` (map mode, either browser) presses F12 through the
-  exported `Hexenwail_TouchKey`, then decodes the PNG the engine wrote with the
-  browser's own decoder. It fails unless more than half the pixels are
-  non-black. A shot read back after the frame was presented comes out black in
-  a browser; that was the bug #405 fixed.
+  exported `Hexenwail_TouchKey`, then checks the new WebGL2 PNG with the
+  browser's decoder or the software PCX with its embedded palette. It fails
+  unless more than half the pixels are non-black. A WebGL shot read back after
+  the frame was presented comes out black in a browser; that was the bug #405
+  fixed.
 
 Saves in the browser: `tools/web-save-check.mjs` runs the real player on a
 served artifact, a fresh profile throughout.  It installs the free demo the
@@ -302,7 +303,9 @@ are under `/tmp/out-hw/client/`, the server console is `/tmp/out-hw/server.log`.
 
 - **`.#demodata` does not work here.** `hwsv` refuses it with `You must have
   the HexenWorld data installed`. `BASEDIR` (default `~/hexen2`) needs retail
-  `data1/pak0.pak` + `pak1.pak`, `hw/pak4.pak` and `hw/hwprogs.dat`.
+  Hexen II archives in `data1/` and HexenWorld archives in `hw/` (original
+  PAKs or supported PK3 repacks). `.#hwsv-bundled` supplies `hwprogs.dat`
+  when the install has none.
 - **Step files start already connected.** The driver puts the map load, the
   `connect` and the join wait in front of yours; do not repeat them.
 - **Cheat impulses need `deathmatch 0` and `coop 0`**, and `hwsv` defaults to

@@ -42,7 +42,7 @@ if [ ! -f "$USERDATA/data1/pak0.pak" ]; then
 	msg="Hexen II game data was not found.
 
 If you own Hexen II, put this AppImage in your Hexen II folder (the one
-holding data1/), or copy pak0.pak and pak1.pak to:
+holding data1/), or copy all the contents of data1, not just the paks, to:
   $USERDATA/data1/
 
 Otherwise Hexenwail can download the free three-level demo Raven released

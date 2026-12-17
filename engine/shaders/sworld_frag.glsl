@@ -45,6 +45,11 @@ FRAG_TEX(1) uniform sampler2D u_texture1;   /* lightmap atlas */
 FRAG_TEX(2) uniform sampler2D u_texture2;   /* fullbright mask (uhexen2-sjvf) */
 FRAG_TEX(3) uniform sampler2D u_texture3;   /* normal map, flat sentinel when absent (uhexen2-mfql) */
 FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when absent (uhexen2-mfql) */
+/* jsHexen2 TextEff maps (#808), units TEXEFF_CAUSTIC_TMU / TEXEFF_DETAIL_TMU:
+ * the current caustic frame and the detail texture, each a white sentinel
+ * when the pack has none.  Both tiers, so ahead of the desktop-only block. */
+FRAG_TEX(5) uniform sampler2D u_caustictex;
+FRAG_TEX(6) uniform sampler2D u_detailtex;
 #ifndef GL_ES
 /* Clustered dynamic lighting (uhexen2-26bm) and GPU lightstyles (#439),
  * desktop only: both read the light-cluster SSBO, which the ES tier does not
@@ -53,12 +58,23 @@ FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when ab
  * choice. */
 /* u_lightgrid, the per-froxel light bitmasks, is declared in lightgrid.inc:
  * under VULKAN it is a read-only storage texture, which SDL_GPU numbers
- * after every sampler (#340 P7c), so the samplers here count 0..8 densely. */
-FRAG_TEX(5) uniform sampler2D u_lmlayer1;
-FRAG_TEX(6) uniform sampler2D u_lmlayer2;
-FRAG_TEX(7) uniform sampler2D u_lmlayer3;
+ * after every sampler (#340 P7c), so the samplers here count 0..10 densely. */
+FRAG_TEX(7) uniform sampler2D u_lmlayer1;
+FRAG_TEX(8) uniform sampler2D u_lmlayer2;
+FRAG_TEX(9) uniform sampler2D u_lmlayer3;
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(8) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(10) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+#endif
+/* jsHexen2 TextEff shine and overlay maps (#809), units TEXEFF_SHINY_TMU /
+ * TEXEFF_RUSTY_TMU, white sentinels on a texture with no class.  Only in the
+ * TEXEFF variant (gl_shader.c GLSL_TEXEFF, chosen per view while r_shiny or
+ * r_rusty is on), so with the effects off the GPU runs the stage as it was.
+ * Never in the OIT twin: jsHexen2 draws neither on a translucent surface, and
+ * that stage already uses 15 of SDL_GPU's 16 sampler slots.  After the
+ * desktop block, so the Vulkan numbering stays dense (0..12). */
+#ifdef TEXEFF
+FRAG_TEX(11) uniform sampler2D u_shinytex;
+FRAG_TEX(12) uniform sampler2D u_rustytex;
 #endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
@@ -67,8 +83,18 @@ FRAG_IN(2) in vec4 v_color;
 FRAG_IN(3) in float v_fogdist;
 FRAG_IN(4) in vec2 v_worldxy;
 FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql) */
+#ifdef TEXEFF
+FRAG_IN(6) in highp vec3 v_localview;   /* TextEff shine (#809), see sworld_vert */
+#endif
+#ifdef WATER_REFLECTION
+FRAG_TEX(11) uniform sampler2D u_watertex;
+#endif
 #ifdef OIT
-#define OIT_TEX0 9
+#ifdef WATER_REFLECTION
+#define OIT_TEX0 12
+#else
+#define OIT_TEX0 11
+#endif
 #define OIT_UBO 2
 #include "oit.inc"
 #else
@@ -81,8 +107,19 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "softemu_noise.inc"
 #include "material.inc"
+#ifdef TEXEFF
+#include "texteff.inc"
+#endif
 #ifndef GL_ES
-#define LIGHTGRID_SSBO_SLOT 10
+#ifdef WATER_REFLECTION
+#define LIGHTGRID_SSBO_SLOT 13
+#else
+#ifdef TEXEFF
+#define LIGHTGRID_SSBO_SLOT 14
+#else
+#define LIGHTGRID_SSBO_SLOT 12
+#endif
+#endif
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
 #include "dlshadow.inc"
@@ -166,6 +203,44 @@ void main() {
      * fullbright pixels the engine binds a 1x1 black sentinel at unit 2
      * so the sample contributes 0.  uhexen2-9a1l. */
     vec3 fb = texture(u_texture2, uv).rgb * (1.0 - u_lightdebug.y);
+    /* jsHexen2 TextEff shine and overlay (#809), both per texture
+     * (u_shiny / u_rusty, R_TextEff_BindWorldClass), fetched before the
+     * discard for the reason above.  The shine's uv is jsHexen2's (ShinyUV)
+     * from the face normal, which a planar face's derivatives give exactly,
+     * turned to face the eye.  The overlay is blended into the diffuse by
+     * its own alpha, at u_rusty repeats per texture repeat, so the light
+     * falls on it as on the wall.  Both off in the r_lightmap view. */
+#ifdef TEXEFF
+    vec3 shine = vec3(1.0);
+    if (u_shiny.x > 0.0 && u_lightdebug.y < 0.5) {
+        highp vec3 sn = normalize(cross(dFdx(v_localview), dFdy(v_localview)));
+        if (dot(sn, v_localview) < 0.0) sn = -sn;
+        shine = texture(u_shinytex, ShinyUV(v_localview, sn, u_shiny.yzw)).rgb * u_shiny.x;
+    }
+    if (u_rusty > 0.0 && u_lightdebug.y < 0.5) {
+        vec4 rust = texture(u_rustytex, uv * u_rusty);
+        tex.rgb = mix(tex.rgb, rust.rgb, rust.a);
+    }
+#endif
+    /* jsHexen2 TextEff maps (#808), fetched before the discard for the
+     * reason above.  Detail: a grey grain around 0.5, so x2 is a modulate
+     * that leaves the average where it was; tiled in the diffuse texture's
+     * texel space (a Quake texel is about a world unit), u_detail.y repeats
+     * per 256 texels, so the grain is one size across walls whose textures
+     * differ in size; off in the r_lightmap view, which has no diffuse to
+     * modulate.  Caustics: the TextEff frame C bound, or the procedural
+     * pattern (0 intensity = not underwater). */
+    vec3 detail = vec3(1.0);
+    if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
+        detail = mix(vec3(1.0), texture(u_detailtex, DetailUV(uv, u_texture0, u_detail.y)).rgb * 2.0, u_detail.x);
+    vec3 causttex = vec3(0.5);
+    float c = 0.0;
+    if (u_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+        else
+            c = Caustics(v_worldxy, u_caustics.y);
+    }
     /* Material maps.  Branch is uniform-static and therefore coherent across
      * the whole draw, so a map with no _norm/_bump/_gloss anywhere -- or a
      * user with r_materialmaps 0 -- pays one scalar compare per fragment and
@@ -185,18 +260,39 @@ void main() {
         matspec = m.yzw * lm.rgb * (1.0 - u_lightdebug.y);
         lm.rgb *= m.x;
     }
+#ifdef WATER_REFLECTION
+    /* GL_ImmWaterVertex packs intensity, reflection UV and opacity.
+     * Sample before discard, apply DST_COLOR, ONE before fog and OIT. */
+    vec3 reflection = texture(u_watertex, v_color.gb).rgb * (1.0 - u_lightdebug.y);
+    vec4 color = tex * lm * v_color.rrra;
+#else
     vec4 color = tex * lm * v_color;
+#endif
+    color.rgb *= detail;
     color.rgb *= u_overbright;      /* Ironwail-style overbright (uhexen2-f29y) */
     if (color.a < u_alpha_threshold) discard;
     color.rgb += fb;
     color.rgb += matspec;
+#ifdef WATER_REFLECTION
+    color.rgb *= 1.0 + reflection;
+#endif
+#ifdef TEXEFF
+    /* The shine multiplies everything the wall shows, fullbright and gloss
+     * included, as jsHexen2's 2x modulate pass over the framebuffer did. */
+    if (u_shiny.x > 0.0)
+        color.rgb *= shine;
+#endif
     /* Underwater caustics: gated by u_caustics.x (set to 0 by C when the
      * view leaf is not CONTENTS_WATER or the cvar is off, otherwise to
-     * r_caustics_intensity).  Applied as a brightness multiplier so dark
-     * areas still receive a visible highlight band.  uhexen2-6bfm. */
+     * r_caustics_intensity), sampled above.  Applied as a brightness
+     * multiplier so dark areas still receive a visible highlight band.
+     * uhexen2-6bfm.  A TextEff frame modulates around its mean instead
+     * (caustics.inc, #808). */
     if (u_caustics.x > 0.0) {
-        float c = Caustics(v_worldxy, u_caustics.y);
-        color.rgb += color.rgb * c * u_caustics.x;
+        if (u_caustics_tex.x > 0.0)
+            color.rgb *= CausticsModulate(causttex, u_caustics.x);
+        else
+            color.rgb += color.rgb * c * u_caustics.x;
     }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);

@@ -14,10 +14,9 @@
 // The C is parsed, not preprocessed.  Each program is its table row, by id:
 // a header expression (string literals and object-like macros, the
 // tier-specific ones living in an `#ifdef USE_GLES` block) in front of each
-// stage's body.  A body is either a stage in engine/shaders/<name>.glsl,
-// reaching the engine through shaders_gen.h -- see readFileBackedShaders()
-// below -- or, in the original shape, `static const char <name>[] = ...;`.
-// Anything fancier should make this file fail loudly rather than guess.
+// stage's body. Since #450 all bodies come from engine/shaders/<name>.glsl
+// via EmbedShaders.cmake. Never substitute an inline C string for a missing
+// stage or silently skip an unsupported token in a header.
 //
 // Ported from alextnewman/hexenwail d2c46f078, adapted to this tree's macro
 // layout (USE_GLES rather than __EMSCRIPTEN__) and, since #340 P1b, to the
@@ -57,10 +56,24 @@ const PROGRAM_SPECS = [
   // twin (soit_resolve_msaa_frag) is desktop-only -- sampler2DMS is ES 3.10 --
   // and deliberately not listed.
   ['oit_resolve', 'RPROG_OIT_RESOLVE', 'soit_resolve_vert', 'soit_resolve_frag'],
+  // The jsHexen2 TextEff twins (#809), both tiers: "#define TEXEFF 1" on both stages.
+  ['world_texeff', 'RPROG_WORLD_TEXEFF', 'sworld_vert', 'sworld_frag'],
+  ['world_opaque_texeff', 'RPROG_WORLD_OPAQUE_TEXEFF', 'sworld_vert', 'sworld_opaque_frag'],
+  ['alias_texeff', 'RPROG_ALIAS_TEXEFF', 'salias_vert', 'salias_frag'],
+  ['world_water', 'RPROG_WORLD_WATER', 'sworld_vert', 'sworld_frag'],
+  ['alias_water', 'RPROG_ALIAS_WATER', 'salias_vert', 'salias_frag'],
 ];
 
-function tokenize(expression) {
-  return expression.match(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*|[A-Za-z_]\w*/g) || [];
+// Consume the entire expression. A search for just strings and identifiers
+// would quietly turn e.g. a pointer offset into a different shader header.
+function* tokenize(expression) {
+  const token = /\s+|"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*|[A-Za-z_]\w*/y;
+  while (token.lastIndex < expression.length) {
+    const start = token.lastIndex;
+    const match = token.exec(expression);
+    if (!match) throw new Error(`unsupported shader header expression at ${expression.slice(start, start + 40)}`);
+    if (match[0].trim() && !match[0].startsWith('/')) yield match[0];
+  }
 }
 
 // How many times `name` is #defined in `source`.  One means the macro has a
@@ -109,7 +122,7 @@ function evaluateCStringExpression(expression, macros, ctx) {
   for (const token of tokenize(expression)) {
     if (token.startsWith('"')) {
       value += JSON.parse(token);
-    } else if (!token.startsWith('/*') && !token.startsWith('//')) {
+    } else {
       value += resolveMacro(token, macros, ctx);
     }
   }
@@ -206,55 +219,6 @@ function readDefine(source, name, macros, ctx) {
   return evaluateCStringExpression(parts.join('\n'), macros, ctx);
 }
 
-function arrayMarker(name) {
-  return new RegExp(`static\\s+const\\s+char\\s+${name}\\s*\\[\\s*\\]\\s*=`, 'm');
-}
-
-function readArrayExpression(source, name) {
-  const match = arrayMarker(name).exec(source);
-  if (!match) throw new Error(`missing shader source ${name}`);
-
-  let inString = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-  let escaped = false;
-  const start = match.index + match[0].length;
-
-  for (let index = start; index < source.length; index += 1) {
-    const char = source[index];
-    const next = source[index + 1];
-
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === '"') inString = false;
-      continue;
-    }
-    if (inLineComment) {
-      if (char === '\n') inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (char === '*' && next === '/') {
-        inBlockComment = false;
-        index += 1;
-      }
-      continue;
-    }
-    if (char === '"') inString = true;
-    else if (char === '/' && next === '/') {
-      inLineComment = true;
-      index += 1;
-    } else if (char === '/' && next === '*') {
-      inBlockComment = true;
-      index += 1;
-    } else if (char === ';') {
-      return source.slice(start, index);
-    }
-  }
-  throw new Error(`unterminated shader source ${name}`);
-}
-
 // Exported for the tests only.  extractEngineWebGLPrograms() reads the real
 // engine files at fixed paths, so proving that a NEW helper macro resolves
 // without being registered needs a seam that takes synthetic source.
@@ -263,16 +227,12 @@ export function expandShaderExpression(expression, source, sourceName = 'test so
     { name: sourceName, source, resolving: new Set() });
 }
 
-// --- the file route ----------------------------------------------------
-//
-// A stage's GLSL used to live only in the C, as a string-literal array.  Since
-// `render: prove the shader-to-SPIR-V route on one 12-line compute shader` it
-// may instead live in engine/shaders/<name>.glsl and reach the engine as a
-// <name>[] symbol in shaders_gen.h, generated at build time by
-// engine/cmake/EmbedShaders.cmake.  This gate has to follow, or it stops
-// covering every shader that moves -- silently, since a spec whose symbol has
-// gone reads here exactly like one that was never right.  It went red that way
-// on s2d_vert the first time two programs moved.
+// Match the build's text reads on CRLF checkouts. In particular, a raw
+// carriage return between an include's closing quote and newline would
+// make the literal replacement miss and report a nonexistent cycle.
+async function readSource(path) {
+  return (await readFile(path, 'utf8')).replaceAll('\r\n', '\n');
+}
 
 // Resolve #include the way EmbedShaders.cmake resolves it: plain text
 // substitution, bounded passes so a cycle fails instead of hanging.  Matching
@@ -280,33 +240,38 @@ export function expandShaderExpression(expression, source, sourceName = 'test so
 // between the two would make this a gate on text that no build ever sees.
 // (GLSL has no #include of its own: ARB_shading_language_include is not core
 // and does not exist in GLSL ES at all, which is why the expansion is offline.)
-async function expandShaderIncludes(name, body) {
+export async function readShaderStage(dir, name, includes = new Map()) {
+  let body = await readSource(resolve(dir, `${name}.glsl`));
   for (let pass = 0; pass <= 31; pass += 1) {
     const match = /#include "([^"]+)"/.exec(body);
     if (!match) break;
-    let included;
-    try {
-      included = await readFile(resolve(SHADER_FILE_DIR, match[1]), 'utf8');
-    } catch {
-      throw new Error(`shader ${name} includes missing ${match[1]}`);
+    const file = match[1];
+    if (!includes.has(file)) {
+      try {
+        includes.set(file, await readSource(resolve(dir, file)));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        throw new Error(`shader ${name} includes missing ${file}`);
+      }
     }
-    body = body.replaceAll(`#include "${match[1]}"\n`, included);
+    // Replacement text is literal in CMake, even if it contains $& or $$.
+    body = body.replaceAll(`#include "${file}"\n`, () => includes.get(file));
   }
   if (/#include "/.test(body))
     throw new Error(`shader ${name} has unresolved or cyclic includes`);
   return body;
 }
 
-// Every stage that lives in engine/shaders, keyed by the C symbol it becomes.
-// That key is just the basename: EmbedShaders.cmake names the symbol after the
-// file, so s2d_vert.glsl is the s2d_vert[] the C compiles.
+// Read only stages used by the ES tier. Variants share expanded bodies,
+// but each row supplies its own header.
 async function readFileBackedShaders() {
-  const files = (await readdir(SHADER_FILE_DIR)).filter((f) => f.endsWith('.glsl')).sort();
+  const includes = new Map();
   const sources = new Map();
-  for (const file of files) {
-    const name = file.slice(0, -'.glsl'.length);
-    sources.set(name, await expandShaderIncludes(
-      name, await readFile(resolve(SHADER_FILE_DIR, file), 'utf8')));
+  for (const [, , vertex, fragment] of PROGRAM_SPECS) {
+    for (const name of [vertex, fragment]) {
+      if (sources.has(name)) continue;
+      sources.set(name, await readShaderStage(SHADER_FILE_DIR, name, includes));
+    }
   }
   return sources;
 }
@@ -320,7 +285,7 @@ async function readGlOnlyMacros() {
   const macros = new Map();
   for (const file of files)
     macros.set(file.slice(0, -'.glsl'.length).toUpperCase(),
-      await readFile(resolve(GLONLY_DIR, file), 'utf8'));
+      await readSource(resolve(GLONLY_DIR, file)));
   return macros;
 }
 
@@ -383,13 +348,12 @@ function desktopOnlyAt(source, pos) {
 }
 
 export async function extractEngineWebGLPrograms() {
-  const [shaderSource, fileBacked, glOnly] = await Promise.all([
-    readFile(SHADER_SOURCE, 'utf8'),
+  const [shaderSource, fileBacked, macros] = await Promise.all([
+    readSource(SHADER_SOURCE),
     readFileBackedShaders(),
     readGlOnlyMacros(),
   ]);
 
-  const macros = new Map(glOnly);
   const shaderCtx = { name: 'gl_shader.c', source: shaderSource, resolving: new Set() };
 
   // THE ONLY MACROS THAT STILL HAVE TO BE NAMED HERE are the tier-specific
@@ -411,25 +375,8 @@ export async function extractEngineWebGLPrograms() {
     macros.set(name, readDefine(glesBranchDefining(shaderSource, name), name, macros, shaderCtx));
   }
 
-  // A stage is a C array or a file, and the two routes have to stay exclusive:
-  // both at once means a moved shader left its old copy behind, and the C one
-  // is what the engine would still compile while this gate read the new file.
-  const stage = ({ header, body }) => {
-    const inC = arrayMarker(body).test(shaderSource);
-    const inFile = fileBacked.has(body);
-    if (inC && inFile) {
-      throw new Error(
-        `${body} is both a string-literal array in gl_shader.c and `
-        + `engine/shaders/${body}.glsl; delete whichever one the engine no longer builds`);
-    }
-    if (inC)
-      return evaluateCStringExpression(header, macros, shaderCtx)
-        + evaluateCStringExpression(readArrayExpression(shaderSource, body), macros, shaderCtx);
-    if (inFile)
-      return evaluateCStringExpression(header, macros, shaderCtx) + fileBacked.get(body);
-    throw new Error(
-      `missing shader source ${body}: no array in gl_shader.c and no engine/shaders/${body}.glsl`);
-  };
+  const stage = ({ header, body }) =>
+    evaluateCStringExpression(header, macros, shaderCtx) + fileBacked.get(body);
 
   // The list is every row the ES tier builds, no more and no fewer: a new
   // ES row left off it would never reach a browser.

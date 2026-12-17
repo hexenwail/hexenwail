@@ -1,5 +1,23 @@
 # Usage
 
+## Menu size and contrast
+
+In **Options → Display → Misc → Menu Scale**, **Auto** (`scr_menuscale 0`)
+uses whole steps of 360 lines after 2D aspect correction. With square pixels
+that gives 2× at 720p and 900p, 3× at 1080p, 4× at 1440p and 6× at 4K.
+Choose 1× through 8× manually where the full menu fits (up to 7× at 4K).
+If you shrink the window, the game uses a smaller scale as needed and restores
+your choice when there is room. HUD and console size are independent.
+The web software renderer uses its native 1× menu.
+
+The main menu is vertically centred. Adjust **Options → Display → Backdrop Dim**
+to change the contrast behind the lettering, or set it to zero to remove the
+shading.
+
+FPS, clock and speed readouts sit beside the status bar when they fit.
+On narrower screens they move above the skulls, including when you expand
+the bar with `+showinfo`.
+
 ## External textures
 
 Hexenwail supports external texture overrides — drop hi-res files into the game
@@ -9,21 +27,48 @@ directory to replace internal assets:
 |------------|--------------|------|
 | BSP textures | `textures/<name>.<ext>` | always on |
 | BSP textures, one map only | `textures/<mapname>/<name>.<ext>` | always on |
+| Sky, both layers | `textures/[<mapname>/]<sky>_solid.<ext>` and `<sky>_alpha.<ext>` | always on |
 | Model skins | `models/<model>_<skin>.<ext>` | always on |
+| Sprite frames | `models/<sprite>_<frame>.<ext>` | always on |
 | Particles | `particles/<name>.<ext>` | always on |
 | HUD/menu graphics | `gfx/<name>.<ext>` | `r_texture_external_hud 1` |
+| Console font, menu font, console background | `gfx/menu/conchars`, `gfx/menu/bigfont2`, `gfx/menu/tinyfont`, `gfx/menu/conback` (`.<ext>`) | `r_texture_external_hud 1` |
 
-`<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `pcx`.
+`<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `jpg`, `pcx`. TGA may
+be any type, including run-length encoded. Earlier builds skipped RLE TGAs,
+so if a pack ships both `name.tga` (RLE) and `name.pcx`, the `.tga` now wins.
+Sky layers, sprite frames and the 2D assets take only the decoded formats
+(`png`, `tga`, `jpg`, `pcx`). PNG and JPEG images larger than 8192 pixels on
+a side (4096 in the browser build), and TGA or PCX images larger than 4096,
+are refused.
+
+Each format is a separate file lookup. Without a pack installed this only
+adds a few failed lookups per texture at load time; nothing changes on screen.
+
+On Linux and other case-sensitive systems, file and directory names are
+matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
+`textures/keep1/rtex395`.
 
 ### Search order
 
-For a BSP texture the per-map directory is searched first, then the shared
-pool. `textures/demo1/wall01.png` therefore beats `textures/wall01.dds` when
-you are playing `demo1`, and only that map is affected — two maps can disagree
-about what `wall01` looks like without renaming anything in the BSP.
+The active mod takes priority over lower game directories, even across
+formats. Within a game directory, the BSP texture `wall01` on `demo1`
+is searched in this order:
 
-Within a single directory the compressed containers win, because they cost the
-GPU a quarter of the memory and skip the CPU decode entirely.
+1. `textures/demo1/wall01`
+2. `textures/demo1/textures/wall01` (older jsHexen2 packs)
+3. `textures/wall01`
+4. `wall01`
+
+For `models/`, `TextEff/`, `gfx/` and `particles/`, the direct path wins.
+The same three `textures/` locations follow, keeping the full relative
+name, for example `textures/demo1/textures/models/paladin_0.png`.
+
+At each location the order is DDS, KTX, PNG, TGA, JPG, PCX. This keeps
+compressed replacements ahead of decoded images where supported. For
+decoded-only assets or uncompressed RGB/RGBA DDS files, supply PNG or
+TGA instead. Identical paths follow the usual loose-file and archive
+search order.
 
 ### Texture names
 
@@ -44,9 +89,315 @@ textures/torch_side_glow.png   the bits that stay lit
 ```
 
 `_luma` is accepted as a synonym for `_glow`, so packs built for FTE or
-jsHexen2 work unmodified. Model skins use the same convention
+DarkPlaces work unmodified. Model skins use the same convention
 (`models/mummy_0_glow.png`). Without a companion file a replaced texture simply
 has no glow layer — `gl_fullbrights 0` disables the whole feature.
+
+### Model material maps
+
+Use `_norm` for a normal map or `_bump` for a grayscale height map. If both
+exist, `_norm` wins. Add `_gloss` to control highlights.
+
+For MDL, use the skin name (`models/mummy_0_norm.png`), even if you keep
+the original skin. For MD3 and MD5, put the maps beside the skin image:
+`models/armor.png` takes `models/armor_norm.png` and `models/armor_gloss.png`.
+If an MD3 uses the model filename instead of its shader name to find the
+skin, use that filename for the maps too.
+
+`r_materialmaps 0` disables the effect and skips loading the maps. If it
+was off when the model loaded, enable it and reload the map.
+
+### Sky layers and sprite frames
+
+The classic scrolling sky has two layers: a solid one behind and a masked one
+in front. Replace them together as `<sky>_solid` and `<sky>_alpha`, where
+`<sky>` is the BSP's sky texture name (`sky000`, `sky001`, ...). The `_alpha`
+file needs an alpha channel. Each layer is looked up in the per-map directory
+first, then in `textures/`, so a map can override one layer and take the other
+from the shared pool. If either layer is missing, the map keeps its own sky.
+
+Sprite frames are named after the `.spr` file without its extension, plus the
+frame number: `models/bspark_0.tga` for the first frame of `models/bspark.spr`.
+A frame inside an animated group is numbered `group * 100 + index`. Only the
+texture changes, so the frame keeps the size and origin it has in the `.spr`.
+
+### jsHexen2 texture packs
+
+Packs made for jsHexen2, such as jeank's Hexen II retexture, load without
+renaming. They ship a whole game folder, `Hexen II/DATA1/`. Copy only these
+five folders from `DATA1` into your `data1` folder:
+
+| From the pack | What it is |
+|---------------|------------|
+| `Textures/` | world textures, per-map folders, sky layers |
+| `Models/` | model skins and sprite frames |
+| `gfx/` | menu art, class portraits, console and menu fonts |
+| `Maps/` | coloured lighting (`.lit`) for the retail maps; each one matches its retail map |
+| `TextEff/` | effect maps: caustics, detail texture, crosshairs, blood screen, shiny and rusty surfaces, chrome models and water reflections (see below) |
+
+On Linux, if `data1` already has a folder with the same name in different
+case (`textures` next to the pack's `Textures`, say), put the pack's files
+into the existing folder rather than beside it. Only one of two folders that
+differ only in case is searched.
+
+The pack's `Portals/Maps/` folder holds the coloured lighting for the Portal
+of Praevus maps; copy it into your `portals` folder. The Portal of Praevus
+textures are in `DATA1/Textures` with the rest.
+
+Do **not** copy the pack's `pak0.pak`, `pak1.pak`, `PROGS.DAT`, `config.cfg`,
+`AUTOEXEC.CFG` or `jsHexen2.exe`. They would replace your own game data and
+settings.
+
+#### Effect maps (`TextEff/`)
+
+The pack's `TextEff/` folder holds the art for jsHexen2's own effects. Copy
+it into your `data1` folder as well, and Hexenwail uses these sets:
+
+| Files | Effect | Default |
+|-------|--------|---------|
+| `caust00` to `caust31` | Underwater caustics, animated at 16 frames a second, in place of the built-in pattern | **on** when the files are there |
+| `detail` | A fine grain tiled over walls and floors, close up | off |
+| `cross00` to `cross17` | Image crosshairs | off |
+| `blood00` to `blood07` | A blood splatter over the screen when you take damage | off |
+| `Shiny`, `Shiny2`, `Shiny3` | A reflection over metal, glass, marble and polished stone | off |
+| `rustmetal`, `rustmetal2`, `crackstone` to `crackstone3`, `scratchglass2` | Rust, cracks and scratches over those same surfaces | off |
+| `Shinymodel`, `Shinymodel2` | Chrome on monsters, weapons, pickups, statues and furniture | off |
+| `Shinywater` | Animated highlights on liquid surfaces | off |
+
+The table lists the v38 files. Custom sets can use slots 0–99 for `cross`,
+0–31 for `blood` and 0–63 for `caust`. Missing or unreadable slots are
+skipped. `cross1` wins over `cross01`; numbering in the console starts at
+zero and counts only loaded images. For example, if only `cross2` and
+`cross5` load, choose them with `crosshair_image 0` and `crosshair_image 1`.
+
+Without the folder, nothing changes: the caustics are the built-in
+procedural ones, the crosshair is the built-in one, and there is no detail
+texture or blood screen. The images are not part of Hexenwail; they come
+only from the pack.
+
+Caustics show only underwater, and `r_caustics` and `r_caustics_intensity`
+still switch them and set their strength. The pack's art replaces the
+built-in pattern as soon as the files are there, because it is the same
+effect. `r_caustics_texture 0` brings the built-in pattern back.
+
+The other three change how the game looks, so they are off until you turn
+them on:
+
+```
+r_detail 1            // detail texture on walls and floors
+crosshair 1           // a crosshair at all, then pick an image:
+crosshair_image 3     // TextEff/cross03; -1 is the built-in crosshair
+r_bloodscreen 1       // blood screen on damage
+```
+
+| Cvar | Default | jsHexen2 name | What it does |
+|------|---------|---------------|--------------|
+| `r_caustics_texture` | 1 | `gl_caustictexture` | 1: pack at 16 fps. 2: one loop per second. 0: built-in pattern |
+| `r_caustics_intensity` | 0.35 | `gl_causticalpha` | Strength of the caustics, either kind |
+| `r_detail` | 0 | `gl_detailtexture` | Detail texture on world surfaces (not on liquids) |
+| `r_detail_scale` | 8 | `gl_detailscale` | Detail repeats per 256 pixels of the wall's own texture; higher is finer |
+| `r_detail_alpha` | 0.5 | `gl_detailalpha` | Strength of the detail grain, 0 to 1 |
+| `crosshair_image` | -1 | `crosshairtype` | Which `crossNN` image to draw; -1 for the built-in crosshair. Needs `crosshair` set to 1 or 2 |
+| `crosshair_image_pixels` | empty | `crosshairsize` | Square in screen pixels, clamped to 16–64. `reset crosshairsize` restores native scaling |
+| `crosshair_image_size` | 1 | — | Multiplier of the image's own size, before `scr_crosshairscale` |
+| `crosshair_image_alpha` | 1 | `crosshairalpha` | Opacity of the crosshair image |
+| `r_bloodscreen` | 0 | `bloodscr` | 0: off. 1: health damage. 2: jsHexen2-style, including armour hits |
+| `r_bloodscreen_time` | 1 | `bloodscrtime` | Seconds the splatter takes to fade |
+| `r_bloodscreen_alpha` | 1 | `bloodscralpha` | Opacity of the splatter after the heaviest hits |
+
+Use individual names from the table, not a foreign config. Hexenwail
+saves its own names. The modes differ as follows:
+
+- **Blood screen, mode 1.** Each hit that takes health picks one of the splatters at
+  random and shows it at full strength. The splatter then fades out over
+  `r_bloodscreen_time` seconds. A hit of 20 health or more shows at
+  `r_bloodscreen_alpha`, and smaller hits show fainter, down to about half
+  of it. Damage that only your armour takes draws no blood. A new hit while the
+  splatter is still more than half visible keeps the same image, so steady
+  damage (lava, a lightning stream) builds up one splatter instead of
+  flickering between them.
+- **Blood screen, mode 2.** Every hit picks again, even if armour absorbs it.
+  The image covers just the 3D view and fades as frames are drawn, even
+  while paused. Try `bloodscrtime 4` and `bloodscralpha 0.9`.
+- **Caustics.** The pack's frames darken and brighten the surface around
+  its own colour, so the floor keeps its overall brightness and the light
+  pattern carries the effect. (The built-in pattern only brightens, as it
+  always has.)
+- **Detail texture.** The image is a grey grain around mid-grey, and it
+  darkens or brightens the wall around its own colour, so the overall
+  brightness stays about the same. The grain is sized by the wall
+  texture's pixels, so it is the same size on every wall. A replacement
+  pack with textures four times as large makes it four times finer; divide
+  `r_detail_scale` by four to match.
+- **Crosshair image.** `crosshairsize 48` draws even a non-square image in a
+  48-pixel square. The native mode keeps the image's aspect ratio.
+
+Blood screen mode 1 runs on the game clock, so a
+splatter on screen when you pause stays there, unfaded, until you unpause.
+When you skip through a demo, splatters follow the demo's clock, so one can
+appear already partly faded, or not at all.
+
+`r_texteff` in the console lists what loaded, and prints
+`No detail texture loaded` when `detail` is missing. The images are loaded
+whenever they are present, whatever the settings say, so turning an effect
+on takes effect at once. The full v38 set uses about 4 MB of video memory.
+
+All of these effects work with the OpenGL renderer, the GLES/WebGL2 build and
+`-gpu`. The 8-bit software renderer in the browser draws none of them.
+
+#### Projected shadows and transparency
+
+In GL and GLES/WebGL2, `r_shadows 1` keeps the classic flat shadow.
+`r_shadows 2` follows the floor under the model, blends animation poses
+and fades as the model rises, disappearing at 128 units. A single plane
+cannot wrap around a stair edge. Both modes use `gl_shadowalpha` (0–1,
+default 0.5), `gl_shadowstencil` (default 1 where available, 0 lets
+overlapping shadows darken each other) and `r_noshadow_list`. Put the
+mode in `autoexec.cfg` to keep it; 0 is off. These are projected MDL
+shadows, not the shadows cast by individual light sources.
+
+`r_brush_alpha`, `r_model_alpha` and `r_fx_alpha` set opacity separately
+for translucent non-liquid brushes, translucent alias models and translucent
+sprites. Use 0–1 or reset to −1 to follow `r_wateralpha`. Explicit entity
+alpha takes priority. The overrides don't repaint indexed skins or holes.
+There is no separate `gl_spritealpha` palette rewrite and no forced
+transparency for opaque liquids: maps can lack visibility data for the
+other side. Use `r_wateralpha`, `r_lavaalpha` and `r_slimealpha` on
+surfaces that support them.
+
+#### Water reflections
+
+Set `r_water_reflection 1` (jsHexen2: `gl_water_reflection 1`) to use
+`TextEff/Shinywater.jpg` on water, slime and lava. As in
+[jeank's jsHexen2 1.21.01](https://hexen2retex.narod.ru/), the highlights
+shift with your viewpoint and drift even when you stand still. They come
+from the image, not a mirror view of nearby scenery. The effect is off by
+default and does nothing if the image is missing.
+
+#### Shiny surfaces, rust and chrome
+
+jsHexen2 makes some walls and floors shine, puts rust, cracks or scratches
+over them, and makes some models look like polished metal. Hexenwail does
+the same with the pack's maps. All three change how the game looks, so they
+are off until you turn them on:
+
+```
+r_shiny 1             // reflections on metal, glass, marble and stone
+r_rusty 1             // rust, cracks and scratches over them
+r_chrome 1            // chrome on models
+```
+
+Which surfaces and models take an effect is decided by name, the way
+jsHexen2 does it. The lists, maps and maths below were read from
+`jsHexen2.exe`.
+
+| Surface class | Textures (any case; each is a name prefix) | Reflection map, strength, scale | Overlay |
+|---|---|---|---|
+| Glass | `rtex199`, `rtex018`, `rtex083`, `rtex467` | `Shiny`, glass | `scratchglass` (`rtex018`), `scratchglass2` (`rtex083`, `rtex467`), glass scale |
+| Metal | `rtex105`, `eviltex`, `rtex386`, `rtex201` | `Shiny2` (else `Shiny3`), metal | none |
+| Rusted metal | `rtex099` `rtex054` `rtex120` `rtex121` `rtex011` `rtex012` `rtex072` `rtex104`; `rtex073` `rtex075` `rtex094` `rtex096` `rtex102` `rtex103` `rtex100` `rtex119` `ttex247` | `Shiny2` (else `Shiny3`), rusted | `rustmetal` (first group) or `rustmetal2` (second), metal scale |
+| Shiny, no overlay | animated `+0air` `+0fire` `+0steam` `+0tria` `+0wat` and their `+a` twins, `mtex481` `mtex482` `rtex015` `rtex047` `rtex085` `rtex518` | `Shiny3` (else `Shiny2`), plain | none |
+| Cracked stone | `ttex376`, `ttex386` to `ttex392`; `marble` `rpal316` to `rpal320` `rtex010` `rtex074` `rtex095` `rtex097` `rtex122` | `Shiny3` (else `Shiny2`), cracked | `crackstone` (first group) or `crackstone2` (second), plain scale |
+| Stone | `celtbrown` `marbleseam` `mtex510` `rpal239` `rpal281` `rpal282` `rpal314` `rpal315` `rtex123` `rtex126` `rtex129` `rtex130` `rtex131` `rtex348` `rtex466` `rtex513` `rtex514` `rtex520` `thronetex1` | `Shiny3` (else `Shiny2`), plain | `crackstone3` (else `crackstone2`, `crackstone`), plain scale |
+
+`marbleseam` is listed under Stone but shines as Cracked stone: jsHexen2
+compares `marble` first, and it matches the start of `marbleseam`. Sky and
+liquid (`*`) textures never shine, and neither does a translucent surface.
+
+- **Reflection.** The map slides across the surface as you move: its
+  coordinate is jsHexen2's, the reflection of your view in the face,
+  `r_shiny_distance` setting how far it moves. It multiplies the lit wall
+  by twice its own colour times the strength, so bright parts of the map
+  brighten the wall and dark parts darken it.
+- **Overlay.** The rust, crack or scratch image is laid over the wall's own
+  texture by its alpha channel, repeating once per repeat of the wall
+  texture times its scale. Hexenwail deliberately lights these marks with
+  the wall. They stay visible in bright areas but fade into shadow instead
+  of looking self-lit in a dark room, as jsHexen2's unlit overlays can.
+
+| Cvar | Default | jsHexen2 name | What it does |
+|------|---------|---------------|--------------|
+| `r_shiny` | 0 | `gl_shinytexture` | Reflections on the surfaces above |
+| `r_shiny_distance` | 0.5 | `gl_shinydistancefactor` | How far the reflection moves with your view; 0 holds it still |
+| `r_shiny_normalize` | 1 | `gl_shinynormalize` | 1: normalize the reflection vector, as jsHexen2 does by default |
+| `r_shiny_alpha`, `r_shiny_scale` | 0.6, 2 | `gl_shinyalpha`, `gl_shinyscale` | Strength and repeats of the plain (Shiny and Stone) reflection |
+| `r_shiny_cracked_alpha`, `r_shiny_cracked_scale` | 0.5, 1 | `gl_shinycrackedalpha`, `gl_shinycrackedscale` | The same, cracked stone |
+| `r_shiny_metal_alpha`, `r_shiny_metal_scale` | 0.9, 6 | `gl_shinymetalalpha`, `gl_shinymetalscale` | The same, metal |
+| `r_shiny_rusted_alpha`, `r_shiny_rusted_scale` | 0.6, 4 | `gl_shinymetalrustedalpha`, `gl_shinymetalrustedscale` | The same, rusted metal |
+| `r_shiny_glass_alpha`, `r_shiny_glass_scale` | 0.6, 8 | `gl_shinyglassalpha`, `gl_shinyglassscale` | The same, glass |
+| `r_rusty` | 0 | `gl_rustytexture` | Rust, crack and scratch overlays |
+| `r_rusty_scale` | 0.5 | `gl_rustyscale` | Overlay repeats on cracked stone and stone, 0.1 to 16 |
+| `r_rusty_metal_scale` | 1 | `gl_rustymetalscale` | The same, rusted metal |
+| `r_rusty_glass_scale` | 0.5 | `gl_rustyglassscale` | The same, glass |
+
+A strength below 0.1 counts as 0.1, as in jsHexen2; turn the effect off
+with `r_shiny 0` instead.
+
+**Chrome.** jsHexen2 sorts models into sixteen categories by file name and
+gives each a strength (one of six) and a scale (its own):
+
+| Category | Models | Strength cvar (default 0.8) | Scale cvar, default |
+|---|---|---|---|
+| Power-ups | `models/a_*`, `models/i_*` (the rest) | `r_chrome_power` (`gl_power_chrome`) | `r_chrome_scale_powerup` (`gl_powerup_chromescale`), 1.4 |
+| Puzzle pieces | `models/puzzle/*` | `r_chrome_power` | `r_chrome_scale_puzzle` (`gl_pazzles_chromescale`), 0.5 |
+| Weapon pickups | `models/w_*` | `r_chrome_weapon` (`gl_weapon_chrome`) | `r_chrome_scale_weapon` (`gl_weapon_chromescale`), 8 |
+| Health | `a_hboost`, `i_hboost` | `r_chrome_bonus` (`gl_bonus_chrome`) | `r_chrome_scale_health` (`gl_health_chromescale`), 0.12 |
+| Blue, green, combined mana | `i_bmana`, `i_gmana`, `i_btmana` | `r_chrome_bonus` | `r_chrome_scale_blumana`, `_grnmana`, `_redmana` (`gl_*mana_chromescale`), 1 |
+| (bonus) | none in Raven's data | `r_chrome_bonus` | `r_chrome_scale_bonus` (`gl_bonus_chromescale`), 0.1 |
+| Monsters | archer, imp, necromancer | `r_chrome_monster` (`gl_monster_chrome`) | `r_chrome_scale_monster` (`gl_monster_chromescale`), 0.2 |
+| Toxic monsters | spider, scorpion | `r_chrome_monster` | `r_chrome_scale_monstertoxic` (`gl_monstertoxic_chromescale`), 0.1 |
+| Shined monsters | golems | `r_chrome_monster` | `r_chrome_scale_monstershined` (`gl_monstershined_chromescale`), 0.2 |
+| Water monsters | fish, hydra, medusa | `r_chrome_monster` | `r_chrome_scale_monsterwater` (`gl_monsterwater_chromescale`), 0.1 |
+| Statues | `anglstat` `athena` `king` `lion` `mars` `neptune` `samurai` | `r_chrome_interior` (`gl_interior_chrome`) | `r_chrome_scale_statue` (`gl_statue_chromescale`), 0.3 |
+| Bells, crosses, gem lights | `bellring`, `cross*`, `gemlight` | `r_chrome_interior` | `r_chrome_scale_arcyellow` (`gl_arcyellow_chromescale`), 0.2 |
+| Furniture | `bench` `burner` `candle` `castrch` `cauldron` `cflmtrch` `chest1` `cube` `fountain` `lantern` `pot*` `rflmtrch` `snow*` | `r_chrome_interior` | `r_chrome_scale_interior` (`gl_interior_chromescale`), 0.1 |
+| Your weapon (player hands) | the weapons you hold, but not the Paladin's gauntlets or the Necromancer's spell book | `r_chrome_player` (`gl_player_chrome`) | `r_chrome_scale_playerwpn` (`gl_playerwpn_chromescale`), 0.2 |
+
+`r_chrome` (`gl_alias_chrome`) switches all of it, default 0. A strength of
+0 turns its categories off. Health, green mana and the toxic and water
+monsters use `Shinymodel2`, the others `Shinymodel`; the toxic and water
+monsters' chrome drifts slowly. The name matching is jsHexen2's, quirks
+included: the Assassin's crossbow starts with `models/cross`, so it is
+chromed as a cross (interior), and the snow leopard as furniture.
+
+The chrome multiplies the lit model by twice the map's colour times the
+strength, with jsHexen2's coordinates from the model's normals and your
+view. It does not affect the model's glowing (fullbright) parts or its
+opacity. Translucent models keep their chrome with ordinary blending
+(`r_oit 0`, the default) and with either order-independent transparency
+mode (`r_oit 1` or `2`). On desktop, affine model mapping warps the chrome
+along with the skin, even on translucent models. `r_softemu 3` turns this
+warp on unless you set `r_softemu_mdl_warp 0`. Set `r_softemu_mdl_warp 1`
+to use it with any software-look setting.
+
+The effects cost some speed while they are on. A chromed model leaves the
+batched (instanced) model path, and its chrome coordinates are worked out
+for every vertex on the CPU. On one test machine at 1280x720, a frame took
+about 17% (Mission Pack `monsters` map) to 22% (`village1`) longer with
+`r_chrome 1`, and about 32% longer with all three on.
+
+With `r_shiny`, `r_rusty` and `r_chrome` at 0, or without the maps, the
+game draws exactly as before, with the same shader programs it always used:
+the effects live in separate shader variants that are only selected while
+an effect is on, and the renderer skips every per-texture and per-model
+effect step. `r_texteff` lists how many of the twelve maps loaded.
+
+The menu art and fonts need `r_texture_external_hud 1`. World textures, skies,
+skins and sprites load as soon as the files are there. To check that a file
+was picked up, set `developer 1` and load a map: every replacement prints a
+line such as `IMG: "rtex008" replaced by textures/rtex008.tga (256x256)`.
+
+Setting `r_texture_external_hud` while the game is running swaps the console
+font, the menu font and the console background straight away. Other menu and
+HUD pictures already on screen keep the version they were loaded with until
+the next map, `game` change or `vid_restart`.
+
+Font images (`conchars`, `tinyfont`, `bigfont2`) and the sky's `_alpha` layer
+need an alpha channel: a 32-bit TGA, or a PNG with an alpha channel or a
+`tRNS` transparent colour. Without one,
+black is drawn as black rather than see-through, so a JPEG or 24-bit TGA
+font shows solid cells. jsHexen2 does the same, and the retexture pack ships
+all of these as 32-bit TGA.
 
 ### Compressed textures (DDS/KTX)
 
@@ -73,6 +424,86 @@ BPTC.
 take a compressed source. They are uploaded unmipped at their native size,
 which is exactly the case block compression damages most.
 
+## Moving settings from jsHexen2
+
+Start with a clean Hexenwail config. Copy individual settings you want,
+not a third-party startup script. In the console, `find crosshair` searches
+commands and variables. Enter a variable's name alone to see its value.
+Try changes in a running level and put non-saved choices in your own
+`autoexec.cfg`. The pack tables above list the accepted effect aliases.
+
+| Older name | Try instead |
+|---|---|
+| `list` | `cmdlist`, `cvarlist`, `aliaslist` or `find` |
+| `gl_texels`, `gl_aniso_level` | `imagelist` for textures; `gl_texture_anisotropy` for filtering |
+| `r_texture_external` | `r_external_textures` for the world and models, `r_texture_external_hud` for 2D art |
+| `show_fps`, `gl_fpslimit`, `gl_vsync` | `showfps`, `host_maxfps 72` (a rate, not a switch), `vid_vsync` |
+| `gl_screen_width`, `gl_screen_height`, `vid_describemode` | `vid_width`, `vid_height`, `vid_describemodes`, `vid_describecurrentmode` |
+| `r_menusize` | `scr_menuscale`, `scr_conscale` and `scr_sbarscale` size different parts of the screen |
+| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`; file paths and loop settings can differ |
+
+These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
+`joyadvancedupdate` and FMOD driver restart commands have no equivalent.
+
+### Controls
+
+- `cl_alwaysrun 1` makes `+speed` **walk** while held. With 0 it runs while
+  held. Unlike jsHexen2, holding the speed key isn't always a request to run.
+- Use `freelook 1` for continuous mouse look, or `freelook 0` and
+  `bind MOUSE2 +mlook` for hold-to-look. `lookspring 1` recentres on
+  release when free look is off. `lookstrafe 1` turns horizontal mouse
+  motion into strafing while looking. `+klook` uses forward/back for pitch.
+- `cl_minpitch -70` and `cl_maxpitch 80` are the normal limits.
+  `m_fullangles 1` allows ±90° on keyboard, mouse, stick, gyro and touch;
+  0 restores your limits. `m_accel 1` adds mouse speed times `m_accelscale`
+  to sensitivity before zoom scaling. Acceleration is off by default.
+- Use SDL's gamepad mapping or Steam Input for unmapped sticks. There is
+  no raw six-axis calibration page. Old `JOY`/`AUX` names aren't aliases
+  for gamepad events: rebind in Options or try `bind GP_A +jump`. Keep
+  a keyboard binding such as `bind SPACE +jump` for use without the pad.
+
+### Picture and HUD
+
+Use Options search for the built-in controls. For image crosshairs use
+`r_texteff`, then try `crosshair 1`, `crosshair_image 0`, `crosshairsize 48`
+and `crosshairalpha 0.8` in the level. `crosshair_image -1` selects the
+built-in sight. There is no separate preview or second set of advanced
+menus: use the console for blood, detail, caustics, reflections, rust,
+shine and chrome. **Progs** changes gameplay, not rendering.
+`scr_sbaralpha` adjusts the full status bar, not every inventory or mini
+HUD picture. `gl_texturemode` is not an independent font filter.
+
+| jsHexen2 setting or effect | Hexenwail choice |
+|---|---|
+| Hardware gamma | Start with `gamma 1; contrast 1`. For gamma 1.25 try `gamma 0.8` (reciprocal exponent). Shader contrast and hardware ramps aren't identical. Don't copy `gl_overbright_level` to `gl_overbright`: the latter changes lighting. |
+| Bloom and underwater distortion | `r_bloom 1` with `r_bloom_threshold` and `r_bloom_intensity`; `r_waterwarp 1` for the postprocess warp. These aren't the diamond filter or projection stretch. |
+| Map and liquid fog | Keep the map author's fog rather than guessing a colour from the map name. Try `fog 0.05 0.3 0.4 0.5` (density, red, green, blue), `fog 0` to clear. Linear start/end distances don't convert directly. Water, slime and lava retain their contents tints. |
+| Pickup and missile lights | Keep authored lights rather than adding a second set based on filenames. A glow needn't light a wall. Use `r_dynamic`, `gl_coloredlight` and `gl_extra_dynamic_lights`; `r_dlight_model_list` adds torch-style lights, not sixteen individual profiles. |
+| Caustics and grain | `r_caustics_texture 2` matches the loop period; `r_caustics 0` disables the effect. The pattern stays aligned across underwater models and walls in world space, not above water on individual wetted faces. Detail uses texture pixels rather than material-specific tile counts. |
+| Ice and other trails | Keep Hexen II's ice particles, spacing and gravity effects. `gl_particles` selects round or square sprites; it doesn't convert ice to snow like `r_particle_adv`. |
+| Pose and lighting smoothing | `r_lerpmodels` and `r_lerp_viewmodel` control interpolation. Keep game animation intervals and muzzle effects, not a forced 0.05-second cadence. `r_lerplightstyles` smooths light styles, not each moving model's lighting. |
+| `envmap` | Use `screenshot` for a view. There is no six-face exporter; six ordinary captures are not a ready-to-use cubemap. |
+
+### Game text and sound
+
+**Options → Game → Text Language** (`language 1`) selects Russian game
+text on the next map or save load. Supply `gfx/language/strings.txt` and
+a matching legacy 8-bit font. An absent or incompatible main table resets
+the choice to English (`language 0`). `infolist.txt` and `puzzles.txt`
+in that directory fall back separately. This doesn't translate the menus
+or enable Unicode input.
+
+Set `-mixspeed 44100` (or `-sndspeed 44100`) in the launcher to keep a
+sample rate across restarts. Audio opens before the config runs. MIDI
+shares `bgmvolume` with other music; `volume` controls sound effects.
+Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
+MCI CD playback on SDL3. Put `trackNN.ogg` or `trackNN.mp3` in
+`music/hexen2/` or `music/portal/`. `music/menu.ogg` or `music/menu.mp3`
+can play at startup, not on every visit to the menu. See
+[Music](docs/README.music) for track selection and mute settings.
+If SDL reports an unavailable audio driver, remove any forced
+`SDL_AUDIODRIVER` value. For a silent run use `SDL_AUDIODRIVER=dummy`.
+
 ## AI upscale tool
 
 Use `tools/upscale-pak.sh` to extract and upscale all assets from a PAK file (requires nix):
@@ -96,6 +527,12 @@ Options: `--scale 2|3|4` (default 4), `--upscaler realcugan|realesrgan` (default
 
 To launch a mod with portals data included: `hexenwail -mod <modname>`
 
+Save slots and demos from **jsHexen2 1.21** need the original engine. Its
+version-5 saves have 64 light styles instead of 256. Hexenwail stops the
+load rather than reading effects as light styles. Its protocol-19 demos
+and servers also encode angles differently from Raven's protocol 19.
+Selecting `sv_protocol 19` doesn't convert those files or connections.
+
 ## Multiplayer
 
 The multiplayer menu and the ordinary `connect` command automatically try the
@@ -110,6 +547,12 @@ data](https://uhexen2.sourceforge.net/download.html). HexenWorld servers
 advertise their game directory during signon. Hexenwail mounts `hw/` as the
 shared HW layer and puts the advertised mod above it, so Siege is still
 HexenWorld protocol rather than a third protocol.
+
+For HexenWorld co-op, start `hwsv` with `+deathmatch 0 +coop 1 +map demo1`.
+Exits carry players to the next map without Hexen II's hub saves. The
+HexenWorld protocol allows 255 sounds per map. If a campaign map needs more,
+the server warns and play continues without the extra sounds. Set `developer 1`
+to see which sounds were omitted.
 
 Siege is **not** contained entirely in `pak4.pak`. The upstream
 `hexenworld mods/siege.tgz` archive installs a `siege/` directory containing,
@@ -177,6 +620,10 @@ jsHexen2 Progs**. Our own gamecode reads them too, since it carries jsHexen2's
 code; Raven's original gamecode reads none of them. Each is a console variable,
 saved in your config, and in multiplayer the host's settings apply.
 
+**Level-Up Text** works per player. Clients that advertise support at
+signon get the combined message; older clients keep Raven's messages
+even when the host enables the switch.
+
 | Row | Variable | Default | With it on |
 | --- | --- | --- | --- |
 | Bag Contents | `jsp_baglist` | 0 | Aiming at a backpack within reach lists what's inside. |
@@ -184,9 +631,22 @@ saved in your config, and in multiplayer the host's settings apply.
 | Hammer Return | `jsp_hammerreturn` | 1 | The Crusader's tomed hammer also strikes enemies on its way back. |
 | Level-Up Text | `jsp_levelup` | 1 | Gaining a level shows one message with your class, new level, gains and any new ability, and the console keeps it, instead of Raven's lines at the top of the screen. |
 | Loose Drops | `jsp_loosedrops` | 0 | A killed monster throws each dropped item out separately instead of leaving one bag. |
+| Monster Motion | `jsp_monstermovement` | 1 | Advanced Monster Movement: monsters turn as they chase you, skirt obstacles and look for stairs. Imps and fallen angels steer in flight. |
 | Swim Strokes | `jsp_swimstrokes` | 1 | Swimming plays stroke sounds as you move, not only when you press jump. |
 | Tempest Charge | `jsp_tempestcharge` | 1 | The Tempest Staff's normal fire charges: letting go early cancels the ball. Portal of Praevus only. |
 | Torch Blaze | `jsp_torchblaze` | 1 | A torch is a large light at full burn and the original size for its last 7 seconds. Read when a torch is lit, so a burning one keeps its size. |
+| Smart Tornado | `jsp_tornado` | 0 | The tomed Meteor Staff's tornado prefers visible living targets to movable objects and ignores fixed scenery when choosing a target. |
+
+Set `jsp_monstermovement 0` for classic pursuit and flight. With it on,
+Eidolon can take a detour when you hide behind a pillar, and imps can pull
+out of a dive and back away after a hit. Patrols, scripted pickups and
+swimming keep their own movement rules.
+
+Hexenwail deliberately keeps **six** of these ten switches on for a fresh
+install. Bag Contents, Iron Golem Box, Loose Drops and Smart Tornado stay
+off to keep Raven's backpack, collision, loot and targeting rules unless
+you opt in. Choose **Full** to match jsHexen2's all-on starting settings.
+New defaults never overwrite your saved choices.
 
 The **Preset** row above them reads **Raven 1.12a (Classic)** when every switch
 is off, **Full** when every switch is on, and **Custom** for anything else, so a
@@ -197,41 +657,46 @@ Either way the bug fixes in the same code stay on; for Raven's code with no
 fixes at all, set **Gamecode from** to `Loose` or `Pak` (`sv_gamecode 0`) on an
 install whose `progs.dat` is Raven's.
 
-A switch is offered only when the loaded gamecode defines it, as in jsHexen2's
-own engine: a row the running game's code lacks reads `--` and takes no press
-(our base-game code has no Tempest Staff, so that row reads `--` outside
-Portal of Praevus). With no game running every row can be set, and connected to
-someone else's server the menu says the host's settings apply. Labels and notes
-are the engine's own; the text the gamecode carries for its switches is too long
-for these rows.
+Mods adding switches show only the markers in the current gamecode,
+built-ins first. Without custom switches the menu keeps its ten familiar
+rows; `--` means the game doesn't define that switch. With no game running
+the built-ins are editable. On a remote server the host's settings apply.
+Loose Drops, Tempest Charge and Torch Blaze always use the engine's text.
+Mods can supply labels and tips for the other seven without changing the
+built-in defaults or the player's choices.
 
-A mod built on jsHexen2's code can add switches of its own, marked the same
-way upstream marks the eight: a gamecode function named after the switch, such
-as `jsp_fastreload`. When a map loads, the engine registers every such switch
-it does not know yet as a saved console variable, off (0) by default, and the
-menu lists it after the eight, labelled from its name (`jsp_fast_reload` reads
-**Fast Reload**) with the note "Defined by the loaded game code". The engine
-lists 32 switches at most, the eight included, as jsHexen2's own engine does;
-past that the console says once that the rest were not registered. A name that
-is already a console variable, command or alias is left alone. With no game
-running, the note reads "Defined by game code you ran" instead.
+A mod can add a switch with a no-argument HexenC function like this:
 
-These rows work like the eight. **Classic** and **Full** set the ones the
-running gamecode defines (all of them with no game running), and the Preset
-reads Full only when those are on as well. A switch left over from another
-mod reads `--`, and the Preset neither sets it nor counts it.
+```c
+string jsp_mymod_big_jump (void)
+{
+    return "Big Jump|Jump twice as high.|off";
+}
+```
 
-`config.cfg` records each switch as a `register_jsp_switch jsp_name` line
-followed by its value, because the config runs before any gamecode loads; a
-mod's own config can use the same command to make its switches settable
-before the first map. A switch is saved only while it is on, or while the
-gamecode that defines it was loaded in that session; any other is gone at the
-next start. So switches from a mod you stopped playing, or names a server
-pushed into your console, do not pile up. With more rows than fit, the list
-scrolls.
+Read `cvar("jsp_mymod_big_jump")` where the behavior happens. The name must
+start with `jsp_` followed by 1–27 letters, digits or underscores. Include
+your mod's name: two mods using the same switch share its setting. Existing
+console variables, commands and aliases are left alone.
 
-The defaults changed on 2026-12-12 (they were all 0). These switches are saved
-in `config.cfg`, so a config that already stored a value keeps it.
+When a map loads, Hexenwail reads the first statement of the compiled marker
+without calling it. A literal `return "Label|Tooltip";` starts **on**.
+Append `|off` to start off, or use `"Label||off"` without a tooltip. Labels
+are cut at 25 characters and tooltips at 256. Empty markers, variables,
+computed returns and builds that strip literal names (`hcc -on`) get a
+readable label from the name, like **Mymod Big Jump**, and start on. The
+list scrolls and leaves room for the selected switch's tooltip. It holds
+32 distinct switches per loaded game, including any built-ins it defines.
+The console reports overflow. **Classic** and **Full** affect only the
+available rows. Saved settings from other mods don't use up menu rows
+or affect the preset.
+
+`config.cfg` stores each choice as `register_jsp_switch jsp_name 0` or
+`register_jsp_switch jsp_name 1`. Older two-line settings still load.
+Mods can register names before the first map. Up to 256 mod names persist;
+additional switches work for the session without replacing saved choices.
+Remove obsolete registrations from `config.cfg` with the game closed to
+free space.
 
 Pass `-vanillaprogs` to ignore the bundled gamecode entirely and load whatever
 your own `data1/` or `portals/` contains — worth quoting in a bug report, since

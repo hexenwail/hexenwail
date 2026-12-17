@@ -348,15 +348,8 @@ static void M_HoverSound (int item)
 		M_MouseSound ("raven/menu1.wav");
 }
 
-/* Convert screen mouse position to menu-local coordinates.
- * Menu items are drawn at (76 + offset, 92 + cursor*8) in a viewport that is
- * 320 logical units wide and centered on screen.  It is NOT 200 tall: see
- * CANVAS_MENU in gl_draw.c, whose ortho height is glheight/scale, so the
- * visible Y range is at least 480 at every automatic scale.  Submenus longer
- * than 200 units rely on that: Rendering is the longest and its search prompt
- * currently sits at y=284, which is well inside 480.  (Written as "19 rows,
- * y=252" when the note went in; the list has grown twice since, which is why
- * the bound and not the count is what matters here.) */
+/* The canvas is 320 units wide but its height varies with the scale.
+ * first_y includes the layout's offset, if any. */
 static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int num_items)
 {
 	int vy, idx;
@@ -372,8 +365,7 @@ static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int nu
 		return -1;
 
 	vy = M_ScreenYToCanvasY (screen_y);
-	idx = (vy - first_y) / item_height;
-	if (idx < 0) idx = -1;
+	idx = vy < first_y ? -1 : (vy - first_y) / item_height;
 	if (idx >= num_items) idx = -1;
 
 	M_HoverSound (idx);
@@ -383,9 +375,7 @@ static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int nu
 //=============================================================================
 /* Support Routines */
 
-/* When CANVAS_MENU is active in M_Draw, the viewport is a 320x200 logical
- * canvas already centered on the screen. The legacy `(vid.width - 320)>>1`
- * centering offset must be skipped or the menu draws off the canvas. */
+/* CANVAS_MENU already centres the 320-wide viewport horizontally. */
 static qboolean m_canvas_active;
 static int M_CenterOfs (void)
 {
@@ -427,6 +417,295 @@ static int M_PointerCanvasX (void)
 
 /*
 ================
+Menu text backdrop (scr_menubg, scr_menubgstyle 3)
+
+A dark backdrop behind the menus' small 8x8 text, so the red and white
+labels stay readable over a bright or busy world.  Plain black, drawn with
+Draw_FillAlpha, which blends on GL, GLES and -gpu and stipples on the 8bpp
+software renderer.  Two shapes, from one record:
+
+  * scr_menubgstyle 3 (Panel, the default): one rectangle, the bounding box
+    of every text block below, so the menu's content area sits on one
+    panel and the world stays visible around it.  It replaces the strips.
+  * any other style, with scr_menubg 1: one strip per block of rows.
+
+Text is drawn as it is printed, so a row's extent is not known until the
+row is finished, and a strip laid down then would cover whatever the menu
+drew on that row before it.  So the backdrop is drawn from the previous
+frame's layout: every glyph printed during a dispatch level of M_Draw is
+recorded, and the next frame lays the panels down before the menu draws
+anything.  A menu's layout is the same frame to frame; when it is not (a
+different menu, the first frame of one) the record is for another m_state
+and nothing is drawn, which costs one frame without a backdrop.
+
+The glyph rows are padded and merged top to bottom: rows whose padded
+strips touch or overlap become one block, as wide as the widest row in it.
+One rectangle per block means a label and its value share one strip, rows
+are all the same width, and no two rectangles overlap, so there is no
+double-dark seam anywhere.  Text inside an M_DrawTextBox box (the quit
+screen, the y/n prompts, input fields) is left alone: the box is its own
+background.  Big letters (M_DrawBigString) and pics are never recorded.
+================
+*/
+/* scr_menubg: the per-row strips, 0 off, 1 on.  Drawn black at alpha
+ *   MENUBG_ALPHA * clamp(scr_menubgalpha, 0, 1) = 0.7 * scr_menubgalpha,
+ * which is 0.7 at the default scr_menubgalpha 1, Ironwail's menu fade
+ * (Draw_FadeScreen(1) * its scr_menubgalpha default 0.7).  The Panel style
+ * uses the same alpha, and draws instead of the strips whatever this says. */
+static cvar_t	scr_menubg = {"scr_menubg", "1", CVAR_ARCHIVE};
+
+/* scr_menubgstyle's values.  The cvar is defined by the renderer's screen
+ * file (gl_screen.c, screen.c), default 3; a config that archived another
+ * value keeps it. */
+enum
+{
+	MENUBG_STYLE_OFF,	/* no backdrop behind the world */
+	MENUBG_STYLE_RAVEN,	/* Raven's amber wash and specks (Draw_FadeScreen) */
+	MENUBG_STYLE_RAVENBOX,	/* the amber fade plus a 0.5 box over y 80..168 */
+	MENUBG_STYLE_PANEL,	/* one 0.7 panel around the menu's text */
+	MENUBG_STYLE_DARK,	/* Ironwail's: the whole screen black at 0.7 */
+	MENUBG_STYLE_COUNT
+};
+
+static const char *M_MenuBgStyleName (int style)
+{
+	switch (style)
+	{
+	case MENUBG_STYLE_RAVEN:	return "Raven";
+	case MENUBG_STYLE_RAVENBOX:	return "Raven + Box";
+	case MENUBG_STYLE_PANEL:	return "Panel";
+	case MENUBG_STYLE_DARK:		return "Dark";
+	default:			return "Off";
+	}
+}
+
+static int M_MenuBgStyle (void)
+{
+	int	style = scr_menubgstyle.integer;
+
+	/* Ironwail clamps its style the same way. */
+	if (style < MENUBG_STYLE_OFF)
+		return MENUBG_STYLE_OFF;
+	if (style >= MENUBG_STYLE_COUNT)
+		return MENUBG_STYLE_COUNT - 1;
+	return style;
+}
+
+/* The padding is Ironwail's text band's (gl_screen.c, scr_centerprintbg 2):
+ * one character either side, 4 units above and below.  Rows 8 or 16 apart
+ * merge into one block; a gap of more than 8 between rows keeps them apart. */
+#define	MENUBG_ALPHA	0.70f
+#define	MENUBG_PADX	8
+#define	MENUBG_PADY	4
+#define	MENUBG_MAXRECTS	256
+#define	MENUBG_MAXBOXES	8
+#define	MENUBG_LEVELS	2	/* M_Quit_Draw draws the menu under it: one nested M_Draw */
+
+typedef struct
+{
+	int	x0, y0, x1, y1;
+} menubg_rect_t;
+
+typedef struct
+{
+	int		state;	/* the m_state recorded, -1 for none */
+	int		nrects;
+	menubg_rect_t	rects[MENUBG_MAXRECTS];
+	int		nboxes;
+	menubg_rect_t	boxes[MENUBG_MAXBOXES];
+} menubg_frame_t;
+
+/* What M_Draw's background already dimmed this frame, in CANVAS_MENU units:
+ * the Raven + Box box, or everything under Dark.  Strips are cut out of it,
+ * not drawn on top of it, so no text sits on a double-dark block. */
+static qboolean		menubg_dimmed;
+static menubg_rect_t	menubg_dimmed_rect;
+
+static menubg_frame_t	menubg_last[MENUBG_LEVELS] = { { -1 }, { -1 } };
+static menubg_frame_t	menubg_cur[MENUBG_LEVELS];
+static int		menubg_level = -1;	/* outside M_Draw's dispatch: record nothing */
+
+static menubg_frame_t *M_TextBg_Recording (void)
+{
+	if (menubg_level < 0 || menubg_level >= MENUBG_LEVELS || !m_canvas_active)
+		return NULL;
+	return &menubg_cur[menubg_level];
+}
+
+static void M_TextBg_Glyph (int x, int y, int num)
+{
+	menubg_frame_t	*f = M_TextBg_Recording ();
+	menubg_rect_t	*r;
+	int		i;
+
+	if (!f || (num & 127) == ' ')
+		return;
+	for (i = 0; i < f->nboxes; i++)
+	{
+		r = &f->boxes[i];
+		if (x >= r->x0 && x + 8 <= r->x1 && y >= r->y0 && y + 8 <= r->y1)
+			return;
+	}
+	/* Same row as the last glyph: widen it.  Blocks take the union of
+	 * their rows anyway, so this loses nothing and keeps the list short. */
+	if (f->nrects > 0 && f->rects[f->nrects - 1].y0 == y)
+	{
+		r = &f->rects[f->nrects - 1];
+		if (x < r->x0)
+			r->x0 = x;
+		if (x + 8 > r->x1)
+			r->x1 = x + 8;
+		return;
+	}
+	if (f->nrects >= MENUBG_MAXRECTS)
+		return;
+	r = &f->rects[f->nrects++];
+	r->x0 = x;
+	r->y0 = y;
+	r->x1 = x + 8;
+	r->y1 = y + 8;
+}
+
+static void M_TextBg_Box (int x0, int y0, int x1, int y1)
+{
+	menubg_frame_t	*f = M_TextBg_Recording ();
+	menubg_rect_t	*r;
+
+	if (!f || f->nboxes >= MENUBG_MAXBOXES)
+		return;
+	r = &f->boxes[f->nboxes++];
+	r->x0 = x0;
+	r->y0 = y0;
+	r->x1 = x1;
+	r->y1 = y1;
+}
+
+/* The glyph rows, padded and merged into blocks that do not overlap.
+ * Returns the number of blocks written to out. */
+static int M_TextBg_Blocks (const menubg_rect_t *in, int n, menubg_rect_t *out, int maxout)
+{
+	menubg_rect_t	sorted[MENUBG_MAXRECTS], t, *b;
+	int		i, j, nout = 0;
+
+	if (n > MENUBG_MAXRECTS)
+		n = MENUBG_MAXRECTS;
+	for (i = 0; i < n; i++)
+	{
+		t = in[i];
+		for (j = i; j > 0 && sorted[j - 1].y0 > t.y0; j--)
+			sorted[j] = sorted[j - 1];
+		sorted[j] = t;
+	}
+	for (i = 0; i < n; i++)
+	{
+		t.x0 = sorted[i].x0 - MENUBG_PADX;
+		t.y0 = sorted[i].y0 - MENUBG_PADY;
+		t.x1 = sorted[i].x1 + MENUBG_PADX;
+		t.y1 = sorted[i].y1 + MENUBG_PADY;
+		b = nout ? &out[nout - 1] : NULL;
+		if (b && t.y0 <= b->y1)
+		{
+			if (t.x0 < b->x0) b->x0 = t.x0;
+			if (t.x1 > b->x1) b->x1 = t.x1;
+			if (t.y1 > b->y1) b->y1 = t.y1;
+			continue;
+		}
+		if (nout >= maxout)
+			break;
+		out[nout++] = t;
+	}
+	return nout;
+}
+
+static void M_TextBg_ClearDimmed (void)
+{
+	menubg_dimmed = false;
+}
+
+static void M_TextBg_Dimmed (int x0, int y0, int x1, int y1)
+{
+	menubg_dimmed = true;
+	menubg_dimmed_rect.x0 = x0;
+	menubg_dimmed_rect.y0 = y0;
+	menubg_dimmed_rect.x1 = x1;
+	menubg_dimmed_rect.y1 = y1;
+}
+
+static void M_TextBg_FillRect (int x0, int y0, int x1, int y1)
+{
+	if (x1 > x0 && y1 > y0)
+		Draw_FillAlpha (x0, y0, x1 - x0, y1 - y0, 0.0f, 0.0f, 0.0f,
+				MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+}
+
+/* b minus the dimmed area: up to four pieces that do not overlap each other
+ * or it -- the full-width bands above and below, then left and right of it
+ * between them. */
+static void M_TextBg_Fill (const menubg_rect_t *b)
+{
+	const menubg_rect_t	*d = &menubg_dimmed_rect;
+	int			y0, y1;
+
+	if (!menubg_dimmed || d->x0 >= b->x1 || d->x1 <= b->x0 || d->y0 >= b->y1 || d->y1 <= b->y0)
+	{
+		M_TextBg_FillRect (b->x0, b->y0, b->x1, b->y1);
+		return;
+	}
+	y0 = q_max (b->y0, d->y0);
+	y1 = q_min (b->y1, d->y1);
+	M_TextBg_FillRect (b->x0, b->y0, b->x1, y0);
+	M_TextBg_FillRect (b->x0, y1, b->x1, b->y1);
+	M_TextBg_FillRect (b->x0, y0, q_min (b->x1, d->x0), y1);
+	M_TextBg_FillRect (q_max (b->x0, d->x1), y0, b->x1, y1);
+}
+
+/* Start of one dispatch level of M_Draw, in CANVAS_MENU: lay down the
+ * panels this level recorded last frame, if it was drawing the same menu,
+ * and start recording this frame's. */
+static void M_TextBg_Begin (int state)
+{
+	menubg_rect_t	blocks[MENUBG_MAXRECTS];
+	menubg_frame_t	*last;
+	qboolean	panel = (M_MenuBgStyle () == MENUBG_STYLE_PANEL);
+	int		i, n;
+
+	menubg_level++;
+	if (menubg_level >= MENUBG_LEVELS)
+		return;
+	last = &menubg_last[menubg_level];
+	if ((panel || scr_menubg.integer) && scr_menubgalpha.value > 0.0f && last->state == state)
+	{
+		n = M_TextBg_Blocks (last->rects, last->nrects, blocks, MENUBG_MAXRECTS);
+		if (panel && n > 1)
+		{
+			/* One rectangle: blocks never overlap, so their bounding
+			 * box covers each exactly once. */
+			for (i = 1; i < n; i++)
+			{
+				if (blocks[i].x0 < blocks[0].x0) blocks[0].x0 = blocks[i].x0;
+				if (blocks[i].y0 < blocks[0].y0) blocks[0].y0 = blocks[i].y0;
+				if (blocks[i].x1 > blocks[0].x1) blocks[0].x1 = blocks[i].x1;
+				if (blocks[i].y1 > blocks[0].y1) blocks[0].y1 = blocks[i].y1;
+			}
+			n = 1;
+		}
+		for (i = 0; i < n; i++)
+			M_TextBg_Fill (&blocks[i]);
+	}
+	menubg_cur[menubg_level].state = state;
+	menubg_cur[menubg_level].nrects = 0;
+	menubg_cur[menubg_level].nboxes = 0;
+}
+
+static void M_TextBg_End (void)
+{
+	if (menubg_level >= 0 && menubg_level < MENUBG_LEVELS)
+		menubg_last[menubg_level] = menubg_cur[menubg_level];
+	menubg_level--;
+}
+
+/*
+================
 M_DrawCharacter
 
 Draws one solid graphics character, centered, on line
@@ -434,6 +713,7 @@ Draws one solid graphics character, centered, on line
 */
 void M_DrawCharacter (int cx, int line, int num)
 {
+	M_TextBg_Glyph (cx + M_CenterOfs(), line, num);
 	Draw_Character (cx + M_CenterOfs(), line, num);
 }
 
@@ -586,6 +866,8 @@ void M_DrawTextBox (int x, int y, int width, int lines)
 	}
 	p = Draw_CachePic ("gfx/box_br.lmp");
 	M_DrawTransPic (cx, cy+8, p);
+
+	M_TextBg_Box (x + M_CenterOfs(), y, cx + 8 + M_CenterOfs(), cy + 16);
 }
 
 //=============================================================================
@@ -770,7 +1052,7 @@ static void M_DrawBigString(int x, int y, const char *string)
 }
 
 
-void ScrollTitle (const char *name)
+static void M_ScrollTitleAt (const char *name, int top)
 {
 	qpic_t			*p;
 	float		delta;
@@ -828,15 +1110,20 @@ void ScrollTitle (const char *name)
 	}
 
 	p = Draw_CachePic(LastName);
-	finaly = ((float)p->height * TitlePercent) - p->height;
+	finaly = ((float)(top + p->height) * TitlePercent) - p->height;
 	M_DrawTransPicCropped( (320-p->width)/2, finaly , p);
 
 	if (m_state != m_keys)
 	{
 		p = Draw_CachePic("gfx/menu/hplaque.lmp");
-		finaly = ((float)p->height * LogoPercent) - p->height;
+		finaly = ((float)(top + p->height) * LogoPercent) - p->height;
 		M_DrawTransPicCropped(10, finaly, p);
 	}
+}
+
+void ScrollTitle (const char *name)
+{
+	M_ScrollTitleAt (name, 0);
 }
 
 
@@ -846,12 +1133,13 @@ void ScrollTitle (const char *name)
 static int	m_main_cursor;
 #define	MAIN_ITEMS	7
 
-static void BGM_RestartMusic(void);
 static char	old_bgmtype[20];	// S.A
 /* Snapshotted alongside old_bgmtype: the MIDI ONLY <-> ALL CODECS menu item
  * only flips bgm_extmusic and leaves bgmtype at "midi", so watching the
  * bgmtype string alone never noticed that change and the music was not
- * refreshed until the next level load.  -1 = nothing snapshotted, matching
+ * refreshed until the next level load.  The snapshot is the boolean the music
+ * code reads (bgm_extmusic.value != 0), not .integer: a console-set 0.5 plays
+ * external music but truncates to 0.  -1 = nothing snapshotted, matching
  * old_bgmtype[0] == 0.  uhexen2-3j53. */
 static int	old_extmusic = -1;
 
@@ -914,40 +1202,61 @@ static qboolean M_ModsAvailable (void)
 	return (gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD)) != 0;
 }
 
+static int M_MainFirstRow (void)
+{
+	menu_canvas_t	c;
+
+	M_MenuCanvas (&c);
+	return MenuCanvas_MainTop (c.gh, c.scale) + 60;
+}
+
+static int M_MainHover (int first)
+{
+	int	row = M_MouseToMenuItem (menu_mouse_y, first, 20, MAIN_ITEMS);
+
+	if (row >= 0)
+		m_main_cursor = row;
+	return row;
+}
+
 static void M_Main_Draw (void)
 {
 	int		f;
+	int		first = M_MainFirstRow ();
+	const menubg_rect_t panel = { 64, first - MENUBG_PADY, 292,
+				      first + MAIN_ITEMS * 20 + MENUBG_PADY };
 
-	ScrollTitle("gfx/menu/title0.lmp");
-	M_DrawBigString (72, 60 + (0 * 20), "SINGLE PLAYER");
-	M_DrawBigString (72, 60 + (1 * 20), "MULTIPLAYER");
-	M_DrawBigString (72, 60 + (2 * 20), "OPTIONS");
+	M_ScrollTitleAt ("gfx/menu/title0.lmp", first - 60);
+	/* The big font bypasses glyph recording. Its seven rows have fixed
+	 * bounds, so draw the panel even on the first frame after a resize.
+	 * The demo's small hint shares it, not a second strip. */
+	if ((M_MenuBgStyle () == MENUBG_STYLE_PANEL || scr_menubg.integer)
+	    && scr_menubgalpha.value > 0.0f)
+		M_TextBg_Fill (&panel);
+	M_TextBg_Box (panel.x0, panel.y0, panel.x1, panel.y1);
+	M_DrawBigString (72, first, "SINGLE PLAYER");
+	M_DrawBigString (72, first + 20, "MULTIPLAYER");
+	M_DrawBigString (72, first + 40, "OPTIONS");
 	/* The demo cannot run mods: FS_Init refuses -game and Host_Game_f the
 	 * game command without the full game.  Show the row dimmed and say why
 	 * beside it, rather than offer a menu whose every choice fails.
 	 * GitHub #171. */
 	if (!M_ModsAvailable ())
 		Draw_SetCharacterAlpha (0.35f);
-	M_DrawBigString (72, 60 + (3 * 20), "MODS");
+	M_DrawBigString (72, first + 60, "MODS");
 	if (!M_ModsAvailable ())
 	{
 		Draw_SetCharacterAlpha (1.0f);
-		/* Beside the row: the menu fills the 200-unit canvas below it. */
-		M_Print (164, 60 + (3 * 20) + 6, "needs full game");
+		M_Print (164, first + 66, "needs full game");
 	}
-	M_DrawBigString (72, 60 + (4 * 20), "HELP");
-	M_DrawBigString (72, 60 + (5 * 20), "INTRO");
-	M_DrawBigString (72, 60 + (6 * 20), "QUIT");
+	M_DrawBigString (72, first + 80, "HELP");
+	M_DrawBigString (72, first + 100, "INTRO");
+	M_DrawBigString (72, first + 120, "QUIT");
 
-	/* Mouse hover — update cursor position from mouse */
-	{
-		int hover = M_MouseToMenuItem(menu_mouse_y, 60, 20, MAIN_ITEMS);
-		if (hover >= 0)
-			m_main_cursor = hover;
-	}
+	M_MainHover (first);
 
 	f = (int)(realtime * 10)%8;
-	M_DrawTransPicCropped (43, 54 + m_main_cursor * 20, Draw_CachePic( va("gfx/menu/menudot%i.lmp", f+1 ) ) );
+	M_DrawTransPicCropped (43, first - 6 + m_main_cursor * 20, Draw_CachePic( va("gfx/menu/menudot%i.lmp", f+1 ) ) );
 
 	/* Which renderer this binary is.  The three client configurations are
 	 * indistinguishable on screen until something is wrong, and a bug report
@@ -1006,8 +1315,8 @@ static void M_Main_Key (int key)
 		// and check we haven't changed the music type
 		if (old_bgmtype[0] != 0 &&
 		    (strcmp(old_bgmtype,bgmtype.string) != 0 ||
-		     old_extmusic != bgm_extmusic.integer))
-			BGM_RestartMusic ();
+		     old_extmusic != (bgm_extmusic.value != 0)))
+			CL_PlayMapMusic ();
 		old_bgmtype[0] = 0;
 		old_extmusic = -1;
 		Key_SetDest (key_game);
@@ -1064,7 +1373,7 @@ static void M_Main_Key (int key)
 
 		case 5:
 			SDL_MinimizeWindow (VID_GetWindow());
-			SDL_OpenURL ("https://www.youtube.com/watch?v=3bJcIeH5r38&t=141s");
+			Sys_OpenURL ("https://www.youtube.com/watch?v=3bJcIeH5r38&t=141s");
 			break;
 
 		case 6:
@@ -2623,6 +2932,8 @@ static void M_Menu_Jsp_f (void);
 static void M_Jsp_Draw (void);
 static void M_Jsp_Key (int k);
 
+static int M_OptionsFirstRow (enum m_state_e state);
+
 // prototypes for the rendering and graphics submenus
 static void M_Menu_Rendering_f (void);
 static void M_Rendering_Draw (void);
@@ -2932,16 +3243,29 @@ enum
 	DISP_RENDERING,	/* enters rendering submenu */
 	DISP_GRAPHICS,		/* enters graphics/misc submenu */
 	DISP_SEP,		/* separator between rendering and video */
+#ifdef GLQUAKE
 	DISP_FULLSCREEN,
+#endif
+#ifdef WEBSOFT
+	DISP_CANVASASPECT,
+#endif
 	DISP_RESOLUTION,
+#ifdef WEBSOFT
+	DISP_SCALEFILTER,
+#endif
+#ifdef GLQUAKE
 	DISP_MSAA,
 	DISP_VSYNC,
+#endif
 	DISP_MAXFPS,
 	DISP_SHOWFPS,
 	DISP_MENUFADE,
 	DISP_MENUFADEALPHA,
+	DISP_TEXTCOLOR,
+#ifdef GLQUAKE
 	DISP_SEP2,		/* separator before apply */
 	DISP_APPLY,
+#endif
 	DISP_ITEMS
 };
 
@@ -2962,16 +3286,29 @@ static const char *disp_labels[DISP_ITEMS] = {
 	"Rendering",		/* DISP_RENDERING */
 	"Misc",			/* DISP_GRAPHICS */
 	NULL,			/* DISP_SEP */
+#ifdef GLQUAKE
 	"Window Mode   :",	/* DISP_FULLSCREEN */
+#endif
+#ifdef WEBSOFT
+	"Canvas Aspect :",	/* DISP_CANVASASPECT */
+#endif
 	"Resolution    :",	/* DISP_RESOLUTION */
+#ifdef WEBSOFT
+	"Scale Filter  :",	/* DISP_SCALEFILTER */
+#endif
+#ifdef GLQUAKE
 	"Antialiasing  :",	/* DISP_MSAA */
 	"VSync         :",	/* DISP_VSYNC */
+#endif
 	"FPS Limit     :",	/* DISP_MAXFPS */
 	"Show FPS      :",	/* DISP_SHOWFPS */
 	"Menu Backdrop :",	/* DISP_MENUFADE */
 	"Backdrop Dim  :",	/* DISP_MENUFADEALPHA */
+	"Text Color    :",	/* DISP_TEXTCOLOR */
+#ifdef GLQUAKE
 	NULL,			/* DISP_SEP2 */
 	"APPLY CHANGES",	/* DISP_APPLY */
+#endif
 };
 
 static void M_Menu_Display_f (void)
@@ -3041,8 +3378,7 @@ static void M_Display_AdjustSliders (int dir)
 #define PRESET_COMMON \
 	Cvar_SetValue ("gl_flashblend", 0); \
 	Cvar_SetValue ("r_dynamic", 1); \
-	Cvar_SetValue ("gl_torch_dlight", 1); \
-	Cvar_SetValue ("scr_menubgstyle", 0);
+	Cvar_SetValue ("gl_torch_dlight", 1);
 
 		if (preset == 1)	/* Crunchy — 25% scale, maximum lo-fi */
 		{
@@ -3240,9 +3576,19 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_FULLSCREEN:
 		VID_MenuAdjustWindowMode (dir);
 		break;
+#elif defined(WEBSOFT)
+	case DISP_CANVASASPECT:
+		VID_MenuAdjustAspect (dir);
+		break;
+#endif
 	case DISP_RESOLUTION:
 		VID_MenuAdjustResolution (dir);
 		break;
+#ifdef WEBSOFT
+	case DISP_SCALEFILTER:
+		VID_MenuAdjustTexFilter ();
+		break;
+#elif defined(GLQUAKE)
 	case DISP_MSAA:
 		/* "Antialiasing" now toggles FXAA (post-process) rather than
 		 * window MSAA.  Window MSAA was removed because it screen-doored
@@ -3253,6 +3599,7 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_VSYNC:
 		VID_MenuAdjustVSync (dir);
 		break;
+#endif
 	case DISP_MAXFPS:
 	{
 		static const int fps_steps[] = { 24, 30, 60, 72, 90, 120, 144, 0 };
@@ -3274,11 +3621,13 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_SHOWFPS:
 		Cvar_Set ("showfps", Cvar_VariableValue("showfps") ? "0" : "1");
 		break;
+	/* Every style draws on the software renderer too: Raven's fade is
+	 * draw.c's palette translation, the rest Draw_FillAlpha's stipple. */
 	case DISP_MENUFADE:
 	{
-		int val = scr_menubgstyle.integer + dir;
-		if (val > 2) val = 0;
-		if (val < 0) val = 2;
+		int val = M_MenuBgStyle () + dir;
+		if (val >= MENUBG_STYLE_COUNT) val = 0;
+		if (val < 0) val = MENUBG_STYLE_COUNT - 1;
 		Cvar_SetValue ("scr_menubgstyle", val);
 		break;
 	}
@@ -3290,7 +3639,9 @@ static void M_Display_AdjustSliders (int dir)
 		Cvar_SetValue ("scr_menubgalpha", val);
 		break;
 	}
-#endif
+	case DISP_TEXTCOLOR:
+		Cvar_Set ("scr_conchars_yellow", scr_conchars_yellow.integer ? "0" : "1");
+		break;
 	}
 }
 
@@ -3302,7 +3653,12 @@ static const char *M_Display_Note (int row)
 	{
 #ifdef GLQUAKE
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
+#elif defined(WEBSOFT)
+	case DISP_RESOLUTION:	return va ("Rendering at %d x %d", vid.width, vid.height);
+	case DISP_SCALEFILTER:	return "Filters the whole image when scaled";
 #endif
+	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
+	case DISP_TEXTCOLOR:	return "Highlighted text in yellow, not red";	/* scr_conchars_yellow */
 	default:		return NULL;
 	}
 }
@@ -3397,12 +3753,8 @@ static void M_Display_Draw (void)
 
 	/* separator */
 
-#ifdef GLQUAKE
 	{
-		qboolean is_current, available;
-		const char *s;
-		int ms, vsync;
-
+#ifdef GLQUAKE
 		if (!M_Display_IsSkip(DISP_FULLSCREEN))
 		{
 			int wmode = VID_MenuGetWindowMode ();
@@ -3410,17 +3762,33 @@ static void M_Display_Draw (void)
 			M_PrintWhite (220, 92 + 8*DISP_FULLSCREEN,
 				wmode == 2 ? "Fullscreen" : wmode == 1 ? "Borderless" : "Windowed");
 		}
+#elif defined(WEBSOFT)
+		if (!M_Display_IsSkip(DISP_CANVASASPECT))
+		{
+			M_Print (76, 92 + 8*DISP_CANVASASPECT, disp_labels[DISP_CANVASASPECT]);
+			M_PrintWhite (220, 92 + 8*DISP_CANVASASPECT, VID_MenuGetAspect ());
+		}
+#endif
 
 		if (!M_Display_IsSkip(DISP_RESOLUTION))
 		{
+			qboolean is_current;
+			const char *s = VID_MenuGetResolution (&is_current);
 			M_Print (76, 92 + 8*DISP_RESOLUTION, disp_labels[DISP_RESOLUTION]);
-			s = VID_MenuGetResolution (&is_current);
 			if (is_current)
 				M_PrintWhite (220, 92 + 8*DISP_RESOLUTION, s);
 			else
 				M_Print (220, 92 + 8*DISP_RESOLUTION, s);
 		}
 
+#ifdef WEBSOFT
+		if (!M_Display_IsSkip(DISP_SCALEFILTER))
+		{
+			M_Print (76, 92 + 8*DISP_SCALEFILTER, disp_labels[DISP_SCALEFILTER]);
+			M_PrintWhite (220, 92 + 8*DISP_SCALEFILTER,
+				VID_MenuGetTexFilter () ? "Pixel Art" : "Nearest");
+		}
+#elif defined(GLQUAKE)
 		if (!M_Display_IsSkip(DISP_MSAA))
 		{
 			/* "Antialiasing" drives FXAA now (see M_Display_AdjustSliders);
@@ -3428,16 +3796,16 @@ static void M_Display_Draw (void)
 			M_Print (76, 92 + 8*DISP_MSAA, disp_labels[DISP_MSAA]);
 			M_PrintWhite (220, 92 + 8*DISP_MSAA,
 				      Cvar_VariableValue("gl_fxaa") > 0 ? "FXAA" : "Off");
-			(void)is_current; (void)available; (void)ms;
 		}
 
 		if (!M_Display_IsSkip(DISP_VSYNC))
 		{
+			int vsync = VID_MenuGetVSync ();
 			M_Print (76, 92 + 8*DISP_VSYNC, disp_labels[DISP_VSYNC]);
-			vsync = VID_MenuGetVSync ();
 			M_PrintWhite (220, 92 + 8*DISP_VSYNC,
 				vsync == -1 ? "Adaptive" : vsync ? "On" : "Off");
 		}
+#endif
 
 		if (!M_Display_IsSkip(DISP_MAXFPS))
 		{
@@ -3454,24 +3822,30 @@ static void M_Display_Draw (void)
 			M_DrawCheckbox (220, 92 + 8*DISP_SHOWFPS, (int)Cvar_VariableValue("showfps"));
 		}
 
-		if (!M_Display_IsSkip(DISP_MENUFADE))
-		{
-			M_Print (76, 92 + 8*DISP_MENUFADE, disp_labels[DISP_MENUFADE]);
-			M_PrintWhite (220, 92 + 8*DISP_MENUFADE,
-				scr_menubgstyle.integer == 2 ? "Menu Box" :
-				scr_menubgstyle.integer == 1 ? "Simple" : "Off");
-		}
-		if (!M_Display_IsSkip(DISP_MENUFADEALPHA))
-		{
-			M_Print (76, 92 + 8*DISP_MENUFADEALPHA, disp_labels[DISP_MENUFADEALPHA]);
-			M_DrawSliderValue (220, 92 + 8*DISP_MENUFADEALPHA,
-				scr_menubgalpha.value, "%.1f", scr_menubgalpha.value);
-		}
-
+#ifdef GLQUAKE
 		if (!M_Display_IsSkip(DISP_APPLY) && VID_MenuNeedApply ())
 			M_Print (76, 92 + 8*DISP_APPLY, disp_labels[DISP_APPLY]);
-	}
 #endif
+	}
+
+	if (!M_Display_IsSkip(DISP_MENUFADE))
+	{
+		M_Print (76, 92 + 8*DISP_MENUFADE, disp_labels[DISP_MENUFADE]);
+		M_PrintWhite (220, 92 + 8*DISP_MENUFADE,
+			M_MenuBgStyleName (M_MenuBgStyle ()));
+	}
+	if (!M_Display_IsSkip(DISP_MENUFADEALPHA))
+	{
+		M_Print (76, 92 + 8*DISP_MENUFADEALPHA, disp_labels[DISP_MENUFADEALPHA]);
+		M_DrawSliderValue (220, 92 + 8*DISP_MENUFADEALPHA,
+			scr_menubgalpha.value, "%.1f", scr_menubgalpha.value);
+	}
+	if (!M_Display_IsSkip(DISP_TEXTCOLOR))
+	{
+		M_Print (76, 92 + 8*DISP_TEXTCOLOR, disp_labels[DISP_TEXTCOLOR]);
+		M_PrintWhite (220, 92 + 8*DISP_TEXTCOLOR,
+			scr_conchars_yellow.integer ? "Yellow" : "Red");
+	}
 
 	/* Mouse hover */
 	{
@@ -3491,45 +3865,37 @@ static qboolean M_Display_IsSkip (int cursor)
 {
 	if (cursor < 0 || cursor >= DISP_ITEMS)
 		return true;
-	if (cursor == DISP_SEP || cursor == DISP_SEP2)
+	if (cursor == DISP_SEP)
 		return true;
 #if defined(WEBSOFT)
-	/* The video block of M_Display_Draw and M_Display_AdjustSliders is
-	 * GLQUAKE-only, so in the software build these rows were never drawn
-	 * and did nothing, yet the cursor still stopped on them: an invisible
-	 * stretch of the menu.  Contrast is drawn, but the software renderer
-	 * never reads v_contrast, so its slider moved nothing.  uhexen2-ibnq.7. */
-	switch (cursor)
-	{
-	case DISP_CONTRAST:
-	case DISP_FULLSCREEN:
-	case DISP_RESOLUTION:
-	case DISP_MSAA:
-	case DISP_VSYNC:
-	case DISP_MAXFPS:
-	case DISP_SHOWFPS:
-	case DISP_MENUFADE:
-	case DISP_MENUFADEALPHA:
-	case DISP_APPLY:
+	/* The palette lookup does not use v_contrast. */
+	if (cursor == DISP_CONTRAST)
 		return true;
-	default:
-		break;
-	}
 	/* What stays, checked by tools/menu_soft_parity.py against the cvars
 	 * each row writes and the sources CMake compiles into the build.
 	 *
-	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE */
+	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_CANVASASPECT,
+	 *          DISP_RESOLUTION, DISP_SCALEFILTER, DISP_MAXFPS, DISP_SHOWFPS,
+	 *          DISP_MENUFADE, DISP_MENUFADEALPHA, DISP_TEXTCOLOR
+	 *
+	 * DISP_MENUFADE, DISP_MENUFADEALPHA: menu.c draws every backdrop style
+	 * itself, Raven's through draw.c's Draw_FadeScreen and the rest through
+	 * draw_soft_web.c's stippled Draw_FillAlpha.
+	 *
+	 * DISP_TEXTCOLOR: draw.c's Draw_RefreshCharset swaps the glyphs. */
 	/* Separators and submenu links: no cvar to check.
 	 *
-	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP, DISP_SEP2 */
+	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP */
 #endif
 #ifdef GLQUAKE
-	if (cursor == DISP_APPLY && !VID_MenuNeedApply ())
+	if (cursor == DISP_SEP2 || (cursor == DISP_APPLY && !VID_MenuNeedApply ()))
 		return true;
 #endif
-	/* Nothing to dim when the backdrop is off, and a slider that visibly
-	 * does nothing is worse than an absent one. */
-	if (cursor == DISP_MENUFADEALPHA && scr_menubgstyle.integer < 1)
+	/* Nothing to dim when there is no backdrop at all -- style Off and no
+	 * text strips (scr_menubg) either; the strips are scaled by it too.  A
+	 * slider that visibly does nothing is worse than an absent one. */
+	if (cursor == DISP_MENUFADEALPHA && M_MenuBgStyle () == MENUBG_STYLE_OFF
+	    && !scr_menubg.integer)
 		return true;
 	if (M_Filter_Active() && !M_Filter_Matches(disp_labels[cursor]))
 		return true;
@@ -3559,6 +3925,11 @@ static void M_Display_Key (int k)
 			return;
 		}
 	}
+
+	/* A filter with no matches leaves the cursor on a hidden row. */
+	if ((k == K_ENTER || k == K_LEFTARROW || k == K_RIGHTARROW) &&
+	    M_Display_IsSkip (display_cursor))
+		return;
 
 	switch (k)
 	{
@@ -3661,6 +4032,7 @@ enum
 	REND_RENDERER,
 	REND_ITEMS
 };
+COMPILE_TIME_ASSERT (menu_rendering_fits, 92 + 8 * (REND_ITEMS + 2) <= MENU_CONTENT_HEIGHT);
 
 static int	rendering_cursor;
 
@@ -3685,7 +4057,11 @@ static const char *rend_labels[REND_ITEMS] = {
 	"Water Alpha   :",	/* REND_WATERALPHA */
 	"Water Warp    :",	/* REND_WATERWARP */
 	"Liquid Warp   :",	/* REND_LIQUIDWARP */
+#if defined(WEBSOFT)
+	"Muzzle Flashes:",	/* REND_GLOWS */
+#else
 	"Glows         :",	/* REND_GLOWS */
+#endif
 	"Dyn Light Str :",	/* REND_FLASHINTENSITY */
 	"FXAA          :",	/* REND_FXAA */
 	"Motion Blur   :",	/* REND_MOTIONBLUR */
@@ -3816,16 +4192,36 @@ static qboolean M_Rendering_IsSkip (int i)
 }
 
 
+/* The first rows are GPU-only. Start on a visible control, just as we
+ * do when a search hides the selected row. */
+static void M_Rendering_SelectVisible (void)
+{
+	int i;
+	if (!M_Rendering_IsSkip (rendering_cursor))
+		return;
+	for (i = 0; i < REND_ITEMS; i++)
+	{
+		if (!M_Rendering_IsSkip (i))
+		{
+			rendering_cursor = i;
+			break;
+		}
+	}
+}
+
 static void M_Menu_Rendering_f (void)
 {
 	Key_SetDest (key_menu);
 	m_state = m_rendering;
 	m_entersound = true;
 	M_Filter_Clear ();
+	M_Rendering_SelectVisible ();
 }
 
 static void M_Rendering_AdjustSliders (int dir)
 {
+	if (M_Rendering_IsSkip (rendering_cursor))
+		return;	/* no search results */
 	S_LocalSound ("raven/menu3.wav");
 
 	switch (rendering_cursor)
@@ -3895,7 +4291,12 @@ static void M_Rendering_AdjustSliders (int dir)
 		Cvar_SetValue ("r_lightmap_bicubic", !r_lightmap_bicubic.integer);
 		break;
 	case REND_PARTICLES:
+#if defined(WEBSOFT)
+		/* The rasterizer has one shape. Leave the GL style alone. */
+		Cvar_SetValue ("r_drawparticles", !r_drawparticles.integer);
+#else
 		Cvar_SetValue ("gl_particles", !gl_particles.integer);
+#endif
 		break;
 	case REND_SOFTPARTICLES:
 		Cvar_SetValue ("r_softparticles", !r_softparticles.integer);
@@ -3951,6 +4352,10 @@ static void M_Rendering_AdjustSliders (int dir)
 	}
 	case REND_GLOWS:
 	{
+#if defined(WEBSOFT)
+		/* Only the muzzle light and acid flash sprite reach this build. */
+		Cvar_SetValue ("gl_missile_glows", !gl_missile_glows.integer);
+#else
 		/* cycle: Off(0) -> Torch Only(1) -> Reduced(2) -> All(3) */
 		int cur;
 		if (!gl_glows.integer)
@@ -3967,6 +4372,7 @@ static void M_Rendering_AdjustSliders (int dir)
 		Cvar_SetValue ("gl_missile_glows", cur >= 2 ? 1 : 0);
 		Cvar_SetValue ("gl_other_glows", cur >= 2 ? 1 : 0);
 		Cvar_SetValue ("gl_glow_intensity", cur >= 3 ? 1.0f : 0.4f);
+#endif
 		break;
 	}
 	case REND_FLASHINTENSITY:
@@ -4067,203 +4473,212 @@ static void M_Rendering_Draw (void)
 	float	r;
 	qboolean available;
 	int	aniso;
+	int	first = M_OptionsFirstRow (m_rendering);
 
 	ScrollTitle("gfx/menu/title3.lmp");
 	M_PrintWhite (96, 72, "Rendering");
 
 	if (!M_Rendering_IsSkip(REND_RENDERSCALE))
 	{
-		M_Print (76, 92 + 8*REND_RENDERSCALE, rend_labels[REND_RENDERSCALE]);
+		M_Print (76, first + 8*REND_RENDERSCALE, rend_labels[REND_RENDERSCALE]);
 		if (r_scale.value >= 1.0f)
-			M_PrintWhite (220, 92 + 8*REND_RENDERSCALE, "Native");
+			M_PrintWhite (220, first + 8*REND_RENDERSCALE, "Native");
 		else
-			M_PrintWhite (220, 92 + 8*REND_RENDERSCALE, va("%d%%", (int)(r_scale.value * 100)));
+			M_PrintWhite (220, first + 8*REND_RENDERSCALE, va("%d%%", (int)(r_scale.value * 100)));
 	}
 
 	if (!M_Rendering_IsSkip(REND_SOFTEMU))
 	{
-		M_Print (76, 92 + 8*REND_SOFTEMU, rend_labels[REND_SOFTEMU]);
+		M_Print (76, first + 8*REND_SOFTEMU, rend_labels[REND_SOFTEMU]);
 		if ((int)r_softemu.value == 1)
-			M_PrintWhite (220, 92 + 8*REND_SOFTEMU, "Dithered");
+			M_PrintWhite (220, first + 8*REND_SOFTEMU, "Dithered");
 		else if ((int)r_softemu.value == 2)
-			M_PrintWhite (220, 92 + 8*REND_SOFTEMU, "Banded");
+			M_PrintWhite (220, first + 8*REND_SOFTEMU, "Banded");
 		else if ((int)r_softemu.value == 3)
-			M_PrintWhite (220, 92 + 8*REND_SOFTEMU, "Colormap");
+			M_PrintWhite (220, first + 8*REND_SOFTEMU, "Colormap");
 		else
-			M_PrintWhite (220, 92 + 8*REND_SOFTEMU, "Off");
+			M_PrintWhite (220, first + 8*REND_SOFTEMU, "Off");
 	}
 
 	if (!M_Rendering_IsSkip(REND_MDLWARP))
 	{
 		float v = r_softemu_mdl_warp.value;
-		M_Print (76, 92 + 8*REND_MDLWARP, rend_labels[REND_MDLWARP]);
-		M_PrintWhite (220, 92 + 8*REND_MDLWARP,
+		M_Print (76, first + 8*REND_MDLWARP, rend_labels[REND_MDLWARP]);
+		M_PrintWhite (220, first + 8*REND_MDLWARP,
 			(v < 0.0f) ? "Auto" : (v == 0.0f) ? "Off" : "On");
 	}
 
 #ifndef WEBSOFT
 	if (!M_Rendering_IsSkip(REND_SPANS))
 	{
-		M_Print (76, 92 + 8*REND_SPANS, rend_labels[REND_SPANS]);
-		M_DrawCheckbox (220, 92 + 8*REND_SPANS, r_softemu_spans.integer);
+		M_Print (76, first + 8*REND_SPANS, rend_labels[REND_SPANS]);
+		M_DrawCheckbox (220, first + 8*REND_SPANS, r_softemu_spans.integer);
 	}
 #endif
 
 	if (!M_Rendering_IsSkip(REND_DITHER))
 	{
-		M_Print (76, 92 + 8*REND_DITHER, rend_labels[REND_DITHER]);
+		M_Print (76, first + 8*REND_DITHER, rend_labels[REND_DITHER]);
 		r = r_dither.value / 2.0;
-		M_DrawSliderValue (220, 92 + 8*REND_DITHER, r, "%.0f%%", r_dither.value * 50);
+		M_DrawSliderValue (220, first + 8*REND_DITHER, r, "%.0f%%", r_dither.value * 50);
 	}
 
 	if (!M_Rendering_IsSkip(REND_TEXFILTER))
 	{
-		M_Print (76, 92 + 8*REND_TEXFILTER, rend_labels[REND_TEXFILTER]);
-		M_PrintWhite (220, 92 + 8*REND_TEXFILTER,
+		M_Print (76, first + 8*REND_TEXFILTER, rend_labels[REND_TEXFILTER]);
+		M_PrintWhite (220, first + 8*REND_TEXFILTER,
 			VID_MenuGetTexFilter () ? "Smooth" : "Classic");
 	}
 
 	if (!M_Rendering_IsSkip(REND_ANISOTROPY))
 	{
-		M_Print (76, 92 + 8*REND_ANISOTROPY, rend_labels[REND_ANISOTROPY]);
+		M_Print (76, first + 8*REND_ANISOTROPY, rend_labels[REND_ANISOTROPY]);
 		aniso = VID_MenuGetAnisotropy (&available);
 		if (available)
-			M_PrintWhite (220, 92 + 8*REND_ANISOTROPY, va("%dx", aniso));
+			M_PrintWhite (220, first + 8*REND_ANISOTROPY, va("%dx", aniso));
 		else
-			M_PrintWhite (220, 92 + 8*REND_ANISOTROPY, "N/A");
+			M_PrintWhite (220, first + 8*REND_ANISOTROPY, "N/A");
 	}
 
 	if (!M_Rendering_IsSkip(REND_LMBICUBIC))
 	{
-		M_Print (76, 92 + 8*REND_LMBICUBIC, rend_labels[REND_LMBICUBIC]);
-		M_DrawCheckbox (220, 92 + 8*REND_LMBICUBIC, r_lightmap_bicubic.integer);
+		M_Print (76, first + 8*REND_LMBICUBIC, rend_labels[REND_LMBICUBIC]);
+		M_DrawCheckbox (220, first + 8*REND_LMBICUBIC, r_lightmap_bicubic.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_PARTICLES))
 	{
-		M_Print (76, 92 + 8*REND_PARTICLES, rend_labels[REND_PARTICLES]);
-		M_PrintWhite (220, 92 + 8*REND_PARTICLES, gl_particles.integer ? "Round" : "Square");
+		M_Print (76, first + 8*REND_PARTICLES, rend_labels[REND_PARTICLES]);
+#if defined(WEBSOFT)
+		M_DrawCheckbox (220, first + 8*REND_PARTICLES, r_drawparticles.integer);
+#else
+		M_PrintWhite (220, first + 8*REND_PARTICLES, gl_particles.integer ? "Round" : "Square");
+#endif
 	}
 
 	if (!M_Rendering_IsSkip(REND_SOFTPARTICLES))
 	{
-		M_Print (76, 92 + 8*REND_SOFTPARTICLES, rend_labels[REND_SOFTPARTICLES]);
-		M_DrawCheckbox (220, 92 + 8*REND_SOFTPARTICLES, r_softparticles.integer);
+		M_Print (76, first + 8*REND_SOFTPARTICLES, rend_labels[REND_SOFTPARTICLES]);
+		M_DrawCheckbox (220, first + 8*REND_SOFTPARTICLES, r_softparticles.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_EXTTEXTURES))
 	{
-		M_Print (76, 92 + 8*REND_EXTTEXTURES, rend_labels[REND_EXTTEXTURES]);
-		M_DrawCheckbox (220, 92 + 8*REND_EXTTEXTURES,
+		M_Print (76, first + 8*REND_EXTTEXTURES, rend_labels[REND_EXTTEXTURES]);
+		M_DrawCheckbox (220, first + 8*REND_EXTTEXTURES,
 				(int)Cvar_VariableValue("r_external_textures"));
 	}
 
 	if (!M_Rendering_IsSkip(REND_LEGACYALPHA))
 	{
-		M_Print (76, 92 + 8*REND_LEGACYALPHA, rend_labels[REND_LEGACYALPHA]);
-		M_DrawCheckbox (220, 92 + 8*REND_LEGACYALPHA,
+		M_Print (76, first + 8*REND_LEGACYALPHA, rend_labels[REND_LEGACYALPHA]);
+		M_DrawCheckbox (220, first + 8*REND_LEGACYALPHA,
 				(int)Cvar_VariableValue("r_legacy_special_trans_alpha"));
 	}
 
 	if (!M_Rendering_IsSkip(REND_FULLBRIGHTS))
 	{
-		M_Print (76, 92 + 8*REND_FULLBRIGHTS, rend_labels[REND_FULLBRIGHTS]);
-		M_DrawCheckbox (220, 92 + 8*REND_FULLBRIGHTS, gl_fullbrights.integer);
+		M_Print (76, first + 8*REND_FULLBRIGHTS, rend_labels[REND_FULLBRIGHTS]);
+		M_DrawCheckbox (220, first + 8*REND_FULLBRIGHTS, gl_fullbrights.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_DYNLIGHT))
 	{
-		M_Print (76, 92 + 8*REND_DYNLIGHT, rend_labels[REND_DYNLIGHT]);
-		M_DrawCheckbox (220, 92 + 8*REND_DYNLIGHT, r_dynamic.integer);
+		M_Print (76, first + 8*REND_DYNLIGHT, rend_labels[REND_DYNLIGHT]);
+		M_DrawCheckbox (220, first + 8*REND_DYNLIGHT, r_dynamic.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_WATERCOLOR))
 	{
-		M_Print (76, 92 + 8*REND_WATERCOLOR, rend_labels[REND_WATERCOLOR]);
+		M_Print (76, first + 8*REND_WATERCOLOR, rend_labels[REND_WATERCOLOR]);
 		switch ((int)Cvar_VariableValue("r_watercolor"))
 		{
-		case 1:  M_PrintWhite (220, 92 + 8*REND_WATERCOLOR, "Blue"); break;
-		case 2:  M_PrintWhite (220, 92 + 8*REND_WATERCOLOR, "Green"); break;
-		case 3:  M_PrintWhite (220, 92 + 8*REND_WATERCOLOR, "Clear"); break;
-		default: M_PrintWhite (220, 92 + 8*REND_WATERCOLOR, "Classic"); break;
+		case 1:  M_PrintWhite (220, first + 8*REND_WATERCOLOR, "Blue"); break;
+		case 2:  M_PrintWhite (220, first + 8*REND_WATERCOLOR, "Green"); break;
+		case 3:  M_PrintWhite (220, first + 8*REND_WATERCOLOR, "Clear"); break;
+		default: M_PrintWhite (220, first + 8*REND_WATERCOLOR, "Classic"); break;
 		}
 	}
 
 	if (!M_Rendering_IsSkip(REND_WATERALPHA))
 	{
-		M_Print (76, 92 + 8*REND_WATERALPHA, rend_labels[REND_WATERALPHA]);
+		M_Print (76, first + 8*REND_WATERALPHA, rend_labels[REND_WATERALPHA]);
 		r = r_wateralpha.value;
-		M_DrawSliderValue (220, 92 + 8*REND_WATERALPHA, r, "%.0f%%", r * 100);
+		M_DrawSliderValue (220, first + 8*REND_WATERALPHA, r, "%.0f%%", r * 100);
 	}
 
 	if (!M_Rendering_IsSkip(REND_WATERWARP))
 	{
-		M_Print (76, 92 + 8*REND_WATERWARP, rend_labels[REND_WATERWARP]);
-		M_DrawCheckbox (220, 92 + 8*REND_WATERWARP, r_waterwarp.integer);
+		M_Print (76, first + 8*REND_WATERWARP, rend_labels[REND_WATERWARP]);
+		M_DrawCheckbox (220, first + 8*REND_WATERWARP, r_waterwarp.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_LIQUIDWARP))
 	{
-		M_Print (76, 92 + 8*REND_LIQUIDWARP, rend_labels[REND_LIQUIDWARP]);
+		M_Print (76, first + 8*REND_LIQUIDWARP, rend_labels[REND_LIQUIDWARP]);
 		r = gl_waterwarp_amount.value;
 		if (r <= 0.0f)
-			M_PrintWhite (220, 92 + 8*REND_LIQUIDWARP, "Off");
+			M_PrintWhite (220, first + 8*REND_LIQUIDWARP, "Off");
 		else
-			M_DrawSliderValue (220, 92 + 8*REND_LIQUIDWARP, r * 0.5f,
+			M_DrawSliderValue (220, first + 8*REND_LIQUIDWARP, r * 0.5f,
 					   "%.0f%%", r * 100);
 	}
 
 	if (!M_Rendering_IsSkip(REND_GLOWS))
 	{
-		M_Print (76, 92 + 8*REND_GLOWS, rend_labels[REND_GLOWS]);
+		M_Print (76, first + 8*REND_GLOWS, rend_labels[REND_GLOWS]);
+#if defined(WEBSOFT)
+		M_DrawCheckbox (220, first + 8*REND_GLOWS, gl_missile_glows.integer);
+#else
 		if (!gl_glows.integer)
-			M_PrintWhite (220, 92 + 8*REND_GLOWS, "Off");
+			M_PrintWhite (220, first + 8*REND_GLOWS, "Off");
 		else if (!gl_missile_glows.integer)
-			M_PrintWhite (220, 92 + 8*REND_GLOWS, "Torch Only");
+			M_PrintWhite (220, first + 8*REND_GLOWS, "Torch Only");
 		else if (gl_glow_intensity.value < 0.9f)
-			M_PrintWhite (220, 92 + 8*REND_GLOWS, "Reduced");
+			M_PrintWhite (220, first + 8*REND_GLOWS, "Reduced");
 		else
-			M_PrintWhite (220, 92 + 8*REND_GLOWS, "All");
+			M_PrintWhite (220, first + 8*REND_GLOWS, "All");
+#endif
 	}
 
 	if (!M_Rendering_IsSkip(REND_FLASHINTENSITY))
 	{
-		M_Print (76, 92 + 8*REND_FLASHINTENSITY, rend_labels[REND_FLASHINTENSITY]);
+		M_Print (76, first + 8*REND_FLASHINTENSITY, rend_labels[REND_FLASHINTENSITY]);
 		if (gl_flashintensity.value <= 0)
-			M_PrintWhite (220, 92 + 8*REND_FLASHINTENSITY, "Off");
+			M_PrintWhite (220, first + 8*REND_FLASHINTENSITY, "Off");
 		else
-			M_DrawSliderValue (220, 92 + 8*REND_FLASHINTENSITY, gl_flashintensity.value / 2.0f, "%.2f", gl_flashintensity.value);
+			M_DrawSliderValue (220, first + 8*REND_FLASHINTENSITY, gl_flashintensity.value / 2.0f, "%.2f", gl_flashintensity.value);
 	}
 
 	if (!M_Rendering_IsSkip(REND_FXAA))
 	{
-		M_Print (76, 92 + 8*REND_FXAA, rend_labels[REND_FXAA]);
-		M_DrawCheckbox (220, 92 + 8*REND_FXAA, gl_fxaa.integer);
+		M_Print (76, first + 8*REND_FXAA, rend_labels[REND_FXAA]);
+		M_DrawCheckbox (220, first + 8*REND_FXAA, gl_fxaa.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_MOTIONBLUR))
 	{
 		float mb = Cvar_VariableValue("r_motionblur");
-		M_Print (76, 92 + 8*REND_MOTIONBLUR, rend_labels[REND_MOTIONBLUR]);
+		M_Print (76, first + 8*REND_MOTIONBLUR, rend_labels[REND_MOTIONBLUR]);
 		if (mb <= 0)
-			M_PrintWhite (220, 92 + 8*REND_MOTIONBLUR, "Off");
+			M_PrintWhite (220, first + 8*REND_MOTIONBLUR, "Off");
 		else
-			M_DrawSliderValue (220, 92 + 8*REND_MOTIONBLUR, mb, "%.0f%%", mb * 100);
+			M_DrawSliderValue (220, first + 8*REND_MOTIONBLUR, mb, "%.0f%%", mb * 100);
 	}
 
 	if (!M_Rendering_IsSkip(REND_HDR))
 	{
-		M_Print (76, 92 + 8*REND_HDR, rend_labels[REND_HDR]);
-		M_DrawCheckbox (220, 92 + 8*REND_HDR, r_hdr.integer);
+		M_Print (76, first + 8*REND_HDR, rend_labels[REND_HDR]);
+		M_DrawCheckbox (220, first + 8*REND_HDR, r_hdr.integer);
 	}
 
 	if (!M_Rendering_IsSkip(REND_HDR_EXPOSURE))
 	{
-		M_Print (76, 92 + 8*REND_HDR_EXPOSURE, rend_labels[REND_HDR_EXPOSURE]);
+		M_Print (76, first + 8*REND_HDR_EXPOSURE, rend_labels[REND_HDR_EXPOSURE]);
 		if (!r_hdr.integer)
-			M_PrintWhite (220, 92 + 8*REND_HDR_EXPOSURE, "(HDR off)");
+			M_PrintWhite (220, first + 8*REND_HDR_EXPOSURE, "(HDR off)");
 		else
-			M_DrawSliderValue (220, 92 + 8*REND_HDR_EXPOSURE,
+			M_DrawSliderValue (220, first + 8*REND_HDR_EXPOSURE,
 				(r_hdr_exposure.value - 0.1f) / 3.9f,
 				"%.2f", r_hdr_exposure.value);
 	}
@@ -4271,7 +4686,7 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_RENDERER))
 	{
 		const char *cur = Cvar_VariableString ("r_renderer");
-		M_Print (76, 92 + 8*REND_RENDERER, rend_labels[REND_RENDERER]);
+		M_Print (76, first + 8*REND_RENDERER, rend_labels[REND_RENDERER]);
 		/* The value only takes effect after a quit + relaunch: nothing
 		 * in the engine can switch renderers at runtime (vid_restart
 		 * only re-inits the video mode).  A choice that differs from what
@@ -4280,34 +4695,34 @@ static void M_Rendering_Draw (void)
 		 * is 11 of the 12 columns left).  GitHub #103. */
 #ifdef M_RENDERER_AUTO
 		if (!strcmp (cur, "auto"))
-			M_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererAutoValue ());
+			M_PrintWhite (220, first + 8*REND_RENDERER, M_RendererAutoValue ());
 		else
 #endif
 		if (!strcmp (cur, VID_RendererName ()))
-			M_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererLabel (cur));
+			M_PrintWhite (220, first + 8*REND_RENDERER, M_RendererLabel (cur));
 		else
-			M_PrintWhite (220, 92 + 8*REND_RENDERER, va ("%s*", M_RendererLabel (cur)));
+			M_PrintWhite (220, first + 8*REND_RENDERER, va ("%s*", M_RendererLabel (cur)));
 	}
 
 	{
 		/* mouse hover only lands on visible rows */
-		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, REND_ITEMS);
+		int h = M_MouseToMenuItem(menu_mouse_y, first, 8, REND_ITEMS);
 		if (h >= 0 && !M_Rendering_IsSkip(h))
 			rendering_cursor = h;
 	}
 	/* Raw index, not a compacted visual row: every label above draws at
-	 * `92 + 8*REND_x` and M_MouseToMenuItem hit-tests the same raw stride, so
+	 * `first + 8*REND_x` and M_MouseToMenuItem hit-tests the same raw stride, so
 	 * a hidden row leaves a gap rather than closing one up.  Compacting only
 	 * the cursor put the glyph one row above the item it controls for every
 	 * row below a hidden one -- previously only visible while a search filter
 	 * was typed, but permanent once a capability check can hide a row. */
 	if (!M_Rendering_IsSkip(rendering_cursor))
-		M_DrawCharacter (64, 92 + 8*rendering_cursor, 12+((int)(realtime*4)&1));
+		M_DrawCharacter (64, first + 8*rendering_cursor, 12+((int)(realtime*4)&1));
 
-	M_DrawRowNote (92 + 8*REND_ITEMS, M_Rendering_Note (rendering_cursor));
+	M_DrawRowNote (first + 8*REND_ITEMS, M_Rendering_Note (rendering_cursor));
 
 	/* search prompt below the menu (no row uses Y == REND_ITEMS+1) */
-	M_Filter_Draw (76, 92 + 8*(REND_ITEMS + 1));
+	M_Filter_Draw (76, first + 8*(REND_ITEMS + 1));
 }
 
 static void M_Rendering_Key (int k)
@@ -4319,19 +4734,7 @@ static void M_Rendering_Key (int k)
 	{
 		if (M_Filter_HandleKey (k))
 		{
-			/* snap cursor to first visible row after filter change */
-			int i;
-			if (M_Rendering_IsSkip (rendering_cursor))
-			{
-				for (i = 0; i < REND_ITEMS; i++)
-				{
-					if (!M_Rendering_IsSkip (i))
-					{
-						rendering_cursor = i;
-						break;
-					}
-				}
-			}
+			M_Rendering_SelectVisible ();
 			return;
 		}
 	}
@@ -4389,6 +4792,7 @@ static void M_Rendering_Key (int k)
 enum
 {
 	GFX_CENTERPRINTBG = 0,
+	GFX_MENUTEXTBG,
 	GFX_HUDSCALE,
 	GFX_HUDTRANS,
 	GFX_MENUSCALE,
@@ -4411,6 +4815,7 @@ static int	graphics_cursor;
 
 static const char *gfx_labels[GFX_ITEMS] = {
 	"Message Backdrop:",	/* GFX_CENTERPRINTBG */
+	"Menu Text Dim   :",	/* GFX_MENUTEXTBG */
 	"HUD Scale       :",	/* GFX_HUDSCALE */
 #if defined(WEBSOFT)
 	"HUD Transparency:",	/* GFX_HUDTRANS: sbtrans, the rasteriser's levels */
@@ -4458,8 +4863,6 @@ static qboolean M_Graphics_IsSkip (int i)
 	case GFX_HUDSCALE:
 	case GFX_MENUSCALE:
 	case GFX_CROSSHAIRSCALE:
-	case GFX_CONALPHA:
-	case GFX_CONBRIGHT:
 	case GFX_OVERBRIGHT:
 	case GFX_COLORED_LM:
 	case GFX_GLOW_INTENSITY:
@@ -4468,14 +4871,16 @@ static qboolean M_Graphics_IsSkip (int i)
 		break;
 	}
 	/* soft-ok: GFX_HUDTRANS, GFX_CONMAXCOLS, GFX_TORCH_DLIGHT, GFX_DEMOBAR,
-	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION
+	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION,
+	 *          GFX_MENUTEXTBG, GFX_CONALPHA, GFX_CONBRIGHT
 	 *
 	 * GFX_DLOCCLUSION: r_surf.c, r_light.c and r_main.c read it (#97); the
 	 * row stops at Walls here, as on the ES tier (M_DLOCCLUSION_MAX).
 	 *
 	 * GFX_DEMOBAR: screen.c draws the bar in this build too (GitHub #123).
 	 * GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK: ported to screen.c,
-	 * the background stippled by Draw_FillAlpha (GitHub #329). */
+	 * the background stippled by Draw_FillAlpha (GitHub #329).
+	 * GFX_MENUTEXTBG: menu.c draws it, through the same Draw_FillAlpha. */
 #endif
 	return M_Filter_Active() && !M_Filter_Matches(gfx_labels[i]);
 }
@@ -4502,6 +4907,9 @@ static void M_Graphics_AdjustSliders (int dir)
 		Cvar_SetValue ("scr_centerprintbg", val);
 		break;
 	}
+	case GFX_MENUTEXTBG:
+		Cvar_SetValue ("scr_menubg", !scr_menubg.integer);
+		break;
 	case GFX_HUDSCALE:
 	{
 		int val = (int)scr_sbarscale.value + dir;
@@ -4512,9 +4920,13 @@ static void M_Graphics_AdjustSliders (int dir)
 	}
 	case GFX_MENUSCALE:
 	{
-		int val = (int)scr_menuscale.value + dir;
-		if (val < 0) val = 4;
-		if (val > 4) val = 0;
+		int gw, gh, limit, val;
+		SCR_GuiSize (&gw, &gh);
+		limit = MenuCanvas_MaxScale (gw, gh);
+		if (limit > MENU_MANUAL_MAX) limit = MENU_MANUAL_MAX;
+		val = CLAMP (0, scr_menuscale.integer, limit) + dir;
+		if (val < 0) val = limit;
+		if (val > limit) val = 0;
 		Cvar_SetValue ("scr_menuscale", val);
 		break;
 	}
@@ -4655,11 +5067,15 @@ static const char *M_Graphics_Note (int row)
 	}
 	switch (row)
 	{
+	case GFX_MENUTEXTBG:	return "Row strips; the Panel style ignores it";	/* scr_menubg */
+	case GFX_MENUSCALE:	return "Up to 8x where the menus fit";	/* scr_menuscale */
 	case GFX_CONMAXCOLS:	return "Wrap console text at this width";	/* con_maxcols */
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
 	case GFX_DLOCCLUSION:	return "Keep dynamic light out past walls";	/* r_dlight_occlusion */
-#if !defined(WEBSOFT)
+#if defined(WEBSOFT)
+	case GFX_CONALPHA:	return "In-game console background coverage";	/* scr_conalpha */
+#else
 	case GFX_HUDTRANS:	return "Bottom bar opacity; 1 is solid";	/* scr_sbaralpha */
 #endif
 	default:		return NULL;
@@ -4668,142 +5084,145 @@ static const char *M_Graphics_Note (int row)
 
 static void M_Graphics_Draw (void)
 {
+	int	first = M_OptionsFirstRow (m_graphics);
+
 	ScrollTitle("gfx/menu/title3.lmp");
 	M_PrintWhite (96, 72, "Misc / HUD");
 
 	if (!M_Graphics_IsSkip(GFX_CENTERPRINTBG))
 	{
-		M_Print (76, 92 + 8*GFX_CENTERPRINTBG, gfx_labels[GFX_CENTERPRINTBG]);
-		M_PrintWhite (220, 92 + 8*GFX_CENTERPRINTBG,
+		M_Print (76, first + 8*GFX_CENTERPRINTBG, gfx_labels[GFX_CENTERPRINTBG]);
+		M_PrintWhite (220, first + 8*GFX_CENTERPRINTBG,
 			scr_centerprintbg.integer == 2 ? "Menu Box" :
 			scr_centerprintbg.integer == 1 ? "Simple" : "Off");
 	}
 
+	if (!M_Graphics_IsSkip(GFX_MENUTEXTBG))
+	{
+		M_Print (76, first + 8*GFX_MENUTEXTBG, gfx_labels[GFX_MENUTEXTBG]);
+		M_DrawCheckbox (220, first + 8*GFX_MENUTEXTBG, scr_menubg.integer);
+	}
+
 	if (!M_Graphics_IsSkip(GFX_HUDSCALE))
 	{
-		M_Print (76, 92 + 8*GFX_HUDSCALE, gfx_labels[GFX_HUDSCALE]);
+		M_Print (76, first + 8*GFX_HUDSCALE, gfx_labels[GFX_HUDSCALE]);
 		if ((int)scr_sbarscale.value == 0)
-			M_PrintWhite (220, 92 + 8*GFX_HUDSCALE, "Auto");
+			M_PrintWhite (220, first + 8*GFX_HUDSCALE, "Auto");
 		else
 		{
 			char buf[8];
 			snprintf(buf, sizeof(buf), "%dx", (int)scr_sbarscale.value);
-			M_PrintWhite (220, 92 + 8*GFX_HUDSCALE, buf);
+			M_PrintWhite (220, first + 8*GFX_HUDSCALE, buf);
 		}
 	}
 
 	if (!M_Graphics_IsSkip(GFX_MENUSCALE))
 	{
-		M_Print (76, 92 + 8*GFX_MENUSCALE, gfx_labels[GFX_MENUSCALE]);
-		if ((int)scr_menuscale.value == 0)
-			M_PrintWhite (220, 92 + 8*GFX_MENUSCALE, "Auto");
-		else
-		{
-			char buf[8];
-			snprintf(buf, sizeof(buf), "%dx", (int)scr_menuscale.value);
-			M_PrintWhite (220, 92 + 8*GFX_MENUSCALE, buf);
-		}
+		int scale = (int)SCR_CalcUIScale (&scr_menuscale);
+		M_Print (76, first + 8*GFX_MENUSCALE, gfx_labels[GFX_MENUSCALE]);
+		M_PrintWhite (220, first + 8*GFX_MENUSCALE,
+			va (scr_menuscale.integer <= 0 ? "Auto (%dx)" : "%dx", scale));
 	}
 
 	if (!M_Graphics_IsSkip(GFX_CROSSHAIRSCALE))
 	{
-		M_Print (76, 92 + 8*GFX_CROSSHAIRSCALE, gfx_labels[GFX_CROSSHAIRSCALE]);
+		M_Print (76, first + 8*GFX_CROSSHAIRSCALE, gfx_labels[GFX_CROSSHAIRSCALE]);
 		if ((int)scr_crosshairscale.value == 0)
-			M_PrintWhite (220, 92 + 8*GFX_CROSSHAIRSCALE, "Auto");
+			M_PrintWhite (220, first + 8*GFX_CROSSHAIRSCALE, "Auto");
 		else
 		{
 			char buf[8];
 			snprintf(buf, sizeof(buf), "%dx", (int)scr_crosshairscale.value);
-			M_PrintWhite (220, 92 + 8*GFX_CROSSHAIRSCALE, buf);
+			M_PrintWhite (220, first + 8*GFX_CROSSHAIRSCALE, buf);
 		}
 	}
 
 	if (!M_Graphics_IsSkip(GFX_CONALPHA))
 	{
-		M_Print (76, 92 + 8*GFX_CONALPHA, gfx_labels[GFX_CONALPHA]);
-		M_DrawSliderValue (220, 92 + 8*GFX_CONALPHA,
+		M_Print (76, first + 8*GFX_CONALPHA, gfx_labels[GFX_CONALPHA]);
+		M_DrawSliderValue (220, first + 8*GFX_CONALPHA,
 			scr_conalpha.value, "%.2f", scr_conalpha.value);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_CONBRIGHT))
 	{
-		M_Print (76, 92 + 8*GFX_CONBRIGHT, gfx_labels[GFX_CONBRIGHT]);
-		M_DrawSliderValue (220, 92 + 8*GFX_CONBRIGHT,
+		M_Print (76, first + 8*GFX_CONBRIGHT, gfx_labels[GFX_CONBRIGHT]);
+		M_DrawSliderValue (220, first + 8*GFX_CONBRIGHT,
 			scr_conbrightness.value * 0.5f, "%.2f", scr_conbrightness.value);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_CONMAXCOLS))
 	{
-		M_Print (76, 92 + 8*GFX_CONMAXCOLS, gfx_labels[GFX_CONMAXCOLS]);
+		M_Print (76, first + 8*GFX_CONMAXCOLS, gfx_labels[GFX_CONMAXCOLS]);
 		if (con_maxcols.integer <= 0)
-			M_PrintWhite (220, 92 + 8*GFX_CONMAXCOLS, "Off");
+			M_PrintWhite (220, first + 8*GFX_CONMAXCOLS, "Off");
 		else
 		{
 			char buf[8];
 			snprintf(buf, sizeof(buf), "%d", con_maxcols.integer);
-			M_PrintWhite (220, 92 + 8*GFX_CONMAXCOLS, buf);
+			M_PrintWhite (220, first + 8*GFX_CONMAXCOLS, buf);
 		}
 	}
 
 	if (!M_Graphics_IsSkip(GFX_HUDTRANS))
 	{
-		M_Print (76, 92 + 8*GFX_HUDTRANS, gfx_labels[GFX_HUDTRANS]);
+		M_Print (76, first + 8*GFX_HUDTRANS, gfx_labels[GFX_HUDTRANS]);
 #if defined(WEBSOFT)
-		M_PrintWhite (220, 92 + 8*GFX_HUDTRANS,
+		M_PrintWhite (220, first + 8*GFX_HUDTRANS,
 			sbtrans.integer == 2 ? "Heavy" :
 			sbtrans.integer == 1 ? "Light" : "Off");
 #else
-		M_DrawSliderValue (220, 92 + 8*GFX_HUDTRANS,
+		M_DrawSliderValue (220, first + 8*GFX_HUDTRANS,
 			scr_sbaralpha.value, "%.2f", scr_sbaralpha.value);
 #endif
 	}
 
 	if (!M_Graphics_IsSkip(GFX_OVERBRIGHT))
 	{
-		M_Print (76, 92 + 8*GFX_OVERBRIGHT, gfx_labels[GFX_OVERBRIGHT]);
-		M_PrintWhite (220, 92 + 8*GFX_OVERBRIGHT,
+		M_Print (76, first + 8*GFX_OVERBRIGHT, gfx_labels[GFX_OVERBRIGHT]);
+		M_PrintWhite (220, first + 8*GFX_OVERBRIGHT,
 			gl_overbright_models.integer >= 2 ? "Full" :
 			gl_overbright_models.integer == 1 ? "On" : "Off");
 	}
 
 	if (!M_Graphics_IsSkip(GFX_COLORED_LM))
 	{
-		M_Print (76, 92 + 8*GFX_COLORED_LM, gfx_labels[GFX_COLORED_LM]);
-		M_DrawCheckbox (220, 92 + 8*GFX_COLORED_LM, gl_coloredlight.integer);
+		M_Print (76, first + 8*GFX_COLORED_LM, gfx_labels[GFX_COLORED_LM]);
+		M_DrawCheckbox (220, first + 8*GFX_COLORED_LM, gl_coloredlight.integer);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_TORCH_DLIGHT))
 	{
-		M_Print (76, 92 + 8*GFX_TORCH_DLIGHT, gfx_labels[GFX_TORCH_DLIGHT]);
-		M_DrawCheckbox (220, 92 + 8*GFX_TORCH_DLIGHT, gl_torch_dlight.integer);
+		M_Print (76, first + 8*GFX_TORCH_DLIGHT, gfx_labels[GFX_TORCH_DLIGHT]);
+		M_DrawCheckbox (220, first + 8*GFX_TORCH_DLIGHT, gl_torch_dlight.integer);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_DLOCCLUSION))
 	{
 		static const char *names[] = { "Off", "Walls", "Shadows" };
-		M_Print (76, 92 + 8*GFX_DLOCCLUSION, gfx_labels[GFX_DLOCCLUSION]);
-		M_PrintWhite (220, 92 + 8*GFX_DLOCCLUSION, names[M_DlightOcclusion ()]);
+		M_Print (76, first + 8*GFX_DLOCCLUSION, gfx_labels[GFX_DLOCCLUSION]);
+		M_PrintWhite (220, first + 8*GFX_DLOCCLUSION, names[M_DlightOcclusion ()]);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_GLOW_INTENSITY))
 	{
-		M_Print (76, 92 + 8*GFX_GLOW_INTENSITY, gfx_labels[GFX_GLOW_INTENSITY]);
-		M_DrawSliderValue (220, 92 + 8*GFX_GLOW_INTENSITY,
+		M_Print (76, first + 8*GFX_GLOW_INTENSITY, gfx_labels[GFX_GLOW_INTENSITY]);
+		M_DrawSliderValue (220, first + 8*GFX_GLOW_INTENSITY,
 			gl_glow_intensity.value, "%.2f", gl_glow_intensity.value);
 	}
 
 	if (!M_Graphics_IsSkip(GFX_SHOWSPEED))
 	{
-		M_Print (76, 92 + 8*GFX_SHOWSPEED, gfx_labels[GFX_SHOWSPEED]);
-		M_DrawCheckbox (220, 92 + 8*GFX_SHOWSPEED,
+		M_Print (76, first + 8*GFX_SHOWSPEED, gfx_labels[GFX_SHOWSPEED]);
+		M_DrawCheckbox (220, first + 8*GFX_SHOWSPEED,
 			(int)Cvar_VariableValue("scr_showspeed"));
 	}
 
 	if (!M_Graphics_IsSkip(GFX_SHOWCLOCK))
 	{
 		int v = (int)Cvar_VariableValue("showclock");
-		M_Print (76, 92 + 8*GFX_SHOWCLOCK, gfx_labels[GFX_SHOWCLOCK]);
-		M_PrintWhite (220, 92 + 8*GFX_SHOWCLOCK,
+		M_Print (76, first + 8*GFX_SHOWCLOCK, gfx_labels[GFX_SHOWCLOCK]);
+		M_PrintWhite (220, first + 8*GFX_SHOWCLOCK,
 			v == 3 ? "Wall HH:MM:SS" :
 			v == 2 ? "Wall HH:MM" :
 			v == 1 ? "Game Time" : "Off");
@@ -4814,18 +5233,18 @@ static void M_Graphics_Draw (void)
 		float	v = scr_demobar_timeout.value;
 		char	buf[16];
 
-		M_Print (76, 92 + 8*GFX_DEMOBAR, gfx_labels[GFX_DEMOBAR]);
+		M_Print (76, first + 8*GFX_DEMOBAR, gfx_labels[GFX_DEMOBAR]);
 		if (v < 0.0f)
 			q_strlcpy (buf, "Off", sizeof(buf));
 		else if (v == 0.0f)
 			q_strlcpy (buf, "Always", sizeof(buf));
 		else
 			q_snprintf (buf, sizeof(buf), "%g sec", v);
-		M_PrintWhite (220, 92 + 8*GFX_DEMOBAR, buf);
+		M_PrintWhite (220, first + 8*GFX_DEMOBAR, buf);
 	}
 
 	{
-		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, GFX_ITEMS);
+		int h = M_MouseToMenuItem(menu_mouse_y, first, 8, GFX_ITEMS);
 		if (h >= 0 && !M_Graphics_IsSkip(h))
 			graphics_cursor = h;
 	}
@@ -4836,10 +5255,10 @@ static void M_Graphics_Draw (void)
 	 * to point into.  Same defect the Rendering submenu carries a note about.
 	 * uhexen2-8uc1. */
 	if (!M_Graphics_IsSkip(graphics_cursor))
-		M_DrawCharacter (64, 92 + 8*graphics_cursor, 12+((int)(realtime*4)&1));
+		M_DrawCharacter (64, first + 8*graphics_cursor, 12+((int)(realtime*4)&1));
 
-	M_DrawRowNote (92 + 8*GFX_ITEMS, M_Graphics_Note (graphics_cursor));
-	M_Filter_Draw (76, 92 + 8*(GFX_ITEMS + 1));
+	M_DrawRowNote (first + 8*GFX_ITEMS, M_Graphics_Note (graphics_cursor));
+	M_Filter_Draw (76, first + 8*(GFX_ITEMS + 1));
 }
 
 static void M_Graphics_Key (int k)
@@ -4935,60 +5354,69 @@ static void M_Menu_Sound_f (void)
 	if (old_bgmtype[0] == 0)
 	{
 		q_strlcpy(old_bgmtype, bgmtype.string, sizeof(old_bgmtype));
-		old_extmusic = bgm_extmusic.integer;
+		old_extmusic = (bgm_extmusic.value != 0);
 	}
+}
+
+/* Music Type, in the order Right steps through it.  Every state sets both
+ * cvars, so it lands on the same pair whichever side it is entered from:
+ * flipping only the cvar that differed once carried MIDI ONLY's
+ * bgm_extmusic 0 through None into CD ONLY, which turned off CD ONLY's
+ * music/trackNN fallback and bgm_remap's rips (#789). */
+enum
+{
+	MUSICTYPE_ALL = 0,
+	MUSICTYPE_CD,
+	MUSICTYPE_PACK,
+	MUSICTYPE_NONE,
+	MUSICTYPE_MIDI,
+	MUSICTYPE_COUNT
+};
+
+static const struct
+{
+	const char	*label;
+	const char	*bgmtype;
+	const char	*extmusic;
+} m_musictypes[] =
+{
+	{ "ALL CODECS",	"midi",	"1" },	/* MUSICTYPE_ALL */
+	{ "CD ONLY",	"cd",	"1" },	/* MUSICTYPE_CD */
+	{ "MUSIC PACK",	"mp3",	"1" },	/* MUSICTYPE_PACK */
+	{ "None",	"none",	"1" },	/* MUSICTYPE_NONE */
+	{ "MIDI ONLY",	"midi",	"0" },	/* MUSICTYPE_MIDI */
+};
+
+/* bgm_extmusic tells only the two midi states apart; callers pass the
+ * boolean bgmusic.c reads (value != 0), so 0.5 is ALL CODECS, as it plays.
+ * An unknown bgmtype draws as MIDI ONLY, as it always has. */
+static int M_MusicType_Index (const char *type, int extmusic)
+{
+	if (q_strcasecmp(type, "none") == 0)
+		return MUSICTYPE_NONE;
+	if (q_strcasecmp(type, "cd") == 0)
+		return MUSICTYPE_CD;
+	if (q_strcasecmp(type, "mp3") == 0)
+		return MUSICTYPE_PACK;
+	if (q_strcasecmp(type, "midi") == 0 && extmusic)
+		return MUSICTYPE_ALL;
+	return MUSICTYPE_MIDI;
 }
 
 static void M_Sound_AdjustSliders (int dir)
 {
 	float	f;
+	int	i;
 
 	S_LocalSound ("raven/menu3.wav");
 
 	switch (sound_cursor)
 	{
 	case SND_MUSICTYPE:
-		if (q_strcasecmp(bgmtype.string,"midi") == 0)
-		{
-			if (bgm_extmusic.integer)
-			{
-			    if (dir < 0)
-				Cvar_Set("bgm_extmusic","0");
-			    else
-				Cvar_Set("bgmtype","cd");
-			}
-			else
-			{
-			    if (dir < 0)
-				Cvar_Set("bgmtype","none");
-			    else
-				Cvar_Set("bgm_extmusic","1");
-			}
-		}
-		else if (q_strcasecmp(bgmtype.string,"cd") == 0)
-		{
-			if (dir < 0)
-			{
-				Cvar_Set("bgmtype","midi");
-				Cvar_Set("bgm_extmusic","1");
-			}
-			else
-			{
-				Cvar_Set("bgmtype","none");
-			}
-		}
-		else
-		{
-			if (dir < 0)
-			{
-				Cvar_Set("bgmtype","cd");
-			}
-			else
-			{
-				Cvar_Set("bgm_extmusic","0");
-				Cvar_Set("bgmtype","midi");
-			}
-		}
+		i = M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0);
+		i = (i + (dir < 0 ? MUSICTYPE_COUNT - 1 : 1)) % MUSICTYPE_COUNT;
+		Cvar_Set ("bgmtype", m_musictypes[i].bgmtype);
+		Cvar_Set ("bgm_extmusic", m_musictypes[i].extmusic);
 		break;
 	case SND_MUSICVOL:
 		f = bgmvolume.value + dir * 0.1;
@@ -5019,19 +5447,8 @@ static void M_Sound_Draw (void)
 	M_PrintWhite (96, 72, "Sound Options");
 
 	M_Print (76, 92 + 8*SND_MUSICTYPE,	"Music Type    :");
-	if (q_strcasecmp(bgmtype.string, "none") == 0)
-		M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "None");
-	else if (q_strcasecmp(bgmtype.string, "cd") == 0)
-		M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "CD ONLY");
-	else if (q_strcasecmp(bgmtype.string, "midi") == 0)
-	{
-		if (bgm_extmusic.integer)
-			M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "ALL CODECS");
-		else
-			M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "MIDI ONLY");
-	}
-	else
-		M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE, "MIDI ONLY");
+	M_PrintWhite (76+16*8, 92 + 8*SND_MUSICTYPE,
+		m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0)].label);
 
 	M_Print (76, 92 + 8*SND_MUSICVOL,	"Music Volume  :");
 	r = bgmvolume.value;
@@ -5108,6 +5525,7 @@ enum
 	GAME_LERPVIEWMDL,
 	GAME_UIPREVIEW,
 	GAME_CONTRANS,
+	GAME_LANGUAGE,
 	GAME_GAMECODE,
 	GAME_JSHEXEN2,		/* enters the jsHexen2 Progs submenu */
 	GAME_ITEMS
@@ -5141,7 +5559,8 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Anim Smoothing:",	/* GAME_ANIMSMOOTH */
 	"Smooth Weapon :",	/* GAME_LERPVIEWMDL */
 	"Live Preview  :",	/* GAME_UIPREVIEW */
-	"Console Alpha :",	/* GAME_CONTRANS */
+	"Console Blend :",	/* GAME_CONTRANS */
+	"Text Language :",	/* GAME_LANGUAGE */
 	"Gamecode from :",	/* GAME_GAMECODE */
 	"jsHexen2 Progs",	/* GAME_JSHEXEN2 */
 };
@@ -5233,6 +5652,9 @@ static void M_Game_RotateGamecode (int dir)
 static qboolean M_Game_IsSkip (int i)
 {
 	if (i < 0 || i >= GAME_ITEMS) return true;
+#if !defined(WEBSOFT)
+	if (i == GAME_CONTRANS) return true;	/* only the rasterizer uses contrans */
+#endif
 	/* Hidden only when there is genuinely nothing to choose between.  A
 	 * bundle is one way to have a second state, not the only one: on a
 	 * bundle-less build a loose progs.dat hiding the pak copy makes "Loose"
@@ -5383,6 +5805,9 @@ static void M_Game_AdjustSliders (int dir)
 		Cvar_SetValue ("contrans", f);
 		break;
 
+	case GAME_LANGUAGE:
+		Cvar_Set ("language", cl_language.value == 1 ? "0" : "1");
+		break;
 	case GAME_GAMECODE:
 		/* Takes effect on the next new game, never mid-campaign -- see
 		 * PR_LatchGamecode.  uhexen2-vbnx. */
@@ -5406,6 +5831,7 @@ static const char *M_Game_Note (int row)
 	{
 	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
 	case GAME_MUZZLE_HW:	return "Own HW shots: looks only, hits vanilla";	/* cl_muzzle_hw */
+	case GAME_LANGUAGE:	return "Next map; Russian needs gfx/language";	/* language */
 	case GAME_GAMECODE:
 		/* Only while the row reads jsHexen2: the row cannot say which
 		 * gamedirs a variant covers (GitHub #163), so this does. */
@@ -5419,100 +5845,103 @@ static const char *M_Game_Note (int row)
 static void M_Game_Draw (void)
 {
 	float	r;
+	int	first = M_OptionsFirstRow (m_game);
 
-	ScrollTitle("gfx/menu/title3.lmp");
-	M_PrintWhite (96, 72, "Game Options");
+	/* At 320x240 there is room for the heading, but not the plaque. */
+	if (first >= 92)
+		ScrollTitle("gfx/menu/title3.lmp");
+	M_PrintWhite (96, first - 20, "Game Options");
 
 	if (!M_Game_IsSkip(GAME_FOV))
 	{
-		M_Print (76, 92 + 8*GAME_FOV, game_labels[GAME_FOV]);
+		M_Print (76, first + 8*GAME_FOV, game_labels[GAME_FOV]);
 		r = (scr_fov.value - 60) / (130 - 60);
-		M_DrawSliderValue (220, 92 + 8*GAME_FOV, r, "%.0f°", scr_fov.value);
+		M_DrawSliderValue (220, first + 8*GAME_FOV, r, "%.0f°", scr_fov.value);
 	}
 
 	if (!M_Game_IsSkip(GAME_GUN_FOVSCALE))
 	{
 		float s = Cvar_VariableValue("cl_gun_fovscale");
-		M_Print (76, 92 + 8*GAME_GUN_FOVSCALE, game_labels[GAME_GUN_FOVSCALE]);
+		M_Print (76, first + 8*GAME_GUN_FOVSCALE, game_labels[GAME_GUN_FOVSCALE]);
 		if (s <= 0)
-			M_PrintWhite (220, 92 + 8*GAME_GUN_FOVSCALE, "Off");
+			M_PrintWhite (220, first + 8*GAME_GUN_FOVSCALE, "Off");
 		else
-			M_DrawSliderValue (220, 92 + 8*GAME_GUN_FOVSCALE, s, "%.0f%%", s * 100);
+			M_DrawSliderValue (220, first + 8*GAME_GUN_FOVSCALE, s, "%.0f%%", s * 100);
 	}
 
 	if (!M_Game_IsSkip(GAME_ALWAYRUN))
 	{
-		M_Print (76, 92 + 8*GAME_ALWAYRUN, game_labels[GAME_ALWAYRUN]);
-		M_DrawCheckbox (220, 92 + 8*GAME_ALWAYRUN, cl_alwaysrun.integer);
+		M_Print (76, first + 8*GAME_ALWAYRUN, game_labels[GAME_ALWAYRUN]);
+		M_DrawCheckbox (220, first + 8*GAME_ALWAYRUN, cl_alwaysrun.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_MOUSESPEED))
 	{
-		M_Print (76, 92 + 8*GAME_MOUSESPEED, game_labels[GAME_MOUSESPEED]);
+		M_Print (76, first + 8*GAME_MOUSESPEED, game_labels[GAME_MOUSESPEED]);
 		r = (sensitivity.value - 1) / 10;
-		M_DrawSliderValue (220, 92 + 8*GAME_MOUSESPEED, r, "%.2f", sensitivity.value);
+		M_DrawSliderValue (220, first + 8*GAME_MOUSESPEED, r, "%.2f", sensitivity.value);
 	}
 
 	if (!M_Game_IsSkip(GAME_INVMOUSE))
 	{
-		M_Print (76, 92 + 8*GAME_INVMOUSE, game_labels[GAME_INVMOUSE]);
-		M_DrawCheckbox (220, 92 + 8*GAME_INVMOUSE, m_pitch.value < 0);
+		M_Print (76, first + 8*GAME_INVMOUSE, game_labels[GAME_INVMOUSE]);
+		M_DrawCheckbox (220, first + 8*GAME_INVMOUSE, m_pitch.value < 0);
 	}
 
 	if (!M_Game_IsSkip(GAME_MLOOK))
 	{
-		M_Print (76, 92 + 8*GAME_MLOOK, game_labels[GAME_MLOOK]);
-		M_DrawCheckbox (220, 92 + 8*GAME_MLOOK, CL_MouseLookActive());
+		M_Print (76, first + 8*GAME_MLOOK, game_labels[GAME_MLOOK]);
+		M_DrawCheckbox (220, first + 8*GAME_MLOOK, CL_MouseLookActive());
 	}
 
 	if (!M_Game_IsSkip(GAME_USEMOUSE))
 	{
-		M_Print (76, 92 + 8*GAME_USEMOUSE, game_labels[GAME_USEMOUSE]);
-		M_DrawCheckbox (220, 92 + 8*GAME_USEMOUSE, _enable_mouse.integer);
+		M_Print (76, first + 8*GAME_USEMOUSE, game_labels[GAME_USEMOUSE]);
+		M_DrawCheckbox (220, first + 8*GAME_USEMOUSE, _enable_mouse.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_RAWINPUT))
 	{
-		M_Print (76, 92 + 8*GAME_RAWINPUT, game_labels[GAME_RAWINPUT]);
-		M_DrawCheckbox (220, 92 + 8*GAME_RAWINPUT, (int)Cvar_VariableValue("m_rawinput"));
+		M_Print (76, first + 8*GAME_RAWINPUT, game_labels[GAME_RAWINPUT]);
+		M_DrawCheckbox (220, first + 8*GAME_RAWINPUT, (int)Cvar_VariableValue("m_rawinput"));
 	}
 
 	if (!M_Game_IsSkip(GAME_MFILTER))
 	{
-		M_Print (76, 92 + 8*GAME_MFILTER, game_labels[GAME_MFILTER]);
-		M_DrawCheckbox (220, 92 + 8*GAME_MFILTER, m_filter.integer);
+		M_Print (76, first + 8*GAME_MFILTER, game_labels[GAME_MFILTER]);
+		M_DrawCheckbox (220, first + 8*GAME_MFILTER, m_filter.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_UIMOUSESND))
 	{
-		M_Print (76, 92 + 8*GAME_UIMOUSESND, game_labels[GAME_UIMOUSESND]);
-		M_DrawCheckbox (220, 92 + 8*GAME_UIMOUSESND, ui_mouse_sound.integer);
+		M_Print (76, first + 8*GAME_UIMOUSESND, game_labels[GAME_UIMOUSESND]);
+		M_DrawCheckbox (220, first + 8*GAME_UIMOUSESND, ui_mouse_sound.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_CROSSHAIR))
 	{
-		M_Print (76, 92 + 8*GAME_CROSSHAIR, game_labels[GAME_CROSSHAIR]);
-		M_DrawCheckbox (220, 92 + 8*GAME_CROSSHAIR, crosshair.integer);
+		M_Print (76, first + 8*GAME_CROSSHAIR, game_labels[GAME_CROSSHAIR]);
+		M_DrawCheckbox (220, first + 8*GAME_CROSSHAIR, crosshair.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_CHASE))
 	{
-		M_Print (76, 92 + 8*GAME_CHASE, game_labels[GAME_CHASE]);
-		M_DrawCheckbox (220, 92 + 8*GAME_CHASE, chase_active.integer);
+		M_Print (76, first + 8*GAME_CHASE, game_labels[GAME_CHASE]);
+		M_DrawCheckbox (220, first + 8*GAME_CHASE, chase_active.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_VIEWBOB))
 	{
-		M_Print (76, 92 + 8*GAME_VIEWBOB, game_labels[GAME_VIEWBOB]);
+		M_Print (76, first + 8*GAME_VIEWBOB, game_labels[GAME_VIEWBOB]);
 		r = Cvar_VariableValue("cl_bob") / 0.05;
-		M_DrawSliderValue (220, 92 + 8*GAME_VIEWBOB, r, "%.0f%%", Cvar_VariableValue("cl_bob") * 100);
+		M_DrawSliderValue (220, first + 8*GAME_VIEWBOB, r, "%.0f%%", Cvar_VariableValue("cl_bob") * 100);
 	}
 
 	if (!M_Game_IsSkip(GAME_VIEWROLL))
 	{
-		M_Print (76, 92 + 8*GAME_VIEWROLL, game_labels[GAME_VIEWROLL]);
+		M_Print (76, first + 8*GAME_VIEWROLL, game_labels[GAME_VIEWROLL]);
 		r = Cvar_VariableValue("cl_rollangle") / 5.0;
-		M_DrawSliderValue (220, 92 + 8*GAME_VIEWROLL, r, "%.0f%%", Cvar_VariableValue("cl_rollangle") * 20);
+		M_DrawSliderValue (220, first + 8*GAME_VIEWROLL, r, "%.0f%%", Cvar_VariableValue("cl_rollangle") * 20);
 	}
 
 	if (!M_Game_IsSkip(GAME_GUNKICK))
@@ -5524,48 +5953,55 @@ static void M_Game_Draw (void)
 		else if (kick == 1)	name = "vanilla";
 		else			name = "smooth";
 
-		M_Print (76, 92 + 8*GAME_GUNKICK, game_labels[GAME_GUNKICK]);
-		M_Print (220, 92 + 8*GAME_GUNKICK, name);
+		M_Print (76, first + 8*GAME_GUNKICK, game_labels[GAME_GUNKICK]);
+		M_Print (220, first + 8*GAME_GUNKICK, name);
 	}
 
 	if (!M_Game_IsSkip(GAME_MUZZLE))
 	{
-		M_Print (76, 92 + 8*GAME_MUZZLE, game_labels[GAME_MUZZLE]);
-		M_Print (220, 92 + 8*GAME_MUZZLE,
+		M_Print (76, first + 8*GAME_MUZZLE, game_labels[GAME_MUZZLE]);
+		M_Print (220, first + 8*GAME_MUZZLE,
 			Cvar_VariableValue("cl_muzzle") ? "weapon" : "eye");
 	}
 
 	if (!M_Game_IsSkip(GAME_MUZZLE_HW))
 	{
-		M_Print (76, 92 + 8*GAME_MUZZLE_HW, game_labels[GAME_MUZZLE_HW]);
-		M_Print (220, 92 + 8*GAME_MUZZLE_HW,
+		M_Print (76, first + 8*GAME_MUZZLE_HW, game_labels[GAME_MUZZLE_HW]);
+		M_Print (220, first + 8*GAME_MUZZLE_HW,
 			Cvar_VariableValue("cl_muzzle_hw") ? "weapon" : "eye");
 	}
 
 	if (!M_Game_IsSkip(GAME_ANIMSMOOTH))
 	{
-		M_Print (76, 92 + 8*GAME_ANIMSMOOTH, game_labels[GAME_ANIMSMOOTH]);
-		M_DrawCheckbox (220, 92 + 8*GAME_ANIMSMOOTH, (int)Cvar_VariableValue("r_lerpmodels"));
+		M_Print (76, first + 8*GAME_ANIMSMOOTH, game_labels[GAME_ANIMSMOOTH]);
+		M_DrawCheckbox (220, first + 8*GAME_ANIMSMOOTH, (int)Cvar_VariableValue("r_lerpmodels"));
 	}
 
 	if (!M_Game_IsSkip(GAME_LERPVIEWMDL))
 	{
-		M_Print (76, 92 + 8*GAME_LERPVIEWMDL, game_labels[GAME_LERPVIEWMDL]);
-		M_DrawCheckbox (220, 92 + 8*GAME_LERPVIEWMDL, (int)Cvar_VariableValue("r_lerp_viewmodel"));
+		M_Print (76, first + 8*GAME_LERPVIEWMDL, game_labels[GAME_LERPVIEWMDL]);
+		M_DrawCheckbox (220, first + 8*GAME_LERPVIEWMDL, (int)Cvar_VariableValue("r_lerp_viewmodel"));
 	}
 
 	if (!M_Game_IsSkip(GAME_UIPREVIEW))
 	{
-		M_Print (76, 92 + 8*GAME_UIPREVIEW, game_labels[GAME_UIPREVIEW]);
-		M_DrawCheckbox (220, 92 + 8*GAME_UIPREVIEW, ui_live_preview.integer);
+		M_Print (76, first + 8*GAME_UIPREVIEW, game_labels[GAME_UIPREVIEW]);
+		M_DrawCheckbox (220, first + 8*GAME_UIPREVIEW, ui_live_preview.integer);
 	}
 
 	if (!M_Game_IsSkip(GAME_CONTRANS))
 	{
 		int ct = (int)Cvar_VariableValue("contrans");
-		M_Print (76, 92 + 8*GAME_CONTRANS, game_labels[GAME_CONTRANS]);
-		M_PrintWhite (220, 92 + 8*GAME_CONTRANS,
+		M_Print (76, first + 8*GAME_CONTRANS, game_labels[GAME_CONTRANS]);
+		M_PrintWhite (220, first + 8*GAME_CONTRANS,
 			ct == 0 ? "Opaque" : ct == 1 ? "Light" : "Clear");
+	}
+
+	if (!M_Game_IsSkip(GAME_LANGUAGE))
+	{
+		M_Print (76, first + 8*GAME_LANGUAGE, game_labels[GAME_LANGUAGE]);
+		M_PrintWhite (220, first + 8*GAME_LANGUAGE,
+			cl_language.value == 1 ? "Russian" : "English");
 	}
 
 	/* Names WHERE the gamecode comes from, never whose it is.  The first cut
@@ -5590,12 +6026,12 @@ static void M_Game_Draw (void)
 		else	/* state 0, and the states that fold onto it */
 			src = PR_GamecodeLooseShadowsPak() ? "Loose" : "Pak";
 
-		M_Print (76, 92 + 8*GAME_GAMECODE, game_labels[GAME_GAMECODE]);
-		M_PrintWhite (220, 92 + 8*GAME_GAMECODE, src);
+		M_Print (76, first + 8*GAME_GAMECODE, game_labels[GAME_GAMECODE]);
+		M_PrintWhite (220, first + 8*GAME_GAMECODE, src);
 	}
 
 	if (!M_Game_IsSkip(GAME_JSHEXEN2))
-		M_Print (76, 92 + 8*GAME_JSHEXEN2, "jsHexen2 Progs...");
+		M_Print (76, first + 8*GAME_JSHEXEN2, "jsHexen2 Progs...");
 
 	/* Status, not a control: no enum slot, no cursor stop, nothing to press.
 	 * The row above names a SOURCE; this one names the author of what came out
@@ -5618,21 +6054,21 @@ static void M_Game_Draw (void)
 
 		if (ident && (!M_Filter_Active() || M_Filter_Matches("Gamecode")))
 		{
-			M_Print (16, 92 + 8*GAME_ITEMS, "Gamecode loaded:");
-			M_PrintWhite (16 + 8*17, 92 + 8*GAME_ITEMS, ident);
+			M_Print (16, first + 8*GAME_ITEMS, "Gamecode loaded:");
+			M_PrintWhite (16 + 8*17, first + 8*GAME_ITEMS, ident);
 		}
 	}
 
 	{
-		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, GAME_ITEMS);
+		int h = M_MouseToMenuItem(menu_mouse_y, first, 8, GAME_ITEMS);
 		if (h >= 0 && !M_Game_IsSkip(h))
 			game_cursor = h;
 	}
 	if (!M_Game_IsSkip(game_cursor))
-		M_DrawCharacter (64, 92 + game_cursor*8, 12+((int)(realtime*4)&1));
+		M_DrawCharacter (64, first + game_cursor*8, 12+((int)(realtime*4)&1));
 
-	M_DrawRowNote (92 + 8*(GAME_ITEMS + 1), M_Game_Note (game_cursor));
-	M_Filter_Draw (76, 92 + 8*(GAME_ITEMS + 2));
+	M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Game_Note (game_cursor));
+	M_Filter_Draw (76, first + 8*(GAME_ITEMS + 2));
 }
 
 static void M_Game_Key (int k)
@@ -5716,10 +6152,8 @@ static void M_Game_Key (int k)
 
 /*
 jsHexen2-progs' optional redesigns (GitHub #731): a Preset row, then one
-on/off row per jsp_* switch that pr_edict.c registers.  jsHexen2's own engine
-lists these in the "jsHexen2 Progs" category of its Options menu, and lists a
-switch only when the loaded progs defines a marker function of the switch's
-name; this menu follows the same rule through PR_GamecodeDefines:
+on/off row per marker in the running game. Without mod additions keep
+the familiar built-in layout, even where a switch isn't available:
 
   - a running local game whose progs has the marker: the row toggles the cvar,
     which the progs reads with cvar() the next time the mechanic runs;
@@ -5733,12 +6167,8 @@ name; this menu follows the same rule through PR_GamecodeDefines:
     setting will apply to.  cvar() runs on the server, so online the host's
     settings are the ones that count.
 
-Labels and notes are built in rather than read from the markers.  Upstream's
-markers return "Label|Tooltip" for five of the eight switches and are empty
-for the other three, whose text jsHexen2's engine supplies itself, so built-in
-text is needed regardless; and the marker text does not fit here: labels run
-to 21 characters against this menu's 14, tooltips to over 200 against
-M_ROWNOTE_MAX.  The markers decide only whether a row is live.
+The table supplies fallback text. Loaded markers can replace each field
+except for the three switches whose text belongs to the engine.
 
 tools/test_jsp_menu.py holds this table to the cvars pr_edict.c registers,
 one row each, and tools/test_menu_row_notes.py holds the notes to the canvas.
@@ -5757,23 +6187,18 @@ static const struct
 	 * engine answers for game code (#752), so the note gives only the effect. */
 	{ "jsp_levelup",	"Level-Up Text :",	"One message with level, health, mana" },
 	{ "jsp_loosedrops",	"Loose Drops   :",	"Kills drop items loose, not as one bag" },
+	{ "jsp_monstermovement", "Monster Motion:",	"Smarter pursuit and steadier flight" },
 	{ "jsp_swimstrokes",	"Swim Strokes  :",	"Swimming plays stroke sounds as you go" },
 	{ "jsp_tempestcharge",	"Tempest Charge:",	"Tempest Staff charges; release cancels" },
 	/* Read when a torch is lit, so a burning one keeps its size. */
 	{ "jsp_torchblaze",	"Torch Blaze   :",	"Next torch blazes big, last 7 s normal" },
+	{ "jsp_tornado",	"Smart Tornado :",	"Seek live targets before loose objects" },
 };
 
-/* Switches past the eight: the ones pr_edict.c registered because a loaded
- * progs defined their marker, or config.cfg named them (GitHub #754).  They
- * follow the eight in the order they were registered, never move or go away,
- * and get a label made from the name and a note that says where they came
- * from; nothing about them fits a fixed table.  A row whose switch the running
- * progs lacks (one from a mod loaded earlier) reads "--" like any other.
- * The Preset row covers the live ones too (M_Jsp_PresetMask): Classic and
- * Full set them, and the preset it reads counts them, since they are switches
- * of the same kind. */
+/* When a mod adds switches, list only its markers: built-ins first, then
+ * additions in progs order. Neither absent built-ins nor old saved settings
+ * consume one of its 32 slots. */
 #define	M_JSP_DYNAMIC_NOTE	"Defined by the loaded game code"
-#define	M_JSP_DYNAMIC_NOGAME_NOTE	"Defined by game code you ran"
 
 /* Row 0 is the Preset; switch s is row s + 1. */
 #define	JSP_BUILTIN	((int)(sizeof(jsp_rows) / sizeof(jsp_rows[0])))
@@ -5781,12 +6206,11 @@ static const struct
 #define	JSP_PRESET	0
 #define	JSP_ITEMS	(JSP_SWITCHES + 1)
 #define	JSP_ALL		(M_Jsp_All ())
-#define	JSP_LABEL_COLS	14	/* "Iron Golem Box", the ':' after it is the 15th */
+#define	JSP_LABEL_COLS	PR_JSP_LABEL_MAX
 
-/* Rows drawn at once.  Nine is the Preset and the eight, and keeps the
- * status line, both note lines and the search prompt inside the 200-unit
- * canvas the Mods menu also lays out against (M_Mods_VisibleRows); past it
- * the list scrolls the way the Mods and Keys menus do. */
+/* Nine rows leave room for status, two notes and search on the 320x200
+ * canvas. Reserve extra lines for longer mod tooltips when the menu opens,
+ * so the list doesn't jump as the pointer moves between rows. */
 #define	JSP_VISIBLE	9
 
 enum { JSP_CLASSIC, JSP_FULL, JSP_CUSTOM };
@@ -5811,6 +6235,7 @@ static const char *const jsp_preset_notes[] = {
 
 static int	jsp_cursor;
 static int	jsp_top;	/* first row drawn */
+static int	jsp_visible = JSP_VISIBLE;
 
 /* The last mix that was neither preset, so rotating the Preset row off
  * Custom and back restores it.  This session only: the switches themselves
@@ -5819,15 +6244,73 @@ static int	jsp_top;	/* first row drawn */
  * defaults, which are a custom mix, so Custom is reachable from the start. */
 static unsigned	jsp_custom_mix;
 static qboolean	jsp_custom_known;
+static struct
+{
+	char			name[PR_JSP_NAMELEN];
+	int			builtin;	/* -1 for a mod's own switch */
+	const pr_jsp_text_t	*text;		/* NULL where no marker */
+} jsp_menu[PR_JSP_MAX];
+static unsigned	jsp_generation;
+static int	jsp_count;
+static qboolean	jsp_wide;
 
 /* One bit per switch in an unsigned, PR_JSP_MAX of them. */
 typedef char	jsp_mask_fits[(PR_JSP_MAX <= (int)sizeof(unsigned) * 8) ? 1 : -1];
 
+static void M_Jsp_AddRow (const char *name, int builtin, const pr_jsp_text_t *text)
+{
+	int	s = jsp_count++;
+
+	if (strcmp (jsp_menu[s].name, name))
+	{
+		q_strlcpy (jsp_menu[s].name, name, sizeof(jsp_menu[s].name));
+		jsp_custom_known = false;	/* the old bit refers to another switch */
+	}
+	jsp_menu[s].builtin = builtin;
+	jsp_menu[s].text = text;
+	if (text)
+	{
+		int lines = ((int)strlen (text->tooltip) + M_ROWNOTE_MAX - 1) / M_ROWNOTE_MAX;
+
+		if (*text->label)
+			jsp_wide = true;
+		if (lines > JSP_VISIBLE + 2 - jsp_visible)
+			jsp_visible = JSP_VISIBLE + 2 - lines;
+	}
+}
+
 static int M_Jsp_Switches (void)
 {
-	int	n = JSP_BUILTIN + PR_JspSwitchCount ();
+	unsigned	generation = PR_JspGeneration ();
+	int		i, mods, old = jsp_count;
 
-	return (n > PR_JSP_MAX) ? PR_JSP_MAX : n;
+	if (old && generation == jsp_generation)
+		return old;
+
+	/* A map change or disconnect can happen with the menu already up. */
+	jsp_generation = generation;
+	mods = generation ? PR_JspSwitchCount () : 0;
+	jsp_count = 0;
+	jsp_visible = JSP_VISIBLE;
+	jsp_wide = mods != 0;
+	for (i = 0; i < JSP_BUILTIN; i++)
+	{
+		const char *name = jsp_rows[i].cvar;
+		const pr_jsp_text_t *text = generation ? PR_JspSwitchText (name) : NULL;
+
+		if (!mods || text)
+			M_Jsp_AddRow (name, i, text);
+	}
+	for (i = 0; i < mods; i++)
+	{
+		const char *name = PR_JspSwitchName (i);
+		M_Jsp_AddRow (name, -1, PR_JspSwitchText (name));
+	}
+	if (old != jsp_count)
+		jsp_custom_known = false;
+	if (jsp_cursor > jsp_count)
+		jsp_cursor = JSP_PRESET;
+	return jsp_count;
 }
 
 static unsigned M_Jsp_All (void)
@@ -5840,31 +6323,34 @@ static unsigned M_Jsp_All (void)
 
 static const char *M_Jsp_Cvar (int s)
 {
-	if (s < JSP_BUILTIN)
-		return jsp_rows[s].cvar;
-	return PR_JspSwitchName (s - JSP_BUILTIN);
+	return jsp_menu[s].name;
 }
 
-/* "jsp_fast_reload" reads "Fast Reload   :": the prefix dropped, underscores
- * as spaces, each word capitalised, cut and padded to the label field. */
+/* With no literal label "jsp_fast_reload" reads "Fast Reload". */
 static const char *M_Jsp_DynamicLabel (int s)
 {
-	static char	labels[PR_JSP_MAX][JSP_LABEL_COLS + 2];
-	char		*out = labels[s];
-	const char	*in = M_Jsp_Cvar (s) + 4;
+	static char	label[JSP_LABEL_COLS + 2];
+	char		*out = label;
+	const char	*in = jsp_menu[s].text->label;
 	int		n = 0;
 	qboolean	word = true;
 
-	for (; *in && n < JSP_LABEL_COLS; in++)
+	if (*in)
+		n = (int)q_strlcpy (out, in, sizeof(label));
+	else
 	{
-		if (*in == '_')
+		in = M_Jsp_Cvar (s) + 4;
+		for (; *in && n < JSP_LABEL_COLS; in++)
 		{
-			out[n++] = ' ';
-			word = true;
-			continue;
+			if (*in == '_')
+			{
+				out[n++] = ' ';
+				word = true;
+				continue;
+			}
+			out[n++] = word ? (char) q_toupper (*in) : *in;
+			word = false;
 		}
-		out[n++] = word ? (char) q_toupper (*in) : *in;
-		word = false;
 	}
 	while (n < JSP_LABEL_COLS)
 		out[n++] = ' ';
@@ -5890,40 +6376,26 @@ static unsigned M_Jsp_Mix (void)
  * The Preset row is live where any switch is. */
 static int M_Jsp_RowDefined (int row)
 {
-	int	s, d, n;
+	int	s, n = JSP_SWITCHES;
 
+	if (!jsp_generation)
+		return -1;
 	if (row != JSP_PRESET)
-		return PR_GamecodeDefines (M_Jsp_Cvar (row - 1));
-	n = JSP_SWITCHES;
+		return jsp_menu[row - 1].text != NULL;
 	for (s = 0; s < n; s++)
 	{
-		d = PR_GamecodeDefines (M_Jsp_Cvar (s));
-		if (d != 0)
-			return d;
+		if (jsp_menu[s].text)
+			return 1;
 	}
 	return 0;
 }
 
-/* The switches the Preset row reads and sets: the eight always, and of the
- * others only the ones live now (defined by the running progs, or any with no
- * game to ask), so a switch left over from another mod neither keeps the
- * preset from reading Full nor gets set by it. */
-static unsigned M_Jsp_PresetMask (void)
-{
-	unsigned	mask = M_Jsp_All ();
-	int		s, n = JSP_SWITCHES;
-
-	for (s = JSP_BUILTIN; s < n; s++)
-	{
-		if (M_Jsp_RowDefined (s + 1) == 0)
-			mask &= ~(1u << s);
-	}
-	return mask;
-}
+/* The classic layout keeps the original all-ten presets. With mod rows
+ * every listed switch, and only those switches, belongs to this progs. */
 
 static int M_Jsp_PresetOf (unsigned mix)
 {
-	unsigned	mask = M_Jsp_PresetMask ();
+	unsigned	mask = M_Jsp_All ();
 
 	mix &= mask;
 	if (mix == 0)
@@ -5944,33 +6416,62 @@ static void M_Jsp_RememberMix (unsigned mix)
 
 static void M_Jsp_SetMix (unsigned mix)
 {
-	unsigned	mask = M_Jsp_PresetMask ();
 	int		s, n = JSP_SWITCHES;
 
 	for (s = 0; s < n; s++)
-	{
-		if ((mask >> s) & 1)
-			Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
-	}
+		Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
 }
 
 static const char *M_Jsp_Label (int row)
 {
+	int	s = row - 1;
+
 	if (row == JSP_PRESET)
 		return M_JSP_PRESET_LABEL;
-	if (row - 1 < JSP_BUILTIN)
-		return jsp_rows[row - 1].label;
-	return M_Jsp_DynamicLabel (row - 1);
+	if (jsp_menu[s].builtin >= 0 && (!jsp_menu[s].text || !*jsp_menu[s].text->label))
+		return jsp_rows[jsp_menu[s].builtin].label;
+	return M_Jsp_DynamicLabel (s);
 }
 
 static const char *M_Jsp_Note (int row)
 {
-	if (row - 1 < JSP_BUILTIN)
-		return jsp_rows[row - 1].note;
-	/* with no game to ask, "the loaded game code" is none at all */
-	if (M_Jsp_RowDefined (row) < 0)
-		return M_JSP_DYNAMIC_NOGAME_NOTE;
+	int	s = row - 1;
+
+	if (jsp_menu[s].text && *jsp_menu[s].text->tooltip)
+		return jsp_menu[s].text->tooltip;
+	if (jsp_menu[s].builtin >= 0)
+		return jsp_rows[jsp_menu[s].builtin].note;
 	return M_JSP_DYNAMIC_NOTE;
+}
+
+/* Prefer a word break, but never lose the tail of a long tooltip (even
+ * one unbroken word). Every remaining character must fit in the lines
+ * still available before the search prompt. */
+static void M_Jsp_DrawTooltip (int y, const char *text)
+{
+	char	line[M_ROWNOTE_MAX + 1];
+	int	left = (int)strlen (text);
+	int	lines = JSP_VISIBLE + 2 - jsp_visible;
+
+	while (left > M_ROWNOTE_MAX)
+	{
+		int	n = M_ROWNOTE_MAX;
+
+		lines--;
+		while (n > 0 && text[n] != ' ')
+			n--;
+		if (!n || left - n > lines * M_ROWNOTE_MAX)
+			n = M_ROWNOTE_MAX;
+		memcpy (line, text, n);
+		line[n] = 0;
+		M_DrawRowNote (y, line);
+		y += 8;
+		while (text[n] == ' ')
+			n++;
+		text += n;
+		left -= n;
+	}
+	M_DrawRowNote (y, text);
 }
 
 static qboolean M_Jsp_IsSkip (int i)
@@ -5985,17 +6486,17 @@ static void M_Jsp_EnsureVisible (void)
 {
 	int	items = JSP_ITEMS;
 
-	if (items <= JSP_VISIBLE)
+	if (items <= jsp_visible)
 	{
 		jsp_top = 0;
 		return;
 	}
 	if (jsp_cursor < jsp_top)
 		jsp_top = jsp_cursor;
-	else if (jsp_cursor >= jsp_top + JSP_VISIBLE)
-		jsp_top = jsp_cursor - JSP_VISIBLE + 1;
-	if (jsp_top > items - JSP_VISIBLE)
-		jsp_top = items - JSP_VISIBLE;
+	else if (jsp_cursor >= jsp_top + jsp_visible)
+		jsp_top = jsp_cursor - jsp_visible + 1;
+	if (jsp_top > items - jsp_visible)
+		jsp_top = items - jsp_visible;
 	if (jsp_top < 0)
 		jsp_top = 0;
 }
@@ -6068,12 +6569,16 @@ static void M_Jsp_Draw (void)
 	int		i, y, have = 0, game = 0, defined, items, shown;
 	unsigned	mix = M_Jsp_Mix ();
 	const char	*note = NULL, *note2 = NULL, *status = NULL;
+	/* A mod label can be 25 cells plus ':'. Widen the two columns as
+	 * a pair, leaving the normal built-in menu alone. */
+	int		x = jsp_wide ? 44 : 76;
+	int		value_x = jsp_wide ? 260 : 220;
 
 	/* A mix set from the console is a custom mix too. */
 	M_Jsp_RememberMix (mix);
 
 	items = JSP_ITEMS;
-	shown = (items < JSP_VISIBLE) ? items : JSP_VISIBLE;
+	shown = (items < jsp_visible) ? items : jsp_visible;
 	M_Jsp_EnsureVisible ();
 	{
 		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, shown);
@@ -6094,16 +6599,16 @@ static void M_Jsp_Draw (void)
 		if (i < jsp_top || i >= jsp_top + shown || M_Jsp_IsSkip (i))
 			continue;
 		y = 92 + 8*(i - jsp_top);
-		M_Print (76, y, M_Jsp_Label (i));
+		M_Print (x, y, M_Jsp_Label (i));
 		if (defined == 0)
-			M_Print (220, y, "--");
+			M_Print (value_x, y, "--");
 		/* "Raven 1.12a (Classic)" is 21 characters, past the 12 the
 		 * value column leaves, so the preset reads right after its
 		 * label and ends at x=300. */
 		else if (i == JSP_PRESET)
 			M_PrintWhite (132, y, jsp_preset_names[M_Jsp_PresetOf (mix)]);
 		else
-			M_DrawCheckbox (220, y, (mix >> (i - 1)) & 1);
+			M_DrawCheckbox (value_x, y, (mix >> (i - 1)) & 1);
 	}
 
 	/* Scroll arrows left of the cursor column and a proportional bar right
@@ -6112,15 +6617,18 @@ static void M_Jsp_Draw (void)
 	{
 		int	track_h = shown * 8;
 		int	thumb_h = (shown * track_h) / items;
-		int	thumb_y = 92 + (jsp_top * track_h) / items;
+		int	thumb_y;
 		int	j;
 
 		if (jsp_top > 0)
-			M_DrawCharacter (52, 92, 128);
+			M_DrawCharacter (x - 24, 92, 128);
 		if (jsp_top + shown < items)
-			M_DrawCharacter (52, 92 + 8*(shown - 1), 129);
+			M_DrawCharacter (x - 24, 92 + 8*(shown - 1), 129);
 		if (thumb_h < 8)
 			thumb_h = 8;
+		/* Even a one-cell thumb must reach, not overshoot, the last
+		 * cell when a long tooltip shortens a crowded list. */
+		thumb_y = 92 + jsp_top * (track_h - thumb_h) / (items - shown);
 		for (j = 0; j < track_h; j += 8)
 		{
 			if (92 + j >= thumb_y && 92 + j < thumb_y + thumb_h)
@@ -6141,7 +6649,7 @@ static void M_Jsp_Draw (void)
 
 	if (!M_Jsp_IsSkip(jsp_cursor))
 	{
-		M_DrawCharacter (64, 92 + (jsp_cursor - jsp_top)*8, 12+((int)(realtime*4)&1));
+		M_DrawCharacter (x - 12, 92 + (jsp_cursor - jsp_top)*8, 12+((int)(realtime*4)&1));
 		if (M_Jsp_RowDefined (jsp_cursor) == 0)
 			note = M_JSP_ABSENT_NOTE;
 		else if (jsp_cursor == JSP_PRESET)
@@ -6153,11 +6661,10 @@ static void M_Jsp_Draw (void)
 			note = M_Jsp_Note (jsp_cursor);
 	}
 
-	/* The Preset row's note takes two lines, so the search prompt sits
-	 * one lower than in the other submenus. */
-	M_DrawRowNote (92 + 8*(shown + 1), note);
+	if (note)
+		M_Jsp_DrawTooltip (92 + 8*(shown + 1), note);
 	M_DrawRowNote (92 + 8*(shown + 2), note2);
-	M_Filter_Draw (76, 92 + 8*(shown + 3));
+	M_Filter_Draw (x, 92 + 8*(JSP_VISIBLE + 3));
 }
 
 static void M_Jsp_Key (int k)
@@ -9723,9 +10230,8 @@ Host_LoadStrings from the menu to fix that would be worse: it allocates on
 the hunk, which the next map load resets underneath it, and it Host_Errors on
 a missing file, which is not an acceptable way for a menu to behave.
 
-So the menu reads the file itself, once per scan, into malloc'd storage it
-owns and frees.  It is one file read alongside the N bsp headers the scan
-already does.
+So the menu takes its own malloc'd copy for each scan.  Preview the requested
+language without changing the active map's table or its companion tables.
 */
 static char	*maps_strings;		/* strings.txt, newlines -> NUL */
 static char	**maps_string_line;
@@ -9748,16 +10254,14 @@ static void M_Maps_FreeStrings (void)
 
 static void M_Maps_LoadStrings (void)
 {
-	byte	*data;
 	char	*p;
 	int	n, i;
 
 	M_Maps_FreeStrings ();
 
-	data = FS_LoadMallocFile ("strings.txt", NULL);
-	if (!data)
+	maps_strings = CL_LoadGameStrings (true);
+	if (!maps_strings)
 		return;		/* no titles; rows fall back to filenames */
-	maps_strings = (char *)data;
 
 	/* Count lines, then index them.  Both CR and LF terminate a line and a
 	 * CRLF pair must not count twice, which is the same rule
@@ -10861,6 +11365,7 @@ void M_Init (void)
 
 	Cvar_RegisterVariable (&ui_mouse);
 	Cvar_RegisterVariable (&ui_live_preview);
+	Cvar_RegisterVariable (&scr_menubg);
 	Cvar_RegisterVariable (&ui_mouse_sound);
 	Cvar_RegisterVariable (&ui_sound_throttle);
 	Cvar_RegisterVariable (&ui_search_timeout);
@@ -10906,6 +11411,7 @@ void M_Draw (void)
 	if (!m_recursiveDraw)
 	{
 		scr_copyeverything = 1;
+		M_TextBg_ClearDimmed ();
 
 		if (!cl.worldmodel || cls.signon != SIGNONS)
 		{
@@ -10914,9 +11420,14 @@ void M_Draw (void)
 			 * (no version watermark, full opacity, full screen). */
 			Draw_MenuBackdrop ();
 		}
-		else if (scr_menubgstyle.integer >= 1)
+		else if (M_MenuBgStyle () != MENUBG_STYLE_OFF
+			 && M_MenuBgStyle () != MENUBG_STYLE_PANEL)
 		{
-			/* Demo/game world is behind — dim it with the amber fade.
+			/* Demo/game world is behind: dim it with the amber fade,
+			 * or Ironwail's black one.  The Panel style dims no world:
+			 * its panel goes around the text with the menu (see "Menu
+			 * text backdrop"), live preview or not, since the world
+			 * stays visible around it.
 			 *
 			 * ui_live_preview: the Display submenus skip the fade so
 			 * a setting is judged against a clean game view while it
@@ -10929,12 +11440,22 @@ void M_Draw (void)
 			if (!ui_live_preview.integer
 			    || (m_state != m_display && m_state != m_video
 			        && m_state != m_rendering && m_state != m_graphics))
-				Draw_FadeScreen ();
+			{
+				if (M_MenuBgStyle () == MENUBG_STYLE_DARK)
+				{
+					Draw_FillAlpha (0, 0, vid.width, vid.height,
+						0.0f, 0.0f, 0.0f,
+						MENUBG_ALPHA * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+					M_TextBg_Dimmed (-0x7fff, -0x7fff, 0x7fff, 0x7fff);
+				}
+				else
+					Draw_FadeScreen ();
+			}
 
 			/* Mode 2: also draw a translucent backdrop quad over the
 			 * typical menu-item area (CANVAS_MENU is 320x200 — most
 			 * menus draw items in roughly y=80..168). Ironwail parity. */
-			if (scr_menubgstyle.integer >= 2)
+			if (M_MenuBgStyle () == MENUBG_STYLE_RAVENBOX)
 			{
 				const int bg_x0 = 32, bg_y0 = 80;
 				const int bg_x1 = 288, bg_y1 = 168;
@@ -10946,6 +11467,7 @@ void M_Draw (void)
 					bg_x1 - bg_x0, bg_y1 - bg_y0,
 					0.0f, 0.0f, 0.0f,
 					0.5f * CLAMP(0.0f, scr_menubgalpha.value, 1.0f));
+				M_TextBg_Dimmed (bg_x0, bg_y0, bg_x1, bg_y1);
 			}
 		}
 		if (scr_viewsize.integer < 110)
@@ -10961,6 +11483,7 @@ void M_Draw (void)
 	 * fill the whole screen. */
 	GL_SetCanvas (CANVAS_MENU);
 	m_canvas_active = true;
+	M_TextBg_Begin ((int)m_state);
 
 	switch (m_state)
 	{
@@ -11098,6 +11621,7 @@ void M_Draw (void)
 #endif
 		break;
 	}
+	M_TextBg_End ();
 
 	/* Consume the motion flag now that every hover test for this frame has
 	 * run.  Held rather than cleared at the event, because input is
@@ -11149,22 +11673,21 @@ typedef struct
 	const menuslider_t	*sliders;
 	int			count;
 	int			*cursor;
-	int			first_y;	/* canvas y of row 0; rows are 8 apart */
 	int			slider_x;	/* x passed to M_DrawSlider */
 	qboolean		(*isskip) (int item);	/* NULL: every row drawn */
 } menusliderset_t;
 
-#define MENU_SLIDERSET(tab, cur, y0, skip) \
-	{ tab, (int)(sizeof(tab) / sizeof(tab[0])), &cur, y0, 220, skip }
+#define MENU_SLIDERSET(tab, cur, skip) \
+	{ tab, (int)(sizeof(tab) / sizeof(tab[0])), &cur, 220, skip }
 
 static const menuslider_t	disp_sliders[] =
 {
 	{ DISP_GAMMA,		"gamma",	1.0f, 0.3f,	0.3f, 1.0f,	0.05f, NULL },
 	{ DISP_CONTRAST,	"contrast",	1.0f, 2.0f,	1.0f, 2.0f,	0.05f, NULL },
-#ifdef GLQUAKE
-	/* DISP_CONSCALE steps through VID_ChangeConsize, not a cvar: keys only */
+	/* every renderer draws this row since #769, so mouse and touch drag it
+	 * too.  DISP_CONSCALE (GL only) steps through VID_ChangeConsize, not a
+	 * cvar, so it is keys only and has no entry here. */
 	{ DISP_MENUFADEALPHA,	"scr_menubgalpha", 0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
-#endif
 };
 
 static const menuslider_t	snd_sliders[] =
@@ -11215,12 +11738,30 @@ static const menuslider_t	gpad_sliders[] =
 	{ GPAD_RUMBLE,		"joy_rumble",		0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
 };
 
-static const menusliderset_t	disp_sliderset = MENU_SLIDERSET (disp_sliders, display_cursor, 92, M_Display_IsSkip);
-static const menusliderset_t	snd_sliderset = MENU_SLIDERSET (snd_sliders, sound_cursor, 92, NULL);
-static const menusliderset_t	rend_sliderset = MENU_SLIDERSET (rend_sliders, rendering_cursor, 92, M_Rendering_IsSkip);
-static const menusliderset_t	gfx_sliderset = MENU_SLIDERSET (gfx_sliders, graphics_cursor, 92, M_Graphics_IsSkip);
-static const menusliderset_t	game_sliderset = MENU_SLIDERSET (game_sliders, game_cursor, 92, M_Game_IsSkip);
-static const menusliderset_t	gpad_sliderset = MENU_SLIDERSET (gpad_sliders, gamepad_cursor, 90, NULL);
+static const menusliderset_t	disp_sliderset = MENU_SLIDERSET (disp_sliders, display_cursor, M_Display_IsSkip);
+static const menusliderset_t	snd_sliderset = MENU_SLIDERSET (snd_sliders, sound_cursor, NULL);
+static const menusliderset_t	rend_sliderset = MENU_SLIDERSET (rend_sliders, rendering_cursor, M_Rendering_IsSkip);
+static const menusliderset_t	gfx_sliderset = MENU_SLIDERSET (gfx_sliders, graphics_cursor, M_Graphics_IsSkip);
+static const menusliderset_t	game_sliderset = MENU_SLIDERSET (game_sliders, game_cursor, M_Game_IsSkip);
+static const menusliderset_t	gpad_sliderset = MENU_SLIDERSET (gpad_sliders, gamepad_cursor, NULL);
+
+/* Drawing, hover and slider presses must agree on row zero.  Software
+ * draws at native resolution, so lift long pages just enough to fit the
+ * footer, even when filtering hides rows.  Rendering's leading GPU-only
+ * rows leave space for the title on the smallest software canvas. */
+static int M_OptionsFirstRow (enum m_state_e state)
+{
+	switch (state)
+	{
+#ifdef WEBSOFT
+	case m_rendering:	return MenuCanvas_OptionsFirst (vid.height, REND_ITEMS + 2);
+	case m_graphics:	return MenuCanvas_OptionsFirst (vid.height, GFX_ITEMS + 2);
+	case m_game:		return MenuCanvas_OptionsFirst (vid.height, GAME_ITEMS + 3);
+#endif
+	case m_gamepad:		return 90;
+	default:		return 92;
+	}
+}
 
 static const menusliderset_t *M_SliderSetForState (enum m_state_e state)
 {
@@ -11266,14 +11807,15 @@ static qboolean M_Slider_MousePress (void)
 {
 	const menusliderset_t	*set = M_SliderSetForState (m_state);
 	const menuslider_t	*sl = NULL;
-	int			vy, row, i;
+	int			vy, first, row, i;
 
 	if (!set)
 		return false;
 	vy = M_PointerCanvasY ();
-	if (vy < set->first_y)
+	first = M_OptionsFirstRow (m_state);
+	if (vy < first)
 		return false;
-	row = (vy - set->first_y) / 8;
+	row = (vy - first) / 8;
 	for (i = 0; i < set->count; i++)
 	{
 		if (set->sliders[i].item == row)
@@ -11305,6 +11847,10 @@ static qboolean M_Slider_MousePress (void)
 static qboolean M_MousePress (void)
 {
 	m_grab = MGRAB_NONE;
+	/* Resolve the press, not the last frame's hover. A click in the
+	 * margin above Main must not activate a stale row. */
+	if (m_state == m_main)
+		return M_MainHover (M_MainFirstRow ()) < 0;
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
 	return M_Slider_MousePress ();
@@ -11651,28 +12197,5 @@ static void M_ConfigureNetSubsystem(void)
 
 	if (TCPIPConfig)
 		net_hostport = lanConfig_port;
-}
-
-
-static void BGM_RestartMusic (void)
-{
-	// called after exitting the menus and changing the music type
-	// this is pretty crude, but doen't seem to break anything S.A
-
-	if (q_strcasecmp(bgmtype.string,"midi") == 0)
-	{
-		CDAudio_Stop();
-		BGM_PlayMIDIorMusic(cl.midi_name);
-	}
-	else if (q_strcasecmp(bgmtype.string,"cd") == 0)
-	{
-		BGM_Stop();
-		BGM_PlayCDtrack ((byte)cl.cdtrack, true);
-	}
-	else
-	{
-		CDAudio_Stop();
-		BGM_Stop();
-	}
 }
 

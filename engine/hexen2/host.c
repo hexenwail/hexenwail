@@ -24,6 +24,7 @@
 
 #include "quakedef.h"
 #include "cfgfile.h"
+#include "cfgshare.h"
 #include "debuglog.h"
 #include "bgmusic.h"
 #include "cl_hw.h"
@@ -31,6 +32,9 @@
 extern int VID_MenuGetVSync (void);
 #include "cdaudio.h"
 #include "host_tick.h"
+#ifdef GLQUAKE
+#include "gl_texteff.h"	/* R_TextEff_Apply (#808) */
+#endif
 #include <setjmp.h>
 
 /*
@@ -595,8 +599,18 @@ void Host_WriteConfiguration (const char *fname)
 // config.cfg cvars
 	if (host_initialized && !isDedicated && !host_parms->errstate)
 	{
-		FS_MakePath_BUF (FS_USERDIR, &patherr, path, sizeof(path), fname);
-		FS_MakePath_VABUF (FS_USERDIR, &err, temppath, sizeof(temppath), "%s.tmp", fname);
+		/* The mission pack writes data1's config.cfg, not its own, so
+		 * binds made in either game hold in both (cfgshare.h). */
+		if (FS_SharedConfigPath (fname, true, path, sizeof(path)))
+		{
+			if (q_snprintf (temppath, sizeof(temppath), "%s.tmp", path) >= (int)sizeof(temppath))
+				err = 1;
+		}
+		else
+		{
+			FS_MakePath_BUF (FS_USERDIR, &patherr, path, sizeof(path), fname);
+			FS_MakePath_VABUF (FS_USERDIR, &err, temppath, sizeof(temppath), "%s.tmp", fname);
+		}
 		if (patherr || err)
 		{
 			Con_Printf ("Couldn't write %s: path too long.\n", fname);
@@ -866,6 +880,8 @@ void Host_ClearMemory (void)
 	Con_DPrintf ("Clearing memory\n");
 	D_FlushCaches ();
 	Mod_ClearAll ();
+	Host_ClearStrings ();
+	CL_ClearStrings ();
 /* host_hunklevel MUST be set at this point */
 	Hunk_FreeToLowMark (host_hunklevel);
 
@@ -1611,6 +1627,8 @@ void Host_Init (void)
 /* analogous to host_hunklevel, this will mark OpenGL texture
  * beyond which everything will need to be purged on new map */
 	gl_texlevel = numgltextures;
+	/* Above the watermark, like every late texture (gl_texteff.h).  #808 */
+	R_TextEff_Apply ();
 #endif
 
 	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
@@ -1651,6 +1669,10 @@ void Host_Init (void)
 			q_snprintf (cmd, sizeof(cmd), "map %s\n", com_argv[i + 1]);
 			Cbuf_AddText (cmd);
 		}
+#ifndef _NO_SOUND
+		else if (cls.state == ca_disconnected && !sv.active && !cls.demoplayback)
+			BGM_PlayStartupMusic ();
+#endif
 	}
 }
 

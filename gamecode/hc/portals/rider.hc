@@ -492,6 +492,14 @@ void rider_eol(void)
 		return;
 	//	return;
 
+	// [2026-12-13] Komi - A Rider's intermission would override the death screen and revive the player in the next hub.
+	if (!deathmatch && !coop && self.map != "")
+	{
+		search = find(world, classname, "player");
+		if (search != world && search.deadflag)
+			return;
+	}
+
 	nextmap = self.map;
 	nextstartspot = self.target;
 //rj nextmap = "rick1";

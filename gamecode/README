@@ -10,8 +10,9 @@ Every divergence gets an entry here.  Bracketed hashes are the commits that
 carry each change.
 
 The build checks this file: the newest "YYYY-MM-DD [...]:" entry must match
-the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/*/ident.hc.  Adding an
-entry without restamping ident.hc fails the build.
+the date in HexenwailGamecode_YYYYMMDD in gamecode/hc/{h2,portals}/ident.hc.
+Adding an entry without restamping those fails the build.  The frozen hw and
+siege stamps only must not be newer than that entry; leave them alone.
 
 Since 2026-12-12, KoMiKoZa/jsHexen2-progs (vendored as a submodule under
 gamecode/vendor/) is upstream for both the
@@ -21,22 +22,171 @@ trees, and our own documented fixes stay on top.  Each sync records the
 upstream refs here, with the reason for anything adapted or not taken.
 See gamecode/vendor/README.md.
 
+POLICY (GitHub #767, #773): the HexenWorld trees, hc/hw and hc/siege, are
+frozen.  Hexenwail can be modern for single-player and legacy-compatible
+for multiplayer.  Multiplayer game code tracks uHexen2's released game
+data, which is what existing HexenWorld servers run: today 1.29b
+(sezero/uhexen2 ff84be3ae, shipped with Hammer of Thyrion 1.5.9), plus
+our ident.hc and nothing else.  It moves only when uHexen2 ships a
+release, and then to that release's sources.  No upstream fixes from
+unreleased uHexen2 commits, no bug fixes, no ports from the single-player
+trees.  Fixes go to h2 and portals only.  A bug found in hw or siege is
+filed as an issue for the record and left in the code.  hw and siege are
+compiled by hcc-hw (flake.nix), the hcc of the #706 audit, and the build
+checks both images against gamecode/fieldsets/{hw,siege}.frozen with
+tools/hw_freeze.py.  Comments and the ident.hc stamp may change; anything
+the code does may not.  Regenerating those baselines needs the
+maintainer's sign-off.
+
 The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 -------------------------------------------------------------------
 The same pinned commit also ships whole, as a game-code setting of its own:
 flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
-unmodified, with upstream's compiler (jsHexen2-hcc 1.0.2, built from source
-as packages.jshexen2-hcc; our hcc cannot build it), and installs
+unmodified, with upstream's compiler (jsHexen2-hcc 1.0.6, built from source
+as packages.jshexen2-hcc, which also builds our h2 and portals since
+GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
-Audit of the image before it shipped (GitHub #162), at 9b682a6:
+Re-audit for 4e7dd19 (the 2026-12-17 sync), with jsHexen2-hcc 1.0.6:
+- Upstream's win32 hcc.exe (v1.0.6, verified as below, Wine 11) produced
+  1052448 bytes, sha256
+  41276b1c454ed52169c10d3ddb81516d693211746966a73d7dbaa908776c3eb0.
+  The Linux build must match those bytes and the same 511 named fields.
+- Against af9be56, tools/progs_audit.py reports 2073 shared functions,
+  25 added, none removed.  fangel_fly takes a second argument; 39 of the
+  1968 shared code functions differ.  pursue_enemy and fly_toward are
+  alternate declarations of builtin 67, not new builtin numbers.
+- Globals 12747 -> 12866.  All 106 saved globals keep their names and
+  types; tornado_chains_checked is a new saved float.  The entity layout
+  is unchanged (392 words).
+
+Re-audit for af9be56 (the 2026-12-14 sync), with jsHexen2-hcc 1.0.6:
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.6 and
+  upstream's win32 hcc.exe 1.0.6 (as below, under Wine 11) compile
+  af9be56 to the same file, 1037188 bytes, sha256
+  c211567a52f70afdc143213bb285236679ce13fe1aad5e7c998d9fd8598290d0.
+  The build pins that sha256.
+- Against the fbbfb36 image, same compiler (tools/progs_audit.py): 2072
+  functions shared with the same signatures, 1 added (eidolon_path_clear),
+  none removed.  Of the 1967 compared, 6 differ, exactly the ones the
+  code commits touch: GolemCheckSolidGround, riderpath_findbest,
+  eidolon_riderpath_move, MedusaSelectDir, MedusaAttacks, FireSnakeArrow.
+- Field set unchanged: 511 fields, identical to fieldsets/portals.fields.
+  The 106 saved globals are the same by name and type; the image has 20
+  more globals (12727 -> 12747) for the new function and its locals.  Old
+  saves load.
+- No new jsp_* switch; no new builtin (tracearea, the one the new code
+  calls, is retail's).
+
+Re-audit for jsHexen2-hcc 1.0.6 (8488abe), same source (fbbfb36):
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.6 and
+  upstream's win32 hcc.exe (v1.0.6 release; zip sha256 9e461d4d...51e7e,
+  the asset digest GitHub lists; hcc.exe sha256 3879dd69...910aa, the one
+  the release notes give; under Wine 11) compile fbbfb36 to the same file,
+  1035696 bytes, sha256
+  291847a1a4510bbdb84165f1edca87515c60647a64534f61340237debba47ea7.
+- Against the 1.0.5 image of the same source: one byte differs, the
+  compiler's stamp ("jsHexen2-hcc 1.0.5 -ot" now reads 1.0.6), which no
+  def, function or global refers to.  The same holds for our three images
+  of unchanged source: h2 progs.dat, progs2.dat and portals progs.dat
+  each differ from their 1.0.5 build in that one byte and nothing else.
+  1.0.6's fixes (builtin numbers read exactly, #0 and negative ones
+  rejected, -asm, frame-name storage) change no code in any tree, and the
+  hcc warning allowlist still matches.
+
+Re-audit for jsHexen2-hcc 1.0.5 (00925e7), same source (fbbfb36):
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.5 and
+  upstream's win32 hcc.exe (v1.0.5 release; zip sha256 5c0ec78d...38df1af,
+  the asset digest GitHub lists; hcc.exe sha256 3b7527e7...ec1dc8; under
+  Wine 11) compile fbbfb36 to the same file, 1035696 bytes, sha256
+  6f3f0deaacfc3f41b81eb3a3489bda5742b389adfb7a80f310aaf857f7f58617, file
+  crc 33079, progdefs crc 26905 (unchanged).  The build pins that sha256.
+- Against the 1.0.3 image of the same source (sha256 95fb2008..., file crc
+  40348): one byte differs.  It is in the compiler's stamp, the last
+  string in the string table ("jsHexen2-hcc 1.0.3 -ot" now reads 1.0.5),
+  which no def, function or global refers to.  Statements, functions,
+  field defs, global defs, initial globals and the progdefs CRC are
+  identical, so the code, the 511 fields and the 106 saved globals are
+  unchanged and old saves load.  None of 1.0.4's code generation fixes
+  applies to this tree.  Each upstream commit in v1.0.3..v1.0.5 was built
+  and run on fbbfb36: the stamp is the only change (1ac1c39 makes it
+  1.0.4, 00925e7 1.0.5).
+- 1.0.4 prints four new warnings for unchanged source; none changes
+  code.  client.hc 808, 811 and 814 (PutClientInServer's random class
+  pick): the ranges 0..1, 1..2, 2..3 and 3..4 share their ends, and the
+  first matching case wins, as it always did.  imp.hc 1041 (imp_touch):
+  self.think = self.th_pain runs a two-argument pain handler with none,
+  as Raven's code does.
+
+Re-audit for fbbfb36 (the 2026-12-13 sync), with jsHexen2-hcc 1.0.3:
+- Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.3 and
+  upstream's win32 hcc.exe (v1.0.3, sha256 f9dd4b9b...ef51fd, under Wine)
+  compile fbbfb36 to the same file, 1035696 bytes, sha256
+  95fb2008abe046ecc7f0e54115be300bab9575725fcbf5038e67b20804f77483, file
+  crc 40348, progdefs crc 26905 (unchanged).  The build pins that sha256.
+- Against the 9b682a6 image (tools/progs_audit.py): 2069 functions
+  shared with the same signatures, 3 added (DropTorchBlaze,
+  TempestChargeLit, fish_is_live), none removed.  Of the 1964 compared,
+  9 differ, exactly the ones the six code commits touch: DimTorch,
+  KillTorch, throw_torch, Use_RingFlight, sunstaff_deselect, fish_follow,
+  fish_friends, wake_effect, rider_eol.  Every other function is
+  unchanged.
+- Field set unchanged: 511 fields, identical to fieldsets/portals.fields.
+  The 106 saved globals are the same, by name and type; the image has 4
+  more globals (12723 -> 12727 words) for the new functions and locals.
+  Old saves load.
+- Against retail portals 1.12: 2040 shared, none missing, 32 added (the
+  29 below plus the three above), the same 3 signatures changed.
+  Against our portals at this sync: only ours has BadBackpackDump and
+  eidolon_enemy (TorchDropLegacyBlaze is gone, replaced by upstream's
+  DropTorchBlaze); only theirs has ServerflagsCommand, find_path and
+  monster_checkpos; CheckJump takes a parameter in theirs.
+- No new jsp_* switch; no new builtin.
+
+Audit of the image before it shipped (GitHub #162), at 9b682a6, redone
+for jsHexen2-hcc 1.0.3:
 - Same bytes as upstream's own build.  Upstream publishes no progs.dat,
-  so its compiler is the reference: our Linux build of jsHexen2-hcc and
-  upstream's released win32 hcc.exe (run under Wine) compile 9b682a6 to the
-  same file, 1036288 bytes, sha256 20358fc6b16f022d2ce86fd238622b85
-  e4d6434cf1279bd920eea1efc63fdb34, file crc 14722, progdefs crc 26905.
-  The build pins that sha256, so a new rev cannot ship unaudited.
+  so its compiler is the reference: our Linux build of jsHexen2-hcc 1.0.3
+  and upstream's released win32 hcc.exe (v1.0.3, sha256 f9dd4b9b...ef51fd,
+  run under Wine) compile 9b682a6 to the same file, 1034904 bytes, sha256
+  29ecdf0eb4782a8fb8d1262a5d17553b7546d4b4b42ae8eba61b04bea8912c72, file
+  crc 34446, progdefs crc 26905.  The build pins that sha256, so a new rev
+  or compiler cannot ship unaudited.
+- 1.0.3 against 1.0.2 (sha256 20358fc6..., 1036288 bytes, file crc
+  14722), same source.  1.0.3 fixes the three miscompiles reported
+  upstream (jsHexen2-hcc issues #1 to #3).  Compared function by function
+  with tools/hw_freeze.py and a value-flow comparison built on
+  tools/hcc_share_check.py's reaching definitions:
+  - Function table, field set and global defs unchanged: 2069 functions,
+    same names and signatures; 511 fields at the same offsets; 9839 global
+    defs with the same names, types and initial values, the 106 saved
+    globals among them.  Saved globals moved down (the image has 348 fewer
+    globals), but a savegame stores globals and fields by name
+    (ED_WriteGlobals, ED_ParseGlobals), so old saves load: a keep1 save
+    written on the 1.0.2 image loads on 1.0.3 with the player's state
+    intact.
+  - ThrowHead gains one statement, the only change in code.  Its
+    ZeBrains call computes argument 3 with random() and then calls rint()
+    for argument 4; 1.0.3 holds argument 3 aside and copies it in last
+    (issue #2).  rint is a builtin and never wrote it, so the head still
+    gets the same arguments.
+  - Every other function has the same opcodes, jumps and named operands,
+    and 388 of them place temporaries differently.  In 383 of those, and
+    in ThrowHead, a value held across a call moves into the function's
+    saved locals (issue #1): tools/hcc_liveoracle.py finds 544 such call
+    sites on 1.0.2, in exactly those 384 functions, and none on 1.0.3.
+    With a call that does not re-enter the caller, every read of a
+    temporary is reached by the same writes on both images; only re-entry
+    (recursion, or a builtin running a touch or think function) could see
+    the old value overwritten.  FireFreeze, imp_move, obj_push and
+    tornato_spin reuse temporaries differently with the same value flow.
+    buddha_recharge_wait differs only in the two globals after the
+    constant 44, which its starteffect call copies three words wide and
+    the builtin never reads.
+  - Issue #3 (field parameters named like fields) changes nothing here:
+    the two field parameters (".float fld" in BackpackTake and
+    BagListOne) are not named like a field.
 - Field set: unchanged.  511 fields, identical to fieldsets/portals.fields,
   which is our portals tree's and retail's.  A savegame crosses between
   sv_gamecode 1 and 3 without dropping entity state (the build checks this
@@ -51,7 +201,8 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
   only ours has BadBackpackDump, BagField, BagFieldSet, TorchDropLegacyBlaze
   and eidolon_enemy (our fixes and our adaptations for our hcc); only theirs
   has ServerflagsCommand, find_path and monster_checkpos; CheckJump takes a
-  parameter in theirs.
+  parameter in theirs.  The 1.0.3 image gives the same table against
+  retail (2040 shared, 29 added, 3 signatures).
 - Opcode streams differ in about 1200 of the 1935-1961 compared functions
   either way.  That is the compiler, not the source: jsHexen2-hcc pools
   temporaries (-ot, 39 registers) and repairs Raven HCC's two-call and
@@ -70,7 +221,468 @@ Audit of the image before it shipped (GitHub #162), at 9b682a6:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-17 [jsHexen2-progs af9be56..4e7dd19]:
+- Synced h2 and portals to KoMiKoZa/jsHexen2-progs main.  The variant
+  ships the same commit unmodified.  No change to hw or siege.
+- 21c03d7, d43168a, 7ff8290: vertical lifts and pressure plates no longer
+  nudge their loads east.  Frozen riders still get their thaw timer
+  refreshed.  Grounded step monsters no longer inflict impact damage from
+  stale flight velocity, without losing real landings.
+- bc57e72, d0f564e, merged in 5ecc5fc: keep our point-sized Medusa head
+  in flight.  Stop a spinning head only after two cycles within four
+  units of one spot, not on a long throw in low gravity.
+- a5dff93, 390ca8c, df50f77, ae73a26: archers move past blocked shots
+  and resume pursuit after a pause, werecats check headroom before
+  standing and Nightmare Eidolon can transform under continuous fire.
+  h2 uses its own ArcherCheckAttack; its second image omits archers.
+- 12f6a5e, b748cc3, 9aeb5ff, 562ad42, b0156c9: ported the optional
+  ground pursuit, stair and Eidolon detours, imp dives and angel steering,
+  including h2's separate ai2.hc.  Hexenwail supports both extended
+  calls to builtin 67 (#864).  The host can restore classic pursuit with
+  jsp_monstermovement 0.  One-argument movetogoal always stays classic.
+- e537687, 9b7b1f3, 5a91351, 3bfa095, 4745483: staff animation timing
+  no longer depends on input frequency.  Preserve the tomed Meteor's
+  recovery across redraws and clear saved fire input.  A ready weapon
+  stays ready on load; interrupted attacks still redraw.  Tempest Staff
+  and Demoness weapon handling are portals only.
+- 161aa55, d4426fd, c0d6f45, 7d0e269, ed2f1f2: sweep tornado passengers
+  through clear space, convert old passenger chains on load, restore the
+  timed hold and prevent repeated shoves.  h2 uses the funnel's pos1 in
+  place of init_org.  Smart Tornado (jsp_tornado) is opt-in; off retains
+  each campaign's classic targeting.
+- README only, no code to port: d64dd6d, 962e740, 582857f, c133e37,
+  69b3f25, a1359a0, ffae8a1, c74b8f9, b57ba3d, 5668599, 9d046ef,
+  f9db5df, beefa93, e50731e, 28ceab2, 4e7dd19.
+
+2026-12-15 [Discord report, the Medusa's head stuck spinning]:
+- A decapitated or gibbed Medusa's head could stay stuck in a wall or on a
+  slope, spinning forever.  h2 and portals (medusa.hc).
+- h2, MedusaThrowHead: the head had a +-3 box.  6 units is past the
+  3-unit point-hull cutoff, so the engine moved it with hull 3, the
+  32x32x28 half-player hull, laid from its mins corner (29 units past the
+  origin on each axis), and it spawned at absmax, her box corner 28 units
+  out.  It often started inside a nearby wall that pointcontents(origin)
+  could not see, never moved, and spun.  Ported Portal of Praevus's own
+  version: she shrinks by 18 for the lost head, and the head flies with
+  zero size and hull HULL_POINT from her centre line, inside her own box
+  (the trace skips its owner).  MedusaHeadDying gives it back its +-3 hit
+  box once it rests, as portals does, so it is as easy to shoot.
+- h2 and portals, MedusaHeadDying: toss physics stops a bouncing entity
+  only on a floor (normal z above 0.7).  In a crease of two steep faces
+  the head never landed and looped frames 46..105 spinning forever, and
+  never faded.  It now counts frame cycles (3 s each, in .cnt) while it
+  moves; after two (6 s; the highest throw lands in about 3) it is
+  stopped where it is and lands as usual.  A head at rest resets the
+  count.
+- Test: tools/test_medusa_head.py runs both functions from the built
+  images (ci.yml).  hw and siege keep Raven's code (#767).
+
+2026-12-15 [r37 audit]:
+- Eidolon (progs2.dat and portals), eidolon_riderpath_move: the
+  turn-in-place test upstream added on 2026-12-14 compared
+  fabs(angles_y - ideal_yaw) without wrapping, so a facing of 360 against
+  an ideal yaw of 0 read as 360 degrees out and he kept "turning" while
+  already lined up.  The difference is now wrapped into -180..180 with
+  anglemod before the 1-degree test.  Ours, not upstream's; the "Komi"
+  comment above it is kept verbatim.  (hcc reads ")-180" as ")" followed
+  by the literal -180, hence the spaces.)
+
+2026-12-14 [jsHexen2-progs fbbfb36..af9be56]:
+- Synced h2 and portals to jsHexen2-progs main (af9be56, 2026-12-14).  Of
+  the nine upstream commits, four touch only upstream's README (89d61a3,
+  10f9e61, 14f3b4d, af9be56).  The five that touch game code: 4 ported, 1
+  already present.  Credit for every change below:
+  KoMiKoZa/jsHexen2-progs.  Upstream's "[2026-12-14] Komi" comments are
+  kept verbatim.
+- Eidolon's rider paths (e02759c, 51d62a3), progs2.dat and portals (h2's
+  progs.dat has no eidolon.hc, but its MG_AI.hc carries the shared
+  riderpath_findbest):
+  - riderpath_findbest no longer removes Eidolon when a path has no exits
+    or an exit names a path that does not exist.  A broken link is
+    skipped, and a dead end leaves him guarding the arena.
+  - He chooses his next point from the one he reached (path_current), not
+    from the one before it.
+  - New eidolon_path_clear sweeps his footprint (four offset traces of the
+    map's 48-unit hull cover his 54-unit radius; narrow variants also
+    sweep the player hull 56 units up) for both waypoint choices and each
+    step.  Blocked steps turn in place, back out of an existing overlap a
+    checked step at a time, or try another exit from the last waypoint;
+    the forced move after a failed walkmove goes to the checked step_end.
+    He no longer walks through the arena pillars.
+  - Only Eidolon calls riderpath_findbest and eidolon_path_clear; the
+    four Riders use rider.hc's own path code.
+  - Our uHexen2 landing fix in eidolon_riderpath_move (checkbottom, else
+    droptofloor, devel/eidolon.txt) stays in place of upstream's bare
+    "self.flags(+)FL_ONGROUND" before the forward walkmove.  Upstream's
+    back-out path sets FL_ONGROUND directly, as written.
+- Golem (7d6e538), progs.dat and portals: GolemCheckSolidGround assigns
+  numSolid in the body.  Behaviour is unchanged (#793 found the old
+  initialiser benign, the local frame being restored per call); the
+  change removes the compiler warning, so both numSolid lines leave the
+  allowlist in flake.nix.
+- Medusa (ac72b7e), both trees: MedusaAttacks calls makevectors for her
+  before the first FireSnakeArrow, whose v_up*12 offset used to come from
+  whichever entity last set the v_* globals.  FireSnakeArrow no longer
+  calls makevectors itself; nothing between the three calls changes them.
+- Already present: 963297d (the left headbutt's yaw offset, 90), our
+  80a742592, reported upstream as jsHexen2-progs#6.
+- Tests: tools/test_jsp_sync_fixes.py gains ten cases: GolemCheckSolidGround
+  across three calls, riderpath_findbest at a dead end, a broken link
+  alone, a broken link before a good one, and two good exits, and the
+  three MedusaAttacks snake origins with a foreign v_up.  11 of its 76
+  cases fail on the images before this sync (the three bad-route cases on
+  each image, the first snake on h2 and portals); all pass after.  The
+  golem case passes on both, as #793 predicts.  The interpreter
+  (tools/test_hcc_two_calls.py) gains NOT_ENT and NOT_FNC.
+- Images (tools/progs_audit.py, against the same sources' build before
+  the sync, same compiler): h2 progs.dat differs in FireSnakeArrow,
+  GolemCheckSolidGround, MedusaAttacks and riderpath_findbest; progs2.dat
+  in eidolon_riderpath_move and riderpath_findbest; portals in all five.
+  Each gains eidolon_path_clear.  Nothing else changes.
+- Field sets unchanged (h2 497, portals 511), and so are the saved globals
+  by name and type.  Globals: h2 progs.dat 10406 -> 10421, progs2.dat
+  9932 -> 9952, portals 12601 -> 12621.  hw and siege images
+  byte-identical.
+- jsHexen2 variant bumped to af9be56; see its re-audit at the top of this
+  file.
+- ident.hc (h2, portals): restamped to 20261214.
+
+2026-12-13 [GitHub #796]:
+- h2 (progs.dat, progs2.dat) and portals are now compiled by upstream
+  jsHexen2-hcc 1.0.5 (KoMiKoZa/jsHexen2-hcc 00925e7, packages.jshexen2-hcc,
+  unpatched) instead of our fork's hcc.  One compiler for the
+  single-player gamecode: upstream's fixes arrive as-is, and our compiler
+  findings go upstream (#792) instead of being ported.  hw and siege are
+  unchanged: still hcc-hw, images byte-identical.  No .hc changed.
+- How it runs: from inside each tree, `jshexen2-hcc`,
+  `jshexen2-hcc -name progs2.src`, and `jshexen2-hcc -oi -on` for portals
+  (h2 still omits -oi/-on).  Not with -src: upstream puts that path into
+  every function's file name in the string table, so the bytes would
+  depend on where the tree sits.  From the tree the build is
+  deterministic (two directory depths, and an ASan/UBSan build of the
+  compiler, give the same bytes).
+- N16, accepted by the maintainer: upstream has no -os.  Our build passed
+  -os, which put "" at string offset 0 and shared every string.  Upstream,
+  like Raven's HCC (see tools/hw_freeze.py), gives each "" literal its
+  own nonzero offset.  Content tests (==, !=, !s, find, the builtins) see
+  no difference.  Raw-word tests (if (s), &&, ||) and the savegame writer
+  do.  Taint analysis from every "" literal to every raw test found:
+  - Fields that receive "": h2 deathtype, headmodel, model (InitTrigger,
+    item_spawner, info_teleport_destination, weather_rain), msg3, noise,
+    targetname (imp_use), weaponmodel; progs2 also target
+    (eidolon_darken_sky); portals also target (eidolon,
+    find_enemy_target), targetname (Killed on monsters.bsp,
+    SUB_UseTargets killtarget, trigger_deathtouch), netname (camera.hc,
+    restored three lines later), puzzle_id (triggers.hc).
+  - Every raw "if (field)" that can see one of those is in a spawn
+    function that runs before any gamecode store, tests another entity
+    class's field, or is written "!self.target", which compiles to the
+    content test NOT_S.
+  - One reachable difference, portals only, and it is retail's
+    behaviour: on the Portal of Praevus map maps/monsters.bsp,
+    find_enemy_target blanks self.target.  At skill 4 and up a dead
+    monster respawns, and a pentacle (or a sheep, where
+    world.target == "sheep") copies target to its replacement (portals
+    monsters.hc).  That replacement's walkmonster_start_go tests
+    "if (self.target)" raw.  It is now true, so find(world, targetname,
+    "") returns the first entity with no targetname, usually the player,
+    and the respawned pentacle or sheep hunts the player at once instead
+    of standing.  Raven's retail progs do the same.
+  - Saves: an entity whose model, deathtype or similar field was set to
+    "" is now written with a "model" "" (etc.) line that our old images
+    left out.  Both images load both kinds of save (below).  The engine
+    side of an empty-string model is GitHub #798.
+  - The string heap grows: 77508 -> 122704 bytes (progs.dat), 74584 ->
+    114832 (progs2.dat), 70076 -> 102928 (portals).
+- Audit (GitHub #796 feasibility audit, at 685c7eec2; the h2 and portals
+  sources are unchanged since, and the images below are the same bytes):
+  - All three compile with rc 0.  Field set, field offsets and order,
+    system globals, saved globals (name, type, order) and progdefs CRC
+    are identical to the images our hcc built: progs.dat and progs2.dat
+    497 fields, CRC 38488, 83 system globals, 124 and 127 saved globals;
+    portals 511 fields, CRC 26905, 80 system globals, 118 saved globals.
+    Saved globals that are not system globals moved (25, 28 and 22 of
+    them; in h2 enemy_vis 3095 -> 2937 first); saves and the engine address
+    them by name.  tools/hw_freeze.py diff: 0 non-function records differ
+    (fields, saved globals with initial values, arrays, builtins, CRC).
+  - Function by function (tools/hw_freeze.py diff): 362 / 346 / 503
+    functions differ in hash, none added or removed, and no opcode stream
+    or jump differs.  Each was classified by a value-flow comparison (same
+    opcodes and jumps, every operand compared by the value it reads:
+    constants by value, named globals by name, locals and temporaries by
+    reaching definition, a call clobbering every non-local word) and by
+    tools/hcc_share_check.py: every one is layout or temporary placement
+    only, except the three "" sites under N16.  Causes: upstream's frame
+    layout (largest frame 56 / 56 / 53 -> 29 locals; 57 / 53 / 57
+    functions now save parameters ours left unsaved where no call
+    follows), pooled
+    temporaries, string offsets, and in portals three -oi constants that
+    upstream keeps in their own global (it shares a literal with no
+    array or vector: CubeDirection, ScorpionStandFrames,
+    player_start_frames).  No function changes behaviour: upstream's
+    -noifvecfix and -noretfix give the same code for all three images (0
+    vector-condition and 0 held-call sites), and our pre-#794 hcc builds
+    the old images byte for byte (0 assignment-in-argument sites).
+  - tools/hcc_share_check.py on our hcc without -os against upstream:
+    same code, same value flow (37740 / 35972 temporary reads, portals
+    only the three -oi globals above).  So the old image is upstream's
+    image plus the -os string effect.
+  - Saves, run on the engine (offscreen driver, demo1 from .#demodata,
+    progs in -userdir data1): the old image and the new image each load a
+    save written by the other, play about 800 frames with +attack, and
+    save again, with no "is not a field/global" line and no error.  The
+    save written after the new image loaded an old save is byte-identical
+    to the one the old image wrote from the same save (6596 lines).  A new
+    save differs from an old one only by its timestamp and 25 added
+    "field" "" lines (24 "model" "", 1 "deathtype" "").
+  - Upstream's win32 hcc.exe (v1.0.5 release zip, sha256
+    5c0ec78df2c8874b7dc7f5dea99f6a589c3baafe758c7829bcebb2fc738df1af;
+    hcc.exe 3b7527e7...ec1dc8; Wine 11) compiles the three trees to the
+    same bytes as packages.jshexen2-hcc, with the same warnings.
+- Warnings.  Our hcc printed none for these trees; upstream prints eight,
+  each with a verdict:
+  - imp.hc 1028 (h2, progs.dat and progs2.dat) and 1040 (portals): a
+    callback field supplies no arguments to a handler that expects 2.
+    self.think = self.th_pain runs imp_pain(attacker, damage) with none.
+    Benign: attacker is read only in a && chain whose earlier
+    "self.pain_finished != -666" is false, because pain_finished was set
+    to -666 the line before.  Raven's code, same under both compilers.
+  - golem.hc 1254 (h2 progs.dat; progs2.src leaves golem.hc out) and 1325
+    (portals): local numSolid gets its value when the progs loads, not
+    from code.  Benign (GitHub #793, first filed as a bug): numSolid is
+    in the function's local frame, which EnterFunction saves and
+    LeaveFunction restores (engine/h2shared/pr_exec.c), so every call
+    starts at 4 and the decrements do not outlive it.  Only a nested
+    call would see a decremented value, and GolemCheckSolidGround calls
+    only the makevectors and traceline builtins.  Run in that model on
+    both images, calls after no-ground probes still return 1 on solid
+    ground.  Same in both compilers' images.
+  - client.hc 801, 804, 807 (portals): overlapping case ranges 0..1,
+    1..2, 2..3, 3..4 on random(0,5).  Only an exact integer hits two
+    ranges and the first wins, as it always did.
+- Gates (flake.nix packages.gamecode): the build pins the three images'
+  sha256 (progs.dat 82c1025b...21fcd6, progs2.dat a245c06b...5021bb,
+  portals 9308dd34...a92237) and fails on any warning not in its
+  allowlist, so a source edit or a compiler bump is checked before the
+  pin moves.  ci.yml: tools/hcc_share_check.py now compares each image
+  with jsHexen2-hcc -noot; the portals -dumpaliases image check is gone
+  (upstream's -oi shares a literal only with a global past
+  end_sys_globals that is not a local, array, vector component or
+  assigned, PR_COMP.C), and its fixture test on our hcc stays; the
+  globals-tail, held-across-a-call, fish and sync tests run unchanged
+  on the new images and pass.
+- Gate scope, accepted risks: the warning allowlist has no line numbers,
+  so a new warning of an allowed kind in the same file passes it (the
+  sha256 pins still stop the image from changing unseen); no check reads
+  the shipped images for -oi aliasing any more (upstream's rule above,
+  that a literal shares only a global nothing assigns, stands in); and
+  our hcc now runs only on test fixtures, not on the real trees.
+- utils: installs jshexen2-hcc as the recommended compiler.  Our hcc and
+  dhcc still ship, frozen except for crash fixes, for version 7 progs,
+  dhcc, -os, -dumpaliases, field-typed locals and #1 builtins, which
+  upstream lacks.
+- Field sets unchanged (h2 497, portals 511).  hw and siege images
+  byte-identical.  ident.hc not restamped: it already reads 20261213.
+
+2026-12-13 [jsHexen2-progs 9b682a6..fbbfb36]:
+- Synced h2 and portals to jsHexen2-progs main (fbbfb36, 2026-12-13).  Of
+  the nine upstream commits, three touch only upstream's README (e27e192,
+  c24d5f0, fbbfb36).  The six that touch game code: 4 ported, 1 adapted,
+  1 already present.  Credit for every change below:
+  KoMiKoZa/jsHexen2-progs.  Upstream's "[2026-12-13] Komi" comments are
+  kept verbatim; our reconciliations are marked "Hexenwail:".
+- Torch light (0245829, 7caf329), both trees: DropTorchBlaze is now the one
+  place the torch gives up its light, from DimTorch, KillTorch and, in
+  portals, throw_torch (which now drops it before clearing AFL_TORCH).  It
+  replaces our TorchDropLegacyBlaze (2026-12-12, audit of #734), which
+  handled the same old saves (EF_TORCHLIGHT was 6 before 660f17b, so the
+  torch's BRIGHT loads without its own bit) but cleared any BRIGHT nobody
+  claimed.  Now: nothing happens without a torch (AFL_TORCH or
+  EF_TORCHLIGHT), so another effect's BRIGHT on a torchless player stays;
+  an invincible Paladin's glow and the firing Sunstaff keep a BRIGHT they
+  share with a blazing torch when it dims, where it was cleared before.
+  Portals also has upstream's TempestChargeLit: a lit Tempest Staff charge
+  takes the light over (lefty cleared) and turns it off on release.  h2
+  has no Tempest Staff (it is the Demoness's), so its DropTorchBlaze has
+  no charge test.  sunstaff_deselect drops the Sunstaff's BRIGHT when a
+  weapon switch cuts the firing loop short, unless a blazing torch owns
+  it (both trees).
+- Snake boss (8a79edd), both trees: wake_effect does nothing once the
+  snake's health is gone, and Raven's spawn() there, an entity nobody used
+  or removed, is gone (one leaked per wake or sleep).  This supersedes the
+  "not taken" note on 1dd0d6e in the 2026-12-12 entry: a health test, unlike
+  the FL_ALIVE gate, never stops a living snake from waking.  Our
+  "flags2 (+) FL_ALIVE" on waking (uHexen2's) stays.
+- Rider exit (01294a9), progs2.dat and portals (data1/progs.dat has no
+  rider.hc): in single player, a player who dies before a Rider's
+  intermission stays on the death screen, where respawning restarts the
+  level, instead of entering the next hub at full health.  Coop,
+  deathmatch and a Rider with no destination map (the endings) are as
+  before.
+- Adapted, fish schools (2b2a1c9), both trees: upstream's fish_is_live
+  test (classname and modelindex, the one we added in #758) is now the
+  helper both functions use.  Taken: a follower whose leader is no longer
+  a live fish, or is itself, leaves the school at once, back to the move
+  stage, before the bored roll, and a hop to the leader's leader is not
+  taken when that is the fish itself.  Kept: uHexen2's goalentity == world
+  check at the top of fish_follow (Rugxulo) and our 64-step cap in
+  fish_friends (#762).  Upstream has no cap, so a cycle of fish that does
+  not pass through the searching fish loops its walk to the runaway limit
+  (tools/test_fish_follow_leader.py reproduces it on the variant image);
+  no map is known to make one.
+- Already present: 41d89bd (Use_RingFlight sets rings_active), which is
+  our #691 (2026-12-11).
+- Tests: tools/test_jsp_sync_fixes.py runs the compiled DimTorch, KillTorch,
+  throw_torch, sunstaff_deselect, wake_effect and rider_eol on each
+  single-player image; 29 of its 52 cases fail on the images before this
+  sync.  tools/test_fish_follow_leader.py has two new cases (a fish that
+  follows itself, two fish following each other), and a reused leader
+  slot on a bored roll now expects the move stage.  The interpreter both
+  use (tools/test_hcc_two_calls.py) gains BITSET, BITCLR, their pointer
+  forms, EQ_FNC and NE_FNC, as pr_exec.c runs them.
+- Field sets unchanged (h2 497, portals 511), and so are the saved globals
+  by name and type.  Globals: h2 progs.dat 12076, progs2.dat 11692 (both
+  unchanged), portals 15113 -> 15114.  hw and siege images byte-identical.
+- jsHexen2 variant bumped to fbbfb36; see its re-audit at the top of this
+  file.
+- ident.hc (h2, portals): restamped to 20261213.
+
+2026-12-12 [GitHub #773]:
+- hw, siege: now uHexen2's released 1.29b game code, the code deployed
+  HexenWorld servers run, on the maintainer's decision of 2026-12-12
+  ("for multiplayer's sake we should maximize compat").  Both trees are
+  `git archive ff84be3ae gamecode/hc/hw gamecode/hc/siege` (sezero/uhexen2,
+  1.29b, shipped with Hammer of Thyrion 1.5.9) plus ident.hc and its
+  progs.src line.  No other file differs from that commit, so the
+  comment-only differences #767 and #771 left (the CVS $Header$ lines,
+  #751's removed shadowing locals, siege's commented-out dprint) are
+  1.29b's text again.
+- What changes in play, against #771's trees (uHexen2's unreleased HEAD
+  cdf678862): the 37 records per tree uHexen2 changed after 1.29b, in
+  its 2022 commits 7b2c25fae..42f80c4f6, go back to 1.29b's code.
+  - 9a64dd55a: webs_touch adds FL_ONGROUND only when other.flags is 0
+    again (1.29b's "!other.flags&FL_ONGROUND" parses as
+    "(!other.flags)&FL_ONGROUND").  bell_attack, ice_touch and obj_push
+    go back to "if (flags & FL_ONGROUND) flags -= FL_ONGROUND", which
+    clears the same bit as HEAD's (-).
+  - Edge cases: the obj_* statues, pots, cauldron, bonepile and ice set
+    drawflags with += again, which differs only if the map already set
+    SCALE_ORIGIN_BOTTOM (7a3ee751b); ClientObituary falls through after
+    an attacker match again, which differs only for a sheep-model
+    attacker that also has a listed monster classname (4d91f0b99);
+    ballista_think's target search tests world once more before it
+    stops (42f80c4f6).
+  - The rest compile to the same values: cached pointcontents(), split
+    SFL_CROSS_TRIGGER tests, else after return, FL_SUMMONED (+), the
+    impulse 0 early return, and the unused global attck_cnt, which
+    1.29b still declares.
+- Proof.  1.29b's own trees with our ident.hc and progs.src line, and
+  our trees, compiled with hcc-hw: `cmp` identical.  uHexen2's released
+  binaries (gamedata-all-1.29b.tgz: hw/hwprogs.dat, siege/hwprogs.dat)
+  against our trees without ident.hc: 0 records differ (tools/hw_freeze.py
+  diff --loose-empty-strings), and byte for byte the files are the same
+  apart from numglobals +2, two trailing zero globals: header,
+  statements, globaldefs, fielddefs, functions and strings are
+  identical.  With ident.hc the only record is the
+  HexenwailGamecode_* marker, once untyped words are compared by number
+  or name.  tools/test_hw_freeze.py runs the release comparison when
+  UHEXEN2_GAMEDATA points at the unpacked tarball.
+- Engine: field set (531 hw, 553 siege), builtins (#1..#120, all bound
+  in hwsv), function names and progdefs CRC 25203 are unchanged from
+  #771's images.  EF_ONFIRE/EF_BRIGHTFIELD are as before (hw 1/1024 like
+  engine/h2shared/model.h; siege keeps Raven's 1024/1).
+- gamecode/fieldsets/{hw,siege}.frozen regenerated with the maintainer's
+  approval (GitHub #773, 2026-12-12).
+- h2 and portals: not changed.  progs.dat, progs2.dat and portals'
+  progs.dat are byte-identical to origin/master's, as is the jsHexen2
+  variant.  ident.hc stays 20261212 in all four trees.
+
+2026-12-12 [GitHub #771]:
+- hw, siege: the three Hexenwail changes older than the #706 audit are
+  reverted to Raven's HexenWorld 0.15 code, on the maintainer's decision
+  of 2026-12-12 ("revert them in hw/siege if they are not cosmetic").
+  None was cosmetic; each compiled to code that plays differently:
+  - items.hc DropBackpack (hw): the "Bad backpack!" fallthrough
+    remove()s the item again instead of dropping a bag, the !total test
+    that deletes a mana/health-only bag is back, the dprint is Raven's
+    one line again, and BadBackpackDump is gone (ac8bc42d4, c4e19b71d,
+    036a0b531; entries 2026-08-11, 2026-08-13, 2026-03-21).
+  - MG_AI.hc FindMonsterTarget (hw, siege): a summoned minion targets
+    FL_NOTARGET entities again (4bea4b8e0, entry 2026-03-22).
+  - items.hc MonsterDropStuff (hw, siege): the CLASS_HENCHMAN chain ends
+    at "else if (chance < .90)" again, so a 10% band of henchman drop
+    rolls gives nothing (d95a5b23b, entry 2026-08-14).
+  hw's DropBackpack, FindMonsterTarget and MonsterDropStuff and siege's
+  MonsterDropStuff now match Raven's 0.15 binaries record for record
+  (tools/hw_freeze.py diff --loose-empty-strings).  siege's
+  FindMonsterTarget still differs: its "if(found.siege_team)" test is in
+  Raven's Siege source release, not in the 0.15 binary (below).
+- Every other difference from Raven's 0.15 binaries is uHexen2's, or
+  Raven's own later source releases': built with hcc-hw, the hw and
+  siege trees now compile to the same code as uHexen2's own trees
+  (sezero/uhexen2 cdf678862, its unreleased 1.5.10 HEAD), apart from
+  the ident marker.  uHexen2's last released gamedata (1.29b, ff84be3ae,
+  shipped with HoT 1.5.9) differs from that by 37 records per tree from
+  its 2022 commits, a few behavioural (webs_touch, bell_attack,
+  ice_touch, obj_push); see docs/HW_GAMECODE_AUDIT.md.  Each
+  difference is listed, with the commit that made it and a verdict, in
+  docs/HW_GAMECODE_AUDIT.md.  Not reverted: the non-cosmetic ones are
+  reported on GitHub #771 for the maintainer.
+- gamecode/fieldsets/{hw,siege}.frozen regenerated with the maintainer's
+  approval (GitHub #771, 2026-12-12).
+- h2 and portals: not changed.  progs.dat, progs2.dat and portals'
+  progs.dat are byte-identical to origin/master's.  ident.hc stays
+  20261212 in all four trees.
+
+2026-12-12 [GitHub #767]:
+- hw, siege: FROZEN for HexenWorld server compatibility (the policy at the
+  top of this file).  Every change since the #706 audit against Raven's
+  HexenWorld 0.15 bytecode was compared function by function, each
+  commit's image against its parent's (tools/hw_freeze.py diff):
+  - #436, #479, #573, #589, #706, #734: no function differs.  Comments
+    and the ident.hc restamp only.  #573's sv_muzzlespawn never reached
+    hw or siege game code, and #589 removed the cvar from the engine.
+  - #691 (Use_RingFlight sets rings_active): reverted in hw and siege.
+  - #751: reverted where the code changed: imp_find_target (its r2 is
+    the global Ass_Pdgr_Fire steps again, as in Raven's), func_door
+    (writes the global movedist), brush_use (walks the chain through the
+    global other) and poly_HitEffect, CB_HitEffect (parameter v_forward).
+    Kept where it compiles to the same code: archermissile,
+    ClientObituary, launch_superraven, snake_missile_shoot, puzzle_touch,
+    brush_use_hierarchy.
+  - #763 (fish_follow leader test, fish_friends walk guard and step cap):
+    reverted in hw and siege; fish.hc is Raven's again there.  h2 and
+    portals keep it, and tools/test_fish_follow_leader.py runs on those
+    three images only.
+  - hcc itself: #732 (a call's result kept past a second call), #739
+    (parameters and temporaries saved across a recursive call) and #741
+    (shared temporaries) compile Raven's own hw-0.15 and siege-0.15
+    source differently from Raven's binaries, in 11 hw and 9 siege
+    functions (ai_pain, mezzo_run_think, GolemBBeamFire, PlayerTouch,
+    ...) plus what a recursive call saves.  hw and siege are now
+    compiled by hcc-hw, hcc as of the audit (f3789138e), fetched and
+    built by flake.nix.  It compiles Raven's 0.15 sources to code
+    hw_freeze cannot tell from Raven's binaries: 0 records differ.
+- Result: hw and siege compile to the images built just before #691,
+  statement for statement and global for global; only the stamp string
+  differs.  The #706 audit's table holds again without the
+  Use_RingFlight row.
+- Guard: the gamecode build checks both images against
+  gamecode/fieldsets/{hw,siege}.frozen (per-function hashes of
+  normalized code, fields, saved globals, arrays, progdefs CRC).
+  tools/test_hw_freeze.py, in ci.yml, shows the check passes comment
+  edits and a restamp and fails a changed literal, #691's line, #751's
+  r2 rename, a vector literal moved onto VEC_ORIGIN's shared global, a
+  changed local initializer and a new field.
+- ident.hc stamps: the build's stamp gate now holds h2 and portals to the
+  newest entry's date as before, and hw and siege only to "not newer", so
+  an h2 or portals entry needs no edit to the frozen trees.
+- h2 and portals: not changed.  progs.dat, progs2.dat and portals'
+  progs.dat are byte-identical to origin/master's.  ident.hc stays
+  20261212.
+
 2026-12-12 [GitHub #761, #762]:
+- NOTE: the hw and siege half of this entry was reverted by #767, above.
 - fish.hc (hw, siege): BUG FIX.  #759's fish_follow fix, ported.  These
   trees had Raven's fish_follow, which wrote fish_leader_count through
   its leader and its leader's leader with no test at all, so a reused
@@ -190,6 +802,8 @@ Hexenwail fork (diverges from 1.29c):
   ident.hc stays 20261212.
 
 2026-12-12 [GitHub #745]:
+- NOTE: #767 reverted the hw and siege changes below that change code
+  (imp_find_target, func_door, brush_use, poly_HitEffect, CB_HitEffect).
 - imp.hc (hw, siege): BUG FIX.  imp_find_target's local r2 was the global
   r2 that Ass_Pdgr_Fire (punchdgr.hc) steps 1, 2, 3, 4 to pick the
   Assassin's next punch dagger swing (a, b, c, d).  Each time a stone imp
@@ -329,6 +943,7 @@ Hexenwail fork (diverges from 1.29c):
 - ident.hc (h2, hw, portals, siege): restamped to 20261212.
 
 2026-12-11 [GitHub #691, found missing from this file by the #167 audit]:
+- NOTE: #767 reverted the hw and siege half below; h2 and portals keep it.
 - invntory.hc (h2, hw, portals, siege): Use_RingFlight sets RING_FLIGHT in
   rings_active, which the HUD's ring icon reads (sbar.c DrawActiveRings).
   Picking a ring up set it and expiry cleared it, but a ring used from the
@@ -441,6 +1056,8 @@ Hexenwail fork (diverges from 1.29c):
   CLASS_HENCHMAN tail is deliberately NOT taken; see the next entry.
 
 2026-08-14 [d95a5b23b]:
+- NOTE: reverted in hw and siege by GitHub #771 (2026-12-12).  h2 and
+  portals keep it.
 - items.hc (h2, hw, portals, siege): MonsterDropStuff's CLASS_HENCHMAN chain
   ended at "else if (chance < .90)", so 1.5% of henchman kills earned a drop
   and got nothing.  Raven's since 1997.  That branch is now a bare "else",
@@ -455,11 +1072,14 @@ Hexenwail fork (diverges from 1.29c):
   2026-03-22 changes below were wrong.  hw/ and siege/ never had them.
 
 2026-08-13 [bb570666a]:
+- NOTE: reverted in hw by GitHub #771 (2026-12-12).  h2 and portals keep it.
 - items.hc (h2, hw, portals): DropBackpack no longer deletes the bag it has
   just built.  A drop carrying two or more of bluemana, greenmana and
   spawn_health, and nothing else, was silently removed.
 
 2026-08-11 [fe1f2bdc1]:
+- NOTE: reverted in hw by GitHub #771 (2026-12-12), BadBackpackDump
+  included.  h2 and portals keep it.
 - items.hc (h2, hw, portals): the "Bad backpack!" fallthrough in DropBackpack
   no longer remove()s the item; it drops a normal bag.mdl backpack.  Added
   BadBackpackDump(), which prints 'total' and every nonzero inventory field
@@ -473,6 +1093,8 @@ Hexenwail fork (diverges from 1.29c):
   point on a 5 second fuse.  Reverted on 2026-08-13, above.
 
 2026-03-22 [e9731510a]:
+- NOTE: the FindMonsterTarget change was reverted in hw and siege by
+  GitHub #771 (2026-12-12).  h2 and portals keep it.
 - MG_AI.hc (h2, hw, portals, siege): FindMonsterTarget() now tests
   FL_NOTARGET, so summoned monsters -- imp lords, cubes of force -- respect
   the notarget cheat like everything else does.
@@ -489,6 +1111,8 @@ Hexenwail fork (diverges from 1.29c):
   MOVETYPE_BOUNCE fuse; reverted on 2026-08-13, above.
 
 2026-03-21 [a14b5eecd]:
+- NOTE: reverted in hw by GitHub #771 (2026-12-12).  siege keeps the
+  inert lines inside its comment block.
 - items.hc (h2, hw, portals, siege): the "Bad backpack!" dprint now names the
   entity's classname and origin.  Kept deliberately: it prints only when
   developer is set, and together with BadBackpackDump() it says which entity

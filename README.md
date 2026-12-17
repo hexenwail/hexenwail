@@ -11,7 +11,13 @@ Just as [Ironwail](https://github.com/andrei-drexler/ironwail) took sezero's [Qu
 
 Raven Software released the Hexen II source code in 2000. [Hammer of Thyrion](http://uhexen2.sourceforge.net/) (2004–2018) by O. Sezer became the definitive cross-platform engine. [uHexen2](https://github.com/sezero/uhexen2) continued the work with graphical enhancements and mod support — notably Shanjaq and Inky's contributions. Hexenwail (2025) began when [Storm over Thyrion](https://www.moddb.com/mods/storm-over-thyrion) shipped without a buildable Linux client, and grew into a full GL 4.3 modernization.
 
-Hexenwail does *not* include any original game assets; a valid copy of Hexen II is *required* and can be purchased from [GOG](https://www.gog.com/en/game/hexen_ii) or [Steam](https://store.steampowered.com/app/9060/HeXen_II/). You need `data1/pak0.pak` and `data1/pak1.pak`. Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run. For Portal of Praevus, add `portals/pak3.pak`; it is auto-included when you launch with `-game modname` / `-mod modname` (use `-noportals` to opt out), and is toggleable from the Mods menu.
+Hexenwail includes no original game assets. For the full game, copy the **entire `data1` folder** from your [GOG](https://www.gog.com/en/game/hexen_ii), [Steam](https://store.steampowered.com/app/9060/HeXen_II/) or disc installation. `pak0.pak` and `pak1.pak` let the client start, but playing requires loose files such as `PROGS.DAT`, `PROGS2.DAT` and `Strings.txt`. If the destination already has an empty `data1` or a README there, copy the **contents** into it, not a second `data1` folder.
+
+If the game or mod supplies `hexen.rc`, that script controls startup. Otherwise the client runs `default.cfg`, `config.cfg`, `autoexec.cfg` and then any `+` commands from the command line.
+
+Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run. For Portal of Praevus, add the complete `portals` folder alongside `data1`; it is auto-included when you launch with `-game modname` / `-mod modname` (use `-noportals` to opt out), and is toggleable from the Mods menu. Portal of Praevus shares the base game's `data1/config.cfg`, so your key bindings and settings are the same in both; a mod keeps its own `config.cfg`.
+
+**Music from your CDs:** Put Hexen II rips in `data1/music/` and Portal of Praevus rips in `portals/music/`. Use the [track rename tables and setup guide](docs/README.music) — track 3 is `casa2` on the original Hexen II CD but `tulku1` on the mission pack CD. In **Options → Sound**, select **ALL CODECS** and turn up **Music Volume**. To play the mission pack, select **Portal of Praevus** in **Mods** or start with `-portals`.
 
 ### Just want to try it?
 
@@ -48,13 +54,17 @@ There are three living branches of the Hexen II engine, depending on what you wa
 
 | Platform | Renderer | Packaging | Status |
 |----------|----------|-----------|--------|
-| 64-bit Linux / SDL3 | OpenGL 4.3 | Nix, Flatpak, AppImage, tarball | Supported |
+| 64-bit Linux / SDL3 | OpenGL 4.3 | Nix, Flatpak, AppImage, ZIP | Supported |
 | 64-bit Windows / SDL3 | OpenGL 4.3 | ZIP (cross-compiled from Nix) | Supported |
 | Web / WASM (Emscripten) | WebGL2, or the classic 8bpp software rasterizer | PWA, deployed to GitHub Pages | Supported — [play it in a browser](https://hexenwail.github.io/hexenwail/) |
 | 64-bit Linux / SDL3, GLES tier | OpenGL ES 3.0 (the WebGL2 path, natively) | Nix (`.#gles`), built in CI | Build from source |
 | Dedicated servers | — | Nix: `.#h2ded` (Hexen II), `.#hwsv` (HexenWorld), `.#h2ded-win64` | Supported |
 
-On Linux, the AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep the game data in `~/.hexen2/data1/`; `--get-demo` fetches the free demo. It needs the same desktop libraries as the tarball (X11 or Wayland, OpenGL, audio). `nix build .#appimage` builds it.
+The Linux ZIP and AppImage target **glibc 2.41 or newer** (Debian 13) and need desktop libraries for X11 or Wayland, OpenGL and audio. On Debian, install `libopengl0` if `libOpenGL.so.0` is missing. The 0.8.1.3 downloads require glibc 2.43. If your distribution has an older glibc, use the Flatpak rather than replacing system libraries.
+
+The AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep the game data in `~/.hexen2/data1/`; `--get-demo` fetches the free demo. `nix build .#appimage` builds it.
+
+With Nix, `nix run github:hexenwail/hexenwail` runs on any x86_64 Linux, NixOS or not, from inside your Hexen II folder (or pass `-basedir`). The package brings its own Mesa graphics driver, from the same nixpkgs it was built with, so it does not depend on the driver your system has installed or on how old that driver is. It prints one line saying which driver it picked. Intel, AMD and other Mesa-supported GPUs need nothing else. On NixOS, an NVIDIA proprietary driver is tried first and used if it loads. On other distros, NVIDIA's driver needs [nixGL](https://github.com/nix-community/nixGL), e.g. `nixGLNvidia hexenwail`: whichever API nixGL sets up (GL or Vulkan) is left to it, and the other still gets the bundled Mesa. `HEXENWAIL_HOST_GL=1` makes it use your system's driver for both, for example for a GPU newer than the bundled Mesa supports. Tags up to and including 0.8.0-beta.r36 predate this. On a NixOS host updated past their nixpkgs (r35 and earlier already are) they stop with `Could not get EGL display`. On a flake-based NixOS, run them with `--override-input nixpkgs nixpkgs`, which builds them against your system's nixpkgs.
 
 On Windows, run `hexenwail.exe`. You can extract the ZIP into an existing Hexen II directory without replacing vanilla `glh2.exe`; keep the bundled DLLs and `gamecode/` beside `hexenwail.exe`.
 
@@ -86,11 +96,13 @@ Planned:
 - Per-entity alpha (ENTALPHA), translucent brush entities, world lightmap overbright (`gl_overbright`), model overbright (`gl_overbright_models`: 0 vanilla clamp, 1 unclamped, 2 doubled to match the world's range), fullbright skins
 - Correct index-0 transparency for all model skins (fixes black backgrounds on projectiles, weapons, items)
 - MD3 model format support (Quake 3 models with GPU-compressed vertex decoding)
-- External texture overrides for BSP textures, model skins, particles and HUD graphics (DDS/KTX/PNG/TGA/PCX), with per-map override directories, `_glow`/`_luma` sidecars, and block-compressed (BC1–BC7) sources that cut HD-pack VRAM by 4–8x
+- External texture overrides for BSP textures, skies, model skins, sprite frames, particles, fonts and HUD graphics (DDS/KTX/PNG/TGA/JPG/PCX), with per-map override directories, `_glow`/`_luma` sidecars, and block-compressed (BC1–BC7) sources that cut HD-pack VRAM by 4–8x; jsHexen2 texture packs load without renaming (see [USAGE.md](USAGE.md#jshexen2-texture-packs))
+- jsHexen2 `TextEff/` effect maps from those packs: animated caustics (`r_caustics_texture`, on when the files exist), detail texture (`r_detail`), image crosshairs (`crosshair_image`), blood-splatter screen (`r_bloodscreen`), shiny and rusty surfaces (`r_shiny`, `r_rusty`) and chrome models (`r_chrome`); all but the caustics off by default, jsHexen2's own cvar names accepted as aliases, `r_texteff` lists what loaded
 - Physics/render decoupling with entity and lightstyle interpolation; pose-driven alias animation lerp (`r_lerpmodels`, `r_lerp_viewmodel`)
 - FOV slider, FPS limiter, HUD modes (Full/Mini/Off/Clean)
 - HUD / menu / crosshair / console scale sliders (auto by framebuffer height)
 - Console alpha + brightness sliders
+- Yellow highlight text (`scr_conchars_yellow`, off by default; Options > Display > Text Color): Inky's yellow redraw of the red highlight font used by menus and the console, easier to read than the red. Switches live on every renderer. Only glyphs that match the stock red are replaced, so a mod that ships its own font keeps it
 
 <table>
 <tr>
@@ -104,7 +116,7 @@ Planned:
 </table>
 
 ### SDL_GPU renderer (opt-in, experimental)
-OpenGL stays the default. The Linux and Windows clients also carry a second backend on SDL_GPU, started with `-gpu` on the command line or with Options > Display > Rendering > Renderer (`r_renderer`, takes effect at the next start):
+OpenGL stays the default. The Linux and Windows clients also carry a second backend on SDL_GPU, started with `-gpu` on the command line or with Options > Display > Rendering > Renderer (`r_renderer`, takes effect at the next start). The choice belongs to the machine, not the mod: it is saved in `renderer.cfg` at the root of the user directory and every game and mod starts with it, whatever its own `config.cfg` says:
 - Vulkan on Linux and Windows; Direct3D 12 on Windows (picked in the menu, or tried when Vulkan cannot start). A macOS build exists in CI only: it has no OpenGL and draws through Metal.
 - `r_renderer auto` (the menu's "Auto") prefers SDL_GPU where it can: at startup it opens a Vulkan device and checks that it gives the engine everything OpenGL 4.3 would (textures to 16384, a depth-stencil format it can sample, filtered shadow maps, blending into the HDR and OIT float targets, the compute storage formats, 4x MSAA). It starts on Vulkan if the device passes and on OpenGL if not; `renderer_status` prints which, and why. Software Vulkan drivers (lavapipe, SwiftShader) count as not passing. `-gpu` and an explicit `r_renderer` value always win over it. The web builds have no SDL_GPU, so auto is not offered there.
 - If the device cannot be created at startup, the client starts on OpenGL instead. If it keeps failing while running, the game saves its config and exits with a message saying how to start on OpenGL: run without `-gpu`, and set `+r_renderer opengl` if the menu chose the SDL_GPU driver or auto.
@@ -125,9 +137,10 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 - Runs [Wheel of Karma](https://www.moddb.com/mods/wheel-of-karma-a-tulku-odyssey) and [Storm over Thyrion](https://www.moddb.com/mods/storm-over-thyrion) out of the box
 - [PimpModel](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/mapping-tricks-pimp.html) entity overrides
 - Extended QuakeC builtins (`SOLID_GHOST`, entity alpha)
-- 8192 max entities, 2048 sound channels
+- Up to 32000 entities in Hexen II (`max_edicts`, default 16384, applied at the next map load), 2048 sound channels
 - Mods menu (up to 128 entries, scrollable with PgUp/PgDn/Home/End/mousewheel), per-mod config, portals data toggle
 - Per-liquid alpha (`r_wateralpha`, `r_lavaalpha`, `r_slimealpha`, `r_telealpha`) + `r_turbalpha` catch-all for custom-named mod liquids
+- Maps compiled with ericw-tools `-litwater` can shade water, lava and slime with the surrounding light. If lava looks too dark, `r_litwater 0` restores full brightness for all liquids without changing their transparency. The default is `1`.
 - TrueLightning (`cl_truelightning`)
 - Ships its own rebuilt `progs.dat`/`progs2.dat`/`portals/progs.dat` beside the executable and prefers it to your Hexen II install's copy — nothing is copied or overwritten on either platform, and a mod's own `progs.dat` (or anything you place in your user directory: `~/.local/share/hexen2`, or `~/.hexen2` if you already have one) always wins over ours. **Options → Game → Gamecode from** picks the source by *place*: `Bundled`, `Loose` (your install's own gamedir) or `Pak` (the pak copy specifically, offered when a loose file is shadowing it), plus `jsHexen2`: [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs) built unmodified, which plays both campaigns through `-portals` and falls back to `Bundled` without Portal of Praevus (see [USAGE.md](USAGE.md)). **Options → Game → jsHexen2 Progs** sets jsHexen2's optional redesigns (the `jsp_*` switches), which our gamecode reads too, with a Classic / Full / Custom preset; a switch is offered only when the loaded gamecode defines it (see [USAGE.md](USAGE.md#jshexen2-progs-switches)). `-vanillaprogs` outranks all of them and opts back out to Raven's 1997 gamecode. The console names both the file and whose code it turned out to be at every map load. See `gamecode/README.txt`.
 - Your own missiles are drawn leaving the weapon's muzzle, not your eye: **Options → Game → Shots From** (`cl_muzzle`, default on). Client-side and cosmetic only, so aim and hits stay stock and it works with any gamecode. In HexenWorld it is opt-in with `cl_muzzle_hw 1` (**Options → Game → HW Shots From**) and covers every shot that leaves the gun. See [USAGE.md](USAGE.md#shots-from-the-weapon)
@@ -146,7 +159,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 </table>
 
 ### Audio
-- OGG Vorbis, Opus, MP3, FLAC, WAV music (CD track fallback)
+- Ogg Vorbis, Opus, MP3, FLAC and WAV music. ALL CODECS tries the map's song name (including the original MIDI) before its numbered track; CD ONLY tries the track first, then the name.
 - Tracker music via libxmp (MOD/S3M/XM/IT) and UMX containers
 - MIDI via FluidSynth (Linux) or native Windows MIDI, with soundfont auto-detection; libTiMidity plays the same soundfont as a fallback wherever FluidSynth isn't found
 - Per-mod music subdirs (`<gamedir>/music/<author>/`)
@@ -162,17 +175,15 @@ Two ways to attach music to a custom map:
    "MIDI" "arena"
    "CD"   "10"          // numeric fallback for engines without MIDI-key support
    ```
-   Ship `<gamedir>/music/arena.ogg` (or `.opus`/`.mp3`/`.flac`/`.wav`/`.mid`/etc.).
+   Ship `<gamedir>/music/arena.ogg` (or `.opus`/`.mp3`/`.flac`/`.wav`), or `<gamedir>/midi/arena.mid` for MIDI.
    `<gamedir>/music/<subdir>/arena.ogg` also works, so authors can keep their
    tracks in separate folders.
 
-2. **Numeric track + remap** — keep the `track%02d.ogg` layout and point a
-   track at any named file with `bgm_remap` (console or autoexec.cfg):
-   ```
-   bgm_remap 18 myambient
-   bgm_remap list
-   bgm_remap 18 -            // clear
-   ```
+2. **Numeric track + remap** — instead of `music/track18.ogg`, point CD
+   track 18 at a named song with `bgm_remap 18 myambient` in the console
+   or `autoexec.cfg`. This replaces the numbered track, not a song that
+   already plays by name under ALL CODECS. Use `bgm_remap list` to see
+   active remaps and `bgm_remap 18 -` to clear one.
 
 ### Skybox and fog for mappers
 Use the underscore-prefixed worldspawn keys; your progs doesn't have to declare
@@ -276,8 +287,11 @@ Incorporates code and techniques from the Quake engine modernization community:
 Mapping tools:
 - [MapSearch](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/) by Inky — the entity search in `utils/mapsearch` is his design, carried into the uHexen2 toolchain with his permission and under his name. See [Inky's Hexen II Mapping Corner](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/) for the original, a Windows build, and the rest of his mapping documentation — also the source of the [PimpModel](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/mapping-tricks-pimp.html) trick we implement, and of [Wheel of Karma](https://www.moddb.com/mods/wheel-of-karma-a-tulku-odyssey).
 
+Art:
+- Yellow highlight font (`scr_conchars_yellow`): the yellow charset is by Inky, as shipped with [Wheel of Karma](https://www.moddb.com/mods/wheel-of-karma-a-tulku-odyssey) and [Storm over Thyrion](https://www.moddb.com/mods/storm-over-thyrion). It ships as `engine/h2shared/conchars_yellow.h`, generated by `tools/gen_conchars_yellow.py`.
+
 Gamecode fixes:
-- [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs) by KoMiKoZa — a curated bugfix fork of Raven's HexenC, and the upstream of our game code for both the original Hexen II campaign and Portal of Praevus. We track it and port its fixes into both trees, keeping our own documented fixes on top; each sync and every place we adapted or declined a change is recorded in `gamecode/README`. Its diagnosis of `RandomMonsterGoodies` rolling monster loot onto the corpse, the root cause behind "Bad backpack!", is the basis of our fix in `gamecode/hc/portals/items.hc`. It also ships whole, unmodified and built with its own compiler, as the `jsHexen2` game-code setting (`sv_gamecode 3`).
+- [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs) by KoMiKoZa: a curated bugfix fork of Raven's HexenC, and the upstream of our game code for both the original Hexen II campaign and Portal of Praevus. We track it and port its fixes into both trees, keeping our own documented fixes on top, and never into the HexenWorld and Siege game code, which is frozen so existing servers keep their behaviour; each sync and every place we adapted or declined a change is recorded in `gamecode/README`. Its diagnosis of `RandomMonsterGoodies` rolling monster loot onto the corpse, the root cause behind "Bad backpack!", is the basis of our fix in `gamecode/hc/portals/items.hc`. It also ships whole, unmodified and built with its own compiler, as the `jsHexen2` game-code setting (`sv_gamecode 3`).
 
 ---
 

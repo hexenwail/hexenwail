@@ -1276,9 +1276,8 @@ cvar_t	scratch4 = {"scratch4", "0", CVAR_NONE};
  * jsHexen2 Progs sets them.  cvar() runs on the server, so in multiplayer the
  * host's settings apply to everyone.
  *
- * Defaults are the maintainer's pick (2026-12-12), not jsHexen2's all-on:
- * five on, and the bag list, the golem box and loose drops left at Raven's
- * behaviour.  A fresh config therefore shows the menu's preset as "Custom".
+ * Keep the maintainer's five opt-ins (2026-12-12) and upstream's advanced
+ * monster movement. A fresh config shows the menu's preset as "Custom".
  * Archived, so a config that already saved a value keeps it. */
 static cvar_t	pr_jsp_switches[] = {
 	{"jsp_baglist",		"0", CVAR_ARCHIVE},
@@ -1286,9 +1285,11 @@ static cvar_t	pr_jsp_switches[] = {
 	{"jsp_hammerreturn",	"1", CVAR_ARCHIVE},
 	{"jsp_levelup",		"1", CVAR_ARCHIVE},
 	{"jsp_loosedrops",	"0", CVAR_ARCHIVE},
+	{"jsp_monstermovement",	"1", CVAR_ARCHIVE},
 	{"jsp_swimstrokes",	"1", CVAR_ARCHIVE},
 	{"jsp_tempestcharge",	"1", CVAR_ARCHIVE},
 	{"jsp_torchblaze",	"1", CVAR_ARCHIVE},
+	{"jsp_tornado",		"0", CVAR_ARCHIVE},
 };
 #else /* HexenWorld: */
 func_t SpectatorConnect;
@@ -1443,6 +1444,9 @@ FIXME: walk all entities and NULL out references to this entity
 void ED_Free (edict_t *ed)
 {
 	SV_UnlinkEdict (ed);		// unlink from world bsp
+#ifndef H2W
+	SV_ClearPursuit (ed);
+#endif
 
 	// Clear per-entity PimpModel overrides
 #ifndef SERVERONLY
@@ -1613,73 +1617,92 @@ dfunction_t *ED_FindFunctioni (const char *fn_name)
 }
 
 #if !defined(H2W)
-/*
-============
-PR_GamecodeDefines
-
-1 if the progs the running local game loaded defines a function of exactly
-this name, 0 if it does not, -1 if there is no running local game to ask.
-The -1 is not caution: Host_ClearMemory frees the hunk the image lives in
-(after a disconnect, say) and leaves `progs' pointing into it, while it
-clears sv.active in the same breath.  A client attached to a remote server
-answers -1 too, since the progs that server runs was never loaded here.
-For the jsHexen2 Progs menu, which offers a switch only where the loaded
-progs defines its marker function (GitHub #731).
-============
-*/
-int PR_GamecodeDefines (const char *fn_name)
+/* The playerclass message also arrives on signon after loading a save.
+ * Let gamecode that knows the saved weapon frames keep an idle weapon
+ * ready instead of replaying a draw that alerts nearby monsters. */
+void PR_ChangePlayerWeapon (void)
 {
-	if (!sv.active || !progs)
-		return -1;
-	return ED_FindFunction (fn_name) != NULL;
+	if (sv.loadgame && !host_client->spawned)
+	{
+		dfunction_t *restore = ED_FindFunction ("JSH2_RestoreWeapon");
+		if (restore && restore->first_statement > 0 && restore->numparms == 0)
+		{
+			PR_ExecuteProgram (restore - pr_functions, "JSH2_RestoreWeapon");
+			return;
+		}
+	}
+	PR_ExecuteProgram (*sv_globals.ClassChangeWeapon, "ClassChangeWeapon");
+}
+
+static qboolean PR_JspMarker (const dfunction_t *fn)
+{
+	return fn && fn->first_statement > 0 && fn->numparms == 0;
+}
+
+/* A disconnect frees the progs hunk without clearing `progs'. Never show
+ * a previous game's markers while disconnected or on a remote server. */
+static unsigned	pr_jsp_generation;
+
+unsigned PR_JspGeneration (void)
+{
+	return sv.active && progs ? pr_jsp_generation : 0;
 }
 
 /*
 ============
 jsp_* switches the loaded game code defines (GitHub #754)
 
-The eight in pr_jsp_switches are the ones upstream ships.  A mod built on
-jsHexen2-progs can add its own the same way upstream does, with a marker
-function named after the switch, and jsHexen2's own engine lists whatever it
-finds, up to 32.  PR_LoadProgs calls PR_ScanJspSwitches, which registers each
-marker that is not a cvar yet as an archived cvar defaulting to 0: Raven's
-behaviour, by the same rule as the eight.
+The live list is rebuilt at each PR_LoadProgs. Only valid, distinct markers
+in that image count towards 32, including built-ins. The cvar registry keeps
+its nodes and names for the process lifetime, unlike the progs string hunk.
+Bound the archive independently: even a stuffed register_jsp_switch flood
+cannot allocate indefinitely or cost the next game any of its rows. If the
+archive fills, reuse only temporary slots not needed by the incoming game.
 
-Storage is a fixed pool that is never freed, because the cvar list keeps the
-cvar_t and its name for the rest of the process while the progs strings the
-name came from go with the hunk at the next map.  PR_JSP_MAX counts the eight
-too, so the menu never lists more switches than jsHexen2 does and its switch
-mask fits in an unsigned.
-
-A name that is already a cvar, a command or an alias is left alone: one of
-the eight, one this pool registered for an earlier progs, or something else's,
-which a mod's function name must not take over.  (An alias runs before a cvar
-of its name would, so a saved value could never be restored.)  Only pool
-switches get menu rows.
-
-config.cfg runs before any progs loads, so its "jsp_x" line alone would be an
-unknown command and the setting would be lost at the next start.  The config
-therefore carries "register_jsp_switch jsp_x" just ahead of the switch's value
-(PR_WriteJspSwitches), which registers it again before the value is set.
-
-The pool must not fill up for good: register_jsp_switch is an ordinary console
-command, which a server can stuff into a client.  So a switch is written back
-only while it means something, set to non-zero or defined by a progs loaded
-this session; any other is gone at the next start.
+config.cfg runs before the first map. Accept the old bare registration
+followed by an assignment, but save each switch in one command so an alias
+or another cvar claiming the name next session cannot receive its value.
+An empty string means registered but not yet set; "0" is a real choice.
 ============
 */
 #define	PR_JSP_BUILTIN	((int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])))
-#define	PR_JSP_POOL	(PR_JSP_MAX - PR_JSP_BUILTIN)
-#define	PR_JSP_NAMELEN	32	/* with the NUL */
+#define	PR_JSP_ARCHIVE	256
+#define	PR_JSP_POOL	(PR_JSP_ARCHIVE + PR_JSP_MAX)
 #define	PR_JSP_REGISTER_CMD	"register_jsp_switch"
-
-enum { PR_JSP_ADDED, PR_JSP_EXISTS, PR_JSP_FULL, PR_JSP_BADNAME };
 
 static cvar_t	pr_jsp_pool[PR_JSP_POOL];
 static char	pr_jsp_pool_names[PR_JSP_POOL][PR_JSP_NAMELEN];
-static qboolean	pr_jsp_pool_seen[PR_JSP_POOL];	/* defined by a progs loaded this session */
 static int	pr_jsp_pool_count;
 static qboolean	pr_jsp_capped;
+static qboolean	pr_jsp_archive_full;
+
+static struct
+{
+	const char	*name;
+	pr_jsp_text_t	text;
+} pr_jsp_live[PR_JSP_MAX];
+static int	pr_jsp_count, pr_jsp_mod_count;
+static const char *pr_jsp_mod_names[PR_JSP_MAX];
+
+static cvar_t *PR_JspBuiltin (const char *name)
+{
+	int	i;
+
+	for (i = 0; i < PR_JSP_BUILTIN; i++)
+		if (!strcmp (pr_jsp_switches[i].name, name))
+			return &pr_jsp_switches[i];
+	return NULL;
+}
+
+const pr_jsp_text_t *PR_JspSwitchText (const char *name)
+{
+	int	i;
+
+	for (i = 0; i < pr_jsp_count; i++)
+		if (!strcmp (pr_jsp_live[i].name, name))
+			return &pr_jsp_live[i].text;
+	return NULL;
+}
 
 static int PR_JspPoolIndex (const char *name)
 {
@@ -1693,91 +1716,224 @@ static int PR_JspPoolIndex (const char *name)
 	return -1;
 }
 
-static int PR_AddJspSwitch (const char *name)
+/* PR_LoadProgs has already converted v6 statements/defs to v7, validated
+ * operands and checked the string lump's final NUL. Only a leading return
+ * of a string immediate is text. In particular a named variable can also
+ * hold a perfectly valid string offset. With -on HCC gives both the same
+ * "LCL+" name, so we can't prove a literal and use the fallback instead. */
+static const char *PR_JspLiteral (const dfunction_t *fn)
+{
+	const dstatement_t *st = &pr_statements[fn->first_statement];
+	const ddef_t	*def;
+	const char	*name;
+	int		ofs;
+
+	if (st->op != OP_RETURN || st->a < RESERVED_OFS)
+		return "";
+	def = ED_GlobalAtOfs (st->a);
+	if (!def || def->type != ev_string || def->s_name <= 0 || def->s_name >= pr_stringssize)
+		return "";
+	name = pr_strings + def->s_name;
+	if (strcmp (name, IMMEDIATE_NAME) && strcmp (name, "IMMEDIATE"))
+		return "";
+	ofs = G_INT(st->a);
+	if (ofs <= 0 || ofs >= pr_stringssize)
+		return "";
+	return pr_strings + ofs;
+}
+
+/* Consume the entire field even when clipped: a long tooltip can still
+ * end in |off. Control characters must not spill into another menu row. */
+static const char *PR_JspField (const char *in, char *out, size_t size)
+{
+	size_t	n = 0;
+
+	for (; *in && *in != '|'; in++)
+	{
+		if (n + 1 < size)
+			out[n++] = q_isprint ((unsigned char)*in) ? *in : ' ';
+	}
+	while (n && out[n - 1] == ' ')
+		n--;
+	out[n] = 0;
+	return *in ? in + 1 : in;
+}
+
+static const char *PR_JspReadText (const dfunction_t *fn, pr_jsp_text_t *text)
+{
+	const char *s = PR_JspLiteral (fn);
+
+	s = PR_JspField (s, text->label, sizeof(text->label));
+	s = PR_JspField (s, text->tooltip, sizeof(text->tooltip));
+	return !strcmp (s, "off") ? "0" : "1";
+}
+
+static qboolean PR_JspValidName (const char *name)
 {
 	size_t	i, len = strlen (name);
-	cvar_t	*var;
 
 	if (strncmp (name, "jsp_", 4) != 0 || len <= 4 || len >= PR_JSP_NAMELEN)
-		return PR_JSP_BADNAME;
+		return false;
 	/* written back to config.cfg unquoted, so nothing the tokenizer splits */
 	for (i = 4; i < len; i++)
 	{
-		if (!q_isalnum (name[i]) && name[i] != '_')
-			return PR_JSP_BADNAME;
+		if (!q_isalnum ((unsigned char)name[i]) && name[i] != '_')
+			return false;
 	}
-	if (Cvar_FindVar (name) || Cmd_Exists (name) || Cmd_AliasExists (name))
-		return PR_JSP_EXISTS;
-	if (pr_jsp_pool_count >= PR_JSP_POOL)
-		return PR_JSP_FULL;
+	return true;
+}
 
-	q_strlcpy (pr_jsp_pool_names[pr_jsp_pool_count], name, PR_JSP_NAMELEN);
-	var = &pr_jsp_pool[pr_jsp_pool_count];
-	var->name = pr_jsp_pool_names[pr_jsp_pool_count];
-	var->string = "0";
-	var->flags = CVAR_ARCHIVE;
-	Cvar_RegisterVariable (var);
-	pr_jsp_pool_count++;
-	return PR_JSP_ADDED;
+static qboolean PR_JspTaken (const char *name)
+{
+	if (Cmd_Exists (name) || Cmd_AliasExists (name))
+		return true;
+	return Cvar_FindVar (name) && !PR_JspBuiltin (name) && PR_JspPoolIndex (name) < 0;
+}
+
+/* NULL initial is a registration from config, not a marker default. */
+static cvar_t *PR_AddJspSwitch (const char *name, const char *initial)
+{
+	int	n = PR_JspPoolIndex (name);
+	cvar_t	*var;
+	qboolean	reuse = false;
+
+	if (n < 0)
+	{
+		n = pr_jsp_pool_count;
+		if (n >= PR_JSP_ARCHIVE)
+		{
+			if (!initial)
+				return NULL;
+			if (!pr_jsp_archive_full)
+			{
+				pr_jsp_archive_full = true;
+				Con_Printf ("Already keeping %d jsp_* settings; additional switches are temporary\n",
+					    PR_JSP_ARCHIVE);
+			}
+			/* All incoming names are known. Even at capacity, one of
+			 * the 32 temporary slots must be free for this new name. */
+			for (n = PR_JSP_ARCHIVE; n < pr_jsp_pool_count; n++)
+				if (!PR_JspSwitchText (pr_jsp_pool_names[n]))
+					break;
+			reuse = n < pr_jsp_pool_count;
+		}
+		q_strlcpy (pr_jsp_pool_names[n], name, PR_JSP_NAMELEN);
+		if (!reuse)
+		{
+			var = &pr_jsp_pool[n];
+			var->name = pr_jsp_pool_names[n];
+			var->string = initial ? initial : "";
+			var->flags = n < PR_JSP_ARCHIVE ? CVAR_ARCHIVE : CVAR_NONE;
+			Cvar_RegisterVariable (var);
+			pr_jsp_pool_count++;
+			return var;
+		}
+	}
+
+	var = &pr_jsp_pool[n];
+	if (initial)
+	{
+		/* Refresh resetcfg's default, not the player's choice. */
+		if (strcmp (var->default_string, initial))
+		{
+			Z_Free ((void *)var->default_string);
+			var->default_string = Z_Strdup (initial);
+		}
+		if (reuse || !*var->string)
+			Cvar_SetQuick (var, initial);
+	}
+	return var;
 }
 
 static void PR_ScanJspSwitches (void)
 {
-	int		i, n, full = 0;
-	const char	*name;
+	int		i, full = 0;
+	const dfunction_t *markers[PR_JSP_MAX];
 
+	pr_jsp_count = pr_jsp_mod_count = 0;
+	if (++pr_jsp_generation == 0)
+		pr_jsp_generation++;
 	for (i = 0; i < progs->numfunctions; i++)
 	{
-		name = PR_GetString (pr_functions[i].s_name);
-		if (strncmp (name, "jsp_", 4) != 0)
+		const char *name = PR_GetString (pr_functions[i].s_name);
+		if (strncmp (name, "jsp_", 4) != 0 || !PR_JspMarker (&pr_functions[i]))
 			continue;
-		switch (PR_AddJspSwitch (name))
+		if (!PR_JspValidName (name))
 		{
-		case PR_JSP_ADDED:
-		case PR_JSP_EXISTS:
-			if ((n = PR_JspPoolIndex (name)) >= 0)
-				pr_jsp_pool_seen[n] = true;
-			break;
-		case PR_JSP_FULL:
-			full++;
-			break;
-		case PR_JSP_BADNAME:
-			Con_DPrintf ("%s: %s is not a usable switch name\n", __thisfunc__, name);
-			break;
+			Con_DPrintf ("%s: %.32s is not a usable switch name\n", __thisfunc__, name);
+			continue;
 		}
+		if (PR_JspSwitchText (name) || PR_JspTaken (name))
+			continue;
+		if (pr_jsp_count == PR_JSP_MAX)
+		{
+			full++;
+			continue;
+		}
+		pr_jsp_live[pr_jsp_count].name = name;
+		markers[pr_jsp_count++] = &pr_functions[i];
+	}
+
+	for (i = 0; i < pr_jsp_count; i++)
+	{
+		const char *name = pr_jsp_live[i].name;
+		pr_jsp_text_t *text = &pr_jsp_live[i].text;
+		cvar_t *var = PR_JspBuiltin (name);
+
+		if (var)
+		{
+			/* Three switches reserve engine text. All ten retain
+			 * Hexenwail's defaults, independently of marker text. */
+			if (!strcmp (name, "jsp_loosedrops") || !strcmp (name, "jsp_tempestcharge") ||
+			    !strcmp (name, "jsp_torchblaze"))
+				text->label[0] = text->tooltip[0] = 0;
+			else
+				PR_JspReadText (markers[i], text);
+		}
+		else
+		{
+			var = PR_AddJspSwitch (name, PR_JspReadText (markers[i], text));
+			pr_jsp_mod_names[pr_jsp_mod_count++] = var->name;
+		}
+		pr_jsp_live[i].name = var->name;
 	}
 	/* Once a session: every map loads the progs again. */
 	if (full && !pr_jsp_capped)
 	{
 		pr_jsp_capped = true;
-		Con_Printf ("Game code defines %d jsp_* switch%s past the %d the engine lists; not registered\n",
+		Con_Printf ("Game code defines %d jsp_* switch%s past the %d the engine lists; ignored\n",
 			    full, (full == 1) ? "" : "es", PR_JSP_MAX);
 	}
 }
 
 static void PR_RegisterJspSwitch_f (void)
 {
-	if (Cmd_Argc () != 2)
+	const char	*name = Cmd_Argv (1);
+	const char	*value = Cmd_Argv (2);
+	cvar_t		*var;
+
+	if (Cmd_Argc () != 2 && (Cmd_Argc () != 3 || (strcmp (value, "0") && strcmp (value, "1"))))
 	{
-		Con_Printf ("usage: %s <jsp_name>\n", PR_JSP_REGISTER_CMD);
+		Con_Printf ("usage: %s <jsp_name> [0|1]\n", PR_JSP_REGISTER_CMD);
 		return;
 	}
-	switch (PR_AddJspSwitch (Cmd_Argv (1)))
+	if (!PR_JspValidName (name))
 	{
-	case PR_JSP_BADNAME:
-		Con_Printf ("%s: %s is not a jsp_* switch name\n", PR_JSP_REGISTER_CMD, Cmd_Argv (1));
-		break;
-	case PR_JSP_FULL:
-		Con_Printf ("%s: %s not registered, the engine lists at most %d switches\n",
-			    PR_JSP_REGISTER_CMD, Cmd_Argv (1), PR_JSP_MAX);
-		break;
-	default:	/* config.cfg runs this every start: quiet when already there */
-		break;
+		Con_Printf ("%s: %s is not a jsp_* switch name\n", PR_JSP_REGISTER_CMD, name);
+		return;
 	}
+	if (PR_JspBuiltin (name) || PR_JspTaken (name))
+		return;
+	var = PR_AddJspSwitch (name, NULL);
+	if (!var)
+		Con_Printf ("%s: %s not registered, already keeping %d switches\n",
+			    PR_JSP_REGISTER_CMD, name, PR_JSP_ARCHIVE);
+	else if (Cmd_Argc () == 3)
+		Cvar_SetQuick (var, value);
 }
 
-/* Writes each pool switch worth keeping as its register line and its value,
- * and takes CVAR_ARCHIVE off the whole pool until PR_WriteJspSwitchesDone, so
+/* Write each assigned switch once and take CVAR_ARCHIVE off the saved
+ * pool until PR_WriteJspSwitchesDone, so
  * that Cvar_WriteVariables, called in between, neither writes the value a
  * second time nor writes a dropped switch's value with nothing to register it.
  * The flag stays on the rest of the time because it is what marks the config
@@ -1787,14 +1943,11 @@ void PR_WriteJspSwitches (FILE *f)
 	int	i;
 	cvar_t	*var;
 
-	for (i = 0; i < pr_jsp_pool_count; i++)
+	for (i = 0; i < pr_jsp_pool_count && i < PR_JSP_ARCHIVE; i++)
 	{
 		var = &pr_jsp_pool[i];
-		if (var->value != 0 || pr_jsp_pool_seen[i])
-		{
-			fprintf (f, "%s %s\n", PR_JSP_REGISTER_CMD, var->name);
-			fprintf (f, "%s \"%s\"\n", var->name, var->string);
-		}
+		if (*var->string)
+			fprintf (f, "%s %s %d\n", PR_JSP_REGISTER_CMD, var->name, var->value != 0);
 		var->flags &= ~CVAR_ARCHIVE;
 	}
 }
@@ -1803,20 +1956,20 @@ void PR_WriteJspSwitchesDone (void)
 {
 	int	i;
 
-	for (i = 0; i < pr_jsp_pool_count; i++)
+	for (i = 0; i < pr_jsp_pool_count && i < PR_JSP_ARCHIVE; i++)
 		pr_jsp_pool[i].flags |= CVAR_ARCHIVE;
 }
 
 int PR_JspSwitchCount (void)
 {
-	return pr_jsp_pool_count;
+	return pr_jsp_mod_count;
 }
 
 const char *PR_JspSwitchName (int i)
 {
-	if (i < 0 || i >= pr_jsp_pool_count)
+	if (i < 0 || i >= pr_jsp_mod_count)
 		return NULL;
-	return pr_jsp_pool_names[i];
+	return pr_jsp_mod_names[i];
 }
 #endif
 
@@ -2671,9 +2824,16 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 
 		if (anglehack)
 		{
+			/* com_token holds up to 1023 chars of map/savegame
+			 * text; a scalar angle needs a handful.  Copy
+			 * bounded rather than trusting the value to be
+			 * short -- an overlong one truncates and then
+			 * fails to parse as a vector, instead of smashing
+			 * this frame. */
 			char	temp[32];
-			strcpy (temp, com_token);
-			sprintf (com_token, "0 %s 0", temp);
+			q_strlcpy (temp, com_token, sizeof(temp));
+			q_snprintf (com_token, sizeof(com_token),
+				    "0 %s 0", temp);
 		}
 
 		if (!ED_ParseEpair ((void *)&ent->v, key, com_token))
@@ -3445,6 +3605,18 @@ The header is byteswapped into a local copy so this can run before PR_LoadProgs(
 has committed to the image, which is what lets the bundled-progs path reject a
 file and fall back rather than die.  CL_LoadCSProgs() relies on the same property
 for csprogs.dat.
+
+Fitting inside the file is not enough on its own: the lumps also have to be
+disjoint from each other and from the header, and the word-sized ones 4-byte
+aligned.  PR_LoadProgs() points pr_statements and pr_globals into the same
+image and QC stores write through pr_globals in place, so an image that lays
+the globals lump over the statements lump is self-modifying -- a validated
+store rewrites the operand of a statement PR_ValidateBytecode() already
+approved, and the rewritten statement then runs unchecked.  Overlap with the
+header is the same trick against the counts themselves.  hcc writes the lumps
+back to back after a string pool padded to a word boundary, so every real
+image is already disjoint and aligned; an empty lump has no bytes to overlap
+or misalign and is skipped, wherever its offset points.
 ===============
 */
 const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen)
@@ -3512,6 +3684,136 @@ const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen)
 	if (hdr.numstrings > 0 &&
 	    ((const byte *)raw)[(long)hdr.ofs_strings + hdr.numstrings - 1] != 0)
 		return "string pool is not null-terminated";
+
+	/* Disjointness and alignment, per the header comment.  The fits checks
+	 * above have already bounded every end by filelen, so the long long
+	 * products below cannot overflow and the casts back to long are safe. */
+	{
+		struct {
+			const char	*name;
+			long		start, end;
+			qboolean	align;
+		} lumps[] = {
+			{ "header", 0, (long)sizeof(hdr), false },
+			{ "statements", hdr.ofs_statements,
+			  (long)(hdr.ofs_statements +
+				 (long long)hdr.numstatements * (long long)stmtsize),
+			  true },
+			{ "globaldefs", hdr.ofs_globaldefs,
+			  (long)(hdr.ofs_globaldefs +
+				 (long long)hdr.numglobaldefs * (long long)defsize),
+			  true },
+			{ "fielddefs", hdr.ofs_fielddefs,
+			  (long)(hdr.ofs_fielddefs +
+				 (long long)hdr.numfielddefs * (long long)defsize),
+			  true },
+			{ "functions", hdr.ofs_functions,
+			  (long)(hdr.ofs_functions +
+				 (long long)hdr.numfunctions *
+				 (long long)sizeof(dfunction_t)),
+			  true },
+			{ "strings", hdr.ofs_strings,
+			  (long)hdr.ofs_strings + hdr.numstrings, false },
+			{ "globals", hdr.ofs_globals,
+			  (long)(hdr.ofs_globals +
+				 (long long)hdr.numglobals * (long long)sizeof(int)),
+			  true },
+		};
+		int		j, nlumps = (int)(sizeof(lumps) / sizeof(lumps[0]));
+
+		for (i = 0; i < nlumps; i++)
+		{
+			if (lumps[i].end == lumps[i].start)
+				continue;	/* empty: nothing to overlap */
+			if (lumps[i].align && (lumps[i].start & 3))
+			{
+				q_snprintf (reason, sizeof(reason),
+					    "%s lump is not 4-byte aligned",
+					    lumps[i].name);
+				return reason;
+			}
+			for (j = i + 1; j < nlumps; j++)
+			{
+				if (lumps[j].end == lumps[j].start)
+					continue;
+				if (lumps[i].start < lumps[j].end &&
+				    lumps[j].start < lumps[i].end)
+				{
+					q_snprintf (reason, sizeof(reason),
+						    "%s lump overlaps %s lump",
+						    lumps[i].name, lumps[j].name);
+					return reason;
+				}
+			}
+		}
+	}
+
+	return NULL;
+}
+
+/*
+===============
+PR_ValidateDefs
+
+Returns NULL if every globaldef and fielddef names a type the engine knows and
+a slot inside the lump it indexes, or a reason string naming the first one
+that does not.  Call after the byteswap loops (and after the v6 conversion,
+which produces this same ddef_t shape), like PR_ValidateBytecode().
+
+Nothing checked these before beyond fielddefs not carrying DEF_SAVEGLOBAL, yet
+the defs are dereferenced all over: ED_ParseEpair() writes a parsed map or
+savegame value at (int *)&ent->v + key->ofs, ED_Write()/ED_Print() index
+type_size[type] and scan from &ed->v + d->ofs, and the savegame globals path
+does the same into pr_globals.  A forged ofs is therefore a write at an
+attacker-chosen offset from every edict the map spawns, and a forged type an
+out-of-bounds read of the eight-entry type_size table -- from an image whose
+bytecode PR_ValidateBytecode() has just approved, because that walk never
+looks at the defs.  Width counts: a vector def on the last slot reaches two
+words past it, so ofs + type_size[type] has to fit, not just ofs.  hcc only
+emits defs for slots it allocated, so real images pass by construction.
+===============
+*/
+const char *PR_ValidateDefs (const ddef_t *globaldefs, int numglobaldefs,
+			     const ddef_t *fielddefs, int numfielddefs,
+			     int numglobals, int entityfields)
+{
+	static char	reason[128];
+	const struct {
+		const char	*name;
+		const ddef_t	*defs;
+		int		numdefs;
+		int		limit;	/* words in the lump ofs indexes */
+	} tables[] = {
+		{ "globaldef", globaldefs, numglobaldefs, numglobals },
+		{ "fielddef", fielddefs, numfielddefs, entityfields },
+	};
+	int		t, i;
+
+	for (t = 0; t < 2; t++)
+	{
+		for (i = 0; i < tables[t].numdefs; i++)
+		{
+			const ddef_t	*d = &tables[t].defs[i];
+			int		type = d->type & ~DEF_SAVEGLOBAL;
+
+			if (type > ev_pointer)
+			{
+				q_snprintf (reason, sizeof(reason),
+					    "%s %d has bad type %d",
+					    tables[t].name, i, d->type);
+				return reason;
+			}
+			if (d->ofs < 0 ||
+			    d->ofs > tables[t].limit - type_size[type])
+			{
+				q_snprintf (reason, sizeof(reason),
+					    "%s %d offset %d is outside its %d words",
+					    tables[t].name, i, d->ofs,
+					    tables[t].limit);
+				return reason;
+			}
+		}
+	}
 
 	return NULL;
 }
@@ -3939,6 +4241,9 @@ void PR_LoadProgs (void)
 	 * "already reported this one" set does not survive the next one.
 	 * uhexen2-a5nn.35 */
 	PR_ResetExtensionQueries ();
+#ifndef H2W
+	SV_ClearPursuit (NULL);
+#endif
 
 	progname = PR_GetProgFilename();
 	progs = NULL;
@@ -4050,14 +4355,23 @@ void PR_LoadProgs (void)
 	}
 
 	/* entityfields lies inside no lump, so PR_CheckProgsExtents() cannot
-	 * speak for it, yet pr_edict_size below is computed straight from it:
-	 * a negative value makes that size negative and a large one overflows
-	 * the multiply, and every edict memset() in the engine -- ED_Alloc(),
+	 * speak for it, yet pr_edict_size below is computed straight from it,
+	 * and every edict memset() in the engine -- ED_Alloc(),
 	 * ED_ClearEdict(), the savegame loader -- is sized from the result.
-	 * This is the guard CL_LoadCSProgs() already applies to csprogs.dat,
-	 * on the path that loads progs.dat.  uhexen2-6z5o. */
-	if (progs->entityfields < 0 ||
-	    progs->entityfields > (INT_MAX - (int)sizeof(edict_t)) / 4)
+	 * uhexen2-6z5o put a ceiling on it; the bounds that actually bite are
+	 * tighter at both ends.  Below sizeof(entvars_t) the edict stride
+	 * cuts through entvars_t itself -- v is edict_t's last member -- so
+	 * engine e->v writes land in the next edict's header, and past the
+	 * array for the last one.  Above INT_MAX/MAX_EDICTS the allocation
+	 * product (sv_max_edicts, itself clamped to MAX_EDICTS, times
+	 * pr_edict_size, an int product in both servers) wraps, and a
+	 * wrapped-to-small allocation is then memset at the full stride.
+	 * The progdefs CRC checked below already pins the entvars layout,
+	 * so no image that passes it can legitimately declare fewer fields
+	 * than entvars_t holds, and real gamecode declares a few hundred. */
+	if (progs->entityfields < (int)((sizeof(entvars_t) + 3) / 4) ||
+	    progs->entityfields >
+		(INT_MAX / MAX_EDICTS - (int)sizeof(edict_t)) / 4)
 		Host_Error ("%s has bad entityfields (%d)", progname, progs->entityfields);
 
 	switch (progs->crc) {
@@ -4282,9 +4596,15 @@ void PR_LoadProgs (void)
 	 * that has been shown to index outside the image.  uhexen2-1p3o,
 	 * uhexen2-im9e. */
 	{
-		const char	*bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
-							    pr_functions, progs->numfunctions,
-							    progs->numglobals, is_progs_v6, 0);
+		const char	*bad = PR_ValidateDefs (pr_globaldefs, progs->numglobaldefs,
+							pr_fielddefs, progs->numfielddefs,
+							progs->numglobals,
+							progs->entityfields);
+
+		if (!bad)
+			bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
+						   pr_functions, progs->numfunctions,
+						   progs->numglobals, is_progs_v6, 0);
 		if (bad)
 			Host_Error ("%s: %s", progname, bad);
 	}
@@ -4325,7 +4645,9 @@ PR_Init
 */
 void PR_Init (void)
 {
-#if !defined(H2W)
+#ifdef H2W
+	extern cvar_t	sv_gameplayfix_random;	/* pr_cmds.c */
+#else
 	int	i;
 #endif
 
@@ -4335,7 +4657,11 @@ void PR_Init (void)
 	Cmd_AddCommand ("profile", PR_Profile_f);
 
 	Cvar_RegisterVariable (&max_temp_edicts);
-#if !defined(H2W)
+#ifdef H2W
+	/* Hexen II registers these in SV_Init. */
+	Cvar_RegisterVariable (&sv_gameplayfix_random);
+	Cvar_RegisterVariable (&pr_checkextension);
+#else
 	Cvar_RegisterVariable (&sv_gamecode);
 #endif
 

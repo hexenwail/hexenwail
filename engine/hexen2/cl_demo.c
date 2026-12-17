@@ -407,6 +407,18 @@ void CL_InitDemo (void)
 	Cmd_AddCommand ("demoseek", CL_DemoSeek_f);
 }
 
+/* Keep both configs beside the actual demo, not its shortened HUD label.
+ * Quote the whole path so spaces and semicolons stay in one argument. */
+static void CL_DemoConfig (const char *suffix)
+{
+	char command[CMD_LINE_SIZE + 1];	/* plus newline */
+
+	if (!cls.demopath[0])
+		return;
+	q_snprintf (command, sizeof(command), "exec \"%s%s.cfg\"\n", cls.demopath, suffix);
+	Cbuf_InsertText (command);
+}
+
 /*
 ==============
 CL_StopPlayback
@@ -446,15 +458,8 @@ void CL_StopPlayback (void)
 	cls.demospeed = 1.0f;
 	CL_DemoKeys_Clear ();
 
-	// Execute end config if one exists for this demo
-	if (cls.demofilename[0])
-	{
-		char cfg[MAX_OSPATH];
-		q_snprintf(cfg, sizeof(cfg), "%send.cfg", cls.demofilename);
-		Con_DPrintf("CL_StopPlayback: Executing demo end config '%s' if it exists\n", cfg);
-		Cbuf_InsertText(va("exec %s\n", cfg));
-		cls.demofilename[0] = '\0';
-	}
+	CL_DemoConfig ("end");
+	cls.demopath[0] = cls.demofilename[0] = '\0';
 
 	if (cls.timedemo)
 		CL_FinishTimeDemo ();
@@ -860,6 +865,7 @@ play [demoname]
 void CL_PlayDemo_f (void)
 {
 	char	name[MAX_OSPATH];
+	const char *arg;
 
 	if (cmd_source != src_command)
 		return;
@@ -870,12 +876,19 @@ void CL_PlayDemo_f (void)
 		return;
 	}
 
+	arg = Cmd_Argv(1);
+	if (strpbrk (arg, "\"\r\n") ||
+	    strlen (arg) + (strcmp (COM_FileGetExtension (arg), "dem") ? 4 : 0) >= sizeof(name))
+	{
+		Con_Printf ("Invalid or overlong demo name\n");
+		return;
+	}
+	q_strlcpy (name, arg, sizeof(name));
+
 // disconnect from server
 	CL_Disconnect ();
 
 // open the demo file
-	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
-
 	intro_playing = false;
 	if (gameflags & GAME_PORTALS)
 	{
@@ -960,19 +973,21 @@ void CL_PlayDemo_f (void)
 
 	Con_DPrintf("CL_PlayDemo_f: Demo playback started, state=%d\n", cls.state);
 
-	// Store demo name and execute start config if it exists
+	/* Strip only the .dem we opened: a name like reels/run.02 has a
+	 * meaningful dot even when the user omitted the extension. */
+	COM_StripExtension (name, name, sizeof(name));
+	if (q_strlcpy (cls.demofilename, COM_SkipPath (name), sizeof(cls.demofilename))
+	    >= sizeof(cls.demofilename))
+		q_strlcpy (cls.demofilename + sizeof(cls.demofilename) - 4, "...", 4);
+
+	/* If the longer command cannot fit, skip both rather than running a
+	 * truncated config or queuing an end hook without its start hook. */
+	if (q_strlcpy (cls.demopath, name, sizeof(cls.demopath)) >= sizeof(cls.demopath))
 	{
-		char	base[MAX_DEMONAME];
-		char	cfg[MAX_OSPATH];
-
-		q_strlcpy(base, Cmd_Argv(1), sizeof(base));
-		COM_StripExtension(base, base, sizeof(base));
-		q_strlcpy(cls.demofilename, base, sizeof(cls.demofilename));
-
-		q_snprintf(cfg, sizeof(cfg), "%sstart.cfg", base);
-		Con_DPrintf("CL_PlayDemo_f: Executing demo config '%s' if it exists\n", cfg);
-		Cbuf_InsertText(va("exec %s\n", cfg));
+		Con_Printf ("Demo path too long for start/end configs\n");
+		cls.demopath[0] = '\0';
 	}
+	CL_DemoConfig ("start");
 
 // get rid of the menu and/or console
 	Key_SetDest (key_game);

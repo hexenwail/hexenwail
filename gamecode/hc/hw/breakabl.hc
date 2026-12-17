@@ -1,4 +1,8 @@
 /*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/breakabl.hc,v 1.2 2007-02-07 16:57:49 sezero Exp $
+ */
+
+/*
 ==============================================================================
 
 BREAKABLE BRUSHES
@@ -117,7 +121,7 @@ void linkBreakables()
 //============================================================================
 void brush_use_hierarchy()
 {
-   local entity starte, oself;
+   local entity starte, oself, other;
 	local float headNum;
 
 	oself = starte = self;
@@ -160,7 +164,7 @@ void brush_use_ordered()
 
 void brush_use()
 {
-	local entity starte, next_brush;
+	local entity starte, other;
 	
 	starte = self;
 	
@@ -170,9 +174,9 @@ void brush_use()
 	{
 		do
 		{
-			next_brush = self.enemy;
+			other = self.enemy;
 			self.th_die();	
-			self = next_brush;
+			self = other;
 		} while ( (self != starte) && (self != world) );
 	}
 	else 

@@ -157,6 +157,21 @@ void CL_LoadCSProgs (void)
 		return;
 	}
 
+	/* The fixed parm/return block (OFS_RETURN..OFS_PARM7, RESERVED_OFS
+	 * words) is written unconditionally -- by the entry-point calls below
+	 * before CSQC_DrawHud ever runs, and by OP_CALL/OP_RETURN inside it --
+	 * so an image declaring fewer globals than that block is an
+	 * out-of-bounds write into the hunk on the first frame, tail slack
+	 * notwithstanding.  The server path gets the same floor from its
+	 * fixed-globals table measurement; CSQC has no such table, so state
+	 * it directly.  Every hcc image carries the reserved block. */
+	if (p->numglobals < RESERVED_OFS)
+	{
+		Con_Printf ("CSQC: csprogs.dat declares %d globals, the reserved block needs %d\n",
+			    p->numglobals, RESERVED_OFS);
+		return;
+	}
+
 	/* set up the CSQC VM state */
 	memset (&csqc_state, 0, sizeof(csqc_state));
 	csqc_state.progs = p;
@@ -233,9 +248,13 @@ void CL_LoadCSProgs (void)
 	 * statements run every frame.  A hostile one gets declined with a message,
 	 * for the same reason the extents check does -- Host_Error() here would let
 	 * a bad file deny the player their client. */
-	bad = PR_ValidateBytecode (csqc_state.statements, p->numstatements,
-				   csqc_state.functions, p->numfunctions,
-				   p->numglobals, false, PR_GLOBALS_TAIL_SLACK);
+	bad = PR_ValidateDefs (csqc_state.globaldefs, p->numglobaldefs,
+			       csqc_state.fielddefs, p->numfielddefs,
+			       p->numglobals, p->entityfields);
+	if (!bad)
+		bad = PR_ValidateBytecode (csqc_state.statements, p->numstatements,
+					   csqc_state.functions, p->numfunctions,
+					   p->numglobals, false, PR_GLOBALS_TAIL_SLACK);
 	if (bad)
 	{
 		Con_Printf ("CSQC: ignoring csprogs.dat: %s\n", bad);

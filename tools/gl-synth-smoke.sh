@@ -28,7 +28,8 @@
 #   - no Host_Error, no Sys_Error, no "GL error".
 #
 # Environment: UTILS_BIN (default: nix build .#utils), MESA (default: nix
-# build --inputs-from . nixpkgs#mesa).  Requires python3 for the generator.
+# build --inputs-from . nixpkgs#mesa). Set SYNTH_BASE for an already built
+# synthetic install (e.g. inside a clean distribution without Nix or Python).
 set -u
 
 [ $# -ge 1 ] || { sed -n '3,6p' "$0" >&2; exit 2; }
@@ -38,14 +39,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${2:-$(mktemp -d "${TMPDIR:-/tmp}/gl-synth-smoke.XXXXXX")}
 mkdir -p "$OUT"; OUT=$(readlink -f "$OUT")
 
-UTILS_BIN=${UTILS_BIN:-$(nix build "$HERE/..#utils" --no-link --print-out-paths 2>/dev/null | head -1)/bin}
 MESA=${MESA:-$(cd "$HERE/.." && nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths 2>/dev/null | head -1)}
 VENDOR=$MESA/share/glvnd/egl_vendor.d/50_mesa.json
 [ -f "$VENDOR" ] || { echo "gl-synth-smoke: no Mesa EGL vendor file at $VENDOR (set MESA=)" >&2; exit 2; }
 
-BASE=$OUT/synth-base
-python3 "$HERE/mk-synth-testgame.py" "$BASE" --utils "$UTILS_BIN" >"$OUT/synth-build.log" 2>&1 \
-  || { echo "gl-synth-smoke: mk-synth-testgame.py failed; see $OUT/synth-build.log" >&2; exit 2; }
+BASE=${SYNTH_BASE:-$OUT/synth-base}
+if [ -z "${SYNTH_BASE:-}" ]; then
+  UTILS_BIN=${UTILS_BIN:-$(nix build "$HERE/..#utils" --no-link --print-out-paths 2>/dev/null | head -1)/bin}
+  python3 "$HERE/mk-synth-testgame.py" "$BASE" --utils "$UTILS_BIN" >"$OUT/synth-build.log" 2>&1 \
+    || { echo "gl-synth-smoke: mk-synth-testgame.py failed; see $OUT/synth-build.log" >&2; exit 2; }
+fi
 
 U=$OUT/userdir
 mkdir -p "$U/data1"
@@ -77,6 +80,7 @@ bad=$(grep -aE 'Host_Error|Sys_Error|FATAL ERROR|GL error' "$LOG" 2>/dev/null | 
 if [ ${#fail[@]} -gt 0 ]; then
   printf 'FAIL: %s\n' "${fail[@]}"
   echo "log: $LOG"
+  cat "$OUT/engine.stdout" >&2
   exit 1
 fi
 echo "PASS: the GL renderer loaded synth1 and synth2 on llvmpipe, every shader linked, clean quit"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""fish_follow writes only through leaders that are still fish (#759,
-#761), and fish_friends walks only chains of fish (#762).
+"""fish_follow writes only through leaders that are still fish (#759),
+and fish_friends walks only chains of fish, in h2 and portals.
 
 A school fish follows self.goalentity and, now and then, that leader's own
 leader.  Raven's fish_follow took the hop and wrote fish_leader_count on
@@ -9,6 +9,13 @@ leader's slot is reused by any entity half a second later (ED_Alloc),
 and fish_leader_count shares its .union slot with the player's
 camera_time (entity.hc), so the "+= 1" and "-= 1" landed on whatever
 owned the slot.  The bored branch wrote the same way.
+
+Since the jsHexen2-progs 2b2a1c9 sync (2026-12-13), a fish whose leader
+is no longer a fish leaves the school before the bored roll, so it goes
+back to the move stage and looks for a new leader, bored roll or not.
+That sync also stops a fish from following itself: a leader that is the
+fish itself is dropped, and a hop to the leader's leader is not taken
+when that is the fish itself (two fish following each other).
 
 fish_friends picks a leader near the fish, but not one whose chain of
 leaders leads back to the fish itself.  Raven's walk up that chain went
@@ -38,8 +45,10 @@ parentheses.
 Usage:
   test_fish_follow_leader.py PROGS.DAT...
 
-Pass all five images: data1/progs.dat, data1/progs2.dat,
-portals/progs.dat, hw/hwprogs.dat and siege/hwprogs.dat.
+Pass the three single-player images: data1/progs.dat, data1/progs2.dat
+and portals/progs.dat.  Not hw/hwprogs.dat or siege/hwprogs.dat: HexenWorld
+game code is frozen for server compatibility (#767) and keeps Raven's
+fish_follow and fish_friends, which fail these cases by design.
 """
 
 from pathlib import Path
@@ -206,7 +215,9 @@ def scenarios(img):
         return "; ".join(bad) or None
 
     # The leader's slot now holds a player, and the fish gets bored.  Old
-    # code subtracts 1 from the player's camera_time.
+    # code subtracts 1 from the player's camera_time.  The fish leaves the
+    # school before the bored roll (jsHexen2-progs 2b2a1c9), so it goes back
+    # to the move stage, not the bored one.
     def s_leader_reused(vm):
         follower(vm, OTHER)
         img.player(vm, OTHER)
@@ -217,8 +228,40 @@ def scenarios(img):
             bad.append("player camera_time %g" % img.getf(vm, OTHER, "camera_time"))
         if img.gete(vm, SELF, "goalentity") != WORLD:
             bad.append("goalentity not cleared")
-        if img.getf(vm, SELF, "monster_stage") != FISH_STAGE_BORED:
-            bad.append("stage %g" % img.getf(vm, SELF, "monster_stage"))
+        if img.getf(vm, SELF, "monster_stage") != FISH_STAGE_MOVE:
+            bad.append("stage %g, want move" % img.getf(vm, SELF, "monster_stage"))
+        return "; ".join(bad) or None
+
+    # The fish follows itself (a reused slot can make one).  Old code hops
+    # to its own goalentity, itself, and keeps swimming at its own origin.
+    def s_self_leader(vm):
+        follower(vm, SELF)
+        img.setf(vm, SELF, "fish_leader_count", 1.0)
+
+    def c_self_leader(vm):
+        bad = []
+        if img.gete(vm, SELF, "goalentity") != WORLD:
+            bad.append("goalentity %d, want world" % img.gete(vm, SELF, "goalentity"))
+        if img.getf(vm, SELF, "monster_stage") != FISH_STAGE_MOVE:
+            bad.append("stage %g, want move" % img.getf(vm, SELF, "monster_stage"))
+        if img.getf(vm, SELF, "fish_leader_count") != 1.0:
+            bad.append("own count %g" % img.getf(vm, SELF, "fish_leader_count"))
+        return "; ".join(bad) or None
+
+    # Two fish following each other: the leader's leader is the fish
+    # itself.  Old code hops to itself and then follows itself.
+    def s_grand_is_self(vm):
+        follower(vm, LEADER)
+        img.fish(vm, LEADER, leader=SELF, count=1.0)
+
+    def c_grand_is_self(vm):
+        bad = []
+        if img.gete(vm, SELF, "goalentity") != LEADER:
+            bad.append("goalentity %d, want the leader" % img.gete(vm, SELF, "goalentity"))
+        if img.getf(vm, LEADER, "fish_leader_count") != 1.0:
+            bad.append("leader count %g" % img.getf(vm, LEADER, "fish_leader_count"))
+        if img.getf(vm, SELF, "fish_leader_count") != 0.0:
+            bad.append("own count %g" % img.getf(vm, SELF, "fish_leader_count"))
         return "; ".join(bad) or None
 
     # The leader's slot holds a player chasing a fish.  Old code subtracts
@@ -303,6 +346,8 @@ def scenarios(img):
             bad.append("leader count %g, want 0" % img.getf(vm, LEADER, "fish_leader_count"))
         if img.gete(vm, SELF, "goalentity") != WORLD:
             bad.append("goalentity not cleared")
+        if img.getf(vm, SELF, "monster_stage") != FISH_STAGE_BORED:
+            bad.append("stage %g, want bored" % img.getf(vm, SELF, "monster_stage"))
         return "; ".join(bad) or None
 
     yield case("leader's leader is a reused slot", FOLLOW, s_grand_reused, c_grand_reused)
@@ -312,6 +357,8 @@ def scenarios(img):
     yield case("leader's leader is a freed fish", FOLLOW, s_grand_freed, c_grand_freed)
     yield case("leader is a freed fish", FOLLOW, s_leader_freed, c_leader_freed)
     yield case("live leader, bored", BORED, s_bored, c_bored)
+    yield case("leader is the fish itself", FOLLOW, s_self_leader, c_self_leader)
+    yield case("leader's leader is the fish itself", FOLLOW, s_grand_is_self, c_grand_is_self)
 
 
 # fish_friends entities, past fish_follow's.  ITEM is the fish findradius

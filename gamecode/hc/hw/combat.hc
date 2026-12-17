@@ -1,3 +1,6 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/combat.hc,v 1.2 2007-02-07 16:57:52 sezero Exp $
+ */
 void(vector org, vector vel, float damage, entity victim) SpawnPuff;
 
 float MetalHitSound (float targettype)

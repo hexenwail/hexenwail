@@ -28,17 +28,26 @@ extern cvar_t	bgm_extmusic;
 
 qboolean BGM_Init (void);
 void BGM_Shutdown (void);
+#ifndef _NO_SOUND
+void BGM_PlayStartupMusic (void);
+#endif
 
 void BGM_RegisterMidiDRV (void *drv);
 
-void BGM_Play (const char *filename);
+qboolean BGM_Play (const char *filename);
 void BGM_Stop (void);
 void BGM_Update (void);
 void BGM_Pause (void);
 void BGM_Resume (void);
 
-void BGM_PlayCDtrack (byte track, qboolean looping);
-void BGM_PlayMIDIorMusic (const char *filename);
+/* Each returns whether something started playing. */
+qboolean BGM_PlayCDtrack (byte track, qboolean looping);
+qboolean BGM_PlayMIDIorMusic (const char *filename);
+
+/* The map's music under the current Music Type (bgmtype, bgm_extmusic), with
+ * the other kind -- named music or CD track -- as the fallback when the first
+ * is missing.  Stops everything under Music Type None. */
+void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping);
 
 /* init and shutdown procedures for midi driver: */
 qboolean MIDI_Init (void);

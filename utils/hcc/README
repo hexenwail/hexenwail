@@ -16,9 +16,11 @@ Language additions (dhcc has them too):
   field).  It makes no entity field of its own, and it hides a field of
   the same name inside its function, except that a .vector one may not
   share its name with a global whose name_x exists (name_x would still
-  mean the global).  It is not in progdefs.h.  jsHexen2-hcc 1.0.2 compiles such
-  parameters the same way; it has no field-typed locals, and there a
-  parameter named like a field is that field.
+  mean the global).  It is not in progdefs.h.  jsHexen2-hcc compiles such
+  parameters the same way; since 1.0.3 (its issue #3) a parameter named
+  like a field is its own parameter there too, and it rejects an ordinary
+  parameter whose global alias would shift a field argument.  It has no
+  field-typed locals.
 - "\\" in a string is one backslash, so message text can carry the
   "\1" to "\4" lettering escapes as "\\1".  \n and \" are the only other
   escapes.
@@ -43,6 +45,18 @@ Names (dhcc does the same):
   parameter of its own" (GitHub #742).  Rename it to get a variable of its
   own.  Our game code had 20 such definitions; #751 renamed them all and
   found one real bug among them.  A field-typed one is the exception above.
+  Such a parameter still takes its slot, because the engine copies the
+  arguments into consecutive slots from the function's parm_start
+  whatever the parameters are named.  Raven's compiler gave it none,
+  so every later parameter received the argument before its own, and the
+  copy for the last one overwrote the global that followed, which can be
+  the next function's.  jsHexen2-hcc refuses the shape when a field
+  parameter follows (its e89afbc); hcc compiles it correctly instead.
+- A vector (global, parameter or local) or a global .vector field whose
+  name_x, name_y or name_z is already declared is refused: that
+  component took no word of its own, so the vector ran into whatever was
+  defined after it, and a vector parameter moved every later parameter
+  by one word.
 
 Temporaries (dhcc does the same):
 
@@ -57,3 +71,76 @@ Temporaries (dhcc does the same):
 - -noot gives every temporary a global of its own, as before.
   tools/hcc_share_check.py compares an image built that way with one
   built normally and fails unless they move the same values.
+
+Calls (dhcc does the same):
+
+- Arguments are not all read at the same moment.  The third and later
+  are copied to their parameter slots as they are evaluated, left to
+  right.  The first two are the call statement's own operands, and the
+  engine reads them when the call runs, after every later argument has
+  been evaluated.  So if a later argument calls something that changes
+  the variable passed first or second, the callee gets the new value:
+  with "x = 1;", "f(x, change())" passes 9 if change() sets x to 9.
+  Raven's HCC and jsHexen2-hcc 1.0.3 compile it the same way, and hcc
+  keeps it so every image stays as it is (GitHub #777).  A scan of our
+  h2 and portals code found no call that depends on it.  To pass the
+  value as it was, copy it to a local first.  tools/hcc_two_calls/cases.hc
+  pins both rules (parm_global_changed_later, parm12_global_changed_later,
+  parm2_global_changed_later).
+- That rule is for a plain variable.  An assignment's value is the value
+  it assigned: "f(x = g, change())" passes g as it was assigned to x,
+  and "two(g += 2, g = 9)" passes 3 and 9.  hcc handed on the variable
+  itself (g in both), so a later argument that wrote it changed the
+  earlier argument too: 9 in the first call, 909 for "two(x = g, g = 9)"
+  instead of 109.  Now such a value is copied to a temporary when the
+  code before it is used can write the variable (a call, or a store to
+  it); otherwise the code is as before.  The same holds for an operator's
+  left operand, as in "(x = g) + change()", and for the function called,
+  as in "(f = g)(change())" (GitHub #782, ported from jsHexen2-hcc
+  aa31e2f).
+- An assignment's target is a field only when it was the last thing
+  compiled.  In "two(ent.health, x = inc(0))" the first argument's field
+  read turned the second argument's "x =" into a store into ent.health.
+  A field assignment nested in another one's right side, as in
+  "e.org = (e.health = 2) * '1 2 3'", no longer fails with "type
+  mismatch for =".
+- dhcc's "v op= x" has hcc's value now: the new value of v.  It was x,
+  and for a field ("e.f += 2") the engine also wrote the result over
+  global 0.
+- Precaching still sees through an assignment: "(f = precache_sound)(x =
+  snd)" lists snd's sound.
+- None of this changes the h2 or portals images: no shipped code holds
+  an assignment's value across a write to its variable.  hw and siege
+  are built by the frozen hcc-hw (#768), which this does not change.
+  tools/hcc_two_calls/cases.hc pins it (asg_*), and
+  tools/test_hcc_two_calls.py checks the precache lists
+  (precache_assigned).
+
+Loops and switches (dhcc has no break, continue or switch):
+
+- A loop owns its body even without braces, so in
+  "while (x < 10) if (x == 4) break; else x = x + 1;" the break leaves
+  this loop.  hcc raised the break level only at a "{", so such a break
+  took the level of the code around the loop: at function level nothing
+  patched its GOTO, which jumped to itself until the runaway-loop error,
+  and inside a braced loop it left that loop instead.  continue counts
+  loops only, so one inside a switch still reaches the loop around it.
+  This holds for while, until, loop, do ... while and do ... until
+  (GitHub #782, ported from jsHexen2-hcc c34d8a6).
+- A switch's case table follows its body, so a body that can fall off
+  its end gets a GOTO past the table.  hcc left it out whenever the last
+  statement compiled to any GOTO, such as a loop's back edge or the break
+  inside "if (k == 5) break;", and the switch then fell into its own table
+  and dispatched again.  Now only a final break or continue counts.
+- A second default in one switch, or a default outside a switch body, is
+  an error ("duplicate default", "misplaced default").  A second default
+  used to replace the first without a word.
+- A case label may still be any expression, as in Raven's compiler.  Its
+  code runs where the label stands, and the table reads the result
+  (share_case_expr in tools/hcc_two_calls/cases.hc pins it).  jsHexen2-hcc
+  1.0.4 rejects such labels instead; hcc keeps them.
+- None of this changes the h2 or portals images; no shipped code had
+  these shapes.  hw and siege are built by the frozen hcc-hw (#768),
+  which this does not change.  tools/hcc_two_calls/cases.hc pins the new
+  rules (loop_*_single_*, switch_tail_*, switch_duplicate_default,
+  default_outside_switch).

@@ -275,24 +275,16 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 {
 	entity_t	*gun = &cl.viewent;
 	vec3_t		local, fwd, right, up;
-#if defined(GLQUAKE)
-	float		fovscale = 1.0f;
-#endif
+	float		fovscale;
 
 	if (!gun->model)
 		return false;
 	VectorCopy (tip, local);
-#if defined(GLQUAKE)
-	/* R_AliasModelTransform's viewmodel treatment, in the same order: the
-	 * model's side and up axes scale with cl_gun_fovscale above fov 90, and
-	 * cl_gun_x/y/z are added after it, in its units. */
-	if (scr_fov.value > 90.f && cl_gun_fovscale.value)
-	{
-		fovscale = tan(scr_fov.value * (0.5f * M_PI / 180.f));
-		fovscale = 1.f + (fovscale - 1.f) * cl_gun_fovscale.value;
-	}
+	/* Match the viewmodel before applying GL's optional position offsets. */
+	fovscale = V_GunFovScale ();
 	local[1] *= fovscale;
 	local[2] *= fovscale;
+#if defined(GLQUAKE)
 	if (gun->model->type == mod_alias)
 	{
 		aliashdr_t	*hdr = (aliashdr_t *) Mod_Extradata (gun->model);

@@ -23,9 +23,23 @@ The policy now: track upstream, and keep our documented deltas on top.
   `gamecode/README`, reconcile the two so both intents hold, or decline
   with a written reason.
 - Port by meaning, not by blind patch. Our trees still differ from
-  upstream around the changed lines, and our `hcc` differs from the
-  jsHexen2-hcc upstream builds with (see the 2026-12-12 entry in
-  `gamecode/README` for the constructs it cannot compile).
+  upstream around the changed lines.  Since GitHub #796 both trees are
+  built with the jsHexen2-hcc upstream builds with, so a construct that
+  compiles there compiles here.
+
+## Never into hw or siege
+
+Upstream fixes go into `h2` and `portals` only. The HexenWorld trees,
+`gamecode/hc/hw` and `gamecode/hc/siege`, are frozen (GitHub #767):
+existing HexenWorld servers run that game code, so it must keep behaving
+as it does, and that includes keeping its bugs. Do not port an upstream
+commit there, even one whose code is the same in all four trees. Since
+GitHub #773 they are uHexen2's released 1.29b game code plus our
+`ident.hc`, and they move only when uHexen2 ships a release, to that
+release's sources; unreleased uHexen2 commits do not go there either. The
+build fails if hw or siege compiles to different code
+(`tools/hw_freeze.py`, `gamecode/fieldsets/{hw,siege}.frozen`). See the
+policy at the top of `gamecode/README`.
 
 Our base is still uHexen2 1.29c, from
 [sezero/uhexen2-hcode_archive](https://github.com/sezero/uhexen2-hcode_archive),
@@ -33,7 +47,9 @@ as `gamecode/README` records.
 
 ## Our gamecode does not build from it
 
-Our `progs.dat` files are compiled only from `gamecode/hc/{h2,portals,hw,siege}`.
+Our `progs.dat` files are compiled only from `gamecode/hc/{h2,portals,hw,siege}`
+(`h2` and `portals` with jsHexen2-hcc since GitHub #796, `hw` and `siege`
+with `hcc-hw`, the hcc of the #706 audit).
 The `gamecodeSrc` filter in `flake.nix` does not include this directory.
 
 ## The variant ships the pinned commit, built with upstream's compiler
@@ -42,8 +58,8 @@ The pinned commit also ships unmodified, as the `jsHexen2` game-code setting
 (`sv_gamecode 3`, GitHub #731). `packages.gamecode-jshexen2` fetches the
 pinned commit by hash, so a flake fetched without submodules still builds. It
 compiles `portals/` the way upstream's README says, with upstream's compiler,
-jsHexen2-hcc 1.0.2 (`packages.jshexen2-hcc`, built from source with no
-patches; our hcc cannot build this source). The result installs as
+jsHexen2-hcc 1.0.6 (`packages.jshexen2-hcc`, built from source with no
+patches, and the compiler of our own `h2` and `portals` images too). The result installs as
 `share/hexenwail/variants/jshexen2/portals/progs.dat`. The only change at
 build time is copies of the Windows-cased files under the lowercase names
 `Progs.src` uses, because Linux is case-sensitive. No file content changes.
@@ -73,5 +89,5 @@ For each commit, port it to both trees (or `portals` alone for PoP-only
 code), adapt it, or decline it, and record the upstream ref in a dated
 `gamecode/README` entry. Then bump the submodule pointer, `REVIEWED` and the
 variant's `rev` in `flake.nix` together, so the pointer means "reviewed to
-here" and "the variant ships this". Restamp `gamecode/hc/*/ident.hc` to the
-entry's date.
+here" and "the variant ships this". Restamp `gamecode/hc/{h2,portals}/ident.hc` to the
+entry's date (not `hw` or `siege`, which are frozen).

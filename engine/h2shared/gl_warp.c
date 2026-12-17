@@ -24,6 +24,10 @@
 #include "gl_vbo.h"
 #include "gl_postprocess.h"
 #include "gl_uniforms.h"	/* R_SetWorldLiquid */
+#include "texteff.h"
+#include "gl_sky.h"	/* R_InitSkyReplacement */
+#include "img_load.h"
+#include "gl_texteff.h"	/* R_TextEff_BindWorldClass (#809) */
 
 int		skytexturenum;
 
@@ -371,6 +375,7 @@ void EmitWaterPolys (msurface_t *fa)
 	 * by the lightmap it names. */
 	qboolean	lit = R_LitWaterSurface (fa);
 	const glprogram_t *prog;
+	const float	*motion;
 
 	if (lit)
 	{
@@ -379,6 +384,18 @@ void EmitWaterPolys (msurface_t *fa)
 	}
 	else
 		prog = OIT_InPass() ? &gl_shader_alias_oit : &gl_shader_alias;
+
+	motion = R_TextEff_BindWater ();
+	if (motion)
+	{
+		const glprogram_t *water = lit
+			? (OIT_InPass() ? &gl_shader_world_water_oit : &gl_shader_world_water)
+			: (OIT_InPass() ? &gl_shader_alias_water_oit : &gl_shader_alias_water);
+		if (water->program)
+			prog = water;
+		else
+			motion = NULL;
+	}
 
 	if (ripple < 0) ripple = 0;
 	else if (ripple > 10) ripple = 10;
@@ -438,7 +455,20 @@ void EmitWaterPolys (msurface_t *fa)
 				 * water, not the light falling on it. */
 				if (lit)
 					GL_ImmLMCoord2f (v[5], v[6]);
-				GL_ImmVertex3f (v[0], v[1], nz);
+				if (motion)
+				{
+					/* Shinywater uses the same projection as chrome,
+					 * but (1 + Ry, 1 - Rz) at the unrippled vertex
+					 * and a separately animated scale on each axis. */
+					static const float zero[2] = {0, 0};
+					float uv[2];
+
+					TextEff_ChromeUV (r_refdef.vieworg, v, fa->plane->normal, 2.0f, zero, uv);
+					GL_ImmWaterVertex (v[0], v[1], nz, uv[0] * motion[0] + motion[2],
+							   uv[1] * motion[1] + motion[2]);
+				}
+				else
+					GL_ImmVertex3f (v[0], v[1], nz);
 			}
 		}
 	}
@@ -1961,6 +1991,10 @@ void R_DrawSkyBox (void)
 {
 	int		i;
 
+	/* gl_shader_world, so no texture's shine (#809) may carry over */
+	if (r_texeff_live)
+		R_TextEff_BindWorldClass (0);
+
 #if 0
 	R_SetBlend (true);
 	GL_ImmColor4f (1,1,1,0.5);
@@ -2069,4 +2103,38 @@ void R_InitSky (texture_t *mt)
 	skyflatcolor[2] = (float)b / (count * 255);
 
 	alphaskytexture = GL_LoadTexture("lowsky", (byte *)trans, 128, 128, TEX_ALPHA|TEX_RGBA|TEX_LINEAR);
+}
+
+/*
+=============
+R_InitSkyReplacement
+
+Replace the two layers R_InitSky built from the miptex with external images,
+the jsHexen2 sky layout (#785): textures/[<map>/]<skyname>_solid and _alpha.
+Runs after R_InitSky, so with nothing on disk the embedded sky stands as-is.
+
+The shaders address both layers in normalized texcoords, so a replacement may
+be any size.  The r_fastsky colour is re-derived from the new front layer the
+way R_InitSky derives it, or the flat sky would keep the old art's tint.
+=============
+*/
+void R_InitSkyReplacement (const char *skyname, const char *modelname)
+{
+	imgreplace_t	solid, alpha;
+	char		ident[MAX_QPATH];
+
+	if (!IMG_LoadSkyReplacement (skyname, modelname, &solid, &alpha))
+		return;
+
+	q_snprintf (ident, sizeof(ident), "%s_solid", skyname);
+	solidskytexture = GL_LoadReplacement (ident, &solid, TEX_LINEAR);
+	q_snprintf (ident, sizeof(ident), "%s_alpha", skyname);
+	alphaskytexture = GL_LoadReplacement (ident, &alpha, TEX_LINEAR);
+
+	/* Written in place, and left alone when the layer has no visible
+	 * texel (then the embedded sky's colour from R_InitSky stands). */
+	IMG_AverageOpaqueColor (&alpha, skyflatcolor);
+
+	IMG_FreeReplacement (&solid);
+	IMG_FreeReplacement (&alpha);
 }

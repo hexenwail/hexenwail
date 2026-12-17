@@ -69,6 +69,7 @@
 #include "gl_pipeline.h"
 #include "gl_fbo.h"
 #include "gl_vbo.h"
+#include "gl_texteff.h"	/* the blood screen (#808) */
 #include "draw.h"
 #include "image.h"
 #if !defined(SERVERONLY) && !defined(H2W)
@@ -123,8 +124,6 @@ cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
  * field of view. */
 cvar_t		scr_fov_effective = {"fov_effective", "90", CVAR_ROM};
 cvar_t		scr_fov_effective_y = {"fov_effective_y", "73.74", CVAR_ROM};
-static	cvar_t	scr_zoomfov = {"zoom_fov", "30", CVAR_ARCHIVE};
-static	cvar_t	scr_zoomspeed = {"zoom_speed", "8", CVAR_ARCHIVE};
 cvar_t		scr_contrans = {"contrans", "0", CVAR_ARCHIVE};
 static	cvar_t	scr_conspeed = {"scr_conspeed", "300", CVAR_NONE};
 static	cvar_t	scr_centertime = {"scr_centertime", "4", CVAR_NONE};
@@ -138,9 +137,16 @@ static	cvar_t	scr_showturtle = {"showturtle", "0", CVAR_NONE};
 static	cvar_t	scr_showpause = {"showpause", "1", CVAR_NONE};
 static	cvar_t	scr_showfps = {"showfps", "0", CVAR_ARCHIVE};
 static	cvar_t	scr_showspeed = {"scr_showspeed", "0", CVAR_ARCHIVE};
-/* scr_menubgstyle: 0 = no dim, 1 = simple dim (Draw_FadeScreen), 2 = dim + translucent menu-area box (Ironwail parity).
- * Default 1 preserves the previous scr_menufade=1 default. */
-cvar_t		scr_menubgstyle = {"scr_menubgstyle", "1", CVAR_ARCHIVE};
+/* scr_menubgstyle, drawn by M_Draw / M_TextBg_Begin (menu.c):
+ *   0 = no backdrop
+ *   1 = Raven's amber wash and specks (Draw_FadeScreen)
+ *   2 = the amber fade plus a translucent box over the menu-item area
+ *   3 = Panel: one black panel at 0.7 * scr_menubgalpha around the menu's
+ *       text, the world left undimmed around it (the default)
+ *   4 = Dark: Ironwail's fade, the whole screen black at 0.7 * scr_menubgalpha
+ * Values outside 0..4 clamp, as Ironwail's do.  The default was 1 until
+ * #769; a config that archived 1 or 2 keeps it. */
+cvar_t		scr_menubgstyle = {"scr_menubgstyle", "3", CVAR_ARCHIVE};
 /* How strongly the engine dims the world behind an overlay, as a multiplier on
  * whatever Draw_FadeScreen and the menu-box quad would otherwise use.  Ironwail
  * spells it the same and defaults it to 0.7; this defaults to 1 so a existing
@@ -607,6 +613,8 @@ static void SCR_PublishEffectiveFov (void)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
 
+#include "scr_zoom.inc"
+
 static void SCR_CalcRefdef (void)
 {
 	float	size;
@@ -625,14 +633,8 @@ static void SCR_CalcRefdef (void)
 		Cvar_SetQuick (&scr_viewsize, "140");
 
 // bound field of view
-	if (scr_fov.integer < 10)
-		Cvar_SetQuick (&scr_fov, "10");
-	else if (scr_fov.integer > 170)
-		Cvar_SetQuick (&scr_fov, "170");
-	if (scr_zoomfov.integer < 10)
-		Cvar_SetQuick (&scr_zoomfov, "10");
-	else if (scr_zoomfov.integer > 170)
-		Cvar_SetQuick (&scr_zoomfov, "170");
+	SCR_ClampFov (&scr_fov, 170);
+	SCR_ClampFov (&scr_zoomfov, 170);
 
 	vid.recalc_refdef = 0;
 
@@ -682,10 +684,7 @@ static void SCR_CalcRefdef (void)
 	r_refdef.vrect.y = (h - r_refdef.vrect.height) / 2;
 
 	{
-		float fov, zoom;
-		zoom = cl.zoom;
-		zoom = zoom * zoom * (3.f - 2.f * zoom);	/* smoothstep */
-		fov = scr_fov.value + (scr_zoomfov.value - scr_fov.value) * zoom;
+		float fov = SCR_ZoomedFov ();
 		r_refdef.fov_x = AdaptFovx (fov, r_refdef.vrect.width, r_refdef.vrect.height);
 		r_refdef.fov_y = CalcFovy (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
 	}
@@ -731,47 +730,6 @@ static void SCR_Callback_refdef (cvar_t *var)
 	vid.recalc_refdef = 1;
 }
 
-static void SCR_ToggleZoom_f (void)
-{
-	if (cl.zoomdir)
-		cl.zoomdir = -cl.zoomdir;
-	else
-		cl.zoomdir = cl.zoom > 0.5f ? -1.f : 1.f;
-}
-
-static void SCR_ZoomDown_f (void)
-{
-	cl.zoomdir = 1.f;
-}
-
-static void SCR_ZoomUp_f (void)
-{
-	cl.zoomdir = -1.f;
-}
-
-static void SCR_UpdateZoom (void)
-{
-	float speed, delta;
-
-	if (!cl.zoomdir)
-		return;
-
-	speed = scr_zoomspeed.value > 0.f ? scr_zoomspeed.value : 1e6f;
-	delta = cl.zoomdir * speed * (float)(cl.time - cl.oldtime);
-	cl.zoom += delta;
-	if (cl.zoom >= 1.f)
-	{
-		cl.zoom = 1.f;
-		cl.zoomdir = 0.f;
-	}
-	else if (cl.zoom <= 0.f)
-	{
-		cl.zoom = 0.f;
-		cl.zoomdir = 0.f;
-	}
-	vid.recalc_refdef = 1;
-}
-
 //=============================================================================
 
 
@@ -810,6 +768,7 @@ void SCR_Init (void)
 		return;
 
 	Cvar_SetCallback (&scr_fov, SCR_Callback_refdef);
+	Cvar_SetCallback (&scr_zoomfov, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_fov_adapt, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_viewsize, SCR_Callback_refdef);
 	Cvar_RegisterVariable (&scr_fov);
@@ -956,27 +915,6 @@ static void SCR_DrawPointFileLabel (void)
 
 /*
 ==============
-SCR_InfoCorner
-
-The bottom-right corner the debug readouts stack up from, in CANVAS_INFO's own
-coordinates.  They used to measure from vid.width/vid.height, which is only the
-right answer while the canvas is 1:1; with scr_infoscale it no longer is, and
-the status bar they sit above is measured in vid space either way, so its height
-has to come across with them.  uhexen2-r9qj.
-==============
-*/
-static void SCR_InfoCorner (int *right, int *bottom)
-{
-	int	w, h;
-
-	SCR_InfoCanvasSize (&w, &h);
-	*right = w;
-	/* round the bar up, so a half-canvas-pixel of it never overlaps the text */
-	*bottom = h - (sb_lines * h + vid.height - 1) / vid.height;
-}
-
-/*
-==============
 SCR_DrawDevStats
 
 Ironwail's devstats overlay: what each per-frame pool holds right now, and the
@@ -1023,148 +961,7 @@ static void SCR_DrawDevStats (void)
 	Draw_String (x, y, str);
 }
 
-static void SCR_DrawFPS (void)
-{
-	static double	oldtime = 0;
-	static double	lastfps = 0;
-	static int	oldframecount = 0;
-	double	elapsed_time;
-	int	frames;
-	char	st[16];
-	int	x, y;
-
-	if (!scr_showfps.integer)
-		return;
-
-	elapsed_time = realtime - oldtime;
-	frames = r_framecount - oldframecount;
-
-	if (elapsed_time < 0 || frames < 0)
-	{
-		oldtime = realtime;
-		oldframecount = r_framecount;
-		return;
-	}
-	// update value every 3/4 second
-	if (elapsed_time > 0.75)
-	{
-		lastfps = frames / elapsed_time;
-		oldtime = realtime;
-		oldframecount = r_framecount;
-	}
-
-	sprintf(st, "%4.0f FPS", lastfps);
-	SCR_InfoCorner (&x, &y);
-	x -= strlen(st) * 8 + 8;
-	y -= 8;
-//	Draw_TileClear(x, y, strlen(st) * 8, 8);
-	Draw_String(x, y, st);
-}
-
-static void SCR_DrawClock (void)
-{
-	char	st[16];
-	int	x, y, right;
-	int	minutes, seconds;
-
-	if (!scr_showclock.integer)
-		return;
-
-	if (scr_showclock.integer >= 2)
-	{
-		/* Wall clock (real time) */
-		time_t	rawtime;
-		struct tm *ti;
-		time(&rawtime);
-		ti = localtime(&rawtime);
-		if (!ti) return;
-		if (scr_showclock.integer == 3)
-			sprintf(st, "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
-		else
-			sprintf(st, "%02d:%02d", ti->tm_hour, ti->tm_min);
-	}
-	else
-	{
-		/* Game time (level elapsed) */
-		seconds = (int)cl.time;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-	}
-
-	SCR_InfoCorner (&right, &y);
-	x = right - strlen(st) * 8 - 8;
-	y -= 16 + (scr_showfps.integer ? 8 : 0);
-	Draw_String(x, y, st);
-
-	/* Also show host uptime below the clock */
-	if (scr_showclock.integer >= 2)
-	{
-		seconds = (int)realtime;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-		x = right - strlen(st) * 8 - 8;
-		y -= 8;
-		Draw_String(x, y, st);
-	}
-}
-
-/*
-==============
-SCR_DrawSpeed -- Ironwail
-==============
-*/
-static void SCR_DrawSpeed (void)
-{
-	static float	display_speed = -1;
-	static float	maxspeed = 0;
-	static double	lasttime = 0;
-	vec3_t		vel;
-	float		speed;
-	char		st[12];
-	int		x, y;
-
-	if (!scr_showspeed.integer)
-		return;
-	if (cls.state != ca_active)
-		return;
-
-	/* horizontal speed only (no vertical component) */
-	vel[0] = cl.velocity[0];
-	vel[1] = cl.velocity[1];
-	vel[2] = 0;
-	speed = VectorLength (vel);
-	if (speed > maxspeed)
-		maxspeed = speed;
-
-	/* update display value every 0.1 seconds */
-	if (realtime - lasttime >= 0.1)
-	{
-		display_speed = maxspeed;
-		maxspeed = 0;
-		lasttime = realtime;
-	}
-	if (display_speed < 0)
-		return;
-
-	sprintf (st, "%d", (int)display_speed);
-	SCR_InfoCorner (&x, &y);
-	x -= strlen(st) * 8 + 8;
-	y -= 8;
-	if (scr_showfps.integer)
-		y -= 8;
-	if (scr_showclock.integer)
-		y -= 8;
-	Draw_String (x, y, st);
-}
-
+#include "scr_readouts.inc"
 
 /*
 ==============
@@ -1187,12 +984,13 @@ carry state.
 */
 #define SHOWFIELDS_MAX_LINES	40
 
-static void SCR_DrawShowFields (void)
+static void SCR_DrawShowFields (const scr_readouts_t *corner)
 {
 	char		lines[SHOWFIELDS_MAX_LINES][64];
 	edict_t		*ed;
 	int		i, n = 0, nfd;
-	int		x, y, w, h, widest = 0;
+	int		x, y, widest = 0, limit = SHOWFIELDS_MAX_LINES;
+	int		bottom = corner->bottom;
 
 	if (!r_showfields.integer)
 		return;
@@ -1205,11 +1003,19 @@ static void SCR_DrawShowFields (void)
 	if (!ed || ed->free)
 		return;
 
+	/* Leave a row for the panel padding above the last readout. */
+	if (r_showfields_align.integer)
+	{
+		limit = q_min (limit, (bottom - 8) / 8);
+		if (limit < 1)
+			return;
+	}
+
 	nfd = ED_NumFieldDefs ();
 
 	q_snprintf (lines[n++], sizeof(lines[0]), "edict %d", r_showfields_edict);
 
-	for (i = 1; i < nfd && n < SHOWFIELDS_MAX_LINES; i++)
+	for (i = 1; i < nfd && n < limit; i++)
 	{
 		ddef_t		*d = ED_FieldDefAt (i);
 		const char	*name, *val;
@@ -1227,8 +1033,8 @@ static void SCR_DrawShowFields (void)
 		q_snprintf (lines[n++], sizeof(lines[0]), "%s %s", name, val);
 	}
 
-	if (n >= SHOWFIELDS_MAX_LINES)
-		q_strlcpy (lines[SHOWFIELDS_MAX_LINES - 1], "...", sizeof(lines[0]));
+	if (n >= limit && i < nfd)
+		q_strlcpy (lines[limit - 1], "...", sizeof(lines[0]));
 
 	for (i = 0; i < n; i++)
 	{
@@ -1237,23 +1043,26 @@ static void SCR_DrawShowFields (void)
 			widest = len;
 	}
 
-	GL_SetCanvas (CANVAS_INFO);
-	SCR_InfoCanvasSize (&w, &h);
-
 	if (r_showfields_align.integer)
 	{
-		/* SCR_InfoCorner, not the raw canvas, so the list clears the
-		 * status bar; then stack above whichever one-line readouts are
-		 * also on, the way SCR_DrawSpeed stacks above SCR_DrawClock. */
-		SCR_InfoCorner (&x, &y);
-		if (scr_showfps.integer)   y -= 8;
-		if (scr_showclock.integer) y -= 8;
-		if (scr_showspeed.integer) y -= 8;
-		x -= widest * 8 + 8;
-		y -= n * 8 + 8;
+		x = corner->right - widest * 8 - 8;
+		if (x - 4 < corner->bar_right && bottom > corner->bar_top)
+		{
+			bottom = corner->bar_top;
+			if (bottom < 16)
+				return;
+			if (n > (bottom - 8) / 8)
+			{
+				n = (bottom - 8) / 8;
+				q_strlcpy (lines[n - 1], "...", sizeof(lines[0]));
+			}
+		}
+		y = bottom - n * 8 - 8;
 	}
 	else
 	{
+		int w, h;
+		SCR_InfoCanvasSize (&w, &h);
 		/* At the entity: r_showfields_edict was picked by a ray through
 		 * the screen centre, so that is where it is, by construction. */
 		x = w / 2 + 8;
@@ -2544,9 +2353,13 @@ void SCR_UpdateScreen (void)
 		 * stops the disconnect-net icon from drawing on top of the
 		 * menu backdrop. */
 		qboolean have_world = (cl.worldmodel && cls.signon == SIGNONS);
+		int occupied = 0;
 
 		if (have_world)
 		{
+			/* Under the HUD, so the health readout stays legible
+			 * through it (#808). */
+			R_TextEff_DrawBlood ();
 			if (crosshair.integer && !cls.demoplayback)
 				Draw_Crosshair();
 
@@ -2561,16 +2374,24 @@ void SCR_UpdateScreen (void)
 #if !defined(SERVERONLY) && !defined(H2W)
 			if (!CSQC_DrawHud ())
 #endif
-				Sbar_Draw();
+				occupied = Sbar_Draw();
 			SCR_DrawDemoBar ();
 		}
 		/* Debug readouts on their own canvas so scr_infoscale can size
 		 * them without moving the HUD, and vice versa (uhexen2-r9qj). */
 		GL_SetCanvas (CANVAS_INFO);
-		SCR_DrawFPS();
-		SCR_DrawClock();
-		SCR_DrawSpeed();
-		SCR_DrawShowFields();
+		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields.integer)
+		{
+			int w, h, bw = 0, bh = 0;
+			scr_readouts_t corner;
+
+			SCR_InfoCanvasSize (&w, &h);
+			if (occupied)
+				SCR_SbarCanvasSize (&bw, &bh);
+			corner = SCR_ReadoutCorner (w, h, glwidth, glheight, bw, bh, occupied);
+			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
+			SCR_DrawShowFields (&corner);
+		}
 		SCR_DrawDevStats();
 
 		GL_SetCanvas (CANVAS_DEFAULT);

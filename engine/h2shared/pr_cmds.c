@@ -69,7 +69,7 @@ static char *PR_GetTempString (void)
 
 
 #if defined(SERVERONLY)
-static int	d_lightstylevalue[256];
+static int	d_lightstylevalue[MAX_LIGHTSTYLES];	// raw QC levels from PF_lightstylestatic
 #else
 extern int	d_lightstylevalue[256];
 #endif
@@ -336,6 +336,17 @@ static void PF_setsize (void)
 	SetMinMaxSize (e, minvec, maxvec, false);
 }
 
+/* Both kinds of dedicated server need the name and wire index, but not
+ * the renderer's model. The desktop -dedicated path never initializes GL.
+ * World and inline collision models are loaded separately by SV_SpawnServer. */
+static void PF_CacheModel (int index, const char *name)
+{
+	sv.model_precache[index] = name;
+#ifndef SERVERONLY
+	if (!isDedicated)
+		sv.models[index] = Mod_ForNamePlaceholder (name);
+#endif
+}
 
 /*
 =================
@@ -373,9 +384,8 @@ static void PF_setmodel (void)
 
 	/* This applies mod->mins/maxs to EVERY model type, alias included, so
 	 * the loader's box is the entity's physics box until the progs calls
-	 * setsize().  h2ded and the listen server disagree about what that box
-	 * is for a .mdl: PF_precache_model()'s Mod_ForNamePlaceholder() is
-	 * #ifndef SERVERONLY, so on h2ded sv.models[] stays NULL for
+	 * setsize(). Dedicated and listen servers disagree about what that box
+	 * is for a .mdl: on a dedicated server sv.models[] stays NULL for
 	 * progs-precached models and the vec3_origin branch below runs, giving
 	 * '0 0 0' where a listen server gives the mesh extents padded by 10.
 	 * A model that is missing altogether now takes the same route on the
@@ -423,11 +433,8 @@ static void PF_setpuzzlemodel (void)
 		{
 			Con_Printf("NO PRECACHE FOR PUZZLE PIECE: %s\n", m);
 			m = (const char *)Hunk_Strdup(m, "puzzlemodel");
-			sv.model_precache[i] = m;
+			PF_CacheModel (i, m);
 			e->v.model = PR_SetEngineString(m);
-			#ifndef SERVERONLY
-			sv.models[i] = Mod_ForNamePlaceholder (m);
-			#endif
 		}
 		else
 		{
@@ -479,6 +486,25 @@ pimpmodel(entity reference, vector glow_color)
 Returns: float (1 on success, 0 on failure)
 =================
 */
+#if !defined(H2W)
+/* Whether the server precached this name.  Both PF_pimpmodel bodies ask it,
+ * so the client and h2ded give the QC the same answer (#801); mod_known alone
+ * would not, since it keeps names from earlier maps.  Index 0 is the ""
+ * placeholder.  Not SV_ModelIndex, which prints a line per miss, and a
+ * controller re-pimps every wait. */
+static qboolean PF_PimpModelPrecached (const char *name)
+{
+	int	i;
+
+	for (i = 1; i < MAX_MODELS && sv.model_precache[i]; i++)
+	{
+		if (!strcmp(sv.model_precache[i], name))
+			return true;
+	}
+	return false;
+}
+#endif
+
 /* Renderer-only: pimp_override_t and the EF_* trail flags live in gl_model.h,
  * which SERVERONLY builds replace with sv_model.h.  See the stub below for what
  * h2ded does with the call instead. */
@@ -497,11 +523,22 @@ static void PF_pimpmodel (void)
 	pimp_override_t	*pimp;
 
 	ref_ent = G_EDICT(OFS_PARM0);
+	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
+	if (isDedicated)
+	{
+		/* As on h2ded, answer from this map's precache alone. */
+		G_INT(OFS_RETURN) = model_name[0] && PF_PimpModelPrecached(model_name);
+		return;
+	}
 	glow_color = G_VECTOR(OFS_PARM1);
 
 	/* Per-entity overrides instead of modifying the shared model.  A call
-	 * that fails below grants nothing self-only, so whatever an earlier call
-	 * registered drops off the self-only list (#522). */
+	 * that fails below -- empty name, unprecached model -- clears the whole
+	 * slot, so an earlier call's override cannot stay active on an entity
+	 * this call refused (r37 audit); the self-only list notices the cleared
+	 * active/self flags and drops the entry (#522).  A call that succeeds
+	 * rewrites the slot exactly as before: trail_flags only when new_flags
+	 * is nonzero, so a re-pimp without flags keeps an earlier trail. */
 	entnum = NUM_FOR_EDICT(ref_ent);
 	pimp = R_GetPimpOverride(entnum);
 	if (!pimp)
@@ -511,19 +548,26 @@ static void PF_pimpmodel (void)
 	}
 	pimp->self_orb = pimp->self_light = false;
 
-	/* Get model name from the entity */
-	if (ref_ent->v.model == 0)
+	/* An empty name is no model, the same as offset 0: setmodel(e, "") and
+	 * any compiled "" literal give a nonzero offset, and Mod_FindName("")
+	 * is a Sys_Error (#798). */
+	if (!model_name[0])
 	{
+		memset (pimp, 0, sizeof(*pimp));
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
-	model_name = PR_GetString(ref_ent->v.model);
 
-	/* Find the model */
-	mod = Mod_FindName(model_name);
+	/* Only a model this map precached, looked up without allocating.
+	 * Mod_FindName never returns NULL: for a name nothing precached it
+	 * allocates a mod_known slot that never loads, and enough of them is
+	 * Sys_Error("mod_numknown == MAX_MOD_KNOWN").  Precaching enters the
+	 * name in mod_known, so every precached model is unaffected (#801). */
+	mod = PF_PimpModelPrecached(model_name) ? Mod_FindExisting(model_name) : NULL;
 	if (!mod)
 	{
-		Con_Printf("%s: model %s not found\n", __thisfunc__, model_name);
+		Con_DPrintf("%s: model %s not precached\n", __thisfunc__, model_name);
+		memset (pimp, 0, sizeof(*pimp));
 		G_INT(OFS_RETURN) = 0;
 		return;
 	}
@@ -707,18 +751,22 @@ misc_modelpimper.hc calls it during spawn.  Leaving slot #111 as PF_Fixme meant
 Storm Over Thyrion at all (uhexen2-ti8y).
 
 Same shape as set_extra_flags (#107) and set_fx_color (#108), which have always
-compiled under SERVERONLY with their renderer writes gated out.  The one branch
-worth keeping is the client's early-out for an entity with no model, so the
-value the QC sees does not depend on which build answered.  Mod_FindName() is
-deliberately not called: on this side it allocates an entry for a model the
-server may never load, and Host_Error()s if the table is full, which would turn
-a cosmetic builtin back into the abort this fixes.
+compiled under SERVERONLY with their renderer writes gated out.  The branches
+worth keeping are the client's early-outs: no model (offset 0 or an empty
+string, #798) and a name this map never precached (#801), so the value the QC
+sees does not depend on which build answered.  Mod_FindName() is deliberately
+not called: on this side it allocates an entry for a model the server may
+never load, and Host_Error()s if the table is full, which would turn a
+cosmetic builtin back into the abort this fixes.
 */
 static void PF_pimpmodel (void)
 {
 	edict_t	*ref_ent = G_EDICT(OFS_PARM0);
+	const char	*model_name;
 
-	G_INT(OFS_RETURN) = (ref_ent->v.model != 0) ? 1 : 0;
+	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
+	G_INT(OFS_RETURN) = (model_name[0] &&
+			     PF_PimpModelPrecached(model_name)) ? 1 : 0;
 }
 #endif
 
@@ -1152,6 +1200,12 @@ Returns a number from 0 <= num < 1
 random()
 =================
 */
+/* Keep hwsv's original rolls and silent extension queries unless the
+ * operator opts in. Before registration both numeric fields were zero. */
+#ifdef H2W
+cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "0", CVAR_ARCHIVE};
+cvar_t	pr_checkextension = {"pr_checkextension", "0", CVAR_NONE};
+#else
 cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "1", CVAR_ARCHIVE};
 
 /* Spike's master switch over QuakeC extension negotiation.  Ironwail's name
@@ -1159,6 +1213,7 @@ cvar_t	sv_gameplayfix_random = {"sv_gameplayfix_random", "1", CVAR_ARCHIVE};
  * including anything we might later advertise, which is the one place to reach
  * for when a mod misreads the answer.  uhexen2-a5nn.35 */
 cvar_t	pr_checkextension = {"pr_checkextension", "1", CVAR_NONE};
+#endif
 
 /*
 =================
@@ -1904,7 +1959,10 @@ static void PF_checkpos (void)
 
 //============================================================================
 
-static byte	checkpvs[MAX_MAP_LEAFS/8];
+/* A whole vis row: Mod_LeafPVS hands out (MAX_MAP_LEAFS+7)/8 bytes at most,
+ * and a map with more leafs than that has the rest of its row clamped away
+ * there, so it is clamped here too rather than copied off the end. */
+static byte	checkpvs[(MAX_MAP_LEAFS+7)/8];
 
 static int PF_newcheckclient (int check)
 {
@@ -1951,7 +2009,7 @@ static int PF_newcheckclient (int check)
 	VectorAdd (ent->v.origin, ent->v.view_ofs, org);
 	leaf = Mod_PointInLeaf (org, sv.worldmodel);
 	pvs = Mod_LeafPVS (leaf, sv.worldmodel);
-	memcpy (checkpvs, pvs, (sv.worldmodel->numleafs+7)>>3 );
+	memcpy (checkpvs, pvs, q_min ((size_t) (sv.worldmodel->numleafs+7)>>3, sizeof(checkpvs)));
 
 	return i;
 }
@@ -2000,7 +2058,7 @@ static void PF_checkclient (void)
 	VectorAdd (self->v.origin, self->v.view_ofs, view);
 	leaf = Mod_PointInLeaf (view, sv.worldmodel);
 	l = (leaf - sv.worldmodel->leafs) - 1;
-	if ( (l < 0) || !(checkpvs[l>>3] & (1 << (l & 7))) )
+	if ( (l < 0) || l >= MAX_MAP_LEAFS || !(checkpvs[l>>3] & (1 << (l & 7))) )
 	{
 		c_notvis++;
 		RETURN_EDICT(sv.edicts);
@@ -2081,10 +2139,9 @@ cvar of that name cannot be registered beside the command
 lives here, for this one name, and nothing else changes: the command,
 the sv_protocol global and the wire protocol are untouched.
 
-The answer is global, not per client: nothing tells the server which
-engine a client runs (protocols 18-21 are shared with stock engines).
-With jsp_levelup on (default off), a remote client that is not
-Hexenwail gets Unknown command "centerprint" for the level-up message.
+PlayerAdvanceLevel asks with self set to the recipient. Older clients
+send bare prespawn and cannot run these commands. Give just that player
+the original Raven messages, even on a server with a mixture of clients.
 
 HexenWorld (hwsv) is left out: its progs never ask, and our client's
 HexenWorld path (cl_hw.c) runs only the signon stufftext, so a
@@ -2104,9 +2161,20 @@ static void PF_cvar (void)
 #if !defined(H2W)
 	if (!strcmp (str, "sv_protocol"))
 	{
+		int player = NUM_FOR_EDICT (PROG_TO_EDICT (*sv_globals.self));
+
+		if (player >= 1 && player <= SV_MAXCLIENTS && !svs.clients[player - 1].printcmds)
+		{
+			G_FLOAT(OFS_RETURN) = 0;
+			return;
+		}
 		G_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;
 		return;
 	}
+	/* Game code probes these before requesting extended pursuit or flight.
+	 * Both follow the host's switch; neither is a writable cvar. */
+	if (!strcmp (str, "pr_monstermovement") || !strcmp (str, "pr_flymovement"))
+		str = "jsp_monstermovement";
 #endif
 
 	G_FLOAT(OFS_RETURN) = Cvar_VariableValue (str);
@@ -2191,6 +2259,48 @@ static void PF_dprint (void)
 	Con_DPrintf ("%s",PF_VarString(0));
 }
 
+/* dprintf/dprintv take a QC format string with exactly one value to
+ * substitute, spelled %s in the gamecode that uses them.  Handing the string
+ * to Con_DPrintf as the format itself lets any further conversion consume
+ * varargs that were never passed -- %n included, where libc allows it.
+ * Expand the one %s (and %% for a literal percent) by hand and print every
+ * other byte as data, which keeps the intended substitution and nothing
+ * else. */
+static void PF_DPrintFormat (const char *fmt, const char *value)
+{
+	const char	*p = fmt;
+	qboolean	substituted = false;
+
+	while (*p)
+	{
+		const char	*percent = strchr (p, '%');
+
+		if (!percent)
+		{
+			Con_DPrintf ("%s", p);
+			return;
+		}
+		if (percent > p)
+			Con_DPrintf ("%.*s", (int)(percent - p), p);
+		if (percent[1] == 's' && !substituted)
+		{
+			Con_DPrintf ("%s", value);
+			substituted = true;
+			p = percent + 2;
+		}
+		else if (percent[1] == '%')
+		{
+			Con_DPrintf ("%%");
+			p = percent + 2;
+		}
+		else
+		{
+			Con_DPrintf ("%%");
+			p = percent + 1;
+		}
+	}
+}
+
 static void PF_dprintf (void)
 {
 	char temp[256];
@@ -2203,7 +2313,7 @@ static void PF_dprintf (void)
 	else
 		sprintf (temp, "%5.1f",v);
 
-	Con_DPrintf (G_STRING(OFS_PARM0),temp);
+	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
 
 static void PF_dprintv (void)
@@ -2212,7 +2322,7 @@ static void PF_dprintv (void)
 
 	sprintf (temp, "'%5.1f %5.1f %5.1f'", G_VECTOR(OFS_PARM1)[0], G_VECTOR(OFS_PARM1)[1], G_VECTOR(OFS_PARM1)[2]);
 
-	Con_DPrintf (G_STRING(OFS_PARM0),temp);
+	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
 
 static void PF_ftos (void)
@@ -2447,6 +2557,24 @@ static void PF_precache_sound (void)
 		if (!strcmp(sv.sound_precache[i], s))
 			return;
 	}
+#ifdef H2W
+	/* Campaign maps (including demo2) can exceed HW's byte-sized sound
+	 * indices in co-op. Keep every assigned index stable. As with other
+	 * unprecached sounds, the playback paths will skip the excess. */
+	if (coop.integer)
+	{
+		static int	warned_spawncount = -1;
+
+		if (warned_spawncount != svs.spawncount)
+		{
+			warned_spawncount = svs.spawncount;
+			Con_Printf ("Co-op sound limit (%d) reached; additional sounds will be silent\n",
+						MAX_SOUNDS - 1);
+		}
+		Con_DPrintf ("%s: omitting %s\n", __thisfunc__, s);
+		return;
+	}
+#endif
 	PR_RunError ("%s: overflow", __thisfunc__);
 }
 
@@ -2492,10 +2620,7 @@ static void PF_precache_model (void)
 	{
 		if (!sv.model_precache[i])
 		{
-			sv.model_precache[i] = s;
-			#ifndef SERVERONLY
-			sv.models[i] = Mod_ForNamePlaceholder (s);
-			#endif
+			PF_CacheModel (i, s);
 			return;
 		}
 		if (!strcmp(sv.model_precache[i], s))
@@ -2548,10 +2673,7 @@ static void PF_precache_puzzle_model (void)
 		if (!sv.model_precache[i])
 		{
 			s = (const char *)Hunk_Strdup(temp, "puzzlemodel");
-			sv.model_precache[i] = s;
-			#ifndef SERVERONLY
-			sv.models[i] = Mod_ForNamePlaceholder (s);
-			#endif
+			PF_CacheModel (i, s);
 			return;
 		}
 		if (!strcmp(sv.model_precache[i], temp))
@@ -2711,7 +2833,7 @@ static void PF_lightstyle (void)
 //
 // PF_lightstylevalue
 //
-// void lightstylevalue(float style);
+// float lightstylevalue(float style);
 //
 //==========================================================================
 
@@ -2719,19 +2841,19 @@ static void PF_lightstylevalue(void)
 {
 	int style;
 
-	style = G_FLOAT(OFS_PARM0);
-	if (style < 0 || style >= MAX_LIGHTSTYLES)
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
 	{
 		G_FLOAT(OFS_RETURN) = 0;
 		return;
 	}
 
-	#ifndef H2W
-	G_FLOAT(OFS_RETURN) = (int)((float)d_lightstylevalue[style]/22.0);
-	#else
-//	G_FLOAT(OFS_RETURN) = 0;
-	G_FLOAT(OFS_RETURN) = (int)d_lightstylevalue[style];
-	#endif
+	style = G_FLOAT(OFS_PARM0);
+#ifdef SERVERONLY
+	G_FLOAT(OFS_RETURN) = d_lightstylevalue[style];
+#else
+	// Only the renderer scales each light level by 22 in R_AnimateLight.
+	G_FLOAT(OFS_RETURN) = d_lightstylevalue[style] / 22;
+#endif
 }
 
 //==========================================================================
@@ -2756,6 +2878,15 @@ static void PF_lightstylestatic(void)
 	const char	*styleString;
 	client_t	*client;
 
+	/* PF_lightstyle bounds-checks its style; this sibling never did, so a
+	 * QC-supplied styleNumber wrote a known pointer over whatever follows
+	 * sv.lightstyles.  Check the float before casting: an out-of-range or
+	 * NaN float-to-int conversion is undefined before any int check runs. */
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
+	{
+		Con_DPrintf ("%s: style = %g\n", __thisfunc__, G_FLOAT(OFS_PARM0));
+		return;
+	}
 	styleNumber = G_FLOAT(OFS_PARM0);
 	value = G_FLOAT(OFS_PARM1);
 	if (value < 0)
@@ -3251,23 +3382,22 @@ PF_changelevel
 */
 static void PF_changelevel (void)
 {
-	const char	*s1, *s2;
+	const char	*command;
 
 	if (svs.changelevel_issued)
 		return;
 	svs.changelevel_issued = true;
 
-	s1 = G_STRING(OFS_PARM0);
-	s2 = G_STRING(OFS_PARM1);
-
+#ifdef H2W
+	// HW's map carries clients across every exit; only H2 has hub saves.
+	command = "map";
+#else
 	if ((int)*sv_globals.serverflags & (SFL_NEW_UNIT | SFL_NEW_EPISODE))
-	#ifndef H2W
-		Cbuf_AddText (va("changelevel %s %s\n",s1, s2));
-	#else
-		Cbuf_AddText (va("map %s %s\n",s1, s2));
-	#endif
+		command = "changelevel";
 	else
-		Cbuf_AddText (va("changelevel2 %s %s\n",s1, s2));
+		command = "changelevel2";
+#endif
+	Cbuf_AddText (va("%s %s %s\n", command, G_STRING(OFS_PARM0), G_STRING(OFS_PARM1)));
 }
 
 #ifdef QUAKE2
@@ -3629,6 +3759,55 @@ static void PF_particleexplosion (void)
 	}
 }
 
+#ifndef H2W
+/* jsHexen2 overloads #67 only for a live chase.  In particular the world
+ * argument means "lost sight", not "head for the world origin".  Never
+ * inspect the old parameter slots for a one-argument movetogoal. */
+static void PF_movetogoal (void)
+{
+	edict_t		*ent, *enemy;
+	dfunction_t	*oldf;
+	int		oldself, flags, target;
+	float		dist;
+
+	if ((pr_argc != 2 && pr_argc != 3) || !Cvar_VariableValue ("jsp_monstermovement"))
+	{
+		SV_MoveToGoal ();
+		return;
+	}
+
+	oldself = *sv_globals.self;
+	ent = PROG_TO_EDICT(oldself);
+	flags = (int)ent->v.flags;
+	target = G_INT(OFS_PARM1);
+	dist = G_FLOAT(OFS_PARM0);
+	if (dist <= 0 || ent->v.enemy != ent->v.goalentity ||
+	    (target && target != ent->v.enemy) ||
+	    (pr_argc == 2 ? (ent->v.movetype != MOVETYPE_STEP || !(flags & FL_ONGROUND) ||
+			     (flags & (FL_PARTIALGROUND | FL_FLY | FL_SWIM)))
+			  : (!target || !(flags & FL_FLY) || (flags & FL_SWIM))))
+	{
+		SV_MoveToGoal ();
+		return;
+	}
+
+	G_FLOAT(OFS_RETURN) = 0;
+	if (ent->v.enemy <= 0 || ent->v.enemy % pr_edict_size ||
+	    ent->v.enemy / pr_edict_size >= sv.num_edicts)
+		return;
+	enemy = PROG_TO_EDICT(ent->v.enemy);
+	if (enemy->free)
+		return;
+
+	/* Linking the accepted step can run trigger code, as in PF_walkmove. */
+	oldf = pr_xfunction;
+	G_FLOAT(OFS_RETURN) = SV_PursueGoal (ent, enemy, dist, target != 0,
+					       pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL);
+	pr_xfunction = oldf;
+	*sv_globals.self = oldself;
+}
+#endif
+
 static void PF_movestep (void)
 {
 	vec3_t v;
@@ -3937,7 +4116,12 @@ static void PF_endeffect (void)
 {
 	int idx;
 
-	idx = G_FLOAT(OFS_PARM0);
+	/* The index handed back to QC by starteffect is trusted on return;
+	 * check it (as a float, before the cast) rather than indexing
+	 * sv.Effects with whatever the QC passes.  Same in turneffect and
+	 * updateeffect below. */
+	if (!(G_FLOAT(OFS_PARM1) >= 0 && G_FLOAT(OFS_PARM1) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM1);
 
 	if (!sv.Effects[idx].type)
@@ -3960,6 +4144,8 @@ static void PF_turneffect (void)
 	float *dir, *pos;
 	int idx;
 
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM0);
 	pos = G_VECTOR(OFS_PARM1);
 	dir = G_VECTOR(OFS_PARM2);
@@ -3989,6 +4175,8 @@ static void PF_updateeffect (void)
 	vec3_t tvec;
 
 	// the effect we're lookin to change is parm 0
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_EFFECTS))
+		return;
 	idx = G_FLOAT(OFS_PARM0);
 	// the type of effect that it had better be is parm 1
 	type = G_FLOAT(OFS_PARM1);
@@ -4377,6 +4565,8 @@ static void PF_set_extra_flags(void)
 	s = G_STRING(OFS_PARM0);
 	flags = (int)G_FLOAT(OFS_PARM1);
 	PR_CheckEmptyString(s);
+	if (isDedicated)
+		return;
 
 	for (i = 0; i < MAX_MODELS; i++)
 	{
@@ -4417,6 +4607,8 @@ static void PF_set_fx_color(void)
 	l = G_FLOAT(OFS_PARM3);
 	m = G_FLOAT(OFS_PARM4);
 	PR_CheckEmptyString(s);
+	if (isDedicated)
+		return;
 
 	for (i = 0; i < MAX_MODELS; i++)
 	{
@@ -4605,7 +4797,11 @@ static builtin_t pr_builtin[] =
 	PF_RewindFrame,		// 65
 	PF_setclass,
 
+#ifdef H2W
 	SV_MoveToGoal,
+#else
+	PF_movetogoal,		// 67
+#endif
 	PF_precache_file,
 	PF_makestatic,
 

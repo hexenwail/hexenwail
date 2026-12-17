@@ -34,6 +34,12 @@
 # enumerate, and on any line here the C cannot request.  Desktop GL only: the
 # GLES/WebGL2 tier never runs SDL_GPU.  GitHub #340 (P-1b).
 
+# TextEff/Shinywater on unlit (alias) and lightmapped (world) liquids.
+variant salias.frag        water     WATER_REFLECTION=1
+variant salias.frag        water_oit WATER_REFLECTION=1 OIT=1
+variant sworld.frag        water     WATER_REFLECTION=1
+variant sworld.frag        water_oit WATER_REFLECTION=1 OIT=1
+
 # Affine texture mapping (r_softemu, uhexen2-ktjv): alias_np, skeletal_np and
 # alias_instanced_np, each in salias_frag; alias_np_oit and skeletal_np_oit
 # are the OIT twins of the first two.  gl_shader.c.
@@ -42,6 +48,22 @@ variant salias.frag        np      NOPERSP=1
 variant salias.frag        np_oit  NOPERSP=1 OIT=1
 variant sskeletal.vert     np      NOPERSP=1
 variant salias_inst.vert   np      NOPERSP=1
+# jsHexen2 TextEff (#809): the shine and overlay twins of the world pair and
+# the chrome twins of alias and skeletal, chosen only while an effect is on.
+# gl_shader.c (GLSL_TEXEFF).
+variant sworld.vert        texeff  TEXEFF=1
+variant sworld.frag        texeff  TEXEFF=1
+variant sworld_opaque.frag texeff  TEXEFF=1
+variant salias.vert        texeff  TEXEFF=1
+variant salias.frag        texeff  TEXEFF=1
+variant sskeletal.vert     texeff  TEXEFF=1
+# Model chrome with affine mapping and/or OIT (#868). OIT reuses each
+# matching vertex stage and changes only the fragment output.
+variant salias.vert        np_texeff      NOPERSP=1 TEXEFF=1
+variant sskeletal.vert     np_texeff      NOPERSP=1 TEXEFF=1
+variant salias.frag        np_texeff      NOPERSP=1 TEXEFF=1
+variant salias.frag        texeff_oit     TEXEFF=1 OIT=1
+variant salias.frag        np_texeff_oit  NOPERSP=1 TEXEFF=1 OIT=1
 
 # r_ssao, clamped to 1-3, indexes ss_eval_prog[quality - 1]; all three are
 # built together in SS_BuildPrograms.  gl_ssao.c.

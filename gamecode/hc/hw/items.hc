@@ -1,3 +1,6 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/hw/items.hc,v 1.2 2007-02-07 16:57:56 sezero Exp $
+ */
 void() W_SetCurrentAmmo;
 void() W_SetCurrentWeapon;
 void() ring_touch;
@@ -5,6 +8,7 @@ void()puzzle_touch;
 void (entity spawnSpot, float persists) spawnNewDmToken;
 /* ALL LIGHTS SHOULD BE 0 1 0 IN COLOR ALL OTHER ITEMS SHOULD
 BE .8 .3 .4 IN COLOR */
+
 
 
 void() SUB_regen =
@@ -64,7 +68,8 @@ void ItemHitFloorWait ()
 		self.nextthink=-1;
 		return;
 	}
-	thinktime self : 0.05;
+	else
+		thinktime self : 0.05;
 }
 
 float getBackpackSize(entity item)
@@ -394,14 +399,17 @@ void weapon_touch (void)
 		return;
 	}
 
+
 	if (deathmatch == 2 || coop)
 	{
 		if(other.items&self.items)
 			return;
-		leave = 1;
+		else
+			leave = 1;
 	}
 	else
 		leave = 0;
+
 
 	new = self.items;
 	// Give player weapon and mana
@@ -1829,15 +1837,7 @@ void MonsterDropStuff(void)
 				self.cnt_tome = 1;
 			else if (chance < .80)
 				self.cnt_haste = 1;
-			// uhexen2-h77u: this was "else if (chance < .90)", which left
-			// [0.90,1.0) setting no field at all -- the henchman passed the
-			// 15% drop gate and then dropped nothing, silently.  The grunt and
-			// leader chains in this same function both terminate in a bare
-			// else, and the leader's absorbs an oversized remainder (0.15
-			// against 0.05 steps) rather than rescaling, so a bare else here
-			// is Raven's own convention applied to the one chain that missed
-			// it.  See gamecode/README.
-			else
+			else if (chance < .90)
 				self.cnt_blast = 1;
 		}		
 	}
@@ -2004,47 +2004,6 @@ void spawn_weapon4_staff (void)
 	newEnt.velocity_y = random(-50, 50);
 	newEnt.velocity_z = 300;
 	newEnt.flags(-)FL_ONGROUND;
-}
-
-/*
-===============
-BadBackpackDump
-
-Diagnostic for the "Bad backpack!" case: DropBackpack decided a single item
-was being dropped, then walked its whole if/else dispatch chain without any
-branch matching.  The accumulated field set and the dispatched field set are
-identical, so a fallthrough means a value-level mismatch -- 'total' summed to
-1 while every individual field read as false.  Dump 'total' and every nonzero
-field so a repro under "developer 1" pins down which one.  (uhexen2-hwky)
-===============
-*/
-void BadBackpackDump(entity bag, float total)
-{
-	dprint(" total=");
-	dprint(ftos(total));
-	if (bag.cnt_torch)		{ dprint(" torch=");		dprint(ftos(bag.cnt_torch)); }
-	if (bag.cnt_h_boost)		{ dprint(" h_boost=");		dprint(ftos(bag.cnt_h_boost)); }
-	if (bag.cnt_sh_boost)		{ dprint(" sh_boost=");		dprint(ftos(bag.cnt_sh_boost)); }
-	if (bag.cnt_mana_boost)		{ dprint(" mana_boost=");	dprint(ftos(bag.cnt_mana_boost)); }
-	if (bag.cnt_teleport)		{ dprint(" teleport=");		dprint(ftos(bag.cnt_teleport)); }
-	if (bag.cnt_tome)		{ dprint(" tome=");		dprint(ftos(bag.cnt_tome)); }
-	if (bag.cnt_summon)		{ dprint(" summon=");		dprint(ftos(bag.cnt_summon)); }
-	if (bag.cnt_invisibility)	{ dprint(" invisibility=");	dprint(ftos(bag.cnt_invisibility)); }
-	if (bag.cnt_glyph)		{ dprint(" glyph=");		dprint(ftos(bag.cnt_glyph)); }
-	if (bag.cnt_haste)		{ dprint(" haste=");		dprint(ftos(bag.cnt_haste)); }
-	if (bag.cnt_blast)		{ dprint(" blast=");		dprint(ftos(bag.cnt_blast)); }
-	if (bag.cnt_polymorph)		{ dprint(" polymorph=");	dprint(ftos(bag.cnt_polymorph)); }
-	if (bag.cnt_flight)		{ dprint(" flight=");		dprint(ftos(bag.cnt_flight)); }
-	if (bag.cnt_cubeofforce)	{ dprint(" cubeofforce=");	dprint(ftos(bag.cnt_cubeofforce)); }
-	if (bag.cnt_invincibility)	{ dprint(" invincibility=");	dprint(ftos(bag.cnt_invincibility)); }
-	if (bag.armor_amulet)		{ dprint(" amulet=");		dprint(ftos(bag.armor_amulet)); }
-	if (bag.armor_bracer)		{ dprint(" bracer=");		dprint(ftos(bag.armor_bracer)); }
-	if (bag.armor_breastplate)	{ dprint(" breastplate=");	dprint(ftos(bag.armor_breastplate)); }
-	if (bag.armor_helmet)		{ dprint(" helmet=");		dprint(ftos(bag.armor_helmet)); }
-	if (bag.bluemana)		{ dprint(" bluemana=");		dprint(ftos(bag.bluemana)); }
-	if (bag.greenmana)		{ dprint(" greenmana=");	dprint(ftos(bag.greenmana)); }
-	if (bag.spawn_health)		{ dprint(" spawn_health=");	dprint(ftos(bag.spawn_health)); }
-	dprint("\n");
 }
 
 /*
@@ -2522,29 +2481,9 @@ void DropBackpack(void)
 		}
 		else
 		{
-			dprint("Bad backpack! From entity: ");
-			dprint(old_self.classname);
-			dprint(" at ");
-			dprint(vtos(old_self.origin));
-			BadBackpackDump(item, total);
+			dprint("Bad backpack!");
+			remove(item);
 			self = old_self;
-
-			// Do NOT remove(item) here.  A misclassified drop used to
-			// destroy the loot outright, which is a real gameplay loss,
-			// not just a debug message.  Fall back to a normal backpack
-			// so nothing is lost while the root cause is still unknown.
-			// (uhexen2-hwky)
-			item.velocity_z = 300;
-			setmodel (item, "models/bag.mdl");
-			setsize (item, '-16 -16 -45', '16 16 10');
-			item.hull = HULL_POINT;
-			item.touch = BackpackTouch;
-			item.nextthink = time + 120;	// remove after 2 minutes
-			item.think = SUB_Remove;
-
-			item.scale = getBackpackSize(item) * 4.0 * 0.01;
-			if (item.scale > 2.4) item.scale = 2.4;
-			if (item.scale < .15) item.scale = .15;
 			return;
 		}
 
@@ -2566,12 +2505,11 @@ void DropBackpack(void)
 		if(item.scale > 2.4)item.scale = 2.4;
 		if(item.scale < .15)item.scale = .15;
 
-		// Do NOT remove(item) on !total here.  bluemana, greenmana and
-		// spawn_health are copied to the item after `total` is accumulated,
-		// so they never count toward it -- a mana/health-only drop reaches
-		// this branch with total==0 and must survive.  The genuine
-		// nothing-to-drop case already returned at the early-out above.
-		// (uhexen2-9r3n)
+		if (!total)
+		{
+			remove(item);
+			return;
+		}
 	}
 }
 

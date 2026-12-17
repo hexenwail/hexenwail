@@ -67,7 +67,9 @@ typedef struct {
 	float	sky[4];		/*  96  xy sky wind uv offset */
 	float	debug[4];	/* 112  x r_fullbright, y r_lightmap */
 	float	skydir[4];	/* 128  xyz cubemap wind direction, w cubemap yaw */
-} r_fragparams_t;		/* 144 */
+	float	texeff[4];	/* 144  TextEff maps (#808): x caustics textured, y caustic
+				 *      uv per world unit, z detail strength, w detail scale */
+} r_fragparams_t;		/* 160 */
 
 /* AliasFrag (engine/shaders/alias.inc), salias_frag's own block, at
  * UBO_BINDING_ALIAS_FRAG (#450, alias slice S2).  A block member is GLOBAL,
@@ -96,7 +98,8 @@ typedef struct {
 	float	warp[4];	/*  96  xy liquid warp (amplitude, time), z span cell */
 	float	material[4];	/* 112  xyz normal-map, gloss intensity, gloss exponent */
 	float	lightdir[4];	/* 128  xyz model light direction */
-} r_aliasfrag_t;		/* 144 */
+	float	chrome[4];	/* 144  TextEff chrome (#809): x 2 * strength, 0 = off */
+} r_aliasfrag_t;		/* 160 */
 
 /* AliasVert (engine/shaders/alias.inc), the alias vertex stages' own block, at
  * UBO_BINDING_ALIAS_VERT (#450, alias slices S3 and S4):
@@ -118,7 +121,9 @@ typedef struct {
 	float	lightview[16];	/*   0  world -> eye, no entity transform */
 	float	shade[4];	/*  64  xyz model-space shade vector, w fullbright pass */
 	float	light[4];	/*  80  rgb light (tint and scale folded in), a entity alpha */
-} r_aliasvert_t;		/* 96 */
+	float	chrome[4];	/*  96  TextEff chrome (#809): xyz eye in model space, w uv scale */
+	float	chromed[4];	/* 112  xy chrome uv drift, z 1 = chrome on */
+} r_aliasvert_t;		/* 128 */
 
 /* WorldFrag (engine/shaders/world.inc), the world fragment stages' own block,
  * at UBO_BINDING_WORLD_FRAG (#450, world slice W2).  sworld_frag and
@@ -159,10 +164,13 @@ typedef struct {
 	float	material[4];	/* 112  xyz normal-map, gloss intensity, gloss exponent */
 	float	softemu[4];	/* 128  texture dither, banding, screen dither, any live */
 	float	lmstyles[4];	/* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
-} r_worldfrag_t;		/* 160 */
+	float	shiny[4];	/* 160  TextEff shine (#809): x 2 * alpha (0 = off), y uv scale,
+				 *      z distance factor, w normalize; per texture */
+	float	rusty[4];	/* 176  TextEff overlay (#809): x uv scale (0 = off); per texture */
+} r_worldfrag_t;		/* 192 */
 
 /* OitFrag (engine/shaders/oit.inc), the OIT twins' own block, at
- * UBO_BINDING_OIT_FRAG (#450 W3): what the six OIT programs' fragment stages
+ * UBO_BINDING_OIT_FRAG (#450 W3): what the OIT programs' fragment stages
  * output this pass.  Unlike every other block here it is not written per draw,
  * and need not be.  It is per-PASS state with exactly one writer,
  * R_SetOITMode, called at each OIT pass transition in gl_postprocess.c
@@ -197,11 +205,11 @@ void	R_BindProgramBlocks (GLuint program, GLint *out_vert, GLint *out_frag);
 
 /* The same for AliasFrag: its block index in `program`, pinned to
  * UBO_BINDING_ALIAS_FRAG, or -1 if the program declares no such block, which
- * is every program but the ten that link salias_frag. */
+ * is every program but those that link salias_frag. */
 GLint	R_BindAliasFragBlock (GLuint program);
 
 /* The same for AliasVert, at UBO_BINDING_ALIAS_VERT; -1 for every program but
- * the two instanced ones (#450 S3) and the four skeletal ones (S4). */
+ * the instanced ones (#450 S3) and the skeletal ones (S4). */
 GLint	R_BindAliasVertBlock (GLuint program);
 
 /* The same for WorldFrag, at UBO_BINDING_WORLD_FRAG; -1 for every program but
@@ -209,7 +217,7 @@ GLint	R_BindAliasVertBlock (GLuint program);
 GLint	R_BindWorldFragBlock (GLuint program);
 
 /* The same for OitFrag, at UBO_BINDING_OIT_FRAG; -1 for every program but the
- * six OIT twins (#450 W3). */
+ * OIT twins (#450 W3). */
 GLint	R_BindOITFragBlock (GLuint program);
 
 /* Setters.  Each writes the CPU shadow and marks its block dirty only when the
@@ -251,6 +259,10 @@ void	R_SetOverbright (float v);
 void	R_SetLightmapBicubic (float v);
 void	R_SetWorldCaustics (float intensity, float time);
 void	R_SetAliasCausticsU (float intensity, float time);
+/* TextEff caustics (#808): textured 1 makes both families sample the frame
+ * R_TextEff_BindUnits puts on TEXEFF_CAUSTIC_TMU instead of the procedural
+ * pattern, at uvscale texture repeats per world unit.  Frame-level. */
+void	R_SetCausticsTexture (float textured, float uvscale);
 void	R_SetSoftParams (float x, float y, float z);
 void	R_SetSkyFog (float r, float g, float b, float a);
 void	R_SetSkyWind (float u, float v);
@@ -265,6 +277,9 @@ void	R_SetAliasTurb (float amplitude, float time);
 void	R_SetAliasSpans (float cell);
 void	R_SetAliasMaterialU (float normal, float gloss, float glossexp);
 void	R_SetAliasLightDirU (const float *dir3);
+/* TextEff chrome (#809): 2 * the category strength, 0 for every draw that is
+ * not a chrome model.  Written by R_TextEff_BindAliasChrome only. */
+void	R_SetAliasChromeU (float strength2);
 
 /* AliasVert: sskeletal_vert's lighting (#450 S4).  shadevec3 is the model-
  * space shade vector, light4 the rgb light with tint and scale folded in plus
@@ -272,6 +287,10 @@ void	R_SetAliasLightDirU (const float *dir3);
  * call writes the whole set, so none of it can be inherited from the last
  * skeletal draw. */
 void	R_SetSkelLight (const float *shadevec3, const float *light4, float fullbright);
+/* AliasVert: sskeletal_vert's chrome uv inputs (#809), the eye in the
+ * skinned model's space, the uv scale and drift, and whether the entity has
+ * chrome at all (the stage skips the uv otherwise).  R_TextEff_BindAliasChrome. */
+void	R_SetAliasChromeVert (const float *eye3, float scale, const float *drift2, qboolean on);
 
 /* The world frame record (#450 W2).  These write no block and dirty nothing:
  * they fill the record R_SetWorldFrag copies into FragParams and WorldFrag on
@@ -287,6 +306,16 @@ void	R_SetWorldDlight (float scale, const float *view16, const float *grid4,
  * frame's back. */
 void	R_SetWorldLiquid (qboolean liquid);
 void	R_SetWorldLMStyles (float on, float shift);
+/* TextEff detail texture (#808): strength 0 is off.  R_SetWorldFrag writes it
+ * into FragParams' texeff.zw, as 0 inside the R_SetWorldLiquid bracket. */
+void	R_SetWorldDetail (float strength, float scale);
+/* TextEff shine and overlay (#809) of the texture about to be drawn:
+ * shiny4 x 2 * alpha (0 = off), y uv scale, z distance factor, w normalize;
+ * rusty the overlay uv scale (0 = off).  Unlike the frame record this lands in
+ * WorldFrag at once (and R_SetWorldFrag carries it from then on), because the
+ * per-texture binds come after the batch's flush on most paths.  True when
+ * WorldFrag changed, so the caller must flush before its draw. */
+qboolean R_SetWorldShiny (const float *shiny4, float rusty);
 
 /* Everything the world fragment stages read, for the draw about to be made:
  * the per-draw values given here, and the frame record's.  The only writer of

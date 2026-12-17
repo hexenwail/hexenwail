@@ -26,6 +26,7 @@
 #include "cl_csqc.h"
 #include "cl_muzzle.h"
 #include "cl_hw.h"
+#include "texteff.h"	/* TextEff_BloodReset (#808) */
 
 // we need to declare some mouse variables here, because the menu system
 // references them even when on a unix system.
@@ -183,6 +184,9 @@ void CL_ClearState (void)
 // wipe the entire cl structure
 	memset (&cl, 0, sizeof(cl));
 	V_ResetPunchAngle ();
+	/* cl.time restarts with the level, so a hit timed on the last one would
+	 * come back once the clock caught up with it.  #808 */
+	TextEff_BloodReset (&v_bloodscreen);
 	CL_DemoKeys_Clear ();	/* keyframes belong to the level they were taken on (#76) */
 
 	SZ_Clear (&cls.message);
@@ -378,7 +382,8 @@ void CL_SignonReply (void)
 	{
 	case 1:
 		MSG_WriteByte (&cls.message, clc_stringcmd);
-		MSG_WriteString (&cls.message, "prespawn");
+		/* Older servers ignore prespawn arguments. No wire format change. */
+		MSG_WriteString (&cls.message, "prespawn printcmds");
 		SCR_SetLoadingStatus (local ? "Spawning" : "Signon 1/4: receiving entities");
 		break;
 
@@ -429,7 +434,7 @@ Called to play the next demo in the demo loop
 */
 void CL_NextDemo (void)
 {
-	char	str[1024];
+	char	str[sizeof("wait\nwait\nwait\nplaydemo \"\"\n") + MAX_DEMONAME - 1];
 
 	Con_DPrintf("CL_NextDemo: demonum=%d\n", cls.demonum);
 
@@ -439,7 +444,7 @@ void CL_NextDemo (void)
 		return;		// don't play demos
 	}
 
-	if (!cls.demos[cls.demonum][0] || cls.demonum == MAX_DEMOS)
+	if (cls.demonum == MAX_DEMOS || !cls.demos[cls.demonum][0])
 	{
 		Con_DPrintf("CL_NextDemo: Reached end of demo list, wrapping to start\n");
 		cls.demonum = 0;
@@ -457,7 +462,7 @@ void CL_NextDemo (void)
 	SCR_BeginLoadingPlaque ();
 
 	/* brief delay so the menu renders before the demo starts loading */
-	q_snprintf (str, sizeof(str),"wait\nwait\nwait\nplaydemo %s\n", cls.demos[cls.demonum]);
+	q_snprintf (str, sizeof(str), "wait\nwait\nwait\nplaydemo \"%s\"\n", cls.demos[cls.demonum]);
 	Cbuf_InsertText (str);
 	cls.demonum++;
 }
@@ -1902,6 +1907,7 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cl_name);
 	Cvar_RegisterVariable (&cl_color);
 	Cvar_RegisterVariable (&cl_playerclass);
+	Cvar_RegisterVariable (&cl_language);
 	Cvar_RegisterVariable (&cl_upspeed);
 	Cvar_RegisterVariable (&cl_forwardspeed);
 	Cvar_RegisterVariable (&cl_backspeed);

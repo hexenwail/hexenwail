@@ -58,8 +58,7 @@
 //
 // The cfg_enginedefaults cvar and the built-in startup script are ordinary
 // engine data: the first is registered through Cvar_RegisterVariable exactly as
-// the C does, and the second is returned only where the shim says this target
-// compiles the __EMSCRIPTEN__ fallback.
+// the C does, and the second is used only by clients without hexen.rc.
 
 use crate::cvar::CvarC;
 use crate::sizebuf::SizeBufC;
@@ -71,6 +70,11 @@ const MAX_ALIAS_NAME: usize = 32;
 
 /// `MAX_ARGS` from cmd.c -- the tokenizer drops tokens beyond this.
 const MAX_ARGS: usize = 80;
+
+/// Room for the OS path FS_SharedConfigPath writes.  The C's MAX_OSPATH is
+/// PATH_MAX, 4096 on Linux; the size travels with the buffer, so a larger
+/// one is always safe.
+const CFG_OSPATH: usize = 4096;
 
 /// `MAX_MATCHES` from cmd.h -- what ListCommands/ListCvars/ListAlias cap at.
 const MAX_MATCHES: c_int = 128;
@@ -241,6 +245,11 @@ extern "C" {
     fn COM_Parse(data: *const c_char) -> *const c_char;
     static mut com_token: [c_char; 1024];
     fn FS_LoadHunkFile(path: *const c_char, path_id: *mut u32) -> *mut u8;
+    fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mut u8;
+    /// engine/rust/quakefs_target.c: the mission pack's config.cfg is data1's
+    /// (engine/h2shared/cfgshare.h).  Nonzero with `buf` set to the OS path to
+    /// read when `name` is redirected; a constant 0 in h2ded and hwsv.
+    fn FS_SharedConfigPath(name: *const c_char, for_write: c_int, buf: *mut c_char, size: usize) -> c_int;
     fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn FS_FileExists(filename: *const c_char, path_id: *mut u32) -> c_int;
 
@@ -280,6 +289,7 @@ extern "C" {
     fn Cmd_TargetHasClientLists() -> c_int;
     fn Cmd_TargetIsH2W() -> c_int;
     fn Cmd_TargetHasBuiltinStartupScript() -> c_int;
+    fn Cmd_TargetHasMusicDefaults() -> c_int;
 }
 
 //============================================================================
@@ -352,9 +362,42 @@ static mut CFG_ENGINEDEFAULTS: CvarC = CvarC {
 static CMD_ENGINE_DEFAULTS: &[u8] =
     b"alias zoom_in \"togglezoom\"\nalias zoom_out \"togglezoom\"\n\0";
 
-/// `cmd_builtin_hexenrc[]` -- the `__EMSCRIPTEN__` fallback for a missing
-/// hexen.rc.  Compiled in every target but returned only where the shim says
-/// this target compiles that fallback.
+/// `cmd_engine_music_defaults[]` -- Music Type "ALL CODECS", injected after
+/// Raven's own default.cfg only, and only where the shim says this target
+/// compiles it (a client with sound).  CD ONLY plays a real disc only on Linux
+/// (cd_linux.c); elsewhere cd_sdl.c falls back to cd_null.c.  #786.
+static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
+
+/// `cmd_config_music_pre[]` / `cmd_config_music_post[]` -- around config.cfg,
+/// where the shim says this target has music: bgm_cfgversion reads 0 unless
+/// the file sets it, and bgm_cfgmigrate (snd_dma.c) moves an older file's
+/// "bgmtype cd" to ALL CODECS once.  #819.
+static CMD_CONFIG_MUSIC_PRE: &[u8] = b"bgm_cfgversion 0\n\0";
+static CMD_CONFIG_MUSIC_POST: &[u8] = b"bgm_cfgmigrate\n\0";
+
+/// `cmd_retail_defaultcfg[]` -- Raven's default.cfg bodies as (length, FNV-1a
+/// 32 of the exact bytes): v1.11 data1/pak0.pak (also the Nov. 1997 demo's),
+/// portals/pak3.pak, and the Aug. 1997 demo's data1/pak0.pak (#790).
+static CMD_RETAIL_DEFAULTCFG: [(usize, u32); 3] = [
+    (2793, 0x203a_21dd),
+    (3164, 0xf647_24a0),
+    (2646, 0x552c_3693),
+];
+
+/// `Cmd_IsRetailDefaultCfg` -- whether `text` is one of Raven's default.cfg.
+unsafe fn cmd_is_retail_default_cfg(text: *const c_char) -> bool {
+    let bytes = core::ffi::CStr::from_ptr(text).to_bytes();
+    let mut h: u32 = 2_166_136_261;
+    for &b in bytes {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    CMD_RETAIL_DEFAULTCFG
+        .iter()
+        .any(|&(len, fnv)| len == bytes.len() && fnv == h)
+}
+
+/// Retail startup commands for PAK-only installs without a loose hexen.rc.
 static CMD_BUILTIN_HEXENRC: &[u8] = b"developer 0\nexec default.cfg\nexec config.cfg\nexec autoexec.cfg\nmenu_main\nstuffcmds\n\0";
 
 /// `static qboolean done` in Cmd_StuffCmds_f.
@@ -387,7 +430,8 @@ static LEGACY_CMDS: [&[u8]; 14] = [
 #[no_mangle]
 pub unsafe extern "C" fn Cbuf_Init() {
     // SZ_Init allocates through Hunk_AllocName when given a NULL buffer.
-    SZ_Init(&raw mut CMD_TEXT, core::ptr::null_mut(), 8192);
+    // A config can include archived switches from multiple mods (#904).
+    SZ_Init(&raw mut CMD_TEXT, core::ptr::null_mut(), 64 * 1024);
 }
 
 /// `Cbuf_Clear`
@@ -585,9 +629,7 @@ pub unsafe extern "C" fn Cmd_StuffCmds_f() {
     Z_Free(text.cast::<c_void>());
 }
 
-/// `Cmd_StartupScript` -- the script the host execs at startup.  The
-/// `__EMSCRIPTEN__` fallback is reproduced only where the shim says this
-/// target compiles it.
+/// Look up hexen.rc on every gamedir change so a mod's own script wins.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_StartupScript() -> *const c_char {
     if Cmd_TargetHasBuiltinStartupScript() != 0
@@ -616,19 +658,42 @@ unsafe extern "C" fn Cmd_Exec_f() {
 
     // FIXME: is this safe freeing the hunk here???
     let mark = Hunk_LowMark();
-    let f = FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut()).cast::<c_char>();
+    // config.cfg in the mission pack is data1's, not the searchpath's first
+    // hit: see engine/h2shared/cfgshare.h.
+    let mut cfgpath = [0 as c_char; CFG_OSPATH];
+    let f = if FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) != 0 {
+        FS_LoadHunkFileFromOSPath(cfgpath.as_ptr())
+    } else {
+        FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut())
+    }
+    .cast::<c_char>();
     if f.is_null() {
         CON_Printf(PRINT_NORMAL, c"couldn't exec %s\n".as_ptr(), Cmd_Argv(1));
         return;
     }
     CON_Printf(PRINT_NORMAL, c"execing %s\n".as_ptr(), Cmd_Argv(1));
 
-    // Two inserts, defaults first: Cbuf_InsertText prepends, so the file body
-    // ends up ahead of the engine defaults, which end up ahead of the rest of
-    // the buffer.  Order is default.cfg -> engine defaults -> config.cfg.
+    // Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
+    // body ends up ahead of the engine defaults (zoom, then music), which end
+    // up ahead of the rest of the buffer.  Order is default.cfg -> engine
+    // defaults -> config.cfg.
     let cfg = &raw const CFG_ENGINEDEFAULTS;
     if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
+        if Cmd_TargetHasMusicDefaults() != 0 && cmd_is_retail_default_cfg(f) {
+            Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast::<c_char>());
+        }
         Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());
+    }
+    if (*cfg).integer != 0
+        && Cmd_TargetHasMusicDefaults() != 0
+        && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
+    {
+        // pre -> config.cfg -> post, inserted in reverse
+        Cbuf_InsertText(CMD_CONFIG_MUSIC_POST.as_ptr().cast::<c_char>());
+        Cbuf_InsertText(f);
+        Cbuf_InsertText(CMD_CONFIG_MUSIC_PRE.as_ptr().cast::<c_char>());
+        Hunk_FreeToLowMark(mark);
+        return;
     }
 
     Cbuf_InsertText(f);

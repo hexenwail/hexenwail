@@ -152,7 +152,8 @@ typedef struct
 
 #define	MAX_MAPSTRING		2048
 #define	MAX_DEMOS		8
-#define	MAX_DEMONAME		16
+/* Loop entries must fit a quoted playdemo command, not the HUD label. */
+#define	MAX_DEMONAME		(CMD_LINE_SIZE - (sizeof("playdemo \"\"") - 1))
 
 typedef enum
 {
@@ -189,10 +190,10 @@ typedef struct
 	 * .pk3 entry, which has no FILE * to hand back.  Recording still writes a
 	 * loose file, which is why the two are not one field.  uhexen2-pzha. */
 	fshandle_t	demofh;
-	/* Basename of the demo being played, extension stripped.  Drives the
-	 * per-demo start/end configs and the scr_demobar_timeout overlay, both
-	 * of which want a name and not a file handle.  Empty when idle. */
-	char		demofilename[MAX_DEMONAME];
+	/* The config stem includes the directory. The centred playback label
+	 * leaves five cells on each side of the 38-cell rail for speed/state. */
+	char		demopath[CMD_LINE_SIZE - (sizeof("exec \"start.cfg\"") - 1)];
+	char		demofilename[28 + 1];
 	/* realtime of the last viewer input that reached the demo during playback
 	 * -- key_dest == key_game only, so the menu and console keys that most of
 	 * a demo's keypresses turn into do not count (keys.c).  Only the demo bar
@@ -550,6 +551,8 @@ extern	qboolean	info_up;
 void CL_InitInput (void);
 void CL_SendCmd (void);
 void CL_AdjustAngles (void);
+void CL_ClampPitch (void);
+float CL_MouseAccel (int mx, int my);
 void CL_BaseMove (usercmd_t *cmd);
 int CL_GetButtonBits (int *edges);
 int CL_GetImpulse (void);
@@ -575,6 +578,10 @@ extern	int		num_intro_msg;	/* for the mission pack intro */
 //
 // cl_string.c
 //
+extern	cvar_t	cl_language;
+char *CL_LoadGameStrings (qboolean for_menu);
+void CL_ClearStrings (void);
+
 extern	int	puzzle_string_count;
 
 void CL_LoadPuzzleStrings (void);
@@ -604,6 +611,7 @@ void CL_SetupIntermission (int n);
 // cl_parse.c
 //
 void CL_ParseServerMessage (void);
+void CL_PlayMapMusic (void);
 
 extern	int		cl_protocol;	/* protocol version used by the server */
 

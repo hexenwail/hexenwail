@@ -1322,8 +1322,9 @@ void GolemBPain(void)
 float GolemCheckSolidGround( void )
 {
 	vector p1, p2, p3, p4, destin;
-	float numSolid = 4;
+	float numSolid;
 
+	numSolid = 4;
 	makevectors(self.angles);
 
 	p1 = self.origin + (v_forward * (self.size_y * 0.8));

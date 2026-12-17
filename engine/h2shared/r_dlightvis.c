@@ -212,9 +212,9 @@ static qboolean DV_LightPVS (const vec3_t org, byte *row)
 
 	if (leaf->contents == CONTENTS_SOLID || leaf->contents == CONTENTS_SKY)
 		return false;
-	/* Mod_LeafPVS's buffer is MAX_MAP_LEAFS/8 bytes, a byte short of a row
-	 * when numleafs is within 7 of the limit: what it cannot hold is visible */
-	n = q_min (dv_pvsrow, MAX_MAP_LEAFS / 8);
+	/* Mod_LeafPVS's buffer is (MAX_MAP_LEAFS+7)/8 bytes, a whole row for
+	 * MAX_MAP_LEAFS leafs: what it cannot hold is visible */
+	n = q_min (dv_pvsrow, (MAX_MAP_LEAFS + 7) / 8);
 	memcpy (row, Mod_LeafPVS (leaf, cl.worldmodel), n);
 	memset (row + n, 0xff, dv_pvsrow - n);
 	return true;

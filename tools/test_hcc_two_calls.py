@@ -44,7 +44,17 @@ initialised in its declaration, the "= #1" builtin form, dhcc's "alias",
 and a parameter or local named like a same-typed global.  That last is
 still the global, as Raven's compiler had it (kept so existing source
 compiles as before), so the compiler must warn: a case can require a
-warning naming a definition ("warns NAME").
+warning naming a definition ("warns NAME").  Such a parameter still takes
+its slot, or later parameters shift, and a vector whose component name is
+taken is refused (jsHexen2-hcc's e89afbc found the shift).
+
+RETURN and the OP_CALLn argument copies read three words whatever the
+operand's type, so the interpreter refuses one that runs past the globals
+(jsHexen2-hcc's a708f3b; hcc's ReserveGlobalTail, #120, pads for it).
+
+An assignment's value is the value assigned, even when a later argument
+or operand writes its variable again (#782, the asg_* cases), and an
+assignment in a precache call still puts its name in files.dat.
 
 Usage:
   test_hcc_two_calls.py COMPILER [--dhcc]
@@ -119,6 +129,11 @@ class VM:
     def setf(self, o, v):
         self.g[o] = struct.unpack("<i", struct.pack("<f", v))[0]
 
+    def cstate(self, start, end):
+        """OP_CSTATE, the [++ a .. b] frame cycle: needs the frame and
+        think fields by name, which a subclass knows."""
+        raise VMError("opcode CSTATE is not implemented")
+
     def v(self, o):
         return [self.f(o + i) for i in range(3)]
 
@@ -128,6 +143,13 @@ class VM:
 
     def s(self, o):
         return self.p.string(self.g[o])
+
+    def wide(self, pc, o):
+        """RETURN and the OP_CALLn argument copies read three words
+        whatever the type; a slice past the end would quietly shorten."""
+        if not 0 <= o <= len(self.g) - 3:
+            raise VMError("statement %d reads globals %d..%d of %d"
+                          % (pc, o, o + 2, len(self.g)))
 
     def builtin(self, num):
         if num == 1:                    # entity(float n) num_ent
@@ -166,10 +188,13 @@ class VM:
             f, setf, v, setv = self.f, self.setf, self.v, self.setv
             pc += 1
             if n in ("RETURN", "DONE"):
+                self.wide(pc - 1, a)
                 self.g[OFS_RETURN:OFS_RETURN + 3] = self.g[a:a + 3]
                 return
             if n.startswith("CALL"):
                 argc = int(n[4:])
+                for o in (b, c)[:argc]:
+                    self.wide(pc - 1, o)
                 if argc >= 2:
                     self.g[OFS_PARM0 + 3:OFS_PARM0 + 6] = self.g[c:c + 3]
                 if argc >= 1:
@@ -220,8 +245,32 @@ class VM:
             # f op= f on a global: b is the target, no result.
             elif n in ("ADDSTORE_F", "SUBSTORE_F"):
                 setf(b, f32(f(b) + f(a) if n == "ADDSTORE_F" else f(b) - f(a)))
+            elif n in ("MULSTORE_F", "DIVSTORE_F"):
+                setf(b, f32(f(b) * f(a) if n == "MULSTORE_F" else f(b) / f(a)))
+            # v op= v and v *= f, word by word as pr_exec.c.
+            elif n in ("ADDSTORE_V", "SUBSTORE_V"):
+                for i in range(3):
+                    setf(b + i, f32(f(b + i) + f(a + i) if n == "ADDSTORE_V"
+                                    else f(b + i) - f(a + i)))
+            elif n == "MULSTORE_V":
+                for i in range(3):
+                    setf(b + i, f32(f(b + i) * f(a)))
             elif n in ("EQ_E", "NE_E"):
                 setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_E")))
+            elif n in ("EQ_FNC", "NE_FNC"):
+                setf(c, float((self.g[a] == self.g[b]) == (n == "EQ_FNC")))
+            # x (+) f and x (-) f: b is the target, no result.
+            elif n in ("BITSET", "BITCLR"):
+                x, m = int(f(b)), int(f(a))
+                setf(b, float(x | m if n == "BITSET" else x & ~m))
+            elif n in ("BITSETP", "BITCLRP"):
+                ptr = self.g[b]
+                key = self.ent(ptr >> PTR_SHIFT, ptr & ((1 << PTR_SHIFT) - 1))
+                x = int(struct.unpack("<f", struct.pack(
+                    "<i", self.ents.get(key, 0)))[0])
+                m = int(f(a))
+                self.ents[key] = struct.unpack("<i", struct.pack(
+                    "<f", float(x | m if n == "BITSETP" else x & ~m)))[0]
             elif n == "ADD_F":
                 setf(c, f32(f(a) + f(b)))
             elif n == "SUB_F":
@@ -266,6 +315,10 @@ class VM:
                 setf(c, float(not f(a)))
             elif n == "NOT_V":
                 setf(c, float(not any(v(a))))
+            elif n in ("NOT_ENT", "NOT_FNC"):
+                # pr_exec.c: an entity is false when it is world (0), a
+                # function when it is null (0); both are raw ints here.
+                setf(c, float(self.g[a] == 0))
             elif n == "SWITCH_F":
                 switch = f(a)
                 pc += jump(b) - 1
@@ -300,6 +353,8 @@ class VM:
                                   for x, y in zip(v(a), v(b))])
             elif n == "THINKTIME":
                 self.thinks.append((self.g[a], f(b)))
+            elif n == "CSTATE":
+                self.cstate(f(a), f(b))
             else:
                 raise VMError("opcode %s is not implemented" % n)
         raise VMError("runaway loop")
@@ -448,14 +503,48 @@ def check_progdefs(compiler, work):
     return None
 
 
+# The precache lists (files.dat) come from the first argument of a call to
+# a function named precache_sound, precache_model or precache_file.  An
+# assignment there, or as the function called, must still name the
+# literal and the builtin (#782; jsHexen2-hcc e532c22 restored this after
+# its copies of assigned values had lost it).
+PRECACHE_SRC = (
+    "void end_sys_globals;\nvoid end_sys_fields;\n"
+    "void(string s) precache_sound = #1;\n"
+    "void(string s) precache_model = #2;\n"
+    "void(string s) f = {};\n"
+    "string snd = \"splash.wav\";\n"
+    "string mdl = \"thing.mdl\";\n"
+    "void() test = { local string x;\n"
+    "\t(f = precache_sound)(x = snd);\n"
+    "\tprecache_model(x = mdl);\n"
+    "};\n")
+PRECACHE_WANT = "1\n1 splash.wav\n1\n1 thing.mdl\n0\n"
+
+
+def check_precache(compiler, work):
+    src = Path(work) / "precache"
+    src.mkdir()
+    (src / "progs.src").write_text("../precache.dat\n\ncase.hc\n")
+    (src / "case.hc").write_text(PRECACHE_SRC)
+    r = subprocess.run([compiler, "-src", str(src)], capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        return "does not compile: " + (r.stdout + r.stderr)[-200:]
+    got = (src / "files.dat").read_text()
+    if got != PRECACHE_WANT:
+        return "files.dat is %r, want %r" % (got, PRECACHE_WANT)
+    return None
+
+
 PR_EXEC = ROOT / "engine/h2shared/pr_exec.c"
 
 
 def check_storep_model():
     """hcc_share_check.py and hcc_liveoracle.py take each statement's
     writes from hcc_liveoracle.rw().  For the *STOREP_V opcodes those must
-    be the words of c that pr_exec.c writes: MULSTOREP_V writes c[0] three
-    times and leaves c[1] and c[2] alone."""
+    be the words of c that pr_exec.c writes, read from its source: all
+    three for each (MULSTOREP_V wrote c[0] three times until #818)."""
     from hcc_liveoracle import rw
     src = PR_EXEC.read_text()
     for name in ("MULSTOREP_V", "ADDSTOREP_V", "SUBSTOREP_V"):
@@ -520,6 +609,11 @@ def main(argv):
         ran += 1
         err = check_progdefs(compiler, work)
         print("%-24s %s" % ("progdefs_field_parms", "ok" if err is None else
+                            "BAD: " + err))
+        failed += err is not None
+        ran += 1
+        err = check_precache(compiler, work)
+        print("%-24s %s" % ("precache_assigned", "ok" if err is None else
                             "BAD: " + err))
         failed += err is not None
     if dhcc:

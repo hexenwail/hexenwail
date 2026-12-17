@@ -52,6 +52,7 @@ extern const int	color_offsets[MAX_PLAYER_CLASS];
 /* Renderer-policy cvars shared with the WebGL2 build (r_soft_web.c). */
 extern cvar_t	gl_missile_glows;
 extern cvar_t	gl_torch_dlight;
+extern cvar_t	r_dlight_model_list;
 extern cvar_t	gl_flashintensity;
 extern cvar_t	gl_extra_dynamic_lights;
 extern cvar_t	r_scale;
@@ -100,10 +101,33 @@ void Sky_LoadSkyBox (const char *name);
 
 /* Implemented by draw_soft_web.c; called once from Draw_Init(). */
 void Draw_SoftWebInit (void);
+void Draw_SoftConsolePic (const qpic_t *pic, int lines);
 
-/* Does pixel (x, y) survive the current Draw_SetCharacterAlpha?  The same
- * ordered stipple Draw_AlphaPic uses, for glyph paths that write the
- * framebuffer directly (draw.c's Draw_BigCharacter).  GitHub #171. */
-qboolean Draw_CharacterPixelPasses (int x, int y);
+/* draw.c: re-apply scr_conchars_yellow to the loaded charset. */
+void Draw_RefreshCharset (void);
+
+/* Use the same screen-aligned 4x4 stipple for pictures, fills and glyphs.
+ * Convert alpha to the number of surviving pixels once per draw state. */
+static inline int Stipple_Threshold (float alpha)
+{
+	if (alpha >= 1.0f)
+		return 16;
+	if (alpha <= 0.0f)
+		return 0;
+	return (int)(alpha * 16.0f + 0.5f);
+}
+
+static inline qboolean Stipple_Passes (int x, int y, int threshold)
+{
+	static const byte stipple4x4[16] =
+	{
+		 0,  8,  2, 10,
+		12,  4, 14,  6,
+		 3, 11,  1,  9,
+		15,  7, 13,  5
+	};
+
+	return stipple4x4[((y & 3) << 2) | (x & 3)] < threshold;
+}
 
 #endif	/* __HX2_SOFT_WEB_H */

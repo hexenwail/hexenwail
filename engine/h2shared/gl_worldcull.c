@@ -30,6 +30,7 @@
 #include "gl_postprocess.h"
 #include "gl_fbo.h"	/* the Hi-Z depth resolve, through the seam (#340 P5a-1) */
 #include "gl_compute.h"	/* dispatch, barriers, readback, program deletes (#340 P5a-1) */
+#include "gl_texteff.h"	/* R_TextEff_BindWorldTexture (#809) */
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU (), the CullParams mirror, the stats readback (#340 P5c) */
 #define WC_GPU()	R_GPU ()
@@ -1508,6 +1509,9 @@ void R_DrawWorldCulled (void)
 		/* Bind diffuse texture + matching fullbright mask (uhexen2-sjvf) */
 		R_BindTextureSlot (0, t->gl_texturenum);
 		R_BindTextureSlot (2, t->gl_fb_texturenum ? t->gl_fb_texturenum : gl_null_fb_texture);
+		/* and the texture's jsHexen2 shine and overlay (#809) */
+		if (r_texeff_live)
+			R_TextEff_BindWorldTexture (t);
 
 		/* Issue indirect draw for this bucket */
 		R_DrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT,

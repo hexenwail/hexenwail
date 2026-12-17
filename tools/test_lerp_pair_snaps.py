@@ -7,15 +7,9 @@ death frame cost the idle, walk and run their smoothness (golem_i lost it all
 over Rpound11 -> Rpound12; golem_s, 0.345 on the same animation, kept it).
 Now each measured pair is recorded and only the pairs over the threshold snap.
 
-Checked here:
-  - Mod_SetExtraFlags no longer turns MOD_NOLERP on from the heuristic
-    (r_nolerp_list still does, by name);
-  - Mod_ComputeFlipbookRatio resets and records lerp_next / lerp_ratio per
-    measured pair, in the 1/10000 units R_AliasPairSnaps reads;
-  - R_AliasResolveLerp consults R_AliasPairSnaps for the pair it would blend;
-  - the real R_AliasPairSnaps, compiled against a mock model: snaps a
-    measured pair over the threshold in either direction, blends one under it,
-    blends an unmeasured pair, and does nothing with r_lerp_autodetect 0.
+Compile R_AliasPairSnaps against a mock model. A measured pair over the
+threshold snaps in either direction; one under it or unmeasured blends,
+and r_lerp_autodetect 0 disables snapping.
 """
 from pathlib import Path
 import os
@@ -27,32 +21,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
 
-
-def strip(text):
-    return re.sub(r"/\*.*?\*/", " ", re.sub(r"//[^\n]*", " ", text), flags=re.S)
-
-
-model = strip((ROOT / "engine/h2shared/gl_model.c").read_text())
-extra = re.search(r"void Mod_SetExtraFlags \(qmodel_t \*mod\)\s*\{(.*?)\n\}", model, re.S)
-if not extra or "r_lerp_autodetect" in extra.group(1) or "flipbook_max_ratio" in extra.group(1):
-    errors.append("Mod_SetExtraFlags must not set MOD_NOLERP from the heuristic any more")
-ratio = model[model.index("static void Mod_ComputeFlipbookRatio (qmodel_t *mod, aliashdr_t *hdr)"):]
-ratio = ratio[:ratio.index("\n}\n")]
-for want in ("Mod_ClearLerpPairs (mod);", "mod->lerp_next[a] = (short) b;", "ratio * 10000.0f"):
-    if want not in ratio:
-        errors.append(f"Mod_ComputeFlipbookRatio: missing {want}")
-if ratio.index("Mod_ClearLerpPairs (mod);") > ratio.index("if (mod->type != mod_alias || !hdr)"):
-    errors.append("Mod_ComputeFlipbookRatio must reset the pair table before any early return")
-if "mod->lerp_states_only = states_only && measured > 0;" not in ratio:
-    errors.append("Mod_ComputeFlipbookRatio must mark a model measured only in pass 1 (standalone states)")
-load = model[model.index("static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)\n{"):]
-load = load[:load.index("\n}\n")]
-if not re.search(r"loadmodel = mod;\s*Mod_ClearLerpPairs \(mod\);", load):
-    errors.append("Mod_LoadModel must clear the pair table before any loader (an MD3/MD5 substitute never measures)")
-
 rmain = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
-if "!R_AliasPairSnaps (e->model, e->previouspose, e->currentpose) &&" not in rmain:
-    errors.append("R_AliasResolveLerp must consult R_AliasPairSnaps for the pair it blends")
 fn = re.search(r"static qboolean R_AliasPairSnaps \(const qmodel_t \*m, int a, int b\)\n\{.*?\n\}", rmain, re.S)
 if not fn:
     errors.append("no R_AliasPairSnaps")

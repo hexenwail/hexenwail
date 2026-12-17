@@ -587,8 +587,8 @@ the latch thereafter, so `changelevel` and savegame loads cannot move it.
 *New game* means `Host_Map_f`, which exists twice: `engine/hexen2/host_cmd.c`
 for the client and `engine/hexen2/server/host_cmd.c` for `h2ded`. Until #737
 only the client's latched, so a dedicated server followed the cvar at every
-`changelevel` and load; both latch now, and `tools/test_gamecode_latch.py`
-pins it (`tools/gamecode-latch-check.sh` shows it on retail data). The
+`changelevel` and load; both latch now. `tools/gamecode-latch-check.sh`
+checks both on retail data. The
 `CVAR_ARCHIVE` objection does not survive: it is no longer a packaging decision
 leaking into the player's config, it is a player's own choice with a menu row.
 `-vanillaprogs` still outranks it outright, and stays command-line only.
@@ -657,7 +657,11 @@ once per map spawn.
 | anything else | as `1` | as `1` |
 
 [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs), unmodified, built
-with its own compiler (`flake.nix :: gamecode-jshexen2`, `jshexen2-hcc`). Unlike
+with upstream's compiler (`flake.nix :: gamecode-jshexen2`, `jshexen2-hcc`),
+the same pinned compiler that has built our own `h2` and `portals` images since
+#796. The compiler is the same; the source differs, and so do the flags: our
+`portals` is built with `-oi -on`, the variant with upstream's plain
+`-name Progs.src`. Unlike
 `0`–`2` this one names an author, because choosing whose code runs is the
 point of it.
 
@@ -710,7 +714,9 @@ point of it.
   entity state. The latch still keeps a campaign on the variant it began with.
 - **The audit (#162)** is recorded in `gamecode/README` under "The jsHexen2
   variant": the image is byte-identical to upstream's own compiler output,
-  and the build pins its sha256.
+  and the build pins its sha256. A `jshexen2-hcc` bump now moves four pinned
+  images, this one and `packages.gamecode`'s three, and needs one audit
+  covering all of them.
 
 ## Bundle location
 
@@ -932,10 +938,10 @@ it could **override the player**, 10–11 ways it could **degrade badly**, and
    unknown field produces `Con_Printf ("'%s' is not a field\n", ...)`
    (`pr_edict.c :: ED_ParseEdict()`) and is skipped, not a failure; `SAVEGAME_VERSION` is
    unchanged (`quakedef.h :: SAVEGAME_VERSION`, currently 5); and the `h2` tree deliberately
-   omits `-oi`/`-on` for exactly this reason (`flake.nix`, `packages.gamecode`'s `buildPhase` — the two `h2` `hcc` lines).
+   omits `-oi`/`-on` for exactly this reason (`flake.nix`, `packages.gamecode`'s `buildPhase` — the two `h2` `jshexen2-hcc` lines).
 
    *Aggravating*: the `portals` tree **is** built with `-oi -on`
-   (`flake.nix`, `packages.gamecode`'s `buildPhase` — the `portals` `hcc` line). The portals cross-load is therefore the one to test, and
+   (`flake.nix`, `packages.gamecode`'s `buildPhase` — the `portals` `jshexen2-hcc` line). The portals cross-load is therefore the one to test, and
    the one most likely to warn.
 
 9. **Demo playback across a progs change.** Demos replay recorded network
@@ -1221,11 +1227,10 @@ reasonable, and each is wrong for a reason recorded above.
   gamecode into the engine's input hash and makes every `.hc` edit rebuild the
   entire toolchain — the exact outcome `gamecodeSrc` was written to prevent.
 
-- **Never ship `hw` or `siege` progs in the bundle.** No retail HexenWorld
-  bytecode exists to compare them against and this fork builds no HexenWorld
-  engine (`flake.nix`, and `uhexen2-nr9l`). Gate the whole feature
-  `#if !defined(H2W)` so this stays true by construction rather than by the
-  packaging script's choice of filenames.
+- **Keep `hwprogs.dat` out of the player bundle.** HexenWorld clients
+  use the HW and Siege string tables; only the server runs the bytecode.
+  `.#hwsv-bundled` has a separate, fallback-only base image. Siege is an
+  explicit mod install. See the [#167 decision](GAMECODE.md#hexenworld-and-siege).
 
 ## Prerequisites
 

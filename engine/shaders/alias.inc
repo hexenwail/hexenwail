@@ -50,7 +50,8 @@ FRAG_UBO(1) uniform AliasFrag {
     highp vec4 u_afwarp;        /*  96  xy liquid warp (amplitude, time), z span cell */
     highp vec4 u_afmaterial;    /* 112  xyz normal-map and gloss intensity, gloss exponent */
     highp vec4 u_aflightdir;    /* 128  xyz model light direction, in v_matpos's frame */
-};                              /* 144 bytes */
+    highp vec4 u_afchrome;      /* 144  jsHexen2 TextEff chrome (#809): x 2 * strength, 0 = off */
+};                              /* 160 bytes */
 
 #define u_lightview       u_aflightview
 #define u_lightgrid_xy    u_afgrid
@@ -59,6 +60,7 @@ FRAG_UBO(1) uniform AliasFrag {
 #define u_spans           u_afwarp.z
 #define u_alias_material  u_afmaterial.xyz
 #define u_alias_lightdir  u_aflightdir.xyz
+#define u_alias_chrome    u_afchrome.x
 #endif  /* UNIFORMS_FRAG */
 
 #ifdef UNIFORMS_VERT
@@ -75,12 +77,19 @@ VERT_UBO(1) uniform AliasVert {
     highp mat4 u_avlightview;   /*   0  world -> eye, no entity transform (froxel grid) */
     highp vec4 u_avshade;       /*  64  xyz model-space shade vector, w fullbright pass */
     highp vec4 u_avlight;       /*  80  rgb light (tint and scale folded in), a entity alpha */
-};                              /*  96 bytes */
+    highp vec4 u_avchrome;      /*  96  TextEff chrome (#809), sskeletal_vert's: xyz the eye in
+                                 *      model space, w uv scale */
+    highp vec4 u_avchromed;     /* 112  xy the uv drift, z 1 = the entity has chrome */
+};                              /* 128 bytes */
 
 #define u_lightview       u_avlightview
 #define u_shadevector     u_avshade.xyz
 #define u_fullbright      u_avshade.w
 #define u_lightcolor      u_avlight
+#define u_chrome_eye      u_avchrome.xyz
+#define u_chrome_scale    u_avchrome.w
+#define u_chrome_drift    u_avchromed.xy
+#define u_chrome_on       u_avchromed.z
 #endif  /* UNIFORMS_VERT */
 
 #endif /* ALIAS_INC */

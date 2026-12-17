@@ -6,7 +6,9 @@
 #
 # One binary per arm, because cmd.c really differs per target:
 #
-#   client         -DGLQUAKE            the listing surface exists
+#   client         -DGLQUAKE            the listing surface exists, and the
+#                                       music-type engine defaults (#786)
+#   client-nosound -DGLQUAKE -D_NO_SOUND  listing surface, no music defaults
 #   serveronly     -DSERVERONLY         it does not; no H2W arm either
 #   h2w            -DH2W -DSERVERONLY   the NULL-handler diagnostic
 #
@@ -108,6 +110,7 @@ run_arm() {
 }
 
 run_arm client -DGLQUAKE
+run_arm client-nosound -DGLQUAKE -D_NO_SOUND
 run_arm serveronly -DSERVERONLY
 run_arm h2w -DH2W -DSERVERONLY
 

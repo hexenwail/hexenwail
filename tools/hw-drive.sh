@@ -33,9 +33,9 @@
 #
 # Traps worth knowing:
 #   - hwsv refuses the demo data ("You must have the HexenWorld data
-#     installed").  BASEDIR needs retail data1/pak0.pak + pak1.pak and
-#     hw/pak4.pak.  hw/hwprogs.dat comes from the gamedir if it has one,
-#     else from beside the engine: an ENGINE from .#hwsv-bundled carries it.
+#     installed").  BASEDIR needs retail data1/ and hw/ archives (PAK or
+#     PK3).  An installed hw/hwprogs.dat wins; a SERVER from .#hwsv-bundled
+#     carries it if absent.
 #   - hwsv prints nothing on a non-tty stdout, so it runs under `script` for a
 #     pty.  server.log is that pty's transcript.
 #   - The gamecode's cheat impulses return early when deathmatch or coop is
@@ -61,7 +61,7 @@ OUT=$1; shift
 [ -n "${STEPS:-}" ] && [ -f "$STEPS" ] || { echo "hw-drive: set STEPS= to a step file" >&2; exit 2; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-BASEDIR=${BASEDIR:-$HOME/hexen2}
+BASEDIR=${BASEDIR-$HOME/hexen2}
 SERVER=${SERVER:-./result-hwsv/bin/hwsv}
 MAP=${MAP:-demo1}
 PORT=${PORT:-26950}
@@ -71,11 +71,11 @@ JOIN=${JOIN:-15}
 TIMEOUT=${TIMEOUT:-600}
 
 command -v script >/dev/null 2>&1 || { echo "hw-drive: missing required tool: script" >&2; exit 3; }
-SERVER=$(readlink -f "$SERVER") || exit 3
+. "$HERE/../scripts/lib/hw-data.sh" || exit 3
+hw_require_data "$BASEDIR" || exit 3
 BASEDIR=$(readlink -f "$BASEDIR") || exit 3
 [ -x "$SERVER" ] || { echo "hw-drive: no hwsv at $SERVER (set SERVER=)" >&2; exit 3; }
-[ -f "$BASEDIR/hw/pak4.pak" ] || {
-  echo "hw-drive: no hw/pak4.pak under $BASEDIR -- hwsv needs retail data (set BASEDIR=)" >&2; exit 3; }
+SERVER=$(readlink -f "$SERVER") || exit 3
 
 rm -rf "$OUT"; mkdir -p "$OUT/srv"
 OUT=$(readlink -f "$OUT")
@@ -121,7 +121,11 @@ SPID=$!
 # of that just fails.
 i=0
 until grep -aq 'Building PHS' "$OUT/server.log" 2>/dev/null; do
-  kill -0 "$SPID" 2>/dev/null || { echo "hw-drive: hwsv exited early; see $OUT/server.log" >&2; exit 4; }
+  kill -0 "$SPID" 2>/dev/null || {
+    echo "hw-drive: hwsv exited early with BASEDIR=$BASEDIR; see $OUT/server.log" >&2
+    tail -30 "$OUT/server.log" >&2
+    exit 4
+  }
   i=$((i+1)); [ $i -le 60 ] || { echo "hw-drive: hwsv did not spawn $MAP in 30s; see $OUT/server.log" >&2; exit 4; }
   sleep 0.5
 done

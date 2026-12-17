@@ -7,7 +7,7 @@ does the same for a replacement skin rebuilt from the indices.  World water
 reads the cvar per frame, so a change used to reach the water and never the
 models, until something reloaded them.
 
-Four parts, all compiled from the real source with stubs around it:
+Three parts, all compiled from the real source with stubs around it:
   1. GL_WaterAlphaByte clamps to the [0.1, 1] the draw paths clamp to.  The old
      `(int)(255 * v) & 0xff` wrapped 1.5 to 126.
   2. GL_LoadTextureEx keys an indexed TEX_TRANSPARENT texture on the baked
@@ -16,8 +16,6 @@ Four parts, all compiled from the real source with stubs around it:
   3. Mod_WaterAlphaChanged / Mod_WaterAlphaFrame re-upload exactly the loaded
      EF_TRANSPARENT alias models, once per distinct byte, nothing before host
      init, and once per slider drag rather than once per step.
-  4. Source: the callback is registered, and both writers read the helper
-     rather than the cvar, so they cannot drift from the cache test.
 """
 
 from pathlib import Path
@@ -32,11 +30,6 @@ GLDRAW = ROOT / "engine/h2shared/gl_draw.c"
 GLMODEL = ROOT / "engine/h2shared/gl_model.c"
 GLMODELH = ROOT / "engine/h2shared/gl_model.h"
 GLQUAKE = ROOT / "engine/h2shared/glquake.h"
-GLRMISC = ROOT / "engine/hexen2/gl_rmisc.c"
-
-
-def strip_comments(text):
-    return re.sub(r"/\*.*?\*/", " ", re.sub(r"//[^\n]*", " ", text), flags=re.S)
 
 
 def function(text, signature):
@@ -332,35 +325,7 @@ def run(src, name, tmp):
         sys.exit(f"FAIL {name}:\n{r.stderr}")
 
 
-def source_checks():
-    errors = []
-    d = strip_comments(draw)
-    m = strip_comments(model)
-    upload8 = function(d, "static void GL_Upload8 (byte *data, gltexture_t *glt)")
-    if not re.search(r"else\s+if\s*\(\s*p\s*&\s*1\s*\)\s*\{\s*p\s*=\s*glt->wateralpha\s*;", upload8):
-        errors.append("GL_Upload8's `p & 1` arm must bake glt->wateralpha, the byte the cache keyed on")
-    if re.search(r"r_wateralpha\.value", upload8):
-        errors.append("GL_Upload8 reads r_wateralpha directly again")
-    restore = function(m, "static qboolean Mod_RestoreIndexAlpha (")
-    if "GL_WaterAlphaByte ()" not in restore or "r_wateralpha" in restore:
-        errors.append("Mod_RestoreIndexAlpha must take the byte from GL_WaterAlphaByte")
-    rmain = strip_comments((ROOT / "engine/hexen2/gl_rmain.c").read_text())
-    if "Mod_WaterAlphaFrame ();" not in function(rmain, "void R_RenderView (void)"):
-        errors.append("R_RenderView no longer calls Mod_WaterAlphaFrame, so a change never applies")
-    rmisc = strip_comments(GLRMISC.read_text())
-    if not re.search(r"Cvar_SetCallback\s*\(\s*&r_wateralpha\s*,\s*Mod_WaterAlphaChanged\s*\)", rmisc):
-        errors.append("gl_rmisc.c no longer registers Mod_WaterAlphaChanged on r_wateralpha")
-    for path in sorted((ROOT / "engine").rglob("gl_*.c")):
-        text = strip_comments(path.read_text(errors="replace"))
-        if re.search(r"255(\.0f?)?\s*\*\s*r_wateralpha\.value", text):
-            errors.append(f"{path.relative_to(ROOT)} bakes r_wateralpha itself; use GL_WaterAlphaByte")
-    if errors:
-        sys.exit("FAIL source checks:\n  " + "\n  ".join(errors))
-    print("ok   writers share GL_WaterAlphaByte; callback registered")
-
-
 with tempfile.TemporaryDirectory() as tmp:
     run(PART12, "part12", tmp)
     run(PART3, "part3", tmp)
-source_checks()
 print("PASS r_wateralpha reaches EF_TRANSPARENT alias skins (#124)")

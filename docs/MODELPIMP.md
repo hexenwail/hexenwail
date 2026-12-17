@@ -36,7 +36,7 @@ flames.
 
 | Field on `ref` | Meaning |
 |---|---|
-| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0 |
+| `model` | picks the shared `qmodel_t`. No model, no effect — the call returns 0. An empty name (`setmodel(e, "")`, `e.model = ""`) counts as no model, on the client and on `h2ded` alike (#798). So does a name this map never precached (`e.model = "models/x.mdl"` with no `precache_model`): both return 0, and the client adds nothing to its model table (#801) |
 | `spawnflags` | which effects to grant, and how far they reach (below) |
 | `flags` | trail / transparency bits OR-ed into the model's MDL flags |
 | `abslight` | glow alpha; `0` means 0.75 |
@@ -182,9 +182,9 @@ into a recycled edict slot that once held an entity the client saw stays dark.
 Map-placed controllers, and every controller after a savegame load, are not
 affected.
 
-A `pimpmodel` call that fails (no model, or one that will not load) clears the
-self-only orb and light, so a controller that re-pimps with a bad model loses
-both instead of keeping the last good call's.
+A `pimpmodel` call that fails (no model, or a name never precached) clears
+the self-only orb and light, so a controller that re-pimps with a bad model
+loses both instead of keeping the last good call's.
 
 `r_glowinfo` lists the orbs the last frame drew (entity number, effects, radius,
 colour, origin, model) and `r_dlightinfo` the live dynamic lights (key, radius,
@@ -230,11 +230,10 @@ assembled from several models rather than being one pimped prop. There is no
 spawnflag that can describe "these six models together are a lamp", because the
 flag lives on a model.
 
-Separately from `pimpmodel`, the engine carries a built-in group of models that
-cast a dynamic light — the `rflmtrch` / `cflmtrch` / `castrch` / `rometrch` /
-`egtorch` / `flame` family, assigned in `Mod_SetAliasModelExtraFlags`
-(`engine/h2shared/gl_model.c`). That group was hardcoded in C, so a mod could
-not join it.
+On both GL and software, the `rflmtrch` / `cflmtrch` / `castrch` / `rometrch` /
+`egtorch` / `eflmtrch` / `flame` families cast a dynamic light when used by
+a live entity. Most ordinary wall torches become static scenery instead.
+Give a wall torch a `targetname` to keep it live.
 
 `r_dlight_model_list` opens it up, on the same pattern as `r_nolerp_list`:
 
@@ -247,11 +246,10 @@ r_dlight_model_list "models/mylamp.mdl,models/mysconce.mdl"
   shipped changes.
 - **Whole names, case-insensitive**, exactly like `r_nolerp_list` —
   `models/mylamp.mdl`, not a prefix.
-- **Read at model load.** Set it from your mod's `autoexec.cfg`; changing it
-  mid-session takes effect on the next map load.
-- Entries get the built-in torch treatment, colour and `TORCH_STYLE` flicker
-  included. Per-model colour and radius remain the `misc_modelpimp` route —
-  this is the "make it a light" switch, not a lighting editor.
+- **Read at model load.** Set it from your mod's `autoexec.cfg`; a cached
+  model keeps its settings until it reloads.
+- Entries get the built-in torch light. Colour and the flickering glow
+  sprite are GL-only. For custom colour and radius, use `misc_modelpimp`.
 - `gl_torch_dlight 0` still switches the whole group off, built-in and listed
   alike.
 

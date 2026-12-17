@@ -2,7 +2,7 @@
  * models gl_model.c loads beside a .mdl): bone-weighted skinning, two poses
  * blended per draw.  Moved from gl_shader.c's sskeletal_vert (#450, slice S4
  * of the alias-family plan on that issue).  Linked with salias_frag.glsl by
- * skeletal, its affine twin skeletal_np, and both OIT variants.
+ * the skeletal programs, including the affine, chrome and OIT variants.
  *
  * DESKTOP ONLY.  The bone matrices arrive in a shader storage block, which is
  * GLSL ES 3.10, and the ES tier runs ES 3.00, so gl_shader.c never builds this
@@ -68,6 +68,16 @@ VERT_OUT(4) out highp vec3 v_matpos;
  * GL_ES around these, unlike salias_vert.glsl: this stage has no ES arm. */
 VERT_OUT(5) out highp vec3 v_eyepos;
 VERT_OUT(6) flat out float v_dlightscale;
+#ifdef TEXEFF
+/* The TextEff chrome uv (#809), jsHexen2's mapping from the skinned normal
+ * (texteff.inc ChromeUV), the eye in this model's space from C
+ * (R_TextEff_BindAliasChrome).  Read only where u_alias_chrome > 0. */
+VERT_OUT(7) TCQUAL out highp vec2 v_chromeuv;
+#endif
+
+#ifdef TEXEFF
+#include "texteff.inc"
+#endif
 
 invariant gl_Position;
 
@@ -115,6 +125,13 @@ void main() {
     v_matpos = eyepos.xyz;
     v_eyepos = eyepos.xyz;
     v_dlightscale = u_alias_dlight;
+#ifdef TEXEFF
+    /* Only for a chrome entity: off, the stage does no chrome ALU, and a
+     * cleared eye at a vertex on the origin cannot NaN.  */
+    v_chromeuv = vec2(0.0);
+    if (u_chrome_on > 0.5)
+        v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, u_chrome_scale, u_chrome_drift);
+#endif
     gl_Position = u_mvp * vec4(skinned_pos, 1.0);
     VK_FLIP_Y()
 }

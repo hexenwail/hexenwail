@@ -228,6 +228,8 @@ static void LexString (void)
 			strcpy(pr_immediate_string, pr_token);
 			return;
 		}
+		if (len >= (int)sizeof(pr_token) - 1)
+			PR_ParseError("string literal too long");
 		pr_token[len] = c;
 		len++;
 	} while (1);
@@ -1105,6 +1107,8 @@ type_t *PR_ParseType (void)
 		{
 			do
 			{
+				if (newtype.num_parms >= MAX_PARMS)
+					PR_ParseError("more than %d parameters", MAX_PARMS);
 				type = PR_ParseType();
 				name = PR_ParseName();
 				strcpy (pr_parm_names[newtype.num_parms], name);

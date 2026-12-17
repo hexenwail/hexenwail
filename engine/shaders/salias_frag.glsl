@@ -4,8 +4,8 @@
  * Moved from gl_shader.c's salias_frag (#450, slice S2 of the alias-family
  * plan on that issue).
  *
- * Linked by all ten alias-family programs: alias, alias_np, both OIT twins,
- * skeletal x4 and alias_instanced x2.  The vertex stages are salias_vert.glsl,
+ * Linked by the immediate, skeletal and instanced alias programs and
+ * their variants. The vertex stages are salias_vert.glsl,
  * sskeletal_vert.glsl and salias_inst_vert.glsl (#450 S1, S4, S3); all three
  * fill the varyings below by name (the plain arm of FRAG_IN emits no
  * location) and, for SPIR-V, by location.
@@ -58,6 +58,10 @@ FRAG_TEX(1) uniform highp sampler2D u_soft_depth;
  * for the instanced one.  See R_AliasMaterialLightDir. */
 FRAG_TEX(2) uniform sampler2D u_texture3;
 FRAG_TEX(3) uniform sampler2D u_texture4;
+/* The jsHexen2 TextEff caustic frame (#808), unit TEXEFF_CAUSTIC_TMU, the
+ * world stages' u_caustictex; a white sentinel when the pack has none.  Both
+ * tiers. */
+FRAG_TEX(4) uniform sampler2D u_caustictex;
 
 FRAG_IN(0) TCQUAL in vec2 v_texcoord;
 FRAG_IN(1) in vec4 v_color;
@@ -70,6 +74,12 @@ FRAG_IN(3) in vec2 v_worldxy;
  * unconditionally by all three vertex shaders, each in its own native frame.
  * uhexen2-4kcb. */
 FRAG_IN(4) in highp vec3 v_matpos;
+#ifdef TEXEFF
+/* The chrome map's uv (#809), jsHexen2's per-vertex sphere-ish mapping
+ * (texteff.inc ChromeUV): the CPU's for the immediate path, sskeletal_vert's
+ * own. Interpolate it like the skin, including on the affine twins. */
+FRAG_IN(7) TCQUAL in highp vec2 v_chromeuv;
+#endif
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only: the
  * ES tier has no SSBO and no compute pass to fill the grid, and an `in` with no
@@ -80,11 +90,26 @@ FRAG_IN(5) in highp vec3 v_eyepos;
 FRAG_IN(6) flat in float v_dlightscale;
 /* u_lightgrid: lightgrid.inc, after the samplers under VULKAN (#340 P7c) */
 /* The dynamic-light cube shadow maps (#97, P4; dlshadow.inc). */
-FRAG_TEX(4) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
+#endif
+/* The jsHexen2 TextEff chrome map (#809), unit TEXEFF_SHINY_TMU, Shinymodel
+ * or Shinymodel2.  Only in the TEXEFF variant (gl_shader.c GLSL_TEXEFF),
+ * which R_AliasProgram picks for a chromed entity alone, so every other draw
+ * runs the stage as it was.  Both tiers; after the desktop block, so the
+ * Vulkan numbering stays dense. The OIT moment samplers follow it. */
+#ifdef TEXEFF
+FRAG_TEX(6) uniform sampler2D u_chrometex;
 #endif
 
+#ifdef WATER_REFLECTION
+FRAG_TEX(6) uniform sampler2D u_watertex;
+#endif
 #ifdef OIT
-#define OIT_TEX0 5
+#if defined(TEXEFF) || defined(WATER_REFLECTION)
+#define OIT_TEX0 7
+#else
+#define OIT_TEX0 6
+#endif
 #define OIT_UBO 2
 #include "oit.inc"
 #else
@@ -96,7 +121,11 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "material.inc"
 #ifndef GL_ES
-#define LIGHTGRID_SSBO_SLOT 6
+#if defined(TEXEFF) || defined(WATER_REFLECTION)
+#define LIGHTGRID_SSBO_SLOT 8
+#else
+#define LIGHTGRID_SSBO_SLOT 7
+#endif
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
 #include "dlshadow.inc"
@@ -125,14 +154,20 @@ void main() {
 #else
     vec4 tex = texture(u_texture0, uv);
 #endif
+    vec4 tint = v_color;
+#ifdef WATER_REFLECTION
+    /* Unlit liquid, same GL_ImmWaterVertex packing as sworld_frag. */
+    vec3 reflection = texture(u_watertex, v_color.gb).rgb;
+    tint.gb = tint.rr;
+#endif
 #ifndef GL_ES
-    vec3 lit = v_color.rgb;
+    vec3 lit = tint.rgb;
     if (v_dlightscale > 0.0) lit = ClusteredAliasDlight(lit, v_eyepos, v_dlightscale);
-    vec4 color = vec4(tex.rgb * lit, tex.a * v_color.a);
+    vec4 color = vec4(tex.rgb * lit, tex.a * tint.a);
 #else
     /* Exactly the desktop arm with the grid off, so the tiers stay provably
      * identical when the path is not in use. */
-    vec4 color = tex * v_color;
+    vec4 color = tex * tint;
 #endif
     /* Material maps on the skin (uhexen2-4kcb).  Uniform-static branch, so a
      * model with no _norm/_bump/_gloss sidecar -- or r_materialmaps 0, or any
@@ -146,16 +181,32 @@ void main() {
      * already discarded.  Sampling after the discard draws dark outlines along
      * every cutout edge (Ironwail 017fdd2). */
     vec3 matspec = vec3(0.0);
+    /* The caustic light, fetched here, before the discard, for the reason
+     * the material maps below are (a TextEff frame is a texture read). */
+    vec3 causttex = vec3(0.5);
+    float c = 0.0;
+    if (u_alias_caustics.x > 0.0) {
+        if (u_caustics_tex.x > 0.0)
+            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+        else
+            c = Caustics(v_worldxy, u_alias_caustics.y);
+    }
+#ifdef TEXEFF
+    /* The chrome (#809), fetched before the discard with the rest. */
+    vec3 chrome = vec3(1.0);
+    if (u_alias_chrome > 0.0)
+        chrome = texture(u_chrometex, v_chromeuv).rgb * u_alias_chrome;
+#endif
     if (u_alias_material.x > 0.0 || u_alias_material.y > 0.0) {
         vec4 m = MaterialShadeDir(u_texture3, u_texture4, uv, v_matpos,
                                   u_alias_lightdir,
                                   u_alias_material.xy, u_alias_material.z);
         /* Weight the highlight by the light that reaches the model, not by
          * the shaded colour, so a bright skin does not get a brighter
-         * highlight than a dark one under the same lamp.  v_color.rgb is this
+         * highlight than a dark one under the same lamp.  tint.rgb is this
          * path's analogue of the lightmap sworld_frag weights by: the static
          * light with shadedots and the entity tint already folded in. */
-        matspec = m.yzw * v_color.rgb;
+        matspec = m.yzw * tint.rgb;
         color.rgb *= m.x;
     }
     /* uhexen2-khsa r20: revert r15's threshold gate.  r15 only ran the
@@ -170,15 +221,28 @@ void main() {
     /* Added rather than multiplied, and after the alpha test, exactly where
      * sworld_frag adds its own.  uhexen2-4kcb. */
     color.rgb += matspec;
+#ifdef WATER_REFLECTION
+    color.rgb *= 1.0 + reflection;
+#endif
+#ifdef TEXEFF
+    /* jsHexen2's chrome pass blended its map over the finished model at
+     * 2 * strength (DST_COLOR, SRC_COLOR), so it multiplies everything the
+     * model shows, here at the same point.  u_alias_chrome is 2 * strength. */
+    if (u_alias_chrome > 0.0)
+        color.rgb *= chrome;
+#endif
     /* Underwater caustics, same formula and same pre-fog position in the chain
      * as sworld_frag so a model and the floor it stands on receive the
      * identical highlight band.  v_worldxy is world space on every vertex
      * shader that links against this fragment shader.  Gated by
      * u_alias_caustics.x, which C leaves at 0 for every non-alias batch that
-     * shares this program.  uhexen2-0gn3. */
+     * shares this program.  uhexen2-0gn3.  A TextEff frame modulates around
+     * its mean instead, as sworld_frag's does (#808). */
     if (u_alias_caustics.x > 0.0) {
-        float c = Caustics(v_worldxy, u_alias_caustics.y);
-        color.rgb += color.rgb * c * u_alias_caustics.x;
+        if (u_caustics_tex.x > 0.0)
+            color.rgb *= CausticsModulate(causttex, u_alias_caustics.x);
+        else
+            color.rgb += color.rgb * c * u_alias_caustics.x;
     }
     float fogfac = u_fog_density * v_fogdist;
     float fog = exp(-fogfac * fogfac);

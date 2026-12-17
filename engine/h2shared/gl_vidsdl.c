@@ -48,6 +48,7 @@
 #include "gl_pipeline.h"
 #include "gl_vbo.h"
 #include "gl_uniforms.h"
+#include "gl_texteff.h"		/* R_TextEff_Apply after the static rebuild (#808) */
 #include "gl_sky.h"		/* Sky_ContextLost/Restored across the context teardown */
 #include "filenames.h"
 #ifdef USE_SDL_GPU
@@ -1591,12 +1592,19 @@ player is looking at.  Host_Game_f queues the unlock behind the exec.
 void VID_Lock (void)
 {
 	vid_locked = true;
+	/* The incoming config.cfg carries its own r_renderer too, maybe one
+	 * saved before the choice was shared between gamedirs (rg_device.c,
+	 * RG_RENDERER_FILE).  The renderer belongs to the machine, not the mod,
+	 * so it is held as well, and that copy can neither move it nor be
+	 * saved over the shared one. */
+	Cvar_LockVar ("r_renderer");
 }
 
 static void VID_Unlock_f (void)
 {
 	VID_SyncCvars ();
 	vid_locked = false;
+	Cvar_UnlockVar ("r_renderer");
 }
 
 /* Apply vsync setting, falling back from adaptive to normal if needed */
@@ -1938,9 +1946,34 @@ void VID_ShiftPalette (const unsigned char *palette)
 }
 
 
-/* Program creation (R_Program_Create) is in gl_shader.c */
+static const char *GL_ContextString (GLenum name)
+{
+	const char *value = (const char *)glGetString_fp (name);
+	return value ? value : "(unknown)";
+}
+
+static void GL_LogContext (void)
+{
+	gl_vendor = GL_ContextString (GL_VENDOR);
+	gl_renderer = GL_ContextString (GL_RENDERER);
+	gl_version = GL_ContextString (GL_VERSION);
+	Con_SafePrintf ("GL_VENDOR: %s\n", gl_vendor);
+	Con_SafePrintf ("GL_RENDERER: %s\n", gl_renderer);
+	Con_SafePrintf ("GL_VERSION: %s\n", gl_version);
+}
 
 #ifndef USE_GLES
+/* On Windows only the Sys_Error text reaches the error dialog. */
+static void GL_ContextError (const char *reason)
+{
+	Sys_Error ("%s\nOpenGL 4.3 compatibility profile required.\n"
+		   "GL_VERSION: %s\nGL_VENDOR: %s\nGL_RENDERER: %s\n"
+		   "Check your graphics driver and any -gllibrary override.\n"
+		   "Include qconsole.log (-condebug) in your report.",
+		   reason, gl_version, gl_vendor, gl_renderer);
+}
+
+/* Program creation (R_Program_Create) is in gl_shader.c */
 static void GL_LoadFunctionPointers (void)
 {
 	/* On desktop GL, dynamically load function pointers */
@@ -2053,7 +2086,7 @@ static void GL_LoadFunctionPointers (void)
 	    !glCreateProgram_fp || !glAttachShader_fp || !glLinkProgram_fp ||
 	    !glUseProgram_fp || !glGetUniformLocation_fp || !glUniform1i_fp)
 	{
-		Sys_Error("Required GL 4.3 shader functions not found");
+		GL_ContextError ("Required GL 4.3 shader functions not found");
 	}
 }
 #endif /* !USE_GLES */
@@ -2108,19 +2141,39 @@ static qboolean GL_OpenLibrary (const char *name)
 #endif	/* GL_DLSYM */
 
 
-#ifdef GL_DLSYM
+#if defined(GL_DLSYM) && !defined(USE_GLES)
 static void GL_Init_Functions (void)
 {
-#define GL_FUNCTION(ret, func, params)				\
-    do {							\
-	func##_fp = (func##_f) SDL_GL_GetProcAddress(#func);	\
-	if (func##_fp == NULL)					\
-		Sys_Error("%s not found in GL library", #func);	\
+	int major, minor;
+
+	/* Windows exports only GL 1.1 from opengl32.dll. Identify the actual
+	 * context before looking up anything that needs driver dispatch (#833).
+	 * GL_MAJOR_VERSION and the GLSL string aren't legal on a 1.1 context. */
+	gl_version = gl_vendor = gl_renderer = "(unknown)";
+	if (!glcontext || SDL_GL_GetCurrentContext() != glcontext)
+		GL_ContextError ("The OpenGL context is not current.");
+	glGetString_fp = (glGetString_f) SDL_GL_GetProcAddress("glGetString");
+	if (!glGetString_fp)
+		GL_ContextError ("glGetString not found in GL library");
+	GL_LogContext ();
+	if (sscanf (gl_version, "%d.%d", &major, &minor) != 2)
+		GL_ContextError ("Could not determine the desktop OpenGL version.");
+	if (major < 4 || (major == 4 && minor < 3))
+		GL_ContextError ("The OpenGL context is too old.");
+
+	/* GL_ResetFunctions clears the table on vid_restart. Only glGetString
+	 * has already been resolved for this context. */
+#define GL_FUNCTION(ret, func, params)					\
+    do {								\
+	if (!func##_fp)							\
+		func##_fp = (func##_f) SDL_GL_GetProcAddress(#func);	\
+	if (!func##_fp)							\
+		GL_ContextError (#func " not found in GL library");	\
     } while (0);
 #define GL_FUNCTION_OPT(ret, func, params)
 #include "gl_func.h"
 }
-#endif	/* GL_DLSYM */
+#endif	/* GL_DLSYM && !USE_GLES */
 
 #ifndef USE_GLES
 static void GL_ResetFunctions (void)
@@ -2273,7 +2326,7 @@ static void GL_Init (void)
 		return;
 	}
 #endif
-#ifdef GL_DLSYM
+#if defined(GL_DLSYM) && !defined(USE_GLES)
 	// initialize gl function pointers
 	GL_Init_Functions();
 #endif
@@ -2290,15 +2343,10 @@ static void GL_Init (void)
 			vid_attribs.red, vid_attribs.green, vid_attribs.blue, vid_attribs.alpha,
 			vid_attribs.depth, vid_attribs.stencil);
 
-	gl_vendor = (const char *)glGetString_fp (GL_VENDOR);
-	Con_SafePrintf ("GL_VENDOR: %s\n", gl_vendor);
-	gl_renderer = (const char *)glGetString_fp (GL_RENDERER);
-	Con_SafePrintf ("GL_RENDERER: %s\n", gl_renderer);
-
-	gl_version = (const char *)glGetString_fp (GL_VERSION);
-	Con_SafePrintf ("GL_VERSION: %s\n", gl_version);
-	Con_SafePrintf ("GLSL_VERSION: %s\n",
-			(const char *)glGetString_fp (GL_SHADING_LANGUAGE_VERSION));
+#if !defined(GL_DLSYM) || defined(USE_GLES)
+	GL_LogContext ();
+#endif
+	Con_SafePrintf ("GLSL_VERSION: %s\n", GL_ContextString (GL_SHADING_LANGUAGE_VERSION));
 	Con_SafeDPrintf ("[RENDERER] Drawable: %dx%d, logical video: %dx%d\n",
 			WRWidth, WRHeight, vid.width, vid.height);
 
@@ -2317,7 +2365,7 @@ static void GL_Init (void)
 #ifndef USE_GLES
 	glActiveTexture_fp = (glActiveTexture_f) SDL_GL_GetProcAddress("glActiveTexture");
 	if (!glActiveTexture_fp)
-		Sys_Error("glActiveTexture not found");
+		GL_ContextError ("glActiveTexture not found in GL library");
 #endif
 	/* Seeds the binding shadow and puts the active unit where gl_texbind.c
 	 * promises to keep it.  On Emscripten glActiveTexture_fp is a direct
@@ -2456,15 +2504,9 @@ static void GL_Init (void)
 //	glClearColor_fp(1,0,0,0);
 	R_SetCullFace (GL_FRONT);
 
-	/* These used to land on whatever unit 0 held, which depends on the path
-	 * through init: texture 0 after the GPU palette-LUT builder, the fallback
-	 * white texture (already NEAREST/REPEAT) everywhere else.  Neither is a
-	 * change a frame can see, so name the default object and make it true on
-	 * every path (#340 P1a). */
+	/* Leave unit 0 unbound. Sampling state belongs to each texture at
+	 * creation; WebGL has no default texture to configure here. #882 */
 	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
-	R_TexSetFilter(GL_TEXTURE_2D, 0, GL_NEAREST, GL_NEAREST);
-
-	R_TexSetWrap(GL_TEXTURE_2D, 0, GL_REPEAT);
 
 	R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
@@ -2837,6 +2879,9 @@ static void VID_ChangeVideoMode (int newmode)
 	R_InitNetgraphTexture();
 #endif	/* H2W */
 	Sbar_Init();
+	/* The static set is complete here; the map's textures and the font
+	 * overrides come after it (#785). */
+	Draw_CheckStaticSet ("VID_ChangeVideoMode");
 	vid.recalc_refdef = 1;
 
 	IN_ReInit ();
@@ -2864,6 +2909,12 @@ static void VID_ChangeVideoMode (int newmode)
 		R_BuildWorldCull ();
 #endif
 	}
+	/* The font/conback overrides go last, after every static and the map's
+	 * own textures, so none of them lands inside the static set (see
+	 * Draw_ApplyExternalFonts).  #785 */
+	Draw_ApplyExternalFonts ();
+	/* The TextEff images likewise, and for the same reason.  #808 */
+	R_TextEff_Apply ();
 	// finished reloading all images
 	draw_reinit = false;
 	scr_disabled_for_loading = temp;

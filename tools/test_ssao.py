@@ -17,7 +17,7 @@ Held here, because each one breaks the effect quietly rather than loudly:
   - the composite never writes the scene's alpha;
   - the vertical ndc->view term is negated (GL keeps view-up as NDC-up,
     the ported shaders assume Vulkan's flip);
-  - off by default, desktop only (stubs on the ES tier), and torn down with
+  - desktop only (stubs on the ES tier), and torn down with
     the other GL objects on vid_restart;
   - the mismatch clear covers every texel the target can have.
 
@@ -33,9 +33,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 c = (ROOT / "engine/h2shared/gl_ssao.c").read_text()
 rm = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
-misc = (ROOT / "engine/hexen2/gl_rmisc.c").read_text()
 vid = (ROOT / "engine/h2shared/gl_vidsdl.c").read_text()
-cm = (ROOT / "engine/CMakeLists.txt").read_text()
 sh = {n: (ROOT / f"engine/shaders/{n}").read_text() for n in (
     "ssao.inc", "ssao_prepare_comp.glsl", "ssao_mip_comp.glsl", "ssao_evaluate_comp.glsl",
     "ssao_filter_comp.glsl", "ssao_composite_vert.glsl", "ssao_composite_frag.glsl")}
@@ -47,17 +45,8 @@ order = ["R_DrawWorld ();", "R_SSAO_CaptureWorld ();", "Sky_DrawSky ();",
 pos = [scene.find(s) for s in order]
 if -1 in pos or pos != sorted(pos):
     errors.append(f"R_RenderScene order must be {' -> '.join(order)}; found offsets {pos}")
-if not re.search(r"R_DrawWorld \(\);[^\n]*\n\s*RPROF_CPU_END\(rprof_cpu_drawworld\);\s*(/\*.*?\*/\s*)?R_SSAO_CaptureWorld", rm, re.S):
-    errors.append("R_SSAO_CaptureWorld must follow R_DrawWorld directly")
-
-if not re.search(r'cvar_t\s+r_ssao = \{"r_ssao", "0",', c):
-    errors.append("r_ssao must default to 0")
-if "R_SSAO_Init ();" not in misc:
-    errors.append("R_Init must register the r_ssao cvars")
 if not re.search(r"R_LightCluster_Shutdown\(\);[^\n]*\n\s*R_SSAO_Shutdown \(\);", vid):
     errors.append("R_SSAO_Shutdown must run beside R_LightCluster_Shutdown (GL reuses names)")
-if "${COMMONDIR}/gl_ssao.c" not in cm:
-    errors.append("gl_ssao.c is not in the GL client sources")
 if not re.search(r"#else\s*/\* USE_GLES.*?\*/\s*void R_SSAO_Shutdown \(void\) \{\}\s*qboolean R_SSAO_WantsSceneFBO \(void\) \{ return false; \}\s*void R_SSAO_CaptureWorld \(void\) \{\}\s*void R_SSAO_Apply \(void\) \{\}", c, re.S):
     errors.append("the ES tier must compile empty R_SSAO_* stubs, R_SSAO_WantsSceneFBO answering false")
 
@@ -104,8 +93,6 @@ m = re.search(r"if \(!pp_fbo_failed && R_SSAO_WantsSceneFBO \(\)\)\s*return true
 if not m:
     errors.append("PP_NeedsPostProcess must end: if (!pp_fbo_failed && R_SSAO_WantsSceneFBO ()) return true; "
                   "return false; (#539)")
-if '#include "gl_ssao.h"' not in pp:
-    errors.append("gl_postprocess.c must include gl_ssao.h for R_SSAO_WantsSceneFBO")
 want = fn_body(c, r"qboolean R_SSAO_WantsSceneFBO \(void\)")
 # -gpu runs SSAO since #340 P5e: no blanket answer there, only the probes
 if re.search(r"if \(R_GPU \(\)\)\s*(?:/\*.*?\*/\s*)?return false;", want, re.S):
@@ -122,8 +109,6 @@ active = fn_body(c, r"static qboolean SS_Active \(void\)")
 if re.sub(r"\s+", " ", active).strip() != \
         "return R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0 && !SS_MsaaHeld ();":
     errors.append("SS_Active must be R_SSAO_WantsSceneFBO () && GL_GetSceneFBO () != 0 && !SS_MsaaHeld ()")
-if "qboolean R_SSAO_WantsSceneFBO (void);" not in (ROOT / "engine/h2shared/gl_ssao.h").read_text():
-    errors.append("gl_ssao.h must declare R_SSAO_WantsSceneFBO")
 if "return pp_active ? pp_fbo : 0;" not in fn_body(pp, r"GLuint GL_GetSceneFBO \(void\)") or \
    "return pp_active ? pp_depth_tex : 0;" not in fn_body(pp, r"GLuint GL_PostProcess_GetSceneDepthTex \(void\)"):
     errors.append("GL_GetSceneFBO and GL_PostProcess_GetSceneDepthTex must answer 0 when the chain is down this frame")

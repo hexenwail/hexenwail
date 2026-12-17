@@ -1,5 +1,22 @@
 # Flatpak Build
 
+## Updating a release bundle
+
+Hexenwail ships as a [GitHub release bundle](https://github.com/hexenwail/hexenwail/releases/latest),
+not through Flathub. `flatpak update` won’t fetch a newer Hexenwail.
+If MIDI music is silent, check for an old bundle: versions before
+0.7.8-beta.r24 shipped without a soundfont.
+
+Download the new `.flatpak` file and run `flatpak install` followed by
+its filename. Include `--user` if you installed the old bundle with `--user`.
+You don’t need to build from source or uninstall first.
+
+Very early bundles used a different app ID. If your files are in
+`~/.var/app/com.github.bobberb.hexenwail/.hexen2/`, copy that folder to
+`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/` before starting the new
+app. Don’t overwrite newer saves or settings. Run
+`flatpak run io.github.hexenwail.hexenwail` to launch the new copy.
+
 ## Requirements
 
 - `flatpak` and `flatpak-builder` installed on your system
@@ -21,13 +38,13 @@ flatpak run io.github.hexenwail.hexenwail
 
 ## Game Data
 
-Place your Hexen II game data in
-`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/`:
-- `pak0.pak` (required)
-- `pak1.pak` (required)
+Copy the **contents** of your retail Hexen II `data1` folder to
+`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/`. Keep the loose
+files (`PROGS.DAT`, `PROGS2.DAT`, `Hexen.rc`, `Strings.txt`) alongside
+`pak0.pak` and `pak1.pak`. The paks alone cannot start a map.
 
-For Portal of Praevus, add
-`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/portals/pak3.pak`.
+For Portal of Praevus, copy the entire `portals` folder to
+`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/` alongside `data1`.
 
 That is the host side of the sandbox's `--persist=.hexen2`: inside the
 sandbox it is `~/.hexen2`, but the app cannot see your real `~/.hexen2`.

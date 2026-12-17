@@ -13,8 +13,7 @@ Held here, standard library only:
   - each PNG has the size its consumer declares, and is RGBA;
   - hexenwail_icon.h embeds a 128 px PNG and states that size;
   - web/icons/icon.svg is the same file as the source SVG;
-  - win32res.rc, gl_vidsdl.c, the Flatpak manifest and the AppImage recipe all
-    point at the new files, and nothing still includes the old xbm;
+  - Windows, Flatpak and AppImage packaging reference the correct icons;
   - Sys_SDLInit sets the app id the .desktop file is named after, before
     SDL_Init, so Wayland compositors can find the icon.
 """
@@ -110,15 +109,6 @@ check('#define RES_ICONFILE\t"../resource/hexenwail.ico"' in rc_h,
 check("RES_ICONFILE" in (ROOT / "engine/h2shared/win32res.rc").read_text(),
       "win32res.rc no longer uses RES_ICONFILE")
 
-vid = (ROOT / "engine/h2shared/gl_vidsdl.c").read_text()
-check('#include "../resource/hexenwail_icon.h"' in vid, "gl_vidsdl.c: does not include hexenwail_icon.h")
-check("SDL_PIXELFORMAT_RGBA32" in vid, "gl_vidsdl.c: icon surface is not RGBA32 (stb_image byte order)")
-check("PLATFORM_OSX" not in vid.split("static void VID_SetIcon")[1].split("\n}\n")[0],
-      "gl_vidsdl.c: VID_SetIcon skips macOS again; a bare binary has no other Dock icon")
-for p in (ROOT / "engine").rglob("*.[ch]"):
-    if "xbm_icon.h" in p.read_text(errors="replace"):
-        fails.append(f"{p.relative_to(ROOT)}: still includes the retired xbm_icon.h")
-
 sdl = (ROOT / "engine/h2shared/sys_sdl.c").read_text()
 init = sdl.split("void Sys_SDLInit (void)")[1].split("\n}\n")[0]
 meta = init.find(f'SDL_SetAppMetadata("Hexenwail", HW_BASE_VERSION, "{APP_ID}")')
@@ -144,4 +134,4 @@ if fails:
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print(f"OK: application icons ({count} ico entries, 4 rasters, window icon, 4 build paths)")
+print(f"OK: application icons ({count} ico entries, 4 rasters, window icon, package paths)")

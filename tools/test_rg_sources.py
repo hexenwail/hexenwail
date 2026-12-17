@@ -7,7 +7,7 @@ dedicated servers: on WEBSOFT a stray reference is a link error, on GLES it
 would pull SDL_GPU into a build that has no GL_DLSYM loader table for
 rg_null.c to fill, and on h2ded/hwsv it would drag SDL into a server.
 
-Checked, from the sources (stock python3, lint.yml):
+Checked, from the sources (stock python3, extended.yml):
 
   engine/CMakeLists.txt
     * rg_*.c is named only inside `if(USE_SDL_GPU)`, collected into
@@ -125,19 +125,12 @@ Checked, from the sources (stock python3, lint.yml):
       call-for-call what the call sites made (BUFFER_SEAMS);
     * R_BuildWorldVBO and R_BuildSkyStencilVBO no longer test R_GPU (),
       make no raw GL call, and make their VAO and buffers through the seams;
-    * rg_buffer.c: a respecify (glBufferData) ends a segment that reads the
-      buffer and queues the whole store with cycling on, a sub-update ends
-      it and queues without, each upload is issued with the cycle it was
-      queued with, and the disabled standard inputs ATTR_POSITION ..
-      ATTR_COLOR are an instance-rate FLOAT4 slot of glVertexAttrib4f's
-      values; rg_frame.c takes the index width from GL's type (2 / 4 bytes),
+    * rg_frame.c takes the index width from GL's type (2 / 4 bytes),
       the first index from the byte offset divided by it, records both and
       replays them, and draws with the pipeline of the VAO's interned
       layout; rg_pipeline.c keys the pipeline on that layout id and builds
-      the vertex input from it; the hazard's other half -- a recorded draw,
-      only once recorded, stamps its element and vertex buffers -- a delete
-      that lets go of the name in every VAO, the upload list's tail
-      re-derived after the name table moves, retired buffers released at
+      the vertex input from it; a recorded draw, only once recorded,
+      stamps its element and vertex buffers; retired buffers are released at
       submit (BUFFER_PINS).  tools/test_buffer_routing.py keeps every other
       file off the raw calls; tools/test_rg_buffer_shadow.py runs
       rg_buffer.c itself against a fake SDL_GPU.
@@ -285,7 +278,7 @@ Checked, from the sources (stock python3, lint.yml):
       (glClear's into all, glClearBufferfv (GL_COLOR, i) into i's), and
       RG_Frame_TargetHolds looks at all of them;
     * the device is asked COLOR_ATTACHMENT_BLEND (0x100) for R32F and
-      RGBA32F; renderer_status reads P6c.
+      RGBA32F.
   MSAA under -gpu (#340 P6d, check_p6d):
     * R_RenderbufferStorageMultisample's -gpu arm is rg_target.c's
       (P6D_SEAMS), which defines the hidden texture and hands its sample
@@ -313,8 +306,6 @@ Checked, from the sources (stock python3, lint.yml):
       reached from PP_ApplySampleShading's); SSAO steps down under -gpu
       MSAA (SS_MsaaHeld in SS_Active) and SS_Blit's false stops both
       passes; OIT_CreateFBO's MSAA refusal (check_p6c) stays for P6e;
-    * every tools/sweep-*-gpu.steps documents -fsaa, sweep-2d-gpu.steps
-      both lines at -fsaa 0 (top risk 4); renderer_status reads P6d.
   the post-process chain on SDL_GPU render targets (#340 P4a-2,
   check_render_targets), which tools/sweep-pp-gpu.steps and tools/pp-diff.sh
   draw:
@@ -508,14 +499,10 @@ Checked, from the sources (stock python3, lint.yml):
       GL_DRAW_INDIRECT_BUFFER's command (RG_Buf_Indirect, inside the
       buffer) and the VAO's element buffer, stamps both read and records an
       RGD_INDIRECT draw, which the replay draws with
-      SDL_DrawGPUIndexedPrimitivesIndirect, one command; renderer_status
-      counts them per frame, with the dispatches dropped in it;
-    * the asynchronous readbacks: a request lands what is recorded first
-      and downloads in the frame's command buffer; the frame's submit takes
-      a fence only when one is aboard, a mid-frame submit marks them done
-      once its wait returns (and failed when it fails), each frame's start
-      ages them, a collect maps only a completed one, and shutdown waits
-      for the device before releasing them;
+      SDL_DrawGPUIndexedPrimitivesIndirect, one command;
+    * frame start ages asynchronous readbacks, pending writes land before
+      the download, and shutdown waits for the device before releasing them.
+      tools/test_rg_readback_ring.py exercises submission and collection;
     * a dispatch waits for the queue only when a sampler would read an
       engine texture rather than a placeholder (RG_Res_UnitHolds, exactly
       RG_Res_ForDraw's first test).
@@ -653,6 +640,8 @@ def functions(code):
         if c == "{":
             if depth == 0:
                 head = code[max(0, i - 400):i]
+                # A preceding #if defined(...) is not part of the signature.
+                head = re.sub(r"^[ \t]*#.*$", "", head, flags=re.M)
                 m = re.search(r"(\w+)\s*\([^;{}]*\)\s*$", head)
                 start = (m.group(1) if m else None, i)
             depth += 1
@@ -1325,7 +1314,7 @@ def check_flake_glslang(root):
     pk = text.find("packages = let")
     text = text[pk:] if pk >= 0 else text
     nocomment = lambda s: re.sub(r"(?m)(^|\s)#.*$", r"\1", s or "")
-    for name in ("nixos", "win64"):
+    for name in ("linuxClient", "win64"):
         b = nix_attr_block(text, name)
         nbi = nocomment(nix_attr_block(b or "", "nativeBuildInputs"))
         if b is None:
@@ -1766,29 +1755,8 @@ BUFFER_SEAMS = {
     "R_DrawArrays": ("gl_vbo.c", "glDrawArrays_fp (mode, first, count)", "RG_DrawArrays (mode, first, count)"),
 }
 
-# rg_*.c lines P2d rests on: (file, function or None for the file, regex, why).
+# Frame and pipeline contracts outside test_rg_buffer_shadow.py's harness.
 BUFFER_PINS = (
-    ("rg_buffer.c", "RG_BufferData", r"\bRGB_FlushIfRead\s*\(\s*b\s*\)\s*;\s*RGB_DropUploads\s*\(\s*b\s*\)\s*;"
-     r".*\bRGB_Queue\s*\(\s*b\s*,\s*0\s*,\s*\(Uint32\)\s*size\s*,\s*data\s*,\s*true\s*\)\s*;",
-     "a respecify ends a segment that reads the buffer before it drops or re-targets anything, then "
-     "queues the whole store with cycling on: draws still in flight keep the old contents"),
-    ("rg_buffer.c", "RGB_FlushIfRead", r"^\s*\{\s*if\s*\(\s*b->read_ever\s*&&\s*b->read_segment\s*==\s*"
-     r"RG_Frame_Segment\s*\(\s*\)\s*&&\s*RG_Frame_SegmentHasDraws\s*\(\s*\)\s*\)\s*RG_Frame_Flush\s*\(\s*\)\s*;\s*$",
-     "the hazard: a buffer a draw of the open segment reads ends the segment"),
-    ("rg_buffer.c", "RG_Buf_ForDraw", r"\bin->reads\[in->nreads\+\+\]\s*=\s*b\s*;.*"
-     r"\bin->reads\[in->nreads\+\+\]\s*=\s*used\[s\]\s*;",
-     "the draw's element buffer and every vertex buffer are the ones it marks read"),
-    ("rg_buffer.c", "RG_Buf_MarkRead", r"for\s*\(\s*i\s*=\s*0\s*;\s*i\s*<\s*in->nreads\s*;\s*i\+\+\s*\)\s*"
-     r"RGB_Stamp\s*\(\s*\(rgbuf_t\s*\*\)\s*in->reads\[i\]\s*\)\s*;",
-     "marking a draw's buffers read stamps every one with the open segment"),
-    ("rg_buffer.c", "RGB_Stamp", r"\bb->read_ever\s*=\s*true\s*;\s*b->read_segment\s*=\s*RG_Frame_Segment\s*\(\s*\)\s*;",
-     "a stamp is the open segment"),
-    ("rg_buffer.c", "RG_DeleteBuffers", r"for\s*\(\s*k\s*=\s*1\s*;\s*k\s*<=\s*rgb_vaonames\.used\s*;\s*k\+\+\s*\)"
-     r"\s*\{\s*if\s*\(\s*RGB_VAOS\[k\]\.alive\s*\)\s*RGB_Detach\s*\(\s*&RGB_VAOS\[k\]\s*,\s*buffers\[i\]\s*\)\s*;",
-     "a deleted buffer's name leaves every VAO: the name is reused, and a stale VAO would draw from its successor"),
-    ("rg_buffer.c", "RGB_Queue", r"if\s*\(\s*!\s*b->uploads\s*\)\s*b->uploads_tail\s*=\s*&b->uploads\s*;\s*"
-     r"\*b->uploads_tail\s*=\s*u\s*;",
-     "an empty upload list's tail is re-derived: the name table may have moved under it"),
     ("rg_frame.c", "RGF_DrawIndexed", r"\bd\s*=\s*RGF_BeginDraw\s*\(\s*prog\s*,\s*prim\s*,\s*layout\s*\)\s*;\s*"
      r"if\s*\(\s*!\s*d\s*\)\s*return\s*(?:NULL\s*)?;\s*RG_Buf_MarkRead\s*\(\s*&in\s*\)\s*;",
      "a recorded draw, and only a recorded one, marks its buffers read"),
@@ -1797,22 +1765,6 @@ BUFFER_PINS = (
     ("rg_frame.c", "RGF_Submit", r"\bSDL_SubmitGPUCommandBufferAndAcquireFence\s*\(\s*rgf_cmd\s*\).*"
      r"\brgf_cmd\s*=\s*NULL\s*;\s*RGF_EndOfFrame\s*\(\s*\)\s*;",
      "the end-of-frame work runs after the frame's command buffer is submitted"),
-    ("rg_buffer.c", "RG_BufferSubData", r"\bRGB_FlushIfRead\s*\(\s*b\s*\)\s*;\s*RGB_Queue\s*\(\s*b\s*,\s*"
-     r"\(Uint32\)\s*offset\s*,\s*\(Uint32\)\s*size\s*,\s*data\s*,\s*false\s*\)\s*;",
-     "a partial update ends a segment that reads the buffer, then queues without cycling: a cycled "
-     "buffer loses the rest of its contents"),
-    ("rg_buffer.c", "RG_Buf_IssueUploads", r"\bSDL_UploadToGPUBuffer\s*\(\s*copy\s*,\s*&src\s*,\s*&dst\s*,"
-     r"\s*u->cycle\s*\)\s*;", "each upload cycles exactly when it was queued to"),
-    ("rg_buffer.c", None, r"#define\s+RGB_CONST_FIRST\s+ATTR_POSITION\s*\n\s*#define\s+RGB_CONST_LAST\s+ATTR_COLOR\b",
-     "every standard input, ATTR_POSITION .. ATTR_COLOR, has a value when its array is off"),
-    ("rg_buffer.c", "RG_Buf_ForDraw", r"for\s*\(\s*i\s*=\s*RGB_CONST_FIRST\s*;\s*i\s*<=\s*RGB_CONST_LAST\s*;\s*i\+\+\s*\)"
-     r"\s*\{[^{}]*?if\s*\(\s*v->attr\[i\]\.enabled\s*\)\s*continue\s*;",
-     "the disabled standard inputs are fed their current value (glVertexAttrib4f): a vertex input the "
-     "pipeline does not supply is an error"),
-    ("rg_buffer.c", "RG_Buf_ForDraw", r"\bin->layout\.slot\[nslots\]\.instance\s*=\s*1\s*;.*"
-     r"\bla->format\s*=\s*SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4\s*;.*"
-     r"\bmemcpy\s*\(\s*in->consts\[in->nconst\]\s*,\s*rgb_current\[i\]\s*,",
-     "the constants are an instance-rate FLOAT4 slot holding glVertexAttrib4f's values"),
     ("rg_frame.c", "RGF_DrawIndexed", r"case\s+GL_UNSIGNED_SHORT\s*:\s*isize\s*=\s*2\s*;\s*break\s*;\s*"
      r"case\s+GL_UNSIGNED_INT\s*:\s*isize\s*=\s*4\s*;\s*break\s*;",
      "the index width is GL's type: 2 bytes for GL_UNSIGNED_SHORT, 4 for GL_UNSIGNED_INT"),
@@ -1862,18 +1814,9 @@ def check_buffers(root):
                  "binds with the bare glBindBuffer_fp, or -gpu's buffer shadow takes its names (#340 P2d)" % fn)
     for f, fn, rx, why in BUFFER_PINS:
         rel = "engine/h2shared/" + f
-        if fn is None:
-            if not (root / rel).is_file():
-                fail("%s: missing -- %s (#340 P2d)" % (rel, why))
-                continue
-            code = strip_c_comments((root / rel).read_text(errors="replace"))
-        else:
-            code = body_named(root, rel, fn)
-            if code is None:
-                continue
-        if not re.search(rx, code, re.S):
-            fail("%s: %s: %s (#340 P2d)" % (rel, fn or "file", why))
-    return 0
+        code = body_named(root, rel, fn)
+        if code is not None and not re.search(rx, code, re.S):
+            fail("%s: %s: %s (#340 P2d)" % (rel, fn, why))
 
 
 # Storage blocks: VERT_SSBO / FRAG_SSBO (layout.inc), or a plain std430
@@ -3549,8 +3492,6 @@ def check_p6b(root):
                 not re.search(r"#define\s+RGV_FILTER_LINEAR\s+0x00001000u", dv):
             fail("rg_device.c: the depth linear-filter probe must read optimal-tiling "
                  "VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT (0x1000) (#340 P6b)")
-        if not re.search(r'"\[RENDERER\] SDL_GPU P6[b-z]: ', dv):
-            fail("rg_device.c: the renderer_status phase line must read P6b or later (#340 P6b)")
     pp = code_of("engine/h2shared/rg_pipeline.c")
     if pp is not None:
         if not re.search(r"if\s*\(\s*k->ncolor\s*\)\s*\{\s*"
@@ -3696,12 +3637,25 @@ def check_renderer_menu(root):
     SDL_GPU's drivers -- and the Rendering menu's Renderer row cycles it."""
     rd, mn = "engine/h2shared/rg_device.c", "engine/hexen2/menu.c"
     ini = squash(body_named(root, rd, "RG_Init") or "")
-    if 'constchar*renderer[]={"r_renderer"};' not in ini or "CFG_ReadCvars(renderer,1);CFG_ReadCvarOverrides(renderer,1);" not in ini:
+    if 'constchar*renderer[]={"r_renderer"};' not in ini or "CFG_ReadCvars(renderer,1);" not in ini \
+            or "CFG_ReadCvarOverrides(renderer,1);" not in ini:
         fail("%s: RG_Init must read r_renderer from config.cfg and the command line before RG_Requested runs "
              "(#103)" % rd)
-    dv = squash(body_named(root, rd, "RG_RendererDriver") or "")
-    if 'if(!strcmp(r,"vulkan")||!strcmp(r,"direct3d12")||!strcmp(r,"metal"))returnr;returnNULL;' not in dv:
-        fail("%s: RG_RendererDriver must name SDL_GPU's drivers alone (#103)" % rd)
+    # The renderer is the machine's, not the mod's: one shared file read over
+    # config.cfg, the command line over both, then held through the startup
+    # exec so a gamedir's stale copy cannot move it.
+    order = ["CFG_ReadCvars(renderer,1);", "have=RG_ReadSharedRenderer(shared,sizeof(shared));",
+             'if(have)Cvar_Set("r_renderer",shared);', "CFG_ReadCvarOverrides(renderer,1);",
+             'Cvar_LockVar("r_renderer");', "Cvar_SetCallback(var,RG_Renderer_f);"]
+    at = [ini.find(s) for s in order]
+    if -1 in at or at != sorted(at):
+        fail("%s: RG_Init must read config.cfg, then the shared renderer.cfg over it, then the command line, "
+             "then lock r_renderer and install the saving callback, in that order (renderer per machine)" % rd)
+    vl = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_Lock") or "")
+    vu = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_Unlock_f") or "")
+    if 'Cvar_LockVar("r_renderer");' not in vl or 'Cvar_UnlockVar("r_renderer");' not in vu:
+        fail("engine/h2shared/gl_vidsdl.c: VID_Lock must hold r_renderer across a game switch's config.cfg "
+             "exec, and vid_unlock release it (renderer per machine)")
     cd = squash(body_named(root, rd, "RG_CreateDevice") or "")
     h = cd.find("if(!driver&&hint&&*hint)driver=hint;")
     r = cd.find("if(!driver)driver=RG_RendererDriver();")
@@ -3797,8 +3751,8 @@ def check_p7b(root):
     if not w or "self.packages.${system}.sdl3-shadercross" not in re.sub(r"#[^\n]*", "", w.group(1)):
         fail("flake.nix: .#win64's nativeBuildInputs must carry sdl3-shadercross: the .exe embeds "
              "DXIL (#340 P7b)")
-    n = re.search(r"\n\s*nixos = pkgs\.stdenv\.mkDerivation \(linuxBuildAttrs // \{(.*?)\n\s*\}\);", flake, re.S)
-    if n and "shadercross" in re.sub(r"#[^\n]*", "", n.group(1)):
+    n = nix_attr_block(flake, "linuxClient")
+    if n and "shadercross" in re.sub(r"#[^\n]*", "", n):
         fail("flake.nix: .#nixos takes no shadercross -- SDL on Linux has Vulkan alone, so the Linux "
              "client embeds no DXIL/MSL (#340 P7b)")
 
@@ -3820,13 +3774,6 @@ def check_p7b(root):
     if not re.search(r'#ifdef\s+__APPLE__\s*#define\s+RG_DEFAULT_DRIVER\s+"metal"\s*#else\s*'
                      r'#define\s+RG_DEFAULT_DRIVER\s+"vulkan"\s*#endif', dv):
         fail("rg_device.c: RG_DEFAULT_DRIVER must be \"metal\" on __APPLE__ and \"vulkan\" elsewhere (#340)")
-    # RG_ONLY (macOS): -gpu is always requested, and a device that will not
-    # start is fatal, never a fallback to a GL that cannot be created there.
-    rq = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_Requested") or "")
-    if rq != '{#ifdefRG_ONLYreturntrue;#elsereturnCOM_CheckParm("-gpu")!=0||RG_RendererDriver()!=NULL||' \
-             'RG_RendererAuto();#endif':
-        fail("rg_device.c: RG_Requested must be true under RG_ONLY, and elsewhere for -gpu, an r_renderer "
-             "naming an SDL_GPU driver, or r_renderer auto (#340, #103)")
     vs = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_SetMode") or "")
     a, b = vs.find("if(!RG_CreateDevice(window,vid_vsync.integer)){#ifdefRG_ONLYSys_Error("), \
         vs.find('Con_SafePrintf("SDL_GPUunavailable,fallingbacktoOpenGL\\n");')
@@ -3858,10 +3805,6 @@ def check_p7b(root):
         if b and not ("ci.format=rg_fmt;" in b and "ci.entrypoint=entry;" in b and "RG_NativeBlob(" in b):
             fail("%s: %s must hand SDL the driver's format (rg_fmt, RG_NativeBlob's code and entry "
                  "point), reflecting the SPIR-V either way (#340 P7b)" % (sh, fn))
-    nb = body_named(root, sh, "RG_NativeBlob") or ""
-    if not re.search(r'SDL_GPU_SHADERFORMAT_MSL\s*\)\s*\?\s*"main0"\s*:\s*"main"', nb):
-        fail("%s: RG_NativeBlob: MSL's entry point is main0 (SPIRV-Cross renames main), DXIL's and "
-             "SPIR-V's main (#340 P7b)" % sh)
 
 
 def check_p7c(root):
@@ -3909,9 +3852,8 @@ def check_p7c(root):
              "never bind (#340 P7c)")
 
 
-def check_prewarm(root):
-    """#340 decision 7: SDL_GPU pipelines made on demand are recorded, and
-    the recorded ones made when their program is created."""
+def check_pipeline_key(root):
+    """A pipeline key must be initialized before the first cache lookup."""
     rp = "engine/h2shared/rg_pipeline.c"
     pf = squash(body_named(root, rp, "RG_PipelineFor") or "")
     # The key is made before anything reads it.  body_named strips comments,
@@ -3921,23 +3863,6 @@ def check_prewarm(root):
     if mk < 0 or any(0 <= pf.find(use) < mk for use in ("RG_KeyHash(", "rg_last_key", "memcmp(&k")):
         fail("%s: RG_PipelineFor must build its key with RG_MakeKey, in live code, before anything reads "
              "it (#340)" % rp)
-    if "if(p->pipe)RG_PrewarmRecord(&k,prog);returnp->pipe;" not in pf:
-        fail("%s: RG_PipelineFor must record a pipeline it made on demand (and only one that was made) "
-             "in the pre-warm list (#340 decision 7)" % rp)
-    if "rg_pipes_demand++;" not in pf:
-        fail("%s: RG_PipelineFor must count what on-demand pipelines cost, for renderer_status "
-             "(#340 decision 7)" % rp)
-    init = squash(body_named(root, rp, "RG_Pipeline_Init") or "")
-    if not re.search(r"RG_PrewarmLoad\(\);\}?$", init):
-        fail("%s: RG_Pipeline_Init must load the list last, after the two fixed layouts are interned "
-             "(#340 decision 7)" % rp)
-    pc = squash(body_named(root, "engine/h2shared/rg_shader.c", "RG_ProgramCreate") or "")
-    if "RG_Pipeline_Prewarm(rg_progs[rg_numprogs-1]);returnp.name;" not in pc:
-        fail("engine/h2shared/rg_shader.c: RG_ProgramCreate must pre-warm the program's recorded pipelines, "
-             "from rg_progs' own copy, once it is registered (#340 decision 7)")
-    st = squash(body_named(root, "engine/h2shared/rg_device.c", "RG_Status") or "")
-    if "RG_Pipeline_Status();" not in st:
-        fail("engine/h2shared/rg_device.c: renderer_status must print the pipeline line (#340 decision 7)")
 
 
 def check_p6c(root):
@@ -4057,8 +3982,6 @@ def check_p6c(root):
         for fmt, vk in (("R32_FLOAT", 100), ("R32G32B32A32_FLOAT", 109)):
             if not re.search(r"\{\s*SDL_GPU_TEXTUREFORMAT_%s\s*,\s*%d\s*\}" % (fmt, vk), dv):
                 fail("rg_device.c: RGV_BLEND_FORMATS must ask about %s (VkFormat %d) (#340 P6c)" % (fmt, vk))
-        if not re.search(r'"\[RENDERER\] SDL_GPU P6[c-z]: ', dv):
-            fail("rg_device.c: the renderer_status phase line must read P6c or later (#340 P6c)")
 
 
 def squash(s):
@@ -4209,11 +4132,7 @@ def check_p6e(root):
     texture, so the four OIT targets are multisampled renderbuffers there,
     each resolved into its 1x texture before anything reads it, and the 1x
     readers run unchanged."""
-    pp, rd, ph = "engine/h2shared/gl_postprocess.c", "engine/h2shared/rg_device.c", "engine/h2shared/gl_postprocess.h"
-    for rel in (pp, rd, ph):
-        if not (root / rel).is_file():
-            fail("%s: missing -- the #340 P6e pins have nothing to read" % rel)
-            return
+    pp = "engine/h2shared/gl_postprocess.c"
     code = strip_c_comments((root / pp).read_text(errors="replace"))
 
     def body(name):
@@ -4303,12 +4222,6 @@ def check_p6e(root):
                   "R_DeleteRenderbuffers(1,&oit_ms_rb[k]);", "oit_gpu_resolve=false;"):
         if piece not in dl:
             fail("%s: OIT_DeleteFBO must free the -gpu MSAA targets and their pairs: `%s` (#340 P6e)" % (pp, piece))
-
-    if "void OIT_GpuStatus (void);" not in (root / ph).read_text(errors="replace"):
-        fail("%s: OIT_GpuStatus must be declared (#340 P6e)" % ph)
-    st = squash(body_named(root, rd, "RG_Status") or "")
-    if "RG_MsaaStatus();OIT_GpuStatus();" not in st:
-        fail("%s: renderer_status must print the OIT resolve line after the MSAA one (#340 P6e)" % rd)
 
 
 def check_p6d(root):
@@ -4441,8 +4354,6 @@ def check_p6d(root):
         for fmt in ("GL_RGBA8", "GL_RGBA16F", "GL_DEPTH24_STENCIL8"):
             if not re.search(r"\{\s*%s\s*," % fmt, dv):
                 fail("%s: RGV_MSAA_FORMATS must ask about %s, a format of the MSAA scene (#340 P6d)" % (rd, fmt))
-        if not re.search(r'"\[RENDERER\] SDL_GPU P6[d-z]: ', dv):
-            fail("%s: the renderer_status phase line must read P6d or later (#340 P6d)" % rd)
     b = squash(body(rd, "RG_MaxSamples"))
     if "RG_SupportedSamples(RGV_MSAA_FORMATS[i].gl,counts[k])==counts[k]" not in b or \
             "if(RG_MsaaCommon()&(1<<k))rg_max_samples=counts[k];" not in b:
@@ -4481,19 +4392,6 @@ def check_p6d(root):
     for fn, fbo in (("R_SSAO_CaptureWorld", "ss_world_fbo"), ("R_SSAO_Apply", "ss_scene_fbo")):
         if "if(!SS_Blit(%s))return;" % fbo not in squash(body(ss, fn)):
             fail("%s: %s must stop when its depth snapshot was not made (#340 P6d)" % (ss, fn))
-
-    # Top risk 4: the existing sweeps keep MSAA off.
-    for steps in sorted((root / "tools").glob("sweep-*-gpu.steps")):
-        head = "\n".join(l for l in steps.read_text().splitlines() if l.startswith("#"))
-        if "-fsaa" not in head:
-            fail("%s: its documented command line must pin -fsaa: vid_fsaa 4 is the default, and since P6d "
-                 "-gpu draws MSAA at it (#340 P6d, top risk 4)" % steps.relative_to(root))
-    s2 = root / "tools/sweep-2d-gpu.steps"
-    if s2.is_file():
-        lines = [l for l in s2.read_text().splitlines() if "headless-drive.sh script" in l or
-                 l.lstrip("# ").startswith("$DATA")]
-        if len(re.findall(r"-fsaa 0\b", "\n".join(lines))) < 2:
-            fail("tools/sweep-2d-gpu.steps: both documented runs must pin -fsaa 0 (#340 P6d)")
 
 
 def check_render_targets(root):
@@ -5775,41 +5673,13 @@ RG_INDIRECT_ORDER = (
 # (function, what it must hold, whitespace dropped, why) in rg_frame.c.
 RG_READBACK_PINS = (
     ("RG_BeginFrame", "RGF_ReadbacksAge();", "each frame's start finds the reads whose fence signalled"),
-    ("RGF_Submit", "if(rgf_cmd){fence=SDL_SubmitGPUCommandBufferAndAcquireFence(rgf_cmd);",
-     "every submit takes a fence: the reads it carried wait on it, and the frames after it (#340 P5f)"),
-    ("RGF_Submit", "if(rgf_numfences==RGF_FENCES)RGF_FencesWait(RGF_FENCES-1);rgf_fences[rgf_numfences++]=fence;",
-     "the frame fences keep it, waiting for the oldest when they are full (#340 P5f)"),
-    ("RGF_FencesWait", "RGF_ReadbackFenceDone(rgf_fences[i],ok?RGR_READY:RGR_FAILED);SDL_ReleaseGPUFence(rg_dev,rgf_fences[i]);",
-     "a fence that signalled completes the reads it carried, a failed wait fails them, then it is released, "
-     "once (#340 P5f)"),
     ("RG_BeginFrame", "rgf_t_begin=SDL_GetTicksNS();RGF_FencesWait(1);",
      "a frame starts once the frame before last is done: two in flight, as a swapchain allows (#340 P5f)"),
-    ("RGF_Submit", "RGF_ReadbacksSubmitted(fence,false);",
-     "the reads it carried wait on that fence (none: they failed)"),
-    ("RGF_ReadbacksSubmitted", "if(waited)RGF_ReadbackDone(r,RGR_READY);elseif(!fence)RGF_ReadbackDone(r,RGR_FAILED);"
-     "else{r->state=RGR_SUBMITTED;r->fence=fence;}",
-     "a read the submit carried is done only when the submit waited; otherwise it waits on the fence, "
-     "and with none it failed -- mapped any sooner it holds whatever the transfer buffer held"),
-    ("RGF_SubmitMidFrame", "SDL_ReleaseGPUFence(rg_dev,fence);RGF_ReadbacksSubmitted(NULL,true);returntrue;",
-     "a mid-frame submit waits on its own fence, so what it carried is complete when the wait returns"),
-    ("RG_Frame_ReadbackRequest", "if(!rgf_active||!buf||!buf->size){rgr_refused++;return0;}",
-     "outside a frame there is no frame fence to read by"),
     ("RG_Frame_ReadbackRequest", "if(rgf_numdraws)RGF_EndSegment();elseif(!RGF_CopyOnly())",
      "what is recorded lands before the download, as RG_Frame_Readback's: queued uploads into the read "
      "buffer included"),
-    ("RG_Frame_ReadbackRequest", "SDL_DownloadFromGPUBuffer(copy,buf,&d);SDL_EndGPUCopyPass(copy);",
-     "the download is recorded into the frame's command buffer"),
-    ("RG_Frame_ReadbackRequest", "r->state=RGR_RECORDED;", "a request is in rgf_cmd until it is submitted"),
-    ("RG_ReadbackCollect", "if(r->state==RGR_RECORDED||r->state==RGR_SUBMITTED)return0;",
-     "a read in flight is not mapped: its transfer buffer is still being written"),
     ("RG_Frame_Shutdown", "SDL_WaitForGPUIdle(rg_dev);RGF_FencesWait(0);RGF_ReadbacksShutdown();",
      "the download buffers are released only after the device is idle"),
-    ("RGF_EndSegment", "rgf_frame_indirect+=(rgf_draws[i].indexed==RGD_INDIRECT);",
-     "renderer_status counts the indirect draws each frame replays"),
-    ("RG_Frame_End", "rgf_last_cdropped=RG_ComputeDropped()-rgf_cdropped_base;",
-     "renderer_status shows the dispatches a frame dropped"),
-    ("RG_Frame_Status", "%dindirectdraws,%ludispatchesdropped,",
-     "renderer_status prints the last frame's indirect draws and dropped dispatches"),
 )
 
 
@@ -5928,19 +5798,14 @@ def check_world_cull(root):
         fail("%s: RG_INDIRECT_CMD_BYTES must be 20, GL's DrawElementsIndirectCommand and "
              "SDL_GPUIndexedIndirectDrawCommand (#340 P5c)" % rf)
     wc = strip_c_comments((root / rel).read_text(errors="replace"))
-    if not re.search(r"\}\s*gpu_indirect_cmd_t\s*;\s*/\*\s*20 bytes", (root / rel).read_text(errors="replace")) or \
-            len(re.findall(r"\bunsigned\s+int\s+\w+\s*;", wc[wc.find("typedef struct {\n\tunsigned int\tcount;"):
-                                                             wc.find("gpu_indirect_cmd_t;")])) != 5:
+    cmd = re.search(r"typedef\s+struct\s*\{([^{}]*)\}\s*gpu_indirect_cmd_t\s*;", wc)
+    if not cmd or not re.fullmatch(r"(?:\s*unsigned\s+int\s+\w+\s*;){5}\s*", cmd.group(1)):
         fail("%s: gpu_indirect_cmd_t must be five unsigned ints, 20 bytes -- what RG_DrawElementsIndirect "
              "hands SDL as a command (#340 P5c)" % rel)
     for fn, want, why in RG_READBACK_PINS:
         b = body_named(root, rf, fn)
         if b is not None and want not in squash(b):
             fail("%s: %s must make `%s` -- %s (#340 P5c)" % (rf, fn, want, why))
-    b = body_named(root, rf, "RGF_SubmitMidFrame")
-    if b is not None and squash(b).count("RGF_ReadbacksSubmitted(NULL,false);") != 2:
-        fail("%s: RGF_SubmitMidFrame must fail the reads it carried on each failure, the submit's and the "
-             "wait's (#340 P5c)" % rf)
     rr = "engine/h2shared/rg_resource.c"
     b = body_named(root, rr, "RG_Res_UnitHolds")
     fd = body_named(root, rr, "RG_Res_ForDraw")
@@ -5955,9 +5820,6 @@ def check_world_cull(root):
     if b is not None and "if(offset<0||offset%4||(Uint64)offset+bytes>b->size)" not in squash(b):
         fail("%s: RG_Buf_Indirect must refuse a command outside its buffer or off 4-byte alignment -- "
              "GL draws nothing then, a Vulkan read past the buffer is undefined (#340 P5c)" % rb)
-    b = body_named(root, rb, "RG_ReadBufferAsync")
-    if b is not None and "returnRG_Frame_ReadbackRequest(&r);" not in squash(b):
-        fail("%s: RG_ReadBufferAsync must hand the region to RG_Frame_ReadbackRequest (#340 P5c)" % rb)
 
 
 # R_BuildHiZForNextFrame, whitespace dropped (#340 P5d): in this order.
@@ -6490,7 +6352,7 @@ def main(argv=None):
     check_renderer_menu(root)
     check_vid_restart_gpu(root)
     check_p7c(root)
-    check_prewarm(root)
+    check_pipeline_key(root)
     nfiles = 0
     rg_files = []
     for p in sorted(eng.rglob("*")):

@@ -43,7 +43,7 @@ and pins, as source checks:
     see through the conditional that returns it);
   * every jsp_* switch the shipped trees read with cvar() is registered,
     CVAR_ARCHIVE, with the maintainer's default (JSP_DEFAULTS) -- including
-    all eight upstream lists;
+    every switch upstream lists;
   * lockstep: flake.nix's jsHexen2-progs rev, the gamecode/vendor submodule
     pointer and gamecode/vendor/REVIEWED are one commit;
   * nixos-bundled, h2ded-bundled and release compose the variant in (ci.yml
@@ -53,7 +53,7 @@ Every run also applies mutations in memory and requires each to be caught
 (a mutant that no longer compiles counts as missed), plus a control that
 must still pass.
 
-Stock python3, git and a C compiler; lint.yml.
+Stock python3, git and a C compiler; compatibility.yml.
 
   python3 tools/test_gamecode_variant.py
 """
@@ -61,6 +61,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import argparse
 import sys
 import tempfile
 
@@ -73,11 +74,14 @@ REVIEWED = ROOT / "gamecode/vendor/REVIEWED"
 SUBMODULE = "gamecode/vendor/jsHexen2-progs"
 
 JSP_UPSTREAM = ("jsp_baglist", "jsp_golembox", "jsp_hammerreturn", "jsp_levelup",
-                "jsp_loosedrops", "jsp_swimstrokes", "jsp_tempestcharge", "jsp_torchblaze")
+                "jsp_loosedrops", "jsp_monstermovement", "jsp_swimstrokes",
+                "jsp_tempestcharge", "jsp_torchblaze",
+                "jsp_tornado")
 # The maintainer's defaults (2026-12-12, GitHub #731).  A switch added later
 # defaults to 0, Raven's behaviour, until decided otherwise.
 JSP_DEFAULTS = {"jsp_baglist": "0", "jsp_golembox": "0", "jsp_hammerreturn": "1",
-                "jsp_levelup": "1", "jsp_loosedrops": "0", "jsp_swimstrokes": "1",
+                "jsp_levelup": "1", "jsp_loosedrops": "0", "jsp_monstermovement": "1",
+                "jsp_swimstrokes": "1",
                 "jsp_tempestcharge": "1", "jsp_torchblaze": "1"}
 
 PRELUDE = r'''
@@ -389,7 +393,7 @@ MENU_PRELUDE = r'''
 typedef int qboolean;
 #define true 1
 #define false 0
-enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_GAMECODE, GAME_JSHEXEN2, GAME_OTHER };
+enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_LANGUAGE, GAME_GAMECODE, GAME_JSHEXEN2, GAME_OTHER };
 static float sv_gamecode = 1;
 static int avail_bundle = 1, avail_pak = 0, avail_js = 1;
 static float Cvar_VariableValue (const char *n) { return strcmp (n, "sv_gamecode") ? 0 : sv_gamecode; }
@@ -569,7 +573,7 @@ def source_checks(s):
     if not case:
         errs.append("the GAME_GAMECODE key handler must call M_Game_RotateGamecode (dir)")
     draw = menu[menu.index("if (!M_Game_IsSkip(GAME_GAMECODE))"):]
-    draw = draw[:draw.index("M_PrintWhite (220, 92 + 8*GAME_GAMECODE, src);")]
+    draw = draw[:draw.index("M_PrintWhite (220, first + 8*GAME_GAMECODE, src);")]
     if "int\t\tgc = M_Game_GamecodeShown ();" not in draw or 'src = "jsHexen2";' not in draw:
         errs.append("the row must name M_Game_GamecodeShown's state and read jsHexen2 for state 3")
     note = re.search(r'#define\tM_GAMECODE_JSHEXEN2_NOTE\t"([^"]*)"', menu)
@@ -581,7 +585,7 @@ def source_checks(s):
     elif "-portals" not in note.group(1):
         errs.append("the jsHexen2 row note must say it plays through -portals")
 
-    # jsp_* switches: every one the shipped trees read, and upstream's eight.
+    # jsp_* switches: every one the shipped trees read, and upstream's list.
     table = re.search(r"static cvar_t\tpr_jsp_switches\[\] = \{\n(.*?)\n\};", s["pr"], re.S)
     if not table:
         errs.append("pr_jsp_switches not found in pr_edict.c")
@@ -744,6 +748,9 @@ def apply(srcs, which, old, new, count):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-mutants", action="store_true", help="run only the regression cases")
+    args = parser.parse_args()
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
@@ -755,6 +762,8 @@ def main():
         err = check(cc, srcs, td)
         if err:
             sys.exit("FAIL: sv_gamecode jsHexen2 variant (#164, #163):\n" + err)
+        if args.no_mutants:
+            return
         blind = []
         for name, which, old, new, count in MUTANTS:
             try:

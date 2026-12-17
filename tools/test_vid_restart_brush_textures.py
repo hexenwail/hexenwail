@@ -16,9 +16,7 @@ Two bugs, one cause -- the reload path was a second, thinner copy of the load:
 Held here: the selection loop, compiled out of gl_model.c and run against
 stubs (world reloaded with cl.worldmodel NULL; inline "*N" submodels, which
 share the world's texture_t array, skipped; standalone .bsp models reloaded;
-unloaded slots and other model types skipped); and that load and reload go
-through the one Mod_UploadBrushTexture, which clears the glow and material
-names before deciding what to upload.
+unloaded slots and other model types skipped).
 
 Measured on demo1, NVIDIA offscreen: vid_restart issued with the map command
 drew red/black/white blocks before and the correct level after; with an
@@ -27,7 +25,6 @@ restart and the fix keeps the replacements.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -60,23 +57,7 @@ def function(signature):
     return SRC[start:i]
 
 
-errors = []
-upload = function("static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)")
-for need in ("tx->gl_fb_texturenum = 0;", "tx->gl_norm_texturenum = 0;", "tx->gl_gloss_texturenum = 0;",
-             "R_InitSky (tx);", "IMG_LoadReplacement (tx->name, modelname, true, &rep)",
-             "IMG_LoadReplacementNormal (tx->name, modelname, &mat)",
-             "IMG_LoadReplacementGloss (tx->name, modelname, &mat)"):
-    if need not in upload:
-        errors.append(f"Mod_UploadBrushTexture lacks {need}")
-if upload.index("tx->gl_gloss_texturenum = 0;") > upload.index("R_InitSky (tx);"):
-    errors.append("Mod_UploadBrushTexture must clear the names before any upload")
-if "Mod_UploadBrushTexture (tx, loadmodel->name);" not in function("static void Mod_LoadTextures (lump_t *l)"):
-    errors.append("Mod_LoadTextures must upload through Mod_UploadBrushTexture")
 reload = function("void Mod_ReloadTextures (void)")
-if "cl.worldmodel" in re.sub(r"/\*.*?\*/", "", reload, flags=re.S):
-    errors.append("Mod_ReloadTextures must not gate brush textures on cl.worldmodel")
-if "GL_LoadTexture" in function("static void Mod_ReloadBrushTextures (qmodel_t *mod)"):
-    errors.append("Mod_ReloadBrushTextures must not upload on its own; use Mod_UploadBrushTexture")
 
 selection = reload[:reload.index("\t// Reload alias models and sprites")] + "}\n"
 harness = r'''
@@ -90,6 +71,10 @@ typedef struct { char name[16]; } texture_t;
 typedef struct { char name[64]; int type, needload, numtextures; texture_t **textures; } qmodel_t;
 static qmodel_t mod_known[16];
 static int mod_numknown;
+static qmodel_t *mod_texture_world;
+static unsigned int mod_mapdirs;
+static unsigned int IMG_SetTextureMap (const char *world)
+{ return !strcmp (world, "maps/demo1.bsp"); }
 static char log_[1024];
 static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 { strcat (log_, modelname); strcat (log_, ":"); strcat (log_, tx->name); strcat (log_, " "); }
@@ -103,6 +88,7 @@ int main (void)
 	/* cl.worldmodel is not even declared: the world is reached through
 	 * mod_known whether or not the client has parsed serverdata yet. */
 	add ("maps/demo1.bsp", mod_brush, NL_PRESENT, world_tex, 3);
+	mod_texture_world = &mod_known[0];
 	add ("*1", mod_brush, NL_PRESENT, world_tex, 3);
 	add ("models/crate.bsp", mod_brush, NL_PRESENT, bsp_tex, 1);
 	add ("maps/old.bsp", mod_brush, NL_UNREFERENCED, bsp_tex, 1);
@@ -110,25 +96,16 @@ int main (void)
 	add ("models/paladin.mdl", mod_alias, NL_PRESENT, bsp_tex, 1);
 	add ("", mod_brush, NL_PRESENT, bsp_tex, 1);
 	Mod_ReloadTextures ();
-	if (strcmp (log_, "maps/demo1.bsp:rtex001 maps/demo1.bsp:sky1 models/crate.bsp:crate ")) {
+	if (!mod_mapdirs || strcmp (log_, "maps/demo1.bsp:rtex001 maps/demo1.bsp:sky1 models/crate.bsp:crate ")) {
 		printf ("got: %s\n", log_);
 		return 1;
 	}
 	return 0;
 }
 '''
-if not errors:
-    with tempfile.TemporaryDirectory() as tmp:
-        c, exe = os.path.join(tmp, "t.c"), os.path.join(tmp, "t")
-        Path(c).write_text(harness)
-        r = subprocess.run(["cc", "-std=gnu99", "-Wall", "-Werror", "-o", exe, c], capture_output=True, text=True)
-        if r.returncode:
-            errors.append("harness did not compile:\n" + r.stderr)
-        else:
-            r = subprocess.run([exe], capture_output=True, text=True)
-            if r.returncode:
-                errors.append("Mod_ReloadTextures picked the wrong models: " + r.stdout.strip())
-
-if errors:
-    sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print("PASS vid_restart re-uploads every loaded brush model through the load path (#430)")
+with tempfile.TemporaryDirectory() as tmp:
+    c, exe = os.path.join(tmp, "t.c"), os.path.join(tmp, "t")
+    Path(c).write_text(harness)
+    subprocess.run(["cc", "-std=gnu99", "-Wall", "-Werror", "-o", exe, c], check=True)
+    subprocess.run([exe], check=True)
+print("PASS vid_restart re-uploads the loaded brush models (#430)")

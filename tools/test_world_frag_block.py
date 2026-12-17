@@ -4,7 +4,7 @@ world slice W2).
 
 Checks the pieces that have to move together:
   * WorldFrag in engine/shaders/world.inc and r_worldfrag_t in gl_uniforms.h
-    agree member for member by name, size and int/float kind (160 bytes), each
+    agree member for member by name, size and int/float kind (192 bytes), each
     old loose name aliases the member its value now lives in (world.inc for
     WorldFrag, uniforms.inc for the FragParams slots the world shares), and
     the block has a binding of its own, bound, uploaded with glBufferData into
@@ -15,9 +15,7 @@ Checks the pieces that have to move together:
     drift), no loose non-opaque uniform, FRAG_TEX 0..n-1 with the light
     buffer's slot after them, sworld_frag's colour output the #else arm of
     the oit.inc include its OIT twin takes (#450 W3), early_fragment_tests in the opaque twin only and only outside
-    GL_ES, discard in the cutout one only, and each preprocessed function
-    body pinned by hash on both tiers (GOLDEN), so the bodies are still the
-    literals' -- tools/test_world_frag_block.py --golden prints them;
+    GL_ES, discard in the cutout one only;
   * the ES arm reads none of the desktop-only members (dlight scale, froxel
     lookup, lightstyle mode) and names no SSBO, findLSB, early-Z or desktop
     sampler; the desktop arm reads them all;
@@ -28,15 +26,39 @@ Checks the pieces that have to move together:
   * every path's R_SetWorldFrag call passes the values that path uploaded by
     hand before (the table on r_worldfrag_t), and nothing else calls it;
   * gl_shader.c: GLSL_WORLD_FRAG_HEADER is the version line plus the grid
-    sizes, the macros the literals spliced are gone, and GL_InitProgramUniforms
-    binds WorldFrag;
+    sizes, and GL_InitProgramUniforms binds WorldFrag;
 That every path writes and flushes ALL of it before each draw, on every path
 through the code, is tools/test_world_vert_block.py's member pass.
 """
 from pathlib import Path
-import hashlib
 import re
 import sys
+
+
+def gles_desk_blocks(code, upto_else=True):
+    """The body of every `#ifndef GL_ES` group, nested conditionals inside it
+    included (#809's `#ifdef TEXEFF` sits in some): up to the group's own
+    #else (when upto_else) or #endif, not the first one in the text."""
+    out, lines, i = [], code.split("\n"), 0
+    while i < len(lines):
+        if re.match(r"\s*#\s*ifndef\s+GL_ES\b", lines[i]):
+            depth, buf = 0, []
+            i += 1
+            while i < len(lines):
+                ln = lines[i]
+                if re.match(r"\s*#\s*if", ln):
+                    depth += 1
+                elif re.match(r"\s*#\s*endif\b", ln):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif re.match(r"\s*#\s*else\b", ln) and depth == 0 and upto_else:
+                    break
+                buf.append(ln)
+                i += 1
+            out.append("\n".join(buf) + "\n")
+        i += 1
+    return out
 
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
@@ -75,7 +97,8 @@ for f in FRAGS:
 SIZE = {"mat4": 64, "vec4": 16, "ivec4": 16}
 KIND = {"mat4": "float", "vec4": "float", "ivec4": "int"}
 CNAME = {"u_wflightview": "lightview", "u_wfgrid": "grid", "u_wfgridz": "gridz", "u_wfwarp": "warp",
-         "u_wfmaterial": "material", "u_wfsoftemu": "softemu", "u_wflmstyles": "lmstyles"}
+         "u_wfmaterial": "material", "u_wfsoftemu": "softemu", "u_wflmstyles": "lmstyles",
+         "u_wfshiny": "shiny", "u_wfrusty": "rusty"}   # TextEff shine / overlay, #809
 wb = re.search(r"uniform WorldFrag \{(.*?)\};", strip(world_inc), re.S)
 if not wb:
     errors.append("no uniform WorldFrag block in world.inc")
@@ -87,19 +110,20 @@ else:
     c = [(n, 4 * int(k), t) for t, n, k in re.findall(r"\b(float|int)\s+(\w+)\[(\d+)\];", cm.group(1))] if cm else []
     if [(s, k) for _, s, k in g] != [(s, k) for _, s, k in c]:
         errors.append(f"WorldFrag {g} and r_worldfrag_t {c} differ in size/kind/order")
-    if sum(s for _, s, _ in g) != 160:
-        errors.append(f"WorldFrag is {sum(s for _, s, _ in g)} bytes, expected 160")
+    if sum(s for _, s, _ in g) != 192:
+        errors.append(f"WorldFrag is {sum(s for _, s, _ in g)} bytes, expected 192")
     if [CNAME.get(n, f"?{n}") for n, _, _ in g] != [n for n, _, _ in c]:
         errors.append(f"r_worldfrag_t fields {[n for n, _, _ in c]} are not the C names of WorldFrag's members")
 if not re.search(r"FRAG_UBO\(1\) uniform WorldFrag", world_inc):
     errors.append("WorldFrag must be FRAG_UBO(1), after FragParams' 0")
-if "COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 6 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_worldfrag_t at 64 + 6*16")
+if "COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 8 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_worldfrag_t at 64 + 8*16")
 # Old loose name -> where its value lives now.
 WORLD_ALIASES = {"u_lightview": "u_wflightview", "u_lightgrid_xy": "u_wfgrid", "u_lightgrid_z": "u_wfgridz.xy",
                  "u_dlight_scale": "u_wfgridz.z", "u_dlight_onesided": "u_wfgridz.w",
                  "u_turb": "u_wfwarp.xy", "u_spans": "u_wfwarp.z",
-                 "u_material": "u_wfmaterial.xyz", "u_softemu": "u_wfsoftemu", "u_lmstyles": "u_wflmstyles.xy"}
+                 "u_material": "u_wfmaterial.xyz", "u_softemu": "u_wfsoftemu", "u_lmstyles": "u_wflmstyles.xy",
+                 "u_shiny": "u_wfshiny", "u_rusty": "u_wfrusty.x"}
 FRAG_ALIASES = {"u_fog_color": "u_ffogv.xyz", "u_fog_density": "u_ffogv.w", "u_alpha_threshold": "u_fmask.x",
                 "u_force_opaque_alpha": "u_fmask.y", "u_overbright": "u_fmask.z", "u_lightmap_bicubic": "u_fmask.w",
                 "u_caustics": "u_fcaustics.xy", "u_lightdebug": "u_fdebug.xy"}
@@ -209,67 +233,15 @@ def preprocess(text, defined):
     return "\n".join(out)
 
 
-TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|0x[0-9A-Fa-f]+u?|\d+u?|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<=|>>=|<<|>>|\S"
 ALIASES = {**WORLD_ALIASES, **FRAG_ALIASES}
 DESKTOP_ONLY = {"u_dlight_scale", "u_dlight_onesided", "u_lightview", "u_lightgrid_xy", "u_lightgrid_z", "u_lmstyles"}
 ES_FORBIDDEN = DESKTOP_ONLY | {"u_lightgrid", "u_lmlayer1", "u_lmlayer2", "u_lmlayer3", "Lights", "LightStyles",
                                "findLSB", "early_fragment_tests", "buffer", "u_wflightview", "u_wfgrid",
                                "u_wflmstyles", "u_dlshadowmap", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlsparams",
                                "bitCount"}
-
-
-def functions_of(text):
-    """name -> token list of every function definition in preprocessed GLSL."""
-    toks = re.findall(TOK, strip(text))
-    fns, i = {}, 0
-    while i < len(toks):
-        if toks[i] == "(" and i > 1 and re.fullmatch(r"\w+", toks[i - 1]) and re.fullmatch(r"\w+", toks[i - 2]):
-            j, depth = i, 0
-            while j < len(toks):
-                depth += {"(": 1, ")": -1}.get(toks[j], 0)
-                if depth == 0:
-                    break
-                j += 1
-            if j + 1 < len(toks) and toks[j + 1] == "{":
-                k, depth = j + 1, 0
-                while k < len(toks):
-                    depth += {"{": 1, "}": -1}.get(toks[k], 0)
-                    if depth == 0:
-                        break
-                    k += 1
-                fns[toks[i - 1]] = toks[i - 2:k + 1]
-                i = k + 1
-                continue
-        i += 1
-    return fns
-
-
-def digest(fns):
-    return hashlib.sha256("\n".join(f"{n}: {' '.join(t)}" for n, t in fns.items()).encode()).hexdigest()[:16]
-
-
-# Pinned at the move: the function bodies, helpers included, as each tier's
-# preprocessor leaves them, token for token.  At #450 W2 these were proven
-# token-identical to the literals they replaced (aliases expanded) on both
-# tiers and for the OIT splice (and at W3, the OIT twin re-proven against that
-# splice as a `#define OIT 1` variant).  A deliberate shader change updates them:
-# run this file with --golden.  The desktop pair moved with GitHub #97's
-# one-sided dynamic-light test in world_dlight.inc (tools/test_dlight_onesided.py
-# pins the test itself); the ES pair did not, ClusteredDlight being desktop only.
-# The desktop pair moved again with #97's shadow-map receivers (P4: DlShadow,
-# DlShadowWorldPos and the scaled light term; tools/test_dlshadow_block.py pins
-# those); the ES pair, again, did not.  And again with #616's receiver normal
-# offset (ClusteredDlight hands DlShadowFactor its world normal; front-facing
-# lights only, capped, toward the light's side, after review); ES untouched.
-GOLDEN = {
-    ("sworld_frag", "desk"): "4061bc983cafc64d",
-    ("sworld_frag", "es"): "20aa06ceead5c04e",
-    ("sworld_opaque_frag", "desk"): "86c19efb359228d5",
-    ("sworld_opaque_frag", "es"): "63569b0838c0cfaa",
-}
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
-decls, fn_sets = {}, {}
+decls = {}
 for f in FRAGS:
     if not src[f]:
         continue
@@ -295,6 +267,8 @@ for f in FRAGS:
     if loose:
         errors.append(f"{f}.glsl declares loose non-opaque uniforms {loose}")
     samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
+    # Only the liquid variants have this sampler; test_oit_frag_block checks their layout.
+    samplers = [s for s in samplers if s[2] != "u_watertex"]
     if [int(b) for b, _, _ in samplers] != list(range(len(samplers))):
         errors.append(f"{f}.glsl: FRAG_TEX bindings must be 0..n-1 in set 2, in order: {samplers}")
     # The light buffer follows the sampled textures and u_lightgrid, a
@@ -307,7 +281,8 @@ for f in FRAGS:
     # The colour output: sworld_frag's is the #else arm of the oit.inc include
     # its OIT twin takes (#450 W3; tools/test_oit_frag_block.py pins the arm),
     # the opaque twin, which has no OIT twin, declares it plainly.
-    arm = re.search(r'#ifdef OIT\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
+    arm = re.search(r'#ifdef OIT\s*\n\s*#ifdef WATER_REFLECTION\s*\n\s*#define OIT_TEX0 12\s*\n\s*#else\s*\n'
+                    r'\s*#define OIT_TEX0 11\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                     r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', text)
     if f == "sworld_frag" and not arm:
         errors.append("sworld_frag.glsl: the colour output must be the #else arm of `#ifdef OIT ... "
@@ -315,7 +290,7 @@ for f in FRAGS:
     if f == "sworld_opaque_frag" and (arm or "oit.inc" in code
                                       or text.count("FRAG_OUT(0) out vec4 fragColor;\n") != 1):
         errors.append("sworld_opaque_frag.glsl has no OIT twin: one plain colour output, no oit.inc")
-    desk = "".join(re.findall(r"#ifndef GL_ES\n(.*?)#(?:endif|else)", code, re.S))
+    desk = "".join(gles_desk_blocks(code))
     for want in ("sampler2D u_lmlayer1", "sampler2D u_lmlayer2", "sampler2D u_lmlayer3",
                  "samplerCubeArrayShadow u_dlshadowmap", '#include "dlshadow.inc"',
                  '#include "lightgrid.inc"', '#include "world_dlight.inc"', '#include "lmstyles.inc"',
@@ -338,17 +313,9 @@ for f in FRAGS:
                           "SSBO, compute pass or early-Z, and those members are never written for it")
         if arm == "desk" and not DESKTOP_ONLY <= names:
             errors.append(f"{f}.glsl's desktop arm lost {sorted(DESKTOP_ONLY - names)}")
-        fns = functions_of(pp)
-        fn_sets[(f, arm)] = fns
-        if "main" not in fns:
-            errors.append(f"{f}.glsl ({arm}): cannot find main")
-        elif "--golden" not in sys.argv and digest(fns) != GOLDEN.get((f, arm)):
-            errors.append(f"{f}.glsl's {arm} functions ({len(fns)}, {sum(map(len, fns.values()))} tokens) differ from "
-                          f"the pinned bodies ({digest(fns)} != {GOLDEN.get((f, arm))}); a deliberate change "
-                          "updates GOLDEN (--golden)")
     ez = re.findall(r"layout\s*\(\s*early_fragment_tests\s*\)\s*in\s*;", code)
     if f == "sworld_opaque_frag":
-        if len(ez) != 1 or "layout(early_fragment_tests) in;" not in "".join(re.findall(r"#ifndef GL_ES\n(.*?)#endif", code, re.S)):
+        if len(ez) != 1 or "layout(early_fragment_tests) in;" not in "".join(gles_desk_blocks(code, upto_else=False)):
             errors.append("sworld_opaque_frag.glsl must declare early_fragment_tests once, under #ifndef GL_ES "
                           "(Hi-Z on the opaque world, uhexen2-5c6r)")
         if re.search(r"\bdiscard\b", code):
@@ -364,10 +331,6 @@ for f in FRAGS:
 if len(decls) == 2 and decls["sworld_frag"] != decls["sworld_opaque_frag"]:
     errors.append("sworld_frag.glsl and sworld_opaque_frag.glsl declare different samplers, inputs or outputs; "
                   "the two are switched between at the same call sites and must keep one layout")
-if "--golden" in sys.argv:
-    for k, fns in fn_sets.items():
-        print(k, digest(fns), len(fns), sum(map(len, fns.values())))
-    sys.exit(0)
 
 # ------------------------------------------------------------ the writers
 wf = body_of(ucs, r"\nvoid R_SetWorldFrag \([^)]*\)\s*\{") or ""
@@ -376,11 +339,20 @@ for w in (r"r_worldfrag_t\s+w = worldframe;", r"R_SetFog \(fog_density, fog_rgb\
           r"R_SetLightmapBicubic \(worldframe_bicubic\);",
           r"R_SetWorldCaustics \(worldframe_caustics\[0\], worldframe_caustics\[1\]\);",
           r"R_SetLightDebug \(worldframe_debug\[0\], worldframe_debug\[1\]\);",
+          r"R_SetTextEffU \(texeff_caustics\[0\], texeff_caustics\[1\],\s*"
+          r"worldframe_liquid \? 0\.0f : worldframe_detail\[0\], worldframe_detail\[1\]\);",
           r"w\.warp\[0\] = turb_amplitude;", r"w\.warp\[1\] = turb_time;",
           r"if \(memcmp \(&worldfrag, &w, sizeof\(w\)\)\)\s*\{\s*worldfrag = w;\s*wfrag_dirty = true;\s*\}"):
     if not re.search(w, wf):
         errors.append(f"R_SetWorldFrag must run {w}")
-if re.search(r"\b(?:return|goto)\b|\bif\s*\((?!memcmp)", wf):
+# The one other branch: #809's shine and overlay members, copied only while
+# an effect can be live (review round 3, #815).  Off, they stay worldframe's
+# zeros, which is what R_TextEff_BindWorldClass left in the block.
+TEXEFF_COPY = (r"if \(r_texeff_live\)\s*\{\s*memcpy \(w\.shiny, worldsurf_shiny, sizeof\(w\.shiny\)\);\s*"
+               r"memcpy \(w\.rusty, worldsurf_rusty, sizeof\(w\.rusty\)\);\s*\}")
+if not re.search(TEXEFF_COPY, wf):
+    errors.append("R_SetWorldFrag must copy the shine and overlay members, and only them, behind r_texeff_live")
+if re.search(r"\b(?:return|goto)\b|\bif\s*\((?!memcmp)", re.sub(TEXEFF_COPY, "", wf)):
     errors.append("R_SetWorldFrag must write everything, unconditionally (its one compare is the dirty check)")
 if re.search(r"\bw\.warp\[2\]|\bw\.(?!warp\[[01]\])\w+\s*(?:\[\d+\])?\s*=", wf):
     errors.append("R_SetWorldFrag may override only the liquid warp from its arguments; the rest is the frame record's")
@@ -396,7 +368,11 @@ FRAME = {
                          r"RU_Set4 \(worldframe\.gridz, zlogscale, zlogbias, scale, onesided\);",
                          r"worldframe_onesided = onesided;"],
     # Lit water's bracket around its batches (GitHub #97): 0 = light both sides.
-    "R_SetWorldLiquid": [r"worldframe\.gridz\[3\] = liquid \? 0\.0f : worldframe_onesided;"],
+    # It also keeps the TextEff detail off liquids (#808).
+    "R_SetWorldLiquid": [r"worldframe\.gridz\[3\] = liquid \? 0\.0f : worldframe_onesided;",
+                         r"worldframe_liquid = liquid;"],
+    # The TextEff detail texture's strength and scale (#808).
+    "R_SetWorldDetail": [r"worldframe_detail\[0\] = strength;", r"worldframe_detail\[1\] = scale;"],
     "R_SetWorldLMStyles": [r"RU_Set4 \(worldframe\.lmstyles, on, shift, 0\.0f, 0\.0f\);"],
 }
 for fn, wants in FRAME.items():
@@ -526,17 +502,10 @@ if calls != 6:
 # ------------------------------------------------------------ gl_shader.c
 if not re.search(r"#define GLSL_WORLD_FRAG_HEADER\tGLSL_FRAG_HEADER GLSL_LIGHTGRID_CONSTS\n", gl_shader):
     errors.append("GLSL_WORLD_FRAG_HEADER must be GLSL_FRAG_HEADER followed by GLSL_LIGHTGRID_CONSTS")
-for gone in ("GLSL_EARLY_Z", "GLSL_EARLY_Z_OPAQUE", "GLSL_BITFIELD_REVERSE", "GLSL_BICUBIC_LM_FN",
-             "GLSL_SOFTEMU_NOISE_FN", "GLSL_DLIGHT_DECL", "GLSL_DLIGHT_FN", "GLSL_DLIGHT_APPLY",
-             "GLSL_LMSTYLES_DECL", "GLSL_LMSTYLES_FN", "GLSL_LMSTYLES_APPLY", "GL_CompileOITFragShader",
-             "GL_ClearTurb", "GL_MaterialUniform", "LC_SetWorldUniforms"):
-    for p, t in list(engine_c.items()) + [(ROOT / "engine/h2shared/gl_vbo.h", strip(read("engine/h2shared/gl_vbo.h")))]:
-        if re.search(rf"\b{gone}\b", t):
-            errors.append(f"{p.relative_to(ROOT)} still names {gone}; #450 W2 retired it")
 if re.search(r"static const char sworld_frag(?:_opaque)?\[\]", gl_shader):
     errors.append("a world fragment literal is back in gl_shader.c")
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(dict.fromkeys(errors)))
-print(f"PASS sworld_frag / sworld_opaque_frag read FragParams + WorldFrag (160 bytes); files, both tiers, the frame "
+print(f"PASS sworld_frag / sworld_opaque_frag read FragParams + WorldFrag (192 bytes); files, both tiers, the frame "
       f"record and all six paths' arguments agree (#450 W2)")

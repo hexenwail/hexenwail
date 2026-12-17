@@ -1,3 +1,6 @@
+/*
+ * $Header: /cvsroot/uhexen2/gamecode/hc/siege/items.hc,v 1.2 2007-02-07 17:01:18 sezero Exp $
+ */
 void() W_SetCurrentAmmo;
 void() W_SetCurrentWeapon;
 void() ring_touch;
@@ -5,6 +8,7 @@ void()puzzle_touch;
 void (entity spawnSpot, float persists) spawnNewDmToken;
 /* ALL LIGHTS SHOULD BE 0 1 0 IN COLOR ALL OTHER ITEMS SHOULD
 BE .8 .3 .4 IN COLOR */
+
 
 
 void() SUB_regen =
@@ -64,7 +68,8 @@ void ItemHitFloorWait ()
 		self.nextthink=-1;
 		return;
 	}
-	thinktime self : 0.05;
+	else
+		thinktime self : 0.05;
 }
 
 float getBackpackSize(entity item)
@@ -406,14 +411,17 @@ void weapon_touch (void)
 		return;
 	}
 
+
 	if (deathmatch == 2 || coop)
 	{
 		if(other.items&self.items)
 			return;
-		leave = 1;
+		else
+			leave = 1;
 	}
 	else
 		leave = 0;
+
 
 	new = self.items;
 	// Give player weapon and mana
@@ -1883,15 +1891,7 @@ void MonsterDropStuff(void)
 				self.cnt_tome = 1;
 			else if (chance < .80)
 				self.cnt_haste = 1;
-			// uhexen2-h77u: this was "else if (chance < .90)", which left
-			// [0.90,1.0) setting no field at all -- the henchman passed the
-			// 15% drop gate and then dropped nothing, silently.  The grunt and
-			// leader chains in this same function both terminate in a bare
-			// else, and the leader's absorbs an oversized remainder (0.15
-			// against 0.05 steps) rather than rescaling, so a bare else here
-			// is Raven's own convention applied to the one chain that missed
-			// it.  See gamecode/README.
-			else
+			else if (chance < .90)
 				self.cnt_blast = 1;
 		}		
 	}
@@ -2507,11 +2507,7 @@ void DropBackpack(void)
 		}
 		else
 		{
-			dprint("Bad backpack! From entity: ");
-			dprint(old_self.classname);
-			dprint(" at ");
-			dprint(vtos(old_self.origin));
-			dprint("\n");
+			dprint("Bad backpack!");
 			remove(item);
 			self = old_self;
 			return;

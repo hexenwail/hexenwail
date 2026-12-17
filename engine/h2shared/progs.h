@@ -200,21 +200,27 @@ qboolean PR_GamecodeLooseShadowsPak (void);
  * from the ones above, which describe intent; a hand-copied progs.dat makes the
  * two disagree.  uhexen2-8r3e. */
 const char *PR_GamecodeIdent (void);
+void PR_ChangePlayerWeapon (void);
 
-/* 1 if the running local game's progs defines a function of exactly this
- * name, 0 if not, -1 with no running local game (see the definition). */
-int PR_GamecodeDefines (const char *fn_name);
-
-/* jsp_* switches, the eight built-in ones included; jsHexen2's own limit. */
+/* Up to 32 markers in one progs, not a limit on saved settings. */
 #define	PR_JSP_MAX	32
-/* The jsp_* switches registered because a loaded progs defined their marker
- * (or config.cfg named them), beyond the eight built-in ones, in the order
- * they were registered.  They stay registered for the rest of the process. */
+#define	PR_JSP_NAMELEN	32	/* with the NUL */
+#define	PR_JSP_LABEL_MAX	25
+#define	PR_JSP_TOOLTIP_MAX	256
+typedef struct
+{
+	char	label[PR_JSP_LABEL_MAX + 1];
+	char	tooltip[PR_JSP_TOOLTIP_MAX + 1];
+} pr_jsp_text_t;
+/* A scan owns its names and text. Generation zero means no local game.
+ * Count and Name enumerate just the mod additions; Text also looks up
+ * built-in markers and returns NULL for absent switches. */
+unsigned PR_JspGeneration (void);
 int PR_JspSwitchCount (void);
 const char *PR_JspSwitchName (int i);
-/* config.cfg lines that register those switches again at the next start and
- * set them, for the ones set non-zero or defined by a progs loaded this
- * session.  Call before Cvar_WriteVariables and PR_WriteJspSwitchesDone after
+const pr_jsp_text_t *PR_JspSwitchText (const char *name);
+/* config.cfg lines that register assigned switches again at the next start
+ * and set them. Call before Cvar_WriteVariables and PR_WriteJspSwitchesDone after
  * it: in between the pool is hidden from Cvar_WriteVariables. */
 void PR_WriteJspSwitches (FILE *f);
 void PR_WriteJspSwitchesDone (void);
@@ -240,6 +246,16 @@ const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen);
 const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatements,
 				 const dfunction_t *functions, int numfunctions,
 				 int numglobals, qboolean v6, int tail_slack);
+
+/* Returns NULL if every globaldef/fielddef has a known type and an offset --
+ * width included -- inside the globals/entityfields it indexes, else a reason
+ * string.  The defs are write targets for map/savegame parsing (ED_ParseEpair)
+ * and type_size[] indices for ED_Write/ED_Print, so an unchecked ofs/type is
+ * an arbitrary-offset write from an otherwise validated image.  Call after the
+ * byteswap loops, like PR_ValidateBytecode(). */
+const char *PR_ValidateDefs (const ddef_t *globaldefs, int numglobaldefs,
+			     const ddef_t *fielddefs, int numfielddefs,
+			     int numglobals, int entityfields);
 
 /* A vector is three words, so a vector operand on the last global reaches two
  * past it.  Older hcc builds could leave one there (`fix(hcc): pad the globals

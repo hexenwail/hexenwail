@@ -30,19 +30,24 @@
 #include "img_load.h"
 #include "gl_sky.h"
 #include "mod_placeholder.h"
+#include "mod_alias_glow.h"
+#include "texteff.h"		/* TextEff_AnimSurfaceClass (#809) */
+#include "gl_texteff.h"		/* R_TextEff_Apply for per-map packs */
+#include "mdl_warp_math.h"
 
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
+static qmodel_t	*mod_texture_world;
+static unsigned int mod_mapdirs;	/* IMG_MAP_* directories in the current world */
 
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash);
 static void Mod_ClearLerpPairs (qmodel_t *mod);
 static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer);
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer);
+static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize);
 static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer);
 static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer);
 static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs);
 static void Mod_FixupMissingModelFlags (qmodel_t *mod);
-static void Mod_SetAliasModelExtraFlags (qmodel_t *mod);
 static void Mod_EnhancedModels_f (cvar_t *cvar);
 static qboolean Mod_SetupMD5Model (qmodel_t *mod, const char *srcname,
 				   const byte *data, int mdlflags,
@@ -94,7 +99,7 @@ static cvar_t	r_replacement_restore_alpha = {"r_replacement_restore_alpha", "1",
  * Set 0 for a pack authored against current semantics.  uhexen2-4y6w */
 static cvar_t	r_legacy_special_trans_alpha = {"r_legacy_special_trans_alpha", "1", CVAR_ARCHIVE};
 
-static byte	mod_novis[MAX_MAP_LEAFS/8];
+static byte	mod_novis[(MAX_MAP_LEAFS+7)/8];
 
 // 650 should be enough with model handle recycling, but.. (Pa3PyX)
 #define	MAX_MOD_KNOWN	2048
@@ -110,6 +115,25 @@ int		entity_file_size;
 
 static qboolean	spr_reload_only = false;
 
+
+static void Mod_InvalidateAliasModels (void)
+{
+	int		i;
+	qmodel_t	*mod;
+
+	GL_FreeAliasGPUMeshes ();
+
+	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
+	{
+		if (mod->type != mod_alias || !mod->name[0])
+			continue;
+		if (!mod->cache_is_hunk && Cache_Check (&mod->cache))
+			Cache_Free (&mod->cache);
+		mod->cache_is_hunk = false;
+		mod->cache.data = NULL;
+		mod->needload = NL_NEEDS_LOADED;
+	}
+}
 
 /*
 ===============
@@ -129,9 +153,6 @@ cvar immediately; it is not a reason to make the user reload the map.
 */
 static void Mod_EnhancedModels_f (cvar_t *cvar)
 {
-	int		i;
-	qmodel_t	*mod;
-
 	(void) cvar;
 
 	/* Registration order puts this callback in place before config.cfg is
@@ -139,18 +160,7 @@ static void Mod_EnhancedModels_f (cvar_t *cvar)
 	if (!host_initialized)
 		return;
 
-	GL_FreeAliasGPUMeshes ();
-
-	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
-	{
-		if (mod->type != mod_alias || !mod->name[0])
-			continue;
-		if (!mod->cache_is_hunk && Cache_Check (&mod->cache))
-			Cache_Free (&mod->cache);
-		mod->cache_is_hunk = false;
-		mod->cache.data = NULL;
-		mod->needload = NL_NEEDS_LOADED;
-	}
+	Mod_InvalidateAliasModels ();
 }
 
 /*
@@ -245,25 +255,35 @@ Mod_DecompressVis
 */
 static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 {
-	static byte	decompressed[MAX_MAP_LEAFS/8];
-	int		c;
+	static byte	decompressed[(MAX_MAP_LEAFS+7)/8];
+	int		c, numleafs, row;
 	byte	*out;
-	int		row;
 
-	row = (model->numleafs+7)>>3;
+	/* numleafs comes from the map (or a submodel record in it), and the
+	 * row it sizes lands in a fixed static buffer: clamp it to the
+	 * format's leaf cap before it sizes anything.  A map past the cap
+	 * was already unrepresentable here -- decompressed[] is the cap. */
+	numleafs = model->numleafs;
+	if (numleafs < 0)
+		numleafs = 0;
+	else if (numleafs > MAX_MAP_LEAFS)
+		numleafs = MAX_MAP_LEAFS;
+	row = (numleafs + 7) >> 3;
 	out = decompressed;
 
 	if (!in)
 	{	// no vis info, so make all visible
-		while (row)
-		{
-			*out++ = 0xff;
-			row--;
-		}
+		memset (decompressed, 0xff, row);
 		return decompressed;
 	}
 
-	do
+	/* The zero-run count is a file byte, so one run can claim up to 255
+	 * bytes past the row.  Bound each write by what the row still owes
+	 * instead of checking after a whole run has been written.  (The
+	 * input side has no end pointer to check against -- compressed_vis
+	 * is a bare offset into visdata -- so a truncated vis lump can
+	 * still be read past; the output can no longer be written past.) */
+	while (out - decompressed < row)
 	{
 		if (*in)
 		{
@@ -273,12 +293,11 @@ static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
 
 		c = in[1];
 		in += 2;
-		while (c)
-		{
-			*out++ = 0;
-			c--;
-		}
-	} while (out - decompressed < row);
+		if (c > row - (out - decompressed))
+			c = row - (out - decompressed);
+		memset (out, 0, c);
+		out += c;
+	}
 
 	return decompressed;
 }
@@ -301,12 +320,14 @@ void Mod_ClearAll (void)
 	qmodel_t	*mod;
 
 	GL_FreeAliasGPUMeshes();
+	mod_texture_world = NULL;
+	IMG_SetTextureMap (NULL);
 
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
-	{	// clear alias models only if textures were flushed (Pa3PyX)
+	{	// Cached aliases must not carry a per-map skin into the next world.
 		if (mod->type == mod_alias && !mod->cache_is_hunk)
 		{
-			if (flush_textures && gl_purge_maptex.integer)
+			if ((flush_textures && gl_purge_maptex.integer) || (mod_mapdirs & IMG_MAP_MODELS))
 			{
 				if (Cache_Check(&(mod->cache)))
 					Cache_Free(&(mod->cache));
@@ -328,6 +349,31 @@ void Mod_ClearAll (void)
 
 /*
 ==================
+Mod_FindExisting
+
+The entry Mod_FindName would return for a name it already knows, loaded or
+not, and NULL instead of allocating one for a name it does not.  For callers
+that must not grow mod_known, such as the pimpmodel() builtin (#801).
+==================
+*/
+qmodel_t *Mod_FindExisting (const char *name)
+{
+	int		i, key;
+
+	if (!name[0])
+		return NULL;
+
+	key = Hash_GenerateKeyString (&hash_mod, name, true);
+	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
+	{
+		if (!strcmp(mod_known[i].name, name))
+			return &(mod_known[i]);
+	}
+	return NULL;
+}
+
+/*
+==================
 Mod_FindName
 
 ==================
@@ -344,38 +390,30 @@ qmodel_t *Mod_FindName (const char *name)
 // search the currently loaded models
 //
 	// allow recycling of model handles (Pa3PyX)
-	key = Hash_GenerateKeyString (&hash_mod, name, true);
-	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
-	{
-		if (!strcmp(mod_known[i].name, name))
-		{
-			mod = &(mod_known[i]);
-			return mod;
-		}
-	}
+	mod = Mod_FindExisting (name);
+	if (mod)
+		return mod;
 
-	if (i == -1)
+	key = Hash_GenerateKeyString (&hash_mod, name, true);
+	if (mod_numknown == MAX_MOD_KNOWN)
 	{
-		if (mod_numknown == MAX_MOD_KNOWN)
+		for (i = 0; i < mod_numknown; i++)
 		{
-			for (i = 0; i < mod_numknown; i++)
-			{
-				if (mod_known[i].needload == NL_UNREFERENCED)
-					break;
-			}
-			if (i < mod_numknown)
-			{
-				Hash_Add (&hash_mod, key, i);
-				mod = &(mod_known[i]);
-			}
-			else // No free model handle
-				Sys_Error ("mod_numknown == MAX_MOD_KNOWN");
+			if (mod_known[i].needload == NL_UNREFERENCED)
+				break;
 		}
-		else
+		if (i < mod_numknown)
 		{
-			Hash_Add (&hash_mod, key, mod_numknown);
-			mod = &(mod_known[mod_numknown++]);
+			Hash_Add (&hash_mod, key, i);
+			mod = &(mod_known[i]);
 		}
+		else // No free model handle
+			Sys_Error ("mod_numknown == MAX_MOD_KNOWN");
+	}
+	else
+	{
+		Hash_Add (&hash_mod, key, mod_numknown);
+		mod = &(mod_known[mod_numknown++]);
 	}
 	q_strlcpy (mod->name, name, MAX_QPATH);
 	mod->needload = NL_NEEDS_LOADED;
@@ -797,6 +835,10 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	 * Mod_ComputeFlipbookRatio, and must not inherit the .mdl's table
 	 * (GitHub #94). */
 	Mod_ClearLerpPairs (mod);
+	/* Same for the affine-warp size: an MD3/MD5 substitute is not measured,
+	 * and keeps r_softemu_mdl_warp as a .mdl of size 0 would. */
+	mod->alias_warp.size = 0.0f;
+	mod->alias_warp.flat = 1.0f;
 
 //
 // fill it in
@@ -873,7 +915,28 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 		Mod_LoadSpriteModel (mod, buf);
 		break;
 	default:
-		Mod_LoadBrushModel (mod, buf);
+		/* The world is the first map BSP after Mod_ClearAll, before
+		 * signon has set cl.worldmodel (also for a listen server or
+		 * HexenWorld). Later precached BSPs must not redirect skins. */
+		if (!mod_texture_world && !q_strncasecmp (mod->name, "maps/", 5))
+		{
+			unsigned int previous = mod_mapdirs;
+
+			mod_texture_world = mod;
+			mod_mapdirs = IMG_SetTextureMap (mod->name);
+			Mod_LoadBrushModel (mod, buf, filesize);
+
+			/* A cache can survive a map change with gl_purge_maptex 0.
+			 * TextEff was loaded at startup or at the preceding purge,
+			 * before the new map was known. Refresh only on entering
+			 * or leaving a map that can change those images. */
+			if (mod_mapdirs & IMG_MAP_MODELS)
+				Mod_InvalidateAliasModels ();
+			if ((previous | mod_mapdirs) & IMG_MAP_TEXTEFF)
+				R_TextEff_Apply ();
+		}
+		else
+			Mod_LoadBrushModel (mod, buf, filesize);
 		break;
 	}
 
@@ -963,7 +1026,10 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 	tx->gl_gloss_texturenum = 0;
 
 	if (!strncmp(tx->name,"sky",3))
+	{
 		R_InitSky (tx);
+		R_InitSkyReplacement (tx->name, modelname);
+	}
 	else
 	{
 		/* An external replacement wins over the miptex data embedded
@@ -1119,37 +1185,105 @@ static void Mod_LoadTextures (lump_t *l)
 	if (!l->filelen)
 	{
 		loadmodel->textures = NULL;
+		loadmodel->numtextures = 0;
 		return;
 	}
+	if (l->filelen < (int) sizeof(int))
+		Sys_Error ("%s: %s texture lump is too small (%i bytes)",
+			   __thisfunc__, loadmodel->name, l->filelen);
 	m = (dmiptexlump_t *)(mod_base + l->fileofs);
 
 	m->nummiptex = LittleLong (m->nummiptex);
+
+	/* The offset table has to be in the lump; nothing else bounds the
+	 * count.  No texture cap: master had none, nothing is sized by
+	 * MAX_MAP_TEXTURES, and SoT's courtyard.bsp has 522.  A division,
+	 * so the bound cannot overflow. */
+	if (m->nummiptex < 0 ||
+	    m->nummiptex > (l->filelen - (int) sizeof(int)) / (int) sizeof(int))
+		Sys_Error ("%s: %s has %i textures in a %i byte lump",
+			   __thisfunc__, loadmodel->name, m->nummiptex, l->filelen);
 
 	loadmodel->numtextures = m->nummiptex;
 	loadmodel->textures = (texture_t **) Hunk_AllocName (m->nummiptex * sizeof(*loadmodel->textures), "texture");
 
 	for (i = 0; i < m->nummiptex; i++)
 	{
+		long long	pixels64, avail;
+
 		m->dataofs[i] = LittleLong(m->dataofs[i]);
 		if (m->dataofs[i] == -1)
 			continue;
+		/* An offset that does not put a whole miptex_t inside the lump
+		 * is a missing texture, like -1: its texinfo gets the
+		 * checkerboard (Mod_LoadTexinfo). */
+		if (m->dataofs[i] < 0 ||
+		    m->dataofs[i] > l->filelen - (int) sizeof(miptex_t))
+		{
+			Con_DPrintf ("%s: texture %i offset %i is outside the lump\n",
+				     loadmodel->name, i, m->dataofs[i]);
+			continue;
+		}
 		mt = (miptex_t *)((byte *)m + m->dataofs[i]);
 		mt->width = LittleLong (mt->width);
 		mt->height = LittleLong (mt->height);
 		for (j = 0; j < MIPLEVELS; j++)
 			mt->offsets[j] = LittleLong (mt->offsets[j]);
 
+		if ((mt->width & 15) || (mt->height & 15))
+			Sys_Error ("Texture %.16s is not 16 aligned", mt->name);
+		/* The dimensions are unsigned in the file, and their pixel
+		 * count went into an int allocation.  16384 is far past any
+		 * real texture and keeps the count well inside an int. */
+		if (mt->width > 16384 || mt->height > 16384)
+		{
+			Con_Printf ("%s: texture %.16s is %ux%u, ignored\n",
+				    loadmodel->name, mt->name, mt->width, mt->height);
+			continue;
+		}
+		pixels64 = (long long) mt->width * mt->height / 64 * 85;
+		/* Pixels running past the end of the lump appear in the wild,
+		 * from common Q1 compilers (QuakeSpasm and Ironwail name
+		 * jam2_tronyn.bsp and kellbase1.bsp).  As there, copy what the
+		 * lump has; the hunk is zeroed, so the rest is black. */
+		avail = (long long) l->filelen - m->dataofs[i] - (long long) sizeof(miptex_t);
+		if (pixels64 > avail)
+			Con_DPrintf ("%s: texture %.16s extends past the end of the lump\n",
+				     loadmodel->name, mt->name);
+		/* The renderer reads each mip at its offset.  One that would
+		 * read past the pixels gets the layout every compiler writes,
+		 * the mips back to back after the header. */
+		{
+			long long	std_ofs = (long long) sizeof(miptex_t);
+
+			for (j = 0; j < MIPLEVELS; j++)
+			{
+				long long	level = (long long) (mt->width >> j) * (mt->height >> j);
+
+				if ((long long) mt->offsets[j] + level >
+				    (long long) sizeof(miptex_t) + pixels64)
+				{
+					Con_DPrintf ("%s: texture %.16s mip %i offset is out of range\n",
+						     loadmodel->name, mt->name, j);
+					mt->offsets[j] = (unsigned int) std_ofs;
+				}
+				std_ofs += level;
+			}
+		}
+
 #ifdef WAL_TEXTURES
 		if (!r_external_textures.integer)
 			goto bsp_tex_internal;
 		// try an external wal texture file first
-		q_snprintf (texname, sizeof(texname), "textures/%s.wal", mt->name);
+		q_snprintf (texname, sizeof(texname), "textures/%.16s.wal", mt->name);
 		if (texname[sizeof(WAL_EXT_DIRNAME)] == '*')
 			texname[sizeof(WAL_EXT_DIRNAME)] = WAL_REPLACE_ASTERIX;
 		mark = Hunk_LowMark ();
 		mt_wal = (miptex_wal_t *)FS_LoadHunkFile(texname, NULL);
 		if (mt_wal != NULL)
 		{
+			long	wal_size = fs_filesize;
+
 			mt_wal->ident = LittleLong (mt_wal->ident);
 			mt_wal->version = LittleLong (mt_wal->version);
 			if (mt_wal->ident == IDWALHEADER && mt_wal->version == WALVERSION)
@@ -1158,18 +1292,26 @@ static void Mod_LoadTextures (lump_t *l)
 				mt_wal->height = LittleLong (mt_wal->height);
 				for (j = 0; j < MIPLEVELS; j++)
 					mt_wal->offsets[j] = LittleLong (mt_wal->offsets[j]);
-				if ( (mt_wal->width & 15) || (mt_wal->height & 15) )
+				/* Same shape as the embedded path: unsigned
+				 * dimensions, a pixel count that must not
+				 * overflow int, and pixels that must be in
+				 * the file that was just loaded. */
+				if (!mt_wal->width || !mt_wal->height ||
+				    (mt_wal->width & 15) || (mt_wal->height & 15) ||
+				    (long long) mt_wal->width * mt_wal->height / 64 * 85 >
+					wal_size - (long) sizeof(miptex_wal_t))
 				{
 					Hunk_FreeToLowMark (mark);
 					Sys_Printf ("Texture %s is not 16 aligned", texname);
 					goto bsp_tex_internal;
 				}
 
-				pixels = mt_wal->width*mt_wal->height/64*85;
+				pixels = (int) ((long long) mt_wal->width * mt_wal->height / 64 * 85);
 				tx = (texture_t *) Hunk_AllocName (sizeof(texture_t) +pixels, "texture");
 				loadmodel->textures[i] = tx;
 
 				memcpy (tx->name, mt_wal->name, sizeof(tx->name));
+				tx->name[sizeof(tx->name) - 1] = '\0';
 
 				tx->width = mt_wal->width;
 				tx->height = mt_wal->height;
@@ -1192,19 +1334,20 @@ static void Mod_LoadTextures (lump_t *l)
 		{	// load internal bsp pixel data
 bsp_tex_internal:
 #endif /* WAL_TEXTURES */
-			if ( (mt->width & 15) || (mt->height & 15) )
-				Sys_Error ("Texture %s is not 16 aligned", mt->name);
-			pixels = mt->width*mt->height/64*85;
+			/* Dimensions and pixel count were validated above,
+			 * before the WAL branch could divert here. */
+			pixels = (int) ((long long) mt->width * mt->height / 64 * 85);
 			tx = (texture_t *) Hunk_AllocName (sizeof(texture_t) +pixels, "texture" );
 			loadmodel->textures[i] = tx;
 
 			memcpy (tx->name, mt->name, sizeof(tx->name));
+			tx->name[sizeof(tx->name) - 1] = '\0';
 			tx->width = mt->width;
 			tx->height = mt->height;
 			for (j = 0; j < MIPLEVELS; j++)
 				tx->offsets[j] = mt->offsets[j] + sizeof(texture_t) - sizeof(miptex_t);
 			// the pixels immediately follow the structures
-			memcpy ( tx+1, mt+1, pixels);
+			memcpy (tx+1, mt+1, (size_t) (pixels64 < avail ? pixels64 : avail));
 #ifdef WAL_TEXTURES
 		}
 #endif
@@ -1215,6 +1358,19 @@ bsp_tex_internal:
 #endif
 
 		Mod_UploadBrushTexture (tx, loadmodel->name);
+	}
+
+	/* The jsHexen2 shine / overlay class (#809), by name, for the WAL and
+	 * the BSP texture alike.  A dedicated server never draws, so it skips
+	 * the lookup as it skips the upload above. */
+	for (i = 0; i < m->nummiptex; i++)
+	{
+#if !defined (H2W)
+		if (cls.state == ca_dedicated)
+			break;
+#endif
+		if (loadmodel->textures[i])
+			loadmodel->textures[i]->texeff_class = TextEff_AnimSurfaceClass (loadmodel->textures[i]->name);
 	}
 
 //
@@ -1335,6 +1491,9 @@ static void Mod_ReloadBrushTextures (qmodel_t *mod)
 void Mod_ReloadTextures (void)
 {
 	int			j;
+
+	if (mod_texture_world)
+		mod_mapdirs = IMG_SetTextureMap (mod_texture_world->name);
 
 	/* Every loaded brush model, not just cl.worldmodel.  The server loads
 	 * the map -- and uploads its textures -- before the client has parsed
@@ -2889,7 +3048,7 @@ static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs)
 Mod_LoadBrushModel
 =================
 */
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
+static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 {
 	int			i, j;
 	dheader_t	*header;
@@ -2897,6 +3056,16 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
 	qboolean	bsp2 = false;
 
 	loadmodel->type = mod_brush;
+
+	/* The header read below is the first of many unchecked ones: every
+	 * lump loader dereferences mod_base + lump.fileofs for lump.filelen
+	 * bytes.  Nothing here used to know how big the file was, so a
+	 * crafted header pointed those reads (and the in-place endian
+	 * writes) anywhere.  The caller has the size; check the header and
+	 * every lump against it before any lump is touched. */
+	if (filesize < (long) sizeof(dheader_t))
+		Sys_Error ("%s: %s is too small to be a BSP (%ld bytes)",
+			   __thisfunc__, mod->name, filesize);
 
 	header = (dheader_t *)buffer;
 
@@ -2916,6 +3085,20 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer)
 
 	for (i = 0; i < (int) sizeof(dheader_t) / 4; i++)
 		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
+
+	for (i = 0; i < HEADER_LUMPS; i++)
+	{
+		lump_t	*l = &header->lumps[i];
+
+		/* An empty lump's offset is never dereferenced, and some
+		 * compilers leave it past EOF; only its sign is checked. */
+		if (l->fileofs < 0 || l->filelen < 0 ||
+		    (l->filelen > 0 &&
+		     (l->fileofs > filesize || l->filelen > filesize - l->fileofs)))
+			Sys_Error ("%s: %s lump %i (%i+%i) is outside the file (%ld bytes)",
+				   __thisfunc__, mod->name, i, l->fileofs, l->filelen,
+				   filesize);
+	}
 
 // load into heap
 	/* Mod_SetDrawingFlags raises this while reading the faces below; a
@@ -3135,7 +3318,10 @@ static void *Mod_LoadAliasFrame (void *pin, maliasframedesc_t *frame)
 
 	pdaliasframe = (daliasframe_t *)pin;
 
-	strcpy (frame->name, pdaliasframe->name);
+	/* Both fields are char[16] and the file's need not hold a NUL:
+	 * strcpy read on into the vertex data and wrote past frame->name. */
+	memcpy (frame->name, pdaliasframe->name, sizeof(frame->name) - 1);
+	frame->name[sizeof(frame->name) - 1] = '\0';
 	frame->firstpose = posenum;
 	frame->numposes = 1;
 
@@ -3197,6 +3383,12 @@ static void *Mod_LoadAliasGroup (void *pin,  maliasframedesc_t *frame)
 	pingroup = (daliasgroup_t *)pin;
 
 	numframes = LittleLong (pingroup->numframes);
+
+	/* A negative count walked pin_intervals backwards into the
+	 * previous frame's data; a huge one is bounded by the pose cap
+	 * the loop below already enforces one pose at a time. */
+	if (numframes < 1 || numframes > MAXALIASFRAMES - posenum)
+		Sys_Error ("%s: Invalid # of group frames: %d", __thisfunc__, numframes);
 
 	frame->firstpose = posenum;
 	frame->numposes = numframes;
@@ -3665,56 +3857,6 @@ static qboolean Mod_RestoreIndexAlpha (imgreplace_t *rep, const byte *skin,
 		     rep->width, rep->height, skinw, skinh);
 
 	return true;
-}
-
-
-/*
-===============
-Mod_LoadAliasMaterialMaps
-
-Resolve the _norm/_bump and _gloss sidecars for one alias skin.  uhexen2-4kcb.
-
-Called on both the replacement and the embedded-skin path, and deliberately
-NOT conditioned on a diffuse replacement having been found: a pack that adds
-paladin_norm.tga to sharpen the stock skin without repainting the skin itself
-is a normal thing to ship, DarkPlaces honours it, and requiring a replacement
-first would silently ignore that pack.  Same call the world half makes from
-Mod_LoadTextures, for the same reasons.
-
-`name` is the skin name the diffuse was looked up under, so the sidecar lands
-next to it and IMG_BuildCandidates applies the identical per-map-then-shared
-path search.  Writes 0 into both outputs when nothing is found, which is what
-the render path reads as "bind the flat-normal and black-gloss sentinels".
-===============
-*/
-static void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *gloss_out)
-{
-	imgreplace_t	mat;
-	char		matname[MAX_QPATH];
-
-	*norm_out = *gloss_out = 0;
-
-	/* r_materialmaps gates the load as well as the shader, so a machine that
-	 * cannot afford the VRAM does not pay for it; toggling the cvar off stops
-	 * the effect at once and reclaims the memory at the next map load. */
-	if (!r_materialmaps.integer)
-		return;
-
-	if (IMG_LoadReplacementNormal (name, NULL, &mat))
-	{
-		q_snprintf (matname, sizeof(matname), "%s_norm", name);
-		/* TEX_ALPHA because the _bump path parks the height field in
-		 * alpha and a future offset-mapping pass wants it kept. */
-		*norm_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP | TEX_ALPHA);
-		IMG_FreeReplacement (&mat);
-	}
-
-	if (IMG_LoadReplacementGloss (name, NULL, &mat))
-	{
-		q_snprintf (matname, sizeof(matname), "%s_gloss", name);
-		*gloss_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP);
-		IMG_FreeReplacement (&mat);
-	}
 }
 
 /*
@@ -4243,42 +4385,6 @@ void Mod_SaveAliasModelDefaults (qmodel_t *mod)
 
 /*
 =================
-nameInList -- Ironwail (johnfitz)
-
-Match a model name against a comma-separated list of model names.
-=================
-*/
-static qboolean nameInList (const char *list, const char *name)
-{
-	const char *s = list;
-	char tmp[MAX_QPATH];
-	int  i;
-
-	while (*s)
-	{
-		/* Copy up to the next comma or end of string. */
-		i = 0;
-		while (*s && *s != ',')
-		{
-			if (i < MAX_QPATH - 1)
-				tmp[i++] = *s;
-			s++;
-		}
-		tmp[i] = '\0';
-		/* Quake convention is case-insensitive paths.  uhexen2-43f8: a
-		 * flame model whose loaded name differs in case from the cvar
-		 * list entry would silently miss MOD_NOLERP and morph through
-		 * its (often non-topology-sharing) poses. */
-		if (!q_strcasecmp (name, tmp))
-			return true;
-		while (*s == ',')
-			s++;
-	}
-	return false;
-}
-
-/*
-=================
 Mod_ComputeFlipbookRatio  uhexen2-f807
 
 Compute the worst-case (per-vertex peak displacement) / (bbox diagonal)
@@ -4353,6 +4459,36 @@ static void Mod_ClearLerpPairs (qmodel_t *mod)
 		mod->lerp_next[i] = -1;
 		mod->lerp_ratio[i] = 0;
 	}
+}
+
+/*
+=================
+Mod_ComputeAliasTriSize
+
+Pose 0's median longest triangle edge and flatness (MdlWarp_Measure), stored
+on mod->alias_warp.  R_AliasWarp reads it to keep r_softemu_mdl_warp's affine
+mapping off scenery planes built as models; mdl_warp_math.h has the rule and
+the measurements behind its thresholds.
+
+Like Mod_ComputeFlipbookRatio, call it BEFORE Hunk_FreeToLowMark, while
+poseverts[] and triangles[] still hold this model.
+=================
+*/
+static void Mod_ComputeAliasTriSize (qmodel_t *mod, const aliashdr_t *hdr)
+{
+	extern trivertx_t *poseverts[];
+	static float	scratch[MAXALIASTRIS];
+
+	mod->alias_warp.size = 0.0f;
+	mod->alias_warp.flat = 1.0f;
+	if (!hdr || hdr->numposes < 1 || !poseverts[0])
+		return;
+
+	mod->alias_warp = MdlWarp_Measure (
+		(const unsigned char *)poseverts[0]->v, sizeof(trivertx_t), hdr->numverts,
+		(const unsigned char *)triangles[0].vertindex, sizeof(mtriangle_t),
+		hdr->numtris < MAXALIASTRIS ? hdr->numtris : MAXALIASTRIS,
+		hdr->scale, hdr->scale_origin, scratch);
 }
 
 static void Mod_ComputeFlipbookRatio (qmodel_t *mod, aliashdr_t *hdr)
@@ -4650,300 +4786,6 @@ void Mod_RestoreAliasModelDefaults (void)
 	}
 }
 
-static void Mod_SetAliasModelExtraFlags (qmodel_t *mod)
-{
-	mod->ex_flags = 0;
-
-	// Torch glows
-	if (!q_strncasecmp (mod->name, "models/rflmtrch",15) ||
-	    !q_strncasecmp (mod->name, "models/cflmtrch",15) ||
-	    !q_strncasecmp (mod->name, "models/castrch",14)  ||
-	    !q_strncasecmp (mod->name, "models/rometrch",15) ||
-	    !q_strncasecmp (mod->name, "models/egtorch",14)  ||
-	    !q_strncasecmp (mod->name, "models/flame",12))
-	{
-		mod->ex_flags |= XF_TORCH_GLOW;
-		// set yellow color
-		mod->glow_settings[COLOR_R] = 0.8f;
-		mod->glow_settings[COLOR_G] = 0.4f;
-		mod->glow_settings[COLOR_B] = 0.1f;
-		mod->glow_settings[COLOR_A] = 1.0f;
-		mod->glow_settings[LIGHT_STYLE] = 1; //TORCH_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/eflmtrch",15))
-	{
-		mod->ex_flags |= (XF_TORCH_GLOW | XF_TORCH_GLOW_EGYPT);
-		mod->glow_settings[COLOR_R] = 0.8f;
-		mod->glow_settings[COLOR_G] = 0.4f;
-		mod->glow_settings[COLOR_B] = 0.1f;
-		mod->glow_settings[COLOR_A] = 1.0f;
-		mod->glow_settings[LIGHT_STYLE] = 1; //TORCH_STYLE
-	}
-	// Mana glows
-	else if (!q_strncasecmp (mod->name, "models/i_bmana",14))
-	{
-		mod->ex_flags |= XF_GLOW;
-		mod->glow_settings[COLOR_R] = 0.25f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 1.0f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 11; //PULSE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/i_gmana",14))
-	{
-		mod->ex_flags |= XF_GLOW;
-		mod->glow_settings[COLOR_R] = 0.25f;
-		mod->glow_settings[COLOR_G] = 1.0f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 11; //PULSE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/i_btmana",15))
-	{
-		mod->ex_flags |= XF_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 11; //PULSE_STYLE
-	}
-	// Missile glows
-	else if (!q_strncasecmp (mod->name, "models/drgnball",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/eidoball",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.55f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/lavaball",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/glowball",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/fireball",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/famshot",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.2f;
-		mod->glow_settings[COLOR_G] = 0.8f;
-		mod->glow_settings[COLOR_B] = 0.2f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/pestshot",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.2f;
-		mod->glow_settings[COLOR_G] = 0.2f;
-		mod->glow_settings[COLOR_B] = 0.2f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/mumshot",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/scrbstp1",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.05f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/scrbpbody",16))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.05f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/iceshot2",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.25f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 1.0f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/iceshot",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.25f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 1.0f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/flaming",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.55f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/sucwp1p",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 8.0f;
-		mod->glow_settings[COLOR_G] = 0.2f;
-		mod->glow_settings[COLOR_B] = 0.2f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/sucwp2p",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.2f;
-		mod->glow_settings[COLOR_G] = 0.8f;
-		mod->glow_settings[COLOR_B] = 0.2f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/goop",11))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.8f;
-		mod->glow_settings[COLOR_B] = 0.2f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/purfir1",14))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.75f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/golemmis",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/shard",12) && strlen(mod->name) == 12)
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/shardice",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.25f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 1.0f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/snakearr",15))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 0.25f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/spit",11))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 0.25f;
-		mod->glow_settings[COLOR_G] = 1.0f;
-		mod->glow_settings[COLOR_B] = 0.25f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	else if (!q_strncasecmp (mod->name, "models/spike",12))
-	{
-		mod->ex_flags |= XF_MISSILE_GLOW;
-		mod->glow_settings[COLOR_R] = 1.0f;
-		mod->glow_settings[COLOR_G] = 1.0f;
-		mod->glow_settings[COLOR_B] = 1.0f;
-		mod->glow_settings[COLOR_A] = 0.5f;
-		mod->glow_settings[LIGHT_STYLE] = 6; //MISSILE_STYLE
-	}
-	/* Modder-supplied dynamic-light group (uhexen2-vdmz).  Checked last, so
-	 * every built-in rule above wins and shipped content is untouched: this
-	 * only ever adds models the engine did not already know about.
-	 *
-	 * The built-in torch group is a hardcoded C list, which is exactly the
-	 * problem Mathuzzz reported -- his light fixtures are built from several
-	 * models rather than one pimped model, so no per-model spawnflag can
-	 * describe them, and he asked for "this group of models that produce
-	 * dynamic lights ... we modders could add our own", on the r_nolerp_list
-	 * pattern.  This is that list.
-	 *
-	 * Entries get the same treatment as the built-in torch family, colour and
-	 * TORCH_STYLE flicker included, so CL_RelinkEntities' XF_TORCH_GLOW branch
-	 * lights them with no further plumbing.  Per-model colour remains the
-	 * misc_modelpimp route; this is the "make it a light" switch, not a
-	 * lighting editor. */
-	else if (r_dlight_model_list.string[0] &&
-		 nameInList (r_dlight_model_list.string, mod->name))
-	{
-		mod->ex_flags |= XF_TORCH_GLOW;
-		mod->glow_settings[COLOR_R] = 0.8f;
-		mod->glow_settings[COLOR_G] = 0.4f;
-		mod->glow_settings[COLOR_B] = 0.1f;
-		mod->glow_settings[COLOR_A] = 1.0f;
-		mod->glow_settings[LIGHT_STYLE] = 1; //TORCH_STYLE
-	}
-}
-
-
 /*
 =================
 Mod_LoadAliasModelNew
@@ -4983,8 +4825,16 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 // allocate space for a working header, plus all the data except the frames,
 // skin and group info
 //
-	size = 	sizeof (aliashdr_t) 
-			+ (LittleLong (pinmodel->numframes) - 1) * sizeof (pheader->frames[0]);
+	/* Validate before the count sizes the allocation: near 2^27 the
+	 * int size wrapped small and the frame loop then wrote far past
+	 * it.  MAXALIASFRAMES is not a new limit -- every frame carries
+	 * at least one pose and poses already cap there. */
+	numframes = LittleLong (pinmodel->numframes);
+	if (numframes < 1 || numframes > MAXALIASFRAMES)
+		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
+
+	size = 	sizeof (aliashdr_t)
+			+ (numframes - 1) * sizeof (pheader->frames[0]);
 	pheader = (aliashdr_t *) Hunk_AllocName (size, loadname);
 
 	mod->flags = LittleLong (pinmodel->flags);
@@ -5072,6 +4922,11 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 		{
 			triangles[i].vertindex[j] = LittleShort (pintriangles[i].vertindex[j]);
 			triangles[i].stindex[j]	  = LittleShort (pintriangles[i].stindex[j]);
+			/* Counts are capped, indices were not: consumers
+			 * index poseverts/stverts with these unchecked. */
+			if (triangles[i].vertindex[j] >= pheader->numverts ||
+			    triangles[i].stindex[j] >= pheader->version)
+				Sys_Error ("model %s has a triangle index out of range", mod->name);
 		}
 	}
 
@@ -5143,6 +4998,7 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 	 * (poseverts[] points into the working buffer) and re-apply the
 	 * MOD_NOLERP bit now that mod->flipbook_max_ratio is known. */
 	Mod_ComputeFlipbookRatio (mod, pheader);
+	Mod_ComputeAliasTriSize (mod, pheader);
 	Mod_SetExtraFlags (mod);
 
 	Hunk_FreeToLowMark (start);
@@ -5188,8 +5044,16 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 // allocate space for a working header, plus all the data except the frames,
 // skin and group info
 //
-	size = 	sizeof (aliashdr_t) 
-			+ (LittleLong (pinmodel->numframes) - 1) * sizeof (pheader->frames[0]);
+	/* Validate before the count sizes the allocation: near 2^27 the
+	 * int size wrapped small and the frame loop then wrote far past
+	 * it.  MAXALIASFRAMES is not a new limit -- every frame carries
+	 * at least one pose and poses already cap there. */
+	numframes = LittleLong (pinmodel->numframes);
+	if (numframes < 1 || numframes > MAXALIASFRAMES)
+		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
+
+	size = 	sizeof (aliashdr_t)
+			+ (numframes - 1) * sizeof (pheader->frames[0]);
 	pheader = (aliashdr_t *) Hunk_AllocName (size, loadname);
 
 	mod->flags = LittleLong (pinmodel->flags);
@@ -5269,7 +5133,13 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 
 		for (j = 0; j < 3; j++)
 		{
-			triangles[i].vertindex[j] = (unsigned short)LittleLong (pintriangles[i].vertindex[j]);
+			int	index = LittleLong (pintriangles[i].vertindex[j]);
+
+			/* Range-check the file's int before the cast
+			 * truncates it into a plausible-looking index. */
+			if (index < 0 || index >= pheader->numverts)
+				Sys_Error ("model %s has a triangle index out of range", mod->name);
+			triangles[i].vertindex[j] = (unsigned short)index;
 			triangles[i].stindex[j]	  = triangles[i].vertindex[j];
 		}
 	}
@@ -5341,6 +5211,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 
 	/* uhexen2-f807: see matching note in Mod_LoadAliasModelNew. */
 	Mod_ComputeFlipbookRatio (mod, pheader);
+	Mod_ComputeAliasTriSize (mod, pheader);
 	Mod_SetExtraFlags (mod);
 
 	Hunk_FreeToLowMark (start);
@@ -5390,7 +5261,26 @@ static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int frame
 	pspriteframe->right = width + origin[0];
 
 	q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
-	pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1), width, height, TEX_MIPMAP | TEX_ALPHA | TEX_HOLEY);
+
+	/* An external frame wins over the embedded one; the quad keeps the
+	 * .spr's own size and origin, so only the texels change.  #785. */
+	{
+		imgreplace_t	rep;
+		int		flags = TEX_MIPMAP | TEX_ALPHA;
+
+		if (IMG_LoadSpriteFrameReplacement (loadmodel->name, framenum, &rep))
+		{
+			/* As for an EF_HOLEY skin (uhexen2-5zv5): TEX_HOLEY binarizes
+			 * alpha at upload, which would square off a soft-edged frame
+			 * a pack authored for blending. */
+			if (!IMG_ReplacementHasSoftAlpha (&rep))
+				flags |= TEX_HOLEY;
+			pspriteframe->gl_texturenum = GL_LoadReplacement (name, &rep, flags);
+			IMG_FreeReplacement (&rep);
+		}
+		else
+			pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1), width, height, flags | TEX_HOLEY);
+	}
 
 	return (void *)((byte *)pinframe + sizeof (dspriteframe_t) + size);
 }
@@ -5413,6 +5303,12 @@ static void *Mod_LoadSpriteGroup (void *pin, mspriteframe_t **ppframe, int frame
 	pingroup = (dspritegroup_t *)pin;
 
 	numframes = LittleLong (pingroup->numframes);
+
+	/* mspritegroup_t.numframes is a short; past that the count the
+	 * allocation is sized from and the count stored disagree, and
+	 * near 2^28 the int size wrapped outright. */
+	if (numframes < 1 || numframes > 32767)
+		Sys_Error ("%s: Invalid # of group frames: %d", __thisfunc__, numframes);
 
 	if (spr_reload_only && (*ppframe))
 	{
@@ -5482,6 +5378,11 @@ static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer)
 				 "(%i should be %i)", mod->name, version, SPRITE_VERSION);
 
 	numframes = LittleLong (pin->numframes);
+
+	/* Before the count sizes the allocation, for the reason on
+	 * Mod_LoadSpriteGroup: msprite_t.numframes is a short. */
+	if (numframes < 1 || numframes > 32767)
+		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
 
 	size = sizeof (msprite_t) + (numframes - 1) * sizeof (psprite->frames);
 
@@ -5596,6 +5497,12 @@ static void Mod_Print (void)
 			MOD_Printf (FH, " flipratio=%.3f", mod->flipbook_max_ratio);
 		if (mod->type == mod_alias && (mod->flags & MOD_NOLERP))
 			MOD_Printf (FH, " NOLERP");
+		/* r_softemu_mdl_warp's measure (mdl_warp_math.h), and whether the
+		 * model is exempt at scale 1. */
+		if (mod->type == mod_alias && mod->alias_warp.size > 0.0f)
+			MOD_Printf (FH, " warpsize=%.1f flat=%.3f%s", mod->alias_warp.size,
+				    mod->alias_warp.flat,
+				    MdlWarp_Exempt (mod->alias_warp, 0, 0) ? " NOWARP" : "");
 		/* Pairs r_lerp_autodetect snaps instead of blending (GitHub #94). */
 		if (mod->type == mod_alias)
 		{

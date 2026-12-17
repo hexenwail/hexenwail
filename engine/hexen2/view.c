@@ -29,6 +29,7 @@
 #include "quakedef.h"
 #include "input.h"
 #include "cl_muzzle.h"
+#include "texteff.h"	/* the blood screen state (#808) */
 #if defined(H2W_INTEGRATED)
 #include "cl_hw.h"
 #endif
@@ -42,6 +43,7 @@ static	cvar_t	scr_ofsz = {"scr_ofsz", "0", CVAR_NONE};
 static	cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_NONE};
 static	cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
 static	cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
+static	cvar_t	cl_gun_fovscale = {"cl_gun_fovscale", "1", CVAR_ARCHIVE};
 
 static	cvar_t	v_kicktime = {"v_kicktime", "0.5", CVAR_NONE};
 static	cvar_t	v_kickroll = {"v_kickroll", "0.6", CVAR_NONE};
@@ -63,6 +65,17 @@ cvar_t	crosshair = {"crosshair", "0", CVAR_ARCHIVE};
 cvar_t	cl_crossx = {"cl_crossx", "0", CVAR_ARCHIVE};
 cvar_t	cl_crossy = {"cl_crossy", "0", CVAR_ARCHIVE};
 cvar_t	crosshaircolor = {"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright
+
+/* TextEff blood screen: off, native full-screen fade, or jsHexen2's
+ * view-rectangle countdown.  Both styles share the time/alpha controls. */
+cvar_t	r_bloodscreen = {"r_bloodscreen", "0", CVAR_ARCHIVE};
+cvar_t	r_bloodscreen_time = {"r_bloodscreen_time", "1", CVAR_ARCHIVE};
+cvar_t	r_bloodscreen_alpha = {"r_bloodscreen_alpha", "1", CVAR_ARCHIVE};
+static	cvar_t	alias_bloodscr = {"bloodscr", "0", CVAR_NONE};
+static	cvar_t	alias_bloodscrtime = {"bloodscrtime", "1", CVAR_NONE};
+static	cvar_t	alias_bloodscralpha = {"bloodscralpha", "1", CVAR_NONE};
+texteff_blood_t	v_bloodscreen;
+static unsigned int	v_bloodscreen_rng = 0x2545F491u;	/* TextEff_Rand, not rand (): see texteff.h */
 
 /* v_gunkick -- ported from Ironwail / QuakeSpasm (johnfitz).  uhexen2-g7a9
  *   0  no weapon kick at all
@@ -419,6 +432,11 @@ void V_ParseDamage (void)
 		count = 10;
 
 	cl.faceanimtime = cl.time + 0.2;	// put sbar face into pain frame
+
+	/* Roll once per message, independent of damage and of the server RNG.
+	 * As before, record native hits even with the overlay switched off. */
+	TextEff_BloodHit (&v_bloodscreen, r_bloodscreen.integer, cl.time, armor, blood,
+			  r_bloodscreen_time.value, (int) (TextEff_Rand (&v_bloodscreen_rng) >> 1));
 
 	cl.cshifts[CSHIFT_DAMAGE].percent += 3 * count;
 	if (cl.cshifts[CSHIFT_DAMAGE].percent < 0)
@@ -838,6 +856,19 @@ static float angledelta (float a)
 	if (a > 180)
 		a -= 360;
 	return a;
+}
+
+/* Both renderers and the drawn muzzle need the same local side/up scale.
+ * Use the player's FOV, not the aspect-adjusted projection: at full
+ * correction the gun keeps its apparent size as FOV rises above 90. */
+float V_GunFovScale (void)
+{
+	float	scale;
+
+	if (scr_fov.value <= 90.f || !cl_gun_fovscale.value)
+		return 1.f;
+	scale = tan(scr_fov.value * (0.5f * M_PI / 180.f));
+	return 1.f + (scale - 1.f) * cl_gun_fovscale.value;
 }
 
 /*
@@ -1309,10 +1340,18 @@ void V_Init (void)
 
 	Cvar_RegisterVariable (&v_idlescale);
 	Cvar_RegisterVariable (&v_gunkick);
+	Cvar_RegisterVariable (&cl_gun_fovscale);
 	Cvar_RegisterVariable (&crosshair);
 	Cvar_RegisterVariable (&cl_crossx);
 	Cvar_RegisterVariable (&cl_crossy);
 	Cvar_RegisterVariable (&crosshaircolor);
+	Cvar_RegisterVariable (&r_bloodscreen);
+	Cvar_RegisterVariable (&r_bloodscreen_time);
+	Cvar_RegisterVariable (&r_bloodscreen_alpha);
+	Cvar_RegisterAlias (&alias_bloodscr, &r_bloodscreen);
+	Cvar_RegisterAlias (&alias_bloodscrtime, &r_bloodscreen_time);
+	Cvar_RegisterAlias (&alias_bloodscralpha, &r_bloodscreen_alpha);
+	TextEff_BloodReset (&v_bloodscreen);
 
 	Cvar_RegisterVariable (&scr_ofsx);
 	Cvar_RegisterVariable (&scr_ofsy);

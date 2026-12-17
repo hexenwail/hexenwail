@@ -37,9 +37,12 @@
 #ifndef GL_TEXBIND_H
 #define GL_TEXBIND_H
 
-/* Units 0-15 are in use; the shadow covers all sixteen so an added slot does
- * not silently fall off the end of it. */
-#define RT_MAX_TEXTURE_UNITS	16
+/* Units 0-17 are in use; the shadow covers all eighteen so an added slot does
+ * not silently fall off the end of it.  16 and 17 are the TextEff shine and
+ * overlay maps (#809, gl_texteff.h): past 15 is still well inside the 32
+ * combined units ES 3.0 and WebGL2 guarantee, and no stage samples more than
+ * 16 at once. */
+#define RT_MAX_TEXTURE_UNITS	18
 
 void	R_TexBind_Init (void);
 void	R_TexBind_Shutdown (void);

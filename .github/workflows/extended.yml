@@ -1,0 +1,594 @@
+name: Extended CI
+
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regressions:
+    name: Feature regressions and mutation tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: gl_texbind.c shadow agrees with GL
+        run: python3 tools/test_texbind_shadow.py
+
+      - name: rg_buffer.c shadows GL buffer and vertex-array state
+        run: python3 tools/test_rg_buffer_shadow.py
+
+      - name: Software-renderer menu parity
+        run: python3 tools/menu_soft_parity.py
+
+      - name: Software renderer cvar defaults match GL
+        run: |
+          python3 tools/test_soft_cvar_defaults.py
+          python3 tools/test_soft_cvar_exceptions.py
+
+      - name: Software alias models cast switchable torch lights
+        run: python3 tools/test_soft_torch.py
+
+      - name: Software particle shapes, depth and palette
+        run: python3 tools/test_soft_particles.py
+
+      - name: Application icons
+        run: python3 tools/test_icons.py
+
+      - name: cl_muzzle fingerprints cover every muzzle model
+        run: python3 tools/muzzle_fingerprints.py
+
+      - name: Rust gate shards cover every item exactly once
+        run: python3 tools/test_rust_gate_shards.py
+
+      - name: Rust harnesses time spins by CPU, not wall clock
+        run: python3 tools/test_harness_cpu_timers.py
+
+      - name: Mods menu labels stay distinct when shortened
+        run: python3 tools/test_mods_label_fit.py
+
+      - name: Music Type menu states map to fixed cvar pairs
+        run: python3 tools/test_music_type_cycle.py
+
+      - name: Map music falls back between named music and CD track
+        run: python3 tools/test_map_music_fallback.py
+
+      - name: misc_modelpimp flag 64 gates dynamic lights
+        run: python3 tools/test_modelpimp_nodlight.py
+
+      - name: misc_modelpimp self-only orb draws at its controller
+        run: python3 tools/test_modelpimp_selforb.py
+
+      - name: misc_modelpimp self-only cast light comes from its controller
+        run: python3 tools/test_modelpimp_selflight.py
+
+      - name: misc_modelpimp spawnflags alone decide orb and spin
+        run: python3 tools/test_modelpimp_spawnflags.py
+
+      - name: pak2pk3 converter
+        run: python3 tools/test_pak2pk3.py
+
+      - name: jsh2colour colours candles and lanterns
+        run: python3 tools/test_jsh2colour_orange.py
+
+      - name: TexMgr pool visible to imagelist/imagedump
+        run: python3 tools/test_texmgr_image_enum.py
+
+      - name: Liquid ripple stays at or below the surface
+        run: python3 tools/test_water_ripple.py
+
+      - name: Retro spans reach every span-drawn surface
+        run: python3 tools/test_softemu_spans.py
+
+      - name: GPU lightstyles
+        run: python3 tools/test_gpu_lightstyles.py
+
+      - name: Hi-Z cull compares in its pyramid's depth range
+        run: python3 tools/test_hiz_depthrange.py
+
+      - name: r_ssao entity contact occlusion (#188)
+        run: python3 tools/test_ssao.py
+
+      - name: jsHexen2 gamecode variant
+        run: python3 tools/test_gamecode_variant.py
+
+      - name: centerprint and logprint client commands
+        run: python3 tools/test_client_print_cmds.py
+
+      - name: cvar("sv_protocol") for jsHexen2's progs
+        run: python3 tools/test_pf_cvar_sv_protocol.py
+
+      - name: HexenWorld lost-move recovery
+        run: python3 tools/test_hw_keepalive_recovery.py
+
+      - name: centerprint and plaque line bounds
+        run: python3 tools/test_centerprint_bounds.py
+
+      - name: HexenWorld pmove carry-over
+        run: python3 tools/test_hw_pmove_carry.py
+
+      - name: HexenWorld crowded-out move
+        run: python3 tools/test_hw_transmit_payload.py
+
+      - name: HexenWorld impulse hold
+        run: python3 tools/test_hw_impulse_hold.py
+
+      - name: HexenWorld tap hold
+        run: python3 tools/test_hw_tap_hold.py
+
+      - name: HexenWorld cl_muzzle attribution
+        run: python3 tools/test_hw_muzzle.py
+
+      - name: Moment-based OIT
+        run: python3 tools/test_mboit.py
+
+      - name: Softemu LUT builder is exact
+        run: python3 tools/test_softemu_lut.py
+
+      - name: Softemu sweep palette tools
+        run: python3 tools/test_softemu_palette.py
+
+      - name: AppImage AppRun
+        run: python3 tools/test_appimage_apprun.py
+
+      - name: Demo rewind
+        run: python3 tools/test_demo_rewind.py
+
+      - name: Surround output, stereo unchanged
+        run: python3 tools/test_snd_surround.py
+
+      - name: Gyro gates and zoom scale
+        run: python3 tools/test_gyro_gates.py
+
+      - name: WebGL2 ES-tier fixes
+        run: python3 tools/test_webgl2_es_fixes.py
+
+      - name: Windowed size survives fullscreen
+        run: python3 tools/test_windowed_size.py
+
+      - name: Lerp autodetect per pose pair
+        run: python3 tools/test_lerp_pair_snaps.py
+
+      - name: Step files load levels without a toggle in flight
+        run: python3 tools/test_steps_level_load.py
+
+      - name: Menu row notes fit and stay true
+        run: python3 tools/test_menu_row_notes.py
+
+      - name: Medusa side headbutts trace toward the enemy
+        run: python3 tools/test_medusa_headbutt_side.py
+
+      - name: jsHexen2 Progs submenu
+        run: python3 tools/test_jsp_menu.py
+
+      - name: r_wateralpha re-uploads EF_TRANSPARENT skins
+        run: python3 tools/test_wateralpha_reupload.py
+
+      - name: A menu keeps the pointer free
+        run: python3 tools/test_menu_mouse_grab.py
+
+      - name: Ironwail scorecard matches its own rows
+        run: python3 tools/ironwail_scorecard.py --check
+
+      - name: SDL_GPU feasibility list holds for the vendored SDL3
+        run: python3 tools/test_sdl_gpu_feasibility.py
+
+      - name: Flatpak FluidSynth decodes SF3 without libsndfile
+        run: python3 tools/test_flatpak_sf3.py
+
+      - name: BloomParams block covers the bloom passes on both tiers
+        run: python3 tools/test_bloomparams_block.py
+
+      - name: Depth of field math and r_dof 0
+        run: python3 tools/test_dof.py
+
+      - name: Every blend func change is restored
+        run: python3 tools/test_blend_func_restore.py
+
+      - name: Every depth range names the frame's range
+        run: python3 tools/test_depth_range_frame.py
+
+      - name: SDL_GPU backend stays in the desktop GL client
+        run: python3 tools/test_rg_sources.py
+
+      - name: GPU validation check counts warnings against a baseline
+        run: python3 tools/test_gpu_validation_check.py
+
+      - name: Wine D3D12 check verdict and its engine contract
+        run: python3 tools/test_wine_d3d12_check.py
+
+      - name: -testdata stays an opt-in for synthetic content
+        run: python3 tools/test_testdata_optin.py
+
+      - name: SDL_GPU framebuffers keep GL's rules
+        run: python3 tools/test_rg_target.py
+
+      - name: SDL_GPU soft-particle depth snapshot
+        run: python3 tools/test_soft_depth_gpu.py
+
+      - name: SDL_GPU shader format per driver
+        run: python3 tools/test_rg_shader_formats.py
+
+      - name: SDL_GPU pipeline pre-warm list
+        run: python3 tools/test_rg_prewarm.py
+
+      - name: SDL_GPU per-draw cost cuts
+        run: python3 tools/test_rg_drawcost.py
+
+      - name: SDL_GPU stage recording
+        run: python3 tools/test_rg_record_stage.py
+
+      - name: SDL_GPU multi-draw runs
+        run: python3 tools/test_rg_multidraw.py
+
+      - name: SDL_GPU device failure
+        run: python3 tools/test_rg_device_loss.py
+
+      - name: r_renderer auto
+        run: python3 tools/test_renderer_auto.py
+
+      - name: Post-process warp clock and the warp sweep's model
+        run: python3 tools/test_pp_time.py
+
+      - name: Mirror test game generator refuses a bad mirror
+        run: python3 tools/mk-mirror-testgame.py --self-test
+
+      - name: Dlight test game generator names the sweep's torches
+        run: python3 tools/mk-dlight-testgame.py --self-test
+
+      - name: Shadow test game generator names the leak check's torches
+        run: python3 tools/mk-shadow-testgame.py --self-test
+
+      - name: Sampler units go through one seam
+        run: python3 tools/test_rg_sampler_units.py
+
+      - name: gl_lodbias reaches -gpu, auto reads samples in use
+        run: python3 tools/test_lod_bias_gpu.py
+
+      - name: gl_texture_anisotropy reaches -gpu
+        run: python3 tools/test_rg_anisotropy.py
+
+      - name: -gpu texture limit comes from the device
+        run: python3 tools/test_rg_max_size.py
+
+      - name: Alias vertex stage on VertParams
+        run: python3 tools/test_alias_vert_block.py
+
+      - name: Alias fragment stage on FragParams + AliasFrag
+        run: python3 tools/test_alias_frag_block.py
+
+      - name: Instanced alias vertex stage on VertParams + AliasVert
+        run: python3 tools/test_alias_inst_vert_block.py
+
+      - name: Skeletal alias vertex stage on VertParams + AliasVert
+        run: python3 tools/test_skeletal_vert_block.py
+
+      - name: Alias family has no loose uniform plumbing
+        run: python3 tools/test_alias_no_loose.py
+
+      - name: World vertex stage on VertParams
+        run: python3 tools/test_world_vert_block.py
+
+      - name: World fragment stages on FragParams + WorldFrag
+        run: python3 tools/test_world_frag_block.py
+
+      - name: TextEff effect maps wiring
+        run: python3 tools/test_texteff_wiring.py
+
+      - name: TextEff shine, overlay and chrome wiring
+        run: python3 tools/test_texteff_chrome.py
+
+      - name: OIT twins on oit.inc + OitFrag
+        run: python3 tools/test_oit_frag_block.py
+
+      - name: Dynamic lights stop at the wall
+        run: python3 tools/test_dlight_onesided.py
+
+      - name: Dynamic lights do not see through walls
+        run: python3 tools/test_dlight_vis.py
+
+      - name: Shared submodels keep their own lights
+        run: python3 tools/test_dlight_shared_submodel.py
+
+      - name: Shadow-map faces are GL's cube faces
+        run: python3 tools/test_shadow_cube_faces.py
+
+      - name: r_speeds 2 rings its timestamp queries
+        run: python3 tools/test_rprof_ring.py
+
+      - name: r_speeds 2 follows its backend and context
+        run: python3 tools/test_rprof_context.py
+
+      - name: Shadow-map unit always holds a depth cube array
+        run: python3 tools/test_shadow_tmu_bound.py
+
+      - name: Presets carry their shadow-map tier
+        run: python3 tools/test_shadow_presets.py
+
+      - name: stb_image_write takes UTF-8 paths on Windows
+        run: python3 tools/test_stbiw_utf8.py
+
+      - name: Engine file opens take UTF-8 paths on Windows
+        run: python3 tools/test_sys_fopen_utf8.py
+
+      - name: Windows command line is UTF-8
+        run: python3 tools/test_win_cmdline.py
+
+  native:
+    name: Native client, gamecode and tools regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-nix
+        with:
+          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Notices checker mutations
+        run: nix develop -c bash scripts/check-rust-notices.sh --self-test
+
+      - name: Test multiplayer transparency state
+        run: nix develop -c python3 tools/test_multiplayer_transparency.py
+
+      - name: Test brush and liquid alpha policy
+        run: nix develop -c python3 tools/test_brush_alpha.py
+
+      - name: Test menu confirmation prompts
+        run: nix develop -c python3 tools/test_menu_confirm.py
+
+      - name: Test menu text backdrop
+        run: nix develop -c python3 tools/test_menu_textbg.py
+
+      - name: Test HexenWorld local presentation state
+        run: nix develop -c python3 tools/test_hw_viewmodel_feedback.py
+
+      - name: Test vid_restart re-uploads every brush model's textures
+        run: nix develop -c python3 tools/test_vid_restart_brush_textures.py
+
+      - name: Unit test brush render state
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -Icommon -o brush_render_state_test \
+            engine/tests/brush_render_state_test.c
+          ./brush_render_state_test
+
+      - name: Test HUD readout stacking
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -o scr_readouts_test \
+            engine/tests/scr_readouts_test.c common/qsnprint.c -lm
+          ./scr_readouts_test
+
+      - name: Unit test lightmap gutter invariant
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -o lightmap_gutter_test \
+            engine/tests/lightmap_gutter_test.c
+          ./lightmap_gutter_test
+
+      - name: Unit test menu pointer geometry
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o menu_pointer_test \
+            engine/tests/menu_pointer_test.c
+          ./menu_pointer_test
+
+      - name: Clip software crosshairs at the framebuffer edges
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_crosshair_test engine/tests/soft_crosshair_test.c
+          ./soft_crosshair_test
+
+      - name: Unit test yellow charset glyph swap
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o draw_charset_test \
+            engine/tests/draw_charset_test.c engine/h2shared/draw_charset.c
+          ./draw_charset_test
+
+      - name: Test software demo bar glyph fading
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -o soft_glyph_test engine/tests/soft_glyph_test.c
+          ./soft_glyph_test
+
+      # jsHexen2 TextEff/ names, sequences and the blood screen's timing
+      # (#808): texteff.c includes no engine header.
+      - name: Unit test TextEff effect-map naming and timing
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o texteff_test \
+            engine/tests/texteff_test.c engine/h2shared/texteff.c -lm
+          ./texteff_test
+
+      - name: Unit test vid_restart context lifetime
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o vid_restart_context_test \
+            engine/tests/vid_restart_context_test.c
+          ./vid_restart_context_test
+
+      - name: Unit test cl_muzzle arithmetic and rules
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/hexen2 -o cl_muzzle_test \
+            engine/tests/cl_muzzle_test.c -lm
+          ./cl_muzzle_test
+
+      - name: Unit test r_softemu_mdl_warp scenery exemption
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o mdl_warp_test \
+            engine/tests/mdl_warp_test.c -lm
+          ./mdl_warp_test engine
+
+      - name: Unit test HexenWorld particle type map
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/hexen2 -o hw_particle_map_test \
+            engine/tests/hw_particle_map_test.c
+          ./hw_particle_map_test
+
+      - name: Build regression fixtures and tools
+        run: |
+          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          printf 'gamecode=%s\nutils=%s\n' "$gamecode" "$utils" >> "$GITHUB_ENV"
+
+      # A school fish writes fish_leader_count only through leaders that are
+      # still fish; the counter shares the player's camera_time slot (#759).
+      # fish_friends walks a chain of leaders only while they are live fish,
+      # so two monsters fighting each other cannot loop it to the runaway
+      # limit.  Runs the compiled fish_follow and fish_friends in the h2 and
+      # portals images, and pins mezzo_reflect_trig_touch's
+      # "!x.flags2&FL_ALIVE" to the "!(x & F)" reading our hcc and
+      # jsHexen2-hcc both give it.  Not hw and
+      # siege: they keep Raven's fish code, frozen for server compatibility
+      # (#767), and fail these cases by design.
+      - name: fish_follow writes only through live fish
+        run: |
+          set -euo pipefail
+          out=$gamecode/share/hexenwail
+          python3 tools/test_fish_follow_leader.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
+      # Behaviour ported from jsHexen2-progs in each sync, run in the
+      # compiled h2 and portals images: the torch gives up only its own
+      # light (an old save's too) and leaves a light it shares with the
+      # Paladin's invincibility, the Sunstaff or a lit Tempest charge; the
+      # snake stays asleep with no health and spawns nothing; a Rider's
+      # exit leaves a dead single player on the death screen; Eidolon stays
+      # put at a dead end or a broken rider-path link; the Medusa launches
+      # her first snake along her own up axis; tornadoes prioritize targets
+      # and check passenger clearance; saved idle weapons skip the redraw.
+      # Not hw and siege, which are frozen (#767).
+      - name: jsHexen2-progs sync behaviour
+        run: |
+          set -euo pipefail
+          out=$gamecode/share/hexenwail
+          python3 tools/test_jsp_sync_fixes.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
+      # The Medusa's thrown head flies as a point from her centre line (h2
+      # now as portals), takes its hit box when it rests, and is stopped
+      # only after two cycles near one spot, not during a long throw.
+      - name: Medusa head comes to rest
+        run: |
+          set -euo pipefail
+          out=$gamecode/share/hexenwail
+          python3 tools/test_medusa_head.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
+      # HexenWorld game code is frozen for server compatibility (#767).  The
+      # gamecode build checks hw and siege against
+      # gamecode/fieldsets/{hw,siege}.frozen; this checks the check.  Copies
+      # of both trees compiled with hcc-hw must pass with comments added and
+      # ident.hc restamped, and must fail, naming what changed, with a
+      # literal changed, #691's ring icon line or #751's r2 rename put back,
+      # a vector literal moved onto VEC_ORIGIN's shared global, a changed
+      # local initializer, a returned vector's y or z, or a new entity
+      # field; and two builds whose varargs starteffect argument differs
+      # only in y and z must differ.
+      - name: HexenWorld game code stays frozen
+        run: |
+          set -euo pipefail
+          hcc_hw=$(nix build .#hcc-hw --no-link --print-out-paths)
+          python3 tools/test_hw_freeze.py "$hcc_hw/bin/hcc-hw"
+
+      # jsh2colour must write the same .lit with -threads 8 as with -threads 1
+      # (#515), with faces that share lightmap bytes too.  The fixture map is
+      # generated and compiled with the qbsp and light built above; the keep2
+      # and demo1 halves need retail data and skip here.
+      - name: jsh2colour output does not depend on thread count
+        run: |
+          set -euo pipefail
+          python3 tools/test_jsh2colour_threads.py "$utils/bin"
+
+      # light must write the same BSP with -threads 8 as with -threads 1
+      # (#530): lightmap space goes out in face order, not finishing order.
+      - name: light output does not depend on thread count
+        run: |
+          set -euo pipefail
+          python3 tools/test_light_threads.py "$utils/bin"
+
+      # jsh2colour lays each face's colour out at the engine's lightmap size
+      # and in the BSP's style order, inside the space light gave the face
+      # (#531).  Compiles the layout code against the engine's own; the rest
+      # runs on the generated fixture, no game data.
+      - name: jsh2colour lays faces out as the engine reads them
+        run: |
+          set -euo pipefail
+          python3 tools/test_jsh2colour_layout.py "$utils/bin"
+
+      # mapsearch places a brush entity at the centre of its brushes'
+      # corners, not at the first plane point, which can lie thousands of
+      # units away.  Generated .map files, no game data.
+      - name: mapsearch places brush entities on their brushes
+        run: |
+          set -euo pipefail
+          python3 tools/test_mapsearch_place.py "$utils/bin/mapsearch"
+
+      # A gamepad connected after launch is set up like one present at
+      # launch (type, gyro), a swap carries nothing over, and joy_device picks
+      # among several, falls back and keeps -1.  SDL virtual gamepads
+      # (in_virtualpad) drive the real hotplug events; no hardware.
+      - name: Gamepad hotplug on synthetic content
+        run: |
+          set -euo pipefail
+          engine=$(nix build .#nixos --no-link --print-out-paths)
+          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
+          UTILS_BIN="$utils/bin" MESA="$mesa" \
+            ./tools/gamepad-hotplug-check.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gamepad-hotplug"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: gamepad-hotplug-logs
+          path: |
+            ${{ runner.temp }}/gamepad-hotplug/engine.stdout
+            ${{ runner.temp }}/gamepad-hotplug/userdir/**/qconsole.log
+          if-no-files-found: ignore
+
+  # Every shard independently computes the same plan. Only the core shard
+  # builds the engine and checks symbols; all run their own comparisons.
+  rust:
+    name: Rust ports (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    # Core builds three engine targets; every shard runs its own harnesses.
+    # A "something is stuck" bound, not a target.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-nix
+        with:
+          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Rust ports (differential harnesses, symbols, ABI)
+        run: |
+          # Core moves when the planner rebalances. Use the same plan as
+          # --shard rather than tying a particular runner to the full shell.
+          core=$(bash ./scripts/check-rust.sh --plan ${{ strategy.job-total }} | awk '$2 == "core" {print $1}')
+          test -n "$core"
+          shell=rust-harness
+          if [ "$core" = "${{ matrix.shard }}" ]; then shell=default; fi
+          nix develop ".#$shell" -c bash ./scripts/check-rust.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}

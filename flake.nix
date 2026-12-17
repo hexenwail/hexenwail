@@ -8,6 +8,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Compile the portable Linux client and all its DSOs together. Unstable
+    # uses GLIBC_2.43 libm symbols unavailable on Debian 13 (#920).
+    nixpkgs-fhs.url = "github:NixOS/nixpkgs/nixos-26.05";
     flake-utils.url = "github:numtide/flake-utils";
     # Official prebuilt Rust toolchains.  Only the WebAssembly builds use it:
     # nixpkgs' rustc ships no wasm32-unknown-emscripten standard library, and
@@ -19,7 +22,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, flake-utils, rust-overlay }:
+  outputs = { self, nixpkgs, nixpkgs-fhs, flake-utils, rust-overlay }:
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
         pkgs = import nixpkgs {
@@ -93,13 +96,12 @@
         #   oslibs          NOT optional despite no literal path in any
         #                   CMakeLists: engine/CMakeLists.txt reaches it as
         #                   ${UHEXEN2_TOP}/oslibs for the codecs, and for the
-        #                   prebuilt Windows SDL3 a non-nix Windows build
-        #                   takes (.#win64 links sdl3PatchedWin64 instead)
+        #                   prebuilt Windows SDL3 used by .#win64
         #
         # Deliberately absent, and the reason it is safe: flake.nix,
         # flake.lock and shell-wasm.nix (a source copy of the recipe is not a
         # build input -- keeping them meant every flake edit rebuilt every
-        # package from scratch), assets, patches, tools, h2patch, LICENSE and
+        # package from scratch), assets, patches, tools, LICENSE and
         # the legacy top-level Makefile (not read by any CMake build).  The
         # release package reaches scripts/, oslibs/ and COPYING through
         # ${self}, which is the unfiltered flake source, so trimming here
@@ -141,8 +143,7 @@
         # engine's input hash untouched by anything under gamecode/.
         #
         # Scoped to gamecode/hc, not gamecode/: the siblings are res/, devel/,
-        # mapfixes/, hc-unused/ and patch111/ (which carries xdelta binaries),
-        # none of which hcc reads.
+        # mapfixes/ and hc-unused/, none of which hcc reads.
         gamecodeSrc =
           let
             root = toString ./.;
@@ -178,7 +179,10 @@
                 || rel == "gamecode/README"
                 || rel == "tools"
                 || rel == "tools/qcdis.py"
-                || rel == "tools/check_progs_fields.py";
+                || rel == "tools/check_progs_fields.py"
+                # The HexenWorld freeze gate (#767); its baselines are in
+                # gamecode/fieldsets/ with the field tables.
+                || rel == "tools/hw_freeze.py";
           };
 
         # Dr. MinGW's runtime -- the post-mortem handler we ship beside the
@@ -221,61 +225,6 @@
           meta.description = "Dr. MinGW post-mortem exception handler (runtime DLLs)";
         };
 
-        # SDL3 with its Vulkan GPU backend reusing descriptor sets that were
-        # already written with the same resources.  Stock SDL allocates and
-        # rewrites a set on every texture change, ~7200 descriptor writes a
-        # frame on courtyard under -gpu; with the patch 99.8% of fetches hit
-        # and a frame gets ~0.13 ms cheaper on the Tesla P4 (417 -> 443 fps,
-        # paired A/B medians, 2026-11-30).  Linux and the nix Windows build
-        # (sdl3PatchedWin64 below); macOS uses Homebrew's SDL, so it gets it
-        # only from an SDL release.  Drop once upstream SDL has it (the patch
-        # header says what it does).
-        #
-        # sdl3-vk-track-resource.patch replaces the linear scan SDL does
-        # over a command buffer's used textures/samplers/buffers on every
-        # binding change with a hash set.  Independent of the first patch;
-        # either can be dropped on its own.  Same box and view, paired
-        # rounds: stock 414 fps, descriptor cache 437, both patches 453
-        # (+8.3%, 0.2 ms a frame); GL 488.
-        #
-        # sdl3-vk-defrag-while-recording.patch is a fix, not a speedup:
-        # with no window claimed (-gpuheadless) SDL_CreateGPUTexture's own
-        # barrier submit ran the memory defragmenter while the engine's
-        # frame command buffer was still recording, moving textures that
-        # buffer had already sampled (VUID-vkCmdDraw-None-09600 on courtyard
-        # at -fsaa 4 with bloom; tools/gpu-validation-check.sh).  Keep it
-        # until upstream SDL defers the defragmenter the same way.
-        #
-        # sdl3-vk-3d-layercount.patch: SDL's whole-texture barrier gave a
-        # 3D (2D_ARRAY_COMPATIBLE) image layerCount 1, which under
-        # VK_KHR_maintenance9 means slice 0 only; it now passes
-        # VK_REMAINING_ARRAY_LAYERS as SDL's subresource barrier already
-        # does.  Clears WARNING-VkImageSubresourceRange-layerCount-compatibility
-        # on the LUTs and the light grid.  Drop once upstream has it.
-        sdl3Patched = pkgs.sdl3.overrideAttrs (old: {
-          patches = (old.patches or []) ++ [
-            ./patches/sdl3-vk-descriptor-cache.patch
-            ./patches/sdl3-vk-track-resource.patch
-            ./patches/sdl3-vk-defrag-while-recording.patch
-            ./patches/sdl3-vk-3d-layercount.patch
-          ];
-        });
-
-        # The same SDL3, cross-built for .#win64, whose -gpu also starts on
-        # Vulkan.  It replaces the vendored oslibs/windows/SDL3 (stock 3.4.12)
-        # in the nix Windows build only: it imports the same system DLLs
-        # (msvcrt and Win32, no MinGW runtime) and carries the same Vulkan and
-        # D3D12 GPU drivers.  A CMake build on Windows without these flags
-        # still takes the vendored copy.
-        sdl3PatchedWin64 = pkgsCross64.sdl3.overrideAttrs (old: {
-          patches = (old.patches or []) ++ [
-            ./patches/sdl3-vk-descriptor-cache.patch
-            ./patches/sdl3-vk-track-resource.patch
-            ./patches/sdl3-vk-defrag-while-recording.patch
-            ./patches/sdl3-vk-3d-layercount.patch
-          ];
-        });
-
         # The engine uses fluidsynth only as an offline synth
         # (fluid_synth_write_s into its own mixer, midi_fluid.c), so none
         # of its audio drivers are needed -- and nixpkgs' hard-links
@@ -299,7 +248,7 @@
         # through SDL3 -> libpulseaudio -> libpulsecommon, which links it
         # for PulseAudio's sample-file API.  SDL never calls that, so no
         # game file reaches it; it is not the parse path #168 is about.)
-        fluidsynthPortable = pkgs.fluidsynth.overrideAttrs (old: {
+        fluidsynthPortable = pkgs: pkgs.fluidsynth.overrideAttrs (old: {
           patches = (old.patches or []) ++ [ ./patches/fluidsynth-sf3-vorbisfile.patch ];
           buildInputs = (pkgs.lib.filter (p: (p.pname or "") != "libsndfile") old.buildInputs)
             ++ [ pkgs.libvorbis pkgs.libogg ];
@@ -317,11 +266,21 @@
           disallowedRequisites = map (o: pkgs.libsndfile.${o}) pkgs.libsndfile.outputs;
         });
 
+        # The launcher environment that makes `nix run` load the Mesa from
+        # this flake's pin instead of the host's driver.  Why, and what is
+        # kept from the host: scripts/nix-gl-env.sh.  packages.nixos-bundled
+        # sources it; checks.portable-gl tests the very same file.
+        glEnv = pkgs.runCommand "hexenwail-gl-env" { } ''
+          substitute ${./scripts/nix-gl-env.sh} $out \
+            --subst-var-by mesa ${pkgs.mesa} \
+            --subst-var-by mesaVersion ${pkgs.mesa.version}
+        '';
+
       in
       {
         packages = let
           # Shared build configuration for Linux builds
-          linuxBuildAttrs = {
+          linuxBuildAttrsFor = pkgs: sdl: {
             pname = "hexenwail";
             inherit version;
 
@@ -337,12 +296,12 @@
             ];
 
             buildInputs = with pkgs; [
-              sdl3Patched
+              sdl
               libGL
               libvorbis      # Vorbis support
               libogg
               alsa-lib       # ALSA audio support
-              fluidsynthPortable # MIDI synthesis, SF3 through libvorbisfile (#168)
+              (fluidsynthPortable pkgs) # MIDI synthesis, SF3 through libvorbisfile (#168)
               libxmp         # XMP tracker music codec
               opusfile       # Opus codec support
               soundfont-fluid # GM soundfont for FluidSynth
@@ -366,8 +325,8 @@
                 the definitive Hexen II engine. SDL3, GLSL shaders, gamepad support,
                 and a clean codebase for Linux and Windows.
 
-                Note: This package only provides the game engine. You need the original
-                game data files (pak0.pak, pak1.pak) from the commercial game to play.
+                For retail play, supply the complete Hexen II data1 directory,
+                including loose game files as well as the paks.
               '';
               homepage = "https://github.com/hexenwail/hexenwail";
               license = licenses.gpl2Plus;
@@ -376,19 +335,18 @@
               mainProgram = "hexenwail";
             };
           };
-        in {
-          # OpenGL version (hexenwail) - NixOS build with Nix store rpaths
-          # NOTE: Uses CMake build system
-          nixos = pkgs.stdenv.mkDerivation (linuxBuildAttrs // {
+          linuxBuildAttrs = linuxBuildAttrsFor pkgs pkgs.sdl3;
+
+          linuxClient = pkgs: attrs: pkgs.stdenv.mkDerivation (attrs // {
             # USE_SDL_GPU (on by default) compiles the SDL_GPU backend's
             # SPIR-V at build time and links it in (#340 decision 6).  Here
             # and in .#win64 only, not in linuxBuildAttrs: gles cannot build
             # the backend, and h2ded/hwsv configure with USE_SDL_GPU=OFF.
-            nativeBuildInputs = linuxBuildAttrs.nativeBuildInputs ++ [ pkgs.glslang ];
+            nativeBuildInputs = attrs.nativeBuildInputs ++ [ pkgs.glslang ];
 
             # `nix flake check` (and every `nix build .#nixos`) runs this:
             # the engine must install an executable hexenwail.  Kept on the
-            # `nixos` override only, not in linuxBuildAttrs -- h2ded
+            # Linux client only, not in linuxBuildAttrs -- h2ded
             # and hwsv share those attrs with different binaries, so a
             # shared check asserting hexenwail would fail them.  GitHub #481.
             doInstallCheck = true;
@@ -421,6 +379,9 @@
               runHook postInstall
             '';
           });
+        in {
+          # Native client with Nix store rpaths.
+          nixos = linuxClient pkgs linuxBuildAttrs;
 
           # The engine plus the gamecode it should run: what `nix run` and
           # `nix profile install` give you.  uhexen2-9die.
@@ -439,9 +400,8 @@
           #
           # Layout matches the release tree's: bin/hexenwail with the gamecode
           # at ../share/hexenwail, which is PR_FindBundleDir()'s layer 2.
-          # hw/ and siege/ progs are withheld here for the same reason as in
-          # the release derivation -- see the note there.  Their strings.txt
-          # tables ship: client text data, not bytecode (#214).
+          # HexenWorld clients need both string tables, not server bytecode
+          # (#214, #167). See docs/GAMECODE.md for the server packages.
           nixos-bundled =
             let
               nixosPkg = self.packages.${system}.nixos;
@@ -453,9 +413,24 @@
               };
               passthru = { inherit (nixosPkg) version; };
             } ''
-              mkdir -p $out/bin
-              cp ${nixosPkg}/bin/hexenwail $out/bin/hexenwail
-              chmod +w $out/bin/hexenwail
+              # bin/hexenwail is the launcher that points the GL and Vulkan
+              # loaders at our own Mesa (glEnv, scripts/nix-gl-env.sh) and
+              # execs the engine, libexec/hexenwail/bin/hexenwail.  Still
+              # named hexenwail, so `pkill -x hexenwail` and the process list
+              # read as before.  PR_FindBundleDir looks in
+              # <exedir>/../share/hexenwail, which from there is
+              # libexec/hexenwail/share: a symlink to the real share/ below.
+              mkdir -p $out/bin $out/libexec/hexenwail/bin
+              cp ${nixosPkg}/bin/hexenwail $out/libexec/hexenwail/bin/hexenwail
+              chmod +w $out/libexec/hexenwail/bin/hexenwail
+              ln -s ../../share $out/libexec/hexenwail/share
+              install -Dm644 ${glEnv} $out/libexec/hexenwail/gl-env.sh
+              cat > $out/bin/hexenwail <<EOF
+              #!${pkgs.runtimeShell}
+              . $out/libexec/hexenwail/gl-env.sh
+              exec -a "\$0" $out/libexec/hexenwail/bin/hexenwail "\$@"
+              EOF
+              chmod 755 $out/bin/hexenwail
 
               install -Dm644 \
                 ${gamecodePkg}/share/hexenwail/data1/progs.dat \
@@ -464,9 +439,7 @@
               install -Dm644 \
                 ${gamecodePkg}/share/hexenwail/portals/progs.dat \
                 -t $out/share/hexenwail/portals
-              # HexenWorld string tables for the client (#214): text data,
-              # not bytecode, so the hw/siege progs withholding elsewhere
-              # does not apply to them.
+              # HexenWorld indexed messages (#214).
               install -Dm644 ${gamecodePkg}/share/hexenwail/hw/strings.txt \
                 -t $out/share/hexenwail/hw
               install -Dm644 ${gamecodePkg}/share/hexenwail/siege/strings.txt \
@@ -506,21 +479,18 @@
               cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
 
-          # HexenWorld dedicated server with bundled gamecode.  hwsv needs
-          # hw/hwprogs.dat to start -- see FS_Init's GAME_HEXENWORLD gate.
-          # A bare .#hwsv has the same gap as .#h2ded vs Raven's progs.dat,
-          # and hwprogs.dat has no retail equivalent a user could supply
-          # instead -- it only ever came from Raven's free release, compiled
-          # from source in this tree.  uhexen2-9die.  hwsv finds the copy
-          # under $out/share/hexenwail by itself when the gamedir has none
-          # (PR_LoadBundledHWProgs, #37); one in the gamedir still wins.
+          # FS_Init requires HexenWorld data (hw/pak4.pak). Separately,
+          # PR_LoadBundledHWProgs (#37) looks under the active gamedir
+          # in this bundle only if normal gamecode lookup failed. Provide
+          # base hw rules, not a mod: Siege operators install their own
+          # siege/hwprogs.dat or use .#gamecode (#167).
           hwsv-bundled =
             let
               hwsvPkg = self.packages.${system}.hwsv;
               gamecodePkg = self.packages.${system}.gamecode;
             in pkgs.runCommand "hexenwail-hwsv-bundled-${hwsvPkg.version}" {
               meta = hwsvPkg.meta // {
-                description = "${hwsvPkg.meta.description} (with bundled gamecode)";
+                description = "${hwsvPkg.meta.description} (with base HexenWorld gamecode fallback)";
               };
               passthru = { inherit (hwsvPkg) version; };
             } ''
@@ -590,8 +560,8 @@
                 Headless Hexen II server built from the shared engine sources
                 with -DSERVERONLY: no renderer, video, sound or input.
 
-                Note: you still need the original game data files (pak0.pak,
-                pak1.pak) from the commercial game to host a server.
+                Supply the complete retail data1 directory, including the loose
+                gamecode as well as the paks, to host a server.
               '';
               mainProgram = "h2ded";
             };
@@ -647,7 +617,7 @@
           # at all, so this needs neither buildInputs nor pkg-config, and
           # skipping the engine keeps SDL3/OpenGL/ALSA out of the closure.
           # install(TARGETS) in the two CMakeLists means the stock installPhase
-          # already places all 19 binaries in $out/bin.
+          # already places all 19 binaries in $out/bin; postInstall adds a 20th.
           utils = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-utils";
             inherit version;
@@ -661,11 +631,22 @@
               "-DBUILD_UTILS=ON"
             ];
 
+            # jshexen2-hcc is the recommended HexenC compiler: it builds the
+            # gamecode we ship (#796), so a mod built with it gets the same
+            # code generation.  Our hcc and dhcc still ship, frozen except
+            # for crash fixes, for what upstream lacks: version 7 progs,
+            # dhcc, -os, -dumpaliases, field-typed locals, #1 builtins.
+            postInstall = ''
+              install -Dm755 ${self.packages.${system}.jshexen2-hcc}/bin/jshexen2-hcc \
+                -t $out/bin
+            '';
+
             meta = with pkgs.lib; {
-              description = "Hexen II map, model and server tools (qbsp, light, vis, hcc, ...)";
+              description = "Hexen II map, model and server tools (qbsp, light, vis, jshexen2-hcc, hcc, ...)";
               longDescription = ''
                 The Hexen II mapping and modding toolchain: qbsp, light, vis and
-                jsh2colour for compiling maps, hcc/dhcc for HexenC bytecode,
+                jsh2colour for compiling maps, jshexen2-hcc (recommended; it
+                builds the bundled gamecode) and hcc/dhcc for HexenC bytecode,
                 genmodel for .mdl files, pak/qfiles for archives, plus the
                 HexenWorld master server and rcon clients.
               '';
@@ -733,50 +714,136 @@
             };
           };
 
-          # The HexenC gamecode, compiled to progs bytecode with hcc.
+          # hcc as it was when hw and siege were audited against Raven's
+          # HexenWorld 0.15 bytecode (#706, f3789138e), kept for those two
+          # trees alone (#767).  HexenWorld game code is frozen so existing
+          # servers keep their behaviour, and the compiler is part of that:
+          # hcc changes after the audit compile Raven's own 0.15 source
+          # differently from Raven's binary.  #732's two-call fix changes
+          # 11 hw and 9 siege functions (ai_pain, mezzo_run_think, ...),
+          # #739 widens what a recursive call saves, and #741 pools
+          # temporaries.  This one compiles hw-0.15 and siege-0.15 to code
+          # tools/hw_freeze.py cannot tell from Raven's (0 records differ).
+          #
+          # Fetched by hash from this repository at that commit, only the
+          # three directories hcc reads, and compiled the way
+          # utils/CMakeLists.txt compiles hcc.  Installed as hcc-hw so it
+          # cannot shadow the current hcc in a build that has both.
+          hcc-hw = pkgs.stdenv.mkDerivation {
+            pname = "hexenwail-hcc-hw";
+            version = "f3789138e";
+
+            src = pkgs.fetchFromGitHub {
+              owner = "hexenwail";
+              repo = "hexenwail";
+              rev = "f3789138ead835dc02705a3e319071c256098ccb";
+              sparseCheckout = [ "utils/hcc" "utils/common" "common" ];
+              hash = "sha256-L/8rMPA6b2HiJJyKgxHJC6tOSY4AcMY3JGS5RUQ+Rso=";
+            };
+
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              $CC -O2 -Wall -DNDEBUG=1 -Iutils/hcc -Iutils/common -Icommon \
+                -o hcc-hw utils/hcc/*.c \
+                utils/common/byteordr.c utils/common/cmdlib.c \
+                utils/common/util_io.c common/crc.c common/q_endian.c \
+                common/qsnprint.c common/strlcat.c common/strlcpy.c -lm
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 hcc-hw $out/bin/hcc-hw
+              runHook postInstall
+            '';
+
+            meta = with pkgs.lib; {
+              description = "hcc as of the HexenWorld 0.15 audit, which compiles gamecode/hc/hw and gamecode/hc/siege";
+              homepage = "https://github.com/hexenwail/hexenwail";
+              license = licenses.gpl2Plus;
+              platforms = platforms.linux;
+              mainProgram = "hcc-hw";
+            };
+          };
+
+          # The HexenC gamecode, compiled to progs bytecode: h2 and portals
+          # with upstream jsHexen2-hcc (#796), hw and siege with hcc-hw.
           #
           # This exists because gamecode fixes were rotting in place: nothing
           # in the build touched gamecode/, so a .hc edit that did not even
           # parse would land green, and every fix we made was inert for
           # players -- who run Raven's retail 1997 progs.dat.  Wiring it into
-          # CI makes hcc the gate.  uhexen2-zmb3.
+          # CI makes the compiler the gate.  uhexen2-zmb3.
           #
-          # `release` stages three of these files for the player to copy --
-          # data1/progs.dat, data1/progs2.dat and portals/progs.dat, and not
-          # hw/ or siege/ (uhexen2-8qp3).  See docs/GAMECODE.md for the licence
-          # position, the precedence trace and the install path.
+          # The player release loads Hexen II and Portals progs and both
+          # HexenWorld string tables, not hwprogs.dat (uhexen2-8qp3, #167).
+          # See docs/GAMECODE.md for precedence and operator instructions.
           #
-          # All four trees, not just h2, because a fix typically lands in
-          # three of them at once -- bb570666a (uhexen2-9r3n) touched h2, hw
-          # and portals -- so gating only h2 would let the other two break
-          # silently, which is the exact failure this output exists to stop.
-          # They are seconds each and pull in no dependency beyond hcc.
+          # All four trees, not just h2, because a fix lands in h2 and
+          # portals at once, and hw and siege must keep compiling to what
+          # they are (frozen, #767) -- gating only h2 would let the others
+          # break silently, which is the exact failure this output exists to
+          # stop.  They are seconds each and need only jshexen2-hcc and
+          # hcc-hw.
           gamecode = pkgs.stdenvNoCC.mkDerivation {
             pname = "hexenwail-gamecode";
             inherit version;
 
             src = gamecodeSrc;
 
-            nativeBuildInputs = [ self.packages.${system}.utils pkgs.python3 ];
+            nativeBuildInputs = [
+              self.packages.${system}.jshexen2-hcc
+              self.packages.${system}.hcc-hw
+              pkgs.python3
+            ];
 
             dontConfigure = true;
 
-            # hcc resolves progs.src's first token against -src and writes the
-            # .dat there, plus progdefs.h and files.dat beside it -- so it
-            # needs a writable tree.  stdenv's unpack already gave us one (the
-            # store copy is chmod u+w), hence no extra copy here.
+            # Both compilers write the .dat where progs.src's first token
+            # says, plus files.dat beside it, so they need a writable tree.
+            # stdenv's unpack already gave us one (the store copy is
+            # chmod u+w), hence no extra copy here.
+            #
+            # h2 and portals are compiled by upstream jsHexen2-hcc, run from
+            # inside each tree (#796).  Not with -src: upstream puts that
+            # path into every function's file name in the string table, so
+            # the bytes would depend on where the tree sits.  Upstream has
+            # no -os, so each "" literal gets its own nonzero string offset,
+            # as Raven's HCC gave it; the 2026-12-13 gamecode/README entry
+            # lists what that changes.  Upstream never fails a build on a
+            # warning, so each run's warnings are collected here and the
+            # checkPhase compares them with an allowlist.
             #
             # h2 alone omits -oi/-on: per gamecode/COMPILE those two make the
             # engine warn when loading pre-existing Hexen II saves.  The other
             # trees have no such legacy to protect.
+            #
+            # hw and siege are compiled by hcc-hw, the compiler of the #706
+            # audit: HexenWorld game code is frozen for server compatibility
+            # (#767), see hcc-hw above.  Their two lines must not change.
             buildPhase = ''
               runHook preBuild
 
-              hcc -src gamecode/hc/h2      -os
-              hcc -src gamecode/hc/h2      -os -name progs2.src
-              hcc -src gamecode/hc/portals -os -oi -on
-              hcc -src gamecode/hc/hw      -os -oi -on
-              hcc -src gamecode/hc/siege   -os -oi -on
+              warnings=$TMPDIR/hcc-warnings
+              : > "$warnings"
+              js() {
+                local image=$1; shift
+                local log
+                log=$TMPDIR/$(printf %s "$image" | tr / _).log
+                jshexen2-hcc -quiet "$@" > "$log" 2>&1 || {
+                  cat "$log" >&2
+                  exit 1
+                }
+                cat "$log"
+                # "imp.hc(1028) : warning : ..." -> "h2/progs.dat imp.hc : warning : ..."
+                grep ' : warning : ' "$log" \
+                  | sed -E "s|^([^(]+)\([0-9]+\)|$image \1|; s|previous case on line [0-9]+|previous case|" >> "$warnings" || true
+              }
+              (cd gamecode/hc/h2      && js h2/progs.dat)
+              (cd gamecode/hc/h2      && js h2/progs2.dat -name progs2.src)
+              (cd gamecode/hc/portals && js portals/progs.dat -oi -on)
+              hcc-hw -src gamecode/hc/hw    -os -oi -on
+              hcc-hw -src gamecode/hc/siege -os -oi -on
 
               runHook postBuild
             '';
@@ -798,10 +865,23 @@
             # against h2: it is a different campaign in its own gamedir with
             # its own 511-field layout, and no savegame crosses between them.
             # hw and siege are HexenWorld images with no savegames of this
-            # kind, so they are not gated.
+            # kind, so their field sets are not gated here; the freeze gate
+            # below pins them along with everything else.
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+
+              # HexenWorld game code is frozen (#767): existing servers run it,
+              # so hw and siege must keep doing what they do.  Each image is
+              # reduced to per-function hashes of its normalized code (fields,
+              # saved globals and progdefs CRC too) and compared with the
+              # recorded baseline.  A comment or a restamp passes; a change
+              # to what the code does fails here.  Regenerating a baseline
+              # needs the maintainer's sign-off; see tools/hw_freeze.py.
+              python3 tools/hw_freeze.py check \
+                gamecode/hc/hw/hwprogs.dat gamecode/fieldsets/hw.frozen
+              python3 tools/hw_freeze.py check \
+                gamecode/hc/siege/hwprogs.dat gamecode/fieldsets/siege.frozen
 
               python3 tools/check_progs_fields.py \
                 --golden gamecode/fieldsets/h2.fields \
@@ -811,11 +891,56 @@
                 --golden gamecode/fieldsets/portals.fields \
                 gamecode/hc/portals/progs.dat
 
-              # hcc writes a version 7 progs by itself once the globals pass
-              # the 65536 a version 6 one can address.  Our engine loads
-              # both, Raven's only version 6, and nothing else would notice
-              # the switch.  Sharing temporaries
-              # (#741) took portals from 65513 globals to about 15000.
+              # Every warning upstream's compiler prints for h2 and portals,
+              # by image, file, message and count. Drop both source line
+              # numbers so an unrelated edit cannot move a warning out of
+              # the allowlist. A new warning fails the build. Each entry here has a verdict in
+              # the 2026-12-13 gamecode/README entry; fix the source or add
+              # one with its verdict.
+              #   imp.hc   callback field: benign, see that entry.
+              #   client.hc overlapping case ranges: benign, first one wins.
+              cat > "$TMPDIR/hcc-warnings.allowed" <<'EOF'
+              h2/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
+              h2/progs2.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
+              portals/progs.dat client.hc : warning : overlapping case range (previous case). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case). The first matching case wins
+              portals/progs.dat client.hc : warning : overlapping case range (previous case). The first matching case wins
+              portals/progs.dat imp.hc : warning : callback field supplies no arguments but the handler expects 2
+              EOF
+              if ! diff -u "$TMPDIR/hcc-warnings.allowed" \
+                     <(LC_ALL=C sort "$TMPDIR/hcc-warnings"); then
+                echo "ERROR: jshexen2-hcc's warnings for h2/portals changed (diff above," >&2
+                echo "       - allowed, + printed).  Fix the source, or give the new" >&2
+                echo "       warning a verdict in gamecode/README and allow it here." >&2
+                exit 1
+              fi
+
+              # The three single-player images, pinned to the bytes the #796
+              # audit (gamecode/README, 2026-12-13) compared with the images
+              # our own hcc built.  Any change to h2 or portals source, or a
+              # jshexen2-hcc bump, changes them: check what the new image
+              # does (tools/hw_freeze.py diff, tools/hcc_share_check.py,
+              # check_progs_fields), then update the hash it prints here.
+              # A jshexen2-hcc bump also moves gamecode-jshexen2's pin.
+              while read -r want p; do
+                got=$(sha256sum "$p" | cut -d' ' -f1)
+                if [ "$got" != "$want" ]; then
+                  echo "ERROR: $p is $got, pinned $want." >&2
+                  echo "       See the comment above this check before updating the pin." >&2
+                  exit 1
+                fi
+              done <<'EOF'
+              db4734d4fe5990f26493c1c80f66ffb549e4928cc3dc6d129cca306ee723f3d5 gamecode/hc/h2/progs.dat
+              1ccacaf1b23b59ecf34646c5a738b7717f8044b19e9486d6cc06af6ac06588d4 gamecode/hc/h2/progs2.dat
+              30f484674d759b0cb2d716ffcc6c87e22e8b4c6aafc19ae338daca65c03d7d4a gamecode/hc/portals/progs.dat
+              EOF
+
+              # Our engine loads version 6 and 7 progs, Raven's only version
+              # 6.  jshexen2-hcc writes only version 6 and refuses a tree
+              # past its 65536 globals, but hcc-hw, like our hcc, switches
+              # to version 7 by itself, and nothing else would notice.
+              # Upstream's shared temporaries keep portals at about 12600
+              # globals.
               for p in gamecode/hc/h2/progs.dat gamecode/hc/h2/progs2.dat \
                        gamecode/hc/portals/progs.dat \
                        gamecode/hc/hw/hwprogs.dat gamecode/hc/siege/hwprogs.dat; do
@@ -851,10 +976,11 @@
               # restamping.  Fork entries are "YYYY-MM-DD [uhexen2-xxxx]:"; the
               # pre-fork history uses "(1.29c)"-style parens and is not matched.
               #
-              # Checking every image against that one expected value also gets
-              # "all five agree" for free -- one tree restamped and the others
-              # not would ship five images claiming different revisions, with
-              # the engine reporting whichever the player happened to load.
+              # Checking every single-player image against that one expected
+              # value also gets "all three agree" for free -- one tree
+              # restamped and the others not would ship images claiming
+              # different revisions, with the engine reporting whichever the
+              # player happened to load.
               newest=$(grep -oE '^[0-9]{4}-[0-9]{2}-[0-9]{2} \[' gamecode/README \
                        | cut -c1-10 | sort -r | head -1 | tr -d -)
               if [ -z "$newest" ]; then
@@ -863,6 +989,10 @@
               fi
               want="HexenwailGamecode_$newest"
 
+              #
+              # hw and siege are frozen (#767) and only need a marker no newer
+              # than the newest entry: their stamp says when their code last
+              # changed, so an h2 or portals entry asks for no edit to them.
               for p in gamecode/hc/h2/progs.dat gamecode/hc/h2/progs2.dat \
                        gamecode/hc/portals/progs.dat \
                        gamecode/hc/hw/hwprogs.dat gamecode/hc/siege/hwprogs.dat; do
@@ -873,10 +1003,27 @@
                   echo "       See gamecode/hc/*/ident.hc and its progs.src entry." >&2
                   exit 1
                 fi
+                # Exactly one marker, eight digits: the numeric test below
+                # would otherwise error out and read as "not newer".
+                if ! printf '%s\n' "$got" | grep -qxE 'HexenwailGamecode_[0-9]{8}' \
+                   || [ "$(printf '%s\n' "$got" | wc -l)" -ne 1 ]; then
+                  echo "ERROR: $p carries more than one marker or a malformed one:" >&2
+                  echo "       $got" >&2
+                  exit 1
+                fi
+                case $p in
+                  gamecode/hc/hw/*|gamecode/hc/siege/*)
+                    if [ "''${got#HexenwailGamecode_}" -gt "$newest" ]; then
+                      echo "ERROR: $p is stamped $got, after the newest" >&2
+                      echo "       gamecode/README entry ($newest)." >&2
+                      exit 1
+                    fi
+                    continue ;;
+                esac
                 if [ "$got" != "$want" ]; then
                   echo "ERROR: $p is stamped $got but the newest" >&2
                   echo "       gamecode/README entry is dated $newest." >&2
-                  echo "       Restamp gamecode/hc/*/ident.hc, or date the entry." >&2
+                  echo "       Restamp gamecode/hc/{h2,portals}/ident.hc, or date the entry." >&2
                   exit 1
                 fi
               done
@@ -888,11 +1035,8 @@
             # so the tree can be dropped straight onto an install:
             #   cp -r result/share/hexenwail/data1/. ~/.hexen2/data1/
             #
-            # hw/ and siege/ are HexenWorld progs and this fork builds no
-            # HexenWorld engine, so they are compile-gate artefacts today.
-            # They are installed anyway rather than discarded: a HexenWorld
-            # server operator can use them, and dropping them would invite
-            # someone to "simplify" the build steps that produce them.
+            # Install both frozen server images for operators. Only the
+            # base one also goes into hwsv-bundled (#167).
             installPhase = ''
               runHook preInstall
 
@@ -916,27 +1060,22 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "Hexen II gamecode (progs.dat) built from the HexenC sources";
+              description = "Hexen II, Portal of Praevus, HexenWorld and Siege gamecode";
               longDescription = ''
-                The uHexen2 HexenC gamecode compiled with hcc: progs.dat and
-                progs2.dat for Hexen II, progs.dat for the Portal of Praevus
-                mission pack, and hwprogs.dat for HexenWorld and Siege.
+                The uHexen2 HexenC gamecode compiled to progs bytecode:
+                progs.dat and progs2.dat for Hexen II and progs.dat for the
+                Portal of Praevus mission pack with jsHexen2-hcc, and
+                hwprogs.dat for HexenWorld and Siege with hcc-hw.
 
-                This carries the Hammer of Thyrion gamecode fixes through
-                1.29c plus Hexenwail's own, none of which are in the retail
-                1997 progs.dat that players otherwise run.
+                Player releases load the Hexen II and Portal of Praevus
+                gamecode automatically. For HexenWorld and Siege they
+                include strings.txt for indexed messages, not server rules.
 
-                Release bundles stage the Hexen II and Portals files under
-                gamecode/ for the player to copy; hw/ and siege/ are built as a
-                compile gate only and are not shipped. To install from a source
-                checkout instead:
-
-                  nix build .#gamecode
-                  cp result/share/hexenwail/data1/progs.dat ~/.hexen2/data1/
-
-                See docs/GAMECODE.md before doing so -- a mod's own progs.dat
-                takes precedence, but a stale copy in data1/ is invisible and
-                permanent until removed by hand.
+                Both server images track uHexen2's released 1.29b gamecode
+                plus a build stamp. hwsv-bundled includes hw/hwprogs.dat
+                as a fallback. For Siege, install siege/hwprogs.dat from
+                this output's share/hexenwail tree with the mod's assets.
+                See docs/GAMECODE.md for precedence and installation.
               '';
               homepage = "https://github.com/hexenwail/hexenwail";
               license = licenses.gpl2Plus;
@@ -946,33 +1085,45 @@
           };
 
           # jsHexen2-hcc, the HexenC compiler jsHexen2-progs is written for
-          # (GitHub #731).  Used for the jsHexen2 variant below and for
-          # nothing else: our own trees keep our hcc and every gate on it.
+          # (GitHub #731).  It compiles the jsHexen2 variant below and, since
+          # #796, our own h2 and portals trees in packages.gamecode, consumed
+          # as-is: one compiler for the single-player gamecode, with fixes
+          # reported upstream (#792) instead of ported into our fork.  hw and
+          # siege stay on hcc-hw.  utils ships it beside our frozen hcc.
           #
-          # Why a second compiler at all: upstream's source at 9b682a6 does
-          # not build with ours.  Our hcc has no "\\" string escape (hard
-          # error in items.hc) and compiles a ".float fld" parameter as a
-          # new entity field (silently wrong), and without -ot's shared temps
-          # the tree needs 65,518 of the 65,536 globals a progs can address.
-          # Upstream's README names jsHexen2-hcc 1.0.2 as the compiler, so
-          # building with it is what "unmodified" means here.
+          # It was first brought in for the variant because upstream's
+          # source at 9b682a6 did not build with our hcc then (no "\\"
+          # escape, ".float fld" parameters made new fields; #740 fixed
+          # both), and upstream's README names jsHexen2-hcc as the
+          # compiler, so building with it is what "unmodified" means for
+          # the variant.  A bump changes four pinned images (the three in
+          # packages.gamecode and the variant's) and needs one audit
+          # covering all of them, as #796's did.  Pinned at 1.0.6.  1.0.3
+          # fixed the three miscompiles we reported upstream (jsHexen2-hcc
+          # issues #1 to #3: temporaries across recursion, arguments 3+
+          # overwritten by a later call, field parameters named like fields),
+          # 1.0.4 the next two (#4, #5: a parameter named like a global, or
+          # a vector whose component name is taken, shifted later arguments).
+          # 1.0.6 reads builtin numbers exactly and rejects #0 and negative
+          # ones (#6, a builtin given a different entry point per build); it
+          # changed only the version stamp in our four images.
           #
           # Built from source, unpatched.  The tree is written for MSVC, so
           # two things are supplied from outside it: -std=gnu89, because its
           # `typedef enum { false, true } qboolean` is not valid C23, and
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
-          # Checked against upstream's own win32 hcc.exe (v1.0.2 release,
-          # run under Wine): both compile 9b682a6 to the same bytes.
+          # Checked against upstream's own win32 hcc.exe (v1.0.6 release,
+          # run under Wine): both compile fbbfb36 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
-            version = "1.0.2";
+            version = "1.0.6";
 
             src = pkgs.fetchFromGitHub {
               owner = "KoMiKoZa";
               repo = "jsHexen2-hcc";
-              rev = "016eb99d6825bac3563a0f6490c8865ee6ce6d9b";	# v1.0.2
-              hash = "sha256-Up7ppvpc/DbmxxffeyGcnBXp5TiRQAUY6m9kuJBypC4=";
+              rev = "8488abe9dd52cd0af4420abe15ef938a70e033fe";	# v1.0.6
+              hash = "sha256-NlCLXD0f1fItNuiBTihUMuJHwrTwtlDN9hfTQelJcYY=";
             };
 
             dontConfigure = true;
@@ -994,7 +1145,7 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "jsHexen2's HexenC compiler (HCC), used to build the jsHexen2 gamecode variant";
+              description = "jsHexen2's HexenC compiler (HCC), which builds the bundled Hexen II and Portal of Praevus gamecode and the jsHexen2 variant";
               homepage = "https://github.com/KoMiKoZa/jsHexen2-hcc";
               license = licenses.gpl2Only;
               platforms = platforms.linux;
@@ -1027,7 +1178,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "9b682a6e1041084c754604cf7d4f508d4aa7c709";
+            rev = "4e7dd191a83490ac473a0e5cead19c81796d984d";
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1046,7 +1197,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-zcwY5G+P0L9D3KA2HiVr4zb0QkZey/59ES+DP8ZLHJ0=";
+              hash = "sha256-d77mJa6QuhXBtgZBEKTjIJ9vv7QVEERIfjYPT2uLs9c=";
             };
 
             nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
@@ -1086,7 +1237,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=20358fc6b16f022d2ce86fd238622b85e4d6434cf1279bd920eea1efc63fdb34
+              want=41276b1c454ed52169c10d3ddb81516d693211746966a73d7dbaa908776c3eb0
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
@@ -1105,7 +1256,7 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.2 (016eb99)"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.6 (8488abe)"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt
@@ -1121,9 +1272,10 @@
           };
 
           # OpenGL version for standard FHS Linux systems (non-NixOS)
-          # Bundles shared libraries so it runs on any distro without nix
+          # The ZIP and AppImage use the host's loader, glibc and GL stack.
           linux-fhs = let
-            nixosPkg = self.packages.${system}.nixos;
+            portable = nixpkgs-fhs.legacyPackages.${system};
+            client = linuxClient portable (linuxBuildAttrsFor portable sdl3Portable);
             # TimGM6mb (Tim Brechbill, GPL-2, ~6 MB) — small enough to bundle in
             # a downloadable release, unlike FluidR3 (~142 MB).  Same soundfont
             # the Flatpak ships.  Debian upstream tarball; hash is the tarball's.
@@ -1150,7 +1302,7 @@
             # wrong for a download, where a host missing any one of them then
             # cannot start the game at all.  Upstream's default dlopens them,
             # so a missing backend only disables that backend.  GitHub #424.
-            sdl3Portable = sdl3Patched.overrideAttrs (old: {
+            sdl3Portable = portable.sdl3.overrideAttrs (old: {
               cmakeFlags = map (f: if f == "-DSDL_DEPS_SHARED:BOOL=FALSE"
                                    then "-DSDL_DEPS_SHARED:BOOL=TRUE" else f)
                                old.cmakeFlags;
@@ -1161,11 +1313,11 @@
             # Taken from each package's library output (lib.getLib): the
             # default output of libsndfile and flac is "bin", so "${pkg}/lib"
             # silently bundled neither.
-            runtimeLibs = map pkgs.lib.getLib (with pkgs; [
+            runtimeLibs = map pkgs.lib.getLib (with portable; [
               sdl3Portable
               libvorbis
               libogg
-              fluidsynthPortable
+              (fluidsynthPortable portable)
               libxmp
               opusfile
               libopus
@@ -1182,12 +1334,12 @@
               "libstdc++.so.6" "libgcc_s.so.1"
               "libGL.so.1" "libGLX.so.0" "libOpenGL.so.0" "libEGL.so.1"
             ];
-          in pkgs.runCommand "hexenwail-linux-fhs-${nixosPkg.version}" {
+          in pkgs.runCommand "hexenwail-linux-fhs-${client.version}" {
             nativeBuildInputs = [ pkgs.patchelf pkgs.binutils ];
           } ''
             mkdir -p $out/bin $out/lib
 
-            cp ${nixosPkg}/bin/hexenwail $out/bin/hexenwail
+            cp ${client}/bin/hexenwail $out/bin/hexenwail
             chmod +w $out/bin/hexenwail
 
             # Bundle a GM soundfont next to the binary so MIDI music works on
@@ -1222,6 +1374,14 @@
             missing=""
             for f in $out/bin/hexenwail $out/lib/*.so*; do
               [ -f "$f" ] || continue
+              # The soname alone says nothing about versioned symbols. Check
+              # each object's requirements, not its exports or the build host.
+              readelf --version-info --wide "$f" > versions
+              required=$(sed -n 's/.*Name: GLIBC_\([0-9.]*\) .*/\1/p' versions | sort -Vu | tail -1)
+              if ! printf '%s\n' "$required" 2.41 | sort -VC; then
+                echo "linux-fhs: $f requires GLIBC_$required (Debian 13 supports up to 2.41)" >&2
+                exit 1
+              fi
               for n in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
                 case " ${pkgs.lib.concatStringsSep " " hostLibs} " in *" $n "*) continue ;; esac
                 [ -e "$out/lib/$n" ] && continue
@@ -1307,9 +1467,6 @@
               "-DUSE_CODEC_OPUS=ON"
               "-DUSE_CODEC_XMP=ON"
               "-DUSE_DEBUGINFO=ON"
-              # the patched SDL3 (sdl3PatchedWin64), not the vendored copy
-              "-DWIN_SDL3_INCLUDE_DIR=${pkgs.lib.getDev sdl3PatchedWin64}/include"
-              "-DWIN_SDL3_LIBRARY=${pkgs.lib.getLib sdl3PatchedWin64}/lib/libSDL3.dll.a"
             ];
 
             # Tidy the paths the DWARF we now ship records.  Mapping the
@@ -1355,8 +1512,17 @@
                 [ -f "$dll" ] && install -Dm755 "$dll" $out/bin/
               done
 
-              # Bundle SDL3: the patched build it was linked against
-              install -Dm755 ${sdl3PatchedWin64.out}/bin/SDL3.dll $out/bin/SDL3.dll
+              # Ship the upstream DLL matching the headers and import library.
+              dll=$out/bin/SDL3.dll
+              install -Dm755 ../../oslibs/windows/SDL3/lib64/SDL3.dll "$dll"
+              # Catch a missing WGL backend (#823) or Vulkan loader at packaging time.
+              for sym in wglCreateContext wglGetProcAddress vkCreateInstance; do
+                grep -qa "$sym" "$dll" || { echo "SDL3.dll lacks $sym" >&2; exit 1; }
+              done
+              if grep -qa 'SDL not configured with OpenGL/WGL support' "$dll"; then
+                echo 'SDL3.dll carries the no-WGL stub' >&2
+                exit 1
+              fi
 
               # Bundle codec DLLs from nix cross-compiled packages
               # libogg exports as "ogg.dll" in nix meson builds
@@ -1386,7 +1552,8 @@
                 fi
               done
 
-              # Skip Dr. MinGW's runtime.  dbghelp.dll and dbgcore.dll in that
+              # Keep the upstream SDL3.dll byte-for-byte intact. Also skip
+              # Dr. MinGW's runtime.  dbghelp.dll and dbgcore.dll in that
               # set are redistributed *Microsoft* binaries, and running GNU
               # strip across a signed MS PE is a good way to ship a DLL that
               # no longer loads -- which would silently disable exactly the
@@ -1394,7 +1561,7 @@
               # upstream anyway, so there is nothing to gain.
               for f in $out/bin/*.dll; do
                 case "''${f##*/}" in
-                  exchndl.dll|mgwhelp.dll|dbghelp.dll|dbgcore.dll) continue ;;
+                  SDL3.dll|exchndl.dll|mgwhelp.dll|dbghelp.dll|dbgcore.dll) continue ;;
                 esac
                 $STRIP -S -p "$f" 2>/dev/null || true
               done
@@ -1715,7 +1882,7 @@
           } ''
             mkdir -p $out/release
 
-            # Linux portable (FHS binary, runs on any distro)
+            # Linux portable (FHS binary, Debian 13 baseline)
             # lib/ is not optional here: linux-fhs patchelfs the binary to
             # rpath $ORIGIN/../lib and bundles ~36 shared objects there, so
             # shipping bin/ alone produced a "portable" build that resolved
@@ -1787,12 +1954,9 @@
             # active a shipped data1/progs.dat is never read -- shipping only
             # h2 would miss every Portals player.
             #
-            # hw/ and siege/ progs are built (they gate compile errors) but
-            # withheld -- only their strings.txt tables ship, below (#214):
-            # no retail HexenWorld bytecode exists to compare them against and
-            # this fork builds no HexenWorld engine.  Deferred to uhexen2-nr9l.
-            # Named one by one rather than copying the tree so that stays true
-            # by construction, and so a vanished path fails the build.
+            # HexenWorld: the client displays indexed messages; the server
+            # runs hwprogs.dat (#167). Name files explicitly to keep the
+            # server images out and fail the build if a file disappears.
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs.dat \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs2.dat \
@@ -1800,8 +1964,7 @@
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/portals/progs.dat \
               -t $out/release/gamecode/portals
-            # The HexenWorld client's string tables (#214) are text, not
-            # bytecode: the withholding above is about progs and not these.
+            # HexenWorld and Siege indexed messages (#214).
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/hw/strings.txt \
               -t $out/release/gamecode/hw
@@ -1977,8 +2140,7 @@ EOF
             # different engine.  (It is NOT what -vanillaprogs falls back to --
             # that switch declines the bundle and takes the player's own
             # install's gamecode.)  ~2.9 MB for the one platform dir.
-            # hw/ and siege/ progs are withheld here for the same reason as
-            # above; their strings.txt tables ship (#214).
+            # Same client-only selection for HexenWorld as above (#167).
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs.dat \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs2.dat \
@@ -2016,8 +2178,9 @@ Where things are:
   gamecode/.  Extract it into your Hexen II folder (the one holding data1)
   and run hexenwail.exe from there.
 - Linux zip: the engine is linux-x86_64/bin/hexenwail, with its libraries in
-  linux-x86_64/lib/ (portable, any distro).  Extract it into your Hexen II
-  folder and start it FROM that folder:
+  linux-x86_64/lib/. Target: glibc 2.41 or newer (Debian 13); for older
+  systems use the Flatpak. Extract the ZIP into your Hexen II folder and
+  start it FROM that folder:
       cd "Hexen II" && ./linux-x86_64/bin/hexenwail
   (A tester build may unpack bin/ and lib/ at the top instead; then it is
   ./bin/hexenwail.)
@@ -2033,9 +2196,12 @@ That builds against your own nixpkgs, so the binary's rpaths point at store
 paths you actually have.  A prebuilt Nix-store binary could not.
 
 No game data is included -- Hexenwail is an engine and ships no Raven content.
-Put a "data1" directory (pak0.pak, pak1.pak) from a GOG, Steam or disc copy of
-Hexen II in that folder.  If you don't own it, each zip carries a helper that
-downloads the free 1997 three-level demo, verifies it and creates data1:
+Copy the entire retail data1 folder from GOG, Steam or disc into that folder.
+If data1 already exists, copy its contents directly into data1, not data1/data1.
+Keep PROGS.DAT, PROGS2.DAT, Hexen.rc and Strings.txt alongside the paks.
+For Portal of Praevus, copy the entire portals folder alongside data1.
+For the free 1997 three-level demo instead, start in a separate folder
+without retail data. Each zip includes a helper to download and verify it:
 
 - Windows: get_demo.cmd, beside hexenwail.exe; double-click it.
 - Linux: linux-x86_64/get_demo.sh [folder]; data1 goes into the folder
@@ -2133,9 +2299,38 @@ EOF
         # would conflate engine-build and gamecode-copy failures.
         checks = {
           nixos = self.packages.${system}.nixos;
+
+          # The `nix run` launcher loads our own Mesa, on a host with no
+          # driver at all (the sandbox) and ahead of a stale host Mesa, and
+          # keeps a host NVIDIA driver in front.  No game data and no engine
+          # build: it tests glEnv, the file bin/hexenwail sources, with
+          # eglinfo/vulkaninfo from the same pin standing in for the engine.
+          # The full engine run is scripts/portable-gl-smoke.sh.
+          #
+          # launcherenv_test is the engine's half: Sys_OpenURL's header,
+          # run under this same launcher env, must hand a spawned browser
+          # the player's environment back.
+          portable-gl = pkgs.runCommandCC "hexenwail-check-portable-gl" {
+            nativeBuildInputs = [ pkgs.mesa-demos pkgs.vulkan-tools ];
+          } ''
+            cp ${./engine/h2shared/sys_launcherenv.h} sys_launcherenv.h
+            $CC -std=gnu99 -Wall -Wextra -Werror -I. \
+              -o launcherenv_test ${./engine/tests/launcherenv_test.c}
+            bash ${./scripts/check-nix-gl-env.sh} ${glEnv} ${pkgs.mesa} \
+              $PWD/launcherenv_test > $out || { cat $out; exit 1; }
+            cat $out
+          '';
         };
 
         # Development shell for building and testing
+        # Rust differential harnesses compile their own C references and
+        # archives. Only the core shard builds the engine and needs
+        # SDL, the shader tools and the rest of the default shell (#832).
+        devShells.rust-harness = pkgs.mkShell {
+          # sv-main's spawn fixture also compiles the GLQUAKE client arm.
+          buildInputs = with pkgs; [ gcc gnumake cmake cargo rustc libGL ];
+        };
+
         devShells.default = pkgs.mkShell {
           # Built from the engine package: inputsFrom pulls in its
           # buildInputs and nativeBuildInputs, so the shell can no longer

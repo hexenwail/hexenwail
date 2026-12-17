@@ -4,7 +4,7 @@
 Checks the pieces that have to move together:
   * AliasVert in engine/shaders/alias.inc and r_aliasvert_t in gl_uniforms.h,
     and VertParams and r_vertparams_t, agree member for member by name, size
-    and int/float kind (96 and 368 bytes), with COMPILE_TIME_ASSERT pinning
+    and int/float kind (128 and 368 bytes), with COMPILE_TIME_ASSERT pinning
     the AliasVert mirror and the driver check sized from it;
   * every old loose name the stage reads aliases the member its setter writes,
     the stage (the whole file, not just main) reads exactly that set, and no
@@ -24,9 +24,9 @@ Checks the pieces that have to move together:
     other programs share, and its
     BonePose and main match a pinned token stream (GOLDEN);
   * the literal, GL_SpliceDefines and the GLSL_ALIAS_DLIGHT_VS_* splices are
-    gone, all four skeletal programs' program-table rows (#340 P1b) compile
-    the file through GLSL_VERT_HEADER (GLSL_NOPERSP appended for the two
-    affine ones), rows and builds inside a desktop-only region, glprogram_t
+    gone, all skeletal programs' program-table rows (#340 P1b) compile
+    the file through GLSL_VERT_HEADER with the affine and chrome defines
+    as appropriate, rows and builds inside a desktop-only region, glprogram_t
     carries none of the six skeletal-only
     locations, and GL_InitProgramUniforms binds AliasVert;
   * GL_DrawAliasSkeletal makes no loose glUniform write, writes every member
@@ -47,6 +47,8 @@ and the varying interface tools/test_alias_vert_block.py's.
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import model_program_builds
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -90,7 +92,8 @@ if not vert:
 SIZE = {"mat4": 64, "vec4": 16, "ivec4": 16}
 KIND = {"mat4": "float", "vec4": "float", "ivec4": "int"}
 NAMES = {
-    "r_aliasvert_t": {"u_avlightview": "lightview", "u_avshade": "shade", "u_avlight": "light"},
+    "r_aliasvert_t": {"u_avlightview": "lightview", "u_avshade": "shade", "u_avlight": "light",
+                      "u_avchrome": "chrome", "u_avchromed": "chromed"},   # TextEff chrome, #809
     "r_vertparams_t": {"u_mvpm": "mvp", "u_modelviewm": "modelview", "u_modelm": "model",
                        "u_viewprojm": "viewproj", "u_vscene": "scene", "u_vpup": "pup",
                        "u_vpright": "pright", "u_vvpn": "vpn", "u_vporigin": "porigin",
@@ -120,10 +123,10 @@ def check_mirror(glsl_text, block, cstruct, total):
         errors.append(f"{cstruct} fields {[n for n, _, _ in c]} are not the C names of {block}'s members, in order, {want}")
 
 
-check_mirror(alias_inc, "AliasVert", "r_aliasvert_t", 96)
+check_mirror(alias_inc, "AliasVert", "r_aliasvert_t", 128)
 check_mirror(uniforms_inc, "VertParams", "r_vertparams_t", 368)
-if "COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 2 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_aliasvert_t at 64 + 2*16")
+if "COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 4 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_aliasvert_t at 64 + 4*16")
 if "RU_CheckBlockSize (program, RU_NAME_AVERT, sizeof(r_aliasvert_t));" not in uc:
     errors.append("R_BindAliasVertBlock must check the driver's AliasVert size against sizeof(r_aliasvert_t)")
 
@@ -146,6 +149,14 @@ READS = {
                        r"R_SetSkelLight \(shadevector, light, model_fullbright_pass \? 1\.0f : 0\.0f\);"),
     "u_fullbright":   (uvt,          "u_avshade.w",   "shade",     "R_SetSkelLight", None),
     "u_lightcolor":   (uvt,          "u_avlight",     "light",     "R_SetSkelLight", None),
+    # TextEff chrome (#809): R_SetAliasCausticsU, which every alias-family
+    # draw calls before its flush, writes the entity's through
+    # R_TextEff_BindAliasChrome -> R_SetAliasChromeVert
+    "u_chrome_eye":   (uvt,          "u_avchrome.xyz", "chrome",   "R_SetAliasChromeVert",
+                       r"R_SetAliasCausticsU \(caustics\[0\], caustics\[1\]\);"),
+    "u_chrome_scale": (uvt,          "u_avchrome.w",  "chrome",    "R_SetAliasChromeVert", None),
+    "u_chrome_drift": (uvt,          "u_avchromed.xy", "chromed",  "R_SetAliasChromeVert", None),
+    "u_chrome_on":    (uvt,          "u_avchromed.z", "chromed",   "R_SetAliasChromeVert", None),
 }
 for old, (text, new, _, _, _) in READS.items():
     if not re.search(rf"#define\s+{old}\s+{re.escape(new)}\s*\n", text):
@@ -166,6 +177,10 @@ SETTERS = {
                        [r"\bRU_Set4\(aliasvert\.shade, shadevec3\[0\], shadevec3\[1\], shadevec3\[2\], fullbright\)",
                         r"\bRU_Set4\(aliasvert\.light, light4\[0\], light4\[1\], light4\[2\], light4\[3\]\)",
                         r"\bavert_dirty = true;"], "avert_dirty"),
+    "R_SetAliasChromeVert": (r"\(const float \*eye3, float scale, const float \*drift2, qboolean on\)",
+                             [r"\bRU_Set4\(aliasvert\.chrome, eye3\[0\], eye3\[1\], eye3\[2\], scale\)",
+                              r"\bRU_Set4\(aliasvert\.chromed, drift2\[0\], drift2\[1\], on \? 1\.0f : 0\.0f, 0\.0f\)",
+                              r"\bavert_dirty = true;"], "avert_dirty"),
     "R_SetMVP": (r"\(const float \*m16\)", [r"\bRU_SetMat\(vertparams\.mvp, m16\)"], "vert_dirty"),
     "R_SetModelView": (r"\(const float \*m16\)", [r"\bRU_SetMat\(vertparams\.modelview, m16\)"], "vert_dirty"),
     "R_SetModelMatrix": (r"\(const float \*m16\)", [r"\bRU_SetMat\(vertparams\.model, m16\)"], "vert_dirty"),
@@ -337,6 +352,8 @@ GOLDEN = {
         "v_matpos = eyepos . xyz ; "
         "v_eyepos = eyepos . xyz ; "
         "v_dlightscale = u_alias_dlight ; "
+        "# ifdef TEXEFF v_chromeuv = vec2 ( 0.0 ) ; if ( u_chrome_on > 0.5 ) "
+        "v_chromeuv = ChromeUV ( u_chrome_eye , skinned_pos , skinned_normal , u_chrome_scale , u_chrome_drift ) ; # endif "
         "gl_Position = u_mvp * vec4 ( skinned_pos , 1.0 ) ; }",
 }
 TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S"
@@ -435,23 +452,7 @@ for gone in ("GL_SpliceDefines", "GLSL_ALIAS_DLIGHT_VS_OUT", "GLSL_ALIAS_DLIGHT_
         errors.append(f"{gone} is back in gl_shader.c; its last user was the skeletal literal")
 # Each program is a row of gl_shader.c's program table (#340 P1b) and a call
 # that builds it by id; both must be desktop-only.
-
-
-def row(rid, vhdr, vblob):
-    return (rf'\[{rid}\] = \{{ "{rid[6:].lower()}", RPROG_LINK_ATTRIBS, \{{\s*'
-            rf'\{{ {vhdr}, sskeletal_vert, "{vblob}" \}},')
-
-
-BUILDS = {
-    "skeletal": (row("RPROG_SKELETAL", "GLSL_VERT_HEADER", "sskeletal.vert"),
-                 r"GL_InitProgramSplit\(&gl_shader_skeletal, RPROG_SKELETAL\);"),
-    "skeletal_np": (row("RPROG_SKELETAL_NP", "GLSL_VERT_HEADER GLSL_NOPERSP", "sskeletal_np.vert"),
-                    r"GL_InitProgramSplit\(&gl_shader_skeletal_np, RPROG_SKELETAL_NP\);"),
-    "skeletal_oit": (row("RPROG_SKELETAL_OIT", "GLSL_VERT_HEADER", "sskeletal.vert"),
-                     r"GL_InitOITProgramSplit\(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT\);"),
-    "skeletal_np_oit": (row("RPROG_SKELETAL_NP_OIT", "GLSL_VERT_HEADER GLSL_NOPERSP", "sskeletal_np.vert"),
-                        r"GL_InitOITProgramSplit\(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT\);"),
-}
+BUILDS = model_program_builds("skeletal")
 gsc = strip(gl_shader)
 
 
@@ -476,8 +477,8 @@ for name, pair in BUILDS.items():
             errors.append(f"{name}: expected one {what} {b[:70]}..., found {len(found)}")
         elif not desktop_only(found[0].start()):
             errors.append(f"{name}'s {what} is outside #ifndef USE_GLES; shader storage blocks are not ES 3.00")
-if len(re.findall(r"\bsskeletal_vert\b", gsc)) != 4:
-    errors.append(f"sskeletal_vert is referenced {len(re.findall(r'sskeletal_vert', gsc))} times in gl_shader.c code, expected the 4 rows")
+if len(re.findall(r"\bsskeletal_vert\b", gsc)) != len(BUILDS):
+    errors.append(f"sskeletal_vert must be the vertex stage of exactly the {len(BUILDS)} skeletal rows")
 
 gp = re.search(r"typedef struct glprogram_s \{(.*?)\} glprogram_t;", shader_h, re.S)
 gpf = set(re.findall(r"GLint\s+(\w+)", strip(gp.group(1)))) if gp else set()

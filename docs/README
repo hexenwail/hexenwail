@@ -66,13 +66,18 @@ Hexen II source and Hexenwail are free, but the game data is not:
 you need an original copy from Raven Software / Activision, or use
 the demo version.
 
-For the retail version, copy pak0.pak and pak1.pak from your cdrom
-into the "data1" directory. Run "h2patch" to update to v1.11.
+For the retail version, copy the complete "data1" directory from your
+installation, including the loose gamecode and startup files. For old
+CD data, update pak0.pak and pak1.pak to v1.11 with the "h2patch"
+tool and its "patchdat" files from a uHexen2 (Hammer of Thyrion) 1.5.9
+package:
+https://sourceforge.net/projects/uhexen2/files/Hammer%20of%20Thyrion/1.5.9/
 
    c9675191e75dd25a3b9ed81ee7e05eff  data1/pak0.pak
    c2ac5b0640773eed9ebe1cda2eca2ad0  data1/pak1.pak
 
-For Portal of Praevus, copy pak3.pak into the "portals" directory.
+For Portal of Praevus, copy the complete "portals" directory beside
+"data1", including both pak3.pak and the mission pack's progs.dat.
 
    77ae298dd0dcd16ab12f4a68067ff2c3  portals/pak3.pak
 
@@ -148,11 +153,13 @@ connect to a Hexenwail server, start with "-protocol 18".
 
 1.6 Game Saves and Configuration
 
-On Linux a fresh install stores these under $XDG_DATA_HOME/hexen2
-(~/.local/share/hexen2 by default).  An existing ~/.hexen2 takes precedence;
-nothing is migrated.  Windows uses the game directory.
+On Linux, Hexen II and the HexenWorld server share the same user directory.
+A fresh install uses $XDG_DATA_HOME/hexen2 (~/.local/share/hexen2 if the
+variable is unset, empty or relative).  An existing ~/.hexen2 takes
+precedence; nothing is migrated.  Windows uses the game directory.
   Hexen II:       <userdir>/data1
   Mission Pack:   <userdir>/portals
+  HexenWorld:     <userdir>/hw
   Demo:           ~/.hexen2demo or $XDG_DATA_HOME/hexen2demo
 
 -userdir DIR overrides all of that and is used verbatim.  It is the only way

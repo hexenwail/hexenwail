@@ -517,6 +517,18 @@ static void R_AliasSetUpTransform (int trivial_accept)
 					+ (cl.time*3)) * 5.5;
 	}
 
+	if (currententity == &cl.viewent)
+	{
+		/* As in GL, scale the decoded model, including its origin, along
+		 * local side and up before rotation. Leave forward depth alone. */
+		float	fovscale = V_GunFovScale ();
+
+		tmatrix[1][1] *= fovscale;
+		tmatrix[2][2] *= fovscale;
+		tmatrix[1][3] *= fovscale;
+		tmatrix[2][3] *= fovscale;
+	}
+
 // TODO: can do this with simple matrix rearrangement
 
 	for (i = 0 ; i < 3 ; i++)

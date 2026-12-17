@@ -405,39 +405,27 @@ void check_use_model (string whichmodel)
 float eidolon_riderpath_move(float move_speed)
 {
 entity next_path;
-float distance;//, altitude, temp;
-vector displace;
+float distance,yaw_delta;
+vector displace,step_end;
 
 	if(self.movetype==MOVETYPE_NOCLIP)
 		self.velocity='0 0 0';
 
-	next_path=riderpath_findbest(self.path_last);
 	distance = vhlen(self.origin - self.path_current.origin);
 	if (distance < self.rider_path_distance)
 	{
-		if(next_path==world)	//Already on closest path
+		if(self.turn_time>=time)
 			return FALSE;
-		else if(self.turn_time<time)
-		{
-			self.path_last=self.path_current;
-			self.path_current=next_path;
-			self.turn_time=time+1;//Change points only once every second
-		}
-		else
+
+		// [2026-12-14] Komi - Only the point Eidolon reached has the exits he can take from here.
+		next_path=riderpath_findbest(self.path_current);
+		if(next_path==world)
 			return FALSE;
+
+		self.path_last=self.path_current;
+		self.path_current=next_path;
+		self.turn_time=time+1;//Change points only once every second
 	}
-/*	else if(self.path_current.path_id!=1)
-		if(next_path!=self.path_current&&next_path!=world)
-			if(self.turn_time<time)
-			{
-				next_path=self.path_last;
-				self.path_last=self.path_current;
-				self.path_current=next_path;
-				self.turn_time=time+1;//Change points only once every second
-			}
-			else
-				return FALSE;
-*/			
 	if(fov(self.path_current,self,30)||self.scale==1)
 	{
 		self.yaw_speed=10;
@@ -451,6 +439,42 @@ vector displace;
 
 	self.ideal_yaw = vectoyaw(self.path_current.origin - self.origin);
 	ChangeYaw();
+	self.yaw_speed=10;
+
+	// [2026-12-14] Komi - Check the actual turn step against brushes before either the point-hull walk or its forced move.
+	makevectors('0 1 0'*self.angles_y);
+	step_end=self.origin+v_forward*move_speed;
+	if(!eidolon_path_clear(self.origin,step_end))
+	{
+		// [2026-12-14] Komi - Turn in place if only the arc is blocked, otherwise try another exit from the last waypoint.
+		if(eidolon_path_clear(self.origin,self.path_current.origin))
+			return TRUE;
+		if(!eidolon_path_clear(self.origin,self.origin))
+		{
+			// [2026-12-14] Komi - Back out of a preexisting overlap one checked step at a time without forcing a move.
+			if(!eidolon_path_clear(self.origin,self.origin-v_forward*move_speed))
+				return FALSE;
+			self.flags(+)FL_ONGROUND;
+			return walkmove(self.angles_y,0 - move_speed,TRUE);
+		}
+		if(!self.path_last || self.turn_time>=time)
+			return FALSE;
+		self.turn_time=time+1;
+		next_path=riderpath_findbest(self.path_last);
+		if(!next_path)
+			return FALSE;
+		self.path_current=next_path;
+		return TRUE;
+	}
+
+	// [2026-12-14] Komi - Finish turning in place if a sideways step would cut off the clear route around a pillar.
+	// Wrap across 0/360 first: facing 359 with an ideal yaw of 1 is 2 degrees
+	// out, not 358.
+	yaw_delta=anglemod(self.angles_y - self.ideal_yaw + 180) - 180;
+	if(fabs(yaw_delta)>1)
+		if(!eidolon_path_clear(step_end,self.path_current.origin))
+			if(eidolon_path_clear(self.origin,self.path_current.origin))
+				return TRUE;
 
 // if an Imp Lord hits Eidolon before the first roaring
 // sequence, landing may fail (see devel/eidolon.txt) :
@@ -475,10 +499,7 @@ vector displace;
 				found=found.chain;
 			}
 			if(!cant_move)
-			{
-				makevectors(self.angles);
-				setorigin(self,self.origin+v_forward*move_speed);
-			}
+				setorigin(self,step_end);
 		}
 		else if(trace_ent!=world)
 		{
@@ -497,7 +518,6 @@ vector displace;
 			}
 		}
 	}
-	self.yaw_speed=10;
 	return TRUE;
 }
 
@@ -629,6 +649,8 @@ entity found;
 	if(cycle_wrapped)
 	{
 		self.scale=2.55;
+		self.monster_last_seen='0 0 0';
+		self.monster_check=FALSE;
 		self.rider_path_distance=64;
 		self.weapon=0;
 		self.health=10000;
@@ -777,7 +799,7 @@ void eidolon_pain () [++ $painA1 .. $painA9]
 
 void eidolon_check_fake (entity attacker,float total_damage)
 {
-float pain_chance;
+float pain_chance, fake_death;
 	if(self.controller.flags2&FL_ALIVE||self.scale<1)
 	{//orb alive or still small
 		self.dmg+=self.max_health-self.health;
@@ -802,12 +824,14 @@ float pain_chance;
 	if(self.movetype!=MOVETYPE_NONE)
 		return;
 
-	if(self.pain_finished>time)
+	// [2026-12-17] On Nightmare each hit renews the pain delay, so steady damage could keep Eidolon small forever.
+	fake_death = self.dmg>=2000 && self.scale<1;
+	if(self.pain_finished>time && !(skill>=3 && fake_death))
 		return;
 
 	self.pain_finished=time+3+skill;
 
-	if(self.dmg>=2000&&self.scale<1)
+	if(fake_death)
 	{
 	/* see devel/eidolon.txt for why god mode is needed. */
 		self.flags(+)FL_GODMODE;

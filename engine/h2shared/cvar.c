@@ -567,7 +567,9 @@ tri-state vid_config_fscr is not a 1:1 mapping and no facility could express
 it.  The 1:1 ones are these.  uhexen2-a5nn.32
 ============
 */
-#define MAX_CVAR_ALIASES	32
+/* 54 in the GL client: #808's 14 and the 40 jsHexen2 names of #809's
+ * shine, overlay and chrome cvars.  cvar.rs keeps the same number. */
+#define MAX_CVAR_ALIASES	64
 
 typedef struct {
 	cvar_t		*alias;

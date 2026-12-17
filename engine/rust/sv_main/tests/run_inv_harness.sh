@@ -3,6 +3,8 @@
 #
 # Build the sv_main extended-inventory/savegame differential harness and run
 # it (#469 slice E, unit E1).
+# Pass --smoke for PRs: build just this port, run the directed boundary
+# cases and a small deterministic sample including save/load round trips.
 #
 #   VARIANT=h2  sv_main_inv_h2.c (hexen2/sv_main.c's), -DSERVERONLY as h2ded
 #               compiles it, against an archive built with sv_main_inv.
@@ -46,10 +48,17 @@ engine="$(cd "$rust_root/.." && pwd)"
 root="$(cd "$engine/.." && pwd)"
 
 VARIANT="${VARIANT:-h2}"
-RUST_LIB="${RUST_LIB:?set RUST_LIB to the archive built with sv_main_inv}"
 OUT="${OUT:-$(mktemp -d)}"
-CASES="${HARNESS_CASES:-}"
 mkdir -p "$OUT"
+if [ "${1:-}" = --smoke ]; then
+	cargo build --release --offline --manifest-path "$rust_root/Cargo.toml" \
+		--target-dir "$OUT/target" --features sv_main_inv
+	RUST_LIB="$OUT/target/release/libengine_rs.a"
+	CASES=90
+else
+	RUST_LIB="${RUST_LIB:?set RUST_LIB to the archive built with sv_main_inv}"
+	CASES="${HARNESS_CASES:-}"
+fi
 [ -f "$RUST_LIB" ] || { echo "error: Rust staticlib not found: $RUST_LIB" >&2; exit 2; }
 [ "$VARIANT" = h2 ] || { echo "error: VARIANT must be h2 (this slice is Hexen II's alone)" >&2; exit 2; }
 
@@ -246,11 +255,11 @@ cov_finish() {
 	return "$status"
 }
 
-[ -n "${HARNESS_SKIP_COVERAGE:-}" ] || cov_start
+[ "${1:-}" = --smoke ] || [ -n "${HARNESS_SKIP_COVERAGE:-}" ] || cov_start
 
 echo "== $VARIANT: the C original against the Rust archive =="
 build opt -O2 -g
-selftest "$OUT/opt"
+[ "${1:-}" = --smoke ] || selftest "$OUT/opt"
 # stderr too: the hang report's backtraces are written there.  The status is
 # caught with ||: under pipefail and errexit a bare failing pipeline ends the
 # script on the spot, before anything after it could explain the failure.
@@ -270,6 +279,15 @@ floor() { # kind column minimum
 		exit 1
 	}
 }
+if [ "${1:-}" = --smoke ]; then
+	floor roundtrip 2 1
+	floor load 2 1
+	floor load 3 1
+	floor load 4 1
+	floor load 5 1
+	echo "RESULT: PASS (savegame smoke)"
+	exit 0
+fi
 for kind in sky page update levelname spawnparms writepage load savepages roundtrip; do
 	floor "$kind" 2 100
 done

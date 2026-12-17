@@ -16,6 +16,7 @@
 #include "gl_lightcluster.h"	/* froxel grid dimensions and binding points (uhexen2-26bm) */
 #include "gl_uniforms.h"	/* the two shared std140 blocks (uhexen2-p4ln) */
 #include "gl_shadow.h"		/* DlShadow and u_dlshadowmap, world and alias stages (#97) */
+#include "gl_texteff.h"		/* u_caustictex / u_detailtex units, world and alias stages (#808) */
 #include "gl_postprocess.h"	/* PP_LUT_DIM, the palette-LUT builder's LUT_DIM (#340 P1b) */
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU (), RG_ProgramCreate (#340 P1c) */
@@ -48,6 +49,21 @@ glprogram_t	gl_shader_alias_np;
 glprogram_t	gl_shader_skeletal_np;
 glprogram_t	gl_shader_skeletal;
 glprogram_t	gl_shader_skeletal_oit;
+/* The TextEff twins (#809).  The world pair is never drawn with directly:
+ * GL_SelectWorldTexEff copies the chosen pair into gl_shader_world /
+ * gl_shader_world_opaque once per view, so the many world call sites stay as
+ * they are; world_base keeps the plain pair for the way back. */
+glprogram_t	gl_shader_alias_texeff;
+glprogram_t	gl_shader_skeletal_texeff;
+glprogram_t	gl_shader_alias_np_texeff;
+glprogram_t	gl_shader_skeletal_np_texeff;
+glprogram_t	gl_shader_alias_texeff_oit;
+glprogram_t	gl_shader_alias_np_texeff_oit;
+glprogram_t	gl_shader_skeletal_texeff_oit;
+glprogram_t	gl_shader_skeletal_np_texeff_oit;
+static glprogram_t	gl_shader_world_texeff, gl_shader_world_opaque_texeff;
+static glprogram_t	gl_shader_world_base, gl_shader_world_opaque_base;
+static qboolean	world_texeff_selected;
 glprogram_t	gl_shader_2d;
 glprogram_t	gl_shader_particle;
 glprogram_t	gl_shader_flat;
@@ -71,6 +87,8 @@ GLuint		gl_solid_white_texture;
 
 /* OIT variants of translucent shaders */
 glprogram_t	gl_shader_world_oit;
+glprogram_t	gl_shader_world_water, gl_shader_world_water_oit;
+glprogram_t	gl_shader_alias_water, gl_shader_alias_water_oit;
 glprogram_t	gl_shader_alias_oit;
 glprogram_t	gl_shader_alias_np_oit;
 glprogram_t	gl_shader_skeletal_np_oit;
@@ -139,6 +157,7 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 		R_ProgramSamplerUnit (p->program, p->u_mboit_b0_ms, "u_mboit_b0_ms", MBOIT_TMU_B0_MS);
 		R_ProgramSamplerUnit (p->program, p->u_mboit_mom_ms, "u_mboit_mom_ms", MBOIT_TMU_MOM_MS);
 		R_Shadow_InitProgram (p->program);	/* #97 */
+		R_TextEff_InitProgram (p->program);	/* #808 */
 		R_UseProgram (0);
 		Con_SafePrintf ("  %s: OK (prog=%u)\n", name, p->program);
 	}
@@ -181,7 +200,7 @@ static void GL_InitProgramUniforms (glprogram_t *p)
 	 * link salias_frag, which is what GL_ImmEnd and R_SetSpanCell key their
 	 * AliasFrag writes on. */
 	p->ub_afrag = R_BindAliasFragBlock(p->program);
-	/* AliasVert: present on the four skeletal programs, whose vertex stage
+	/* AliasVert: present on the skeletal programs, whose vertex stage
 	 * reads its lighting from it (#450 S4).  Only the binding matters -- no
 	 * draw keys on the index, so it is not kept.  The instanced pair are
 	 * linked by GL_InitAliasInstProgram and bind it there. */
@@ -189,7 +208,7 @@ static void GL_InitProgramUniforms (glprogram_t *p)
 	/* WorldFrag: >= 0 on exactly the three world programs (#450 W2), which is
 	 * what GL_ImmPushBlocks and R_SetSpanCell key their world writes on. */
 	p->ub_wfrag = R_BindWorldFragBlock(p->program);
-	/* OitFrag: >= 0 on exactly the six OIT twins (#450 W3), which
+	/* OitFrag: >= 0 on exactly the OIT twins (#450 W3), which
 	 * GL_InitOITProgramSplit requires of each. */
 	p->ub_ofrag = R_BindOITFragBlock(p->program);
 }
@@ -262,7 +281,7 @@ static void GL_InitProgramUniforms (glprogram_t *p)
 #endif
 
 /* The header chunk every alias-family program compiles salias_frag.glsl with:
- * the tier's version line, plus the froxel-grid sizes on desktop.  The five
+ * the tier's version line, plus the froxel-grid sizes on desktop.  The
  * affine (NOPERSP) twins, all desktop-only, append "#define NOPERSP 1\n". */
 #define GLSL_ALIAS_FRAG_HEADER	GLSL_FRAG_HEADER GLSL_LIGHTGRID_CONSTS
 
@@ -277,7 +296,7 @@ static void GL_InitProgramUniforms (glprogram_t *p)
  * carry the notes that were here.  salias_frag is also the fragment stage of
  * the skeletal and instanced programs below, whose vertex stages are files
  * too (slices S4 and S3); it reads its non-opaque uniforms from FragParams and AliasFrag,
- * so every path drawing with one of the ten writes the members it needs
+ * so every path drawing with one of these programs writes the members it needs
  * first -- see r_aliasfrag_t in gl_uniforms.h. */
 
 /* --- shader_skeletal: skeletal animation with bone-weighted deformation ---
@@ -359,7 +378,14 @@ static void GL_InitProgramUniforms (glprogram_t *p)
  * the affine (NOPERSP) twins of the alias family, and the OIT twins'
  * fragment stage (see GL_InitOITProgramSplit). */
 #define GLSL_NOPERSP	"#define NOPERSP 1\n"
+#define GLSL_WATER	"#define WATER_REFLECTION 1\n"
 #define GLSL_OIT_TWIN	"#define OIT 1\n"
+/* The jsHexen2 TextEff twins (#809): the shine and overlay on the world
+ * stages, the chrome on the alias ones.  Every #809 statement, varying and
+ * sampler sits under #ifdef TEXEFF, so the programs without it are the stages
+ * as they were before #809 (tools/test_texteff_chrome.py pins that), and
+ * the GPU runs them whenever the effects are off. */
+#define GLSL_TEXEFF	"#define TEXEFF 1\n"
 
 /* GLSL version headers for the post-process programs (gl_postprocess.c).
  * Every shader there used to be hardcoded to "#version 430 core", so the
@@ -443,7 +469,7 @@ typedef struct {
 } rprog_def_t;
 
 /* Rows a tier does not build are left out, so they read as zero (name NULL).
- * The ES tier builds the 14 the WebGL smoke test compiles
+ * The ES tier builds the 17 the WebGL smoke test compiles
  * (scripts/webgl-engine-shader-smoke.mjs); everything under #ifndef USE_GLES
  * needs SSBOs, compute, noperspective or glBlendFunci, which it lacks. */
 static const rprog_def_t rprog_defs[RPROG_COUNT] = {
@@ -460,9 +486,25 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_WORLD_OPAQUE] = { "world_opaque", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
 		{ GLSL_WORLD_FRAG_HEADER, sworld_opaque_frag, "sworld_opaque.frag" } } },
+	[RPROG_WORLD_WATER] = { "world_water", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
+		{ GLSL_WORLD_FRAG_HEADER GLSL_WATER, sworld_frag, "sworld_water.frag" } } },
+	[RPROG_ALIAS_WATER] = { "alias_water", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, salias_vert, "salias.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_WATER, salias_frag, "salias_water.frag" } } },
 	[RPROG_ALIAS] = { "alias", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, salias_vert, "salias.vert" },
 		{ GLSL_ALIAS_FRAG_HEADER, salias_frag, "salias.frag" } } },
+	/* The TextEff programs supported on both tiers (#809). */
+	[RPROG_WORLD_TEXEFF] = { "world_texeff", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_TEXEFF, sworld_vert, "sworld_texeff.vert" },
+		{ GLSL_WORLD_FRAG_HEADER GLSL_TEXEFF, sworld_frag, "sworld_texeff.frag" } } },
+	[RPROG_WORLD_OPAQUE_TEXEFF] = { "world_opaque_texeff", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_TEXEFF, sworld_vert, "sworld_texeff.vert" },
+		{ GLSL_WORLD_FRAG_HEADER GLSL_TEXEFF, sworld_opaque_frag, "sworld_opaque_texeff.frag" } } },
+	[RPROG_ALIAS_TEXEFF] = { "alias_texeff", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_TEXEFF, salias_vert, "salias_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_TEXEFF, salias_frag, "salias_texeff.frag" } } },
 	[RPROG_PARTICLE] = { "particle", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, spart_vert, "spart.vert" },
 		{ GLSL_FRAG_HEADER, spart_frag, "spart.frag" } } },
@@ -503,6 +545,21 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_SKELETAL_NP] = { "skeletal_np", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER GLSL_NOPERSP, sskeletal_vert, "sskeletal_np.vert" },
 		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP, salias_frag, "salias_np.frag" } } },
+	[RPROG_SKELETAL_TEXEFF] = { "skeletal_texeff", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_TEXEFF, sskeletal_vert, "sskeletal_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_TEXEFF, salias_frag, "salias_texeff.frag" } } },
+	[RPROG_ALIAS_NP_TEXEFF] = { "alias_np_texeff", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_NOPERSP GLSL_TEXEFF, salias_vert, "salias_np_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP GLSL_TEXEFF, salias_frag, "salias_np_texeff.frag" } } },
+	[RPROG_SKELETAL_NP_TEXEFF] = { "skeletal_np_texeff", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_NOPERSP GLSL_TEXEFF, sskeletal_vert, "sskeletal_np_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP GLSL_TEXEFF, salias_frag, "salias_np_texeff.frag" } } },
+	[RPROG_WORLD_WATER_OIT] = { "world_water_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
+		{ GLSL_WORLD_FRAG_HEADER GLSL_WATER GLSL_OIT_TWIN, sworld_frag, "sworld_water_oit.frag" } } },
+	[RPROG_ALIAS_WATER_OIT] = { "alias_water_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, salias_vert, "salias.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_WATER GLSL_OIT_TWIN, salias_frag, "salias_water_oit.frag" } } },
 	[RPROG_WORLD_OIT] = { "world_oit", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
 		{ GLSL_WORLD_FRAG_HEADER GLSL_OIT_TWIN, sworld_frag, "sworld_oit.frag" } } },
@@ -518,6 +575,18 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_SKELETAL_NP_OIT] = { "skeletal_np_oit", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER GLSL_NOPERSP, sskeletal_vert, "sskeletal_np.vert" },
 		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP GLSL_OIT_TWIN, salias_frag, "salias_np_oit.frag" } } },
+	[RPROG_ALIAS_TEXEFF_OIT] = { "alias_texeff_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_TEXEFF, salias_vert, "salias_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_TEXEFF GLSL_OIT_TWIN, salias_frag, "salias_texeff_oit.frag" } } },
+	[RPROG_ALIAS_NP_TEXEFF_OIT] = { "alias_np_texeff_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_NOPERSP GLSL_TEXEFF, salias_vert, "salias_np_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP GLSL_TEXEFF GLSL_OIT_TWIN, salias_frag, "salias_np_texeff_oit.frag" } } },
+	[RPROG_SKELETAL_TEXEFF_OIT] = { "skeletal_texeff_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_TEXEFF, sskeletal_vert, "sskeletal_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_TEXEFF GLSL_OIT_TWIN, salias_frag, "salias_texeff_oit.frag" } } },
+	[RPROG_SKELETAL_NP_TEXEFF_OIT] = { "skeletal_np_texeff_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER GLSL_NOPERSP GLSL_TEXEFF, sskeletal_vert, "sskeletal_np_texeff.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP GLSL_TEXEFF GLSL_OIT_TWIN, salias_frag, "salias_np_texeff_oit.frag" } } },
 	[RPROG_PARTICLE_OIT] = { "particle_oit", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, spart_vert, "spart.vert" },
 		{ GLSL_FRAG_HEADER GLSL_OIT_TWIN, spart_frag, "spart_oit.frag" } } },
@@ -818,6 +887,9 @@ static qboolean GL_InitProgramSplit (glprogram_t *p, rprog_id_t id)
 	/* The cube shadow maps' block and sampler, on the world and alias
 	 * programs that declare them (#97). */
 	R_Shadow_InitProgram (p->program);
+	/* The TextEff caustic frame and detail texture, on the world and alias
+	 * programs that declare them (#808). */
+	R_TextEff_InitProgram (p->program);
 	R_UseProgram (0);
 
 	Con_SafePrintf("  shader '%s' loaded (program %u)\n", name, p->program);
@@ -923,6 +995,7 @@ static qboolean GL_InitAliasInstProgram (gl_alias_inst_prog_t *p, rprog_id_t id)
 	 * GL_InitProgramSplit does this for every other program that declares it. */
 	R_ProgramSamplerUnit (p->program, p->u_lightgrid, "u_lightgrid", LIGHT_GRID_TMU);	/* uhexen2-waum */
 	R_Shadow_InitProgram (prog);	/* #97: salias_frag's DlShadow and u_dlshadowmap */
+	R_TextEff_InitProgram (prog);	/* #808: salias_frag's u_caustictex */
 	R_UseProgram (0);
 
 	/* Create and fill shadedots SSBO (static data, upload once).
@@ -973,6 +1046,8 @@ void GL_Shaders_Init (void)
 	GL_InitProgramSplit(&gl_shader_flat, RPROG_FLAT);
 	/* All three stages are files (#450, world slices W1 and W2). */
 	GL_InitProgramSplit(&gl_shader_world, RPROG_WORLD);
+	GL_InitProgramSplit(&gl_shader_world_water, RPROG_WORLD_WATER);
+	GL_InitProgramSplit(&gl_shader_alias_water, RPROG_ALIAS_WATER);
 	GL_InitProgramSplit(&gl_shader_world_opaque, RPROG_WORLD_OPAQUE);
 	/* Both stages are files (#450, alias slices S1 and S2). */
 	GL_InitProgramSplit(&gl_shader_alias, RPROG_ALIAS);
@@ -992,6 +1067,7 @@ void GL_Shaders_Init (void)
 	 * models (uhexen2-dfay). */
 	/* NOPERSP reaches both file-backed stages through their header chunks. */
 	GL_InitProgramSplit(&gl_shader_alias_np, RPROG_ALIAS_NP);
+	GL_InitProgramSplit(&gl_shader_alias_np_texeff, RPROG_ALIAS_NP_TEXEFF);
 #endif
 #ifndef USE_GLES
 	/* Skipped on the ES tier: sskeletal_vert reads its bone matrices from a
@@ -1007,7 +1083,17 @@ void GL_Shaders_Init (void)
 	 * the affine twin's two through their header chunks. */
 	GL_InitProgramSplit(&gl_shader_skeletal, RPROG_SKELETAL);
 	GL_InitProgramSplit(&gl_shader_skeletal_np, RPROG_SKELETAL_NP);
+	GL_InitProgramSplit(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF);
+	GL_InitProgramSplit(&gl_shader_skeletal_np_texeff, RPROG_SKELETAL_NP_TEXEFF);
 #endif
+	/* The TextEff twins (#809).  Built up front like the affine twins, so
+	 * turning an effect on never compiles inside a frame. */
+	GL_InitProgramSplit(&gl_shader_world_texeff, RPROG_WORLD_TEXEFF);
+	GL_InitProgramSplit(&gl_shader_world_opaque_texeff, RPROG_WORLD_OPAQUE_TEXEFF);
+	GL_InitProgramSplit(&gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF);
+	gl_shader_world_base = gl_shader_world;
+	gl_shader_world_opaque_base = gl_shader_world_opaque;
+	world_texeff_selected = false;
 	GL_InitProgramSplit(&gl_shader_particle, RPROG_PARTICLE);
 	GL_InitProgramSplit(&gl_shader_sky_layers, RPROG_SKY_LAYERS);
 	GL_InitProgramSplit(&gl_shader_sky_boxside, RPROG_SKY_BOXSIDE);
@@ -1087,10 +1173,16 @@ void GL_Shaders_Init (void)
 	 * there and could not have.  uhexen2-ha7n. */
 #ifndef USE_GLES
 	GL_InitOITProgramSplit(&gl_shader_world_oit, RPROG_WORLD_OIT);
+	GL_InitOITProgramSplit(&gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT);
+	GL_InitOITProgramSplit(&gl_shader_alias_water_oit, RPROG_ALIAS_WATER_OIT);
 	GL_InitOITProgramSplit(&gl_shader_alias_oit, RPROG_ALIAS_OIT);
 	GL_InitOITProgramSplit(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT);
 	GL_InitOITProgramSplit(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT);
 	GL_InitOITProgramSplit(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT);
+	GL_InitOITProgramSplit(&gl_shader_alias_texeff_oit, RPROG_ALIAS_TEXEFF_OIT);
+	GL_InitOITProgramSplit(&gl_shader_alias_np_texeff_oit, RPROG_ALIAS_NP_TEXEFF_OIT);
+	GL_InitOITProgramSplit(&gl_shader_skeletal_texeff_oit, RPROG_SKELETAL_TEXEFF_OIT);
+	GL_InitOITProgramSplit(&gl_shader_skeletal_np_texeff_oit, RPROG_SKELETAL_NP_TEXEFF_OIT);
 	GL_InitOITProgramSplit(&gl_shader_particle_oit, RPROG_PARTICLE_OIT);
 #endif
 
@@ -1124,6 +1216,25 @@ void GL_ReportShaderStatus (void)
 		   gl_shader_particle_oit.program ? "ok" : "disabled");
 }
 
+/* The world pair the next view draws with: the TextEff twins (#809) while
+ * `on`, the plain pair otherwise.  Copies into gl_shader_world /
+ * gl_shader_world_opaque, whose addresses every world call site and
+ * GL_ImmEnd already use, so nothing else has to know.  Between views only:
+ * R_TextEff_SetupFrame calls it.  A twin that failed to build leaves the plain
+ * pair in place, and the effect off. */
+qboolean GL_SelectWorldTexEff (qboolean on)
+{
+	if (on && (!gl_shader_world_texeff.program || !gl_shader_world_opaque_texeff.program))
+		on = false;
+	if (on != world_texeff_selected)
+	{
+		gl_shader_world = on ? gl_shader_world_texeff : gl_shader_world_base;
+		gl_shader_world_opaque = on ? gl_shader_world_opaque_texeff : gl_shader_world_opaque_base;
+		world_texeff_selected = on;
+	}
+	return on;
+}
+
 void GL_Shaders_Shutdown (void)
 {
 	glprogram_t *progs[] = {
@@ -1134,11 +1245,21 @@ void GL_Shaders_Shutdown (void)
 		&gl_shader_particle_gpu.base,
 		&gl_shader_alias_np, &gl_shader_skeletal_np,
 		&gl_shader_world_oit, &gl_shader_alias_oit, &gl_shader_skeletal_oit,
+		&gl_shader_world_water, &gl_shader_alias_water,
+		&gl_shader_world_water_oit, &gl_shader_alias_water_oit,
 		&gl_shader_alias_np_oit, &gl_shader_skeletal_np_oit,
-		&gl_shader_particle_oit
+		&gl_shader_particle_oit,
+		&gl_shader_world_texeff, &gl_shader_world_opaque_texeff,
+		&gl_shader_alias_texeff, &gl_shader_skeletal_texeff,
+		&gl_shader_alias_np_texeff, &gl_shader_skeletal_np_texeff,
+		&gl_shader_alias_texeff_oit, &gl_shader_skeletal_texeff_oit,
+		&gl_shader_alias_np_texeff_oit, &gl_shader_skeletal_np_texeff_oit
 	};
 	int i;
 
+	/* gl_shader_world / _opaque back to the plain pair first, so each
+	 * program name below is deleted exactly once (#809) */
+	GL_SelectWorldTexEff (false);
 	R_PipelineForgetProgram ();	/* GL reuses program names */
 	for (i = 0; i < (int)(sizeof(progs)/sizeof(progs[0])); i++)
 	{

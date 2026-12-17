@@ -806,6 +806,71 @@ EIDOLON
 ====================================================================
 */
 
+// [2026-12-14] Komi - Sweep the same horizontal footprint for waypoint choices and individual steps, leaving players to walkmove.
+float eidolon_path_clear(vector route_start, vector route_end)
+{
+vector shift,probe;
+float margin,overlap;
+
+	route_end_z=route_start_z;
+	// [2026-12-14] Komi - Four offset sweeps cover the giant's 54-unit radius with the map's 48-unit hull.
+	margin=self.maxs_x - 48;
+	shift='0 0 0';
+	if(margin>0)
+		shift='-1 -1 0'*margin;
+	overlap=FALSE;
+	while(TRUE)
+	{
+		tracearea(route_start+shift,route_end+shift,self.mins,self.maxs,TRUE,self);
+		if(trace_fraction<1)
+			return FALSE;
+		if(trace_startsolid)
+		{
+			// [2026-12-14] Komi - After growth or loading an old save, allow a step out of an overlap only toward open space.
+			overlap=TRUE;
+			if(trace_allsolid)
+			{
+				if(route_end==route_start)
+					return FALSE;
+				probe=route_start+normalize(route_end-route_start)*self.maxs_x;
+				tracearea(route_start+shift,probe+shift,self.mins,self.maxs,TRUE,self);
+				if(trace_allsolid || trace_fraction<1)
+					return FALSE;
+			}
+		}
+		if(shift_x<0)
+			shift_x=margin;
+		else if(shift_y<0)
+			shift='-1 1 0'*margin;
+		// [2026-12-14] Komi - Narrow variants use the 56-unit player hull below the pillar's wider band.
+		else if(self.size_x<=32 && !shift_z)
+			shift_z=56;
+		else
+			break;
+	}
+	if(overlap)
+	{
+		traceline(route_start,route_end,TRUE,self);
+		if(trace_startsolid || trace_allsolid || trace_fraction<1)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+// [2026-12-16] Komi - Check both the eye and the shot from the projected floor position without firing or changing the attack rules.
+float eidolon_firing_position(vector spot, vector sighting)
+{
+vector shot_target;
+
+	spot_z = self.origin_z;
+	traceline(spot + self.view_ofs, sighting + self.enemy.view_ofs, TRUE, self);
+	if (trace_fraction < 1 || trace_startsolid || trace_allsolid)
+		return FALSE;
+	shot_target = sighting + (self.enemy.mins + self.enemy.maxs) * 0.5;
+	traceline(spot + self.proj_ofs, shot_target, TRUE, self);
+	return trace_fraction == 1 && !trace_startsolid && !trace_allsolid;
+}
+
 /*
 =====================================================
 entity riderpath_findbest(entity subject_path)
@@ -816,35 +881,34 @@ leads to.  Used for Rider Bosses.
 */
 entity riderpath_findbest(entity subject_path)
 {
-entity search,found,best_path;
-float next,num_points,position,bestdist,lastdist;
+entity search,found,best_path,detour,backtrack;
+float next,position,bestdist,lastdist,detourdist,searching,known;
+vector sighting;
 
-	num_points = 0;
-	if (subject_path.next_path_1) 
-		num_points += 1;
-	if (subject_path.next_path_2) 
-		num_points += 1;
-	if (subject_path.next_path_3) 
-		num_points += 1;
-	if (subject_path.next_path_4) 
-		num_points += 1;
-	if (subject_path.next_path_5) 
-		num_points += 1;
-	if (subject_path.next_path_6) 
-		num_points += 1;
+	searching = FALSE;
+	if (!enemy_vis && self.goalentity == self.enemy && self.enemy != world && self.movetype == MOVETYPE_NONE)
+	if (self.classname == "monster_eidolon" && (self.enemy.flags2 & FL_ALIVE))
+		searching = cvar("pr_monstermovement");
 
-	if (!num_points)
+	sighting = self.goalentity.origin;
+	known = FALSE;
+	if (searching)
 	{
-		dprintf("rider path %s has no next points\n",subject_path.path_id);
-		remove(self);
-		return world;
+		if (subject_path == self.path_current && self.monster_check > time)
+			return world;
+		if (self.monster_last_seen != '0 0 0')
+		{
+			sighting = self.monster_last_seen;
+			known = TRUE;
+		}
 	}
 
-	bestdist=vlen(self.goalentity.origin-self.origin);
-	lastdist=bestdist;
+	bestdist=vlen(sighting-self.origin);
 	position=0;
-	best_path=world;
-	while(position<num_points)
+	detourdist=0;
+	best_path=detour=backtrack=world;
+	// [2026-12-14] Komi - Skip empty or broken links so a dead end leaves Eidolon guarding the arena.
+	while(position<6)
 	{
 		position+=1;
 		if (position==1) 
@@ -859,35 +923,68 @@ float next,num_points,position,bestdist,lastdist;
 			next = subject_path.next_path_5;
 		else if (position==6) 
 			next = subject_path.next_path_6;
+
 		found = world;
-		search = find(world, classname, "rider_path");
-		while(search != world && found == world)
+		if (next)
 		{
-			if (search.path_id == next) 
-				found = search;
-			else
-				search = find(search, classname, "rider_path");
+			search = find(world, classname, "rider_path");
+			while(search != world && found == world)
+			{
+				if (search.path_id == next)
+					found = search;
+				else
+					search = find(search, classname, "rider_path");
+			}
 		}
 
-		if (!found)
+		if (!found || (searching && found == subject_path))
+			continue;
+
+		lastdist=vlen(sighting-found.origin);
+		if (lastdist < bestdist)
 		{
-			dprintf("Could not find rider path %s\n",next);
-			remove(self);
-			return world;
-		}
-		else
-		{
-			lastdist=vlen(self.goalentity.origin-found.origin);
-			if(lastdist<bestdist)
+			if (eidolon_path_clear(self.origin, found.origin))
 			{
 				best_path=found;
 				bestdist=lastdist;
 			}
+			continue;
+		}
+
+		// [2026-12-16] Komi - Detours start at a reached junction, never from the previous point during a blocked step.
+		if (!searching || subject_path != self.path_current || best_path != world)
+			continue;
+		if (vhlen(found.origin-self.origin) < self.rider_path_distance)
+			continue;
+		if (!eidolon_path_clear(self.origin, found.origin))
+			continue;
+		if (known)
+		{
+			if (!eidolon_firing_position(found.origin, sighting))
+				continue;
+		}
+		// [2026-12-16] Komi - With no recorded sighting in an older save, try one unvisited exit in authored order.
+		if (found == self.path_last)
+			backtrack = found;
+		else if (!detour || (known && lastdist < detourdist))
+		{
+			detour = found;
+			detourdist = lastdist;
 		}
 	}
-	if (!best_path)
-		return world;
-	return best_path;
+	if (best_path)
+		return best_path;
+	if (!detour)
+		detour = backtrack;
+	// [2026-12-16] Komi - Pause before reversing an unsuccessful detour and retry blocked exits without delaying attack checks.
+	if (searching && subject_path == self.path_current)
+	{
+		if (detour)
+			self.monster_check = time + 4;
+		else
+			self.monster_check = time + 0.5;
+	}
+	return detour;
 }
 
 /*

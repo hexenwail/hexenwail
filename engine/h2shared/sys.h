@@ -140,6 +140,11 @@ void Sys_SendKeyEvents (void);
 
 char *Sys_GetClipboardData (void);
 
+void Sys_OpenURL (const char *url);
+	/* SDL_OpenURL with the environment the player launched us with, not the
+	 * nix launcher's GL overrides (scripts/nix-gl-env.sh).  Use this, never
+	 * SDL_OpenURL directly: the browser it starts is a host program. */
+
 
 /* x86 asm support */
 #if defined(USE_INTEL_ASM) && \

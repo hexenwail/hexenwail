@@ -1,50 +1,123 @@
-Hexenwail - Music support
+Hexenwail: music
+================
+
+Hexen II and Portal of Praevus ship their music twice: as MIDI files
+inside the game's pak files, and as Red Book audio tracks on the game
+CDs. The CD tracks and the MIDI files are the same songs. Hexenwail
+plays the MIDI by default, and plays your CD rips instead when it finds
+them, under the right names, in the right folder.
+
+If you hear nothing, raise Music Volume in Options > Sound. A saved
+volume of zero keeps music muted at startup.
+
+
+1. Quick start
+--------------
+
+1. Rip the audio tracks from each CD. Any ripper works. Save them as
+   Ogg Vorbis, Opus, MP3, FLAC or WAV; Ogg or Opus keep them small.
+   For CD rips in the browser build, use MP3 or WAV (section 2).
+   The first track on both CDs is data, so the music starts at track 2.
+
+2. Use the table for your disc in section 3. For example, track03.ogg
+   becomes casa2.ogg on the original Hexen II CD but tulku1.ogg on the
+   Portal of Praevus CD. Keep the extension. ALL CODECS normally finds
+   the original MIDI before it tries a file still named trackNN.
+
+3. Put the files in a "music" folder inside the game folder they belong
+   to (section 2):
+
+     Hexen II CD           ->  data1\music\      (data1/music/)
+     Portal of Praevus CD  ->  portals\music\    (portals/music/)
+
+   The Portal of Praevus files must go in portals\music. Putting them in
+   data1\music is the most common mistake (see section 7).
+
+4. For Portal of Praevus, select it in Mods or start with -portals.
+   In Options > Sound, set Music Type to ALL CODECS and Music Volume
+   above zero. To test the example rip, open the console during play
+   with the key under Esc and type "music tulku1.ogg" (use your file's
+   actual extension). See section 7 if it does not play.
+
+Already have a pack with folders named hexen2 and portal? Keep the
+track numbers and choose MUSIC PACK instead (section 4).
+
+
+2. Where the files go
+---------------------
+
+Each game folder gets its own music folder:
+
+  data1\music\     Hexen II rips (casa1 ... roma3, casb1 ... casb3)
+  portals\music\   Portal of Praevus rips (tulku1 ... tulku10)
+
+When Portal of Praevus is running (started with -portals, or picked
+from the Mods menu), the engine searches both data1 and portals, and
+portals wins whenever both folders have a file of the same name.
+Hexen II on its own never looks in portals.
+
+Windows
+  The game folder is the folder that contains data1 and portals, which
+  is normally also the folder with hexenwail.exe. Hexenwail on Windows
+  has no separate user folder: configs, saves and music all live in the
+  game folder. For example, with the game in C:\Games\Hexen2:
+
+    C:\Games\Hexen2\data1\music\casa1.ogg
+    C:\Games\Hexen2\portals\music\tulku1.ogg
+
+  Create each music folder beside that game's pak files (pak0.pak and
+  pak1.pak in data1, pak3.pak in portals). For a Windows shortcut, set
+  "Start in" to C:\Games\Hexen2 in this example. The -basedir option
+  overrides the starting folder. Type "path" in the console to see
+  which folders the engine is using.
+
+Linux and other Unix systems
+  Music can go in the game folder (where data1 and portals live) or in
+  your user folder, which Hexenwail prints to the terminal at startup as
+  "userdir is: ...". The user folder is ~/.hexen2 when that folder
+  already exists, otherwise $XDG_DATA_HOME/hexen2 (normally
+  ~/.local/share/hexen2). The -userdir option overrides both. If the
+  same file exists in both the user and game folders, the user copy
+  wins. For example, on a new install:
+
+    ~/.local/share/hexen2/data1/music/casa1.ogg
+    ~/.local/share/hexen2/portals/music/tulku1.ogg
+
+macOS
+  There is no released macOS build; the engine only builds for macOS
+  in CI. A build of your own uses the user folder
+  ~/Library/Application Support/Hexen2, otherwise as Linux.
+
+Browser
+  Import a ZIP with paths such as data1/music/casa1.mp3 and
+  portals/music/tulku1.mp3. Keep the game folder names in the ZIP:
+  a top-level music/ folder goes into data1, even for tulku songs.
+
+Subfolders
+  The engine also looks one level down, in any subfolder of a music
+  folder (for example data1\music\cd-rips\casa1.ogg), as long as the
+  subfolder is a real folder on disk and not inside a pak or pk3 file.
+  Up to eight subfolder names are scanned. The numbered tracks in
+  music/hexen2 and music/portal are special: the engine knows those
+  paths without scanning, including inside archives.
+
+Pak and pk3 files
+  Music inside a pak or pk3 file (music/casa1.ogg inside the archive)
+  works too.
+
+Mods
+  A mod's own music folder beats data1 and portals, since a mod's game
+  folder is searched first. That is how a mod replaces a song.
+
+
+3. What to name the files
 -------------------------
 
-Hexenwail supports OGG, MP3, Opus, FLAC, WAV and tracker external music files to be
-played instead of the original midi files, so you can enjoy the hexen2
-music in good quality like they are from the hexen2 cdrom audio tracks.
+The extension is whatever format you ripped to (.ogg, .opus, .mp3,
+.flac or .wav). Only the base name matters.
 
-Actually the midi music of hexen2 and its mission pack are the same
-songs as the hexen2 cdaudio, so you can just rip your hexen2 cdaudio
-tracks and rename them properly to match the midi file name.
+Hexen II, original retail CD (goes in data1\music):
 
-What you should do is simple:
-
-1. Use your favorite cd-ripper application and rip your hexen2 cdrom
-   audio tracks, convert them to ogg or mp3 so they occupy less space,
-   like track02.ogg, track03.ogg, etc.
-  (Notice that there is no such thing as track01:  The first tracks of
-   both Hexen II and Portal of Praevus cdroms are always "data" tracks)
-
-2. Go into your hexen2 installation directory (unix/linux users: you can
-   do this in your $HOME/.hexen2 directory, too.)
-
-3. Create directory: data1/music (for windows users data1\music). If you
-   have the mission pack, then create another directory portals/music .
-
-4. Take the ripped music files from step1, place them under data1/music.
-   If you have the mission pack, repeat step1 for the mission pack, too,
-   and place the ripped music files under portals/music.
-
-5. Make sure that the music type is chosen as "all codecs" in the game's
-   options menu. (For the curious+techies: this internally sets bgm_type
-   as "midi" and bgm_extmusic as 1.)
-
-6. Let's do some file renaming: the trackXX files should match the midi
-   names. Linux/unix users can do these easily using our cdrip_hexen2.sh
-   and cdrip_missionpack.sh shell scripts.
-
-   Note to the curious: this file renaming is necessary.  Unlike quake,
-   the hexen2 music does have its own file name which is the midi file
-   name. One may try to be clever and code this cdaudio track->midiname
-   mapping into the game engine, however there are more than one corner
-   cases where such a thing is doomed to fail.
-
-   Here are the corresponding midi names for cdrom audio tracks:
-
-   data1/music :
-   -------------
    track02  ->  casa1      track08  ->  egyp3      track14  ->  roma3
    track03  ->  casa2      track09  ->  meso1      track15  ->  casb1
    track04  ->  casa3      track10  ->  meso2      track16  ->  casb2
@@ -52,119 +125,355 @@ What you should do is simple:
    track06  ->  egyp1      track12  ->  roma1
    track07  ->  egyp2      track13  ->  roma2
 
-   portals/music :
-   ---------------
+Portal of Praevus CD (goes in portals\music):
+
    track02  ->  tulku7     track06  ->  tulku9     track09  ->  tulku5
    track03  ->  tulku1     track07  ->  tulku10    track10  ->  tulku8
    track04  ->  tulku4     track08  ->  tulku6     track11  ->  tulku3
-   track05  ->  tulku2    (track12 won't match to anything, leave as is)
+   track05  ->  tulku2
 
-   Notice that there is no such thing as track01:  The first tracks of
-   both Hexen II and Portal of Praevus cdroms are always "data" tracks.
+   Track 12 on the Portal of Praevus CD is not used by any map. Keep
+   it as track12 or leave it out.
 
-7. All things are ready to go.
+The tables match the rip scripts below. Some retail maps name one
+song ("MIDI") but ask for a different one by track number ("CD"):
+
+  - Hexen II's tower names casb2 but requests track 3 (casa2).
+  - Portal of Praevus' keep1 to keep5 deathmatch maps use
+    Hexen II songs by name: casa1 to casa4 and casb1. Put those rips in
+    data1\music. The maps request tracks 2 to 6, which are different
+    songs on the Portal of Praevus CD. Even on the original Hexen II
+    CD, track 6 is egyp1, not casb1. The rip script assigns casb1 to
+    track 15; no retail map requests that number.
+
+On these maps CD ONLY can play a different song from ALL CODECS when
+it finds a disc or numbered rip. If it falls back to the song name,
+you get the same music as ALL CODECS.
+
+Hexen II, Xplosiv budget re-release:
+  The audio tracks are in the reverse order of the original release.
+
+   track02  ->  casb3      track08  ->  meso3      track14  ->  casa4
+   track03  ->  casb2      track09  ->  meso2      track15  ->  casa3
+   track04  ->  casb1      track10  ->  meso1      track16  ->  casa2
+   track05  ->  roma3      track11  ->  egyp3      track17  ->  casa1
+   track06  ->  roma2      track12  ->  egyp2
+   track07  ->  roma1      track13  ->  egyp1
+
+  (Information provided by Sander van Dijk.)
+
+Hexen II, Matrox m3D bundle ("Continent of Blackmarsh"):
+  This disc has four audio tracks, with tracks 2 and 4 swapped.
+
+   track02  ->  casa3      track04  ->  casa1
+   track03  ->  casa2      track05  ->  casa4
+
+  (Noted from the M3D_2 disc with Hexen II v1.10.)
+
+Rip scripts (Linux and other Unix systems)
+  The source tree has shell scripts that rip a disc with cdparanoia,
+  encode with oggenc and name the files from the tables above:
+
+    scripts/cdrip_hexen2.sh             Hexen II, original retail CD
+    scripts/cdrip_hexen2_xplosiv.sh     Hexen II, Xplosiv release
+    scripts/cdrip_hexen2_matroxm3d.sh   Hexen II, Matrox m3D bundle
+    scripts/cdrip_missionpack.sh        Portal of Praevus
+
+  Each one writes into data1/music or portals/music under the
+  directory you run it from. Move the results into your game or user
+  folder afterwards.
 
 
-Notes on less common Hexen II cdrom media:
+4. Music Type: what each setting looks for
 ------------------------------------------
 
-8. A note for the owners of Hexen II/xplosiv release:
+Options > Sound > Music Type has five settings, stored in two cvars.
+Picking a setting in the menu sets both:
 
-   Xplosiv is (was) a publishing label that did budget or re-releases of
-   quite some games, one of them Hexen II.
-   Audio tracks on the Xplosiv release of Hexen II is the exact opposite
-   of the order on the original release, like so:
+  ALL CODECS   bgmtype midi, bgm_extmusic 1    (the default)
+  MIDI ONLY    bgmtype midi, bgm_extmusic 0
+  CD ONLY      bgmtype cd,   bgm_extmusic 1
+  MUSIC PACK   bgmtype mp3,  bgm_extmusic 1
+  None         bgmtype none, bgm_extmusic 1
 
-   track02  ->  casb3       track08  ->  meso3       track14  ->  casa4
-   track03  ->  casb2       track09  ->  meso2       track15  ->  casa3
-   track04  ->  casb1       track10  ->  meso1       track16  ->  casa2
-   track05  ->  roma3       track11  ->  egyp3       track17  ->  casa1
-   track06  ->  roma2       track12  ->  egyp2
-   track07  ->  roma1       track13  ->  egyp1
+A map can specify a song name (casa1, tulku3, ...), a CD track number
+or both. When both are given, Music Type decides which to try first.
+If that choice cannot play, the engine tries the other. Track 0 means
+no track. None turns off map music.
 
-   (Information was kindly provided by Sander van Dijk. You can use the
-   cdrip_hexen2_xplosiv.sh script with it, if you are on linux.)
+ALL CODECS (recommended)
+  For a map that names the song casa1, the engine looks for:
+
+    music/casa1.ogg, .opus, .mp3, .flac, .wav, .it, .s3m, .xm, .mod,
+    .umx  (and the same in music/<subfolder>/)
+    midi/casa1.mid  (the original MIDI, in the pak files)
+
+  in every game folder that is loaded. The file from the highest
+  priority game folder wins: a mod beats portals, portals beats data1.
+  Inside one game folder the formats are tried in the order listed, so
+  a rip beats the MIDI from that folder's pak, and an .ogg beats an
+  .mp3 of the same song.
+
+  If the map gives no name, no file matches or the selected file fails
+  to play, ALL CODECS tries the map's CD track: its bgm_remap if set,
+  otherwise music/trackNN as below. It never plays a physical CD.
+
+MIDI ONLY
+  Choose this for the original soundtrack without rips. For ordinary
+  song names, only midi/<song>.mid is considered. If it cannot play,
+  a track remapped to another MIDI can still play. No disc or trackNN
+  rip is tried. See section 6 for names with an explicit extension.
+
+CD ONLY
+  A bgm_remap replaces both the disc and the numbered rip (section 6).
+  Without a remap, the engine first tries the track on a real audio CD
+  (Linux and BSD only). If that fails, or on Windows, macOS and the web,
+  it looks for a numbered rip. For track 3 that means:
+
+    music/track03.ogg, .opus, .mp3, .flac or .wav
+    (and the same in music/<subfolder>/)
+
+  using the same game folder priority as above. Only those five formats
+  count as CD rips here: no trackers, no MIDI. This step needs
+  bgm_extmusic 1, which the menu's CD ONLY sets; with it at 0 (from the
+  console or a config file) it is skipped, and with developer 1 the
+  engine prints "BGM: external music disabled".
+
+  If the map has no track or the track cannot play, CD ONLY tries the
+  map's song name as ALL CODECS does (with bgm_extmusic 0, MIDI only
+  for ordinary names). A playable numbered rip takes precedence over
+  the map's song name, even if it belongs to the other game.
+
+  A real disc that is already playing the track a new map asks for
+  keeps playing, so changing level in a hub or loading a save does not
+  restart the song. Game code can also switch the CD track in the
+  middle of a level; CD ONLY and MUSIC PACK follow it. A forced demo
+  track takes precedence over these changes.
+
+  With Portal of Praevus running, the numbered rip search prefers
+  portals/music/trackNN to data1/music/trackNN, even on Hexen II maps.
+  Conversely, a missing portals/music/track03 can make tibet4 play
+  Hexen II's data1/music/track03 instead of tulku1.
+
+  To keep numbered rips from both CDs together, use MUSIC PACK.
+
+MUSIC PACK
+  Put the two sets of numbered tracks in separate subfolders. For
+  example, these can both be in data1, loose or inside a pak or pk3:
+
+    music/hexen2/track03.ogg    Hexen II
+    music/portal/track03.ogg    Portal of Praevus (singular "portal")
+
+  The game folder for the expansion is still called "portals". A map
+  loaded from that folder uses the portal tracks. Maps from data1 or
+  a custom mod folder use hexen2, even when portals is also loaded.
+  This works on remote servers and in demos. CD ONLY and ALL CODECS
+  also skip the other campaign's subfolder when looking for a numbered
+  rip; their ordinary flat music/trackNN files remain shared.
+
+  MUSIC PACK tries the track's bgm_remap if set. Otherwise it looks
+  only in the matching subfolder, preferring .ogg to .mp3 in the same
+  game folder. A mod's .mp3 beats a base game's .ogg. It never plays
+  a disc. If the track cannot play, the map's song name is tried as
+  under ALL CODECS. Use bgm_extmusic 1 to enable pack playback.
+
+Startup music
+  Add music/menu.ogg or music/menu.mp3 to loop a song when starting
+  the client without a game or demo. This is optional and uses the
+  same format and game folder priority as MUSIC PACK. It also works
+  under ALL CODECS and CD ONLY. Starting muted, choosing None or MIDI
+  ONLY, setting bgm_extmusic 0 or using -noextmusic skips it.
+
+  A game or demo stops the startup song. Opening a menu with Escape
+  never starts it again. Use "music menu" to play it manually.
+
+Defaults and upgrades
+  Hexen II and Portal of Praevus share data1/config.cfg, including
+  Music Type and Music Volume. Mods have their own config.cfg.
+
+  Raven's default.cfg sets CD ONLY. Since 0.8.0-beta.r37, Hexenwail
+  switches to ALL CODECS after reading Raven's original file. A custom
+  default.cfg (including a modified copy in data1 or portals) keeps
+  its own setting. Your config.cfg and autoexec.cfg run afterwards.
+
+  Starting with 0.8.1, a CD ONLY setting in a pre-0.8.1 config.cfg
+  changes to ALL CODECS once. If you meant to use CD ONLY, select it
+  again in the menu. A "bgmtype cd" in autoexec.cfg still takes effect.
+
+  Options > Reset to Defaults runs default.cfg again. With Raven's
+  file this sets ALL CODECS and restores Music Volume to 0 for Hexen II
+  or 1 for Portal of Praevus.
 
 
-9. Another note, for the owners of Hexen II Matrox m3D bundled version,
-   also known as "Continent of Blackmarsh": That disc has tracks 2 and
-   4 in reversed order, like so:
+5. Supported formats
+--------------------
 
-   track02  ->  casa3       track03  ->  casa2       track04  ->  casa1
-   track05  ->  casa4
+  Format        Extension               Song name    Numbered rip
+  Ogg Vorbis    .ogg                    yes          yes
+  Opus          .opus                   yes          yes
+  MP3           .mp3                    yes          yes
+  FLAC          .flac                   yes          yes
+  WAV           .wav                    yes          yes
+  Tracker       .it .s3m .xm .mod       yes          no
+  Unreal music  .umx                    yes          no
+  MIDI          .mid  (midi/ folder)    yes          no
 
-   (Information noted on M3D_2 disc with Hexen II v1.10. You can use the
-   cdrip_hexen2_matroxm3d.sh script with it, if you are on linux.)
+Not every build has every codec. The Windows and Linux release builds
+have all of them. The web (browser) build is compiled without Ogg
+Vorbis, Opus, FLAC and tracker (libxmp) support, so it plays MP3 and
+WAV rips only, plus the original MIDI. A .umx container needs a
+decoder for the music inside it (libxmp for tracker music).
+The engine prints what it has at startup, for example:
+
+  BGM: MIDI driver: midiStream for Windows
+  BGM: stream codecs: ogg opus mp3 flac wav it s3m xm mod umx
+
+If a rip format is missing from "stream codecs", that build cannot
+play it. Check the separate MIDI driver line for MIDI support.
+
+MIDI is played by the system's MIDI synthesizer on Windows, by
+FluidSynth with a SoundFont on Linux and macOS (set snd_soundfont to a
+.sf2 file to choose your own), and by the built-in TiMidity player
+where neither is available, such as the web build.
+
+MIDI files are only looked for in the "midi" folder, and every other
+format only in the "music" folder.
 
 
-New console commands:
----------------------
-- music <filename>
-  Start playing the requested music file.
-  Example:  music meso3
+6. Console commands, cvars and options
+--------------------------------------
 
-  Notice that you don't type the file extension: The requested music
-  will be searched with ogg, mp3, wav and then with a mid extension,
-  automatically.
+music <name>
+  Plays a music file now. Without an extension, as in "music meso3",
+  it tries music/meso3 with .ogg, .opus, .mp3, .flac, .wav, .it, .s3m,
+  .xm, .mod, .umx and then midi/meso3.mid, stopping at the first one
+  that plays. Use an extension to test a specific file:
+  "music tulku1.ogg" cannot fall back to the original MIDI. Include
+  any subfolder yourself, as in "music cd-rips/tulku1.ogg". Unlike
+  map playback, this command tries formats before comparing folders,
+  does not scan subfolders and ignores Music Type and bgm_extmusic.
 
-  If you do specify the file extension, like "music meso3.wav", then
-  it will honor your your wish and try only the given type: this is
-  good for testing/comparing the same music in different formats, and
-  mappers can use this feature and specify the "midi" name in their
-  maps with a specific extension.
+music_stop
+  Stops the music.
 
-- music_stop
-  Stops the playing music.
+music_pause, music_resume
+  Pause and resume the music.
 
-- music_pause
-  Pauses the playing music
+music_loop <0|1|off|on|toggle>
+  Whether the music loops when it ends. On by default.
 
-- music_resume
-  Resumes playing the music if it was paused
+music_jump <order>
+  Jumps to a pattern order. Tracker music (.it, .s3m, .xm, .mod, .umx)
+  only.
 
-- music_loop 1
-  Makes the background music to loop (default behavior)
+bgm_remap <track> <name>
+  Replaces a CD track with a song. CD ONLY and MUSIC PACK try the remap
+  instead of the disc or numbered rip, even if it fails. ALL CODECS and
+  MIDI ONLY try it only if the map's own song did not play. Use track
+  numbers 1 to 255 for maps.
 
-- music_loop 0
-  Makes the background music to play once and then stop
+  A bare name like casa1 uses the normal song lookup, so bgm_extmusic
+  must be 1 to play a rip. An explicit filename like casa1.ogg, in a
+  remap or a map's song name, uses the "music" command's lookup instead:
+  it can play even under MIDI ONLY or with -noextmusic.
 
-- music_jump
-  Jump to a given order in  music (only for module (tracker) music)
+  "bgm_remap <track> -" removes one remap, "bgm_remap reset" removes
+  them all, and "bgm_remap list" shows them. Remaps are not saved, so
+  put them in autoexec.cfg. Example, the original Hexen II CD under CD
+  ONLY with song-named rips:
 
-Removed console commands:
--------------------------
-midi_play, midi_stop, midi_pause and midi_loop commands of the original
-game are removed in favor of the new music commands above.
+    bgm_remap 2 casa1
+    bgm_remap 3 casa2
 
-New cvars:
--------------------------
-- bgm_extmusic (0 or 1): Disable or enable playback of external music
-  files instead of original midi files. default is 1 (enabled).
+  Remaps apply to whichever game is running. Hexen II and Portal of
+  Praevus use the same track numbers for different songs, so keep
+  separate remaps in data1\autoexec.cfg and portals\autoexec.cfg.
 
-New command line options:
--------------------------
-- -noextmusic: Disables the playback of external music files instead of
-  the original midi files.
+bgmtype <midi|cd|mp3|none>, bgm_extmusic <0|1>
+  The two cvars behind Music Type (section 4). Both are saved in
+  config.cfg.
 
-Music files in PAK files:
--------------------------
-PAK-contained music files are fully supported.
+bgm_cfgversion
+  Which one-time Music Type migrations config.cfg has been through
+  (section 4). Saved in config.cfg; leave it alone. Setting it to 0 and
+  restarting re-runs the switch from CD ONLY to ALL CODECS.
 
-Music file directories:
--------------------------
-- The midi music files are always searched under the "midi" directory,
-  as usual, for compatibility.
-- Other kinds of music files, i.e. anything other than midi, are always
-  searched under the "music" directory.
+bgmvolume <0 to 1>
+  Music volume (Options > Sound > Music Volume). Saved in config.cfg.
 
-Music file search order:
--------------------------
-The engine can handle multiple audio formats.  The map-dictated music,
-i.e. the music from the svc_midi_name server message, is always searched
-by the order of searchpath priority: the file from the searchpath with
-the highest priority is chosen, because it is most likely the one from
-our own game directory itself.  This way, if a game mod has egyp1 as a
-mp3 or a midi, which is below egyp1.ogg in the music_handler order, the
-mp3 or midi will still have priority over egyp1.ogg from the data1 game
-directory.
+-noextmusic
+  Command line option. Skips numbered rips and restricts bare song
+  names to MIDI, regardless of bgm_extmusic. Does not disable a real
+  disc, explicit filenames or the "music" command.
 
+The original game's midi_play, midi_stop, midi_pause and midi_loop
+commands are replaced by the music commands above.
+
+
+7. Troubleshooting
+------------------
+
+During play, open the console with the ~ key (the key under Esc).
+Type "developer 1" before loading a map for the extra "BGM:" lines
+below, and "condump" to save the console for a bug report.
+
+Portal of Praevus plays Hexen II music
+  On keep1 to keep5, Hexen II songs are normal (section 3). Otherwise:
+  - Type "path" to check that portals and its pak3.pak are loaded.
+    If not, start with -portals or select Portal of Praevus in Mods.
+  - Check that the rips are in portals\music (or portals/music in
+    your user folder), not in data1\music.
+  - On CD ONLY, a Portal of Praevus map asking for track 3 can get
+    data1\music\track03 (a Hexen II song) when there is no
+    portals\music\track03. Switch to ALL CODECS and rename the rips
+    to tulku1 ... tulku10 (section 3). A fresh install can start on
+    CD ONLY when the portals folder has a custom
+    default.cfg that says so (section 4).
+  - On ALL CODECS, rips named tulkuN but stored in data1\music lose to
+    the original MIDI inside portals\pak3.pak, so you hear MIDI instead.
+    Move them to portals\music.
+  - Type "bgm_remap list" to check for Hexen II track overrides.
+
+My rips are ignored and I hear MIDI
+  - Music Type is MIDI ONLY, or bgm_extmusic is 0, or the game was
+    started with -noextmusic.
+  - The files are still named trackNN. A playable MIDI comes first
+    under ALL CODECS.
+  - The file is in a lower priority game folder than the MIDI. Portal of
+    Praevus songs must be in portals\music (see above).
+  - The format is not in the "BGM: stream codecs" line at startup.
+  Type "music tulku1.ogg" (substitute your filename). If it plays,
+  check the settings and folder priority above. If it does not, check
+  the path, extension and file format.
+
+No music at all
+  - Music Volume is 0. Raise it in Options > Sound. A saved 0 or
+    +bgmvolume 0 on the command line mutes music at startup too.
+  - Music Type is None.
+  - Look at the startup lines:
+      "BGM: MIDI driver: none (midi-named music will not play)"
+        No MIDI synthesizer and no fallback: only rips can play.
+      "BGM: stream codecs: none"
+        This build cannot decode any rip format.
+  - "BGM: no music for this map (MIDI "casa1", CD track 3, Music Type
+    ALL CODECS)" means neither choice played under those settings.
+    With developer 1, the lines before it say what each lookup tried.
+  - On CD ONLY, with developer 1:
+      "BGM: no music file for track 3 (looked in music/ for track03...)"
+        No trackNN file. The song name is tried next.
+      "BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)"
+        Set bgm_extmusic 1, or pick CD ONLY or ALL CODECS in the menu,
+        which set it. Only a console command or a config file leaves CD
+        ONLY with bgm_extmusic 0.
+      "BGM: couldn't decode music/track03.ogg"
+        The file was found but is damaged or not really that format.
+  - With developer 1, CD ONLY also prints which track it was asked for
+    ("BGM: PlayCDtrack 3"), any remap ("BGM: remap track 3 -> casa2"),
+    and the file it opened ("BGM: opening ...", "BGM: playing ...").
+    Every Music Type prints "BGM: playing <file>" for what it started,
+    and a fallback says so: "BGM: CD track 3 has no music, playing
+    "casa1"" or "BGM: no music named "casa1", playing CD track 3".
+
+Which folders does the engine search?
+  Type "path" in the console. It lists every folder and pak file being
+  searched, highest priority first.
