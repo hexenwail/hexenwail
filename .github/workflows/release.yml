@@ -155,6 +155,11 @@ jobs:
           nix build .#appimage -o result-appimage --print-build-logs
           cp result-appimage/*.AppImage "pkg/hexenwail-$VERSION-x86_64.AppImage"
 
+      - name: Boot packaged Linux downloads on Debian 13
+        run: |
+          utils=$(nix build .#utils --no-link --print-out-paths)
+          tools/linux-package-smoke.sh "$utils/bin" pkg/*-linux-x86_64.zip pkg/*.AppImage
+
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:
@@ -231,7 +236,7 @@ jobs:
             echo ""
             echo "### Downloads"
             echo ""
-            echo "- **Linux x86_64** — extract and run \`hexenwail\` from your Hexen II data directory"
+            echo "- **Linux x86_64** — extract into your Hexen II folder and run \`./linux-x86_64/bin/hexenwail\` there. The ZIP and AppImage target glibc 2.41 or newer (Debian 13). On older systems use the Flatpak."
             echo "- **Linux Flatpak** — download this bundle and run \`flatpak install hexenwail-$TAG.flatpak\`. Put game data in \`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/\`."
             echo "  **No MIDI music?** Bundles before 0.7.8-beta.r24 lacked a soundfont. GitHub bundles do not update automatically; [install the new bundle](https://github.com/hexenwail/hexenwail/blob/$TAG/flatpak/README.md#updating-a-release-bundle)."
             echo "- **Linux AppImage** — one file: \`chmod +x\` it and put it in your Hexen II folder (beside \`data1/\`), or keep game data in \`~/.hexen2/data1/\`; run it with \`--get-demo\` to fetch the free demo"

@@ -8,6 +8,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Compile the portable Linux client and all its DSOs together. Unstable
+    # uses GLIBC_2.43 libm symbols unavailable on Debian 13 (#920).
+    nixpkgs-fhs.url = "github:NixOS/nixpkgs/nixos-26.05";
     flake-utils.url = "github:numtide/flake-utils";
     # Official prebuilt Rust toolchains.  Only the WebAssembly builds use it:
     # nixpkgs' rustc ships no wasm32-unknown-emscripten standard library, and
@@ -19,7 +22,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, flake-utils, rust-overlay }:
+  outputs = { self, nixpkgs, nixpkgs-fhs, flake-utils, rust-overlay }:
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
         pkgs = import nixpkgs {
@@ -245,7 +248,7 @@
         # through SDL3 -> libpulseaudio -> libpulsecommon, which links it
         # for PulseAudio's sample-file API.  SDL never calls that, so no
         # game file reaches it; it is not the parse path #168 is about.)
-        fluidsynthPortable = pkgs.fluidsynth.overrideAttrs (old: {
+        fluidsynthPortable = pkgs: pkgs.fluidsynth.overrideAttrs (old: {
           patches = (old.patches or []) ++ [ ./patches/fluidsynth-sf3-vorbisfile.patch ];
           buildInputs = (pkgs.lib.filter (p: (p.pname or "") != "libsndfile") old.buildInputs)
             ++ [ pkgs.libvorbis pkgs.libogg ];
@@ -277,7 +280,7 @@
       {
         packages = let
           # Shared build configuration for Linux builds
-          linuxBuildAttrs = {
+          linuxBuildAttrsFor = pkgs: sdl: {
             pname = "hexenwail";
             inherit version;
 
@@ -293,12 +296,12 @@
             ];
 
             buildInputs = with pkgs; [
-              pkgs.sdl3
+              sdl
               libGL
               libvorbis      # Vorbis support
               libogg
               alsa-lib       # ALSA audio support
-              fluidsynthPortable # MIDI synthesis, SF3 through libvorbisfile (#168)
+              (fluidsynthPortable pkgs) # MIDI synthesis, SF3 through libvorbisfile (#168)
               libxmp         # XMP tracker music codec
               opusfile       # Opus codec support
               soundfont-fluid # GM soundfont for FluidSynth
@@ -332,19 +335,18 @@
               mainProgram = "hexenwail";
             };
           };
-        in {
-          # OpenGL version (hexenwail) - NixOS build with Nix store rpaths
-          # NOTE: Uses CMake build system
-          nixos = pkgs.stdenv.mkDerivation (linuxBuildAttrs // {
+          linuxBuildAttrs = linuxBuildAttrsFor pkgs pkgs.sdl3;
+
+          linuxClient = pkgs: attrs: pkgs.stdenv.mkDerivation (attrs // {
             # USE_SDL_GPU (on by default) compiles the SDL_GPU backend's
             # SPIR-V at build time and links it in (#340 decision 6).  Here
             # and in .#win64 only, not in linuxBuildAttrs: gles cannot build
             # the backend, and h2ded/hwsv configure with USE_SDL_GPU=OFF.
-            nativeBuildInputs = linuxBuildAttrs.nativeBuildInputs ++ [ pkgs.glslang ];
+            nativeBuildInputs = attrs.nativeBuildInputs ++ [ pkgs.glslang ];
 
             # `nix flake check` (and every `nix build .#nixos`) runs this:
             # the engine must install an executable hexenwail.  Kept on the
-            # `nixos` override only, not in linuxBuildAttrs -- h2ded
+            # Linux client only, not in linuxBuildAttrs -- h2ded
             # and hwsv share those attrs with different binaries, so a
             # shared check asserting hexenwail would fail them.  GitHub #481.
             doInstallCheck = true;
@@ -377,6 +379,9 @@
               runHook postInstall
             '';
           });
+        in {
+          # Native client with Nix store rpaths.
+          nixos = linuxClient pkgs linuxBuildAttrs;
 
           # The engine plus the gamecode it should run: what `nix run` and
           # `nix profile install` give you.  uhexen2-9die.
@@ -1267,9 +1272,10 @@
           };
 
           # OpenGL version for standard FHS Linux systems (non-NixOS)
-          # Bundles shared libraries so it runs on any distro without nix
+          # The ZIP and AppImage use the host's loader, glibc and GL stack.
           linux-fhs = let
-            nixosPkg = self.packages.${system}.nixos;
+            portable = nixpkgs-fhs.legacyPackages.${system};
+            client = linuxClient portable (linuxBuildAttrsFor portable sdl3Portable);
             # TimGM6mb (Tim Brechbill, GPL-2, ~6 MB) — small enough to bundle in
             # a downloadable release, unlike FluidR3 (~142 MB).  Same soundfont
             # the Flatpak ships.  Debian upstream tarball; hash is the tarball's.
@@ -1296,7 +1302,7 @@
             # wrong for a download, where a host missing any one of them then
             # cannot start the game at all.  Upstream's default dlopens them,
             # so a missing backend only disables that backend.  GitHub #424.
-            sdl3Portable = pkgs.sdl3.overrideAttrs (old: {
+            sdl3Portable = portable.sdl3.overrideAttrs (old: {
               cmakeFlags = map (f: if f == "-DSDL_DEPS_SHARED:BOOL=FALSE"
                                    then "-DSDL_DEPS_SHARED:BOOL=TRUE" else f)
                                old.cmakeFlags;
@@ -1307,11 +1313,11 @@
             # Taken from each package's library output (lib.getLib): the
             # default output of libsndfile and flac is "bin", so "${pkg}/lib"
             # silently bundled neither.
-            runtimeLibs = map pkgs.lib.getLib (with pkgs; [
+            runtimeLibs = map pkgs.lib.getLib (with portable; [
               sdl3Portable
               libvorbis
               libogg
-              fluidsynthPortable
+              (fluidsynthPortable portable)
               libxmp
               opusfile
               libopus
@@ -1328,12 +1334,12 @@
               "libstdc++.so.6" "libgcc_s.so.1"
               "libGL.so.1" "libGLX.so.0" "libOpenGL.so.0" "libEGL.so.1"
             ];
-          in pkgs.runCommand "hexenwail-linux-fhs-${nixosPkg.version}" {
+          in pkgs.runCommand "hexenwail-linux-fhs-${client.version}" {
             nativeBuildInputs = [ pkgs.patchelf pkgs.binutils ];
           } ''
             mkdir -p $out/bin $out/lib
 
-            cp ${nixosPkg}/bin/hexenwail $out/bin/hexenwail
+            cp ${client}/bin/hexenwail $out/bin/hexenwail
             chmod +w $out/bin/hexenwail
 
             # Bundle a GM soundfont next to the binary so MIDI music works on
@@ -1368,6 +1374,14 @@
             missing=""
             for f in $out/bin/hexenwail $out/lib/*.so*; do
               [ -f "$f" ] || continue
+              # The soname alone says nothing about versioned symbols. Check
+              # each object's requirements, not its exports or the build host.
+              readelf --version-info --wide "$f" > versions
+              required=$(sed -n 's/.*Name: GLIBC_\([0-9.]*\) .*/\1/p' versions | sort -Vu | tail -1)
+              if ! printf '%s\n' "$required" 2.41 | sort -VC; then
+                echo "linux-fhs: $f requires GLIBC_$required (Debian 13 supports up to 2.41)" >&2
+                exit 1
+              fi
               for n in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
                 case " ${pkgs.lib.concatStringsSep " " hostLibs} " in *" $n "*) continue ;; esac
                 [ -e "$out/lib/$n" ] && continue
@@ -1868,7 +1882,7 @@
           } ''
             mkdir -p $out/release
 
-            # Linux portable (FHS binary, runs on any distro)
+            # Linux portable (FHS binary, Debian 13 baseline)
             # lib/ is not optional here: linux-fhs patchelfs the binary to
             # rpath $ORIGIN/../lib and bundles ~36 shared objects there, so
             # shipping bin/ alone produced a "portable" build that resolved
@@ -2164,8 +2178,9 @@ Where things are:
   gamecode/.  Extract it into your Hexen II folder (the one holding data1)
   and run hexenwail.exe from there.
 - Linux zip: the engine is linux-x86_64/bin/hexenwail, with its libraries in
-  linux-x86_64/lib/ (portable, any distro).  Extract it into your Hexen II
-  folder and start it FROM that folder:
+  linux-x86_64/lib/. Target: glibc 2.41 or newer (Debian 13); for older
+  systems use the Flatpak. Extract the ZIP into your Hexen II folder and
+  start it FROM that folder:
       cd "Hexen II" && ./linux-x86_64/bin/hexenwail
   (A tester build may unpack bin/ and lib/ at the top instead; then it is
   ./bin/hexenwail.)
