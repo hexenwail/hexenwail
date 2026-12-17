@@ -1930,6 +1930,43 @@ qboolean FS_FileExists (const char *filename, unsigned int *path_id)
 	return (ret < 0) ? false : true;
 }
 
+/* Archives need not contain directory entries. Match a whole component,
+ * not e.g. "textures/demo10" for "textures/demo1". */
+qboolean FS_DirectoryExists (const char *dirname)
+{
+	searchpath_t	*search;
+	char		path[MAX_OSPATH];
+	size_t		len = strlen (dirname);
+	int		i;
+
+	for (search = fs_searchpaths; search; search = search->next)
+	{
+		if (search->pack || search->zip)
+		{
+			int count = search->pack ? search->pack->numfiles : search->zip->numfiles;
+
+			for (i = 0; i < count; i++)
+			{
+				const char *name = search->pack ? search->pack->files[i].name :
+								  search->zip->files[i].name;
+				if (!q_strncasecmp (name, dirname, len) && name[len] == '/')
+					return true;
+			}
+			continue;
+		}
+		if (q_snprintf (path, sizeof(path), "%s/%s", search->filename, dirname) >= (int)sizeof(path))
+			continue;
+		if (Sys_FileType (path) == FS_ENT_DIRECTORY)
+			return true;
+#ifndef PLATFORM_WINDOWS
+		if (FS_ResolveCasePath (search->filename, dirname, path) &&
+		    Sys_FileType (path) == FS_ENT_DIRECTORY)
+			return true;
+#endif
+	}
+	return false;
+}
+
 /*
 ===========
 FS_FileExistsInPak

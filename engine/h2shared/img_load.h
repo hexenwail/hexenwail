@@ -23,9 +23,11 @@
 #endif
 #endif
 
-/* Extension-less paths probed for one texture name: the per-map override
- * directory, then the shared textures/ pool. */
-#define IMG_MAX_CANDIDATES	2
+/* Set the BSP whose directory also supplies model and effect fallbacks.
+ * NULL clears it. The return bits identify caches that can vary by map. */
+#define IMG_MAP_MODELS		(1u << 0)
+#define IMG_MAP_TEXTEFF		(1u << 1)
+unsigned int IMG_SetTextureMap (const char *worldname);
 
 /*
  * A replacement image resolved from disk.  Exactly one of rgba / blocks is
@@ -51,10 +53,10 @@ typedef struct imgreplace_s
 } imgreplace_t;
 
 /*
- * Resolve a replacement image for a texture name, preferring a compressed
- * container over a decoded one and a per-map override over the shared pool.
- * modelname is the owning model's path (e.g. "maps/demo1.bsp") and may be
- * NULL; it only selects the per-map search directory.
+ * Resolve within the highest-priority gamedir first. Prefer a per-map
+ * override over the shared pool, and compressed over decoded in each.
+ * modelname is the owning BSP's path (e.g. "maps/demo1.bsp"); NULL uses
+ * the current world for the legacy per-map fallbacks.
  *
  * Pass allow_compressed = false for a texture the engine will alpha-test.
  * BC1/BC3/BC7 interpolate alpha inside each 4x4 block, so a cutout mask comes
@@ -66,7 +68,7 @@ typedef struct imgreplace_s
  * this is the last point where the decoded alternative is still reachable.
  * A '{' fence name is recognized without being told.  uhexen2-r7zu.
  *
- * Returns false and leaves *out untouched when nothing is on disk.
+ * Returns false and clears *out when nothing usable is found.
  */
 qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 			      qboolean allow_compressed, imgreplace_t *out);

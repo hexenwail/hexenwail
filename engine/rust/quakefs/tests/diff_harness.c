@@ -94,6 +94,7 @@
 #define FS_OpenFile		CAT(IMPL, FS_OpenFile)
 #define FS_OpenFile_Silent	CAT(IMPL, FS_OpenFile_Silent)
 #define FS_FileExists		CAT(IMPL, FS_FileExists)
+#define FS_DirectoryExists	CAT(IMPL, FS_DirectoryExists)
 #define FS_FileExistsInPak	CAT(IMPL, FS_FileExistsInPak)
 #define FS_FileInGamedir	CAT(IMPL, FS_FileInGamedir)
 #define FS_LastFileSource	CAT(IMPL, FS_LastFileSource)
@@ -964,6 +965,8 @@ static void scenario_pak(void)
 	rec_int(FS_FileExistsInPak("harness.lum", &path_id));
 	rec_int(FS_FileInGamedir("harness.lum"));
 	rec_int(FS_FileExists("no-such-file.xyz", &path_id));
+	check(FS_DirectoryExists("MaPs"), "implicit directory in demo pak");
+	check(!FS_DirectoryExists("map"), "partial archive directory name");
 
 	call("load variants");
 	{
@@ -1318,6 +1321,8 @@ static void scenario_case_path(void)
 	case_file("MoveDir/Moved.txt");
 	case_file("Alpha/a.txt");
 	case_file("Beta/b.txt");
+	check(FS_DirectoryExists("casetree/subdir"), "case-folded loose directory");
+	check(!FS_DirectoryExists("casetree/plain.dat"), "loose file is not a directory");
 
 	/* A listing is kept only once its directory's stamps are more than two
 	 * whole seconds behind the clock (the racy rule), so wait that out:
@@ -1613,6 +1618,7 @@ static void demo_pk3_case(const char *tag, int members, int with_mod)
 	FS_Init();
 	call("FS_Init returned");
 	rec_getters();
+	check(FS_DirectoryExists("MAPS"), "%s: implicit directory in demo pk3", tag);
 	check(members == 797 && !with_mod,
 	      "%s: FS_Init accepted a modified demo", tag);
 	check((gameflags & GAME_DEMO) && !(gameflags & (GAME_MODIFIED | GAME_REGISTERED0)),

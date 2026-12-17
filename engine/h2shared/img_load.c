@@ -7,7 +7,9 @@
  * when both are present.  Search order for a world texture is
  *
  *     textures/<mapname>/<texname>.{dds,ktx,png,tga,jpg,pcx}
+ *     textures/<mapname>/textures/<texname>.{dds,ktx,png,tga,jpg,pcx}
  *     textures/<texname>.{dds,ktx,png,tga,jpg,pcx}
+ *     <texname>.{dds,ktx,png,tga,jpg,pcx}
  *
  * Copyright (C) 2025 uHexen2 project
  */
@@ -446,16 +448,21 @@ BSP (e.g. *lowlight) but is not a legal Windows filename character, so it
 becomes '#' per Quake convention.
 =================
 */
-static void IMG_SafeName (char *dst, size_t dstsize, const char *name)
+static qboolean IMG_SafeName (char *dst, size_t dstsize, const char *name)
 {
 	int	i;
 
-	q_strlcpy (dst, name, dstsize);
+	/* A BSP or shader supplies this name. In particular, never let the
+	 * bare-name fallback walk outside the gamedir. */
+	if (!*name || *name == '/' || strpbrk (name, "\\:") || strstr (name, "../") ||
+	    q_strlcpy (dst, name, dstsize) >= dstsize)
+		return false;
 	for (i = 0; dst[i]; i++)
 	{
 		if (dst[i] == '*')
 			dst[i] = '#';
 	}
+	return true;
 }
 
 /*
@@ -486,25 +493,55 @@ static qboolean IMG_MapBaseName (char *dst, size_t dstsize, const char *modelnam
 
 	memcpy (dst, slash, len);
 	dst[len] = '\0';
-	return true;
+	return strcmp (dst, ".") && strcmp (dst, "..") && !strpbrk (dst, "\\:");
 }
 
-/*
-=================
-IMG_BuildCandidates
+/* Both components are bounded by MAX_QPATH, including for loose paths
+ * too long to be stored in a PAK. Reserve the extension as well. */
+#define IMG_PATH_SIZE	(2 * MAX_QPATH + sizeof("textures//textures/.png"))
+#define IMG_MAX_CANDIDATES	4
 
-Fill in the extension-less paths to probe for a replacement, in search order,
-and return how many there are.
+static char	img_mapname[MAX_QPATH];
+static qboolean	img_mapdir, img_nested;
+static unsigned int img_mapdirs;
 
-Names that already carry their own directory (models/, gfx/, particles/,
-TextEff/) are used as-is -- they are full paths from the game directory and
-were never part of the flat textures/ pool.  TextEff/ is jsHexen2's folder of
-effect maps (#808), matched in any case because packs ship it as "TextEff"
-and the filesystem resolves the case of the rest.  Everything else is a world texture out of the BSP
-miptex lump, which gets the per-map directory first so two maps can disagree
-about what "wall01" looks like, then the shared pool.
-=================
-*/
+static qboolean IMG_MapSubdir (const char *dir)
+{
+	char	path[IMG_PATH_SIZE];
+
+	q_snprintf (path, sizeof(path), "textures/%s/%s", img_mapname, dir);
+	if (FS_DirectoryExists (path))
+		return true;
+	if (!img_nested)
+		return false;
+	q_snprintf (path, sizeof(path), "textures/%s/textures/%s", img_mapname, dir);
+	return FS_DirectoryExists (path);
+}
+
+/* Most installs have no per-map directory. Check once when loading the
+ * world (also on vid_restart), not per material, skin, or animation slot.
+ * An archive need not ship explicit directory entries. */
+unsigned int IMG_SetTextureMap (const char *worldname)
+{
+	char	path[IMG_PATH_SIZE];
+
+	img_mapname[0] = '\0';
+	img_mapdir = img_nested = false;
+	img_mapdirs = 0;
+	if (!IMG_MapBaseName (img_mapname, sizeof(img_mapname), worldname))
+		return 0;
+	q_snprintf (path, sizeof(path), "textures/%s", img_mapname);
+	img_mapdir = FS_DirectoryExists (path);
+	if (!img_mapdir)
+		return 0;
+	img_nested = IMG_MapSubdir ("textures");
+	if (IMG_MapSubdir ("models"))
+		img_mapdirs |= IMG_MAP_MODELS;
+	if (IMG_MapSubdir ("TextEff"))
+		img_mapdirs |= IMG_MAP_TEXTEFF;
+	return img_mapdirs;
+}
+
 /* ASCII, so it needs nothing from common.c (imgcheck links this file alone). */
 static qboolean IMG_DirPrefixNoCase (const char *s, const char *dir)
 {
@@ -518,92 +555,48 @@ static qboolean IMG_DirPrefixNoCase (const char *s, const char *dir)
 	return true;
 }
 
+/* Keep modern model, effect and UI paths first. Legacy packs also nest
+ * those entire paths under the same roots as BSP textures. */
 static int IMG_BuildCandidates (const char *name, const char *modelname,
-				char paths[IMG_MAX_CANDIDATES][MAX_OSPATH])
+				char paths[IMG_MAX_CANDIDATES][IMG_PATH_SIZE])
 {
-	char	safename[MAX_QPATH];
-	char	mapname[MAX_QPATH];
+	char	safename[MAX_QPATH], mapname[MAX_QPATH];
+	const char *map = img_mapname;
+	qboolean model, effect, direct, permap = img_mapdir, nested = img_nested;
 	int	n = 0;
 
-	IMG_SafeName (safename, sizeof(safename), name);
+	if (!IMG_SafeName (safename, sizeof(safename), name))
+		return 0;
+	model = IMG_DirPrefixNoCase (safename, "models/");
+	effect = IMG_DirPrefixNoCase (safename, "texteff/");
+	direct = model || effect || IMG_DirPrefixNoCase (safename, "gfx/") ||
+		 IMG_DirPrefixNoCase (safename, "particles/");
+	if (direct)
+		q_strlcpy (paths[n++], safename, IMG_PATH_SIZE);
 
-	if (!strncmp (safename, "models/", 7) ||
-	    !strncmp (safename, "gfx/", 4) ||
-	    !strncmp (safename, "particles/", 10) ||
-	    IMG_DirPrefixNoCase (safename, "texteff/"))
+	if (modelname)
 	{
-		q_snprintf (paths[n++], MAX_OSPATH, "%s", safename);
-		return n;
+		/* A separate brush model can own a different per-BSP pool. */
+		if (!IMG_MapBaseName (mapname, sizeof(mapname), modelname))
+			permap = nested = false;
+		else if (strcmp (mapname, img_mapname))
+		{
+			map = mapname;
+			permap = nested = true;
+		}
 	}
+	else if ((model && !(img_mapdirs & IMG_MAP_MODELS)) ||
+		 (effect && !(img_mapdirs & IMG_MAP_TEXTEFF)))
+		permap = nested = false;
 
-	if (IMG_MapBaseName (mapname, sizeof(mapname), modelname))
-		q_snprintf (paths[n++], MAX_OSPATH, "textures/%s/%s", mapname, safename);
-
-	q_snprintf (paths[n++], MAX_OSPATH, "textures/%s", safename);
-
+	if (permap)
+		q_snprintf (paths[n++], IMG_PATH_SIZE, "textures/%s/%s", map, safename);
+	if (nested)
+		q_snprintf (paths[n++], IMG_PATH_SIZE, "textures/%s/textures/%s", map, safename);
+	q_snprintf (paths[n++], IMG_PATH_SIZE, "textures/%s", safename);
+	if (!direct)
+		q_strlcpy (paths[n++], safename, IMG_PATH_SIZE);
 	return n;
-}
-
-/*
-=================
-IMG_TryDecoded
-
-Probe one base path for a decoded image, newest format first.
-
-pathout receives the file that actually won.  The base path alone does not
-say which extension resolved, and that filename is the whole point of the
-diagnostic in IMG_LogReplacement -- so it is threaded back out rather than
-logged here, where the caller may still reject the hit.
-=================
-*/
-static byte *IMG_TryDecoded (const char *base, int *width, int *height, qboolean *has_alpha,
-			     char *pathout, size_t pathoutsize)
-{
-	char	path[MAX_OSPATH];
-	byte	*data;
-	int	alpha;
-
-	q_snprintf (path, sizeof(path), "%s.png", base);
-	data = IMG_LoadPNG (path, width, height, &alpha);
-	if (data)
-	{
-		*has_alpha = alpha ? true : false;
-		q_strlcpy (pathout, path, pathoutsize);
-		return data;
-	}
-
-	q_snprintf (path, sizeof(path), "%s.tga", base);
-	data = IMG_LoadTGA (path, width, height, &alpha);
-	if (data)
-	{
-		*has_alpha = alpha ? true : false;
-		q_strlcpy (pathout, path, pathoutsize);
-		return data;
-	}
-
-	/* After the lossless formats, so a pack that ships both keeps the
-	 * sharper file; before PCX, which is 8-bit.  jsHexen2 itself probes
-	 * tga, jpg, png, pcx -- the relative order of jpg and pcx is the part
-	 * that agrees, and the part a mixed pack could notice.  #785. */
-	q_snprintf (path, sizeof(path), "%s.jpg", base);
-	data = IMG_LoadJPG (path, width, height, &alpha);
-	if (data)
-	{
-		*has_alpha = alpha ? true : false;
-		q_strlcpy (pathout, path, pathoutsize);
-		return data;
-	}
-
-	q_snprintf (path, sizeof(path), "%s.pcx", base);
-	data = IMG_LoadPCX (path, width, height);
-	if (data)
-	{
-		*has_alpha = true;	/* PCX uses index 255 for transparency */
-		q_strlcpy (pathout, path, pathoutsize);
-		return data;
-	}
-
-	return NULL;
 }
 
 /*
@@ -633,49 +626,42 @@ static qboolean IMG_CompressedFits (const imgreplace_t *r)
 	return false;
 }
 
-/*
-=================
-IMG_TryCompressed
+enum { IMG_DDS, IMG_KTX, IMG_PNG, IMG_TGA, IMG_JPG, IMG_PCX, IMG_FORMATS };
+static const char img_ext[IMG_FORMATS][5] = { ".dds", ".ktx", ".png", ".tga", ".jpg", ".pcx" };
 
-Probe one base path for a block-compressed container.
-
-pathout receives the file that won, for the same reason as IMG_TryDecoded.
-It is written only on success -- a container rejected for size is not the
-texture the surface ended up with.
-=================
-*/
-static qboolean IMG_TryCompressed (const char *base, imgreplace_t *out,
-				   char *pathout, size_t pathoutsize)
+static qboolean IMG_TryFile (const char *path, int format, imgreplace_t *out)
 {
-	char	path[MAX_OSPATH];
+	int	alpha;
 
-	q_snprintf (path, sizeof(path), "%s.dds", base);
-	if (IMG_LoadDDS (path, out))
+	switch (format)
 	{
+	case IMG_DDS:
+	case IMG_KTX:
+		if (!(format == IMG_DDS ? IMG_LoadDDS (path, out) : IMG_LoadKTX (path, out)))
+			return false;
 		if (IMG_CompressedFits (out))
-		{
-			q_strlcpy (pathout, path, pathoutsize);
 			return true;
-		}
-		Con_DPrintf ("%s: no mip level fits %d texels, ignoring\n",
-			     path, (int) gl_max_size);
+		Con_DPrintf ("%s: no mip level fits %d texels, ignoring\n", path, (int)gl_max_size);
 		IMG_FreeReplacement (out);
+		return false;
+	case IMG_PNG:
+		out->rgba = IMG_LoadPNG (path, &out->width, &out->height, &alpha);
+		break;
+	case IMG_TGA:
+		out->rgba = IMG_LoadTGA (path, &out->width, &out->height, &alpha);
+		break;
+	case IMG_JPG:
+		out->rgba = IMG_LoadJPG (path, &out->width, &out->height, &alpha);
+		break;
+	default:
+		out->rgba = IMG_LoadPCX (path, &out->width, &out->height);
+		alpha = 1;	/* PCX index 255 */
+		break;
 	}
-
-	q_snprintf (path, sizeof(path), "%s.ktx", base);
-	if (IMG_LoadKTX (path, out))
-	{
-		if (IMG_CompressedFits (out))
-		{
-			q_strlcpy (pathout, path, pathoutsize);
-			return true;
-		}
-		Con_DPrintf ("%s: no mip level fits %d texels, ignoring\n",
-			     path, (int) gl_max_size);
-		IMG_FreeReplacement (out);
-	}
-
-	return false;
+	if (!out->rgba)
+		return false;
+	out->has_alpha = alpha ? true : false;
+	return true;
 }
 
 /*
@@ -704,33 +690,76 @@ static void IMG_LogReplacement (const char *name, const char *path,
 		     name, path, width, height, compressed ? ", compressed" : "");
 }
 
-/*
-=================
-IMG_LoadReplacement
+/* Search by gamedir, then by layout, then by format. path_id is shared
+ * by a gamedir's loose files and archives; normal VFS precedence decides
+ * between copies of the same file. Only a layered install needs a stat
+ * before decoding. Defer lower gamedirs' hits in stable priority order so
+ * a mod's fallback can win without inflating or decoding the base art. */
+static qboolean IMG_FindReplacement (const char *name, const char *modelname,
+				     qboolean allow_compressed, imgreplace_t *out)
+{
+	struct hit { unsigned int id; int base, format; };
+	struct hit deferred[IMG_MAX_CANDIDATES * IMG_FORMATS];
+	char	paths[IMG_MAX_CANDIDATES][IMG_PATH_SIZE], *path;
+	size_t	len[IMG_MAX_CANDIDATES];
+	unsigned int top = FS_GetGamedirPathID ();
+	int	n, i, j, format, count = 0;
 
-Resolve a replacement image, preferring a per-map override over the shared
-pool and, within one directory, a compressed container over a decoded one.
+	n = IMG_BuildCandidates (name, modelname, paths);
+	for (i = 0; i < n; i++)
+	{
+		path = paths[i];
+		len[i] = strlen (path);
+		for (format = allow_compressed ? IMG_DDS : IMG_PNG; format < IMG_FORMATS; format++)
+		{
+			memcpy (path + len[i], img_ext[format], sizeof(img_ext[format]));
+			if (top > 1)
+			{
+				unsigned int id;
 
-The ordering is deliberate: a pack that ships both textures/e1m1/wall01.png
-and textures/wall01.dds means the first to win for e1m1, because per-map is
-the more specific statement.  Only when two files sit in the *same* directory
-does format preference decide, and there the pre-compressed one is strictly
-better -- no CPU decode, a quarter of the VRAM, and its own mip chain.
-=================
-*/
+				if (!FS_FileExists (path, &id))
+					continue;
+				if (id < top)
+				{
+					for (j = count++; j > 0 && deferred[j-1].id < id; j--)
+						deferred[j] = deferred[j-1];
+					deferred[j].id = id;
+					deferred[j].base = i;
+					deferred[j].format = format;
+					continue;
+				}
+			}
+			if (IMG_TryFile (path, format, out))
+				goto found;
+		}
+	}
+	for (j = 0; j < count; j++)
+	{
+		i = deferred[j].base;
+		format = deferred[j].format;
+		path = paths[i];
+		memcpy (path + len[i], img_ext[format], sizeof(img_ext[format]));
+		if (IMG_TryFile (path, format, out))
+			goto found;
+	}
+	memset (out, 0, sizeof(*out));
+	return false;
+
+found:
+	if (name[0] == '{')
+		out->has_alpha = true;
+	IMG_LogReplacement (name, path, out->width, out->height, out->blocks != NULL);
+	return true;
+}
+
 qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 			      qboolean allow_compressed, imgreplace_t *out)
 {
-	char		paths[IMG_MAX_CANDIDATES][MAX_OSPATH];
-	char		winner[MAX_OSPATH];
-	int		n, i;
-	qboolean	is_fence = (name[0] == '{');
-
 	memset (out, 0, sizeof(*out));
 
 	/* A '{' name is alpha-tested by definition, so it never wants a
 	 * block-compressed source whatever the caller passed.  uhexen2-r7zu. */
-	if (is_fence)
+	if (name[0] == '{')
 		allow_compressed = false;
 
 	/* This gate was r_texture_external, which used to cover only the Quake II
@@ -759,31 +788,7 @@ qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 		return false;
 	}
 
-	n = IMG_BuildCandidates (name, modelname, paths);
-
-	for (i = 0; i < n; i++)
-	{
-		if (allow_compressed && IMG_TryCompressed (paths[i], out, winner, sizeof(winner)))
-		{
-			if (is_fence)
-				out->has_alpha = true;
-			IMG_LogReplacement (name, winner, out->width, out->height, true);
-			return true;
-		}
-
-		out->rgba = IMG_TryDecoded (paths[i], &out->width, &out->height, &out->has_alpha,
-					    winner, sizeof(winner));
-		if (out->rgba)
-		{
-			if (is_fence)
-				out->has_alpha = true;
-			IMG_LogReplacement (name, winner, out->width, out->height, false);
-			return true;
-		}
-	}
-
-	memset (out, 0, sizeof(*out));
-	return false;
+	return IMG_FindReplacement (name, modelname, allow_compressed, out);
 }
 
 /*
@@ -1185,31 +1190,13 @@ Returns allocated RGBA buffer, caller must free after uploading to GL.
 */
 byte *IMG_LoadExternalTexture (const char *name, int *width, int *height, qboolean *has_alpha)
 {
-	char	paths[IMG_MAX_CANDIDATES][MAX_OSPATH];
-	char	winner[MAX_OSPATH];
-	int	n, i;
-	byte	*data;
+	imgreplace_t	rep = {0};
 
 	*has_alpha = false;
-
-	n = IMG_BuildCandidates (name, NULL, paths);
-
-	for (i = 0; i < n; i++)
-	{
-		data = IMG_TryDecoded (paths[i], width, height, has_alpha,
-				       winner, sizeof(winner));
-		if (data)
-		{
-			if (name[0] == '{')
-				*has_alpha = true;	/* fence textures are always cutouts */
-
-			/* A HUD pic or the particle sprite is displaced just as
-			 * silently as a world texture, so it gets the same line.
-			 * uhexen2-0q4f. */
-			IMG_LogReplacement (name, winner, *width, *height, false);
-			return data;
-		}
-	}
-
-	return NULL;
+	if (!IMG_FindReplacement (name, NULL, false, &rep))
+		return NULL;
+	*width = rep.width;
+	*height = rep.height;
+	*has_alpha = rep.has_alpha;
+	return rep.rgba;
 }

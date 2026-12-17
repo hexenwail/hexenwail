@@ -5,10 +5,15 @@ it searches for a replacement texture, in what order, and which file wins.
 
 ## What is checked
 
-- **Probe order for a world texture.** `textures/<map>/<name>` first, then
-  `textures/<name>`. In each directory the order is `dds`, `ktx`, `png`, `tga`,
+- **Probe order for a world texture.** `textures/<map>/<name>`,
+  `textures/<map>/textures/<name>`, `textures/<name>`, then `<name>`.
+  In each directory the order is `dds`, `ktx`, `png`, `tga`,
   `jpg`, `pcx`. The test records every path the stub filesystem is asked for
   and compares the whole sequence.
+- **Legacy packs.** A direct model or effect path wins before those three
+  `textures/` roots. Map-specific art does not follow the next map. A mod's
+  fallback beats a more specific base path, including across extensions, and
+  an unreadable image falls through to the next usable one.
 - **Liquid names.** `*rtex346` is looked up as `#rtex346`.
 - **JPEG.** A `.jpg` decodes, has no alpha, ranks below `.png` and `.tga` in
   the same directory, and a per-map `.jpg` still beats a shared `.png`.

@@ -1436,6 +1436,58 @@ pub unsafe extern "C" fn FS_FileExists(
     }
 }
 
+/// A loose directory or an implicit one in a PAK/PK3. Called at map load,
+/// not per image: a negative answer requires scanning all archive names.
+#[no_mangle]
+pub unsafe extern "C" fn FS_DirectoryExists(dirname: *const c_char) -> c_int {
+    let len = strlen(dirname);
+    let mut path = [0 as c_char; MAX_OSPATH];
+    let mut search = FS_SEARCHPATHS;
+    while !search.is_null() {
+        let pack = (*search).pack;
+        let zip = (*search).zip;
+        if !pack.is_null() || !zip.is_null() {
+            let count = if !pack.is_null() {
+                (*pack).numfiles
+            } else {
+                (*zip).numfiles
+            };
+            for i in 0..count as usize {
+                let name = if !pack.is_null() {
+                    (*(*pack).files.add(i)).name.as_ptr()
+                } else {
+                    (*(*zip).files.add(i)).name.as_ptr()
+                };
+                if q_strncasecmp(name, dirname, len) == 0 && *name.add(len) == b'/' as c_char {
+                    return 1;
+                }
+            }
+        } else {
+            let base = (*search).filename.as_ptr();
+            if q_snprintf(
+                path.as_mut_ptr(),
+                MAX_OSPATH,
+                c"%s/%s".as_ptr(),
+                base,
+                dirname,
+            ) < MAX_OSPATH as c_int
+            {
+                if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
+                    return 1;
+                }
+                #[cfg(not(windows))]
+                if FS_ResolveCasePath(base, dirname, path.as_mut_ptr()) != 0
+                    && Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY
+                {
+                    return 1;
+                }
+            }
+        }
+        search = (*search).next;
+    }
+    0
+}
+
 /// `FS_FileExistsInPak` -- is there a copy inside some pak, whether or not a
 /// loose file is hiding it?  No syscalls, so ask it first.
 #[no_mangle]

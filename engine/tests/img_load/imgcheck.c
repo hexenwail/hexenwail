@@ -41,15 +41,60 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	(void) flags; (void) fmt;
 }
 
+/* Model the path_id contract, not a loader-specific preference: a loose
+ * file and a mounted member in one gamedir have the same id. */
+static unsigned int topdir = 1;
+
+unsigned int FS_GetGamedirPathID (void)
+{
+	return topdir;
+}
+
+static unsigned int Lookup (const char *name, char full[1024], int directory)
+{
+	struct stat st;
+	unsigned int id;
+
+	for (id = topdir; id; id >>= 1)
+	{
+		const char *sub = id == 4 ? "mod/" : id == 2 ? "portals/" : "";
+		snprintf (full, 1024, "%s/%s%s", root, sub, name);
+		if (!stat (full, &st) && (directory ? S_ISDIR (st.st_mode) : S_ISREG (st.st_mode)))
+			return id;
+	}
+	return 0;
+}
+
+qboolean FS_FileExists (const char *filename, unsigned int *path_id)
+{
+	char full[1024];
+	unsigned int id = Lookup (filename, full, 0);
+
+	if (path_id)
+		*path_id = id;
+	return id != 0;
+}
+
+qboolean FS_DirectoryExists (const char *dirname)
+{
+	char full[1024];
+	return Lookup (dirname, full, 1) != 0;
+}
+
 long FS_OpenFileHandle_Silent (const char *filename, fshandle_t *fh, unsigned int *path_id)
 {
 	char	full[1024];
 	FILE	*f;
 	long	n;
 
-	(void) path_id;
+	unsigned int id;
+
 	Probe (filename);
-	snprintf (full, sizeof(full), "%s/%s", root, filename);
+	id = Lookup (filename, full, 0);
+	if (!id)
+		return -1;
+	if (path_id)
+		*path_id = id;
 	f = fopen (full, "rb");
 	if (!f)
 		return -1;
@@ -194,9 +239,14 @@ static void Case_WorldProbeOrder (void)
 		"textures/demo1/rtex008.dds", "textures/demo1/rtex008.ktx",
 		"textures/demo1/rtex008.png", "textures/demo1/rtex008.tga",
 		"textures/demo1/rtex008.jpg", "textures/demo1/rtex008.pcx",
+		"textures/demo1/textures/rtex008.dds", "textures/demo1/textures/rtex008.ktx",
+		"textures/demo1/textures/rtex008.png", "textures/demo1/textures/rtex008.tga",
+		"textures/demo1/textures/rtex008.jpg", "textures/demo1/textures/rtex008.pcx",
 		"textures/rtex008.dds", "textures/rtex008.ktx",
 		"textures/rtex008.png", "textures/rtex008.tga",
 		"textures/rtex008.jpg", "textures/rtex008.pcx",
+		"rtex008.dds", "rtex008.ktx", "rtex008.png", "rtex008.tga",
+		"rtex008.jpg", "rtex008.pcx",
 	};
 	imgreplace_t	rep;
 	int		i, ok = 1;
@@ -209,7 +259,7 @@ static void Case_WorldProbeOrder (void)
 		ok = ProbeIs (i, expect[i]);
 	if (!ok)
 		DumpProbes ();
-	Check (ok, "world: per-map then shared, dds ktx png tga jpg pcx in each");
+	Check (ok, "world: map, nested map, shared, root; dds ktx png tga jpg pcx in each");
 }
 
 static void Case_LiquidName (void)
@@ -260,6 +310,100 @@ static void Case_JpgRanksBelowPngAndTga (void)
 	Check (IMG_LoadReplacement ("both", "maps/demo2.bsp", true, &rep) && rep.rgba &&
 	       Near (rep.rgba[0], 255) && Near (rep.rgba[1], 0), "order: per-map .jpg beats shared .png");
 	IMG_FreeReplacement (&rep);
+}
+
+static void Case_LegacyPaths (void)
+{
+	const char *map = "maps/legacy.bsp";
+	imgreplace_t rep;
+	qboolean a;
+	int w, h;
+	byte *data;
+
+	WriteImage ("#stream.png", 10, 0, 0, 255);
+	WriteImage ("textures/#stream.png", 20, 0, 0, 255);
+	WriteImage ("textures/legacy/textures/#stream.tga", 30, 0, 0, 255);
+	WriteImage ("textures/legacy/textures/models/spark_1.png", 40, 0, 0, 128);
+	WriteImage ("textures/legacy/TextEff/grain.tga", 50, 0, 0, 255);
+	WriteImage ("textures/TextEff/grain.png", 60, 0, 0, 255);
+	WriteImage ("textures/models/axe_0.png", 70, 0, 0, 255);
+	WriteImage ("textures/legacy/models/axe_0.png", 80, 0, 0, 255);
+	WriteImage ("models/axe_0.tga", 90, 0, 0, 255);
+	IMG_SetTextureMap (map);
+	Check (IMG_LoadReplacement ("*stream", map, true, &rep) && rep.rgba && rep.rgba[0] == 30,
+	       "legacy: nested map TGA beats shared PNG");
+	IMG_FreeReplacement (&rep);
+	WriteImage ("textures/legacy/#stream.tga", 100, 0, 0, 255);
+	WriteImage ("textures/legacy/#stream.png", 110, 0, 0, 255);
+	Check (IMG_LoadReplacement ("*stream", map, true, &rep) && rep.rgba && rep.rgba[0] == 110,
+	       "legacy: direct map first, PNG before TGA");
+	IMG_FreeReplacement (&rep);
+	Check (IMG_LoadSpriteFrameReplacement ("models/spark.spr", 1, &rep) &&
+	       rep.rgba && rep.rgba[0] == 40 && rep.rgba[3] == 128,
+	       "legacy: nested map sprite retains alpha");
+	IMG_FreeReplacement (&rep);
+	Check (IMG_LoadReplacement ("models/axe_0", NULL, true, &rep) && rep.rgba && rep.rgba[0] == 90,
+	       "legacy: direct model wins over nested and shared alternatives");
+	IMG_FreeReplacement (&rep);
+	data = IMG_LoadExternalTexture ("TextEff/grain", &w, &h, &a);
+	Check (data && data[0] == 50, "legacy: per-map effect beats textures/TextEff");
+	free (data);
+	WriteImage ("TextEff/grain.tga", 120, 0, 0, 255);
+	data = IMG_LoadExternalTexture ("TextEff/grain", &w, &h, &a);
+	Check (data && data[0] == 120, "legacy: direct TextEff wins");
+	free (data);
+	IMG_SetTextureMap ("maps/another.bsp");
+	Check (!IMG_LoadSpriteFrameReplacement ("models/spark.spr", 1, &rep),
+	       "legacy: map-local sprite not carried over");
+	IMG_SetTextureMap (NULL);
+	WriteImage ("bare.tga", 130, 0, 0, 255);
+	Check (IMG_LoadReplacement ("bare", map, true, &rep) && rep.rgba && rep.rgba[0] == 130,
+	       "legacy: bare fallback");
+	IMG_FreeReplacement (&rep);
+	ResetProbes ();
+	Check (!IMG_LoadReplacement ("../bare", map, true, &rep) && !numprobes,
+	       "legacy: a BSP name cannot walk up from the gamedir");
+}
+
+static void Case_Layered (void)
+{
+	const char *map = "maps/layered.bsp";
+	imgreplace_t rep;
+	char path[1024];
+	int w, h;
+	qboolean a;
+	byte *data;
+
+	topdir = 4;
+	WriteImage ("textures/layered/stone.png", 10, 0, 0, 255);
+	WriteImage ("portals/textures/stone.png", 20, 0, 0, 255);
+	WriteImage ("portals/textures/stone.tga", 30, 0, 0, 255);
+	WriteImage ("mod/stone.tga", 40, 0, 0, 255);
+	WriteImage ("models/shield_0.png", 50, 0, 0, 255);
+	WriteImage ("mod/textures/layered/textures/models/shield_0.jpg", 60, 0, 0, 255);
+	WriteImage ("TextEff/spark.png", 70, 0, 0, 255);
+	WriteImage ("mod/textures/TextEff/spark.tga", 80, 0, 0, 255);
+	IMG_SetTextureMap (map);
+	ResetProbes ();
+	Check (IMG_LoadReplacement ("stone", map, true, &rep) && rep.rgba && rep.rgba[0] == 40,
+	       "layers: mod root TGA wins");
+	/* RLE TGA reopens through stb. Neither open may be the base-map PNG. */
+	for (int i = 0; i < numprobes; i++)
+		Check (ProbeIs (i, "stone.tga"), "layers: do not decode shadowed base images");
+	IMG_FreeReplacement (&rep);
+	snprintf (path, sizeof(path), "%s/mod/stone.tga", root);
+	Check (!truncate (path, 1), "layers: truncate fixture");
+	Check (IMG_LoadReplacement ("stone", map, true, &rep) && rep.rgba && rep.rgba[0] == 20,
+	       "layers: bad mod image falls back to mission pack, retaining PNG precedence");
+	IMG_FreeReplacement (&rep);
+	Check (IMG_LoadReplacement ("models/shield_0", NULL, true, &rep) && rep.rgba &&
+	       Near (rep.rgba[0], 60), "layers: nested mod JPEG beats direct base model");
+	IMG_FreeReplacement (&rep);
+	data = IMG_LoadExternalTexture ("TextEff/spark", &w, &h, &a);
+	Check (data && data[0] == 80, "layers: decoded-only callers respect mod priority too");
+	free (data);
+	IMG_SetTextureMap (NULL);
+	topdir = 1;
 }
 
 /* Top row red, the rest blue, as type 2 and as type 10 (RLE).  Both decode,
@@ -390,6 +534,8 @@ static void Case_SpriteFrame (void)
 	static const char *expect[] = {
 		"models/bspark_3.png", "models/bspark_3.tga",
 		"models/bspark_3.jpg", "models/bspark_3.pcx",
+		"textures/models/bspark_3.png", "textures/models/bspark_3.tga",
+		"textures/models/bspark_3.jpg", "textures/models/bspark_3.pcx",
 	};
 	imgreplace_t	rep;
 	int		i, ok;
@@ -397,8 +543,8 @@ static void Case_SpriteFrame (void)
 	ResetProbes ();
 	Check (!IMG_LoadSpriteFrameReplacement ("models/bspark.spr", 3, &rep),
 	       "sprite: nothing on disk, nothing found");
-	ok = (numprobes == 4);
-	for (i = 0; ok && i < 4; i++)
+	ok = (numprobes == (int)(sizeof(expect) / sizeof(expect[0])));
+	for (i = 0; ok && i < numprobes; i++)
 		ok = ProbeIs (i, expect[i]);
 	if (!ok)
 		DumpProbes ();
@@ -451,14 +597,14 @@ static void Case_2D (void)
 	free (data);
 }
 
-/* jsHexen2's TextEff/ effect maps (#808) are full paths from the gamedir, like
- * gfx/: never looked for under textures/, in whatever case the caller spells
- * the folder.  (On disk the case is FS_ResolveCasePath's, not this stub's.) */
+/* TextEff/ is direct first in any case, with textures/TextEff as fallback. */
 static void Case_TextEff (void)
 {
 	static const char *expect[] = {
 		"TextEff/caust07.png", "TextEff/caust07.tga",
 		"TextEff/caust07.jpg", "TextEff/caust07.pcx",
+		"textures/TextEff/caust07.png", "textures/TextEff/caust07.tga",
+		"textures/TextEff/caust07.jpg", "textures/TextEff/caust07.pcx",
 	};
 	int		w, h, i, ok;
 	qboolean	a;
@@ -480,7 +626,7 @@ static void Case_TextEff (void)
 		ok = ProbeIs (i, expect[i]);
 	if (!ok)
 		DumpProbes ();
-	Check (ok, "texteff: an absent frame probes png tga jpg pcx there, and never textures/");
+	Check (ok, "texteff: direct then shared, decoded formats only");
 
 	ResetProbes ();
 	IMG_LoadExternalTexture ("texteff/detail", &w, &h, &a);
@@ -738,6 +884,8 @@ int main (void)
 	Case_LiquidName ();
 	Case_JpgDecodes ();
 	Case_JpgRanksBelowPngAndTga ();
+	Case_LegacyPaths ();
+	Case_Layered ();
 	Case_TgaTypes ();
 	Case_TgaEdges ();
 	Case_SpriteFrame ();

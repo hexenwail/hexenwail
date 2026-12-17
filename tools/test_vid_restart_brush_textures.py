@@ -71,6 +71,10 @@ typedef struct { char name[16]; } texture_t;
 typedef struct { char name[64]; int type, needload, numtextures; texture_t **textures; } qmodel_t;
 static qmodel_t mod_known[16];
 static int mod_numknown;
+static qmodel_t *mod_texture_world;
+static unsigned int mod_mapdirs;
+static unsigned int IMG_SetTextureMap (const char *world)
+{ return !strcmp (world, "maps/demo1.bsp"); }
 static char log_[1024];
 static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 { strcat (log_, modelname); strcat (log_, ":"); strcat (log_, tx->name); strcat (log_, " "); }
@@ -84,6 +88,7 @@ int main (void)
 	/* cl.worldmodel is not even declared: the world is reached through
 	 * mod_known whether or not the client has parsed serverdata yet. */
 	add ("maps/demo1.bsp", mod_brush, NL_PRESENT, world_tex, 3);
+	mod_texture_world = &mod_known[0];
 	add ("*1", mod_brush, NL_PRESENT, world_tex, 3);
 	add ("models/crate.bsp", mod_brush, NL_PRESENT, bsp_tex, 1);
 	add ("maps/old.bsp", mod_brush, NL_UNREFERENCED, bsp_tex, 1);
@@ -91,7 +96,7 @@ int main (void)
 	add ("models/paladin.mdl", mod_alias, NL_PRESENT, bsp_tex, 1);
 	add ("", mod_brush, NL_PRESENT, bsp_tex, 1);
 	Mod_ReloadTextures ();
-	if (strcmp (log_, "maps/demo1.bsp:rtex001 maps/demo1.bsp:sky1 models/crate.bsp:crate ")) {
+	if (!mod_mapdirs || strcmp (log_, "maps/demo1.bsp:rtex001 maps/demo1.bsp:sky1 models/crate.bsp:crate ")) {
 		printf ("got: %s\n", log_);
 		return 1;
 	}

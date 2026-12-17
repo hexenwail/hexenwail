@@ -32,10 +32,13 @@
 #include "mod_placeholder.h"
 #include "mod_alias_glow.h"
 #include "texteff.h"		/* TextEff_AnimSurfaceClass (#809) */
+#include "gl_texteff.h"		/* R_TextEff_Apply for per-map packs */
 #include "mdl_warp_math.h"
 
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
+static qmodel_t	*mod_texture_world;
+static unsigned int mod_mapdirs;	/* IMG_MAP_* directories in the current world */
 
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash);
 static void Mod_ClearLerpPairs (qmodel_t *mod);
@@ -113,6 +116,25 @@ int		entity_file_size;
 static qboolean	spr_reload_only = false;
 
 
+static void Mod_InvalidateAliasModels (void)
+{
+	int		i;
+	qmodel_t	*mod;
+
+	GL_FreeAliasGPUMeshes ();
+
+	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
+	{
+		if (mod->type != mod_alias || !mod->name[0])
+			continue;
+		if (!mod->cache_is_hunk && Cache_Check (&mod->cache))
+			Cache_Free (&mod->cache);
+		mod->cache_is_hunk = false;
+		mod->cache.data = NULL;
+		mod->needload = NL_NEEDS_LOADED;
+	}
+}
+
 /*
 ===============
 Mod_EnhancedModels_f -- r_enhancedmodels / _priority changed
@@ -131,9 +153,6 @@ cvar immediately; it is not a reason to make the user reload the map.
 */
 static void Mod_EnhancedModels_f (cvar_t *cvar)
 {
-	int		i;
-	qmodel_t	*mod;
-
 	(void) cvar;
 
 	/* Registration order puts this callback in place before config.cfg is
@@ -141,18 +160,7 @@ static void Mod_EnhancedModels_f (cvar_t *cvar)
 	if (!host_initialized)
 		return;
 
-	GL_FreeAliasGPUMeshes ();
-
-	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
-	{
-		if (mod->type != mod_alias || !mod->name[0])
-			continue;
-		if (!mod->cache_is_hunk && Cache_Check (&mod->cache))
-			Cache_Free (&mod->cache);
-		mod->cache_is_hunk = false;
-		mod->cache.data = NULL;
-		mod->needload = NL_NEEDS_LOADED;
-	}
+	Mod_InvalidateAliasModels ();
 }
 
 /*
@@ -312,12 +320,14 @@ void Mod_ClearAll (void)
 	qmodel_t	*mod;
 
 	GL_FreeAliasGPUMeshes();
+	mod_texture_world = NULL;
+	IMG_SetTextureMap (NULL);
 
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
-	{	// clear alias models only if textures were flushed (Pa3PyX)
+	{	// Cached aliases must not carry a per-map skin into the next world.
 		if (mod->type == mod_alias && !mod->cache_is_hunk)
 		{
-			if (flush_textures && gl_purge_maptex.integer)
+			if ((flush_textures && gl_purge_maptex.integer) || (mod_mapdirs & IMG_MAP_MODELS))
 			{
 				if (Cache_Check(&(mod->cache)))
 					Cache_Free(&(mod->cache));
@@ -905,7 +915,28 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 		Mod_LoadSpriteModel (mod, buf);
 		break;
 	default:
-		Mod_LoadBrushModel (mod, buf, filesize);
+		/* The world is the first map BSP after Mod_ClearAll, before
+		 * signon has set cl.worldmodel (also for a listen server or
+		 * HexenWorld). Later precached BSPs must not redirect skins. */
+		if (!mod_texture_world && !q_strncasecmp (mod->name, "maps/", 5))
+		{
+			unsigned int previous = mod_mapdirs;
+
+			mod_texture_world = mod;
+			mod_mapdirs = IMG_SetTextureMap (mod->name);
+			Mod_LoadBrushModel (mod, buf, filesize);
+
+			/* A cache can survive a map change with gl_purge_maptex 0.
+			 * TextEff was loaded at startup or at the preceding purge,
+			 * before the new map was known. Refresh only on entering
+			 * or leaving a map that can change those images. */
+			if (mod_mapdirs & IMG_MAP_MODELS)
+				Mod_InvalidateAliasModels ();
+			if ((previous | mod_mapdirs) & IMG_MAP_TEXTEFF)
+				R_TextEff_Apply ();
+		}
+		else
+			Mod_LoadBrushModel (mod, buf, filesize);
 		break;
 	}
 
@@ -1460,6 +1491,9 @@ static void Mod_ReloadBrushTextures (qmodel_t *mod)
 void Mod_ReloadTextures (void)
 {
 	int			j;
+
+	if (mod_texture_world)
+		mod_mapdirs = IMG_SetTextureMap (mod_texture_world->name);
 
 	/* Every loaded brush model, not just cl.worldmodel.  The server loads
 	 * the map -- and uploads its textures -- before the client has parsed
