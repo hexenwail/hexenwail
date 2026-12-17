@@ -279,7 +279,7 @@ jobs:
 
       # The .md3 and .md5mesh loaders, linked against stubs per each test's
       # README: vertex order and normals for MD3, bind-pose joints for MD5,
-      # and for both the skin and its _glow / _luma sidecar in every slot.
+      # and for both the skin, glow, normal and gloss maps in every slot.
       # -w as in the READMEs: the loaders pull in the whole engine header set.
       - name: Unit test MD3 and MD5 loaders
         run: |
@@ -287,6 +287,7 @@ jobs:
           for k in md3 md5; do
             nix develop --command sh -c "cc -o ${k}check \
               engine/tests/$k/${k}check.c engine/h2shared/${k}mesh.c \
+              engine/h2shared/gl_alias_skin.c \
               common/strlcpy.c common/qsnprint.c \
               -Iengine/hexen2 -Iengine/h2shared -Icommon \
               -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

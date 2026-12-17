@@ -10,8 +10,6 @@
 
 #include "quakedef.h"
 #include "gl_model.h"
-#include "img_load.h"
-#include "gl_shader.h"	/* gl_solid_white_texture, the missing-skin fallback */
 
 #define MD5_MAX_WEIGHTS	(MD5_MAX_VERTS * 16)	/* file-wide budget, including shared ranges */
 
@@ -537,82 +535,6 @@ static qboolean MD5_LoadAnim(const char *meshname, const boneinfo_t *bones,
 	return ok;
 }
 
-/* Resolve the mesh's `shader` string to a skin texture.  MD5 has no palette
- * concept, so this is the external-image path only -- a model with no
- * matching image on disk still loads and draws untextured rather than
- * failing. */
-static void MD5_LoadSkin(aliashdr_t *hdr, const char *modelname, const char *shader)
-{
-	char		stripped[MAX_QPATH];
-	char		*dot, *slash;
-	byte		*rgba;
-	int		w = 0, h = 0, i;
-	qboolean	has_alpha = false;
-	GLuint		tex, fbtex = 0;
-
-	q_strlcpy(stripped, shader, sizeof(stripped));
-
-	/* Exporters write the material path with whatever extension the source
-	 * art had.  IMG_LoadExternalTexture appends its own candidates, so
-	 * leaving one on produces "skin.tga.tga" and no hits. */
-	dot = strrchr(stripped, '.');
-	slash = strrchr(stripped, '/');
-	if (dot && (!slash || dot > slash))
-		*dot = '\0';
-
-	rgba = stripped[0] ? IMG_LoadExternalTexture(stripped, &w, &h, &has_alpha) : NULL;
-	if (rgba)
-	{
-		tex = GL_LoadTexture(stripped, rgba, w, h,
-		                     TEX_MIPMAP | TEX_RGBA | (has_alpha ? TEX_ALPHA : 0));
-		free(rgba);
-
-		/* The glow layer, as MD3_LoadSkin takes it: an RGBA skin has no
-		 * palette fullbrights to mask out, so it comes from the skin's
-		 * <skin>_glow / <skin>_luma sidecar or not at all.  R_DrawAliasModel's
-		 * fullbright pass draws it through GL_DrawAliasSkeletal like any
-		 * other alias glow.  Loaded whatever gl_fullbrights says, because
-		 * that pass tests it every frame and nothing reloads these skins
-		 * when it changes.  GitHub #492. */
-		{
-			imgreplace_t	glow;
-
-			if (IMG_LoadReplacementGlow(stripped, NULL, &glow))
-			{
-				char	fbname[MAX_QPATH];
-
-				q_snprintf(fbname, sizeof(fbname), "%s_fb", stripped);
-				fbtex = GL_LoadReplacement(fbname, &glow, TEX_MIPMAP | TEX_ALPHA);
-				IMG_FreeReplacement(&glow);
-			}
-		}
-	}
-	else
-	{
-		/* Fall back to the 1x1 white sentinel rather than leaving numskins
-		 * at 0.  The alias draw path binds gl_texturenum[skin][anim]
-		 * unconditionally, and a zero there is texture object 0 -- which a
-		 * core profile leaves undefined, so a missing skin would read as
-		 * black or garbage instead of as an obviously untextured model. */
-		Con_DPrintf("MD5: no skin image for %s (shader \"%s\")\n", modelname, shader);
-		tex = gl_solid_white_texture;
-	}
-
-	if (!tex)
-		return;
-
-	/* One skin, and the same texture in all four animation slots: the
-	 * alias draw path indexes gl_texturenum[skin][(int)(cl.time*10)&3]
-	 * unconditionally, so leaving slots 1..3 at zero would strobe the
-	 * model untextured three frames out of four. */
-	hdr->numskins = 1;
-	for (i = 0; i < 4; i++)
-	{
-		hdr->gl_texturenum[0][i] = tex;
-		hdr->gl_fb_texturenum[0][i] = fbtex;
-	}
-}
-
 /* Take the top-4 weights for a vertex by magnitude and pack into
  * iqmvert_t (idx[4], weight[4] normalized to sum 255).  When the vertex
  * has more than 4 influences, the truncated mass is redistributed across
@@ -1103,7 +1025,7 @@ aliashdr_t *MD5_LoadMesh(const char *name, const unsigned char *buffer, int size
 				MD5_IdentityMat3x4(poses[b].mat);
 	}
 
-	MD5_LoadSkin(hdr, name, shader);
+	Mod_LoadMeshSkin (hdr, name, shader);
 
 	/* Culling bounds.  The animated bounds from the .md5anim are the real
 	 * extent — a rest-pose box clips limbs out of view the moment the

@@ -596,6 +596,9 @@ void GL_AliasGPUMeshes_ContextLost (void);
 void GL_ReleaseAliasGPUMesh (int slot, int gen);	/* GitHub #387 */
 extern	aliashdr_t	*pheader;
 
+void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *gloss_out);
+void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
+
 /* MD5mesh skeletal model loader.  out_mins/out_maxs receive the union of the
  * sibling .md5anim's per-frame bounds, or an all-zero box when the model has
  * no animation (or the anim carried no bounds block) — the caller then falls

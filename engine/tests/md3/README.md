@@ -11,11 +11,9 @@ Tests for `engine/h2shared/md3mesh.c`, the .md3 parser.
 - **Normal byte order.** MD3 stores one little-endian short per vertex, low
   byte longitude, high byte latitude. The fixture's two surfaces carry
   different normals; read the bytes the wrong way and both come out `(0,0,1)`.
-- **Skin and glow.** No skin image gives the white sentinel and no glow; a
-  skin gives its texture; a skin with a `_glow` / `_luma` sidecar puts the
-  glow in all four `gl_fb_texturenum` slots, looked up from the skin path that
-  resolved. The image loaders are stubs, so this checks the wiring, not the
-  decode.
+- **Skin and sidecars.** All four slots must use the resolved skin's glow,
+  normal and gloss maps, including when only the model basename resolves.
+  Missing skins use white; disabling material maps leaves glow intact.
 - **Truncation.** The last case feeds the loader half the file and expects a
   refusal.
 
@@ -37,6 +35,7 @@ python3 engine/tests/md3/gen.py       # rewrites quad.md3 in place
 ```bash
 nix develop --command gcc -o /tmp/md3check \
     engine/tests/md3/md3check.c engine/h2shared/md3mesh.c \
+    engine/h2shared/gl_alias_skin.c \
     common/strlcpy.c common/qsnprint.c \
     -Iengine/hexen2 -Iengine/h2shared -Icommon \
     -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

@@ -704,6 +704,7 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_fog.c
     ${COMMONDIR}/gl_mesh.c
     ${COMMONDIR}/gl_model.c
+    ${COMMONDIR}/gl_alias_skin.c
     ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/md5mesh.c
     ${COMMONDIR}/md3mesh.c

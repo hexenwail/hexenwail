@@ -36,8 +36,6 @@
 
 #include "quakedef.h"
 #include "gl_model.h"
-#include "img_load.h"
-#include "gl_shader.h"	/* gl_solid_white_texture, the missing-skin fallback */
 
 #include <stdlib.h>
 #include <string.h>
@@ -46,8 +44,6 @@
  * format's, and a file inside them can still be far past what an aliashdr_t
  * or the alias draw path will carry. */
 #define MD3_LOAD_MAX_TRIS	(MD3_MAX_TRIANGLES * 4)
-
-static void MD3_LoadSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
 
 /* Does [ofs, ofs + bytes) lie inside a file of `size` bytes?  Written
  * as subtractions so a hostile offset near INT_MAX cannot wrap the
@@ -421,107 +417,11 @@ aliashdr_t *MD3_LoadMesh (const char *name, const byte *buffer, int size,
 		VectorCopy (maxs, out_maxs);
 	}
 
-	MD3_LoadSkin (ahdr, name, shadername);
+	Mod_LoadMeshSkin (ahdr, name, shadername);
 
 	Con_DPrintf ("MD3_LoadMesh: loaded %s (%d surfaces, %d verts, %d tris, %d frames, "
 		     "%d KB of poses)\n",
 		     name, numsurfaces, totalverts, totaltris, numframes,
 		     (numframes * poseverts * (int) sizeof(md3Vertex_t)) >> 10);
 	return ahdr;
-}
-
-/*
-=================
-MD3_LoadSkin
-
-MD5_LoadSkin in md5mesh.c is the sibling of this and deliberately not shared:
-an .md5mesh names its material and nothing else, while an .md3 has a second
-place to look -- the model's own path, which is where a converted model's
-texture usually sits when the shader field carries a Quake III material name
-this engine has no shader system to resolve.
-=================
-*/
-static void MD3_StripExtension (char *s)
-{
-	char	*dot = strrchr (s, '.');
-	char	*slash = strrchr (s, '/');
-
-	/* Only a real extension: a dot in a directory name is not one, and
-	 * IMG_LoadExternalTexture appends its own candidates -- leaving one on
-	 * asks for "skin.tga.tga" and gets no hits. */
-	if (dot && (!slash || dot > slash))
-		*dot = '\0';
-}
-
-static void MD3_LoadSkin (aliashdr_t *hdr, const char *modelname, const char *shader)
-{
-	char		path[MAX_QPATH];
-	byte		*rgba = NULL;
-	int		w = 0, h = 0, i;
-	qboolean	has_alpha = false;
-	GLuint		tex, fbtex = 0;
-
-	if (shader && shader[0])
-	{
-		q_strlcpy (path, shader, sizeof(path));
-		MD3_StripExtension (path);
-		rgba = IMG_LoadExternalTexture (path, &w, &h, &has_alpha);
-	}
-
-	if (!rgba)
-	{
-		q_strlcpy (path, modelname, sizeof(path));
-		MD3_StripExtension (path);
-		rgba = IMG_LoadExternalTexture (path, &w, &h, &has_alpha);
-	}
-
-	if (rgba)
-	{
-		tex = GL_LoadTexture (path, rgba, w, h,
-				      TEX_MIPMAP | TEX_RGBA | (has_alpha ? TEX_ALPHA : 0));
-		free (rgba);
-
-		/* An .md3 skin is RGBA, so there are no palette fullbrights to
-		 * mask out of it: the glow layer comes from the same <skin>_glow /
-		 * <skin>_luma sidecar a replaced .mdl skin takes, or not at all.
-		 * Loaded whatever gl_fullbrights says, because the draw passes
-		 * gate on it each frame and nothing reloads an .md3's skins when
-		 * it is toggled. */
-		{
-			imgreplace_t	glow;
-
-			if (IMG_LoadReplacementGlow (path, NULL, &glow))
-			{
-				char	fbname[MAX_QPATH];
-
-				q_snprintf (fbname, sizeof(fbname), "%s_fb", path);
-				fbtex = GL_LoadReplacement (fbname, &glow, TEX_MIPMAP | TEX_ALPHA);
-				IMG_FreeReplacement (&glow);
-			}
-		}
-	}
-	else
-	{
-		/* The white sentinel rather than numskins 0: the draw path binds
-		 * gl_texturenum[skin][anim] unconditionally and a zero there is
-		 * texture object 0, which a core profile leaves undefined -- so a
-		 * missing skin would read as black or as garbage instead of as an
-		 * obviously untextured model. */
-		Con_DPrintf ("MD3: no skin image for %s (shader \"%s\")\n",
-			     modelname, shader ? shader : "");
-		tex = gl_solid_white_texture;
-	}
-
-	if (!tex)
-		return;
-
-	/* The same texture in all four animation slots: the draw path indexes
-	 * gl_texturenum[skin][(int)(cl.time*10)&3] unconditionally, so leaving
-	 * 1..3 at zero would strobe the model untextured three frames in four. */
-	hdr->numskins = 1;
-	for (i = 0; i < 4; i++)
-	{
-		hdr->gl_texturenum[0][i] = tex;
-		hdr->gl_fb_texturenum[0][i] = fbtex;
-	}
 }
