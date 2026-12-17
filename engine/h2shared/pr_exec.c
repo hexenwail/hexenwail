@@ -150,10 +150,8 @@ static const char *pr_opnames[] =
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
 {
 	eval_t		*ptr, *a, *b, *c;
-#ifndef H2W
-	const qboolean	quake = progs && progs->crc == 5927;
-#else
-	const qboolean	quake = false;
+#ifdef H2W
+#define PR_InQuakeCode() false
 #endif
 	dstatement_t	*st;
 	dfunction_t	*f, *newf;
@@ -565,7 +563,7 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 		pr_argc = st->op - OP_CALL0;
 		/* Quake's compiler has already stored every argument in OFS_PARMn.
 		 * Hexen II passes the first two in b and c, even in v6 programs. */
-		if (!quake && pr_argc)
+		if (pr_argc && !PR_InQuakeCode ())
 		{
 			if (pr_argc >= 2)
 				VectorCopy(c->vector, G_VECTOR(OFS_PARM1));
@@ -596,6 +594,10 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 			break;
 		}
 		// Normal function
+#ifndef H2W
+		if (progs == pr_cross_image)
+			PR_CrossCall (a->function);
+#endif
 		st = &pr_statements[EnterFunction(newf)];
 		break;
 
@@ -623,7 +625,7 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 			PR_RunError("OP_STATE in client progs");
 		}
 		ed = PROG_TO_EDICT(*sv_globals.self);
-		ed->v.nextthink = *sv_globals.time + (quake ? 0.1 : HX_FRAME_TIME);
+		ed->v.nextthink = *sv_globals.time + (PR_InQuakeCode () ? 0.1 : HX_FRAME_TIME);
 		ed->v.frame = a->_float;
 		ed->v.think = b->function;
 		break;

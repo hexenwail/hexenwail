@@ -4297,6 +4297,14 @@ pub unsafe extern "C" fn FS_Init() {
         }
     }
     let maps = COM_CheckParm(c"-quakemaps".as_ptr());
+    if COM_CheckParm(c"-quakecross".as_ptr()) != 0 {
+        if maps == 0 {
+            Sys_Error(c"-quakecross requires -quakemaps <pak>".as_ptr());
+        }
+        if COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
+            Sys_Error(c"Choose either -quakecross or -quakeprogs".as_ptr());
+        }
+    }
     if maps == 0 && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
         Sys_Error(c"-quakeprogs requires -quakemaps <pak>".as_ptr());
     }
@@ -4863,7 +4871,9 @@ unsafe fn fs_load_pack_file(
     // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
     // result always fits.
     let mut numfiles: c_int = 0;
-    let native = maps_only && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0;
+    let native = maps_only
+        && (COM_CheckParm(c"-quakeprogs".as_ptr()) != 0
+            || COM_CheckParm(c"-quakecross".as_ptr()) != 0);
     for n in 0..numpackfiles as usize {
         let name = &info[n].name;
         let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);

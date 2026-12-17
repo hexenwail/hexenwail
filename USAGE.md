@@ -27,7 +27,13 @@ its `gfx/palette.lmp` for their textures. Hexen II models, HUD and native
 maps keep their own colors. By default E1M1 uses Hexen II archers and
 small red spiders in place of soldiers and dogs.
 
-For native soldiers and dogs, use
+For experimental crossover play with a Hexen II class and its own weapons,
+use `hexenwail -noportals -quakemaps /path/to/ID1/PAK0.PAK -quakecross +map e1m1`.
+This runs soldier and dog logic from a trusted Quake 1.06 shareware PAK.
+Weapon and ammunition pickups give class weapons and mana. This is a combat
+preview, not campaign or savegame support.
+
+For the Quake player with native soldiers and dogs, use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.
 This experimental mode runs the archive's QuakeC gamecode on its maps,
 so use a trusted Quake 1.06 shareware PAK. The HUD and network protocol

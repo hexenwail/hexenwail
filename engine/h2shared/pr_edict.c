@@ -51,6 +51,35 @@ static	ddef_t		*pr_globaldefs;
 dstatement_t	*pr_statements;
 float		*pr_globals;
 sv_globals_t	sv_globals;
+#ifndef H2W
+dprograms_t *pr_cross_image;
+static int pr_cross_first;
+
+qboolean PR_InQuakeCode (void)
+{
+	return progs && (progs->crc == 5927 ||
+		(progs == pr_cross_image && pr_xfunction &&
+		 pr_xfunction - pr_functions >= pr_cross_first));
+}
+
+/* H2's Killed leaves corpse handling to th_die. Quake's Killed would
+ * have disabled further damage before that callback. Without this,
+ * repeated hits during the death animation award experience again. */
+void PR_CrossCall (func_t target)
+{
+	edict_t *self;
+	eval_t *die;
+
+	if (target < pr_cross_first || PR_InQuakeCode ())
+		return;
+	self = PROG_TO_EDICT (*sv_globals.self);
+	if (self->v.health > 0 || !((int)self->v.flags & FL_MONSTER))
+		return;
+	die = GetEdictFieldValue (self, "th_die");
+	if (die && die->function == target)
+		self->v.takedamage = DAMAGE_NO;
+}
+#endif
 int		pr_edict_size;		/* in bytes */
 
 qboolean	is_progs_v6;
@@ -2911,6 +2940,31 @@ static void ED_TranslateQuakeSpawn (edict_t *ent)
 		}
 		return;
 	}
+	if (progs == pr_cross_image)
+	{
+		static const struct { const char *from, *to; } pickups[] = {
+			{ "weapon_supershotgun", "wp_weapon2" },
+			{ "weapon_nailgun", "wp_weapon3" },
+			{ "weapon_supernailgun", "wp_weapon3" },
+			{ "weapon_grenadelauncher", "wp_weapon4_head" },
+			{ "weapon_rocketlauncher", "wp_weapon4_staff" },
+			{ "item_shells", "item_mana_blue" },
+			{ "item_spikes", "item_mana_green" },
+			{ "item_rockets", "item_mana_both" },
+			{ "item_cells", "item_mana_both" }
+		};
+		size_t i;
+		for (i = 0; i < sizeof(pickups) / sizeof(pickups[0]); i++)
+			if (!strcmp (name, pickups[i].from))
+			{
+				ent->v.classname = PR_SetEngineString (pickups[i].to);
+				ent->v.spawnflags = (int)ent->v.spawnflags & ~255;
+				break;
+			}
+		if (!strncmp (name, "info_player_", 12))
+			ent->v.origin[2] -= 24;
+		return;
+	}
 	if (!strcmp(name, "monster_army"))
 		ent->v.classname = PR_SetEngineString("monster_archer");
 	else if (!strcmp(name, "monster_dog"))
@@ -3147,6 +3201,14 @@ void ED_LoadFromFile (const char *data)
 
 	// look for the spawn function
 		func = ED_FindFunction ( PR_GetString(ent->v.classname) );
+#ifndef H2W
+		/* Do not expose the appended Quake player or world functions
+		 * as map spawn entry points. */
+		if (progs == pr_cross_image && func && func - pr_functions >= pr_cross_first &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_army") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_dog"))
+			func = NULL;
+#endif
 
 		if (!func)
 		{
@@ -3158,6 +3220,19 @@ void ED_LoadFromFile (const char *data)
 
 		*sv_globals.self = EDICT_TO_PROG(ent);
 		PR_ExecuteProgram (func - pr_functions, PR_GetString(ent->v.classname));
+#ifndef H2W
+		if (progs == pr_cross_image && func - pr_functions >= pr_cross_first && !ent->free)
+		{
+			eval_t *kind = GetEdictFieldValue (ent, "thingtype");
+			eval_t *rank = GetEdictFieldValue (ent, "monsterclass");
+			if (kind)
+				kind->_float = 4; /* THINGTYPE_FLESH */
+			if (rank)
+				rank->_float = 1; /* CLASS_GRUNT */
+			ent->v.flags2 = (int)ent->v.flags2 | 8; /* FL_ALIVE */
+			ent->v.experience_value = ent->v.health;
+		}
+#endif
 		#ifdef H2W
 		SV_FlushSignon();
 		#endif
@@ -4279,13 +4354,14 @@ static dprograms_t *PR_LoadBundledImage (const char *path, int hunkmark)
 
 #ifndef H2W
 #include "pr_quake_abi.h"
+#include "pr_cross.h"
 
 static qboolean PR_UseQuakeProgs (void)
 {
 	char map[MAX_QPATH];
 	unsigned int id;
 
-	if (!COM_CheckParm("-quakeprogs"))
+	if (!COM_CheckParm("-quakeprogs") && !COM_CheckParm("-quakecross"))
 		return false;
 	q_snprintf (map, sizeof(map), "maps/%s.bsp", sv.name);
 	return FS_FileExists (map, &id) && id == 0;
@@ -4306,6 +4382,10 @@ void PR_LoadProgs (void)
 	sv_def_t	*def;
 #ifndef H2W
 	qboolean quake = PR_UseQuakeProgs ();
+	qboolean cross = quake && COM_CheckParm ("-quakecross");
+	pr_vmstate_t monster_vm;
+	sv_def_t *layout;
+	pr_cross_image = NULL;
 #endif
 	#if defined(H2W)
 	char		num[32];
@@ -4324,6 +4404,9 @@ void PR_LoadProgs (void)
 	SV_ClearPursuit (NULL);
 #endif
 
+#ifndef H2W
+load_image:
+#endif
 	progname = PR_GetProgFilename();
 	progs = NULL;
 #if !defined(H2W)
@@ -4640,6 +4723,9 @@ void PR_LoadProgs (void)
 
 	memset (&sv_globals, 0, sizeof(sv_globals));
 	pr_globals = (float *)((byte *)progs + progs->ofs_globals);
+#ifndef H2W
+	layout = def;
+#endif
 	for (; def && def->field; def++)
 		set_address (def, &G_FLOAT(def->offset));
 
@@ -4710,7 +4796,19 @@ void PR_LoadProgs (void)
 
 #ifndef H2W
 	if (quake)
+	{
 		PR_BindQuakeABI ();
+		if (cross)
+		{
+			/* Snapshot before loading H2. The second load owns the
+			 * known-string pool, server entry points and VM identity. */
+			PR_SaveVMState (&monster_vm);
+			quake = false;
+			goto load_image;
+		}
+	}
+	else if (cross)
+		PR_CrossLink (&monster_vm, layout);
 #endif
 	pr_edict_size = progs->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
 	// round off to next highest whole word address (esp for Alpha)

@@ -388,6 +388,12 @@ extern	qboolean	pr_trace;
 extern	dfunction_t	*pr_xfunction;
 extern	int		pr_xstatement;
 
+#ifndef H2W
+qboolean PR_InQuakeCode (void);
+extern dprograms_t *pr_cross_image;
+void PR_CrossCall (func_t target);
+#endif
+
 extern	unsigned short	pr_crc;
 
 #ifdef H2W
