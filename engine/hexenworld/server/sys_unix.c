@@ -26,9 +26,6 @@
 
 #include <errno.h>
 #include <unistd.h>
-#if DO_USERDIRS
-#include <pwd.h>
-#endif
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <dirent.h>
@@ -513,70 +510,6 @@ static int Sys_GetBasedir (char *argv0, char *dst, size_t dstsize)
 	return 0;
 }
 
-#if DO_USERDIRS
-static qboolean Sys_GetUserdirArgs (int argc, char **argv, char *dst, size_t dstsize)
-{
-	int i = 1;
-	for (; i < argc - 1; ++i)
-	{
-		if (strcmp(argv[i], "-userdir") == 0)
-		{
-			char *p = dst;
-			const char * arg = argv[i + 1];
-			const int n = (int)strlen(arg);
-			if (n < 1) Sys_Error("Bad argument to -userdir");
-			if (q_strlcpy(dst, arg, dstsize) >= dstsize)
-				Sys_Error ("Insufficient array size for userspace directory");
-			if (dst[n - 1] == '/') dst[n - 1] = 0;
-			if (*p == '/') p++;
-			for (; *p; p++) {
-				const char c = *p;
-				if (c == '/') {
-					*p = 0;
-					Sys_mkdir (dst, true);
-					*p = c;
-				}
-			}
-			return true;
-		}
-	}
-	return false;
-}
-
-static int Sys_GetUserdir (int argc, char **argv, char *dst, size_t dstsize)
-{
-	size_t		n;
-	const char	*home_dir = NULL;
-	struct passwd	*pwent;
-
-	if (Sys_GetUserdirArgs(argc, argv, dst, dstsize))
-		return 0;
-
-	pwent = getpwuid(getuid());
-	if (pwent == NULL)
-		perror("getpwuid");
-	else	home_dir = pwent->pw_dir;
-	if (home_dir == NULL)
-		home_dir = getenv("HOME");
-	if (home_dir == NULL)
-		return 1;
-
-/* what would be a maximum path for a file in the user's directory...
- * $HOME/AOT_USERDIR/game_dir/dirname1/dirname2/dirname3/filename.ext
- * still fits in the MAX_OSPATH == 256 definition, but just in case.
- */
-	n = strlen(home_dir) + strlen(AOT_USERDIR) + 50;
-	if (n >= dstsize)
-	{
-		Sys_Error ("%s: Insufficient bufsize %d. Need at least %d.",
-					__thisfunc__, (int)dstsize, (int)n);
-	}
-
-	q_snprintf (dst, dstsize, "%s/%s", home_dir, AOT_USERDIR);
-	return 0;
-}
-#endif	/* DO_USERDIRS */
-
 static void PrintVersion (void)
 {
 	Sys_Printf ("HexenWorld server %4.2f (%s)\n", ENGINE_VERSION, PLATFORM_STRING);
@@ -592,9 +525,6 @@ MAIN
 */
 static quakeparms_t	parms;
 static char	cwd[MAX_OSPATH];
-#if DO_USERDIRS
-static char	userdir[MAX_OSPATH];
-#endif
 
 int main (int argc, char **argv)
 {
@@ -635,11 +565,7 @@ int main (int argc, char **argv)
 		Sys_Error ("Couldn't determine current directory");
 
 #if DO_USERDIRS
-	memset (userdir, 0, sizeof(userdir));
-	if (Sys_GetUserdir(argc, argv, userdir, sizeof(userdir)) != 0)
-		Sys_Error ("Couldn't determine userspace directory");
-	Sys_mkdir(userdir, true);
-	parms.userdir = userdir;
+	parms.userdir = Sys_GetUserdir ();
 #endif
 
 	devlog = COM_CheckParm("-devlog");

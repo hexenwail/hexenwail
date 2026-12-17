@@ -147,7 +147,11 @@ directory outranks it. To use it from a checkout:
 ```sh
 nix build .#gamecode
 # An existing ~/.hexen2 wins; otherwise the XDG location is used.
-USERDIR=$([ -d ~/.hexen2 ] && echo ~/.hexen2 || echo "${XDG_DATA_HOME:-$HOME/.local/share}/hexen2")
+case ${XDG_DATA_HOME-} in
+  /*) USERDIR=$XDG_DATA_HOME/hexen2 ;;
+  *)  USERDIR=$HOME/.local/share/hexen2 ;;
+esac
+if [ -d ~/.hexen2 ]; then USERDIR=~/.hexen2; fi
 mkdir -p "$USERDIR/data1"
 cp result/share/hexenwail/data1/progs.dat  "$USERDIR/data1/"
 cp result/share/hexenwail/data1/progs2.dat "$USERDIR/data1/"
@@ -155,10 +159,9 @@ cp result/share/hexenwail/data1/progs2.dat "$USERDIR/data1/"
 
 The per-user data directory on Unix is `~/.hexen2` when that directory already
 exists, and otherwise `$XDG_DATA_HOME/hexen2` (`~/.local/share/hexen2` when the
-variable is unset), so an upgrade never moves anyone's files
-(`engine/h2shared/userdir.h :: SYS_USERDIR_UNIX` / `SYS_USERDIR_XDG`,
-`engine/hexen2/sys_unix.c`). `-userdir <path>` overrides both. Demo builds use
-`hexen2demo` in place of `hexen2` (same macros, demo `#ifdef`). The flatpak
+variable is unset, empty or relative), so an upgrade never moves anyone's files.
+Hexen II and the HexenWorld server use the same directory. `-userdir <path>`
+overrides both locations. Demo builds use `hexen2demo` in place of `hexen2`. The flatpak
 always uses `~/.hexen2`, which its manifest persists. Windows and OS/2 have no user
 directory — `engine/h2shared/sys.h :: DO_USERDIRS` is forced to 0 there — so on
 those a build-tree run needs the files beside the executable, in

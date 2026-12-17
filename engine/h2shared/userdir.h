@@ -1,4 +1,4 @@
-/* userdir.h -- arch specific user directory definitions
+/* userdir.h -- Unix user directory selection for Hexen II and HexenWorld
  *
  * Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
  *
@@ -55,6 +55,110 @@
 #define	USE_XDG_USERDIR		1
 #define	AOT_USERDIR_XDG		SYS_USERDIR_XDG
 #endif
+
+#if DO_USERDIRS
+#include <pwd.h>
+#include <unistd.h>
+
+/* XDG and explicit paths may have missing parents.  Sys_mkdir is single-level;
+ * leave the final error report to the caller's mkdir of the leaf. */
+static void Sys_MakeParentDirs (char *path)
+{
+	char	*p;
+
+	for (p = path + 1; *p; p++)
+	{
+		if (*p != '/')
+			continue;
+		*p = '\0';
+		Sys_mkdir (path, false);
+		*p = '/';
+	}
+}
+
+static void Sys_GetDefaultUserdir (char *dst, size_t dstsize)
+{
+	size_t		n;
+	const char	*home_dir = NULL;
+	const char	*base_dir, *sub_dir;
+	struct passwd	*pwent;
+#if defined(USE_XDG_USERDIR)
+	qboolean	using_xdg;
+#endif
+
+	pwent = getpwuid(getuid());
+	if (pwent == NULL)
+		perror("getpwuid");
+	else	home_dir = pwent->pw_dir;
+	if (home_dir == NULL)
+		home_dir = getenv("HOME");
+	if (home_dir == NULL)
+		Sys_Error ("Couldn't determine userspace directory");
+
+	base_dir = home_dir;
+	sub_dir = AOT_USERDIR;
+
+#if defined(USE_XDG_USERDIR)
+	/* All three programs must agree: creating the legacy directory on a
+	 * fresh account would hide the XDG install on the next launch. */
+	using_xdg = true;
+	if (strlen(home_dir) + strlen(AOT_USERDIR) + 2 <= dstsize)
+	{
+		q_snprintf (dst, dstsize, "%s/%s", home_dir, AOT_USERDIR);
+		using_xdg = Sys_FileType(dst) != FS_ENT_DIRECTORY;
+	}
+	if (using_xdg)
+	{
+		const char	*xdg = getenv("XDG_DATA_HOME");
+
+		/* The XDG spec ignores relative paths, including the empty string. */
+		if (xdg != NULL && xdg[0] == '/')
+		{
+			base_dir = xdg;
+			sub_dir = AOT_USERDIR_XDG;
+		}
+		else	sub_dir = ".local/share/" AOT_USERDIR_XDG;
+	}
+#endif
+
+	/* Reserve room for game_dir/dirname1/dirname2/dirname3/filename.ext. */
+	n = strlen(base_dir) + strlen(sub_dir) + 50;
+	if (n >= dstsize)
+		Sys_Error ("%s: Insufficient bufsize %d. Need at least %d.",
+					__thisfunc__, (int)dstsize, (int)n);
+
+	q_snprintf (dst, dstsize, "%s/%s", base_dir, sub_dir);
+#if defined(USE_XDG_USERDIR)
+	if (using_xdg)
+		Sys_MakeParentDirs (dst);
+#endif
+}
+
+/* Called after main sets host_parms, so COM_CheckParm already sees argv.
+ * -userdir overrides both the passwd home and XDG, with no suffix added. */
+static const char *Sys_GetUserdir (void)
+{
+	static char	dst[MAX_OSPATH];
+	int		parm = COM_CheckParm ("-userdir");
+
+	if (parm != 0)
+	{
+		const char	*path = (parm < com_argc - 1) ? com_argv[parm + 1] : NULL;
+
+		if (path == NULL || path[0] == '\0' || path[0] == '-')
+			Sys_Error ("-userdir requires a directory path");
+		if (strlen(path) + 50 >= sizeof(dst))
+			Sys_Error ("-userdir path is too long (max %d)", (int)(sizeof(dst) - 50));
+
+		q_snprintf (dst, sizeof(dst), "%s", path);
+		Sys_MakeParentDirs (dst);
+	}
+	else	Sys_GetDefaultUserdir (dst, sizeof(dst));
+
+	Sys_mkdir (dst, true);
+	return dst;
+}
+#endif	/* DO_USERDIRS */
 
 #endif	/* __USERDIR_H */
 

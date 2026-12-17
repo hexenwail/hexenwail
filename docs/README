@@ -151,11 +151,13 @@ connect to a Hexenwail server, start with "-protocol 18".
 
 1.6 Game Saves and Configuration
 
-On Linux a fresh install stores these under $XDG_DATA_HOME/hexen2
-(~/.local/share/hexen2 by default).  An existing ~/.hexen2 takes precedence;
-nothing is migrated.  Windows uses the game directory.
+On Linux, Hexen II and the HexenWorld server share the same user directory.
+A fresh install uses $XDG_DATA_HOME/hexen2 (~/.local/share/hexen2 if the
+variable is unset, empty or relative).  An existing ~/.hexen2 takes
+precedence; nothing is migrated.  Windows uses the game directory.
   Hexen II:       <userdir>/data1
   Mission Pack:   <userdir>/portals
+  HexenWorld:     <userdir>/hw
   Demo:           ~/.hexen2demo or $XDG_DATA_HOME/hexen2demo
 
 -userdir DIR overrides all of that and is used verbatim.  It is the only way
