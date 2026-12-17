@@ -188,27 +188,16 @@ void mflame_burn(void)
 }
 
 
-void SpawnMummyFlame(void)
+entity MummyFlameAt(vector spot)
 {
 	entity new;
 	float chance;
-
-	traceline(self.origin,self.origin - '0 0 600',TRUE,self);
-
-	if (trace_fraction==1)
-		return;
-
-	if(pointcontents(trace_endpos)==CONTENT_WATER)
-	{
-		remove(self);
-		return;
-	}
 
 	new = spawn();
 
 	CreateEntityNew(new,ENT_MUMMY_FIRE,"models/mumshot.mdl",SUB_Null);
 
-	setorigin(new, trace_endpos);
+	setorigin(new, spot);
 	new.owner = self.owner;
 	new.pain_finished = 0;
 	new.drawflags=MLS_ABSLIGHT;
@@ -228,6 +217,25 @@ void SpawnMummyFlame(void)
 	thinktime new : HX_FRAME_TIME;
 
 	new.touch = mflame_burn;
+	return new;
+}
+
+void SpawnMummyFlame(void)
+{
+	entity new;
+
+	traceline(self.origin,self.origin - '0 0 600',TRUE,self);
+
+	if (trace_fraction==1)
+		return;
+
+	if(pointcontents(trace_endpos)==CONTENT_WATER)
+	{
+		remove(self);
+		return;
+	}
+
+	new = MummyFlameAt(trace_endpos);
 
 	if(self.classname=="circfire")
 	{
@@ -258,6 +266,14 @@ void mumshot_gone(void)
 	if (other.health)
 	{
 		damg = 15 + random() * 10;
+		// The missile stops at the player's edge, up to another trail
+		// interval beyond the last flame. Finish on the floor under them.
+		if (other.classname == "player")
+		{
+			traceline(other.origin + '0 0 8', other.origin - '0 0 16', TRUE, self);
+			if (!trace_startsolid && trace_fraction < 1 && pointcontents(trace_endpos) != CONTENT_WATER)
+				MummyFlameAt(trace_endpos);
+		}
 		T_Damage (other, self, self.owner, damg);
 	}
 
