@@ -52,6 +52,7 @@ extern const int	color_offsets[MAX_PLAYER_CLASS];
 /* Renderer-policy cvars shared with the WebGL2 build (r_soft_web.c). */
 extern cvar_t	gl_missile_glows;
 extern cvar_t	gl_torch_dlight;
+extern cvar_t	r_dlight_model_list;
 extern cvar_t	gl_flashintensity;
 extern cvar_t	gl_extra_dynamic_lights;
 extern cvar_t	r_scale;

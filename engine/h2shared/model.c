@@ -28,6 +28,7 @@
 #include "hwal.h"
 #include "r_local.h"	/* MAXALIASVERTS, ALIAS_BASE_SIZE_RATIO */
 #include "mod_placeholder.h"
+#include "mod_alias_glow.h"
 
 /* gl_model.h's alias caps, mirrored: this loader must refuse the same
  * models the GL one does, or a map/model that is safe on one renderer
@@ -2716,6 +2717,7 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 	}
 
 	mod->type = mod_alias;
+	Mod_SetAliasModelExtraFlags (mod);
 	Mod_SaveAliasModelDefaults (mod);
 
 // FIXME: do this right
@@ -3000,6 +3002,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 	}
 
 	mod->type = mod_alias;
+	Mod_SetAliasModelExtraFlags (mod);
 	Mod_SaveAliasModelDefaults (mod);
 
 // FIXME: do this right
@@ -3240,6 +3243,8 @@ static void Mod_Print (void)
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
 	{
 		MOD_Printf (FH, "%4i (%8p): %s", i, mod->cache.data, mod->name);
+		if (mod->type == mod_alias && (mod->ex_flags & XF_TORCH_GLOW))
+			MOD_Printf (FH, " TORCH_GLOW");
 		if (mod->needload & NL_UNREFERENCED)
 			MOD_Printf (FH, " (!R)");
 		if (mod->needload & NL_NEEDS_LOADED)
