@@ -647,10 +647,8 @@ int NET_SendMessage (qsocket_t *sock, sizebuf_t *data)
 ==================
 NET_MaxUnreliableMessage
 
-The datagram driver copies straight into a fixed MAX_DATAGRAM packet buffer
-(Datagram_SendUnreliableMessage), with the only bounds check compiled out of
-release builds, so anything larger corrupts memory rather than failing.  The
-loop driver hands the message to the client in place and has the full
+Datagram_SendUnreliableMessage rejects payloads larger than MAX_DATAGRAM.
+The loop driver hands the message to the client in place and has the full
 NET_MAXMESSAGE.  Callers that build an unreliable message must size their
 sizebuf by this rather than by the buffer they happen to have on the stack.
 ==================

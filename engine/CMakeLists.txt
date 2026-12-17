@@ -1071,7 +1071,7 @@ if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
 endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan pmovetst)
 endif()
 set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
@@ -1092,12 +1092,14 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # callback and SV_Edicts.  hwsv's SV_Init is HexenWorld's own, sv_main_hw's
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
+# The datagram data path is shared by all H2 land drivers, including Winsock.
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dgrm_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
 # through SV_Error, which hwsv alone defines (#455).
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
-    info_str huffman net_udp_hw net_chan world_trace_hw)
+    info_str huffman net_udp_hw net_chan pmovetst world_trace_hw)
 # HexenWorld's server entity updates, what was hexenworld/server/sv_ents.c
 # (#469 slice G).  G1: the fat PVS and the packed missile and raven updates.
 # G2: the packet entity delta encoding.  G3: the inventory update.  G4: the
@@ -1342,7 +1344,7 @@ if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     set(HW_CLIENT_NET_SOURCES
         ${ENGINE_TOP}/hexen2/cl_hw.c
         ${ENGINE_TOP}/hexenworld/shared/pmove.c
-        ${ENGINE_TOP}/hexenworld/shared/pmovetst.c
+        ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
     )
     # net_udp.c and net_chan.c are not compiled here: HexenWorld's transport
     # and its channel layer are ported.  The transport's C-visible storage and
@@ -1763,7 +1765,7 @@ else()
         # forwarded from the Rust modules by engine/rust/net_udp_hw_target.c
         # and engine/rust/net_chan_target.c.
         ${HW_TOP}/shared/pmove.c
-        ${HW_TOP}/shared/pmovetst.c
+        ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
         # the server proper
         ${HW_TOP}/server/sv_effect.c
         ${HW_TOP}/server/sv_ccmds.c
