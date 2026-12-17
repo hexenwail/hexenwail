@@ -404,6 +404,18 @@ void GL_ImmVertex3f (float x, float y, float z)
 	v->color[3] = imm_cur_color[3];
 }
 
+/* Liquid callers supply grey intensity and alpha. The reflection variants
+ * read those from RA, leaving GB for a third UV pair without widening every
+ * immediate vertex or disturbing the current colour. */
+void GL_ImmWaterVertex (float x, float y, float z, float s, float t)
+{
+	if (imm_count >= GL_IMM_MAX_VERTS)
+		return;
+	GL_ImmVertex3f (x, y, z);
+	imm_buffer[imm_count - 1].color[1] = s;
+	imm_buffer[imm_count - 1].color[2] = t;
+}
+
 void GL_ImmVertex2f (float x, float y)
 {
 	GL_ImmVertex3f(x, y, 0.0f);

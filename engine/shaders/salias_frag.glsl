@@ -101,8 +101,11 @@ FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 FRAG_TEX(6) uniform sampler2D u_chrometex;
 #endif
 
+#ifdef WATER_REFLECTION
+FRAG_TEX(6) uniform sampler2D u_watertex;
+#endif
 #ifdef OIT
-#ifdef TEXEFF
+#if defined(TEXEFF) || defined(WATER_REFLECTION)
 #define OIT_TEX0 7
 #else
 #define OIT_TEX0 6
@@ -118,7 +121,7 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "material.inc"
 #ifndef GL_ES
-#ifdef TEXEFF
+#if defined(TEXEFF) || defined(WATER_REFLECTION)
 #define LIGHTGRID_SSBO_SLOT 8
 #else
 #define LIGHTGRID_SSBO_SLOT 7
@@ -151,6 +154,11 @@ void main() {
 #else
     vec4 tex = texture(u_texture0, uv);
 #endif
+#ifdef WATER_REFLECTION
+    /* Unlit liquid, same GL_ImmWaterVertex packing as sworld_frag. */
+    vec3 reflection = texture(u_watertex, v_color.gb).rgb;
+    vec4 color = tex * v_color.rrra;
+#else
 #ifndef GL_ES
     vec3 lit = v_color.rgb;
     if (v_dlightscale > 0.0) lit = ClusteredAliasDlight(lit, v_eyepos, v_dlightscale);
@@ -159,6 +167,7 @@ void main() {
     /* Exactly the desktop arm with the grid off, so the tiers stay provably
      * identical when the path is not in use. */
     vec4 color = tex * v_color;
+#endif
 #endif
     /* Material maps on the skin (uhexen2-4kcb).  Uniform-static branch, so a
      * model with no _norm/_bump/_gloss sidecar -- or r_materialmaps 0, or any
@@ -212,6 +221,9 @@ void main() {
     /* Added rather than multiplied, and after the alpha test, exactly where
      * sworld_frag adds its own.  uhexen2-4kcb. */
     color.rgb += matspec;
+#ifdef WATER_REFLECTION
+    color.rgb *= 1.0 + reflection;
+#endif
 #ifdef TEXEFF
     /* jsHexen2's chrome pass blended its map over the finished model at
      * 2 * strength (DST_COLOR, SRC_COLOR), so it multiplies everything the

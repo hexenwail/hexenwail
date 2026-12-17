@@ -71,6 +71,10 @@ typedef enum {
 	RPROG_PARTICLE_GPU,
 	RPROG_ALIAS_INSTANCED,
 	RPROG_ALIAS_INSTANCED_NP,
+	RPROG_WORLD_WATER,		/* TextEff/Shinywater on lit and unlit liquids */
+	RPROG_ALIAS_WATER,
+	RPROG_WORLD_WATER_OIT,
+	RPROG_ALIAS_WATER_OIT,
 	RPROG_WORLD_TEXEFF,		/* jsHexen2 TextEff shine / overlay / chrome twins (#809): */
 	RPROG_WORLD_OPAQUE_TEXEFF,	/* "#define TEXEFF 1" on both stages, picked only while */
 	RPROG_ALIAS_TEXEFF,		/* an effect is on, so off draws master's programs */

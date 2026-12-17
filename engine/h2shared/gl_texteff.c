@@ -33,6 +33,7 @@ cvar_t	r_caustics_texture = {"r_caustics_texture", "1", CVAR_ARCHIVE};
 cvar_t	r_detail = {"r_detail", "0", CVAR_ARCHIVE};
 cvar_t	r_detail_scale = {"r_detail_scale", "8", CVAR_ARCHIVE};
 cvar_t	r_detail_alpha = {"r_detail_alpha", "0.5", CVAR_ARCHIVE};
+static cvar_t	r_water_reflection = {"r_water_reflection", "0", CVAR_ARCHIVE};
 /* Image crosshair: the TextEff/crossNN to draw, -1 for the built-in one.
  * Size multiplies the image's own pixel size, on the crosshair canvas
  * (so scr_crosshairscale applies on top). */
@@ -105,6 +106,7 @@ static cvar_t	alias_gl_causticalpha = {"gl_causticalpha", "0.35", CVAR_NONE};
 static cvar_t	alias_gl_detailtexture = {"gl_detailtexture", "0", CVAR_NONE};
 static cvar_t	alias_gl_detailscale = {"gl_detailscale", "8", CVAR_NONE};
 static cvar_t	alias_gl_detailalpha = {"gl_detailalpha", "0.5", CVAR_NONE};
+static cvar_t	alias_gl_water_reflection = {"gl_water_reflection", "0", CVAR_NONE};
 static cvar_t	alias_crosshairtype = {"crosshairtype", "-1", CVAR_NONE};
 static cvar_t	alias_crosshairsize = {"crosshairsize", "1", CVAR_NONE};
 static cvar_t	alias_crosshairalpha = {"crosshairalpha", "1", CVAR_NONE};
@@ -187,6 +189,7 @@ static GLuint	cur_caustic, cur_detail;
  * texeff_loaded has bit (1 << map) set for each one present. */
 static GLuint		texeff_map[TEXEFF_MAP_COUNT];
 static unsigned int	texeff_loaded;
+static float		water_motion[3];
 
 /* The chrome of the alias entity being drawn, set by R_TextEff_SetAliasChrome
  * around its draw and read by every alias-family flush through
@@ -346,7 +349,7 @@ void R_TextEff_Apply (void)
 	/* Statics are counted before this runs, and these sit above them.
 	 * Print the counts where a field tester's `developer 1` log has them. */
 	Con_DPrintf ("TextEff: %d caustic frames, %s, %d crosshairs, %d blood screens, "
-		     "%d of %d shine/overlay/chrome maps\n",
+		     "%d of %d shine/overlay/chrome/water maps\n",
 		     caust_count, detail_tex ? "detail texture" : "no detail texture",
 		     cross_count, blood_count, R_TextEff_MapCount (), TEXEFF_MAP_COUNT);
 }
@@ -377,10 +380,11 @@ static void R_TextEff_Status_f (void)
 		    r_detail.integer ? "on" : "off",
 		    cross_count, crosshair_image.integer,
 		    blood_count, r_bloodscreen.integer ? "on" : "off");
-	Con_Printf ("TextEff: %d of %d shine/overlay/chrome maps (r_shiny %s, r_rusty %s, r_chrome %s)\n",
+	Con_Printf ("TextEff: %d of %d shine/overlay/chrome/water maps (r_shiny %s, r_rusty %s, r_chrome %s, r_water_reflection %s)\n",
 		    R_TextEff_MapCount (), TEXEFF_MAP_COUNT,
 		    r_shiny.integer ? "on" : "off", r_rusty.integer ? "on" : "off",
-		    r_chrome.integer ? "on" : "off");
+		    r_chrome.integer ? "on" : "off",
+		    !texeff_map[TEXEFF_MAP_SHINYWATER] ? "map missing" : r_water_reflection.integer ? "on" : "off");
 }
 
 void R_TextEff_Init (void)
@@ -389,6 +393,7 @@ void R_TextEff_Init (void)
 	Cvar_RegisterVariable (&r_detail);
 	Cvar_RegisterVariable (&r_detail_scale);
 	Cvar_RegisterVariable (&r_detail_alpha);
+	Cvar_RegisterVariable (&r_water_reflection);
 	Cvar_RegisterVariable (&crosshair_image);
 	Cvar_RegisterVariable (&crosshair_image_size);
 	Cvar_RegisterVariable (&crosshair_image_alpha);
@@ -398,6 +403,7 @@ void R_TextEff_Init (void)
 	Cvar_RegisterAlias (&alias_gl_detailtexture, &r_detail);
 	Cvar_RegisterAlias (&alias_gl_detailscale, &r_detail_scale);
 	Cvar_RegisterAlias (&alias_gl_detailalpha, &r_detail_alpha);
+	Cvar_RegisterAlias (&alias_gl_water_reflection, &r_water_reflection);
 	Cvar_RegisterAlias (&alias_crosshairtype, &crosshair_image);
 	Cvar_RegisterAlias (&alias_crosshairsize, &crosshair_image_size);
 	Cvar_RegisterAlias (&alias_crosshairalpha, &crosshair_image_alpha);
@@ -456,6 +462,8 @@ void R_TextEff_InitProgram (GLuint program)
 	R_ProgramSamplerUnit (program, loc, "u_shinytex", TEXEFF_SHINY_TMU);
 	loc = R_ProgramSamplerLoc (program, "u_rustytex");
 	R_ProgramSamplerUnit (program, loc, "u_rustytex", TEXEFF_RUSTY_TMU);
+	loc = R_ProgramSamplerLoc (program, "u_watertex");
+	R_ProgramSamplerUnit (program, loc, "u_watertex", TEXEFF_RUSTY_TMU);
 	loc = R_ProgramSamplerLoc (program, "u_chrometex");
 	R_ProgramSamplerUnit (program, loc, "u_chrometex", TEXEFF_SHINY_TMU);
 }
@@ -473,9 +481,27 @@ static float R_TextEff_Clamp (float v, float lo, float hi, float fallback)
 	return v;
 }
 
+const float *R_TextEff_BindWater (void)
+{
+	if (!r_water_reflection.integer || !texeff_map[TEXEFF_MAP_SHINYWATER])
+		return NULL;
+	R_BindTextureSlot (TEXEFF_RUSTY_TMU, texeff_map[TEXEFF_MAP_SHINYWATER]);
+	return water_motion;
+}
+
 void R_TextEff_SetupFrame (double time)
 {
 	float	strength;
+
+	/* jeank's jsHexen2 1.21.01, gl_bump.c: EmitWaterPolysReflection.
+	 * Wall clock, independent of the liquid warp speed. Drop whole repeats
+	 * before interpolation to retain precision on the ES tier. */
+	if (r_water_reflection.integer && texeff_map[TEXEFF_MAP_SHINYWATER])
+	{
+		water_motion[0] = 1.0 + 0.05 * sin (realtime);
+		water_motion[1] = 1.0 + 0.05 * cos (realtime);
+		water_motion[2] = fmod (realtime * 0.01, 1.0);
+	}
 
 	cur_caustic = (r_caustics_texture.integer && caust_count > 0)
 		    ? caust_tex[TextEff_CausticFrame (time, caust_count)] : 0;
@@ -490,7 +516,7 @@ void R_TextEff_SetupFrame (double time)
 	 * a shine or overlay map can be drawn, master's pair otherwise. */
 	{
 		qboolean world = (r_shiny.integer || r_rusty.integer) &&
-				 (texeff_loaded & ~((1u << TEXEFF_MAP_SHINYMODEL) | (1u << TEXEFF_MAP_SHINYMODEL2)));
+				 (texeff_loaded & ((1u << TEXEFF_MAP_SHINYMODEL) - 1));
 		qboolean chrome = r_chrome.integer &&
 				  (texeff_loaded & ((1u << TEXEFF_MAP_SHINYMODEL) | (1u << TEXEFF_MAP_SHINYMODEL2)));
 

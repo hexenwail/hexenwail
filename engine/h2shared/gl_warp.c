@@ -24,6 +24,7 @@
 #include "gl_vbo.h"
 #include "gl_postprocess.h"
 #include "gl_uniforms.h"	/* R_SetWorldLiquid */
+#include "texteff.h"
 #include "gl_sky.h"	/* R_InitSkyReplacement */
 #include "img_load.h"
 #include "gl_texteff.h"	/* R_TextEff_BindWorldClass (#809) */
@@ -374,6 +375,7 @@ void EmitWaterPolys (msurface_t *fa)
 	 * by the lightmap it names. */
 	qboolean	lit = R_LitWaterSurface (fa);
 	const glprogram_t *prog;
+	const float	*motion;
 
 	if (lit)
 	{
@@ -382,6 +384,18 @@ void EmitWaterPolys (msurface_t *fa)
 	}
 	else
 		prog = OIT_InPass() ? &gl_shader_alias_oit : &gl_shader_alias;
+
+	motion = R_TextEff_BindWater ();
+	if (motion)
+	{
+		const glprogram_t *water = lit
+			? (OIT_InPass() ? &gl_shader_world_water_oit : &gl_shader_world_water)
+			: (OIT_InPass() ? &gl_shader_alias_water_oit : &gl_shader_alias_water);
+		if (water->program)
+			prog = water;
+		else
+			motion = NULL;
+	}
 
 	if (ripple < 0) ripple = 0;
 	else if (ripple > 10) ripple = 10;
@@ -441,7 +455,20 @@ void EmitWaterPolys (msurface_t *fa)
 				 * water, not the light falling on it. */
 				if (lit)
 					GL_ImmLMCoord2f (v[5], v[6]);
-				GL_ImmVertex3f (v[0], v[1], nz);
+				if (motion)
+				{
+					/* Shinywater uses the same projection as chrome,
+					 * but (1 + Ry, 1 - Rz) at the unrippled vertex
+					 * and a separately animated scale on each axis. */
+					static const float zero[2] = {0, 0};
+					float uv[2];
+
+					TextEff_ChromeUV (r_refdef.vieworg, v, fa->plane->normal, 2.0f, zero, uv);
+					GL_ImmWaterVertex (v[0], v[1], nz, uv[0] * motion[0] + motion[2],
+							   uv[1] * motion[1] + motion[2]);
+				}
+				else
+					GL_ImmVertex3f (v[0], v[1], nz);
 			}
 		}
 	}

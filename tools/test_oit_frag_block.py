@@ -294,7 +294,7 @@ if oit_users < 5:
     errors.append(f"only {oit_users} functions pick an OIT program; the scan is broken")
 
 # ------------------------------------------------------------ the shader files
-ARM = re.compile(r'#ifdef OIT\s*\n\s*(?:#ifdef TEXEFF\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n\s*)?'
+ARM = re.compile(r'#ifdef OIT\s*\n\s*(?:#if[^\n]+\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n\s*)?'
                  r'#define OIT_TEX0 \d+\s*\n\s*(?:#endif\s*\n\s*)?#define OIT_UBO (\d+)\s*\n\s*'
                  r'#include "oit\.inc"\s*\n\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n')
 
@@ -326,20 +326,26 @@ for st in STAGES:
                       "#include \"oit.inc\"`")
         continue
     code = strip_glsl(text)
-    # Use the active sampler declarations, not a count of both arms.
-    # Chrome adds a sampler before the four moment targets. World OIT
-    # still has no TextEff variant (it already needs 15 of 16 slots).
-    for chrome in ((False, True) if st == "salias_frag.glsl" else (False,)):
+    # Only one extra sampler fits before the four moment targets on lit water.
+    effects = [None]
+    if st == "salias_frag.glsl":
+        effects.append("TEXEFF")
+    if st in ("salias_frag.glsl", "sworld_frag.glsl"):
+        effects.append("WATER_REFLECTION")
+    for effect in effects:
         macros = {"OIT": "1", "VULKAN": "1"}
-        if chrome:
-            macros["TEXEFF"] = "1"
+        if effect:
+            macros[effect] = "1"
         lines = []
         preprocess(SH / st, macros, lines)
         tex = [int(x) for x in re.findall(r"\bFRAG_TEX\((\d+)\)", "\n".join(lines))]
         if tex != list(range(len(tex))):
-            errors.append(f"{st} (chrome={chrome}): FRAG_TEX must be 0..n-1 in order, is {tex}")
+            errors.append(f"{st} ({effect}): FRAG_TEX must be 0..n-1 in order, is {tex}")
+        if effect == "WATER_REFLECTION" and ("u_watertex" not in "\n".join(lines) or
+                                             macros.get("LIGHTGRID_SSBO_SLOT") != str(len(tex) + 1)):
+            errors.append(f"{st}: water must bind its map and advance the light grid past it")
         if macros.get("OIT_TEX0") != str(len(tex)):
-            errors.append(f"{st} (chrome={chrome}): OIT_TEX0 is {macros.get('OIT_TEX0')}, "
+            errors.append(f"{st} ({effect}): OIT_TEX0 is {macros.get('OIT_TEX0')}, "
                           f"the stage declares {len(tex)} samplers")
     # The stage's own fragment blocks; oit.inc's is FRAG_UBO(OIT_UBO), which
     # this does not match.
@@ -466,7 +472,7 @@ for m in ROW.finditer(sc):
 builds = {}
 for m in re.finditer(r"GL_InitOITProgramSplit\s*\(&(\w+), (RPROG_\w+)\);", sc):
     builds[m.group(2)] = (m.group(1), at[sc.count("\n", 0, m.start())])
-expected = {"RPROG_WORLD_OIT", "RPROG_PARTICLE_OIT"}
+expected = {"RPROG_WORLD_OIT", "RPROG_WORLD_WATER_OIT", "RPROG_PARTICLE_OIT"}
 for family in ("alias", "skeletal"):
     expected.update("RPROG_" + name.upper() for name in model_program_builds(family) if name.endswith("_oit"))
 if set(twins) != expected:

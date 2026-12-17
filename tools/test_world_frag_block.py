@@ -267,6 +267,8 @@ for f in FRAGS:
     if loose:
         errors.append(f"{f}.glsl declares loose non-opaque uniforms {loose}")
     samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
+    # Only the liquid variants have this sampler; test_oit_frag_block checks their layout.
+    samplers = [s for s in samplers if s[2] != "u_watertex"]
     if [int(b) for b, _, _ in samplers] != list(range(len(samplers))):
         errors.append(f"{f}.glsl: FRAG_TEX bindings must be 0..n-1 in set 2, in order: {samplers}")
     # The light buffer follows the sampled textures and u_lightgrid, a
@@ -279,7 +281,8 @@ for f in FRAGS:
     # The colour output: sworld_frag's is the #else arm of the oit.inc include
     # its OIT twin takes (#450 W3; tools/test_oit_frag_block.py pins the arm),
     # the opaque twin, which has no OIT twin, declares it plainly.
-    arm = re.search(r'#ifdef OIT\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
+    arm = re.search(r'#ifdef OIT\s*\n\s*#ifdef WATER_REFLECTION\s*\n\s*#define OIT_TEX0 12\s*\n\s*#else\s*\n'
+                    r'\s*#define OIT_TEX0 11\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                     r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', text)
     if f == "sworld_frag" and not arm:
         errors.append("sworld_frag.glsl: the colour output must be the #else arm of `#ifdef OIT ... "

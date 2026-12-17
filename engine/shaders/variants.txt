@@ -34,6 +34,12 @@
 # enumerate, and on any line here the C cannot request.  Desktop GL only: the
 # GLES/WebGL2 tier never runs SDL_GPU.  GitHub #340 (P-1b).
 
+# TextEff/Shinywater on unlit (alias) and lightmapped (world) liquids.
+variant salias.frag        water     WATER_REFLECTION=1
+variant salias.frag        water_oit WATER_REFLECTION=1 OIT=1
+variant sworld.frag        water     WATER_REFLECTION=1
+variant sworld.frag        water_oit WATER_REFLECTION=1 OIT=1
+
 # Affine texture mapping (r_softemu, uhexen2-ktjv): alias_np, skeletal_np and
 # alias_instanced_np, each in salias_frag; alias_np_oit and skeletal_np_oit
 # are the OIT twins of the first two.  gl_shader.c.

@@ -83,6 +83,7 @@ EXPECT = {
     "gl_detailtexture": "r_detail",
     "gl_detailscale": "r_detail_scale",
     "gl_detailalpha": "r_detail_alpha",
+    "gl_water_reflection": "r_water_reflection",
     "crosshairtype": "crosshair_image",
     "crosshairsize": "crosshair_image_size",
     "crosshairalpha": "crosshair_image_alpha",

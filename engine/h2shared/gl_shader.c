@@ -87,6 +87,8 @@ GLuint		gl_solid_white_texture;
 
 /* OIT variants of translucent shaders */
 glprogram_t	gl_shader_world_oit;
+glprogram_t	gl_shader_world_water, gl_shader_world_water_oit;
+glprogram_t	gl_shader_alias_water, gl_shader_alias_water_oit;
 glprogram_t	gl_shader_alias_oit;
 glprogram_t	gl_shader_alias_np_oit;
 glprogram_t	gl_shader_skeletal_np_oit;
@@ -376,6 +378,7 @@ static void GL_InitProgramUniforms (glprogram_t *p)
  * the affine (NOPERSP) twins of the alias family, and the OIT twins'
  * fragment stage (see GL_InitOITProgramSplit). */
 #define GLSL_NOPERSP	"#define NOPERSP 1\n"
+#define GLSL_WATER	"#define WATER_REFLECTION 1\n"
 #define GLSL_OIT_TWIN	"#define OIT 1\n"
 /* The jsHexen2 TextEff twins (#809): the shine and overlay on the world
  * stages, the chrome on the alias ones.  Every #809 statement, varying and
@@ -483,6 +486,12 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_WORLD_OPAQUE] = { "world_opaque", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
 		{ GLSL_WORLD_FRAG_HEADER, sworld_opaque_frag, "sworld_opaque.frag" } } },
+	[RPROG_WORLD_WATER] = { "world_water", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
+		{ GLSL_WORLD_FRAG_HEADER GLSL_WATER, sworld_frag, "sworld_water.frag" } } },
+	[RPROG_ALIAS_WATER] = { "alias_water", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, salias_vert, "salias.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_WATER, salias_frag, "salias_water.frag" } } },
 	[RPROG_ALIAS] = { "alias", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, salias_vert, "salias.vert" },
 		{ GLSL_ALIAS_FRAG_HEADER, salias_frag, "salias.frag" } } },
@@ -545,6 +554,12 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_SKELETAL_NP_TEXEFF] = { "skeletal_np_texeff", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER GLSL_NOPERSP GLSL_TEXEFF, sskeletal_vert, "sskeletal_np_texeff.vert" },
 		{ GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP GLSL_TEXEFF, salias_frag, "salias_np_texeff.frag" } } },
+	[RPROG_WORLD_WATER_OIT] = { "world_water_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
+		{ GLSL_WORLD_FRAG_HEADER GLSL_WATER GLSL_OIT_TWIN, sworld_frag, "sworld_water_oit.frag" } } },
+	[RPROG_ALIAS_WATER_OIT] = { "alias_water_oit", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, salias_vert, "salias.vert" },
+		{ GLSL_ALIAS_FRAG_HEADER GLSL_WATER GLSL_OIT_TWIN, salias_frag, "salias_water_oit.frag" } } },
 	[RPROG_WORLD_OIT] = { "world_oit", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" },
 		{ GLSL_WORLD_FRAG_HEADER GLSL_OIT_TWIN, sworld_frag, "sworld_oit.frag" } } },
@@ -1031,6 +1046,8 @@ void GL_Shaders_Init (void)
 	GL_InitProgramSplit(&gl_shader_flat, RPROG_FLAT);
 	/* All three stages are files (#450, world slices W1 and W2). */
 	GL_InitProgramSplit(&gl_shader_world, RPROG_WORLD);
+	GL_InitProgramSplit(&gl_shader_world_water, RPROG_WORLD_WATER);
+	GL_InitProgramSplit(&gl_shader_alias_water, RPROG_ALIAS_WATER);
 	GL_InitProgramSplit(&gl_shader_world_opaque, RPROG_WORLD_OPAQUE);
 	/* Both stages are files (#450, alias slices S1 and S2). */
 	GL_InitProgramSplit(&gl_shader_alias, RPROG_ALIAS);
@@ -1156,6 +1173,8 @@ void GL_Shaders_Init (void)
 	 * there and could not have.  uhexen2-ha7n. */
 #ifndef USE_GLES
 	GL_InitOITProgramSplit(&gl_shader_world_oit, RPROG_WORLD_OIT);
+	GL_InitOITProgramSplit(&gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT);
+	GL_InitOITProgramSplit(&gl_shader_alias_water_oit, RPROG_ALIAS_WATER_OIT);
 	GL_InitOITProgramSplit(&gl_shader_alias_oit, RPROG_ALIAS_OIT);
 	GL_InitOITProgramSplit(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT);
 	GL_InitOITProgramSplit(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT);
@@ -1226,6 +1245,8 @@ void GL_Shaders_Shutdown (void)
 		&gl_shader_particle_gpu.base,
 		&gl_shader_alias_np, &gl_shader_skeletal_np,
 		&gl_shader_world_oit, &gl_shader_alias_oit, &gl_shader_skeletal_oit,
+		&gl_shader_world_water, &gl_shader_alias_water,
+		&gl_shader_world_water_oit, &gl_shader_alias_water_oit,
 		&gl_shader_alias_np_oit, &gl_shader_skeletal_np_oit,
 		&gl_shader_particle_oit,
 		&gl_shader_world_texeff, &gl_shader_world_opaque_texeff,

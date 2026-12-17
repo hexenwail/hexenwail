@@ -51,6 +51,7 @@ void	R_MultiDrawElements (GLenum mode, const GLsizei *counts, GLenum type,
 #endif
 void	GL_ImmBegin (void);
 void	GL_ImmVertex3f (float x, float y, float z);
+void	GL_ImmWaterVertex (float x, float y, float z, float s, float t);
 void	GL_ImmVertex2f (float x, float y);
 void	GL_ImmTexCoord2f (float s, float t);
 void	GL_ImmLMCoord2f (float s, float t);

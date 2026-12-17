@@ -160,7 +160,7 @@ static const char *const texeff_map_names[TEXEFF_MAP_COUNT] = {
 	"rustmetal", "rustmetal2",
 	"crackstone", "crackstone2", "crackstone3",
 	"scratchglass", "scratchglass2",
-	"shinymodel", "shinymodel2"
+	"shinymodel", "shinymodel2", "shinywater"
 };
 
 const char *TextEff_MapName (int map)

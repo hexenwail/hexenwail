@@ -413,6 +413,7 @@ static void TestSurfaceRules (void)
 	CHECK (!strcmp (TextEff_MapName (TEXEFF_MAP_SHINY), "shiny") &&
 	       !strcmp (TextEff_MapName (TEXEFF_MAP_SCRATCHGLASS2), "scratchglass2") &&
 	       !strcmp (TextEff_MapName (TEXEFF_MAP_SHINYMODEL2), "shinymodel2") &&
+	       !strcmp (TextEff_MapName (TEXEFF_MAP_SHINYWATER), "shinywater") &&
 	       TextEff_MapName (TEXEFF_MAP_COUNT) == NULL && TextEff_MapName (-1) == NULL,
 	       "map names are jsHexen2's TextEff/ lookups");
 }
