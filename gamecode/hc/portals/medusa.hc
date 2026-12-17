@@ -549,17 +549,19 @@ void MedusaHeadDying () [++ 46 .. 105]
 		return;
 	}
 
-	// Hexenwail: bounce physics stops the head only on a floor (normal z
-	// above 0.7).  In a crease of two steep faces it never lands, and it
-	// spun through these frames forever.  A cycle is 3 s and the highest
-	// throw lands in about 3; after two cycles still moving, stop it where
-	// it is.
-	if(self.velocity=='0 0 0')
-		self.cnt=0;
-	else if(cycle_wrapped)
+	// [2026-12-16] A head wedged between steep faces can keep its speed without going
+	// anywhere. Give it two full cycles (60 frames each) within 4 units of one spot.
+	// Check every frame so a long low-gravity throw can't use up the timeout in flight.
+	if(self.velocity!='0 0 0')
 	{
-		self.cnt+=1;
-		if(self.cnt>=2)
+		if(!self.cnt||vlen(self.origin-self.pos1)>4)
+		{
+			self.pos1=self.origin;
+			self.cnt=2*60;
+		}
+		else
+			self.cnt-=1;
+		if(!self.cnt)
 		{
 			self.velocity='0 0 0';
 			self.avelocity='0 0 0';
@@ -569,6 +571,7 @@ void MedusaHeadDying () [++ 46 .. 105]
 
 	if(self.velocity=='0 0 0')
 	{
+		self.cnt=0;
 		if(self.size!='6 6 6')
 			setsize (self, '-3 -3 -3', '3 3 3');
 		if(!self.aflag)

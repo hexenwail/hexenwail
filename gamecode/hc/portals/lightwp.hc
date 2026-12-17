@@ -252,7 +252,8 @@ vector org, tospot;//,fire_vec;
 float damg,damg_thresh, zap_count,fov_check;
 entity loser, lastloser,firstloser;
 
-	if(self.attack_finished>time)
+	// [2026-12-17] Komi - Four 50 ms steps can round just short of the 200 ms cooldown.
+	if(self.attack_finished>time+0.001)
 		return;
 	self.greenmana-=2;
 	self.bluemana-=2;
@@ -354,17 +355,7 @@ void jsp_tempestcharge (void)
 //void()lightning_to_power;
 void lightning_fire_normal (void)
 {
-// [2026-06-12] jsH2+ charge-per-ball (user design). The mechanism, code-proven: th_weapon
-// runs on the player's 20Hz anim clock (HX_FRAME_TIME thinks in player_*.hc), BUT W_Attack
-// re-enters Suc_Litn_Fire every server frame while button0 is held and attack_finished has
-// elapsed, and that called this function DIRECTLY - so the first windup advanced at think
-// rate PLUS frame rate (~0.15s total, framerate-bound since retail: the first ball always
-// read as instant). Post-shot windups ran at honest 20Hz (the visible replay players saw).
-// Now: the Suc_Litn_Fire re-entry guard leaves the think chain as the only driver - one
-// frame per think, an even charge at any framerate.
-// [2026-11-14] jsH2+ no slower gate on top of the think: a 0.07s gate checked on 0.05s thinks steps every 0.1s, and the lerp stalls between steps.
-// [2026-11-15] jsH2+ [JSH2 REDESIGN] jsp_tempestcharge on: release before frame 12 cancels, and fully charged + refire pending holds the pose at $normal12.
-// Off is Raven's: a release fires anyway, and a full charge waiting out attack_finished plays Raven's $fidle loop (weaponframe_cnt set), which the guard lets work.
+// [2026-12-17] Komi - Only the optional charge cancels on release and holds the fully charged pose until the next shot.
 float charge;
 	charge = cvar("jsp_tempestcharge");
 	if(self.weaponframe_cnt)
@@ -508,12 +499,18 @@ void lightning_fire_power (void)
 		lightning_ready_power();
 	else
 	{
-		if(!self.weaponframe_cnt)
-			shebitch_chain_lightning_strike();
-		self.weaponframe_cnt+=1;
-		if(self.weaponframe_cnt==4)
-			self.weaponframe_cnt=0;
+		// [2026-12-17] Komi - The strike already owns the cooldown, so a missed deadline must not cost four more frames.
+		shebitch_chain_lightning_strike();
 	}
+}
+
+// [2026-12-17] Komi - Raven stepped the initial held windup twice per tick, while taps and the recovery between shots kept the normal animation pace.
+float TempestWindupInterval ()
+{
+	if(self.button0 && self.attack_finished<=time && !self.weaponframe_cnt && !cvar("jsp_tempestcharge"))
+		if(self.weaponframe<$normal12 || self.weaponframe>$normal16)
+			return 1 / 144;
+	return 0;
 }
 
 void() Suc_Litn_Fire =
@@ -525,9 +522,12 @@ void() Suc_Litn_Fire =
 		return;
 	self.weaponframe_cnt=FALSE;
 	if(self.artifact_active&ART_TOMEOFPOWER)
+	{
 		lightning_fire_power();
-	else
-		self.th_weapon=lightning_fire_normal;	// [2026-11-14] jsH2+ the think below takes the first step, so the first charge frame lasts a whole think, not one server frame
+		thinktime self : HX_FRAME_TIME;
+		return;
+	}
+	self.th_weapon=lightning_fire_normal;
 
 	thinktime self : 0;
 };

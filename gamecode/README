@@ -48,6 +48,19 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for 4e7dd19 (the 2026-12-17 sync), with jsHexen2-hcc 1.0.6:
+- Upstream's win32 hcc.exe (v1.0.6, verified as below, Wine 11) produced
+  1052448 bytes, sha256
+  41276b1c454ed52169c10d3ddb81516d693211746966a73d7dbaa908776c3eb0.
+  The Linux build must match those bytes and the same 511 named fields.
+- Against af9be56, tools/progs_audit.py reports 2073 shared functions,
+  25 added, none removed.  fangel_fly takes a second argument; 39 of the
+  1968 shared code functions differ.  pursue_enemy and fly_toward are
+  alternate declarations of builtin 67, not new builtin numbers.
+- Globals 12747 -> 12866.  All 106 saved globals keep their names and
+  types; tornado_chains_checked is a new saved float.  The entity layout
+  is unchanged (392 words).
+
 Re-audit for af9be56 (the 2026-12-14 sync), with jsHexen2-hcc 1.0.6:
 - Same bytes as upstream's own build: our Linux jsHexen2-hcc 1.0.6 and
   upstream's win32 hcc.exe 1.0.6 (as below, under Wine 11) compile
@@ -207,6 +220,39 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-17 [jsHexen2-progs af9be56..4e7dd19]:
+- Synced h2 and portals to KoMiKoZa/jsHexen2-progs main.  The variant
+  ships the same commit unmodified.  No change to hw or siege.
+- 21c03d7, d43168a, 7ff8290: vertical lifts and pressure plates no longer
+  nudge their loads east.  Frozen riders still get their thaw timer
+  refreshed.  Grounded step monsters no longer inflict impact damage from
+  stale flight velocity, without losing real landings.
+- bc57e72, d0f564e, merged in 5ecc5fc: keep our point-sized Medusa head
+  in flight.  Stop a spinning head only after two cycles within four
+  units of one spot, not on a long throw in low gravity.
+- a5dff93, 390ca8c, df50f77, ae73a26: archers move past blocked shots
+  and resume pursuit after a pause, werecats check headroom before
+  standing and Nightmare Eidolon can transform under continuous fire.
+  h2 uses its own ArcherCheckAttack; its second image omits archers.
+- 12f6a5e, b748cc3, 9aeb5ff, 562ad42, b0156c9: ported the optional
+  ground pursuit, stair and Eidolon detours, imp dives and angel steering,
+  including h2's separate ai2.hc.  Hexenwail has Raven's movetogoal,
+  not jsHexen2's extended builtin 67.  Keep upstream's capability checks
+  and classic movement here; do not offer an ineffective switch.
+- e537687, 9b7b1f3, 5a91351, 3bfa095, 4745483: staff animation timing
+  no longer depends on input frequency.  Preserve the tomed Meteor's
+  recovery across redraws and clear saved fire input.  A ready weapon
+  stays ready on load; interrupted attacks still redraw.  Tempest Staff
+  and Demoness weapon handling are portals only.
+- 161aa55, d4426fd, c0d6f45, 7d0e269, ed2f1f2: sweep tornado passengers
+  through clear space, convert old passenger chains on load, restore the
+  timed hold and prevent repeated shoves.  h2 uses the funnel's pos1 in
+  place of init_org.  Smart Tornado (jsp_tornado) is opt-in; off retains
+  each campaign's classic targeting.
+- README only, no code to port: d64dd6d, 962e740, 582857f, c133e37,
+  69b3f25, a1359a0, ffae8a1, c74b8f9, b57ba3d, 5668599, 9d046ef,
+  f9db5df, beefa93, e50731e, 28ceab2, 4e7dd19.
 
 2026-12-15 [Discord report, the Medusa's head stuck spinning]:
 - A decapitated or gibbed Medusa's head could stay stuck in a wall or on a

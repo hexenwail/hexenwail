@@ -377,7 +377,19 @@ void imp_pick_up (void)
 	self.enemy.flags(+)FL_FLY;
 }
 
-void imp_set_speeds ()
+// [2026-12-17] Komi - Keep pickups, escorts and underwater movement on their scripted paths.
+float imp_can_steer ()
+{
+	if(self.attack_state!=AS_STRAIGHT || self.enemy==world || self.goalentity!=self.enemy)
+		return FALSE;
+	if(self.enemy==self.controller || self.spawnflags&PICKUP || !(self.enemy.flags2&FL_ALIVE))
+		return FALSE;
+	if(pointcontents(self.origin+self.view_ofs)==CONTENT_WATER)
+		return FALSE;
+	return cvar("pr_flymovement");
+}
+
+float imp_set_speeds ()
 {
 float anglediff,dist;
 	if(pointcontents(self.origin+self.view_ofs)==CONTENT_WATER)
@@ -400,6 +412,7 @@ float anglediff,dist;
 		if(self.search_time<time&&self.goalentity==self.enemy&&self.trigger_field.classname=="waypoint")
 			self.goalentity=self.trigger_field;
 		self.level*=4;
+		return FALSE;
 	}
 	else
 	{
@@ -407,6 +420,7 @@ float anglediff,dist;
 		self.goalentity=self.enemy;
 	    self.wallspot=(self.enemy.absmin+self.enemy.absmax)*0.5;
 	}
+	return TRUE;
 }
 
 float imp_check_too_close ()
@@ -430,7 +444,8 @@ float enemy_zdiff,enemy_hdist;
 
 void imp_move ()
 {
-float too_close;
+float too_close, seen;
+vector destination;
 	if((self.skin==3&&self.enemy==self.controller&&vlen(self.enemy.origin-self.origin)<128)||(self.goalentity==world||self.enemy==world))
 	{
 		self.think=self.th_stand;
@@ -449,11 +464,20 @@ float too_close;
 	else
 		ai_face();
 
-	imp_set_speeds();
+	seen=imp_set_speeds();
 
 	if(self.attack_state==AS_FERRY)
 	{
 		imp_ferry();
+		return;
+	}
+
+	// [2026-12-17] Komi - Aim for the original 30-40 unit cruising band without stacking extra height steps or random sideways impulses.
+	if(seen && !too_close && self.speed>0 && imp_can_steer())
+	{
+		destination=self.enemy.origin+'0 0 35';
+		fly_toward(self.speed,self.enemy,destination);
+		MonsterCheckContents();
 		return;
 	}
 
@@ -539,6 +563,18 @@ float imp_new_action ()
 float too_close;
 	enemy_vis=visible(self.enemy);
 	too_close=imp_check_too_close();
+	// [2026-12-17] Komi - Separate approach and hover distances keep a small player movement from reversing the decision every wing beat.
+	if(enemy_vis && !too_close && imp_can_steer())
+	{
+		if(self.think==imp_fly && vlen(self.origin-self.enemy.origin)<128)
+			self.think=imp_hover;
+		else if(self.think==imp_hover && vlen(self.origin-self.enemy.origin)>176)
+			self.think=imp_fly;
+		else
+			return FALSE;
+		thinktime self : 0;
+		return TRUE;
+	}
 	if((random()<0.7&&self.enemy.flags2&FL_ALIVE)||!enemy_vis||too_close||self.attack_state==AS_FERRY)
 	{
 		if(self.think!=imp_fly&&self.enemy!=world)
@@ -822,24 +858,91 @@ void imp_abort_swoop () [++ $swpout1 .. $swpout15]
 	}
 }
 
+// [2026-12-17] Komi - The charge counter is nonnegative until damage is resolved, then records which pullout to resume after a save.
+float IMP_CHARGE_CANCELED = -1;
+float IMP_CHARGE_HIT = -2;
+
+float imp_clear_pullout (vector vel)
+{
+	tracearea(self.origin,self.origin+vel*HX_FRAME_TIME,self.mins,self.maxs,FALSE,self);
+	return (trace_fraction==1 && !trace_startsolid && !trace_allsolid);
+}
+
+// [2026-12-17] Komi - Back away along the attack heading as the wings open, easing to a hover with room for a ranged attack.
+void imp_lift_away ()
+{
+vector retreat;
+float remaining;
+	remaining=$swpend15 - self.frame;
+	makevectors('0 1 0'*self.angles_y);
+	retreat=v_forward*(-18*remaining);
+	retreat_z=14*remaining;
+	if(!imp_clear_pullout(retreat))
+	{
+		// [2026-12-17] Komi - A low ceiling still allows backing away and a wall still allows climbing.
+		retreat_z=0;
+		if(!imp_clear_pullout(retreat))
+		{
+			retreat='0 0 1'*(14*remaining);
+			if(!imp_clear_pullout(retreat))
+				retreat='0 0 0';
+		}
+	}
+	self.velocity=retreat;
+}
+
 void imp_swoop_end () [++ $swpend1 .. $swpend15]
 {
 	check_pos_enemy();
 	self.flags (-) FL_ONGROUND;
 
-	// swoop him back up and slow down his forward velocity (xy)
-	self.velocity_z += 15;
-	self.velocity_x /= 1.2;
-	self.velocity_y /= 1.2;
+	// [2026-12-17] Komi - A canceled charge shares the saved pullout animation but needs braking instead of the lift after a hit.
+	if(self.count==IMP_CHARGE_CANCELED)
+	{
+		self.velocity_x*=0.5;
+		self.velocity_y*=0.5;
+		self.velocity_z*=0.9;
+	}
+	else if(self.count==IMP_CHARGE_HIT)
+		imp_lift_away();
+	else
+	{
+		self.velocity_z += 15;
+		self.velocity_x /= 1.2;
+		self.velocity_y /= 1.2;
+	}
 
 	if (self.frame == $swpend15)
 	{	// Finished swooping
 		self.attack_finished=time + 1;
 		self.velocity = '0 0 0';
 		self.yaw_speed = 8;
-		self.think=imp_hover;
+		if(self.count==IMP_CHARGE_CANCELED)
+		{
+			self.count=0;
+			self.think=imp_fly;
+		}
+		else
+		{
+			if(self.count==IMP_CHARGE_HIT)
+				self.count=0;
+			self.think=imp_hover;
+		}
 		thinktime self : 0;
 	}
+}
+
+// [2026-12-17] Komi - Use the pullout poses for a canceled charge so a level windup does not immediately play backward.
+void imp_break_charge ()
+{
+	if(cvar("pr_flymovement"))
+	{
+		self.touch=SUB_Null;
+		self.count=IMP_CHARGE_CANCELED;
+		imp_swoop_end();
+	}
+	else
+		imp_abort_swoop();
 }
 
 void imp_swoop_charge () [++ $swpcyc1 .. $swpcyc4]
@@ -855,7 +958,7 @@ vector dir,destiny,org;
 	if(self.enemy.last_attack>time - 1 &&fov(self,self.enemy,45))
 	{
 		self.velocity_z+=150;
-		imp_abort_swoop();
+		imp_break_charge();
 	}
 	else if(enemy_vis&&enemy_infront&&enemy_range<2000)
 	{
@@ -868,11 +971,11 @@ vector dir,destiny,org;
 		if (self.flags & FL_ONGROUND || self.count > 30)
 		{  // Didn't hit our target, so go back up
 			self.flags (-) FL_ONGROUND;
-			imp_abort_swoop();
+			imp_break_charge();
 		}
 	}
 	else
-		imp_abort_swoop();
+		imp_break_charge();
 }
 
 void imp_enter_swoop () [++ $swoop1 .. $swoop20]
@@ -883,6 +986,10 @@ vector vec,org;
 	{
 		self.yaw_speed=15;
 		self.count=140;
+		// [2026-12-17] Komi - During a high dive the unused wing-beat field tracks animation time independently of the attack frames.
+		self.level=0;
+		if(self.absmin_z-self.enemy.absmax_z>100 && cvar("pr_flymovement"))
+			self.level=$swoop1;
 		self.touch = imp_touch;
 		self.velocity = '0 0 0';
 
@@ -893,6 +1000,12 @@ vector vec,org;
 	}
 
 	ai_face();
+	if(self.level>=$swoop1 && self.level<=$swoop17)
+	{
+		self.frame=self.level;
+		if(self.frame>$swoop13)
+			self.frame=$swoop13;
+	}
 	self.count *= 1.15;
 
 	if (self.frame >= $swoop12)
@@ -922,6 +1035,21 @@ vector vec,org;
 			self.frame = $swoop14;
 			self.count = 280;
 		}
+	}
+
+	// [2026-12-17] Komi - Spread the wing tuck over the descent without delaying the plunge, enabling an early hit or accelerating the charge.
+	if(self.level>=$swoop1 && self.level<=$swoop17)
+	{
+		if(self.frame<=$swoop12)
+		{
+			self.frame=$swoop1 + floor((self.level - $swoop1)*0.75);
+			if(self.frame>$swoop12)
+				self.frame=$swoop12;
+			if(self.level<$swoop17)
+				self.level+=1;
+		}
+		else
+			self.level=0;
 	}
 
 	if(self.frame==$swoop20)
@@ -1027,7 +1155,15 @@ vector punch,dir;
 			self.pain_finished=-666;
 			self.think=self.th_pain;
 		}
-		self.velocity=other.velocity;//??
+		// [2026-12-17] Komi - Only a completed hit on a creature starts the retreat, after damage, knockback and view punch use the incoming speed.
+		if(self.think==imp_swoop_end && other.takedamage && other.flags&(FL_CLIENT|FL_MONSTER) &&
+			!(self.spawnflags&PICKUP) && pointcontents(self.origin+self.view_ofs)!=CONTENT_WATER && cvar("pr_flymovement"))
+		{
+			self.count=IMP_CHARGE_HIT;
+			self.velocity='0 0 0';
+		}
+		else
+			self.velocity=other.velocity;
 	}
 	else if(vlen(self.velocity)>300)
 		sound (self, CHAN_WEAPON, "imp/swoophit.wav", 1, ATTN_NORM);

@@ -119,6 +119,29 @@ void ai_face()
 	ChangeYaw();
 }
 
+// [2026-12-16] Komi - [JSH2 REDESIGN] Keep authored movement and every one-argument movetogoal call on the classic path.
+string jsp_monstermovement (void)
+{
+	return "Advanced Monster Movement|Ground monsters turn smoothly and look for stairs. Imps and fallen angels steer around obstacles in flight. Eidolon can detour around pillars. Off restores classic pursuit.";
+}
+
+// Both images chase enemies, but only progs.dat has the werecats' second run cycle.
+void ai_pursue(float dist, float running)
+{
+	if (self.enemy != world && self.goalentity == self.enemy && dist > 0)
+	if (running && self.movetype == MOVETYPE_STEP)
+	if (!self.attack_state || self.attack_state == AS_STRAIGHT)
+	if ((self.flags & FL_ONGROUND) && !(self.flags & (FL_FLY | FL_SWIM | FL_PARTIALGROUND)))
+	if ((self.enemy.flags2 & FL_ALIVE) && cvar("pr_monstermovement"))
+	{
+		if (enemy_vis)
+			pursue_enemy(dist, self.enemy);
+		else
+			pursue_enemy(dist, world);
+		return;
+	}
+	movetogoal(dist);
+}
 
 /*
  * ai_charge() -- The monster is in a melee attack, so get as close as

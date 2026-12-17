@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Options > Game > jsHexen2 Progs: a Preset row, then one row per jsp_* switch
-(GitHub #731), the built-in eight and any the loaded game code defines (#754).
+(GitHub #731), the built-ins and any the loaded game code defines (#754).
 
 jsHexen2-progs' optional redesigns are jsp_* cvars that pr_edict.c registers
 and the progs reads with cvar().  The submenu leads with a Preset row (Raven
@@ -8,8 +8,8 @@ and the progs reads with cvar().  The submenu leads with a Preset row (Raven
 else, always derived from the switches), lists one on/off row per switch and,
 as jsHexen2's own engine does, offers a switch only where the loaded progs
 defines a marker function of the same name (PR_GamecodeDefines).  A progs can
-define markers past the eight; PR_LoadProgs registers those as archived cvars
-from a fixed pool (PR_ScanJspSwitches), and the menu lists them after the eight.
+define more markers; PR_LoadProgs registers those as archived cvars from a
+fixed pool (PR_ScanJspSwitches), and the menu lists them after the built-ins.
 
 Compiles the real jsp_rows table and every M_Jsp_* function, M_Menu_Jsp_f,
 M_DrawRowNote, M_Menu_Game_f, the Game menu's enum and M_Game_Key out of
@@ -51,7 +51,7 @@ cvar.c does and record what is drawn, and checks:
     value for each pool switch set non-zero or defined this session, nothing
     for the others, and hides the pool from Cvar_WriteVariables until
     PR_WriteJspSwitchesDone;
-  * the cap: 32 switches in all, the eight included; the rest are not
+  * the cap: 32 switches in all, the built-ins included; the rest are not
     registered and the console says so once; Full and Classic still work
     with all 32 bits of the mask in use.
 
@@ -60,7 +60,7 @@ and, as source checks:
   * the table's cvars are exactly the jsp_* cvars pr_edict.c registers, each
     once, so a switch added there without a row fails here;
   * every row's cvar has a marker function in gamecode/hc/portals (the tree
-    that carries all eight), so a row cannot name a switch no progs defines;
+    that carries all built-ins), so a row cannot name a switch no progs defines;
   * labels fit the 14-column label field, notes M_ROWNOTE_MAX, and the
     longest preset name ends inside the 320-unit canvas;
   * the Game menu draws the row, and M_Draw and M_Keydown dispatch m_jshexen2;
@@ -94,7 +94,8 @@ PRESET_X = 132		# where M_Jsp_Draw prints the preset's name
 
 # The maintainer's decision (2026-12-12): five on, three off.
 DEFAULTS = {"jsp_baglist": 0, "jsp_golembox": 0, "jsp_hammerreturn": 1, "jsp_levelup": 1,
-            "jsp_loosedrops": 0, "jsp_swimstrokes": 1, "jsp_tempestcharge": 1, "jsp_torchblaze": 1}
+            "jsp_loosedrops": 0, "jsp_swimstrokes": 1, "jsp_tempestcharge": 1,
+            "jsp_torchblaze": 1, "jsp_tornado": 0}
 
 
 def function_body(src, name):
@@ -358,6 +359,7 @@ static void draw (void)
 }
 #define ROWY(i) (92 + 8*(i))
 #define SW(s) ((s) + 1)		/* switch s's row */
+#define SWITCH_Y(s) ROWY (SW (s) - jsp_top)
 #define SHOWN (JSP_ITEMS < JSP_VISIBLE ? JSP_ITEMS : JSP_VISIBLE)
 #define STATUS (at (-1, ROWY (SHOWN)))
 #define NOTE (at (-1, ROWY (SHOWN + 1)))
@@ -436,21 +438,30 @@ int main (void)
 	if (!streq (at (76, ROWY (JSP_PRESET)), M_JSP_PRESET_LABEL)) FAIL ("Preset label not drawn");
 	if (!streq (PRESET, "Custom")) FAIL ("defaults read \"%s\", not Custom", PRESET ? PRESET : "(none)");
 	if (!streq (NOTE, jsp_preset_notes[JSP_CUSTOM]) || !streq (NOTE2, M_JSP_PRESET_NOTE2)) FAIL ("Preset notes");
-	/* nine rows: no scrolling, nothing drawn in the arrow or bar columns */
-	if (chars_in_column (52) || chars_in_column (308)) FAIL ("scroll arrows or bar with nine rows");
-	if (jsp_top != 0) FAIL ("scrolled with nine rows");
+	if (jsp_top != 0) FAIL ("scrolled away from Preset");
+	if (char_at (52, ROWY (JSP_VISIBLE - 1)) != 129) FAIL ("no arrow for the remaining switches");
 
 	/* Enter: Custom -> Classic -> Full -> Custom, the mix restored */
 	M_Jsp_Key (K_ENTER);
 	draw ();
 	if (mix_now () != 0 || !streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("Classic does not set every switch 0 (%#x, %s)", mix_now (), PRESET);
 	for (s = 0; s < JSP_SWITCHES; s++)
-		if (check_at (ROWY (SW (s))) != 0) FAIL ("switch %d checkbox not off under Classic", s);
+	{
+		jsp_cursor = SW (s);
+		draw ();
+		if (check_at (SWITCH_Y (s)) != 0) FAIL ("switch %d checkbox not off under Classic", s);
+	}
+	jsp_cursor = JSP_PRESET;
 	M_Jsp_Key (K_ENTER);
 	draw ();
 	if (mix_now () != JSP_ALL || !streq (PRESET, "Full")) FAIL ("Full does not set every switch 1");
 	for (s = 0; s < JSP_SWITCHES; s++)
-		if (check_at (ROWY (SW (s))) != 1) FAIL ("switch %d checkbox not on under Full", s);
+	{
+		jsp_cursor = SW (s);
+		draw ();
+		if (check_at (SWITCH_Y (s)) != 1) FAIL ("switch %d checkbox not on under Full", s);
+	}
+	jsp_cursor = JSP_PRESET;
 	M_Jsp_Key (K_ENTER);
 	draw ();
 	if (mix_now () != defaults_mix || !streq (PRESET, "Custom")) FAIL ("Custom does not restore the mix (%#x)", mix_now ());
@@ -468,6 +479,7 @@ int main (void)
 		set_mix (JSP_ALL);
 		jsp_cursor = SW (s);
 		M_Jsp_Key (K_ENTER);
+		jsp_cursor = JSP_PRESET;
 		draw ();
 		if (mix_now () != (JSP_ALL & ~(1u << s)) || !streq (PRESET, "Custom")) FAIL ("switch %d off from Full does not read Custom", s);
 		jsp_cursor = JSP_PRESET;
@@ -479,10 +491,13 @@ int main (void)
 		set_mix (0);
 		jsp_cursor = SW (s);
 		M_Jsp_Key (K_RIGHTARROW);
+		jsp_cursor = JSP_PRESET;
 		draw ();
 		if (!streq (PRESET, "Custom")) FAIL ("switch %d on from Classic does not read Custom", s);
 		/* and back again reads Classic */
+		jsp_cursor = SW (s);
 		M_Jsp_Key (K_LEFTARROW);
+		jsp_cursor = JSP_PRESET;
 		draw ();
 		if (!streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("switch %d back off does not read Classic", s);
 	}
@@ -515,14 +530,14 @@ int main (void)
 				if (cvars[j] != &owned && cvars[j]->value != (cvars[j] == must_find (jsp_rows[s].cvar)))
 					FAIL ("switch %d key %d: %s is %g", s, keys[k], cvars[j]->name, cvars[j]->value);
 			draw ();
-			if (check_at (ROWY (SW (s))) != 1) FAIL ("switch %d: checkbox does not show it on", s);
+			if (check_at (SWITCH_Y (s)) != 1) FAIL ("switch %d: checkbox does not show it on", s);
 			M_Jsp_Key (keys[k]);
 			if (Cvar_VariableValue (jsp_rows[s].cvar) != 0) FAIL ("switch %d: a second press does not switch it off", s);
 		}
 		draw ();
-		if (!streq (at (76, ROWY (SW (s))), jsp_rows[s].label)) FAIL ("switch %d: label not drawn", s);
-		if (check_at (ROWY (SW (s))) != 0) FAIL ("switch %d: no checkbox", s);
-		if (cursor_y != ROWY (SW (s))) FAIL ("switch %d: cursor not drawn on it", s);
+		if (!streq (at (76, SWITCH_Y (s)), jsp_rows[s].label)) FAIL ("switch %d: label not drawn", s);
+		if (check_at (SWITCH_Y (s)) != 0) FAIL ("switch %d: no checkbox", s);
+		if (cursor_y != SWITCH_Y (s)) FAIL ("switch %d: cursor not drawn on it", s);
 		if (!streq (NOTE, jsp_rows[s].note) || NOTE2) FAIL ("switch %d: note is not its own", s);
 		if (STATUS) FAIL ("status \"%s\" with every marker present", STATUS);
 	}
@@ -539,17 +554,25 @@ int main (void)
 		if (mix_now ()) FAIL ("absent switch %d changed a switch", s);
 		if (sounds) FAIL ("an absent row sounded as if it toggled");
 		draw ();
-		if (!streq (at (220, ROWY (SW (s))), "--") || check_at (ROWY (SW (s))) != -1)
+		if (!streq (at (220, SWITCH_Y (s)), "--") || check_at (SWITCH_Y (s)) != -1)
 			FAIL ("absent switch %d does not read --", s);
 		if (!streq (NOTE, M_JSP_ABSENT_NOTE)) FAIL ("absent switch %d: note \"%s\"", s, NOTE ? NOTE : "(none)");
 		if (STATUS) FAIL ("status line with some markers present");
 		for (j = 0; j < JSP_SWITCHES; j++)
-			if (j != s && check_at (ROWY (SW (j))) != 0) FAIL ("switch %d lost its checkbox", j);
+		{
+			if (j == s) continue;
+			jsp_cursor = SW (j);
+			draw ();
+			if (check_at (SWITCH_Y (j)) != 0) FAIL ("switch %d lost its checkbox", j);
+		}
+		jsp_cursor = JSP_PRESET;
+		draw ();
 		if (!streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("Preset not live with some markers present");
 		/* switched on (the defaults switch most on): still "--", never its value */
 		Cvar_SetValue (jsp_rows[s].cvar, 1);
+		jsp_cursor = SW (s);
 		draw ();
-		if (!streq (at (220, ROWY (SW (s))), "--") || check_at (ROWY (SW (s))) != -1)
+		if (!streq (at (220, SWITCH_Y (s)), "--") || check_at (SWITCH_Y (s)) != -1)
 			FAIL ("absent switch %d, switched on, does not read --", s);
 	}
 
@@ -559,7 +582,11 @@ int main (void)
 	draw ();
 	if (!streq (STATUS, M_JSP_NONE_STATUS)) FAIL ("no-marker progs does not say so");
 	for (i = 0; i < JSP_ITEMS; i++)
-		if (!streq (at (220, ROWY (i)), "--")) FAIL ("row %d offered with no marker", i);
+	{
+		jsp_cursor = i;
+		draw ();
+		if (!streq (at (220, ROWY (i - jsp_top)), "--")) FAIL ("row %d offered with no marker", i);
+	}
 	jsp_cursor = JSP_PRESET;
 	M_Jsp_Key (K_ENTER);
 	draw ();
@@ -606,7 +633,7 @@ int main (void)
 	M_Jsp_Key ('c');
 	draw ();
 	for (i = 0; i < JSP_ITEMS; i++)
-		if ((at (76, ROWY (i)) != NULL) != (i > 0 && strstr (jsp_rows[i - 1].label, "Torch") != NULL))
+		if ((at (76, ROWY (i - jsp_top)) != NULL) != (i > 0 && strstr (jsp_rows[i - 1].label, "Torch") != NULL))
 			FAIL ("filter \"torc\" shows row %d wrongly", i);
 	if (jsp_cursor == 0 || strstr (jsp_rows[jsp_cursor - 1].label, "Torch") == NULL) FAIL ("cursor left on a hidden row");
 	M_Jsp_Key (K_ESCAPE);
@@ -617,6 +644,7 @@ int main (void)
 		static const char *mod[] = {
 			"main", "worldspawn",
 			"jsp_baglist",			/* built in: already a cvar */
+			"jsp_monstermovement",		/* requires engine support */
 			"jsp_testswitch",
 			"jsp_fast_reload",
 			"jsp_owned",			/* someone else's cvar */
@@ -664,20 +692,20 @@ int main (void)
 		if (PR_JspSwitchCount () != 3 || ncvars != before + 3 || refused) FAIL ("loading the progs again registered more");
 		if (JSP_SWITCHES != JSP_BUILTIN + 3) FAIL ("the menu counts %d switches", JSP_SWITCHES);
 
-		/* their rows: after the eight, made-up label, own note, own cvar */
+		/* their rows: after the built-ins, made-up label, own note, own cvar */
 		M_Filter_Clear ();
 		set_mix (0);
 		jsp_cursor = 0;
 		draw ();
-		if (JSP_ITEMS != 12 || SHOWN != JSP_VISIBLE || hover_items != JSP_VISIBLE) FAIL ("12 rows do not show 9 (%d, %d)", JSP_ITEMS, hover_items);
+		if (JSP_ITEMS != JSP_BUILTIN + 4 || SHOWN != JSP_VISIBLE || hover_items != JSP_VISIBLE) FAIL ("wrong window size (%d, %d)", JSP_ITEMS, hover_items);
 		for (i = JSP_VISIBLE; i < JSP_ITEMS; i++)
 			for (j = 0; j < nprinted; j++)
-				if (strstr (printed[j].text, labels[i - JSP_VISIBLE]))
+				if (strstr (printed[j].text, M_Jsp_Label (i)))
 					FAIL ("row %d drawn while scrolled out", i);
 		if (char_at (52, ROWY (0)) != -1 || char_at (52, ROWY (JSP_VISIBLE - 1)) != 129) FAIL ("scroll arrows at the top");
 		if (chars_in_column (308) != JSP_VISIBLE) FAIL ("scrollbar is %d cells", chars_in_column (308));
 		/* the footer stays under the window */
-		if (!streq (NOTE, jsp_preset_notes[JSP_CLASSIC]) || !streq (NOTE2, M_JSP_PRESET_NOTE2)) FAIL ("footer moved with 12 rows");
+		if (!streq (NOTE, jsp_preset_notes[JSP_CLASSIC]) || !streq (NOTE2, M_JSP_PRESET_NOTE2)) FAIL ("footer moved with extra rows");
 		for (s = 0; s < 3; s++)
 		{
 			int row = SW (JSP_BUILTIN + s);
@@ -738,15 +766,15 @@ int main (void)
 
 		/* the Preset covers them */
 		jsp_cursor = 0;
-		set_mix (JSP_ALL & ~(7u << JSP_BUILTIN));	/* the eight on, the three off */
+		set_mix (JSP_ALL & ~(7u << JSP_BUILTIN));	/* built-ins on, the three off */
 		draw ();
-		if (!streq (PRESET, "Custom")) FAIL ("the eight on and the mod's off reads \"%s\"", PRESET);
+		if (!streq (PRESET, "Custom")) FAIL ("built-ins on and the mod's off reads \"%s\"", PRESET);
 		M_Jsp_Key (K_LEFTARROW);	/* Custom -> Full */
 		if (mix_now () != all_of (JSP_BUILTIN + 3)) FAIL ("Full leaves the mod's switches (%#x)", mix_now ());
 		for (s = 0; s < 3; s++)
 			if (Cvar_VariableValue (mine[s]) != 1) FAIL ("Full does not set %s", mine[s]);
 		draw ();
-		if (!streq (PRESET, "Full")) FAIL ("all eleven on reads \"%s\"", PRESET);
+		if (!streq (PRESET, "Full")) FAIL ("all on reads \"%s\"", PRESET);
 		M_Jsp_Key (K_LEFTARROW);	/* Full -> Classic */
 		if (mix_now () != 0) FAIL ("Classic leaves the mod's switches");
 		M_Jsp_Key (K_LEFTARROW);	/* Classic -> Custom */
@@ -761,7 +789,7 @@ int main (void)
 		draw ();
 		if (!streq (NOTE, M_JSP_DYNAMIC_NOTE)) FAIL ("pool note with the game back");
 
-		/* a progs without them: their rows read "--" like the eight's */
+		/* a progs without them: their rows read "--" like the built-ins */
 		{
 			static const char *other[] = { "main", "jsp_baglist" };
 			load_progs (other, 2);
@@ -781,19 +809,19 @@ int main (void)
 		}
 		d = M_Jsp_RowDefined (JSP_PRESET);
 		if (d != 1) FAIL ("Preset not live with jsp_baglist defined");
-		/* and the Preset leaves them alone: the eight on reads Full whatever
+		/* and the Preset leaves them alone: built-ins on reads Full whatever
 		 * they hold, and Classic and Full do not touch them */
 		jsp_cursor = 0;
 		set_mix (all_of (JSP_BUILTIN));
 		draw ();
-		if (!streq (PRESET, "Full")) FAIL ("the eight on, stale switches off reads \"%s\"", PRESET);
+		if (!streq (PRESET, "Full")) FAIL ("built-ins on, stale switches off reads \"%s\"", PRESET);
 		set_mix (JSP_ALL);
 		draw ();
 		if (!streq (PRESET, "Full")) FAIL ("everything on reads \"%s\"", PRESET);
 		M_Jsp_Key (K_LEFTARROW);	/* Full -> Classic */
 		if (mix_now () != (7u << JSP_BUILTIN)) FAIL ("Classic touched stale switches (%#x)", mix_now ());
 		draw ();
-		if (!streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("the eight off, stale switches on reads \"%s\"", PRESET);
+		if (!streq (PRESET, "Raven 1.12a (Classic)")) FAIL ("built-ins off, stale switches on reads \"%s\"", PRESET);
 		set_mix (0);
 		jsp_custom_known = 0;
 		M_Jsp_Key (K_RIGHTARROW);	/* Classic -> Full */
@@ -843,7 +871,7 @@ int main (void)
 		}
 		Cvar_SetValue ("jsp_fromcfg", 0);
 
-		/* the cap: 32 in all, the eight included */
+		/* the cap: 32 in all, built-ins included */
 		{
 			static char names[40][16];
 			static const char *many[40];
@@ -856,7 +884,7 @@ int main (void)
 			con_lines = 0;
 			conbuf[0] = 0;
 			load_progs (many, 40);
-			if (PR_JspSwitchCount () != PR_JSP_MAX - JSP_BUILTIN) FAIL ("%d switches past the eight, cap %d", PR_JspSwitchCount (), PR_JSP_MAX - JSP_BUILTIN);
+			if (PR_JspSwitchCount () != PR_JSP_MAX - JSP_BUILTIN) FAIL ("%d switches past the built-ins, cap %d", PR_JspSwitchCount (), PR_JSP_MAX - JSP_BUILTIN);
 			if (!Cvar_FindVar (names[room - 1]) || Cvar_FindVar (names[room])) FAIL ("the cap does not stop at %s", names[room]);
 			if (con_lines != 1 || !strstr (conbuf, "32")) FAIL ("cap message: %d lines, \"%s\"", con_lines, conbuf);
 			load_progs (many, 40);
@@ -982,7 +1010,7 @@ def source_checks(s):
     for c in cvars:
         if c not in names:
             errs.append("row %s names a cvar pr_edict.c does not register" % c)
-    if len(names) < 8:
+    if len(names) < len(DEFAULTS):
         errs.append("only %d jsp_* cvars parsed from pr_edict.c" % len(names))
     if {n: int(d) for n, d in regs} != DEFAULTS:
         errs.append("pr_edict.c's defaults %s are not the maintainer's %s" % (dict(regs), DEFAULTS))
@@ -1115,13 +1143,13 @@ MUTANTS = [
     ("the pool's cvars default on", "pr", '\tvar->string = "0";\n', '\tvar->string = "1";\n'),
     ("the pool keeps the progs' string", "pr",
      "\tvar->name = pr_jsp_pool_names[pr_jsp_pool_count];\n", "\tvar->name = name;\n"),
-    ("the cap leaves out the eight", "pr",
+    ("the cap leaves out the built-ins", "pr",
      "#define\tPR_JSP_POOL\t(PR_JSP_MAX - PR_JSP_BUILTIN)", "#define\tPR_JSP_POOL\t(PR_JSP_MAX - PR_JSP_BUILTIN + 4)"),
     ("the cap message every map", "pr", "\tif (full && !pr_jsp_capped)\n", "\tif (full)\n"),
     ("the cap goes unsaid", "pr", "\tif (full && !pr_jsp_capped)\n", "\tif (0)\n"),
     ("the scan stops at the first marker", "pr",
-     "\t\tif (strncmp (name, \"jsp_\", 4) != 0)\n\t\t\tcontinue;\n\t\tswitch",
-     "\t\tif (strncmp (name, \"jsp_\", 4) != 0)\n\t\t\tcontinue;\n\t\tif (pr_jsp_pool_count)\n\t\t\tbreak;\n\t\tswitch"),
+     "\t\tswitch (PR_AddJspSwitch (name))",
+     "\t\tif (pr_jsp_pool_count)\n\t\t\tbreak;\n\t\tswitch (PR_AddJspSwitch (name))"),
     ("the scan is not run", "pr", "#if !defined(H2W)\n\tPR_ScanJspSwitches ();\n#endif\n", ""),
     ("the config command is not added", "pr", "\tCmd_AddCommand (PR_JSP_REGISTER_CMD, PR_RegisterJspSwitch_f);\n", ""),
     ("register_jsp_switch talks on a registered name", "pr",
@@ -1160,7 +1188,7 @@ MUTANTS = [
     ("the pool never archived again in the engine", "host",
      "\t\tPR_WriteJspSwitchesDone ();\n", ""),
     # #754: the menu
-    ("the menu lists only the eight", "menu",
+    ("the menu lists only the built-ins", "menu",
      "\tint\tn = JSP_BUILTIN + PR_JspSwitchCount ();", "\tint\tn = JSP_BUILTIN;"),
     ("the menu lists past the cap", "menu",
      "\treturn (n > PR_JSP_MAX) ? PR_JSP_MAX : n;", "\treturn n + 1;"),
@@ -1231,7 +1259,7 @@ def main():
     print("PASS the jsHexen2 Progs submenu: a derived Preset row, one live row per registered "
           "jsp_* switch, the maintainer's defaults, the loaded progs' markers, reached from Game "
           "(#731), and the switches the game code defines, registered from a capped pool, listed "
-          "after the eight and scrolled (#754); %d mutants caught, %d controls pass"
+          "after the built-ins and scrolled (#754); %d mutants caught, %d controls pass"
           % (len(MUTANTS), len(CONTROLS)))
 
 

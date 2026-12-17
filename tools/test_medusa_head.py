@@ -18,8 +18,8 @@ once it rests.  h2 now does the same.
 Both trees: toss physics stops a MOVETYPE_BOUNCE entity only on a floor
 (plane normal z above 0.7).  A head bouncing in a crease of two steep faces
 never lands, so MedusaHeadDying looped its frames with the head spinning.
-After two frame cycles still moving (6 s; the highest throw lands in about
-3), it is now stopped where it is.
+Stop it after two frame cycles (6 s) within four units of one spot, not
+while it is still travelling on a long low-gravity throw.
 
 Each case runs the compiled function in the interpreter
 tools/test_jsp_sync_fixes.py uses, with OP_CSTATE added.
@@ -170,25 +170,36 @@ def dying_cases(img):
         img.setf(vm, HEAD, "frame", frame)
         img.run(vm, "MedusaHeadDying")
 
-    # A head that keeps moving is left alone for one cycle and stopped at
-    # the end of the second.
+    # A long throw resets the timeout, even if it passes through the
+    # same spot at the end of each frame cycle.
+    vm = head_vm(img)
+    for tick in range(181):
+        img.setv(vm, HEAD, "origin", (0.0, 0.0, float(tick % 60)))
+        run(vm, 46 + tick % 60)
+    yield ("MedusaHeadDying: long throw stays airborne",
+           None if getv(img, vm, HEAD, "velocity") == (40.0, 0.0, -5.0)
+           and not vm.sizes else "stopped a moving head")
+
+    # A bouncing head that never gets farther than four units does stop.
     for aflag in (0.0, 1.0):
         vm = head_vm(img)
         img.setf(vm, HEAD, "aflag", aflag)
         tag = "aflag %g" % aflag
         try:
-            run(vm, 60.0)
-            mid = getv(img, vm, HEAD, "velocity")
-            run(vm, 105.0)
-            one = getv(img, vm, HEAD, "velocity")
-            run(vm, 105.0)
+            for tick in range(121):
+                img.setv(vm, HEAD, "origin", (float(tick % 5), 0.0, 0.0))
+                run(vm, 46 + tick % 60)
+                if tick == 30:
+                    mid = getv(img, vm, HEAD, "velocity")
+                elif tick == 119:
+                    before = getv(img, vm, HEAD, "velocity")
         except two_calls.VMError as e:
             yield "MedusaHeadDying (%s)" % tag, "VM error: %s" % e
             continue
         yield ("MedusaHeadDying (%s): still moving mid-cycle is left alone" % tag,
                None if mid == (40.0, 0.0, -5.0) else "velocity %s" % (mid,))
-        yield ("MedusaHeadDying (%s): still moving after one cycle is left alone" % tag,
-               None if one == (40.0, 0.0, -5.0) else "velocity %s (a high throw lands in ~3 s)" % (one,))
+        yield ("MedusaHeadDying (%s): not stopped before two full cycles" % tag,
+               None if before == (40.0, 0.0, -5.0) else "velocity %s" % (before,))
         vel = getv(img, vm, HEAD, "velocity")
         avel = getv(img, vm, HEAD, "avelocity")
         flags = int(img.getf(vm, HEAD, "flags"))

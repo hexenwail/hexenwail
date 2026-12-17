@@ -134,6 +134,10 @@ float RewindFrame(float start, float end) : 65;
 void setclass(entity e, float value) : 66;
 
 void movetogoal(float step) : 67;
+// [2026-12-17] Komi - Pass world to finish a detour without tracking an enemy hidden behind cover.
+float pursue_enemy(float step, entity pursuit_target) : 67;
+// [2026-12-17] Komi - Only engines reporting pr_flymovement accept a flight destination as the third argument.
+float fly_toward(float step, entity opponent, vector destination) : 67;
 
 // For files in demo and retail version.
 string precache_file(string s) : 68;

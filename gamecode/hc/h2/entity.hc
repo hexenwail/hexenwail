@@ -682,7 +682,7 @@ void end_sys_fields;
 .string msg3;
 .string nexttarget;		//For target transferral
 .float gravity;			//Gravity, duh
-.float upside_down;
+.float upside_down;		// [2026-12-17] jsH2+ Last funnel contact or end of throw protection, in an unused saved slot.
 .float lightvalue1;
 .float lightvalue2;
 .float fadespeed;

@@ -147,6 +147,14 @@ dprint("\n");
 	}
 }
 
+// [2026-12-17] jsH2+ Step monsters stop moving on the ground but can keep their last flight velocity.
+float resting_step_monster(entity actor)
+{
+	return (actor.movetype == MOVETYPE_STEP && (actor.flags & FL_MONSTER) &&
+		(actor.flags2 & FL_ALIVE) && (actor.flags & FL_ONGROUND) &&
+		actor.frozen <= 0 && !(actor.artifact_active & ARTFLAG_STONED));
+}
+
 void obj_push()
 {//MG
 vector pushdir,pushangle;
@@ -172,7 +180,11 @@ float content;
 		self.spawnflags(+)1;	//Sheep won't move once on catapult
 
 	if(self.last_impact + 0.1<=time)
-		obj_fly_hurt(other);
+	{
+		// [2026-12-17] jsH2+ Keep real landings. The engine sets the supporting brush before the touch.
+		if(!resting_step_monster(self) || (other == self.groundentity && other.solid == SOLID_BSP))
+			obj_fly_hurt(other);
+	}
 
 //	if (other.classname != "player"&&!(other.flags&FL_MONSTER)&&(!other.flags&FL_PUSH)&&other.movetype!=MOVETYPE_PUSHPULL)
 //		return;
@@ -247,6 +259,10 @@ float content;
 
 	if(ontop)
 		return;	
+
+	// [2026-12-15] Komi - A lift or pressure plate moving straight up or down would push its load east because a vertical vector has zero yaw.
+	if(other.movetype==MOVETYPE_PUSH && other.velocity_x==0 && other.velocity_y==0)
+		return;
 
 	walkforce=force/inertia/40;//20 is the frame time...
 	if(self.classname=="barrel"&&self.aflag)

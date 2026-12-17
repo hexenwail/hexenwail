@@ -8,6 +8,8 @@ float anglemod(float v);
 //void  ChooseTurn(vector dest);
 void  ai_face();
 float CheckMonsterAttack(float AttackType, float ChanceModifier);
+void archerdraw(void);
+float archer_check_shot(void);
 
 
 float enemy_vis, enemy_infront, enemy_range;
@@ -59,6 +61,12 @@ float		chance;
 	{	// melee attack
 		if (self.th_melee)
 		{
+			// [2026-12-16] Komi - A running archer can see over cover while the offset shot is blocked, so let it keep moving instead of restarting the draw every frame.
+			if (self.th_melee == archerdraw && self.think == self.th_run && movedist > 0)
+			{
+				if (!archer_check_shot())
+					return FALSE;
+			}
 			self.th_melee ();
 			return TRUE;
 		}
