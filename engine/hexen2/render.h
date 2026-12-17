@@ -44,6 +44,7 @@ typedef struct efrag_s
 #define LERP_RESETMOVE	(1<<1)	// reset movement lerp (teleport, spawn)
 #define LERP_RESETANIM	(1<<2)	// reset animation lerp
 #define LERP_RESETANIM2	(1<<3)	// defer animation lerp one more pose change (Ironwail)
+#define LERP_FINISH	(1<<4)	// explicit deadline from this entity's latest update
 #define LERP_MUZZLE	(1<<5)	// new flash: snap now, then arm RESETANIM2
 #define LERP_FLASH_HELD	(1<<6)	// retained EF_MUZZLEFLASH, not another shot
 
@@ -114,6 +115,7 @@ typedef struct entity_s
 	float			movelerptime;	// adaptive window duration (measured
 						// interval between origin changes)
 	int			lerpflags;
+	double			lerpfinish;	// absolute server time, valid with LERP_FINISH
 
 	// animation interpolation (Ironwail pose-driven: lerp tracked between
 	// previouspose and currentpose, advanced at render time when posenum
@@ -130,6 +132,13 @@ typedef struct entity_s
 	vec3_t			light_history;
 #endif
 } entity_t;
+
+/* Caller clamps the fraction. A deadline may have passed before the first
+ * render, and a transmitted interval of zero is legal. */
+static inline float R_DeadlineBlend (double now, double start, double finish)
+{
+	return finish <= start ? 1.0f : (float)((now - start) / (finish - start));
+}
 
 
 // !!! if this is changed, it must be changed in asm_draw.h too !!!

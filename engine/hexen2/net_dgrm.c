@@ -135,11 +135,26 @@ static void NET_Ban_f (void)
 #endif	// BAN_TEST
 
 
+/* jsHexen2's receive buffer holds only 1024 payload bytes, including
+ * for reliable signon fragments. The sender must also advance by that
+ * width on ACK. Client and listen-server sockets can speak different
+ * protocol numbers; never use a stale cl_protocol for a server peer. */
+static int Datagram_FragmentSize (const qsocket_t *sock)
+{
+	int protocol = sv_protocol;
+#ifndef SERVERONLY
+	if (sock == cls.netcon)
+		protocol = cl_protocol;
+#endif
+	return H2_JSProtocol19 (protocol) ? MAX_DATAGRAM_OLD : MAX_DATAGRAM;
+}
+
 int Datagram_SendMessage (qsocket_t *sock, sizebuf_t *data)
 {
 	unsigned int	packetLen;
 	unsigned int	dataLen;
 	unsigned int	eom;
+	const int	fragment = Datagram_FragmentSize (sock);
 
 #ifdef DEBUG_BUILD
 	if (data->cursize == 0)
@@ -155,14 +170,14 @@ int Datagram_SendMessage (qsocket_t *sock, sizebuf_t *data)
 	memcpy(sock->sendMessage, data->data, data->cursize);
 	sock->sendMessageLength = data->cursize;
 
-	if (data->cursize <= MAX_DATAGRAM)
+	if (data->cursize <= fragment)
 	{
 		dataLen = data->cursize;
 		eom = NETFLAG_EOM;
 	}
 	else
 	{
-		dataLen = MAX_DATAGRAM;
+		dataLen = fragment;
 		eom = 0;
 	}
 	packetLen = NET_HEADERSIZE + dataLen;
@@ -187,15 +202,16 @@ static int SendMessageNext (qsocket_t *sock)
 	unsigned int	packetLen;
 	unsigned int	dataLen;
 	unsigned int	eom;
+	const int	fragment = Datagram_FragmentSize (sock);
 
-	if (sock->sendMessageLength <= MAX_DATAGRAM)
+	if (sock->sendMessageLength <= fragment)
 	{
 		dataLen = sock->sendMessageLength;
 		eom = NETFLAG_EOM;
 	}
 	else
 	{
-		dataLen = MAX_DATAGRAM;
+		dataLen = fragment;
 		eom = 0;
 	}
 	packetLen = NET_HEADERSIZE + dataLen;
@@ -220,15 +236,16 @@ static int ReSendMessage (qsocket_t *sock)
 	unsigned int	packetLen;
 	unsigned int	dataLen;
 	unsigned int	eom;
+	const int	fragment = Datagram_FragmentSize (sock);
 
-	if (sock->sendMessageLength <= MAX_DATAGRAM)
+	if (sock->sendMessageLength <= fragment)
 	{
 		dataLen = sock->sendMessageLength;
 		eom = NETFLAG_EOM;
 	}
 	else
 	{
-		dataLen = MAX_DATAGRAM;
+		dataLen = fragment;
 		eom = 0;
 	}
 	packetLen = NET_HEADERSIZE + dataLen;
@@ -370,6 +387,7 @@ int	Datagram_GetMessage (qsocket_t *sock)
 
 		if (flags & NETFLAG_ACK)
 		{
+			const int fragment = Datagram_FragmentSize (sock);
 			if (sequence != (sock->sendSequence - 1))
 			{
 				Con_DPrintf("Stale ACK received\n");
@@ -386,10 +404,10 @@ int	Datagram_GetMessage (qsocket_t *sock)
 				Con_DPrintf("Duplicate ACK received\n");
 				continue;
 			}
-			sock->sendMessageLength -= MAX_DATAGRAM;
+			sock->sendMessageLength -= fragment;
 			if (sock->sendMessageLength > 0)
 			{
-				memmove (sock->sendMessage, sock->sendMessage + MAX_DATAGRAM, sock->sendMessageLength);
+				memmove (sock->sendMessage, sock->sendMessage + fragment, sock->sendMessageLength);
 				sock->sendNext = true;
 			}
 			else

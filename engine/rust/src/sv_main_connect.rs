@@ -66,11 +66,11 @@
 use core::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
-    MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
+    MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
-use crate::sv_main_sound::{SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::world_hull::cvt_c;
 
 /// sv_main_target.h's `sv_main_connect_facts_t`.
@@ -487,15 +487,14 @@ pub unsafe extern "C" fn SvMainConnect_TestFmt02d(buf: *mut u8, v: c_int) -> usi
     n
 }
 
-/// SV_ProtocolName: the four protocols this engine speaks, or NULL for
-/// anything else.  #[no_mangle]: the still-C SV_Protocol_f console
-/// command and the -protocol startup check call it.  A NULL return
-/// passed to `%s` prints `(null)` under glibc, as the C's does.
+/// The name for the selected server wire format, or NULL for an unknown number.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
     let f = facts();
     if protocol == f.protocol_raven_111 {
         c"Raven/H2/1.11".as_ptr()
+    } else if SvMain_JSProtocol19(protocol) != 0 {
+        c"jsHexen2/1.21".as_ptr()
     } else if protocol == f.protocol_raven_112 {
         c"Raven/MP/1.12".as_ptr()
     } else if protocol == f.protocol_uqe_113 {
@@ -911,7 +910,9 @@ pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn SV_ReserveSignonSpace(length: c_int) {
     let f = facts();
-    if length > f.max_signon_size {
+    // The final reliable packet also has to fit svc_signonnum and its byte.
+    let trailer = if js_protocol19() { 2 } else { 0 };
+    if length > f.max_signon_size - trailer {
         Sys_Error(
             c"%s: %d byte record does not fit a %d byte signon buffer".as_ptr(),
             c"SV_ReserveSignonSpace".as_ptr(),
@@ -920,7 +921,7 @@ pub unsafe extern "C" fn SV_ReserveSignonSpace(length: c_int) {
         );
     }
     let signon = SvMain_Signon();
-    if (*signon).cursize + length <= (*signon).maxsize {
+    if (*signon).cursize + length <= (*signon).maxsize - trailer {
         return;
     }
     if SvMain_NumSignonBuffers() + 1 >= f.max_signon_buffers {
@@ -975,6 +976,10 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut u8) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CreateBaseline() {
     let f = facts();
+    let js = js_protocol19();
+    if js && f.max_models > 512 && !(*SvMain_ModelPrecache().add(512)).is_null() {
+        Host_Error(c"jsHexen2 protocol 19 supports only 511 model precaches".as_ptr());
+    }
     let signon = SvMain_Signon();
     let edicts = SvMain_Edicts();
     let edict_size = SvMain_EdictSize() as usize;
@@ -1039,8 +1044,8 @@ pub unsafe extern "C" fn SV_CreateBaseline() {
         }
         core::ptr::write_bytes(baseline.add(f.es_clearcount), 99, 32);
 
-        // add to the message: 24 bytes reserved (see the C's comment)
-        SV_ReserveSignonSpace(24);
+        // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
+        SV_ReserveSignonSpace(if js { 29 } else { 24 });
         MSG_WriteByte(signon, f.msg_spawnbaseline);
         MSG_WriteShort(signon, entnum);
         MSG_WriteShort(signon, *(baseline.add(f.es_modelindex) as *mut u16) as c_int);
@@ -1056,10 +1061,7 @@ pub unsafe extern "C" fn SV_CreateBaseline() {
                 signon,
                 *baseline.add(f.es_origin).cast::<f32>().add(k),
             );
-            MSG_WriteAngle(
-                signon,
-                *baseline.add(f.es_angles).cast::<f32>().add(k),
-            );
+            write_angle(signon, *baseline.add(f.es_angles).cast::<f32>().add(k), js);
             k += 1;
         }
         entnum += 1;

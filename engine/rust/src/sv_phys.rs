@@ -92,6 +92,8 @@ pub struct PhysTargetFacts {
     pub fl_movechain_angle: c_int,
     pub movetype_pushpull: c_int,
     pub max_clients: c_int,
+    pub v_frame: usize,
+    pub edict_sendinterval: usize,
 }
 
 #[no_mangle]
@@ -268,11 +270,29 @@ pub unsafe extern "C" fn SV_RunThink(ent: *mut u8) -> c_int {
         // way by a trigger with a local time.
         thinktime = World_SvTime() as f32;
     }
+    #[cfg(feature = "sv_main_ents")]
+    let old_frame = if p.edict_sendinterval != 0 && crate::sv_main_sound::js_protocol19() {
+        Some(*v(ent, p.v_frame))
+    } else {
+        None
+    };
     *nextthink = 0.0;
     *World_GlobalTime() = thinktime;
     *World_GlobalSelf() = edict_to_prog(ent);
     *World_GlobalOther() = edict_to_prog(World_SvEdicts());
     PR_ExecuteProgram(*vi(ent, p.v_think), c"think in SV_RunThink".as_ptr());
+
+    // Decide eligibility at think time, not packet time: a conventional
+    // 100 ms think may have only a few milliseconds left by then.
+    #[cfg(feature = "sv_main_ents")]
+    if let Some(frame) = old_frame {
+        let interval = (*nextthink - thinktime) * 255.0;
+        let changed = *v(ent, facts().v_movetype) == p.movetype_step as f32
+            || *v(ent, p.v_frame) != frame;
+        *ent.add(p.edict_sendinterval).cast::<c_int>() =
+            (!free(ent) && changed && *nextthink > 0.0 && (0.0..255.5).contains(&interval)
+                && !(24.5..26.5).contains(&interval)) as c_int;
+    }
 
     (!free(ent)) as c_int
 }

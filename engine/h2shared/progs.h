@@ -53,6 +53,9 @@ typedef union eval_s
 typedef struct edict_s
 {
 	qboolean	free;
+#ifndef H2W
+	qboolean	sendinterval;		/* nonstandard nextthink interval (jsHexen2) */
+#endif
 	link_t		area;			/* linked to a division node or leaf */
 
 	int		num_leafs;

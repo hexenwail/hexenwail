@@ -2025,7 +2025,7 @@ static void Host_Spawn_f (void)
 	}
 
 // send all current light styles
-	for (i = 0; i < MAX_LIGHTSTYLES; i++)
+	for (i = 0; i < SV_WireLightStyles (); i++)
 	{
 		MSG_WriteByte (&host_client->message, svc_lightstyle);
 		MSG_WriteByte (&host_client->message, (char)i);
@@ -2062,8 +2062,8 @@ static void Host_Spawn_f (void)
 	ent = EDICT_NUM( 1 + (host_client - svs.clients) );
 	MSG_WriteByte (&host_client->message, svc_setangle);
 	for (i = 0; i < 2; i++)
-		MSG_WriteAngle (&host_client->message, ent->v.angles[i] );
-	MSG_WriteAngle (&host_client->message, 0);
+		SV_WriteAngle (&host_client->message, ent->v.angles[i]);
+	SV_WriteAngle (&host_client->message, 0);
 
 	SV_WriteClientdataToMessage (host_client, sv_player, &host_client->message);
 

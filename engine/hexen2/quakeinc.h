@@ -64,6 +64,51 @@
 #include "progs.h"
 #include "effects.h"
 #include "server.h"
+
+/* The two protocol 19 dialects have no distinguishing header. Keep the
+ * choice outside MSG_*: the same executable also parses HexenWorld. */
+static inline qboolean H2_JSProtocol19 (int protocol)
+{
+	return svs.js_protocol19 && protocol == PROTOCOL_RAVEN_112;
+}
+
+static inline float H2_ReadAngle (int protocol)
+{
+	float angle;
+	if (!H2_JSProtocol19 (protocol))
+		return MSG_ReadAngle ();
+	angle = MSG_ReadFloat ();
+	/* Don't let untrusted floats reach anglemod's fixed-point cast. */
+	if (IS_NAN (angle))
+	{
+		msg_badread = true;
+		return 0;
+	}
+	if (fabsf (angle) > 360.0f * 32767)
+		angle = fmodf (angle, 360.0f);
+	return angle;
+}
+
+static inline void H2_WriteAngle (sizebuf_t *buf, float angle, int protocol)
+{
+	if (H2_JSProtocol19 (protocol))
+		MSG_WriteFloat (buf, angle);
+	else
+		MSG_WriteAngle (buf, angle);
+}
+
+/* A jsHexen2 client errors on svc_lightstyle 64, even an empty slot.
+ * This is a wire limit only: keep the server's full map/save state. */
+static inline int SV_WireLightStyles (void)
+{
+	return H2_JSProtocol19 (sv_protocol) ? 64 : MAX_LIGHTSTYLES;
+}
+
+static inline void SV_WriteAngle (sizebuf_t *buf, float angle)
+{
+	H2_WriteAngle (buf, angle, sv_protocol);
+}
+
 #if defined(SERVERONLY)
 #include "sv_model.h"
 #include "world.h"

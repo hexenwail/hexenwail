@@ -257,6 +257,7 @@ extern "C" {
     fn SvMainSpawn_CurrentSkill() -> *mut c_int;
     fn SvMainSpawn_HostFrametime() -> *mut c_double;
     fn SvMainSpawn_Protocol() -> *mut c_int;
+    fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
     fn SvMainSpawn_ProtocolUserset() -> c_int;
     fn SvMainSpawn_MaxEdicts() -> *mut c_int;
     fn SvMainSpawn_LocalModels() -> *mut c_char;
@@ -875,6 +876,11 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     }
     if *sv_max_edicts > f.max_edicts {
         *sv_max_edicts = f.max_edicts;
+    }
+    // The original client hard-stops on entity numbers >= 600, even
+    // for baseline records. Limit allocation, not just visible updates.
+    if SvMain_JSProtocol19(*SvMainSpawn_Protocol()) != 0 {
+        *sv_max_edicts = (*sv_max_edicts).min(600);
     }
 
     *ptr_at::<c_void>(sv, f.sv_edicts) = Hunk_AllocName(

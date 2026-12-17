@@ -38,6 +38,7 @@ typedef struct phys_target_facts_s
 	/* header constants; max_clients is HexenWorld's MAX_CLIENTS (0 in
 	 * Hexen II, which walks svs.maxclients) */
 	int	fl_movechain_angle, movetype_pushpull, max_clients;
+	size_t	v_frame, edict_sendinterval; /* jsHexen2 timing, Hexen II only */
 } phys_target_facts_t;
 
 extern const phys_target_facts_t	Phys_TargetFacts;

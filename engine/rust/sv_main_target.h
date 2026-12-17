@@ -68,6 +68,7 @@ typedef struct sv_main_ents_facts_s
 	int	u_morebits, u_origin1, u_angle1, u_angle2, u_angle3, u_nolerp, u_frame;
 	int	u_signal, u_model, u_clear_ent, u_longentity, u_morebits2, u_skin;
 	int	u_effects, u_scale, u_colormap, u_alpha;
+	size_t	v_nextthink, edict_sendinterval;
 } sv_main_ents_facts_t;
 
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
@@ -79,6 +80,7 @@ struct qmodel_s		*SvMain_WorldModel (void);	/* sv.worldmodel */
 void			*SvMain_States (void);		/* sv.states */
 struct client_s		*SvMain_Clients (void);		/* svs.clients */
 int			SvMain_Protocol (void);		/* sv_protocol */
+int			SvMain_JSProtocol19 (int protocol);
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
 int			SvMain_UpdatePlayer (void);
 int			SvMain_UpdateMonsters (void);

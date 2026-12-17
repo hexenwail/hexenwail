@@ -184,6 +184,9 @@
  * desynchronises the delta: it does not know to consume the alpha byte, so it
  * reads the next entity's bits out of the middle of this one's payload. */
 #define	U_ALPHA		(1<<20)
+/* jsHexen2 1.21.01 alone: byte remaining/255 seconds BEFORE U_SCALE.
+ * Same bit as protocol 100's alpha AFTER U_SCALE; never inherited. */
+#define	U_LERPFINISH	(1<<20)
 
 #define	BE_ON		(1<<0)
 

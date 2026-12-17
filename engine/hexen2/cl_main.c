@@ -1173,7 +1173,9 @@ static void CL_RelinkEntities (void)
 
 			{
 				float window = ent->movelerptime > 0.0f ? ent->movelerptime : 0.1f;
-				float blend  = (float)((cl.time - ent->movelerpstart) / window);
+				float blend = (ent->lerpflags & LERP_FINISH)
+					? R_DeadlineBlend (cl.time, ent->movelerpstart, ent->lerpfinish)
+					: (float)((cl.time - ent->movelerpstart) / window);
 				vec3_t dorg, dang;
 				if (blend < 0.0f) blend = 0.0f;
 				else if (blend > 1.0f) blend = 1.0f;

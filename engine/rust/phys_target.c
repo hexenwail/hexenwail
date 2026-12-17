@@ -39,9 +39,9 @@ const phys_target_facts_t Phys_TargetFacts =
 	offsetof (edict_t, spawnwalk),
 	FL_MOVECHAIN_ANGLE, MOVETYPE_PUSHPULL,
 #ifdef H2W
-	MAX_CLIENTS
+	MAX_CLIENTS, 0, 0
 #else
-	0
+	0, V(frame), offsetof (edict_t, sendinterval)
 #endif
 };
 
