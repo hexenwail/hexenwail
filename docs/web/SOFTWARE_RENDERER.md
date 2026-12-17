@@ -159,6 +159,12 @@ The default is `shots/%map%_%date%_%time%`. For example, set it to
 `view_0001.pcx` and so on. Use a relative path without `..` and omit the
 extension.
 
+`screenhash` prints a checksum and the software resolution without saving a
+file. It uses the current palette, including gamma and colour shifts, before
+the browser scales the image. As in WebGL2, it hashes RGB pixels from the
+bottom row up. Hide the console and wait for notifications to clear before
+comparing two captures.
+
 ### Zoom
 
 Bind a key to `+zoom` to zoom while held, or to `togglezoom` to switch
