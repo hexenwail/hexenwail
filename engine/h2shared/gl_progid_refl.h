@@ -37,6 +37,8 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "salias_texeff.frag", RPROG_REFL_FRAGMENT, 7, 1, 1, 0, 0, 3, { 0, 0, 0 } },
 	{ "salias_texeff.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "salias_texeff_oit.frag", RPROG_REFL_FRAGMENT, 11, 1, 1, 0, 0, 4, { 0, 0, 0 } },
+	{ "salias_water.frag", RPROG_REFL_FRAGMENT, 7, 1, 1, 0, 0, 3, { 0, 0, 0 } },
+	{ "salias_water_oit.frag", RPROG_REFL_FRAGMENT, 11, 1, 1, 0, 0, 4, { 0, 0, 0 } },
 	{ "sbloom.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } },
 	{ "sbloom_bright.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sbloom_down.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
@@ -88,4 +90,6 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "sworld_opaque_texeff.frag", RPROG_REFL_FRAGMENT, 13, 1, 1, 0, 0, 3, { 0, 0, 0 } },
 	{ "sworld_texeff.frag", RPROG_REFL_FRAGMENT, 13, 1, 1, 0, 0, 3, { 0, 0, 0 } },
 	{ "sworld_texeff.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
+	{ "sworld_water.frag", RPROG_REFL_FRAGMENT, 12, 1, 1, 0, 0, 3, { 0, 0, 0 } },
+	{ "sworld_water_oit.frag", RPROG_REFL_FRAGMENT, 16, 1, 1, 0, 0, 4, { 0, 0, 0 } },
 };

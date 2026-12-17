@@ -83,6 +83,10 @@ void	R_TextEff_SetupFrame (double time);
  * white sentinel where there is none. */
 void	R_TextEff_BindUnits (void);
 
+/* Shinywater shares the overlay unit: no liquid takes rust or cracks.
+ * Returns the view's (scale s, scale t, drift), or NULL when off. */
+const float *R_TextEff_BindWater (void);
+
 /* The crosshair image centred on (x, y) of the current canvas.  False when
  * crosshair_image is off or names no loaded image, and nothing was drawn. */
 qboolean	R_TextEff_DrawCrosshair (int x, int y);

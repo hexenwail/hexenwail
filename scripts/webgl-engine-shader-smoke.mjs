@@ -60,6 +60,8 @@ const PROGRAM_SPECS = [
   ['world_texeff', 'RPROG_WORLD_TEXEFF', 'sworld_vert', 'sworld_frag'],
   ['world_opaque_texeff', 'RPROG_WORLD_OPAQUE_TEXEFF', 'sworld_vert', 'sworld_opaque_frag'],
   ['alias_texeff', 'RPROG_ALIAS_TEXEFF', 'salias_vert', 'salias_frag'],
+  ['world_water', 'RPROG_WORLD_WATER', 'sworld_vert', 'sworld_frag'],
+  ['alias_water', 'RPROG_ALIAS_WATER', 'salias_vert', 'salias_frag'],
 ];
 
 // Consume the entire expression. A search for just strings and identifiers

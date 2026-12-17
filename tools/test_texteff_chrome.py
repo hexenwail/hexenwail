@@ -20,7 +20,7 @@ at run time:
     unit constant, and set for every program that declares the samplers;
   * cvars: every jsHexen2 shine / rusty / chrome name in the exe is the
     Cvar_RegisterAlias of exactly one Hexenwail cvar, with the same default;
-    the exe's defaults are kept except the three master switches, which are
+    the upstream defaults are kept except the four master switches, which are
     off; the per-group arrays are in the order of the enums that index them;
   * wiring: every world path that binds a texture binds its shine
     (GL_BindMaterialMaps, the MDI cull path, the instanced brush pass, the
@@ -330,7 +330,7 @@ araw = read("engine/shaders/salias_frag.glsl")
 if not re.search(r"#ifdef TEXEFF\s*\nFRAG_TEX\(6\) uniform sampler2D u_chrometex;\s*\n#endif", araw):
     errors.append("salias_frag: u_chrometex must be FRAG_TEX(6), after the desktop block, under #ifdef TEXEFF")
 for want in (r"FRAG_TEX\(5\) uniform highp samplerCubeArrayShadow u_dlshadowmap;", r"#define OIT_TEX0 6\b",
-             r"#ifdef TEXEFF\s*\n#define LIGHTGRID_SSBO_SLOT 8\b[^\n]*\n#else\s*\n#define LIGHTGRID_SSBO_SLOT 7\s*\n#endif"):
+             r"#if defined\(TEXEFF\) \|\| defined\(WATER_REFLECTION\)\s*\n#define LIGHTGRID_SSBO_SLOT 8\b[^\n]*\n#else\s*\n#define LIGHTGRID_SSBO_SLOT 7\s*\n#endif"):
     if not re.search(want, araw):
         errors.append(f"salias_frag: want `{want}` (master's numbering, plus the chrome sampler under TEXEFF)")
 refl = read("engine/h2shared/gl_progid_refl.h")
@@ -400,9 +400,10 @@ for m in re.finditer(r"Cvar_RegisterAlias\s*\(\s*&(\w+)(\s*\[\s*i\s*\])?\s*,\s*&
         pairs[scalars[a][0]] = (scalars[t][0], scalars[a][1], scalars[t][1])
 
 # The exe's names and defaults (jsHexen2.exe's cvar_t table at 0x4b91d8 ..
-# 0x4b9580), and the Hexenwail name each must alias.  The three master
-# switches default to 1 in the exe and to 0 here: they change the look.
+# 0x4b9580), plus gl_water_reflection from jeank's gl_rmain.c (1.21.01).
+# The four master switches default to 1 upstream and 0 here: they change the look.
 EXE = {
+    "gl_water_reflection": ("r_water_reflection", "1"),
     "gl_shinytexture": ("r_shiny", "1"), "gl_shinynormalize": ("r_shiny_normalize", "1"),
     "gl_shinydistancefactor": ("r_shiny_distance", "0.5"),
     "gl_shinyalpha": ("r_shiny_alpha", "0.6"), "gl_shinycrackedalpha": ("r_shiny_cracked_alpha", "0.5"),
@@ -436,7 +437,7 @@ EXE = {
     "gl_redmana_chromescale": ("r_chrome_scale_redmana", "1"),
     "gl_grnmana_chromescale": ("r_chrome_scale_grnmana", "1"),
 }
-MASTER = {"r_shiny", "r_rusty", "r_chrome"}
+MASTER = {"r_shiny", "r_rusty", "r_chrome", "r_water_reflection"}
 for js, (hw, d) in EXE.items():
     if js not in pairs:
         errors.append(f"jsHexen2 cvar {js} is not registered as an alias")

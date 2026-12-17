@@ -104,7 +104,7 @@ five folders from `DATA1` into your `data1` folder:
 | `Models/` | model skins and sprite frames |
 | `gfx/` | menu art, class portraits, console and menu fonts |
 | `Maps/` | coloured lighting (`.lit`) for the retail maps; each one matches its retail map |
-| `TextEff/` | effect maps: caustics, detail texture, crosshairs, blood screen, shiny and rusty surfaces, chrome models (see below) |
+| `TextEff/` | effect maps: caustics, detail texture, crosshairs, blood screen, shiny and rusty surfaces, chrome models and water reflections (see below) |
 
 On Linux, if `data1` already has a folder with the same name in different
 case (`textures` next to the pack's `Textures`, say), put the pack's files
@@ -133,6 +133,7 @@ it into your `data1` folder as well, and Hexenwail uses these sets:
 | `Shiny`, `Shiny2`, `Shiny3` | A reflection over metal, glass, marble and polished stone | off |
 | `rustmetal`, `rustmetal2`, `crackstone` to `crackstone3`, `scratchglass2` | Rust, cracks and scratches over those same surfaces | off |
 | `Shinymodel`, `Shinymodel2` | Chrome on monsters, weapons, pickups, statues and furniture | off |
+| `Shinywater` | Animated highlights on liquid surfaces | off |
 
 Without the folder, nothing changes: the caustics are the built-in
 procedural ones, the crosshair is the built-in one, and there is no detail
@@ -169,9 +170,8 @@ r_bloodscreen 1       // blood screen on damage
 | `r_bloodscreen_alpha` | 1 | `bloodscralpha` | Opacity of the splatter after the heaviest hits |
 
 The jsHexen2 names are accepted, so a jsHexen2 `config.cfg` applies, and
-setting either name sets both. Hexenwail saves only its own name. jsHexen2's
-source is not public, so what each of its settings did exactly is not
-known. Where it mattered, Hexenwail picked the following:
+setting either name sets both. Hexenwail saves only its own name. Some of
+the settings differ between versions. Hexenwail uses these rules:
 
 - **Blood screen.** Each hit that takes health picks one of the splatters at
   random and shows it at full strength. The splatter then fades out over
@@ -205,9 +205,16 @@ whenever they are present, whatever the settings say, so turning an effect
 on takes effect at once. The full v38 set uses about 4 MB of video memory.
 
 All of these effects work with the OpenGL renderer, the GLES/WebGL2 build and
-`-gpu`. The 8-bit software renderer in the browser draws none of them. The
-pack's `Shinywater` map is for jsHexen2's water reflection, a separate
-feature (`gl_water_reflection`) that Hexenwail does not have.
+`-gpu`. The 8-bit software renderer in the browser draws none of them.
+
+#### Water reflections
+
+Set `r_water_reflection 1` (jsHexen2: `gl_water_reflection 1`) to use
+`TextEff/Shinywater.jpg` on water, slime and lava. As in
+[jeank's jsHexen2 1.21.01](https://hexen2retex.narod.ru/), the highlights
+shift with your viewpoint and drift even when you stand still. They come
+from the image, not a mirror view of nearby scenery. The effect is off by
+default and does nothing if the image is missing.
 
 #### Shiny surfaces, rust and chrome
 
@@ -223,8 +230,8 @@ r_chrome 1            // chrome on models
 ```
 
 Which surfaces and models take an effect is decided by name, the way
-jsHexen2 does it. jsHexen2's source is not public, so the lists, the maps
-and the maths below were read out of `jsHexen2.exe` itself.
+jsHexen2 does it. The lists, maps and maths below were read from
+`jsHexen2.exe`.
 
 | Surface class | Textures (any case; each is a name prefix) | Reflection map, strength, scale | Overlay |
 |---|---|---|---|
@@ -246,8 +253,9 @@ liquid (`*`) textures never shine, and neither does a translucent surface.
   brighten the wall and dark parts darken it.
 - **Overlay.** The rust, crack or scratch image is laid over the wall's own
   texture by its alpha channel, repeating once per repeat of the wall
-  texture times its scale. Hexenwail lays it under the lighting, so a rust
-  patch in a dark room is dark; jsHexen2 drew it on top, unlit.
+  texture times its scale. Hexenwail deliberately lights these marks with
+  the wall. They stay visible in bright areas but fade into shadow instead
+  of looking self-lit in a dark room, as jsHexen2's unlit overlays can.
 
 | Cvar | Default | jsHexen2 name | What it does |
 |------|---------|---------------|--------------|

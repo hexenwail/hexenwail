@@ -313,6 +313,12 @@ if re.search(r"static const char sworld_vert\[\]", gl_shader):
     errors.append("the inline sworld_vert literal is back in gl_shader.c")
 # (row in the program table, #340 P1b; its build in GL_Shaders_Init)
 BUILDS = {
+    "world_water": (r'\[RPROG_WORLD_WATER\] = \{ "world_water", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
+                    r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_WATER, sworld_frag, "sworld_water.frag" \} \} \},',
+                    r"GL_InitProgramSplit\(&gl_shader_world_water, RPROG_WORLD_WATER\);"),
+    "world_water_oit": (r'\[RPROG_WORLD_WATER_OIT\] = \{ "world_water_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
+                        r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_WATER GLSL_OIT_TWIN, sworld_frag, "sworld_water_oit.frag" \} \} \},',
+                        r"GL_InitOITProgramSplit\(&gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT\);"),
     "world": (r'\[RPROG_WORLD\] = \{ "world", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
               r'\s*\{ GLSL_WORLD_FRAG_HEADER, sworld_frag, "sworld.frag" \} \} \},',
               r"GL_InitProgramSplit\(&gl_shader_world, RPROG_WORLD\);"),
@@ -354,12 +360,12 @@ for name, (row, b) in BUILDS.items():
         found = list(re.finditer(rx, text))
         if len(found) != 1:
             errors.append(f"{name}: expected one {what} {rx[:70]}..., found {len(found)}")
-        elif name == "world_oit" and not desktop_only(gs_lit, at + found[0].start()):
+        elif name.endswith("_oit") and not desktop_only(gs_lit, at + found[0].start()):
             errors.append(f"world_oit's {what} is outside #ifndef USE_GLES; the OIT programs are desktop-only")
-        elif name != "world_oit" and desktop_only(gs_lit, at + found[0].start()):
+        elif not name.endswith("_oit") and desktop_only(gs_lit, at + found[0].start()):
             errors.append(f"{name}'s {what} is inside #ifndef USE_GLES; the ES tier needs it")
-if len(re.findall(r"\bsworld_vert\b", gsc)) != 5:
-    errors.append(f"sworld_vert is named {len(re.findall(r'sworld_vert', gsc))} times in gl_shader.c code, expected the 5 rows")
+if len(re.findall(r"\bsworld_vert\b", gsc)) != len(BUILDS):
+    errors.append(f"sworld_vert must be the vertex stage of exactly the {len(BUILDS)} world rows")
 if re.search(r"\bGL_CompileOITFragShader\w*\b", gsc):
     errors.append("GL_CompileOITFragShader is back; every OIT twin is the file with GLSL_OIT_TWIN after "
                   "its header (#450 W3: the splice had no use left)")

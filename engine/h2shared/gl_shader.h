@@ -110,6 +110,8 @@ extern gl_particle_gpu_prog_t gl_shader_particle_gpu; /* SSBO billboard particle
 
 /* OIT variants — same shaders but output to MRT accum+revealage */
 extern glprogram_t	gl_shader_world_oit;
+extern glprogram_t	gl_shader_world_water, gl_shader_world_water_oit;
+extern glprogram_t	gl_shader_alias_water, gl_shader_alias_water_oit;
 extern glprogram_t	gl_shader_alias_oit;
 extern glprogram_t	gl_shader_skeletal_oit;
 extern glprogram_t	gl_shader_alias_np_oit;

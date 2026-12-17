@@ -86,8 +86,15 @@ FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql)
 #ifdef TEXEFF
 FRAG_IN(6) in highp vec3 v_localview;   /* TextEff shine (#809), see sworld_vert */
 #endif
+#ifdef WATER_REFLECTION
+FRAG_TEX(11) uniform sampler2D u_watertex;
+#endif
 #ifdef OIT
+#ifdef WATER_REFLECTION
+#define OIT_TEX0 12
+#else
 #define OIT_TEX0 11
+#endif
 #define OIT_UBO 2
 #include "oit.inc"
 #else
@@ -104,10 +111,14 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "texteff.inc"
 #endif
 #ifndef GL_ES
+#ifdef WATER_REFLECTION
+#define LIGHTGRID_SSBO_SLOT 13
+#else
 #ifdef TEXEFF
 #define LIGHTGRID_SSBO_SLOT 14
 #else
 #define LIGHTGRID_SSBO_SLOT 12
+#endif
 #endif
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
@@ -249,12 +260,22 @@ void main() {
         matspec = m.yzw * lm.rgb * (1.0 - u_lightdebug.y);
         lm.rgb *= m.x;
     }
+#ifdef WATER_REFLECTION
+    /* GL_ImmWaterVertex packs intensity, reflection UV and opacity.
+     * Sample before discard, apply DST_COLOR, ONE before fog and OIT. */
+    vec3 reflection = texture(u_watertex, v_color.gb).rgb * (1.0 - u_lightdebug.y);
+    vec4 color = tex * lm * v_color.rrra;
+#else
     vec4 color = tex * lm * v_color;
+#endif
     color.rgb *= detail;
     color.rgb *= u_overbright;      /* Ironwail-style overbright (uhexen2-f29y) */
     if (color.a < u_alpha_threshold) discard;
     color.rgb += fb;
     color.rgb += matspec;
+#ifdef WATER_REFLECTION
+    color.rgb *= 1.0 + reflection;
+#endif
 #ifdef TEXEFF
     /* The shine multiplies everything the wall shows, fullbright and gloss
      * included, as jsHexen2's 2x modulate pass over the framebuffer did. */

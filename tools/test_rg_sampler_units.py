@@ -121,6 +121,7 @@ CANON.update({
     # the alias programs' chrome share unit 16, never in one program
     "u_shinytex": "TEXEFF_SHINY_TMU", "u_rustytex": "TEXEFF_RUSTY_TMU",
     "u_chrometex": "TEXEFF_SHINY_TMU",
+    "u_watertex": "TEXEFF_RUSTY_TMU",
     # unit 1, which no program declaring it also uses (gl_shader.c, uhexen2-mf9u)
     "u_soft_depth": "1",
     # the post-process chain (gl_postprocess.c, #340 P4a-1): the composited
@@ -405,6 +406,8 @@ def header_defines(header):
         d["OIT"] = "1"
     if "GLSL_TEXEFF" in header:
         d["TEXEFF"] = "1"     # the jsHexen2 TextEff twins (#809)
+    if "GLSL_WATER" in header:
+        d["WATER_REFLECTION"] = "1"
     for m in re.finditer(r'#define (\w+) (\w+)\\n', header):
         d[m.group(1)] = m.group(2)
     return d

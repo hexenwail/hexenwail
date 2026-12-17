@@ -250,6 +250,8 @@ loose = [m.group(1) for m in re.finditer(
 if set(loose) - ALLOWED_LOOSE:
     errors.append(f"salias_frag.glsl declares loose non-opaque uniforms {sorted(set(loose) - ALLOWED_LOOSE)}")
 samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", fcode)
+# The mutually exclusive water layout is checked with its active defines in test_oit_frag_block.
+samplers = [s for s in samplers if s[2] != "u_watertex"]
 if sorted(int(b) for b, _, _ in samplers) != list(range(len(samplers))):
     errors.append(f"FRAG_TEX bindings must be 0..n-1 in set 2: {samplers}")
 # The light buffer follows the sampled textures and u_lightgrid, which
@@ -264,12 +266,12 @@ for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
     if want not in deskall:
         errors.append(f"salias_frag.glsl: {want} must sit under #ifndef GL_ES")
 es = re.search(r"#else\n(.*?)#endif", fcode[fcode.index("ClusteredAliasDlight(lit"):] if "ClusteredAliasDlight(lit" in fcode else "", re.S)
-if not es or "vec4 color = tex * v_color;" not in es.group(1):
-    errors.append("the ES arm must be the plain `vec4 color = tex * v_color;`")
+if not es or "vec4 color = tex * tint;" not in es.group(1):
+    errors.append("the ES arm must be the plain `vec4 color = tex * tint;`")
 # The OIT twins are `#define OIT 1` variants: the colour output is the #else
 # arm of the oit.inc include (#450 W3; tools/test_oit_frag_block.py pins the
 # arm's slot counts and the C side).
-if not re.search(r'#ifdef OIT\s*\n\s*#ifdef TEXEFF\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n'
+if not re.search(r'#ifdef OIT\s*\n\s*#if defined\(TEXEFF\) \|\| defined\(WATER_REFLECTION\)\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n'
                  r'\s*#define OIT_TEX0 \d+\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                  r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', frag):
     errors.append("salias_frag.glsl: the colour output must be the #else arm of `#ifdef OIT ... #include \"oit.inc\"`")
