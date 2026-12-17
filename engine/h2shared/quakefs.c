@@ -2496,6 +2496,14 @@ static int addFileName (const char *filename, const char *partial, size_t len_pa
 	return addListName (cur_name);
 }
 
+/* Unix fnmatch filters loose maps before addFileName can compare the
+ * extension case-insensitively. Windows wildcards already ignore case. */
+#ifdef _WIN32
+#define BSP_GLOB "*.bsp"
+#else
+#define BSP_GLOB "*.[bB][sS][pP]"
+#endif
+
 /*
 ===========
 FS_ScanFiles
@@ -2509,7 +2517,7 @@ static void FS_ScanFilesEx (const char *subdir, const char *ext, const char *pre
 {
 	searchpath_t	*search;
 	fsfind_t	find;
-	const char	*findname;
+	const char	*findname, *glob;
 	char		pakdir[MAX_QPATH];
 	char		pattern[MAX_QPATH];
 	size_t		dirlen;
@@ -2521,7 +2529,13 @@ static void FS_ScanFilesEx (const char *subdir, const char *ext, const char *pre
 	if (subdir)
 		q_snprintf (pakdir, sizeof(pakdir), "%s/", subdir);
 	dirlen = strlen (pakdir);
-	q_snprintf (pattern, sizeof(pattern), "*%s", ext);
+	if (!strcmp(ext, ".bsp"))
+		glob = BSP_GLOB;
+	else
+	{
+		q_snprintf (pattern, sizeof(pattern), "*%s", ext);
+		glob = pattern;
+	}
 
 	for (search = fs_searchpaths; search; search = search->next)
 	{
@@ -2574,7 +2588,7 @@ static void FS_ScanFilesEx (const char *subdir, const char *ext, const char *pre
 		{
 			findname = Sys_FindFirstFile(&find,
 					subdir ? va("%s/%s", search->filename, subdir) : search->filename,
-					pattern);
+					glob);
 			while (findname)
 			{
 				if (addFileName(findname, prefix, preLen, ext) < 0)
@@ -2796,7 +2810,7 @@ qboolean FS_IsGamedir (const char *basedir, const char *dir)
 	if (Sys_FileType(path) != FS_ENT_DIRECTORY)
 		return false;
 
-	findname = Sys_FindFirstFile (&find, path, "*.bsp");
+	findname = Sys_FindFirstFile (&find, path, BSP_GLOB);
 	found = (findname != NULL);
 	Sys_FindClose (&find);
 

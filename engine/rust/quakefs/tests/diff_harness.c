@@ -63,6 +63,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <fnmatch.h>
 #include <strings.h>
 #include <time.h>
 #include <setjmp.h>
@@ -296,8 +297,7 @@ int Sys_mkdir(const char *path, qboolean crash)
 /* Directory walk: a tiny, deterministic implementation -- collect, sort, hand
  * back one at a time.  Both implementations get this same code, so what the
  * filesystem layer sees is identical and a difference in the trace is a
- * difference in the port.  The pattern forms quakefs.c uses are "*.ext",
- * "prefix*" and "*", so the matcher only needs '*' and '?'. */
+ * difference in the port. Use the Unix engine's filename matching rules. */
 static char find_names[64][256];
 static int find_count;
 static int find_pos;
@@ -305,20 +305,6 @@ static int find_pos;
 static int name_cmp(const void *a, const void *b)
 {
 	return strcmp((const char *)a, (const char *)b);
-}
-
-static int glob_match(const char *pat, const char *name)
-{
-	if (!pat || !*pat)
-		return 1;
-	if (*pat == '*')
-		return glob_match(pat + 1, name) ||
-			(*name && glob_match(pat, name + 1));
-	if (*pat == '?')
-		return *name && glob_match(pat + 1, name + 1);
-	if (*pat != *name)
-		return 0;
-	return glob_match(pat + 1, name + 1);
 }
 
 const char *Sys_FindFirstFile(fsfind_t *ctx, const char *path,
@@ -335,7 +321,7 @@ const char *Sys_FindFirstFile(fsfind_t *ctx, const char *path,
 		while ((de = readdir(d)) != NULL && find_count < 64) {
 			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
 				continue;
-			if (!glob_match(pattern, de->d_name))
+			if (fnmatch(pattern, de->d_name, FNM_PATHNAME))
 				continue;
 			snprintf(find_names[find_count],
 				sizeof find_names[0], "%s", de->d_name);
@@ -1051,6 +1037,25 @@ static void scenario_lists(void)
 	call("build the map list");
 	rec_int(FS_BuildMapList("maps"));
 	rec_int(FS_BuildMapList(""));
+
+	/* Loose maps must survive the directory glob as well as the list's
+	 * suffix check. A sidecar alone must not identify a map pack. */
+	{
+		char path[512];
+		path_join(path, sizeof path, user, "data1/maps");
+		mkdir(path, 0755);
+		path_join(path, sizeof path, user, "data1/maps/qftest.BSP.bak");
+		write_bytes(path, "", 0);
+		check(!FS_IsGamedir(user, "data1"), "backup alone is not a map pack");
+		path_join(path, sizeof path, user, "data1/maps/QFTEST.BsP");
+		write_bytes(path, "", 0);
+		check(FS_IsGamedir(user, "data1"), "mixed-case map-only pack");
+		check(FS_BuildMapList("qftest") == 1 && !strcmp(FS_MapListName(0), "QFTEST"),
+			"list a mixed-case BSP by prefix without its suffix");
+		path_join(path, sizeof path, user, "data1/maps/qftest.bsp");
+		write_bytes(path, "", 0);
+		check(FS_BuildMapList("QFTEST") == 1, "case variants list only once");
+	}
 #endif
 	rec_getters();
 }
