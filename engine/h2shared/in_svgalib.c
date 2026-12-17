@@ -358,6 +358,8 @@ IN_Move
 */
 static void IN_MouseMove (usercmd_t *cmd)
 {
+	float	scale;
+
 	if (!mouse_initialized)
 		return;
 
@@ -377,10 +379,11 @@ static void IN_MouseMove (usercmd_t *cmd)
 	}
 	old_mouse_x = mx;
 	old_mouse_y = my;
+	scale = (sensitivity.value + CL_MouseAccel (mx, my)) * SCR_ZoomFovScale ();
 	mx = my = 0;	/* clear for next update */
 
-	mouse_x *= sensitivity.value;
-	mouse_y *= sensitivity.value;
+	mouse_x *= scale;
+	mouse_y *= scale;
 
 /* add mouse X/Y movement to cmd */
 	if ( (in_strafe.state & 1) || (lookstrafe.integer && (in_mlook.state & 1) ))
@@ -394,10 +397,7 @@ static void IN_MouseMove (usercmd_t *cmd)
 	if ( (in_mlook.state & 1) && !(in_strafe.state & 1))
 	{
 		cl.viewangles[PITCH] += m_pitch.value * mouse_y;
-		if (cl.viewangles[PITCH] > 80)
-			cl.viewangles[PITCH] = 80;
-		if (cl.viewangles[PITCH] < -70)
-			cl.viewangles[PITCH] = -70;
+		CL_ClampPitch ();
 	}
 	else
 	{
