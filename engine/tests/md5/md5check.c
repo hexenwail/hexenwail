@@ -99,6 +99,31 @@ static void check (const char *what, const float got[3], float x, float y, float
 	if (!ok) fails++;
 }
 
+/* Two UVs on the same corner share a range. Real exporters also write
+ * CRLF and need not emit weight records in index order. */
+static void check_seam(void)
+{
+	static const byte text[] =
+		"MD5Version 10\r\nnumJoints 1\r\nnumMeshes 1\r\njoints {\r\n"
+		"\"root\" -1 ( 0 0 0 ) ( 0 0 0 )\r\n}\r\nmesh {\r\n"
+		"numverts 4\r\n"
+		"vert 0 ( 0 0 ) 0 1\r\nvert 1 ( 1 0 ) 1 1\r\n"
+		"vert 2 ( 0 1 ) 2 1\r\nvert 3 ( 1 1 ) 0 1\r\n"
+		"numtris 2\r\ntri 0 0 1 2\r\ntri 1 3 2 1\r\n"
+		"numweights 3\r\nweight 2 0 1 ( 2 0 1 )\r\n"
+		"weight 0 0 1 ( 2 0 0 )\r\nweight 1 0 1 ( 2 1 0 )\r\n}\r\n";
+	aliashdr_t *hdr = MD5_LoadMesh("models/test/seam.md5mesh", text, sizeof(text), NULL, NULL);
+	const iqmvert_t *v;
+
+	if (!hdr) { fprintf(stderr, "cannot load CRLF seam mesh\n"); fails++; return; }
+	v = (const iqmvert_t *)((const byte *)hdr + hdr->posedata);
+	check("first UV", v[0].xyz, 2, 0, 0);
+	check("second UV", v[3].xyz, 2, 0, 0);
+	check_i("first UV influence", v[0].weight[0], 255);
+	check_i("second UV influence", v[3].weight[0], 255);
+	free(hdr);
+}
+
 int main (int argc, char **argv)
 {
 	aliashdr_t	*hdr;
@@ -108,7 +133,7 @@ int main (int argc, char **argv)
 	const boneinfo_t *bones;
 	int		f, b;
 
-	if (argc < 2) { fprintf(stderr, "usage: %s <dir-with-chain.md5mesh>\n", argv[0]); return 2; }
+	if (argc < 2) { fprintf(stderr, "usage: %s <md5-fixture-dir>\n", argv[0]); return 2; }
 	q_strlcpy(stub_dir, argv[1], sizeof(stub_dir));
 
 	mesh = FS_LoadMallocFile("chain.md5mesh", NULL);
@@ -178,6 +203,31 @@ int main (int argc, char **argv)
 	}
 	stub_have_skin = stub_have_glow = 0;
 
-	printf(fails ? "\nFAILED (%d)\n" : "\nall joint positions and skins match\n", fails);
+	free(mesh);
+
+	/* Unlike the collinear chain, test's rest pose is a panel in the
+	 * YZ plane, clockwise from -X. The visible side must face -X both
+	 * for culling and for lighting, including at the blended vertex. */
+	mesh = FS_LoadMallocFile("test.md5mesh", NULL);
+	if (!mesh) { fprintf(stderr, "cannot read test.md5mesh\n"); return 2; }
+	hdr = MD5_LoadMesh("models/test/test.md5mesh", mesh, 1024*1024, mins, maxs);
+	free(mesh);
+	if (!hdr) { fprintf(stderr, "cannot load test.md5mesh\n"); return 1; }
+	{
+		const iqmvert_t *v = (const iqmvert_t *)((const byte *)hdr + hdr->posedata);
+		const unsigned short *tri = (const unsigned short *)((const byte *)hdr + hdr->triangledata);
+		int i;
+
+		for (i = 0; i < hdr->numtris; i++, tri += 3)
+		{
+			const float *a = v[tri[0]].xyz, *b = v[tri[1]].xyz, *c = v[tri[2]].xyz;
+			check_i("clockwise from -X", (b[1]-a[1])*(c[2]-a[2]) > (b[2]-a[2])*(c[1]-a[1]), 1);
+		}
+		for (i = 0; i < hdr->numverts; i++)
+			check_i("outward normal X", v[i].norm[0], -127);
+	}
+	check_seam();
+
+	printf(fails ? "\nFAILED (%d)\n" : "\nall joint positions, skins and face normals match\n", fails);
 	return fails ? 1 : 0;
 }

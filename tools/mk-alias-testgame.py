@@ -67,7 +67,8 @@ def md5mesh():
             w += 2
     tris = []
     for (a, b, c, d), _n in FACES:
-        tris += [(a, b, c), (a, c, d)]
+        # MD5 fronts are clockwise from outside, opposite the quad order.
+        tris += [(a, c, b), (a, d, c)]
     out += ["", "\tnumtris %d" % len(tris)]
     out += ["\ttri %d %d %d %d" % (i, a, b, c) for i, (a, b, c) in enumerate(tris)]
     out += ["", "\tnumweights %d" % len(weights)] + weights + ["}", ""]

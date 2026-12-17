@@ -44,5 +44,12 @@ sentinel and no glow; a skin gives its texture; a skin with a `_glow` /
 from the shader's skin path (`models/test/chain`). The image loaders are
 stubs, so this checks the wiring, not the decode. GitHub #492.
 
+Finally it loads `test` and checks the side that faces the viewer. In the
+rest pose the triangles wind clockwise when seen from negative X, so their
+lighting normals must point towards negative X too, not into the model.
+The inline `seam` mesh uses CRLF line endings and out-of-order weight
+records. Two UVs sharing one weight must put both vertices at the same
+corner with the same bone influence.
+
 Alternatively, load the models in the engine with `developer 1` and read the
 `MD5_LoadMesh:` line.
