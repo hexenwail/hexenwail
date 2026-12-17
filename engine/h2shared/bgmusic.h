@@ -28,6 +28,9 @@ extern cvar_t	bgm_extmusic;
 
 qboolean BGM_Init (void);
 void BGM_Shutdown (void);
+#ifndef _NO_SOUND
+void BGM_PlayStartupMusic (void);
+#endif
 
 void BGM_RegisterMidiDRV (void *drv);
 

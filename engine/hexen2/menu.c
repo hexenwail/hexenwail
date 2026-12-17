@@ -1133,7 +1133,6 @@ void ScrollTitle (const char *name)
 static int	m_main_cursor;
 #define	MAIN_ITEMS	7
 
-static void BGM_RestartMusic(void);
 static char	old_bgmtype[20];	// S.A
 /* Snapshotted alongside old_bgmtype: the MIDI ONLY <-> ALL CODECS menu item
  * only flips bgm_extmusic and leaves bgmtype at "midi", so watching the
@@ -1317,7 +1316,7 @@ static void M_Main_Key (int key)
 		if (old_bgmtype[0] != 0 &&
 		    (strcmp(old_bgmtype,bgmtype.string) != 0 ||
 		     old_extmusic != (bgm_extmusic.value != 0)))
-			BGM_RestartMusic ();
+			CL_PlayMapMusic ();
 		old_bgmtype[0] = 0;
 		old_extmusic = -1;
 		Key_SetDest (key_game);
@@ -5368,6 +5367,7 @@ enum
 {
 	MUSICTYPE_ALL = 0,
 	MUSICTYPE_CD,
+	MUSICTYPE_PACK,
 	MUSICTYPE_NONE,
 	MUSICTYPE_MIDI,
 	MUSICTYPE_COUNT
@@ -5382,6 +5382,7 @@ static const struct
 {
 	{ "ALL CODECS",	"midi",	"1" },	/* MUSICTYPE_ALL */
 	{ "CD ONLY",	"cd",	"1" },	/* MUSICTYPE_CD */
+	{ "MUSIC PACK",	"mp3",	"1" },	/* MUSICTYPE_PACK */
 	{ "None",	"none",	"1" },	/* MUSICTYPE_NONE */
 	{ "MIDI ONLY",	"midi",	"0" },	/* MUSICTYPE_MIDI */
 };
@@ -5395,6 +5396,8 @@ static int M_MusicType_Index (const char *type, int extmusic)
 		return MUSICTYPE_NONE;
 	if (q_strcasecmp(type, "cd") == 0)
 		return MUSICTYPE_CD;
+	if (q_strcasecmp(type, "mp3") == 0)
+		return MUSICTYPE_PACK;
 	if (q_strcasecmp(type, "midi") == 0 && extmusic)
 		return MUSICTYPE_ALL;
 	return MUSICTYPE_MIDI;
@@ -12167,13 +12170,5 @@ static void M_ConfigureNetSubsystem(void)
 
 	if (TCPIPConfig)
 		net_hostport = lanConfig_port;
-}
-
-
-static void BGM_RestartMusic (void)
-{
-	// called after exitting the menus and changing the music type
-	// this is pretty crude, but doen't seem to break anything S.A
-	BGM_PlayMapMusic (cl.midi_name, (byte)cl.cdtrack, true);
 }
 

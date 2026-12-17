@@ -605,6 +605,7 @@ void CL_SetupIntermission (int n);
 // cl_parse.c
 //
 void CL_ParseServerMessage (void);
+void CL_PlayMapMusic (void);
 
 extern	int		cl_protocol;	/* protocol version used by the server */
 

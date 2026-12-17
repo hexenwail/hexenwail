@@ -335,6 +335,18 @@ static void CL_KeepaliveMessage (void)
  * dropping the signon (Host_Reconnect_f).  #819. */
 static qboolean	cl_music_from_serverinfo;
 
+static qboolean CL_ForcedMusicTrack (void)
+{
+	return (cls.demoplayback || cls.demorecording) && cls.forcetrack != -1;
+}
+
+/* Use the same demo override on signon and after a Music Type change. */
+void CL_PlayMapMusic (void)
+{
+	int track = CL_ForcedMusicTrack () ? cls.forcetrack : cl.cdtrack;
+	BGM_PlayMapMusic (cl.midi_name, (byte)track, true);
+}
+
 /*
 ==================
 CL_ParseServerInfo
@@ -2014,13 +2026,13 @@ void CL_ParseServerMessage (void)
 			 * ONLY closed the trackNN stream this had just opened.
 			 *
 			 * Mid-level, from progs that switch music for a fight, no
-			 * svc_midi_name follows.  CD ONLY switches to the new track as
-			 * it always did, with the map's named music as the fallback;
-			 * the other types keep playing the named music.  #819. */
+			 * svc_midi_name follows. Only numbered modes follow changes;
+			 * don't interrupt a forced demo track. #819, #904. */
 			if (cls.demoseeking || cl_music_from_serverinfo)
 				break;
-			if (!q_strcasecmp(bgmtype.string, "cd"))
-				BGM_PlayMapMusic (cl.midi_name, (byte)cl.cdtrack, true);
+			if (!CL_ForcedMusicTrack () && (!q_strcasecmp(bgmtype.string, "cd") ||
+							!q_strcasecmp(bgmtype.string, "mp3")))
+				CL_PlayMapMusic ();
 			break;
 
 		case svc_midi_name:
@@ -2028,9 +2040,7 @@ void CL_ParseServerMessage (void)
 			cl_music_from_serverinfo = false;
 			if (cls.demoseeking)
 				break;	/* the music is state; restarting it is not (#76) */
-			if ((cls.demoplayback || cls.demorecording) && cls.forcetrack != -1)
-				BGM_PlayMapMusic (cl.midi_name, (byte)cls.forcetrack, true);
-			else	BGM_PlayMapMusic (cl.midi_name, (byte)cl.cdtrack, true);
+			CL_PlayMapMusic ();
 			break;
 
 		case svc_toggle_statbar:

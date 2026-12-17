@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Options > Sound > Music Type: one fixed cvar pair per state (GitHub #789).
 
-Music Type cycles ALL CODECS -> CD ONLY -> None -> MIDI ONLY with Right and
+Music Type cycles ALL CODECS -> CD ONLY -> MUSIC PACK -> None -> MIDI ONLY with Right and
 back with Left.  Each state used to be reached by flipping only the cvar that
 differed from the state it came from, so stepping Left from ALL CODECS through
 MIDI ONLY and None into CD ONLY carried MIDI ONLY's bgm_extmusic 0 along.
@@ -17,7 +17,7 @@ plays external music because bgmusic.c reads .value, so it is ALL CODECS),
 in both directions.  Every step must
 land on the state's own pair:
 
-  ALL CODECS  midi 1    CD ONLY  cd 1    None  none 1    MIDI ONLY  midi 0
+  ALL CODECS  midi 1    CD ONLY  cd 1    MUSIC PACK  mp3 1    None  none 1    MIDI ONLY  midi 0
 
 and one lap each way must visit the states in the menu's order.  An optional
 path checks another copy of menu.c, e.g. master's before the fix, which fails.
@@ -37,6 +37,7 @@ MENU = ROOT / "engine/hexen2/menu.c"
 STATES = [
     ("ALL CODECS", "midi", "1"),
     ("CD ONLY", "cd", "1"),
+    ("MUSIC PACK", "mp3", "1"),
     ("None", "none", "1"),
     ("MIDI ONLY", "midi", "0"),
 ]
@@ -44,6 +45,7 @@ PAIR = {name: (t, e) for name, t, e in STATES}
 # What a console or an old config.cfg can leave behind; each draws as the
 # named state, so a step from it must behave like a step from that state.
 STRAYS = [("cd", "0", "CD ONLY"), ("none", "0", "None"),
+          ("MP3", "0", "MUSIC PACK"),
           ("midi", "0.5", "ALL CODECS")]
 
 PRELUDE = r'''
@@ -153,7 +155,7 @@ def main():
                 got = walk(pair, key * len(names))
                 want = [PAIR[names[(here + delta * (k + 1)) % len(names)]]
                         for k in range(len(names))]
-                print("%-10s %-3s %s x4: %s" % (name, " ".join(pair), key,
+                print("%-10s %-3s %s x%d: %s" % (name, " ".join(pair), key, len(names),
                       " -> ".join(" ".join(g) for g in got)))
                 if len(got) != len(want):
                     errors.append(f"from {name}, {key}: expected {len(want)} steps, got {len(got)}")

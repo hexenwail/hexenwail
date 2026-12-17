@@ -157,7 +157,8 @@ qboolean BGM_PlayMIDIorMusic (const char *filename)
 void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
 {
 	BGM_Stop ();
-	if (midi_name && *midi_name && !q_strcasecmp(bgmtype.string, "midi"))
+	if (midi_name && *midi_name && (!q_strcasecmp(bgmtype.string, "midi") ||
+					!q_strcasecmp(bgmtype.string, "mp3")))
 		BGM_PlayMIDIorMusic (midi_name);
 }
 

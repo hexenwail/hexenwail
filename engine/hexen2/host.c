@@ -1667,6 +1667,10 @@ void Host_Init (void)
 			q_snprintf (cmd, sizeof(cmd), "map %s\n", com_argv[i + 1]);
 			Cbuf_AddText (cmd);
 		}
+#ifndef _NO_SOUND
+		else if (cls.state == ca_disconnected && !sv.active && !cls.demoplayback)
+			BGM_PlayStartupMusic ();
+#endif
 	}
 }
 

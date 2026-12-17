@@ -36,6 +36,9 @@ cvar_t		bgm_extmusic = {"bgm_extmusic", "1", CVAR_ARCHIVE};
 
 static qboolean	no_extmusic= false;
 static float	old_volume = -1.0f;
+/* An explicit music/music_stop in the startup script wins. Once the
+ * startup stream has stopped it must not come back on returning to a menu. */
+static enum { STARTUP_PENDING, STARTUP_PLAYING, STARTUP_DONE } startup_music;
 
 /* Set by BGM_PlayMapMusic around a lookup that has a fallback after it, so
  * the first source's "not found" lines drop to developer output and only the
@@ -585,7 +588,65 @@ qboolean BGM_PlayMIDIorMusic (const char *filename)
 	return false;
 }
 
-static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc)
+/* These two pack layouts use just Vorbis and MP3. Probe the exact virtual
+ * paths: directory enumeration misses archives and mixes the two discs.
+ * A mod still wins over a lower-priority game folder, even with an MP3. */
+static qboolean BGM_PlayPackFile (const char *stem, qboolean looping)
+{
+	char paths[2][MAX_QPATH];
+	unsigned int ids[2] = {0, 0};
+	static const unsigned int types[] = {CODECTYPE_VORBIS, CODECTYPE_MP3};
+	int i, first;
+
+	for (i = 0; i < 2; i++)
+	{
+		if (S_CodecIsAvailable (types[i]) != 1)
+			continue;
+		q_snprintf (paths[i], sizeof(paths[i]), "%s/%s.%s", MUSIC_DIRNAME,
+				stem, i ? "mp3" : "ogg");
+		if (!FS_FileExists (paths[i], &ids[i]))
+			ids[i] = 0;
+	}
+	first = ids[1] > ids[0];
+	for (i = 0; i < 2; i++)
+	{
+		int n = i ? 1 - first : first;
+		if (!ids[n])
+			continue;
+		bgmstream = S_CodecOpenStreamType (paths[n], types[n], looping);
+		if (bgmstream)
+		{
+			Con_DPrintf ("BGM: playing %s\n", paths[n]);
+			return true;
+		}
+		Con_DPrintf ("BGM: couldn't decode %s\n", paths[n]);
+	}
+	return false;
+}
+
+static qboolean BGM_AllowStartupMusic (void)
+{
+	return !no_extmusic && bgm_extmusic.value &&
+		(!q_strcasecmp (bgmtype.string, "midi") ||
+		 !q_strcasecmp (bgmtype.string, "cd") ||
+		 !q_strcasecmp (bgmtype.string, "mp3"));
+}
+
+void BGM_PlayStartupMusic (void)
+{
+	if (startup_music != STARTUP_PENDING)
+		return;
+	startup_music = STARTUP_DONE;
+	if (bgmvolume.value <= 0 || !BGM_AllowStartupMusic ())
+		return;
+	if (BGM_PlayPackFile ("menu", true))
+	{
+		bgmloop = true;
+		startup_music = STARTUP_PLAYING;
+	}
+}
+
+static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc, qboolean pack_only)
 {
 /* instead of searching by the order of music_handlers, do so by
  * the order of searchpath priority: the file from the searchpath
@@ -595,8 +656,8 @@ static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc
  * have priority over track02.ogg from, say, data1.
  */
 	char tmp[MAX_QPATH];
-	const char *ext;
-	unsigned int path_id, prev_id, type;
+	const char *ext, *campaign;
+	unsigned int path_id, prev_id, type, portals_id;
 	music_handler_t *handler;
 	char subdirs[8][64];
 	char chosen_sub[64];
@@ -614,7 +675,7 @@ static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc
 	bgmloop = looping;
 
 	/* If a filename remap is set, route through the named-music path. */
-	if (track < BGM_NUM_REMAPS && bgm_remap_names[track][0])
+	if (bgm_remap_names[track][0])
 	{
 		const char *name = bgm_remap_names[track];
 		Con_DPrintf("BGM: remap track %d -> %s\n", (int)track, name);
@@ -642,6 +703,19 @@ static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc
 		return false;
 	}
 
+	/* Both campaigns can run with portals mounted. Use the client's BSP
+	 * origin, also available in demos and on remote servers. Outside a map
+	 * (the Portal credits) use the selected game. */
+	portals_id = FS_GetPortalsPathID ();
+	campaign = portals_id && (cls.state == ca_disconnected ||
+			(cl.worldmodel && cl.worldmodel->path_id == portals_id))
+			? "portal" : "hexen2";
+	if (pack_only)
+	{
+		q_snprintf (tmp, sizeof(tmp), "%s/track%02d", campaign, (int)track);
+		return BGM_PlayPackFile (tmp, looping);
+	}
+
 	num_subdirs = FS_ListSearchSubdirs(MUSIC_DIRNAME, subdirs, 8);
 	chosen_sub[0] = '\0';
 
@@ -655,10 +729,13 @@ static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc
 			goto _next;
 		if (! CDRIPTYPE(handler->type))
 			goto _next;
-		/* Probe flat MUSIC_DIRNAME/trackNN.ext, then each subdir. */
-		for (s = -1; s < num_subdirs; s++)
+		/* Preserve flat CD rips, then the matching campaign (including
+		 * archived packs), then other loose subfolders. */
+		for (s = -2; s < num_subdirs; s++)
 		{
-			const char *sub = (s < 0) ? "" : subdirs[s];
+			const char *sub = s == -2 ? "" : s == -1 ? campaign : subdirs[s];
+			if (s >= 0 && (!q_strcasecmp (sub, "portal") || !q_strcasecmp (sub, "hexen2")))
+				continue;
 			if (*sub)
 				q_snprintf(tmp, sizeof(tmp), "%s/%s/track%02d.%s",
 					   MUSIC_DIRNAME, sub, (int)track, handler->ext);
@@ -704,7 +781,7 @@ static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc
 
 qboolean BGM_PlayCDtrack (byte track, qboolean looping)
 {
-	return BGM_PlayTrack (track, looping, true);
+	return BGM_PlayTrack (track, looping, true, false);
 }
 
 /*
@@ -722,6 +799,7 @@ qboolean BGM_PlayCDtrack (byte track, qboolean looping)
  *   CD ONLY: the disc, bgm_remap or music/trackNN.<ext>, then the named
  *	music.  Storm Over Thyrion ships named oggs only, so a saved CD ONLY
  *	was silent there.
+ *   MUSIC PACK: remap or campaign-specific Ogg/MP3, then named music.
  *   None: stops both.
  *
  * A miss is reported once, after the last source, so a fallback that plays
@@ -730,9 +808,10 @@ qboolean BGM_PlayCDtrack (byte track, qboolean looping)
 void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
 {
 	qboolean	have_name = (midi_name != NULL && *midi_name);
-	qboolean	cd_first, ok = false;
+	qboolean	cd_first, pack_first, ok = false;
 
 	cd_first = (q_strcasecmp(bgmtype.string, "cd") == 0);
+	pack_first = (q_strcasecmp(bgmtype.string, "mp3") == 0);
 
 	/* The last map's music stops whatever comes next, including nothing.
 	 * The disc is the exception: under CD ONLY with a track to ask for,
@@ -742,18 +821,18 @@ void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
 	if (!cd_first || cdtrack == 0)
 		CDAudio_Stop ();
 	BGM_Stop ();
-	if (!cd_first && q_strcasecmp(bgmtype.string, "midi") != 0)
+	if (!cd_first && !pack_first && q_strcasecmp(bgmtype.string, "midi") != 0)
 		return;		/* Music Type None */
 	if (!have_name && cdtrack == 0)
 		return;		/* the map has no music */
 
 	bgmloop = looping;	/* map music loops, whichever source plays it */
 	bgm_quiet = true;
-	if (cd_first)
+	if (cd_first || pack_first)
 	{
 		if (cdtrack != 0)
-			ok = BGM_PlayTrack (cdtrack, looping, true);
-		if (!ok && cdtrack != 0)
+			ok = BGM_PlayTrack (cdtrack, looping, cd_first, pack_first);
+		if (!ok && cd_first && cdtrack != 0)
 			CDAudio_Stop ();	/* the last map's track, if any */
 		if (!ok && have_name)
 		{
@@ -772,7 +851,7 @@ void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
 			ok = BGM_PlayMIDIorMusic (midi_name);
 		if (!ok && cdtrack != 0)
 		{
-			ok = BGM_PlayTrack (cdtrack, looping, false);
+			ok = BGM_PlayTrack (cdtrack, looping, false, false);
 			if (ok)
 				Con_DPrintf ("BGM: no music named \"%s\", playing CD track %d\n",
 						have_name ? midi_name : "", (int)cdtrack);
@@ -783,11 +862,13 @@ void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping)
 	if (!ok)
 		Con_Printf ("BGM: no music for this map (MIDI \"%s\", CD track %d, Music Type %s)\n",
 				have_name ? midi_name : "", (int)cdtrack,
-				cd_first ? "CD ONLY" : (bgm_extmusic.integer && !no_extmusic) ? "ALL CODECS" : "MIDI ONLY");
+				cd_first ? "CD ONLY" : pack_first ? "MUSIC PACK" :
+				(bgm_extmusic.value && !no_extmusic) ? "ALL CODECS" : "MIDI ONLY");
 }
 
 void BGM_Stop (void)
 {
+	startup_music = STARTUP_DONE;
 	if (midi_handle.handle)
 	{
 		midi_handle.driver->mididrv_close (& midi_handle.handle);
@@ -961,6 +1042,8 @@ static void BGM_UpdateStream (void)
 
 void BGM_Update (void)
 {
+	if (startup_music == STARTUP_PLAYING && !BGM_AllowStartupMusic ())
+		BGM_Stop ();
 	if (old_volume != bgmvolume.value)
 	{
 		if (bgmvolume.value < 0)
