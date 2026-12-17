@@ -293,6 +293,15 @@ wait_for "$SLOG" 'Building PHS' "$MAX_WAIT" "$SRV_PID" || {
 	tail -40 "$SLOG"; fail "server did not reach map spawn"; exit 1
 }
 
+# A paste can queue several lines in one frame. Check command output, not
+# the terminal echo: without separators hwsv runs "coopdeathmatchstatus".
+printf 'coop\n\ndeathmatch\nstatus\n' >&3
+wait_for "$SLOG" '^net address +:' 10 "$SRV_PID" &&
+	grep -q '^"coop" is ' "$SLOG" &&
+	grep -q '^"deathmatch" is ' "$SLOG" || {
+	tail -40 "$SLOG"; fail "server did not execute pasted console lines separately"; exit 1
+}
+
 # A valid H2 control reply is only a provisional protocol match. Reproduce the
 # field failure by accepting on H2's default port without ever sending signon.
 cat > "$WORK/false-h2-accept.py" <<'PY'

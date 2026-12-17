@@ -425,7 +425,7 @@ Sys_ConsoleInput
 const char *Sys_ConsoleInput (void)
 {
 	static qboolean	con_eof = false;
-	static char	con_text[256];
+	static char	con_text[255 + 2];	/* text, newline and NUL */
 	static int	textlen;
 	char		c;
 	fd_set		set;
@@ -450,6 +450,9 @@ const char *Sys_ConsoleInput (void)
 		}
 		if (c == '\n' || c == '\r')
 		{
+			/* hwsv queues all available lines before executing them.
+			 * Keep the separator in the same Cbuf_AddText as the command. */
+			con_text[textlen++] = '\n';
 			con_text[textlen] = '\0';
 			textlen = 0;
 			return con_text;
@@ -465,7 +468,7 @@ const char *Sys_ConsoleInput (void)
 		}
 		con_text[textlen] = c;
 		textlen++;
-		if (textlen < (int) sizeof(con_text))
+		if (textlen < (int) sizeof(con_text) - 1)
 			con_text[textlen] = '\0';
 		else
 		{
