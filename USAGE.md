@@ -14,6 +14,10 @@ The main menu is vertically centred. Adjust **Options → Display → Backdrop D
 to change the contrast behind the lettering, or set it to zero to remove the
 shading.
 
+FPS, clock and speed readouts sit beside the status bar when they fit.
+On narrower screens they move above the skulls, including when you expand
+the bar with `+showinfo`.
+
 ## External textures
 
 Hexenwail supports external texture overrides — drop hi-res files into the game
