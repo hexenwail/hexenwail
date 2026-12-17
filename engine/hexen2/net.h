@@ -58,9 +58,8 @@ qboolean NET_CanSendMessage (struct qsocket_s *sock);
 
 int	NET_MaxUnreliableMessage (struct qsocket_s *sock);
 // Largest unreliable message this connection can actually carry.  Build into
-// this, not into NET_MAXMESSAGE: the datagram driver copies the caller's
-// sizebuf into a fixed MAX_DATAGRAM packet buffer, so an oversized message
-// does not merely fail to send, it runs off the end of that buffer.
+// this, not into NET_MAXMESSAGE: the datagram driver rejects an oversized
+// payload rather than fragmenting it.
 
 qboolean NET_IsLocalConnection (struct qsocket_s *sock);
 // True when both ends of this connection are this process (loopback driver),

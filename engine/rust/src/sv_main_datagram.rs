@@ -971,10 +971,8 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
 /// SV_SendClientDatagram: one client's unreliable datagram for this frame.
 /// Built into a stack buffer but sized to `wire` -- what the connection can
-/// actually carry -- never to the buffer: Datagram_SendUnreliableMessage
-/// memcpys into a fixed MAX_DATAGRAM packet buffer, so the 32 KB
-/// sizeof(buf) would authorise is corruption, not headroom.  The entity
-/// section (slice B) sheds worst-priority-first to fit instead.
+/// actually carry. Datagram_SendUnreliableMessage rejects payloads larger
+/// than MAX_DATAGRAM; the entity section sheds worst-priority-first to fit.
 unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     let f = facts();
     let mut buf = [0u8; NET_MAXMESSAGE];
