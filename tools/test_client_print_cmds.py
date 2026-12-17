@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The client's centerprint and logprint commands (GitHub #731).
+"""The client's centerprint and logprint commands and service messages (#731, #942).
 
 jsHexen2's progs (gamecode/hc/{h2,portals}, and the sv_gamecode 3 variant
 from gamecode/vendor/jsHexen2-progs) show the bag list (jsp_baglist) and the
@@ -18,10 +18,9 @@ Without the commands the client printed Unknown command "centerprint".
 cl_cmd.c now has both.  This compiles the real CL_PrintCmdText,
 CL_CenterPrint_f and CL_LogPrint_f out of cl_cmd.c, the real
 Cmd_TokenizeString / Cmd_Argc / Cmd_Argv / Cmd_Args out of cmd.c with the
-real COM_Parse out of common.c, and the real FindTextBreaks,
-SCR_CenterPrintToConsole, SCR_CenterPrintLogged, SCR_CenterPrint and
-SCR_CenterPrintNoLog out of gl_screen.c, against a recording CON_Printf, and
-checks:
+real COM_Parse out of common.c, and both gl_screen.c and screen.c's
+FindTextBreaks, shared centerprint implementation and cvar registrations
+against a recording CON_Printf, and checks:
 
   * centerprint's text is the raw rest of the line, byte for byte: the bag
     list's runs of spaces, trailing padding, 0x0F bullets, '@' breaks and
@@ -29,7 +28,10 @@ checks:
   * "centerprint @" is the two empty lines the progs take the list down with;
   * centerprint is not echoed to the console (the bag list is resent every
     second; the level-up sends its own logprint), while an svc_centerprint
-    (SCR_CenterPrint) still is with con_logcenterprint on;
+    (SCR_CenterPrint) still is with con_logcenterprint on, except for bottom
+    plaques; only the console copy translates '@' and strips lettering codes;
+  * cl_showcrouchmsg can suppress the stand-up warning through either path
+    without replacing the previous message or restarting its timer;
   * logprint drops the \\1..\\4 codes, keeps every other byte ('@', a lone
     backslash, \\5), and prints with _PRINT_NONOTIFY;
   * '%s', '%d' and '%n' in the text come out literally (never a format);
@@ -40,9 +42,8 @@ checks:
 and pins the wiring (source checks): CL_Init registers both through
 CL_InitPrintCommands (not CL_Cmd_Init, which runs on a dedicated server
 too); cl_cmd.c is a client-only source in engine/CMakeLists.txt; screen.h
-declares SCR_CenterPrintNoLog and the software renderer's screen.c defines
-it; and sv_user.c's clc_stringcmd list lets no remote client run them on
-the host.
+declares SCR_CenterPrintNoLog; and sv_user.c's clc_stringcmd list lets no
+remote client run them on the host.
 
 Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
@@ -68,6 +69,7 @@ FILES = {
     "common": ROOT / "engine/h2shared/common.c",
     "glscreen": ROOT / "engine/h2shared/gl_screen.c",
     "screen": ROOT / "engine/h2shared/screen.c",
+    "center": ROOT / "engine/h2shared/scr_centerprint.inc",
     "screenh": ROOT / "engine/h2shared/screen.h",
     "svuser": ROOT / "engine/hexen2/sv_user.c",
     "cmake": ROOT / "engine/CMakeLists.txt",
@@ -122,16 +124,19 @@ static char *cmd_argv[MAX_ARGS];
 static const char *cmd_args = NULL;
 static char cmd_null_string[] = "";
 
-typedef struct { int integer; float value; } cvar_t;
-static cvar_t cl_showcrouchmsg = {1, 1};
-static cvar_t con_logcenterprint = {1, 1};
-static cvar_t scr_centertime = {4, 4};
+#define CVAR_ARCHIVE 1
+typedef struct { const char *name, *string; int flags, integer; } cvar_t;
+static void Cvar_RegisterVariable (cvar_t *var)
+{
+	var->integer = atoi (var->string);
+}
+static struct { float value; } scr_centertime = {4};
 static char scr_centerstring[1024];
 static float scr_centertime_off;
 static int scr_center_lines;
 #define MAXLINES 27
 static int lines;
-static int StartC[MAXLINES], EndC[MAXLINES], CorrectionC[MAXLINES + 1];
+static int StartC[MAXLINES], EndC[MAXLINES], CorrectionC[MAXLINES];
 
 typedef void (*xcommand_t) (void);
 static char registered[4][32];
@@ -178,6 +183,11 @@ int main (void)
 	static char big[6000], line[6100], want[1100];
 	int i;
 
+	register_centerprint ();
+	CHECK (!strcmp (con_logcenterprint.name, "con_logcenterprint") && (con_logcenterprint.flags & CVAR_ARCHIVE),
+		"con_logcenterprint is saved in config.cfg");
+	CHECK (!strcmp (cl_showcrouchmsg.name, "cl_showcrouchmsg") && (cl_showcrouchmsg.flags & CVAR_ARCHIVE),
+		"cl_showcrouchmsg is saved in config.cfg");
 	CL_InitPrintCommands ();
 	CHECK (nreg == 2 && !strcmp (registered[0], "centerprint") && !strcmp (registered[1], "logprint"),
 		"CL_InitPrintCommands registers centerprint and logprint (%d)", nreg);
@@ -204,13 +214,40 @@ int main (void)
 	run ("centerprint @");
 	CHECK (shown () && !strcmp (scr_centerstring, "@") && scr_center_lines == 2, "centerprint @ is two empty lines (%d)", scr_center_lines);
 
-	/* D: an svc_centerprint still goes to the console: the echo is live,
-	 * so C's silence above is the command's doing. */
+	/* D: svc_centerprint echoes only a formatted copy. */
+	{
+		const char *text = "\\1Ring of \\2Flight@@\\3is \\4low: 10%s\\5@@\n";
+		SCR_CenterPrint (text);
+		CHECK (shown () && !strcmp (scr_centerstring, text) && scr_center_lines == 5,
+			"service message keeps the plaque bytes and breaks: [%s]", scr_centerstring);
+		CHECK (!strcmp (conlog, "Ring of Flight\n\nis low: 10%s\\5\n") && ncon == 1 && conflags[0] == _PRINT_NONOTIFY,
+			"service echo formats breaks and lettering, not %%s: [%s]", conlog);
+	}
 	conlog[0] = 0;
 	ncon = 0;
-	SCR_CenterPrint ("Ring of Flight@is running low");
-	CHECK (!strcmp (conlog, "Ring of Flight\nis running low\n") && ncon == 1 && conflags[0] == _PRINT_NONOTIFY,
-		"SCR_CenterPrint still logs: [%s]", conlog);
+	SCR_CenterPrint ("\\1@@\\4");
+	CHECK (ncon == 0, "empty console copy is silent");
+	SCR_CenterPrint ("_01234567890123456789012345678901234567");
+	CHECK (!strcmp (scr_centerstring, "_01234567890123456789012345678901234567") && scr_center_lines == 1 && ncon == 0,
+		"bottom plaque keeps its prefix but does not count or echo it");
+	con_logcenterprint.integer = 0;
+	SCR_CenterPrint ("Ring@low");
+	CHECK (!strcmp (scr_centerstring, "Ring@low") && scr_center_lines == 2 && ncon == 0,
+		"con_logcenterprint 0 silences only the echo");
+	con_logcenterprint.integer = 1;
+
+	SCR_CenterPrint ("No room to stand up here!\n");
+	CHECK (!strcmp (scr_centerstring, "No room to stand up here!\n") && !strcmp (conlog, "No room to stand up here!\n"),
+		"stand-up warning normally shows and logs once");
+	cl_showcrouchmsg.integer = 0;
+	run ("centerprint Keep@this");
+	scr_centertime_off = 1;
+	SCR_CenterPrint ("\\1No room to stand up here!\n");
+	CHECK (!strcmp (scr_centerstring, "Keep@this") && scr_center_lines == 2 && scr_centertime_off == 1 && ncon == 0,
+		"suppressed service warning leaves the previous message and timer alone");
+	run ("centerprint No room to stand up here!");
+	CHECK (!shown () && ncon == 0, "stand-up warning suppressed through the command too");
+	cl_showcrouchmsg.integer = 1;
 
 	/* E: past MAX_ARGS tokens, all of it. */
 	big[0] = 0;
@@ -248,11 +285,14 @@ int main (void)
 	snprintf (line, sizeof(line), "centerprint %s", big);
 	run (line);
 	CHECK (strlen (scr_centerstring) == 1023, "5000 bytes in, 1023 shown (%d)", (int)strlen (scr_centerstring));
-	snprintf (line, sizeof(line), "logprint %s", big);
-	run (line);
+	SCR_CenterPrint (big);
+	CHECK (strlen (scr_centerstring) == 1023, "service message bounded to 1023 bytes");
 	memset (want, 'x', 1023);
 	want[1023] = '\n';
 	want[1024] = 0;
+	CHECK (!strcmp (conlog, want), "5000 service bytes in, 1023 logged (%d)", (int)strlen (conlog));
+	snprintf (line, sizeof(line), "logprint %s", big);
+	run (line);
 	CHECK (!strcmp (conlog, want), "5000 bytes in, 1023 logged (%d)", (int)strlen (conlog));
 
 	/* J: no text. */
@@ -311,12 +351,6 @@ def source_checks(s):
         errs.append(str(e))
     if "void SCR_CenterPrintNoLog (const char *str);" not in s["screenh"]:
         errs.append("screen.h must declare SCR_CenterPrintNoLog")
-    try:
-        soft = function_body(s["screen"], "SCR_CenterPrintNoLog")
-        if "SCR_CenterPrint (str);" not in soft:
-            errs.append("screen.c's SCR_CenterPrintNoLog must show the text")
-    except ValueError as e:
-        errs.append("screen.c (software renderer): " + str(e))
     # client-only source: in CLIENT_SOURCES and nowhere else
     cm = s["cmake"]
     m = re.search(r"^set\(CLIENT_SOURCES\n(.*?)^\)", cm, re.S | re.M)
@@ -336,17 +370,21 @@ def source_checks(s):
     return errs
 
 
-def run_fixture(cc, s, td):
+def run_fixture(cc, s, td, renderer, define):
+    screen = s[renderer]
+    if '#include "scr_centerprint.inc"' not in screen:
+        return "missing shared centerprint implementation"
     try:
+        init = function_body(screen, "SCR_Init")
+        registrations = re.findall(
+            r"^\s*Cvar_RegisterVariable\s*\(&(?:con_logcenterprint|cl_showcrouchmsg)\);", init, re.M)
         src = (PRELUDE
                + function_body(s["common"], "COM_Parse")
                + function_body(s["cmd"], "Cmd_Argc") + function_body(s["cmd"], "Cmd_Argv")
                + function_body(s["cmd"], "Cmd_Args") + function_body(s["cmd"], "Cmd_TokenizeString")
-               + function_body(s["glscreen"], "FindTextBreaks")
-               + function_body(s["glscreen"], "SCR_CenterPrintToConsole")
-               + function_body(s["glscreen"], "SCR_CenterPrintLogged")
-               + function_body(s["glscreen"], "SCR_CenterPrint")
-               + function_body(s["glscreen"], "SCR_CenterPrintNoLog")
+               + function_body(screen, "FindTextBreaks")
+               + s["center"]
+               + "static void register_centerprint (void) {\n" + "\n".join(registrations) + "\n}\n"
                + define_line(s["clcmd"], "CL_PRINTCMD_MAX")
                + function_body(s["clcmd"], "CL_PrintCmdText")
                + function_body(s["clcmd"], "CL_CenterPrint_f")
@@ -358,7 +396,8 @@ def run_fixture(cc, s, td):
     c = Path(td) / "t.c"
     exe = Path(td) / "t"
     c.write_text(src)
-    r = subprocess.run([cc, "-std=c99", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
+    r = subprocess.run([cc, "-std=c99", "-D_POSIX_C_SOURCE=200809L", define, "-Wall", "-Wextra", "-Werror",
+                        "-Wno-missing-field-initializers",
                         "-Wno-unused-function", "-Wno-unused-variable", "-Wno-format-truncation",
                         "-o", str(exe), str(c)],
                        capture_output=True, text=True)
@@ -374,7 +413,11 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
-    return run_fixture(cc, s, td)
+    for renderer, define in (("glscreen", "-DGLQUAKE"), ("screen", "-DWEBSOFT")):
+        err = run_fixture(cc, s, td, renderer, define)
+        if err:
+            return err + "\nrenderer: " + FILES[renderer].name
+    return None
 
 
 # (name, file, old, new, count): each must make check() fail.
@@ -389,10 +432,16 @@ MUTANTS = [
      "#define CL_PRINTCMD_MAX\t\t1024", "#define CL_PRINTCMD_MAX\t\t4096", 1),
     ("centerprint echoes to the console", "clcmd",
      "\t\tSCR_CenterPrintNoLog (buf);\n", "\t\tSCR_CenterPrint (buf);\n", 1),
-    ("SCR_CenterPrintNoLog logs", "glscreen",
+    ("SCR_CenterPrintNoLog logs", "center",
      "\tSCR_CenterPrintLogged (str, false);\n", "\tSCR_CenterPrintLogged (str, true);\n", 1),
-    ("SCR_CenterPrint stops logging", "glscreen",
+    ("SCR_CenterPrint stops logging", "center",
      "\tSCR_CenterPrintLogged (str, true);\n", "\tSCR_CenterPrintLogged (str, false);\n", 1),
+    ("bottom plaques log", "center",
+     " && str[0] != '_'", "", 1),
+    ("crouch filter applies only to service messages", "center",
+     "if (!cl_showcrouchmsg.integer", "if (log && !cl_showcrouchmsg.integer", 1),
+    ("service echo keeps trailing blank lines", "center",
+     "while (n > 0 && buf[n - 1] == '\\n')", "if (n > 0 && buf[n - 1] == '\\n')", 1),
     ("logprint keeps the codes", "clcmd",
      "\t\tif (s[0] == '\\\\' && s[1] >= '1' && s[1] <= '4')\n", "\t\tif (0)\n", 1),
     ("logprint drops \\5 too", "clcmd",
@@ -412,8 +461,12 @@ MUTANTS = [
      "\tCmd_AddCommand (\"cmd\", Cmd_ForwardToServer_f);\n\tCL_InitPrintCommands ();\n", 1),
     ("logprint not registered", "clcmd",
      "\tCmd_AddCommand (\"logprint\", CL_LogPrint_f);\n", "", 1),
-    ("the software renderer lacks SCR_CenterPrintNoLog", "screen",
-     "void SCR_CenterPrintNoLog (const char *str)\n{\n\tSCR_CenterPrint (str);\n}\n", "", 1),
+    ("software omits the shared centerprint path", "screen",
+     '#include "scr_centerprint.inc"\n', "", 1),
+    ("software leaves service logging unregistered", "screen",
+     "\tCvar_RegisterVariable (&con_logcenterprint);\n", "", 1),
+    ("software leaves crouch warnings unregistered", "screen",
+     "\tCvar_RegisterVariable (&cl_showcrouchmsg);\n", "", 1),
     ("a remote client may run centerprint on the host", "svuser",
      "\t\t\t\telse if (q_strncasecmp(s, \"ping\", 4) == 0)\n",
      "\t\t\t\telse if (q_strncasecmp(s, \"centerprint\", 11) == 0)\n\t\t\t\t\tret = 1;\n"
@@ -447,7 +500,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         err = check(cc, srcs, td)
         if err:
-            sys.exit("FAIL: client centerprint/logprint (#731):\n" + err)
+            sys.exit("FAIL: client centerprint/logprint (#731, #942):\n" + err)
         if args.no_mutants:
             return
         blind = []
@@ -470,7 +523,7 @@ def main():
             err = check(cc, m, td)
             if err:
                 sys.exit("FAIL: control %s fails:\n%s" % (name, err))
-    print("PASS the client's centerprint and logprint commands (#731): %d mutants caught, %d controls pass"
+    print("PASS GL and software centerprint/logprint (#731, #942): %d mutants caught, %d controls pass"
           % (len(MUTANTS), len(CONTROLS)))
 
 
