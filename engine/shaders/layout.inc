@@ -13,6 +13,9 @@
  *
  *   GL_SPIRV    glslang -G rejects a uniform block with no layout(binding=X),
  *               but has no notion of descriptor sets.
+ *               Some Windows AMD drivers also expose GL_SPIRV when compiling
+ *               source. Keep offline bindings out of runtime GLSL 4.30:
+ *               light-grid and OIT slot arithmetic requires enhanced layouts.
  *
  *   plain GLSL  layout(binding=) on a UNIFORM BLOCK is GL 4.2 / GLSL ES 3.10,
  *               and the ES tier this engine also targets is ES 3.00, which
@@ -41,7 +44,7 @@
   #define TEXBIND(b)        layout(set = 0, binding = b)
   #define IMGBIND(b, fmt)   layout(set = 1, binding = b, fmt)
   #define UBO(b)            layout(std140, set = 2, binding = b)
-#elif defined(GL_SPIRV)
+#elif defined(GL_SPIRV) && !defined(HW_RUNTIME_GLSL)
   #define TEXBIND(b)        layout(binding = b)
   #define IMGBIND(b, fmt)   layout(binding = b, fmt)
   #define UBO(b)            layout(std140, binding = b)
@@ -145,7 +148,7 @@
   #define FRAG_UBO(b)       layout(std140, set = 3, binding = b)
   #define FRAG_SSBO(gl, vk) layout(std430, set = 2, binding = vk)
   #define VERT_SSBO(gl, vk) layout(std430, set = 0, binding = vk)
-#elif defined(GL_SPIRV)
+#elif defined(GL_SPIRV) && !defined(HW_RUNTIME_GLSL)
   #define VERT_IN(loc)      layout(location = loc)
   #define VERT_OUT(loc)     layout(location = loc)
   #define VERT_UBO(b)       layout(std140, binding = b)
