@@ -376,6 +376,7 @@ const char *COM_SkipPath (const char *pathname) { (void) pathname; abort (); }
 void *EDICT_NUM (int n) { (void) n; abort (); }
 unsigned char *Mod_LeafPVS (void *leaf, void *model) { (void) leaf; (void) model; abort (); }
 struct qmodel_s **World_SvModels (void) { return NULL; }
+int pr_edict_size; /* progs.h: byte stride used by world_move's trigger diagnostic */
 struct edict_s *World_SvEdicts (void) { return NULL; }
 struct qmodel_s *World_SvWorldModel (void) { return NULL; }
 double World_SvTime (void) { return 0; }
