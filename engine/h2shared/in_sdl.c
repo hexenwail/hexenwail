@@ -1943,17 +1943,20 @@ void IN_SendKeyEvents (void)
 				menu_mouse_buttons &= ~MENU_MOUSE_BUTTON(event.button.button);
 			if (IN_MenuOwnsPointer ())
 			{
-				/* Only left-click navigates. Key Setup needs every button,
-				 * and its press can switch back to key_menu before the up. */
-				if (event.button.down && key != K_MOUSE1 && Key_GetDest() != key_menubind)
-					break;
+				/* A binding is not a navigation click. In particular, its
+				 * release may arrive back in key_menu and must not move
+				 * the selection to the row under a resting pointer. */
 				if (event.button.down)
+				{
+					if (Key_GetDest() != key_menubind)
+					{
+						if (key != K_MOUSE1)
+							break;
+						IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
+						menu_mouse_moved = true;
+					}
 					menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button);
-				IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
-				/* A click is a positioning event too: without this the
-				 * hover test would ignore it (it is gated on the moved
-				 * flag) and a click-without-motion could not select. */
-				menu_mouse_moved = true;
+				}
 			}
 			/* In console mode, route mouse to console */
 			else if (Key_GetDest() == key_console && key == K_MOUSE1)

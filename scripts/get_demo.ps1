@@ -109,17 +109,23 @@ try {
     # directory there would create data1\data1. Check for conflicts before
     # moving any children, then make the game discoverable last.
     $source = Join-Path $work 'data1'
-    $extras = Get-ChildItem -LiteralPath $source -Force | Where-Object Name -ne 'pak0.pak'
-    foreach ($item in $extras) {
+    $items = Get-ChildItem -LiteralPath $source -Force
+    foreach ($item in $items) {
         if (Test-Path -LiteralPath (Join-Path $data $item.Name)) {
             Die "$data\$($item.Name) already exists -- refusing to overwrite it."
         }
     }
     [System.IO.Directory]::CreateDirectory($data) | Out-Null
-    foreach ($item in $extras) {
-        Move-Item -LiteralPath $item.FullName -Destination $data
+    foreach ($item in $items) {
+        if ($item.Name -eq 'pak0.pak') { continue }
+        $target = Join-Path $data $item.Name
+        if ($item.PSIsContainer) {
+            [System.IO.Directory]::Move($item.FullName, $target)
+        } else {
+            [System.IO.File]::Move($item.FullName, $target)
+        }
     }
-    Move-Item -LiteralPath (Join-Path $source 'pak0.pak') -Destination $data
+    [System.IO.File]::Move((Join-Path $source 'pak0.pak'), (Join-Path $data 'pak0.pak'))
 }
 finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

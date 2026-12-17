@@ -125,11 +125,13 @@ static void check_buttons (void)
 	for (int b = 1; b <= 5; b++)
 	{
 		Key_SetDest (key_menubind);
+		menu_mouse_moved = 0;
 		assert (button (b, 1) == expected[b]);
 		assert (key_dest == key_menu);
 		assert (menu_mouse_buttons == (ui_mouse.integer ? MENU_MOUSE_BUTTON(b) : 0));
 		assert (button (b, 0) == -expected[b]);
 		assert (!menu_mouse_buttons);
+		assert (!menu_mouse_moved);
 		Key_SetDest (key_game);
 		assert (button (b, 1) == expected[b]);
 		assert (button (b, 0) == -expected[b]);
@@ -149,7 +151,12 @@ int main (void)
 	/* Binding mode is still the menu. */
 	Key_SetDest (key_menubind);	assert (!captured);
 	check_buttons ();
-	assert (!button (2, 1) && !button (3, 1));
+	for (int b = 2; b <= 5; b++)
+	{
+		assert (!button (b, 1));
+		button (b, 0);
+		assert (!menu_mouse_moved && !menu_mouse_buttons);
+	}
 	assert (!button (0, 1) && !button (6, 1));
 	menu_mouse_moved = 0;
 	assert (button (1, 1) == K_MOUSE1 && menu_mouse_buttons == 1);

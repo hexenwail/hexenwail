@@ -43,7 +43,7 @@ die () {
 
 [ -d "$dest" ] || die "no such directory: $dest"
 
-if [ -e "$dest/data1/pak0.pak" ]; then
+if [ -e "$dest/data1/pak0.pak" ] || [ -L "$dest/data1/pak0.pak" ]; then
 	die "$dest/data1/pak0.pak already exists -- refusing to overwrite it.
 Remove that data1 directory first if you really want to replace it."
 fi
@@ -99,12 +99,23 @@ tar -xzf "$work/$TARBALL" -C "$work" --strip-components=1 "$MEMBER" \
 # before installing anything and make the game discoverable last.
 mkdir -p "$dest/data1"
 for item in "$work/data1/"*; do
-	[ ! -e "$dest/data1/${item##*/}" ] || die "$dest/data1/${item##*/} already exists -- refusing to overwrite it."
+	target=$dest/data1/${item##*/}
+	if [ -e "$target" ] || [ -L "$target" ]; then
+		die "$target already exists -- refusing to overwrite it."
+	fi
 done
+
+install_item () {
+	# A second installer could have won the race after preflight.
+	# Some versions of mv -n report success even when they skipped a file.
+	mv -n "$1" "$dest/data1/"
+	[ ! -e "$1" ] || die "could not install ${1##*/} without overwriting existing data."
+}
+
 for item in "$work/data1/"*; do
-	[ "${item##*/}" = pak0.pak ] || mv "$item" "$dest/data1/"
+	[ "${item##*/}" = pak0.pak ] || install_item "$item"
 done
-mv "$work/data1/pak0.pak" "$dest/data1/"
+install_item "$work/data1/pak0.pak"
 
 cat <<EOF
 
