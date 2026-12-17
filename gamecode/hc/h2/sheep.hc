@@ -617,6 +617,8 @@ void Polymorph (entity loser)
 		loser.weapon=FALSE;
 		loser.weaponmodel="models/snout.mdl";
 		loser.weaponframe=0;
+		// [2026-12-17] Komi - The snout counts puffs here, so discard any interrupted weapon recovery.
+		loser.weaponframe_cnt=0;
 		loser.sheep_sound_time=FALSE;
 
 		loser.think=player_sheep_stand;

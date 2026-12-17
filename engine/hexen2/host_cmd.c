@@ -1635,7 +1635,7 @@ static void Host_Class_f (void)
 
 	// Change the weapon model used
 	*sv_globals.self = EDICT_TO_PROG(host_client->edict);
-	PR_ExecuteProgram (*sv_globals.ClassChangeWeapon, "ClassChangeWeapon");
+	PR_ChangePlayerWeapon ();
 
 // send notification to all clients
 	MSG_WriteByte (&sv.reliable_datagram, svc_updateclass);

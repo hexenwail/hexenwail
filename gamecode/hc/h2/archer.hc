@@ -633,6 +633,11 @@ void archer_run(void)
 		}
 	}
 
+	// [2026-12-17] Komi - Resume pursuit after the bow pause if the target has slipped out of sight.
+	if (self.attack_state == AS_WAIT && time >= self.pausetime && !(self.spawnflags & ARCHER_STUCK))
+		if (!visible(self.enemy))
+			self.attack_state = AS_STRAIGHT;
+
 	if  ((self.spawnflags & ARCHER_STUCK) || (self.attack_state == AS_WAIT))
 	{
 		AdvanceFrame($waitA1,$waitA18);
@@ -808,7 +813,7 @@ float ArcherCheckAttack (void)
 {
 	local vector	spot1, spot2;	
 	local entity	targ;
-	local float		chance;
+	local float		chance, running_draw;
 
 //	if (enemy_range <= RANGE_MELEE)		// Enemy is too close...attack
 //	{
@@ -846,11 +851,17 @@ float ArcherCheckAttack (void)
 		traceline (trace_endpos, spot2, FALSE, trace_ent);
 
 	if (trace_ent != targ)
-		if((trace_ent.health>25&&trace_ent.thingtype!=THINGTYPE_GLASS)||!trace_ent.takedamage||(trace_ent.flags&FL_MONSTER&&trace_ent.classname!="player_sheep"))
-		{	
+	{
+		// Unlike portals, this attack check already traces from the bow. A running
+		// archer in melee range must pass the same cover test as archer_check_shot.
+		running_draw = enemy_range == RANGE_MELEE && self.th_melee == archerdraw && self.think == self.th_run && movedist > 0;
+		if (((running_draw || trace_ent.health > 25) && trace_ent.thingtype != THINGTYPE_GLASS) ||
+			!trace_ent.takedamage || (trace_ent.flags & FL_MONSTER && trace_ent.classname != "player_sheep"))
+		{
 			self.attack_state = AS_STRAIGHT;					
 			return FALSE;
 		}
+	}
 	
 	// Chances of attack
 	//     50% at MID range

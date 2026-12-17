@@ -445,8 +445,9 @@ jobs:
       # snake stays asleep with no health and spawns nothing; a Rider's
       # exit leaves a dead single player on the death screen; Eidolon stays
       # put at a dead end or a broken rider-path link; the Medusa launches
-      # her first snake along her own up axis.  Not hw and
-      # siege, which are frozen (#767).
+      # her first snake along her own up axis; tornadoes prioritize targets
+      # and check passenger clearance; saved idle weapons skip the redraw.
+      # Not hw and siege, which are frozen (#767).
       - name: jsHexen2-progs sync behaviour
         run: |
           set -euo pipefail
@@ -456,7 +457,7 @@ jobs:
 
       # The Medusa's thrown head flies as a point from her centre line (h2
       # now as portals), takes its hit box when it rests, and is stopped
-      # after two frame cycles still moving (a crease it cannot land in).
+      # only after two cycles near one spot, not during a long throw.
       - name: Medusa head comes to rest
         run: |
           set -euo pipefail

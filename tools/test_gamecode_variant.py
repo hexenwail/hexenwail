@@ -74,7 +74,8 @@ REVIEWED = ROOT / "gamecode/vendor/REVIEWED"
 SUBMODULE = "gamecode/vendor/jsHexen2-progs"
 
 JSP_UPSTREAM = ("jsp_baglist", "jsp_golembox", "jsp_hammerreturn", "jsp_levelup",
-                "jsp_loosedrops", "jsp_swimstrokes", "jsp_tempestcharge", "jsp_torchblaze")
+                "jsp_loosedrops", "jsp_swimstrokes", "jsp_tempestcharge", "jsp_torchblaze",
+                "jsp_tornado")
 # The maintainer's defaults (2026-12-12, GitHub #731).  A switch added later
 # defaults to 0, Raven's behaviour, until decided otherwise.
 JSP_DEFAULTS = {"jsp_baglist": "0", "jsp_golembox": "0", "jsp_hammerreturn": "1",

@@ -32,6 +32,7 @@ void()SpiderMeleeBegin;
 void()spider_onwall_wait;
 float(entity targ , entity from)infront_of_ent;
 void(entity proj)mezzo_choose_roll;
+void() mezzo_run_loop;
 void()hive_die;
 
 //void()check_climb;
@@ -783,7 +784,7 @@ void(float dist) ai_run =
 // head straight in
 //	if(self.netname=="spider")
 //		check_climb();
-	movetogoal (dist);		// done in C code...
+	ai_pursue(dist, self.think == self.th_run || self.think == mezzo_run_loop);
 };
 
 

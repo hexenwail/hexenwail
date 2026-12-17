@@ -463,6 +463,10 @@ saved in your config, and in multiplayer the host's settings apply.
 | Swim Strokes | `jsp_swimstrokes` | 1 | Swimming plays stroke sounds as you move, not only when you press jump. |
 | Tempest Charge | `jsp_tempestcharge` | 1 | The Tempest Staff's normal fire charges: letting go early cancels the ball. Portal of Praevus only. |
 | Torch Blaze | `jsp_torchblaze` | 1 | A torch is a large light at full burn and the original size for its last 7 seconds. Read when a torch is lit, so a burning one keeps its size. |
+| Smart Tornado | `jsp_tornado` | 0 | The tomed Meteor Staff's tornado prefers visible living targets to movable objects and ignores fixed scenery when choosing a target. |
+
+Hexenwail uses classic monster movement. Upstream's Advanced Monster Movement
+requires movement extensions specific to the jsHexen2 engine.
 
 The **Preset** row above them reads **Raven 1.12a (Classic)** when every switch
 is off, **Full** when every switch is on, and **Custom** for anything else, so a
@@ -482,17 +486,17 @@ are the engine's own; the text the gamecode carries for its switches is too long
 for these rows.
 
 A mod built on jsHexen2's code can add switches of its own, marked the same
-way upstream marks the eight: a gamecode function named after the switch, such
+way upstream marks its switches: a gamecode function named after the switch, such
 as `jsp_fastreload`. When a map loads, the engine registers every such switch
 it does not know yet as a saved console variable, off (0) by default, and the
-menu lists it after the eight, labelled from its name (`jsp_fast_reload` reads
+menu lists it after the built-ins, labelled from its name (`jsp_fast_reload` reads
 **Fast Reload**) with the note "Defined by the loaded game code". The engine
-lists 32 switches at most, the eight included, as jsHexen2's own engine does;
+lists 32 switches at most, the built-ins included, as jsHexen2's own engine does;
 past that the console says once that the rest were not registered. A name that
 is already a console variable, command or alias is left alone. With no game
 running, the note reads "Defined by game code you ran" instead.
 
-These rows work like the eight. **Classic** and **Full** set the ones the
+These rows work like the built-ins. **Classic** and **Full** set the ones the
 running gamecode defines (all of them with no game running), and the Preset
 reads Full only when those are on as well. A switch left over from another
 mod reads `--`, and the Preset neither sets it nor counts it.

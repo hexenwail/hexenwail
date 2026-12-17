@@ -6057,8 +6057,8 @@ name; this menu follows the same rule through PR_GamecodeDefines:
     settings are the ones that count.
 
 Labels and notes are built in rather than read from the markers.  Upstream's
-markers return "Label|Tooltip" for five of the eight switches and are empty
-for the other three, whose text jsHexen2's engine supplies itself, so built-in
+markers return "Label|Tooltip" for some switches and are empty for others,
+whose text jsHexen2's engine supplies itself, so built-in
 text is needed regardless; and the marker text does not fit here: labels run
 to 21 characters against this menu's 14, tooltips to over 200 against
 M_ROWNOTE_MAX.  The markers decide only whether a row is live.
@@ -6084,11 +6084,12 @@ static const struct
 	{ "jsp_tempestcharge",	"Tempest Charge:",	"Tempest Staff charges; release cancels" },
 	/* Read when a torch is lit, so a burning one keeps its size. */
 	{ "jsp_torchblaze",	"Torch Blaze   :",	"Next torch blazes big, last 7 s normal" },
+	{ "jsp_tornado",	"Smart Tornado :",	"Seek live targets before loose objects" },
 };
 
-/* Switches past the eight: the ones pr_edict.c registered because a loaded
+/* Other switches: the ones pr_edict.c registered because a loaded
  * progs defined their marker, or config.cfg named them (GitHub #754).  They
- * follow the eight in the order they were registered, never move or go away,
+ * follow the built-ins in registration order, never move or go away,
  * and get a label made from the name and a note that says where they came
  * from; nothing about them fits a fixed table.  A row whose switch the running
  * progs lacks (one from a mod loaded earlier) reads "--" like any other.
@@ -6106,7 +6107,7 @@ static const struct
 #define	JSP_ALL		(M_Jsp_All ())
 #define	JSP_LABEL_COLS	14	/* "Iron Golem Box", the ':' after it is the 15th */
 
-/* Rows drawn at once.  Nine is the Preset and the eight, and keeps the
+/* Rows drawn at once. Nine keeps the
  * status line, both note lines and the search prompt inside the 200-unit
  * canvas the Mods menu also lays out against (M_Mods_VisibleRows); past it
  * the list scrolls the way the Mods and Keys menus do. */

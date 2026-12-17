@@ -293,8 +293,16 @@ void() worldspawn =
 	StringsInit(); // Initialize strings -- temporary
 };
 
+float tornado_chains_checked;
+
 void() StartFrame =
 {
+	// [2026-12-17] Komi - The server settles a fresh map for two frames before replacing its entities with the saved ones.
+	if (!tornado_chains_checked && framecount >= 2)
+	{
+		tornado_restore_passengers();
+		tornado_chains_checked = TRUE;
+	}
 	teamplay = cvar("teamplay");
 	skill = cvar("skill");
 	framecount = framecount + 1;
