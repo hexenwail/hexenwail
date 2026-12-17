@@ -20,12 +20,14 @@ function inspectPcx(bytes) {
   if (end < 128 || bytes[end] !== 0x0c) throw new Error('missing PCX palette');
   if (bytes[0] !== 0x0a || bytes[1] !== 5 || bytes[2] !== 1 || bytes[3] !== 8 || bytes[65] !== 1)
     throw new Error('expected single-plane 8-bit RLE PCX');
+  if (bytes[64] !== 0) throw new Error('nonzero PCX reserved byte');
 
   const header = new DataView(bytes.buffer, bytes.byteOffset, 128);
   const width = header.getUint16(8, true) - header.getUint16(4, true) + 1;
   const height = header.getUint16(10, true) - header.getUint16(6, true) + 1;
   const stride = header.getUint16(66, true);
-  if (width <= 0 || height <= 0 || stride < width) throw new Error('invalid PCX row layout');
+  if (width <= 0 || height <= 0 || stride < width || stride % 2 !== 0)
+    throw new Error('invalid PCX row layout');
 
   let pos = 128, lit = 0;
   for (let y = 0; y < height; y++) {

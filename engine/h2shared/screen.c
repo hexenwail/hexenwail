@@ -1076,12 +1076,14 @@ WritePCXfile
 */
 static int WritePCXfile (const char *filename, byte *data, int width, int height, int rowbytes, byte *palette)
 {
+	const int pad = width & 1;	// PCX scanlines must be even
 	int	i, j;
 	size_t	length;
 	pcx_t	*pcx;
 	byte	*pack;
 
-	pcx = (pcx_t *) Hunk_TempAlloc (width*height*2+1000);
+	// Header, worst case (every pixel escaped) plus literal row padding, VGA palette.
+	pcx = (pcx_t *) Hunk_TempAlloc (128 + (width * 2 + pad) * height + 1 + 768);
 	if (pcx == NULL)
 	{
 		Con_Printf("%s: not enough memory\n", __thisfunc__);
@@ -1090,7 +1092,7 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 
 	pcx->manufacturer = 0x0a;	// PCX id
 	pcx->version = 5;		// 256 color
-	pcx->encoding = 1;		// uncompressed
+	pcx->encoding = 1;		// RLE
 	pcx->bits_per_pixel = 8;	// 256 color
 	pcx->xmin = 0;
 	pcx->ymin = 0;
@@ -1099,8 +1101,9 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 	pcx->hres = LittleShort((short)width);
 	pcx->vres = LittleShort((short)height);
 	memset (pcx->palette, 0, sizeof(pcx->palette));
+	pcx->reserved = 0;
 	pcx->color_planes = 1;		// chunky image
-	pcx->bytes_per_line = LittleShort((short)width);
+	pcx->bytes_per_line = LittleShort((short)(width + pad));
 	pcx->palette_type = LittleShort(2);	// not a grey scale
 	memset (pcx->filler, 0, sizeof(pcx->filler));
 
@@ -1119,6 +1122,8 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 				*pack++ = *data++;
 			}
 		}
+		if (pad)
+			*pack++ = 0;
 
 		data += rowbytes - width;
 	}

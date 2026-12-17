@@ -35,6 +35,18 @@ test('PCX counts palette colours, escaped high indices and runs, skipping row pa
   assert.match(why, /3x2, 66\.7%/);
 });
 
+test('PCX requires even scanlines and a zero reserved byte', async () => {
+  // Complete, bright rows, but no padding for the odd width.
+  await assert.rejects(inspectScreenshot(shot, pcx([0xc3, 0, 0xc3, 0], 3, 2, 3)), /PCX row layout/);
+
+  const even = pcx([0xc1, 0xc0, 0, 0, 0], 4, 1);
+  const [ok, why] = await inspectScreenshot(shot, even);
+  assert.equal(ok, true);
+  assert.match(why, /4x1, 75\.0%/);
+  even[64] = 1;
+  await assert.rejects(inspectScreenshot(shot, even), /PCX reserved byte/);
+});
+
 test('black and exactly half-lit PCX frames fail even with bright padding', async () => {
   const black = pcx([0xc3, 255, 0, 0xc3, 255, 0]);
   const half = pcx([0xc4, 0, 0xc3, 255, 0]);
