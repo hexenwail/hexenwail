@@ -8,33 +8,16 @@ response, not just the individual scale factors.
 from pathlib import Path
 import math
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-H2 = ROOT / "engine/h2shared"
 errors = []
 
 
-def body(src, signature):
-    """The text of a top-level C function, from signature to its closing brace."""
-    i = src.find(signature)
-    if i < 0:
-        return None
-    m = re.compile(r"\n\}").search(src, i)
-    return src[i:m.end()] if m else None
-
-
-gl = (H2 / "gl_screen.c").read_text()
-zf = body(gl, "static float SCR_ZoomedFov (void)")
-zs = body(gl, "float SCR_ZoomFovScale (void)")
-if not zf or not zs:
-    errors.append("gl_screen.c must define SCR_ZoomedFov and SCR_ZoomFovScale")
-else:
-
+def check():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         errors.append("no C compiler on PATH to build the SCR_ZoomFovScale harness")
@@ -45,10 +28,12 @@ else:
 #include "cl_input.c"
 #define __EMSCRIPTEN__
 #include "in_sdl.c"
+#include "scr_zoom.inc"
 
 client_state_t cl;
 double host_frametime;
-cvar_t scr_fov, scr_zoomfov, sensitivity, lookstrafe, freelook;
+viddef_t vid;
+cvar_t scr_fov, sensitivity, lookstrafe, freelook;
 cvar_t m_yaw, m_pitch, m_side, m_forward;
 
 static keydest_t dest = key_game;
@@ -175,9 +160,38 @@ static void inputs (void)
 	mouse (0.05, 2.5f);
 	mouse (0.025, 3);
 	mouse (0, 7);
-	cl.zoom = 1;
+	/* A frame with no elapsed game time must not cancel a new press.
+	 * Advance one quarter, then reverse mid-transition. */
+	scr_zoomspeed.value = 2;
+	cl.oldtime = 0;
+	cl.time = 0;
+	SCR_ZoomDown_f ();
+	SCR_UpdateZoom ();
+	assert(SCR_ZoomedFov () == 90);
+	cl.time = 0.125;
+	SCR_UpdateZoom ();
+	assert(vid.recalc_refdef && SCR_ZoomedFov () == 80.625f);
+	SCR_ToggleZoom_f ();
+	SCR_UpdateZoom ();
+	assert(SCR_ZoomedFov () == 90);
+	vid.recalc_refdef = 0;
+	SCR_UpdateZoom ();
+	assert(!vid.recalc_refdef);
+
+	/* Instant toggle and release must affect the actual mouse input. */
+	scr_zoomspeed.value = 0;
+	SCR_ToggleZoom_f ();
+	SCR_UpdateZoom ();
 	mouse (0.025, 3 * tanf(M_PI / 12));
-	cl.zoom = 0;
+	scr_zoomfov.value = 175;
+	SCR_ClampFov (&scr_zoomfov, 130);
+	assert(SCR_ZoomedFov () == 130);
+	scr_zoomfov.value = 1;
+	SCR_ClampFov (&scr_zoomfov, 130);
+	assert(SCR_ZoomedFov () == 10);
+	SCR_ZoomUp_f ();
+	SCR_UpdateZoom ();
+	mouse (0.025, 3);
 
 	/* Raw length is still 10 even as filtering averages (6,-8) with
 	 * (-6,0). With acceleration off, preserve both integer truncations. */
@@ -203,8 +217,6 @@ static void inputs (void)
 	assert(cmd.sidemove == 18 && cmd.forwardmove == 24);
 	assert(cl.viewangles[YAW] == -4 && cl.viewangles[PITCH] == -7);
 }
-%s
-%s
 int main (int argc, char **argv)
 {
 	if (argc == 1) {
@@ -214,10 +226,10 @@ int main (int argc, char **argv)
 	scr_fov.value = (float)atof (argv[1]);
 	scr_zoomfov.value = (float)atof (argv[2]);
 	cl.zoom = (float)atof (argv[3]);
-	printf ("%%.6f\n", SCR_ZoomFovScale ());
+	printf ("%.6f\n", SCR_ZoomFovScale ());
 	return 0;
 }
-""" % (zf, zs)
+"""
         with tempfile.TemporaryDirectory() as td:
             c = os.path.join(td, "h.c")
             exe = os.path.join(td, "h")
@@ -267,6 +279,8 @@ int main (int argc, char **argv)
                     if run(fov, zfov, zoom) != 1.0:
                         errors.append(f"SCR_ZoomFovScale fov={fov} zoom_fov={zfov}: must fall back to 1")
 
+
+check()
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))
 print("PASS pitch limits, mouse acceleration and zoom sensitivity (#904, #766)")

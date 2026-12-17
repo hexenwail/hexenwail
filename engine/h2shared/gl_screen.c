@@ -124,8 +124,6 @@ cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
  * field of view. */
 cvar_t		scr_fov_effective = {"fov_effective", "90", CVAR_ROM};
 cvar_t		scr_fov_effective_y = {"fov_effective_y", "73.74", CVAR_ROM};
-static	cvar_t	scr_zoomfov = {"zoom_fov", "30", CVAR_ARCHIVE};
-static	cvar_t	scr_zoomspeed = {"zoom_speed", "8", CVAR_ARCHIVE};
 cvar_t		scr_contrans = {"contrans", "0", CVAR_ARCHIVE};
 static	cvar_t	scr_conspeed = {"scr_conspeed", "300", CVAR_NONE};
 static	cvar_t	scr_centertime = {"scr_centertime", "4", CVAR_NONE};
@@ -615,42 +613,7 @@ static void SCR_PublishEffectiveFov (void)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
 
-/*
-====================
-SCR_ZoomedFov
-
-The unadapted (4:3) field of view this frame renders with: fov, eased
-toward zoom_fov by +zoom.  The one place that blend is computed, so the
-view and the input scale below cannot disagree about it.
-====================
-*/
-static float SCR_ZoomedFov (void)
-{
-	float zoom = cl.zoom;
-	zoom = zoom * zoom * (3.f - 2.f * zoom);	/* smoothstep */
-	return scr_fov.value + (scr_zoomfov.value - scr_fov.value) * zoom;
-}
-
-/*
-====================
-SCR_ZoomFovScale
-
-Ironwail's IN_FovScale (Quake/in_sdl.c): how much narrower the view is
-than fov, as tan(zoomed/2) / tan(fov/2).  1 when not zoomed.  Mouse and
-gyro turning multiply by it, so a zoomed view turns proportionally
-slower and the crosshair tracks the same target at the same hand speed.
-Ironwail does not apply it to the look stick, and neither do we.  #766
-====================
-*/
-float SCR_ZoomFovScale (void)
-{
-	float base = scr_fov.value, zoomed = SCR_ZoomedFov ();
-
-	/* inside (0, 180) both tangents are finite and positive */
-	if (base <= 0.f || base >= 180.f || zoomed <= 0.f || zoomed >= 180.f)
-		return 1.f;
-	return tanf (zoomed * (float)(M_PI / 360.0)) / tanf (base * (float)(M_PI / 360.0));
-}
+#include "scr_zoom.inc"
 
 static void SCR_CalcRefdef (void)
 {
@@ -670,14 +633,8 @@ static void SCR_CalcRefdef (void)
 		Cvar_SetQuick (&scr_viewsize, "140");
 
 // bound field of view
-	if (scr_fov.integer < 10)
-		Cvar_SetQuick (&scr_fov, "10");
-	else if (scr_fov.integer > 170)
-		Cvar_SetQuick (&scr_fov, "170");
-	if (scr_zoomfov.integer < 10)
-		Cvar_SetQuick (&scr_zoomfov, "10");
-	else if (scr_zoomfov.integer > 170)
-		Cvar_SetQuick (&scr_zoomfov, "170");
+	SCR_ClampFov (&scr_fov, 170);
+	SCR_ClampFov (&scr_zoomfov, 170);
 
 	vid.recalc_refdef = 0;
 
@@ -773,47 +730,6 @@ static void SCR_Callback_refdef (cvar_t *var)
 	vid.recalc_refdef = 1;
 }
 
-static void SCR_ToggleZoom_f (void)
-{
-	if (cl.zoomdir)
-		cl.zoomdir = -cl.zoomdir;
-	else
-		cl.zoomdir = cl.zoom > 0.5f ? -1.f : 1.f;
-}
-
-static void SCR_ZoomDown_f (void)
-{
-	cl.zoomdir = 1.f;
-}
-
-static void SCR_ZoomUp_f (void)
-{
-	cl.zoomdir = -1.f;
-}
-
-static void SCR_UpdateZoom (void)
-{
-	float speed, delta;
-
-	if (!cl.zoomdir)
-		return;
-
-	speed = scr_zoomspeed.value > 0.f ? scr_zoomspeed.value : 1e6f;
-	delta = cl.zoomdir * speed * (float)(cl.time - cl.oldtime);
-	cl.zoom += delta;
-	if (cl.zoom >= 1.f)
-	{
-		cl.zoom = 1.f;
-		cl.zoomdir = 0.f;
-	}
-	else if (cl.zoom <= 0.f)
-	{
-		cl.zoom = 0.f;
-		cl.zoomdir = 0.f;
-	}
-	vid.recalc_refdef = 1;
-}
-
 //=============================================================================
 
 
@@ -852,6 +768,7 @@ void SCR_Init (void)
 		return;
 
 	Cvar_SetCallback (&scr_fov, SCR_Callback_refdef);
+	Cvar_SetCallback (&scr_zoomfov, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_fov_adapt, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_viewsize, SCR_Callback_refdef);
 	Cvar_RegisterVariable (&scr_fov);
