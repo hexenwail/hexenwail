@@ -676,10 +676,9 @@ static void write_zip_variant(const char *path, int variant)
 	write_bytes(path, buf, n);
 }
 
-/* A pk3 shaped like the Nov. 1997 demo's pak0 repacked (#130): the members
- * mark_data1_pak0[] and mark_data1_demo[] look for, at their sizes, padded
- * with one-byte fillers to `members` entries.  Identification reads only the
- * central directory, so the payloads are zeros; the CRCs are still right. */
+/* Synthetic Raven pk3s (#130): the marked members at their sizes, padded
+ * with one-byte fillers.  Identification reads only the central directory,
+ * so the payloads are zeros; the CRCs are still right. */
 static unsigned long crc32_zeros(size_t n)
 {
 	unsigned long c = 0xFFFFFFFFUL;
@@ -692,9 +691,14 @@ static unsigned long crc32_zeros(size_t n)
 	return c ^ 0xFFFFFFFFUL;
 }
 
+struct pk3_mark { const char *name; size_t size; };
+
+static void write_marked_pk3(const char *path, int members,
+			     const struct pk3_mark *marks, int nmarks, int mutant);
+
 static void write_demo_pk3(const char *path, int members)
 {
-	static const struct { const char *name; size_t size; } marks[] = {
+	static const struct pk3_mark marks[] = {
 		{ "maplist.txt", 193 }, { "puzzles.txt", 1131 },
 		{ "default.cfg", 2793 }, { "gfx.wad", 10732 },
 		{ "gfx/palette.lmp", 768 }, { "maps/demo1.bsp", 1896452 },
@@ -702,50 +706,7 @@ static void write_demo_pk3(const char *path, int members)
 		{ "models/h_nec.mdl", 8052 }, { "models/castrch.mdl", 16996 },
 		{ "gfx/menu/netp2.lmp", 7760 }
 	};
-	const int nmarks = (int)(sizeof marks / sizeof marks[0]);
-	unsigned char hdr[512], *central;
-	static unsigned char zeros[65536];
-	size_t cd = 0, off = 0, left;
-	unsigned long crc;
-	char name[64];
-	int i;
-	FILE *f = fopen(path, "wb");
-
-	if (!f) {
-		fprintf(stderr, "harness: cannot write %s\n", path);
-		exit(2);
-	}
-	central = malloc((size_t)members * 128);
-	for (i = 0; i < members; i++) {
-		size_t size, n;
-
-		if (i < nmarks) {
-			snprintf(name, sizeof name, "%s", marks[i].name);
-			size = marks[i].size;
-		} else {
-			snprintf(name, sizeof name, "filler/%04d.txt", i);
-			size = 1;
-		}
-		crc = crc32_zeros(size);
-		/* zip_local copies the payload too; write the header alone and
-		 * stream the zeros after it. */
-		n = zip_local(hdr, name, zeros, 0, size, crc, 0);
-		put32(hdr + 18, (unsigned long)size);	/* compressed size */
-		fwrite(hdr, 1, n, f);
-		for (left = size; left; left -= (left < sizeof zeros ? left : sizeof zeros))
-			fwrite(zeros, 1, left < sizeof zeros ? left : sizeof zeros, f);
-		cd += zip_central(central + cd, name, off, size, size, crc, 0);
-		off += n + size;
-	}
-	fwrite(central, 1, cd, f);
-	put32(hdr, 0x06054b50UL);
-	put16(hdr + 4, 0); put16(hdr + 6, 0);
-	put16(hdr + 8, (unsigned int)members); put16(hdr + 10, (unsigned int)members);
-	put32(hdr + 12, (unsigned long)cd); put32(hdr + 16, (unsigned long)off);
-	put16(hdr + 20, 0);
-	fwrite(hdr, 1, 22, f);
-	fclose(f);
-	free(central);
+	write_marked_pk3(path, members, marks, sizeof marks / sizeof marks[0], 0);
 }
 
 /* A pk3 shaped like the Aug. 1997 (0.42) demo's pak0 repacked (#130): the
@@ -754,12 +715,17 @@ static void write_demo_pk3(const char *path, int members)
  * first marker, which must drop the identification entirely. */
 static void write_old_demo_pk3(const char *path, int members, int mutant)
 {
-	static const struct { const char *name; size_t size; } marks[] = {
+	static const struct pk3_mark marks[] = {
 		{ "default.cfg", 2646 }, { "strings.txt", 12300 },
 		{ "gfx.wad", 112732 }, { "maps/demo1.bsp", 2440396 },
 		{ "models/h_ogre.mdl", 14900 }
 	};
-	const int nmarks = (int)(sizeof marks / sizeof marks[0]);
+	write_marked_pk3(path, members, marks, sizeof marks / sizeof marks[0], mutant);
+}
+
+static void write_marked_pk3(const char *path, int members,
+			     const struct pk3_mark *marks, int nmarks, int mutant)
+{
 	unsigned char hdr[512], *central;
 	static unsigned char zeros[65536];
 	size_t cd = 0, off = 0, left;
@@ -1696,6 +1662,42 @@ static void old_demo_pk3_case(const char *tag, int members, int mutant)
 static void scenario_old_demo_pk3(void) { old_demo_pk3_case("old-demo", 701, 0); }
 static void scenario_old_demo_pk3_mutant(void) { old_demo_pk3_case("old-demo-mutant", 701, 1); }
 
+/* Both hw/pak4 releases carry the same marks.  A different member count
+ * still identifies the content, but must set GAME_MODIFIED.  A wrong marker
+ * size must instead make hwsv reject the install, even at the right count. */
+static void hw_pk3_case(int members, int mutant, int modified)
+{
+	static const struct pk3_mark marks[] = {
+		{ "maps/hwdm1.bsp", 1066196 }, { "maps/hwdm3.bsp", 620284 },
+		{ "maps/hwdm5.bsp", 1521668 }, { "sound/taunt/taunt001.wav", 9996 },
+		{ "models/h_suc.mdl", 6268 }
+	};
+	char p[512];
+
+	path_join(p, sizeof p, user, "hw");
+	mkdir(p, 0755);
+	path_join(p, sizeof p, user, "hw/000-pak4.pk3");
+	write_marked_pk3(p, members, marks, sizeof marks / sizeof marks[0], mutant);
+
+	err_armed = 1;
+	if (setjmp(err_env)) {
+		check(mutant && strstr(err_buf, "You must have the HexenWorld data installed"),
+		      "hw/%d: unexpected refusal: %s", members, err_buf);
+		return;
+	}
+	parms_init();
+	FS_Init();
+	rec_getters();
+	check(!mutant && (gameflags & GAME_HEXENWORLD) &&
+	      !!(gameflags & GAME_MODIFIED) == modified,
+	      "hw/%d: unexpected gameflags 0x%x", members, (unsigned)gameflags);
+}
+
+static void scenario_hw_beta(void) { hw_pk3_case(98, 0, 0); }
+static void scenario_hw_latest(void) { hw_pk3_case(102, 0, 0); }
+static void scenario_hw_modified(void) { hw_pk3_case(99, 0, 1); }
+static void scenario_hw_mutant(void) { hw_pk3_case(98, 1, 0); }
+
 /* -testdata (tools/mk-synth-testgame.py): FS_Init accepts a data1 with no
  * Raven pak only with the flag AND data1/hexenwail-testdata.txt starting with
  * the magic line AND no pak recognised in data1, and then grants nothing: gameflags
@@ -1868,11 +1870,21 @@ int main(int argc, char **argv)
 #endif
 	);
 
+	/* hwsv requires hw/ and has different modified-game rules. */
+	if (!only && QuakeFS_TargetIsH2W())
+		only = "hw-pk3";
+	if (only && !strcmp(only, "hw-pk3")) {
+		run_case("hw-beta", scenario_hw_beta);
+		run_case("hw-latest", scenario_hw_latest);
+		run_case("hw-modified", scenario_hw_modified);
+		run_case("hw-mutant", scenario_hw_mutant);
+	}
 	if (!only || !strcmp(only, "init"))
 		run_case("init", scenario_init);
-	if (!only || !strcmp(only, "pak"))
+	if (!only || !strcmp(only, "pak")) {
 		run_case("pak", scenario_pak);
 		run_case("bad-paks", scenario_bad_paks);
+	}
 	if (!only || !strcmp(only, "zip"))
 		run_case("zip", scenario_zip);
 	if (!only || !strcmp(only, "lists"))

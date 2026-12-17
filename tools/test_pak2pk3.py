@@ -255,7 +255,7 @@ def main():
               and "0.42" not in r3p.stderr and not (work / "out3p").exists(),
               "the one-byte mutant is refused as unrecognised, not as the old demo")
 
-        # HexenWorld's hw: an unknown pak4 (0.09, 0.11, a mod's) is refused,
+        # HexenWorld's hw: an unknown pak4 (0.09, a mod's) is refused,
         # --force included, since hwsv would not start on it.
         hw = work / "hw"
         hw.mkdir()
@@ -263,15 +263,29 @@ def main():
         r4 = run(hw, work / "out4", "--force")
         check(r4.returncode != 0 and "HexenWorld" in r4.stderr and "--force" not in r4.stderr
               and not (work / "out4").exists(),
-              "an hw without the 0.14 - 0.15 pak4 is refused even with --force")
+              "an hw without a recognised pak4 is refused even with --force")
 
-        # The 0.14 - 0.15 pak4 converts (#130).
+        # 0.11 has all five marks but not the four files added by 0.14 (#130).
         hwok = work / "hwok" / "hw"
         hwok.mkdir(parents=True)
-        make_pak(hwok / "pak4.pak", marks("hw pak4") + [("maps/hwdm2.bsp", b"d" * 99)])
-        r4h = run(hwok, work / "out4h")
-        check(r4h.returncode == 0 and (work / "out4h" / "000-pak4.pk3").exists(),
-              "hw with the 0.14 - 0.15 pak4 converts")
+        beta = marks("hw pak4") + [("maps/hwdm2.bsp", b"d" * 99)]
+        beta += [("filler/%04d.txt" % i, b"x") for i in range(98 - len(beta))]
+        later = beta + [("sound/hydra/turn-s.wav", bytes(9800)),
+                        ("models/lantern.mdl", bytes(27960)),
+                        ("sound/taunt/taunt037.wav", bytes(23048)),
+                        ("sound/taunt/taunt038.wav", bytes(40812))]
+        for version, members in (("0.11", beta), ("0.14-0.15", later)):
+            make_pak(hwok / "pak4.pak", members)
+            dest = work / version
+            r4h = run(hwok, dest)
+            check(r4h.returncode == 0 and (dest / "000-pak4.pk3").exists(),
+                  "hw with the %s pak4 converts" % version)
+        beta[0] = (beta[0][0], beta[0][1] + b"x")
+        make_pak(hwok / "pak4.pak", beta)
+        r4m = run(hwok, work / "hw-mutant", "--force")
+        check(r4m.returncode != 0 and "HexenWorld" in r4m.stderr
+              and not (work / "hw-mutant").exists(),
+              "one byte off a 0.11 marker drops identification even at 98 members")
 
         # A pre-1.11/OEM-shaped data1 (pak0 and pak1, neither with the v1.11
         # marks): the data1 rule answers first, without suggesting --force or
