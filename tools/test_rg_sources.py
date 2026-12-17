@@ -640,6 +640,8 @@ def functions(code):
         if c == "{":
             if depth == 0:
                 head = code[max(0, i - 400):i]
+                # A preceding #if defined(...) is not part of the signature.
+                head = re.sub(r"^[ \t]*#.*$", "", head, flags=re.M)
                 m = re.search(r"(\w+)\s*\([^;{}]*\)\s*$", head)
                 start = (m.group(1) if m else None, i)
             depth += 1

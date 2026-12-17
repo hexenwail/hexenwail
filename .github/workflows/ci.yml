@@ -267,6 +267,16 @@ jobs:
             engine/tests/sv_checkbottom_test.c
           ./sv_checkbottom_test
 
+      - name: Unit test desktop GL loader diagnostics
+        run: |
+          set -euo pipefail
+          nix develop --command sh -c 'cc -Wall -Werror -o gl_loader_test \
+            scripts/gl_loader_test.c -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+            $(pkg-config --cflags sdl3)'
+          ./gl_loader_test
+
       # The .md3 and .md5mesh loaders, linked against stubs per each test's
       # README: vertex order and normals for MD3, bind-pose joints for MD5,
       # and for both the skin and its _glow / _luma sidecar in every slot.
