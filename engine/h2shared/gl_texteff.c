@@ -25,7 +25,7 @@
 
 /* Caustics.  On by default where the pack has frames: it is the same effect
  * r_caustics already draws, with the pack's art in place of the procedural
- * pattern.  0 keeps the procedural one. */
+ * pattern.  0 keeps the procedural one; 2 uses jsHexen2's timing. */
 cvar_t	r_caustics_texture = {"r_caustics_texture", "1", CVAR_ARCHIVE};
 /* Detail texture: strength 0..1 of the modulate, and repeats per 256 texels
  * of the wall's own texture (caustics.inc DetailUV), so the grain is one size
@@ -34,11 +34,12 @@ cvar_t	r_detail = {"r_detail", "0", CVAR_ARCHIVE};
 cvar_t	r_detail_scale = {"r_detail_scale", "8", CVAR_ARCHIVE};
 cvar_t	r_detail_alpha = {"r_detail_alpha", "0.5", CVAR_ARCHIVE};
 static cvar_t	r_water_reflection = {"r_water_reflection", "0", CVAR_ARCHIVE};
-/* Image crosshair: the TextEff/crossNN to draw, -1 for the built-in one.
- * Size multiplies the image's own pixel size, on the crosshair canvas
- * (so scr_crosshairscale applies on top). */
+/* Image crosshair: zero-based in the loaded set, -1 for the built-in one.
+ * Native size multiplies the image on the crosshair canvas.  A nonempty
+ * crosshairsize overrides it with a square in framebuffer pixels. */
 cvar_t	crosshair_image = {"crosshair_image", "-1", CVAR_ARCHIVE};
 cvar_t	crosshair_image_size = {"crosshair_image_size", "1", CVAR_ARCHIVE};
+static cvar_t	crosshair_image_pixels = {"crosshair_image_pixels", "", CVAR_ARCHIVE};
 cvar_t	crosshair_image_alpha = {"crosshair_image_alpha", "1", CVAR_ARCHIVE};
 
 /* Shiny / rusty world surfaces (#809).  Off by default: they change how
@@ -108,7 +109,7 @@ static cvar_t	alias_gl_detailscale = {"gl_detailscale", "8", CVAR_NONE};
 static cvar_t	alias_gl_detailalpha = {"gl_detailalpha", "0.5", CVAR_NONE};
 static cvar_t	alias_gl_water_reflection = {"gl_water_reflection", "0", CVAR_NONE};
 static cvar_t	alias_crosshairtype = {"crosshairtype", "-1", CVAR_NONE};
-static cvar_t	alias_crosshairsize = {"crosshairsize", "1", CVAR_NONE};
+static cvar_t	alias_crosshairsize = {"crosshairsize", "", CVAR_NONE};
 static cvar_t	alias_crosshairalpha = {"crosshairalpha", "1", CVAR_NONE};
 /* #809's.  The default strings are the targets' (Cvar_RegisterAlias seeds
  * an alias from its target's default), written out so the table reads. */
@@ -270,7 +271,6 @@ static unsigned int R_TextEff_Load (const char *name, void *vctx)
 static int R_TextEff_LoadCaustics (void)
 {
 	static texeff_load_t	c;	/* 64 frame names: off the stack */
-	unsigned int		handles[TEXTEFF_MAX_CAUSTICS];
 	int			cw[TEXTEFF_MAX_CAUSTICS], ch[TEXTEFF_MAX_CAUSTICS];
 	double			sum = 0.0, count = 0.0;
 	int			i, n, loaded = 0;
@@ -281,7 +281,7 @@ static int R_TextEff_LoadCaustics (void)
 	c.w = cw;
 	c.h = ch;
 	c.max = TEXTEFF_MAX_CAUSTICS;
-	n = TextEff_LoadSequence ("caust", handles, TEXTEFF_MAX_CAUSTICS, R_TextEff_Load, &c);
+	n = TextEff_LoadSequence ("caust", NULL, TEXTEFF_MAX_CAUSTICS, R_TextEff_Load, &c);
 	for (i = 0; i < n; i++)
 		TextEff_MeanLuma (c.pixels[i], cw[i] * ch[i], &sum, &count);
 	for (i = 0; i < n; i++)
@@ -291,8 +291,7 @@ static int R_TextEff_LoadCaustics (void)
 		tex = GL_LoadTexture (c.names[i], c.pixels[i], cw[i], ch[i],
 				      TEX_MIPMAP | TEX_UNCOMPRESSED | TEX_RGBA | (c.alpha[i] ? TEX_ALPHA : 0));
 		free (c.pixels[i]);
-		/* a frame that failed to upload ends the set, as a missing one does */
-		if (loaded == i && tex && tex != GL_UNUSED_TEXTURE)
+		if (tex && tex != GL_UNUSED_TEXTURE)
 			caust_tex[loaded++] = tex;
 	}
 	return loaded;
@@ -343,6 +342,8 @@ void R_TextEff_Apply (void)
 	cross_count = TextEff_LoadSequence ("cross", cross_tex, TEXTEFF_MAX_CROSSHAIRS,
 					    R_TextEff_Load, &screen);
 	screen.w = screen.h = NULL;
+	screen.count = 0;
+	screen.max = TEXTEFF_MAX_BLOOD;
 	blood_count = TextEff_LoadSequence ("blood", blood_tex, TEXTEFF_MAX_BLOOD,
 					    R_TextEff_Load, &screen);
 
@@ -375,11 +376,13 @@ static void R_TextEff_Status_f (void)
 {
 	Con_Printf ("TextEff: %d caustic frames (%s), %s (%s), %d crosshairs (crosshair_image %d), "
 		    "%d blood screens (%s)\n",
-		    caust_count, (caust_count && r_caustics_texture.integer) ? "in use" : "procedural",
+		    caust_count, !caust_count || !r_caustics_texture.integer ? "procedural" :
+		    r_caustics_texture.integer == TEXTEFF_CAUSTIC_JS ? "1 loop/s" : "in use",
 		    detail_tex ? "detail texture loaded" : "No detail texture loaded",
 		    r_detail.integer ? "on" : "off",
 		    cross_count, crosshair_image.integer,
-		    blood_count, r_bloodscreen.integer ? "on" : "off");
+		    blood_count, r_bloodscreen.integer == TEXTEFF_BLOOD_JS ? "jsHexen2" :
+		    r_bloodscreen.integer ? "on" : "off");
 	Con_Printf ("TextEff: %d of %d shine/overlay/chrome/water maps (r_shiny %s, r_rusty %s, r_chrome %s, r_water_reflection %s)\n",
 		    R_TextEff_MapCount (), TEXEFF_MAP_COUNT,
 		    r_shiny.integer ? "on" : "off", r_rusty.integer ? "on" : "off",
@@ -396,6 +399,7 @@ void R_TextEff_Init (void)
 	Cvar_RegisterVariable (&r_water_reflection);
 	Cvar_RegisterVariable (&crosshair_image);
 	Cvar_RegisterVariable (&crosshair_image_size);
+	Cvar_RegisterVariable (&crosshair_image_pixels);
 	Cvar_RegisterVariable (&crosshair_image_alpha);
 
 	Cvar_RegisterAlias (&alias_gl_caustictexture, &r_caustics_texture);
@@ -405,7 +409,7 @@ void R_TextEff_Init (void)
 	Cvar_RegisterAlias (&alias_gl_detailalpha, &r_detail_alpha);
 	Cvar_RegisterAlias (&alias_gl_water_reflection, &r_water_reflection);
 	Cvar_RegisterAlias (&alias_crosshairtype, &crosshair_image);
-	Cvar_RegisterAlias (&alias_crosshairsize, &crosshair_image_size);
+	Cvar_RegisterAlias (&alias_crosshairsize, &crosshair_image_pixels);
 	Cvar_RegisterAlias (&alias_crosshairalpha, &crosshair_image_alpha);
 
 	{
@@ -504,7 +508,7 @@ void R_TextEff_SetupFrame (double time)
 	}
 
 	cur_caustic = (r_caustics_texture.integer && caust_count > 0)
-		    ? caust_tex[TextEff_CausticFrame (time, caust_count)] : 0;
+		    ? caust_tex[TextEff_CausticFrame (time, caust_count, r_caustics_texture.integer)] : 0;
 	R_SetCausticsTexture (cur_caustic ? 1.0f : 0.0f, 1.0f / TEXTEFF_CAUSTIC_TILE);
 
 	strength = R_TextEff_Clamp (r_detail_alpha.value, 0.0f, 1.0f, 0.0f);
@@ -563,19 +567,30 @@ static void R_TextEff_Quad (GLuint tex, float x, float y, float w, float h, floa
 	R_SetBlend (false);
 }
 
-qboolean R_TextEff_DrawCrosshair (int x, int y)
+qboolean R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h)
 {
 	int	i = crosshair_image.integer;
 	float	s, a, w, h;
 
 	if (i < 0 || i >= cross_count)
 		return false;
-	s = R_TextEff_Clamp (crosshair_image_size.value, 0.01f, 64.0f, 1.0f);
 	a = R_TextEff_Clamp (crosshair_image_alpha.value, 0.0f, 1.0f, 0.0f);
 	if (!(a > 0.0f))
 		return true;	/* asked for, and asked to be invisible */
-	w = cross_w[i] * s;
-	h = cross_h[i] * s;
+	if (*crosshair_image_pixels.string)
+	{
+		/* Undo the canvas scale on each axis, including pixel aspect and
+		 * the rounding of fractional canvas sizes. */
+		s = R_TextEff_Clamp (crosshair_image_pixels.value, 16.0f, 64.0f, 48.0f);
+		w = s * canvas_w / glwidth;
+		h = s * canvas_h / glheight;
+	}
+	else
+	{
+		s = R_TextEff_Clamp (crosshair_image_size.value, 0.01f, 64.0f, 1.0f);
+		w = cross_w[i] * s;
+		h = cross_h[i] * s;
+	}
 	R_TextEff_Quad (cross_tex[i], x - w * 0.5f, y - h * 0.5f, w, h, a);
 	return true;
 }
@@ -583,17 +598,21 @@ qboolean R_TextEff_DrawCrosshair (int x, int y)
 void R_TextEff_DrawBlood (void)
 {
 	float	a;
+	GLuint	tex;
 
-	if (!r_bloodscreen.integer || !blood_count || cl.intermission)
+	if (!blood_count || cl.intermission)
 		return;
-	a = TextEff_BloodStrength (&v_bloodscreen, cl.time, r_bloodscreen_time.value)
-	  * R_TextEff_Clamp (r_bloodscreen_alpha.value, 0.0f, 1.0f, 0.0f);
+	a = TextEff_BloodFrame (&v_bloodscreen, r_bloodscreen.integer, cl.time, host_frametime,
+				r_bloodscreen_time.value,
+				R_TextEff_Clamp (r_bloodscreen_alpha.value, 0.0f, 1.0f, 0.0f));
 	if (!(a > 0.0f))
 		return;
-	if (a > 1.0f)
-		a = 1.0f;
+	tex = blood_tex[v_bloodscreen.pick % blood_count];
 	GL_SetCanvas (CANVAS_DEFAULT);
-	R_TextEff_Quad (blood_tex[v_bloodscreen.pick % blood_count], 0, 0, vid.width, vid.height, a);
+	if (r_bloodscreen.integer == TEXTEFF_BLOOD_JS)
+		R_TextEff_Quad (tex, scr_vrect.x, scr_vrect.y, scr_vrect.width, scr_vrect.height, a);
+	else
+		R_TextEff_Quad (tex, 0, 0, vid.width, vid.height, a);
 }
 
 /* ------------------------------------------------------------------------

@@ -85,7 +85,7 @@ EXPECT = {
     "gl_detailalpha": "r_detail_alpha",
     "gl_water_reflection": "r_water_reflection",
     "crosshairtype": "crosshair_image",
-    "crosshairsize": "crosshair_image_size",
+    "crosshairsize": "crosshair_image_pixels",
     "crosshairalpha": "crosshair_image_alpha",
     "bloodscr": "r_bloodscreen",
     "bloodscrtime": "r_bloodscreen_time",
@@ -305,8 +305,8 @@ if ap is None or not re.search(r"R_SetCausticsTexture\s*\(\s*0\.0f", ap) or \
         not re.search(r"R_SetWorldDetail\s*\(\s*0\.0f", ap):
     errors.append("gl_texteff.c: R_TextEff_Apply must clear the uniform side's caustic and detail state")
 # NaN-proof cvar reads: every float cvar the draws read goes through the clamp
-for cv in ("r_detail_alpha", "r_detail_scale", "crosshair_image_size", "crosshair_image_alpha",
-           "r_bloodscreen_alpha"):
+for cv in ("r_detail_alpha", "r_detail_scale", "crosshair_image_size", "crosshair_image_pixels",
+           "crosshair_image_alpha", "r_bloodscreen_alpha"):
     if not re.search(r"R_TextEff_Clamp\s*\(\s*%s\.value" % cv, gl):
         errors.append(f"gl_texteff.c: {cv} must be read through R_TextEff_Clamp (NaN-safe)")
 clp = body_of(gl, r"static\s+float\s+R_TextEff_Clamp\s*\([^)]*\)")

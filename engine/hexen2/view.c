@@ -65,10 +65,8 @@ cvar_t	cl_crossx = {"cl_crossx", "0", CVAR_ARCHIVE};
 cvar_t	cl_crossy = {"cl_crossy", "0", CVAR_ARCHIVE};
 cvar_t	crosshaircolor = {"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright
 
-/* jsHexen2 TextEff blood screen (#808): a full-screen TextEff/bloodNN image
- * on damage, fading out over r_bloodscreen_time seconds at up to
- * r_bloodscreen_alpha.  Off by default: it changes the look.  jsHexen2's own
- * names are accepted, so its config.cfg applies. */
+/* TextEff blood screen: off, native full-screen fade, or jsHexen2's
+ * view-rectangle countdown.  Both styles share the time/alpha controls. */
 cvar_t	r_bloodscreen = {"r_bloodscreen", "0", CVAR_ARCHIVE};
 cvar_t	r_bloodscreen_time = {"r_bloodscreen_time", "1", CVAR_ARCHIVE};
 cvar_t	r_bloodscreen_alpha = {"r_bloodscreen_alpha", "1", CVAR_ARCHIVE};
@@ -434,10 +432,9 @@ void V_ParseDamage (void)
 
 	cl.faceanimtime = cl.time + 0.2;	// put sbar face into pain frame
 
-	/* The TextEff blood screen's hit (#808), recorded whatever r_bloodscreen
-	 * says: only the GL and SDL_GPU renderers draw it, and they read the
-	 * cvar there. */
-	TextEff_BloodHit (&v_bloodscreen, cl.time, TextEff_BloodAmount (armor, blood),
+	/* Roll once per message, independent of damage and of the server RNG.
+	 * As before, record native hits even with the overlay switched off. */
+	TextEff_BloodHit (&v_bloodscreen, r_bloodscreen.integer, cl.time, armor, blood,
 			  r_bloodscreen_time.value, (int) (TextEff_Rand (&v_bloodscreen_rng) >> 1));
 
 	cl.cshifts[CSHIFT_DAMAGE].percent += 3 * count;

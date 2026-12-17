@@ -2,10 +2,8 @@
  * texteff.h -- jsHexen2 TextEff/ effect maps: naming, sequences, timing
  *
  * jsHexen2 texture packs (jeank's retexture, #785) ship a DATA1/TextEff/
- * folder of effect maps.  The jsHexen2 source is not public; what is known
- * comes from the pack's files and the strings in jsHexen2.exe, which looks up
- * "TextEff/caust%02i" and then "TextEff/caust%i" (the same pair for cross and
- * blood), plus "TextEff/detail".  #808.
+ * folder of effect maps.  The sequence order and optional blood-screen
+ * behaviour follow jeank's jsHexen2 1.21.01 gl_scr_effect.c.  #808, #904.
  *
  * Pure logic, no engine state: the GL side (gl_texteff.c) and the client's
  * damage hook (view.c, which the software web build compiles too) share it,
@@ -35,8 +33,9 @@
 #define	TEXTEFF_MAX_CROSSHAIRS	100
 #define	TEXTEFF_MAX_BLOOD	32
 
-/* Caustic frames advance at this rate and wrap: 32 frames loop in 2 s. */
+/* Native playback advances at 16 fps.  Mode 2 loops the set once a second. */
 #define	TEXTEFF_CAUSTIC_FPS	16.0
+#define	TEXTEFF_CAUSTIC_JS	2
 
 /* World units one caustic tile covers.  The procedural pattern repeats about
  * every 104 units (engine/shaders/caustics.inc); a 64x64 frame over 128 units
@@ -45,8 +44,8 @@
 
 /*
  * The name of frame `index` of `base` ("caust", "cross", "blood"), without an
- * extension: variant 0 is the zero-padded "TextEff/caust05", variant 1 the
- * plain "TextEff/caust5".  Returns 0 when variant 1 would repeat variant 0
+ * extension: variant 0 is the plain "TextEff/caust5", variant 1 the padded
+ * "TextEff/caust05".  Returns 0 when variant 1 would repeat variant 0
  * (index 10 and up, or a negative index), so a caller probing both never
  * probes one name twice; 1 otherwise.  buf is always terminated.
  */
@@ -54,28 +53,28 @@ int	TextEff_FrameName (char *buf, size_t size, const char *base, int index, int 
 
 /*
  * Image loader callback: decode `name` (no extension) and return an opaque
- * handle, or 0 when nothing is on disk.  The GL side decodes through
+ * handle, or 0 on a missing or unreadable frame.  The GL side decodes through
  * IMG_LoadExternalTexture and uploads, and returns the texture name.
  */
 typedef unsigned int (*texteff_load_fn) (const char *name, void *ctx);
 
 /*
- * Frame `index` of `base`: the zero-padded name first, then the plain one,
+ * Frame `index` of `base`: the plain name first, then the zero-padded one,
  * exactly jsHexen2's order.  0 when neither loads.
  */
 unsigned int	TextEff_LoadFrame (const char *base, int index, texteff_load_fn load, void *ctx);
 
 /*
- * Frames 0, 1, 2 ... of `base` into out[], stopping at the first index that
- * loads under neither name or at max.  Returns how many loaded; 0 means the
- * effect has no art and falls back to its built-in behaviour.
+ * Scan [0, max) in numeric order, skipping gaps.  Returns the count of
+ * successful loads and packs their handles into out[] (NULL for a loader
+ * retaining its own frames).
  */
 int	TextEff_LoadSequence (const char *base, unsigned int *out, int max,
 			      texteff_load_fn load, void *ctx);
 
-/* The caustic frame to show at time t (seconds) out of count frames.  0 for
- * count < 1 or a negative t. */
-int	TextEff_CausticFrame (double t, int count);
+/* Frame at time t (seconds) in the compacted set, by r_caustics_texture.
+ * Returns 0 for procedural mode, no frames or invalid time. */
+int	TextEff_CausticFrame (double t, int count, int mode);
 
 /*
  * Caustic frames are drawn as a modulate around their own average
@@ -99,35 +98,47 @@ unsigned int	TextEff_Rand (unsigned int *state);
 
 /*
  * Blood screen state.  One per client, written on every damage event, read
- * by the renderer each frame.  Semantics (jsHexen2's own are not known):
+ * by the renderer each frame.  Hexenwail's native behaviour:
  *
  *   - a hit of `amount` (0..1) restarts the fade at full strength;
  *   - the overlay shows strength * (1 - elapsed / duration), so it is gone
  *     `duration` seconds after the last hit;
  *   - a hit keeps the image already showing while that one is still above
  *     half its strength, so rapid hits (lava, a lightning stream) thicken
- *     one splatter instead of flickering between images; otherwise it takes
+ *     the image `pick` selects (a nonnegative random number from the caller);
  *     the image `pick` selects (a random number from the caller);
  *   - strength never drops on a new hit: it is the larger of the new amount
  *     and what was still showing.
  *
  * Time is the client's game clock, which restarts at 0 on every map: a start
  * time in the future means a stale hit from the previous map and reads as 0.
+ *
+ * r_bloodscreen 2 instead restarts a countdown and takes a fresh pick on
+ * EVERY damage message, including armour-only hits.  It uses render frame
+ * time, not game time, and caps rather than multiplies the fading alpha.
  */
+#define TEXTEFF_BLOOD_JS 2
+
 typedef struct texteff_blood_s
 {
 	double	start;		/* time of the last hit; < 0 when there has been none */
 	float	strength;	/* 0..1 at `start` */
+	double	remaining;	/* jsHexen2: seconds of drawn frames left */
 	int	pick;		/* image selector, taken modulo the frame count */
 } texteff_blood_t;
 
 void	TextEff_BloodReset (texteff_blood_t *b);
-void	TextEff_BloodHit (texteff_blood_t *b, double now, float amount, float duration, int pick);
+void	TextEff_BloodHit (texteff_blood_t *b, int mode, double now, int armor, int blood,
+			  float duration, int pick);
+/* Call once per drawable frame (not in an intermission or without art).
+ * Returns the final opacity; alpha is the user's setting clamped to [0,1]. */
+float	TextEff_BloodFrame (texteff_blood_t *b, int mode, double now, double frametime,
+			    float duration, float alpha);
 /* 0..1, already faded; multiply by the alpha cvar to draw. */
 float	TextEff_BloodStrength (const texteff_blood_t *b, double now, float duration);
 
 /*
- * The 0..1 amount of one svc_damage event: blood is what reached health,
+ * The native 0..1 amount of one svc_damage event: blood is what reached health,
  * armor what the armor soaked.  Armor-only hits draw no blood (0).  A hit
  * of 20 or more health shows at full strength, the smallest at about half:
  * the pack's splatters are dark and mostly see-through already, and fainter

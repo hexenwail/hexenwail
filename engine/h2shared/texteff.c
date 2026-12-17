@@ -23,10 +23,10 @@ int TextEff_FrameName (char *buf, size_t size, const char *base, int index, int 
 		return 0;
 	if (variant == 0)
 	{
-		snprintf (buf, size, TEXTEFF_DIR "%s%02i", base, index);
+		snprintf (buf, size, TEXTEFF_DIR "%s%i", base, index);
 		return 1;
 	}
-	snprintf (buf, size, TEXTEFF_DIR "%s%i", base, index);
+	snprintf (buf, size, TEXTEFF_DIR "%s%02i", base, index);
 	/* %02i and %i only differ for 0..9 */
 	return (index >= 0 && index < 10) ? 1 : 0;
 }
@@ -48,21 +48,28 @@ unsigned int TextEff_LoadFrame (const char *base, int index, texteff_load_fn loa
 int TextEff_LoadSequence (const char *base, unsigned int *out, int max,
 			  texteff_load_fn load, void *ctx)
 {
-	int	n;
+	int	i, n = 0;
 
-	for (n = 0; n < max; n++)
+	for (i = 0; i < max; i++)
 	{
-		out[n] = TextEff_LoadFrame (base, n, load, ctx);
-		if (!out[n])
-			break;
+		unsigned int h = TextEff_LoadFrame (base, i, load, ctx);
+
+		if (h)
+		{
+			if (out)
+				out[n] = h;
+			n++;
+		}
 	}
 	return n;
 }
 
-int TextEff_CausticFrame (double t, int count)
+int TextEff_CausticFrame (double t, int count, int mode)
 {
-	if (count < 1 || !(t >= 0.0))
+	if (!mode || count < 1 || !(t >= 0.0) || !isfinite (t))
 		return 0;
+	if (mode == TEXTEFF_CAUSTIC_JS)
+		return (int) ((t - floor (t)) * count);
 	return (int) fmod (floor (t * TEXTEFF_CAUSTIC_FPS), (double) count);
 }
 
@@ -108,6 +115,7 @@ void TextEff_BloodReset (texteff_blood_t *b)
 {
 	b->start = -1.0;
 	b->strength = 0.0f;
+	b->remaining = 0.0;
 	b->pick = 0;
 }
 
@@ -123,19 +131,46 @@ float TextEff_BloodStrength (const texteff_blood_t *b, double now, float duratio
 	return (float) (b->strength * f);
 }
 
-void TextEff_BloodHit (texteff_blood_t *b, double now, float amount, float duration, int pick)
+void TextEff_BloodHit (texteff_blood_t *b, int mode, double now, int armor, int blood,
+		       float duration, int pick)
 {
-	float	left;
+	float	amount, left;
 
+	if (mode == TEXTEFF_BLOOD_JS)
+	{
+		TextEff_BloodReset (b);
+		if (duration > 0.0f && isfinite (duration))
+			b->remaining = duration;
+		b->pick = pick;
+		return;
+	}
+	b->remaining = 0.0;
+	amount = TextEff_BloodAmount (armor, blood);
 	if (!(amount > 0.0f))
 		return;
-	if (amount > 1.0f)
-		amount = 1.0f;
 	left = TextEff_BloodStrength (b, now, duration);
 	if (left <= 0.5f * b->strength || left <= 0.0f)
-		b->pick = pick < 0 ? -pick : pick;
+		b->pick = pick;
 	b->strength = (left > amount) ? left : amount;
 	b->start = now;
+}
+
+float TextEff_BloodFrame (texteff_blood_t *b, int mode, double now, double frametime,
+			  float duration, float alpha)
+{
+	float	a;
+
+	if (!mode)
+		return 0.0f;
+	if (mode != TEXTEFF_BLOOD_JS)
+		return alpha * TextEff_BloodStrength (b, now, duration);
+	if (b->remaining <= 0.0)
+		return 0.0f;
+	/* jsHexen2 DrawBloodscreen: sample before consuming this frame, even
+	 * when the user has set the cap to zero.  Pausing stops cl.time only. */
+	a = (float) (b->remaining * 0.25);
+	b->remaining -= frametime;
+	return a < alpha ? a : alpha;
 }
 
 float TextEff_BloodAmount (int armor, int blood)

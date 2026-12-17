@@ -1606,7 +1606,7 @@ void Draw_Crosshair (void)
 
 	/* A jsHexen2 TextEff image in place of either built-in one, when
 	 * crosshair_image names a loaded image (#808). */
-	if (R_TextEff_DrawCrosshair (x, y))
+	if (R_TextEff_DrawCrosshair (x, y, canvas_w, canvas_h))
 		;
 	else if (crosshair.integer == 2)
 	{
