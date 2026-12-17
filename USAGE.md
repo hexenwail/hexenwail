@@ -411,6 +411,86 @@ BPTC.
 take a compressed source. They are uploaded unmipped at their native size,
 which is exactly the case block compression damages most.
 
+## Moving settings from jsHexen2
+
+Start with a clean Hexenwail config. Copy individual settings you want,
+not a third-party startup script. In the console, `find crosshair` searches
+commands and variables. Enter a variable's name alone to see its value.
+Try changes in a running level and put non-saved choices in your own
+`autoexec.cfg`. The pack tables above list the accepted effect aliases.
+
+| Older name | Try instead |
+|---|---|
+| `list` | `cmdlist`, `cvarlist`, `aliaslist` or `find` |
+| `gl_texels`, `gl_aniso_level` | `imagelist` for textures; `gl_texture_anisotropy` for filtering |
+| `r_texture_external` | `r_external_textures` for the world and models, `r_texture_external_hud` for 2D art |
+| `show_fps`, `gl_fpslimit`, `gl_vsync` | `showfps`, `host_maxfps 72` (a rate, not a switch), `vid_vsync` |
+| `gl_screen_width`, `gl_screen_height`, `vid_describemode` | `vid_width`, `vid_height`, `vid_describemodes`, `vid_describecurrentmode` |
+| `r_menusize` | `scr_menuscale`, `scr_conscale` and `scr_sbarscale` size different parts of the screen |
+| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`; file paths and loop settings can differ |
+
+These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
+`joyadvancedupdate` and FMOD driver restart commands have no equivalent.
+
+### Controls
+
+- `cl_alwaysrun 1` makes `+speed` **walk** while held. With 0 it runs while
+  held. Unlike jsHexen2, holding the speed key isn't always a request to run.
+- Use `freelook 1` for continuous mouse look, or `freelook 0` and
+  `bind MOUSE2 +mlook` for hold-to-look. `lookspring 1` recentres on
+  release when free look is off. `lookstrafe 1` turns horizontal mouse
+  motion into strafing while looking. `+klook` uses forward/back for pitch.
+- `cl_minpitch -70` and `cl_maxpitch 80` are the normal limits.
+  `m_fullangles 1` allows ±90° on keyboard, mouse, stick, gyro and touch;
+  0 restores your limits. `m_accel 1` adds mouse speed times `m_accelscale`
+  to sensitivity before zoom scaling. Acceleration is off by default.
+- Use SDL's gamepad mapping or Steam Input for unmapped sticks. There is
+  no raw six-axis calibration page. Old `JOY`/`AUX` names aren't aliases
+  for gamepad events: rebind in Options or try `bind GP_A +jump`. Keep
+  a keyboard binding such as `bind SPACE +jump` for use without the pad.
+
+### Picture and HUD
+
+Use Options search for the built-in controls. For image crosshairs use
+`r_texteff`, then try `crosshair 1`, `crosshair_image 0`, `crosshairsize 48`
+and `crosshairalpha 0.8` in the level. `crosshair_image -1` selects the
+built-in sight. There is no separate preview or second set of advanced
+menus: use the console for blood, detail, caustics, reflections, rust,
+shine and chrome. **Progs** changes gameplay, not rendering.
+`scr_sbaralpha` adjusts the full status bar, not every inventory or mini
+HUD picture. `gl_texturemode` is not an independent font filter.
+
+| jsHexen2 setting or effect | Hexenwail choice |
+|---|---|
+| Hardware gamma | Start with `gamma 1; contrast 1`. For gamma 1.25 try `gamma 0.8` (reciprocal exponent). Shader contrast and hardware ramps aren't identical. Don't copy `gl_overbright_level` to `gl_overbright`: the latter changes lighting. |
+| Bloom and underwater distortion | `r_bloom 1` with `r_bloom_threshold` and `r_bloom_intensity`; `r_waterwarp 1` for the postprocess warp. These aren't the diamond filter or projection stretch. |
+| Map and liquid fog | Keep the map author's fog rather than guessing a colour from the map name. Try `fog 0.05 0.3 0.4 0.5` (density, red, green, blue), `fog 0` to clear. Linear start/end distances don't convert directly. Water, slime and lava retain their contents tints. |
+| Pickup and missile lights | Keep authored lights rather than adding a second set based on filenames. A glow needn't light a wall. Use `r_dynamic`, `gl_coloredlight` and `gl_extra_dynamic_lights`; `r_dlight_model_list` adds torch-style lights, not sixteen individual profiles. |
+| Caustics and grain | `r_caustics_texture 2` matches the loop period; `r_caustics 0` disables the effect. The pattern stays aligned across underwater models and walls in world space, not above water on individual wetted faces. Detail uses texture pixels rather than material-specific tile counts. |
+| Ice and other trails | Keep Hexen II's ice particles, spacing and gravity effects. `gl_particles` selects round or square sprites; it doesn't convert ice to snow like `r_particle_adv`. |
+| Pose and lighting smoothing | `r_lerpmodels` and `r_lerp_viewmodel` control interpolation. Keep game animation intervals and muzzle effects, not a forced 0.05-second cadence. `r_lerplightstyles` smooths light styles, not each moving model's lighting. |
+| `envmap` | Use `screenshot` for a view. There is no six-face exporter; six ordinary captures are not a ready-to-use cubemap. |
+
+### Game text and sound
+
+**Options → Game → Text Language** (`language 1`) selects Russian game
+text on the next map or save load. Supply `gfx/language/strings.txt` and
+a matching legacy 8-bit font. An absent or incompatible main table resets
+the choice to English (`language 0`). `infolist.txt` and `puzzles.txt`
+in that directory fall back separately. This doesn't translate the menus
+or enable Unicode input.
+
+Set `-mixspeed 44100` (or `-sndspeed 44100`) in the launcher to keep a
+sample rate across restarts. Audio opens before the config runs. MIDI
+shares `bgmvolume` with other music; `volume` controls sound effects.
+Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
+MCI CD playback on SDL3. Put `trackNN.ogg` or `trackNN.mp3` in
+`music/hexen2/` or `music/portal/`. `music/menu.ogg` or `music/menu.mp3`
+can play at startup, not on every visit to the menu. See
+[Music](docs/README.music) for track selection and mute settings.
+If SDL reports an unavailable audio driver, remove any forced
+`SDL_AUDIODRIVER` value. For a silent run use `SDL_AUDIODRIVER=dummy`.
+
 ## AI upscale tool
 
 Use `tools/upscale-pak.sh` to extract and upscale all assets from a PAK file (requires nix):
