@@ -27,9 +27,6 @@
 
 #include <errno.h>
 #include <unistd.h>
-#if DO_USERDIRS
-#include <pwd.h>
-#endif
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <fcntl.h>
@@ -519,176 +516,6 @@ static int Sys_GetBasedir (char *argv0, char *dst, size_t dstsize)
 	return 0;
 }
 
-#if DO_USERDIRS
-/*
-=================
-Sys_MakeParentDirs
-
-Creates every component of path except the last one, ignoring failures.
-
-Sys_mkdir() is a single mkdir() and must stay that way for its other callers,
-but the XDG userdir's parents (~/.local, ~/.local/share) need not exist on a
-fresh account or in a bare container -- and neither need the parents of a
--userdir a caller just made up.  Errors are swallowed on purpose: the caller
-still creates the leaf itself with crash=true, so a genuinely unusable path is
-reported through the existing Sys_Error() rather than twice.
-=================
-*/
-static void Sys_MakeParentDirs (const char *path)
-{
-	char	tmp[MAX_OSPATH];
-	char	*p;
-	size_t	len;
-
-	len = strlen(path);
-	if (len >= sizeof(tmp))
-		return;
-	memcpy (tmp, path, len + 1);
-
-	/* begin past any leading '/', so that we never mkdir("") */
-	for (p = tmp + 1; *p != '\0'; p++)
-	{
-		if (*p != '/')
-			continue;
-		*p = '\0';
-		Sys_mkdir (tmp, false);
-		*p = '/';
-	}
-}
-
-#if defined(USE_XDG_USERDIR)
-/* $XDG_DATA_HOME's default, per the XDG Base Directory spec. */
-#define	XDG_DATA_HOME_FALLBACK	".local/share"
-
-/*
-=================
-Sys_GetXDGDataHome
-
-$XDG_DATA_HOME, or $HOME/.local/share when it is unset, empty, or -- as the
-spec demands -- not an absolute path.  Returns NULL when the fallback wouldn't
-fit in buf, which leaves the caller on the legacy $HOME location.
-=================
-*/
-static const char *Sys_GetXDGDataHome (const char *home_dir, char *buf, size_t bufsize)
-{
-	const char	*xdg_data_home = getenv("XDG_DATA_HOME");
-
-	if (xdg_data_home != NULL && xdg_data_home[0] == '/')
-		return xdg_data_home;
-
-	if (strlen(home_dir) + strlen(XDG_DATA_HOME_FALLBACK) + 2 > bufsize)
-		return NULL;
-	q_snprintf (buf, bufsize, "%s/%s", home_dir, XDG_DATA_HOME_FALLBACK);
-	return buf;
-}
-#endif	/* USE_XDG_USERDIR */
-
-static int Sys_GetUserdir (char *dst, size_t dstsize)
-{
-	size_t		n;
-	int		parm;
-	const char	*home_dir = NULL;
-	const char	*base_dir, *sub_dir;
-	struct passwd	*pwent;
-#if defined(USE_XDG_USERDIR)
-	const char	*xdg_data_home;
-	char		legacy_dir[MAX_OSPATH];
-	char		xdg_base[MAX_OSPATH];
-	qboolean	using_xdg = false;
-#endif
-
-/* -userdir <path> wins over everything below, and is used verbatim: no
- * AOT_USERDIR is appended, so what you name is what you get.
- *
- * It exists because nothing else can redirect the userdir here.  The home
- * directory comes from getpwuid(), not from $HOME, so exporting HOME does
- * nothing; and an already existing $HOME/AOT_USERDIR deliberately beats the
- * XDG location, so on a box that has one -- any box upgraded from an older
- * release -- XDG_DATA_HOME does nothing either.  A sandboxed or throwaway run
- * therefore had no way to keep its config.cfg, savegames and qconsole.log out
- * of the developer's real userdir short of bind-mounting over $HOME, which is
- * why tools/serve.sh and tools/headless-drive.sh both need bubblewrap.  This
- * makes that a flag instead (uhexen2-stbe).
- *
- * host_parms->argv is already set by the time main() calls us, which is what
- * makes COM_CheckParm usable this early.
- */
-	parm = COM_CheckParm ("-userdir");
-	if (parm != 0)
-	{
-		const char	*path = (parm < com_argc - 1) ? com_argv[parm + 1] : NULL;
-
-	/* Reject a leading '-' rather than swallowing the next switch: "-userdir
-	 * -dedicated" would otherwise put the userdir in a directory called
-	 * "-dedicated" and silently drop the option that was meant to follow. */
-		if (path == NULL || path[0] == '\0' || path[0] == '-')
-			Sys_Error ("-userdir requires a directory path");
-
-	/* Same headroom the computed path reserves below, for
-	 * userdir/game_dir/dirname1/dirname2/dirname3/filename.ext. */
-		if (strlen(path) + 50 >= dstsize)
-			Sys_Error ("-userdir path is too long (max %d)", (int)(dstsize - 50));
-
-		q_snprintf (dst, dstsize, "%s", path);
-		Sys_MakeParentDirs (dst);	/* the leaf is created by our caller */
-		return 0;
-	}
-
-	pwent = getpwuid(getuid());
-	if (pwent == NULL)
-		perror("getpwuid");
-	else	home_dir = pwent->pw_dir;
-	if (home_dir == NULL)
-		home_dir = getenv("HOME");
-	if (home_dir == NULL)
-		return 1;
-
-	base_dir = home_dir;
-	sub_dir = AOT_USERDIR;
-
-#if defined(USE_XDG_USERDIR)
-/* An already existing $HOME/AOT_USERDIR always wins, so that an upgrading user
- * keeps their savegames, configs and dropped-in mods exactly where they are:
- * nothing is ever migrated.  Only a fresh install lands in the XDG data dir.
- */
-	if (strlen(home_dir) + strlen(AOT_USERDIR) + 2 > sizeof(legacy_dir))
-		legacy_dir[0] = '\0';	/* cannot exist if it cannot be named */
-	else	q_snprintf (legacy_dir, sizeof(legacy_dir), "%s/%s", home_dir, AOT_USERDIR);
-
-	if (Sys_FileType(legacy_dir) != FS_ENT_DIRECTORY)
-	{
-		xdg_data_home = Sys_GetXDGDataHome (home_dir, xdg_base, sizeof(xdg_base));
-		if (xdg_data_home != NULL)
-		{
-			base_dir = xdg_data_home;
-			sub_dir = AOT_USERDIR_XDG;
-			using_xdg = true;
-		}
-	}
-#endif	/* USE_XDG_USERDIR */
-
-/* what would be a maximum path for a file in the user's directory...
- * base_dir/sub_dir/game_dir/dirname1/dirname2/dirname3/filename.ext
- * still fits in the MAX_OSPATH == 256 definition, but just in case.
- */
-	n = strlen(base_dir) + strlen(sub_dir) + 50;
-	if (n >= dstsize)
-	{
-		Sys_Error ("%s: Insufficient bufsize %d. Need at least %d.",
-					__thisfunc__, (int)dstsize, (int)n);
-	}
-
-	q_snprintf (dst, dstsize, "%s/%s", base_dir, sub_dir);
-
-#if defined(USE_XDG_USERDIR)
-	if (using_xdg)
-		Sys_MakeParentDirs (dst);
-#endif
-
-	return 0;
-}
-#endif	/* DO_USERDIRS */
-
 static void PrintVersion (void)
 {
 	Sys_Printf ("Hexenwail %s (%s)\n", HW_VERSION, PLATFORM_STRING);
@@ -735,9 +562,6 @@ MAIN
 */
 static quakeparms_t	parms;
 static char	cwd[MAX_OSPATH];
-#if DO_USERDIRS
-static char	userdir[MAX_OSPATH];
-#endif
 
 int main (int argc, char **argv)
 {
@@ -778,11 +602,7 @@ int main (int argc, char **argv)
 		Sys_Error ("Couldn't determine current directory");
 
 #if DO_USERDIRS
-	memset (userdir, 0, sizeof(userdir));
-	if (Sys_GetUserdir(userdir, sizeof(userdir)) != 0)
-		Sys_Error ("Couldn't determine userspace directory");
-	Sys_mkdir(userdir, true);
-	parms.userdir = userdir;
+	parms.userdir = Sys_GetUserdir ();
 #endif
 
 	LOG_Init (&parms);
