@@ -160,6 +160,9 @@ float SCR_CalcUIScale (cvar_t *user);
  * be NULL.  The debug readouts anchor to this canvas' edges, so they have to ask
  * for its size rather than assume vid.width/vid.height. */
 float SCR_InfoCanvasSize (int *w, int *h);
+#ifdef GLQUAKE
+void SCR_SbarCanvasSize (int *w, int *h);	/* actual viewport in framebuffer pixels */
+#endif
 #endif	/* GLQUAKE || WEBQUAKE */
 
 #endif	/* __HX2_DRAW_H */

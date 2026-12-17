@@ -998,27 +998,6 @@ static void SCR_DrawPointFileLabel (void)
 
 /*
 ==============
-SCR_InfoCorner
-
-The bottom-right corner the debug readouts stack up from, in CANVAS_INFO's own
-coordinates.  They used to measure from vid.width/vid.height, which is only the
-right answer while the canvas is 1:1; with scr_infoscale it no longer is, and
-the status bar they sit above is measured in vid space either way, so its height
-has to come across with them.  uhexen2-r9qj.
-==============
-*/
-static void SCR_InfoCorner (int *right, int *bottom)
-{
-	int	w, h;
-
-	SCR_InfoCanvasSize (&w, &h);
-	*right = w;
-	/* round the bar up, so a half-canvas-pixel of it never overlaps the text */
-	*bottom = h - (sb_lines * h + vid.height - 1) / vid.height;
-}
-
-/*
-==============
 SCR_DrawDevStats
 
 Ironwail's devstats overlay: what each per-frame pool holds right now, and the
@@ -1088,12 +1067,13 @@ carry state.
 */
 #define SHOWFIELDS_MAX_LINES	40
 
-static void SCR_DrawShowFields (int right, int bottom)
+static void SCR_DrawShowFields (const scr_readouts_t *corner)
 {
 	char		lines[SHOWFIELDS_MAX_LINES][64];
 	edict_t		*ed;
 	int		i, n = 0, nfd;
 	int		x, y, widest = 0, limit = SHOWFIELDS_MAX_LINES;
+	int		bottom = corner->bottom;
 
 	if (!r_showfields.integer)
 		return;
@@ -1148,7 +1128,18 @@ static void SCR_DrawShowFields (int right, int bottom)
 
 	if (r_showfields_align.integer)
 	{
-		x = right - widest * 8 - 8;
+		x = corner->right - widest * 8 - 8;
+		if (x - 4 < corner->bar_right && bottom > corner->bar_top)
+		{
+			bottom = corner->bar_top;
+			if (bottom < 16)
+				return;
+			if (n > (bottom - 8) / 8)
+			{
+				n = (bottom - 8) / 8;
+				q_strlcpy (lines[n - 1], "...", sizeof(lines[0]));
+			}
+		}
 		y = bottom - n * 8 - 8;
 	}
 	else
@@ -2445,6 +2436,7 @@ void SCR_UpdateScreen (void)
 		 * stops the disconnect-net icon from drawing on top of the
 		 * menu backdrop. */
 		qboolean have_world = (cl.worldmodel && cls.signon == SIGNONS);
+		int occupied = 0;
 
 		if (have_world)
 		{
@@ -2465,7 +2457,7 @@ void SCR_UpdateScreen (void)
 #if !defined(SERVERONLY) && !defined(H2W)
 			if (!CSQC_DrawHud ())
 #endif
-				Sbar_Draw();
+				occupied = Sbar_Draw();
 			SCR_DrawDemoBar ();
 		}
 		/* Debug readouts on their own canvas so scr_infoscale can size
@@ -2473,11 +2465,15 @@ void SCR_UpdateScreen (void)
 		GL_SetCanvas (CANVAS_INFO);
 		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields.integer)
 		{
-			int right, bottom;
-			SCR_InfoCorner (&right, &bottom);
-			bottom = SCR_DrawReadouts (right, bottom, scr_showfps.integer,
-						   scr_showclock.integer, scr_showspeed.integer);
-			SCR_DrawShowFields (right, bottom);
+			int w, h, bw = 0, bh = 0;
+			scr_readouts_t corner;
+
+			SCR_InfoCanvasSize (&w, &h);
+			if (occupied)
+				SCR_SbarCanvasSize (&bw, &bh);
+			corner = SCR_ReadoutCorner (w, h, glwidth, glheight, bw, bh, occupied);
+			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
+			SCR_DrawShowFields (&corner);
 		}
 		SCR_DrawDevStats();
 
