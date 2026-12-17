@@ -312,9 +312,8 @@ Checked, from the sources (stock python3, extended.yml):
     * the chain runs under -gpu: PP_NeedsPostProcess names no backend, and
       GL_Init_NullGL reports the postprocess capability as
       GL_PostProcess_Available () says, not false;
-    * every "is bloom on" in gl_postprocess.c is PP_BloomOn (), which is
-      r_bloom.integer != 0 on both backends since P4e (it returned false
-      under R_GPU () until then), so GL asks what it asked before;
+    * the native bloom pyramid has one gate, PP_BloomOn (), independent
+      of backend; the jsHexen2 profile uses separate pre-HUD passes;
     * rg_target.c is in RG_SOURCES; glCheckFramebufferStatus says
       GL_FRAMEBUFFER_UNSUPPORTED for a second colour attachment before it
       can say COMPLETE (OIT's MRT, P6: never silently one attachment);
@@ -4417,9 +4416,8 @@ def check_render_targets(root):
             fail("%s: PP_NeedsPostProcess must wake the chain for bloom through PP_BloomOn () "
                  "(#340 P4a-2)" % pp)
     b = body_named(root, pp, "PP_BloomOn")
-    if b is not None and squash(b).rstrip("}") != squash("{return r_bloom.integer != 0;"):
-        fail("%s: PP_BloomOn must be exactly `return r_bloom.integer != 0;` -- bloom runs under -gpu "
-             "since P4e, and on GL it must ask what r_bloom.integer asked (#340 P4a-2, P4e)" % pp)
+    if b is not None and re.search(r"\bR_GPU\b|\bUSE_SDL_GPU\b|\brg_active\b", b):
+        fail("%s: PP_BloomOn must not gate native bloom on the renderer backend (#340 P4e)" % pp)
     if (root / pp).is_file():
         code = strip_c_comments((root / pp).read_text(errors="replace"))
         uses = [code.count("\n", 0, m.start()) + 1 for m in re.finditer(r"\br_bloom\s*\.\s*(?:integer|value)\b", code)]
@@ -4745,14 +4743,14 @@ def check_bloom(root):
     b = body_named(root, pp, "PP_PushBloomParams")
     if b is not None:
         fills = [re.search(r"\bbloom_params\.p\[%d\]\s*=\s*%s\s*;" % (i, v), b)
-                 for i, v in enumerate(("rcp_w", "rcp_h", "threshold", r"0\.0f"))]
+                 for i, v in enumerate(("rcp_w", "rcp_h", "threshold", "diamond"))]
         arm = re.search(r"#\s*ifdef\s+USE_SDL_GPU\s*\n\s*if\s*\(\s*R_GPU\s*\(\s*\)\s*\)\s*\{\s*"
                         r"RG_UniformBlockFlushed\s*\(\s*\"BloomParams\"\s*\)\s*;\s*return\s*;\s*\}\s*#\s*endif", b)
         gl = re.search(r"\bglBufferSubData_fp\s*\(\s*GL_UNIFORM_BUFFER\s*,\s*0\s*,\s*sizeof\s*\(\s*bloom_params\s*\)"
                        r"\s*,\s*&\s*bloom_params\s*\)", b)
         if not (all(fills) and arm and gl and max(f.end() for f in fills) <= arm.start() < gl.start()) \
                 or re.search(r"\bRG_NoteUnhandled\b", b):
-            fail("%s: PP_PushBloomParams must fill bloom_params.p[0..3] (rcp_w, rcp_h, threshold, 0), then "
+            fail("%s: PP_PushBloomParams must fill bloom_params.p[0..3] (rcp_w, rcp_h, threshold, diamond), then "
                  "`#ifdef USE_SDL_GPU / if (R_GPU ()) { RG_UniformBlockFlushed (\"BloomParams\"); return; } / "
                  "#endif`, then upload the same bytes to bloom_ubo -- a flush before the fill pushes the last "
                  "pass's step and threshold (#340 P4e)" % pp)
@@ -4795,11 +4793,11 @@ def check_bloom(root):
         if re.search(r"\bR_GPU\s*\(|\bUSE_SDL_GPU\b", blk):
             fail("%s: the bloom passes name the backend -- one path, which tools/sweep-bloom-gpu.steps "
                  "compares frame by frame (#340 P4e)" % pp)
-    b = body_named(root, pp, "PP_CreateBloomFBOs")
+    b = body_named(root, pp, "PP_AllocateBloomTargets")
     if b is not None and (re.search(r"\bR_FramebufferRenderbuffer\s*\(|GL_DEPTH", b) or
                           len(re.findall(r"\bR_FramebufferTexture2D\s*\(\s*GL_FRAMEBUFFER\s*,\s*GL_COLOR_ATTACHMENT0\b", b)) != 1):
-        fail("%s: PP_CreateBloomFBOs must attach one colour texture per level and no depth: the "
-             "pyramid's pipelines are keyed colour-only (#340 P4e)" % pp)
+        fail("%s: PP_AllocateBloomTargets must attach one colour texture per level and no depth: "
+             "the bloom pipelines are keyed colour-only (#340 P4e)" % pp)
 
     b = body_named(root, rp, "RG_MakeKey")
     if b is not None and not re.search(

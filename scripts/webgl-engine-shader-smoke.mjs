@@ -488,6 +488,101 @@ function checkSurfaceEffects(gl, program, name) {
   }
 }
 
+// Run the engine programs (not stand-ins) on generated grayscale and
+// highlight fixtures. No art or client build is required for this check.
+function checkDisplay(gl, name, program) {
+  if (name !== 'postprocess' && !name.startsWith('bloom_')) return;
+  const ramp = name === 'postprocess';
+  const w = ramp ? 256 : 16;
+  const h = ramp ? 1 : 16;
+  const src = new Uint8Array(w * h * 4);
+  const pixels = new Uint8Array(src.length);
+  const scene = gl.createTexture();
+  const vao = gl.createVertexArray();
+  const buffers = [];
+  gl.bindVertexArray(vao);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.DITHER);
+  gl.useProgram(program);
+  gl.bindTexture(gl.TEXTURE_2D, scene);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  function buffer(target, values) {
+    const b = gl.createBuffer();
+    buffers.push(b);
+    gl.bindBuffer(target, b);
+    gl.bufferData(target, new Float32Array(values), gl.STATIC_DRAW);
+    return b;
+  }
+  function block(label, binding, values) {
+    const b = buffer(gl.UNIFORM_BUFFER, values);
+    gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, label), binding);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, binding, b);
+  }
+  function draw(values) {
+    block(ramp ? 'PpParams' : 'BloomParams', 1, values);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  }
+  function expect(x, y, value) {
+    const got = pixels[4 * (x + w * y)];
+    if (Math.abs(got - value) > 1) {
+      throw new Error(`${name} (${x},${y}): expected ${value}, got ${got}`);
+    }
+  }
+  if (ramp) {
+    gl.uniform1i(gl.getUniformLocation(program, 'paletteLUT'), 1);
+    gl.uniform1i(gl.getUniformLocation(program, 'u_bloom'), 2);
+    block('PpVert', 0, [2,0,0,0, 0,2,0,0, 0,0,1,0, -1,-1,0,1]);
+    buffer(gl.ARRAY_BUFFER, [0,0, 2,0, 0,2]);
+    for (const i of [0, 1]) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 2, gl.FLOAT, false, 0, 0);
+    }
+    for (let i = 0; i < w; ++i) src.fill(i, 4 * i, 4 * i + 3);
+    for (const [gamma, contrast, gain] of [[1,1,1], [1.25,0.8,1.5], [0.5,1.5,1], [0.8,1.25,0]]) {
+      draw([gamma,contrast,0,0, 1,0,0,0, 0,0,0,0, 0,0,0,gain, 0,0,0,0]);
+      for (let i = 0; i < w; ++i) {
+        const legacy = gamma === 1 ? i : 255 * (i / 255) ** (1 / gamma) + 0.5;
+        const value = gain ? Math.floor(legacy * gain * (i ? contrast : 1))
+          : Math.round(255 * (contrast * i / 255) ** gamma);
+        expect(i, 0, Math.min(255, value));
+      }
+    }
+  } else {
+    const center = 4 * (8 * w + 8);
+    if (name === 'bloom_bright') {
+      src[center] = 128;
+      draw([1/w,1/h,3,1, 0,0,1,1]);
+      expect(8, 8, 16); // three darkening passes: x^4
+      draw([1/w,1/h,0,2, 0,0,0.5,0.5]);
+      expect(8, 8, 0); // outside the view
+    } else if (name === 'bloom_down') {
+      src[center] = 255;
+      for (const [n, nearest, edge] of [[4,184,82], [6,115,13], [8,69,8]]) {
+        draw([0,0,1,n, 0,0,1,1]);
+        expect(8, 8, 255);
+        expect(7, 9, nearest);
+        expect(8 - n / 2, 8, edge);
+        expect(8 + n / 2, 8, 0);
+        expect(4, 12, 0);
+      }
+      src[center] = 128;
+      draw([0,0,1,8, 0,0,1,1]);
+      expect(8, 8, 145); // screen, not a sum of shifted copies
+    } else {
+      src[center] = 200;
+      draw([0,0,0.24,1, 0,0,1,1]);
+      expect(8, 8, 48);
+    }
+  }
+  for (const b of buffers) gl.deleteBuffer(b);
+  gl.deleteTexture(scene);
+  gl.deleteVertexArray(vao);
+  gl.useProgram(null);
+}
+
 export function renderEngineShaderSmokePage(programs) {
   const serialized = JSON.stringify(programs).replaceAll('<', '\\u003c');
   return `<!doctype html>
@@ -509,6 +604,7 @@ function compile(gl, type, source, family, stage) {
   }
   return shader;
 }
+${checkDisplay.toString()}
 try {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2', { antialias: false });
@@ -533,6 +629,7 @@ try {
     }
     if (['world', 'world_opaque', 'world_texeff', 'world_opaque_texeff', 'alias'].includes(source.name))
       checkSurfaceEffects(gl, program, source.name);
+    checkDisplay(gl, source.name, program);
     gl.deleteProgram(program);
   }
   const error = gl.getError();

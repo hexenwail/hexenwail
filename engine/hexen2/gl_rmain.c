@@ -30,6 +30,7 @@
 #include "gl_vbo.h"
 #include "gl_matrix.h"
 #include "gl_postprocess.h"
+#include "gl_display_math.h"
 #include "texteff.h"	/* TextEff_ChromeUV (#809) */
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
 #include "mdl_warp_math.h"
@@ -6786,6 +6787,14 @@ static void R_SetupGL (void)
 		GLdouble zfar = gl_farclip.value;
 		if (zfar < 4096.0) zfar = 4096.0;
 		else if (zfar > 262144.0) zfar = 262144.0;
+		/* The submerged projection only narrows the view, so the normal
+		 * frustum remains conservative. Keep refdef intact for the next
+		 * frame (including paused views) and the HUD. */
+		if (r_js_display.integer && waterscreendeform.value > 0 &&
+		    (r_viewleaf->contents == CONTENTS_WATER || r_viewleaf->contents == CONTENTS_SLIME ||
+		     r_viewleaf->contents == CONTENTS_LAVA))
+			JS_DeformProjection (cl.time, waterscreendeform.value, r_refdef.fov_y,
+					     NEARCLIP, &xmax, &ymax);
 		GL_MatrixMode(GL_MAT_PROJECTION);
 		GL_LoadIdentity();
 		GL_Frustum(-xmax, xmax, -ymax, ymax, NEARCLIP, zfar);

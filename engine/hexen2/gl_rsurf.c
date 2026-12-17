@@ -825,7 +825,7 @@ static void DrawGLWaterPoly (glpoly_t *p)
 	{
 		GL_ImmTexCoord2f (v[3], v[4]);
 
-		if (r_waterwarp.integer && !GL_PostProcess_Active())
+		if (!r_js_display.integer && r_waterwarp.integer && !GL_PostProcess_Active())
 		{
 			float	wamt = 8 * R_WaterWarpAmount();
 			float	wt = realtime * R_WaterWarpSpeed();
@@ -864,7 +864,7 @@ static void DrawGLWaterPolyMTexLM (glpoly_t *p)
 		GL_ImmTexCoord2f (v[3], v[4]);
 		GL_ImmLMCoord2f (v[5], v[6]);
 
-		if (r_waterwarp.integer && !GL_PostProcess_Active())
+		if (!r_js_display.integer && r_waterwarp.integer && !GL_PostProcess_Active())
 		{
 			float	wamt = 8 * R_WaterWarpAmount();
 			float	wt = realtime * R_WaterWarpSpeed();
@@ -2409,7 +2409,7 @@ static void DrawTextureChains_DrawDeferred (entity_t *e, msurface_t **deferred, 
 	extern qboolean GL_PostProcess_Active(void);
 	extern float r_fog_density;
 	extern float r_fog_color[3];
-	qboolean warp_active = (r_waterwarp.integer && !GL_PostProcess_Active());
+	qboolean warp_active = (!r_js_display.integer && r_waterwarp.integer && !GL_PostProcess_Active());
 	int d;
 
 	if (count <= 0)
