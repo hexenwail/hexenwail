@@ -28,10 +28,8 @@ Per menu group whose IsSkip helper has a `#if defined(WEBSOFT)` arm:
      Separators and submenu links, which write no cvar, go in the group's
      `soft-nav:` comment instead.  Enum members declared under
      `#ifdef GLQUAKE` do not exist in the software build and are left out.
-  4. Every `soft-ok:` row writes at least one cvar that a translation unit in
-     the software build actually reads.  A row may write several cvars (the
-     glow cycle writes four); one live reader is enough to call the row real,
-     because the rest degrade rather than lie.
+  4. Every `soft-ok:` row writes cvars the software build actually reads.
+     Only the cross-renderer display presets may also set GPU-only options.
 
 Reads engine/CMakeLists.txt for the source sets rather than globbing, so the
 "software build" this checks against is the one CMake actually compiles.
@@ -42,6 +40,8 @@ Exit status 1 on any violation, silent on success.
 import os
 import re
 import sys
+
+from test_soft_cvar_defaults import BUILDS, active_text, strip_comments
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CMAKE = os.path.join(REPO, 'engine', 'CMakeLists.txt')
@@ -239,7 +239,7 @@ def soft_nav_members(body, prefix):
 
 
 def row_cvars(text, group, prefix):
-    """{member: {cvar names the row writes or reads}} from M_<group>_AdjustSliders."""
+    """{member: {console names written}} from M_<group>_AdjustSliders."""
     body, _ = find_function(
         text, r'static\s+void\s+M_%s_AdjustSliders\s*\([^)]*\)' % group)
     if body is None:
@@ -250,42 +250,32 @@ def row_cvars(text, group, prefix):
         end = cases[i + 1].start() if i + 1 < len(cases) else len(body)
         block = body[case.end():end]
         names = set(re.findall(r'Cvar_Set\w*\s*\(\s*"([^"]+)"', block))
-        names |= set(re.findall(r'\b([a-z_][a-z0-9_]*)\.(?:integer|value|string)\b',
-                                block))
         out.setdefault(case.group(1), set()).update(names)
     return out
 
 
-def cvar_has_software_reader(cvar, sources):
-    """Does any translation unit in the software build consume this cvar?
+def software_text(text):
+    return active_text(strip_comments(text), *BUILDS['software'])
 
-    Two idioms count: a direct .integer/.value/.string field read, and passing
-    the cvar by address to a helper that reads it (SCR_CalcUIScale is the one
-    that matters).  Registration is deliberately not a read -- r_soft_web.c
-    registers the whole GPU-only block precisely so that shared code links,
-    and counting that would make every row pass.
-    """
-    texts = []
+
+def software_readers(sources):
+    """Index field reads once. Registration, setters and callback installation
+    all take a cvar's address without consuming its value."""
+    fields = set()
+    declarations = {}
     for path in sources:
         with open(path, encoding='utf-8', errors='replace') as fh:
-            texts.append(fh.read())
-    # A row names the cvar by its console name, which need not be its C
-    # identifier: "showclock" is declared as scr_showclock.  Resolve through
-    # every `cvar_t ident = {"name", ...}` in the software build.
-    idents = {cvar}
-    decl = re.compile(r'cvar_t\s+(\w+)\s*=\s*\{\s*"%s"' % re.escape(cvar))
-    for src in texts:
-        idents.update(decl.findall(src))
-    for ident in idents:
-        field = re.compile(r'\b%s\.(?:integer|value|string)\b' % re.escape(ident))
-        byref = re.compile(r'&\s*%s\b' % re.escape(ident))
-        for src in texts:
-            for line in src.split('\n'):
-                if 'cvar_t ' in line or 'Cvar_Register' in line:
-                    continue
-                if field.search(line) or byref.search(line):
-                    return True
-    return False
+            src = software_text(fh.read())
+        # Reflecting the archived style into r_particles isn't drawing it.
+        if os.path.basename(path) == 'r_part.c':
+            body, start = find_function(src, r'static\s+void\s+R_ParticlesCompat_f\s*\([^)]*\)')
+            if body:
+                src = src[:start] + src[start + len(body):]
+        # Console names can differ from identifiers (showclock / scr_showclock).
+        declarations.update(re.findall(r'\bcvar_t\s+(\w+)\s*=\s*\{\s*"(\w+)"', src))
+        code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', src)
+        fields.update(re.findall(r'\b(\w+)\s*\.\s*(?:integer|value|string)\b', code))
+    return {declarations.get(ident, ident) for ident in fields}
 
 
 def menu_draws(cvar, text):
@@ -307,7 +297,8 @@ def main():
         text = fh.read()
 
     enums = find_enums(text)
-    sources = software_translation_units()
+    soft_menu = software_text(text)
+    readers = software_readers(software_translation_units())
 
     groups = []
     for m in re.finditer(r'static\s+qboolean\s+M_(\w+)_IsSkip\s*\([^)]*\)\s*\{',
@@ -378,7 +369,7 @@ def main():
                 fail('menu.c:%d: %s is in more than one of: hidden under '
                      'WEBSOFT, soft-ok, soft-nav' % (lineno(text, off), name))
 
-        cvars = row_cvars(text, group, prefix)
+        cvars = row_cvars(soft_menu, group, prefix)
         for name in sorted(nav & set(soft_members)):
             if cvars.get(name):
                 fail('menu.c:%d: %s is declared soft-nav, but '
@@ -390,16 +381,14 @@ def main():
             driven = cvars.get(name, set())
             if not driven:
                 fail('menu.c:%d: %s is declared soft-ok but M_%s_AdjustSliders '
-                     'has no case for it, so there is nothing to verify'
+                     'writes no cvar for it in the software build'
                      % (lineno(text, off), name, group))
                 continue
-            if any(menu_draws(c, text) for c in sorted(driven)):
-                continue
-            if not any(cvar_has_software_reader(c, sources) for c in sorted(driven)):
-                fail('menu.c:%d: %s is declared soft-ok, but no translation '
-                     'unit in the software build reads any of the cvars it '
-                     'drives (%s) -- the row is a dead knob there'
-                     % (lineno(text, off), name, ', '.join(sorted(driven))))
+            unread = {c for c in driven - readers if not menu_draws(c, soft_menu)}
+            if unread and (name != 'DISP_PRESET' or unread == driven):
+                fail('menu.c:%d: %s is declared soft-ok, but the software '
+                     'build does not read %s'
+                     % (lineno(text, off), name, ', '.join(sorted(unread))))
 
     if not checked:
         fail('no menu group with a `#if defined(WEBSOFT)` arm was found in '

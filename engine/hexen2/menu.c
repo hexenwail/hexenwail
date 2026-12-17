@@ -4017,7 +4017,11 @@ static const char *rend_labels[REND_ITEMS] = {
 	"Water Alpha   :",	/* REND_WATERALPHA */
 	"Water Warp    :",	/* REND_WATERWARP */
 	"Liquid Warp   :",	/* REND_LIQUIDWARP */
+#if defined(WEBSOFT)
+	"Muzzle Flashes:",	/* REND_GLOWS */
+#else
 	"Glows         :",	/* REND_GLOWS */
+#endif
 	"Dyn Light Str :",	/* REND_FLASHINTENSITY */
 	"FXAA          :",	/* REND_FXAA */
 	"Motion Blur   :",	/* REND_MOTIONBLUR */
@@ -4148,16 +4152,36 @@ static qboolean M_Rendering_IsSkip (int i)
 }
 
 
+/* The first rows are GPU-only. Start on a visible control, just as we
+ * do when a search hides the selected row. */
+static void M_Rendering_SelectVisible (void)
+{
+	int i;
+	if (!M_Rendering_IsSkip (rendering_cursor))
+		return;
+	for (i = 0; i < REND_ITEMS; i++)
+	{
+		if (!M_Rendering_IsSkip (i))
+		{
+			rendering_cursor = i;
+			break;
+		}
+	}
+}
+
 static void M_Menu_Rendering_f (void)
 {
 	Key_SetDest (key_menu);
 	m_state = m_rendering;
 	m_entersound = true;
 	M_Filter_Clear ();
+	M_Rendering_SelectVisible ();
 }
 
 static void M_Rendering_AdjustSliders (int dir)
 {
+	if (M_Rendering_IsSkip (rendering_cursor))
+		return;	/* no search results */
 	S_LocalSound ("raven/menu3.wav");
 
 	switch (rendering_cursor)
@@ -4227,7 +4251,12 @@ static void M_Rendering_AdjustSliders (int dir)
 		Cvar_SetValue ("r_lightmap_bicubic", !r_lightmap_bicubic.integer);
 		break;
 	case REND_PARTICLES:
+#if defined(WEBSOFT)
+		/* The rasterizer has one shape. Leave the GL style alone. */
+		Cvar_SetValue ("r_drawparticles", !r_drawparticles.integer);
+#else
 		Cvar_SetValue ("gl_particles", !gl_particles.integer);
+#endif
 		break;
 	case REND_SOFTPARTICLES:
 		Cvar_SetValue ("r_softparticles", !r_softparticles.integer);
@@ -4283,6 +4312,10 @@ static void M_Rendering_AdjustSliders (int dir)
 	}
 	case REND_GLOWS:
 	{
+#if defined(WEBSOFT)
+		/* Only the muzzle light and acid flash sprite reach this build. */
+		Cvar_SetValue ("gl_missile_glows", !gl_missile_glows.integer);
+#else
 		/* cycle: Off(0) -> Torch Only(1) -> Reduced(2) -> All(3) */
 		int cur;
 		if (!gl_glows.integer)
@@ -4299,6 +4332,7 @@ static void M_Rendering_AdjustSliders (int dir)
 		Cvar_SetValue ("gl_missile_glows", cur >= 2 ? 1 : 0);
 		Cvar_SetValue ("gl_other_glows", cur >= 2 ? 1 : 0);
 		Cvar_SetValue ("gl_glow_intensity", cur >= 3 ? 1.0f : 0.4f);
+#endif
 		break;
 	}
 	case REND_FLASHINTENSITY:
@@ -4474,7 +4508,11 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_PARTICLES))
 	{
 		M_Print (76, 92 + 8*REND_PARTICLES, rend_labels[REND_PARTICLES]);
+#if defined(WEBSOFT)
+		M_DrawCheckbox (220, 92 + 8*REND_PARTICLES, r_drawparticles.integer);
+#else
 		M_PrintWhite (220, 92 + 8*REND_PARTICLES, gl_particles.integer ? "Round" : "Square");
+#endif
 	}
 
 	if (!M_Rendering_IsSkip(REND_SOFTPARTICLES))
@@ -4548,6 +4586,9 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_GLOWS))
 	{
 		M_Print (76, 92 + 8*REND_GLOWS, rend_labels[REND_GLOWS]);
+#if defined(WEBSOFT)
+		M_DrawCheckbox (220, 92 + 8*REND_GLOWS, gl_missile_glows.integer);
+#else
 		if (!gl_glows.integer)
 			M_PrintWhite (220, 92 + 8*REND_GLOWS, "Off");
 		else if (!gl_missile_glows.integer)
@@ -4556,6 +4597,7 @@ static void M_Rendering_Draw (void)
 			M_PrintWhite (220, 92 + 8*REND_GLOWS, "Reduced");
 		else
 			M_PrintWhite (220, 92 + 8*REND_GLOWS, "All");
+#endif
 	}
 
 	if (!M_Rendering_IsSkip(REND_FLASHINTENSITY))
@@ -4651,19 +4693,7 @@ static void M_Rendering_Key (int k)
 	{
 		if (M_Filter_HandleKey (k))
 		{
-			/* snap cursor to first visible row after filter change */
-			int i;
-			if (M_Rendering_IsSkip (rendering_cursor))
-			{
-				for (i = 0; i < REND_ITEMS; i++)
-				{
-					if (!M_Rendering_IsSkip (i))
-					{
-						rendering_cursor = i;
-						break;
-					}
-				}
-			}
+			M_Rendering_SelectVisible ();
 			return;
 		}
 	}
