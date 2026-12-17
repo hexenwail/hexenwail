@@ -1423,6 +1423,9 @@ static void HWCL_ParseMuzzleFlash (void)
 	/* svc_muzzleflash is an event, not a persistent entity effect.  Do not
 	 * put EF_MUZZLEFLASH in the retained state: the next player update may
 	 * omit it, or a packet gap could leave the light on indefinitely. */
+#ifdef GLQUAKE
+	R_AliasMuzzleFlash (entitynum, true);
+#endif
 	dl = CL_AllocDlight (entitynum);
 	VectorCopy (state->origin, dl->origin);
 	if (entitynum == cl.viewentity)

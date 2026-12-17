@@ -23,6 +23,7 @@
 #include "screen.h"
 #include "gl_fbo.h"
 #include "gl_matrix.h"
+#include "particle_profile.h"
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
 #include "gl_ssao.h"
@@ -146,6 +147,29 @@ static byte dottexture[TEXSIZE][TEXSIZE] =
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},//16
 };
 
+static cvar_t r_particle_jsatlas = {"r_particle_jsatlas", "0", CVAR_ARCHIVE};
+static GLuint js_particletexture;
+
+GLuint R_JSParticleTexture (void)
+{
+	return r_particle_jsatlas.integer ? js_particletexture : 0;
+}
+
+static void R_JSParticleAtlasChanged (cvar_t *var)
+{
+	byte data[TEXSIZE][TEXSIZE][4];
+	int x, y;
+
+	if (!var->integer || js_particletexture)
+		return;
+	memset (data, 255, sizeof(data));
+	for (y = 0; y < TEXSIZE; ++y)
+		for (x = 0; x < TEXSIZE; ++x)
+			data[y][x][3] = Particle_AtlasAlpha (x, y);
+	js_particletexture = GL_LoadTexture ("", (byte *)data, TEXSIZE, TEXSIZE,
+					    TEX_ALPHA | TEX_RGBA | TEX_LINEAR);
+}
+
 void R_InitParticleTexture (void)
 {
 	int		x, y;
@@ -185,6 +209,10 @@ void R_InitParticleTexture (void)
 
 		particletexture = GL_LoadTexture("", (byte *)data, TEXSIZE, TEXSIZE, TEX_ALPHA | TEX_RGBA | TEX_LINEAR);
 	}
+
+	/* Texture purges/restarts invalidate the optional atlas too. */
+	js_particletexture = 0;
+	R_JSParticleAtlasChanged (&r_particle_jsatlas);
 }
 
 void R_InitExtraTextures (void)
@@ -446,6 +474,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
 	Cvar_RegisterVariable (&r_lerp_viewmodel);
+	Cvar_RegisterVariable (&r_lerp_fixed);
+	Cvar_RegisterVariable (&r_lerp_muzzle);
+	Cvar_RegisterVariable (&r_lerp_model_light);
 	Cvar_RegisterVariable (&r_lerp_complete);
 	Cvar_RegisterVariable (&r_nolerp_list);
 	Cvar_SetCallback (&r_nolerp_list, R_Model_ExtraFlags_List_f);
@@ -546,6 +577,8 @@ void R_Init (void)
 
 	TexMgr_Init ();
 	R_InitParticles ();
+	Cvar_RegisterVariable (&r_particle_jsatlas);
+	Cvar_SetCallback (&r_particle_jsatlas, R_JSParticleAtlasChanged);
 	R_InitParticleTexture ();
 	R_InitExtraTextures ();
 	Sky_Init ();

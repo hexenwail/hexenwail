@@ -36,8 +36,8 @@
 
 /* InstanceData.ShadedotRow carries the shadedots row (0..15) in its low bits,
  * the per-instance dynamic-light switch in bit 8, the glow redraw's mark in
- * bit 9 and the entity yaw (1/65536 turns) in bits 16..31 -- ALIAS_INST_* in
- * gl_shader.h, which reach the engine's compile through the header chunk.
+ * bit 9 and the MD3 yaw (1/65536 turns) or MDL row fraction + 1 in bits 16..31 --
+ * see ALIAS_INST_* in gl_shader.h, supplied through the header chunk.
  * These defaults exist for the offline SPIR-V compile only, and
  * tools/test_alias_inst_vert_block.py keeps them equal to the C values. */
 #ifndef ALIAS_INST_SHADEDOT_ROW_MASK
@@ -152,7 +152,7 @@ vec3 MD3_DecodeNormal(uvec2 vdata) {
 void main() {
     InstanceData inst = instances[u_inst_base + gl_InstanceID];
     vec3 local_pos, normal;
-    uint ni;
+    uint ni, prev_ni;
 
     if (u_poseverttype == 1) {  /* PV_MD3 */
         uvec2 p0 = md3_pose_data[inst.Pose0 + gl_VertexID];
@@ -170,6 +170,7 @@ void main() {
         vec3 v0 = vec3(float(p0 & 0xFFu), float((p0>>8)&0xFFu), float((p0>>16)&0xFFu));
         vec3 v1 = vec3(float(p1 & 0xFFu), float((p1>>8)&0xFFu), float((p1>>16)&0xFFu));
         ni = (p0 >> 24) & 0xFFu;
+        prev_ni = p1 >> 24;
         local_pos = mix(v1, v0, inst.Blend);
     }
 
@@ -206,6 +207,16 @@ void main() {
     } else {  /* QUAKE1: use shadedots table */
         int sdot_idx = sdot_row * 256 + int(ni);
         sdot = shadedots[sdot_idx];
+        /* Match R_AliasShadeDot: blend normals across poses and adjacent
+         * pitch+yaw rows. Zero keeps the original current-pose lookup. */
+        int fraction = inst.ShadedotRow >> ALIAS_INST_YAW_SHIFT;
+        if (fraction != 0) {
+            int base = sdot_row * 256;
+            int next = ((sdot_row + 1) & 15) * 256;
+            float a = mix(shadedots[base + int(prev_ni)], sdot, inst.Blend);
+            float b = mix(shadedots[next + int(prev_ni)], shadedots[next + int(ni)], inst.Blend);
+            sdot = mix(a, b, float(fraction - 1) / 4096.0);
+        }
         sdot = max(sdot, 0.0);
     }
     /* The gl_fullbrights glow redraw marks its records and sets their light to
