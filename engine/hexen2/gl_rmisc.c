@@ -20,6 +20,10 @@
  */
 
 #include "quakedef.h"
+#include "screen.h"
+#include "gl_fbo.h"
+#include "gl_matrix.h"
+#include "particle_profile.h"
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
 #include "gl_ssao.h"
@@ -143,6 +147,29 @@ static byte dottexture[TEXSIZE][TEXSIZE] =
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},//16
 };
 
+static cvar_t r_particle_jsatlas = {"r_particle_jsatlas", "0", CVAR_ARCHIVE};
+static GLuint js_particletexture;
+
+GLuint R_JSParticleTexture (void)
+{
+	return r_particle_jsatlas.integer ? js_particletexture : 0;
+}
+
+static void R_JSParticleAtlasChanged (cvar_t *var)
+{
+	byte data[TEXSIZE][TEXSIZE][4];
+	int x, y;
+
+	if (!var->integer || js_particletexture)
+		return;
+	memset (data, 255, sizeof(data));
+	for (y = 0; y < TEXSIZE; ++y)
+		for (x = 0; x < TEXSIZE; ++x)
+			data[y][x][3] = Particle_AtlasAlpha (x, y);
+	js_particletexture = GL_LoadTexture ("", (byte *)data, TEXSIZE, TEXSIZE,
+					    TEX_ALPHA | TEX_RGBA | TEX_LINEAR);
+}
+
 void R_InitParticleTexture (void)
 {
 	int		x, y;
@@ -182,6 +209,10 @@ void R_InitParticleTexture (void)
 
 		particletexture = GL_LoadTexture("", (byte *)data, TEXSIZE, TEXSIZE, TEX_ALPHA | TEX_RGBA | TEX_LINEAR);
 	}
+
+	/* Texture purges/restarts invalidate the optional atlas too. */
+	js_particletexture = 0;
+	R_JSParticleAtlasChanged (&r_particle_jsatlas);
 }
 
 void R_InitExtraTextures (void)
@@ -193,6 +224,133 @@ void R_InitExtraTextures (void)
 
 	// see R_TranslatePlayerSkin() below
 	R_GenTextures(MAX_CLIENTS, playertextures);
+}
+
+qboolean r_envmap;
+
+/* A separate single-sample colour target avoids front-buffer reads (not
+ * available on ES), window size limits, postprocessing and HUD overlays.
+ * Give each face a frame slot as in timerefresh, but never present it. */
+enum { ENV_SIZE = 256 };
+
+static int R_EnvmapFaces (byte *pixels)
+{
+	static const vec3_t angles[] = {
+		{0, 0, 0}, {0, 90, 0}, {0, 180, 0}, {0, 270, 0}, {-90, 0, 0}, {90, 0, 0}
+	};
+	char name[] = "env0.rgb";
+	GLuint	fbo, color, depth, prev;
+	GLint	vp[4];
+	int	i = 0;
+
+	GL_BeginRendering (&glx, &gly, &glwidth, &glheight);
+	R_GetViewport (vp);
+	prev = R_FramebufferBinding (GL_FRAMEBUFFER_BINDING);
+
+	R_GenTextures (1, &color);
+	R_BindTextureForEdit (GL_TEXTURE_2D, color);
+	R_TexImage2D (GL_TEXTURE_2D, color, 0, GL_RGBA8, ENV_SIZE, ENV_SIZE,
+		      GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	R_TexSetFilter (GL_TEXTURE_2D, color, GL_NEAREST, GL_NEAREST);
+	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
+	R_GenRenderbuffers (1, &depth);
+	R_BindRenderbuffer (GL_RENDERBUFFER, depth);
+	R_RenderbufferStorage (GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, ENV_SIZE, ENV_SIZE);
+	R_BindRenderbuffer (GL_RENDERBUFFER, 0);
+	R_GenFramebuffers (1, &fbo);
+	R_BindFramebuffer (GL_FRAMEBUFFER, fbo);
+	R_FramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+	R_FramebufferRenderbuffer (GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
+	if (R_CheckFramebufferStatus (GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+		goto done;
+	for (; i < 6; ++i)
+	{
+		if (i)
+		{
+			R_BindFramebuffer (GL_FRAMEBUFFER, prev);
+			GL_EndRendering ();
+			GL_BeginRendering (&glx, &gly, &glwidth, &glheight);
+			R_BindFramebuffer (GL_FRAMEBUFFER, fbo);
+		}
+		glwidth = glheight = ENV_SIZE;
+		name[3] = '0' + i;
+		VectorCopy (angles[i], r_refdef.viewangles);
+		R_ClearBuffers (GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+		R_PushDlights ();
+		R_RenderView ();
+#ifndef USE_GLES
+		/* This view has no matching occlusion pyramid. */
+		R_HiZ_ForgetView ();
+#endif
+		if (!R_ReadPixels (0, 0, ENV_SIZE, ENV_SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels) ||
+		    FS_WriteFile (name, pixels, ENV_SIZE * ENV_SIZE * 4))
+			break;
+	}
+done:
+	R_BindFramebuffer (GL_FRAMEBUFFER, prev);
+	R_DeleteFramebuffers (1, &fbo);
+	R_DeleteRenderbuffers (1, &depth);
+	R_DeleteTextures (1, &color);
+	R_SetViewport (vp[0], vp[1], vp[2], vp[3]);
+	GL_EndRendering ();
+	return i;
+}
+
+static void R_Envmap_f (void)
+{
+	const refdef_t view = r_refdef;
+	const int x = glx, y = gly, w = glwidth, h = glheight;
+	const qboolean skip = scr_skipupdate;
+	char path[FS_WRITEPATH_SIZE];
+	byte *pixels;
+	int i, err;
+
+	if (cmd_source != src_command)
+		return;
+	if (cls.state != ca_connected || cls.signon != SIGNONS ||
+	    !cl.worldmodel || !r_worldentity.model || r_norefresh.integer)
+	{
+		Con_Printf ("envmap: need an active world view\n");
+		return;
+	}
+	FS_MakePath_BUF (FS_USERDIR, &err, path, sizeof(path), "env0.rgb");
+	if (err)
+	{
+		Con_Printf ("envmap: output path too long\n");
+		return;
+	}
+	pixels = (byte *) malloc (ENV_SIZE * ENV_SIZE * 4);
+	if (!pixels)
+	{
+		Con_Printf ("envmap: out of memory\n");
+		return;
+	}
+
+	scr_skipupdate = r_envmap = true;
+	/* R_SetupGL scales this logical rectangle to glwidth by glheight. */
+	r_refdef.vrect.x = r_refdef.vrect.y = 0;
+	r_refdef.vrect.width = vid.width;
+	r_refdef.vrect.height = vid.height;
+	r_refdef.fov_x = r_refdef.fov_y = 90;
+	GL_MatrixMode (GL_MAT_PROJECTION);
+	GL_PushMatrix ();
+	GL_MatrixMode (GL_MAT_MODELVIEW);
+	GL_PushMatrix ();
+	i = R_EnvmapFaces (pixels);
+	GL_MatrixMode (GL_MAT_PROJECTION);
+	GL_PopMatrix ();
+	GL_MatrixMode (GL_MAT_MODELVIEW);
+	GL_PopMatrix ();
+	r_refdef = view;
+	AngleVectors (view.viewangles, vpn, vright, vup);
+	glx = x; gly = y; glwidth = w; glheight = h;
+	scr_skipupdate = skip;
+	r_envmap = false;
+	free (pixels);
+	if (i == 6)
+		Con_Printf ("envmap: wrote env0.rgb through env5.rgb\n");
+	else
+		Con_Printf ("envmap: could not capture env%d.rgb\n", i);
 }
 
 /*
@@ -262,7 +420,10 @@ R_Init
 */
 void R_Init (void)
 {
+	static cvar_t alias_force_liquid = {"gl_force_liguid_transparency", "0", CVAR_NONE};
+
 	Cmd_AddCommand ("timerefresh", R_TimeRefresh_f);
+	Cmd_AddCommand ("envmap", R_Envmap_f);
 	Cmd_AddCommand ("pointfile", R_ReadPointFile_f);
 	Cmd_AddCommand ("r_aliasinfo", R_AliasInfo_f);	/* uhexen2-khsa diagnostic */
 	Cmd_AddCommand ("r_glowinfo", R_GlowInfo_f);	/* #518 */
@@ -280,6 +441,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_brush_alpha);
 	Cvar_RegisterVariable (&r_model_alpha);
 	Cvar_RegisterVariable (&r_fx_alpha);
+	Cvar_RegisterVariable (&gl_spritealpha);
+	Cvar_RegisterVariable (&r_force_liquid_transparency);
+	Cvar_RegisterAlias (&alias_force_liquid, &r_force_liquid_transparency);
 	Cvar_RegisterVariable (&r_mirroralpha);
 	Cvar_RegisterVariable (&r_wateralpha);
 	Cvar_SetCallback (&r_wateralpha, Mod_WaterAlphaChanged);
@@ -315,6 +479,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
 	Cvar_RegisterVariable (&r_lerp_viewmodel);
+	Cvar_RegisterVariable (&r_lerp_fixed);
+	Cvar_RegisterVariable (&r_lerp_muzzle);
+	Cvar_RegisterVariable (&r_lerp_model_light);
 	Cvar_RegisterVariable (&r_lerp_complete);
 	Cvar_RegisterVariable (&r_nolerp_list);
 	Cvar_SetCallback (&r_nolerp_list, R_Model_ExtraFlags_List_f);
@@ -415,6 +582,8 @@ void R_Init (void)
 
 	TexMgr_Init ();
 	R_InitParticles ();
+	Cvar_RegisterVariable (&r_particle_jsatlas);
+	Cvar_SetCallback (&r_particle_jsatlas, R_JSParticleAtlasChanged);
 	R_InitParticleTexture ();
 	R_InitExtraTextures ();
 	Sky_Init ();

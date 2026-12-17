@@ -50,4 +50,47 @@ typedef struct midi_driver_s
 	struct midi_driver_s *next;
 } midi_driver_t;
 
+/* Driver MIDI can also be used without the DMA mixer. Keep an explicit
+ * music_pause separate from a temporary pause caused by zero volume. */
+typedef struct midi_handle_s
+{
+	void		*handle;
+	midi_driver_t	*driver;
+	float		volume;
+	qboolean	paused;
+} midi_handle_t;
+
+static inline void BGM_MidiOpened (midi_handle_t *m, midi_driver_t *driver)
+{
+	m->driver = driver;
+	m->paused = false;
+	m->volume = S_MidiVolume ();
+	if (!m->volume)
+		driver->mididrv_pause (&m->handle);
+}
+
+static inline void BGM_MidiPause (midi_handle_t *m, qboolean paused)
+{
+	m->paused = paused;
+	if (paused)
+		m->driver->mididrv_pause (&m->handle);
+	else if (m->volume && S_MidiVolume ())
+		m->driver->mididrv_resume (&m->handle);
+}
+
+static inline void BGM_UpdateMidi (midi_handle_t *m)
+{
+	float volume = S_MidiVolume ();
+	if (m->volume != volume)
+	{
+		m->driver->mididrv_setvol (&m->handle, volume);
+		if (!volume)
+			m->driver->mididrv_pause (&m->handle);
+		else if (!m->volume && !m->paused)
+			m->driver->mididrv_resume (&m->handle);
+		m->volume = volume;
+	}
+	m->driver->mididrv_advance (&m->handle);
+}
+
 #endif	/* _MIDI_DRV_H_ */

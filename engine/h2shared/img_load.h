@@ -11,7 +11,7 @@
  * 16 covers 32768x32768, far past anything gl_max_size will accept. */
 #define IMG_MAX_MIPS	16
 
-/* Largest PNG/JPEG side stb_image will decode (STBI_MAX_DIMENSIONS).  A worst
+/* Largest raw DDS or PNG/JPEG (STBI_MAX_DIMENSIONS) side to decode. A worst
  * case 8192x8192 decode peaks above 512 MiB, which the browser build's 2 GB
  * heap cannot spare, so the web gets the 4096 that TGA and PCX already use.
  * #ifndef so a test can build the other value. */
@@ -31,7 +31,7 @@ unsigned int IMG_SetTextureMap (const char *worldname);
 
 /*
  * A replacement image resolved from disk.  Exactly one of rgba / blocks is
- * non-NULL: rgba for the PNG/TGA/PCX path, blocks for a pre-compressed DDS or
+ * non-NULL: rgba for decoded images, blocks for a pre-compressed DDS or
  * KTX container whose block payload is handed to the driver untouched.
  *
  * Free with IMG_FreeReplacement(), never free() the members directly.
@@ -113,7 +113,7 @@ qboolean IMG_AverageOpaqueColor (const imgreplace_t *r, float rgb[3]);
 
 void IMG_FreeReplacement (imgreplace_t *r);
 
-/* Load external texture with automatic format detection (PNG/TGA/JPG/PCX).
+/* Load external texture with automatic format detection (raw DDS/PNG/TGA/JPG/PCX).
  * Returns allocated RGBA buffer, caller must free().
  * Retained for the 2D/HUD and particle callers, which never want a
  * block-compressed source. */
@@ -125,9 +125,18 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 byte *IMG_LoadPNG (const char *filename, int *width, int *height, int *has_alpha);
 byte *IMG_LoadJPG (const char *filename, int *width, int *height, int *has_alpha);
 
-/* Block-compressed container loaders (img_dds.c).  Both return false unless
- * the file exists, parses, and uses a format this GL context supports. */
-qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out);
+/* Inspect just the DDS header before choosing between it and a compressed
+ * KTX. On success the caller closes file after reading or declining it. */
+typedef struct
+{
+	fshandle_t	file;
+	unsigned int	path_id;
+	qboolean	compressed;
+	byte		header[128];
+} imgdds_t;
+
+qboolean IMG_OpenDDS (const char *filename, imgdds_t *dds);
+qboolean IMG_LoadDDS (const char *filename, imgdds_t *dds, imgreplace_t *out);
 qboolean IMG_LoadKTX (const char *filename, imgreplace_t *out);
 
 #endif /* __IMG_LOAD_H */

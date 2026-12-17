@@ -172,6 +172,7 @@ const TRUE: c_int = 1;
 extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
     fn SvMainInit_Active() -> c_int;
+    fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
     fn SvMainInit_ProtocolUserset() -> *mut c_int;
     fn SvMainInit_KingOfHill() -> *mut c_int;
     fn SvMainInit_Argc() -> c_int;
@@ -251,6 +252,12 @@ unsafe extern "C" fn sv_protocol_f() {
                     f.protocol_uh2_114,
                     f.protocol_hexenwail_1,
                 );
+                return;
+            }
+            // The signon buffers were already built with a fixed angle
+            // width. Never change that width under connected clients.
+            if SvMain_JSProtocol19(i) != SvMain_JSProtocol19(*protocol) && SvMainInit_Active() != 0 {
+                CON_Printf(normal, c"Stop the server before changing the protocol 19 dialect.\n".as_ptr());
                 return;
             }
             *protocol = i;

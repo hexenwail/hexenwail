@@ -4,7 +4,7 @@
  *
  * The fake loader distinguishes a missing frame, a failed load and a
  * working alternative spelling.  Which file each name resolves to
- * (png, tga, jpg, pcx; any case) is img_load.c's, covered by
+ * (raw dds, png, tga, jpg, pcx; any case) is img_load.c's, covered by
  * engine/tests/img_load/imgcheck.c's TextEff case.
  */
 #include <math.h>
@@ -154,6 +154,24 @@ static void TestCausticFrame (void)
 	CHECK (TextEff_CausticFrame (9.5, 3, js) == 1, "three loaded frames in a sparse set");
 	CHECK (TextEff_CausticFrame (5.0, 0, js) == 0, "no frames");
 	CHECK (TextEff_CausticFrame (-1.0, 32, js) == 0, "negative time");
+}
+
+static void TestTileDetail (void)
+{
+	CHECK (TextEff_DetailRepeats (-5) == 1 && TextEff_DetailRepeats (0) == 1 &&
+	       TextEff_DetailRepeats (NAN) == 1, "minimum repeats");
+	CHECK (TextEff_DetailRepeats (3.99f) == 3 && TextEff_DetailRepeats (1e30f) == 64,
+	       "truncate and bound repeat count before converting to int");
+	CHECK (!TextEff_DetailMaterial (TextEff_SurfaceClass ("RTEX083b")) &&
+	       !TextEff_DetailMaterial (TextEff_SurfaceClass ("evilTex")) &&
+	       !TextEff_DetailMaterial (TextEff_SurfaceClass ("rtex099")) &&
+	       !TextEff_DetailMaterial (TextEff_SurfaceClass ("ttex247")),
+	       "glass, polished and both rusted metals stay smooth without shine maps");
+	CHECK (TextEff_DetailMaterial (TextEff_SurfaceClass ("wood")) &&
+	       TextEff_DetailMaterial (TextEff_AnimSurfaceClass ("+3wat")) &&
+	       TextEff_DetailMaterial (TextEff_SurfaceClass ("marble")) &&
+	       TextEff_DetailMaterial (TextEff_SurfaceClass ("rtex126")),
+	       "ordinary and second-chain materials retain grain");
 }
 
 static int Near (float a, float b)
@@ -598,6 +616,7 @@ int main (void)
 	TestSequence ("cross", 18, TEXTEFF_MAX_CROSSHAIRS);
 	TestSequence ("blood", 8, TEXTEFF_MAX_BLOOD);
 	TestCausticFrame ();
+	TestTileDetail ();
 	TestBlood ();
 	TestJsBlood ();
 	TestCenterOnMean ();

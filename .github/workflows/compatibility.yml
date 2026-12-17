@@ -36,7 +36,7 @@ jobs:
       - name: Demos read svc_update_inv as recorded
         run: python3 tools/test_demo_update_inv_tail.py
 
-      - name: Raven protocol 19 demo and peer framing
+      - name: Raven and jsHexen2 protocol 19 demo and peer framing
         run: python3 tools/test_protocol19.py
 
       - name: jsHexen2 gamecode variant
@@ -94,6 +94,9 @@ jobs:
         run: |
           nix develop -c bash scripts/check-rust-abi.sh
           nix develop -c bash scripts/check-rust-notices.sh
+
+      - name: Import jsHexen2 save hubs without replacing existing slots
+        run: python3 tools/test_import_jshexen2.py
 
       - name: Savegame and inventory boundaries and round trips
         run: nix develop -c bash engine/rust/sv_main/tests/run_inv_harness.sh --smoke

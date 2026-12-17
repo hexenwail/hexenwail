@@ -254,9 +254,9 @@ static void SV_SendEffect (sizebuf_t *sb, int idx)
 			MSG_WriteCoord(sb, sv.Effects[idx].ef.Fountain.pos[0]);
 			MSG_WriteCoord(sb, sv.Effects[idx].ef.Fountain.pos[1]);
 			MSG_WriteCoord(sb, sv.Effects[idx].ef.Fountain.pos[2]);
-			MSG_WriteAngle(sb, sv.Effects[idx].ef.Fountain.angle[0]);
-			MSG_WriteAngle(sb, sv.Effects[idx].ef.Fountain.angle[1]);
-			MSG_WriteAngle(sb, sv.Effects[idx].ef.Fountain.angle[2]);
+			SV_WriteAngle(sb, sv.Effects[idx].ef.Fountain.angle[0]);
+			SV_WriteAngle(sb, sv.Effects[idx].ef.Fountain.angle[1]);
+			SV_WriteAngle(sb, sv.Effects[idx].ef.Fountain.angle[2]);
 			MSG_WriteCoord(sb, sv.Effects[idx].ef.Fountain.movedir[0]);
 			MSG_WriteCoord(sb, sv.Effects[idx].ef.Fountain.movedir[1]);
 			MSG_WriteCoord(sb, sv.Effects[idx].ef.Fountain.movedir[2]);

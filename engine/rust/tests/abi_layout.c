@@ -130,6 +130,7 @@ struct qmodel_s *SvMain_WorldModel (void) { return NULL; }
 void *SvMain_States (void) { return NULL; }
 struct client_s *SvMain_Clients (void) { return NULL; }
 int SvMain_Protocol (void) { return 0; }
+int SvMain_JSProtocol19 (int protocol) { (void) protocol; return 0; }
 int SvMain_UpdatePlayer (void) { return 0; }
 int SvMain_UpdateMonsters (void) { return 0; }
 int SvMain_UpdateMissiles (void) { return 0; }

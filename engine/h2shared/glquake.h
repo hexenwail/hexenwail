@@ -214,6 +214,7 @@ typedef struct
 
 /* gl texture objects */
 extern	GLuint		particletexture;
+GLuint R_JSParticleTexture (void);
 extern	GLuint		lightmap_textures[MAX_LIGHTMAPS];
 extern	GLuint		playertextures[MAX_CLIENTS];
 extern	GLuint		gl_extra_textures[MAX_EXTRA_TEXTURES];	// generic textures for models
@@ -252,6 +253,7 @@ extern	gltexture_t	gltextures[MAX_GLTEXTURES];
 extern	int		gl_filter_idx;
 extern	float		gldepthmin, gldepthmax;
 extern	int		glx, gly, glwidth, glheight;
+extern	qboolean	r_envmap;	/* drawing a cube face, not the player view */
 
 extern	glmode_t	gl_texmodes[NUM_GL_FILTERS];
 
@@ -442,6 +444,7 @@ extern	cvar_t	gl_shadowalpha, gl_shadowstencil;
 extern	cvar_t	r_mirroralpha;
 extern	cvar_t	r_wateralpha;
 extern	cvar_t	r_brush_alpha, r_model_alpha, r_fx_alpha;
+extern	cvar_t	gl_spritealpha, r_force_liquid_transparency;
 
 /* Negative keeps Hexen II's shared water/entity slider. */
 static inline float R_TranslucentAlpha (float value)
@@ -475,6 +478,10 @@ extern	cvar_t	r_alphatocoverage;
 extern	cvar_t	r_novis;
 extern	cvar_t	r_lerpmodels;
 extern	cvar_t	r_lerp_viewmodel;
+extern	cvar_t	r_lerp_fixed;
+extern	cvar_t	r_lerp_muzzle;
+extern	cvar_t	r_lerp_model_light;
+void R_AliasMuzzleFlash (int entitynum, qboolean event);
 extern	cvar_t	r_lerp_complete;
 extern	cvar_t	r_nolerp_list;
 extern	cvar_t	r_noshadow_list;	/* per-model r_shadows exclusion, uhexen2-a5nn.11 */
@@ -618,6 +625,9 @@ GLuint GL_LoadTexture (const char *identifier, byte *data,
  * the alpha test is supposed to make crisp.  Ironwail 1011ff8 / 74d8e74;
  * uhexen2-r7zu. */
 #define	TEX_UNCOMPRESSED	(1 << 18)
+/* UI sampler overrides; retain TEX_NEAREST/TEX_LINEAR as the native mode. */
+#define	TEX_UI_FONT		(1 << 19)
+#define	TEX_UI_PIC		(1 << 20)
 
 /* Block-compressed internal formats, for the DDS/KTX replacement path
  * (uhexen2-0vgo.5).  Spelled out here rather than taken from the system GL

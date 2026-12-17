@@ -88,13 +88,14 @@ static sfx_t	*ambient_sfx[NUM_AMBIENTS];
 
 static qboolean	sound_started = false;
 
-int		desired_speed = 44100;
+int		desired_speed = SND_DEFAULT_SPEED;
 int		desired_bits = 16;
 int		desired_channels = 2;
 const int	tryrates[] = { 44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000 };
 const int	MAX_TRYRATES = sizeof(tryrates)/sizeof(tryrates[0]);
 
 cvar_t		bgmvolume = {"bgmvolume", "1", CVAR_ARCHIVE};
+cvar_t		midi_volume = {"midi_volume", "-1", CVAR_ARCHIVE};
 /* Default to named music; cd and mp3 prefer numbered tracks, none disables. */
 cvar_t		bgmtype = {"bgmtype", "midi", CVAR_ARCHIVE};
 cvar_t		sfxvolume = {"volume", "0.7", CVAR_ARCHIVE};
@@ -146,20 +147,13 @@ cvar_t		snd_resample = {"snd_resample", "0", CVAR_ARCHIVE | CVAR_CALLBACK};
  * contract is the same 1..5 archived quality ladder with 5 as best. */
 cvar_t		snd_filterquality = {"snd_filterquality", "5", CVAR_ARCHIVE | CVAR_CALLBACK};
 
-/* Output mix rate.  Deliberately NOT archived, as upstream: a value the device
- * cannot open would otherwise persist into a config and leave someone with no
- * audio and no obvious way back.
- *
- * S_Init runs before hexen.rc, config.cfg and stuffcmds (host.c), so setting
- * this from a config or a `+snd_mixspeed` argument cannot reach the device
- * open -- the cvar would still read its default when the device is created,
- * and there is no snd_restart to apply it afterwards.  That is why Ironwail
- * pairs it with a -mixspeed switch, and why this does too: the cvar is the
- * storage and the reporting surface, the switch is how you actually set it. */
-cvar_t		snd_mixspeed = {"snd_mixspeed", "44100", CVAR_NONE};
+/* The saved preference, not the temporary launcher override or the actual
+ * negotiated rate (reported by soundinfo). Only applied at device open. */
+cvar_t		snd_mixspeed = {"snd_mixspeed", STRINGIFY(SND_DEFAULT_SPEED), CVAR_ARCHIVE};
 
 static	cvar_t	sfx_mutedvol = {"sfx_mutedvol", "0", CVAR_ARCHIVE};
 static	cvar_t	bgm_mutedvol = {"bgm_mutedvol", "0", CVAR_ARCHIVE};
+static	cvar_t	midi_mutedvol = {"midi_mutedvol", "0", CVAR_ARCHIVE};
 
 static	cvar_t	nosound = {"nosound", "0", CVAR_NONE};
 static	cvar_t	ambient_level = {"ambient_level", "0.3", CVAR_NONE};
@@ -189,25 +183,57 @@ static void S_SoundInfo_f (void)
 }
 
 
+static int S_ParseMixSpeed (const char *value)
+{
+	char *end;
+	long rate = strtol (value, &end, 10);
+	if (*end || rate < 8000 || rate > 192000)
+		return 0;
+	return (int)rate;
+}
+
+static void S_MixSpeedChanged (cvar_t *var)
+{
+	if (!S_ParseMixSpeed (var->string))
+	{
+		Con_Printf ("snd_mixspeed must be 8000..192000 Hz, using %s\n", var->default_string);
+		Cvar_SetQuick (var, var->default_string);
+		return;
+	}
+	if (snd_initialized)
+		Con_Printf ("Restart the game to apply snd_mixspeed %d Hz\n", var->integer);
+}
+
+static void S_MusicVolumeChanged (cvar_t *var)
+{
+	const int maxvol = (var == &midi_volume) ? 100 : 1;
+	if (!(var->value >= 0))
+		Cvar_SetQuick (var, var == &midi_volume ? "-1" : "0");
+	else if (var->value > maxvol)
+		Cvar_SetValueQuick (var, maxvol);
+}
+
 static void S_ProcessCmdline (void)
 {
 	int		i, tmp;
 
-	/* -sndspeed keeps its whitelist: it predates snd_mixspeed and someone's
-	   launcher may already carry it, so its behaviour is left alone beyond
-	   routing the result through the cvar. */
+	/* -sndspeed is limited to the historical list, -mixspeed accepts
+	   arbitrary rates. Neither switch rewrites the saved preference. */
+	desired_speed = snd_mixspeed.integer;
 	tmp = COM_CheckParm("-sndspeed");
 	if (tmp != 0 && tmp < com_argc - 1)
 	{
-		tmp = atoi(com_argv[tmp + 1]);
+		tmp = S_ParseMixSpeed (com_argv[tmp + 1]);
 		for (i = 0; i < MAX_TRYRATES; i++)
 		{
 			if (tmp == tryrates[i])
 			{
-				Cvar_SetValueQuick (&snd_mixspeed, (float) tmp);
+				desired_speed = tmp;
 				break;
 			}
 		}
+		if (i == MAX_TRYRATES)
+			Con_Printf ("Unsupported -sndspeed, using %d Hz\n", desired_speed);
 	}
 
 	/* -mixspeed is Ironwail's spelling and takes any rate the device will
@@ -215,21 +241,13 @@ static void S_ProcessCmdline (void)
 	   when both are given, being the explicit one. */
 	tmp = COM_CheckParm("-mixspeed");
 	if (tmp != 0 && tmp < com_argc - 1)
-		Cvar_SetQuick (&snd_mixspeed, com_argv[tmp + 1]);
-
-	/* Whatever set it, the cvar is what the device open uses.  Range-checked
-	   rather than trusted: the driver would otherwise be asked for something
-	   absurd, and the backends only warn about a MISMATCH, not a nonsense
-	   request. */
-	tmp = snd_mixspeed.integer;
-	if (tmp < 8000 || tmp > 192000)
 	{
-		Con_Printf ("snd_mixspeed %d out of range (8000..192000), using %d\n",
-			    tmp, desired_speed);
-		Cvar_SetValueQuick (&snd_mixspeed, (float) desired_speed);
+		int rate = S_ParseMixSpeed (com_argv[tmp + 1]);
+		if (rate)
+			desired_speed = rate;
+		else
+			Con_Printf ("-mixspeed must be 8000..192000 Hz, using %d\n", desired_speed);
 	}
-	else
-		desired_speed = tmp;
 
 	tmp = COM_CheckParm("-sndbits");
 	if (tmp != 0 && tmp < com_argc - 1)
@@ -239,9 +257,7 @@ static void S_ProcessCmdline (void)
 			desired_bits = tmp;
 	}
 
-	/* 4.0 / 5.1 / 7.1 output, GitHub #22.  A startup switch, not a cvar, for
-	   the reason -mixspeed is: the device opens before any config runs.
-	   -sndmono below still wins, being the narrower explicit request. */
+	/* 4.0 / 5.1 / 7.1 output, GitHub #22. -sndmono still wins. */
 	tmp = COM_CheckParm("-sndchannels");
 	if (tmp != 0 && tmp < com_argc - 1)
 	{
@@ -366,6 +382,8 @@ S_Init
 static const char *read_vars[] =
 {
 	"bgmvolume",
+	"midi_volume",
+	"snd_mixspeed",
 	"volume"
 };
 #define num_readvars	(int)(sizeof(read_vars) / sizeof(read_vars[0]))
@@ -394,9 +412,14 @@ void S_Init (void)
 	Cvar_RegisterVariable(&snd_resample);
 	Cvar_RegisterVariable(&snd_filterquality);
 	Cvar_RegisterVariable(&snd_mixspeed);
+	Cvar_SetCallback(&snd_mixspeed, S_MixSpeedChanged);
 	Cvar_SetCallback(&snd_resample, S_ResampleChanged);
 	Cvar_SetCallback(&snd_filterquality, S_ResampleChanged);
 	Cvar_RegisterVariable(&bgmvolume);
+	Cvar_SetCallback(&bgmvolume, S_MusicVolumeChanged);
+	Cvar_RegisterVariable(&midi_volume);
+	Cvar_SetCallback(&midi_volume, S_MusicVolumeChanged);
+	Cvar_RegisterVariable(&midi_mutedvol);
 	Cvar_RegisterVariable(&bgm_mutedvol);
 	Cvar_RegisterVariable(&ambient_level);
 	Cvar_RegisterVariable(&ambient_fade);
@@ -429,16 +452,15 @@ void S_Init (void)
 	CFG_ReadCvars (read_vars, num_readvars);
 	// check for command line overrides
 	CFG_ReadCvarOverrides (read_vars, num_readvars);
+	/* CFG_ReadCvarOverrides skips values starting with a switch prefix. */
+	i = COM_CheckParm ("+midi_volume");
+	if (i && i < com_argc - 1 && !strcmp (com_argv[i+1], "-1"))
+		Cvar_SetQuick (&midi_volume, "-1");
 
 	if (sfxvolume.value < 0)
 		Cvar_SetQuick(&sfxvolume, "0");
 	else if (sfxvolume.value > 1)
 		Cvar_SetQuick(&sfxvolume, "1");
-	/* A saved or command-line zero is an explicit mute, including at startup. */
-	if (bgmvolume.value < 0)
-		Cvar_SetQuick(&bgmvolume, "0");
-	else if (bgmvolume.value > 1)
-		Cvar_SetQuick(&bgmvolume, "1");
 
 	Cvar_SetCallback(&sfxvolume, SND_Callback_sfxvolume);
 
@@ -1348,26 +1370,39 @@ console functions
 */
 
 // S.A. volume procs
-static void S_ToggleMute (void)
+static void S_MuteLevel (cvar_t *level, cvar_t *saved, qboolean restore)
 {
-	if (sfx_mutedvol.value || bgm_mutedvol.value)
+	/* +mute runs in stuffcmds, while the early-read volume controls are
+	   still locked against default.cfg. Don't save a level without also
+	   silencing it (or lose the saved level without restoring it). */
+	qboolean locked = (level->flags & CVAR_LOCKED) != 0;
+	if (locked)
+		Cvar_UnlockVar (level->name);
+	if (restore)
 	{
-		Cvar_SetValueQuick(&sfxvolume, sfx_mutedvol.value);
-		Cvar_SetValueQuick(&bgmvolume, bgm_mutedvol.value);
-		Cvar_SetQuick(&sfx_mutedvol, "0");
-		Cvar_SetQuick(&bgm_mutedvol, "0");
-		if (sfxvolume.value || bgmvolume.value)
-			Con_Printf ("Unmuted\n");
+		Cvar_SetValueQuick (level, saved->value);
+		Cvar_SetQuick (saved, "0");
 	}
 	else
 	{
-		Cvar_SetValueQuick(&sfx_mutedvol, sfxvolume.value);
-		Cvar_SetValueQuick(&bgm_mutedvol, bgmvolume.value);
-		Cvar_SetQuick(&sfxvolume, "0");
-		Cvar_SetQuick(&bgmvolume, "0");
-		if (sfx_mutedvol.value || bgm_mutedvol.value)
-			Con_Printf ("Muted\n");
+		Cvar_SetValueQuick (saved, level->value);
+		Cvar_SetQuick (level, "0");
 	}
+	if (locked)
+		Cvar_LockVar (level->name);
+}
+
+static void S_ToggleMute (void)
+{
+	qboolean restore = sfx_mutedvol.value || bgm_mutedvol.value || midi_mutedvol.value;
+	if (!restore && !sfxvolume.value && !bgmvolume.value && !S_MidiVolume ())
+		return;
+	S_MuteLevel (&sfxvolume, &sfx_mutedvol, restore);
+	S_MuteLevel (&bgmvolume, &bgm_mutedvol, restore);
+	/* Linked MIDI mutes with bgmvolume; leave its -1 intact. */
+	if (restore ? midi_mutedvol.value > 0 : midi_volume.value > 0)
+		S_MuteLevel (&midi_volume, &midi_mutedvol, restore);
+	Con_Printf ("%s\n", restore ? "Unmuted" : "Muted");
 }
 
 static void S_VolumeDown (void)
@@ -1376,6 +1411,8 @@ static void S_VolumeDown (void)
 		Cvar_SetValueQuick(&sfxvolume, sfxvolume.value - 0.1);
 	if (bgmvolume.value >= 0.1)
 		Cvar_SetValueQuick(&bgmvolume, bgmvolume.value - 0.1);
+	if (midi_volume.value >= 10)
+		Cvar_SetValueQuick(&midi_volume, midi_volume.value - 10);
 	Con_Printf ("Volume is %3.1f\n", sfxvolume.value);
 }
 
@@ -1385,6 +1422,8 @@ static void S_VolumeUp (void)
 		Cvar_SetValueQuick(&sfxvolume, sfxvolume.value + 0.1);
 	if (bgmvolume.value <= 0.9)
 		Cvar_SetValueQuick(&bgmvolume, bgmvolume.value + 0.1);
+	if (midi_volume.value >= 0 && midi_volume.value <= 90)
+		Cvar_SetValueQuick(&midi_volume, midi_volume.value + 10);
 	Con_Printf ("Volume is %3.1f\n", sfxvolume.value);
 }
 

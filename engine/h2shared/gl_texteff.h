@@ -56,11 +56,15 @@
 #define TEXEFF_RUSTY_TMU	17
 
 extern cvar_t	r_caustics_texture;
+/* True only with projection enabled and a usable frame this view. */
+extern qboolean	r_surface_caustics;
 extern cvar_t	r_detail;
 extern cvar_t	r_detail_scale;
 extern cvar_t	r_detail_alpha;
+extern cvar_t	r_water_reflection;
 extern cvar_t	crosshair_image;
 extern cvar_t	crosshair_image_size;
+extern cvar_t	crosshair_image_pixels;
 extern cvar_t	crosshair_image_alpha;
 
 /* Cvars and the jsHexen2 spellings.  After r_caustics_intensity is
@@ -78,6 +82,8 @@ void	R_TextEff_InitProgram (GLuint program);
 /* Once per view, from R_SetupWorldFrame: picks the caustic frame for `time`
  * and writes the frame-level caustic and detail parameters. */
 void	R_TextEff_SetupFrame (double time);
+void	R_TextEff_UnlitBrush (const msurface_t *face);
+void	R_TextEff_EndUnlitBrush (void);
 
 /* The current caustic frame and the detail texture on their units, or the
  * white sentinel where there is none. */
@@ -87,9 +93,12 @@ void	R_TextEff_BindUnits (void);
  * Returns the view's (scale s, scale t, drift), or NULL when off. */
 const float *R_TextEff_BindWater (void);
 
-/* The crosshair image centred on (x, y) of the current canvas.  False when
- * crosshair_image is off or names no loaded image, and nothing was drawn. */
-qboolean	R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h);
+/* Effective image settings. Zero pixels means native scaling. */
+float	R_TextEff_CrosshairPixels (void);
+float	R_TextEff_CrosshairOpacity (void);
+/* False falls back to the built-in sight. A positive preview extent draws
+ * on CANVAS_MENU instead, fitting oversized art to that square. */
+qboolean	R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h, int preview);
 
 /* The blood screen at CANVAS_DEFAULT, under the HUD. */
 void	R_TextEff_DrawBlood (void);

@@ -75,24 +75,25 @@ VERT_UBO(0) uniform VertParams {
 #ifdef UNIFORMS_FRAG
 FRAG_UBO(0) uniform FragParams {
     highp vec4 u_fscene;        /*  0  xyz eye position, w cl.time */
-    highp vec4 u_ffogv;         /* 16  xyz fog color, w fog density */
+    highp vec4 u_ffogv;         /* 16  xyz fog color, w density or inverse linear range */
     highp vec4 u_fmask;         /* 32  x alpha threshold, y force-opaque alpha,
                                  *     z lightmap overbright, w bicubic lightmap */
     highp vec4 u_fcaustics;     /* 48  xy world caustics, zw alias caustics */
     highp vec4 u_fsoft;         /* 64  xyz soft-particle params */
     highp vec4 u_fskyfog;       /* 80  rgb sky fog color, a blend */
-    highp vec4 u_fsky;          /* 96  xy sky wind uv offset */
+    highp vec4 u_fsky;          /* 96  xy sky wind uv offset, z linear fog start (0 = EXP2) */
     highp vec4 u_fdebug;        /* 112 x r_fullbright, y r_lightmap */
     highp vec4 u_fskydir;       /* 128 xyz cubemap wind direction, w cubemap yaw */
-    highp vec4 u_ftexeff;       /* 144 jsHexen2 TextEff maps (#808): x 1 = caustics
-                                 *     sample u_caustictex, y its uv per world unit,
-                                 *     z detail strength (0 = off), w detail uv scale */
+    highp vec4 u_ftexeff;       /* 144 x 0 procedural, 1 world XY, 2 face UV, 3 unlit brush grain;
+                                 *     y caustic UV scale or unlit brush tile count;
+                                 *     z detail strength, w repeats per 256 texels or negative per tile */
 };                              /* 160 bytes */
 
 #define u_eyepos              u_fscene.xyz
 #define u_time                u_fscene.w
 #define u_fog_color           u_ffogv.xyz
 #define u_fog_density         u_ffogv.w
+#define u_fog_start           u_fsky.z
 #define u_alpha_threshold     u_fmask.x
 #define u_force_opaque_alpha  u_fmask.y
 #define u_overbright          u_fmask.z

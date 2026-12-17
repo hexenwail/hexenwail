@@ -69,12 +69,12 @@
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::msg_io::{
-    MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
+    MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
-use crate::sv_main_sound::{SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::world_hull::cvt_c;
 
 /// sv_main.c's `NET_MAXMESSAGE`, net.h: the stack datagram buffer.  The
@@ -495,8 +495,9 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     // a fixangle might get lost in a dropped packet.  Oh well.
     if vf(ent, f.v_fixangle) != 0.0 {
         MSG_WriteByte(msg, f.msg_setangle);
+        let js = js_protocol19();
         for i in 0..3 {
-            MSG_WriteAngle(msg, *vp(ent, f.v_angles).add(i as usize));
+            write_angle(msg, *vp(ent, f.v_angles).add(i as usize), js);
         }
         *vp(ent, f.v_fixangle) = 0.0;
     }

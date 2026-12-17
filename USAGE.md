@@ -34,12 +34,12 @@ directory to replace internal assets:
 | HUD/menu graphics | `gfx/<name>.<ext>` | `r_texture_external_hud 1` |
 | Console font, menu font, console background | `gfx/menu/conchars`, `gfx/menu/bigfont2`, `gfx/menu/tinyfont`, `gfx/menu/conback` (`.<ext>`) | `r_texture_external_hud 1` |
 
-`<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `jpg`, `pcx`. TGA may
-be any type, including run-length encoded. Earlier builds skipped RLE TGAs,
+`<ext>` is `dds`, `ktx`, `png`, `tga`, `jpg` or `pcx`. TGA may be any
+type, including run-length encoded. Earlier builds skipped RLE TGAs,
 so if a pack ships both `name.tga` (RLE) and `name.pcx`, the `.tga` now wins.
 Sky layers, sprite frames and the 2D assets take only the decoded formats
-(`png`, `tga`, `jpg`, `pcx`). PNG and JPEG images larger than 8192 pixels on
-a side (4096 in the browser build), and TGA or PCX images larger than 4096,
+(raw DDS, PNG, TGA, JPG, PCX). Raw DDS, PNG and JPEG images larger than 8192
+pixels on a side (4096 in the browser), and TGA or PCX images larger than 4096,
 are refused.
 
 Each format is a separate file lookup. Without a pack installed this only
@@ -64,10 +64,9 @@ For `models/`, `TextEff/`, `gfx/` and `particles/`, the direct path wins.
 The same three `textures/` locations follow, keeping the full relative
 name, for example `textures/demo1/textures/models/paladin_0.png`.
 
-At each location the order is DDS, KTX, PNG, TGA, JPG, PCX. This keeps
-compressed replacements ahead of decoded images where supported. For
-decoded-only assets or uncompressed RGB/RGBA DDS files, supply PNG or
-TGA instead. Identical paths follow the usual loose-file and archive
+At each location the order is compressed DDS, compressed KTX, raw DDS,
+PNG, TGA, JPG, PCX. An unsupported or unreadable image falls through to
+the next format. Identical paths follow the usual loose-file and archive
 search order.
 
 ### Texture names
@@ -175,10 +174,11 @@ procedural ones, the crosshair is the built-in one, and there is no detail
 texture or blood screen. The images are not part of Hexenwail; they come
 only from the pack.
 
-Caustics show only underwater, and `r_caustics` and `r_caustics_intensity`
-still switch them and set their strength. The pack's art replaces the
-built-in pattern as soon as the files are there, because it is the same
-effect. `r_caustics_texture 0` brings the built-in pattern back.
+By default caustics show only underwater, aligned across the world and
+models. `r_caustics_surface 1` instead puts each pack frame on wetted
+walls and floors, once per base tile, visible from above and below where
+the map and water opacity allow. With no frames or `r_caustics_texture 0`,
+the built-in underwater pattern returns. `r_caustics 0` disables both.
 
 The other three change how the game looks, so they are off until you turn
 them on:
@@ -193,9 +193,10 @@ r_bloodscreen 1       // blood screen on damage
 | Cvar | Default | jsHexen2 name | What it does |
 |------|---------|---------------|--------------|
 | `r_caustics_texture` | 1 | `gl_caustictexture` | 1: pack at 16 fps. 2: one loop per second. 0: built-in pattern |
+| `r_caustics_surface` | 0 | — | 1: project pack frames onto wet faces instead of following the camera underwater |
 | `r_caustics_intensity` | 0.35 | `gl_causticalpha` | Strength of the caustics, either kind |
-| `r_detail` | 0 | `gl_detailtexture` | Detail texture on world surfaces (not on liquids) |
-| `r_detail_scale` | 8 | `gl_detailscale` | Detail repeats per 256 pixels of the wall's own texture; higher is finer |
+| `r_detail` | 0 | `gl_detailtexture` | 1: grain sized by texture pixels. 2: repeats per base tile, skipping wet faces, glass and metal (including rusted metal) |
+| `r_detail_scale` | 8 | `gl_detailscale` | Repeats per 256 texture pixels in mode 1; per tile in mode 2 (whole numbers from 1 to 64) |
 | `r_detail_alpha` | 0.5 | `gl_detailalpha` | Strength of the detail grain, 0 to 1 |
 | `crosshair_image` | -1 | `crosshairtype` | Which `crossNN` image to draw; -1 for the built-in crosshair. Needs `crosshair` set to 1 or 2 |
 | `crosshair_image_pixels` | empty | `crosshairsize` | Square in screen pixels, clamped to 16–64. `reset crosshairsize` restores native scaling |
@@ -225,10 +226,10 @@ saves its own names. The modes differ as follows:
   always has.)
 - **Detail texture.** The image is a grey grain around mid-grey, and it
   darkens or brightens the wall around its own colour, so the overall
-  brightness stays about the same. The grain is sized by the wall
-  texture's pixels, so it is the same size on every wall. A replacement
-  pack with textures four times as large makes it four times finer; divide
-  `r_detail_scale` by four to match.
+  brightness stays about the same. With `r_detail 1`, a replacement
+  four times as large makes the grain four times finer; divide
+  `r_detail_scale` by four to match. With `r_detail 2`, the grain stays
+  the same size when you replace the wall texture.
 - **Crosshair image.** `crosshairsize 48` draws even a non-square image in a
   48-pixel square. The native mode keeps the image's aspect ratio.
 
@@ -260,10 +261,19 @@ shadows, not the shadows cast by individual light sources.
 for translucent non-liquid brushes, translucent alias models and translucent
 sprites. Use 0–1 or reset to −1 to follow `r_wateralpha`. Explicit entity
 alpha takes priority. The overrides don't repaint indexed skins or holes.
-There is no separate `gl_spritealpha` palette rewrite and no forced
-transparency for opaque liquids: maps can lack visibility data for the
-other side. Use `r_wateralpha`, `r_lavaalpha` and `r_slimealpha` on
-surfaces that support them.
+
+Set `gl_spritealpha 90` for jsHexen2's indexed sprite opacity (0–255,
+−1 restores native rendering). It affects embedded frames, not replacement
+images. Sprites flagged transparent by the model use 127 instead. An
+explicit `r_fx_alpha` still wins for translucent sprites, and entity alpha
+wins over both.
+
+`r_force_liquid_transparency 1` (jsHexen2: `gl_force_liguid_transparency`,
+spelled that way) lets normally opaque world liquids follow `r_wateralpha`
+only where the map shows both sides of the surface. With brush blending
+enabled, opacity runs from 40% to 100%; `r_brush_alpha 0` uses the water
+value directly. Positive `r_lavaalpha` and `r_slimealpha` still take
+priority. Set the force switch to `0` (default) to restore normal liquids.
 
 #### Water reflections
 
@@ -393,8 +403,8 @@ HUD pictures already on screen keep the version they were loaded with until
 the next map, `game` change or `vid_restart`.
 
 Font images (`conchars`, `tinyfont`, `bigfont2`) and the sky's `_alpha` layer
-need an alpha channel: a 32-bit TGA, or a PNG with an alpha channel or a
-`tRNS` transparent colour. Without one,
+need an alpha channel: an RGBA DDS, a 32-bit TGA, or a PNG with an alpha
+channel or a `tRNS` transparent colour. Without one,
 black is drawn as black rather than see-through, so a JPEG or 24-bit TGA
 font shows solid cells. jsHexen2 does the same, and the retexture pack ships
 all of these as 32-bit TGA.
@@ -407,8 +417,7 @@ is the difference between running and not.
 
 Supported: DDS with `DXT1`/`DXT3`/`DXT5`, `ATI1`/`BC4U`, `ATI2`/`BC5U`, or a
 DX10 header carrying BC1–BC5 or BC7; and KTX 1.1 holding any of the same
-formats. Cube maps, volume textures, arrays and uncompressed containers are
-rejected — the engine falls through to the PNG/TGA/PCX beside them.
+formats. Cube maps, volume textures, arrays and uncompressed KTX are skipped.
 
 Mip levels in the file are used as-is, so include a full chain. `gl_picmip`
 and the GPU's maximum texture size are honoured by starting further down that
@@ -419,6 +428,10 @@ Which families are available depends on the driver; the console prints what it
 found at startup (`Compressed textures: S3TC yes, RGTC yes, BPTC yes`). S3TC is
 an extension rather than core GL, and the ES/WebGL2 build has neither RGTC nor
 BPTC.
+
+Legacy 2D DDS files with 24-bit RGB or 32-bit RGB(A) pixels are decoded
+like PNGs, using the channel masks and row pitch. Only the top image is
+used; the engine builds any needed mipmaps.
 
 2D assets — HUD, menu graphics and the particle sprite — deliberately do not
 take a compressed source. They are uploaded unmipped at their native size,
@@ -440,10 +453,10 @@ Try changes in a running level and put non-saved choices in your own
 | `show_fps`, `gl_fpslimit`, `gl_vsync` | `showfps`, `host_maxfps 72` (a rate, not a switch), `vid_vsync` |
 | `gl_screen_width`, `gl_screen_height`, `vid_describemode` | `vid_width`, `vid_height`, `vid_describemodes`, `vid_describecurrentmode` |
 | `r_menusize` | `scr_menuscale`, `scr_conscale` and `scr_sbarscale` size different parts of the screen |
-| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`; file paths and loop settings can differ |
+| `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`, `midi_volume`; file paths and loop settings can differ |
 
-These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
-`joyadvancedupdate` and FMOD driver restart commands have no equivalent.
+These are alternatives, not aliases. Old 3dfx `vid_switch` and FMOD driver
+restart commands have no equivalent.
 
 ### Controls
 
@@ -457,32 +470,57 @@ These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
   `m_fullangles 1` allows ±90° on keyboard, mouse, stick, gyro and touch;
   0 restores your limits. `m_accel 1` adds mouse speed times `m_accelscale`
   to sensitivity before zoom scaling. Acceleration is off by default.
-- Use SDL's gamepad mapping or Steam Input for unmapped sticks. There is
-  no raw six-axis calibration page. Old `JOY`/`AUX` names aren't aliases
-  for gamepad events: rebind in Options or try `bind GP_A +jump`. Keep
-  a keyboard binding such as `bind SPACE +jump` for use without the pad.
+- SDL-mapped pads still use `GP_*` (e.g. `bind GP_A +jump`). `joystick 1`
+  also opens the first **unmapped** SDL stick, including on hotplug.
+  `joystick 0` (default) releases it; `-nojoy` disables both. Keep a keyboard
+  binding such as `bind SPACE +jump` alongside `bind JOY1 +jump`.
+- Buttons 1–4 are `JOY1`–`JOY4`; 5–32 use the same number after `AUX`.
+  If there's a hat, its up/right/down/left take `AUX29`–`AUX32` instead.
+  Use `in_debugkeys 1` to identify buttons, `joyadvancedupdate` to read axes.
+- With `joyadvanced 0`, X turns (strafes with `+strafe`), Y moves forward/back
+  or pitches while looking. Set `joyadvanced 1` to assign the first six axes
+  with `joyadvaxisx`, `joyadvaxisy`, `joyadvaxisz`, `joyadvaxisr`, `joyadvaxisu`
+  and `joyadvaxisv`: 0 off, 1 forward, 2 pitch (`+mlook` or `freelook 1`),
+  3 strafe, 4 turn. Use 18/20 for relative pitch/turn reports. For example,
+  `joyadvaxisx 4; joyadvaxisy 1; joyadvaxisr 3; joysidesensitivity 1`.
+- `joyforwardthreshold`, `joypitchthreshold`, `joysidethreshold` and
+  `joyyawthreshold` ignore travel up to 0.15 by default (1 = full travel).
+  Replace `threshold` with `sensitivity` for signed gain (respectively
+  −1, 1, −1, −1). Changes apply immediately and are saved.
 
 ### Picture and HUD
 
-Use Options search for the built-in controls. For image crosshairs use
-`r_texteff`, then try `crosshair 1`, `crosshair_image 0`, `crosshairsize 48`
-and `crosshairalpha 0.8` in the level. `crosshair_image -1` selects the
-built-in sight. There is no separate preview or second set of advanced
-menus: use the console for blood, detail, caustics, reflections, rust,
-shine and chrome. **Progs** changes gameplay, not rendering.
-`scr_sbaralpha` adjusts the full status bar, not every inventory or mini
-HUD picture. `gl_texturemode` is not an independent font filter.
+Open **Options → Display → Advanced Graphics** on GL, GLES/WebGL2 or
+SDL_GPU. Type an effect name in Display or on that page to search. Use
+Left/Right or the D-pad to cycle Crosshair Image through Off, both built-in
+sights and the loaded images. The preview follows Image Size (Native or
+16–64 pixels) and Image Opacity; oversized art shrinks to fit. Without
+`TextEff/cross` images only the built-ins are available. The page also
+controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
+Fog density changes the current map only; projected shadows last for the
+session. **Progs** changes gameplay, not rendering.
+
+In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
+pictures (including large number graphics). Use `0` for sharp pixels or `1`
+for smoothing. Defaults: `gl_menu_linear -1` keeps only the big menu font
+smooth; `gl_hud_linear 0` keeps pictures sharp. Both apply immediately,
+including to replacement art, independently of `gl_texturemode`.
+
+Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
+(`viewsize 120`) and `scr_inventoryalpha` for the inventory strip. Each
+runs from `0` (hidden) to `1` (solid, default). At low resolutions try
+`scr_sbarscale 1` and sharp fonts. Software rendering keeps `sbtrans`.
 
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|
-| Hardware gamma | Start with `gamma 1; contrast 1`. For gamma 1.25 try `gamma 0.8` (reciprocal exponent). Shader contrast and hardware ramps aren't identical. Don't copy `gl_overbright_level` to `gl_overbright`: the latter changes lighting. |
-| Bloom and underwater distortion | `r_bloom 1` with `r_bloom_threshold` and `r_bloom_intensity`; `r_waterwarp 1` for the postprocess warp. These aren't the diamond filter or projection stretch. |
-| Map and liquid fog | Keep the map author's fog rather than guessing a colour from the map name. Try `fog 0.05 0.3 0.4 0.5` (density, red, green, blue), `fog 0` to clear. Linear start/end distances don't convert directly. Water, slime and lava retain their contents tints. |
-| Pickup and missile lights | Keep authored lights rather than adding a second set based on filenames. A glow needn't light a wall. Use `r_dynamic`, `gl_coloredlight` and `gl_extra_dynamic_lights`; `r_dlight_model_list` adds torch-style lights, not sixteen individual profiles. |
-| Caustics and grain | `r_caustics_texture 2` matches the loop period; `r_caustics 0` disables the effect. The pattern stays aligned across underwater models and walls in world space, not above water on individual wetted faces. Detail uses texture pixels rather than material-specific tile counts. |
-| Ice and other trails | Keep Hexen II's ice particles, spacing and gravity effects. `gl_particles` selects round or square sprites; it doesn't convert ice to snow like `r_particle_adv`. |
-| Pose and lighting smoothing | `r_lerpmodels` and `r_lerp_viewmodel` control interpolation. Keep game animation intervals and muzzle effects, not a forced 0.05-second cadence. `r_lerplightstyles` smooths light styles, not each moving model's lighting. |
-| `envmap` | Use `screenshot` for a view. There is no six-face exporter; six ordinary captures are not a ready-to-use cubemap. |
+| Pickup and missile lights | `r_dlight_profiles 1` enables jsHexen2's 16 light profiles on live pickups, artifacts, missiles and light sources (default `0`). Requires `r_dynamic 1` and `gl_extra_dynamic_lights 1`. `gl_coloredlight 0` makes them white; `gl_torch_dlight 0` disables torch lights. Profiles replace automatic lights, not mapper overrides. `r_dlight_model_list` still adds native torch lights. |
+| Map and liquid fog | `gl_fogenable 1` adds linear fog in air (`gl_fogstart 800`, `gl_fogend 3000`, in map units). Colours follow the map name; unknown maps and `gl_fogautocolor 0` use `gl_fogred`, `gl_foggreen`, `gl_fogblue` (0–1). Separately, `gl_underwaterfog 1` fades from 5 units to `gl_waterfogdistance` (1400); set `gl_waterfogred`, `gl_waterfoggreen`, `gl_waterfogblue` for colour. Replace `water` with `lava` or `slime` for their own colours and distances (400 and 500). Both switches default to 0, restoring map or server fog and any `fog` command changes. Contents tints remain. GL, GLES/WebGL2 and `-gpu` only. |
+| Hardware gamma | `r_js_display 1` selects the jsHexen2 display profile. Use `gl_gamma_level` for the old gamma value (e.g. `1.25`), `gl_contrast_level` (both 0.5–2, neutral 1) and `gl_overbright_level` (10–40, neutral 10). This affects the final image, not lightmap `gl_overbright`. `r_js_display 0` (default) restores native `gamma`, `contrast`, `r_bloom` and `r_waterwarp` settings. |
+| Bloom and underwater distortion | In that profile, `gl_bloom 1` adds glow before the HUD. Try `gl_bloom_diamond_size 8` (4/6/8), `gl_bloom_alpha 0.24`, `gl_bloom_intensity 1.1`, `gl_bloom_darken 3`, `gl_bloom_sample_size 256` and `gl_bloom_fast_sample 0`. `waterscreendeform 2` stretches the projection in water, slime and lava (0–5). Set `gl_bloom` or `waterscreendeform` to 0 to disable each separately. |
+| Caustics and grain | `r_caustics_surface 1` projects pack frames onto wet faces. `r_caustics_texture 2` matches the one-second loop. `r_detail 2` repeats the grain per tile on eligible dry surfaces. |
+| Ice and other trails | Enable each separately (all default to `0`): `r_particle_adv 1` turns ice into snow, `r_particle_jstrails 1` uses jsHexen2 trail spacing, and `r_particle_jsradius 1` starts rider and gravity-well particles at 0–255 units instead of 300–555. With `gl_particles 1`, `r_particle_jsatlas 1` uses the softer jsHexen2-style dots, snow and rain instead of the native or replacement sprite. Square and software particles keep their own shapes. |
+| `envmap` | In a map, `envmap` writes or replaces `env0.rgb` through `env5.rgb` in the current game's user directory. Each file is **raw 256×256 RGBA8**, bottom row first, without a header, HUD or weapon. Face order: +X, +Y, −X, −Y, +Z, −Z (yaw 0 for both poles). This is an offline capture, not reflections. |
+| Pose and lighting smoothing | With `r_lerpmodels 1` (also `r_lerp_viewmodel 1` for weapons), `r_lerp_fixed 1` blends single poses over 0.05 seconds without changing grouped animations. `r_lerp_muzzle 1` snaps the firing pose and the next pose. Independently, `r_lerp_model_light 1` softens lighting changes as models move and turn. All three options default to `0`; none changes network interpolation. |
 
 ### Game text and sound
 
@@ -493,9 +531,12 @@ the choice to English (`language 0`). `infolist.txt` and `puzzles.txt`
 in that directory fall back separately. This doesn't translate the menus
 or enable Unicode input.
 
-Set `-mixspeed 44100` (or `-sndspeed 44100`) in the launcher to keep a
-sample rate across restarts. Audio opens before the config runs. MIDI
-shares `bgmvolume` with other music; `volume` controls sound effects.
+In **Options → Sound**, set **Sample Rate** (`snd_mixspeed`, the counterpart
+of `s_samplerate`) and restart the game. The default is 44100 Hz. `-mixspeed`
+overrides `-sndspeed`, which overrides the saved rate for that launch only.
+Use `soundinfo` to see the active rate. **MIDI Volume** (`midi_volume`, 0–100%)
+follows `bgmvolume` by default (`-1`, or step left past 0%); `volume`
+controls sound effects.
 Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
 MCI CD playback on SDL3. Put `trackNN.ogg` or `trackNN.mp3` in
 `music/hexen2/` or `music/portal/`. `music/menu.ogg` or `music/menu.mp3`
@@ -527,11 +568,31 @@ Options: `--scale 2|3|4` (default 4), `--upscaler realcugan|realesrgan` (default
 
 To launch a mod with portals data included: `hexenwail -mod <modname>`
 
-Save slots and demos from **jsHexen2 1.21** need the original engine. Its
-version-5 saves have 64 light styles instead of 256. Hexenwail stops the
-load rather than reading effects as light styles. Its protocol-19 demos
-and servers also encode angles differently from Raven's protocol 19.
-Selecting `sv_protocol 19` doesn't convert those files or connections.
+**jsHexen2 1.21.01 saves.** Direct loading still rejects these 64-light-style
+saves. With the game closed, use Python 3 from the source tree to import
+a trusted slot into a **new** directory beside your Hexenwail saves:
+
+```sh
+python3 tools/import_jshexen2.py --progs /path/to/share/hexenwail/portals/progs.dat \
+    /path/to/old/s0 /path/to/userdir/portals/imported
+```
+
+Give it the whole slot (`info.dat` and every map's `.gip`) and the exact
+`progs.dat` you'll use to play. The example uses bundled Portal of Praevus
+gamecode: start with `-portals`, then enter `load imported` in the console.
+Use matching maps and gamecode throughout the hub. If a saved field or
+function is missing, choose compatible [gamecode](#bundled-gamecode)
+rather than deleting the field. The original and existing slots are left
+alone. For multiplayer, start with the same number of client slots.
+
+For **jsHexen2 1.21 protocol 19** demos or servers, launch with
+`hexenwail -jsprotocol19 +playdemo name` or `hexenwail -jsprotocol19 +connect h2://address`.
+To host, use `h2ded -jsprotocol19 +map demo1` or start a listen server with
+the same switch. All peers must use the same dialect. The switch selects
+protocol 19 for hosting unless you specify another number. Only 19 changes:
+float angles and server interpolation deadlines replace Raven's framing.
+Restart without the switch for Raven 19 (`sv_protocol 19` alone). There is
+no automatic detection. Protocols 18, 20, 21, 100 and HexenWorld are unaffected.
 
 ## Multiplayer
 
@@ -848,8 +909,7 @@ hexenwail -sndchannels 4     # quad (4.0)
 ```
 
 `2` is the default and plays exactly as before; `-sndmono` still wins over
-`-sndchannels`. It is a startup switch and not a cvar because the audio device
-opens before any config runs, the same reason `-mixspeed` is one.
+`-sndchannels`. Unlike Sample Rate, the speaker layout is a launcher setting only.
 
 Each sound is panned between the two speakers either side of it (constant
 power, so it does not get louder or quieter as it moves around you), with the

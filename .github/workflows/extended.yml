@@ -189,6 +189,9 @@ jobs:
       - name: BloomParams block covers the bloom passes on both tiers
         run: python3 tools/test_bloomparams_block.py
 
+      - name: jsHexen2 underwater projection and bloom sizing
+        run: python3 tools/test_js_display.py
+
       - name: Depth of field math and r_dof 0
         run: python3 tools/test_dof.py
 
@@ -282,6 +285,14 @@ jobs:
       - name: World fragment stages on FragParams + WorldFrag
         run: python3 tools/test_world_frag_block.py
 
+      - name: Map and liquid fog, authored fades and shader visibility
+        run: |
+          nix develop -c cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            engine/tests/fog_test.c engine/h2shared/common.c common/strlcpy.c -lm -o fog_test
+          ./fog_test
+
       - name: TextEff effect maps wiring
         run: python3 tools/test_texteff_wiring.py
 
@@ -352,6 +363,17 @@ jobs:
       - name: Test HexenWorld local presentation state
         run: nix develop -c python3 tools/test_hw_viewmodel_feedback.py
 
+      - name: Test alias animation and lighting on both GL tiers
+        run: |
+          nix develop -c bash -ec '
+            for mode in GL_DLSYM USE_GLES; do
+              cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
+                -Iengine/hexen2 -Iengine/h2shared -Icommon \
+                -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                -o alias_animation_test engine/tests/alias_animation_test.c -lm
+              ./alias_animation_test
+            done'
+
       - name: Test vid_restart re-uploads every brush model's textures
         run: nix develop -c python3 tools/test_vid_restart_brush_textures.py
 
@@ -386,6 +408,13 @@ jobs:
             engine/tests/menu_pointer_test.c
           ./menu_pointer_test
 
+      - name: Check software framebuffer hashes against RGB test vectors
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DSDLQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -o soft_screenhash_test engine/tests/soft_screenhash_test.c
+          ./soft_screenhash_test
+
       - name: Clip software crosshairs at the framebuffer edges
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
@@ -394,13 +423,23 @@ jobs:
             -fno-sanitize-recover=all -o soft_crosshair_test engine/tests/soft_crosshair_test.c
           ./soft_crosshair_test
 
-      - name: Test GL crosshair placement and unsafe offsets
+      - name: Test GL crosshair placement, previews and Advanced Graphics controls
+        run: |
+          for test in gl_crosshair_test advanced_menu_test; do
+            nix develop --command cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -DNO_SPLASHES \
+              -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+              -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+              -fno-sanitize-recover=all -o "$test" "engine/tests/$test.c" -lm
+            "./$test"
+          done
+
+      - name: Test HUD filtering and mixed picture and text opacity
         run: |
           nix develop --command cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -DNO_SPLASHES \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
-            -fno-sanitize-recover=all -o gl_crosshair_test engine/tests/gl_crosshair_test.c -lm
-          ./gl_crosshair_test
+            -fno-sanitize-recover=all -o gl_hud_test engine/tests/gl_hud_test.c -lm
+          ./gl_hud_test
 
       - name: Unit test yellow charset glyph swap
         run: |
@@ -458,6 +497,17 @@ jobs:
             -Iengine/hexen2 -o hw_particle_map_test \
             engine/tests/hw_particle_map_test.c
           ./hw_particle_map_test
+
+      - name: Compare native and jsHexen2 particle profiles
+        run: |
+          set -euo pipefail
+          nix develop --command bash -ec '
+            for renderer in "-DGLQUAKE -DSDLQUAKE -DGL_DLSYM" "-DWEBSOFT -DWEBQUAKE"; do
+              cc -std=gnu11 $renderer -DNO_SPLASHES -Iengine/hexen2 -Iengine/h2shared \
+                -Icommon -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                engine/tests/particle_profile_test.c -o particle_profile_test -lm
+              ./particle_profile_test
+            done'
 
       - name: Build regression fixtures and tools
         run: |

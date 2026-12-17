@@ -17,7 +17,7 @@ FRAG_UBO(0) uniform PpParams {
     vec4  pp_p0;	/* gamma, contrast, dither, lutmax */
     vec4  pp_p1;	/* scale, waterwarp, time, fxaa_on */
     vec4  pp_p2;	/* rcpFrame.xy, viewdelta.xy */
-    vec4  pp_p3;	/* motionblur, hdr_exposure, u_bloom_strength, unused */
+    vec4  pp_p3;	/* motionblur, hdr_exposure, u_bloom_strength, js_overbright */
     ivec4 pp_i0;	/* softemu */
 };
 #define gamma		pp_p0.x
@@ -33,6 +33,7 @@ FRAG_UBO(0) uniform PpParams {
 #define motionblur	pp_p3.x
 #define hdr_exposure	pp_p3.y
 #define u_bloom_strength pp_p3.z
+#define js_overbright	pp_p3.w
 #define softemu		pp_i0.x
 
 FRAG_TEX(0) uniform sampler2D scene;
@@ -122,9 +123,11 @@ void main() {
      * scene -- most of Hexen II -- read as darkening: contrast 1.5 took
      * demo1's mean from 0.107 to 0.018.  PP_Contrast clamps.  GitHub #112
      * follow-up. */
-    color.rgb *= contrast;
-    if (gamma != 1.0)
-        color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(gamma));
+    if (js_overbright == 0.0) {
+        color.rgb *= contrast;
+        if (gamma != 1.0)
+            color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(gamma));
+    }
     color.rgb = clamp(color.rgb, 0.0, 1.0);
 
     if (softemu > 0) {
@@ -135,6 +138,19 @@ void main() {
         }
         ivec3 idx = ivec3(clamp(c, 0.0, 1.0) * lutmax + 0.5);
         color.rgb = texelFetch(paletteLUT, idx, 0).rgb;
+    }
+
+    /* A display ramp acts on the final 8-bit channel, including the HUD
+     * and palette emulation. In 1.21.01 abs(128-i)/128 is INTEGER division:
+     * contrast scales every entry except zero. The half-step is applied
+     * only for non-unit gamma and before gain, not at the final truncation. */
+    if (js_overbright > 0.0) {
+        vec3 index8 = floor(color.rgb * 255.0 + 0.5);
+        vec3 ramp = index8;
+        if (gamma != 1.0)
+            ramp = 255.0 * pow(index8 / 255.0, vec3(1.0 / gamma)) + 0.5;
+        ramp *= js_overbright * mix(vec3(1.0), vec3(contrast), step(vec3(1.0), index8));
+        color.rgb = floor(min(ramp, vec3(255.0))) / 255.0;
     }
 
     fragColor = color;

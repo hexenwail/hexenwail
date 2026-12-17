@@ -130,8 +130,6 @@ static	cvar_t	scr_centertime = {"scr_centertime", "4", CVAR_NONE};
 /* scr_centerprintbg: 0 = off, 1 = full-width thin dim strip, 2 = text-width dim box (Ironwail parity).
  * Default 2 matches Ironwail df5219c — Hexen II uses centerprint heavily for narrative text. */
 cvar_t		scr_centerprintbg = {"scr_centerprintbg", "2", CVAR_ARCHIVE};
-static	cvar_t	con_logcenterprint = {"con_logcenterprint", "1", CVAR_ARCHIVE};
-static	cvar_t	cl_showcrouchmsg = {"cl_showcrouchmsg", "1", CVAR_ARCHIVE};
 static	cvar_t	scr_showram = {"showram", "1", CVAR_NONE};
 static	cvar_t	scr_showturtle = {"showturtle", "0", CVAR_NONE};
 static	cvar_t	scr_showpause = {"showpause", "1", CVAR_NONE};
@@ -356,102 +354,7 @@ static int SCR_TextLine (char *dst, size_t size, const char *message, int i)
 	return cnt;
 }
 
-/*
-==============
-SCR_CenterPrintToConsole
-
-Echo a centerprint to the console in the form the PLAQUE actually shows.
-
-con_logcenterprint arrived from Ironwail, where a centerprint is plain text
-whose line breaks are newlines.  Hexen II encodes the same message differently
-and the port did not account for it, so the raw string reached the console with
-its encoding still in it.  Two things are in there:
-
-  '@'          Raven's line break.  FindTextBreaks above treats EVERY '@' as
-               one, so a literal '@' can never reach the plaque -- which is
-               what makes translating all of them correct here rather than a
-               guess about intent.
-  "\1".."\4"   charset selects, consumed by M_Print (menu.c:271-290) and never
-               drawn.
-
-Shadows of Chaos' welcome message is the case that showed this up: the plaque
-reads as eight tidy lines while qconsole.log got one 250-character run --
-"Welcome to Hexen II: Shadows of Chaos@@Damage & abilities improve as you
-level@@@Default bindings (autoexec.cfg):@Altfire: right mouse@..."
-
-Done here rather than at the svc_centerprint parse site on purpose: the plaque
-path indexes into the original string through StartC/EndC, so that payload has
-to stay byte-exact.  This takes a private copy instead.
-
-The result is never longer than the input -- each '@' becomes one newline and
-each escape pair is dropped -- so the centerprint buffer's size bounds it.
-==============
-*/
-static void SCR_CenterPrintToConsole (const char *str)
-{
-	char	buf[sizeof(scr_centerstring)];
-	size_t	n = 0;
-
-	while (*str && n < sizeof(buf) - 1)
-	{
-		if (str[0] == '\\' && str[1] >= '1' && str[1] <= '4')
-		{
-			str += 2;
-			continue;
-		}
-
-		buf[n++] = (*str == '@') ? '\n' : *str;
-		str++;
-	}
-
-	/* A message ending in '@' -- or in a run of them, which is how mods
-	 * space out sections -- would otherwise stack blank lines on top of the
-	 * newline CON_Printf adds below. */
-	while (n > 0 && buf[n - 1] == '\n')
-		n--;
-	buf[n] = '\0';
-
-	if (n)
-		CON_Printf (_PRINT_NONOTIFY, "%s\n", buf);
-}
-
-/*
-==============
-SCR_CenterPrint
-
-Called for important messages that should stay in the center of the screen
-for a few moments
-==============
-*/
-static void SCR_CenterPrintLogged (const char *str, qboolean log)
-{
-	if (!cl_showcrouchmsg.integer && strstr(str, "No room to stand up here"))
-		return;
-
-	strncpy (scr_centerstring, str, sizeof(scr_centerstring)-1);
-	scr_centertime_off = scr_centertime.value;
-
-	/* skip leading _ for line count (bottom plaque prefix) */
-	FindTextBreaks(scr_centerstring[0] == '_' ?
-		       scr_centerstring + 1 : scr_centerstring, 38);
-	scr_center_lines = lines;
-
-	if (log && con_logcenterprint.integer && str[0] != '_')
-		SCR_CenterPrintToConsole (str);
-}
-
-void SCR_CenterPrint (const char *str)
-{
-	SCR_CenterPrintLogged (str, true);
-}
-
-/* The "centerprint" command (cl_cmd.c): jsHexen2's progs resend the bag list
- * every second and send the level-up to the console with "logprint", so
- * con_logcenterprint would fill the console with copies. */
-void SCR_CenterPrintNoLog (const char *str)
-{
-	SCR_CenterPrintLogged (str, false);
-}
+#include "scr_centerprint.inc"
 
 static void SCR_DrawCenterString (void)
 {

@@ -13,6 +13,7 @@
  * (gl_ssao.c).  GitHub #448. */
 #define SSAO_PARAMS_BIND FRAG_UBO(0)
 #include "ssao.inc"
+#include "fog.inc"
 
 FRAG_TEX(0) uniform sampler2D u_world_depth;	/* full res, GL rows */
 FRAG_TEX(1) uniform sampler2D u_scene_depth;
@@ -83,10 +84,8 @@ void main ()
 	float depth = ssao_view_depth (world);
 	float visibility = UpsampleVisibility (ivec2 (p.x, int (u_depthlin.w) - 1 - p.y), depth);
 	float occlusion = 1.0 - visibility;
-	/* The world shader's fog, exp(-(density * distance)^2), with view depth
-	 * standing in for its radial distance as vkQuake's composite does. */
-	float fog = u_settings.z * depth;
-	float transmittance = exp (-fog * fog);
+	/* SSAO uses view depth even for radial EXP2, as in vkQuake. */
+	float transmittance = FogVisibility(depth, depth, u_settings.x, u_settings.z);
 	float contribution = transmittance * u_settings.y * occlusion;
 	/* Linear-light attenuation, approximated for a gamma-encoded scene. */
 	contribution = 1.0 - pow (clamp (1.0 - contribution, 0.0, 1.0), 1.0 / 2.2);

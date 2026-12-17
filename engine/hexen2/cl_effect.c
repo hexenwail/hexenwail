@@ -339,9 +339,9 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		cl.Effects[idx].ef.Fountain.pos[0] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Fountain.pos[1] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Fountain.pos[2] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Fountain.angle[0] = MSG_ReadAngle ();
-		cl.Effects[idx].ef.Fountain.angle[1] = MSG_ReadAngle ();
-		cl.Effects[idx].ef.Fountain.angle[2] = MSG_ReadAngle ();
+		for (i = 0; i < 3; i++)
+			cl.Effects[idx].ef.Fountain.angle[i] = hexenworld
+				? MSG_ReadAngle () : H2_ReadAngle (cl_protocol);
 		cl.Effects[idx].ef.Fountain.movedir[0] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Fountain.movedir[1] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Fountain.movedir[2] = MSG_ReadCoord ();

@@ -1,0 +1,135 @@
+/* Advanced Graphics: drive the menu's own filter and input code, without SDL. */
+#include <assert.h>
+#include "menu.c"
+#include "gl_texteff.c"
+
+double realtime;
+cvar_t crosshair, scr_menubgstyle;
+cvar_t r_bloodscreen = {"r_bloodscreen"}, r_caustics = {"r_caustics"};
+cvar_t r_bloom = {"r_bloom"}, r_shadows = {"r_shadows"};
+static float density;
+static int writes;
+
+void Key_SetDest (keydest_t dest) { assert (dest == key_menu); }
+void S_LocalSound (const char *name) { (void)name; }
+void VID_MenuInit (void) {}
+qboolean VID_MenuNeedApply (void) { return false; }
+
+void Cvar_SetValueQuick (cvar_t *var, float value)
+{
+	var->value = value;
+	var->integer = (int)value;
+	var->string = "set";
+	writes++;
+}
+
+void Cvar_SetQuick (cvar_t *var, const char *value)
+{
+	assert (!*value);
+	var->string = value;
+	writes++;
+}
+
+float Fog_GetDensity (void) { return density; }
+char *va (const char *format, ...)
+{
+	static char buf[64];
+	va_list args;
+	va_start (args, format);
+	vsnprintf (buf, sizeof(buf), format, args);
+	va_end (args);
+	return buf;
+}
+void Cmd_ExecuteString (const char *text, cmd_source_t src)
+{
+	assert (src == src_command && sscanf (text, "fog %f", &density) == 1);
+	writes++;
+}
+
+static void Press (int key)
+{
+	realtime += 0.25;
+	M_Advanced_Key (M_GamepadMenuKey (key));
+}
+
+static void Search (const char *word)
+{
+	while (*word)
+		Press (*word++);
+}
+
+int main (void)
+{
+	static const struct { const char *query; cvar_t *setting; } effects[] = {
+		{"blood", &r_bloodscreen}, {"detail", &r_detail}, {"bloom", &r_bloom},
+		{"Caustics", &r_caustics}, {"reflections", &r_water_reflection},
+		{"shadows", &r_shadows}, {"rust", &r_rusty}, {"shine", &r_shiny},
+		{"chrome", &r_chrome}
+	};
+	unsigned i;
+	int before;
+	crosshair_image.integer = -1;
+	crosshair_image_pixels.string = "";
+	crosshair_image_alpha.value = 1;
+	M_Menu_Advanced_f ();
+	/* Without the pack the selector still offers both built-ins. */
+	Press (K_GP_DPAD_LEFT);
+	assert (crosshair.integer == 2 && crosshair_image.integer == -1);
+	Press (K_GP_A);
+	assert (!crosshair.integer);
+	cross_count = 2;
+	Press (K_LEFTARROW);
+	assert (crosshair.integer == 1 && crosshair_image.integer == 1);
+	Press (K_GP_DPAD_LEFT);
+	assert (crosshair_image.integer == 0);
+	Press (K_GP_DPAD_DOWN);
+	Press (K_GP_DPAD_RIGHT);
+	assert (R_TextEff_CrosshairPixels () == 16);
+	Press (K_LEFTARROW);
+	assert (!*crosshair_image_pixels.string);
+	Press (K_LEFTARROW);
+	assert (R_TextEff_CrosshairPixels () == 64);
+	Press (K_DOWNARROW);
+	Press (K_GP_DPAD_LEFT);
+	assert (crosshair_image_alpha.value == 0.95f);
+	for (i = 0; i < 24; i++) Press (K_LEFTARROW);
+	assert (crosshair_image_alpha.value == 0);
+
+	/* A temporarily missing saved selection follows the built-in fallback,
+	 * not a stale index. Reopening doesn't rewrite the config. */
+	crosshair_image.integer = INT_MAX;
+	cross_count = 0;
+	Press (K_GP_B);
+	assert (m_state == m_display);
+	Search ("Image");
+	assert (!M_Display_IsSkip (DISP_ADVANCED));
+	M_Menu_Advanced_f ();
+	assert (crosshair_image.integer == INT_MAX);
+	Press (K_UPARROW);
+	Press (K_UPARROW);
+	Press (K_RIGHTARROW);
+	assert (crosshair.integer == 2 && crosshair_image.integer == -1);
+	Press (K_ESCAPE);
+
+	for (i = 0; i < sizeof(effects)/sizeof(*effects); i++)
+	{
+		Search (effects[i].query);
+		Press (K_GP_A);
+		assert (effects[i].setting->integer == 1);
+		Press (K_GP_B);
+		assert (m_state == m_advanced);
+	}
+	Search ("fog");
+	Press (K_RIGHTARROW);
+	assert (density == 0.01f);
+	Search ("zzz");
+	before = writes;
+	Press (K_DOWNARROW);
+	Press (K_ENTER);
+	Press (K_LEFTARROW);
+	assert (writes == before && !M_Advanced_HasMatch ());
+	Press (K_GP_B);
+	Press (K_GP_B);
+	assert (m_state == m_display);
+	return 0;
+}

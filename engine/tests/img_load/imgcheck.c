@@ -6,7 +6,7 @@
  *
  * The filesystem is a stub rooted at a scratch directory this program fills
  * itself, so every probe is recorded and the test can assert the exact
- * sequence.  Images are written with stb_image_write at run time: no binary
+ * sequence. Images are generated at run time: no binary
  * fixtures in the tree.  Exits 1 on any mismatch.  Build recipe in README.md.
  */
 #include "quakedef.h"
@@ -130,10 +130,8 @@ int FS_fclose (fshandle_t *fh)
 	return 0;
 }
 
-/* The container loaders live in img_dds.c; only the probe matters here. */
-qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out) { (void) out; Probe (filename); return false; }
-qboolean IMG_LoadKTX (const char *filename, imgreplace_t *out) { (void) out; Probe (filename); return false; }
-
+qboolean	gl_have_s3tc, gl_have_rgtc, gl_have_bptc;
+cvar_t		developer;
 unsigned int	d_8to24table[256];
 GLint		gl_max_size = 4096;
 cvar_t		r_external_textures;	/* only .integer is read; main sets it */
@@ -268,7 +266,7 @@ static void Case_LiquidName (void)
 
 	ResetProbes ();
 	IMG_LoadReplacement ("*rtex346", NULL, false, &rep);
-	Check (ProbeIs (0, "textures/#rtex346.png"), "liquid: '*' is written '#'");
+	Check (ProbeIs (0, "textures/#rtex346.dds"), "liquid: '*' is written '#'");
 }
 
 static void Case_JpgDecodes (void)
@@ -406,6 +404,226 @@ static void Case_Layered (void)
 	topdir = 1;
 }
 
+static void LE32 (byte *p, unsigned int v)
+{
+	p[0] = (byte)v;
+	p[1] = (byte)(v >> 8);
+	p[2] = (byte)(v >> 16);
+	p[3] = (byte)(v >> 24);
+}
+
+static void WriteContainer (const char *rel, const byte *data, size_t size)
+{
+	char path[1024];
+	FILE *f;
+
+	snprintf (path, sizeof(path), "%s/%s", root, rel);
+	f = fopen (path, "wb");
+	if (!f || fwrite (data, 1, size, f) != size || fclose (f))
+	{
+		fprintf (stderr, "cannot write fixture %s\n", path);
+		exit (2);
+	}
+}
+
+/* Default layout: 24-bit BGR or 32-bit BGRA. Zero pitch omits DDSD_PITCH. */
+static void MakeDDS (byte *d, int w, int h, int bits, unsigned int pitch)
+{
+	memset (d, 0, 128);
+	memcpy (d, "DDS ", 4);
+	LE32 (d + 4, 124);
+	LE32 (d + 8, 0x1007 | (pitch ? 8 : 0));
+	LE32 (d + 12, h);
+	LE32 (d + 16, w);
+	LE32 (d + 20, pitch);
+	LE32 (d + 76, 32);
+	LE32 (d + 80, bits == 32 ? 0x41 : 0x40);
+	LE32 (d + 88, bits);
+	LE32 (d + 92, 0xff0000);
+	LE32 (d + 96, 0xff00);
+	LE32 (d + 100, 0xff);
+	LE32 (d + 104, bits == 32 ? 0xff000000 : 0);
+	LE32 (d + 108, 0x1000);
+}
+
+static void Case_RawDDS (void)
+{
+	static const byte padded[] = { 3,2,1, 6,5,4, 88,99, 9,8,7, 12,11,10, 99,88 };
+	static const byte expected[] = { 1,2,3,255, 4,5,6,255, 7,8,9,255, 10,11,12,255 };
+	byte d[128 + sizeof(padded)], *data;
+	int w, h;
+	qboolean a;
+	imgreplace_t rep;
+
+	MkdirP ("textures");
+	MakeDDS (d, 2, 2, 24, 8);
+	memcpy (d + 128, padded, sizeof(padded));
+	WriteContainer ("textures/padded.dds", d, sizeof(d));
+	Check (IMG_LoadReplacement ("padded", NULL, true, &rep) && rep.rgba && !rep.blocks &&
+	       !rep.has_alpha && rep.width == 2 && rep.height == 2 &&
+	       !memcmp (rep.rgba, expected, sizeof(expected)), "dds: BGR row padding and orientation");
+	IMG_FreeReplacement (&rep);
+
+	MakeDDS (d, 1, 2, 32, 0);
+	/* ABGR in file order: alpha in the low byte, not the high one. */
+	LE32 (d + 92, 0xff000000);
+	LE32 (d + 96, 0xff0000);
+	LE32 (d + 100, 0xff00);
+	LE32 (d + 104, 0xff);
+	LE32 (d + 128, 0x11223300);
+	LE32 (d + 132, 0x44556680);
+	WriteContainer ("textures/alpha.dds", d, 136);
+	data = IMG_LoadExternalTexture ("alpha", &w, &h, &a);
+	Check (data && a && w == 1 && h == 2 && !memcmp (data, "\x11\x22\x33\x00\x44\x55\x66\x80", 8),
+	       "dds: decoded-only loader preserves swapped channels, transparent and partial alpha");
+	free (data);
+
+	MakeDDS (d, 1, 1, 32, 0);
+	LE32 (d + 80, 0x40);
+	LE32 (d + 104, 0);
+	LE32 (d + 128, 0x00112233);
+	WriteContainer ("textures/unused.dds", d, 132);
+	Check (IMG_LoadReplacement ("unused", NULL, false, &rep) && !rep.has_alpha &&
+	       rep.rgba && !memcmp (rep.rgba, "\x11\x22\x33\xff", 4), "dds: unused X is not alpha");
+	IMG_FreeReplacement (&rep);
+
+	MakeDDS (d, 1, 1, 32, 0);
+	LE32 (d + 92, 0x3ff);
+	LE32 (d + 96, 0xffc00);
+	LE32 (d + 100, 0x3ff00000);
+	LE32 (d + 104, 0xc0000000);
+	LE32 (d + 128, 0x80000000 | (512 << 10) | 1023);
+	WriteContainer ("textures/packed.dds", d, 132);
+	Check (IMG_LoadReplacement ("packed", NULL, true, &rep) && rep.rgba && rep.has_alpha &&
+	       !memcmp (rep.rgba, "\xff\x80\x00\xaa", 4), "dds: normalized 10:10:10:2 channels");
+	IMG_FreeReplacement (&rep);
+}
+
+static void Case_DDSEdges (void)
+{
+	static const struct { int offset; unsigned int value; const char *what; } invalid[] = {
+		{ 12, 0, "dds: zero height" }, { 16, 0xffffffff, "dds: oversized width" },
+		{ 20, 5, "dds: short pitch" }, { 20, 0x80000000, "dds: pitch overflow" },
+		{ 76, 0, "dds: pixel format size" }, { 88, 16, "dds: unsupported bit depth" },
+		{ 92, 0, "dds: missing mask" }, { 92, 0xff00, "dds: overlapping masks" },
+		{ 92, 0xff000000, "dds: mask exceeds pixel" }, { 92, 0x810000, "dds: split mask" },
+		{ 112, 0x200, "dds: cube map" }, { 112, 0x200000, "dds: volume" }
+	};
+	static byte d[128 + (IMG_MAX_DECODE_DIM + 1) * 4];
+	imgreplace_t rep;
+	size_t i;
+	int w;
+
+	for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+	{
+		MakeDDS (d, 2, 2, 24, 8);
+		LE32 (d + invalid[i].offset, invalid[i].value);
+		WriteContainer ("textures/invalid.dds", d, 144);
+		Check (!IMG_LoadReplacement ("invalid", NULL, true, &rep) && !rep.rgba && !rep.blocks,
+		       invalid[i].what);
+		IMG_FreeReplacement (&rep);
+	}
+	MakeDDS (d, 2, 2, 32, 8);
+	LE32 (d + 104, 0xff00);
+	WriteContainer ("textures/invalid.dds", d, 144);
+	Check (!IMG_LoadReplacement ("invalid", NULL, false, &rep), "dds: overlapping alpha mask");
+	IMG_FreeReplacement (&rep);
+	MakeDDS (d, 2, 2, 24, 8);
+	WriteImage ("textures/invalid.png", 42, 43, 44, 255);
+	for (i = 127; i < 144; i++)
+	{
+		WriteContainer ("textures/invalid.dds", d, i);
+		Check (IMG_LoadReplacement ("invalid", NULL, true, &rep) && rep.rgba &&
+		       rep.width == 4 && rep.rgba[0] == 42, "dds: truncated header, pixels or padding fall back");
+		IMG_FreeReplacement (&rep);
+	}
+	for (w = IMG_MAX_DECODE_DIM; w <= IMG_MAX_DECODE_DIM + 1; w++)
+	{
+		MakeDDS (d, w, 1, 24, 0);
+		WriteContainer ("textures/widedds.dds", d, 128 + 3 * w);
+		if (w == IMG_MAX_DECODE_DIM)
+			Check (IMG_LoadReplacement ("widedds", NULL, true, &rep) && rep.width == w,
+			       "dds: dimension cap inclusive");
+		else
+			Check (!IMG_LoadReplacement ("widedds", NULL, true, &rep), "dds: dimension cap + 1");
+		IMG_FreeReplacement (&rep);
+	}
+}
+
+static void Case_DDSOrder (void)
+{
+	byte d[156] = { 0 };
+	byte ktx[76] = { 0xab, 'K', 'T', 'X', ' ', '1', '1', 0xbb, 13, 10, 26, 10 };
+	imgreplace_t rep;
+
+	LE32 (ktx + 12, 0x04030201);
+	LE32 (ktx + 20, 1);
+	LE32 (ktx + 28, GL_COMPRESSED_RGB_S3TC_DXT1_EXT);
+	LE32 (ktx + 32, GL_RGB);
+	LE32 (ktx + 36, 4);
+	LE32 (ktx + 40, 4);
+	LE32 (ktx + 52, 1);
+	LE32 (ktx + 56, 1);
+	LE32 (ktx + 64, 8);
+	ktx[68] = 17;
+	WriteContainer ("textures/rank.ktx", ktx, sizeof(ktx));
+	WriteImage ("textures/rank.png", 62, 1, 2, 255);
+	MakeDDS (d, 1, 1, 24, 0);
+	d[130] = 51;
+	WriteContainer ("textures/rank.dds", d, 131);
+	gl_have_s3tc = true;
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.blocks && !rep.rgba &&
+	       rep.blocks[0] == 17, "dds: supported KTX beats raw DDS");
+	IMG_FreeReplacement (&rep);
+	Check (IMG_LoadReplacement ("rank", NULL, false, &rep) && rep.rgba && rep.rgba[0] == 51,
+	       "dds: raw before PNG in decoded-only lookup");
+	IMG_FreeReplacement (&rep);
+	gl_have_s3tc = false;
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.rgba && rep.rgba[0] == 51,
+	       "dds: unsupported KTX falls through to raw DDS");
+	IMG_FreeReplacement (&rep);
+	gl_have_s3tc = true;
+	gl_max_size = 2;
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.rgba && rep.rgba[0] == 51,
+	       "dds: KTX with no fitting mip falls through to raw DDS");
+	IMG_FreeReplacement (&rep);
+	gl_max_size = 4096;
+
+	topdir = 4;
+	MkdirP ("mod/textures");
+	d[130] = 73;
+	WriteContainer ("mod/textures/rank.dds", d, 131);
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.rgba && rep.rgba[0] == 73,
+	       "dds: base KTX cannot preempt a mod's raw DDS");
+	IMG_FreeReplacement (&rep);
+	topdir = 1;
+	MakeDDS (d, 4, 4, 0, 0);
+	LE32 (d + 80, 4);
+	memcpy (d + 84, "DXT1", 4);
+	d[128] = 29;
+	WriteContainer ("textures/rank.dds", d, 136);
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.blocks && rep.blocks[0] == 29,
+	       "dds: compressed DDS still beats KTX");
+	IMG_FreeReplacement (&rep);
+	Check (IMG_LoadReplacement ("rank", NULL, false, &rep) && rep.rgba && rep.rgba[0] == 62,
+	       "dds: decoded-only caller skips both compressed formats");
+	IMG_FreeReplacement (&rep);
+	memcpy (d + 84, "DX10", 4);
+	LE32 (d + 128, 71);
+	LE32 (d + 132, 3);
+	LE32 (d + 140, 1);
+	d[148] = 97;
+	WriteContainer ("textures/rank.dds", d, sizeof(d));
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.blocks && rep.blocks[0] == 97,
+	       "dds: compressed DX10 payload starts after the extension");
+	IMG_FreeReplacement (&rep);
+	WriteContainer ("textures/rank.dds", d, sizeof(d) - 1);
+	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.blocks && rep.blocks[0] == 17,
+	       "dds: truncated DX10 falls through to KTX");
+	IMG_FreeReplacement (&rep);
+	gl_have_s3tc = false;
+}
+
 /* Top row red, the rest blue, as type 2 and as type 10 (RLE).  Both decode,
  * and both come out top row first: the RLE path goes through stb_image, and
  * a flipped image there would only show as upside-down art in game. */
@@ -532,8 +750,10 @@ static void Case_LongReplacementNames (void)
 static void Case_SpriteFrame (void)
 {
 	static const char *expect[] = {
+		"models/bspark_3.dds",
 		"models/bspark_3.png", "models/bspark_3.tga",
 		"models/bspark_3.jpg", "models/bspark_3.pcx",
+		"textures/models/bspark_3.dds",
 		"textures/models/bspark_3.png", "textures/models/bspark_3.tga",
 		"textures/models/bspark_3.jpg", "textures/models/bspark_3.pcx",
 	};
@@ -559,7 +779,7 @@ static void Case_SpriteFrame (void)
 	/* A dot in a directory name is not the extension. */
 	ResetProbes ();
 	IMG_LoadSpriteFrameReplacement ("models/v1.0/flame", 0, &rep);
-	Check (ProbeIs (0, "models/v1.0/flame_0.png"), "sprite: only the file's extension is dropped");
+	Check (ProbeIs (0, "models/v1.0/flame_0.dds"), "sprite: only the file's extension is dropped");
 }
 
 static void Case_Sky (void)
@@ -601,8 +821,10 @@ static void Case_2D (void)
 static void Case_TextEff (void)
 {
 	static const char *expect[] = {
+		"TextEff/caust07.dds",
 		"TextEff/caust07.png", "TextEff/caust07.tga",
 		"TextEff/caust07.jpg", "TextEff/caust07.pcx",
+		"textures/TextEff/caust07.dds",
 		"textures/TextEff/caust07.png", "textures/TextEff/caust07.tga",
 		"textures/TextEff/caust07.jpg", "textures/TextEff/caust07.pcx",
 	};
@@ -615,8 +837,8 @@ static void Case_TextEff (void)
 	data = IMG_LoadExternalTexture ("TextEff/caust00", &w, &h, &a);
 	Check (data && w == 4 && h == 4 && Near (data[1], 200),
 	       "texteff: TextEff/caust00.tga is found as-is");
-	Check (ProbeIs (0, "TextEff/caust00.png") && ProbeIs (1, "TextEff/caust00.tga"),
-	       "texteff: probed in the gamedir root, png then tga");
+	Check (ProbeIs (0, "TextEff/caust00.dds") && ProbeIs (1, "TextEff/caust00.png") &&
+	       ProbeIs (2, "TextEff/caust00.tga"), "texteff: probed in the gamedir root, raw dds, png then tga");
 	free (data);
 
 	ResetProbes ();
@@ -630,7 +852,7 @@ static void Case_TextEff (void)
 
 	ResetProbes ();
 	IMG_LoadExternalTexture ("texteff/detail", &w, &h, &a);
-	Check (ProbeIs (0, "texteff/detail.png"), "texteff: the folder is matched in any case");
+	Check (ProbeIs (0, "texteff/detail.dds"), "texteff: the folder is matched in any case");
 }
 
 static void Case_Disabled (void)
@@ -886,6 +1108,9 @@ int main (void)
 	Case_JpgRanksBelowPngAndTga ();
 	Case_LegacyPaths ();
 	Case_Layered ();
+	Case_RawDDS ();
+	Case_DDSEdges ();
+	Case_DDSOrder ();
 	Case_TgaTypes ();
 	Case_TgaEdges ();
 	Case_SpriteFrame ();

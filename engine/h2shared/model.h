@@ -544,6 +544,7 @@ typedef struct qmodel_s
 	 * Mod_ForNamePlaceholder and honoured by Mod_LoadModel so that a cache
 	 * eviction regenerates the mesh instead of retrying the missing file. */
 	qboolean	is_placeholder;
+	const struct model_light_s *light_profile;
 
 	cache_user_t	cache;		// only access through Mod_Extradata
 } qmodel_t;

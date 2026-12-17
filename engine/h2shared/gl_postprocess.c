@@ -27,6 +27,7 @@
 #include "gl_ssao.h"	/* R_SSAO_WantsSceneFBO: SSAO draws through the scene FBO (#539) */
 #include "gl_sky.h"	/* gl_farclip: r_dof linearises depth against the far plane */
 #include "gl_dof_math.h"
+#include "gl_display_math.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): the chain's -gpu gates and uniform mirrors */
 #endif
@@ -114,7 +115,7 @@ static GLuint	pp_native_depth_rb;
 static int	pp_native_w, pp_native_h;
 static GLenum	pp_native_fmt;		/* colour format the native FBO was built with */
 
-/* Bloom post-process FBO pyramid (1/2, 1/4, 1/8, 1/16 res) */
+/* Native bloom pyramid or the two equal-size diamond work surfaces. */
 #define BLOOM_LEVELS 4
 static GLuint	bloom_fbo[BLOOM_LEVELS];
 static GLuint	bloom_tex[BLOOM_LEVELS];
@@ -136,10 +137,11 @@ static GLint	bloom_bright_loc_scene, bloom_down_loc_scene, bloom_up_loc_scene;
 #define BLOOM_PARAMS_UBO_BINDING	6
 
 typedef struct {
-	float	p[4];	/* xy reciprocal source size, z bright-pass threshold */
+	float	p[4];	/* step, stage parameter, diamond mode (zero for native) */
+	float	view[4];	/* diamond extraction: view origin and extent in texture UVs */
 } bloom_params_t;
 
-COMPILE_TIME_ASSERT(bloomparams_size, sizeof(bloom_params_t) == 16);
+COMPILE_TIME_ASSERT(bloomparams_size, sizeof(bloom_params_t) == 32);
 static GLuint	bloom_dummy_vao;		/* dummy VAO required for glDrawArrays in GL 4.3 core */
 
 /* Depth of field (r_dof, GitHub #181).  Desktop GL only: dof_prog is never
@@ -190,8 +192,7 @@ static GLint	pp_loc_scene;
  * pp_params is a SHADOW, written field by field where the glUniform calls
  * used to be and uploaded whole before each draw.  It persists between draws
  * on purpose: loose uniforms kept their last value per program, and the
- * native-resolution pass relies on that -- it never sets lutmax or the bloom
- * strength and inherits whatever the previous final pass left.  Two own
+ * native-resolution pass need not set lutmax with softemu disabled. Two own
  * buffers rather than the GL_Upload ring, because this runs on the ES tier,
  * where GL_Upload is a stub (see PP_PushBloomParams). */
 #define PP_VERT_UBO_BINDING	8
@@ -201,7 +202,7 @@ typedef struct {
 	float	p0[4];	/* gamma, contrast, dither, lutmax */
 	float	p1[4];	/* scale, waterwarp, time, fxaa_on */
 	float	p2[4];	/* rcpFrame.xy, viewdelta.xy */
-	float	p3[4];	/* motionblur, hdr_exposure, u_bloom_strength, unused */
+	float	p3[4];	/* motionblur, hdr_exposure, u_bloom_strength, js_overbright */
 	GLint	i0[4];	/* softemu */
 } pp_params_t;		/* 80 bytes, std140 */
 
@@ -399,6 +400,23 @@ cvar_t	r_oit = {"r_oit", "0", CVAR_ARCHIVE};
 cvar_t	r_bloom = {"r_bloom", "0", CVAR_ARCHIVE};		/* bloom post-process */
 cvar_t	r_bloom_intensity = {"r_bloom_intensity", "1.0", CVAR_ARCHIVE};	/* bloom glow strength */
 cvar_t	r_bloom_threshold = {"r_bloom_threshold", "1.0", CVAR_ARCHIVE};	/* luminance threshold */
+
+/* Keep the two profiles independent: in particular, the native gamma
+ * slider has the opposite direction and cannot hold values above 1. */
+cvar_t	r_js_display = {"r_js_display", "0", CVAR_ARCHIVE};
+cvar_t	waterscreendeform = {"waterscreendeform", "2", CVAR_ARCHIVE};
+static cvar_t	gl_gamma_level = {"gl_gamma_level", "1", CVAR_ARCHIVE};
+static cvar_t	gl_contrast_level = {"gl_contrast_level", "1", CVAR_ARCHIVE};
+static cvar_t	gl_overbright_level = {"gl_overbright_level", "10", CVAR_ARCHIVE};
+static cvar_t	gl_bloom = {"gl_bloom", "1", CVAR_ARCHIVE};
+static cvar_t	gl_bloom_alpha = {"gl_bloom_alpha", "0.24", CVAR_ARCHIVE};
+static cvar_t	gl_bloom_intensity = {"gl_bloom_intensity", "1.1", CVAR_ARCHIVE};
+static cvar_t	gl_bloom_darken = {"gl_bloom_darken", "3", CVAR_ARCHIVE};
+static cvar_t	gl_bloom_diamond_size = {"gl_bloom_diamond_size", "8", CVAR_ARCHIVE};
+static cvar_t	gl_bloom_sample_size = {"gl_bloom_sample_size", "256", CVAR_ARCHIVE};
+static cvar_t	gl_bloom_fast_sample = {"gl_bloom_fast_sample", "0", CVAR_ARCHIVE};
+static qboolean	pp_js_display;	/* latched with the FBO layout at BeginFrame */
+
 /* Depth of field (GitHub #181), desktop OpenGL only: inert on GLES/WebGL2
  * and under -gpu (PP_DofOn).
  *   r_dof           0 off, 1 on
@@ -538,12 +556,12 @@ static oit_params_t	oit_params;
 
 /* ------------------------------------------------------------------ */
 
-/* Everywhere the chain asks "is bloom on", it asks this.  Under -gpu since
+/* Everywhere the chain asks "is native bloom on", it asks this. Under -gpu since
  * #340 P4e: the passes are R_DrawArrays's bufferless draws and BloomParams
  * is a registered mirror. */
 static qboolean PP_BloomOn (void)
 {
-	return r_bloom.integer != 0;
+	return !pp_js_display && r_bloom.integer != 0;
 }
 
 /* Every "is DOF on" asks this.  r_dof first, so at r_dof 0 each ask is one
@@ -566,15 +584,26 @@ static qboolean PP_NeedsPostProcess (void)
 	if (R_GPU () && PP_SceneSamples () > 1)
 		return true;
 #endif
-	if (v_gamma.value != 1.0f || PP_Contrast () != 1.0f)
-		return true;
+	if (pp_js_display)
+	{
+		/* Projection alone needs no FBO. In particular, don't switch on
+		 * MSAA just by selecting a neutral display ramp. */
+		if (gl_gamma_level.value != 1 || gl_contrast_level.value != 1 ||
+		    gl_overbright_level.value > 10 || (gl_bloom.integer && gl_bloom_alpha.value > 0))
+			return true;
+	}
+	else
+	{
+		if (v_gamma.value != 1.0f || PP_Contrast () != 1.0f)
+			return true;
+		if (r_waterwarp.value > 0)
+			return true;
+	}
 	if (r_scale.value < 1.0f)
 		return true;
 	if (r_softemu.value > 0)
 		return true;
 	if (gl_fxaa.value > 0)
-		return true;
-	if (r_waterwarp.value > 0)
 		return true;
 	if (Cvar_VariableValue("r_motionblur") > 0)
 		return true;
@@ -622,7 +651,8 @@ static qboolean	pp_rebuild_pending;
 
 static void PP_FormatChanged (cvar_t *var)
 {
-	(void) var;
+	if ((var == &gl_bloom && !r_js_display.integer) || (var == &r_bloom && r_js_display.integer))
+		return;
 	pp_rebuild_pending = true;
 }
 
@@ -724,29 +754,15 @@ static qboolean PP_CreateNativeFBO (int width, int height)
 static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, GLuint depth_stencil_tex, int samples);
 static void OIT_DeleteFBO (void);
 
-/* Forward declaration — bloom pyramid FBOs */
-static qboolean PP_CreateBloomFBOs (int width, int height);
-
-static qboolean PP_CreateBloomFBOs (int width, int height)
+static qboolean PP_AllocateBloomTargets (int count, qboolean hdr)
 {
-	GLenum color_fmt, color_type, status;
+	GLenum color_fmt = hdr ? GL_RGBA16F : GL_RGBA8;
+	GLenum color_type = hdr ? GL_FLOAT : GL_UNSIGNED_BYTE;
+	GLenum status;
 	int i;
 
-	/* Delete first so a runtime r_bloom 0 actually releases the pyramid
-	 * rather than leaving it allocated but unused.  uhexen2-3p6p. */
-	PP_DeleteBloomFBOs();
-
-	if (!PP_BloomOn ())
-		return true;	/* bloom disabled, skip allocation */
-
-	color_fmt = PP_HDRActive() ? GL_RGBA16F : GL_RGBA8;
-	color_type = PP_HDRActive() ? GL_FLOAT : GL_UNSIGNED_BYTE;
-
-	for (i = 0; i < BLOOM_LEVELS; i++)
+	for (i = 0; i < count; i++)
 	{
-		bloom_w[i] = (width >> (i + 1)) > 1 ? (width >> (i + 1)) : 1;		/* /2, /4, /8, /16 */
-		bloom_h[i] = (height >> (i + 1)) > 1 ? (height >> (i + 1)) : 1;
-
 		/* Bloom texture */
 		R_GenTextures(1, &bloom_tex[i]);
 		R_BindTextureForEdit (GL_TEXTURE_2D, bloom_tex[i]);
@@ -775,6 +791,21 @@ static qboolean PP_CreateBloomFBOs (int width, int height)
 	}
 
 	return true;
+}
+
+static qboolean PP_CreateBloomFBOs (int width, int height)
+{
+	int i;
+
+	PP_DeleteBloomFBOs ();
+	if (!PP_BloomOn ())
+		return true;
+	for (i = 0; i < BLOOM_LEVELS; i++)
+	{
+		bloom_w[i] = (width >> (i + 1)) > 1 ? (width >> (i + 1)) : 1;
+		bloom_h[i] = (height >> (i + 1)) > 1 ? (height >> (i + 1)) : 1;
+	}
+	return PP_AllocateBloomTargets (BLOOM_LEVELS, PP_HDRActive ());
 }
 
 static void PP_DeleteDofFBOs (void)
@@ -1104,7 +1135,7 @@ static void PP_BindUniformBlock (GLuint prog, const char *block, GLuint binding,
  * the USE_GLES arm), and bloom runs on both tiers.  Through the ring, the ES
  * build read BloomParams as zeros -- threshold 0 and a zero step -- and
  * bloomed every pixel, while the desktop build stayed pixel-identical.  So
- * the bloom passes own one 16-byte buffer, the way gl_ssao.c owns ss_ubo.  A
+ * the bloom passes own one buffer, the way gl_ssao.c owns ss_ubo.  A
  * glBufferSubData between draws is ordered against the earlier draws by GL
  * itself, so seven of them a frame are correct on every driver. */
 static GLuint	bloom_ubo;
@@ -1113,12 +1144,12 @@ static GLuint	bloom_ubo;
  * blocks (#340 P4e). */
 static bloom_params_t	bloom_params;
 
-static void PP_PushBloomParams (float rcp_w, float rcp_h, float threshold)
+static void PP_PushBloomParams (float rcp_w, float rcp_h, float threshold, float diamond)
 {
 	bloom_params.p[0] = rcp_w;
 	bloom_params.p[1] = rcp_h;
 	bloom_params.p[2] = threshold;
-	bloom_params.p[3] = 0.0f;
+	bloom_params.p[3] = diamond;
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 	{
@@ -2716,6 +2747,9 @@ void OIT_EndTranslucency (GLuint scene_fbo)
 
 qboolean OIT_Active (void)
 {
+	/* The cube target has its own depth, not the scene's OIT attachments. */
+	if (r_envmap)
+		return false;
 	/* map_checks suppresses the pass without tearing the pipeline down, so
 	 * the mapper sees unordered translucency the way a plain blend gives it
 	 * and toggling the mode back off restores OIT with no vid_restart.
@@ -2781,6 +2815,8 @@ void GL_SoftDepth_Capture (void)
 	qboolean	packed;
 
 	soft_depth_valid = false;
+	if (r_envmap)
+		return;
 
 	if (!r_softparticles.integer || !glBlitFramebuffer_fp || w <= 0 || h <= 0)
 		return;
@@ -2903,6 +2939,18 @@ void GL_PostProcess_Init (void)
 	Cvar_RegisterVariable(&r_bloom);
 	Cvar_RegisterVariable(&r_bloom_intensity);
 	Cvar_RegisterVariable(&r_bloom_threshold);
+	Cvar_RegisterVariable(&r_js_display);
+	Cvar_RegisterVariable(&gl_gamma_level);
+	Cvar_RegisterVariable(&gl_contrast_level);
+	Cvar_RegisterVariable(&gl_overbright_level);
+	Cvar_RegisterVariable(&gl_bloom);
+	Cvar_RegisterVariable(&gl_bloom_alpha);
+	Cvar_RegisterVariable(&gl_bloom_intensity);
+	Cvar_RegisterVariable(&gl_bloom_darken);
+	Cvar_RegisterVariable(&gl_bloom_diamond_size);
+	Cvar_RegisterVariable(&gl_bloom_sample_size);
+	Cvar_RegisterVariable(&gl_bloom_fast_sample);
+	Cvar_RegisterVariable(&waterscreendeform);
 	Cvar_RegisterVariable(&r_dof);
 	Cvar_RegisterVariable(&r_dof_focus);
 	Cvar_RegisterVariable(&r_dof_range);
@@ -2913,6 +2961,8 @@ void GL_PostProcess_Init (void)
 
 	Cvar_SetCallback(&r_hdr, PP_FormatChanged);
 	Cvar_SetCallback(&r_bloom, PP_FormatChanged);
+	Cvar_SetCallback(&r_js_display, PP_FormatChanged);
+	Cvar_SetCallback(&gl_bloom, PP_FormatChanged);
 	Cvar_SetCallback(&r_dof, PP_DofChanged);
 	Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
 #ifndef USE_GLES
@@ -3146,6 +3196,7 @@ void GL_PostProcess_BeginFrame (void)
 
 	pp_active = false;
 	pp_native_active = false;
+	pp_js_display = r_js_display.integer != 0;
 
 	if (!PP_NeedsPostProcess())
 		return;
@@ -3235,6 +3286,7 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	pp_params.p0[0] = 1.0f;			/* gamma */
 	pp_params.p0[1] = 1.0f;			/* contrast */
 	pp_params.p3[1] = 0.0f;			/* hdr_exposure */
+	pp_params.p3[3] = 0.0f;			/* js_overbright */
 	pp_params.i0[0] = 0;			/* softemu */
 	pp_params.p0[2] = 0.0f;			/* dither */
 	pp_params.p1[3] = 0.0f;			/* fxaa_on */
@@ -3401,12 +3453,98 @@ static qboolean PP_DofPass (void)
 	return true;
 }
 
+static float PP_WaterWarp (void)
+{
+	extern mleaf_t *r_viewleaf;
+	if (!pp_js_display && r_waterwarp.value &&
+	    ((r_viewleaf && r_viewleaf->contents <= CONTENTS_WATER) || cl.time < pp_waterwarp_preview_end))
+		return r_waterwarp.value;
+	return 0.0f;
+}
+
+/* jsHexen2 1.21.01: downsample just the view, screen-blend shifted
+ * copies of the darkened image, then add it back before drawing the HUD.
+ * Run after the resolve/upscale so neither MSAA nor r_scale changes the
+ * size of the halo. The native pyramid is not used in this profile. */
+static void PP_DiamondBloom (void)
+{
+	const vrect_t *v = &r_refdef.vrect;
+	int w, h, kernel;
+	float size = gl_bloom_diamond_size.value;
+	float alpha = fminf (1.0f, gl_bloom_alpha.value);
+	qboolean stepped;
+
+	if (!gl_bloom.integer || alpha <= 0 || !bloom_bright_prog || !bloom_down_prog || !bloom_up_prog ||
+	    v->width <= 0 || v->height <= 0)
+		return;
+
+	JS_BloomSize (gl_bloom_sample_size.value, pp_native_w, pp_native_h, v->width, v->height, &w, &h);
+	if (w != bloom_w[0] || h != bloom_h[0])
+	{
+		PP_DeleteBloomFBOs ();
+		bloom_w[0] = bloom_w[1] = w;
+		bloom_h[0] = bloom_h[1] = h;
+		if (!PP_AllocateBloomTargets (2, false))
+		{
+			/* Don't retry a failed size every frame. */
+			bloom_w[0] = w;
+			bloom_h[0] = h;
+			R_BindFramebuffer (GL_FRAMEBUFFER, pp_native_fbo);
+			return;
+		}
+	}
+	if (!bloom_fbo[0])
+		return;
+
+	R_SetDepthTest (false);
+	R_SetCull (false);
+	R_SetBlend (false);
+	R_BindVertexArray (bloom_dummy_vao);
+	R_SetViewport (0, 0, w, h);
+	R_BindFramebuffer (GL_FRAMEBUFFER, bloom_fbo[0]);
+	R_UseProgram (bloom_bright_prog);
+	R_BindTextureSlot (0, pp_native_color_tex);
+	R_ProgramSamplerUnit (bloom_bright_prog, bloom_bright_loc_scene, "u_scene", 0);
+	bloom_params.view[0] = v->x / (float)vid.width;
+	bloom_params.view[1] = (vid.height - v->y - v->height) / (float)vid.height;
+	bloom_params.view[2] = v->width / (float)vid.width;
+	bloom_params.view[3] = v->height / (float)vid.height;
+	stepped = !gl_bloom_fast_sample.integer && pp_native_w > 2 * w;
+	PP_PushBloomParams (1.0f / w, 1.0f / h, ceilf (fminf (10, fmaxf (0, gl_bloom_darken.value))),
+			    stepped ? 2.0f : 1.0f);
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+
+	kernel = size > 7 || size <= 3 ? 8 : size > 5 ? 6 : 4;
+	R_BindFramebuffer (GL_FRAMEBUFFER, bloom_fbo[1]);
+	R_UseProgram (bloom_down_prog);
+	R_BindTextureSlot (0, bloom_tex[0]);
+	R_ProgramSamplerUnit (bloom_down_prog, bloom_down_loc_scene, "u_scene", 0);
+	PP_PushBloomParams (0, 0, fminf (2, fmaxf (0, gl_bloom_intensity.value)), kernel);
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+
+	R_BindFramebuffer (GL_FRAMEBUFFER, pp_native_fbo);
+	R_SetViewport (v->x * pp_native_w / vid.width, (vid.height - v->y - v->height) * pp_native_h / vid.height,
+		       v->width * pp_native_w / vid.width, v->height * pp_native_h / vid.height);
+	R_UseProgram (bloom_up_prog);
+	R_BindTextureSlot (0, bloom_tex[1]);
+	R_ProgramSamplerUnit (bloom_up_prog, bloom_up_loc_scene, "u_scene", 0);
+	PP_PushBloomParams (0, 0, alpha, 1.0f);
+	R_SetBlend (true);
+	R_SetBlendFunc (GL_ONE, GL_ONE);
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+	R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	R_SetBlend (false);
+	R_BindVertexArray (0);
+	R_UseProgram (0);
+	R_SetViewport (0, 0, pp_native_w, pp_native_h);
+	R_SetDepthTest (true);
+}
+
 void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
 	qboolean dof_done;
-	extern mleaf_t *r_viewleaf;
 
 	if (!pp_active)
 		return;
@@ -3420,11 +3558,7 @@ void GL_PostProcess_End3D (void)
 		int w = pp_saved_glwidth;
 		int h = pp_saved_glheight;
 
-		warp = 0.0f;
-		if (r_waterwarp.value && r_viewleaf && r_viewleaf->contents <= CONTENTS_WATER)
-			warp = r_waterwarp.value;
-		else if (cl.time < pp_waterwarp_preview_end)
-			warp = r_waterwarp.value;	/* show preview even if not in water */
+		warp = PP_WaterWarp ();
 		blur = Cvar_VariableValue("r_motionblur");
 
 		if (warp > 0.0f || blur > 0.0f)
@@ -3500,11 +3634,7 @@ void GL_PostProcess_End3D (void)
 	R_SetViewport(0, 0, native_w, native_h);
 
 	/* Compute 3D-only effect strengths */
-	warp = 0.0f;
-	if (r_waterwarp.value && r_viewleaf && r_viewleaf->contents <= CONTENTS_WATER)
-		warp = r_waterwarp.value;
-	else if (cl.time < pp_waterwarp_preview_end)
-		warp = r_waterwarp.value;	/* show preview even if not in water */
+	warp = PP_WaterWarp ();
 	blur = Cvar_VariableValue("r_motionblur");
 	scale = r_scale.value;
 	if (scale < 0.25f) scale = 0.25f;
@@ -3527,6 +3657,9 @@ void GL_PostProcess_End3D (void)
 				   GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		R_BindFramebuffer(GL_FRAMEBUFFER, pp_native_fbo);
 	}
+
+	if (pp_js_display)
+		PP_DiamondBloom ();
 
 	/* pp_native_fbo is now bound; 2D draws will composite on top of the 3D scene.
 	 * EndFrame will read pp_native_color_tex and apply gamma/contrast/FXAA only. */
@@ -3624,7 +3757,7 @@ void GL_PostProcess_EndFrame (void)
 		R_UseProgram (bloom_bright_prog);
 		R_BindTextureSlot (0, bloom_src);
 		R_ProgramSamplerUnit(bloom_bright_prog, bloom_bright_loc_scene, "u_scene", 0);
-		PP_PushBloomParams(1.0f / bloom_src_w, 1.0f / bloom_src_h, r_bloom_threshold.value);
+		PP_PushBloomParams(1.0f / bloom_src_w, 1.0f / bloom_src_h, r_bloom_threshold.value, 0);
 		R_DrawArrays(GL_TRIANGLES, 0, 3);
 
 		/* Downsample chain: level 0 → 1 → 2 → 3 */
@@ -3635,7 +3768,7 @@ void GL_PostProcess_EndFrame (void)
 			R_UseProgram (bloom_down_prog);
 			R_BindTextureSlot (0, bloom_tex[i-1]);
 			R_ProgramSamplerUnit(bloom_down_prog, bloom_down_loc_scene, "u_scene", 0);
-			PP_PushBloomParams(1.0f / bloom_w[i-1], 1.0f / bloom_h[i-1], 0.0f);
+			PP_PushBloomParams(1.0f / bloom_w[i-1], 1.0f / bloom_h[i-1], 0.0f, 0);
 			R_DrawArrays(GL_TRIANGLES, 0, 3);
 		}
 
@@ -3654,7 +3787,7 @@ void GL_PostProcess_EndFrame (void)
 			R_UseProgram (bloom_up_prog);
 			R_BindTextureSlot (0, bloom_tex[i + 1]);
 			R_ProgramSamplerUnit(bloom_up_prog, bloom_up_loc_scene, "u_scene", 0);
-			PP_PushBloomParams(1.0f / bloom_w[i+1], 1.0f / bloom_h[i+1], 0.0f);
+			PP_PushBloomParams(1.0f / bloom_w[i+1], 1.0f / bloom_h[i+1], 0.0f, 0);
 			R_DrawArrays(GL_TRIANGLES, 0, 3);
 		}
 		/* Back to the resting pair every other additive pass restores:
@@ -3714,8 +3847,18 @@ apply_shader:
 	/* activate shader and set all uniforms before drawing */
 	R_UseProgram (pp_program);
 	/* the PpVert MVP is taken from the current matrices in PP_PushParams */
-	pp_params.p0[0] = v_gamma.value;	/* gamma */
-	pp_params.p0[1] = PP_Contrast ();	/* contrast */
+	if (pp_js_display)
+	{
+		pp_params.p0[0] = fminf (2, fmaxf (0.5f, gl_gamma_level.value));	/* gamma */
+		pp_params.p0[1] = fminf (2, fmaxf (0.5f, gl_contrast_level.value));	/* contrast */
+		pp_params.p3[3] = fminf (40, fmaxf (10, gl_overbright_level.value)) * 0.1f;	/* js_overbright */
+	}
+	else
+	{
+		pp_params.p0[0] = v_gamma.value;	/* gamma */
+		pp_params.p0[1] = PP_Contrast ();	/* contrast */
+		pp_params.p3[3] = 0.0f;			/* js_overbright */
+	}
 	pp_params.p3[1] = PP_HDRActive() ? r_hdr_exposure.value : 0.0f;	/* hdr_exposure */
 
 	/* softemu uniforms */
@@ -3742,19 +3885,7 @@ apply_shader:
 
 	/* Warp and blur: already baked into pp_native_color_tex when pp_native_active.
 	 * Apply here only for the copyback fallback path (pp_native_active=false). */
-	{
-		float warp = 0;
-		if (!pp_native_active)
-		{
-			extern mleaf_t *r_viewleaf;
-			if (r_waterwarp.value && r_viewleaf &&
-			    r_viewleaf->contents <= CONTENTS_WATER)
-				warp = r_waterwarp.value;
-			else if (cl.time < pp_waterwarp_preview_end)
-				warp = r_waterwarp.value;	/* show preview even if not in water */
-		}
-		pp_params.p1[1] = warp;		/* waterwarp */
-	}
+	pp_params.p1[1] = pp_native_active ? 0.0f : PP_WaterWarp ();	/* waterwarp */
 	pp_params.p1[2] = PP_Time ();				/* time */
 	pp_params.p1[3] = Cvar_VariableValue("gl_fxaa");	/* fxaa_on */
 	pp_params.p2[0] = 1.0f / glwidth;			/* rcpFrame */

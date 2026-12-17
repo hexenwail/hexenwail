@@ -30,6 +30,7 @@
 #include "gl_vbo.h"
 #include "gl_matrix.h"
 #include "gl_postprocess.h"
+#include "gl_display_math.h"
 #include "texteff.h"	/* TextEff_ChromeUV (#809) */
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
 #include "mdl_warp_math.h"
@@ -44,8 +45,7 @@
 /* gl_fog.c */
 void Fog_SetupFrame (void);
 void Fog_EnableGFog (void);
-float Fog_GetDensity (void);
-float *Fog_GetColor (void);
+float Fog_GlowVisibility (float distance, const vec3_t offset);
 void Fog_DisableGFog (void);
 void Fog_StartAdditive (void);
 void Fog_StopAdditive (void);
@@ -205,6 +205,8 @@ cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
 cvar_t	r_brush_alpha = {"r_brush_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	r_model_alpha = {"r_model_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	r_fx_alpha = {"r_fx_alpha", "-1", CVAR_ARCHIVE};
+cvar_t	gl_spritealpha = {"gl_spritealpha", "-1", CVAR_ARCHIVE};
+cvar_t	r_force_liquid_transparency = {"r_force_liquid_transparency", "0", CVAR_ARCHIVE};
 /* Lightmapped liquid surfaces.  Ironwail default and value set (CVAR_NONE, 1
  * = on).  A map only has lit water if it was compiled with it, so on a vanilla
  * Hexen II map this switch reaches nothing: Mod_SetDrawingFlags leaves every
@@ -256,6 +258,9 @@ cvar_t	r_lerpmodels = {"r_lerpmodels", "0", CVAR_ARCHIVE};	/* smooth model anima
  * High-quality mod weapons with denser pose sets benefit from lerp and
  * can opt in. */
 cvar_t	r_lerp_viewmodel = {"r_lerp_viewmodel", "0", CVAR_ARCHIVE};
+cvar_t	r_lerp_fixed = {"r_lerp_fixed", "0", CVAR_ARCHIVE};
+cvar_t	r_lerp_muzzle = {"r_lerp_muzzle", "0", CVAR_ARCHIVE};
+cvar_t	r_lerp_model_light = {"r_lerp_model_light", "0", CVAR_ARCHIVE};
 /* When 1 (default), world-model lerp uses a halved effective duration so
  * the blend completes by the midpoint of the inter-pose interval — the
  * eye then reads a crisp target pose for the remainder.  Matches the
@@ -1190,6 +1195,28 @@ static mspriteframe_t *R_SpriteAxes (entity_t *e, spritedesc_t *desc)
 	return frame;
 }
 
+/* jsHexen2 blends even unflagged sprites, using the indexed texture's
+ * alpha (normally GL_REPLACE, not another multiplication by r_fx_alpha).
+ * Apply the byte at draw time instead: tex.a still masks both hole indices,
+ * and a slider change needs neither a reload nor a second texture. */
+static float R_SpriteAlpha (const entity_t *e, const mspriteframe_t *frame)
+{
+	qboolean translucent = (e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT);
+
+	if (e->alpha != ENTALPHA_DEFAULT)
+		return ENTALPHA_DECODE(e->alpha);
+	if (translucent && r_fx_alpha.value >= 0)
+		return R_TranslucentAlpha(r_fx_alpha.value);
+	if (frame->indexed && gl_spritealpha.value >= 0)
+	{
+		/* jsHexen2's separate transparent-frame uploader uses a fixed byte. */
+		if (e->model->flags & EF_TRANSPARENT)
+			return 127.0f / 255.0f;
+		return gl_spritealpha.value >= 255 ? 1.0f : (int)gl_spritealpha.value / 255.0f;
+	}
+	return translucent ? R_TranslucentAlpha(r_fx_alpha.value) : 1.0f;
+}
+
 static void R_DrawSpriteModel (entity_t *e)
 {
 	vec3_t		point;
@@ -1197,17 +1224,13 @@ static void R_DrawSpriteModel (entity_t *e)
 	spritedesc_t	r_spritedesc;
 	float		soft_inv = 0.0f, soft_za = 0.0f, soft_zb = 0.0f;
 	qboolean	soft_active;
-	float		sprite_alpha = 1.0f;
-
-	if (e->alpha != ENTALPHA_DEFAULT)
-		sprite_alpha = ENTALPHA_DECODE(e->alpha);
-	else if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))
-		sprite_alpha = R_TranslucentAlpha(r_fx_alpha.value);
-	if (sprite_alpha <= 0.0f)
-		return;
+	float		sprite_alpha;
 
 	frame = R_SpriteAxes (e, &r_spritedesc);
 	if (!frame)
+		return;
+	sprite_alpha = R_SpriteAlpha (e, frame);
+	if (sprite_alpha <= 0.0f)
 		return;
 
 	soft_active = R_SoftParticleParams (&soft_inv, &soft_za, &soft_zb);
@@ -1221,11 +1244,9 @@ static void R_DrawSpriteModel (entity_t *e)
 	 * A soft-particle sprite also needs blend on even when it is nominally
 	 * opaque: the fade lands in fragColor.a, and with blending off that
 	 * alpha reaches the framebuffer without ever modulating anything.
-	 * Harmless for a sprite that isn't near geometry — .spr texels are
-	 * fully opaque or fully cut out, so the fade is the only thing that can
-	 * put an intermediate alpha there.  uhexen2-mf9u. */
+	 * uhexen2-mf9u. */
 	if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT) ||
-	    (e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha)) || soft_active)
+	    sprite_alpha < 1.0f || soft_active || (frame->indexed && gl_spritealpha.value >= 0))
 	{
 		R_SetBlend (true);
 		if (!OIT_InPass())
@@ -1256,6 +1277,8 @@ static void R_DrawSpriteModel (entity_t *e)
 		 * draw leaks through to this immediate-mode batch and turns
 		 * translucent sprites (tele shimmer, smoke, splash) opaque. */
 		GL_SetForceOpaqueAlpha (0.0f);
+		if (frame->indexed && gl_spritealpha.value >= 0)
+			GL_SetAlphaThreshold (0.01f * sprite_alpha);
 	}
 
 	GL_ImmTexCoord2f (0, 1);
@@ -1328,8 +1351,36 @@ float	r_avertexnormal_dots[SHADEDOT_QUANT][256] =
 #include "anorm_dots.h"
 };
 
-static float	*shadedots = r_avertexnormal_dots[0];
-static int	shadedot_row_index;	/* row index for GPU path (0-15) */
+/* MDL uses the instance's otherwise unused MD3 yaw field for the fraction
+ * between shadedot rows, plus one (zero keeps the native, stepped lookup).
+ * The same packed value drives the streaming path, including GLES. */
+static int R_AliasShadeRow (const entity_t *e)
+{
+	if (r_lerp_model_light.integer && !r_fullbright.integer)
+	{
+		int angle = (int)floorf ((e->angles[1] + e->angles[0]) * (65536.0f / 360.0f) + 0.5f) & 65535;
+		int step = 65536 / SHADEDOT_QUANT;
+		return (angle / step) | (((angle % step) + 1) << ALIAS_INST_YAW_SHIFT);
+	}
+	return ((int)(e->angles[1] * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1);
+}
+
+static float R_AliasShadeDot (int packed, int normal, int previous, float blend)
+{
+	int row = packed & ALIAS_INST_SHADEDOT_ROW_MASK;
+	int fraction = packed >> ALIAS_INST_YAW_SHIFT;
+	const float *dots = r_avertexnormal_dots[row];
+	float l = dots[normal];
+	if (fraction)
+	{
+		const float *next = r_avertexnormal_dots[(row + 1) & (SHADEDOT_QUANT - 1)];
+		float a = dots[previous] + blend * (l - dots[previous]);
+		float b = next[previous] + blend * (next[normal] - next[previous]);
+		l = a + (fraction - 1) * (SHADEDOT_QUANT / 65536.0f) * (b - a);
+	}
+	return l;
+}
+
 static vec3_t	shadevector;
 
 /*
@@ -1447,8 +1498,32 @@ reads, is computed before this and is unchanged.  The entity's colorshade
 tint still applies downstream: it is the entity's colour, not its light.
 =================
 */
-static void R_AliasFinishLight (void)
+static void R_AliasFinishLight (entity_t *e, qboolean sampled)
 {
+	/* Half the new sample, half this entity's last displayed RGB. Do not
+	 * average again for a mirror or a second draw in the same host frame.
+	 * Discontinuities seed at the new colour, never black or an old slot.
+	 * Authored brightness, emissive redraws and cl.light_level stay exact. */
+	if (r_lerp_model_light.integer && sampled && !r_fullbright.integer)
+	{
+		unsigned int frame = host_framecount;
+		if (e->lightmodel == e->model && !(e->lerpflags & LERP_RESETANIM))
+		{
+			if (e->lightframe == frame)
+				VectorCopy (e->light_history, lightcolor);
+			else if (e->lightframe == frame - 1)
+			{
+				for (int i = 0; i < 3; i++)
+					lightcolor[i] = (lightcolor[i] + e->light_history[i]) * 0.5f;
+			}
+		}
+		VectorCopy (lightcolor, e->light_history);
+		e->lightmodel = e->model;
+		e->lightframe = frame;
+	}
+	else
+		e->lightmodel = NULL;
+
 	if (r_fullbright.integer)
 	{
 		lightcolor[0] = lightcolor[1] = lightcolor[2] = 1.0f;
@@ -1922,6 +1997,7 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 	float		r, g, b;
 	byte		ColorShade;
 	qboolean	do_lerp;
+	int		shade_row;
 
 	/* Skeletal meshes carry no GL command list (commands == 0) and store
 	 * iqmvert_t, not trivertx_t — walking them here would treat the header
@@ -1943,6 +2019,7 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 	}
 
 	lastposenum = posenum;
+	shade_row = R_AliasShadeRow (e);
 
 	verts = (trivertx_t *)((byte *)paliashdr + paliashdr->posedata);
 	verts += posenum * paliashdr->poseverts;
@@ -2021,7 +2098,8 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 			}
 			else
 			{
-				l = shadedots[verts->lightnormalindex];
+				l = R_AliasShadeDot (shade_row, verts->lightnormalindex,
+						do_lerp ? verts_prev->lightnormalindex : verts->lightnormalindex, lerpfrac);
 				tmp_color[vi][0] = l * lightcolor[0] * r;
 				tmp_color[vi][1] = l * lightcolor[1] * g;
 				tmp_color[vi][2] = l * lightcolor[2] * b;
@@ -2264,6 +2342,33 @@ static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum,
 }
 
 
+/* HW's svc_muzzleflash is a pulse. EF_MUZZLEFLASH can be held for
+ * multiple renders of the same update; only its leading edge is a shot. */
+void R_AliasMuzzleFlash (int entitynum, qboolean event)
+{
+	entity_t *e = &cl_entities[entitynum];
+	if (!event)
+	{
+		if (!(e->effects & EF_MUZZLEFLASH))
+		{
+			e->lerpflags &= ~LERP_FLASH_HELD;
+			return;
+		}
+		if ((e->lerpflags & LERP_FLASH_HELD) && !e->forcelink)
+			return;
+		e->lerpflags |= LERP_FLASH_HELD;
+	}
+	if (!r_lerp_muzzle.integer || !r_lerpmodels.integer)
+		return;
+	if (entitynum == cl.viewentity)
+	{
+		if (!r_lerp_viewmodel.integer)
+			return;
+		e = &cl.viewent;
+	}
+	e->lerpflags |= LERP_MUZZLE;
+}
+
 /*
 =================
 R_AliasResolveLerp
@@ -2271,8 +2376,7 @@ R_AliasResolveLerp
 Ironwail-style pose-driven animation lerp.  Tracks currentpose and
 previouspose as actual pose indices and starts a new lerp whenever
 the pose changes — works for both single-pose-per-frame anims and
-multi-pose group cycles without needing a server-side LERP_FINISH
-protocol bit.
+multi-pose group cycles. Explicit wire deadlines apply only to single poses.
 
 Outputs:
   *out_pose1 -- previous pose index (blend from)
@@ -2354,15 +2458,26 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 	double stale_threshold = 2.0 * (double)e->lerptime;
 	if (stale_threshold < 0.1)
 		stale_threshold = 0.1;
-	if ((e->lerpflags & LERP_RESETANIM) ||
+	if (numposes == 1 && (e->lerpflags & LERP_FINISH) && e->lerpfinish - e->lerpstart > stale_threshold)
+		stale_threshold = e->lerpfinish - e->lerpstart;
+	if ((e->lerpflags & (LERP_MUZZLE | LERP_RESETANIM2)) &&
+	    (!r_lerp_muzzle.integer || !r_lerpmodels.integer ||
+	     (e == &cl.viewent && !r_lerp_viewmodel.integer)))
+		e->lerpflags &= ~(LERP_MUZZLE | LERP_RESETANIM2);
+	if ((e->lerpflags & (LERP_RESETANIM | LERP_MUZZLE)) ||
 	    e->lerpstart == 0.0f ||
 	    cl.time - e->lerpstart > stale_threshold)
 	{
-		/* Kill any lerp in progress: snap to current pose. */
+		/* A flash snaps this pose and the next distinct pose. A normal
+		 * reset must not carry that second snap onto a different model. */
+		if (e->lerpflags & LERP_MUZZLE)
+			e->lerpflags |= LERP_RESETANIM2;
+		else if ((e->lerpflags & LERP_RESETANIM) || e->currentpose != posenum)
+			e->lerpflags &= ~LERP_RESETANIM2;
 		e->lerpstart    = (float)cl.time;
 		e->previouspose = posenum;
 		e->currentpose  = posenum;
-		e->lerpflags   &= ~LERP_RESETANIM;
+		e->lerpflags &= ~(LERP_RESETANIM | LERP_MUZZLE);
 		if (numposes == 1)
 			e->lerptime = 0.05f;	/* default until we measure */
 	}
@@ -2372,10 +2487,8 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 		 * "current") pose toward the new posenum. */
 		if (e->lerpflags & LERP_RESETANIM2)
 		{
-			/* Two-stage reset: skip lerp for one more pose change
-			 * (used by some spawn paths to avoid lerping from a
-			 * stale rest pose). */
-			e->lerpstart    = 0;
+			/* Anchor here even if the following render changes pose. */
+			e->lerpstart    = (float)cl.time;
 			e->previouspose = posenum;
 			e->currentpose  = posenum;
 			e->lerpflags   &= ~LERP_RESETANIM2;
@@ -2421,10 +2534,16 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 		 * and never land on a keyframe: a full blend reaches 1.0
 		 * only as the next pose replaces it (uhexen2-1bki; see
 		 * the cvar's comment). */
-		float effective_lerptime = (e == &cl.viewent || r_lerp_complete.integer)
-				? e->lerptime * 0.5f
-				: e->lerptime;
-		float blend = (float)(cl.time - e->lerpstart) / effective_lerptime;
+		/* The optional 50 ms is the full blend duration, not a new
+		 * measurement to halve. Keep tracking cadence for live toggles. */
+		float effective_lerptime = (numposes == 1 && r_lerp_fixed.integer)
+				? 0.05f
+				: (e == &cl.viewent || r_lerp_complete.integer)
+					? e->lerptime * 0.5f
+					: e->lerptime;
+		float blend = (numposes == 1 && (e->lerpflags & LERP_FINISH))
+				? R_DeadlineBlend (cl.time, e->lerpstart, e->lerpfinish)
+				: (float)(cl.time - e->lerpstart) / effective_lerptime;
 		if (blend < 0.0f) blend = 0.0f;
 		else if (blend > 1.0f) blend = 1.0f;
 
@@ -2508,15 +2627,13 @@ static void AliasModelGetLightInfo (entity_t *e)
 ===============
 R_CausticsIntensity
 
-Shader intensity for the caustics overlay, or 0 when it must not apply.
-Single source of truth for the world (uhexen2-6bfm) and alias (uhexen2-0gn3)
-paths — the two must agree, or a model and the floor under it disagree about
-whether the scene is underwater.
+Camera-based caustics for models and the native world path. With projected
+frames only wetted BSP faces participate; absent frames keep this fallback.
 ===============
 */
 static float R_CausticsIntensity (void)
 {
-	if (!r_caustics.integer)
+	if (!r_caustics.integer || r_surface_caustics)
 		return 0.0f;
 	if (!r_viewleaf || r_viewleaf->contents != CONTENTS_WATER)
 		return 0.0f;
@@ -2845,6 +2962,7 @@ static void R_DrawAliasModel (entity_t *e)
 	int		mls;
 	float		mdl_t[3], mdl_s[3];	/* model translate/scale, replayed for the caustics matrix (uhexen2-0gn3) */
 	float		caustics = R_CausticsIntensity();
+	qboolean	sampled = false;
 	/* uhexen2-fc1c: the viewmodel is the one alias entity that keeps
 	 * writing depth when it draws blended.  It does NOT ignore its
 	 * model's translucency flags -- that was uhexen2-ac4c, reverted; see
@@ -2910,8 +3028,11 @@ static void R_DrawAliasModel (entity_t *e)
 		shadelight =
 				d_lightstylevalue[24+mls]/2;
 	}
-	else if (e != &cl.viewent)	// R_DrawViewModel() already does viewmodel lighting.
+	else if (viewmodel)
+		sampled = true;	// R_DrawViewModel already sampled it.
+	else
 	{
+		sampled = true;
 		if (!r_shadows.integer)
 			AliasModelGetLightInfo (e);
 
@@ -3013,9 +3134,7 @@ static void R_DrawAliasModel (entity_t *e)
 		}
 	}
 
-	shadedot_row_index = ((int)(e->angles[1] * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1);
-	shadedots = r_avertexnormal_dots[shadedot_row_index];
-	R_AliasFinishLight ();
+	R_AliasFinishLight (e, sampled);
 
 	an = e->angles[1] / 180 * M_PI;
 	shadevector[0] = cos(-an);
@@ -3386,9 +3505,7 @@ static void R_DrawAliasModel (entity_t *e)
 		R_TextEff_SetAliasChrome (e);
 
 	/* Once per draw, and both passes draw this pair: the glow has to sit on
-	 * the blend the skin under it was drawn at.  A second resolve is also
-	 * only idempotent by luck -- were anything to set LERP_RESETANIM2, the
-	 * first call would leave lerpstart 0 and the second reset it.  #493. */
+	 * the blend the skin under it was drawn at. #493. */
 	R_AliasResolveLerp (e, paliashdr, &lerp_prevpose, &lerp_pose, &lerp_blend);
 
 	/* A skin with no opaque texels in it cannot occlude anything, and SoT
@@ -4181,6 +4298,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	vec3_t		mins, maxs;
 	int		mls, lnum, skinnum, anim;
 	int		pose, prevpose;
+	qboolean	sampled = false;
 	float		lerpfrac, add, entScale;
 	float		xyfact = 1.0, zfact = 1.0;
 	/* Switch fall-throughs below leave these uninitialized when
@@ -4297,6 +4415,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	}
 	else
 	{
+		sampled = true;
 		if (!r_shadows.integer)
 			AliasModelGetLightInfo(e);
 
@@ -4374,7 +4493,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 		}
 	}
 
-	R_AliasFinishLight ();
+	R_AliasFinishLight (e, sampled);
 
 	/* --- Build world matrix with scale/origin baked in --- */
 	/* Save current modelview (which is the VIEW matrix), load identity,
@@ -4504,7 +4623,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 
 	inst->pose0 = pose * gm->poseverts;	/* pre-multiply for direct SSBO indexing */
 	inst->pose1 = prevpose * gm->poseverts;
-	inst->shadedot_row = ((int)(e->angles[1] * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1);
+	inst->shadedot_row = gm->poseverttype == PV_MD3 ? 0 : R_AliasShadeRow (e);
 	/* Bit 8 rides along in the same int rather than widening the 80-byte
 	 * instance record, which salias_inst_vert's struct layout hardcodes.  The
 	 * row is 0..15, below the dlight bit, the glow mark (bit 9, set only by the
@@ -4516,9 +4635,8 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * MD3 shades by its real normal against R_DrawAliasModel's unquantized
 	 * shadevector (GL_DrawAliasFrameMD3), and rebuilding that vector from the
 	 * truncated 16-step row put a turned .md3 up to 22.5 degrees off its CPU
-	 * shading.
-	 * The trivertx arm keeps the row, as the CPU path's shadedots table
-	 * does.  GitHub #492. */
+	 * shading. MDL uses the same high bits for its row fraction. #492. */
+	if (gm->poseverttype == PV_MD3)
 	{
 		int yaw = (int)floorf(e->angles[1] * (65536.0f / 360.0f) + 0.5f);
 		inst->shadedot_row |= (int)((unsigned int)(yaw & 0xFFFF) << ALIAS_INST_YAW_SHIFT);
@@ -4731,7 +4849,7 @@ static void R_DrawAliasInstanced (void)
 	 * untouched zeros for the warp, the soft fade and the span cell, which a
 	 * shared block would have replaced with a water poly's (hazard 1).  Same
 	 * values the loose writes and those zeros gave. */
-	/* Use r_fog_density (pre-scaled by Fog_SetupFrame) not raw Fog_GetDensity() */
+	/* Fog_SetupFrame has already scaled the density for the shader. */
 	R_SetFog (r_fog_density, r_fog_color);
 	/* R_CollectAliasInstance filters out EF_HOLEY/EF_TRANSPARENT/translucent
 	 * entities, so every batch here is opaque. Use the inert 0.01 threshold
@@ -4968,8 +5086,7 @@ static void R_DrawAliasInstanced (void)
 			 * through GL_ImmEnd, which rewrites FragParams, so nothing
 			 * the main pass left there can be assumed to have survived.
 			 *
-			 * Use r_fog_density (pre-scaled by Fog_SetupFrame) not raw
-			 * Fog_GetDensity(). This pass blends GL_ONE,GL_ONE, so fog
+			 * This pass blends GL_ONE,GL_ONE, so fog
 			 * must fade to black — a non-black fog color would be ADDED
 			 * over the whole silhouette. See Fog_StartAdditive.  Put back
 			 * after the pass: FragParams' fog is every block program's. */
@@ -6020,6 +6137,7 @@ static void R_DrawGlow (entity_t *e, int entnum)
 
 		if (distance > radius)
 		{
+			float visibility = Fog_GlowVisibility (distance, vp2);
 			R_RecordGlow (e, entnum, radius, gsettings);
 			VectorNormalizeFast(vp2);
 			GL_PushMatrix();
@@ -6088,19 +6206,7 @@ static void R_DrawGlow (entity_t *e, int entnum)
 			if (!(glow_flags & XF_TORCH_GLOW) && gl_glow_intensity.value < 1.0f)
 				intensity *= gl_glow_intensity.value;
 
-			// Attenuate glow by fog so it doesn't shine through.
-			// EXP2 form (matches the shader path in gl_shader.c).
-			{
-				float fogdensity = Fog_GetDensity() / 64.0f;
-				if (fogdensity > 0)
-				{
-					float fogfac = fogdensity * distance;
-					float fogfactor = exp(-fogfac * fogfac);
-					if (fogfactor < 0) fogfactor = 0;
-					if (fogfactor > 1) fogfactor = 1;
-					intensity *= fogfactor;
-				}
-			}
+			intensity *= visibility;
 
 			GL_ImmBegin ();
 
@@ -6204,7 +6310,7 @@ static void R_DrawAllGlows (void)
  * weapon that is on screen. */
 static qboolean R_ViewModelVisible (void)
 {
-	return cl.viewent.model &&
+	return !r_envmap && cl.viewent.model &&
 	       cl.v.health > 0 &&
 	       !chase_active.integer &&
 //rjr	       !(cl.items & IT_INVISIBILITY) &&
@@ -6556,8 +6662,8 @@ static void R_SetupWorldFrame (void)
 	 * kept documenting: a translucent surface on the OIT twin rendering
 	 * uncausticked (uhexen2-uxpp) or flat (uhexen2-mfql) next to the opaque
 	 * one.
-	 *   caustics    R_CausticsIntensity is 0 unless the view leaf is
-	 *               CONTENTS_WATER and the cvar is on (uhexen2-6bfm).
+	 *   caustics    Either the view's intensity or a projected frame
+	 *               masked by each BSP face, independent of the camera.
 	 *   bicubic     r_lightmap_bicubic (uhexen2-b2f0).
 	 *   debug       r_fullbright whites out the lightmap sample, r_lightmap
 	 *               the diffuse one and the fullbright mask, so the two
@@ -6575,16 +6681,14 @@ static void R_SetupWorldFrame (void)
 	{
 		float	mat[3], se[4];
 
+		R_TextEff_SetupFrame (cl.time);
 		GL_MaterialParams (mat);
 		R_SoftEmuParams (se);
-		R_SetWorldFrame (R_CausticsIntensity(), (float)cl.time,
+		R_SetWorldFrame (r_surface_caustics ? r_caustics_intensity.value : R_CausticsIntensity(), (float)cl.time,
 				 r_lightmap_bicubic.integer ? 1.0f : 0.0f,
 				 r_fullbright.integer ? 1.0f : 0.0f,
 				 r_lightmap.integer ? 1.0f : 0.0f, mat, se);
 		R_SetWorldSpans (R_SpanCell (false));
-		/* The TextEff caustic frame and detail texture (#808), here
-		 * with the caustics they modify. */
-		R_TextEff_SetupFrame (cl.time);
 		/* Nothing bound on the way out, as when this block ended its
 		 * per-program uploads; tools/test_world_vert_block.py's flow pass
 		 * counts on it, since the cheat clamp above may run a cvar
@@ -6686,6 +6790,14 @@ static void R_SetupGL (void)
 		GLdouble zfar = gl_farclip.value;
 		if (zfar < 4096.0) zfar = 4096.0;
 		else if (zfar > 262144.0) zfar = 262144.0;
+		/* The submerged projection only narrows the view, so the normal
+		 * frustum remains conservative. Keep refdef intact for the next
+		 * frame (including paused views) and the HUD. */
+		if (r_js_display.integer && waterscreendeform.value > 0 &&
+		    (r_viewleaf->contents == CONTENTS_WATER || r_viewleaf->contents == CONTENTS_SLIME ||
+		     r_viewleaf->contents == CONTENTS_LAVA))
+			JS_DeformProjection (cl.time, waterscreendeform.value, r_refdef.fov_y,
+					     NEARCLIP, &xmax, &ymax);
 		GL_MatrixMode(GL_MAT_PROJECTION);
 		GL_LoadIdentity();
 		GL_Frustum(-xmax, xmax, -ymax, ymax, NEARCLIP, zfar);
@@ -6988,6 +7100,7 @@ static void R_Mirror (void)
 	VectorCopy (right, vright);
 	VectorCopy (up, vup);
 	r_viewleaf = viewleaf;
+	Fog_SetupFrame ();
 	cl.cshifts[CSHIFT_CONTENTS] = contents;
 	memcpy (v_blend, blend, sizeof(blend));
 

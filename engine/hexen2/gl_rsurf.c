@@ -825,7 +825,7 @@ static void DrawGLWaterPoly (glpoly_t *p)
 	{
 		GL_ImmTexCoord2f (v[3], v[4]);
 
-		if (r_waterwarp.integer && !GL_PostProcess_Active())
+		if (!r_js_display.integer && r_waterwarp.integer && !GL_PostProcess_Active())
 		{
 			float	wamt = 8 * R_WaterWarpAmount();
 			float	wt = realtime * R_WaterWarpSpeed();
@@ -864,7 +864,7 @@ static void DrawGLWaterPolyMTexLM (glpoly_t *p)
 		GL_ImmTexCoord2f (v[3], v[4]);
 		GL_ImmLMCoord2f (v[5], v[6]);
 
-		if (r_waterwarp.integer && !GL_PostProcess_Active())
+		if (!r_js_display.integer && r_waterwarp.integer && !GL_PostProcess_Active())
 		{
 			float	wamt = 8 * R_WaterWarpAmount();
 			float	wt = realtime * R_WaterWarpSpeed();
@@ -1352,10 +1352,14 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 	if (entity_translucent ||
 	    (e->drawflags & MLS_MASKIN) != MLS_NONE)
 	{
+		if (!entity_translucent)
+			R_TextEff_UnlitBrush (fa);
 		if (fa->flags & SURF_UNDERWATER)
 			DrawGLWaterPoly (fa->polys);
 		else
 			DrawGLPoly (fa->polys);
+		if (!entity_translucent)
+			R_TextEff_EndUnlitBrush ();
 	}
 	else
 	{
@@ -1503,10 +1507,12 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 		 * R_RenderBrushPoly for the full reasoning. uhexen2-mxkm. */
 		if ((e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT)
 		{
+			R_TextEff_UnlitBrush (fa);
 			if (fa->flags & SURF_UNDERWATER)
 				DrawGLWaterPoly (fa->polys);
 			else
 				DrawGLPoly (fa->polys);
+			R_TextEff_EndUnlitBrush ();
 		}
 		else
 		{
@@ -1636,6 +1642,108 @@ static float R_LiquidAlpha (const texture_t *t)
 	}
 }
 
+/* Only world liquids with known contents can opt in. Never replace an
+ * authored transparent surface, a per-liquid override or a brush entity's
+ * alpha. The original force switch leaves 40% opacity when brush blending
+ * is enabled; r_brush_alpha -1 follows the water slider here too. */
+static float R_ForcedLiquidAlpha (const texture_t *t)
+{
+	float a = r_wateralpha.value;
+
+	if (!r_force_liquid_transparency.integer || a >= 1.0f || !r_viewleaf->compressed_vis)
+		return 1.0f;
+	switch (t->content_class)
+	{
+	case CONTENTS_WATER:
+		if (t->translucent_turb)
+			return 1.0f;
+		break;
+	case CONTENTS_LAVA:
+		if (r_lavaalpha.value > 0)
+			return 1.0f;
+		break;
+	case CONTENTS_SLIME:
+		if (r_slimealpha.value > 0)
+			return 1.0f;
+		break;
+	default:
+		return 1.0f;
+	}
+	return R_TranslucentAlpha(r_brush_alpha.value) > 0 ? 0.4f + 0.6f * a : a;
+}
+
+/* Test this boundary, not just whether some water elsewhere on the map
+ * sees air. R_MarkLeaves stamps the current PVS before world traversal.
+ * Check every subdivision from both sides (BSP faces are convex); cache
+ * the result until the view leaf changes. Never expand the PVS. */
+static qboolean R_LiquidVisible (msurface_t *s)
+{
+	const glpoly_t *p;
+	int contents = s->texinfo->texture->content_class;
+
+	if (s->liquid_visframe == r_visframecount)
+		return true;
+	if (s->liquid_visframe == -r_visframecount)
+		return false;
+	s->liquid_visframe = -r_visframecount;
+	for (p = s->polys; p; p = p->next)
+	{
+		vec3_t center = {0, 0, 0}, point;
+		mleaf_t *front, *back;
+		int i;
+
+		if (p->numverts < 3)
+			continue;
+		for (i = 0; i < p->numverts; i++)
+			VectorAdd (center, p->verts[i], center);
+		VectorScale (center, 1.0f / p->numverts, center);
+		VectorMA (center, 0.125f, s->plane->normal, point);
+		front = Mod_PointInLeaf (point, cl.worldmodel);
+		VectorMA (center, -0.125f, s->plane->normal, point);
+		back = Mod_PointInLeaf (point, cl.worldmodel);
+		if (front->visframe != r_visframecount || back->visframe != r_visframecount)
+			return false;
+		if (!((front->contents == CONTENTS_EMPTY && back->contents == contents) ||
+		      (back->contents == CONTENTS_EMPTY && front->contents == contents)))
+			return false;
+	}
+	s->liquid_visframe = r_visframecount;
+	return true;
+}
+
+static void R_OpaqueWaterState (void)
+{
+	R_SetBlend (false);
+	R_SetDepthMask (true);
+	GL_SetForceOpaqueAlpha (1.0f);
+	GL_ImmColor4f (1,1,1,1);
+}
+
+/* A texture can span unrelated pools. Drain only the blocked faces into
+ * opaque depth, leaving a normal chain for both possible OIT passes. */
+static void R_DrawBlockedLiquids (texture_t *t)
+{
+	msurface_t **link = &t->texturechain;
+	qboolean bound = false;
+	while (*link)
+	{
+		msurface_t *s = *link;
+		if (R_LiquidVisible (s))
+		{
+			link = &s->texturechain;
+			continue;
+		}
+		if (!bound)
+		{
+			R_OpaqueWaterState ();
+			R_BindTextureSlot (0, t->gl_texturenum);
+			bound = true;
+		}
+		EmitWaterPolys (s);
+		*link = s->texturechain;
+	}
+}
+
 void R_DrawWaterSurfaces (int phase)
 {
 	int			i;
@@ -1707,6 +1815,17 @@ void R_DrawWaterSurfaces (int phase)
 			continue;
 
 		a = R_LiquidAlpha(t);
+		if (a >= 1.0f)
+		{
+			a = R_ForcedLiquidAlpha (t);
+			if (a < 1.0f && phase != WATER_PHASE_TRANSLUCENT)
+			{
+				R_DrawBlockedLiquids (t);
+				s = t->texturechain;
+				if (!s)
+					continue;
+			}
+		}
 		is_opaque = (a >= 1.0f);
 
 		/* Phase gate: opaque liquids draw BEFORE OIT_BeginTranslucency
@@ -1719,13 +1838,7 @@ void R_DrawWaterSurfaces (int phase)
 			continue;
 
 		if (is_opaque)
-		{
-			/* opaque liquid (e.g. lava): draw without blend */
-			R_SetBlend (false);
-			R_SetDepthMask (true);
-			GL_SetForceOpaqueAlpha (1.0f);
-			GL_ImmColor4f (1,1,1,1);
-		}
+			R_OpaqueWaterState ();
 		else
 		{
 			/* translucent liquid: draw with blend, no depth write.
@@ -2296,7 +2409,7 @@ static void DrawTextureChains_DrawDeferred (entity_t *e, msurface_t **deferred, 
 	extern qboolean GL_PostProcess_Active(void);
 	extern float r_fog_density;
 	extern float r_fog_color[3];
-	qboolean warp_active = (r_waterwarp.integer && !GL_PostProcess_Active());
+	qboolean warp_active = (!r_js_display.integer && r_waterwarp.integer && !GL_PostProcess_Active());
 	int d;
 
 	if (count <= 0)
@@ -3523,6 +3636,9 @@ typedef struct {
 	float	lm[2];		/* lightmap atlas coords */
 } worldvert_t;
 
+static void LM_SurfaceLightmapUV (const msurface_t *fa, const float *vec,
+				  float *s_out, float *t_out);
+
 void R_BuildWorldVBO (void)
 {
 	qmodel_t	*m = cl.worldmodel;
@@ -3615,30 +3731,7 @@ void R_BuildWorldVBO (void)
 			verts[v_pos].st[0] = s;
 			verts[v_pos].st[1] = t;
 
-			/* Compute lightmap texture coordinates */
-			s = DotProduct(vec, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3];
-			s -= surf->texturemins[0];
-			s += surf->light_s * 16;
-			s += 8;
-			s /= BLOCK_WIDTH * 16;
-
-			t = DotProduct(vec, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3];
-			t -= surf->texturemins[1];
-			t += surf->light_t * 16;
-			t += 8;
-			t /= BLOCK_HEIGHT * 16;
-
-			/* Remap page-local UV to atlas position (if atlas enabled) */
-			if (lm_atlas_enabled)
-			{
-				int col = surf->lightmaptexturenum % LM_ATLAS_COLS;
-				int row = surf->lightmaptexturenum / LM_ATLAS_COLS;
-				s = (col + s) / (float)LM_ATLAS_COLS;
-				t = (row + t) / (float)lm_atlas_rows;
-			}
-
-			verts[v_pos].lm[0] = s;
-			verts[v_pos].lm[1] = t;
+			LM_SurfaceLightmapUV (surf, vec, &verts[v_pos].lm[0], &verts[v_pos].lm[1]);
 			v_pos++;
 		}
 
@@ -4123,8 +4216,13 @@ static void LM_SurfaceLightmapUV (const msurface_t *fa, const float *vec,
 		t = (row + t) / (float)lm_atlas_rows;
 	}
 
-	*s_out = s;
-	*t_out = t;
+	/* Luxels are inset by half a texel and a gutter, so both coordinates
+	 * are positive. Carry two per-face bits in their signs. sworld_vert
+	 * restores the exact UV before interpolation. This works for mixed
+	 * batches (even wet and dry faces sharing one texture) without new
+	 * vertex storage or splitting draws. Liquids are not wet walls. */
+	*s_out = (fa->flags & SURF_UNDERWATER) && !(fa->flags & SURF_DRAWTURB) ? -s : s;
+	*t_out = TextEff_DetailMaterial (fa->texinfo->texture->texeff_class) ? t : -t;
 }
 
 

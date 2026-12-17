@@ -6,6 +6,10 @@
 #include "bloom.inc"
 
 void main() {
+    if (u_diamond > 0.0) {
+        fragColor = vec4(texture(u_scene, v_uv).rgb * u_bloomp.z, 0.0);
+        return;
+    }
     vec2 h = u_rcpframe;
     vec4 s = texture(u_scene, v_uv + vec2(-h.x, 0)) * 2.0
            + texture(u_scene, v_uv + vec2( h.x, 0)) * 2.0

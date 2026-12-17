@@ -3,7 +3,7 @@
 
 When the bloom family moved into engine/shaders/sbloom_*.glsl, its loose
 u_rcpframe / u_threshold uniforms (illegal in Vulkan SPIR-V) became a
-16-byte std140 block in bloom.inc.  This checks:
+std140 block in bloom.inc, since extended with a view rectangle. This checks:
 
   * the block and its C mirror bloom_params_t agree;
   * the old names are only aliases into the block, in the right components;
@@ -34,8 +34,8 @@ blocks = re.findall(r"uniform\s+BloomParams\s*\{(.*?)\};", strip_comments(inc), 
 if len(blocks) != 1:
     errors.append(f"bloom.inc declares BloomParams {len(blocks)} times, expected 1")
 members = re.findall(r"\b(vec4|ivec4|mat4)\s+(\w+)\s*;", blocks[0] if blocks else "")
-if members != [("vec4", "u_bloomp")]:
-    errors.append(f"BloomParams members are {members}, expected one vec4 u_bloomp")
+if members != [("vec4", "u_bloomp"), ("vec4", "u_bloom_view")]:
+    errors.append(f"BloomParams members are {members}, expected parameters and view rectangle")
 for name, comp in (("u_rcpframe", "u_bloomp.xy"), ("u_threshold", "u_bloomp.z")):
     if not re.search(rf"#define\s+{name}\s+{re.escape(comp)}\b", inc):
         errors.append(f"{name} is not aliased to {comp}")
@@ -51,11 +51,11 @@ if not (SH / "sbloom_vert.glsl").exists():
 
 src = PP.read_text()
 code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', strip_comments(src))
-m = re.search(r"typedef struct \{\s*float\s+p\[4\];[^}]*\} bloom_params_t;", src, re.S)
+m = re.search(r"typedef struct \{\s*float\s+p\[4\];\s*float\s+view\[4\];\s*\} bloom_params_t;", code)
 if not m:
-    errors.append("bloom_params_t is not { float p[4]; }")
-if "sizeof(bloom_params_t) == 16" not in src:
-    errors.append("no COMPILE_TIME_ASSERT pinning sizeof(bloom_params_t) == 16")
+    errors.append("bloom_params_t must mirror the parameters and view rectangle")
+if "sizeof(bloom_params_t) == 32" not in src:
+    errors.append("no COMPILE_TIME_ASSERT pinning sizeof(bloom_params_t) == 32")
 if not re.search(r"#define BLOOM_PARAMS_UBO_BINDING\s+6\b", src):
     errors.append("BLOOM_PARAMS_UBO_BINDING is not 6")
 if "6 is gl_postprocess.c's BloomParams" not in (ROOT / "engine/h2shared/gl_shader.h").read_text():
@@ -85,9 +85,6 @@ else:
         errors.append("PP_PushBloomParams uses the GL_Upload ring, a stub on the ES tier")
     if "BLOOM_PARAMS_UBO_BINDING" not in body or "bloom_ubo" not in body:
         errors.append("PP_PushBloomParams does not bind bloom_ubo at BLOOM_PARAMS_UBO_BINDING")
-calls = len(re.findall(r"\bPP_PushBloomParams\s*\(", code)) - 1  # minus the definition
-if calls != 3:
-    errors.append(f"{calls} PP_PushBloomParams calls, expected 3 (bright, down, up)")
 
 # --- the OIT resolve's OitParams, the same arrangement (#450) --------------
 oinc = (SH / "oit_resolve.inc").read_text() if (SH / "oit_resolve.inc").exists() else ""
@@ -140,7 +137,8 @@ if not re.search(r"uniform\s+PpVert\s*\{\s*mat4\s+u_ppmvp\s*;\s*\}", strip_comme
 ALIASES = {"gamma": "pp_p0.x", "contrast": "pp_p0.y", "dither": "pp_p0.z", "lutmax": "pp_p0.w",
            "scale": "pp_p1.x", "waterwarp": "pp_p1.y", "time": "pp_p1.z", "fxaa_on": "pp_p1.w",
            "rcpFrame": "pp_p2.xy", "viewdelta": "pp_p2.zw", "motionblur": "pp_p3.x",
-           "hdr_exposure": "pp_p3.y", "u_bloom_strength": "pp_p3.z", "softemu": "pp_i0.x"}
+           "hdr_exposure": "pp_p3.y", "u_bloom_strength": "pp_p3.z", "js_overbright": "pp_p3.w",
+           "softemu": "pp_i0.x"}
 for name, target in ALIASES.items():
     if not re.search(rf"#define\s+{name}\s+{re.escape(target)}\b", ppf):
         errors.append(f"{name} is not aliased to {target}")

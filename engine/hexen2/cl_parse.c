@@ -114,8 +114,10 @@ static const char *CL_Protocol19Hint (void)
 {
 	if (cl_protocol != PROTOCOL_RAVEN_112)
 		return "";
+	if (H2_JSProtocol19 (cl_protocol))
+		return "\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven.";
 	return "\nRaven protocol 19 requires byte angles. "
-	       "jsHexen2 demos and servers use incompatible float angles.";
+	       "For jsHexen2 float angles, restart with -jsprotocol19.";
 }
 
 /* Whether this stream's svc_update_inv ends in the extended-inventory pages.
@@ -403,7 +405,8 @@ static void CL_ParseServerInfo (void)
 	case PROTOCOL_UQE_113:
 	case PROTOCOL_UH2_114:
 	case PROTOCOL_HEXENWAIL_1:
-		Con_DPrintf ("\nServer using protocol %i\n", cl_protocol);
+		Con_DPrintf ("\nServer using protocol %i%s\n", cl_protocol,
+			     H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
 		break;
 	default:
 		Con_Printf ("\nServer returned version %i, not %i, %i, %i or %i\n",
@@ -787,7 +790,7 @@ static int CL_ReadUpdateBits (int bits)
 		if (b < 0)
 			Host_Error ("Truncated entity update%s", CL_Protocol19Hint ());
 		bits |= b << 16;
-		if ((bits & U_ALPHA) && cl_protocol != PROTOCOL_HEXENWAIL_1)
+		if ((bits & U_ALPHA) && cl_protocol != PROTOCOL_HEXENWAIL_1 && !H2_JSProtocol19 (cl_protocol))
 			Host_Error ("Unsupported entity update bit 20 on protocol %i%s",
 				    cl_protocol, CL_Protocol19Hint ());
 	}
@@ -986,7 +989,7 @@ static void CL_ParseUpdate (int bits)
 	else	ent->msg_origins[0][0] = ref_ent->origin[0];
 
 	if (bits & U_ANGLE1)
-		set_ent->angles[0] = ent->msg_angles[0][0] = MSG_ReadAngle();
+		set_ent->angles[0] = ent->msg_angles[0][0] = H2_ReadAngle (cl_protocol);
 	else	ent->msg_angles[0][0] = ref_ent->angles[0];
 
 	if (bits & U_ORIGIN2)
@@ -994,7 +997,7 @@ static void CL_ParseUpdate (int bits)
 	else	ent->msg_origins[0][1] = ref_ent->origin[1];
 
 	if (bits & U_ANGLE2)
-		set_ent->angles[1] = ent->msg_angles[0][1] = MSG_ReadAngle();
+		set_ent->angles[1] = ent->msg_angles[0][1] = H2_ReadAngle (cl_protocol);
 	else	ent->msg_angles[0][1] = ref_ent->angles[1];
 
 	if (bits & U_ORIGIN3)
@@ -1002,8 +1005,16 @@ static void CL_ParseUpdate (int bits)
 	else	ent->msg_origins[0][2] = ref_ent->origin[2];
 
 	if (bits & U_ANGLE3)
-		set_ent->angles[2] = ent->msg_angles[0][2] = MSG_ReadAngle();
+		set_ent->angles[2] = ent->msg_angles[0][2] = H2_ReadAngle (cl_protocol);
 	else	ent->msg_angles[0][2] = ref_ent->angles[2];
+
+	if ((bits & U_LERPFINISH) && H2_JSProtocol19 (cl_protocol))
+	{
+		ent->lerpfinish = ent->msgtime + MSG_ReadByte () / 255.0;
+		ent->lerpflags |= LERP_FINISH;
+	}
+	else
+		ent->lerpflags &= ~LERP_FINISH;
 
 	if (bits & U_SCALE)
 	{
@@ -1016,7 +1027,7 @@ static void CL_ParseUpdate (int bits)
 		ent->abslight = ref_ent->abslight;
 	}
 
-	if (bits & U_ALPHA)
+	if ((bits & U_ALPHA) && cl_protocol == PROTOCOL_HEXENWAIL_1)
 		set_ent->alpha = ent->alpha = MSG_ReadByte();
 	else
 		ent->alpha = ref_ent->alpha;
@@ -1074,21 +1085,23 @@ static void CL_ParseUpdate2 (int bits)
 	if (bits & U_ORIGIN1)
 		MSG_ReadCoord ();
 	if (bits & U_ANGLE1)
-		MSG_ReadAngle();
+		H2_ReadAngle (cl_protocol);
 	if (bits & U_ORIGIN2)
 		MSG_ReadCoord ();
 	if (bits & U_ANGLE2)
-		MSG_ReadAngle();
+		H2_ReadAngle (cl_protocol);
 	if (bits & U_ORIGIN3)
 		MSG_ReadCoord ();
 	if (bits & U_ANGLE3)
-		MSG_ReadAngle();
+		H2_ReadAngle (cl_protocol);
+	if ((bits & U_LERPFINISH) && H2_JSProtocol19 (cl_protocol))
+		MSG_ReadByte ();
 	if (bits & U_SCALE)
 	{
 		MSG_ReadByte();
 		MSG_ReadByte();
 	}
-	if (bits & U_ALPHA)
+	if ((bits & U_ALPHA) && cl_protocol == PROTOCOL_HEXENWAIL_1)
 		MSG_ReadByte();
 }
 
@@ -1119,7 +1132,7 @@ static void CL_ParseBaseline (entity_t *ent)
 	for (i = 0; i < 3; i++)
 	{
 		ent->baseline.origin[i] = MSG_ReadCoord ();
-		ent->baseline.angles[i] = MSG_ReadAngle ();
+		ent->baseline.angles[i] = H2_ReadAngle (cl_protocol);
 	}
 }
 
@@ -1488,8 +1501,8 @@ static void CL_ParseRainEffect(void)
 	e_size[0] = MSG_ReadCoord();
 	e_size[1] = MSG_ReadCoord();
 	e_size[2] = MSG_ReadCoord();
-	x_dir = MSG_ReadAngle();
-	y_dir = MSG_ReadAngle();
+	x_dir = H2_ReadAngle (cl_protocol);
+	y_dir = H2_ReadAngle (cl_protocol);
 	color = MSG_ReadShort();
 	count = MSG_ReadShort();
 
@@ -1754,7 +1767,8 @@ void CL_ParseServerMessage (void)
 			case PROTOCOL_UQE_113:
 			case PROTOCOL_UH2_114:
 			case PROTOCOL_HEXENWAIL_1:
-				Con_Printf ("Server using protocol %i\n", cl_protocol);
+				Con_Printf ("Server using protocol %i%s\n", cl_protocol,
+					    H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
 				break;
 			default:
 				Host_Error ("%s: Server is protocol %i instead of %i, %i, %i or %i",
@@ -1803,14 +1817,13 @@ void CL_ParseServerMessage (void)
 
 		case svc_setangle:
 			for (i = 0; i < 3; i++)
-				cl.viewangles[i] = MSG_ReadAngle ();
+				cl.viewangles[i] = H2_ReadAngle (cl_protocol);
 			CL_LatchFixAngle ();
 			break;
 
 		case svc_setangle_interpolate:
-			compangles[0][0] = MSG_ReadAngle();
-			compangles[0][1] = MSG_ReadAngle();
-			compangles[0][2] = MSG_ReadAngle();
+			for (i = 0; i < 3; i++)
+				compangles[0][i] = H2_ReadAngle (cl_protocol);
 			for (i = 0; i < 3; i++)
 			{
 				compangles[1][i] = cl.viewangles[i];

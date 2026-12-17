@@ -57,8 +57,10 @@ PRELUDE = r'''
 typedef struct { const char *name; char string[32]; float value; int integer; } cvar_t;
 static cvar_t bgmtype = {"bgmtype", "", 0, 0}, bgm_extmusic = {"bgm_extmusic", "", 0, 0},
 	bgmvolume = {"bgmvolume", "", 0, 0}, sfxvolume = {"volume", "", 0, 0},
+	midi_volume = {"midi_volume", "", 0, 0}, snd_mixspeed = {"snd_mixspeed", "", 0, 0},
 	snd_waterfx = {"snd_waterfx", "", 0, 0};
-static cvar_t *f_cvars[] = {&bgmtype, &bgm_extmusic, &bgmvolume, &sfxvolume, &snd_waterfx};
+static cvar_t *f_cvars[] = {&bgmtype, &bgm_extmusic, &bgmvolume, &midi_volume,
+	&snd_mixspeed, &sfxvolume, &snd_waterfx};
 static void Cvar_Set (const char *name, const char *s)
 {
 	size_t i;
@@ -80,7 +82,6 @@ static void Cvar_SetValue (const char *name, float v)
 	Cvar_Set (name, s);
 }
 static void S_LocalSound (const char *s) { (void) s; }
-enum { SND_MUSICTYPE = 0, SND_MUSICVOL, SND_SFXVOL, SND_WATERFX, SND_ITEMS };
 static int sound_cursor;
 '''
 
@@ -90,6 +91,21 @@ MAIN = r'''
 int main (int argc, char **argv)
 {
 	int i;
+	Cvar_Set ("bgmvolume", "0.5");
+	Cvar_Set ("midi_volume", "-1");
+	sound_cursor = SND_MIDIVOL;
+	M_Sound_AdjustSliders (1);
+	if (midi_volume.value != 0 || bgmvolume.value != 0.5f) return 3;
+	M_Sound_AdjustSliders (-1);
+	if (midi_volume.value != -1) return 4;
+	M_Sound_AdjustSliders (-1);
+	if (midi_volume.value != 100) return 5;
+	Cvar_Set ("snd_mixspeed", "32000");
+	sound_cursor = SND_RATE;
+	M_Sound_AdjustSliders (1);
+	if (snd_mixspeed.integer != 44100) return 6;
+	M_Sound_AdjustSliders (-1);
+	if (snd_mixspeed.integer != 22050) return 7;
 	Cvar_Set ("bgmtype", argv[1]);
 	Cvar_Set ("bgm_extmusic", argv[2]);
 	sound_cursor = SND_MUSICTYPE;
@@ -116,7 +132,7 @@ def block(text, start):
 
 
 def lift(text):
-    parts = []
+    parts = [re.search(r"^enum\s*\{[^}]*SND_MUSICTYPE[^}]*\};", text, re.M).group(0)]
     table = re.search(r"^static const struct\s*\{[^}]*\}\s*m_musictypes\[\]", text, re.M)
     if table:
         parts.append(text[table.start():text.index("};", table.end()) + 2])

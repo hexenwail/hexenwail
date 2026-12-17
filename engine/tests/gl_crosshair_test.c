@@ -14,6 +14,7 @@ glprogram_t gl_shader_2d;
 static int vertices, draws, projections;
 static float xy[4][2];
 static GLuint texture;
+static float opacity;
 
 void GL_ImmVertex2f (float x, float y)
 {
@@ -25,7 +26,7 @@ void GL_ImmVertex2f (float x, float y)
 
 void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 {
-	assert (currentcanvas == CANVAS_CROSSHAIR);
+	assert (currentcanvas == CANVAS_CROSSHAIR || currentcanvas == CANVAS_MENU);
 	assert (mode == GL_QUADS && vertices == 4 && shader == &gl_shader_2d);
 	draws++;
 }
@@ -46,7 +47,7 @@ void GL_MatrixMode (int mode) { assert (mode == GL_MAT_PROJECTION || mode == GL_
 void GL_LoadIdentity (void) {}
 void GL_ImmBegin (void) { assert (!vertices); }
 void GL_ImmColor4ubv (const unsigned char *c) { assert (c); }
-void GL_ImmColor4f (float r, float g, float b, float a) { assert (r == 1 && g == 1 && b == 1 && a == 1); }
+void GL_ImmColor4f (float r, float g, float b, float a) { assert (r == 1 && g == 1 && b == 1); opacity = a; }
 void GL_ImmTexCoord2f (float s, float t) { assert (s >= 0 && s <= 1 && t >= 0 && t <= 1); }
 void R_TexSetWrap (GLenum target, GLuint tex, GLint wrap) { assert (target == GL_TEXTURE_2D && tex == texture && wrap == GL_CLAMP_TO_EDGE); }
 void R_SetBlend (qboolean enable) { (void)enable; }
@@ -78,6 +79,20 @@ static void Reject (float dx, float dy)
 	assert (!projections && !vertices && !draws);
 }
 
+static void Preview (GLuint tex, int w, int h, float alpha)
+{
+	currentcanvas = CANVAS_MENU;
+	vertices = draws = 0;
+	Draw_CrosshairPreview (276, 140, 64);
+	Draw_FlushCharBatch ();
+	assert (currentcanvas == CANVAS_MENU);
+	assert (draws == 1 && texture == tex);
+	assert (xy[0][0] == 276 - w/2 && xy[0][1] == 140 - h/2);
+	assert (xy[2][0] == 276 + w/2 && xy[2][1] == 140 + h/2);
+	if (tex != char_texture.texnum)
+		assert (opacity == alpha);
+}
+
 int main (void)
 {
 	vid.width = 800;
@@ -92,11 +107,11 @@ int main (void)
 	GL_SetCanvas (CANVAS_DEFAULT);
 
 	/* View centre (249,270) maps to (124,135) before offset truncation. */
-	char_texture = 1;
+	char_texture = (drawatlas_t){1, CONCHARS_W, CONCHARS_H};
 	cs_texture = 2;
 	crosshair.integer = 1;
-	Check (-2.75f, 3.75f, char_texture, 118, 134, 8, 8);
-	Check (-127, 167, char_texture, -7, 298, 8, 8);
+	Check (-2.75f, 3.75f, char_texture.texnum, 118, 134, 8, 8);
+	Check (-127, 167, char_texture.texnum, -7, 298, 8, 8);
 	crosshair.integer = 2;
 	Check (2.75f, -3.75f, cs_texture, 119, 125, 16, 16);
 	Check (282, -143, cs_texture, 399, -15, 16, 16);
@@ -134,5 +149,35 @@ int main (void)
 	scr_vrect.x = 0;
 	scr_vrect.width = 8;
 	Reject (-2147483648.0f, 0);
+
+	/* Menu and sight scale independently. A fixed pixel size is not
+	 * multiplied by either; native sizes are reduced only to fit. */
+	glwidth = 320;
+	glheight = 240;
+	scr_crosshairscale.value = 1;
+	crosshair_image_alpha.value = 0.35f;
+	Preview (3, 64, 48, 0.35f);
+	crosshair_image_size.value = 8;
+	Preview (3, 64, 48, 0.35f);
+	crosshair_image_pixels.string = "48";
+	crosshair_image_pixels.value = 48;
+	scr_crosshairscale.value = 2;
+	Preview (3, 48, 48, 0.35f);
+	crosshair_image_alpha.value = 0;
+	vertices = draws = 0;
+	Draw_CrosshairPreview (276, 140, 64);
+	assert (!draws);
+
+	/* Missing on gamedir switch: show the actual built-in fallback. A
+	 * reload must sample the new texture, never a cached menu handle. */
+	cross_count = 0;
+	Preview (char_texture.texnum, 8, 8, 1);
+	cross_count = 1;
+	cross_tex[0] = 4;
+	crosshair_image_alpha.value = 1;
+	glwidth = 1280;
+	glheight = 960;
+	scr_menuscale.integer = 2;
+	Preview (4, 24, 24, 1);
 	return 0;
 }

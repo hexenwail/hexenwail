@@ -49,6 +49,7 @@ cvar_t	cl_nolerp = {"cl_nolerp", "0", CVAR_NONE};
  * changes between server pushes and smooths over whatever multi-tick
  * gap exists between them — Ironwail-style. */
 cvar_t	r_lerpmove = {"r_lerpmove", "1", CVAR_ARCHIVE};
+static cvar_t r_dlight_profiles = {"r_dlight_profiles", "0", CVAR_ARCHIVE};
 
 cvar_t	cl_showunbound = {"cl_showunbound", "0", CVAR_ARCHIVE};
 
@@ -892,6 +893,38 @@ static float CL_LerpPoint (void)
 }
 
 
+/* XL lights use the renderer's normal linear falloff, all the way to
+ * zero (CL_AllocDlight clears minlight and decay). The short lifetime
+ * is refreshed on each relink, not a fading explosion. */
+static void CL_ProfileLight (int key, const entity_t *ent, const model_light_t *profile)
+{
+	static unsigned int seed;	/* independent of a listen server's rand() */
+	dlight_t *dl = CL_AllocDlight (key);
+
+	VectorCopy (ent->origin, dl->origin);
+	if (ent->model->flags & EF_ROTATE)
+		dl->origin[2] += sin (ent->origin[0] + ent->origin[1] + cl.time * 3) * 16;
+	dl->radius = profile->radius;
+	if (profile->jitter)
+		dl->radius -= TextEff_Rand (&seed) % profile->jitter;
+	dl->die = cl.time + 0.01;
+	if (gl_coloredlight.integer)
+		VectorCopy (profile->color, dl->color);
+}
+
+static void CL_TrailLight (int key, const vec3_t origin, int radius, double lifetime,
+			   float red, float green, float blue)
+{
+	dlight_t *dl = CL_AllocDlight (key);
+	VectorCopy (origin, dl->origin);
+	dl->radius = radius - rand() % 20;
+	dl->die = cl.time + lifetime;
+	dl->color[0] = red;
+	dl->color[1] = green;
+	dl->color[2] = blue;
+	dl->color[3] = 0.7f;
+}
+
 /*
 ===============
 CL_PimpCastLight
@@ -998,6 +1031,7 @@ static void CL_RelinkEntities (void)
 	float		*pimp_gs;
 	int		pflags;
 	qboolean	nodlight;
+	const model_light_t *profile;
 
 // determine partial update time
 #if defined(H2W_INTEGRATED)
@@ -1139,7 +1173,9 @@ static void CL_RelinkEntities (void)
 
 			{
 				float window = ent->movelerptime > 0.0f ? ent->movelerptime : 0.1f;
-				float blend  = (float)((cl.time - ent->movelerpstart) / window);
+				float blend = (ent->lerpflags & LERP_FINISH)
+					? R_DeadlineBlend (cl.time, ent->movelerpstart, ent->lerpfinish)
+					: (float)((cl.time - ent->movelerpstart) / window);
 				vec3_t dorg, dang;
 				if (blend < 0.0f) blend = 0.0f;
 				else if (blend > 1.0f) blend = 1.0f;
@@ -1231,9 +1267,21 @@ static void CL_RelinkEntities (void)
 		 * One lookup serves every branch; pimp_gs is the glow_settings block
 		 * the torch and cast-light branches read their colour and radius from.
 		 */
+		profile = NULL;
+		if (r_dlight_profiles.integer && r_dynamic.integer && gl_extra_dynamic_lights.integer &&
+		    ent->model->type == mod_alias && ent->model->light_profile &&
+		    (i != cl.viewentity || chase_active.integer) && !(ent->effects & EF_NODRAW) &&
+		    ent->alpha != ENTALPHA_ZERO &&
+		    (!ent->model->light_profile->torch || gl_torch_dlight.integer))
+			profile = ent->model->light_profile;
+
 		pflags = R_GetPimpFlags (ent, &pimp_gs);
 		nodlight = (pflags & XF_NO_DLIGHT) != 0;
 
+#ifdef GLQUAKE
+		if ((ent->effects & EF_MUZZLEFLASH) || (ent->lerpflags & LERP_FLASH_HELD))
+			R_AliasMuzzleFlash (i, false);
+#endif
 		if ((ent->effects & EF_MUZZLEFLASH) && gl_missile_glows.integer)
 		{
 			vec3_t		fv, rv, uv;
@@ -1300,7 +1348,8 @@ static void CL_RelinkEntities (void)
 		 * torch-flagged models so they illuminate nearby entities */
 		{
 			float *gs = pimp_gs;
-			if (gl_torch_dlight.integer && (pflags & XF_TORCH_GLOW) && !nodlight)
+			if (gl_torch_dlight.integer && (pflags & XF_TORCH_GLOW) && !nodlight &&
+			    !profile && !(pflags & EF_ILLUMINATE))
 			{
 				dl = CL_AllocDlight (i);
 				VectorCopy (ent->origin, dl->origin);
@@ -1322,6 +1371,15 @@ static void CL_RelinkEntities (void)
 		 * otherwise fall back to the shared model flags */
 		{
 		int mflags = R_GetEntityModelFlags(ent);
+
+		/* A single owner for the entity's light. Explicit gamecode lights
+		 * and mapper decisions win; the profile replaces only automatic
+		 * torch/trail lighting, never the particle trail itself. */
+		if (profile && !nodlight && !(pflags & EF_ILLUMINATE) &&
+		    !(ent->effects & (EF_BRIGHTLIGHT | EF_DIMLIGHT | EF_DARKLIGHT | EF_LIGHT)) &&
+		    !((ent->effects & EF_MUZZLEFLASH) && gl_missile_glows.integer))
+			CL_ProfileLight (i, ent, profile);
+
 		if (mflags & EF_GIB)
 			R_RocketTrail (oldorg, ent->origin, 2);
 		else if (mflags & EF_ZOMGIB)
@@ -1333,41 +1391,18 @@ static void CL_RelinkEntities (void)
 		else if (mflags & EF_TRACER2)
 			R_RocketTrail (oldorg, ent->origin, 5);
 		else if (mflags & EF_ROCKET)
-		{
 			R_RocketTrail (oldorg, ent->origin, 0);
-			/*
-			dl = CL_AllocDlight (i);
-			VectorCopy (ent->origin, dl->origin);
-			dl->radius = 200;
-			dl->die = cl.time + 0.01;
-			*/
-		}
 		else if (mflags & EF_FIREBALL)
 		{
 			R_RocketTrail (oldorg, ent->origin, rt_fireball);
-
-			dl = CL_AllocDlight (i);
-			VectorCopy (ent->origin, dl->origin);
-			dl->radius = 120 - (rand() % 20);
-			dl->die = cl.time + 0.01;
-			dl->color[0] = 0.8;
-			dl->color[1] = 0.2;
-			dl->color[2] = 0.2;
-			dl->color[3] = 0.7;
+			if (!profile)
+				CL_TrailLight (i, ent->origin, 120, 0.01, 0.8f, 0.2f, 0.2f);
 		}
 		else if (mflags & EF_ACIDBALL)
 		{
 			R_RocketTrail (oldorg, ent->origin, rt_acidball);
-
-			dl = CL_AllocDlight (i);
-			VectorCopy (ent->origin, dl->origin);
-			dl->radius = 120 - (rand() % 20);
-			dl->die = cl.time + 0.01;
-			// Make the dynamic light green
-			dl->color[0] = 0.2;
-			dl->color[1] = 0.8;
-			dl->color[2] = 0.2;
-			dl->color[3] = 0.7;
+			if (!profile)
+				CL_TrailLight (i, ent->origin, 120, 0.01, 0.2f, 0.8f, 0.2f);
 		}
 		else if (mflags & EF_ICE)
 		{
@@ -1376,16 +1411,8 @@ static void CL_RelinkEntities (void)
 		else if (mflags & EF_SPIT)
 		{
 			R_RocketTrail (oldorg, ent->origin, rt_spit);
-
-			dl = CL_AllocDlight (i);
-			VectorCopy (ent->origin, dl->origin);
-			dl->radius = -120 - (rand() % 20);
-			dl->die = cl.time + 0.05;
-			// Make the dynamic light green
-			dl->color[0] = 0.2;
-			dl->color[1] = 0.6;
-			dl->color[2] = 0.2;
-			dl->color[3] = 0.7;
+			if (!profile)
+				CL_TrailLight (i, ent->origin, -120, 0.05, 0.2f, 0.6f, 0.2f);
 		}
 		else if (mflags & EF_SPELL)
 		{
@@ -1398,20 +1425,8 @@ static void CL_RelinkEntities (void)
 		else if (mflags & EF_VORP_MISSILE)
 		{
 			R_RocketTrail (oldorg, ent->origin, rt_vorpal);
-
-			// extra dynamic lights
-			if (gl_extra_dynamic_lights.integer)
-			{
-				dl = CL_AllocDlight (i);
-				VectorCopy (ent->origin, dl->origin);
-				dl->radius = 240 - (rand() % 20);
-				dl->die = cl.time + 0.01;
-				// Make the dynamic light blue
-				dl->color[0] = 0.3;
-				dl->color[1] = 0.3;
-				dl->color[2] = 0.8;
-				dl->color[3] = 0.7;
-			}
+			if (!profile && gl_extra_dynamic_lights.integer)
+				CL_TrailLight (i, ent->origin, 240, 0.01, 0.3f, 0.3f, 0.8f);
 		}
 		else if (mflags & EF_SET_STAFF)
 		{
@@ -1421,19 +1436,8 @@ static void CL_RelinkEntities (void)
 		{
 			if ((rand() & 3) < 1)
 				R_RocketTrail (oldorg, ent->origin, rt_magicmissile);
-			// extra dynamic lights
-			if (gl_extra_dynamic_lights.integer)
-			{
-				dl = CL_AllocDlight (i);
-				VectorCopy (ent->origin, dl->origin);
-				dl->radius = 240 - (rand() % 20);
-				dl->die = cl.time + 0.01;
-				// Make the dynamic light blue
-				dl->color[0] = 0.1;
-				dl->color[1] = 0.1;
-				dl->color[2] = 0.8;
-				dl->color[3] = 0.7;
-			}
+			if (!profile && gl_extra_dynamic_lights.integer)
+				CL_TrailLight (i, ent->origin, 240, 0.01, 0.1f, 0.1f, 0.8f);
 		}
 		else if (mflags & EF_BONESHARD)
 		{
@@ -1442,19 +1446,8 @@ static void CL_RelinkEntities (void)
 		else if (mflags & EF_SCARAB)
 		{
 			R_RocketTrail (oldorg, ent->origin, rt_scarab);
-			// extra dynamic lights
-			if (gl_extra_dynamic_lights.integer)
-			{
-				dl = CL_AllocDlight (i);
-				VectorCopy (ent->origin, dl->origin);
-				dl->radius = 240 - (rand() % 20);
-				dl->die = cl.time + 0.01;
-				// Make the dynamic light orange
-				dl->color[0] = 0.9;
-				dl->color[1] = 0.6;
-				dl->color[2] = 0.1;
-				dl->color[3] = 0.7;
-			}
+			if (!profile && gl_extra_dynamic_lights.integer)
+				CL_TrailLight (i, ent->origin, 240, 0.01, 0.9f, 0.6f, 0.1f);
 		}
 		} /* end mflags block */
 
@@ -1924,6 +1917,7 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cl_shownet);
 	Cvar_RegisterVariable (&cl_nolerp);
 	Cvar_RegisterVariable (&r_lerpmove);
+	Cvar_RegisterVariable (&r_dlight_profiles);
 	Cvar_RegisterVariable (&freelook);
 	Cvar_RegisterVariable (&cl_startdemos);
 	Cvar_RegisterVariable (&cl_startmenu);

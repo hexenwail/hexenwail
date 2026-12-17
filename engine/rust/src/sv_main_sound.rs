@@ -113,6 +113,7 @@ extern "C" {
     fn SvMain_Datagram() -> *mut SizeBufC;
     fn SvMain_SoundPrecache() -> *const *const c_char;
     static sv_protocol: c_int;
+    pub(crate) fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
@@ -123,6 +124,22 @@ extern "C" {
 #[inline(always)]
 unsafe fn sf() -> &'static SvMainTargetFacts {
     &*(&raw const SvMain_TargetFacts)
+}
+
+#[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
+#[inline]
+pub(crate) unsafe fn js_protocol19() -> bool {
+    SvMain_JSProtocol19(sv_protocol) != 0
+}
+
+#[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
+#[inline]
+pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
+    if js {
+        MSG_WriteFloat(msg, angle);
+    } else {
+        crate::msg_io::MSG_WriteAngle(msg, angle);
+    }
 }
 
 /// PROTOCOL_HEXENWAIL_1, for sv_main_ents.rs's U_ALPHA test.

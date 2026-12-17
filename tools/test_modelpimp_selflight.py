@@ -504,7 +504,7 @@ def client_program(cl_main, list_src, list_name, gl_model, client_h, pr_cmds, qu
         fail("cl_main.c: cannot find CL_RelinkEntities' dlight block")
     visible = "\n".join([
         "static void visible (int i, entity_t *ent)", "{",
-        "\tdlight_t *dl; float *pimp_gs; int pflags; qboolean nodlight;",
+        "\tdlight_t *dl; float *pimp_gs; int pflags, profile = 0; qboolean nodlight;",
         "\t" + cl_main[a:b],
         "\t(void)dl;", "}"])
     client = "\n".join([

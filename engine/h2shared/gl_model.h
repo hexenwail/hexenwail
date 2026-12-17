@@ -139,6 +139,7 @@ typedef struct glpoly_s
 typedef struct msurface_s
 {
 	int		visframe;	// should be drawn when node is crossed
+	int		liquid_visframe; // +/- PVS generation: both sides visible / blocked
 
 	mplane_t	*plane;
 	int		flags;
@@ -262,6 +263,7 @@ typedef struct mspriteframe_s
 	short		height;
 	float		up, down, left, right;
 	GLuint		gl_texturenum;
+	qboolean	indexed;	// embedded .spr frame, not external art
 } mspriteframe_t;
 
 typedef struct
@@ -940,6 +942,7 @@ typedef struct qmodel_s
 	 * Mod_ForNamePlaceholder and honoured by Mod_LoadModel so that a cache
 	 * eviction regenerates the mesh instead of retrying the missing file. */
 	qboolean	is_placeholder;
+	const struct model_light_s *light_profile;
 
 	cache_user_t	cache;		// only access through Mod_Extradata
 } qmodel_t;

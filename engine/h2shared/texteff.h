@@ -36,6 +36,7 @@
 /* Native playback advances at 16 fps.  Mode 2 loops the set once a second. */
 #define	TEXTEFF_CAUSTIC_FPS	16.0
 #define	TEXTEFF_CAUSTIC_JS	2
+#define	TEXTEFF_DETAIL_JS	2
 
 /* World units one caustic tile covers.  The procedural pattern repeats about
  * every 104 units (engine/shaders/caustics.inc); a 64x64 frame over 128 units
@@ -75,6 +76,11 @@ int	TextEff_LoadSequence (const char *base, unsigned int *out, int max,
 /* Frame at time t (seconds) in the compacted set, by r_caustics_texture.
  * Returns 0 for procedural mode, no frames or invalid time. */
 int	TextEff_CausticFrame (double t, int count, int mode);
+
+/* jsHexen2 uses whole repeats per base tile. Wet faces take the caustic
+ * frame instead of grain; glass and metal also skip grain when dry. */
+int	TextEff_DetailRepeats (float scale);
+int	TextEff_DetailMaterial (int surfclass);
 
 /*
  * Caustic frames are drawn as a modulate around their own average

@@ -49,6 +49,7 @@
 #define CLAMP(min,val,max) ((val) < (min) ? (min) : ((val) > (max) ? (max) : (val)))
 #endif
 extern float	r_fog_density;	/* gl_fog.c: the world shader's, this frame */
+extern float	r_fog_start;
 
 /* 0 off; 1 low (half resolution), 2 medium, 3 high -- vkQuake's ladder. */
 cvar_t	r_ssao = {"r_ssao", "0", CVAR_ARCHIVE};
@@ -83,7 +84,7 @@ typedef struct
 {
 	float	viewport[4];	/* xy AO size, zw ndc -> view multiplier */
 	float	projection[4];	/* xy ndc -> view offset, w AO scale */
-	float	settings[4];	/* x radius, y strength, z fog density / final flag, w slices */
+	float	settings[4];	/* x radius / fog start, y strength, z fog density / final flag, w slices */
 	float	depthlin[4];	/* x za, y zb, z clear depth, w full-res height */
 } ssao_params_t;
 
@@ -721,6 +722,7 @@ void R_SSAO_Apply (void)
 	SS_UnbindImages (1);
 
 	/* composite into the scene, world receivers only */
+	ss_params.settings[0] = r_fog_start;
 	ss_params.settings[2] = r_fog_density;
 	ss_params.settings[3] = (float) CLAMP (0, r_ssao_debug.integer, 2);
 	SS_Upload ();

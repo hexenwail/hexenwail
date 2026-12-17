@@ -170,7 +170,7 @@ cvar_t	joy_always_active = {"joy_always_active", "0", CVAR_ARCHIVE};
  * Keyboard and text input, mouse buttons and the wheel (not motion, as
  * upstream: a nudged mouse is not a switch of device), gamepad buttons and
  * sticks or triggers past their deadzones. */
-typedef enum { IN_LAST_NONE, IN_LAST_KEYBOARD, IN_LAST_MOUSE, IN_LAST_GAMEPAD } in_lastactive_t;
+typedef enum { IN_LAST_NONE, IN_LAST_KEYBOARD, IN_LAST_MOUSE, IN_LAST_GAMEPAD, IN_LAST_JOYSTICK } in_lastactive_t;
 static in_lastactive_t	in_lastactive = IN_LAST_NONE;
 /* Outer-edge saturation thresholds: any magnitude within `outer` of 1.0
  * snaps to full deflection.  Compensates for sticks that can't reliably
@@ -599,12 +599,185 @@ const char *IN_GamepadName (void)
 	return gp_active ? SDL_GetGamepadName (gp_active) : NULL;
 }
 
+/* SDL reports every gamepad as a joystick too. Keep the two device lists
+ * separate: joy_device (even -1) never turns a mapped pad into a raw stick. */
+static cvar_t joystick = {"joystick", "0", CVAR_ARCHIVE};
+static cvar_t joyadvanced = {"joyadvanced", "0", CVAR_ARCHIVE};
+static cvar_t joyadvaxis[] = {
+	{"joyadvaxisx", "0", CVAR_ARCHIVE}, {"joyadvaxisy", "0", CVAR_ARCHIVE},
+	{"joyadvaxisz", "0", CVAR_ARCHIVE}, {"joyadvaxisr", "0", CVAR_ARCHIVE},
+	{"joyadvaxisu", "0", CVAR_ARCHIVE}, {"joyadvaxisv", "0", CVAR_ARCHIVE}
+};
+
+enum { JOY_FORWARD = 1, JOY_PITCH, JOY_SIDE, JOY_YAW, JOY_RELATIVE = 16 };
+static struct {
+	cvar_t threshold, sensitivity;
+} joy_control[] = {
+	{{"joyforwardthreshold", "0.15", CVAR_ARCHIVE}, {"joyforwardsensitivity", "-1", CVAR_ARCHIVE}},
+	{{"joypitchthreshold",   "0.15", CVAR_ARCHIVE}, {"joypitchsensitivity",    "1", CVAR_ARCHIVE}},
+	{{"joysidethreshold",    "0.15", CVAR_ARCHIVE}, {"joysidesensitivity",    "-1", CVAR_ARCHIVE}},
+	{{"joyyawthreshold",     "0.15", CVAR_ARCHIVE}, {"joyyawsensitivity",     "-1", CVAR_ARCHIVE}}
+};
+
+static SDL_Joystick *raw_stick;
+static SDL_JoystickID raw_id;
+static int raw_axes, raw_buttons;
+static float raw_relative[SDL_arraysize(joyadvaxis)];
+
+static void IN_JoystickKey (int key, qboolean down)
+{
+	if (Key_IsDown (key) == down)
+		return;
+	in_lastactive = IN_LAST_JOYSTICK;
+	if (in_debugkeys.integer)
+		Con_Printf ("in_debugkeys: %s joystick -> %s\n", down ? "down" : "up", Key_KeynumToString (key));
+	Key_Event (key, down);
+}
+
+static void IN_CloseJoystick (void)
+{
+	int key;
+
+	if (!raw_stick)
+		return;
+	/* Do not clear the keyboard or the mapped pad along with this stick. */
+	for (key = K_JOY1; key <= K_AUX32; ++key)
+		IN_JoystickKey (key, false);
+	SDL_CloseJoystick (raw_stick);
+	raw_stick = NULL;
+	raw_id = 0;
+	memset (raw_relative, 0, sizeof(raw_relative));
+	Con_Printf ("Joystick closed\n");
+}
+
+static void IN_SetupJoystick (void)
+{
+	SDL_JoystickID *ids;
+	int count, i;
+
+	if (raw_stick || !joystick.integer || !SDL_WasInit (SDL_INIT_GAMEPAD))
+		return;
+	ids = SDL_GetJoysticks (&count);
+	for (i = 0; ids && i < count; ++i)
+	{
+		if (SDL_IsGamepad (ids[i]))
+			continue;
+		raw_stick = SDL_OpenJoystick (ids[i]);
+		if (!raw_stick)
+		{
+			Con_Printf ("Joystick open failed: %s\n", SDL_GetError ());
+			continue;
+		}
+		raw_id = ids[i];
+		raw_axes = SDL_GetNumJoystickAxes (raw_stick);
+		raw_axes = q_min (raw_axes, (int)SDL_arraysize(joyadvaxis));
+		/* The fifth button is AUX5 in old configs. The POV owns AUX29-32
+		 * if present; don't let a button release a held hat direction. */
+		raw_buttons = SDL_GetNumJoystickHats (raw_stick) > 0 ? 28 : 32;
+		Con_Printf ("Joystick opened: \"%s\" (%d axes)\n", SDL_GetJoystickName (raw_stick), raw_axes);
+		break;
+	}
+	SDL_free (ids);
+}
+
+static void IN_JoystickChanged (cvar_t *var)
+{
+	if (var->integer)
+		IN_SetupJoystick ();
+	else
+		IN_CloseJoystick ();
+}
+
+/* The mapping is live. Make the old update command useful for identifying
+ * axis order and checking centre offsets without leaving the console. */
+static void IN_JoyAdvancedUpdate_f (void)
+{
+	int i;
+
+	IN_SetupJoystick ();
+	if (!raw_stick)
+	{
+		Con_Printf ("No active unmapped joystick (joystick %d)\n", joystick.integer);
+		return;
+	}
+	Con_Printf ("Joystick: %s\n", SDL_GetJoystickName (raw_stick));
+	for (i = 0; i < raw_axes; ++i)
+		Con_Printf ("  %s: %+.3f\n", joyadvaxis[i].name, SDL_GetJoystickAxis (raw_stick, i) / 32768.0f);
+}
+
+static void IN_JoystickMove (void)
+{
+	int i, control;
+	float value, rate;
+	float speed = ((in_speed.state & 1) ^ !!cl_alwaysrun.integer) ? cl_movespeedkey.value : 1;
+	qboolean looking = CL_MouseLookActive ();
+
+	for (i = 0; i < raw_axes; ++i)
+	{
+		if (joyadvanced.integer)
+			control = joyadvaxis[i].integer;
+		else if (i == 0)
+			control = JOY_YAW;
+		else if (i == 1)
+			control = looking ? JOY_PITCH : JOY_FORWARD;
+		else
+			break;
+
+		rate = host_frametime;
+		if (control == (JOY_RELATIVE | JOY_PITCH) || control == (JOY_RELATIVE | JOY_YAW))
+		{
+			/* A relative report is a delta, not a level. Never replay the
+			 * last sample at render frequency while the device is idle. */
+			control &= ~JOY_RELATIVE;
+			value = raw_relative[i];
+			rate = 180;
+		}
+		else
+		{
+			if (control < JOY_FORWARD || control > JOY_YAW)
+				continue;
+			value = SDL_GetJoystickAxis (raw_stick, i) / 32768.0f;
+			if (control == JOY_YAW && ((in_strafe.state & 1) || (lookstrafe.integer && looking)))
+			{
+				control = JOY_SIDE;
+				value = -value;
+			}
+			if (fabsf (value) <= joy_control[control - 1].threshold.value)
+				continue;
+			if (control == JOY_YAW)
+				rate *= cl_yawspeed.value;
+			else if (control == JOY_PITCH)
+				rate *= cl_pitchspeed.value;
+		}
+		if (!value || (control == JOY_PITCH && !looking))
+			continue;
+		in_lastactive = IN_LAST_JOYSTICK;
+		value *= joy_control[control - 1].sensitivity.value * speed;
+		/* The host resets analogmove once per render frame. Sum this
+		 * frame's axes with the pad, not with pending mouse deltas. */
+		switch (control)
+		{
+		case JOY_FORWARD: cl.analogmove.forwardmove += value * 200; break;
+		case JOY_SIDE:    cl.analogmove.sidemove += value * 225; break;
+		case JOY_YAW:     cl.viewangles[YAW] += value * rate; break;
+		case JOY_PITCH:
+			if (!joyadvanced.integer && m_pitch.value < 0)
+				value = -value;
+			cl.viewangles[PITCH] += value * rate;
+			V_StopPitchDrift ();
+			break;
+		}
+	}
+	CL_ClampPitch ();
+}
+
 /*
 ===========
 IN_VirtualPad_f
 
-in_virtualpad ps5 | xbox      replace any virtual pads with one
-in_virtualpad add ps5 | xbox  attach one more
+in_virtualpad ps5 | xbox | stick      replace any virtual pads with one
+in_virtualpad add ps5 | xbox | stick  attach one more
+in_virtualpad set N button|axis|hat INDEX VALUE  send an input (zero-based)
 in_virtualpad remove N        detach the Nth attached (0 = first)
 in_virtualpad off             detach all
 
@@ -635,6 +808,33 @@ static void IN_VirtualPad_f (void)
 	const char	*kind = verb;
 	SDL_JoystickID	id;
 
+	if (!q_strcasecmp (verb, "set"))
+	{
+		int n, index, value;
+		SDL_Joystick *stick;
+		const char *input;
+
+		if (Cmd_Argc () != 6)
+		{
+			Con_Printf ("usage: in_virtualpad set N button|axis|hat INDEX VALUE\n");
+			return;
+		}
+		n = atoi (Cmd_Argv (2));
+		input = Cmd_Argv (3);
+		index = atoi (Cmd_Argv (4));
+		value = atoi (Cmd_Argv (5));
+		stick = n >= 0 && n < vpad_count ? SDL_GetJoystickFromID (vpad_ids[n]) : NULL;
+
+		if (!stick)
+			Con_Printf ("in_virtualpad: device not open\n");
+		else if (!q_strcasecmp (input, "button"))
+			SDL_SetJoystickVirtualButton (stick, index, value != 0);
+		else if (!q_strcasecmp (input, "axis"))
+			SDL_SetJoystickVirtualAxis (stick, index, (Sint16)value);
+		else if (!q_strcasecmp (input, "hat"))
+			SDL_SetJoystickVirtualHat (stick, index, (Uint8)value);
+		return;
+	}
 	if (!q_strcasecmp (verb, "remove"))
 	{
 		int n = Cmd_Argc() > 2 ? atoi (Cmd_Argv(2)) : 0;
@@ -651,9 +851,9 @@ static void IN_VirtualPad_f (void)
 		if (!q_strcasecmp (verb, "off"))
 			return;
 	}
-	if (q_strcasecmp (kind, "ps5") && q_strcasecmp (kind, "xbox"))
+	if (q_strcasecmp (kind, "ps5") && q_strcasecmp (kind, "xbox") && q_strcasecmp (kind, "stick"))
 	{
-		Con_Printf ("usage: in_virtualpad [add] ps5 | xbox, remove N, off\n");
+		Con_Printf ("usage: in_virtualpad [add] ps5 | xbox | stick, remove N, set N button|axis|hat INDEX VALUE, off\n");
 		return;
 	}
 	if (vpad_count == MAX_VPADS)
@@ -670,7 +870,15 @@ static void IN_VirtualPad_f (void)
 	desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
 	desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
 	desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
-	if (!q_strcasecmp (kind, "ps5"))
+	if (!q_strcasecmp (kind, "stick"))
+	{
+		desc.type = SDL_JOYSTICK_TYPE_FLIGHT_STICK;
+		desc.name = "Virtual Stick";
+		desc.naxes = 6;
+		desc.nbuttons = 32;
+		desc.nhats = 1;
+	}
+	else if (!q_strcasecmp (kind, "ps5"))
 	{
 		desc.vendor_id = 0x054c;	/* Sony */
 		desc.product_id = 0x0ce6;	/* DualSense */
@@ -705,6 +913,7 @@ static void IN_StartupGamepad (void)
 		return;
 	}
 
+	IN_SetupJoystick ();
 	pads = SDL_GetGamepads(&count);
 	if (!pads || count == 0)
 	{
@@ -730,6 +939,7 @@ qboolean IN_HasGamepad (void)
 
 static void IN_ShutdownGamepad (void)
 {
+	IN_CloseJoystick ();
 	IN_CloseGamepad (true);
 	if (SDL_WasInit(SDL_INIT_GAMEPAD))
 		SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
@@ -1405,6 +1615,18 @@ void IN_Init (void)
 	Cvar_RegisterVariable (&m_rawinput);
 	Cvar_RegisterVariable (&in_debugkeys);
 
+	Cvar_RegisterVariable (&joystick);
+	Cvar_SetCallback (&joystick, IN_JoystickChanged);
+	Cvar_RegisterVariable (&joyadvanced);
+	for (size_t i = 0; i < SDL_arraysize(joyadvaxis); ++i)
+		Cvar_RegisterVariable (&joyadvaxis[i]);
+	for (size_t i = 0; i < SDL_arraysize(joy_control); ++i)
+	{
+		Cvar_RegisterVariable (&joy_control[i].threshold);
+		Cvar_RegisterVariable (&joy_control[i].sensitivity);
+	}
+	Cmd_AddCommand ("joyadvancedupdate", IN_JoyAdvancedUpdate_f);
+
 	/* gamepad */
 	Cvar_RegisterVariable (&in_gamepad);
 	Cvar_RegisterVariable (&joy_device);
@@ -1624,7 +1846,11 @@ void IN_Move (usercmd_t *cmd)
 #endif
 
 	if (app_active)
+	{
 		IN_GPMove ();
+		if (raw_stick && Key_IsGameKey ())
+			IN_JoystickMove ();
+	}
 }
 
 void IN_Commands (void)
@@ -1948,6 +2174,9 @@ void IN_SendKeyEvents (void)
 	if (!(Key_GetDest() & key_menu))
 		menu_mouse_buttons = 0;
 
+	if (raw_stick)
+		memset (raw_relative, 0, sizeof(raw_relative));
+
 	while (SDL_PollEvent(&event))
 	{
 		switch (event.type)
@@ -2094,6 +2323,44 @@ void IN_SendKeyEvents (void)
 			IN_MouseWheel (event.wheel.y);
 			break;
 
+		case SDL_EVENT_JOYSTICK_ADDED:
+			IN_SetupJoystick ();
+			break;
+		case SDL_EVENT_JOYSTICK_REMOVED:
+			if (raw_id == event.jdevice.which)
+			{
+				IN_CloseJoystick ();
+				IN_SetupJoystick ();
+			}
+			break;
+		case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+		case SDL_EVENT_JOYSTICK_BUTTON_UP:
+			if (raw_id == event.jbutton.which && !in_mode_set && event.jbutton.button < raw_buttons)
+			{
+				int b = event.jbutton.button;
+				IN_JoystickKey ((b < 4 ? K_JOY1 : K_AUX1) + b, event.jbutton.down);
+			}
+			break;
+		case SDL_EVENT_JOYSTICK_HAT_MOTION:
+			if (raw_id == event.jhat.which && !in_mode_set && event.jhat.hat == 0)
+			{
+				for (int i = 0; i < 4; ++i)
+					IN_JoystickKey (K_AUX29 + i, (event.jhat.value & (1 << i)) != 0);
+			}
+			break;
+		case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+			if (raw_id == event.jaxis.which && joyadvanced.integer && event.jaxis.axis < raw_axes)
+			{
+				int i = event.jaxis.axis, control = joyadvaxis[i].integer;
+				if (control == (JOY_RELATIVE | JOY_PITCH) || control == (JOY_RELATIVE | JOY_YAW))
+				{
+					float sample = event.jaxis.value / 32768.0f;
+					if (fabsf (sample) > joy_control[(control & ~JOY_RELATIVE) - 1].threshold.value)
+						raw_relative[i] += sample;
+				}
+			}
+			break;
+
 		/* SDL3 Gamepad button events */
 		case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 		case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -2117,7 +2384,16 @@ void IN_SendKeyEvents (void)
 			break;
 
 		/* hot-plug */
+		case SDL_EVENT_GAMEPAD_REMAPPED:
 		case SDL_EVENT_GAMEPAD_ADDED:
+			/* A mapping installed at runtime can promote our open stick. */
+			if (raw_id == event.gdevice.which)
+			{
+				IN_CloseJoystick ();
+				IN_SetupJoystick ();
+			}
+			if (event.type == SDL_EVENT_GAMEPAD_REMAPPED)
+				break;
 			/* A pad already open stays; its position may have moved.
 			 * Otherwise the new pad is the one to use (Ironwail), unless
 			 * joy_device -1 asked for none. */
@@ -2137,6 +2413,7 @@ void IN_SendKeyEvents (void)
 			}
 			else
 				IN_SyncGamepadIndex();
+			IN_SetupJoystick ();
 			break;
 
 		case SDL_EVENT_MOUSE_MOTION:

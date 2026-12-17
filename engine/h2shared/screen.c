@@ -163,6 +163,7 @@ static qpic_t	*scr_net;
 static qpic_t	*scr_turtle;
 
 static void SCR_ScreenShot_f (void);
+static void SCR_ScreenHash_f (void);
 
 static const char	*plaquemessage = "";	// pointer to current plaque message
 
@@ -332,30 +333,7 @@ static int SCR_TextLine (char *dst, size_t size, const char *message, int i)
 	return cnt;
 }
 
-/*
-==============
-SCR_CenterPrint
-
-Called for important messages that should stay in the center of the screen
-for a few moments
-==============
-*/
-void SCR_CenterPrint (const char *str)
-{
-	strncpy (scr_centerstring, str, sizeof(scr_centerstring)-1);
-	scr_centertime_off = scr_centertime.value;
-
-	/* skip leading _ for line count (bottom plaque prefix) */
-	FindTextBreaks(scr_centerstring[0] == '_' ?
-		       scr_centerstring + 1 : scr_centerstring, 38);
-	scr_center_lines = lines;
-}
-
-/* No console echo to leave out: this renderer has no con_logcenterprint. */
-void SCR_CenterPrintNoLog (const char *str)
-{
-	SCR_CenterPrint (str);
-}
+#include "scr_centerprint.inc"
 
 /*
 static void SCR_EraseCenterString (void)
@@ -643,9 +621,12 @@ void SCR_Init (void)
 	Cvar_RegisterVariable (&scr_menubgalpha);
 #endif
 	Cvar_RegisterVariable (&scr_centertime);
+	Cvar_RegisterVariable (&con_logcenterprint);
+	Cvar_RegisterVariable (&cl_showcrouchmsg);
 	Cvar_RegisterVariable (&cl_screenshotname);
 
 	Cmd_AddCommand ("screenshot",SCR_ScreenShot_f);
+	Cmd_AddCommand ("screenhash",SCR_ScreenHash_f);
 	Cmd_AddCommand ("sizeup",SCR_SizeUp_f);
 	Cmd_AddCommand ("sizedown",SCR_SizeDown_f);
 	Cmd_AddCommand ("+zoom", SCR_ZoomDown_f);
@@ -1166,6 +1147,37 @@ static void SCR_ScreenShot_f (void)
 
 	if (i == 0)
 		Con_Printf ("Wrote %s\n", pcxname);
+}
+
+/* Match GL's FNV-1a over bottom-up RGB, before canvas scaling. Use the
+ * current palette so gamma and colour shifts count, not just index changes. */
+static uint32_t SCR_FrameHash (void)
+{
+	uint32_t	hash = 2166136261u;
+	int		x, y;
+
+	for (y = vid.height - 1; y >= 0; y--)
+	{
+		const byte *row = vid.buffer + y * vid.rowbytes;
+		for (x = 0; x < vid.width; x++)
+		{
+			unsigned int rgb = d_8to24table[row[x]];
+			hash = (hash ^ (rgb & 255)) * 16777619u;
+			hash = (hash ^ ((rgb >> 8) & 255)) * 16777619u;
+			hash = (hash ^ ((rgb >> 16) & 255)) * 16777619u;
+		}
+	}
+	return hash;
+}
+
+static void SCR_ScreenHash_f (void)
+{
+	uint32_t	hash;
+
+	D_EnableBackBufferAccess ();
+	hash = SCR_FrameHash ();
+	D_DisableBackBufferAccess ();
+	Con_Printf ("screenhash: %08x  (%dx%d)\n", hash, vid.width, vid.height);
 }
 
 //=============================================================================

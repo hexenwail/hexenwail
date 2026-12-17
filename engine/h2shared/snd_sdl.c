@@ -121,6 +121,16 @@ static qboolean S_SDL_Init (dma_t *dma)
 		paint_audio,
 		NULL
 	);
+	/* A rejected saved format must not cost the player sound on every
+	   launch. SDL normally converts rates, but opening can still fail. */
+	if (!audio_stream && spec.freq != SND_DEFAULT_SPEED)
+	{
+		Con_Printf ("SDL audio: couldn't open %d Hz (%s), trying %d Hz\n",
+			    spec.freq, SDL_GetError(), SND_DEFAULT_SPEED);
+		spec.freq = SND_DEFAULT_SPEED;
+		audio_stream = SDL_OpenAudioDeviceStream (SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+							 &spec, paint_audio, NULL);
+	}
 
 	if (!audio_stream)
 	{
