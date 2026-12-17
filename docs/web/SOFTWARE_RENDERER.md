@@ -120,11 +120,15 @@ has no glow orbs or glow intensity setting.
   make the GL renderer's one-sided test, and `r_light.c` and `r_main.c` ask the
   shared `r_dlightvis.c` whether the light can see the surface or model, so a
   dynamic light stops at the wall it stands against, and at any other, here too. The GPU-only ones (`gl_fxaa`,
-  `r_hdr`, `r_softemu`, `r_softemu_mdl_warp`, `scr_demobar_timeout`, ...) exist so
+  `r_hdr`, `r_softemu`, `r_softemu_mdl_warp`, ...) exist so
   shared code links, and the other four `r_softemu_*` sub-cvars only so a GL
   config round-trips; the menu
   rows that drive them are hidden under `WEBSOFT`. `R_SoftWebInitCvars` registers them from
   `VID_Init`, before config execution, which the fork declared but never called.
+- **Demo playback.** `scr_demobar_timeout` sets how many seconds the bar stays
+  visible after playback activity. The text, progress indicator and background
+  fade together over the last half-second. Set it to 0 to keep the bar visible
+  or -1 to hide it.
 - **PimpModel overrides.** The `pimp_override_t` table `model.h` declares
   renderer-owned. It must behave exactly like `gl_rmain.c`'s copy, because QuakeC
   drives it through `pr_cmds.c`/`pr_edict.c`.

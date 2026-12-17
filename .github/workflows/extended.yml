@@ -384,6 +384,13 @@ jobs:
             engine/tests/draw_charset_test.c engine/h2shared/draw_charset.c
           ./draw_charset_test
 
+      - name: Test software demo bar glyph fading
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -o soft_glyph_test engine/tests/soft_glyph_test.c
+          ./soft_glyph_test
+
       # jsHexen2 TextEff/ names, sequences and the blood screen's timing
       # (#808): texteff.c includes no engine header.
       - name: Unit test TextEff effect-map naming and timing
