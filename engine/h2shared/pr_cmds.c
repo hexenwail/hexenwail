@@ -69,7 +69,7 @@ static char *PR_GetTempString (void)
 
 
 #if defined(SERVERONLY)
-static int	d_lightstylevalue[256];
+static int	d_lightstylevalue[MAX_LIGHTSTYLES];	// raw QC levels from PF_lightstylestatic
 #else
 extern int	d_lightstylevalue[256];
 #endif
@@ -2791,7 +2791,7 @@ static void PF_lightstyle (void)
 //
 // PF_lightstylevalue
 //
-// void lightstylevalue(float style);
+// float lightstylevalue(float style);
 //
 //==========================================================================
 
@@ -2799,19 +2799,19 @@ static void PF_lightstylevalue(void)
 {
 	int style;
 
-	style = G_FLOAT(OFS_PARM0);
-	if (style < 0 || style >= MAX_LIGHTSTYLES)
+	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
 	{
 		G_FLOAT(OFS_RETURN) = 0;
 		return;
 	}
 
-	#ifndef H2W
-	G_FLOAT(OFS_RETURN) = (int)((float)d_lightstylevalue[style]/22.0);
-	#else
-//	G_FLOAT(OFS_RETURN) = 0;
-	G_FLOAT(OFS_RETURN) = (int)d_lightstylevalue[style];
-	#endif
+	style = G_FLOAT(OFS_PARM0);
+#ifdef SERVERONLY
+	G_FLOAT(OFS_RETURN) = d_lightstylevalue[style];
+#else
+	// Only the renderer scales each light level by 22 in R_AnimateLight.
+	G_FLOAT(OFS_RETURN) = d_lightstylevalue[style] / 22;
+#endif
 }
 
 //==========================================================================
