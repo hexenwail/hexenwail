@@ -170,7 +170,7 @@ void Cbuf_Execute (void)
 {
 	int		i;
 	char	*text;
-	char	line[1024];
+	char	line[CMD_LINE_SIZE];
 	int		quotes;
 
 	while (cmd_text.cursize)

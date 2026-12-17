@@ -2559,7 +2559,19 @@ static void Host_Startdemos_f (void)
 	Con_Printf ("%i demo(s) in loop\n", c);
 
 	for (i = 1; i < c + 1; i++)
-		q_strlcpy (cls.demos[i-1], Cmd_Argv(i), sizeof(cls.demos[0]));
+	{
+		const char *name = Cmd_Argv(i);
+		if (strpbrk (name, "\"\r\n") ||
+		    q_strlcpy (cls.demos[i-1], name, sizeof(cls.demos[0])) >= sizeof(cls.demos[0]))
+		{
+			Con_Printf ("Invalid or overlong demo name\n");
+			cls.demos[0][0] = '\0';
+			cls.demonum = -1;
+			return;
+		}
+	}
+	if (c < MAX_DEMOS)
+		cls.demos[c][0] = '\0';
 
 	if (!sv.active && cls.demonum != -1 && !cls.demoplayback)
 	{

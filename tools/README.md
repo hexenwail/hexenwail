@@ -395,9 +395,9 @@ that recorded it still has the listen server's `cls.netcon`, so it survives a
 client that refuses to read without one. Only a cold boot has no qsocket — the
 state `startdemos` puts a mod's front end in. ~2 minutes; needs no retail data.
 
-The verdict is `couldn't exec <name>end.cfg` in `qconsole.log`, not a
-screenshot: a frozen client still prints `Playing demo from …` and the
-matching `start.cfg` line.
+The test checks that the demo's start and end configs both run from its
+subdirectory. The end marker in `qconsole.log` is essential: a frozen
+client still prints `Playing demo from …` and runs the start config.
 
 ### Quitting — `scripts/quit-smoke.sh`
 
