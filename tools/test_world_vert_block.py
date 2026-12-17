@@ -852,7 +852,10 @@ class Parser:
                 continue
             if ch == "{":
                 before = s[i:k].rstrip()
+                # An assigned or returned C compound literal is part of
+                # the expression, not a macro taking a statement block.
                 if not before or before.endswith(("=", ",", "(", "return")) or \
+                        re.search(r"(?:=|\breturn)\s*\(\s*(?:(?:struct|union)\s+)?\w+\s*\)$", before) or \
                         re.search(r"\b(?:struct|union|enum)(?:\s+\w+)?$", before):
                     k = close_of(s, k)
                     continue

@@ -152,6 +152,13 @@ void Fog_Update (float density, float red, float green, float blue, float time)
 	fade_done = cl.time + time;
 }
 
+/* The menu edits the same map value as "fog", not the transient fade
+ * or the inverse distance of a linear override. */
+float Fog_GetDensity (void)
+{
+	return fog_density;
+}
+
 /*
 =============
 Fog_ParseServerMessage
