@@ -477,6 +477,10 @@ extern	cvar_t	r_alphatocoverage;
 extern	cvar_t	r_novis;
 extern	cvar_t	r_lerpmodels;
 extern	cvar_t	r_lerp_viewmodel;
+extern	cvar_t	r_lerp_fixed;
+extern	cvar_t	r_lerp_muzzle;
+extern	cvar_t	r_lerp_model_light;
+void R_AliasMuzzleFlash (int entitynum, qboolean event);
 extern	cvar_t	r_lerp_complete;
 extern	cvar_t	r_nolerp_list;
 extern	cvar_t	r_noshadow_list;	/* per-model r_shadows exclusion, uhexen2-a5nn.11 */

@@ -1276,6 +1276,10 @@ static void CL_RelinkEntities (void)
 		pflags = R_GetPimpFlags (ent, &pimp_gs);
 		nodlight = (pflags & XF_NO_DLIGHT) != 0;
 
+#ifdef GLQUAKE
+		if ((ent->effects & EF_MUZZLEFLASH) || (ent->lerpflags & LERP_FLASH_HELD))
+			R_AliasMuzzleFlash (i, false);
+#endif
 		if ((ent->effects & EF_MUZZLEFLASH) && gl_missile_glows.integer)
 		{
 			vec3_t		fv, rv, uv;

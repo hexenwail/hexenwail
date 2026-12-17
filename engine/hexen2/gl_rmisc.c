@@ -474,6 +474,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
 	Cvar_RegisterVariable (&r_lerp_viewmodel);
+	Cvar_RegisterVariable (&r_lerp_fixed);
+	Cvar_RegisterVariable (&r_lerp_muzzle);
+	Cvar_RegisterVariable (&r_lerp_model_light);
 	Cvar_RegisterVariable (&r_lerp_complete);
 	Cvar_RegisterVariable (&r_nolerp_list);
 	Cvar_SetCallback (&r_nolerp_list, R_Model_ExtraFlags_List_f);

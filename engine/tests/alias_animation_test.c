@@ -1,0 +1,169 @@
+/* Run the real pose and lighting code without a GL context. Link with
+ * --gc-sections so the rest of the renderer needs no engine or GL stubs. */
+#include <assert.h>
+#include "../hexen2/gl_rmain.c"
+
+client_state_t cl;
+entity_t cl_entities[MAX_EDICTS];
+vec3_t lightcolor;
+int host_framecount;
+
+void CON_Printf (unsigned int flags, const char *fmt, ...)
+{
+	va_list ap;
+	(void)flags;
+	va_start (ap, fmt);
+	vfprintf (stderr, fmt, ap);
+	va_end (ap);
+	abort ();
+}
+
+static qmodel_t model, replacement;
+static aliashdr_t hdr;
+
+static float pose (entity_t *e, double time, int first, int from, int to)
+{
+	int a, b;
+	float blend;
+	cl.time = time;
+	hdr.frames[0].firstpose = first;
+	R_AliasResolveLerp (e, &hdr, &a, &b, &blend);
+	assert (a == from && b == to);
+	assert (blend >= 0 && blend <= 1);
+	return blend;
+}
+
+static void close_enough (float actual, float expected)
+{
+	assert (fabsf (actual - expected) < 0.0001f);
+}
+
+static void check_timing (void)
+{
+	entity_t e = {0};
+	e.model = &model;
+	hdr.numframes = hdr.frames[0].numposes = 1;
+	r_lerpmodels.integer = r_lerp_complete.integer = 1;
+	pose (&e, 1, 0, 0, 0);
+	pose (&e, 1.0625, 1, 0, 1);
+	close_enough (pose (&e, 1.078125, 1, 0, 1), 0.5f);
+	r_lerp_fixed.integer = 1;
+	close_enough (pose (&e, 1.0875, 1, 0, 1), 0.5f);
+	pose (&e, 1.115, 1, 1, 1);
+	/* An attack advances before the previous blend finishes. */
+	pose (&e, 1.125, 2, 1, 2);
+	pose (&e, 1.15625, 3, 2, 3);
+	close_enough (pose (&e, 1.18125, 3, 2, 3), 0.5f);
+	r_lerp_fixed.integer = 0;
+	pose (&e, 1.18125, 3, 3, 3);
+	r_lerp_fixed.integer = 1;
+	model.flags |= MOD_NOLERP;
+	pose (&e, 1.1875, 4, 4, 4);
+	model.flags &= ~MOD_NOLERP;
+	r_lerpmodels.integer = 0;
+	pose (&e, 1.22, 5, 5, 5);
+	r_lerpmodels.integer = 1;
+	/* Group timing and native midpoint completion still apply. */
+	hdr.frames[0].numposes = 2;
+	hdr.frames[0].interval = 0.125f;
+	pose (&e, 2.0625, 0, 0, 0);
+	pose (&e, 2.125, 0, 0, 1);
+	close_enough (pose (&e, 2.15625, 0, 0, 1), 0.5f);
+	hdr.frames[0].numposes = 1;
+}
+
+static void check_flash (void)
+{
+	entity_t *gun = &cl.viewent, *other = &cl_entities[2];
+	cl.viewentity = 1;
+	gun->model = other->model = &model;
+	pose (gun, 3, 0, 0, 0);
+	pose (gun, 3.03, 1, 1, 1); /* viewmodel gate */
+	r_lerp_viewmodel.integer = 1;
+	R_AliasMuzzleFlash (1, true); /* disabled */
+	pose (gun, 3.0625, 2, 1, 2);
+	close_enough (pose (gun, 3.0875, 2, 1, 2), 0.5f);
+	r_lerp_muzzle.integer = 1;
+	cl_entities[1].effects = EF_MUZZLEFLASH;
+	R_AliasMuzzleFlash (1, false);
+	pose (gun, 3.09, 2, 2, 2);
+	pose (gun, 3.10, 2, 2, 2);
+	R_AliasMuzzleFlash (1, false); /* same retained effect */
+	pose (gun, 3.11, 3, 3, 3);
+	pose (gun, 3.13, 4, 3, 4);
+	assert (!(cl_entities[1].lerpflags & LERP_MUZZLE));
+	cl_entities[1].effects = 0;
+	R_AliasMuzzleFlash (1, false);
+	cl_entities[1].effects = EF_MUZZLEFLASH;
+	R_AliasMuzzleFlash (1, false);
+	pose (gun, 3.14, 4, 4, 4);
+	/* HW event has no EF bit. Reset the remote actor, not our weapon. */
+	pose (other, 3.14, 1, 1, 1);
+	pose (other, 3.17, 2, 1, 2);
+	R_AliasMuzzleFlash (2, true);
+	pose (other, 3.18, 3, 3, 3);
+	pose (other, 3.20, 4, 4, 4);
+	pose (other, 3.22, 5, 4, 5);
+	gun->model = &replacement;
+	gun->lerpflags |= LERP_RESETANIM;
+	pose (gun, 3.19, 0, 0, 0);
+	pose (gun, 3.22, 1, 0, 1);
+}
+
+static void sample (entity_t *e, int frame, float red, float expected, qboolean sampled)
+{
+	host_framecount = frame;
+	VectorSet (lightcolor, red, 200 - red, 100);
+	R_AliasFinishLight (e, sampled);
+	close_enough (lightcolor[0], expected / 200);
+	close_enough (lightcolor[1], (200 - expected) / 200);
+	close_enough (lightcolor[2], 0.5f);
+}
+
+static void check_light (void)
+{
+	entity_t a = {0}, b = {0};
+	a.model = b.model = &model;
+	r_lerpmodels.integer = 0;
+	sample (&a, 1, 0, 0, true);
+	sample (&a, 2, 200, 200, true);
+	r_lerp_model_light.integer = 1;
+	sample (&a, 3, 0, 0, true);
+	sample (&b, 3, 200, 200, true);
+	sample (&a, 4, 200, 100, true);
+	sample (&a, 4, 200, 100, true); /* second pass */
+	sample (&b, 4, 120, 160, true);
+	sample (&a, 5, 200, 150, true);
+	sample (&a, 7, 0, 0, true); /* hidden */
+	a.model = &replacement;
+	sample (&a, 8, 200, 200, true);
+	a.lerpflags = LERP_RESETANIM;
+	sample (&a, 9, 0, 0, true);
+	a.lerpflags = 0;
+	sample (&a, 10, 200, 200, false); /* authored light */
+	sample (&a, 11, 0, 0, true);
+	r_fullbright.integer = 1;
+	model_dlight_gpu = true;
+	R_AliasFinishLight (&a, true);
+	assert (!model_dlight_gpu && lightcolor[0] == 1 && lightcolor[1] == 1 && lightcolor[2] == 1);
+	r_fullbright.integer = 0;
+	sample (&a, 12, 200, 200, true);
+
+	/* Negative pitch crosses the row 15/0 seam. Blend both pose normals. */
+	a.angles[0] = -11.25f;
+	float (*dots)[256] = r_avertexnormal_dots;
+	float expected = (dots[15][0] + dots[15][1] + dots[0][0] + dots[0][1]) / 4;
+	int row = R_AliasShadeRow (&a);
+	close_enough (R_AliasShadeDot (row | ALIAS_INST_DLIGHT_BIT, 1, 0, 0.5f), expected);
+	r_lerp_model_light.integer = 0;
+	close_enough (R_AliasShadeDot (R_AliasShadeRow (&a), 1, 0, 0.5f), dots[0][1]);
+}
+
+int main (void)
+{
+	check_timing ();
+	check_flash ();
+	check_light ();
+	puts ("PASS alias pose timing, muzzle resets and moving model light");
+	return 0;
+}

@@ -44,6 +44,8 @@ typedef struct efrag_s
 #define LERP_RESETMOVE	(1<<1)	// reset movement lerp (teleport, spawn)
 #define LERP_RESETANIM	(1<<2)	// reset animation lerp
 #define LERP_RESETANIM2	(1<<3)	// defer animation lerp one more pose change (Ironwail)
+#define LERP_MUZZLE	(1<<5)	// new flash: snap now, then arm RESETANIM2
+#define LERP_FLASH_HELD	(1<<6)	// retained EF_MUZZLEFLASH, not another shot
 
 /*
  * Alias light-trace cache (Ironwail e2f39505, adapted).
@@ -122,6 +124,11 @@ typedef struct entity_s
 	float			lerptime;	// animation lerp duration
 
 	lightcache_t		lightcache;	// alias light trace cache (uhexen2-ayrn)
+#ifdef GLQUAKE
+	struct qmodel_s		*lightmodel;	// NULL until a filtered sample exists
+	unsigned int		lightframe;
+	vec3_t			light_history;
+#endif
 } entity_t;
 
 
