@@ -1480,6 +1480,10 @@ if(BUILD_TESTING)
     add_test(NAME bsp_submodels COMMAND bsp_submodels_test)
     add_executable(host_tick_test tests/host_tick_test.c)
     add_test(NAME host_tick COMMAND host_tick_test)
+    add_executable(language_test tests/language_test.c hexen2/cl_string.c
+        h2shared/host_string.c ${UHEXEN2_SHARED}/qsnprint.c)
+    target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
+    add_test(NAME language COMMAND language_test)
     # cl_muzzle's arithmetic and rules (#567): header-only, like host_tick.
     add_executable(cl_muzzle_test tests/cl_muzzle_test.c)
     target_include_directories(cl_muzzle_test PRIVATE hexen2)

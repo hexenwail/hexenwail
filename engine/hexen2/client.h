@@ -578,6 +578,10 @@ extern	int		num_intro_msg;	/* for the mission pack intro */
 //
 // cl_string.c
 //
+extern	cvar_t	cl_language;
+char *CL_LoadGameStrings (qboolean for_menu);
+void CL_ClearStrings (void);
+
 extern	int	puzzle_string_count;
 
 void CL_LoadPuzzleStrings (void);
