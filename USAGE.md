@@ -403,6 +403,12 @@ Options: `--scale 2|3|4` (default 4), `--upscaler realcugan|realesrgan` (default
 
 To launch a mod with portals data included: `hexenwail -mod <modname>`
 
+Save slots and demos from **jsHexen2 1.21** need the original engine. Its
+version-5 saves have 64 light styles instead of 256. Hexenwail stops the
+load rather than reading effects as light styles. Its protocol-19 demos
+and servers also encode angles differently from Raven's protocol 19.
+Selecting `sv_protocol 19` doesn't convert those files or connections.
+
 ## Multiplayer
 
 The multiplayer menu and the ordinary `connect` command automatically try the
@@ -489,6 +495,10 @@ jsHexen2's optional redesigns are switches, set in **Options → Game →
 jsHexen2 Progs**. Our own gamecode reads them too, since it carries jsHexen2's
 code; Raven's original gamecode reads none of them. Each is a console variable,
 saved in your config, and in multiplayer the host's settings apply.
+
+**Level-Up Text** works per player. Clients that advertise support at
+signon get the combined message; older clients keep Raven's messages
+even when the host enables the switch.
 
 | Row | Variable | Default | With it on |
 | --- | --- | --- | --- |

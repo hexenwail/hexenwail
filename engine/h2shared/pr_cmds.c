@@ -2139,10 +2139,9 @@ cvar of that name cannot be registered beside the command
 lives here, for this one name, and nothing else changes: the command,
 the sv_protocol global and the wire protocol are untouched.
 
-The answer is global, not per client: nothing tells the server which
-engine a client runs (protocols 18-21 are shared with stock engines).
-With jsp_levelup on (default off), a remote client that is not
-Hexenwail gets Unknown command "centerprint" for the level-up message.
+PlayerAdvanceLevel asks with self set to the recipient. Older clients
+send bare prespawn and cannot run these commands. Give just that player
+the original Raven messages, even on a server with a mixture of clients.
 
 HexenWorld (hwsv) is left out: its progs never ask, and our client's
 HexenWorld path (cl_hw.c) runs only the signon stufftext, so a
@@ -2162,6 +2161,13 @@ static void PF_cvar (void)
 #if !defined(H2W)
 	if (!strcmp (str, "sv_protocol"))
 	{
+		int player = NUM_FOR_EDICT (PROG_TO_EDICT (*sv_globals.self));
+
+		if (player >= 1 && player <= SV_MAXCLIENTS && !svs.clients[player - 1].printcmds)
+		{
+			G_FLOAT(OFS_RETURN) = 0;
+			return;
+		}
 		G_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;
 		return;
 	}

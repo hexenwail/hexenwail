@@ -847,6 +847,31 @@ void SV_SaveEffects (FILE *FH)
 	}
 }
 
+/* The light styles immediately precede Effects: in a map .gip. Both
+ * layouts say version 5, but jsHexen2 1.21 writes only 64 styles and
+ * has a different inventory layout. Never feed its effects to the
+ * lightstyle reader or continue into the edicts at the wrong offset. */
+void SV_LoadLightstyles (FILE *f, char str[32768])
+{
+	int	i;
+
+	for (i = 0; i < MAX_LIGHTSTYLES; i++)
+	{
+		if (fscanf (f, "%32767s\n", str) != 1)
+		{
+			fclose (f);
+			Host_Error ("Truncated savefile: missing light style %d", i);
+		}
+		if (!strcmp (str, "Effects:"))
+		{
+			fclose (f);
+			Host_Error ("Incompatible version-5 save: %d light styles, expected %d%s",
+				    i, MAX_LIGHTSTYLES, i == 64 ? " (jsHexen2 layout)" : "");
+		}
+		sv.lightstyles[i] = (const char *)Hunk_Strdup (str, "lightstyles");
+	}
+}
+
 // All changes need to be in SV_SendEffect(), SV_ParseEffect(),
 // SV_SaveEffects(), SV_LoadEffects(), CL_ParseEffect()
 void SV_LoadEffects (FILE *FH)
@@ -860,9 +885,11 @@ void SV_LoadEffects (FILE *FH)
 	   the loading */
 	SV_ClearEffects();
 
-	fscanf(FH, "Effects: %d\n", &Total);
-	if (Total < 0 || Total > MAX_EFFECTS)
-		Host_Error ("%s: bad numeffects", __thisfunc__);
+	if (fscanf(FH, "Effects: %d\n", &Total) != 1 || Total < 0 || Total > MAX_EFFECTS)
+	{
+		fclose (FH);
+		Host_Error ("%s: missing or invalid effect count", __thisfunc__);
+	}
 
 	for (count = 0 ; count < Total ; idx = -1, count++)
 	{
