@@ -43,10 +43,16 @@ die () {
 
 [ -d "$dest" ] || die "no such directory: $dest"
 
-if [ -e "$dest/data1/pak0.pak" ] || [ -L "$dest/data1/pak0.pak" ]; then
-	die "$dest/data1/pak0.pak already exists -- refusing to overwrite it.
-Remove that data1 directory first if you really want to replace it."
-fi
+# A pak2pk3 --loose install can share no filenames with the demo. Check
+# both base names before downloading and again before moving any files.
+check_base () {
+	for base in "$dest/data1/pak0.pak" "$dest/data1/000-pak0.pk3"; do
+		if [ -e "$base" ] || [ -L "$base" ]; then
+			die "$base already exists. Install the demo in a separate directory."
+		fi
+	done
+}
+check_base
 
 # --- tools -----------------------------------------------------------------
 
@@ -97,6 +103,7 @@ tar -xzf "$work/$TARBALL" -C "$work" --strip-components=1 "$MEMBER" \
 
 # Moving data1 into an existing data1 would nest it. Check for conflicts
 # before installing anything and make the game discoverable last.
+check_base
 mkdir -p "$dest/data1"
 for item in "$work/data1/"*; do
 	target=$dest/data1/${item##*/}
