@@ -13,6 +13,8 @@ Raven Software released the Hexen II source code in 2000. [Hammer of Thyrion](ht
 
 Hexenwail does *not* include any original game assets; a valid copy of Hexen II is *required* and can be purchased from [GOG](https://www.gog.com/en/game/hexen_ii) or [Steam](https://store.steampowered.com/app/9060/HeXen_II/). You need `data1/pak0.pak` and `data1/pak1.pak`. Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run. For Portal of Praevus, add `portals/pak3.pak`; it is auto-included when you launch with `-game modname` / `-mod modname` (use `-noportals` to opt out), and is toggleable from the Mods menu. Portal of Praevus shares the base game's `data1/config.cfg`, so your key bindings and settings are the same in both; a mod keeps its own `config.cfg`.
 
+**Music from your CDs:** Put Hexen II rips in `data1/music/` and Portal of Praevus rips in `portals/music/`. Use the [track rename tables and setup guide](docs/README.music) — track 3 is `casa2` on the original Hexen II CD but `tulku1` on the mission pack CD. In **Options → Sound**, select **ALL CODECS** and turn up **Music Volume**. To play the mission pack, select **Portal of Praevus** in **Mods** or start with `-portals`.
+
 ### Just want to try it?
 
 **[Play it in your browser](https://hexenwail.github.io/hexenwail/)** — nothing to install. The page fetches Raven's free November 1997 three-level demo (13 MB, from archive.org) on your first visit and drops you at the start prompt; add your own `data1` (the **files** button, or drop it on the page) for the full game. It keeps working offline after the first load and installs to the home screen on iOS and Android.
@@ -151,7 +153,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 </table>
 
 ### Audio
-- OGG Vorbis, Opus, MP3, FLAC, WAV music; a map's named music and its CD track fall back to each other, so a mod with only `music/trackNN` rips or only named songs plays under ALL CODECS and CD ONLY alike (old CD ONLY configs move to ALL CODECS once)
+- Ogg Vorbis, Opus, MP3, FLAC and WAV music. ALL CODECS tries the map's song name (including the original MIDI) before its numbered track; CD ONLY tries the track first, then the name.
 - Tracker music via libxmp (MOD/S3M/XM/IT) and UMX containers
 - MIDI via FluidSynth (Linux) or native Windows MIDI, with soundfont auto-detection; libTiMidity plays the same soundfont as a fallback wherever FluidSynth isn't found
 - Per-mod music subdirs (`<gamedir>/music/<author>/`)
@@ -167,17 +169,15 @@ Two ways to attach music to a custom map:
    "MIDI" "arena"
    "CD"   "10"          // numeric fallback for engines without MIDI-key support
    ```
-   Ship `<gamedir>/music/arena.ogg` (or `.opus`/`.mp3`/`.flac`/`.wav`/`.mid`/etc.).
+   Ship `<gamedir>/music/arena.ogg` (or `.opus`/`.mp3`/`.flac`/`.wav`), or `<gamedir>/midi/arena.mid` for MIDI.
    `<gamedir>/music/<subdir>/arena.ogg` also works, so authors can keep their
    tracks in separate folders.
 
-2. **Numeric track + remap** — keep the `track%02d.ogg` layout and point a
-   track at any named file with `bgm_remap` (console or autoexec.cfg):
-   ```
-   bgm_remap 18 myambient
-   bgm_remap list
-   bgm_remap 18 -            // clear
-   ```
+2. **Numeric track + remap** — instead of `music/track18.ogg`, point CD
+   track 18 at a named song with `bgm_remap 18 myambient` in the console
+   or `autoexec.cfg`. This replaces the numbered track, not a song that
+   already plays by name under ALL CODECS. Use `bgm_remap list` to see
+   active remaps and `bgm_remap 18 -` to clear one.
 
 ### Skybox and fog for mappers
 Use the underscore-prefixed worldspawn keys; your progs doesn't have to declare
