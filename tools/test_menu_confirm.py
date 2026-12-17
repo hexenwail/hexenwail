@@ -745,28 +745,8 @@ def check_wiring():
     assert " qboolean menu_touch_key; " in inp, \
         "menu_touch_key must be defined without an initialiser"
 
-    # What M_Keydown's `pointer` argument rests on: the button bit is set in
-    # one place, behind ui_mouse, and that place sends the click as K_MOUSE1.
-    # (in_lastactive is joy_always_active's last-used device, GitHub #409:
-    # a click is mouse input whoever it is routed to.)
-    block = ("case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: "
-             "in_lastactive = IN_LAST_MOUSE; "
-             "if (!event.button.down && event.button.button >= 1 && "
-             "event.button.button <= 16) "
-             "menu_mouse_buttons &= ~MENU_MOUSE_BUTTON(event.button.button); "
-             "if ((Key_GetDest() & key_menu) && ui_mouse.integer) { "
-             "if (event.button.down && event.button.button >= 1 && "
-             "event.button.button <= 16) "
-             "menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button); "
-             "IN_MenuPointer (&menu_mouse_x, &menu_mouse_y); "
-             "menu_mouse_moved = true; "
-             "if (event.button.button == 1) Key_Event(K_MOUSE1, event.button.down); "
-             "break; }")
-    assert block in inp, \
-        "in_sdl.c's menu click block changed; the button bit must be set only " \
-        "with ui_mouse on, and a click must arrive as K_MOUSE1"
-    # Every write to the bits, by any operator: two clears, the release, and
-    # the one set pinned above.
+    # A pointer bit is set only under IN_MenuOwnsPointer. Button dispatch
+    # itself is exercised by test_menu_mouse_grab.py.
     writes = re.findall(r"\bmenu_mouse_buttons\s*(%s\s*\S+)" % ASSIGN, inp)
     assert sorted(writes) == sorted(["= 0;", "= 0;", "&= ~MENU_MOUSE_BUTTON(event.button.button);",
                                      "|= MENU_MOUSE_BUTTON(event.button.button);"]), \
