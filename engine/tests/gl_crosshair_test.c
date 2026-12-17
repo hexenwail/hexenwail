@@ -107,11 +107,11 @@ int main (void)
 	GL_SetCanvas (CANVAS_DEFAULT);
 
 	/* View centre (249,270) maps to (124,135) before offset truncation. */
-	char_texture = 1;
+	char_texture = (drawatlas_t){1, CONCHARS_W, CONCHARS_H};
 	cs_texture = 2;
 	crosshair.integer = 1;
-	Check (-2.75f, 3.75f, char_texture, 118, 134, 8, 8);
-	Check (-127, 167, char_texture, -7, 298, 8, 8);
+	Check (-2.75f, 3.75f, char_texture.texnum, 118, 134, 8, 8);
+	Check (-127, 167, char_texture.texnum, -7, 298, 8, 8);
 	crosshair.integer = 2;
 	Check (2.75f, -3.75f, cs_texture, 119, 125, 16, 16);
 	Check (282, -143, cs_texture, 399, -15, 16, 16);

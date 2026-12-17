@@ -475,8 +475,17 @@ sights and the loaded images. The preview follows Image Size (Native or
 controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
 Fog density changes the current map only; projected shadows last for the
 session. **Progs** changes gameplay, not rendering.
-`scr_sbaralpha` adjusts the full status bar, not every inventory or mini
-HUD picture. `gl_texturemode` is not an independent font filter.
+
+In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
+pictures (including large number graphics). Use `0` for sharp pixels or `1`
+for smoothing. Defaults: `gl_menu_linear -1` keeps only the big menu font
+smooth; `gl_hud_linear 0` keeps pictures sharp. Both apply immediately,
+including to replacement art, independently of `gl_texturemode`.
+
+Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
+(`viewsize 120`) and `scr_inventoryalpha` for the inventory strip. Each
+runs from `0` (hidden) to `1` (solid, default). At low resolutions try
+`scr_sbarscale 1` and sharp fonts. Software rendering keeps `sbtrans`.
 
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|

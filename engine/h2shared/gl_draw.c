@@ -77,6 +77,8 @@ cvar_t		r_simd = {"r_simd", "1", CVAR_NONE};
 static cvar_t	r_embeddedmipmaps = {"r_embeddedmipmaps", "0", CVAR_ARCHIVE};
 static cvar_t	gl_constretch = {"gl_constretch", "0", CVAR_ARCHIVE};
 static cvar_t	gl_texturemode = {"gl_texturemode", "", CVAR_ARCHIVE};
+static cvar_t	gl_menu_linear = {"gl_menu_linear", "-1", CVAR_ARCHIVE};
+static cvar_t	gl_hud_linear = {"gl_hud_linear", "0", CVAR_ARCHIVE};
 cvar_t	gl_texture_anisotropy = {"gl_texture_anisotropy", "8", CVAR_ARCHIVE};
 /* Compress engine-generated textures to BC7 on upload.  Default off, matching
  * Ironwail: the codec is lossy, the driver does the encoding at load time (so
@@ -115,7 +117,13 @@ cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
 static GLuint		menuplyr_textures[MAX_PLAYER_CLASS];	// player textures in multiplayer config screens
 static GLuint		draw_backtile;
 static GLuint		conback;
-static GLuint		char_texture;
+/* Keep actual atlas dimensions for sampling replacement glyphs. */
+typedef struct
+{
+	GLuint	texnum;
+	int	width, height;
+} drawatlas_t;
+static drawatlas_t	char_texture;
 /* The charset as loaded, before any variant or the 0 -> 255 transparency
  * remap, and the bytes last uploaded.  Static rather than on the stack: 32 KB
  * is more than Draw_Init's frame should carry, and scr_conchars_yellow
@@ -123,8 +131,8 @@ static GLuint		char_texture;
 static byte		charorig[CONCHARS_BYTES];
 static byte		charbuf[CONCHARS_BYTES];
 static GLuint		cs_texture;	// crosshair texture
-static GLuint		char_smalltexture;
-static GLuint		char_menufonttexture;
+static drawatlas_t	char_smalltexture;
+static drawatlas_t	char_menufonttexture;
 
 /* Glyph batcher: consecutive Draw_*Character calls with the same font
  * texture (and identical state — color, no blend toggle, same canvas)
@@ -134,6 +142,8 @@ static GLuint		char_menufonttexture;
 #define MAX_CHAR_BATCH_QUADS	((GL_IMM_MAX_VERTS / 4) - 2)
 static int		char_batch_count;
 static GLuint		char_batch_tex;
+static float		char_inset_s, char_inset_t;
+static float		canvas_scale_x, canvas_scale_y;
 static float		char_batch_alpha = 1.0f;	/* per-quad alpha for the glyph batcher; see Draw_SetCharacterAlpha */
 static float		pic_alpha = 1.0f;	/* Draw_Pic / Draw_PicCropped / Draw_SubPicCropped; see Draw_SetPicAlpha */
 
@@ -247,7 +257,7 @@ qpic_t *Draw_PicFromFile (const char *name)
 		ext_data = IMG_LoadExternalTexture (extname, &ext_w, &ext_h, &has_alpha);
 		if (ext_data)
 		{
-			unsigned int flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
+			unsigned int flags = TEX_RGBA | TEX_NEAREST | TEX_UI_PIC | TEX_UNCOMPRESSED;
 			if (has_alpha)
 				flags |= TEX_ALPHA;
 
@@ -324,7 +334,7 @@ static qboolean Draw_CachePicExternal (const char *path, const qpic_t *dat, cach
 	if (!ext_data)
 		return false;
 
-	flags = TEX_RGBA | TEX_NEAREST | TEX_UNCOMPRESSED;
+	flags = TEX_RGBA | TEX_NEAREST | TEX_UI_PIC | TEX_UNCOMPRESSED;
 	if (has_alpha)
 		flags |= TEX_ALPHA;
 
@@ -484,6 +494,31 @@ glmode_t gl_texmodes[NUM_GL_FILTERS] =
 	{ "GL_LINEAR_MIPMAP_NEAREST",	GL_LINEAR_MIPMAP_NEAREST,	GL_LINEAR  },	/* Bilinear, 1 mipmap	*/
 	{ "GL_LINEAR_MIPMAP_LINEAR",	GL_LINEAR_MIPMAP_LINEAR,	GL_LINEAR  }	/* Trilinear: 2 mipmaps	*/
 };
+
+static void Draw_SetUIFilter (const gltexture_t *glt)
+{
+	int mode = (glt->flags & TEX_UI_FONT) ? gl_menu_linear.integer : gl_hud_linear.integer;
+	GLint filter = (mode > 0 || (mode < 0 && (glt->flags & TEX_LINEAR))) ? GL_LINEAR : GL_NEAREST;
+
+	R_TexSetFilter (GL_TEXTURE_2D, glt->texnum, filter, filter);
+}
+
+/* Change existing samplers, not the cached textures or their static slots. */
+static void Draw_UIFilter_f (cvar_t *var)
+{
+	int flag = var == &gl_menu_linear ? TEX_UI_FONT : TEX_UI_PIC;
+	int i;
+
+	Draw_FlushCharBatch ();
+	for (i = 0; i < numgltextures; i++)
+	{
+		const gltexture_t *glt = &gltextures[i];
+		if (glt->texnum == GL_UNUSED_TEXTURE || !(glt->flags & flag))
+			continue;
+		R_BindTextureSlot (0, glt->texnum);
+		Draw_SetUIFilter (glt);
+	}
+}
 
 /*
 ===============
@@ -1079,7 +1114,15 @@ static void SCR_AutoScale_f (void)
 
 /* What Draw_Init built from the LMPs, so turning r_texture_external_hud back
  * off can return to it without reloading anything. */
-static GLuint	char_texture_lmp, char_smalltexture_lmp, char_menufonttexture_lmp, conback_lmp;
+static drawatlas_t char_texture_lmp, char_smalltexture_lmp, char_menufonttexture_lmp, conback_lmp;
+
+static drawatlas_t Draw_LoadFont (const char *name, byte *data, int w, int h, int filter)
+{
+	GLuint tex = GL_LoadTexture (name, data, w, h, TEX_UI_FONT|TEX_ALPHA|filter|TEX_UNCOMPRESSED);
+	R_BindTextureSlot (0, tex);
+	R_TexSetWrap (GL_TEXTURE_2D, tex, GL_CLAMP_TO_EDGE);
+	return (drawatlas_t){tex, w, h};
+}
 
 /*
 ===============
@@ -1090,7 +1133,7 @@ cvar is off or nothing is on disk.  Every glyph is addressed in fractions of
 the atlas, so a replacement need only keep the LMP's grid, not its size.
 ===============
 */
-static GLuint Draw_ExternalFont (const char *name, GLuint embedded, unsigned int flags, qboolean clamp)
+static drawatlas_t Draw_ExternalFont (const char *name, drawatlas_t embedded, unsigned int flags)
 {
 	byte		*data;
 	int		w, h;
@@ -1109,12 +1152,12 @@ static GLuint Draw_ExternalFont (const char *name, GLuint embedded, unsigned int
 	tex = GL_LoadTexture (name, data, w, h, flags | TEX_RGBA);
 	free (data);
 
-	if (clamp)
+	if (flags & TEX_UI_FONT)
 	{
 		R_BindTextureSlot (0, tex);
 		R_TexSetWrap (GL_TEXTURE_2D, tex, GL_CLAMP_TO_EDGE);
 	}
-	return tex;
+	return (drawatlas_t){tex, w, h};
 }
 
 /*
@@ -1143,13 +1186,13 @@ watermark, and survive.
 void Draw_ApplyExternalFonts (void)
 {
 	char_texture = Draw_ExternalFont ("gfx/menu/conchars", char_texture_lmp,
-					  TEX_NEAREST|TEX_UNCOMPRESSED, true);
+					  TEX_UI_FONT|TEX_NEAREST|TEX_UNCOMPRESSED);
 	char_smalltexture = Draw_ExternalFont ("gfx/menu/tinyfont", char_smalltexture_lmp,
-					       TEX_NEAREST|TEX_UNCOMPRESSED, true);
+					       TEX_UI_FONT|TEX_NEAREST|TEX_UNCOMPRESSED);
 	char_menufonttexture = Draw_ExternalFont ("gfx/menu/bigfont2", char_menufonttexture_lmp,
-						  TEX_LINEAR|TEX_UNCOMPRESSED, true);
+						  TEX_UI_FONT|TEX_LINEAR|TEX_UNCOMPRESSED);
 	conback = Draw_ExternalFont ("gfx/menu/conback", conback_lmp,
-				     TEX_LINEAR|TEX_UNCOMPRESSED, false);
+				     TEX_LINEAR|TEX_UNCOMPRESSED).texnum;
 }
 
 /*
@@ -1234,12 +1277,12 @@ static void Draw_ConcharsYellow_f (cvar_t *var)
 	int		i;
 
 	(void)var;
-	if (!char_texture_lmp || char_texture_lmp == GL_UNUSED_TEXTURE)
+	if (!char_texture_lmp.texnum || char_texture_lmp.texnum == GL_UNUSED_TEXTURE)
 		return;	/* set from a config before Draw_Init loaded it */
 
 	for (i = 0, glt = gltextures; i < numgltextures; i++, glt++)
 	{
-		if (glt->texnum == char_texture_lmp && !strcmp (glt->identifier, "charset"))
+		if (glt->texnum == char_texture_lmp.texnum && !strcmp (glt->identifier, "charset"))
 			break;
 	}
 	if (i == numgltextures)
@@ -1276,6 +1319,10 @@ void Draw_Init (void)
 		Cvar_RegisterVariable (&gl_constretch);
 		gl_texturemode.string = gl_texmodes[gl_filter_idx].name;
 		Cvar_RegisterVariable (&gl_texturemode);
+		Cvar_RegisterVariable (&gl_menu_linear);
+		Cvar_RegisterVariable (&gl_hud_linear);
+		Cvar_SetCallback (&gl_menu_linear, Draw_UIFilter_f);
+		Cvar_SetCallback (&gl_hud_linear, Draw_UIFilter_f);
 		Cvar_RegisterVariable (&gl_texture_anisotropy);
 		Cvar_RegisterVariable (&gl_compress_textures);
 		Cvar_RegisterVariable (&gl_lodbias);
@@ -1356,11 +1403,7 @@ void Draw_Init (void)
 	memcpy (charorig, chars + charsofs, charsavail);
 	memset (charorig + charsavail, 255, CONCHARS_BYTES - charsavail);
 	Draw_BuildCharset ();
-	char_texture = GL_LoadTexture ("charset", charbuf, CONCHARS_W, CONCHARS_H,
-				       TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED);
-	/* Set CLAMP_TO_EDGE on charset atlas to prevent edge sampling artifacts */
-	R_BindTextureSlot (0, char_texture);
-	R_TexSetWrap(GL_TEXTURE_2D, char_texture, GL_CLAMP_TO_EDGE);
+	char_texture = Draw_LoadFont ("charset", charbuf, CONCHARS_W, CONCHARS_H, TEX_NEAREST);
 
 	// load the small characters for status bar
 	chars = (byte *) W_GetLumpName("tinyfont");
@@ -1369,10 +1412,7 @@ void Draw_Init (void)
 		if (chars[i] == 0)
 			chars[i] = 255;	// proper transparent color
 	}
-	char_smalltexture = GL_LoadTexture ("smallcharset", chars, 128, 32,
-					    TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED);
-	R_BindTextureSlot (0, char_smalltexture);
-	R_TexSetWrap(GL_TEXTURE_2D, char_smalltexture, GL_CLAMP_TO_EDGE);
+	char_smalltexture = Draw_LoadFont ("smallcharset", chars, 128, 32, TEX_NEAREST);
 
 	// load the big menu font
 	// Note: old version of demo has bigfont.lmp, not bigfont2.lmp
@@ -1385,10 +1425,7 @@ void Draw_Init (void)
 		if (p->data[i] == 0)
 			p->data[i] = 255;	// proper transparent color
 	}
-	char_menufonttexture = GL_LoadTexture ("menufont", p->data, p->width, p->height,
-					       TEX_ALPHA|TEX_LINEAR|TEX_UNCOMPRESSED);
-	R_BindTextureSlot (0, char_menufonttexture);
-	R_TexSetWrap(GL_TEXTURE_2D, char_menufonttexture, GL_CLAMP_TO_EDGE);
+	char_menufonttexture = Draw_LoadFont ("menufont", p->data, p->width, p->height, TEX_LINEAR);
 
 	// load the console background
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/conback.lmp", NULL);
@@ -1405,7 +1442,7 @@ void Draw_Init (void)
 	char_texture_lmp = char_texture;
 	char_smalltexture_lmp = char_smalltexture;
 	char_menufonttexture_lmp = char_menufonttexture;
-	conback_lmp = conback;
+	conback_lmp = (drawatlas_t){conback, p->width, p->height};
 
 	// load the backtile
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/backtile.lmp", NULL);
@@ -1420,6 +1457,25 @@ void Draw_Init (void)
 	R_GenTextures(MAX_PLAYER_CLASS, menuplyr_textures);
 }
 
+
+/* Scope blending to the actual submission: a picture between two batches
+ * must not switch off fading for the next line of tiny mana digits.
+ * Linear filtering needs fractional coverage, not a 2/3 cutout that can
+ * erase a one-pixel stroke at a fractional HUD scale. */
+static void Draw_EndUIQuads (float alpha, qboolean linear)
+{
+	if (linear || alpha < 1)
+	{
+		R_SetBlend (true);
+		GL_SetAlphaThreshold (linear ? 0 : 0.666f * alpha);
+	}
+	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
+	if (linear || alpha < 1)
+	{
+		R_SetBlend (false);
+		GL_SetAlphaThreshold (0.666f);
+	}
+}
 
 /*
 ================
@@ -1437,24 +1493,49 @@ void Draw_FlushCharBatch (void)
 	/* Draw_CachePic may GL_LoadTexture mid-batch and leave the new pic
 	 * bound; re-bind the atlas so the flush samples the right one. */
 	R_BindTextureSlot (0, char_batch_tex);
-	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
+	Draw_EndUIQuads (char_batch_alpha, gl_menu_linear.integer > 0);
 	char_batch_count = 0;
 	char_batch_tex = 0;
+}
+
+/* CLAMP_TO_EDGE stops at the atlas border, not at the next glyph.
+ * For integer scales map the outer pixel centres to at most the outer
+ * texel centres. At 1:1 this is exactly zero inset. Fractional scales
+ * can put a pixel centre right on the cell edge. */
+static float Draw_GlyphInset (int texels, float span, int size, float scale)
+{
+	float half = q_min (0.5f / texels, 0.5f * span);
+	float pixels = size * scale;
+	if (scale != floorf (scale) || pixels <= 1)
+		return half;
+	return q_max (0.0f, (half * pixels - 0.5f * span) / (pixels - 1));
 }
 
 /* Append one glyph quad to the batch. (Re)binds the font texture and
  * starts a new batch on texture change or buffer-fill. Font textures
  * have CLAMP_TO_EDGE set once at Draw_Init and nothing else mutates
  * their wrap state, so we don't need to re-set it here. */
-static void Draw_AddCharQuad (GLuint tex, int x, int y, int w, int h,
+static void Draw_AddCharQuad (const drawatlas_t *atlas, int x, int y, int w, int h,
 			      float fcol, float frow, float xsize, float ysize)
 {
-	if (char_batch_tex != tex || char_batch_count >= MAX_CHAR_BATCH_QUADS)
+	if (char_batch_tex != atlas->texnum || char_batch_count >= MAX_CHAR_BATCH_QUADS)
 	{
 		Draw_FlushCharBatch ();
-		R_BindTextureSlot (0, tex);
+		R_BindTextureSlot (0, atlas->texnum);
 		GL_ImmBegin ();
-		char_batch_tex = tex;
+		char_batch_tex = atlas->texnum;
+		if (gl_menu_linear.integer > 0)
+		{
+			char_inset_s = Draw_GlyphInset (atlas->width, xsize, w, canvas_scale_x);
+			char_inset_t = Draw_GlyphInset (atlas->height, ysize, h, canvas_scale_y);
+		}
+	}
+	if (gl_menu_linear.integer > 0)
+	{
+		fcol += char_inset_s;
+		frow += char_inset_t;
+		xsize -= 2 * char_inset_s;
+		ysize -= 2 * char_inset_t;
 	}
 
 	GL_ImmColor4f (1, 1, 1, char_batch_alpha);
@@ -1484,24 +1565,9 @@ void Draw_SetCharacterAlpha (float a)
 	if (a == char_batch_alpha)
 		return;
 
-	/* 2D draws alpha-test at 0.666 with blending off (GL_Set2D), so a glyph
-	 * faded below two thirds was discarded outright and one above it drew
-	 * opaque: the dimmed MODS row vanished (#171), and the demo bar's fade
-	 * was a cut.  A faded batch blends, and its cut-off scales with it, so
-	 * the font's transparent texels still drop and the rest fades.  Queued
-	 * quads go out first, under the state they were queued for. */
+	/* Pending quads keep the opacity they were submitted with. */
 	Draw_FlushCharBatch ();
 	char_batch_alpha = a;
-	if (a < 1.0f)
-	{
-		R_SetBlend (true);
-		GL_SetAlphaThreshold (0.666f * a);
-	}
-	else
-	{
-		R_SetBlend (false);
-		GL_SetAlphaThreshold (0.666f);
-	}
 }
 
 /*
@@ -1534,7 +1600,7 @@ void Draw_Character (int x, int y, unsigned int num)
 	fcol = col*xsize;
 	frow = row*ysize;
 
-	Draw_AddCharQuad (char_texture, x, y, 8, 8, fcol, frow, xsize, ysize);
+	Draw_AddCharQuad (&char_texture, x, y, 8, 8, fcol, frow, xsize, ysize);
 }
 
 /*
@@ -1720,7 +1786,7 @@ void Draw_SmallCharacter (int x, int y, int num)
 	fcol = col*xsize;
 	frow = row*ysize;
 
-	Draw_AddCharQuad (char_smalltexture, x, y, 8, 8, fcol, frow, xsize, ysize);
+	Draw_AddCharQuad (&char_smalltexture, x, y, 8, 8, fcol, frow, xsize, ysize);
 }
 
 //==========================================================================
@@ -1758,7 +1824,7 @@ void Draw_BigCharacter (int x, int y, int num)
 	fcol = col*xsize;
 	frow = row*ysize;
 
-	Draw_AddCharQuad (char_menufonttexture, x, y, 20, 20, fcol, frow, xsize, ysize);
+	Draw_AddCharQuad (&char_menufonttexture, x, y, 20, 20, fcol, frow, xsize, ysize);
 }
 
 
@@ -1767,10 +1833,7 @@ void Draw_BigCharacter (int x, int y, int num)
 Draw_SetPicAlpha
 
 The alpha Draw_Pic, Draw_PicCropped and Draw_SubPicCropped (and so the
-TransPic forms) draw at; 1 is opaque.  Callers restore it to 1.  The status
-bar's scr_sbaralpha is what sets it (GitHub #83).  Unlike the glyph alpha it
-holds no blend state: each faded pic blends and scales the 2D alpha test for
-its own quad and puts both back, so the two cannot disagree about it.
+TransPic forms) draw at; 1 is opaque. Callers restore it to 1.
 ================
 */
 void Draw_SetPicAlpha (float a)
@@ -1778,26 +1841,6 @@ void Draw_SetPicAlpha (float a)
 	if (a < 0.0f) a = 0.0f;
 	else if (a > 1.0f) a = 1.0f;
 	pic_alpha = a;
-}
-
-/* Around one pic quad: blend it, and let its transparent texels still drop at
- * the alpha test scaled to the fade (2D alpha-tests at 0.666, blend off). */
-static void Draw_PicAlphaBegin (void)
-{
-	if (pic_alpha < 1.0f)
-	{
-		R_SetBlend (true);
-		GL_SetAlphaThreshold (0.666f * pic_alpha);
-	}
-}
-
-static void Draw_PicAlphaEnd (void)
-{
-	if (pic_alpha < 1.0f)
-	{
-		R_SetBlend (false);
-		GL_SetAlphaThreshold (0.666f);
-	}
 }
 
 /*
@@ -1825,9 +1868,7 @@ void Draw_Pic (int x, int y, qpic_t *pic)
 	GL_ImmVertex2f (x+pic->width, y+pic->height);
 	GL_ImmTexCoord2f (gl->sl, gl->th);
 	GL_ImmVertex2f (x, y+pic->height);
-	Draw_PicAlphaBegin ();
-	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
-	Draw_PicAlphaEnd ();
+	Draw_EndUIQuads (pic_alpha, gl_hud_linear.integer > 0);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
 }
@@ -2051,9 +2092,7 @@ void Draw_PicCropped (int x, int y, qpic_t *pic)
 	GL_ImmVertex2f (x+pic->width, y+height);
 	GL_ImmTexCoord2f (gl->sl, th);
 	GL_ImmVertex2f (x, y+height);
-	Draw_PicAlphaBegin ();
-	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
-	Draw_PicAlphaEnd ();
+	Draw_EndUIQuads (pic_alpha, gl_hud_linear.integer > 0);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
 }
@@ -2117,9 +2156,7 @@ void Draw_SubPicCropped (int x, int y, int h, qpic_t *pic)
 	GL_ImmVertex2f (x+pic->width, y+height);
 	GL_ImmTexCoord2f (gl->sl, th);
 	GL_ImmVertex2f (x, y+height);
-	Draw_PicAlphaBegin ();
-	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
-	Draw_PicAlphaEnd ();
+	Draw_EndUIQuads (pic_alpha, gl_hud_linear.integer > 0);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
 }
@@ -2594,8 +2631,16 @@ void SCR_SbarCanvasSize (int *w, int *h)
 
 	SCR_GuiSize (&gw, &gh);
 	s = q_min (s, (float)gw / UI_CANVAS_WIDTH);
+	s = q_min (s, (float)gh / UI_SBAR_CANVAS_HEIGHT);
 	*w = (int)(UI_CANVAS_WIDTH * s * ((float)glwidth / gw));
 	*h = (int)(UI_SBAR_CANVAS_HEIGHT * s * ((float)glheight / gh));
+}
+
+static void Draw_CanvasOrtho (int w, int h, float logical_w, float logical_h)
+{
+	canvas_scale_x = w / logical_w;
+	canvas_scale_y = h / logical_h;
+	GL_Ortho (0, logical_w, logical_h, 0, -99999, 99999);
 }
 
 /*
@@ -2631,17 +2676,15 @@ void GL_SetCanvas (canvastype newcanvas)
 	{
 	case CANVAS_DEFAULT:
 		R_SetViewport (glx, gly, glwidth, glheight);
-		GL_Ortho (0, vid.width, vid.height, 0, -99999, 99999);
+		Draw_CanvasOrtho (glwidth, glheight, vid.width, vid.height);
 		break;
 	case CANVAS_SBAR:
 		SCR_SbarCanvasSize (&w, &h);
 		/* viewport anchored to the bottom of the screen, centered horizontally */
 		R_SetViewport (glx + (glwidth - w) / 2, gly, w, h);
-		/* logical y: [0, total_h]. y=0 is the top of the canvas (top of bumps
-		   when the lower info bar is fully extended), y=total_h is the screen
-		   bottom. All-positive coords keep Draw_PicCropped's "y < 0 means
-		   off-screen-top" cropping path from triggering on the top bumps. */
-		GL_Ortho (0, UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT, 0, -99999, 99999);
+		/* Keep the selector at y=0 even with the lower panel open:
+		 * Draw_PicCropped clips negative canvas coordinates. */
+		Draw_CanvasOrtho (w, h, UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT);
 		break;
 	case CANVAS_MENU:
 		SCR_GuiSize (&gw, &gh);
@@ -2658,24 +2701,24 @@ void GL_SetCanvas (canvastype newcanvas)
 		 * left) the canvas covers the full screen height. */
 		h = glheight;
 		R_SetViewport (glx + (glwidth - w) / 2, gly, w, h);
-		GL_Ortho (0, 320, (float)gh / s, 0, -99999, 99999);
+		Draw_CanvasOrtho (w, h, 320, (float)gh / s);
 		break;
 	case CANVAS_INFO:
 		SCR_InfoCanvasSize (&w, &h);
 		R_SetViewport (glx, gly, glwidth, glheight);
-		GL_Ortho (0, w, h, 0, -99999, 99999);
+		Draw_CanvasOrtho (glwidth, glheight, w, h);
 		break;
 	case CANVAS_CROSSHAIR:
 		Draw_CrosshairCanvasSize (&w, &h);
 		R_SetViewport (glx, gly, glwidth, glheight);
 		/* keep crosshair coords aligned with vrect (3D viewport) */
-		GL_Ortho (0, w, h, 0, -99999, 99999);
+		Draw_CanvasOrtho (glwidth, glheight, w, h);
 		break;
 	case CANVAS_NONE:
 	case CANVAS_INVALID:
 	default:
 		R_SetViewport (glx, gly, glwidth, glheight);
-		GL_Ortho (0, vid.width, vid.height, 0, -99999, 99999);
+		Draw_CanvasOrtho (glwidth, glheight, vid.width, vid.height);
 		break;
 	}
 
@@ -3166,7 +3209,9 @@ The texture must already be bound.
 */
 static void GL_SetTextureFilter (const gltexture_t *glt)
 {
-	if (glt->flags & TEX_NEAREST)
+	if (glt->flags & (TEX_UI_FONT|TEX_UI_PIC))
+		Draw_SetUIFilter (glt);
+	else if (glt->flags & TEX_NEAREST)
 	{
 		R_TexSetFilter(GL_TEXTURE_2D, glt->texnum, GL_NEAREST, GL_NEAREST);
 	}
@@ -3808,6 +3853,6 @@ GLuint GL_LoadPicTexture (qpic_t *pic)
 	 * textures above do.  Ironwail's commits name only conchars and
 	 * conback, but the reason applies to the whole 2D layer. */
 	return GL_LoadTexture ("", pic->data, pic->width, pic->height,
-			       TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED);
+			       TEX_UI_PIC|TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED);
 }
 
