@@ -69,6 +69,10 @@ static qboolean isDedicated;
 #define false 0
 #define VectorCopy(a,b) ((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2])
 #define __thisfunc__ "PF_pimpmodel"
+/* HexenC compares the result as a float, not just as nonzero bits. */
+static union { float f; int i; } result;
+#define G_FLOAT(o) (result.f)
+#define G_INT(o) (result.i)
 '''
 
 STUBS = r'''
@@ -85,7 +89,6 @@ typedef struct {
 } edict_t;
 static edict_t the_edict;
 static vec3_t the_colour;
-static int the_return;
 static qmodel_t the_model;
 static pimp_override_t the_pimp;
 static int self_only_registered;
@@ -94,7 +97,6 @@ static int self_only_registered;
 #define OFS_RETURN 2
 #define G_EDICT(o) (&the_edict)
 #define G_VECTOR(o) (the_colour)
-#define G_INT(o) (the_return)
 #define NUM_FOR_EDICT(e) 1
 static const char *PR_GetString (int s) { (void)s; return "models/test.mdl"; }
 #define MAX_MODELS 8
@@ -126,8 +128,9 @@ int main (void)
 		the_edict.v.health = 10;
 		the_colour[0] = the_colour[1] = the_colour[2] = col ? 255 : 0;
 		self_only_registered = 0;
+		result.f = -1;
 		PF_pimpmodel ();
-		printf ("%d %d %d %d %d %d %d %d\n", builtin, col, sf, the_return,
+		printf ("%d %d %d %d %d %d %d %d\n", builtin, col, sf, result.f == 1,
 			the_model.ex_flags, the_pimp.ex_flags, the_pimp.self_orb,
 			self_only_registered);
 	}

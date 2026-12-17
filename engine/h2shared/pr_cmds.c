@@ -527,7 +527,7 @@ static void PF_pimpmodel (void)
 	if (isDedicated)
 	{
 		/* As on h2ded, answer from this map's precache alone. */
-		G_INT(OFS_RETURN) = model_name[0] && PF_PimpModelPrecached(model_name);
+		G_FLOAT(OFS_RETURN) = model_name[0] && PF_PimpModelPrecached(model_name);
 		return;
 	}
 	glow_color = G_VECTOR(OFS_PARM1);
@@ -543,7 +543,7 @@ static void PF_pimpmodel (void)
 	pimp = R_GetPimpOverride(entnum);
 	if (!pimp)
 	{
-		G_INT(OFS_RETURN) = 0;
+		G_FLOAT(OFS_RETURN) = 0;
 		return;
 	}
 	pimp->self_orb = pimp->self_light = false;
@@ -554,7 +554,7 @@ static void PF_pimpmodel (void)
 	if (!model_name[0])
 	{
 		memset (pimp, 0, sizeof(*pimp));
-		G_INT(OFS_RETURN) = 0;
+		G_FLOAT(OFS_RETURN) = 0;
 		return;
 	}
 
@@ -568,7 +568,7 @@ static void PF_pimpmodel (void)
 	{
 		Con_DPrintf("%s: model %s not precached\n", __thisfunc__, model_name);
 		memset (pimp, 0, sizeof(*pimp));
-		G_INT(OFS_RETURN) = 0;
+		G_FLOAT(OFS_RETURN) = 0;
 		return;
 	}
 
@@ -738,7 +738,7 @@ static void PF_pimpmodel (void)
 	 * controller already shared is not this one's to retract. */
 	mod->ex_flags |= (pimp->ex_flags & (EF_SPIN | EF_FLOAT));
 
-	G_INT(OFS_RETURN) = 1;
+	G_FLOAT(OFS_RETURN) = 1;
 }
 #elif !defined(H2W)
 /*
@@ -765,8 +765,7 @@ static void PF_pimpmodel (void)
 	const char	*model_name;
 
 	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
-	G_INT(OFS_RETURN) = (model_name[0] &&
-			     PF_PimpModelPrecached(model_name)) ? 1 : 0;
+	G_FLOAT(OFS_RETURN) = model_name[0] && PF_PimpModelPrecached(model_name);
 }
 #endif
 
