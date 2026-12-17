@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 H2SHARED = ROOT / "engine/h2shared"
 
 STUBS = r'''
+#include <assert.h>
 #include <setjmp.h>
 #define MAX_QPATH 64
 #define NL_PRESENT 0
@@ -95,14 +96,12 @@ typedef struct {
 } edict_t;
 static edict_t the_edict;
 static vec3_t the_colour;
-static int the_return;
 static pimp_override_t the_pimp;
 #define OFS_PARM0 0
 #define OFS_PARM1 1
 #define OFS_RETURN 2
 #define G_EDICT(o) (&the_edict)
 #define G_VECTOR(o) (the_colour)
-#define G_INT(o) (the_return)
 #define NUM_FOR_EDICT(e) 1
 
 /* What this map precached: index 0 is the server's "" placeholder, 1 the
@@ -148,11 +147,12 @@ static int pimp_call (const char *name, int spawnflags)
 	the_edict.v.model = 1;
 	the_edict.v.spawnflags = spawnflags;
 	the_edict.v.flags = 4096;	/* EF_TRANSPARENT, a QC flags bit */
-	the_return = -1;
+	result.f = -1;
 	if (setjmp (sys_error))
 		return -1;
 	PF_pimpmodel ();
-	return the_return;
+	assert (result.f == 0 || result.f == 1);
+	return (int)result.f;
 }
 
 static qmodel_t *precache (const char *name, int needload, int flags)

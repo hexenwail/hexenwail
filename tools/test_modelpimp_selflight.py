@@ -445,13 +445,13 @@ static qboolean isDedicated;
 typedef struct { struct { int model; } v; } edict_t;
 static edict_t edicts[MAX_EDICTS], *parm0;
 static float parm1[3];
-static int g_return;
+static float g_return;
 #define OFS_PARM0 0
 #define OFS_PARM1 1
 #define OFS_RETURN 2
 #define G_EDICT(o) parm0
 #define G_VECTOR(o) parm1
-#define G_INT(o) g_return
+#define G_FLOAT(o) g_return
 #define NUM_FOR_EDICT(e) ((int)((e) - edicts))
 #define __thisfunc__ "PF_pimpmodel"
 static qmodel_t loadable;
@@ -477,7 +477,7 @@ def pf_head(pr_cmds):
     h = pr_cmds.find("static qboolean PF_PimpModelPrecached (const char *name)\n{")
     if h >= 0:
         helper = pr_cmds[h:pr_cmds.find("\n}\n", h) + 3]
-    return helper + pr_cmds[a:b + len(end)] + "\n\tG_INT(OFS_RETURN) = 1;\n}\n"
+    return helper + pr_cmds[a:b + len(end)] + "\n\tG_FLOAT(OFS_RETURN) = 1;\n}\n"
 
 
 def client_program(cl_main, list_src, list_name, gl_model, client_h, pr_cmds, quakedef):
