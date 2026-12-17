@@ -531,7 +531,7 @@ def source_checks(root, t):
             'if(COM_CheckParm("-gpu"))return' not in note:
         errs.append("menu.c: the Renderer row's note must explain auto")
     draw = squash(function(mn, r"^static void M_Rendering_Draw \(void\)\n\{", "M_Rendering_Draw"))
-    da, dv = draw.find('if(!strcmp(cur,"auto"))M_PrintWhite(220,92+8*REND_RENDERER,M_RendererAutoValue());'), \
+    da, dv = draw.find('if(!strcmp(cur,"auto"))M_PrintWhite(220,first+8*REND_RENDERER,M_RendererAutoValue());'), \
         draw.find("if(!strcmp(cur,VID_RendererName()))")
     if not (0 <= da < dv):
         errs.append("menu.c: the Renderer row must draw auto's value ahead of the VID_RendererName compare, "
@@ -598,7 +598,7 @@ MUTANTS = [
     ("auto note too long", MENU, '"Auto: SDL_GPU if supported, else OpenGL"',
      '"Auto: SDL_GPU if the device supports it, else OpenGL"'),
     ("auto drawn after the compare", MENU,
-     '#ifdef M_RENDERER_AUTO\n\t\tif (!strcmp (cur, "auto"))\n\t\t\tM_PrintWhite (220, 92 + 8*REND_RENDERER, M_RendererAutoValue ());\n\t\telse\n#endif\n', ""),
+     '#ifdef M_RENDERER_AUTO\n\t\tif (!strcmp (cur, "auto"))\n\t\t\tM_PrintWhite (220, first + 8*REND_RENDERER, M_RendererAutoValue ());\n\t\telse\n#endif\n', ""),
 ]
 
 

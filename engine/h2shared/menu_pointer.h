@@ -86,6 +86,14 @@ static inline int MenuCanvas_MainTop (int gh, float scale)
 	return room > 0 ? room / 2 : 0;
 }
 
+/* Include status, note and search lines in rows, not just selectable items. */
+static inline int MenuCanvas_OptionsFirst (int height, int rows)
+{
+	int	first = height - 8 * rows;
+
+	return first < 92 ? first : 92;
+}
+
 /* ---------------------------------------------------------------------------
  * Framebuffer pixel -> menu canvas unit.  The exact inverse of CANVAS_MENU in
  * GL_SetCanvas (gl_draw.c):

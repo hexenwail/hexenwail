@@ -256,6 +256,9 @@ below the browser's own frame rate; **Show FPS** displays the measured rate.
 - `vid_soft_mode 0` (the default) picks automatically, `1`..`10` pins a rung (a
   pinned rung larger than the canvas is scaled down), and `vid_softmode` with no
   argument lists them.
+  At 320x240, the Rendering, Misc / HUD and Game Options menus move their
+  rows up to keep the last setting and search prompt on screen. Game Options
+  drops the decorative banner to make room.
 - **Auto** (`VID_AutoMode`) considers rungs of at most 1024x768 pixels
   (`AUTO_MAX_PIXELS`: the rasterizer is single-threaded on the main wasm thread,
   so pixel count is the frame budget, and that is what an M1-class core sustains
