@@ -87,9 +87,6 @@ cp -L "$src/BUILD_INFO.txt" "$linux/"
 cp -L "$src"/windows-x86_64/bin/* "$win/"
 test -f "$win/hexenwail.exe"
 test ! -e "$win/glh2.exe"
-# get_demo.* live beside bin/, not in it, so copying bin/* alone shipped a
-# bundle whose own BUILD_INFO.txt told users to run a file that was not there.
-cp -L "$src/windows-x86_64/get_demo.ps1" "$src/windows-x86_64/get_demo.cmd" "$win/"
 # gamecode/ stays a subdirectory even in the flat layout.  Windows has no
 # share/hexenwail layer: gamecode/ beside hexenwail.exe is the copy
 # PR_FindBundleDir() loads, so without it the player runs their install's
@@ -107,8 +104,8 @@ alongside pak0.pak and pak1.pak. The paks alone cannot start a map.
 You should see data1\pak0.pak, not data1\data1\pak0.pak.
 
 For Portal of Praevus, put the complete portals folder beside data1.
-For the free demo instead, run get_demo.cmd beside hexenwail.exe in a
-separate installation without retail data.
+For the free demo, see BUILD_INFO.txt. Use a separate installation
+without retail data.
 EOF
 
 if [ -n "$version" ]; then

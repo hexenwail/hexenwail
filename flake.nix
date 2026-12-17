@@ -1908,7 +1908,7 @@
             mkdir -p $out/release/windows-x86_64
             cp -rL ${self.packages.${system}.win64}/bin $out/release/windows-x86_64/
 
-            # Demo fetch helper, beside the binary in every platform dir.
+            # Linux demo fetch helper.
             #
             # The engine's no-data error names this script, and until it
             # shipped here that instruction was answerable only from a source
@@ -1916,8 +1916,6 @@
             # hit the error.  It is a downloader, not game content: nothing
             # Raven owns is in this bundle.  uhexen2-49ep.
             install -Dm755 ${self}/scripts/get_demo.sh $out/release/linux-x86_64/get_demo.sh
-            install -Dm644 ${self}/scripts/get_demo.ps1 $out/release/windows-x86_64/get_demo.ps1
-            install -Dm755 ${self}/scripts/get_demo.cmd $out/release/windows-x86_64/get_demo.cmd
 
             # Compiled gamecode.  uhexen2-8qp3.
             #
@@ -2174,7 +2172,7 @@ Version: ${version}
 Built: $(date -u +"%Y-%m-%d %H:%M:%S UTC")
 
 Where things are:
-- Windows zip: hexenwail.exe at the top, with its DLLs, get_demo.cmd and
+- Windows zip: hexenwail.exe at the top, with its DLLs and
   gamecode/.  Extract it into your Hexen II folder (the one holding data1)
   and run hexenwail.exe from there.
 - Linux zip: the engine is linux-x86_64/bin/hexenwail, with its libraries in
@@ -2201,9 +2199,12 @@ If data1 already exists, copy its contents directly into data1, not data1/data1.
 Keep PROGS.DAT, PROGS2.DAT, Hexen.rc and Strings.txt alongside the paks.
 For Portal of Praevus, copy the entire portals folder alongside data1.
 For the free 1997 three-level demo instead, start in a separate folder
-without retail data. Each zip includes a helper to download and verify it:
+without retail data.
 
-- Windows: get_demo.cmd, beside hexenwail.exe; double-click it.
+- Windows: download the demo archive from
+  https://sourceforge.net/projects/uhexen2/files/Hexen2Demo-Nov.1997/hexen2demo_nov1997-linux-i586.tgz/download
+  SHA-256: 2df15cde0128b7a036e71995e068ca853f13be8e2b591caac140025d66643fc0
+  Extract only hexen2demo_nov1997/data1 beside hexenwail.exe.
 - Linux: linux-x86_64/get_demo.sh [folder]; data1 goes into the folder
   given, or the current directory.
 
