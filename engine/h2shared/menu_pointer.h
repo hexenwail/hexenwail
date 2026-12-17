@@ -79,13 +79,6 @@ static inline int MenuCanvas_Scale (int gw, int gh, int requested)
 	return s > 0 ? s : 1;
 }
 
-static inline int MenuCanvas_MainTop (int gh, float scale)
-{
-	int	room = (int)((float)gh / scale) - 200;
-
-	return room > 0 ? room / 2 : 0;
-}
-
 /* Include status, note and search lines in rows, not just selectable items. */
 static inline int MenuCanvas_OptionsFirst (int height, int rows)
 {

@@ -279,8 +279,6 @@ static void TestMenuFit (void)
 	CHECK(MenuCanvas_Scale(3440, 1440, 8) == 4, "ultrawide height limit");
 	CHECK(MenuCanvas_Scale(900, 1600, 0) == 2, "portrait width limit");
 	CHECK(MenuCanvas_Scale(320, 200, 8) == 1, "native minimum");
-	CHECK(MenuCanvas_MainTop(200, 1) == 0, "no margin at 320x200");
-	CHECK(MenuCanvas_MainTop(1080, 3) == 80, "centre the 200-unit composition");
 
 	CHECK(MenuCanvas_OptionsFirst(240, 27) + 8*27 == 240, "Rendering search fits at 320x240");
 	CHECK(MenuCanvas_OptionsFirst(300, 27) + 8*27 == 300, "Rendering search fits at 400x300");

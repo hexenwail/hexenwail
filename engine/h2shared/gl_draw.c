@@ -2325,7 +2325,7 @@ void Draw_MenuBackdrop (void)
 ================
 Draw_MenuReachesLine
 
-Whether the centred main menu reaches line y of CANVAS_DEFAULT. Convert its
+Whether the top-aligned main menu reaches line y of CANVAS_DEFAULT. Convert its
 bottom edge from the menu's gh/s units to the default canvas.
 At 320x200 that is the whole screen, and the bottom-line labels (renderer name,
 version watermark) would print over the menu's last row.  GitHub #135.
@@ -2339,7 +2339,7 @@ qboolean Draw_MenuReachesLine (int y)
 	SCR_GuiSize (&gw, &gh);
 	s = SCR_CalcUIScale (&scr_menuscale);
 	s = q_min (s, (float)gw / 320.0f);
-	return (MenuCanvas_MainTop (gh, s) + 200) * s / (float)gh * (float)vid.height > (float)y;
+	return 200 * s / (float)gh * (float)vid.height > (float)y;
 }
 
 static void Draw_ConsoleVersionInfo (int lines)

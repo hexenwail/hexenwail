@@ -10,7 +10,7 @@ If you shrink the window, the game uses a smaller scale as needed and restores
 your choice when there is room. HUD and console size are independent.
 The web software renderer uses its native 1× menu.
 
-The main menu is vertically centred. Adjust **Options → Display → Backdrop Dim**
+Adjust **Options → Display → Backdrop Dim**
 to change the contrast behind the lettering, or set it to zero to remove the
 shading.
 
