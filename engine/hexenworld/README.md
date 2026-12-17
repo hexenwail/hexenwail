@@ -228,7 +228,10 @@ Hexen II installation check, **before** the `hw/pak4.pak` check.
 `tools/test_multiplayer_transparency.py` checks the client's alpha and
 sound byte order without game data. Neither check exercises a live signon.
 
-Run these client checks locally with retail data (exit 77 means skipped):
+Run these client checks locally with retail data (exit 77 means skipped).
+The drivers also accept PK3 repacks of the retail and HexenWorld archives
+made with [pak2pk3.py](../../tools/pak2pk3.py). Keep each game's archives
+under its original directory (`data1/` or `hw/`); `hwsv` checks their contents.
 
 - `scripts/hw-smoke.sh`: two Hexenwail clients sign on and draw the world,
   receive a broadcast and sign on again after a map change. The second must

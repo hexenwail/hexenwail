@@ -303,7 +303,9 @@ are under `/tmp/out-hw/client/`, the server console is `/tmp/out-hw/server.log`.
 
 - **`.#demodata` does not work here.** `hwsv` refuses it with `You must have
   the HexenWorld data installed`. `BASEDIR` (default `~/hexen2`) needs retail
-  `data1/pak0.pak` + `pak1.pak`, `hw/pak4.pak` and `hw/hwprogs.dat`.
+  Hexen II archives in `data1/` and HexenWorld archives in `hw/` (original
+  PAKs or supported PK3 repacks). `.#hwsv-bundled` supplies `hwprogs.dat`
+  when the install has none.
 - **Step files start already connected.** The driver puts the map load, the
   `connect` and the join wait in front of yours; do not repeat them.
 - **Cheat impulses need `deathmatch 0` and `coop 0`**, and `hwsv` defaults to
