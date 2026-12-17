@@ -433,7 +433,7 @@ Called to play the next demo in the demo loop
 */
 void CL_NextDemo (void)
 {
-	char	str[1024];
+	char	str[sizeof("wait\nwait\nwait\nplaydemo \"\"\n") + MAX_DEMONAME - 1];
 
 	Con_DPrintf("CL_NextDemo: demonum=%d\n", cls.demonum);
 
@@ -443,7 +443,7 @@ void CL_NextDemo (void)
 		return;		// don't play demos
 	}
 
-	if (!cls.demos[cls.demonum][0] || cls.demonum == MAX_DEMOS)
+	if (cls.demonum == MAX_DEMOS || !cls.demos[cls.demonum][0])
 	{
 		Con_DPrintf("CL_NextDemo: Reached end of demo list, wrapping to start\n");
 		cls.demonum = 0;
@@ -461,7 +461,7 @@ void CL_NextDemo (void)
 	SCR_BeginLoadingPlaque ();
 
 	/* brief delay so the menu renders before the demo starts loading */
-	q_snprintf (str, sizeof(str),"wait\nwait\nwait\nplaydemo %s\n", cls.demos[cls.demonum]);
+	q_snprintf (str, sizeof(str), "wait\nwait\nwait\nplaydemo \"%s\"\n", cls.demos[cls.demonum]);
 	Cbuf_InsertText (str);
 	cls.demonum++;
 }

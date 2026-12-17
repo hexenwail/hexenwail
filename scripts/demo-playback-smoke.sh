@@ -78,10 +78,9 @@ STEPS=$OUT/record.steps ENGINE=$ENGINE \
 grep -q "^recording to " "$OUT/record/qconsole.log" \
 	|| fail "phase 1 never started recording; see $OUT/record/qconsole.log"
 
-# headless-drive.sh wipes its sandboxed HOME on start and does not copy the
-# userdir out, so lift the .dem before it is gone.
-SRC=$(find "$OUT/record/work/home" -name "$DEMO.dem" -print -quit 2>/dev/null)
-[ -n "$SRC" ] || fail "phase 1 recorded no $DEMO.dem under $OUT/record/work/home"
+# headless-drive.sh pins saves and recordings with -userdir, not HOME.
+SRC=${WORK:-$OUT/record/work}/userdir/data1/$DEMO.dem
+[ -s "$SRC" ] || fail "phase 1 recorded no demo at $SRC"
 
 # ---------------------------------------------------------------- phase 2 ---
 # A writable basedir, because the demo has to sit in data1 where a fresh engine
@@ -90,7 +89,13 @@ BASE=$OUT/base
 mkdir -p "$BASE"
 cp -rL "$DEMODATA/." "$BASE/"
 chmod -R u+w "$BASE"
+# A dotted name beyond the old 15-character limit must select its own
+# sibling configs, not the short name used on the playback bar (#893).
+DEMO=reels/blackmarsh.smoketest.02
+mkdir -p "$BASE/data1/reels"
 cp "$SRC" "$BASE/data1/$DEMO.dem"
+printf 'echo DEMO_START_OK\n' > "$BASE/data1/${DEMO}start.cfg"
+printf 'echo DEMO_END_OK\n' > "$BASE/data1/${DEMO}end.cfg"
 
 # +playdemo goes through stuffcmds at the end of hexen.rc, the same path
 # startdemos takes: nothing has connected, so cls.netcon is NULL.
@@ -101,14 +106,16 @@ STEPS=$OUT/play.steps ENGINE=$ENGINE \
 	|| fail "phase 2 driver exited nonzero; see $OUT/play.stdout"
 
 LOG=$OUT/play/qconsole.log
-grep -q "Playing demo from $DEMO.dem" "$LOG" \
+grep -Fq "Playing demo from $DEMO.dem" "$LOG" \
 	|| fail "phase 2 never started the demo; see $LOG"
 
 if grep -q "load timeout" "$LOG"; then
 	fail "demo froze on the loading plaque -- CL_ReadFromServer returned early with no qsocket (see $LOG)"
 fi
 
-grep -q "couldn't exec ${DEMO}end.cfg" "$LOG" \
+grep -Fq 'DEMO_START_OK' "$LOG" \
+	|| fail "demo did not run its own start config (see $LOG)"
+grep -Fq 'DEMO_END_OK' "$LOG" \
 	|| fail "demo started but never reached its end -- playback is not advancing (see $LOG)"
 
 echo "demo-playback-smoke: PASS -- $DEMO.dem played to completion from a cold boot, no qsocket."
