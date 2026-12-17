@@ -266,8 +266,8 @@ for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
     if want not in deskall:
         errors.append(f"salias_frag.glsl: {want} must sit under #ifndef GL_ES")
 es = re.search(r"#else\n(.*?)#endif", fcode[fcode.index("ClusteredAliasDlight(lit"):] if "ClusteredAliasDlight(lit" in fcode else "", re.S)
-if not es or "vec4 color = tex * v_color;" not in es.group(1):
-    errors.append("the ES arm must be the plain `vec4 color = tex * v_color;`")
+if not es or "vec4 color = tex * tint;" not in es.group(1):
+    errors.append("the ES arm must be the plain `vec4 color = tex * tint;`")
 # The OIT twins are `#define OIT 1` variants: the colour output is the #else
 # arm of the oit.inc include (#450 W3; tools/test_oit_frag_block.py pins the
 # arm's slot counts and the C side).

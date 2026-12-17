@@ -154,20 +154,20 @@ void main() {
 #else
     vec4 tex = texture(u_texture0, uv);
 #endif
+    vec4 tint = v_color;
 #ifdef WATER_REFLECTION
     /* Unlit liquid, same GL_ImmWaterVertex packing as sworld_frag. */
     vec3 reflection = texture(u_watertex, v_color.gb).rgb;
-    vec4 color = tex * v_color.rrra;
-#else
+    tint.gb = tint.rr;
+#endif
 #ifndef GL_ES
-    vec3 lit = v_color.rgb;
+    vec3 lit = tint.rgb;
     if (v_dlightscale > 0.0) lit = ClusteredAliasDlight(lit, v_eyepos, v_dlightscale);
-    vec4 color = vec4(tex.rgb * lit, tex.a * v_color.a);
+    vec4 color = vec4(tex.rgb * lit, tex.a * tint.a);
 #else
     /* Exactly the desktop arm with the grid off, so the tiers stay provably
      * identical when the path is not in use. */
-    vec4 color = tex * v_color;
-#endif
+    vec4 color = tex * tint;
 #endif
     /* Material maps on the skin (uhexen2-4kcb).  Uniform-static branch, so a
      * model with no _norm/_bump/_gloss sidecar -- or r_materialmaps 0, or any
@@ -203,10 +203,10 @@ void main() {
                                   u_alias_material.xy, u_alias_material.z);
         /* Weight the highlight by the light that reaches the model, not by
          * the shaded colour, so a bright skin does not get a brighter
-         * highlight than a dark one under the same lamp.  v_color.rgb is this
+         * highlight than a dark one under the same lamp.  tint.rgb is this
          * path's analogue of the lightmap sworld_frag weights by: the static
          * light with shadedots and the entity tint already folded in. */
-        matspec = m.yzw * v_color.rgb;
+        matspec = m.yzw * tint.rgb;
         color.rgb *= m.x;
     }
     /* uhexen2-khsa r20: revert r15's threshold gate.  r15 only ran the

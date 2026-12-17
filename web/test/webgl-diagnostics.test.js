@@ -215,6 +215,7 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
     // jsHexen2 TextEff shine and crack overlays (#815): world and alias
     // programs built with the texture-effect stage, so they reach WebGL too.
     'world_texeff', 'world_opaque_texeff', 'alias_texeff',
+    'world_water', 'alias_water',
   ]);
   // The bloom and OIT-resolve stages are engine/shaders files since #450:
   // their bodies must arrive with the ES PP_*_HEADER in front and the block
@@ -249,6 +250,12 @@ test('headless smoke gate compiles the actual engine WebGL shader sources', asyn
       assert.match(variant, /^#define TEXEFF 1$/m);
       assert.equal(variant.replace(/^#define TEXEFF 1\n/m, ''), byName[name][stage]);
     }
+  }
+  for (const name of ['world', 'alias']) {
+    const water = byName[`${name}_water`];
+    assert.equal(water.vertex, byName[name].vertex);
+    assert.match(water.fragment, /^#define WATER_REFLECTION 1$/m);
+    assert.equal(water.fragment.replace(/^#define WATER_REFLECTION 1\n/m, ''), byName[name].fragment);
   }
 });
 
