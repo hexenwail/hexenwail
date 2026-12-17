@@ -43,9 +43,8 @@ int	glwidth, glheight;
  * GL_SetCanvas, applied by every drawing primitive in draw.c. */
 int	draw_canvas_x, draw_canvas_y;
 
-/* Read by nothing in this build -- SCR_CalcUIScale below is always 1, and
- * the console is drawn opaque -- and their menu rows are hidden.  They are
- * here for linkage and must default exactly as gl_draw.c does: they are
+/* The scale rows are hidden: SCR_CalcUIScale below is always 1. These
+ * cvars must default exactly as gl_draw.c does: they are
  * archived, and a config this build writes first carries its default into
  * the GL build ("1" here used to pin its auto-scaled HUD, menu and crosshair
  * at 1x).
@@ -53,9 +52,9 @@ int	draw_canvas_x, draw_canvas_y;
 cvar_t	scr_sbarscale = {"scr_sbarscale", "0", CVAR_ARCHIVE};
 cvar_t	scr_menuscale = {"scr_menuscale", "0", CVAR_ARCHIVE};
 cvar_t	scr_crosshairscale = {"scr_crosshairscale", "0", CVAR_ARCHIVE};
+
 cvar_t	scr_conalpha = {"scr_conalpha", "1", CVAR_ARCHIVE};
 cvar_t	scr_conbrightness = {"scr_conbrightness", "1", CVAR_ARCHIVE};
-/* Read here, unlike the five above: draw.c draws the yellow glyphs too. */
 cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
 
 static void Draw_ConcharsYellow_f (cvar_t *var)
@@ -65,6 +64,7 @@ static void Draw_ConcharsYellow_f (cvar_t *var)
 }
 
 static float	draw_charalpha = 1.0f;
+static float	console_brightness;
 
 /*
 ================
@@ -80,6 +80,7 @@ void Draw_SoftWebInit (void)
 
 	glwidth = vid.width;
 	glheight = vid.height;
+	console_brightness = -1.0f;	/* a mod can replace the base palette */
 
 	if (registered)
 		return;
@@ -324,23 +325,12 @@ static struct {
 	qboolean	valid;
 } rgbcache[RGBCACHE_SIZE];
 
-static byte Draw_PaletteIndexForRGB (int r, int g, int b)
+static byte Draw_NearestPaletteIndex (int r, int g, int b)
 {
-	const byte	*pal;
-	unsigned int	key, slot;
-	int		i, bestdist, bestindex;
+	const byte *pal = host_basepal;
+	int i, bestdist = 0x7FFFFFFF, bestindex = 0;
 
-	key = ((unsigned int)(r & 0xF8) << 16) |
-	      ((unsigned int)(g & 0xF8) << 8) |
-	      ((unsigned int)(b & 0xF8));
-	slot = (key ^ (key >> 11) ^ (key >> 22)) & (RGBCACHE_SIZE - 1);
-	if (rgbcache[slot].valid && rgbcache[slot].key == key)
-		return rgbcache[slot].index;
-
-	pal = host_basepal;
-	bestdist = 0x7FFFFFFF;
-	bestindex = 0;
-	/* index 255 is the transparency key, never a fill colour */
+	/* Index 255 is the transparency key. */
 	for (i = 0; i < 255; i++)
 	{
 		int dr = r - pal[i * 3 + 0];
@@ -357,10 +347,24 @@ static byte Draw_PaletteIndexForRGB (int r, int g, int b)
 		}
 	}
 
-	rgbcache[slot].key = key;
-	rgbcache[slot].index = (byte) bestindex;
-	rgbcache[slot].valid = true;
 	return (byte) bestindex;
+}
+
+static byte Draw_PaletteIndexForRGB (int r, int g, int b)
+{
+	unsigned int key, slot;
+
+	key = ((unsigned int)(r & 0xF8) << 16) |
+	      ((unsigned int)(g & 0xF8) << 8) |
+	      ((unsigned int)(b & 0xF8));
+	slot = (key ^ (key >> 11) ^ (key >> 22)) & (RGBCACHE_SIZE - 1);
+	if (rgbcache[slot].valid && rgbcache[slot].key == key)
+		return rgbcache[slot].index;
+
+	rgbcache[slot].key = key;
+	rgbcache[slot].index = Draw_NearestPaletteIndex (r, g, b);
+	rgbcache[slot].valid = true;
+	return rgbcache[slot].index;
 }
 
 static int Draw_Unorm8 (float v)
@@ -369,6 +373,78 @@ static int Draw_Unorm8 (float v)
 	if (i < 0) i = 0;
 	if (i > 255) i = 255;
 	return i;
+}
+
+/* Match once per brightness change, not per pixel. Bypass the fill cache:
+ * it groups nearby colours, so the result would depend on prior draws. */
+static const byte *Draw_ConsolePalette (void)
+{
+	static byte remap[256];
+	float bright = scr_conbrightness.value;
+	int i;
+
+	if (bright == 1.0f)
+		return NULL;	/* preserve the original indices, including duplicates */
+	if (bright < 0.0f) bright = 0.0f;
+	if (bright > 4.0f) bright = 4.0f;
+	if (bright != console_brightness)
+	{
+		const byte *p = host_basepal;
+		float scale = bright / 255.0f;
+		for (i = 0; i < 256; i++, p += 3)
+			remap[i] = Draw_NearestPaletteIndex (Draw_Unorm8 (p[0] * scale),
+							     Draw_Unorm8 (p[1] * scale),
+							     Draw_Unorm8 (p[2] * scale));
+		console_brightness = bright;
+	}
+	return remap;
+}
+
+/* Alpha controls coverage independently of the classic contrans blend.
+ * With no world behind the console every pixel must be drawn. */
+void Draw_SoftConsolePic (const qpic_t *pic, int lines)
+{
+	int threshold = con_forcedup ? 16 : Stipple_Threshold (scr_conalpha.value);
+	int blend = con_forcedup ? 0 : scr_contrans.integer;
+	const byte *remap;
+	byte *dest = vid.conbuffer;
+	int x, y, step = (pic->width << 16) / vid.conwidth;
+
+	if (!threshold)
+		return;
+	remap = Draw_ConsolePalette ();
+	if (blend < 0 || blend > 2)
+		blend = 0;
+	for (y = 0; y < lines; y++, dest += vid.conrowbytes)
+	{
+		int v = (vid.conheight - lines + y) * pic->height / vid.conheight;
+		const byte *src = pic->data + v * pic->width;
+		int f = 0;
+
+		if (threshold == 16 && !blend && !remap)
+		{
+			if (vid.conwidth == pic->width)
+				memcpy (dest, src, vid.conwidth);
+			else
+				for (x = 0; x < vid.conwidth; x++, f += step)
+					dest[x] = src[f >> 16];
+			continue;
+		}
+		for (x = 0; x < vid.conwidth; x++, f += step)
+		{
+			byte color;
+			if (!Stipple_Passes (x, y, threshold))
+				continue;
+			color = src[f >> 16];
+			if (remap)
+				color = remap[color];
+			if (blend == 1)
+				color = mainTransTable[(dest[x] << 8) + color];
+			else if (blend == 2)
+				color = mainTransTable[(color << 8) + dest[x]];
+			dest[x] = color;
+		}
+	}
 }
 
 /*
