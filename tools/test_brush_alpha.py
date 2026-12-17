@@ -58,13 +58,17 @@ static void check_portal(float wateralpha)
 {
     entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT};
     brush_render_state_t state = R_BrushEntityRenderState(&portal, BRUSH_SURFACE_REGULAR,
-        (portal.drawflags & DRF_TRANSLUCENT) ? wateralpha : 1.0f);
+        R_TranslucentAlpha(-1.0f));
     assert(state.visible);
     /* Vanilla reads r_wateralpha here: 1.0 is opaque, anything below blends. */
     assert(state.alpha == wateralpha);
     /* The drawflag keeps it in the blend pass, exactly as vanilla's
      * glEnable(GL_BLEND) does; at alpha 1.0 that pass is a no-op. */
     assert(state.translucent);
+    state = R_BrushEntityRenderState(&portal, BRUSH_SURFACE_REGULAR, R_TranslucentAlpha(0.42f));
+    assert(state.alpha == 0.42f && state.translucent);
+    assert(R_TranslucentAlpha(3.0f) == 1.0f);
+    assert(R_TranslucentAlpha(0.0f) == 0.0f);
     /* Without the flag the same expression yields 1.0 and stays opaque,
      * whatever the water slider says. */
     portal.drawflags = 0;
@@ -195,13 +199,6 @@ def main():
     assert re.search(r'\{ REND_WATERALPHA,\s*"r_wateralpha",\s*0\.0f,\s*1\.0f,\s*0\.1f,\s*1\.0f,',
                      menu), "Water Alpha slider range must include 0.33"
 
-    surf = (ROOT / "engine/hexen2/gl_rsurf.c").read_text()
-    poly = function("engine/hexen2/gl_rsurf.c", "void R_RenderBrushPoly")
-    # Vanilla coupling: the regular default comes from r_wateralpha, and the
-    # adapter classifies it rather than deciding after the fact.
-    assert "default_alpha = (e->drawflags & DRF_TRANSLUCENT) ?" in poly
-    assert "r_wateralpha.value : 1.0f;" in poly
-    assert "R_BrushEntityRenderState(e, surface_kind, default_alpha)" in poly
     # No *tele carve-out ahead of the content switch: vanilla's allowlist
     # decides, and *tele is not on it.
     liquid = function("engine/hexen2/gl_rsurf.c", "static float R_LiquidAlpha (const texture_t *t)\n{")
@@ -218,6 +215,8 @@ def main():
     assert "return R_ClassifyBrushRenderState(&input);" in soft_adapter
 
     source = PRELUDE + function(
+        "engine/h2shared/glquake.h", "static inline float R_TranslucentAlpha"
+    ) + function(
         "engine/hexen2/gl_rsurf.c", "static float R_LiquidAlpha (const texture_t *t)\n{"
     ) + function(
         "engine/hexen2/gl_rsurf.c", "brush_render_state_t R_BrushEntityRenderState"

@@ -221,6 +221,26 @@ on takes effect at once. The full v38 set uses about 4 MB of video memory.
 All of these effects work with the OpenGL renderer, the GLES/WebGL2 build and
 `-gpu`. The 8-bit software renderer in the browser draws none of them.
 
+#### Projected shadows and transparency
+
+In GL and GLES/WebGL2, `r_shadows 1` keeps the classic flat shadow.
+`r_shadows 2` follows the floor under the model, blends animation poses
+and fades as the model rises, disappearing at 128 units. A single plane
+cannot wrap around a stair edge. Both modes use `gl_shadowalpha` (0–1,
+default 0.5), `gl_shadowstencil` (default 1 where available, 0 lets
+overlapping shadows darken each other) and `r_noshadow_list`. Put the
+mode in `autoexec.cfg` to keep it; 0 is off. These are projected MDL
+shadows, not the shadows cast by individual light sources.
+
+`r_brush_alpha`, `r_model_alpha` and `r_fx_alpha` set opacity separately
+for translucent non-liquid brushes, translucent alias models and translucent
+sprites. Use 0–1 or reset to −1 to follow `r_wateralpha`. Explicit entity
+alpha takes priority. The overrides don't repaint indexed skins or holes.
+There is no separate `gl_spritealpha` palette rewrite and no forced
+transparency for opaque liquids: maps can lack visibility data for the
+other side. Use `r_wateralpha`, `r_lavaalpha` and `r_slimealpha` on
+surfaces that support them.
+
 #### Water reflections
 
 Set `r_water_reflection 1` (jsHexen2: `gl_water_reflection 1`) to use

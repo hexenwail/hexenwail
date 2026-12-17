@@ -275,6 +275,11 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_drawentities);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_shadows);
+	Cvar_RegisterVariable (&gl_shadowalpha);
+	Cvar_RegisterVariable (&gl_shadowstencil);
+	Cvar_RegisterVariable (&r_brush_alpha);
+	Cvar_RegisterVariable (&r_model_alpha);
+	Cvar_RegisterVariable (&r_fx_alpha);
 	Cvar_RegisterVariable (&r_mirroralpha);
 	Cvar_RegisterVariable (&r_wateralpha);
 	Cvar_SetCallback (&r_wateralpha, Mod_WaterAlphaChanged);

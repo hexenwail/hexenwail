@@ -1123,7 +1123,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 	{
 		surface_kind = BRUSH_SURFACE_REGULAR;
 		default_alpha = (e->drawflags & DRF_TRANSLUCENT) ?
-			r_wateralpha.value : 1.0f;
+			R_TranslucentAlpha(r_brush_alpha.value) : 1.0f;
 	}
 	render_state = R_BrushEntityRenderState(e, surface_kind, default_alpha);
 	if (!render_state.visible)
@@ -1209,7 +1209,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 		qboolean turb_blend = render_state.translucent;
 		/* R_LiquidAlpha is authoritative for turb surfaces unless the entity
 		 * carries an explicit protocol alpha.  The translucent prelude otherwise
-		 * uses r_wateralpha and enables BLEND assuming a regular surface; for a
+		 * uses the regular brush alpha and enables BLEND; for a
 		 * turb surface
 		 * (e.g. func_illusionary over a lava pit) we override with the
 		 * per-liquid alpha so default lava stays opaque even though
