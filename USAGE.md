@@ -444,8 +444,8 @@ Try changes in a running level and put non-saved choices in your own
 | `r_menusize` | `scr_menuscale`, `scr_conscale` and `scr_sbarscale` size different parts of the screen |
 | `fmod_*`, `midi_*` | `music`, `music_stop`, `music_pause`, `music_resume`, `music_loop`, `bgmvolume`, `midi_volume`; file paths and loop settings can differ |
 
-These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
-`joyadvancedupdate` and FMOD driver restart commands have no equivalent.
+These are alternatives, not aliases. Old 3dfx `vid_switch` and FMOD driver
+restart commands have no equivalent.
 
 ### Controls
 
@@ -459,10 +459,23 @@ These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
   `m_fullangles 1` allows ±90° on keyboard, mouse, stick, gyro and touch;
   0 restores your limits. `m_accel 1` adds mouse speed times `m_accelscale`
   to sensitivity before zoom scaling. Acceleration is off by default.
-- Use SDL's gamepad mapping or Steam Input for unmapped sticks. There is
-  no raw six-axis calibration page. Old `JOY`/`AUX` names aren't aliases
-  for gamepad events: rebind in Options or try `bind GP_A +jump`. Keep
-  a keyboard binding such as `bind SPACE +jump` for use without the pad.
+- SDL-mapped pads still use `GP_*` (e.g. `bind GP_A +jump`). `joystick 1`
+  also opens the first **unmapped** SDL stick, including on hotplug.
+  `joystick 0` (default) releases it; `-nojoy` disables both. Keep a keyboard
+  binding such as `bind SPACE +jump` alongside `bind JOY1 +jump`.
+- Buttons 1–4 are `JOY1`–`JOY4`; 5–32 use the same number after `AUX`.
+  If there's a hat, its up/right/down/left take `AUX29`–`AUX32` instead.
+  Use `in_debugkeys 1` to identify buttons, `joyadvancedupdate` to read axes.
+- With `joyadvanced 0`, X turns (strafes with `+strafe`), Y moves forward/back
+  or pitches while looking. Set `joyadvanced 1` to assign the first six axes
+  with `joyadvaxisx`, `joyadvaxisy`, `joyadvaxisz`, `joyadvaxisr`, `joyadvaxisu`
+  and `joyadvaxisv`: 0 off, 1 forward, 2 pitch (`+mlook` or `freelook 1`),
+  3 strafe, 4 turn. Use 18/20 for relative pitch/turn reports. For example,
+  `joyadvaxisx 4; joyadvaxisy 1; joyadvaxisr 3; joysidesensitivity 1`.
+- `joyforwardthreshold`, `joypitchthreshold`, `joysidethreshold` and
+  `joyyawthreshold` ignore travel up to 0.15 by default (1 = full travel).
+  Replace `threshold` with `sensitivity` for signed gain (respectively
+  −1, 1, −1, −1). Changes apply immediately and are saved.
 
 ### Picture and HUD
 

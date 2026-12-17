@@ -13,8 +13,7 @@
 # gamepad, which arrives through the real SDL_EVENT_GAMEPAD_ADDED path.
 #
 # Runs offscreen on tools/mk-synth-testgame.py's install through Mesa's
-# llvmpipe, as gl-synth-smoke.sh does.  Two phases, each checked line for
-# line against the log, and a clean quit:
+# llvmpipe. Three phases, checked against the log, and a clean quit:
 #
 #   hotplug    a virtual DualSense (Sony ids, a gyro) is swapped for a
 #              virtual Xbox pad (Microsoft ids, no sensors), then detached.
@@ -25,6 +24,8 @@
 #              -1 holds even when a pad is plugged in, and unplugging every
 #              pad leaves the choice alone (Ironwail's joy_device, with -1
 #              honoured on hotplug).
+#   joystick   an unmapped flight stick alongside an Xbox pad, including
+#              held buttons on disable/removal and diagonal hat motion.
 #
 # Environment: UTILS_BIN (default: nix build .#utils), MESA (default: nix
 # build --inputs-from . nixpkgs#mesa).  Requires python3 for the generator.
@@ -57,12 +58,23 @@ printf '%s\n' "$W" 'in_virtualpad ps5' "$W" 'in_virtualpad xbox' "$W" 'in_virtua
   'joy_device -1' "$W" 'in_virtualpad add xbox' "$W" 'joy_device' \
   'joy_device 0' "$W" 'in_virtualpad off' "$W" 'joy_device' \
   'echo PADCHECK-BINDS' '+gyroactive' '-gyroactive' '+gyroaction' '-gyroaction' \
-  'echo PADCHECK-DONE' quit > "$U/data1/padcheck.cfg"
+  'echo PADCHECK-RAW' 'bind SPACE +jump' 'bind GP_A "echo EDGE-MAPPED"' \
+  'alias +held "echo EDGE-DOWN"' 'alias -held "echo EDGE-UP"' 'bind JOY1 +held' \
+  'bind AUX5 "echo EDGE-AUX5"' 'bind AUX29 "echo EDGE-UPHAT"' 'bind AUX30 "echo EDGE-RIGHTHAT"' \
+  'in_virtualpad stick' "$W" 'joyadvancedupdate' 'in_virtualpad add xbox' "$W" \
+  'joystick 1' "$W" 'in_virtualpad set 1 button 0 1' "$W" 'in_virtualpad set 1 button 0 0' "$W" \
+  'in_virtualpad set 0 button 0 1' "$W" 'in_virtualpad set 0 button 4 1' "$W" \
+  'in_virtualpad set 0 hat 0 3' "$W" 'in_virtualpad set 0 hat 0 2' "$W" \
+  'in_virtualpad set 0 axis 5 -16384' "$W" 'joyadvancedupdate' 'joystick 0' "$W" \
+  'in_virtualpad remove 0' "$W" 'joystick 1' "$W" 'in_virtualpad add stick' "$W" \
+  'in_virtualpad set 1 button 0 1' "$W" 'in_virtualpad remove 1' "$W" 'joystick 0' 'bind SPACE' \
+  'bind GP_A "echo PADCHECK-DONE;quit"' 'in_virtualpad set 0 button 0 1' > "$U/data1/padcheck.cfg"
 
 env -u LD_LIBRARY_PATH __EGL_VENDOR_LIBRARY_FILENAMES="$VENDOR" LIBGL_ALWAYS_SOFTWARE=1 \
+  SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 \
   SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 120 "$E" \
   -testdata -basedir "$BASE" -userdir "$U" -nosound -window \
-  -condebug +exec padcheck.cfg >"$OUT/engine.stdout" 2>&1
+  -condebug +map synth1 +exec padcheck.cfg >"$OUT/engine.stdout" 2>&1
 rc=$?
 LOG=$U/qconsole.log
 [ -f "$LOG" ] || LOG=$U/data1/qconsole.log
@@ -73,7 +85,7 @@ grep -aq '^PADCHECK-DONE' "$LOG" 2>/dev/null || fail+=("never reached quit")
 # Pad lines and joy_device readouts, split at the phase marker.  "opened"
 # is a pad taken up by fallback or by joy_device, "connected" one taken up
 # as it arrived.
-pads=$(grep -aE '^Gamepad (connected|opened|disconnected)|^  gyro: |^"joy_device" is |^PADCHECK-DEVICE' "$LOG" 2>/dev/null)
+pads=$(sed '/^PADCHECK-RAW/,$d' "$LOG" | grep -aE '^Gamepad (connected|opened|disconnected)|^  gyro: |^"joy_device" is |^PADCHECK-DEVICE')
 got=$(printf '%s\n' "$pads" | sed '/^PADCHECK-DEVICE/,$d')
 want='Gamepad connected: "Virtual DualSense" (PlayStation)
   gyro: enabled
@@ -110,9 +122,32 @@ $got
 want:
 $want")
 
+# Key_Event appends binds after the cfg. The final GP_A press is what
+# quits, so all queued binds (including synthesized -held) run first.
+got=$(grep -aE '^Joystick (opened|closed)|^No active unmapped joystick|^  joyadvaxisv:|^"SPACE" = |^EDGE-' "$LOG" | sed 's/ *$//')
+want='No active unmapped joystick (joystick 0)
+Joystick opened: "Virtual Stick" (6 axes)
+  joyadvaxisv: -0.500
+Joystick closed
+Joystick opened: "Virtual Stick" (6 axes)
+Joystick closed
+"SPACE" = "+jump"
+EDGE-MAPPED
+EDGE-DOWN
+EDGE-AUX5
+EDGE-UPHAT
+EDGE-RIGHTHAT
+EDGE-UP
+EDGE-DOWN
+EDGE-UP'
+[ "$got" = "$want" ] || fail+=("unmapped joystick phase was:
+$got
+want:
+$want")
+
 if [ ${#fail[@]} -gt 0 ]; then
   printf 'FAIL: %s\n' "${fail[@]}"
   echo "log: $LOG"
   exit 1
 fi
-echo "PASS: a gamepad connected after launch is classified and gets its gyro; a swap carries nothing over; joy_device picks, falls back and keeps -1"
+echo "PASS: mapped pad hotplug, gyro and joy_device; independent unmapped stick, JOY/AUX, hat and held-button release"
