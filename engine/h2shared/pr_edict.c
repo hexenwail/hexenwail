@@ -3440,7 +3440,14 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 	 * progname actually resolves rather than assuming; that is what makes
 	 * this robust against searchpath arrangements nobody has thought of. */
 	if (!FS_FileExists(progname, &path_id))
-		return false;			/* no gamecode at all: unchanged error */
+	{
+		/* Retail PAKs contain maplist.txt but neither VM image. Only
+		 * supply those two missing names; the gamedir check below still
+		 * excludes mods and portals, even when they have no progs. */
+		if (q_strcasecmp(progname, "progs.dat") && q_strcasecmp(progname, "progs2.dat"))
+			return false;
+		path_id = 1U;
+	}
 
 	portals_id = FS_GetPortalsPathID();
 	if (path_id == 1U)			/* data1 is assigned 1U first */

@@ -23,6 +23,7 @@ static file_t files[] = {
 };
 long fs_filesize;
 char fs_gamedir_nopath[MAX_QPATH] = "data1";
+unsigned int gameflags = GAME_REGISTERED;
 static void *hunk[32];
 static int blocks;
 
@@ -210,5 +211,23 @@ int main (void)
 	files[0].data = "Obituary^\n\nPickup\n";
 	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (0), "Obituary\n"));
 	ClearMap ();
+
+	files[0].data = NULL;
+	Cvar_SetQuick (&cl_language, "0");
+	Host_LoadStrings ();
+	CHECK (host_string_count == 409 && !strcmp (Host_GetString (0), "You need a bead of glass"));
+	preview = CL_LoadGameStrings (true);
+	CHECK (preview && strstr (preview, "You need a bead of glass"));
+	free (preview);
+	ClearMap ();
+	Cvar_SetQuick (&cl_language, "1");
+	Host_LoadStrings ();
+	CHECK (host_string_count == 409 && cl_language.value == 0);
+	ClearMap ();
+	strcpy (fs_gamedir_nopath, "portals");
+	CHECK (!CL_LoadGameStrings (true));
+	strcpy (fs_gamedir_nopath, "data1");
+	gameflags = GAME_DEMO;
+	CHECK (!CL_LoadGameStrings (true));
 	return 0;
 }

@@ -2196,7 +2196,8 @@ paths you actually have.  A prebuilt Nix-store binary could not.
 No game data is included -- Hexenwail is an engine and ships no Raven content.
 Copy the entire retail data1 folder from GOG, Steam or disc into that folder.
 If data1 already exists, copy its contents directly into data1, not data1/data1.
-Keep PROGS.DAT, PROGS2.DAT, Hexen.rc and Strings.txt alongside the paks.
+With Bundled gamecode, retail v1.11 needs only pak0.pak and pak1.pak.
+Keep the loose files too if you want to use the original gamecode.
 For Portal of Praevus, copy the entire portals folder alongside data1.
 For the free 1997 three-level demo instead, start in a separate folder
 without retail data.

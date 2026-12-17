@@ -152,7 +152,7 @@ static void Hunk_FreeToLowMark (int m) { (void)m; hunk_freed++; }
 static int COM_CheckParm (const char *p) { return !strcmp (p, "-vanillaprogs") && vanilla; }
 static const char *PR_FindBundleDir (void) { return bundle_dir[0] ? bundle_dir : NULL; }
 static qboolean PR_GamecodePakOnlyAvailable (void) { return pakonly_avail; }
-static qboolean FS_FileExists (const char *n, unsigned int *id) { (void)n; if (id) *id = file_path_id; return true; }
+static qboolean FS_FileExists (const char *n, unsigned int *id) { (void)n; if (id) *id = file_path_id; return file_path_id != 0; }
 static unsigned int FS_GetPortalsPathID (void) { return portals_id; }
 static qboolean FS_UserdirHasFile (const char *g, const char *n) { (void)g; (void)n; return userdir_has; }
 static int Sys_FileType (const char *p)
@@ -342,6 +342,19 @@ int main (int argc, char **argv)
 	reset (); sv_gamecode.integer = 42;
 	PR_LatchGamecode ();
 	CHECK(PR_GamecodeState () == GAMECODE_BUNDLE, "42 latches as 1");
+
+	/* Retail v1.11: maplist.txt is packed, the two programs are not. */
+	reset (); in_data1 (); file_path_id = 0; sv_gamecode.integer = 1;
+	CHECK(load_bundled ("progs.dat"), "PAK-only base campaign");
+	CHECK(load_bundled ("progs2.dat"), "PAK-only maplist campaign");
+	vanilla = 1;
+	CHECK(!load_bundled ("progs.dat"), "vanilla requires original gamecode");
+	vanilla = 0; sv_gamecode.integer = 0;
+	CHECK(!load_bundled ("progs.dat"), "Loose does not opt in to fallback");
+	sv_gamecode.integer = 1; strcpy (fs_gamedir_nopath, "mod");
+	CHECK(!load_bundled ("progs.dat"), "no implicit gamecode in mods");
+	strcpy (fs_gamedir_nopath, "portals");
+	CHECK(!load_bundled ("progs.dat"), "no implicit data1 gamecode in portals");
 
 	/* every gate in front of the bundle holds for state 3 */
 	reset (); in_portals (); vanilla = 1;

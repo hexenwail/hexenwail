@@ -11,7 +11,7 @@ Just as [Ironwail](https://github.com/andrei-drexler/ironwail) took sezero's [Qu
 
 Raven Software released the Hexen II source code in 2000. [Hammer of Thyrion](http://uhexen2.sourceforge.net/) (2004–2018) by O. Sezer became the definitive cross-platform engine. [uHexen2](https://github.com/sezero/uhexen2) continued the work with graphical enhancements and mod support — notably Shanjaq and Inky's contributions. Hexenwail (2025) began when [Storm over Thyrion](https://www.moddb.com/mods/storm-over-thyrion) shipped without a buildable Linux client, and grew into a full GL 4.3 modernization.
 
-Hexenwail includes no original game assets. For the full game, copy the **entire `data1` folder** from your [GOG](https://www.gog.com/en/game/hexen_ii), [Steam](https://store.steampowered.com/app/9060/HeXen_II/) or disc installation. `pak0.pak` and `pak1.pak` let the client start, but playing requires loose files such as `PROGS.DAT`, `PROGS2.DAT` and `Strings.txt`. If the destination already has an empty `data1` or a README there, copy the **contents** into it, not a second `data1` folder.
+For the base game with **Bundled** gamecode, put your retail v1.11 `pak0.pak` and `pak1.pak` in `data1/`. To use original gamecode or a build without the bundle, copy the **entire `data1` folder** from your [GOG](https://www.gog.com/en/game/hexen_ii), [Steam](https://store.steampowered.com/app/9060/HeXen_II/) or disc installation. If the destination already has a `data1` folder, copy the **contents** into it, not a second `data1` folder.
 
 If the game or mod supplies `hexen.rc`, that script controls startup. Otherwise the client runs `default.cfg`, `config.cfg`, `autoexec.cfg` and then any `+` commands from the command line.
 

@@ -99,8 +99,8 @@ cp -rL "$src/licenses" "$win/"
 cp -L "$src/BUILD_INFO.txt" "$win/"
 cat >"$win/data1/README - game files.txt" <<'EOF'
 Copy the contents of your retail Hexen II data1 folder here.
-Keep the loose files (PROGS.DAT, PROGS2.DAT, Hexen.rc, Strings.txt)
-alongside pak0.pak and pak1.pak. The paks alone cannot start a map.
+With Bundled gamecode, retail v1.11 needs only pak0.pak and pak1.pak.
+Keep the loose files too if you want to use the original gamecode.
 You should see data1\pak0.pak, not data1\data1\pak0.pak.
 
 For Portal of Praevus, put the complete portals folder beside data1.

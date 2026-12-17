@@ -94,12 +94,35 @@ int Host_ParseStrings (char *data, qboolean caret_newlines)
 	return count;
 }
 
+#ifndef H2W
+/* Only after a VFS miss. Both the menu and the map parser split the
+ * table in place, with different lifetimes. Never lend either the literal. */
+char *Host_RetailStrings (qboolean use_malloc, long *size)
+{
+	char *data;
+
+	if (!(gameflags & GAME_REGISTERED) || q_strcasecmp (fs_gamedir_nopath, "data1"))
+		return NULL;
+	data = use_malloc ? (char *)malloc (sizeof(h2_strings)) :
+		(char *)Hunk_AllocName (sizeof(h2_strings), "strings.txt");
+	if (!data)
+		return NULL;
+	if (size)
+		*size = sizeof(h2_strings) - 1;
+	return (char *)memcpy (data, h2_strings, sizeof(h2_strings));
+}
+#endif
+
 void Host_LoadStrings (void)
 {
 	char	*data;
 
 #if defined(SERVERONLY) || defined(H2W)
 	data = (char *)FS_LoadHunkFile ("strings.txt", NULL);
+#ifndef H2W
+	if (!data)
+		data = Host_RetailStrings (false, NULL);
+#endif
 #else
 	data = CL_LoadGameStrings (false);
 #endif
