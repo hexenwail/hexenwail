@@ -13,7 +13,7 @@
 #include "img_load.h"
 #include "gl_shader.h"	/* gl_solid_white_texture, the missing-skin fallback */
 
-#define MD5_MAX_WEIGHTS_PER_VERT	16	/* generous; real MD5 rarely exceeds 4-8 */
+#define MD5_MAX_WEIGHTS	(MD5_MAX_VERTS * 16)	/* file-wide budget, including shared ranges */
 
 typedef struct {
 	int		bone;
@@ -685,7 +685,9 @@ static void MD5_ComputeNormals(iqmvert_t *verts, int numverts, const int *tris, 
 		vec3_t e1, e2, n;
 		VectorSubtract(*(vec3_t*)verts[i1].xyz, *(vec3_t*)verts[i0].xyz, e1);
 		VectorSubtract(*(vec3_t*)verts[i2].xyz, *(vec3_t*)verts[i0].xyz, e2);
-		CrossProduct(e1, e2, n);
+		/* MD5 triangles wind clockwise as seen from outside. Keep the
+		 * indices for culling, but point the lighting normal outwards. */
+		CrossProduct(e2, e1, n);
 
 		for (int j = 0; j < 3; j++)
 		{
@@ -712,10 +714,9 @@ static void MD5_ComputeNormals(iqmvert_t *verts, int numverts, const int *tris, 
 	free(acc);
 }
 
-/* Parse MD5mesh text into heap buffers.  `weights_pool` is filled with one
- * md5weight_t per (vertex, influence) pair; per-vertex range is given by
- * (first_weight[i] .. first_weight[i] + num_weights[i]).  All output
- * buffers must be sized by the caller; this routine never allocates them.
+/* Parse into caller buffers except for the weight table, allocated to
+ * the file's count and freed by MD5_LoadMesh even on parse failure.
+ * UV seams can give several vertices the same range in this table.
  *
  * Only the first `mesh { }` block is read -- a multi-mesh MD5 would need
  * per-mesh skins and index rebasing, which the aliashdr_t single-skin,
@@ -729,17 +730,15 @@ static void MD5_ComputeNormals(iqmvert_t *verts, int numverts, const int *tris, 
  * order is not something this parser cares about. */
 static qboolean MD5_ParseMesh(const char *text,
                               boneinfo_t *bones, int *numbones_out,
-                              iqmvert_t *verts, md5weight_t *weights_pool, int *weights_used_out,
+                              iqmvert_t *verts, md5weight_t **weights_out,
                               int *first_weight, int *num_weights, int *numverts_out,
                               int *tris, int *numtris_out,
                               char *shader_out, size_t shader_sz)
 {
 	const char *p = text;
 	const char *mesh_start;
-	int numjoints = 0, numverts = 0, numtris = 0, total_weights = 0;
-	int file_numweights = 0;
-	int *owner = NULL, *filled = NULL, *pool_base = NULL;
-	qboolean ok = false;
+	int numjoints, numverts, numtris, file_numweights;
+	md5weight_t *weights;
 
 	p = MD5_FindKeyword(text, "numJoints");
 	if (!p) return false;
@@ -759,22 +758,11 @@ static qboolean MD5_ParseMesh(const char *text,
 	{
 		float tx, ty, tz, qx, qy, qz, qw;
 		int parent;
-		char name[32];
+		md5tok_t joint = {p};
 
-		while (*p && (*p == ' ' || *p == '\t' || *p == '\n')) p++;
-		if (*p == '"')
-		{
-			p++;
-			int len = 0;
-			while (p[len] && p[len] != '"' && len < 31) len++;
-			memcpy(name, p, len);
-			name[len] = 0;
-			p += len + 1;
-		}
-		else
-		{
-			name[0] = 0;
-		}
+		if (!MD5_ReadName(&joint, bones[i].name, sizeof(bones[i].name)))
+			return false;
+		p = joint.p;
 
 		/* id Software .md5mesh stores only 3 quat components; W is implicit and
 		 * reconstructed as negative (canonical half-angle, lower hemisphere). */
@@ -782,7 +770,6 @@ static qboolean MD5_ParseMesh(const char *text,
 			return false;
 		qw = MD5_QuatW(qx, qy, qz);
 
-		q_strlcpy(bones[i].name, name, 31);
 		bones[i].parent = parent;
 		VectorSet(bones[i].translate, tx, ty, tz);
 		bones[i].rotate[0] = qx;
@@ -845,8 +832,7 @@ static qboolean MD5_ParseMesh(const char *text,
 		memset(verts[i].weight, 0, 4);
 		memset(verts[i].idx, 0, 4);
 
-		/* Stash the file-side weight range; the binning pass below
-		 * rewrites these into pool-side offsets. */
+		/* Validate against numweights once we reach the table. */
 		first_weight[i] = startweight;
 		num_weights[i]  = countweight;
 
@@ -882,100 +868,46 @@ static qboolean MD5_ParseMesh(const char *text,
 	p = MD5_FindKeyword(mesh_start, "numweights");
 	if (!p) return false;
 	file_numweights = atoi(p + 10);
-	if (file_numweights < 0)
+	if (file_numweights <= 0 || file_numweights > MD5_MAX_WEIGHTS)
 		return false;
-
-	/* Map each file-side weight index to the vertex that claims it, so the
-	 * binning loop below is a lookup rather than a scan over every vertex
-	 * per weight (which is O(numverts * numweights) -- a quarter of a
-	 * billion comparisons on a max-size model). */
-	owner     = (int *) calloc(file_numweights > 0 ? file_numweights : 1, sizeof(int));
-	filled    = (int *) calloc(numverts, sizeof(int));
-	pool_base = (int *) calloc(numverts, sizeof(int));
-	if (!owner || !filled || !pool_base)
-		goto cleanup;
-
-	for (int i = 0; i < file_numweights; i++)
-		owner[i] = -1;
-
+	for (int i = 0; i < numverts; i++)
 	{
-		int cursor = 0;
-
-		for (int j = 0; j < numverts; j++)
-		{
-			int fs = first_weight[j];
-			int fn = num_weights[j];
-			int capped = (fn > MD5_MAX_WEIGHTS_PER_VERT) ? MD5_MAX_WEIGHTS_PER_VERT : fn;
-
-			for (int k = 0; k < fn; k++)
-			{
-				if (fs + k >= 0 && fs + k < file_numweights)
-					owner[fs + k] = j;
-			}
-
-			/* Reserve the pool slice up front so a weight can be written
-			 * to its own vertex's slice no matter what order the file
-			 * lists them in.  The old code assigned slots in file order
-			 * and only worked because well-formed exporters happen to
-			 * emit them vertex-major. */
-			pool_base[j] = cursor;
-			cursor += capped;
-		}
-		if (cursor > MD5_MAX_VERTS * MD5_MAX_WEIGHTS_PER_VERT)
-			goto cleanup;
+		if (num_weights[i] <= 0 || num_weights[i] > MD5_MAX_BONES ||
+		    first_weight[i] > file_numweights - num_weights[i])
+			return false;
 	}
 
-	p = MD5_FindKeyword(mesh_start, "numweights") + 10;
+	/* File indices, not record order, identify influences. A single
+	 * owner per weight would strand the other side of a UV seam. */
+	weights = (md5weight_t *)malloc(file_numweights * sizeof(*weights));
+	if (!weights)
+		return false;
+	*weights_out = weights;
+	for (int i = 0; i < file_numweights; i++)
+		weights[i].bone = -1;
+
+	p += 10;
 	for (int i = 0; i < file_numweights; i++)
 	{
-		int wi, bone_idx, vi, slot;
+		int wi, bone_idx;
 		float wf, wx, wy, wz;
 
 		p = MD5_FindKeyword(p, "weight");
-		if (!p) goto cleanup;
+		if (!p) return false;
 		if (sscanf(p, "weight %d %d %f ( %f %f %f )",
 		           &wi, &bone_idx, &wf, &wx, &wy, &wz) != 6)
-			goto cleanup;
+			return false;
+		if (wi < 0 || wi >= file_numweights || weights[wi].bone != -1 ||
+		    bone_idx < 0 || bone_idx >= numjoints)
+			return false;
 
-		if (wi < 0 || wi >= file_numweights)
-			goto cleanup;
-		vi = owner[wi];
-		if (vi < 0)
-			goto cleanup;	/* a weight no vertex claims */
-
-		if (filled[vi] >= MD5_MAX_WEIGHTS_PER_VERT)
-		{
-			p = MD5_SkipLine(p);
-			continue;	/* silently drop overflow; truncated in PackTopFour */
-		}
-
-		slot = pool_base[vi] + filled[vi];
-		weights_pool[slot].bone   = bone_idx;
-		weights_pool[slot].factor = wf;
-		weights_pool[slot].pos[0] = wx;
-		weights_pool[slot].pos[1] = wy;
-		weights_pool[slot].pos[2] = wz;
-		filled[vi]++;
-		total_weights++;
-
+		weights[wi].bone = bone_idx;
+		weights[wi].factor = wf;
+		VectorSet(weights[wi].pos, wx, wy, wz);
 		p = MD5_SkipLine(p);
 	}
 
-	/* Rewrite first_weight/num_weights to point into the pool layout. */
-	for (int j = 0; j < numverts; j++)
-	{
-		first_weight[j] = pool_base[j];
-		num_weights[j]  = filled[j];
-	}
-	*weights_used_out = total_weights;
-
-	ok = true;
-
-cleanup:
-	free(owner);
-	free(filled);
-	free(pool_base);
-	return ok;
+	return true;
 }
 
 aliashdr_t *MD5_LoadMesh(const char *name, const unsigned char *buffer, int size,
@@ -988,7 +920,7 @@ aliashdr_t *MD5_LoadMesh(const char *name, const unsigned char *buffer, int size
 	boneinfo_t   *bones   = (boneinfo_t *)  calloc(MD5_MAX_BONES,                              sizeof(boneinfo_t));
 	iqmvert_t    *verts   = (iqmvert_t *)   calloc(MD5_MAX_VERTS,                              sizeof(iqmvert_t));
 	int          *tris    = (int *)         calloc(MD5_MAX_TRIANGLES * 3,                      sizeof(int));
-	md5weight_t  *wpool   = (md5weight_t *) calloc(MD5_MAX_VERTS * MD5_MAX_WEIGHTS_PER_VERT,   sizeof(md5weight_t));
+	md5weight_t  *wpool   = NULL;
 	int          *wfirst  = (int *)         calloc(MD5_MAX_VERTS,                              sizeof(int));
 	int          *wcount  = (int *)         calloc(MD5_MAX_VERTS,                              sizeof(int));
 	float        (*rest_world)[12] = NULL;
@@ -997,19 +929,19 @@ aliashdr_t *MD5_LoadMesh(const char *name, const unsigned char *buffer, int size
 	md5anim_t     anim;
 	char          shader[MAX_QPATH];
 
-	int numbones = 0, numverts = 0, numtris = 0, weights_used = 0;
+	int numbones = 0, numverts = 0, numtris = 0;
 	int numposes = 1, numframes = 1;
 	float frameinterval = 0.1f;
 
 	memset(&anim, 0, sizeof(anim));
 	shader[0] = '\0';
 
-	if (!bones || !verts || !tris || !wpool || !wfirst || !wcount)
+	if (!bones || !verts || !tris || !wfirst || !wcount)
 		goto done;
 
 	if (!MD5_ParseMesh((const char *)buffer,
 	                   bones, &numbones,
-	                   verts, wpool, &weights_used,
+	                   verts, &wpool,
 	                   wfirst, wcount, &numverts,
 	                   tris, &numtris,
 	                   shader, sizeof(shader)))
@@ -1050,8 +982,6 @@ aliashdr_t *MD5_LoadMesh(const char *name, const unsigned char *buffer, int size
 		for (int w = 0; w < n; w++)
 		{
 			int b = vw[w].bone;
-			if (b < 0 || b >= numbones)
-				continue;
 			float world[3];
 			MD5_TransformPoint(rest_world[b], vw[w].pos, world);
 			acc[0] += world[0] * vw[w].factor;
@@ -1062,8 +992,8 @@ aliashdr_t *MD5_LoadMesh(const char *name, const unsigned char *buffer, int size
 		verts[i].xyz[1] = acc[1];
 		verts[i].xyz[2] = acc[2];
 
-		if (n > 0)
-			MD5_PackTopFourWeights(vw, n, &verts[i]);
+		if (!MD5_PackTopFourWeights(vw, n, &verts[i]))
+			goto done;
 	}
 
 	MD5_ComputeNormals(verts, numverts, tris, numtris);
