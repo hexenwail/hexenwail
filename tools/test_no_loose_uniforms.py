@@ -67,7 +67,7 @@ vidsdl = strip((ROOT / "engine/h2shared/gl_vidsdl.c").read_text())
 for m in re.finditer(r"(glUniform\w*)_fp\s*=\s*\(", vidsdl):
     if m.group(1) not in ALLOWED:
         errors.append(f"gl_vidsdl.c loads {m.group(1)}; nothing may call it (#19)")
-gate = re.search(r"if\s*\(([^{}]*glCreateShader_fp[^{}]*)\)\s*\{\s*Sys_Error", vidsdl)
+gate = re.search(r"if\s*\(([^{};]*!\s*glCreateShader_fp\b[^{};]*)\)\s*\{", vidsdl)
 if not gate:
     errors.append("gl_vidsdl.c: shader capability gate not found")
 else:
