@@ -18,11 +18,11 @@ Checks the pieces that have to move together:
     material, lightgrid) are one copy, included by both families, with no
     GLSL_* macro copy left in gl_shader.c (#450 W2 retired the last), and the
     froxel-grid sizes agree with the C side;
-  * the literal and its alias-only macros are gone, and all ten programs'
-    rows in gl_shader.c's program table (rprog_defs, #340 P1b) compile the
-    file through GLSL_ALIAS_FRAG_HEADER (GLSL_NOPERSP after it for the five
-    affine twins, GLSL_OIT_TWIN for the four OIT ones), each built by its
-    id, the instanced pair binding its blocks by hand;
+  * the literal and its alias-only macros are gone, and every program's
+    row in gl_shader.c's program table (rprog_defs, #340 P1b) compiles the
+    file through GLSL_ALIAS_FRAG_HEADER, with affine, chrome and OIT flags
+    as appropriate, each built by its id, the instanced pair binding its
+    blocks by hand;
   * every draw path that uses those programs writes the members it reads
     before it draws (the hazards in the #450 alias plan):
       GL_ImmPushBlocks (8), the skeletal draw (2, 5), the instanced main pass
@@ -35,6 +35,8 @@ tools/test_alias_vert_block.py's.
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import model_program_builds
 
 
 def gles_desk_blocks(code, upto_else=True):
@@ -267,7 +269,8 @@ if not es or "vec4 color = tex * v_color;" not in es.group(1):
 # The OIT twins are `#define OIT 1` variants: the colour output is the #else
 # arm of the oit.inc include (#450 W3; tools/test_oit_frag_block.py pins the
 # arm's slot counts and the C side).
-if not re.search(r'#ifdef OIT\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
+if not re.search(r'#ifdef OIT\s*\n\s*#ifdef TEXEFF\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n'
+                 r'\s*#define OIT_TEX0 \d+\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                  r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', frag):
     errors.append("salias_frag.glsl: the colour output must be the #else arm of `#ifdef OIT ... #include \"oit.inc\"`")
 
@@ -382,36 +385,9 @@ def row(rid, vhdr, vsym, vblob, fhdr, fblob, link="RPROG_LINK_ATTRIBS"):
 
 
 H, NP = "GLSL_ALIAS_FRAG_HEADER", "GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP"
-V, VNP = "GLSL_VERT_HEADER", "GLSL_VERT_HEADER GLSL_NOPERSP"
-OIT, NPOIT = H + " GLSL_OIT_TWIN", NP + " GLSL_OIT_TWIN"
 builds = {
-    "alias": (row("RPROG_ALIAS", V, "salias_vert", "salias.vert", H, "salias.frag"),
-              r"GL_InitProgramSplit\(&gl_shader_alias, RPROG_ALIAS\);"),
-    "alias_np": (row("RPROG_ALIAS_NP", VNP, "salias_vert", "salias_np.vert", NP, "salias_np.frag"),
-                 r"GL_InitProgramSplit\(&gl_shader_alias_np, RPROG_ALIAS_NP\);"),
-    "alias_oit": (row("RPROG_ALIAS_OIT", V, "salias_vert", "salias.vert", OIT, "salias_oit.frag"),
-                  r"GL_InitOITProgramSplit\(&gl_shader_alias_oit, RPROG_ALIAS_OIT\);"),
-    "alias_np_oit": (row("RPROG_ALIAS_NP_OIT", VNP, "salias_vert", "salias_np.vert", NPOIT,
-                         "salias_np_oit.frag"),
-                     r"GL_InitOITProgramSplit\(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT\);"),
-    "skeletal": (row("RPROG_SKELETAL", V, "sskeletal_vert", "sskeletal.vert", H, "salias.frag"),
-                 r"GL_InitProgramSplit\(&gl_shader_skeletal, RPROG_SKELETAL\);"),
-    # the jsHexen2 TextEff twins (#809)
-    "alias_texeff": (row("RPROG_ALIAS_TEXEFF", V + " GLSL_TEXEFF", "salias_vert", "salias_texeff.vert",
-                         H + " GLSL_TEXEFF", "salias_texeff.frag"),
-                     r"GL_InitProgramSplit\(&gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF\);"),
-    "skeletal_texeff": (row("RPROG_SKELETAL_TEXEFF", V + " GLSL_TEXEFF", "sskeletal_vert", "sskeletal_texeff.vert",
-                            H + " GLSL_TEXEFF", "salias_texeff.frag"),
-                        r"GL_InitProgramSplit\(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF\);"),
-    "skeletal_np": (row("RPROG_SKELETAL_NP", VNP, "sskeletal_vert", "sskeletal_np.vert", NP,
-                        "salias_np.frag"),
-                    r"GL_InitProgramSplit\(&gl_shader_skeletal_np, RPROG_SKELETAL_NP\);"),
-    "skeletal_oit": (row("RPROG_SKELETAL_OIT", V, "sskeletal_vert", "sskeletal.vert", OIT,
-                         "salias_oit.frag"),
-                     r"GL_InitOITProgramSplit\(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT\);"),
-    "skeletal_np_oit": (row("RPROG_SKELETAL_NP_OIT", VNP, "sskeletal_vert", "sskeletal_np.vert", NPOIT,
-                            "salias_np_oit.frag"),
-                        r"GL_InitOITProgramSplit\(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT\);"),
+    **model_program_builds("alias"),
+    **model_program_builds("skeletal"),
     "alias_instanced": (row("RPROG_ALIAS_INSTANCED", "GLSL_ALIAS_INST_VERT_HEADER", "salias_inst_vert",
                             "salias_inst.vert", H, "salias.frag", "RPROG_LINK_TEXCOORD"),
                         r"GL_InitAliasInstProgram\(&gl_shader_alias_inst, RPROG_ALIAS_INSTANCED\)"),

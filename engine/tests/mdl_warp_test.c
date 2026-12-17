@@ -6,6 +6,12 @@
 
 #include "mdl_warp_math.h"
 
+/* The selector only needs program handles, not a GL context. */
+typedef unsigned int GLuint;
+typedef int GLint;
+typedef int qboolean;
+#include "gl_shader.h"
+
 /*
  * r_softemu_mdl_warp leaves scenery-sized models perspective-correct.
  *
@@ -16,12 +22,13 @@
  * "feat(renderer): r_softemu_mdl_warp -- affine texture mapping on models"
  * and was bisected there by the maintainer (0.8.0-beta.r27 good, r28 bad).
  *
- * Three parts:
+ * Four parts:
  *   1. MdlWarp_Measure, the exact C Mod_ComputeAliasTriSize runs, on byte
  *      vertices and triangles laid out like trivertx_t / mtriangle_t;
  *   2. the rule, MdlWarp_Exempt, on the shapes the thresholds were measured
  *      from;
- *   3. the wiring, read from the engine sources as text (the
+ *   3. program selection, including chrome, OIT and missing affine programs;
+ *   4. the wiring, read from the engine sources as text (the
  *      lightmap_gutter_test.c pattern: gl_rmain.c and gl_model.c cannot link
  *      here).  Against the sources before the fix every wiring check fails.
  *
@@ -365,6 +372,37 @@ static const char *EngineSourceDir (int argc, char **argv)
 	return dir;
 }
 
+static void TestPrograms (void)
+{
+	glprogram_t plain = {.program = 1}, affine = {.program = 2}, chrome = {.program = 3}, both = {.program = 4};
+	glprogram_t oit = {.program = 5}, oit_affine = {.program = 6}, oit_chrome = {.program = 7}, oit_both = {.program = 8};
+	const gl_modelprograms_t passes[] = {
+		{ &plain, &affine, &chrome, &both },
+		{ &oit, &oit_affine, &oit_chrome, &oit_both }
+	};
+
+	Check(GL_SelectModelProgram(passes, 0, 1, 1) == &both,
+	      "chrome does not suppress the skin's affine warp");
+	Check(GL_SelectModelProgram(passes, 1, 1, 1) == &oit_both,
+	      "a translucent warped chrome model still writes OIT outputs");
+	Check(GL_SelectModelProgram(passes, 1, 0, 1) == &oit_chrome,
+	      "scenery exemption keeps chrome and OIT, without warping");
+	Check(GL_SelectModelProgram(passes, 1, 1, 0) == &oit_affine &&
+	      GL_SelectModelProgram(passes, 0, 1, 0) == &affine,
+	      "chrome off or no map: use the original affine programs");
+	oit_both.program = 0;
+	Check(GL_SelectModelProgram(passes, 1, 1, 1) == &oit_affine,
+	      "a missing combined variant must not lose OIT or warp");
+	oit_affine.program = 0;
+	Check(GL_SelectModelProgram(passes, 1, 1, 1) == &oit_chrome &&
+	      GL_SelectModelProgram(passes, 1, 1, 0) == &oit,
+	      "affine fallback never crosses output passes");
+	affine.program = both.program = 0;
+	Check(GL_SelectModelProgram(passes, 0, 1, 1) == &chrome &&
+	      GL_SelectModelProgram(passes, 0, 1, 0) == &plain,
+	      "GLES keeps perspective chrome when the warp cvar is on");
+}
+
 static void TestWiring (const char *dir)
 {
 	char	*rmain = ReadFile(dir, "hexen2/gl_rmain.c");
@@ -393,9 +431,7 @@ static void TestWiring (const char *dir)
 		Check(CountCalls(rmain, "R_SkeletalProgram") == 1 + CountWord(rmain, "R_SkeletalProgram(e)") &&
 		      CountWord(rmain, "R_SkeletalProgram(e)") == 1,
 		      "every R_SkeletalProgram call passes its entity");
-		/* The affine programs are named only in the two selectors and the
-		 * instanced draw: R_AliasProgram's two, R_SkeletalProgram's two, the
-		 * instanced draw's two.  A new site naming one directly would bypass
+		/* An extra site naming an affine program directly would bypass
 		 * the per-entity decision. */
 		Check(CountWord(rmain, "gl_shader_alias_np") + CountWord(rmain, "gl_shader_alias_np_oit") == 2,
 		      "gl_shader_alias_np{,_oit} are named only in R_AliasProgram");
@@ -418,10 +454,8 @@ static void TestWiring (const char *dir)
 		      "the collector's warp guard is a statement of its own, not another if's body");
 		Check(CountCalls(rmain, "R_SoftEmuMdlWarp") == 3,
 		      "R_SoftEmuMdlWarp is called from R_AliasWarp, the collector and the instanced draw only");
-		/* Each selector reads it twice: the TextEff chrome twin (#809) yields
-		 * only where this entity draws affine, then the affine choice. */
-		Check(CountCalls(rmain, "R_AliasWarp") == 6 && CountWord(rmain, "R_AliasWarp(e)") == 5,
-		      "R_AliasWarp: its definition, twice in each selector and once in the collector, each passing e");
+		Check(CountCalls(rmain, "R_AliasWarp") == 4 && CountWord(rmain, "R_AliasWarp(e)") == 3,
+		      "R_AliasWarp: its definition, each selector and the collector, each passing e");
 		free(rmain);
 	}
 	if (model)
@@ -469,6 +503,7 @@ int main (int argc, char **argv)
 {
 	TestMeasure();
 	TestRule();
+	TestPrograms();
 	TestWiring(EngineSourceDir(argc, argv));
 	if (failures)
 	{

@@ -1352,12 +1352,10 @@ static vec3_t	shadevector;
 =================
 R_AliasProgram / R_SkeletalProgram
 
-Which alias program this draw takes.  Four of them, on two axes: the OIT pass
-needs its own fragment output, and r_softemu_mdl_warp needs affine texture
-interpolation, which is a qualifier and therefore a separate compiled program
-rather than a uniform.  Falls back to the perspective-correct twin if the
-affine one failed to build, so a shader problem costs the effect and not the
-models.  uhexen2-ktjv.
+As in Ironwail's alias shader table, the output pass (OIT or normal) and
+texture interpolation (affine or perspective) are independent. TextEff
+chrome adds a third axis: only a chromed model needs its extra varying
+and sampler. Both OIT modes use the same row; OitFrag selects the pass.
 
 R_AliasWarp is the per-entity half: r_softemu_mdl_warp's frame-wide answer,
 less the models whose triangles are scenery-sized (mdl_warp_math.h).  Affine
@@ -1374,36 +1372,29 @@ static qboolean R_AliasWarp (const entity_t *e)
 
 static const glprogram_t *R_AliasProgram (const entity_t *e)
 {
-	qboolean oit = OIT_InPass();
+	static const gl_modelprograms_t passes[] = {
+		{ &gl_shader_alias, &gl_shader_alias_np,
+		  &gl_shader_alias_texeff, &gl_shader_alias_np_texeff },
+		{ &gl_shader_alias_oit, &gl_shader_alias_np_oit,
+		  &gl_shader_alias_texeff_oit, &gl_shader_alias_np_texeff_oit }
+	};
 
-	/* A chromed entity takes the TextEff twin (#809); everything else the
-	 * program it always did.  The OIT and affine twins carry no chrome, so
-	 * chrome yields only where THIS entity would draw affine. */
-	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_alias_texeff.program)
-		return &gl_shader_alias_texeff;
-	if (R_AliasWarp(e))
-	{
-		const glprogram_t *np = oit ? &gl_shader_alias_np_oit : &gl_shader_alias_np;
-		if (np->program)
-			return np;
-	}
-	return oit ? &gl_shader_alias_oit : &gl_shader_alias;
+	return GL_SelectModelProgram (passes, OIT_InPass(), R_AliasWarp(e),
+				      r_texeff_live && R_TextEff_AliasChromeOn ());
 }
 
 #ifndef USE_GLES
 static const glprogram_t *R_SkeletalProgram (const entity_t *e)
 {
-	qboolean oit = OIT_InPass();
+	static const gl_modelprograms_t passes[] = {
+		{ &gl_shader_skeletal, &gl_shader_skeletal_np,
+		  &gl_shader_skeletal_texeff, &gl_shader_skeletal_np_texeff },
+		{ &gl_shader_skeletal_oit, &gl_shader_skeletal_np_oit,
+		  &gl_shader_skeletal_texeff_oit, &gl_shader_skeletal_np_texeff_oit }
+	};
 
-	if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_skeletal_texeff.program)
-		return &gl_shader_skeletal_texeff;	/* #809, as R_AliasProgram */
-	if (R_AliasWarp(e))
-	{
-		const glprogram_t *np = oit ? &gl_shader_skeletal_np_oit : &gl_shader_skeletal_np;
-		if (np->program)
-			return np;
-	}
-	return oit ? &gl_shader_skeletal_oit : &gl_shader_skeletal;
+	return GL_SelectModelProgram (passes, OIT_InPass(), R_AliasWarp(e),
+				      r_texeff_live && R_TextEff_AliasChromeOn ());
 }
 #endif
 

@@ -24,9 +24,9 @@ Checks the pieces that have to move together:
     other programs share, and its
     BonePose and main match a pinned token stream (GOLDEN);
   * the literal, GL_SpliceDefines and the GLSL_ALIAS_DLIGHT_VS_* splices are
-    gone, all four skeletal programs' program-table rows (#340 P1b) compile
-    the file through GLSL_VERT_HEADER (GLSL_NOPERSP appended for the two
-    affine ones), rows and builds inside a desktop-only region, glprogram_t
+    gone, all skeletal programs' program-table rows (#340 P1b) compile
+    the file through GLSL_VERT_HEADER with the affine and chrome defines
+    as appropriate, rows and builds inside a desktop-only region, glprogram_t
     carries none of the six skeletal-only
     locations, and GL_InitProgramUniforms binds AliasVert;
   * GL_DrawAliasSkeletal makes no loose glUniform write, writes every member
@@ -47,6 +47,8 @@ and the varying interface tools/test_alias_vert_block.py's.
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import model_program_builds
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -450,26 +452,7 @@ for gone in ("GL_SpliceDefines", "GLSL_ALIAS_DLIGHT_VS_OUT", "GLSL_ALIAS_DLIGHT_
         errors.append(f"{gone} is back in gl_shader.c; its last user was the skeletal literal")
 # Each program is a row of gl_shader.c's program table (#340 P1b) and a call
 # that builds it by id; both must be desktop-only.
-
-
-def row(rid, vhdr, vblob):
-    return (rf'\[{rid}\] = \{{ "{rid[6:].lower()}", RPROG_LINK_ATTRIBS, \{{\s*'
-            rf'\{{ {vhdr}, sskeletal_vert, "{vblob}" \}},')
-
-
-BUILDS = {
-    "skeletal": (row("RPROG_SKELETAL", "GLSL_VERT_HEADER", "sskeletal.vert"),
-                 r"GL_InitProgramSplit\(&gl_shader_skeletal, RPROG_SKELETAL\);"),
-    "skeletal_np": (row("RPROG_SKELETAL_NP", "GLSL_VERT_HEADER GLSL_NOPERSP", "sskeletal_np.vert"),
-                    r"GL_InitProgramSplit\(&gl_shader_skeletal_np, RPROG_SKELETAL_NP\);"),
-    "skeletal_oit": (row("RPROG_SKELETAL_OIT", "GLSL_VERT_HEADER", "sskeletal.vert"),
-                     r"GL_InitOITProgramSplit\(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT\);"),
-    "skeletal_np_oit": (row("RPROG_SKELETAL_NP_OIT", "GLSL_VERT_HEADER GLSL_NOPERSP", "sskeletal_np.vert"),
-                        r"GL_InitOITProgramSplit\(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT\);"),
-    # the jsHexen2 TextEff twin (#809)
-    "skeletal_texeff": (row("RPROG_SKELETAL_TEXEFF", "GLSL_VERT_HEADER GLSL_TEXEFF", "sskeletal_texeff.vert"),
-                        r"GL_InitProgramSplit\(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF\);"),
-}
+BUILDS = model_program_builds("skeletal")
 gsc = strip(gl_shader)
 
 
@@ -494,8 +477,8 @@ for name, pair in BUILDS.items():
             errors.append(f"{name}: expected one {what} {b[:70]}..., found {len(found)}")
         elif not desktop_only(found[0].start()):
             errors.append(f"{name}'s {what} is outside #ifndef USE_GLES; shader storage blocks are not ES 3.00")
-if len(re.findall(r"\bsskeletal_vert\b", gsc)) != 5:
-    errors.append(f"sskeletal_vert is referenced {len(re.findall(r'sskeletal_vert', gsc))} times in gl_shader.c code, expected the 5 rows")
+if len(re.findall(r"\bsskeletal_vert\b", gsc)) != len(BUILDS):
+    errors.append(f"sskeletal_vert must be the vertex stage of exactly the {len(BUILDS)} skeletal rows")
 
 gp = re.search(r"typedef struct glprogram_s \{(.*?)\} glprogram_t;", shader_h, re.S)
 gpf = set(re.findall(r"GLint\s+(\w+)", strip(gp.group(1)))) if gp else set()
