@@ -7,10 +7,8 @@
 #   1. game data beside the .AppImage file (original or repacked) -> that
 #      directory is the basedir, exactly as the Linux zip is used: drop the
 #      file into your Hexen II folder and run it;
-#   2. otherwise the engine's user directory, ~/.hexen2, which it searches for
-#      paks on its own -- where the Flatpak keeps them too;
-#   3. neither -> offer the free 1997 demo through get_demo.sh (with zenity if
-#      the host has it), into ~/.hexen2.
+#   2. otherwise the engine searches its user directory itself;
+#   3. neither -> offer the free 1997 demo there (with zenity if available).
 #
 # An explicit -basedir on the command line always wins.  `--get-demo [DIR]`
 # runs the demo fetch directly.
@@ -18,17 +16,41 @@
 HERE=$(dirname "$(readlink -f "$0")")
 BIN="$HERE/usr/bin/hexenwail"
 GETDEMO="$HERE/usr/bin/get_demo.sh"
-USERDATA="${HOME}/.hexen2"
+
+# Match Sys_GetDefaultUserdir in engine/h2shared/userdir.h. Creating the
+# legacy directory on a fresh account would hide XDG saves on the next run.
+default_userdir () {
+	account_home=
+	if command -v getent >/dev/null 2>&1; then
+		account_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+	fi
+	home=${account_home:-${HOME:?Cannot determine home directory}}
+	if [ -d "$home/.hexen2" ]; then
+		printf '%s\n' "$home/.hexen2"
+	else
+		case "$XDG_DATA_HOME" in
+		/*) printf '%s\n' "$XDG_DATA_HOME/hexen2" ;;
+		*)  printf '%s\n' "$home/.local/share/hexen2" ;;
+		esac
+	fi
+}
 
 if [ "$1" = "--get-demo" ]; then
-	shift
-	exec "$GETDEMO" "${1:-$USERDATA}"
+	if [ -n "$2" ]; then
+		exec "$GETDEMO" "$2"
+	fi
+	USERDATA=$(default_userdir) || exit 1
+	# The fetch helper expects its destination to exist.
+	mkdir -p "$USERDATA" || exit 1
+	exec "$GETDEMO" "$USERDATA"
 fi
 
+explicit_userdir=no
 for a in "$@"; do
 	case "$a" in
 	-basedir|-h|-help|--help|-v|-version|--version)
 		exec "$BIN" "$@" ;;
+	-userdir) explicit_userdir=yes ;;
 	esac
 done
 
@@ -45,6 +67,14 @@ if [ -n "$BESIDE" ] && has_base "$BESIDE"; then
 	exec "$BIN" -basedir "$BESIDE" "$@"
 fi
 
+# Keep a beside install as the basedir even with a separate save directory.
+# Otherwise let the engine handle an explicit -userdir (including bad args)
+# without prompting for a download into an unrelated default directory.
+if [ "$explicit_userdir" = yes ]; then
+	exec "$BIN" "$@"
+fi
+
+USERDATA=$(default_userdir) || exit 1
 if ! has_base "$USERDATA"; then
 	msg="Hexen II game data was not found.
 

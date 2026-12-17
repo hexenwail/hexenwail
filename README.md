@@ -62,7 +62,7 @@ There are three living branches of the Hexen II engine, depending on what you wa
 
 The Linux ZIP and AppImage target **glibc 2.41 or newer** (Debian 13) and need desktop libraries for X11 or Wayland, OpenGL and audio. On Debian, install `libopengl0` if `libOpenGL.so.0` is missing. The 0.8.1.3 downloads require glibc 2.43. If your distribution has an older glibc, use the Flatpak rather than replacing system libraries.
 
-The AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep the game data in `~/.hexen2/data1/`; `--get-demo` fetches the free demo. `nix build .#appimage` builds it.
+The AppImage is one file: `chmod +x` it and put it in your Hexen II folder (beside `data1/`), or keep `data1/` in your user directory. An existing `~/.hexen2/` takes precedence. Otherwise the directory is `$XDG_DATA_HOME/hexen2/`, normally `~/.local/share/hexen2/`. `--get-demo` installs the free demo there. `nix build .#appimage` builds the AppImage.
 
 The AppImage and Flatpak also recognize `data1/000-pak0.pk3` from [pak2pk3.py](tools/pak2pk3.py). Keep the converter's filenames and the rest of your game files together.
 
