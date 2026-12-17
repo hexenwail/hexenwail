@@ -92,7 +92,7 @@ float		scr_conlines;		// lines of console to display
 int		trans_level = 0;
 
 cvar_t		scr_viewsize = {"viewsize", "110", CVAR_ARCHIVE};
-cvar_t		scr_fov = {"fov", "90", CVAR_NONE};	// 10 - 170
+cvar_t		scr_fov = {"fov", "90", CVAR_NONE};	// 10 - 130
 cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
 
 /* Read-only mirrors of the field of view the engine actually renders with,
@@ -505,13 +505,6 @@ zoom does, so the usual frame does a float compare and nothing else.
 uhexen2-vsxi
 ====================
 */
-/* gl_screen.c's SCR_ZoomFovScale (#766).  This renderer draws fov and
- * never zoom_fov, so input never needs scaling for a narrower view. */
-float SCR_ZoomFovScale (void)
-{
-	return 1.f;
-}
-
 static void SCR_PublishEffectiveFov (void)
 {
 	if (scr_fov_effective.value != r_refdef.fov_x)
@@ -519,6 +512,8 @@ static void SCR_PublishEffectiveFov (void)
 	if (scr_fov_effective_y.value != r_refdef.fov_y)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
+
+#include "scr_zoom.inc"
 
 static void SCR_CalcRefdef (void)
 {
@@ -533,10 +528,8 @@ static void SCR_CalcRefdef (void)
 		Cvar_SetQuick (&scr_viewsize, "140");
 
 // bound field of view
-	if (scr_fov.integer < 10)
-		Cvar_SetQuick (&scr_fov, "10");
-	else if (scr_fov.integer > 130)
-		Cvar_SetQuick (&scr_fov, "130");
+	SCR_ClampFov (&scr_fov, 130);
+	SCR_ClampFov (&scr_zoomfov, 130);
 
 	vid.recalc_refdef = 0;
 
@@ -559,7 +552,7 @@ static void SCR_CalcRefdef (void)
 
 	R_SetVrect (&vrect, &scr_vrect, sb_lines);
 	r_refdef.vrect = scr_vrect;
-	r_refdef.fov_x = AdaptFovx (scr_fov.value, r_refdef.vrect.width, r_refdef.vrect.height);
+	r_refdef.fov_x = AdaptFovx (SCR_ZoomedFov (), r_refdef.vrect.width, r_refdef.vrect.height);
 	r_refdef.fov_y = CalcFovy (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
 
 	SCR_PublishEffectiveFov ();
@@ -623,6 +616,7 @@ void SCR_Init (void)
 		return;
 
 	Cvar_SetCallback (&scr_fov, SCR_Callback_refdef);
+	Cvar_SetCallback (&scr_zoomfov, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_fov_adapt, SCR_Callback_refdef);
 	Cvar_SetCallback (&scr_viewsize, SCR_Callback_refdef);
 	Cvar_RegisterVariable (&scr_fov);
@@ -630,6 +624,8 @@ void SCR_Init (void)
 	Cvar_RegisterVariable (&scr_fov_effective_y);
 	Cvar_RegisterVariable (&scr_fov_adapt);
 	Cvar_RegisterVariable (&scr_viewsize);
+	Cvar_RegisterVariable (&scr_zoomfov);
+	Cvar_RegisterVariable (&scr_zoomspeed);
 	Cvar_RegisterVariable (&scr_contrans);
 	Cvar_RegisterVariable (&scr_conspeed);
 	Cvar_RegisterVariable (&scr_showram);
@@ -650,6 +646,9 @@ void SCR_Init (void)
 	Cmd_AddCommand ("screenshot",SCR_ScreenShot_f);
 	Cmd_AddCommand ("sizeup",SCR_SizeUp_f);
 	Cmd_AddCommand ("sizedown",SCR_SizeDown_f);
+	Cmd_AddCommand ("+zoom", SCR_ZoomDown_f);
+	Cmd_AddCommand ("-zoom", SCR_ZoomUp_f);
+	Cmd_AddCommand ("togglezoom", SCR_ToggleZoom_f);
 
 	scr_initialized = true;
 	con_forcedup = true;	// we're just initialized and not connected yet
@@ -1723,6 +1722,8 @@ void SCR_UpdateScreen (void)
 
 	if (!scr_initialized || !con_initialized)
 		return;		// not initialized yet
+
+	SCR_UpdateZoom ();
 
 //
 // check for vid changes

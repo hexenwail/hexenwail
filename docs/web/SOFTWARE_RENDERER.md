@@ -146,6 +146,13 @@ has no glow orbs or glow intensity setting.
   does nothing because software skins are never uploaded anywhere. The water-warp
   preview calls are no-ops: `d_scan.c` warps during rasterization.
 
+### Zoom
+
+Bind a key to `+zoom` to zoom while held, or to `togglezoom` to switch
+between views. `zoom_fov` sets the target angle (default 30°, range 10–130°
+in software). `zoom_speed` defaults to 8; set it to 0 for an instant change.
+Mouse and gyro sensitivity follow the zoom, as in WebGL2.
+
 ### One config, two builds: cvar defaults
 
 Both web builds can read and write one `config.cfg`: same origin, same
@@ -185,7 +192,7 @@ practice every session, since loading the config marks it changed and
 `Host_WriteConfiguration` then flushes it -- the cvar is dropped. The
 gate counts these without failing (`python3 tools/test_soft_cvar_defaults.py -v`
 lists them), and they are a known, accepted cost (#362, below):
-- Settings only the WebGL2 build archives include `zoom_fov`, `r_viewmodel_fov`,
+- Settings only the WebGL2 build archives include `r_viewmodel_fov`,
   `gl_texturemode`, `scr_conscale`, `scr_pixelaspect`, the `vid_*` window
   settings, most of the GL renderer's options (`showclock` and
   `scr_showspeed` left this list when the software build gained the readouts,
@@ -199,7 +206,7 @@ webgl2 alone, and the software build is for development and for comparing
 against the original renderer. So running both against one `/persistent` tree
 costs settings, in both directions, and that is acceptable:
 
-- a software session drops the 92 webgl2-only settings above from
+- a software session drops the webgl2-only settings above from
   `config.cfg`, and the next webgl2 session starts them at their defaults;
 - a webgl2 session drops the software build's 4.
 
