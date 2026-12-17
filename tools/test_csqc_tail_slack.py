@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The engine runs csprogs.dat images the old hcc built (#120, engine half).
+"""Legacy hcc tail reads in client and server programs (#120, #976).
 
 hcc used to end the globals block at the last global it allocated, which left
 two reads the engine checks running past it -- `fix(hcc): pad the globals
@@ -11,6 +11,8 @@ engine accepting images already shipped without that padding:
     buffer with PR_GLOBALS_TAIL_SLACK zeroed words after them, and
     PR_ValidateBytecode lets a wide operand run into that tail, never start in
     it;
+  - server-side call and return copies can request padding, but a vector
+    operation cannot use it, even in a program that needs padded calls;
   - a builtin's function record with parm_start at the end.  Nothing reads a
     builtin's parm_start: OP_CALL dispatches builtins before EnterFunction,
     and PR_ExecuteProgram now refuses a builtin entry point outright (it used
@@ -82,12 +84,50 @@ static const char *check (int op, int a, int numglobals, int slack, int builtin_
 	fn[2].parm_start = builtin_parm_start;
 	fn[2].numparms = 1;
 	fn[2].parm_size[0] = 3;
-	return PR_ValidateBytecode (st, 2, fn, 3, numglobals, false, slack);
+	return PR_ValidateBytecode (st, 2, fn, 3, numglobals, false, slack, NULL);
+}
+
+static void check_server_copies (qboolean v6)
+{
+	qboolean pad;
+	const int count = 52922;
+
+	memset (fn, 0, sizeof fn);
+	memset (st, 0, sizeof st);
+	st[0].op = OP_CALL1;
+	st[0].a = 1097;
+	st[0].b = count - 3;
+	st[1].op = OP_DONE;
+	assert (!PR_ValidateBytecode (st, 2, fn, 1, count, v6, 0, &pad) && !pad);
+	/* Apocalypse Bots 0.2.0: ftos takes the scalar in global 52920. */
+	st[0].b = count - 2;
+	assert (!PR_ValidateBytecode (st, 2, fn, 1, count, v6, 0, &pad) && pad);
+	st[0].op = OP_CALL2;
+	st[0].b = 0;
+	st[0].c = count - 1;
+	assert (!PR_ValidateBytecode (st, 2, fn, 1, count, v6, 0, &pad) && pad);
+	st[0].c = count;
+	assert (PR_ValidateBytecode (st, 2, fn, 1, count, v6, 0, &pad));
+	st[0].c = 0;
+	st[1].op = OP_RETURN;
+	st[1].a = count - 1;
+	assert (!PR_ValidateBytecode (st, 2, fn, 1, count, v6, 0, &pad) && pad);
+	st[0].c = count - 1;
+	st[1].op = OP_STORE_V;
+	st[1].a = 0;
+	st[1].b = count - 1;
+	assert (PR_ValidateBytecode (st, 3, fn, 1, count, v6, 0, &pad));
+	st[1].a = count - 2;
+	st[1].b = 0;
+	assert (PR_ValidateBytecode (st, 3, fn, 1, count, v6, 0, &pad));
 }
 
 int main (void)
 {
 	const char *r;
+
+	check_server_copies (true);
+	check_server_copies (false);
 
 	/* The tail.hc shape: OP_RETURN on the last global of 33. */
 	r = check (OP_RETURN, 32, 33, 0, 0);
@@ -109,7 +149,7 @@ int main (void)
 	memset (fn, 0, sizeof fn);
 	fn[1].first_statement = 0; fn[1].parm_start = 32; fn[1].numparms = 1; fn[1].parm_size[0] = 3;
 	memset (st, 0, sizeof st); st[0].op = OP_DONE;
-	r = PR_ValidateBytecode (st, 1, fn, 2, 32, false, 2);
+	r = PR_ValidateBytecode (st, 1, fn, 2, 32, false, 2, NULL);
 	assert (r && strstr (r, "function 1 has"));
 
 	puts ("ok   PR_ValidateBytecode: tail slack for wide operands, builtin records unchecked");
@@ -133,12 +173,10 @@ with tempfile.TemporaryDirectory() as tmp:
 csqc = strip((ROOT / "engine/hexen2/cl_csqc.c").read_text())
 if not re.search(r"Hunk_AllocName\s*\(\s*\(\s*p->numglobals\s*\+\s*PR_GLOBALS_TAIL_SLACK\s*\)\s*\*\s*4", csqc):
     errors.append("cl_csqc.c: the CSQC globals need their own buffer with PR_GLOBALS_TAIL_SLACK words after them")
-if not re.search(r"p->numglobals\s*,\s*false\s*,\s*PR_GLOBALS_TAIL_SLACK\s*\)", csqc):
+if not re.search(r"p->numglobals\s*,\s*false\s*,\s*PR_GLOBALS_TAIL_SLACK\s*,\s*NULL\s*\)", csqc):
     errors.append("cl_csqc.c: PR_ValidateBytecode must be told about the tail it allocated")
 if not re.search(r"if\s*\(\s*fn->first_statement\s*<\s*0\s*\)\s*continue\s*;", csqc):
     errors.append("cl_csqc.c: a builtin must never become a CSQC entry point")
-if not re.search(r"progs->numglobals\s*,\s*is_progs_v6\s*,\s*0\s*\)", strip(edict)):
-    errors.append("pr_edict.c: the server progs have no tail and must pass slack 0")
 exe_src = strip((ROOT / "engine/h2shared/pr_exec.c").read_text())
 entry = body(exe_src, "void PR_ExecuteProgram (func_t fnum, const char *funcname)")
 cut = entry.index("EnterFunction")

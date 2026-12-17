@@ -336,8 +336,7 @@ _v6not:
 ============
 ReserveGlobalTail
 
-The engine's PR_ValidateBytecode refuses an image that reads past its last
-global, and two reads here run past the last one allocated:
+Leave room for two reads even on engines that lack tail padding:
 
   - OP_RETURN, OP_DONE, the OP_CALLn argument copies and the vector opcodes
     read three globals from an operand whatever its type, so the last global
@@ -346,8 +345,8 @@ global, and two reads here run past the last one allocated:
     declared, and it allocates nothing, yet its parameter words and locals
     are checked from there.
 
-Big gamecode never ends on either; a HUD-only csprogs.dat ends right on them
-(GitHub #120).  Pad with zeros until both fit.
+Both small HUD programs (#120) and full mods (#976) can end on a scalar
+argument. Pad with zeros until both reads fit.
 ============
 */
 static void ReserveGlobalTail (void)

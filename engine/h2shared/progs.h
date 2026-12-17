@@ -245,10 +245,16 @@ const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen);
  * tail_slack: words of zeroed, writable memory the caller guarantees after the
  * globals lump.  A vector operand whose first word is a real global may run
  * that far past the end; nothing else may.  0 keeps the strict rule.  The CSQC
- * loader passes PR_GLOBALS_TAIL_SLACK, having allocated it (GitHub #120). */
+ * loader passes PR_GLOBALS_TAIL_SLACK, having allocated it (GitHub #120).
+ *
+ * If needs_copy_tail is supplied, also accept call/return copies starting
+ * in the last two globals. On success, a true result there requires the
+ * loader to provide PR_GLOBALS_TAIL_SLACK zero words before execution.
+ * It never extends the bounds for vector operations or stores. */
 const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatements,
 				 const dfunction_t *functions, int numfunctions,
-				 int numglobals, qboolean v6, int tail_slack);
+				 int numglobals, qboolean v6, int tail_slack,
+				 qboolean *needs_copy_tail);
 
 /* Returns NULL if every globaldef/fielddef has a known type and an offset --
  * width included -- inside the globals/entityfields it indexes, else a reason
