@@ -1365,6 +1365,21 @@ static void scenario_config_music_hook(void)
 		"bgmtype \"cd\"\nbgm_cfgversion \"1\"\n");
 	expect_migrate("current config.cfg", music ? 1 : 0, music ? 1 : -1);
 
+	/* A shared config can carry hundreds of jsp_* choices. A large file
+	 * must still reach its last setting, including with the hook queued. */
+	{
+		char large[24576];
+		int i;
+		for (i = 0; i < 24000; i += 80) {
+			memset(large + i, ' ', 79);
+			large[i + 79] = '\n';
+		}
+		strcpy(large + i, "bgmtype \"midi\"\n");
+		exec_config_hook("large config.cfg", large);
+		check(!strcmp(harness_bgmtype.string, "midi"),
+			"large config.cfg lost its last setting");
+	}
+
 	/* No config.cfg: "couldn't exec", no hook lines. */
 	cur->ExecuteString("bgm_cfgversion 1", src_command);
 	exec_config_hook("no config.cfg", NULL);

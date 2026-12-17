@@ -564,12 +564,13 @@ Either way the bug fixes in the same code stay on; for Raven's code with no
 fixes at all, set **Gamecode from** to `Loose` or `Pak` (`sv_gamecode 0`) on an
 install whose `progs.dat` is Raven's.
 
-A switch is offered only when the loaded gamecode defines it, as in jsHexen2's
-own engine: a row the running game's code lacks reads `--` and takes no press
-(our base-game code has no Tempest Staff, so that row reads `--` outside
-Portal of Praevus). With no game running every row can be set, and connected to
-someone else's server the menu says the host's settings apply. The ten
-built-ins keep the labels and defaults above, even in a mod.
+Mods adding switches show only the markers in the current gamecode,
+built-ins first. Without custom switches the menu keeps its ten familiar
+rows; `--` means the game doesn't define that switch. With no game running
+the built-ins are editable. On a remote server the host's settings apply.
+Loose Drops, Tempest Charge and Torch Blaze always use the engine's text.
+Mods can supply labels and tips for the other seven without changing the
+built-in defaults or the player's choices.
 
 A mod can add a switch with a no-argument HexenC function like this:
 
@@ -592,20 +593,17 @@ are cut at 25 characters and tooltips at 256. Empty markers, variables,
 computed returns and builds that strip literal names (`hcc -on`) get a
 readable label from the name, like **Mymod Big Jump**, and start on. The
 list scrolls and leaves room for the selected switch's tooltip. It holds
-32 switches including the ten built-ins; the console reports overflow.
+32 distinct switches per loaded game, including any built-ins it defines.
+The console reports overflow. **Classic** and **Full** affect only the
+available rows. Saved settings from other mods don't use up menu rows
+or affect the preset.
 
-These rows work like the built-ins. **Classic** and **Full** set the ones the
-running gamecode defines (all of them with no game running), and the Preset
-reads Full only when those are on as well. A switch left over from another
-mod reads `--`, and the Preset neither sets it nor counts it.
-
-`config.cfg` records each switch as a `register_jsp_switch jsp_name` line
-followed by its value, because the config runs before any gamecode loads; a
-mod's own config can use the same command to make its switches settable
-before the first map. Both on and off choices survive even if you play a
-different mod next. A registration without a value or marker isn't saved.
-To free a slot for another mod, remove both lines for an unused switch from
-`config.cfg` while the game is closed.
+`config.cfg` stores each choice as `register_jsp_switch jsp_name 0` or
+`register_jsp_switch jsp_name 1`. Older two-line settings still load.
+Mods can register names before the first map. Up to 256 mod names persist;
+additional switches work for the session without replacing saved choices.
+Remove obsolete registrations from `config.cfg` with the game closed to
+free space.
 
 Pass `-vanillaprogs` to ignore the bundled gamecode entirely and load whatever
 your own `data1/` or `portals/` contains — worth quoting in a bug report, since

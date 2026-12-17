@@ -6139,10 +6139,8 @@ static void M_Game_Key (int k)
 
 /*
 jsHexen2-progs' optional redesigns (GitHub #731): a Preset row, then one
-on/off row per jsp_* switch that pr_edict.c registers.  jsHexen2's own engine
-lists these in the "jsHexen2 Progs" category of its Options menu, and lists a
-switch only when the loaded progs defines a marker function of the switch's
-name; this menu follows the same rule through PR_GamecodeDefines:
+on/off row per marker in the running game. Without mod additions keep
+the familiar built-in layout, even where a switch isn't available:
 
   - a running local game whose progs has the marker: the row toggles the cvar,
     which the progs reads with cvar() the next time the mechanic runs;
@@ -6156,9 +6154,8 @@ name; this menu follows the same rule through PR_GamecodeDefines:
     setting will apply to.  cvar() runs on the server, so online the host's
     settings are the ones that count.
 
-Keep Hexenwail's short labels and notes for the built-in switches, even
-where a newer progs supplies text of its own. Mod switches use the text
-pr_edict.c copied from their markers at load time.
+The table supplies fallback text. Loaded markers can replace each field
+except for the three switches whose text belongs to the engine.
 
 tools/test_jsp_menu.py holds this table to the cvars pr_edict.c registers,
 one row each, and tools/test_menu_row_notes.py holds the notes to the canvas.
@@ -6185,16 +6182,10 @@ static const struct
 	{ "jsp_tornado",	"Smart Tornado :",	"Seek live targets before loose objects" },
 };
 
-/* Other switches: the ones pr_edict.c registered because a loaded
- * progs defined their marker, or config.cfg named them (GitHub #754).  They
- * follow the built-ins in registration order. Without marker text the
- * name makes the label and the note says where the switch came from.
- * A row the running progs lacks (from a mod loaded earlier) reads "--".
- * The Preset row covers the live ones too (M_Jsp_PresetMask): Classic and
- * Full set them, and the preset it reads counts them, since they are switches
- * of the same kind. */
+/* When a mod adds switches, list only its markers: built-ins first, then
+ * additions in progs order. Neither absent built-ins nor old saved settings
+ * consume one of its 32 slots. */
 #define	M_JSP_DYNAMIC_NOTE	"Defined by the loaded game code"
-#define	M_JSP_DYNAMIC_NOGAME_NOTE	"Defined by game code you ran"
 
 /* Row 0 is the Preset; switch s is row s + 1. */
 #define	JSP_BUILTIN	((int)(sizeof(jsp_rows) / sizeof(jsp_rows[0])))
@@ -6240,15 +6231,73 @@ static int	jsp_visible = JSP_VISIBLE;
  * defaults, which are a custom mix, so Custom is reachable from the start. */
 static unsigned	jsp_custom_mix;
 static qboolean	jsp_custom_known;
+static struct
+{
+	char			name[PR_JSP_NAMELEN];
+	int			builtin;	/* -1 for a mod's own switch */
+	const pr_jsp_text_t	*text;		/* NULL where no marker */
+} jsp_menu[PR_JSP_MAX];
+static unsigned	jsp_generation;
+static int	jsp_count;
+static qboolean	jsp_wide;
 
 /* One bit per switch in an unsigned, PR_JSP_MAX of them. */
 typedef char	jsp_mask_fits[(PR_JSP_MAX <= (int)sizeof(unsigned) * 8) ? 1 : -1];
 
+static void M_Jsp_AddRow (const char *name, int builtin, const pr_jsp_text_t *text)
+{
+	int	s = jsp_count++;
+
+	if (strcmp (jsp_menu[s].name, name))
+	{
+		q_strlcpy (jsp_menu[s].name, name, sizeof(jsp_menu[s].name));
+		jsp_custom_known = false;	/* the old bit refers to another switch */
+	}
+	jsp_menu[s].builtin = builtin;
+	jsp_menu[s].text = text;
+	if (text)
+	{
+		int lines = ((int)strlen (text->tooltip) + M_ROWNOTE_MAX - 1) / M_ROWNOTE_MAX;
+
+		if (*text->label)
+			jsp_wide = true;
+		if (lines > JSP_VISIBLE + 2 - jsp_visible)
+			jsp_visible = JSP_VISIBLE + 2 - lines;
+	}
+}
+
 static int M_Jsp_Switches (void)
 {
-	int	n = JSP_BUILTIN + PR_JspSwitchCount ();
+	unsigned	generation = PR_JspGeneration ();
+	int		i, mods, old = jsp_count;
 
-	return (n > PR_JSP_MAX) ? PR_JSP_MAX : n;
+	if (old && generation == jsp_generation)
+		return old;
+
+	/* A map change or disconnect can happen with the menu already up. */
+	jsp_generation = generation;
+	mods = generation ? PR_JspSwitchCount () : 0;
+	jsp_count = 0;
+	jsp_visible = JSP_VISIBLE;
+	jsp_wide = mods != 0;
+	for (i = 0; i < JSP_BUILTIN; i++)
+	{
+		const char *name = jsp_rows[i].cvar;
+		const pr_jsp_text_t *text = generation ? PR_JspSwitchText (name) : NULL;
+
+		if (!mods || text)
+			M_Jsp_AddRow (name, i, text);
+	}
+	for (i = 0; i < mods; i++)
+	{
+		const char *name = PR_JspSwitchName (i);
+		M_Jsp_AddRow (name, -1, PR_JspSwitchText (name));
+	}
+	if (old != jsp_count)
+		jsp_custom_known = false;
+	if (jsp_cursor > jsp_count)
+		jsp_cursor = JSP_PRESET;
+	return jsp_count;
 }
 
 static unsigned M_Jsp_All (void)
@@ -6261,9 +6310,7 @@ static unsigned M_Jsp_All (void)
 
 static const char *M_Jsp_Cvar (int s)
 {
-	if (s < JSP_BUILTIN)
-		return jsp_rows[s].cvar;
-	return PR_JspSwitchName (s - JSP_BUILTIN);
+	return jsp_menu[s].name;
 }
 
 /* With no literal label "jsp_fast_reload" reads "Fast Reload". */
@@ -6271,7 +6318,7 @@ static const char *M_Jsp_DynamicLabel (int s)
 {
 	static char	label[JSP_LABEL_COLS + 2];
 	char		*out = label;
-	const char	*in = PR_JspSwitchText (s - JSP_BUILTIN)->label;
+	const char	*in = jsp_menu[s].text->label;
 	int		n = 0;
 	qboolean	word = true;
 
@@ -6316,40 +6363,26 @@ static unsigned M_Jsp_Mix (void)
  * The Preset row is live where any switch is. */
 static int M_Jsp_RowDefined (int row)
 {
-	int	s, d, n;
+	int	s, n = JSP_SWITCHES;
 
+	if (!jsp_generation)
+		return -1;
 	if (row != JSP_PRESET)
-		return PR_GamecodeDefines (M_Jsp_Cvar (row - 1));
-	n = JSP_SWITCHES;
+		return jsp_menu[row - 1].text != NULL;
 	for (s = 0; s < n; s++)
 	{
-		d = PR_GamecodeDefines (M_Jsp_Cvar (s));
-		if (d != 0)
-			return d;
+		if (jsp_menu[s].text)
+			return 1;
 	}
 	return 0;
 }
 
-/* The switches the Preset row reads and sets: the built-ins always, and of the
- * others only the ones live now (defined by the running progs, or any with no
- * game to ask), so a switch left over from another mod neither keeps the
- * preset from reading Full nor gets set by it. */
-static unsigned M_Jsp_PresetMask (void)
-{
-	unsigned	mask = M_Jsp_All ();
-	int		s, n = JSP_SWITCHES;
-
-	for (s = JSP_BUILTIN; s < n; s++)
-	{
-		if (M_Jsp_RowDefined (s + 1) == 0)
-			mask &= ~(1u << s);
-	}
-	return mask;
-}
+/* The classic layout keeps the original all-ten presets. With mod rows
+ * every listed switch, and only those switches, belongs to this progs. */
 
 static int M_Jsp_PresetOf (unsigned mix)
 {
-	unsigned	mask = M_Jsp_PresetMask ();
+	unsigned	mask = M_Jsp_All ();
 
 	mix &= mask;
 	if (mix == 0)
@@ -6370,37 +6403,31 @@ static void M_Jsp_RememberMix (unsigned mix)
 
 static void M_Jsp_SetMix (unsigned mix)
 {
-	unsigned	mask = M_Jsp_PresetMask ();
 	int		s, n = JSP_SWITCHES;
 
 	for (s = 0; s < n; s++)
-	{
-		if ((mask >> s) & 1)
-			Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
-	}
+		Cvar_SetValue (M_Jsp_Cvar (s), (mix >> s) & 1);
 }
 
 static const char *M_Jsp_Label (int row)
 {
+	int	s = row - 1;
+
 	if (row == JSP_PRESET)
 		return M_JSP_PRESET_LABEL;
-	if (row - 1 < JSP_BUILTIN)
-		return jsp_rows[row - 1].label;
-	return M_Jsp_DynamicLabel (row - 1);
+	if (jsp_menu[s].builtin >= 0 && (!jsp_menu[s].text || !*jsp_menu[s].text->label))
+		return jsp_rows[jsp_menu[s].builtin].label;
+	return M_Jsp_DynamicLabel (s);
 }
 
 static const char *M_Jsp_Note (int row)
 {
-	const char *tooltip;
+	int	s = row - 1;
 
-	if (row - 1 < JSP_BUILTIN)
-		return jsp_rows[row - 1].note;
-	/* with no game to ask, "the loaded game code" is none at all */
-	if (M_Jsp_RowDefined (row) < 0)
-		return M_JSP_DYNAMIC_NOGAME_NOTE;
-	tooltip = PR_JspSwitchText (row - 1 - JSP_BUILTIN)->tooltip;
-	if (*tooltip)
-		return tooltip;
+	if (jsp_menu[s].text && *jsp_menu[s].text->tooltip)
+		return jsp_menu[s].text->tooltip;
+	if (jsp_menu[s].builtin >= 0)
+		return jsp_rows[jsp_menu[s].builtin].note;
 	return M_JSP_DYNAMIC_NOTE;
 }
 
@@ -6465,16 +6492,6 @@ static void M_Menu_Jsp_f (void)
 {
 	unsigned	defmix = 0;
 	int		s, n = JSP_SWITCHES;
-
-	jsp_visible = JSP_VISIBLE;
-	for (s = JSP_BUILTIN; s < n; s++)
-	{
-		const char *tip = PR_JspSwitchText (s - JSP_BUILTIN)->tooltip;
-		int lines = ((int)strlen (tip) + M_ROWNOTE_MAX - 1) / M_ROWNOTE_MAX;
-
-		if (lines > JSP_VISIBLE + 2 - jsp_visible && M_Jsp_RowDefined (s + 1) > 0)
-			jsp_visible = JSP_VISIBLE + 2 - lines;
-	}
 
 	if (!jsp_custom_known)
 	{
@@ -6541,8 +6558,8 @@ static void M_Jsp_Draw (void)
 	const char	*note = NULL, *note2 = NULL, *status = NULL;
 	/* A mod label can be 25 cells plus ':'. Widen the two columns as
 	 * a pair, leaving the normal built-in menu alone. */
-	int		x = PR_JspSwitchCount () ? 44 : 76;
-	int		value_x = PR_JspSwitchCount () ? 260 : 220;
+	int		x = jsp_wide ? 44 : 76;
+	int		value_x = jsp_wide ? 260 : 220;
 
 	/* A mix set from the console is a custom mix too. */
 	M_Jsp_RememberMix (mix);

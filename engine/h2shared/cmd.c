@@ -25,7 +25,6 @@
 #define	MAX_ARGS	80
 
 static sizebuf_t	cmd_text;
-//static byte	cmd_text_buf[8192];
 
 cmd_source_t	cmd_source;
 
@@ -85,8 +84,9 @@ Cbuf_Init
 */
 void Cbuf_Init (void)
 {
-//	SZ_Init (&cmd_text, cmd_text_buf, sizeof(cmd_text_buf));
-	SZ_Init (&cmd_text, NULL, 8192);
+	/* exec inserts the entire config ahead of pending commands. Allow for
+	 * archived switches from multiple mods as well as bindings and cvars. */
+	SZ_Init (&cmd_text, NULL, 64 * 1024);
 }
 
 
