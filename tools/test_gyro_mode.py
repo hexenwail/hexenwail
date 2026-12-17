@@ -16,8 +16,8 @@ handlers out of engine/h2shared/in_sdl.c against stubs (a gyro reporting a
 fixed rate, a look stick that is or is not deflected), then for every mode
 in -1, 0, 1, 2, 2.5, 3, 4, 5, button held or not, and the stick centred,
 deflected on X, deflected on Y, or exactly on the deadzone (not past it),
-checks how far the view turned: the full amount, nothing, or exactly the
-full amount reversed on both axes.  Also checks the default is 4, both
+checks both normal and zoomed turns: the scaled amount, nothing, or the
+scaled amount reversed on both axes.  Also checks the default is 4, both
 button spellings reach the same handlers, and joy_swapmovelook moves the
 stick mode to the left stick.
 
@@ -41,7 +41,7 @@ before queueing the startup script.
 Every run also applies a list of mutations in memory and requires each to
 be caught, plus a control that must still pass.
 
-Needs python3 and a C compiler (cc, gcc or clang, or $CC); lint.yml.
+Needs python3 and a C compiler (cc, gcc or clang, or $CC); extended.yml.
 
   python3 tools/test_gyro_mode.py
   python3 tools/test_gyro_mode.py --root DIR   # another tree
@@ -92,7 +92,15 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; }
 
 #define YAW 1
 #define PITCH 0
-static struct { float viewangles[3]; } cl;
+static struct {
+	float viewangles[3];
+	int paused, intermission;
+	struct { int cameramode; } v;
+} cl;
+enum { key_game };
+static int Key_GetDest (void) { return key_game; }
+static int zoomed;
+static float SCR_ZoomFovScale (void) { return zoomed ? 0.5f : 1.0f; }
 static double host_frametime = 0.01;
 static int pitchdrift_stops;
 static void V_StopPitchDrift (void) { pitchdrift_stops++; }
@@ -126,6 +134,7 @@ static const float modes[] = { -1, 0, 1, 2, 2.5f, 3, 4, 5 };
 int main (void)
 {
 	int m, held, stick, swap;
+	for (zoomed = 0; zoomed <= 1; zoomed++)
 	for (swap = 0; swap <= 1; swap++)
 	for (m = 0; m < (int)(sizeof(modes) / sizeof(modes[0])); m++)
 	for (held = 0; held <= 1; held++)
@@ -148,7 +157,7 @@ int main (void)
 			axes[swap ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX] = joy_deadzone_look.value;
 		cl.viewangles[YAW] = cl.viewangles[PITCH] = 0;
 		IN_GyroMove ();
-		printf ("%d %g %d %d %.6f %.6f\n", swap, modes[m], held, stick,
+		printf ("%d %d %g %d %d %.6f %.6f\n", zoomed, swap, modes[m], held, stick,
 			cl.viewangles[YAW], cl.viewangles[PITCH]);
 	}
 	return 0;
@@ -298,6 +307,10 @@ static const struct {
 	/* switch with no config.cfg anywhere: memory is kept */
 	{ "in_gyro_cfgver \"1\"\ngyro_mode \"1\"\n", 1, NULL, NULL,
 	  1, NOCFG, NULL },
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"2\"\n", 1, NULL, NULL,
+	  1, NOCFG, NULL },
+	{ "in_gyro_cfgver \"1\"\ngyro_mode \"3\"\n", 1, NULL, NULL,
+	  1, "sensitivity \"3\"\n", "gyro_mode \"3\"\n" },
 	/* switch, old mod config, the mod's autoexec.cfg sets 2 */
 	{ "in_gyro_cfgver \"1\"\ngyro_mode \"4\"\n", 1, NULL, NULL,
 	  1, "gyro_mode \"2\"\n", "gyro_mode \"2\"\n" },
@@ -359,6 +372,8 @@ MIG_WANT = [
     ("game switch to a mod with an old config, gyro_mode 3", "2", "1"),
     ("game switch to a mod with a marked config, gyro_mode 2", "2", "1"),
     ("game switch with no config.cfg keeps gyro_mode 1", "1", "1"),
+    ("game switch with no config.cfg keeps marked mode 2", "2", "1"),
+    ("config without gyro_mode leaves the mod's autoexec mode 3 alone", "3", "1"),
     ("game switch, old mod config 2, mod autoexec.cfg sets 2", "2", "1"),
     ("old config 3 at boot, then game switch to an old config 2", "4", "1"),
     ("boot config never exec'd, then game switch to an old config 2", "4", "1"),
@@ -506,18 +521,18 @@ def run_checks(texts, cc, workdir, tag):
     full_pitch = 0.5 * deg * 0.01
     rows = 0
     for line in out.splitlines():
-        swap, mode, held, stick, yaw, pitch = line.split()
+        zoomed, swap, mode, held, stick, yaw, pitch = line.split()
         swap, mode, held, stick = int(swap), float(mode), int(held), int(stick)
         yaw, pitch = float(yaw), float(pitch)
-        want = expected_sign(mode, held, stick)
+        want = expected_sign(mode, held, stick) * (0.5 if int(zoomed) else 1.0)
         rows += 1
-        what = f"gyro_mode {mode:g}, button {'held' if held else 'up'}, stick {STICK[stick]}" \
+        what = f"zoom {zoomed}, gyro_mode {mode:g}, button {'held' if held else 'up'}, stick {STICK[stick]}" \
                + (", joy_swapmovelook 1" if swap else "")
         if abs(yaw - want * full_yaw) > 1e-4 or abs(pitch - want * full_pitch) > 1e-4:
             errors.append(f"{what}: turned yaw {yaw:+.4f} pitch {pitch:+.4f}, "
                           f"want yaw {want * full_yaw:+.4f} pitch {want * full_pitch:+.4f}")
-    if rows != 2 * 8 * 2 * 4:
-        errors.append(f"harness printed {rows} rows, want 128")
+    if rows != 2 * 2 * 8 * 2 * 4:
+        errors.append(f"harness printed {rows} rows, want 256")
     return errors
 
 
@@ -533,9 +548,11 @@ MUTANTS = [
     ("inverts disables instead (the old 3)",
      "return button_held ? -1 : 1;", "return button_held ? 0 : 1;"),
     ("inverts reverses yaw only",
-     "\tpitchrate *= sign;\n", "\n"),
+     "pitchrate *= scale;", "pitchrate *= SCR_ZoomFovScale ();"),
     ("inverts reverses pitch only",
-     "\tyawrate   *= sign;\n", "\n"),
+     "yawrate   *= scale;", "yawrate   *= SCR_ZoomFovScale ();"),
+    ("zoom scale ignored",
+     "sign * SCR_ZoomFovScale ();", "sign;"),
     ("stick mode ignores the stick",
      "return stick_deflected ? 0 : 1;", "return 1;"),
     ("stick mode still read at 2",

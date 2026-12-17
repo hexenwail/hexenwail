@@ -1074,9 +1074,9 @@ static void IN_GyroMove (void)
 
 	/* Zoom narrows the view, so turn proportionally slower (#766). */
 	{
-		float fovscale = SCR_ZoomFovScale ();
-		yawrate   *= fovscale;
-		pitchrate *= fovscale;
+		float scale = sign * SCR_ZoomFovScale ();
+		yawrate   *= scale;
+		pitchrate *= scale;
 	}
 
 	cl.viewangles[YAW]   -= yawrate   * gyro_yawsensitivity.value   * host_frametime;
@@ -1116,6 +1116,9 @@ static void IN_GyroPeekConfig (void)
 	q_strlcpy (mode, gyro_mode.string, sizeof(mode));
 	q_strlcpy (ver, in_gyro_cfgver.string, sizeof(ver));
 	Cvar_SetQuick (&in_gyro_cfgver, "0");
+	/* A missing file or missing line must not make the previous game's
+	 * mode 2 or 3 look like an unversioned setting in this game. */
+	Cvar_SetQuick (&gyro_mode, gyro_mode.default_string);
 	CFG_ReadCvars (vars, 2);
 	if (in_gyro_cfgver.integer < 1 && (gyro_mode.integer == 2 || gyro_mode.integer == 3))
 		pending = gyro_mode.integer;
