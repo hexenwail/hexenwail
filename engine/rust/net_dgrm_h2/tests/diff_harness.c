@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Run each call against the original C driver and the public Rust ABI.
- * No native socket: the actual net_dgrm.c target calls our LAN driver. */
+ * No native socket: the production target shim calls our LAN driver. */
 #include "q_stdinc.h"
 #include "arch_def.h"
 #include "net_sys.h"

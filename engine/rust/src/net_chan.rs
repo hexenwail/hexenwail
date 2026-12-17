@@ -72,7 +72,7 @@ mod imp {
         fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
         fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
         fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
-        fn MSG_ReadLong(buf: *mut SizeBufC) -> c_int;
+        fn MSG_ReadLong() -> c_int;
         fn MSG_BeginReadingFrom(buf: *mut SizeBufC);
 
         /// The exported transport entry points.  This module names the
@@ -537,8 +537,8 @@ mod imp {
         // buffer here, so the port always passes it explicitly.
         let msg = NetUDP_TargetMessageBuf();
         MSG_BeginReadingFrom(msg);
-        sequence = MSG_ReadLong(msg) as c_uint;
-        sequence_ack = MSG_ReadLong(msg) as c_uint;
+        sequence = MSG_ReadLong() as c_uint;
+        sequence_ack = MSG_ReadLong() as c_uint;
 
         reliable_message = (sequence >> 31) as c_int;
         reliable_ack = (sequence_ack >> 31) as c_int;

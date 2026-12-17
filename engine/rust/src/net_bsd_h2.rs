@@ -8,7 +8,7 @@ use core::ffi::{c_char, c_int};
 use crate::sizebuf::SizeBufC;
 use crate::net_loop_h2::{QSockAddr, QSocket};
 
-type Socket = c_int;
+use crate::net_loop_h2::Socket;
 #[repr(C)]
 pub struct NetDriver {
     pub name: *const c_char,
@@ -63,6 +63,13 @@ pub extern "C" fn H2NetLandriver_sizeof() -> usize { core::mem::size_of::<NetLan
 #[no_mangle]
 pub extern "C" fn H2NetLandriver_read_offset() -> usize { core::mem::offset_of!(NetLandriver, read) }
 
+// Windows supplies the tables from net_win.c. The control path and its
+// harness also need the table layout without the Unix driver definitions.
+#[cfg(feature = "net_bsd_h2")]
+pub use imp::*;
+#[cfg(feature = "net_bsd_h2")]
+mod imp {
+use super::*;
 extern "C" {
     fn Datagram_Init() -> c_int;
     fn Datagram_Listen(state: c_int);
@@ -165,3 +172,4 @@ pub unsafe extern "C" fn NetH2_InitDriverTables() {
     core::ptr::copy_nonoverlapping(land.as_ptr(), (&raw mut net_landrivers).cast::<NetLandriver>(), 1);
 }
 
+}

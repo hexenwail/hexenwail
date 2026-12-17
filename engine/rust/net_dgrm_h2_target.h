@@ -3,7 +3,7 @@
 #ifndef H2_NET_DGRM_TARGET_H
 #define H2_NET_DGRM_TARGET_H
 
-/* One scratch packet and one set of NET_Stats_f counters, owned by net_dgrm.c. */
+/* Shared storage for the datagram data path and net_stats. */
 typedef struct {
 	unsigned int length, sequence;
 	byte data[MAX_DATAGRAM];
@@ -17,5 +17,18 @@ int H2Dgram_JS19 (const qsocket_t *sock);
 int H2Dgram_Read (qsocket_t *sock, struct qsockaddr *from);
 int H2Dgram_AddrCompare (qsocket_t *sock, struct qsockaddr *from);
 int H2Dgram_Write (qsocket_t *sock, int length, struct qsockaddr *to);
+const char *H2Dgram_StrAddr (const struct qsockaddr *addr);
+unsigned int H2Dgram_ParseIP (const char *text);
+const char *H2Dgram_FormatIP (unsigned int ip);
+int H2Dgram_IPv4 (const struct qsockaddr *addr, unsigned int *ip);
+int H2Dgram_ServerActive (void);
+int H2Dgram_Deathmatch (void);
+const char *H2Dgram_Map (void);
+int H2Dgram_MaxClients (void);
+int H2Dgram_ClientActive (int index);
+const char *H2Dgram_Player (int index, int *colors, int *frags, qsocket_t **connection);
+#ifndef SERVERONLY
+void H2Dgram_ReturnMenu (void);
+#endif
 
 #endif

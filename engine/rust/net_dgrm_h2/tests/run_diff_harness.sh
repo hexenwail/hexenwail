@@ -28,7 +28,7 @@ for mode in release debug; do
     echo "net_dgrm_h2: $VARIANT $mode"
     if [[ $mode == debug ]]; then flags+=(-DDEBUG_BUILD=1); fi
     exe="$OUT/net_dgrm_$VARIANT-$mode"
-    cc "${flags[@]}" "$here/diff_harness.c" "$engine/hexen2/net_dgrm.c" \
+    cc "${flags[@]}" "$here/diff_harness.c" "$engine/rust/net_dgrm_h2_target.c" \
         "$engine/h2shared/sizebuf.c" "$engine/../common/q_endian.c" \
         "$RUST_LIB" "$gc" -lm -o "$exe"
     if command -v timeout >/dev/null; then

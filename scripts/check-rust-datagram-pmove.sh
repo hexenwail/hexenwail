@@ -22,4 +22,13 @@ check_port() {
 }
 
 check_port net_dgrm_h2 h2ded
+for variant in client h2ded; do
+	features=net_dgrm_control
+	if [ "$variant" = h2ded ]; then features+=,h2ded_target; fi
+	target=$work/target-control-$variant
+	cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
+		--target-dir "$target" --features "$features"
+	VARIANT=$variant OUT="$work/control-$variant" RUST_LIB="$target/release/libengine_rs.a" \
+		bash "$crate/net_dgrm_h2/tests/run_control_harness.sh"
+done
 check_port pmovetst hwsv
