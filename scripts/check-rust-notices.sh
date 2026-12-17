@@ -144,6 +144,7 @@ derived_map() {
 original_files() {
 	cat <<-'EOF'
 	engine/rust/src/lib.rs
+	engine/rust/src/sv_pursuit.rs
 	engine/rust/crc/src/lib.rs
 	engine/rust/strlcpy/src/lib.rs
 	engine/rust/strlcat/src/lib.rs

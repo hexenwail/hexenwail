@@ -2165,6 +2165,10 @@ static void PF_cvar (void)
 		G_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;
 		return;
 	}
+	/* Game code probes these before requesting extended pursuit or flight.
+	 * Both follow the host's switch; neither is a writable cvar. */
+	if (!strcmp (str, "pr_monstermovement") || !strcmp (str, "pr_flymovement"))
+		str = "jsp_monstermovement";
 #endif
 
 	G_FLOAT(OFS_RETURN) = Cvar_VariableValue (str);
@@ -3749,6 +3753,55 @@ static void PF_particleexplosion (void)
 	}
 }
 
+#ifndef H2W
+/* jsHexen2 overloads #67 only for a live chase.  In particular the world
+ * argument means "lost sight", not "head for the world origin".  Never
+ * inspect the old parameter slots for a one-argument movetogoal. */
+static void PF_movetogoal (void)
+{
+	edict_t		*ent, *enemy;
+	dfunction_t	*oldf;
+	int		oldself, flags, target;
+	float		dist;
+
+	if ((pr_argc != 2 && pr_argc != 3) || !Cvar_VariableValue ("jsp_monstermovement"))
+	{
+		SV_MoveToGoal ();
+		return;
+	}
+
+	oldself = *sv_globals.self;
+	ent = PROG_TO_EDICT(oldself);
+	flags = (int)ent->v.flags;
+	target = G_INT(OFS_PARM1);
+	dist = G_FLOAT(OFS_PARM0);
+	if (dist <= 0 || ent->v.enemy != ent->v.goalentity ||
+	    (target && target != ent->v.enemy) ||
+	    (pr_argc == 2 ? (ent->v.movetype != MOVETYPE_STEP || !(flags & FL_ONGROUND) ||
+			     (flags & (FL_PARTIALGROUND | FL_FLY | FL_SWIM)))
+			  : (!target || !(flags & FL_FLY) || (flags & FL_SWIM))))
+	{
+		SV_MoveToGoal ();
+		return;
+	}
+
+	G_FLOAT(OFS_RETURN) = 0;
+	if (ent->v.enemy <= 0 || ent->v.enemy % pr_edict_size ||
+	    ent->v.enemy / pr_edict_size >= sv.num_edicts)
+		return;
+	enemy = PROG_TO_EDICT(ent->v.enemy);
+	if (enemy->free)
+		return;
+
+	/* Linking the accepted step can run trigger code, as in PF_walkmove. */
+	oldf = pr_xfunction;
+	G_FLOAT(OFS_RETURN) = SV_PursueGoal (ent, enemy, dist, target != 0,
+					       pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL);
+	pr_xfunction = oldf;
+	*sv_globals.self = oldself;
+}
+#endif
+
 static void PF_movestep (void)
 {
 	vec3_t v;
@@ -4738,7 +4791,11 @@ static builtin_t pr_builtin[] =
 	PF_RewindFrame,		// 65
 	PF_setclass,
 
+#ifdef H2W
 	SV_MoveToGoal,
+#else
+	PF_movetogoal,		// 67
+#endif
 	PF_precache_file,
 	PF_makestatic,
 

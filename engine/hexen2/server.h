@@ -439,6 +439,9 @@ qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink, qboolean noene
 void SV_WriteClientdataToMessage (client_t *client, edict_t *ent, sizebuf_t *msg);
 
 void SV_MoveToGoal (void);
+int SV_PursueGoal (edict_t *ent, edict_t *enemy, float dist, int visible,
+		   const float *destination);
+void SV_ClearPursuit (edict_t *ent);
 
 void SV_CheckForNewClients (void);
 void SV_RunClients (void);

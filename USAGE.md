@@ -460,13 +460,16 @@ saved in your config, and in multiplayer the host's settings apply.
 | Hammer Return | `jsp_hammerreturn` | 1 | The Crusader's tomed hammer also strikes enemies on its way back. |
 | Level-Up Text | `jsp_levelup` | 1 | Gaining a level shows one message with your class, new level, gains and any new ability, and the console keeps it, instead of Raven's lines at the top of the screen. |
 | Loose Drops | `jsp_loosedrops` | 0 | A killed monster throws each dropped item out separately instead of leaving one bag. |
+| Monster Motion | `jsp_monstermovement` | 1 | Advanced Monster Movement: monsters turn as they chase you, skirt obstacles and look for stairs. Imps and fallen angels steer in flight. |
 | Swim Strokes | `jsp_swimstrokes` | 1 | Swimming plays stroke sounds as you move, not only when you press jump. |
 | Tempest Charge | `jsp_tempestcharge` | 1 | The Tempest Staff's normal fire charges: letting go early cancels the ball. Portal of Praevus only. |
 | Torch Blaze | `jsp_torchblaze` | 1 | A torch is a large light at full burn and the original size for its last 7 seconds. Read when a torch is lit, so a burning one keeps its size. |
 | Smart Tornado | `jsp_tornado` | 0 | The tomed Meteor Staff's tornado prefers visible living targets to movable objects and ignores fixed scenery when choosing a target. |
 
-Hexenwail uses classic monster movement. Upstream's Advanced Monster Movement
-requires movement extensions specific to the jsHexen2 engine.
+Set `jsp_monstermovement 0` for classic pursuit and flight. With it on,
+Eidolon can take a detour when you hide behind a pillar, and imps can pull
+out of a dive and back away after a hit. Patrols, scripted pickups and
+swimming keep their own movement rules.
 
 The **Preset** row above them reads **Raven 1.12a (Classic)** when every switch
 is off, **Full** when every switch is on, and **Custom** for anything else, so a

@@ -237,9 +237,9 @@ Hexenwail fork (diverges from 1.29c):
   h2 uses its own ArcherCheckAttack; its second image omits archers.
 - 12f6a5e, b748cc3, 9aeb5ff, 562ad42, b0156c9: ported the optional
   ground pursuit, stair and Eidolon detours, imp dives and angel steering,
-  including h2's separate ai2.hc.  Hexenwail has Raven's movetogoal,
-  not jsHexen2's extended builtin 67.  Keep upstream's capability checks
-  and classic movement here; do not offer an ineffective switch.
+  including h2's separate ai2.hc.  Hexenwail supports both extended
+  calls to builtin 67 (#864).  The host can restore classic pursuit with
+  jsp_monstermovement 0.  One-argument movetogoal always stays classic.
 - e537687, 9b7b1f3, 5a91351, 3bfa095, 4745483: staff animation timing
   no longer depends on input frequency.  Preserve the tomed Meteor's
   recovery across redraws and clear saved fire input.  A ready weapon
