@@ -67,6 +67,6 @@ void	SaveFile (const char *filename, const void *buffer, int count);
 
 void	CreatePath (char *path);
 int	Q_CopyFile (const char *frompath, const char *topath);
-int	Q_WriteFileFromHandle (FILE *fromfile, const char *topath, size_t size);
+int	Q_WriteFileFromHandle (FILE *fromfile, char *topath, size_t size);
 
 #endif	/* __UTILIO_H */
