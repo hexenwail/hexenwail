@@ -70,6 +70,9 @@ VERT_OUT(5) out highp vec3 v_eyepos;
 #ifdef TEXEFF
 VERT_OUT(6) out highp vec3 v_localview;
 #endif
+/* LM_SurfaceLightmapUV: -1 wet, +1 detail, 0 neither. A skybox has
+ * zero coordinates. Lit water's detail is masked by R_SetWorldLiquid. */
+VERT_OUT(7) flat out float v_surface;
 /* invariant gl_Position: pin position math so within-shader vertex
  * transforms produce stable depth across draw calls.  Brush ents share this
  * same compiled program (uhexen2-mf45), so the within-shader guarantee covers
@@ -78,7 +81,8 @@ VERT_OUT(6) out highp vec3 v_localview;
 invariant gl_Position;
 void main() {
     v_texcoord = a_texcoord;
-    v_lmcoord = a_lmcoord;
+    v_surface = a_lmcoord.x < 0.0 ? -1.0 : (a_lmcoord.y > 0.0 ? 1.0 : 0.0);
+    v_lmcoord = abs(a_lmcoord);
     v_color = a_color;
     v_worldxy = a_position.xy;
     vec4 eyepos = u_modelview * vec4(a_position, 1.0);

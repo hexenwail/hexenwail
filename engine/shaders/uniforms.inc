@@ -84,9 +84,9 @@ FRAG_UBO(0) uniform FragParams {
     highp vec4 u_fsky;          /* 96  xy sky wind uv offset, z linear fog start (0 = EXP2) */
     highp vec4 u_fdebug;        /* 112 x r_fullbright, y r_lightmap */
     highp vec4 u_fskydir;       /* 128 xyz cubemap wind direction, w cubemap yaw */
-    highp vec4 u_ftexeff;       /* 144 jsHexen2 TextEff maps (#808): x 1 = caustics
-                                 *     sample u_caustictex, y its uv per world unit,
-                                 *     z detail strength (0 = off), w detail uv scale */
+    highp vec4 u_ftexeff;       /* 144 x 0 procedural, 1 world XY, 2 face UV, 3 unlit brush grain;
+                                 *     y caustic UV scale or unlit brush tile count;
+                                 *     z detail strength, w repeats per 256 texels or negative per tile */
 };                              /* 160 bytes */
 
 #define u_eyepos              u_fscene.xyz

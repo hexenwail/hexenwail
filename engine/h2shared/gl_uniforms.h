@@ -67,8 +67,8 @@ typedef struct {
 	float	sky[4];		/*  96  xy sky wind uv offset, z linear fog start (0 = EXP2) */
 	float	debug[4];	/* 112  x r_fullbright, y r_lightmap */
 	float	skydir[4];	/* 128  xyz cubemap wind direction, w cubemap yaw */
-	float	texeff[4];	/* 144  TextEff maps (#808): x caustics textured, y caustic
-				 *      uv per world unit, z detail strength, w detail scale */
+	float	texeff[4];	/* 144  TextEff: xy sampler mode and scale, zw detail
+				 *      strength and scale (negative for repeats per tile) */
 } r_fragparams_t;		/* 160 */
 
 /* AliasFrag (engine/shaders/alias.inc), salias_frag's own block, at

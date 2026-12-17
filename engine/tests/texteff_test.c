@@ -156,6 +156,24 @@ static void TestCausticFrame (void)
 	CHECK (TextEff_CausticFrame (-1.0, 32, js) == 0, "negative time");
 }
 
+static void TestTileDetail (void)
+{
+	CHECK (TextEff_DetailRepeats (-5) == 1 && TextEff_DetailRepeats (0) == 1 &&
+	       TextEff_DetailRepeats (NAN) == 1, "minimum repeats");
+	CHECK (TextEff_DetailRepeats (3.99f) == 3 && TextEff_DetailRepeats (1e30f) == 64,
+	       "truncate and bound repeat count before converting to int");
+	CHECK (!TextEff_DetailMaterial (TextEff_SurfaceClass ("RTEX083b")) &&
+	       !TextEff_DetailMaterial (TextEff_SurfaceClass ("evilTex")) &&
+	       !TextEff_DetailMaterial (TextEff_SurfaceClass ("rtex099")) &&
+	       !TextEff_DetailMaterial (TextEff_SurfaceClass ("ttex247")),
+	       "glass, polished and both rusted metals stay smooth without shine maps");
+	CHECK (TextEff_DetailMaterial (TextEff_SurfaceClass ("wood")) &&
+	       TextEff_DetailMaterial (TextEff_AnimSurfaceClass ("+3wat")) &&
+	       TextEff_DetailMaterial (TextEff_SurfaceClass ("marble")) &&
+	       TextEff_DetailMaterial (TextEff_SurfaceClass ("rtex126")),
+	       "ordinary and second-chain materials retain grain");
+}
+
 static int Near (float a, float b)
 {
 	return a - b < 1e-4f && b - a < 1e-4f;
@@ -598,6 +616,7 @@ int main (void)
 	TestSequence ("cross", 18, TEXTEFF_MAX_CROSSHAIRS);
 	TestSequence ("blood", 8, TEXTEFF_MAX_BLOOD);
 	TestCausticFrame ();
+	TestTileDetail ();
 	TestBlood ();
 	TestJsBlood ();
 	TestCenterOnMean ();

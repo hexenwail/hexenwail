@@ -2623,15 +2623,13 @@ static void AliasModelGetLightInfo (entity_t *e)
 ===============
 R_CausticsIntensity
 
-Shader intensity for the caustics overlay, or 0 when it must not apply.
-Single source of truth for the world (uhexen2-6bfm) and alias (uhexen2-0gn3)
-paths — the two must agree, or a model and the floor under it disagree about
-whether the scene is underwater.
+Camera-based caustics for models and the native world path. With projected
+frames only wetted BSP faces participate; absent frames keep this fallback.
 ===============
 */
 static float R_CausticsIntensity (void)
 {
-	if (!r_caustics.integer)
+	if (!r_caustics.integer || r_surface_caustics)
 		return 0.0f;
 	if (!r_viewleaf || r_viewleaf->contents != CONTENTS_WATER)
 		return 0.0f;
@@ -6660,8 +6658,8 @@ static void R_SetupWorldFrame (void)
 	 * kept documenting: a translucent surface on the OIT twin rendering
 	 * uncausticked (uhexen2-uxpp) or flat (uhexen2-mfql) next to the opaque
 	 * one.
-	 *   caustics    R_CausticsIntensity is 0 unless the view leaf is
-	 *               CONTENTS_WATER and the cvar is on (uhexen2-6bfm).
+	 *   caustics    Either the view's intensity or a projected frame
+	 *               masked by each BSP face, independent of the camera.
 	 *   bicubic     r_lightmap_bicubic (uhexen2-b2f0).
 	 *   debug       r_fullbright whites out the lightmap sample, r_lightmap
 	 *               the diffuse one and the fullbright mask, so the two
@@ -6679,16 +6677,14 @@ static void R_SetupWorldFrame (void)
 	{
 		float	mat[3], se[4];
 
+		R_TextEff_SetupFrame (cl.time);
 		GL_MaterialParams (mat);
 		R_SoftEmuParams (se);
-		R_SetWorldFrame (R_CausticsIntensity(), (float)cl.time,
+		R_SetWorldFrame (r_surface_caustics ? r_caustics_intensity.value : R_CausticsIntensity(), (float)cl.time,
 				 r_lightmap_bicubic.integer ? 1.0f : 0.0f,
 				 r_fullbright.integer ? 1.0f : 0.0f,
 				 r_lightmap.integer ? 1.0f : 0.0f, mat, se);
 		R_SetWorldSpans (R_SpanCell (false));
-		/* The TextEff caustic frame and detail texture (#808), here
-		 * with the caustics they modify. */
-		R_TextEff_SetupFrame (cl.time);
 		/* Nothing bound on the way out, as when this block ended its
 		 * per-program uploads; tools/test_world_vert_block.py's flow pass
 		 * counts on it, since the cheat clamp above may run a cvar

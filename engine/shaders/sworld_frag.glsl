@@ -87,6 +87,7 @@ FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql)
 #ifdef TEXEFF
 FRAG_IN(6) in highp vec3 v_localview;   /* TextEff shine (#809), see sworld_vert */
 #endif
+FRAG_IN(7) flat in float v_surface;
 #ifdef WATER_REFLECTION
 FRAG_TEX(11) uniform sampler2D u_watertex;
 #endif
@@ -227,18 +228,16 @@ void main() {
      * reason above.  Detail: a grey grain around 0.5, so x2 is a modulate
      * that leaves the average where it was; tiled in the diffuse texture's
      * texel space (a Quake texel is about a world unit), u_detail.y repeats
-     * per 256 texels, so the grain is one size across walls whose textures
-     * differ in size; off in the r_lightmap view, which has no diffuse to
-     * modulate.  Caustics: the TextEff frame C bound, or the procedural
-     * pattern (0 intensity = not underwater). */
+     * per 256 texels. Negative scale selects repeats per base tile on
+     * eligible dry faces. Off in the r_lightmap view. */
     vec3 detail = vec3(1.0);
     if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
-        detail = mix(vec3(1.0), texture(u_detailtex, DetailUV(uv, u_texture0, u_detail.y)).rgb * 2.0, u_detail.x);
+        detail = DetailModulate(u_detailtex, u_texture0, uv, v_texcoord, v_surface, u_detail);
     vec3 causttex = vec3(0.5);
     float c = 0.0;
     if (u_caustics.x > 0.0) {
         if (u_caustics_tex.x > 0.0)
-            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+            causttex = CausticsTexel(u_caustictex, v_worldxy, v_texcoord, v_surface, u_caustics_tex);
         else
             c = Caustics(v_worldxy, u_caustics.y);
     }
@@ -283,9 +282,7 @@ void main() {
     if (u_shiny.x > 0.0)
         color.rgb *= shine;
 #endif
-    /* Underwater caustics: gated by u_caustics.x (set to 0 by C when the
-     * view leaf is not CONTENTS_WATER or the cvar is off, otherwise to
-     * r_caustics_intensity), sampled above.  Applied as a brightness
+    /* Underwater or per-face caustics, sampled above. Applied as a brightness
      * multiplier so dark areas still receive a visible highlight band.
      * uhexen2-6bfm.  A TextEff frame modulates around its mean instead
      * (caustics.inc, #808). */

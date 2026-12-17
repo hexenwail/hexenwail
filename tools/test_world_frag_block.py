@@ -404,7 +404,7 @@ warp = strip(read("engine/h2shared/gl_warp.c"))
 # calls again once the view is back (#517).
 sf = body_of(rmain, r"static void R_SetupFrame \(void\)\s*\{") or ""
 swf = body_of(rmain, r"static void R_SetupWorldFrame \(void\)\s*\{") or ""
-if not re.search(r"GL_MaterialParams \(mat\);\s*R_SoftEmuParams \(se\);\s*R_SetWorldFrame \(R_CausticsIntensity\(\), "
+if not re.search(r"GL_MaterialParams \(mat\);\s*R_SoftEmuParams \(se\);\s*R_SetWorldFrame \([^;]+, "
                  r"\(float\)cl\.time,\s*r_lightmap_bicubic\.integer \? 1\.0f : 0\.0f,\s*r_fullbright\.integer \? 1\.0f : "
                  r"0\.0f,\s*r_lightmap\.integer \? 1\.0f : 0\.0f, mat, se\);\s*R_SetWorldSpans \(R_SpanCell \(false\)\);", swf):
     errors.append("R_SetupWorldFrame must fill the world frame record with the values it pushed to the three programs")

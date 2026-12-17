@@ -1352,10 +1352,14 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 	if (entity_translucent ||
 	    (e->drawflags & MLS_MASKIN) != MLS_NONE)
 	{
+		if (!entity_translucent)
+			R_TextEff_UnlitBrush (fa);
 		if (fa->flags & SURF_UNDERWATER)
 			DrawGLWaterPoly (fa->polys);
 		else
 			DrawGLPoly (fa->polys);
+		if (!entity_translucent)
+			R_TextEff_EndUnlitBrush ();
 	}
 	else
 	{
@@ -1503,10 +1507,12 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 		 * R_RenderBrushPoly for the full reasoning. uhexen2-mxkm. */
 		if ((e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT)
 		{
+			R_TextEff_UnlitBrush (fa);
 			if (fa->flags & SURF_UNDERWATER)
 				DrawGLWaterPoly (fa->polys);
 			else
 				DrawGLPoly (fa->polys);
+			R_TextEff_EndUnlitBrush ();
 		}
 		else
 		{
@@ -3630,6 +3636,9 @@ typedef struct {
 	float	lm[2];		/* lightmap atlas coords */
 } worldvert_t;
 
+static void LM_SurfaceLightmapUV (const msurface_t *fa, const float *vec,
+				  float *s_out, float *t_out);
+
 void R_BuildWorldVBO (void)
 {
 	qmodel_t	*m = cl.worldmodel;
@@ -3722,30 +3731,7 @@ void R_BuildWorldVBO (void)
 			verts[v_pos].st[0] = s;
 			verts[v_pos].st[1] = t;
 
-			/* Compute lightmap texture coordinates */
-			s = DotProduct(vec, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3];
-			s -= surf->texturemins[0];
-			s += surf->light_s * 16;
-			s += 8;
-			s /= BLOCK_WIDTH * 16;
-
-			t = DotProduct(vec, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3];
-			t -= surf->texturemins[1];
-			t += surf->light_t * 16;
-			t += 8;
-			t /= BLOCK_HEIGHT * 16;
-
-			/* Remap page-local UV to atlas position (if atlas enabled) */
-			if (lm_atlas_enabled)
-			{
-				int col = surf->lightmaptexturenum % LM_ATLAS_COLS;
-				int row = surf->lightmaptexturenum / LM_ATLAS_COLS;
-				s = (col + s) / (float)LM_ATLAS_COLS;
-				t = (row + t) / (float)lm_atlas_rows;
-			}
-
-			verts[v_pos].lm[0] = s;
-			verts[v_pos].lm[1] = t;
+			LM_SurfaceLightmapUV (surf, vec, &verts[v_pos].lm[0], &verts[v_pos].lm[1]);
 			v_pos++;
 		}
 
@@ -4230,8 +4216,13 @@ static void LM_SurfaceLightmapUV (const msurface_t *fa, const float *vec,
 		t = (row + t) / (float)lm_atlas_rows;
 	}
 
-	*s_out = s;
-	*t_out = t;
+	/* Luxels are inset by half a texel and a gutter, so both coordinates
+	 * are positive. Carry two per-face bits in their signs. sworld_vert
+	 * restores the exact UV before interpolation. This works for mixed
+	 * batches (even wet and dry faces sharing one texture) without new
+	 * vertex storage or splitting draws. Liquids are not wet walls. */
+	*s_out = (fa->flags & SURF_UNDERWATER) && !(fa->flags & SURF_DRAWTURB) ? -s : s;
+	*t_out = TextEff_DetailMaterial (fa->texinfo->texture->texeff_class) ? t : -t;
 }
 
 

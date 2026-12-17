@@ -73,6 +73,20 @@ int TextEff_CausticFrame (double t, int count, int mode)
 	return (int) fmod (floor (t * TEXTEFF_CAUSTIC_FPS), (double) count);
 }
 
+int TextEff_DetailRepeats (float scale)
+{
+	if (!(scale >= 1.0f))
+		return 1;
+	return scale >= 64.0f ? 64 : (int) scale;
+}
+
+int TextEff_DetailMaterial (int surfclass)
+{
+	/* gl_model.c assigns detail only in the else of the first material
+	 * chain. The second chain (shiny, cracked and stone) keeps it. */
+	return surfclass == TEXEFF_SURF_NONE || surfclass >= TEXEFF_SURF_SHINY;
+}
+
 void TextEff_MeanLuma (const unsigned char *rgba, int npix, double *sum, double *count)
 {
 	int	i;

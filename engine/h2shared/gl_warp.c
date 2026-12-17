@@ -2012,6 +2012,7 @@ void R_DrawSkyBox (void)
 		skymaxs[1][i] = 1;
 #endif
 		GL_ImmBegin ();
+		GL_ImmLMCoord2f (0.0f, 0.0f);	/* no surface effects on the sky */
 		MakeSkyVec (skymins[0][i], skymins[1][i], i);
 		MakeSkyVec (skymins[0][i], skymaxs[1][i], i);
 		MakeSkyVec (skymaxs[0][i], skymaxs[1][i], i);

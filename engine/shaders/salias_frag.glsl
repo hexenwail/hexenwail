@@ -188,7 +188,7 @@ void main() {
     float c = 0.0;
     if (u_alias_caustics.x > 0.0) {
         if (u_caustics_tex.x > 0.0)
-            causttex = CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex);
+            causttex = CausticsTexel(u_caustictex, v_worldxy, v_texcoord, -1.0, u_caustics_tex);
         else
             c = Caustics(v_worldxy, u_alias_caustics.y);
     }

@@ -56,6 +56,8 @@
 #define TEXEFF_RUSTY_TMU	17
 
 extern cvar_t	r_caustics_texture;
+/* True only with projection enabled and a usable frame this view. */
+extern qboolean	r_surface_caustics;
 extern cvar_t	r_detail;
 extern cvar_t	r_detail_scale;
 extern cvar_t	r_detail_alpha;
@@ -78,6 +80,8 @@ void	R_TextEff_InitProgram (GLuint program);
 /* Once per view, from R_SetupWorldFrame: picks the caustic frame for `time`
  * and writes the frame-level caustic and detail parameters. */
 void	R_TextEff_SetupFrame (double time);
+void	R_TextEff_UnlitBrush (const msurface_t *face);
+void	R_TextEff_EndUnlitBrush (void);
 
 /* The current caustic frame and the detail texture on their units, or the
  * white sentinel where there is none. */

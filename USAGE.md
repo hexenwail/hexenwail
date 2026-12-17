@@ -174,10 +174,11 @@ procedural ones, the crosshair is the built-in one, and there is no detail
 texture or blood screen. The images are not part of Hexenwail; they come
 only from the pack.
 
-Caustics show only underwater, and `r_caustics` and `r_caustics_intensity`
-still switch them and set their strength. The pack's art replaces the
-built-in pattern as soon as the files are there, because it is the same
-effect. `r_caustics_texture 0` brings the built-in pattern back.
+By default caustics show only underwater, aligned across the world and
+models. `r_caustics_surface 1` instead puts each pack frame on wetted
+walls and floors, once per base tile, visible from above and below where
+the map and water opacity allow. With no frames or `r_caustics_texture 0`,
+the built-in underwater pattern returns. `r_caustics 0` disables both.
 
 The other three change how the game looks, so they are off until you turn
 them on:
@@ -192,9 +193,10 @@ r_bloodscreen 1       // blood screen on damage
 | Cvar | Default | jsHexen2 name | What it does |
 |------|---------|---------------|--------------|
 | `r_caustics_texture` | 1 | `gl_caustictexture` | 1: pack at 16 fps. 2: one loop per second. 0: built-in pattern |
+| `r_caustics_surface` | 0 | — | 1: project pack frames onto wet faces instead of following the camera underwater |
 | `r_caustics_intensity` | 0.35 | `gl_causticalpha` | Strength of the caustics, either kind |
-| `r_detail` | 0 | `gl_detailtexture` | Detail texture on world surfaces (not on liquids) |
-| `r_detail_scale` | 8 | `gl_detailscale` | Detail repeats per 256 pixels of the wall's own texture; higher is finer |
+| `r_detail` | 0 | `gl_detailtexture` | 1: grain sized by texture pixels. 2: repeats per base tile, skipping wet faces, glass and metal (including rusted metal) |
+| `r_detail_scale` | 8 | `gl_detailscale` | Repeats per 256 texture pixels in mode 1; per tile in mode 2 (whole numbers from 1 to 64) |
 | `r_detail_alpha` | 0.5 | `gl_detailalpha` | Strength of the detail grain, 0 to 1 |
 | `crosshair_image` | -1 | `crosshairtype` | Which `crossNN` image to draw; -1 for the built-in crosshair. Needs `crosshair` set to 1 or 2 |
 | `crosshair_image_pixels` | empty | `crosshairsize` | Square in screen pixels, clamped to 16–64. `reset crosshairsize` restores native scaling |
@@ -224,10 +226,10 @@ saves its own names. The modes differ as follows:
   always has.)
 - **Detail texture.** The image is a grey grain around mid-grey, and it
   darkens or brightens the wall around its own colour, so the overall
-  brightness stays about the same. The grain is sized by the wall
-  texture's pixels, so it is the same size on every wall. A replacement
-  pack with textures four times as large makes it four times finer; divide
-  `r_detail_scale` by four to match.
+  brightness stays about the same. With `r_detail 1`, a replacement
+  four times as large makes the grain four times finer; divide
+  `r_detail_scale` by four to match. With `r_detail 2`, the grain stays
+  the same size when you replace the wall texture.
 - **Crosshair image.** `crosshairsize 48` draws even a non-square image in a
   48-pixel square. The native mode keeps the image's aspect ratio.
 
@@ -490,7 +492,7 @@ HUD picture. `gl_texturemode` is not an independent font filter.
 | Bloom and underwater distortion | `r_bloom 1` with `r_bloom_threshold` and `r_bloom_intensity`; `r_waterwarp 1` for the postprocess warp. These aren't the diamond filter or projection stretch. |
 | Pickup and missile lights | `r_dlight_profiles 1` enables jsHexen2's 16 light profiles on live pickups, artifacts, missiles and light sources (default `0`). Requires `r_dynamic 1` and `gl_extra_dynamic_lights 1`. `gl_coloredlight 0` makes them white; `gl_torch_dlight 0` disables torch lights. Profiles replace automatic lights, not mapper overrides. `r_dlight_model_list` still adds native torch lights. |
 | Map and liquid fog | `gl_fogenable 1` adds linear fog in air (`gl_fogstart 800`, `gl_fogend 3000`, in map units). Colours follow the map name; unknown maps and `gl_fogautocolor 0` use `gl_fogred`, `gl_foggreen`, `gl_fogblue` (0–1). Separately, `gl_underwaterfog 1` fades from 5 units to `gl_waterfogdistance` (1400); set `gl_waterfogred`, `gl_waterfoggreen`, `gl_waterfogblue` for colour. Replace `water` with `lava` or `slime` for their own colours and distances (400 and 500). Both switches default to 0, restoring map or server fog and any `fog` command changes. Contents tints remain. GL, GLES/WebGL2 and `-gpu` only. |
-| Caustics and grain | `r_caustics_texture 2` matches the loop period; `r_caustics 0` disables the effect. The pattern stays aligned across underwater models and walls in world space, not above water on individual wetted faces. Detail uses texture pixels rather than material-specific tile counts. |
+| Caustics and grain | `r_caustics_surface 1` projects pack frames onto wet faces. `r_caustics_texture 2` matches the one-second loop. `r_detail 2` repeats the grain per tile on eligible dry surfaces. |
 | Ice and other trails | Enable each separately (all default to `0`): `r_particle_adv 1` turns ice into snow, `r_particle_jstrails 1` uses jsHexen2 trail spacing, and `r_particle_jsradius 1` starts rider and gravity-well particles at 0–255 units instead of 300–555. With `gl_particles 1`, `r_particle_jsatlas 1` uses the softer jsHexen2-style dots, snow and rain instead of the native or replacement sprite. Square and software particles keep their own shapes. |
 | `envmap` | In a map, `envmap` writes or replaces `env0.rgb` through `env5.rgb` in the current game's user directory. Each file is **raw 256×256 RGBA8**, bottom row first, without a header, HUD or weapon. Face order: +X, +Y, −X, −Y, +Z, −Z (yaw 0 for both poles). This is an offline capture, not reflections. |
 | Pose and lighting smoothing | With `r_lerpmodels 1` (also `r_lerp_viewmodel 1` for weapons), `r_lerp_fixed 1` blends single poses over 0.05 seconds without changing grouped animations. `r_lerp_muzzle 1` snaps the firing pose and the next pose. Independently, `r_lerp_model_light 1` softens lighting changes as models move and turn. All three options default to `0`; none changes network interpolation. |

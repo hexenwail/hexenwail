@@ -400,6 +400,94 @@ export async function extractEngineWebGLPrograms() {
   });
 }
 
+// Draw through the linked world programs, not a second copy of the maths.
+// The same BSP face can be streamed or batched, and its neighbours can share
+// the texture without sharing its wet flag. Keep the camera fixed and move
+// only the face UVs, including vertically (world XY would stretch on a wall).
+function checkSurfaceEffects(gl, program, name) {
+  gl.useProgram(program);
+  gl.viewport(0, 0, 1, 1);
+  gl.disable(gl.DITHER);
+  const block = (blockName, index) => {
+    const id = gl.getUniformBlockIndex(program, blockName);
+    const data = new Float32Array(gl.getActiveUniformBlockParameter(program, id, gl.UNIFORM_BLOCK_DATA_SIZE) / 4);
+    const buffer = gl.createBuffer();
+    gl.uniformBlockBinding(program, id, index);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, index, buffer);
+    gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+    return data;
+  };
+  const vert = block('VertParams', 0);
+  for (let i = 0; i < 4; ++i) vert[i * 5] = vert[16 + i * 5] = 1;
+  gl.bufferSubData(gl.UNIFORM_BUFFER, 0, vert);
+  block(name === 'alias' ? 'AliasFrag' : 'WorldFrag', 1);
+  const frag = block('FragParams', 2);
+  frag[10] = 1; // overbright
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.vertexAttrib4f(3, 1, 1, 1, 1);
+  const image = (unit, size, pixels) => {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  };
+  for (const [unit, sampler] of ['u_texture0', 'u_texture1', 'u_texture2', 'u_caustictex', 'u_detailtex'].entries())
+    gl.uniform1i(gl.getUniformLocation(program, sampler), unit);
+  image(1, 1, new Uint8Array(4).fill(255));
+  image(2, 1, new Uint8Array(4));
+  const pattern = new Uint8Array([64, 96, 160, 192].flatMap(c => [c, c, c, 255]));
+  image(3, 2, pattern);
+  image(4, 2, pattern);
+  const pixel = new Uint8Array(4);
+  const expect = (label, s, t, lmS, lmT, red) => {
+    gl.vertexAttrib2f(1, s, t);
+    gl.vertexAttrib2f(2, lmS, lmT);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frag);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (Math.abs(pixel[0] - red) > 1)
+      throw new Error(name + ' ' + label + ': expected red ' + red + ', got ' + pixel[0]);
+  };
+  for (const size of [64, 256]) {
+    image(0, size, new Uint8Array(size * size * 4).fill(100));
+    if (name === 'alias') {
+      // Opaque absolute-light brushes have no lightmap, so their two
+      // mutually exclusive effects share the alias sampler.
+      frag[14] = 1 / 3;
+      frag.set([2, 1 / 128], 36);
+      expect('wet brush', .25, .75, 0, 0, 125);
+      frag[14] = 1;
+      frag.set([3, 2], 36);
+      expect('brush grain', .35, .35, 0, 0, 151);
+      continue;
+    }
+    frag[12] = 1 / 3;
+    frag.set([2, 1 / 128, 0, 0], 36);
+    expect('wet floor', .25, .25, -.5, .5, 50);
+    expect('wet wall', .25, .75, -.5, .5, 125);
+    expect('wet metal', 1.75, .75, -.5, -.5, 151);
+    expect('dry', .25, .25, .5, .5, 100);
+    frag[12] = 0;
+    frag.set([0, 0, 1, -2], 36);
+    expect('tile grain', .35, .35, .5, .5, 151);
+    expect('metal/glass', .35, .35, .5, -.5, 100);
+    expect('wet', .35, .35, -.5, .5, 100);
+    expect('sky', .35, .35, 0, 0, 100);
+    frag[39] = 2;
+    expect('native grain', .35, .35, -.5, -.5, size === 64 ? 50 : 151);
+  }
+  if (name !== 'alias') {
+    // The signs carrying the flags must not move a lightmap sample.
+    image(1, 2, pattern);
+    frag[38] = 0;
+    expect('untouched lightmap', .25, .25, -.25, -.25, 25);
+  }
+}
+
 export function renderEngineShaderSmokePage(programs) {
   const serialized = JSON.stringify(programs).replaceAll('<', '\\u003c');
   return `<!doctype html>
@@ -408,6 +496,7 @@ export function renderEngineShaderSmokePage(programs) {
 <body data-result="pending"><pre id="result">pending</pre>
 <script>
 const sources = ${serialized};
+${checkSurfaceEffects}
 const output = document.getElementById('result');
 function compile(gl, type, source, family, stage) {
   const shader = gl.createShader(type);
@@ -442,6 +531,8 @@ try {
       gl.deleteProgram(program);
       throw new Error(source.name + ' shader link failed: ' + message);
     }
+    if (['world', 'world_opaque', 'world_texeff', 'world_opaque_texeff', 'alias'].includes(source.name))
+      checkSurfaceEffects(gl, program, source.name);
     gl.deleteProgram(program);
   }
   const error = gl.getError();

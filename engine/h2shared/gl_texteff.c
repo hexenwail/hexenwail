@@ -27,6 +27,7 @@
  * r_caustics already draws, with the pack's art in place of the procedural
  * pattern.  0 keeps the procedural one; 2 uses jsHexen2's timing. */
 cvar_t	r_caustics_texture = {"r_caustics_texture", "1", CVAR_ARCHIVE};
+static cvar_t	r_caustics_surface = {"r_caustics_surface", "0", CVAR_ARCHIVE};
 /* Detail texture: strength 0..1 of the modulate, and repeats per 256 texels
  * of the wall's own texture (caustics.inc DetailUV), so the grain is one size
  * on every wall.  Off by default: it changes how every wall looks. */
@@ -185,6 +186,10 @@ static qboolean	alias_chrome_live;	/* the same, for unit 16 and the chrome membe
 
 /* What R_TextEff_BindUnits puts on the two units this view; 0 = sentinel. */
 static GLuint	cur_caustic, cur_detail;
+qboolean	r_surface_caustics;
+static float	tile_strength;
+static int	tile_repeats;
+static qboolean	unlit_detail;
 
 /* The shine, overlay and chrome maps (#809), by TEXEFF_MAP_*; 0 = absent.
  * texeff_loaded has bit (1 << map) set for each one present. */
@@ -313,6 +318,8 @@ void R_TextEff_Apply (void)
 	 * the next R_TextEff_SetupFrame. */
 	caust_count = cross_count = blood_count = 0;
 	detail_tex = cur_caustic = cur_detail = 0;
+	r_surface_caustics = unlit_detail = false;
+	tile_strength = 0.0f;
 	memset (texeff_map, 0, sizeof(texeff_map));
 	texeff_loaded = 0;
 	R_TextEff_ClearAliasChrome ();
@@ -393,6 +400,7 @@ static void R_TextEff_Status_f (void)
 void R_TextEff_Init (void)
 {
 	Cvar_RegisterVariable (&r_caustics_texture);
+	Cvar_RegisterVariable (&r_caustics_surface);
 	Cvar_RegisterVariable (&r_detail);
 	Cvar_RegisterVariable (&r_detail_scale);
 	Cvar_RegisterVariable (&r_detail_alpha);
@@ -493,6 +501,13 @@ const float *R_TextEff_BindWater (void)
 	return water_motion;
 }
 
+/* FragParams.texeff.x: 0 procedural, 1 world XY, 2 base UV. */
+static void R_TextEff_CausticParams (void)
+{
+	R_SetCausticsTexture (r_surface_caustics ? 2.0f : cur_caustic ? 1.0f : 0.0f,
+			      1.0f / TEXTEFF_CAUSTIC_TILE);
+}
+
 void R_TextEff_SetupFrame (double time)
 {
 	float	strength;
@@ -509,11 +524,15 @@ void R_TextEff_SetupFrame (double time)
 
 	cur_caustic = (r_caustics_texture.integer && caust_count > 0)
 		    ? caust_tex[TextEff_CausticFrame (time, caust_count, r_caustics_texture.integer)] : 0;
-	R_SetCausticsTexture (cur_caustic ? 1.0f : 0.0f, 1.0f / TEXTEFF_CAUSTIC_TILE);
+	r_surface_caustics = cur_caustic && r_caustics_surface.integer && r_caustics.integer;
+	R_TextEff_CausticParams ();
 
 	strength = R_TextEff_Clamp (r_detail_alpha.value, 0.0f, 1.0f, 0.0f);
 	cur_detail = (r_detail.integer && detail_tex && strength > 0.0f) ? detail_tex : 0;
-	R_SetWorldDetail (cur_detail ? strength : 0.0f,
+	tile_strength = cur_detail && r_detail.integer == TEXTEFF_DETAIL_JS ? strength : 0.0f;
+	tile_repeats = tile_strength ? TextEff_DetailRepeats (r_detail_scale.value) : 0;
+	/* Negative scale selects whole repeats per tile, never per texel. */
+	R_SetWorldDetail (cur_detail ? strength : 0.0f, tile_repeats ? -tile_repeats :
 			  R_TextEff_Clamp (r_detail_scale.value, 0.01f, 4096.0f, 1.0f));
 
 	/* The world programs for this view (#809): the TextEff twins only while
@@ -536,9 +555,38 @@ void R_TextEff_SetupFrame (double time)
 		R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);
 }
 
+/* Opaque absolute-light brushes use the single-texture alias program.
+ * They never need both maps on one face. Reuse its caustic sampler rather
+ * than adding a sampler to every model/sprite program and OIT variant. */
+void R_TextEff_UnlitBrush (const msurface_t *face)
+{
+	if (face->flags & SURF_UNDERWATER)
+	{
+		if (r_surface_caustics)
+			GL_SetAliasCaustics (r_caustics_intensity.value, 0.0f);
+	}
+	else if (tile_strength && !r_lightmap.integer && TextEff_DetailMaterial (face->texinfo->texture->texeff_class))
+	{
+		unlit_detail = true;
+		R_SetCausticsTexture (3.0f, tile_repeats);
+		GL_SetAliasCaustics (tile_strength, 0.0f);
+	}
+}
+
+void R_TextEff_EndUnlitBrush (void)
+{
+	if (unlit_detail)
+	{
+		unlit_detail = false;
+		R_TextEff_CausticParams ();
+	}
+	GL_SetAliasCaustics (0.0f, 0.0f);
+}
+
 void R_TextEff_BindUnits (void)
 {
-	R_BindTextureSlot (TEXEFF_CAUSTIC_TMU, cur_caustic ? cur_caustic : gl_solid_white_texture);
+	R_BindTextureSlot (TEXEFF_CAUSTIC_TMU, unlit_detail ? cur_detail :
+			   cur_caustic ? cur_caustic : gl_solid_white_texture);
 	R_BindTextureSlot (TEXEFF_DETAIL_TMU, cur_detail ? cur_detail : gl_solid_white_texture);
 }
 
