@@ -54,7 +54,7 @@ static qboolean	rawinput_active;
  * units.  See IN_MouseWheel below.  uhexen2-a5nn.38 */
 static float	mwheel_accum;
 
-static int	mouse_x, mouse_y, old_mouse_x, old_mouse_y;
+static int	old_mouse_x, old_mouse_y;
 /* True only while Hexenwail_TouchKey is delivering a key.  K_MOUSE1 reaches
  * the menu from three places -- a pointer click (menu_mouse_buttons bit set),
  * a click with ui_mouse off (no bit) and the web touch overlay's attack
@@ -816,14 +816,9 @@ static void IN_GPMove (void)
 	cl.viewangles[PITCH] += look.y * joy_sensitivity_pitch.value * host_frametime *
 				(joy_invert.integer ? -1.0f : 1.0f);
 
-	/* Gyro contribution layered on top of analog/flick yaw + analog pitch. */
-	IN_GyroMove();
-
-	/* bounds check pitch */
-	if (cl.viewangles[PITCH] > 80.0f)
-		cl.viewangles[PITCH] = 80.0f;
-	if (cl.viewangles[PITCH] < -70.0f)
-		cl.viewangles[PITCH] = -70.0f;
+	/* Clamp the combined stick and gyro motion, not the two separately. */
+	IN_GyroMove ();
+	CL_ClampPitch ();
 }
 
 /*
@@ -1055,8 +1050,6 @@ static void IN_GyroMove (void)
 
 	if (yawrate != 0 || pitchrate != 0)
 		V_StopPitchDrift();
-	if (cl.viewangles[PITCH] >  80.0f) cl.viewangles[PITCH] =  80.0f;
-	if (cl.viewangles[PITCH] < -70.0f) cl.viewangles[PITCH] = -70.0f;
 }
 
 static void IN_GyroActiveDown_f (void) { gyro_button_held = true;  }
@@ -1381,24 +1374,31 @@ void IN_ReInit (void)
 
 static void IN_MouseMove (usercmd_t *cmd, int mx, int my)
 {
+	float	accel = CL_MouseAccel (mx, my);
+	float	scale = (sensitivity.value + accel) * SCR_ZoomFovScale ();
+	float	mouse_x = mx, mouse_y = my;
+
 	if (m_filter.integer)
 	{
-		mouse_x = (mx + old_mouse_x) * 0.5;
-		mouse_y = (my + old_mouse_y) * 0.5;
-	}
-	else
-	{
-		mouse_x = mx;
-		mouse_y = my;
+		mouse_x = (mouse_x + old_mouse_x) * 0.5f;
+		mouse_y = (mouse_y + old_mouse_y) * 0.5f;
 	}
 
 	old_mouse_x = mx;
 	old_mouse_y = my;
 
-	/* Ironwail: sens = sensitivity * IN_FovScale (), so +zoom slows the
-	 * mouse with the view (#766).  1 when not zoomed. */
-	mouse_x *= sensitivity.value * SCR_ZoomFovScale ();
-	mouse_y *= sensitivity.value * SCR_ZoomFovScale ();
+	/* Keep the original whole-count filter and sensitivity rounding when
+	 * acceleration is off. jsHexen2 retains fractional movement. */
+	if (accel)
+	{
+		mouse_x *= scale;
+		mouse_y *= scale;
+	}
+	else
+	{
+		mouse_x = truncf (truncf (mouse_x) * scale);
+		mouse_y = truncf (truncf (mouse_y) * scale);
+	}
 
 	/* CL_MouseLookActive, not the button state: freelook means the same thing
 	 * to all three of these tests, and reading the raw state at any one of
@@ -1417,10 +1417,7 @@ static void IN_MouseMove (usercmd_t *cmd, int mx, int my)
 	if ( CL_MouseLookActive() && !(in_strafe.state & 1))
 	{
 		cl.viewangles[PITCH] += m_pitch.value * mouse_y;
-		if (cl.viewangles[PITCH] > 80)
-			cl.viewangles[PITCH] = 80;
-		if (cl.viewangles[PITCH] < -70)
-			cl.viewangles[PITCH] = -70;
+		CL_ClampPitch ();
 	}
 	else
 	{
@@ -1463,10 +1460,7 @@ static void IN_TouchLook (void)
 
 	cl.viewangles[YAW] -= touch_lookspeed.value * dx;
 	cl.viewangles[PITCH] += (m_pitch.value < 0 ? -1.0f : 1.0f) * touch_lookspeed.value * dy;
-	if (cl.viewangles[PITCH] > 80)
-		cl.viewangles[PITCH] = 80;
-	if (cl.viewangles[PITCH] < -70)
-		cl.viewangles[PITCH] = -70;
+	CL_ClampPitch ();
 	V_StopPitchDrift ();
 }
 #endif

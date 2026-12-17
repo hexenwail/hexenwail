@@ -458,6 +458,9 @@ cvar_t	cl_movespeedkey = {"cl_movespeedkey", "2.0", CVAR_NONE};
 cvar_t	cl_alwaysrun = {"cl_alwaysrun", "0", CVAR_ARCHIVE};	/* 1 = always run; +speed acts as slow key */
 cvar_t	cl_maxpitch = {"cl_maxpitch", "80", CVAR_ARCHIVE};	/* max look-down pitch (degrees) */
 cvar_t	cl_minpitch = {"cl_minpitch", "-70", CVAR_ARCHIVE};	/* min look-up pitch (degrees) */
+static cvar_t	m_fullangles = {"m_fullangles", "0", CVAR_ARCHIVE};
+static cvar_t	m_accel = {"m_accel", "0", CVAR_ARCHIVE};
+static cvar_t	m_accelscale = {"m_accelscale", "1", CVAR_ARCHIVE};
 cvar_t	cl_yawspeed = {"cl_yawspeed", "140", CVAR_NONE};
 cvar_t	cl_pitchspeed = {"cl_pitchspeed", "150", CVAR_NONE};
 cvar_t	cl_anglespeedkey = {"cl_anglespeedkey", "1.5", CVAR_NONE};
@@ -478,6 +481,33 @@ cvar_t	cl_anglespeedkey = {"cl_anglespeedkey", "1.5", CVAR_NONE};
  * nothing at all.  uhexen2-a5nn.34 */
 cvar_t	cl_mwheelpitch = {"cl_mwheelpitch", "5", CVAR_ARCHIVE};
 
+/* All look sources use the same limits. Full angles temporarily overrides
+ * the player's custom range without changing either archived setting. */
+void CL_ClampPitch (void)
+{
+	float	upper = m_fullangles.value ? 90.0f : cl_maxpitch.value;
+	float	lower = m_fullangles.value ? -90.0f : cl_minpitch.value;
+
+	if (cl.viewangles[PITCH] > upper)
+		cl.viewangles[PITCH] = upper;
+	if (cl.viewangles[PITCH] < lower)
+		cl.viewangles[PITCH] = lower;
+}
+
+/* jsHexen2 adds speed to sensitivity, measured from this frame's raw
+ * travel, not the filtered delta. At zero frame time it uses distance. */
+float CL_MouseAccel (int mx, int my)
+{
+	double	speed;
+
+	if (!m_accel.value || !m_accelscale.value)
+		return 0;
+
+	speed = sqrt ((double)mx * mx + (double)my * my);
+	if (host_frametime > 0)
+		speed /= 200.0 * host_frametime;
+	return (float)(speed * m_accelscale.value);
+}
 
 /*
 ================
@@ -560,10 +590,7 @@ void CL_AdjustAngles (void)
 		}
 	}
 
-	if (cl.viewangles[PITCH] > cl_maxpitch.value)
-		cl.viewangles[PITCH] = cl_maxpitch.value;
-	if (cl.viewangles[PITCH] < cl_minpitch.value)
-		cl.viewangles[PITCH] = cl_minpitch.value;
+	CL_ClampPitch ();
 
 	if (cl.viewangles[ROLL] > 50)
 		cl.viewangles[ROLL] = 50;
@@ -735,6 +762,10 @@ CL_InitInput
 */
 void CL_InitInput (void)
 {
+	Cvar_RegisterVariable (&m_fullangles);
+	Cvar_RegisterVariable (&m_accel);
+	Cvar_RegisterVariable (&m_accelscale);
+
 	Cmd_AddCommand ("+moveup",IN_UpDown);
 	Cmd_AddCommand ("-moveup",IN_UpUp);
 	Cmd_AddCommand ("+movedown",IN_DownDown);
