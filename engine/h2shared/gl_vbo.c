@@ -508,7 +508,7 @@ static void GL_ImmPushBlocks (const glprogram_t *shader, const float *mvp)
 		 * written unconditionally: the loose copies were
 		 * per-program and cached, so at every alias draw the program
 		 * already held exactly imm_*, and a write per batch is what gives a
-		 * global block the same property.  Gated on AliasFrag because only the ten programs
+		 * global block the same property.  Gated on AliasFrag because only programs
 		 * that link salias_frag read any of these.  Not written here: the
 		 * span cell, which R_SetSpanCell puts in AliasFrag around its own
 		 * batches, and the froxel lookup, which R_LightCluster_BindForAlias

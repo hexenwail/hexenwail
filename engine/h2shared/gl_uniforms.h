@@ -170,7 +170,7 @@ typedef struct {
 } r_worldfrag_t;		/* 192 */
 
 /* OitFrag (engine/shaders/oit.inc), the OIT twins' own block, at
- * UBO_BINDING_OIT_FRAG (#450 W3): what the six OIT programs' fragment stages
+ * UBO_BINDING_OIT_FRAG (#450 W3): what the OIT programs' fragment stages
  * output this pass.  Unlike every other block here it is not written per draw,
  * and need not be.  It is per-PASS state with exactly one writer,
  * R_SetOITMode, called at each OIT pass transition in gl_postprocess.c
@@ -205,11 +205,11 @@ void	R_BindProgramBlocks (GLuint program, GLint *out_vert, GLint *out_frag);
 
 /* The same for AliasFrag: its block index in `program`, pinned to
  * UBO_BINDING_ALIAS_FRAG, or -1 if the program declares no such block, which
- * is every program but the ten that link salias_frag. */
+ * is every program but those that link salias_frag. */
 GLint	R_BindAliasFragBlock (GLuint program);
 
 /* The same for AliasVert, at UBO_BINDING_ALIAS_VERT; -1 for every program but
- * the two instanced ones (#450 S3) and the four skeletal ones (S4). */
+ * the instanced ones (#450 S3) and the skeletal ones (S4). */
 GLint	R_BindAliasVertBlock (GLuint program);
 
 /* The same for WorldFrag, at UBO_BINDING_WORLD_FRAG; -1 for every program but
@@ -217,7 +217,7 @@ GLint	R_BindAliasVertBlock (GLuint program);
 GLint	R_BindWorldFragBlock (GLuint program);
 
 /* The same for OitFrag, at UBO_BINDING_OIT_FRAG; -1 for every program but the
- * six OIT twins (#450 W3). */
+ * OIT twins (#450 W3). */
 GLint	R_BindOITFragBlock (GLuint program);
 
 /* Setters.  Each writes the CPU shadow and marks its block dirty only when the

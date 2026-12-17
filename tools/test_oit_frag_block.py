@@ -28,7 +28,7 @@ one ivec4.  Checks the pieces that have to move together:
     its two outputs at 0 and 1, and renames main last; lightgrid.inc moves the
     light buffer past those samplers, and the stages that read it include
     oit.inc first;
-  * the C side: no oit_preamble, splice or GL_SetOITMode is left; the six
+  * the C side: no oit_preamble, splice or GL_SetOITMode is left; the OIT
     twins are rows of gl_shader.c's program table (#340 P1b), desktop-only,
     whose fragment header ends in GLSL_OIT_TWIN -- exactly "#define OIT 1\\n",
     spelled once -- on exactly the three stages that carry the arm, and every
@@ -40,6 +40,9 @@ one ivec4.  Checks the pieces that have to move together:
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import model_program_builds
+from test_rg_sampler_units import preprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "engine/shaders"
@@ -270,11 +273,11 @@ for p in sorted(list(H2.glob("*.c")) + list((ROOT / "engine/hexen2").glob("*.c")
         if not refs:
             continue
         oit_users += 1
-        if re.search(r"\breturn\b[^;]*\bgl_shader_\w+_oit\b", fb):
+        if re.search(r"\breturn\b[^;]*\b(?:gl_shader_\w+_oit|GL_SelectModelProgram)\b", fb):
             # a selector: each caller must flush after the call
             for q in sorted(list(H2.glob("*.c")) + list((ROOT / "engine/hexen2").glob("*.c"))):
                 qb = blank_c(q.read_text())
-                for c in re.finditer(r"\b%s\s*\(\s*\)" % name, qb):
+                for c in re.finditer(r"\b%s\s*\(\s*e?\s*\)" % name, qb):
                     k = stmt_start(qb, c.start())
                     fn2 = [f for f in re.finditer(r"^\w[^\n;]*?\b(\w+)\s*\([^;{)]*\)\s*\{", qb, re.M)
                            if f.start() < k]
@@ -291,7 +294,8 @@ if oit_users < 5:
     errors.append(f"only {oit_users} functions pick an OIT program; the scan is broken")
 
 # ------------------------------------------------------------ the shader files
-ARM = re.compile(r'#ifdef OIT\s*\n\s*#define OIT_TEX0 (\d+)\s*\n\s*#define OIT_UBO (\d+)\s*\n\s*'
+ARM = re.compile(r'#ifdef OIT\s*\n\s*(?:#ifdef TEXEFF\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n\s*)?'
+                 r'#define OIT_TEX0 \d+\s*\n\s*(?:#endif\s*\n\s*)?#define OIT_UBO (\d+)\s*\n\s*'
                  r'#include "oit\.inc"\s*\n\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n')
 
 
@@ -322,24 +326,28 @@ for st in STAGES:
                       "#include \"oit.inc\"`")
         continue
     code = strip_glsl(text)
-    # What the OIT twin compiles: a stage may keep samplers out of it under
-    # #ifndef OIT (sworld_frag's TextEff shine and overlay, #809, which would
-    # take the world OIT stage past SDL_GPU's 16), and OIT_TEX0 follows the
-    # ones it does declare.
-    code = re.sub(r"#ifndef OIT\n.*?#endif\n", "", code, flags=re.S)
-    code = re.sub(r"#ifdef TEXEFF\n.*?#endif\n", "", code, flags=re.S)   # never in a twin (#809)
-    tex = [int(x) for x in re.findall(r"\bFRAG_TEX\((\d+)\)", code)]
-    if tex != list(range(len(tex))):
-        errors.append(f"{st}: FRAG_TEX must be 0..n-1 in order, is {tex}")
-    if int(m.group(1)) != len(tex):
-        errors.append(f"{st}: OIT_TEX0 is {m.group(1)}, the stage declares {len(tex)} samplers")
+    # Use the active sampler declarations, not a count of both arms.
+    # Chrome adds a sampler before the four moment targets. World OIT
+    # still has no TextEff variant (it already needs 15 of 16 slots).
+    for chrome in ((False, True) if st == "salias_frag.glsl" else (False,)):
+        macros = {"OIT": "1", "VULKAN": "1"}
+        if chrome:
+            macros["TEXEFF"] = "1"
+        lines = []
+        preprocess(SH / st, macros, lines)
+        tex = [int(x) for x in re.findall(r"\bFRAG_TEX\((\d+)\)", "\n".join(lines))]
+        if tex != list(range(len(tex))):
+            errors.append(f"{st} (chrome={chrome}): FRAG_TEX must be 0..n-1 in order, is {tex}")
+        if macros.get("OIT_TEX0") != str(len(tex)):
+            errors.append(f"{st} (chrome={chrome}): OIT_TEX0 is {macros.get('OIT_TEX0')}, "
+                          f"the stage declares {len(tex)} samplers")
     # The stage's own fragment blocks; oit.inc's is FRAG_UBO(OIT_UBO), which
     # this does not match.
     ubo = [int(x) for x in re.findall(r"\bFRAG_UBO\((\d+)\)", strip_glsl(expand(st)))]
     if ubo != list(range(len(ubo))):
         errors.append(f"{st}: its own FRAG_UBO slots must be 0..n-1, are {ubo}")
-    if int(m.group(2)) != len(ubo):
-        errors.append(f"{st}: OIT_UBO is {m.group(2)}, the stage declares {len(ubo)} fragment blocks")
+    if int(m.group(1)) != len(ubo):
+        errors.append(f"{st}: OIT_UBO is {m.group(1)}, the stage declares {len(ubo)} fragment blocks")
     if '#define UNIFORMS_FRAG\n#include "uniforms.inc"' not in text:
         errors.append(f"{st}: must read FragParams (GL_ImmEnd's flush is keyed on it)")
     if "lightgrid.inc" in text and text.index('#include "oit.inc"') > text.index('#include "lightgrid.inc"'):
@@ -458,8 +466,11 @@ for m in ROW.finditer(sc):
 builds = {}
 for m in re.finditer(r"GL_InitOITProgramSplit\s*\(&(\w+), (RPROG_\w+)\);", sc):
     builds[m.group(2)] = (m.group(1), at[sc.count("\n", 0, m.start())])
-if len(twins) != 6:
-    errors.append(f"{len(twins)} program rows carry GLSL_OIT_TWIN; the six OIT twins are a row each")
+expected = {"RPROG_WORLD_OIT", "RPROG_PARTICLE_OIT"}
+for family in ("alias", "skeletal"):
+    expected.update("RPROG_" + name.upper() for name in model_program_builds(family) if name.endswith("_oit"))
+if set(twins) != expected:
+    errors.append(f"wrong OIT programs: missing {sorted(expected - twins.keys())}, extra {sorted(twins.keys() - expected)}")
 for rid, (src, st) in twins.items():
     if "#ifndef USE_GLES" not in st:
         errors.append(f"{rid}'s row is outside #ifndef USE_GLES; OIT is desktop-only")
@@ -473,8 +484,8 @@ for rid, (prog, st) in builds.items():
         errors.append(f"{prog} is built from {rid}, whose fragment header carries no GLSL_OIT_TWIN")
     if "#ifndef USE_GLES" not in st:
         errors.append(f"{prog} is built outside #ifndef USE_GLES; OIT is desktop-only")
-if len(builds) != 6:
-    errors.append(f"{len(builds)} GL_InitOITProgramSplit builds found; the six OIT twins are built once each")
+if len(re.findall(r"GL_InitOITProgramSplit\s*\(&\w+, RPROG_\w+\);", sc)) != len(expected):
+    errors.append("the OIT twins must be built once each")
 if sorted({src for src, _ in twins.values()}) != sorted(s_[:-5] for s_ in STAGES):
     errors.append(f"the OIT twins cover {sorted({src for src, _ in twins.values()})}; every arm-carrying "
                   "stage needs one")

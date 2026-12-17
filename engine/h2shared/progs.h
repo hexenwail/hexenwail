@@ -202,20 +202,27 @@ qboolean PR_GamecodeLooseShadowsPak (void);
 const char *PR_GamecodeIdent (void);
 void PR_ChangePlayerWeapon (void);
 
-/* 1 if the running local game's progs defines a function of exactly this
- * name, 0 if not, -1 with no running local game (see the definition). */
+/* 1 if the running local game's progs defines this switch marker, 0 if
+ * not, -1 with no running local game (see the definition). */
 int PR_GamecodeDefines (const char *fn_name);
 
 /* jsp_* switches, built-in ones included; jsHexen2's own limit. */
 #define	PR_JSP_MAX	32
+#define	PR_JSP_LABEL_MAX	25
+#define	PR_JSP_TOOLTIP_MAX	256
+typedef struct
+{
+	char	label[PR_JSP_LABEL_MAX + 1];
+	char	tooltip[PR_JSP_TOOLTIP_MAX + 1];
+} pr_jsp_text_t;
 /* The jsp_* switches registered because a loaded progs defined their marker
  * (or config.cfg named them), beyond the built-in ones, in the order
  * they were registered.  They stay registered for the rest of the process. */
 int PR_JspSwitchCount (void);
 const char *PR_JspSwitchName (int i);
-/* config.cfg lines that register those switches again at the next start and
- * set them, for the ones set non-zero or defined by a progs loaded this
- * session.  Call before Cvar_WriteVariables and PR_WriteJspSwitchesDone after
+const pr_jsp_text_t *PR_JspSwitchText (int i);
+/* config.cfg lines that register assigned switches again at the next start
+ * and set them. Call before Cvar_WriteVariables and PR_WriteJspSwitchesDone after
  * it: in between the pool is hidden from Cvar_WriteVariables. */
 void PR_WriteJspSwitches (FILE *f);
 void PR_WriteJspSwitchesDone (void);

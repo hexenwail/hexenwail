@@ -98,7 +98,7 @@ FLOOR = {"u_alias_caustics", "u_alias_dlight", "u_alias_lightdir", "u_alias_mate
 NON_ALIAS_DEAD = set()
 # texture2D: a Vulkan arm's read-only storage texture, opaque too (#340 P5f)
 OPAQUE = re.compile(r"^(?:[iu]?sampler\w*|[iu]?image\w*|[iu]?texture\w*)$")
-ALIAS_PROG = r"gl_shader_(?:alias|skeletal|world)\w*"
+ALIAS_PROG = r"(?:gl_shader_(?:alias|skeletal|world)\w*|GL_SelectModelProgram)"
 QUALS = r"(?:(?:lowp|mediump|highp|readonly|writeonly|coherent|volatile|restrict)\s+)*"
 
 

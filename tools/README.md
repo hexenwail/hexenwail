@@ -330,8 +330,9 @@ server console), `client/` (PNGs and `qconsole.log`), `steps.txt` (your steps
 with the connect preamble in front).
 
 **It needs retail data.** `hwsv` refuses the demo: `BASEDIR` (default
-`~/hexen2`) must hold `data1/pak0.pak`, `data1/pak1.pak`, `hw/pak4.pak` and
-`hw/hwprogs.dat`.
+`~/hexen2`) must hold `data1/pak0.pak`, `data1/pak1.pak` and `hw/pak4.pak`.
+An installed `hw/hwprogs.dat` wins; [`.#hwsv-bundled`](../docs/GAMECODE.md#hexenworld-and-siege)
+provides it if absent.
 
 The server starts with `+deathmatch 0 +coop 0 +skill 0` because the gamecode's
 cheat impulses return early otherwise; set `SVARGS=` to change that. `MAP=`,

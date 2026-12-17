@@ -395,9 +395,8 @@
           #
           # Layout matches the release tree's: bin/hexenwail with the gamecode
           # at ../share/hexenwail, which is PR_FindBundleDir()'s layer 2.
-          # hw/ and siege/ progs are withheld here for the same reason as in
-          # the release derivation -- see the note there.  Their strings.txt
-          # tables ship: client text data, not bytecode (#214).
+          # HexenWorld clients need both string tables, not server bytecode
+          # (#214, #167). See docs/GAMECODE.md for the server packages.
           nixos-bundled =
             let
               nixosPkg = self.packages.${system}.nixos;
@@ -435,9 +434,7 @@
               install -Dm644 \
                 ${gamecodePkg}/share/hexenwail/portals/progs.dat \
                 -t $out/share/hexenwail/portals
-              # HexenWorld string tables for the client (#214): text data,
-              # not bytecode, so the hw/siege progs withholding elsewhere
-              # does not apply to them.
+              # HexenWorld indexed messages (#214).
               install -Dm644 ${gamecodePkg}/share/hexenwail/hw/strings.txt \
                 -t $out/share/hexenwail/hw
               install -Dm644 ${gamecodePkg}/share/hexenwail/siege/strings.txt \
@@ -477,21 +474,18 @@
               cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
 
-          # HexenWorld dedicated server with bundled gamecode.  hwsv needs
-          # hw/hwprogs.dat to start -- see FS_Init's GAME_HEXENWORLD gate.
-          # A bare .#hwsv has the same gap as .#h2ded vs Raven's progs.dat,
-          # and hwprogs.dat has no retail equivalent a user could supply
-          # instead -- it only ever came from Raven's free release, compiled
-          # from source in this tree.  uhexen2-9die.  hwsv finds the copy
-          # under $out/share/hexenwail by itself when the gamedir has none
-          # (PR_LoadBundledHWProgs, #37); one in the gamedir still wins.
+          # FS_Init requires HexenWorld data (hw/pak4.pak). Separately,
+          # PR_LoadBundledHWProgs (#37) looks under the active gamedir
+          # in this bundle only if normal gamecode lookup failed. Provide
+          # base hw rules, not a mod: Siege operators install their own
+          # siege/hwprogs.dat or use .#gamecode (#167).
           hwsv-bundled =
             let
               hwsvPkg = self.packages.${system}.hwsv;
               gamecodePkg = self.packages.${system}.gamecode;
             in pkgs.runCommand "hexenwail-hwsv-bundled-${hwsvPkg.version}" {
               meta = hwsvPkg.meta // {
-                description = "${hwsvPkg.meta.description} (with bundled gamecode)";
+                description = "${hwsvPkg.meta.description} (with base HexenWorld gamecode fallback)";
               };
               passthru = { inherit (hwsvPkg) version; };
             } ''
@@ -776,10 +770,9 @@
           # players -- who run Raven's retail 1997 progs.dat.  Wiring it into
           # CI makes the compiler the gate.  uhexen2-zmb3.
           #
-          # `release` stages three of these files for the player to copy --
-          # data1/progs.dat, data1/progs2.dat and portals/progs.dat, and not
-          # hw/ or siege/ (uhexen2-8qp3).  See docs/GAMECODE.md for the licence
-          # position, the precedence trace and the install path.
+          # The player release loads Hexen II and Portals progs and both
+          # HexenWorld string tables, not hwprogs.dat (uhexen2-8qp3, #167).
+          # See docs/GAMECODE.md for precedence and operator instructions.
           #
           # All four trees, not just h2, because a fix lands in h2 and
           # portals at once, and hw and siege must keep compiling to what
@@ -1037,11 +1030,8 @@
             # so the tree can be dropped straight onto an install:
             #   cp -r result/share/hexenwail/data1/. ~/.hexen2/data1/
             #
-            # hw/ and siege/ are HexenWorld progs and this fork builds no
-            # HexenWorld engine, so they are compile-gate artefacts today.
-            # They are installed anyway rather than discarded: a HexenWorld
-            # server operator can use them, and dropping them would invite
-            # someone to "simplify" the build steps that produce them.
+            # Install both frozen server images for operators. Only the
+            # base one also goes into hwsv-bundled (#167).
             installPhase = ''
               runHook preInstall
 
@@ -1065,28 +1055,22 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "Hexen II gamecode (progs.dat) built from the HexenC sources";
+              description = "Hexen II, Portal of Praevus, HexenWorld and Siege gamecode";
               longDescription = ''
                 The uHexen2 HexenC gamecode compiled to progs bytecode:
                 progs.dat and progs2.dat for Hexen II and progs.dat for the
                 Portal of Praevus mission pack with jsHexen2-hcc, and
                 hwprogs.dat for HexenWorld and Siege with hcc-hw.
 
-                This carries the Hammer of Thyrion gamecode fixes through
-                1.29c plus Hexenwail's own, none of which are in the retail
-                1997 progs.dat that players otherwise run.
+                Player releases load the Hexen II and Portal of Praevus
+                gamecode automatically. For HexenWorld and Siege they
+                include strings.txt for indexed messages, not server rules.
 
-                Release bundles stage the Hexen II and Portals files under
-                gamecode/ for the player to copy; hw/ and siege/ are built as a
-                compile gate only and are not shipped. To install from a source
-                checkout instead:
-
-                  nix build .#gamecode
-                  cp result/share/hexenwail/data1/progs.dat ~/.hexen2/data1/
-
-                See docs/GAMECODE.md before doing so -- a mod's own progs.dat
-                takes precedence, but a stale copy in data1/ is invisible and
-                permanent until removed by hand.
+                Both server images track uHexen2's released 1.29b gamecode
+                plus a build stamp. hwsv-bundled includes hw/hwprogs.dat
+                as a fallback. For Siege, install siege/hwprogs.dat from
+                this output's share/hexenwail tree with the mod's assets.
+                See docs/GAMECODE.md for precedence and installation.
               '';
               homepage = "https://github.com/hexenwail/hexenwail";
               license = licenses.gpl2Plus;
@@ -1956,12 +1940,9 @@
             # active a shipped data1/progs.dat is never read -- shipping only
             # h2 would miss every Portals player.
             #
-            # hw/ and siege/ progs are built (they gate compile errors) but
-            # withheld -- only their strings.txt tables ship, below (#214):
-            # no retail HexenWorld bytecode exists to compare them against and
-            # this fork builds no HexenWorld engine.  Deferred to uhexen2-nr9l.
-            # Named one by one rather than copying the tree so that stays true
-            # by construction, and so a vanished path fails the build.
+            # HexenWorld: the client displays indexed messages; the server
+            # runs hwprogs.dat (#167). Name files explicitly to keep the
+            # server images out and fail the build if a file disappears.
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs.dat \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs2.dat \
@@ -1969,8 +1950,7 @@
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/portals/progs.dat \
               -t $out/release/gamecode/portals
-            # The HexenWorld client's string tables (#214) are text, not
-            # bytecode: the withholding above is about progs and not these.
+            # HexenWorld and Siege indexed messages (#214).
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/hw/strings.txt \
               -t $out/release/gamecode/hw
@@ -2146,8 +2126,7 @@ EOF
             # different engine.  (It is NOT what -vanillaprogs falls back to --
             # that switch declines the bundle and takes the player's own
             # install's gamecode.)  ~2.9 MB for the one platform dir.
-            # hw/ and siege/ progs are withheld here for the same reason as
-            # above; their strings.txt tables ship (#214).
+            # Same client-only selection for HexenWorld as above (#167).
             install -Dm644 \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs.dat \
               ${self.packages.${system}.gamecode}/share/hexenwail/data1/progs2.dat \

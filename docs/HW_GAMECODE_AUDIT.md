@@ -8,10 +8,13 @@ was at hand.
 
 ## Result
 
-Every difference is accounted for.  Our hw and siege progs are Raven 0.15 plus
-changes from Raven's own later source release, uHexen2's fixes, four
-Hexenwail fixes and our build stamp, each with a commit and a reason.  Nothing
-is unexplained.
+**Decision (#167):** ship both string tables to players, not `hwprogs.dat`.
+Keep the base fallback in `.#hwsv-bundled` and both images in `.#gamecode`
+for operators. See [scope and installation](GAMECODE.md#hexenworld-and-siege).
+
+The original audit (#706) accounted for every difference from Raven 0.15:
+Raven's later source release, uHexen2's fixes, four Hexenwail fixes and our
+build stamp. The counts below describe that build, not today's frozen images.
 
 Since #767 and #771 (both 2026-12-12) the Hexenwail changes are gone from
 hw and siege: what is left is Raven 0.15, Raven's later source releases,
@@ -314,6 +317,35 @@ behaviour.  The functions it looks up (`SpectatorConnect`,
 are as before: hw has 1 and 1024 like `engine/h2shared/model.h:347`, and
 siege keeps Raven's Siege values, 1024 and 1, as uHexen2 does.
 
+### Frozen images versus Raven 0.15
+
+Repeating `tools/progs_audit.py` against the two **stamped** `.#gamecode`
+images above gives these counts (progdefs CRC 25203 on both sides):
+
+| | hw | siege |
+|---|---:|---:|
+| named functions, Raven / frozen | 1783 / 1789 | 1400 / 1402 |
+| shared names, including builtins | 1777 | 1391 |
+| shared code functions | 1659 | 1272 |
+| identical / different normalized bodies | 1578 / 81 | 1149 / 123 |
+| different local word counts | 4 | 12 |
+| different opcode sequences | 74 | 114 |
+| byte-identical statement ranges | 19 | 14 |
+
+The last three rows are independent checks on shared code functions using
+`qcdis.Progs`: compare `locals`, then slice `statements` from each function's
+start up to the next start (or end of image). Compare just the opcode for
+the sequence check and all four words for byte identity. Relocated operands
+change bytes without changing code; opcode alone misses changed constants.
+Use the normalized counts for the lineage comparison. The only signature change
+remains Siege's `DropPuzzlePiece`, from Raven's own source release.
+
+In **both** games `Use_TimeBomb`, `TimeBombThink` and `TimeBombExplode`
+match 0.15 after normalization. The spawn at `origin + proj_ofs`, radius-90
+orbit and ten-second timeout are HexenWorld behaviour, not the Hexen II
+regression. Neither reference has `TimeBombBoom`. `DropBackpack` now also
+matches 0.15 in both games; the fork's diagnostic is not in the frozen code.
+
 ## Reference files and provenance
 
 uHexen2's maintainer publishes `hcode_archive.tar.gz` on SourceForge
@@ -335,10 +367,12 @@ sezero/uhexen2 master `cdf678862`.
 
 ## Method
 
-Every tree compiled with the `hcc` from `.#utils`, the flags `.#gamecode` uses:
+The original audit used the then-current `hcc` from `.#utils`. To repeat it
+with the compiler preserved for this comparison, build `.#hcc-hw`:
 
 ```
-hcc -src <tree> -os -oi -on
+nix build .#hcc-hw -o result-hcc-hw
+result-hcc-hw/bin/hcc-hw -src <tree> -os -oi -on
 ```
 
 **Control:** `hw-0.15/`'s source, compiled this way, against its own shipped
@@ -354,7 +388,10 @@ tools/progs_lineage.py hw-0.15/bin/hwprogs.dat <raven-hw>/hwprogs.dat \
                        <upstream-hw>/hwprogs.dat <ours>/hw/hwprogs.dat
 ```
 
-and the same for siege.  `<ours>` is `nix build .#gamecode`.
+and the same for siege. For the original counts use the #706 checkout
+(`f3789138e`); for the frozen counts use the current tree. In either case
+`<ours>` is `result/share/hexenwail` after `nix build .#gamecode`.
+`progs_audit.py` exits 1 for differences, 2 for a refused input.
 `progs_lineage.py` puts each function that differs from 0.15 in the first class
 it matches: Raven's source release, then uHexen2, then neither.  Checks of the
 classifier: with the upstream build standing in for ours it reports no

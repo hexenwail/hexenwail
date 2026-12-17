@@ -61,7 +61,7 @@ VERT_OUT(3) out vec2 v_worldxy;
  * u_alias_lightdir is uploaded in the matching frame.  uhexen2-4kcb. */
 VERT_OUT(4) out highp vec3 v_matpos;
 #ifdef TEXEFF
-VERT_OUT(7) out highp vec2 v_chromeuv;
+VERT_OUT(7) TCQUAL out highp vec2 v_chromeuv;
 #endif
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only:

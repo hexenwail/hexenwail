@@ -40,6 +40,8 @@ from pathlib import Path
 import re
 import sys
 
+from alias_variants import model_program_builds
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
 ROOT = Path(ap.parse_args().root)
@@ -337,6 +339,8 @@ rows = {m.group(1): int(m.group(2)) for m in
 # master's counts for the off programs, plus the effect twins'
 for blob, want in (("sworld_oit.frag", 15), ("sworld.frag", 11), ("sworld_opaque.frag", 11),
                    ("salias.frag", 6), ("salias_oit.frag", 10), ("salias_np.frag", 6),
+                   ("salias_np_oit.frag", 10), ("salias_np_texeff.frag", 7),
+                   ("salias_texeff_oit.frag", 11), ("salias_np_texeff_oit.frag", 11),
                    ("sworld_texeff.frag", 13), ("sworld_opaque_texeff.frag", 13), ("salias_texeff.frag", 7)):
     if rows.get(blob) != want:
         errors.append(f"gl_progid_refl.h: {blob} has {rows.get(blob)} samplers, want {want} "
@@ -558,8 +562,7 @@ if dam:
         errors.append("R_DrawAliasModel: the chrome must be cleared again on the way out")
     # jsHexen2's chrome pass runs on every model with chrome, translucent ones
     # included (0x4175c0 follows the translucent and opaque branches alike),
-    # so the set is not behind any alpha / translucency test.  (The OIT pass
-    # and r_softemu's affine twins draw without it: R_AliasProgram.)
+    # so the set is not behind any alpha / translucency test.
     if gate_of(dam, i_set) != "r_texeff_live":
         errors.append("R_DrawAliasModel: R_TextEff_SetAliasChrome must run for every entity "
                       "(jsHexen2 chromes translucent models too)")
@@ -643,8 +646,9 @@ for f, line in (("salias_vert", "v_chromeuv = a_lmcoord;"),
                 ("sworld_vert", "v_localview = -(transpose(mat3(u_modelview)) * u_modelview[3].xyz) - a_position;")):
     need(strip(read(f"engine/shaders/{f}.glsl")), line, f)
 for f in ("salias_vert", "sskeletal_vert"):
-    if not re.search(r"#ifdef TEXEFF\s*\nVERT_OUT\(7\) out highp vec2 v_chromeuv;", strip(read(f"engine/shaders/{f}.glsl")).replace(" \n", "\n").replace("\n\n", "\n")):
+    if not re.search(r"#ifdef TEXEFF\s*\nVERT_OUT\(7\) TCQUAL out highp vec2 v_chromeuv;", strip(read(f"engine/shaders/{f}.glsl"))):
         errors.append(f"{f}: v_chromeuv must be VERT_OUT(7), salias_frag's FRAG_IN(7), under #ifdef TEXEFF")
+need(alias, "FRAG_IN(7) TCQUAL in highp vec2 v_chromeuv;", "salias_frag")
 if "v_chromeuv" in strip(read("engine/shaders/salias_inst_vert.glsl")):
     errors.append("salias_inst_vert: the instanced path never draws chrome and links the plain fragment stage; "
                   "it declares no v_chromeuv")
@@ -654,30 +658,33 @@ gsh = strip(read("engine/h2shared/gl_shader.c"))
 need(gsh, '#define GLSL_TEXEFF "#define TEXEFF 1\\n"', "gl_shader.c")
 for row, (vs, fs, vb, fb) in {"RPROG_WORLD_TEXEFF": ("sworld_vert", "sworld_frag", "sworld_texeff.vert", "sworld_texeff.frag"),
                               "RPROG_WORLD_OPAQUE_TEXEFF": ("sworld_vert", "sworld_opaque_frag", "sworld_texeff.vert",
-                                                            "sworld_opaque_texeff.frag"),
-                              "RPROG_ALIAS_TEXEFF": ("salias_vert", "salias_frag", "salias_texeff.vert", "salias_texeff.frag"),
-                              "RPROG_SKELETAL_TEXEFF": ("sskeletal_vert", "salias_frag", "sskeletal_texeff.vert",
-                                                        "salias_texeff.frag")}.items():
+                                                            "sworld_opaque_texeff.frag")}.items():
     if not re.search(r"\[%s\] = \{ \"\w+\", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, %s, \"%s\" \},"
                      r"\s*\{ GLSL_(?:WORLD|ALIAS)_FRAG_HEADER GLSL_TEXEFF, %s, \"%s\" \} \} \}," % (row, vs, vb, fs, fb), gsh):
         errors.append(f"gl_shader.c: the {row} row must build {vb} + {fb} with GLSL_TEXEFF on both stages")
-if len(re.findall(r"GLSL_TEXEFF", gsh)) != 9:
-    errors.append("gl_shader.c: GLSL_TEXEFF belongs to the four TextEff rows only (8 uses and its #define)")
+model_builds = {**model_program_builds("alias"), **model_program_builds("skeletal")}
+chrome_builds = {name: pair for name, pair in model_builds.items() if "_texeff" in name}
+for name, (row_pattern, _) in chrome_builds.items():
+    if not re.search(row_pattern, gsh):
+        errors.append(f"gl_shader.c: missing chrome variant {name}")
+if len(re.findall(r"GLSL_TEXEFF", gsh)) != 1 + 2 * (2 + len(chrome_builds)):
+    errors.append("gl_shader.c: GLSL_TEXEFF belongs only to the world pair and model chrome variants")
 need(body_of(gsh, r"qboolean GL_SelectWorldTexEff\s*\("),
      "gl_shader_world = on ? gl_shader_world_texeff : gl_shader_world_base;", "GL_SelectWorldTexEff")
 need(body_of(gsh, r"void GL_Shaders_Shutdown\s*\("), "GL_SelectWorldTexEff (false);", "GL_Shaders_Shutdown")
 need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "qboolean world = (r_shiny.integer || r_rusty.integer) &&",
      "R_TextEff_SetupFrame")
 need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "GL_SelectWorldTexEff (world);", "R_TextEff_SetupFrame")
-# Chrome yields to the affine twin only where THIS entity draws affine:
-# R_AliasWarp(e) is r_softemu_mdl_warp less the scenery-sized models it
-# exempts (mdl_warp_math.h), so an exempt chromed model keeps its chrome.
-need(body_of(rmain, r"static const glprogram_t \*R_AliasProgram\s*\("),
-     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_alias_texeff.program) "
-     "return &gl_shader_alias_texeff;", "R_AliasProgram")
-need(body_of(rmain, r"static const glprogram_t \*R_SkeletalProgram\s*\("),
-     "if (r_texeff_live && !oit && R_TextEff_AliasChromeOn () && !R_AliasWarp(e) && gl_shader_skeletal_texeff.program) "
-     "return &gl_shader_skeletal_texeff;", "R_SkeletalProgram")
+# Both families use the same pass-local selector (exercised by mdl_warp_test).
+for fn, family in (("R_AliasProgram", "alias"), ("R_SkeletalProgram", "skeletal")):
+    selector = body_of(rmain, rf"static const glprogram_t \*{fn}\s*\(")
+    need(selector, "return GL_SelectModelProgram (passes, OIT_InPass(), R_AliasWarp(e), "
+                   "r_texeff_live && R_TextEff_AliasChromeOn ());", fn)
+    passes = []
+    for oit in ("", "_oit"):
+        programs = [f"&gl_shader_{family}{suffix}{oit}" for suffix in ("", "_np", "_texeff", "_np_texeff")]
+        passes.append("{ " + ", ".join(programs) + " }")
+    need(selector, "passes[] = { " + ", ".join(passes) + " };", fn)
 vt = read("engine/shaders/variants.txt")
 for st in ("sworld.vert", "sworld.frag", "sworld_opaque.frag", "salias.vert", "salias.frag", "sskeletal.vert"):
     if not re.search(r"^variant %s\s+texeff\s+TEXEFF=1$" % re.escape(st), vt, re.M):

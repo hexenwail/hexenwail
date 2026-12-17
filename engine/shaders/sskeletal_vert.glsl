@@ -2,7 +2,7 @@
  * models gl_model.c loads beside a .mdl): bone-weighted skinning, two poses
  * blended per draw.  Moved from gl_shader.c's sskeletal_vert (#450, slice S4
  * of the alias-family plan on that issue).  Linked with salias_frag.glsl by
- * skeletal, its affine twin skeletal_np, and both OIT variants.
+ * the skeletal programs, including the affine, chrome and OIT variants.
  *
  * DESKTOP ONLY.  The bone matrices arrive in a shader storage block, which is
  * GLSL ES 3.10, and the ES tier runs ES 3.00, so gl_shader.c never builds this
@@ -72,7 +72,7 @@ VERT_OUT(6) flat out float v_dlightscale;
 /* The TextEff chrome uv (#809), jsHexen2's mapping from the skinned normal
  * (texteff.inc ChromeUV), the eye in this model's space from C
  * (R_TextEff_BindAliasChrome).  Read only where u_alias_chrome > 0. */
-VERT_OUT(7) out highp vec2 v_chromeuv;
+VERT_OUT(7) TCQUAL out highp vec2 v_chromeuv;
 #endif
 
 #ifdef TEXEFF
