@@ -2817,6 +2817,10 @@ static void PF_lightstyle (void)
 // send message to all clients on this server
 	if (sv.state != ss_active)
 		return;
+#ifndef H2W
+	if (style >= SV_WireLightStyles ())
+		return;
+#endif
 
 	for (j = 0, client = svs.clients; j < SV_MAXCLIENTS; j++, client++)
 	{
@@ -2907,6 +2911,10 @@ static void PF_lightstylestatic(void)
 
 	if (sv.state != ss_active)
 		return;
+#ifndef H2W
+	if (styleNumber >= SV_WireLightStyles ())
+		return;
+#endif
 
 	// Send message to all clients on this server
 	for (i = 0, client = svs.clients; i < SV_MAXCLIENTS; i++, client++)
@@ -3294,10 +3302,14 @@ static void PF_WriteLong (void)
 {
 	MSG_WriteLong (WriteDest(), G_FLOAT(OFS_PARM1));
 }
+#ifdef H2W
+#define SV_WriteAngle MSG_WriteAngle
+#endif
+
 
 static void PF_WriteAngle (void)
 {
-	MSG_WriteAngle (WriteDest(), G_FLOAT(OFS_PARM1));
+	SV_WriteAngle (WriteDest(), G_FLOAT(OFS_PARM1));
 }
 
 static void PF_WriteCoord (void)
@@ -3325,9 +3337,10 @@ static void PF_makestatic (void)
 	ent = G_EDICT(OFS_PARM0);
 
 	#ifndef H2W
-	/* svc + modelindex + 6 single-byte fields + 3*(coord 2 + angle 1) = 18,
-	 * rounded up.  uhexen2-z5wt. */
-	SV_ReserveSignonSpace (24);
+	/* Native 18-byte record (rounded up), or 27 with float angles. */
+	if (H2_JSProtocol19 (sv_protocol) && ++sv.num_static_entities > 256)
+		Host_Error ("jsHexen2 protocol 19 supports only 256 static entities");
+	SV_ReserveSignonSpace (H2_JSProtocol19 (sv_protocol) ? 27 : 24);
 	#endif
 	MSG_WriteByte (&sv.signon,svc_spawnstatic);
 
@@ -3343,7 +3356,7 @@ static void PF_makestatic (void)
 	for (i = 0; i < 3; i++)
 	{
 		MSG_WriteCoord(&sv.signon, ent->v.origin[i]);
-		MSG_WriteAngle(&sv.signon, ent->v.angles[i]);
+		SV_WriteAngle(&sv.signon, ent->v.angles[i]);
 	}
 
 // throw the entity away now
@@ -3722,8 +3735,8 @@ static void PF_rain_go (void)
 	MSG_WriteCoord (dg, e_size[0]);
 	MSG_WriteCoord (dg, e_size[1]);
 	MSG_WriteCoord (dg, e_size[2]);
-	MSG_WriteAngle (dg, x_dir);
-	MSG_WriteAngle (dg, y_dir);
+	SV_WriteAngle (dg, x_dir);
+	SV_WriteAngle (dg, y_dir);
 	MSG_WriteShort (dg, color);
 	MSG_WriteShort (dg, count);
 	}

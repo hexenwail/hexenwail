@@ -634,15 +634,14 @@ void SV_ClientThink (void)
 }
 
 
-/* A jsHexen2 clc_move has the same protocol number but three floats
- * instead of three bytes. Its last nine bytes would become commands.
- * Length alone isn't grounds to reject it: a Raven peer can append real
- * commands. Check framing once, before applying the first move (#904). */
+/* Check the entire suffix in the selected dialect before applying the
+ * first move. A Raven peer can append nine bytes of real commands, so
+ * total packet length cannot identify a float-angle move (#904). */
 static qboolean SV_ValidMoveStream (void)
 {
 	/* Time, angles, movement shorts, buttons, impulse, light. */
-	enum { MOVE_BYTES = 4 + 3 + 3*2 + 3 };
-	int pos = msg_readcount + MOVE_BYTES;
+	const int move_bytes = 4 + (H2_JSProtocol19 (sv_protocol) ? 12 : 3) + 3*2 + 3;
+	int pos = msg_readcount + move_bytes;
 	const byte *data = net_message.data;
 
 	while (pos < net_message.cursize)
@@ -653,7 +652,7 @@ static qboolean SV_ValidMoveStream (void)
 		case clc_disconnect:
 			break;
 		case clc_move:
-			pos += MOVE_BYTES;
+			pos += move_bytes;
 			break;
 		case clc_stringcmd:
 			while (pos < net_message.cursize && data[pos])
@@ -684,14 +683,14 @@ static void SV_ReadClientMove (usercmd_t *move)
 	vec3_t	angle;
 	int		bits;
 
-	// read ping time
-	host_client->ping_times[host_client->num_pings%NUM_PING_TIMES]
-					= sv.time - MSG_ReadFloat ();
-	host_client->num_pings++;
-
-	// read current angles
+	float timestamp = MSG_ReadFloat ();
 	for (i = 0; i < 3; i++)
-		angle[i] = MSG_ReadAngle ();
+		angle[i] = H2_ReadAngle (sv_protocol);
+	if (msg_badread)
+		return;
+
+	host_client->ping_times[host_client->num_pings%NUM_PING_TIMES] = sv.time - timestamp;
+	host_client->num_pings++;
 
 	VectorCopy (angle, host_client->edict->v.v_angle);
 
@@ -835,8 +834,10 @@ nextmsg:
 				{
 					if (!SV_ValidMoveStream ())
 					{
-						const char *reason = "Invalid Raven protocol 19 move. "
-							"jsHexen2 float angles are incompatible.\n";
+						const char *reason = H2_JSProtocol19 (sv_protocol)
+							? "Invalid jsHexen2 protocol 19 move. Expected float angles.\n"
+							: "Invalid Raven protocol 19 move. "
+							  "jsHexen2 float angles are incompatible; use -jsprotocol19 on both ends.\n";
 						Con_Printf ("%s: %s", host_client->name, reason);
 						SV_ClientPrintf (0, "%s", reason);
 						return false;
@@ -909,6 +910,14 @@ SV_UserInit
 */
 void SV_UserInit (void)
 {
+	/* Both listen and dedicated servers, before SV_Init processes
+	 * -protocol. An explicit number still wins over the default 19. */
+	svs.js_protocol19 = COM_CheckParm ("-jsprotocol19") != 0;
+	if (svs.js_protocol19)
+	{
+		sv_protocol = PROTOCOL_RAVEN_112;
+		sv_protocol_userset = true;
+	}
 #if !defined(SERVERONLY)
 	if (!isDedicated)
 		return;

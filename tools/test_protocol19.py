@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Protocol 19 collision (#904). Run with python3; --fixtures DIR also writes
+"""Explicit jsHexen2 protocol 19 (#904, #941). --fixtures DIR also writes
 playdemo files and raw client datagrams for standalone engine checks.
 
 Like test_demo_update_inv_tail.py, compile the relevant production parser
-cases. Link the real message readers so angle width is part of the test.
+cases. Link the Rust readers, server writers and think timing against them.
 No game data needed. A .dem holds server packets, never clc_move.
 """
 import argparse
@@ -20,23 +20,25 @@ PROTOCOLS = (18, 19, 20, 21, 100)
 
 def angles(js):
     return [pack('<f', x) if js else pack('<b', int(x * 256 / 360))
-            for x in (45, 90, -45)]
+            for x in ((45.25, 90.5, -45.75) if js else (45, 90, -45))]
 
 
 def demo(protocol, js_baseline=False, js_delta=False, deadline=False):
     # svc_version; svc_spawnbaseline, entity 7, model 0, origin/angle pairs.
-    version = pack('<Bi', 4, protocol)
+    version = pack('<BiBf', 4, protocol, 7, 12.5)
     base = pack('<Bhh6B', 22, 7, 0, 1, 0, 2, 100, 0, 25)
     for coord, angle in zip((8, -32, 64), angles(js_baseline)):
         base += pack('<h', coord) + angle
     # U_SIGNAL | U_MOREBITS | U_ANGLE2, U_MOREBITS2, U_SCALE [| bit 20].
     update = bytes([0x91, 0x80, 4 | (16 if deadline or protocol == 100 else 0), 7])
-    update += pack('<f', 45) if js_delta else b'\x20'
+    update += pack('<f', 45.125) if js_delta else b'\x20'
     if deadline:
         update += b'\x31'  # jsHexen2 interpolation deadline BEFORE scale
     update += bytes([120, 87])  # scale, abslight
     if protocol == 100:
         update += b'\x58'  # Hexenwail alpha AFTER scale
+    update += b'\x0a' + b''.join(angles(js_delta))  # svc_setangle
+    update += b'\x32' + b''.join(reversed(angles(js_delta)))  # interpolate
     update += b'\x08wire control reached\n\0'  # svc_print must remain aligned
     # Even a Raven demo has three floats in each record's *outer* header.
     return b'-1\n' + b''.join(pack('<i3f', len(msg), 1, 2, 3) + msg
@@ -70,6 +72,12 @@ static edict_t player;
 static client_t peer;
 client_t *host_client = &peer;
 server_t sv;
+server_static_t svs;
+sv_globals_t sv_globals;
+int pr_edict_size = sizeof(edict_t);
+double host_frametime = .05;
+unsigned int info_mask, info_mask2;
+cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc, sv_netsort;
 int sv_protocol;
 static int commands;
 
@@ -81,6 +89,7 @@ void CL_SignonReply(void) { abort(); }
 qboolean CL_Muzzle_TakeRemoved(int n) { return false; }
 void CL_Muzzle_NewEntity(int n) { abort(); }
 void Sys_Error(const char *fmt, ...) { abort(); }
+void *Hunk_AllocName(int size, const char *name) { abort(); }
 void Host_Error(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt); vfprintf(stderr, fmt, args); va_end(args);
@@ -103,13 +112,166 @@ void Cmd_ExecuteString(const char *s, cmd_source_t src) {
     assert(!strcmp(s, "ping"));
     commands++;
 }
+void CL_LatchFixAngle(void) {}
+int CL_GetButtonBits(int *edges) { return 3; }
+int CL_GetImpulse(void) { return 17; }
+void CL_Disconnect(void) { abort(); }
+int NET_SendUnreliableMessage(struct qsocket_s *sock, sizebuf_t *data) {
+    assert(fwrite(data->data, 1, data->cursize, stdout) == (size_t)data->cursize);
+    return 1;
+}
+const char *PR_GetString(int n) { return ""; }
+static eval_t alpha;
+eval_t *GetEdictFieldValue(edict_t *e, const char *field) {
+    assert(!strcmp(field, "alpha"));
+    return &alpha;
+}
+edict_t *EDICT_NUM(int n) { return &sv.edicts[n]; }
+byte *Mod_LeafPVS(mleaf_t *leaf, qmodel_t *model) { abort(); }
+void SV_SetIdealPitch(void) {}
+int INV_UpdateExItem(ex_inventory_page_t *page, int id, int count, qboolean inc) { abort(); }
+static float next_interval;
+static int advance_pose;
+void PR_ExecuteProgram(func_t fn, const char *name) {
+    edict_t *e = PROG_TO_EDICT(*sv_globals.self);
+    e->v.nextthink = *sv_globals.time + next_interval;
+    e->v.frame += advance_pose;
+}
+void SV_CreateBaseline(void);
+void SV_PrepareClientEntities(client_t *, edict_t *, sizebuf_t *);
 
 @PARSERS@
 
+static void server_packets(int js) {
+    static edict_t edicts[2];
+    static qmodel_t world;
+    static mnode_t leaf;
+    static client_state2_t states;
+    static ex_inventory_page_t inventory;
+    static int self, other;
+    static float time;
+    edict_t *e = &edicts[1];
+    entity_t *got = &cl_entities[1];
+    sv_globals.self = &self;
+    sv_globals.other = &other;
+    sv_globals.time = &time;
+    svs.clients = &peer;
+    peer.ex_inventory = &inventory;
+    svs.maxclients = 1;
+    sv.edicts = edicts;
+    sv.edicts[0].free = true;
+    sv.num_edicts = 2;
+    sv.states = &states;
+    sv.worldmodel = &world;
+    world.nodes = &leaf;
+    leaf.contents = CONTENTS_SOLID;
+    sv_update_misc.integer = sv_netsort.integer = 1;
+    e->v.colormap = 1; /* player baselines carry the entity number */
+    e->v.angles[0] = js ? 45.25 : 45;
+    e->v.angles[1] = js ? 90.5 : 90;
+    e->v.angles[2] = js ? -45.75 : -45;
+    e->v.origin[2] = -24;
+    assert(SV_WireLightStyles() == (js ? 64 : 256));
+
+    /* 25 bytes left: too little for the float baseline, fine for Raven. */
+    SZ_Init(&sv.signon, sv.signon_bufs[0], MAX_SIGNON_SIZE);
+    sv.signon.cursize = MAX_SIGNON_SIZE - 25;
+    SV_CreateBaseline();
+    assert(sv.num_signon_buffers == js);
+    int base_len = js ? 29 : 20;
+    memcpy(packet, sv.signon.data + sv.signon.cursize - base_len, base_len);
+    net_message.cursize = base_len;
+    CL_ParseServerMessage();
+    assert(got->baseline.origin[2] == -24);
+    assert(VectorCompare(got->baseline.angles, e->v.angles));
+
+    SZ_Init(&peer.message, peer.msgbuf, sizeof(peer.msgbuf));
+    SZ_Clear(&net_message);
+    e->v.fixangle = 1;
+    SV_WriteClientdataToMessage(&peer, e, &net_message);
+    MSG_BeginReading();
+    assert(MSG_ReadByte() == svc_setangle);
+    for (int i = 0; i < 3; i++) assert(H2_ReadAngle(cl_protocol) == e->v.angles[i]);
+    assert(MSG_ReadByte() == svc_clientdata);
+
+    /* Eligibility uses the full think interval, the wire byte only
+     * the remaining time at packet construction. */
+    sv.time = 20;
+    e->v.nextthink = sv.time;
+    next_interval = .25;
+    assert(SV_RunThink(e) && !e->sendinterval); /* no pose change or step */
+    e->v.nextthink = sv.time;
+    e->v.movetype = MOVETYPE_STEP;
+    assert(SV_RunThink(e) && e->sendinterval == js);
+    e->v.nextthink = sv.time;
+    next_interval = .1;
+    assert(SV_RunThink(e) && !e->sendinterval);
+    e->v.movetype = MOVETYPE_NONE;
+    advance_pose = 1;
+    e->v.nextthink = sv.time;
+    next_interval = .25;
+    assert(SV_RunThink(e) && e->sendinterval == js);
+    sv.time = cl.mtime[0] = 20.0625;
+    for (int i = 0; i < 3; i++) e->v.angles[i] += 45;
+    e->v.scale = 1.25;
+    e->v.abslight = .5;
+    alpha._float = .5;
+    /* reference(3), flags(3), entity(1), frame(1), angles, bit 20,
+     * scale(2), clear-edicts(2). Never admit a partial update. */
+    int size = 12 + (js ? 12 : 3) + (js || sv_protocol == 100);
+    for (int limit = size - 1; limit <= size; limit++) {
+        SZ_Init(&net_message, packet, limit);
+        SV_PrepareClientEntities(&peer, e, &net_message);
+        assert(net_message.cursize == (limit == size ? size : 5));
+    }
+    for (int skip = 1; skip >= 0; skip--) {
+        MSG_BeginReading();
+        assert(MSG_ReadByte() == svc_reference);
+        MSG_ReadByte(); MSG_ReadByte();
+        int bits = CL_ReadUpdateBits(MSG_ReadByte() & 127);
+        if (skip) CL_ParseUpdate2(bits); else CL_ParseUpdate(bits);
+        assert(MSG_ReadByte() == svc_clear_edicts && MSG_ReadByte() == 0);
+        assert(!msg_badread && msg_readcount == size);
+    }
+    assert(VectorCompare(got->angles, e->v.angles));
+    assert(got->scale == 125 && got->abslight == 127 && got->frame == 1);
+    assert(got->alpha == (sv_protocol == 100 ? 128 : 0));
+    assert(!!(got->lerpflags & LERP_FINISH) == js);
+    if (js) {
+        assert(fabs(got->lerpfinish - (sv.time + 48.0 / 255)) < 1e-7);
+        assert(fabs(R_DeadlineBlend(sv.time + 24.0 / 255, sv.time, got->lerpfinish) - .5) < 1e-6);
+        SZ_Init(&net_message, packet, sizeof(packet));
+        MSG_WriteByte(&net_message, 1);
+        MSG_WriteByte(&net_message, 0);
+        MSG_BeginReading();
+        CL_ParseUpdate(U_LERPFINISH);
+        assert(got->lerpfinish == sv.time && R_DeadlineBlend(sv.time, sv.time, got->lerpfinish) == 1);
+        MSG_BeginReading();
+        CL_ParseUpdate(0);
+        assert(!(got->lerpflags & LERP_FINISH));
+    }
+    puts("server packets aligned");
+}
+
 int main(int argc, char **argv) {
     int protocol = atoi(argv[2]);
-    if (!strcmp(argv[1], "move")) {
-        sv_protocol = protocol;
+    svs.js_protocol19 = atoi(argv[3]);
+    int js = svs.js_protocol19 && protocol == 19;
+    sv_protocol = protocol;
+    if (!strcmp(argv[1], "server")) {
+        cl_protocol = protocol;
+        server_packets(js);
+    } else if (!strcmp(argv[1], "send")) {
+        cl_protocol = protocol;
+        cl.mtime[0] = 1.25;
+        cl.reference_frame = cl.movemessages = 2;
+        cl.current_sequence = 3;
+        cl.viewangles[0] = js ? 45.25 : 45;
+        cl.viewangles[1] = js ? 90.5 : 90;
+        cl.viewangles[2] = js ? -45.75 : -45;
+        usercmd_t cmd = { .forwardmove = 320, .sidemove = -48, .upmove = 9, .lightlevel = 201 };
+        CL_SendMove(&cmd);
+    } else if (!strcmp(argv[1], "move")) {
         peer.active = true;
         peer.edict = &player;
         if (!SV_ReadClientMessage()) {
@@ -117,7 +279,9 @@ int main(int argc, char **argv) {
             return 19;
         }
         assert(peer.num_pings == 1 && peer.ping_times[0] == -1.25);
-        assert(player.v.v_angle[0] == 45 && player.v.v_angle[1] == 90 && player.v.v_angle[2] == -45);
+        assert(player.v.v_angle[0] == (js ? 45.25 : 45));
+        assert(player.v.v_angle[1] == (js ? 90.5 : 90));
+        assert(player.v.v_angle[2] == (js ? -45.75 : -45));
         assert(peer.cmd.forwardmove == 320 && peer.cmd.sidemove == -48 && peer.cmd.upmove == 9);
         assert(player.v.button0 && player.v.button2 && player.v.impulse == 17 && player.v.light_level == 201);
         printf("commands=%d frame=%d sequence=%d\n", commands, peer.last_frame, peer.last_sequence);
@@ -130,8 +294,14 @@ int main(int argc, char **argv) {
             assert(msg_readcount == net_message.cursize);
         }
         assert(cl_protocol == protocol && cl.mviewangles[0][2] == 3);
-        assert(e->baseline.origin[1] == -4 && e->baseline.angles[1] == 90);
-        assert(e->angles[0] == 45 && e->angles[1] == 45 && e->angles[2] == -45);
+        assert(e->baseline.origin[1] == -4 && e->baseline.angles[1] == (js ? 90.5 : 90));
+        assert(e->angles[0] == (js ? 45.25 : 45) && e->angles[1] == (js ? 45.125 : 45));
+        assert(e->angles[2] == (js ? -45.75 : -45));
+        assert(cl.viewangles[0] == (js ? 33.875 : 33.75));
+        assert(cl.viewangles[1] == (js ? 90.5 : 90));
+        assert(!!(e->lerpflags & LERP_FINISH) == (js && atoi(argv[4])));
+        if (e->lerpflags & LERP_FINISH)
+            assert(fabs(e->lerpfinish - (12.5 + 49.0 / 255)) < 1e-7);
         assert(e->scale == 120 && e->abslight == 87 && e->alpha == (protocol == 100 ? 88 : 0));
     }
     return 0;
@@ -148,29 +318,37 @@ def build(tmp):
     cl = (H2 / 'cl_parse.c').read_text()
     sv = (H2 / 'sv_user.c').read_text()
     dem = (H2 / 'cl_demo.c').read_text()
+    inp = (H2 / 'cl_input.c').read_text()
     parsers = '\n'.join([
         cut(cl, 'static const char *svc_strings', '/* Whether this stream'),
         cut(cl, 'static entity_t *CL_EntityNum', 'static void CL_ParseStartSoundPacket'),
         cut(cl, 'static int CL_ReadUpdateBits', 'static void CL_ParseClientdata'),
-        cut(cl, 'static void CL_DumpMessageContext', 'case svc_time:'),
+        cut(cl, 'static void CL_DumpMessageContext', 'case svc_clientdata:'),
+        cut(cl, 'case svc_setangle:', 'case svc_setview:'),
         cut(cl, 'case svc_version:', 'case svc_disconnect:'),
         cut(cl, 'case svc_print:', 'case svc_centerprint:'),
         cut(cl, 'case svc_spawnbaseline:', 'case svc_spawnstatic:'),
         '}}}',
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
         cut(sv, 'static qboolean SV_ValidMoveStream', 'void SV_RunClients'),
+        cut(inp, 'void CL_SendMove (const usercmd_t *cmd)', 'void CL_InitInput'),
     ])
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
-    # Just msg_io and its C buffer layout; discard the unused writers.
-    obj = tmp / 'msg.o'
-    subprocess.run(['rustc', '--edition=2021', '--crate-type=lib', '--emit=obj', '-O',
-                    '-Cpanic=abort', '-o', obj, '-'], input=b'mod sizebuf; mod msg_io;',
-                   cwd=ENGINE / 'rust/src', check=True)
+    rust = ENGINE / 'rust'
+    features = ('sizebuf', 'msg_io', 'world_trace', 'world_hull', 'world_link',
+                'link_ops', 'mathlib', 'world_move', 'sv_phys', 'sv_main_sound',
+                'sv_main_ents', 'sv_main_datagram', 'sv_main_connect')
+    cfg = [f'--cfg=feature=\"{feature}\"' for feature in features]
+    obj = tmp / 'libwire.a'
+    subprocess.run(['rustc', '--edition=2021', '--crate-type=staticlib', '-O',
+                    '-Cpanic=abort', *cfg, '-o', obj, rust / 'src/lib.rs'], check=True)
     exe = tmp / 'wire'
     subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu99', '-DWEBSOFT', '-Wno-unused',
                     '-I', H2, '-I', ENGINE / 'h2shared', '-I', ENGINE.parent / 'common',
-                    '-I', ENGINE / 'rust', c, obj, '-Wl,--gc-sections', '-o', exe], check=True)
+                    '-I', rust, '-ffunction-sections', '-fdata-sections', c,
+                    rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
+                    obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe
 
 
@@ -183,10 +361,11 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         exe = build(Path(tmp))
 
-        def check(name, mode, data, expected, protocol=19, reject=False):
+        def check(name, mode, data, expected, protocol=19, reject=False, js=False, deadline=False):
             if out and mode != 'live':
                 (out / (name + ('.dem' if mode == 'demo' else '.bin'))).write_bytes(data)
-            result = subprocess.run([exe, mode, str(protocol)], input=data, capture_output=True)
+            result = subprocess.run([exe, mode, str(protocol), str(int(js)), str(int(deadline))],
+                                    input=data, capture_output=True)
             assert result.returncode == (19 if reject else 0), (name, mode, result)
             if reject:
                 assert b'jsHexen2' in result.stderr and b'protocol 19' in result.stderr, result
@@ -198,12 +377,26 @@ def main():
         for mode in ('demo', 'live'):
             for p in PROTOCOLS:
                 check(f'control{p}', mode, demo(p), b'wire control reached', p)
+                if p != 19:
+                    check(f'control{p}', mode, demo(p), b'wire control reached', p, js=True)
+            check('js19', mode, demo(19, True, True, True), b'wire control reached', js=True, deadline=True)
+            check('js19plain', mode, demo(19, True, True), b'wire control reached', js=True)
+            check('raven_as_js', mode, demo(19), b'float angles', js=True, reject=True)
             check('js19', mode, demo(19, True, True, True), b'Illegible', reject=True)
             # Get past the baseline to exercise the entity guard independently.
             check('deadline19', mode, demo(19, False, True, True), b'bit 20', reject=True)
             check('angle19', mode, demo(19, False, True), b'Illegible', reject=True)
         for p in PROTOCOLS:
             check(f'control{p}', 'move', move(), b'commands=0 frame=2 sequence=3', p)
+            for opt in (0, 1):
+                subprocess.run([exe, 'server', str(p), str(opt)], check=True, stdout=subprocess.PIPE)
+                sent = subprocess.check_output([exe, 'send', str(p), str(opt)])
+                assert sent == move(bool(opt and p == 19)), (p, opt, sent)
+        check('js19', 'move', move(True), b'commands=0 frame=2 sequence=3', js=True)
+        check('js19chain', 'move', move(True) + b'\x04ping\0\x06\x07\x08',
+              b'commands=1 frame=7 sequence=8', js=True)
+        check('raven_as_js', 'move', move(), b'Expected float angles', js=True, reject=True)
+        check('short_float', 'move', move(True)[:-1], b'Invalid', js=True, reject=True)
         check('js19', 'move', move(True), b'incompatible', reject=True)
         # Low byte of forwardmove looks like clc_nop; then a bad command.
         check('js19nop', 'move', move(True, 257), b'incompatible', reject=True)
@@ -211,7 +404,7 @@ def main():
         check('chained19', 'move', move() + b'\x04ping\0\x06\x07\x08',
               b'commands=1 frame=7 sequence=8')
         check('truncated19', 'move', move() + b'\x04ping\0\x06\x07', b'Invalid', reject=True)
-    print('PASS protocol 19 demo and peer diagnostics; protocols 18-21/100 controls')
+    print('PASS Raven/jsHexen2 protocol 19 demos, moves, signon, deltas and deadlines; 18/20/21/100 controls')
 
 
 if __name__ == '__main__':

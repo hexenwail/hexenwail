@@ -2376,8 +2376,7 @@ R_AliasResolveLerp
 Ironwail-style pose-driven animation lerp.  Tracks currentpose and
 previouspose as actual pose indices and starts a new lerp whenever
 the pose changes — works for both single-pose-per-frame anims and
-multi-pose group cycles without needing a server-side LERP_FINISH
-protocol bit.
+multi-pose group cycles. Explicit wire deadlines apply only to single poses.
 
 Outputs:
   *out_pose1 -- previous pose index (blend from)
@@ -2459,6 +2458,8 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 	double stale_threshold = 2.0 * (double)e->lerptime;
 	if (stale_threshold < 0.1)
 		stale_threshold = 0.1;
+	if (numposes == 1 && (e->lerpflags & LERP_FINISH) && e->lerpfinish - e->lerpstart > stale_threshold)
+		stale_threshold = e->lerpfinish - e->lerpstart;
 	if ((e->lerpflags & (LERP_MUZZLE | LERP_RESETANIM2)) &&
 	    (!r_lerp_muzzle.integer || !r_lerpmodels.integer ||
 	     (e == &cl.viewent && !r_lerp_viewmodel.integer)))
@@ -2540,7 +2541,9 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 				: (e == &cl.viewent || r_lerp_complete.integer)
 					? e->lerptime * 0.5f
 					: e->lerptime;
-		float blend = (float)(cl.time - e->lerpstart) / effective_lerptime;
+		float blend = (numposes == 1 && (e->lerpflags & LERP_FINISH))
+				? R_DeadlineBlend (cl.time, e->lerpstart, e->lerpfinish)
+				: (float)(cl.time - e->lerpstart) / effective_lerptime;
 		if (blend < 0.0f) blend = 0.0f;
 		else if (blend > 1.0f) blend = 1.0f;
 

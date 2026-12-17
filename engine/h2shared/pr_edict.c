@@ -1311,6 +1311,7 @@ void ED_ClearEdict (edict_t *e)
 {
 	memset (&e->v, 0, progs->entityfields * 4);
 	#ifndef H2W
+	e->sendinterval = false;
 	memset (&e->baseline, 0, sizeof(e->baseline));
 	#endif
 	e->free = false;

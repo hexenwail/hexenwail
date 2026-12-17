@@ -585,9 +585,14 @@ function is missing, choose compatible [gamecode](#bundled-gamecode)
 rather than deleting the field. The original and existing slots are left
 alone. For multiplayer, start with the same number of client slots.
 
-jsHexen2's protocol-19 demos
-and servers also encode angles differently from Raven's protocol 19.
-Selecting `sv_protocol 19` doesn't convert those files or connections.
+For **jsHexen2 1.21 protocol 19** demos or servers, launch with
+`hexenwail -jsprotocol19 +playdemo name` or `hexenwail -jsprotocol19 +connect h2://address`.
+To host, use `h2ded -jsprotocol19 +map demo1` or start a listen server with
+the same switch. All peers must use the same dialect. The switch selects
+protocol 19 for hosting unless you specify another number. Only 19 changes:
+float angles and server interpolation deadlines replace Raven's framing.
+Restart without the switch for Raven 19 (`sv_protocol 19` alone). There is
+no automatic detection. Protocols 18, 20, 21, 100 and HexenWorld are unaffected.
 
 ## Multiplayer
 

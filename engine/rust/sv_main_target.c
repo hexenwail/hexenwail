@@ -58,7 +58,8 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 	svc_reference, svc_clear_edicts,
 	U_MOREBITS, U_ORIGIN1, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_NOLERP, U_FRAME,
 	U_SIGNAL, U_MODEL, U_CLEAR_ENT, U_LONGENTITY, U_MOREBITS2, U_SKIN,
-	U_EFFECTS, U_SCALE, U_COLORMAP, U_ALPHA
+	U_EFFECTS, U_SCALE, U_COLORMAP, U_ALPHA,
+	V(nextthink), offsetof (edict_t, sendinterval)
 };
 
 struct edict_s *SvMain_Edicts (void)		{ return sv.edicts; }
@@ -68,6 +69,7 @@ struct qmodel_s *SvMain_WorldModel (void)	{ return sv.worldmodel; }
 void *SvMain_States (void)			{ return sv.states; }
 struct client_s *SvMain_Clients (void)		{ return svs.clients; }
 int SvMain_Protocol (void)			{ return sv_protocol; }
+int SvMain_JSProtocol19 (int protocol)		{ return H2_JSProtocol19 (protocol); }
 int SvMain_UpdatePlayer (void)			{ return sv_update_player.integer; }
 int SvMain_UpdateMonsters (void)		{ return sv_update_monsters.integer; }
 int SvMain_UpdateMissiles (void)		{ return sv_update_missiles.integer; }
@@ -264,7 +266,6 @@ COMPILE_TIME_ASSERT(sv_main_spawn_qboolean, sizeof (qboolean) == sizeof (int));
 /* sv_main.c's file-scope state SV_SpawnServer reads; not static there for
  * this file's sake */
 extern	char		localmodels[MAX_MODELS][8];
-extern	qboolean	sv_protocol_userset;
 extern	cvar_t		max_edicts;
 #if SV_MAIN_SPAWN_CLIENT
 /* gl_screen.c's / screen.c's; no header declares it (sv_main.c had its own) */

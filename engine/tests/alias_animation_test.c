@@ -49,6 +49,13 @@ static void check_timing (void)
 	close_enough (pose (&e, 1.078125, 1, 0, 1), 0.5f);
 	r_lerp_fixed.integer = 1;
 	close_enough (pose (&e, 1.0875, 1, 0, 1), 0.5f);
+	/* A server deadline overrides both the 50 ms profile and midpoint
+	 * completion. The same pose returns to the local cadence without it. */
+	e.lerpflags |= LERP_FINISH;
+	e.lerpfinish = 1.1625;
+	close_enough (pose (&e, 1.0875, 1, 0, 1), 0.25f);
+	e.lerpflags &= ~LERP_FINISH;
+	close_enough (pose (&e, 1.0875, 1, 0, 1), 0.5f);
 	pose (&e, 1.115, 1, 1, 1);
 	/* An attack advances before the previous blend finishes. */
 	pose (&e, 1.125, 2, 1, 2);

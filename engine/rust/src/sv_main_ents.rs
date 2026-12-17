@@ -75,7 +75,8 @@
 
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
+use crate::sv_main_sound::{js_protocol19, write_angle};
 use crate::sizebuf::SizeBufC;
 use crate::world_hull::{cvt_c, facts};
 
@@ -219,6 +220,8 @@ pub struct SvMainEntsFacts {
     pub u_scale: c_int,
     pub u_colormap: c_int,
     pub u_alpha: c_int,
+    pub v_nextthink: usize,
+    pub edict_sendinterval: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table) and
@@ -264,6 +267,7 @@ extern "C" {
     fn SvMain_States() -> *mut ClientState2;
     fn SvMain_Clients() -> *mut u8;
     fn SvMain_Protocol() -> c_int;
+    fn SvMain_Time() -> f64;
     fn SvMain_UpdatePlayer() -> c_int;
     fn SvMain_UpdateMonsters() -> c_int;
     fn SvMain_UpdateMissiles() -> c_int;
@@ -427,7 +431,8 @@ unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
 
 /// SV_EntityUpdateSize: the exact size of the update the writer below emits
 /// for `bits`.  Kept in step with that write block.
-fn entity_update_size(f: &SvMainEntsFacts, bits: c_int) -> c_int {
+fn entity_update_size(f: &SvMainEntsFacts, bits: c_int, js: bool) -> c_int {
+    let angle_bytes = if js { 4 } else { 1 };
     let mut len = 1; // bits | U_SIGNAL
     if bits & f.u_morebits != 0 {
         len += 1;
@@ -444,13 +449,13 @@ fn entity_update_size(f: &SvMainEntsFacts, bits: c_int) -> c_int {
         (f.u_skin, 2), // skin + drawflags
         (f.u_effects, 1),
         (f.u_origin1, 2),
-        (f.u_angle1, 1),
+        (f.u_angle1, angle_bytes),
         (f.u_origin1 << 1, 2), // U_ORIGIN2
-        (f.u_angle2, 1),
+        (f.u_angle2, angle_bytes),
         (f.u_origin1 << 2, 2), // U_ORIGIN3
-        (f.u_angle3, 1),
+        (f.u_angle3, angle_bytes),
         (f.u_scale, 2), // scale + abslight
-        (f.u_alpha, 1),
+        (f.u_alpha, 1), // bit 20: either alpha or jsHexen2's deadline
     ];
     for (bit, n) in fields {
         if bits & bit != 0 {
@@ -552,6 +557,12 @@ unsafe fn st(frames: *mut ClientFrames, i: usize) -> *mut EntityState2 {
 pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u8, msg: *mut SizeBufC) {
     let f = ef();
     let w = facts();
+    let js = js_protocol19();
+    let now = if js { SvMain_Time() } else { 0.0 };
+    // jsHexen2 has a smaller reference-frame array. Its updates can
+    // also be nine bytes larger (three floats instead of three bytes).
+    let state_limit = if js { 150 } else { MAX_CLIENT_STATES as c_int };
+    let max_update = NETSORT_MAX_UPDATE + if js { 9 } else { 0 };
 
     let mut remove_list: [i16; MAX_CLIENT_STATES] = [0; MAX_CLIENT_STATES];
     let mut binbytes: [c_int; NETSORT_BINS as usize];
@@ -658,7 +669,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     // cannot overflow even if every edict sent its largest update.
     let mut netsort_cutoff: c_int = NETSORT_BINS;
     let mut measuring = SvMain_NetSort() != 0
-        && (*msg).cursize + SvMain_NumEdicts() * NETSORT_MAX_UPDATE + trailer_reserve_worst(f) > (*msg).maxsize;
+        && (*msg).cursize + SvMain_NumEdicts() * max_update + trailer_reserve_worst(f) > (*msg).maxsize;
 
     let mut num_to_remove: i16;
     let mut num_deferred: c_int;
@@ -681,7 +692,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
         // send over all entities (except the client) that touch the pvs
         let mut ent = next_edict(SvMain_Edicts());
         let mut e: c_int = 1;
-        while e < SvMain_NumEdicts() {
+        while bcount < state_limit && e < SvMain_NumEdicts() {
             // the loop's `e++, ent = NEXT_EDICT(ent)`, run on every
             // `continue` below as the C's for-loop runs it
             macro_rules! next {
@@ -913,9 +924,11 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 (*set_ent).abslight = abslight as u8;
             }
 
-            // Protocols 18-21 have no U_ALPHA; the reference frame carries
-            // alpha either way.
-            if SvMain_Protocol() >= protocol_hexenwail_1() {
+            // Bit 20 has two mutually exclusive layouts. The deadline is
+            // per update, not part of the reference frame's alpha state.
+            if js && *ent.add(f.edict_sendinterval).cast::<c_int>() != 0 {
+                bits |= f.u_alpha;
+            } else if SvMain_Protocol() >= protocol_hexenwail_1() {
                 let val = GetEdictFieldValue(ent, c"alpha".as_ptr());
                 let newalpha = if val.is_null() {
                     f.entalpha_default as u8
@@ -934,9 +947,6 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
             }
 
             if bits == 0 && found_in_list {
-                if bcount >= MAX_CLIENT_STATES as c_int {
-                    break;
-                }
                 next!();
             }
 
@@ -957,7 +967,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 bits |= f.u_morebits2;
             }
 
-            let bytes = entity_update_size(f, bits);
+            let bytes = entity_update_size(f, bits, js);
 
             // only worth the square roots when it can change the outcome
             let prio = if measuring || netsort_cutoff < NETSORT_BINS {
@@ -975,9 +985,6 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 // prio is always in [0, NETSORT_BINS) and this indexes
                 // safely (#471).
                 binbytes[prio as usize] += bytes;
-                if bcount >= MAX_CLIENT_STATES as c_int {
-                    break;
-                }
                 next!();
             }
 
@@ -1002,9 +1009,6 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 // no U_CLEAR_ENT went out
                 (*set_ent).flags &= !(f.ent_cleared as u8);
 
-                if bcount >= MAX_CLIENT_STATES as c_int {
-                    break;
-                }
                 next!();
             }
 
@@ -1045,35 +1049,38 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 MSG_WriteCoord(msg, origin[0]);
             }
             if bits & f.u_angle1 != 0 {
-                MSG_WriteAngle(msg, angles[0]);
+                write_angle(msg, angles[0], js);
             }
             if bits & (f.u_origin1 << 1) != 0 {
                 MSG_WriteCoord(msg, origin[1]);
             }
             if bits & f.u_angle2 != 0 {
-                MSG_WriteAngle(msg, angles[1]);
+                write_angle(msg, angles[1], js);
             }
             if bits & (f.u_origin1 << 2) != 0 {
                 MSG_WriteCoord(msg, origin[2]);
             }
             if bits & f.u_angle3 != 0 {
-                MSG_WriteAngle(msg, angles[2]);
+                write_angle(msg, angles[2], js);
+            }
+            if js && bits & f.u_alpha != 0 {
+                // Round the remaining server time, saturating rather than
+                // wrapping an expired or rescheduled think around a byte.
+                let remaining = vf(ent, f.v_nextthink) as f64 - now;
+                MSG_WriteByte(msg, (remaining * 255.0 + 0.5) as u8 as c_int);
             }
             if bits & f.u_scale != 0 {
                 // scale and abslight
                 MSG_WriteByte(msg, cvt_c_f64(vf(ent, f.v_scale) as f64 * 100.0) & 255);
                 MSG_WriteByte(msg, cvt_c_f64(vf(ent, f.v_abslight) as f64 * 255.0) & 255);
             }
-            if bits & f.u_alpha != 0 {
+            if !js && bits & f.u_alpha != 0 {
                 MSG_WriteByte(msg, (*set_ent).alpha as c_int);
             }
 
             // resync rather than add
             cursize = (*msg).cursize;
 
-            if bcount >= MAX_CLIENT_STATES as c_int {
-                break;
-            }
             next!();
         }
 

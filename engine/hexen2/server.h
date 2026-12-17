@@ -29,6 +29,7 @@ typedef struct
 	struct client_s	*clients;		// [maxclients]
 	int			serverflags;	// episode completion information
 	qboolean	changelevel_issued;	// cleared when at SV_SpawnServer
+	qboolean	js_protocol19;		// -jsprotocol19, fixed for this process
 } server_static_t;
 
 //=============================================================================
@@ -151,6 +152,7 @@ typedef struct
 	 * QC can still write to MSG_INIT after the map has spawned. */
 	sizebuf_t	signon;
 	int		num_signon_buffers;
+	int		num_static_entities;	// enforce jsHexen2's signon limit
 	int		signon_size[MAX_SIGNON_BUFFERS];
 	byte		signon_bufs[MAX_SIGNON_BUFFERS][MAX_SIGNON_SIZE];
 	ex_item_t	*ex_items;
@@ -373,6 +375,7 @@ extern	qboolean	sv_datagram_dropped;	// this frame's broadcast datagram was aban
 extern	server_t	sv;		// local server
 
 extern	int		sv_protocol;	// protocol version to use
+extern	qboolean	sv_protocol_userset;
 
 extern	client_t	*host_client;
 

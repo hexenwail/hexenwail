@@ -76,6 +76,7 @@ int	real_COM_CheckParm (const char *parm);
 /* ---- the engine state both sides read and write --------------------------- */
 
 server_t	sv;
+server_static_t	svs;
 int		sv_protocol;
 qboolean	sv_protocol_userset;
 int		sv_kingofhill;
