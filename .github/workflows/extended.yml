@@ -132,7 +132,7 @@ jobs:
       - name: Softemu sweep palette tools
         run: python3 tools/test_softemu_palette.py
 
-      - name: AppImage AppRun
+      - name: AppImage and Flatpak launcher data selection
         run: python3 tools/test_appimage_apprun.py
 
       - name: Demo rewind

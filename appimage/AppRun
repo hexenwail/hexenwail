@@ -4,7 +4,7 @@
 # The engine takes its basedir from the directory its executable is in, which
 # inside an AppImage is a read-only mount that holds no game data.  So:
 #
-#   1. game data beside the .AppImage file (data1/pak0.pak there) -> that
+#   1. game data beside the .AppImage file (original or repacked) -> that
 #      directory is the basedir, exactly as the Linux zip is used: drop the
 #      file into your Hexen II folder and run it;
 #   2. otherwise the engine's user directory, ~/.hexen2, which it searches for
@@ -32,13 +32,20 @@ for a in "$@"; do
 	esac
 done
 
+# Look for the base archive written by tools/pak2pk3.py, not just any
+# *.pk3: an add-on alone must not take precedence over a home install.
+# The engine verifies the contents of both formats.
+has_base () {
+	[ -f "$1/data1/pak0.pak" ] || [ -f "$1/data1/000-pak0.pk3" ]
+}
+
 BESIDE=""
 [ -n "$APPIMAGE" ] && BESIDE=$(dirname "$APPIMAGE")
-if [ -n "$BESIDE" ] && [ -f "$BESIDE/data1/pak0.pak" ]; then
+if [ -n "$BESIDE" ] && has_base "$BESIDE"; then
 	exec "$BIN" -basedir "$BESIDE" "$@"
 fi
 
-if [ ! -f "$USERDATA/data1/pak0.pak" ]; then
+if ! has_base "$USERDATA"; then
 	msg="Hexen II game data was not found.
 
 If you own Hexen II, put this AppImage in your Hexen II folder (the one

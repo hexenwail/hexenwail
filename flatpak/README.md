@@ -42,6 +42,8 @@ Copy the **contents** of your retail Hexen II `data1` folder to
 `~/.var/app/io.github.hexenwail.hexenwail/.hexen2/data1/`. Keep the loose
 files (`PROGS.DAT`, `PROGS2.DAT`, `Hexen.rc`, `Strings.txt`) alongside
 `pak0.pak` and `pak1.pak`. The paks alone cannot start a map.
+If you converted the archives with `tools/pak2pk3.py`, keep the generated
+names (`000-pak0.pk3`, `000-pak1.pk3`) in that same directory.
 
 For Portal of Praevus, copy the entire `portals` folder to
 `~/.var/app/io.github.hexenwail.hexenwail/.hexen2/` alongside `data1`.
