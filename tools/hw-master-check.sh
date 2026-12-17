@@ -4,9 +4,9 @@
 #
 # Usage: hw-master-check.sh BASEDIR [OUTDIR]
 #
-#   BASEDIR  a Hexen II install with retail data1/pak0.pak + pak1.pak and
-#            hw/pak4.pak.  hwsv refuses the demo data, so this cannot run in
-#            CI, which carries no game data; it is a local harness.
+#   BASEDIR  retail Hexen II and HexenWorld archives under data1/ and hw/
+#            (PAK or PK3).  hwsv refuses the demo data, so this cannot run
+#            in CI, which carries no game data; it is a local harness.
 #   OUTDIR   where the logs go (default: a fresh mktemp dir, printed).
 #
 # Starts hwmaster and two hwsv instances on one box, each server pointed at the
@@ -38,18 +38,20 @@ if [ $# -lt 1 ] || [ $# -gt 2 ]; then
 	sed -n '2,/^# SPDX/p' "$0" >&2
 	exit 2
 fi
+repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/scripts/lib/hw-data.sh"
+hw_require_data "$1" || exit 2
 basedir=$(readlink -f "$1")
 out=${2:-$(mktemp -d)}
 mkdir -p "$out"
 out=$(readlink -f "$out")
 
-for f in data1/pak0.pak data1/pak1.pak hw/pak4.pak; do
-	[ -f "$basedir/$f" ] || { echo "error: $basedir/$f not found (retail HexenWorld data needed)" >&2; exit 2; }
-done
 command -v script >/dev/null || { echo "error: script(1) is required" >&2; exit 2; }
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
 engine=${ENGINE:-$(nix build "$repo#hwsv-bundled" --no-link --print-out-paths)/bin/hwsv}
+# The nix-built tools die on this box's exported LD_LIBRARY_PATH.
+unset LD_LIBRARY_PATH
+hw_probe "$engine" "$basedir" || exit 2
 utils=${UTILS:-$(nix build "$repo#utils" --no-link --print-out-paths)}
 for t in hwmaster hwmquery hwrcon; do
 	[ -x "$utils/bin/$t" ] || { echo "error: $utils/bin/$t missing" >&2; exit 2; }
@@ -70,15 +72,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The nix-built tools die on this box's exported LD_LIBRARY_PATH.
-unset LD_LIBRARY_PATH
-
 "$utils/bin/hwmaster" -port "$master_port" </dev/null >"$out/master.log" 2>&1 &
 pids+=($!)
 
 for p in "$port_a" "$port_b"; do
-	timeout -k 3 120 script -qec "$engine -basedir $basedir -userdir $out/ud$p -port $p \
-+rcon_password $password +setmaster 127.0.0.1:$master_port +map demo1" /dev/null \
+	cmd=$(printf '%q ' "$engine" -basedir "$basedir" -userdir "$out/ud$p" -port "$p" \
+		+rcon_password "$password" +setmaster "127.0.0.1:$master_port" +map demo1)
+	SHELL=$(command -v bash) timeout -k 3 120 script -qec "$cmd" /dev/null \
 		</dev/null >"$out/sv$p.log" 2>&1 &
 	pids+=($!)
 done

@@ -42,55 +42,22 @@ tools/softemu-diff.sh drives all three; tools/test_softemu_palette.py is its gat
 """
 from pathlib import Path
 import re
-import struct
 import sys
-import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from gamefile import archive_member
 
 LMP = "gfx/palette.lmp"
 # The entries the LUTs may emit: 255 is skipped by both builders.
 EMITTED = 255
 
 
-def pak_entry(pak, want):
-    """The bytes of `want` in a PACK file, or None."""
-    with open(pak, "rb") as f:
-        head = f.read(12)
-        if len(head) != 12 or head[:4] != b"PACK":
-            return None
-        dirofs, dirlen = struct.unpack("<ii", head[4:])
-        f.seek(dirofs)
-        d = f.read(dirlen)
-        for i in range(0, len(d) - 63, 64):
-            name = d[i:i + 56].split(b"\0", 1)[0].decode("latin-1").lower()
-            if name == want:
-                pos, size = struct.unpack("<ii", d[i + 56:i + 64])
-                f.seek(pos)
-                return f.read(size)
-    return None
-
-
 def palette(game):
     game = Path(game)
     loose = game / LMP
-    if loose.is_file():
-        data = loose.read_bytes()
-    else:
-        data = None
-        for z in sorted((p for p in game.iterdir() if p.name.lower().endswith(".pk3")),
-                        key=lambda p: p.name.lower(), reverse=True):
-            with zipfile.ZipFile(z) as zf:
-                names = [n for n in zf.namelist() if n.lower() == LMP]
-                if names:
-                    data = zf.read(names[0])
-                    break
-        paks = [] if data is not None else sorted((p for p in game.iterdir() if re.fullmatch(r"pak\d\.pak", p.name)),
-                      key=lambda p: int(re.sub(r"\D", "", p.name)), reverse=True)
-        for p in paks:
-            data = pak_entry(p, LMP)
-            if data is not None:
-                break
-        if data is None:
-            raise SystemExit("softemu-palette: no %s in %s or its paks" % (LMP, game))
+    data = loose.read_bytes() if loose.is_file() else archive_member(game, LMP)
+    if data is None:
+        raise SystemExit("softemu-palette: no %s in %s or its paks" % (LMP, game))
     if len(data) < 768:
         raise SystemExit("softemu-palette: %s is %d bytes, want 768" % (LMP, len(data)))
     return [tuple(data[i * 3:i * 3 + 3]) for i in range(256)]

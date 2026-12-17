@@ -7,12 +7,15 @@ set -Eeuo pipefail
 
 h2=$(realpath -e "${1:-result-h2ded/bin/h2ded}")
 hw=$(realpath -e "${2:-result-hwsv/bin/hwsv}")
-data=$(realpath -e "${3:-$HOME/hexen2}")
+. "$(dirname "$0")/../scripts/lib/hw-data.sh"
+data=${3-$HOME/hexen2}
+hw_require_data "$data" || exit 2
+data=$(realpath -e "$data")
 # HOME alone does not redirect getpwuid(). Overlay the account's actual home
 # inside bubblewrap; nothing else on the host, including the paks, is writable.
 home=$(getent passwd "$(id -u)" | cut -d: -f6)
-[[ $home == /* && $home != / && -x $h2 && -x $hw && -f $data/hw/pak4.pak ]] || {
-    echo 'Need a passwd home, both binaries and retail HexenWorld data' >&2; exit 2;
+[[ $home == /* && $home != / && -x $h2 && -x $hw ]] || {
+    echo 'Need a passwd home and both binaries' >&2; exit 2;
 }
 work=$(mktemp -d /tmp/userdir-check.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT

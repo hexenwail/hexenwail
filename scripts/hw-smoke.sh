@@ -27,7 +27,7 @@
 #      actionable maps/siege.bsp error.
 #   6. Mod + download: a second hwsv runs a throwaway mod gamedir holding a
 #      LOOSE map (hwsv refuses to send maps that live in a pak), extracted from
-#      hw/pak4.pak under a name no install has.  A client with a fresh userdir
+#      the hw/ archives under a name no install has. A client with a fresh userdir
 #      must download it, mount hw beneath the mod (no hw asset is downloaded,
 #      no "can't find sound/misc/talk.wav"), and complete signon.  A second
 #      client launched with "-game <mod>" -- which names the mod before any
@@ -38,9 +38,9 @@
 #      message instead of signing on with no world, and must not freeze.
 #
 # Requires:
-#   - Hexen II data1 (pak0/pak1) under --basedir for phase 0; without it the
-#     script prints SKIP and exits 77.
-#   - A HexenWorld gamedir (hw/pak4.pak, hw/hwprogs.dat) for phases 1-7.
+#   - Hexen II data1/ archives (PAK or PK3) under --basedir for phase 0;
+#     without them the script prints SKIP and exits 77.
+#   - HexenWorld archives under hw/ and gamecode for phases 1-7.
 #     Registered data cannot ship in CI, so this runs on machines/installs
 #     where it exists; CI keeps its data-less hwsv boot smoke.  Without it,
 #     phase 0 still runs and the script exits 77 (skip) if phase 0 passed.
@@ -52,8 +52,8 @@
 #     gl context: ... EGL_BAD_ALLOC" and phases 2-4 all fail.  --offscreen is
 #     fine for phase 0 and, with --skip-base, for phases 6-7, which never run
 #     two clients at the same time.
-#   - Python 3 for the false-H2-accept UDP fixture.
-#   - coreutils od/dd (the pak reader), util-linux script (the server pty).
+#   - Python 3 for the false-H2-accept UDP fixture and map extraction,
+#     util-linux script for the server pty.
 #
 # Usage:
 #   hw-smoke.sh --basedir DIR [--client BIN] [--server BIN] [--xvfb BIN]
@@ -108,13 +108,15 @@ done
 [ -n "$MOD_SOURCE_MAP" ] || MOD_SOURCE_MAP="$MAP"
 
 [ -n "$BASEDIR" ] || { echo "hw-smoke: --basedir is required" >&2; usage >&2; exit 2; }
-if [ ! -d "$BASEDIR/data1" ]; then
-	echo "hw-smoke: SKIP: no Hexen II data under $BASEDIR (need data1/)."
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib/hw-data.sh" || exit 2
+if ! hw_has_archive "$BASEDIR/data1"; then
+	echo "hw-smoke: SKIP: no Hexen II archives under $BASEDIR/data1."
 	exit 77
 fi
 BASEDIR=$(cd "$BASEDIR" && pwd)
 HW_DATA=0
-[ -f "$BASEDIR/hw/pak4.pak" ] && HW_DATA=1
+hw_has_archive "$BASEDIR/hw" && HW_DATA=1
 if [ "$HW_DATA" -eq 1 ] && [ -e "$BASEDIR/$MOD" ]; then
 	echo "hw-smoke: $BASEDIR/$MOD exists; the download test needs a client without it" >&2
 	exit 2
@@ -126,10 +128,13 @@ command -v "$XVFB" >/dev/null 2>&1 || XVFB="${XVFB:-Xvfb}"
 
 NEED="$CLIENT"
 [ "$OFFSCREEN" -eq 1 ] || NEED="$NEED $XVFB"
-[ "$HW_DATA" -eq 1 ] && NEED="$NEED $SERVER od dd script"
+[ "$HW_DATA" -eq 1 ] && NEED="$NEED $SERVER python3 script"
 for bin in $NEED; do
 	command -v "$bin" >/dev/null 2>&1 || { echo "hw-smoke: cannot find $bin" >&2; exit 2; }
 done
+if [ "$HW_DATA" -eq 1 ]; then
+	hw_probe "$SERVER" "$BASEDIR" || exit 1
+fi
 
 WORK=$(mktemp -d /tmp/hw-smoke.XXXXXX)
 SLOG="$WORK/server.log"
@@ -180,12 +185,15 @@ launch_client() {
 	LAST_PID=$!
 }
 
-# --- wait_for FILE GREPEXPR [maxseconds] : polls until grep finds a line ---
+# --- wait_for FILE GREPEXPR [maxseconds [pid]] : stop early if the process exits ---
 wait_for() {
 	local file="$1" expr="$2" max="${3:-$MAX_WAIT}" waited=0
 	while [ "$waited" -lt "$max" ]; do
 		if [ -f "$file" ] && grep -qE "$expr" "$file" 2>/dev/null; then
 			return 0
+		fi
+		if [ -n "${4:-}" ] && ! kill -0 "$4" 2>/dev/null; then
+			return 1
 		fi
 		sleep 1
 		waited=$((waited + 1))
@@ -217,33 +225,6 @@ absent() {
 	grep -qE "$2" "$1" 2>/dev/null && fail "$3"
 }
 
-# --- pak_extract PAK MEMBER OUT : copy one member out of a Quake/Hexen II pak ---
-# Layout: "PACK", int32 dirofs, int32 dirlen; dirlen/64 entries of
-# name[56] int32 filepos int32 filelen, all little-endian.  od reads host
-# order, which is what every box this runs on (x86, arm64) uses.
-pak_extract() {
-	local pak="$1" want="$2" out="$3" dirofs dirlen count i name ofs len
-	local dir="$WORK/pakdir.bin"
-
-	[ "$(head -c 4 "$pak")" = "PACK" ] || { say "$pak is not a pak"; return 1; }
-	read -r dirofs dirlen < <(od -An -v -t u4 -j 4 -N 8 "$pak")
-	count=$((dirlen / 64))
-	dd if="$pak" of="$dir" iflag=skip_bytes,count_bytes skip="$dirofs" \
-		count="$dirlen" bs=65536 2>/dev/null || return 1
-	for ((i = 0; i < count; i++)); do
-		name=$(dd if="$dir" bs=64 skip="$i" count=1 2>/dev/null | head -c 56 | tr -d '\000')
-		[ "$name" = "$want" ] || continue
-		read -r ofs len < <(od -An -v -t u4 -j $((i * 64 + 56)) -N 8 "$dir")
-		mkdir -p "$(dirname "$out")"
-		dd if="$pak" of="$out" iflag=skip_bytes,count_bytes skip="$ofs" \
-			count="$len" bs=65536 2>/dev/null || return 1
-		[ "$(stat -c %s "$out")" = "$len" ] || { say "short extract of $want"; return 1; }
-		return 0
-	done
-	say "$want not found in $pak"
-	return 1
-}
-
 say "workdir: $WORK"
 say "client : $CLIENT"
 [ "$HW_DATA" -eq 1 ] && say "server : $SERVER"
@@ -265,7 +246,7 @@ fi
 launch_client "$PLOG" -basedir "$BASEDIR" -userdir "$WORK/user-deadport" -nolan \
 	-hwport 27005 +developer 1 +connect "hw://127.0.0.1:$DEAD_PORT" +disconnect
 CP_PID=$LAST_PID
-if ! wait_for "$PLOG" 'Connecting to HexenWorld server' 60; then
+if ! wait_for "$PLOG" 'Connecting to HexenWorld server' 60 "$CP_PID"; then
 	fail "dead-port client never attempted the HexenWorld connect"
 else
 	sleep 32	# the plaque's timeout is 25 seconds after it was raised
@@ -278,11 +259,11 @@ kill "$CP_PID" 2>/dev/null; wait "$CP_PID" 2>/dev/null; CP_PID=""
 if [ "$HW_DATA" -eq 0 ]; then
 	if [ "$FAILURES" -eq 0 ]; then
 		say "PASS: phase 0 (plaque on abandoned connect)."
-		say "SKIP: phases 1-6 need HexenWorld data ($BASEDIR/hw/pak4.pak)."
+		say "SKIP: phases 1-7 need HexenWorld archives ($BASEDIR/hw/)."
 		exit 77
 	fi
 	say "FAILED: $FAILURES assertion(s)."
-	say "$(basename "$PLOG") tail:"; tail -12 "$PLOG"
+	say "$(basename "$PLOG") tail:"; tail -40 "$PLOG"
 	exit 1
 fi
 
@@ -294,7 +275,9 @@ exec 3<>"$FIFO"		# keep a writer open so the reader never sees EOF
 script -qefc "$SERVER -basedir $BASEDIR -userdir $WORK/user-server -game hw +map $MAP" "$SLOG" < "$FIFO" >/dev/null 2>&1 &
 SRV_PID=$!
 
-wait_for "$SLOG" 'Building PHS' || { tail -40 "$SLOG"; fail "server did not reach map spawn"; }
+wait_for "$SLOG" 'Building PHS' "$MAX_WAIT" "$SRV_PID" || {
+	tail -40 "$SLOG"; fail "server did not reach map spawn"; exit 1
+}
 
 # A valid H2 control reply is only a provisional protocol match. Reproduce the
 # field failure by accepting on H2's default port without ever sending signon.
@@ -409,7 +392,9 @@ if [ -d "$BASEDIR/siege" ] && [ -f "$BASEDIR/siege/maps/siege.bsp" ]; then
 		"$WORK/server-siege.log" < "$SFIFO" >/dev/null 2>&1 &
 	SIEGE_PID=$!
 
-	wait_for "$WORK/server-siege.log" 'Building PHS' || fail "siege server did not spawn its map"
+	wait_for "$WORK/server-siege.log" 'Building PHS' "$MAX_WAIT" "$SIEGE_PID" || {
+		tail -40 "$WORK/server-siege.log"; fail "siege server did not spawn its map"; exit 1
+	}
 
 	launch_client "$SIEGELOG" -basedir "$BASEDIR" -userdir "$WORK/user-siege" \
 		-nolan -hwport 27004 +developer 2 +connect "127.0.0.1:27003"
@@ -473,10 +458,19 @@ mkdir -p "$SRVBASE/$MOD/maps" "$WORK/srvuser"
 ln -s "$BASEDIR/data1" "$SRVBASE/data1"
 ln -s "$BASEDIR/hw" "$SRVBASE/hw"
 [ -d "$BASEDIR/portals" ] && ln -s "$BASEDIR/portals" "$SRVBASE/portals"
+# A bundle only supplies gamecode for its named gamedirs, not our throwaway
+# mod. Put its base HW fallback below hw/ so installed loose or packed
+# hwprogs.dat still wins, even on a PK3-only install.
+server_bin=$(readlink -f "$(command -v "$SERVER")")
+bundled="${server_bin%/*}/../share/hexenwail/hw/hwprogs.dat"
+if [ -f "$bundled" ]; then
+	mkdir -p "$WORK/srvuser/data1"
+	ln -s "$bundled" "$WORK/srvuser/data1/hwprogs.dat"
+fi
 MAPFILE="$SRVBASE/$MOD/maps/$MODMAP.bsp"
 
-if ! pak_extract "$BASEDIR/hw/pak4.pak" "maps/$MOD_SOURCE_MAP.bsp" "$MAPFILE"; then
-	fail "could not extract maps/$MOD_SOURCE_MAP.bsp from hw/pak4.pak for the download test"
+if ! python3 "$HERE/gamefile.py" "$BASEDIR/hw" "maps/$MOD_SOURCE_MAP.bsp" "$MAPFILE"; then
+	fail "could not extract maps/$MOD_SOURCE_MAP.bsp from $BASEDIR/hw for the download test"
 else
 	say "mod map: $MAPFILE ($(stat -c %s "$MAPFILE") bytes)"
 
@@ -486,7 +480,7 @@ else
 		"$MSLOG" < "$MFIFO" >/dev/null 2>&1 &
 	MSRV_PID=$!
 
-	if ! wait_for "$MSLOG" 'Building PHS'; then
+	if ! wait_for "$MSLOG" 'Building PHS' "$MAX_WAIT" "$MSRV_PID"; then
 		tail -40 "$MSLOG"
 		fail "mod server did not reach map spawn"
 	else
