@@ -187,7 +187,7 @@ static void SV_Soundlist_f (void)
 	}
 
 	MSG_WriteByte (&host_client->netchan.message, svc_soundlist);
-	/* A full co-op precache has no trailing NULL. */
+	/* A full precache has no trailing NULL. */
 	for (i = 1; i < MAX_SOUNDS && sv.sound_precache[i]; i++)
 		MSG_WriteString (&host_client->netchan.message, sv.sound_precache[i]);
 	MSG_WriteByte (&host_client->netchan.message, 0);

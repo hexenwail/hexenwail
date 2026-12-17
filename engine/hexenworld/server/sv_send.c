@@ -466,9 +466,8 @@ void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume
 
 	if (sound_num == MAX_SOUNDS || !sv.sound_precache[sound_num])
 	{
-		/* A full co-op list was already reported at map load. Don't
-		 * repeat the warning on every animation frame. */
-		if (sound_num == MAX_SOUNDS && coop.integer)
+		/* Don't repeat the map-load warning on every animation frame. */
+		if (sv.sound_overflow)
 			Con_DPrintf ("%s: %s not precached\n", __thisfunc__, sample);
 		else
 			Con_Printf ("%s: %s not precached\n", __thisfunc__, sample);

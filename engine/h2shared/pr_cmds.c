@@ -2558,17 +2558,14 @@ static void PF_precache_sound (void)
 			return;
 	}
 #ifdef H2W
-	/* Campaign maps (including demo2) can exceed HW's byte-sized sound
-	 * indices in co-op. Keep every assigned index stable. As with other
-	 * unprecached sounds, the playback paths will skip the excess. */
-	if (coop.integer)
+	/* Campaign maps can exceed HW's byte-sized sound indices with or
+	 * without co-op. Keep assigned indices stable; omit excess sounds. */
+	if (!deathmatch.integer)
 	{
-		static int	warned_spawncount = -1;
-
-		if (warned_spawncount != svs.spawncount)
+		if (!sv.sound_overflow)
 		{
-			warned_spawncount = svs.spawncount;
-			Con_Printf ("Co-op sound limit (%d) reached; additional sounds will be silent\n",
+			sv.sound_overflow = true;
+			Con_Printf ("Campaign sound limit (%d) reached; additional sounds will be silent\n",
 						MAX_SOUNDS - 1);
 		}
 		Con_DPrintf ("%s: omitting %s\n", __thisfunc__, s);
