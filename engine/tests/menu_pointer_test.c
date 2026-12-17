@@ -281,6 +281,12 @@ static void TestMenuFit (void)
 	CHECK(MenuCanvas_Scale(320, 200, 8) == 1, "native minimum");
 	CHECK(MenuCanvas_MainTop(200, 1) == 0, "no margin at 320x200");
 	CHECK(MenuCanvas_MainTop(1080, 3) == 80, "centre the 200-unit composition");
+
+	CHECK(MenuCanvas_OptionsFirst(240, 27) + 8*27 == 240, "Rendering search fits at 320x240");
+	CHECK(MenuCanvas_OptionsFirst(300, 27) + 8*27 == 300, "Rendering search fits at 400x300");
+	CHECK(MenuCanvas_OptionsFirst(240, 19) >= 80, "Misc rows clear the heading");
+	CHECK(MenuCanvas_OptionsFirst(240, 26) >= 20, "Game heading fits above the rows");
+	CHECK(MenuCanvas_OptionsFirst(480, 27) == 92, "larger modes keep the usual origin");
 }
 
 /* Where GL_SetCanvas puts the centre of canvas unit (cx, cy) on screen. */

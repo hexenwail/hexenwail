@@ -194,8 +194,8 @@ def cmake_files(engine, block):
     return files
 
 
-def build_files(engine):
-    cmake = (engine / "CMakeLists.txt").read_text()
+def renderer_files(engine, cmake):
+    """CMake renderer sets, including the platform-specific video backends."""
     lists = {}
     for name in ("SOFT_RENDERER_SOURCES", "GL_RENDERER_SOURCES"):
         block = re.search(r"set\(%s(.*?)\n\)" % name, cmake, re.S)
@@ -211,6 +211,11 @@ def build_files(engine):
     missing = ADAPTERS - {p.name for p in soft_r}
     if missing:
         sys.exit("FAIL: the software build's source lists no longer name %s" % ", ".join(sorted(missing)))
+    return soft_r, gl_r
+
+
+def build_files(engine):
+    soft_r, gl_r = renderer_files(engine, (engine / "CMakeLists.txt").read_text())
     every = {p for p in set((engine / "hexen2").glob("*.c")) | set((engine / "h2shared").glob("*.c"))
              if p.name not in SERVER_ONLY and str(p.relative_to(engine)) not in NOT_WEB}
     renderer_owned = (soft_r | gl_r) - (soft_r & gl_r)

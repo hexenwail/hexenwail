@@ -347,6 +347,12 @@ qboolean CO_CompileFile (const char *fileText, const char *fileName)
 	return (pr_error_count == 0);
 }
 
+static void CheckRegisters (int words)
+{
+	if (words > MAX_REGS - numpr_globals)
+		COM_Error("too many global registers (maximum %d)", MAX_REGS);
+}
+
 //==========================================================================
 //
 // CO_GenCode
@@ -360,6 +366,8 @@ def_t *CO_GenCode (opcode_t *op, def_t *var_a, def_t *var_b)
 	dstatement_t	*statement;
 	def_t	*var_c;
 
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error("%s: MAX_STATEMENTS", __thisfunc__);
 	statement = &statements[numstatements];
 	numstatements++;
 
@@ -414,6 +422,8 @@ void CO_GenCodeDirect (opcode_t *op, def_t *var_a, def_t *var_b, def_t *var_c)
 {
 	dstatement_t	*statement;
 
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error("%s: MAX_STATEMENTS", __thisfunc__);
 	statement = &statements[numstatements];
 	numstatements++;
 
@@ -452,6 +462,7 @@ def_t *CO_NewTemp (type_t *type)
 
 static void RecordTemp (int ofs, int size)
 {
+	CheckRegisters(size);
 	if (NumTemps >= MAX_REGS)
 	{
 		COM_Error("%s: too many temporaries", __thisfunc__);
@@ -1523,6 +1534,7 @@ static def_t *FindImmediate (void)
 	cn->scope = NULL; // Always share immediates
 
 	// Copy the immediate to the global area
+	CheckRegisters(type_size[pr_immediate_type->type]);
 	cn->ofs = numpr_globals;
 	pr_global_defs[cn->ofs] = cn;
 	numpr_globals += type_size[pr_immediate_type->type];
@@ -1779,6 +1791,7 @@ static function_t *ParseImmediateStatements (type_t *type)
 			// later parameter read the argument before its own, and the
 			// last copy landed on whatever global came next, such as the
 			// next function's.
+			CheckRegisters(parmSizes[numParms - 1]);
 			f->parm_ofs[i] = numpr_globals;
 			numpr_globals += parmSizes[numParms - 1];
 		}
@@ -2002,6 +2015,7 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 
 	def->scope = scope;
 
+	CheckRegisters(type_size[type->type]);
 	def->ofs = numpr_globals;
 	pr_global_defs[numpr_globals] = def;
 
@@ -2123,6 +2137,8 @@ void CO_ParseDefs (void)
 				offset = def->ofs;
 				do
 				{
+					if (i >= elementCount)
+						PR_ParseError("element count mismatch in array initialization");
 					if (pr_token_type != tt_immediate)
 					{
 						PR_ParseError("immediate type required for %s", name);
@@ -2202,12 +2218,13 @@ static def_t *GetArrayDef (const char *name, type_t *type, int *elementCount)
 
 	// Precede the array register storage with the element count
 	// for run-time boundary checking.
+	regCount = count*type_size[type->type];
+	CheckRegisters(1 + regCount);
 	G_INT(numpr_globals) = count-1;
 	numpr_globals++;
 
 	def->ofs = numpr_globals;
 
-	regCount = count*type_size[type->type];
 	do
 	{
 		pr_global_defs[numpr_globals] = def;
@@ -2233,6 +2250,7 @@ static def_t *GetFieldArrayDef (const char *name, type_t *type, int *elementCoun
 
 	def = NewVarDef(name, type);
 
+	CheckRegisters(1);
 	def->ofs = numpr_globals;
 	pr_global_defs[numpr_globals] = def;
 	G_INT(numpr_globals) = pr.size_fields;
@@ -2428,6 +2446,8 @@ static void ParseFunctionDef (def_t *def, type_t *type)
 	pr_scope = def;
 	f = ParseImmediateStatements(type);
 	pr_scope = NULL;
+	if (numfunctions >= MAX_FUNCTIONS)
+		COM_Error("too many functions (maximum %d)", MAX_FUNCTIONS - 1);
 	def->initialized = 1;
 	G_FUNCTION(def->ofs) = numfunctions;
 	f->def = def;
@@ -2463,14 +2483,10 @@ static void ParseFunctionDef (def_t *def, type_t *type)
 
 static void ParseCStyleFunctionDef (const char *funcName, type_t *type)
 {
-	int		i;
 	const char	*name = "???";	// FIXME: init to "???", silence compiler
 	type_t	newType;
 	type_t	*funcType;
 	def_t	*def;
-	function_t	*f;
-	dfunction_t	*df;
-	int	locals_start;
 	char	funcIdent[MAX_NAME];
 	int	initClass;
 
@@ -2489,6 +2505,8 @@ static void ParseCStyleFunctionDef (const char *funcName, type_t *type)
 		{
 			do
 			{
+				if (newType.num_parms >= MAX_PARMS)
+					PR_ParseError("more than %d parameters", MAX_PARMS);
 				type = PR_ParseType();
 				name = PR_ParseName();
 				strcpy(pr_parm_names[newType.num_parms], name);
@@ -2512,38 +2530,7 @@ static void ParseCStyleFunctionDef (const char *funcName, type_t *type)
 		|| TK_TEST(TK_COLON))
 	{
 		initClass = pr_tokenclass;
-		if (def->initialized)
-		{
-			PR_ParseError("%s redeclared", name);
-		}
-		locals_start = locals_end = numpr_globals;
-		pr_scope = def;
-		f = ParseImmediateStatements(funcType);
-		pr_scope = NULL;
-		def->initialized = 1;
-		G_FUNCTION(def->ofs) = numfunctions;
-		f->def = def;
-		df = &functions[numfunctions];
-		numfunctions++;
-		if (f->builtin)
-		{
-			df->first_statement = -f->builtin;
-			def->referenceCount++;
-		}
-		else
-		{
-			df->first_statement = f->code;
-		}
-		df->s_name = CopyString(f->def->name);
-		df->s_file = s_file;
-		df->numparms =  f->def->type->num_parms;
-		df->locals = locals_end - locals_start;
-		df->parm_start = locals_start;
-		for (i = 0; i < df->numparms; i++)
-		{
-			df->parm_size[i] =
-				type_size[f->def->type->parm_types[i]->type];
-		}
+		ParseFunctionDef(def, funcType);
 		if (initClass == TK_COLON)
 		{
 			LX_Require(";");

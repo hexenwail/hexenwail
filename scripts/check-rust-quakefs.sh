@@ -11,13 +11,8 @@
 # substrate, and the two traces are compared byte for byte.  See the harness
 # header for the design and for what it deliberately does not cover.
 #
-# THE ARMS.  client and serveronly carry cases and are floored.  h2w is
-# LINK-ONLY: it must build and link -- which is what proves the shim's H2W arm
-# and the port's H2W references resolve, and is where the Host_Error/SV_Error
-# answer is tested -- but its cases cannot run here because hwsv's FS_Init wants
-# hw/pak4.pak and no HexenWorld data ships in this tree.  A variant that links
-# and cannot run is evidence; a skipped variant is not, so the arm is built and
-# its data gap named in the output, and a link failure fails the gate.
+# THE ARMS.  client and serveronly carry the general cases.  The h2w arm
+# runs FS_Init on synthetic hw/pak4 repacks over the demo base (#130).
 #
 # THE STRUCTURAL COMPARISON is the check that caught an invented entry in the
 # cmd port: every table quakefs.c carries -- the known-pak lists, the content
@@ -110,17 +105,16 @@ for arm in client serveronly; do
 done
 
 echo
-echo "== 3. the h2w arm: linked, not skipped =="
+echo "== 3. the h2w arm: HexenWorld pk3 identification =="
 log="$work/arm-h2w.log"
 set +e
 RUST_LIB="$crate/target/release/libengine_rs.a" OUT="$work/arm-h2w" \
-	bash "$crate/quakefs/tests/run_diff_harness.sh" h2w --link-only >"$log" 2>&1
+	bash "$crate/quakefs/tests/run_diff_harness.sh" h2w >"$log" 2>&1
 status=$?
 set -e
-grep -E 'LINK-ONLY|RESULT:' "$log" | sed 's/^/  /' || true
-if [ "$status" -ne 0 ]; then
-	echo "FAIL: the h2w arm did not link -- this is where the H2W references" >&2
-	echo "      (Host_Error/SV_Error and the shim's H2W arm) are tested" >&2
+grep -E 'case |RESULT:|agree' "$log" | sed 's/^/  /' || true
+if [ "$status" -ne 0 ] || [ "$(grep -c '^case hw-' "$log")" -lt 8 ]; then
+	echo "FAIL: expected four HexenWorld cases each on C and Rust" >&2
 	cat "$log" >&2
 	exit 1
 fi
@@ -348,6 +342,6 @@ stray=$(find "$engine_build" -name 'quakefs.c.o' | wc -l)
 
 echo
 echo "PASS: Rust quakefs -- the C original and the Rust module agree byte for byte"
-echo "      on the client and SERVERONLY arms, the H2W arm links, every table"
+echo "      on the client, SERVERONLY and H2W arms, every table"
 echo "      matches the C entry for entry, all three targets link exactly one"
 echo "      definition of every symbol, and no quakefs.c object is left."

@@ -363,6 +363,12 @@ void Draw_ReInit (void)
 	scr_disabled_for_loading = temp;
 }
 
+static int draw_char_threshold = 16;
+
+void Draw_SetCharacterAlpha (float a)
+{
+	draw_char_threshold = Stipple_Threshold (a);
+}
 
 /*
 ================
@@ -384,8 +390,8 @@ void Draw_Character (int x, int y, unsigned int num)
 
 	num &= 511;
 
-	if (y <= -8)
-		return;			// totally off screen
+	if (!draw_char_threshold || y <= -8)
+		return;
 
 	if (y > vid.height - 8 || x < 0 || x > vid.width - 8)
 		return;
@@ -402,6 +408,34 @@ void Draw_Character (int x, int y, unsigned int num)
 	}
 	else
 		drawline = 8;
+
+	/* Keep the usual opaque blits below. During a fade, stipple in
+	 * framebuffer coordinates, after canvas translation and clipping. */
+	if (draw_char_threshold < 16)
+	{
+		byte *dest = vid.conbuffer + y*vid.conrowbytes + x*r_pixbytes;
+		while (drawline--)
+		{
+			for (col = 0; col < 8; col++)
+			{
+				byte c = source[col];
+				if (!c || !Stipple_Passes (x + col, y, draw_char_threshold))
+					continue;
+				if (r_pixbytes == 2)
+					((unsigned short *)dest)[col] = d_8to16table[c];
+				else if (trans_level == 1)
+					dest[col] = mainTransTable[(dest[col] << 8) + c];
+				else if (trans_level == 2)
+					dest[col] = mainTransTable[(c << 8) + dest[col]];
+				else
+					dest[col] = c;
+			}
+			y++;
+			source += 256;
+			dest += vid.conrowbytes;
+		}
+		return;
+	}
 
 	if (r_pixbytes == 1)
 	{
@@ -539,6 +573,8 @@ static void Draw_Pixel (int x, int y, const byte color)
 {
 	x += draw_canvas_x;
 	y += draw_canvas_y;
+	if (x < 0 || x >= vid.conwidth || y < 0 || y >= vid.conheight)
+		return;
 
 	if (r_pixbytes == 1)
 	{
@@ -561,11 +597,18 @@ Draw_Crosshair
 */
 void Draw_Crosshair (void)
 {
+	float cx = scr_vrect.x + scr_vrect.width/2 + cl_crossx.value;
+	float cy = scr_vrect.y + scr_vrect.height/2 + cl_crossy.value;
 	int x, y;
 	byte c = (byte)crosshaircolor.integer;
 
-	x = scr_vrect.x + scr_vrect.width/2 + cl_crossx.value;
-	y = scr_vrect.y + scr_vrect.height/2 + cl_crossy.value;
+	/* Reject even non-finite or enormous offsets before converting to int.
+	 * Leave room for the 8x8 glyph or individual dots to straddle an edge. */
+	if (!(cx > -4 - draw_canvas_x && cx < vid.conwidth + 4 - draw_canvas_x &&
+	      cy > -4 - draw_canvas_y && cy < vid.conheight + 4 - draw_canvas_y))
+		return;
+	x = (int)cx;
+	y = (int)cy;
 
 	if (crosshair.integer == 2)
 	{
@@ -791,9 +834,7 @@ void Draw_BigCharacter (int x, int y, int num)
 		dest = vid.buffer + (y + ypos) * vid.rowbytes + x;
 		for (xpos = 0; xpos < 19; xpos++, dest++, source++)
 		{
-			/* Draw_SetCharacterAlpha fades it by ordered stipple, as the
-			 * other glyph paths do (the dimmed MODS row, #171). */
-			if (*source && Draw_CharacterPixelPasses (x + xpos, y + ypos))
+			if (*source && Stipple_Passes (x + xpos, y + ypos, draw_char_threshold))
 			{
 				*dest = *source;
 			}

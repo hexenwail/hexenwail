@@ -25,7 +25,7 @@ finish-args:
   - --socket=pulseaudio
   # Network (LAN multiplayer)
   - --share=network
-  # Game data — user places pak files here
+  # Game data — the complete data1 directory
   - --persist=.hexen2
 
 cleanup:

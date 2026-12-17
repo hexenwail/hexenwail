@@ -58,7 +58,7 @@
 //
 // The cfg_enginedefaults cvar and the built-in startup script are ordinary
 // engine data: the first is registered through Cvar_RegisterVariable exactly as
-// the C does, and the second is available only to clients.
+// the C does, and the second is used only by clients without hexen.rc.
 
 use crate::cvar::CvarC;
 use crate::sizebuf::SizeBufC;
@@ -397,7 +397,7 @@ unsafe fn cmd_is_retail_default_cfg(text: *const c_char) -> bool {
         .any(|&(len, fnv)| len == bytes.len() && fnv == h)
 }
 
-/// `cmd_builtin_hexenrc[]` -- the client startup sequence for PAK-only installs.
+/// Retail startup commands for PAK-only installs without a loose hexen.rc.
 static CMD_BUILTIN_HEXENRC: &[u8] = b"developer 0\nexec default.cfg\nexec config.cfg\nexec autoexec.cfg\nmenu_main\nstuffcmds\n\0";
 
 /// `static qboolean done` in Cmd_StuffCmds_f.
@@ -628,7 +628,7 @@ pub unsafe extern "C" fn Cmd_StuffCmds_f() {
     Z_Free(text.cast::<c_void>());
 }
 
-/// Prefer the active game's hexen.rc, including after a gamedir change.
+/// Look up hexen.rc on every gamedir change so a mod's own script wins.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_StartupScript() -> *const c_char {
     if Cmd_TargetHasBuiltinStartupScript() != 0

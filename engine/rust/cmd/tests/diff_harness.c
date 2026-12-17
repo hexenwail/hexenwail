@@ -442,6 +442,8 @@ byte *FS_LoadHunkFile(const char *path, unsigned int *path_id)
 	(void)path_id;
 	if (fs_hunk_text && !strcmp(path, "test.cfg"))
 		return (byte *)fs_hunk_text;
+	if (fs_file_exists && !strcmp(path, "hexen.rc"))
+		return (byte *)fs_hunk_text;
 	if (fs_default_cfg && !strcmp(path, "default.cfg"))
 		return (byte *)fs_default_cfg;
 	if (fs_config_cfg && !strcmp(path, "config.cfg"))
@@ -1102,24 +1104,32 @@ static void scenario_startup(void)
 }
 
 #ifndef SERVERONLY
-/* Run the fallback in a fresh process: stuffcmds is one-shot. #878 */
-static void scenario_pak_startup(void)
+/* Execute the selected script, not just the C/Rust traces: both ports
+ * used to leave a PAK-only desktop client without binds or +commands. */
+static void scenario_client_startup(void)
 {
-	static char *args[] = {"hexenwail", "+alias", "fromcommandline", "echo"};
+	static char *args[] = {"hexenwail", "+alias", "from_args", "echo"};
 
 	guarded("Cbuf_Init", cur->Cbuf_Init);
 	guarded("Cmd_Init", cur->Init);
-	host_parms->argc = sizeof args / sizeof args[0];
+	host_parms->argc = 4;
 	host_parms->argv = args;
-	fs_default_cfg = "alias fromdefaults echo\n";
-	fs_config_cfg = "alias fromconfig echo\n";
-	fs_autoexec_cfg = "alias fromautoexec echo\n";
-	cur->Cbuf_InsertText(cur->StartupScript());
+	fs_default_cfg = "alias from_defaults echo\n";
+	fs_config_cfg = "alias from_config echo\n";
+	cur->Cbuf_AddText(cur->StartupScript());
 	cur->Cbuf_Execute();
-	check(cur->AliasExists("fromdefaults"), "PAK-only startup skipped default.cfg");
-	check(cur->AliasExists("fromconfig"), "PAK-only startup skipped config.cfg");
-	check(cur->AliasExists("fromautoexec"), "PAK-only startup skipped autoexec.cfg");
-	check(cur->AliasExists("fromcommandline"), "PAK-only startup skipped +commands");
+	check(cur->AliasExists("from_defaults"), "PAK-only startup skipped default.cfg");
+	check(cur->AliasExists("from_config"), "PAK-only startup skipped config.cfg");
+	check(cur->AliasExists("from_args"), "PAK-only startup ignored +commands");
+
+	/* Change to a mod with its own script; it controls what runs. */
+	fs_file_exists = 1;
+	fs_hunk_text = "alias from_mod echo\n";
+	fs_default_cfg = "alias unwanted echo\n";
+	cur->Cbuf_AddText(cur->StartupScript());
+	cur->Cbuf_Execute();
+	check(cur->AliasExists("from_mod") && !cur->AliasExists("unwanted"),
+		"installed hexen.rc must replace the fallback");
 	rec_state();
 }
 #endif
@@ -1684,7 +1694,7 @@ int main(void)
 	run_case("engine defaults after default.cfg", scenario_engine_defaults);
 	run_case("music migration around config.cfg", scenario_config_music_hook);
 #ifndef SERVERONLY
-	run_case("PAK-only client startup", scenario_pak_startup);
+	run_case("PAK-only startup then mod switch", scenario_client_startup);
 	run_case("listing surface", scenario_lists);
 #endif
 #ifdef H2W

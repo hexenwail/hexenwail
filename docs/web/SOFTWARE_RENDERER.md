@@ -120,11 +120,15 @@ has no glow orbs or glow intensity setting.
   make the GL renderer's one-sided test, and `r_light.c` and `r_main.c` ask the
   shared `r_dlightvis.c` whether the light can see the surface or model, so a
   dynamic light stops at the wall it stands against, and at any other, here too. The GPU-only ones (`gl_fxaa`,
-  `r_hdr`, `r_softemu`, `r_softemu_mdl_warp`, `scr_demobar_timeout`, ...) exist so
+  `r_hdr`, `r_softemu`, `r_softemu_mdl_warp`, ...) exist so
   shared code links, and the other four `r_softemu_*` sub-cvars only so a GL
   config round-trips; the menu
   rows that drive them are hidden under `WEBSOFT`. `R_SoftWebInitCvars` registers them from
   `VID_Init`, before config execution, which the fork declared but never called.
+- **Demo playback.** `scr_demobar_timeout` sets how many seconds the bar stays
+  visible after playback activity. The text, progress indicator and background
+  fade together over the last half-second. Set it to 0 to keep the bar visible
+  or -1 to hide it.
 - **PimpModel overrides.** The `pimp_override_t` table `model.h` declares
   renderer-owned. It must behave exactly like `gl_rmain.c`'s copy, because QuakeC
   drives it through `pr_cmds.c`/`pr_edict.c`.
@@ -221,6 +225,9 @@ ordered stipple, plus colormap darkening.
   draws land in the wrong place.
 - `SCR_CalcUIScale` is always 1 and `SCR_GuiSize` is the framebuffer: the UI is
   drawn unscaled into an image the presenter then scales as a whole.
+- `cl_crossx` and `cl_crossy` move the crosshair in render pixels. With
+  `crosshair 2`, dots beyond the screen edge disappear rather than wrapping
+  to another row.
 - `Draw_FillAlpha` and `Draw_SetCharacterAlpha` stipple partial alpha;
   `Draw_FlushCharBatch` is a no-op, since glyphs go straight to the framebuffer.
 - In **Misc / HUD**, **Console Alpha** (`scr_conalpha`) sets how much of the
@@ -248,9 +255,17 @@ inside the rasterizer's `MAXWIDTH`/`MAXHEIGHT` (1280x1024, `r_shared.h`). They a
 render resolutions, not display modes: the canvas always runs at the panel's
 full device resolution and the presenter scales the image to it.
 
+In **Options → Display**, change **Canvas Aspect**, **Resolution** or **Scale
+Filter** without restarting. The filter scales the whole frame, including the
+HUD and menus, rather than individual textures. **FPS Limit** caps the game
+below the browser's own frame rate; **Show FPS** displays the measured rate.
+
 - `vid_soft_mode 0` (the default) picks automatically, `1`..`10` pins a rung (a
   pinned rung larger than the canvas is scaled down), and `vid_softmode` with no
   argument lists them.
+  At 320x240, the Rendering, Misc / HUD and Game Options menus move their
+  rows up to keep the last setting and search prompt on screen. Game Options
+  drops the decorative banner to make room.
 - **Auto** (`VID_AutoMode`) considers rungs of at most 1024x768 pixels
   (`AUTO_MAX_PIXELS`: the rasterizer is single-threaded on the main wasm thread,
   so pixel count is the frame budget, and that is what an M1-class core sustains
@@ -323,9 +338,9 @@ extra steps. These keep this one alive:
   (extended.yml) catches what the linker cannot: a menu row whose cvar no software
   translation unit reads. It checks each menu group that has a `WEBSOFT` arm:
   every row must be either hidden by that arm or listed as `soft-ok`, and every
-  `soft-ok` row must reach a live reader. A group with no `WEBSOFT` arm is not
-  checked. The Display group is one: its Preset row still writes GPU-only cvars in
-  this build (`uhexen2-ibnq.7` in [`../BACKLOG.md`](../BACKLOG.md)).
+  `soft-ok` row must reach a live reader. Reading a setting to display its value
+  or toggle it does not count. A group with no `WEBSOFT` arm is not checked.
+  Display presets may also write GPU-only settings for use by the GL build.
 - **The launcher asks for what this build needs.** CMake writes the
   configuration to `hexenwail-renderer.txt`; `scripts/wasm-assemble-artifact.sh`
   stamps it into the site's `web/app.js` as `BUILD_RENDERER_STAMP`. For a software
@@ -360,10 +375,9 @@ These follow from the design rather than being bugs:
 - no multithreading: the rasterizer runs on the main wasm thread, which is why
   auto mode stops at 1024x768.
 
-The Graphics menu's Center Print BG, Show Speed and Show Clock rows work here:
-`screen.c` draws the clock and speed readouts stacked above `showfps` as
-`gl_screen.c` does, and the centerprint background through `Draw_FillAlpha`'s
-stipple (#329).
+The Graphics menu's Show Speed and Show Clock readouts stack above `showfps`.
+Wall-clock modes put host uptime on a separate line between the clock and
+speed. Center Print BG uses the same stipple as other translucent panels.
 
 The remaining hidden Graphics rows are for UI scaling, coloured lightmaps,
 model overbright and glow, none of which the classic rasterizer supports.

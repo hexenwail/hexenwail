@@ -352,6 +352,13 @@ jobs:
             engine/tests/brush_render_state_test.c
           ./brush_render_state_test
 
+      - name: Test HUD readout stacking
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -o scr_readouts_test \
+            engine/tests/scr_readouts_test.c common/qsnprint.c -lm
+          ./scr_readouts_test
+
       - name: Unit test lightmap gutter invariant
         run: |
           set -euo pipefail
@@ -368,6 +375,14 @@ jobs:
             engine/tests/menu_pointer_test.c
           ./menu_pointer_test
 
+      - name: Clip software crosshairs at the framebuffer edges
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_crosshair_test engine/tests/soft_crosshair_test.c
+          ./soft_crosshair_test
+
       - name: Unit test yellow charset glyph swap
         run: |
           set -euo pipefail
@@ -375,6 +390,13 @@ jobs:
             -Iengine/h2shared -o draw_charset_test \
             engine/tests/draw_charset_test.c engine/h2shared/draw_charset.c
           ./draw_charset_test
+
+      - name: Test software demo bar glyph fading
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -o soft_glyph_test engine/tests/soft_glyph_test.c
+          ./soft_glyph_test
 
       # jsHexen2 TextEff/ names, sequences and the blood screen's timing
       # (#808): texteff.c includes no engine header.

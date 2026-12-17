@@ -1065,148 +1065,7 @@ static void SCR_DrawDevStats (void)
 	Draw_String (x, y, str);
 }
 
-static void SCR_DrawFPS (void)
-{
-	static double	oldtime = 0;
-	static double	lastfps = 0;
-	static int	oldframecount = 0;
-	double	elapsed_time;
-	int	frames;
-	char	st[16];
-	int	x, y;
-
-	if (!scr_showfps.integer)
-		return;
-
-	elapsed_time = realtime - oldtime;
-	frames = r_framecount - oldframecount;
-
-	if (elapsed_time < 0 || frames < 0)
-	{
-		oldtime = realtime;
-		oldframecount = r_framecount;
-		return;
-	}
-	// update value every 3/4 second
-	if (elapsed_time > 0.75)
-	{
-		lastfps = frames / elapsed_time;
-		oldtime = realtime;
-		oldframecount = r_framecount;
-	}
-
-	sprintf(st, "%4.0f FPS", lastfps);
-	SCR_InfoCorner (&x, &y);
-	x -= strlen(st) * 8 + 8;
-	y -= 8;
-//	Draw_TileClear(x, y, strlen(st) * 8, 8);
-	Draw_String(x, y, st);
-}
-
-static void SCR_DrawClock (void)
-{
-	char	st[16];
-	int	x, y, right;
-	int	minutes, seconds;
-
-	if (!scr_showclock.integer)
-		return;
-
-	if (scr_showclock.integer >= 2)
-	{
-		/* Wall clock (real time) */
-		time_t	rawtime;
-		struct tm *ti;
-		time(&rawtime);
-		ti = localtime(&rawtime);
-		if (!ti) return;
-		if (scr_showclock.integer == 3)
-			sprintf(st, "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
-		else
-			sprintf(st, "%02d:%02d", ti->tm_hour, ti->tm_min);
-	}
-	else
-	{
-		/* Game time (level elapsed) */
-		seconds = (int)cl.time;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-	}
-
-	SCR_InfoCorner (&right, &y);
-	x = right - strlen(st) * 8 - 8;
-	y -= 16 + (scr_showfps.integer ? 8 : 0);
-	Draw_String(x, y, st);
-
-	/* Also show host uptime below the clock */
-	if (scr_showclock.integer >= 2)
-	{
-		seconds = (int)realtime;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-		x = right - strlen(st) * 8 - 8;
-		y -= 8;
-		Draw_String(x, y, st);
-	}
-}
-
-/*
-==============
-SCR_DrawSpeed -- Ironwail
-==============
-*/
-static void SCR_DrawSpeed (void)
-{
-	static float	display_speed = -1;
-	static float	maxspeed = 0;
-	static double	lasttime = 0;
-	vec3_t		vel;
-	float		speed;
-	char		st[12];
-	int		x, y;
-
-	if (!scr_showspeed.integer)
-		return;
-	if (cls.state != ca_active)
-		return;
-
-	/* horizontal speed only (no vertical component) */
-	vel[0] = cl.velocity[0];
-	vel[1] = cl.velocity[1];
-	vel[2] = 0;
-	speed = VectorLength (vel);
-	if (speed > maxspeed)
-		maxspeed = speed;
-
-	/* update display value every 0.1 seconds */
-	if (realtime - lasttime >= 0.1)
-	{
-		display_speed = maxspeed;
-		maxspeed = 0;
-		lasttime = realtime;
-	}
-	if (display_speed < 0)
-		return;
-
-	sprintf (st, "%d", (int)display_speed);
-	SCR_InfoCorner (&x, &y);
-	x -= strlen(st) * 8 + 8;
-	y -= 8;
-	if (scr_showfps.integer)
-		y -= 8;
-	if (scr_showclock.integer)
-		y -= 8;
-	Draw_String (x, y, st);
-}
-
+#include "scr_readouts.inc"
 
 /*
 ==============
@@ -1229,12 +1088,12 @@ carry state.
 */
 #define SHOWFIELDS_MAX_LINES	40
 
-static void SCR_DrawShowFields (void)
+static void SCR_DrawShowFields (int right, int bottom)
 {
 	char		lines[SHOWFIELDS_MAX_LINES][64];
 	edict_t		*ed;
 	int		i, n = 0, nfd;
-	int		x, y, w, h, widest = 0;
+	int		x, y, widest = 0, limit = SHOWFIELDS_MAX_LINES;
 
 	if (!r_showfields.integer)
 		return;
@@ -1247,11 +1106,19 @@ static void SCR_DrawShowFields (void)
 	if (!ed || ed->free)
 		return;
 
+	/* Leave a row for the panel padding above the last readout. */
+	if (r_showfields_align.integer)
+	{
+		limit = q_min (limit, (bottom - 8) / 8);
+		if (limit < 1)
+			return;
+	}
+
 	nfd = ED_NumFieldDefs ();
 
 	q_snprintf (lines[n++], sizeof(lines[0]), "edict %d", r_showfields_edict);
 
-	for (i = 1; i < nfd && n < SHOWFIELDS_MAX_LINES; i++)
+	for (i = 1; i < nfd && n < limit; i++)
 	{
 		ddef_t		*d = ED_FieldDefAt (i);
 		const char	*name, *val;
@@ -1269,8 +1136,8 @@ static void SCR_DrawShowFields (void)
 		q_snprintf (lines[n++], sizeof(lines[0]), "%s %s", name, val);
 	}
 
-	if (n >= SHOWFIELDS_MAX_LINES)
-		q_strlcpy (lines[SHOWFIELDS_MAX_LINES - 1], "...", sizeof(lines[0]));
+	if (n >= limit && i < nfd)
+		q_strlcpy (lines[limit - 1], "...", sizeof(lines[0]));
 
 	for (i = 0; i < n; i++)
 	{
@@ -1279,23 +1146,15 @@ static void SCR_DrawShowFields (void)
 			widest = len;
 	}
 
-	GL_SetCanvas (CANVAS_INFO);
-	SCR_InfoCanvasSize (&w, &h);
-
 	if (r_showfields_align.integer)
 	{
-		/* SCR_InfoCorner, not the raw canvas, so the list clears the
-		 * status bar; then stack above whichever one-line readouts are
-		 * also on, the way SCR_DrawSpeed stacks above SCR_DrawClock. */
-		SCR_InfoCorner (&x, &y);
-		if (scr_showfps.integer)   y -= 8;
-		if (scr_showclock.integer) y -= 8;
-		if (scr_showspeed.integer) y -= 8;
-		x -= widest * 8 + 8;
-		y -= n * 8 + 8;
+		x = right - widest * 8 - 8;
+		y = bottom - n * 8 - 8;
 	}
 	else
 	{
+		int w, h;
+		SCR_InfoCanvasSize (&w, &h);
 		/* At the entity: r_showfields_edict was picked by a ray through
 		 * the screen centre, so that is where it is, by construction. */
 		x = w / 2 + 8;
@@ -2612,10 +2471,14 @@ void SCR_UpdateScreen (void)
 		/* Debug readouts on their own canvas so scr_infoscale can size
 		 * them without moving the HUD, and vice versa (uhexen2-r9qj). */
 		GL_SetCanvas (CANVAS_INFO);
-		SCR_DrawFPS();
-		SCR_DrawClock();
-		SCR_DrawSpeed();
-		SCR_DrawShowFields();
+		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields.integer)
+		{
+			int right, bottom;
+			SCR_InfoCorner (&right, &bottom);
+			bottom = SCR_DrawReadouts (right, bottom, scr_showfps.integer,
+						   scr_showclock.integer, scr_showspeed.integer);
+			SCR_DrawShowFields (right, bottom);
+		}
 		SCR_DrawDevStats();
 
 		GL_SetCanvas (CANVAS_DEFAULT);

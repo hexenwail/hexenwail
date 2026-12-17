@@ -573,7 +573,7 @@ def source_checks(s):
     if not case:
         errs.append("the GAME_GAMECODE key handler must call M_Game_RotateGamecode (dir)")
     draw = menu[menu.index("if (!M_Game_IsSkip(GAME_GAMECODE))"):]
-    draw = draw[:draw.index("M_PrintWhite (220, 92 + 8*GAME_GAMECODE, src);")]
+    draw = draw[:draw.index("M_PrintWhite (220, first + 8*GAME_GAMECODE, src);")]
     if "int\t\tgc = M_Game_GamecodeShown ();" not in draw or 'src = "jsHexen2";' not in draw:
         errs.append("the row must name M_Game_GamecodeShown's state and read jsHexen2 for state 3")
     note = re.search(r'#define\tM_GAMECODE_JSHEXEN2_NOTE\t"([^"]*)"', menu)

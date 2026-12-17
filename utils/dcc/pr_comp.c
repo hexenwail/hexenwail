@@ -226,6 +226,12 @@ static qboolean PR_PointerOpStore (int op)
 	return false;
 }
 
+static void PR_CheckRegisters (int words)
+{
+	if (words > MAX_REGS - numpr_globals)
+		COM_Error ("too many global registers (maximum %d)", MAX_REGS);
+}
+
 /*
 ============
 PR_Statement
@@ -238,6 +244,8 @@ static def_t *PR_Statement ( opcode_t *op, def_t *var_a, def_t *var_b)
 	dstatement_t	*statement;
 	def_t			*var_c;
 
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error ("%s: MAX_STATEMENTS", __thisfunc__);
 	statement = &statements[numstatements];
 	numstatements++;
 
@@ -293,6 +301,7 @@ static def_t *PR_NewTemp (type_t *type)
 
 static void PR_RecordTemp (int ofs, int size)
 {
+	PR_CheckRegisters (size);
 	if (NumTemps >= MAX_REGS)
 		COM_Error ("%s: too many temporaries", __thisfunc__);
 	TempOfs[NumTemps] = ofs;
@@ -1257,6 +1266,7 @@ static def_t *PR_ParseImmediate (void)
 	cn->scope = NULL;		// always share immediates
 
 	// copy the immediate to the global area
+	PR_CheckRegisters (type_size[pr_immediate_type->type]);
 	cn->ofs = numpr_globals;
 	pr_global_defs[cn->ofs] = cn;
 	numpr_globals += type_size[pr_immediate_type->type];
@@ -1466,6 +1476,8 @@ static def_t *PR_ParseFunctionCall (def_t *func)
 	if (func->assignedValue)
 		func = PR_KeepReturn (func, func->type, funcEnd);
 
+	if (numstatements >= MAX_STATEMENTS)
+		COM_Error ("%s: MAX_STATEMENTS", __thisfunc__);
 	statement = &statements[numstatements];
 	numstatements++;
 
@@ -2045,6 +2057,7 @@ static function_t *PR_ParseImmediateStatements (type_t *type)
 			// later parameter read the argument before its own, and the
 			// last copy landed on whatever global came next, such as the
 			// next function's.
+			PR_CheckRegisters (parmSizes[numParms - 1]);
 			f->parm_ofs[i] = numpr_globals;
 			numpr_globals += parmSizes[numParms - 1];
 		}
@@ -2169,6 +2182,7 @@ def_t *PR_GetDef (type_t *type, const char *name, def_t *scope, qboolean allocat
 	def->type = type;
 	def->scope = scope;
 
+	PR_CheckRegisters (type_size[type->type]);
 	def->ofs = numpr_globals;
 	pr_global_defs[numpr_globals] = def;
 
@@ -2218,6 +2232,9 @@ static void PR_InitArray (def_t *scope,int size)
 {
 	int		i;
 
+	/* A repeated declaration may have reused an earlier allocation. */
+	if (size > (numpr_globals - scope->ofs) / type_size[scope->type->type])
+		PR_ParseError ("array initializer exceeds allocated globals");
 	PR_Expect("{");
 	for (i = 0; i < size; i++)
 	{
@@ -2282,6 +2299,7 @@ static def_t *PR_AllocateArray (type_t *type, const char *name, def_t *scope, qb
 	def->name = SafeStrdup(name);
 	def->type = type;
 	def->scope = scope;
+	PR_CheckRegisters (size*type_size[type->type] + (size > 1));
 	if (size > 1)
 	{
 		*(int *)&pr_globals[numpr_globals++] = size - 1;
@@ -2456,10 +2474,15 @@ static void PR_ParseDefs (void)
 
 		if (PR_Check("["))
 		{
+				int size;
 				if (pr_scope && type->type == ev_field)
 					PR_ParseError ("Field arrays must be global");
+				if (pr_token_type != tt_immediate || pr_immediate_type != &type_float ||
+				    !(pr_immediate._float >= 1 && pr_immediate._float <= MAX_REGS))
+					PR_ParseError ("bad array size for %s", name);
+				size = (int)pr_immediate._float;
 				PR_Lex();
-				def = PR_AllocateArray (type, name, pr_scope, true, (int)pr_immediate._float);
+				def = PR_AllocateArray (type, name, pr_scope, true, size);
 				def->initialized = 1;
 			//	printf("\nfound brace for array init of %s as type %d making %d spaces\n",
 			//		def->name, pr_immediate_type->type, (int)pr_immediate._float);
@@ -2468,7 +2491,7 @@ static void PR_ParseDefs (void)
 				if (PR_Check("="))
 				{
 					printf("initializing array\n");
-					PR_InitArray (def, (int)pr_immediate._float);
+					PR_InitArray (def, size);
 				}
 				break;
 		}
@@ -2495,6 +2518,8 @@ static void PR_ParseDefs (void)
 				pr_scope = def;
 				f = PR_ParseImmediateStatements (type);
 				pr_scope = NULL;
+				if (numfunctions >= MAX_FUNCTIONS)
+					COM_Error ("too many functions (maximum %d)", MAX_FUNCTIONS - 1);
 				def->initialized = 1;
 				G_FUNCTION(def->ofs) = numfunctions;
 				f->def = def;

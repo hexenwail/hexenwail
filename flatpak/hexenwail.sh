@@ -24,7 +24,7 @@ offer_demo () {
 
     zenity --question \
         --title="Hexenwail — Game Data Missing" \
-        --text="Hexen II game data was not found.\n\nIf you own Hexen II, place pak0.pak and pak1.pak at:\n  ${DISPLAY_PATH}\n\nOtherwise, Hexenwail can download the free three-level demo\nRaven released in 1997 (13 MB) and install it there.\n\nDownload the demo now?" \
+        --text="Hexen II game data was not found.\n\nIf you own Hexen II, copy the contents of data1,\nincluding loose files as well as paks, to:\n  ${DISPLAY_PATH}\n\nOtherwise, Hexenwail can download the free three-level demo\nRaven released in 1997 (13 MB) and install it there.\n\nDownload the demo now?" \
         --ok-label="Download demo" \
         --cancel-label="Quit" \
         2>/dev/null || return 1
@@ -51,7 +51,7 @@ if [ ! -f "${PAK}" ]; then
     if ! offer_demo; then
         # No zenity, no helper, or the user declined: say the same thing on
         # the console so a terminal launch is not left guessing.
-        echo "Hexenwail: game data not found — place pak files at ${DISPLAY_PATH}" >&2
+        echo "Hexenwail: game data not found — copy the complete contents of data1 to ${DISPLAY_PATH}" >&2
         exit 1
     fi
 fi

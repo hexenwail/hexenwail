@@ -314,11 +314,11 @@ static const contentmark_t mark_data1_old_demo[] =
 	{ "models/h_ogre.mdl",		14900	}
 };
 
-/* HexenWorld 0.14 - 0.15 hw/pak4.pak, the release check_known_paks knows by
- * CRC 41062.  Every map in it is a hwdm*, which no other set carries, and the
- * taunt and the demoness head are HexenWorld's own.  Read off a pak4 whose
- * MD5 is the one pakdata[4] records (88109ee385d9723ac5f1015e034a44dd).  The
- * 0.09 and 0.11 paks have no row: none is at hand to read.  GitHub #130. */
+/* Raven's hwcl_b11 (0.11, MD5 c311a30ac8ee1f112019723b4fe42268) and
+ * 0.14 - 0.15 (MD5 88109ee385d9723ac5f1015e034a44dd) share all 98 of
+ * the former's names and sizes.  The latter adds lantern.mdl, turn-s.wav
+ * and taunts 037/038.  Use the same marks and flag for both, but record
+ * both counts so either faithful repack is a whole pak.  GitHub #130. */
 static const contentmark_t mark_hw_pak4[] =
 {
 	{ "maps/hwdm1.bsp",		1066196	},
@@ -343,6 +343,7 @@ static const struct
 	{ mark_data1_demo, (int)(sizeof(mark_data1_demo)/sizeof(mark_data1_demo[0])), "data1",   GAME_DEMO,        GAME_REGISTERED0, 797 },
 	{ mark_data1_old_demo, (int)(sizeof(mark_data1_old_demo)/sizeof(mark_data1_old_demo[0])), "data1",   GAME_OLD_DEMO,    0,                701 },
 	{ mark_portals,    (int)(sizeof(mark_portals)   /sizeof(mark_portals[0])),    "portals", GAME_PORTALS,     0,                245 },
+	{ mark_hw_pak4,    (int)(sizeof(mark_hw_pak4)   /sizeof(mark_hw_pak4[0])),    "hw",      GAME_HEXENWORLD,  0,                 98 },
 	{ mark_hw_pak4,    (int)(sizeof(mark_hw_pak4)   /sizeof(mark_hw_pak4[0])),    "hw",      GAME_HEXENWORLD,  0,                102 }
 };
 
@@ -539,12 +540,9 @@ stay separate flags, so mixing editions is still detectable -- and it means a
 mod that happens to override a marker file cannot demote a real install.
 
 Listed: the v1.11 content sets, the Nov. 1997 demo's pak0, the Aug. 1997
-(0.42) demo's pak0, and HexenWorld 0.14 - 0.15's hw/pak4 (#130).  The
-pre-1.11 editions, the OEM bundle and the older HexenWorld paks keep their
-pak-only identification: none is at hand to read, and a table that cannot
-be tested against real data is worse than no table.  An unrecognised
-archive falls through to GAME_MODIFIED, exactly as
-every archive did before.
+(0.42) demo's pak0, and HexenWorld 0.11 and 0.14 - 0.15's hw/pak4 (#130).
+The pre-1.11 CDs, OEM bundle and HexenWorld 0.09 have no marks: none is
+at hand to read.  An unrecognised archive falls through to GAME_MODIFIED.
 =================
 */
 static unsigned int check_known_zip (zippack_t *zip, qboolean *whole)

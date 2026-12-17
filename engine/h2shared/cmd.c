@@ -170,7 +170,7 @@ void Cbuf_Execute (void)
 {
 	int		i;
 	char	*text;
-	char	line[1024];
+	char	line[CMD_LINE_SIZE];
 	int		quotes;
 
 	while (cmd_text.cursize)
@@ -404,9 +404,13 @@ static qboolean Cmd_IsRetailDefaultCfg (const char *text)
 
 #ifndef SERVERONLY
 /*
- * Retail hexen.rc is a loose file, not part of the paks. A PAK-only
- * install still needs default bindings, saved settings and +commands.
- * Follow the retail startup order, leaving startdemos disabled. #878
+ * A PAK-only install lacks the loose hexen.rc, on desktop as well as
+ * on the web. Without its exec chain the client has no default bindings,
+ * never reads saved settings and ignores +commands.
+ *
+ * This is retail data1/hexen.rc verbatim, less the startdemos line that ships
+ * commented out there and in the mission pack's copy.
+ * uhexen2-g2i8
  */
 static const char cmd_builtin_hexenrc[] =
 	"developer 0\n"
@@ -426,8 +430,9 @@ Cmd_StartupScript
 const char *Cmd_StartupScript (void)
 {
 #ifndef SERVERONLY
-	/* Check the active search path on every game change: a mod or the
-	 * mission pack can supply its own startup script. */
+/* Asked of the current searchpath, so a player who did import a real hexen.rc
+ * still gets theirs, and a gamedir change re-asks for the new gamedir (the
+ * mission pack ships its own copy next to pak3.pak). */
 	if (!FS_FileExists("hexen.rc", NULL))
 	{
 		Con_Printf ("couldn't exec hexen.rc, using built-in startup script\n");

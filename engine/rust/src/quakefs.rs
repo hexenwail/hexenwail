@@ -82,7 +82,7 @@ const MAX_LISTNAMES: usize = 256;
 const MAX_MATCHES: c_int = 128;
 /// `MAX_PAKDATA` and `MAX_CONTENTDATA` from quakefs.c.
 const MAX_PAKDATA: usize = 5;
-const MAX_CONTENTDATA: usize = 6;
+const MAX_CONTENTDATA: usize = 7;
 
 /// `IDPAKHEADER` from common/pakfile.h.
 const IDPAKHEADER: u32 = (b'K' as u32) << 24 | (b'C' as u32) << 16 | (b'A' as u32) << 8 | (b'P' as u32);
@@ -404,7 +404,8 @@ static MARK_DATA1_OLD_DEMO: [ContentMarkC; 5] = [
     ContentMarkC { name: c"models/h_ogre.mdl", filelen: 14900 },
 ];
 
-/// `mark_hw_pak4[]` -- HexenWorld 0.14 - 0.15's hw/pak4 fingerprint (#130).
+/// `mark_hw_pak4[]` -- HexenWorld 0.11 and 0.14 - 0.15 share all 98 of
+/// 0.11's names and sizes, hence two whole-pak counts for one fingerprint (#130).
 static MARK_HW_PAK4: [ContentMarkC; 5] = [
     ContentMarkC { name: c"maps/hwdm1.bsp", filelen: 1066196 },
     ContentMarkC { name: c"maps/hwdm3.bsp", filelen: 620284 },
@@ -450,6 +451,13 @@ static CONTENTDATA: [ContentDataC; MAX_CONTENTDATA] = [
         gameflag: GAME_PORTALS,
         supersedes: 0,
         numfiles: 245,
+    },
+    ContentDataC {
+        marks: &MARK_HW_PAK4,
+        dirname: c"hw",
+        gameflag: GAME_HEXENWORLD,
+        supersedes: 0,
+        numfiles: 98,
     },
     ContentDataC {
         marks: &MARK_HW_PAK4,

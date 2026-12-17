@@ -7,9 +7,9 @@ Usage:
   pak2pk3.py <gamedir> <outdir> --loose    also pack the loose game files
 
 Made for Raven's v1.11 data1 (pak0, pak1), the Nov. 1997 demo (data1/pak0),
-Portal of Praevus (portals/pak3) and HexenWorld 0.14 - 0.15 (hw/pak4), the
-archives the engine still recognises as a pk3; a mod's own paks convert only
-with --force.
+Portal of Praevus (portals/pak3) and HexenWorld 0.11 and 0.14 - 0.15
+(hw/pak4), the archives the engine still recognises as a pk3; a mod's own
+paks convert only with --force.
 On a retail data1 the paks go from 98 MB to 46 MB.  GitHub #129.
 
 WHAT IS PRESERVED, because the engine depends on it
@@ -53,7 +53,7 @@ WHAT IS REFUSED, and why
 - On the demo's data1, --loose and any pak beside its pak0.  The demo runs
   no modified content, and every pk3 that is not a whole Raven pak counts
   as modified.  Not overridable.
-- An hw without the HexenWorld 0.14 - 0.15 pak4.pak (0.09 and 0.11 have no
+- An hw without a HexenWorld 0.11 or 0.14 - 0.15 pak4.pak (0.09 has no
   content marks).  As a .pk3 hwsv would not recognise it and stops with "You
   must have the HexenWorld data installed".  Not overridable.
 - Any other pak beside the base content (a mod's pak5.pak), and a mod's own
@@ -437,13 +437,12 @@ def main(argv=None):
                 "%s has no v1.11 Portal of Praevus pak3.pak.  As a .pk3 the "
                 "engine would not recognise the mission pack.  Leave it as "
                 "paks." % args.gamedir)
-        # hwsv requires GAME_HEXENWORLD, and as a .pk3 only the 0.14 - 0.15
-        # pak4 carries marks for it.  hexenwail mounts hw only to join a
-        # HexenWorld server, and identifies nothing there.
+        # hwsv requires GAME_HEXENWORLD.  Both pak4 releases have the same
+        # marks; only the engine needs to tell their member counts apart.
         if plan and gamedir_name == "hw" and "hw pak4" not in found:
             raise PakError(
-                "%s has no HexenWorld 0.14 - 0.15 pak4.pak (0.09 and 0.11 "
-                "have no content marks).  As a .pk3 hwsv would not recognise "
+                "%s has no HexenWorld 0.11 or 0.14 - 0.15 pak4.pak (0.09 "
+                "has no content marks).  As a .pk3 hwsv would not recognise "
                 "it: \"You must have the HexenWorld data installed\".  Leave "
                 "it as paks." % args.gamedir)
         # The demo cannot run modified content (FS_Init: "You must have the

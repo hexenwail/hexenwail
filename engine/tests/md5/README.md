@@ -27,6 +27,7 @@ vertices land at `(0,0,0)`, `(0,0,10)` and `(0,-10,10)`.
 ```bash
 nix develop --command gcc -o /tmp/md5check \
     engine/tests/md5/md5check.c engine/h2shared/md5mesh.c \
+    engine/h2shared/gl_alias_skin.c \
     common/strlcpy.c common/qsnprint.c \
     -Iengine/hexen2 -Iengine/h2shared -Icommon \
     -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
@@ -38,11 +39,16 @@ It loads `chain` and checks every joint's world position in both frames. That
 covers the `bindpose` block `md5mesh.c` keeps for `r_showskel`, which the GPU
 never reads, so nothing else would catch a bad value there.
 
-Then it reloads `chain` to check the skin: no skin image gives the white
-sentinel and no glow; a skin gives its texture; a skin with a `_glow` /
-`_luma` sidecar puts the glow in all four `gl_fb_texturenum` slots, looked up
-from the shader's skin path (`models/test/chain`). The image loaders are
-stubs, so this checks the wiring, not the decode. GitHub #492.
+Then it reloads `chain` to check all four slots for the shader's skin
+(`models/test/chain`) and its glow, normal and gloss maps. Missing skins
+use white; disabling material maps leaves glow intact.
+
+Finally it loads `test` and checks the side that faces the viewer. In the
+rest pose the triangles wind clockwise when seen from negative X, so their
+lighting normals must point towards negative X too, not into the model.
+The inline `seam` mesh uses CRLF line endings and out-of-order weight
+records. Two UVs sharing one weight must put both vertices at the same
+corner with the same bone influence.
 
 Alternatively, load the models in the engine with `developer 1` and read the
 `MD5_LoadMesh:` line.

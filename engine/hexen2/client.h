@@ -152,7 +152,8 @@ typedef struct
 
 #define	MAX_MAPSTRING		2048
 #define	MAX_DEMOS		8
-#define	MAX_DEMONAME		16
+/* Loop entries must fit a quoted playdemo command, not the HUD label. */
+#define	MAX_DEMONAME		(CMD_LINE_SIZE - (sizeof("playdemo \"\"") - 1))
 
 typedef enum
 {
@@ -189,10 +190,10 @@ typedef struct
 	 * .pk3 entry, which has no FILE * to hand back.  Recording still writes a
 	 * loose file, which is why the two are not one field.  uhexen2-pzha. */
 	fshandle_t	demofh;
-	/* Basename of the demo being played, extension stripped.  Drives the
-	 * per-demo start/end configs and the scr_demobar_timeout overlay, both
-	 * of which want a name and not a file handle.  Empty when idle. */
-	char		demofilename[MAX_DEMONAME];
+	/* The config stem includes the directory. The centred playback label
+	 * leaves five cells on each side of the 38-cell rail for speed/state. */
+	char		demopath[CMD_LINE_SIZE - (sizeof("exec \"start.cfg\"") - 1)];
+	char		demofilename[28 + 1];
 	/* realtime of the last viewer input that reached the demo during playback
 	 * -- key_dest == key_game only, so the menu and console keys that most of
 	 * a demo's keypresses turn into do not count (keys.c).  Only the demo bar
