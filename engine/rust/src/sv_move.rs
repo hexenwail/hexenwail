@@ -73,6 +73,10 @@ use crate::world_link::SV_LinkEdict;
 use crate::world_move::{SV_Move, SV_PointContents};
 use crate::world_trace::Trace;
 
+#[cfg(not(feature = "world_trace_hw"))]
+#[path = "sv_pursuit.rs"]
+mod pursuit;
+
 /// common/bspfile.h.
 const CONTENTS_SOLID: c_int = -2;
 const CONTENTS_EMPTY: c_int = -1;

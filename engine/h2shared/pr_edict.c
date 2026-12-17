@@ -1276,9 +1276,8 @@ cvar_t	scratch4 = {"scratch4", "0", CVAR_NONE};
  * jsHexen2 Progs sets them.  cvar() runs on the server, so in multiplayer the
  * host's settings apply to everyone.
  *
- * Keep the maintainer's five opt-ins (2026-12-12). New switches such as
- * smart tornado targeting default to Raven's behaviour. A fresh config
- * therefore shows the menu's preset as "Custom".
+ * Keep the maintainer's five opt-ins (2026-12-12) and upstream's advanced
+ * monster movement. A fresh config shows the menu's preset as "Custom".
  * Archived, so a config that already saved a value keeps it. */
 static cvar_t	pr_jsp_switches[] = {
 	{"jsp_baglist",		"0", CVAR_ARCHIVE},
@@ -1286,6 +1285,7 @@ static cvar_t	pr_jsp_switches[] = {
 	{"jsp_hammerreturn",	"1", CVAR_ARCHIVE},
 	{"jsp_levelup",		"1", CVAR_ARCHIVE},
 	{"jsp_loosedrops",	"0", CVAR_ARCHIVE},
+	{"jsp_monstermovement",	"1", CVAR_ARCHIVE},
 	{"jsp_swimstrokes",	"1", CVAR_ARCHIVE},
 	{"jsp_tempestcharge",	"1", CVAR_ARCHIVE},
 	{"jsp_torchblaze",	"1", CVAR_ARCHIVE},
@@ -1444,6 +1444,9 @@ FIXME: walk all entities and NULL out references to this entity
 void ED_Free (edict_t *ed)
 {
 	SV_UnlinkEdict (ed);		// unlink from world bsp
+#ifndef H2W
+	SV_ClearPursuit (ed);
+#endif
 
 	// Clear per-entity PimpModel overrides
 #ifndef SERVERONLY
@@ -1748,11 +1751,6 @@ static void PR_ScanJspSwitches (void)
 	{
 		name = PR_GetString (pr_functions[i].s_name);
 		if (strncmp (name, "jsp_", 4) != 0)
-			continue;
-		/* This marker needs jsHexen2's extended movetogoal (#67).
-		 * Without pr_monstermovement and pr_flymovement, the progs
-		 * use classic movement regardless of the switch. */
-		if (!strcmp (name, "jsp_monstermovement"))
 			continue;
 		switch (PR_AddJspSwitch (name))
 		{
@@ -4111,6 +4109,9 @@ void PR_LoadProgs (void)
 	 * "already reported this one" set does not survive the next one.
 	 * uhexen2-a5nn.35 */
 	PR_ResetExtensionQueries ();
+#ifndef H2W
+	SV_ClearPursuit (NULL);
+#endif
 
 	progname = PR_GetProgFilename();
 	progs = NULL;

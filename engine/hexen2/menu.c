@@ -6097,6 +6097,7 @@ static const struct
 	 * engine answers for game code (#752), so the note gives only the effect. */
 	{ "jsp_levelup",	"Level-Up Text :",	"One message with level, health, mana" },
 	{ "jsp_loosedrops",	"Loose Drops   :",	"Kills drop items loose, not as one bag" },
+	{ "jsp_monstermovement", "Monster Motion:",	"Smarter pursuit and steadier flight" },
 	{ "jsp_swimstrokes",	"Swim Strokes  :",	"Swimming plays stroke sounds as you go" },
 	{ "jsp_tempestcharge",	"Tempest Charge:",	"Tempest Staff charges; release cancels" },
 	/* Read when a torch is lit, so a burning one keeps its size. */

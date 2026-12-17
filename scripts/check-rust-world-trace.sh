@@ -144,7 +144,7 @@ for part in "${parts[@]}"; do
 	grep -E '^(undefined in the C|outcomes:|          [0-9A-Za-z-]|generated:|            [-0-9a-z%]|timed phase:|directed:)|^(world_(trace|hull|link|move)|sv_move|sv_phys|sv_phys_push|sv_phys_walk|sv_phys_move) differential harness|^coverage:|^RESULT:' "$log" || true
 	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
 		echo "FAIL: $variant $name differential harness (exit $status)" >&2
-		grep -E 'MISMATCH|COVERAGE|FAIL|#####|error|harness bug' "$log" >&2 || tail -40 "$log" >&2
+		grep -E 'MISMATCH|PURSUIT:|COVERAGE|FAIL|#####|error|harness bug' "$log" >&2 || tail -40 "$log" >&2
 		exit 1
 	fi
 	# RESULT alone would still pass with the enumeration cut to nothing, so

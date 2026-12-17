@@ -43,7 +43,7 @@ and pins, as source checks:
     see through the conditional that returns it);
   * every jsp_* switch the shipped trees read with cvar() is registered,
     CVAR_ARCHIVE, with the maintainer's default (JSP_DEFAULTS) -- including
-    all eight upstream lists;
+    every switch upstream lists;
   * lockstep: flake.nix's jsHexen2-progs rev, the gamecode/vendor submodule
     pointer and gamecode/vendor/REVIEWED are one commit;
   * nixos-bundled, h2ded-bundled and release compose the variant in (ci.yml
@@ -74,12 +74,14 @@ REVIEWED = ROOT / "gamecode/vendor/REVIEWED"
 SUBMODULE = "gamecode/vendor/jsHexen2-progs"
 
 JSP_UPSTREAM = ("jsp_baglist", "jsp_golembox", "jsp_hammerreturn", "jsp_levelup",
-                "jsp_loosedrops", "jsp_swimstrokes", "jsp_tempestcharge", "jsp_torchblaze",
+                "jsp_loosedrops", "jsp_monstermovement", "jsp_swimstrokes",
+                "jsp_tempestcharge", "jsp_torchblaze",
                 "jsp_tornado")
 # The maintainer's defaults (2026-12-12, GitHub #731).  A switch added later
 # defaults to 0, Raven's behaviour, until decided otherwise.
 JSP_DEFAULTS = {"jsp_baglist": "0", "jsp_golembox": "0", "jsp_hammerreturn": "1",
-                "jsp_levelup": "1", "jsp_loosedrops": "0", "jsp_swimstrokes": "1",
+                "jsp_levelup": "1", "jsp_loosedrops": "0", "jsp_monstermovement": "1",
+                "jsp_swimstrokes": "1",
                 "jsp_tempestcharge": "1", "jsp_torchblaze": "1"}
 
 PRELUDE = r'''
@@ -583,7 +585,7 @@ def source_checks(s):
     elif "-portals" not in note.group(1):
         errs.append("the jsHexen2 row note must say it plays through -portals")
 
-    # jsp_* switches: every one the shipped trees read, and upstream's eight.
+    # jsp_* switches: every one the shipped trees read, and upstream's list.
     table = re.search(r"static cvar_t\tpr_jsp_switches\[\] = \{\n(.*?)\n\};", s["pr"], re.S)
     if not table:
         errs.append("pr_jsp_switches not found in pr_edict.c")

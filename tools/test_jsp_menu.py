@@ -21,7 +21,7 @@ cvar.c does and record what is drawn, and checks:
 
   * Enter on the Game menu's GAME_JSHEXEN2 row opens the submenu, Escape
     there returns to Game with the cursor still on that row;
-  * the defaults are the maintainer's (five on, three off) and read Custom;
+  * the registered defaults read Custom;
   * the Preset row: Enter rotates Custom -> Classic (all 0) -> Full (all 1)
     -> Custom (the mix it left, restored), Left rotates the other way;
     toggling one switch away from Full or Classic reads Custom at once, and
@@ -92,9 +92,9 @@ PORTALS = ROOT / "gamecode/hc/portals"
 LABEL_COLS = 15		# "Field of View :": x=76 to the value column at x=220 leaves 18
 PRESET_X = 132		# where M_Jsp_Draw prints the preset's name
 
-# The maintainer's decision (2026-12-12): five on, three off.
 DEFAULTS = {"jsp_baglist": 0, "jsp_golembox": 0, "jsp_hammerreturn": 1, "jsp_levelup": 1,
-            "jsp_loosedrops": 0, "jsp_swimstrokes": 1, "jsp_tempestcharge": 1,
+            "jsp_loosedrops": 0, "jsp_monstermovement": 1, "jsp_swimstrokes": 1,
+            "jsp_tempestcharge": 1,
             "jsp_torchblaze": 1, "jsp_tornado": 0}
 
 
@@ -644,7 +644,7 @@ int main (void)
 		static const char *mod[] = {
 			"main", "worldspawn",
 			"jsp_baglist",			/* built in: already a cvar */
-			"jsp_monstermovement",		/* requires engine support */
+			"jsp_monstermovement",		/* built in, too */
 			"jsp_testswitch",
 			"jsp_fast_reload",
 			"jsp_owned",			/* someone else's cvar */
