@@ -63,6 +63,7 @@ void		c_SV_MoveToGoal (void);
 
 /* the engine's storage */
 server_t	sv;
+int		pr_edict_size = sizeof (edict_t);
 sv_globals_t	sv_globals;
 areanode_t	sv_areanodes[AREA_NODES];
 static float	progs_globals[64];

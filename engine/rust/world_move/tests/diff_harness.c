@@ -19,10 +19,8 @@
  *     move type (always with a passedict: the world clip reads it);
  *   - SV_PointContents and SV_TestEntityPosition;
  *   - that the world is byte for byte untouched.
- * The fatal path -- a trigger left in a clipping list, which QuakeC makes by
- * changing an entity's solid without relinking it -- runs in forked children,
- * and the error function and message must match (Hexen II's names the
- * classname; HexenWorld's does not).
+ * For a solid changed to a trigger without relinking, the original must
+ * abort. Rust deliberately differs: assert the warning and continued trace.
  *
  * A last phase feeds non-finite input -- NaN and infinite move ends and
  * entity origins, which QuakeC makes with setorigin on 0/0 or 1/0.  A
@@ -73,6 +71,7 @@ edict_t	*c_SV_TestEntityPosition (edict_t *ent);
 
 /* the engine's storage */
 server_t	sv;
+int		pr_edict_size = sizeof (edict_t);
 sv_globals_t	sv_globals;
 areanode_t	sv_areanodes[AREA_NODES];
 
@@ -99,8 +98,11 @@ static char	con_log[1024];
 
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
-	(void) flags; (void) fmt;	/* nothing in these functions prints */
-	snprintf (con_log, sizeof (con_log), "printed");
+	va_list	ap;
+	(void) flags;
+	va_start (ap, fmt);
+	vsnprintf (con_log, sizeof (con_log), fmt, ap);
+	va_end (ap);
 }
 
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
@@ -578,8 +580,7 @@ static void compare_odd (int kind)
 		report ("odd", n_odd, msg);
 		return;
 	}
-	/* otherwise the same outcome -- a return, or the same fatal call (a
-	 * stray trigger left by the fatal phase) -- byte for byte */
+	/* otherwise the same outcome, byte for byte */
 	if (strcmp (oc, orr) != 0)
 	{
 		snprintf (msg, sizeof (msg), "C \"%.200s\" Rust \"%.200s\"", oc, orr);
@@ -597,8 +598,8 @@ static void compare_odd (int kind)
 	}
 }
 
-/* the fatal path, one child per implementation */
-static void run_child (int rust, edict_t *pass, int type, const vec3_t s0, const vec3_t e0, char *out, size_t outsz)
+/* Isolate the original's fatal path. */
+static void run_child (edict_t *pass, int type, const vec3_t s0, const vec3_t e0, char *out, size_t outsz)
 {
 	int	fds[2], status;
 	pid_t	pid;
@@ -617,7 +618,7 @@ static void run_child (int rust, edict_t *pass, int type, const vec3_t s0, const
 		close (fds[0]);
 		err_fd = fds[1];
 		VectorCopy (s0, s); VectorCopy (e0, e);
-		t = rust ? SV_Move (s, mn, mx, e, type, pass) : c_SV_Move (s, mn, mx, e, type, pass);
+		t = c_SV_Move (s, mn, mx, e, type, pass);
 		snprintf (buf, sizeof (buf), "RETURNED|%a|%ld", t.fraction, t.ent ? (long) (t.ent - edicts) : -1L);
 		if (write (err_fd, buf, strlen (buf)) < 0)
 			_exit (98);
@@ -637,7 +638,7 @@ static long	st_fatal;
 
 static void compare_fatal (void)
 {
-	char	oc[512], orr[512], msg[1100];
+	char	oc[512], want[512];
 	vec3_t	s = { -200, -200, -200 }, e = { 200, 200, 200 };
 	int	i = 1 + (int) (rnd () % (NE - 1));
 
@@ -661,29 +662,42 @@ static void compare_fatal (void)
 	for (j = 1; j < NE; j++)
 		if (j != i)
 			SV_UnlinkEdict (&edicts[j]);
+	VectorSet (edicts[i].v.origin, 1, 2, 3);
+	VectorSet (edicts[i].v.mins, -8, -8, -8);
+	VectorSet (edicts[i].v.maxs, 8, 8, 8);
 	SV_LinkEdict (&edicts[i], false);
 	edicts[i].v.solid = SOLID_TRIGGER;
 	n_fatal++;
 	{
 		edict_t	*pass = &edicts[1 + (i % (NE - 1))];	/* another entity: i + 1, wrapping */
-		run_child (0, pass, MOVE_NORMAL, s, e, oc, sizeof (oc));
-		run_child (1, pass, MOVE_NORMAL, s, e, orr, sizeof (orr));
-	}
-	if (strcmp (oc, orr) != 0)
-	{
-		snprintf (msg, sizeof (msg), "C \"%s\" Rust \"%s\"", oc, orr);
-		report ("fatal", n_fatal, msg);
-		return;
-	}
-	{
-		static const char	want[] = WANT_ERROR_FN "|Trigger in clipping list";
-		if (strncmp (oc, want, sizeof (want) - 1) == 0)
+		vec3_t	mn = { -16, -16, -16 }, mx = { 16, 16, 16 };
+		trace_t	t;
+		edict_t	*blocker = &edicts[1 + ((i + 1) % (NE - 1))];
+		run_child (pass, MOVE_NORMAL, s, e, oc, sizeof (oc));
+		if (strncmp (oc, WANT_ERROR_FN "|Trigger in clipping list",
+			     strlen (WANT_ERROR_FN "|Trigger in clipping list")) != 0)
+			report ("original trigger fatal", n_fatal, oc);
+
+		/* A later solid must still block the move. */
+		blocker->free = false;
+		VectorSet (blocker->v.size, 16, 16, 16);
+		blocker->v.solid = SOLID_BBOX;
+		VectorClear (blocker->v.origin);
+		VectorSet (blocker->v.mins, -8, -8, -8);
+		VectorSet (blocker->v.maxs, 8, 8, 8);
+		blocker->v.owner = pass->v.owner = 0;
+		SV_LinkEdict (blocker, false);
+		edicts[i].v.movetype = 6;
+		edicts[i].v.owner = 2 * pr_edict_size;
+		con_log[0] = 0;
+		t = SV_Move (s, mn, mx, e, MOVE_NORMAL, pass);
+		snprintf (want, sizeof (want), "SV_ClipToLinks: skipping trigger #%d (class_%d) origin=(1.0 2.0 3.0) owner=#2 movetype=6 passedict=#%d (class_%d)\n",
+			i, edicts[i].v.classname, (int) (pass - edicts), pass->v.classname);
+		if (t.ent != blocker || t.fraction >= 1 || strcmp (con_log, want))
+			report ("trigger recovery", n_fatal, con_log);
+		else
 			st_fatal++;
-		else if (strncmp (oc, "RETURNED|", 9) != 0)
-		{
-			snprintf (msg, sizeof (msg), "both report \"%s\", want %s(\"Trigger in clipping list...\")", oc, WANT_ERROR_FN);
-			report ("fatal", n_fatal, msg);
-		}
+		SV_UnlinkEdict (&edicts[i]);
 	}
 }
 
@@ -757,7 +771,6 @@ int main (void)
 #ifndef WT_HW
 	floor_check ("a SOLID_GHOST hit", st_ghost_hit, 20);
 #endif
-	(void) con_log;
 
 	if (n_fail)
 	{

@@ -17,11 +17,8 @@
 //
 // THE TWO C ORIGINALS
 //
-// They differ two ways, each selected by the world_trace_hw feature as in
-// the earlier slices:
-//
-//   * the fatal call for a trigger found in a clipping list: Hexen II's
-//     Sys_Error names its classname, HexenWorld's SV_Error does not;
+// Both originals abort on a stale trigger link. We warn and continue instead.
+// The remaining difference is selected by world_trace_hw:
 //   * Hexen II's SOLID_GHOST, clipped only by a MOVE_MISSILE whose mover has
 //     a nonzero `ghost_damage` field -- HexenWorld has no SOLID_GHOST.
 //
@@ -53,22 +50,18 @@ const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
 
 extern "C" {
+    static pr_edict_size: c_int;
+    fn CON_Printf(flags: core::ffi::c_uint, fmt: *const c_char, ...);
+    fn PR_GetString(num: c_int) -> *const c_char;
     fn World_SvEdicts() -> *mut u8;
     fn World_SvWorldModel() -> *mut u8;
 }
 
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
-    fn PR_GetString(num: c_int) -> *const c_char;
     /// progs.h: `eval_t *GetEdictFieldValue (edict_t *ed, const char *field)`.
     /// eval_t is a union whose `_float` is at offset 0.
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
-}
-
-#[cfg(feature = "world_trace_hw")]
-extern "C" {
-    fn SV_Error(fmt: *const c_char, ...) -> !;
 }
 
 // world.c's `static int move_type;`, set by SV_Move for SV_ClipMoveToEntity.
@@ -263,6 +256,29 @@ unsafe fn sv_clip_move_to_entity(
     trace
 }
 
+#[cold]
+unsafe fn warn_stale_trigger(ent: *mut u8, pass: *mut u8) {
+    let f = facts();
+    let base = World_SvEdicts();
+    let stride = pr_edict_size;
+    let number = |e: *mut u8| (e.offset_from(base) / stride as isize) as c_int;
+    let classname = |e| PR_GetString(*v(e, f.v_classname).cast::<c_int>());
+    let origin = v(ent, f.v_origin);
+    CON_Printf(
+        0,
+        c"SV_ClipToLinks: skipping trigger #%d (%s) origin=(%.1f %.1f %.1f) owner=#%d movetype=%g passedict=#%d (%s)\n".as_ptr(),
+        number(ent),
+        classname(ent),
+        *origin as f64,
+        *origin.add(1) as f64,
+        *origin.add(2) as f64,
+        *v(ent, f.v_owner).cast::<c_int>() / stride,
+        *v(ent, f.v_movetype) as f64,
+        if pass.is_null() { -1 } else { number(pass) },
+        if pass.is_null() { c"none".as_ptr() } else { classname(pass) },
+    );
+}
+
 /// `static void SV_ClipToLinks (areanode_t *node, moveclip_t *clip)`.
 unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
     let f = facts();
@@ -281,13 +297,10 @@ unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
                 continue;
             }
             if solid == f.solid_trigger as f32 {
-                #[cfg(not(feature = "world_trace_hw"))]
-                Sys_Error(
-                    c"Trigger in clipping list (%s)".as_ptr(),
-                    PR_GetString(*v(touch, f.v_classname).cast::<c_int>()),
-                );
-                #[cfg(feature = "world_trace_hw")]
-                SV_Error(c"Trigger in clipping list".as_ptr());
+                // Gamecode changed solid without relinking. Don't mutate the list mid-walk.
+                warn_stale_trigger(touch, (*clip).passedict);
+                l = next;
+                continue;
             }
 
             if ((*clip).type_ == f.move_nomonsters || (*clip).type_ == f.move_phase)
