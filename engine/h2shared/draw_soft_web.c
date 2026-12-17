@@ -63,7 +63,6 @@ static void Draw_ConcharsYellow_f (cvar_t *var)
 	Draw_RefreshCharset ();
 }
 
-static float	draw_charalpha = 1.0f;
 static float	console_brightness;
 
 /*
@@ -184,73 +183,6 @@ straight to the framebuffer.
 */
 void Draw_FlushCharBatch (void)
 {
-}
-
-/*
-================
-Draw_SetCharacterAlpha
-
-Recorded so callers that fade text out stop drawing it entirely once it is
-mostly transparent. Partial alpha uses the same ordered stipple as
-Draw_AlphaPic.
-================
-*/
-void Draw_SetCharacterAlpha (float a)
-{
-	draw_charalpha = a;
-}
-
-float Draw_GetCharacterAlpha (void)
-{
-	return draw_charalpha;
-}
-
-static int Stipple_Threshold (float alpha);
-static inline qboolean Stipple_Passes (int x, int y, int threshold);
-
-qboolean Draw_CharacterPixelPasses (int x, int y)
-{
-	return Stipple_Passes (x, y, Stipple_Threshold (draw_charalpha));
-}
-
-/*
-=============================================================================
-
-	stipple helpers
-
-	Classic software-renderer translucency: a 4x4 ordered dither
-	decides which pixels survive. Cheap, deterministic, and it looks
-	like the era it comes from.
-
-=============================================================================
-*/
-
-static const byte stipple4x4[16] =
-{
-	 0,  8,  2, 10,
-	12,  4, 14,  6,
-	 3, 11,  1,  9,
-	15,  7, 13,  5
-};
-
-static inline qboolean Stipple_Passes (int x, int y, int threshold)
-{
-	return stipple4x4[((y & 3) << 2) | (x & 3)] < threshold;
-}
-
-/* alpha (0..1) -> 0..16 stipple threshold */
-static int Stipple_Threshold (float alpha)
-{
-	int t;
-
-	if (alpha >= 1.0f)
-		return 16;
-	if (alpha <= 0.0f)
-		return 0;
-	t = (int)(alpha * 16.0f + 0.5f);
-	if (t < 0) t = 0;
-	if (t > 16) t = 16;
-	return t;
 }
 
 /*
