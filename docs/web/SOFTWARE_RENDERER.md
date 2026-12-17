@@ -151,6 +151,14 @@ has no glow orbs or glow intensity setting.
   does nothing because software skins are never uploaded anywhere. The water-warp
   preview calls are no-ops: `d_scan.c` warps during rasterization.
 
+### Screenshots
+
+F12 saves a PCX file using the same `cl_screenshotname` template as WebGL2.
+The default is `shots/%map%_%date%_%time%`. For example, set it to
+`shots/%map%/view` to save `shots/demo1/view.pcx`, then `view_0000.pcx`,
+`view_0001.pcx` and so on. Use a relative path without `..` and omit the
+extension.
+
 ### Zoom
 
 Bind a key to `+zoom` to zoom while held, or to `togglezoom` to switch
