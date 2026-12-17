@@ -4,8 +4,8 @@
  * Moved from gl_shader.c's salias_frag (#450, slice S2 of the alias-family
  * plan on that issue).
  *
- * Linked by all ten alias-family programs: alias, alias_np, both OIT twins,
- * skeletal x4 and alias_instanced x2.  The vertex stages are salias_vert.glsl,
+ * Linked by the immediate, skeletal and instanced alias programs and
+ * their variants. The vertex stages are salias_vert.glsl,
  * sskeletal_vert.glsl and salias_inst_vert.glsl (#450 S1, S4, S3); all three
  * fill the varyings below by name (the plain arm of FRAG_IN emits no
  * location) and, for SPIR-V, by location.
@@ -77,9 +77,8 @@ FRAG_IN(4) in highp vec3 v_matpos;
 #ifdef TEXEFF
 /* The chrome map's uv (#809), jsHexen2's per-vertex sphere-ish mapping
  * (texteff.inc ChromeUV): the CPU's for the immediate path, sskeletal_vert's
- * own.  Read only
- * where u_alias_chrome > 0. */
-FRAG_IN(7) in highp vec2 v_chromeuv;
+ * own. Interpolate it like the skin, including on the affine twins. */
+FRAG_IN(7) TCQUAL in highp vec2 v_chromeuv;
 #endif
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only: the
@@ -97,14 +96,17 @@ FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
  * or Shinymodel2.  Only in the TEXEFF variant (gl_shader.c GLSL_TEXEFF),
  * which R_AliasProgram picks for a chromed entity alone, so every other draw
  * runs the stage as it was.  Both tiers; after the desktop block, so the
- * Vulkan numbering stays dense (0..6).  The OIT and affine twins never
- * define TEXEFF. */
+ * Vulkan numbering stays dense. The OIT moment samplers follow it. */
 #ifdef TEXEFF
 FRAG_TEX(6) uniform sampler2D u_chrometex;
 #endif
 
 #ifdef OIT
+#ifdef TEXEFF
+#define OIT_TEX0 7
+#else
 #define OIT_TEX0 6
+#endif
 #define OIT_UBO 2
 #include "oit.inc"
 #else

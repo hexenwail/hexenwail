@@ -296,12 +296,13 @@ chromed as a cross (interior), and the snow leopard as furniture.
 
 The chrome multiplies the lit model by twice the map's colour times the
 strength, with jsHexen2's coordinates from the model's normals and your
-view. It is not added to a model's glowing (fullbright) parts. With
-`r_oit 0`, the default, translucent models (an invisible player's weapon, a
-ghostly monster) take it too, as in jsHexen2. Two paths draw models without
-chrome: the order-independent transparency pass (`r_oit 1` or `2`), which draws
-the translucent ones there, and the affine model warp of the software look
-(`r_softemu 3`, or `r_softemu_mdl_warp` above 0).
+view. It does not affect the model's glowing (fullbright) parts or its
+opacity. Translucent models keep their chrome with ordinary blending
+(`r_oit 0`, the default) and with either order-independent transparency
+mode (`r_oit 1` or `2`). On desktop, affine model mapping warps the chrome
+along with the skin, even on translucent models. `r_softemu 3` turns this
+warp on unless you set `r_softemu_mdl_warp 0`. Set `r_softemu_mdl_warp 1`
+to use it with any software-look setting.
 
 The effects cost some speed while they are on. A chromed model leaves the
 batched (instanced) model path, and its chrome coordinates are worked out
