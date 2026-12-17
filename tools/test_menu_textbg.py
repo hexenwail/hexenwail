@@ -585,7 +585,8 @@ def check_wiring():
             "\t    && !scr_menubg.integer)\n\t\treturn true;") in skip, \
         "Backdrop Dim hides only with style Off and scr_menubg 0"
     # Both backdrop rows exist on the software renderer.
-    soft = skip[skip.index("#if defined(WEBSOFT)"):skip.index("#endif")]
+    start = skip.index("#if defined(WEBSOFT)")
+    soft = skip[start:skip.index("#endif", start)]
     hidden = soft[:soft.index("return true;")]
     assert "DISP_MENUFADE" not in hidden, "the backdrop rows are hidden on WEBSOFT"
     disp = function(MENU, "static void M_Display_Draw (void)\n{")
