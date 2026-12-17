@@ -10,30 +10,12 @@ use super::*;
 const HOST_CACHE_SIZE: usize = 8;
 const MAX_CLIENTS: c_int = 16;
 
-// net_main.c links these nodes directly into its poll list, including when
-// a callback reschedules itself. Their addresses must remain stable.
-#[repr(C)]
-struct PollProcedure {
-    next: *mut PollProcedure,
-    next_time: f64,
-    procedure: unsafe extern "C" fn(*mut c_void),
-    arg: *mut c_void,
-}
+use crate::net_loop_h2::PollProcedure;
 
 impl PollProcedure {
     const fn new(procedure: unsafe extern "C" fn(*mut c_void)) -> Self {
         Self { next: ptr::null_mut(), next_time: 0.0, procedure, arg: ptr::null_mut() }
     }
-}
-
-#[no_mangle]
-pub extern "C" fn H2PollProcedure_sizeof() -> usize {
-    core::mem::size_of::<PollProcedure>()
-}
-
-#[no_mangle]
-pub extern "C" fn H2PollProcedure_procedure_offset() -> usize {
-    core::mem::offset_of!(PollProcedure, procedure)
 }
 
 extern "C" {

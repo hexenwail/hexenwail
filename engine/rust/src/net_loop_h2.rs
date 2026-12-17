@@ -43,6 +43,26 @@ pub extern "C" fn H2QSocket_driverdata_offset() -> usize {
 }
 
 use core::ffi::{c_char, c_int};
+
+// The caller owns each node, including across callbacks that reschedule it.
+#[repr(C)]
+pub struct PollProcedure {
+    pub next: *mut PollProcedure,
+    pub next_time: f64,
+    pub procedure: unsafe extern "C" fn(*mut core::ffi::c_void),
+    pub arg: *mut core::ffi::c_void,
+}
+
+#[no_mangle]
+pub extern "C" fn H2PollProcedure_sizeof() -> usize {
+    core::mem::size_of::<PollProcedure>()
+}
+
+#[no_mangle]
+pub extern "C" fn H2PollProcedure_procedure_offset() -> usize {
+    core::mem::offset_of!(PollProcedure, procedure)
+}
+
 const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
 const NET_NAMELEN: usize = 64;
 #[cfg(windows)]
