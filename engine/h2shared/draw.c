@@ -539,6 +539,8 @@ static void Draw_Pixel (int x, int y, const byte color)
 {
 	x += draw_canvas_x;
 	y += draw_canvas_y;
+	if (x < 0 || x >= vid.conwidth || y < 0 || y >= vid.conheight)
+		return;
 
 	if (r_pixbytes == 1)
 	{
@@ -561,11 +563,18 @@ Draw_Crosshair
 */
 void Draw_Crosshair (void)
 {
+	float cx = scr_vrect.x + scr_vrect.width/2 + cl_crossx.value;
+	float cy = scr_vrect.y + scr_vrect.height/2 + cl_crossy.value;
 	int x, y;
 	byte c = (byte)crosshaircolor.integer;
 
-	x = scr_vrect.x + scr_vrect.width/2 + cl_crossx.value;
-	y = scr_vrect.y + scr_vrect.height/2 + cl_crossy.value;
+	/* Reject even non-finite or enormous offsets before converting to int.
+	 * Leave room for the 8x8 glyph or individual dots to straddle an edge. */
+	if (!(cx > -4 - draw_canvas_x && cx < vid.conwidth + 4 - draw_canvas_x &&
+	      cy > -4 - draw_canvas_y && cy < vid.conheight + 4 - draw_canvas_y))
+		return;
+	x = (int)cx;
+	y = (int)cy;
 
 	if (crosshair.integer == 2)
 	{

@@ -368,6 +368,14 @@ jobs:
             engine/tests/menu_pointer_test.c
           ./menu_pointer_test
 
+      - name: Clip software crosshairs at the framebuffer edges
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_crosshair_test engine/tests/soft_crosshair_test.c
+          ./soft_crosshair_test
+
       - name: Unit test yellow charset glyph swap
         run: |
           set -euo pipefail
