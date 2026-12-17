@@ -25,7 +25,7 @@
 extern	int		host_string_count;
 
 #ifndef H2W
-char *Host_RetailStrings (qboolean use_malloc, long *size);
+char *Host_LoadGameTable (const char *name, qboolean use_malloc, unsigned int *path, long *size);
 #endif
 void Host_LoadStrings (void);
 void Host_ClearStrings (void);

@@ -3139,7 +3139,12 @@ static const char maplist_name[] = "maplist.txt";
 	FH.length = FS_OpenFileHandle (maplist_name, &FH, &id1);
 	if (FH.length < 0)
 		return def_progname;
-	else if (FS_FileExists(def_progname, &id0) && id1 < id0)
+	/* Portals ships an empty maplist. Without that loose file, do not
+	 * let data1's list select progs2.dat over the bundled expansion VM. */
+	else if ((FS_FileExists(def_progname, &id0) && id1 < id0) ||
+		 (id1 == 1U && (gameflags & GAME_PORTALS) &&
+		  !q_strcasecmp(fs_gamedir_nopath, "portals") &&
+		  PR_GamecodeIsUpdated() && !COM_CheckParm("-vanillaprogs")))
 	{
 		Con_DPrintf("ignored %s from a gamedir with lower priority\n", maplist_name);
 		goto _fail;
@@ -3441,12 +3446,15 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 	 * this robust against searchpath arrangements nobody has thought of. */
 	if (!FS_FileExists(progname, &path_id))
 	{
-		/* Retail PAKs contain maplist.txt but neither VM image. Only
-		 * supply those two missing names; the gamedir check below still
-		 * excludes mods and portals, even when they have no progs. */
-		if (q_strcasecmp(progname, "progs.dat") && q_strcasecmp(progname, "progs2.dat"))
+		/* Supply only the programs missing from the active campaign.
+		 * The gamedir and user override gates below still apply. */
+		if ((gameflags & GAME_PORTALS) && !q_strcasecmp(fs_gamedir_nopath, "portals") &&
+		    !q_strcasecmp(progname, "progs.dat"))
+			path_id = FS_GetPortalsPathID();
+		else if (!q_strcasecmp(progname, "progs.dat") || !q_strcasecmp(progname, "progs2.dat"))
+			path_id = 1U;
+		else
 			return false;
-		path_id = 1U;
 	}
 
 	portals_id = FS_GetPortalsPathID();
