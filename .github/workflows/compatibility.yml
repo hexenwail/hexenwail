@@ -36,6 +36,9 @@ jobs:
       - name: Demos read svc_update_inv as recorded
         run: python3 tools/test_demo_update_inv_tail.py
 
+      - name: Raven protocol 19 demo and peer framing
+        run: python3 tools/test_protocol19.py
+
       - name: jsHexen2 gamecode variant
         run: python3 tools/test_gamecode_variant.py --no-mutants
 

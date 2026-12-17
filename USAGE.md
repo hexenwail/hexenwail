@@ -160,6 +160,12 @@ it into your `data1` folder as well, and Hexenwail uses these sets:
 | `Shinymodel`, `Shinymodel2` | Chrome on monsters, weapons, pickups, statues and furniture | off |
 | `Shinywater` | Animated highlights on liquid surfaces | off |
 
+The table lists the v38 files. Custom sets can use slots 0–99 for `cross`,
+0–31 for `blood` and 0–63 for `caust`. Missing or unreadable slots are
+skipped. `cross1` wins over `cross01`; numbering in the console starts at
+zero and counts only loaded images. For example, if only `cross2` and
+`cross5` load, choose them with `crosshair_image 0` and `crosshair_image 1`.
+
 Without the folder, nothing changes: the caustics are the built-in
 procedural ones, the crosshair is the built-in one, and there is no detail
 texture or blood screen. The images are not part of Hexenwail; they come
@@ -182,23 +188,23 @@ r_bloodscreen 1       // blood screen on damage
 
 | Cvar | Default | jsHexen2 name | What it does |
 |------|---------|---------------|--------------|
-| `r_caustics_texture` | 1 | `gl_caustictexture` | 1: the pack's caustic frames when present. 0: the built-in pattern |
+| `r_caustics_texture` | 1 | `gl_caustictexture` | 1: pack at 16 fps. 2: one loop per second. 0: built-in pattern |
 | `r_caustics_intensity` | 0.35 | `gl_causticalpha` | Strength of the caustics, either kind |
 | `r_detail` | 0 | `gl_detailtexture` | Detail texture on world surfaces (not on liquids) |
 | `r_detail_scale` | 8 | `gl_detailscale` | Detail repeats per 256 pixels of the wall's own texture; higher is finer |
 | `r_detail_alpha` | 0.5 | `gl_detailalpha` | Strength of the detail grain, 0 to 1 |
 | `crosshair_image` | -1 | `crosshairtype` | Which `crossNN` image to draw; -1 for the built-in crosshair. Needs `crosshair` set to 1 or 2 |
-| `crosshair_image_size` | 1 | `crosshairsize` | Scale of the image's own size. `scr_crosshairscale` still applies on top |
+| `crosshair_image_pixels` | empty | `crosshairsize` | Square in screen pixels, clamped to 16–64. `reset crosshairsize` restores native scaling |
+| `crosshair_image_size` | 1 | — | Multiplier of the image's own size, before `scr_crosshairscale` |
 | `crosshair_image_alpha` | 1 | `crosshairalpha` | Opacity of the crosshair image |
-| `r_bloodscreen` | 0 | `bloodscr` | Blood screen on damage |
+| `r_bloodscreen` | 0 | `bloodscr` | 0: off. 1: health damage. 2: jsHexen2-style, including armour hits |
 | `r_bloodscreen_time` | 1 | `bloodscrtime` | Seconds the splatter takes to fade |
 | `r_bloodscreen_alpha` | 1 | `bloodscralpha` | Opacity of the splatter after the heaviest hits |
 
-The jsHexen2 names are accepted, so a jsHexen2 `config.cfg` applies, and
-setting either name sets both. Hexenwail saves only its own name. Some of
-the settings differ between versions. Hexenwail uses these rules:
+Use individual names from the table, not a foreign config. Hexenwail
+saves its own names. The modes differ as follows:
 
-- **Blood screen.** Each hit that takes health picks one of the splatters at
+- **Blood screen, mode 1.** Each hit that takes health picks one of the splatters at
   random and shows it at full strength. The splatter then fades out over
   `r_bloodscreen_time` seconds. A hit of 20 health or more shows at
   `r_bloodscreen_alpha`, and smaller hits show fainter, down to about half
@@ -206,6 +212,9 @@ the settings differ between versions. Hexenwail uses these rules:
   splatter is still more than half visible keeps the same image, so steady
   damage (lava, a lightning stream) builds up one splatter instead of
   flickering between them.
+- **Blood screen, mode 2.** Every hit picks again, even if armour absorbs it.
+  The image covers just the 3D view and fades as frames are drawn, even
+  while paused. Try `bloodscrtime 4` and `bloodscralpha 0.9`.
 - **Caustics.** The pack's frames darken and brighten the surface around
   its own colour, so the floor keeps its overall brightness and the light
   pattern carries the effect. (The built-in pattern only brightens, as it
@@ -216,10 +225,10 @@ the settings differ between versions. Hexenwail uses these rules:
   texture's pixels, so it is the same size on every wall. A replacement
   pack with textures four times as large makes it four times finer; divide
   `r_detail_scale` by four to match.
-- **Crosshair image.** The image is drawn at its own pixel size, centred
-  where the built-in crosshair goes.
+- **Crosshair image.** `crosshairsize 48` draws even a non-square image in a
+  48-pixel square. The native mode keeps the image's aspect ratio.
 
-Known behaviour of the blood screen: it runs on the game clock, so a
+Blood screen mode 1 runs on the game clock, so a
 splatter on screen when you pause stays there, unfaded, until you unpause.
 When you skip through a demo, splatters follow the demo's clock, so one can
 appear already partly faded, or not at all.

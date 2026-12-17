@@ -2,11 +2,9 @@
  * Gate test for engine/h2shared/texteff.c: the jsHexen2 TextEff/ naming,
  * sequence loading and the blood screen's timing (#808).
  *
- * The loader is a fake that records every name it is asked for and "finds"
- * only the names a case plants, so the exact probe sequence is asserted:
- * jsHexen2 looks up "TextEff/caust%02i" and then "TextEff/caust%i", and a
- * sequence ends at the first frame found under neither.  Which file each name
- * resolves to (png, tga, jpg, pcx; any case) is img_load.c's, covered by
+ * The fake loader distinguishes a missing frame, a failed load and a
+ * working alternative spelling.  Which file each name resolves to
+ * (png, tga, jpg, pcx; any case) is img_load.c's, covered by
  * engine/tests/img_load/imgcheck.c's TextEff case.
  */
 #include <math.h>
@@ -35,8 +33,7 @@ static int	failures;
 typedef struct
 {
 	const char	*present[MAX_NAMES];	/* NULL-terminated */
-	char		asked[MAX_NAMES][64];
-	int		numasked;
+	const char	*unreadable;
 } fakefs_t;
 
 static unsigned int FakeLoad (const char *name, void *vctx)
@@ -44,9 +41,8 @@ static unsigned int FakeLoad (const char *name, void *vctx)
 	fakefs_t	*fs = (fakefs_t *) vctx;
 	int		i;
 
-	if (fs->numasked < MAX_NAMES)
-		snprintf (fs->asked[fs->numasked], sizeof(fs->asked[0]), "%s", name);
-	fs->numasked++;
+	if (fs->unreadable && !strcmp (fs->unreadable, name))
+		return 0;
 	for (i = 0; fs->present[i]; i++)
 	{
 		if (!strcmp (fs->present[i], name))
@@ -71,11 +67,11 @@ static void TestFrameNames (void)
 	char	buf[64];
 
 	CHECK (TextEff_FrameName (buf, sizeof(buf), "caust", 5, 0) == 1 &&
-	       !strcmp (buf, "TextEff/caust05"), "variant 0 of 5 is %s", buf);
+	       !strcmp (buf, "TextEff/caust5"), "variant 0 of 5 is %s", buf);
 	CHECK (TextEff_FrameName (buf, sizeof(buf), "caust", 5, 1) == 1 &&
-	       !strcmp (buf, "TextEff/caust5"), "variant 1 of 5 is %s", buf);
+	       !strcmp (buf, "TextEff/caust05"), "variant 1 of 5 is %s", buf);
 	CHECK (TextEff_FrameName (buf, sizeof(buf), "cross", 0, 1) == 1 &&
-	       !strcmp (buf, "TextEff/cross0"), "variant 1 of 0 is %s", buf);
+	       !strcmp (buf, "TextEff/cross00"), "variant 1 of 0 is %s", buf);
 	/* From 10 up the two spellings are one name: variant 1 says so. */
 	CHECK (TextEff_FrameName (buf, sizeof(buf), "blood", 12, 0) == 1 &&
 	       !strcmp (buf, "TextEff/blood12"), "variant 0 of 12 is %s", buf);
@@ -86,102 +82,78 @@ static void TestFrameNames (void)
 	       "a short buffer is not terminated: '%s'", buf);
 }
 
-/* The order jsHexen2 probes in: padded first, plain second, per frame. */
-static void TestProbeOrder (void)
+static void TestSequence (const char *base, int pack_count, int max)
 {
-	static const char *present[] = { "TextEff/caust00", "TextEff/caust1", NULL };
+	char		names[MAX_NAMES][32];
+	const char	*present[MAX_NAMES];
+	unsigned int	out[MAX_NAMES];
 	fakefs_t	fs;
-	unsigned int	out[8];
-	int		n;
-
-	FakeReset (&fs, present);
-	n = TextEff_LoadSequence ("caust", out, 8, FakeLoad, &fs);
-	CHECK (n == 2, "caust00 + caust1 loaded %d frames, want 2", n);
-	CHECK (out[0] == 1000 && out[1] == 1001, "frame handles %u %u", out[0], out[1]);
-	/* caust00 (hit); caust01 (miss), caust1 (hit); caust02, caust2 (miss) */
-	CHECK (fs.numasked == 5, "%d probes, want 5", fs.numasked);
-	if (fs.numasked == 5)
-	{
-		CHECK (!strcmp (fs.asked[0], "TextEff/caust00"), "probe 0 %s", fs.asked[0]);
-		CHECK (!strcmp (fs.asked[1], "TextEff/caust01"), "probe 1 %s", fs.asked[1]);
-		CHECK (!strcmp (fs.asked[2], "TextEff/caust1"), "probe 2 %s", fs.asked[2]);
-		CHECK (!strcmp (fs.asked[3], "TextEff/caust02"), "probe 3 %s", fs.asked[3]);
-		CHECK (!strcmp (fs.asked[4], "TextEff/caust2"), "probe 4 %s", fs.asked[4]);
-	}
-}
-
-/* A padded name wins over a plain one for the same frame, and the plain one
- * is then never asked for. */
-static void TestPaddedWins (void)
-{
-	static const char *present[] = { "TextEff/cross03", "TextEff/cross3", NULL };
-	fakefs_t	fs;
-
-	FakeReset (&fs, present);
-	CHECK (TextEff_LoadFrame ("cross", 3, FakeLoad, &fs) == 1000, "cross03 did not win");
-	CHECK (fs.numasked == 1, "%d probes for a padded hit, want 1", fs.numasked);
-}
-
-/* The v38 pack: caust00-31, every one padded; the sequence stops at 32 and
- * asks for "caust32" once (no plain twin from 10 up). */
-static void TestFullSet (void)
-{
-	static char	names[32][32];
-	static const char *present[33];
-	fakefs_t	fs;
-	unsigned int	out[TEXTEFF_MAX_CAUSTICS];
 	int		i, n;
 
-	for (i = 0; i < 32; i++)
-	{
-		snprintf (names[i], sizeof(names[i]), "TextEff/caust%02i", i);
+	/* The complete v38 pack, then a set filling the extended range. */
+	for (i = 0; i <= max; i++)
+		snprintf (names[i], sizeof(names[i]), "TextEff/%s%02i", base, i);
+	for (i = 0; i < pack_count; i++)
 		present[i] = names[i];
-	}
-	present[32] = NULL;
+	present[i] = NULL;
 	FakeReset (&fs, present);
-	n = TextEff_LoadSequence ("caust", out, TEXTEFF_MAX_CAUSTICS, FakeLoad, &fs);
-	CHECK (n == 32, "the v38 set loaded %d frames, want 32", n);
-	CHECK (fs.numasked == 33, "%d probes for 32 frames, want 33", fs.numasked);
-	CHECK (fs.numasked == 33 && !strcmp (fs.asked[32], "TextEff/caust32"),
-	       "last probe %s", fs.asked[32]);
-	/* A cap below the set stops at the cap without probing past it. */
+	n = TextEff_LoadSequence (base, out, max, FakeLoad, &fs);
+	CHECK (n == pack_count, "v38 %s loaded %d, want %d", base, n, pack_count);
+	for (i = pack_count; i <= max; i++)
+		present[i] = names[i];
+	present[max+1] = NULL;
 	FakeReset (&fs, present);
-	n = TextEff_LoadSequence ("caust", out, 8, FakeLoad, &fs);
-	CHECK (n == 8 && fs.numasked == 8, "cap 8: %d frames, %d probes", n, fs.numasked);
-}
+	n = TextEff_LoadSequence (base, out, max, FakeLoad, &fs);
+	CHECK (n == max, "%s cap: loaded %d, want %d", base, n, max);
+	for (i = 0; i < n; i++)
+		CHECK (out[i] == 1000u + i, "%s frame %d duplicated or reordered", base, i);
 
-/* No pack: nothing loads, frame 0 is probed under both names, and nothing
- * else.  This is the fallback: count 0 keeps every effect at its built-in
- * behaviour. */
-static void TestAbsent (void)
-{
-	static const char *present[] = { NULL };
-	fakefs_t	fs;
-	unsigned int	out[4];
-
+	/* 0 + 2, a broken frame, the final slot and a name just out of range.
+	 * Put both spellings of 2 in the pack, padded first on disk. */
+	snprintf (names[1], sizeof(names[1]), "TextEff/%s2", base);
+	present[0] = names[max-1];
+	present[1] = names[2];
+	present[2] = names[0];
+	present[3] = names[1];
+	present[4] = names[3];
+	present[5] = names[max];
+	present[6] = NULL;
 	FakeReset (&fs, present);
-	CHECK (TextEff_LoadSequence ("blood", out, 4, FakeLoad, &fs) == 0, "an empty dir loaded frames");
-	CHECK (fs.numasked == 2 && !strcmp (fs.asked[0], "TextEff/blood00") &&
-	       !strcmp (fs.asked[1], "TextEff/blood0"), "absent probes: %d", fs.numasked);
-	/* A gap ends the set: blood01 alone is not a sequence. */
-	{
-		static const char *gap[] = { "TextEff/blood01", NULL };
-
-		FakeReset (&fs, gap);
-		CHECK (TextEff_LoadSequence ("blood", out, 4, FakeLoad, &fs) == 0,
-		       "a set with no frame 0 loaded frames");
-	}
+	fs.unreadable = names[3];
+	n = TextEff_LoadSequence (base, out, max, FakeLoad, &fs);
+	CHECK (n == 3 && out[0] == 1002 && out[1] == 1003 && out[2] == 1000,
+	       "%s: gaps, plain precedence or cap", base);
+	/* No 0. A broken plain image falls through to the padded image. */
+	present[2] = names[1];
+	present[3] = NULL;
+	FakeReset (&fs, present);
+	fs.unreadable = names[1];
+	n = TextEff_LoadSequence (base, out, max, FakeLoad, &fs);
+	CHECK (n == 2 && out[0] == 1001 && out[1] == 1000, "%s: missing 0 or fallback", base);
+	CHECK (TextEff_LoadSequence (base, NULL, max, FakeLoad, &fs) == 2,
+	       "%s: deferred loader count", base);
+	present[0] = NULL;
+	FakeReset (&fs, present);
+	CHECK (!TextEff_LoadSequence (base, out, max, FakeLoad, &fs), "%s: empty pack", base);
 }
 
 static void TestCausticFrame (void)
 {
-	CHECK (TextEff_CausticFrame (0.0, 32) == 0, "t=0");
-	CHECK (TextEff_CausticFrame (1.0 / TEXTEFF_CAUSTIC_FPS + 1e-6, 32) == 1, "one frame in");
-	CHECK (TextEff_CausticFrame (2.0, 32) == 0, "32 frames at 16 fps wrap at 2 s");
-	CHECK (TextEff_CausticFrame (2.5, 32) == 8, "2.5 s is frame 8, got %d", TextEff_CausticFrame (2.5, 32));
-	CHECK (TextEff_CausticFrame (1000.3, 7) >= 0 && TextEff_CausticFrame (1000.3, 7) < 7, "range");
-	CHECK (TextEff_CausticFrame (5.0, 0) == 0, "no frames");
-	CHECK (TextEff_CausticFrame (-1.0, 32) == 0, "negative time");
+	int js = TEXTEFF_CAUSTIC_JS;
+
+	CHECK (TextEff_CausticFrame (0.0, 32, 1) == 0, "t=0");
+	CHECK (TextEff_CausticFrame (1.0 / 16 + 1e-6, 32, 1) == 1, "one frame in");
+	CHECK (TextEff_CausticFrame (2.0, 32, 1) == 0, "32 frames at 16 fps wrap at 2 s");
+	CHECK (TextEff_CausticFrame (2.5, 32, 1) == 8, "2.5 s at 16 fps");
+	CHECK (TextEff_CausticFrame (1000.3, 7, 1) == 2, "native 7-frame loop");
+	CHECK (TextEff_CausticFrame (0.25, 32, 0) == 0, "procedural mode");
+	CHECK (TextEff_CausticFrame (0.25, 8, js) == 2, "8 frames over one second");
+	CHECK (TextEff_CausticFrame (2.5, 32, js) == 16, "32 frames over one second");
+	CHECK (TextEff_CausticFrame (0.999, 32, js) == 31 &&
+	       TextEff_CausticFrame (1.0, 32, js) == 0, "last frame and one-second wrap");
+	CHECK (TextEff_CausticFrame (9.5, 3, js) == 1, "three loaded frames in a sparse set");
+	CHECK (TextEff_CausticFrame (5.0, 0, js) == 0, "no frames");
+	CHECK (TextEff_CausticFrame (-1.0, 32, js) == 0, "negative time");
 }
 
 static int Near (float a, float b)
@@ -205,7 +177,7 @@ static void TestBlood (void)
 	CHECK (TextEff_BloodStrength (&b, 10.0, 1.0f) == 0.0f, "reset state shows");
 
 	/* A hit fades linearly over the duration. */
-	TextEff_BloodHit (&b, 10.0, 0.8f, 2.0f, 5);
+	TextEff_BloodHit (&b, 1, 10.0, 0, 12, 2.0f, 5);
 	CHECK (b.pick == 5, "first hit took pick %d", b.pick);
 	CHECK (Near (TextEff_BloodStrength (&b, 10.0, 2.0f), 0.8f), "at the hit");
 	CHECK (Near (TextEff_BloodStrength (&b, 11.0, 2.0f), 0.4f), "halfway");
@@ -215,16 +187,52 @@ static void TestBlood (void)
 
 	/* A second hit while the first is still above half keeps its image, and
 	 * strength is the larger of what was left and the new amount. */
-	TextEff_BloodHit (&b, 10.4, 0.25f, 2.0f, 9);
+	TextEff_BloodHit (&b, 1, 10.4, 0, 1, 2.0f, 9);
 	CHECK (b.pick == 5, "a hit while the image was still strong changed it to %d", b.pick);
 	CHECK (Near (b.strength, 0.64f), "strength %f, want 0.64 (left)", b.strength);
 	/* One after it has faded below half takes the new image. */
-	TextEff_BloodHit (&b, 11.5, 0.5f, 2.0f, 9);
+	TextEff_BloodHit (&b, 1, 11.5, 0, 1, 2.0f, 9);
 	CHECK (b.pick == 9, "a hit after the fade kept pick %d", b.pick);
-	CHECK (Near (b.strength, 0.5f), "strength %f, want 0.5 (new)", b.strength);
+	CHECK (Near (b.strength, 0.525f), "strength %f, want 0.525 (new)", b.strength);
 	/* A zero amount (armor only) changes nothing. */
-	TextEff_BloodHit (&b, 11.6, 0.0f, 2.0f, 3);
+	TextEff_BloodHit (&b, 1, 11.6, 20, 0, 2.0f, 3);
 	CHECK (b.pick == 9 && b.start == 11.5, "an armor-only hit restarted the fade");
+	CHECK (Near (TextEff_BloodFrame (&b, 1, 11.5, 0.5, 2, 0.5f), 0.2625f),
+	       "native opacity is a multiplier");
+	CHECK (Near (TextEff_BloodFrame (&b, 1, 11.5, 0.5, 2, 0.5f), 0.2625f),
+	       "native fade moved with a paused game clock");
+}
+
+static void TestJsBlood (void)
+{
+	texteff_blood_t	b;
+	int		js = TEXTEFF_BLOOD_JS;
+
+	TextEff_BloodReset (&b);
+	TextEff_BloodHit (&b, js, 10, 20, 0, 4, 5);
+	CHECK (b.pick == 5 && Near (TextEff_BloodFrame (&b, js, 10, 1, 4, 0.9f), 0.9f),
+	       "armour-only damage must start a capped splatter before the first decay");
+	CHECK (Near (TextEff_BloodFrame (&b, js, 10, 1, 2, 0.9f), 0.75f),
+	       "paused draw must advance; duration is sampled on hit");
+	CHECK (!TextEff_BloodFrame (&b, 0, 10, 1, 2, 1), "off switch drew blood");
+	CHECK (Near (TextEff_BloodFrame (&b, js, 90, 1, 4, 1), 0.5f),
+	       "disabled draw or game clock jump consumed time");
+	CHECK (!TextEff_BloodFrame (&b, js, 90, 1, 4, 0), "zero cap drew blood");
+	CHECK (!TextEff_BloodFrame (&b, js, 90, 1, 4, 1), "expired splatter reappeared");
+
+	TextEff_BloodHit (&b, js, 91, 0, 40, 2, 7);
+	CHECK (b.pick == 7 && Near (TextEff_BloodFrame (&b, js, 91, 0.1, 2, 1), 0.5f),
+	       "a two-second hit starts at half opacity");
+	TextEff_BloodHit (&b, js, 91, 0, 1, 2, 3);
+	CHECK (b.pick == 3 && Near (TextEff_BloodFrame (&b, js, 91, 0.1, 2, 1), 0.5f),
+	       "rapid light hit must reroll and restart like a heavy hit");
+	TextEff_BloodHit (&b, js, 91, 0, 0, 4, 9);
+	CHECK (b.pick == 9 && Near (TextEff_BloodFrame (&b, js, 91, 0.1, 4, 1), 1),
+	       "every damage message rerolls");
+	TextEff_BloodReset (&b);
+	CHECK (!TextEff_BloodFrame (&b, js, 0, 0.1, 4, 1), "old map's splatter survived");
+	TextEff_BloodHit (&b, js, 1, 0, 10, 0, 3);
+	CHECK (!TextEff_BloodFrame (&b, js, 1, 0.1, 4, 1), "zero duration drew blood");
 }
 
 /* The caustic frames are re-centred so their mean luminance lands on 128
@@ -586,12 +594,12 @@ static void TestChromeUV (void)
 int main (void)
 {
 	TestFrameNames ();
-	TestProbeOrder ();
-	TestPaddedWins ();
-	TestFullSet ();
-	TestAbsent ();
+	TestSequence ("caust", 32, TEXTEFF_MAX_CAUSTICS);
+	TestSequence ("cross", 18, TEXTEFF_MAX_CROSSHAIRS);
+	TestSequence ("blood", 8, TEXTEFF_MAX_BLOOD);
 	TestCausticFrame ();
 	TestBlood ();
+	TestJsBlood ();
 	TestCenterOnMean ();
 	TestRand ();
 	TestSurfaceClass ();

@@ -12,15 +12,15 @@
  * back to what the engine did without one:
  *
  *   caustics   caust00..NN, animated, in place of the procedural pattern
- *              (r_caustics_texture 1, the default: same feature, the pack's
- *              art); r_caustics and r_caustics_intensity still gate it
+ *              (r_caustics_texture 1, the default: 16 fps; 2: one loop/s);
+ *              r_caustics and r_caustics_intensity still gate it
  *   detail     detail, a grey grain tiled over world surfaces (r_detail,
  *              off by default)
  *   crosshair  cross00..NN, chosen by crosshair_image (-1, the default, is
  *              the built-in crosshair)
- *   blood      blood00..NN, a full-screen overlay on damage (r_bloodscreen,
- *              off by default; its cvars are view.c's, since the damage hook
- *              is there)
+ *   blood      blood00..NN, full-screen or view-only overlay on damage
+ *              (r_bloodscreen, off by default; its cvars are view.c's,
+ *              since the damage hook is there)
  *
  * Texture lifetime.  The images are late textures, never statics: loading a
  * pack's worth inside the static set would make the set's size depend on the
@@ -89,9 +89,9 @@ const float *R_TextEff_BindWater (void);
 
 /* The crosshair image centred on (x, y) of the current canvas.  False when
  * crosshair_image is off or names no loaded image, and nothing was drawn. */
-qboolean	R_TextEff_DrawCrosshair (int x, int y);
+qboolean	R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h);
 
-/* The blood screen over the whole window, at CANVAS_DEFAULT. */
+/* The blood screen at CANVAS_DEFAULT, under the HUD. */
 void	R_TextEff_DrawBlood (void);
 
 /* How many frames of each set loaded, for the status line and the tests. */
