@@ -146,12 +146,10 @@ Expected MD5s:
 
 ### 2. HexenWorld data — `hw/pak4.pak`
 
-Freely redistributable (Raven's free beta add-on) and not on any CD. Hammer of
-Thyrion distributes it:
+This is Raven's separate HexenWorld beta, not part of the retail install.
+Download [hexenworld-pakfiles-0.15.tgz from Hammer of Thyrion](https://sourceforge.net/projects/uhexen2/files/Hexen2%20GameData/hexenworld-pakfiles/hexenworld-pakfiles-0.15.tgz/download)
+and unpack it in an empty directory:
 
-    https://sourceforge.net/projects/uhexen2/files/Hexen2%20GameData/hexenworld-pakfiles/
-
-    curl -LO .../hexenworld-pakfiles-0.15.tgz
     tar xzf hexenworld-pakfiles-0.15.tgz    # yields hw/pak4.pak
     md5sum hw/pak4.pak                      # 88109ee385d9723ac5f1015e034a44dd
 
@@ -264,3 +262,14 @@ Hexenwail a separate local UDP port:
 Look for `HexenWorld protocol 100` and `HexenWorld signon complete`.
 Stock gamecode has no `.alpha` field, so this tests negotiation, not a
 live alpha change.
+
+On a headless Linux machine, the **software** `hwcl` can run without X11.
+For example, from the game directory, with uHexen2 1.5.9 built against
+SDL 1.2 compatibility libraries:
+
+    SDL_VIDEODRIVER=dummy SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software \
+      SDL12COMPAT_OPENGL_SCALING=0 hwcl -window -width 640 -height 480 \
+      -nosound -nocdaudio -basedir "$PWD" +name stock +connect 127.0.0.1:26950
+
+Run `status` in an interactive server terminal while both clients are
+connected. For a second check, `say hello` there should reach both consoles.
