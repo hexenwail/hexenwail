@@ -908,6 +908,10 @@ def parse_header(text):
     defs = {}
     for line in text.split("\n"):
         s = line.strip()
+        # Like #version, the runtime source marker selects the compiler
+        # environment (layout.inc), not a variant of an offline blob.
+        if s == "#define HW_RUNTIME_GLSL 1":
+            continue
         if not s or s.startswith("#version") or s.startswith("precision "):
             continue
         m = re.match(r"^#\s*define\s+([A-Za-z_]\w*)(?:\s+(.*?))?\s*$", s)
