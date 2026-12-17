@@ -522,11 +522,14 @@ static void R_AliasSetUpTransform (int trivial_accept)
 		/* As in GL, scale the decoded model, including its origin, along
 		 * local side and up before rotation. Leave forward depth alone. */
 		float	fovscale = V_GunFovScale ();
+		vec3_t	offset;
 
 		tmatrix[1][1] *= fovscale;
 		tmatrix[2][2] *= fovscale;
-		tmatrix[1][3] *= fovscale;
-		tmatrix[2][3] *= fovscale;
+		V_GunOffset (pmdl->scale, fovscale, offset);
+		tmatrix[0][3] += offset[0];
+		tmatrix[1][3] = tmatrix[1][3] * fovscale + offset[1];
+		tmatrix[2][3] = tmatrix[2][3] * fovscale + offset[2];
 	}
 
 // TODO: can do this with simple matrix rearrangement
