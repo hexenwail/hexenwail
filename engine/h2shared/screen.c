@@ -332,30 +332,7 @@ static int SCR_TextLine (char *dst, size_t size, const char *message, int i)
 	return cnt;
 }
 
-/*
-==============
-SCR_CenterPrint
-
-Called for important messages that should stay in the center of the screen
-for a few moments
-==============
-*/
-void SCR_CenterPrint (const char *str)
-{
-	strncpy (scr_centerstring, str, sizeof(scr_centerstring)-1);
-	scr_centertime_off = scr_centertime.value;
-
-	/* skip leading _ for line count (bottom plaque prefix) */
-	FindTextBreaks(scr_centerstring[0] == '_' ?
-		       scr_centerstring + 1 : scr_centerstring, 38);
-	scr_center_lines = lines;
-}
-
-/* No console echo to leave out: this renderer has no con_logcenterprint. */
-void SCR_CenterPrintNoLog (const char *str)
-{
-	SCR_CenterPrint (str);
-}
+#include "scr_centerprint.inc"
 
 /*
 static void SCR_EraseCenterString (void)
@@ -643,6 +620,8 @@ void SCR_Init (void)
 	Cvar_RegisterVariable (&scr_menubgalpha);
 #endif
 	Cvar_RegisterVariable (&scr_centertime);
+	Cvar_RegisterVariable (&con_logcenterprint);
+	Cvar_RegisterVariable (&cl_showcrouchmsg);
 	Cvar_RegisterVariable (&cl_screenshotname);
 
 	Cmd_AddCommand ("screenshot",SCR_ScreenShot_f);
