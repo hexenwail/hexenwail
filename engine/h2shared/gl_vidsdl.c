@@ -2504,15 +2504,9 @@ static void GL_Init (void)
 //	glClearColor_fp(1,0,0,0);
 	R_SetCullFace (GL_FRONT);
 
-	/* These used to land on whatever unit 0 held, which depends on the path
-	 * through init: texture 0 after the GPU palette-LUT builder, the fallback
-	 * white texture (already NEAREST/REPEAT) everywhere else.  Neither is a
-	 * change a frame can see, so name the default object and make it true on
-	 * every path (#340 P1a). */
+	/* Leave unit 0 unbound. Sampling state belongs to each texture at
+	 * creation; WebGL has no default texture to configure here. #882 */
 	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
-	R_TexSetFilter(GL_TEXTURE_2D, 0, GL_NEAREST, GL_NEAREST);
-
-	R_TexSetWrap(GL_TEXTURE_2D, 0, GL_REPEAT);
 
 	R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
