@@ -33,7 +33,7 @@ submit's fence has signalled, and checks:
   * shutdown (the frame fences drained, then the ring) releases every fence
     once and every transfer buffer.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; compatibility.yml.
 """
 from pathlib import Path
 import os

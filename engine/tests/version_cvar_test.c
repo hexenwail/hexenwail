@@ -176,8 +176,8 @@ static int BaseVersionString (const char *text, char *out, size_t outsz)
 }
 
 /*
- * MAJOR.MINOR.PATCH, optionally followed by a phase and ".rN".  A string with
- * no revision means revision 0.  Anything this cannot parse is a failure
+ * MAJOR.MINOR.PATCH with an optional .REV or -phase.rREV suffix.
+ * No revision means revision 0. Anything this cannot parse is a failure
  * rather than a shrug -- an unparseable version string would silently stop
  * this gate from checking anything.
  */
@@ -200,16 +200,16 @@ static int ParseVersion (const char *s, long *major, long *minor, long *patch,
 		return 0;
 
 	*rev = 0;
-	r = strstr(end, ".r");
-	if (r)
-	{
+	if (!*end)
+		return 1;
+	if (*end == '.')
+		s = end + 1;
+	else if (*end == '-' && (r = strstr(end, ".r")) != NULL)
 		s = r + 2;
-		*rev = strtol(s, &end, 10);
-		if (end == s)
-			return 0;
-	}
-
-	return 1;
+	else
+		return 0;
+	*rev = strtol(s, &end, 10);
+	return end != s && !*end;
 }
 
 int main (void)
@@ -234,7 +234,7 @@ int main (void)
 	if (!ParseVersion(version, &smaj, &smin, &spat, &srev))
 	{
 		fprintf(stderr, "version: cannot parse HW_BASE_VERSION \"%s\" as "
-			"MAJOR.MINOR.PATCH[-phase.rN].  If the scheme changed on "
+			"MAJOR.MINOR.PATCH[.REV|-phase.rREV].  If the scheme changed on "
 			"purpose, update ParseVersion here too -- otherwise this "
 			"gate silently stops checking anything.\n", version);
 		free(header);

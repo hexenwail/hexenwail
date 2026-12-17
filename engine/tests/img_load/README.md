@@ -40,9 +40,7 @@ writes its own images with `stb_image_write` into a `mkdtemp` directory under
 `$TMPDIR` (else `/tmp`) and removes it afterwards, so the tree holds no binary
 fixtures.
 
-The GL-side call sites (sprite upload, sky order, font re-apply after a map
-change, override placement after the static textures) are pinned by
-`tools/test_ext_texture_wiring.py`. The font overrides are checked at run time
+The font overrides are checked at run time
 by `tools/check-ext-fonts-purge.sh` across map changes, `vid_restart` and a
 `game` change; it needs the retail data.
 

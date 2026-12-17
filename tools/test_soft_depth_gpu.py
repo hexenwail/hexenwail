@@ -35,7 +35,7 @@ On the pre-P4b code the first check fails: the gate leaves no snapshot.
 
 Usage: test_soft_depth_gpu.py [<gl_postprocess.c>]   (default: the tree's)
 
-Stock python3 and a C compiler (cc / gcc / clang); lint.yml.
+Stock python3 and a C compiler (cc / gcc / clang); extended.yml.
 """
 from pathlib import Path
 import re

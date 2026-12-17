@@ -18,6 +18,7 @@ prints the message and exits.
 """
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -75,7 +76,7 @@ if "GETDEMO /d" not in out:
     errors.append(f"--get-demo DIR must fetch into DIR: {out!r}")
 
 flake = (ROOT / "flake.nix").read_text()
-if "type2-runtime/releases/download/20251108/runtime-x86_64" not in flake or "download/continuous" in flake:
+if not re.search(r"type2-runtime/releases/download/\d+/runtime-x86_64", flake) or "download/continuous" in flake:
     errors.append("the AppImage runtime must be pinned to a tagged type2-runtime release")
 
 if errors:

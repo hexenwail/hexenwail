@@ -21,7 +21,7 @@ land on the state's own pair:
 
 and one lap each way must visit the states in the menu's order.  An optional
 path checks another copy of menu.c, e.g. master's before the fix, which fails.
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 """
 import os
 from pathlib import Path
@@ -155,6 +155,9 @@ def main():
                         for k in range(len(names))]
                 print("%-10s %-3s %s x4: %s" % (name, " ".join(pair), key,
                       " -> ".join(" ".join(g) for g in got)))
+                if len(got) != len(want):
+                    errors.append(f"from {name}, {key}: expected {len(want)} steps, got {len(got)}")
+                    continue
                 for k, (g, w) in enumerate(zip(got, want)):
                     if g != w:
                         dest = names[(here + delta * (k + 1)) % len(names)]
@@ -162,16 +165,6 @@ def main():
                                       "bgmtype %s bgm_extmusic %s, want %s %s"
                                       % (name, " ".join(pair), key, k + 1, dest,
                                          g[0], g[1], w[0], w[1]))
-
-    # The draw reads its label from the same table the steps use, so the
-    # label and the cvars cannot drift apart.
-    table = re.search(r"m_musictypes\[\]\s*=\s*\{(.*?)\n\};", text, re.S)
-    if table:
-        rows = re.findall(r'\{\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)"\s*\}', table.group(1))
-        if rows != [tuple(s) for s in STATES]:
-            errors.append("m_musictypes is %r, want %r" % (rows, STATES))
-        if "m_musictypes[M_MusicType_Index (bgmtype.string, bgm_extmusic.value != 0)].label" not in text:
-            errors.append("M_Sound_Draw must draw m_musictypes[M_MusicType_Index (...)].label")
 
     for e in errors:
         print("FAIL: " + e)

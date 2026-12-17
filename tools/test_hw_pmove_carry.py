@@ -41,7 +41,7 @@ reliable message, and disconnect, svc_serverdata and "changing" clear it.
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught (the first is the pre-fix client), so a check
-that has gone blind fails here.  Stock python3 and a C compiler; lint.yml.
+that has gone blind fails here.  Stock python3 and a C compiler; compatibility.yml.
 
   python3 tools/test_hw_pmove_carry.py
 """
@@ -49,6 +49,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import argparse
 import sys
 import tempfile
 
@@ -523,6 +524,9 @@ MUTANTS = [
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-mutants", action="store_true", help="run only the regression cases")
+    args = parser.parse_args()
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
@@ -531,6 +535,8 @@ def main():
         errs, out = check(cc, src, td)
         if errs:
             sys.exit("FAIL:\n  " + "\n  ".join(errs))
+        if args.no_mutants:
+            return
         blind = [name for name, mut in MUTANTS if not check(cc, mut(src), td)[0]]
         if blind:
             sys.exit("FAIL: mutants not caught (a check has gone blind):\n  " + "\n  ".join(blind))

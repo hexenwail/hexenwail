@@ -58,7 +58,7 @@ physents (brush models and living players), the fallback is the old single
 step for our own player only, chokes reach the ring, and the wire encoders
 and msg_io.c's decoder still agree.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; compatibility.yml.
 """
 from pathlib import Path
 import re

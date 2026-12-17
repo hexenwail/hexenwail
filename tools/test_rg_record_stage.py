@@ -23,7 +23,7 @@ the wrong unit or stage, or with the wrong count shows.  Checked:
   * uniform blocks: one push per registered block, with its stage, slot,
     offset and size; an unregistered one is left out.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 """
 from pathlib import Path
 import re

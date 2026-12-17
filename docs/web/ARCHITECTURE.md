@@ -100,8 +100,8 @@ documents were not brought over and these were written instead.
   trapping;
 - the artifact assembled from the webgl2 build, which is what Pages deploys.
 
-The software configuration has further source-level gates in `lint.yml`; they
-are listed in [`SOFTWARE_RENDERER.md`](SOFTWARE_RENDERER.md#gates).
+[Extended CI](../../.github/workflows/extended.yml) also checks the software
+configuration as listed in [SOFTWARE_RENDERER.md](SOFTWARE_RENDERER.md#gates).
 
 ## Known limits
 

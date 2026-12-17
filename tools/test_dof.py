@@ -38,9 +38,7 @@ SHADER = "engine/shaders/sdof_frag.glsl"
 TABLE = "engine/h2shared/gl_shader.c"
 RMAIN = "engine/hexen2/gl_rmain.c"
 MATRIX = "engine/h2shared/gl_matrix.c"
-LINT = ".github/workflows/lint.yml"
-README = "tools/README.md"
-FILES = (MATH, PP, SHADER, TABLE, RMAIN, MATRIX, LINT, README)
+FILES = (MATH, PP, SHADER, TABLE, RMAIN, MATRIX)
 
 
 def compiler():
@@ -479,11 +477,6 @@ def source_checks(t):
     slice_ = num(define(math, "DOF_VIEWMODEL_SLICE"))
     if not re.search(r"gldepthmax\s*-\s*0\.3\s*\*", vm) or not re.search(r"gldepthmin\s*\+\s*0\.3\s*\*", vm) or slice_ != 0.3:
         errs.append("%s DOF_VIEWMODEL_SLICE %s and R_ViewModelBegin's 0.3 slice disagree" % (MATH, slice_))
-
-    if "python3 tools/test_dof.py" not in t[LINT]:
-        errs.append("%s does not run tools/test_dof.py" % LINT)
-    if "`test_dof.py`" not in t[README]:
-        errs.append("%s does not list test_dof.py" % README)
     return errs
 
 
@@ -572,7 +565,6 @@ MUTANTS = [
     ("shader ease never snaps", SHADER, "float f = (u_alpha >= 1.0) ? target : mix(prev, target, u_alpha);",
      "float f = mix(prev, target, u_alpha);"),
     ("row on GLES", TABLE, '#ifndef USE_GLES\n\t/* gl_shader.c, desktop only: the affine', '#if 1\n\t/* gl_shader.c, desktop only: the affine'),
-    ("lint.yml does not run it", LINT, "python3 tools/test_dof.py", "true"),
 ]
 
 

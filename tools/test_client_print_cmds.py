@@ -48,7 +48,7 @@ Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
 control that must still pass, so a check that has gone blind fails here.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; compatibility.yml.
 
   python3 tools/test_client_print_cmds.py
 """
@@ -56,6 +56,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import argparse
 import sys
 import tempfile
 
@@ -436,6 +437,9 @@ def apply(srcs, which, old, new, count):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-mutants", action="store_true", help="run only the regression cases")
+    args = parser.parse_args()
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
@@ -444,6 +448,8 @@ def main():
         err = check(cc, srcs, td)
         if err:
             sys.exit("FAIL: client centerprint/logprint (#731):\n" + err)
+        if args.no_mutants:
+            return
         blind = []
         for name, which, old, new, count in MUTANTS:
             try:

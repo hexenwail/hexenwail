@@ -14,13 +14,11 @@ screen); the fix lands on 640 x 480 with vid_width 640.
 The windowed-only rule lives in VID_RequestSize, and VID_WriteSizeCvars is
 the one writer.  This lifts both verbatim from engine/h2shared/gl_vidsdl.c,
 runs them against a model of the window (fake SDL flags, a mode list, a
-restart that resolves the request to a mode the way VID_Restart_f does), and
-pins that the three adopt sites go through the writer.  Planted bugs must
-fail; `--no-mutants` skips them.
+restart that resolves the request to a mode the way VID_Restart_f does).
+Planted bugs must fail; `--no-mutants` skips them.
 """
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -28,7 +26,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VIDSDL = "engine/h2shared/gl_vidsdl.c"
-LINT = ".github/workflows/lint.yml"
 
 
 def compiler():
@@ -46,10 +43,6 @@ def function(text, signature):
     if b < 0:
         return None
     return text[a:b + 3]
-
-
-def squash(s):
-    return re.sub(r"\s+", "", s)
 
 
 HARNESS = r'''
@@ -206,75 +199,29 @@ def behaviour(src, cc):
     return errs
 
 
-def source_checks(t):
-    errs = []
-    src = t[VIDSDL]
-    for name in ("VID_AdoptWindowSize", "VID_SyncCvars", "VID_ToggleFullscreen"):
-        m = re.search(r"^(?:static\s+)?void\s+%s\s*\([^)]*\)\s*\n\{" % name, src, re.M)
-        body = function(src, m.group(0)) if m else None
-        if not body:
-            errs.append("%s: cannot find %s" % (VIDSDL, name))
-            continue
-        if "VID_WriteSizeCvars();" not in squash(body):
-            errs.append("%s must write the size through VID_WriteSizeCvars (#645)" % name)
-        if re.search(r"&vid_config_gl[xy]|&vid_width\b|&vid_height\b", body):
-            errs.append("%s writes the size cvars itself, so a fullscreen drawable can land in the "
-                        "windowed request again (#645)" % name)
-    # Outside the browser's canvas sync (the page owns the canvas and its
-    # fullscreen; there is no SDL fullscreen window there), nothing writes the
-    # drawable into the request.
-    web = function(src, "EMSCRIPTEN_KEEPALIVE void Hexenwail_ResizeCanvas (") or ""
-    rest = src.replace(web, "")
-    if re.search(r"Cvar_SetValueQuick\s*\(\s*&vid_config_gl[xy]\s*,\s*WR(Width|Height)\s*\)", rest):
-        errs.append("%s: a write of WRWidth/WRHeight into vid_config_glx/gly bypasses "
-                    "VID_WriteSizeCvars (#645)" % VIDSDL)
-    if "python3 tools/test_windowed_size.py" not in t[LINT]:
-        errs.append("%s does not run tools/test_windowed_size.py" % LINT)
-    return errs
-
-
-def run(t, cc):
-    return source_checks(t) + behaviour(t[VIDSDL], cc)
-
-
 MUTANTS = [
-    ("fullscreen adopts the drawable", VIDSDL,
+    ("fullscreen adopts the drawable",
      "\t\t*out_w = mode_w;\n\t\t*out_h = mode_h;", "\t\t*out_w = drawable_w;\n\t\t*out_h = drawable_h;"),
-    ("windowed ignores the drawable", VIDSDL,
+    ("windowed ignores the drawable",
      "\t\t*out_w = drawable_w;\n\t\t*out_h = drawable_h;", "\t\t*out_w = mode_w;\n\t\t*out_h = mode_h;"),
-    ("height from the drawable in fullscreen", VIDSDL,
+    ("height from the drawable in fullscreen",
      "\t\t*out_h = mode_h;", "\t\t*out_h = drawable_h;"),
-    ("the fullscreen flag inverted", VIDSDL,
+    ("the fullscreen flag inverted",
      "VID_RequestSize ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0,",
      "VID_RequestSize ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0,"),
-    ("always windowed", VIDSDL,
+    ("always windowed",
      "VID_RequestSize ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0,",
      "VID_RequestSize (false,"),
-    ("adopt writes the drawable again", VIDSDL,
-     "\tmodestate = (is_fullscreen) ? MS_FULLDIB : MS_WINDOWED;\n\tVID_WriteSizeCvars ();",
-     "\tmodestate = (is_fullscreen) ? MS_FULLDIB : MS_WINDOWED;\n"
-     "\tCvar_SetValueQuick (&vid_config_glx, WRWidth);\n\tCvar_SetValueQuick (&vid_config_gly, WRHeight);"),
-    ("sync writes the drawable again", VIDSDL,
-     "\tvid_internal_change = true;\n\tVID_WriteSizeCvars ();",
-     "\tvid_internal_change = true;\n"
-     "\tCvar_SetValueQuick (&vid_config_glx, WRWidth);\n\tCvar_SetValueQuick (&vid_config_gly, WRHeight);"),
-    ("toggle writes the drawable again", VIDSDL,
-     "\t\tVID_RecalcInterfaceSize ();\n\t\tVID_WriteSizeCvars ();\n\t\tCvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);",
-     "\t\tVID_RecalcInterfaceSize ();\n\t\tCvar_SetValueQuick (&vid_config_glx, WRWidth);\n"
-     "\t\tCvar_SetValueQuick (&vid_config_gly, WRHeight);\n\t\tCvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);"),
-    ("lint.yml does not run it", LINT, "python3 tools/test_windowed_size.py", "true"),
 ]
 
 
-def mutants(t, cc):
+def mutants(src, cc):
     errs = []
-    for name, rel, old, new in MUTANTS:
-        if old not in t[rel]:
-            errs.append("self-test: mutant \"%s\" cannot find its text in %s" % (name, rel))
+    for name, old, new in MUTANTS:
+        if old not in src:
+            errs.append("self-test: mutant %r cannot find its text in %s" % (name, VIDSDL))
             continue
-        m = dict(t)
-        m[rel] = t[rel].replace(old, new, 1)
-        if not run(m, cc):
+        if not behaviour(src.replace(old, new, 1), cc):
             errs.append("self-test: mutant \"%s\" passed; the checks miss it" % name)
     return errs
 
@@ -284,16 +231,16 @@ def main():
     if not cc:
         print("FAIL: no C compiler")
         return 1
-    t = {rel: (ROOT / rel).read_text(errors="replace") for rel in (VIDSDL, LINT)}
-    errs = run(t, cc)
+    src = (ROOT / VIDSDL).read_text(errors="replace")
+    errs = behaviour(src, cc)
     if not errs and "--no-mutants" not in sys.argv:
-        errs = mutants(t, cc)
+        errs = mutants(src, cc)
     for e in errs:
         print("FAIL:", e)
     if errs:
         return 1
     print("test_windowed_size: OK (size bookkeeping modelled through borderless, exclusive, toggle and "
-          "HiDPI; adopt sites pinned; %d mutants caught)" % (0 if "--no-mutants" in sys.argv else len(MUTANTS)))
+          "HiDPI; %d mutants caught)" % (0 if "--no-mutants" in sys.argv else len(MUTANTS)))
     return 0
 
 

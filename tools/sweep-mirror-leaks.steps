@@ -28,7 +28,6 @@
 #              tell the two binaries apart either: a mirror frame is not
 #              reproducible run to run (47 - 49 dB GL against GL, the same
 #              binary, no entities drawn), only within one run.
-#              tools/test_mirror_view_state.py holds the restore.
 #
 # The frames, from inside the pool looking down at the floor, paused:
 #   20-pool               r_mirroralpha 0.5, r_caustics 1

@@ -70,7 +70,7 @@ and, as source checks:
 Every run also applies mutations in memory and requires each to be caught,
 plus a control that must still pass.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 
   python3 tools/test_jsp_menu.py
 """

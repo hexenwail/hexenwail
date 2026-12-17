@@ -38,7 +38,7 @@ Every run also applies a list of mutations to cl_hw.c in memory and requires
 each to be caught, plus a control that must still pass, so a check that has
 gone blind fails here.  The first mutation is the pre-#570 code.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; compatibility.yml.
 
   python3 tools/test_hw_impulse_hold.py
 """
@@ -46,6 +46,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import argparse
 import sys
 import tempfile
 
@@ -422,6 +423,9 @@ def apply(srcs, which, old, new, count):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-mutants", action="store_true", help="run only the regression cases")
+    args = parser.parse_args()
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
@@ -431,6 +435,8 @@ def main():
         err = check(cc, srcs["clhw"], srcs["clmain"], inc, td)
         if err:
             sys.exit("FAIL: HexenWorld impulse hold (#570):\n" + err)
+        if args.no_mutants:
+            return
         blind = []
         for name, which, old, new, count in MUTANTS:
             try:
