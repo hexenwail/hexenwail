@@ -84,6 +84,11 @@ Two checks run against the result in CI and work locally too:
 ./scripts/wasm-boot-smoke.sh engine/build/bin /path/to/basedir   # ... or into demo1
 ```
 
+With a basedir, set `SMOKE_SCREENSHOT=1` to press F12 in demo1 and check the
+new file (WebGL2 PNG or software PCX). More than half the visible pixels must
+have at least one RGB channel above 16. The screenshot checks also have a
+data-free test: `node --test web/test/wasm-smoke-screenshot.test.js`.
+
 ### The two web renderers
 
 `WEB_RENDERER` selects which one you get, and there are two:
