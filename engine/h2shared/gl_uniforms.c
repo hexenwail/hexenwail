@@ -243,15 +243,15 @@ void R_SetFrameTime (float t)
 
 void R_SetFog (float density, const float *rgb)
 {
+	extern float r_fog_start;
+
 	if (RU_Set4(fragparams.fog, rgb[0], rgb[1], rgb[2], density))
 		frag_dirty = true;
-}
-
-void R_SetFogStart (float start)
-{
-	if (fragparams.sky[2] != start)
+	/* The start distance is part of every fog upload, including the
+	 * world paths that replace the frame's fragment parameters. */
+	if (fragparams.sky[2] != r_fog_start)
 	{
-		fragparams.sky[2] = start;
+		fragparams.sky[2] = r_fog_start;
 		frag_dirty = true;
 	}
 }

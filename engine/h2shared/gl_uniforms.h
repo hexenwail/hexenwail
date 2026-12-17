@@ -246,7 +246,6 @@ void	R_SetFrameTime (float t);
 
 /* FragParams */
 void	R_SetFog (float density, const float *rgb);
-void	R_SetFogStart (float start);
 /* ONE setter for the alpha-mask pair, and deliberately not two.  A loose
  * uniform is per-PROGRAM state, so a draw path that set only the threshold
  * inherited its own program's last force-opaque value -- which was usually the

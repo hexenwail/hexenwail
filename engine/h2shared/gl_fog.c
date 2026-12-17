@@ -397,7 +397,6 @@ void Fog_SetupFrame (void)
 		Fog_LinearFrame (profile);
 	else
 		Fog_AuthoredFrame ();
-	R_SetFogStart (r_fog_start);
 
 	/* Ironwail's skyfogdata.  Here, not in Sky_DrawSky, which returns early
 	 * on a map with no skybox: the scrolling sky's single-pass shader

@@ -2479,7 +2479,7 @@ FOG_BLENDS = (
     ("ssky_layers_frag.glsl", r"\bcolor\s*=\s*mix\s*\(\s*color\s*,\s*u_skyfog\.rgb\s*,\s*u_skyfog\.a\s*\)"),
 )
 # A C function that touches fog in any of these ways never names the backend.
-FOG_C_SYMBOL = re.compile(r"\b(?:Fog_\w+|r_skyfog|skyfog|r_fog_start|r_fog_density|r_fog_color|R_SetFog|R_SetFogStart|"
+FOG_C_SYMBOL = re.compile(r"\b(?:Fog_\w+|r_skyfog|skyfog|r_fog_start|r_fog_density|r_fog_color|R_SetFog|"
                           r"R_SetSkyFog|R_SetWorldFrag|Sky_LayerFogAlpha|Sky_LayerFogColor|Sky_FastColor)\b")
 BACKEND_C = re.compile(r"\bR_GPU\b|\brg_active\b|\bUSE_SDL_GPU\b")
 
