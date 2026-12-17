@@ -529,9 +529,24 @@ Options: `--scale 2|3|4` (default 4), `--upscaler realcugan|realesrgan` (default
 
 To launch a mod with portals data included: `hexenwail -mod <modname>`
 
-Save slots and demos from **jsHexen2 1.21** need the original engine. Its
-version-5 saves have 64 light styles instead of 256. Hexenwail stops the
-load rather than reading effects as light styles. Its protocol-19 demos
+**jsHexen2 1.21.01 saves.** Direct loading still rejects these 64-light-style
+saves. With the game closed, use Python 3 from the source tree to import
+a trusted slot into a **new** directory beside your Hexenwail saves:
+
+```sh
+python3 tools/import_jshexen2.py --progs /path/to/share/hexenwail/portals/progs.dat \
+    /path/to/old/s0 /path/to/userdir/portals/imported
+```
+
+Give it the whole slot (`info.dat` and every map's `.gip`) and the exact
+`progs.dat` you'll use to play. The example uses bundled Portal of Praevus
+gamecode: start with `-portals`, then enter `load imported` in the console.
+Use matching maps and gamecode throughout the hub. If a saved field or
+function is missing, choose compatible [gamecode](#bundled-gamecode)
+rather than deleting the field. The original and existing slots are left
+alone. For multiplayer, start with the same number of client slots.
+
+jsHexen2's protocol-19 demos
 and servers also encode angles differently from Raven's protocol 19.
 Selecting `sv_protocol 19` doesn't convert those files or connections.
 
