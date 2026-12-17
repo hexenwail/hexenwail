@@ -2,9 +2,9 @@
  * img_load.c - External image loading (PNG, TGA, JPG, PCX)
  *
  * Supports loading external textures to override internal BSP textures.
- * Decoded formats live here (.png, .tga, .jpg, .pcx); the block-compressed
- * containers (.dds, .ktx) are parsed in img_dds.c and preferred over these
- * when both are present.  Search order for a world texture is
+ * DDS and KTX are parsed in img_dds.c. At a given path the order is
+ * compressed DDS, compressed KTX, raw DDS, PNG, TGA, JPG, PCX.
+ * Search order for a world texture is
  *
  *     textures/<mapname>/<texname>.{dds,ktx,png,tga,jpg,pcx}
  *     textures/<mapname>/textures/<texname>.{dds,ktx,png,tga,jpg,pcx}
@@ -542,7 +542,7 @@ unsigned int IMG_SetTextureMap (const char *worldname)
 	return img_mapdirs;
 }
 
-/* ASCII, so it needs nothing from common.c (imgcheck links this file alone). */
+/* ASCII, so it needs nothing from common.c. */
 static qboolean IMG_DirPrefixNoCase (const char *s, const char *dir)
 {
 	for ( ; *dir; s++, dir++)
@@ -629,21 +629,55 @@ static qboolean IMG_CompressedFits (const imgreplace_t *r)
 enum { IMG_DDS, IMG_KTX, IMG_PNG, IMG_TGA, IMG_JPG, IMG_PCX, IMG_FORMATS };
 static const char img_ext[IMG_FORMATS][5] = { ".dds", ".ktx", ".png", ".tga", ".jpg", ".pcx" };
 
-static qboolean IMG_TryFile (const char *path, int format, imgreplace_t *out)
+static qboolean IMG_AcceptCompressed (const char *path, imgreplace_t *out)
+{
+	if (IMG_CompressedFits (out))
+		return true;
+	Con_DPrintf ("%s: no mip level fits %d texels, ignoring\n", path, (int)gl_max_size);
+	IMG_FreeReplacement (out);
+	return false;
+}
+
+static qboolean IMG_TryKTX (const char *path, imgreplace_t *out)
+{
+	return IMG_LoadKTX (path, out) && IMG_AcceptCompressed (path, out);
+}
+
+static qboolean IMG_TryFile (char *path, int format, qboolean allow_compressed, imgreplace_t *out)
 {
 	int	alpha;
 
 	switch (format)
 	{
 	case IMG_DDS:
-	case IMG_KTX:
-		if (!(format == IMG_DDS ? IMG_LoadDDS (path, out) : IMG_LoadKTX (path, out)))
+	{
+		imgdds_t dds;
+		qboolean loaded;
+
+		if (!IMG_OpenDDS (path, &dds))
 			return false;
-		if (IMG_CompressedFits (out))
-			return true;
-		Con_DPrintf ("%s: no mip level fits %d texels, ignoring\n", path, (int)gl_max_size);
-		IMG_FreeReplacement (out);
-		return false;
+		/* Resolve a raw DDS after a supported KTX at this exact priority.
+		 * Keep the handle open so a deflated DDS is inflated only once. */
+		if (!dds.compressed && allow_compressed)
+		{
+			unsigned int id;
+			char *ext = strrchr (path, '.');
+
+			memcpy (ext, img_ext[IMG_KTX], sizeof(img_ext[IMG_KTX]));
+			if (FS_FileExists (path, &id) && id == dds.path_id &&
+			    IMG_TryKTX (path, out))
+			{
+				FS_fclose (&dds.file);
+				return true;
+			}
+			memcpy (ext, img_ext[IMG_DDS], sizeof(img_ext[IMG_DDS]));
+		}
+		loaded = (!dds.compressed || allow_compressed) && IMG_LoadDDS (path, &dds, out);
+		FS_fclose (&dds.file);
+		return loaded && (!dds.compressed || IMG_AcceptCompressed (path, out));
+	}
+	case IMG_KTX:
+		return IMG_TryKTX (path, out);
 	case IMG_PNG:
 		out->rgba = IMG_LoadPNG (path, &out->width, &out->height, &alpha);
 		break;
@@ -710,8 +744,10 @@ static qboolean IMG_FindReplacement (const char *name, const char *modelname,
 	{
 		path = paths[i];
 		len[i] = strlen (path);
-		for (format = allow_compressed ? IMG_DDS : IMG_PNG; format < IMG_FORMATS; format++)
+		for (format = IMG_DDS; format < IMG_FORMATS; format++)
 		{
+			if (format == IMG_KTX && !allow_compressed)
+				continue;
 			memcpy (path + len[i], img_ext[format], sizeof(img_ext[format]));
 			if (top > 1)
 			{
@@ -729,7 +765,7 @@ static qboolean IMG_FindReplacement (const char *name, const char *modelname,
 					continue;
 				}
 			}
-			if (IMG_TryFile (path, format, out))
+			if (IMG_TryFile (path, format, allow_compressed, out))
 				goto found;
 		}
 	}
@@ -739,7 +775,7 @@ static qboolean IMG_FindReplacement (const char *name, const char *modelname,
 		format = deferred[j].format;
 		path = paths[i];
 		memcpy (path + len[i], img_ext[format], sizeof(img_ext[format]));
-		if (IMG_TryFile (path, format, out))
+		if (IMG_TryFile (path, format, allow_compressed, out))
 			goto found;
 	}
 	memset (out, 0, sizeof(*out));

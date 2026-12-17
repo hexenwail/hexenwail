@@ -1,5 +1,5 @@
 /*
- * img_dds.c -- DDS and KTX loading for pre-compressed replacement textures.
+ * img_dds.c -- Raw RGB(A) DDS and pre-compressed DDS/KTX replacements.
  *
  * A high-res replacement pack decoded to RGBA costs 4 bytes per texel plus a
  * third again for the mip chain: a single 2048x2048 texture is ~21 MB of VRAM,
@@ -11,10 +11,8 @@
  * Nothing here touches GL state -- these functions only parse a container into
  * an imgreplace_t.  The upload lives in gl_draw.c (GL_LoadReplacement).
  *
- * Only the shapes a texture pack actually ships are accepted: single-face,
- * non-array, 2D, block-compressed.  Cube maps, volume textures, arrays and
- * uncompressed containers are rejected so the caller falls through to the
- * PNG/TGA/PCX path rather than being handed something it cannot upload.
+ * Only single-face, non-array 2D textures are supported. Legacy raw DDS
+ * supplies decoded pixels like a PNG; compressed files keep their mip chain.
  *
  * uhexen2-0vgo.5
  *
@@ -169,19 +167,15 @@ static size_t IMG_MipBytes (int w, int h, int blockbytes)
 =================
 IMG_BuildMipChain
 
-Fill in the mip tables and copy the payload out of the file buffer.
-
-filedata/filesize describe the whole file; payload_ofs is where level 0 starts.
-Levels are packed back to back with no padding, which is true for DDS and for
-KTX once its per-level size prefix has been stripped (KTX pads to 4 bytes, but
-every block size is already a multiple of 8, so the padding is always zero).
+Fill in the mip tables and read the packed DDS chain directly into its
+final buffer. The handle is positioned immediately after the header(s).
 
 Returns false if the declared mip chain does not fit in the file -- a
 truncated or lying header must not become an out-of-bounds read.
 =================
 */
-static qboolean IMG_BuildMipChain (imgreplace_t *out, const byte *filedata, size_t filesize,
-				   size_t payload_ofs, int nummips, int blockbytes)
+static qboolean IMG_BuildMipChain (imgreplace_t *out, fshandle_t *file, size_t remaining,
+				   int nummips, int blockbytes)
 {
 	int	i;
 	int	w = out->width;
@@ -216,14 +210,18 @@ static qboolean IMG_BuildMipChain (imgreplace_t *out, const byte *filedata, size
 		h >>= 1; if (h < 1) h = 1;
 	}
 
-	if (payload_ofs > filesize || total > filesize - payload_ofs)
+	if (total > remaining)
 		return false;
 
 	out->blocks = (byte *) malloc (total);
 	if (!out->blocks)
 		return false;
 
-	memcpy (out->blocks, filedata + payload_ofs, total);
+	if (FS_fread (out->blocks, 1, total, file) != total)
+	{
+		free (out->blocks);
+		return false;
+	}
 	out->nummips = nummips;
 	return true;
 }
@@ -242,7 +240,7 @@ static byte *IMG_ReadWholeFile (const char *filename, size_t *outsize)
 	byte	*data;
 	long	size;
 
-	/* FS_OpenFileHandle: a DDS/KTX replacement shipped in a deflated .pk3
+	/* FS_OpenFileHandle: a KTX replacement shipped in a deflated .pk3
 	 * entry has no FILE * to read from.  uhexen2-pzha. */
 	size = FS_OpenFileHandle_Silent (filename, &fh, NULL);
 	if (size <= 0)
@@ -274,6 +272,9 @@ static byte *IMG_ReadWholeFile (const char *filename, size_t *outsize)
 /* DDS pixel-format flags we care about */
 #define DDPF_ALPHAPIXELS	0x00000001
 #define DDPF_FOURCC		0x00000004
+#define DDPF_RGB		0x00000040
+#define DDSD_PITCH		0x00000008
+#define DDSD_DEPTH		0x00800000
 
 /* DDS caps2 bits that mark shapes we refuse */
 #define DDSCAPS2_CUBEMAP	0x00000200
@@ -314,6 +315,119 @@ static unsigned int IMG_DXGIToGL (unsigned int dxgi)
 	return 0;
 }
 
+qboolean IMG_OpenDDS (const char *filename, imgdds_t *dds)
+{
+	long size = FS_OpenFileHandle_Silent (filename, &dds->file, &dds->path_id);
+
+	if (size < 0)
+		return false;
+	if ((size_t)size < sizeof(dds->header) ||
+	    FS_fread (dds->header, 1, sizeof(dds->header), &dds->file) != sizeof(dds->header) ||
+	    IMG_ReadU32 (dds->header) != DDS_FOURCC('D','D','S',' ') ||
+	    IMG_ReadU32 (dds->header + 4) != 124)
+	{
+		FS_fclose (&dds->file);
+		return false;
+	}
+	dds->compressed = (IMG_ReadU32 (dds->header + 80) & DDPF_FOURCC) != 0;
+	return true;
+}
+
+/* A DDS channel is a contiguous bit field in a little-endian pixel. */
+typedef struct
+{
+	unsigned int shift, max;
+} imgchannel_t;
+
+static byte IMG_DDSChannel (unsigned int pixel, imgchannel_t channel)
+{
+	unsigned int v = (pixel >> channel.shift) & channel.max;
+
+	if (channel.max == 255)
+		return (byte)v;
+	return (byte)((v * 255ULL + channel.max / 2) / channel.max);
+}
+
+/* Decode only the base level. Limit the pitch as well as both dimensions
+ * before any allocation; a header must not control a whole-file read. */
+static qboolean IMG_ReadRawDDS (imgdds_t *dds, unsigned int width, unsigned int height,
+				imgreplace_t *out)
+{
+	const byte *header = dds->header;
+	unsigned int flags = IMG_ReadU32 (header + 8);
+	unsigned int pf = IMG_ReadU32 (header + 80);
+	unsigned int bits = IMG_ReadU32 (header + 88);
+	qboolean alpha = (pf & DDPF_ALPHAPIXELS) != 0;
+	unsigned int x, y, i, used = 0, bytes, tight, pitch;
+	imgchannel_t channels[4];
+	byte *rgba;
+
+	if (width > IMG_MAX_DECODE_DIM || height > IMG_MAX_DECODE_DIM ||
+	    (flags & DDSD_DEPTH) || IMG_ReadU32 (header + 24) > 1 ||
+	    IMG_ReadU32 (header + 76) != 32 ||
+	    (pf != DDPF_RGB && pf != (DDPF_RGB | DDPF_ALPHAPIXELS)) ||
+	    (bits != 32 && (bits != 24 || alpha)))
+		return false;
+
+	bytes = bits / 8;
+	tight = width * bytes;
+	pitch = (flags & DDSD_PITCH) ? IMG_ReadU32 (header + 20) : tight;
+	if (pitch < tight || pitch > IMG_MAX_DECODE_DIM * 4 ||
+	    pitch > ((size_t)dds->file.length - sizeof(dds->header)) / height)
+		return false;
+
+	for (i = 0; i < (alpha ? 4u : 3u); i++)
+	{
+		unsigned int mask = IMG_ReadU32 (header + 92 + i * 4);
+
+		if (!mask || (mask & used) || (bits == 24 && mask > 0xffffff))
+			return false;
+		used |= mask;
+		channels[i].shift = 0;
+		while (!(mask & 1))
+		{
+			mask >>= 1;
+			channels[i].shift++;
+		}
+		if (mask & (mask + 1))
+			return false;
+		channels[i].max = mask;
+	}
+
+	rgba = (byte *) malloc ((size_t)width * height * 4);
+	if (!rgba)
+		return false;
+	for (y = 0; y < height; y++)
+	{
+		byte *dst = rgba + (size_t)y * width * 4;
+		/* Read against the right edge of this output row, so expanding
+		 * 24-bit pixels in place never overwrites unread input. */
+		byte *src = dst + width * 4 - tight;
+
+		if (FS_fread (src, 1, tight, &dds->file) != tight ||
+		    (pitch != tight && FS_fseek (&dds->file, pitch - tight, SEEK_CUR) != 0))
+		{
+			free (rgba);
+			return false;
+		}
+		for (x = 0; x < width; x++, src += bytes, dst += 4)
+		{
+			unsigned int pixel = bytes == 4 ? IMG_ReadU32 (src) :
+					     (unsigned int)(src[0] | (src[1] << 8) | (src[2] << 16));
+			dst[0] = IMG_DDSChannel (pixel, channels[0]);
+			dst[1] = IMG_DDSChannel (pixel, channels[1]);
+			dst[2] = IMG_DDSChannel (pixel, channels[2]);
+			dst[3] = alpha ? IMG_DDSChannel (pixel, channels[3]) : 255;
+		}
+	}
+	memset (out, 0, sizeof(*out));
+	out->width = (int)width;
+	out->height = (int)height;
+	out->has_alpha = alpha;
+	out->rgba = rgba;
+	return true;
+}
+
 /*
 =================
 IMG_LoadDDS
@@ -323,23 +437,15 @@ the payload or -- when the pixel format's fourCC is 'DX10' -- a further 20-byte
 DDS_HEADER_DXT10 first.
 =================
 */
-qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out)
+qboolean IMG_LoadDDS (const char *filename, imgdds_t *dds, imgreplace_t *out)
 {
-	byte		*filedata;
-	size_t		filesize = 0;
+	const byte	*filedata = dds->header;
+	size_t		remaining = (size_t)dds->file.length - sizeof(dds->header);
 	unsigned int	flags, height, width, mipcount;
 	unsigned int	pf_flags, pf_fourcc, caps2;
 	unsigned int	glformat = 0;
-	size_t		payload_ofs = 4 + 124;
 	int		blockbytes;
 	int		nummips;
-
-	filedata = IMG_ReadWholeFile (filename, &filesize);
-	if (!filedata)
-		return false;
-
-	if (filesize < 128 || IMG_ReadU32 (filedata) != DDS_FOURCC('D','D','S',' '))
-		goto fail;
 
 	/* File offsets, not header-relative: the 124-byte DDS_HEADER starts at 4.
 	 *   4 dwSize   8 dwFlags  12 dwHeight  16 dwWidth  20 dwPitchOrLinearSize
@@ -348,9 +454,6 @@ qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out)
 	 *            92..107 masks)
 	 * 108 dwCaps 112 dwCaps2 116 dwCaps3 120 dwCaps4 124 dwReserved2
 	 * which puts the payload (or the DX10 header) at 128. */
-	if (IMG_ReadU32 (filedata + 4) != 124)
-		goto fail;
-
 	flags    = IMG_ReadU32 (filedata + 8);
 	height   = IMG_ReadU32 (filedata + 12);
 	width    = IMG_ReadU32 (filedata + 16);
@@ -362,17 +465,14 @@ qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out)
 	caps2 = IMG_ReadU32 (filedata + 112);
 
 	if (width < 1 || height < 1 || width > 32768 || height > 32768)
-		goto fail;
+		return false;
 
 	/* Cube maps and volumes need upload paths we do not have. */
 	if (caps2 & (DDSCAPS2_CUBEMAP | DDSCAPS2_VOLUME))
-		goto fail;
+		return false;
 
-	/* Uncompressed DDS is not worth supporting: it costs the same VRAM as
-	 * the PNG path with none of the tooling, and packs that ship it can
-	 * ship a PNG instead. */
-	if (!(pf_flags & DDPF_FOURCC))
-		goto fail;
+	if (!dds->compressed)
+		return IMG_ReadRawDDS (dds, width, height, out);
 
 	switch (pf_fourcc)
 	{
@@ -400,30 +500,35 @@ qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out)
 		glformat = GL_COMPRESSED_RG_RGTC2;
 		break;
 	case DDS_FOURCC('D','X','1','0'):
-		if (filesize < 148)
-			goto fail;
+	{
+		byte dx10[20];
+
+		if (remaining < sizeof(dx10) ||
+		    FS_fread (dx10, 1, sizeof(dx10), &dds->file) != sizeof(dx10))
+			return false;
 		/* DDS_HEADER_DXT10: dxgiFormat, resourceDimension, miscFlag,
 		 * arraySize, miscFlags2 */
-		glformat = IMG_DXGIToGL (IMG_ReadU32 (filedata + 128));
-		if (IMG_ReadU32 (filedata + 132) != 3)	/* D3D10_RESOURCE_DIMENSION_TEXTURE2D */
-			goto fail;
-		if (IMG_ReadU32 (filedata + 140) > 1)	/* arraySize */
-			goto fail;
-		payload_ofs = 148;
+		glformat = IMG_DXGIToGL (IMG_ReadU32 (dx10));
+		if (IMG_ReadU32 (dx10 + 4) != 3)	/* D3D10_RESOURCE_DIMENSION_TEXTURE2D */
+			return false;
+		if (IMG_ReadU32 (dx10 + 12) > 1)	/* arraySize */
+			return false;
+		remaining -= sizeof(dx10);
 		break;
+	}
 	}
 
 	if (!glformat)
-		goto fail;
+		return false;
 
 	blockbytes = IMG_BlockBytes (glformat);
 	if (!blockbytes)
-		goto fail;
+		return false;
 
 	if (!IMG_FormatSupported (glformat))
 	{
 		Con_DPrintf ("%s: unsupported compressed format, ignoring\n", filename);
-		goto fail;
+		return false;
 	}
 
 	/* DDSD_MIPMAPCOUNT is 0x20000; without it the count field is undefined. */
@@ -437,23 +542,17 @@ qboolean IMG_LoadDDS (const char *filename, imgreplace_t *out)
 	out->glformat = glformat;
 	out->has_alpha = IMG_FormatHasAlpha (glformat);
 
-	if (!IMG_BuildMipChain (out, filedata, filesize, payload_ofs, nummips, blockbytes))
+	if (!IMG_BuildMipChain (out, &dds->file, remaining, nummips, blockbytes))
 	{
 		Con_DPrintf ("%s: truncated mip chain, ignoring\n", filename);
 		memset (out, 0, sizeof(*out));
-		goto fail;
+		return false;
 	}
-
-	free (filedata);
 
 	if (developer.value >= 2)
 		Con_Printf ("Loaded compressed texture: %s (%dx%d, %d mips)\n",
 			    filename, out->width, out->height, out->nummips);
 	return true;
-
-fail:
-	free (filedata);
-	return false;
 }
 
 /*

@@ -4,7 +4,7 @@
  *
  * The fake loader distinguishes a missing frame, a failed load and a
  * working alternative spelling.  Which file each name resolves to
- * (png, tga, jpg, pcx; any case) is img_load.c's, covered by
+ * (raw dds, png, tga, jpg, pcx; any case) is img_load.c's, covered by
  * engine/tests/img_load/imgcheck.c's TextEff case.
  */
 #include <math.h>
