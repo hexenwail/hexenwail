@@ -135,6 +135,15 @@ typedef struct
 	float		color[4];	// LordHavoc: colored lights support
 } dlight_t;
 
+/* Client-only alias model defaults. Never put these in ex_flags: those
+ * are also sent by a listen server and can be replaced by gamecode. */
+typedef struct model_light_s
+{
+	vec3_t	color;
+	int	radius, jitter;	/* radius minus [0, jitter), or fixed if zero */
+	qboolean torch;
+} model_light_t;
+
 typedef struct
 {
 	int		length;

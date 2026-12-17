@@ -118,9 +118,86 @@ static qboolean Mod_MatchOtherGlow (qmodel_t *mod)
 	return false;
 }
 
+/* jsHexen2 1.21.01 XL profiles, independent of the sprite glow presets.
+ * Resolve once at model load, not for every visible entity every frame.
+ * Match families, but keep the extension boundary on ball, akarrow and
+ * shard: ballista, akarrow2 and shardice have different lights. */
+static const model_light_t *Mod_LightProfile (const char *name)
+{
+	static const model_light_t
+		XL_REDLIGHT       = {{1.00f, 0.15f, 0.05f}, 250, 30, false},
+		XL_GREENLIGHT     = {{0.10f, 0.90f, 0.10f}, 250, 30, false},
+		XL_BLUELIGHT      = {{0.20f, 0.10f, 1.00f}, 250, 30, false},
+		XL_FIRELIGHT      = {{0.90f, 0.25f, 0.00f}, 250, 20, false},
+		XL_EXPLODELIGHT   = {{1.00f, 0.40f, 0.05f}, 280, 10, false},
+		XL_DARKREDLIGHT   = {{1.00f, 0.20f, 0.05f}, 125,  0, false},
+		XL_DARKGREENLIGHT = {{0.00f, 0.80f, 0.30f}, 125,  0, false},
+		XL_DARKBLUELIGHT  = {{0.00f, 0.20f, 0.80f}, 125,  0, false},
+		XL_FLASHLIGHT     = {{1.00f, 0.50f, 0.40f}, 250,  0, false},
+		XL_PURPLELIGHT    = {{0.60f, 0.10f, 0.70f}, 130,  0, false},
+		XL_ORANGELIGHT    = {{0.90f, 0.35f, 0.05f}, 120,  0, false},
+		XL_MAGICLIGHT     = {{0.20f, 0.15f, 1.00f}, 240, 20, false},
+		XL_BONELIGHT      = {{0.80f, 0.20f, 0.00f}, 220, 20, false},
+		XL_WEAPONLIGHT    = {{0.90f, 0.25f, 0.15f}, 220, 10, false},
+		XL_ITEMLIGHT      = {{0.15f, 0.15f, 0.60f}, 150, 20, false},
+		XL_TORCHLIGHT     = {{1.00f, 0.35f, 0.10f}, 110, 10, true};
+	static const struct {
+		const char *prefix;
+		size_t len;
+		const model_light_t *light;
+	} rules[] = {
+#define LIGHT(s, type) {s, sizeof(s) - 1, &XL_##type##LIGHT}
+		/* Specific pickups precede the general artifact/item families. */
+		LIGHT("w_", DARKRED), LIGHT("puzzle", DARKRED),
+		LIGHT("i_bmana", DARKBLUE), LIGHT("i_gmana", DARKGREEN),
+		LIGHT("i_btmana", DARKRED), LIGHT("i_hboost", DARKBLUE),
+		LIGHT("a_hboost", PURPLE), LIGHT("a_", ITEM), LIGHT("i_", ITEM),
+		LIGHT("eflmtrch", TORCH), LIGHT("rflmtrch", TORCH),
+		LIGHT("cflmtrch", TORCH), LIGHT("mflmtrch", TORCH),
+		LIGHT("castrch", TORCH), LIGHT("rometrch", TORCH),
+		LIGHT("egtorch", TORCH), LIGHT("flame", TORCH),
+		LIGHT("gemlight", TORCH), LIGHT("lantern", TORCH),
+		LIGHT("candle", TORCH), LIGHT("newfire", TORCH),
+		LIGHT("star", FLASH), LIGHT("arrowhit", FLASH),
+		LIGHT("ballista", DARKRED), LIGHT("balbolt", DARKRED),
+		LIGHT("vorpswip", DARKRED), LIGHT("assgren", DARKRED),
+		LIGHT("spit", DARKGREEN), LIGHT("axblade", DARKBLUE),
+		LIGHT("hamthrow", DARKBLUE), LIGHT("flaming", ORANGE),
+		LIGHT("akarrow.", WEAPON), LIGHT("scrbstp1", WEAPON),
+		LIGHT("akarrow2", MAGIC), LIGHT("shardice", MAGIC),
+		LIGHT("bonelump", BONE), LIGHT("boneshot", BONE),
+		LIGHT("skulshot", BONE), LIGHT("mumshot", EXPLODE),
+		LIGHT("stsunsf3", EXPLODE), LIGHT("purfir1", EXPLODE),
+		LIGHT("drgnball", FIRE), LIGHT("eidoball", FIRE),
+		LIGHT("lavaball", FIRE), LIGHT("fireball", FIRE),
+		LIGHT("vindsht", FIRE), LIGHT("spike", FIRE), LIGHT("faspell", FIRE),
+		/* The reference spells Raven's scrbpbdy with an extra 'o'. */
+		LIGHT("scrbpbdy", FIRE), LIGHT("scrbpbody", FIRE),
+		LIGHT("fambeam", RED), LIGHT("famshot", RED), LIGHT("sucwp1p", RED),
+		LIGHT("goop", RED), LIGHT("golemmis", RED), LIGHT("soulball", RED),
+		LIGHT("tempmetr", RED), LIGHT("tornato", RED), LIGHT("birdm", RED),
+		LIGHT("boss/star", RED), LIGHT("stmedgaz", GREEN), LIGHT("medhit", GREEN),
+		LIGHT("pestshot", GREEN), LIGHT("sucwp2p", GREEN), LIGHT("snakearr", GREEN),
+		LIGHT("ball.", BLUE), LIGHT("handfx", BLUE), LIGHT("lball", BLUE),
+		LIGHT("stlghtng", BLUE), LIGHT("glowball", BLUE), LIGHT("stice", BLUE),
+		LIGHT("iceshot1", BLUE), LIGHT("iceshot2", BLUE), LIGHT("budd_star", BLUE),
+		LIGHT("shard.", BLUE), LIGHT("vorpsh", BLUE)
+#undef LIGHT
+	};
+	size_t i;
+
+	if (q_strncasecmp (name, "models/", 7))
+		return NULL;
+	for (i = 0; i < sizeof(rules) / sizeof(rules[0]); ++i)
+		if (!q_strncasecmp (name + 7, rules[i].prefix, rules[i].len))
+			return rules[i].light;
+	return NULL;
+}
+
 static void Mod_SetAliasModelExtraFlags (qmodel_t *mod)
 {
 	mod->ex_flags = 0;
+	mod->light_profile = Mod_LightProfile (mod->name);
 	if (!q_strncasecmp (mod->name, "models/eflmtrch", 15))
 		mod->ex_flags = XF_TORCH_GLOW_EGYPT;
 	else if (q_strncasecmp (mod->name, "models/rflmtrch", 15) &&
@@ -137,6 +214,8 @@ static void Mod_SetAliasModelExtraFlags (qmodel_t *mod)
 		/* The modder's list only adds otherwise unrecognized models. */
 		if (Mod_MatchOtherGlow (mod) || !nameInList (r_dlight_model_list.string, mod->name))
 			return;
+		/* An explicit list entry keeps the native torch preset. */
+		mod->light_profile = NULL;
 	}
 
 	mod->ex_flags |= XF_TORCH_GLOW;

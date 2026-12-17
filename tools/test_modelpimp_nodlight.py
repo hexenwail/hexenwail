@@ -141,7 +141,7 @@ def main():
         "\tentity_t real_ent, *ent = &real_ent;",
         "\tdlight_t *dl;",
         "\tfloat *pimp_gs;",
-        "\tint nodlight, pflags, i = 1;",
+        "\tint nodlight, pflags, i = 1, profile = 0;",
         "\tmemset (ent, 0, sizeof(*ent));",
         "\tent->effects = effects;",
         "\tstub_pflags = model_flags;",
