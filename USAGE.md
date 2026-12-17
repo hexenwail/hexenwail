@@ -381,6 +381,12 @@ advertise their game directory during signon. Hexenwail mounts `hw/` as the
 shared HW layer and puts the advertised mod above it, so Siege is still
 HexenWorld protocol rather than a third protocol.
 
+For HexenWorld co-op, start `hwsv` with `+deathmatch 0 +coop 1 +map demo1`.
+Exits carry players to the next map without Hexen II's hub saves. The
+HexenWorld protocol allows 255 sounds per map. If a campaign map needs more,
+the server warns and play continues without the extra sounds. Set `developer 1`
+to see which sounds were omitted.
+
 Siege is **not** contained entirely in `pak4.pak`. The upstream
 `hexenworld mods/siege.tgz` archive installs a `siege/` directory containing,
 at minimum, `hwprogs.dat`, the Siege maps (including `maps/siege.bsp`),
