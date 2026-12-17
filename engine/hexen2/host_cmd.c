@@ -1327,20 +1327,7 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 			return -1;
 		}
 
-	// load the light styles
-		for (i = 0; i < MAX_LIGHTSTYLES; i++)
-		{
-			/* Width-limited like the header reads; without the
-			 * return check a truncated .gip strdup'd whatever
-			 * the previous iteration left in str. */
-			if (fscanf (f, "%32767s\n", str) != 1)
-			{
-				fclose (f);
-				Host_Error ("%s: ERROR: truncated savefile", __thisfunc__);
-				return -1;
-			}
-			sv.lightstyles[i] = (const char *)Hunk_Strdup (str, "lightstyles");
-		}
+		SV_LoadLightstyles (f, str);
 		SV_LoadEffects(f);
 		SV_LoadInventory(f);
 	}
@@ -1941,6 +1928,8 @@ static void Host_PreSpawn_f (void)
 		Con_Printf ("prespawn not valid -- already spawned\n");
 		return;
 	}
+
+	host_client->printcmds = !strcmp (Cmd_Argv(1), "printcmds");
 
 	/* Start the signon list.  SV_SendSignonBuffer writes this one and
 	 * SV_SendClientMessages walks out the rest, one reliable message each,

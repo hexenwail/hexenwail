@@ -206,6 +206,7 @@ typedef struct client_s
 	qboolean	spawned;	// false = don't send datagrams
 	qboolean	dropasap;	// has been told to go to another level
 	qboolean	sendsignon;	// only valid before spawned
+	qboolean	printcmds;	// prespawn advertised centerprint and logprint
 	int		signon_buffer;	// next signon buffer owed to this client,
 					// -1 when none is pending.  The list goes
 					// out one per reliable message; see
@@ -455,6 +456,7 @@ const char *SV_GetLevelname (void);
 void SV_ParseEffect (sizebuf_t *sb);
 void SV_UpdateEffects (sizebuf_t *sb);
 void SV_SaveEffects (FILE *FH);
+void SV_LoadLightstyles (FILE *f, char str[32768]);
 void SV_LoadEffects (FILE *FH);
 
 /* Inventory save/load functions */

@@ -108,6 +108,16 @@ static const char *svc_strings[] =
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
 
+/* The .dem framing and protocol number are identical. Never guess the
+ * dialect from angle bytes: only offer this hint on a parse failure. */
+static const char *CL_Protocol19Hint (void)
+{
+	if (cl_protocol != PROTOCOL_RAVEN_112)
+		return "";
+	return "\nRaven protocol 19 requires byte angles. "
+	       "jsHexen2 demos and servers use incompatible float angles.";
+}
+
 /* Whether this stream's svc_update_inv ends in the extended-inventory pages.
  * A property of the server that wrote the stream, so a demo recorded from a
  * protocol 21/100 server has them exactly as the live game did.  Keying the
@@ -187,11 +197,11 @@ static entity_t *CL_EntityNum (int num)
 	 * packet); only the upper bound was checked, so a negative number
 	 * indexed before cl_entities[]. */
 	if (num < 0)
-		Host_Error ("%s: %i is an invalid number", __thisfunc__, num);
+		Host_Error ("%s: %i is an invalid number%s", __thisfunc__, num, CL_Protocol19Hint ());
 	if (num >= cl.num_entities)
 	{
 		if (num >= MAX_EDICTS)
-			Host_Error ("%s: %i is an invalid number", __thisfunc__, num);
+			Host_Error ("%s: %i is an invalid number%s", __thisfunc__, num, CL_Protocol19Hint ());
 		while (cl.num_entities <= num)
 		{
 			cl_entities[cl.num_entities].colormap = vid.colormap;
@@ -747,6 +757,31 @@ static void CL_ParseServerInfo (void)
 }
 
 
+/* Shared by the applying and skipping paths, before signon or entity
+ * changes. Bit 20 is not an alpha byte on Raven's wire. jsHexen2 uses
+ * it for an interpolation deadline BEFORE scale, not after it (#904). */
+static int CL_ReadUpdateBits (int bits)
+{
+	if (bits & U_MOREBITS)
+	{
+		int b = MSG_ReadByte ();
+		if (b < 0)
+			Host_Error ("Truncated entity update%s", CL_Protocol19Hint ());
+		bits |= b << 8;
+	}
+	if (bits & U_MOREBITS2)
+	{
+		int b = MSG_ReadByte ();
+		if (b < 0)
+			Host_Error ("Truncated entity update%s", CL_Protocol19Hint ());
+		bits |= b << 16;
+		if ((bits & U_ALPHA) && cl_protocol != PROTOCOL_HEXENWAIL_1)
+			Host_Error ("Unsupported entity update bit 20 on protocol %i%s",
+				    cl_protocol, CL_Protocol19Hint ());
+	}
+	return bits;
+}
+
 /*
 ==================
 CL_ParseUpdate
@@ -772,18 +807,6 @@ static void CL_ParseUpdate (int bits)
 	{	// first update is the final signon stage
 		cls.signon = SIGNONS;
 		CL_SignonReply ();
-	}
-
-	if (bits & U_MOREBITS)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<8);
-	}
-
-	if (bits & U_MOREBITS2)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<16);
 	}
 
 	if (bits & U_LONGENTITY)
@@ -863,7 +886,7 @@ static void CL_ParseUpdate (int bits)
 	{
 		modnum = MSG_ReadShort ();
 		if (modnum < 0 || modnum >= MAX_MODELS)
-			Host_Error ("%s: bad modnum", __thisfunc__);
+			Host_Error ("%s: bad modnum%s", __thisfunc__, CL_Protocol19Hint ());
 	}
 	else	modnum = ref_ent->modelindex;
 
@@ -1020,18 +1043,6 @@ static void CL_ParseUpdate (int bits)
 
 static void CL_ParseUpdate2 (int bits)
 {
-	int	i;
-
-	if (bits & U_MOREBITS)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<8);
-	}
-	if (bits & U_MOREBITS2)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<16);
-	}
 	if (bits & U_LONGENTITY)
 		MSG_ReadShort ();
 	else	MSG_ReadByte ();
@@ -1065,6 +1076,8 @@ static void CL_ParseUpdate2 (int bits)
 		MSG_ReadByte();
 		MSG_ReadByte();
 	}
+	if (bits & U_ALPHA)
+		MSG_ReadByte();
 }
 
 /*
@@ -1083,8 +1096,8 @@ static void CL_ParseBaseline (entity_t *ent)
 	 * same way.  A hostile server or demo sends -1 or 0xffff. */
 	if (ent->baseline.modelindex < 0 ||
 	    ent->baseline.modelindex >= MAX_MODELS)
-		Host_Error ("%s: bad modelindex %i", __thisfunc__,
-			    ent->baseline.modelindex);
+		Host_Error ("%s: bad modelindex %i%s", __thisfunc__,
+			    ent->baseline.modelindex, CL_Protocol19Hint ());
 	ent->baseline.frame = MSG_ReadByte ();
 	ent->baseline.colormap = MSG_ReadByte();
 	ent->baseline.skin = MSG_ReadByte();
@@ -1622,7 +1635,7 @@ void CL_ParseServerMessage (void)
 	while (1)
 	{
 		if (msg_badread)
-			Host_Error ("%s: Bad server message", __thisfunc__);
+			Host_Error ("%s: Bad server message%s", __thisfunc__, CL_Protocol19Hint ());
 
 		prev_cmd = cur_cmd;
 		prev_pos = cur_pos;
@@ -1642,14 +1655,16 @@ void CL_ParseServerMessage (void)
 	// if the high bit of the command byte is set, it is a fast update
 		if (cmd & 128)
 		{
+			int bits;
 			before = msg_readcount;
 			/* not an svc code -- flag it so a later parse failure reports
 			 * "entity fast update" rather than a meaningless byte value */
 			cur_cmd = -2;
 			SHOWNET("fast update");
+			bits = CL_ReadUpdateBits (cmd & 127);
 			if (packet_loss)
-				CL_ParseUpdate2 (cmd & 127);
-			else	CL_ParseUpdate (cmd & 127);
+				CL_ParseUpdate2 (bits);
+			else	CL_ParseUpdate (bits);
 
 			EntityCount++;
 			EntitySize += msg_readcount - before + 1;
@@ -1700,7 +1715,8 @@ void CL_ParseServerMessage (void)
 				Con_Printf ("  previous message: entity fast update at offset %d\n",
 					    prev_pos);
 			CL_DumpMessageContext (cur_pos);
-			Host_Error ("%s: Illegible server message %d", __thisfunc__, cmd);
+			Host_Error ("%s: Illegible server message %d%s", __thisfunc__, cmd,
+				    CL_Protocol19Hint ());
 			break;
 
 		case svc_nop:

@@ -634,6 +634,45 @@ void SV_ClientThink (void)
 }
 
 
+/* A jsHexen2 clc_move has the same protocol number but three floats
+ * instead of three bytes. Its last nine bytes would become commands.
+ * Length alone isn't grounds to reject it: a Raven peer can append real
+ * commands. Check framing once, before applying the first move (#904). */
+static qboolean SV_ValidMoveStream (void)
+{
+	/* Time, angles, movement shorts, buttons, impulse, light. */
+	enum { MOVE_BYTES = 4 + 3 + 3*2 + 3 };
+	int pos = msg_readcount + MOVE_BYTES;
+	const byte *data = net_message.data;
+
+	while (pos < net_message.cursize)
+	{
+		switch (data[pos++])
+		{
+		case clc_nop:
+		case clc_disconnect:
+			break;
+		case clc_move:
+			pos += MOVE_BYTES;
+			break;
+		case clc_stringcmd:
+			while (pos < net_message.cursize && data[pos])
+				pos++;
+			pos++;	/* terminating NUL */
+			break;
+		case clc_inv_select:
+			pos++;
+			break;
+		case clc_frame:
+			pos += 2;
+			break;
+		default:
+			return false;
+		}
+	}
+	return pos == net_message.cursize;
+}
+
 /*
 ===================
 SV_ReadClientMove
@@ -692,6 +731,7 @@ static qboolean SV_ReadClientMessage (void)
 	int		ret;
 	int		ccmd;
 	const char	*s;
+	qboolean	check_moves;
 
 	do
 	{
@@ -706,6 +746,7 @@ nextmsg:
 			return true;
 
 		MSG_BeginReading ();
+		check_moves = (sv_protocol == PROTOCOL_RAVEN_112);
 
 		while (1)
 		{
@@ -790,6 +831,18 @@ nextmsg:
 				return false;
 
 			case clc_move:
+				if (check_moves)
+				{
+					if (!SV_ValidMoveStream ())
+					{
+						const char *reason = "Invalid Raven protocol 19 move. "
+							"jsHexen2 float angles are incompatible.\n";
+						Con_Printf ("%s: %s", host_client->name, reason);
+						SV_ClientPrintf (0, "%s", reason);
+						return false;
+					}
+					check_moves = false;
+				}
 				SV_ReadClientMove (&host_client->cmd);
 				break;
 

@@ -14,9 +14,8 @@ This compiles the real PF_cvar out of engine/h2shared/pr_cmds.c twice,
 as the Hexen II server and as hwsv (-DH2W -DSERVERONLY), against a stub
 Cvar_VariableValue that records every name it is asked for, and checks:
 
-  * Hexen II: cvar("sv_protocol") is 2026 without asking the cvar system,
-    whatever network protocol the server speaks (the sv_protocol global
-    is 19, 21 or 100 and is never written);
+  * Hexen II: the 2026 probe follows the recipient's prespawn capability,
+    independent of the wire protocol; stock clients get Raven's text;
   * both movement probes follow jsp_monstermovement in Hexen II only;
   * every other name, "SV_PROTOCOL" and "sv_protocolx" included, is
     Cvar_VariableValue's answer, exactly as before;
@@ -73,18 +72,25 @@ static const char *parm0;
 #define G_FLOAT(o) (pr_globals[o])
 #define G_STRING(o) (parm0)
 int sv_protocol = 19;
+static int recipient;
+struct { int *self; } sv_globals = { &recipient };
+#define PROG_TO_EDICT(n) (n)
+#define NUM_FOR_EDICT(n) (n)
+#define SV_MAXCLIENTS 2
+struct { struct { int printcmds; } clients[2]; } svs;
 static char asked[16][64];
 static int nasked;
 static int nset;
 static float movement;
+static float levelup = 1;
 static float Cvar_VariableValue (const char *name)
 {
 	if (nasked < 16)
 		snprintf (asked[nasked], sizeof(asked[0]), "%s", name);
 	nasked++;
 	if (!strcmp (name, "skill")) return 2;
+	if (!strcmp (name, "jsp_levelup")) return levelup;
 	if (!strcmp (name, "jsp_monstermovement")) return movement;
-	if (!strcmp (name, "jsp_levelup")) return 1;
 	if (!strcmp (name, "SV_PROTOCOL")) return 7;
 	if (!strcmp (name, "sv_protocolx")) return 8;
 	return 0;
@@ -122,6 +128,19 @@ int main (void)
 		EXPECT (v == @DECIDED@, "cvar(\"sv_protocol\") is %g with the server on protocol %d, want @DECIDED@",
 			v, protocols[i]);
 		EXPECT (nasked == 0, "cvar(\"sv_protocol\") asked the cvar system");
+		svs.clients[0].printcmds = 0;
+		svs.clients[1].printcmds = 1;
+		for (recipient = 1; recipient <= SV_MAXCLIENTS; ++recipient)
+		{
+			for (int on = 0; on <= 1; on++)
+			{
+				levelup = on;
+				int enhanced = ask ("jsp_levelup") && ask ("sv_protocol") == @DECIDED@;
+				EXPECT (enhanced == (on && recipient == 2),
+					"wrong level-up text for client %d with switch %d", recipient, on);
+			}
+		}
+		recipient = 0;
 #endif
 		EXPECT (sv_protocol == protocols[i], "PF_cvar changed the sv_protocol global");
 	}
@@ -264,8 +283,8 @@ def check(cc, s, td):
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("no override (master)", "prcmds",
-     '\tif (!strcmp (str, "sv_protocol"))\n\t{\n\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n\t\treturn;\n\t}\n', "", 1),
+    ("ignores client capability", "prcmds",
+     " && !svs.clients[player - 1].printcmds", " && 0", 1),
     ("the override falls through", "prcmds",
      "\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n\t\treturn;\n",
      "\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n", 1),

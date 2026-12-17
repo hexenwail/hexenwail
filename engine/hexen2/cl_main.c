@@ -382,7 +382,8 @@ void CL_SignonReply (void)
 	{
 	case 1:
 		MSG_WriteByte (&cls.message, clc_stringcmd);
-		MSG_WriteString (&cls.message, "prespawn");
+		/* Older servers ignore prespawn arguments. No wire format change. */
+		MSG_WriteString (&cls.message, "prespawn printcmds");
 		SCR_SetLoadingStatus (local ? "Spawning" : "Signon 1/4: receiving entities");
 		break;
 
