@@ -114,6 +114,11 @@ qboolean FS_FileExists (const char *filename, unsigned int *path_id);
 	/* Returns whether the file is found in the hexen2 filesystem.  if path_id is
 	 * not NULL, the id number of the found file's gamedir is stored in path_id. */
 
+qboolean FS_DirectoryExists (const char *dirname);
+	/* A loose directory or the parent of a mounted archive member. Pass a
+	 * relative path without a trailing slash. Scans archive names, so ask
+	 * once per map, not once per asset. Does not change the last lookup. */
+
 qboolean FS_FileExistsInPak (const char *filename, unsigned int *path_id);
 	/* Same question asked of pak members only, so it still answers yes when a
 	 * loose file of that name is hiding the pak copy -- FS_AddGameDirectory

@@ -47,13 +47,24 @@ matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
 
 ### Search order
 
-For a BSP texture the per-map directory is searched first, then the shared
-pool. `textures/demo1/wall01.png` therefore beats `textures/wall01.dds` when
-you are playing `demo1`, and only that map is affected — two maps can disagree
-about what `wall01` looks like without renaming anything in the BSP.
+The active mod takes priority over lower game directories, even across
+formats. Within a game directory, the BSP texture `wall01` on `demo1`
+is searched in this order:
 
-Within a single directory the compressed containers win, because they cost the
-GPU a quarter of the memory and skip the CPU decode entirely.
+1. `textures/demo1/wall01`
+2. `textures/demo1/textures/wall01` (older jsHexen2 packs)
+3. `textures/wall01`
+4. `wall01`
+
+For `models/`, `TextEff/`, `gfx/` and `particles/`, the direct path wins.
+The same three `textures/` locations follow, keeping the full relative
+name, for example `textures/demo1/textures/models/paladin_0.png`.
+
+At each location the order is DDS, KTX, PNG, TGA, JPG, PCX. This keeps
+compressed replacements ahead of decoded images where supported. For
+decoded-only assets or uncompressed RGB/RGBA DDS files, supply PNG or
+TGA instead. Identical paths follow the usual loose-file and archive
+search order.
 
 ### Texture names
 
