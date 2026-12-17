@@ -600,6 +600,7 @@ static void SCR_Callback_refdef (cvar_t *var)
 
 //=============================================================================
 
+#include "scr_shotname.inc"
 
 /*
 ==================
@@ -642,6 +643,7 @@ void SCR_Init (void)
 	Cvar_RegisterVariable (&scr_menubgalpha);
 #endif
 	Cvar_RegisterVariable (&scr_centertime);
+	Cvar_RegisterVariable (&cl_screenshotname);
 
 	Cmd_AddCommand ("screenshot",SCR_ScreenShot_f);
 	Cmd_AddCommand ("sizeup",SCR_SizeUp_f);
@@ -1142,36 +1144,14 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 SCR_ScreenShot_f
 ==================
 */
-#if !defined(H2W)
-static const char scr_shotbase[] = "shots/hexen00.pcx";
-#define SHOTNUM_POS 11
-#else
-static const char scr_shotbase[] = "shots/hw00.pcx";
-#define SHOTNUM_POS 8
-#endif
 static void SCR_ScreenShot_f (void)
 {
-	char	pcxname[80];
-	char	checkname[MAX_OSPATH];
+	char	pcxname[MAX_OSPATH];
+	char	fullpath[MAX_OSPATH];
 	int	i;
 
-	FS_MakePath_BUF (FS_USERDIR, NULL, checkname, sizeof(checkname), "shots");
-	Sys_mkdir (checkname, false);
-	// find a slot to save it to
-	q_strlcpy (pcxname, scr_shotbase, sizeof(pcxname));
-	for (i = 0; i <= 99; i++)
-	{
-		pcxname[SHOTNUM_POS+0] = i/10 + '0';
-		pcxname[SHOTNUM_POS+1] = i%10 + '0';
-		FS_MakePath_BUF (FS_USERDIR, NULL, checkname, sizeof(checkname), pcxname);
-		if (Sys_FileType(checkname) == FS_ENT_NONE)
-			break;	// file doesn't exist
-	}
-	if (i == 100)
-	{
-		Con_Printf ("%s: Couldn't create a PCX file\n", __thisfunc__);
+	if (!SCR_ShotName ("pcx", pcxname, fullpath))
 		return;
-	}
 
 //
 // save the pcx file
