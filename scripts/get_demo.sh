@@ -71,7 +71,7 @@ command -v tar >/dev/null 2>&1 || die 'need tar to unpack.'
 
 # --- fetch -----------------------------------------------------------------
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/hexenwail-demo.XXXXXX") || die 'mktemp failed'
+work=$(mktemp -d "$dest/hexenwail-demo.XXXXXX") || die 'mktemp failed'
 trap 'rm -rf "$work"' EXIT INT TERM
 
 echo "Downloading the Hexen II demo (13 MB) from the uHexen2 project..."
@@ -95,7 +95,16 @@ tar -xzf "$work/$TARBALL" -C "$work" --strip-components=1 "$MEMBER" \
 	|| die "could not extract $MEMBER from the archive."
 [ -f "$work/data1/pak0.pak" ] || die 'archive did not contain data1/pak0.pak.'
 
-mv "$work/data1" "$dest/data1" || die "could not move data1 into $dest"
+# Moving data1 into an existing data1 would nest it. Check for conflicts
+# before installing anything and make the game discoverable last.
+mkdir -p "$dest/data1"
+for item in "$work/data1/"*; do
+	[ ! -e "$dest/data1/${item##*/}" ] || die "$dest/data1/${item##*/} already exists -- refusing to overwrite it."
+done
+for item in "$work/data1/"*; do
+	[ "${item##*/}" = pak0.pak ] || mv "$item" "$dest/data1/"
+done
+mv "$work/data1/pak0.pak" "$dest/data1/"
 
 cat <<EOF
 
