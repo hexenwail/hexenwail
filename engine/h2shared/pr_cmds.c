@@ -336,6 +336,17 @@ static void PF_setsize (void)
 	SetMinMaxSize (e, minvec, maxvec, false);
 }
 
+/* Both kinds of dedicated server need the name and wire index, but not
+ * the renderer's model. The desktop -dedicated path never initializes GL.
+ * World and inline collision models are loaded separately by SV_SpawnServer. */
+static void PF_CacheModel (int index, const char *name)
+{
+	sv.model_precache[index] = name;
+#ifndef SERVERONLY
+	if (!isDedicated)
+		sv.models[index] = Mod_ForNamePlaceholder (name);
+#endif
+}
 
 /*
 =================
@@ -373,9 +384,8 @@ static void PF_setmodel (void)
 
 	/* This applies mod->mins/maxs to EVERY model type, alias included, so
 	 * the loader's box is the entity's physics box until the progs calls
-	 * setsize().  h2ded and the listen server disagree about what that box
-	 * is for a .mdl: PF_precache_model()'s Mod_ForNamePlaceholder() is
-	 * #ifndef SERVERONLY, so on h2ded sv.models[] stays NULL for
+	 * setsize(). Dedicated and listen servers disagree about what that box
+	 * is for a .mdl: on a dedicated server sv.models[] stays NULL for
 	 * progs-precached models and the vec3_origin branch below runs, giving
 	 * '0 0 0' where a listen server gives the mesh extents padded by 10.
 	 * A model that is missing altogether now takes the same route on the
@@ -423,11 +433,8 @@ static void PF_setpuzzlemodel (void)
 		{
 			Con_Printf("NO PRECACHE FOR PUZZLE PIECE: %s\n", m);
 			m = (const char *)Hunk_Strdup(m, "puzzlemodel");
-			sv.model_precache[i] = m;
+			PF_CacheModel (i, m);
 			e->v.model = PR_SetEngineString(m);
-			#ifndef SERVERONLY
-			sv.models[i] = Mod_ForNamePlaceholder (m);
-			#endif
 		}
 		else
 		{
@@ -516,6 +523,13 @@ static void PF_pimpmodel (void)
 	pimp_override_t	*pimp;
 
 	ref_ent = G_EDICT(OFS_PARM0);
+	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
+	if (isDedicated)
+	{
+		/* As on h2ded, answer from this map's precache alone. */
+		G_INT(OFS_RETURN) = model_name[0] && PF_PimpModelPrecached(model_name);
+		return;
+	}
 	glow_color = G_VECTOR(OFS_PARM1);
 
 	/* Per-entity overrides instead of modifying the shared model.  A call
@@ -537,7 +551,6 @@ static void PF_pimpmodel (void)
 	/* An empty name is no model, the same as offset 0: setmodel(e, "") and
 	 * any compiled "" literal give a nonzero offset, and Mod_FindName("")
 	 * is a Sys_Error (#798). */
-	model_name = ref_ent->v.model ? PR_GetString(ref_ent->v.model) : "";
 	if (!model_name[0])
 	{
 		memset (pimp, 0, sizeof(*pimp));
@@ -2597,10 +2610,7 @@ static void PF_precache_model (void)
 	{
 		if (!sv.model_precache[i])
 		{
-			sv.model_precache[i] = s;
-			#ifndef SERVERONLY
-			sv.models[i] = Mod_ForNamePlaceholder (s);
-			#endif
+			PF_CacheModel (i, s);
 			return;
 		}
 		if (!strcmp(sv.model_precache[i], s))
@@ -2653,10 +2663,7 @@ static void PF_precache_puzzle_model (void)
 		if (!sv.model_precache[i])
 		{
 			s = (const char *)Hunk_Strdup(temp, "puzzlemodel");
-			sv.model_precache[i] = s;
-			#ifndef SERVERONLY
-			sv.models[i] = Mod_ForNamePlaceholder (s);
-			#endif
+			PF_CacheModel (i, s);
 			return;
 		}
 		if (!strcmp(sv.model_precache[i], temp))
@@ -4499,6 +4506,8 @@ static void PF_set_extra_flags(void)
 	s = G_STRING(OFS_PARM0);
 	flags = (int)G_FLOAT(OFS_PARM1);
 	PR_CheckEmptyString(s);
+	if (isDedicated)
+		return;
 
 	for (i = 0; i < MAX_MODELS; i++)
 	{
@@ -4539,6 +4548,8 @@ static void PF_set_fx_color(void)
 	l = G_FLOAT(OFS_PARM3);
 	m = G_FLOAT(OFS_PARM4);
 	PR_CheckEmptyString(s);
+	if (isDedicated)
+		return;
 
 	for (i = 0; i < MAX_MODELS; i++)
 	{

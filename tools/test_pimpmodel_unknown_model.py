@@ -171,6 +171,14 @@ int main (void)
 	int i, ret, died, nonzero, numknown;
 
 	loaded = precache ("models/loaded.mdl", NL_PRESENT, EF_ROTATE);
+	/* -dedicated has the server's list, but no renderer models. */
+	isDedicated = true;
+	snap ();
+	ret = pimp_call ("models/flushed.mdl", PIMP_SF_SPIN);
+	printf ("dedicated|%d|%d|%d|", ret, the_pimp.active, untouched ());
+	printf ("%d\n", pimp_call ("models/unknown.mdl", PIMP_SF_SPIN));
+	isDedicated = false;
+
 	flushed = precache ("models/flushed.mdl", NL_NEEDS_LOADED, EF_ROTATE);
 	precache ("models/other.mdl", NL_PRESENT, 0);
 	precache ("models/oldmap.mdl", NL_PRESENT, 0);
@@ -221,6 +229,7 @@ int main (void)
 '''
 
 WANT = {
+    "dedicated": "1|0|1|0",
     "loaded": "1|1|1",
     "flushed": "1|1|1",
     "unknown": "0|0|1|0",
@@ -228,6 +237,8 @@ WANT = {
     "parity": "1|1|1|1|1",
 }
 WHY = {
+    "dedicated": "a headless server must accept only precached names without "
+                 "creating renderer state",
     "loaded": "a precached, loaded model must still pimp (return, active, "
               "spin on the model)",
     "flushed": "a known model with its data unloaded must still pimp, as "

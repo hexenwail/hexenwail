@@ -93,8 +93,9 @@ things that matter here:
      would make Mod_LoadBrushModel() read the model's "IDPO"/"RAPO" ident
      as dheader_t.version and Host_Error() out.
 
-  2. It compiles out the Mod_ForName() call in PF_precache_model() and in
-     PF_precache_puzzle_model(), both of which are #ifndef SERVERONLY.
+  2. It compiles out the Mod_ForNamePlaceholder() call in PF_CacheModel().
+     The desktop executable in -dedicated mode skips the same call at
+     runtime: it has no renderer, but still sends the names to clients.
 
 (2) is why (1) never fires -- h2ded never asks sv_model.c to load a .mdl
 in the first place.  But it also leaves sv.models[] NULL for every model

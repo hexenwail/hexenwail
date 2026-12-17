@@ -64,6 +64,7 @@ PRELUDE = r'''
 #include <string.h>
 typedef float vec3_t[3];
 typedef int qboolean;
+static qboolean isDedicated;
 #define true 1
 #define false 0
 #define VectorCopy(a,b) ((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2])
