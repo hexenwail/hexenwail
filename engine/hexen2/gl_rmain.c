@@ -154,6 +154,8 @@ static double	r_vm_depth_far		= 1.0;
 cvar_t	r_fullbright = {"r_fullbright", "0", CVAR_NONE};
 cvar_t	r_lightmap = {"r_lightmap", "0", CVAR_NONE};
 cvar_t	r_shadows = {"r_shadows", "0", CVAR_NONE};
+cvar_t	gl_shadowalpha = {"gl_shadowalpha", "0.5", CVAR_ARCHIVE};
+cvar_t	gl_shadowstencil = {"gl_shadowstencil", "1", CVAR_ARCHIVE};
 /* Ironwail parity toggles, uhexen2-a5nn.11.
  *
  * r_drawworld suppresses the world DRAW only.  R_RecursiveWorldNode and the
@@ -200,6 +202,9 @@ cvar_t	r_mirroralpha = {"r_mirroralpha", "1", CVAR_NONE};
  * translucent.  1 still means opaque for both, exactly as in vanilla; the
  * Water Alpha row reaches 0.33 again after the same restore (menu.c). */
 cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
+cvar_t	r_brush_alpha = {"r_brush_alpha", "-1", CVAR_ARCHIVE};
+cvar_t	r_model_alpha = {"r_model_alpha", "-1", CVAR_ARCHIVE};
+cvar_t	r_fx_alpha = {"r_fx_alpha", "-1", CVAR_ARCHIVE};
 /* Lightmapped liquid surfaces.  Ironwail default and value set (CVAR_NONE, 1
  * = on).  A map only has lit water if it was compiled with it, so on a vanilla
  * Hexen II map this switch reaches nothing: Mod_SetDrawingFlags leaves every
@@ -1214,6 +1219,14 @@ static void R_DrawSpriteModel (entity_t *e)
 	spritedesc_t	r_spritedesc;
 	float		soft_inv = 0.0f, soft_za = 0.0f, soft_zb = 0.0f;
 	qboolean	soft_active;
+	float		sprite_alpha = 1.0f;
+
+	if (e->alpha != ENTALPHA_DEFAULT)
+		sprite_alpha = ENTALPHA_DECODE(e->alpha);
+	else if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))
+		sprite_alpha = R_TranslucentAlpha(r_fx_alpha.value);
+	if (sprite_alpha <= 0.0f)
+		return;
 
 	frame = R_SpriteAxes (e, &r_spritedesc);
 	if (!frame)
@@ -1258,13 +1271,6 @@ static void R_DrawSpriteModel (entity_t *e)
 	GL_ImmBegin ();
 
 	{
-		float sprite_alpha;
-		if (e->alpha != ENTALPHA_DEFAULT)
-			sprite_alpha = ENTALPHA_DECODE(e->alpha);
-		else if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))
-			sprite_alpha = r_wateralpha.value;
-		else
-			sprite_alpha = 1.0f;
 		GL_ImmColor4f (1.0f, 1.0f, 1.0f, sprite_alpha);
 		/* uhexen2-khsa r13 fixup: sprites always need fragColor.a = color.a
 		 * (the per-vertex sprite_alpha drives the blend stage's src.a).
@@ -2150,14 +2156,48 @@ cvar_t	r_brush_inst = {"r_brush_inst", "1", CVAR_ARCHIVE};
  * Kept as a safety net; sign auto-flipped for reversed-Z. */
 cvar_t	r_brush_inst_offset = {"r_brush_inst_offset", "0.0", 0};
 
+/* Project in world space, after the alias rotation. The light trace already
+ * found the receiving surface; never reuse the last entity's global hit on a
+ * miss. A near-vertical plane is not a usable floor. */
+static float R_ShadowFloor (entity_t *e, float alpha)
+{
+	int idx = e->lightcache.surfidx;
+	const mplane_t *plane;
+	float view[16], project[16], height;
+
+	if (!cl.worldmodel->lightdata || idx <= 0 || idx > cl.worldmodel->numsurfaces)
+		return 0.0f;
+	plane = cl.worldmodel->surfaces[idx - 1].plane;
+	if (fabsf(plane->normal[2]) < 0.25f)
+		return 0.0f;
+	height = e->origin[2] + e->model->mins[2] - e->lightcache.spot[2];
+	if (height >= 128.0f)
+		return 0.0f;
+	if (height > 0)
+		alpha *= 1.0f - height / 128.0f;
+
+	Mat4_Identity(project);
+	project[2] = -plane->normal[0] / plane->normal[2];
+	project[6] = -plane->normal[1] / plane->normal[2];
+	project[10] = 0;
+	project[14] = plane->dist / plane->normal[2] + 1.0f;
+	GL_GetModelview(view);
+	Mat4_Multiply(view, project, view);
+	GL_LoadMatrixf(view);
+	return alpha;
+}
+
 /*
 =============
 GL_DrawAliasShadow -- sezero projected mesh shadow
 =============
 */
-static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum)
+static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum,
+			       int prevpose, float blend)
 {
-	trivertx_t	*verts;
+	trivertx_t	*verts, *previous;
+	float		alpha = gl_shadowalpha.value;
+	qboolean	stencil = have_stencil && gl_shadowstencil.integer;
 	int		*order;
 	vec3_t		point;
 	float		height, lheight;
@@ -2171,14 +2211,29 @@ static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum)
 	if (paliashdr->poseverttype == PV_IQM || paliashdr->poseverttype == PV_MD3)
 		return;
 
+	if (alpha <= 0 || posenum < 0 || posenum >= paliashdr->numposes)
+		return;
+	if (alpha > 1) alpha = 1;
+	if (r_shadows.integer == 2)
+	{
+		alpha = R_ShadowFloor(e, alpha);
+		if (alpha <= 0)
+			return;
+	}
+	else
+		blend = 1;
+	if (prevpose < 0 || prevpose >= paliashdr->numposes)
+		prevpose = posenum;
+	R_RotateForEntity2(e);
 	lheight = e->origin[2] - lightspot[2];
 
 	height = -lheight + 1.0;
 	verts = (trivertx_t *)((byte *)paliashdr + paliashdr->posedata);
+	previous = verts + prevpose * paliashdr->poseverts;
 	verts += posenum * paliashdr->poseverts;
 	order = (int *)((byte *)paliashdr + paliashdr->commands);
 
-	if (have_stencil)
+	if (stencil)
 	{
 		R_SetStencilTest (true);
 		R_SetStencilFunc (GL_EQUAL, 1, 2);
@@ -2201,14 +2256,19 @@ static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum)
 			mode = GL_TRIANGLE_STRIP;
 
 		GL_ImmBegin();
-		GL_ImmColor4f(0, 0, 0, 0.5f);
+		GL_ImmColor4f(0, 0, 0, alpha);
 		do
 		{
 			order += 2;	/* skip texture coordinates */
 
-			point[0] = verts->v[0] * paliashdr->scale[0] + paliashdr->scale_origin[0];
-			point[1] = verts->v[1] * paliashdr->scale[1] + paliashdr->scale_origin[1];
-			point[2] = verts->v[2] * paliashdr->scale[2] + paliashdr->scale_origin[2];
+			for (int axis = 0; axis < 3; axis++)
+			{
+				float v = verts->v[axis];
+				if (blend < 1)
+					v = previous->v[axis] + blend * (v - previous->v[axis]);
+				point[axis] = v * paliashdr->scale[axis] + paliashdr->scale_origin[axis];
+			}
+			previous++;
 
 			point[0] -= shadevector[0] * (point[2] + lheight);
 			point[1] -= shadevector[1] * (point[2] + lheight);
@@ -2221,7 +2281,7 @@ static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum)
 		GL_ImmEnd(mode, &gl_shader_flat);
 	}
 
-	if (have_stencil)
+	if (stencil)
 		R_SetStencilTest (false);
 }
 
@@ -2843,6 +2903,9 @@ static void R_DrawAliasModel (entity_t *e)
 
 	if (!AlwaysDrawModel && R_CullBox (mins, maxs))
 		return;
+	if (r_model_alpha.value == 0 && (e->drawflags & DRF_TRANSLUCENT) &&
+	    e->alpha == ENTALPHA_DEFAULT && !(clmodel->flags & EF_SPECIAL_TRANS))
+		return;
 
 	VectorCopy (e->origin, r_entorigin);
 	VectorSubtract (r_origin, r_entorigin, modelorg);
@@ -3146,7 +3209,7 @@ static void R_DrawAliasModel (entity_t *e)
 		if (e->alpha != ENTALPHA_DEFAULT)
 			model_constant_alpha = ENTALPHA_DECODE(e->alpha);
 		else
-			model_constant_alpha = r_wateralpha.value;
+			model_constant_alpha = R_TranslucentAlpha(r_model_alpha.value);
 		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
 	}
 	else if (e->model->flags & EF_TRANSPARENT)
@@ -3532,10 +3595,9 @@ static void R_DrawAliasModel (entity_t *e)
 	    !(e->model->flags & MOD_NOSHADOW))
 	{
 		GL_PushMatrix();
-		R_RotateForEntity2(e);
 		R_SetBlend (true);
 		R_SetDepthMask (false);
-		GL_DrawAliasShadow (e, paliashdr, lastposenum);
+		GL_DrawAliasShadow (e, paliashdr, lastposenum, lerp_prevpose, lerp_blend);
 		R_SetDepthMask (true);
 		R_SetBlend (false);
 		GL_PopMatrix();
@@ -3580,6 +3642,8 @@ typedef struct {
 	entity_t	*ent;
 	aliashdr_t	*hdr;
 	int		pose;
+	int		prevpose;
+	float		blend;
 	GLuint		skin_tex;	/* resolved skin texture */
 	GLuint		fb_tex;		/* fullbright texture (0 if none) */
 	GLuint		norm_tex;	/* material sidecars, 0 if none (uhexen2-4kcb) */
@@ -4523,6 +4587,8 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	inst_entities[num_alias_instances].ent = e;
 	inst_entities[num_alias_instances].hdr = paliashdr;
 	inst_entities[num_alias_instances].pose = pose;
+	inst_entities[num_alias_instances].prevpose = prevpose;
+	inst_entities[num_alias_instances].blend = lerpfrac;
 
 	c_alias_polys += paliashdr->numtris;
 	num_alias_instances++;
@@ -4877,10 +4943,9 @@ static void R_DrawAliasInstanced (void)
 			VectorNormalize(shadevector);
 
 			GL_PushMatrix();
-			R_RotateForEntity2(se);
 			R_SetBlend (true);
 			R_SetDepthMask (false);
-			GL_DrawAliasShadow(se, shdr, spose);
+			GL_DrawAliasShadow(se, shdr, spose, inst_entities[i].prevpose, inst_entities[i].blend);
 			R_SetDepthMask (true);
 			R_SetBlend (false);
 			GL_PopMatrix();
