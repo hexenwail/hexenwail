@@ -438,6 +438,32 @@ static void test_fuzz (void)
     }
 }
 
+static void test_row_notes (void)
+{
+    const char *notes[] = { NULL, "Short", "Dark is Ironwail's, Raven the original", NULL };
+    int style, i;
+    fill_t initial = {0};
+
+    scr_menubg.integer = 1;
+    scr_menubgalpha.value = 1;
+    M_TextBg_ClearDimmed ();
+    for (style = 1; style <= MENUBG_STYLE_PANEL; style += 2)
+    {
+        scr_menubgstyle.integer = style;
+        begin (m_options); options_menu (); M_DrawRowNote (116, NULL); end ();
+        for (i = 0; i < 4; i++)
+        {
+            begin (m_options); options_menu (); M_DrawRowNote (116, notes[i]); end ();
+            assert (nfills == 1);
+            if (!i)
+                initial = fills[0];
+            assert (fills[0].x == initial.x && fills[0].y == initial.y &&
+                    fills[0].w == initial.w && fills[0].h == initial.h);
+            assert (covered (8, 116) && covered (304, 116));
+        }
+    }
+}
+
 int main (void)
 {
     scr_menubg.integer = 1;
@@ -450,6 +476,7 @@ int main (void)
     test_panel ();
     test_dimmed ();
     test_fuzz ();
+    test_row_notes ();
     puts ("ok");
     return 0;
 }
@@ -503,7 +530,7 @@ MUTANTS = [
     ("recorded outside the menu canvas",
      "|| !m_canvas_active)", ")"),
     ("spaces recorded",
-     "if (!f || (num & 127) == ' ')", "if (!f)"),
+     "if ((num & 127) != ' ')", "if (1)"),
     ("one record shared by both levels",
      "menubg_last[menubg_level] = menubg_cur[menubg_level];",
      "menubg_last[0] = menubg_cur[menubg_level];"),
@@ -521,6 +548,7 @@ def code():
         function(MENU, "void M_DrawCharacter (int cx, int line, int num)"),
         function(MENU, "void M_Print (int cx, int cy, const char *str)"),
         function(MENU, "void M_PrintWhite (int cx, int cy, const char *str)"),
+        menu[menu.index("#define\tM_ROWNOTE_MAX"):menu.index("static void M_Display_Draw (void)\n{")],
     ])
 
 
@@ -539,9 +567,6 @@ def run(src, tmp, name):
 
 def check_wiring():
     menu = (ROOT / MENU).read_text()
-    dc = function(MENU, "void M_DrawCharacter (int cx, int line, int num)")
-    assert "M_TextBg_Glyph (cx + M_CenterOfs(), line, num);" in dc, \
-        "M_DrawCharacter must record every glyph it draws, where it draws it"
     box = function(MENU, "void M_DrawTextBox (int x, int y, int width, int lines)")
     assert box.rstrip().endswith("M_TextBg_Box (x + M_CenterOfs(), y, cx + 8 + M_CenterOfs(), cy + 16);\n}"), \
         "M_DrawTextBox must record the box it drew, last, so the text after it is excluded"

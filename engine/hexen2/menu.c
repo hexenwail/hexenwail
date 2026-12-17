@@ -534,29 +534,29 @@ static menubg_frame_t *M_TextBg_Recording (void)
 	return &menubg_cur[menubg_level];
 }
 
-static void M_TextBg_Glyph (int x, int y, int num)
+static void M_TextBg_Span (int x, int y, int width)
 {
 	menubg_frame_t	*f = M_TextBg_Recording ();
 	menubg_rect_t	*r;
 	int		i;
 
-	if (!f || (num & 127) == ' ')
+	if (!f)
 		return;
 	for (i = 0; i < f->nboxes; i++)
 	{
 		r = &f->boxes[i];
-		if (x >= r->x0 && x + 8 <= r->x1 && y >= r->y0 && y + 8 <= r->y1)
+		if (x >= r->x0 && x + width <= r->x1 && y >= r->y0 && y + 8 <= r->y1)
 			return;
 	}
-	/* Same row as the last glyph: widen it.  Blocks take the union of
+	/* Same row as the last span: widen it.  Blocks take the union of
 	 * their rows anyway, so this loses nothing and keeps the list short. */
 	if (f->nrects > 0 && f->rects[f->nrects - 1].y0 == y)
 	{
 		r = &f->rects[f->nrects - 1];
 		if (x < r->x0)
 			r->x0 = x;
-		if (x + 8 > r->x1)
-			r->x1 = x + 8;
+		if (x + width > r->x1)
+			r->x1 = x + width;
 		return;
 	}
 	if (f->nrects >= MENUBG_MAXRECTS)
@@ -564,7 +564,7 @@ static void M_TextBg_Glyph (int x, int y, int num)
 	r = &f->rects[f->nrects++];
 	r->x0 = x;
 	r->y0 = y;
-	r->x1 = x + 8;
+	r->x1 = x + width;
 	r->y1 = y + 8;
 }
 
@@ -715,7 +715,8 @@ Draws one solid graphics character, centered, on line
 */
 void M_DrawCharacter (int cx, int line, int num)
 {
-	M_TextBg_Glyph (cx + M_CenterOfs(), line, num);
+	if ((num & 127) != ' ')
+		M_TextBg_Span (cx + M_CenterOfs(), line, 8);
 	Draw_Character (cx + M_CenterOfs(), line, num);
 }
 
@@ -3684,6 +3685,9 @@ holds them to, so a note fits the 320-unit canvas.
 
 static void M_DrawRowNote (int y, const char *note)
 {
+	/* Reserve the whole help line, even for items without a note.
+	 * Moving the cursor must not resize the panel or row strip. */
+	M_TextBg_Span ((320 - 8 * M_ROWNOTE_MAX) / 2 + M_CenterOfs(), y, 8 * M_ROWNOTE_MAX);
 	if (note && note[0])
 		M_Print ((320 - 8 * (int)strlen (note)) / 2, y, note);
 }
@@ -6957,6 +6961,9 @@ static void M_Jsp_Draw (void)
 	if (note)
 		M_Jsp_DrawTooltip (92 + 8*(shown + 1), note);
 	M_DrawRowNote (92 + 8*(shown + 2), note2);
+	/* Mod tooltips can reserve more than the two standard lines. */
+	for (i = 3; i <= JSP_VISIBLE + 2 - jsp_visible; i++)
+		M_DrawRowNote (92 + 8*(shown + i), NULL);
 	M_Filter_Draw (x, 92 + 8*(JSP_VISIBLE + 3));
 }
 

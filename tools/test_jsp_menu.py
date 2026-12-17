@@ -1209,6 +1209,11 @@ static struct { int x, y; char text[64]; } printed[64];
 static int nprinted, checkbox_y[64], checkbox_on[64], ncheck, cursor_y;
 static struct { int x, y, c; } chars[64];
 static int nchars;
+static int M_CenterOfs (void) { return 0; }
+static void M_TextBg_Span (int x, int y, int width)
+{
+    assert (x >= 0 && x + width <= 320 && y >= 0);
+}
 static void M_Print (int x, int y, const char *s)
 {
 	assert (nprinted < 64 && strlen (s) < 64);
