@@ -105,7 +105,8 @@ def md3():
         for k, ci in enumerate((a, b, c, d)):
             verts0.append((CORNERS[ci], lng, lat))
             sts.append(((0.0, 1.0, 1.0, 0.0)[k], (1.0, 1.0, 0.0, 0.0)[k]))
-        tris += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
+        # Clockwise from outside, as for MD5. Keep each UV on its corner.
+        tris += [(base, base + 2, base + 1), (base, base + 3, base + 2)]
 
     def framev(dz):
         return b"".join(struct.pack("<3hBB", int(x * 64), int(y * 64), int((z + dz) * 64), lng, lat)
