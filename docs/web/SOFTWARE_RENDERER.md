@@ -106,8 +106,14 @@ Their declarations are in `engine/h2shared/soft_web.h` and
 ### r_soft_web.c
 
 In **Display → Rendering**, **Particles** turns particle drawing on or off
-without changing the GL renderer's Round/Square choice. **Muzzle Flashes**
-controls the muzzle light and acid flash sprite. **Wall Torch DLs** controls
+without changing the shape. In the console, `r_particles 1` draws round
+particles, `r_particles 2` draws squares, and `r_particles 0` turns them off.
+Both renderers share the saved shape (`gl_particles 1` for round, `0` for
+square) and on/off switch (`r_drawparticles`). Very small particles look
+the same in both styles.
+
+**Muzzle Flashes** controls the muzzle light and acid flash sprite.
+**Wall Torch DLs** controls
 dynamic lights on live torch entities, including models added through
 [`r_dlight_model_list`](../MODELPIMP.md#adding-your-own-light-casting-models-r_dlight_model_list).
 It does not change baked lighting on static scenery. The software renderer
