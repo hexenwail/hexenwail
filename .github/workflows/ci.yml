@@ -502,6 +502,9 @@ jobs:
               || { echo "release/$f is missing or differs from .#gamecode-jshexen2"; exit 1; }
           done
 
+      - name: Convert standalone pictures and console fonts in mixed LMP batches
+        run: python3 tools/test_lmp2pcx.py "$utils/bin/lmp2pcx"
+
       - name: Boot Linux ZIP and AppImage on Debian 13
         run: |
           rel=$(nix build .#release --no-link --print-out-paths)
