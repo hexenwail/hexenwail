@@ -6204,7 +6204,7 @@ static void R_DrawAllGlows (void)
  * weapon that is on screen. */
 static qboolean R_ViewModelVisible (void)
 {
-	return cl.viewent.model &&
+	return !r_envmap && cl.viewent.model &&
 	       cl.v.health > 0 &&
 	       !chase_active.integer &&
 //rjr	       !(cl.items & IT_INVISIBILITY) &&
