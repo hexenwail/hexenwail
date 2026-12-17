@@ -15,6 +15,10 @@ use core::ffi::{c_char, c_int, c_void};
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
+#[cfg(feature = "net_dgrm_control")]
+#[path = "net_dgrm_control.rs"]
+mod control;
+
 const HEADER: usize = 8;
 const MAX_DATAGRAM: usize = 4096;
 const MAX_MESSAGE: usize = 32768;

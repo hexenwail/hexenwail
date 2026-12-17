@@ -103,6 +103,8 @@ derived_map() {
 	engine/rust/src/net_chan.rs              engine/hexenworld/shared/net_chan.c
 	engine/rust/src/net_bsd_h2.rs            engine/hexen2/net_bsd.c
 	engine/rust/src/net_dgrm_h2.rs           engine/rust/net_dgrm_h2/tests/net_dgrm_original.c
+	engine/rust/src/net_dgrm_control.rs        engine/hexen2/net_dgrm.c
+	engine/rust/src/net_dgrm_control/client.rs engine/hexen2/net_dgrm.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
 	engine/rust/src/net_udp_h2.rs            engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c

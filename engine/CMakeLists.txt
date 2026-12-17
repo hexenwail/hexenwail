@@ -822,7 +822,7 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/sv_move.c
     ${ENGINE_TOP}/hexen2/world.c
     ${ENGINE_TOP}/hexen2/net_main.c
-    ${ENGINE_TOP}/hexen2/net_dgrm.c
+    ${ENGINE_TOP}/rust/net_dgrm_h2_target.c
     # From h2shared.  cvar.c, zone.c and cmd.c are not compiled here: all three
     # are ported, and the C originals are now only differential harness
     # fixtures.  The per-target constants and predicates the ports need come
@@ -1075,8 +1075,10 @@ if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
 endif()
 set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
-    list(APPEND RUST_ENGINE_H2DED_FEATURES net_bsd_h2 net_udp_h2 h2ded_target)
+    list(APPEND RUST_ENGINE_H2DED_FEATURES net_bsd_h2 net_udp_h2)
 endif()
+# Winsock uses C tables but the same server-only Rust control path.
+list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
 # Hexen II's server, engine/hexen2/sv_main.c (#469): the client's listen
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
 # Slice D (connect/signon) rides along with C (datagrams): each needs only
@@ -1092,8 +1094,8 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # callback and SV_Edicts.  hwsv's SV_Init is HexenWorld's own, sv_main_hw's
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
-# The datagram data path is shared by all H2 land drivers, including Winsock.
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dgrm_h2)
+# H2 datagram control and data paths are shared across LAN drivers, including Winsock.
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dgrm_control)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1212,6 +1214,7 @@ endif()
 # directories and depend on cargo's own generated files.
 file(GLOB RUST_ENGINE_RS_SOURCES CONFIGURE_DEPENDS
     ${RUST_ENGINE_RS_DIR}/src/*.rs
+    ${RUST_ENGINE_RS_DIR}/src/*/*.rs
     ${RUST_ENGINE_RS_DIR}/*/src/*.rs)
 
 # --offline is deliberate. Each variant has an isolated Cargo target dir: a

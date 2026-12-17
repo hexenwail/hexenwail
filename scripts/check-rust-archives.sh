@@ -26,9 +26,9 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmovetst,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_dgrm_h2;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmovetst,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_dgrm_control;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_dgrm_h2;
+        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_dgrm_control;
             wad=0; info=0; hw=0 ;;
         hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmovetst,world_trace_hw,sv_ents_hw,sv_main_hw;
             wad=0; info=1; hw=1 ;;
@@ -71,7 +71,8 @@ for target in hexenwail h2ded hwsv; do
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
-        for sym in Datagram_GetMessage Datagram_SendMessage Datagram_SendUnreliableMessage \
+        for sym in Datagram_Init Datagram_Shutdown Datagram_Close Datagram_Listen Datagram_CheckNewConnections \
+                   Datagram_GetMessage Datagram_SendMessage Datagram_SendUnreliableMessage \
                    Datagram_CanSendMessage Datagram_CanSendUnreliableMessage; do
             check_count "$file" "$sym" "$h2"
         done
@@ -80,6 +81,8 @@ for target in hexenwail h2ded hwsv; do
         done
         if [ "$target" = hexenwail ]; then loop=1; else loop=0; fi
         check_count "$file" Loop_Init "$loop"
+        check_count "$file" Datagram_SearchForHosts "$loop"
+        check_count "$file" Datagram_Connect "$loop"
         check_count "$file" SV_RecursiveHullCheck 1
         check_count "$file" SV_HullPointContents 1
         check_count "$file" SV_HullForEntity 1
@@ -214,10 +217,9 @@ for target in hexenwail h2ded hwsv; do
         exit 1
     fi
     echo "  $target: exactly one $variant archive; correct features and symbol ownership"
-    # net_dgrm.c still supplies control packets. The extracted data path
-    # and the original player collision queries belong only in harnesses.
+    # Only the harnesses compile the original data and control paths.
     stray=$(find "$build/CMakeFiles/$target.dir" \
-        \( -name 'pmovetst.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)
+        \( -name 'pmovetst.c.o' -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)
     if [ -n "$stray" ]; then
         echo "FAIL: $target compiled differential fixture $stray" >&2
         exit 1

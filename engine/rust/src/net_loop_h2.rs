@@ -46,9 +46,9 @@ use core::ffi::{c_char, c_int};
 const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
 const NET_NAMELEN: usize = 64;
 #[cfg(windows)]
-type Socket = usize;
+pub(crate) type Socket = usize;
 #[cfg(not(windows))]
-type Socket = c_int;
+pub(crate) type Socket = c_int;
 #[repr(C)]
 pub struct QSocket {
     pub next: *mut QSocket,
@@ -75,14 +75,6 @@ pub struct QSocket {
     pub address: [c_char; NET_NAMELEN],
 }
 
-#[cfg(feature = "net_loop_h2")]
-pub use imp::*;
-#[cfg(feature = "net_loop_h2")]
-mod imp {
-use super::{QSocket, QSockAddr, NET_MAXMESSAGE};
-use core::ffi::{c_char, c_int, c_void};
-use core::ptr;
-use crate::sizebuf::SizeBufC;
 #[repr(C)]
 pub struct HostCache {
     pub name: [c_char; 16],
@@ -98,6 +90,15 @@ pub struct HostCache {
 pub extern "C" fn H2HostCache_sizeof() -> usize { core::mem::size_of::<HostCache>() }
 #[no_mangle]
 pub extern "C" fn H2HostCache_addr_offset() -> usize { core::mem::offset_of!(HostCache, addr) }
+
+#[cfg(feature = "net_loop_h2")]
+pub use imp::*;
+#[cfg(feature = "net_loop_h2")]
+mod imp {
+use super::{HostCache, QSocket, QSockAddr, NET_MAXMESSAGE};
+use core::ffi::{c_char, c_int, c_void};
+use core::ptr;
+use crate::sizebuf::SizeBufC;
 extern "C" {
     fn Loop_TargetDedicated() -> c_int;
     fn Loop_TargetServerActive() -> c_int;
