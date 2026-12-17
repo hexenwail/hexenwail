@@ -50,6 +50,32 @@ large to leave room for the move sends without it, and the netchan's
 `Transmit` reports that, so the client does not count the move as sent
 (`tools/test_hw_transmit_payload.py`).
 
+## Wire compatibility
+
+Leave `hwsv`'s `-protocol` unset for a mix of stock and Hexenwail clients.
+The client sends a connectionless `connect` with its userinfo. `hwsv` picks
+a protocol per client from `*cap`, in this order:
+
+| Capability | Protocol |
+|---|---|
+| Contains `A` (Hexenwail) | 100 |
+| Contains `c` (uHexen2) | 26, with chunked sound and model lists |
+| Neither, including a missing `*cap` | 25 |
+
+After `S2C_CONNECTION` the client sends `new` over the netchan and learns
+the chosen version from `svc_serverdata`. `-protocol 25`, `-protocol 26` or
+`-protocol 100` overrides negotiation for **every** client. A stock client
+cannot read 100. Hexenwail can also read 24 from an older server.
+
+Protocol 100 adds just `U_ALPHA` to HexenWorld 26 (#35, #40). Bit 20 of a
+packet-entity delta adds one byte after `U_ABSLIGHT` and before `U_SOUND`.
+Never set it for 24–26: a stock reader would lose its place. Players use
+`svc_playerinfo`, which has no alpha field. The shared `svc_spawnbaseline`
+has none either: keep baseline alpha at zero so the first delta can send
+a non-default value. Hexen II's larger message limits do not carry over:
+HexenWorld keeps `MAX_DATAGRAM` at 1400 to avoid IP fragmentation and
+`MAX_MSGLEN` at 7500 for its own reliable channel.
+
 ## Client movement prediction
 
 The client predicts its own movement with `engine/hexenworld/shared/pmove.c`,
@@ -120,12 +146,10 @@ Expected MD5s:
 
 ### 2. HexenWorld data — `hw/pak4.pak`
 
-Freely redistributable (Raven's free beta add-on) and not on any CD. Hammer of
-Thyrion distributes it:
+This is Raven's separate HexenWorld beta, not part of the retail install.
+Download [hexenworld-pakfiles-0.15.tgz from Hammer of Thyrion](https://sourceforge.net/projects/uhexen2/files/Hexen2%20GameData/hexenworld-pakfiles/hexenworld-pakfiles-0.15.tgz/download)
+and unpack it in an empty directory:
 
-    https://sourceforge.net/projects/uhexen2/files/Hexen2%20GameData/hexenworld-pakfiles/
-
-    curl -LO .../hexenworld-pakfiles-0.15.tgz
     tar xzf hexenworld-pakfiles-0.15.tgz    # yields hw/pak4.pak
     md5sum hw/pak4.pak                      # 88109ee385d9723ac5f1015e034a44dd
 
@@ -199,10 +223,16 @@ the error can appear *above* the banner. That does not mean it happened first.
 
 ## Headless checks
 
-Both need the retail data above and skip (exit 77) without it, so CI cannot
-run them. Run them locally after touching the HexenWorld client:
+CI builds `hwsv` and checks that it exits with status 1 at the missing
+Hexen II installation check, **before** the `hw/pak4.pak` check.
+`tools/test_multiplayer_transparency.py` checks the client's alpha and
+sound byte order without game data. Neither check exercises a live signon.
 
-- `scripts/hw-smoke.sh`: signon, broadcast, map change, Siege, mod download.
+Run these client checks locally with retail data (exit 77 means skipped):
+
+- `scripts/hw-smoke.sh`: two Hexenwail clients sign on and draw the world,
+  receive a broadcast and sign on again after a map change. The second must
+  negotiate 100. Also checks Siege when installed, and mod downloads.
 - `scripts/hw-hud-check.sh`: the HUD status icons on screen (#211). The net
   icon must be absent on a live session, drawn while the server is
   SIGSTOPped, and clear again after SIGCONT. The spawn-protection rook must
@@ -215,13 +245,31 @@ run them. Run them locally after touching the HexenWorld client:
         scripts/hw-hud-check.sh --basedir ~/hexen2 \
           --client result/bin/hexenwail --server result-1/bin/hwsv
 
-## Not yet done
+For server discovery, run `tools/hw-master-check.sh ~/hexen2` (#38).
+It starts `hwmaster` and two `hwsv` instances, checks that `hwmquery` lists
+both, then quits one via `hwrcon` and checks that only the other remains.
 
-See GitHub issue #35.
+For a stock-client check, start `hwsv +map hwdm1` without `-protocol`.
+From a separate uHexen2 1.5.9 `hwcl` or `glhwcl` console, enter
+`connect 127.0.0.1:26950` (no `hw://`). Look for `Server using protocol 26`,
+then check that `status` on `hwsv` shows the player with a ping rather
+than `CONNECTING` or `ZOMBIE`. `Connected.` alone only confirms the
+connectionless reply. To check mixed play on the same machine, give
+Hexenwail a separate local UDP port:
 
-- A harness that starts `hwmaster` plus two `hwsv` instances and asserts the
-  heartbeat.
-- Full parsing of HexenWorld server messages in the Hexenwail client.
-- Whether this engine's modern wire extensions ride over the HexenWorld
-  protocol. Undecided; `hwsv` must not silently drop clients that advertise
-  them.
+    hexenwail -hwport 27002 +connect hw://127.0.0.1:26950
+
+Look for `HexenWorld protocol 100` and `HexenWorld signon complete`.
+Stock gamecode has no `.alpha` field, so this tests negotiation, not a
+live alpha change.
+
+On a headless Linux machine, the **software** `hwcl` can run without X11.
+For example, from the game directory, with uHexen2 1.5.9 built against
+SDL 1.2 compatibility libraries:
+
+    SDL_VIDEODRIVER=dummy SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software \
+      SDL12COMPAT_OPENGL_SCALING=0 hwcl -window -width 640 -height 480 \
+      -nosound -nocdaudio -basedir "$PWD" +name stock +connect 127.0.0.1:26950
+
+Run `status` in an interactive server terminal while both clients are
+connected. For a second check, `say hello` there should reach both consoles.
