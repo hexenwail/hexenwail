@@ -95,11 +95,8 @@ const int	tryrates[] = { 44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000 }
 const int	MAX_TRYRATES = sizeof(tryrates)/sizeof(tryrates[0]);
 
 cvar_t		bgmvolume = {"bgmvolume", "1", CVAR_ARCHIVE};
-cvar_t		bgmtype = {"bgmtype", "midi", CVAR_ARCHIVE};	// cd or midi -- defaults to midi:
-								// SDL3 dropped CD-audio support (cd_sdl.c falls back to
-								// cd_null), so "cd" has no working playback path. "midi"
-								// drives the native synth (Windows) / FluidSynth (Linux)
-								// and, with bgm_extmusic, named ogg/mp3/flac in music/.
+/* Default to named music; cd and mp3 prefer numbered tracks, none disables. */
+cvar_t		bgmtype = {"bgmtype", "midi", CVAR_ARCHIVE};
 cvar_t		sfxvolume = {"volume", "0.7", CVAR_ARCHIVE};
 
 /* Which Music Type migrations a config.cfg has been through.  Cmd_Exec_f sets
@@ -437,8 +434,9 @@ void S_Init (void)
 		Cvar_SetQuick(&sfxvolume, "0");
 	else if (sfxvolume.value > 1)
 		Cvar_SetQuick(&sfxvolume, "1");
-	if (bgmvolume.value <= 0)
-		Cvar_SetQuick(&bgmvolume, "0.7");
+	/* A saved or command-line zero is an explicit mute, including at startup. */
+	if (bgmvolume.value < 0)
+		Cvar_SetQuick(&bgmvolume, "0");
 	else if (bgmvolume.value > 1)
 		Cvar_SetQuick(&bgmvolume, "1");
 
