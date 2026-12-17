@@ -1556,8 +1556,8 @@ static void SCR_ScreenShot_f (void)
 
 static void SCR_TakeScreenShot (const char *ext, int quality)
 {
-	char	filename[MAX_OSPATH];
-	char	fullpath[MAX_OSPATH];
+	char	filename[FS_WRITEPATH_SIZE];
+	char	fullpath[FS_WRITEPATH_SIZE];
 	byte	*rgba;
 	int	i, npix;
 	qboolean	ok;

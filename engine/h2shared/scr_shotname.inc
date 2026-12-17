@@ -72,7 +72,7 @@ static qboolean SCR_ShotName (const char *ext, char *filename, char *fullpath)
 	int	index, error;
 	size_t	base;
 
-	if (!SCR_ExpandShotName (cl_screenshotname.string, filename, MAX_OSPATH))
+	if (!SCR_ExpandShotName (cl_screenshotname.string, filename, FS_WRITEPATH_SIZE))
 		goto too_long;
 	base = strlen (filename);
 	/* Keep templates relative. FS_CreatePath also disallows ".."; reject
@@ -89,12 +89,12 @@ static qboolean SCR_ShotName (const char *ext, char *filename, char *fullpath)
 	{
 		int len;
 		if (index < 0)
-			len = q_snprintf (filename + base, MAX_OSPATH - base, ".%s", ext);
+			len = q_snprintf (filename + base, FS_WRITEPATH_SIZE - base, ".%s", ext);
 		else
-			len = q_snprintf (filename + base, MAX_OSPATH - base, "_%04d.%s", index, ext);
-		if ((size_t)len >= MAX_OSPATH - base)
+			len = q_snprintf (filename + base, FS_WRITEPATH_SIZE - base, "_%04d.%s", index, ext);
+		if ((size_t)len >= FS_WRITEPATH_SIZE - base)
 			goto too_long;
-		FS_MakePath_BUF (FS_USERDIR, &error, fullpath, MAX_OSPATH, filename);
+		FS_MakePath_BUF (FS_USERDIR, &error, fullpath, FS_WRITEPATH_SIZE, filename);
 		if (error)
 			goto too_long;
 		if (Sys_FileType (fullpath) != FS_ENT_NONE)

@@ -1146,8 +1146,8 @@ SCR_ScreenShot_f
 */
 static void SCR_ScreenShot_f (void)
 {
-	char	pcxname[MAX_OSPATH];
-	char	fullpath[MAX_OSPATH];
+	char	pcxname[FS_WRITEPATH_SIZE];
+	char	fullpath[FS_WRITEPATH_SIZE];
 	int	i;
 
 	if (!SCR_ShotName ("pcx", pcxname, fullpath))
