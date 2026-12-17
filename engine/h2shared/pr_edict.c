@@ -1638,8 +1638,8 @@ void PR_ChangePlayerWeapon (void)
 ============
 PR_GamecodeDefines
 
-1 if the progs the running local game loaded defines a function of exactly
-this name, 0 if it does not, -1 if there is no running local game to ask.
+1 if the running local game's progs defines a no-argument marker of this
+name, 0 if it does not, -1 if there is no running local game to ask.
 The -1 is not caution: Host_ClearMemory frees the hunk the image lives in
 (after a disconnect, say) and leaves `progs' pointing into it, while it
 clears sv.active in the same breath.  A client attached to a remote server
@@ -1648,11 +1648,16 @@ For the jsHexen2 Progs menu, which offers a switch only where the loaded
 progs defines its marker function (GitHub #731).
 ============
 */
+static qboolean PR_JspMarker (const dfunction_t *fn)
+{
+	return fn && fn->first_statement > 0 && fn->numparms == 0;
+}
+
 int PR_GamecodeDefines (const char *fn_name)
 {
 	if (!sv.active || !progs)
 		return -1;
-	return ED_FindFunction (fn_name) != NULL;
+	return PR_JspMarker (ED_FindFunction (fn_name));
 }
 
 /*
@@ -1663,8 +1668,7 @@ pr_jsp_switches holds the built-in switches. A mod built on
 jsHexen2-progs can add its own the same way upstream does, with a marker
 function named after the switch, and jsHexen2's own engine lists whatever it
 finds, up to 32.  PR_LoadProgs calls PR_ScanJspSwitches, which registers each
-marker that is not a cvar yet as an archived cvar defaulting to 0: Raven's
-behaviour.
+new switch as an archived cvar, on unless its marker says otherwise.
 
 Storage is a fixed pool that is never freed, because the cvar list keeps the
 cvar_t and its name for the rest of the process while the progs strings the
@@ -1683,10 +1687,10 @@ unknown command and the setting would be lost at the next start.  The config
 therefore carries "register_jsp_switch jsp_x" just ahead of the switch's value
 (PR_WriteJspSwitches), which registers it again before the value is set.
 
-The pool must not fill up for good: register_jsp_switch is an ordinary console
-command, which a server can stuff into a client.  So a switch is written back
-only while it means something, set to non-zero or defined by a progs loaded
-this session; any other is gone at the next start.
+A bare registration leaves the string empty (numeric zero) until a config
+assigns it or a marker supplies a default. Don't archive bare registrations:
+a server can stuff the command into a client. An actual "0", though, must
+survive even a session that never loads the mod.
 ============
 */
 #define	PR_JSP_BUILTIN	((int)(sizeof(pr_jsp_switches) / sizeof(pr_jsp_switches[0])))
@@ -1698,7 +1702,7 @@ enum { PR_JSP_ADDED, PR_JSP_EXISTS, PR_JSP_FULL, PR_JSP_BADNAME };
 
 static cvar_t	pr_jsp_pool[PR_JSP_POOL];
 static char	pr_jsp_pool_names[PR_JSP_POOL][PR_JSP_NAMELEN];
-static qboolean	pr_jsp_pool_seen[PR_JSP_POOL];	/* defined by a progs loaded this session */
+static pr_jsp_text_t pr_jsp_text[PR_JSP_POOL];
 static int	pr_jsp_pool_count;
 static qboolean	pr_jsp_capped;
 
@@ -1714,10 +1718,63 @@ static int PR_JspPoolIndex (const char *name)
 	return -1;
 }
 
-static int PR_AddJspSwitch (const char *name)
+/* PR_LoadProgs has already converted v6 statements/defs to v7, validated
+ * operands and checked the string lump's final NUL. Only a leading return
+ * of a string immediate is text. In particular a named variable can also
+ * hold a perfectly valid string offset. With -on HCC gives both the same
+ * "LCL+" name, so we can't prove a literal and use the fallback instead. */
+static const char *PR_JspLiteral (const dfunction_t *fn)
+{
+	const dstatement_t *st = &pr_statements[fn->first_statement];
+	const ddef_t	*def;
+	const char	*name;
+	int		ofs;
+
+	if (st->op != OP_RETURN || st->a < RESERVED_OFS)
+		return "";
+	def = ED_GlobalAtOfs (st->a);
+	if (!def || def->type != ev_string || def->s_name <= 0 || def->s_name >= pr_stringssize)
+		return "";
+	name = pr_strings + def->s_name;
+	if (strcmp (name, IMMEDIATE_NAME) && strcmp (name, "IMMEDIATE"))
+		return "";
+	ofs = G_INT(st->a);
+	if (ofs <= 0 || ofs >= pr_stringssize)
+		return "";
+	return pr_strings + ofs;
+}
+
+/* Consume the entire field even when clipped: a long tooltip can still
+ * end in |off. Control characters must not spill into another menu row. */
+static const char *PR_JspField (const char *in, char *out, size_t size)
+{
+	size_t	n = 0;
+
+	for (; *in && *in != '|'; in++)
+	{
+		if (n + 1 < size)
+			out[n++] = q_isprint ((unsigned char)*in) ? *in : ' ';
+	}
+	while (n && out[n - 1] == ' ')
+		n--;
+	out[n] = 0;
+	return *in ? in + 1 : in;
+}
+
+static const char *PR_JspReadText (const dfunction_t *fn, pr_jsp_text_t *text)
+{
+	const char *s = PR_JspLiteral (fn);
+
+	s = PR_JspField (s, text->label, sizeof(text->label));
+	s = PR_JspField (s, text->tooltip, sizeof(text->tooltip));
+	return !strcmp (s, "off") ? "0" : "1";
+}
+
+static int PR_AddJspSwitch (const char *name, const dfunction_t *fn)
 {
 	size_t	i, len = strlen (name);
 	cvar_t	*var;
+	int	n;
 
 	if (strncmp (name, "jsp_", 4) != 0 || len <= 4 || len >= PR_JSP_NAMELEN)
 		return PR_JSP_BADNAME;
@@ -1727,6 +1784,26 @@ static int PR_AddJspSwitch (const char *name)
 		if (!q_isalnum (name[i]) && name[i] != '_')
 			return PR_JSP_BADNAME;
 	}
+	n = PR_JspPoolIndex (name);
+	if (n >= 0)
+	{
+		if (fn)
+		{
+			const char *initial = PR_JspReadText (fn, &pr_jsp_text[n]);
+
+			/* A mod can change the description and reset value without
+			 * changing the player's choice (including a saved "0"). */
+			var = &pr_jsp_pool[n];
+			if (strcmp (var->default_string, initial))
+			{
+				Z_Free ((void *)var->default_string);
+				var->default_string = Z_Strdup (initial);
+			}
+			if (!*var->string)
+				Cvar_SetQuick (var, initial);
+		}
+		return PR_JSP_EXISTS;
+	}
 	if (Cvar_FindVar (name) || Cmd_Exists (name) || Cmd_AliasExists (name))
 		return PR_JSP_EXISTS;
 	if (pr_jsp_pool_count >= PR_JSP_POOL)
@@ -1735,7 +1812,7 @@ static int PR_AddJspSwitch (const char *name)
 	q_strlcpy (pr_jsp_pool_names[pr_jsp_pool_count], name, PR_JSP_NAMELEN);
 	var = &pr_jsp_pool[pr_jsp_pool_count];
 	var->name = pr_jsp_pool_names[pr_jsp_pool_count];
-	var->string = "0";
+	var->string = fn ? PR_JspReadText (fn, &pr_jsp_text[pr_jsp_pool_count]) : "";
 	var->flags = CVAR_ARCHIVE;
 	Cvar_RegisterVariable (var);
 	pr_jsp_pool_count++;
@@ -1744,20 +1821,18 @@ static int PR_AddJspSwitch (const char *name)
 
 static void PR_ScanJspSwitches (void)
 {
-	int		i, n, full = 0;
+	int		i, full = 0;
 	const char	*name;
 
 	for (i = 0; i < progs->numfunctions; i++)
 	{
 		name = PR_GetString (pr_functions[i].s_name);
-		if (strncmp (name, "jsp_", 4) != 0)
+		if (strncmp (name, "jsp_", 4) != 0 || !PR_JspMarker (&pr_functions[i]))
 			continue;
-		switch (PR_AddJspSwitch (name))
+		switch (PR_AddJspSwitch (name, &pr_functions[i]))
 		{
 		case PR_JSP_ADDED:
 		case PR_JSP_EXISTS:
-			if ((n = PR_JspPoolIndex (name)) >= 0)
-				pr_jsp_pool_seen[n] = true;
 			break;
 		case PR_JSP_FULL:
 			full++;
@@ -1783,7 +1858,7 @@ static void PR_RegisterJspSwitch_f (void)
 		Con_Printf ("usage: %s <jsp_name>\n", PR_JSP_REGISTER_CMD);
 		return;
 	}
-	switch (PR_AddJspSwitch (Cmd_Argv (1)))
+	switch (PR_AddJspSwitch (Cmd_Argv (1), NULL))
 	{
 	case PR_JSP_BADNAME:
 		Con_Printf ("%s: %s is not a jsp_* switch name\n", PR_JSP_REGISTER_CMD, Cmd_Argv (1));
@@ -1811,7 +1886,7 @@ void PR_WriteJspSwitches (FILE *f)
 	for (i = 0; i < pr_jsp_pool_count; i++)
 	{
 		var = &pr_jsp_pool[i];
-		if (var->value != 0 || pr_jsp_pool_seen[i])
+		if (*var->string)
 		{
 			fprintf (f, "%s %s\n", PR_JSP_REGISTER_CMD, var->name);
 			fprintf (f, "%s \"%s\"\n", var->name, var->string);
@@ -1831,6 +1906,13 @@ void PR_WriteJspSwitchesDone (void)
 int PR_JspSwitchCount (void)
 {
 	return pr_jsp_pool_count;
+}
+
+const pr_jsp_text_t *PR_JspSwitchText (int i)
+{
+	if (i < 0 || i >= pr_jsp_pool_count)
+		return NULL;
+	return &pr_jsp_text[i];
 }
 
 const char *PR_JspSwitchName (int i)

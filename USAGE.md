@@ -486,6 +486,12 @@ Eidolon can take a detour when you hide behind a pillar, and imps can pull
 out of a dive and back away after a hit. Patrols, scripted pickups and
 swimming keep their own movement rules.
 
+Hexenwail deliberately keeps **six** of these ten switches on for a fresh
+install. Bag Contents, Iron Golem Box, Loose Drops and Smart Tornado stay
+off to keep Raven's backpack, collision, loot and targeting rules unless
+you opt in. Choose **Full** to match jsHexen2's all-on starting settings.
+New defaults never overwrite your saved choices.
+
 The **Preset** row above them reads **Raven 1.12a (Classic)** when every switch
 is off, **Full** when every switch is on, and **Custom** for anything else, so a
 fresh config reads Custom. Pressing it rotates Classic, Full, Custom; Custom
@@ -499,20 +505,31 @@ A switch is offered only when the loaded gamecode defines it, as in jsHexen2's
 own engine: a row the running game's code lacks reads `--` and takes no press
 (our base-game code has no Tempest Staff, so that row reads `--` outside
 Portal of Praevus). With no game running every row can be set, and connected to
-someone else's server the menu says the host's settings apply. Labels and notes
-are the engine's own; the text the gamecode carries for its switches is too long
-for these rows.
+someone else's server the menu says the host's settings apply. The ten
+built-ins keep the labels and defaults above, even in a mod.
 
-A mod built on jsHexen2's code can add switches of its own, marked the same
-way upstream marks its switches: a gamecode function named after the switch, such
-as `jsp_fastreload`. When a map loads, the engine registers every such switch
-it does not know yet as a saved console variable, off (0) by default, and the
-menu lists it after the built-ins, labelled from its name (`jsp_fast_reload` reads
-**Fast Reload**) with the note "Defined by the loaded game code". The engine
-lists 32 switches at most, the built-ins included, as jsHexen2's own engine does;
-past that the console says once that the rest were not registered. A name that
-is already a console variable, command or alias is left alone. With no game
-running, the note reads "Defined by game code you ran" instead.
+A mod can add a switch with a no-argument HexenC function like this:
+
+```c
+string jsp_mymod_big_jump (void)
+{
+    return "Big Jump|Jump twice as high.|off";
+}
+```
+
+Read `cvar("jsp_mymod_big_jump")` where the behavior happens. The name must
+start with `jsp_` followed by 1–27 letters, digits or underscores. Include
+your mod's name: two mods using the same switch share its setting. Existing
+console variables, commands and aliases are left alone.
+
+When a map loads, Hexenwail reads the first statement of the compiled marker
+without calling it. A literal `return "Label|Tooltip";` starts **on**.
+Append `|off` to start off, or use `"Label||off"` without a tooltip. Labels
+are cut at 25 characters and tooltips at 256. Empty markers, variables,
+computed returns and builds that strip literal names (`hcc -on`) get a
+readable label from the name, like **Mymod Big Jump**, and start on. The
+list scrolls and leaves room for the selected switch's tooltip. It holds
+32 switches including the ten built-ins; the console reports overflow.
 
 These rows work like the built-ins. **Classic** and **Full** set the ones the
 running gamecode defines (all of them with no game running), and the Preset
@@ -522,14 +539,10 @@ mod reads `--`, and the Preset neither sets it nor counts it.
 `config.cfg` records each switch as a `register_jsp_switch jsp_name` line
 followed by its value, because the config runs before any gamecode loads; a
 mod's own config can use the same command to make its switches settable
-before the first map. A switch is saved only while it is on, or while the
-gamecode that defines it was loaded in that session; any other is gone at the
-next start. So switches from a mod you stopped playing, or names a server
-pushed into your console, do not pile up. With more rows than fit, the list
-scrolls.
-
-The defaults changed on 2026-12-12 (they were all 0). These switches are saved
-in `config.cfg`, so a config that already stored a value keeps it.
+before the first map. Both on and off choices survive even if you play a
+different mod next. A registration without a value or marker isn't saved.
+To free a slot for another mod, remove both lines for an unused switch from
+`config.cfg` while the game is closed.
 
 Pass `-vanillaprogs` to ignore the bundled gamecode entirely and load whatever
 your own `data1/` or `portals/` contains — worth quoting in a bug report, since

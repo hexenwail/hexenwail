@@ -6106,12 +6106,9 @@ name; this menu follows the same rule through PR_GamecodeDefines:
     setting will apply to.  cvar() runs on the server, so online the host's
     settings are the ones that count.
 
-Labels and notes are built in rather than read from the markers.  Upstream's
-markers return "Label|Tooltip" for some switches and are empty for others,
-whose text jsHexen2's engine supplies itself, so built-in
-text is needed regardless; and the marker text does not fit here: labels run
-to 21 characters against this menu's 14, tooltips to over 200 against
-M_ROWNOTE_MAX.  The markers decide only whether a row is live.
+Keep Hexenwail's short labels and notes for the built-in switches, even
+where a newer progs supplies text of its own. Mod switches use the text
+pr_edict.c copied from their markers at load time.
 
 tools/test_jsp_menu.py holds this table to the cvars pr_edict.c registers,
 one row each, and tools/test_menu_row_notes.py holds the notes to the canvas.
@@ -6140,10 +6137,9 @@ static const struct
 
 /* Other switches: the ones pr_edict.c registered because a loaded
  * progs defined their marker, or config.cfg named them (GitHub #754).  They
- * follow the built-ins in registration order, never move or go away,
- * and get a label made from the name and a note that says where they came
- * from; nothing about them fits a fixed table.  A row whose switch the running
- * progs lacks (one from a mod loaded earlier) reads "--" like any other.
+ * follow the built-ins in registration order. Without marker text the
+ * name makes the label and the note says where the switch came from.
+ * A row the running progs lacks (from a mod loaded earlier) reads "--".
  * The Preset row covers the live ones too (M_Jsp_PresetMask): Classic and
  * Full set them, and the preset it reads counts them, since they are switches
  * of the same kind. */
@@ -6156,12 +6152,11 @@ static const struct
 #define	JSP_PRESET	0
 #define	JSP_ITEMS	(JSP_SWITCHES + 1)
 #define	JSP_ALL		(M_Jsp_All ())
-#define	JSP_LABEL_COLS	14	/* "Iron Golem Box", the ':' after it is the 15th */
+#define	JSP_LABEL_COLS	PR_JSP_LABEL_MAX
 
-/* Rows drawn at once. Nine keeps the
- * status line, both note lines and the search prompt inside the 200-unit
- * canvas the Mods menu also lays out against (M_Mods_VisibleRows); past it
- * the list scrolls the way the Mods and Keys menus do. */
+/* Nine rows leave room for status, two notes and search on the 320x200
+ * canvas. Reserve extra lines for longer mod tooltips when the menu opens,
+ * so the list doesn't jump as the pointer moves between rows. */
 #define	JSP_VISIBLE	9
 
 enum { JSP_CLASSIC, JSP_FULL, JSP_CUSTOM };
@@ -6186,6 +6181,7 @@ static const char *const jsp_preset_notes[] = {
 
 static int	jsp_cursor;
 static int	jsp_top;	/* first row drawn */
+static int	jsp_visible = JSP_VISIBLE;
 
 /* The last mix that was neither preset, so rotating the Preset row off
  * Custom and back restores it.  This session only: the switches themselves
@@ -6220,26 +6216,31 @@ static const char *M_Jsp_Cvar (int s)
 	return PR_JspSwitchName (s - JSP_BUILTIN);
 }
 
-/* "jsp_fast_reload" reads "Fast Reload   :": the prefix dropped, underscores
- * as spaces, each word capitalised, cut and padded to the label field. */
+/* With no literal label "jsp_fast_reload" reads "Fast Reload". */
 static const char *M_Jsp_DynamicLabel (int s)
 {
-	static char	labels[PR_JSP_MAX][JSP_LABEL_COLS + 2];
-	char		*out = labels[s];
-	const char	*in = M_Jsp_Cvar (s) + 4;
+	static char	label[JSP_LABEL_COLS + 2];
+	char		*out = label;
+	const char	*in = PR_JspSwitchText (s - JSP_BUILTIN)->label;
 	int		n = 0;
 	qboolean	word = true;
 
-	for (; *in && n < JSP_LABEL_COLS; in++)
+	if (*in)
+		n = (int)q_strlcpy (out, in, sizeof(label));
+	else
 	{
-		if (*in == '_')
+		in = M_Jsp_Cvar (s) + 4;
+		for (; *in && n < JSP_LABEL_COLS; in++)
 		{
-			out[n++] = ' ';
-			word = true;
-			continue;
+			if (*in == '_')
+			{
+				out[n++] = ' ';
+				word = true;
+				continue;
+			}
+			out[n++] = word ? (char) q_toupper (*in) : *in;
+			word = false;
 		}
-		out[n++] = word ? (char) q_toupper (*in) : *in;
-		word = false;
 	}
 	while (n < JSP_LABEL_COLS)
 		out[n++] = ' ';
@@ -6279,7 +6280,7 @@ static int M_Jsp_RowDefined (int row)
 	return 0;
 }
 
-/* The switches the Preset row reads and sets: the eight always, and of the
+/* The switches the Preset row reads and sets: the built-ins always, and of the
  * others only the ones live now (defined by the running progs, or any with no
  * game to ask), so a switch left over from another mod neither keeps the
  * preset from reading Full nor gets set by it. */
@@ -6340,12 +6341,47 @@ static const char *M_Jsp_Label (int row)
 
 static const char *M_Jsp_Note (int row)
 {
+	const char *tooltip;
+
 	if (row - 1 < JSP_BUILTIN)
 		return jsp_rows[row - 1].note;
 	/* with no game to ask, "the loaded game code" is none at all */
 	if (M_Jsp_RowDefined (row) < 0)
 		return M_JSP_DYNAMIC_NOGAME_NOTE;
+	tooltip = PR_JspSwitchText (row - 1 - JSP_BUILTIN)->tooltip;
+	if (*tooltip)
+		return tooltip;
 	return M_JSP_DYNAMIC_NOTE;
+}
+
+/* Prefer a word break, but never lose the tail of a long tooltip (even
+ * one unbroken word). Every remaining character must fit in the lines
+ * still available before the search prompt. */
+static void M_Jsp_DrawTooltip (int y, const char *text)
+{
+	char	line[M_ROWNOTE_MAX + 1];
+	int	left = (int)strlen (text);
+	int	lines = JSP_VISIBLE + 2 - jsp_visible;
+
+	while (left > M_ROWNOTE_MAX)
+	{
+		int	n = M_ROWNOTE_MAX;
+
+		lines--;
+		while (n > 0 && text[n] != ' ')
+			n--;
+		if (!n || left - n > lines * M_ROWNOTE_MAX)
+			n = M_ROWNOTE_MAX;
+		memcpy (line, text, n);
+		line[n] = 0;
+		M_DrawRowNote (y, line);
+		y += 8;
+		while (text[n] == ' ')
+			n++;
+		text += n;
+		left -= n;
+	}
+	M_DrawRowNote (y, text);
 }
 
 static qboolean M_Jsp_IsSkip (int i)
@@ -6360,17 +6396,17 @@ static void M_Jsp_EnsureVisible (void)
 {
 	int	items = JSP_ITEMS;
 
-	if (items <= JSP_VISIBLE)
+	if (items <= jsp_visible)
 	{
 		jsp_top = 0;
 		return;
 	}
 	if (jsp_cursor < jsp_top)
 		jsp_top = jsp_cursor;
-	else if (jsp_cursor >= jsp_top + JSP_VISIBLE)
-		jsp_top = jsp_cursor - JSP_VISIBLE + 1;
-	if (jsp_top > items - JSP_VISIBLE)
-		jsp_top = items - JSP_VISIBLE;
+	else if (jsp_cursor >= jsp_top + jsp_visible)
+		jsp_top = jsp_cursor - jsp_visible + 1;
+	if (jsp_top > items - jsp_visible)
+		jsp_top = items - jsp_visible;
 	if (jsp_top < 0)
 		jsp_top = 0;
 }
@@ -6379,6 +6415,16 @@ static void M_Menu_Jsp_f (void)
 {
 	unsigned	defmix = 0;
 	int		s, n = JSP_SWITCHES;
+
+	jsp_visible = JSP_VISIBLE;
+	for (s = JSP_BUILTIN; s < n; s++)
+	{
+		const char *tip = PR_JspSwitchText (s - JSP_BUILTIN)->tooltip;
+		int lines = ((int)strlen (tip) + M_ROWNOTE_MAX - 1) / M_ROWNOTE_MAX;
+
+		if (lines > JSP_VISIBLE + 2 - jsp_visible && M_Jsp_RowDefined (s + 1) > 0)
+			jsp_visible = JSP_VISIBLE + 2 - lines;
+	}
 
 	if (!jsp_custom_known)
 	{
@@ -6443,12 +6489,16 @@ static void M_Jsp_Draw (void)
 	int		i, y, have = 0, game = 0, defined, items, shown;
 	unsigned	mix = M_Jsp_Mix ();
 	const char	*note = NULL, *note2 = NULL, *status = NULL;
+	/* A mod label can be 25 cells plus ':'. Widen the two columns as
+	 * a pair, leaving the normal built-in menu alone. */
+	int		x = PR_JspSwitchCount () ? 44 : 76;
+	int		value_x = PR_JspSwitchCount () ? 260 : 220;
 
 	/* A mix set from the console is a custom mix too. */
 	M_Jsp_RememberMix (mix);
 
 	items = JSP_ITEMS;
-	shown = (items < JSP_VISIBLE) ? items : JSP_VISIBLE;
+	shown = (items < jsp_visible) ? items : jsp_visible;
 	M_Jsp_EnsureVisible ();
 	{
 		int h = M_MouseToMenuItem(menu_mouse_y, 92, 8, shown);
@@ -6469,16 +6519,16 @@ static void M_Jsp_Draw (void)
 		if (i < jsp_top || i >= jsp_top + shown || M_Jsp_IsSkip (i))
 			continue;
 		y = 92 + 8*(i - jsp_top);
-		M_Print (76, y, M_Jsp_Label (i));
+		M_Print (x, y, M_Jsp_Label (i));
 		if (defined == 0)
-			M_Print (220, y, "--");
+			M_Print (value_x, y, "--");
 		/* "Raven 1.12a (Classic)" is 21 characters, past the 12 the
 		 * value column leaves, so the preset reads right after its
 		 * label and ends at x=300. */
 		else if (i == JSP_PRESET)
 			M_PrintWhite (132, y, jsp_preset_names[M_Jsp_PresetOf (mix)]);
 		else
-			M_DrawCheckbox (220, y, (mix >> (i - 1)) & 1);
+			M_DrawCheckbox (value_x, y, (mix >> (i - 1)) & 1);
 	}
 
 	/* Scroll arrows left of the cursor column and a proportional bar right
@@ -6487,15 +6537,18 @@ static void M_Jsp_Draw (void)
 	{
 		int	track_h = shown * 8;
 		int	thumb_h = (shown * track_h) / items;
-		int	thumb_y = 92 + (jsp_top * track_h) / items;
+		int	thumb_y;
 		int	j;
 
 		if (jsp_top > 0)
-			M_DrawCharacter (52, 92, 128);
+			M_DrawCharacter (x - 24, 92, 128);
 		if (jsp_top + shown < items)
-			M_DrawCharacter (52, 92 + 8*(shown - 1), 129);
+			M_DrawCharacter (x - 24, 92 + 8*(shown - 1), 129);
 		if (thumb_h < 8)
 			thumb_h = 8;
+		/* Even a one-cell thumb must reach, not overshoot, the last
+		 * cell when a long tooltip shortens a crowded list. */
+		thumb_y = 92 + jsp_top * (track_h - thumb_h) / (items - shown);
 		for (j = 0; j < track_h; j += 8)
 		{
 			if (92 + j >= thumb_y && 92 + j < thumb_y + thumb_h)
@@ -6516,7 +6569,7 @@ static void M_Jsp_Draw (void)
 
 	if (!M_Jsp_IsSkip(jsp_cursor))
 	{
-		M_DrawCharacter (64, 92 + (jsp_cursor - jsp_top)*8, 12+((int)(realtime*4)&1));
+		M_DrawCharacter (x - 12, 92 + (jsp_cursor - jsp_top)*8, 12+((int)(realtime*4)&1));
 		if (M_Jsp_RowDefined (jsp_cursor) == 0)
 			note = M_JSP_ABSENT_NOTE;
 		else if (jsp_cursor == JSP_PRESET)
@@ -6528,11 +6581,10 @@ static void M_Jsp_Draw (void)
 			note = M_Jsp_Note (jsp_cursor);
 	}
 
-	/* The Preset row's note takes two lines, so the search prompt sits
-	 * one lower than in the other submenus. */
-	M_DrawRowNote (92 + 8*(shown + 1), note);
+	if (note)
+		M_Jsp_DrawTooltip (92 + 8*(shown + 1), note);
 	M_DrawRowNote (92 + 8*(shown + 2), note2);
-	M_Filter_Draw (76, 92 + 8*(shown + 3));
+	M_Filter_Draw (x, 92 + 8*(JSP_VISIBLE + 3));
 }
 
 static void M_Jsp_Key (int k)

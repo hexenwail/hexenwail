@@ -34,12 +34,12 @@ cvar.c does and record what is drawn, and checks:
     client attached to a remote server it says the host's settings apply;
   * the cursor wraps over all rows and the search filter hides rows;
   * a progs' own jsp_* markers: each new one is registered once, archived,
-    default 0, in progs order; one that is already a cvar (built-in or
+    default on unless its leading literal return specifies off, in progs
+    order; one that is already a cvar (built-in or
     someone else's), a command or an alias is left alone; malformed names
     are not registered; loading the progs again registers nothing new;
-  * their rows: a label made from the name (prefix dropped, underscores as
-    spaces, words capitalised, cut to the field), the note "Defined by the
-    loaded game code" ("Defined by game code you ran" with no game to ask),
+  * v6 and v7 return operands, clipped labels and wrapped tooltips, and
+    readable fallback labels for empty, computed, named or invalid returns;
     toggling their own cvar, "--" once a progs without them is loaded, and
     the Preset row's Classic and Full setting the live ones but leaving
     stale ones (from another mod) alone, and reading past them;
@@ -48,8 +48,8 @@ cvar.c does and record what is drawn, and checks:
     put, the pointer maps to the window, and the filter scrolls to its row;
   * register_jsp_switch, which config.cfg uses, registers quietly, says why
     when it cannot, and PR_WriteJspSwitches writes a register line and the
-    value for each pool switch set non-zero or defined this session, nothing
-    for the others, and hides the pool from Cvar_WriteVariables until
+    value for each assigned switch (including a saved zero), nothing for
+    bare registrations, and hides the pool from Cvar_WriteVariables until
     PR_WriteJspSwitchesDone;
   * the cap: 32 switches in all, the built-ins included; the rest are not
     registered and the console says so once; Full and Classic still work
@@ -142,6 +142,9 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <string.h>
 typedef int qboolean;
+typedef unsigned char byte;
+#define COMPILE_TIME_ASSERT(name, x) typedef int dummy_ ## name[(x) ? 1 : -1]
+#include "pr_comp.h"
 #define true 1
 #define false 0
 #define __thisfunc__ __func__
@@ -168,6 +171,7 @@ static void M_Menu_Options_f (void) { m_state = m_options; }
 static int hover = -1, hover_items = -1;
 static int M_MouseToMenuItem (int y, int first, int h, int n) { (void)y; (void)first; (void)h; hover_items = n; return hover < n ? hover : -1; }
 static int q_isalnum (int c) { return isalnum (c); }
+static int q_isprint (int c) { return isprint (c); }
 static int q_toupper (int c) { return toupper (c); }
 static size_t q_strlcpy (char *dst, const char *src, size_t size)
 {
@@ -265,6 +269,13 @@ static cvar_t *Cvar_FindVar (const char *name)
 			return cvars[i];
 	return NULL;
 }
+static char *Z_Strdup (const char *s)
+{
+	char *copy = malloc (strlen (s) + 1);
+	assert (copy);
+	return strcpy (copy, s);
+}
+#define Z_Free free
 static void Cvar_RegisterVariable (cvar_t *v)
 {
 	if (Cvar_FindVar (v->name) || Cmd_Exists (v->name))
@@ -273,7 +284,7 @@ static void Cvar_RegisterVariable (cvar_t *v)
 		return;
 	}
 	assert (ncvars < 128);
-	v->default_string = v->string;
+	v->default_string = Z_Strdup (v->string);
 	v->value = (float)atof (v->string);
 	cvars[ncvars++] = v;
 }
@@ -296,9 +307,18 @@ static void Cvar_SetValue (const char *name, float v)
 	c->string = c->buf;
 }
 
-/* the loaded progs: its function names, for the scan */
-typedef struct { int s_name; } dfunction_t;
-typedef struct { int numfunctions; } dprograms_t;
+static void Cvar_SetQuick (cvar_t *v, const char *s) { Cvar_SetValue (v->name, (float)atof (s)); }
+
+/* Use the real progs formats and v6 conversion routines. */
+#define Hunk_AllocName(size, name) calloc (1, size)
+#define LittleShort(n) (n)
+#define LittleLong(n) (n)
+static int pr_globals[70004];
+#define G_INT(n) pr_globals[n]
+static char pr_strings[1024] = "\0I+\0IMMEDIATE\0named\0LCL+";
+static int pr_stringssize = sizeof (pr_strings);
+static dstatement_t statements[65], *pr_statements = statements;
+static ddef_t defs[64], *pr_globaldefs = defs;
 static dprograms_t progs_image, *progs = &progs_image;
 static dfunction_t pr_functions[64];
 static const char *pr_fnames[64];
@@ -360,7 +380,7 @@ static void draw (void)
 #define ROWY(i) (92 + 8*(i))
 #define SW(s) ((s) + 1)		/* switch s's row */
 #define SWITCH_Y(s) ROWY (SW (s) - jsp_top)
-#define SHOWN (JSP_ITEMS < JSP_VISIBLE ? JSP_ITEMS : JSP_VISIBLE)
+#define SHOWN (JSP_ITEMS < jsp_visible ? JSP_ITEMS : jsp_visible)
 #define STATUS (at (-1, ROWY (SHOWN)))
 #define NOTE (at (-1, ROWY (SHOWN + 1)))
 #define NOTE2 (at (-1, ROWY (SHOWN + 2)))
@@ -382,6 +402,7 @@ static void load_progs (const char **names, int n)
 	{
 		pr_fnames[i] = names[i];
 		pr_functions[i].s_name = i;
+		pr_functions[i].first_statement = i + 1;
 	}
 	progs->numfunctions = n;
 	PR_ScanJspSwitches ();
@@ -398,6 +419,118 @@ static void command (const char *a0, const char *a1)
 	cmd_argv[1] = a1;
 	cmd_argc = a1 ? 2 : 1;
 	PR_RegisterJspSwitch_f ();
+}
+
+static int test_literals (void)
+{
+	static const char *mod[] = { "jsp_jump", "jsp_sprint", "jsp_fromcfg", "jsp_baglist" };
+	int base = PR_JspSwitchCount (), i, n;
+	cvar_t *jump, *sprint;
+	char all[257];
+	/* v6: a global in the unsigned half of the operand range. */
+	dstatement_v6_t st[5] = { {0}, {OP_RETURN, (short)45000, 0, 0},
+		{OP_RETURN, 100, 0, 0}, {0}, {OP_RETURN, 100, 0, 0} };
+	ddef_v6_t def[] = { {ev_string, 45000, 1}, {ev_string, 100, 4} };
+
+	pr_statements = PR_ConvertV6Stmts (st, 5);
+	pr_globaldefs = PR_ConvertV6Defs (def, 2);
+	progs->numglobaldefs = 2;
+	pr_globals[45000] = 32;
+	pr_globals[100] = 128;
+	strcpy (pr_strings + 32, "Big Jump|Jump twice as high.|off");
+	strcpy (pr_strings + 128, "Quick Feet|Running\nspeed");
+	load_progs (mod, 4);
+	free (pr_statements);
+	free (pr_globaldefs);
+	pr_statements = statements;
+	pr_globaldefs = defs;
+	pr_strings[32] = pr_strings[128] = 0; /* the menu must own the text */
+	jump = must_find (mod[0]);
+	sprint = must_find (mod[1]);
+	if (jump->value || !streq (jump->default_string, "0")) FAIL ("|off not honoured");
+	if (sprint->value != 1 || !streq (sprint->default_string, "1")) FAIL ("missing default-on");
+	if (Cvar_VariableValue (mod[2]) || !streq (must_find (mod[2])->default_string, "1"))
+		FAIL ("config zero lost or reset value not updated");
+	if (!streq (must_find (mod[3])->default_string, "0")) FAIL ("overrode built-in default");
+	M_Menu_Jsp_f ();
+	jsp_cursor = SW (JSP_BUILTIN + base);
+	draw ();
+	if (!streq (NOTE, "Jump twice as high.") || check_at (cursor_y) != 0)
+		FAIL ("missing v6 tooltip or wrong checkbox");
+	M_Jsp_Key ('q');
+	draw ();
+	if (jsp_cursor != SW (JSP_BUILTIN + base + 1) || !streq (NOTE, "Running speed") ||
+	    !strstr (M_Jsp_Label (jsp_cursor), "Quick Feet")) FAIL ("search by marker label");
+	M_Jsp_Key (K_ESCAPE);
+	Cvar_SetValue (mod[0], 1);
+
+	/* v7: no truncation to 16 bits. The clipped portions of both fields
+	 * must be skipped to reach the final |off, not displayed or executed. */
+	progs->numglobaldefs = 1;
+	defs[0].type = ev_string;
+	defs[0].ofs = 70000;
+	defs[0].s_name = 1;
+	statements[1].op = OP_RETURN;
+	statements[1].a = 70000;
+	pr_globals[70000] = 32;
+	strcpy (pr_strings + 32, "ABCDEFGHIJKLMNOPQRSTUVWXYextra|");
+	memset (pr_strings + 63, 'a', 255);
+	strcpy (pr_strings + 318, "Zdiscarded|off");
+	load_progs (mod, 1);
+	if (jump->value != 1 || !streq (jump->default_string, "0")) FAIL ("reload lost saved on or missed off");
+	M_Menu_Jsp_f ();
+	jsp_cursor = 0;
+	M_Jsp_Key ('x');
+	M_Jsp_Key ('y');
+	draw ();
+	if (jsp_cursor != SW (JSP_BUILTIN + base) ||
+	    !streq (at (44, cursor_y), "ABCDEFGHIJKLMNOPQRSTUVWXY:") || check_at (cursor_y) != 1)
+		FAIL ("25-character v7 label or scrolling by filter");
+	for (i = 0, n = 0; i < nprinted; i++)
+	{
+		if (printed[i].y <= ROWY (SHOWN)) continue;
+		if (printed[i].y >= ROWY (JSP_VISIBLE + 3) || printed[i].x < 0 ||
+		    strlen (printed[i].text) > 38 || n + strlen (printed[i].text) > 256)
+			FAIL ("tooltip overlaps search or runs off canvas");
+		strcpy (all + n, printed[i].text);
+		n += (int)strlen (printed[i].text);
+	}
+	if (n != 256 || memcmp (all, pr_strings + 63, 256)) FAIL ("tooltip clipped or reordered");
+	M_Jsp_Key (K_ESCAPE);
+
+	strcpy (pr_strings + 32, "New Label||off");
+	load_progs (mod, 1);
+	M_Menu_Jsp_f ();
+	draw ();
+	if (!streq (NOTE, M_JSP_DYNAMIC_NOTE) || !streq (PR_JspSwitchText (base)->label, "New Label")
+	    || !streq (jump->default_string, "0")) FAIL ("empty tooltip or stale metadata");
+	/* Valid string bits do not make a named, stripped, numeric, or
+	 * computed return an immediate. A bad offset isn't a dynamic string. */
+	for (i = 0; i < 7; i++)
+	{
+		defs[0].s_name = i == 0 ? 14 : i == 1 ? 20 : i == 2 ? pr_stringssize : 1;
+		defs[0].type = i == 3 ? ev_float : ev_string;
+		pr_globals[70000] = i == 4 ? -1 : i == 5 ? pr_stringssize : 32;
+		statements[1].op = i == 6 ? OP_CALL0 : OP_RETURN;
+		statements[2].op = OP_RETURN;
+		statements[2].a = 70000;
+		load_progs (mod, 1);
+		draw ();
+		if (strncmp (M_Jsp_Label (jsp_cursor), "Jump ", 5) || !streq (NOTE, M_JSP_DYNAMIC_NOTE)
+		    || !streq (jump->default_string, "1")) FAIL ("non-literal case %d used as metadata", i);
+	}
+	statements[1].op = statements[2].op = OP_DONE;
+	progs->numglobaldefs = 0;
+	{
+		const char *extra[] = { "jsp_pending", "jsp_not_a_marker" };
+		command ("register_jsp_switch", extra[0]);
+		pr_functions[1].numparms = 1;
+		load_progs (extra, 2);
+		pr_functions[1].numparms = 0;
+		if (Cvar_VariableValue (extra[0]) != 1 || Cvar_FindVar (extra[1]))
+			FAIL ("bare registration masked default or parameterized function registered");
+	}
+	return 0;
 }
 
 int main (void)
@@ -658,7 +791,7 @@ int main (void)
 			"jsp_testswitch",		/* twice */
 		};
 		static const char *mine[] = { "jsp_testswitch", "jsp_fast_reload", "jsp_averyverylongname_x" };
-		static const char *labels[] = { "Testswitch    :", "Fast Reload   :", "Averyverylongn:" };
+		static const char *labels[] = { "Testswitch", "Fast Reload", "Averyverylongname X" };
 		const int nmod = (int)(sizeof (mod) / sizeof (mod[0]));
 		int before = ncvars, d, top;
 		cvar_t *v;
@@ -673,8 +806,8 @@ int main (void)
 		{
 			if (!streq (PR_JspSwitchName (i), mine[i])) FAIL ("switch %d is %s, not %s", i, PR_JspSwitchName (i), mine[i]);
 			v = Cvar_FindVar (mine[i]);
-			if (!v || !(v->flags & CVAR_ARCHIVE) || !streq (v->default_string, "0") || v->value != 0)
-				FAIL ("%s is not an archived cvar defaulting to 0", mine[i]);
+			if (!v || !(v->flags & CVAR_ARCHIVE) || !streq (v->default_string, "1") || v->value != 1)
+				FAIL ("%s is not an archived cvar defaulting on", mine[i]);
 			if (v->name == mine[i]) FAIL ("%s keeps the progs' string, which the next map frees", mine[i]);
 		}
 		if (PR_JspSwitchName (3) || PR_JspSwitchName (-1)) FAIL ("a name past the pool");
@@ -702,7 +835,7 @@ int main (void)
 			for (j = 0; j < nprinted; j++)
 				if (strstr (printed[j].text, M_Jsp_Label (i)))
 					FAIL ("row %d drawn while scrolled out", i);
-		if (char_at (52, ROWY (0)) != -1 || char_at (52, ROWY (JSP_VISIBLE - 1)) != 129) FAIL ("scroll arrows at the top");
+		if (char_at (20, ROWY (0)) != -1 || char_at (20, ROWY (JSP_VISIBLE - 1)) != 129) FAIL ("scroll arrows at the top");
 		if (chars_in_column (308) != JSP_VISIBLE) FAIL ("scrollbar is %d cells", chars_in_column (308));
 		/* the footer stays under the window */
 		if (!streq (NOTE, jsp_preset_notes[JSP_CLASSIC]) || !streq (NOTE2, M_JSP_PRESET_NOTE2)) FAIL ("footer moved with extra rows");
@@ -716,8 +849,12 @@ int main (void)
 			if (row < top || row >= top + JSP_VISIBLE) FAIL ("row %d scrolled out of the window at %d", row, top);
 			draw ();
 			if (jsp_top != top) FAIL ("the draw moved the window");
-			if (!streq (at (76, ROWY (row - top)), labels[s])) FAIL ("row %d label \"%s\", not \"%s\"", row, at (76, ROWY (row - top)), labels[s]);
-			if (!streq (M_Jsp_Label (row), labels[s]) || (int)strlen (labels[s]) != LABEL_COLS) FAIL ("label width");
+			{
+				char label[27];
+				snprintf (label, sizeof (label), "%-25s:", labels[s]);
+				if (!streq (at (44, ROWY (row - top)), label)) FAIL ("row %d label not \"%s\"", row, label);
+				if (!streq (M_Jsp_Label (row), label)) FAIL ("label width");
+			}
 			if (cursor_y != ROWY (row - top)) FAIL ("cursor not on row %d in the window", row);
 			if (check_at (ROWY (row - top)) != 0) FAIL ("row %d has no checkbox", row);
 			if (!streq (NOTE, M_JSP_DYNAMIC_NOTE) || NOTE2) FAIL ("row %d note \"%s\"", row, NOTE ? NOTE : "(none)");
@@ -736,9 +873,9 @@ int main (void)
 		M_Jsp_Key (K_DOWNARROW);
 		draw ();
 		if (jsp_top != JSP_ITEMS - JSP_VISIBLE) FAIL ("window at %d with the cursor on the last row", jsp_top);
-		if (char_at (52, ROWY (0)) != 128 || char_at (52, ROWY (JSP_VISIBLE - 1)) != -1) FAIL ("scroll arrows at the bottom");
+		if (char_at (20, ROWY (0)) != 128 || char_at (20, ROWY (JSP_VISIBLE - 1)) != -1) FAIL ("scroll arrows at the bottom");
 		if (char_at (308, ROWY (JSP_VISIBLE - 1)) != 11 || char_at (308, ROWY (0)) != '-') FAIL ("scrollbar thumb not at the bottom");
-		if (at (76, ROWY (0)) && streq (at (76, ROWY (0)), M_JSP_PRESET_LABEL)) FAIL ("Preset drawn while scrolled out");
+		if (streq (at (44, ROWY (0)), M_JSP_PRESET_LABEL)) FAIL ("Preset drawn while scrolled out");
 		/* wrap: down from the last row goes to the top of the list */
 		M_Jsp_Key (K_DOWNARROW);
 		if (jsp_cursor != 0 || jsp_top != 0) FAIL ("wrap to the top leaves the window at %d", jsp_top);
@@ -761,7 +898,7 @@ int main (void)
 		if (jsp_cursor < jsp_top || jsp_cursor >= jsp_top + JSP_VISIBLE) FAIL ("the filter left its row out of the window");
 		draw ();
 		if (jsp_cursor != SW (JSP_BUILTIN + 1)) FAIL ("filter \"relo\" leaves the cursor on %d", jsp_cursor);
-		if (!streq (at (76, ROWY (jsp_cursor - jsp_top)), labels[1])) FAIL ("the filter's row is not in the window");
+		if (!streq (at (44, ROWY (jsp_cursor - jsp_top)), M_Jsp_Label (jsp_cursor))) FAIL ("the filter's row is not in the window");
 		M_Jsp_Key (K_ESCAPE);
 
 		/* the Preset covers them */
@@ -804,7 +941,7 @@ int main (void)
 			M_Jsp_Key (K_ENTER);
 			if (Cvar_VariableValue (mine[s]) || sounds) FAIL ("%s toggles without its marker", mine[s]);
 			draw ();
-			if (!streq (at (220, ROWY (row - jsp_top)), "--") || check_at (ROWY (row - jsp_top)) != -1) FAIL ("%s does not read --", mine[s]);
+			if (!streq (at (260, ROWY (row - jsp_top)), "--") || check_at (ROWY (row - jsp_top)) != -1) FAIL ("%s does not read --", mine[s]);
 			if (!streq (NOTE, M_JSP_ABSENT_NOTE)) FAIL ("%s absent: note \"%s\"", mine[s], NOTE ? NOTE : "(none)");
 		}
 		d = M_Jsp_RowDefined (JSP_PRESET);
@@ -841,20 +978,24 @@ int main (void)
 		if (con_lines != 1 || !strstr (conbuf, "foo") || Cvar_FindVar ("foo")) FAIL ("a bad name is not refused aloud");
 		command ("register_jsp_switch", NULL);
 		if (con_lines != 2 || !strstr (conbuf, "usage")) FAIL ("no usage line");
-		/* config.cfg: the mod's three, defined this session, are written at
-		 * 0; jsp_fromcfg, defined by nothing this session, only once set */
-		for (i = 0; i < 2; i++)
+		/* A bare registration disappears, but an explicit off survives
+		 * even before loading any progs that defines that switch. */
+		for (i = -1; i < 2; i++)
 		{
-			static const char *want[2] = {
+			static const char *want[3] = {
 				"register_jsp_switch jsp_testswitch\njsp_testswitch \"0\"\n"
 				"register_jsp_switch jsp_fast_reload\njsp_fast_reload \"0\"\n"
 				"register_jsp_switch jsp_averyverylongname_x\njsp_averyverylongname_x \"0\"\n",
 				"register_jsp_switch jsp_testswitch\njsp_testswitch \"0\"\n"
 				"register_jsp_switch jsp_fast_reload\njsp_fast_reload \"0\"\n"
 				"register_jsp_switch jsp_averyverylongname_x\njsp_averyverylongname_x \"0\"\n"
+				"register_jsp_switch jsp_fromcfg\njsp_fromcfg \"0\"\n",
+				"register_jsp_switch jsp_testswitch\njsp_testswitch \"0\"\n"
+				"register_jsp_switch jsp_fast_reload\njsp_fast_reload \"0\"\n"
+				"register_jsp_switch jsp_averyverylongname_x\njsp_averyverylongname_x \"0\"\n"
 				"register_jsp_switch jsp_fromcfg\njsp_fromcfg \"1\"\n",
 			};
-			Cvar_SetValue ("jsp_fromcfg", (float)i);
+			if (i >= 0) Cvar_SetValue ("jsp_fromcfg", (float)i);
 			f = tmpfile ();
 			if (!f) FAIL ("tmpfile");
 			PR_WriteJspSwitches (f);
@@ -867,9 +1008,10 @@ int main (void)
 			rewind (f);
 			buf[fread (buf, 1, sizeof (buf) - 1, f)] = 0;
 			fclose (f);
-			if (strcmp (buf, want[i])) FAIL ("config lines with jsp_fromcfg %d:\n%s", i, buf);
+			if (strcmp (buf, want[i + 1])) FAIL ("config lines with jsp_fromcfg %d:\n%s", i, buf);
 		}
 		Cvar_SetValue ("jsp_fromcfg", 0);
+		if (test_literals ()) return 1;
 
 		/* the cap: 32 in all, built-ins included */
 		{
@@ -892,9 +1034,29 @@ int main (void)
 			command ("register_jsp_switch", "jsp_more");
 			if (con_lines != 2 || Cvar_FindVar ("jsp_more")) FAIL ("register_jsp_switch past the cap");
 			if (JSP_SWITCHES != 32 || JSP_ITEMS != 33) FAIL ("%d switches in the menu", JSP_SWITCHES);
+			/* At the cap a seven-line note leaves less than one cell
+			 * for the proportional thumb. It must still show at bottom. */
+			progs->numglobaldefs = 1;
+			defs[0].type = ev_string;
+			defs[0].ofs = 100;
+			defs[0].s_name = 1;
+			statements[room].op = OP_RETURN;
+			statements[room].a = 100;
+			pr_globals[100] = 32;
+			strcpy (pr_strings + 32, "Last|");
+			memset (pr_strings + 37, 'b', 256);
+			pr_strings[293] = 0;
+			load_progs (many, 40);
+			M_Menu_Jsp_f ();
+			jsp_cursor = 0;
+			M_Jsp_Key (K_UPARROW);
+			draw ();
+			if (!NOTE || *NOTE != 'b' || cursor_y != ROWY (SHOWN - 1) ||
+			    char_at (308, cursor_y) != 11) FAIL ("last tooltip, cursor or scrollbar at cap");
 		}
 		/* all 32 bits in use */
 		game_running = 0;
+		M_Menu_Jsp_f ();
 		jsp_cursor = 0;
 		set_mix (1);
 		M_Jsp_Key (K_LEFTARROW);	/* Custom -> Full */
@@ -908,7 +1070,7 @@ int main (void)
 		M_Jsp_Key (K_UPARROW);
 		draw ();
 		if (jsp_cursor != 32 || jsp_top != 33 - JSP_VISIBLE || cursor_y != ROWY (JSP_VISIBLE - 1)) FAIL ("the 33rd row is not drawn last");
-		if (!streq (at (76, ROWY (JSP_VISIBLE - 1)), M_Jsp_Label (32))) FAIL ("the 33rd row's label");
+		if (!streq (at (44, ROWY (JSP_VISIBLE - 1)), M_Jsp_Label (32))) FAIL ("the 33rd row's label");
 	}
 
 	puts ("ok");
@@ -928,10 +1090,10 @@ static void M_Print (int x, int y, const char *s)
 	printed[nprinted].x = x; printed[nprinted].y = y; strcpy (printed[nprinted].text, s); nprinted++;
 }
 static void M_PrintWhite (int x, int y, const char *s) { M_Print (x, y, s); }
-static void M_DrawCheckbox (int x, int y, int on) { assert (x == 220); checkbox_y[ncheck] = y; checkbox_on[ncheck] = on; ncheck++; }
+static void M_DrawCheckbox (int x, int y, int on) { assert (x == (PR_JspSwitchCount () ? 260 : 220)); checkbox_y[ncheck] = y; checkbox_on[ncheck] = on; ncheck++; }
 static void M_DrawCharacter (int x, int y, int c)
 {
-	if (x == 64)
+	if (x == (PR_JspSwitchCount () ? 32 : 64))
 		cursor_y = y;
 	assert (nchars < 64);
 	chars[nchars].x = x; chars[nchars].y = y; chars[nchars].c = c; nchars++;
@@ -953,7 +1115,9 @@ def harness_source(s):
     if not regs:
         raise ValueError("no pr_jsp_switches")
     src += block(pr, "static cvar_t\tpr_jsp_switches[] = {", "};")
-    src += re.search(r"#define\tPR_JSP_MAX\t\d+\n", s["progs_h"]).group(0)
+    src += block(s["progs_h"], "#define\tPR_JSP_MAX", "} pr_jsp_text_t;")
+    for f in ("ED_GlobalAtOfs", "PR_ConvertV6Defs", "PR_ConvertV6Stmts", "PR_JspMarker"):
+        src += function_body(pr, f)
     src += block(pr, "#define\tPR_JSP_BUILTIN", "\treturn pr_jsp_pool_names[i];\n}")
     src += DRAW_STUBS
     src += block(menu, "enum\n{\n\tGAME_FOV = 0,", "};")
@@ -970,7 +1134,7 @@ def harness_source(s):
     for f in ("M_Jsp_Switches", "M_Jsp_All", "M_Jsp_Cvar", "M_Jsp_DynamicLabel", "M_Jsp_Mix",
               "M_Jsp_RowDefined", "M_Jsp_PresetMask", "M_Jsp_PresetOf", "M_Jsp_RememberMix",
               "M_Jsp_SetMix",
-              "M_Jsp_Label", "M_Jsp_Note", "M_Jsp_IsSkip", "M_Jsp_EnsureVisible", "M_Menu_Jsp_f",
+              "M_Jsp_Label", "M_Jsp_Note", "M_Jsp_DrawTooltip", "M_Jsp_IsSkip", "M_Jsp_EnsureVisible", "M_Menu_Jsp_f",
               "M_Jsp_RotatePreset", "M_Jsp_Toggle", "M_Jsp_Draw", "M_Jsp_Key"):
         src += function_body(menu, f)
     return src + HARNESS
@@ -984,7 +1148,7 @@ def run_harness(cc, s, td):
     c, exe = Path(td) / "t.c", Path(td) / "t"
     c.write_text(src)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-missing-field-initializers",
-                        "-o", str(exe), str(c)], capture_output=True, text=True)
+                        "-I", str(ROOT / "common"), "-o", str(exe), str(c)], capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
     r = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -1101,8 +1265,8 @@ MUTANTS = [
     ("absent rows toggle", "menu",
      "\tif (M_Jsp_RowDefined (jsp_cursor) == 0)\n\t\treturn;\n", ""),
     ("absent rows draw a checkbox", "menu",
-     '\t\tif (defined == 0)\n\t\t\tM_Print (220, y, "--");\n',
-     '\t\tif (defined == 0)\n\t\t\tM_DrawCheckbox (220, y, 0);\n'),
+     '\t\tif (defined == 0)\n\t\t\tM_Print (value_x, y, "--");\n',
+     '\t\tif (defined == 0)\n\t\t\tM_DrawCheckbox (value_x, y, 0);\n'),
     ("Preset live with no marker", "menu",
      "\t\tif (d != 0)\n\t\t\treturn d;\n\t}\n\treturn 0;", "\t\tif (d != 0)\n\t\t\treturn d;\n\t}\n\treturn 1;"),
     ("no none-status", "menu", "\telse if (have == 0)\n\t\tstatus = M_JSP_NONE_STATUS;\n", ""),
@@ -1114,8 +1278,8 @@ MUTANTS = [
     ("toggle writes the wrong value", "menu",
      "Cvar_SetValue (cvar, !Cvar_VariableValue (cvar));", "Cvar_SetValue (cvar, 1);"),
     ("an absent row shows its value when on", "menu",
-     '\t\tif (defined == 0)\n\t\t\tM_Print (220, y, "--");\n',
-     '\t\tif (defined == 0 && (i == JSP_PRESET || !((mix >> (i - 1)) & 1)))\n\t\t\tM_Print (220, y, "--");\n'),
+     '\t\tif (defined == 0)\n\t\t\tM_Print (value_x, y, "--");\n',
+     '\t\tif (defined == 0 && (i == JSP_PRESET || !((mix >> (i - 1)) & 1)))\n\t\t\tM_Print (value_x, y, "--");\n'),
     ("the level-up note names the protocol", "menu",
      '"One message with level, health, mana"', '"One level-up message, on protocol 2026"'),
     ("note too long", "menu", '"Aim at a backpack to list its contents"',
@@ -1140,7 +1304,7 @@ MUTANTS = [
      "\t\tif (!q_isalnum (name[i]) && name[i] != '_')", "\t\tif (!name[i])"),
     ("names up to the buffer", "pr", "len >= PR_JSP_NAMELEN)", "len > PR_JSP_NAMELEN)"),
     ("the pool's cvars not archived", "pr", "\tvar->flags = CVAR_ARCHIVE;\n", "\tvar->flags = 0;\n"),
-    ("the pool's cvars default on", "pr", '\tvar->string = "0";\n', '\tvar->string = "1";\n'),
+    ("ignores off", "pr", 'return !strcmp (s, "off") ? "0" : "1";', 'return "1";'),
     ("the pool keeps the progs' string", "pr",
      "\tvar->name = pr_jsp_pool_names[pr_jsp_pool_count];\n", "\tvar->name = name;\n"),
     ("the cap leaves out the built-ins", "pr",
@@ -1148,8 +1312,8 @@ MUTANTS = [
     ("the cap message every map", "pr", "\tif (full && !pr_jsp_capped)\n", "\tif (full)\n"),
     ("the cap goes unsaid", "pr", "\tif (full && !pr_jsp_capped)\n", "\tif (0)\n"),
     ("the scan stops at the first marker", "pr",
-     "\t\tswitch (PR_AddJspSwitch (name))",
-     "\t\tif (pr_jsp_pool_count)\n\t\t\tbreak;\n\t\tswitch (PR_AddJspSwitch (name))"),
+     "\t\tswitch (PR_AddJspSwitch (name, &pr_functions[i]))",
+     "\t\tif (pr_jsp_pool_count)\n\t\t\tbreak;\n\t\tswitch (PR_AddJspSwitch (name, &pr_functions[i]))"),
     ("the scan is not run", "pr", "#if !defined(H2W)\n\tPR_ScanJspSwitches ();\n#endif\n", ""),
     ("the config command is not added", "pr", "\tCmd_AddCommand (PR_JSP_REGISTER_CMD, PR_RegisterJspSwitch_f);\n", ""),
     ("register_jsp_switch talks on a registered name", "pr",
@@ -1163,11 +1327,11 @@ MUTANTS = [
     ("the config gets no values", "pr",
      "\t\t\tfprintf (f, \"%s \\\"%s\\\"\\n\", var->name, var->string);\n", ""),
     ("the config writes every pool switch", "pr",
-     "\t\tif (var->value != 0 || pr_jsp_pool_seen[i])\n", "\t\tif (1)\n"),
+     "\t\tif (*var->string)\n", "\t\tif (1)\n"),
     ("the config keeps only non-zero switches", "pr",
-     "\t\tif (var->value != 0 || pr_jsp_pool_seen[i])\n", "\t\tif (var->value != 0)\n"),
-    ("switches defined this session not marked", "pr",
-     "\t\t\tif ((n = PR_JspPoolIndex (name)) >= 0)\n\t\t\t\tpr_jsp_pool_seen[n] = true;\n", ""),
+     "\t\tif (*var->string)\n", "\t\tif (var->value != 0)\n"),
+    ("mod overrides saved zero", "pr",
+     "\t\t\tif (!*var->string)\n", "\t\t\tif (!var->value)\n"),
     ("the pool not hidden from Cvar_WriteVariables", "pr",
      "\t\tvar->flags &= ~CVAR_ARCHIVE;\n", ""),
     ("the pool not archived again", "pr",
@@ -1201,22 +1365,22 @@ MUTANTS = [
     ("Full with 32 switches shifts by 32", "menu",
      "\treturn (n >= (int)sizeof(unsigned) * 8) ? ~0u : (1u << n) - 1;", "\treturn (1u << n) - 1;"),
     ("labels not capitalised", "menu",
-     "\t\tout[n++] = word ? (char) q_toupper (*in) : *in;", "\t\tout[n++] = *in;"),
+     "\t\t\tout[n++] = word ? (char) q_toupper (*in) : *in;", "\t\t\tout[n++] = *in;"),
     ("label underscores kept", "menu",
-     "\t\tif (*in == '_')\n\t\t{\n\t\t\tout[n++] = ' ';", "\t\tif (*in == '_')\n\t\t{\n\t\t\tout[n++] = '_';"),
-    ("labels keep the prefix", "menu", "\tconst char\t*in = M_Jsp_Cvar (s) + 4;", "\tconst char\t*in = M_Jsp_Cvar (s);"),
+     "\t\t\tif (*in == '_')\n\t\t\t{\n\t\t\t\tout[n++] = ' ';", "\t\t\tif (*in == '_')\n\t\t\t{\n\t\t\t\tout[n++] = '_';"),
+    ("labels keep the prefix", "menu", "\t\tin = M_Jsp_Cvar (s) + 4;", "\t\tin = M_Jsp_Cvar (s);"),
     ("labels not padded", "menu", "\twhile (n < JSP_LABEL_COLS)\n\t\tout[n++] = ' ';\n", ""),
     ("the mod's rows get the absent note", "menu", "\treturn M_JSP_DYNAMIC_NOTE;", "\treturn M_JSP_ABSENT_NOTE;"),
     ("no scrolling", "menu",
-     "\telse if (jsp_cursor >= jsp_top + JSP_VISIBLE)\n\t\tjsp_top = jsp_cursor - JSP_VISIBLE + 1;\n", ""),
+     "\telse if (jsp_cursor >= jsp_top + jsp_visible)\n\t\tjsp_top = jsp_cursor - jsp_visible + 1;\n", ""),
     ("rows drawn at their list position", "menu", "\t\ty = 92 + 8*(i - jsp_top);", "\t\ty = 92 + 8*i;"),
     ("cursor drawn at its list position", "menu",
-     "M_DrawCharacter (64, 92 + (jsp_cursor - jsp_top)*8,", "M_DrawCharacter (64, 92 + jsp_cursor*8,"),
+     "M_DrawCharacter (x - 12, 92 + (jsp_cursor - jsp_top)*8,", "M_DrawCharacter (x - 12, 92 + jsp_cursor*8,"),
     ("the pointer ignores the scroll", "menu",
      "\t\tif (h >= 0 && !M_Jsp_IsSkip(jsp_top + h))\n\t\t\tjsp_cursor = jsp_top + h;",
      "\t\tif (h >= 0 && !M_Jsp_IsSkip(h))\n\t\t\tjsp_cursor = h;"),
-    ("the footer follows the list", "menu", "\tM_DrawRowNote (92 + 8*(shown + 1), note);", "\tM_DrawRowNote (92 + 8*(items + 1), note);"),
-    ("no scroll arrows", "menu", "\t\tif (jsp_top > 0)\n\t\t\tM_DrawCharacter (52, 92, 128);\n", ""),
+    ("the footer follows the list", "menu", "M_Jsp_DrawTooltip (92 + 8*(shown + 1), note);", "M_Jsp_DrawTooltip (92 + 8*(items + 1), note);"),
+    ("no scroll arrows", "menu", "\t\tif (jsp_top > 0)\n\t\t\tM_DrawCharacter (x - 24, 92, 128);\n", ""),
     ("the filter does not scroll", "menu",
      "\t\t\t}\n\t\t\tM_Jsp_EnsureVisible ();\n\t\t\treturn;", "\t\t\t}\n\t\t\treturn;"),
     ("the window does not follow the keys", "menu",
@@ -1259,7 +1423,8 @@ def main():
     print("PASS the jsHexen2 Progs submenu: a derived Preset row, one live row per registered "
           "jsp_* switch, the maintainer's defaults, the loaded progs' markers, reached from Game "
           "(#731), and the switches the game code defines, registered from a capped pool, listed "
-          "after the built-ins and scrolled (#754); %d mutants caught, %d controls pass"
+          "after the built-ins and scrolled (#754), v6/v7 mod labels, tooltips and saved "
+          "choices (#868); %d mutants caught, %d controls pass"
           % (len(MUTANTS), len(CONTROLS)))
 
 
