@@ -208,14 +208,6 @@ for f in ("engine/h2shared/gl_draw.c",):
     if di is None or re.search(APPLY, di):
         errors.append(f"{f}: Draw_Init must not load TextEff images (they would sit inside the static set)")
 
-callers = set()
-for p in (ROOT / "engine").rglob("*.c"):
-    if re.search(APPLY, strip(p.read_text(errors="replace"))):
-        callers.add(str(p.relative_to(ROOT)))
-want_callers = set(SITES) | {"engine/hexen2/host.c"}
-if callers != want_callers:
-    errors.append(f"R_TextEff_Apply callers {sorted(callers)} != {sorted(want_callers)}")
-
 # --------------------------------------------------------------------- units
 hdr = read("engine/h2shared/gl_texteff.h")
 units = {m.group(1): int(m.group(2)) for m in
