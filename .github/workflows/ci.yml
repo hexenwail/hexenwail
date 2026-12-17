@@ -361,6 +361,9 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: List and extract PAK members and diagnose incomplete archives
+        run: python3 tools/test_pak_tools.py "$utils/bin/paklist" "$utils/bin/pakx"
+
       # hcc and dhcc must not end the globals block before the engine stops
       # reading it, or a small csprogs.dat that ends on a returned value or a
       # builtin is refused by PR_ValidateBytecode (#120).  Here rather than in
