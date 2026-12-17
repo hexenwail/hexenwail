@@ -1000,8 +1000,10 @@ static int LoadGamestate (const char *level, const char *startspot, int ClientsM
 			sv.lightstyles[i] = (const char *)Hunk_Strdup (str, "lightstyles");
 		}
 		SV_LoadEffects (f);
-		SV_LoadInventory(f);
 	}
+	/* Both level saves and clients.gip put inventory pages before the
+	 * first edict, even when the page count is zero. */
+	SV_LoadInventory(f);
 
 // load the edicts out of the savegame file
 	while (!feof(f))
