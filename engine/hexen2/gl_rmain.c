@@ -204,6 +204,8 @@ cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
 cvar_t	r_brush_alpha = {"r_brush_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	r_model_alpha = {"r_model_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	r_fx_alpha = {"r_fx_alpha", "-1", CVAR_ARCHIVE};
+cvar_t	gl_spritealpha = {"gl_spritealpha", "-1", CVAR_ARCHIVE};
+cvar_t	r_force_liquid_transparency = {"r_force_liquid_transparency", "0", CVAR_ARCHIVE};
 /* Lightmapped liquid surfaces.  Ironwail default and value set (CVAR_NONE, 1
  * = on).  A map only has lit water if it was compiled with it, so on a vanilla
  * Hexen II map this switch reaches nothing: Mod_SetDrawingFlags leaves every
@@ -1192,6 +1194,28 @@ static mspriteframe_t *R_SpriteAxes (entity_t *e, spritedesc_t *desc)
 	return frame;
 }
 
+/* jsHexen2 blends even unflagged sprites, using the indexed texture's
+ * alpha (normally GL_REPLACE, not another multiplication by r_fx_alpha).
+ * Apply the byte at draw time instead: tex.a still masks both hole indices,
+ * and a slider change needs neither a reload nor a second texture. */
+static float R_SpriteAlpha (const entity_t *e, const mspriteframe_t *frame)
+{
+	qboolean translucent = (e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT);
+
+	if (e->alpha != ENTALPHA_DEFAULT)
+		return ENTALPHA_DECODE(e->alpha);
+	if (translucent && r_fx_alpha.value >= 0)
+		return R_TranslucentAlpha(r_fx_alpha.value);
+	if (frame->indexed && gl_spritealpha.value >= 0)
+	{
+		/* jsHexen2's separate transparent-frame uploader uses a fixed byte. */
+		if (e->model->flags & EF_TRANSPARENT)
+			return 127.0f / 255.0f;
+		return gl_spritealpha.value >= 255 ? 1.0f : (int)gl_spritealpha.value / 255.0f;
+	}
+	return translucent ? R_TranslucentAlpha(r_fx_alpha.value) : 1.0f;
+}
+
 static void R_DrawSpriteModel (entity_t *e)
 {
 	vec3_t		point;
@@ -1199,17 +1223,13 @@ static void R_DrawSpriteModel (entity_t *e)
 	spritedesc_t	r_spritedesc;
 	float		soft_inv = 0.0f, soft_za = 0.0f, soft_zb = 0.0f;
 	qboolean	soft_active;
-	float		sprite_alpha = 1.0f;
-
-	if (e->alpha != ENTALPHA_DEFAULT)
-		sprite_alpha = ENTALPHA_DECODE(e->alpha);
-	else if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))
-		sprite_alpha = R_TranslucentAlpha(r_fx_alpha.value);
-	if (sprite_alpha <= 0.0f)
-		return;
+	float		sprite_alpha;
 
 	frame = R_SpriteAxes (e, &r_spritedesc);
 	if (!frame)
+		return;
+	sprite_alpha = R_SpriteAlpha (e, frame);
+	if (sprite_alpha <= 0.0f)
 		return;
 
 	soft_active = R_SoftParticleParams (&soft_inv, &soft_za, &soft_zb);
@@ -1223,11 +1243,9 @@ static void R_DrawSpriteModel (entity_t *e)
 	 * A soft-particle sprite also needs blend on even when it is nominally
 	 * opaque: the fade lands in fragColor.a, and with blending off that
 	 * alpha reaches the framebuffer without ever modulating anything.
-	 * Harmless for a sprite that isn't near geometry — .spr texels are
-	 * fully opaque or fully cut out, so the fade is the only thing that can
-	 * put an intermediate alpha there.  uhexen2-mf9u. */
+	 * uhexen2-mf9u. */
 	if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT) ||
-	    (e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha)) || soft_active)
+	    sprite_alpha < 1.0f || soft_active || (frame->indexed && gl_spritealpha.value >= 0))
 	{
 		R_SetBlend (true);
 		if (!OIT_InPass())
@@ -1258,6 +1276,8 @@ static void R_DrawSpriteModel (entity_t *e)
 		 * draw leaks through to this immediate-mode batch and turns
 		 * translucent sprites (tele shimmer, smoke, splash) opaque. */
 		GL_SetForceOpaqueAlpha (0.0f);
+		if (frame->indexed && gl_spritealpha.value >= 0)
+			GL_SetAlphaThreshold (0.01f * sprite_alpha);
 	}
 
 	GL_ImmTexCoord2f (0, 1);

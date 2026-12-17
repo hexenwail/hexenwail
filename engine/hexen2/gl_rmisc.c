@@ -420,6 +420,8 @@ R_Init
 */
 void R_Init (void)
 {
+	static cvar_t alias_force_liquid = {"gl_force_liguid_transparency", "0", CVAR_NONE};
+
 	Cmd_AddCommand ("timerefresh", R_TimeRefresh_f);
 	Cmd_AddCommand ("envmap", R_Envmap_f);
 	Cmd_AddCommand ("pointfile", R_ReadPointFile_f);
@@ -439,6 +441,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_brush_alpha);
 	Cvar_RegisterVariable (&r_model_alpha);
 	Cvar_RegisterVariable (&r_fx_alpha);
+	Cvar_RegisterVariable (&gl_spritealpha);
+	Cvar_RegisterVariable (&r_force_liquid_transparency);
+	Cvar_RegisterAlias (&alias_force_liquid, &r_force_liquid_transparency);
 	Cvar_RegisterVariable (&r_mirroralpha);
 	Cvar_RegisterVariable (&r_wateralpha);
 	Cvar_SetCallback (&r_wateralpha, Mod_WaterAlphaChanged);

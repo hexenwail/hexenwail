@@ -18,6 +18,9 @@ has:
   * The 8bpp renderer keeps its own fixed palette translucency: it consumes
     only the visible/translucent bits, so its DRF_TRANSLUCENT brushes stay
     translucent at any r_wateralpha, as vanilla's software path did.
+  * Opt-in indexed sprite alpha coexists with explicit/class opacity.
+    Where a world texture spans pools with different visibility, only
+    the vised faces enter the sorted or OIT translucent passes (#941).
 """
 from pathlib import Path
 import os
@@ -35,6 +38,11 @@ PRELUDE = r'''
 #include <strings.h>
 #include "brush_render_state.h"
 #include "bspfile.h"
+#define ASM_LINKAGE_BEGIN
+#define ASM_LINKAGE_END
+#include "mathlib.h"
+#include <stdlib.h>
+#define EF_TRANSPARENT (1 << 12)
 #define DRF_TRANSLUCENT 128
 /* engine/h2shared/gl_model.h — bspfile.h does not carry the render flags. */
 #define SURF_DRAWTURB 0x10
@@ -42,12 +50,73 @@ PRELUDE = r'''
 #define ENTALPHA_DEFAULT 0
 #define ENTALPHA_DECODE(a) (((a)==ENTALPHA_DEFAULT)?1.0f:((float)(a)-1)/254.0f)
 #define q_strncasecmp strncasecmp
-typedef struct { float value; } cvar_t;
+typedef struct { float value; int integer; } cvar_t;
 static cvar_t r_wateralpha, r_lavaalpha, r_slimealpha, r_telealpha, r_turbalpha;
-typedef struct { char name[16]; int content_class; qboolean translucent_turb; } texture_t;
-typedef struct { int drawflags; uint8_t alpha; } entity_t;
+static cvar_t r_fx_alpha, gl_spritealpha, r_brush_alpha, r_force_liquid_transparency;
+typedef struct msurface_s msurface_t;
+typedef struct {
+    char name[16]; int content_class; qboolean translucent_turb;
+    msurface_t *texturechain; unsigned gl_texturenum;
+} texture_t;
+typedef struct { int flags; } model_t;
+typedef struct { int drawflags; uint8_t alpha; model_t *model; } entity_t;
+typedef struct { qboolean indexed; } mspriteframe_t;
 typedef struct { texture_t *texture; } mtexinfo_t;
-typedef struct { int flags; mtexinfo_t *texinfo; } msurface_t;
+typedef struct { vec3_t normal; float dist; } mplane_t;
+typedef struct glpoly_s { struct glpoly_s *next; int numverts; vec3_t verts[3]; } glpoly_t;
+struct msurface_s {
+    int flags; mtexinfo_t *texinfo; msurface_t *texturechain;
+    mplane_t *plane; glpoly_t *polys; int liquid_visframe;
+};
+
+/* Two pools under one room. Use the real point lookup and PVS decoder,
+ * with one bit for the room and one per pool. */
+typedef struct node_s {
+    int contents, visframe;
+    struct node_s *parent, *children[2];
+    mplane_t *plane;
+    byte *compressed_vis;
+} mnode_t, mleaf_t;
+typedef struct {
+    mnode_t *nodes; const char *name;
+    int numleafs; mleaf_t *leafs;
+    int numtextures; texture_t **textures; int haslitwater;
+} qmodel_t;
+static struct { qmodel_t *worldmodel; } cl;
+static mleaf_t *r_viewleaf, *r_oldviewleaf;
+static int r_visframecount, mirror;
+static cvar_t r_novis, r_litwater;
+static byte mod_novis[(MAX_MAP_LEAFS+7)/8];
+#define Sys_Error(...) abort()
+
+/* Record the world pass at its geometry submission boundary. */
+#define WATER_PHASE_ALL 0
+#define WATER_PHASE_OPAQUE 1
+#define WATER_PHASE_TRANSLUCENT 2
+static int oit, keep, blend, depth, emitted, forced;
+static float alpha;
+static msurface_t *last;
+#define OIT_InPass() oit
+#define OIT_KeepChains() keep
+#define R_SetBlend(v) (blend = (v))
+#define R_SetDepthMask(v) (depth = (v))
+#define R_SetBlendFunc(s,d) assert(!oit)
+#define GL_SetForceOpaqueAlpha(a) (forced = (a))
+#define GL_ImmColor4f(r,g,b,a) (alpha = (a))
+#define R_BindTextureSlot(slot,t) assert((slot) == 0 && (t) == 5)
+#define GL_LoadMatrixf(m) ((void)0)
+#define GL_SetAlphaThreshold(a) ((void)0)
+#define R_LitWaterSurface(s) false
+#define R_LightmapRebuildIfDirty(s) abort()
+#define R_UpdateLightmaps(v) abort()
+static float drawn;
+static void EmitWaterPolys(msurface_t *s)
+{
+    assert(blend == (alpha < 1) && depth == !blend && forced == !blend);
+    last = s;
+    drawn = alpha;
+    emitted++;
+}
 '''
 
 TEST = r'''
@@ -56,7 +125,7 @@ TEST = r'''
  * caller's, and this is the rule that made demo1's portals opaque at 1. */
 static void check_portal(float wateralpha)
 {
-    entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT};
+    entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT, NULL};
     brush_render_state_t state = R_BrushEntityRenderState(&portal, BRUSH_SURFACE_REGULAR,
         R_TranslucentAlpha(-1.0f));
     assert(state.visible);
@@ -79,20 +148,126 @@ static void check_portal(float wateralpha)
 
 static void check_liquid(const char *name, int contents, int translucent, float alpha)
 {
-    texture_t t = {{0}, contents, translucent};
+    texture_t t = {.content_class = contents, .translucent_turb = translucent};
     strcpy(t.name, name);
     assert(R_LiquidAlpha(&t) == alpha);
 }
 
+static void check_sprites(void)
+{
+    model_t model = {0};
+    entity_t sprite = {0, ENTALPHA_DEFAULT, &model};
+    mspriteframe_t embedded = {true}, replacement = {false};
+    r_wateralpha.value = 0.33f;
+    r_fx_alpha.value = gl_spritealpha.value = -1;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 1);
+    sprite.drawflags = DRF_TRANSLUCENT;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 0.33f);
+    gl_spritealpha.value = 90;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 90.0f / 255);
+    assert(R_SpriteAlpha(&sprite, &replacement) == 0.33f);
+    sprite.drawflags = 0;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 90.0f / 255);
+    assert(R_SpriteAlpha(&sprite, &replacement) == 1);
+    gl_spritealpha.value = 300;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 1);
+    gl_spritealpha.value = 0;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 0);
+    model.flags = EF_TRANSPARENT;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 127.0f / 255);
+    r_fx_alpha.value = 0.7f;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 0.7f);
+    sprite.alpha = 128;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 0.5f);
+    sprite.alpha = 255;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 1);
+    sprite.alpha = 1;
+    assert(R_SpriteAlpha(&sprite, &embedded) == 0);
+}
+
+static void check_pools(void)
+{
+    byte pvs = 3, below = 3;
+    mleaf_t leaves[4] = {{0}, {.contents=CONTENTS_EMPTY, .compressed_vis=&pvs},
+        {.contents=CONTENTS_WATER, .compressed_vis=&below}, {.contents=CONTENTS_WATER}};
+    mplane_t level = {{0,0,1},0}, divider = {{1,0,0},0};
+    mnode_t lower = {.plane=&divider, .children={leaves+2, leaves+3}};
+    mnode_t root = {.plane=&level, .children={leaves+1, &lower}};
+    texture_t pool = {.name="*pool", .content_class=CONTENTS_WATER, .gl_texturenum=5};
+    texture_t *tex = &pool;
+    mtexinfo_t info = {tex};
+    glpoly_t right = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
+    glpoly_t left = {NULL, 3, {{-1,0,0},{-3,0,0},{-1,2,0}}};
+    msurface_t hidden = {SURF_DRAWTURB, &info, NULL, &level, &left, 0};
+    msurface_t seen = {SURF_DRAWTURB, &info, &hidden, &level, &right, 0};
+    qmodel_t world = {&root, "pools", 3, leaves, 1, &tex, 0};
+    cl.worldmodel = &world;
+    r_viewleaf = leaves+1;
+    R_MarkLeaves();
+    r_wateralpha.value = 0.5f;
+    r_brush_alpha.value = -1;
+    pool.texturechain = &seen;
+    R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+    assert(emitted == 2 && drawn == 1 && !pool.texturechain);
+    r_force_liquid_transparency.integer = 1;
+    for (oit = 0; oit <= 2; oit++) {
+        emitted = 0;
+        seen.texturechain = &hidden;
+        pool.texturechain = &seen;
+        R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+        assert(emitted == 1 && drawn == 1 && last == &hidden);
+        keep = oit == 2;
+        R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
+        assert(emitted == 2 && last == &seen && fabsf(drawn - 0.7f) < 1e-6f);
+        if (keep) {
+            keep = 0;
+            R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
+            assert(emitted == 3 && last == &seen && fabsf(drawn - 0.7f) < 1e-6f);
+        }
+        assert(!pool.texturechain);
+    }
+    oit = 0;
+    r_viewleaf = leaves+2;
+    R_MarkLeaves();
+    r_brush_alpha.value = 0;
+    pool.texturechain = &seen;
+    R_DrawWaterSurfaces(WATER_PHASE_ALL);
+    assert(drawn == 0.5f && last == &seen);
+    /* Same polygons, now a map with no cross-water visibility. */
+    pvs = 1;
+    r_viewleaf = leaves+1;
+    R_MarkLeaves();
+    emitted = 0;
+    seen.texturechain = &hidden;
+    pool.texturechain = &seen;
+    R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+    assert(emitted == 2 && drawn == 1 && !pool.texturechain);
+    r_viewleaf->compressed_vis = NULL;
+    assert(R_ForcedLiquidAlpha(&pool) == 1);
+    r_viewleaf->compressed_vis = &pvs;
+    pool.content_class = 0;
+    assert(R_ForcedLiquidAlpha(&pool) == 1);
+    pool.content_class = CONTENTS_SLIME;
+    assert(R_ForcedLiquidAlpha(&pool) == 0.5f);
+    r_slimealpha.value = 1;
+    assert(R_ForcedLiquidAlpha(&pool) == 1);
+    pool.content_class = CONTENTS_LAVA;
+    assert(R_ForcedLiquidAlpha(&pool) == 0.5f);
+    r_lavaalpha.value = 0.6f;
+    assert(R_ForcedLiquidAlpha(&pool) == 1);
+}
+
 int main(void)
 {
-    entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT};
+    entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT, NULL};
     brush_render_state_t state;
     const float water_values[] = {1.0f, 0.5f, 0.33f};
     unsigned i;
-    texture_t regular = {"rtex412", 0, 0};
+    texture_t regular = {.name="rtex412"};
     mtexinfo_t texinfo = {&regular};
-    msurface_t surface = {0, &texinfo};
+    msurface_t surface = {.texinfo=&texinfo};
+    check_sprites();
+    check_pools();
 
     r_lavaalpha.value = 0.8f;
     r_slimealpha.value = 0.6f;
@@ -177,7 +352,7 @@ int main(void)
     state = R_SoftwareBrushRenderState(&portal, &surface);
     assert(state.cutout && state.translucent && state.alpha == 0.5f);
 
-    puts("PASS: vanilla water/brush alpha contract, explicit overrides, liquids and palette path");
+    puts("PASS: brush, sprite and liquid alpha, mixed PVS, OIT passes and palette path");
     return 0;
 }
 '''
@@ -216,8 +391,13 @@ def main():
 
     source = PRELUDE + function(
         "engine/h2shared/glquake.h", "static inline float R_TranslucentAlpha"
-    ) + function(
-        "engine/hexen2/gl_rsurf.c", "static float R_LiquidAlpha (const texture_t *t)\n{"
+    ) + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
+        function("engine/h2shared/gl_model.c", sig) for sig in
+        ("mleaf_t *Mod_PointInLeaf", "static byte *Mod_DecompressVis", "byte *Mod_LeafPVS")
+    ) + function("engine/hexen2/gl_rmain.c", "static void R_MarkLeaves (void)\n{") + liquid + "".join(
+        function("engine/hexen2/gl_rsurf.c", sig) for sig in
+        ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
+         "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids", "void R_DrawWaterSurfaces")
     ) + function(
         "engine/hexen2/gl_rsurf.c", "brush_render_state_t R_BrushEntityRenderState"
     ) + soft_adapter + TEST

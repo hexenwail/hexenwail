@@ -5268,7 +5268,8 @@ static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int frame
 		imgreplace_t	rep;
 		int		flags = TEX_MIPMAP | TEX_ALPHA;
 
-		if (IMG_LoadSpriteFrameReplacement (loadmodel->name, framenum, &rep))
+		pspriteframe->indexed = !IMG_LoadSpriteFrameReplacement (loadmodel->name, framenum, &rep);
+		if (!pspriteframe->indexed)
 		{
 			/* As for an EF_HOLEY skin (uhexen2-5zv5): TEX_HOLEY binarizes
 			 * alpha at upload, which would square off a soft-edged frame
