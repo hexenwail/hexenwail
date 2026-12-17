@@ -444,6 +444,7 @@ extern	cvar_t	gl_shadowalpha, gl_shadowstencil;
 extern	cvar_t	r_mirroralpha;
 extern	cvar_t	r_wateralpha;
 extern	cvar_t	r_brush_alpha, r_model_alpha, r_fx_alpha;
+extern	cvar_t	gl_spritealpha, r_force_liquid_transparency;
 
 /* Negative keeps Hexen II's shared water/entity slider. */
 static inline float R_TranslucentAlpha (float value)

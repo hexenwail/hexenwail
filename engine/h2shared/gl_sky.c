@@ -76,8 +76,7 @@ static qboolean R_CullModelForEntity(entity_t *e)
 	return false;
 }
 
-GLfloat Fog_GetDensity(void);
-GLfloat *Fog_GetColor(void);
+extern float r_fog_density, r_fog_color[3];
 
 
 int	rs_skypolys; //for r_speeds readout
@@ -1799,11 +1798,9 @@ void Sky_DrawSkyBox (void)
 		rs_skypolys++;
 		rs_skypasses++;
 
-		if (Fog_GetDensity() > 0 && skyfog > 0)
+		if (r_fog_density > 0 && skyfog > 0)
 		{
-			float *c;
-
-			c = Fog_GetColor();
+			const float *c = r_fog_color;
 			R_SetBlend (true);
 			GL_ImmColor4f (c[0],c[1],c[2], CLAMP(0.0,skyfog,1.0));
 
@@ -1876,9 +1873,9 @@ void Sky_DrawSky (void)
 	// process brush entities for sky
 	//
 	Fog_DisableGFog ();
-	if (Fog_GetDensity() > 0)
+	if (r_fog_density > 0)
 	{
-		float *c = Fog_GetColor();
+		const float *c = r_fog_color;
 		GL_ImmColor3f(c[0], c[1], c[2]);
 	}
 	else

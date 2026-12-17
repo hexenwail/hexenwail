@@ -7,7 +7,7 @@ does the same for a replacement skin rebuilt from the indices.  World water
 reads the cvar per frame, so a change used to reach the water and never the
 models, until something reloaded them.
 
-Three parts, all compiled from the real source with stubs around it:
+Compiled from the real source with stubs around it:
   1. GL_WaterAlphaByte clamps to the [0.1, 1] the draw paths clamp to.  The old
      `(int)(255 * v) & 0xff` wrapped 1.5 to 126.
   2. GL_LoadTextureEx keys an indexed TEX_TRANSPARENT texture on the baked
@@ -16,6 +16,7 @@ Three parts, all compiled from the real source with stubs around it:
   3. Mod_WaterAlphaChanged / Mod_WaterAlphaFrame re-upload exactly the loaded
      EF_TRANSPARENT alias models, once per distinct byte, nothing before host
      init, and once per slider drag rather than once per step.
+  4. Embedded sprite holes survive upload at both transparent indices (#941).
 """
 
 from pathlib import Path
@@ -60,7 +61,7 @@ mh = GLMODELH.read_text()
 
 DEFS = {n: define(glq, n) for n in
         ("TEX_MIPMAP", "TEX_ALPHA", "TEX_RGBA", "TEX_TRANSPARENT", "TEX_HOLEY",
-         "TEX_FENCE")}
+         "TEX_FENCE", "TEX_SPECIAL_TRANS", "TEX_EMBEDDED_MIPS")}
 DEFS["EF_TRANSPARENT"] = define(mh, "EF_TRANSPARENT")
 DEFS["NL_PRESENT"] = define(mh, "NL_PRESENT")
 DEFS["NL_NEEDS_LOADED"] = define(mh, "NL_NEEDS_LOADED")
@@ -309,6 +310,37 @@ int main (void)
 '''.replace("@HELPER@", HELPER).replace("@CALLBACK@", CALLBACK)
 
 
+PART4 = PRELUDE + r'''
+#define SHIFT_a 24
+#define MASK_rgb 0x00ffffffu
+#define MASK_a 0xff000000u
+typedef struct { int width, height, flags, wateralpha; } gltexture_t;
+static unsigned int d_8to24table[256], pixels[4];
+static int ColorIndex[16], ColorPercent[16];
+static cvar_t r_embeddedmipmaps;
+#define Hunk_LowMark() 0
+#define Hunk_AllocName(n,name) pixels
+#define Hunk_FreeToLowMark(mark) assert((mark) == 0)
+#define GL_Upload8_EmbeddedMips(data,glt) abort()
+static void GL_Upload32(unsigned *rgba, gltexture_t *tex)
+{
+    assert(tex->flags & TEX_ALPHA);
+    assert((rgba[0] >> SHIFT_a) == 0 && (rgba[3] >> SHIFT_a) == 0);
+    assert((rgba[1] >> SHIFT_a) == 255 && (rgba[2] >> SHIFT_a) == 255);
+}
+''' + function(draw, "static void GL_Upload8 (") + r'''
+int main(void)
+{
+    byte indices[] = {0, 17, 32, 255};
+    gltexture_t tex = {4, 1, TEX_ALPHA | TEX_MIPMAP | TEX_HOLEY, 90};
+    d_8to24table[0] = d_8to24table[17] = d_8to24table[32] = MASK_a;
+    GL_Upload8(indices, &tex);
+    puts("ok   both sprite holes survive; visible indices retain full coverage");
+    return 0;
+}
+'''
+
+
 def run(src, name, tmp):
     c = Path(tmp) / f"{name}.c"
     exe = Path(tmp) / name
@@ -328,4 +360,5 @@ def run(src, name, tmp):
 with tempfile.TemporaryDirectory() as tmp:
     run(PART12, "part12", tmp)
     run(PART3, "part3", tmp)
+    run(PART4, "part4", tmp)
 print("PASS r_wateralpha reaches EF_TRANSPARENT alias skins (#124)")

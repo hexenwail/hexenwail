@@ -61,7 +61,7 @@
 SSAO_PARAMS_BIND uniform SsaoParams {
 	vec4  u_viewport;	/* xy: AO size; zw: ndc -> view multiplier */
 	vec4  u_projection;	/* xy: ndc -> view offset; w: AO scale (1 or 2) */
-	vec4  u_settings;	/* x radius, y strength, z fog density / final flag, w slices */
+	vec4  u_settings;	/* x radius / fog start, y strength, z fog density / final flag, w slices */
 	vec4  u_depthlin;	/* x za, y zb, z the clear depth value, w full-res height */
 };
 

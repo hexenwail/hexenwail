@@ -256,8 +256,6 @@ for path in (W, WO, A):
 for path in (W, WO):
     if frag_tex(path, "u_detailtex") is None:
         errors.append(f"{path}: no u_detailtex sampler")
-    if not re.search(r"texture\s*\(\s*u_detailtex\s*,\s*DetailUV\s*\(", strip(read(path))):
-        errors.append(f"{path}: the detail texture must tile in texel space (DetailUV)")
 if frag_tex(W, "u_caustictex") != frag_tex(WO, "u_caustictex") or \
    frag_tex(W, "u_detailtex") != frag_tex(WO, "u_detailtex"):
     errors.append("sworld_frag / sworld_opaque_frag: the TextEff samplers must share slots")

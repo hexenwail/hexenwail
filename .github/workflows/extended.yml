@@ -186,6 +186,9 @@ jobs:
       - name: BloomParams block covers the bloom passes on both tiers
         run: python3 tools/test_bloomparams_block.py
 
+      - name: jsHexen2 underwater projection and bloom sizing
+        run: python3 tools/test_js_display.py
+
       - name: Depth of field math and r_dof 0
         run: python3 tools/test_dof.py
 
@@ -278,6 +281,14 @@ jobs:
 
       - name: World fragment stages on FragParams + WorldFrag
         run: python3 tools/test_world_frag_block.py
+
+      - name: Map and liquid fog, authored fades and shader visibility
+        run: |
+          nix develop -c cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            engine/tests/fog_test.c engine/h2shared/common.c common/strlcpy.c -lm -o fog_test
+          ./fog_test
 
       - name: TextEff effect maps wiring
         run: python3 tools/test_texteff_wiring.py

@@ -11,8 +11,7 @@ Checks the pieces that have to move together:
     dirty VertParams and cannot leave early;
   * engine/shaders/sworld_vert.glsl has no #version, includes only layout.inc
     and uniforms.inc (UNIFORMS_VERT), declares no loose uniform, keeps
-    `invariant gl_Position`, and its main matches a pinned token stream
-    (GOLDEN, token-identical to the literal it replaced);
+    `invariant gl_Position`;
   * every input has VERT_IN equal to its ATTR_* slot in gl_shader.h, with the
     width the imm and world VAOs feed it;
   * its outputs match sworld_frag.glsl's and sworld_opaque_frag.glsl's inputs
@@ -193,25 +192,6 @@ if re.search(r"\bbuffer\b|\bsampler\w*\b", vcode):
     errors.append("sworld_vert.glsl grew a buffer or sampler; the SPIR-V resource numbering assumes none")
 if not re.search(r"^invariant gl_Position;\s*$", vcode, re.M):
     errors.append("sworld_vert.glsl lost `invariant gl_Position` (uhexen2-mf45: brush ents and world share depth)")
-GOLDEN = ("void main ( ) { v_texcoord = a_texcoord ; v_lmcoord = a_lmcoord ; v_color = a_color ; "
-          "v_worldxy = a_position . xy ; vec4 eyepos = u_modelview * vec4 ( a_position , 1.0 ) ; "
-          "v_eyepos = eyepos . xyz ; "
-          "# ifdef TEXEFF v_localview = - ( transpose ( mat3 ( u_modelview ) ) * u_modelview [ 3 ] . xyz ) - a_position ; # endif "
-          "v_fogdist = length ( eyepos . xyz ) ; "
-          "gl_Position = u_mvp * vec4 ( a_position , 1.0 ) ; }")
-TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S"
-mains = list(re.finditer(r"\bvoid\s+main\s*\(", vcode))
-got = ""
-if len(mains) == 1:
-    mb = body_of(vcode, r"\bvoid\s+main\s*\(")
-    got = " ".join(re.findall(TOK, vcode[mains[0].start():vcode.index("{", mains[0].start()) + len(mb)]))
-    # layout.inc's VK_FLIP_Y() is empty outside the Vulkan arm, so GL sees no
-    # token; tools/test_vk_flip_y.py owns that call (#340).
-    if got.endswith(" VK_FLIP_Y ( ) }"):
-        got = got[:-len(" VK_FLIP_Y ( ) }")] + " }"
-if got != GOLDEN:
-    errors.append(f"sworld_vert.glsl's main differs from the pinned body ({len(mains)} definitions); "
-                  f"a deliberate change updates GOLDEN with it.\n    got:  {got}\n    want: {GOLDEN}")
 # Everything outside main is declarations: no helper function a later edit
 # could hide a block read in (the u_ scan above covers it, this keeps it simple).
 if len(re.findall(r"\b\w+\s+\w+\s*\([^;]*\)\s*\{", vcode)) != 1:

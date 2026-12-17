@@ -28,8 +28,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 extern float skyfog;	/* gl_sky.c: r_skyfog, or the worldspawn key */
 
-#define CLAMP(min,val,max) ((val) < (min) ? (min) : ((val) > (max) ? (max) : (val)))
-
 //==============================================================================
 //
 //  GLOBAL FOG
@@ -52,7 +50,65 @@ float old_blue;
 float fade_time; //duration of fade
 float fade_done; //time when fade will be done
 
-/* Current frame fog parameters — set by Fog_SetupFrame, read by shaders */
+/* The overrides are per view. They never replace worldspawn, console or
+ * server state above, even while an authored fade is in progress. */
+static cvar_t gl_fogenable = {"gl_fogenable", "0", CVAR_ARCHIVE};
+static cvar_t gl_underwaterfog = {"gl_underwaterfog", "0", CVAR_ARCHIVE};
+static cvar_t gl_fogautocolor = {"gl_fogautocolor", "1", CVAR_ARCHIVE};
+static cvar_t gl_fogstart = {"gl_fogstart", "800", CVAR_ARCHIVE};
+
+typedef struct {
+	cvar_t red, green, blue, end;
+} fog_profile_t;
+
+enum { FOG_AIR, FOG_WATER, FOG_LAVA, FOG_SLIME };
+static fog_profile_t fog_profiles[] = {
+	{{"gl_fogred", "0.5", CVAR_ARCHIVE}, {"gl_foggreen", "0.5", CVAR_ARCHIVE},
+	 {"gl_fogblue", "0.5", CVAR_ARCHIVE}, {"gl_fogend", "3000", CVAR_ARCHIVE}},
+	{{"gl_waterfogred", "0.22", CVAR_ARCHIVE}, {"gl_waterfoggreen", "0.45", CVAR_ARCHIVE},
+	 {"gl_waterfogblue", "0.52", CVAR_ARCHIVE}, {"gl_waterfogdistance", "1400", CVAR_ARCHIVE}},
+	{{"gl_lavafogred", "1", CVAR_ARCHIVE}, {"gl_lavafoggreen", "0.3", CVAR_ARCHIVE},
+	 {"gl_lavafogblue", "0", CVAR_ARCHIVE}, {"gl_lavafogdistance", "400", CVAR_ARCHIVE}},
+	{{"gl_slimefogred", "0.1", CVAR_ARCHIVE}, {"gl_slimefoggreen", "0.4", CVAR_ARCHIVE},
+	 {"gl_slimefogblue", "0.15", CVAR_ARCHIVE}, {"gl_slimefogdistance", "500", CVAR_ARCHIVE}}
+};
+
+/* jsHexen2 1.21.01 palette. More specific prefixes precede the hub. */
+static const float *Fog_MapColor (const char *map)
+{
+	static const struct { const char *prefix; vec3_t rgb; } colors[] = {
+		{"demo2",    {0.30f, 0.14f, 0.10f}},
+		{"demo",     {0.28f, 0.20f, 0.16f}},
+		{"village2", {0.36f, 0.10f, 0.00f}},
+		{"village3", {0.34f, 0.26f, 0.24f}},
+		{"village4", {0.26f, 0.28f, 0.36f}},
+		{"village5", {0.24f, 0.16f, 0.06f}},
+		{"village",  {0.32f, 0.12f, 0.06f}},
+		{"meso1",    {0.10f, 0.06f, 0.00f}},
+		{"meso9",    {0.26f, 0.10f, 0.00f}},
+		{"meso",     {0.40f, 0.30f, 0.20f}},
+		{"egypt3",   {0.20f, 0.15f, 0.05f}},
+		{"egypt",    {0.40f, 0.24f, 0.00f}},
+		{"romeric",  {0.32f, 0.34f, 0.40f}},
+		{"keep",     {0.30f, 0.36f, 0.46f}},
+		{"tibet",    {0.36f, 0.32f, 0.40f}},
+		{"ca",       {0.12f, 0.14f, 0.08f}},
+		{"rider",    {0.40f, 0.24f, 0.06f}},
+		{"eidolon",  {0.16f, 0.06f, 0.02f}},
+		{"tower",    {0.05f, 0.04f, 0.15f}}
+	};
+	size_t i;
+	for (i = 0; i < sizeof(colors) / sizeof(colors[0]); ++i)
+		if (!q_strncasecmp(map, colors[i].prefix, strlen(colors[i].prefix)))
+			return colors[i].rgb;
+	return NULL;
+}
+
+static const float *map_fog_color;
+
+/* Current view. A positive start selects linear fog and makes density
+ * the reciprocal of the visible interval, shared by all draw paths. */
+float	r_fog_start;
 float	r_fog_density;
 float	r_fog_color[3];
 
@@ -140,6 +196,10 @@ void Fog_FogCommand_f (void)
 		Con_Printf("   \"red\" is \"%f\"\n", fog_red);
 		Con_Printf("   \"green\" is \"%f\"\n", fog_green);
 		Con_Printf("   \"blue\" is \"%f\"\n", fog_blue);
+		if (r_fog_start > 0)
+			Con_Printf("linear override: %.1f to %.1f rgb=(%.2f, %.2f, %.2f)\n",
+				r_fog_start, r_fog_start + 1.0f / r_fog_density,
+				r_fog_color[0], r_fog_color[1], r_fog_color[2]);
 		break;
 	case 2:
 		Fog_Update(q_max(0.0, atof(Cmd_Argv(1))),
@@ -237,34 +297,31 @@ void Fog_ParseWorldspawn (void)
 	}
 }
 
-/*
-=============
-Fog_GetColor
-
-calculates fog color for this frame, taking into account fade times
-=============
-*/
-float *Fog_GetColor (void)
+static void Fog_AuthoredFrame (void)
 {
-	static float c[4];
-	float f;
+	float *c = r_fog_color;
+	float density, f;
 	int i;
+
+	r_fog_start = 0;
 
 	if (fade_done > cl.time)
 	{
 		f = (fade_done - cl.time) / fade_time;
+		density = f * old_density + (1.0 - f) * fog_density;
 		c[0] = f * old_red + (1.0 - f) * fog_red;
 		c[1] = f * old_green + (1.0 - f) * fog_green;
 		c[2] = f * old_blue + (1.0 - f) * fog_blue;
-		c[3] = 1.0;
 	}
 	else
 	{
+		density = fog_density;
 		c[0] = fog_red;
 		c[1] = fog_green;
 		c[2] = fog_blue;
-		c[3] = 1.0;
 	}
+	/* QuakeSpasm's EXP2 scaling. */
+	r_fog_density = density / 64.0f;
 
 	/* Ironwail's clamp, after the fade.  The fog command clamps its colour,
 	 * but the worldspawn "fog" key is sscanf'd raw, and out-of-range values
@@ -276,28 +333,47 @@ float *Fog_GetColor (void)
 	//find closest 24-bit RGB value, so solid-colored sky can match the fog perfectly
 	for (i=0;i<3;i++)
 		c[i] = (float)(Q_rint(c[i] * 255)) / 255.0f;
-
-	return c;
 }
 
-/*
-=============
-Fog_GetDensity
-
-returns current density of fog
-=============
-*/
-float Fog_GetDensity (void)
+static void Fog_LinearFrame (int profile)
 {
-	float f;
+	const fog_profile_t *p = &fog_profiles[profile];
+	float end = p->end.value;
 
-	if (fade_done > cl.time)
+	if (profile == FOG_AIR)
 	{
-		f = (fade_done - cl.time) / fade_time;
-		return f * old_density + (1.0 - f) * fog_density;
+		r_fog_start = fminf(4095, fmaxf(5, gl_fogstart.value));
+		end = fminf(4096, end);
 	}
 	else
-		return fog_density;
+		r_fog_start = 5;
+	/* Clamp the effective interval without changing the user's cvars. */
+	r_fog_density = 1.0f / (fmaxf(r_fog_start + 1, end) - r_fog_start);
+
+	if (profile == FOG_AIR && gl_fogautocolor.integer && map_fog_color)
+		VectorCopy (map_fog_color, r_fog_color);
+	else
+	{
+		r_fog_color[0] = fminf(1, fmaxf(0, p->red.value));
+		r_fog_color[1] = fminf(1, fmaxf(0, p->green.value));
+		r_fog_color[2] = fminf(1, fmaxf(0, p->blue.value));
+	}
+}
+
+/* Glows are composited on the CPU. Match the shaders' view depth for
+ * linear fog and their radial distance for native EXP2 fog. */
+float Fog_GlowVisibility (float distance, const vec3_t offset)
+{
+	float f;
+	if (r_fog_start > 0)
+	{
+		f = 1 - (DotProduct(offset, vpn) - r_fog_start) * r_fog_density;
+		return CLAMP(0.0f, f, 1.0f);
+	}
+	if (r_fog_density <= 0)
+		return 1;
+	f = r_fog_density * distance;
+	return exp(-f * f);
 }
 
 /*
@@ -309,27 +385,26 @@ called at the beginning of each frame — updates globals read by shaders
 */
 void Fog_SetupFrame (void)
 {
-	float *c = Fog_GetColor();
-	r_fog_color[0] = c[0];
-	r_fog_color[1] = c[1];
-	r_fog_color[2] = c[2];
-
-	/* /64 + EXP2 (squared in shader) matches QuakeSpasm/Shanjaq's
-	 * GL_FOG_DENSITY scaling so console `fog <d>` values land at the
-	 * same visual thickness as in those engines.  Density is a global
-	 * uniform applied per-fragment, so it must stay independent of the
-	 * view leaf — otherwise the above-water world loses fog while the
-	 * eye is submerged, and vice versa.  Visible-across-the-waterline
-	 * is the correct look. */
-	r_fog_density = Fog_GetDensity() / 64.0;
+	int profile;
+	switch (r_viewleaf->contents)
+	{
+	case CONTENTS_WATER: profile = FOG_WATER; break;
+	case CONTENTS_LAVA:  profile = FOG_LAVA; break;
+	case CONTENTS_SLIME: profile = FOG_SLIME; break;
+	default:             profile = FOG_AIR; break;
+	}
+	if (profile == FOG_AIR ? gl_fogenable.integer : gl_underwaterfog.integer)
+		Fog_LinearFrame (profile);
+	else
+		Fog_AuthoredFrame ();
 
 	/* Ironwail's skyfogdata.  Here, not in Sky_DrawSky, which returns early
 	 * on a map with no skybox: the scrolling sky's single-pass shader
 	 * (ssky_layers) is the reader, drawn from R_DrawSkyChain inside
 	 * R_DrawWorld.  Alpha 0 with fog off keeps that blend an exact no-op.
 	 * GitHub #486. */
-	R_SetSkyFog (c[0], c[1], c[2],
-		     Fog_GetDensity() > 0 ? CLAMP(0.0f, skyfog, 1.0f) : 0.0f);
+	R_SetSkyFog (r_fog_color[0], r_fog_color[1], r_fog_color[2],
+		     r_fog_density > 0 ? CLAMP(0.0f, skyfog, 1.0f) : 0.0f);
 }
 
 /*
@@ -357,25 +432,21 @@ fades to black instead of the fog color. We just set r_fog_color
 to black temporarily.
 =============
 */
+static vec3_t saved_fog_color;
+
 void Fog_StartAdditive (void)
 {
-	if (Fog_GetDensity() > 0)
+	if (r_fog_density > 0)
 	{
-		r_fog_color[0] = 0;
-		r_fog_color[1] = 0;
-		r_fog_color[2] = 0;
+		VectorCopy (r_fog_color, saved_fog_color);
+		VectorClear (r_fog_color);
 	}
 }
 
 void Fog_StopAdditive (void)
 {
-	if (Fog_GetDensity() > 0)
-	{
-		float *c = Fog_GetColor();
-		r_fog_color[0] = c[0];
-		r_fog_color[1] = c[1];
-		r_fog_color[2] = c[2];
-	}
+	if (r_fog_density > 0)
+		VectorCopy (saved_fog_color, r_fog_color);
 }
 
 //==============================================================================
@@ -397,12 +468,26 @@ void Fog_MarkModels (void){}
 
 void Fog_NewMap (void)
 {
+	/* Both signon paths derive this from the client's world BSP. */
+	map_fog_color = Fog_MapColor (cl.mapname);
 	Fog_ParseWorldspawn ();
 	Fog_MarkModels ();
 }
 
 void Fog_Init (void)
 {
+	size_t i;
+	Cvar_RegisterVariable (&gl_fogenable);
+	Cvar_RegisterVariable (&gl_underwaterfog);
+	Cvar_RegisterVariable (&gl_fogautocolor);
+	Cvar_RegisterVariable (&gl_fogstart);
+	for (i = 0; i < sizeof(fog_profiles) / sizeof(fog_profiles[0]); ++i)
+	{
+		Cvar_RegisterVariable (&fog_profiles[i].red);
+		Cvar_RegisterVariable (&fog_profiles[i].green);
+		Cvar_RegisterVariable (&fog_profiles[i].blue);
+		Cvar_RegisterVariable (&fog_profiles[i].end);
+	}
 	Cmd_AddCommand ("fog",Fog_FogCommand_f);
 
 	fog_density = DEFAULT_DENSITY;

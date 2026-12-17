@@ -30,6 +30,7 @@
 #define UNIFORMS_FRAG
 #include "uniforms.inc"
 #include "world.inc"
+#include "fog.inc"
 
 #ifndef GL_ES
 /* GLSL ES 3.00 has no early_fragment_tests.  Safe here because nothing in this
@@ -69,6 +70,7 @@ FRAG_IN(5) in highp vec3 v_eyepos;      /* highp: see sworld_vert (uhexen2-mfql)
 #ifdef TEXEFF
 FRAG_IN(6) in highp vec3 v_localview;   /* TextEff shine (#809), see sworld_vert */
 #endif
+FRAG_IN(7) flat in float v_surface;
 FRAG_OUT(0) out vec4 fragColor;
 
 #include "bicubic_lm.inc"
@@ -163,7 +165,7 @@ void main() {
     vec4 color = tex * lm * v_color;
     /* TextEff detail and caustics (#808); see sworld_frag. */
     if (u_detail.x > 0.0 && u_lightdebug.y < 0.5)
-        color.rgb *= mix(vec3(1.0), texture(u_detailtex, DetailUV(tc, u_texture0, u_detail.y)).rgb * 2.0, u_detail.x);
+        color.rgb *= DetailModulate(u_detailtex, u_texture0, tc, v_texcoord, v_surface, u_detail);
     color.rgb *= u_overbright;      /* Ironwail-style overbright (uhexen2-f29y) */
     vec3 fb = texture(u_texture2, tc).rgb * (1.0 - u_lightdebug.y);
     color.rgb += fb;
@@ -176,15 +178,14 @@ void main() {
 #endif
     if (u_caustics.x > 0.0) {
         if (u_caustics_tex.x > 0.0) {
-            color.rgb *= CausticsModulate(CausticsTexel(u_caustictex, v_worldxy, u_caustics_tex), u_caustics.x);
+            color.rgb *= CausticsModulate(CausticsTexel(u_caustictex, v_worldxy, v_texcoord, v_surface, u_caustics_tex), u_caustics.x);
         } else {
             float c = Caustics(v_worldxy, u_caustics.y);
             color.rgb += color.rgb * c * u_caustics.x;
         }
     }
-    float fogfac = u_fog_density * v_fogdist;
-    float fog = exp(-fogfac * fogfac);
-    color.rgb = mix(u_fog_color, color.rgb, clamp(fog, 0.0, 1.0));
+    float fog = FogVisibility(v_fogdist, 1.0 / gl_FragCoord.w, u_fog_start, u_fog_density);
+    color.rgb = mix(u_fog_color, color.rgb, fog);
     /* The DITHER == 1 tail; see sworld_frag for what the two noises are for. */
     if (u_softemu.x > 0.0 || u_softemu.z > 0.0) {
         vec3 dpos = fwidth(v_eyepos);

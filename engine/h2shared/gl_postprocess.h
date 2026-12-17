@@ -54,6 +54,10 @@ qboolean GL_PostProcess_Available (void);
 void GL_PostProcess_RequestWaterwarpPreview (float duration);
 void GL_PostProcess_ResetWaterwarpPreview (void);
 
+/* jsHexen2 display settings are separate from native lightmap and screen controls. */
+extern cvar_t r_js_display;
+extern cvar_t waterscreendeform;
+
 /* Render scale cvar (0.25 - 1.0, lower = chunkier pixels) */
 extern cvar_t r_scale;
 

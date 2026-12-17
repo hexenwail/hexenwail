@@ -243,8 +243,17 @@ void R_SetFrameTime (float t)
 
 void R_SetFog (float density, const float *rgb)
 {
+	extern float r_fog_start;
+
 	if (RU_Set4(fragparams.fog, rgb[0], rgb[1], rgb[2], density))
 		frag_dirty = true;
+	/* The start distance is part of every fog upload, including the
+	 * world paths that replace the frame's fragment parameters. */
+	if (fragparams.sky[2] != r_fog_start)
+	{
+		fragparams.sky[2] = r_fog_start;
+		frag_dirty = true;
+	}
 }
 
 void R_SetAlphaMask (float threshold, float force_opaque)
@@ -344,7 +353,7 @@ void R_SetSkyFog (float r, float g, float b, float a)
 
 void R_SetSkyWind (float u, float v)
 {
-	if (RU_Set4(fragparams.sky, u, v, 0.0f, 0.0f))
+	if (RU_Set4(fragparams.sky, u, v, fragparams.sky[2], 0.0f))
 		frag_dirty = true;
 }
 
