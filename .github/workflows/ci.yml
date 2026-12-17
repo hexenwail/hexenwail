@@ -508,6 +508,9 @@ jobs:
           bash scripts/package-release.sh --zip smoke "$rel/release" "$RUNNER_TEMP/pkg"
           tools/linux-package-smoke.sh "$utils/bin" "$RUNNER_TEMP/pkg/"*-linux-x86_64.zip "$appimage/"*.AppImage
 
+      - name: Extract embedded BSP textures as HWAL and MIP
+        run: python3 tools/test_bsp2wal.py "$utils/bin/bsp2wal"
+
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
   # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every
   # config must log zero errors and unexpected warnings, report no unhandled
