@@ -22,6 +22,7 @@
 #include "gl_uniforms.h"
 #include "texteff.h"
 #include "gl_texteff.h"
+#include "menu_pointer.h"
 
 /* Caustics.  On by default where the pack has frames: it is the same effect
  * r_caustics already draws, with the pack's art in place of the procedural
@@ -33,13 +34,13 @@ cvar_t	r_caustics_texture = {"r_caustics_texture", "1", CVAR_ARCHIVE};
 cvar_t	r_detail = {"r_detail", "0", CVAR_ARCHIVE};
 cvar_t	r_detail_scale = {"r_detail_scale", "8", CVAR_ARCHIVE};
 cvar_t	r_detail_alpha = {"r_detail_alpha", "0.5", CVAR_ARCHIVE};
-static cvar_t	r_water_reflection = {"r_water_reflection", "0", CVAR_ARCHIVE};
+cvar_t	r_water_reflection = {"r_water_reflection", "0", CVAR_ARCHIVE};
 /* Image crosshair: zero-based in the loaded set, -1 for the built-in one.
  * Native size multiplies the image on the crosshair canvas.  A nonempty
  * crosshairsize overrides it with a square in framebuffer pixels. */
 cvar_t	crosshair_image = {"crosshair_image", "-1", CVAR_ARCHIVE};
 cvar_t	crosshair_image_size = {"crosshair_image_size", "1", CVAR_ARCHIVE};
-static cvar_t	crosshair_image_pixels = {"crosshair_image_pixels", "", CVAR_ARCHIVE};
+cvar_t	crosshair_image_pixels = {"crosshair_image_pixels", "", CVAR_ARCHIVE};
 cvar_t	crosshair_image_alpha = {"crosshair_image_alpha", "1", CVAR_ARCHIVE};
 
 /* Shiny / rusty world surfaces (#809).  Off by default: they change how
@@ -567,21 +568,32 @@ static void R_TextEff_Quad (GLuint tex, float x, float y, float w, float h, floa
 	R_SetBlend (false);
 }
 
-qboolean R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h)
+float R_TextEff_CrosshairPixels (void)
+{
+	return *crosshair_image_pixels.string ?
+		R_TextEff_Clamp (crosshair_image_pixels.value, 16.0f, 64.0f, 48.0f) : 0;
+}
+
+float R_TextEff_CrosshairOpacity (void)
+{
+	return R_TextEff_Clamp (crosshair_image_alpha.value, 0.0f, 1.0f, 0.0f);
+}
+
+qboolean R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h, int preview)
 {
 	int	i = crosshair_image.integer;
 	float	s, a, w, h;
 
 	if (i < 0 || i >= cross_count)
 		return false;
-	a = R_TextEff_Clamp (crosshair_image_alpha.value, 0.0f, 1.0f, 0.0f);
+	a = R_TextEff_CrosshairOpacity ();
 	if (!(a > 0.0f))
 		return true;	/* asked for, and asked to be invisible */
-	if (*crosshair_image_pixels.string)
+	s = R_TextEff_CrosshairPixels ();
+	if (s > 0)
 	{
 		/* Undo the canvas scale on each axis, including pixel aspect and
 		 * the rounding of fractional canvas sizes. */
-		s = R_TextEff_Clamp (crosshair_image_pixels.value, 16.0f, 64.0f, 48.0f);
 		w = s * canvas_w / glwidth;
 		h = s * canvas_h / glheight;
 	}
@@ -590,6 +602,28 @@ qboolean R_TextEff_DrawCrosshair (int x, int y, int canvas_w, int canvas_h)
 		s = R_TextEff_Clamp (crosshair_image_size.value, 0.01f, 64.0f, 1.0f);
 		w = cross_w[i] * s;
 		h = cross_h[i] * s;
+	}
+	if (preview)
+	{
+		/* Match the in-game pixel footprint even with different menu and
+		 * crosshair scales. Only shrink if it would cover another control. */
+		menu_canvas_t	c;
+		int		left, width;
+		float		scale, fit;
+
+		c.glwidth = glwidth;
+		c.glheight = glheight;
+		SCR_GuiSize (&c.gw, &c.gh);
+		c.scale = SCR_CalcUIScale (&scr_menuscale);
+		MenuPointer_CanvasFrame (&c, &scale, &left, &width);
+		w *= (float)glwidth / canvas_w * 320 / width;
+		h *= (float)c.gh / canvas_h / scale;
+		fit = q_max (w, h);
+		if (fit > preview)
+		{
+			w *= preview / fit;
+			h *= preview / fit;
+		}
 	}
 	R_TextEff_Quad (cross_tex[i], x - w * 0.5f, y - h * 0.5f, w, h, a);
 	return true;

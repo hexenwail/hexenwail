@@ -1582,54 +1582,25 @@ static qboolean Draw_CrosshairCoord (int origin, int extent, int canvas, int scr
 	return true;
 }
 
-/*
-================
-Draw_Crosshair
-
-Drawn inside CANVAS_CROSSHAIR so scr_crosshairscale enlarges it
-on high-DPI displays without affecting the rest of the HUD.
-
-Restores CANVAS_DEFAULT on the way out.  This is load-bearing: it is the first
-call in SCR_UpdateScreen's have_world block, and the overlays after it draw at
-CANVAS_DEFAULT coordinates without naming a canvas.  Leaving CANVAS_CROSSHAIR
-active would put them off-screen with no error and nothing in the log
-(uhexen2-ffdy).
-================
-*/
-void Draw_Crosshair (void)
+static void Draw_CrosshairCanvasSize (int *width, int *height)
 {
-	int		x, y;
+	int	gw, gh;
+	float	s = SCR_CalcUIScale (&scr_crosshairscale);
+
+	SCR_GuiSize (&gw, &gh);
+	s = q_min (s, (float)gw / 32.0f);
+	s = q_min (s, (float)gh / 32.0f);
+	*width = (int)(gw / s);
+	*height = (int)(gh / s);
+}
+
+static void Draw_CrosshairAt (int x, int y, int canvas_w, int canvas_h, int preview)
+{
 	unsigned char	*pColor;
-	float		s;
-	int		canvas_w, canvas_h;
 
-	/* The CROSSHAIR canvas uses framebuffer-aligned coords scaled by
-	 * scr_crosshairscale, so map scr_vrect from vid space into the
-	 * canvas's logical pixels. */
-	s = SCR_CalcUIScale (&scr_crosshairscale);
-	{
-		/* Same numbers GL_SetCanvas uses for CANVAS_CROSSHAIR; they
-		 * have to agree or the crosshair leaves the view centre.
-		 * uhexen2-a5nn.37 */
-		int	gw, gh;
-		SCR_GuiSize (&gw, &gh);
-		s = q_min (s, (float)gw / 32.0f);
-		s = q_min (s, (float)gh / 32.0f);
-		canvas_w = (int)(gw / s);
-		canvas_h = (int)(gh / s);
-	}
-
-	if (!Draw_CrosshairCoord (scr_vrect.x, scr_vrect.width, canvas_w, vid.width, cl_crossx.value, &x) ||
-	    !Draw_CrosshairCoord (scr_vrect.y, scr_vrect.height, canvas_h, vid.height, cl_crossy.value, &y))
+	if (R_TextEff_DrawCrosshair (x, y, canvas_w, canvas_h, preview))
 		return;
-
-	GL_SetCanvas (CANVAS_CROSSHAIR);
-
-	/* A jsHexen2 TextEff image in place of either built-in one, when
-	 * crosshair_image names a loaded image (#808). */
-	if (R_TextEff_DrawCrosshair (x, y, canvas_w, canvas_h))
-		;
-	else if (crosshair.integer == 2)
+	if (crosshair.integer == 2)
 	{
 		pColor = (unsigned char *) &d_8to24table[(byte) crosshaircolor.integer];
 
@@ -1657,6 +1628,49 @@ void Draw_Crosshair (void)
 	{
 		Draw_Character (x - 4, y - 4, '+');
 	}
+}
+
+void Draw_CrosshairPreview (int x, int y, int extent)
+{
+	int	w, h;
+
+	if (!crosshair.integer)
+		return;
+	Draw_FlushCharBatch ();
+	Draw_CrosshairCanvasSize (&w, &h);
+	Draw_CrosshairAt (x, y, w, h, extent);
+}
+
+/*
+================
+Draw_Crosshair
+
+Drawn inside CANVAS_CROSSHAIR so scr_crosshairscale enlarges it
+on high-DPI displays without affecting the rest of the HUD.
+
+Restores CANVAS_DEFAULT on the way out.  This is load-bearing: it is the first
+call in SCR_UpdateScreen's have_world block, and the overlays after it draw at
+CANVAS_DEFAULT coordinates without naming a canvas.  Leaving CANVAS_CROSSHAIR
+active would put them off-screen with no error and nothing in the log
+(uhexen2-ffdy).
+================
+*/
+void Draw_Crosshair (void)
+{
+	int		x, y;
+	int		canvas_w, canvas_h;
+
+	/* The CROSSHAIR canvas uses framebuffer-aligned coords scaled by
+	 * scr_crosshairscale, so map scr_vrect from vid space into the
+	 * canvas's logical pixels. */
+	Draw_CrosshairCanvasSize (&canvas_w, &canvas_h);
+
+	if (!Draw_CrosshairCoord (scr_vrect.x, scr_vrect.width, canvas_w, vid.width, cl_crossx.value, &x) ||
+	    !Draw_CrosshairCoord (scr_vrect.y, scr_vrect.height, canvas_h, vid.height, cl_crossy.value, &y))
+		return;
+
+	GL_SetCanvas (CANVAS_CROSSHAIR);
+	Draw_CrosshairAt (x, y, canvas_w, canvas_h, 0);
 
 	GL_SetCanvas (CANVAS_DEFAULT);
 }
@@ -2652,12 +2666,7 @@ void GL_SetCanvas (canvastype newcanvas)
 		GL_Ortho (0, w, h, 0, -99999, 99999);
 		break;
 	case CANVAS_CROSSHAIR:
-		SCR_GuiSize (&gw, &gh);
-		s = SCR_CalcUIScale (&scr_crosshairscale);
-		s = q_min (s, (float)gw / 32.0f);
-		s = q_min (s, (float)gh / 32.0f);
-		w = (int)(gw / s);
-		h = (int)(gh / s);
+		Draw_CrosshairCanvasSize (&w, &h);
 		R_SetViewport (glx, gly, glwidth, glheight);
 		/* keep crosshair coords aligned with vrect (3D viewport) */
 		GL_Ortho (0, w, h, 0, -99999, 99999);

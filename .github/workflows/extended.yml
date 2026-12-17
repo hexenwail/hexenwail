@@ -409,13 +409,15 @@ jobs:
             -fno-sanitize-recover=all -o soft_crosshair_test engine/tests/soft_crosshair_test.c
           ./soft_crosshair_test
 
-      - name: Test GL crosshair placement and unsafe offsets
+      - name: Test GL crosshair placement, previews and Advanced Graphics controls
         run: |
-          nix develop --command cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -DNO_SPLASHES \
-            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
-            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
-            -fno-sanitize-recover=all -o gl_crosshair_test engine/tests/gl_crosshair_test.c -lm
-          ./gl_crosshair_test
+          for test in gl_crosshair_test advanced_menu_test; do
+            nix develop --command cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -DNO_SPLASHES \
+              -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+              -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+              -fno-sanitize-recover=all -o "$test" "engine/tests/$test.c" -lm
+            "./$test"
+          done
 
       - name: Unit test yellow charset glyph swap
         run: |

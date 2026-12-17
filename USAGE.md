@@ -466,12 +466,15 @@ These are alternatives, not aliases. Old 3dfx `vid_switch`, WinMM
 
 ### Picture and HUD
 
-Use Options search for the built-in controls. For image crosshairs use
-`r_texteff`, then try `crosshair 1`, `crosshair_image 0`, `crosshairsize 48`
-and `crosshairalpha 0.8` in the level. `crosshair_image -1` selects the
-built-in sight. There is no separate preview or second set of advanced
-menus: use the console for blood, detail, caustics, reflections, rust,
-shine and chrome. **Progs** changes gameplay, not rendering.
+Open **Options → Display → Advanced Graphics** on GL, GLES/WebGL2 or
+SDL_GPU. Type an effect name in Display or on that page to search. Use
+Left/Right or the D-pad to cycle Crosshair Image through Off, both built-in
+sights and the loaded images. The preview follows Image Size (Native or
+16–64 pixels) and Image Opacity; oversized art shrinks to fit. Without
+`TextEff/cross` images only the built-ins are available. The page also
+controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
+Fog density changes the current map only; projected shadows last for the
+session. **Progs** changes gameplay, not rendering.
 `scr_sbaralpha` adjusts the full status bar, not every inventory or mini
 HUD picture. `gl_texturemode` is not an independent font filter.
 

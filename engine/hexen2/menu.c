@@ -31,6 +31,8 @@
 #include "gl_shader.h"
 #include "gl_pipeline.h"
 #include "gl_lightcluster.h"
+#include "gl_texteff.h"
+float Fog_GetDensity (void);
 #endif
 #include "sbar.h"
 #include "menu_pointer.h"
@@ -1113,7 +1115,7 @@ static void M_ScrollTitleAt (const char *name, int top)
 	finaly = ((float)(top + p->height) * TitlePercent) - p->height;
 	M_DrawTransPicCropped( (320-p->width)/2, finaly , p);
 
-	if (m_state != m_keys)
+	if (m_state != m_keys && m_state != m_advanced)
 	{
 		p = Draw_CachePic("gfx/menu/hplaque.lmp");
 		finaly = ((float)(top + p->height) * LogoPercent) - p->height;
@@ -2941,6 +2943,10 @@ static void M_Rendering_Key (int k);
 static void M_Menu_Graphics_f (void);
 static void M_Graphics_Draw (void);
 static void M_Graphics_Key (int k);
+#ifdef GLQUAKE
+static void M_Menu_Advanced_f (void);
+static qboolean M_Advanced_HasMatch (void);
+#endif
 
 // prototypes for the gamepad menu
 static void M_Menu_Gamepad_f (void);
@@ -3242,7 +3248,12 @@ enum
 	DISP_SCRSIZE,
 	DISP_RENDERING,	/* enters rendering submenu */
 	DISP_GRAPHICS,		/* enters graphics/misc submenu */
-	DISP_SEP,		/* separator between rendering and video */
+#ifdef GLQUAKE
+	DISP_ADVANCED,
+#endif
+#ifdef WEBSOFT
+	DISP_SEP,
+#endif
 #ifdef GLQUAKE
 	DISP_FULLSCREEN,
 #endif
@@ -3285,7 +3296,12 @@ static const char *disp_labels[DISP_ITEMS] = {
 	"HUD Layout    :",	/* DISP_SCRSIZE */
 	"Rendering",		/* DISP_RENDERING */
 	"Misc",			/* DISP_GRAPHICS */
+#ifdef GLQUAKE
+	"Advanced Graphics",	/* DISP_ADVANCED */
+#endif
+#ifdef WEBSOFT
 	NULL,			/* DISP_SEP */
+#endif
 #ifdef GLQUAKE
 	"Window Mode   :",	/* DISP_FULLSCREEN */
 #endif
@@ -3750,8 +3766,10 @@ static void M_Display_Draw (void)
 		M_Print (76, 92 + 8*DISP_RENDERING, "Rendering...");
 	if (!M_Display_IsSkip(DISP_GRAPHICS))
 		M_Print (76, 92 + 8*DISP_GRAPHICS, "Misc...");
-
-	/* separator */
+#ifdef GLQUAKE
+	if (!M_Display_IsSkip (DISP_ADVANCED))
+		M_Print (76, 92 + 8*DISP_ADVANCED, "Advanced Graphics...");
+#endif
 
 	{
 #ifdef GLQUAKE
@@ -3858,15 +3876,26 @@ static void M_Display_Draw (void)
 		M_DrawCharacter (64, 92 + display_cursor*8, 12+((int)(realtime*4)&1));
 
 	M_DrawRowNote (92 + 8*DISP_ITEMS, M_Display_Note (display_cursor));
-	M_Filter_Draw (76, 92 + 8*(DISP_ITEMS + 1));
+	if (M_Filter_Active ())
+	{
+		int y = 92 + 8*(DISP_ITEMS + 1);
+		/* Use the gap below the title on a short canvas. */
+		M_Filter_Draw (64, y + 8 <= M_ScreenYToCanvasY (glheight) ? y : 82);
+	}
 }
 
 static qboolean M_Display_IsSkip (int cursor)
 {
 	if (cursor < 0 || cursor >= DISP_ITEMS)
 		return true;
+#ifdef GLQUAKE
+	/* Searching Display for an effect also finds the page it lives on. */
+	if (cursor == DISP_ADVANCED && M_Filter_Active ())
+		return !M_Filter_Matches (disp_labels[cursor]) && !M_Advanced_HasMatch ();
+#else
 	if (cursor == DISP_SEP)
 		return true;
+#endif
 #if defined(WEBSOFT)
 	/* The palette lookup does not use v_contrast. */
 	if (cursor == DISP_CONTRAST)
@@ -3954,6 +3983,11 @@ static void M_Display_Key (int k)
 			return;
 		}
 #ifdef GLQUAKE
+		if (display_cursor == DISP_ADVANCED)
+		{
+			M_Menu_Advanced_f ();
+			return;
+		}
 		if (display_cursor == DISP_APPLY && VID_MenuNeedApply ())
 		{
 			VID_MenuApply ();
@@ -3999,6 +4033,232 @@ static void M_Display_Key (int k)
 	}
 }
 
+
+#ifdef GLQUAKE
+//=============================================================================
+/* ADVANCED GRAPHICS */
+
+enum
+{
+	ADV_CROSSHAIR, ADV_SIZE, ADV_OPACITY, ADV_BLOOD, ADV_DETAIL, ADV_FOG,
+	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_SHADOWS, ADV_RUST,
+	ADV_SHINE, ADV_CHROME, ADV_ITEMS
+};
+
+static int advanced_cursor;
+static const struct
+{
+	const char *label;
+	cvar_t *var;
+	const char *note;
+} advanced_rows[ADV_ITEMS] =
+{
+	{"Crosshair Image", &crosshair_image, "Off, two built-ins, then loaded images"},
+	{"Image Size", &crosshair_image_pixels, "Native or 16-64 screen pixels"},
+	{"Image Opacity", &crosshair_image_alpha, "Only affects image crosshairs"},
+	{"Blood Screen", &r_bloodscreen, "Armour includes fully absorbed hits"},
+	{"Detail Texture", &r_detail, "Adds grain to walls and floors"},
+	{"Fog Density", NULL, "Current map only; keeps the fog colour"},
+	{"Bloom", &r_bloom, "Glow around bright areas"},
+	{"Caustics", &r_caustics, "Underwater light patterns"},
+	{"Reflections", &r_water_reflection, "Needs TextEff/Shinywater"},
+	{"Shadows", &r_shadows, "Projected model shadows; session only"},
+	{"Rust", &r_rusty, "Needs TextEff surface maps"},
+	{"Shine", &r_shiny, "Needs TextEff surface maps"},
+	{"Chrome", &r_chrome, "Needs TextEff model maps"}
+};
+
+static qboolean M_Advanced_IsSkip (int i)
+{
+	if (i < 0 || i >= ADV_ITEMS)
+		return true;
+	return !M_Filter_Matches (advanced_rows[i].label) &&
+		(!advanced_rows[i].var || !M_Filter_Matches (advanced_rows[i].var->name));
+}
+
+static qboolean M_Advanced_HasMatch (void)
+{
+	int i;
+	for (i = 0; i < ADV_ITEMS; i++)
+		if (!M_Advanced_IsSkip (i))
+			return true;
+	return false;
+}
+
+static void M_Advanced_Move (int dir)
+{
+	int guard = ADV_ITEMS;
+	do {
+		advanced_cursor = (advanced_cursor + dir + ADV_ITEMS) % ADV_ITEMS;
+	} while (M_Advanced_IsSkip (advanced_cursor) && --guard);
+}
+
+static void M_Menu_Advanced_f (void)
+{
+	Key_SetDest (key_menu);
+	m_state = m_advanced;
+	m_entersound = true;
+	if (M_Filter_Matches (disp_labels[DISP_ADVANCED]))
+		M_Filter_Clear ();
+	else if (M_Advanced_IsSkip (advanced_cursor))
+		M_Advanced_Move (1);
+}
+
+/* The picker is one ring: off, glyph, reticle, then the dense set the
+ * renderer actually loaded. Never remember a texture ID across a restart. */
+static int M_Advanced_Sight (int count)
+{
+	int image = crosshair_image.integer;
+	if (!crosshair.integer)
+		return 0;
+	if (image >= 0 && image < count)
+		return 3 + image;
+	return crosshair.integer == 2 ? 2 : 1;
+}
+
+static void M_Advanced_Adjust (int dir)
+{
+	cvar_t *var = advanced_rows[advanced_cursor].var;
+	float f;
+	int caustics, detail, count, blood, sight;
+
+	if (M_Advanced_IsSkip (advanced_cursor))
+		return;
+	S_LocalSound ("raven/menu3.wav");
+	switch (advanced_cursor)
+	{
+	case ADV_CROSSHAIR:
+		R_TextEff_Counts (&caustics, &detail, &count, &blood);
+		sight = (M_Advanced_Sight (count) + dir + count + 3) % (count + 3);
+		Cvar_SetValueQuick (&crosshair, sight == 2 ? 2 : sight != 0);
+		if (sight)
+			Cvar_SetValueQuick (var, sight >= 3 ? sight - 3 : -1);
+		break;
+	case ADV_SIZE:
+		f = R_TextEff_CrosshairPixels ();
+		if ((f == 16 && dir < 0) || (f == 64 && dir > 0))
+			Cvar_SetQuick (var, "");
+		else if (!f)
+			Cvar_SetValueQuick (var, dir > 0 ? 16 : 64);
+		else
+			Cvar_SetValueQuick (var, CLAMP (16, f + dir * 4, 64));
+		break;
+	case ADV_OPACITY:
+		f = R_TextEff_CrosshairOpacity () + dir * 0.05f;
+		Cvar_SetValueQuick (var, CLAMP (0, f, 1));
+		break;
+	case ADV_FOG:
+		f = Fog_GetDensity () + dir * 0.01f;
+		Cmd_ExecuteString (va ("fog %.3f", CLAMP (0, f, 1)), src_command);
+		break;
+	case ADV_BLOOD:
+	case ADV_SHADOWS:
+		Cvar_SetValueQuick (var, (CLAMP (0, var->integer, 2) + dir + 3) % 3);
+		break;
+	default:
+		Cvar_SetValueQuick (var, !var->integer);
+		break;
+	}
+}
+
+static void M_Advanced_Draw (void)
+{
+	static const char *const sights[] = {"Off", "Plus", "Reticle"};
+	static const char *const blood_modes[] = {"Off", "Health", "Armour"};
+	static const char *const shadows[] = {"Off", "Flat", "Slope"};
+	int first = M_OptionsFirstRow (m_advanced);
+	int caustics, detail, count, blood, sight, i;
+	const char *note;
+	int hover = M_MouseToMenuItem (menu_mouse_y, first, 8, ADV_ITEMS);
+
+	if (!M_Advanced_IsSkip (hover) && M_PointerCanvasX () < 236)
+		advanced_cursor = hover;
+	M_ScrollTitleAt ("gfx/menu/title3.lmp", first - 92);
+	M_PrintWhite (92, first - 16, "Advanced Graphics");
+	R_TextEff_Counts (&caustics, &detail, &count, &blood);
+	sight = M_Advanced_Sight (count);
+	for (i = 0; i < ADV_ITEMS; i++)
+	{
+		int y = first + 8*i;
+		const char *value;
+		cvar_t *var = advanced_rows[i].var;
+		if (M_Advanced_IsSkip (i))
+			continue;
+		M_Print (20, y, advanced_rows[i].label);
+		switch (i)
+		{
+		case ADV_CROSSHAIR:
+			value = sight < 3 ? sights[sight] : va ("%d of %d", sight - 2, count);
+			break;
+		case ADV_SIZE:
+			value = *var->string ? va ("%g px", R_TextEff_CrosshairPixels ()) : "Native";
+			break;
+		case ADV_OPACITY:
+			value = va ("%.0f%%", 100 * R_TextEff_CrosshairOpacity ());
+			break;
+		case ADV_BLOOD:   value = blood_modes[CLAMP (0, var->integer, 2)]; break;
+		case ADV_FOG:     value = va ("%.3g", Fog_GetDensity ()); break;
+		case ADV_SHADOWS: value = shadows[CLAMP (0, var->integer, 2)]; break;
+		default:          value = var->integer ? "On" : "Off"; break;
+		}
+		M_PrintWhite (152, y, value);
+	}
+	M_Print (248, first, "Preview");
+	Draw_FillAlpha (240, first + 12, 72, 72, 0.12f, 0.12f, 0.12f, 0.85f);
+	if (sight)
+		Draw_CrosshairPreview (276, first + 48, 64);
+	else
+		M_PrintWhite (264, first + 44, "Off");
+	if (M_Advanced_IsSkip (advanced_cursor))
+		note = "No matches";
+	else
+	{
+		M_DrawCharacter (8, first + 8*advanced_cursor, 12 + ((int)(realtime*4)&1));
+		note = advanced_rows[advanced_cursor].note;
+		if (advanced_cursor <= ADV_OPACITY && !count)
+			note = "No TextEff crosshair images loaded";
+		else if (advanced_cursor <= ADV_OPACITY && crosshair_image.integer >= count && sight)
+			note = "Missing image; using built-in sight";
+		else if ((advanced_cursor == ADV_SIZE || advanced_cursor == ADV_OPACITY) && sight < 3)
+			note = "Select an image to see this setting";
+		else if (advanced_cursor == ADV_BLOOD && !blood)
+			note = "No TextEff blood images loaded";
+		else if (advanced_cursor == ADV_DETAIL && !detail)
+			note = "No TextEff detail texture loaded";
+		else if (advanced_cursor == ADV_CAUSTICS && !caustics)
+			note = "Uses the built-in underwater pattern";
+	}
+	M_DrawRowNote (first + 8*ADV_ITEMS, note);
+	M_Filter_Draw (20, first + 8*(ADV_ITEMS + 1));
+}
+
+static void M_Advanced_Key (int k)
+{
+	switch (k)
+	{
+	case K_ESCAPE:
+		if (M_Filter_Active ())
+			M_Filter_Clear ();
+		else
+			M_Menu_Display_f ();
+		break;
+	case K_UPARROW:
+	case K_DOWNARROW:
+		S_LocalSound ("raven/menu1.wav");
+		M_Advanced_Move (k == K_UPARROW ? -1 : 1);
+		break;
+	case K_ENTER:
+	case K_LEFTARROW:
+	case K_RIGHTARROW:
+		M_Advanced_Adjust (k == K_LEFTARROW ? -1 : 1);
+		break;
+	default:
+		if (M_Filter_HandleKey (k) && M_Advanced_IsSkip (advanced_cursor))
+			M_Advanced_Move (1);
+		break;
+	}
+}
+#endif
 
 //=============================================================================
 /* RENDERING SUBMENU */
@@ -11439,7 +11699,7 @@ void M_Draw (void)
 			 * dims these submenus like every other menu. */
 			if (!ui_live_preview.integer
 			    || (m_state != m_display && m_state != m_video
-			        && m_state != m_rendering && m_state != m_graphics))
+			        && m_state != m_rendering && m_state != m_graphics && m_state != m_advanced))
 			{
 				if (M_MenuBgStyle () == MENUBG_STYLE_DARK)
 				{
@@ -11540,6 +11800,11 @@ void M_Draw (void)
 		break;
 	case m_graphics:
 		M_Graphics_Draw ();
+		break;
+	case m_advanced:
+#ifdef GLQUAKE
+		M_Advanced_Draw ();
+#endif
 		break;
 	case m_sound:
 		M_Sound_Draw ();
@@ -11753,6 +12018,9 @@ static int M_OptionsFirstRow (enum m_state_e state)
 {
 	switch (state)
 	{
+#ifdef GLQUAKE
+	case m_advanced:		return MenuCanvas_OptionsFirst (M_ScreenYToCanvasY (glheight), ADV_ITEMS + 2);
+#endif
 #ifdef WEBSOFT
 	case m_rendering:	return MenuCanvas_OptionsFirst (vid.height, REND_ITEMS + 2);
 	case m_graphics:	return MenuCanvas_OptionsFirst (vid.height, GFX_ITEMS + 2);
@@ -11853,6 +12121,16 @@ static qboolean M_MousePress (void)
 		return M_MainHover (M_MainFirstRow ()) < 0;
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
+#ifdef GLQUAKE
+	if (m_state == m_advanced)
+	{
+		int x = M_PointerCanvasX ();
+		int row = M_MouseToMenuItem (menu_mouse_y, M_OptionsFirstRow (m_state), 8, ADV_ITEMS);
+		if (x < 8 || x >= 236 || M_Advanced_IsSkip (row))
+			return true;
+		advanced_cursor = row;
+	}
+#endif
 	return M_Slider_MousePress ();
 }
 
@@ -11960,6 +12238,51 @@ void M_Keybind (int key)
 	Key_SetDest (key_menu);
 }
 
+static int M_GamepadMenuKey (int key)
+{
+	/* Gamepad menu navigation: A=Enter, B=Escape (Western/Xbox/Steam Deck
+	 * convention). Lets a gamepad-only player traverse menus without a
+	 * keyboard. uhexen2-x552. */
+	if (key == K_GP_A)
+		return K_ENTER;
+	if (key == K_GP_B)
+		return K_ESCAPE;
+	/* D-pad → arrows so menu nav works alongside the new K_GP_DPAD_*
+	 * keycodes that exist for in-game bindings. uhexen2-x552. */
+	if (key == K_GP_DPAD_UP || key == K_GP_DPAD_DOWN ||
+	    key == K_GP_DPAD_LEFT || key == K_GP_DPAD_RIGHT)
+	{
+		/* Debounce repeats of the same direction.  A d-pad press should move
+		 * the cursor exactly one item, but on a Steam Deck one press was
+		 * moving two — the device filter added in in_sdl.c for uhexen2-flj2
+		 * covers the duplicate-device case, and this covers any other source
+		 * of a doubled press (Steam Input's own d-pad auto-repeat, say) that
+		 * we cannot see from here.  The window is deliberately short: it is
+		 * far longer than the milliseconds a duplicate takes to arrive, and
+		 * far shorter than a deliberate second tap, so navigation stays
+		 * responsive.  Only menu navigation is affected — in-game d-pad
+		 * bindings still see every K_GP_DPAD_* event. */
+		static double	dpad_next_ok;
+		static int	dpad_last;
+		const double	DPAD_MENU_DEBOUNCE = 0.1;
+
+		if (key == dpad_last && realtime < dpad_next_ok)
+			return 0;
+		dpad_last = key;
+		dpad_next_ok = realtime + DPAD_MENU_DEBOUNCE;
+
+		if (key == K_GP_DPAD_UP)
+			key = K_UPARROW;
+		else if (key == K_GP_DPAD_DOWN)
+			key = K_DOWNARROW;
+		else if (key == K_GP_DPAD_LEFT)
+			key = K_LEFTARROW;
+		else
+			key = K_RIGHTARROW;
+	}
+	return key;
+}
+
 void M_Keydown (int key, qboolean repeat)
 {
 	/* Mouse support: click=Enter, wheel=Up/Down.  A click the pointer layer
@@ -11995,46 +12318,8 @@ void M_Keydown (int key, qboolean repeat)
 		key = K_UPARROW;
 	else if (key == K_MWHEELDOWN)
 		key = K_DOWNARROW;
-	/* Gamepad menu navigation: A=Enter, B=Escape (Western/Xbox/Steam Deck
-	 * convention). Lets a gamepad-only player traverse menus without a
-	 * keyboard. uhexen2-x552. */
-	else if (key == K_GP_A)
-		key = K_ENTER;
-	else if (key == K_GP_B)
-		key = K_ESCAPE;
-	/* D-pad → arrows so menu nav works alongside the new K_GP_DPAD_*
-	 * keycodes that exist for in-game bindings. uhexen2-x552. */
-	else if (key == K_GP_DPAD_UP || key == K_GP_DPAD_DOWN ||
-		 key == K_GP_DPAD_LEFT || key == K_GP_DPAD_RIGHT)
-	{
-		/* Debounce repeats of the same direction.  A d-pad press should move
-		 * the cursor exactly one item, but on a Steam Deck one press was
-		 * moving two — the device filter added in in_sdl.c for uhexen2-flj2
-		 * covers the duplicate-device case, and this covers any other source
-		 * of a doubled press (Steam Input's own d-pad auto-repeat, say) that
-		 * we cannot see from here.  The window is deliberately short: it is
-		 * far longer than the milliseconds a duplicate takes to arrive, and
-		 * far shorter than a deliberate second tap, so navigation stays
-		 * responsive.  Only menu navigation is affected — in-game d-pad
-		 * bindings still see every K_GP_DPAD_* event. */
-		static double	dpad_next_ok;
-		static int	dpad_last;
-		const double	DPAD_MENU_DEBOUNCE = 0.1;
-
-		if (key == dpad_last && realtime < dpad_next_ok)
-			return;
-		dpad_last = key;
-		dpad_next_ok = realtime + DPAD_MENU_DEBOUNCE;
-
-		if (key == K_GP_DPAD_UP)
-			key = K_UPARROW;
-		else if (key == K_GP_DPAD_DOWN)
-			key = K_DOWNARROW;
-		else if (key == K_GP_DPAD_LEFT)
-			key = K_LEFTARROW;
-		else
-			key = K_RIGHTARROW;
-	}
+	else if (!(key = M_GamepadMenuKey (key)))
+		return;
 
 	/* Suppress key repeat for everything except navigation/escape */
 	if (repeat)
@@ -12111,6 +12396,11 @@ void M_Keydown (int key, qboolean repeat)
 		return;
 	case m_graphics:
 		M_Graphics_Key (key);
+		return;
+	case m_advanced:
+#ifdef GLQUAKE
+		M_Advanced_Key (key);
+#endif
 		return;
 	case m_sound:
 		M_Sound_Key (key);

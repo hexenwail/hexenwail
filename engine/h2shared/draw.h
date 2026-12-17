@@ -50,6 +50,9 @@ void Draw_TransPic (int x, int y, qpic_t *pic);
 void Draw_TransPicCropped (int x, int y, qpic_t *pic);
 void Draw_ConsoleBackground (int lines);
 void Draw_Crosshair (void);
+#ifdef GLQUAKE
+void Draw_CrosshairPreview (int x, int y, int extent);
+#endif
 
 /* The web builds publish the same extended 2D API as the GL build: the WebGL2
  * configuration because it *is* the GL renderer, the software configuration
