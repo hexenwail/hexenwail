@@ -33,7 +33,7 @@
 
 void Sbar_Init(void);
 void Sbar_Changed(void);
-void Sbar_Draw(void);
+int  Sbar_Draw(void);	// visible height at the right edge, in status-bar units
 void SB_InvChanged(void);
 void SB_InvReset(void);
 int  SB_GetSelectedArtifact(void);	// artifact id to store in a savegame, -1 if none

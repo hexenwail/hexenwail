@@ -1806,6 +1806,8 @@ void SCR_UpdateScreen (void)
 #endif	/* H2W */
 	else
 	{
+		int bar_height = 0;
+
 		if (crosshair.integer && !cls.demoplayback)
 			Draw_Crosshair();
 
@@ -1815,13 +1817,19 @@ void SCR_UpdateScreen (void)
 			SCR_DrawNet();
 			SCR_DrawTurtle();
 			SCR_DrawPause();
-			Sbar_Draw();
+			bar_height = Sbar_Draw ();
 		}
 		SCR_DrawDemoBar ();
 		GL_SetCanvas (CANVAS_DEFAULT);
 		SCR_CheckDrawCenterString();
-		SCR_DrawReadouts (vid.width, vid.height - sb_lines, scr_showfps.integer,
-				  scr_showclock.integer, scr_showspeed.integer);
+		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer)
+		{
+			scr_corner_t corner = {vid.width, vid.height, 0, 0};
+			if (bar_height)
+				SCR_ReserveBar (&corner, vid.width, vid.height,
+						UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT, bar_height);
+			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
+		}
 		SCR_DrawDevStats();
 
 		Plaque_Draw(plaquemessage, false);

@@ -998,27 +998,6 @@ static void SCR_DrawPointFileLabel (void)
 
 /*
 ==============
-SCR_InfoCorner
-
-The bottom-right corner the debug readouts stack up from, in CANVAS_INFO's own
-coordinates.  They used to measure from vid.width/vid.height, which is only the
-right answer while the canvas is 1:1; with scr_infoscale it no longer is, and
-the status bar they sit above is measured in vid space either way, so its height
-has to come across with them.  uhexen2-r9qj.
-==============
-*/
-static void SCR_InfoCorner (int *right, int *bottom)
-{
-	int	w, h;
-
-	SCR_InfoCanvasSize (&w, &h);
-	*right = w;
-	/* round the bar up, so a half-canvas-pixel of it never overlaps the text */
-	*bottom = h - (sb_lines * h + vid.height - 1) / vid.height;
-}
-
-/*
-==============
 SCR_DrawDevStats
 
 Ironwail's devstats overlay: what each per-frame pool holds right now, and the
@@ -1088,12 +1067,12 @@ carry state.
 */
 #define SHOWFIELDS_MAX_LINES	40
 
-static void SCR_DrawShowFields (int right, int bottom)
+static void SCR_DrawShowFields (const scr_corner_t *corner)
 {
 	char		lines[SHOWFIELDS_MAX_LINES][64];
 	edict_t		*ed;
 	int		i, n = 0, nfd;
-	int		x, y, widest = 0, limit = SHOWFIELDS_MAX_LINES;
+	int		x, y, widest = 0;
 
 	if (!r_showfields.integer)
 		return;
@@ -1106,19 +1085,11 @@ static void SCR_DrawShowFields (int right, int bottom)
 	if (!ed || ed->free)
 		return;
 
-	/* Leave a row for the panel padding above the last readout. */
-	if (r_showfields_align.integer)
-	{
-		limit = q_min (limit, (bottom - 8) / 8);
-		if (limit < 1)
-			return;
-	}
-
 	nfd = ED_NumFieldDefs ();
 
 	q_snprintf (lines[n++], sizeof(lines[0]), "edict %d", r_showfields_edict);
 
-	for (i = 1; i < nfd && n < limit; i++)
+	for (i = 1; i < nfd && n < SHOWFIELDS_MAX_LINES; i++)
 	{
 		ddef_t		*d = ED_FieldDefAt (i);
 		const char	*name, *val;
@@ -1136,8 +1107,8 @@ static void SCR_DrawShowFields (int right, int bottom)
 		q_snprintf (lines[n++], sizeof(lines[0]), "%s %s", name, val);
 	}
 
-	if (n >= limit && i < nfd)
-		q_strlcpy (lines[limit - 1], "...", sizeof(lines[0]));
+	if (n == SHOWFIELDS_MAX_LINES && i < nfd)
+		q_strlcpy (lines[n - 1], "...", sizeof(lines[0]));
 
 	for (i = 0; i < n; i++)
 	{
@@ -1148,7 +1119,21 @@ static void SCR_DrawShowFields (int right, int bottom)
 
 	if (r_showfields_align.integer)
 	{
-		x = right - widest * 8 - 8;
+		int bottom = corner->bottom;
+		int limit;
+
+		x = corner->right - widest * 8 - 8;
+		/* The padded field panel may be wider than the readouts. */
+		if (x - 4 < corner->bar_right)
+			bottom = q_min (bottom, corner->bar_top);
+		limit = (bottom - 8) / 8;
+		if (limit < 1)
+			return;
+		if (n > limit)
+		{
+			n = limit;
+			q_strlcpy (lines[n - 1], "...", sizeof(lines[0]));
+		}
 		y = bottom - n * 8 - 8;
 	}
 	else
@@ -2445,6 +2430,7 @@ void SCR_UpdateScreen (void)
 		 * stops the disconnect-net icon from drawing on top of the
 		 * menu backdrop. */
 		qboolean have_world = (cl.worldmodel && cls.signon == SIGNONS);
+		int bar_height = 0;
 
 		if (have_world)
 		{
@@ -2465,7 +2451,7 @@ void SCR_UpdateScreen (void)
 #if !defined(SERVERONLY) && !defined(H2W)
 			if (!CSQC_DrawHud ())
 #endif
-				Sbar_Draw();
+				bar_height = Sbar_Draw ();
 			SCR_DrawDemoBar ();
 		}
 		/* Debug readouts on their own canvas so scr_infoscale can size
@@ -2473,11 +2459,16 @@ void SCR_UpdateScreen (void)
 		GL_SetCanvas (CANVAS_INFO);
 		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields.integer)
 		{
-			int right, bottom;
-			SCR_InfoCorner (&right, &bottom);
-			bottom = SCR_DrawReadouts (right, bottom, scr_showfps.integer,
-						   scr_showclock.integer, scr_showspeed.integer);
-			SCR_DrawShowFields (right, bottom);
+			scr_corner_t corner = {0};
+			SCR_InfoCanvasSize (&corner.right, &corner.bottom);
+			if (bar_height)
+			{
+				int w, h;
+				SCR_SbarViewport (&w, &h);
+				SCR_ReserveBar (&corner, glwidth, glheight, w, h, bar_height);
+			}
+			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
+			SCR_DrawShowFields (&corner);
 		}
 		SCR_DrawDevStats();
 

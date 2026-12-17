@@ -29,6 +29,8 @@
 #define BAR_BOTTOM_HEIGHT		98.0
 #define BAR_TOTAL_HEIGHT		(BAR_TOP_HEIGHT+BAR_BOTTOM_HEIGHT)
 #define BAR_BUMP_HEIGHT			23.0
+#define SBAR_TOTAL_HEIGHT	(BAR_BUMP_HEIGHT + BAR_TOP_HEIGHT + BAR_BOTTOM_HEIGHT)
+#define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 #define INVENTORY_DISPLAY_TIME		4
 
 #define RING_FLIGHT			1
@@ -246,28 +248,29 @@ static void Sbar_BarAlpha (qboolean on)
 #endif
 }
 
-void Sbar_Draw(void)
+int Sbar_Draw(void)
 {
 	float	delta;
 	char	tempStr[80];
 	int	mana, maxMana;
+	int	visible;
 
 	if (intro_playing)		// the mission pack intro is active
 	{
 		scr_fullupdate = 0;
 		scr_copyeverything = 1;
-		return;
+		return 0;
 	}
 
 	if ((int)Cvar_VariableValue("hide_hud"))
-		return;
+		return 0;
 
 	/* Protocol 21 demos: hide HUD for cinematic playback */
 	if (cls.demoplayback && cl_protocol >= PROTOCOL_UH2_114)
-		return;
+		return 0;
 
 	if (scr_con_current == vid.height)	// console is full screen
-		return;
+		return 0;
 
 	DrawArtifactInventory();
 
@@ -316,6 +319,15 @@ void Sbar_Draw(void)
 	Sbar_DrawTransPic(138, -8, Draw_CachePic("gfx/topbumpm.lmp"));
 	Sbar_DrawTransPic(269, -23, Draw_CachePic("gfx/topbumpr.lmp"));
 
+	/* Use the same rounding as the sliding skull artwork, including when
+	 * software reuses a previously drawn bar. sb_lines sizes the 3D view,
+	 * not the bar (at viewsize 110 it is zero under a full bar). */
+	visible = UI_SBAR_CANVAS_HEIGHT - SBAR_Y(-(int)BAR_BUMP_HEIGHT);
+#ifdef GLQUAKE
+	if (scr_sbaralpha.value <= 0)
+		visible = 0;
+#endif
+
 	if (BarHeight > BAR_TOP_HEIGHT || m_state != m_none || scr_viewsize.integer > 100)
 		sb_updates = 0;
 
@@ -323,7 +335,7 @@ void Sbar_Draw(void)
 	if (sb_updates >= vid.numpages)
 	{
 		Sbar_BarAlpha (false);
-		return;
+		return visible;
 	}
 #endif
 
@@ -338,7 +350,8 @@ void Sbar_Draw(void)
 		Sbar_BarAlpha (false);	/* the minimal HUD is not the bar */
 		SetChainPosition(cl.v.health, cl.v.max_health, true);
 		DrawFullScreenInfo();
-		return;
+		/* The minimal HUD only draws the selected artifact on the right. */
+		return cl.inv_selected >= 0 ? q_max (visible, 30) : visible;
 	}
 
 	Sbar_DrawPic(0, 0, Draw_CachePic("gfx/topbar1.lmp"));
@@ -402,6 +415,7 @@ void Sbar_Draw(void)
 		DrawBarArtifactIcon(144, 3, cl.inv_selected);
 	}
 	Sbar_BarAlpha (false);
+	return visible;
 }
 
 //==========================================================================
@@ -1986,8 +2000,6 @@ void SB_ViewSizeChanged(void)
 //
 //==========================================================================
 
-#define SBAR_TOTAL_HEIGHT	(BAR_BUMP_HEIGHT + BAR_TOP_HEIGHT + BAR_BOTTOM_HEIGHT)
-#define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 
 /* GL_SetCanvas places the status bar canvas on the screen from its own copy
  * of these dimensions; the two must not drift apart. */

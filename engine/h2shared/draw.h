@@ -152,6 +152,9 @@ extern cvar_t scr_conchars_yellow;
  * canvases size themselves against, and what SCR_CalcUIScale's auto reads.
  * Both are exactly glwidth/glheight at the default aspect.  uhexen2-a5nn.37 */
 void SCR_GuiSize (int *w, int *h);
+#ifdef GLQUAKE
+void SCR_SbarViewport (int *w, int *h);	/* full CANVAS_SBAR in framebuffer pixels */
+#endif
 qboolean Draw_MenuReachesLine (int y);	/* GitHub #135 */
 
 float SCR_CalcUIScale (cvar_t *user);

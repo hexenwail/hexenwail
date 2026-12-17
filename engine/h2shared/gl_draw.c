@@ -112,14 +112,6 @@ cvar_t	scr_conbrightness   = {"scr_conbrightness",   "1", CVAR_ARCHIVE};
 /* Inky's yellow highlight font in place of the stock red (draw_charset.c). */
 cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
 
-/* Hexen II statusbar logical dimensions (see sbar.c).
-   The CANVAS_SBAR canvas reserves room for the top bumps above the
-   main bar and for the lower info bar that drops down on showinfo. */
-#define SBAR_CANVAS_W		320
-#define SBAR_CANVAS_TOP_H	46		/* main bar height (BAR_TOP_HEIGHT) */
-#define SBAR_CANVAS_BUMP_H	23		/* bumps above the main bar */
-#define SBAR_CANVAS_BOT_H	98		/* lower bar height (BAR_BOTTOM_HEIGHT) */
-
 static GLuint		menuplyr_textures[MAX_PLAYER_CLASS];	// player textures in multiplayer config screens
 static GLuint		draw_backtile;
 static GLuint		conback;
@@ -2558,6 +2550,19 @@ float SCR_InfoCanvasSize (int *w, int *h)
 	return s;
 }
 
+/* The readouts need the same pixel rounding as the actual viewport,
+ * including scr_pixelaspect and the horizontal fit clamp. */
+void SCR_SbarViewport (int *w, int *h)
+{
+	int gw, gh;
+	float s = SCR_CalcUIScale (&scr_sbarscale);
+
+	SCR_GuiSize (&gw, &gh);
+	s = q_min (s, (float)gw / UI_CANVAS_WIDTH);
+	*w = (int)(UI_CANVAS_WIDTH * s * ((float)glwidth / gw));
+	*h = (int)(UI_SBAR_CANVAS_HEIGHT * s * ((float)glheight / gh));
+}
+
 /*
 ================
 GL_SetCanvas
@@ -2573,18 +2578,10 @@ void GL_SetCanvas (canvastype newcanvas)
 {
 	float	s;
 	int	w, h;
-	/* The canvas's logical extent is the framebuffer squashed by
-	 * scr_pixelaspect; its VIEWPORT is still in real pixels.  px/py convert
-	 * between the two, and are 1 at the default aspect.  uhexen2-a5nn.37 */
 	int	gw, gh;
-	float	px, py;
 
 	if (newcanvas == currentcanvas)
 		return;
-
-	SCR_GuiSize (&gw, &gh);
-	px = (float)glwidth  / (float)gw;
-	py = (float)glheight / (float)gh;
 
 	/* Flush any pending glyph quads under the OLD projection before
 	 * we reload the matrices for the new canvas. */
@@ -2602,26 +2599,21 @@ void GL_SetCanvas (canvastype newcanvas)
 		GL_Ortho (0, vid.width, vid.height, 0, -99999, 99999);
 		break;
 	case CANVAS_SBAR:
-		s = SCR_CalcUIScale (&scr_sbarscale);
-		/* clamp so the canvas always fits horizontally */
-		s = q_min (s, (float)gw / (float)SBAR_CANVAS_W);
-		w = (int)((float)SBAR_CANVAS_W * s * px);
-		h = (int)((float)(SBAR_CANVAS_BUMP_H + SBAR_CANVAS_TOP_H + SBAR_CANVAS_BOT_H) * s * py);
+		SCR_SbarViewport (&w, &h);
 		/* viewport anchored to the bottom of the screen, centered horizontally */
 		R_SetViewport (glx + (glwidth - w) / 2, gly, w, h);
 		/* logical y: [0, total_h]. y=0 is the top of the canvas (top of bumps
 		   when the lower info bar is fully extended), y=total_h is the screen
 		   bottom. All-positive coords keep Draw_PicCropped's "y < 0 means
 		   off-screen-top" cropping path from triggering on the top bumps. */
-		GL_Ortho (0, SBAR_CANVAS_W,
-			  SBAR_CANVAS_BUMP_H + SBAR_CANVAS_TOP_H + SBAR_CANVAS_BOT_H,
-			  0, -99999, 99999);
+		GL_Ortho (0, UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT, 0, -99999, 99999);
 		break;
 	case CANVAS_MENU:
+		SCR_GuiSize (&gw, &gh);
 		s = SCR_CalcUIScale (&scr_menuscale);
 		/* Clamp horizontally so the 320-wide canvas fits the screen. */
 		s = q_min (s, (float)gw / 320.0f);
-		w = (int)(320.0f * s * px);
+		w = (int)(320.0f * s * ((float)glwidth / gw));
 		/* Canvas fills the screen vertically — same convention as the
 		 * pre-canvas menu (logical y maps 1:1 onto pixel y at scale=1,
 		 * grows with scale). Logical height = glheight / s so items
@@ -2639,6 +2631,7 @@ void GL_SetCanvas (canvastype newcanvas)
 		GL_Ortho (0, w, h, 0, -99999, 99999);
 		break;
 	case CANVAS_CROSSHAIR:
+		SCR_GuiSize (&gw, &gh);
 		s = SCR_CalcUIScale (&scr_crosshairscale);
 		s = q_min (s, (float)gw / 32.0f);
 		s = q_min (s, (float)gh / 32.0f);

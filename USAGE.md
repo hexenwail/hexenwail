@@ -10,6 +10,10 @@ If you shrink the window, the game uses a smaller scale as needed and restores
 your choice when there is room. HUD and console size are independent.
 The web software renderer uses its native 1× menu.
 
+FPS, clock and speed readouts sit beside the status bar when they fit.
+On narrower screens they move above the skulls, including when you expand
+the bar with `+showinfo`.
+
 The main menu is vertically centred. Adjust **Options → Display → Backdrop Dim**
 to change the contrast behind the lettering, or set it to zero to remove the
 shading.
