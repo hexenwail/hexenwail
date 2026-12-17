@@ -26,8 +26,8 @@
 # gamecode/ is the spare copy BUILD_INFO.txt and gamecode/README.txt describe.
 #
 # The Windows tree is Hexen II's flat layout -- hexenwail.exe and its DLLs at
-# the root beside an empty data1/ -- so users extract straight into their
-# Hexen II directory and drop pak0.pak/pak1.pak into data1/.
+# the root beside data1/ -- so users can extract straight into their
+# Hexen II directory or bring over its complete data1/ contents.
 #
 # --flat-linux exists only to keep the tester build's Linux layout what it has
 # always been; the release zip keeps linux-x86_64/ as a directory.  They
@@ -100,8 +100,16 @@ cp -rL "$src/gamecode" "$win/"
 test -f "$win/gamecode/data1/progs.dat"
 cp -rL "$src/licenses" "$win/"
 cp -L "$src/BUILD_INFO.txt" "$win/"
-echo "Place your Hexen II pak files (pak0.pak, pak1.pak) in this folder." \
-	>"$win/data1/README - put pak files here.txt"
+cat >"$win/data1/README - game files.txt" <<'EOF'
+Copy the contents of your retail Hexen II data1 folder here.
+Keep the loose files (PROGS.DAT, PROGS2.DAT, Hexen.rc, Strings.txt)
+alongside pak0.pak and pak1.pak. The paks alone cannot start a map.
+You should see data1\pak0.pak, not data1\data1\pak0.pak.
+
+For Portal of Praevus, put the complete portals folder beside data1.
+For the free demo instead, run get_demo.cmd beside hexenwail.exe in a
+separate installation without retail data.
+EOF
 
 if [ -n "$version" ]; then
 	# Paths inside the zips are relative to each tree's root, so the entries
