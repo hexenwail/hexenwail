@@ -58,7 +58,8 @@ typedef struct
 	char		modelname[MAX_QPATH];	// maps/<name>.bsp, for model_precache[0]
 	struct qmodel_s	*worldmodel;
 	const char	*model_precache[MAX_MODELS];	// NULL terminated
-	const char	*sound_precache[MAX_SOUNDS];	// NULL terminated
+	const char	*sound_precache[MAX_SOUNDS];	// NULL terminated unless full
+	qboolean	sound_overflow;	// omitted at least one sound this map
 	const char	*lightstyles[MAX_LIGHTSTYLES];
 	struct qmodel_s	*models[MAX_MODELS];
 

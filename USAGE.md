@@ -610,10 +610,12 @@ shared HW layer and puts the advertised mod above it, so Siege is still
 HexenWorld protocol rather than a third protocol.
 
 For HexenWorld co-op, start `hwsv` with `+deathmatch 0 +coop 1 +map demo1`.
-Exits carry players to the next map without Hexen II's hub saves. The
-HexenWorld protocol allows 255 sounds per map. If a campaign map needs more,
-the server warns and play continues without the extra sounds. Set `developer 1`
-to see which sounds were omitted.
+Exits carry players to the next map without Hexen II's hub saves.
+With `+deathmatch 0`, **whether or not co-op is enabled**, a campaign map
+such as Barbican (`demo2`) can exceed HexenWorld's limit of 255 sounds.
+The server keeps the first 255, warns once per map and continues without
+the extra sounds. Use `+developer 1` before `+map` to list the omissions.
+Deathmatch still treats a sound overflow as a map error.
 
 Siege is **not** contained entirely in `pak4.pak`. The upstream
 `hexenworld mods/siege.tgz` archive installs a `siege/` directory containing,

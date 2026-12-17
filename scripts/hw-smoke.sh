@@ -9,7 +9,7 @@
 #      a dead port and disconnect before the 5 second connect retry.  Only
 #      HWCL_Disconnect can drop the loading plaque there -- no download ever
 #      starts and no retry fires -- so a missing drop prints "load timeout.".
-#   1. hwsv boots, mounts hw/ on top of data1, spawns a map.
+#   1. hwsv loads Barbican with and without co-op, then starts the test map.
 #   2. A tiny UDP fixture sends client A a syntactically valid H2 acceptance
 #      and then stays silent. The bounded post-accept timeout must still select
 #      HW; client B uses the explicit hw:// override. Each signs on, mounts the
@@ -268,6 +268,20 @@ if [ "$HW_DATA" -eq 0 ]; then
 fi
 
 if [ "$SKIP_BASE" -eq 0 ]; then
+# Both campaign modes can fill the byte-sized sound list on demo2 (#960).
+# Check the active map, not the earlier PHS build that precedes entity spawn.
+for coop in 0 1; do
+	log="$WORK/demo2-$coop.log"
+	if ! timeout -k 2 30 "$SERVER" -basedir "$BASEDIR" -userdir "$WORK/demo2-$coop" \
+			-ip 127.0.0.1 -port 0 +deathmatch 0 +coop "$coop" +skill 0 \
+			+map demo2 +serverinfo +quit </dev/null >"$log" 2>&1 ||
+			! grep -aqE '^map[[:space:]]+demo2[[:space:]]*$' "$log"; then
+		tail -40 "$log"
+		fail "demo2 did not spawn with deathmatch 0, coop $coop"
+		exit 1
+	fi
+done
+
 # --- hwsv on a pty so the console accepts commands ---
 mkfifo "$FIFO"
 exec 3<>"$FIFO"		# keep a writer open so the reader never sees EOF
