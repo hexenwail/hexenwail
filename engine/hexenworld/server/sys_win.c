@@ -418,7 +418,7 @@ char *Sys_DateTimeString (char *buf)
 
 const char *Sys_ConsoleInput (void)
 {
-	static char	con_text[256];
+	static char	con_text[255 + 2];	/* text, newline and NUL */
 	static int	textlen;
 	INPUT_RECORD	recs[1024];
 	int		ch;
@@ -450,6 +450,8 @@ const char *Sys_ConsoleInput (void)
 				WriteFile(houtput, "\r\n", 2, &dummy, NULL);
 				if (textlen != 0)
 				{
+					/* Keep pasted commands separate in hwsv's frame queue. */
+					con_text[textlen++] = '\n';
 					con_text[textlen] = 0;
 					textlen = 0;
 					return con_text;
