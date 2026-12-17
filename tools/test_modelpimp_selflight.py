@@ -441,6 +441,7 @@ SCALARS = {"match": "1", "poolfar": "0", "poolnear": "1", "entfar": "0",
 # The head of PF_pimpmodel, up to the point a call has succeeded, runs against
 # these: edict 10's .model names a string; 1 loads, 2 does not.
 PF_STUBS = r"""
+static qboolean isDedicated;
 typedef struct { struct { int model; } v; } edict_t;
 static edict_t edicts[MAX_EDICTS], *parm0;
 static float parm1[3];
