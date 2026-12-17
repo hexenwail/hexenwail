@@ -118,11 +118,11 @@ static qboolean	mouseinitialized = false;
 static qboolean	mouseactivatetoggle = false;
 static qboolean	mouseshowtoggle = true;
 
-static int buttonremap[] =
+static const int buttonremap[] =
 {
 	K_MOUSE1,
-	K_MOUSE3,	/* right button		*/
-	K_MOUSE2,	/* middle button	*/
+	K_MOUSE3,	/* SDL middle button */
+	K_MOUSE2,	/* SDL right button */
 	K_MOUSE4,
 	K_MOUSE5
 };
@@ -1233,10 +1233,8 @@ Now the transition decides: Key_SetDest calls IN_MenuPointerFollowDest when
 the destination enters or leaves key_menu, and the capture-on-their-own paths
 go through IN_ReactivateMouse.
 
-A menu holds the pointer only with ui_mouse on.  With it off the menus take
-no pointer input, and a captured mouse is what lets Key Setup bind a mouse
-button: with the mouse released, the button handler drops presses unless
-ui_mouse forwards them, and it forwards only button 1.
+A menu holds the pointer only with ui_mouse on.  Key Setup accepts mouse
+buttons with or without pointer capture.
 
 Keyed on the key destination rather than menu_disabled_mouse: that flag is
 written in five places and read in one, while key_menu is what the menu
@@ -1941,53 +1939,53 @@ void IN_SendKeyEvents (void)
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 		case SDL_EVENT_MOUSE_BUTTON_UP:
 			in_lastactive = IN_LAST_MOUSE;
+			if (event.button.button < 1 ||
+			    event.button.button > sizeof(buttonremap) / sizeof(buttonremap[0]))
+				break;
+			key = buttonremap[event.button.button - 1];
+			if (in_debugkeys.integer)
+				Con_Printf ("in_debugkeys: %s mouse button %d -> %s (dest %d, captured %d)\n",
+					    event.button.down ? "down" : "up", (int)event.button.button,
+					    Key_KeynumToString (key), (int)Key_GetDest(), (int)mouseactive);
 			/* A release always clears, whoever it is routed to, so a press
 			 * that began in the menu can never stay held after it. */
-			if (!event.button.down && event.button.button >= 1 &&
-			    event.button.button <= 16)
+			if (!event.button.down)
 				menu_mouse_buttons &= ~MENU_MOUSE_BUTTON(event.button.button);
-			/* In menu mode, allow mouse clicks even when mouse is "inactive" */
-			if ((Key_GetDest() & key_menu) && ui_mouse.integer)
+			if (IN_MenuOwnsPointer ())
 			{
-				/* Before Key_Event: M_Keydown reads the bit to tell a
-				 * pointer press from Enter. */
-				if (event.button.down && event.button.button >= 1 &&
-				    event.button.button <= 16)
+				/* A binding is not a navigation click. In particular, its
+				 * release may arrive back in key_menu and must not move
+				 * the selection to the row under a resting pointer. */
+				if (event.button.down)
+				{
+					if (Key_GetDest() != key_menubind)
+					{
+						if (key != K_MOUSE1)
+							break;
+						IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
+						menu_mouse_moved = true;
+					}
 					menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button);
-				IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
-				/* A click is a positioning event too: without this the
-				 * hover test would ignore it (it is gated on the moved
-				 * flag) and a click-without-motion could not select. */
-				menu_mouse_moved = true;
-				if (event.button.button == 1)  /* left click */
-					Key_Event(K_MOUSE1, event.button.down);
-				break;
+				}
 			}
 			/* In console mode, route mouse to console */
-			if (Key_GetDest() == key_console && event.button.button == 1)
+			else if (Key_GetDest() == key_console && key == K_MOUSE1)
 			{
 				float mx, my;
 				SDL_GetMouseState(&mx, &my);
 				Con_MouseMove((int)mx, (int)my);
 				con_mouse_button_down = event.button.down;
-				/* a press delivered elsewhere still needs its release */
-				if (!event.button.down)
-					Key_Event(K_MOUSE1, false);
-				break;
-			}
-			if (event.button.button < 1 ||
-			    event.button.button > sizeof(buttonremap) / sizeof(buttonremap[0]))
-			{
-				break;
+				if (event.button.down)
+					break;
 			}
 			/* Releases are delivered even while the mouse is inactive: the
 			 * press may have gone through before it was deactivated (a
 			 * menu click, an in-game attack), and a key left down keeps
 			 * its binding held and its key_repeats count, which turns the
 			 * next menu click into a dropped auto-repeat. */
-			if (event.button.down && (!mouseactive || in_mode_set))
+			else if (event.button.down && (!mouseactive || in_mode_set))
 				break;
-			Key_Event(buttonremap[event.button.button - 1], event.button.down);
+			Key_Event(key, event.button.down);
 			break;
 
 		case SDL_EVENT_MOUSE_WHEEL:
