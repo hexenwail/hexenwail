@@ -221,6 +221,11 @@ for jsHexen2-hcc 1.0.3:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-17 [trigger links, #975]:
+- In h2 and portals, link triggers with their new solidity when they are
+  created, disabled or reactivated. A trigger left on the collision list
+  could be skipped by movement traces without receiving touches.
+
 2026-12-17 [jsHexen2-progs af9be56..4e7dd19]:
 - Synced h2 and portals to KoMiKoZa/jsHexen2-progs main.  The variant
   ships the same commit unmodified.  No change to hw or siege.

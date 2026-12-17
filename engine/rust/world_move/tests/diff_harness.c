@@ -47,6 +47,7 @@
  */
 
 #include "quakedef.h"
+#include "printsys.h"
 #include "world_target.h"
 
 #include <math.h>
@@ -95,11 +96,12 @@ static float frand (float lo, float hi)	{ return lo + (hi - lo) * ((float) rnd (
 /* ------------------------------------------------------------------------ */
 
 static char	con_log[1024];
+static unsigned int	con_flags;
 
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
 	va_list	ap;
-	(void) flags;
+	con_flags = flags;
 	va_start (ap, fmt);
 	vsnprintf (con_log, sizeof (con_log), fmt, ap);
 	va_end (ap);
@@ -689,14 +691,24 @@ static void compare_fatal (void)
 		SV_LinkEdict (blocker, false);
 		edicts[i].v.movetype = 6;
 		edicts[i].v.owner = 2 * pr_edict_size;
+		sv.time = 5.0 * n_fatal;
 		con_log[0] = 0;
 		t = SV_Move (s, mn, mx, e, MOVE_NORMAL, pass);
 		snprintf (want, sizeof (want), "SV_ClipToLinks: skipping trigger #%d (class_%d) origin=(1.0 2.0 3.0) owner=#2 movetype=6 passedict=#%d (class_%d)\n",
 			i, edicts[i].v.classname, (int) (pass - edicts), pass->v.classname);
-		if (t.ent != blocker || t.fraction >= 1 || strcmp (con_log, want))
+		if (t.ent != blocker || t.fraction >= 1 || con_flags != _PRINT_DEVEL || strcmp (con_log, want))
 			report ("trigger recovery", n_fatal, con_log);
 		else
 			st_fatal++;
+		con_log[0] = 0;
+		sv.time += 4.9;
+		t = SV_Move (s, mn, mx, e, MOVE_NORMAL, pass);
+		if (t.ent != blocker || con_log[0])
+			report ("repeated stale trigger", n_fatal, con_log);
+		sv.time = 0;
+		t = SV_Move (s, mn, mx, e, MOVE_NORMAL, pass);
+		if (t.ent != blocker || strcmp (con_log, want))
+			report ("trigger after clock rewind", n_fatal, con_log);
 		SV_UnlinkEdict (&edicts[i]);
 	}
 }

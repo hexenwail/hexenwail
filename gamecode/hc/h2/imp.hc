@@ -173,6 +173,7 @@ void summoned_imp_die () [-- $impup23 .. $impup1]
 					// stopped it). Hexenwail: the base game has no stopSound builtin, so
 					// this stops it the way that branch does here.
 		self.solid=SOLID_NOT;
+		setorigin (self, self.origin);
 		self.avelocity_y=-200;
 		self.count=0;
 		sound (self, CHAN_VOICE, "imp/diebig.wav", 1, ATTN_NORM);

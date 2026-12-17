@@ -353,6 +353,7 @@ void GolemInit(void)
 	self.flags (+) FL_MONSTER;
 	self.flags2 (+) FL_ALIVE;
 	self.solid = SOLID_SLIDEBOX;
+	setorigin (self, self.origin);
 	self.movetype = MOVETYPE_STEP;
 	self.yaw_speed = 14;
 	self.mass = 75;
@@ -1480,6 +1481,7 @@ void GolemDeathFinish(void) [++ $death12..$death22]
 	if(self.frame == $death16)
 	{
 		self.solid = SOLID_NOT;
+		setorigin (self, self.origin);
 	}
 	
 	if (self.frame > $death16)

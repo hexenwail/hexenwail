@@ -110,6 +110,7 @@ void ExitIntermission(void)
 		other.frags=0;//reset frags
 		other.takedamage = DAMAGE_YES;
 		other.solid = SOLID_BBOX;
+		setorigin (other, other.origin);
 		other.movetype = MOVETYPE_WALK;
 		other.flags(-)FL_NOTARGET;
 		other.effects=FALSE;
@@ -177,6 +178,7 @@ void() execute_changelevel =
 		thinktime other : 0.5;
 		other.takedamage = DAMAGE_NO;
 		other.solid = SOLID_NOT;
+		setorigin (other, other.origin);
 		other.movetype = MOVETYPE_NONE;
 		other.flags(+)FL_NOTARGET;
 		other.effects=EF_NODRAW|EF_LIGHT;

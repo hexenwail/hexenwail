@@ -602,7 +602,6 @@ entity targ;
 //	self.classname = "train";
    
 	setsize (self, self.mins , self.maxs);
-	setorigin (self, self.origin);
 	
 	targ = find(world, target, self.target);
 	self.noise3 = targ.target;
@@ -618,6 +617,7 @@ entity targ;
 		self.drawflags(+)DRF_TRANSLUCENT;
 		self.solid = SOLID_NOT;
 	}
+	setorigin (self, self.origin);
 		
 
 // start trains on the second frame, to make sure their targets have had

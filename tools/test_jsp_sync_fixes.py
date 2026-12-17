@@ -62,7 +62,7 @@ def constants():
     want = ("EF_BRIGHTLIGHT EF_DIMLIGHT EF_TORCHLIGHT AFL_TORCH "
             "ART_INVINCIBILITY ART_INVISIBILITY CLASS_PALADIN DEAD_DEAD "
             "DAMAGE_YES FL_ALIVE CLASS_CRUSADER IT_WEAPON3 ACT_ATTACK "
-            "MOVETYPE_TOSS SOLID_BBOX").split()
+            "MOVETYPE_TOSS SOLID_BBOX SOLID_TRIGGER SOLID_NOT").split()
     got = {}
     for tree in ("h2", "portals"):
         text = (ROOT / "gamecode/hc" / tree / "constant.hc").read_text(errors="replace")
@@ -118,6 +118,7 @@ class SyncVM(two_calls.VM):
         self.next_ent = 10
         self.real_vectors = False   # makevectors sets v_forward/right/up
         self.origins = []           # setorigin calls: (entity, vector)
+        self.linked_solid = {}      # solidity at the last engine relink
         self.trace_fractions = []   # trace_fraction of each trace, then 1.0
 
     def vec(self, ofs):
@@ -148,6 +149,9 @@ class SyncVM(two_calls.VM):
     def builtin(self, num):
         name = self.builtins.get(num)
         self.called.append(name)
+        if name in ("setmodel", "setsize", "setorigin"):
+            ent = self.g[OFS_PARM0]
+            self.linked_solid[ent] = self.img.getf(self, ent, "solid")
         if name == "spawn":
             self.next_ent += 1
             self.g[OFS_RETURN] = self.next_ent
@@ -583,6 +587,21 @@ def restore_weapon_cases(img):
             yield "idle Meteor keeps recovery", None if ready else "redrew or lost saved input state"
 
 
+def trigger_cases(img):
+    vm = img.vm()
+    vm.g[img.glob["other"]] = OTHER
+    vm.stubs[img.p.funcbyname["T_Damage"]] = "T_Damage"
+    img.setf(vm, OTHER, "takedamage", C["DAMAGE_YES"])
+    img.setf(vm, OTHER, "health", 100)
+    img.setf(vm, SELF, "wait", 1)
+    for func, expected in (("InitTrigger", "SOLID_TRIGGER"), ("hurt_touch", "SOLID_NOT"),
+                           ("hurt_on", "SOLID_TRIGGER")):
+        img.run(vm, func)
+        linked = vm.linked_solid.get(SELF)
+        yield (func + " links as " + expected,
+               None if linked == C[expected] else "linked solid: %r" % linked)
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -591,7 +610,8 @@ def main(argv):
     for path in argv[1:]:
         img = Image(path)
         for gen in (torch_cases, snake_cases, rider_cases, golem_cases,
-                    riderpath_cases, medusa_cases, tornado_cases, restore_weapon_cases):
+                    riderpath_cases, medusa_cases, tornado_cases, restore_weapon_cases,
+                    trigger_cases):
             for name, why in gen(img):
                 ran += 1
                 if why:

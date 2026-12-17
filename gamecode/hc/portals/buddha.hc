@@ -235,7 +235,11 @@ void buddha_spindown(void)
 		{
 			self.avelocity = '0 0 0';
 			self.takedamage = DAMAGE_YES;
-			self.solid = SOLID_BBOX;
+			if (self.solid != SOLID_BBOX)
+			{
+				self.solid = SOLID_BBOX;
+				setorigin (self, self.origin);
+			}
 
 			self.attack_state (-) BUDDHA_TELE_OUT;
 			self.think = buddha_run;
@@ -1324,8 +1328,8 @@ void shard_think(void)
 		{
 			if (self.solid == SOLID_NOT)
 			{
-				setmodel(self, "models/shield.mdl");
 				self.solid = SOLID_PHASE;
+				setmodel(self, "models/shield.mdl");
 				self.scale = 0.1;
 			}
 			self.scale += 0.05;			
@@ -1559,6 +1563,7 @@ void monster_buddha (void)
 
 	CreateEntityNew(self,ENT_BUDDHA,"models/pravus.mdl",buddha_die);
 	
+	self.solid = SOLID_BBOX;
 	setorigin(self, self.origin - '0 0 32');
 	
 	rider_init();
@@ -1566,7 +1571,6 @@ void monster_buddha (void)
 	self.safe_time = time + 9999999;
 
 	self.th_pain = buddha_pain;
-	self.solid = SOLID_BBOX;
 	self.movetype = MOVETYPE_NOCLIP;
 	self.thingtype=THINGTYPE_FLESH;
 	

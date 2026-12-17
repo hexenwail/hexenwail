@@ -39,6 +39,7 @@ void ring_touch (void)
 	sound (other, CHAN_VOICE, "items/ringpkup.wav", 1, ATTN_NORM);
 	stuffcmd (other, "bf\n");
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.model = string_null;
 
 	// take appropriate action

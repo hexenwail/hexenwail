@@ -119,12 +119,12 @@ float rad,stick;
 
 	v_forward=normalize(self.velocity);
 	stopSound(self,CHAN_BODY);
+	self.solid=SOLID_NOT;
 	setsize(self,'0 0 0','0 0 0');
 	self.takedamage=DAMAGE_NO;
 
 	self.velocity='0 0 0';
 	self.movetype=MOVETYPE_NOCLIP;
-	self.solid=SOLID_NOT;
 	self.touch=SUB_Null;
 	self.health=other.health;
 

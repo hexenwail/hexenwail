@@ -501,7 +501,6 @@ void() func_train =
 	self.classname = "train";
    
 	setsize (self, self.mins , self.maxs);
-	setorigin (self, self.origin);
 	
 	targ = find(world, target, self.target);
 	self.netname = targ.target;
@@ -513,6 +512,7 @@ void() func_train =
 		self.drawflags(+)DRF_TRANSLUCENT;
 		self.solid = SOLID_NOT;
 	}
+	setorigin (self, self.origin);
 		
 
 // start trains on the second frame, to make sure their targets have had
@@ -1005,7 +1005,11 @@ void rot_mov_dmg (void)
 
 	if(other.classname=="player")
 	{
-		self.solid=SOLID_TRIGGER;
+		if (self.solid != SOLID_TRIGGER)
+		{
+			self.solid=SOLID_TRIGGER;
+			setorigin (self, self.origin);
+		}
 		self.think=reset_solid;
 		thinktime self : 0.1;
 	}

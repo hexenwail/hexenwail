@@ -31,6 +31,7 @@ void Init_Torch ()
 
 	if(self.style>=32)
 	{
+		setorigin (self, self.origin);
 		if(!self.lightvalue2)
 			self.lightvalue2=11;
 		if(!self.fadespeed)

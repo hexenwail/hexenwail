@@ -89,7 +89,11 @@ void PullBack (void)
 //		dprint("No enemy\n");
 
 	self.movetype=MOVETYPE_NOCLIP;
-	self.solid=SOLID_NOT;
+	if (self.solid != SOLID_NOT)
+	{
+		self.solid=SOLID_NOT;
+		setorigin (self, self.origin);
+	}
 	self.velocity=normalize(self.view_ofs-self.origin)*350;
 	self.flags(-)FL_ONGROUND;
 	DrawLinks();

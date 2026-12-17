@@ -262,6 +262,7 @@ vector stickdir;
         self.velocity='0 0 0';
         self.movetype=MOVETYPE_NOCLIP;
         self.solid=SOLID_NOT;
+        setorigin (self, self.origin);
         self.touch=SUB_Null;
         self.wait=time + 1;
 		self.health=other.health;

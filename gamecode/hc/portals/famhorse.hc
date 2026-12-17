@@ -247,9 +247,9 @@ void famine_blinkin_init (void)
 	setorigin(self,holdspot);
 
 	setmodel (self, "models/boss/famhorse.mdl");
+	self.solid = SOLID_SLIDEBOX;
 	setsize (self, '-40 -40 0', '40 40 100');
 	self.hull = HULL_POINT;
-	self.solid = SOLID_SLIDEBOX;
 	self.takedamage = DAMAGE_YES;
 
 	setmodel (self.movechain, "models/boss/famrider.mdl");
@@ -299,6 +299,7 @@ void famine_blinkout_init(void)
 {
 	self.takedamage = DAMAGE_NO;  // So t_damage won't force him into another state 
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.scale = 1;
 	self.drawflags (+) SCALE_TYPE_XYONLY;
 

@@ -520,6 +520,7 @@ void PlayerDie ()
 	self.weaponmodel="";
 	self.deadflag = DEAD_DYING;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.flags(-)FL_ONGROUND;
 	self.movetype = MOVETYPE_TOSS;
 	self.attack_finished=self.teleport_time=self.pausetime=time;
@@ -582,6 +583,7 @@ void set_suicide_frame ()
 //have a self.deathframe value?  Or just if-thens
 //	self.frame = $deatha11;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.movetype = MOVETYPE_TOSS;
 	self.deadflag = DEAD_DEAD;
 	self.nextthink = -1;
