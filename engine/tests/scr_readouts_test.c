@@ -61,8 +61,12 @@ int main (void)
 	check_corner (462, 300, 462, 300, 320, 167, 69, 231);
 	check_corner (463, 300, 463, 300, 320, 167, 69, 300);
 	check_corner (400, 300, 800, 600, 640, 334, 69, 231);
+	/* Expanded bar at 2x: clear its full 167 units on the info canvas. */
+	check_corner (400, 300, 800, 600, 640, 334, 167, 133);
 	check_corner (400, 300, 800, 600, 320, 167, 69, 300);
 	check_corner (320, 240, 800, 600, 640, 334, 69, 184);
+	/* Fractional clearance must round 69/2 up to 35, not down to 34. */
+	check_corner (320, 240, 640, 480, 480, 167, 69, 205);
 	right = 320;
 	bottom = 171;
 	for (fps = 0; fps <= 1; fps++)
