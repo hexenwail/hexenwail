@@ -58,8 +58,7 @@
 //
 // The cfg_enginedefaults cvar and the built-in startup script are ordinary
 // engine data: the first is registered through Cvar_RegisterVariable exactly as
-// the C does, and the second is returned only where the shim says this target
-// compiles the __EMSCRIPTEN__ fallback.
+// the C does, and the second is used only by clients without hexen.rc.
 
 use crate::cvar::CvarC;
 use crate::sizebuf::SizeBufC;
@@ -398,9 +397,7 @@ unsafe fn cmd_is_retail_default_cfg(text: *const c_char) -> bool {
         .any(|&(len, fnv)| len == bytes.len() && fnv == h)
 }
 
-/// `cmd_builtin_hexenrc[]` -- the `__EMSCRIPTEN__` fallback for a missing
-/// hexen.rc.  Compiled in every target but returned only where the shim says
-/// this target compiles that fallback.
+/// Retail startup commands for PAK-only installs without a loose hexen.rc.
 static CMD_BUILTIN_HEXENRC: &[u8] = b"developer 0\nexec default.cfg\nexec config.cfg\nexec autoexec.cfg\nmenu_main\nstuffcmds\n\0";
 
 /// `static qboolean done` in Cmd_StuffCmds_f.
@@ -631,9 +628,7 @@ pub unsafe extern "C" fn Cmd_StuffCmds_f() {
     Z_Free(text.cast::<c_void>());
 }
 
-/// `Cmd_StartupScript` -- the script the host execs at startup.  The
-/// `__EMSCRIPTEN__` fallback is reproduced only where the shim says this
-/// target compiles it.
+/// Look up hexen.rc on every gamedir change so a mod's own script wins.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_StartupScript() -> *const c_char {
     if Cmd_TargetHasBuiltinStartupScript() != 0

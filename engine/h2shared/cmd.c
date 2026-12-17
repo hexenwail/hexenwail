@@ -402,21 +402,14 @@ static qboolean Cmd_IsRetailDefaultCfg (const char *text)
 }
 #endif	/* !SERVERONLY && !_NO_SOUND */
 
-#ifdef __EMSCRIPTEN__
+#ifndef SERVERONLY
 /*
- * Fallback for a missing hexen.rc, which on the web is the normal case.
- *
- * hexen.rc is a loose file in every retail install and is in none of the paks,
- * so the browser build only gets one if the player imports a whole data1 folder
- * -- a ZIP of the paks, which is what the launcher asks for, carries no such
- * file.  Losing it is not a small degradation: nothing execs default.cfg, so
- * Key_Init's console/pause/gamepad binds are the entire keyboard and the game
- * cannot be played, and nothing execs config.cfg, so last session's settings
- * are written and never read back.
+ * A PAK-only install lacks the loose hexen.rc, on desktop as well as
+ * on the web. Without its exec chain the client has no default bindings,
+ * never reads saved settings and ignores +commands.
  *
  * This is retail data1/hexen.rc verbatim, less the startdemos line that ships
- * commented out there (and in the mission pack's copy) -- the web build has no
- * more business autoplaying demos at startup than the desktop one does.
+ * commented out there and in the mission pack's copy.
  * uhexen2-g2i8
  */
 static const char cmd_builtin_hexenrc[] =
@@ -427,7 +420,7 @@ static const char cmd_builtin_hexenrc[] =
 	"menu_main\n"
 	"stuffcmds\n"
 ;
-#endif	/* __EMSCRIPTEN__ */
+#endif	/* !SERVERONLY */
 
 /*
 ===============
@@ -436,7 +429,7 @@ Cmd_StartupScript
 */
 const char *Cmd_StartupScript (void)
 {
-#ifdef __EMSCRIPTEN__
+#ifndef SERVERONLY
 /* Asked of the current searchpath, so a player who did import a real hexen.rc
  * still gets theirs, and a gamedir change re-asks for the new gamedir (the
  * mission pack ships its own copy next to pak3.pak). */
