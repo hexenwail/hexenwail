@@ -73,6 +73,11 @@ Every pull request against `master` runs [CI](.github/workflows/ci.yml):
   runs the fast safety and compatibility tests, including the engine version.
   Release tags run both before packaging.
 
+[Windows paths](.github/workflows/windows-paths.yml) runs on PRs touching
+Windows path handling and on demand. It launches `hexenwail.exe -dedicated`
+and `h2ded.exe` on Windows, loading a synthetic map from a Unicode install
+directory and from a quoted `-basedir`. It does not test graphics drivers.
+
 [Extended CI](.github/workflows/extended.yml) runs nightly and on demand.
 Use **Actions → Extended CI → Run workflow** and select your branch for
 feature regressions, mutation tests and the full Rust differential harnesses.
