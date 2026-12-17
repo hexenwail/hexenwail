@@ -56,7 +56,7 @@ And, lifted from rg_resource.c and rg_frame.c, compiled against stubs:
   * RG_Frame_SegmentWritesTarget says so for draws, a clear, or both, and
     not for neither.
 
-Stock python3 and a C compiler (cc / gcc / clang); lint.yml.
+Stock python3 and a C compiler (cc / gcc / clang); extended.yml.
 """
 from pathlib import Path
 import re

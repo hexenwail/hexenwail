@@ -48,7 +48,7 @@ each case in its own process, and checks:
 Every run also applies a list of mutations in memory and requires each to
 be caught, plus a control that must still pass.
 
-Needs python3 and a C compiler with ASan/UBSan (gcc or clang); lint.yml.
+Needs python3 and a C compiler with ASan/UBSan (gcc or clang); compatibility.yml.
 
   python3 tools/test_centerprint_bounds.py
   python3 tools/test_centerprint_bounds.py --root DIR   # another tree

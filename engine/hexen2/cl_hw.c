@@ -481,8 +481,7 @@ static qboolean HWCL_LoadModels (void)
 	 * "Mod_LoadModel:  not found" and the client died (#689).  Mod_ForName
 	 * returns a loaded slot at once, and NULL for a model that is not
 	 * there (succubus.mdl without the mission pack), which every user of
-	 * player_models[] already allows for.  tools/test_hw_player_models.py
-	 * pins this. */
+	 * player_models[] already allows for. */
 	for (i = 0; i < MAX_PLAYER_CLASS; i++)
 		player_models[i] = Mod_ForName (player_names[i], false);
 

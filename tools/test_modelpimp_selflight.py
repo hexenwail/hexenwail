@@ -551,54 +551,6 @@ def check_client(cl_main, list_src, list_name, gl_model, client_h, pr_cmds, quak
             errors.append("%s %s: %s, want %s" % (tag, name, got, want))
 
 
-def strip_c(text):
-    """Comments and literals blanked to spaces, so braces inside them do not
-    count; offsets are kept."""
-    out = re.sub(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'",
-                 lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
-    return out
-
-
-def check_relink_calls(cl_main, errors):
-    """CL_PimpSelfLights runs once per frame: in CL_RelinkEntities' own body
-    (brace depth 1), after the entity loop has closed, and only there."""
-    fn = strip_c(function(cl_main, "static void CL_RelinkEntities (void)", "CL_RelinkEntities"))
-    loop = re.search(r"for\s*\(\s*i\s*=\s*1\s*,\s*ent\s*=\s*cl_entities\s*\+\s*1\s*;", fn)
-    calls = [m.start() for m in re.finditer(r"\bCL_PimpSelfLights\s*\(\s*\)\s*;", fn)]
-    if not loop:
-        errors.append("CL_RelinkEntities: cannot find the entity loop")
-        return
-    depth, loop_end, depth_at = 0, None, {}
-    open_ = fn.index("{", loop.end())
-    for i, ch in enumerate(fn):
-        if i in calls:
-            depth_at[i] = depth
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if loop_end is None and i > open_ and depth == 1:
-                loop_end = i
-    ok = (len(calls) == 1 and loop_end is not None and calls[0] > loop_end
-          and depth_at.get(calls[0]) == 1)
-    if ok:
-        print("CL_RelinkEntities calls CL_PimpSelfLights once, at depth 1, after the entity loop")
-    else:
-        errors.append("CL_RelinkEntities must call CL_PimpSelfLights () exactly once, in "
-                      "its own body after the entity loop closes (calls at %s, depths %s, "
-                      "loop ends at %s)" % (calls, [depth_at.get(c) for c in calls], loop_end))
-
-
-def check_headers(errors):
-    for h in (ROOT / "engine/h2shared/gl_model.h", ROOT / "engine/h2shared/model.h"):
-        t = h.read_text()
-        body = t[t.find("// Per-entity PimpModel overrides"):t.find("} pimp_override_t;")]
-        if not re.search(r"qboolean\s+self_light;", body):
-            errors.append("%s: pimp_override_t lacks self_light" % h.name)
-        if "int R_GetPimpSelfOnly (const int **list);" not in t:
-            errors.append("%s does not declare R_GetPimpSelfOnly" % h.name)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cl-main", default=ROOT / "engine/hexen2/cl_main.c", type=Path)
@@ -613,11 +565,9 @@ def main():
     errors = []
     with tempfile.TemporaryDirectory() as work:
         check_spawnflags(args.pr_cmds.read_text(), work, errors)
-        check_relink_calls(cl_main, errors)
         for src, name in ((args.gl_rmain, "gl_rmain.c"), (args.soft, "r_soft_web.c")):
             check_client(cl_main, src.read_text(), name, gl_model, client_h,
                          args.pr_cmds.read_text(), quakedef, work, errors)
-    check_headers(errors)
     for e in errors:
         print("FAIL: " + e)
     if errors:

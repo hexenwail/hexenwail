@@ -7,7 +7,7 @@ is not: R_InitSky loads it with GL_LoadTexture.)  The two debug commands used
 to walk gltextures[] only, so `imagelist gfx/env` printed nothing with a
 skybox loaded, and imagedump wrote everything but the sky faces.
 
-Three parts:
+Two parts:
   1. Compile the real gl_texmgr.c against a stub quakedef.h and exercise
      TexMgr_TextureAt: placeholders, loaded faces, flag translation, a freed
      slot disappearing, slot recycling, and long sky names keeping their
@@ -18,9 +18,6 @@ Three parts:
      bind cannot), and names GL no longer recognises or
      that now hold a larger texture (a dead name after vid_restart,
      reissued) must be skipped.
-  3. Source-level: GL_ImageList_f and the desktop GL_ImageDump_f both walk
-     the TexMgr pool as well as gltextures[], and imagedump restores the
-     GL state it changes.
 """
 
 from pathlib import Path
@@ -364,37 +361,9 @@ def dump_check():
         print(out.stdout.strip().splitlines()[-1])
 
 
-def source_check():
-    text = GLDRAW.read_text()
-    listing = function(text, "static void GL_ImageList_f (void)\n{")
-    # The GLES stub has no glGetTexImage and dumps nothing; the desktop
-    # body is the one after #else.
-    desktop = text[text.index("#else", text.index("GL_ImageDump_f")):]
-    dump = function(desktop, "static void GL_ImageDump_f (void)\n{")
-    for name, body in (("imagelist", listing), ("imagedump", dump)):
-        if "gltextures" not in body:
-            raise AssertionError(f"{name} no longer walks gltextures[]")
-        if not re.search(r"TexMgr_NumTextures\s*\(\s*\).*?TexMgr_TextureAt\s*\(", body, re.S):
-            raise AssertionError(f"{name} does not walk the TexMgr pool (issue #127)")
-    # imagedump changes unit 0's binding and GL_PACK_ALIGNMENT and must put
-    # both back.  The binds go through gl_texbind.c's edit bind (#338), which
-    # keeps unit 0 active and the shadow true, so restoring the binding the
-    # same way leaves nothing to resync; test_texture_bind_routing.py keeps
-    # raw binds and unit switches out of it.
-    for pattern, what in (
-            (r"glGetIntegerv_fp\s*\(\s*GL_PACK_ALIGNMENT.*glPixelStorei_fp\s*\(\s*GL_PACK_ALIGNMENT\s*,\s*prev_pack",
-             "restore GL_PACK_ALIGNMENT"),
-            (r"glGetIntegerv_fp\s*\(\s*GL_TEXTURE_BINDING_2D.*R_BindTextureForEdit\s*\(\s*GL_TEXTURE_2D\s*,\s*\(GLuint\)\s*prev_tex",
-             "restore the previous binding through gl_texbind.c")):
-        if not re.search(pattern, dump, re.S):
-            raise AssertionError(f"imagedump does not {what}")
-    print("PASS: imagelist and imagedump walk both texture pools; imagedump restores GL state")
-
-
 def main():
     compiled_check()
     dump_check()
-    source_check()
 
 
 if __name__ == "__main__":

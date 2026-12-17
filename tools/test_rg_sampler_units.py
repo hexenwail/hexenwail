@@ -9,7 +9,7 @@ u_lightgrid is slot 4 and unit LIGHT_GRID_TMU 5).  So both go through
 R_ProgramSamplerLoc / R_ProgramSamplerUnit (gl_shader.c): the GL arm is the
 glGetUniformLocation / glUniform1i pair, call for call, the SDL_GPU arm
 writes the unit into the program's reflected samplers.  Checked, stock
-python3 plus a C compiler (lint.yml):
+python3 plus a C compiler (extended.yml):
 
   the seam
     * R_ProgramSamplerLoc's GL arm is `return glGetUniformLocation_fp

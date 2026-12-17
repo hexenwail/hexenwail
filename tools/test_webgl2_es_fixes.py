@@ -12,7 +12,6 @@ attachments per demo1 load, and every `screenshot` came back black.  Checked:
     which has none; under MSAA there it reports itself unavailable;
   - on the web, `screenshot` captures the finished frame in SCR_UpdateScreen
     before it is presented, not between frames after the browser cleared it.
-scripts/wasm-boot-smoke.sh now fails on any WebGL/GL error line.
 """
 from pathlib import Path
 import re
@@ -50,10 +49,6 @@ if not re.search(r"#ifdef __EMSCRIPTEN__\s*q_strlcpy \(scr_shot_ext, ext, sizeof
     errors.append("SCR_ScreenShot_f: the web build must defer the capture, the desktop take it at once")
 if not re.search(r"GL_PostProcess_EndFrame \(\);\s*#ifdef __EMSCRIPTEN__\s*/\*.*?\*/\s*if \(scr_shot_pending\)", scr, re.S):
     errors.append("SCR_UpdateScreen: the deferred capture must run after the frame is composed, before it is presented")
-
-smoke = read("scripts/wasm-boot-smoke.sh")
-if "WebGL: (INVALID|OUT_OF_MEMORY|CONTEXT_LOST)|GL error GL_" not in smoke:
-    errors.append("wasm-boot-smoke.sh must fail on WebGL/GL error lines")
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))

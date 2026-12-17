@@ -71,7 +71,7 @@ the RG_* entry points the gl_buffer.c seams call and checks, case by case:
     RG_ReadBufferAsync hands rg_frame.c the region asked for and refuses one
     past the buffer.
 
-Stock python3 and a C compiler (cc / gcc / clang); lint.yml.
+Stock python3 and a C compiler (cc / gcc / clang); extended.yml.
 """
 from pathlib import Path
 import re

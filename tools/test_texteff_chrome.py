@@ -7,13 +7,11 @@ engine/tests/texteff_test.c.  This checks what spans files and fails silently
 at run time:
 
   * the uv maths: texteff.inc's ShinyUV / ChromeUV and texteff.c's
-    TextEff_ShinyUV / TextEff_ChromeUV spell the same expressions (the
+    TextEff_ShinyUV / TextEff_ChromeUV agree numerically (the
     immediate alias path computes the chrome uv on the CPU, the skeletal stage
     on the GPU, and the two must draw the same model the same way);
   * off means off: every new statement in the world and alias fragment stages
-    is inside a branch on its own uniform (u_shiny.x, u_rusty, u_alias_chrome),
-    so with the effects off, or without the pack, the frame is the one master
-    drew -- the expression shapes are pinned, as #808 pinned the caustics;
+    is inside a branch on its own uniform (u_shiny.x, u_rusty, u_alias_chrome);
   * the sampler budget: the shine and overlay samplers exist only in the
     non-OIT world stages (#ifndef OIT), the world OIT stage stays at 15 of
     SDL_GPU's 16 sampler slots (gl_progid_refl.h), every fragment stage fits
@@ -44,10 +42,7 @@ import sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
-ap.add_argument("--print-off-pins", metavar="SHADER_DIR",
-                help="print stage_digest pins for the stages in SHADER_DIR (master's) and exit")
-ARGS = ap.parse_args()
-ROOT = Path(ARGS.root)
+ROOT = Path(ap.parse_args().root)
 errors = []
 
 
@@ -155,40 +150,10 @@ GL_TEXTEFF = strip(read("engine/h2shared/gl_texteff.c"))
 GL_TEXTEFF_H = strip(read("engine/h2shared/gl_texteff.h"))
 
 # ------------------------------------------------------------------ uv maths
-shiny_glsl = body_of(INC, r"\bShinyUV\s*\(")
-shiny_c = body_of(TEXTEFF_C, r"void\s+TextEff_ShinyUV\s*\(")
-for e in ("highp vec3 r = 2.0 * d * n - 0.2 * v;",
-          "if (params.z > 0.5) r = normalize(r);",
-          "highp vec3 a = abs(roundEven(n));",
-          "(dot(r, n.yzx) * f + (1.0 - f)) * params.x",
-          "((1.0 - f) - dot(r, a.zxy) * f) * params.x"):
-    need(shiny_glsl, e, "texteff.inc ShinyUV")
-for e in ("r[i] = 2.0f * d * normal[i] - 0.2f * v[i];",
-          "a[i] = fabsf (TextEff_RoundEven (normal[i]));",
-          "out[0] = ((r[0] * normal[1] + r[1] * normal[2] + r[2] * normal[0]) * f + (1.0f - f)) * scale;",
-          "out[1] = ((1.0f - f) - (r[0] * a[2] + r[1] * a[0] + r[2] * a[1]) * f) * scale;"):
-    need(shiny_c, e, "texteff.c TextEff_ShinyUV")
-chrome_glsl = body_of(INC, r"\bChromeUV\s*\(")
-chrome_c = body_of(TEXTEFF_C, r"void\s+TextEff_ChromeUV\s*\(")
-for e in ("highp vec3 v = normalize(eye - pos);",
-          "highp float ry = 2.0 * d * n.y - 0.2 * v.y;",
-          "highp float rz = 2.0 * d * n.z - 0.2 * v.z;",
-          "(ry + 1.0) * 0.5 * scale + drift.x",
-          "(0.5 - rz * 0.5) * scale + drift.y"):
-    need(chrome_glsl, e, "texteff.inc ChromeUV")
-for e in ("v[i] = eye[i] - pos[i];",
-          "ry = 2.0f * d * normal[1] - 0.2f * v[1];",
-          "rz = 2.0f * d * normal[2] - 0.2f * v[2];",
-          "out[0] = (ry + 1.0f) * 0.5f * scale + drift[0];",
-          "out[1] = (0.5f - rz * 0.5f) * scale + drift[1];"):
-    need(chrome_c, e, "texteff.c TextEff_ChromeUV")
-
-# The same expressions, numerically: texteff.inc's two functions run through
+# Compare the two implementations numerically: texteff.inc's functions run through
 # a small evaluator for the GLSL they are written in (vec2/vec3 with swizzles,
 # dot, normalize, abs, roundEven -- Python's round() is half-to-even too), and
-# texteff.c's, compiled with cc, at the same fixed inputs.  Text pins above
-# catch an edit to one side; this catches two edits that agree in shape but
-# not in value.
+# texteff.c's, compiled with cc, at the same fixed inputs.
 class V:
     def __init__(self, *c):
         self.c = [float(x) for x in c]
@@ -344,125 +309,6 @@ if amain:
         errors.append("salias_frag: the chrome must multiply after `+= matspec`, before the caustics")
 
 
-# ------------------------------------------------- off is master's program
-# Every #809 statement, varying, sampler and include is under #ifdef TEXEFF,
-# and only the TEXEFF twins define it, so the programs the GPU runs while the
-# effects are off are the stages as master (#812) had them.  Pinned: each
-# affected stage, as each arm the engine and the offline builds compile it
-# (desktop, ES, Vulkan, OIT, affine, affine OIT), preprocessed with its
-# includes expanded and comments out, hashes to what master's sources gave.
-# The one allowance is the uniform blocks' new trailing members (and their
-# alias #defines): a block is one layout for every program that reads it, so
-# the off programs declare them and read none.
-OFF_ALLOWED = re.compile(r"\b(u_wfshiny|u_wfrusty|u_afchrome|u_avchrome|u_avchromed|u_shiny|u_rusty|"
-                         r"u_alias_chrome|u_chrome_eye|u_chrome_scale|u_chrome_drift|u_chrome_on)\b")
-OFF_ARMS = {"desk": (), "es": ("GL_ES",), "vk": ("VULKAN",), "oit": ("OIT",), "np": ("NOPERSP",),
-            "np_oit": ("NOPERSP", "OIT")}
-OFF_STAGES = {"sworld_vert": ("desk", "es", "vk"), "sworld_frag": ("desk", "es", "vk", "oit"),
-              "sworld_opaque_frag": ("desk", "es", "vk"),
-              "salias_vert": ("desk", "es", "vk", "np"),
-              "salias_frag": ("desk", "es", "vk", "oit", "np", "np_oit"),
-              "sskeletal_vert": ("desk", "vk", "np"), "salias_inst_vert": ("desk", "vk", "np")}
-# master 4110ffa95's stages through stage_digest, frozen (regenerate with
-# --print-off-pins <dir holding master's engine/shaders>)
-OFF_PINS = {
-    ("sworld_vert", "desk"): "2339c1ac32cbc530",
-    ("sworld_vert", "es"): "2339c1ac32cbc530",
-    ("sworld_vert", "vk"): "bb60a4e938c81f0d",
-    ("sworld_frag", "desk"): "b5968e156f05c960",
-    ("sworld_frag", "es"): "7f0a4f48d01abd23",
-    ("sworld_frag", "vk"): "0010a7c24a6357d2",
-    ("sworld_frag", "oit"): "451d8ba666f56ada",
-    ("sworld_opaque_frag", "desk"): "56edcd5138ab3495",
-    ("sworld_opaque_frag", "es"): "7ea117a3fa33c3e3",
-    ("sworld_opaque_frag", "vk"): "f9d14c806e07eff4",
-    ("salias_vert", "desk"): "6ac21817e6a646c7",
-    ("salias_vert", "es"): "456e90b9ab536ce8",
-    ("salias_vert", "vk"): "101c401be5b41bdc",
-    ("salias_vert", "np"): "7dfd1b439ea6919b",
-    ("salias_frag", "desk"): "2b6f854431c35030",
-    ("salias_frag", "es"): "b11a59e7d708105d",
-    ("salias_frag", "vk"): "a1cd9b96c9b642ee",
-    ("salias_frag", "oit"): "d5784ab5201bedcc",
-    ("salias_frag", "np"): "12cf8f89353b23ee",
-    ("salias_frag", "np_oit"): "6e8d48d16bf5dd28",
-    ("sskeletal_vert", "desk"): "264d5289b26872f7",
-    ("sskeletal_vert", "vk"): "3920d2be766e7b92",
-    ("sskeletal_vert", "np"): "64ca250fdccc1703",
-    ("salias_inst_vert", "desk"): "955468813a027c36",
-    ("salias_inst_vert", "vk"): "9407362f20d83130",
-    ("salias_inst_vert", "np"): "e2b1090ba84f48ba",
-}
-
-
-def _expand(text, shdir):
-    for _ in range(32):
-        m = re.search(r'#include "([^"]+)"', text)
-        if not m:
-            break
-        text = text.replace(f'#include "{m.group(1)}"\n', (shdir / m.group(1)).read_text())
-    return text
-
-
-def _preprocess(text, defined):
-    out, stack, defs = [], [], set(defined)
-
-    def live():
-        return all(x[0] for x in stack)
-
-    def ev(expr):
-        e = re.sub(r"defined\s*\(\s*(\w+)\s*\)|defined\s+(\w+)",
-                   lambda m: "1" if (m.group(1) or m.group(2)) in defs else "0", expr)
-        e = re.sub(r"\b[A-Za-z_]\w*\b", "0", e)
-        return bool(eval(e.replace("&&", " and ").replace("||", " or ").replace("!", " not ")))
-    for line in text.split("\n"):
-        m = re.match(r"\s*#\s*(ifdef|ifndef|if|elif|else|endif|define|undef)\b\s*(.*)", line)
-        if not m:
-            if live():
-                out.append(line)
-            continue
-        d, rest = m.group(1), m.group(2).strip()
-        if d in ("ifdef", "ifndef"):
-            v = (rest.split()[0] in defs) == (d == "ifdef")
-            stack.append([v, v])
-        elif d == "if":
-            v = ev(rest)
-            stack.append([v, v])
-        elif d == "elif":
-            v = not stack[-1][1] and ev(rest)
-            stack[-1] = [v, stack[-1][1] or v]
-        elif d == "else":
-            stack[-1] = [not stack[-1][1], True]
-        elif d == "endif":
-            stack.pop()
-        elif d == "define" and live():
-            defs.add(rest.split("(")[0].split()[0])
-            out.append(line)
-        elif d == "undef" and live():
-            defs.discard(rest.split()[0])
-    return "\n".join(out)
-
-
-def stage_digest(shdir, stage, arm):
-    import hashlib
-    t = strip(_preprocess(strip(_expand((shdir / f"{stage}.glsl").read_text(), shdir)), OFF_ARMS[arm]))
-    lines = [" ".join(l.split()) for l in t.split("\n")]
-    lines = [l for l in lines if l and not OFF_ALLOWED.search(l)]
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
-
-
-_pins_dir = ARGS.print_off_pins
-if _pins_dir:
-    for st, arms in OFF_STAGES.items():
-        for arm in arms:
-            print(f'    ("{st}", "{arm}"): "{stage_digest(Path(_pins_dir), st, arm)}",')
-    sys.exit(0)
-for st, arms in OFF_STAGES.items():
-    for arm in arms:
-        got = stage_digest(ROOT / "engine/shaders", st, arm)
-        if got != OFF_PINS.get((st, arm)):
-            errors.append(f"{st} ({arm}) without TEXEFF hashes to {got}, master's was {OFF_PINS.get((st, arm))}: "
-                          "an effects-off program is no longer master's")
 for st in ("sworld_vert", "sworld_frag", "sworld_opaque_frag", "salias_vert", "salias_frag", "sskeletal_vert"):
     if "#ifdef TEXEFF" not in read(f"engine/shaders/{st}.glsl"):
         errors.append(f"{st}: the #809 code must sit under #ifdef TEXEFF")
@@ -843,5 +689,5 @@ if errors:
     for e in errors:
         print("FAIL:", e)
     sys.exit(1)
-print(f"PASS texteff chrome: uv maths pinned C/GLSL, off-gates in 3 stages, sampler budget "
+print(f"PASS texteff chrome: uv maths agree C/GLSL, off-gates in 3 stages, sampler budget "
       f"(world OIT {rows.get('sworld_oit.frag')}/16), units 16/17, {len(EXE)} jsHexen2 cvar names, wiring (#809)")

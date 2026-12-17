@@ -19,8 +19,7 @@
  * that the entity is drawn moving smoothly rather than snapping.  #567
  * adds an entity's first frames: drawn at its first origin, not slid out
  * of whatever the slot held before.  The reset condition itself
- * (!was_on || model_changed) is mirrored here, not shared: the source pin
- * tools/test_delta_held_lerp.py guards HWCL_CopyEntity's copy of it.
+ * (!was_on || model_changed) is mirrored here, not shared.
  *
  * Build and run:
  *     cc -Wall -Wextra -o /tmp/hwclocktest scripts/hw_clock_test.c -lm && /tmp/hwclocktest

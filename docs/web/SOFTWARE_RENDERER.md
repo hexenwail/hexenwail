@@ -303,17 +303,15 @@ extra steps. These keep this one alive:
 - **It links.** Shared code names renderer-policy symbols directly, so a cvar the
   GL renderer gains and the software build lacks is a link error there.
 - **Its cvars match the GL build's.** `tools/test_soft_cvar_defaults.py`
-  (lint.yml): every cvar a software-only file defines, default and archive flag,
+  (extended.yml): every cvar a software-only file defines, default and archive flag,
   against the GL definition; see [above](#one-config-two-builds-cvar-defaults).
 - **Its menus are honest, where they say so.** `tools/menu_soft_parity.py`
-  (lint.yml) catches what the linker cannot: a menu row whose cvar no software
+  (extended.yml) catches what the linker cannot: a menu row whose cvar no software
   translation unit reads. It checks each menu group that has a `WEBSOFT` arm:
   every row must be either hidden by that arm or listed as `soft-ok`, and every
   `soft-ok` row must reach a live reader. A group with no `WEBSOFT` arm is not
   checked. The Display group is one: its Preset row still writes GPU-only cvars in
   this build (`uhexen2-ibnq.7` in [`../BACKLOG.md`](../BACKLOG.md)).
-- **Model effects match.** `tools/test_software_model_flags.py` (lint.yml) pins
-  `r_alias.c` to the GL renderer's handling of `EF_SPIN` and `EF_FLOAT`.
 - **The launcher asks for what this build needs.** CMake writes the
   configuration to `hexenwail-renderer.txt`; `scripts/wasm-assemble-artifact.sh`
   stamps it into the site's `web/app.js` as `BUILD_RENDERER_STAMP`. For a software

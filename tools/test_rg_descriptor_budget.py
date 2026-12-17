@@ -36,7 +36,7 @@ dirty flags as 3.4.12 has them, and checks:
   * RG_Frame_Break, RG_Frame_ComputeBegin and the present's blit reserve
     their descriptors (source check).
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; compatibility.yml.
 """
 from pathlib import Path
 import re

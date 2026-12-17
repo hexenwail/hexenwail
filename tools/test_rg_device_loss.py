@@ -41,7 +41,7 @@ and, from the source:
     is no GL (RG_ONLY);
   * docs/SDL_GPU_PLAN.md has the "Failure handling" note.
 
-Stock python3 and a C compiler; lint.yml.
+Stock python3 and a C compiler; extended.yml.
 """
 from pathlib import Path
 import re

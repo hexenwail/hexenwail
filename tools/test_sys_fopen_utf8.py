@@ -28,7 +28,7 @@ a non-ASCII install directory fails, or opens some other file.  This pins:
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught, plus controls that must still pass, so a check
-that has gone blind fails here.  Stock python3, no compiler; lint.yml.
+that has gone blind fails here.  Stock python3, no compiler; extended.yml.
 
   python3 tools/test_sys_fopen_utf8.py
 """
