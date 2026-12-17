@@ -637,3 +637,11 @@ server used. Think intervals and effect durations are unaffected, and the shippe
 `velocity = delta * 20` was a hardcoded `1 / frametime` and no longer snaps.
 [MODDING_TICKRATE.md](MODDING_TICKRATE.md) has the mechanism, the correct idioms,
 the audit, and the escape hatches for a mod that cannot be changed.
+
+HexenWorld keeps two HexenC switches off by default for compatibility.
+Set either in `server.cfg` to opt into the Hexen II default:
+
+- `sv_gameplayfix_random 1` makes builtin `random()` (#7) return values
+  strictly between 0 and 1. It does not change the VM's `OP_RAND` instructions.
+- `pr_checkextension 1` lets `developer 1` log what mods ask for through
+  `checkextension()` (#130). The builtin still returns 0 for every name.
