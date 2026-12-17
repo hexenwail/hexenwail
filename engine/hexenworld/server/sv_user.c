@@ -165,7 +165,6 @@ static void SV_SoundlistChunks (void)
 static void SV_Soundlist_f (void)
 {
 	int		i;
-	const char	**s;
 
 	if (host_client->protocol >= PROTOCOL_VERSION_EXT)
 	{
@@ -188,8 +187,9 @@ static void SV_Soundlist_f (void)
 	}
 
 	MSG_WriteByte (&host_client->netchan.message, svc_soundlist);
-	for (i = 1, s = sv.sound_precache + 1; i < MAX_SOUNDS && *s; s++)
-		MSG_WriteString (&host_client->netchan.message, *s);
+	/* A full co-op precache has no trailing NULL. */
+	for (i = 1; i < MAX_SOUNDS && sv.sound_precache[i]; i++)
+		MSG_WriteString (&host_client->netchan.message, sv.sound_precache[i]);
 	MSG_WriteByte (&host_client->netchan.message, 0);
 }
 

@@ -2534,6 +2534,24 @@ static void PF_precache_sound (void)
 		if (!strcmp(sv.sound_precache[i], s))
 			return;
 	}
+#ifdef H2W
+	/* Campaign maps (including demo2) can exceed HW's byte-sized sound
+	 * indices in co-op. Keep every assigned index stable. As with other
+	 * unprecached sounds, the playback paths will skip the excess. */
+	if (coop.integer)
+	{
+		static int	warned_spawncount = -1;
+
+		if (warned_spawncount != svs.spawncount)
+		{
+			warned_spawncount = svs.spawncount;
+			Con_Printf ("Co-op sound limit (%d) reached; additional sounds will be silent\n",
+						MAX_SOUNDS - 1);
+		}
+		Con_DPrintf ("%s: omitting %s\n", __thisfunc__, s);
+		return;
+	}
+#endif
 	PR_RunError ("%s: overflow", __thisfunc__);
 }
 
@@ -3347,23 +3365,22 @@ PF_changelevel
 */
 static void PF_changelevel (void)
 {
-	const char	*s1, *s2;
+	const char	*command;
 
 	if (svs.changelevel_issued)
 		return;
 	svs.changelevel_issued = true;
 
-	s1 = G_STRING(OFS_PARM0);
-	s2 = G_STRING(OFS_PARM1);
-
+#ifdef H2W
+	// HW's map carries clients across every exit; only H2 has hub saves.
+	command = "map";
+#else
 	if ((int)*sv_globals.serverflags & (SFL_NEW_UNIT | SFL_NEW_EPISODE))
-	#ifndef H2W
-		Cbuf_AddText (va("changelevel %s %s\n",s1, s2));
-	#else
-		Cbuf_AddText (va("map %s %s\n",s1, s2));
-	#endif
+		command = "changelevel";
 	else
-		Cbuf_AddText (va("changelevel2 %s %s\n",s1, s2));
+		command = "changelevel2";
+#endif
+	Cbuf_AddText (va("%s %s %s\n", command, G_STRING(OFS_PARM0), G_STRING(OFS_PARM1)));
 }
 
 #ifdef QUAKE2
