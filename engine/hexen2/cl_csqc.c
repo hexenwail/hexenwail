@@ -254,7 +254,7 @@ void CL_LoadCSProgs (void)
 	if (!bad)
 		bad = PR_ValidateBytecode (csqc_state.statements, p->numstatements,
 					   csqc_state.functions, p->numfunctions,
-					   p->numglobals, false, PR_GLOBALS_TAIL_SLACK);
+					   p->numglobals, false, PR_GLOBALS_TAIL_SLACK, NULL);
 	if (bad)
 	{
 		Con_Printf ("CSQC: ignoring csprogs.dat: %s\n", bad);

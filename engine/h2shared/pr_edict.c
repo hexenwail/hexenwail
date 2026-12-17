@@ -4028,10 +4028,14 @@ the check has to extend them the same way to compute the same target.
 */
 const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatements,
 				 const dfunction_t *functions, int numfunctions,
-				 int numglobals, qboolean v6, int tail_slack)
+				 int numglobals, qboolean v6, int tail_slack,
+				 qboolean *needs_copy_tail)
 {
 	static char	reason[128];
 	int		i, k;
+
+	if (needs_copy_tail)
+		*needs_copy_tail = false;
 
 	if (numstatements <= 0 || numfunctions <= 0)
 		return "image has no code";
@@ -4169,6 +4173,17 @@ const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatemen
 			if (ofs < 0 || ofs > numglobals - width
 					     + (tail_slack < width - 1 ? tail_slack : width - 1))
 			{
+				/* The call ABI copies three words even for scalars.
+				 * Old hcc can put one in either final slot (#976).
+				 * Only these reads can request padding; an operand
+				 * must still start inside the declared globals. */
+				if (needs_copy_tail && width == 3 && ofs >= 0 && ofs < numglobals &&
+				    (st->op == OP_RETURN || st->op == OP_DONE ||
+				     (st->op >= OP_CALL1 && st->op <= OP_CALL8)))
+				{
+					*needs_copy_tail = true;
+					continue;
+				}
 				q_snprintf (reason, sizeof(reason),
 					    "statement %d reaches global %d of %d",
 					    i, ofs, numglobals);
@@ -4557,8 +4572,6 @@ void PR_LoadProgs (void)
 
 	memset (&sv_globals, 0, sizeof(sv_globals));
 	pr_globals = (float *)((byte *)progs + progs->ofs_globals);
-	for (; def->field; def++)
-		set_address (def, &G_FLOAT(def->offset));
 
 	// byte swap the lumps
 	for (i = 0; i < progs->numfunctions; i++)
@@ -4612,6 +4625,7 @@ void PR_LoadProgs (void)
 	 * that has been shown to index outside the image.  uhexen2-1p3o,
 	 * uhexen2-im9e. */
 	{
+		qboolean	needs_copy_tail = false;
 		const char	*bad = PR_ValidateDefs (pr_globaldefs, progs->numglobaldefs,
 							pr_fielddefs, progs->numfielddefs,
 							progs->numglobals,
@@ -4620,10 +4634,25 @@ void PR_LoadProgs (void)
 		if (!bad)
 			bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
 						   pr_functions, progs->numfunctions,
-						   progs->numglobals, is_progs_v6, 0);
+						   progs->numglobals, is_progs_v6, 0,
+						   &needs_copy_tail);
 		if (bad)
 			Host_Error ("%s: %s", progname, bad);
+
+		/* Keep ordinary progs in place. The globals lump need not be
+		 * last in the file, so never borrow the bytes following it.
+		 * Hunk_AllocName zeroes the extra words. */
+		if (needs_copy_tail)
+		{
+			size_t	bytes = (size_t)progs->numglobals * sizeof(*pr_globals);
+			float	*padded = (float *)Hunk_AllocName (
+					bytes + PR_GLOBALS_TAIL_SLACK * sizeof(*pr_globals), "prglobals");
+			memcpy (padded, pr_globals, bytes);
+			pr_globals = padded;
+		}
 	}
+	for (; def->field; def++)
+		set_address (def, &G_FLOAT(def->offset));
 
 	pr_edict_size = progs->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
 	// round off to next highest whole word address (esp for Alpha)
