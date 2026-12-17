@@ -1,0 +1,64 @@
+/* Shared image and GL fixtures for the standalone MD3 and MD5 loaders.
+ * Only the named skin exists, so a model fallback must move all its maps. */
+static const char *stub_skin;
+static int stub_sidecars;
+static int material_probes;
+cvar_t r_materialmaps;
+GLuint gl_solid_white_texture = 1;
+
+byte *IMG_LoadExternalTexture (const char *name, int *w, int *h, qboolean *a)
+{
+	if (!stub_skin || strcmp(name, stub_skin)) return NULL;
+	*w = *h = 1; *a = false;
+	return (byte *) calloc(1, 4);
+}
+
+static qboolean sidecar (const char *name, imgreplace_t *out, int texture)
+{
+	if (!stub_sidecars || !stub_skin || strcmp(name, stub_skin)) return false;
+	memset(out, 0, sizeof(*out));
+	out->width = texture;
+	return true;
+}
+
+qboolean IMG_LoadReplacementGlow (const char *name, const char *modelname, imgreplace_t *out)
+{
+	(void)modelname;
+	return sidecar(name, out, 3);
+}
+qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, imgreplace_t *out)
+{
+	(void)modelname;
+	material_probes++;
+	return sidecar(name, out, 4);
+}
+qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out)
+{
+	(void)modelname;
+	material_probes++;
+	return sidecar(name, out, 5);
+}
+void IMG_FreeReplacement (imgreplace_t *r) { (void)r; }
+GLuint GL_LoadTexture (const char *id, byte *data, int w, int h, int flags)
+{ (void)id; (void)data; (void)w; (void)h; (void)flags; return 2; }
+GLuint GL_LoadReplacement (const char *id, const struct imgreplace_s *r, int flags)
+{
+	char expected[MAX_QPATH];
+	const char *suffix = r->width == 3 ? "_fb" : r->width == 4 ? "_norm" : "_gloss";
+	q_snprintf(expected, sizeof(expected), "%s%s", stub_skin, suffix);
+	if (strcmp(id, expected) || !(flags & TEX_MIPMAP)) return 0;
+	if (r->width == 4 && !(flags & TEX_ALPHA)) return 0;
+	return r->width;
+}
+
+static void check_skin (const aliashdr_t *hdr, int tex, int glow, int norm, int gloss)
+{
+	int i;
+	for (i = 0; i < 4; i++)
+	{
+		check_i("texture", hdr->gl_texturenum[0][i], tex);
+		check_i("glow", hdr->gl_fb_texturenum[0][i], glow);
+		check_i("normal", hdr->gl_norm_texturenum[0][i], norm);
+		check_i("gloss", hdr->gl_gloss_texturenum[0][i], gloss);
+	}
+}

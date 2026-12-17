@@ -78,6 +78,20 @@ DarkPlaces work unmodified. Model skins use the same convention
 (`models/mummy_0_glow.png`). Without a companion file a replaced texture simply
 has no glow layer — `gl_fullbrights 0` disables the whole feature.
 
+### Model material maps
+
+Use `_norm` for a normal map or `_bump` for a grayscale height map. If both
+exist, `_norm` wins. Add `_gloss` to control highlights.
+
+For MDL, use the skin name (`models/mummy_0_norm.png`), even if you keep
+the original skin. For MD3 and MD5, put the maps beside the skin image:
+`models/armor.png` takes `models/armor_norm.png` and `models/armor_gloss.png`.
+If an MD3 uses the model filename instead of its shader name to find the
+skin, use that filename for the maps too.
+
+`r_materialmaps 0` disables the effect and skips loading the maps. If it
+was off when the model loaded, enable it and reload the map.
+
 ### Sky layers and sprite frames
 
 The classic scrolling sky has two layers: a solid one behind and a masked one

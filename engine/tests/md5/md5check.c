@@ -3,8 +3,7 @@
  * positions with the exact composition R_ShowSkel_JointPos uses, then compares
  * against the values gen3.py's geometry forces.
  *
- * Then the skin: MD5_LoadSkin's texture and its _glow / _luma sidecar, through
- * stubbed image loaders (GitHub #492). */
+ * Then the mesh skin and its glow, normal and gloss maps. */
 #include "quakedef.h"
 #include "gl_model.h"
 #include "img_load.h"
@@ -40,34 +39,6 @@ byte *FS_LoadMallocFile (const char *path, unsigned int *path_id)
 	return buf;
 }
 
-/* The skin stubs answer from these switches, so one run can load the mesh
- * with no skin, with a skin, and with a skin plus its glow sidecar.  Texture
- * numbers: 1 is the white sentinel, 2 a loaded skin, 3 a loaded glow. */
-static int	stub_have_skin, stub_have_glow;
-static char	stub_glow_asked[256];
-
-byte *IMG_LoadExternalTexture (const char *name, int *w, int *h, qboolean *a)
-{
-	(void)name;
-	if (!stub_have_skin) return NULL;
-	*w = *h = 1; *a = false;
-	return (byte *) calloc(1, 4);
-}
-
-qboolean IMG_LoadReplacementGlow (const char *name, const char *modelname, imgreplace_t *out)
-{
-	(void)modelname;
-	q_strlcpy(stub_glow_asked, name, sizeof(stub_glow_asked));
-	memset(out, 0, sizeof(*out));
-	return stub_have_glow ? true : false;
-}
-void IMG_FreeReplacement (imgreplace_t *r) { (void)r; }
-
-GLuint gl_solid_white_texture = 1;
-GLuint GL_LoadTexture (const char *id, byte *data, int w, int h, int flags)
-{ (void)id; (void)data; (void)w; (void)h; (void)flags; return 2; }
-GLuint GL_LoadReplacement (const char *id, const struct imgreplace_s *r, int flags)
-{ (void)id; (void)r; (void)flags; return 3; }
 
 /* --- the composition under test ---------------------------------------- */
 static void ConcatRowMajor3x4 (const float a[12], const float b[12], float out[12])
@@ -124,6 +95,8 @@ static void check_seam(void)
 	free(hdr);
 }
 
+#include "../mesh_skin.h"
+
 int main (int argc, char **argv)
 {
 	aliashdr_t	*hdr;
@@ -140,6 +113,7 @@ int main (int argc, char **argv)
 	if (!mesh) { fprintf(stderr, "cannot read chain.md5mesh\n"); return 2; }
 
 	VectorClear(mins); VectorClear(maxs);
+	r_materialmaps.integer = 1;
 	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
 	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
 
@@ -174,34 +148,29 @@ int main (int argc, char **argv)
 		}
 	}
 
-	/* Skins.  The load above had no skin image: white sentinel, no glow.
-	 * An MD5 skin is RGBA, so its glow can only come from the _glow / _luma
-	 * sidecar of the skin path that resolved -- the shader name with any
-	 * extension stripped -- and must reach all four animation slots, which
-	 * R_DrawAliasModel's fullbright pass indexes.  GitHub #492. */
-	printf("skins\n");
-	check_i("no skin: texture", (int)hdr->gl_texturenum[0][0], 1);
-	check_i("no skin: glow", (int)hdr->gl_fb_texturenum[0][0], 0);
+	printf("skins: missing\n");
+	check_skin(hdr, 1, 0, 0, 0);
+	check_i("no material probes", material_probes, 0);
 
-	stub_have_skin = 1; stub_have_glow = 0; stub_glow_asked[0] = 0;
+	printf("skins: diffuse only\n");
+	stub_skin = "models/test/chain";
 	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
 	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
-	check_i("skin: texture", (int)hdr->gl_texturenum[0][0], 2);
-	check_i("skin, no sidecar: glow", (int)hdr->gl_fb_texturenum[0][0], 0);
+	check_skin(hdr, 2, 0, 0, 0);
 
-	stub_have_glow = 1; stub_glow_asked[0] = 0;
+	printf("skins: shader with sidecars\n");
+	stub_sidecars = 1;
 	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
 	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
-	check_i("glow slot 0", (int)hdr->gl_fb_texturenum[0][0], 3);
-	check_i("glow slot 3", (int)hdr->gl_fb_texturenum[0][3], 3);
-	check_i("skin under the glow", (int)hdr->gl_texturenum[0][3], 2);
-	printf("  %-26s \"%s\"\n", "glow sidecar of", stub_glow_asked);
-	if (strcmp(stub_glow_asked, "models/test/chain"))
-	{
-		printf("  FAIL: expected \"models/test/chain\"\n");
-		fails++;
-	}
-	stub_have_skin = stub_have_glow = 0;
+	check_skin(hdr, 2, 3, 4, 5);
+
+	printf("skins: material maps disabled\n");
+	r_materialmaps.integer = material_probes = 0;
+	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
+	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
+	check_skin(hdr, 2, 3, 0, 0);
+	check_i("no material probes", material_probes, 0);
+	stub_skin = NULL;
 
 	free(mesh);
 

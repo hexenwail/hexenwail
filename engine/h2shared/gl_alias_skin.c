@@ -1,0 +1,119 @@
+/* gl_alias_skin.c -- material maps and external skins for alias models
+ *
+ * Copyright (C) 1996-1997  Id Software, Inc.
+ * Copyright (C) 1997-1998  Raven Software Corp.
+ * Copyright (C) 2026  Contributors of the uHexen2 project
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or (at
+ * your option) any later version.
+ */
+
+#include "quakedef.h"
+#include "gl_model.h"
+#include "img_load.h"
+#include "gl_shader.h"
+
+/* MDL calls this even for embedded skins: a pack can add relief to stock
+ * art without replacing the diffuse. MD3 and MD5 use the resolved skin path.
+ * Never let a truncated suffix alias the diffuse or another cache key. */
+void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *gloss_out)
+{
+	imgreplace_t	mat;
+	char		matname[MAX_QPATH];
+	size_t		len;
+
+	*norm_out = *gloss_out = 0;
+	if (!r_materialmaps.integer)
+		return;
+
+	len = strlen (name);
+	if (len + sizeof("_norm") <= sizeof(matname) && IMG_LoadReplacementNormal (name, NULL, &mat))
+	{
+		q_snprintf (matname, sizeof(matname), "%s_norm", name);
+		/* The _bump conversion stores height in alpha. */
+		*norm_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP | TEX_ALPHA);
+		IMG_FreeReplacement (&mat);
+	}
+	if (len + sizeof("_gloss") <= sizeof(matname) && IMG_LoadReplacementGloss (name, NULL, &mat))
+	{
+		q_snprintf (matname, sizeof(matname), "%s_gloss", name);
+		*gloss_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP);
+		IMG_FreeReplacement (&mat);
+	}
+}
+
+/* Exporters may include the source art extension. IMG_LoadExternalTexture
+ * appends its own, so drop it, but leave dots in directories alone. */
+static void SkinBaseName (char *path, const char *name)
+{
+	char *dot, *slash;
+
+	q_strlcpy (path, name, MAX_QPATH);
+	dot = strrchr (path, '.');
+	slash = strrchr (path, '/');
+	if (dot && (!slash || dot > slash))
+		*dot = '\0';
+}
+
+void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader)
+{
+	char		path[MAX_QPATH];
+	byte		*rgba;
+	int		w, h, i;
+	qboolean	has_alpha;
+	GLuint		tex, fbtex = 0, norm = 0, gloss = 0;
+
+	SkinBaseName (path, shader);
+	rgba = path[0] ? IMG_LoadExternalTexture (path, &w, &h, &has_alpha) : NULL;
+	/* A converted MD3 often names an unresolvable Quake III shader but
+	 * ships the image alongside the model. MD5 names only its material. */
+	if (!rgba && hdr->poseverttype == PV_MD3)
+	{
+		SkinBaseName (path, modelname);
+		rgba = IMG_LoadExternalTexture (path, &w, &h, &has_alpha);
+	}
+
+	if (rgba)
+	{
+		imgreplace_t glow;
+
+		tex = GL_LoadTexture (path, rgba, w, h,
+				      TEX_MIPMAP | TEX_RGBA | (has_alpha ? TEX_ALPHA : 0));
+		free (rgba);
+
+		/* RGBA has no palette fullbrights. Load the glow regardless of
+		 * gl_fullbrights: the draw pass checks it every frame. */
+		if (strlen (path) + sizeof("_glow") <= sizeof(path) && IMG_LoadReplacementGlow (path, NULL, &glow))
+		{
+			char fbname[MAX_QPATH];
+
+			q_snprintf (fbname, sizeof(fbname), "%s_fb", path);
+			fbtex = GL_LoadReplacement (fbname, &glow, TEX_MIPMAP | TEX_ALPHA);
+			IMG_FreeReplacement (&glow);
+		}
+		Mod_LoadAliasMaterialMaps (path, &norm, &gloss);
+	}
+	else
+	{
+		/* The draw path binds a texture unconditionally. Object 0 is
+		 * undefined in a core profile, so use the white sentinel. */
+		Con_DPrintf ("%s: no skin image for %s (shader \"%s\")\n",
+			     hdr->poseverttype == PV_MD3 ? "MD3" : "MD5", modelname, shader);
+		tex = gl_solid_white_texture;
+	}
+	if (!tex)
+		return;
+
+	/* All alias draw paths index the animation slot by time, even for
+	 * a single skin. A missing slot would flicker three frames in four. */
+	hdr->numskins = 1;
+	for (i = 0; i < 4; i++)
+	{
+		hdr->gl_texturenum[0][i] = tex;
+		hdr->gl_fb_texturenum[0][i] = fbtex;
+		hdr->gl_norm_texturenum[0][i] = norm;
+		hdr->gl_gloss_texturenum[0][i] = gloss;
+	}
+}
