@@ -5525,6 +5525,7 @@ enum
 	GAME_LERPVIEWMDL,
 	GAME_UIPREVIEW,
 	GAME_CONTRANS,
+	GAME_LANGUAGE,
 	GAME_GAMECODE,
 	GAME_JSHEXEN2,		/* enters the jsHexen2 Progs submenu */
 	GAME_ITEMS
@@ -5559,6 +5560,7 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Smooth Weapon :",	/* GAME_LERPVIEWMDL */
 	"Live Preview  :",	/* GAME_UIPREVIEW */
 	"Console Blend :",	/* GAME_CONTRANS */
+	"Text Language :",	/* GAME_LANGUAGE */
 	"Gamecode from :",	/* GAME_GAMECODE */
 	"jsHexen2 Progs",	/* GAME_JSHEXEN2 */
 };
@@ -5803,6 +5805,9 @@ static void M_Game_AdjustSliders (int dir)
 		Cvar_SetValue ("contrans", f);
 		break;
 
+	case GAME_LANGUAGE:
+		Cvar_Set ("language", cl_language.value == 1 ? "0" : "1");
+		break;
 	case GAME_GAMECODE:
 		/* Takes effect on the next new game, never mid-campaign -- see
 		 * PR_LatchGamecode.  uhexen2-vbnx. */
@@ -5826,6 +5831,7 @@ static const char *M_Game_Note (int row)
 	{
 	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
 	case GAME_MUZZLE_HW:	return "Own HW shots: looks only, hits vanilla";	/* cl_muzzle_hw */
+	case GAME_LANGUAGE:	return "Next map; Russian needs gfx/language";	/* language */
 	case GAME_GAMECODE:
 		/* Only while the row reads jsHexen2: the row cannot say which
 		 * gamedirs a variant covers (GitHub #163), so this does. */
@@ -5989,6 +5995,13 @@ static void M_Game_Draw (void)
 		M_Print (76, first + 8*GAME_CONTRANS, game_labels[GAME_CONTRANS]);
 		M_PrintWhite (220, first + 8*GAME_CONTRANS,
 			ct == 0 ? "Opaque" : ct == 1 ? "Light" : "Clear");
+	}
+
+	if (!M_Game_IsSkip(GAME_LANGUAGE))
+	{
+		M_Print (76, first + 8*GAME_LANGUAGE, game_labels[GAME_LANGUAGE]);
+		M_PrintWhite (220, first + 8*GAME_LANGUAGE,
+			cl_language.value == 1 ? "Russian" : "English");
 	}
 
 	/* Names WHERE the gamecode comes from, never whose it is.  The first cut
@@ -10217,9 +10230,8 @@ Host_LoadStrings from the menu to fix that would be worse: it allocates on
 the hunk, which the next map load resets underneath it, and it Host_Errors on
 a missing file, which is not an acceptable way for a menu to behave.
 
-So the menu reads the file itself, once per scan, into malloc'd storage it
-owns and frees.  It is one file read alongside the N bsp headers the scan
-already does.
+So the menu takes its own malloc'd copy for each scan.  Preview the requested
+language without changing the active map's table or its companion tables.
 */
 static char	*maps_strings;		/* strings.txt, newlines -> NUL */
 static char	**maps_string_line;
@@ -10242,16 +10254,14 @@ static void M_Maps_FreeStrings (void)
 
 static void M_Maps_LoadStrings (void)
 {
-	byte	*data;
 	char	*p;
 	int	n, i;
 
 	M_Maps_FreeStrings ();
 
-	data = FS_LoadMallocFile ("strings.txt", NULL);
-	if (!data)
+	maps_strings = CL_LoadGameStrings (true);
+	if (!maps_strings)
 		return;		/* no titles; rows fall back to filenames */
-	maps_strings = (char *)data;
 
 	/* Count lines, then index them.  Both CR and LF terminate a line and a
 	 * CRLF pair must not count twice, which is the same rule

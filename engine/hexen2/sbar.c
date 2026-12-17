@@ -69,6 +69,7 @@ static void Sbar_DrawSmallCharacter(int x, int y, int num);
 static void Sbar_DrawString(int x, int y, const char *str);
 #endif
 static void Sbar_DrawSmallString(int x, int y, const char *str);
+static void Sbar_DrawAbility (int y, const char *str);
 static void DrawBarArtifactNumber(int x, int y, int number);
 
 static void DrawFullScreenInfo(void);
@@ -576,11 +577,11 @@ static void DrawLowerBar(void)
 	{
 		if (((int)cl.v.flags) & FL_SPECIAL_ABILITY1)
 		{
-			Sbar_DrawSmallString(8, 89, Host_GetString(i));
+			Sbar_DrawAbility (89, Host_GetString(i));
 		}
 		if (((int)cl.v.flags) & FL_SPECIAL_ABILITY2)
 		{
-			Sbar_DrawSmallString(8, 96, Host_GetString(i + 1));
+			Sbar_DrawAbility (96, Host_GetString(i + 1));
 		}
 	}
 
@@ -2039,6 +2040,28 @@ static void Sbar_DrawSmallString(int x, int y, const char *str)
 {
 	GL_SetCanvas (CANVAS_SBAR);
 	Draw_SmallString (x, SBAR_Y(y), str);
+}
+
+/* The tiny font has no high-byte glyphs. Use the pack's regular charset for
+ * these labels, keeping both fonts inside the 126 units before the portrait. */
+static void Sbar_DrawAbility (int y, const char *str)
+{
+	const byte *s = (const byte *)str;
+	int i;
+
+	GL_SetCanvas (CANVAS_SBAR);
+	for (i = 0; i < 20 && s[i] && s[i] < 128; i++)
+		;
+	if (i < 20 && s[i] >= 128)
+	{
+		for (i = 0; i < 15 && s[i]; i++)
+			Draw_Character (8 + 8*i, SBAR_Y(y), s[i]);
+	}
+	else
+	{
+		for (i = 0; i < 20 && s[i]; i++)
+			Draw_SmallCharacter (8 + 6*i, SBAR_Y(y), s[i]);
+	}
 }
 
 static void DrawBarArtifactNumber(int x, int y, int number)

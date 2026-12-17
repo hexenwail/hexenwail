@@ -393,7 +393,7 @@ MENU_PRELUDE = r'''
 typedef int qboolean;
 #define true 1
 #define false 0
-enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_GAMECODE, GAME_JSHEXEN2, GAME_OTHER };
+enum { GAME_MUZZLE, GAME_MUZZLE_HW, GAME_LANGUAGE, GAME_GAMECODE, GAME_JSHEXEN2, GAME_OTHER };
 static float sv_gamecode = 1;
 static int avail_bundle = 1, avail_pak = 0, avail_js = 1;
 static float Cvar_VariableValue (const char *n) { return strcmp (n, "sv_gamecode") ? 0 : sv_gamecode; }
