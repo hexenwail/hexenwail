@@ -348,15 +348,8 @@ static void M_HoverSound (int item)
 		M_MouseSound ("raven/menu1.wav");
 }
 
-/* Convert screen mouse position to menu-local coordinates.
- * Menu items are drawn at (76 + offset, 92 + cursor*8) in a viewport that is
- * 320 logical units wide and centered on screen.  It is NOT 200 tall: see
- * CANVAS_MENU in gl_draw.c, whose ortho height is glheight/scale, so the
- * visible Y range is at least 480 at every automatic scale.  Submenus longer
- * than 200 units rely on that: Rendering is the longest and its search prompt
- * currently sits at y=284, which is well inside 480.  (Written as "19 rows,
- * y=252" when the note went in; the list has grown twice since, which is why
- * the bound and not the count is what matters here.) */
+/* The canvas is 320 units wide but its height varies with the scale.
+ * first_y includes the layout's offset, if any. */
 static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int num_items)
 {
 	int vy, idx;
@@ -372,8 +365,7 @@ static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int nu
 		return -1;
 
 	vy = M_ScreenYToCanvasY (screen_y);
-	idx = (vy - first_y) / item_height;
-	if (idx < 0) idx = -1;
+	idx = vy < first_y ? -1 : (vy - first_y) / item_height;
 	if (idx >= num_items) idx = -1;
 
 	M_HoverSound (idx);
@@ -383,9 +375,7 @@ static int M_MouseToMenuItem (int screen_y, int first_y, int item_height, int nu
 //=============================================================================
 /* Support Routines */
 
-/* When CANVAS_MENU is active in M_Draw, the viewport is a 320x200 logical
- * canvas already centered on the screen. The legacy `(vid.width - 320)>>1`
- * centering offset must be skipped or the menu draws off the canvas. */
+/* CANVAS_MENU already centres the 320-wide viewport horizontally. */
 static qboolean m_canvas_active;
 static int M_CenterOfs (void)
 {
@@ -1062,7 +1052,7 @@ static void M_DrawBigString(int x, int y, const char *string)
 }
 
 
-void ScrollTitle (const char *name)
+static void M_ScrollTitleAt (const char *name, int top)
 {
 	qpic_t			*p;
 	float		delta;
@@ -1120,15 +1110,20 @@ void ScrollTitle (const char *name)
 	}
 
 	p = Draw_CachePic(LastName);
-	finaly = ((float)p->height * TitlePercent) - p->height;
+	finaly = ((float)(top + p->height) * TitlePercent) - p->height;
 	M_DrawTransPicCropped( (320-p->width)/2, finaly , p);
 
 	if (m_state != m_keys)
 	{
 		p = Draw_CachePic("gfx/menu/hplaque.lmp");
-		finaly = ((float)p->height * LogoPercent) - p->height;
+		finaly = ((float)(top + p->height) * LogoPercent) - p->height;
 		M_DrawTransPicCropped(10, finaly, p);
 	}
+}
+
+void ScrollTitle (const char *name)
+{
+	M_ScrollTitleAt (name, 0);
 }
 
 
@@ -1208,40 +1203,61 @@ static qboolean M_ModsAvailable (void)
 	return (gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD)) != 0;
 }
 
+static int M_MainFirstRow (void)
+{
+	menu_canvas_t	c;
+
+	M_MenuCanvas (&c);
+	return MenuCanvas_MainTop (c.gh, c.scale) + 60;
+}
+
+static int M_MainHover (int first)
+{
+	int	row = M_MouseToMenuItem (menu_mouse_y, first, 20, MAIN_ITEMS);
+
+	if (row >= 0)
+		m_main_cursor = row;
+	return row;
+}
+
 static void M_Main_Draw (void)
 {
 	int		f;
+	int		first = M_MainFirstRow ();
+	const menubg_rect_t panel = { 64, first - MENUBG_PADY, 292,
+				      first + MAIN_ITEMS * 20 + MENUBG_PADY };
 
-	ScrollTitle("gfx/menu/title0.lmp");
-	M_DrawBigString (72, 60 + (0 * 20), "SINGLE PLAYER");
-	M_DrawBigString (72, 60 + (1 * 20), "MULTIPLAYER");
-	M_DrawBigString (72, 60 + (2 * 20), "OPTIONS");
+	M_ScrollTitleAt ("gfx/menu/title0.lmp", first - 60);
+	/* The big font bypasses glyph recording. Its seven rows have fixed
+	 * bounds, so draw the panel even on the first frame after a resize.
+	 * The demo's small hint shares it, not a second strip. */
+	if ((M_MenuBgStyle () == MENUBG_STYLE_PANEL || scr_menubg.integer)
+	    && scr_menubgalpha.value > 0.0f)
+		M_TextBg_Fill (&panel);
+	M_TextBg_Box (panel.x0, panel.y0, panel.x1, panel.y1);
+	M_DrawBigString (72, first, "SINGLE PLAYER");
+	M_DrawBigString (72, first + 20, "MULTIPLAYER");
+	M_DrawBigString (72, first + 40, "OPTIONS");
 	/* The demo cannot run mods: FS_Init refuses -game and Host_Game_f the
 	 * game command without the full game.  Show the row dimmed and say why
 	 * beside it, rather than offer a menu whose every choice fails.
 	 * GitHub #171. */
 	if (!M_ModsAvailable ())
 		Draw_SetCharacterAlpha (0.35f);
-	M_DrawBigString (72, 60 + (3 * 20), "MODS");
+	M_DrawBigString (72, first + 60, "MODS");
 	if (!M_ModsAvailable ())
 	{
 		Draw_SetCharacterAlpha (1.0f);
-		/* Beside the row: the menu fills the 200-unit canvas below it. */
-		M_Print (164, 60 + (3 * 20) + 6, "needs full game");
+		M_Print (164, first + 66, "needs full game");
 	}
-	M_DrawBigString (72, 60 + (4 * 20), "HELP");
-	M_DrawBigString (72, 60 + (5 * 20), "INTRO");
-	M_DrawBigString (72, 60 + (6 * 20), "QUIT");
+	M_DrawBigString (72, first + 80, "HELP");
+	M_DrawBigString (72, first + 100, "INTRO");
+	M_DrawBigString (72, first + 120, "QUIT");
 
-	/* Mouse hover — update cursor position from mouse */
-	{
-		int hover = M_MouseToMenuItem(menu_mouse_y, 60, 20, MAIN_ITEMS);
-		if (hover >= 0)
-			m_main_cursor = hover;
-	}
+	M_MainHover (first);
 
 	f = (int)(realtime * 10)%8;
-	M_DrawTransPicCropped (43, 54 + m_main_cursor * 20, Draw_CachePic( va("gfx/menu/menudot%i.lmp", f+1 ) ) );
+	M_DrawTransPicCropped (43, first - 6 + m_main_cursor * 20, Draw_CachePic( va("gfx/menu/menudot%i.lmp", f+1 ) ) );
 
 	/* Which renderer this binary is.  The three client configurations are
 	 * indistinguishable on screen until something is wrong, and a bug report
@@ -3976,6 +3992,7 @@ enum
 	REND_RENDERER,
 	REND_ITEMS
 };
+COMPILE_TIME_ASSERT (menu_rendering_fits, 92 + 8 * (REND_ITEMS + 2) <= MENU_CONTENT_HEIGHT);
 
 static int	rendering_cursor;
 
@@ -4834,9 +4851,13 @@ static void M_Graphics_AdjustSliders (int dir)
 	}
 	case GFX_MENUSCALE:
 	{
-		int val = (int)scr_menuscale.value + dir;
-		if (val < 0) val = 4;
-		if (val > 4) val = 0;
+		int gw, gh, limit, val;
+		SCR_GuiSize (&gw, &gh);
+		limit = MenuCanvas_MaxScale (gw, gh);
+		if (limit > MENU_MANUAL_MAX) limit = MENU_MANUAL_MAX;
+		val = CLAMP (0, scr_menuscale.integer, limit) + dir;
+		if (val < 0) val = limit;
+		if (val > limit) val = 0;
 		Cvar_SetValue ("scr_menuscale", val);
 		break;
 	}
@@ -4978,6 +4999,7 @@ static const char *M_Graphics_Note (int row)
 	switch (row)
 	{
 	case GFX_MENUTEXTBG:	return "Row strips; the Panel style ignores it";	/* scr_menubg */
+	case GFX_MENUSCALE:	return "Up to 8x where the menus fit";	/* scr_menuscale */
 	case GFX_CONMAXCOLS:	return "Wrap console text at this width";	/* con_maxcols */
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
@@ -5023,15 +5045,10 @@ static void M_Graphics_Draw (void)
 
 	if (!M_Graphics_IsSkip(GFX_MENUSCALE))
 	{
+		int scale = (int)SCR_CalcUIScale (&scr_menuscale);
 		M_Print (76, 92 + 8*GFX_MENUSCALE, gfx_labels[GFX_MENUSCALE]);
-		if ((int)scr_menuscale.value == 0)
-			M_PrintWhite (220, 92 + 8*GFX_MENUSCALE, "Auto");
-		else
-		{
-			char buf[8];
-			snprintf(buf, sizeof(buf), "%dx", (int)scr_menuscale.value);
-			M_PrintWhite (220, 92 + 8*GFX_MENUSCALE, buf);
-		}
+		M_PrintWhite (220, 92 + 8*GFX_MENUSCALE,
+			va (scr_menuscale.integer <= 0 ? "Auto (%dx)" : "%dx", scale));
 	}
 
 	if (!M_Graphics_IsSkip(GFX_CROSSHAIRSCALE))
@@ -11649,6 +11666,10 @@ static qboolean M_Slider_MousePress (void)
 static qboolean M_MousePress (void)
 {
 	m_grab = MGRAB_NONE;
+	/* Resolve the press, not the last frame's hover. A click in the
+	 * margin above Main must not activate a stale row. */
+	if (m_state == m_main)
+		return M_MainHover (M_MainFirstRow ()) < 0;
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
 	return M_Slider_MousePress ();

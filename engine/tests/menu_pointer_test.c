@@ -262,15 +262,25 @@ static menu_canvas_t CanvasFor (const canvas_case_t *k)
 	/* SCR_GuiSize */
 	c.gw = (int)((float)k->glwidth / (a > 1.0f ? a : 1.0f));
 	c.gh = (int)((float)k->glheight * (a < 1.0f ? a : 1.0f));
-	/* SCR_CalcUIScale: auto is floor(gh / 480), at least 1 */
-	c.scale = k->menuscale;
-	if (c.scale <= 0.0f)
-	{
-		c.scale = (float)(int)((float)c.gh / 480.0f);
-		if (c.scale < 1.0f)
-			c.scale = 1.0f;
-	}
+	c.scale = MenuCanvas_Scale (c.gw, c.gh, (int)k->menuscale);
 	return c;
+}
+
+static void TestMenuFit (void)
+{
+	CHECK(MenuCanvas_Scale(1280, 720, 0) == 2, "720p auto");
+	CHECK(MenuCanvas_Scale(1600, 900, 0) == 2, "900p auto");
+	CHECK(MenuCanvas_Scale(1920, 1080, 0) == 3, "1080p auto");
+	CHECK(MenuCanvas_Scale(2560, 1440, 0) == 4, "1440p auto");
+	CHECK(MenuCanvas_Scale(3840, 2160, 0) == 6, "4K auto");
+	CHECK(MenuCanvas_Scale(3840, 2160, 8) == 7, "4K must fit the search prompt");
+	CHECK(MenuCanvas_Scale(5120, 2880, 8) == 8, "5K fits 8x");
+	CHECK(MenuCanvas_Scale(5120, 2880, 9) == 8, "manual ceiling");
+	CHECK(MenuCanvas_Scale(3440, 1440, 8) == 4, "ultrawide height limit");
+	CHECK(MenuCanvas_Scale(900, 1600, 0) == 2, "portrait width limit");
+	CHECK(MenuCanvas_Scale(320, 200, 8) == 1, "native minimum");
+	CHECK(MenuCanvas_MainTop(200, 1) == 0, "no margin at 320x200");
+	CHECK(MenuCanvas_MainTop(1080, 3) == 80, "centre the 200-unit composition");
 }
 
 /* Where GL_SetCanvas puts the centre of canvas unit (cx, cy) on screen. */
@@ -408,6 +418,7 @@ static void TestBarDrawn (void)
 int main (void)
 {
 	TestCanvasInverse();
+	TestMenuFit();
 	TestPixelDensity();
 	TestLetterbox();
 	TestBarDrawn();
