@@ -69,8 +69,8 @@ void() plaque =
 {
 	setsize (self, self.mins, self.maxs);
 	setorigin (self, self.origin);	
-	setmodel (self, self.model);
 	self.solid = SOLID_SLIDEBOX;
+	setmodel (self, self.model);
 
 	if (deathmatch)  // I don't do a remove because they might be a part of the architecture
 		return;

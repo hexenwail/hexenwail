@@ -355,6 +355,7 @@ void MedusaGaze (vector org, vector destiny, entity loser) [++ $medusa1 .. $medu
 		else
 			loser.o_angle=loser.v_angle;
 		loser.solid = SOLID_BBOX;
+		setorigin (loser, loser.origin);
 		loser.artifact_active(+)ARTFLAG_STONED;
 //Greying palette effect
 	}
@@ -580,7 +581,11 @@ void MedusaHeadDying () [++ 46 .. 105]
 				self.angles_x=0;
 			if(self.angles_z<-10||self.angles_z>10)
 				self.angles_z=0;
-			self.solid = SOLID_BBOX;
+			if (self.solid != SOLID_BBOX)
+			{
+				self.solid = SOLID_BBOX;
+				setorigin (self, self.origin);
+			}
 			self.think=MedusaHeadDead;
 			thinktime self : 0;
 		}
@@ -610,7 +615,10 @@ void MedusaThrowHead ()
 	if(pointcontents(newmis.origin)==CONTENT_SOLID)
 		newmis.solid = SOLID_NOT;
 	else
+	{
 		newmis.solid = SOLID_BBOX;
+		setorigin (newmis, newmis.origin);
+	}
 	newmis.takedamage=DAMAGE_YES;
 	newmis.thingtype=self.thingtype;
 	newmis.th_die=chunk_death;

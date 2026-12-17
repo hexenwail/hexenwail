@@ -84,6 +84,7 @@ void pmissile_touch (void)
 
 	self.effects = EF_NODRAW;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.nextthink = time + .5;  // So explosion sound can finish out
 	self.think = pmissile_gone;
 }
@@ -143,9 +144,9 @@ void pmissile2_touch (void)
 
 	sound (self, CHAN_BODY, "weapons/exphuge.wav", 1, ATTN_NORM);
 
-	self.origin = self.origin - 8*normalize(self.velocity);
-	self.effects = EF_NODRAW;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin - 8*normalize(self.velocity));
+	self.effects = EF_NODRAW;
 
 	CreateExplosion29(self.origin - (v_forward * 8));
 

@@ -241,7 +241,11 @@ void rider_multi_wait(void)
 	{
 		self.health = self.max_health;
 		self.takedamage = DAMAGE_NO_GRENADE;
-		self.solid = SOLID_BBOX;
+		if (self.solid != SOLID_BBOX)
+		{
+			self.solid = SOLID_BBOX;
+			setorigin (self, self.origin);
+		}
 	}
 }
 
@@ -399,10 +403,10 @@ void rider_star(void)
 	setmodel(star,"models/boss/star.mdl");
 	setorigin(star,self.origin);
 
+	star.solid = SOLID_BBOX;
 	setsize (star, '0 0 0', '0 0 0');		
 	star.owner = self.owner;
 	star.movetype = MOVETYPE_FLYMISSILE;
-	star.solid = SOLID_BBOX;
 	star.avelocity = randomv('40 40 40', '100 100 100');
 	star.scale = 0.1;
 

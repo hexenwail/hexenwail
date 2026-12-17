@@ -127,6 +127,7 @@ void mummissile_touch (void)
 
 	self.effects = EF_NODRAW;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 //	self.nextthink = time + .5;  // So explosion sound can finish out
 	thinktime self : .5;
 
@@ -376,7 +377,8 @@ void mummy_throw_rightleg()
 	CreateEntityNew(new,ENT_MUMMY_LEG,"models/leg.mdl",SUB_Null);
 
 	makevectors(self.angles);
-	new.origin = self.origin + v_right * 10 + v_up * 60;
+	new.solid = SOLID_PHASE;
+	setorigin (new, self.origin + v_right * 10 + v_up * 60);
 	new.velocity = VelocityForDamage (40);
 	new.avelocity_x = random()*600;
 	new.avelocity_y = random()*600;
@@ -386,7 +388,6 @@ void mummy_throw_rightleg()
 	self.mummy_state = MUMMY_WAVER;
 
 	new.movetype = MOVETYPE_BOUNCE;
-	new.solid = SOLID_PHASE;
 	new.flags(-)FL_ONGROUND;
 	new.think=MakeSolidCorpse;
 //	new.nextthink = time + HX_FRAME_TIME * 10;
@@ -403,14 +404,14 @@ void mummy_throw_rightarm()
 
 	CreateEntityNew(new,ENT_MUMMY_ARM,"models/larm.mdl",SUB_Null);
 	makevectors(self.angles);
-	new.origin = self.origin + v_right * 10 + v_up * 60;
+	new.solid = SOLID_PHASE;
+	setorigin (new, self.origin + v_right * 10 + v_up * 60);
 	new.velocity = VelocityForDamage (40);
 	new.avelocity_x = random()*600;
 	new.avelocity_y = random()*600;
 	new.avelocity_z = random()*600;
 
 	new.movetype = MOVETYPE_BOUNCE;
-	new.solid = SOLID_PHASE;
 	new.flags(-)FL_ONGROUND;
 
 	new.think=MakeSolidCorpse;
@@ -429,14 +430,14 @@ void mummy_throw_leftarm()
 	CreateEntityNew(new,ENT_MUMMY_ARM,"models/larm.mdl",SUB_Null);
 
 	makevectors(self.angles);
-	new.origin = self.origin - v_right * 10 + v_up * 60;
+	new.solid = SOLID_PHASE;
+	setorigin (new, self.origin - v_right * 10 + v_up * 60);
 	new.velocity = VelocityForDamage (40);
 	new.avelocity_x = random()*600;
 	new.avelocity_y = random()*600;
 	new.avelocity_z = random()*600;
 
 	new.movetype = MOVETYPE_BOUNCE;
-	new.solid = SOLID_PHASE;
 	new.flags(-)FL_ONGROUND;
 
 	self.parts_gone = MUMMY_LARM;   // So he's missing an arm

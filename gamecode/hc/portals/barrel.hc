@@ -201,6 +201,7 @@ void rat_spawn(float offset)
 void barrel_die ()
 {
 	self.solid=SOLID_NOT;
+	setorigin (self, self.origin);
 	if(random()<0.3||self.target!=""||self.classname=="monster_ratnest")
 	{
 	float r;

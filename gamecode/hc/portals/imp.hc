@@ -172,6 +172,7 @@ void summoned_imp_die () [-- $impup23 .. $impup1]
 		stopSound(self,CHAN_BODY);	// [2026-06-12] jsH2+ and its wing-flap loop played on
 						// forever (the chunk-death branch already stopped it).
 		self.solid=SOLID_NOT;
+		setorigin (self, self.origin);
 		self.avelocity_y=-200;
 		self.count=0;
 		sound (self, CHAN_VOICE, "imp/diebig.wav", 1, ATTN_NORM);

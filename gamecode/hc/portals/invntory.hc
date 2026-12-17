@@ -80,6 +80,7 @@ float move_cnt;
 		BecomeExplosion(CE_FLOOR_EXPLOSION);
 		newmis.hull=HULL_HYDRA;
 		newmis.solid=SOLID_SLIDEBOX;
+		setorigin (newmis, newmis.origin);
 	}
 	else
 	{
@@ -561,8 +562,8 @@ void SpewPoison ()
 vector updir;
 	if(self.solid!=SOLID_PHASE)				
 	{
-		setsize(self,'-3 -3 -3','3 3 3');
 		self.solid=SOLID_PHASE;
+		setsize(self,'-3 -3 -3','3 3 3');
 	}
 	if(self.owner.tripwire_cnt>self.tripwire_cnt+4)
 		self.lifetime=0;

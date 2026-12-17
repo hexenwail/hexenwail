@@ -218,6 +218,7 @@ void skullwiz_die (void) [++ $skdeth1.. $skdeth15]
 	if (self.frame == $skdeth1)
 	{
 		self.solid = SOLID_NOT;
+		setorigin (self, self.origin);
 		CreateWhiteSmoke(self.origin + '0 0 20', '0  0 12', HX_FRAME_TIME *10);
 		CreateWhiteSmoke(self.origin + '0 0 20', '0  8  8', HX_FRAME_TIME *10);
 		CreateWhiteSmoke(self.origin + '0 0 20', '0 -8  8', HX_FRAME_TIME *10);
@@ -855,7 +856,11 @@ void skullwiz_blink(void) [++ $sktele2..$sktele30]
 		self.takedamage = DAMAGE_NO;  // So t_damage won't force him into another state 
 		self.scale = 1;
 		self.drawflags = (self.drawflags & SCALE_TYPE_MASKOUT) | SCALE_TYPE_XYONLY;
-		self.solid = SOLID_NOT;
+		if (self.solid != SOLID_NOT)
+		{
+			self.solid = SOLID_NOT;
+			setorigin (self, self.origin);
+		}
 		self.th_pain=SUB_Null;
 		skullwiz_blinkout();	
 	}
@@ -945,6 +950,7 @@ void skullwiz_run (void) [++ $skwalk1..$skwalk24]
 	if(check_defense_blink()&&(self.health<50||self.classname=="monster_skull_wizard_lord"))
 	{
 		self.solid = SOLID_NOT;
+		setorigin (self, self.origin);
 		self.aflag=TRUE;
 		self.think=skullwiz_blink;
 		thinktime self : 0;

@@ -273,6 +273,7 @@ vector randomvec;
 	T_RadiusDamage(self,self.owner,self.dmg,other);
 
 	self.solid=SOLID_NOT;
+	setorigin (self, self.origin);
 //	dprint("shattering\n");
 	bone_shatter();
 //	dprint("Doing final effect\n");

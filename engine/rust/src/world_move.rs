@@ -17,7 +17,7 @@
 //
 // THE TWO C ORIGINALS
 //
-// Both originals abort on a stale trigger link. We warn and continue instead.
+// Both originals abort on a stale trigger link. Skip it and notify developers.
 // The remaining difference is selected by world_trace_hw:
 //   * Hexen II's SOLID_GHOST, clipped only by a MOVE_MISSILE whose mover has
 //     a nonzero `ghost_damage` field -- HexenWorld has no SOLID_GHOST.
@@ -48,12 +48,14 @@ use crate::world_trace::{Hull, Trace, TracePlane, SV_HullPointContents, SV_Recur
 const CONTENTS_WATER: c_int = -3;
 const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
+const PRINT_DEVEL: core::ffi::c_uint = 2; // printsys.h
 
 extern "C" {
     static pr_edict_size: c_int;
     fn CON_Printf(flags: core::ffi::c_uint, fmt: *const c_char, ...);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn World_SvEdicts() -> *mut u8;
+    fn World_SvTime() -> f64;
     fn World_SvWorldModel() -> *mut u8;
 }
 
@@ -258,6 +260,14 @@ unsafe fn sv_clip_move_to_entity(
 
 #[cold]
 unsafe fn warn_stale_trigger(ent: *mut u8, pass: *mut u8) {
+    // One budget across all traces and entities. Map loads can rewind sv.time.
+    static mut LAST_WARNING: f64 = f64::NEG_INFINITY;
+    let now = World_SvTime();
+    if now >= LAST_WARNING && now - LAST_WARNING < 5.0 {
+        return;
+    }
+    LAST_WARNING = now;
+
     let f = facts();
     let base = World_SvEdicts();
     let stride = pr_edict_size;
@@ -265,7 +275,7 @@ unsafe fn warn_stale_trigger(ent: *mut u8, pass: *mut u8) {
     let classname = |e| PR_GetString(*v(e, f.v_classname).cast::<c_int>());
     let origin = v(ent, f.v_origin);
     CON_Printf(
-        0,
+        PRINT_DEVEL,
         c"SV_ClipToLinks: skipping trigger #%d (%s) origin=(%.1f %.1f %.1f) owner=#%d movetype=%g passedict=#%d (%s)\n".as_ptr(),
         number(ent),
         classname(ent),

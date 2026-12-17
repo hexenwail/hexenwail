@@ -2394,9 +2394,9 @@ void NATE_9000 (void)
 	precache_model("models/sheep.mdl");
 
 	setmodel(self, "models/sheep.mdl");
+	self.solid = SOLID_SLIDEBOX;
 	setsize(self, '-30 -30 -30', '30 30 30');
 	self.movetype = MOVETYPE_NONE;
-	self.solid = SOLID_SLIDEBOX;
 	
 	self.takedamage = DAMAGE_YES;
 	self.health = 100000;

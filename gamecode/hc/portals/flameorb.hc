@@ -331,6 +331,7 @@ void flamestream_touch2 ()
 		self.lifetime = time + 3;
 		
 		self.solid = SOLID_NOT;
+		setorigin (self, self.origin);
 		self.think = flamestream_boom;
 		thinktime self : 0.1;
 		return;

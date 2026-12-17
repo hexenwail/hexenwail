@@ -529,6 +529,7 @@ void weapon_touch (void)
 // remove it in single player, or setup for respawning in deathmatch
 	self.model = string_null;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	if (deathmatch == 1)
 		self.nextthink = time + 30;
 	self.think = SUB_regen;
@@ -613,6 +614,7 @@ void ihealth_touch(void)
 
 		self.model = string_null;
 		self.solid = SOLID_NOT;
+		setorigin (self, self.origin);
 		if (deathmatch == 1)
 			self.nextthink = time + RESPAWN_TIME;
 		self.think = SUB_regen;
@@ -694,6 +696,7 @@ void mana_touch(void)
 
 	self.model = string_null;
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.think = SUB_regen;
 
 	activator = other;
@@ -833,6 +836,7 @@ void armor_touch(void)
 	}
 
 	self.solid = SOLID_NOT;
+	setorigin (self, self.origin);
 	self.model = string_null;
 	if(deathmatch == 1)
 	{
