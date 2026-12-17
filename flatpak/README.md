@@ -1,5 +1,22 @@
 # Flatpak Build
 
+## Updating a release bundle
+
+Hexenwail ships as a [GitHub release bundle](https://github.com/hexenwail/hexenwail/releases/latest),
+not through Flathub. `flatpak update` won’t fetch a newer Hexenwail.
+If MIDI music is silent, check for an old bundle: versions before
+0.7.8-beta.r24 shipped without a soundfont.
+
+Download the new `.flatpak` file and run `flatpak install` followed by
+its filename. Include `--user` if you installed the old bundle with `--user`.
+You don’t need to build from source or uninstall first.
+
+Very early bundles used a different app ID. If your files are in
+`~/.var/app/com.github.bobberb.hexenwail/.hexen2/`, copy that folder to
+`~/.var/app/io.github.hexenwail.hexenwail/.hexen2/` before starting the new
+app. Don’t overwrite newer saves or settings. Run
+`flatpak run io.github.hexenwail.hexenwail` to launch the new copy.
+
 ## Requirements
 
 - `flatpak` and `flatpak-builder` installed on your system
