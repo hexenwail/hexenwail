@@ -4792,8 +4792,6 @@ static qboolean M_Graphics_IsSkip (int i)
 	case GFX_HUDSCALE:
 	case GFX_MENUSCALE:
 	case GFX_CROSSHAIRSCALE:
-	case GFX_CONALPHA:
-	case GFX_CONBRIGHT:
 	case GFX_OVERBRIGHT:
 	case GFX_COLORED_LM:
 	case GFX_GLOW_INTENSITY:
@@ -4803,7 +4801,7 @@ static qboolean M_Graphics_IsSkip (int i)
 	}
 	/* soft-ok: GFX_HUDTRANS, GFX_CONMAXCOLS, GFX_TORCH_DLIGHT, GFX_DEMOBAR,
 	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION,
-	 *          GFX_MENUTEXTBG
+	 *          GFX_MENUTEXTBG, GFX_CONALPHA, GFX_CONBRIGHT
 	 *
 	 * GFX_DLOCCLUSION: r_surf.c, r_light.c and r_main.c read it (#97); the
 	 * row stops at Walls here, as on the ES tier (M_DLOCCLUSION_MAX).
@@ -5004,7 +5002,9 @@ static const char *M_Graphics_Note (int row)
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
 	case GFX_DLOCCLUSION:	return "Keep dynamic light out past walls";	/* r_dlight_occlusion */
-#if !defined(WEBSOFT)
+#if defined(WEBSOFT)
+	case GFX_CONALPHA:	return "In-game console background coverage";	/* scr_conalpha */
+#else
 	case GFX_HUDTRANS:	return "Bottom bar opacity; 1 is solid";	/* scr_sbaralpha */
 #endif
 	default:		return NULL;
@@ -5481,7 +5481,7 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Anim Smoothing:",	/* GAME_ANIMSMOOTH */
 	"Smooth Weapon :",	/* GAME_LERPVIEWMDL */
 	"Live Preview  :",	/* GAME_UIPREVIEW */
-	"Console Alpha :",	/* GAME_CONTRANS */
+	"Console Blend :",	/* GAME_CONTRANS */
 	"Gamecode from :",	/* GAME_GAMECODE */
 	"jsHexen2 Progs",	/* GAME_JSHEXEN2 */
 };
@@ -5573,6 +5573,9 @@ static void M_Game_RotateGamecode (int dir)
 static qboolean M_Game_IsSkip (int i)
 {
 	if (i < 0 || i >= GAME_ITEMS) return true;
+#if !defined(WEBSOFT)
+	if (i == GAME_CONTRANS) return true;	/* only the rasterizer uses contrans */
+#endif
 	/* Hidden only when there is genuinely nothing to choose between.  A
 	 * bundle is one way to have a second state, not the only one: on a
 	 * bundle-less build a loose progs.dat hiding the pak copy makes "Loose"

@@ -100,6 +100,7 @@ void Sky_LoadSkyBox (const char *name);
 
 /* Implemented by draw_soft_web.c; called once from Draw_Init(). */
 void Draw_SoftWebInit (void);
+void Draw_SoftConsolePic (const qpic_t *pic, int lines);
 
 /* draw.c: re-apply scr_conchars_yellow to the loaded charset. */
 void Draw_RefreshCharset (void);

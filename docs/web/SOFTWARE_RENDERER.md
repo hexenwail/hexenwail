@@ -215,6 +215,12 @@ ordered stipple, plus colormap darkening.
   drawn unscaled into an image the presenter then scales as a whole.
 - `Draw_FillAlpha` and `Draw_SetCharacterAlpha` stipple partial alpha;
   `Draw_FlushCharBatch` is a no-op, since glyphs go straight to the framebuffer.
+- In **Misc / HUD**, **Console Alpha** (`scr_conalpha`) sets how much of the
+  game the console background covers. **Console Bright** (`scr_conbrightness`)
+  darkens or brightens the background without changing the text. Both default
+  to 1. **Console Blend** (`contrans`) still selects the classic Opaque, Light
+  or Clear blend for the covered pixels. With no game behind it, the console
+  stays opaque.
 
 ### vid_soft_web.c
 
@@ -351,6 +357,5 @@ The Graphics menu's Center Print BG, Show Speed and Show Clock rows work here:
 `gl_screen.c` does, and the centerprint background through `Draw_FillAlpha`'s
 stipple (#329).
 
-Open work on this configuration: the Software Graphics menu's remaining hidden
-rows (#329), the Display Preset row (`uhexen2-ibnq.7`), and the demo playback bar
-(#123).
+The remaining hidden Graphics rows are for UI scaling, coloured lightmaps,
+model overbright and glow, none of which the classic rasterizer supports.
