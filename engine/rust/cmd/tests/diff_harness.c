@@ -431,10 +431,11 @@ int q_strncasecmp(const char *s1, const char *s2, size_t n)
 static char fs_path_buf[256];
 static const char *fs_hunk_text;	// what FS_LoadHunkFile returns
 static int fs_file_exists;
-// The two configs the startup script execs, for the engine-defaults case:
+// The configs the startup script execs:
 // Cmd_Exec_f injects its defaults after a file named default.cfg only.
 static const char *fs_default_cfg;
 static const char *fs_config_cfg;
+static const char *fs_autoexec_cfg;
 
 byte *FS_LoadHunkFile(const char *path, unsigned int *path_id)
 {
@@ -445,6 +446,8 @@ byte *FS_LoadHunkFile(const char *path, unsigned int *path_id)
 		return (byte *)fs_default_cfg;
 	if (fs_config_cfg && !strcmp(path, "config.cfg"))
 		return (byte *)fs_config_cfg;
+	if (fs_autoexec_cfg && !strcmp(path, "autoexec.cfg"))
+		return (byte *)fs_autoexec_cfg;
 	return NULL;
 }
 
@@ -651,7 +654,6 @@ qboolean host_initialized;
  * here so the harness never needs its own copy. */
 extern int Cmd_TargetHasClientLists(void);
 extern int Cmd_TargetIsH2W(void);
-extern int Cmd_TargetHasBuiltinStartupScript(void);
 extern int Cmd_TargetHasMusicDefaults(void);
 
 /*----------------------------------------------------------------------------
@@ -719,6 +721,7 @@ static void op_reset(void)
 	fs_hunk_text = NULL;
 	fs_default_cfg = NULL;
 	fs_config_cfg = NULL;
+	fs_autoexec_cfg = NULL;
 	fs_file_exists = 0;
 	cmd_initialized = 0;
 }
@@ -1056,15 +1059,23 @@ static void scenario_dispatch(void)
 // controls.
 static void scenario_startup(void)
 {
+	const char *script;
+
 	guarded("Cmd_Init", cur->Init);
 
-	call("startup script");
-	rec_str(cur->StartupScript());
+	call("startup script without hexen.rc");
+	script = cur->StartupScript();
+	rec_str(script);
+#ifdef SERVERONLY
+	check(!strcmp(script, "exec hexen.rc\n"), "server selected a client startup script");
+#endif
 	rec_state();
 
 	call("startup script with hexen.rc present");
 	fs_file_exists = 1;
-	rec_str(cur->StartupScript());
+	script = cur->StartupScript();
+	rec_str(script);
+	check(!strcmp(script, "exec hexen.rc\n"), "installed hexen.rc was bypassed");
 	rec_state();
 
 	call("stuffcmds with no +commands");
@@ -1089,6 +1100,29 @@ static void scenario_startup(void)
 	guarded("stuffcmds again (one shot)", cur->StuffCmds_f);
 	rec_state();
 }
+
+#ifndef SERVERONLY
+/* Run the fallback in a fresh process: stuffcmds is one-shot. #878 */
+static void scenario_pak_startup(void)
+{
+	static char *args[] = {"hexenwail", "+alias", "fromcommandline", "echo"};
+
+	guarded("Cbuf_Init", cur->Cbuf_Init);
+	guarded("Cmd_Init", cur->Init);
+	host_parms->argc = sizeof args / sizeof args[0];
+	host_parms->argv = args;
+	fs_default_cfg = "alias fromdefaults echo\n";
+	fs_config_cfg = "alias fromconfig echo\n";
+	fs_autoexec_cfg = "alias fromautoexec echo\n";
+	cur->Cbuf_InsertText(cur->StartupScript());
+	cur->Cbuf_Execute();
+	check(cur->AliasExists("fromdefaults"), "PAK-only startup skipped default.cfg");
+	check(cur->AliasExists("fromconfig"), "PAK-only startup skipped config.cfg");
+	check(cur->AliasExists("fromautoexec"), "PAK-only startup skipped autoexec.cfg");
+	check(cur->AliasExists("fromcommandline"), "PAK-only startup skipped +commands");
+	rec_state();
+}
+#endif
 
 /* The engine defaults injected after default.cfg (#786).  Raven's default.cfg
  * in pak0.pak and pak3.pak sets "bgmtype cd"; a client with sound must come
@@ -1650,6 +1684,7 @@ int main(void)
 	run_case("engine defaults after default.cfg", scenario_engine_defaults);
 	run_case("music migration around config.cfg", scenario_config_music_hook);
 #ifndef SERVERONLY
+	run_case("PAK-only client startup", scenario_pak_startup);
 	run_case("listing surface", scenario_lists);
 #endif
 #ifdef H2W

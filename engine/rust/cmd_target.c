@@ -6,9 +6,9 @@
  * h2ded and hwsv alike, but cmd.c's behaviour differs between them in two
  * ways that a single implementation cannot know by itself:
  *
- *   - the client-only list surface -- ListCommands, ListCvars, ListAlias and
- *     the commands/cmdlist/cvarlist/aliaslist registrations -- is compiled
- *     only when SERVERONLY is not defined (cmd.c:906-1066, :1173-1179), and
+ *   - the fallback for PAK-only installs and the client-only list surface --
+ *     ListCommands, ListCvars, ListAlias and the commands/cmdlist/cvarlist/
+ *     aliaslist registrations -- are compiled only outside SERVERONLY, and
  *     registering those four in h2ded or hwsv would give them commands the C
  *     does not have, which Cmd_Exists makes observable from the cvar port;
  *   - the #if defined(H2W) dispatch arm (cmd.c:835) exists only in hwsv, where
@@ -29,7 +29,7 @@
  * Copyright (C) 2026 Hexenwail contributors.
  */
 
-/* Whether this target compiles the client-only command listing surface. */
+/* Only clients have the command lists and the fallback for missing hexen.rc. */
 #if defined(SERVERONLY)
 
 int Cmd_TargetHasClientLists (void)
@@ -37,6 +37,11 @@ int Cmd_TargetHasClientLists (void)
 	return 0;
 }
 
+int Cmd_TargetHasBuiltinStartupScript (void)
+{
+	return 0;
+}
+
 #else
 
 int Cmd_TargetHasClientLists (void)
@@ -44,30 +49,12 @@ int Cmd_TargetHasClientLists (void)
 	return 1;
 }
 
-#endif	/* SERVERONLY */
-
-/* Whether this target compiles the __EMSCRIPTEN__ fallback startup script.
- * Cmd_StartupScript returns `cmd_builtin_hexenrc` instead of "exec hexen.rc"
- * only there (cmd.c:357-390), because a browser build normally has no loose
- * hexen.rc: without it nothing execs default.cfg or config.cfg and the game is
- * unplayable.  The predicate is what lets one Rust implementation serve both
- * without changing behaviour on the desktop, where the C never makes that
- * check. */
-#if defined(__EMSCRIPTEN__)
-
 int Cmd_TargetHasBuiltinStartupScript (void)
 {
 	return 1;
 }
 
-#else
-
-int Cmd_TargetHasBuiltinStartupScript (void)
-{
-	return 0;
-}
-
-#endif	/* __EMSCRIPTEN__ */
+#endif	/* SERVERONLY */
 
 /* Whether this target compiles cmd_engine_music_defaults (cmd.c, under
  * !SERVERONLY && !_NO_SOUND): only a client with real sound sets Music Type

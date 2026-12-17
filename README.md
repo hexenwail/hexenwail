@@ -13,6 +13,8 @@ Raven Software released the Hexen II source code in 2000. [Hammer of Thyrion](ht
 
 Hexenwail does *not* include any original game assets; a valid copy of Hexen II is *required* and can be purchased from [GOG](https://www.gog.com/en/game/hexen_ii) or [Steam](https://store.steampowered.com/app/9060/HeXen_II/). You need `data1/pak0.pak` and `data1/pak1.pak`. Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run. For Portal of Praevus, add `portals/pak3.pak`; it is auto-included when you launch with `-game modname` / `-mod modname` (use `-noportals` to opt out), and is toggleable from the Mods menu. Portal of Praevus shares the base game's `data1/config.cfg`, so your key bindings and settings are the same in both; a mod keeps its own `config.cfg`.
 
+Copy the full retail `data1` directory, including `progs.dat`, `progs2.dat` and `strings.txt`. The PAKs alone let the client start but are not enough to play. If `hexen.rc` is missing, the client loads the default bindings, `config.cfg`, `autoexec.cfg` and `+` commands. If the game or a mod supplies `hexen.rc`, that script controls startup instead.
+
 **Music from your CDs:** Put Hexen II rips in `data1/music/` and Portal of Praevus rips in `portals/music/`. Use the [track rename tables and setup guide](docs/README.music) — track 3 is `casa2` on the original Hexen II CD but `tulku1` on the mission pack CD. In **Options → Sound**, select **ALL CODECS** and turn up **Music Volume**. To play the mission pack, select **Portal of Praevus** in **Mods** or start with `-portals`.
 
 ### Just want to try it?
