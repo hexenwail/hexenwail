@@ -764,144 +764,7 @@ static void SCR_DrawDevStats (void)
 	Draw_String (x, y, str);
 }
 
-static void SCR_DrawFPS (void)
-{
-	static double	oldtime = 0;
-	static double	lastfps = 0;
-	static int	oldframecount = 0;
-	double	elapsed_time;
-	int	frames;
-	char	st[16];
-	int	x, y;
-
-	if (!scr_showfps.integer)
-		return;
-
-	elapsed_time = realtime - oldtime;
-	frames = r_framecount - oldframecount;
-
-	if (elapsed_time < 0 || frames < 0)
-	{
-		oldtime = realtime;
-		oldframecount = r_framecount;
-		return;
-	}
-	// update value every 3/4 second
-	if (elapsed_time > 0.75)
-	{
-		lastfps = frames / elapsed_time;
-		oldtime = realtime;
-		oldframecount = r_framecount;
-	}
-
-	sprintf(st, "%4.0f FPS", lastfps);
-	x = vid.width - strlen(st) * 8 - 8;
-	y = vid.height - sb_lines - 8;
-//	Draw_TileClear(x, y, strlen(st) * 8, 8);
-	Draw_String(x, y, st);
-}
-
-/* SCR_DrawClock / SCR_DrawSpeed: gl_screen.c's, stacked the same way above
- * the FPS line, in this module's bottom-right corner (vid size less the
- * status bar) since there is no SCR_InfoCorner canvas here.  #329 */
-static void SCR_DrawClock (void)
-{
-	char	st[16];
-	int	x, y, right;
-	int	minutes, seconds;
-
-	if (!scr_showclock.integer)
-		return;
-
-	if (scr_showclock.integer >= 2)
-	{
-		/* Wall clock (real time) */
-		time_t	rawtime;
-		struct tm *ti;
-		time(&rawtime);
-		ti = localtime(&rawtime);
-		if (!ti) return;
-		if (scr_showclock.integer == 3)
-			sprintf(st, "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
-		else
-			sprintf(st, "%02d:%02d", ti->tm_hour, ti->tm_min);
-	}
-	else
-	{
-		/* Game time (level elapsed) */
-		seconds = (int)cl.time;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-	}
-
-	right = vid.width;
-	y = vid.height - sb_lines;
-	x = right - strlen(st) * 8 - 8;
-	y -= 16 + (scr_showfps.integer ? 8 : 0);
-	Draw_String(x, y, st);
-
-	/* Also show host uptime below the clock */
-	if (scr_showclock.integer >= 2)
-	{
-		seconds = (int)realtime;
-		minutes = seconds / 60;
-		seconds %= 60;
-		if (minutes >= 60)
-			sprintf(st, "%d:%02d:%02d", minutes / 60, minutes % 60, seconds);
-		else
-			sprintf(st, "%d:%02d", minutes, seconds);
-		x = right - strlen(st) * 8 - 8;
-		y -= 8;
-		Draw_String(x, y, st);
-	}
-}
-
-static void SCR_DrawSpeed (void)
-{
-	static float	display_speed = -1;
-	static float	maxspeed = 0;
-	static double	lasttime = 0;
-	vec3_t		vel;
-	float		speed;
-	char		st[12];
-	int		x, y;
-
-	if (!scr_showspeed.integer)
-		return;
-	if (cls.state != ca_active)
-		return;
-
-	/* horizontal speed only (no vertical component) */
-	vel[0] = cl.velocity[0];
-	vel[1] = cl.velocity[1];
-	vel[2] = 0;
-	speed = VectorLength (vel);
-	if (speed > maxspeed)
-		maxspeed = speed;
-
-	/* update display value every 0.1 seconds */
-	if (realtime - lasttime >= 0.1)
-	{
-		display_speed = maxspeed;
-		maxspeed = 0;
-		lasttime = realtime;
-	}
-	if (display_speed < 0)
-		return;
-
-	sprintf (st, "%d", (int)display_speed);
-	x = vid.width - strlen(st) * 8 - 8;
-	y = vid.height - sb_lines - 8;
-	if (scr_showfps.integer)
-		y -= 8;
-	if (scr_showclock.integer)
-		y -= 8;
-	Draw_String (x, y, st);
-}
+#include "scr_readouts.inc"
 
 /*
 ==============
@@ -1957,9 +1820,8 @@ void SCR_UpdateScreen (void)
 		SCR_DrawDemoBar ();
 		GL_SetCanvas (CANVAS_DEFAULT);
 		SCR_CheckDrawCenterString();
-		SCR_DrawFPS();
-		SCR_DrawClock();
-		SCR_DrawSpeed();
+		SCR_DrawReadouts (vid.width, vid.height - sb_lines, scr_showfps.integer,
+				  scr_showclock.integer, scr_showspeed.integer);
 		SCR_DrawDevStats();
 
 		Plaque_Draw(plaquemessage, false);
