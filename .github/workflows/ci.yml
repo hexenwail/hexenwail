@@ -307,6 +307,7 @@ jobs:
           set -euo pipefail
           nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
             engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            engine/h2shared/img_dds.c \
             common/strlcpy.c common/strlcat.c common/qsnprint.c \
             -Iengine/hexen2 -Iengine/h2shared -Icommon \
             -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
@@ -315,6 +316,7 @@ jobs:
           # The browser build caps decodes at 4096 (img_load.h); same test.
           nix develop --command sh -c "cc -Wall -Wextra -DIMG_MAX_DECODE_DIM=4096 \
             -o imgcheck4k engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            engine/h2shared/img_dds.c \
             common/strlcpy.c common/strlcat.c common/qsnprint.c \
             -Iengine/hexen2 -Iengine/h2shared -Icommon \
             -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

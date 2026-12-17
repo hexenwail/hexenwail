@@ -1,7 +1,7 @@
 # Replacement image search tests
 
-Tests for `engine/h2shared/img_load.c`: which files the engine looks for when
-it searches for a replacement texture, in what order, and which file wins.
+Tests for `engine/h2shared/img_load.c` and `img_dds.c`: replacement search,
+format precedence and image decoding.
 
 ## What is checked
 
@@ -10,6 +10,9 @@ it searches for a replacement texture, in what order, and which file wins.
   In each directory the order is `dds`, `ktx`, `png`, `tga`,
   `jpg`, `pcx`. The test records every path the stub filesystem is asked for
   and compares the whole sequence.
+- **DDS.** Raw RGB and RGBA masks, padded rows, truncation, dimension caps,
+  decoded-only callers and fallback. Supported compressed DDS and KTX win
+  at the same priority; a mod's raw image still beats a base KTX.
 - **Legacy packs.** A direct model or effect path wins before those three
   `textures/` roots. Map-specific art does not follow the next map. A mod's
   fallback beats a more specific base path, including across extensions, and
@@ -40,8 +43,8 @@ it searches for a replacement texture, in what order, and which file wins.
   the colour alone for a fully transparent or compressed layer.
 - **Off switch.** With `r_external_textures 0`, nothing is probed.
 
-The filesystem, the DDS/KTX parsers and the console are stubs. The test
-writes its own images with `stb_image_write` into a `mkdtemp` directory under
+The filesystem and console are stubs. The test writes its own images
+into a `mkdtemp` directory under
 `$TMPDIR` (else `/tmp`) and removes it afterwards, so the tree holds no binary
 fixtures.
 
@@ -56,6 +59,7 @@ From the repository root, as CI does:
 ```bash
 nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
   engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+  engine/h2shared/img_dds.c \
   common/strlcpy.c common/strlcat.c common/qsnprint.c \
   -Iengine/hexen2 -Iengine/h2shared -Icommon \
   -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

@@ -34,12 +34,12 @@ directory to replace internal assets:
 | HUD/menu graphics | `gfx/<name>.<ext>` | `r_texture_external_hud 1` |
 | Console font, menu font, console background | `gfx/menu/conchars`, `gfx/menu/bigfont2`, `gfx/menu/tinyfont`, `gfx/menu/conback` (`.<ext>`) | `r_texture_external_hud 1` |
 
-`<ext>` is tried in the order `dds`, `ktx`, `png`, `tga`, `jpg`, `pcx`. TGA may
-be any type, including run-length encoded. Earlier builds skipped RLE TGAs,
+`<ext>` is `dds`, `ktx`, `png`, `tga`, `jpg` or `pcx`. TGA may be any
+type, including run-length encoded. Earlier builds skipped RLE TGAs,
 so if a pack ships both `name.tga` (RLE) and `name.pcx`, the `.tga` now wins.
 Sky layers, sprite frames and the 2D assets take only the decoded formats
-(`png`, `tga`, `jpg`, `pcx`). PNG and JPEG images larger than 8192 pixels on
-a side (4096 in the browser build), and TGA or PCX images larger than 4096,
+(raw DDS, PNG, TGA, JPG, PCX). Raw DDS, PNG and JPEG images larger than 8192
+pixels on a side (4096 in the browser), and TGA or PCX images larger than 4096,
 are refused.
 
 Each format is a separate file lookup. Without a pack installed this only
@@ -64,10 +64,9 @@ For `models/`, `TextEff/`, `gfx/` and `particles/`, the direct path wins.
 The same three `textures/` locations follow, keeping the full relative
 name, for example `textures/demo1/textures/models/paladin_0.png`.
 
-At each location the order is DDS, KTX, PNG, TGA, JPG, PCX. This keeps
-compressed replacements ahead of decoded images where supported. For
-decoded-only assets or uncompressed RGB/RGBA DDS files, supply PNG or
-TGA instead. Identical paths follow the usual loose-file and archive
+At each location the order is compressed DDS, compressed KTX, raw DDS,
+PNG, TGA, JPG, PCX. An unsupported or unreadable image falls through to
+the next format. Identical paths follow the usual loose-file and archive
 search order.
 
 ### Texture names
@@ -393,8 +392,8 @@ HUD pictures already on screen keep the version they were loaded with until
 the next map, `game` change or `vid_restart`.
 
 Font images (`conchars`, `tinyfont`, `bigfont2`) and the sky's `_alpha` layer
-need an alpha channel: a 32-bit TGA, or a PNG with an alpha channel or a
-`tRNS` transparent colour. Without one,
+need an alpha channel: an RGBA DDS, a 32-bit TGA, or a PNG with an alpha
+channel or a `tRNS` transparent colour. Without one,
 black is drawn as black rather than see-through, so a JPEG or 24-bit TGA
 font shows solid cells. jsHexen2 does the same, and the retexture pack ships
 all of these as 32-bit TGA.
@@ -407,8 +406,7 @@ is the difference between running and not.
 
 Supported: DDS with `DXT1`/`DXT3`/`DXT5`, `ATI1`/`BC4U`, `ATI2`/`BC5U`, or a
 DX10 header carrying BC1–BC5 or BC7; and KTX 1.1 holding any of the same
-formats. Cube maps, volume textures, arrays and uncompressed containers are
-rejected — the engine falls through to the PNG/TGA/PCX beside them.
+formats. Cube maps, volume textures, arrays and uncompressed KTX are skipped.
 
 Mip levels in the file are used as-is, so include a full chain. `gl_picmip`
 and the GPU's maximum texture size are honoured by starting further down that
@@ -419,6 +417,10 @@ Which families are available depends on the driver; the console prints what it
 found at startup (`Compressed textures: S3TC yes, RGTC yes, BPTC yes`). S3TC is
 an extension rather than core GL, and the ES/WebGL2 build has neither RGTC nor
 BPTC.
+
+Legacy 2D DDS files with 24-bit RGB or 32-bit RGB(A) pixels are decoded
+like PNGs, using the channel masks and row pitch. Only the top image is
+used; the engine builds any needed mipmaps.
 
 2D assets — HUD, menu graphics and the particle sprite — deliberately do not
 take a compressed source. They are uploaded unmipped at their native size,
