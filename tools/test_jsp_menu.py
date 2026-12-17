@@ -1217,7 +1217,7 @@ def source_checks(s):
         errs.append("no JSP_VISIBLE in menu.c")
     elif 92 + 8 * (int(vis.group(1)) + 3) + 8 > 200:
         errs.append("JSP_VISIBLE %s puts the search prompt past y=200" % vis.group(1))
-    if not re.search(r'M_Print \(76, 92 \+ 8\*GAME_JSHEXEN2, "jsHexen2 Progs\.\.\."\);', menu):
+    if not re.search(r'M_Print \(76, first \+ 8\*GAME_JSHEXEN2, "jsHexen2 Progs\.\.\."\);', menu):
         errs.append("M_Game_Draw does not draw the jsHexen2 Progs row")
     if not re.search(r"case m_jshexen2:\s*M_Jsp_Draw \(\);\s*break;", menu):
         errs.append("M_Draw does not dispatch m_jshexen2")
