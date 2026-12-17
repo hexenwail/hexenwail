@@ -3466,6 +3466,9 @@ static void Host_Game_f (void)
 			/* re-read bindlist.lst so the previous mod's Key Setup rows
 			 * don't linger */
 			M_BuildBindList ();
+
+			/* the new config.cfg may predate gyro_mode's renumbering */
+			IN_GyroNewGame ();
 		}
 	}
 

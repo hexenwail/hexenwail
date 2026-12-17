@@ -144,6 +144,9 @@ jobs:
       - name: Gyro gates and zoom scale
         run: python3 tools/test_gyro_gates.py
 
+      - name: Gyro modes and config migration
+        run: python3 tools/test_gyro_mode.py
+
       - name: WebGL2 ES-tier fixes
         run: python3 tools/test_webgl2_es_fixes.py
 

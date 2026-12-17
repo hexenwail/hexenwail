@@ -34,17 +34,19 @@ of given cvar names for the user-set values. a temporary
 solution until we merge a better cvar system.
 the num_vars argument must be the exact number of strings in the
 array, otherwise I have nothing against going out of bounds.
+Reads the whole file, so a repeated name ends with its last line, as
+exec'ing the file would.  Takes `name "value"` as Cvar_WriteVariables
+writes it, and a hand-edited `name value` whose value is one plain token.
 ===================
 */
 void CFG_ReadCvars (const char **vars, int num_vars)
 {
 	char	buff[1024], *tmp;
-	int			i, j;
+	int			i;
+	qboolean	quoted;
 
 	if (!cfg_file || num_vars < 1)
 		return;
-
-	j = 0;
 
 	do {
 		i = 0;
@@ -80,10 +82,10 @@ void CFG_ReadCvars (const char **vars, int num_vars)
 					break;
 			}
 
-			// the line must end with a quotation mark
-			if (buff[i] != '\"')
-				continue;
-			buff[i] = '\0';
+			// a quoted value ends the line with a quotation mark
+			quoted = (buff[i] == '\"');
+			if (quoted)
+				buff[i] = '\0';
 
 			for (i = 0; i < num_vars && vars[i]; i++)
 			{
@@ -91,19 +93,29 @@ void CFG_ReadCvars (const char **vars, int num_vars)
 				tmp = strstr(buff, va("%s ",vars[i]));
 				if (tmp != buff)
 					continue;
-				// locate the first quotation mark
-				tmp = strchr(buff, '\"');
+				if (quoted)
+				{
+					// locate the first quotation mark
+					tmp = strchr(buff, '\"');
+					if (tmp)
+						tmp++;
+				}
+				else
+				{
+					// one plain token, no comment or second command
+					tmp = buff + strlen(vars[i]) + 1;
+					while (*tmp == ' ')
+						tmp++;
+					if (!*tmp || strpbrk(tmp, " \";/"))
+						tmp = NULL;
+				}
 				if (tmp)
 				{
-					Cvar_Set (vars[i], tmp + 1);
-					j++;
+					Cvar_Set (vars[i], tmp);
 					break;
 				}
 			}
 		}
-
-		if (j == num_vars)
-			break;
 
 	} while (!FS_feof(cfg_file) && !FS_ferror(cfg_file));
 

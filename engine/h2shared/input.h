@@ -25,6 +25,9 @@ void IN_ReInit (void);
 
 void IN_Shutdown (void);
 
+void IN_GyroNewGame (void);
+/* a gamedir switch is about to exec the new config.cfg (#723) */
+
 void IN_Commands (void);
 /* for devices to add button commands on the script buffer */
 

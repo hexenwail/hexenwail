@@ -25,6 +25,7 @@
 
 #include "sdl_inc.h"
 #include "quakedef.h"
+#include "cfgfile.h"
 #include "menu_pointer.h"
 
 #include <math.h>
@@ -210,14 +211,18 @@ cvar_t	joy_flick_adjust_speed = {"joy_flick_adjust_speed", "1.0",   CVAR_ARCHIVE
  * its yaw/pitch rates to viewangles.  Layers on top of analog/flick
  * yaw — particularly useful as a fine-aim supplement to coarse stick.
  *
- * gyro_mode: 0 = always, 1 = only while the gyro button is held,
- *            2 = suppressed while the look stick is deflected past
- *            joy_deadzone_look, 3 = off while the gyro button is held.
+ * gyro_mode: 0-3 are Ironwail's gyromode_t, so its configs carry over:
+ *            0 = always on (button ignored), 1 = on only while the gyro
+ *            button is held, 2 = off while the button is held, 3 = both
+ *            axes reversed while the button is held.  4 (ours, the
+ *            default) = off while the look stick is deflected past
+ *            joy_deadzone_look.  Any other value acts as 0, as upstream.
  *            The button is +gyroactive, or Ironwail's name for it,
- *            +gyroaction, so an Ironwail binding works unchanged.
- *            NOTE: Ironwail numbers the modes differently (its 2 is
- *            "button disables", its 3 "button inverts direction"), so
- *            an Ironwail gyro_mode value does not carry over (#723).
+ *            +gyroaction.  Before #723, 2 was the stick mode and 3 was
+ *            "off while held"; IN_GyroPeekConfig carries such a config
+ *            over (2 -> 4, 3 -> 2).
+ * in_gyro_cfgver: marks config.cfg as written with the numbering above.
+ *                 Not a setting; a config without it predates #723.
  * gyro_turning_axis: 0 = Y axis (rotate controller vertically), 1 = Z
  *                    (roll axis, for users who hold the pad flat).
  * gyro_noise_thresh: per-axis deg/sec threshold; rates below this are
@@ -226,7 +231,8 @@ cvar_t	joy_flick_adjust_speed = {"joy_flick_adjust_speed", "1.0",   CVAR_ARCHIVE
  *                         `gyro_calibrate` command (sits the controller
  *                         still, averages 300 samples). */
 cvar_t	gyro_enable            = {"gyro_enable",            "1",   CVAR_ARCHIVE};
-cvar_t	gyro_mode              = {"gyro_mode",              "2",   CVAR_ARCHIVE};
+cvar_t	gyro_mode              = {"gyro_mode",              "4",   CVAR_ARCHIVE};
+cvar_t	in_gyro_cfgver         = {"in_gyro_cfgver",         "1",   CVAR_ARCHIVE};
 cvar_t	gyro_turning_axis      = {"gyro_turning_axis",      "0",   CVAR_ARCHIVE};
 cvar_t	gyro_yawsensitivity    = {"gyro_yawsensitivity",    "2.5", CVAR_ARCHIVE};
 cvar_t	gyro_pitchsensitivity  = {"gyro_pitchsensitivity",  "2.5", CVAR_ARCHIVE};
@@ -262,6 +268,19 @@ static qboolean		gyro_calibrating = false;
 static int		gyro_cal_count = 0;
 static float		gyro_cal_sum[3];
 static qboolean		gyro_button_held = false;	/* +gyroactive state */
+
+/* The pre-#723 gyro_mode config.cfg holds, until config.cfg sets it;
+ * -1 = nothing to carry over. */
+static int		gyro_mode_oldcfg = -1;
+
+/* gyro_mode values; 0-3 in Ironwail's gyromode_t order (input.h). */
+enum {
+	GYRO_BUTTON_IGNORED,
+	GYRO_BUTTON_ENABLES,
+	GYRO_BUTTON_DISABLES,
+	GYRO_BUTTON_INVERTS_DIR,
+	GYRO_STICK_SUPPRESSES
+};
 
 /* map SDL3 gamepad buttons to engine keycodes */
 static int IN_GPButtonToKey (SDL_GamepadButton btn)
@@ -924,6 +943,26 @@ static qboolean IN_FlickStickUpdate (float lx, float ly, float dt)
 	return true;
 }
 
+/* What gyro_mode makes of this frame: 1 = steer, 0 = drop the frame,
+ * -1 = steer with both axes reversed (Ironwail negates its scale, which
+ * multiplies yaw and pitch alike). */
+static int IN_GyroModeSign (int mode, qboolean button_held, qboolean stick_deflected)
+{
+	switch (mode)
+	{
+	case GYRO_BUTTON_ENABLES:
+		return button_held ? 1 : 0;
+	case GYRO_BUTTON_DISABLES:
+		return button_held ? 0 : 1;
+	case GYRO_BUTTON_INVERTS_DIR:
+		return button_held ? -1 : 1;
+	case GYRO_STICK_SUPPRESSES:
+		return stick_deflected ? 0 : 1;
+	default:
+		return 1;
+	}
+}
+
 /*
 ===========
 IN_GyroMove  (uhexen2-xpbi)
@@ -932,7 +971,7 @@ Reads angular velocity from the controller's built-in gyro and writes
 the rates into cl.viewangles, scaled by per-axis sensitivity and gated
 by per-axis noise threshold.  Subtracts the user's calibration offsets
 to cancel constant drift.  Active when gyro_enable=1, the pad has a
-gyro, and mode logic allows it (always / suppressed-by-stick).
+gyro, and IN_GyroModeSign allows it.
 ===========
 */
 static void IN_GyroMove (void)
@@ -940,7 +979,8 @@ static void IN_GyroMove (void)
 	float	data[3];
 	float	ratex, ratey, ratez;
 	float	yawrate, pitchrate;
-	int	mode;
+	int	mode, sign;
+	qboolean	stick_deflected = false;
 
 	if (!gp_active || !gp_has_gyro || !gyro_enable.integer)
 		return;
@@ -995,15 +1035,8 @@ static void IN_GyroMove (void)
 	ratey -= gyro_calibration_y.value;
 	ratez -= gyro_calibration_z.value;
 
-	/* Mode gating:
-	 *   0 = always on
-	 *   1 = on only while +gyroactive button is held
-	 *   2 = suppress when the look stick is past its deadzone
-	 *   3 = on except while +gyroactive button is held */
 	mode = gyro_mode.integer;
-	if (mode == 1 && !gyro_button_held) return;
-	if (mode == 3 &&  gyro_button_held) return;
-	if (mode == 2)
+	if (mode == GYRO_STICK_SUPPRESSES)
 	{
 		SDL_GamepadAxis ax_x = joy_swapmovelook.integer ?
 			SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX;
@@ -1011,9 +1044,11 @@ static void IN_GyroMove (void)
 			SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY;
 		float lx = IN_GetAxis(ax_x);
 		float ly = IN_GetAxis(ax_y);
-		if (sqrtf(lx*lx + ly*ly) > joy_deadzone_look.value)
-			return;
+		stick_deflected = sqrtf(lx*lx + ly*ly) > joy_deadzone_look.value;
 	}
+	sign = IN_GyroModeSign (mode, gyro_button_held, stick_deflected);
+	if (sign == 0)
+		return;
 
 	yawrate   = gyro_turning_axis.integer ? ratez : ratey;
 	pitchrate = ratex;
@@ -1039,9 +1074,9 @@ static void IN_GyroMove (void)
 
 	/* Zoom narrows the view, so turn proportionally slower (#766). */
 	{
-		float fovscale = SCR_ZoomFovScale ();
-		yawrate   *= fovscale;
-		pitchrate *= fovscale;
+		float scale = sign * SCR_ZoomFovScale ();
+		yawrate   *= scale;
+		pitchrate *= scale;
 	}
 
 	cl.viewangles[YAW]   -= yawrate   * gyro_yawsensitivity.value   * host_frametime;
@@ -1050,6 +1085,72 @@ static void IN_GyroMove (void)
 
 	if (yawrate != 0 || pitchrate != 0)
 		V_StopPitchDrift();
+}
+
+/*
+===========
+IN_GyroPeekConfig  (#723)
+
+Before #723 gyro_mode 2 was the stick mode and 3 "off while held"; they
+are 4 and 2 now.  Every config.cfg carries gyro_mode (archived cvars are
+all written), so one without in_gyro_cfgver was written with the old
+numbering.  This peeks at config.cfg alone, just before the startup
+script execs it (at init, and on a gamedir switch through IN_GyroNewGame),
+and remembers an old 2 or 3, the file's last gyro_mode line as exec
+leaves it.  The first set to that value is the script's `exec config.cfg`
+(default.cfg does not set gyro_mode), and IN_GyroModeChanged rewrites it
+there; autoexec.cfg runs after, so a value the user sets there is left
+alone.  Keying on the value rather than on the first set keeps a
+hand-edited config with two gyro_mode lines right.  in_gyro_cfgver stays
+1 in memory, so the next config write carries it and this happens once
+per config.cfg.
+===========
+*/
+static void IN_GyroPeekConfig (void)
+{
+	static const char *vars[] = { "in_gyro_cfgver", "gyro_mode" };
+	char	mode[64], ver[64];
+	int	pending = -1;
+
+	gyro_mode_oldcfg = -1;
+	q_strlcpy (mode, gyro_mode.string, sizeof(mode));
+	q_strlcpy (ver, in_gyro_cfgver.string, sizeof(ver));
+	Cvar_SetQuick (&in_gyro_cfgver, "0");
+	/* A missing file or missing line must not make the previous game's
+	 * mode 2 or 3 look like an unversioned setting in this game. */
+	Cvar_SetQuick (&gyro_mode, gyro_mode.default_string);
+	CFG_ReadCvars (vars, 2);
+	if (in_gyro_cfgver.integer < 1 && (gyro_mode.integer == 2 || gyro_mode.integer == 3))
+		pending = gyro_mode.integer;
+	/* Put memory back.  With a remap pending gyro_mode must differ from
+	 * config.cfg's line, or exec'ing it is no change and never reaches
+	 * the callback.  A remap still pending from before was cleared above,
+	 * so CFG_ReadCvars' own set cannot fire it. */
+	Cvar_SetQuick (&in_gyro_cfgver, ver);
+	Cvar_SetQuick (&gyro_mode, pending < 0 ? mode : gyro_mode.default_string);
+	gyro_mode_oldcfg = pending;
+}
+
+/* Gamedir switch: the new searchpath's config.cfg is about to be exec'd. */
+void IN_GyroNewGame (void)
+{
+	if (!(gyro_mode.flags & CVAR_REGISTERED))
+		return;
+	CFG_OpenConfig ("config.cfg");
+	IN_GyroPeekConfig ();
+	CFG_CloseConfig ();
+}
+
+static void IN_GyroModeChanged (cvar_t *var)
+{
+	int	old = gyro_mode_oldcfg;
+
+	if (old < 0 || var->integer != old)
+		return;
+	gyro_mode_oldcfg = -1;
+	Cvar_SetValueQuick (var, old == 2 ? GYRO_STICK_SUPPRESSES : GYRO_BUTTON_DISABLES);
+	Con_Printf ("gyro_mode %d from an older config.cfg is now %d (#723)\n",
+		    old, var->integer);
 }
 
 static void IN_GyroActiveDown_f (void) { gyro_button_held = true;  }
@@ -1331,6 +1432,9 @@ void IN_Init (void)
 	Cvar_RegisterVariable (&joy_flick_adjust_speed);
 	Cvar_RegisterVariable (&gyro_enable);
 	Cvar_RegisterVariable (&gyro_mode);
+	Cvar_RegisterVariable (&in_gyro_cfgver);
+	IN_GyroPeekConfig ();
+	Cvar_SetCallback (&gyro_mode, IN_GyroModeChanged);
 	Cvar_RegisterVariable (&gyro_turning_axis);
 	Cvar_RegisterVariable (&gyro_yawsensitivity);
 	Cvar_RegisterVariable (&gyro_pitchsensitivity);
