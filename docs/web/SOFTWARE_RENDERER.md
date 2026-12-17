@@ -54,7 +54,9 @@ byte:
 - `r_alias.c`: misc_modelpimp effect flags (#70) and **Game → Gun FOV Scale**
   (`cl_gun_fovscale`, #923). Above `fov 90`, this slider blends from no
   correction to keeping the first-person weapon at its 90° size (the default).
-  It does not change the world view;
+  It does not change the world view. `cl_gun_x`, `cl_gun_y` and `cl_gun_z`
+  move the weapon and its muzzle right, up and forward respectively. All
+  three default to `0`; negative values move in the opposite direction;
 - `r_draw.c`: the unified brush-state classification, and the poly count moved
   after the zero-alpha visibility check;
 - `r_efrag.c`: devstats;

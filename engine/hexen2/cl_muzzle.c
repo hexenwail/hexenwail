@@ -268,6 +268,23 @@ static void MZ_Drop (mzslide_t *m, const char *why)
 	MZ_Free (m);
 }
 
+#if defined(GLQUAKE)
+typedef aliashdr_t mz_gunhdr_t;
+#else
+typedef newmdl_t mz_gunhdr_t;
+#endif
+
+static const mz_gunhdr_t *MZ_GunHeader (qmodel_t *mod)
+{
+	aliashdr_t	*hdr = (aliashdr_t *) Mod_Extradata (mod);
+
+#if defined(GLQUAKE)
+	return hdr;
+#else
+	return (const newmdl_t *) ((byte *) hdr + hdr->model);
+#endif
+}
+
 /* Where the view model is drawn with tip, in world space and in the world's
  * projection: as of the last V_CalcRefdef.  False with no view model (a
  * weaponmodel cleared this tick: camera.hc, or a mod). */
@@ -280,21 +297,30 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 	if (!gun->model)
 		return false;
 	VectorCopy (tip, local);
-	/* Match the viewmodel before applying GL's optional position offsets. */
 	fovscale = V_GunFovScale ();
 	local[1] *= fovscale;
 	local[2] *= fovscale;
-#if defined(GLQUAKE)
 	if (gun->model->type == mod_alias)
 	{
-		aliashdr_t	*hdr = (aliashdr_t *) Mod_Extradata (gun->model);
+		vec3_t	offset;
 
-		local[0] += cl_gun_z.value * hdr->scale[2];
-		local[1] += cl_gun_x.value * hdr->scale[0] * fovscale;
-		local[2] += cl_gun_y.value * hdr->scale[1] * fovscale;
+		V_GunOffset (MZ_GunHeader (gun->model)->scale, fovscale, offset);
+		local[0] += offset[0];
+		local[1] -= offset[1];	/* muzzle tips use right, not model left */
+		local[2] += offset[2];
+	}
+#if defined(GLQUAKE)
+	MZ_EntityAxes (gun->angles, fwd, right, up);
+#else
+	{
+		/* Software alias rotation negates pitch but preserves roll. */
+		vec3_t	angles;
+
+		VectorCopy (gun->angles, angles);
+		angles[PITCH] = -angles[PITCH];
+		AngleVectors (angles, fwd, right, up);
 	}
 #endif
-	MZ_EntityAxes (gun->angles, fwd, right, up);
 	MZ_LocalToWorld (gun->origin, fwd, right, up, local, out);
 
 #if defined(GLQUAKE)
@@ -319,24 +345,14 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 static qboolean MZ_GunIsRetail (void)
 {
 	qmodel_t	*mod = cl.viewent.model;
-#if defined(GLQUAKE)
-	aliashdr_t	*hdr;
-#else
-	newmdl_t	*hdr;
-#endif
+	const mz_gunhdr_t	*hdr;
 
 	if (!mod || mod->type != mod_alias)
 		return false;
+	hdr = MZ_GunHeader (mod);
 #if defined(GLQUAKE)
-	hdr = (aliashdr_t *) Mod_Extradata (mod);
 	if (hdr->poseverttype != PV_QUAKE1)
 		return false;
-#else
-	{
-		aliashdr_t	*ahdr = (aliashdr_t *) Mod_Extradata (mod);
-
-		hdr = (newmdl_t *) ((byte *) ahdr + ahdr->model);
-	}
 #endif
 	return MZ_RetailMesh (mod->name, hdr->numtris, hdr->numframes,
 			      hdr->scale, hdr->scale_origin) != 0;

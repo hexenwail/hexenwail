@@ -44,6 +44,9 @@ static	cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_NONE};
 static	cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
 static	cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
 static	cvar_t	cl_gun_fovscale = {"cl_gun_fovscale", "1", CVAR_ARCHIVE};
+static	cvar_t	cl_gun_x = {"cl_gun_x", "0", CVAR_ARCHIVE};
+static	cvar_t	cl_gun_y = {"cl_gun_y", "0", CVAR_ARCHIVE};
+static	cvar_t	cl_gun_z = {"cl_gun_z", "0", CVAR_ARCHIVE};
 
 static	cvar_t	v_kicktime = {"v_kicktime", "0.5", CVAR_NONE};
 static	cvar_t	v_kickroll = {"v_kickroll", "0.6", CVAR_NONE};
@@ -871,6 +874,16 @@ float V_GunFovScale (void)
 	return 1.f + (scale - 1.f) * cl_gun_fovscale.value;
 }
 
+/* Ironwail pairs each screen control (right, up, forward) with its own
+ * scale index, not the axis it moves along. Return model-local coordinates
+ * (forward, left, up) for translation before entity rotation. */
+void V_GunOffset (const vec3_t scale, float fovscale, vec3_t offset)
+{
+	offset[0] = cl_gun_z.value * scale[2];
+	offset[1] = -cl_gun_x.value * scale[0] * fovscale;
+	offset[2] = cl_gun_y.value * scale[1] * fovscale;
+}
+
 /*
 ==================
 CalcGunAngle
@@ -1341,6 +1354,9 @@ void V_Init (void)
 	Cvar_RegisterVariable (&v_idlescale);
 	Cvar_RegisterVariable (&v_gunkick);
 	Cvar_RegisterVariable (&cl_gun_fovscale);
+	Cvar_RegisterVariable (&cl_gun_x);
+	Cvar_RegisterVariable (&cl_gun_y);
+	Cvar_RegisterVariable (&cl_gun_z);
 	Cvar_RegisterVariable (&crosshair);
 	Cvar_RegisterVariable (&cl_crossx);
 	Cvar_RegisterVariable (&cl_crossy);
