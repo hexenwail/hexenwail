@@ -1946,9 +1946,34 @@ void VID_ShiftPalette (const unsigned char *palette)
 }
 
 
-/* Program creation (R_Program_Create) is in gl_shader.c */
+static const char *GL_ContextString (GLenum name)
+{
+	const char *value = (const char *)glGetString_fp (name);
+	return value ? value : "(unknown)";
+}
+
+static void GL_LogContext (void)
+{
+	gl_vendor = GL_ContextString (GL_VENDOR);
+	gl_renderer = GL_ContextString (GL_RENDERER);
+	gl_version = GL_ContextString (GL_VERSION);
+	Con_SafePrintf ("GL_VENDOR: %s\n", gl_vendor);
+	Con_SafePrintf ("GL_RENDERER: %s\n", gl_renderer);
+	Con_SafePrintf ("GL_VERSION: %s\n", gl_version);
+}
 
 #ifndef USE_GLES
+/* On Windows only the Sys_Error text reaches the error dialog. */
+static void GL_ContextError (const char *reason)
+{
+	Sys_Error ("%s\nOpenGL 4.3 compatibility profile required.\n"
+		   "GL_VERSION: %s\nGL_VENDOR: %s\nGL_RENDERER: %s\n"
+		   "Check your graphics driver and any -gllibrary override.\n"
+		   "Include qconsole.log (-condebug) in your report.",
+		   reason, gl_version, gl_vendor, gl_renderer);
+}
+
+/* Program creation (R_Program_Create) is in gl_shader.c */
 static void GL_LoadFunctionPointers (void)
 {
 	/* On desktop GL, dynamically load function pointers */
@@ -2061,7 +2086,7 @@ static void GL_LoadFunctionPointers (void)
 	    !glCreateProgram_fp || !glAttachShader_fp || !glLinkProgram_fp ||
 	    !glUseProgram_fp || !glGetUniformLocation_fp || !glUniform1i_fp)
 	{
-		Sys_Error("Required GL 4.3 shader functions not found");
+		GL_ContextError ("Required GL 4.3 shader functions not found");
 	}
 }
 #endif /* !USE_GLES */
@@ -2116,19 +2141,39 @@ static qboolean GL_OpenLibrary (const char *name)
 #endif	/* GL_DLSYM */
 
 
-#ifdef GL_DLSYM
+#if defined(GL_DLSYM) && !defined(USE_GLES)
 static void GL_Init_Functions (void)
 {
-#define GL_FUNCTION(ret, func, params)				\
-    do {							\
-	func##_fp = (func##_f) SDL_GL_GetProcAddress(#func);	\
-	if (func##_fp == NULL)					\
-		Sys_Error("%s not found in GL library", #func);	\
+	int major, minor;
+
+	/* Windows exports only GL 1.1 from opengl32.dll. Identify the actual
+	 * context before looking up anything that needs driver dispatch (#833).
+	 * GL_MAJOR_VERSION and the GLSL string aren't legal on a 1.1 context. */
+	gl_version = gl_vendor = gl_renderer = "(unknown)";
+	if (!glcontext || SDL_GL_GetCurrentContext() != glcontext)
+		GL_ContextError ("The OpenGL context is not current.");
+	glGetString_fp = (glGetString_f) SDL_GL_GetProcAddress("glGetString");
+	if (!glGetString_fp)
+		GL_ContextError ("glGetString not found in GL library");
+	GL_LogContext ();
+	if (sscanf (gl_version, "%d.%d", &major, &minor) != 2)
+		GL_ContextError ("Could not determine the desktop OpenGL version.");
+	if (major < 4 || (major == 4 && minor < 3))
+		GL_ContextError ("The OpenGL context is too old.");
+
+	/* GL_ResetFunctions clears the table on vid_restart. Only glGetString
+	 * has already been resolved for this context. */
+#define GL_FUNCTION(ret, func, params)					\
+    do {								\
+	if (!func##_fp)							\
+		func##_fp = (func##_f) SDL_GL_GetProcAddress(#func);	\
+	if (!func##_fp)							\
+		GL_ContextError (#func " not found in GL library");	\
     } while (0);
 #define GL_FUNCTION_OPT(ret, func, params)
 #include "gl_func.h"
 }
-#endif	/* GL_DLSYM */
+#endif	/* GL_DLSYM && !USE_GLES */
 
 #ifndef USE_GLES
 static void GL_ResetFunctions (void)
@@ -2281,7 +2326,7 @@ static void GL_Init (void)
 		return;
 	}
 #endif
-#ifdef GL_DLSYM
+#if defined(GL_DLSYM) && !defined(USE_GLES)
 	// initialize gl function pointers
 	GL_Init_Functions();
 #endif
@@ -2298,15 +2343,10 @@ static void GL_Init (void)
 			vid_attribs.red, vid_attribs.green, vid_attribs.blue, vid_attribs.alpha,
 			vid_attribs.depth, vid_attribs.stencil);
 
-	gl_vendor = (const char *)glGetString_fp (GL_VENDOR);
-	Con_SafePrintf ("GL_VENDOR: %s\n", gl_vendor);
-	gl_renderer = (const char *)glGetString_fp (GL_RENDERER);
-	Con_SafePrintf ("GL_RENDERER: %s\n", gl_renderer);
-
-	gl_version = (const char *)glGetString_fp (GL_VERSION);
-	Con_SafePrintf ("GL_VERSION: %s\n", gl_version);
-	Con_SafePrintf ("GLSL_VERSION: %s\n",
-			(const char *)glGetString_fp (GL_SHADING_LANGUAGE_VERSION));
+#if !defined(GL_DLSYM) || defined(USE_GLES)
+	GL_LogContext ();
+#endif
+	Con_SafePrintf ("GLSL_VERSION: %s\n", GL_ContextString (GL_SHADING_LANGUAGE_VERSION));
 	Con_SafeDPrintf ("[RENDERER] Drawable: %dx%d, logical video: %dx%d\n",
 			WRWidth, WRHeight, vid.width, vid.height);
 
@@ -2325,7 +2365,7 @@ static void GL_Init (void)
 #ifndef USE_GLES
 	glActiveTexture_fp = (glActiveTexture_f) SDL_GL_GetProcAddress("glActiveTexture");
 	if (!glActiveTexture_fp)
-		Sys_Error("glActiveTexture not found");
+		GL_ContextError ("glActiveTexture not found in GL library");
 #endif
 	/* Seeds the binding shadow and puts the active unit where gl_texbind.c
 	 * promises to keep it.  On Emscripten glActiveTexture_fp is a direct
