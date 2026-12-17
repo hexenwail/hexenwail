@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""appimage/AppRun picks the basedir the way the Linux zip is used (#173).
+"""Linux launcher data selection with original and repacked archives (#173, #931).
 
-Runs the real AppRun against a stub tree whose hexenwail echoes its arguments:
-  - data1/pak0.pak beside the .AppImage  -> -basedir <that dir>
-  - otherwise ~/.hexen2/data1/pak0.pak   -> no -basedir (the engine's
-    userdir finds the paks, as in the Flatpak)
+Runs AppRun and the Flatpak wrapper against a stub tree whose hexenwail echoes its arguments:
+  - base archive beside the .AppImage    -> -basedir <that dir>
+  - otherwise a base in ~/.hexen2/data1  -> no -basedir (both launchers)
+  - an add-on without a base archive     -> keep looking for game data
   - neither                              -> a message naming both places and
     --get-demo, exit 1, engine not started
   - an explicit -basedir, -help, -version -> passed straight through
@@ -27,12 +27,17 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
 
-def run(args, appimage_dir=None, home_data=False):
+def run(args, beside=None, home_data=None, flatpak=False):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         app = t / "AppDir"
         (app / "usr/bin").mkdir(parents=True)
-        shutil.copy(ROOT / "appimage/AppRun", app / "AppRun")
+        if flatpak:
+            # Stage the sandbox's /app/bin under the same temporary prefix.
+            script = (ROOT / "flatpak/hexenwail.sh").read_text()
+            (app / "AppRun").write_text(script.replace("/app/bin/", '"$PWD/usr/bin"/'))
+        else:
+            shutil.copy(ROOT / "appimage/AppRun", app / "AppRun")
         (app / "usr/bin/hexenwail").write_text('#!/bin/sh\necho "ENGINE $*"\n')
         (app / "usr/bin/get_demo.sh").write_text('#!/bin/sh\necho "GETDEMO $*"\n')
         for f in ("AppRun", "usr/bin/hexenwail", "usr/bin/get_demo.sh"):
@@ -41,23 +46,32 @@ def run(args, appimage_dir=None, home_data=False):
         home.mkdir()
         if home_data:
             (home / ".hexen2/data1").mkdir(parents=True)
-            (home / ".hexen2/data1/pak0.pak").write_bytes(b"P")
+            (home / ".hexen2/data1" / home_data).write_bytes(b"P")
         game = t / "game"
         game.mkdir()
-        if appimage_dir == "data":
+        if beside:
             (game / "data1").mkdir()
-            (game / "data1/pak0.pak").write_bytes(b"P")
-        env = {"PATH": "/usr/bin:/bin:" + os.environ.get("PATH", ""), "HOME": str(home),
+            (game / "data1" / beside).write_bytes(b"P")
+        # Never open a real Zenity dialog on the developer's desktop.
+        for cmd in ("dirname", "readlink"):
+            (t / cmd).symlink_to(shutil.which(cmd))
+        env = {"PATH": str(t), "HOME": str(home),
                "APPIMAGE": str(game / "H.AppImage")}
-        r = subprocess.run(["sh", str(app / "AppRun")] + args, env=env, capture_output=True, text=True)
+        r = subprocess.run([str(app / "AppRun")] + args, cwd=app, env=env, capture_output=True, text=True)
         return r.returncode, r.stdout.replace(str(t), "$T") + r.stderr.replace(str(t), "$T")
 
-rc, out = run([], appimage_dir="data")
-if "ENGINE -basedir $T/game" not in out:
-    errors.append(f"data beside the AppImage must become -basedir: {out!r}")
-rc, out = run(["+map", "demo1"], home_data=True)
-if "ENGINE +map demo1" not in out or "-basedir" in out:
-    errors.append(f"~/.hexen2 data must run the engine without -basedir: {out!r}")
+for archive in ("pak0.pak", "000-pak0.pk3"):
+    rc, out = run(["+map", "demo1"], beside=archive, home_data="pak0.pak")
+    if rc or out.strip() != "ENGINE -basedir $T/game +map demo1":
+        errors.append(f"{archive} beside the AppImage must take precedence: {out!r}")
+    for flatpak in (False, True):
+        rc, out = run(["+map", "demo1"], beside="textures.pk3", home_data=archive, flatpak=flatpak)
+        if rc or out.strip() != "ENGINE +map demo1":
+            errors.append(f"home {archive} must run without -basedir (flatpak={flatpak}): {out!r}")
+for flatpak in (False, True):
+    rc, out = run([], beside="zz-loose.pk3", home_data="000-pak1.pk3", flatpak=flatpak)
+    if not rc or "ENGINE" in out or "game data" not in out:
+        errors.append(f"non-base PK3s must not start the engine (flatpak={flatpak}): {out!r}")
 rc, out = run([])
 if rc == 0 or "ENGINE" in out or "--get-demo" not in out or "$T/home/.hexen2/data1/" not in out:
     errors.append(f"no data must explain both places and --get-demo, exit nonzero: rc={rc} {out!r}")
@@ -65,7 +79,7 @@ for flag in ("-help", "-version"):
     rc, out = run([flag])
     if f"ENGINE {flag}" not in out:
         errors.append(f"{flag} must pass straight through: {out!r}")
-rc, out = run(["-basedir", "/x"], appimage_dir="data")
+rc, out = run(["-basedir", "/x"], beside="000-pak0.pk3")
 if "ENGINE -basedir /x" not in out or "$T/game" in out:
     errors.append(f"an explicit -basedir must win: {out!r}")
 rc, out = run(["--get-demo"])
@@ -81,4 +95,4 @@ if not re.search(r"type2-runtime/releases/download/\d+/runtime-x86_64", flake) o
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print("PASS AppImage AppRun: beside-data, ~/.hexen2, no-data, pass-through, --get-demo (#173)")
+print("PASS AppImage and Flatpak: PAK/PK3 selection, missing data, pass-through, --get-demo")

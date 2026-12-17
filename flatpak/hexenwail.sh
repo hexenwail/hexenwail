@@ -47,7 +47,9 @@ offer_demo () {
     return 1
 }
 
-if [ ! -f "${PAK}" ]; then
+# tools/pak2pk3.py converts pak0.pak to this name. Other PK3s may just
+# be add-ons; leave archive validation to the engine, as in AppRun.
+if [ ! -f "${PAK}" ] && [ ! -f "${DATADIR}/000-pak0.pk3" ]; then
     if ! offer_demo; then
         # No zenity, no helper, or the user declined: say the same thing on
         # the console so a terminal launch is not left guessing.
