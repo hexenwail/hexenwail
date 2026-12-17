@@ -60,9 +60,10 @@ can put a reason in front of the user, which a `Sys_Error` cannot.
    albedo/lightmap/fullbright textures through a world-style contract into an
    RGBA8 FBO, and validates gamma and RGB palette-LUT post-processing —
    rejecting GL errors, unexpected pixels, and predominantly black output.
-2. Extracts the engine's *actual* shader strings from `gl_shader.c` and
-   `gl_postprocess.c` via `scripts/webgl-engine-shader-smoke.mjs` and compiles
-   and links every browser-profile program in WebGL2.
+2. Reads each browser program's headers and stage names from `gl_shader.c`
+   and expands the matching files in `engine/shaders/` via
+   `scripts/webgl-engine-shader-smoke.mjs`. It compiles and links every
+   browser-profile program in WebGL2.
 
 Step 2 is the one that matters: a hand-maintained copy of the shaders only
 tells you the copy is valid, which is not the question.
