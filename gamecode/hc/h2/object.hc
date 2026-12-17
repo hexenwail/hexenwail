@@ -525,9 +525,9 @@ void obj_chest1()
 /*QUAKED obj_chest2 (0.3 0.1 0.6) (-16 -16 0) (16 16 32)
 A treasure chest on legs
 -------------------------FIELDS-------------------------
-skin - 0 - generic texture (default)
-       1 - meso texture
-       2 - egypt texture
+skin - 0 - carved face (default)
+       1 - winged scarab
+       2 - wooden boards with a metal latch
 --------------------------------------------------------
 */
 void obj_chest2()
