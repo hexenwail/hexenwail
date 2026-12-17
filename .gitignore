@@ -49,7 +49,7 @@ engine/build*/
 # The Hexen II demo tarball is fetched, not committed: 13 MB of binary, and we
 # have no right to redistribute it -- the only licence shipped with it is
 # Activision's retail EULA, which forbids distributing copies (uhexen2-3vmk).
-# Users fetch it themselves via scripts/get_demo.sh / .cmd.  See
+# Users fetch it themselves via scripts/get_demo.sh or manually. See
 # assets/demo/README.md for the source URL, sha256 and the full reasoning.
 /assets/demo/hexen2demo_nov1997-linux-i586.tgz
 

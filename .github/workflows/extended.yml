@@ -135,7 +135,7 @@ jobs:
       - name: AppImage and Flatpak launcher data selection
         run: python3 tools/test_appimage_apprun.py
 
-      - name: Demo installers protect original and converted game data
+      - name: Demo installer protects original and converted game data
         run: python3 tools/test_get_demo.py
 
       - name: Demo rewind

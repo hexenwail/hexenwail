@@ -23,18 +23,17 @@ Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run
 
 **[Play it in your browser](https://hexenwail.github.io/hexenwail/)** — nothing to install. The page fetches Raven's free November 1997 three-level demo (13 MB, from archive.org) on your first visit and drops you at the start prompt; add your own `data1` (the **files** button, or drop it on the page) for the full game. It keeps working offline after the first load and installs to the home screen on iOS and Android.
 
-The free three-level demo Raven released in November 1997 runs on Hexenwail. Unpack the release in a separate directory: the demo installers refuse to mix the demo with an existing `data1/pak0.pak` or `data1/000-pak0.pk3`. From the unpacked directory:
+For the native demo, unpack the release in a separate directory without retail data. **Windows:** download the [demo archive](https://sourceforge.net/projects/uhexen2/files/Hexen2Demo-Nov.1997/hexen2demo_nov1997-linux-i586.tgz/download), check its [SHA-256](assets/demo/README.md), and extract only `hexen2demo_nov1997/data1` beside `hexenwail.exe`. The data works on Windows despite the archive's Linux filename.
 
 | | |
 |---|---|
 | Linux | `./get_demo.sh` |
-| Windows | `get_demo.cmd` (double-click, or run from `cmd`) |
 | Flatpak | launch it — you'll be offered the download when no game data is found |
 | Nix | `nix run .#get-demo -- /path/to/hexenwail` |
 
-In a source checkout the scripts live in `scripts/` instead, and `nix build .#demodata` is the declarative equivalent — it puts a hash-verified `data1` in the Nix store, playable with `nix run . -- -basedir ./result/share/hexenwail`.
+In a source checkout the Linux helper is `scripts/get_demo.sh`, and `nix build .#demodata` is the declarative equivalent — it puts a hash-verified `data1` in the Nix store, playable with `nix run . -- -basedir ./result/share/hexenwail`.
 
-Each downloads [`hexen2demo_nov1997-linux-i586.tgz`](https://sourceforge.net/projects/uhexen2/files/Hexen2Demo-Nov.1997/hexen2demo_nov1997-linux-i586.tgz/download) (13 MB) from the [uHexen2 project](https://sourceforge.net/projects/uhexen2/files/Hexen2Demo-Nov.1997/), verifies it against a known SHA-256, and installs only its `data1` directory. Nothing is overwritten if you already have game data. You can also fetch that tarball by hand and copy its `hexen2demo_nov1997/data1` next to the executable — the scripts do nothing more than that. We don't host or relicense that data — see [assets/demo/README.md](assets/demo/README.md) for its provenance and terms.
+The automated installers verify the archive against a known SHA-256 and refuse to mix the demo with an existing `data1/pak0.pak` or `data1/000-pak0.pk3`. We don't host or relicense that data — see [assets/demo/README.md](assets/demo/README.md) for its provenance and terms.
 
 The demo covers the first three levels; copying `data1` from a GOG, Steam or disc installation over it unlocks the full game.
 

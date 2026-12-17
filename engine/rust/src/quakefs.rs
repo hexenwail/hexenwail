@@ -4272,7 +4272,7 @@ pub unsafe extern "C" fn FS_Init() {
         );
         #[cfg(all(not(target_os = "emscripten"), windows))]
         Sys_Error(
-            c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, under:\n    %s\n\nIf you own Hexen II (Steam, GOG or the CD), copy that\ninstallation's data1 directory to the path above.\n\nIf you don't, the free three-level 1997 demo works. A\nhelper that downloads and verifies it ships next to this\nexecutable:\n    get_demo.cmd\n\n(double-click it, or run it from cmd). In a source\ncheckout it is scripts\\get_demo.cmd instead."
+            c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, under:\n    %s\n\nIf you own Hexen II (Steam, GOG or the CD), copy that\ninstallation's data1 directory to the path above.\n\nFor the free 1997 demo, extract its data1 folder beside\nhexenwail.exe in a separate installation. See BUILD_INFO.txt."
                 .as_ptr(),
             FS_BASEDIR,
         );

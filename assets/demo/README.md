@@ -3,8 +3,8 @@
 Hexenwail ships engine-only. We do not host, mirror or bundle Raven's demo
 data: its only license, `HEXEN2_DEMO_LICENSE.txt` (Activision's sublicense),
 forbids distribution without Activision's written consent. Users fetch the
-demo themselves with `scripts/get_demo.sh`, `scripts/get_demo.cmd` or
-`nix run .#get-demo`.
+demo themselves from the source below, with `scripts/get_demo.sh` or
+with `nix run .#get-demo`.
 
 | | |
 |---|---|

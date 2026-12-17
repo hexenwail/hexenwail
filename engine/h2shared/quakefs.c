@@ -3653,15 +3653,13 @@ void FS_Init (void)
 			   "If you own Hexen II (Steam, GOG or the CD), copy that\n"
 			   "installation's data1 directory to the path above.\n"
 			   "\n"
+#ifdef PLATFORM_WINDOWS
+			   "For the free 1997 demo, extract its data1 folder beside\n"
+			   "hexenwail.exe in a separate installation. See BUILD_INFO.txt.",
+#else
 			   "If you don't, the free three-level 1997 demo works. A\n"
 			   "helper that downloads and verifies it ships next to this\n"
 			   "executable:\n"
-#ifdef PLATFORM_WINDOWS
-			   "    get_demo.cmd\n"
-			   "\n"
-			   "(double-click it, or run it from cmd). In a source\n"
-			   "checkout it is scripts\\get_demo.cmd instead.",
-#else
 			   "    ./get_demo.sh\n"
 			   "\n"
 			   "In a source checkout it is scripts/get_demo.sh instead, or\n"
