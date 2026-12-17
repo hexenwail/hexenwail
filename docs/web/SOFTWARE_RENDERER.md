@@ -248,6 +248,11 @@ inside the rasterizer's `MAXWIDTH`/`MAXHEIGHT` (1280x1024, `r_shared.h`). They a
 render resolutions, not display modes: the canvas always runs at the panel's
 full device resolution and the presenter scales the image to it.
 
+In **Options → Display**, change **Canvas Aspect**, **Resolution** or **Scale
+Filter** without restarting. The filter scales the whole frame, including the
+HUD and menus, rather than individual textures. **FPS Limit** caps the game
+below the browser's own frame rate; **Show FPS** displays the measured rate.
+
 - `vid_soft_mode 0` (the default) picks automatically, `1`..`10` pins a rung (a
   pinned rung larger than the canvas is scaled down), and `vid_softmode` with no
   argument lists them.
@@ -323,9 +328,9 @@ extra steps. These keep this one alive:
   (extended.yml) catches what the linker cannot: a menu row whose cvar no software
   translation unit reads. It checks each menu group that has a `WEBSOFT` arm:
   every row must be either hidden by that arm or listed as `soft-ok`, and every
-  `soft-ok` row must reach a live reader. A group with no `WEBSOFT` arm is not
-  checked. The Display group is one: its Preset row still writes GPU-only cvars in
-  this build (`uhexen2-ibnq.7` in [`../BACKLOG.md`](../BACKLOG.md)).
+  `soft-ok` row must reach a live reader. Reading a setting to display its value
+  or toggle it does not count. A group with no `WEBSOFT` arm is not checked.
+  Display presets may also write GPU-only settings for use by the GL build.
 - **The launcher asks for what this build needs.** CMake writes the
   configuration to `hexenwail-renderer.txt`; `scripts/wasm-assemble-artifact.sh`
   stamps it into the site's `web/app.js` as `BUILD_RENDERER_STAMP`. For a software

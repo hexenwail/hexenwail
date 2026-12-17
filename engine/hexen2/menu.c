@@ -3242,17 +3242,29 @@ enum
 	DISP_RENDERING,	/* enters rendering submenu */
 	DISP_GRAPHICS,		/* enters graphics/misc submenu */
 	DISP_SEP,		/* separator between rendering and video */
+#ifdef GLQUAKE
 	DISP_FULLSCREEN,
+#endif
+#ifdef WEBSOFT
+	DISP_CANVASASPECT,
+#endif
 	DISP_RESOLUTION,
+#ifdef WEBSOFT
+	DISP_SCALEFILTER,
+#endif
+#ifdef GLQUAKE
 	DISP_MSAA,
 	DISP_VSYNC,
+#endif
 	DISP_MAXFPS,
 	DISP_SHOWFPS,
 	DISP_MENUFADE,
 	DISP_MENUFADEALPHA,
 	DISP_TEXTCOLOR,
+#ifdef GLQUAKE
 	DISP_SEP2,		/* separator before apply */
 	DISP_APPLY,
+#endif
 	DISP_ITEMS
 };
 
@@ -3273,17 +3285,29 @@ static const char *disp_labels[DISP_ITEMS] = {
 	"Rendering",		/* DISP_RENDERING */
 	"Misc",			/* DISP_GRAPHICS */
 	NULL,			/* DISP_SEP */
+#ifdef GLQUAKE
 	"Window Mode   :",	/* DISP_FULLSCREEN */
+#endif
+#ifdef WEBSOFT
+	"Canvas Aspect :",	/* DISP_CANVASASPECT */
+#endif
 	"Resolution    :",	/* DISP_RESOLUTION */
+#ifdef WEBSOFT
+	"Scale Filter  :",	/* DISP_SCALEFILTER */
+#endif
+#ifdef GLQUAKE
 	"Antialiasing  :",	/* DISP_MSAA */
 	"VSync         :",	/* DISP_VSYNC */
+#endif
 	"FPS Limit     :",	/* DISP_MAXFPS */
 	"Show FPS      :",	/* DISP_SHOWFPS */
 	"Menu Backdrop :",	/* DISP_MENUFADE */
 	"Backdrop Dim  :",	/* DISP_MENUFADEALPHA */
 	"Text Color    :",	/* DISP_TEXTCOLOR */
+#ifdef GLQUAKE
 	NULL,			/* DISP_SEP2 */
 	"APPLY CHANGES",	/* DISP_APPLY */
+#endif
 };
 
 static void M_Menu_Display_f (void)
@@ -3551,9 +3575,19 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_FULLSCREEN:
 		VID_MenuAdjustWindowMode (dir);
 		break;
+#elif defined(WEBSOFT)
+	case DISP_CANVASASPECT:
+		VID_MenuAdjustAspect (dir);
+		break;
+#endif
 	case DISP_RESOLUTION:
 		VID_MenuAdjustResolution (dir);
 		break;
+#ifdef WEBSOFT
+	case DISP_SCALEFILTER:
+		VID_MenuAdjustTexFilter ();
+		break;
+#elif defined(GLQUAKE)
 	case DISP_MSAA:
 		/* "Antialiasing" now toggles FXAA (post-process) rather than
 		 * window MSAA.  Window MSAA was removed because it screen-doored
@@ -3564,6 +3598,7 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_VSYNC:
 		VID_MenuAdjustVSync (dir);
 		break;
+#endif
 	case DISP_MAXFPS:
 	{
 		static const int fps_steps[] = { 24, 30, 60, 72, 90, 120, 144, 0 };
@@ -3585,7 +3620,6 @@ static void M_Display_AdjustSliders (int dir)
 	case DISP_SHOWFPS:
 		Cvar_Set ("showfps", Cvar_VariableValue("showfps") ? "0" : "1");
 		break;
-#endif
 	/* Every style draws on the software renderer too: Raven's fade is
 	 * draw.c's palette translation, the rest Draw_FillAlpha's stipple. */
 	case DISP_MENUFADE:
@@ -3618,6 +3652,9 @@ static const char *M_Display_Note (int row)
 	{
 #ifdef GLQUAKE
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
+#elif defined(WEBSOFT)
+	case DISP_RESOLUTION:	return va ("Rendering at %d x %d", vid.width, vid.height);
+	case DISP_SCALEFILTER:	return "Filters the whole image when scaled";
 #endif
 	case DISP_MENUFADE:	return "Dark is Ironwail's, Raven the original";	/* scr_menubgstyle */
 	case DISP_TEXTCOLOR:	return "Highlighted text in yellow, not red";	/* scr_conchars_yellow */
@@ -3715,12 +3752,8 @@ static void M_Display_Draw (void)
 
 	/* separator */
 
-#ifdef GLQUAKE
 	{
-		qboolean is_current, available;
-		const char *s;
-		int ms, vsync;
-
+#ifdef GLQUAKE
 		if (!M_Display_IsSkip(DISP_FULLSCREEN))
 		{
 			int wmode = VID_MenuGetWindowMode ();
@@ -3728,17 +3761,33 @@ static void M_Display_Draw (void)
 			M_PrintWhite (220, 92 + 8*DISP_FULLSCREEN,
 				wmode == 2 ? "Fullscreen" : wmode == 1 ? "Borderless" : "Windowed");
 		}
+#elif defined(WEBSOFT)
+		if (!M_Display_IsSkip(DISP_CANVASASPECT))
+		{
+			M_Print (76, 92 + 8*DISP_CANVASASPECT, disp_labels[DISP_CANVASASPECT]);
+			M_PrintWhite (220, 92 + 8*DISP_CANVASASPECT, VID_MenuGetAspect ());
+		}
+#endif
 
 		if (!M_Display_IsSkip(DISP_RESOLUTION))
 		{
+			qboolean is_current;
+			const char *s = VID_MenuGetResolution (&is_current);
 			M_Print (76, 92 + 8*DISP_RESOLUTION, disp_labels[DISP_RESOLUTION]);
-			s = VID_MenuGetResolution (&is_current);
 			if (is_current)
 				M_PrintWhite (220, 92 + 8*DISP_RESOLUTION, s);
 			else
 				M_Print (220, 92 + 8*DISP_RESOLUTION, s);
 		}
 
+#ifdef WEBSOFT
+		if (!M_Display_IsSkip(DISP_SCALEFILTER))
+		{
+			M_Print (76, 92 + 8*DISP_SCALEFILTER, disp_labels[DISP_SCALEFILTER]);
+			M_PrintWhite (220, 92 + 8*DISP_SCALEFILTER,
+				VID_MenuGetTexFilter () ? "Pixel Art" : "Nearest");
+		}
+#elif defined(GLQUAKE)
 		if (!M_Display_IsSkip(DISP_MSAA))
 		{
 			/* "Antialiasing" drives FXAA now (see M_Display_AdjustSliders);
@@ -3746,16 +3795,16 @@ static void M_Display_Draw (void)
 			M_Print (76, 92 + 8*DISP_MSAA, disp_labels[DISP_MSAA]);
 			M_PrintWhite (220, 92 + 8*DISP_MSAA,
 				      Cvar_VariableValue("gl_fxaa") > 0 ? "FXAA" : "Off");
-			(void)is_current; (void)available; (void)ms;
 		}
 
 		if (!M_Display_IsSkip(DISP_VSYNC))
 		{
+			int vsync = VID_MenuGetVSync ();
 			M_Print (76, 92 + 8*DISP_VSYNC, disp_labels[DISP_VSYNC]);
-			vsync = VID_MenuGetVSync ();
 			M_PrintWhite (220, 92 + 8*DISP_VSYNC,
 				vsync == -1 ? "Adaptive" : vsync ? "On" : "Off");
 		}
+#endif
 
 		if (!M_Display_IsSkip(DISP_MAXFPS))
 		{
@@ -3772,12 +3821,12 @@ static void M_Display_Draw (void)
 			M_DrawCheckbox (220, 92 + 8*DISP_SHOWFPS, (int)Cvar_VariableValue("showfps"));
 		}
 
+#ifdef GLQUAKE
 		if (!M_Display_IsSkip(DISP_APPLY) && VID_MenuNeedApply ())
 			M_Print (76, 92 + 8*DISP_APPLY, disp_labels[DISP_APPLY]);
-	}
 #endif
+	}
 
-	/* Out of the GL-only video block: every style draws in software too. */
 	if (!M_Display_IsSkip(DISP_MENUFADE))
 	{
 		M_Print (76, 92 + 8*DISP_MENUFADE, disp_labels[DISP_MENUFADE]);
@@ -3815,33 +3864,18 @@ static qboolean M_Display_IsSkip (int cursor)
 {
 	if (cursor < 0 || cursor >= DISP_ITEMS)
 		return true;
-	if (cursor == DISP_SEP || cursor == DISP_SEP2)
+	if (cursor == DISP_SEP)
 		return true;
 #if defined(WEBSOFT)
-	/* The video block of M_Display_Draw and M_Display_AdjustSliders is
-	 * GLQUAKE-only, so in the software build these rows were never drawn
-	 * and did nothing, yet the cursor still stopped on them: an invisible
-	 * stretch of the menu.  Contrast is drawn, but the software renderer
-	 * never reads v_contrast, so its slider moved nothing.  uhexen2-ibnq.7. */
-	switch (cursor)
-	{
-	case DISP_CONTRAST:
-	case DISP_FULLSCREEN:
-	case DISP_RESOLUTION:
-	case DISP_MSAA:
-	case DISP_VSYNC:
-	case DISP_MAXFPS:
-	case DISP_SHOWFPS:
-	case DISP_APPLY:
+	/* The palette lookup does not use v_contrast. */
+	if (cursor == DISP_CONTRAST)
 		return true;
-	default:
-		break;
-	}
 	/* What stays, checked by tools/menu_soft_parity.py against the cvars
 	 * each row writes and the sources CMake compiles into the build.
 	 *
-	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_MENUFADE,
-	 *          DISP_MENUFADEALPHA, DISP_TEXTCOLOR
+	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_CANVASASPECT,
+	 *          DISP_RESOLUTION, DISP_SCALEFILTER, DISP_MAXFPS, DISP_SHOWFPS,
+	 *          DISP_MENUFADE, DISP_MENUFADEALPHA, DISP_TEXTCOLOR
 	 *
 	 * DISP_MENUFADE, DISP_MENUFADEALPHA: menu.c draws every backdrop style
 	 * itself, Raven's through draw.c's Draw_FadeScreen and the rest through
@@ -3850,10 +3884,10 @@ static qboolean M_Display_IsSkip (int cursor)
 	 * DISP_TEXTCOLOR: draw.c's Draw_RefreshCharset swaps the glyphs. */
 	/* Separators and submenu links: no cvar to check.
 	 *
-	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP, DISP_SEP2 */
+	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP */
 #endif
 #ifdef GLQUAKE
-	if (cursor == DISP_APPLY && !VID_MenuNeedApply ())
+	if (cursor == DISP_SEP2 || (cursor == DISP_APPLY && !VID_MenuNeedApply ()))
 		return true;
 #endif
 	/* Nothing to dim when there is no backdrop at all -- style Off and no
@@ -3890,6 +3924,11 @@ static void M_Display_Key (int k)
 			return;
 		}
 	}
+
+	/* A filter with no matches leaves the cursor on a hidden row. */
+	if ((k == K_ENTER || k == K_LEFTARROW || k == K_RIGHTARROW) &&
+	    M_Display_IsSkip (display_cursor))
+		return;
 
 	switch (k)
 	{

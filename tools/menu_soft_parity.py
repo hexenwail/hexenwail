@@ -37,20 +37,14 @@ Reads engine/CMakeLists.txt for the source sets rather than globbing, so the
 Exit status 1 on any violation, silent on success.
 """
 
-import os
+from pathlib import Path
 import re
 import sys
 
-from test_soft_cvar_defaults import BUILDS, active_text, strip_comments
+from test_soft_cvar_defaults import BUILDS, active_text, cmake_files, renderer_files, strip_comments
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CMAKE = os.path.join(REPO, 'engine', 'CMakeLists.txt')
-MENU = os.path.join(REPO, 'engine', 'hexen2', 'menu.c')
-
-# menu.c reads cvars to render their own rows, which proves nothing about
-# whether the renderer honours them.  Excluded from the reader search for
-# check 4 -- without this every row trivially passes.
-NOT_A_READER = {os.path.join(REPO, 'engine', 'hexen2', 'menu.c')}
+ENGINE = Path(__file__).resolve().parents[1] / 'engine'
+MENU = ENGINE / 'hexen2/menu.c'
 
 # The one exception: a cvar whose effect IS the menu's own drawing, so menu.c
 # is its renderer in every build.  Each names the menu.c function that must
@@ -77,41 +71,17 @@ def lineno(text, pos):
 # CMake source sets
 # --------------------------------------------------------------------------
 
-def cmake_lists(text):
-    """Every set(NAME a b c) in the file, as {NAME: [resolved path, ...]}."""
-    vars_ = {
-        'ENGINE_TOP': os.path.join(REPO, 'engine'),
-        'COMMONDIR': os.path.join(REPO, 'engine', 'h2shared'),
-    }
-    out = {}
-    for m in re.finditer(r'^set\((\w+)\n(.*?)^\)', text, re.M | re.S):
-        name, body = m.group(1), m.group(2)
-        paths = []
-        for raw in body.split('\n'):
-            raw = raw.split('#', 1)[0].strip()
-            if not raw:
-                continue
-            for var, val in vars_.items():
-                raw = raw.replace('${%s}' % var, val)
-            if raw.endswith('.c') and '${' not in raw:
-                paths.append(os.path.normpath(raw))
-        out[name] = paths
-    return out
-
-
 def software_translation_units():
-    with open(CMAKE, encoding='utf-8') as fh:
-        sets = cmake_lists(fh.read())
-    missing = [n for n in ('CLIENT_SOURCES', 'COMMON_SOURCES',
-                           'SOFT_RENDERER_SOURCES') if n not in sets]
-    if missing:
-        fail('engine/CMakeLists.txt: no set(%s ...) found -- has the source '
-             'set been renamed?' % ', '.join(missing))
-        return []
-    tus = []
-    for name in ('CLIENT_SOURCES', 'COMMON_SOURCES', 'SOFT_RENDERER_SOURCES'):
-        tus.extend(sets[name])
-    return [p for p in tus if p not in NOT_A_READER and os.path.exists(p)]
+    cmake = (ENGINE / 'CMakeLists.txt').read_text()
+    tus, _ = renderer_files(ENGINE, cmake)
+    for name in ('CLIENT_SOURCES', 'COMMON_SOURCES'):
+        block = re.search(r'^set\(%s\n(.*?)^\)' % name, cmake, re.M | re.S)
+        if not block:
+            fail('engine/CMakeLists.txt: no set(%s ...) found' % name)
+            continue
+        tus.update(cmake_files(ENGINE, re.sub(r'#.*', '', block.group(1))))
+    # Drawing the current settings in menu.c is not evidence of their use.
+    return tus - {MENU}
 
 
 # --------------------------------------------------------------------------
@@ -238,7 +208,7 @@ def soft_nav_members(body, prefix):
     return set(re.findall(r'\b%s_[A-Z0-9_]+\b' % prefix, m.group(1)))
 
 
-def row_cvars(text, group, prefix):
+def row_cvars(text, group, prefix, video_writes):
     """{member: {console names written}} from M_<group>_AdjustSliders."""
     body, _ = find_function(
         text, r'static\s+void\s+M_%s_AdjustSliders\s*\([^)]*\)' % group)
@@ -250,6 +220,8 @@ def row_cvars(text, group, prefix):
         end = cases[i + 1].start() if i + 1 < len(cases) else len(body)
         block = body[case.end():end]
         names = set(re.findall(r'Cvar_Set\w*\s*\(\s*"([^"]+)"', block))
+        for fn in re.findall(r'\b(VID_MenuAdjust\w+)\s*\(', block):
+            names.update(video_writes.get(fn, ()))
         out.setdefault(case.group(1), set()).update(names)
     return out
 
@@ -263,11 +235,25 @@ def software_readers(sources):
     all take a cvar's address without consuming its value."""
     fields = set()
     declarations = {}
+    video_writes = {}
     for path in sources:
         with open(path, encoding='utf-8', errors='replace') as fh:
             src = software_text(fh.read())
+        if path.name == 'vid_soft_web.c':
+            # Follow menu setters into the video backend. Neither the getters
+            # nor the toggles themselves prove the presenter reads the cvar.
+            parts = []
+            start = 0
+            for fn in re.finditer(r'\b(VID_Menu\w+)\s*\([^)]*\)\s*\{', src):
+                parts.append(src[start:fn.start()])
+                start = match_braces(src, fn.end() - 1)
+                if fn[1].startswith('VID_MenuAdjust'):
+                    video_writes[fn[1]] = re.findall(
+                        r'\bCvar_Set\w*Quick\s*\(\s*&\s*(\w+)', src[fn.end():start])
+            parts.append(src[start:])
+            src = ''.join(parts)
         # Reflecting the archived style into r_particles isn't drawing it.
-        if os.path.basename(path) == 'r_part.c':
+        if path.name == 'r_part.c':
             body, start = find_function(src, r'static\s+void\s+R_ParticlesCompat_f\s*\([^)]*\)')
             if body:
                 src = src[:start] + src[start + len(body):]
@@ -275,7 +261,9 @@ def software_readers(sources):
         declarations.update(re.findall(r'\bcvar_t\s+(\w+)\s*=\s*\{\s*"(\w+)"', src))
         code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', src)
         fields.update(re.findall(r'\b(\w+)\s*\.\s*(?:integer|value|string)\b', code))
-    return {declarations.get(ident, ident) for ident in fields}
+    readers = {declarations.get(ident, ident) for ident in fields}
+    return readers, {fn: {declarations.get(v, v) for v in writes}
+                     for fn, writes in video_writes.items()}
 
 
 def menu_draws(cvar, text):
@@ -298,7 +286,7 @@ def main():
 
     enums = find_enums(text)
     soft_menu = software_text(text)
-    readers = software_readers(software_translation_units())
+    readers, video_writes = software_readers(software_translation_units())
 
     groups = []
     for m in re.finditer(r'static\s+qboolean\s+M_(\w+)_IsSkip\s*\([^)]*\)\s*\{',
@@ -369,7 +357,7 @@ def main():
                 fail('menu.c:%d: %s is in more than one of: hidden under '
                      'WEBSOFT, soft-ok, soft-nav' % (lineno(text, off), name))
 
-        cvars = row_cvars(soft_menu, group, prefix)
+        cvars = row_cvars(soft_menu, group, prefix, video_writes)
         for name in sorted(nav & set(soft_members)):
             if cvars.get(name):
                 fail('menu.c:%d: %s is declared soft-nav, but '
