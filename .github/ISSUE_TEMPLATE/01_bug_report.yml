@@ -101,7 +101,7 @@ body:
     attributes:
       label: Hexenwail version
       description: >
-        Shown at the bottom of the main menu, and on the first line of `qconsole.log`
+        Shown at the bottom of the main menu or just below `Command line:` in `qconsole.log`
         (e.g. `Hexenwail 0.7.9-beta.r7 (linux x86_64)`). If you built it yourself, give the commit hash.
       placeholder: "0.7.9-beta.r7"
     validations:
@@ -150,12 +150,13 @@ body:
     attributes:
       label: Log file (qconsole.log)
       description: |
-        The game writes a log every time you run it. Attach the one from when the bug
-        happened by dragging the file into this box, or paste its contents.
+        **Copy the log before restarting.** The next launch replaces it. Reports are public:
+        remove passwords, private addresses, personal paths and typed text from your copy.
+        Check the `Command line:` near the top. Attach the edited copy or paste it here.
 
         **Where to find it:**
-        - **Windows** — `qconsole.log` next to `hexenwail.exe`
-        - **Linux (ZIP, Nix, source build)** — `~/.hexen2/qconsole.log`
+        - **Windows** — `qconsole.log` in the working directory, usually beside `hexenwail.exe`
+        - **Linux** — `~/.hexen2/` if it exists, otherwise `$XDG_DATA_HOME/hexen2/` (normally `~/.local/share/hexen2/`). If you used `-userdir`, look there instead.
         - **Flatpak** — `~/.var/app/io.github.hexenwail.hexenwail/.hexen2/qconsole.log`
 
         The path is also printed when the game starts, on the `userdir is:` line.
