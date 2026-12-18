@@ -491,6 +491,19 @@ def main():
     assert policy.index("switch (t->content_class)") < policy.index('"tele"'), \
         "the unclassified fallback keeps r_telealpha, after the contents"
 
+    # Both loaders must classify liquid textures once, after the leafs (lump
+    # or external .vis) and marksurfaces exist. Without the call every
+    # liquid falls back to its name, and *rtex346 follows r_turbalpha.
+    for loader in ("engine/h2shared/model.c", "engine/h2shared/gl_model.c"):
+        text = (ROOT / loader).read_text()
+        call = "\tMod_ClassifyLiquidTextures (loadmodel);"
+        assert text.count(call) == 1, f"{loader} must classify liquids exactly once"
+        at = text.index(call)
+        for prior in ("Mod_LoadMarksurfaces (&header->lumps[LUMP_MARKSURFACES]",
+                      "Mod_LoadLeafsExternal (fvis);",
+                      "Mod_LoadLeafs (&header->lumps[LUMP_LEAFS]"):
+            assert 0 <= text.find(prior) < at, f"{loader}: classify after {prior}"
+
     main_source = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
     assert main_source.count("R_BrushEntityRenderState(e,") >= 3
     soft = (ROOT / "engine/hexen2/r_main.c").read_text()
