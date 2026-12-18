@@ -1711,7 +1711,7 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
                 MAX_OSPATH,
                 i,
             );
-            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs, false);
+            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs, FS_QUAKE_NONE);
             if !pak.is_null() {
                 let search = Z_Malloc(
                     core::mem::size_of::<SearchPathC>() as c_int,
@@ -3362,6 +3362,8 @@ extern "C" {
     /// The cvar port's.
     fn Cvar_RegisterVariable(variable: *mut CvarC);
     fn Cvar_SetROM(var_name: *const c_char, value: *const c_char);
+    fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
+    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
     /// The other hooks this group needs.
     fn QuakeFS_TargetHasClientCommands() -> c_int;
     fn QuakeFS_TargetOldProtocolRequest() -> c_int;
@@ -3967,8 +3969,12 @@ unsafe extern "C" fn Host_Game_f() {
         dir = c"data1".as_ptr();
     }
 
-    // already the current game?
-    if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), dir) == 0 {
+    // already the current game?  A Quake mode's gamedir counts only with its
+    // PAK mounted from where quake_path points now: `-game quake-cross`
+    // starts with none, and a changed quake_path must take effect (#1176).
+    if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), dir) == 0
+        && fs_quake_mount_current(dir)
+    {
         CON_Printf(PRINT_NORMAL, c"Already running: %s\n".as_ptr(), dir);
         return;
     }
@@ -3986,8 +3992,29 @@ unsafe extern "C" fn Host_Game_f() {
         return;
     }
 
+    // A Quake mode's gamedir (#1176) needs its Quake PAK, loaded here, before
+    // anything is torn down, so a missing or wrong PAK refuses the switch and
+    // leaves the running game alone.  Its directory under the userdir holds
+    // that mode's saves and config.cfg and is created on first use.
+    let qmode = FS_QuakeModeForGame(dir);
+    let mut qpak: *mut PackC = core::ptr::null_mut();
+    let mut qpath = [0 as c_char; MAX_OSPATH];
+    if qmode != FS_QUAKE_NONE {
+        qpak = fs_quake_open(Cvar_VariableString(c"quake_path".as_ptr()), qmode, &mut qpath);
+        if qpak.is_null() {
+            return;
+        }
+        q_snprintf(
+            path.as_mut_ptr(),
+            MAX_OSPATH,
+            c"%s/%s".as_ptr(),
+            (*host_parms).userdir,
+            dir,
+        );
+        Sys_mkdir(path.as_ptr(), 0);
+    }
     // validate that the directory exists (skip for data1)
-    if q_strcasecmp(dir, c"data1".as_ptr()) != 0 {
+    else if q_strcasecmp(dir, c"data1".as_ptr()) != 0 {
         // fs_basedir, not host_parms->basedir: -basedir moves the former and
         // never touches the latter (uhexen2-5mhd).
         q_snprintf(
@@ -4047,6 +4074,15 @@ unsafe extern "C" fn Host_Game_f() {
 
     Cache_Flush();
 
+    // The Quake PAK follows the game: a Quake mode's gamedir mounts its own,
+    // anything else gets the command line's back (usually none).  After the
+    // reset above, so nothing still holds a model or sound from it.
+    if qmode != FS_QUAKE_NONE {
+        fs_quake_install(qpak, qmode, qpath.as_ptr());
+    } else {
+        fs_quake_restore_startup();
+    }
+
     // optionally add portals as base for custom mods
     if use_portals
         && q_strcasecmp(dir, c"data1".as_ptr()) != 0
@@ -4105,6 +4141,281 @@ unsafe extern "C" fn Host_Game_f() {
     Cbuf_AddText(QuakeFS_TargetStartupScript());
     Cbuf_AddText(c"vid_unlock\n".as_ptr());
     CON_Printf(PRINT_NORMAL, c"\ngame changed to \"%s\"\n".as_ptr(), dir);
+}
+
+//============================================================================
+// Quake modes (#1176)
+//============================================================================
+// A Quake PAK is mounted at the tail of the search path, below data1, with
+// path_id 0, which is how the server, the model loader and the palette code
+// tell its files from Hexen II's.  What it exposes depends on the mode (see
+// fs_load_pack_file).  -quakemaps/-quakeprogs/-quakecross pick a mode for the
+// whole session; the Mods menu's Quake heading picks one at runtime by
+// switching to that mode's gamedir, and Host_Game_f mounts the PAK to match.
+// Every mode keeps its own gamedir so saves and config.cfg never mix.
+
+/// `FS_QUAKE_*` in quakefs.h.
+const FS_QUAKE_NONE: c_int = 0;
+/// Maps and palette only: Hexen II gamecode on Quake maps (#1175).
+const FS_QUAKE_MAPS: c_int = 1;
+/// Quake's own gamecode, models and sounds on its maps (#997).
+const FS_QUAKE_PROGS: c_int = 2;
+/// Hexen II classes against Quake's monsters (#998).
+const FS_QUAKE_CROSS: c_int = 3;
+
+/// The gamedir each mode plays in.  None of these is the `quake` directory a
+/// Hexen II mod already uses ("Quake Sounds & Weapons").
+const FS_QUAKE_GAMES: [(&CStr, c_int); 3] = [
+    (c"quake-pure", FS_QUAKE_PROGS),
+    (c"quake-cross", FS_QUAKE_CROSS),
+    (c"quake-maps", FS_QUAKE_MAPS),
+];
+
+static mut FS_QUAKE_MODE: c_int = FS_QUAKE_NONE;
+static mut FS_QUAKE_GEN: c_uint = 0;
+static mut FS_QUAKE_PAK: [c_char; MAX_OSPATH] = [0; MAX_OSPATH];
+static mut FS_QUAKE_STARTUP_MODE: c_int = FS_QUAKE_NONE;
+static mut FS_QUAKE_STARTUP_PAK: *const c_char = core::ptr::null();
+
+/// `FS_QuakeMode` -- what the mounted Quake PAK is for, FS_QUAKE_NONE when
+/// none is.  Read by the server instead of the command line, so the mode can
+/// change at runtime.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeMode() -> c_int {
+    FS_QUAKE_MODE
+}
+
+/// `FS_QuakeGeneration` -- bumped on every mount and unmount, so code that
+/// caches something read from the PAK (the Quake palette) knows to reread it.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeGeneration() -> c_uint {
+    FS_QUAKE_GEN
+}
+
+/// `FS_QuakeModeForGame` -- the mode a gamedir name selects, FS_QUAKE_NONE
+/// for every other directory.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeModeForGame(dir: *const c_char) -> c_int {
+    if dir.is_null() {
+        return FS_QUAKE_NONE;
+    }
+    for (name, mode) in FS_QUAKE_GAMES {
+        if q_strcasecmp(dir, name.as_ptr()) == 0 {
+            return mode;
+        }
+    }
+    FS_QUAKE_NONE
+}
+
+/// Resolve the `quake_path` setting to a PAK file: the file itself, or
+/// PAK0.PAK inside it or inside its id1, in either case.  False when the
+/// setting is empty or names nothing usable.
+unsafe fn fs_quake_find(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
+    const CANDIDATES: [&CStr; 6] = [
+        c"%s/PAK0.PAK",
+        c"%s/pak0.pak",
+        c"%s/id1/PAK0.PAK",
+        c"%s/id1/pak0.pak",
+        c"%s/ID1/PAK0.PAK",
+        c"%s/ID1/pak0.pak",
+    ];
+
+    if setting.is_null() || *setting == 0 {
+        return false;
+    }
+    match Sys_FileType(setting) {
+        FS_ENT_FILE => {
+            q_strlcpy(out.as_mut_ptr(), setting, MAX_OSPATH);
+            true
+        }
+        FS_ENT_DIRECTORY => {
+            for fmt in CANDIDATES {
+                q_snprintf(out.as_mut_ptr(), MAX_OSPATH, fmt.as_ptr(), setting);
+                if Sys_FileType(out.as_ptr()) == FS_ENT_FILE {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Does a pak loaded for a Quake mode hold `name` (already renamed)?
+unsafe fn fs_quake_pack_has(pak: *const PackC, name: &CStr) -> bool {
+    for i in 0..(*pak).numfiles as usize {
+        if strcmp((*(*pak).files.add(i)).name.as_ptr(), name.as_ptr()) == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Free a pack that is on no search path.
+unsafe fn fs_quake_free_pack(pak: *mut PackC) {
+    fclose((*pak).handle);
+    free((*pak).files.cast::<c_void>());
+    Hash_Free(&mut (*pak).hash);
+    Z_Free(pak.cast::<c_void>());
+}
+
+/// Load the PAK the setting names for `mode`.  Quake's E1M1 and palette are
+/// what every mode starts from, so a PAK without them -- Hexen II's own
+/// pak0.pak, say -- is refused here, not at the first map load.
+unsafe fn fs_quake_load(
+    setting: *const c_char,
+    mode: c_int,
+    out: &mut [c_char; MAX_OSPATH],
+) -> (*mut PackC, c_int) {
+    if setting.is_null() || *setting == 0 {
+        return (core::ptr::null_mut(), FS_QUAKE_PROBE_UNSET);
+    }
+    if !fs_quake_find(setting, out) {
+        return (core::ptr::null_mut(), FS_QUAKE_PROBE_MISSING);
+    }
+    let pak = fs_load_pack_file(out.as_ptr(), 0, 0, mode);
+    if pak.is_null() {
+        return (core::ptr::null_mut(), FS_QUAKE_PROBE_NOT_QUAKE);
+    }
+    if !fs_quake_pack_has(pak, c"maps/e1m1.bsp") || !fs_quake_pack_has(pak, c"gfx/quakepal.lmp")
+        || (mode != FS_QUAKE_MAPS && !fs_quake_pack_has(pak, c"quake/progs.dat"))
+    {
+        fs_quake_free_pack(pak);
+        return (core::ptr::null_mut(), FS_QUAKE_PROBE_NOT_QUAKE);
+    }
+    (pak, FS_QUAKE_PROBE_OK)
+}
+
+/// `FS_QuakeProbe` results, `FS_QUAKE_PROBE_*` in quakefs.h.
+const FS_QUAKE_PROBE_OK: c_int = 0;
+const FS_QUAKE_PROBE_UNSET: c_int = 1;
+const FS_QUAKE_PROBE_MISSING: c_int = 2;
+const FS_QUAKE_PROBE_NOT_QUAKE: c_int = 3;
+
+/// `FS_QuakeProbe` -- would `setting` work for a Quake mode?  The menu asks
+/// this to say what is wrong before the player picks a mode.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeProbe(setting: *const c_char) -> c_int {
+    let mut path = [0 as c_char; MAX_OSPATH];
+    // A look, not a mount: opening the menu must not mark the game modified.
+    let flags = gameflags;
+    let (pak, result) = fs_quake_load(setting, FS_QUAKE_PROGS, &mut path);
+    gameflags = flags;
+    if !pak.is_null() {
+        fs_quake_free_pack(pak);
+    }
+    result
+}
+
+/// Host_Game_f's half of fs_quake_load: the PAK, or a message and null.
+unsafe fn fs_quake_open(
+    setting: *const c_char,
+    mode: c_int,
+    out: &mut [c_char; MAX_OSPATH],
+) -> *mut PackC {
+    let (pak, result) = fs_quake_load(setting, mode, out);
+    match result {
+        FS_QUAKE_PROBE_OK => {}
+        // The menu registers quake_path, so the dedicated servers have none.
+        FS_QUAKE_PROBE_UNSET if Cvar_FindVar(c"quake_path".as_ptr()).is_null() => CON_Printf(
+            PRINT_NORMAL,
+            c"Quake modes need the client; use -quakemaps, -quakeprogs or -quakecross here\n"
+                .as_ptr(),
+        ),
+        FS_QUAKE_PROBE_UNSET => CON_Printf(
+            PRINT_NORMAL,
+            c"Set quake_path to Quake's id1 directory or its PAK0.PAK first\n".as_ptr(),
+        ),
+        FS_QUAKE_PROBE_MISSING => CON_Printf(
+            PRINT_NORMAL,
+            c"No PAK0.PAK at quake_path \"%s\"\n".as_ptr(),
+            setting,
+        ),
+        _ => CON_Printf(
+            PRINT_NORMAL,
+            c"%s is not Quake's PAK0.PAK (needs maps/e1m1.bsp, gfx/palette.lmp and progs.dat)\n"
+                .as_ptr(),
+            out.as_ptr(),
+        ),
+    }
+    pak
+}
+
+/// Take the Quake PAK off the search path, if one is on it.
+unsafe fn fs_quake_unmount() {
+    let mut link: *mut *mut SearchPathC = &raw mut FS_SEARCHPATHS;
+    while !(*link).is_null() {
+        let search = *link;
+        if (*search).path_id == 0 && !(*search).pack.is_null() {
+            sys_print1(
+                c"Removed packfile %s\n".as_ptr(),
+                (*(*search).pack).filename.as_ptr(),
+            );
+            *link = (*search).next;
+            fs_quake_free_pack((*search).pack);
+            Z_Free(search.cast::<c_void>());
+            break;
+        }
+        link = &raw mut (*search).next;
+    }
+    FS_QUAKE_MODE = FS_QUAKE_NONE;
+    FS_QUAKE_PAK[0] = 0;
+    FS_QUAKE_GEN = FS_QUAKE_GEN.wrapping_add(1);
+}
+
+/// Replace whatever Quake PAK is mounted with `pak`, for `mode`.  Below data1:
+/// ordinary gamedirs start at 1 and double, so 0 is reserved for this archive
+/// and ED_LoadFromFile can identify its maps.
+unsafe fn fs_quake_install(pak: *mut PackC, mode: c_int, path: *const c_char) {
+    fs_quake_unmount();
+    let search = Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE)
+        .cast::<SearchPathC>();
+    (*search).pack = pak;
+    (*search).path_id = 0;
+    let mut tail = FS_SEARCHPATHS;
+    while !(*tail).next.is_null() {
+        tail = (*tail).next;
+    }
+    (*tail).next = search;
+    FS_QUAKE_MODE = mode;
+    q_strlcpy((&raw mut FS_QUAKE_PAK).cast::<c_char>(), path, MAX_OSPATH);
+}
+
+/// Whether the mount matches what `game <dir>` would mount: always for a
+/// gamedir that is no Quake mode, else that mode from quake_path's PAK.
+unsafe fn fs_quake_mount_current(dir: *const c_char) -> bool {
+    let mode = FS_QuakeModeForGame(dir);
+    if mode == FS_QUAKE_NONE {
+        return true;
+    }
+    let mut path = [0 as c_char; MAX_OSPATH];
+    FS_QUAKE_MODE == mode
+        && fs_quake_find(Cvar_VariableString(c"quake_path".as_ptr()), &mut path)
+        && strcmp(path.as_ptr(), (&raw const FS_QUAKE_PAK).cast::<c_char>()) == 0
+}
+
+/// Leaving a Quake mode's gamedir: back to what the command line asked for.
+unsafe fn fs_quake_restore_startup() {
+    if FS_QUAKE_MODE == FS_QUAKE_STARTUP_MODE
+        && (FS_QUAKE_STARTUP_PAK.is_null()
+            || strcmp((&raw const FS_QUAKE_PAK).cast::<c_char>(), FS_QUAKE_STARTUP_PAK) == 0)
+    {
+        return;
+    }
+    fs_quake_unmount();
+    if FS_QUAKE_STARTUP_PAK.is_null() {
+        return;
+    }
+    let pak = fs_load_pack_file(FS_QUAKE_STARTUP_PAK, 0, 0, FS_QUAKE_STARTUP_MODE);
+    if pak.is_null() {
+        CON_Printf(
+            PRINT_NORMAL,
+            c"No usable Quake maps in %s\n".as_ptr(),
+            FS_QUAKE_STARTUP_PAK,
+        );
+        return;
+    }
+    fs_quake_install(pak, FS_QUAKE_STARTUP_MODE, FS_QUAKE_STARTUP_PAK);
 }
 
 //============================================================================
@@ -4317,21 +4628,22 @@ pub unsafe extern "C" fn FS_Init() {
             Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr());
         }
         let path = *(*host_parms).argv.add((maps + 1) as usize);
-        let pak = fs_load_pack_file(path, 0, 0, true);
+        let mode = if COM_CheckParm(c"-quakecross".as_ptr()) != 0 {
+            FS_QUAKE_CROSS
+        } else if COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
+            FS_QUAKE_PROGS
+        } else {
+            FS_QUAKE_MAPS
+        };
+        let pak = fs_load_pack_file(path, 0, 0, mode);
         if pak.is_null() {
             Sys_Error(c"No usable Quake maps in %s".as_ptr(), path);
         }
-        // Below data1: ordinary gamedirs start at 1 and double. Reserve 0
-        // for this archive so ED_LoadFromFile can identify its maps.
-        let search = Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE)
-            .cast::<SearchPathC>();
-        (*search).pack = pak;
-        (*search).path_id = 0;
-        let mut tail = FS_SEARCHPATHS;
-        while !(*tail).next.is_null() {
-            tail = (*tail).next;
-        }
-        (*tail).next = search;
+        // Remembered so a game switch out of a menu-picked Quake mode puts
+        // the command line's archive and mode back (fs_quake_follow_game).
+        FS_QUAKE_STARTUP_PAK = path;
+        FS_QUAKE_STARTUP_MODE = mode;
+        fs_quake_install(pak, mode, path);
     }
 
     // C: `#if !(defined(H2W) && defined(SERVERONLY))`, i.e. everywhere but
@@ -4737,8 +5049,11 @@ unsafe fn fs_load_pack_file(
     packfile: *const c_char,
     paknum: c_int,
     base_fs: c_int,
-    maps_only: bool,
+    quake: c_int,
 ) -> *mut PackC {
+    // A Quake PAK mounted for one of the FS_QUAKE_* modes; FS_QUAKE_NONE is
+    // every ordinary pak.
+    let maps_only = quake != FS_QUAKE_NONE;
     let mut header: PackHeaderC = core::mem::zeroed();
     let mut info = [PackFileC {
         name: [0; PAK_PATH_LENGTH],
@@ -4875,9 +5190,7 @@ unsafe fn fs_load_pack_file(
     // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
     // result always fits.
     let mut numfiles: c_int = 0;
-    let native = maps_only
-        && (COM_CheckParm(c"-quakeprogs".as_ptr()) != 0
-            || COM_CheckParm(c"-quakecross".as_ptr()) != 0);
+    let native = quake == FS_QUAKE_PROGS || quake == FS_QUAKE_CROSS;
     for n in 0..numpackfiles as usize {
         let name = &info[n].name;
         let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);

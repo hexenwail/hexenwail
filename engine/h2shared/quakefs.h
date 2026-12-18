@@ -68,6 +68,27 @@ void FS_Init (void);
 void FS_Gamedir (const char *dir);
 	/* Sets the gamedir and path to a different directory. */
 
+/* Quake modes (#1176).  A Quake PAK mounted below data1 (path_id 0) for one
+ * of these; -quakemaps/-quakeprogs/-quakecross choose one for the session,
+ * and switching to a mode's gamedir ("quake-pure", "quake-cross",
+ * "quake-maps") chooses one at runtime. */
+#define	FS_QUAKE_NONE		0
+#define	FS_QUAKE_MAPS		1	/* Hexen II gamecode on Quake maps (#1175) */
+#define	FS_QUAKE_PROGS		2	/* Quake's own gamecode (#997) */
+#define	FS_QUAKE_CROSS		3	/* Hexen II classes vs Quake monsters (#998) */
+int FS_QuakeMode (void);
+	/* what the mounted Quake PAK is for, FS_QUAKE_NONE when none is */
+unsigned int FS_QuakeGeneration (void);
+	/* changes whenever a Quake PAK is mounted or unmounted */
+int FS_QuakeModeForGame (const char *dir);
+	/* the mode a gamedir name selects, or FS_QUAKE_NONE */
+#define	FS_QUAKE_PROBE_OK		0
+#define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty */
+#define	FS_QUAKE_PROBE_MISSING		2	/* no PAK0.PAK where it points */
+#define	FS_QUAKE_PROBE_NOT_QUAKE	3	/* a pak, but not Quake's */
+int FS_QuakeProbe (const char *setting);
+	/* would quake_path = setting work for a Quake mode? */
+
 #ifdef H2W_INTEGRATED
 qboolean FS_HWGamedir (const char *dir);
 void FS_HWRestore (void);

@@ -79,6 +79,10 @@ void M_Menu_Quit_f (void);
 static void M_Menu_LanConfig_f (void);
 static void M_Menu_GameOptions_f (void);
 static void M_Menu_Mods_f (void);
+static void M_Menu_QuakeModes_f (void);
+static qboolean M_QuakeModesAvailable (void);
+static const char *M_QuakeStartMap (qboolean *classes);
+static qboolean M_QuakeModes_MousePress (void);
 static void M_Menu_Maps_f (void);
 static void M_Menu_Search_f (void);
 static void M_Menu_ServerList_f (void);
@@ -94,6 +98,7 @@ static void M_Options_Draw (void);
 static void M_Keys_Draw (void);
 static void M_Video_Draw (void);
 static void M_Mods_Draw (void);
+static void M_QuakeModes_Draw (void);
 static void M_Maps_Draw (void);
 static void M_Help_Draw (void);
 static void M_Quit_Draw (void);
@@ -113,6 +118,7 @@ static void M_Options_Key (int key);
 static void M_Keys_Key (int key);
 static void M_Video_Key (int key);
 static void M_Mods_Key (int key);
+static void M_QuakeModes_Key (int key);
 static void M_Maps_Key (int key);
 static void M_Help_Key (int key);
 static void M_Quit_Key (int key);
@@ -1462,6 +1468,8 @@ static void M_Difficulty_Key (int key)
 			Cbuf_AddText(com_argv[i + 1]);
 			Cbuf_AddText("\n");
 		}
+		else if (M_QuakeStartMap (NULL))
+			Cbuf_AddText (va("map %s\n", M_QuakeStartMap (NULL)));
 		else
 		{
 			/* mods can set "startmap" in autoexec.cfg */
@@ -2266,6 +2274,18 @@ static void M_ConfirmAction (confirm_action_t action)
 		Cbuf_AddText ("maxplayers 1\n");
 		Cbuf_AddText ("coop 0\n");
 		Cbuf_AddText ("deathmatch 0\n");
+		{
+			/* Quake's own New Game: its start map picks the skill (#997) */
+			qboolean	classes;
+			const char	*map = M_QuakeStartMap (&classes);
+
+			if (map && !classes)
+			{
+				m_state = m_none;
+				Cbuf_AddText (va("map %s\n", map));
+				break;
+			}
+		}
 		M_Menu_Class_f ();
 		break;
 
@@ -7852,6 +7872,7 @@ typedef enum
 {
 	MOD_BASE = 0,	/* data1 */
 	MOD_PORTALS,	/* portals */
+	MOD_QUAKE,	/* the Quake heading: opens the mode list (#1176) */
 	MOD_CUSTOM
 } modkind_t;
 
@@ -8038,7 +8059,7 @@ static int mods_sortcmp (const void *a, const void *b)
 }
 
 /* Fixed entries at top of mods list */
-#define MODS_FIXED_COUNT	2	/* base game + portals */
+#define MODS_FIXED_COUNT	3	/* base game + portals + Quake */
 
 static void M_Mods_SetEntry (modentry_t *e, const char *basedir,
 			     const char *dir, modkind_t kind,
@@ -8099,6 +8120,9 @@ static void M_Mods_ScanRoot (const char *root)
 		if (!q_strcasecmp(alldirs[i], "portals"))
 			continue;
 		if (!q_strcasecmp(alldirs[i], "hw"))
+			continue;
+		/* a Quake mode's saves; the Quake row stands for them */
+		if (FS_QuakeModeForGame(alldirs[i]) != FS_QUAKE_NONE)
 			continue;
 		if (!FS_IsGamedir(root, alldirs[i]))
 			continue;
@@ -8166,6 +8190,10 @@ static void M_ScanMods (void)
 	M_Mods_SetEntry (&mods_list[mods_count], basedir, "portals", MOD_PORTALS, "Portal of Praevus");
 	mods_list[mods_count].installed = mods_have_portals;
 	mods_count++;
+	/* Not a gamedir of its own: it opens the Quake modes, each of which is. */
+	M_Mods_SetEntry (&mods_list[mods_count], basedir, "", MOD_QUAKE, "Quake");
+	mods_list[mods_count].installed = M_QuakeModesAvailable ();
+	mods_count++;
 
 	/* Scan for custom mods.  Basedir first, because the merge in
 	 * M_Mods_ScanRoot lets the second root override the first's label and that
@@ -8185,6 +8213,8 @@ static void M_ScanMods (void)
 
 static qboolean M_Mods_IsActive (const modentry_t *e)
 {
+	if (e->kind == MOD_QUAKE)
+		return FS_QuakeModeForGame (fs_gamedir_nopath) != FS_QUAKE_NONE;
 	return !q_strcasecmp(fs_gamedir_nopath, e->dir);
 }
 
@@ -8570,7 +8600,9 @@ static void M_Mods_Draw (void)
 		else
 			M_Print (MODS_LIST_X, y, M_Mods_FitLabel(e->label));
 
-		if (!e->installed)
+		if (!e->installed && e->kind == MOD_QUAKE)
+			M_Mods_DrawTag (y, "(desktop)", false);
+		else if (!e->installed)
 			M_Mods_DrawTag (y, "(none)", false);
 		else if (e->hexenworld)
 			M_Mods_DrawTag (y, "[HW]", false);
@@ -8728,6 +8760,12 @@ static void M_Mods_Key (int key)
 		if (!M_Mods_Selectable(mods_cursor))
 			break;
 		e = &mods_list[mods_view[mods_cursor]];
+		if (e->kind == MOD_QUAKE)
+		{
+			M_Filter_Clear ();
+			M_Menu_QuakeModes_f ();
+			break;
+		}
 		if (M_Mods_IsActive(e))
 			break;	/* already running */
 		m_entersound = true;
@@ -8738,6 +8776,497 @@ static void M_Mods_Key (int key)
 				mods_portals_toggle ? 1 : 0));
 		break;
 	}
+}
+
+
+//=============================================================================
+/* QUAKE MODES MENU (#1176)
+
+The Mods menu's Quake row opens this list.  Picking a mode switches the game
+to that mode's gamedir with `game', as the Mods menu does for a mod and as
+Ironwail does from its own, and Host_Game_f mounts the Quake PAK the mode
+needs (quakefs.rs).  Each mode has its own gamedir, so saves and config.cfg
+never mix between modes or with Hexen II; Mods > Hexen II switches back.
+
+Quake's data is never shipped: the player points quake_path at their own
+install once, here or on the console, and it is kept for every gamedir. */
+
+typedef struct
+{
+	const char	*label;
+	const char	*desc;		/* one line, under the list */
+	const char	*game;		/* its gamedir; NULL while not built */
+	const char	*startmap;	/* what New Game runs in it */
+	qboolean	classes;	/* New Game picks a Hexen II class first */
+} quakemode_t;
+
+static const quakemode_t quake_modes[] =
+{
+	{ "Quake",		"Quake player vs Quake monsters",	"quake-pure",	"start",	false },	/* #997 */
+	{ "Crossover",		"Hexen II classes vs Quake monsters",	"quake-cross",	"e1m1",		true },		/* #998 */
+	{ "Reverse crossover",	"Quake player in Hexen II: not built",	NULL,		NULL,		false },	/* #1174 */
+	{ "Quake maps",		"Hexen II on Quake maps: E1M1 only",	"quake-maps",	"e1m1",		true }		/* #1175 */
+};
+#define	QUAKE_MODES	((int)(sizeof(quake_modes) / sizeof(quake_modes[0])))
+#define	QUAKE_ROWS	(QUAKE_MODES + 1)	/* the data row, then the modes */
+
+/* Shared by every gamedir, like renderer.cfg (rg_device.c): config.cfg is per
+ * gamedir, and the Quake modes are gamedirs, so an archived cvar would come
+ * back from whichever mode last saved it. */
+#define	QUAKE_PATH_FILE		"quakepath.cfg"
+#define	QUAKE_PATH_MAX		(MAX_OSPATH - 16)	/* room for "/id1/PAK0.PAK" */
+
+static void QuakePath_f (cvar_t *var);
+static cvar_t	quake_path = {"quake_path", "", CVAR_NONE};
+
+static int	quake_cursor;
+static int	quake_probe = -1;		/* FS_QuakeProbe of quake_path; -1 unknown */
+static qboolean	quake_editing;
+static int	quake_pending = -1;		/* mode to enter once the path works */
+static char	quake_edit[QUAKE_PATH_MAX];
+static int	quake_edit_len;
+
+/* The browser build has no way to reach a Quake install yet: it would have to
+ * be imported like Hexen II's data is.  Shown, and said why, until it can. */
+static qboolean M_QuakeModesAvailable (void)
+{
+#ifdef __EMSCRIPTEN__
+	return false;
+#else
+	return true;
+#endif
+}
+
+/* The mode a gamedir is, or NULL; the menu's table, not the filesystem's. */
+static const quakemode_t *M_QuakeModeForGame (const char *dir)
+{
+	int	i;
+
+	for (i = 0; i < QUAKE_MODES; i++)
+	{
+		if (quake_modes[i].game && !q_strcasecmp(dir, quake_modes[i].game))
+			return &quake_modes[i];
+	}
+	return NULL;
+}
+
+/* The value of a `quake_path "<path>"' line, or NULL.  Strict, as
+ * RG_ParseRendererLine is: anything else in the file is ignored. */
+static const char *QuakePath_ParseLine (char *line)
+{
+	char	*p = line, *end;
+
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (strncmp (p, "quake_path", 10) || (p[10] != ' ' && p[10] != '\t'))
+		return NULL;
+	p += 10;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p++ != '\"')
+		return NULL;
+	end = strchr (p, '\"');
+	if (!end)
+		return NULL;
+	*end = '\0';
+	return p;
+}
+
+/* What quakepath.cfg holds, to undo a value it cannot. */
+static char	quake_path_saved[MAX_OSPATH];
+
+static void QuakePath_Read (void)
+{
+	char		path[MAX_OSPATH], line[MAX_OSPATH + 32];
+	const char	*value;
+	FILE		*f;
+	int		err = 0;
+
+	FS_MakePath_BUF (FS_USERBASE, &err, path, sizeof(path), QUAKE_PATH_FILE);
+	if (err || !(f = Sys_fopen (path, "r")))
+		return;
+	while (fgets (line, sizeof(line), f))
+	{
+		value = QuakePath_ParseLine (line);
+		if (value)
+		{
+			q_strlcpy (quake_path_saved, value, sizeof(quake_path_saved));
+			Cvar_Set ("quake_path", value);
+		}
+	}
+	fclose (f);
+}
+
+/* Through a temporary and a rename, as RG_WriteSharedRenderer does. */
+static void QuakePath_Write (const char *value)
+{
+	char	path[MAX_OSPATH], temppath[MAX_OSPATH];
+	FILE	*f;
+	int	err = 0, err2 = 0;
+
+	FS_MakePath_BUF (FS_USERBASE, &err, path, sizeof(path), QUAKE_PATH_FILE);
+	FS_MakePath_BUF (FS_USERBASE, &err2, temppath, sizeof(temppath), QUAKE_PATH_FILE ".tmp");
+	if (err || err2 || !(f = Sys_fopen (temppath, "w")))
+	{
+		Con_Printf ("Couldn't write %s\n", QUAKE_PATH_FILE);
+		return;
+	}
+	fprintf (f, "// Where Quake's data is, for Mods > Quake.  Every game and mod\n"
+		    "// shares this file; the Quake modes menu writes it.\n"
+		    "quake_path \"%s\"\n", value);
+	err = ferror (f);
+	if (fclose (f) != 0)
+		err = 1;
+	if (err || Sys_rename (temppath, path) != 0)
+	{
+		Con_Printf ("Couldn't write %s\n", QUAKE_PATH_FILE);
+		Sys_unlink (temppath);
+		return;
+	}
+	q_strlcpy (quake_path_saved, value, sizeof(quake_path_saved));
+}
+
+static void QuakePath_f (cvar_t *var)
+{
+	quake_probe = -1;
+	/* a quote would end the value early when the file is read back; put
+	 * the saved value back rather than run on one the file lacks */
+	if (strchr (var->string, '\"'))
+	{
+		Con_Printf ("quake_path cannot contain a quote\n");
+		Cvar_Set (var->name, quake_path_saved);
+		return;
+	}
+	QuakePath_Write (var->string);
+}
+
+static void M_QuakeModes_Init (void)
+{
+	Cvar_RegisterVariable (&quake_path);
+	QuakePath_Read ();
+	Cvar_SetCallback (&quake_path, QuakePath_f);
+}
+
+static int M_QuakeProbe (void)
+{
+	if (quake_probe < 0)
+		quake_probe = FS_QuakeProbe (quake_path.string);
+	return quake_probe;
+}
+
+static qboolean M_QuakeRowSelectable (int row)
+{
+	return row == 0 || (row > 0 && row <= QUAKE_MODES && quake_modes[row - 1].game);
+}
+
+static void M_QuakeEditBegin (void)
+{
+	quake_editing = true;
+	q_strlcpy (quake_edit, quake_path.string, sizeof(quake_edit));
+	quake_edit_len = (int)strlen (quake_edit);
+	quake_cursor = 0;
+}
+
+/* Switch, as the Mods menu's Enter does, then land on the main menu the way
+ * Ironwail's mods menu does, so New Game and Load are one step away. */
+static void M_QuakeEnter (const quakemode_t *m)
+{
+	m_entersound = true;
+	/* Even when it is the current gamedir: Host_Game_f mounts the PAK if
+	 * `-game' started the mode without one, or quake_path has moved. */
+	Cbuf_AddText (va("game %s 0\n", m->game));
+	M_Menu_Main_f ();
+}
+
+static void M_Menu_QuakeModes_f (void)
+{
+	const quakemode_t	*cur = M_QuakeModeForGame (fs_gamedir_nopath);
+	int			i;
+
+	Key_SetDest (key_menu);
+	m_state = m_quakemodes;
+	m_entersound = true;
+	quake_probe = -1;
+	quake_pending = -1;
+	quake_editing = false;
+
+	/* First time here: straight into typing where Quake is. */
+	if (M_QuakeProbe () == FS_QUAKE_PROBE_UNSET)
+	{
+		M_QuakeEditBegin ();
+		return;
+	}
+	quake_cursor = 1;
+	for (i = 0; i < QUAKE_MODES; i++)
+	{
+		if (cur == &quake_modes[i])
+			quake_cursor = i + 1;
+	}
+}
+
+static const char *M_QuakeProbeText (int probe)
+{
+	switch (probe)
+	{
+	case FS_QUAKE_PROBE_OK:		return "Found Quake's PAK0.PAK";
+	case FS_QUAKE_PROBE_UNSET:	return "Not set: type where Quake is";
+	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
+	default:			return "That is not Quake's PAK0.PAK";
+	}
+}
+
+#define	QUAKE_X		48
+#define	QUAKE_PATH_Y	60
+#define	QUAKE_LIST_Y	100
+#define	QUAKE_TEXT_COLS	((320 - QUAKE_X) / 8 - 1)
+#define	QUAKE_TAG_RIGHT	312	/* clear of the longest label, "Reverse crossover" */
+
+static int M_QuakeRowY (int row)
+{
+	return row == 0 ? QUAKE_PATH_Y : QUAKE_LIST_Y + (row - 1) * 10;
+}
+
+/* The tail of a path is the part that tells installs apart. */
+static void M_QuakePrintTail (int x, int y, const char *text, qboolean white)
+{
+	int	len = (int)strlen (text);
+
+	if (len > QUAKE_TEXT_COLS)
+	{
+		M_Print (x, y, "...");
+		text += len - (QUAKE_TEXT_COLS - 3);
+		x += 3 * 8;
+	}
+	if (white)
+		M_PrintWhite (x, y, text);
+	else
+		M_Print (x, y, text);
+}
+
+/* The selectable row under the pointer, or -1. */
+static int M_QuakeHover (void)
+{
+	int	i, y, vy = M_ScreenYToCanvasY (menu_mouse_y);
+
+	for (i = 0; i < QUAKE_ROWS; i++)
+	{
+		y = M_QuakeRowY (i);
+		if (vy >= y && vy < y + 8 + (i == 0 ? 10 : 0) && M_QuakeRowSelectable (i))
+			return i;
+	}
+	return -1;
+}
+
+/* A press acts on the row under it, never on the last hovered one: a click
+ * on the dimmed row or the margin must not switch the game.  While the path
+ * is being typed, a press does nothing rather than save half of it. */
+static qboolean M_QuakeModes_MousePress (void)
+{
+	int	row;
+
+	if (quake_editing)
+		return true;
+	row = M_QuakeHover ();
+	if (row < 0)
+		return true;
+	quake_cursor = row;
+	return false;
+}
+
+static void M_QuakeModes_Draw (void)
+{
+	const quakemode_t	*cur = M_QuakeModeForGame (fs_gamedir_nopath);
+	int			i, y, probe = M_QuakeProbe ();
+
+	ScrollTitle ("gfx/menu/title0.lmp");
+
+	if (!quake_editing && menu_mouse_moved && m_grab == MGRAB_NONE)
+	{
+		i = M_QuakeHover ();
+		if (i >= 0)
+		{
+			quake_cursor = i;
+			M_HoverSound (i);
+		}
+	}
+
+	M_Print (QUAKE_X, QUAKE_PATH_Y, "Quake data (id1 or PAK0.PAK):");
+	if (quake_editing)
+	{
+		M_QuakePrintTail (QUAKE_X, QUAKE_PATH_Y + 10, quake_edit, true);
+		if (((int)(realtime * 4) & 1) == 0)
+			M_DrawCharacter (QUAKE_X + 8 * q_min(quake_edit_len, QUAKE_TEXT_COLS),
+					 QUAKE_PATH_Y + 10, 11);
+		M_Print (QUAKE_X, QUAKE_PATH_Y + 22, "Enter: save   Esc: cancel");
+	}
+	else
+	{
+		M_QuakePrintTail (QUAKE_X, QUAKE_PATH_Y + 10,
+				  quake_path.string[0] ? quake_path.string : "(not set)",
+				  quake_cursor == 0);
+		if (probe == FS_QUAKE_PROBE_OK)
+			M_Print (QUAKE_X, QUAKE_PATH_Y + 22, M_QuakeProbeText (probe));
+		else
+			M_PrintWhite (QUAKE_X, QUAKE_PATH_Y + 22, M_QuakeProbeText (probe));
+	}
+
+	for (i = 0; i < QUAKE_MODES; i++)
+	{
+		const quakemode_t *m = &quake_modes[i];
+
+		y = M_QuakeRowY (i + 1);
+		if (!m->game)
+			Draw_SetCharacterAlpha (0.35f);
+		if (!quake_editing && quake_cursor == i + 1)
+			M_PrintWhite (QUAKE_X + 16, y, m->label);
+		else
+			M_Print (QUAKE_X + 16, y, m->label);
+		if (!m->game)
+		{
+			Draw_SetCharacterAlpha (1.0f);
+			M_Print (QUAKE_TAG_RIGHT - 6 * 8, y, "(soon)");
+		}
+		else if (cur == m)
+			M_PrintWhite (QUAKE_TAG_RIGHT - 2 * 8, y, "<-");
+	}
+
+	if (!quake_editing && quake_cursor > 0)
+		M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, quake_modes[quake_cursor - 1].desc);
+	M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 22, "Mods > Hexen II returns");
+
+	if (!quake_editing)
+		M_DrawCharacter (QUAKE_X + (quake_cursor == 0 ? -8 : 0),
+				 M_QuakeRowY (quake_cursor) + (quake_cursor == 0 ? 10 : 0),
+				 12 + ((int)(realtime * 4) & 1));
+}
+
+static void M_QuakeEditKey (int key)
+{
+	switch (key)
+	{
+	case K_ESCAPE:
+	case K_GP_B:
+		S_LocalSound ("raven/menu2.wav");
+		quake_editing = false;
+		quake_pending = -1;
+		return;
+
+	case K_ENTER:
+	case K_GP_A:
+		S_LocalSound ("raven/menu2.wav");
+		Cvar_Set ("quake_path", quake_edit);
+		quake_editing = false;
+		if (M_QuakeProbe () != FS_QUAKE_PROBE_OK)
+			return;		/* stay on the row; the status line says why */
+		if (quake_pending >= 0)
+		{
+			const quakemode_t *m = &quake_modes[quake_pending];
+			quake_pending = -1;
+			M_QuakeEnter (m);
+			return;
+		}
+		quake_cursor = 1;
+		return;
+
+	case K_BACKSPACE:
+		if (quake_edit_len > 0)
+			quake_edit[--quake_edit_len] = 0;
+		return;
+	}
+
+	if (key == 'v' && Key_IsDown (K_CTRL))
+	{
+		char	*clip = Sys_GetClipboardData ();
+		char	*p;
+
+		if (clip)
+		{
+			for (p = clip; *p && quake_edit_len < (int)sizeof(quake_edit) - 1; p++)
+			{
+				if (*p >= 32 && *p < 127 && *p != '\"')
+					quake_edit[quake_edit_len++] = *p;
+			}
+			quake_edit[quake_edit_len] = 0;
+			Z_Free (clip);
+		}
+		return;
+	}
+	if (key >= 32 && key < 127 && key != '\"' &&
+	    quake_edit_len < (int)sizeof(quake_edit) - 1)
+	{
+		quake_edit[quake_edit_len++] = (char)key;
+		quake_edit[quake_edit_len] = 0;
+	}
+}
+
+static void M_QuakeModes_Key (int key)
+{
+	int	i;
+
+	if (quake_editing)
+	{
+		M_QuakeEditKey (key);
+		return;
+	}
+
+	switch (key)
+	{
+	case K_ESCAPE:
+	case K_GP_B:
+		M_Menu_Mods_f ();
+		break;
+
+	case K_DOWNARROW:
+	case K_UPARROW:
+		S_LocalSound ("raven/menu1.wav");
+		for (i = 0; i < QUAKE_ROWS; i++)
+		{
+			quake_cursor += key == K_DOWNARROW ? 1 : -1;
+			if (quake_cursor >= QUAKE_ROWS)
+				quake_cursor = 0;
+			else if (quake_cursor < 0)
+				quake_cursor = QUAKE_ROWS - 1;
+			if (M_QuakeRowSelectable (quake_cursor))
+				break;
+		}
+		break;
+
+	case K_ENTER:
+	case K_GP_A:
+		if (!M_QuakeRowSelectable (quake_cursor))
+			break;
+		if (quake_cursor == 0)
+		{
+			S_LocalSound ("raven/menu2.wav");
+			quake_pending = -1;
+			M_QuakeEditBegin ();
+			break;
+		}
+		if (M_QuakeProbe () != FS_QUAKE_PROBE_OK)
+		{
+			/* Ask where Quake is, then carry on into this mode. */
+			S_LocalSound ("raven/menu2.wav");
+			quake_pending = quake_cursor - 1;
+			M_QuakeEditBegin ();
+			break;
+		}
+		M_QuakeEnter (&quake_modes[quake_cursor - 1]);
+		break;
+	}
+}
+
+/* New Game in a Quake mode starts that mode's map instead of demo1, and says
+ * whether a Hexen II class is picked first.  NULL outside the Quake modes. */
+static const char *M_QuakeStartMap (qboolean *classes)
+{
+	const quakemode_t	*m = M_QuakeModeForGame (fs_gamedir_nopath);
+
+	/* `-game quake-cross' alone mounts no Quake PAK, so no Quake map */
+	if (m && FS_QuakeMode () != FS_QuakeModeForGame (m->game))
+		m = NULL;
+	if (classes)
+		*classes = m ? m->classes : true;
+	return m ? m->startmap : NULL;
 }
 
 
@@ -11669,6 +12198,7 @@ void M_Init (void)
 	}
 
 	M_BuildBindList ();
+	M_QuakeModes_Init ();
 
 	Cvar_RegisterVariable (&ui_mouse);
 	Cvar_RegisterVariable (&ui_live_preview);
@@ -11876,6 +12406,10 @@ void M_Draw (void)
 
 	case m_mods:
 		M_Mods_Draw ();
+		break;
+
+	case m_quakemodes:
+		M_QuakeModes_Draw ();
 		break;
 
 	case m_maps:
@@ -12170,6 +12704,8 @@ static qboolean M_MousePress (void)
 		return M_MainHover (MAIN_FIRST_ROW) < 0;
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
+	if (m_state == m_quakemodes)
+		return M_QuakeModes_MousePress ();
 #ifdef GLQUAKE
 	if (m_state == m_advanced)
 	{
@@ -12475,6 +13011,10 @@ void M_Keydown (int key, qboolean repeat)
 
 	case m_mods:
 		M_Mods_Key (key);
+		return;
+
+	case m_quakemodes:
+		M_QuakeModes_Key (key);
 		return;
 
 	case m_maps:

@@ -2583,7 +2583,7 @@ void ED_ParseGlobals (const char *data)
 		{
 			char expected[32];
 			if (progs != pr_cross_image)
-				Host_Error ("This save requires -quakecross and the original Quake PAK");
+				Host_Error ("This save is from the Quake crossover mode (Mods > Quake, or -quakecross)");
 			q_snprintf (expected, sizeof(expected), "%u:%u", pr_crc, pr_cross_crc);
 			if (strcmp (com_token, expected))
 				Host_Error ("Crossover save requires matching Hexen II and Quake gamecode");
@@ -2603,7 +2603,7 @@ void ED_ParseGlobals (const char *data)
 	}
 #ifndef H2W
 	if (progs == pr_cross_image && !crossover)
-		Host_Error ("Not a crossover save; load without -quakecross");
+		Host_Error ("Not a crossover save; load it outside the Quake crossover mode");
 #endif
 }
 
@@ -3844,8 +3844,11 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 	else
 		return false;			/* a mod owns this file */
 
-	/* Condition 2 -- is that gamedir the one the PLAYER IS IN? */
-	if (q_strcasecmp(fs_gamedir_nopath, gamedir) != 0)
+	/* Condition 2 -- is that gamedir the one the PLAYER IS IN?  A Quake
+	 * mode's gamedir counts as data1: it holds only that mode's saves and
+	 * config, and plays data1's gamecode (#1176). */
+	if (q_strcasecmp(fs_gamedir_nopath, gamedir) != 0 &&
+	    !(path_id == 1U && FS_QuakeModeForGame (fs_gamedir_nopath) != FS_QUAKE_NONE))
 		return false;
 
 	/* Condition 3, a stand-down -- has the player installed their own copy?
@@ -4635,7 +4638,7 @@ static qboolean PR_UseQuakeProgs (void)
 	char map[MAX_QPATH];
 	unsigned int id;
 
-	if (!COM_CheckParm("-quakeprogs") && !COM_CheckParm("-quakecross"))
+	if (FS_QuakeMode () != FS_QUAKE_PROGS && FS_QuakeMode () != FS_QUAKE_CROSS)
 		return false;
 	q_snprintf (map, sizeof(map), "maps/%s.bsp", sv.name);
 	return FS_FileExists (map, &id) && id == 0;
@@ -4656,7 +4659,7 @@ void PR_LoadProgs (void)
 	sv_def_t	*def;
 #ifndef H2W
 	qboolean quake = PR_UseQuakeProgs ();
-	qboolean cross = quake && COM_CheckParm ("-quakecross");
+	qboolean cross = quake && FS_QuakeMode () == FS_QUAKE_CROSS;
 	pr_vmstate_t monster_vm;
 	sv_def_t *layout;
 	pr_cross_image = NULL;
@@ -4690,7 +4693,7 @@ load_image:
 		progname = "quake/progs.dat";
 		progs = (dprograms_t *)FS_LoadHunkFile (progname, &source);
 		if (!progs || source != 0)
-			Host_Error ("-quakeprogs needs progs.dat from the mounted Quake PAK");
+			Host_Error ("Quake gamecode needs progs.dat from the mounted Quake PAK");
 	}
 	else
 	{
@@ -4823,7 +4826,7 @@ load_image:
 	#if !defined(H2W) /* HEXEN2 PROGS: */
 	case 5927:
 		if (!quake || !is_progs_v6)
-			Host_Error ("Quake v6 gamecode requires -quakeprogs and a mounted Quake map");
+			Host_Error ("Quake v6 gamecode runs only in a Quake mode, on a map from its PAK");
 		def = NULL;
 		progvstr = "Quake/v6";
 		break;

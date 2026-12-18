@@ -86,6 +86,14 @@ byte *FS_LoadHunkFile (const char *name, unsigned int *path)
 /* No engine bundle; the HW case supplies a higher-priority mod table. */
 const char *PR_BundleDir (void) { return NULL; }
 unsigned int FS_GetPortalsPathID (void) { return 2; }
+/* quakefs.rs's table, for the gamedirs this test switches to */
+int FS_QuakeModeForGame (const char *dir)
+{
+	if (!strcmp (dir, "quake-pure")) return FS_QUAKE_PROGS;
+	if (!strcmp (dir, "quake-cross")) return FS_QUAKE_CROSS;
+	if (!strcmp (dir, "quake-maps")) return FS_QUAKE_MAPS;
+	return FS_QUAKE_NONE;
+}
 unsigned int FS_GetGamedirPathID (void) { return 4; }
 byte *FS_LoadHunkFileFromOSPath (const char *path) { (void) path; abort (); }
 int q_strcasecmp (const char *a, const char *b)
@@ -224,6 +232,15 @@ int main (void)
 	Host_LoadStrings ();
 	CHECK (host_string_count == 409 && cl_language.value == 0);
 	ClearMap ();
+	/* A Quake mode's gamedir sits on data1 alone, so it gets data1's built-in
+	 * table too; before #1176 every map load there was a Host_Error. */
+	Cvar_SetQuick (&cl_language, "0");
+	strcpy (fs_gamedir_nopath, "quake-pure");
+	Host_LoadStrings ();
+	CHECK (host_string_count == 409 && !strcmp (Host_GetString (0), "You need a bead of glass"));
+	ClearMap ();
+	strcpy (fs_gamedir_nopath, "sot");	/* any other mod still needs its own */
+	CHECK (!CL_LoadGameStrings (true));
 	strcpy (fs_gamedir_nopath, "portals");
 	CHECK (!CL_LoadGameStrings (true));
 	gameflags |= GAME_PORTALS;

@@ -54,6 +54,7 @@ enum m_state_e
 	m_mload,
 	m_msave,
 	m_mods,
+	m_quakemodes,	/* Mods > Quake: the Quake modes (#1176) */
 	m_maps,
 	m_mapskill,	/* skill / resume step after picking a map (GitHub #410) */
 	m_hwservers,
