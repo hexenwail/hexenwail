@@ -1615,6 +1615,7 @@ void Host_Init (void)
 		CL_Init();
 		IN_Init();
 	}
+	FS_PrintStartupNotice ();	/* after Con_Init, so it reaches the console */
 
 	CFG_CloseConfig();
 

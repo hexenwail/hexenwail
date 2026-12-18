@@ -163,6 +163,8 @@ void QuakeFS_TargetShowList (int num, const char **list) { (void)num; (void)list
 void QuakeFS_TargetBeginDisc (void) { }
 void QuakeFS_TargetEndDisc (void) { }
 const char *QuakeFS_TargetGameUnusable (void) { return NULL; }
+/* the servers' console is the terminal, there from the start */
+int QuakeFS_TargetHasConsole (void) { return 0; }
 
 #else	/* !SERVERONLY */
 
@@ -334,6 +336,13 @@ const char *QuakeFS_TargetGameUnusable (void)
 	why = QuakeFS_WadUnusable (wad, (size_t)fs_filesize);
 	free (wad);
 	return why;
+}
+
+/* FS_Init runs before Con_Init: the client prints FS_Init's startup notice
+ * itself, once its console is up (host.c, FS_PrintStartupNotice). */
+int QuakeFS_TargetHasConsole (void)
+{
+	return 1;
 }
 
 #endif	/* !SERVERONLY */
