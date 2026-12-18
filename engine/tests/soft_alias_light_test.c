@@ -1,29 +1,23 @@
 /* Render an in-memory MDL through the software alias and polyset paths (#1048). */
 #include <assert.h>
+#include <float.h>
 #include <stddef.h>
-#include "quakedef.h"
-#include "r_local.h"
-#include "d_local.h"
+#include "../hexen2/r_main.c"
 
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS], *currententity;
-cvar_t r_fullbright, scr_fov, r_viewmodel_fov;
-refdef_t r_refdef;
-vec3_t r_origin, modelorg, vpn = {1, 0, 0}, vright = {0, -1, 0}, vup = {0, 0, 1};
-float xscale = 32, yscale = 16;
-float aliasxscale = 32, aliasyscale = 16, aliasxcenter = 512, aliasycenter = 32;
-int d_lightstylevalue[256];
-qboolean r_recursiveaffinetriangles = true;
+dlight_t cl_dlights[MAX_DLIGHTS];
+cvar_t scr_fov, chase_active;
+vec3_t modelorg, r_entorigin;
 int ubasestep, errorterm, erroradjustup, erroradjustdown;
 byte globalcolormap[VID_GRADES * 256], lastglobalcolor, *lastsourcecolormap;
-byte *transTable;
 
 enum { WIDTH = 520, HEIGHT = 40, BACKGROUND = 11, TEXEL = 7, TRANSLATED = 80, BLENDED = 42 };
 static byte pixels[HEIGHT][WIDTH], translations[VID_GRADES * 256], blend[256 * 256];
 static short depth[HEIGHT][WIDTH];
-byte *d_viewbuffer = pixels[0], *mainTransTable = blend;
+byte *d_viewbuffer = pixels[0];
 short *d_pzbuffer = depth[0], *zspantable[MAXHEIGHT];
-int screenwidth = WIDTH, d_zwidth = WIDTH, d_scantable[MAXHEIGHT];
+int d_zwidth = WIDTH, d_scantable[MAXHEIGHT];
 
 typedef struct {
 	aliashdr_t header;
@@ -41,7 +35,8 @@ static testmdl_t mesh = {
 	.header = {
 		.model = offsetof(testmdl_t, mdl), .skindesc = offsetof(testmdl_t, skin),
 		.stverts = offsetof(testmdl_t, st), .triangles = offsetof(testmdl_t, triangle),
-		.frames = {{.frame = offsetof(testmdl_t, vertices)}}
+		.frames = {{.frame = offsetof(testmdl_t, vertices),
+		            .bboxmin = {{16, 0, 0}}, .bboxmax = {{16, 240, 32}}}}
 	},
 	.mdl = {
 		.scale = {1, 1, 1}, .numskins = 1, .skinwidth = 1, .skinheight = 1,
@@ -54,16 +49,16 @@ static testmdl_t mesh = {
 };
 static qmodel_t model = {.cache = {.data = &mesh}};
 
+static int sample;
+int R_LightPoint (vec3_t p) { return sample; }
+qboolean R_DlightVis_Entity (int lnum, const entity_t *e) { abort (); }
 void *Mod_Extradata (qmodel_t *mod) { return mod->cache.data; }
 qpic_t *Draw_CachePic (const char *path) { abort (); }
 void CON_Printf (unsigned int flags, const char *fmt, ...) { abort (); }
 void Sys_Error (const char *error, ...) { abort (); }
 
-static void Draw (int flags, int ex_flags, int drawflags)
+static void SetupDraw (int flags, int ex_flags, int drawflags)
 {
-	vec3_t direction = {-1, 0, 0};
-	alight_t light = {64, 32, direction};
-
 	model.flags = flags;
 	model.ex_flags = ex_flags;
 	currententity->model = &model;
@@ -72,6 +67,13 @@ static void Draw (int flags, int ex_flags, int drawflags)
 	currententity->drawflags = drawflags;
 	memset (pixels, BACKGROUND, sizeof(pixels));
 	memset (depth, 0, sizeof(depth));
+}
+
+static void Draw (int flags, int ex_flags, int drawflags)
+{
+	vec3_t direction = {-1, 0, 0};
+	alight_t light = {64, 32, direction};
+	SetupDraw (flags, ex_flags, drawflags);
 	R_AliasDrawModel (&light);
 }
 
@@ -113,6 +115,68 @@ static void CheckLighting (void)
 	assert (pixels[4][470] == TRANSLATED + 31);
 	Draw (0, 0, MLS_TORCH);
 	assert (pixels[4][470] == TRANSLATED + 33);
+}
+
+/* Exercise the world sample, dynamic lights and clamps before the rasterizer.
+ * The two probes get 7/8 and 1/8 of the directional light, respectively. */
+static void CheckPrepared (int flags, int ex_flags, int drawflags, int top, int bottom)
+{
+	SetupDraw (flags, ex_flags, drawflags);
+	R_PrepareAlias ();
+	assert (pixels[4][72] == TRANSLATED + top);
+	assert (pixels[28][110] == TRANSLATED + bottom);
+}
+
+static void CheckMinlight (void)
+{
+	/* A vertical left edge avoids the rasterizer's negative-step bias. */
+	mesh.vertices[0].v[1] = 240;
+	currententity = &cl_entities[1];
+	sample = 0;
+	r_alias_minlight.value = 0;
+	CheckPrepared (0, 0, MLS_NONE, 62, 62);
+	r_alias_minlight.value = -24;
+	CheckPrepared (0, 0, MLS_NONE, 62, 62);
+	r_alias_minlight.value = 24;
+	CheckPrepared (0, 0, MLS_NONE, 60, 61);	// 8 ambient, 8 shade
+	r_alias_minlight.value = 24.5f;
+	CheckPrepared (0, 0, MLS_NONE, 59, 61);	// round up to 9
+	r_alias_minlight.value = 24;
+	sample = 64;
+	CheckPrepared (0, 0, MLS_NONE, 33, 45);
+
+	/* A torch can remove the need for a lift. A dark light can trigger
+	 * one without losing a stronger directional sample. */
+	r_dynamic.integer = 1;
+	sample = 0;
+	cl_dlights[0].radius = 16;
+	CheckPrepared (0, 0, MLS_NONE, 59, 59);
+	sample = 12;
+	cl_dlights[0].radius = -16;
+	CheckPrepared (0, 0, MLS_NONE, 59, 61);
+	r_dynamic.integer = 0;
+
+	sample = 0;
+	r_alias_minlight.value = FLT_MAX;
+	CheckPrepared (0, 0, MLS_NONE, 17, 29);	// 128 ambient, 64 shade
+	CheckPrepared (EF_ROTATE, 0, MLS_NONE, 40, 40);
+	CheckPrepared (0, EF_SPIN, MLS_NONE, 40, 40);
+	CheckPrepared (0, EF_FLOAT, MLS_NONE, 40, 40);
+	CheckPrepared (0, 0, MLS_ABSLIGHT, 31, 31);
+	CheckPrepared (0, 0, MLS_TORCH, 33, 45);
+	r_fullbright.integer = 1;
+	CheckPrepared (0, 0, MLS_NONE, 0, 0);
+	r_fullbright.integer = 0;
+
+	currententity = &cl.viewent;
+	SetupDraw (0, 0, MLS_NONE);
+	cl.v.health = 100;
+	r_drawviewmodel.integer = 1;
+	R_DrawViewModel ();
+	assert (cl.light_level == 24);
+	assert (pixels[4][72] == TRANSLATED + 52);
+	assert (pixels[28][110] == TRANSLATED + 57);
+	mesh.vertices[0].v[1] = 0;
 }
 
 static void CheckProjection (void)
@@ -176,9 +240,22 @@ int main (void)
 		translations[256 * i + TEXEL] = TRANSLATED + i;
 	blend[256 * TRANSLATED + BACKGROUND] = BLENDED;
 	d_lightstylevalue[24 + MLS_TORCH] = 128;
+	mainTransTable = blend;
+	screenwidth = WIDTH;
+	vpn[0] = vup[2] = 1;
+	vright[1] = -1;
+	xscale = aliasxscale = 32;
+	yscale = aliasyscale = 16;
+	xcenter = aliasxcenter = 512;
+	ycenter = aliasycenter = 32;
+	r_refdef.fvrectright = WIDTH;
+	r_refdef.fvrectbottom = HEIGHT;
+	r_aliastransition = 32;
 	r_fullbright.value = 1;
 	r_refdef.vrectright = r_refdef.aliasvrectright = WIDTH;
 	r_refdef.vrectbottom = r_refdef.aliasvrectbottom = HEIGHT;
+
+	CheckMinlight ();
 
 	currententity = &cl_entities[1];
 	currententity->trivial_accept = 1;

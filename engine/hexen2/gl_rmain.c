@@ -3053,7 +3053,7 @@ static void R_DrawAliasModel (entity_t *e)
 		 * lift and the torch, where before the torch could push it past the
 		 * floor and suppress the lift.  Reproducing that would mean knowing
 		 * the per-pixel result on the CPU, which is the entire thing this
-		 * change exists to stop doing.  r_alias_minlight defaults to 0. */
+		 * change exists to stop doing. */
 		model_dlight_gpu = R_LightCluster_ShadesAlias ();
 
 		for (lnum = 0; !model_dlight_gpu && lnum < MAX_DLIGHTS; lnum++)

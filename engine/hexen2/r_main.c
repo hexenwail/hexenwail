@@ -155,6 +155,7 @@ cvar_t	r_waterwarp = {"r_waterwarp", "1", CVAR_ARCHIVE};
 cvar_t	r_fullbright = {"r_fullbright", "0", CVAR_NONE};
 cvar_t	r_drawentities = {"r_drawentities", "1", CVAR_NONE};
 static cvar_t	r_entdist = {"r_entdist", "0", CVAR_ARCHIVE};
+static cvar_t	r_alias_minlight = {"r_alias_minlight", "24", CVAR_ARCHIVE};
 cvar_t	r_drawworld = {"r_drawworld", "1", CVAR_NONE};
 cvar_t	r_drawviewmodel = {"r_drawviewmodel", "1", CVAR_NONE};
 cvar_t	r_viewmodel_fov = {"r_viewmodel_fov", "0", CVAR_ARCHIVE};
@@ -296,6 +297,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_fullbright);
 	Cvar_RegisterVariable (&r_drawentities);
 	Cvar_RegisterVariable (&r_entdist);
+	Cvar_RegisterVariable (&r_alias_minlight);
 	Cvar_RegisterVariable (&r_drawworld);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_viewmodel_fov);
@@ -699,6 +701,18 @@ static void R_PrepareAlias (void)
 					}
 				}
 			}
+		}
+
+		/* GL's floor is an RGB sum. Only lift a still-dark sample after
+		 * dynamic lights, rounding up to a whole monochrome light level.
+		 * Bound it before converting to int, even for huge cvar values.
+		 * R_AliasSetupLighting ignores this sample for pulses and styles. */
+		if (r_alias_minlight.value > 0 && lighting.ambientlight * 3.0f < r_alias_minlight.value)
+		{
+			int minlight = (int)ceilf (q_min (r_alias_minlight.value, 3.0f * 128) / 3.0f);
+			lighting.ambientlight = minlight;
+			if (lighting.shadelight < minlight)
+				lighting.shadelight = minlight;
 		}
 
 	// clamp lighting so it doesn't overbright as much
