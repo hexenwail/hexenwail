@@ -35,6 +35,7 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -161,6 +162,7 @@ struct observation {
 	int globals[NPROGS];
 	char fp_msg[255];
 	int file_from_pak;
+	int violation;			/* #1161 invariants, checked per side */
 };
 static struct observation *obs, *shared;
 static const char *phase;
@@ -1109,6 +1111,37 @@ static void final_paths (void)
 	    memmem (host_client->netchan.message_buf, host_client->netchan.message.cursize,
 		    "weapons/vorpswng.wav", 20))
 		paths |= 1u << P_MODEL_PAST;
+	/* #1161: a negative prespawn index is index 0, so the next request
+	 * is never index 0 again (the bug answered "-1" with "... 0"). */
+	if (fx.kind == UCMD && (paths & (1u << P_PRESPAWN_NEG))) {
+		const byte *m = host_client->netchan.message_buf;
+		int len = host_client->netchan.message.cursize, i;
+		for (i = 0; i + 13 <= len; i++) {
+			const byte *q;
+			if (memcmp (m + i, "cmd prespawn ", 13))
+				continue;
+			q = memchr (m + i, '\n', (size_t) (len - i));
+			if (q && q - (m + i) >= 2 && q[-1] == '0' && q[-2] == ' ')
+				obs->violation |= 1;
+		}
+	}
+	/* #1161: the policy applies to the name whatever its case, and
+	 * "models/" means the directory, not any "models" prefix. */
+	if (fx.kind == UCMD && !strncmp (fx.text, "download ", 9)) {
+		static const struct { const char *dir; cvar_t *allow; } policy[] = {
+			{ "skins/", &allow_download_skins }, { "models/", &allow_download_models },
+			{ "sound/", &allow_download_sounds }, { "maps/", &allow_download_maps },
+		};
+		size_t k;
+		for (k = 0; k < sizeof policy / sizeof policy[0]; k++)
+			if (!strncasecmp (fx.text + 9, policy[k].dir, strlen (policy[k].dir)) &&
+			    !policy[k].allow->integer &&
+			    memmem (obs->log, obs->loglen, "FS_OpenFile", 11))
+				obs->violation |= 2;
+		if (!strncmp (fx.text + 9, "modelsx/", 8) && !allow_download_models.integer &&
+		    allow_download.integer && !memmem (obs->log, obs->loglen, "FS_OpenFile", 11))
+			obs->violation |= 4;
+	}
 	if (strstr (fx.text, "nextdl") || strstr (fx.text, "download")) {
 		if (!host_client->download && strstr (obs->log, "Downloading"))
 			paths |= 1u << P_NEXT_DONE;
@@ -1204,6 +1237,11 @@ static void compare (enum kind kind, unsigned seed)
 			exit (42);
 	}
 	CHECK (!what);
+	if (cs < BY_SIGNAL && rs < BY_SIGNAL && (c->violation || r->violation)) {
+		fprintf (stderr, "#1161 invariant %d/%d at %s seed %u\n", c->violation, r->violation, kind_name[kind], seed);
+		phase = "#1161 prespawn index / download policy";
+		CHECK (0);
+	}
 	if (fastmath) {
 		int fs, nan = (c->truncated >> 1) & (1u << P_NAN);
 		make_fixture (kind, seed);

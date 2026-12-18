@@ -27,8 +27,9 @@
 //   * #964: a full sound precache has no NULL terminator.  The classic list
 //     stops at MAX_SOUNDS and the chunked list at MAX_SOUNDS - 1 entries,
 //     as the C does.
-//   * The download policy checks run before the name is lowercased, and
-//     "models/" is compared on its first six bytes, as in the C.
+//   * #1161 (fixed in both the port and its oracle): prespawn rejects a
+//     negative index, and download lowercases the name before the policy
+//     checks and compares all seven bytes of "models/".
 //
 // INHERITED C BUGS (#61: kept, reported, not fixed here)
 //
@@ -36,15 +37,9 @@
 //     only at a NULL: with a full model precache it walks off the end of
 //     sv.model_precache into sv.sound_precache (whose first entry is the
 //     spawn dummy, "").  The port walks the same memory.
-//   * prespawn with a negative index passes `buf >= num_signon_buffers` and
-//     reads sv.signon_buffer_size[buf] and sv.signon_buffers[buf] before
-//     the arrays: a client can read server memory, or crash the server with
-//     a large negative index.  The port makes the same reads.
 //   * begin marks the client spawned before the spawncount check, so a
 //     begin from a different level calls SV_New_f, which then returns at
 //     once (the client is "spawned"), and nothing is sent.
-//   * The policy checks are case sensitive but the file name is lowercased
-//     afterwards: "MAPS/x.bsp" passes allow_download_maps 0.
 //   * SV_ExecuteClientMessage keeps reading a dropped client's message
 //     after "drop".
 //
@@ -534,10 +529,10 @@ unsafe fn prespawn_f() {
     }
 
     let mut buf = arg_int(2);
-    if buf >= *f.num_signon {
+    // #1161: a negative index read before both signon arrays.
+    if buf < 0 || buf >= *f.num_signon {
         buf = 0;
     }
-    // A negative buf reads before both arrays, as the C does (see the header).
     let data = f.signon_buffers.wrapping_offset(buf as isize * f.signon_stride as isize);
     let size = *f.signon_sizes.wrapping_offset(buf as isize);
     SZ_Write(out(), data.cast(), size);
@@ -760,6 +755,9 @@ unsafe fn begin_download_f() {
     q_strlcpy(buffer.as_mut_ptr().cast(), Cmd_Argv(1), f.max_ospath as usize);
     let len = strlen(buffer.as_ptr().cast());
     let name = &mut buffer[..len];
+    // #1161: lowercase (for case sensitive file systems) before the policy
+    // checks, so "MAPS/x.bsp" is subject to allow_download_maps.
+    name.make_ascii_lowercase();
     let bytes: &[u8] = name;
 
     // hacked by zoid to allow more conrol over download
@@ -773,8 +771,8 @@ unsafe fn begin_download_f() {
         || bytes.first() == Some(&b'\\')
         // next up, skin check
         || (starts_with(bytes, b"skins/") && *f.allow_skins == 0)
-        // now models: the C compares six bytes, "models"
-        || (starts_with(bytes, b"models") && *f.allow_models == 0)
+        // now models
+        || (starts_with(bytes, b"models/") && *f.allow_models == 0)
         // now sounds
         || (starts_with(bytes, b"sound/") && *f.allow_sounds == 0)
         // now maps (note special case for maps, must not be in pak)
@@ -793,8 +791,6 @@ unsafe fn begin_download_f() {
         *download = ptr::null_mut();
     }
 
-    // lowercase the name (needed for case sensitive file systems)
-    name.make_ascii_lowercase();
     let is_map = starts_with(name, b"maps/");
     let name = buffer.as_ptr().cast::<c_char>();
 
