@@ -43,6 +43,8 @@ The light-probe view checks that a lit ceiling brightens a model over a
 dark floor, but not one out of reach, and that disabling restores the view.
 The brush-fog view moves just the camera into a red volume and back out,
 checking that disabling volumes or leaving restores the blue console fog.
+The ORM view checks occlusion on a wall and a model, metal and roughness
+on the wall, and live material toggles with a competing gloss map present.
 
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
@@ -78,6 +80,7 @@ VIEWS = (
     ('wall-hits', 'synth1', '0 -400 32 0 270 0'),
     ('light-probes', 'synth1', '-240 -144 32 0 270 0'),
     ('brush-fog', 'synth2', '120 -192 32 0 0 0'),
+    ('orm', 'synth2', '0 -224 32 0 270 0'),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -208,6 +211,51 @@ def check_brush_fog(outside, inside, disabled, enabled, left):
     return None
 
 
+def write_orm_maps(data1):
+    # Vertical bands in uncompressed 24-bit TGA (BGR). Keep the generated
+    # wall and skin as albedo; a uniform _gloss must lose to _orm on both.
+    def bands(path, colours):
+        row = b''.join(bytes(rgb[::-1]) * (64 // len(colours)) for rgb in colours)
+        path.write_bytes(struct.pack('<2xB9xHHBx', 2, 64, 64, 24) + row * 64)
+
+    smooth, plain, occluded, rough = (255, 64, 255), (255, 64, 0), (0, 64, 0), (255, 255, 255)
+    for name, colours in (('textures/wall', (smooth, plain, occluded, rough)),
+                          ('models/synth_0', (occluded,))):
+        (data1 / name).parent.mkdir()
+        bands(data1 / (name + '_orm.tga'), colours)
+        bands(data1 / (name + '_gloss.tga'), [(255, 255, 255)])
+
+
+def check_orm(no_spec, enabled, disabled, restored):
+    on = png_pixels(enabled)
+    if png_pixels(restored) != on:
+        return 'r_materialmaps 1 did not restore ORM shading'
+    off, matte = png_pixels(disabled), png_pixels(no_spec)
+
+    def green(image, x, y):
+        _, _, bpp, rows = image
+        return sum(rows[j][i*bpp+1] for j in range(y-16, y+16)
+                   for i in range(x-4, x+4)) / 256
+
+    # Facing south, 160 units to the wall gives two pixels per texel,
+    # S increasing to the left. From x=480: occluded, plain, smooth metal,
+    # rough metal, each 32 pixels wide. Compare away from the highlight.
+    plain = green(on, 528, 240)
+    for channel, x in (('occlusion', 496), ('metallic', 560)):
+        drop = min(plain, green(off, x, 240)) - green(on, x, 240)
+        if drop <= OFF_BY:
+            return f'wall ORM {channel}: only {drop:.1f} levels darker than controls'
+    # Straddle the smooth/rough metal seam near the reflected light at
+    # (449,111). Subtract the same pixels without specular to isolate G.
+    smooth, rough = (green(on, x, 64) - green(matte, x, 64) for x in (441, 457))
+    if abs(smooth - rough) <= OFF_BY:
+        return f'wall ORM roughness: similar highlights ({smooth:.1f} vs {rough:.1f})'
+    # Inside the static pyramid, over a plain (not occluded) wall band.
+    if green(off, 272, 256) - green(on, 272, 256) <= OFF_BY:
+        return 'model ORM occlusion did not darken the skin'
+    return None
+
+
 def render(engine, base, out, view, mesa):
     name, mapname, pos = view
     u = out / name / 'userdir'
@@ -264,6 +312,18 @@ def render(engine, base, out, view, mesa):
         for stage, command in (('01-outside', 'scr_ofsx 0'), ('02-inside', 'scr_ofsx 12'),
                                ('03-disabled', 'r_vfog 0'), ('04-enabled', 'r_vfog 1'),
                                ('05-left', 'scr_ofsx 0')):
+            cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
+    elif name == 'orm':
+        check = check_orm
+        write_orm_maps(u / 'data1')
+        # Use the baked light: r_fullbright bypasses wall ORM. The
+        # animated entities are behind us; the test pyramid is fixed.
+        cfg += ['gl_overbright 0',
+                'testentity models/synth.mdl 14 -320 82 0 0 0 0', W10, W10]
+        for stage, command in (('01-no-spec', 'r_gloss_intensity 0'),
+                               ('02-enabled', 'r_gloss_intensity 1'),
+                               ('03-disabled', 'r_materialmaps 0'),
+                               ('04-restored', 'r_materialmaps 1')):
             cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
     else:
         cfg += [W10, 'screenshot', 'wait;wait']
