@@ -420,6 +420,12 @@ static void Mod_LoadSubmodels (lump_t *l)
 
 	for (i = 0; i < count; i++, in += stride, out++)
 		BSP_ReadSubmodel (in, stride, out);
+#ifdef H2W
+	/* SV_CalcPHS visits leafs[1..visleafs]. Check the physical lump
+	 * count before replacing it with the world model's visible count. */
+	if (!count || loadmodel->submodels[0].visleafs >= lim.numleafs)
+		Host_Error ("%s: missing world leaf in %s", __thisfunc__, loadmodel->name);
+#endif
 
 	if (stride == BSP_SUBMODEL_STRIDE_Q1)
 	{

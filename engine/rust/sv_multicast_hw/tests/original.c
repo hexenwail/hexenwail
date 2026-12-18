@@ -62,6 +62,9 @@ void SV_Multicast (vec3_t origin, int to)
 		leafnum = 0;
 	else
 		leafnum = leaf - sv.worldmodel->leafs;
+	/* #1131: SV_CalcPHS stores rows 0..numleafs, one per world leaf. */
+	if (leafnum > sv.worldmodel->numleafs)
+		leafnum = 0;
 
 	reliable = false;
 
@@ -99,10 +102,14 @@ void SV_Multicast (vec3_t origin, int to)
 		VectorCopy(client->edict->v.origin, adjust_origin);
 		adjust_origin[2] += 16;
 		leaf = Mod_PointInLeaf (adjust_origin, sv.worldmodel);
-		if (leaf)// && leaf != sv.worldmodel->leafs)
+		/* #1131: no bit exists for solid leaf 0 or past numleafs. As for
+		 * a missing leaf, such a client is not filtered. */
+		if (leaf && leaf != sv.worldmodel->leafs)
 		{
 			// -1 is because pvs rows are 1 based, not 0 based like leafs
 			leafnum = leaf - sv.worldmodel->leafs - 1;
+			if (leafnum >= sv.worldmodel->numleafs)
+				goto send;
 			if ( !(mask[leafnum>>3] & (1 << (leafnum & 7)) ))
 			{
 			//	Con_Printf ("suppressed multicast\n");
@@ -112,6 +119,7 @@ void SV_Multicast (vec3_t origin, int to)
 			}
 		}
 
+	send:
 		clients_multicast |= 1l << j;
 
 		if (reliable)

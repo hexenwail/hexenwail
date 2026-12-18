@@ -103,43 +103,37 @@ unsafe fn distribute(reliable: bool, mut include: impl FnMut(*mut u8, c_uint) ->
     SZ_Clear(msg);
 }
 
-// SV_CalcPHS allocates numleafs word-padded rows, including row zero, but
-// client bits are one-based. For leaf zero C tested the preceding row's last
-// bit. Preserve that when it exists, never read before the first row. A
-// terminal source leaf can itself be one past the last row (numleafs excludes
-// the solid leaf); use row zero as for a null source when its bit is missing.
-fn visibility_bit(source: usize, client: usize, rows: usize, stride: usize) -> Option<usize> {
-    if client == 0 && source <= rows {
-        return (source * stride).checked_sub(1);
-    }
-    let row = if source < rows { source } else { 0 };
-    (row * stride + client).checked_sub(1).filter(|&bit| bit < rows * stride)
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn SV_Multicast(origin: *const f32, to: c_int) {
     let f = &SvMulticastHw_TargetFacts;
     clients_multicast = 0;
     let world = *f.world;
-    let leaf = leaf_number(origin, world).unwrap_or(0);
+    let count = *world.add(f.numleafs).cast::<c_int>() as usize;
+    let leaf = leaf_number(origin, world).filter(|&n| n <= count).unwrap_or(0);
     let (mask, source) = match to {
         ALL | ALL_R => (*f.pvs, 0),
         PHS | PHS_R => (*f.phs, leaf),
         PVS | PVS_R => (*f.pvs, leaf),
         _ => SV_Error(c"%s: bad to: %i".as_ptr(), c"SV_Multicast".as_ptr(), to),
     };
-    let rows = *world.add(f.numleafs).cast::<c_int>() as usize;
-    let stride = (rows + 31) & !31;
+    // SV_CalcPHS stores rows 0..=count, one per world leaf, each with count
+    // word-padded bits for leaves 1..=count (#1131).
+    let row = mask.add(source * ((count + 31) >> 5) * 4);
     distribute(to >= ALL_R, |client, _| {
         let ent = *client.add(f.edict).cast::<*const u8>();
         let mut point = *ent.add(f.origin).cast::<Vec3>();
         point[2] += 16.0;
-        let Some(leaf) = leaf_number(point.as_ptr(), world) else { return true };
-        let Some(bit) = visibility_bit(source, leaf, rows, stride) else { return true };
-        if *mask.add(bit >> 3) & (1 << (bit & 7)) != 0 {
+        // Only leaves 1..=count have a visibility bit. As for a missing
+        // leaf, don't suppress an event for a client in solid space.
+        let Some(leaf) = leaf_number(point.as_ptr(), world).filter(|&n| n > 0 && n <= count)
+        else {
+            return true;
+        };
+        let bit = leaf - 1;
+        if *row.add(bit >> 3) & (1 << (bit & 7)) != 0 {
             return true;
         }
-        if (source == 0 || (source >= rows && leaf != 0)) && mask == *f.pvs {
+        if row == *f.pvs {
             CON_Printf(f.terminal, c"suppressed multicast to all!!!\n".as_ptr());
         }
         false
