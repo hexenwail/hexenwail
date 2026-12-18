@@ -171,6 +171,11 @@ its default of `24`. This sets a minimum brightness for models lit by
 the room, without brightening your weapon or the walls. Set it to `0`
 to disable the extra light. The setting is saved.
 
+`r_farclip` sets how far to draw the world. For example, try `r_farclip 2048`
+to skip distant sections of a large map. A section stays visible if any
+part of its bounds is in range. Loading a map sets the distance back to
+8192 units, or 16384 for protocol 21 and newer.
+
 `r_entdist 512` hides models such as monsters and pickups more than
 512 units from the camera. It leaves sprites, doors, your weapon and
 your own chase-view model alone. Use `r_entdist 0` for unlimited range

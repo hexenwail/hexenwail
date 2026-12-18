@@ -495,6 +495,19 @@ static void R_RecursiveWorldNode (mnode_t *node, int clipflags, qboolean drawwor
 		}
 	}
 
+#ifdef WEBSOFT
+	/* Cull both faces and efrags by the nearest point of the subtree,
+	 * even when its parent was entirely inside the view frustum. */
+	{
+		vec3_t delta;
+
+		for (i = 0; i < 3; i++)
+			delta[i] = r_origin[i] - CLAMP (node->minmaxs[i], r_origin[i], node->minmaxs[i+3]);
+		if (DotProduct (delta, delta) > r_farclip.value * r_farclip.value)
+			return;
+	}
+#endif
+
 // if a leaf node, draw stuff
 	if (node->contents < 0)
 	{
