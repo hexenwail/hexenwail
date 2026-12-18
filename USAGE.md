@@ -345,7 +345,9 @@ Set `gl_spritealpha 90` for jsHexen2's indexed sprite opacity (0–255,
 −1 restores native rendering). It affects embedded frames, not replacement
 images. Sprites flagged transparent by the model use 127 instead. An
 explicit `r_fx_alpha` still wins for translucent sprites, and entity alpha
-wins over both.
+wins over both. In the web software renderer, sprite overrides use a
+4×4 dot pattern. Reset both sprite controls to −1 for the original
+palette blending instead of the GL water-opacity setting.
 
 `r_force_liquid_transparency 1` (jsHexen2: `gl_force_liguid_transparency`,
 spelled that way) lets normally opaque world liquids follow `r_wateralpha`

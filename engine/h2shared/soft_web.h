@@ -82,6 +82,7 @@ extern cvar_t	r_renderer;	/* "software" here; "opengl"/"gles" on the GL builds *
 
 /* Real software-renderer cvars, defined in r_main.c. */
 extern cvar_t	r_dynamic;
+extern cvar_t	r_fx_alpha, gl_spritealpha;
 extern cvar_t	r_waterwarp;
 extern int	gl_filter_idx;
 extern float	gl_max_anisotropy;
@@ -128,6 +129,25 @@ static inline qboolean Stipple_Passes (int x, int y, int threshold)
 	};
 
 	return stipple4x4[((y & 3) << 2) | (x & 3)] < threshold;
+}
+
+/* Match GL's override order for embedded sprites. Negative coverage
+ * selects the original palette tint (including odd-index blending). */
+static inline int R_SpriteCoverage (const entity_t *e)
+{
+	qboolean translucent = (e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT);
+
+	if (e->alpha != ENTALPHA_DEFAULT)
+		return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
+	if (translucent && r_fx_alpha.value >= 0)
+		return Stipple_Threshold (r_fx_alpha.value);
+	if (gl_spritealpha.value >= 0)
+	{
+		if (e->model->flags & EF_TRANSPARENT)
+			return Stipple_Threshold (127.0f / 255.0f);
+		return gl_spritealpha.value >= 255 ? 16 : Stipple_Threshold ((int)gl_spritealpha.value / 255.0f);
+	}
+	return translucent ? -1 : 16;
 }
 
 #endif	/* __HX2_SOFT_WEB_H */

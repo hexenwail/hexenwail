@@ -511,6 +511,15 @@ jobs:
             -fno-sanitize-recover=all -o soft_entity_range_test engine/tests/soft_entity_range_test.c -lm
           ./soft_entity_range_test
 
+      - name: Check software sprite opacity and depth
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_sprite_test engine/tests/soft_sprite_test.c \
+            engine/h2shared/d_vars.c -lm
+          ./soft_sprite_test
+
       - name: Test software palette shifts and live tint strengths
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
