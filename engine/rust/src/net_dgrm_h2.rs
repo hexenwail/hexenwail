@@ -20,8 +20,8 @@ use core::ptr;
 mod control;
 
 const HEADER: usize = 8;
-const MAX_DATAGRAM: usize = 4096;
-const MAX_MESSAGE: usize = 32768;
+pub(crate) const MAX_DATAGRAM: usize = 4096;
+pub(crate) const MAX_MESSAGE: usize = 32768;
 const LENGTH_MASK: u32 = 0xffff;
 const DATA: u32 = 0x0001_0000;
 const ACK: u32 = 0x0002_0000;

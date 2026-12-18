@@ -1109,7 +1109,7 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 # H2 datagram control and data paths are shared across LAN drivers, including Winsock.
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dgrm_control net_main_h2)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dispatch_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1139,7 +1139,7 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # SV_FinalMessage, SV_Shutdown, SV_InitNet).  I2: the server init (SV_Init,
 # SV_InitLocal, SV_Callback_Serverinfo).  hwsv only;
 # engine/rust/sv_main_hw_target.c carries its facts.
-list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw)
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1787,6 +1787,7 @@ else()
         # forwarded from the Rust modules by engine/rust/net_udp_hw_target.c
         # and engine/rust/net_chan_target.c.
         ${RUST_ENGINE_RS_DIR}/pmove_target.c
+        ${RUST_ENGINE_RS_DIR}/sv_user_hw_target.c
         ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
         # the server proper
         ${HW_TOP}/server/sv_effect.c
