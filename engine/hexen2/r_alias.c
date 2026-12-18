@@ -28,6 +28,9 @@
 
 mtriangle_t		*ptriangles;
 affinetridesc_t		r_affinetridesc;
+#ifdef WEBSOFT
+int			r_alias_coverage;
+#endif
 
 void			*acolormap;	// FIXME: should go away
 
@@ -1002,6 +1005,13 @@ void R_AliasDrawModel (alight_t *plighting)
 	byte		*dest, *source, *sourceA;
 	auxvert_t	auxverts[MAXALIASVERTS];
 	finalvert_t	finalverts[MAXALIASVERTS + ((CACHE_SIZE - 1) / sizeof(finalvert_t)) + 1];
+
+#ifdef WEBSOFT
+	/* Also reached directly by the weapon, after sampling cl.light_level. */
+	r_alias_coverage = R_AliasCoverage (currententity);
+	if (!r_alias_coverage)
+		return;
+#endif
 
 	r_amodels_drawn++;
 

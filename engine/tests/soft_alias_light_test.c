@@ -121,6 +121,71 @@ static void CheckLighting (void)
 	assert (pixels[4][470] == TRANSLATED + 33);
 }
 
+/* Inside the sloping left edge, including when the right edge is clipped.
+ * Check the phase as well as the number of visible pixels. */
+static void CheckCoverage (int count, byte color)
+{
+	for (int y = 4; y < 8; y++)
+	{
+		for (int x = 464; x < 468; x++)
+		{
+			int covered = count == 16 || (count == 8 && !((x ^ y) & 1)) ||
+				      (count == 4 && !((x | y) & 1));
+			int z = currententity == &cl.viewent ? 6144 : count == 16 ? 2048 : 0;
+			assert (pixels[y][x] == (covered ? color : BACKGROUND));
+			assert (depth[y][x] == (covered ? z : 0));
+		}
+	}
+}
+
+static void CheckOpacity (int path)
+{
+	currententity->trivial_accept = path;
+	r_fullbright.integer = 1;
+	r_model_alpha.value = 0;
+	Draw (0, 0, DRF_TRANSLUCENT);
+	CheckCoverage (0, TRANSLATED);
+	Draw (0, 0, MLS_NONE);
+	CheckCoverage (16, TRANSLATED);
+
+	currententity->alpha = 128;
+	Draw (0, 0, DRF_TRANSLUCENT);
+	CheckCoverage (8, TRANSLATED);
+	assert (currententity->alpha == 128 && currententity->drawflags == DRF_TRANSLUCENT);
+	Draw (0, 0, MLS_NONE);
+	CheckCoverage (8, TRANSLATED);
+	currententity->alpha = ENTALPHA_ONE;
+	Draw (0, 0, DRF_TRANSLUCENT);
+	CheckCoverage (16, TRANSLATED);
+	r_model_alpha.value = 1;
+	currententity->alpha = ENTALPHA_ZERO;
+	Draw (0, 0, DRF_TRANSLUCENT);
+	CheckCoverage (0, TRANSLATED);
+	currententity->alpha = ENTALPHA_DEFAULT;
+	Draw (0, 0, DRF_TRANSLUCENT);
+	CheckCoverage (16, TRANSLATED);
+	mesh.texels[0] = 0;
+	Draw (EF_HOLEY, 0, DRF_TRANSLUCENT);
+	CheckCoverage (0, TRANSLATED);
+	mesh.texels[0] = TEXEL;
+
+	r_model_alpha.value = 0.25f;
+	Draw (EF_HOLEY, 0, DRF_TRANSLUCENT);
+	CheckCoverage (4, TRANSLATED);
+	assert (currententity->alpha == ENTALPHA_DEFAULT);
+	if (path == 3)
+	{
+		/* Initial vertices are drawn separately from recursive splits. */
+		assert (pixels[0][512] == TRANSLATED && depth[0][512] == 0);
+		mesh.vertices[0].v[2] = 31;
+		Draw (0, 0, DRF_TRANSLUCENT);
+		assert (pixels[1][512] == BACKGROUND && depth[1][512] == 0);
+		mesh.vertices[0].v[2] = 32;
+	}
+	r_model_alpha.value = -1;
+	r_fullbright.integer = 0;
+}
+
 /* Exercise the world sample, dynamic lights and clamps before the rasterizer.
  * The two probes get 7/8 and 1/8 of the directional light, respectively. */
 static void CheckPrepared (int flags, int ex_flags, int drawflags, int top, int bottom)
@@ -196,6 +261,20 @@ static void CheckMinlight (void)
 	CheckGun (130, 0, false);
 	CheckGun (130, 1, true);
 	r_dynamic.integer = 0;
+	/* The invisibility ring sets a draw flag on the gun. Hiding it
+	 * must not freeze the sample sent back to the server. */
+	r_model_alpha.value = 0;
+	sample = 64;
+	SetupDraw (0, 0, DRF_TRANSLUCENT);
+	R_DrawViewModel ();
+	assert (cl.light_level == 64 && pixels[4][72] == BACKGROUND && !depth[4][72]);
+	r_model_alpha.value = 0.5f;
+	sample = 0;
+	SetupDraw (0, 0, DRF_TRANSLUCENT);
+	R_DrawViewModel ();
+	assert (cl.light_level == 24 && pixels[4][72] == TRANSLATED + 52);
+	assert (depth[4][72] == 6144 && pixels[4][73] == BACKGROUND && !depth[4][73]);
+	r_model_alpha.value = -1;
 	mesh.vertices[0].v[1] = 0;
 }
 
@@ -371,6 +450,7 @@ int main (void)
 	r_refdef.fvrectbottom = HEIGHT;
 	r_aliastransition = 32;
 	r_fullbright.value = 1;
+	r_model_alpha.value = -1;
 	r_refdef.vrectright = r_refdef.aliasvrectright = WIDTH;
 	r_refdef.vrectbottom = r_refdef.aliasvrectbottom = HEIGHT;
 
@@ -380,6 +460,19 @@ int main (void)
 	currententity = &cl_entities[1];
 	currententity->trivial_accept = 1;
 	CheckLighting ();
+	CheckOpacity (1);
+	CheckOpacity (3);
+
+	currententity->trivial_accept = 1;
+	r_model_alpha.value = 0;
+	r_fullbright.integer = 1;
+	currententity->alpha = ENTALPHA_ZERO;
+	CheckFlat (EF_SPECIAL_TRANS, 0, DRF_TRANSLUCENT, TINTED);
+	CheckFlat (EF_TRANSPARENT, 0, MLS_NONE, BLENDED);
+	CheckFlat (EF_HOLEY, 0, MLS_NONE, TRANSLATED);
+	currententity->alpha = ENTALPHA_DEFAULT;
+	r_model_alpha.value = -1;
+	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 
 	/* Recursive subdivision draws the original vertices separately. */
 	r_fullbright.integer = 1;
@@ -404,6 +497,7 @@ int main (void)
 	r_refdef.aliasvrectright = 480;
 	CheckLighting ();
 	assert (pixels[4][500] == BACKGROUND);
+	CheckOpacity (0);
 	CheckProjection ();
 
 	VectorClear (modelorg);

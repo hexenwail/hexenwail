@@ -162,6 +162,9 @@ cvar_t	r_fullbright = {"r_fullbright", "0", CVAR_NONE};
 cvar_t	r_drawentities = {"r_drawentities", "1", CVAR_NONE};
 static cvar_t	r_entdist = {"r_entdist", "0", CVAR_ARCHIVE};
 static cvar_t	r_alias_minlight = {"r_alias_minlight", "24", CVAR_ARCHIVE};
+#ifdef WEBSOFT
+cvar_t	r_model_alpha = {"r_model_alpha", "-1", CVAR_ARCHIVE};
+#endif
 cvar_t	r_drawworld = {"r_drawworld", "1", CVAR_NONE};
 cvar_t	r_drawviewmodel = {"r_drawviewmodel", "1", CVAR_NONE};
 cvar_t	r_viewmodel_fov = {"r_viewmodel_fov", "0", CVAR_ARCHIVE};
@@ -308,6 +311,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_drawentities);
 	Cvar_RegisterVariable (&r_entdist);
 	Cvar_RegisterVariable (&r_alias_minlight);
+#ifdef WEBSOFT
+	Cvar_RegisterVariable (&r_model_alpha);
+#endif
 	Cvar_RegisterVariable (&r_drawworld);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_viewmodel_fov);
@@ -781,9 +787,19 @@ static void R_DrawEntitiesOnList (void)
 			continue;
 
 		case mod_alias:
+#ifdef WEBSOFT
+		{
+			int coverage = R_AliasCoverage (currententity);
+			if (!coverage)
+				continue;
+			if (coverage < 16)
+				break;
+		}
+#else
 			if ((currententity->model->flags & (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS)) ||
 				(currententity->drawflags & DRF_TRANSLUCENT))
 				break;
+#endif
 			R_PrepareAlias ();
 			continue;
 

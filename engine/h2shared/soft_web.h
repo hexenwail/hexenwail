@@ -150,4 +150,25 @@ static inline int R_SpriteCoverage (const entity_t *e)
 	return translucent ? -1 : 16;
 }
 
+/* Alias skins with their own palette effects keep them unless the
+ * entity selects DRF_TRANSLUCENT. EF_SPECIAL_TRANS always wins, as on
+ * GL. A negative result keeps the original software draw mode. */
+extern cvar_t	r_model_alpha;
+extern int	r_alias_coverage;
+
+static inline int R_AliasCoverage (const entity_t *e)
+{
+	if (e->model->flags & EF_SPECIAL_TRANS)
+		return -1;
+	if (e->drawflags & DRF_TRANSLUCENT)
+	{
+		if (e->alpha != ENTALPHA_DEFAULT)
+			return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
+		return r_model_alpha.value >= 0 ? Stipple_Threshold (r_model_alpha.value) : -1;
+	}
+	if (e->model->flags & (EF_TRANSPARENT | EF_HOLEY))
+		return -1;
+	return e->alpha == ENTALPHA_DEFAULT ? 16 : Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
+}
+
 #endif	/* __HX2_SOFT_WEB_H */
