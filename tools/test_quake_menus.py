@@ -48,6 +48,7 @@ FILES = {
     "sbar": ROOT / "engine/hexen2/sbar.c",
     "cmake": ROOT / "engine/CMakeLists.txt",
     "menuh": ROOT / "engine/hexen2/menu.h",
+    "console": ROOT / "engine/hexen2/console.c",
 }
 
 
@@ -186,12 +187,15 @@ def menu_enum():
     return m.group(0)
 
 
-def switch_source(menu):
+def switch_source(menu, mqh):
+    glyph = re.search(r"^#define\s+MQ_GLYPH\(num\).*$", mqh, re.M)
+    if not glyph:
+        raise ValueError("menu_quake.h has no MQ_GLYPH")
     start = menu.index("typedef struct\n{\n\tconst char\t*label;")
     table = menu[start:menu.index("#define\tQUAKE_MODES", start)]
     table += "#define\tQUAKE_MODES\t((int)(sizeof(quake_modes) / sizeof(quake_modes[0])))\n"
     parts = [
-        table,
+        glyph.group(0) + "\n" + table,
         function(menu, "static const quakemode_t *M_QuakeModeForGame (const char *dir)"),
         function(menu, "static qboolean M_QuakeMenus (void)"),
         function(menu, "static qboolean M_QuakeStyleState (enum m_state_e state)"),
@@ -205,6 +209,7 @@ def switch_source(menu):
 # menu_quake.c, run against an in-memory PAK
 
 ART_PRELUDE = r"""
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,6 +279,10 @@ static qpic_t *Draw_MakeQuakePic (const char *name, const qpic_t *src, const byt
 ART_TEST = r"""
 static int fails;
 #define CHECK(c, msg) do { if (!(c)) { printf ("FAIL: %s\n", msg); fails++; } } while (0)
+/* A picture's pixels, read through the struct base: the engine's qpic_t ends
+ * in data[4] and is allocated sizeof(qpic_t) + w*h, and a constant index past
+ * 3 into data[] trips gcc 16's -Warray-bounds though the buffer holds it. */
+#define PX(p, i) (((const byte *) (p) + offsetof (qpic_t, data))[i])
 
 static byte *lmp (int w, int h, long *size)
 {
@@ -319,18 +328,18 @@ int main (void)
     CHECK (last_pal_1 == 200, "the art is not in Quake's palette");
     p = MQ_Conchars ();
     CHECK (p && p->width == 128 && p->height == 128, "conchars is not 128x128");
-    CHECK (p && p->data[0] == 255 && p->data[1] == 1 && p->data[2] == 2, "conchars' 0 is not transparent");
+    CHECK (p && PX (p, 0) == 255 && PX (p, 1) == 1 && PX (p, 2) == 2, "conchars' 0 is not transparent");
 
     CHECK (MQ_CachePic ("gfx/qplaque.lmp") == NULL, "a picture from Hexen II's files is drawn as Quake's");
 
     p = MQ_CachePic ("gfx/mainmenu.lmp");
     CHECK (p && p->width == 240 && p->height == 112, "the whole picture is not whole");
     p = MQ_CachePicRows ("gfx/mainmenu.lmp", 40, 20);
-    CHECK (p && p->height == 20 && p->data[0] == 40 && p->data[19 * 240] == 59, "rows 40-59 are not Options");
+    CHECK (p && p->height == 20 && PX (p, 0) == 40 && PX (p, 19 * 240) == 59, "rows 40-59 are not Options");
     p = MQ_CachePicRows ("gfx/mainmenu.lmp", 60, 52);
-    CHECK (p && p->height == 52 && p->data[0] == 60 && p->data[51 * 240] == 111, "rows 60-111 are not Help and Quit");
+    CHECK (p && p->height == 52 && PX (p, 0) == 60 && PX (p, 51 * 240) == 111, "rows 60-111 are not Help and Quit");
     p = MQ_CachePicRows ("gfx/mainmenu.lmp", 100, 52);
-    CHECK (p && p->height == 12 && p->data[11 * 240] == 111, "a band past the bottom is not clipped");
+    CHECK (p && p->height == 12 && PX (p, 11 * 240) == 111, "a band past the bottom is not clipped");
     CHECK (MQ_CachePicRows ("gfx/mainmenu.lmp", 112, 20) == NULL, "a band below the picture is drawn");
     q = MQ_CachePicRows ("gfx/mainmenu.lmp", 40, 20);
     CHECK (q == MQ_CachePicRows ("gfx/mainmenu.lmp", 40, 20), "a band is not cached");
@@ -344,10 +353,10 @@ int main (void)
     p = MQ_BigText ("\x01\x02");
     CHECK (p && p->width == 32 && p->height == 16, "the big text is not twice the size");
     /* glyph 1 is the second cell of the first row: columns 8-15 of the lump */
-    CHECK (p && p->data[0] == mq_charsrc[8] && p->data[1] == mq_charsrc[8] &&
-           p->data[2] == mq_charsrc[9] && p->data[32] == mq_charsrc[8],
+    CHECK (p && PX (p, 0) == mq_charsrc[8] && PX (p, 1) == mq_charsrc[8] &&
+           PX (p, 2) == mq_charsrc[9] && PX (p, 32) == mq_charsrc[8],
            "the big text is not each conchars pixel doubled");
-    CHECK (p && p->data[16] == mq_charsrc[16], "the second big glyph is not the next cell");
+    CHECK (p && PX (p, 16) == mq_charsrc[16], "the second big glyph is not the next cell");
 
     before = made;
     generation++;
@@ -471,6 +480,72 @@ def source_checks(src):
     if "M_ConfirmAction (CONFIRM_NEWGAME);" not in sp or "M_Confirm (CONFIRM_NEWGAME," not in sp:
         errs.append("Quake's New Game is not Hexen II's (start.bsp, no skill menu)")
 
+    # The console (#1227 follow-up): every glyph through Con_Char, which takes
+    # Quake's conchars while pure Quake's menus are up.
+    con = src["console"]
+    con_char = re.search(r"static void Con_Char \(int x, int y, int num\)\s*\{(.*?)\n\}", con, re.S)
+    if not con_char or not re.search(
+            r"if \(con_quakechars\)\s*Draw_PicCharacter \(x, y, con_quakechars, MQ_GLYPH \(num & 511\)\);"
+            r"\s*else\s*Draw_Character \(x, y, num\);", con_char.group(1)):
+        errs.append("Con_Char does not draw Quake's conchars in pure Quake")
+    if re.findall(r"\bDraw_(?:Character|String) \(", con) != ["Draw_Character ("]:
+        errs.append("console text bypasses Con_Char")
+    for sig in ("void Con_DrawNotify (void)", "void Con_DrawConsole (int lines)"):
+        try:
+            if "con_quakechars = M_QuakeConchars ();" not in function(con, sig):
+                errs.append("%s does not look up the console's font" % sig)
+        except ValueError as e:
+            errs.append(str(e))
+    if "return M_QuakeMenus () ? MQ_Conchars () : NULL;" not in body("qpic_t *M_QuakeConchars (void)"):
+        errs.append("the console's font is not pure Quake's alone")
+
+    # The Options page: each slider is on the row whose label it sets, with
+    # the clamps the keys use.
+    rows = re.search(r"static const qoption_t\s+qoptions\[\]\s*=\s*\{(.*?)\n\};", menu, re.S)
+    labels = re.findall(r'\{ "([^"]*)",\s+(\w+|\(-?\d+\)|-?\d+) \}', rows.group(1)) if rows else []
+    want_rows = {"QOPT_GAMMA": "Brightness", "QOPT_CONTRAST": "Contrast", "QOPT_MOUSESPEED": "Mouse Speed",
+                 "QOPT_INVMOUSE": "Invert Mouse", "QOPT_SNDVOL": "Sound Volume", "QOPT_MUSICVOL": "Music Volume"}
+    for name, label in want_rows.items():
+        m = re.search(r"^#define\s+%s\s+(\d+)" % name, menu, re.M)
+        if not m or int(m.group(1)) >= len(labels) or labels[int(m.group(1))] != (label, "QOPT_SETTING"):
+            errs.append("%s is not the %s row" % (name, label))
+    if sum(1 for _, opt in labels if opt == "QOPT_SETTING") != len(want_rows):
+        errs.append("a settings row has no value")
+    sl = re.search(r"static const menuslider_t\s+qopt_sliders\[\]\s*=\s*\{(.*?)\n\};", menu, re.S)
+    sliders = re.findall(r'\{ (QOPT_\w+),\s+"(\w+)",\s+([\d.]+)f, ([\d.]+)f,\s+([\d.]+)f, ([\d.]+)f,\s+([\d.]+)f, NULL \}',
+                         sl.group(1)) if sl else []
+    adjust = body("static void M_QOptions_Adjust (int row, int dir)")
+    want_sl = {"QOPT_GAMMA": "gamma", "QOPT_CONTRAST": "contrast", "QOPT_MOUSESPEED": "sensitivity",
+               "QOPT_SNDVOL": "volume", "QOPT_MUSICVOL": "bgmvolume"}
+    if {r[0]: r[1] for r in sliders} != want_sl:
+        errs.append("the Quake Options sliders are not on their rows: %s" % [r[:2] for r in sliders])
+    for row, cvar, v0, v1, lo, hi, step in sliders:
+        case = re.search(r"case %s:\s*f = CLAMP \(([\d.]+)f, [^;]*?([\d.]+)f, ([\d.]+)f\);\s*"
+                         r'Cvar_SetValue \("%s", f\);' % (row, cvar), adjust)
+        if not case or (float(case.group(1)), float(case.group(2)), float(case.group(3))) != \
+                (float(lo), float(step), float(hi)):
+            errs.append("%s's slider and keys disagree on its range" % row)
+    if not re.search(r"case m_options:\s+return M_QuakeMenus \(\) \? &qopt_sliderset : NULL;",
+                     body("static const menusliderset_t *M_SliderSetForState (enum m_state_e state)")):
+        errs.append("the Quake Options sliders do not take the mouse")
+    if not re.search(r"case m_options:\s+return M_QuakeMenus \(\) \? QOPT_TOP : 92;",
+                     body("static int M_OptionsFirstRow (enum m_state_e state)")):
+        errs.append("a click on the Quake Options page picks a row by Hexen II's layout")
+
+    # The quit prompt: its answers are a click target on one row.
+    qa = body("static void M_QQuit_DrawAnswers (int y)")
+    if "m_confirm_hint_inline = true;" not in qa or "m_confirm_hint_y = y;" not in qa:
+        errs.append("Quake's quit answers are not a click target")
+    if "M_QQuit_DrawAnswers (inline_answers ? 88 + 3 * 8 : 88 + 4 * 8);" not in body("static void M_QQuit_Draw (void)"):
+        errs.append("Quake's quit answers are not drawn")
+    if "m_confirm_hint_inline = false;" not in body(
+            "static void M_Prompt_DrawAnswers (int x0, int x1, int y, const char *yes, const char *no)"):
+        errs.append("Hexen II's prompts keep Quake's one-row answers")
+
+    # The browser: the Quake modes are offered, from an imported id1.
+    if "M_QuakeModesAvailable" in menu or '"(desktop)"' in menu:
+        errs.append("the browser still shows the Quake modes as desktop-only")
+
     mq = src["mq"]
     if not re.search(r"if \(data && path_id != 0\)\s*\{\s*free \(data\);\s*return NULL;", mq):
         errs.append("menu_quake.c reads files from outside the Quake PAK")
@@ -489,7 +564,7 @@ def check(cc, src, td):
     if errs:
         return "\n".join(errs)
     try:
-        switch = switch_source(src["menu"])
+        switch = switch_source(src["menu"], src["mqh"])
     except ValueError as e:
         return str(e)
     return run_c(cc, switch, td, "switch") or run_c(cc, art_source(src["mq"]), td, "art")
@@ -525,8 +600,32 @@ MUTANTS = [
      "#define\tS_LocalSound(sample)\tM_LocalSound (sample)\n", "", 1),
     ("Hexen II plays Quake's sounds", "menu",
      "\tif (M_QuakeMenus ())\n\t{\n\t\tfor (i = 0;", "\t{\n\t\tfor (i = 0;", 1),
-    ("the coloured half is not swapped", "menu",
-     "return (num & 255) ^ ((num >> 1) & 128);", "return num & 255;", 1),
+    ("the coloured half is not swapped", "mqh",
+     "(((num) & 255) ^ (((num) >> 1) & 128))", "((num) & 255)", 1),
+    # the follow-ups: console font, Options sliders, quit click, the browser
+    ("the console stays Hexen II's", "console",
+     "\tif (con_quakechars)\n\t\tDraw_PicCharacter (x, y, con_quakechars, MQ_GLYPH (num & 511));\n\telse\n\t\t", "\t", 1),
+    ("the console input line bypasses Con_Char", "console",
+     "Con_Char ((i + 1)<<3, y, text[i]);", "Draw_Character ((i + 1)<<3, y, text[i]);", 1),
+    ("the notify lines keep the last frame's font", "console",
+     "\tcon_quakechars = M_QuakeConchars ();\n", "", 2),
+    ("the console is Quake's in every Quake mode", "menu",
+     "return M_QuakeMenus () ? MQ_Conchars () : NULL;", "return MQ_Conchars ();", 1),
+    ("Brightness's slider sets Contrast", "menu",
+     '\t{ QOPT_GAMMA,\t\t"gamma",', '\t{ QOPT_CONTRAST,\t"gamma",', 1),
+    ("Mouse Speed's slider is wider than its keys", "menu",
+     '{ QOPT_MOUSESPEED,\t"sensitivity",\t1.0f, 11.0f,\t1.0f, 11.0f,',
+     '{ QOPT_MOUSESPEED,\t"sensitivity",\t1.0f, 11.0f,\t1.0f, 20.0f,', 1),
+    ("a row moves off its slider", "menu",
+     "#define\tQOPT_SNDVOL\t9", "#define\tQOPT_SNDVOL\t8", 1),
+    ("the Quake Options sliders ignore the mouse", "menu",
+     "case m_options:\t\treturn M_QuakeMenus () ? &qopt_sliderset : NULL;", "case m_options:\t\treturn NULL;", 1),
+    ("a click on the Quake Options page uses Hexen II's rows", "menu",
+     "case m_options:\t\treturn M_QuakeMenus () ? QOPT_TOP : 92;", "case m_options:\t\treturn 92;", 1),
+    ("Quake's quit answers take no click", "menu",
+     "\tm_confirm_hint_inline = true;\n", "", 1),
+    ("Hexen II's prompts keep the one-row answers", "menu",
+     "\tm_confirm_hint_inline = false;\n", "", 1),
     ("M_Draw leaves the style on", "menu", "\tM_TextBg_End ();\n\tm_quakestyle = false;\n", "\tM_TextBg_End ();\n", 1),
     ("M_Draw never sets the style", "menu",
      "\tm_quakestyle = M_QuakeStyleState (m_state);\n", "", 1),

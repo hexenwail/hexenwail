@@ -270,3 +270,19 @@ test('the engine reports its gamedir on quit, and both quit paths pass it on (#1
   assert.match(app, /handleEngineQuit\([^)]*event\.detail\?\.gamedir/);
   assert.match(app, /if \(intentional\) \{\s*adoptQuitGamedir\(gamedir\);/);
 });
+
+// Quake's id1 is imported like a mod folder and read by the engine's
+// Mods > Quake from <basedir>/id1 (#1227), but it is never a mod: -game id1
+// would mount Quake's gfx.wad over Hexen II's.
+test('Quake\'s id1 is stored where the engine finds Quake, and never launched as a mod', () => {
+  assert.equal(mapModImportPath('id1', 'id1/PAK0.PAK'), 'id1/pak0.pak');
+  assert.equal(mapModImportPath('id1', 'ID1/pak1.pak'), 'id1/pak1.pak');
+  assert.deepEqual(detectModGamedirs(['id1/pak0.pak', 'ID1/pak1.pak', 'mymod/progs.dat']), ['mymod']);
+  assert.equal(parseLaunchChoice('id1'), '');
+  assert.equal(parseLaunchChoice('ID1'), '');
+  assert.deepEqual(buildEngineArguments(BASE, 'id1'), BASE);
+  assert.equal(launchChoiceForGamedir('id1', { mods: detectModGamedirs(['id1/pak0.pak']) }), null);
+  // A folder that only starts like it is a mod like any other.
+  assert.deepEqual(detectModGamedirs(['id1x/progs.dat']), ['id1x']);
+  assert.deepEqual(buildEngineArguments(BASE, 'id1x'), [...BASE, '-game', 'id1x']);
+});

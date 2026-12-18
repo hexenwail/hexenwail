@@ -69,6 +69,8 @@ static int load_cursor, m_confirm_cursor;
 static int menu_mouse_buttons, menu_mouse_x, menu_mouse_y;
 static const char *m_confirm_text;
 static int m_confirm_hint_x0, m_confirm_hint_x1, m_confirm_hint_y = -1;
+static qboolean m_confirm_hint_inline;
+static int m_confirm_hint_xmid;
 static unsigned int menu_mouse_motions, m_prompt_motions;
 static double realtime, m_click_lockout, host_frametime;
 static float LinePos;
@@ -247,6 +249,10 @@ static int click_found (int vx, int vy)
 static void open (int px, int py, const char *question)
 {
     found (px, py);
+    /* as if pure Quake's quit prompt, whose answers share one row, drew
+     * last: these prompts stack theirs and must say so as they draw */
+    m_confirm_hint_inline = true;
+    m_confirm_hint_xmid = 160;
     m_state = m_load;
     if (kind == DELETE)
     {
@@ -540,6 +546,27 @@ int main (void)
                 assert (answer (k) == want);
             }
         }
+
+    /* Pure Quake's quit prompt (#1227): "Yes   No" on one row, yes left of
+     * the mid-gap, no right of it, nothing off the row or past its ends. */
+    {
+        int x, y;
+        m_confirm_hint_inline = true;
+        m_confirm_hint_x0 = 112;
+        m_confirm_hint_xmid = 156;
+        m_confirm_hint_x1 = 200;
+        m_confirm_hint_y = 112;
+        SWEEP (x, y)
+        {
+            int want = 0;
+            if (y >= 112 && y < 120 && x >= 112 && x < 200)
+                want = x < 156 ? 'y' : 'n';
+            assert (M_Confirm_HitKey (x, y) == want);
+        }
+        m_confirm_hint_y = -1;
+        SWEEP (x, y)
+            assert (M_Confirm_HitKey (x, y) == 0);
+    }
 
     puts ("PASS: a click answers a prompt only on its answer rows as drawn, only "
           "once aimed, and not twice; touch, y/Y/Enter confirm and n/N/Escape cancel");

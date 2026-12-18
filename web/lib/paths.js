@@ -52,6 +52,19 @@ export function sanitizeGamedirName(rawName) {
   return name && !KNOWN_GAME_ROOTS.includes(name) ? name : null;
 }
 
+/*
+ * Quake's own data folder (#1227).  "Import mod folder" stores it as id1/,
+ * which is where the engine's Mods > Quake looks for Quake (<basedir>/id1),
+ * but it is not a mod: mounted with -game, its gfx.wad replaces Hexen II's
+ * and the engine cannot start.  So it is imported, never offered or
+ * launched as one.
+ */
+export const QUAKE_DATA_DIR = 'id1';
+
+export function isQuakeDataDir(value) {
+  return typeof value === 'string' && value.toLowerCase() === QUAKE_DATA_DIR;
+}
+
 export function isGamedirName(value) {
   return typeof value === 'string' && sanitizeGamedirName(value) === value;
 }

@@ -3,6 +3,7 @@ import { settleSoundFonts } from './lib/soundfont.js';
 import { demoLeftoverCandidates, downloadHexen2Demo, isDemoDecompressionSupported, sha256Hex } from './lib/demo-fetch.js';
 import {
   getBaseAssetStatus, mapImportedPath, normalizeGamedirName, planCanonicalRenames, sanitizeGamedirName,
+  isQuakeDataDir,
 } from './lib/paths.js';
 import {
   buildEngineArguments, detectModGamedirs, hasMissionPack, launchChoiceForGamedir, mapModImportPath, MISSION_PACK, modImportRoot,
@@ -946,12 +947,17 @@ async function installMod(gamedir, source, entries, kind) {
         ui.progressText.textContent = `Installing ${gamedir}: ${storedCount}/${accepted.length} files`;
       }
     });
-    state.preferences.mod = gamedir;
-    savePreferences();
     if (ui.progressText) {
       ui.progressText.textContent = `Installed ${accepted.length} files into ${gamedir}/ (${formatBytes(storedBytes)})`;
     }
     logToConsole('[mod]', `imported ${accepted.length} file(s) into ${gamedir}/`);
+    // Quake's data, not a mod: the engine's Mods > Quake reads it (#1227).
+    if (isQuakeDataDir(gamedir)) {
+      setModMessage('Imported Quake\'s id1. In the game, open Mods > Quake to play the Quake modes.', 'success');
+      return;
+    }
+    state.preferences.mod = gamedir;
+    savePreferences();
     setModMessage(modsAreLaunchable()
       ? `Imported “${gamedir}” and selected it. Start the game to play with -game ${gamedir}.`
       : `Imported “${gamedir}”. It stays selected but cannot launch until the full game's data1/pak1.pak is imported.`, 'success');
