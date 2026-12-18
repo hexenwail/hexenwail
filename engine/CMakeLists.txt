@@ -1162,6 +1162,9 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_effect_hw)
 # SV_ExecuteUserCommand, SV_ExecuteClientMessage and SV_UserInit.  hwsv only;
 # engine/rust/sv_ucmd_hw_target.c carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ucmd_hw)
+# HexenWorld's operator console commands, sv_ccmds.c (#1171).  hwsv only;
+# engine/rust/sv_ccmds_hw_target.c carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ccmds_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1831,7 +1834,10 @@ else()
         # the server proper
         # sv_effect.c is engine/rust/src/sv_effect_hw.rs (#1153)
         ${RUST_ENGINE_RS_DIR}/sv_effect_hw_target.c
+        # only the cheats flag and the flood protection settings: the
+        # operator commands are engine/rust/src/sv_ccmds_hw.rs (#1171)
         ${HW_TOP}/server/sv_ccmds.c
+        ${RUST_ENGINE_RS_DIR}/sv_ccmds_hw_target.c
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         # only the server's globals: the functions are
         # engine/rust/src/sv_spawn_hw.rs (#1136)

@@ -63,6 +63,11 @@ sv_user_hw = ["pmove"]
 # engine/rust/sv_ucmd_hw_target.c.  A clc_move still runs sv_user_hw's
 # SV_ReplayCommands, through extern "C" like every other callee.
 sv_ucmd_hw = ["msg_io", "sizebuf"]
+# #1171: HexenWorld's sv_ccmds.c, the operator console commands (setmaster to
+# floodprotmsg) and SV_InitOperatorCommands.  hwsv only; reads
+# engine/rust/sv_ccmds_hw_target.c.  Every callee is an extern "C" call
+# resolved by the engine link.
+sv_ccmds_hw = []
 pmove = ["pmovetst", "msg_io"]
 pmovetst = ["world_trace", "mathlib"]
 net_loop_h2 = []

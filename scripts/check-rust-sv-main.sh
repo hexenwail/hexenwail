@@ -511,6 +511,36 @@ for sym in "${hwucmd_private[@]}"; do
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ucmd_hw.rs" >&2; exit 1; }
 done
 echo "  hwsv: the client commands and message execution are sv_ucmd_hw.rs's alone"
+# #1171: the operator commands are hwsv's archive's (sv_ccmds_hw.rs), and the
+# HexenWorld sv_ccmds.c object, which keeps the cheats flag and the flood
+# protection settings, defines none of them.  The commands were static
+# there and are private to the Rust, so the binary has no symbol of those
+# names either, in their C or their Rust spelling.
+hwccmds_symbols=(SV_InitOperatorCommands)
+hwccmds_private=(SV_SetMaster_f SV_Quit_f SV_Logfile_f SV_Fraglogfile_f SV_SetPlayer SV_God_f
+	SV_Noclip_f SV_Give_f SV_Map_f SV_Kick_f SV_Smite_f SV_Status_f SV_ConSay_f SV_Heartbeat_f
+	SV_Serverinfo_f SV_Localinfo_f SV_User_f SV_Gamedir SV_Gamedir_f SV_Floodprot_f
+	SV_Floodprotmsg_f setmaster_f quit_f logfile_f fraglogfile_f set_player god_f noclip_f
+	give_f map_f kick_f smite_f status_f consay_f heartbeat_f serverinfo_f localinfo_f user_f
+	sv_gamedir gamedir_f floodprot_f floodprotmsg_f)
+for sym in "${hwccmds_symbols[@]}"; do
+	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
+	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
+done
+objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_ccmds.c.o' -o -name 'sv_ccmds.c.obj' \) | sort)
+[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_ccmds.c object in the build" >&2; exit 1; }
+while IFS= read -r obj; do
+	osyms=$(nm "$obj")
+	for sym in "${hwccmds_symbols[@]}" "${hwccmds_private[@]}"; do
+		n=$(grep -cE " [Tt] $sym\$" <<<"$osyms" || true)
+		[ "$n" -eq 0 ] || { echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2; exit 1; }
+	done
+done <<<"$objects"
+for sym in "${hwccmds_private[@]}"; do
+	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ccmds_hw.rs" >&2; exit 1; }
+done
+echo "  hwsv: the operator commands are sv_ccmds_hw.rs's alone"
 # Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
 # none of them now.  The pattern anchors on the object's own source directory
 # (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's
