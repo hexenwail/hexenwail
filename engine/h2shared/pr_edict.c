@@ -3371,7 +3371,7 @@ void SV_EntTrace (void)
 		if (strstr (sv_enttrace.string, "..") ||
 		    q_snprintf (path, sizeof(path), "%s/%s", host_parms->userdir,
 				sv_enttrace.string) >= (int)sizeof(path) ||
-		    !(enttrace_fp = fopen (path, "w")))
+		    !(enttrace_fp = Sys_fopen (path, "w")))
 		{
 			Con_Printf ("sv_enttrace: cannot write %s\n", sv_enttrace.string);
 			Cvar_Set ("sv_enttrace", "");
