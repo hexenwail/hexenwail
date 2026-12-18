@@ -18,7 +18,7 @@ static struct {
 
 /* Looking straight up, the centre and its right neighbour sample (0,0)
  * and (1,0). Only the diagonal has clouds; the other pixel sees the back. */
-static void Check (double time, float back, float front, int b, int f)
+static void CheckPixel (double time, float back, float front, int b, byte center)
 {
 	espan_t span = {.u = 1, .v = 1, .count = 2};
 	realtime = time;
@@ -26,8 +26,19 @@ static void Check (double time, float back, float front, int b, int f)
 	r_skyspeed_front.value = front;
 	R_SetSkyFrame ();
 	D_DrawSkyScans8 (&span);
-	assert (pixels[1][1] == sky.texels[f][f]);
+	assert (pixels[1][1] == center);
 	assert (pixels[1][2] == sky.texels[b][128 + ((b + 1) & 127)]);
+}
+
+static void Check (double time, float back, float front, int b, int f)
+{
+	CheckPixel (time, back, front, b, sky.texels[f][f]);
+}
+
+static void CheckOpacity (float alpha, byte center)
+{
+	r_skyalpha.value = alpha;
+	CheckPixel (0, 0, 0, 0, center);
 }
 
 static void CheckFlat (byte color)
@@ -52,6 +63,7 @@ static void CheckFlat (byte color)
 int main (void)
 {
 	int i;
+	r_skyalpha.value = 1;
 	sky.texture.width = 256;
 	sky.texture.height = 128;
 	sky.texture.offsets[0] = sizeof(texture_t);
@@ -77,11 +89,18 @@ int main (void)
 	 * seam padding, which must not count towards the average. */
 	memset (sky.texels, 0, sizeof(sky.texels));
 	sky.texels[0][0] = 7;
+	sky.texels[0][128] = 9;
 	sky.texels[0][129] = 55;
-	sky.texels[1][5] = sky.texels[2][6] = 9;
+	sky.texels[1][1] = sky.texels[2][2] = 9;
+	sky.texels[1][129] = 7;
+	sky.texels[1][130] = 56;
+	sky.texels[127][255] = 9;
+	sky.texels[127][128] = 57;
 	memset (palette, 255, sizeof(palette));
 	memcpy (palette[7], (byte[]){240, 60, 0}, 3);
 	memcpy (palette[9], (byte[]){0, 90, 180}, 3);
+	memcpy (palette[111], (byte[]){120, 74, 90}, 3);
+	memcpy (palette[255], (byte[]){120, 75, 90}, 3);
 	memcpy (palette[186], (byte[]){80, 81, 120}, 3);
 	memcpy (palette[187], (byte[]){160, 70, 60}, 3);
 	memset (palette[5], 0, 3);
@@ -89,6 +108,32 @@ int main (void)
 	Check (6, 0, 0, 0, 0);
 	CheckFlat (186);
 	Check (7, 0, 0, 0, 0);
+
+	/* Change only opacity. At 50% the exact RGB match is the reserved
+	 * transparency index; use the nearest drawable colour instead. */
+	CheckOpacity (0.67f, 187);
+	CheckOpacity (0.5f, 111);
+	CheckOpacity (0, 9);
+	CheckFlat (186);
+	CheckOpacity (-1, 9);
+	CheckOpacity (0.5f, 111);
+	CheckOpacity (1, 7);
+	CheckOpacity (2, 7);
+
+	/* Both layers move, then the front freezes as the back wraps. */
+	CheckOpacity (0.67f, 187);
+	CheckPixel (1, 1, 2, 1, 186);
+	CheckPixel (1, -1, 0, 127, 187);
+	r_skyalpha.value = 0;
+	CheckPixel (1, 1, 2, 1, 7);
+	CheckPixel (1, -1, 0, 127, 9);
+
+	/* Same indices, alpha and phases, but a new map's palette. */
+	CheckOpacity (0.5f, 111);
+	memcpy (palette[112], palette[111], 3);
+	memset (palette[111], 255, 3);
+	R_InitSky (&sky.texture);
+	CheckOpacity (0.5f, 112);
 
 	memset (sky.texels, 0, sizeof(sky.texels));
 	sky.texels[0][128] = 7;

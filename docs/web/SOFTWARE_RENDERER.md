@@ -127,6 +127,11 @@ ignore the map's visibility data. This can slow down rendering. Set
 `r_novis 0` to restore normal visibility without moving the camera.
 The setting is not saved.
 
+`r_skyalpha` controls the front layer of a scrolling sky. Set it to `0`
+to see only the background or `1` for solid clouds with gaps between
+them. The default is `0.67`. This saved setting has no effect while
+`r_fastsky 1` draws a flat colour.
+
 If a wall next to the sky is missing on an older map, try `r_oldskyleaf 1`.
 This draws faces visible only from inside the sky volume. The default (`0`)
 skips those faces, not the sky itself. The setting is not saved.

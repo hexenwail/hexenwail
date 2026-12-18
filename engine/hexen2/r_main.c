@@ -307,6 +307,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_fx_alpha);
 	Cvar_RegisterVariable (&gl_spritealpha);
 	Cvar_RegisterVariable (&r_fastsky);
+	Cvar_RegisterVariable (&r_skyalpha);
 	Cvar_RegisterVariable (&r_skyspeed_back);
 	Cvar_RegisterVariable (&r_skyspeed_front);
 #endif
