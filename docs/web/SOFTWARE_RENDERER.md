@@ -529,3 +529,8 @@ translucent panels.
 
 The remaining hidden Graphics rows are for UI scaling, coloured lightmaps,
 model overbright and glow, none of which the classic rasterizer supports.
+
+**Game** hides **Anim Smoothing** and **Smooth Weapon**. Software shows
+the original animation frames without interpolating between them. Both
+web renderers hide **HW Shots From** because the browser client does not
+include HexenWorld.

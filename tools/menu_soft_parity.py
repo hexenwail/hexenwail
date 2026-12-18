@@ -46,15 +46,16 @@ from test_soft_cvar_defaults import BUILDS, active_text, cmake_files, renderer_f
 ENGINE = Path(__file__).resolve().parents[1] / 'engine'
 MENU = ENGINE / 'hexen2/menu.c'
 
-# The one exception: a cvar whose effect IS the menu's own drawing, so menu.c
-# is its renderer in every build.  Each names the menu.c function that must
+# Some settings control the menu itself, so menu.c is their consumer in
+# every build. Each names the menu.c function that must
 # read it -- not the row's draw or AdjustSliders code, which would make the
 # exception trivially true.  scr_menubg: the dim panel behind menu text,
 # drawn by M_TextBg_Begin through Draw_FillAlpha, which the software build
 # has (draw_soft_web.c).  scr_menubgstyle: which backdrop M_Draw draws, read
 # through M_MenuBgStyle; Raven's styles go through draw.c's Draw_FadeScreen,
 # the rest through that same Draw_FillAlpha.
-MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle'}
+MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle',
+              'ui_live_preview': 'M_Draw', 'ui_mouse_sound': 'M_MouseSound'}
 
 errors = []
 
@@ -80,6 +81,14 @@ def software_translation_units():
             fail('engine/CMakeLists.txt: no set(%s ...) found' % name)
             continue
         tus.update(cmake_files(ENGINE, re.sub(r'#.*', '', block.group(1))))
+    # Mouse settings are consumed by the browser's shared SDL input backend,
+    # not the video backend selected by renderer_files.
+    platform = re.search(r'if\(WEB_RENDERER STREQUAL "software"\).*?endif\(\)'
+                         r'\s*list\(APPEND PLATFORM_SOURCES\s+([^)]*)\)', cmake, re.S)
+    if not platform:
+        fail('engine/CMakeLists.txt: no web platform sources found')
+    else:
+        tus.update(cmake_files(ENGINE, platform.group(1)))
     # Drawing the current settings in menu.c is not evidence of their use.
     return tus - {MENU}
 
@@ -154,12 +163,10 @@ def find_function(text, pattern):
 
 
 def websoft_arm(body):
-    """The `#if defined(WEBSOFT)` region of a function body, or None."""
-    m = re.search(r'#if\s+defined\(WEBSOFT\)', body)
-    if not m:
-        return None
-    end = re.compile(r'^\s*#(else|endif|elif)\b', re.M).search(body, m.end())
-    return body[m.end():end.start() if end else len(body)]
+    """Rows hidden specifically for software or for all non-HexenWorld clients."""
+    arms = re.findall(r'^\s*#if\s+(?:defined\(WEBSOFT\)|!defined\(H2W_INTEGRATED\))'
+                      r'(.*?)(?=^\s*#(?:else|endif|elif)\b)', body, re.M | re.S)
+    return '\n'.join(arms) if arms else None
 
 
 def check_labels(text, prefix, members):
@@ -219,6 +226,10 @@ def row_cvars(text, group, prefix, video_writes):
     for i, case in enumerate(cases):
         end = cases[i + 1].start() if i + 1 < len(cases) else len(body)
         block = body[case.end():end]
+        for fn in re.findall(r'\b(M_%s_Rotate\w+)\s*\(' % group, block):
+            helper, _ = find_function(text, r'static\s+void\s+%s\s*\([^)]*\)' % fn)
+            if helper:
+                block += helper
         names = set(re.findall(r'Cvar_Set\w*\s*\(\s*"([^"]+)"', block))
         for fn in re.findall(r'\b(VID_MenuAdjust\w+)\s*\(', block):
             names.update(video_writes.get(fn, ()))
@@ -271,7 +282,7 @@ def menu_draws(cvar, text):
     fn = MENU_DRAWN.get(cvar)
     if not fn:
         return False
-    body, _ = find_function(text, r'static\s+\w+\s+%s\s*\([^)]*\)' % fn)
+    body, _ = find_function(text, r'(?:static\s+)?\w+\s+%s\s*\([^)]*\)' % fn)
     if body is None:
         fail('menu.c: MENU_DRAWN names %s for %s, but no such function is '
              'defined' % (fn, cvar))
