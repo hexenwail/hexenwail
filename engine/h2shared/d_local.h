@@ -202,7 +202,9 @@ extern int	d_zrowbytes, d_zwidth;
 
 extern int	d_scantable[MAXHEIGHT];
 
+#if id386 || id68k
 extern int	d_vrectx, d_vrecty, d_vrectright_particle, d_vrectbottom_particle;
+#endif
 
 extern int	d_y_aspect_shift, d_y_aspect_rshift, d_pix_min, d_pix_max, d_pix_shift;
 

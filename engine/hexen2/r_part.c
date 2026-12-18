@@ -275,7 +275,7 @@ which the collision tests kill even while paused.
 
   top left      128 pt_static, palette colours 0-254 in steps of 2
   top right     128 pt_static, the translucent table, 256-510 in steps of 2
-  bottom left   8 snowflakes, the four atlas sizes (count 10, 30, 40, 69)
+  bottom left   8 snowflakes, four sizes in each renderer
   bottom right  16 raindrops, their streaks fanned across the view
   centre        16 overlapping, opaque and translucent by turns
 ===============
@@ -287,7 +287,13 @@ which the collision tests kill even while paused.
 
 static void R_TestParticles_f (void)
 {
+#ifdef GLQUAKE
 	static const byte	snow_count[4] = { 10, 30, 40, 69 };
+#else
+	/* Software counts samples (centre and up to four neighbours), not
+	 * atlas sizes. */
+	static const byte	snow_count[4] = { 1, 2, 3, 5 };
+#endif
 	vec3_t		fwd, right, up, centre;
 	float		dist = 128.0f, r, u;
 	particle_t	*p;
