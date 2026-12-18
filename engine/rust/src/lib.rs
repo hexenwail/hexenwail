@@ -188,6 +188,9 @@ pub mod sv_input_h2;
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
 pub mod sv_send_hw;
+// #1136: HexenWorld's sv_init.c map spawn (hwsv only).
+#[cfg(feature = "sv_spawn_hw")]
+pub mod sv_spawn_hw;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 

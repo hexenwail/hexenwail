@@ -133,6 +133,7 @@ derived_map() {
 	engine/rust/src/sv_input_h2.rs        engine/rust/sv_input_h2/tests/original.c
 	engine/rust/src/sv_multicast_hw.rs    engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_send_hw.rs         engine/rust/sv_send_hw/tests/original.c
+	engine/rust/src/sv_spawn_hw.rs        engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_user_hw.rs         engine/rust/sv_user_hw/tests/sv_user_replay.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c

@@ -40,6 +40,11 @@ sv_user_h2 = ["mathlib"]
 sv_input_h2 = ["msg_io", "sizebuf"]
 sv_multicast_hw = ["msg_io", "sizebuf"]
 sv_send_hw = ["msg_io", "sizebuf"]
+# #1136: HexenWorld's sv_init.c, SV_ModelIndex, SV_FlushSignon,
+# SV_CreateBaseline, SV_GetLevelname, SV_SaveSpawnparms, SV_CalcPHS and
+# SV_SpawnServer.  hwsv only; reads engine/rust/sv_spawn_hw_target.c.  Its
+# callees are extern "C" calls resolved by the engine link.
+sv_spawn_hw = ["msg_io", "sizebuf"]
 sv_user_hw = ["pmove"]
 pmove = ["pmovetst", "msg_io"]
 pmovetst = ["world_trace", "mathlib"]
