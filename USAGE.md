@@ -74,7 +74,9 @@ Quake 1.06 shareware PAK.
 Weapon and ammunition pickups give class weapons and mana. Silver and gold
 keys appear in the puzzle inventory as the Castle Key and Treasury Key,
 respectively. Opening the matching door consumes the key. Secret areas
-count and announce themselves as they do in Quake. Load crossover
+count and announce themselves as they do in Quake. Teleporters behave
+as in Quake: one that a trigger switches on stays off until then, so
+monsters waiting behind it stay put. Load crossover
 saves with the same gamecode, Quake PAK and `-quakecross` option. This is
 a combat preview, not full campaign support.
 

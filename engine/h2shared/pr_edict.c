@@ -3014,6 +3014,18 @@ static dfunction_t *ED_CrossSecret (edict_t *ent)
 	return multiple;
 }
 
+/* The appended Quake definition, where both images have one. */
+static dfunction_t *ED_FindCrossFunction (const char *name)
+{
+	int i;
+
+	for (i = pr_cross_first; i < progs->numfunctions; i++)
+		if (!strcmp (PR_GetString (pr_functions[i].s_name), name))
+			return &pr_functions[i];
+	Host_Error ("-quakecross needs Quake function %s", name);
+	return NULL;
+}
+
 /* Only the maps-only PAK mounted by -quakemaps has path_id zero. */
 static void ED_TranslateQuakeSpawn (edict_t *ent)
 {
@@ -3323,6 +3335,12 @@ void ED_LoadFromFile (const char *data)
 		if (progs == pr_cross_image && !func &&
 		    !strcmp (PR_GetString(ent->v.classname), "trigger_secret"))
 			func = ED_CrossSecret (ent);
+		/* H2's teleporter ignores Quake's rule that a targeted one works
+		 * only for 0.2 seconds after it fires, which keeps monsters in
+		 * their closets until a trigger releases them. */
+		if (progs == pr_cross_image &&
+		    !strcmp (PR_GetString(ent->v.classname), "trigger_teleport"))
+			func = ED_FindCrossFunction ("trigger_teleport");
 #endif
 
 		if (!func)
@@ -3344,7 +3362,8 @@ void ED_LoadFromFile (const char *data)
 #ifndef H2W
 		if (progs == pr_cross_image && ent == sv.edicts)
 			PR_CrossPrecache ();
-		if (progs == pr_cross_image && func - pr_functions >= pr_cross_first && !ent->free)
+		if (progs == pr_cross_image && func - pr_functions >= pr_cross_first && !ent->free &&
+		    !strncmp (PR_GetString(ent->v.classname), "monster_", 8))
 		{
 			eval_t *kind = GetEdictFieldValue (ent, "thingtype");
 			eval_t *rank = GetEdictFieldValue (ent, "monsterclass");

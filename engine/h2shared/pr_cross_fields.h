@@ -32,13 +32,16 @@ static void PR_CrossFields (pr_vmstate_t *q)
 		{ "deathtype", ev_string },
 		{ "killtarget", ev_string },
 		{ "delay", ev_float },
-		{ "wait", ev_float }
+		{ "wait", ev_float },
+		/* Quake's teleporter faces arrivals along the destination's
+		 * mangle, which H2's info_teleport_destination sets. */
+		{ "mangle", ev_vector }
 	};
 	const int fixed = (int)((sizeof(entvars_t) + 3) / 4);
 	const int limit = (INT_MAX / MAX_EDICTS - (int)sizeof(edict_t)) / 4;
 	const int words = q->progs->entityfields;
 	int next = progs->entityfields;
-	int i, j, mark, *remap;
+	int i, j, k, mark, *remap;
 
 	if (words < fixed || words > limit || next < fixed || next > limit)
 		Host_Error ("Invalid crossover field counts (%d, %d)", next, words);
@@ -69,9 +72,12 @@ static void PR_CrossFields (pr_vmstate_t *q)
 			h = ED_FindField (name);
 			if (!h || h->type != d->type)
 				break;
-			if (remap[d->ofs] != -1 && remap[d->ofs] != h->ofs)
-				Host_Error ("Overlapping crossover field %s", name);
-			remap[d->ofs] = h->ofs;
+			for (k = 0; k < type_size[d->type]; k++)
+			{
+				if (remap[d->ofs + k] != -1 && remap[d->ofs + k] != h->ofs + k)
+					Host_Error ("Overlapping crossover field %s", name);
+				remap[d->ofs + k] = h->ofs + k;
+			}
 			break;
 		}
 	}

@@ -2664,6 +2664,12 @@ void PR_CrossPrecache (void)
 	PR_PrecacheModel ("progs/s_explod.spr");
 	/* launch_spike sets this before Wiz_FastFire selects w_spike. */
 	PR_PrecacheModel ("progs/spike.mdl");
+	/* play_teleport picks one at random for Quake's teleporters. */
+	PR_PrecacheSound ("misc/r_tele1.wav");
+	PR_PrecacheSound ("misc/r_tele2.wav");
+	PR_PrecacheSound ("misc/r_tele3.wav");
+	PR_PrecacheSound ("misc/r_tele4.wav");
+	PR_PrecacheSound ("misc/r_tele5.wav");
 }
 #endif
 
