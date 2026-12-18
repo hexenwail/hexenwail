@@ -388,6 +388,28 @@ static void CheckLightHistory (void)
 	r_lerp_model_light.integer = 1;
 	host_framecount++;
 	CheckPrepared (0, 0, MLS_NONE, 60, 61);
+
+	/* With all normals facing away, ambient 31 is exactly the start of
+	 * palette row 56. A fading flash must not leave it on row 55. */
+	mesh.vertices[0].lightnormalindex = 143;
+	sample = 31;
+	host_framecount += 2;
+	CheckPrepared (0, 0, MLS_NONE, 56, 56);
+	r_dynamic.integer = 1;
+	cl_dlights[0].radius = 256;
+	host_framecount++;
+	SetupDraw (0, 0, MLS_NONE);
+	R_PrepareAlias ();
+	assert (pixels[4][72] < TRANSLATED + 56);
+	r_dynamic.integer = 0;
+	for (int i = 0; i < 16; i++)
+	{
+		host_framecount++;
+		SetupDraw (0, 0, MLS_NONE);
+		R_PrepareAlias ();
+	}
+	assert (pixels[4][72] == TRANSLATED + 56);
+	mesh.vertices[0].lightnormalindex = 52;
 	r_lerp_model_light.integer = 0;
 	mesh.vertices[0].v[1] = 0;
 }

@@ -927,7 +927,9 @@ static void R_AliasSetupLighting (const alight_t *plighting, int pimp_flags)
 	if (light[0] < LIGHT_MIN)
 		light[0] = LIGHT_MIN;
 
-	r_ambientlight = (255 - light[0]) * VID_GRADES;
+	/* Round at the rasterizer's precision. Truncating a fading light
+	 * just short of its target can select the adjacent palette row. */
+	r_ambientlight = (int)((255 - light[0]) * VID_GRADES + 0.5f);
 
 	if (r_ambientlight < LIGHT_MIN)
 		r_ambientlight = LIGHT_MIN;
@@ -939,7 +941,7 @@ static void R_AliasSetupLighting (const alight_t *plighting, int pimp_flags)
 		return;
 	}
 
-	r_shadelight = light[1] * VID_GRADES;
+	r_shadelight = (int)(light[1] * VID_GRADES + 0.5f);
 
 // rotate the lighting vector into the model's frame of reference
 	r_plightvec[0] = DotProduct (plighting->plightvec, alias_forward);
