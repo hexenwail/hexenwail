@@ -54,6 +54,13 @@
 //
 // C SEMANTICS KEPT
 //
+//   * CE_BONESHARD/CE_BONESHRAPNEL: SV_ParseEffect copies PARM2, the
+//     velocity, into avelocity, on purpose.  The gamecode passes an
+//     avelocity as PARM4, but h2 and portals boner.hc never set it for a
+//     shard, and the client never applies the effect's angles.  Stock
+//     Hexen II therefore spins the bones by their velocity, and that
+//     tumble is the vanilla look.  #1170 took PARM4 (#1158 item 1), and
+//     every shard was drawn frozen, pointing east; #1201 put PARM2 back.
 //   * A slot is free when its type is 0, or when its expire_time is set
 //     (non-zero, which a NaN is) and not after sv.time.
 //   * Only sv.reliable_datagram is range-tested (sv_ce_scale > 0): the
@@ -70,8 +77,6 @@
 //
 // FIXED, IN THE FROZEN C TOO (#1158)
 //
-//   * CE_BONESHARD/CE_BONESHRAPNEL: SV_ParseEffect copied PARM2 (the
-//     velocity) into avelocity; the gamecode passes avelocity as PARM4.
 //   * SV_ParseEffect wrote the type into the slot before it checked it, so
 //     an unknown type left that slot live with the bad type when PR_RunError
 //     ended the frame (a later SV_UpdateEffects or SV_SaveEffects then
@@ -721,8 +726,9 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
             copy_parm_vec(1, e, f.missile_origin);
             copy_parm_vec(2, e, f.missile_velocity);
             copy_parm_vec(3, e, f.missile_angle);
-            // #1158: PARM4, as the gamecode passes it (see the header)
-            copy_parm_vec(4, e, f.missile_avelocity);
+            // PARM2, the velocity, on purpose: the stock tumble (#1201,
+            // see the header)
+            copy_parm_vec(2, e, f.missile_avelocity);
             *expire = (*f.time + 10.0) as c_float;
         }
         CE_CHUNK => {

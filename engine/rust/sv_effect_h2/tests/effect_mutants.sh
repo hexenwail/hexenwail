@@ -42,7 +42,7 @@ mutants=(
 	'KILL|snow flags as a short|s/MSG_WriteByte\(sb, \*int_at\(e, f\.rain_flags\)\)/MSG_WriteShort(sb, *int_at(e, f.rain_flags))/'
 	'KILL|a slot expiring now is not free|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
 	'KILL|NaN to int is not INT_MIN|s/if f\.is_nan\(\) \|\| f >= 2147483648\.0/if f >= 2147483648.0/'
-	'KILL|bone avelocity from PARM2 again (#1158)|s/copy_parm_vec\(4, e, f\.missile_avelocity\)/copy_parm_vec(2, e, f.missile_avelocity)/'
+	'KILL|bone avelocity from PARM4 again (#1201)|s/copy_parm_vec\(2, e, f\.missile_avelocity\)/copy_parm_vec(4, e, f.missile_avelocity)/'
 	'KILL|bones expire after 1|s/\*expire = \(\*f\.time \+ 10\.0\) as c_float;/*expire = (*f.time + 1.0) as c_float;/'
 	'KILL|loaded chunk type masked to 7 bits|s/\*e\.add\(f\.chunk_type\) = \(u & 0xff\) as u8;/*e.add(f.chunk_type) = (u \& 0x7f) as u8;/'
 	'KILL|smoke saved 1.12 style at protocol 18|s/if \*f\.protocol > f\.raven_111 \|\| float_set/if *f.protocol >= f.raven_111 || float_set/'

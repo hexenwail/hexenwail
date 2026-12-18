@@ -227,7 +227,8 @@ static int roundtrip_lost (void)
 static float return_before;		/* OFS_RETURN before the starteffect */
 
 /* The #1158 invariants, on this side's own state as it ends:
- *   1  starteffect of CE_BONESHARD/CE_BONESHRAPNEL: avelocity is PARM4
+ *   1  starteffect of CE_BONESHARD/CE_BONESHRAPNEL: avelocity is PARM2, the
+ *      velocity, as stock spins the bones (#1201; PARM4 drew them frozen)
  *   2  a bad starteffect type (PR_RunError) left its slot unclaimed and
  *      OFS_RETURN as it was
  *   4  every SV_LoadEffects error closed the file
@@ -247,7 +248,7 @@ static unsigned check_1158 (int fatal)
 		if (!fatal && r >= 0 && r < MAX_EFFECTS) {
 			const struct EffectT *e = &sv.Effects[(int) r];
 			if ((e->type == CE_BONESHARD || e->type == CE_BONESHRAPNEL) &&
-			    memcmp (e->ef.Missile.avelocity, &globals[OFS_PARM4], sizeof (vec3_t)))
+			    memcmp (e->ef.Missile.avelocity, &globals[OFS_PARM2], sizeof (vec3_t)))
 				v |= 1;
 		}
 		if (fatal && strstr (obs->first_fatal, "SV_ParseEffect: bad type") && scan_slot < MAX_EFFECTS &&
@@ -963,7 +964,7 @@ static void compare (unsigned seed)
 		report ("C and Rust", &shared[C_SIDE], &shared[RUST_SIDE], seed);
 	if (shared[C_SIDE].violation || shared[RUST_SIDE].violation) {
 		fprintf (stderr, "FAIL: #1158 invariant broken in case %s seed %u (directed type %d, protocol %d): "
-			 "C %#x, Rust %#x (1 bone avelocity not PARM4, 2 bad starteffect type claimed its slot, "
+			 "C %#x, Rust %#x (1 bone avelocity not PARM2, 2 bad starteffect type claimed its slot, "
 			 "4 load error left the file open, 8 load ended wrongly, 16 load left the wrong slots, "
 			 "32 roundtrip lost a body's velocity or skin or a smoke's frame); "
 			 "C ended: %s\n", kind_name[fx.kind], seed, fx.directed_type, sv_protocol,

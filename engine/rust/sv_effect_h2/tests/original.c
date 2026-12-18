@@ -585,9 +585,13 @@ void SV_ParseEffect (sizebuf_t *sb)
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Missile.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.velocity);
 		VectorCopy(G_VECTOR(OFS_PARM3), sv.Effects[idx].ef.Missile.angle);
-		/* #1158: the gamecode passes avelocity as PARM4; PARM2 is the
-		 * velocity, which spun the bones by their speed. */
-		VectorCopy(G_VECTOR(OFS_PARM4), sv.Effects[idx].ef.Missile.avelocity);
+		/* PARM2, the velocity, on purpose (#1201): stock Hexen II spins
+		 * the bones by it, and that tumble is the vanilla look.  The
+		 * gamecode's own avelocity, PARM4, is never set for a shard
+		 * (h2 boner.hc), and the client never applies the angles, so
+		 * PARM4 drew every shard frozen pointing east (#1158 item 1,
+		 * reverted). */
+		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.avelocity);
 		sv.Effects[idx].expire_time = sv.time + 10;
 		break;
 
