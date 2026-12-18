@@ -181,6 +181,11 @@ part of its bounds is in range. Loading a map sets the distance back to
 your own chase-view model alone. Use `r_entdist 0` for unlimited range
 (the default). The setting is saved.
 
+Translucent models and sprites draw from farthest to nearest so you can
+see through overlapping effects. Set `r_alphasort 0` for the original
+entity order, or `1` to restore sorting. The setting is saved, but
+`map_checks 1` temporarily disables sorting.
+
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
   build (`gl_rmain.c`), and the client honours them. So does `r_dlight_occlusion`
