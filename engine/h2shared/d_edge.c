@@ -312,11 +312,12 @@ void D_DrawSurfaces (qboolean Translucent)
 				}
 				if (s->flags & SURF_DRAWSKY)
 				{
+#if id68k
 					if (!r_skymade)
 					{
 						R_MakeSky ();
 					}
-
+#endif
 					D_DrawSkyScans8 (s->spans);
 					D_DrawZSpans (s->spans);
 				}

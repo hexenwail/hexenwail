@@ -255,11 +255,16 @@ void R_GenTile (msurface_t *psurf, void *pdest);
 #define	SKYSIZE		(1 << SKYSHIFT)
 #define SKYMASK		(SKYSIZE - 1)
 
+#ifdef WEBSOFT
+extern fixed16_t	r_skyphase;
+extern byte		r_skyflatcolor;
+#else
 ASM_LINKAGE_BEGIN
 // amiga m68k asm references these :
 extern float	skyspeed, skyspeed2;
 extern float	skytime;
 ASM_LINKAGE_END
+#endif
 
 extern int	c_surf;
 extern vrect_t	scr_vrect;
