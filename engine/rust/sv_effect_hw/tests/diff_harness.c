@@ -654,7 +654,8 @@ static void save_text(void)
 		else if (chance(3)) put("%d %s ", type, (const char *[]){"1e", "-", "+e", "."}[below(4)]);
 		else if (chance(2)) put("%d %f ", type, (double)frand(0, 200));	/* no colon */
 		else put("%d %f: ", type, chance(10) ? (double)value() : (double)frand(0, 200));
-		const char *f = fields_of(type);
+		/* #1156: a body's line goes on with velocity and skin when set */
+		const char *f = type == CE_TELEPORTERBODY && chance(50) ? "fffffffF" : fields_of(type);
 		int drop = chance(4) ? below((int)strlen(f)) : -1;
 		for (int i = 0; f[i]; ++i) {
 			if (i == drop) {
@@ -1232,6 +1233,64 @@ static void directed(int side)
 	CALL(SV_LoadEffects, mem);
 	fclose(mem);
 	CHECK(!memcmp(before, sv.Effects, sizeof before));
+
+	/* #1156: a teleporter body's velocity and skin survive a save and a
+	 * load; a body without them is saved as the old line, origin only. */
+	directed_reset();
+	sv.Effects[2].type = CE_TELEPORTERBODY; sv.Effects[2].expire_time = 1;
+	VectorSet(sv.Effects[2].ef.Teleporter.origin, 5, 6, 7);
+	VectorSet(sv.Effects[2].ef.Teleporter.velocity[0], 1, 2, 3);
+	sv.Effects[2].ef.Teleporter.skinnum = 4;
+	sv.Effects[3].type = CE_TELEPORTERBODY;
+	VectorSet(sv.Effects[3].ef.Teleporter.origin, 8, 9, 10);
+	sv.Effects[4].type = CE_TELEPORTERBODY;
+	sv.Effects[4].ef.Teleporter.skinnum = -0.0f;	/* -0 is not set */
+	memset(saved, 0, sizeof saved);
+	mem = fmemopen(saved, sizeof saved, "w");
+	CALL(SV_SaveEffects, mem);
+	fclose(mem);
+	static const char bodies[] = "Effects: 3\n"
+		"Effect: 2 39 1.000000: 5.000000 6.000000 7.000000 1.000000 2.000000 3.000000 4.000000\n"
+		"Effect: 3 39 0.000000: 8.000000 9.000000 10.000000\n"
+		"Effect: 4 39 0.000000: 0.000000 0.000000 0.000000\n";
+	CHECK(!strcmp(saved, bodies));
+	sv.Effects[4].ef.Teleporter.skinnum = 0;
+	memcpy(before, sv.Effects, sizeof before);
+	mem = fmemopen(saved, strlen(saved), "r");
+	CALL(SV_LoadEffects, mem);
+	fclose(mem);
+	CHECK(!memcmp(before, sv.Effects, sizeof before));
+
+	/* A save before #1156, origin only, loads as it always did and the
+	 * effect after it too: CRLF, blanks before the line end, and EOF. */
+	static const char *const old_saves[] = {
+		"Effects: 2\r\nEffect: 2 39 1.0: 5 6 7\r\nEffect: 3 3 0.0: 1 2 3 4\r\n",
+		"Effects: 2\nEffect: 2 39 1.0: 5 6 7 \t\n\nEffect: 3 3 0.0: 1 2 3 4\n",
+		"Effects: 2\nEffect: 3 3 0.0: 1 2 3 4\nEffect: 2 39 1.0: 5 6 7",
+	};
+	for (size_t i = 0; i < sizeof old_saves / sizeof old_saves[0]; ++i) {
+		directed_reset();
+		sv.Effects[2].ef.Teleporter.skinnum = 9;	/* the load clears it */
+		mem = fmemopen((void *)old_saves[i], strlen(old_saves[i]), "r");
+		CALL(SV_LoadEffects, mem);
+		fclose(mem);
+		CHECK(sv.Effects[2].type == CE_TELEPORTERBODY && sv.Effects[2].expire_time == 1 &&
+		      sv.Effects[2].ef.Teleporter.origin[2] == 7 && sv.Effects[2].ef.Teleporter.skinnum == 0 &&
+		      sv.Effects[2].ef.Teleporter.velocity[0][0] == 0);
+		CHECK(sv.Effects[3].type == CE_QUAKE && sv.Effects[3].ef.Quake.radius == 4);
+	}
+
+	/* A line that goes on must bring all four: fatal, so in a child. */
+	static char short_tail[] = "Effects: 1\nEffect: 2 39 1.0: 5 6 7 1 2\n";
+	pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		CHECK(freopen("/dev/null", "w", stderr));	/* the expected SV_Error */
+		mem = fmemopen(short_tail, strlen(short_tail), "r");
+		CALL(SV_LoadEffects, mem);
+		leave(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 100 + L_ERROR);
 
 	logging = 1;
 }

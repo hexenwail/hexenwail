@@ -182,6 +182,48 @@ enum { LOAD_ANY, LOAD_MUST_SUCCEED, LOAD_MUST_FAIL };
 static int load_expect;
 static int (*load_check) (void);	/* on a load that returned: 0 when right */
 static int scan_slot;			/* the slot a starteffect scan finds */
+static struct EffectT before_save[MAX_EFFECTS];	/* the table a roundtrip saved */
+
+static int is_smoke (int type)
+{
+	switch (type) {
+	case CE_WHITE_SMOKE: case CE_GREEN_SMOKE: case CE_GREY_SMOKE: case CE_RED_SMOKE:
+	case CE_SLOW_WHITE_SMOKE: case CE_TELESMK1: case CE_TELESMK2: case CE_GHOST:
+	case CE_REDCLOUD: case CE_ACID_MUZZFL: case CE_FLAMESTREAM: case CE_FLAMEWALL:
+	case CE_FLAMEWALL2: case CE_ONFIRE:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* x as the save's "%f" writes it and the load's "%f" reads it back */
+static int survived (float loaded, float saved)
+{
+	char text[512];
+	float want;
+	snprintf (text, sizeof text, "%f", (double) saved);
+	want = strtof (text, NULL);
+	return isnan (want) ? isnan (loaded) : loaded == want;
+}
+
+static int roundtrip_lost (void)
+{
+	int idx, k;
+	for (idx = 0; idx < MAX_EFFECTS; idx++) {
+		const struct EffectT *b = &before_save[idx], *a = &sv.Effects[idx];
+		if (b->type == CE_TELEPORTERBODY) {
+			for (k = 0; k < 3; k++)
+				if (!survived (a->ef.Teleporter.velocity[0][k], b->ef.Teleporter.velocity[0][k]))
+					return 1;
+			if (!survived (a->ef.Teleporter.skinnum, b->ef.Teleporter.skinnum))
+				return 1;
+		}
+		if (is_smoke (b->type) && !survived (a->ef.Smoke.frame, b->ef.Smoke.frame))
+			return 1;
+	}
+	return 0;
+}
 static float return_before;		/* OFS_RETURN before the starteffect */
 
 /* The #1158 invariants, on this side's own state as it ends:
@@ -192,7 +234,10 @@ static float return_before;		/* OFS_RETURN before the starteffect */
  *   8  a load ended as its fixture says it must: a well-formed save loads
  *      (any random one built from the C's own SV_SaveEffects, and every
  *      save-then-load), a short or garbled one fails
- *  16  a load that returned left the slots load_check() expects */
+ *  16  a load that returned left the slots load_check() expects
+ *  32  a save-then-load lost a teleporter body's velocity or skin, or a
+ *      smoke's frame (items 2 and 3): each must come back as the save's
+ *      "%f" printed it */
 static unsigned check_1158 (int fatal)
 {
 	unsigned v = 0;
@@ -220,6 +265,8 @@ static unsigned check_1158 (int fatal)
 			v |= 8;
 		if (load_check && !fatal && load_check ())
 			v |= 16;
+		if (case_kind == ROUNDTRIP && !fatal && roundtrip_lost ())
+			v |= 32;
 	}
 	return v;
 }
@@ -462,6 +509,14 @@ static void fill_slot (int idx, int type, int expire_mode)
 		}
 		memcpy ((byte *) &e->ef + 4 * i, &w, 4);
 	}
+	/* #1158: a body's velocity and skin, and a smoke's frame, are saved
+	 * only when set, so cases need them unset too */
+	if (type == CE_TELEPORTERBODY && chance (40)) {
+		memset (e->ef.Teleporter.velocity[0], 0, sizeof (vec3_t));
+		e->ef.Teleporter.skinnum = 0;
+	}
+	if (is_smoke (type) && chance (40))
+		e->ef.Smoke.frame = 0;
 	switch (expire_mode) {
 	case 0: e->expire_time = 0; break;
 	case 1: e->expire_time = (float) sv.time - (float) between (0, 5); break;
@@ -761,6 +816,7 @@ static void run_side (enum side side)
 		int i;
 		case_file = tmpfile ();
 		CHECK (case_file);
+		memcpy (before_save, sv.Effects, sizeof before_save);
 		save (case_file);
 		logf_ ("saved %ld bytes\n", ftell (case_file));
 		rewind (case_file);
@@ -908,7 +964,8 @@ static void compare (unsigned seed)
 	if (shared[C_SIDE].violation || shared[RUST_SIDE].violation) {
 		fprintf (stderr, "FAIL: #1158 invariant broken in case %s seed %u (directed type %d, protocol %d): "
 			 "C %#x, Rust %#x (1 bone avelocity not PARM4, 2 bad starteffect type claimed its slot, "
-			 "4 load error left the file open, 8 load ended wrongly, 16 load left the wrong slots); "
+			 "4 load error left the file open, 8 load ended wrongly, 16 load left the wrong slots, "
+			 "32 roundtrip lost a body's velocity or skin or a smoke's frame); "
 			 "C ended: %s\n", kind_name[fx.kind], seed, fx.directed_type, sv_protocol,
 			 shared[C_SIDE].violation, shared[RUST_SIDE].violation,
 			 shared[C_SIDE].first_fatal[0] ? shared[C_SIDE].first_fatal : "returned");
@@ -1170,6 +1227,35 @@ static int legacy_gravity_well (void)
 	return expect_slot (9, &w);
 }
 
+/* #1158: a teleporter body in slot 3 then an earthquake in slot 4.  The
+ * old line, origin only, must load as it always did, the next effect
+ * after it intact, and the new line must bring velocity and skin. */
+static int body_then_quake (float vx, float vy, float vz, float skin)
+{
+	struct EffectT w;
+	memset (&w, 0, sizeof w);
+	w.type = CE_TELEPORTERBODY; w.expire_time = 1;
+	VectorSet (w.ef.Teleporter.origin, 1, 2, 3);
+	VectorSet (w.ef.Teleporter.velocity[0], vx, vy, vz);
+	w.ef.Teleporter.skinnum = skin;
+	if (expect_slot (3, &w))
+		return 1;
+	memset (&w, 0, sizeof w);
+	w.type = CE_QUAKE;
+	VectorSet (w.ef.Quake.origin, 1, 2, 3); w.ef.Quake.radius = 4;
+	return expect_slot (4, &w);
+}
+static int old_body (void)	{ return body_then_quake (0, 0, 0, 0); }
+static int new_body (void)	{ return body_then_quake (4, 5, 6, 7); }
+static int old_body_at_eof (void)
+{
+	struct EffectT w;
+	memset (&w, 0, sizeof w);
+	w.type = CE_TELEPORTERBODY; w.expire_time = 1;
+	VectorSet (w.ef.Teleporter.origin, 1, 2, 3);
+	return expect_slot (3, &w);
+}
+
 /* per fixture: L must load, F must fail, - either */
 static const struct { char expect; int (*check) (void); } load_fixture_expect[] = {
 	{'F'}, {'L'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'-'}, {'F'},
@@ -1177,6 +1263,8 @@ static const struct { char expect; int (*check) (void); } load_fixture_expect[] 
 	{'F'}, {'F'}, {'L'}, {'L'},
 	{'L', repeat_smoke}, {'L', repeat_snow}, {'L'}, {'L', legacy_gravity_well}, {'L'}, {'L'},
 	{'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'},
+	{'L', old_body}, {'L', old_body}, {'L', old_body}, {'L', new_body}, {'L', new_body},
+	{'F'}, {'F'}, {'L', old_body_at_eof}, {'L', old_body},
 };
 
 static const char *const load_fixtures[] = {
@@ -1223,6 +1311,18 @@ static const char *const load_fixtures[] = {
 	/* an expire time the scan gives up on partway ("1e"), good fields
 	 * after it: only the header's own count fails the effect */
 	"Effects: 1\nEffect: 3 3 1e 1 2 3 4\n",
+	/* #1158: teleporter bodies, saved by older builds and stock engines
+	 * (origin only; LF, CRLF, and a blank line after), then the new line
+	 * (LF, CRLF), then the new line cut short and garbled */
+	"Effects: 2\nEffect: 3 39 1.0: 1 2 3\nEffect: 4 3 0.0: 1 2 3 4\n",
+	"Effects: 2\r\nEffect: 3 39 1.0: 1 2 3\r\nEffect: 4 3 0.0: 1 2 3 4\r\n",
+	"Effects: 2\nEffect: 3 39 1.0: 1 2 3\n\n \nEffect: 4 3 0.0: 1 2 3 4\n",
+	"Effects: 2\nEffect: 3 39 1.0: 1 2 3 4 5 6 7\nEffect: 4 3 0.0: 1 2 3 4\n",
+	"Effects: 2\r\nEffect: 3 39 1.0: 1 2 3 4 5 6 7\r\nEffect: 4 3 0.0: 1 2 3 4\r\n",
+	"Effects: 1\nEffect: 3 39 1.0: 1 2 3 4 5\n",
+	"Effects: 2\nEffect: 3 39 1.0: 1 2 3 4 5 6 x\nEffect: 4 3 0.0: 1 2 3 4\n",
+	"Effects: 1\nEffect: 3 39 1.0: 1 2 3",	/* the old "%f\n" took EOF */
+	"Effects: 2\nEffect: 3 39 1.0: 1 2 3 \t\nEffect: 4 3 0.0: 1 2 3 4\n",	/* and blanks */
 };
 #define NLOADFIX	((int) (sizeof load_fixtures / sizeof load_fixtures[0]))
 

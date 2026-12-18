@@ -38,9 +38,8 @@
 //     Kept, as #61 asks.
 //   * An owner outside 0..num_edicts sends CE_DEATHBUBBLES nowhere at all.
 //   * CE_SCARABCHAIN sends owner + material as one short; the sum wraps.
-//   * SV_SaveEffects writes CE_TELEPORTERBODY's origin only, so a load loses
-//     its velocity and skin.  Neither function has a caller in hwsv
-//     ("saving and loading games not supported in hexenworld yet").
+//   * SV_SaveEffects and SV_LoadEffects have no caller in hwsv ("saving and
+//     loading games not supported in hexenworld yet").
 //   * SV_LoadEffects counts read failures in `err' across a slot's fields and
 //     fails after the slot, closing the file first, as every error path does.
 //
@@ -102,6 +101,11 @@
 //     hand one slot out three times, and every effect could be overwritten at
 //     once.  The next float up is past any finite sv.time, so a claimed slot
 //     stays claimed; only an infinite sv.time has no float past it.
+//   * SV_SaveEffects wrote CE_TELEPORTERBODY's origin only, so a load lost
+//     its velocity and skin.  When either is set, the line goes on past the
+//     origin with velocity[0] and the skin; the loader reads them when the
+//     line goes on and stops at the origin when it ends there, so a save
+//     without them is the old line byte for byte and every older one loads.
 //
 // DEPARTURE, UNDEFINED BEHAVIOUR ONLY
 //
@@ -201,7 +205,12 @@ extern "C" {
     fn fprintf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
     fn fscanf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut File) -> c_int;
+    fn fgetc(stream: *mut File) -> c_int;
+    fn ungetc(c: c_int, stream: *mut File) -> c_int;
 }
+
+/// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
+const EOF: c_int = -1;
 
 // effects.h; sv_effect_hw_target.c asserts each one.
 const CE_RAIN: c_int = 1;
@@ -817,6 +826,9 @@ enum Saved {
     Int(usize),
     FloatLine(usize),
     IntLine(usize),
+    /// CE_TELEPORTERBODY's origin[2], and velocity[0] and the skin after
+    /// it when set (#1156): see SV_SaveEffects and SV_LoadEffects.
+    BodyEnd(usize),
 }
 
 impl Saved {
@@ -826,6 +838,7 @@ impl Saved {
             Saved::Int(_) => c"%d ".as_ptr(),
             Saved::FloatLine(_) => c"%f\n".as_ptr(),
             Saved::IntLine(_) => c"%d\n".as_ptr(),
+            Saved::BodyEnd(_) => c"%f".as_ptr(),
         }
     }
 }
@@ -866,7 +879,11 @@ unsafe fn saved_fields(kind: c_int, mut visit: impl FnMut(Saved)) -> bool {
             floats(visit, f.smoke_velocity, 3);
             visit(Saved::FloatLine(f.smoke_framelength));
         }
-        explosion!() | flash!() | CE_RIDER_DEATH | CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => {
+        CE_TELEPORTERBODY => {
+            floats(visit, f.teleporter_origin, 2);
+            visit(Saved::BodyEnd(f.teleporter_origin + 8));
+        }
+        explosion!() | flash!() | CE_RIDER_DEATH | CE_TELEPORTERPUFFS => {
             let origin = match kind {
                 explosion!() => f.smoke_origin,
                 flash!() => f.flash_origin,
@@ -944,11 +961,57 @@ pub unsafe extern "C" fn SV_SaveEffects(fh: *mut File) {
             Saved::Int(o) | Saved::IntLine(o) => {
                 fprintf(fh, field.format(), *at::<c_int>(e, o));
             }
+            Saved::BodyEnd(o) => save_body_end(fh, e, o),
         });
         if !known {
             SV_Error(c"%s: bad type".as_ptr(), c"SV_SaveEffects".as_ptr());
         }
     }
+}
+
+/// #1156: not 0 or -0, a NaN included; the C reads the bits too, as
+/// -ffast-math may take a NaN for 0 in a comparison.
+unsafe fn float_set(e: *mut u8, offset: usize) -> bool {
+    (*at::<c_float>(e, offset)).to_bits() & 0x7fff_ffff != 0
+}
+
+/// A teleporter body's origin[2], then velocity[0] and the skin when either
+/// is set; without them the line ends at the origin, as every save before
+/// #1156 did.
+unsafe fn save_body_end(fh: *mut File, e: *mut u8, origin_z: usize) {
+    let f = facts();
+    let v = f.teleporter_velocity; // velocity[0]
+    let z = *at::<c_float>(e, origin_z) as c_double;
+    if float_set(e, v) || float_set(e, v + 4) || float_set(e, v + 8) || float_set(e, f.teleporter_skinnum) {
+        fprintf(fh, c"%f ".as_ptr(), z);
+        for i in 0..3 {
+            fprintf(fh, c"%f ".as_ptr(), *at::<c_float>(e, v + i * 4) as c_double);
+        }
+        fprintf(fh, c"%f\n".as_ptr(), *at::<c_float>(e, f.teleporter_skinnum) as c_double);
+    } else {
+        fprintf(fh, c"%f\n".as_ptr(), z);
+    }
+}
+
+/// After a teleporter body's origin: velocity[0] and the skin when the line
+/// goes on, or what the old "%f\n" skipped when it ends there.  Returns the
+/// failed scans.
+unsafe fn load_body_tail(fh: *mut File, e: *mut u8) -> c_int {
+    let f = facts();
+    let mut c = fgetc(fh);
+    while c == b' ' as c_int || c == b'\t' as c_int {
+        c = fgetc(fh);
+    }
+    ungetc(c, fh);
+    if c == b'\n' as c_int || c == b'\r' as c_int || c == EOF {
+        fscanf(fh, c"\n".as_ptr());
+        return 0;
+    }
+    let mut err = 0;
+    for i in 0..3 {
+        err += (fscanf(fh, c"%f ".as_ptr(), e.add(f.teleporter_velocity + i * 4)) != 1) as c_int;
+    }
+    err + (fscanf(fh, c"%f\n".as_ptr(), e.add(f.teleporter_skinnum)) != 1) as c_int
 }
 
 unsafe fn load_failed(fh: *mut File) -> ! {
@@ -985,8 +1048,12 @@ pub unsafe extern "C" fn SV_LoadEffects(fh: *mut File) {
         let header = fscanf(fh, c"%d %f: ".as_ptr(), at::<c_int>(e, f.kind), at::<c_float>(e, f.expire_time));
         err += (header != 2) as c_int;
         let known = saved_fields(*at::<c_int>(e, f.kind), |field| {
-            let (Saved::Float(o) | Saved::Int(o) | Saved::FloatLine(o) | Saved::IntLine(o)) = field;
+            let (Saved::Float(o) | Saved::Int(o) | Saved::FloatLine(o) | Saved::IntLine(o) | Saved::BodyEnd(o)) =
+                field;
             err += (fscanf(fh, field.format(), e.add(o)) != 1) as c_int;
+            if let Saved::BodyEnd(_) = field {
+                err += load_body_tail(fh, e);
+            }
         });
         if !known {
             fclose(fh);
