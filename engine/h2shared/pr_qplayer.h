@@ -70,6 +70,11 @@ static void PR_QuakePlayerLink (void)
 	    pr_functions[qp_routes.q_damage].numparms != 4)
 		Host_Error ("-quakeplayer needs four-argument T_Damage in both programs");
 	qp_routes.h2_reenter = *sv_globals.ClientReEnter;
+	qp_routes.q_spawnpoint = PR_QuakePlayerFind ("SelectSpawnPoint");
+	qp_routes.h2_spawnpoint = PR_QuakePlayerFindH2 ("SelectSpawnPoint");
+	if (pr_functions[qp_routes.q_spawnpoint].numparms || pr_functions[qp_routes.h2_spawnpoint].numparms)
+		Host_Error ("-quakeplayer needs argument-free SelectSpawnPoint in both programs");
+	qp_routes.q_respawn = PR_QuakePlayerFind ("respawn");
 	qp_setnewparms = PR_QuakePlayerFind ("SetNewParms");
 	qp_setchangeparms = PR_QuakePlayerFind ("SetChangeParms");
 	qp_putclient = qp_routes.q_entry[QP_PUTCLIENTINSERVER];
@@ -106,6 +111,13 @@ func_t PR_QuakePlayerCall (func_t target)
 				    QP_MonsterName (PR_GetString (attacker->v.classname)));
 		return qp_null;
 	}
+	if (QP_RespawnRestores (&qp_routes, target, coop.integer, deathmatch.integer))
+	{
+		Cbuf_AddText ("restart restore\n");
+		return qp_null;
+	}
+	if (target == qp_routes.q_spawnpoint)
+		return QP_RouteSpawnPoint (&qp_routes, target);
 	if (target != qp_routes.h2_damage && target != qp_routes.q_damage)
 		return target;
 	targ = G_EDICT(OFS_PARM0);

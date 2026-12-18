@@ -46,6 +46,9 @@ static qp_routes_t routes (void)
 		r.q_entry[i] = 2600 + i;
 	}
 	r.h2_reenter = 310;
+	r.q_spawnpoint = 2700;
+	r.h2_spawnpoint = 330;
+	r.q_respawn = 2710;
 	return r;
 }
 
@@ -238,6 +241,26 @@ static void test_pickups_cover_gamecode (int argc, char **argv)
 		CHECK(found >= QP_NUM_PICKUPS, "only %d pickups found in the gamecode", found);
 }
 
+static void test_world_rules (void)
+{
+	qp_routes_t r = routes ();
+	qp_routes_t z;
+
+	CHECK(QP_RouteSpawnPoint (&r, r.q_spawnpoint) == r.h2_spawnpoint,
+	      "Quake's spawn point choice must be Hexen II's, which honours startspot");
+	CHECK(QP_RouteSpawnPoint (&r, r.h2_spawnpoint) == r.h2_spawnpoint, "Hexen II's own call stays");
+	CHECK(QP_RouteSpawnPoint (&r, 77) == 77, "unrelated call not routed");
+
+	CHECK(QP_RespawnRestores (&r, r.q_respawn, 0, 0), "single-player death restores the level");
+	CHECK(!QP_RespawnRestores (&r, r.q_respawn, 1, 0), "coop respawns in place");
+	CHECK(!QP_RespawnRestores (&r, r.q_respawn, 0, 1), "deathmatch respawns in place");
+	CHECK(!QP_RespawnRestores (&r, r.q_spawnpoint, 0, 0), "only respawn restores");
+
+	memset (&z, 0, sizeof(z));
+	CHECK(QP_RouteSpawnPoint (&z, 0) == 0, "zero table routes nothing");
+	CHECK(!QP_RespawnRestores (&z, 0, 0, 0), "zero table never restores");
+}
+
 int main (int argc, char **argv)
 {
 	test_monster_names ();
@@ -247,6 +270,7 @@ int main (int argc, char **argv)
 	test_quad ();
 	test_alive ();
 	test_start_loadout ();
+	test_world_rules ();
 	test_pickup_table ();
 	test_pickups_cover_gamecode (argc, argv);
 	if (failures)
