@@ -1765,6 +1765,41 @@ static void VID_AdoptWindowSize (int modenum)
 	VID_ConWidth(modenum);
 }
 
+/*
+================
+VID_AdoptResize
+
+The window's pixel size, adopted after the fact: what VID_AdoptWindowSize does
+at mode set, less the mode cvars, which stay the player's request (Ironwail
+writes them only under vid_saveresize).  Ironwail's GL_BeginRendering does the
+same with vid.resized.  Under Wayland at a fractional scale the size adopted at
+mode set was the windowed request times the scale (2113x1320 for 1920x1200 at
+110%), and nothing re-read it, so GL drew that into the smaller fullscreen
+surface and lost the top and right of the frame.  #1258
+================
+*/
+static void VID_AdoptResize (void)
+{
+	int	dw = 0, dh = 0;
+
+	vid.resized = false;
+	if (!window || vid_modenum < 0 || in_mode_set)
+		return;
+	SDL_GetWindowSizeInPixels (window, &dw, &dh);
+	if (dw <= 0 || dh <= 0)
+		return;		/* minimised */
+	if (dw == WRWidth && dh == WRHeight)
+		return;
+	Con_DPrintf ("Window resized: %dx%d -> %dx%d\n", WRWidth, WRHeight, dw, dh);
+	WRWidth = dw;
+	WRHeight = dh;
+	vid.width = vid.conwidth = WRWidth;
+	vid.height = vid.conheight = WRHeight;
+	VID_RecalcInterfaceSize ();
+	VID_ConWidth (vid_modenum);
+	vid.recalc_refdef = 1;
+}
+
 static qboolean VID_SetMode (int modenum)
 {
 	int	i;
@@ -2525,6 +2560,9 @@ GL_BeginRendering
 */
 void GL_BeginRendering (int *x, int *y, int *width, int *height)
 {
+	if (vid.resized)
+		VID_AdoptResize ();
+
 	*x = *y = 0;
 	*width = WRWidth;
 	*height = WRHeight;
