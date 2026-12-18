@@ -181,14 +181,14 @@ def checks(src):
           "a key door tried without its key makes no sound")
     check('qm_centerprint = ED_FindH2Function ("centerprint");' in ed, "the centerprint call is never found")
     played = set()
-    for f in ("ED_QuakeKeySound", "ED_QuakeTrySound"):
+    for f in ("ED_QuakeKeySound", "ED_QuakeTrySound", "ED_QuakeTalkSound"):
         body = func_body(ed, f)
         check("progs != pr_cross_image" not in body, "%s gives the Quake maps mode another file" % f)
         played |= set(re.findall(r'QUAKE_SOUND_PREFIX "([^"]+)"', body))
     fs = src[QUAKEFS]
     allowed = re.search(r"const FS_QUAKE_MAPS_SOUNDS: \[&\[u8\]; \d+\] = \[(.*?)\];", fs, re.S)
     mounted = set(re.findall(r'b"sound/([^"]+)"', allowed.group(1))) if allowed else set()
-    check(len(played) == 6 and played == mounted,
+    check(len(played) == 7 and played == mounted,
           "the Quake maps mode mounts %s but plays %s" % (sorted(mounted), sorted(played)))
     check("let key_sound = quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_SOUNDS.contains(&path);" in fs and
           "if !bsp && !key_sound && !(native && (model || sound)) {" in fs,
@@ -252,6 +252,8 @@ MUTANTS = [
     (EDICT, "\t\t\tbuf[j++] = '@';", "\t\t\tbuf[j++] = '\\n';"),
     (EDICT, "self->v.message && self->v.nextthink", "self->v.nextthink"),
     (QUAKEFS, 'b"sound/doors/runetry.wav",', 'b"sound/doors/runtry.wav",'),
+    (QUAKEFS, '    b"sound/misc/talk.wav",\n', ''),
+    (EDICT, '\treturn QUAKE_SOUND_PREFIX "misc/talk.wav";', '\treturn "misc/comm.wav";'),
     (QUAKEFS, "let key_sound = quake == FS_QUAKE_MAPS &&", "let key_sound = quake != FS_QUAKE_NONE &&"),
     (EDICT, 'G_INT(OFS_PARM1) = PR_SetEngineString ("");', ";"),
     (EDICT, '(o), "You got the rune!");', '(o), "You got the rune");'),
