@@ -24,6 +24,8 @@ SDL_GPU, frame recorder and resource table, then checks:
     not have is a copy declined, with no snapshot -- valid only if the copy
     was made;
   * the mirror pass's second snapshot in a frame reuses the texture;
+  * an environment-map face neither copies depth nor exposes the previous
+    view's snapshot; capture resumes in the player view;
   * a scene depth format the device cannot sample takes none: the
     placeholder bound in its place reads as the near plane, and every soft
     sprite would fade out;
@@ -63,6 +65,7 @@ static int rg_active = 1;
 #define R_GPU() (rg_active)
 typedef struct { int integer; float value; } cvar_t;
 static cvar_t r_softparticles = { 1, 1.0f };
+static qboolean r_envmap;
 static int glwidth = 64, glheight = 32;
 static int pp_samples;
 static GLuint scene_fbo;	/* GL_GetSceneFBO: pp_fbo while the chain is up */
@@ -159,6 +162,21 @@ int main (void)
 	CHECK (last_copy_src == &tex[pp_depth].tex,
 	       "post-process on: copied from pp_fbo's depth (the draw binding), not the read binding's");
 	CHECK (Bound (pp, 0), "both bindings put back, the read one apart from the draw one");
+
+	/* A cube face must not sample the player view's depth, even when
+	 * the preceding capture succeeded at exactly the same dimensions. */
+	r_envmap = true;
+	ncopies = 0;
+	GL_SoftDepth_Capture ();
+	CHECK (GL_SoftDepth_GetTex () == 0 && ncopies == 0,
+	       "envmap: no copy and no stale scene depth");
+	CHECK (Bound (pp, 0), "envmap: read and draw bindings undisturbed");
+	r_envmap = false;
+	GL_SoftDepth_Capture ();
+	CHECK (GL_SoftDepth_GetTex () != 0 && ncopies == 1 && last_copy_src == &tex[pp_depth].tex,
+	       "player view after envmap: fresh snapshot of the scene");
+	CHECK (Bound (pp, 0), "after envmap: both bindings restored");
+
 	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, pp);
 
 	/* r_scale 0.5: pp_fbo and glwidth / glheight at the scaled size */
