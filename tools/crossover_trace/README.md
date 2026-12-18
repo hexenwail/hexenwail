@@ -199,25 +199,17 @@ the allowlist, because none of it is decided:
   `wait` of 20 seconds.  The maintainer decided they follow Quake; that
   is the boss event, stage 3.  `event_lightning`'s own use and sound rows
   are the same thing.
-- **A key door's unlock sound**: Quake's `door_fire` plays the key sound
-  (`doors/meduse.wav`, `runeuse.wav`) from the master door when a key door
-  opens; Hexen II's door does not.
-- **A train's stop sound**: Quake's `train_wait` plays `noise` (the stop
-  sound, `plats/train2.wav`) at a corner whose `wait` is -1; Hexen II's
-  stops there in silence.
-- **A fired trigger stays**: Quake removes a `trigger_once` (and a fired
-  `trigger_onlyregistered`) once it has fired.  Hexen II's `multi_trigger`
-  keeps it, with no touch, think or use ("may be checked later"), so it is
-  still a solid trigger nothing can set off.
-- **The start map's skill and registered-only triggers in quake-cross**:
-  Hexen II has no spawn function for either (both are commented out in
-  `triggers.hc`), and the crossover image does not expose Quake's, so they
-  are dropped.  Quake's would run, but read `.message` as a Quake string,
-  where Hexen II's field is a `strings.txt` index.
-- **Clock slips**: e1m6 `*20`, a door linked to `*7`, moves with it but
+- **A clock slip**: e1m6 `*20`, a door linked to `*7`, moves with it but
   gets no `use` of its own, so the trace cannot tell which setter's clock
-  it runs on, and a two-tick slip between the runs shows (skill 2).  e1m3
-  `*9` in quake-maps lands a tick off (1.4 units) on its second move.
+  it runs on, and a tick's slip between the runs shows (quake-cross,
+  skill 0).
+
+Fixed, and gone from the sweep: a key door's unlock sound (#1228), a
+train's stop sound at a `wait -1` corner (#1229), a fired once-trigger
+that stayed (#1230), and quake-cross's start map skill and
+registered-only triggers (#1231).  The engine plays Quake's part where
+Hexen II's code differs (`ED_QuakeFixtureCall` in pr_edict.c, pinned by
+`tools/test_quake_fixtures.py`).
 
 ## Stages still to build (#1195)
 

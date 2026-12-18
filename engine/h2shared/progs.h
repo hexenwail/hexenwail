@@ -414,6 +414,8 @@ void SV_EntTraceFreed (edict_t *ent);
 void SV_EntTraceCall (int fnum);	/* pr_exec.c */
 void SV_EntTraceSound (edict_t *ent, int channel, const char *sample);	/* PF_sound */
 extern qboolean sv_enttrace_on;
+void ED_QuakeFixtureCall (int fnum);	/* pr_exec.c, #1228..#1231 */
+extern qboolean qm_fixture_calls;
 #endif
 
 extern	unsigned short	pr_crc;

@@ -590,6 +590,8 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 #ifndef H2W
 		if (sv_enttrace_on)
 			SV_EntTraceCall (a->function);
+		if (qm_fixture_calls)
+			ED_QuakeFixtureCall (a->function);
 		if (progs == pr_qplayer_image)
 			newf = &pr_functions[PR_QuakePlayerCall (a->function)];
 #endif

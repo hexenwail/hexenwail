@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Quake fixtures that Hexen II's code plays another way (#1228..#1231).
+
+Both crossover modes run Hexen II's doors, trains and triggers on Quake's
+maps.  Where Hexen II's code differs from Quake's on what the player sees
+or hears, the engine does what Quake did, from ED_QuakeFixtureCall in
+engine/h2shared/pr_edict.c, called from pr_exec.c's OP_CALL:
+
+  - door_fire: a key door opening plays Quake's key sound for the map's
+    worldtype (#1228);
+  - train_wait: a train stopping at a "wait -1" corner plays its stop
+    sound (#1229);
+  - multi_trigger: a trigger that fires once is removed 0.1 s later
+    (#1230), and quake-cross's trigger_setskill sets the skill (#1231).
+
+quake-cross also gives the start map's trigger_onlyregistered the Quake
+maps mode's gate, read from FS_QuakeRegistered (#1231).
+
+The crossover harness (tools/crossover_trace) proves the behaviour against
+pure Quake with a Quake PAK.  This pins, with no game data:
+
+  - the hook is called from OP_CALL, only in Hexen II's server (!H2W),
+    only while qm_fixture_calls is set, and that is set only on a Quake
+    map (path_id 0) under quake-cross or the Quake maps mode, never under
+    Quake's own progs and never on a Hexen II map;
+  - the hooked functions are looked up among Hexen II's functions, not the
+    appended Quake ones of the same name;
+  - Quake's key sounds by worldtype (doors.qc: 0 medieval, 1 metal,
+    2 base) and Quake's train and trigger rules (-1 sounds, 0.1 s);
+  - the Hexen II gamecode the hook makes up for still behaves as assumed
+    (h2 and portals): door_fire has no key sound, train_wait stops at -1
+    in silence, multi_trigger keeps a fired once-trigger with nextthink
+    -1, and trigger_multiple exists to stand in for trigger_setskill.
+    If any changes, the engine would play a sound twice or remove what
+    Hexen II now removes itself, so this fails first;
+  - the registered gate reads FS_QuakeRegistered.
+
+Every check also runs against mutants of the sources, each of which must
+be caught.
+"""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+EDICT = "engine/h2shared/pr_edict.c"
+EXEC = "engine/h2shared/pr_exec.c"
+GAMECODE = ("gamecode/hc/h2", "gamecode/hc/portals")
+
+
+def func_body(src, name):
+    m = re.search(r"^[\w \t*]*\b%s \([^)]*\)\n\{\n(.*?)^\}" % re.escape(name), src, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+def qc_body(src, name):
+    m = re.search(r"^void\s*(\(\)\s*%s\s*=|%s\s*\(\s*(void)?\s*\))\s*\n?\{(.*?)^\}" % (name, name), src, re.S | re.M)
+    return re.sub(r"//[^\n]*", "", m.group(3)) if m else ""
+
+
+def guarded(src, needle):
+    """needle is under #ifndef H2W (the nearest open conditional)."""
+    i = src.find(needle)
+    if i < 0:
+        return False
+    depth = 0
+    for line in reversed(src[:i].splitlines()):
+        s = line.strip()
+        if s.startswith("#endif"):
+            depth += 1
+        elif s.startswith("#if"):
+            if depth == 0:
+                return s.startswith("#ifndef H2W")
+            depth -= 1
+    return False
+
+
+def checks(src):
+    """src: {path: text} -> failures."""
+    fails = []
+
+    def check(cond, what):
+        if not cond:
+            fails.append(what)
+
+    ed, ex = src[EDICT], src[EXEC]
+    check(re.search(r"if \(qm_fixture_calls\)\s*ED_QuakeFixtureCall \(a->function\);", ex),
+          "OP_CALL does not call ED_QuakeFixtureCall while qm_fixture_calls")
+    check(guarded(ex, "ED_QuakeFixtureCall (a->function)"), "the OP_CALL hook is not under #ifndef H2W")
+
+    load = func_body(ed, "ED_QuakeFixturesLoading")
+    gate = load.split("qm_door_fire =")[0]
+    check("qm_fixture_calls = false;" in gate, "loading does not clear qm_fixture_calls first")
+    check("path_id != 0" in gate, "the hooks are not limited to Quake maps (path_id 0)")
+    check("crc == 5927" in gate, "the hooks are not off under Quake's own progs")
+    check("progs != pr_cross_image && !ED_QuakeMapMode ()" in gate,
+          "the hooks are not limited to quake-cross and the Quake maps mode")
+    check(load.rstrip().endswith("qm_fixture_calls = true;"), "qm_fixture_calls is not set last")
+    for name in ("door_fire", "train_wait", "multi_trigger", "SUB_Null", "SUB_Remove"):
+        check('ED_FindH2Function ("%s")' % name in load, "%s is not looked up among Hexen II's functions" % name)
+    find = func_body(ed, "ED_FindH2Function")
+    check("progs == pr_cross_image ? pr_cross_first" in find,
+          "ED_FindH2Function would find the appended Quake function")
+    check(re.search(r"ED_QuakeMapLoading \(\);\s*ED_QuakeFixturesLoading \(\);", ed),
+          "ED_LoadFromFile does not set the hooks up before the first entity")
+
+    keys = re.findall(r'QUAKE_SOUND_PREFIX "(doors/\w+\.wav)"', func_body(ed, "ED_QuakeKeySound"))
+    check(keys == ["doors/meduse.wav", "doors/runeuse.wav", "doors/baseuse.wav"],
+          "key sounds by worldtype are not Quake's (medieval, metal, base): %s" % keys)
+    check(re.search(r'path_id == 0 &&\s*!strcmp \(keyname, "worldtype"\)\)\s*qm_worldtype = atoi', ed),
+          "the worldspawn's worldtype is not read")
+
+    call = func_body(ed, "ED_QuakeFixtureCall")
+    door = call.split("fnum == qm_train_wait")[0]
+    check("ED_QuakeKeyDoor (self)" in door and "ED_QuakeKeySound ()" in door,
+          "door_fire does not play the key sound of a key door")
+    key = func_body(ed, "ED_QuakeKeyDoor")
+    check('"puzzle_piece_1"' in key and '"puzzle_piece_2"' in key and "e->v.enemy" in key,
+          "a key door is not found through its linked doors' puzzle pieces")
+    train = call.split("fnum == qm_train_wait")[1].split("else\n")[0] if "fnum == qm_train_wait" in call else ""
+    check("v->_float == -1" in train and 'ED_HasString (self, "noise")' in train,
+          "train_wait does not sound the stop at wait -1")
+    check("decap->_float != 2" in train, "an inactive train (decap 2) sounds its stop")
+    trig = call.split("fnum == qm_train_wait")[-1]
+    check("qm_fired[n] = *sv_globals.time" in trig, "multi_trigger's time is not kept")
+    check('Cvar_Set ("skill", PR_GetString (self->v.netname))' in trig and '"trigger_setskill"' in trig,
+          "trigger_setskill does not set the skill")
+    frame = func_body(ed, "SV_QuakeTeleportGates")
+    check("ent->v.nextthink == -1" in frame and "ent->v.touch == qm_sub_null" in frame and
+          "ent->v.think == qm_sub_null" in frame and "ent->v.use == qm_sub_null" in frame,
+          "a fired once-trigger is not recognised by Hexen II's leftovers")
+    check("ent->v.think = qm_sub_remove;" in frame and "ent->v.nextthink = t + 0.1;" in frame,
+          "a fired once-trigger is not removed 0.1 s after it fired")
+
+    tr = func_body(ed, "ED_TranslateQuakeSpawn").split("if (ed_qkeys.active)")[0]
+    check('"trigger_setskill"' in tr and "ent->v.netname = ED_NewString (ed_qkeys.message);" in tr,
+          "quake-cross does not keep trigger_setskill's skill")
+    check('"trigger_onlyregistered"' in tr and "ED_QuakeOnlyRegistered (ent);" in tr,
+          "quake-cross does not gate trigger_onlyregistered")
+    check(re.search(r'progs == pr_cross_image && qm_fixture_calls &&\s*!strcmp \(PR_GetString\(ent->v.classname\), '
+                    r'"trigger_setskill"\)\)\s*func = ED_FindFunction \("trigger_multiple"\);', ed),
+          "quake-cross's trigger_setskill does not spawn as Hexen II's trigger_multiple")
+    check(re.search(r"qm_fixture_calls && progs == pr_cross_image && !strcmp \(keyname, \"message\"\)", ed),
+          "quake-cross does not keep a Quake message's text")
+    reg = func_body(ed, "ED_QuakeOnlyRegistered")
+    check("FS_QuakeRegistered ()" in reg and "e2m1" not in reg,
+          "the registered gate does not read FS_QuakeRegistered")
+
+    for d in GAMECODE:
+        doors, plats, trig = src[d + "/doors.hc"], src[d + "/plats.hc"], src[d + "/triggers.hc"]
+        fire = qc_body(doors, "door_fire")
+        check(fire and "sound" not in fire, "%s door_fire now plays a sound: the key sound would double" % d)
+        wait = qc_body(plats, "train_wait")
+        m = re.search(r"else if\s*\(self\.wait\s*==\s*-1\)\s*(.*?)\n", wait)
+        check(m and "sound" not in m.group(1) and "nextthink=-1" in m.group(1).replace(" ", ""),
+              "%s train_wait no longer stops in silence at -1" % d)
+        multi = qc_body(trig, "multi_trigger")
+        check(re.search(r"self\.touch\s*=\s*self\.think\s*=\s*self\.use\s*=\s*SUB_Null;\s*self\.nextthink\s*=\s*-1;", multi),
+              "%s multi_trigger no longer leaves a fired once-trigger inert" % d)
+        check(re.search(r"^void\(\)\s*trigger_multiple\s*=", trig, re.M), "%s has no trigger_multiple" % d)
+    return fails
+
+
+MUTANTS = [
+    (EXEC, "if (qm_fixture_calls)\n\t\t\tED_QuakeFixtureCall (a->function);", "if (qm_fixture_calls)\n\t\t\t;"),
+    (EDICT, "sv.worldmodel->path_id != 0 || ", ""),
+    (EDICT, "!progs || progs->crc == 5927 ||\n\t    (progs != pr_cross_image", "!progs ||\n\t    (progs != pr_cross_image"),
+    (EDICT, 'ED_FindH2Function ("train_wait")', 'ED_FindFunction ("train_wait")'),
+    (EDICT, "progs == pr_cross_image ? pr_cross_first", "0 ? pr_cross_first"),
+    (EDICT, 'QUAKE_SOUND_PREFIX "doors/runeuse.wav",\n\t\tQUAKE_SOUND_PREFIX "doors/baseuse.wav"',
+     'QUAKE_SOUND_PREFIX "doors/baseuse.wav",\n\t\tQUAKE_SOUND_PREFIX "doors/runeuse.wav"'),
+    (EDICT, "v->_float == -1 &&", "v->_float == -2 &&"),
+    (EDICT, "decap->_float != 2", "decap->_float != 3"),
+    (EDICT, "ent->v.nextthink = t + 0.1;", "ent->v.nextthink = t + 1;"),
+    (EDICT, "ent->v.use == qm_sub_null)", "1)"),
+    (EDICT, 'Cvar_Set ("skill", PR_GetString (self->v.netname))', 'Cvar_Set ("skill", "1")'),
+    (EDICT, '\tif (FS_QuakeRegistered ())\n\t{', '\tif (FS_FileExists ("maps/e2m1.bsp", NULL))\n\t{'),
+    (EDICT, '"puzzle_piece_2")', '"puzzle_piece_3")'),
+    (EDICT, "ED_QuakeMapLoading ();\n\tED_QuakeFixturesLoading ();", "ED_QuakeMapLoading ();"),
+    (EDICT, 'func = ED_FindFunction ("trigger_multiple");', 'func = ED_FindFunction ("trigger_once");'),
+    ("gamecode/hc/h2/doors.hc", "\tself.no_puzzle_msg = 0;\n",
+     "\tself.no_puzzle_msg = 0;\n\tsound (self, CHAN_VOICE, self.noise4, 1, ATTN_NORM);\n"),
+    ("gamecode/hc/portals/plats.hc", "self.nextthink=-1;", "{self.nextthink=-1;sound (self, CHAN_VOICE, self.noise, 1, ATTN_NORM);}"),
+]
+
+
+def main():
+    paths = [EDICT, EXEC] + ["%s/%s" % (d, f) for d in GAMECODE for f in ("doors.hc", "plats.hc", "triggers.hc")]
+    src = {p: (ROOT / p).read_text(errors="replace") for p in paths}
+    fails = checks(src)
+    if fails:
+        print("\n".join("FAIL: " + f for f in fails))
+        return 1
+    missed = []
+    for path, a, b in MUTANTS:
+        if src[path].count(a) != 1:
+            missed.append("mutant source not found once in %s: %r" % (path, a[:50]))
+            continue
+        if not checks(dict(src, **{path: src[path].replace(a, b)})):
+            missed.append("mutant not caught in %s: %r -> %r" % (path, a[:50], b[:50]))
+    if missed:
+        print("\n".join("FAIL: " + m for m in missed))
+        return 1
+    print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers "
+          "(#1228..#1231): %d mutants caught" % len(MUTANTS))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

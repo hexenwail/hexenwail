@@ -124,6 +124,9 @@ jobs:
       - name: Crossover trace format, diff engine and allowlist
         run: python3 tools/test_crossover_trace.py
 
+      - name: Quake fixtures Hexen II's code plays another way
+        run: python3 tools/test_quake_fixtures.py
+
       - name: One SoundFont pin
         run: python3 tools/test_soundfont_pin.py
 
