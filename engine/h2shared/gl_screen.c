@@ -125,7 +125,6 @@ cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
 cvar_t		scr_fov_effective = {"fov_effective", "90", CVAR_ROM};
 cvar_t		scr_fov_effective_y = {"fov_effective_y", "73.74", CVAR_ROM};
 cvar_t		scr_contrans = {"contrans", "0", CVAR_ARCHIVE};
-static	cvar_t	scr_conspeed = {"scr_conspeed", "300", CVAR_NONE};
 static	cvar_t	scr_centertime = {"scr_centertime", "4", CVAR_NONE};
 /* scr_centerprintbg: 0 = off, 1 = full-width thin dim strip, 2 = text-width dim box (Ironwail parity).
  * Default 2 matches Ironwail df5219c — Hexen II uses centerprint heavily for narrative text. */
@@ -516,6 +515,7 @@ static void SCR_PublishEffectiveFov (void)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
 
+#include "scr_console.inc"
 #include "scr_zoom.inc"
 
 static void SCR_CalcRefdef (void)
@@ -1329,29 +1329,7 @@ static void SCR_SetUpToDrawConsole (void)
 	 * arrows but cannot type a single letter into it.  uhexen2-lx4m */
 	Key_UpdateTextInputMode ();
 
-// decide on the height of the console
-	if (con_forcedup)
-	{
-		scr_conlines = vid.height;	// full screen
-		scr_con_current = scr_conlines;
-	}
-	else if (Key_GetDest() == key_console)
-		scr_conlines = vid.height / 2;	// half screen
-	else
-		scr_conlines = 0;		// none visible
-
-	if (scr_conlines < scr_con_current)
-	{
-		scr_con_current -= scr_conspeed.value * host_frametime;
-		if (scr_conlines > scr_con_current)
-			scr_con_current = scr_conlines;
-	}
-	else if (scr_conlines > scr_con_current)
-	{
-		scr_con_current += scr_conspeed.value * host_frametime;
-		if (scr_conlines < scr_con_current)
-			scr_con_current = scr_conlines;
-	}
+	SCR_UpdateConsoleHeight (Key_GetDest() == key_console);
 
 	if (clearconsole++ < vid.numpages)
 	{

@@ -113,7 +113,6 @@ cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
 cvar_t		scr_fov_effective = {"fov_effective", "90", CVAR_ROM};
 cvar_t		scr_fov_effective_y = {"fov_effective_y", "73.74", CVAR_ROM};
 cvar_t		scr_contrans = {"contrans", "0", CVAR_ARCHIVE};
-static	cvar_t	scr_conspeed = {"scr_conspeed", "300", CVAR_NONE};
 static	cvar_t	scr_centertime = {"scr_centertime", "4", CVAR_NONE};
 static	cvar_t	scr_showram = {"showram", "1", CVAR_NONE};
 static	cvar_t	scr_showturtle = {"showturtle", "0", CVAR_NONE};
@@ -492,6 +491,7 @@ static void SCR_PublishEffectiveFov (void)
 		Cvar_SetValueROM ("fov_effective_y", r_refdef.fov_y);
 }
 
+#include "scr_console.inc"
 #include "scr_zoom.inc"
 
 static void SCR_CalcRefdef (void)
@@ -535,11 +535,6 @@ static void SCR_CalcRefdef (void)
 	r_refdef.fov_y = CalcFovy (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
 
 	SCR_PublishEffectiveFov ();
-
-// guard against going from one mode to another that's less than half the
-// vertical resolution
-	if (scr_con_current > vid.height)
-		scr_con_current = vid.height;
 
 // notify the refresh of the change
 	R_ViewChanged (vid.aspect);
@@ -964,29 +959,7 @@ static void SCR_SetUpToDrawConsole (void)
 	 * arrows but cannot type a single letter into it.  uhexen2-lx4m */
 	Key_UpdateTextInputMode ();
 
-// decide on the height of the console
-	if (con_forcedup)
-	{
-		scr_conlines = vid.height;	// full screen
-		scr_con_current = scr_conlines;
-	}
-	else if (Key_GetDest() == key_console)
-		scr_conlines = vid.height / 2;	// half screen
-	else
-		scr_conlines = 0;		// none visible
-
-	if (scr_conlines < scr_con_current)
-	{
-		scr_con_current -= scr_conspeed.value * host_frametime;
-		if (scr_conlines > scr_con_current)
-			scr_con_current = scr_conlines;
-	}
-	else if (scr_conlines > scr_con_current)
-	{
-		scr_con_current += scr_conspeed.value * host_frametime;
-		if (scr_conlines < scr_con_current)
-			scr_con_current = scr_conlines;
-	}
+	SCR_UpdateConsoleHeight (Key_GetDest() == key_console);
 
 	if (clearconsole++ < vid.numpages)
 	{
