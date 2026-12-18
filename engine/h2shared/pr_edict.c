@@ -2995,6 +2995,25 @@ static void ED_CrossDoor (edict_t *ent)
 		ent->v.spawnflags = (int)ent->v.spawnflags | H2_REMOVE_PIECES;
 }
 
+/* H2's multi_trigger still counts and announces a trigger_secret by
+ * classname; only the spawn function was commented out. Apply Quake's
+ * defaults: fire once, secret.wav, string 400 "You found a secret area!".
+ * Count after the skill filters, as Quake's spawn function does. */
+static dfunction_t *ED_CrossSecret (edict_t *ent)
+{
+	dfunction_t *multiple = ED_FindFunction ("trigger_multiple");
+	eval_t *wait = GetEdictFieldValue (ent, "wait");
+
+	if (!multiple || multiple - pr_functions >= pr_cross_first || !wait)
+		Host_Error ("-quakecross needs Hexen II trigger_multiple");
+	wait->_float = -1;
+	ent->v.soundtype = 1;
+	if (!ent->v.message)
+		ent->v.message = 400;
+	*sv_globals.total_secrets += 1;
+	return multiple;
+}
+
 /* Only the maps-only PAK mounted by -quakemaps has path_id zero. */
 static void ED_TranslateQuakeSpawn (edict_t *ent)
 {
@@ -3301,6 +3320,9 @@ void ED_LoadFromFile (const char *data)
 		    strcmp (PR_GetString(ent->v.classname), "monster_ogre") &&
 		    strcmp (PR_GetString(ent->v.classname), "monster_wizard"))
 			func = NULL;
+		if (progs == pr_cross_image && !func &&
+		    !strcmp (PR_GetString(ent->v.classname), "trigger_secret"))
+			func = ED_CrossSecret (ent);
 #endif
 
 		if (!func)
