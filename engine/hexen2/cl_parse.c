@@ -24,6 +24,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_muzzle.h"
+#include "cl_steplerp.h"
 #include "quake_stats.h"
 #if defined(GLQUAKE)
 #include "gl_postprocess.h"
@@ -833,6 +834,7 @@ static void CL_ParseUpdate (int bits)
 	int		num;
 	entity_state2_t *ref_ent, *set_ent, build_ent, dummy;
 	qmodel_t	*oldmodel;
+	int		oldframe;
 	qboolean	removed;
 
 	if (cls.signon == SIGNONS - 1)
@@ -894,6 +896,7 @@ static void CL_ParseUpdate (int bits)
 	 * server repeats that bit on a new entity's first updates until the
 	 * client acknowledges one, and a repeat is the same entity. */
 	oldmodel = ent->model;
+	oldframe = ent->frame;
 	removed = CL_Muzzle_TakeRemoved (num);
 
 	if (bits & U_CLEAR_ENT)
@@ -1063,6 +1066,11 @@ static void CL_ParseUpdate (int bits)
 		ent->lerpflags |= LERP_MOVESTEP;
 		if (!r_lerpmove.integer)
 			ent->forcelink = true;
+		else if (!forcelink && (ent->frame != oldframe ||
+			 !VectorCompare (ent->msg_origins[0], ent->msg_origins[1]) ||
+			 !VectorCompare (ent->msg_angles[0], ent->msg_angles[1])))
+			ent->movelerptime = CL_StepThinkInterval (&ent->movethinktime,
+							ent->movelerptime, ent->msgtime);
 	}
 	else
 		ent->lerpflags &= ~LERP_MOVESTEP;
