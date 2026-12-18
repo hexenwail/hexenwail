@@ -343,6 +343,24 @@ def startup_checks(s):
         errs.append("abi_layout.c has no stub for QuakeFS_TargetHasConsole")
     if " QuakeFS_TargetHasConsole " not in s["gate"]:
         errs.append("check-rust-quakefs.sh does not look for QuakeFS_TargetHasConsole")
+    hint = re.findall(r'holds Quake\'s data, not a Hexen II mod: %s\\n"\.as_ptr\(\),\s*dir,\s*QuakeFS_TargetQuakeDataHint\(\),', s["rs"])
+    if len(hint) != 2:
+        errs.append("a Quake-data refusal does not say where Quake goes on this target")
+    server = re.search(r'#define\tQUAKEFS_SERVER_QUAKE_HINT\t"([^"]*)"', s["shim"])
+    if not server or "-quakemaps" not in server.group(1):
+        errs.append("the server hint does not point at -quakemaps")
+    if not re.search(r"const char \*QuakeFS_TargetQuakeDataHint \(void\)\n\{\n\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\}", s["shim"]):
+        errs.append("the servers are not given the -quakemaps hint")
+    client = re.search(r"const char \*QuakeFS_TargetQuakeDataHint \(void\)\n\{\n\textern qboolean isDedicated;\n\n"
+                       r'\tif \(isDedicated\)\n\t\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\treturn "([^"]*)";', s["shim"])
+    if not client or "Mods > Quake" not in client.group(1) or "quake_path" not in client.group(1):
+        errs.append("the client is not pointed at quake_path and Mods > Quake")
+    if "fn QuakeFS_TargetQuakeDataHint() -> *const c_char;" not in s["rs"]:
+        errs.append("quakefs.rs does not declare QuakeFS_TargetQuakeDataHint")
+    if "const char *QuakeFS_TargetQuakeDataHint (void) { abort(); }" not in s["abi"]:
+        errs.append("abi_layout.c has no stub for QuakeFS_TargetQuakeDataHint")
+    if " QuakeFS_TargetQuakeDataHint " not in s["gate"]:
+        errs.append("check-rust-quakefs.sh does not look for QuakeFS_TargetQuakeDataHint")
     if "void FS_PrintStartupNotice (void);" not in s["h"]:
         errs.append("quakefs.h does not declare FS_PrintStartupNotice")
     return errs
@@ -411,8 +429,19 @@ MUTANTS = [
     ("a userdir Quake copy starts as a mod", "rs",
      "        || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n    {", "    {", 1),
     ("Quake's data is refused and mounted anyway", "rs",
-     "            dir,\n        );\n        return;\n    }\n\n    let mut nopath",
-     "            dir,\n        );\n    }\n\n    let mut nopath", 1),
+     "            QuakeFS_TargetQuakeDataHint(),\n        );\n        return;\n    }\n\n    let mut nopath",
+     "            QuakeFS_TargetQuakeDataHint(),\n        );\n    }\n\n    let mut nopath", 1),
+    # the hint (#1244): the client's menu, a server's command line
+    ("a server is pointed at a menu it does not have", "shim",
+     "\treturn QUAKEFS_SERVER_QUAKE_HINT;\n}", '\treturn "point quake_path at it and pick a mode from Mods > Quake";\n}', 1),
+    ("a dedicated client is pointed at the menu", "shim",
+     "\tif (isDedicated)\n\t\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\treturn \"point", "\treturn \"point", 1),
+    ("the runtime refusal says nothing of where Quake goes", "rs",
+     "                dir,\n                QuakeFS_TargetQuakeDataHint(),\n",
+     '                dir,\n                c"".as_ptr(),\n', 1),
+    ("the launch refusal says nothing of where Quake goes", "rs",
+     "            dir,\n            QuakeFS_TargetQuakeDataHint(),\n",
+     '            dir,\n            c"".as_ptr(),\n', 1),
     ("no fallback at launch", "rs", "    if why.is_null() {\n        return;\n    }",
      "    if true {\n        return;\n    }", 1),
     ("the launch fallback keeps the game mounted", "rs",

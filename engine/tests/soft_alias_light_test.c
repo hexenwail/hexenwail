@@ -84,6 +84,9 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 void Sys_Error (const char *error, ...) { abort (); }
 void TransformVector (vec3_t in, vec3_t out) { abort (); }
 void D_DrawSprite (void) { abort (); }
+/* These are world models, never a shot still leaving the gun: the world's
+ * depth scale, as before #1197. */
+qboolean CL_Muzzle_InGunSpace (const entity_t *ent) { return false; }
 
 static void SetupDraw (int flags, int ex_flags, int drawflags)
 {

@@ -95,7 +95,8 @@ Windows that file is in the Hexen II folder itself. `id1` is not listed
 as a Hexen II mod, and neither is a copy of Quake's data under another
 name (any folder whose `pak0.pak` holds Quake's `e1m1` and palette).
 `game` and `-game` at launch refuse one too and say to point `quake_path`
-at it. A mod whose `gfx.wad` lacks a picture Hexen II needs (`tinyfont`,
+at it (a dedicated server, which has no `quake_path`, says to give it
+`-quakemaps` instead). A mod whose `gfx.wad` lacks a picture Hexen II needs (`tinyfont`,
 say) cannot be switched to or started in either: the console says which
 one is missing, and the game goes back to `data1`, or at launch stays in
 the base game.

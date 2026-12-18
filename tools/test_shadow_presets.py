@@ -45,6 +45,7 @@ software renderer, where a 2 renders as 1.  Checked here:
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -275,19 +276,22 @@ if not re.search(r"r_dlight_occlusion\.integer >= 2 && !sh_failed && R_LightClus
                   "(M_DlightOcclusionMax) must follow whatever it gates on now")
 # Ask the preprocessor which headers menu.c includes.  Reading from stdin
 # without include paths keeps dependencies direct; -MG lists missing headers.
-for build, defines in (
-    ("desktop GL", ("GLQUAKE", "GL_DLSYM")),
-    ("GLES", ("GLQUAKE", "USE_GLES")),
-    ("WebGL2", ("GLQUAKE", "USE_GLES", "__EMSCRIPTEN__")),
-    ("software", ("WEBSOFT", "WEBQUAKE", "__EMSCRIPTEN__")),
-):
-    deps = subprocess.check_output(
-        ["cc", "-M", "-MG", "-nostdinc", "-x", "c", "-DSDLQUAKE",
-         *(f"-D{name}" for name in defines), "-"],
-        cwd=ROOT, input=menu_raw, text=True)
-    expected = "GLQUAKE" in defines
-    if ("gl_lightcluster.h" in deps.split()) != expected:
-        errors.append(f'menu.c must {"" if expected else "not "}#include "gl_lightcluster.h" on {build}')
+# The empty -isystem directory is for GCC, which refuses a <header> outright
+# when -nostdinc leaves it no directory at all to search (clang lists it).
+with tempfile.TemporaryDirectory() as no_headers:
+    for build, defines in (
+        ("desktop GL", ("GLQUAKE", "GL_DLSYM")),
+        ("GLES", ("GLQUAKE", "USE_GLES")),
+        ("WebGL2", ("GLQUAKE", "USE_GLES", "__EMSCRIPTEN__")),
+        ("software", ("WEBSOFT", "WEBQUAKE", "__EMSCRIPTEN__")),
+    ):
+        deps = subprocess.check_output(
+            ["cc", "-M", "-MG", "-nostdinc", "-isystem", no_headers, "-x", "c", "-DSDLQUAKE",
+             *(f"-D{name}" for name in defines), "-"],
+            cwd=ROOT, input=menu_raw, text=True)
+        expected = "GLQUAKE" in defines
+        if ("gl_lightcluster.h" in deps.split()) != expected:
+            errors.append(f'menu.c must {"" if expected else "not "}#include "gl_lightcluster.h" on {build}')
 # Capped: the note says why -- the cvar when it is off, the GPU when it is on
 # (no compute, or the grid failed to build) -- each inside M_ROWNOTE_MAX.
 note = re.search(r'static const char \*M_Graphics_Note \(int row\)\s*\{\s*'
