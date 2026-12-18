@@ -35,6 +35,9 @@ on the GLES liquid only took synth2 from 52 to 41 dB, but moved its count of
 pixels off by more than OFF_BY from 0 to 572 (and synth1's from 0 to 127).  A view passes when PSNR
 is at least MIN_PSNR and at most MAX_OFF_PIXELS pixels are off.
 
+The optional particle atlas must survive a map purge and render the same
+as a fresh upload after vid_restart, not merely agree across backends.
+
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
 Both screenshots and a per-view report stay in <outdir>.
@@ -65,6 +68,7 @@ FRAMETIME = '0.0138889'
 VIEWS = (
     ('synth1-room', 'synth1', '0 -300 80 10 90 0'),
     ('synth2-spawn', 'synth2', ''),
+    ('particle-atlas', 'synth2', ''),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -146,8 +150,25 @@ def render(engine, base, out, view, mesa):
     u = out / name / 'userdir'
     shutil.rmtree(out / name, ignore_errors=True)
     (u / 'data1').mkdir(parents=True)
-    cfg = [W10] + list(SETUP) + ([('setpos ' + pos)] if pos else []) + [W10, 'screenshot', 'wait;wait',
-                                                                         'echo GLESCMP-DONE', 'quit']
+    cfg = [W10, *SETUP]
+    if pos:
+        cfg.append('setpos ' + pos)
+    atlas = name == 'particle-atlas'
+    if atlas:
+        # Switch after the startup texture cutoff, then purge map slots.
+        # Let the player land; face a static wall rather than the pool.
+        cfg += ['r_drawentities 0', 'r_particle_jsatlas 1', 'changelevel synth1', W10,
+                'setpos 0 -300 32 0 270 0', W10, W10]
+        for stage in ('01-purged', '02-rebuilt', '03-native'):
+            if stage == '02-rebuilt':
+                cfg += ['vid_unlock', 'vid_restart', W10]
+            if stage == '03-native':
+                cfg.append('r_particle_jsatlas 0')
+            cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
+                    'screenshot', 'wait;wait']
+    else:
+        cfg += [W10, 'screenshot', 'wait;wait']
+    cfg += ['echo GLESCMP-DONE', 'quit']
     (u / 'data1' / 'x.cfg').write_text('\n'.join(cfg) + '\n')
     env = dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy',
                LIBGL_ALWAYS_SOFTWARE='1',
@@ -162,8 +183,16 @@ def render(engine, base, out, view, mesa):
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
     text = qlog.read_text(errors='replace') if qlog else ''
     renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
-    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != 1:
+    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != (3 if atlas else 1):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
+    if atlas:
+        if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
+            return None, 'static texture count changed or vid_restart did not run; see %s' % qlog
+        _, drift = psnr(shots[0], shots[1])
+        _, changed = psnr(shots[1], shots[2])
+        if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
+            return None, 'atlas: %d pixels changed on restart, %d on disable; see %s' % (
+                drift, changed, out / name)
     return shots[0], renderer
 
 
