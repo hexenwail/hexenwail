@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Crossover parity harness, stage 1: movers (GitHub #1195, #1193).
+"""Crossover parity harness, stages 1 and 2: movers, triggers and items
+(GitHub #1195).
 
 Runs a Quake map under Quake's own progs (quake-pure) and under the
-crossover modes, sets every mover off the same way in each, and diffs what
-each brush entity did against pure Quake.  See README.md.
+crossover modes, sets every mover off and picks up every item the same way
+in each, and diffs what each map entity did against pure Quake.  See
+README.md.
 
     crossover_trace.py run   --map e1m1 --mode cross  -> one trace file
     crossover_trace.py diff  REF TEST                  -> one comparison
-    crossover_trace.py sweep                           -> every map, every mode
+    crossover_trace.py sweep                           -> every map, mode and skill
 
 Needs a Quake PAK (yours: it is never in the repository) and an engine
 binary.  Nothing here runs in CI; tools/test_crossover_trace.py pins the
 data-free parts.
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
@@ -36,6 +39,7 @@ MODES = {
 MOVERS = ('func_door', 'func_door_secret', 'func_plat', 'func_button', 'func_train')
 Q_DOOR_KEYS = 8 | 16	# Quake's GOLD_KEY, SILVER_KEY
 FPS = 72
+ITEM_GAP = 36		# frames between two pickups: half a second
 
 
 def fire_plan(ents):
@@ -81,21 +85,40 @@ def fire_plan(ents):
     return plan
 
 
-def script(plan, seconds, trace_name):
-    """The cfg a run execs.  The player is put out of the world first, so
-    nothing but the plan sets a mover off."""
+def item_plan(ents):
+    """[(entity, "touch")] for every item and weapon, keyed by its place in
+    the entity lump ("@i"): the player picks each up in turn."""
+    return [('@%d' % i, 'touch') for i, e in enumerate(ents)
+            if e.get('classname', '').startswith(('item_', 'weapon_'))]
+
+
+def script(plan, items, seconds):
+    """The cfg a run execs, after the map has loaded with sv_enttrace on.
+    The player is put out of the world first, so nothing but the plan sets
+    a mover off.  Every mover goes at once; then the items are touched one
+    at a time, ITEM_GAP frames apart, so each pickup's effect on the
+    inventory is its own.  The player is emptied (sv_entempty) before
+    each, as a pickup only gives what the player lacks."""
     w = ['alias w9 "wait;wait;wait;wait;wait;wait;wait;wait;wait"',
-         'alias w72 "w9;w9;w9;w9;w9;w9;w9;w9"',
+         'alias w36 "w9;w9;w9;w9"',
+         'alias w72 "w36;w36"',
          'host_maxfps %d' % FPS, 'god', 'notarget', 'noclip',
-         'setpos 0 0 16000', 'w72',
-         'sv_enttrace %s' % trace_name, 'w72']
+         'setpos 0 0 16000', 'w72', 'w72']
     w += ['sv_entfire %s %s' % p for p in plan]
-    w += ['w72'] * seconds
+    for p in items:
+        # Empty first, so no pickup is refused for being full; a frame
+        # later, so the inventory before the touch already says so.
+        w += ['w36', 'sv_entempty', 'wait', 'sv_entfire %s %s' % p]
+    left = max(seconds * 2 - len(items), 6)	# in half seconds
+    w += ['w36'] * left
     w += ['sv_enttrace ""', 'quit']
     return '\n'.join(w) + '\n'
 
 
-def run(args, mapname, mode, out):
+def run(args, mapname, mode, out, skill=None):
+    skill = args.skill if skill is None else skill
+    if getattr(args, 'reuse', False) and Path(out).exists() and Path(out).stat().st_size:
+        return out
     files = qdata.pak_files(args.pak)
     ents = [e for e in qdata.map_entities(files, mapname)
             if not e.get('classname', '').startswith('monster_')]
@@ -108,16 +131,19 @@ def run(args, mapname, mode, out):
                                                            encoding='latin-1')
         if args.progs:
             shutil.copy(args.progs, game / 'progs.dat')
-        (game / 'xtrace.cfg').write_text(script(fire_plan(ents), args.seconds, 'trace.txt'))
+        (game / 'xtrace.cfg').write_text(script(fire_plan(ents), item_plan(ents), args.seconds))
+        # sv_enttrace before the map, so point entities get their keys as
+        # they spawn.
         cmd = [args.engine, '-basedir', args.basedir, '-userdir', str(user), '-window',
                '-width', '320', '-height', '240', '-quakemaps', args.pak, *MODES[mode],
-               '+developer', '1', '+deathmatch', '0', '+coop', '0', '+skill', str(args.skill),
-               '+playerclass', '1', '+map', mapname, '+exec', 'xtrace.cfg']
+               '+developer', '1', '+deathmatch', '0', '+coop', '0', '+skill', str(skill),
+               '+playerclass', '1', '+sv_enttrace', 'trace.txt',
+               '+map', mapname, '+exec', 'xtrace.cfg']
         env = dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy')
         env.pop('LD_LIBRARY_PATH', None)
         subprocess.run(cmd, cwd=user, env=env, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=args.seconds * 4 + 120)
+                       timeout=args.seconds * 4 + 300)
         trace = user / 'trace.txt'
         if not trace.exists() or not trace.stat().st_size:
             log = user / 'qconsole.log'
@@ -140,6 +166,21 @@ def compare(ref_path, test_path, mode, rules, fields):
     return ref.map, rows
 
 
+def pickup_table(traces):
+    """{mode: Trace} for one map and skill -> rows of what each pickup is
+    and gives in every mode, for reading against the mapping tables."""
+    gives = {mode: enttrace.pickups(tr) for mode, tr in traces.items()}
+    keys = sorted(set().union(*gives.values()), key=enttrace._keyorder)
+    rows = []
+    for key in keys:
+        row = [key]
+        for mode, tr in traces.items():
+            cls = tr.ents.get(key, {}).get('classname', '') or '-'
+            row += [cls, gives[mode].get(key, (0, ''))[1] or 'nothing']
+        rows.append(row)
+    return rows
+
+
 def report(results, fmt):
     if fmt == 'json':
         return json.dumps(results, indent=1) + '\n'
@@ -147,8 +188,9 @@ def report(results, fmt):
     for r in results:
         bad = [d for d in r['rows'] if not d['allowed']]
         ok = len(r['rows']) - len(bad)
-        out.append('== %s %s: %d difference(s)%s\n' % (
-            r['mode'], r['map'], len(bad), ', %d allowlisted' % ok if ok else ''))
+        out.append('== %s%s %s: %d difference(s)%s\n' % (
+            'skill %d ' % r['skill'] if 'skill' in r else '', r['mode'], r['map'], len(bad),
+            ', %d allowlisted' % ok if ok else ''))
         if bad:
             out.append(enttrace.table(bad))
     return ''.join(out)
@@ -163,7 +205,7 @@ def main():
         p.add_argument('--pak', required=True, help="Quake's id1/pak0.pak")
         p.add_argument('--basedir', required=True, help='Hexen II data directory')
         p.add_argument('--progs', help='Hexen II progs.dat to run (default: what the basedir has)')
-        p.add_argument('--skill', type=int, default=1)
+        p.add_argument('--skill', type=int, default=1, help='run: the skill')
         p.add_argument('--seconds', type=int, default=30, help='how long to trace after the stimulus')
         p.add_argument('--tmp', default=None, help='where run directories go')
         p.add_argument('--keep', action='store_true', help='keep the run directories')
@@ -174,7 +216,12 @@ def main():
     p = sub.choices['sweep']
     p.add_argument('--maps', default=None, help='comma list (default: every map in the PAK)')
     p.add_argument('--modes', default='cross,maps')
+    p.add_argument('--skills', default='0,2', help='comma list of skills to sweep')
+    p.add_argument('--jobs', type=int, default=1,
+                   help='maps run at once (each runs one engine at a time; 2 at most on a shared GPU)')
     p.add_argument('--outdir', required=True, help='traces and report go here')
+    p.add_argument('--reuse', action='store_true',
+                   help='diff the traces already in outdir instead of running them again')
     for p in (sub.add_parser('diff'), sub.choices['sweep']):
         p.add_argument('--allowlist', default=str(HERE / 'allowlist.tsv'))
         p.add_argument('--fields', default=','.join(enttrace.DEFAULT_FIELDS))
@@ -198,15 +245,35 @@ def main():
         outdir = Path(args.outdir)
         outdir.mkdir(parents=True, exist_ok=True)
         maps = args.maps.split(',') if args.maps else qdata.maps(qdata.pak_files(args.pak))
-        for m in maps:
-            ref = run(args, m, 'pure', outdir / ('%s-pure.trace' % m))
-            for mode in args.modes.split(','):
-                test = run(args, m, mode, outdir / ('%s-%s.trace' % (m, mode)))
-                _, rows = compare(ref, test, mode, rules, fields)
-                results.append({'map': m, 'mode': mode, 'rows': rows})
-                print('%s %s: %d' % (m, mode, sum(1 for d in rows if not d['allowed'])),
+        modes = args.modes.split(',')
+        jobs = [(int(k), m) for k in args.skills.split(',') for m in maps]
+
+        def one(job):
+            skill, m = job
+            base = outdir / ('skill%d' % skill)
+            base.mkdir(exist_ok=True)
+            paths = {'pure': run(args, m, 'pure', base / ('%s-pure.trace' % m), skill)}
+            out = []
+            for mode in modes:
+                paths[mode] = run(args, m, mode, base / ('%s-%s.trace' % (m, mode)), skill)
+                _, rows = compare(paths['pure'], paths[mode], mode, rules, fields)
+                out.append({'map': m, 'mode': mode, 'skill': skill, 'rows': rows})
+                print('skill %d %s %s: %d' % (skill, m, mode, sum(1 for d in rows if not d['allowed'])),
                       file=sys.stderr)
+            traces = {k: enttrace.parse(Path(p).read_text()) for k, p in paths.items()}
+            picks = [[skill, m] + r for r in pickup_table(traces)]
+            return out, picks
+
+        picks = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for out, p in pool.map(one, jobs):
+                results += out
+                picks += p
         (outdir / 'report.json').write_text(report(results, 'json'))
+        head = ['skill', 'map', 'entity'] + [x for mode in ['pure'] + modes
+                                             for x in ('%s class' % mode, '%s gives' % mode)]
+        (outdir / 'pickups.tsv').write_text('\t'.join(head) + '\n' +
+                                            ''.join('\t'.join(map(str, r)) + '\n' for r in picks))
     sys.stdout.write(report(results, args.format))
     return 1 if any(not d['allowed'] for r in results for d in r['rows']) else 0
 

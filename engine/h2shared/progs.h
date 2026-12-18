@@ -410,6 +410,10 @@ void PR_QuakePlayerPrecache (func_t worldspawn);	/* pr_cmds.c */
 qboolean PR_QuakeMapString (int idx, string_t *out);
 void SV_QuakeTeleportGates (void);
 void SV_EntTrace (void);	/* sv_enttrace, GitHub #1195 */
+void SV_EntTraceFreed (edict_t *ent);
+void SV_EntTraceCall (int fnum);	/* pr_exec.c */
+void SV_EntTraceSound (edict_t *ent, int channel, const char *sample);	/* PF_sound */
+extern qboolean sv_enttrace_on;
 #endif
 
 extern	unsigned short	pr_crc;

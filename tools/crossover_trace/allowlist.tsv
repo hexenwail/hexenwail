@@ -4,3 +4,9 @@
 # must name the issue or maintainer decision it comes from (#n).
 # See README.md.
 #mode	map	entity	field	reason
+maps	*	*	sample	Every sound comes from the game its source belongs to (#1168, the maintainer's rule): quake-maps runs Hexen II's gamecode, so its doors, plats, buttons, trains and triggers play Hexen II's files.
+maps	*	ambient_*	sound	#1168: quake-maps runs Hexen II's ambient code, which starts its sounds with sound(); Quake's call ambientsound(), a static sound the trace does not see.
+maps	*	trigger_teleport	present	#1175: ED_QuakeTeleportGates keeps a targeted teleporter out of the world except for the 0.2 s after it fires, which is Quake's rule; Quake's own teleport_touch checks the time instead and stays in the world.
+maps	*	misc_explobox*	solid	#1175 table (quakemap_spawn.h): a Quake exploding box is Hexen II's obj_barrel_exploding, which is SOLID_SLIDEBOX where Quake's is SOLID_BBOX.
+maps	start	trigger_setskill	present	#1175 table (quakemap_spawn.h): trigger_setskill is removed when the gamecode has none, and base Hexen II's is commented out (only the mission pack has one).
+*	*	light	used	Measurement, not behaviour (#1195): Hexen II toggles a targeted light by its style from SUB_UseTargets (lightstyle_change), never through light.use, so there is no use call to see. The style change itself is not traced yet.
