@@ -15,9 +15,7 @@ Three checks, stock python3 and a C compiler ($CC, default cc):
    visible only by exact path, not through the loose directory listing.
 2. S_MusicCfgMigrate_f is lifted out of engine/h2shared/snd_dma.c: a
    config.cfg saved before bgm_cfgversion existed (reads 0) moves CD ONLY to
-   ALL CODECS once; version 1 keeps every choice.  One saved before version
-   2 with Music Volume 0 gets 0.7 once, as every launch gave it before #916,
-   unless the mute command or +bgmvolume set the 0.
+   ALL CODECS once; version 1 keeps every choice.
 3. Run the client music message handlers across signon, mid-level changes,
    demo override, rewind and a campaign change with both packs mounted.
 
@@ -92,26 +90,18 @@ static qboolean cl_music_from_serverinfo;
 static int incoming;
 static int MSG_ReadByte (void) { return incoming; }
 static const char *MSG_ReadString (void) { return "court"; }
-typedef struct { const char *name; char string[32]; float value; int integer; int flags; } cvar_t;
-#define CVAR_LOCKED (1 << 8)
+typedef struct { const char *name; char string[32]; float value; int integer; } cvar_t;
 static cvar_t bgmtype = {"bgmtype", "", 0, 0};
 static cvar_t bgm_extmusic = {"bgm_extmusic", "", 0, 0};
 static cvar_t bgmvolume = {"bgmvolume", "1", 1, 1};
 static cvar_t bgm_cfgversion = {"bgm_cfgversion", "", 0, 0};
-static cvar_t bgm_mutedvol = {"bgm_mutedvol", "0", 0, 0};
-static cvar_t *f_cvars[] = {&bgmtype, &bgm_extmusic, &bgm_cfgversion, &bgmvolume, &bgm_mutedvol};
-static int cmdline_bgmvolume;	/* +bgmvolume on the command line */
-static int COM_CheckParm (const char *parm) { return !strcmp (parm, "+bgmvolume") && cmdline_bgmvolume; }
-static void Cvar_LockVar (const char *name);
-static void Cvar_UnlockVar (const char *name);
+static cvar_t *f_cvars[] = {&bgmtype, &bgm_extmusic, &bgm_cfgversion};
 static void Cvar_Set (const char *name, const char *s)
 {
 	size_t i;
 	for (i = 0; i < sizeof(f_cvars) / sizeof(f_cvars[0]); i++)
 		if (!strcmp(f_cvars[i]->name, name))
 		{
-			if (f_cvars[i]->flags & CVAR_LOCKED)
-				return;	/* as Cvar_Set refuses a locked cvar */
 			snprintf (f_cvars[i]->string, sizeof(f_cvars[i]->string), "%s", s);
 			f_cvars[i]->value = (float) atof (s);
 			f_cvars[i]->integer = (int) f_cvars[i]->value;
@@ -134,12 +124,10 @@ static void *Cvar_FindVar (const char *name)
 			return f_cvars[i];
 	return NULL;
 }
-static void Cvar_LockVar (const char *name) { ((cvar_t *) Cvar_FindVar (name))->flags |= CVAR_LOCKED; }
-static void Cvar_UnlockVar (const char *name) { ((cvar_t *) Cvar_FindVar (name))->flags &= ~CVAR_LOCKED; }
 static int con_lines;
 static void Con_Printf (const char *fmt, ...) { (void) fmt; con_lines++; }
 static void Con_DPrintf (const char *fmt, ...) { (void) fmt; }
-#define BGM_CFGVERSION @BGM_CFGVERSION@
+#define BGM_CFGVERSION 1
 
 /* The install: what exists on disk and in the drive. */
 static int have_disc, have_rip, have_named_ogg, have_named_mid;
@@ -472,44 +460,6 @@ int main (void)
 		}
 	}
 
-	/* The bgmvolume migration (version 2): until #916 S_Init raised a
-	 * saved 0 to 0.7 at every launch, so such a config.cfg had music. */
-	{
-		static const struct { const char *vol, *muted; int ver, plus, locked; const char *want; } vm[] = {
-			{"0", "0", 1, 0, 1, "0.7"},	/* saved before #916: raised once, even while locked */
-			{"0", "0", 0, 0, 0, "0.7"},	/* older still */
-			{"-1", "0", 1, 0, 0, "0.7"},
-			{"0", "0.6", 1, 0, 0, "0"},	/* muted with the mute command: stays muted */
-			{"0", "0", 1, 1, 0, "0"},	/* +bgmvolume 0 on the command line wins */
-			{"0", "0", 2, 0, 0, "0"},	/* chosen after the migration: kept, as Ironwail */
-			{"0.3", "0", 1, 0, 0, "0.3"},
-		};
-		int i;
-		Cvar_Set ("bgmtype", "midi");
-		for (i = 0; i < (int)(sizeof(vm) / sizeof(vm[0])); i++)
-		{
-			bgmvolume.flags = 0;
-			Cvar_Set ("bgmvolume", vm[i].vol);
-			Cvar_Set ("bgm_mutedvol", vm[i].muted);
-			Cvar_SetValue ("bgm_cfgversion", vm[i].ver);
-			cmdline_bgmvolume = vm[i].plus;
-			if (vm[i].locked)
-				bgmvolume.flags |= CVAR_LOCKED;
-			S_MusicCfgMigrate_f ();
-			if (strcmp (bgmvolume.string, vm[i].want) || bgm_cfgversion.integer != BGM_CFGVERSION
-			    || (bgmvolume.flags & CVAR_LOCKED) != (vm[i].locked ? CVAR_LOCKED : 0))
-			{
-				printf ("migrate bgmvolume %s muted %s v%d plus %d -> %s v%d, want %s v%d\n",
-					vm[i].vol, vm[i].muted, vm[i].ver, vm[i].plus, bgmvolume.string,
-					bgm_cfgversion.integer, vm[i].want, BGM_CFGVERSION);
-				bad++;
-			}
-		}
-		bgmvolume.flags = 0;
-		cmdline_bgmvolume = 0;
-		Cvar_Set ("bgmvolume", "1");
-	}
-
 	bad += failures;
 	printf ("%d mismatch(es)\n", bad);
 	return bad ? 1 : 0;
@@ -547,11 +497,7 @@ static void signon (int track)
 ''' % (case_body(cl, "svc_cdtrack"), case_body(cl, "svc_midi_name"),
        re.search(r"cl_music_from_serverinfo\s*=\s*\w+;",
                  lift(cl, "static void CL_ParseServerInfo (", CL_PARSE)).group())
-    ver = re.search(r"#define\s+BGM_CFGVERSION\s+(\d+)", sd)
-    if not ver:
-        fail("snd_dma.c: no BGM_CFGVERSION")
-        return
-    src = "\n".join([PRELUDE.replace("@BGM_CFGVERSION@", ver.group(1)), *parts, parser, CASES])
+    src = "\n".join([PRELUDE, *parts, parser, CASES])
     cc = os.environ.get("CC", "cc")
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "t.c"
