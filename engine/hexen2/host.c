@@ -1138,6 +1138,7 @@ static void _Host_ServerFrame (void)
 // always pause in single player if in console or menus
 	if (!sv.paused && (svs.maxclients > 1 || Key_GetDest() == key_game))
 	{
+		SV_QuakeTeleportGates ();
 		SV_Physics ();
 	}
 }
@@ -1194,7 +1195,10 @@ static void Host_ServerFrame (void)
 // move things around and think
 // always pause in single player if in console or menus
 	if (!sv.paused && (svs.maxclients > 1 || Key_GetDest() == key_game))
+	{
+		SV_QuakeTeleportGates ();
 		SV_Physics ();
+	}
 
 // send all messages to the clients
 	SV_UpdateQuakeStats ();

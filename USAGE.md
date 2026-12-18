@@ -96,7 +96,7 @@ gamecode, palette, HUD and sounds.
 | Quake | The Quake player against Quake's monsters, on Quake's maps (#997) | `start`, Quake's skill hub |
 | Crossover | A Hexen II class against Quake's monsters (#998) | the class and difficulty menus, then `e1m1` |
 | Reverse crossover | The Quake player against Hexen II's monsters. **Not built yet** (#1174), so it is shown dimmed | |
-| Quake maps | A Hexen II class against Hexen II's monsters on Quake's maps (#1175). Only E1M1 has monsters so far | the class and difficulty menus, then `e1m1` |
+| Quake maps | A Hexen II class against Hexen II's monsters on Quake's maps (#1175) | the class and difficulty menus, then `e1m1` |
 
 All the modes still use Hexen II's HUD, menus and console font. Quake's
 own HUD is part of #997. The browser build shows the Quake row as
@@ -117,8 +117,22 @@ With registered Hexen II data, run
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
 The engine reads the archive's `maps/*.bsp` files and automatically uses
 its `gfx/palette.lmp` for their textures. Hexen II models, HUD and native
-maps keep their own colors. By default E1M1 uses Hexen II archers and
-small red spiders in place of soldiers and dogs.
+maps keep their own colors.
+
+Without `-quakecross`, `-quakeprogs` or `-quakeplayer` this is the Quake
+maps mode: the maps run with Hexen II's own gamecode, and you play one of
+the four classes against Hexen II monsters, matched to Quake's by role.
+Soldiers become archers, dogs small red spiders, knights scorpions, death
+knights werejaguars, ogres archer lords, scrags fire imps, fiends
+werepanthers, shamblers iron golems, zombies mummies, enforcers skull
+wizards, vores skull wizard lords, spawn large yellow spiders, rotfish
+hydras, and Chthon a fallen angel lord that the lightning traps bring down.
+Weapons, ammunition, armor, health and powerups become class weapons,
+mana, armor pieces and artifacts. Silver and gold keys open their doors
+and runes go to the puzzle inventory. Doors, secrets, teleporters, exits
+and saves work as in Quake. The start map's skill halls need the
+mission pack (`-portals`); without it the skill stays as started, and
+the episode 2 to 4 halls stay shut unless the PAK has those maps.
 
 For experimental crossover play with a Hexen II class and its own weapons,
 use `hexenwail -noportals -quakemaps /path/to/ID1/PAK0.PAK -quakecross +map e1m1`.
@@ -126,7 +140,7 @@ This runs soldiers, dogs, knights, fiends, ogres, scrags, zombies and
 shamblers from a trusted Quake 1.06 shareware PAK. As in Quake, only a
 single hit of 60 or more gibs a zombie. A shambler's lightning is drawn
 with Quake's bolt model.
-Weapon and ammunition pickups give class weapons and mana. Silver and gold
+Pickups become class weapons, mana, armor and artifacts as above. Silver and gold
 keys appear in the puzzle inventory as the Castle Key and Treasury Key,
 respectively. Opening the matching door consumes the key. Quake's ambient
 sounds play, except dripping water, and exploding boxes blow up with

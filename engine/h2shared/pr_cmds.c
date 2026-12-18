@@ -4440,6 +4440,15 @@ static void PF_concatv(void)
 static void PF_GetString(void)
 {
 	int idx = (int) G_FLOAT(OFS_PARM0);
+#ifndef H2W
+	string_t quake;
+
+	if (PR_QuakeMapString (idx, &quake))
+	{
+		G_INT(OFS_RETURN) = quake;
+		return;
+	}
+#endif
 
 	if (idx < 1 || idx > host_string_count)
 	{

@@ -115,6 +115,9 @@ jobs:
       - name: Known-string tables off the zone
         run: python3 tools/test_knownstrings_heap.py
 
+      - name: Quake map spawn tables resolve under Hexen II gamecode
+        run: python3 tools/test_quakemap_tables.py
+
       - name: One SoundFont pin
         run: python3 tools/test_soundfont_pin.py
 

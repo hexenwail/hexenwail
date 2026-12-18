@@ -406,6 +406,9 @@ func_t PR_QuakePlayerCall (func_t target);
 func_t PR_QuakePlayerEntry (func_t fnum);
 qboolean PR_QuakePlayerSpawnParms (void);
 void PR_QuakePlayerPrecache (func_t worldspawn);	/* pr_cmds.c */
+/* -quakemaps with Hexen II gamecode (GitHub #1175) */
+qboolean PR_QuakeMapString (int idx, string_t *out);
+void SV_QuakeTeleportGates (void);
 #endif
 
 extern	unsigned short	pr_crc;
