@@ -20,6 +20,8 @@ on:
       - 'flake.lock'
       - '.github/workflows/security-scan.yml'
       - '.github/vulnix-whitelist.toml'
+      - 'docs/security/libsndfile-audit-2026-11.md'
+      - 'scripts/check-libsndfile-pin.sh'
       - 'scripts/vulnix-report.py'
       - 'tools/test_vulnix_report.py'
 
@@ -136,6 +138,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+
+      - name: Compare native and portable libsndfile backports with the audit
+        run: |
+          rc=0
+          scripts/check-libsndfile-pin.sh > "$RUNNER_TEMP/sndfile.txt" 2>&1 || rc=$?
+          {
+            echo '## libsndfile patch markers (#168)'
+            echo '```'
+            cat "$RUNNER_TEMP/sndfile.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$rc" in
+            0) ;;
+            1) echo "::warning::libsndfile version or patch markers changed; review #168" ;;
+            *) echo "::warning::Could not check libsndfile; see the run summary" ;;
+          esac
 
       - uses: cachix/install-nix-action@v31
         with:
