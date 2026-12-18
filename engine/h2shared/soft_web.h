@@ -76,6 +76,7 @@ extern cvar_t	r_hdr_exposure;
 extern cvar_t	gl_overbright_models;
 extern cvar_t	gl_coloredlight;
 extern cvar_t	r_softparticles;
+extern cvar_t	r_softparticles_scale;
 extern cvar_t	gl_waterwarp_speed;
 extern cvar_t	gl_waterwarp_amount;
 extern cvar_t	r_renderer;	/* "software" here; "opengl"/"gles" on the GL builds */
@@ -131,23 +132,34 @@ static inline qboolean Stipple_Passes (int x, int y, int threshold)
 	return stipple4x4[((y & 3) << 2) | (x & 3)] < threshold;
 }
 
-/* Match GL's override order for embedded sprites. Negative coverage
- * selects the original palette tint (including odd-index blending). */
-static inline int R_SpriteCoverage (const entity_t *e)
+/* Match GL's override order for embedded sprites. Keep the unquantized
+ * alpha until after any intersection fade. Negative selects the original
+ * palette tint (including odd-index blending). */
+static inline float R_SpriteAlpha (const entity_t *e)
 {
 	qboolean translucent = (e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT);
 
 	if (e->alpha != ENTALPHA_DEFAULT)
-		return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
+		return ENTALPHA_DECODE(e->alpha);
 	if (translucent && r_fx_alpha.value >= 0)
-		return Stipple_Threshold (r_fx_alpha.value);
+		return r_fx_alpha.value > 1 ? 1 : r_fx_alpha.value;
 	if (gl_spritealpha.value >= 0)
 	{
 		if (e->model->flags & EF_TRANSPARENT)
-			return Stipple_Threshold (127.0f / 255.0f);
-		return gl_spritealpha.value >= 255 ? 16 : Stipple_Threshold ((int)gl_spritealpha.value / 255.0f);
+			return 127.0f / 255.0f;
+		return gl_spritealpha.value >= 255 ? 1.0f : (int)gl_spritealpha.value / 255.0f;
 	}
-	return translucent ? -1 : 16;
+	return translucent ? -1.0f : 1.0f;
+}
+
+static inline int R_SpriteCoverage (float alpha)
+{
+	return alpha < 0 ? -1 : Stipple_Threshold (alpha);
+}
+
+static inline qboolean R_SoftSpritesEnabled (int enabled, float distance)
+{
+	return enabled && distance >= 1.0f && isfinite (distance);
 }
 
 /* Alias skins with their own palette effects keep them unless the

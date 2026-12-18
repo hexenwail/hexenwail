@@ -203,6 +203,11 @@ renderer uses a dot pattern for these overrides. The first setting wins
 for translucent effects; a sprite's own opacity takes priority over both.
 Set both to `-1` to restore the original palette blending.
 
+Turn on **Display → Rendering → Soft Sprites** (`r_softparticles 1`) to
+fade sprites where they meet a wall or floor. `r_softparticles_scale`
+sets the fade distance in map units (default `8`). Both settings are
+saved. Turn Soft Sprites off for the original sharp edges.
+
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
   build (`gl_rmain.c`), and the client honours them. So does `r_dlight_occlusion`
@@ -498,9 +503,9 @@ assembles `engine/build/bin`, the webgl2 build. Serve `dist-software/` as
 
 These follow from the design rather than being bugs:
 
-- no fog, no skyboxes, no GPU post-processing (HDR, FXAA, motion blur, soft
-  particles): their cvars exist where shared code names them, the menu hides
-  their rows, and nothing reads them;
+- no fog, no skyboxes, no GPU post-processing (HDR, FXAA, motion blur):
+  their cvars exist where shared code names them, the menu hides their
+  rows, and nothing reads them;
 - no 2D scaling beyond the presenter's: the UI is drawn at the render resolution;
 - no multithreading: the rasterizer runs on the main wasm thread, which is why
   auto mode stops at 1024x768.
