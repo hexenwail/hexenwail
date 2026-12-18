@@ -15,9 +15,14 @@ SV_EntFire_f).  One line per record, tab separated:
     U  <key>  <other>                  the entity's use ran; other set it off
     C  <key>  <text>                   the entity centerprinted text to the
                                        player, line breaks as \\n
-    S  <key>  <channel>  <sample>      the entity started a sound (as played)
+    S  <key>  <channel>  <sample>  <by>
+                                       the entity started a sound (as sent)
                                        "sound" compares when and on which
-                                       channel, "sample" which file
+                                       channel, "sample" which file; <by>
+                                       is self, whose code played it.  A
+                                       sound a map entity plays on the
+                                       player is that entity's "psound"
+                                       and "psample" (a message's beep)
     P  <field>=<value> ...             the player's inventory changed (and
                                        serverflags, where Quake's runes go)
 
@@ -37,9 +42,10 @@ import math
 import re
 
 STATE_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'velocity', 'movetype', 'model')
-EVENT_FIELDS = ('used', 'sound', 'sample', 'print', 'gives')
+EVENT_FIELDS = ('used', 'sound', 'sample', 'psound', 'psample', 'print', 'gives')
 FIELDS = STATE_FIELDS + EVENT_FIELDS
-DEFAULT_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'used', 'sound', 'sample', 'print',
+DEFAULT_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'used', 'sound', 'sample',
+                  'psound', 'psample', 'print',
                   'gives')
 # A point entity's origin and angles are each game's own business (an item
 # sits on its feet in one and above them in the other, and spins in one):
@@ -59,6 +65,7 @@ class Trace:
         self.ents = {}		# key -> {'classname', 'targetname', 'times', 'states'}
         self.used = {}		# key -> [(time, other)]
         self.sounds = {}	# key -> [(time, channel, sample)]
+        self.psounds = {}	# key -> [(time, channel, sample)] it played on the player
         self.prints = {}	# key -> [(time, text)]
         self.inv_times = []	# player inventory: times and full states
         self.inv_states = []
@@ -150,6 +157,9 @@ def parse(text):
                 tr.prints.setdefault(f[1], []).append((now, _text(f[2] if len(f) > 2 else '')))
             elif kind == 'S':
                 tr.sounds.setdefault(f[1], []).append((now, int(f[2]), f[3]))
+                by = f[4] if len(f) > 4 else ''
+                if f[1] == 'player' and by[:1] in ('*', '@'):
+                    tr.psounds.setdefault(by, []).append((now, int(f[2]), f[3]))
             elif kind == 'P':
                 for kv in f[1:]:
                     k, v = kv.split('=', 1)
@@ -332,7 +342,7 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
     ref_gives, test_gives = pickups(ref), pickups(test)
     keys = set(ref.ents) | set(test.ents) | set(ref.used) | set(test.used)
     keys |= set(ref.sounds) | set(test.sounds) | set(ref_gives) | set(test_gives)
-    keys |= set(ref.prints) | set(test.prints)
+    keys |= set(ref.prints) | set(test.prints) | set(ref.psounds) | set(test.psounds)
     keys = {k for k in keys if k[:1] in ('*', '@')}
     for key in sorted(keys, key=_keyorder):
         cls = (ref.ents.get(key) or test.ents.get(key) or {}).get('classname', '')
@@ -369,6 +379,8 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
             for f, lists, part in (('used', (ref.used, test.used), None),
                                     ('sound', (ref.sounds, test.sounds), (1,)),
                                     ('sample', (ref.sounds, test.sounds), (2,)),
+                                    ('psound', (ref.psounds, test.psounds), (1,)),
+                                    ('psample', (ref.psounds, test.psounds), (2,)),
                                     ('print', (ref.prints, test.prints), None)):
                 if f in fields:
                     window = (max(ref.frames[0], test.frames[0] - min(shifts)),

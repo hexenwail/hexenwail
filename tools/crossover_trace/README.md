@@ -105,7 +105,7 @@ Single-player rules only: deathmatch respawn is not run, since cheats
 | `E` | key, classname, targetname, origin, angles, velocity, solid, movetype, model, absmin, absmax | a map entity changed this frame |
 | `R` | key | a map entity went away |
 | `U` | key, other | the entity's `use` ran; `other` is what set it off |
-| `S` | key, channel, sample | the entity started a sound, as `SV_StartSound` sent it: one it drops (not precached, no room) is not written (#1247).  `quake:` names are Quake's files, #1208 |
+| `S` | key, channel, sample, by | the entity started a sound, as `SV_StartSound` sent it: one it drops (not precached, no room) is not written (#1247).  `quake:` names are Quake's files, #1208.  `by` is `self`, whose code played it (#1255) |
 | `C` | key, text | the entity centerprinted text to the player (`PF_centerprint`); a line break, Quake's newline or Hexen II's `@`, is written `\n` |
 | `P` | `field=value` ... | the player's inventory changed (only the fields that did), and the `serverflags` global, which holds Quake's runes |
 
@@ -171,6 +171,7 @@ order, each within 0.1 s.
 | `used` | the `use` calls that reach it, and from what |
 | `sound` | when it starts a sound, on which channel |
 | `sample` | which sound file |
+| `psound`, `psample` | a sound the entity's code played on the player (a message's beep, a pickup's sound): when, on which channel, and which file (#1255).  The player's own sounds are not compared |
 | `print` | what it centerprints, and when.  Spaces at a line's ends, and runs of them, are not compared |
 | `gives` | for a pickup: that it gives something, and the same health when both give health.  What else it gives is the mapping tables' business (#1174, #1175), listed in `pickups.tsv` |
 
@@ -219,7 +220,10 @@ try sound, in both modes (#1239).  The key sounds, and the start map's
 registered-only beep, are Quake's files in quake-maps too, which mounts
 them alone of the PAK's sounds (the beep is the player's, so the trace
 does not compare it), and the
-sigil centerprints Quake's "You got the rune!" (#1247).  The engine plays Quake's part where
+sigil centerprints Quake's "You got the rune!" (#1247).  A fixture's
+message beeps Quake's `misc/talk.wav` on Quake's channel, the
+unregistered gate beeps once, and a counter's "Sequence completed!" is
+silent, as in Quake (#1255).  The engine plays Quake's part where
 Hexen II's code differs (`ED_QuakeFixtureCall` in pr_edict.c, pinned by
 `tools/test_quake_fixtures.py`).
 

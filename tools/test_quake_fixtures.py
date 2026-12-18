@@ -26,7 +26,11 @@ The key sounds are Quake's files in both modes (#1247): the Quake maps
 mode mounts exactly these sounds from the Quake PAK (quakefs.rs
 FS_QUAKE_MAPS_SOUNDS), which must be the files pr_edict.c plays.  And a
 sigil's puzzle piece on a Quake map centerprints Quake's "You got the
-rune!" in place of Hexen II's sprints, in both modes.
+rune!" in place of Hexen II's sprints, in both modes.  Where a map
+fixture prints its message, Hexen II's misc/comm.wav beep on the player
+is Quake's misc/talk.wav on Quake's channel, the unregistered gate beeps
+once, and counter_use's beep, which Quake does not make, is skipped
+(#1255).
 
 The crossover harness (tools/crossover_trace) proves the behaviour against
 pure Quake with a Quake PAK.  This pins, with no game data:
@@ -97,8 +101,9 @@ def checks(src):
             fails.append(what)
 
     ed, ex = src[EDICT], src[EXEC]
-    check(re.search(r"if \(qm_fixture_calls\)\s*ED_QuakeFixtureCall \(a->function\);", ex),
-          "OP_CALL does not call ED_QuakeFixtureCall while qm_fixture_calls")
+    check(re.search(r"if \(qm_fixture_calls && ED_QuakeFixtureCall \(a->function\) &&\s*"
+                    r"newf->first_statement < 0\)\s*break;", ex),
+          "OP_CALL does not call ED_QuakeFixtureCall while qm_fixture_calls, or skips more than a builtin")
     check(guarded(ex, "ED_QuakeFixtureCall (a->function)"), "the OP_CALL hook is not under #ifndef H2W")
 
     load = func_body(ed, "ED_QuakeFixturesLoading")
@@ -169,10 +174,22 @@ def checks(src):
           '"You need the %s %s"' in km, "a key door's message is not Quake's, by worldtype")
     check(re.search(r"ED_CrossDoor \(ent, flags\);\s*ED_QuakeKeyMessage \(ent, flags\);", ed),
           "ED_QuakeMover does not give key doors their message")
-    beep = call.split('"trigger_onlyregistered"')[1] if '"trigger_onlyregistered"' in call else ""
-    check("4 /* CHAN_BODY */" in beep and "*sv_globals.other" in beep and
-          "self->v.message && self->v.nextthink <= *sv_globals.time" in beep,
-          "the unregistered gate does not beep the toucher on CHAN_BODY")
+    beep = func_body(ed, "ED_QuakeMessageBeep")
+    check("return ED_QuakeMessageBeep (self);" in call and 'qm_sound = ED_FindH2Function ("sound");' in ed,
+          "the sound builtin is not hooked (#1255)")
+    check('strcmp (G_STRING(OFS_PARM2), "misc/comm.wav")' in beep and
+          "NUM_FOR_EDICT (PROG_TO_EDICT (to)) > svs.maxclients" in beep and
+          "NUM_FOR_EDICT (self) <= svs.maxclients" in beep,
+          "the message beep is not only a map fixture's comm.wav on the player")
+    check("!ED_IsQuakeMessage (self->v.message) && !ED_IsQuakeMessage (owner->v.message)" in beep and
+          "G_INT(OFS_PARM2) = PR_SetEngineString (ED_QuakeTalkSound ());" in beep,
+          "a Quake message does not beep Quake's talk.wav")
+    check(re.search(r'"trigger_onlyregistered"\)\)\s*G_FLOAT\(OFS_PARM1\) = 4;', beep),
+          "the unregistered gate does not beep once, on CHAN_BODY")
+    check(re.search(r'"trigger_counter"\)\)\s*return true;', beep),
+          "counter_use's comm.wav, which Quake does not play, is not skipped")
+    check("*sv_globals.other" not in call, "the unregistered gate still beeps a second time")
+    check("PR_CrossPrecacheSound (ED_QuakeTalkSound ());" in load, "talk.wav is not precached on every Quake map")
     check(re.search(r'qm_fixture_calls &&\s*!strcmp \(PR_GetString\(ent->v.classname\), "trigger_onlyregistered"\)\)'
                     r'\s*func = ED_FindFunction \("trigger_multiple"\);', ed),
           "the unregistered gate does not spawn as Hexen II's trigger_multiple")
@@ -230,7 +247,8 @@ def checks(src):
 
 
 MUTANTS = [
-    (EXEC, "if (qm_fixture_calls)\n\t\t\tED_QuakeFixtureCall (a->function);", "if (qm_fixture_calls)\n\t\t\t;"),
+    (EXEC, "if (qm_fixture_calls && ED_QuakeFixtureCall (a->function) &&\n\t\t    newf->first_statement < 0)",
+     "if (qm_fixture_calls && ED_QuakeFixtureCall (a->function))"),
     (EDICT, "sv.worldmodel->path_id != 0 || ", ""),
     (EDICT, "!progs || progs->crc == 5927 ||\n\t    (progs != pr_cross_image", "!progs ||\n\t    (progs != pr_cross_image"),
     (EDICT, 'ED_FindH2Function ("train_wait")', 'ED_FindFunction ("train_wait")'),
@@ -247,10 +265,12 @@ MUTANTS = [
     (EDICT, "ent->v.message = ed_qkeys.message[0] ? ED_QuakeMapString (ed_qkeys.message) : 0;", ""),
     (EDICT, '{ "key", "runekey", "keycard" }', '{ "key", "key", "key" }'),
     (EDICT, "ED_CrossDoor (ent, flags);\n\t\tED_QuakeKeyMessage (ent, flags);", "ED_CrossDoor (ent, flags);"),
-    (EDICT, "4 /* CHAN_BODY */", "2 /* CHAN_BODY */"),
+    (EDICT, "G_FLOAT(OFS_PARM1) = 4;	/* CHAN_BODY */", "G_FLOAT(OFS_PARM1) = 2;	/* CHAN_BODY */"),
+    (EDICT, '"trigger_counter"))\n\t\treturn true;', '"trigger_counter"))\n\t\treturn false;'),
+    (EDICT, "NUM_FOR_EDICT (self) <= svs.maxclients)\n\t\treturn false;", "0)\n\t\treturn false;"),
+    (EDICT, "\tPR_CrossPrecacheSound (ED_QuakeTalkSound ());\n\tqm_fixture_calls = true;", "\tqm_fixture_calls = true;"),
     (EDICT, "G_INT(OFS_PARM1) == text", "G_INT(OFS_PARM0) == text"),
     (EDICT, "\t\t\tbuf[j++] = '@';", "\t\t\tbuf[j++] = '\\n';"),
-    (EDICT, "self->v.message && self->v.nextthink", "self->v.nextthink"),
     (QUAKEFS, 'b"sound/doors/runetry.wav",', 'b"sound/doors/runtry.wav",'),
     (QUAKEFS, '    b"sound/misc/talk.wav",\n', ''),
     (EDICT, '\treturn QUAKE_SOUND_PREFIX "misc/talk.wav";', '\treturn "misc/comm.wav";'),
@@ -289,7 +309,8 @@ def main():
         print("\n".join("FAIL: " + m for m in missed))
         return 1
     print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers, "
-          "Quake's message text, key sounds in quake-maps and the sigil (#1228..#1231, #1239, #1247): "
+          "Quake's message text and beeps, key sounds in quake-maps and the sigil "
+          "(#1228..#1231, #1239, #1247, #1255): "
           "%d mutants caught" % len(MUTANTS))
     return 0
 

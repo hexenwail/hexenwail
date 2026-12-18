@@ -4386,7 +4386,7 @@ const FS_QUAKE_MAPS: c_int = 1;
 /// Quake's own gamecode, models and sounds on its maps (#997).
 const FS_QUAKE_PROGS: c_int = 2;
 /// The only Quake sounds the maps mode mounts: a key door's unlock and
-/// try sounds, and the start map's unregistered-gate beep, which the
+/// try sounds, and the beep of a fixture's message (#1255), which the
 /// maintainer decided are Quake's own there too (#1247).  pr_edict.c
 /// ED_QuakeKeySound, ED_QuakeTrySound and ED_QuakeTalkSound play them
 /// under the quake: name, so the client reads them from this PAK alone

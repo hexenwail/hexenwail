@@ -3321,7 +3321,7 @@ static void ED_QuakeTeleportGates (void)
  * them.  qm_fixture_calls is false everywhere else. */
 qboolean	qm_fixture_calls;
 static int	qm_door_fire, qm_train_wait, qm_multi_trigger, qm_sub_null, qm_sub_remove;
-static int	qm_centerprint, qm_sprint, qm_get_puzzle;
+static int	qm_centerprint, qm_sprint, qm_get_puzzle, qm_sound;
 static float	*qm_fired;	/* per edict: the time its multi_trigger ran */
 static int	qm_fired_count;
 static qboolean	qm_fired_pending;
@@ -3373,6 +3373,14 @@ static int ED_FindH2Function (const char *name)
 	return 0;
 }
 
+/* Quake's message beep (ED_QuakeMessageBeep), Quake's file in both
+ * modes (#1247): the Quake maps mode mounts it (quakefs.rs
+ * FS_QUAKE_MAPS_SOUNDS). */
+static const char *ED_QuakeTalkSound (void)
+{
+	return QUAKE_SOUND_PREFIX "misc/talk.wav";
+}
+
 /* Before the first entity of any map. */
 static void ED_QuakeFixturesLoading (void)
 {
@@ -3390,6 +3398,7 @@ static void ED_QuakeFixturesLoading (void)
 	qm_centerprint = ED_FindH2Function ("centerprint");
 	qm_sprint = ED_FindH2Function ("sprint");
 	qm_get_puzzle = ED_FindH2Function ("GetPuzzle");
+	qm_sound = ED_FindH2Function ("sound");
 	if (qm_fired_count < sv_max_edicts)
 	{
 		free (qm_fired);
@@ -3399,6 +3408,8 @@ static void ED_QuakeFixturesLoading (void)
 			Sys_Error ("%s: out of memory", __thisfunc__);
 	}
 	memset (qm_fired, 0, qm_fired_count * sizeof(*qm_fired));
+	/* ED_QuakeMessageBeep's */
+	PR_CrossPrecacheSound (ED_QuakeTalkSound ());
 	qm_fixture_calls = true;
 }
 
@@ -3413,13 +3424,6 @@ static void ED_QuakeSoundOn (edict_t *ent, int channel, const char *sample)
 static void ED_QuakeSound (edict_t *ent, const char *sample)
 {
 	ED_QuakeSoundOn (ent, 2 /* CHAN_VOICE */, sample);
-}
-
-/* Quake's onlyregistered beep, Quake's file in both modes (#1247): the
- * Quake maps mode mounts it (quakefs.rs FS_QUAKE_MAPS_SOUNDS). */
-static const char *ED_QuakeTalkSound (void)
-{
-	return QUAKE_SOUND_PREFIX "misc/talk.wav";
 }
 
 /* Quake's func_door gives every door of the map its world's key sound,
@@ -3499,8 +3503,48 @@ static void ED_QuakeCenterPrint (edict_t *self, edict_t *client, const char *tex
 	MSG_WriteString (&svs.clients[n - 1].message, text);
 }
 
-/* pr_exec.c, at every call the bytecode makes while qm_fixture_calls. */
-void ED_QuakeFixtureCall (int fnum)
+/* A Quake message: a text ED_QuakeMapString keeps, not a strings.txt line. */
+static qboolean ED_IsQuakeMessage (float message)
+{
+	string_t text;
+
+	return message && PR_QuakeMapString ((int)message, &text);
+}
+
+/* The sound builtin, its parameters set; true skips it.  Hexen II beeps
+ * misc/comm.wav on the player where a map fixture prints (#1255):
+ *  - SUB_UseTargets and door_touch on CHAN_VOICE, secret_touch on
+ *    CHAN_BODY: Quake's SUB_UseTargets, door_touch and fd_secret_touch
+ *    beep misc/talk.wav on the same channels;
+ *  - the unregistered gate's SUB_UseTargets: Quake's
+ *    trigger_onlyregistered_touch beeps once, on CHAN_BODY;
+ *  - counter_use's "Sequence completed!": Quake's is silent. */
+static qboolean ED_QuakeMessageBeep (edict_t *self)
+{
+	int		to = G_INT(OFS_PARM0);
+	edict_t		*owner;
+	const char	*name;
+
+	if (strcmp (G_STRING(OFS_PARM2), "misc/comm.wav") ||
+	    to <= 0 || to >= sv.num_edicts * pr_edict_size ||
+	    NUM_FOR_EDICT (PROG_TO_EDICT (to)) > svs.maxclients ||
+	    NUM_FOR_EDICT (self) <= svs.maxclients)
+		return false;
+	name = PR_GetString (self->v.classname);
+	if (!strcmp (name, "trigger_counter"))
+		return true;
+	owner = PROG_TO_EDICT (self->v.owner);
+	if (!ED_IsQuakeMessage (self->v.message) && !ED_IsQuakeMessage (owner->v.message))
+		return false;
+	G_INT(OFS_PARM2) = PR_SetEngineString (ED_QuakeTalkSound ());
+	if (!strcmp (name, "trigger_onlyregistered"))
+		G_FLOAT(OFS_PARM1) = 4;	/* CHAN_BODY */
+	return false;
+}
+
+/* pr_exec.c, at every call the bytecode makes while qm_fixture_calls.
+ * True: skip the call, a builtin Hexen II makes where Quake does not. */
+qboolean ED_QuakeFixtureCall (int fnum)
 {
 	edict_t		*self;
 	eval_t		*v;
@@ -3508,12 +3552,15 @@ void ED_QuakeFixtureCall (int fnum)
 	const char	*sample;
 
 	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger &&
-	    fnum != qm_centerprint && fnum != qm_sprint && fnum != qm_get_puzzle)
-		return;
+	    fnum != qm_centerprint && fnum != qm_sprint && fnum != qm_get_puzzle &&
+	    fnum != qm_sound)
+		return false;
 	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
-		return;
+		return false;
 	self = PROG_TO_EDICT (s);
-	if (fnum == qm_sprint || fnum == qm_get_puzzle)
+	if (fnum == qm_sound)
+		return ED_QuakeMessageBeep (self);
+	else if (fnum == qm_sprint || fnum == qm_get_puzzle)
 	{
 		/* Quake's sigil_touch centerprints "You got the rune!" and
 		 * says nothing else; Hexen II's puzzle_touch sprints the
@@ -3522,7 +3569,7 @@ void ED_QuakeFixtureCall (int fnum)
 		int o = G_INT(OFS_PARM1);
 
 		if (!ED_QuakeSigil (self))
-			return;
+			return false;
 		if (fnum == qm_sprint)
 			G_INT(OFS_PARM1) = PR_SetEngineString ("");
 		else if (o > 0 && o < sv.num_edicts * pr_edict_size)
@@ -3565,23 +3612,12 @@ void ED_QuakeFixtureCall (int fnum)
 			qm_fired[n] = *sv_globals.time;
 			qm_fired_pending = true;
 		}
-		/* Quake's trigger_onlyregistered_touch, unregistered: the beep
-		 * is the toucher's, not the trigger's.  multi_trigger returns
-		 * at once while it waits. */
-		if (!strcmp (PR_GetString (self->v.classname), "trigger_onlyregistered") &&
-		    self->v.message && self->v.nextthink <= *sv_globals.time)
-		{
-			int o = *sv_globals.other;
-
-			if (o > 0 && o < sv.num_edicts * pr_edict_size &&
-			    NUM_FOR_EDICT (PROG_TO_EDICT (o)) <= svs.maxclients)
-				ED_QuakeSoundOn (PROG_TO_EDICT (o), 4 /* CHAN_BODY */, ED_QuakeTalkSound ());
-		}
 		/* Quake's trigger_skill_touch */
 		if (!strcmp (PR_GetString (self->v.classname), "trigger_setskill") &&
 		    ED_HasString (self, "netname"))
 			Cvar_Set ("skill", PR_GetString (self->v.netname));
 	}
+	return false;
 }
 
 /*
@@ -3782,7 +3818,10 @@ void SV_EntTraceStartSound (edict_t *ent, int channel, const char *sample,
 	SV_StartSound (ent, channel, sample, volume, attenuation);
 	if (sv.datagram.cursize == before || !SV_EntTraceActive ())
 		return;
-	fprintf (enttrace_fp, "S\t%s\t%d\t%s\n", SV_EntTraceName (ent), channel, sample);
+	/* and whose code played it: a map entity that makes the player
+	 * beep is compared by that entity (#1255) */
+	fprintf (enttrace_fp, "S\t%s\t%d\t%s\t%s\n", SV_EntTraceName (ent), channel, sample,
+		 SV_EntTraceName (PROG_TO_EDICT (*sv_globals.self)));
 }
 
 /* PF_centerprint: what self printed to the player, one line, with its
