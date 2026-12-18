@@ -172,6 +172,9 @@ static gpu_marksurf_t	*cull_cpu_marks;
 static unsigned int	*cull_bucket_first;
 static mleaf_t		*wc_last_leaf;
 static qboolean		wc_last_novis, wc_last_oldskyleaf;
+static vec3_t		wc_last_origin;
+static float		wc_last_clip_sq;
+static qboolean		wc_last_whole_world;
 static float		wc_last_frust[16];
 static qboolean		wc_last_hiz;
 /* and, with Hi-Z on, what its test compared against (#340 P5d) */
@@ -1213,34 +1216,50 @@ static void WC_StatsCollect (void)
 /* Per-frame dispatch                                                  */
 /* ------------------------------------------------------------------ */
 
-/* R_MarkLeaves already decoded the PVS and applied r_novis. Only the
- * surface walk filters sky leaves, so that switch can change without
- * advancing r_visframecount. R_FreeWorldCull clears wc_last_leaf. */
+/* The CPU walk also rejects distant subtrees. Movement inside one PVS
+ * can change which leaves are in range, unless even the farthest corner
+ * of the root fits. In that common case keep caching by PVS alone. */
 static void WC_MarkLeaves (const qmodel_t *m)
 {
 	qboolean oldsky = r_oldskyleaf.integer != 0;
+	qboolean same_pvs = wc_last_leaf && wc_visframe == r_visframecount && wc_last_oldskyleaf == oldsky;
+	float clip_sq = r_farclip.value * r_farclip.value;
+	const float *bounds = m->nodes->minmaxs;
+	vec3_t farthest;
+	qboolean whole_world;
 	int i;
 
-	if (wc_last_leaf && wc_visframe == r_visframecount && wc_last_oldskyleaf == oldsky)
+	if (same_pvs && wc_last_clip_sq == clip_sq && VectorCompare (wc_last_origin, r_origin))
+		return;
+
+	for (i = 0; i < 3; i++)
+		farthest[i] = q_max (r_origin[i] - bounds[i], bounds[i+3] - r_origin[i]);
+	whole_world = DotProduct (farthest, farthest) <= clip_sq;
+
+	/* Keep the verifier's inputs current even when reusing the mask. */
+	wc_last_clip_sq = clip_sq;
+	VectorCopy (r_origin, wc_last_origin);
+	if (same_pvs && whole_world && wc_last_whole_world)
 		return;
 
 	memset (vis_bits, 0, vis_bytes);
 	for (i = 1; i <= m->numleafs; i++)
 	{
 		const mleaf_t *leaf = &m->leafs[i];
-		if (leaf->visframe == r_visframecount && (oldsky || leaf->contents != CONTENTS_SKY))
+		if (leaf->visframe == r_visframecount && (oldsky || leaf->contents != CONTENTS_SKY) &&
+		    (whole_world || !R_BeyondFarClip (leaf->minmaxs, r_origin, clip_sq)))
 			vis_bits[i >> 5] |= 1u << (i & 31);
 	}
 	wc_visframe = r_visframecount;
 	wc_last_oldskyleaf = oldsky;
 	wc_last_novis = r_novis.integer != 0;
+	wc_last_whole_world = whole_world;
 }
 
 void R_DispatchWorldCull (void)
 {
 	int		i;
 	static int	framecount;
-	extern vec3_t	r_origin;
 	/* Hoisted for the CullParams upload below: the Hi-Z gate, the stats
 	 * gate and the frustum planes are each computed in their own block
 	 * but written into the mirror in one place, before the dispatch. */
@@ -1765,6 +1784,8 @@ static const gpu_surface_t *WC_CpuAccepts (const gpu_marksurf_t *ms, const byte 
 	if (leaf < 1 || (pvs && !(pvs[(leaf - 1) >> 3] & (1 << ((leaf - 1) & 7)))))
 		return NULL;
 	if (!wc_last_oldskyleaf && cl.worldmodel->leafs[leaf].contents == CONTENTS_SKY)
+		return NULL;
+	if (R_BeyondFarClip (cl.worldmodel->leafs[leaf].minmaxs, wc_last_origin, wc_last_clip_sq))
 		return NULL;
 	if (ms->surf_idx < 0 || ms->surf_idx >= cull_num_surfs)
 		return NULL;
