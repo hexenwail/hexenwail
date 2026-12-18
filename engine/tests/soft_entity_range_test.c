@@ -11,8 +11,9 @@ vec3_t modelorg, r_entorigin;
 
 static int aliases, sprites;
 static entity_t *drawn[MAX_VISEDICTS];
+static entity_t *rejected;
 
-qboolean R_AliasCheckBBox (void) { return true; }
+qboolean R_AliasCheckBBox (void) { return currententity != rejected; }
 int R_LightPoint (vec3_t p) { return 64; }
 qboolean R_DlightVis_Entity (int lnum, const entity_t *e) { abort (); }
 void R_AliasDrawModel (alight_t *lighting)
@@ -84,6 +85,42 @@ static void Check (entity_t *ent, float radius, int expected)
 	assert (aliases == expected && sprites == 0);
 }
 
+static void CheckChase (modtype_t type, int flags)
+{
+	qmodel_t model = {.type = type, .flags = flags};
+	entity_t actor = {.model = &model, .angles = {-40, 28, -7}};
+	entity_t *player = &cl_entities[cl.viewentity];
+	vec3_t original;
+	int i;
+
+	*player = actor;
+	VectorCopy (actor.angles, original);
+	cl_visedicts[0] = player;
+	cl_visedicts[1] = &actor;
+	cl_numvisedicts = 2;
+	r_entdist.value = 0;
+	chase_active.integer = 1;
+	for (i = 0; i < 2; i++)
+	{
+		aliases = sprites = 0;
+		R_DrawEntitiesOnList ();
+		assert (aliases + sprites == 2 && drawn[0] == player && drawn[1] == &actor);
+		assert (!memcmp (player->angles, original, sizeof(original)));
+		assert (!memcmp (actor.angles, original, sizeof(original)));
+	}
+
+	if (type == mod_alias)
+	{
+		rejected = player;
+		aliases = 0;
+		R_DrawEntitiesOnList ();
+		assert (aliases == 1 && drawn[0] == &actor);
+		assert (!memcmp (player->angles, original, sizeof(original)));
+		rejected = NULL;
+	}
+	chase_active.integer = 0;
+}
+
 cvar_t scr_viewsize;
 
 int main (void)
@@ -131,6 +168,10 @@ int main (void)
 	R_DrawEntitiesOnList ();
 	assert (sprites == 1);
 
+	CheckChase (mod_alias, 0);
+	CheckChase (mod_alias, EF_TRANSPARENT);
+	CheckChase (mod_sprite, 0);
+	CheckChase (mod_sprite, EF_TRANSPARENT);
 	CheckAlphaSort ();
 	return 0;
 }
