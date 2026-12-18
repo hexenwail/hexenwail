@@ -272,9 +272,10 @@ ordered stipple, plus colormap darkening.
   draws land in the wrong place.
 - `SCR_CalcUIScale` is always 1 and `SCR_GuiSize` is the framebuffer: the UI is
   drawn unscaled into an image the presenter then scales as a whole.
-- `cl_crossx` and `cl_crossy` move the crosshair in render pixels. With
-  `crosshair 2`, dots beyond the screen edge disappear rather than wrapping
-  to another row.
+- **Misc / HUD → Crosshair Scale** (`scr_crosshairscale`) enlarges the
+  built-in plus (`crosshair 1`) and dots (`crosshair 2`) from 1× to 4×.
+  Auto (`0`) keeps the original 1× size. `cl_crossx` and `cl_crossy` move
+  the centre in render pixels at any scale. Both sights clip at the edges.
 - `Draw_FillAlpha` and `Draw_SetCharacterAlpha` stipple partial alpha;
   `Draw_FlushCharBatch` is a no-op, since glyphs go straight to the framebuffer.
 - In **Misc / HUD**, **Console Alpha** (`scr_conalpha`) sets how much of the

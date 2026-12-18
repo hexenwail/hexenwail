@@ -533,6 +533,11 @@ controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
 Fog density changes the current map only; projected shadows last for the
 session. **Progs** changes gameplay, not rendering.
 
+In the web software renderer, enable **Options → Game → Crosshair**, then
+choose **Options → Display → Misc → Crosshair Scale**. Auto keeps the
+original size. Use `crosshair 1` for the plus or `crosshair 2` for dots;
+`scr_crosshairscale 2` doubles either sight without enlarging the HUD.
+
 **Options → Display → Rendering → Liquid Warp** sets the strength of ripples
 on water, slime and lava, including in the web software renderer. Choose
 **Off** for flat textures or set `gl_waterwarp_speed 0` to freeze the ripples.
