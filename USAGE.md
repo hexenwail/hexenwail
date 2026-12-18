@@ -14,6 +14,11 @@ Adjust **Options → Display → Backdrop Dim**
 to change the contrast behind the lettering, or set it to zero to remove the
 shading.
 
+**Options → Display → Contrast** brightens the entire picture, including
+the HUD, before the Brightness (gamma) adjustment. `contrast 1` is neutral;
+`contrast 2` doubles each colour channel, so highlights can lose detail.
+This also works in the web software renderer.
+
 FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
@@ -549,6 +554,27 @@ sights and the loaded images. The preview follows Image Size (Native or
 controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
 Fog density changes the current map only; projected shadows last for the
 session. **Progs** changes gameplay, not rendering.
+
+In the web software renderer, enable **Options → Game → Crosshair**, then
+choose **Options → Display → Misc → Crosshair Scale**. Auto keeps the
+original size. Use `crosshair 1` for the plus or `crosshair 2` for dots;
+`scr_crosshairscale 2` doubles either sight without enlarging the HUD.
+
+**Options → Display → Rendering → Liquid Warp** sets the strength of ripples
+on water, slime and lava, including in the web software renderer. Choose
+**Off** for flat textures or set `gl_waterwarp_speed 0` to freeze the ripples.
+The slider goes up to 200%. In the console, `gl_waterwarp_amount` and
+`gl_waterwarp_speed` both range from `0` to `4` and default to `0.5`.
+**Water Warp** (`r_waterwarp`) controls the separate underwater screen effect.
+
+**Water Tint** cycles through Classic, Blue, Green and Clear (`r_watercolor`
+0–3). To reduce damage flashes without changing the underwater tint, try
+`gl_cshiftpercent_damage 25`. Set it to `0` to remove the flash or `100`
+to restore it. These settings also work in the web software renderer.
+
+`gl_cshiftpercent 50` halves the combined tint without changing the
+individual strengths. Set it to `100` for full strength. To switch tints
+off temporarily, use `gl_polyblend 0`; `gl_polyblend 1` restores them.
 
 In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
 pictures (including large number graphics). Use `0` for sharp pixels or `1`

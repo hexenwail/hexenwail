@@ -3352,6 +3352,12 @@ static int M_Display_DetectPreset (void)
 	return 0;	/* User — custom settings, no preset matches */
 }
 
+/* Display and step from the effective gain, even after a console override. */
+static float M_Display_Contrast (void)
+{
+	return v_contrast.value > 1 ? q_min (v_contrast.value, 2.0f) : 1.0f;
+}
+
 static void M_Display_AdjustSliders (int dir)
 {
 	float	f;
@@ -3542,11 +3548,7 @@ static void M_Display_AdjustSliders (int dir)
 		Cvar_SetValue ("gamma", f);
 		break;
 	case DISP_CONTRAST:
-		/* 1..2, Ironwail's range: contrast multiplies, and below 1 the
-		 * shader treats it as 1.  GitHub #112 follow-up. */
-		f = v_contrast.value + dir * 0.05;
-		if (f < 1)	f = 1;
-		else if (f > 2)	f = 2;
+		f = CLAMP (1.0f, M_Display_Contrast () + dir * 0.05f, 2.0f);
 		Cvar_SetValue ("contrast", f);
 		break;
 #ifdef GLQUAKE
@@ -3718,8 +3720,8 @@ static void M_Display_Draw (void)
 	if (!M_Display_IsSkip(DISP_CONTRAST))
 	{
 		M_Print (76, 92 + 8*DISP_CONTRAST, disp_labels[DISP_CONTRAST]);
-		r = (v_contrast.value - 1.0) / 1.0;
-		M_DrawSliderValue (220, 92 + 8*DISP_CONTRAST, r, "%.2f", v_contrast.value);
+		r = M_Display_Contrast ();
+		M_DrawSliderValue (220, 92 + 8*DISP_CONTRAST, r - 1, "%.2f", r);
 	}
 
 #ifdef GLQUAKE
@@ -3886,15 +3888,13 @@ static qboolean M_Display_IsSkip (int cursor)
 		return true;
 #endif
 #if defined(WEBSOFT)
-	/* The palette lookup does not use v_contrast. */
-	if (cursor == DISP_CONTRAST)
-		return true;
 	/* What stays, checked by tools/menu_soft_parity.py against the cvars
 	 * each row writes and the sources CMake compiles into the build.
 	 *
-	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_CANVASASPECT,
-	 *          DISP_RESOLUTION, DISP_SCALEFILTER, DISP_MAXFPS, DISP_SHOWFPS,
-	 *          DISP_MENUFADE, DISP_MENUFADEALPHA, DISP_TEXTCOLOR
+	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_CONTRAST, DISP_SCRSIZE,
+	 *          DISP_CANVASASPECT, DISP_RESOLUTION, DISP_SCALEFILTER,
+	 *          DISP_MAXFPS, DISP_SHOWFPS, DISP_MENUFADE, DISP_MENUFADEALPHA,
+	 *          DISP_TEXTCOLOR
 	 *
 	 * DISP_MENUFADE, DISP_MENUFADEALPHA: menu.c draws every backdrop style
 	 * itself, Raven's through draw.c's Draw_FadeScreen and the rest through
@@ -4403,9 +4403,7 @@ static qboolean M_Rendering_IsSkip (int i)
 	case REND_LMBICUBIC:
 	case REND_SOFTPARTICLES:
 	case REND_FULLBRIGHTS:
-	case REND_WATERCOLOR:
 	case REND_WATERALPHA:
-	case REND_LIQUIDWARP:
 	case REND_FXAA:
 	case REND_MOTIONBLUR:
 	case REND_HDR:
@@ -4420,8 +4418,8 @@ static qboolean M_Rendering_IsSkip (int i)
 	 * software build; the script checks that claim against the cvars each
 	 * row writes and the sources CMake compiles into it.
 	 *
-	 * soft-ok: REND_PARTICLES, REND_DYNLIGHT, REND_WATERWARP, REND_GLOWS,
-	 *          REND_FLASHINTENSITY */
+	 * soft-ok: REND_PARTICLES, REND_DYNLIGHT, REND_WATERCOLOR, REND_WATERWARP,
+	 *          REND_LIQUIDWARP, REND_GLOWS, REND_FLASHINTENSITY */
 #else
 	/* Hide controls whose backing GL feature this context does not have,
 	 * rather than offering a slider that silently does nothing.  On the ES
@@ -5090,13 +5088,9 @@ static qboolean M_Graphics_IsSkip (int i)
 {
 	if (i < 0 || i >= GFX_ITEMS) return true;
 #if defined(WEBSOFT)
-	/* Rows whose cvar is only ever read by a gl_*.c file.  This build swaps
-	 * gl_draw.c/gl_screen.c/gl_rmain.c out for draw_soft_web.c/screen.c and
-	 * the 8bpp rasterizer, so nothing on this side consumes them: the three
-	 * UI scales cannot apply (draw_soft_web.c's
-	 * SCR_CalcUIScale returns 1 unconditionally and says why), and the rest
-	 * reach no code at all.  What does not belong here is the row offering
-	 * to move something it cannot.
+	/* The software HUD and menus draw at native scale. The crosshair can
+	 * scale independently because Draw_Crosshair draws it directly.
+	 * The lighting rows below need the GL renderer.
 	 *
 	 * The cvars behind these rows are a separate matter.  Those this build
 	 * defines (r_soft_web.c, draw_soft_web.c) default as the GL build does,
@@ -5111,7 +5105,6 @@ static qboolean M_Graphics_IsSkip (int i)
 	{
 	case GFX_HUDSCALE:
 	case GFX_MENUSCALE:
-	case GFX_CROSSHAIRSCALE:
 	case GFX_OVERBRIGHT:
 	case GFX_COLORED_LM:
 	case GFX_GLOW_INTENSITY:
@@ -5121,7 +5114,7 @@ static qboolean M_Graphics_IsSkip (int i)
 	}
 	/* soft-ok: GFX_HUDTRANS, GFX_CONMAXCOLS, GFX_TORCH_DLIGHT, GFX_DEMOBAR,
 	 *          GFX_CENTERPRINTBG, GFX_SHOWSPEED, GFX_SHOWCLOCK, GFX_DLOCCLUSION,
-	 *          GFX_MENUTEXTBG, GFX_CONALPHA, GFX_CONBRIGHT
+	 *          GFX_MENUTEXTBG, GFX_CONALPHA, GFX_CONBRIGHT, GFX_CROSSHAIRSCALE
 	 *
 	 * GFX_DLOCCLUSION: r_surf.c, r_light.c and r_main.c read it (#97); the
 	 * row stops at Walls here, as on the ES tier (M_DLOCCLUSION_MAX).
@@ -5181,7 +5174,7 @@ static void M_Graphics_AdjustSliders (int dir)
 	}
 	case GFX_CROSSHAIRSCALE:
 	{
-		int val = (int)scr_crosshairscale.value + dir;
+		int val = CLAMP (0, scr_crosshairscale.integer, 4) + dir;
 		if (val < 0) val = 4;
 		if (val > 4) val = 0;
 		Cvar_SetValue ("scr_crosshairscale", val);
@@ -5323,6 +5316,9 @@ static const char *M_Graphics_Note (int row)
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
 	case GFX_DLOCCLUSION:	return "Keep dynamic light out past walls";	/* r_dlight_occlusion */
 #if defined(WEBSOFT)
+	case GFX_CROSSHAIRSCALE:
+		return crosshair.integer ? "Auto keeps the original size"
+					 : "Enable Crosshair in Options > Game";
 	case GFX_CONALPHA:	return "In-game console background coverage";	/* scr_conalpha */
 #else
 	case GFX_HUDTRANS:	return "Bottom bar opacity; 1 is solid";	/* scr_sbaralpha */
@@ -5375,15 +5371,13 @@ static void M_Graphics_Draw (void)
 
 	if (!M_Graphics_IsSkip(GFX_CROSSHAIRSCALE))
 	{
+		int scale = scr_crosshairscale.integer;
+#if defined(WEBSOFT)
+		scale = q_min (scale, 4);
+#endif
 		M_Print (76, first + 8*GFX_CROSSHAIRSCALE, gfx_labels[GFX_CROSSHAIRSCALE]);
-		if ((int)scr_crosshairscale.value == 0)
-			M_PrintWhite (220, first + 8*GFX_CROSSHAIRSCALE, "Auto");
-		else
-		{
-			char buf[8];
-			snprintf(buf, sizeof(buf), "%dx", (int)scr_crosshairscale.value);
-			M_PrintWhite (220, first + 8*GFX_CROSSHAIRSCALE, buf);
-		}
+		M_PrintWhite (220, first + 8*GFX_CROSSHAIRSCALE,
+			scale > 0 ? va ("%dx", scale) : "Auto");
 	}
 
 	if (!M_Graphics_IsSkip(GFX_CONALPHA))

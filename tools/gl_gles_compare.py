@@ -35,6 +35,8 @@ on the GLES liquid only took synth2 from 52 to 41 dB, but moved its count of
 pixels off by more than OFF_BY from 0 to 572 (and synth1's from 0 to 127).  A view passes when PSNR
 is at least MIN_PSNR and at most MAX_OFF_PIXELS pixels are off.
 
+The lava-edge view checks both sides of the synth2 pool for exposed white
+background before and after vid_restart, even if both renderers agree.
 The optional particle atlas must survive a map purge and render the same
 as a fresh upload after vid_restart, not merely agree across backends.
 The wall-hit view checks that each of the three decals changes its own
@@ -78,6 +80,7 @@ FRAMETIME = '0.0138889'
 VIEWS = (
     ('synth1-room', 'synth1', '0 -300 80 10 90 0'),
     ('synth2-spawn', 'synth2', ''),
+    ('lava-edges', 'synth2', '0 -150 32 0 90 0'),
     ('particle-atlas', 'synth2', ''),
     ('wall-hits', 'synth1', '0 -400 32 0 270 0'),
     ('light-probes', 'synth1', '-240 -144 32 0 270 0'),
@@ -158,6 +161,32 @@ def psnr(a, b):
             differ += max(abs(v) for v in d) > OFF_BY
     mse = se / n
     return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
+
+
+def check_lava_edges(first, rebuilt):
+    # At eye z=82 the two sides of synth2's lava (x=+/-128, z=16)
+    # project 128/66 pixels sideways per pixel below the horizon.
+    # The far end is at y=302 and the near floor hides y>=347. Straddle
+    # each diagonal with room for the ripple, not a mask of one frame.
+    for stage, shot in (('first', first), ('rebuilt', rebuilt)):
+        w, h, bpp, rows = png_pixels(shot)
+        if (w, h) != (640, 480):
+            return f'{stage}: expected 640x480, got {w}x{h}'
+        for side, sign in (('left', -1), ('right', 1)):
+            lava = 0
+            for y in range(300, 349):
+                edge = 320 + sign * round((y + 0.5 - 240) * 128 / 66)
+                row = rows[y]
+                for x in range(edge - 24, edge + 24):
+                    i = x * bpp
+                    r, g, b = row[i], row[i+1], row[i+2]
+                    if min(r, g, b) >= 200:
+                        return f'{stage} {side}: white gap at ({x}, {y})'
+                    # *lava1 uses the red ramp; the surrounding floor is brown.
+                    lava += r >= 96 and r > 2 * max(g, b)
+            if lava < 600:
+                return f'{stage} {side}: only {lava} lava pixels (need 600)'
+    return None
 
 
 def check_wall_hits(bare, marked, cleared):
@@ -268,8 +297,6 @@ STREAM_MAPS = (('textures/wall', (0, 255, 0), 320),
 
 
 def check_streaming(text, first, rebuilt):
-    if text.count('Video Mode Set :') < 2:
-        return 'streaming: vid_restart did not run'
     for stage, shot in (('first', first), ('rebuilt', rebuilt)):
         hidden, _, text = text.partition('STREAM-WORLD')
         world, _, text = text.partition('STREAM-ENTITIES')
@@ -299,6 +326,8 @@ def render(engine, base, out, view, mesa):
     (u / 'data1').mkdir(parents=True)
     cfg = [W10, *SETUP]
     startup = []
+    if name == 'lava-edges':
+        cfg.append('r_drawentities 0')
     if pos:
         cfg.append('setpos ' + pos)
     atlas = name == 'particle-atlas'
@@ -317,6 +346,11 @@ def render(engine, base, out, view, mesa):
                 cfg.append('r_particle_jsatlas 0')
             cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
                     'screenshot', 'wait;wait']
+    elif name == 'lava-edges':
+        check = check_lava_edges
+        cfg += [W10, W10, 'cl_screenshotname shots/01-first', 'screenshot', 'wait;wait',
+                'vid_unlock', 'vid_restart', W10,
+                'cl_screenshotname shots/02-rebuilt', 'screenshot', 'wait;wait']
     elif name == 'wall-hits':
         check = check_wall_hits
         # The south wall is unlit. Isolate the marks from transient
@@ -396,9 +430,11 @@ def render(engine, base, out, view, mesa):
     renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
     if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != cfg.count('screenshot'):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
+    if 'vid_restart' in cfg and text.count('Video Mode Set :') < 2:
+        return None, 'vid_restart did not run; see %s' % qlog
     if atlas:
-        if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
-            return None, 'static texture count changed or vid_restart did not run; see %s' % qlog
+        if 'static textures, gl_texlevel is' in text:
+            return None, 'static texture count changed; see %s' % qlog
         if ("Can't register variable r_softparticles" in text or
                 '"r_softparticles" is "1"' not in text or '"r_softparticles_scale" is "13"' not in text):
             return None, 'soft particle controls re-registered or lost on vid_restart; see %s' % qlog

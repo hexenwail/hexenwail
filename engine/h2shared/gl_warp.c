@@ -18,6 +18,7 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include <stddef.h>
 #include "quakedef.h"
 #include "gl_shader.h"
 #include "gl_pipeline.h"
@@ -108,6 +109,21 @@ static void BoundPoly (int numverts, float *verts, vec3_t mins, vec3_t maxs)
  * with `developer 1` and compare the line GL_ReportSubdivision prints. */
 static int	subdiv_surfaces, subdiv_polys, subdiv_verts;
 
+/* Only subdivided liquids carry a byte per vertex after the variable-length
+ * winding. Neither lightmap coordinates nor glpoly_t's fixed fields are spare. */
+static glpoly_t *AllocWarpPoly (int count, int flags)
+{
+	size_t bytes = offsetof (glpoly_t, verts) + count * VERTEXSIZE * sizeof(float);
+	if (flags & SURF_DRAWTURB)
+		bytes += count;
+	return (glpoly_t *) Hunk_AllocName (bytes, "subdv_poly");
+}
+
+static byte *LiquidRim (glpoly_t *p)
+{
+	return (byte *)(p->verts + p->numverts);
+}
+
 static void SubdividePolygon (int numverts, float *verts)
 {
 	int		i, j, k;
@@ -178,7 +194,7 @@ static void SubdividePolygon (int numverts, float *verts)
 		return;
 	}
 
-	poly = (glpoly_t *) Hunk_AllocName (sizeof(glpoly_t) + (numverts-4) * VERTEXSIZE*sizeof(float), "subdv_poly");
+	poly = AllocWarpPoly (numverts, warpface->flags);
 	poly->next = warpface->polys;
 	warpface->polys = poly;
 	poly->numverts = numverts;
@@ -311,20 +327,15 @@ R_WaterRipple
 Z offset of the liquid surface at (x, y): always in [-depth, 0], never above
 the rest plane.  A depth of zero or less is a flat surface.  GitHub #312.
 
-A two-sided ripple lifted the rim wherever the liquid meets a sloped floor:
-a rim vertex pushed up leaves the slope and the edge floats, where against a
-vertical wall it only slides along the wall.  Pushed down, the rim sinks into
-the slope and the floor hides it, and a wall still hides it too because the
-wall carries on below the surface.
+A two-sided ripple lifted the rim off sloped floors. Downward motion alone
+doesn't seal a pool either: the wall BELOW the liquid can be in a different
+leaf, outside the viewer's PVS. Keep vertices shared with the unmoving wall
+at rest, including the extra vertices subdivision introduced (#1029).
 
 The trough sits exactly where the old two-sided wave's trough did, so the
 surface never dips lower than it already did and no shallow puddle shows its
 floor through it.  The price is half the old peak-to-peak height.
 
-The mirror case gets more common instead: a liquid edge with solid ABOVE it,
-such as the lip of a waterfall face or a sloped ceiling, now pulls away from
-that solid by depth/2 on average, where before it did only in the troughs.
-At the defaults that is half a unit; it only shows at extreme gl_waterripple.
 Brush entities pass model-space verts, so on a pitched or rolled model "down"
 is model -Z, not world down.
 
@@ -433,7 +444,7 @@ void EmitWaterPolys (msurface_t *fa)
 				ot = v[4];
 
 				nz = v[2];
-				if (ripple > 0)
+				if (ripple > 0 && !LiquidRim (p)[idx])
 					nz += R_WaterRipple (v[0], v[1], wtime, ripple * warpamt);
 
 				if (pixelwarp)
@@ -566,7 +577,7 @@ static int TJ_HashCell (int cx, int cy, int cz)
 	return (int)(h & TJ_HASH_MASK);
 }
 
-void GL_HealTurbTJunctions (qmodel_t *mod)
+static void GL_HealTurbTJunctions (qmodel_t *mod)
 {
 	msurface_t	*surf;
 	glpoly_t	*p, **prev_link;
@@ -576,7 +587,6 @@ void GL_HealTurbTJunctions (qmodel_t *mod)
 	int		nverts = 0;
 	int		healed_edges = 0;
 	int		healed_polys = 0;
-	GL_ReportSubdivision (mod);
 
 	vec3_t		*pts = NULL;
 	int		*pts_next = NULL;
@@ -587,11 +597,6 @@ void GL_HealTurbTJunctions (qmodel_t *mod)
 		float	pos[3];
 	} edge_inserts[TJ_MAX_EDGES_PER_POLY][TJ_MAX_INSERTS_PER_EDGE];
 	int		n_edge_inserts[TJ_MAX_EDGES_PER_POLY];
-
-	if (!r_turbtjunc.integer)
-		return;
-	if (!mod || mod->numsurfaces <= 0 || !mod->surfaces)
-		return;
 
 	/* Count turb verts to size scratch */
 	for (si = 0; si < mod->numsurfaces; si++)
@@ -803,9 +808,7 @@ void GL_HealTurbTJunctions (qmodel_t *mod)
 			}
 
 			new_nv = nv + total_inserts;
-			newp = (glpoly_t *) Hunk_AllocName (
-				sizeof(glpoly_t) + (new_nv - 4) * VERTEXSIZE * sizeof(float),
-				"tjheal");
+			newp = AllocWarpPoly (new_nv, surf->flags);
 			newp->numverts = new_nv;
 			newp->flags    = p->flags;
 			VectorCopy (p->mins, newp->mins);
@@ -857,6 +860,88 @@ cleanup:
 	if (pts)       free (pts);
 	if (pts_next)  free (pts_next);
 	if (cell_head) free (cell_head);
+}
+
+/* Classify after T-junction healing so inserted vertices obey the same
+ * constraint. Use BSP adjacency, not a tile's perimeter: interior joins
+ * between liquid faces must still move. Mark corners too, since several
+ * faces can meet the wall at a single vertex. */
+static void GL_PinLiquidRims (qmodel_t *mod)
+{
+	int si, i, j;
+	byte *solid = (byte *)calloc ((size_t)mod->numedges + mod->numvertexes, 1);
+	byte *corner;
+
+	if (!solid)
+		Sys_Error ("GL_PinLiquidRims: out of memory for %s", mod->name);
+	corner = solid + mod->numedges;
+	for (si = 0; si < mod->numsurfaces; si++)
+	{
+		const msurface_t *s = &mod->surfaces[si];
+		if (s->flags & SURF_DRAWTURB)
+			continue;
+		for (i = 0; i < s->numedges; i++)
+		{
+			int edge = abs (mod->surfedges[s->firstedge + i]);
+			const medge_t *e = &mod->edges[edge];
+			solid[edge] = 1;
+			corner[e->v[0]] = corner[e->v[1]] = 1;
+		}
+	}
+
+	for (si = 0; si < mod->numsurfaces; si++)
+	{
+		const msurface_t *s = &mod->surfaces[si];
+		if (!(s->flags & SURF_DRAWTURB))
+			continue;
+		for (i = 0; i < s->numedges; i++)
+		{
+			int se = mod->surfedges[s->firstedge + i];
+			const medge_t *e = &mod->edges[abs (se)];
+			const float *a = mod->vertexes[e->v[se < 0]].position;
+			const float *b = mod->vertexes[e->v[se >= 0]].position;
+			vec3_t ab;
+			float len2;
+			glpoly_t *p;
+
+			/* For a corner alone test just the start point. The next
+			 * directed edge will visit the other end. */
+			if (!corner[e->v[se < 0]])
+				continue;
+			VectorSubtract (b, a, ab);
+			len2 = solid[abs (se)] ? DotProduct (ab, ab) : 0;
+			for (p = s->polys; p; p = p->next)
+			for (j = 0; j < p->numverts; j++)
+			{
+				vec3_t d;
+				VectorSubtract (p->verts[j], a, d);
+				if (len2 > 0)
+				{
+					float t = DotProduct (d, ab) / len2;
+					t = CLAMP (0.0f, t, 1.0f);
+					VectorMA (d, -t, ab, d);
+				}
+				if (DotProduct (d, d) < DIST_EPSILON * DIST_EPSILON)
+					LiquidRim (p)[j] = 1;
+			}
+		}
+	}
+	free (solid);
+}
+
+void GL_FinishTurbSurfaces (qmodel_t *mod)
+{
+	int i;
+
+	GL_ReportSubdivision (mod);
+	for (i = 0; i < mod->numsurfaces; i++)
+		if (mod->surfaces[i].flags & SURF_DRAWTURB)
+		{
+			if (r_turbtjunc.integer)
+				GL_HealTurbTJunctions (mod);
+			GL_PinLiquidRims (mod);
+			break;
+		}
 }
 
 

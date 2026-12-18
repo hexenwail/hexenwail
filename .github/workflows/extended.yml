@@ -428,6 +428,23 @@ jobs:
             -fdata-sections -Wl,--gc-sections -o soft_screenhash_test engine/tests/soft_screenhash_test.c
           ./soft_screenhash_test
 
+      - name: Render opaque and translucent software liquid spans
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_liquid_test engine/tests/soft_liquid_test.c \
+            engine/h2shared/d_scan.c engine/h2shared/d_vars.c engine/hexen2/r_soft_web.c -lm
+          ./soft_liquid_test
+
+      - name: Test software palette shifts and live tint strengths
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_palette_test engine/tests/soft_palette_test.c -lm
+          ./soft_palette_test
+
       - name: Clip software crosshairs at the framebuffer edges
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \

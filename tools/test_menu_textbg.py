@@ -612,8 +612,10 @@ def check_wiring():
     # Both backdrop rows exist on the software renderer.
     start = skip.index("#if defined(WEBSOFT)")
     soft = skip[start:skip.index("#endif", start)]
-    hidden = soft[:soft.index("return true;")]
-    assert "DISP_MENUFADE" not in hidden, "the backdrop rows are hidden on WEBSOFT"
+    # The software block may have no hidden rows at all. Ignore its list
+    # of visible rows in the parity annotations.
+    code = re.sub(r"/\*.*?\*/", "", soft, flags=re.S)
+    assert "DISP_MENUFADE" not in code, "the backdrop rows are hidden on WEBSOFT"
     disp = function(MENU, "static void M_Display_Draw (void)\n{")
     tail = disp[disp.rindex("#endif"):]
     assert "M_MenuBgStyleName (M_MenuBgStyle ())" in tail and "DISP_MENUFADEALPHA" in tail, \
