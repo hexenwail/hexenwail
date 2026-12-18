@@ -148,9 +148,18 @@ char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char
  * Outside a batch nothing changes: every lookup re-validates as it always did,
  * which keeps a file created mid-session (a cfg written in an editor, then
  * exec'd) visible at once.  Host_Error resets the depth, since its longjmp can
- * leave a batch without its end. */
+ * leave a batch without its end.
+ *
+ * Inside a batch the disk is assumed not to change.  A file or directory
+ * created mid-batch is invisible for the rest of it unless the writer calls
+ * FS_LookupBatchInvalidate, which starts a new generation in place: FS_WriteFile
+ * and a finished HexenWorld download do; a bare fopen does not.  A searchpath
+ * change (gamedir, HexenWorld gamedir, a Quake mount) does too, since
+ * img_load.c's directory answers depend on the searchpaths as well as the
+ * disk.  So a generation means one disk and one set of searchpaths. */
 static int		fs_batch_depth;
 static unsigned int	fs_batch_gen;
+static unsigned int	fs_batch_resets;
 
 void FS_LookupBatchBegin (void)
 {
@@ -167,6 +176,12 @@ void FS_LookupBatchEnd (void)
 void FS_LookupBatchReset (void)
 {
 	fs_batch_depth = 0;
+	fs_batch_resets++;
+}
+
+unsigned int FS_LookupBatchResets (void)
+{
+	return fs_batch_resets;
 }
 
 unsigned int FS_LookupBatchGeneration (void)
@@ -287,6 +302,9 @@ typedef struct casedir_s
 	size_t		bytes;		/* what this listing charges CASEDIR_MAXBYTES */
 	unsigned int	batch_gen;	/* validated in this lookup batch; 0 never */
 	qboolean	absent;		/* no directory here: no listing, only batch_gen */
+	qboolean	unkept;		/* a listing this batch could not keep (a readdir
+					 * error, or over the byte bound): no listing, and
+					 * FS_CaseKnownAbsent has no proof under it */
 	qboolean	racy;		/* too fresh to keep past its batch */
 	qboolean	twins;		/* two names differ only in case */
 	char		path[1];	/* the directory, spelled as the walk built it */
@@ -523,10 +541,12 @@ static void casedir_insert (casedir_t *d, unsigned int bucket)
 	casedir_bytes += d->bytes;
 }
 
-/* Inside a batch, remember that path is no directory, so the batch's next
- * lookup under it costs nothing.  Outside one there is nothing to keep: the
- * next use stats again anyway. */
-static void casedir_keep_absent (const char *path, unsigned int pathhash, unsigned int gen)
+/* Inside a batch, remember that path is no directory (absent), or that its
+ * listing could not be kept (!absent: an unkept stub), so the batch's next
+ * FS_CaseKnownAbsent under it costs nothing.  Outside one there is nothing to
+ * keep: the next use stats again anyway. */
+static void casedir_keep_stub (const char *path, unsigned int pathhash, unsigned int gen,
+			       qboolean absent)
 {
 	size_t		pathlen = strlen (path);
 	casedir_t	*d;
@@ -537,7 +557,8 @@ static void casedir_keep_absent (const char *path, unsigned int pathhash, unsign
 	if (!d)
 		return;
 	d->pathhash = pathhash;
-	d->absent = true;
+	d->absent = absent;
+	d->unkept = !absent;
 	d->batch_gen = gen;
 	d->bytes = sizeof(casedir_t) + pathlen;
 	memcpy (d->path, path, pathlen + 1);
@@ -578,7 +599,7 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 	}
 
 	/* Already validated in this batch (#1225): no stat. */
-	if (gen && d && d->batch_gen == gen)
+	if (gen && d && d->batch_gen == gen && !d->unkept)
 	{
 		*kept = true;
 		return d->absent ? &casedir_absent : d;
@@ -592,17 +613,17 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 			casedir_remove (d);
 		if (err != ENOENT && err != ENOTDIR)
 			return NULL;
-		casedir_keep_absent (path, ph, gen);
+		casedir_keep_stub (path, ph, gen, true);
 		return &casedir_absent;
 	}
 	if (!S_ISDIR(st.st_mode))
 	{
 		if (d)
 			casedir_remove (d);
-		casedir_keep_absent (path, ph, gen);
+		casedir_keep_stub (path, ph, gen, true);
 		return &casedir_absent;
 	}
-	if (d && !d->absent && !d->racy && casedir_unchanged(d, &st))
+	if (d && !d->absent && !d->unkept && !d->racy && casedir_unchanged(d, &st))
 	{
 		d->batch_gen = gen;
 		*kept = true;
@@ -624,7 +645,25 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 		d->batch_gen = gen;
 		casedir_insert (d, bucket);
 	}
+	else
+		casedir_keep_stub (path, ph, gen, false);
 	return d;
+}
+
+/* An unkept stub from this batch: the listing is not proof, and reading it
+ * again would cost a hit the whole directory (#1225). */
+static qboolean casedir_unkept (const char *path)
+{
+	unsigned int	ph = casedir_hash (path, false);
+	unsigned int	gen = FS_LookupBatchGeneration ();
+	casedir_t	*d;
+
+	for (d = casedir_table[ph % CASEDIR_BUCKETS]; d; d = d->next)
+	{
+		if (d->pathhash == ph && !strcmp(d->path, path))
+			return d->unkept && d->batch_gen == gen;
+	}
+	return false;
 }
 
 /* FS_CaseKnownAbsent -- inside a batch, whether the listings prove that no
@@ -633,7 +672,8 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
  * (look the usual way) whenever the proof does not hold: no batch, a path the
  * walk would not spell as the filesystem does (an empty, "." or ".."
  * component, a backslash, a non-ASCII byte, whose case q_strcasecmp does not
- * fold), a directory it could not read, a component found under another
+ * fold), a directory it could not read or keep (a readdir error part way,
+ * a listing over the byte bound), a component found under another
  * spelling in a directory holding case twins (the exact path could go through
  * the twin the walk did not take; a component of no case at all is still
  * proof), and macOS,
@@ -671,18 +711,25 @@ qboolean FS_CaseKnownAbsent (const char *basedir, const char *relpath)
 		memcpy (component, p, len);
 		component[len] = '\0';
 
+		if (casedir_unkept (buf))
+			return false;
 		d = casedir_get (buf, &kept);
 		if (d == &casedir_absent)
 			return true;
 		if (!d)
 			return false;
+		/* A listing too big to keep, or cut short by a readdir error, is
+		 * no proof that a name is missing: look the usual way. */
+		if (!kept)
+		{
+			casedir_free (d);
+			return false;
+		}
 		real = casedir_find (d, component);
 		/* The exact spelling could be a twin the table did not keep. */
 		twins = real && d->twins && strcmp (real, component);
 		if (real)
 			casedir_append (buf, real);
-		if (!kept)
-			casedir_free (d);
 		if (!real)
 			return true;	/* no entry of any case, twins or not */
 		if (twins)

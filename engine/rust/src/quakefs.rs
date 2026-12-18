@@ -1099,8 +1099,9 @@ extern "C" {
 }
 
 extern "C" {
-    /// quakefs_variadic.c: restart an open lookup batch after a write, so
-    /// the batch does not answer from a listing the write changed (#1225).
+    /// quakefs_variadic.c: restart an open lookup batch after a write or a
+    /// searchpath change, so the batch does not answer from a listing, or a
+    /// directory-exists answer, that the change made stale (#1225).
     pub fn FS_LookupBatchInvalidate();
 }
 
@@ -1814,6 +1815,8 @@ unsafe fn fserr_make_path_vabuf_name(
 /// userdir half with a `goto add_pakfile`; the loop here is the same control
 /// flow (gamedir first, then the userdir when it is a different place).
 unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     let mut pakfile = [0 as c_char; MAX_OSPATH];
     let path_id: c_uint;
     let mut do_userdir = 0;
@@ -2060,6 +2063,8 @@ unsafe fn set_hw_dir() {
 /// reserved local base directory, and only [A-Za-z0-9_.-].
 #[no_mangle]
 pub unsafe extern "C" fn FS_HWGamedir(dir: *const c_char) -> c_int {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     let mut p = dir.cast::<u8>();
 
     if *p == 0
@@ -2121,6 +2126,8 @@ pub unsafe extern "C" fn FS_HWGamedir(dir: *const c_char) -> c_int {
 /// the H2W server took the gamedir over.
 #[no_mangle]
 pub unsafe extern "C" fn FS_HWRestore() {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     if FS_HW_SAVED_PATHS.is_null() {
         return;
     }
@@ -2152,6 +2159,8 @@ pub unsafe extern "C" fn FS_HWRestore() {
 /// names below exist at all.
 #[no_mangle]
 pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     if *dir == 0
         || strcmp(dir, c".".as_ptr()) == 0
         || !strstr(dir, c"..".as_ptr()).is_null()
@@ -4840,6 +4849,8 @@ unsafe fn fs_quake_open(
 
 /// Take every Quake PAK off the search path: pak0 and all after it.
 unsafe fn fs_quake_unmount() {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     let mut link: *mut *mut SearchPathC = &raw mut FS_SEARCHPATHS;
     while !(*link).is_null() {
         let search = *link;
@@ -4897,6 +4908,8 @@ unsafe fn fs_quake_install(set: &QuakePaks, mode: c_int, path: *const c_char) {
 /// Whether the mount matches what `game <dir>` would mount: always for a
 /// gamedir that is no Quake mode, else that mode from quake_path's PAK.
 unsafe fn fs_quake_mount_current(dir: *const c_char) -> bool {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     let mode = FS_QuakeModeForGame(dir);
     if mode == FS_QUAKE_NONE {
         return true;
@@ -6026,6 +6039,8 @@ unsafe fn fs_zip_read_entry(zip: *mut ZipPackC, entry: *const ZipFilesC, buf: *m
 /// `fs_portals_path_id`: an id that outlives the entries it names would hand
 /// PR_ShouldSubstituteProgs a stale answer (uhexen2-5vb6).
 unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
+    // The searchpaths change: an open lookup batch starts over (#1225).
+    FS_LookupBatchInvalidate();
     while FS_SEARCHPATHS != mark {
         if !(*FS_SEARCHPATHS).pack.is_null() {
             if verbose != 0 {

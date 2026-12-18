@@ -872,6 +872,11 @@ void SCR_BeginLoadingPlaque (void)
 {
 	S_StopAllSounds (true);
 
+	/* The lookup batch opens even when there is no plaque to draw: a map
+	 * started from the console (CL_Disconnect has just run) still precaches
+	 * every model in this frame.  The first frame drawn after it ends the
+	 * batch if no plaque took it over (#1225). */
+	SCR_LoadBatchBegin ();
 	if (cls.state != ca_connected)
 		return;
 	if (cls.signon != SIGNONS)
@@ -1746,6 +1751,11 @@ void SCR_UpdateScreen (void)
 			return;
 		}
 	}
+
+	/* A batch SCR_BeginLoadingPlaque opened without a plaque ends with the
+	 * load's own frame; a drawn frame is never mid-load. */
+	if (!scr_loadactive)
+		SCR_LoadBatchEnd ();
 
 	if (cls.state == ca_dedicated)
 		return;		// stdout only

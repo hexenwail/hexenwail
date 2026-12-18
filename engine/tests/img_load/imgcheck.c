@@ -113,6 +113,13 @@ unsigned int FS_LookupBatchGeneration (void)
 	return batch_depth ? batch_gen : 0;
 }
 
+/* What FS_Gamedir and the other searchpath changes call. */
+void FS_LookupBatchInvalidate (void)
+{
+	if (batch_depth && ++batch_gen == 0)
+		batch_gen = 1;
+}
+
 long FS_OpenFileHandle_Silent (const char *filename, fshandle_t *fh, unsigned int *path_id)
 {
 	char	full[1024];
@@ -307,6 +314,24 @@ static void Case_LookupCount (void)
 			 fileexists_calls, direxists_calls, open_calls);
 	Check (lookups <= 32, "count: one skin's material search stays within 32 lookups");
 	Check (direxists_calls == 2, "count: each candidate directory asked once per batch");
+
+	/* A directory answer lasts one generation.  A searchpath change mid-batch
+	 * (a gamedir switch under the connect plaque) invalidates it, and only
+	 * that makes the new gamedir's directory visible. */
+	topdir = 1;
+	WriteImage ("mod/skins9/foo.png", 70, 0, 0, 255);
+	FS_LookupBatchBegin ();
+	Check (!IMG_LoadReplacement ("skins9/foo", NULL, true, &rep),
+	       "count: no skins9/ before the mod is mounted");
+	topdir = 4;
+	Check (!IMG_LoadReplacement ("skins9/foo", NULL, true, &rep),
+	       "count: a mount without Invalidate is not seen in the batch");
+	FS_LookupBatchInvalidate ();
+	found = IMG_LoadReplacement ("skins9/foo", NULL, true, &rep) && rep.rgba && rep.rgba[0] == 70;
+	Check (found, "count: after Invalidate the new gamedir's directory is searched");
+	if (found)
+		IMG_FreeReplacement (&rep);
+	FS_LookupBatchEnd ();
 
 	topdir = 1;
 	q_strlcpy (root, saved, sizeof(root));

@@ -63,6 +63,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fnmatch.h>
 #include <strings.h>
 #include <time.h>
@@ -1168,11 +1169,35 @@ static void scenario_fatal_gamedir(void)
 #endif
 
 static int opendir_calls;
+/* readdir is wrapped too (-Wl,--wrap=readdir): a directory opened under a
+ * name ending in readdir_fail_name fails its first readdir with EIO, the way
+ * an NFS or FUSE listing can break part way (lookup-batch, #1225). */
+static const char *readdir_fail_name;
+static DIR *readdir_fail_dir;
 DIR *__real_opendir(const char *name);
 DIR *__wrap_opendir(const char *name)
 {
+	DIR *d;
+	size_t n = strlen(name), f;
+
 	opendir_calls++;
-	return __real_opendir(name);
+	d = __real_opendir(name);
+	if (d == readdir_fail_dir)
+		readdir_fail_dir = NULL;
+	if (d && readdir_fail_name && n >= (f = strlen(readdir_fail_name))
+	    && !strcmp(name + n - f, readdir_fail_name))
+		readdir_fail_dir = d;
+	return d;
+}
+
+struct dirent *__real_readdir(DIR *d);
+struct dirent *__wrap_readdir(DIR *d)
+{
+	if (d && d == readdir_fail_dir) {
+		errno = EIO;
+		return NULL;
+	}
+	return __real_readdir(d);
 }
 
 /* time() is wrapped too (-Wl,--wrap=time), so the case can step the clock
@@ -1565,6 +1590,54 @@ static void scenario_lookup_batch(void)
 	check(FS_LookupBatchGeneration() == 0, "lookup-batch: a generation outside any batch");
 	FS_LookupBatchInvalidate();
 	check(FS_LookupBatchGeneration() == 0, "lookup-batch: Invalidate opened a batch");
+
+	/* A listing cut short by a readdir error is no proof of absence: the
+	 * exact-case file past the error is still found, as by the plain stat
+	 * master ran.  And the batch does not read that directory again for
+	 * the next hit in it. */
+	call("readdir error part way");
+	case_mkdir("Partial");
+	case_file("Partial/Zed.txt");
+	case_file("Partial/Amy.txt");
+	readdir_fail_name = "/BatchTree/Partial";
+	FS_LookupBatchBegin();
+	case_lookup("BatchTree/Partial/Zed.txt", "BatchTree/Partial/Zed.txt");
+	before_dir = opendir_calls;
+	case_lookup("BatchTree/Partial/Amy.txt", "BatchTree/Partial/Amy.txt");
+	case_lookup("BatchTree/Partial/Zed.txt", "BatchTree/Partial/Zed.txt");
+	check(!CASE_CACHED || opendir_calls == before_dir,
+		"lookup-batch: %d opendir calls for hits under an unkept listing, want 0",
+		opendir_calls - before_dir);
+	call("FS_DirectoryExists under an unkept listing");
+	rec_int(FS_DirectoryExists("BatchTree/Partial"));
+	FS_LookupBatchEnd();
+	readdir_fail_name = NULL;
+
+	/* A searchpath change mid-batch starts the batch over, so what the new
+	 * gamedir holds is visible to it (HWCL_ParseServerData switches the
+	 * gamedir under the connect plaque).  The C original has no batches. */
+	call("searchpath change mid-batch");
+	{
+		char p[700];
+		unsigned int was;
+
+		snprintf(p, sizeof p, "%s/batchmod", user);
+		mkdir(p, 0755);
+		snprintf(p, sizeof p, "%s/batchmod/BatchNew", user);
+		mkdir(p, 0755);
+		snprintf(p, sizeof p, "%s/batchmod/BatchNew/x.txt", user);
+		write_bytes(p, "BatchNew/x.txt", 14);
+		FS_LookupBatchBegin();
+		rec_int(FS_DirectoryExists("BatchNew"));
+		case_lookup("BatchNew/x.txt", NULL);
+		was = FS_LookupBatchGeneration();
+		FS_Gamedir("batchmod");
+		check(!CASE_CACHED || FS_LookupBatchGeneration() != was,
+			"lookup-batch: FS_Gamedir kept the batch generation");
+		rec_int(FS_DirectoryExists("BatchNew"));
+		case_lookup("BatchNew/x.txt", "BatchNew/x.txt");
+		FS_LookupBatchEnd();
+	}
 
 	/* Nesting: an inner batch keeps the outer one's generation. */
 	FS_LookupBatchBegin();
