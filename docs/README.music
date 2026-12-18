@@ -417,7 +417,10 @@ bgmtype <midi|cd|mp3|none>, bgm_extmusic <0|1>
 bgm_cfgversion
   Which one-time Music Type migrations config.cfg has been through
   (section 4). Saved in config.cfg; leave it alone. Setting it to 0 and
-  restarting re-runs the switch from CD ONLY to ALL CODECS.
+  restarting re-runs the switch from CD ONLY to ALL CODECS. Version 2
+  raises a Music Volume of 0 saved by an older build to 0.7, once: those
+  builds turned a saved 0 into 0.7 at every launch. A 0 left by the mute
+  command stays muted, and a 0 saved after that is kept.
 
 bgmvolume <0 to 1>
   Music volume (Options > Sound > Music Volume). Saved in config.cfg.
