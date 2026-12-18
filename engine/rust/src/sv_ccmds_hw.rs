@@ -33,6 +33,11 @@
 //   * setmaster clears the master list first, and a bad address or "none"
 //     stops it with the masters before that one still set and the
 //     heartbeat clock untouched.
+//   * #1179 (fixed in both the port and its oracle): setmaster takes at
+//     most MAX_MASTERS (8) addresses.  At a ninth it warns, keeps the eight
+//     and resets the heartbeat clock; the C went on writing master_adr[8],
+//     [9], ... past the array.  "none" there still means nomaster mode, as
+//     it always did, and eight or fewer arguments behave as before.
 //
 // INHERITED C BUGS (#61: kept, reported in #1180, not fixed here)
 //
@@ -81,21 +86,13 @@
 //     NaN, or if the harness's own IEEE arithmetic shows one of those two
 //     rewrites changes its inputs' result and the difference is confined to
 //     those status lines.  Over the default 6,000 seeds the -ffast-math C
-//     differs in 53 of the 2,000 cases that drew a NaN, in 97 of the 124
+//     differs in 52 of the 2,000 cases that drew a NaN, in 97 of the 123
 //     without one where status floors past the int range or divides by the
-//     reciprocal (only in those lines), and in none of the other 3,876.
+//     reciprocal (only in those lines), and in none of the other 3,877.
 //   * Undefined in the C, and the port gives what GCC on x86 gives: the
 //     float conversions above, the siege clock's `num_min - num_sec'
 //     overflowing (wraps), and EDICT_TO_PROG of a NULL sv_player (the
 //     address difference, truncated to int).
-//
-// DEPARTURE, UNDEFINED BEHAVIOUR ONLY
-//
-//   * setmaster with more than MAX_MASTERS (8) addresses: the C goes on
-//     writing master_adr[8], [9], ... past the array, into whatever global
-//     the linker put next (#1179).  The port aborts at the first address
-//     the C would write out of bounds.  "none" or a bad address before
-//     that point stops the C first, and the port with it.
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
@@ -250,7 +247,6 @@ extern "C" {
     fn strlen(s: *const c_char) -> usize;
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
     fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
-    fn abort() -> !;
 }
 
 #[inline(always)]
@@ -343,13 +339,20 @@ unsafe extern "C" fn setmaster_f() {
 
     let mut i: c_int = 1;
     while i < Cmd_Argc() {
-        if strcmp(Cmd_Argv(i), c"none".as_ptr()) == 0 {
+        let none = strcmp(Cmd_Argv(i), c"none".as_ptr()) == 0;
+        // #1179: the address past MAX_MASTERS was written past master_adr
+        if i > f.max_masters && !none {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"Only %d master servers; ignoring the other %d.\n".as_ptr(),
+                f.max_masters,
+                Cmd_Argc() - i,
+            );
+            break;
+        }
+        if none {
             con(c"Setting nomaster mode.\n");
             return;
-        }
-        // DEPARTURE: the C writes master_adr[i-1] past MAX_MASTERS.
-        if i - 1 >= f.max_masters {
-            abort();
         }
         let adr = f.master_adr.wrapping_add((i - 1) as usize * NETADR_SIZE);
         if NET_StringToAdr(Cmd_Argv(i), adr) == 0 {
