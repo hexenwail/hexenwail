@@ -14,6 +14,7 @@ static qp_routes_t qp_routes;
 static int qp_setnewparms, qp_setchangeparms, qp_putclient;
 static int qp_obituary, qp_null;
 static int qp_quad_ofs;		/* Quake's .super_damage_finished */
+static int qp_pickup_func[QP_NUM_PICKUPS];	/* qp_pickups[i].quake, resolved */
 
 static int PR_QuakePlayerFind (const char *name)
 {
@@ -79,6 +80,10 @@ static void PR_QuakePlayerLink (void)
 	if (!quad || quad->type != ev_float)
 		Host_Error ("-quakeplayer needs Quake field super_damage_finished");
 	qp_quad_ofs = quad->ofs;
+	/* Resolved up front, so a Quake progs without one fails at load,
+	 * not halfway through spawning a map. */
+	for (i = 0; i < QP_NUM_PICKUPS; i++)
+		qp_pickup_func[i] = PR_QuakePlayerFind (qp_pickups[i].quake);
 	pr_qplayer_image = progs;
 	Con_Printf ("Quake player: Quake player and weapons, Hexen II world and monsters\n");
 }
@@ -167,12 +172,26 @@ qboolean PR_QuakePlayerSpawnParms (void)
 	return true;
 }
 
-/* ED_LoadFromFile: Hexen II spawns every map entity. A classname only
- * Quake defines (or only a Quake player helper) spawns nothing. */
+/* ED_LoadFromFile: Hexen II spawns every map entity except the pickups
+ * qp_pickups swaps for Quake's. Any other classname only Quake defines
+ * (or only a Quake player helper) spawns nothing. */
 static dfunction_t *ED_QuakePlayerSpawn (edict_t *ent, dfunction_t *func)
 {
-	(void)ent;
-	if (progs == pr_qplayer_image && func && func - pr_functions >= pr_cross_first)
+	int pick;
+
+	if (progs != pr_qplayer_image)
+		return func;
+	pick = QP_PickupIndex (PR_GetString (ent->v.classname));
+	if (pick >= 0)
+	{
+		dfunction_t *quake = &pr_functions[qp_pickup_func[pick]];
+		ent->v.spawnflags = QP_PickupSpawnflags (&qp_pickups[pick], (int)ent->v.spawnflags);
+		/* Quake's weapon, armor and powerup touches branch on their own
+		 * classname; the spawn function's name is that classname. */
+		ent->v.classname = quake->s_name;
+		return quake;
+	}
+	if (func && func - pr_functions >= pr_cross_first)
 		return NULL;
 	return func;
 }

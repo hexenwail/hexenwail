@@ -169,8 +169,13 @@ To play Hexen II's own maps as the Quake player, use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeplayer +map demo1`.
 This experimental mode runs the Quake player, weapons, armor and damage
 rules from the archive's gamecode against Hexen II's monsters, triggers
-and puzzles. You start with the axe only. Hexen II pickups don't give
-Quake weapons or ammo yet, and the HUD is still Hexen II's. Load these
+and puzzles. You start with the axe only. Hexen II's weapon pieces,
+mana, armor and health become Quake's (the four weapon pieces are the
+super shotgun, nailgun, grenade and rocket launchers; blue, green and
+combined mana are shells, nails and rockets), the Tome of Power, Ring of
+Invincibility and Invisibility become Quad, Pentagram and Ring of
+Shadows, and the other artifacts are gone. The HUD is still Hexen II's.
+Load these
 saves with the same gamecode, Quake PAK and `-quakeplayer` option.
 Quake maps aren't affected by this option.
 

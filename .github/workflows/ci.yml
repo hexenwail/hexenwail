@@ -294,14 +294,15 @@ jobs:
           ./cfgshare_test
 
       # -quakeplayer (#1174): which T_Damage runs, the entry-point swap,
-      # Quad across the hand-off, FL_ALIVE and the axe-only start.
+      # Quad across the hand-off, FL_ALIVE, the axe-only start, and the
+      # pickup table against every pickup in Hexen II's gamecode.
       - name: Unit test Quake player routing (mode 2)
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/h2shared -o qplayer_route_test \
             engine/tests/qplayer_route_test.c
-          ./qplayer_route_test
+          ./qplayer_route_test gamecode/hc/h2/*.hc
 
       - name: Unit test SV_CheckBottom corner box
         run: |
