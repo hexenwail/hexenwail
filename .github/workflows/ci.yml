@@ -354,12 +354,23 @@ jobs:
             nix build ".#$target" --print-build-logs
             # Record the immutable output before the next build replaces result.
             case "$target" in
-              utils|gamecode|appimage)
+              win64|utils|gamecode|appimage)
                 output=$(readlink -e result)
                 echo "$target=$output" >> "$GITHUB_ENV" ;;
             esac
             echo "::endgroup::"
           done
+
+      - name: Check the Windows soundfont dependency boundary
+        run: |
+          set -euo pipefail
+          imports="$RUNNER_TEMP/windows-imports"
+          objdump -p "$win64/bin/hexenwail.exe" "$win64"/bin/*.dll > "$imports"
+          grep -F midiStreamOpen "$imports"
+          if grep -Ei 'DLL Name:.*(fluidsynth|sndfile)' "$imports"; then
+            echo 'Windows uses native MIDI; review the soundfont audit (#168)' >&2
+            exit 1
+          fi
 
       - name: List and extract PAK members and diagnose incomplete archives
         run: python3 tools/test_pak_tools.py "$utils/bin/paklist" "$utils/bin/pakx"
