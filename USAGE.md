@@ -70,7 +70,9 @@ small red spiders in place of soldiers and dogs.
 For experimental crossover play with a Hexen II class and its own weapons,
 use `hexenwail -noportals -quakemaps /path/to/ID1/PAK0.PAK -quakecross +map e1m1`.
 This runs soldiers, dogs, knights and fiends from a trusted Quake 1.06 shareware PAK.
-Weapon and ammunition pickups give class weapons and mana. Load crossover
+Weapon and ammunition pickups give class weapons and mana. Silver and gold
+keys appear in the puzzle inventory as the Castle Key and Treasury Key,
+respectively. Opening the matching door consumes the key. Load crossover
 saves with the same gamecode, Quake PAK and `-quakecross` option. This is
 a combat preview, not full campaign support.
 
