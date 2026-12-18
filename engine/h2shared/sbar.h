@@ -45,6 +45,7 @@ qboolean Sbar_ScoresHeld(void);	// a scoreboard key is down
 /* sbar_quake.c: Quake's status bar, for a player running Quake's player
  * code (#997).  Selected by the server through STAT_QUAKEHUD. */
 void SbarQ_Init(void);
+void SbarQ_TexturesPurged(void);	// its GL art went with a texture purge
 qboolean SbarQ_Active(void);
 int  SbarQ_Draw(void);
 int  SbarQ_Lines(void);	// status-bar canvas lines the view gives up to the bar
@@ -53,6 +54,7 @@ void SbarQ_Intermission(void);
 void SbarQ_Finale(const char *text);
 void SbarQ_IntermissionOverlay(void);
 void SbarQ_FinaleOverlay(void);
+void SbarQ_IntermissionScreen(void);	// SCR_UpdateScreen, intermission
 
 // PUBLIC DATA DECLARATIONS ------------------------------------------------
 

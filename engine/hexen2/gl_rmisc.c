@@ -853,6 +853,10 @@ void D_ClearOpenGLTextures (int last_tex)
 	menu_numcachepics = 0;
 	Hash_Clear(&hash_cachepics);
 
+	/* Quake's status bar loads its art late, above gl_texlevel, so this
+	 * range just took it; it reloads the next time it draws.  #997 */
+	SbarQ_TexturesPurged ();
+
 	Con_DPrintf ("Purged OpenGL textures\n");
 }
 

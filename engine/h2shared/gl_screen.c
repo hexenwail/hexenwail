@@ -1721,16 +1721,6 @@ static void SB_IntermissionOverlay (void)
 	scr_fullupdate = 0;
 
 #if !defined(H2W)
-	if (SbarQ_Active ())
-	{
-		if (cl.intermission == 1)
-			SbarQ_IntermissionOverlay ();
-		else
-			SbarQ_FinaleOverlay ();
-		GL_SetCanvas (CANVAS_DEFAULT);
-		return;
-	}
-
 	if (cl.gametype == GAME_DEATHMATCH)
 #else
 	if (!cl_siege)
@@ -1985,7 +1975,11 @@ void SCR_UpdateScreen (void)
 	else if (cl.intermission && !scr_loadinglive)
 	{
 #if !defined(H2W)
-		SB_IntermissionOverlay();
+		/* Quake's player code gets Quake's screens (sbar_quake.c). */
+		if (SbarQ_Active ())
+			SbarQ_IntermissionScreen ();
+		else
+			SB_IntermissionOverlay();
 		SCR_DrawDemoBar ();
 		if (!(cl.intermission_flags & INTERMISSION_NO_MENUS))
 		{

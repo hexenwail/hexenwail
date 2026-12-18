@@ -19,7 +19,9 @@
  * -- the bmodel_vbo_test.c pattern -- they are pinned against the source
  * text: the server sends at spawn and every frame, the client hands every
  * svc_updatestat to the Quake HUD and reads Quake's svc_intermission without
- * a payload only when the server said so.
+ * a payload only when the server said so, and the map change's texture
+ * purge tells the HUD its art is gone (without that, e1m2 drew e1m1's dead
+ * texture names).
  *
  * Usage: ./quake_stats_test [engine source dir]
  */
@@ -216,6 +218,7 @@ static void TestSites (const char *dir)
 	char	*dcmd = ReadSource (dir, "hexen2/server/host_cmd.c");
 	char	*parse = ReadSource (dir, "hexen2/cl_parse.c");
 	char	*sbar = ReadSource (dir, "hexen2/sbar.c");
+	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
 
 	CHECK (Contains (sv, NULL, "progs->crc == 5927"),
 	       "the server sends Quake stats only for Quake's v6 player code");
@@ -235,6 +238,8 @@ static void TestSites (const char *dir)
 	       "Quake's payload-less svc_intermission only when the server said so");
 	CHECK (Contains (sbar, "int Sbar_Draw(void)", "if (SbarQ_Active ())\n\t\treturn SbarQ_Draw ();"),
 	       "Sbar_Draw hands over to the Quake HUD");
+	CHECK (Contains (rmisc, "void D_ClearOpenGLTextures", "SbarQ_TexturesPurged ();"),
+	       "a map change's texture purge drops the Quake HUD's late-loaded art");
 
 	free (sv);
 	free (host);
@@ -243,6 +248,7 @@ static void TestSites (const char *dir)
 	free (dcmd);
 	free (parse);
 	free (sbar);
+	free (rmisc);
 }
 
 int main (int argc, char **argv)

@@ -389,6 +389,24 @@ void SbarQ_Init (void)
 
 /*
 ===============
+SbarQ_TexturesPurged
+
+From D_ClearOpenGLTextures.  The art is loaded on first use, after host.c set
+gl_texlevel, so every map change that purges the late textures deletes it
+with them; keeping the pictures would draw whatever the next map's textures
+got those names.  Drop them and load afresh on the next draw, as the menu's
+cached pictures are.  The software renderer owns its pictures and never
+calls this.
+===============
+*/
+void SbarQ_TexturesPurged (void)
+{
+	SbarQ_FreeArt ();
+	sbq_state = SBQ_UNTRIED;
+}
+
+/*
+===============
 SbarQ_Active
 
 The server says this player runs Quake's player code, and the art for its
@@ -1186,4 +1204,22 @@ void SbarQ_FinaleOverlay (void)
 			break;
 		start++;
 	} while (1);
+}
+
+/*
+===============
+SbarQ_IntermissionScreen
+
+SCR_UpdateScreen's intermission draw while Quake's HUD is active, in place
+of Hexen II's SB_IntermissionOverlay: the level-complete tally, or once
+svc_finale arrived, the episode text.
+===============
+*/
+void SbarQ_IntermissionScreen (void)
+{
+	if (cl.intermission == 1)
+		SbarQ_IntermissionOverlay ();
+	else
+		SbarQ_FinaleOverlay ();
+	GL_SetCanvas (CANVAS_DEFAULT);
 }
