@@ -165,6 +165,7 @@ function engine(s) {
   engineLines.push(s);
   note(s);
   if (TRAP.test(s)) finish(false, 'runtime trap: ' + s);
+  else if (s.includes("Can't register variable")) finish(false, 'cvar registration failed: ' + s);
   else if (MODE === 'nodata' && s.includes(EXPECT)) finish(true, 'engine reached the FS_Init data gate');
   else if (SHADER_FAIL.test(s)) finish(false, 'shader rejected: ' + s);
   else if (MODE === 'map' && /FATAL ERROR/.test(s)) finish(false, 'engine fatal: ' + s);
@@ -186,7 +187,7 @@ window.Module = {
         FS.writeFile('/persistent/' + path, bytes);
       }
       const args = ['-basedir', '/persistent'];
-      if (MODE === 'map') args.push(...EXTRA_ARGS, '+map', 'demo1');
+      if (MODE === 'map') args.push(...EXTRA_ARGS, '+oem', '+registered', '+map', 'demo1');
       note('[smoke] callMain ' + args.join(' '));
       Module.callMain(args);
     } catch (e) {
@@ -232,6 +233,13 @@ if (MODE === 'map') {
   setTimeout(async () => {
     const text = engineLines.join('\n');
     if (!text.includes(EXPECT)) return finish(false, 'the local client never spawned in demo1');
+    // FS_Init sets these read-only cvars before the console starts. On
+    // WASM both once had null names, yet demo1 still loaded (#1033).
+    for (const name of ['oem', 'registered']) {
+      const value = text.includes('Playing the ' + name + ' ') ? '1' : '0';
+      if (!engineLines.includes('"' + name + '" is "' + value + '"'))
+        return finish(false, 'expected ' + name + ' to be ' + value);
+    }
     if (SCREENSHOT) {
       let ok, why;
       try { [ok, why] = await checkScreenshot(); } catch (e) { ok = false; why = 'screenshot check threw: ' + e; }
