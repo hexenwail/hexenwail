@@ -435,7 +435,24 @@ Turbulent8
 */
 void Turbulent8 (surf_t *s)
 {
-	r_turb_turb = sintable + ((int)(cl.time*SPEED)&(CYCLE-1));
+	static int	offsets[2 * CYCLE];
+	static float	last_amount;
+	float		amount = q_min (q_max (gl_waterwarp_amount.value, 0.0f), 4.0f);
+	float		speed = q_min (q_max (gl_waterwarp_speed.value, 0.0f), 4.0f);
+
+	/* Both shared defaults (0.5) mean the original software warp. Scale
+	 * the bias too so Off samples unshifted texels. Keep the original
+	 * sine argument even in the second cycle: rounding affects texels. */
+	if (amount != last_amount)
+	{
+		double amplitude = AMP * (2.0 * amount);
+		int i;
+
+		for (i = 0; i < 2 * CYCLE; i++)
+			offsets[i] = amplitude + sin(i * 3.14159 * 2 / CYCLE) * amplitude;
+		last_amount = amount;
+	}
+	r_turb_turb = offsets + ((int64_t)(cl.time * SPEED * (2.0 * speed)) & (CYCLE-1));
 
 	if (r_transwater.integer && s->flags & SURF_TRANSLUCENT)
 		D_DrawTurbulent8T(s->spans);
