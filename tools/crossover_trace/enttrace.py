@@ -342,8 +342,14 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
         best = None
         clocks = list(stimulus)
         if key in ref_fired and key in test_fired:
-            # set off on its own (an item picked up in turn): its own clock
-            clocks.insert(0, ('own', test_fired[key] - ref_fired[key]))
+            # set off on its own (an item picked up in turn): its own clock,
+            # one for each time the plan sets it off (a door touched for its
+            # message, then used), matched in order
+            own = [tt - rt for (rt, rk, _), (tt, tk, _) in
+                   zip([f for f in ref.fires if f[1] == key], [f for f in test.fires if f[1] == key])]
+            for sh in reversed(own):
+                if all(abs(sh - c) > 1e-6 for _, c in clocks):
+                    clocks.insert(0, ('own', sh))
         sources = _users(ref, key) or _partners(ref, key)
         for other in sources:
             if other in ref_fired and other in test_fired:

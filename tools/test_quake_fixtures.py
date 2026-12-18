@@ -20,8 +20,13 @@ toucher as Quake's does.  And quake-cross keeps Quake's message text
 through ED_QuakeMapString as in the Quake maps mode (a Quake "\\n" as
 '@', Hexen II's centerprint line break), worldspawn's becomes
 the level name, and a key door names the missing key by the world's look,
-in both modes, sounding Quake's try sound as it does (Hexen II's
-nearest in the Quake maps mode, which reads no sound from the Quake PAK).
+in both modes, sounding Quake's try sound as it does.
+
+The key sounds are Quake's files in both modes (#1247): the Quake maps
+mode mounts exactly these sounds from the Quake PAK (quakefs.rs
+FS_QUAKE_MAPS_SOUNDS), which must be the files pr_edict.c plays.  And a
+sigil's puzzle piece on a Quake map centerprints Quake's "You got the
+rune!" in place of Hexen II's sprints, in both modes.
 
 The crossover harness (tools/crossover_trace) proves the behaviour against
 pure Quake with a Quake PAK.  This pins, with no game data:
@@ -51,6 +56,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EDICT = "engine/h2shared/pr_edict.c"
+QUAKEFS = "engine/rust/src/quakefs.rs"
 EXEC = "engine/h2shared/pr_exec.c"
 GAMECODE = ("gamecode/hc/h2", "gamecode/hc/portals")
 
@@ -174,9 +180,32 @@ def checks(src):
     check("fnum == qm_centerprint" in fc and "G_INT(OFS_PARM1) == text" in fc and "ED_QuakeTrySound ()" in fc,
           "a key door tried without its key makes no sound")
     check('qm_centerprint = ED_FindH2Function ("centerprint");' in ed, "the centerprint call is never found")
-    for f, h2 in (("ED_QuakeKeySound", '"misc/invuse.wav"'), ("ED_QuakeTrySound", '"doors/baddoor.wav"')):
-        check("if (progs != pr_cross_image)\n\t\treturn " + h2 in func_body(ed, f),
-              "%s gives the Quake maps mode a Quake file it cannot load" % f)
+    played = set()
+    for f in ("ED_QuakeKeySound", "ED_QuakeTrySound"):
+        body = func_body(ed, f)
+        check("progs != pr_cross_image" not in body, "%s gives the Quake maps mode another file" % f)
+        played |= set(re.findall(r'QUAKE_SOUND_PREFIX "([^"]+)"', body))
+    fs = src[QUAKEFS]
+    allowed = re.search(r"const FS_QUAKE_MAPS_SOUNDS: \[&\[u8\]; \d+\] = \[(.*?)\];", fs, re.S)
+    mounted = set(re.findall(r'b"sound/([^"]+)"', allowed.group(1))) if allowed else set()
+    check(len(played) == 6 and played == mounted,
+          "the Quake maps mode mounts %s but plays %s" % (sorted(mounted), sorted(played)))
+    check("let key_sound = quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_SOUNDS.contains(&path);" in fs and
+          "if !bsp && !key_sound && !(native && (model || sound)) {" in fs,
+          "the Quake maps mode does not mount its key sounds, or mounts them in every mode")
+    sg = fc.split("if (fnum == qm_sprint || fnum == qm_get_puzzle)")[1].split("else if (fnum == qm_centerprint)")[0] \
+        if "if (fnum == qm_sprint || fnum == qm_get_puzzle)" in fc else ""
+    check("if (!ED_QuakeSigil (self))" in sg and 'G_INT(OFS_PARM1) = PR_SetEngineString ("");' in sg and
+          'ED_QuakeCenterPrint (self, PROG_TO_EDICT (o), "You got the rune!");' in sg,
+          "a sigil does not centerprint Quake's message in place of Hexen II's sprints")
+    check('qm_sprint = ED_FindH2Function ("sprint");' in ed and
+          'qm_get_puzzle = ED_FindH2Function ("GetPuzzle");' in ed, "the sigil's calls are never found")
+    sig = func_body(ed, "ED_QuakeSigil")
+    check('!strcmp (row->quake, "item_sigil")' in sig and '"puzzle_piece")' in sig,
+          "ED_QuakeSigil is not the item_sigil rows' puzzle piece")
+    cp = func_body(ed, "ED_QuakeCenterPrint")
+    check("svc_centerprint" in cp and "SV_EntTraceCenterprint (self, text);" in cp,
+          "the sigil's centerprint is not sent, or not traced")
     check("PR_CrossPrecacheSound (ED_QuakeKeySound ());" in km and "PR_CrossPrecacheSound (ED_QuakeTrySound ());" in km,
           "the key sounds are not precached")
     reg = func_body(ed, "ED_QuakeOnlyRegistered")
@@ -222,7 +251,12 @@ MUTANTS = [
     (EDICT, "G_INT(OFS_PARM1) == text", "G_INT(OFS_PARM0) == text"),
     (EDICT, "\t\t\tbuf[j++] = '@';", "\t\t\tbuf[j++] = '\\n';"),
     (EDICT, "self->v.message && self->v.nextthink", "self->v.nextthink"),
-    (EDICT, '\t\treturn "doors/baddoor.wav";', '\t\treturn QUAKE_SOUND_PREFIX "doors/baddoor.wav";'),
+    (QUAKEFS, 'b"sound/doors/runetry.wav",', 'b"sound/doors/runtry.wav",'),
+    (QUAKEFS, "let key_sound = quake == FS_QUAKE_MAPS &&", "let key_sound = quake != FS_QUAKE_NONE &&"),
+    (EDICT, 'G_INT(OFS_PARM1) = PR_SetEngineString ("");', ";"),
+    (EDICT, '(o), "You got the rune!");', '(o), "You got the rune");'),
+    (EDICT, '!strcmp (row->quake, "item_sigil")', '!strcmp (row->quake, "item_key1")'),
+    (EDICT, '\tif (sv_enttrace_on)\n\t\tSV_EntTraceCenterprint (self, text);\n', ""),
     (EDICT, "\tPR_CrossPrecacheSound (ED_QuakeKeySound ());\n", ""),
     (EDICT, 'ent->v.classname = PR_SetEngineString ("trigger_onlyregistered");',
      'ent->v.classname = PR_SetEngineString ("trigger_multiple");'),
@@ -236,7 +270,7 @@ MUTANTS = [
 
 
 def main():
-    paths = [EDICT, EXEC] + ["%s/%s" % (d, f) for d in GAMECODE for f in ("doors.hc", "plats.hc", "triggers.hc")]
+    paths = [EDICT, EXEC, QUAKEFS] + ["%s/%s" % (d, f) for d in GAMECODE for f in ("doors.hc", "plats.hc", "triggers.hc")]
     src = {p: (ROOT / p).read_text(errors="replace") for p in paths}
     fails = checks(src)
     if fails:
@@ -252,8 +286,9 @@ def main():
     if missed:
         print("\n".join("FAIL: " + m for m in missed))
         return 1
-    print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers "
-          "and Quake's message text (#1228..#1231, #1239): %d mutants caught" % len(MUTANTS))
+    print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers, "
+          "Quake's message text, key sounds in quake-maps and the sigil (#1228..#1231, #1239, #1247): "
+          "%d mutants caught" % len(MUTANTS))
     return 0
 
 

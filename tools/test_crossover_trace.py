@@ -86,13 +86,22 @@ def test_format():
     check("enttrace 2" in kinds.get("#", ""), "trace header version changed: update enttrace.py")
     # The hooks that write U, S and R, each in Hexen II's server only.
     for path, hook in (("engine/h2shared/pr_exec.c", "SV_EntTraceCall (a->function)"),
-                       ("engine/h2shared/pr_cmds.c", "SV_EntTraceSound (entity, channel, sample)"),
+                       ("engine/h2shared/pr_cmds.c",
+                        "SV_EntTraceStartSound (entity, channel, sample, volume, attenuation);\n\t\treturn;"),
                        ("engine/h2shared/pr_cmds.c", "SV_EntTraceCenterprint (PROG_TO_EDICT (*sv_globals.self), s)"),
                        ("engine/h2shared/pr_edict.c", "SV_EntTraceFreed (ed)")):
         text = (ROOT / path).read_text()
         i = text.find(hook)
         check(i >= 0, "%s does not call %s" % (path, hook))
         check(text.rfind("#ifndef H2W", 0, i) > text.rfind("#endif", 0, i), "%s: %s is not under #ifndef H2W" % (path, hook))
+    # S is what SV_StartSound sent, not what was asked for: a sound with no
+    # precache never plays, and must not look as if it did (#1247).
+    ts = re.search(r"void SV_EntTraceStartSound \(.*?\n\}", src, re.S)
+    ts = ts.group(0) if ts else ""
+    check(ts.find("int\tbefore = sv.datagram.cursize;") >= 0 and
+          ts.find("SV_StartSound (ent,") < ts.find("if (sv.datagram.cursize == before") < ts.find('fprintf (enttrace_fp, "S'),
+          "the trace writes S before, or without asking whether, SV_StartSound sent the sound")
+    check(src.count('"S\\t%s\\t%d\\t%s\\n"') == 1, "another S writer skips SV_EntTraceStartSound")
     # Every inventory field the trace reads is a float or string field in some progs.
     names = re.search(r"enttrace_inv_names\[\] =\s*\{(.*?)\};", src, re.S)
     check(names and '"health"' in names.group(1) and '"rings"' in names.group(1),
@@ -246,6 +255,18 @@ def test_delayed():
           "a delayed use 0.3 s late is not reported: %s" % d)
 
 
+def test_fired_twice():
+    # *98 is touched for its message, then used a second later; the runs'
+    # frames drift by 5 ticks between the two fires, and it moves on the use.
+    def run(touch, use):
+        ents = [(1.1, "*98", "door", (0, 0, 0), 4, "*98", (0, 0, 0), (1, 1, 1))]
+        ents += [(use + i / 72, "*98", "door", (0, 0, -i), 4, "*98", (0, 0, 0), (1, 1, 1)) for i in range(1, 60)]
+        return events(fires=[(2.0, "*1", "use"), (touch, "*98", "touch"), (use, "*98", "use")], ents=ents,
+                      frames=400)
+    check(enttrace.diff(run(3.0, 4.0), run(3.0, 4.0 - 5 / 72)) == [],
+          "a door set off twice is compared on its first fire's clock only")
+
+
 def test_pickups():
     def run(gain, loss=None, rot=False):
         inv = [(1.1, {"health": 1, "items": 4096})]
@@ -390,7 +411,7 @@ def test_fire_plan():
 
 
 def main():
-    for t in (test_format, test_diff, test_events, test_prints, test_linked, test_delayed, test_pickups, test_point_entities,
+    for t in (test_format, test_diff, test_events, test_prints, test_linked, test_delayed, test_fired_twice, test_pickups, test_point_entities,
               test_allowlist, test_fire_plan):
         t()
     if FAILS:

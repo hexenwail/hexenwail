@@ -1594,7 +1594,10 @@ static void PF_sound (void)
 
 #ifndef H2W
 	if (sv_enttrace_on)
-		SV_EntTraceSound (entity, channel, sample);
+	{
+		SV_EntTraceStartSound (entity, channel, sample, volume, attenuation);
+		return;
+	}
 #endif
 	SV_StartSound (entity, channel, sample, volume, attenuation);
 }

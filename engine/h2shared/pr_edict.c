@@ -3321,7 +3321,7 @@ static void ED_QuakeTeleportGates (void)
  * them.  qm_fixture_calls is false everywhere else. */
 qboolean	qm_fixture_calls;
 static int	qm_door_fire, qm_train_wait, qm_multi_trigger, qm_sub_null, qm_sub_remove;
-static int	qm_centerprint;
+static int	qm_centerprint, qm_sprint, qm_get_puzzle;
 static float	*qm_fired;	/* per edict: the time its multi_trigger ran */
 static int	qm_fired_count;
 static qboolean	qm_fired_pending;
@@ -3388,6 +3388,8 @@ static void ED_QuakeFixturesLoading (void)
 	qm_sub_null = ED_FindH2Function ("SUB_Null");
 	qm_sub_remove = ED_FindH2Function ("SUB_Remove");
 	qm_centerprint = ED_FindH2Function ("centerprint");
+	qm_sprint = ED_FindH2Function ("sprint");
+	qm_get_puzzle = ED_FindH2Function ("GetPuzzle");
 	if (qm_fired_count < sv_max_edicts)
 	{
 		free (qm_fired);
@@ -3403,8 +3405,9 @@ static void ED_QuakeFixturesLoading (void)
 static void ED_QuakeSoundOn (edict_t *ent, int channel, const char *sample)
 {
 	if (sv_enttrace_on)
-		SV_EntTraceSound (ent, channel, sample);
-	SV_StartSound (ent, channel, sample, 255, 1 /* ATTN_NORM */);
+		SV_EntTraceStartSound (ent, channel, sample, 255, 1 /* ATTN_NORM */);
+	else
+		SV_StartSound (ent, channel, sample, 255, 1 /* ATTN_NORM */);
 }
 
 static void ED_QuakeSound (edict_t *ent, const char *sample)
@@ -3419,10 +3422,9 @@ static const char *ED_QuakeTalkSound (void)
 	return progs == pr_cross_image ? QUAKE_SOUND_PREFIX "misc/talk.wav" : "misc/comm.wav";
 }
 
-/* Quake's func_door gives every door of the map its world's key sound.
- * The Quake maps mode reads no sound from the Quake PAK (#1168), so it
- * gets Hexen II's nearest: using an inventory item, and a door that
- * will not open (Hexen II's own door noise3). */
+/* Quake's func_door gives every door of the map its world's key sound,
+ * Quake's file in both modes (#1247): the Quake maps mode mounts these
+ * sounds alone of the PAK's (quakefs.rs FS_QUAKE_MAPS_SOUNDS). */
 static const char *ED_QuakeKeySound (void)
 {
 	static const char *const use[3] = {
@@ -3431,8 +3433,6 @@ static const char *ED_QuakeKeySound (void)
 		QUAKE_SOUND_PREFIX "doors/baseuse.wav"
 	};
 
-	if (progs != pr_cross_image)
-		return "misc/invuse.wav";
 	return qm_worldtype >= 0 && qm_worldtype <= 2 ? use[qm_worldtype] : NULL;
 }
 
@@ -3445,8 +3445,6 @@ static const char *ED_QuakeTrySound (void)
 		QUAKE_SOUND_PREFIX "doors/basetry.wav"
 	};
 
-	if (progs != pr_cross_image)
-		return "doors/baddoor.wav";
 	return qm_worldtype >= 0 && qm_worldtype <= 2 ? try_[qm_worldtype] : NULL;
 }
 
@@ -3473,6 +3471,34 @@ static qboolean ED_QuakeKeyDoor (edict_t *master)
 	return false;
 }
 
+/* The Hexen II puzzle piece a Quake item_sigil became (qm_items). */
+static qboolean ED_QuakeSigil (edict_t *ent)
+{
+	eval_t		*id = GetEdictFieldValue (ent, "puzzle_id");
+	const qm_spawn_t *row;
+
+	if (!id || !id->string || strcmp (PR_GetString (ent->v.classname), "puzzle_piece"))
+		return false;
+	for (row = qm_items; row->quake; row++)
+		if (!strcmp (row->quake, "item_sigil") &&
+		    !strcmp (row->puzzle, PR_GetString (id->string)))
+			return true;
+	return false;
+}
+
+/* PF_centerprint's message, sent for self. */
+static void ED_QuakeCenterPrint (edict_t *self, edict_t *client, const char *text)
+{
+	int n = NUM_FOR_EDICT (client);
+
+	if (n < 1 || n > svs.maxclients)
+		return;
+	if (sv_enttrace_on)
+		SV_EntTraceCenterprint (self, text);
+	MSG_WriteChar (&svs.clients[n - 1].message, svc_centerprint);
+	MSG_WriteString (&svs.clients[n - 1].message, text);
+}
+
 /* pr_exec.c, at every call the bytecode makes while qm_fixture_calls. */
 void ED_QuakeFixtureCall (int fnum)
 {
@@ -3482,12 +3508,27 @@ void ED_QuakeFixtureCall (int fnum)
 	const char	*sample;
 
 	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger &&
-	    fnum != qm_centerprint)
+	    fnum != qm_centerprint && fnum != qm_sprint && fnum != qm_get_puzzle)
 		return;
 	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
 		return;
 	self = PROG_TO_EDICT (s);
-	if (fnum == qm_centerprint)
+	if (fnum == qm_sprint || fnum == qm_get_puzzle)
+	{
+		/* Quake's sigil_touch centerprints "You got the rune!" and
+		 * says nothing else; Hexen II's puzzle_touch sprints the
+		 * piece's name, then calls GetPuzzle once it is taken.  The
+		 * sprints go out empty (#1247). */
+		int o = G_INT(OFS_PARM1);
+
+		if (!ED_QuakeSigil (self))
+			return;
+		if (fnum == qm_sprint)
+			G_INT(OFS_PARM1) = PR_SetEngineString ("");
+		else if (o > 0 && o < sv.num_edicts * pr_edict_size)
+			ED_QuakeCenterPrint (self, PROG_TO_EDICT (o), "You got the rune!");
+	}
+	else if (fnum == qm_centerprint)
 	{
 		/* Quake's door_touch sounds noise3 as it names the missing
 		 * key; Hexen II's prints its no_puzzle_msg in silence. */
@@ -3729,9 +3770,17 @@ void SV_EntTraceCall (int fnum)
 }
 
 /* PF_sound: the sample as played, after PR_SoundToPlay. */
-void SV_EntTraceSound (edict_t *ent, int channel, const char *sample)
+/* SV_StartSound, and an S record only for what it sent.  It drops a
+ * sound it has no precache for, or no room in the datagram for, without
+ * a word to the caller: traced before the call, a sound that never
+ * played looked like one that did (#1247). */
+void SV_EntTraceStartSound (edict_t *ent, int channel, const char *sample,
+			    int volume, float attenuation)
 {
-	if (!SV_EntTraceActive ())
+	int	before = sv.datagram.cursize;
+
+	SV_StartSound (ent, channel, sample, volume, attenuation);
+	if (sv.datagram.cursize == before || !SV_EntTraceActive ())
 		return;
 	fprintf (enttrace_fp, "S\t%s\t%d\t%s\n", SV_EntTraceName (ent), channel, sample);
 }

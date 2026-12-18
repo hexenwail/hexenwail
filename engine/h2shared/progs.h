@@ -412,7 +412,8 @@ void SV_QuakeTeleportGates (void);
 void SV_EntTrace (void);	/* sv_enttrace, GitHub #1195 */
 void SV_EntTraceFreed (edict_t *ent);
 void SV_EntTraceCall (int fnum);	/* pr_exec.c */
-void SV_EntTraceSound (edict_t *ent, int channel, const char *sample);	/* PF_sound */
+void SV_EntTraceStartSound (edict_t *ent, int channel, const char *sample,
+			    int volume, float attenuation);	/* PF_sound */
 void SV_EntTraceCenterprint (edict_t *ent, const char *text);	/* PF_centerprint */
 extern qboolean sv_enttrace_on;
 void ED_QuakeFixtureCall (int fnum);	/* pr_exec.c, #1228..#1231 */
