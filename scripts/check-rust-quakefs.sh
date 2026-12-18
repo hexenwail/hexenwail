@@ -53,8 +53,9 @@ HARNESS_FEATURES=quakefs,zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,st
 # Floors, recorded beside the numbers the arms actually produce.  The floor is
 # one decimal place below the observation, so widening the enumeration does not
 # mean editing the gate.
-# Observed: client 19 cases / 70720 trace bytes; serveronly 19 cases / 71656
-# (case-path, the case fallback against its uncached original, is ~29 KB).
+# Observed: client 21 cases / 61746 trace bytes; serveronly 21 cases / 62866
+# (case-path, the case fallback against its uncached original, is ~11 KB;
+# lookup-batch, the same in a lookup batch (#1225), ~3 KB).
 # (The gate's case count collapses the demo-pk3 and old-demo-pk3 variants,
 # whose names carry digits its [a-z-]+ match stops at, so the two new cases
 # read as one.  Trace bytes vary with the fixture path, so the byte counts

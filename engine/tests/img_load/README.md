@@ -17,6 +17,13 @@ format precedence and image decoding.
   `textures/` roots. Map-specific art does not follow the next map. A mod's
   fallback beats a more specific base path, including across extensions, and
   an unreadable image falls through to the next usable one.
+- **Lookup count (#1225).** One model skin's full material search (the
+  skin, `_norm`, `_bump`, `_orm`, `_gloss`) in a mod over the base, inside a
+  lookup batch as a map load runs it, stays within 32 filesystem questions:
+  29 existence checks in the skin's own `models/`, each candidate directory
+  asked once, and the winning PNG opened. Before the fix the same search
+  asked 58 existence checks, half of them under a `textures/models/` no
+  searchpath had. The base PNG must still win.
 - **Liquid names.** `*rtex346` is looked up as `#rtex346`.
 - **JPEG.** A `.jpg` decodes, has no alpha, ranks below `.png` and `.tga` in
   the same directory, and a per-map `.jpg` still beats a shared `.png`.

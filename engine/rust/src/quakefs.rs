@@ -1093,6 +1093,15 @@ extern "C" {
     ) -> c_int;
     /// Drops FS_ResolveCasePath's directory-listing cache (same file).
     pub fn QuakeFS_CaseCacheFlush();
+    /// Inside a lookup batch, whether the kept listings prove no entry of
+    /// any case is at `relpath` under `basedir` (same file, #1225).
+    pub fn FS_CaseKnownAbsent(basedir: *const c_char, relpath: *const c_char) -> c_int;
+}
+
+extern "C" {
+    /// quakefs_variadic.c: restart an open lookup batch after a write, so
+    /// the batch does not answer from a listing the write changed (#1225).
+    pub fn FS_LookupBatchInvalidate();
 }
 
 //============================================================================
@@ -1237,6 +1246,13 @@ unsafe fn fs_open_file_internal(
                 return fs_filesize;
             }
         } else if paks_only == 0 {
+            // A load's misses are answered from the batch's listings, with no
+            // stat per searchpath (#1225).
+            #[cfg(not(windows))]
+            if FS_CaseKnownAbsent((*search).filename.as_ptr(), filename) != 0 {
+                search = (*search).next;
+                continue;
+            }
             // check a file in the directory tree
             q_snprintf(
                 ospath.as_mut_ptr(),
@@ -1521,6 +1537,11 @@ pub unsafe extern "C" fn FS_DirectoryExists(dirname: *const c_char) -> c_int {
             }
         } else {
             let base = (*search).filename.as_ptr();
+            #[cfg(not(windows))]
+            if FS_CaseKnownAbsent(base, dirname) != 0 {
+                search = (*search).next;
+                continue;
+            }
             if q_snprintf(
                 path.as_mut_ptr(),
                 MAX_OSPATH,
@@ -2368,6 +2389,7 @@ pub unsafe extern "C" fn FS_WriteFile(
     );
     let size = fwrite(data, 1, len, f);
     fclose(f);
+    FS_LookupBatchInvalidate();
     if size != len {
         CON_Printf(PRINT_NORMAL, c"Error in writing %s\n".as_ptr(), filename);
         return 1;

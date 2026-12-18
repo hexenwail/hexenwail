@@ -133,6 +133,56 @@ char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char
 	return p;
 }
 
+/* LOOKUP BATCHES (#1225).  A map load asks for every texture under several
+ * names, extensions and sidecar suffixes in every searchpath, and nearly all of
+ * those lookups miss.  Each miss used to cost a stat per searchpath plus one per
+ * directory on the way down, because the listing cache below re-validates a
+ * directory on every use.  Inside a batch a directory is validated once and
+ * then trusted, its absence included, so a miss in a kept or absent directory
+ * costs no syscall at all.
+ *
+ * A batch is a synchronous stretch of loading: Mod_ForName, one replacement
+ * texture search, or a whole loading plaque.  Batches nest; the outermost
+ * begin starts a new generation, so every batch re-validates what it uses
+ * once, and anything changed on disk between two loads is seen by the next.
+ * Outside a batch nothing changes: every lookup re-validates as it always did,
+ * which keeps a file created mid-session (a cfg written in an editor, then
+ * exec'd) visible at once.  Host_Error resets the depth, since its longjmp can
+ * leave a batch without its end. */
+static int		fs_batch_depth;
+static unsigned int	fs_batch_gen;
+
+void FS_LookupBatchBegin (void)
+{
+	if (fs_batch_depth++ == 0 && ++fs_batch_gen == 0)
+		fs_batch_gen = 1;
+}
+
+void FS_LookupBatchEnd (void)
+{
+	if (fs_batch_depth > 0)
+		fs_batch_depth--;
+}
+
+void FS_LookupBatchReset (void)
+{
+	fs_batch_depth = 0;
+}
+
+unsigned int FS_LookupBatchGeneration (void)
+{
+	return fs_batch_depth ? fs_batch_gen : 0;
+}
+
+/* The engine wrote a file: a batch still open sees the disk afresh from here,
+ * so what it now holds is found in the same batch (a HexenWorld download is
+ * written and then loaded under one loading plaque). */
+void FS_LookupBatchInvalidate (void)
+{
+	if (fs_batch_depth && ++fs_batch_gen == 0)
+		fs_batch_gen = 1;
+}
+
 #ifndef PLATFORM_WINDOWS
 /* The C original's case-insensitive fallback for loose files: walk the path
  * one component at a time, matching each against the directory's entries with
@@ -211,7 +261,8 @@ char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char
  * thread, host_async.c's save worker, copies with fopen and Sys_FindFirst and
  * never resolves a path. */
 #define CASEDIR_BUCKETS		256
-#define CASEDIR_MAXDIRS		1024
+/* Absent directories are kept too inside a batch, one entry each. */
+#define CASEDIR_MAXDIRS		4096
 #define CASEDIR_MAXBYTES	(16 * 1024 * 1024)
 #define CASEDIR_RACY_SECS	2
 
@@ -234,6 +285,10 @@ typedef struct casedir_s
 	unsigned int	*slots;		/* 1 + offset into names; 0 is empty */
 	char		*names;		/* every d_name, NUL-separated, in readdir order */
 	size_t		bytes;		/* what this listing charges CASEDIR_MAXBYTES */
+	unsigned int	batch_gen;	/* validated in this lookup batch; 0 never */
+	qboolean	absent;		/* no directory here: no listing, only batch_gen */
+	qboolean	racy;		/* too fresh to keep past its batch */
+	qboolean	twins;		/* two names differ only in case */
 	char		path[1];	/* the directory, spelled as the walk built it */
 } casedir_t;
 
@@ -404,7 +459,10 @@ static casedir_t *casedir_read (const char *path, unsigned int pathhash,
 		while ((k = d->slots[h]) != 0)
 		{
 			if (!q_strcasecmp(d->names + k - 1, name))
+			{
+				d->twins = true;
 				break;	/* a case twin: the one readdir gave first stays */
+			}
 			h = (h + 1) & d->mask;
 		}
 		if (!k)
@@ -454,6 +512,38 @@ static qboolean casedir_unchanged (const casedir_t *d, const struct stat *st)
 		&& d->ctim.tv_nsec == CASEDIR_CTIM(st).tv_nsec;
 }
 
+static void casedir_insert (casedir_t *d, unsigned int bucket)
+{
+	if (casedir_count + 1 > CASEDIR_MAXDIRS
+	 || casedir_bytes + d->bytes > CASEDIR_MAXBYTES)
+		QuakeFS_CaseCacheFlush ();
+	d->next = casedir_table[bucket];
+	casedir_table[bucket] = d;
+	casedir_count++;
+	casedir_bytes += d->bytes;
+}
+
+/* Inside a batch, remember that path is no directory, so the batch's next
+ * lookup under it costs nothing.  Outside one there is nothing to keep: the
+ * next use stats again anyway. */
+static void casedir_keep_absent (const char *path, unsigned int pathhash, unsigned int gen)
+{
+	size_t		pathlen = strlen (path);
+	casedir_t	*d;
+
+	if (!gen)
+		return;
+	d = (casedir_t *) calloc (1, sizeof(casedir_t) + pathlen);
+	if (!d)
+		return;
+	d->pathhash = pathhash;
+	d->absent = true;
+	d->batch_gen = gen;
+	d->bytes = sizeof(casedir_t) + pathlen;
+	memcpy (d->path, path, pathlen + 1);
+	casedir_insert (d, pathhash % CASEDIR_BUCKETS);
+}
+
 /* What casedir_get returns for a path that is no directory at all: stat said
  * ENOENT or ENOTDIR, or found a non-directory, so opendir would fail there too
  * and the walk's answer -- a miss -- is already known. */
@@ -470,6 +560,7 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 	unsigned int	bucket = ph % CASEDIR_BUCKETS;
 	time_t		now;
 	qboolean	partial;
+	unsigned int	gen = FS_LookupBatchGeneration ();
 
 	/* The clock is read before the stat and the readdir, the earliest moment
 	 * the listing can reflect; reading it later would only loosen the racy
@@ -486,22 +577,34 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 			break;
 	}
 
+	/* Already validated in this batch (#1225): no stat. */
+	if (gen && d && d->batch_gen == gen)
+	{
+		*kept = true;
+		return d->absent ? &casedir_absent : d;
+	}
+
 	if (stat(path, &st) != 0)
 	{
 		int	err = errno;
 
 		if (d)
 			casedir_remove (d);
-		return (err == ENOENT || err == ENOTDIR) ? &casedir_absent : NULL;
+		if (err != ENOENT && err != ENOTDIR)
+			return NULL;
+		casedir_keep_absent (path, ph, gen);
+		return &casedir_absent;
 	}
 	if (!S_ISDIR(st.st_mode))
 	{
 		if (d)
 			casedir_remove (d);
+		casedir_keep_absent (path, ph, gen);
 		return &casedir_absent;
 	}
-	if (d && casedir_unchanged(d, &st))
+	if (d && !d->absent && !d->racy && casedir_unchanged(d, &st))
 	{
+		d->batch_gen = gen;
 		*kept = true;
 		return d;
 	}
@@ -511,21 +614,82 @@ static casedir_t *casedir_get (const char *path, qboolean *kept)
 	d = casedir_read (path, ph, &st, &partial);
 	if (!d)
 		return NULL;
-	*kept = !partial
-		&& CASEDIR_MTIM(&st).tv_sec + CASEDIR_RACY_SECS < now
-		&& CASEDIR_CTIM(&st).tv_sec + CASEDIR_RACY_SECS < now
-		&& d->bytes <= CASEDIR_MAXBYTES;
+	d->racy = !(CASEDIR_MTIM(&st).tv_sec + CASEDIR_RACY_SECS < now
+		&& CASEDIR_CTIM(&st).tv_sec + CASEDIR_RACY_SECS < now);
+	/* A racy listing is right as of this read, so it can answer the rest of
+	 * the batch; it is never trusted past it. */
+	*kept = !partial && (!d->racy || gen) && d->bytes <= CASEDIR_MAXBYTES;
 	if (*kept)
 	{
-		if (casedir_count + 1 > CASEDIR_MAXDIRS
-		 || casedir_bytes + d->bytes > CASEDIR_MAXBYTES)
-			QuakeFS_CaseCacheFlush ();
-		d->next = casedir_table[bucket];
-		casedir_table[bucket] = d;
-		casedir_count++;
-		casedir_bytes += d->bytes;
+		d->batch_gen = gen;
+		casedir_insert (d, bucket);
 	}
 	return d;
+}
+
+/* FS_CaseKnownAbsent -- inside a batch, whether the listings prove that no
+ * file of any case, and so not the exact-case one either, is at relpath under
+ * basedir.  No syscall once the listings are validated.  It answers false
+ * (look the usual way) whenever the proof does not hold: no batch, a path the
+ * walk would not spell as the filesystem does (an empty, "." or ".."
+ * component, a backslash, a non-ASCII byte, whose case q_strcasecmp does not
+ * fold), a directory it could not read, a component found under another
+ * spelling in a directory holding case twins (the exact path could go through
+ * the twin the walk did not take; a component of no case at all is still
+ * proof), and macOS,
+ * whose readdir can return a normalisation that stat would still match. */
+qboolean FS_CaseKnownAbsent (const char *basedir, const char *relpath)
+{
+	char		buf[MAX_OSPATH], component[MAX_QPATH];
+	const char	*p, *end;
+	size_t		len;
+
+#if defined(__APPLE__)
+	return false;
+#endif
+	if (!FS_LookupBatchGeneration () || !*relpath)
+		return false;
+	for (p = relpath; *p; p++)
+	{
+		if ((unsigned char)*p >= 0x80 || *p == '\\')
+			return false;
+	}
+	q_strlcpy (buf, basedir, sizeof(buf));
+	for (p = relpath; ; p = end + 1)
+	{
+		casedir_t	*d;
+		const char	*real;
+		qboolean	kept, twins;
+
+		end = strchr (p, '/');
+		if (!end)
+			end = p + strlen (p);
+		len = end - p;
+		if (!len || len >= sizeof(component) ||
+		    (len == 1 && p[0] == '.') || (len == 2 && p[0] == '.' && p[1] == '.'))
+			return false;
+		memcpy (component, p, len);
+		component[len] = '\0';
+
+		d = casedir_get (buf, &kept);
+		if (d == &casedir_absent)
+			return true;
+		if (!d)
+			return false;
+		real = casedir_find (d, component);
+		/* The exact spelling could be a twin the table did not keep. */
+		twins = real && d->twins && strcmp (real, component);
+		if (real)
+			casedir_append (buf, real);
+		if (!kept)
+			casedir_free (d);
+		if (!real)
+			return true;	/* no entry of any case, twins or not */
+		if (twins)
+			return false;
+		if (!*end)
+			return false;
+	}
 }
 
 qboolean FS_ResolveCasePath (const char *basedir, const char *relpath, char *resolved)

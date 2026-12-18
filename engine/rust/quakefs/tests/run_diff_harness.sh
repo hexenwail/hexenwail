@@ -116,14 +116,15 @@ cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" -DIMPL=c_ -DIMPL_C_ARM "${RENAME[@]
 
 echo "-- linking both implementations over the same substrate"
 # opendir is wrapped so the case-path case can count directory reads (a kept
-# listing must cost none), and time so it can step the clock back.  Both arms,
+# listing must cost none), time so it can step the clock back, and stat so the
+# lookup-batch case can count what a batched miss costs (none, #1225).  Both arms,
 # so the two binaries stay alike.
 # The C arm links the renamed C original; the Rust arm links the archive's
 # quakefs module plus the variadic shim, which the C original does not need
 # (it defines those two functions itself).
-cc -Wl,--wrap=opendir -Wl,--wrap=time -o "$OUT/h_c" "$OUT/harness_c.o" "$OUT/quakefs_c.o" "$OUT/shim_c.o" \
+cc -Wl,--wrap=opendir -Wl,--wrap=time -Wl,--wrap=stat -o "$OUT/h_c" "$OUT/harness_c.o" "$OUT/quakefs_c.o" "$OUT/shim_c.o" \
 	"$OUT/variadic.o" "$OUT/store.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" "$RUST_LIB" -lm
-cc -Wl,--wrap=opendir -Wl,--wrap=time -o "$OUT/h_rust" "$OUT/harness_rust.o" "$OUT/shim_rust.o" \
+cc -Wl,--wrap=opendir -Wl,--wrap=time -Wl,--wrap=stat -o "$OUT/h_rust" "$OUT/harness_rust.o" "$OUT/shim_rust.o" \
 	"$OUT/variadic.o" "$OUT/store.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" \
 	"$RUST_LIB" -lm
 

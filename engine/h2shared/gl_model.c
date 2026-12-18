@@ -800,7 +800,7 @@ Mod_LoadModel
 Loads a model into the cache
 ==================
 */
-static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
+static qmodel_t *Mod_LoadModelUnbatched (qmodel_t *mod, qboolean crash)
 {
 	byte	*buf;
 	byte	stackbuf[1024];		// avoid dirtying the cache heap
@@ -968,6 +968,19 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	mod->needload = NL_PRESENT;
 
 	return mod;
+}
+
+/* One lookup batch per model (#1225): its textures and sidecars are searched
+ * under many names in every searchpath, and inside a batch each directory is
+ * checked on disk once. */
+static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
+{
+	qmodel_t	*loaded;
+
+	FS_LookupBatchBegin ();
+	loaded = Mod_LoadModelUnbatched (mod, crash);
+	FS_LookupBatchEnd ();
+	return loaded;
 }
 
 /*

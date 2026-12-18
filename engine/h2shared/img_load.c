@@ -724,6 +724,51 @@ static void IMG_LogReplacement (const char *name, const char *path,
 		     name, path, width, height, compressed ? ", compressed" : "");
 }
 
+/* Whether any searchpath has the directory a candidate sits in (#1225).  A
+ * file can only exist where its directory does, so a candidate under a
+ * directory no searchpath has is skipped instead of being probed in every
+ * format, in every searchpath.  Asked of FS_DirectoryExists once per
+ * directory per lookup batch, then remembered for the rest of the batch.
+ * Only when the search runs inside a longer batch (a model, a loading
+ * plaque): a "no" scans every archive's names, which pays for itself across a
+ * load's hundreds of searches but not for one HUD pic, so a lone search
+ * probes every candidate as before. */
+#define IMG_DIRCACHE	64
+static struct { char dir[IMG_PATH_SIZE]; qboolean exists; } img_dirs[IMG_DIRCACHE];
+static int		img_numdirs;
+static unsigned int	img_dirgen;
+static qboolean		img_dirskip;	/* set around a search in an outer batch */
+
+static qboolean IMG_CandidateDirExists (const char *path)
+{
+	char		dir[IMG_PATH_SIZE];
+	const char	*slash = strrchr (path, '/');
+	unsigned int	gen = FS_LookupBatchGeneration ();
+	qboolean	exists;
+	int		i;
+
+	if (!img_dirskip || !gen || !slash)
+		return true;
+	q_strlcpy (dir, path, (size_t)(slash - path) + 1);
+	if (gen != img_dirgen)
+	{
+		img_dirgen = gen;
+		img_numdirs = 0;
+	}
+	for (i = 0; i < img_numdirs; i++)
+	{
+		if (!strcmp (img_dirs[i].dir, dir))
+			return img_dirs[i].exists;
+	}
+	exists = FS_DirectoryExists (dir);
+	if (img_numdirs < IMG_DIRCACHE)
+	{
+		q_strlcpy (img_dirs[img_numdirs].dir, dir, IMG_PATH_SIZE);
+		img_dirs[img_numdirs++].exists = exists;
+	}
+	return exists;
+}
+
 /* Search by gamedir, then by layout, then by format. path_id is shared
  * by a gamedir's loose files and archives; normal VFS precedence decides
  * between copies of the same file. Only a layered install needs a stat
@@ -744,6 +789,8 @@ static qboolean IMG_FindReplacement (const char *name, const char *modelname,
 	{
 		path = paths[i];
 		len[i] = strlen (path);
+		if (!IMG_CandidateDirExists (path))
+			continue;
 		for (format = IMG_DDS; format < IMG_FORMATS; format++)
 		{
 			if (format == IMG_KTX && !allow_compressed)
@@ -788,6 +835,20 @@ found:
 	return true;
 }
 
+/* One search, its many misses answered from one look at each directory. */
+static qboolean IMG_FindReplacementBatched (const char *name, const char *modelname,
+					    qboolean allow_compressed, imgreplace_t *out)
+{
+	qboolean	found;
+
+	img_dirskip = FS_LookupBatchGeneration () != 0;
+	FS_LookupBatchBegin ();
+	found = IMG_FindReplacement (name, modelname, allow_compressed, out);
+	FS_LookupBatchEnd ();
+	img_dirskip = false;
+	return found;
+}
+
 qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 			      qboolean allow_compressed, imgreplace_t *out)
 {
@@ -824,7 +885,7 @@ qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 		return false;
 	}
 
-	return IMG_FindReplacement (name, modelname, allow_compressed, out);
+	return IMG_FindReplacementBatched (name, modelname, allow_compressed, out);
 }
 
 /*
@@ -1238,9 +1299,11 @@ Returns allocated RGBA buffer, caller must free after uploading to GL.
 byte *IMG_LoadExternalTexture (const char *name, int *width, int *height, qboolean *has_alpha)
 {
 	imgreplace_t	rep = {0};
+	qboolean	found;
 
 	*has_alpha = false;
-	if (!IMG_FindReplacement (name, NULL, false, &rep))
+	found = IMG_FindReplacementBatched (name, NULL, false, &rep);
+	if (!found)
 		return NULL;
 	*width = rep.width;
 	*height = rep.height;

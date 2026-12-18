@@ -41,6 +41,10 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	(void) flags; (void) fmt;
 }
 
+/* Every question the search asks of the filesystem, so a case can hold the
+ * cost of a search to a number (#1225). */
+static int	fileexists_calls, direxists_calls, open_calls;
+
 /* Model the path_id contract, not a loader-specific preference: a loose
  * file and a mounted member in one gamedir have the same id. */
 static unsigned int topdir = 1;
@@ -70,6 +74,7 @@ qboolean FS_FileExists (const char *filename, unsigned int *path_id)
 	char full[1024];
 	unsigned int id = Lookup (filename, full, 0);
 
+	fileexists_calls++;
 	if (path_id)
 		*path_id = id;
 	return id != 0;
@@ -78,7 +83,34 @@ qboolean FS_FileExists (const char *filename, unsigned int *path_id)
 qboolean FS_DirectoryExists (const char *dirname)
 {
 	char full[1024];
+	direxists_calls++;
 	return Lookup (dirname, full, 1) != 0;
+}
+
+/* quakefs_variadic.c's lookup batches: the same nesting and generations. */
+static int		batch_depth;
+static unsigned int	batch_gen;
+
+void FS_LookupBatchBegin (void)
+{
+	if (batch_depth++ == 0 && ++batch_gen == 0)
+		batch_gen = 1;
+}
+
+void FS_LookupBatchEnd (void)
+{
+	if (batch_depth > 0)
+		batch_depth--;
+}
+
+void FS_LookupBatchReset (void)
+{
+	batch_depth = 0;
+}
+
+unsigned int FS_LookupBatchGeneration (void)
+{
+	return batch_depth ? batch_gen : 0;
 }
 
 long FS_OpenFileHandle_Silent (const char *filename, fshandle_t *fh, unsigned int *path_id)
@@ -90,6 +122,7 @@ long FS_OpenFileHandle_Silent (const char *filename, fshandle_t *fh, unsigned in
 	unsigned int id;
 
 	Probe (filename);
+	open_calls++;
 	id = Lookup (filename, full, 0);
 	if (!id)
 		return -1;
@@ -231,6 +264,54 @@ static int Near (int got, int want)
 
 /* --- cases ------------------------------------------------------------- */
 
+/* #1225: what one model skin's full material search costs, the shape of a
+ * map load.  A mod over the base (so every hit is stat'ed for its gamedir
+ * first) and no texture pack at all: the skin's own models/ is the only
+ * candidate directory any searchpath has.  Before the fix every candidate was
+ * probed in every format whether its directory existed or not -- the legacy
+ * textures/models/ root (#917) doubled the cost of every skin and sidecar
+ * (#1026's _orm the latest), and that is what this pins.  The answer must not
+ * move: the base PNG still wins.  Runs in a fresh root, so no other case's
+ * directories exist. */
+static void Case_LookupCount (void)
+{
+	char		saved[512];
+	imgreplace_t	rep;
+	qboolean	orm;
+	int		found, lookups;
+
+	q_strlcpy (saved, root, sizeof(saved));
+	q_strlcat (root, "/count", sizeof(root));
+	mkdir (root, 0755);
+	topdir = 4;
+	WriteImage ("models/axe_0.png", 90, 0, 0, 255);
+	fileexists_calls = direxists_calls = open_calls = 0;
+
+	/* As Mod_LoadMaterialMaps does it, inside the model's batch. */
+	FS_LookupBatchBegin ();
+	found = IMG_LoadReplacement ("models/axe_0", NULL, true, &rep) &&
+		rep.rgba && rep.rgba[0] == 90;
+	IMG_FreeReplacement (&rep);
+	found += !IMG_LoadReplacementNormal ("models/axe_0", NULL, &rep);
+	found += !IMG_LoadReplacementSpecular ("models/axe_0", NULL, &rep, &orm);
+	FS_LookupBatchEnd ();
+
+	lookups = fileexists_calls + direxists_calls + open_calls;
+	Check (found == 3, "count: the base skin wins and no sidecar appears");
+	/* 5 searches (skin, _norm, _bump, _orm, _gloss) x 6 formats in models/,
+	 * 5 for the decoded-only _bump: 29 existence checks, the two candidate
+	 * directories asked once each for the whole batch, and the winning PNG
+	 * opened, 32 in all.  Before #1225: 58 existence checks and the open. */
+	if (lookups > 32 || direxists_calls != 2)
+		fprintf (stderr, "  count: %d file, %d directory, %d open\n",
+			 fileexists_calls, direxists_calls, open_calls);
+	Check (lookups <= 32, "count: one skin's material search stays within 32 lookups");
+	Check (direxists_calls == 2, "count: each candidate directory asked once per batch");
+
+	topdir = 1;
+	q_strlcpy (root, saved, sizeof(root));
+}
+
 static void Case_WorldProbeOrder (void)
 {
 	static const char *expect[] = {
@@ -249,6 +330,9 @@ static void Case_WorldProbeOrder (void)
 	imgreplace_t	rep;
 	int		i, ok = 1;
 
+	/* The search skips a directory no searchpath has (#1225), so the order
+	 * is pinned over directories that exist and hold nothing. */
+	MkdirP ("textures/demo1/textures");
 	ResetProbes ();
 	Check (!IMG_LoadReplacement ("rtex008", "maps/demo1.bsp", true, &rep),
 	       "world: nothing on disk, nothing found");
@@ -819,6 +903,7 @@ static void Case_SpriteFrame (void)
 	IMG_FreeReplacement (&rep);
 
 	/* A dot in a directory name is not the extension. */
+	MkdirP ("models/v1.0");
 	ResetProbes ();
 	IMG_LoadSpriteFrameReplacement ("models/v1.0/flame", 0, &rep);
 	Check (ProbeIs (0, "models/v1.0/flame_0.dds"), "sprite: only the file's extension is dropped");
@@ -892,6 +977,7 @@ static void Case_TextEff (void)
 		DumpProbes ();
 	Check (ok, "texteff: direct then shared, decoded formats only");
 
+	MkdirP ("texteff");	/* the stub's directories are case-sensitive */
 	ResetProbes ();
 	IMG_LoadExternalTexture ("texteff/detail", &w, &h, &a);
 	Check (ProbeIs (0, "texteff/detail.dds"), "texteff: the folder is matched in any case");
@@ -1144,6 +1230,7 @@ int main (void)
 	q_strlcpy (root, tmpl, sizeof(root));
 	r_external_textures.integer = 1;
 
+	Case_LookupCount ();
 	Case_WorldProbeOrder ();
 	Case_LiquidName ();
 	Case_JpgDecodes ();
