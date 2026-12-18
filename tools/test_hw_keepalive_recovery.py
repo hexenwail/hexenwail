@@ -17,7 +17,7 @@ guaranteed.  HWCL_Frame also sent an empty packet every rendered frame, so:
 HWCL_KeepaliveDue (cl_hw.c) now sends the empty packet only before signon,
 when CL_SendCmd sends no moves and it is the only traffic.  This compiles
 HWCL_KeepaliveDue out of cl_hw.c and the clc_move recovery block out of
-hwsv's sv_user.c, verbatim, into a deterministic session -- a client at 60,
+hwsv's C replay oracle, verbatim, into a deterministic session -- a client at 60,
 144 and 250 fps sending 72 Hz moves, a lossy link, the server running what
 arrives -- and checks:
 
@@ -49,7 +49,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
 CLMAIN = "engine/hexen2/cl_main.c"
-SVUSER = "engine/hexenworld/server/sv_user.c"
+# The sv_user_hw differential gate runs the Rust server against this same oracle.
+SVUSER = "engine/rust/sv_user_hw/tests/sv_user_replay.c"
 
 PRELUDE = r'''
 #include <stdio.h>
@@ -228,7 +229,7 @@ def recovery_block(svuser):
     """hwsv's clc_move handling, from SV_PreRunCmd to the lastcmd update."""
     m = re.search(r"\t\t\tSV_PreRunCmd\(\);\n.*?\t\t\tcl->lastcmd\.buttons = 0;[^\n]*\n", svuser, re.S)
     if not m:
-        raise ValueError("the clc_move recovery block is not where it was in sv_user.c")
+        raise ValueError("clc_move recovery block not found in " + SVUSER)
     return ("static void sv_move (client_t *cl, usercmd_t oldest, usercmd_t oldcmd, usercmd_t newcmd)\n{\n"
             + m.group(0) + "}\n")
 

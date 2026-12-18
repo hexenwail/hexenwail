@@ -29,47 +29,47 @@ const STEP_SIZE: f32 = 18.0;
 const MAX_BUMPS: usize = 4;
 
 #[repr(C)]
-struct PlayerMoveState {
+pub(super) struct PlayerMoveState {
     sequence: c_int,
-    origin: Vec3,
-    angles: Vec3,
-    velocity: Vec3,
-    oldbuttons: c_int,
-    waterjumptime: f32,
-    teleport_time: f32,
-    dead: c_int,
-    spectator: c_int,
-    hasted: f32,
-    movetype: c_int,
-    crouched: c_int,
-    numphysent: c_int,
-    physents: [Physent; MAX_PHYSENTS],
-    cmd: UsercmdC,
-    numtouch: c_int,
-    touchindex: [c_int; MAX_PHYSENTS],
+    pub(super) origin: Vec3,
+    pub(super) angles: Vec3,
+    pub(super) velocity: Vec3,
+    pub(super) oldbuttons: c_int,
+    pub(super) waterjumptime: f32,
+    pub(super) teleport_time: f32,
+    pub(super) dead: c_int,
+    pub(super) spectator: c_int,
+    pub(super) hasted: f32,
+    pub(super) movetype: c_int,
+    pub(super) crouched: c_int,
+    pub(super) numphysent: c_int,
+    pub(super) physents: [Physent; MAX_PHYSENTS],
+    pub(super) cmd: UsercmdC,
+    pub(super) numtouch: c_int,
+    pub(super) touchindex: [c_int; MAX_PHYSENTS],
 }
 
 #[repr(C)]
-struct MoveVars {
+pub(super) struct MoveVars {
     gravity: f32,
     stopspeed: f32,
-    maxspeed: f32,
+    pub(super) maxspeed: f32,
     spectatormaxspeed: f32,
     accelerate: f32,
     airaccelerate: f32,
     wateraccelerate: f32,
     friction: f32,
     waterfriction: f32,
-    entgravity: f32,
+    pub(super) entgravity: f32,
 }
 
 extern "C" {
-    static mut pmove: PlayerMoveState;
-    static mut movevars: MoveVars;
-    static mut onground: c_int;
-    static mut waterlevel: c_int;
-    static mut watertype: c_int;
-    static mut realtime: f64;
+    pub(super) static mut pmove: PlayerMoveState;
+    pub(super) static mut movevars: MoveVars;
+    pub(super) static mut onground: c_int;
+    pub(super) static mut waterlevel: c_int;
+    pub(super) static mut watertype: c_int;
+    pub(super) static mut realtime: f64;
     fn sqrt(x: f64) -> f64;
 }
 

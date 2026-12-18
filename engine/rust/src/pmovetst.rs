@@ -23,11 +23,11 @@ const PRINT_DEVEL: c_uint = 2;
 #[repr(C)]
 pub(super) struct Physent {
     origin: Vec3,
-    model: *const u8,
+    pub(super) model: *const u8,
     mins: Vec3,
     maxs: Vec3,
     angles: Vec3,
-    info: c_int,
+    pub(super) info: c_int,
 }
 
 // pmtrace_t is returned by value. Unlike world_trace::Trace, ent is the

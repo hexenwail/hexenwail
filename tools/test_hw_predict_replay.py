@@ -52,7 +52,7 @@ hwcl_netchan.incoming_acknowledged, a command is recorded under the sequence
 it was transmitted with and only if it left, the replay runs in
 HWCL_ApplyState before the predicted origin is re-applied, the ring is reset
 on disconnect, svc_serverdata and "changing", the chop threshold matches
-hwsv's SV_RunCmd, pmove.angles is the command's angles, host.c publishes
+the server's C replay oracle, pmove.angles is the command's angles, host.c publishes
 the tick remainder the partial step reads, PlayerMove gets the frame's
 physents (brush models and living players), the fallback is the old single
 step for our own player only, chokes reach the ring, and the wire encoders
@@ -71,7 +71,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 HOST = ROOT / "engine/hexen2/host.c"
-SVUSER = ROOT / "engine/hexenworld/server/sv_user.c"
+SVUSER = ROOT / "engine/rust/sv_user_hw/tests/sv_user_replay.c"
 MSGIO = ROOT / "engine/h2shared/msg_io.c"
 
 PRELUDE = r'''

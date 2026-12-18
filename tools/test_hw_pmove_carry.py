@@ -34,7 +34,7 @@ a server that runs commands as SV_RunCmd does, and checks:
   * the pre-fix step (both fields memset to 0) is seen to relaunch the jump
     and to walk through the lock;
 
-and pins the wiring: SV_RunCmd loads and stores client_t's waterjumptime and
+and pins the wiring: the C oracle's SV_RunCmd loads and stores client_t's waterjumptime and
 sets no pmove field the model above does not, HWCL_LocalPredFlags reads the
 lock, HWCL_ParseInventoryUpdate sets it from bit 6, HWCL_Frame ends it at a
 reliable message, and disconnect, svc_serverdata and "changing" clear it.
@@ -58,7 +58,7 @@ CLHW = "engine/hexen2/cl_hw.c"
 INC = "engine/hexen2/cl_hw_predict.inc"
 PMOVE_C = "engine/hexenworld/shared/pmove.c"
 PMOVE_H = "engine/hexenworld/shared/pmove.h"
-SVUSER = "engine/hexenworld/server/sv_user.c"
+SVUSER = "engine/rust/sv_user_hw/tests/sv_user_replay.c"
 SERVER_H = "engine/hexenworld/server/server.h"
 
 PRELUDE = r'''
@@ -226,7 +226,7 @@ static int failures;
 
 /* ---- the server: SV_RunCmd's pmove setup and write-back, for one player.
  * Never memsets pmove, as hwsv does not.  The fields it sets are pinned
- * against sv_user.c by the Python side. ---- */
+ * against the same C oracle as the Rust server by the Python side. ---- */
 typedef struct
 {
 	vec3_t	origin, velocity;
