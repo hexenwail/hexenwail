@@ -523,6 +523,23 @@ void SV_ParseEffect (sizebuf_t *sb)
 
 	effect = G_FLOAT(OFS_PARM0);
 
+	/* #1156: CE_FLOOR_EXPLOSION3 has no HexenWorld payload, and a stock
+	 * client's CL_ParseEffect would Host_Error on it, so it is dropped:
+	 * nothing sent, no slot touched, and -1, which endeffect, turneffect
+	 * and updateeffect all reject.  It was a PR_RunError, so nothing that
+	 * worked before changes; the server just no longer goes down. */
+	if (effect == CE_FLOOR_EXPLOSION3)
+	{
+		static qboolean warned;
+		if (!warned)
+		{
+			warned = true;
+			Con_DPrintf ("%s: CE_FLOOR_EXPLOSION3 has no HexenWorld encoding, dropped\n", __thisfunc__);
+		}
+		G_FLOAT(OFS_RETURN) = -1;
+		return;
+	}
+
 	for (idx = 0 ; idx < MAX_EFFECTS ; idx++)
 	{
 		if (!sv.Effects[idx].type || 

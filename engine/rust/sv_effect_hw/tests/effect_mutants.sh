@@ -45,7 +45,7 @@ mutants=(
 	'KILL|PVS and all swapped|s/if do_test \{ f\.pvs_r \} else \{ f\.all_r \}/if do_test { f.all_r } else { f.pvs_r }/'
 	'KILL|staging left full after a buffer write|s/(SZ_Write\(sb, \(\*msg\)\.data as \*const c_void, \(\*msg\)\.cursize\);)\n        SZ_Clear\(msg\);/$1/'
 	'KILL|a slot expiring now is still taken|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
-	'KILL|type byte by a saturating cast|s/let effect = integer\(g_float\(OFS_PARM0\)\) as u8;\n\n    let idx = free_slot\(\);/let effect = g_float(OFS_PARM0) as u8;\n\n    let idx = free_slot();/'
+	'KILL|type byte by a saturating cast|s/let effect = integer\(g_float\(OFS_PARM0\)\) as u8;\n\n    \/\/ #1156: no HexenWorld/let effect = g_float(OFS_PARM0) as u8;\n\n    \/\/ #1156: no HexenWorld/'
 	'KILL|claimed slot not cleared|s/    ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
 	'KILL|starteffect returns 0|s/\*\(\*f\.globals\)\.add\(OFS_RETURN\) = idx as c_float;/*(*f.globals).add(OFS_RETURN) = 0.0;/'
 	'KILL|flame frame length 0.5|s/\*at::<c_float>\(e, f\.smoke_framelength\) = 0\.05;/*at::<c_float>(e, f.smoke_framelength) = 0.5;/'
@@ -85,6 +85,12 @@ mutants=(
 	'KILL|bone spin from PARM2 again (#1173)|s/\*at::<Vec3>\(e, f\.missile_avelocity\) = g_vector\(OFS_PARM4\);/*at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM2);/'
 	'KILL|a repeated load index keeps the old slot (#1173)|s/        \/\/ #1173: a repeated index starts from a clear slot\.\n        ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
 	'KILL|expire_time added in float|s/\(\*f\.time \+ seconds\) as c_float/(*f.time as c_float + seconds as c_float)/'
+	'KILL|CE_FLOOR_EXPLOSION3 fatal again (#1156)|s/if effect as c_int == CE_FLOOR_EXPLOSION3 \{/if effect as c_int == CE_FLOOR_EXPLOSION3 + 256 {/'
+	'KILL|dropped start keeps the stale return (#1156)|s/        \*\(\*f\.globals\)\.add\(OFS_RETURN\) = -1\.0;\n//'
+	'KILL|dropped start returns slot 0 (#1156)|s/\.add\(OFS_RETURN\) = -1\.0;/.add(OFS_RETURN) = 0.0;/'
+	'KILL|drop warns every time (#1156)|s/            FLOOR_EXPLOSION3_WARNED = true;\n//'
+	'KILL|drop never warns (#1156)|s/if !FLOOR_EXPLOSION3_WARNED \{/if FLOOR_EXPLOSION3_WARNED {/'
+	'KILL|drop clears the slot the scan finds (#1156)|s/(        \*\(\*f\.globals\)\.add\(OFS_RETURN\) = -1\.0;)/        let i = free_slot();\n        if i < f.max_effects { ptr::write_bytes(slot(i), 0, f.effect_size); }\n$1/'
 	'KILL|NUM_FOR_EDICT given the global as a number|s/NUM_FOR_EDICT\(\(\*facts\(\)\.edicts\)\.wrapping_offset\(g_int\(ofs\) as isize\)\)/NUM_FOR_EDICT((*facts().edicts).wrapping_offset(g_int(ofs) as isize * 4))/'
 )
 

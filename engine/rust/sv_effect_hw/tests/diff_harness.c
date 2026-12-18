@@ -137,7 +137,7 @@ enum { C_PVS, C_ALL, C_TO_BUFFER, C_BUBBLE_RANGE, C_BUBBLE_SENT, C_FULL, C_EXPIR
        C_RUN_ERROR, C_SV_ERROR, C_BAD_PARSE, C_BAD_SEND, C_BAD_SAVE, C_BAD_LOAD, C_MULTI,
        C_MULTI_BAD, C_MULTI_FULL, C_SAME_SLOT, C_SEED, C_IDS, C_SAVE, C_LOAD_OK,
        C_LOAD_TOTAL, C_LOAD_INDEX, C_LOAD_FAILED, C_TURNED, C_BOLTS3,
-       C_NUM_BAD, C_SCALE_OFF, C_DELIVERED_SOME, C_DELIVERED_NONE, C_COUNT };
+       C_NUM_BAD, C_SCALE_OFF, C_DELIVERED_SOME, C_DELIVERED_NONE, C_FLOOR3_DROPPED, C_COUNT };
 static const char *cover_names[C_COUNT] = {
 	"PVS multicast", "multicast to all", "written to a buffer", "bubble owner out of range",
 	"bubble sent", "MAX_EFFECTS reached", "expired slot reused", "PR_RunError", "SV_Error",
@@ -146,7 +146,7 @@ static const char *cover_names[C_COUNT] = {
 	"multieffect ids", "save", "load succeeded", "load: bad count", "load: bad index",
 	"load: a read failed", "turned bolts",
 	"three bolts", "NUM_FOR_EDICT bad pointer", "sv_ce_scale off", "delivered to some",
-	"delivered to none"
+	"delivered to none", "CE_FLOOR_EXPLOSION3 dropped"
 };
 static int coverage[C_COUNT];
 static int type_floor[4][256];
@@ -254,6 +254,10 @@ static void capture(int status)
 /* ------------------------------------------------------------------------ */
 /* The engine around the two encoders.                                       */
 
+/* #1156: developer lines naming a dropped CE_FLOOR_EXPLOSION3, counted even
+ * where nothing is logged (directed()). */
+static int floor3_prints;
+
 void CON_Printf(unsigned flags, const char *fmt, ...)
 {
 	char text[1024];
@@ -261,6 +265,8 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 	va_start(args, fmt);
 	vsnprintf(text, sizeof text, fmt, args);
 	va_end(args);
+	if (flags == _PRINT_DEVEL && strstr(text, "SV_ParseEffect: CE_FLOOR_EXPLOSION3"))
+		++floor3_prints;
 	logi(L_PRINT); logi(flags); logs(text);
 }
 
@@ -707,17 +713,30 @@ static void parse_one(int side)
 			break;
 	if (idx == MAX_EFFECTS) COVER(C_FULL);
 	else if (sv.Effects[idx].type) COVER(C_EXPIRED_REUSE);
-	if (byte_type < 1 || byte_type > 74 || byte_type == CE_FLOOR_EXPLOSION3) COVER(C_BAD_PARSE);
+	int bad = byte_type < 1 || byte_type > 74;
+	if (bad) COVER(C_BAD_PARSE);
 	if (byte_type == CE_DEATHBUBBLES) COVER(C_BUBBLE_SENT);
-	int bad = byte_type < 1 || byte_type > 74 || byte_type == CE_FLOOR_EXPLOSION3;
 	if (obs) {
 		obs->bad_slot = bad && idx < MAX_EFFECTS ? idx : -1;
 		obs->return_before = globals[OFS_RETURN];
 	}
 	sizebuf_t *sb = some_buffer();
+	int floor3 = byte_type == CE_FLOOR_EXPLOSION3;
+	static struct EffectT before[MAX_EFFECTS];
+	int sb_before = sb ? sb->cursize : 0, multicast_before = sv.multicast.cursize;
+	if (floor3) {
+		COVER(C_FLOOR3_DROPPED);
+		memcpy(before, sv.Effects, sizeof before);
+	}
 	logi(L_CALL); logi(OP_PARSE);
 	CALL(SV_ParseEffect, sb);
-	if (obs) {
+	if (obs && floor3) {
+		/* #1156: dropped, even with every slot taken: no slot touched,
+		 * nothing written, and -1 back. */
+		if (memcmp(before, sv.Effects, sizeof before) || globals[OFS_RETURN] != -1 ||
+		    (sb ? sb->cursize : 0) != sb_before || sv.multicast.cursize != multicast_before)
+			obs->violation |= 32;
+	} else if (obs) {
 		obs->bad_slot = -1;
 		/* #1156: the slot just claimed is not free at once. */
 		const struct EffectT *e = &sv.Effects[idx];
@@ -984,7 +1003,8 @@ static void compare(uint64_t s, struct observation *trio)
 	if (cv || rv) {
 		fprintf(stderr, "#1156 invariant broken: C %#x, Rust %#x (1 starteffect slot free at once, "
 		        "2 multieffect slot not cleared, 4 multieffect slot reused or free at once, "
-		        "8 bad starteffect type claimed its slot, 16 bone spin not PARM4 (#1173))\n", cv, rv);
+		        "8 bad starteffect type claimed its slot, 16 bone spin not PARM4 (#1173), "
+		        "32 CE_FLOOR_EXPLOSION3 not dropped)\n", cv, rv);
 		phase = "#1156 effect slots";
 		CHECK(!"a #1156 invariant");
 	}
@@ -1189,7 +1209,7 @@ static void directed(int side)
 	 * found unclaimed and the return value alone.  Fatal, so in a child. */
 	directed_reset();
 	sv.Effects[0].type = CE_RAIN;
-	globals[OFS_PARM0] = CE_FLOOR_EXPLOSION3;
+	globals[OFS_PARM0] = 75;
 	globals[OFS_RETURN] = -7;
 	obs = mmap(NULL, sizeof *obs, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK(obs != MAP_FAILED);
@@ -1205,6 +1225,25 @@ static void directed(int side)
 	CHECK(obs->effects[0].type == CE_RAIN && obs->effects[1].type == 0 && obs->globals[OFS_RETURN] == -7);
 	munmap(obs, sizeof *obs);
 	obs = NULL;
+
+	/* #1156: CE_FLOOR_EXPLOSION3 is dropped, not fatal, even with every
+	 * slot taken: nothing written or multicast, no slot touched, -1 back,
+	 * and one developer line however many are dropped.  A stock client has
+	 * no case for it and would Host_Error, so nothing is the only safe send. */
+	directed_reset();
+	for (int i = 0; i < MAX_EFFECTS; ++i)
+		sv.Effects[i].type = CE_RAIN;
+	static struct EffectT kept[MAX_EFFECTS];
+	memcpy(kept, sv.Effects, sizeof kept);
+	floor3_prints = 0;
+	for (int k = 0; k < 3; ++k) {
+		globals[OFS_PARM0] = k == 2 ? 256 + CE_FLOOR_EXPLOSION3 : CE_FLOOR_EXPLOSION3;
+		globals[OFS_RETURN] = 5;
+		CALL(SV_ParseEffect, k ? NULL : out);
+		CHECK(globals[OFS_RETURN] == -1 && out->cursize == 0 && sv.multicast.cursize == 0);
+		CHECK(!memcmp(kept, sv.Effects, sizeof kept));
+	}
+	CHECK(floor3_prints == 1);
 
 	/* starteffect: the type byte wraps (256 + CE_RIPPLE), the slot is the
 	 * first expired one, and the return value is its index. */
