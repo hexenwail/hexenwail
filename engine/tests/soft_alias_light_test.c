@@ -7,9 +7,10 @@
 
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS], *currententity;
-cvar_t r_fullbright, scr_fov;
+cvar_t r_fullbright, scr_fov, r_viewmodel_fov;
 refdef_t r_refdef;
 vec3_t r_origin, modelorg, vpn = {1, 0, 0}, vright = {0, -1, 0}, vup = {0, 0, 1};
+float xscale = 32, yscale = 16;
 float aliasxscale = 32, aliasyscale = 16, aliasxcenter = 512, aliasycenter = 32;
 int d_lightstylevalue[256];
 qboolean r_recursiveaffinetriangles = true;
@@ -114,6 +115,55 @@ static void CheckLighting (void)
 	assert (pixels[4][470] == TRANSLATED + 33);
 }
 
+static void CheckProjection (void)
+{
+	float side, up;
+
+	/* A translated gun, depth 16, on a non-square-pixel world projection.
+	 * At vertical FOV 90 both axes instead use HEIGHT/2 = 20 pixels. */
+	aliasxcenter = WIDTH / 2;
+	aliasycenter = HEIGHT / 2;
+	r_refdef.vrect.width = WIDTH;
+	r_refdef.vrect.height = HEIGHT;
+	r_refdef.aliasvrectright = WIDTH;
+	modelorg[1] = modelorg[2] = -4;
+	mesh.vertices[0].v[2] = 8;
+	mesh.vertices[2].v[1] = 16;
+	r_fullbright.integer = 1;
+	currententity = &cl.viewent;
+	r_viewmodel_fov.value = 90;
+	for (int fast = 0; fast <= 1; fast++)
+	{
+		currententity->trivial_accept = fast;
+		Draw (0, 0, MLS_NONE);
+		/* Vertices (255,5), (255,15), (235,15). */
+		assert (pixels[6][254] == TRANSLATED && pixels[6][255] == BACKGROUND);
+		assert (pixels[14][239] == TRANSLATED && pixels[15][239] == BACKGROUND);
+	}
+	currententity->trivial_accept = 0;
+	r_refdef.aliasvrectright = 250;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[14][249] == TRANSLATED && pixels[14][251] == BACKGROUND);
+	r_refdef.aliasvrectright = WIDTH;
+
+	/* World, disabled and negative: (252,8), (252,16), (220,16). */
+	for (int fov = 1; fov >= -1; fov--)
+	{
+		currententity = fov > 0 ? &cl_entities[1] : &cl.viewent;
+		r_viewmodel_fov.value = fov;
+		Draw (0, 0, MLS_NONE);
+		assert (pixels[15][226] == TRANSLATED && pixels[15][252] == BACKGROUND);
+		assert (pixels[6][254] == BACKGROUND);
+	}
+
+	r_viewmodel_fov.value = 1;
+	R_GunProjectionScale (&side, &up);
+	assert (fabs(side * xscale - 74.641) < 0.001 && fabs(up * yscale - 74.641) < 0.001);
+	r_viewmodel_fov.value = 180;
+	R_GunProjectionScale (&side, &up);
+	assert (fabs(side * xscale - 1.7498) < 0.001 && fabs(up * yscale - 1.7498) < 0.001);
+}
+
 int main (void)
 {
 	int i;
@@ -157,5 +207,6 @@ int main (void)
 	r_refdef.aliasvrectright = 480;
 	CheckLighting ();
 	assert (pixels[4][500] == BACKGROUND);
+	CheckProjection ();
 	return 0;
 }

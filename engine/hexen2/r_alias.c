@@ -380,6 +380,22 @@ static void R_AliasPreparePoints (void)
 }
 
 
+/* With a vertical FOV and viewport width/height as the aspect, both
+ * focal lengths are in pixels of viewport height. Divide out the actual
+ * world projection (R_ViewChanged can use non-square pixels). The alias
+ * UV scale cancels. The drawn muzzle needs these same eye-space ratios. */
+void R_GunProjectionScale (float *side, float *up)
+{
+	float	fov = r_viewmodel_fov.value;
+	float	focal;
+
+	if (fov < 30) fov = 30;
+	if (fov > 170) fov = 170;
+	focal = r_refdef.vrect.height / (2.0 * tan(fov * M_PI / 360.0));
+	*side = focal / xscale;
+	*up = focal / yscale;
+}
+
 /*
 ================
 R_AliasSetUpTransform
@@ -556,6 +572,20 @@ static void R_AliasSetUpTransform (int trivial_accept, int pimp_flags)
 //	viewmatrix[2][3] = 0;
 
 	R_ConcatTransforms (viewmatrix, rotationmatrix, aliastransform);
+
+	/* Apply after rotation, including the gun's translation, so clipping
+	 * and the fast path both see the override without changing depth. */
+	if (currententity == &cl.viewent && r_viewmodel_fov.value > 0)
+	{
+		float	side, up;
+
+		R_GunProjectionScale (&side, &up);
+		for (i = 0 ; i < 4 ; i++)
+		{
+			aliastransform[0][i] *= side;
+			aliastransform[1][i] *= up;
+		}
+	}
 
 // do the scaling up of x and y to screen coordinates as part of the transform
 // for the unclipped case (it would mess up clipping in the clipped case).

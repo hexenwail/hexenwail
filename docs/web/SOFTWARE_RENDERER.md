@@ -54,9 +54,12 @@ to files that came back byte for byte include:
 - `r_alias.c`: misc_modelpimp effect flags (#70) and **Game → Gun FOV Scale**
   (`cl_gun_fovscale`, #923). Above `fov 90`, this slider blends from no
   correction to keeping the first-person weapon at its 90° size (the default).
-  It does not change the world view. `cl_gun_x`, `cl_gun_y` and `cl_gun_z`
-  move the weapon and its muzzle right, up and forward respectively. All
-  three default to `0`; negative values move in the opposite direction;
+  For a separate weapon projection, set `r_viewmodel_fov` to a vertical
+  angle (30–170 degrees) or leave it at `0` to follow the world view.
+  Neither setting changes the world view. `cl_gun_x`, `cl_gun_y` and
+  `cl_gun_z` move the weapon and its muzzle right, up and forward
+  respectively. All three default to `0`; negative values move in the
+  opposite direction;
 - `r_draw.c`: the unified brush-state classification, and the poly count moved
   after the zero-alpha visibility check;
 - `r_efrag.c`: devstats;
@@ -247,8 +250,8 @@ practice every session, since loading the config marks it changed and
 `Host_WriteConfiguration` then flushes it -- the cvar is dropped. The
 gate counts these without failing (`python3 tools/test_soft_cvar_defaults.py -v`
 lists them), and they are a known, accepted cost (#362, below):
-- Settings only the WebGL2 build archives include `r_viewmodel_fov`,
-  `gl_texturemode`, `scr_conscale`, `scr_pixelaspect`, the `vid_*` window
+- Settings only the WebGL2 build archives include `gl_texturemode`,
+  `scr_conscale`, `scr_pixelaspect`, the `vid_*` window
   settings, most of the GL renderer's options (`showclock` and
   `scr_showspeed` left this list when the software build gained the readouts,
   #329);

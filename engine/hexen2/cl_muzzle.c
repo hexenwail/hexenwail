@@ -323,19 +323,27 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 #endif
 	MZ_LocalToWorld (gun->origin, fwd, right, up, local, out);
 
-#if defined(GLQUAKE)
 	if (r_viewmodel_fov.value > 0 && r_refdef.vrect.height > 0)
 	{
 		vec3_t	eye;
 
 		MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
 		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, out, eye);
+#if defined(GLQUAKE)
 		MZ_ViewmodelFovToWorld (eye, r_refdef.fov_x, r_refdef.fov_y,
 					r_viewmodel_fov.value,
 					(float)r_refdef.vrect.width / (float)r_refdef.vrect.height);
+#else
+		{
+			float	side, height;
+
+			R_GunProjectionScale (&side, &height);
+			eye[1] *= side;
+			eye[2] *= height;
+		}
+#endif
 		MZ_LocalToWorld (r_refdef.vieworg, fwd, right, up, eye, out);
 	}
-#endif
 	return true;
 }
 

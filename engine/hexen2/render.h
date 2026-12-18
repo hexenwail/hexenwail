@@ -213,6 +213,10 @@ void R_RenderView (void);	// must set r_refdef first
 
 void R_ViewChanged (float aspect);
 				// called whenever r_refdef or vid change
+#if !defined(GLQUAKE)
+extern	cvar_t	r_viewmodel_fov;
+void R_GunProjectionScale (float *side, float *up);
+#endif
 
 void R_NewMap (void);
 
