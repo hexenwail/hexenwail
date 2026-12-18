@@ -45,7 +45,7 @@ FRAG_TEX(0) uniform sampler2D u_texture0;   /* diffuse */
 FRAG_TEX(1) uniform sampler2D u_texture1;   /* lightmap atlas */
 FRAG_TEX(2) uniform sampler2D u_texture2;   /* fullbright mask (uhexen2-sjvf) */
 FRAG_TEX(3) uniform sampler2D u_texture3;   /* normal map, flat sentinel when absent (uhexen2-mfql) */
-FRAG_TEX(4) uniform sampler2D u_texture4;   /* gloss map, black sentinel when absent (uhexen2-mfql) */
+FRAG_TEX(4) uniform sampler2D u_texture4;   /* ORM or gloss, black sentinel when absent */
 /* jsHexen2 TextEff maps (#808), units TEXEFF_CAUSTIC_TMU / TEXEFF_DETAIL_TMU:
  * the current caustic frame and the detail texture, each a white sentinel
  * when the pack has none.  Both tiers, so ahead of the desktop-only block. */
@@ -241,15 +241,14 @@ void main() {
         else
             c = Caustics(v_worldxy, u_caustics.y);
     }
-    /* Material maps.  Branch is uniform-static and therefore coherent across
-     * the whole draw, so a map with no _norm/_bump/_gloss anywhere -- or a
-     * user with r_materialmaps 0 -- pays one scalar compare per fragment and
-     * skips the derivatives, the frame build and both texture fetches.
-     * uhexen2-mfql. */
-    vec3 matspec = vec3(0.0);
-    if (u_material.x > 0.0 || u_material.y > 0.0) {
-        vec4 m = MaterialShade(u_texture3, u_texture4, uv,
-                               v_eyepos, u_material.xy, u_material.z);
+    /* Skip the tangent frame and both reads when disabled. Keep ORM's
+     * occlusion and energy split out of the raw texture/lightmap views. */
+    highp vec3 matspec = vec3(0.0);
+    bool useORM = u_wfmaterial.w > 0.5;
+    if ((u_material.x > 0.0 || u_material.y > 0.0) &&
+        (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
+        highp vec4 m = MaterialShade(u_texture3, u_texture4, uv,
+                                     v_eyepos, u_material, useORM, tex.rgb);
         /* Weight the highlight by the lightmap BEFORE the relief term is
          * folded into it.  Relief redistributes the light that is already
          * arriving; applying it to the specular as well would count it twice

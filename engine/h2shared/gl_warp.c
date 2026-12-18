@@ -27,7 +27,7 @@
 #include "texteff.h"
 #include "gl_sky.h"	/* R_InitSkyReplacement */
 #include "img_load.h"
-#include "gl_texteff.h"	/* R_TextEff_BindWorldClass (#809) */
+#include "gl_texteff.h"	/* R_TextEff_BindWater */
 
 int		skytexturenum;
 
@@ -1990,9 +1990,8 @@ void R_DrawSkyBox (void)
 {
 	int		i;
 
-	/* gl_shader_world, so no texture's shine (#809) may carry over */
-	if (r_texeff_live)
-		R_TextEff_BindWorldClass (0);
+	/* The sky uses the world shader but has no material or shine map. */
+	GL_BindMaterialDefaults ();
 
 #if 0
 	R_SetBlend (true);

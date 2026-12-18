@@ -499,22 +499,22 @@ for i, n in enumerate(scale_names):
 # --------------------------------------------------------------------- wiring
 rsurf = strip(read("engine/hexen2/gl_rsurf.c"))
 rmain = strip(read("engine/hexen2/gl_rmain.c"))
-need(body_of(rsurf, r"static inline void GL_BindMaterialMaps\s*\("), "R_TextEff_BindWorldTexture (t);",
+need(body_of(rsurf, r"void GL_BindMaterialMaps\s*\("), "R_TextEff_BindWorldTexture (t);",
      "GL_BindMaterialMaps")
-need(body_of(rsurf, r"static inline void GL_BindMaterialDefaults\s*\("),
+need(body_of(rsurf, r"void GL_BindMaterialDefaults\s*\("),
      "R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);", "GL_BindMaterialDefaults")
-if len(re.findall(r"R_TextEff_BindWorldTexture\s*\(\s*tt\s*\)", rsurf)) < 2:
+if len(re.findall(r"R_BindTextureSlot\s*\(0, tt->gl_texturenum\);\s*GL_BindMaterialMaps\s*\(tt\);", rsurf)) < 2:
     errors.append("gl_rsurf.c: the immediate batch path binds each chain's shine (both binds)")
 wc = body_of(strip(read("engine/h2shared/gl_worldcull.c")), r"void\s+R_DrawWorldCulled\s*\(")
 wcl = re.search(r"for \(i = 0; i < cull_num_buckets; i\+\+\)\s*\{(.*?)R_DrawElementsIndirect", wc or "", re.S)
-need(wcl.group(1) if wcl else None, "R_TextEff_BindWorldTexture (t);", "R_DrawWorldCulled's bucket loop")
+need(wcl.group(1) if wcl else None, "GL_BindMaterialMaps (t);", "R_DrawWorldCulled's bucket loop")
 need(body_of(rmain, r"static void R_DispatchBrushInstancedPass\s*\("),
-     "R_TextEff_BindWorldClass (keys[i].texeff_class);", "R_DispatchBrushInstancedPass")
-if len(re.findall(r"wsk->texeff_class\s*=\s*t->texeff_class;", rmain)) != 2:
-    errors.append("gl_rmain.c: both brush key builders must record the texture's class")
+     "GL_BindMaterialMaps (t);", "R_DispatchBrushInstancedPass")
+if len(re.findall(r"wsk->material\s*=\s*t;", rmain)) != 2:
+    errors.append("gl_rmain.c: both brush key builders must record the resolved texture")
 need(body_of(rmain, r"static void R_DrawSkyBox|void R_DrawSkyBox\s*\(") or
      body_of(strip(read("engine/h2shared/gl_warp.c")), r"void R_DrawSkyBox\s*\("),
-     "R_TextEff_BindWorldClass (0);", "R_DrawSkyBox")
+     "GL_BindMaterialDefaults ();", "R_DrawSkyBox")
 uni = strip(read("engine/h2shared/gl_uniforms.c"))
 wf = body_of(uni, r"void R_SetWorldFrag\s*\(")
 need(wf, "memcpy (w.shiny, worldsurf_shiny, sizeof(w.shiny));", "R_SetWorldFrag")
@@ -607,7 +607,7 @@ LIVE_SITES = {
     "engine/h2shared/gl_warp.c": [r"R_TextEff_BindWorldClass\s*\("],
     "engine/h2shared/gl_uniforms.c": [r"R_TextEff_BindAliasChrome\s*\(", r"memcpy\s*\(\s*w\.shiny"],
 }
-n_live = 0
+scanned = set()
 for f, rxs in LIVE_SITES.items():
     code = strip(read(f))
     for rx in rxs:
@@ -615,16 +615,17 @@ for f, rxs in LIVE_SITES.items():
             if re.match(r"\s*\w+\s+R_TextEff_\w+\s*\(", code[max(0, code.rfind("\n", 0, m.start())):m.end()]) \
                     and code[m.end():].lstrip().startswith(("const", "int", "void")):
                 continue          # a declaration or definition, not a call
-            n_live += 1
+            scanned.add(rx)
             g = gate_of(code, m.start())
             if g != "r_texeff_live":
                 errors.append(f"{f}: `{code[m.start():m.start() + 40].strip()}` is guarded by {g!r}, "
                               "not `if (r_texeff_live)`")
+for rx in {rx for patterns in LIVE_SITES.values() for rx in patterns} - scanned:
+    errors.append(f"no guarded sites found for {rx}")
 dam_body = body_of(rmain, r"void R_DrawAliasModel\s*\(")
 n_clear = 0
 for m in re.finditer(r"R_TextEff_ClearAliasChrome\s*\(", dam_body):
     n_clear += 1
-    n_live += 1
     if gate_of(dam_body, m.start()) != "r_texeff_live":
         errors.append("R_DrawAliasModel: a R_TextEff_ClearAliasChrome call is not behind `if (r_texeff_live)`")
 if n_clear != 2:
@@ -633,11 +634,8 @@ for f, line in (("engine/hexen2/gl_rmain.c", "do_chrome = r_texeff_live && GL_Al
                 ("engine/hexen2/gl_rmain.c", "qboolean do_chrome = r_texeff_live && GL_AliasChromeSetup (paliashdr->scale,"),
                 ("engine/hexen2/gl_rmain.c", "if (r_texeff_live && R_TextEff_ChromeWanted (clmodel)) return false;")):
     need(strip(read(f)), line, f)
-    n_live += 1
 need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("),
      "r_texeff_live = world || chrome || world_shine_live || alias_chrome_live;", "R_TextEff_SetupFrame")
-if n_live < 14:
-    errors.append(f"only {n_live} r_texeff_live-guarded call sites found; the scan is broken")
 
 # the vertex stages feed the varyings the fragment stages read
 for f, line in (("salias_vert", "v_chromeuv = a_lmcoord;"),

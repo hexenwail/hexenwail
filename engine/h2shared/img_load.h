@@ -94,9 +94,10 @@ qboolean IMG_LoadReplacementGlow (const char *name, const char *modelname, imgre
  * converted in place and kept in the alpha channel. */
 qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, imgreplace_t *out);
 
-/* Specular sidecar: <name>_gloss.  No alias -- unlike _glow/_luma, only one
- * spelling is in circulation. */
-qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out);
+/* Prefer packed occlusion/roughness/metallic (_orm) to a legacy _gloss
+ * mask. *orm is true only when the packed map was loaded. */
+qboolean IMG_LoadReplacementSpecular (const char *name, const char *modelname,
+				     imgreplace_t *out, qboolean *orm);
 
 /* Sprite frame: models/<sprite>_<framenum>, the .spr extension dropped.
  * Group members are framenum*100+i.  Decoded only. */

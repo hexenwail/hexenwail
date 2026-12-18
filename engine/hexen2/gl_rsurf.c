@@ -308,12 +308,13 @@ sentinels when the pack shipped none.  Leaves TU0 active, like its fullbright
 sibling above.  uhexen2-mfql.
 ===============
 */
-static inline void GL_BindMaterialMaps (const texture_t *t)
+void GL_BindMaterialMaps (const texture_t *t)
 {
 	R_BindTextureSlot (3,
 		t->gl_norm_texturenum ? t->gl_norm_texturenum : gl_flat_normal_texture);
 	R_BindTextureSlot (4,
 		t->gl_gloss_texturenum ? t->gl_gloss_texturenum : gl_null_gloss_texture);
+	R_BindWorldORM (t->gl_orm && r_materialmaps.integer);
 	/* The texture's jsHexen2 shine and overlay ride the same per-texture
 	 * bind (#809): units 16 / 17 and WorldFrag, flushed when they change. */
 	if (r_texeff_live)
@@ -323,10 +324,11 @@ static inline void GL_BindMaterialMaps (const texture_t *t)
 /* Sentinels at units 3 and 4, for the world-state setup sites.  Every fragment
  * samples both when the material path is live, so something has to be bound
  * even before the first per-texture transition.  uhexen2-mfql. */
-static inline void GL_BindMaterialDefaults (void)
+void GL_BindMaterialDefaults (void)
 {
 	R_BindTextureSlot (3, gl_flat_normal_texture);
 	R_BindTextureSlot (4, gl_null_gloss_texture);
+	R_BindWorldORM (false);
 	if (r_texeff_live)
 		R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);	/* #809 */
 }
@@ -3002,8 +3004,7 @@ static void DrawTextureChains (entity_t *e)
 				{
 					texture_t *tt = R_TextureAnimation (e, s->texinfo->texture);
 					R_BindTextureSlot (0, tt->gl_texturenum);
-					if (r_texeff_live)
-						R_TextEff_BindWorldTexture (tt);	/* #809 */
+					GL_BindMaterialMaps (tt);
 				}
 				R_BindTextureSlot (1, lm_atlas_texture);
 
@@ -3019,8 +3020,7 @@ static void DrawTextureChains (entity_t *e)
 						{
 							texture_t *tt = R_TextureAnimation (e, s->texinfo->texture);
 							R_BindTextureSlot (0, tt->gl_texturenum);
-							if (r_texeff_live)
-								R_TextEff_BindWorldTexture (tt);	/* #809 */
+							GL_BindMaterialMaps (tt);
 						}
 						GL_ImmBegin ();
 						continue;

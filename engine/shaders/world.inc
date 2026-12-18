@@ -43,7 +43,7 @@ FRAG_UBO(1) uniform WorldFrag {
     highp vec4 u_wfgridz;       /*  80  xy zlogscale, zlogbias; z dynamic-light scale (0 = off);
                                  *      w one-sided tolerance in units (0 = both sides) */
     highp vec4 u_wfwarp;        /*  96  xy liquid warp (amplitude, time), z span cell */
-    highp vec4 u_wfmaterial;    /* 112  xyz normal-map and gloss intensity, gloss exponent */
+    highp vec4 u_wfmaterial;    /* 112  normal intensity, gloss intensity, exponent, ORM */
     highp vec4 u_wfsoftemu;     /* 128  software emulation: texture dither, banding, screen dither, any live */
     highp vec4 u_wflmstyles;    /* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
     highp vec4 u_wfshiny;       /* 160  jsHexen2 TextEff shine (#809), per texture: x 2 * alpha
