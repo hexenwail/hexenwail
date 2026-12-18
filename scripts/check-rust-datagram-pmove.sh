@@ -20,7 +20,8 @@ check_port() {
 			runner=$crate/net_dgrm_h2/tests/run_control_harness.sh
 		fi
 		case $feature:$variant in
-			net_dgrm_control:h2ded|net_dispatch_h2:h2ded) features+=,h2ded_target ;;
+			net_dgrm_control:h2ded|net_dispatch_h2:h2ded|net_lifecycle_h2:h2ded|sv_user_h2:h2ded)
+				features+=,h2ded_target ;;
 		esac
 		target=$work/target-$features
 		cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
@@ -35,6 +36,8 @@ check_port net_dgrm_h2 client h2ded
 check_port net_dgrm_control client h2ded
 check_port net_main_h2 client h2ded
 check_port net_dispatch_h2 client h2ded
+check_port net_lifecycle_h2 client h2ded
+check_port sv_user_h2 client h2ded
 check_port pmovetst client hwsv
 check_port pmove client hwsv
 check_port sv_user_hw hwsv

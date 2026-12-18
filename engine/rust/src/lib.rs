@@ -180,6 +180,8 @@ pub mod sv_ents_hw;
 // SV_ReadPackets and SV_Frame (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
+#[cfg(feature = "sv_user_h2")]
+pub mod sv_user_h2;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 
@@ -238,6 +240,8 @@ pub mod pmove;
 pub mod net_main_h2;
 #[cfg(feature = "net_dispatch_h2")]
 pub mod net_dispatch_h2;
+#[cfg(feature = "net_lifecycle_h2")]
+pub mod net_lifecycle_h2;
 
 #[cfg(any(feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
 pub mod net_loop_h2;

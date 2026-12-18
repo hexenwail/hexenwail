@@ -26,9 +26,9 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmove,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_dispatch_h2;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmove,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_dispatch_h2;
+        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2;
             wad=0; info=0; hw=0 ;;
         hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw;
             wad=0; info=1; hw=1 ;;
@@ -71,6 +71,13 @@ for target in hexenwail h2ded hwsv; do
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
+        for sym in SV_SetIdealPitch SV_ClientThink; do
+            check_count "$file" "$sym" "$h2"
+        done
+        # hwsv supplies the plain names through its C transport shim.
+        if [ "$file" = "$archive" ]; then lifecycle=$h2; else lifecycle=1; fi
+        check_count "$file" NET_Init "$lifecycle"
+        check_count "$file" NET_Shutdown "$lifecycle"
         for sym in SetNetTime NET_InitSocketPool NET_NewQSocket NET_FreeQSocket \
                    NET_QSocketGetTime NET_QSocketGetAddressString NET_Poll SchedulePollProcedure \
                    NET_CheckNewConnections NET_Close NET_GetMessage NET_SendMessage \
@@ -78,8 +85,11 @@ for target in hexenwail h2ded hwsv; do
                    NET_CanSendMessage NET_SendToAll; do
             check_count "$file" "$sym" "$h2"
         done
-        # Outbound connects, like WAD loading, exist only in the client.
-        check_count "$file" NET_Connect "$wad"
+        # Outbound connects and server browsing exist only in the client.
+        if [ "$target" = hexenwail ]; then client=1; else client=0; fi
+        for sym in NET_Connect NET_Slist_f NET_SlistSort NET_SlistPrintServer NET_SlistPrintServerName; do
+            check_count "$file" "$sym" "$client"
+        done
         for sym in Datagram_Init Datagram_Shutdown Datagram_Close Datagram_Listen Datagram_CheckNewConnections \
                    Datagram_GetMessage Datagram_SendMessage Datagram_SendUnreliableMessage \
                    Datagram_CanSendMessage Datagram_CanSendUnreliableMessage; do
@@ -231,6 +241,7 @@ for target in hexenwail h2ded hwsv; do
     # Only the harnesses compile the original data and control paths.
     stray=$(find "$build/CMakeFiles/$target.dir" \
         \( -name 'pmove.c.o' -o -name 'pmovetst.c.o' -o -name 'net_main_original.c.o' \
+           -o -path '*/rust/*/tests/original.c.o' \
            -o -name 'net_dispatch_original.c.o' -o -name 'sv_user_replay.c.o' \
            -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)
     if [ -n "$stray" ]; then

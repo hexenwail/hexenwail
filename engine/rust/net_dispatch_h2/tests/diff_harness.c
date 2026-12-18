@@ -2,6 +2,15 @@
  * Both dispatchers use the engine's discovery, poll queue, socket pool and
  * client cursor. Only the clock, driver callbacks and console are scripted. */
 #include "net_main.c"
+/* The dispatch-only archive deliberately omits the lifecycle port. Use
+ * its C oracle for discovery on both sides of the dispatch comparison. */
+#ifdef SERVERONLY
+#define listening true
+#else
+#define listening net_listening
+#endif
+#define dfunc net_drivers[net_driverlevel]
+#include "../../net_lifecycle_h2/tests/original.c"
 #include <time.h>
 #include <unistd.h>
 
