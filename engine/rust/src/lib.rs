@@ -197,6 +197,9 @@ pub mod sv_spawn_hw;
 // #1153: HexenWorld's sv_effect.c effect encoding (hwsv only).
 #[cfg(feature = "sv_effect_hw")]
 pub mod sv_effect_hw;
+// #1151: HexenWorld's client string commands and message execution (hwsv only).
+#[cfg(feature = "sv_ucmd_hw")]
+pub mod sv_ucmd_hw;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 

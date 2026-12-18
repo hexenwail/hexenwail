@@ -57,6 +57,12 @@ sv_effect_hw = ["msg_io", "sizebuf"]
 # resolved by the engine link.
 sv_effect_h2 = ["msg_io", "sizebuf"]
 sv_user_hw = ["pmove"]
+# #1151: the rest of HexenWorld's sv_user.c, the client string commands
+# (SV_New_f to SV_ShowServerinfo_f), SV_ExecuteUserCommand,
+# SV_ExecuteClientMessage and SV_UserInit.  hwsv only; reads
+# engine/rust/sv_ucmd_hw_target.c.  A clc_move still runs sv_user_hw's
+# SV_ReplayCommands, through extern "C" like every other callee.
+sv_ucmd_hw = ["msg_io", "sizebuf"]
 pmove = ["pmovetst", "msg_io"]
 pmovetst = ["world_trace", "mathlib"]
 net_loop_h2 = []

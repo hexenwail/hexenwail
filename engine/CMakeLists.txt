@@ -1158,6 +1158,10 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_spawn_hw)
 # SV_LoadEffects.  hwsv only; engine/rust/sv_effect_hw_target.c carries its
 # facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_effect_hw)
+# The rest of HexenWorld's sv_user.c (#1151): the client string commands,
+# SV_ExecuteUserCommand, SV_ExecuteClientMessage and SV_UserInit.  hwsv only;
+# engine/rust/sv_ucmd_hw_target.c carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ucmd_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1843,7 +1847,11 @@ else()
         ${HW_TOP}/server/sv_send.c
         ${RUST_ENGINE_RS_DIR}/sv_multicast_hw_target.c
         ${RUST_ENGINE_RS_DIR}/sv_send_hw_target.c
+        # sv_player, the four cvars and the pmove area walk: the client
+        # commands and message execution are engine/rust/src/sv_ucmd_hw.rs
+        # (#1151), the command replay engine/rust/src/sv_user_hw.rs
         ${HW_TOP}/server/sv_user.c
+        ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
         ${HW_TOP}/server/world.c
     )
     if(WIN32)
