@@ -38,6 +38,17 @@ Set `cl_screenshotname "shots/%map%/view"` to group captures by map.
 Leave off the extension. Repeating a name adds a number instead of
 overwriting the previous shot.
 
+## Inspect an entity
+
+In a local single-player game, enter `r_showfields 1` and aim at a monster,
+door or pickup. The panel lists the edict number and nonzero gamecode
+fields for the first entity whose bounding box the aim ray enters. It can
+pick an entity behind a wall. You don't need to turn on wireframe boxes.
+
+Use `r_showfields_align 0` to put the list beside the crosshair or
+`r_showfields_align 1` (the default) to stack it above the corner readouts.
+`r_showfields 0` closes the panel.
+
 ## Quake shareware maps
 
 With registered Hexen II data, run

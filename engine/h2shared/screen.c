@@ -743,6 +743,7 @@ static void SCR_DrawDevStats (void)
 }
 
 #include "scr_readouts.inc"
+#include "scr_showfields.inc"
 
 /*
 ==============
@@ -1788,6 +1789,7 @@ void SCR_UpdateScreen (void)
 	D_DisableBackBufferAccess ();	// for adapters that can't stay mapped
 					// in for linear writes all the time
 
+	r_showfields_edict = 0;	/* a skipped view must not reuse the previous pick */
 #if FULLSCREEN_INTERMISSIONS
 	// no need to draw view in fullscreen intermission screens
 	if (!cl.intermission)
@@ -1848,11 +1850,13 @@ void SCR_UpdateScreen (void)
 		SCR_DrawDemoBar ();
 		GL_SetCanvas (CANVAS_DEFAULT);
 		SCR_CheckDrawCenterString();
-		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer)
+		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields_edict)
 		{
 			scr_readouts_t corner = SCR_ReadoutCorner (vid.width, vid.height, vid.width, vid.height,
 								  UI_CANVAS_WIDTH, UI_SBAR_CANVAS_HEIGHT, occupied);
 			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
+			if (r_showfields_edict)
+				SCR_DrawShowFields (&corner, vid.height);
 		}
 		SCR_DrawDevStats();
 

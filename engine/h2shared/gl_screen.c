@@ -847,120 +847,7 @@ static void SCR_DrawDevStats (void)
 }
 
 #include "scr_readouts.inc"
-
-/*
-==============
-SCR_DrawShowFields -- Ironwail
-
-Live QC field inspector for the entity under the crosshair.  Ironwail's
-r_showfields (Quake/gl_rmain.c:108) draws this alongside r_showbboxes; here
-the pick happens in R_ShowBoundingBoxes, during the 3D pass, and is handed
-over as an edict index in r_showfields_edict.  Splitting it that way keeps
-the text on the 2D canvas where it can be read at any r_infoscale, and lets
-the overlay work with r_showbboxes off.
-
-r_showfields_align 0 pins the list to the entity's screen position, 1 (the
-default, as in Ironwail) to the bottom-right corner.
-
-Only fields ED_Print would show are listed -- ED_FieldValueString applies
-that rule -- so an entity with 200 mostly-zero fields prints the dozen that
-carry state.
-==============
-*/
-#define SHOWFIELDS_MAX_LINES	40
-
-static void SCR_DrawShowFields (const scr_readouts_t *corner)
-{
-	char		lines[SHOWFIELDS_MAX_LINES][64];
-	edict_t		*ed;
-	int		i, n = 0, nfd;
-	int		x, y, widest = 0, limit = SHOWFIELDS_MAX_LINES;
-	int		bottom = corner->bottom;
-
-	if (!r_showfields.integer)
-		return;
-	if (!sv.active || cls.state != ca_active)
-		return;
-	if (r_showfields_edict <= 0 || r_showfields_edict >= sv.num_edicts)
-		return;
-
-	ed = EDICT_NUM (r_showfields_edict);
-	if (!ed || ed->free)
-		return;
-
-	/* Leave a row for the panel padding above the last readout. */
-	if (r_showfields_align.integer)
-	{
-		limit = q_min (limit, (bottom - 8) / 8);
-		if (limit < 1)
-			return;
-	}
-
-	nfd = ED_NumFieldDefs ();
-
-	q_snprintf (lines[n++], sizeof(lines[0]), "edict %d", r_showfields_edict);
-
-	for (i = 1; i < nfd && n < limit; i++)
-	{
-		ddef_t		*d = ED_FieldDefAt (i);
-		const char	*name, *val;
-
-		if (!d)
-			continue;
-		/* ED_FieldValueString hands back PR_ValueString's static buffer,
-		 * so it has to be consumed before the next iteration calls it. */
-		val = ED_FieldValueString (ed, d);
-		if (!val)
-			continue;	/* hidden component, or still all-zero */
-		name = PR_GetString (d->s_name);
-		if (!name)
-			continue;
-		q_snprintf (lines[n++], sizeof(lines[0]), "%s %s", name, val);
-	}
-
-	if (n >= limit && i < nfd)
-		q_strlcpy (lines[limit - 1], "...", sizeof(lines[0]));
-
-	for (i = 0; i < n; i++)
-	{
-		int len = (int) strlen (lines[i]);
-		if (len > widest)
-			widest = len;
-	}
-
-	if (r_showfields_align.integer)
-	{
-		x = corner->right - widest * 8 - 8;
-		if (x - 4 < corner->bar_right && bottom > corner->bar_top)
-		{
-			bottom = corner->bar_top;
-			if (bottom < 16)
-				return;
-			if (n > (bottom - 8) / 8)
-			{
-				n = (bottom - 8) / 8;
-				q_strlcpy (lines[n - 1], "...", sizeof(lines[0]));
-			}
-		}
-		y = bottom - n * 8 - 8;
-	}
-	else
-	{
-		int w, h;
-		SCR_InfoCanvasSize (&w, &h);
-		/* At the entity: r_showfields_edict was picked by a ray through
-		 * the screen centre, so that is where it is, by construction. */
-		x = w / 2 + 8;
-		y = h / 2;
-	}
-	if (x < 0) x = 0;
-	if (y < 0) y = 0;
-
-	Draw_FillAlpha (x - 4, y - 4, widest * 8 + 8, n * 8 + 8,
-			0.0f, 0.0f, 0.0f, 0.5f);
-	for (i = 0; i < n; i++)
-		Draw_String (x, y + i * 8, lines[i]);
-}
+#include "scr_showfields.inc"
 
 /*
 ==============
@@ -2030,6 +1917,7 @@ void SCR_UpdateScreen (void)
 // do 3D refresh drawing, and then update the screen
 //
 	SCR_SetUpToDrawConsole ();
+	r_showfields_edict = 0;	/* a skipped view must not reuse the previous pick */
 
 #if !defined(H2W)
 	if (!scr_loadinglive)
@@ -2131,7 +2019,7 @@ void SCR_UpdateScreen (void)
 		/* Debug readouts on their own canvas so scr_infoscale can size
 		 * them without moving the HUD, and vice versa (uhexen2-r9qj). */
 		GL_SetCanvas (CANVAS_INFO);
-		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields.integer)
+		if (scr_showfps.integer || scr_showclock.integer || scr_showspeed.integer || r_showfields_edict)
 		{
 			int w, h, bw = 0, bh = 0;
 			scr_readouts_t corner;
@@ -2141,7 +2029,8 @@ void SCR_UpdateScreen (void)
 				SCR_SbarCanvasSize (&bw, &bh);
 			corner = SCR_ReadoutCorner (w, h, glwidth, glheight, bw, bh, occupied);
 			SCR_DrawReadouts (&corner, scr_showfps.integer, scr_showclock.integer, scr_showspeed.integer);
-			SCR_DrawShowFields (&corner);
+			if (r_showfields_edict)
+				SCR_DrawShowFields (&corner, h);
 		}
 		SCR_DrawDevStats();
 
