@@ -285,13 +285,17 @@ jobs:
       - name: World fragment stages on FragParams + WorldFrag
         run: python3 tools/test_world_frag_block.py
 
-      - name: Map and liquid fog, authored fades and shader visibility
+      - name: Map, brush and liquid fog, authored fades and shader visibility
         run: |
           nix develop -c cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
             -ffunction-sections -fdata-sections -Wl,--gc-sections \
             engine/tests/fog_test.c engine/h2shared/common.c common/strlcpy.c -lm -o fog_test
           ./fog_test
+          nix develop -c cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            engine/tests/fogvolume_test.c -lm -o fogvolume_test
+          ./fogvolume_test
 
       - name: TextEff effect maps wiring
         run: python3 tools/test_texteff_wiring.py

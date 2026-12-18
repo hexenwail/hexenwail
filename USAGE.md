@@ -521,6 +521,15 @@ Models pick up some of the colour of nearby walls and ceilings. This leaves
 the weapon in your hand and the light level monsters see unchanged. The
 default `0` keeps floor-only sampling. GL, GLES/WebGL2 and `-gpu` only.
 
+**Local fog for mappers.** Make a static brush entity named `trigger_fog`
+and set `_fog` to `0.4 0.2 0.3 0.5` for blue mist (density, then RGB from
+0 to 1). No gamecode change is needed. The whole view takes on that fog
+when the camera enters the brush, not when the player's feet touch it.
+Leaving restores the current map or server fog. A density of `0` makes a
+clear pocket; the last matching entity in the BSP wins where brushes overlap.
+`r_vfog 0` disables these areas. The air and liquid overrides below take
+precedence. GL, GLES/WebGL2 and `-gpu` only.
+
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|
 | Pickup and missile lights | `r_dlight_profiles 1` enables jsHexen2's 16 light profiles on live pickups, artifacts, missiles and light sources (default `0`). Requires `r_dynamic 1` and `gl_extra_dynamic_lights 1`. `gl_coloredlight 0` makes them white; `gl_torch_dlight 0` disables torch lights. Profiles replace automatic lights, not mapper overrides. `r_dlight_model_list` still adds native torch lights. |
