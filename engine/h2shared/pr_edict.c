@@ -2968,6 +2968,33 @@ static qboolean ED_IsSkillSelector (const edict_t *ent)
 
 
 #ifndef H2W
+/* Use the installed H2 puzzle models, HUD slots and save fields. The
+ * pickup and both halves of a linked door must agree on the puzzle id. */
+static void ED_CrossPuzzle (edict_t *ent, const char *field, const char *id)
+{
+	eval_t *value = GetEdictFieldValue (ent, field);
+	if (!value)
+		Host_Error ("-quakecross needs Hexen II puzzle field %s", field);
+	value->string = PR_SetEngineString (id);
+}
+
+static void ED_CrossDoor (edict_t *ent)
+{
+	enum { Q_GOLD = 8, Q_SILVER = 16, Q_TOGGLE = 32 };
+	enum { H2_TOGGLE = 8, H2_REMOVE_PIECES = 64 };
+	int flags = (int)ent->v.spawnflags;
+
+	/* The same bits mean toggle, slide and normal in Hexen II. */
+	ent->v.spawnflags = (flags & ~(Q_GOLD | Q_SILVER | Q_TOGGLE)) |
+			    ((flags & Q_TOGGLE) ? H2_TOGGLE : 0);
+	if (flags & Q_SILVER)
+		ED_CrossPuzzle (ent, "puzzle_piece_1", "cskey");
+	if (flags & Q_GOLD)
+		ED_CrossPuzzle (ent, "puzzle_piece_2", "trkey");
+	if (flags & (Q_SILVER | Q_GOLD))
+		ent->v.spawnflags = (int)ent->v.spawnflags | H2_REMOVE_PIECES;
+}
+
 /* Only the maps-only PAK mounted by -quakemaps has path_id zero. */
 static void ED_TranslateQuakeSpawn (edict_t *ent)
 {
@@ -3002,6 +3029,20 @@ static void ED_TranslateQuakeSpawn (edict_t *ent)
 			{ "item_cells", "item_mana_both" }
 		};
 		size_t i;
+		if (!strcmp (name, "func_door"))
+		{
+			ED_CrossDoor (ent);
+			return;
+		}
+		if (!strcmp (name, "item_key1") || !strcmp (name, "item_key2"))
+		{
+			qboolean silver = !strcmp (name, "item_key1");
+			ent->v.classname = PR_SetEngineString ("puzzle_piece");
+			ent->v.netname = PR_SetEngineString (silver ? "Silver Key" : "Gold Key");
+			ent->v.spawnflags = (int)ent->v.spawnflags & ~255;
+			ED_CrossPuzzle (ent, "puzzle_id", silver ? "cskey" : "trkey");
+			return;
+		}
 		for (i = 0; i < sizeof(pickups) / sizeof(pickups[0]); i++)
 			if (!strcmp (name, pickups[i].from))
 			{
