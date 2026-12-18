@@ -140,4 +140,73 @@ static inline const char *QP_MonsterName (const char *classname)
 	return "a monster";
 }
 
+/* Hexen II pickups placed by the map, and the Quake pickup that spawns in
+ * their place. The defaults await maintainer sign-off (#1174); change a
+ * row here and nowhere else. A Quake name of "SUB_Remove" takes the pickup
+ * off the map: Quake has nothing like it, and Hexen II's own touch would
+ * hand the Quake player Hexen II inventory. Classnames not listed, puzzle
+ * pieces among them, stay Hexen II's. Matched exactly, as ED_FindFunction
+ * matches the spawn function. */
+#define QP_SF_KEEP_BIG	-1	/* Hexen II mana's BIG (2) becomes Quake ammo's big (1) */
+typedef struct
+{
+	const char	*h2;
+	const char	*quake;
+	int		spawnflags;	/* Quake's low spawnflags, or QP_SF_KEEP_BIG */
+} qp_pickup_t;
+
+static const qp_pickup_t qp_pickups[] = {
+	{ "wp_weapon2",		"weapon_supershotgun",		0 },
+	{ "wp_weapon3",		"weapon_nailgun",		0 },
+	{ "wp_weapon4_head",	"weapon_grenadelauncher",	0 },
+	{ "wp_weapon4_staff",	"weapon_rocketlauncher",	0 },
+	{ "item_mana_blue",	"item_shells",			QP_SF_KEEP_BIG },
+	{ "item_mana_green",	"item_spikes",			QP_SF_KEEP_BIG },
+	{ "item_mana_both",	"item_rockets",			QP_SF_KEEP_BIG },
+	{ "item_armor_amulet",	"item_armor1",			0 },
+	{ "item_armor_bracer",	"item_armor1",			0 },
+	{ "item_armor_helmet",	"item_armor1",			0 },
+	{ "item_armor_breastplate", "item_armor2",		0 },
+	{ "item_health",	"item_health",			0 },
+	{ "art_HealthBoost",	"item_health",			0 },
+	{ "art_SuperHBoost",	"item_health",			2 },	/* megahealth */
+	{ "art_invincibility",	"item_artifact_invulnerability", 0 },
+	{ "art_invisibility",	"item_artifact_invisibility",	0 },
+	{ "art_tomeofpower",	"item_artifact_super_damage",	0 },
+	{ "art_torch",		"SUB_Remove",			0 },
+	{ "art_blastradius",	"SUB_Remove",			0 },
+	{ "art_manaboost",	"SUB_Remove",			0 },
+	{ "art_teleport",	"SUB_Remove",			0 },
+	{ "art_summon",		"SUB_Remove",			0 },
+	{ "art_glyph",		"SUB_Remove",			0 },
+	{ "art_haste",		"SUB_Remove",			0 },
+	{ "art_polymorph",	"SUB_Remove",			0 },
+	{ "art_cubeofforce",	"SUB_Remove",			0 },
+	{ "art_sword_and_crown", "SUB_Remove",			0 }
+};
+#define QP_NUM_PICKUPS	((int)(sizeof(qp_pickups) / sizeof(qp_pickups[0])))
+
+/* The row for a map classname, or -1 to leave the entity to Hexen II. */
+static inline int QP_PickupIndex (const char *classname)
+{
+	int i;
+	if (classname)
+		for (i = 0; i < QP_NUM_PICKUPS; i++)
+			if (!strcmp (classname, qp_pickups[i].h2))
+				return i;
+	return -1;
+}
+
+/* Both games use the low 8 spawnflags per entity and the high ones for
+ * skill and game-mode filters, which ED_LoadFromFile has applied by the
+ * time this runs. Hexen II's FLOATING (1) would read as Quake's rotten
+ * health or big ammo, so the low byte is rebuilt for Quake. */
+static inline int QP_PickupSpawnflags (const qp_pickup_t *p, int h2flags)
+{
+	int low = p->spawnflags;
+	if (low == QP_SF_KEEP_BIG)
+		low = (h2flags & 2) ? 1 : 0;
+	return (h2flags & ~255) | low;
+}
+
 #endif /* QPLAYER_ROUTE_H */

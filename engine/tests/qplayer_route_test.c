@@ -6,10 +6,15 @@
  * Which one runs decides armor, pain, obituaries, kill counts and Hexen
  * II resistances, so the rule is pinned here: the target picks, not the
  * caller.  Also pinned: the entry-point swap, Quad surviving the hand-off
- * to Hexen II, FL_ALIVE for Hexen II's AI, and the maintainer's axe-only
- * start.
+ * to Hexen II, FL_ALIVE for Hexen II's AI, the maintainer's axe-only
+ * start, and the pickup table.
+ *
+ * Run with Hexen II's gamecode sources as arguments
+ * (every .hc file under gamecode/hc/h2) to check the table against every pickup the
+ * gamecode defines.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "qplayer_route.h"
@@ -145,7 +150,95 @@ static void test_monster_names (void)
 	CHECK(!strcmp (QP_MonsterName (NULL), "a monster"), "NULL classname falls back");
 }
 
-int main (void)
+static void test_pickup_table (void)
+{
+	int i, j;
+	const qp_pickup_t *p;
+
+	for (i = 0; i < QP_NUM_PICKUPS; i++)
+	{
+		CHECK(qp_pickups[i].h2 && qp_pickups[i].quake, "row %d is incomplete", i);
+		CHECK(QP_PickupIndex (qp_pickups[i].h2) == i, "%s is listed twice", qp_pickups[i].h2);
+		CHECK(qp_pickups[i].spawnflags == QP_SF_KEEP_BIG ||
+		      (qp_pickups[i].spawnflags >= 0 && qp_pickups[i].spawnflags < 256),
+		      "%s sets filter spawnflags", qp_pickups[i].h2);
+	}
+	CHECK(QP_PickupIndex ("puzzle_piece") < 0, "puzzle pieces stay Hexen II's");
+	CHECK(QP_PickupIndex ("monster_archer") < 0, "monsters stay Hexen II's");
+	CHECK(QP_PickupIndex ("art_healthboost") < 0, "classnames match exactly, as spawn functions do");
+	CHECK(QP_PickupIndex (NULL) < 0, "NULL classname is not a pickup");
+
+	/* No Hexen II pickup hands out a Quake weapon the start lacks except
+	 * by being found: the four weapon pieces are the only weapon sources. */
+	for (i = 0, j = 0; i < QP_NUM_PICKUPS; i++)
+		j += !strncmp (qp_pickups[i].quake, "weapon_", 7);
+	CHECK(j == 4, "%d weapon rows, want the four Hexen II weapon pieces", j);
+
+	i = QP_PickupIndex ("item_mana_blue");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_shells"), "blue mana is shells");
+	p = &qp_pickups[i];
+	CHECK(QP_PickupSpawnflags (p, 0) == 0, "small mana is small ammo");
+	CHECK(QP_PickupSpawnflags (p, 2) == 1, "BIG mana is big ammo");
+	CHECK(QP_PickupSpawnflags (p, 1) == 0, "FLOATING is not Quake's big");
+	CHECK(QP_PickupSpawnflags (p, 2 | 256 | 2048) == (1 | 256 | 2048), "skill and mode filters kept");
+
+	p = &qp_pickups[QP_PickupIndex ("item_health")];
+	CHECK(QP_PickupSpawnflags (p, 1) == 0, "FLOATING health must not turn rotten");
+	p = &qp_pickups[QP_PickupIndex ("art_SuperHBoost")];
+	CHECK(!strcmp (p->quake, "item_health") && QP_PickupSpawnflags (p, 1 | 512) == (2 | 512),
+	      "super health boost is megahealth");
+	p = &qp_pickups[QP_PickupIndex ("art_torch")];
+	CHECK(!strcmp (p->quake, "SUB_Remove"), "artifacts with no Quake match are removed");
+}
+
+/* Every map pickup Hexen II's gamecode defines is either in the table or
+ * deliberately left to Hexen II. A new artifact otherwise spawns as Hexen
+ * II inventory the Quake player cannot use. */
+static void test_pickups_cover_gamecode (int argc, char **argv)
+{
+	static const char *const left_to_h2[] = {
+		"item_spawner",		/* drops items at run time; not a placed pickup */
+		"puzzle_piece", "puzzle_static_piece"
+	};
+	static const char *const prefixes[] = { "art_", "wp_", "item_", "puzzle_" };
+	int a, found = 0;
+
+	for (a = 1; a < argc; a++)
+	{
+		FILE *f = fopen (argv[a], "rb");
+		char line[1024];
+
+		if (!f)
+		{
+			CHECK(0, "cannot read %s", argv[a]);
+			continue;
+		}
+		while (fgets (line, sizeof(line), f))
+		{
+			char name[128];
+			const char *q = strstr (line, "QUAKED ");
+			size_t k, n;
+			int want = 0, known = 0;
+
+			if (!q || sscanf (q + 7, "%127[A-Za-z0-9_]", name) != 1)
+				continue;
+			for (k = 0; k < sizeof(prefixes) / sizeof(prefixes[0]); k++)
+				want |= !strncmp (name, prefixes[k], strlen (prefixes[k]));
+			if (!want)
+				continue;
+			found++;
+			for (n = 0; n < sizeof(left_to_h2) / sizeof(left_to_h2[0]); n++)
+				known |= !strcmp (name, left_to_h2[n]);
+			CHECK(known || QP_PickupIndex (name) >= 0,
+			      "%s (%s) is a Hexen II pickup with no row in qp_pickups", name, argv[a]);
+		}
+		fclose (f);
+	}
+	if (argc > 1)
+		CHECK(found >= QP_NUM_PICKUPS, "only %d pickups found in the gamecode", found);
+}
+
+int main (int argc, char **argv)
 {
 	test_monster_names ();
 	test_damage_routing ();
@@ -154,6 +247,8 @@ int main (void)
 	test_quad ();
 	test_alive ();
 	test_start_loadout ();
+	test_pickup_table ();
+	test_pickups_cover_gamecode (argc, argv);
 	if (failures)
 	{
 		fprintf (stderr, "qplayer_route: %d failure(s)\n", failures);
