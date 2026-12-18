@@ -150,6 +150,12 @@ mod textures such as `*coldwater` whose names start with `*` and contain
 `water`, `ice` or `glass`. Other pools, including the gold pool in
 `demo1`, stay opaque.
 
+Lava and slime have separate settings: try `r_lavaalpha 0.5` or
+`r_slimealpha 0.5`. For both, `0` restores the opaque default.
+`r_telealpha` controls teleporter textures (`0` uses 70% opacity). Use
+`r_turbalpha` for other rippling textures that have no liquid type; it
+defaults to `1` (opaque).
+
 **Liquid Warp** changes how much water, slime and lava surfaces ripple.
 The default 50% keeps the classic software appearance. Choose **Off** for
 an undistorted texture, or set `gl_waterwarp_speed 0` to freeze the ripples

@@ -1602,53 +1602,14 @@ R_DrawWaterSurfaces
  * volumes (illusionary brushes). */
 static float R_LiquidAlpha (const texture_t *t)
 {
-	switch (t->content_class)
-	{
-	case CONTENTS_WATER:
-		/* Unmarked textures sharing a water leaf — notably *rtex346
-		 * (Castle gold pool in demo1.bsp) — are meant to be opaque
-		 * regardless of r_wateralpha.  Lava/slime keep cvar
-		 * control because their cvars are a Hexenwail extension, not a
-		 * vanilla contract.  uhexen2-ft2q. */
-		if (t->name[0] == '*' && !t->translucent_turb)
-			return 1.0f;
-		{ float a = r_wateralpha.value;
-		  if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-	case CONTENTS_LAVA:
-		if (r_lavaalpha.value <= 0) return 1.0f;
-		{ float a = r_lavaalpha.value;
-		  if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-	case CONTENTS_SLIME:
-		if (r_slimealpha.value <= 0) return 1.0f;
-		{ float a = r_slimealpha.value;
-		  if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-	}
+	const liquid_alpha_t a = {r_wateralpha.value, r_lavaalpha.value,
+		r_slimealpha.value, r_telealpha.value, r_turbalpha.value};
 
-	if (t->name[0] == '*')
-	{
-		const char *n = t->name + 1;
-		/* With no leaf assignment, only mod substrings (e.g. *coldwater
-		 * in winter.bsp) select water, not the stock prefixes. */
-		if (Mod_HasWaterSubstring (t))
-		{	float a = r_wateralpha.value;
-			if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-		if (!q_strncasecmp(n, "lava", 4))
-		{	if (r_lavaalpha.value <= 0) return 1.0f;
-			float a = r_lavaalpha.value; if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-		if (!q_strncasecmp(n, "slime", 5))
-		{	if (r_slimealpha.value <= 0) return 1.0f;
-			float a = r_slimealpha.value; if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-		if (!q_strncasecmp(n, "tele", 4))
-		{	if (r_telealpha.value <= 0) return 0.7f;
-			float a = r_telealpha.value; if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
-	}
-	/* Truly unclassified — illusionary turb brush in solid/empty space,
-	 * non-prefixed name, no liquid CONTENTS.  r_turbalpha controls.
-	 * Default 1.0 = opaque (preserves uhexen2-6697 Arena fix). */
-	{
-		float a = r_turbalpha.value;
-		if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a;
-	}
+	/* A water-named brush submodel without a liquid leaf (*coldwater in
+	 * winter.bsp) follows Water Alpha; the stock prefixes do not, so
+	 * Arena's illusionary *lowlight stays opaque. */
+	return Mod_LiquidAlpha (t, t->name[0] != '*' || t->translucent_turb,
+		t->name[0] == '*' && Mod_HasWaterSubstring (t), &a);
 }
 
 /* Only world liquids with known contents can opt in. Never replace an

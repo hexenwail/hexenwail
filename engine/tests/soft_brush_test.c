@@ -6,7 +6,7 @@
 #include "common.c"
 #include "model.c"
 
-extern cvar_t r_brush_alpha;
+extern cvar_t r_brush_alpha, r_lavaalpha, r_slimealpha, r_telealpha, r_turbalpha;
 client_state_t cl;
 viddef_t vid;
 cvar_t gl_waterwarp_amount, gl_waterwarp_speed, r_wateralpha;
@@ -49,8 +49,28 @@ enum { BRUSH, CLIPPED, WORLD };
 static void LoadFace (const char *name)
 {
 	strcpy (texture.header.name, name);
+	texture.header.content_class = 0;
 	face.flags = 0;
 	Mod_SetDrawingFlags (&face);
+}
+
+/* Load the face, then let the loader classify it from the leaves that
+ * mark it, as Mod_LoadBrushModel does. */
+static void LoadLiquid (const char *name, int contents)
+{
+	msurface_t other = {.flags = 0, .texinfo = &info};
+	msurface_t *marks[] = {&other, &face};
+	mleaf_t leafs[] = {
+		{.contents = CONTENTS_EMPTY, .firstmarksurface = marks + 1, .nummarksurfaces = 1},
+		{.contents = contents, .firstmarksurface = marks, .nummarksurfaces = 2},
+		{.contents = CONTENTS_SLIME, .firstmarksurface = marks, .nummarksurfaces = 2}};
+	qmodel_t world = {.leafs = leafs, .numleafs = 3};
+
+	LoadFace (name);
+	if (!contents)
+		world.numleafs = 1;
+	Mod_ClassifyLiquidTextures (&world);
+	assert (texture.header.content_class == contents);
 }
 
 /* Positive partial coverage selects solid pixels, with tint between
@@ -159,6 +179,7 @@ int main (void)
 	d_viewbuffer = pixels;
 	d_pzbuffer = depth;
 	r_clearcolor.integer = BACKGROUND;
+	r_turbalpha.value = 1;	/* registered default */
 	r_fullbright.integer = 1;
 	vid.colormap = colormap;
 	colormap[texture.texels[0]] = COLOR;
@@ -237,6 +258,102 @@ int main (void)
 	}
 	LoadFace ("*BLACKwater");
 	assert (face.flags == (SURF_DRAWBLACK | SURF_DRAWTILED));
+
+	/* The other liquid controls, through both edge passes. Contents win
+	 * over names; names classify only textures no liquid leaf marks. */
+	for (clipped = BRUSH; clipped <= WORLD; clipped++)
+	{
+		r_transwater.integer = 1;
+		r_wateralpha.value = 0.33f;
+		r_lavaalpha.value = r_slimealpha.value = r_telealpha.value = 0;
+		r_turbalpha.value = 1;
+
+		/* Zero, the default, keeps lava and slime opaque. */
+		LoadLiquid ("*rtex400", CONTENTS_LAVA);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		r_lavaalpha.value = 0.665f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 8);
+		r_lavaalpha.value = 0.33f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -1);
+		r_lavaalpha.value = 0.165f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+		/* Water blending is a water switch; lava keeps its own. */
+		r_transwater.integer = 0;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+		r_transwater.integer = 1;
+		if (clipped != WORLD)
+		{
+			/* Entity alpha replaces the material default either way. */
+			Draw (clipped, 0, 128, 4);
+			Draw (clipped, 0, 255, 16);
+			Draw (clipped, 0, ENTALPHA_ZERO, 0);
+			r_lavaalpha.value = 0;
+			Draw (clipped, 0, 128, 4);
+		}
+		r_lavaalpha.value = 0;
+		/* Marked water in a lava leaf is lava. */
+		LoadLiquid ("*lowlight", CONTENTS_LAVA);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		LoadLiquid ("*lava1", CONTENTS_SLIME);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		r_slimealpha.value = 0.665f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 8);
+		r_slimealpha.value = 0;
+
+		/* Unclassified liquids fall back to their names. */
+		LoadLiquid ("*LAVA1", 0);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		r_lavaalpha.value = 0.165f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+		LoadLiquid ("*slime0", 0);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		r_slimealpha.value = 0.665f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 8);
+		LoadLiquid ("*teleport", 0);
+		r_telealpha.value = 0.665f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 8);
+		r_telealpha.value = 0.165f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+		if (clipped != WORLD)
+			Draw (clipped, 0, 255, 16);
+		r_telealpha.value = 2;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		LoadLiquid ("*rtex400", 0);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		r_turbalpha.value = 0.665f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 8);
+		r_turbalpha.value = 0.165f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+
+		/* The gold pool's water leaf keeps it opaque under every control. */
+		r_wateralpha.value = r_lavaalpha.value = r_slimealpha.value = 0.1f;
+		r_telealpha.value = r_turbalpha.value = 0.1f;
+		LoadLiquid ("*rtex346", CONTENTS_WATER);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		/* Stock water still follows Water Alpha without a water leaf. */
+		r_wateralpha.value = 0.165f;
+		LoadLiquid ("*rtex078", 0);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+		r_transwater.integer = 0;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+	}
+
+	/* Teleporters default to 70% (between the 4x4 test patterns), and the
+	 * *BLACK vis blocker never enters the liquid path. */
+	r_transwater.integer = 1;
+	r_telealpha.value = 0;
+	LoadLiquid ("*tele01", 0);
+	{
+		int coverage;
+		brush_render_state_t state = R_SoftwareBrushRenderState (&r_worldentity, &face, &coverage);
+		assert (state.visible && state.translucent && state.alpha == 0.7f);
+		assert (coverage == R_WaterCoverage (0.7f) && coverage > 8 && coverage < 16);
+		LoadLiquid ("*BLACK", 0);
+		state = R_SoftwareBrushRenderState (&r_worldentity, &face, &coverage);
+		assert (state.visible && !state.translucent && coverage == -1);
+	}
+	r_lavaalpha.value = r_slimealpha.value = r_telealpha.value = 0;
+	r_turbalpha.value = 1;
 
 	/* r_brush_alpha 0 does not suppress other materials on this entity. */
 	r_brush_alpha.value = 0;
