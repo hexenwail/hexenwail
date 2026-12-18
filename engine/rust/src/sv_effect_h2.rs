@@ -36,8 +36,9 @@
 //     jsHexen2 client (svs.js_protocol19 and sv_protocol ==
 //     PROTOCOL_RAVEN_112), one-byte angles for everyone else.
 //
-//   The savegame's smoke line follows the first rule: 1.11 style (no frame)
-//   at sv_protocol <= 18.  SV_LoadEffects reads either style.
+//   The savegame's smoke line follows the first rule only for a frame of
+//   0: 1.11 style (no frame) at sv_protocol <= 18 (#1158).
+//   SV_LoadEffects reads either style.
 //
 // THE STDIO FUNCTIONS CALL THE C LIBRARY
 //
@@ -67,12 +68,6 @@
 //     though the first switch already refused every type it does not
 //     handle; the harness's coverage pass exempts exactly that C line.
 //
-// INHERITED BUGS, KEPT (#61)
-//
-//   * CE_TELEPORTERBODY: SV_SaveEffects writes only the origin, so a loaded
-//     one has no velocity and skin 0.
-//   * A save written at sv_protocol 18 drops every smoke's frame.
-//
 // FIXED, IN THE FROZEN C TOO (#1158)
 //
 //   * CE_BONESHARD/CE_BONESHRAPNEL: SV_ParseEffect copied PARM2 (the
@@ -93,6 +88,16 @@
 //   * SV_LoadEffects' repeated index reused the slot without clearing it, so
 //     fields of the first effect the second did not read survived.  Each
 //     index starts from a clear slot.
+//   * CE_TELEPORTERBODY: SV_SaveEffects wrote only the origin, so a loaded
+//     one had no velocity and skin 0.  When either is set, the line goes on
+//     past the origin with velocity[0] and the skin; the loader reads them
+//     when the line goes on and stops at the origin when it ends there, so
+//     every save written before still loads, and one without them is
+//     written the old way, byte for byte.
+//   * A save written at sv_protocol 18 dropped every smoke's frame.  The
+//     frame is written whatever the protocol when it is not 0; the loader
+//     always read both styles, and a protocol-18 save of a frame-0 smoke
+//     is still 1.11 style.
 //
 // THE FLOATS
 //
@@ -209,6 +214,9 @@ pub extern "C" fn SvEffectH2_RustFactsSize() -> usize {
 
 /// The C library's `FILE`, opaque, as sv_main_inv.rs and cvar.rs spell it.
 type CFile = c_void;
+
+/// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
+const EOF: c_int = -1;
 
 extern "C" {
     static SvEffectH2_TargetFacts: TargetFacts;
@@ -750,6 +758,13 @@ unsafe fn save_float(fh: *mut CFile, e: *mut u8, member: usize, format: *const c
     fprintf(fh, format, *float_at(e, member) as c_double);
 }
 
+/// #1158: not 0 or -0, a NaN included; the C reads the bits too, as
+/// -ffast-math may take a NaN for 0 in a comparison.
+#[inline(always)]
+unsafe fn float_set(e: *mut u8, member: usize) -> bool {
+    (*float_at(e, member)).to_bits() & 0x7fff_ffff != 0
+}
+
 #[inline(always)]
 unsafe fn save_int(fh: *mut CFile, e: *mut u8, member: usize, format: *const c_char) {
     fprintf(fh, format, *int_at(e, member));
@@ -817,8 +832,9 @@ pub unsafe extern "C" fn SV_SaveEffects(fh: *mut CFile) {
             smoke!() => {
                 save_vec(fh, e, f.smoke_origin, sp);
                 save_vec(fh, e, f.smoke_velocity, sp);
-                // smoke frame is a mission pack thing only
-                if *f.protocol > f.raven_111 {
+                // smoke frame is a mission pack thing only; #1158: a
+                // frame that is not 0 is written whatever the protocol
+                if *f.protocol > f.raven_111 || float_set(e, f.smoke_frame) {
                     save_float(fh, e, f.smoke_framelength, sp);
                     save_float(fh, e, f.smoke_frame, nl);
                 } else {
@@ -835,7 +851,17 @@ pub unsafe extern "C" fn SV_SaveEffects(fh: *mut CFile) {
                 save_float(fh, e, f.rd_lifetime, nl);
             }
             CE_TELEPORTERPUFFS => save_vec(fh, e, f.tele_origin, nl),
-            CE_TELEPORTERBODY => save_vec(fh, e, f.tele_origin, nl),
+            CE_TELEPORTERBODY => {
+                let v = f.tele_velocity; // velocity[0]
+                // #1158: velocity and skin only when set (see the header)
+                if float_set(e, v) || float_set(e, v + 4) || float_set(e, v + 8) || float_set(e, f.tele_skinnum) {
+                    save_vec(fh, e, f.tele_origin, sp);
+                    save_vec(fh, e, f.tele_velocity, sp);
+                    save_float(fh, e, f.tele_skinnum, nl);
+                } else {
+                    save_vec(fh, e, f.tele_origin, nl);
+                }
+            }
             CE_BONESHARD | CE_BONESHRAPNEL => {
                 save_vec(fh, e, f.missile_origin, sp);
                 save_vec(fh, e, f.missile_velocity, sp);
@@ -1021,7 +1047,22 @@ pub unsafe extern "C" fn SV_LoadEffects(fh: *mut CFile) {
                 bad |= load_float(fh, e, f.rd_lifetime, nl);
             }
             CE_TELEPORTERPUFFS => bad |= load_vec(fh, e, f.tele_origin, nl),
-            CE_TELEPORTERBODY => bad |= load_vec(fh, e, f.tele_origin, nl),
+            CE_TELEPORTERBODY => {
+                bad |= load_vec(fh, e, f.tele_origin, c"%f".as_ptr());
+                // #1158: velocity and skin are there when the line goes on
+                let mut c = fgetc(fh);
+                while c == b' ' as c_int || c == b'\t' as c_int {
+                    c = fgetc(fh);
+                }
+                ungetc(c, fh);
+                if c == b'\n' as c_int || c == b'\r' as c_int || c == EOF {
+                    // the rest of what the old "%f\n" skipped
+                    fscanf(fh, c"\n".as_ptr());
+                } else {
+                    bad |= load_vec(fh, e, f.tele_velocity, sp);
+                    bad |= load_float(fh, e, f.tele_skinnum, nl);
+                }
+            }
             CE_BONESHARD | CE_BONESHRAPNEL => {
                 bad |= load_vec(fh, e, f.missile_origin, sp);
                 bad |= load_vec(fh, e, f.missile_velocity, sp);

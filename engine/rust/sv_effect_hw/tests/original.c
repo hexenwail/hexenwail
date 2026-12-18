@@ -845,6 +845,16 @@ float SV_GetMultiEffectId (void)
 
 // All changes need to be in SV_SendEffect(), SV_ParseEffect(),
 // SV_SaveEffects(), SV_LoadEffects(), CL_ParseEffect()
+/* #1156: not 0 or -0.  Read from the bits, as -ffast-math may take a NaN
+ * for 0 in a comparison; a NaN is set. */
+static qboolean SV_EffectFloatSet (float f)
+{
+	union { float f; unsigned int u; } bits;
+
+	bits.f = f;
+	return (bits.u & 0x7fffffff) != 0;
+}
+
 void SV_SaveEffects (FILE *FH)
 {
 	int	idx, count;
@@ -992,7 +1002,24 @@ void SV_SaveEffects (FILE *FH)
 		case CE_TELEPORTERBODY:
 			fprintf(FH, "%f ", sv.Effects[idx].ef.Teleporter.origin[0]);
 			fprintf(FH, "%f ", sv.Effects[idx].ef.Teleporter.origin[1]);
-			fprintf(FH, "%f\n", sv.Effects[idx].ef.Teleporter.origin[2]);
+			/* #1156: velocity and skin follow the origin when either is
+			 * set; without them the line is the old one, origin only,
+			 * which every loader reads.  also see in: SV_LoadEffects(). */
+			if (SV_EffectFloatSet(sv.Effects[idx].ef.Teleporter.velocity[0][0]) ||
+			    SV_EffectFloatSet(sv.Effects[idx].ef.Teleporter.velocity[0][1]) ||
+			    SV_EffectFloatSet(sv.Effects[idx].ef.Teleporter.velocity[0][2]) ||
+			    SV_EffectFloatSet(sv.Effects[idx].ef.Teleporter.skinnum))
+			{
+				fprintf(FH, "%f ", sv.Effects[idx].ef.Teleporter.origin[2]);
+				fprintf(FH, "%f ", sv.Effects[idx].ef.Teleporter.velocity[0][0]);
+				fprintf(FH, "%f ", sv.Effects[idx].ef.Teleporter.velocity[0][1]);
+				fprintf(FH, "%f ", sv.Effects[idx].ef.Teleporter.velocity[0][2]);
+				fprintf(FH, "%f\n", sv.Effects[idx].ef.Teleporter.skinnum);
+			}
+			else
+			{
+				fprintf(FH, "%f\n", sv.Effects[idx].ef.Teleporter.origin[2]);
+			}
 			break;
 
 		case CE_BONESHRAPNEL:
@@ -1086,7 +1113,7 @@ void SV_SaveEffects (FILE *FH)
 void SV_LoadEffects (FILE *FH)
 {
 	int		idx, Total, count;
-	int		err;
+	int		err, c;
 
 	Total = idx = -1;
 	err = 0;
@@ -1250,7 +1277,24 @@ void SV_LoadEffects (FILE *FH)
 		case CE_TELEPORTERBODY:
 			err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Teleporter.origin[0]) != 1;
 			err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Teleporter.origin[1]) != 1;
-			err += fscanf(FH, "%f\n", &sv.Effects[idx].ef.Teleporter.origin[2]) != 1;
+			err += fscanf(FH, "%f", &sv.Effects[idx].ef.Teleporter.origin[2]) != 1;
+			/* #1156: velocity and skin are there when the line goes on;
+			 * an old save, or one without them, ends at the origin. */
+			do
+				c = fgetc(FH);
+			while (c == ' ' || c == '\t');
+			ungetc(c, FH);
+			if (c == '\n' || c == '\r' || c == EOF)
+			{	/* the rest of what the old "%f\n" skipped */
+				c = fscanf(FH, "\n");	/* converts nothing: no count to check */
+			}
+			else
+			{
+				err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Teleporter.velocity[0][0]) != 1;
+				err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Teleporter.velocity[0][1]) != 1;
+				err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Teleporter.velocity[0][2]) != 1;
+				err += fscanf(FH, "%f\n", &sv.Effects[idx].ef.Teleporter.skinnum) != 1;
+			}
 			if (err) goto fail;
 			break;
 
