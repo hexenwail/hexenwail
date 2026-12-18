@@ -2029,7 +2029,6 @@ void R_DrawBrushModelSpecialOnly (entity_t *e)
 	float dot;
 	qmodel_t *clmodel = e->model;
 	vec3_t modelorg_local;
-	qboolean rotated;
 
 	if (!clmodel)
 		return;
@@ -2038,25 +2037,10 @@ void R_DrawBrushModelSpecialOnly (entity_t *e)
 	/* uhexen2-view-dep: guarantee GL_BLEND is disabled on entry (same fix as
 	 * R_DrawBrushModel). Prevent stale blending state from world rendering. */
 	R_SetBlend (false);
-	rotated = (e->angles[0] || e->angles[1] || e->angles[2]) ? true : false;
-
-	VectorSubtract (r_refdef.vieworg, e->origin, modelorg_local);
-	if (rotated)
-	{
-		vec3_t fwd, rt, up, tmp;
-		VectorCopy (modelorg_local, tmp);
-		AngleVectors (e->angles, fwd, rt, up);
-		modelorg_local[0] =  DotProduct (tmp, fwd);
-		modelorg_local[1] = -DotProduct (tmp, rt);
-		modelorg_local[2] =  DotProduct (tmp, up);
-	}
+	R_DlightModelOrigin (e, r_refdef.vieworg, modelorg_local);
 
 	GL_PushMatrix ();
-	e->angles[0] = -e->angles[0];
-	e->angles[2] = -e->angles[2];
-	R_RotateForEntity (e);
-	e->angles[0] = -e->angles[0];
-	e->angles[2] = -e->angles[2];
+	R_RotateForEntity (e, 0);
 
 	psurf = &clmodel->surfaces[clmodel->firstmodelsurface];
 	for (i = 0; i < clmodel->nummodelsurfaces; i++, psurf++)
@@ -3121,8 +3105,6 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	float		dot;
 	mplane_t	*pplane;
 	qmodel_t	*clmodel;
-	qboolean	rotated;
-	qboolean	zfix;
 	brush_render_state_t render_state;
 
 	R_ResetTextureBindings ();
@@ -3140,7 +3122,6 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 
 	if (e->angles[0] || e->angles[1] || e->angles[2])
 	{
-		rotated = true;
 		for (i = 0; i < 3; i++)
 		{
 			mins[i] = e->origin[i] - clmodel->radius;
@@ -3149,7 +3130,6 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	}
 	else
 	{
-		rotated = false;
 		VectorAdd (e->origin, clmodel->mins, mins);
 		VectorAdd (e->origin, clmodel->maxs, maxs);
 	}
@@ -3160,18 +3140,8 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	GL_ImmColor3f (1,1,1);
 	memset (lightmap_polys, 0, sizeof(lightmap_polys));
 
-	VectorSubtract (r_refdef.vieworg, e->origin, modelorg);
-	if (rotated)
-	{
-		vec3_t	temp;
-		vec3_t	forward, right, up;
-
-		VectorCopy (modelorg, temp);
-		AngleVectors (e->angles, forward, right, up);
-		modelorg[0] = DotProduct (temp, forward);
-		modelorg[1] = -DotProduct (temp, right);
-		modelorg[2] = DotProduct (temp, up);
-	}
+	/* Backface culling and light marking use the same model space. */
+	R_DlightModelOrigin (e, r_refdef.vieworg, modelorg);
 
 	psurf = &clmodel->surfaces[clmodel->firstmodelsurface];
 
@@ -3202,33 +3172,8 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	}
 
 	GL_PushMatrix();
-	e->angles[0] = -e->angles[0];	// stupid quake bug
-	e->angles[2] = -e->angles[2];	// stupid quake bug
-	/* hack the origin to prevent bmodel z-fighting
-	 * http://forums.inside3d.com/viewtopic.php?t=1350
-	 *
-	 * map_checks turns this off: the nudge is there to hide a brush that a
-	 * mapper placed exactly coplanar with the world, and hiding it from the
-	 * mapper is the one case where it is the wrong thing to do.  Held in a
-	 * local so the un-hack below cannot disagree with the hack above if the
-	 * cvar moves between them.  uhexen2-a5nn.34 */
-	zfix = gl_zfix.integer && !map_checks.integer;
-	if (zfix)
-	{
-		e->origin[0] -= DIST_EPSILON;
-		e->origin[1] -= DIST_EPSILON;
-		e->origin[2] -= DIST_EPSILON;
-	}
-	R_RotateForEntity (e);
-	/* un-hack the origin */
-	if (zfix)
-	{
-		e->origin[0] += DIST_EPSILON;
-		e->origin[1] += DIST_EPSILON;
-		e->origin[2] += DIST_EPSILON;
-	}
-	e->angles[0] = -e->angles[0];	// stupid quake bug
-	e->angles[2] = -e->angles[2];	// stupid quake bug
+	/* Leave coplanar brushes visible to mappers in map_checks mode. */
+	R_RotateForEntity (e, gl_zfix.integer && !map_checks.integer ? -DIST_EPSILON : 0);
 
 	/* Fast path: VBO-batched submodel rendering.  Group visible non-
 	 * special surfaces by texture, emit one glDrawElements per group

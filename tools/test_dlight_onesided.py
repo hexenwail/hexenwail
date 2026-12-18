@@ -40,10 +40,8 @@ out independently of AngleVectors.  Each case checks lit / dropped, marked /
 not, that the site passed its entity once and the mark loop recorded it
 (dlightent), the radius left (200 - |h|) and the impact point (10, 20, 0).
 Every R_MarkLights call outside gl_rlight.c / r_light.c must be one of the
-three sites, and R_PushDlights marks the world with a NULL entity.  The GL
-draw is pinned to the same transform as the software reference:
-R_RotateForEntity's rotation order and signs, and the pitch / roll negation
-both GL brush paths make before calling it.
+three sites, and R_PushDlights marks the world with a NULL entity. The GL
+matrix and its inverse are exercised together in alias_animation_test.c.
 
 The GPU half cannot be run here, so it is pinned: the derivative normal is
 turned toward the eye before anything reads it, the light is dropped when
@@ -522,25 +520,6 @@ def check_calls():
         if len(re.findall(r"cl_dlights\[lnum\]\.origin", strip_comments(fn))) != 1:
             errors.append("%s: R_AddDynamicLights must read the light's world origin once, into "
                           "R_DlightModelOrigin, and use the model-space one after" % rel)
-    # The run's reference is R_RotateBmodel's matrix.  The GL draw must be the
-    # same transform: R_RotateForEntity's T * Rz(yaw) * Ry(-pitch) * Rx(-roll),
-    # entered with pitch and roll negated by both brush paths, nets to
-    # Rz(yaw) Ry(pitch) Rx(roll), whose axes are AngleVectors' forward, -right, up.
-    rmain = strip_comments(read("engine/hexen2/gl_rmain.c"))
-    rfe = body_of(rmain, r"\nvoid R_RotateForEntity \(entity_t \*e\)\s*\{") or ""
-    if not re.fullmatch(r"\{\s*GL_Translatef \(e->origin\[0\], e->origin\[1\], e->origin\[2\]\);\s*"
-                        r"GL_Rotatef \(e->angles\[1\], 0, 0, 1\);\s*GL_Rotatef \(-e->angles\[0\], 0, 1, 0\);\s*"
-                        r"GL_Rotatef \(-e->angles\[2\], 1, 0, 0\);\s*\}", rfe):
-        errors.append("gl_rmain.c: R_RotateForEntity is no longer T * Rz(yaw) * Ry(-pitch) * Rx(-roll), the "
-                      "transform R_DlightModelOrigin inverts (with the brush paths' pitch/roll negation)")
-    for rel, head, var in (
-            (GL_RSURF, r"void R_DrawBrushModel \(entity_t \*e, qboolean Translucent\)\s*\{", r"e->angles"),
-            ("engine/hexen2/gl_rmain.c", r"void R_CollectBrushInstances \(void\)\s*\{", r"eview->angles")):
-        fn = strip_comments(body_of(read(rel), head) or "")
-        v = re.escape(var)
-        if not re.search(v + r"\[0\] = -.*?" + v + r"\[2\] = -.*?R_RotateForEntity \(\w+\);", fn, re.S):
-            errors.append("%s: the brush path must negate pitch and roll before R_RotateForEntity, or the "
-                          "drawn model and R_DlightModelOrigin's model space disagree" % rel)
 
 
 # ------------------------------------------------------------------ the GPU

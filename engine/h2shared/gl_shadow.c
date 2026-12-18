@@ -1082,14 +1082,16 @@ static unsigned int SH_EntityHash (const vec3_t org, float radius, int key)
 	{
 		entity_t	*e = cl_visedicts[i];
 		unsigned int	w[7];
+		float		pitch;
 
 		if (!SH_EntityCasts (e, org, radius, mins, maxs))
 			continue;
 		w[0] = (unsigned int)(uintptr_t)e->model;
+		pitch = R_EntityDrawPitch (e);
 		for (k = 0; k < 3; k++)
 		{
 			memcpy (&w[1 + k], &e->origin[k], sizeof(float));
-			memcpy (&w[4 + k], &e->angles[k], sizeof(float));
+			memcpy (&w[4 + k], k == PITCH ? &pitch : &e->angles[k], sizeof(float));
 		}
 		for (k = 0; k < 7; k++)
 			h = (h ^ w[k]) * 16777619u;
@@ -1107,19 +1109,13 @@ static unsigned int SH_EntityHash (const vec3_t org, float radius, int key)
 	return h;
 }
 
-/* The transform R_DrawBrushModel and the instanced brush path give an entity:
- * R_RotateForEntity with pitch and roll negated, as both of them do. */
+/* The same unnudged brush transform as the draw, including chase pitch. */
 static void SH_EntityMatrix (const entity_t *e, float *out)
 {
-	static entity_t	tmp;
-
-	tmp = *e;
-	tmp.angles[0] = -e->angles[0];
-	tmp.angles[2] = -e->angles[2];
 	GL_MatrixMode (GL_MAT_MODELVIEW);
 	GL_PushMatrix ();
 	GL_LoadIdentity ();
-	R_RotateForEntity (&tmp);
+	R_RotateForEntity (e, 0);
 	GL_GetModelview (out);
 	GL_PopMatrix ();
 }

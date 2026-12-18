@@ -1,12 +1,20 @@
-/* Run the real pose and lighting code without a GL context. Link with
+/* Run the real pose, transform and lighting code without a GL context. Link with
  * --gc-sections so the rest of the renderer needs no engine or GL stubs. */
 #include <assert.h>
 #include "../hexen2/gl_rmain.c"
+#include "../h2shared/gl_matrix.c"
+#include "../h2shared/mathlib.c"
 
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS];
 vec3_t lightcolor;
 int host_framecount;
+
+void Sys_Error (const char *error, ...)
+{
+	fprintf (stderr, "%s\n", error);
+	abort ();
+}
 
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
@@ -166,11 +174,95 @@ static void check_light (void)
 	close_enough (R_AliasShadeDot (R_AliasShadeRow (&a), 1, 0, 0.5f), dots[0][1]);
 }
 
+static void check_matrix (float pitch, float yaw, float roll, float offset, const vec3_t origin)
+{
+	float m[16];
+	vec3_t angles = {pitch, yaw, roll}, forward, right, up;
+	AngleVectors (angles, forward, right, up);
+	GL_GetModelview (m);
+	for (int i = 0; i < 3; ++i)
+	{
+		close_enough (m[i], forward[i]);
+		close_enough (m[4+i], -right[i]);
+		close_enough (m[8+i], up[i]);
+		close_enough (m[12+i], origin[i] + offset);
+	}
+}
+
+static void check_chase_draws (void)
+{
+	entity_t *e = &cl_entities[3];
+	mspriteframe_t frame = {0};
+	msprite_t sprite = {.type = SPR_ORIENTED, .numframes = 1};
+	const vec3_t origin = {8, -8, 16}, angles = {-50, 42, 17};
+
+	sprite.frames[0].type = SPR_SINGLE;
+	sprite.frames[0].frameptr = &frame;
+	model.cache.data = &sprite;
+	e->model = &model;
+	VectorCopy (origin, e->origin);
+	VectorCopy (angles, e->angles);
+	r_lerp_model_light.integer = 1;
+	/* Two views of the player without an update, then the same entity
+	 * viewed as another player. The viewmodel never takes chase pitch. */
+	VectorCopy (angles, cl.viewent.angles);
+	for (int pass = 0; pass < 3; ++pass)
+	{
+		float pitch = pass < 2 ? -15 : -50;
+		float m[16];
+		vec3_t world, local;
+		spritedesc_t desc;
+		cl.viewentity = pass < 2 ? 3 : 1;
+		model.type = mod_alias;
+		GL_LoadIdentity ();
+		R_RotateForEntity2 (e);
+		check_matrix (-pitch, 42, -17, 0, origin);
+		assert ((R_AliasShadeRow (e) & 15) == (pass < 2 ? 1 : 15));
+		assert ((R_AliasShadeRow (&cl.viewent) & 15) == 15);
+
+		model.type = mod_brush;
+		GL_LoadIdentity ();
+		R_RotateForEntity (e, -DIST_EPSILON);
+		check_matrix (pitch, 42, 17, -DIST_EPSILON, origin);
+		GL_LoadIdentity ();
+		R_RotateForEntity (e, 0);
+		check_matrix (pitch, 42, 17, 0, origin);
+		GL_GetModelview (m);
+		for (int i = 0; i < 3; ++i)
+			world[i] = m[12+i] + 10*m[i] + 20*m[4+i] + 30*m[8+i];
+		R_DlightModelOrigin (e, world, local);
+		close_enough (local[0], 10);
+		close_enough (local[1], 20);
+		close_enough (local[2], 30);
+
+		model.type = mod_sprite;
+		assert (R_SpriteAxes (e, &desc) == &frame);
+		for (int i = 0; i < 3; ++i)
+		{
+			close_enough (desc.vpn[i], m[i]);
+			close_enough (desc.vright[i], -m[4+i]);
+			close_enough (desc.vup[i], m[8+i]);
+			assert (e->angles[i] == angles[i] && e->origin[i] == origin[i]);
+		}
+	}
+	/* A per-entity override must still find the live slot, not a copy. */
+	model.cache.data = NULL;
+	model.type = mod_alias;
+	cl.viewentity = 3;
+	cl.time = 0;
+	pimp_overrides[3].active = true;
+	pimp_overrides[3].ex_flags = EF_SPIN;
+	GL_LoadIdentity ();
+	R_RotateForEntity2 (e);
+	check_matrix (15, 0, -17, 0, origin);
+}
+
 int main (void)
 {
 	check_timing ();
 	check_flash ();
 	check_light ();
-	puts ("PASS alias pose timing, muzzle resets and moving model light");
+	check_chase_draws ();
+	puts ("PASS alias pose timing, muzzle resets, moving model light and chase transforms");
 	return 0;
 }
