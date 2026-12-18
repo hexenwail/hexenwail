@@ -312,6 +312,19 @@ jobs:
             engine/tests/sv_checkbottom_test.c
           ./sv_checkbottom_test
 
+      # va() builds path names, so it has to hold a whole MAX_OSPATH path
+      # (upstream uHexen2: "common.c, va(): make VA_BUFFERLEN the maximum of
+      # 1024 or MAX_OSPATH").
+      - name: Unit test va() holds a full MAX_OSPATH path
+        run: |
+          set -euo pipefail
+          nix develop --command cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -o va_test engine/tests/va_test.c engine/h2shared/common.c \
+            common/strlcpy.c common/qsnprint.c -lm
+          ./va_test
+
       - name: Unit test desktop GL loader diagnostics
         run: |
           set -euo pipefail
