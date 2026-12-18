@@ -97,7 +97,8 @@ DEFAULTS = {"jsp_baglist": 0, "jsp_golembox": 0, "jsp_hammerreturn": 1, "jsp_lev
 
 
 def function_body(src, name):
-    m = re.search(r"^(?:static )?[^\n;]*\b%s \([^)]*\)\n\{" % re.escape(name), src, re.M)
+    # A callback parameter has parentheses of its own.
+    m = re.search(r"^(?:static )?[^\n;]*\b%s \([^\n;]*\)\n\{" % re.escape(name), src, re.M)
     if not m:
         raise ValueError("%s not found" % name)
     depth, i = 1, m.end()
@@ -687,9 +688,24 @@ int main (void)
 				expect |= 1u << s;
 	if (defaults_mix != expect) FAIL ("registered defaults mix %#x, decided %#x", defaults_mix, expect);
 
-	/* reachable from Game, and back */
+	/* No matches: neither the last slider nor the submenu is actionable. */
 	m_state = m_game;
-	game_cursor = GAME_JSHEXEN2;
+	game_cursor = GAME_FOV;
+	M_Game_Key ('z');
+	M_Game_Key (K_RIGHTARROW);
+	M_Game_Key (K_LEFTARROW);
+	M_Game_Key (K_ENTER);
+	if (adjusted) FAIL ("empty search adjusted a hidden Game setting");
+	M_Game_Key (K_ESCAPE);
+	M_Game_Key ('j');
+	if (game_cursor != GAME_JSHEXEN2) FAIL ("search did not select jsHexen2 Progs");
+	M_Game_Key ('z');
+	M_Game_Key (K_ENTER);
+	if (m_state != m_game) FAIL ("empty search opened the hidden submenu");
+	M_Game_Key (K_ESCAPE);
+	if (m_state != m_game || M_Filter_Active ()) FAIL ("Escape did not clear the search");
+
+	/* reachable from Game, and back */
 	M_Game_Key (K_ENTER);
 	if (m_state != m_jshexen2) FAIL ("Enter on GAME_JSHEXEN2 does not open the submenu");
 	if (adjusted) FAIL ("Enter on GAME_JSHEXEN2 also adjusted a slider");
@@ -1252,7 +1268,10 @@ def harness_source(s):
     src += DRAW_STUBS
     src += block(menu, "enum\n{\n\tGAME_FOV = 0,", "};")
     src += "static int game_cursor;\n"
-    src += "static qboolean M_Game_IsSkip (int i) { return i < 0 || i >= GAME_ITEMS; }\n"
+    src += block(menu, "static const char *game_labels[GAME_ITEMS] = {", "};")
+    src += "static qboolean M_Game_IsSkip (int i) { return i < 0 || i >= GAME_ITEMS || !M_Filter_Matches (game_labels[i]); }\n"
+    src += function_body(menu, "M_OptionsSelectVisible")
+    src += function_body(menu, "M_OptionsFilterKey")
     src += "static void M_Game_AdjustSliders (int dir) { (void)dir; adjusted++; }\n"
     src += "static void M_Menu_Jsp_f (void);\n"
     src += re.search(r"#define\tM_ROWNOTE_MAX\t\d+\n", menu).group(0)

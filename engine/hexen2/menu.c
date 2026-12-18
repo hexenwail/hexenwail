@@ -3021,6 +3021,34 @@ static qboolean M_Filter_HandleKey (int k)
 	return false;
 }
 
+static void M_OptionsSelectVisible (int *cursor, int count, qboolean (*skip)(int))
+{
+	int i;
+
+	if (!skip (*cursor))
+		return;
+	for (i = 0; i < count; i++)
+	{
+		if (!skip (i))
+		{
+			*cursor = i;
+			return;
+		}
+	}
+}
+
+/* With no matches, remember the last selection for Escape or Backspace
+ * but don't let a key change a hidden setting or open its submenu. */
+static qboolean M_OptionsFilterKey (int k, int *cursor, int count, qboolean (*skip)(int))
+{
+	if (k == K_ENTER || k == K_LEFTARROW || k == K_RIGHTARROW)
+		return skip (*cursor);
+	if (!M_Filter_HandleKey (k))
+		return false;
+	M_OptionsSelectVisible (cursor, count, skip);
+	return true;
+}
+
 /* Render "Search: foo_" prompt — call at bottom of host menu draw. */
 static void M_Filter_Draw (int x, int y)
 {
@@ -3864,9 +3892,12 @@ static void M_Display_Draw (void)
 	}
 
 	if (!M_Display_IsSkip(display_cursor))
+	{
 		M_DrawCharacter (64, 92 + display_cursor*8, 12+((int)(realtime*4)&1));
-
-	M_DrawRowNote (92 + 8*DISP_ITEMS, M_Display_Note (display_cursor));
+		M_DrawRowNote (92 + 8*DISP_ITEMS, M_Display_Note (display_cursor));
+	}
+	else
+		M_DrawRowNote (92 + 8*DISP_ITEMS, M_Filter_Active () ? "No matches" : NULL);
 	if (M_Filter_Active ())
 	{
 		int y = 92 + 8*(DISP_ITEMS + 1);
@@ -3922,31 +3953,7 @@ static qboolean M_Display_IsSkip (int cursor)
 
 static void M_Display_Key (int k)
 {
-	if (k != K_ESCAPE && k != K_ENTER &&
-	    k != K_UPARROW && k != K_DOWNARROW &&
-	    k != K_LEFTARROW && k != K_RIGHTARROW)
-	{
-		if (M_Filter_HandleKey (k))
-		{
-			int i;
-			if (M_Display_IsSkip (display_cursor))
-			{
-				for (i = 0; i < DISP_ITEMS; i++)
-				{
-					if (!M_Display_IsSkip (i))
-					{
-						display_cursor = i;
-						break;
-					}
-				}
-			}
-			return;
-		}
-	}
-
-	/* A filter with no matches leaves the cursor on a hidden row. */
-	if ((k == K_ENTER || k == K_LEFTARROW || k == K_RIGHTARROW) &&
-	    M_Display_IsSkip (display_cursor))
+	if (M_OptionsFilterKey (k, &display_cursor, DISP_ITEMS, M_Display_IsSkip))
 		return;
 
 	switch (k)
@@ -4438,37 +4445,18 @@ static qboolean M_Rendering_IsSkip (int i)
 	return M_Filter_Active() && !M_Filter_Matches(rend_labels[i]);
 }
 
-
-/* The first rows are GPU-only. Start on a visible control, just as we
- * do when a search hides the selected row. */
-static void M_Rendering_SelectVisible (void)
-{
-	int i;
-	if (!M_Rendering_IsSkip (rendering_cursor))
-		return;
-	for (i = 0; i < REND_ITEMS; i++)
-	{
-		if (!M_Rendering_IsSkip (i))
-		{
-			rendering_cursor = i;
-			break;
-		}
-	}
-}
-
 static void M_Menu_Rendering_f (void)
 {
 	Key_SetDest (key_menu);
 	m_state = m_rendering;
 	m_entersound = true;
 	M_Filter_Clear ();
-	M_Rendering_SelectVisible ();
+	/* The first rows are GPU-only. */
+	M_OptionsSelectVisible (&rendering_cursor, REND_ITEMS, M_Rendering_IsSkip);
 }
 
 static void M_Rendering_AdjustSliders (int dir)
 {
-	if (M_Rendering_IsSkip (rendering_cursor))
-		return;	/* no search results */
 	S_LocalSound ("raven/menu3.wav");
 
 	switch (rendering_cursor)
@@ -4964,9 +4952,12 @@ static void M_Rendering_Draw (void)
 	 * row below a hidden one -- previously only visible while a search filter
 	 * was typed, but permanent once a capability check can hide a row. */
 	if (!M_Rendering_IsSkip(rendering_cursor))
+	{
 		M_DrawCharacter (64, first + 8*rendering_cursor, 12+((int)(realtime*4)&1));
-
-	M_DrawRowNote (first + 8*REND_ITEMS, M_Rendering_Note (rendering_cursor));
+		M_DrawRowNote (first + 8*REND_ITEMS, M_Rendering_Note (rendering_cursor));
+	}
+	else
+		M_DrawRowNote (first + 8*REND_ITEMS, M_Filter_Active () ? "No matches" : NULL);
 
 	/* search prompt below the menu (no row uses Y == REND_ITEMS+1) */
 	M_Filter_Draw (76, first + 8*(REND_ITEMS + 1));
@@ -4974,17 +4965,8 @@ static void M_Rendering_Draw (void)
 
 static void M_Rendering_Key (int k)
 {
-	/* Reserved keys must not feed the search buffer */
-	if (k != K_ESCAPE && k != K_ENTER &&
-	    k != K_UPARROW && k != K_DOWNARROW &&
-	    k != K_LEFTARROW && k != K_RIGHTARROW)
-	{
-		if (M_Filter_HandleKey (k))
-		{
-			M_Rendering_SelectVisible ();
-			return;
-		}
-	}
+	if (M_OptionsFilterKey (k, &rendering_cursor, REND_ITEMS, M_Rendering_IsSkip))
+		return;
 
 	switch (k)
 	{
@@ -5498,35 +5480,19 @@ static void M_Graphics_Draw (void)
 	 * to point into.  Same defect the Rendering submenu carries a note about.
 	 * uhexen2-8uc1. */
 	if (!M_Graphics_IsSkip(graphics_cursor))
+	{
 		M_DrawCharacter (64, first + 8*graphics_cursor, 12+((int)(realtime*4)&1));
-
-	M_DrawRowNote (first + 8*GFX_ITEMS, M_Graphics_Note (graphics_cursor));
+		M_DrawRowNote (first + 8*GFX_ITEMS, M_Graphics_Note (graphics_cursor));
+	}
+	else
+		M_DrawRowNote (first + 8*GFX_ITEMS, M_Filter_Active () ? "No matches" : NULL);
 	M_Filter_Draw (76, first + 8*(GFX_ITEMS + 1));
 }
 
 static void M_Graphics_Key (int k)
 {
-	if (k != K_ESCAPE && k != K_ENTER &&
-	    k != K_UPARROW && k != K_DOWNARROW &&
-	    k != K_LEFTARROW && k != K_RIGHTARROW)
-	{
-		if (M_Filter_HandleKey (k))
-		{
-			int i;
-			if (M_Graphics_IsSkip (graphics_cursor))
-			{
-				for (i = 0; i < GFX_ITEMS; i++)
-				{
-					if (!M_Graphics_IsSkip (i))
-					{
-						graphics_cursor = i;
-						break;
-					}
-				}
-			}
-			return;
-		}
-	}
+	if (M_OptionsFilterKey (k, &graphics_cursor, GFX_ITEMS, M_Graphics_IsSkip))
+		return;
 
 	switch (k)
 	{
@@ -6356,35 +6322,19 @@ static void M_Game_Draw (void)
 			game_cursor = h;
 	}
 	if (!M_Game_IsSkip(game_cursor))
+	{
 		M_DrawCharacter (64, first + game_cursor*8, 12+((int)(realtime*4)&1));
-
-	M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Game_Note (game_cursor));
+		M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Game_Note (game_cursor));
+	}
+	else
+		M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Filter_Active () ? "No matches" : NULL);
 	M_Filter_Draw (76, first + 8*(GAME_ITEMS + 2));
 }
 
 static void M_Game_Key (int k)
 {
-	if (k != K_ESCAPE && k != K_ENTER &&
-	    k != K_UPARROW && k != K_DOWNARROW &&
-	    k != K_LEFTARROW && k != K_RIGHTARROW)
-	{
-		if (M_Filter_HandleKey (k))
-		{
-			int i;
-			if (M_Game_IsSkip (game_cursor))
-			{
-				for (i = 0; i < GAME_ITEMS; i++)
-				{
-					if (!M_Game_IsSkip (i))
-					{
-						game_cursor = i;
-						break;
-					}
-				}
-			}
-			return;
-		}
-	}
+	if (M_OptionsFilterKey (k, &game_cursor, GAME_ITEMS, M_Game_IsSkip))
+		return;
 
 	switch (k)
 	{
