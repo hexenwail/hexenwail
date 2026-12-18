@@ -5909,7 +5909,20 @@ static void M_Game_RotateGamecode (int dir)
 static qboolean M_Game_IsSkip (int i)
 {
 	if (i < 0 || i >= GAME_ITEMS) return true;
-#if !defined(WEBSOFT)
+#if !defined(H2W_INTEGRATED)
+	if (i == GAME_MUZZLE_HW) return true;
+#endif
+#if defined(WEBSOFT)
+	/* Only the GL renderers interpolate alias poses. */
+	if (i == GAME_ANIMSMOOTH || i == GAME_LERPVIEWMDL)
+		return true;
+	/* soft-ok: GAME_FOV GAME_GUN_FOVSCALE GAME_ALWAYRUN GAME_MOUSESPEED
+	 * GAME_INVMOUSE GAME_MLOOK GAME_USEMOUSE GAME_RAWINPUT GAME_MFILTER
+	 * GAME_UIMOUSESND GAME_CROSSHAIR GAME_CHASE GAME_VIEWBOB GAME_VIEWROLL
+	 * GAME_GUNKICK GAME_MUZZLE GAME_UIPREVIEW GAME_CONTRANS
+	 * GAME_LANGUAGE GAME_GAMECODE */
+	/* soft-nav: GAME_JSHEXEN2 */
+#else
 	if (i == GAME_CONTRANS) return true;	/* only the rasterizer uses contrans */
 #endif
 	/* Hidden only when there is genuinely nothing to choose between.  A
@@ -5957,8 +5970,6 @@ static void M_Game_AdjustSliders (int dir)
 	}
 	case GAME_ALWAYRUN:
 		Cvar_SetValue ("cl_alwaysrun", !cl_alwaysrun.integer);
-		Cvar_Set ("cl_forwardspeed", "200");
-		Cvar_Set ("cl_backspeed", "200");
 		break;
 	case GAME_MOUSESPEED:
 		f = sensitivity.value + dir * 0.5;
