@@ -33,9 +33,9 @@
 //   * The type byte of starteffect is `(byte) G_FLOAT(OFS_PARM0)`: 300 is 44.
 //   * CE_FLOOR_EXPLOSION3 has a test origin in SV_SendEffect's first switch
 //     but no payload in its second, no arm in SV_ParseEffect and none in the
-//     save code: starting it is a PR_RunError, and a slot of that type can
-//     never be sent (PR_RunError after the three header bytes) or saved.
-//     Kept, as #61 asks.
+//     save code: a slot of that type can never be sent (PR_RunError after
+//     the three header bytes) or saved.  Kept, as #61 asks.  Starting one is
+//     no longer fatal (FIXED below).
 //   * An owner outside 0..num_edicts sends CE_DEATHBUBBLES nowhere at all.
 //   * CE_SCARABCHAIN sends owner + material as one short; the sum wraps.
 //   * SV_SaveEffects and SV_LoadEffects have no caller in hwsv ("saving and
@@ -64,7 +64,7 @@
 //     sv_send_hw and sv_spawn_hw do.  A NaN expire_time is no difference: the
 //     slot stays taken in both readings (`NaN &&' is true, `NaN <= t' false).
 //     run_diff_harness.sh builds a second, -ffast-math copy of the oracle and
-//     counts it against the Rust: of the default 14,000 cases, 196 of the
+//     counts it against the Rust: of the default 14,000 cases, 198 of the
 //     4,669 whose fixture drew a NaN differ, every one with a NaN sv_ce_scale,
 //     and none of the 4,669 finite cases or the 4,662 with infinities and no
 //     NaN.
@@ -106,6 +106,14 @@
 //     origin with velocity[0] and the skin; the loader reads them when the
 //     line goes on and stops at the origin when it ends there, so a save
 //     without them is the old line byte for byte and every older one loads.
+//   * Starting CE_FLOOR_EXPLOSION3 was a PR_RunError, which takes hwsv down.
+//     It has no HexenWorld payload, and a stock client's CL_ParseEffect has
+//     no case for it and would Host_Error, so there is nothing safe to send.
+//     It is dropped before the slot scan: nothing is written or multicast,
+//     no slot is touched, starteffect returns -1 (which endeffect, turneffect
+//     and updateeffect reject), and the first drop says so under developer.
+//     Every call that did not end the server is unchanged.  The shipped hw
+//     and siege progs never start it.
 //
 // FIXED, IN THE FROZEN C TOO (#1173)
 //
@@ -220,7 +228,11 @@ extern "C" {
     fn fclose(stream: *mut File) -> c_int;
     fn fgetc(stream: *mut File) -> c_int;
     fn ungetc(c: c_int, stream: *mut File) -> c_int;
+    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
+
+/// printsys.h's _PRINT_DEVEL: Con_DPrintf.
+const PRINT_DEVEL: c_uint = 2;
 
 /// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
 const EOF: c_int = -1;
@@ -392,6 +404,7 @@ static mut RANDOMSEED: c_uint = 0;
 /// handed out since.
 static mut MULTI_EFFECT_IDS: [c_float; 10] = [0.0; 10];
 static mut MULTI_EFFECT_ID_COUNT: c_int = 0;
+static mut FLOOR_EXPLOSION3_WARNED: bool = false;
 
 #[inline(always)]
 unsafe fn facts() -> &'static TargetFacts {
@@ -643,6 +656,21 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
 pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
     let f = facts();
     let effect = integer(g_float(OFS_PARM0)) as u8;
+
+    // #1156: no HexenWorld payload, and a stock client would Host_Error on
+    // it; dropped rather than fatal (see FIXED above).
+    if effect as c_int == CE_FLOOR_EXPLOSION3 {
+        if !FLOOR_EXPLOSION3_WARNED {
+            FLOOR_EXPLOSION3_WARNED = true;
+            CON_Printf(
+                PRINT_DEVEL,
+                c"%s: CE_FLOOR_EXPLOSION3 has no HexenWorld encoding, dropped\n".as_ptr(),
+                c"SV_ParseEffect".as_ptr(),
+            );
+        }
+        *(*f.globals).add(OFS_RETURN) = -1.0;
+        return;
+    }
 
     let idx = free_slot();
     if idx >= f.max_effects {
