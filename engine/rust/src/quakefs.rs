@@ -4173,12 +4173,11 @@ const FS_QUAKE_PLAYER: c_int = 4;
 
 /// The gamedir each mode plays in.  None of these is the `quake` directory a
 /// Hexen II mod already uses ("Quake Sounds & Weapons").
-/// FS_QUAKE_PLAYER has no gamedir yet: -quakeplayer only, until the Mods
-/// menu lists it (#1174 follow-up to #1176).
-const FS_QUAKE_GAMES: [(&CStr, c_int); 3] = [
+const FS_QUAKE_GAMES: [(&CStr, c_int); 4] = [
     (c"quake-pure", FS_QUAKE_PROGS),
     (c"quake-cross", FS_QUAKE_CROSS),
     (c"quake-maps", FS_QUAKE_MAPS),
+    (c"quake-player", FS_QUAKE_PLAYER),
 ];
 
 static mut FS_QUAKE_MODE: c_int = FS_QUAKE_NONE;
@@ -4604,7 +4603,7 @@ unsafe fn fs_quake_open(
         // The menu registers quake_path, so the dedicated servers have none.
         FS_QUAKE_PROBE_UNSET if Cvar_FindVar(c"quake_path".as_ptr()).is_null() => CON_Printf(
             PRINT_NORMAL,
-            c"Quake modes need the client; use -quakemaps, -quakeprogs or -quakecross here\n"
+            c"Quake modes need the client; use -quakemaps with -quakeprogs, -quakecross or -quakeplayer here\n"
                 .as_ptr(),
         ),
         FS_QUAKE_PROBE_UNSET => CON_Printf(

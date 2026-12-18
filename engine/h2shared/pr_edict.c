@@ -2608,7 +2608,7 @@ void ED_ParseGlobals (const char *data)
 		{
 			char expected[32];
 			if (progs != pr_qplayer_image)
-				Host_Error ("This save is from the Quake player mode (-quakeplayer)");
+				Host_Error ("This save is from the Quake player mode (Mods > Quake > Reverse crossover, or -quakeplayer)");
 			q_snprintf (expected, sizeof(expected), "%u:%u", pr_crc, pr_cross_crc);
 			if (strcmp (com_token, expected))
 				Host_Error ("Quake player save requires matching Hexen II and Quake gamecode");
