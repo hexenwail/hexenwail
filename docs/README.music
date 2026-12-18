@@ -350,6 +350,13 @@ FluidSynth with a SoundFont on Linux and macOS (set snd_soundfont to a
 .sf2 file to choose your own), and by the built-in TiMidity player
 where neither is available, such as the web build.
 
+The built-in TiMidity player takes two environment variables, read
+when the game starts.  TIMIDITY_SOUNDFONT names an .sf2 file to use
+ahead of every other choice; a compressed .sf3 there is ignored with
+a console message, because TiMidity cannot decode it.  TIMIDITY_CFG
+names a timidity.cfg (a GUS patch set) to use when no SoundFont could be
+loaded; if that file fails to load, no other location is tried.
+
 MIDI files are only looked for in the "midi" folder, and every other
 format only in the "music" folder.
 
