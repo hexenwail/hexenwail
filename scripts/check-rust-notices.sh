@@ -130,6 +130,8 @@ derived_map() {
 	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/sv_user_h2.rs         engine/rust/sv_user_h2/tests/original.c
+	engine/rust/src/sv_input_h2.rs        engine/rust/sv_input_h2/tests/original.c
+	engine/rust/src/sv_multicast_hw.rs    engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_user_hw.rs         engine/rust/sv_user_hw/tests/sv_user_replay.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c

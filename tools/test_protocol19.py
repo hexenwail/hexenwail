@@ -3,7 +3,7 @@
 playdemo files and raw client datagrams for standalone engine checks.
 
 Like test_demo_update_inv_tail.py, compile the relevant production parser
-cases. Link the Rust readers, server writers and think timing against them.
+cases. Link the Rust input loop, readers, server writers and think timing against them.
 No game data needed. A .dem holds server packets, never clc_move.
 """
 import argparse
@@ -79,6 +79,13 @@ double host_frametime = .05;
 unsigned int info_mask, info_mask2;
 cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc, sv_netsort;
 int sv_protocol;
+cvar_t cl_rollspeed, cl_rollangle;
+void SV_DropClient(qboolean crash) {
+    assert(!crash && host_client == &peer);
+    peer.active = false;
+}
+keydest_t Key_GetDest(void) { return key_game; }
+void SV_ClientThink(void) { abort(); }  /* paused: parse without simulating */
 static int commands;
 
 size_t FS_fread(void *p, size_t size, size_t count, fshandle_t *fh) {
@@ -272,9 +279,13 @@ int main(int argc, char **argv) {
         usercmd_t cmd = { .forwardmove = 320, .sidemove = -48, .upmove = 9, .lightlevel = 201 };
         CL_SendMove(&cmd);
     } else if (!strcmp(argv[1], "move")) {
-        peer.active = true;
+        svs.clients = &peer;
+        svs.maxclients = 1;
+        sv.paused = true;
+        peer.active = peer.spawned = true;
         peer.edict = &player;
-        if (!SV_ReadClientMessage()) {
+        SV_RunClients();
+        if (!peer.active) {
             assert(!peer.num_pings && !commands && !player.v.impulse && !peer.cmd.forwardmove);
             return 19;
         }
@@ -316,7 +327,6 @@ def cut(text, start, end):
 
 def build(tmp):
     cl = (H2 / 'cl_parse.c').read_text()
-    sv = (H2 / 'sv_user.c').read_text()
     dem = (H2 / 'cl_demo.c').read_text()
     inp = (H2 / 'cl_input.c').read_text()
     parsers = '\n'.join([
@@ -330,7 +340,6 @@ def build(tmp):
         cut(cl, 'case svc_spawnbaseline:', 'case svc_spawnstatic:'),
         '}}}',
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
-        cut(sv, 'static qboolean SV_ValidMoveStream', 'void SV_RunClients'),
         cut(inp, 'void CL_SendMove (const usercmd_t *cmd)', 'void CL_InitInput'),
     ])
     c = tmp / 'wire.c'
@@ -338,7 +347,7 @@ def build(tmp):
     rust = ENGINE / 'rust'
     features = ('sizebuf', 'msg_io', 'world_trace', 'world_hull', 'world_link',
                 'link_ops', 'mathlib', 'world_move', 'sv_phys', 'sv_main_sound',
-                'sv_main_ents', 'sv_main_datagram', 'sv_main_connect')
+                'sv_main_ents', 'sv_main_datagram', 'sv_main_connect', 'sv_input_h2')
     cfg = [f'--cfg=feature=\"{feature}\"' for feature in features]
     obj = tmp / 'libwire.a'
     subprocess.run(['rustc', '--edition=2021', '--crate-type=staticlib', '-O',
@@ -347,6 +356,7 @@ def build(tmp):
     subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu99', '-DWEBSOFT', '-Wno-unused',
                     '-I', H2, '-I', ENGINE / 'h2shared', '-I', ENGINE.parent / 'common',
                     '-I', rust, '-ffunction-sections', '-fdata-sections', c,
+                    H2 / 'sv_user.c',
                     rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
                     obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe
@@ -403,6 +413,9 @@ def main():
         # Same size as the float move, but a legal sequence after a byte move.
         check('chained19', 'move', move() + b'\x04ping\0\x06\x07\x08',
               b'commands=1 frame=7 sequence=8')
+        check('client_only_prints', 'move',
+              move() + b'\x04centerprint test\0\x04LoGpRiNt test\0\x04ping\0',
+              b'commands=1 frame=2 sequence=3')
         check('truncated19', 'move', move() + b'\x04ping\0\x06\x07', b'Invalid', reject=True)
     print('PASS Raven/jsHexen2 protocol 19 demos, moves, signon, deltas and deadlines; 18/20/21/100 controls')
 

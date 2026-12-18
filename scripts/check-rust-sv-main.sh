@@ -23,8 +23,8 @@
 # once per way the engine compiles sv_main.c.  Slice F: the init and console
 # commands (SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts, Sv_Edicts_f;
 # sv_main_init.rs).  Those are Hexen II's:
-# HexenWorld's server has its own sv_main.c, and its own C message functions
-# of the same names in sv_send.c, which multicast; it has no SV_Max*.
+# HexenWorld's server uses sv_multicast_hw.rs for the message functions
+# of the same names; it has no SV_Max*.
 # Slice G is HexenWorld's server entity updates, its sv_ents.c, hwsv only.
 # G1: the fat PVS and the packed missile and raven updates (SV_FatPVS,
 # SV_AddMissileUpdate, SV_EmitPackedEntities, SV_ClearPackedEntities;
@@ -68,7 +68,7 @@
 #
 # The CMake half proves the shared engine build links each exported symbol
 # exactly once in hexenwail and h2ded; that hwsv defines the message functions
-# once, in its own sv_send.c, and the SV_Max* not at all; and that no Hexen
+# once, in its own archive, and the SV_Max* not at all; and that no Hexen
 # II sv_main.c object still defines any of them.
 #
 # USAGE
@@ -308,7 +308,7 @@ for bin in hexenwail h2ded hwsv; do
 	syms=$(nm "$path")
 	for sym in "${sound_symbols[@]}"; do
 		want=1
-		# hwsv: its own sv_send.c message functions, and no SV_Max*
+		# hwsv: its own multicast message functions, and no SV_Max*
 		[ "$bin" = hwsv ] && case "$sym" in SV_Max*) want=0 ;; esac
 		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
@@ -431,18 +431,16 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	echo "  $bin: each defined once$([ "$bin" = hwsv ] && echo ' (HexenWorld'"'"'s sv_send.c), SV_Max* and the Hexen II entity updates absent' || echo ', the HexenWorld entity updates absent')"
+	echo "  $bin: each defined once$([ "$bin" = hwsv ] && echo ' (HexenWorld multicast), SV_Max* and the Hexen II entity updates absent' || echo ', the HexenWorld entity updates absent')"
 done
-# hwsv's message functions must be its sv_send.c's, not the Rust
-objects=$(find "$engine_build" -path '*hexenworld*' \( -name 'sv_send.c.o' -o -name 'sv_send.c.obj' \) | sort)
-[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_send.c object in the build" >&2; exit 1; }
-while IFS= read -r obj; do
-	syms=$(nm "$obj")
-	grep -qE " T SV_StartParticle4\$" <<<"$syms" || {
-		echo "FAIL: ${obj#"$engine_build"/} does not define SV_StartParticle4; hwsv's message functions moved" >&2
-		exit 1
-	}
-done <<<"$objects"
+# The binary names overlap. Check that hwsv owns its encoders in Rust
+# alongside multicast, never via the Hexen II sound implementation.
+syms=$(nm -g --defined-only "$engine_build/rust/hwsv/libengine_rs.a")
+for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect "${sound_symbols[@]}"; do
+	case "$sym" in SV_Max*) want=0 ;; *) want=1 ;; esac
+	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
+	[ "$n" -eq "$want" ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected $want" >&2; exit 1; }
+done
 # Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
 # none of them now.  The pattern anchors on the object's own source directory
 # (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's
