@@ -45,6 +45,7 @@ software renderer, where a 2 renders as 1.  Checked here:
 """
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -274,9 +275,21 @@ if not prep or re.search(r"if\s*\(\s*(?:R|SH)_GPU\s*\(\s*\)\s*\)\s*return\b",
 if not re.search(r"r_dlight_occlusion\.integer >= 2 && !sh_failed && R_LightCluster_Available \(\)", shadow):
     errors.append("gl_shadow.c no longer gates the maps on R_LightCluster_Available (); the row's ceiling "
                   "(M_DlightOcclusionMax) must follow whatever it gates on now")
-if not re.search(r'#if defined\(GLQUAKE\)\n(?:#include "[^"]+"\n)*#include "gl_lightcluster.h"\n(?:#include "[^"]+"\n)*#endif',
-                 menu_raw):
-    errors.append('menu.c must #include "gl_lightcluster.h" under #if defined(GLQUAKE)')
+# Ask the preprocessor which headers menu.c includes.  Reading from stdin
+# without include paths keeps dependencies direct; -MG lists missing headers.
+for build, defines in (
+    ("desktop GL", ("GLQUAKE", "GL_DLSYM")),
+    ("GLES", ("GLQUAKE", "USE_GLES")),
+    ("WebGL2", ("GLQUAKE", "USE_GLES", "__EMSCRIPTEN__")),
+    ("software", ("WEBSOFT", "WEBQUAKE", "__EMSCRIPTEN__")),
+):
+    deps = subprocess.check_output(
+        ["cc", "-M", "-MG", "-nostdinc", "-x", "c", "-DSDLQUAKE",
+         *(f"-D{name}" for name in defines), "-"],
+        cwd=ROOT, input=menu_raw, text=True)
+    expected = "GLQUAKE" in defines
+    if ("gl_lightcluster.h" in deps.split()) != expected:
+        errors.append(f'menu.c must {"" if expected else "not "}#include "gl_lightcluster.h" on {build}')
 # Capped: the note says why -- the cvar when it is off, the GPU when it is on
 # (no compute, or the grid failed to build) -- each inside M_ROWNOTE_MAX.
 note = re.search(r'static const char \*M_Graphics_Note \(int row\)\s*\{\s*'
