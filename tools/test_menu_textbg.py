@@ -551,7 +551,12 @@ def code():
     menu = (ROOT / MENU).read_text()
     start = menu.index("static cvar_t\tscr_menubg =")
     block = menu[start:menu.index("\n/*\n================\nM_DrawCharacter", start)]
+    # M_QuakeGlyph, inside the block, is menu_quake.h's MQ_GLYPH
+    glyph = re.search(r"^#define\s+MQ_GLYPH\(num\).*$",
+                      (ROOT / "engine/hexen2/menu_quake.h").read_text(), re.M)
+    assert glyph, "menu_quake.h has no MQ_GLYPH"
     return "\n".join([
+        glyph.group(0),
         block,
         function(MENU, "void M_DrawCharacter (int cx, int line, int num)"),
         function(MENU, "void M_Print (int cx, int cy, const char *str)"),

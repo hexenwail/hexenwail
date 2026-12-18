@@ -1,4 +1,4 @@
-import { KNOWN_GAME_ROOTS, canonicalPakName, isGamedirName, normalizeGamedirName, sanitizeGamedirName, sanitizeRelativePath } from './paths.js';
+import { KNOWN_GAME_ROOTS, canonicalPakName, isGamedirName, isQuakeDataDir, normalizeGamedirName, sanitizeGamedirName, sanitizeRelativePath } from './paths.js';
 
 /*
  * The browser equivalent of `hexen2 -game mymod`.
@@ -208,7 +208,8 @@ export function detectModGamedirs(paths) {
       continue;
     }
     const segments = safe.split('/');
-    if (segments.length >= 2 && isGamedirName(segments[0])) {
+    // Quake's id1 is stored like a mod and read by Mods > Quake, not -game.
+    if (segments.length >= 2 && isGamedirName(segments[0]) && !isQuakeDataDir(segments[0])) {
       found.add(segments[0]);
     }
   }
@@ -258,7 +259,8 @@ export function parseLaunchChoice(value) {
   if (value === MISSION_PACK) {
     return MISSION_PACK;
   }
-  return sanitizeGamedirName(value) ?? '';
+  const gamedir = sanitizeGamedirName(value);
+  return gamedir && !isQuakeDataDir(gamedir) ? gamedir : '';
 }
 
 /*
@@ -306,7 +308,7 @@ export function buildEngineArguments(baseArguments, choice) {
     return [...baseArguments, '-portals'];
   }
   const gamedir = choice ? sanitizeGamedirName(choice) : null;
-  return gamedir ? [...baseArguments, '-game', gamedir] : [...baseArguments];
+  return gamedir && !isQuakeDataDir(gamedir) ? [...baseArguments, '-game', gamedir] : [...baseArguments];
 }
 
 /*

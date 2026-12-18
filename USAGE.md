@@ -135,13 +135,21 @@ with the spinning Quake cursor, Single Player (New Game starts `start`,
 where the hallways pick the skill), Load and Save with the mode's 12 save
 slots, Options, Quake's help pages and its quit prompt, all in Quake's
 art, font and menu sounds. The main menu has no Multiplayer, and adds
-**Mods**, the way back to Hexen II and the other modes. Options lists
-Hexenwail's own settings pages, which keep Hexen II's look, and
-`cl_confirmquit 2` picks one of Quake's classic quit messages. The other
-modes keep Hexen II's menus, and every mode keeps Hexen II's console
-font. Quake and Reverse crossover draw Quake's status bar, and the other
-modes draw Hexen II's. The browser build shows the Quake row as
-`(desktop)`: it cannot import a Quake install yet.
+**Mods**, the way back to Hexen II and the other modes. Options has
+Ironwail's sliders for Brightness, Contrast, Mouse Speed, Sound Volume
+and Music Volume and an Invert Mouse checkbox, each changed with the
+arrow keys or dragged with the mouse. It also lists Hexenwail's own
+settings pages, which keep Hexen II's look. `cl_confirmquit 2` picks one
+of Quake's classic quit messages. A click on **Yes** or **No** answers
+the quit prompt, as it does Hexen II's. The console is in Quake's font
+too. The other modes keep Hexen II's menus and console font. Quake and
+Reverse crossover draw Quake's status bar, and the other modes draw
+Hexen II's.
+
+The browser build plays the Quake modes too. Import Quake's `id1`
+folder with **Import mod folder**: the page stores it beside Hexen II's
+data, where **Mods > Quake** finds it. `id1` is not offered as a mod of
+its own.
 
 The command-line switches below stay for scripts and tests. They choose a
 mode for the whole session while the game directory stays `data1`,

@@ -81,7 +81,6 @@ static void M_Menu_LanConfig_f (void);
 static void M_Menu_GameOptions_f (void);
 static void M_Menu_Mods_f (void);
 static void M_Menu_QuakeModes_f (void);
-static qboolean M_QuakeModesAvailable (void);
 static qboolean M_QuakeMenus (void);
 static qboolean M_QuakeStyleState (enum m_state_e state);
 static qboolean M_QuakeBackdrop (void);
@@ -226,6 +225,11 @@ static enum m_state_e	m_confirm_prevstate;	/* where to go on cancel */
  * them.  y < 0 until the prompt has been drawn: a click cannot land on a row
  * nobody has seen. */
 static int		m_confirm_hint_x0, m_confirm_hint_x1, m_confirm_hint_y = -1;
+/* Quake's quit prompt has its answers side by side on one row, yes left of
+ * m_confirm_hint_xmid and no right of it (#1227); Hexen II's prompts stack
+ * them. */
+static qboolean		m_confirm_hint_inline;
+static int		m_confirm_hint_xmid;
 /* menu_mouse_motions as the prompt went up.  See M_Prompt_Aimed. */
 static unsigned int	m_prompt_motions;
 /* Pointer clicks are dropped until realtime passes this.  See M_Keydown. */
@@ -759,7 +763,7 @@ static qboolean	m_quakestyle;
  * slider pieces line up too, 256-259 there and 128-131 here. */
 static int M_QuakeGlyph (int num)
 {
-	return (num & 255) ^ ((num >> 1) & 128);
+	return MQ_GLYPH (num);
 }
 
 static void M_QuakeCharacter (int x, int y, int num)
@@ -1921,6 +1925,12 @@ static int M_Confirm_HitKey (int vx, int vy)
 {
 	if (m_confirm_hint_y < 0 || vx < m_confirm_hint_x0 || vx >= m_confirm_hint_x1)
 		return 0;
+	if (m_confirm_hint_inline)
+	{
+		if (vy < m_confirm_hint_y || vy >= m_confirm_hint_y + 8)
+			return 0;
+		return vx < m_confirm_hint_xmid ? 'y' : 'n';
+	}
 	if (vy >= m_confirm_hint_y && vy < m_confirm_hint_y + 8)
 		return 'y';
 	if (vy >= m_confirm_hint_y + 8 && vy < m_confirm_hint_y + 16)
@@ -1966,6 +1976,7 @@ static void M_Prompt_DrawAnswers (int x0, int x1, int y, const char *yes, const 
 {
 	int	hover;
 
+	m_confirm_hint_inline = false;
 	m_confirm_hint_x0 = x0;
 	m_confirm_hint_x1 = x1;
 	m_confirm_hint_y = y;
@@ -8357,9 +8368,10 @@ static void M_ScanMods (void)
 	M_Mods_SetEntry (&mods_list[mods_count], basedir, "portals", MOD_PORTALS, "Portal of Praevus");
 	mods_list[mods_count].installed = mods_have_portals;
 	mods_count++;
-	/* Not a gamedir of its own: it opens the Quake modes, each of which is. */
+	/* Not a gamedir of its own: it opens the Quake modes, each of which is.
+	 * Always offered: the screen it opens says where Quake was found, or
+	 * how to provide it (#1227: the browser too, from an imported id1). */
 	M_Mods_SetEntry (&mods_list[mods_count], basedir, "", MOD_QUAKE, "Quake");
-	mods_list[mods_count].installed = M_QuakeModesAvailable ();
 	mods_count++;
 
 	/* Scan for custom mods.  Basedir first, because the merge in
@@ -8767,9 +8779,7 @@ static void M_Mods_Draw (void)
 		else
 			M_Print (MODS_LIST_X, y, M_Mods_FitLabel(e->label));
 
-		if (!e->installed && e->kind == MOD_QUAKE)
-			M_Mods_DrawTag (y, "(desktop)", false);
-		else if (!e->installed)
+		if (!e->installed)
 			M_Mods_DrawTag (y, "(none)", false);
 		else if (e->hexenworld)
 			M_Mods_DrawTag (y, "[HW]", false);
@@ -9000,16 +9010,6 @@ static int	quake_pending = -1;		/* mode to enter once the path works */
 static char	quake_edit[QUAKE_PATH_MAX];
 static int	quake_edit_len;
 
-/* The browser build has no way to reach a Quake install yet: it would have to
- * be imported like Hexen II's data is.  Shown, and said why, until it can. */
-static qboolean M_QuakeModesAvailable (void)
-{
-#ifdef __EMSCRIPTEN__
-	return false;
-#else
-	return true;
-#endif
-}
 
 /* The mode a gamedir is, or NULL; the menu's table, not the filesystem's. */
 static const quakemode_t *M_QuakeModeForGame (const char *dir)
@@ -9232,7 +9232,12 @@ static const char *M_QuakeProbeText (int probe)
 	switch (probe)
 	{
 	case FS_QUAKE_PROBE_OK:		return M_QuakeFoundText ();
+#ifdef __EMSCRIPTEN__
+	/* the page's "Import mod folder" stores it as <basedir>/id1 */
+	case FS_QUAKE_PROBE_UNSET:	return "Import Quake's id1 folder";
+#else
 	case FS_QUAKE_PROBE_UNSET:	return "Put id1 in the Hexen II folder";
+#endif
 	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
 	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: not supported";
 	default:			return "That is not Quake's PAK0.PAK";
@@ -9513,6 +9518,11 @@ static qboolean M_QuakeMenus (void)
 
 	return m && m->quakemenus && FS_QuakeMode () == FS_QuakeModeForGame (m->game) &&
 		MQ_Ready ();
+}
+
+qpic_t *M_QuakeConchars (void)
+{
+	return M_QuakeMenus () ? MQ_Conchars () : NULL;
 }
 
 /* The screens the Quake menus draw as Quake's.  The rest -- Options'
@@ -10538,7 +10548,7 @@ Departures from Ironwail, all because this is Hexen II's client:
 /* The cursor and the right-aligned options column: Ironwail's
  * OPTIONS_MIDPOS, and the arrow 20 to its left. */
 #define	QOPT_MIDPOS		204
-#define	QOPT_TOP		44	/* OPTIONS_LISTOFS 36 + the short list's 8 */
+#define	QOPT_TOP		36	/* OPTIONS_LISTOFS; 16 rows leave no yofs */
 
 static void M_QuakePic (int x, int y, const char *name)
 {
@@ -10749,25 +10759,45 @@ static void M_QLoadSave_Draw (const char *title)
 
 /* ---- options ---- */
 
+/* Ironwail's top Options page, row for row where Hexenwail has the setting:
+ * no Live Preview, and Hexenwail's Display and Sound pages where Ironwail
+ * has Display, Graphics and Interface.  The sliders set the same cvars, over
+ * the same ranges, as the Display, Sound and Game pages' own. */
+#define	QOPT_GAMMA	0
+#define	QOPT_CONTRAST	1
+#define	QOPT_MOUSESPEED	7
+#define	QOPT_INVMOUSE	8
+#define	QOPT_SNDVOL	9
+#define	QOPT_MUSICVOL	10
+
+#define	QOPT_SETTING	(-1)	/* a value on this page, not a submenu */
+#define	QOPT_MODS	(-2)
+#define	QOPT_SPACER	(-3)
+
 typedef struct
 {
 	const char	*name;
-	int		opt;		/* the Options action it runs, or -1 */
+	int		opt;		/* the Options action Enter runs, or QOPT_* */
 } qoption_t;
-
-#define	QOPT_MODS	(-2)
 
 static const qoption_t	qoptions[] =
 {
+	{ "Brightness",		QOPT_SETTING },	/* QOPT_GAMMA */
+	{ "Contrast",		QOPT_SETTING },	/* QOPT_CONTRAST */
 	{ "Display",		OPT_DISPLAY },
 	{ "Sound",		OPT_SOUND },
-	{ "Game",		OPT_GAME },
+	{ "",			QOPT_SPACER },
 	{ "Key Setup",		OPT_CUSTOMIZE },
 	{ "Controller",		OPT_GAMEPAD },
+	{ "Mouse Speed",	QOPT_SETTING },	/* QOPT_MOUSESPEED */
+	{ "Invert Mouse",	QOPT_SETTING },	/* QOPT_INVMOUSE */
+	{ "Sound Volume",	QOPT_SETTING },	/* QOPT_SNDVOL */
+	{ "Music Volume",	QOPT_SETTING },	/* QOPT_MUSICVOL */
+	{ "Game",		OPT_GAME },
 	{ "Mods",		QOPT_MODS },
-	{ "",			-1 },
+	{ "",			QOPT_SPACER },
 	{ "Console",		OPT_CONSOLE },
-	{ "Reset Defaults",	OPT_DEFAULTS }
+	{ "Reset All",		OPT_DEFAULTS }
 };
 #define	QOPT_ITEMS	((int)(sizeof(qoptions) / sizeof(qoptions[0])))
 
@@ -10775,7 +10805,40 @@ static int	m_qopt_cursor;
 
 static qboolean M_QOption_Selectable (int i)
 {
-	return i >= 0 && i < QOPT_ITEMS && qoptions[i].name[0];
+	return i >= 0 && i < QOPT_ITEMS && qoptions[i].opt != QOPT_SPACER;
+}
+
+/* Ironwail's M_DrawSlider.  It prints the value to the right of the bar
+ * only when glcanvas.right leaves room, which a 320-wide canvas never does;
+ * Hexenwail's menu canvas is always 320 wide, so the bar stands alone, as
+ * Ironwail's does on a 4:3 screen. */
+#define	M_QSlider(x, y, range)	M_DrawSlider ((x), (y), (range))
+
+static void M_QOptions_DrawValue (int row, int y)
+{
+	const int	x = QOPT_MIDPOS;
+
+	switch (row)
+	{
+	case QOPT_GAMMA:
+		M_QSlider (x, y, (1.0f - v_gamma.value) / 0.7f);
+		break;
+	case QOPT_CONTRAST:
+		M_QSlider (x, y, M_Display_Contrast () - 1.0f);
+		break;
+	case QOPT_MOUSESPEED:
+		M_QSlider (x, y, (sensitivity.value - 1) / 10);
+		break;
+	case QOPT_INVMOUSE:
+		M_DrawCheckbox (x, y, m_pitch.value < 0);
+		break;
+	case QOPT_SNDVOL:
+		M_QSlider (x, y, sfxvolume.value);
+		break;
+	case QOPT_MUSICVOL:
+		M_QSlider (x, y, bgmvolume.value);
+		break;
+	}
 }
 
 static void M_QOptions_Draw (void)
@@ -10786,10 +10849,12 @@ static void M_QOptions_Draw (void)
 
 	for (i = 0, y = QOPT_TOP; i < QOPT_ITEMS; i++, y += 8)
 	{
-		if (!qoptions[i].name[0])
+		if (qoptions[i].opt == QOPT_SPACER)
 			continue;
 		M_Print (QOPT_MIDPOS - 28 - 8 * (int)strlen (qoptions[i].name), y, qoptions[i].name);
-		if (qoptions[i].opt != OPT_CONSOLE && qoptions[i].opt != OPT_DEFAULTS)
+		if (qoptions[i].opt == QOPT_SETTING)
+			M_QOptions_DrawValue (i, y);
+		else if (qoptions[i].opt != OPT_CONSOLE && qoptions[i].opt != OPT_DEFAULTS)
 			M_Print (QOPT_MIDPOS - 4, y, "...");
 	}
 
@@ -10800,9 +10865,45 @@ static void M_QOptions_Draw (void)
 	M_DrawCharacter (QOPT_MIDPOS - 20, QOPT_TOP + 8 * m_qopt_cursor, 12 + ((int)(realtime*4) & 1));
 }
 
+/* M_AdjustSliders for this page's rows: the steps and clamps of the
+ * Display, Sound and Game pages, which set the same cvars. */
+static void M_QOptions_Adjust (int row, int dir)
+{
+	float	f;
+
+	S_LocalSound ("raven/menu3.wav");
+	switch (row)
+	{
+	case QOPT_GAMMA:
+		f = CLAMP (0.3f, v_gamma.value - dir * 0.05f, 1.0f);
+		Cvar_SetValue ("gamma", f);
+		break;
+	case QOPT_CONTRAST:
+		f = CLAMP (1.0f, M_Display_Contrast () + dir * 0.05f, 2.0f);
+		Cvar_SetValue ("contrast", f);
+		break;
+	case QOPT_MOUSESPEED:
+		f = CLAMP (1.0f, sensitivity.value + dir * 0.5f, 11.0f);
+		Cvar_SetValue ("sensitivity", f);
+		break;
+	case QOPT_INVMOUSE:
+		Cvar_SetValue ("m_pitch", -m_pitch.value);
+		break;
+	case QOPT_SNDVOL:
+		f = CLAMP (0.0f, sfxvolume.value + dir * 0.1f, 1.0f);
+		Cvar_SetValue ("volume", f);
+		break;
+	case QOPT_MUSICVOL:
+		f = CLAMP (0.0f, bgmvolume.value + dir * 0.1f, 1.0f);
+		Cvar_SetValue ("bgmvolume", f);
+		break;
+	}
+}
+
 static void M_QOptions_Key (int key)
 {
 	int	dir = 0;
+	int	opt = qoptions[m_qopt_cursor].opt;
 
 	switch (key)
 	{
@@ -10812,10 +10913,22 @@ static void M_QOptions_Key (int key)
 
 	case K_ENTER:
 		m_entersound = true;
-		if (qoptions[m_qopt_cursor].opt == QOPT_MODS)
+		if (opt == QOPT_SETTING)
+			M_QOptions_Adjust (m_qopt_cursor, 1);
+		else if (opt == QOPT_MODS)
 			M_Menu_Mods_f ();
-		else if (qoptions[m_qopt_cursor].opt >= 0)
-			M_Options_Enter (qoptions[m_qopt_cursor].opt);
+		else if (opt >= 0)
+			M_Options_Enter (opt);
+		break;
+
+	case K_LEFTARROW:
+		if (opt == QOPT_SETTING)
+			M_QOptions_Adjust (m_qopt_cursor, -1);
+		break;
+
+	case K_RIGHTARROW:
+		if (opt == QOPT_SETTING)
+			M_QOptions_Adjust (m_qopt_cursor, 1);
 		break;
 
 	case K_UPARROW:
@@ -10878,6 +10991,7 @@ static void M_QHelp_Key (int key)
 /* ---- quit ---- */
 
 static int	m_qquit_msg;
+#define	QQUIT_PLAIN	8	/* "Leave QUAKE?", the one cl_confirmquit 1 asks */
 
 static const char *const quake_quit_messages[] =
 {
@@ -10933,13 +11047,40 @@ static const char *const quake_quit_messages[] =
 static void M_QuakeChooseQuitMessage (void)
 {
 	m_qquit_msg = (cl_confirmquit.value >= 2.f) ?
-			(int)(realtime * (5.0 * 1.61803399)) & 7 : 8;
+			(int)(realtime * (5.0 * 1.61803399)) & 7 : QQUIT_PLAIN;
+}
+
+/* The question's "Yes   No", Quake's line (index QQUIT_PLAIN's last), drawn
+ * as two click targets the way M_Prompt_DrawAnswers draws Hexen II's.  The
+ * hovered answer swaps to the other half of the font, as Hexen II's turns
+ * from white to the question's face. */
+static void M_QQuit_DrawAnswers (int y)
+{
+	const int	x = 160 - 8 * 5;	/* the 9-character line, centred */
+	int		hover;
+
+	m_confirm_hint_inline = true;
+	m_confirm_hint_x0 = x - 8;
+	m_confirm_hint_xmid = x + 36;	/* mid-gap */
+	m_confirm_hint_x1 = x + 9 * 8 + 8;
+	m_confirm_hint_y = y;
+	hover = (ui_mouse.integer && M_Prompt_Aimed ()) ?
+			M_Confirm_HitKey (M_PointerCanvasX (), M_PointerCanvasY ()) : 0;
+	if (hover == 'y')
+		M_PrintWhite (x, y, "\xD9\x65s");
+	else
+		M_Print (x, y, "\xD9\x65s");
+	if (hover == 'n')
+		M_PrintWhite (x + 6 * 8, y, "\xCE\x6F");
+	else
+		M_Print (x + 6 * 8, y, "\xCE\x6F");
 }
 
 static void M_QQuit_Draw (void)
 {
 	const char *const	*msg = quake_quit_messages + m_qquit_msg * 4;
 	int			i, boxlen = 0;
+	qboolean		inline_answers;
 
 	if (wasInMenus)
 	{
@@ -10953,13 +11094,21 @@ static void M_QQuit_Draw (void)
 	}
 
 	/* M_DrawQuitMessage.  M_DrawTextBox's width and lines are the inside;
-	 * its x and y include the border. */
+	 * its x and y include the border.  The plain question already ends in
+	 * its answers; Quake's insults get a row of them under the text, so a
+	 * click has something to land on, and their box a row more. */
 	for (i = 0; i < 4; i++)
 		boxlen = q_max (boxlen, (int)strlen (msg[i]));
 	boxlen = (boxlen + 1) & ~1;
-	M_DrawTextBox (160 - 4 * (boxlen + 2), 76, boxlen, 5);
+	inline_answers = (m_qquit_msg == QQUIT_PLAIN);
+	M_DrawTextBox (160 - 4 * (boxlen + 2), 76, boxlen, inline_answers ? 5 : 6);
 	for (i = 0; i < 4; i++)
+	{
+		if (inline_answers && i == 3)
+			break;
 		M_Print (160 - 8 * (((int)strlen (msg[i]) + 1) >> 1), 88 + i * 8, msg[i]);
+	}
+	M_QQuit_DrawAnswers (inline_answers ? 88 + 3 * 8 : 88 + 4 * 8);
 }
 
 //=============================================================================
@@ -13357,6 +13506,17 @@ static const menuslider_t	gpad_sliders[] =
 	{ GPAD_RUMBLE,		"joy_rumble",		0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
 };
 
+/* The Quake Options page's sliders (#1227), at Ironwail's OPTIONS_MIDPOS:
+ * the same cvars and ranges as the Display, Sound and Game rows above. */
+static const menuslider_t	qopt_sliders[] =
+{
+	{ QOPT_GAMMA,		"gamma",	1.0f, 0.3f,	0.3f, 1.0f,	0.05f, NULL },
+	{ QOPT_CONTRAST,	"contrast",	1.0f, 2.0f,	1.0f, 2.0f,	0.05f, NULL },
+	{ QOPT_MOUSESPEED,	"sensitivity",	1.0f, 11.0f,	1.0f, 11.0f,	0.5f, NULL },
+	{ QOPT_SNDVOL,		"volume",	0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
+	{ QOPT_MUSICVOL,	"bgmvolume",	0.0f, 1.0f,	0.0f, 1.0f,	0.1f, NULL },
+};
+
 static const menusliderset_t	disp_sliderset = MENU_SLIDERSET (disp_sliders, display_cursor, M_Display_IsSkip);
 static const menusliderset_t	snd_sliderset =
 	{ snd_sliders, (int)(sizeof(snd_sliders) / sizeof(snd_sliders[0])), &sound_cursor, SND_SLIDER_X, NULL };
@@ -13364,6 +13524,8 @@ static const menusliderset_t	rend_sliderset = MENU_SLIDERSET (rend_sliders, rend
 static const menusliderset_t	gfx_sliderset = MENU_SLIDERSET (gfx_sliders, graphics_cursor, M_Graphics_IsSkip);
 static const menusliderset_t	game_sliderset = MENU_SLIDERSET (game_sliders, game_cursor, M_Game_IsSkip);
 static const menusliderset_t	gpad_sliderset = MENU_SLIDERSET (gpad_sliders, gamepad_cursor, NULL);
+static const menusliderset_t	qopt_sliderset =
+	{ qopt_sliders, (int)(sizeof(qopt_sliders) / sizeof(qopt_sliders[0])), &m_qopt_cursor, QOPT_MIDPOS, NULL };
 
 /* Drawing, hover and slider presses must agree on row zero.  Software
  * draws at native resolution, so lift long pages just enough to fit the
@@ -13382,6 +13544,7 @@ static int M_OptionsFirstRow (enum m_state_e state)
 	case m_game:		return MenuCanvas_OptionsFirst (vid.height, GAME_ITEMS + 3);
 #endif
 	case m_gamepad:		return 90;
+	case m_options:		return M_QuakeMenus () ? QOPT_TOP : 92;
 	default:		return 92;
 	}
 }
@@ -13396,6 +13559,7 @@ static const menusliderset_t *M_SliderSetForState (enum m_state_e state)
 	case m_graphics:	return &gfx_sliderset;
 	case m_game:		return &game_sliderset;
 	case m_gamepad:		return &gpad_sliderset;
+	case m_options:		return M_QuakeMenus () ? &qopt_sliderset : NULL;
 	default:		return NULL;
 	}
 }

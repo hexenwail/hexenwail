@@ -39,4 +39,13 @@ qpic_t *MQ_BigText (const char *text);
  * vid_restart, a game change) or the Quake PAK changed. */
 void MQ_ArtPurged (void);
 
+/* menu.c's: Quake's conchars while pure Quake has Quake's menus, for the
+ * console to draw in (#1227); NULL in every other game. */
+qpic_t *M_QuakeConchars (void);
+
+/* Hexen II's 512-glyph console character as Quake's 256: Hexen II's
+ * coloured half (256..511) is Quake's (128..255), and a high-bit character
+ * swaps to the other half, as Quake's M_Print does. */
+#define	MQ_GLYPH(num)	(((num) & 255) ^ (((num) >> 1) & 128))
+
 #endif	/* HX2_MENU_QUAKE_H */

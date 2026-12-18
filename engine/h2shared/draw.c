@@ -603,24 +603,33 @@ void Draw_PicCharacter (int x, int y, qpic_t *charset, unsigned int num)
 {
 	const byte	*source;
 	byte		*dest;
-	int		row, col;
+	int		row, col, top;
 
 	num &= 255;
 	if (num == 32 || !draw_char_threshold)
 		return;
 	x += draw_canvas_x;
 	y += draw_canvas_y;
-	if (y < 0 || y > vid.height - 8 || x < 0 || x > vid.width - 8)
+	if (y <= -8 || y > vid.height - 8 || x < 0 || x > vid.width - 8)
 		return;
 
 	source = charset->data + (num >> 4) * 8 * charset->width + (num & 15) * 8;
-	dest = vid.conbuffer + y*vid.conrowbytes + x*r_pixbytes;
-	for (row = 0; row < 8; row++)
+	/* clipped to the top of the screen, as Draw_Character is, so the
+	 * console's top row scrolls off smoothly in its Quake font too */
+	top = y;
+	row = 0;
+	if (y < 0)
+	{
+		row = -y;
+		source += row * charset->width;
+	}
+	dest = vid.conbuffer + (top + row)*vid.conrowbytes + x*r_pixbytes;
+	for ( ; row < 8; row++)
 	{
 		for (col = 0; col < 8; col++)
 		{
 			if (source[col] != 255)
-				Draw_GlyphPixel (dest + col*r_pixbytes, x + col, y + row, source[col]);
+				Draw_GlyphPixel (dest + col*r_pixbytes, x + col, top + row, source[col]);
 		}
 		source += charset->width;
 		dest += vid.conrowbytes;

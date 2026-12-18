@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "menu_quake.h"	/* M_QuakeConchars, MQ_GLYPH */
 #include "debuglog.h"
 #include "sdl_inc.h"
 
@@ -663,6 +664,24 @@ DRAWING
 */
 
 
+/* Pure Quake's console is in Quake's conchars (#1227).  Looked up once per
+ * console draw, so a game change between frames is picked up. */
+static qpic_t	*con_quakechars;
+
+static void Con_Char (int x, int y, int num)
+{
+	if (con_quakechars)
+		Draw_PicCharacter (x, y, con_quakechars, MQ_GLYPH (num & 511));
+	else
+		Draw_Character (x, y, num);
+}
+
+static void Con_String (int x, int y, const char *str)
+{
+	for ( ; *str; str++, x += 8)
+		Con_Char (x, y, *str);
+}
+
 /*
 ================
 Con_DrawInput
@@ -697,7 +716,7 @@ static void Con_DrawInput (void)
 // draw it
 	y = con_vislines - 22;
 	for (i = 0; i < con_linewidth; i++)
-		Draw_Character ((i + 1)<<3, y, text[i]);
+		Con_Char ((i + 1)<<3, y, text[i]);
 }
 
 
@@ -715,6 +734,7 @@ void Con_DrawNotify (void)
 	float	time;
 
 	v = 0;
+	con_quakechars = M_QuakeConchars ();
 	for (i = con->current-NUM_CON_TIMES+1; i <= con->current; i++)
 	{
 		float	alpha;
@@ -751,12 +771,12 @@ void Con_DrawNotify (void)
 			while (len > 0 && (text[len-1] & 0xFF) == ' ')
 				--len;
 			for (x = 0; x < len; x++)
-				Draw_Character ((vid.width - len*8)/2 + x*8, v, text[x]);
+				Con_Char ((vid.width - len*8)/2 + x*8, v, text[x]);
 		}
 		else
 		{
 			for (x = 0; x < con_linewidth; x++)
-				Draw_Character ((x+1)<<3, v, text[x]);
+				Con_Char ((x+1)<<3, v, text[x]);
 		}
 
 		v += 8;
@@ -773,12 +793,12 @@ void Con_DrawNotify (void)
 
 		if (chat_team)
 		{
-			Draw_String (8, v, "say_team:");
+			Con_String (8, v, "say_team:");
 			x = 11;
 		}
 		else
 		{
-			Draw_String (8, v, "say:");
+			Con_String (8, v, "say:");
 			x = 6;
 		}
 
@@ -789,12 +809,12 @@ void Con_DrawNotify (void)
 
 		while (*s)
 		{
-			Draw_Character (x<<3, v, *s);
+			Con_Char (x<<3, v, *s);
 			s++;
 			x++;
 		}
 
-		Draw_Character (x<<3, v, 10 + ((int)(realtime*con_cursorspeed)&1));
+		Con_Char (x<<3, v, 10 + ((int)(realtime*con_cursorspeed)&1));
 		v += 8;
 	}
 
@@ -1329,6 +1349,7 @@ void Con_DrawConsole (int lines)
 
 // draw the text
 	con_vislines = lines;
+	con_quakechars = M_QuakeConchars ();
 	Con_UpdateMouseState();
 
 // changed to line things up better
@@ -1341,7 +1362,7 @@ void Con_DrawConsole (int lines)
 	{
 	// draw arrows to show the buffer is backscrolled
 		for (x = 0; x < con_linewidth; x += 4)
-			Draw_Character ( (x+1)<<3, y, '^');
+			Con_Char ( (x+1)<<3, y, '^');
 
 		y -= 8;
 		rows--;
@@ -1358,7 +1379,7 @@ void Con_DrawConsole (int lines)
 		text = con->text + (row % con_totallines)*con_linewidth;
 
 		for (x = 0; x < con_linewidth; x++)
-			Draw_Character ( (x+1)<<3, y, text[x]);
+			Con_Char ( (x+1)<<3, y, text[x]);
 	}
 
 	Con_DrawURLs(lines);
