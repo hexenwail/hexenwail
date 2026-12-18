@@ -116,6 +116,17 @@ int		entity_file_size;
 static qboolean	spr_reload_only = false;
 
 
+static qboolean Mod_StreamAliasSkins (void)
+{
+	return r_texture_streaming.integer && r_external_textures.integer;
+}
+
+static void Mod_FreePendingSkins (qmodel_t *mod)
+{
+	free (mod->pending_skins);
+	mod->pending_skins = NULL;
+}
+
 static void Mod_InvalidateAliasModels (void)
 {
 	int		i;
@@ -127,6 +138,7 @@ static void Mod_InvalidateAliasModels (void)
 	{
 		if (mod->type != mod_alias || !mod->name[0])
 			continue;
+		Mod_FreePendingSkins (mod);
 		if (!mod->cache_is_hunk && Cache_Check (&mod->cache))
 			Cache_Free (&mod->cache);
 		mod->cache_is_hunk = false;
@@ -208,7 +220,17 @@ void *Mod_Extradata (qmodel_t *mod)
 			return r;
 	}
 
-	Mod_LoadModel (mod, true);
+	/* A streamed MDL can lose its geometry even during upload. Keep
+	 * the current map's pimpmodel overrides when it comes back. */
+	if (mod->pending_skins || (mod->type == mod_alias && mod->needload == NL_PRESENT &&
+				   Mod_StreamAliasSkins ()))
+	{
+		int flags = mod->flags;
+		Mod_LoadModel (mod, true);
+		mod->flags = flags;
+	}
+	else
+		Mod_LoadModel (mod, true);
 
 	if (!mod->cache.data)
 		Sys_Error ("%s: caching failed", __thisfunc__);
@@ -327,8 +349,10 @@ void Mod_ClearAll (void)
 	{	// Cached aliases must not carry a per-map skin into the next world.
 		if (mod->type == mod_alias && !mod->cache_is_hunk)
 		{
-			if ((flush_textures && gl_purge_maptex.integer) || (mod_mapdirs & IMG_MAP_MODELS))
+			if (mod->pending_skins || (flush_textures && gl_purge_maptex.integer) ||
+			    (mod_mapdirs & IMG_MAP_MODELS))
 			{
+				Mod_FreePendingSkins (mod);
 				if (Cache_Check(&(mod->cache)))
 					Cache_Free(&(mod->cache));
 				mod->needload = NL_NEEDS_LOADED;
@@ -1044,12 +1068,6 @@ first load did, replacements and material maps included (#430).
 */
 static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 {
-	/* A reload finds the names of the dead context here; every branch
-	 * below that uploads nothing must leave 0, as the first load did. */
-	tx->gl_fb_texturenum = 0;
-	tx->gl_norm_texturenum = 0;
-	tx->gl_gloss_texturenum = 0;
-
 	if (!strncmp(tx->name,"sky",3))
 	{
 		R_InitSky (tx);
@@ -1160,33 +1178,43 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 		 * mid-game stops the effect immediately, while the
 		 * memory comes back at the next map load.
 		 * uhexen2-mfql. */
-		if (tx->name[0] != '*' &&
-		    strncmp(tx->name, "sky", 3) != 0 &&
-		    r_materialmaps.integer)
-		{
-			imgreplace_t	mat;
-			char		matname[MAX_QPATH];
-
-			if (IMG_LoadReplacementNormal (tx->name, modelname, &mat))
-			{
-				q_snprintf (matname, sizeof(matname), "%s_norm", tx->name);
-				/* TEX_ALPHA because the _bump path parks
-				 * the height field in alpha and a future
-				 * offset-mapping pass wants it kept. */
-				tx->gl_norm_texturenum = GL_LoadReplacement (matname, &mat,
-								TEX_MIPMAP | TEX_ALPHA);
-				IMG_FreeReplacement (&mat);
-			}
-
-			if (IMG_LoadReplacementGloss (tx->name, modelname, &mat))
-			{
-				q_snprintf (matname, sizeof(matname), "%s_gloss", tx->name);
-				tx->gl_gloss_texturenum = GL_LoadReplacement (matname, &mat,
-								TEX_MIPMAP);
-				IMG_FreeReplacement (&mat);
-			}
-		}
+		if (tx->name[0] != '*')
+			Mod_LoadMaterialMaps (tx->name, modelname, &tx->gl_norm_texturenum,
+					      &tx->gl_gloss_texturenum, &tx->gl_orm);
 	}
+}
+
+/* The BSP already retains all four indexed mip levels. Delay the entire
+ * choice of embedded vs external, including its matching sidecars, so a
+ * hidden surface costs neither a file search nor a temporary GPU texture.
+ * Sky setup also derives map state (including the fast-sky colour). */
+static void Mod_PrepareBrushTexture (texture_t *tx, const char *modelname)
+{
+	tx->gl_texturenum = 0;
+	/* A reload finds the names of the dead context here; every branch
+	 * below that uploads nothing must leave 0, as the first load did. */
+	tx->gl_fb_texturenum = 0;
+	tx->gl_norm_texturenum = 0;
+	tx->gl_gloss_texturenum = 0;
+	tx->gl_orm = false;
+
+	if (r_texture_streaming.integer && r_external_textures.integer &&
+	    strncmp (tx->name, "sky", 3))
+	{
+		/* mod_known owns the name for the lifetime of this texture, also
+		 * for inline *N models which share the parent's texture array. */
+		tx->pending_bsp = modelname;
+		return;
+	}
+	tx->pending_bsp = NULL;
+	Mod_UploadBrushTexture (tx, modelname);
+}
+
+void Mod_UploadPendingTexture (texture_t *tx)
+{
+	const char *name = tx->pending_bsp;
+	tx->pending_bsp = NULL;
+	Mod_UploadBrushTexture (tx, name);
 }
 
 /*
@@ -1386,7 +1414,7 @@ bsp_tex_internal:
 			continue;
 #endif
 
-		Mod_UploadBrushTexture (tx, loadmodel->name);
+		Mod_PrepareBrushTexture (tx, loadmodel->name);
 	}
 
 	/* The jsHexen2 shine / overlay class (#809), by name, for the WAL and
@@ -1513,7 +1541,7 @@ static void Mod_ReloadBrushTextures (qmodel_t *mod)
 	for (j = 0; j < mod->numtextures; j++)
 	{
 		if (mod->textures[j])
-			Mod_UploadBrushTexture (mod->textures[j], mod->name);
+			Mod_PrepareBrushTexture (mod->textures[j], mod->name);
 	}
 }
 
@@ -1539,23 +1567,36 @@ void Mod_ReloadTextures (void)
 		    mod_known[j].name[0] && mod_known[j].name[0] != '*')
 			Mod_ReloadBrushTextures (&mod_known[j]);
 	}
+	gl_materialmaps_present = Mod_MaterialMapsPresent ();
 
 	// Reload alias models and sprites
 	for (j = 0; j < mod_numknown; j++)
 	{
-		/* MD5mesh/MD3 models own no engine-loaded skins and live on the
-		 * hunk, so there is nothing to re-upload and the cache calls below
-		 * would corrupt the LRU chain.  uhexen2-zjux.  Alias only: sprites
-		 * are hunk too, and still need their frames re-uploaded.  GH #128. */
+		/* MD3/MD5 headers live on the hunk, outside the cache LRU.
+		 * Reload just the skin; reparsing would leak the old mesh. */
 		if (mod_known[j].type == mod_alias && mod_known[j].cache_is_hunk)
+		{
+			if (mod_known[j].needload == NL_PRESENT)
+				Mod_LoadMeshSkin (mod_known[j].cache.data, mod_known[j].name, NULL);
 			continue;
+		}
 
 		if ((mod_known[j].type == mod_alias) && (mod_known[j].needload != NL_UNREFERENCED))
 		{
+			int flags = mod_known[j].flags;
+			qboolean present = mod_known[j].needload == NL_PRESENT;
+
+			/* Unseen MDLs have no GL names to replace. Their indexed
+			 * records survive a restart, just like a mesh's shader name. */
+			if (mod_known[j].pending_skins && Mod_StreamAliasSkins ())
+				continue;
+			Mod_FreePendingSkins (&mod_known[j]);
 			if (Cache_Check(&(mod_known[j].cache)))
 				Cache_Free(&(mod_known[j].cache));
 			mod_known[j].needload = NL_NEEDS_LOADED;
 			Mod_LoadModel(mod_known + j, false);
+			if (present && mod_known[j].pending_skins)
+				mod_known[j].flags = flags;
 		}
 		else if ((mod_known[j].type == mod_sprite) && (mod_known[j].needload != NL_UNREFERENCED))
 		{
@@ -1591,20 +1632,16 @@ void Mod_ReloadTextures (void)
 =================
 Mod_MaterialMapsPresent
 
-Whether any loaded brush model carries a _norm/_bump or _gloss sidecar.
+Whether any loaded brush model carries a _norm/_bump, _orm or _gloss sidecar.
 
-The world fragment shader has one material path for every surface, so the
-decision to run it at all is per-frame rather than per-texture.  Asking the
-question here, once at R_NewMap, means a map whose pack ships no material maps
-never enters that branch -- no derivatives, no tangent frame, no two extra
-texture fetches -- while a map that ships some pays for them on every surface,
-including the ones without maps, which then sample the flat sentinels and come
-out unchanged.
+Rescan on a new map or texture reload: a pack or r_materialmaps may have
+changed since the last upload. Worlds without sidecars can skip the material
+path altogether.
 
 Scanning rather than tracking a load-time counter because brush models come
 and go independently (a .bsp entity model is its own qmodel_t with its own
 texture list) and a counter would have to be decremented on unload, which
-nothing currently does.  A scan is exact and runs once per map.
+nothing currently does.
 =================
 */
 qboolean Mod_MaterialMapsPresent (void)
@@ -3826,9 +3863,10 @@ static qboolean Mod_SkinIsHole (const byte *skin, int skinw, int skinh,
 
 
 static qboolean Mod_RestoreIndexAlpha (imgreplace_t *rep, const byte *skin,
-				       int skinw, int skinh, int mdl_flags)
+				       int skinw, int skinh, const qmodel_t *mod)
 {
 	int	x, y, wateralpha, mode;
+	int	mdl_flags = mod->flags;
 
 	/* Mirrors the tex_mode chain in Mod_LoadAllSkins, so a model carrying
 	 * two bits resolves to the same mode on both paths.  EF_HOLEY needs
@@ -3889,321 +3927,226 @@ static qboolean Mod_RestoreIndexAlpha (imgreplace_t *rep, const byte *skin,
 	 * frame: the affected models are transient weapon effects.  Name them
 	 * as they load so a developer-mode run produces the list directly. */
 	Con_DPrintf ("Mod_RestoreIndexAlpha: %s (%s, %dx%d <- skin %dx%d)\n",
-		     loadmodel->name,
+		     mod->name,
 		     (mode == EF_TRANSPARENT) ? "EF_TRANSPARENT" : "EF_SPECIAL_TRANS",
 		     rep->width, rep->height, skinw, skinh);
 
 	return true;
 }
 
-/*
-===============
-Mod_LoadAllSkins
-===============
-*/
-static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype, int mdl_flags)
+/* Translation can be requested before anything draws the player. Keep the
+ * indexed pixels available at precache, even when the upload is deferred. */
+static byte *Mod_PlayerSkin (const char *name, int size)
 {
-	int	i, j, k;
-	char	name[MAX_QPATH];
-	int	s;
-	int	palette_flags = Mod_UsesQuakePalette () ? TEX_QUAKE_PALETTE : 0;
-	const unsigned int *pal = palette_flags ? gl_quakepalette : d_8to24table;
-	int	tex_mode;
-	int	groupskins;
-	daliasskingroup_t	*pinskingroup;
-	daliasskininterval_t	*pinskinintervals;
-
-	/* Recomputed below from whatever skin actually wins; a reload must not
-	 * inherit the previous verdict.  uhexen2-5zv5 */
-	loadmodel->skin_soft_alpha = false;
-	loadmodel->skin_replaced   = false;
-
-	if (numskins < 1 || numskins > MAX_SKINS)
-		Sys_Error ("%s: Invalid # of skins: %d", __thisfunc__, numskins);
-
-	s = pheader->skinwidth * pheader->skinheight;
-
-	tex_mode = TEX_DEFAULT | TEX_MIPMAP | palette_flags;
-	if (mdl_flags & EF_TRANSPARENT)
-		tex_mode |= TEX_TRANSPARENT;
-	else if (mdl_flags & EF_HOLEY)
-		tex_mode |= (TEX_ALPHA | TEX_HOLEY);
-	else if (mdl_flags & EF_SPECIAL_TRANS)
-		tex_mode |= TEX_SPECIAL_TRANS;
-
-	for (i = 0; i < numskins; i++)
-	{
-	    k = LittleLong (pskintype->type);		/* aliasskintype_t */
-	    if (k == ALIAS_SKIN_SINGLE) {
-		Mod_FloodFillSkin ((byte *)(pskintype + 1), pheader->skinwidth, pheader->skinheight, pal);
-
-		// save 8 bit texels for the player model to remap
-		if (!strcmp(loadmodel->name,"models/paladin.mdl"))
-		{
-			if (s > (int) sizeof(player_8bit_texels[0]))
-				goto skin_too_large;
-			memcpy (player_8bit_texels[0], (byte *)(pskintype + 1), s);
-		}
-		else if (!strcmp(loadmodel->name,"models/crusader.mdl"))
-		{
-			if (s > (int) sizeof(player_8bit_texels[1]))
-				goto skin_too_large;
-			memcpy (player_8bit_texels[1], (byte *)(pskintype + 1), s);
-		}
-		else if (!strcmp(loadmodel->name,"models/necro.mdl"))
-		{
-			if (s > (int) sizeof(player_8bit_texels[2]))
-				goto skin_too_large;
-			memcpy (player_8bit_texels[2], (byte *)(pskintype + 1), s);
-		}
-		else if (!strcmp(loadmodel->name,"models/assassin.mdl"))
-		{
-			if (s > (int) sizeof(player_8bit_texels[3]))
-				goto skin_too_large;
-			memcpy (player_8bit_texels[3], (byte *)(pskintype + 1), s);
-		}
-		else if (!strcmp(loadmodel->name,"models/succubus.mdl"))
-		{
-			if (s > (int) sizeof(player_8bit_texels[4]))
-				goto skin_too_large;
-			memcpy (player_8bit_texels[4], (byte *)(pskintype + 1), s);
-		}
+	static const char *const models[] = {
+		"models/paladin.mdl", "models/crusader.mdl", "models/necro.mdl",
+		"models/assassin.mdl", "models/succubus.mdl",
 #if defined(H2W)
-		else if (!strcmp(loadmodel->name,"models/hank.mdl"))
-		{
-			if (s > (int) sizeof(player_8bit_texels[5]))
-				goto skin_too_large;
-			memcpy (player_8bit_texels[5], (byte *)(pskintype + 1), s);
-		}
+		"models/hank.mdl",
 #endif
+	};
+	size_t i;
 
-		// Build skin name without .mdl extension
-		char skinname[MAX_QPATH];
-		char *dot;
-		q_strlcpy (skinname, loadmodel->name, sizeof(skinname));
-		dot = strrchr(skinname, '.');
-		if (dot)
-			*dot = '\0';  // strip .mdl extension
-		q_snprintf (name, sizeof(name), "%s_%i", skinname, i);
+	for (i = 0; i < sizeof(models) / sizeof(models[0]); i++)
+	{
+		if (strcmp (models[i], name))
+			continue;
+		if (size > (int)sizeof(player_8bit_texels[0]))
+			Sys_Error ("Player skin too large");
+		return player_8bit_texels[i];
+	}
+	return NULL;
+}
 
-		// An external replacement (DDS/KTX, else PNG/TGA/PCX) wins over
-		// the skin embedded in the MDL.
-		imgreplace_t	rep;
-		qboolean	have_rep;
+/* Single skins and group members differ only in naming and slot selection. */
+static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot,
+				 const char *name, byte *pixels, int tex_mode)
+{
+	imgreplace_t	rep;
+	qboolean	have_rep;
+	char		fbname[MAX_QPATH];
+	int		w = hdr->skinwidth, h = hdr->skinheight;
 
-		have_rep = IMG_LoadReplacement (name, NULL, !(mdl_flags & EF_HOLEY), &rep);
-		/* Normalise a legacy EF_SPECIAL_TRANS channel to opacity BEFORE
-		 * anything downstream inspects it.  uhexen2-4y6w */
-		if (have_rep)
-			Mod_LegacySpecialTransAlpha (&rep, mdl_flags);
-		/* Only rewrite a replacement that expressed nothing about
-		 * transparency; a pack that put any partial alpha in the file
-		 * keeps it.  uhexen2-5dit */
-		if (have_rep && r_replacement_restore_alpha.integer &&
+	q_snprintf (fbname, sizeof(fbname), "%s_fb", name);
+	have_rep = IMG_LoadReplacement (name, NULL, !(mod->flags & EF_HOLEY), &rep);
+	if (have_rep)
+	{
+		Mod_LegacySpecialTransAlpha (&rep, mod->flags);
+		/* Never overwrite even partially authored transparency. */
+		if (r_replacement_restore_alpha.integer &&
+		    (mod->flags & (EF_TRANSPARENT | EF_SPECIAL_TRANS)) &&
 		    Mod_ReplacementIsFullyOpaque (&rep))
-			have_rep = Mod_RestoreIndexAlpha (&rep, (const byte *)(pskintype + 1),
-							  pheader->skinwidth,
-							  pheader->skinheight, mdl_flags);
-
-		if (have_rep)
-		{
-			int skin_tex_mode = TEX_MIPMAP;
-			if (mdl_flags & EF_HOLEY)
-			{
-				/* An RGBA replacement has no palette indices, so a
-				 * pack can ship a real translucency ramp under an
-				 * EF_HOLEY header.  Withhold TEX_HOLEY for those:
-				 * it is what makes GL_Upload32 binarize alpha at
-				 * 128.  TEX_ALPHA still gets the RGB bleed.
-				 * uhexen2-5zv5. */
-				if (IMG_ReplacementHasSoftAlpha (&rep))
-				{
-					skin_tex_mode |= TEX_ALPHA;
-					loadmodel->skin_soft_alpha = true;
-				}
-				else
-					skin_tex_mode |= (TEX_ALPHA | TEX_HOLEY);
-			}
-			loadmodel->skin_replaced = true;	/* uhexen2-4y6w */
-			pheader->gl_texturenum[i][0] =
-			pheader->gl_texturenum[i][1] =
-			pheader->gl_texturenum[i][2] =
-			pheader->gl_texturenum[i][3] = GL_LoadReplacement (name, &rep, skin_tex_mode);
-			IMG_FreeReplacement (&rep);
-
-			/* The palette-index fullbrights are gone along with the
-			 * embedded skin, so the glow layer has to come from a sidecar
-			 * or not at all.  Leaving it at 0 unconditionally is what put
-			 * out the glowing eyes and runes on every replaced skin
-			 * (uhexen2-0vgo.1). */
-			pheader->gl_fb_texturenum[i][0] =
-			pheader->gl_fb_texturenum[i][1] =
-			pheader->gl_fb_texturenum[i][2] =
-			pheader->gl_fb_texturenum[i][3] = 0;
-
-			if (gl_fullbrights.integer)
-			{
-				imgreplace_t	glow;
-
-				if (IMG_LoadReplacementGlow (name, NULL, &glow))
-				{
-					char	fbname[MAX_QPATH];
-
-					q_snprintf (fbname, sizeof(fbname), "%s_fb", name);
-					pheader->gl_fb_texturenum[i][0] =
-					pheader->gl_fb_texturenum[i][1] =
-					pheader->gl_fb_texturenum[i][2] =
-					pheader->gl_fb_texturenum[i][3] =
-						GL_LoadReplacement (fbname, &glow, TEX_MIPMAP | TEX_ALPHA);
-					IMG_FreeReplacement (&glow);
-				}
-			}
-		}
-		else
-		{
-			// Fall back to embedded skin from MDL file
-			pheader->gl_texturenum[i][0] =
-			pheader->gl_texturenum[i][1] =
-			pheader->gl_texturenum[i][2] =
-			pheader->gl_texturenum[i][3] = GL_LoadTexture (name, (byte *)(pskintype + 1),
-							pheader->skinwidth, pheader->skinheight, tex_mode);
-
-			// Load fullbright mask texture for glow pixels (palette 224-255)
-			{
-				char fbname[MAX_QPATH];
-				q_snprintf (fbname, sizeof(fbname), "%s_fb", name);
-				pheader->gl_fb_texturenum[i][0] =
-				pheader->gl_fb_texturenum[i][1] =
-				pheader->gl_fb_texturenum[i][2] =
-				pheader->gl_fb_texturenum[i][3] = Mod_LoadFullbrightTexture (fbname,
-								(byte *)(pskintype + 1),
-								pheader->skinwidth, pheader->skinheight, palette_flags);
-			}
-		}
-		/* Outside the replaced/embedded branch on purpose -- see
-		 * Mod_LoadAliasMaterialMaps.  uhexen2-4kcb. */
-		{
-			GLuint	nrm, gls;
-
-			Mod_LoadAliasMaterialMaps (name, &nrm, &gls);
-			pheader->gl_norm_texturenum[i][0] =
-			pheader->gl_norm_texturenum[i][1] =
-			pheader->gl_norm_texturenum[i][2] =
-			pheader->gl_norm_texturenum[i][3] = nrm;
-			pheader->gl_gloss_texturenum[i][0] =
-			pheader->gl_gloss_texturenum[i][1] =
-			pheader->gl_gloss_texturenum[i][2] =
-			pheader->gl_gloss_texturenum[i][3] = gls;
-		}
-
-		pskintype = (daliasskintype_t *)((byte *)(pskintype+1) + s);
-
-	    } else /*if (k == ALIAS_SKIN_GROUP)*/
-	    {						/* animating skin group.  yuck. */
-		pskintype++;
-		pinskingroup = (daliasskingroup_t *)pskintype;
-		groupskins = LittleLong (pinskingroup->numskins);
-		pinskinintervals = (daliasskininterval_t *)(pinskingroup + 1);
-
-		pskintype = (daliasskintype_t *)(pinskinintervals + groupskins);
-		for (j = 0; j < groupskins; j++)
-		{
-			Mod_FloodFillSkin ((byte *)pskintype, pheader->skinwidth, pheader->skinheight, pal);
-			q_snprintf (name, sizeof(name), "%s_%i_%i", loadmodel->name, i, j);
-
-			// An external replacement (DDS/KTX, else PNG/TGA/PCX) wins
-			// over the skin embedded in the MDL.
-			imgreplace_t	rep;
-			qboolean	have_rep;
-
-			have_rep = IMG_LoadReplacement (name, NULL, !(mdl_flags & EF_HOLEY), &rep);
-			/* Same legacy normalisation as the single-skin branch
-			 * above.  uhexen2-4y6w */
-			if (have_rep)
-				Mod_LegacySpecialTransAlpha (&rep, mdl_flags);
-			/* Only rewrite a replacement that expressed nothing about
-			 * transparency; a pack that put any partial alpha in the file
-			 * keeps it.  uhexen2-5dit */
-			if (have_rep && r_replacement_restore_alpha.integer &&
-			    Mod_ReplacementIsFullyOpaque (&rep))
-				have_rep = Mod_RestoreIndexAlpha (&rep, (const byte *)(pskintype),
-										  pheader->skinwidth,
-										  pheader->skinheight, mdl_flags);
-
-			if (have_rep)
-			{
-				int skin_tex_mode = TEX_MIPMAP;
-				if (mdl_flags & EF_HOLEY)
-				{
-					/* Same soft-alpha escape as the single-skin
-					 * branch above.  uhexen2-5zv5 */
-					if (IMG_ReplacementHasSoftAlpha (&rep))
-					{
-						skin_tex_mode |= TEX_ALPHA;
-						loadmodel->skin_soft_alpha = true;
-					}
-					else
-						skin_tex_mode |= (TEX_ALPHA | TEX_HOLEY);
-				}
-				loadmodel->skin_replaced = true;	/* uhexen2-4y6w */
-				pheader->gl_texturenum[i][j&3] =
-					GL_LoadReplacement (name, &rep, skin_tex_mode);
-				IMG_FreeReplacement (&rep);
-
-				/* Glow layer from a sidecar, same as the single-skin path
-				 * above -- see uhexen2-0vgo.1. */
-				pheader->gl_fb_texturenum[i][j&3] = 0;
-
-				if (gl_fullbrights.integer)
-				{
-					imgreplace_t	glow;
-
-					if (IMG_LoadReplacementGlow (name, NULL, &glow))
-					{
-						char	fbname[MAX_QPATH];
-
-						q_snprintf (fbname, sizeof(fbname), "%s_fb", name);
-						pheader->gl_fb_texturenum[i][j&3] =
-							GL_LoadReplacement (fbname, &glow, TEX_MIPMAP | TEX_ALPHA);
-						IMG_FreeReplacement (&glow);
-					}
-				}
-			}
-			else
-			{
-				// Fall back to embedded skin from MDL file
-				pheader->gl_texturenum[i][j&3] = GL_LoadTexture (name, (byte *)(pskintype),
-							pheader->skinwidth, pheader->skinheight, tex_mode);
-				{
-					char fbname[MAX_QPATH];
-					q_snprintf (fbname, sizeof(fbname), "%s_fb", name);
-					pheader->gl_fb_texturenum[i][j&3] = Mod_LoadFullbrightTexture (fbname,
-							(byte *)pskintype,
-							pheader->skinwidth, pheader->skinheight, palette_flags);
-				}
-			}
-			/* Outside the replaced/embedded branch, as above. */
-			Mod_LoadAliasMaterialMaps (name,
-						   &pheader->gl_norm_texturenum[i][j&3],
-						   &pheader->gl_gloss_texturenum[i][j&3]);
-
-			pskintype = (daliasskintype_t *)((byte *)(pskintype) + s);
-		}
-		for (k = j; j < 4; j++)
-		{
-			pheader->gl_texturenum[i][j&3] = pheader->gl_texturenum[i][j - k];
-			pheader->gl_fb_texturenum[i][j&3] = pheader->gl_fb_texturenum[i][j - k];
-			pheader->gl_norm_texturenum[i][j&3] = pheader->gl_norm_texturenum[i][j - k];
-			pheader->gl_gloss_texturenum[i][j&3] = pheader->gl_gloss_texturenum[i][j - k];
-		}
-	    }
+			have_rep = Mod_RestoreIndexAlpha (&rep, pixels, w, h, mod);
 	}
 
-	return (void *)pskintype;
+	if (have_rep)
+	{
+		int flags = TEX_MIPMAP;
+		if (mod->flags & EF_HOLEY)
+		{
+			/* TEX_HOLEY binarizes alpha; keep authored ramps intact. */
+			flags |= TEX_ALPHA;
+			if (IMG_ReplacementHasSoftAlpha (&rep))
+				mod->skin_soft_alpha = true;
+			else
+				flags |= TEX_HOLEY;
+		}
+		mod->skin_replaced = true;
+		hdr->gl_texturenum[i][slot] = GL_LoadReplacement (name, &rep, flags);
+		IMG_FreeReplacement (&rep);
 
-skin_too_large:
-	Sys_Error ("Player skin too large");
-	return NULL;
+		/* The palette fullbrights are gone. Only a sidecar can glow. */
+		hdr->gl_fb_texturenum[i][slot] = 0;
+		if (gl_fullbrights.integer && IMG_LoadReplacementGlow (name, NULL, &rep))
+		{
+			hdr->gl_fb_texturenum[i][slot] =
+				GL_LoadReplacement (fbname, &rep, TEX_MIPMAP | TEX_ALPHA);
+			IMG_FreeReplacement (&rep);
+		}
+	}
+	else
+	{
+		hdr->gl_texturenum[i][slot] = GL_LoadTexture (name, pixels, w, h, tex_mode);
+		hdr->gl_fb_texturenum[i][slot] = Mod_LoadFullbrightTexture (fbname, pixels, w, h);
+	}
+	/* An embedded diffuse can still have material maps. */
+	Mod_LoadMaterialMaps (name, NULL, &hdr->gl_norm_texturenum[i][slot],
+			      &hdr->gl_gloss_texturenum[i][slot], &hdr->gl_orm[i][slot]);
+}
+
+static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
+					    daliasskintype_t *start, qboolean defer)
+{
+	int		i, j, count, size = hdr->skinwidth * hdr->skinheight;
+	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP;
+	char		base[MAX_QPATH], name[MAX_QPATH], *dot;
+	byte		*player = NULL;
+	daliasskintype_t *type = start;
+
+	if (hdr->numskins < 1 || hdr->numskins > MAX_SKINS)
+		Sys_Error ("%s: Invalid # of skins: %d", __thisfunc__, hdr->numskins);
+	if (!mod->pending_skins)
+		player = Mod_PlayerSkin (mod->name, size);
+	if (!defer)
+	{
+		mod->skin_soft_alpha = mod->skin_replaced = false;
+		q_strlcpy (base, mod->name, sizeof(base));
+		dot = strrchr (base, '.');
+		if (dot)
+			*dot = '\0';
+		if (mod->flags & EF_TRANSPARENT)
+			tex_mode |= TEX_TRANSPARENT;
+		else if (mod->flags & EF_HOLEY)
+			tex_mode |= TEX_ALPHA | TEX_HOLEY;
+		else if (mod->flags & EF_SPECIAL_TRANS)
+			tex_mode |= TEX_SPECIAL_TRANS;
+	}
+
+	for (i = 0; i < hdr->numskins; i++)
+	{
+		qboolean group = LittleLong (type->type) != ALIAS_SKIN_SINGLE;
+		byte *pixels = (byte *)(type + 1);
+		count = 1;
+		if (group)
+		{
+			daliasskingroup_t *g = (daliasskingroup_t *)pixels;
+			count = LittleLong (g->numskins);
+			if (count < 1)
+				Sys_Error ("%s: Invalid # of group skins: %d", __thisfunc__, count);
+			pixels = (byte *)((daliasskininterval_t *)(g + 1) + count);
+		}
+		for (j = 0; j < count; j++, pixels += size)
+		{
+			/* Pending records have already been prepared. Flood-fill
+			 * each member's own pixels exactly once (#154, #202). */
+			if (!mod->pending_skins)
+			{
+				Mod_FloodFillSkin (pixels, hdr->skinwidth, hdr->skinheight);
+				if (!group && player)
+					memcpy (player, pixels, size);
+			}
+			if (defer)
+				continue;
+			if (group)
+				q_snprintf (name, sizeof(name), "%s_%i_%i", mod->name, i, j);
+			else
+				q_snprintf (name, sizeof(name), "%s_%i", base, i);
+			Mod_UploadAliasSkin (mod, hdr, i, j & 3, name, pixels, tex_mode);
+		}
+		type = (daliasskintype_t *)pixels;
+		if (!defer)
+		{
+			for (; j < 4; j++)
+			{
+				hdr->gl_texturenum[i][j] = hdr->gl_texturenum[i][j - count];
+				hdr->gl_fb_texturenum[i][j] = hdr->gl_fb_texturenum[i][j - count];
+				hdr->gl_norm_texturenum[i][j] = hdr->gl_norm_texturenum[i][j - count];
+				hdr->gl_gloss_texturenum[i][j] = hdr->gl_gloss_texturenum[i][j - count];
+				hdr->gl_orm[i][j] = hdr->gl_orm[i][j - count];
+			}
+		}
+	}
+
+	if (defer && !mod->pending_skins)
+	{
+		/* Keep only the indexed section, not the model file. Neither a
+		 * temp-hunk pointer nor a cache pointer survives texture uploads. */
+		size_t bytes = (byte *)type - (byte *)start;
+		mod->pending_skins = (daliasskintype_t *)malloc (bytes);
+		if (!mod->pending_skins)
+			Sys_Error ("%s: out of memory for %s", __thisfunc__, mod->name);
+		memcpy (mod->pending_skins, start, bytes);
+	}
+	return type;
+}
+
+static daliasskintype_t *Mod_PrepareAliasSkins (qmodel_t *mod, daliasskintype_t *skins)
+{
+	return Mod_LoadAllSkins (mod, pheader, skins, mod->pending_skins || Mod_StreamAliasSkins ());
+}
+
+/* GL uploads grow the low hunk and can move or evict a cached MDL. Build
+ * the texture slots off-cache and reacquire the header before writing them
+ * back. Only a draw needs the geometry back immediately after eviction. */
+static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
+					 daliasskintype_t *skins)
+{
+	aliashdr_t	work, *live;
+
+	work.numskins = hdr->numskins;
+	work.skinwidth = hdr->skinwidth;
+	work.skinheight = hdr->skinheight;
+	Mod_LoadAllSkins (mod, &work, skins, false);
+	if (mod->pending_skins)
+	{
+		live = (aliashdr_t *)Mod_Extradata (mod);
+		Mod_FreePendingSkins (mod);
+	}
+	else
+		live = (aliashdr_t *)Cache_Check (&mod->cache);
+	if (live)
+	{
+		int n = work.numskins;
+		memcpy (live->gl_texturenum, work.gl_texturenum, n * sizeof(work.gl_texturenum[0]));
+		memcpy (live->gl_fb_texturenum, work.gl_fb_texturenum, n * sizeof(work.gl_fb_texturenum[0]));
+		memcpy (live->gl_norm_texturenum, work.gl_norm_texturenum, n * sizeof(work.gl_norm_texturenum[0]));
+		memcpy (live->gl_gloss_texturenum, work.gl_gloss_texturenum, n * sizeof(work.gl_gloss_texturenum[0]));
+		memcpy (live->gl_orm, work.gl_orm, n * sizeof(work.gl_orm[0]));
+	}
+	return live;
+}
+
+/* Geometry-only users (translation, attachments, debug overlays) must not
+ * demand textures. Both actual draw paths call this after culling. */
+aliashdr_t *Mod_AliasForDraw (qmodel_t *mod)
+{
+	aliashdr_t *hdr = (aliashdr_t *)Mod_Extradata (mod);
+
+	if (mod->cache_is_hunk)
+		Mod_EnsureMeshSkin (hdr, mod->name);
+	else if (mod->pending_skins)
+		hdr = Mod_UpdateAliasSkins (mod, hdr, mod->pending_skins);
+	return hdr;
 }
 
 /* Re-read the model file and re-upload alias skins with current mod->flags.
@@ -4213,7 +4156,7 @@ skin_too_large:
  * mismatch on the existing gltexture_t and re-uploads with correct alpha. */
 void Mod_ReuploadAliasSkins (qmodel_t *mod)
 {
-	static aliashdr_t	work;
+	daliasskintype_t *skins;
 	aliashdr_t	*live;
 	byte		*buf = NULL;
 	int		mod_type;
@@ -4225,9 +4168,10 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 		return;
 	/* An MD5/MD3 substitute lives on the hunk with an aliashdr_t of its own
 	 * (one skin, no skinwidth): running the .mdl's skins over it replaces
-	 * the material it picked with a 0x0 upload.  It owns no engine skins
-	 * and bakes nothing, which is why Mod_ReloadTextures skips it too. */
-	if (mod->cache_is_hunk)
+	 * the material it picked with a 0x0 upload. Its external skin does
+	 * not bake the MDL flags. Pending skins will use the current flags
+	 * and water alpha on demand. */
+	if (mod->cache_is_hunk || mod->pending_skins)
 		return;
 
 	saved_pheader = pheader;
@@ -4241,24 +4185,10 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 	want_flags = mod->flags;
 	live = (aliashdr_t *)Mod_Extradata(mod);
 	mod->flags = want_flags;
-	if (!live)
+	if (mod->cache_is_hunk || mod->pending_skins)
 		goto restore;
 
-	/* Mod_LoadAllSkins writes through pheader, and the header lives in the
-	 * cache -- typically the cache's lowest entry, right where GL_Upload8's
-	 * Hunk_AllocName scratch buffer grows the low hunk into, and
-	 * Cache_FreeLow moves or frees whatever is in the way.  Writing through
-	 * a pointer taken before the uploads would then land in the hunk's
-	 * scratch space while the moved header kept texnums the cache-mismatch
-	 * path had just deleted.  So the skins load into a copy, and the texnums
-	 * go back into wherever the header is once the uploads are done. */
-	memcpy (&work, live, sizeof(work));
-	pheader = &work;
-
-	/* malloc, not FS_LoadStackFile: a file over the stack buffer goes to
-	 * Hunk_TempAlloc, which can move or free the cache entry pheader points
-	 * into, and Mod_LoadAllSkins then writes texnums through it.  Read after
-	 * Mod_Extradata, which may itself allocate when it reloads. */
+	/* The source must also stay put during GL's hunk allocations. */
 	buf = FS_LoadMallocFile(mod->name, NULL);
 	if (!buf)
 	{
@@ -4266,37 +4196,21 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 		goto restore;
 	}
 
-	loadmodel = mod;
 	mod_type = buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24);
 
 	if (mod_type == IDPOLYHEADER)
-	{
-		mdl_t *pinmodel = (mdl_t *)buf;
-		Mod_LoadAllSkins(pheader->numskins, (daliasskintype_t *)&pinmodel[1], mod->flags);
-	}
+		skins = (daliasskintype_t *)((mdl_t *)buf + 1);
 	else if (mod_type == RAPOLYHEADER)
-	{
-		newmdl_t *pinmodel = (newmdl_t *)buf;
-		Mod_LoadAllSkins(pheader->numskins, (daliasskintype_t *)&pinmodel[1], mod->flags);
-	}
+		skins = (daliasskintype_t *)((newmdl_t *)buf + 1);
 	else
 	{
 		Con_Printf("Mod_ReuploadAliasSkins: %s is not an alias file\n", mod->name);
 		goto restore;
 	}
 
-	/* Evicted meanwhile: its next load uploads from scratch. */
-	live = (aliashdr_t *)Cache_Check(&mod->cache);
-	if (live)
-	{
-		memcpy (live->gl_texturenum, work.gl_texturenum, sizeof(work.gl_texturenum));
-		memcpy (live->gl_fb_texturenum, work.gl_fb_texturenum, sizeof(work.gl_fb_texturenum));
-		memcpy (live->gl_norm_texturenum, work.gl_norm_texturenum, sizeof(work.gl_norm_texturenum));
-		memcpy (live->gl_gloss_texturenum, work.gl_gloss_texturenum, sizeof(work.gl_gloss_texturenum));
-	}
-
-	Con_DPrintf("Mod_ReuploadAliasSkins: %s, %d skin(s), flags 0x%x\n",
-		    mod->name, work.numskins, mod->flags);
+	Con_DPrintf ("Mod_ReuploadAliasSkins: %s, %d skin(s), flags 0x%x\n",
+		     mod->name, live->numskins, mod->flags);
+	Mod_UpdateAliasSkins (mod, live, skins);
 
 restore:
 	free (buf);
@@ -4921,7 +4835,7 @@ static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
 // load the skins
 //
 	pskintype = (daliasskintype_t *)&pinmodel[1];
-	pskintype = (daliasskintype_t *) Mod_LoadAllSkins (pheader->numskins, pskintype, mod->flags);
+	pskintype = Mod_PrepareAliasSkins (mod, pskintype);
 
 //
 // load base s and t vertices
@@ -5134,7 +5048,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 // load the skins
 //
 	pskintype = (daliasskintype_t *)&pinmodel[1];
-	pskintype = (daliasskintype_t *) Mod_LoadAllSkins (pheader->numskins, pskintype, mod->flags);
+	pskintype = Mod_PrepareAliasSkins (mod, pskintype);
 
 //
 // load base s and t vertices
@@ -5248,6 +5162,25 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 
 //=============================================================================
 
+/* A miss keeps the indexed fallback and is just as final as a hit. */
+void Mod_EnsureSpriteFrame (const char *modelname, mspriteframe_t *frame)
+{
+	int		framenum = frame->pending_frame;
+	int		flags = TEX_MIPMAP | TEX_ALPHA;
+	char		name[MAX_QPATH];
+	imgreplace_t	rep;
+
+	frame->pending_frame = -1;
+	if (!IMG_LoadSpriteFrameReplacement (modelname, framenum, &rep))
+		return;
+	if (!IMG_ReplacementHasSoftAlpha (&rep))
+		flags |= TEX_HOLEY;
+	q_snprintf (name, sizeof(name), "%s_%i", modelname, framenum);
+	frame->gl_texturenum = GL_LoadReplacement (name, &rep, flags);
+	frame->indexed = false;
+	IMG_FreeReplacement (&rep);
+}
+
 /*
 =================
 Mod_LoadSpriteFrame
@@ -5286,31 +5219,15 @@ static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int frame
 	pspriteframe->left = origin[0];
 	pspriteframe->right = width + origin[0];
 
-	q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
-
-	/* An external frame wins over the embedded one; the quad keeps the
-	 * .spr's own size and origin, so only the texels change.  #785. */
+	pspriteframe->indexed = true;
+	pspriteframe->pending_frame = framenum;
+	if (!r_texture_streaming.integer || !r_external_textures.integer)
+		Mod_EnsureSpriteFrame (loadmodel->name, pspriteframe);
+	if (pspriteframe->indexed)
 	{
-		imgreplace_t	rep;
-		int		flags = TEX_MIPMAP | TEX_ALPHA;
-
-		pspriteframe->indexed = !IMG_LoadSpriteFrameReplacement (loadmodel->name, framenum, &rep);
-		if (!pspriteframe->indexed)
-		{
-			/* As for an EF_HOLEY skin (uhexen2-5zv5): TEX_HOLEY binarizes
-			 * alpha at upload, which would square off a soft-edged frame
-			 * a pack authored for blending. */
-			if (!IMG_ReplacementHasSoftAlpha (&rep))
-				flags |= TEX_HOLEY;
-			pspriteframe->gl_texturenum = GL_LoadReplacement (name, &rep, flags);
-			IMG_FreeReplacement (&rep);
-		}
-		else
-		{
-			/* Quake sprites key on 255 alone; black (0) is opaque. */
-			flags |= Mod_UsesQuakePalette () ? TEX_QUAKE_PALETTE : TEX_HOLEY;
-			pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1), width, height, flags);
-		}
+		q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
+		pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1),
+						width, height, TEX_MIPMAP | TEX_ALPHA | TEX_HOLEY);
 	}
 
 	return (void *)((byte *)pinframe + sizeof (dspriteframe_t) + size);

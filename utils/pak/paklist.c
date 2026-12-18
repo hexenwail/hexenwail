@@ -22,10 +22,8 @@
 #include "compiler.h"
 #include "arch_def.h"
 #include "cmdlib.h"
-#include "util_io.h"
 #include "byteordr.h"
 #include "pathutil.h"
-#include "pakfile.h"
 #include "pak.h"
 
 //======================================================================
@@ -53,13 +51,9 @@ int main (int argc, char **argv)
 	ValidateByteorder ();
 
 	pak = LoadPackFile (argv[1]);
-	if (!pak)
-		COM_Error ("Unable to open file %s", argv[i]);
 	printf ("PAK file %s: %li bytes, %i files, header crc %u.\n",
-			pak->filename, Q_filelength(pak->handle),
+			pak->filename, pak->filesize,
 			pak->numfiles, pak->crc);
-	if (!pak->numfiles)
-		COM_Error ("%s has no files.", argv[1]);
 	printf ("============================================================================\n");
 	printf ("%-56s%10s%10s\n", "Filename", "Length", "Offset");
 	printf ("============================================================================\n");

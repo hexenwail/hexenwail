@@ -96,7 +96,7 @@ typedef struct {
 	float	grid[4];	/*  64  xy viewport origin, zw froxels per pixel */
 	float	gridz[4];	/*  80  xy zlogscale, zlogbias */
 	float	warp[4];	/*  96  xy liquid warp (amplitude, time), z span cell */
-	float	material[4];	/* 112  xyz normal-map, gloss intensity, gloss exponent */
+	float	material[4];	/* 112  normal intensity, gloss intensity, exponent, ORM */
 	float	lightdir[4];	/* 128  xyz model light direction */
 	float	chrome[4];	/* 144  TextEff chrome (#809): x 2 * strength, 0 = off */
 } r_aliasfrag_t;		/* 160 */
@@ -161,7 +161,7 @@ typedef struct {
 	float	gridz[4];	/*  80  xy zlogscale, zlogbias; z dynamic-light scale;
 				 *      w one-sided tolerance, 0 = both sides (#97) */
 	float	warp[4];	/*  96  xy liquid warp (amplitude, time), z span cell */
-	float	material[4];	/* 112  xyz normal-map, gloss intensity, gloss exponent */
+	float	material[4];	/* 112  normal intensity, gloss intensity, exponent, ORM */
 	float	softemu[4];	/* 128  texture dither, banding, screen dither, any live */
 	float	lmstyles[4];	/* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
 	float	shiny[4];	/* 160  TextEff shine (#809): x 2 * alpha (0 = off), y uv scale,
@@ -275,7 +275,7 @@ void	R_SetAliasLightGrid (const float *view16, const float *grid4,
 			     float zlogscale, float zlogbias);
 void	R_SetAliasTurb (float amplitude, float time);
 void	R_SetAliasSpans (float cell);
-void	R_SetAliasMaterialU (float normal, float gloss, float glossexp);
+void	R_SetAliasMaterialU (float normal, float gloss, float glossexp, float orm);
 void	R_SetAliasLightDirU (const float *dir3);
 /* TextEff chrome (#809): 2 * the category strength, 0 for every draw that is
  * not a chrome model.  Written by R_TextEff_BindAliasChrome only. */
@@ -306,6 +306,7 @@ void	R_SetWorldDlight (float scale, const float *view16, const float *grid4,
  * frame's back. */
 void	R_SetWorldLiquid (qboolean liquid);
 void	R_SetWorldLMStyles (float on, float shift);
+void	R_BindWorldMaterial (qboolean orm, const float *activate3);
 /* TextEff detail texture (#808): strength 0 is off.  R_SetWorldFrag writes it
  * into FragParams' texeff.zw, as 0 inside the R_SetWorldLiquid bracket. */
 void	R_SetWorldDetail (float strength, float scale);

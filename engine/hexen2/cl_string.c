@@ -203,28 +203,16 @@ static char *CL_LoadTable (game_table_t table, qboolean for_menu)
 	long size, translated_size;
 	qboolean use;
 
+	data = Host_LoadGameTable (name, requested || for_menu, &root_path, &size);
+	if (!data)
+		return NULL;
 	if (!requested)
 	{
-		data = for_menu ? (char *)FS_LoadMallocFile (name, NULL) :
-			(char *)FS_LoadHunkFile (name, NULL);
-		if (!data && table == GAME_STRINGS)
-			return Host_RetailStrings (for_menu, NULL);
-		if (for_menu)
-			return data;
-		if (data && table == GAME_PUZZLES)
+		if (table == GAME_PUZZLES)
 			CL_SelectPuzzles (data, NULL);
 		return data;
 	}
 
-	data = (char *)FS_LoadMallocFile (name, &root_path);
-	size = fs_filesize;
-	if (!data && table == GAME_STRINGS)
-	{
-		data = Host_RetailStrings (true, &size);
-		root_path = 1U;	/* same translation precedence as data1 */
-	}
-	if (!data)
-		return NULL;
 	if (table != GAME_STRINGS && root_path < language_path)
 		root_path = language_path;
 	text = CL_Translation (name, root_path, &path);

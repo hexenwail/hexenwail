@@ -354,12 +354,26 @@ jobs:
             nix build ".#$target" --print-build-logs
             # Record the immutable output before the next build replaces result.
             case "$target" in
-              utils|gamecode|appimage)
+              win64|utils|gamecode|appimage)
                 output=$(readlink -e result)
                 echo "$target=$output" >> "$GITHUB_ENV" ;;
             esac
             echo "::endgroup::"
           done
+
+      - name: Check the Windows soundfont dependency boundary
+        run: |
+          set -euo pipefail
+          imports="$RUNNER_TEMP/windows-imports"
+          objdump -p "$win64/bin/hexenwail.exe" "$win64"/bin/*.dll > "$imports"
+          grep -F midiStreamOpen "$imports"
+          if grep -Ei 'DLL Name:.*(fluidsynth|sndfile)' "$imports"; then
+            echo 'Windows uses native MIDI; review the soundfont audit (#168)' >&2
+            exit 1
+          fi
+
+      - name: List and extract PAK members and diagnose incomplete archives
+        run: python3 tools/test_pak_tools.py "$utils/bin/paklist" "$utils/bin/pakx"
 
       # hcc and dhcc must not end the globals block before the engine stops
       # reading it, or a small csprogs.dat that ends on a returned value or a
@@ -502,11 +516,17 @@ jobs:
               || { echo "release/$f is missing or differs from .#gamecode-jshexen2"; exit 1; }
           done
 
+      - name: Convert standalone pictures and console fonts in mixed LMP batches
+        run: python3 tools/test_lmp2pcx.py "$utils/bin/lmp2pcx"
+
       - name: Boot Linux ZIP and AppImage on Debian 13
         run: |
           rel=$(nix build .#release --no-link --print-out-paths)
           bash scripts/package-release.sh --zip smoke "$rel/release" "$RUNNER_TEMP/pkg"
           tools/linux-package-smoke.sh "$utils/bin" "$RUNNER_TEMP/pkg/"*-linux-x86_64.zip "$appimage/"*.AppImage
+
+      - name: Extract embedded BSP textures as HWAL and MIP
+        run: python3 tools/test_bsp2wal.py "$utils/bin/bsp2wal"
 
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
   # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every

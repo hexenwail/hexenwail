@@ -1029,6 +1029,14 @@ void R_RunParticleEffect4 (vec3_t org, float radius, int color, ptype_t effect, 
 	particle_t	*p;
 	float		num;
 
+#ifdef GLQUAKE
+	/* Both games' fx.hc SpawnPuff sends red flesh as particle4, fast
+	 * gravity, 256 + 8*16 + random(9). The same colours alone also
+	 * occur in spells. Mark the burst, not each allocated particle. */
+	if (effect == pt_fastgrav && color >= 384 && color <= 393 && count > 0)
+		R_AddDecal (org, DECAL_BLOOD);
+#endif
+
 	for (i = 0; i < count; i++)
 	{
 		p = AllocParticle();

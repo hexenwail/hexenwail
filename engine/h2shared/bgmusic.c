@@ -91,6 +91,10 @@ static music_handler_t wanted_handlers[] =
 	{ CODECTYPE_MOD,  BGM_STREAMER, -1,  "xm",  MUSIC_DIRNAME, NULL },
 	{ CODECTYPE_MOD,  BGM_STREAMER, -1,  "mod", MUSIC_DIRNAME, NULL },
 	{ CODECTYPE_UMX,  BGM_STREAMER, -1,  "umx", MUSIC_DIRNAME, NULL },
+	{ CODECTYPE_FFMPEG,BGM_STREAMER,-1,  "m4a", MUSIC_DIRNAME, NULL },
+	{ CODECTYPE_FFMPEG,BGM_STREAMER,-1,  "aac", MUSIC_DIRNAME, NULL },
+	{ CODECTYPE_FFMPEG,BGM_STREAMER,-1,  "ac3", MUSIC_DIRNAME, NULL },
+	{ CODECTYPE_FFMPEG,BGM_STREAMER,-1,  "wma", MUSIC_DIRNAME, NULL },
 /* midi must be last before NULL terminator. */
 #define MIDIDRIVER_MID (1U << 31) /* special, comes before CODECTYPE_MID */
 	{ MIDIDRIVER_MID, BGM_MIDIDRV,  -1,  "mid", MIDI_DIRNAME,  NULL },
@@ -103,7 +107,8 @@ static music_handler_t *music_handlers = NULL;
 #define ANY_CODECTYPE	0xFFFFFFFF
 #define MIDI_TYPES	(CODECTYPE_MID | MIDIDRIVER_MID)
 #define MIDITYPE(x)	(((x) & MIDI_TYPES) != 0)
-#define CDRIP_TYPES	(CODECTYPE_VORBIS | CODECTYPE_MP3 | CODECTYPE_FLAC | CODECTYPE_WAV | CODECTYPE_OPUS)
+#define CDRIP_TYPES	(CODECTYPE_VORBIS | CODECTYPE_MP3 | CODECTYPE_FLAC | \
+			 CODECTYPE_WAV | CODECTYPE_OPUS | CODECTYPE_FFMPEG)
 #define CDRIPTYPE(x)	(((x) & CDRIP_TYPES) != 0)
 
 /* only one of bgmstream and mid_handle is supposed to be

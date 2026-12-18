@@ -20,15 +20,18 @@
 #ifndef QUAKE_PAK_H
 #define QUAKE_PAK_H
 
+#include "pakfile.h"
+
 typedef struct
 {
-	char	name[MAX_OSPATH];
+	char	name[PAK_PATH_LENGTH + 1];
 	int		filepos, filelen;
 } pakfiles_t;
 
 typedef struct pack_s
 {
-	char	filename[MAX_OSPATH];
+	const char	*filename;	// borrowed from argv
+	long	filesize;
 	FILE	*handle;
 	unsigned short	crc;
 	int		numfiles;

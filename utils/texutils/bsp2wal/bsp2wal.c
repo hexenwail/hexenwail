@@ -29,11 +29,6 @@
 #include "hwal.h"
 #include "filenames.h"
 
-// the miptex_wal_t structure has two extra int fields at the beginning
-// and the name field is 32 chars long instead of 16, hence this shift.
-// the rest, ie. the offsets, are the same.
-#define	HWAL_SHIFT		(sizeof(miptex_wal_t) - sizeof(miptex_t))
-
 static char	workpath[1024];
 static int	workpath_size;
 static int		miponly;
@@ -69,76 +64,125 @@ static char *MakeWorkPath (char *infilename)
 	return tmp;
 }
 
+static int CompareOffsets (const void *a, const void *b)
+{
+	int x = *(const int *)a, y = *(const int *)b;
+	return (x > y) - (x < y);
+}
+
+/* The directory is host-endian, but each texture is still little-endian.
+ * Emit packed levels even if the compiler left gaps between them. */
+static void WriteTexture (const byte *data, unsigned int size, char *tmp)
+{
+	miptex_t	mt;
+	miptex_wal_t	wt = {0};
+	unsigned int	width, height, offset, src[MIPLEVELS], bytes[MIPLEVELS];
+	int		j;
+	FILE		*f;
+
+	if (size < sizeof(mt))
+	{
+		fprintf (stderr, "Skipping incomplete texture header\n");
+		return;
+	}
+	memcpy (&mt, data, sizeof(mt));
+	if (!mt.offsets[0])
+	{
+		printf ("Skipping %.16s: no embedded pixels\n", mt.name);
+		return;
+	}
+
+	width = LittleLong (mt.width);
+	height = LittleLong (mt.height);
+	if (!width || !height || (width & 15) || (height & 15) || width > size / height)
+	{
+		fprintf (stderr, "Skipping %.16s: invalid dimensions %ux%u\n", mt.name, width, height);
+		return;
+	}
+
+	offset = miponly ? sizeof(mt) : sizeof(wt);
+	for (j = 0; j < MIPLEVELS; j++)
+	{
+		src[j] = LittleLong (mt.offsets[j]);
+		bytes[j] = (width >> j) * (height >> j);
+		if (src[j] < sizeof(mt) || src[j] > size - bytes[j])
+		{
+			fprintf (stderr, "Skipping %.16s: incomplete mip %i\n", mt.name, j);
+			return;
+		}
+		mt.offsets[j] = LittleLong (offset);
+		offset += bytes[j];
+	}
+
+	if (!mt.name[0] || q_snprintf (tmp, workpath_size, "%.16s.%s", mt.name,
+				       miponly ? "mip" : "wal") >= workpath_size ||
+	    strpbrk (tmp, "/\\:"))
+	{
+		fprintf (stderr, "Skipping invalid texture name %.16s\n", mt.name);
+		return;
+	}
+	if (tmp[0] == '*')
+		tmp[0] = WAL_REPLACE_ASTERIX;
+	printf ("%15.16s (%4u x %-4u) -> %s\n", mt.name, width, height, workpath);
+	f = SafeOpenWrite (workpath);
+	if (miponly)
+		SafeWrite (f, &mt, sizeof(mt));
+	else
+	{
+		wt.ident = LittleLong (IDWALHEADER);
+		wt.version = LittleLong (WALVERSION);
+		memcpy (wt.name, mt.name, sizeof(mt.name));
+		wt.width = mt.width;
+		wt.height = mt.height;
+		memcpy (wt.offsets, mt.offsets, sizeof(mt.offsets));
+		SafeWrite (f, &wt, sizeof(wt));
+	}
+	for (j = 0; j < MIPLEVELS; j++)
+		SafeWrite (f, data + src[j], bytes[j]);
+	if (fclose (f))
+		COM_Error ("Error closing %s", workpath);
+}
+
 static void WriteWALFile (char *bspfilename)
 {
-	int		i, j;
+	int		i, start, end, directory;
 	dmiptexlump_t	*m;
-	miptex_t	*mt;
-	miptex_wal_t	*wt;
-	int		pixels;
 	char		*tmp;
 
 	LoadBSPFile (bspfilename);
 
 	printf ("Extracting MIPTEX data from %s...\n", bspfilename);
 
+	if (!texdatasize)
+		return;
 	tmp = MakeWorkPath (bspfilename);
 
 	m = (dmiptexlump_t *)dtexdata;
-	for (i = 0; i < m->nummiptex; i++)
+	/* Texture indices need not follow disk order. The next distinct offset
+	 * bounds this record, not the end of the entire lump. We don't use
+	 * texinfo after loading, so the directory itself can be sorted. */
+	directory = (m->nummiptex + 1) * sizeof(int);
+	qsort (m->dataofs, m->nummiptex, sizeof(int), CompareOffsets);
+	end = texdatasize;
+	for (i = m->nummiptex - 1; i >= 0; i--)
 	{
-		if (m->dataofs[i] == -1)
+		start = m->dataofs[i];
+		if (start == -1 || start == end)
 			continue;
-
-	// LoadBSPFile() does byte-swap the dmiptexlump_t structures
-	// but not the individual miptex_t ones:
-		mt = (miptex_t *)((byte *)m + m->dataofs[i]);
-		mt->width = LittleLong (mt->width);
-		mt->height = LittleLong (mt->height);
-		pixels = mt->width * mt->height / 64 * 85;
-
-		if (miponly)
+		if (start < directory || start > end)
 		{
-			q_snprintf (tmp, (size_t)workpath_size, "%s.mip", mt->name);
-			if (tmp[0] == '*')
-				tmp[0] = WAL_REPLACE_ASTERIX;
-			printf ("%15s (%4u x %-4u) -> %s\n", mt->name, mt->width, mt->height, workpath);
-			mt->width = LittleLong (mt->width);
-			mt->height = LittleLong (mt->height);
-			SaveFile (workpath, (byte *)mt, sizeof(miptex_t) + pixels);
+			fprintf (stderr, "Skipping invalid texture offset %i\n", start);
 			continue;
 		}
-
-		wt = (miptex_wal_t *) SafeMalloc (sizeof(miptex_wal_t) + pixels);
-
-		wt->ident = LittleLong (IDWALHEADER);
-		wt->version = LittleLong (WALVERSION);
-		wt->width = LittleLong (mt->width);
-		wt->height = LittleLong (mt->height);
-		strcpy(wt->name, mt->name);
-		for (j = 0; j < MIPLEVELS; j++)
-		{
-			mt->offsets[j] = LittleLong (mt->offsets[j]);
-			wt->offsets[j] = LittleLong (HWAL_SHIFT + mt->offsets[j]);
-		}
-
-		memcpy (wt + 1,  (byte *)m + m->dataofs[i] + sizeof(miptex_t), pixels);
-
-		// save file
-		q_snprintf (tmp, (size_t)workpath_size, "%s.wal", mt->name);
-		if (tmp[0] == '*')
-			tmp[0] = WAL_REPLACE_ASTERIX;
-		printf ("%15s (%4u x %-4u) -> %s\n", mt->name, mt->width, mt->height, workpath);
-		SaveFile (workpath, (byte *)wt, sizeof(miptex_wal_t) + pixels);
-
-		free (wt);
+		WriteTexture (dtexdata + start, end - start, tmp);
+		end = start;
 	}
 }
 
 static void print_help (void)
 {
 	printf ("BSP2WAL v1.0\n");
-	printf ("Extracts all miptex data from bsp files, converts them into\n");
+	printf ("Extracts embedded textures from bsp files, converts them into\n");
 	printf ("HWAL format. The -miponly command line switch makes it skip\n");
 	printf ("the conversion and write them directly in miptex format.\n");
 	printf ("Usage: bsp2wal [-miponly] bspfile [bspfiles]\n");

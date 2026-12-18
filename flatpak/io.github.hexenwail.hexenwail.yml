@@ -42,7 +42,7 @@ modules:
   - name: fluidsynth
     buildsystem: cmake-ninja
     # SF3 without libsndfile (GitHub #168).  -Denable-libsndfile=off below
-    # keeps libsndfile's parsers (five open CVEs, no release since 2023) away
+    # keeps libsndfile's format autodetection and unrelated parsers away
     # from a crafted soundfont, but on its own it also turns SF3 off: stock
     # FluidSynth answers a v3 font with "compiled without support for (v3.x)"
     # and refuses to load it.  patches/fluidsynth-sf3-vorbisfile.patch is the

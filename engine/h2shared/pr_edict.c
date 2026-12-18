@@ -3150,8 +3150,14 @@ void ED_LoadFromFile (const char *data)
 
 		if (!func)
 		{
-			Con_Printf ("No spawn function for:\n");
-			ED_Print (ent);
+			/* A static trigger_fog is read from the BSP by the client.
+			 * Still let mods with their own spawn function run it. */
+			if (strcmp (PR_GetString (ent->v.classname), "trigger_fog") ||
+			    !ent->v.model || PR_GetString (ent->v.model)[0] != '*')
+			{
+				Con_Printf ("No spawn function for:\n");
+				ED_Print (ent);
+			}
 			ED_Free (ent);
 			continue;
 		}
@@ -3192,7 +3198,12 @@ static const char maplist_name[] = "maplist.txt";
 	FH.length = FS_OpenFileHandle (maplist_name, &FH, &id1);
 	if (FH.length < 0)
 		return def_progname;
-	else if (FS_FileExists(def_progname, &id0) && id1 < id0)
+	/* Portals ships an empty maplist. Without that loose file, do not
+	 * let data1's list select progs2.dat over the bundled expansion VM. */
+	else if ((FS_FileExists(def_progname, &id0) && id1 < id0) ||
+		 (id1 == 1U && (gameflags & GAME_PORTALS) &&
+		  !q_strcasecmp(fs_gamedir_nopath, "portals") &&
+		  PR_GamecodeIsUpdated() && !COM_CheckParm("-vanillaprogs")))
 	{
 		Con_DPrintf("ignored %s from a gamedir with lower priority\n", maplist_name);
 		goto _fail;
@@ -3494,12 +3505,15 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 	 * this robust against searchpath arrangements nobody has thought of. */
 	if (!FS_FileExists(progname, &path_id))
 	{
-		/* Retail PAKs contain maplist.txt but neither VM image. Only
-		 * supply those two missing names; the gamedir check below still
-		 * excludes mods and portals, even when they have no progs. */
-		if (q_strcasecmp(progname, "progs.dat") && q_strcasecmp(progname, "progs2.dat"))
+		/* Supply only the programs missing from the active campaign.
+		 * The gamedir and user override gates below still apply. */
+		if ((gameflags & GAME_PORTALS) && !q_strcasecmp(fs_gamedir_nopath, "portals") &&
+		    !q_strcasecmp(progname, "progs.dat"))
+			path_id = FS_GetPortalsPathID();
+		else if (!q_strcasecmp(progname, "progs.dat") || !q_strcasecmp(progname, "progs2.dat"))
+			path_id = 1U;
+		else
 			return false;
-		path_id = 1U;
 	}
 
 	portals_id = FS_GetPortalsPathID();
@@ -4073,10 +4087,14 @@ the check has to extend them the same way to compute the same target.
 */
 const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatements,
 				 const dfunction_t *functions, int numfunctions,
-				 int numglobals, qboolean v6, int tail_slack)
+				 int numglobals, qboolean v6, int tail_slack,
+				 qboolean *needs_copy_tail)
 {
 	static char	reason[128];
 	int		i, k;
+
+	if (needs_copy_tail)
+		*needs_copy_tail = false;
 
 	if (numstatements <= 0 || numfunctions <= 0)
 		return "image has no code";
@@ -4214,6 +4232,17 @@ const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatemen
 			if (ofs < 0 || ofs > numglobals - width
 					     + (tail_slack < width - 1 ? tail_slack : width - 1))
 			{
+				/* The call ABI copies three words even for scalars.
+				 * Old hcc can put one in either final slot (#976).
+				 * Only these reads can request padding; an operand
+				 * must still start inside the declared globals. */
+				if (needs_copy_tail && width == 3 && ofs >= 0 && ofs < numglobals &&
+				    (st->op == OP_RETURN || st->op == OP_DONE ||
+				     (st->op >= OP_CALL1 && st->op <= OP_CALL8)))
+				{
+					*needs_copy_tail = true;
+					continue;
+				}
 				q_snprintf (reason, sizeof(reason),
 					    "statement %d reaches global %d of %d",
 					    i, ofs, numglobals);
@@ -4640,8 +4669,6 @@ void PR_LoadProgs (void)
 
 	memset (&sv_globals, 0, sizeof(sv_globals));
 	pr_globals = (float *)((byte *)progs + progs->ofs_globals);
-	for (; def && def->field; def++)
-		set_address (def, &G_FLOAT(def->offset));
 
 	// byte swap the lumps
 	for (i = 0; i < progs->numfunctions; i++)
@@ -4695,6 +4722,7 @@ void PR_LoadProgs (void)
 	 * that has been shown to index outside the image.  uhexen2-1p3o,
 	 * uhexen2-im9e. */
 	{
+		qboolean	needs_copy_tail = false;
 		const char	*bad = PR_ValidateDefs (pr_globaldefs, progs->numglobaldefs,
 							pr_fielddefs, progs->numfielddefs,
 							progs->numglobals,
@@ -4703,10 +4731,25 @@ void PR_LoadProgs (void)
 		if (!bad)
 			bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
 						   pr_functions, progs->numfunctions,
-						   progs->numglobals, is_progs_v6, 0);
+						   progs->numglobals, is_progs_v6, 0,
+						   &needs_copy_tail);
 		if (bad)
 			Host_Error ("%s: %s", progname, bad);
+
+		/* Keep ordinary progs in place. The globals lump need not be
+		 * last in the file, so never borrow the bytes following it.
+		 * Hunk_AllocName zeroes the extra words. */
+		if (needs_copy_tail)
+		{
+			size_t	bytes = (size_t)progs->numglobals * sizeof(*pr_globals);
+			float	*padded = (float *)Hunk_AllocName (
+					bytes + PR_GLOBALS_TAIL_SLACK * sizeof(*pr_globals), "prglobals");
+			memcpy (padded, pr_globals, bytes);
+			pr_globals = padded;
+		}
 	}
+	for (; def->field; def++)
+		set_address (def, &G_FLOAT(def->offset));
 
 #ifndef H2W
 	if (quake)

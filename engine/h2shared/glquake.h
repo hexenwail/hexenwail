@@ -481,6 +481,7 @@ extern	cvar_t	r_lerp_viewmodel;
 extern	cvar_t	r_lerp_fixed;
 extern	cvar_t	r_lerp_muzzle;
 extern	cvar_t	r_lerp_model_light;
+extern	cvar_t	r_lightprobes;
 void R_AliasMuzzleFlash (int entitynum, qboolean event);
 extern	cvar_t	r_lerp_complete;
 extern	cvar_t	r_nolerp_list;
@@ -508,22 +509,23 @@ extern	cvar_t	r_clearcolor;
 extern	cvar_t	r_alphasort;
 extern	cvar_t	r_vm_watch;	/* log viewmodel draw-state transitions (uhexen2-ac4c) */
 extern	cvar_t	r_external_textures;
+extern	cvar_t	r_texture_streaming;
 void R_TextureExternal_Deprecated (cvar_t *var);	/* uhexen2-yz1b */
 extern	cvar_t	r_texture_external;
 extern	cvar_t	r_texture_external_hud;
 void Draw_ExternalHud_f (cvar_t *var);	/* re-applies the font/conback overrides (#785) */
 void Draw_ApplyExternalFonts (void);	/* also after every map-texture purge (#785) */
 void Draw_CheckStaticSet (const char *where);	/* warns if a rebuild != gl_texlevel (#785) */
-extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss sidecars (uhexen2-mfql) */
+extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss/_orm sidecars */
 extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;
 extern	cvar_t	r_gloss_exponent;
 
-/* True when the loaded map has any _norm/_bump/_gloss sidecar; set once per
- * map by R_NewMap.  Gates the world shader's material path so a map without
- * them never enters it.  uhexen2-mfql. */
+/* Set on map load, video restart or first streamed material. */
 extern	qboolean gl_materialmaps_present;
 void	GL_MaterialParams (float *out);	/* the world material vec3, #450 W2 */
+void	GL_BindMaterialMaps (const texture_t *t);
+void	GL_BindMaterialDefaults (void);
 
 #if defined(H2W)
 extern	cvar_t	r_netgraph;
@@ -729,6 +731,8 @@ void R_BuildFrustum (const vec3_t origin, const vec3_t pn, const vec3_t right,
 		     const vec3_t up, float fov_x, float fov_y, mplane_t out[4]);
 void R_AnimateLight(void);
 float R_LightPointColor (vec3_t p, lightcache_t *cache);
+void R_ClearLightProbes (void);
+float R_AddLightProbe (const vec3_t pos, float ambient);
 void GL_BuildLightmaps (void);
 void R_BuildWorldVBO (void);
 void R_FreeWorldVBO (void);

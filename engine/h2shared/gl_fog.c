@@ -19,12 +19,13 @@ You should have received a copy of the GNU General Public License
 along with this program; if not, write to the Free Software
 Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
-//gl_fog.c -- global fog (shader-based, no fixed-function GL)
+//gl_fog.c -- global and brush-triggered view fog
 
 #include "quakedef.h"
 #include "mathlib.h"
 #include "gl_shader.h"
 #include "gl_uniforms.h"
+#include "gl_fogvolume.h"
 
 extern float skyfog;	/* gl_sky.c: r_skyfog, or the worldspawn key */
 
@@ -56,6 +57,17 @@ static cvar_t gl_fogenable = {"gl_fogenable", "0", CVAR_ARCHIVE};
 static cvar_t gl_underwaterfog = {"gl_underwaterfog", "0", CVAR_ARCHIVE};
 static cvar_t gl_fogautocolor = {"gl_fogautocolor", "1", CVAR_ARCHIVE};
 static cvar_t gl_fogstart = {"gl_fogstart", "800", CVAR_ARCHIVE};
+static cvar_t r_vfog = {"r_vfog", "1", CVAR_ARCHIVE};
+
+typedef struct {
+	int model;
+	vec3_t origin;
+	float density;
+	vec3_t color;
+} fog_volume_t;
+
+static fog_volume_t fog_volumes[MAX_MODELS];
+static int num_fog_volumes;
 
 typedef struct {
 	cvar_t red, green, blue, end;
@@ -246,6 +258,87 @@ void Fog_FogCommand_f (void)
 	}
 }
 
+/* Static trigger brushes are in the client's BSP, even when the server
+ * has no spawn function for them. Do not depend on server edict order,
+ * a matching progs.dat, or the player touching the brush. */
+static void Fog_ParseVolumes (const char *data)
+{
+	if (!strstr (data, "trigger_fog"))
+		return;
+
+	while ((data = COM_Parse (data)) != NULL && !strcmp (com_token, "{"))
+	{
+		fog_volume_t volume = {0};
+		qboolean trigger = false, has_fog = false, valid_origin = true;
+		char key[32], extra;
+
+		while ((data = COM_Parse (data)) != NULL && strcmp (com_token, "}"))
+		{
+			q_strlcpy (key, com_token, sizeof(key));
+			data = COM_Parse (data);
+			if (!data)
+				return;
+			if (!strcmp (key, "classname"))
+				trigger = !strcmp (com_token, "trigger_fog");
+			else if (!strcmp (key, "model"))
+			{
+				char *end;
+				long n = 0;
+				if (com_token[0] == '*' && com_token[1] >= '0' && com_token[1] <= '9')
+				{
+					n = strtol (com_token + 1, &end, 10);
+					if (*end || n >= cl.worldmodel->numsubmodels)
+						n = 0;
+				}
+				volume.model = (int)n;
+			}
+			else if (!strcmp (key, "origin"))
+			{
+				float *p = volume.origin;
+				valid_origin = sscanf (com_token, "%f %f %f %c", p, p+1, p+2, &extra) == 3 &&
+					!IS_NAN (p[0]) && !IS_NAN (p[1]) && !IS_NAN (p[2]);
+			}
+			else if (!strcmp (key, "_fog"))
+			{
+				float *c = volume.color;
+				has_fog = sscanf (com_token, "%f %f %f %f %c", &volume.density,
+						  c, c+1, c+2, &extra) == 4 &&
+					!IS_NAN (volume.density) && volume.density >= 0 &&
+					!IS_NAN (c[0]) && !IS_NAN (c[1]) && !IS_NAN (c[2]);
+			}
+		}
+		if (!data)
+			return;
+		if (!trigger)
+			continue;
+		if (!volume.model || !has_fog || !valid_origin)
+		{
+			Con_Printf ("Ignoring trigger_fog with invalid model, origin or _fog\n");
+			continue;
+		}
+		if (num_fog_volumes == MAX_MODELS)
+		{
+			Con_Printf ("Too many trigger_fog brushes (limit %d)\n", MAX_MODELS);
+			return;
+		}
+		fog_volumes[num_fog_volumes++] = volume;
+	}
+}
+
+static const fog_volume_t *Fog_ViewVolume (void)
+{
+	int i;
+
+	/* Last matching brush wins, so a later room can override a hall. */
+	for (i = num_fog_volumes - 1; i >= 0; --i)
+	{
+		const fog_volume_t *v = &fog_volumes[i];
+		if (FogVolume_Contains (cl.worldmodel, v->model, v->origin, r_origin))
+			return v;
+	}
+	return NULL;
+}
+
 /*
 =============
 Fog_ParseWorldspawn
@@ -259,6 +352,7 @@ void Fog_ParseWorldspawn (void)
 	const char *data;
 
 	//initially no fog
+	num_fog_volumes = 0;
 	fog_density = DEFAULT_DENSITY;
 	fog_red = DEFAULT_GRAY;
 	fog_green = DEFAULT_GRAY;
@@ -302,17 +396,25 @@ void Fog_ParseWorldspawn (void)
 				fog_density, fog_red, fog_green, fog_blue);
 		}
 	}
+	Fog_ParseVolumes (data);
 }
 
 static void Fog_AuthoredFrame (void)
 {
+	const fog_volume_t *volume = r_vfog.integer ? Fog_ViewVolume () : NULL;
 	float *c = r_fog_color;
 	float density, f;
 	int i;
 
 	r_fog_start = 0;
 
-	if (fade_done > cl.time)
+	/* Overlay only this view. Global fades continue while inside. */
+	if (volume)
+	{
+		density = volume->density;
+		VectorCopy (volume->color, c);
+	}
+	else if (fade_done > cl.time)
 	{
 		f = (fade_done - cl.time) / fade_time;
 		density = f * old_density + (1.0 - f) * fog_density;
@@ -458,17 +560,6 @@ void Fog_StopAdditive (void)
 
 //==============================================================================
 //
-//  VOLUMETRIC FOG
-//
-//==============================================================================
-
-cvar_t r_vfog = {"r_vfog", "1", CVAR_NONE};
-
-void Fog_DrawVFog (void){}
-void Fog_MarkModels (void){}
-
-//==============================================================================
-//
 //  INIT
 //
 //==============================================================================
@@ -478,12 +569,12 @@ void Fog_NewMap (void)
 	/* Both signon paths derive this from the client's world BSP. */
 	map_fog_color = Fog_MapColor (cl.mapname);
 	Fog_ParseWorldspawn ();
-	Fog_MarkModels ();
 }
 
 void Fog_Init (void)
 {
 	size_t i;
+	Cvar_RegisterVariable (&r_vfog);
 	Cvar_RegisterVariable (&gl_fogenable);
 	Cvar_RegisterVariable (&gl_underwaterfog);
 	Cvar_RegisterVariable (&gl_fogautocolor);

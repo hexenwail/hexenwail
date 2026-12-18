@@ -28,6 +28,12 @@ of a listen server, and every client of `h2ded`, sees none.
 float pimpmodel(entity ref, vector glow_color)
 ```
 
+Returns `1.0` for a precached model and `0.0` for a missing, empty or
+unprecached name. On older builds affected by [#992](https://github.com/hexenwail/hexenwail/issues/992),
+use `if (pimpmodel(...))` rather than comparing the result with `1`:
+success was nonzero but not the float `1.0`. A successful call on a
+dedicated server confirms the precache only; it does not light remote clients.
+
 Everything else is read off `ref` — **the entity passed as the first argument,
 not the entity that made the call.** That distinction matters: gamecode is free
 to build a throwaway entity, stuff fields onto it and pimp that instead, and
@@ -97,6 +103,11 @@ travels:
 | `EF_GLOW`, `EF_ILLUMINATE`, `XF_NO_DLIGHT` | **shared** | spawnflag 16 keeps them per-entity |
 | `EF_SPIN`, `EF_FLOAT` | **shared** | none: 16 does not apply to motion |
 | `flags` (trail / transparency) | shared, plus a per-entity layer when non-zero | — |
+
+To silence one of two visible props, pass **that prop** with spawnflags
+`80` (16 + 64). Passing a separate hidden controller with `80` silences
+the controller, not its neighbours. With `64` alone both props and all
+other instances of that model stop casting dynamic light.
 
 Sharing is the default because the controller is never drawn (see
 [below](#the-controller-is-never-drawn)): what a mapper sees is the other

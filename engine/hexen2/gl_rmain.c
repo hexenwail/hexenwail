@@ -261,6 +261,7 @@ cvar_t	r_lerp_viewmodel = {"r_lerp_viewmodel", "0", CVAR_ARCHIVE};
 cvar_t	r_lerp_fixed = {"r_lerp_fixed", "0", CVAR_ARCHIVE};
 cvar_t	r_lerp_muzzle = {"r_lerp_muzzle", "0", CVAR_ARCHIVE};
 cvar_t	r_lerp_model_light = {"r_lerp_model_light", "0", CVAR_ARCHIVE};
+cvar_t	r_lightprobes = {"r_lightprobes", "0", CVAR_ARCHIVE};
 /* When 1 (default), world-model lerp uses a halved effective duration so
  * the blend completes by the midpoint of the inter-pose interval — the
  * eye then reads a crisp target pose for the remainder.  Matches the
@@ -535,6 +536,7 @@ int	r_showfields_edict = 0;
 cvar_t	r_pointfile_depthtest = {"r_pointfile_depthtest", "1", CVAR_NONE};	/* 0 = draw the `pointfile` leak arrows through world geometry (uhexen2-nwx1) */
 cvar_t	r_clearcolor = {"r_clearcolor", "0", CVAR_ARCHIVE};
 cvar_t	r_external_textures = {"r_external_textures", "1", CVAR_ARCHIVE};	/* HD replacement textures; uhexen2-dbnh, renamed uhexen2-yz1b */
+cvar_t	r_texture_streaming = {"r_texture_streaming", "0", CVAR_ARCHIVE};
 cvar_t	r_texture_external  = {"r_texture_external", "1", CVAR_NONE};		/* deprecated; uhexen2-yz1b */
 
 /* uhexen2-yz1b: r_texture_external was a DEAD cvar defaulting to 0 -- it gated
@@ -561,18 +563,8 @@ void R_TextureExternal_Deprecated (cvar_t *var)
 
 cvar_t	r_texture_external_hud = {"r_texture_external_hud", "0", CVAR_ARCHIVE};
 
-/* Material maps -- _norm / _bump / _gloss sidecars.  uhexen2-mfql.
- *
- * r_materialmaps gates both the load (Mod_LoadTextures) and the shader, so
- * turning it off stops the effect at once and reclaims the VRAM at the next
- * map load.  Default 1 to match _glow, which is also on by default: a pack
- * that ships these files expects them used, and nothing loads for a pack
- * that does not ship them.  Note it sits behind r_external_textures -- with
- * no replacement texture there is no sidecar to find.
- *
- * The three tuning knobs are live and cost nothing when a map has no
- * material maps at all, since the C side skips the uniform upload entirely
- * for a texture with no sidecar. */
+/* Material sidecars can also accompany the embedded diffuse. The switch
+ * gates lookup at load time and shading live; _orm replaces _gloss. */
 cvar_t	r_materialmaps = {"r_materialmaps", "1", CVAR_ARCHIVE};
 cvar_t	r_normalmap_intensity = {"r_normalmap_intensity", "1", CVAR_ARCHIVE};
 cvar_t	r_gloss_intensity = {"r_gloss_intensity", "1", CVAR_ARCHIVE};
@@ -1229,6 +1221,28 @@ static void R_DrawSpriteModel (entity_t *e)
 	frame = R_SpriteAxes (e, &r_spritedesc);
 	if (!frame)
 		return;
+	if (frame->pending_frame >= 0)
+	{
+		int i;
+
+		if (e->alpha == ENTALPHA_ZERO ||
+		    (e->alpha == ENTALPHA_DEFAULT && r_fx_alpha.value == 0 &&
+		     ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))))
+			return;
+
+		/* Sprites reach this pass without a frustum test. Test the actual
+		 * billboard (its origin need not be centered) before touching art. */
+		for (i = 0; i < 4; i++)
+		{
+			float up = DotProduct (r_spritedesc.vup, frustum[i].normal);
+			float right = DotProduct (r_spritedesc.vright, frustum[i].normal);
+			if (DotProduct (e->origin, frustum[i].normal)
+			    + up * (up < 0 ? frame->down : frame->up)
+			    + right * (right < 0 ? frame->left : frame->right) < frustum[i].dist)
+				return;
+		}
+		Mod_EnsureSpriteFrame (e->model->name, frame);
+	}
 	sprite_alpha = R_SpriteAlpha (e, frame);
 	if (sprite_alpha <= 0.0f)
 		return;
@@ -1679,11 +1693,11 @@ static void GL_DrawAliasSkeletal (entity_t *e, aliashdr_t *paliashdr,
 	 * as a pair every draw, so neither a world-space direction from the
 	 * instanced path nor anyone else's survives into this one (hazard 5). */
 	{
-		float	mat[3], dir[3];
+		float	mat[4], dir[3];
 
 		GL_GetAliasMaterial (mat);
 		GL_GetAliasLightDir (dir);
-		R_SetAliasMaterialU (mat[0], mat[1], mat[2]);
+		R_SetAliasMaterialU (mat[0], mat[1], mat[2], mat[3]);
 		R_SetAliasLightDirU (dir);
 	}
 	R_FlushUniforms ();
@@ -2623,6 +2637,17 @@ static void AliasModelGetLightInfo (entity_t *e)
 	ambientlight = shadelight = R_LightPointColor (adjust_origin, &e->lightcache);
 }
 
+static void AliasModelSampleLight (entity_t *e)
+{
+	/* With shadows the floor was sampled before the lighting overrides.
+	 * Only ordinary world models get the indirect term, never the weapon
+	 * (its light level feeds monster AI) or an authored light style. */
+	if (!r_shadows.integer)
+		AliasModelGetLightInfo (e);
+	if (r_lightprobes.integer)
+		ambientlight = shadelight = R_AddLightProbe (e->lightcache.pos, ambientlight);
+}
+
 /*
 ===============
 R_CausticsIntensity
@@ -2704,12 +2729,11 @@ Returns with the material uniform state staged for the next GL_ImmEnd; the
 caller is responsible for calling R_ClearAliasMaterial on the way out, the
 same contract GL_SetAliasCaustics and GL_SetAliasDlight already have.
 
-`eyeframe` picks which frame the light direction is uploaded in, and must match
-the v_matpos the program's vertex shader fills: true for the immediate and
-skeletal programs, false (world space) for the instanced one.
+The immediate and skeletal paths use eye space. Instanced batches set
+their own world-space direction in R_DrawAliasInstanced.
 ===============
 */
-static qboolean R_SetAliasMaterial (GLuint norm, GLuint gloss, qboolean eyeframe)
+static void R_SetAliasMaterial (GLuint norm, GLuint gloss, qboolean orm)
 {
 	vec3_t	dir;
 	float	nrm, gls;
@@ -2717,8 +2741,8 @@ static qboolean R_SetAliasMaterial (GLuint norm, GLuint gloss, qboolean eyeframe
 
 	if (!r_materialmaps.integer || (!norm && !gloss))
 	{
-		GL_SetAliasMaterial (0.0f, 0.0f, 1.0f);
-		return false;
+		GL_SetAliasMaterial (0.0f, 0.0f, 1.0f, false);
+		return;
 	}
 
 	nrm = r_normalmap_intensity.value;
@@ -2727,8 +2751,8 @@ static qboolean R_SetAliasMaterial (GLuint norm, GLuint gloss, qboolean eyeframe
 	if (gls < 0.0f) gls = 0.0f;
 	if (nrm == 0.0f && gls == 0.0f)
 	{
-		GL_SetAliasMaterial (0.0f, 0.0f, 1.0f);
-		return false;
+		GL_SetAliasMaterial (0.0f, 0.0f, 1.0f, false);
+		return;
 	}
 
 	/* One or the other may be missing -- a pack that ships relief but no
@@ -2740,22 +2764,18 @@ static qboolean R_SetAliasMaterial (GLuint norm, GLuint gloss, qboolean eyeframe
 	maps[1] = gloss ? gloss : gl_null_gloss_texture;
 	R_BindTextures (3, 2, maps);
 
-	if (eyeframe)
-		R_AliasMaterialLightDirEye (dir);
-	else
-		R_AliasMaterialLightDirWorld (dir);
+	R_AliasMaterialLightDirEye (dir);
 	GL_SetAliasLightDir (dir);
 
 	/* pow() with a zero or negative exponent returns 1 for every angle, so a
 	 * mistyped r_gloss_exponent would flood the model with flat white rather
 	 * than doing nothing.  Floor it at 1, as GL_MaterialParams does. */
-	GL_SetAliasMaterial (nrm, gls, q_max(1.0f, r_gloss_exponent.value));
-	return true;
+	GL_SetAliasMaterial (nrm, gls, q_max(1.0f, r_gloss_exponent.value), orm);
 }
 
 static void R_ClearAliasMaterial (void)
 {
-	GL_SetAliasMaterial (0.0f, 0.0f, 1.0f);
+	GL_SetAliasMaterial (0.0f, 0.0f, 1.0f, false);
 }
 
 /*
@@ -3033,8 +3053,7 @@ static void R_DrawAliasModel (entity_t *e)
 	else
 	{
 		sampled = true;
-		if (!r_shadows.integer)
-			AliasModelGetLightInfo (e);
+		AliasModelSampleLight (e);
 
 		/* THE ONE ARM OF THIS CHAIN THAT TAKES DYNAMIC LIGHT, and so the
 		 * only one phase C can move to the GPU (uhexen2-waum).  When the
@@ -3145,7 +3164,7 @@ static void R_DrawAliasModel (entity_t *e)
 	//
 	// locate the proper data
 	//
-	paliashdr = (aliashdr_t *)Mod_Extradata (e->model);
+	paliashdr = Mod_AliasForDraw (clmodel);
 
 	c_alias_polys += paliashdr->numtris;
 
@@ -3493,7 +3512,7 @@ static void R_DrawAliasModel (entity_t *e)
 
 		R_SetAliasMaterial (paliashdr->gl_norm_texturenum[skinnum][anim_mat],
 				    paliashdr->gl_gloss_texturenum[skinnum][anim_mat],
-				    true);
+				    paliashdr->gl_orm[skinnum][anim_mat]);
 	}
 	else
 		R_ClearAliasMaterial ();
@@ -3716,7 +3735,6 @@ static qboolean		inst_collected[MAX_VISEDICTS]; /* true if visedict was instance
 /* Per-entity bookkeeping for shadow/batch passes after instanced draw */
 typedef struct {
 	entity_t	*ent;
-	aliashdr_t	*hdr;
 	int		pose;
 	int		prevpose;
 	float		blend;
@@ -3724,6 +3742,7 @@ typedef struct {
 	GLuint		fb_tex;		/* fullbright texture (0 if none) */
 	GLuint		norm_tex;	/* material sidecars, 0 if none (uhexen2-4kcb) */
 	GLuint		gloss_tex;
+	qboolean	orm;
 } inst_entity_t;
 static inst_entity_t	inst_entities[MAX_ALIAS_INSTANCES];
 static int		num_inst_entities;
@@ -3731,11 +3750,12 @@ static int		num_inst_entities;
 /* Sort key for batch grouping */
 typedef struct {
 	int	instance_idx;
-	size_t	model_key;	/* aliashdr_t pointer as integer */
+	qmodel_t *model;
 	GLuint	skin_tex;
 	GLuint	fb_tex;
 	GLuint	norm_tex;	/* uhexen2-4kcb */
 	GLuint	gloss_tex;
+	qboolean orm;
 } inst_sort_t;
 
 /*
@@ -3786,12 +3806,11 @@ static world_instance_t	world_instances[MAX_WORLD_INSTANCES];
 static int		num_world_instances;
 
 typedef struct {
+	const texture_t *material;	/* resolved animation frame, including all sidecars */
 	GLuint		tex;		/* gl_texturenum */
-	GLuint		fb_tex;		/* gl_fb_texturenum or gl_null_fb_texture — uhexen2-61bb */
 	GLuint		instance;	/* world_instances[] index */
 	GLuint		first;		/* surf->vbo_firstindex */
 	GLuint		count;		/* surf->vbo_numtris * 3 */
-	int		texeff_class;	/* the texture's jsHexen2 shine class (#809) */
 } world_surf_key_t;
 static world_surf_key_t	world_surf_keys[MAX_WORLD_SURF_KEYS];
 static int		num_world_surf_keys;
@@ -4065,8 +4084,7 @@ void R_CollectBrushInstances (void)
 						texture_t *t = R_TextureAnimation (e, psurf->texinfo->texture);
 						world_surf_key_t *wsk = &world_surf_keys_fence[num_world_surf_keys_fence++];
 						wsk->tex      = t->gl_texturenum;
-						wsk->fb_tex   = t->gl_fb_texturenum ? t->gl_fb_texturenum : gl_null_fb_texture;
-						wsk->texeff_class = t->texeff_class;
+						wsk->material = t;
 						wsk->instance = instance_idx;
 						wsk->first    = psurf->vbo_firstindex;
 						wsk->count    = psurf->vbo_numtris * 3;
@@ -4080,8 +4098,7 @@ void R_CollectBrushInstances (void)
 						texture_t *t = R_TextureAnimation (e, psurf->texinfo->texture);
 						world_surf_key_t *wsk = &world_surf_keys[num_world_surf_keys++];
 						wsk->tex      = t->gl_texturenum;
-						wsk->fb_tex   = t->gl_fb_texturenum ? t->gl_fb_texturenum : gl_null_fb_texture;
-						wsk->texeff_class = t->texeff_class;
+						wsk->material = t;
 						wsk->instance = instance_idx;
 						wsk->first    = psurf->vbo_firstindex;
 						wsk->count    = psurf->vbo_numtris * 3;
@@ -4117,8 +4134,8 @@ static void R_DispatchBrushInstancedPass (
 		/* The fragment set (#450 W2) -- the fog, alpha threshold and forced
 		 * opaque alpha the caller used to upload by hand, and the one world
 		 * overbright (R_WorldOverbright, #489) -- and sworld_vert's pair from
-		 * VertParams (W1), once per instance, before its draws; the
-		 * texture binds between here and them write no block. */
+		 * VertParams (W1), once per instance. Per-texture material
+		 * bindings flush their own WorldFrag changes. */
 		R_SetWorldFrag (r_fog_density, r_fog_color, alpha_threshold, 1.0f,
 				R_WorldOverbright (), 0.0f, 0.0f);
 		R_SetMVP (world_instances[inst].mvp);
@@ -4127,22 +4144,21 @@ static void R_DispatchBrushInstancedPass (
 		while (i < num_keys && keys[i].instance == inst)
 		{
 			GLuint cur_tex = keys[i].tex;
-			GLuint cur_fb  = keys[i].fb_tex;
+			const texture_t *t = keys[i].material;
 			/* Bind the fullbright mask at TU2 first so the matching
 			 * sworld_frag sample picks it up for this (instance, tex)
 			 * group, then the diffuse at TU0.  uhexen2-61bb. */
-			R_BindTextureSlot (2, cur_fb);
+			R_BindTextureSlot (2, t->gl_fb_texturenum ? t->gl_fb_texturenum : gl_null_fb_texture);
 			R_BindTextureSlot (0, cur_tex);
-			if (r_texeff_live)
-				R_TextEff_BindWorldClass (keys[i].texeff_class);	/* #809 */
+			GL_BindMaterialMaps (t);
 			while (i < num_keys && keys[i].instance == inst &&
-			       keys[i].tex == cur_tex)
+			       keys[i].material == t)
 			{
 				GLuint run_first = keys[i].first;
 				GLuint run_count = keys[i].count;
 				i++;
 				while (i < num_keys && keys[i].instance == inst &&
-				       keys[i].tex == cur_tex &&
+				       keys[i].material == t &&
 				       keys[i].first == run_first + run_count)
 				{
 					run_count += keys[i].count;
@@ -4273,8 +4289,8 @@ static int inst_sort_cmp (const void *a, const void *b)
 {
 	const inst_sort_t *sa = (const inst_sort_t *)a;
 	const inst_sort_t *sb = (const inst_sort_t *)b;
-	if (sa->model_key != sb->model_key)
-		return (sa->model_key < sb->model_key) ? -1 : 1;
+	if (sa->model != sb->model)
+		return (sa->model < sb->model) ? -1 : 1;
 	if (sa->skin_tex != sb->skin_tex)
 		return (sa->skin_tex < sb->skin_tex) ? -1 : 1;
 	return 0;
@@ -4369,7 +4385,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * have one and the threshold was too aggressive on dense maps.
 	 * uhexen2-l0ac. */
 
-	paliashdr = (aliashdr_t *)Mod_Extradata(clmodel);
+	paliashdr = Mod_AliasForDraw (clmodel);
 	gm = GL_GetAliasGPUMesh(paliashdr);
 	/* GL_MakeAliasGPUMesh builds one pose buffer per mesh, ssbo_pose for
 	 * PV_QUAKE1 and ssbo_pose_md3 for PV_MD3, so admit a mesh on its own
@@ -4380,6 +4396,13 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	if (!gm || !gm->valid || gm->poseverttype == PV_IQM ||
 	    !(gm->poseverttype == PV_MD3 ? gm->ssbo_pose_md3 : gm->ssbo_pose))
 		return false;
+
+	/* A lazy mesh rebuild (e.g. after vid_restart) must publish the new
+	 * slot too. Texture uploads can move or evict the CPU header while
+	 * collecting other models, but only a reload releases this GPU slot,
+	 * and that reload publishes its replacement on the same model. */
+	clmodel->gpu_mesh_slot = paliashdr->gpu_mesh;
+	clmodel->gpu_mesh_slot_gen = paliashdr->gpu_mesh_gen;
 
 	/* --- Lighting (same as R_DrawAliasModel) --- */
 	VectorCopy(e->origin, r_entorigin);
@@ -4416,8 +4439,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	else
 	{
 		sampled = true;
-		if (!r_shadows.integer)
-			AliasModelGetLightInfo(e);
+		AliasModelSampleLight (e);
 
 		/* See the twin of this loop in R_DrawAliasModel for why it stands
 		 * down and what that costs.  uhexen2-waum. */
@@ -4660,9 +4682,9 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 			paliashdr->gl_norm_texturenum[skinnum][anim];
 		inst_entities[num_alias_instances].gloss_tex =
 			paliashdr->gl_gloss_texturenum[skinnum][anim];
+		inst_entities[num_alias_instances].orm = paliashdr->gl_orm[skinnum][anim];
 	}
 	inst_entities[num_alias_instances].ent = e;
-	inst_entities[num_alias_instances].hdr = paliashdr;
 	inst_entities[num_alias_instances].pose = pose;
 	inst_entities[num_alias_instances].prevpose = prevpose;
 	inst_entities[num_alias_instances].blend = lerpfrac;
@@ -4715,15 +4737,16 @@ static void R_CollectAndBatchAliasInstances (void)
 			{
 				int idx = num_alias_instances - 1;
 				inst_collected[i] = true;
-				/* Use skin/hdr already resolved in R_CollectAliasInstance
-				 * — avoids a second Mod_Extradata that could return a
-				 * different pointer after cache eviction. */
+				/* Uploading the next instance's skin can move or evict
+				 * any cached header. Key by the stable model, and keep
+				 * the texture names resolved during collection. */
 				inst_sort_keys[idx].instance_idx = idx;
-				inst_sort_keys[idx].model_key = (size_t)inst_entities[idx].hdr;
+				inst_sort_keys[idx].model = e->model;
 				inst_sort_keys[idx].skin_tex = inst_entities[idx].skin_tex;
 				inst_sort_keys[idx].fb_tex = inst_entities[idx].fb_tex;
 				inst_sort_keys[idx].norm_tex = inst_entities[idx].norm_tex;
 				inst_sort_keys[idx].gloss_tex = inst_entities[idx].gloss_tex;
+				inst_sort_keys[idx].orm = inst_entities[idx].orm;
 			}
 		}
 	}
@@ -4748,20 +4771,20 @@ static void R_CollectAndBatchAliasInstances (void)
 	/* Build batch list */
 	{
 		alias_batch_t *batch = &alias_batches[0];
-		aliashdr_t *hdr = (aliashdr_t *)(size_t)inst_sort_keys[0].model_key;
 
-		batch->hdr = hdr;
+		batch->model = inst_sort_keys[0].model;
 		batch->skin_tex = inst_sort_keys[0].skin_tex;
 		batch->fb_tex = inst_sort_keys[0].fb_tex;
 		batch->norm_tex = inst_sort_keys[0].norm_tex;
 		batch->gloss_tex = inst_sort_keys[0].gloss_tex;
+		batch->orm = inst_sort_keys[0].orm;
 		batch->first = 0;
 		batch->count = 1;
 		num_alias_batches = 1;
 
 		for (i = 1; i < num_alias_instances; i++)
 		{
-			if (inst_sort_keys[i].model_key == inst_sort_keys[i-1].model_key &&
+			if (inst_sort_keys[i].model == inst_sort_keys[i-1].model &&
 			    inst_sort_keys[i].skin_tex == inst_sort_keys[i-1].skin_tex)
 			{
 				batch->count++;
@@ -4771,11 +4794,12 @@ static void R_CollectAndBatchAliasInstances (void)
 				if (num_alias_batches >= MAX_ALIAS_BATCHES)
 					break;
 				batch = &alias_batches[num_alias_batches++];
-				batch->hdr = (aliashdr_t *)(size_t)inst_sort_keys[i].model_key;
+				batch->model = inst_sort_keys[i].model;
 				batch->skin_tex = inst_sort_keys[i].skin_tex;
 				batch->fb_tex = inst_sort_keys[i].fb_tex;
 				batch->norm_tex = inst_sort_keys[i].norm_tex;
 				batch->gloss_tex = inst_sort_keys[i].gloss_tex;
+				batch->orm = inst_sort_keys[i].orm;
 				batch->first = i;
 				batch->count = 1;
 			}
@@ -4894,7 +4918,8 @@ static void R_DrawAliasInstanced (void)
 	for (b = 0; b < num_alias_batches; b++)
 	{
 		alias_batch_t	*batch = &alias_batches[b];
-		alias_gpu_mesh_t *gm = GL_GetAliasGPUMesh(batch->hdr);
+		int slot = batch->model->gpu_mesh_slot;
+		alias_gpu_mesh_t *gm = slot >= 0 ? &alias_gpu_meshes[slot] : NULL;
 
 		if (!gm || !gm->valid)
 			continue;
@@ -4941,12 +4966,12 @@ static void R_DrawAliasInstanced (void)
 				maps[1] = batch->gloss_tex ? batch->gloss_tex : gl_null_gloss_texture;
 				R_BindTextures (3, 2, maps);
 
-				R_SetAliasMaterialU (nrm, gls, q_max(1.0f, r_gloss_exponent.value));
+				R_SetAliasMaterialU (nrm, gls, q_max(1.0f, r_gloss_exponent.value), batch->orm);
 				R_AliasMaterialLightDirWorld (dir);
 				R_SetAliasLightDirU (dir);
 			}
 			else
-				R_SetAliasMaterialU (0.0f, 0.0f, 1.0f);
+				R_SetAliasMaterialU (0.0f, 0.0f, 1.0f, 0.0f);
 		}
 
 		/* Bind pose SSBO only if changed from last batch */
@@ -4997,7 +5022,7 @@ static void R_DrawAliasInstanced (void)
 		for (i = 0; i < num_inst_entities; i++)
 		{
 			entity_t *se = inst_entities[i].ent;
-			aliashdr_t *shdr = inst_entities[i].hdr;
+			aliashdr_t *shdr;
 			int spose = inst_entities[i].pose;
 			float an;
 
@@ -5006,6 +5031,7 @@ static void R_DrawAliasInstanced (void)
 			 * or the toggle depends on which path an entity took. */
 			if (se->model && (se->model->flags & MOD_NOSHADOW))
 				continue;
+			shdr = (aliashdr_t *)Mod_Extradata (se->model);
 
 			/* GL_DrawAliasShadow consumes two per-entity globals:
 			 * lightspot (floor height, a side effect of R_LightPoint*)
@@ -5106,7 +5132,7 @@ static void R_DrawAliasInstanced (void)
 			 * the glow mask by the relief and add the specular a second
 			 * time.  uhexen2-4kcb.  The light direction is left as the
 			 * main pass left it; with the material off nothing reads it. */
-			R_SetAliasMaterialU (0.0f, 0.0f, 1.0f);
+			R_SetAliasMaterialU (0.0f, 0.0f, 1.0f, 0.0f);
 			R_FlushUniforms ();
 
 			GL_BindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, prog->ubo_shadedots);
@@ -5124,13 +5150,14 @@ static void R_DrawAliasInstanced (void)
 			for (b = 0; b < num_alias_batches; b++)
 			{
 				alias_batch_t *batch = &alias_batches[b];
+				int slot = batch->model->gpu_mesh_slot;
 				alias_gpu_mesh_t *gm;
 				GLuint pose_ssbo;
 
 				if (!batch->fb_tex)
 					continue;
 
-				gm = GL_GetAliasGPUMesh(batch->hdr);
+				gm = slot >= 0 ? &alias_gpu_meshes[slot] : NULL;
 				if (!gm || !gm->valid)
 					continue;
 
@@ -5289,6 +5316,8 @@ static void R_DumpAliasInfo (void)
 		/* NULL cache: a debug dump must not seed or disturb the
 		 * entity's real light cache. */
 		amb = R_LightPointColor(adjust_origin, NULL);
+		if (r_lightprobes.integer)
+			amb = R_AddLightProbe (adjust_origin, amb);
 
 		Con_Printf("%3d %4d %-30s %-30s (%7.1f %7.1f %7.1f) amb=%6.1f lc=(%6.1f %6.1f %6.1f)\n",
 			   i, (int)(e - cl_entities), e->model->name, fbuf,
@@ -6923,6 +6952,7 @@ static void R_RenderScene (void)
 
 	RPROF_CPU_BEGIN();
 	R_DrawWorld ();		// adds static entities to the list
+	R_DrawDecals ();
 	RPROF_CPU_END(rprof_cpu_drawworld);
 
 	/* r_ssao: the world's depth, before the sky or any entity writes some

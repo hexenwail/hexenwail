@@ -82,7 +82,7 @@ static float	imm_soft[3] = { 0.0f, 0.0f, 0.0f };
  * lightdir is the direction relief is lit from, in the frame that program's
  * v_matpos uses.  Its resting value is +Z, a unit vector, so the shader's
  * normalize() is safe even on a batch that never sets it. */
-static float	imm_alias_material[3] = { 0.0f, 0.0f, 1.0f };
+static float	imm_alias_material[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
 static float	imm_alias_lightdir[3] = { 0.0f, 0.0f, 1.0f };
 static float	imm_alias_model[16] = {
 	1.0f, 0.0f, 0.0f, 0.0f,
@@ -321,11 +321,12 @@ void GL_GetAliasCaustics (float *out2)
 
 /* uhexen2-4kcb.  Both intensities 0 disables the material path in the shader,
  * which is the resting state every non-alias user of gl_shader_alias sees. */
-void GL_SetAliasMaterial (float nrm, float gloss, float glossexp)
+void GL_SetAliasMaterial (float nrm, float gloss, float glossexp, qboolean orm)
 {
 	imm_alias_material[0] = nrm;
 	imm_alias_material[1] = gloss;
 	imm_alias_material[2] = glossexp;
+	imm_alias_material[3] = orm ? 1.0f : 0.0f;
 }
 
 void GL_SetAliasLightDir (const float *dir3)
@@ -337,11 +338,9 @@ void GL_SetAliasLightDir (const float *dir3)
 
 /* Read back for the skeletal path, which sets its uniforms directly rather
  * than through GL_ImmEnd -- the same reason GL_GetAliasModelMatrix exists. */
-void GL_GetAliasMaterial (float *out3)
+void GL_GetAliasMaterial (float *out4)
 {
-	out3[0] = imm_alias_material[0];
-	out3[1] = imm_alias_material[1];
-	out3[2] = imm_alias_material[2];
+	memcpy (out4, imm_alias_material, sizeof(imm_alias_material));
 }
 
 void GL_GetAliasLightDir (float *out3)
@@ -531,7 +530,7 @@ static void GL_ImmPushBlocks (const glprogram_t *shader, const float *mvp)
 			R_SetSoftParams (imm_soft[0], imm_soft[1], imm_soft[2]);
 			R_SetAliasTurb (imm_turb[0], imm_turb[1]);
 			R_SetAliasMaterialU (imm_alias_material[0], imm_alias_material[1],
-					    imm_alias_material[2]);
+					    imm_alias_material[2], imm_alias_material[3]);
 			R_SetAliasLightDirU (imm_alias_lightdir);
 		}
 

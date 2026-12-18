@@ -555,6 +555,7 @@ static void Case_DDSOrder (void)
 	byte d[156] = { 0 };
 	byte ktx[76] = { 0xab, 'K', 'T', 'X', ' ', '1', '1', 0xbb, 13, 10, 26, 10 };
 	imgreplace_t rep;
+	qboolean orm;
 
 	LE32 (ktx + 12, 0x04030201);
 	LE32 (ktx + 20, 1);
@@ -604,6 +605,10 @@ static void Case_DDSOrder (void)
 	WriteContainer ("textures/rank.dds", d, 136);
 	Check (IMG_LoadReplacement ("rank", NULL, true, &rep) && rep.blocks && rep.blocks[0] == 29,
 	       "dds: compressed DDS still beats KTX");
+	IMG_FreeReplacement (&rep);
+	WriteContainer ("textures/armor_orm.dds", d, 136);
+	Check (IMG_LoadReplacementSpecular ("armor", NULL, &rep, &orm) && orm &&
+	       rep.blocks && rep.blocks[0] == 29, "orm: compressed DDS remains compressed");
 	IMG_FreeReplacement (&rep);
 	Check (IMG_LoadReplacement ("rank", NULL, false, &rep) && rep.rgba && rep.rgba[0] == 62,
 	       "dds: decoded-only caller skips both compressed formats");
@@ -723,12 +728,34 @@ static void Case_TgaEdges (void)
 	       "tga: a truncated raw TGA is refused");
 }
 
+static void Case_Specular (void)
+{
+	imgreplace_t	rep;
+	qboolean	orm = true;
+
+	WriteImage ("textures/demo1/metal_gloss.png", 42, 0, 0, 255);
+	Check (IMG_LoadReplacementSpecular ("metal", "maps/demo1.bsp", &rep, &orm) &&
+	       !orm && rep.rgba && rep.rgba[0] == 42, "specular: per-map gloss fallback");
+	IMG_FreeReplacement (&rep);
+
+	WriteImage ("textures/metal_orm.png", 201, 82, 137, 255);
+	Check (IMG_LoadReplacementSpecular ("metal", "maps/demo1.bsp", &rep, &orm) &&
+	       orm && rep.rgba && rep.rgba[0] == 201 && rep.rgba[1] == 82 && rep.rgba[2] == 137,
+	       "specular: packed RGB wins over even a per-map gloss");
+	IMG_FreeReplacement (&rep);
+
+	Check (!IMG_LoadReplacementSpecular ("plain", NULL, &rep, &orm) &&
+	       !orm && !rep.rgba && !rep.blocks, "specular: no sidecar clears packed mode");
+}
+
 /* A replacement suffix that cannot fit MAX_QPATH whole is not probed under
  * its truncated spelling. */
 static void Case_LongReplacementNames (void)
 {
 	char		model[80], sky[64];
 	imgreplace_t	rep, solid, alpha;
+	qboolean	orm = true;
+	char		path[MAX_QPATH + sizeof(".png")];
 
 	memset (model, 'a', sizeof(model));
 	memcpy (model, "models/", 7);
@@ -736,6 +763,21 @@ static void Case_LongReplacementNames (void)
 	ResetProbes ();
 	Check (!IMG_LoadSpriteFrameReplacement (model, 3, &rep) && numprobes == 0,
 	       "sprite: an overlong frame name probes nothing");
+
+	model[60] = '\0';
+	ResetProbes ();
+	Check (!IMG_LoadReplacementSpecular (model, NULL, &rep, &orm) && !orm && numprobes == 0,
+	       "specular: an overlong ORM name probes nothing");
+	model[59] = '\0';
+	q_snprintf (path, sizeof(path), "%s_glo.png", model);
+	WriteImage (path, 30, 0, 0, 255);
+	Check (!IMG_LoadReplacementSpecular (model, NULL, &rep, &orm),
+	       "specular: never load a truncated gloss name");
+	q_snprintf (path, sizeof(path), "%s_orm.png", model);
+	WriteImage (path, 31, 0, 0, 255);
+	Check (IMG_LoadReplacementSpecular (model, NULL, &rep, &orm) && orm &&
+	       rep.rgba && rep.rgba[0] == 31, "specular: ORM can fit when gloss cannot");
+	IMG_FreeReplacement (&rep);
 
 	memset (sky, 'a', sizeof(sky));
 	sky[58] = '\0';			/* 58 + "_solid" needs 65 with the NUL */
@@ -1113,6 +1155,7 @@ int main (void)
 	Case_DDSOrder ();
 	Case_TgaTypes ();
 	Case_TgaEdges ();
+	Case_Specular ();
 	Case_SpriteFrame ();
 	Case_Sky ();
 	Case_LongReplacementNames ();

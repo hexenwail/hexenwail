@@ -409,9 +409,9 @@ void R_SetAliasSpans (float cell)
 	}
 }
 
-void R_SetAliasMaterialU (float normal, float gloss, float glossexp)
+void R_SetAliasMaterialU (float normal, float gloss, float glossexp, float orm)
 {
-	if (RU_Set4(aliasfrag.material, normal, gloss, glossexp, 0.0f))
+	if (RU_Set4(aliasfrag.material, normal, gloss, glossexp, orm))
 		afrag_dirty = true;
 }
 
@@ -492,6 +492,25 @@ void R_SetWorldDetail (float strength, float scale)
 {
 	worldframe_detail[0] = strength;
 	worldframe_detail[1] = scale;
+}
+
+/* Texture changes can come before R_SetWorldFrag (immediate) or after
+ * the batch's flush (indirect). Keep both copies in sync on a transition. */
+void R_BindWorldMaterial (qboolean orm, const float *activate3)
+{
+	float mode = orm ? 1.0f : 0.0f;
+
+	worldframe.material[3] = mode;
+	if (activate3 || worldfrag.material[3] != mode)
+	{
+		/* The first streamed material needs the live intensities now,
+		 * not on the second frame the surface is visible. */
+		if (activate3)
+			memcpy (worldframe.material, activate3, 3 * sizeof(float));
+		memcpy (worldfrag.material, worldframe.material, sizeof(worldfrag.material));
+		wfrag_dirty = true;
+		R_FlushUniforms ();
+	}
 }
 
 qboolean R_SetWorldShiny (const float *shiny4, float rusty)

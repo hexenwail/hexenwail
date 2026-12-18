@@ -100,6 +100,7 @@ typedef int qboolean;
 #define FS_ENT_FILE 1
 #define FS_ENT_DIRECTORY 2
 #define GAME_REGISTERED 1
+#define GAME_PORTALS 2
 #define q_snprintf snprintf
 #define q_strcasecmp strcasecmp
 static size_t q_strlcpy (char *d, const char *s, size_t n)
@@ -355,6 +356,12 @@ int main (int argc, char **argv)
 	CHECK(!load_bundled ("progs.dat"), "no implicit gamecode in mods");
 	strcpy (fs_gamedir_nopath, "portals");
 	CHECK(!load_bundled ("progs.dat"), "no implicit data1 gamecode in portals");
+	gameflags |= GAME_PORTALS;
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)) &&
+	      ends (out, "/portals/progs.dat"), "pak3 selects the expansion program");
+	CHECK(!load_bundled ("progs2.dat"), "never borrow the base alternate program");
+	vanilla = 1;
+	CHECK(!load_bundled ("progs.dat"), "pak3 alone does not override vanilla");
 
 	/* every gate in front of the bundle holds for state 3 */
 	reset (); in_portals (); vanilla = 1;
@@ -653,7 +660,7 @@ def composition_checks(flake):
     release tree too; this catches the two bundles CI does not build."""
     errs = []
     want = {
-        "nixos-bundled": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
+        "bundleClient": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
         "h2ded-bundled": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
         "release": ["${self.packages.${system}.gamecode-jshexen2}/share/hexenwail/variants \\\n"
                     "              $out/release/gamecode/",

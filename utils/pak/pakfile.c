@@ -25,7 +25,6 @@
 #include "util_io.h"
 #include "q_endian.h"
 #include "pathutil.h"
-#include "pakfile.h"
 #include "pak.h"
 #include "crc.h"
 
@@ -34,17 +33,15 @@
 pack_t *LoadPackFile (const char *packfile)
 {
 	dpackheader_t	header;
-	int			i, numpackfiles;
-	pakfiles_t		*newfiles;
-	pack_t			*pack;
-	FILE			*packhandle;
-	dpackfile_t		*info;
+	dpackfile_t	entry;
+	pack_t		*pack;
+	FILE		*packhandle;
+	long		filesize;
+	int		i;
 
-	packhandle = fopen (packfile, "rb");
-	if (!packhandle)
-		return NULL;
-
-	fread (&header, 1, sizeof(header), packhandle);
+	packhandle = SafeOpenRead (packfile);
+	if (fread (&header, sizeof(header), 1, packhandle) != 1)
+		COM_Error ("Cannot read packfile header in %s.", packfile);
 	if (header.id[0] != 'P' || header.id[1] != 'A' ||
 	    header.id[2] != 'C' || header.id[3] != 'K')
 	{
@@ -54,45 +51,43 @@ pack_t *LoadPackFile (const char *packfile)
 	header.dirofs = LittleLong (header.dirofs);
 	header.dirlen = LittleLong (header.dirlen);
 
-	numpackfiles = header.dirlen / sizeof(dpackfile_t);
+	if (fseek (packhandle, 0, SEEK_END) != 0 || (filesize = ftell (packhandle)) < 0)
+		COM_Error ("Cannot determine size of %s.", packfile);
+	if (header.dirofs < (int)sizeof(header) || header.dirlen < 0 ||
+	    header.dirlen % sizeof(entry) != 0 || header.dirofs > filesize - header.dirlen)
+		COM_Error ("Invalid directory in %s (offset %i, length %i, file size %li).",
+				packfile, header.dirofs, header.dirlen, filesize);
+	if (!header.dirlen)
+		COM_Error ("%s has no files.", packfile);
+	if (fseek (packhandle, header.dirofs, SEEK_SET) != 0)
+		COM_Error ("Cannot seek to directory in %s.", packfile);
 
-	if (header.dirlen < 0 || header.dirofs < 0)
-	{
-		COM_Error ("Invalid packfile %s (dirlen: %i, dirofs: %i)",
-				packfile, header.dirlen, header.dirofs);
-	}
 	pack = (pack_t *) SafeMalloc (sizeof(pack_t));
-	strcpy(pack->filename, packfile);
+	pack->filename = packfile;
+	pack->filesize = filesize;
 	pack->handle = packhandle;
-	pack->numfiles = numpackfiles;
-	if (!numpackfiles)
-	{	// let the caller worry about it
-		pack->crc = 0;
-		pack->files = (pakfiles_t *) SafeMalloc (sizeof(pakfiles_t));
-		return pack;
-	}
-// this is for reading, so don't mind about MAX_FILES_IN_PACK limit.
-	info = (dpackfile_t *) SafeMalloc (header.dirlen);
-	newfiles = (pakfiles_t *) SafeMalloc (numpackfiles * sizeof(pakfiles_t));
+	// Readers do not impose the engine's MAX_FILES_IN_PACK limit.
+	pack->numfiles = header.dirlen / sizeof(entry);
+	pack->files = (pakfiles_t *) SafeMalloc (pack->numfiles * sizeof(pakfiles_t));
 
-	fseek (packhandle, header.dirofs, SEEK_SET);
-	fread (info, 1, header.dirlen, packhandle);
-
-// crc the directory
 	CRC_Init (&pack->crc);
-	for (i = 0; i < header.dirlen; i++)
-		CRC_ProcessByte (&pack->crc, ((byte *)info)[i]);
-
-// parse the directory
-	for (i = 0; i < numpackfiles; i++)
+	for (i = 0; i < pack->numfiles; i++)
 	{
-		strcpy (newfiles[i].name, info[i].name);
-		newfiles[i].filepos = LittleLong(info[i].filepos);
-		newfiles[i].filelen = LittleLong(info[i].filelen);
-	}
+		pakfiles_t *file = &pack->files[i];
 
-	free (info);
-	pack->files = newfiles;
+		if (fread (&entry, sizeof(entry), 1, packhandle) != 1)
+			COM_Error ("Cannot read directory entry %i in %s.", i, packfile);
+		CRC_ProcessBlock ((byte *)&entry, &pack->crc, sizeof(entry));
+
+		// A full-width name has no terminator on disk.
+		memcpy (file->name, entry.name, sizeof(entry.name));
+		file->name[sizeof(entry.name)] = '\0';
+		file->filepos = LittleLong (entry.filepos);
+		file->filelen = LittleLong (entry.filelen);
+		if (!file->name[0] || file->filepos < 0 || file->filelen < 0 ||
+		    file->filepos > filesize - file->filelen)
+			COM_Error ("Invalid directory entry %i in %s.", i, packfile);
+	}
 
 	return pack;
 }

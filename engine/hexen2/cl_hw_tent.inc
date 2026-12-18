@@ -181,19 +181,29 @@ static qboolean HWCL_ParseTempEntity (void)
 		count = MSG_ReadByte ();
 		HWCL_ReadCoords (pos);
 		if (!msg_badread)
+		{
+#ifdef GLQUAKE
+			if (count)
+				R_AddDecal (pos, type == HWTE_GUNSHOT ? DECAL_IMPACT : DECAL_BLOOD);
+#endif
 			R_RunParticleEffect (pos, vec3_origin,
 					type == HWTE_GUNSHOT ? 0 : 73, 20 * count);
+		}
 		return true;
 
 	case HWTE_LIGHTNINGBLOOD:
 		HWCL_ReadCoords (pos);
 		if (!msg_badread)
+		{
+#ifdef GLQUAKE
+			R_AddDecal (pos, DECAL_BLOOD);
+#endif
 			R_RunParticleEffect (pos, vec3_origin, 225, 50);
+		}
 		return true;
 
 	case HWTE_TAREXPLOSION:
-		HWCL_ReadCoords (pos);
-		if (!msg_badread)
+		if (HWCL_ReadBlastOrigin (pos))
 		{
 			R_BlobExplosion (pos);
 			HWCL_TEntSound (HWS_R_EXP3, pos);

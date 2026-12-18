@@ -3,7 +3,7 @@
  * positions with the exact composition R_ShowSkel_JointPos uses, then compares
  * against the values gen3.py's geometry forces.
  *
- * Then the mesh skin and its glow, normal and gloss maps. */
+ * Then the mesh skin and its glow, normal, gloss and ORM maps. */
 #include "quakedef.h"
 #include "gl_model.h"
 #include "img_load.h"
@@ -164,13 +164,24 @@ int main (int argc, char **argv)
 	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
 	check_skin(hdr, 2, 3, 4, 5);
 
+	printf("skins: reload with ORM\n");
+	stub_orm = true;
+	Mod_LoadMeshSkin(hdr, "models/test/chain.md5mesh", NULL);
+	check_skin(hdr, 2, 3, 4, 6);
+
 	printf("skins: material maps disabled\n");
 	r_materialmaps.integer = material_probes = 0;
 	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
 	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
 	check_skin(hdr, 2, 3, 0, 0);
 	check_i("no material probes", material_probes, 0);
-	stub_skin = NULL;
+
+	printf("skins: streamed shader and restart\n");
+	r_texture_streaming.integer = r_materialmaps.integer = 1;
+	skin_probes = material_probes = 0;
+	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
+	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
+	check_streamed_skin(hdr, "models/test/chain.mdl", 1);
 
 	free(mesh);
 

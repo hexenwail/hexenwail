@@ -232,11 +232,9 @@
         #
         # Nor libsndfile (GitHub #168).  fluidsynth needs it only to
         # decode SF3 samples, and does so through sf_open_virtual with an
-        # autodetected format, so a crafted soundfont reaches every
-        # libsndfile parser -- 1.2.2, five CVEs open against the pinned
-        # nixpkgs rev (two of them backported upstream since — see
-        # docs/security/libsndfile-audit-2026-11.md), no release since
-        # 2023.  patches/fluidsynth-sf3-vorbisfile.patch decodes SF3
+        # autodetected format. Keep unrelated parsers off that path
+        # (docs/security/libsndfile-audit-2026-11.md), regardless of
+        # backports. patches/fluidsynth-sf3-vorbisfile.patch decodes SF3
         # samples with libvorbisfile instead (already shipped for music),
         # opening Ogg Vorbis and nothing else, with libsndfile's peak
         # normalisation reproduced sample for sample.  SF3 keeps working;
@@ -379,9 +377,6 @@
               runHook postInstall
             '';
           });
-        in {
-          # Native client with Nix store rpaths.
-          nixos = linuxClient pkgs linuxBuildAttrs;
 
           # The engine plus the gamecode it should run: what `nix run` and
           # `nix profile install` give you.  uhexen2-9die.
@@ -402,9 +397,8 @@
           # at ../share/hexenwail, which is PR_FindBundleDir()'s layer 2.
           # HexenWorld clients need both string tables, not server bytecode
           # (#214, #167). See docs/GAMECODE.md for the server packages.
-          nixos-bundled =
+          bundleClient = nixosPkg:
             let
-              nixosPkg = self.packages.${system}.nixos;
               gamecodePkg = self.packages.${system}.gamecode;
               jshexen2Pkg = self.packages.${system}.gamecode-jshexen2;
             in pkgs.runCommand "hexenwail-bundled-${nixosPkg.version}" {
@@ -448,6 +442,16 @@
               # namespace, so value 1's flat paths above are unchanged.
               cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
+        in {
+          # Native client with Nix store rpaths.
+          nixos = linuxClient pkgs linuxBuildAttrs;
+          nixos-bundled = bundleClient self.packages.${system}.nixos;
+
+          # Keep libav* out of the default client and release packages.
+          ffmpeg-music = bundleClient (linuxClient pkgs (linuxBuildAttrs // {
+            buildInputs = linuxBuildAttrs.buildInputs ++ [ pkgs.ffmpeg-headless ];
+            cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DUSE_CODEC_FFMPEG=ON" ];
+          }));
 
           # Same composition for the dedicated server.  h2ded runs
           # PR_LoadProgs() exactly as the client does, so a bare .#h2ded has
@@ -2198,7 +2202,8 @@ Copy the entire retail data1 folder from GOG, Steam or disc into that folder.
 If data1 already exists, copy its contents directly into data1, not data1/data1.
 With Bundled gamecode, retail v1.11 needs only pak0.pak and pak1.pak.
 Keep the loose files too if you want to use the original gamecode.
-For Portal of Praevus, copy the entire portals folder alongside data1.
+For Portal of Praevus with Bundled gamecode, add portals/pak3.pak
+alongside data1 and launch with -portals.
 For the free 1997 three-level demo instead, start in a separate folder
 without retail data.
 

@@ -155,13 +155,14 @@ GLuint R_JSParticleTexture (void)
 	return r_particle_jsatlas.integer ? js_particletexture : 0;
 }
 
-static void R_JSParticleAtlasChanged (cvar_t *var)
+/* Keep this 1 KiB atlas in the static set, even when disabled. Loading it
+ * on demand puts it above gl_texlevel where map changes delete it, and
+ * changes the number of static textures rebuilt on vid_restart (#1018). */
+static void R_InitJSParticleAtlas (void)
 {
 	byte data[TEXSIZE][TEXSIZE][4];
 	int x, y;
 
-	if (!var->integer || js_particletexture)
-		return;
 	memset (data, 255, sizeof(data));
 	for (y = 0; y < TEXSIZE; ++y)
 		for (x = 0; x < TEXSIZE; ++x)
@@ -177,6 +178,8 @@ void R_InitParticleTexture (void)
 	byte	*external_data;
 	int		ext_width, ext_height;
 	qboolean	has_alpha;
+
+	R_InitDecalTexture ();
 
 	// Try external particle texture first
 	// Check common particle texture names
@@ -210,9 +213,7 @@ void R_InitParticleTexture (void)
 		particletexture = GL_LoadTexture("", (byte *)data, TEXSIZE, TEXSIZE, TEX_ALPHA | TEX_RGBA | TEX_LINEAR);
 	}
 
-	/* Texture purges/restarts invalidate the optional atlas too. */
-	js_particletexture = 0;
-	R_JSParticleAtlasChanged (&r_particle_jsatlas);
+	R_InitJSParticleAtlas ();
 }
 
 void R_InitExtraTextures (void)
@@ -482,6 +483,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_lerp_fixed);
 	Cvar_RegisterVariable (&r_lerp_muzzle);
 	Cvar_RegisterVariable (&r_lerp_model_light);
+	Cvar_RegisterVariable (&r_lightprobes);
 	Cvar_RegisterVariable (&r_lerp_complete);
 	Cvar_RegisterVariable (&r_nolerp_list);
 	Cvar_SetCallback (&r_nolerp_list, R_Model_ExtraFlags_List_f);
@@ -508,6 +510,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_clearcolor);
 	Cvar_SetCallback (&r_clearcolor, R_SetClearColor_f);
 	Cvar_RegisterVariable (&r_external_textures);
+	Cvar_RegisterVariable (&r_texture_streaming);
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
 	Cvar_RegisterVariable (&r_texture_external_hud);
@@ -582,8 +585,8 @@ void R_Init (void)
 
 	TexMgr_Init ();
 	R_InitParticles ();
+	R_InitDecals ();
 	Cvar_RegisterVariable (&r_particle_jsatlas);
-	Cvar_SetCallback (&r_particle_jsatlas, R_JSParticleAtlasChanged);
 	R_InitParticleTexture ();
 	R_InitExtraTextures ();
 	Sky_Init ();
@@ -731,11 +734,7 @@ void R_NewMap (void)
 	memset (&r_worldentity, 0, sizeof(r_worldentity));
 	r_worldentity.model = cl.worldmodel;
 
-	/* Ask once per map whether the world shader's material path has any
-	 * work to do.  Placed here rather than at texture-load time because a
-	 * map's textures arrive across several Mod_LoadTextures calls (the
-	 * world plus any .bsp entity models), and this runs after all of them.
-	 * uhexen2-mfql. */
+	/* Streamed sidecars can also enable the material path at first bind. */
 	gl_materialmaps_present = Mod_MaterialMapsPresent ();
 
 	if (!cl.worldmodel) {
@@ -759,6 +758,8 @@ void R_NewMap (void)
 
 	r_viewleaf = NULL;
 	R_ClearParticles ();
+	R_ClearDecals ();
+	R_ClearLightProbes ();
 	R_ClearPointFile ();
 
 	/* A world with no visdata is a world vis never ran on -- most often
