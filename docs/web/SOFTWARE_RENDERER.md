@@ -296,6 +296,10 @@ ordered stipple, plus colormap darkening.
   to 1. **Console Blend** (`contrans`) still selects the classic Opaque, Light
   or Clear blend for the covered pixels. With no game behind it, the console
   stays opaque.
+- By default the console slides down with the lower part of its background
+  visible. Set `gl_constretch 1` to fit the whole picture into the open
+  console, or `gl_constretch 0` to restore the cropped view. Text stays
+  the same size.
 
 ### vid_soft_web.c
 
