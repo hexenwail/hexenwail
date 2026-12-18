@@ -373,6 +373,7 @@ void Host_EndGame (const char *message, ...)
 	else
 		CL_Disconnect ();
 
+	FS_LookupBatchReset ();		/* the longjmp skips any batch's end */
 	longjmp (host_abort, 1);
 }
 
@@ -395,6 +396,7 @@ void Host_Error (const char *error, ...)
 	inerror = true;
 
 	SCR_EndLoadingPlaque ();		// reenable screen updates
+	FS_LookupBatchReset ();		/* the longjmp skips any batch's end */
 
 	va_start (argptr,error);
 	q_vsnprintf (string, sizeof(string), error, argptr);

@@ -467,6 +467,8 @@ static void HWCL_ParseDownload (void)
 	}
 	else
 	{
+		/* Loaded next under the same loading plaque's lookup batch. */
+		FS_LookupBatchInvalidate ();
 		HWCL_PrintDownloadProgress (100, "complete");
 	}
 	/* Even the GL path currently translates the class base skin, not the

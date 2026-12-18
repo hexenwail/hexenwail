@@ -46,6 +46,30 @@ static qboolean	scr_loadinglive;	/* the frame being drawn is a live one */
 /* Set by SCR_LoadingBegin only.  scr_disabled_for_loading alone is not a
  * load: vid_restart and Draw_ReInit set it as a draw-nothing guard. */
 static qboolean	scr_loadactive;
+/* The plaque's own lookup batch (#1225): precache searches every texture and
+ * sidecar under many names, and a batch checks each directory once.  Held
+ * with the FS_LookupBatchResets count it was opened under: Host_Error and
+ * Host_EndGame reset every batch before they longjmp, and a batch a reset
+ * closed is neither ended again nor mistaken for open.
+ * tools/test_lookup_batch_balance.py lifts these two functions. */
+static qboolean		scr_loadbatch;
+static unsigned int	scr_loadbatch_resets;
+
+static void SCR_LoadBatchBegin (void)
+{
+	if (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())
+		return;
+	scr_loadbatch = true;
+	scr_loadbatch_resets = FS_LookupBatchResets ();
+	FS_LookupBatchBegin ();
+}
+
+static void SCR_LoadBatchEnd (void)
+{
+	if (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())
+		FS_LookupBatchEnd ();
+	scr_loadbatch = false;
+}
 /* Inside SCR_LoadingTick, i.e. mid-load.  The load timeout must not fire
  * there: dropping the plaque mid-precache would let the next Con_Printf
  * render a half-built world. */
@@ -123,6 +147,7 @@ static void SCR_LoadingBegin (void)
 	if (scr_disabled_for_loading && scr_loadactive)
 		return;
 	scr_loadactive = true;
+	SCR_LoadBatchBegin ();
 	scr_loadstatus[0] = 0;
 	scr_loadstart = Sys_DoubleTime ();
 	scr_loadnextdraw = 0;
@@ -146,6 +171,7 @@ static void SCR_LoadingEnd (void)
 	scr_loadframes = 0;
 	scr_loadstatus[0] = 0;
 	scr_loadactive = false;
+	SCR_LoadBatchEnd ();
 	/* Host_Error can longjmp out of a live frame before SCR_UpdateScreen
 	 * restores these; it ends the plaque first, so reset them here. */
 	scr_loadinglive = false;

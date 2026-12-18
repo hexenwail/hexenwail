@@ -69,6 +69,9 @@ jobs:
       - name: Map music falls back between named music and CD track
         run: python3 tools/test_map_music_fallback.py
 
+      - name: Lookup batches stay balanced across loads and errors
+        run: python3 tools/test_lookup_batch_balance.py
+
       - name: misc_modelpimp flag 64 gates dynamic lights
         run: python3 tools/test_modelpimp_nodlight.py
 

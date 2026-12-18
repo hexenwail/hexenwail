@@ -167,6 +167,29 @@ qboolean FS_DirectoryExists (const char *dirname);
 	 * relative path without a trailing slash. Scans archive names, so ask
 	 * once per map, not once per asset. Does not change the last lookup. */
 
+/* These live in engine/rust/quakefs_variadic.c, not in the C original,
+ * so they are declared extern: the quakefs differential harness renames every
+ * plain declaration in this header to the C original's c_* name. */
+extern void FS_LookupBatchBegin (void);
+extern void FS_LookupBatchEnd (void);
+	/* Bracket a synchronous stretch of loading (a model, a texture search,
+	 * a loading plaque).  Inside it a loose directory is checked on disk once
+	 * and then trusted, its absence too, so a miss costs no syscall.  Nests;
+	 * the outermost begin starts over, so each load sees the disk afresh.
+	 * #1225 */
+extern void FS_LookupBatchReset (void);
+	/* Host_Error: a longjmp can skip a batch's end. */
+extern unsigned int FS_LookupBatchResets (void);
+	/* How many resets so far: a holder of a batch can tell one closed it. */
+extern void FS_LookupBatchInvalidate (void);
+	/* After the engine creates a file or directory, or changes the
+	 * searchpaths: an open batch is restarted, so its listings, absences
+	 * and directory answers are read again.  A write without it is
+	 * invisible for the rest of the batch. */
+extern unsigned int FS_LookupBatchGeneration (void);
+	/* Nonzero inside a batch, new for each outermost one: lets a caller
+	 * cache what it learnt from lookups for exactly as long. */
+
 qboolean FS_FileExistsInPak (const char *filename, unsigned int *path_id);
 	/* Same question asked of pak members only, so it still answers yes when a
 	 * loose file of that name is hiding the pak copy -- FS_AddGameDirectory

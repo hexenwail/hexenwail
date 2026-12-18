@@ -76,6 +76,9 @@ static qboolean	stub_loadmodels_result = true;
 static char	testdir[MAX_OSPATH];
 static int	stub_makepath_fail;	/* force FS_MakePath_BUF to report overflow */
 static int	stub_fs_fileexists;	/* what FS_FileExists claims */
+static int	rec_renames;		/* successful Sys_rename calls */
+static int	rec_invalidates;	/* FS_LookupBatchInvalidate calls */
+static int	rec_invalidate_renames;	/* rec_renames at the last of them */
 
 static void rec_reset (void)
 {
@@ -92,6 +95,9 @@ static void rec_reset (void)
 	stub_loadmodels_result = true;
 	stub_makepath_fail = 0;
 	stub_fs_fileexists = 0;
+	rec_renames = 0;
+	rec_invalidates = 0;
+	rec_invalidate_renames = 0;
 }
 
 static qboolean console_said (const char *needle)
@@ -313,7 +319,22 @@ static int FS_CreatePath (char *path)
 }
 
 static int Sys_unlink (const char *path) { return unlink (path); }
-static int Sys_rename (const char *oldp, const char *newp) { return rename (oldp, newp); }
+static int Sys_rename (const char *oldp, const char *newp)
+{
+	int r = rename (oldp, newp);
+
+	if (r == 0)
+		rec_renames++;
+	return r;
+}
+
+/* A finished download restarts the loading plaque's lookup batch, so the
+ * precache that follows finds the file (#1225).  Records when it ran. */
+static void FS_LookupBatchInvalidate (void)
+{
+	rec_invalidates++;
+	rec_invalidate_renames = rec_renames;
+}
 
 static int Sys_FileType (const char *path)
 {
@@ -876,6 +897,9 @@ static void test_percent_guard (void)
 		"completed file is %ld bytes, expected %d",
 		filesize ("maps/pct.bsp"), (int) sizeof(payload));
 	CHECK (!sent_cmd ("nextdl"), "percent 100 asked for another block");
+	CHECK (rec_invalidates == 1 && rec_invalidate_renames == 1,
+		"a completed download did not invalidate the lookup batch after its rename "
+		"(%d calls, %d renames before)", rec_invalidates, rec_invalidate_renames);
 	unlink (tmppath ("maps/pct.bsp"));
 
 	/* A multi-block file: only the block carrying 100 completes it, and the
@@ -927,6 +951,7 @@ static void test_rename_guard (void)
 	}
 	CHECK (hwcl_download_name[0] == 0, "the discard left the download active");
 	CHECK (rec_loadmodels_calls == 1, "the discard did not resume the walk");
+	CHECK (rec_invalidates == 0, "a discarded download invalidated the lookup batch");
 	unlink (tmppath ("maps/pre.bsp"));
 
 	/* A directory sitting on the target name is also "exists": discard, do
