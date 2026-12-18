@@ -131,6 +131,12 @@ flashes and power-up tints have their own strengths: `gl_cshiftpercent_damage`,
 `gl_cshiftpercent_bonus` and `gl_cshiftpercent_powerup`. Each defaults to
 `100` (full strength).
 
+`gl_cshiftpercent` sets the overall strength after those tints combine,
+including Divine Intervention. It ranges from `0` to `100` (default).
+`gl_polyblend 0` temporarily disables all of them without changing the
+saved strengths. Flashes still fade while hidden. Use `gl_polyblend 1` to
+turn tints back on. Neither setting changes brightness or contrast.
+
 **Muzzle Flashes** controls the muzzle light and acid flash sprite.
 **Wall Torch DLs** controls
 dynamic lights on live torch entities, including models added through

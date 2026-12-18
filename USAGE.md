@@ -550,6 +550,10 @@ The slider goes up to 200%. In the console, `gl_waterwarp_amount` and
 `gl_cshiftpercent_damage 25`. Set it to `0` to remove the flash or `100`
 to restore it. These settings also work in the web software renderer.
 
+`gl_cshiftpercent 50` halves the combined tint without changing the
+individual strengths. Set it to `100` for full strength. To switch tints
+off temporarily, use `gl_polyblend 0`; `gl_polyblend 1` restores them.
+
 In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
 pictures (including large number graphics). Use `0` for sharp pixels or `1`
 for smoothing. Defaults: `gl_menu_linear -1` keeps only the big menu font

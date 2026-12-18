@@ -360,9 +360,14 @@ cshift_t	cshift_water = { {130,80,50}, 128 };
 cshift_t	cshift_slime = { {0,25,5}, 150 };
 cshift_t	cshift_lava = { {255,80,0}, 150 };
 
-/* Scale each source before combining it, as in Ironwail. GL also has a
- * master gl_cshiftpercent on the final blend. Raven's extra shift slot,
- * CSHIFT_INTERVENTION, has no per-source control. */
+#ifndef GLQUAKE
+/* GL owns these in gl_rmain.c and applies them in R_PolyBlend. */
+static	cvar_t	gl_polyblend = {"gl_polyblend", "1", CVAR_NONE};
+static	cvar_t	gl_cshiftpercent = {"gl_cshiftpercent", "100", CVAR_ARCHIVE};
+#endif
+
+/* Scale each source before combining it, as in Ironwail. Raven's extra
+ * shift slot, CSHIFT_INTERVENTION, has no per-source control. */
 static	cvar_t	gl_cshiftpercent_contents = {"gl_cshiftpercent_contents", "100", CVAR_ARCHIVE};
 static	cvar_t	gl_cshiftpercent_damage = {"gl_cshiftpercent_damage", "100", CVAR_ARCHIVE};
 static	cvar_t	gl_cshiftpercent_bonus = {"gl_cshiftpercent_bonus", "100", CVAR_ARCHIVE};
@@ -754,6 +759,8 @@ void V_UpdatePalette (void)
 {
 	int		i, j;
 	qboolean	is_new;
+	qboolean	master_changed;
+	double		master = gl_cshiftpercent.value;
 	byte	*basepal, *newpal;
 	byte	pal[768];
 	int		weight[NUM_CSHIFTS];
@@ -761,33 +768,6 @@ void V_UpdatePalette (void)
 
 	if (cls.state == ca_active)
 		V_CalcPowerupCshift ();
-
-	is_new = false;
-
-	for (i = 0; i < NUM_CSHIFTS; i++)
-	{
-		if (cshiftpercent[i] && (cshiftpercent[i]->flags & CVAR_CHANGED))
-		{
-			cshiftpercent[i]->flags &= ~CVAR_CHANGED;
-			if (cl.cshifts[i].percent)
-				is_new = true;
-		}
-		if (cl.cshifts[i].percent != cl.prev_cshifts[i].percent)
-		{
-			is_new = true;
-			cl.prev_cshifts[i].percent = cl.cshifts[i].percent;
-		}
-		for (j = 0; j < 3; j++)
-		{
-			/* v_cshift accepts arbitrary channel values. */
-			int color = CLAMP (0, cl.cshifts[i].destcolor[j], 255);
-			if (color != cl.prev_cshifts[i].destcolor[j])
-			{
-				is_new = true;
-				cl.prev_cshifts[i].destcolor[j] = color;
-			}
-		}
-	}
 
 	// drop the damage value
 	cl.cshifts[CSHIFT_DAMAGE].percent -= host_frametime * 150;
@@ -798,6 +778,44 @@ void V_UpdatePalette (void)
 	cl.cshifts[CSHIFT_BONUS].percent -= host_frametime * 100;
 	if (cl.cshifts[CSHIFT_BONUS].percent <= 0)
 		cl.cshifts[CSHIFT_BONUS].percent = 0;
+
+	if (!gl_polyblend.integer || !(master > 0))
+		master = 0;
+	else if (master > 100)
+		master = 100;
+	master_changed = ((gl_polyblend.flags | gl_cshiftpercent.flags) & CVAR_CHANGED) != 0;
+	gl_polyblend.flags &= ~CVAR_CHANGED;
+	gl_cshiftpercent.flags &= ~CVAR_CHANGED;
+	is_new = false;
+
+	for (i = 0; i < NUM_CSHIFTS; i++)
+	{
+		if (master_changed && (cl.cshifts[i].percent || cl.prev_cshifts[i].percent))
+			is_new = true;
+		if (cshiftpercent[i] && (cshiftpercent[i]->flags & CVAR_CHANGED))
+		{
+			cshiftpercent[i]->flags &= ~CVAR_CHANGED;
+			if (master && cl.cshifts[i].percent)
+				is_new = true;
+		}
+		if (cl.cshifts[i].percent != cl.prev_cshifts[i].percent)
+		{
+			if (master)
+				is_new = true;
+			cl.prev_cshifts[i].percent = cl.cshifts[i].percent;
+		}
+		for (j = 0; j < 3; j++)
+		{
+			/* v_cshift accepts arbitrary channel values. */
+			int color = CLAMP (0, cl.cshifts[i].destcolor[j], 255);
+			if (color != cl.prev_cshifts[i].destcolor[j])
+			{
+				if (master)
+					is_new = true;
+				cl.prev_cshifts[i].destcolor[j] = color;
+			}
+		}
+	}
 
 	if ((v_gamma.flags | v_contrast.flags) & CVAR_CHANGED)
 	{
@@ -813,6 +831,14 @@ void V_UpdatePalette (void)
 
 	if (!is_new)
 		return;
+
+	if (!master)
+	{
+		for (i = 0; i < 768; i++)
+			pal[i] = gammatable[host_basepal[i]];
+		VID_ShiftPalette (pal);
+		return;
+	}
 
 	/* Scale after decay, never the stored flash or the grayscale marker.
 	 * Bound the 8-bit fixed-point mix before converting to int. */
@@ -833,7 +859,6 @@ void V_UpdatePalette (void)
 		r = basepal[0];
 		g = basepal[1];
 		b = basepal[2];
-		basepal += 3;
 
 		for (j = 0; j < NUM_CSHIFTS; j++)
 		{
@@ -852,6 +877,15 @@ void V_UpdatePalette (void)
 			g += (weight[j] * (dg - g)) >> 8;
 			b += (weight[j] * (db - b)) >> 8;
 		}
+
+		/* Fade the combined result, including grayscale, before gamma. */
+		if (master < 100)
+		{
+			r = (basepal[0] * (100 - master) + r * master) / 100;
+			g = (basepal[1] * (100 - master) + g * master) / 100;
+			b = (basepal[2] * (100 - master) + b * master) / 100;
+		}
+		basepal += 3;
 
 		newpal[0] = gammatable[r];
 		newpal[1] = gammatable[g];
@@ -1355,6 +1389,10 @@ void V_Init (void)
 
 	Cmd_AddCommand ("centerview", V_StartPitchDrift);
 
+#ifndef GLQUAKE
+	Cvar_RegisterVariable (&gl_polyblend);
+	Cvar_RegisterVariable (&gl_cshiftpercent);
+#endif
 	Cvar_RegisterVariable (&gl_cshiftpercent_contents);
 	Cvar_RegisterVariable (&gl_cshiftpercent_damage);
 	Cvar_RegisterVariable (&gl_cshiftpercent_bonus);
