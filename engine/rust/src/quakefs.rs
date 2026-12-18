@@ -4376,10 +4376,24 @@ unsafe extern "C" fn Host_Game_f() {
 
 /// `FS_QUAKE_*` in quakefs.h.
 const FS_QUAKE_NONE: c_int = 0;
-/// Maps and palette only: Hexen II gamecode on Quake maps (#1175).
+/// Maps, palette and the key door sounds only: Hexen II gamecode on
+/// Quake maps (#1175, #1247).
 const FS_QUAKE_MAPS: c_int = 1;
 /// Quake's own gamecode, models and sounds on its maps (#997).
 const FS_QUAKE_PROGS: c_int = 2;
+/// The only Quake sounds the maps mode mounts: a key door's unlock and
+/// try sounds, which the maintainer decided are Quake's own there too
+/// (#1247).  pr_edict.c ED_QuakeKeySound and ED_QuakeTrySound play them
+/// under the quake: name, so the client reads them from this PAK alone
+/// (snd_mem.c S_LoadQuakeSound); Hexen II ships none of these names.
+const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 6] = [
+    b"sound/doors/meduse.wav",
+    b"sound/doors/runeuse.wav",
+    b"sound/doors/baseuse.wav",
+    b"sound/doors/medtry.wav",
+    b"sound/doors/runetry.wav",
+    b"sound/doors/basetry.wav",
+];
 /// Hexen II classes against Quake's monsters (#998).
 const FS_QUAKE_CROSS: c_int = 3;
 /// The Quake player against Hexen II's monsters on Hexen II maps (#1174).
@@ -5951,7 +5965,8 @@ unsafe fn fs_load_pack_file(
                 let model = path.starts_with(b"progs/")
                     && (path.ends_with(b".mdl") || path.ends_with(b".spr"));
                 let sound = path.starts_with(b"sound/") && path.ends_with(b".wav");
-                if !bsp && !(native && (model || sound)) {
+                let key_sound = quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_SOUNDS.contains(&path);
+                if !bsp && !key_sound && !(native && (model || sound)) {
                     continue;
                 }
             }
