@@ -800,6 +800,7 @@ void QuakeFS_TargetClientReset (void) { abort(); }
 void QuakeFS_TargetClientClearState (void) { abort(); }
 void QuakeFS_TargetClientReinit (void) { abort(); }
 const char *QuakeFS_TargetGameUnusable (void) { abort(); }
+int QuakeFS_TargetHasConsole (void) { abort(); }
 void QuakeFS_TargetVidLock (void) { abort(); }
 void QuakeFS_TargetShowList (int num, const char **list)
 {

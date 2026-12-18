@@ -3544,6 +3544,9 @@ extern "C" {
     fn QuakeFS_TargetClientClearState();
     fn QuakeFS_TargetClientReinit();
     fn QuakeFS_TargetGameUnusable() -> *const c_char;
+    /// Whether this build has a console of its own, which exists only after
+    /// FS_Init: the client.  The servers' console is the terminal.
+    fn QuakeFS_TargetHasConsole() -> c_int;
     fn QuakeFS_TargetVidLock();
     fn QuakeFS_TargetStartupScript() -> *const c_char;
     fn QuakeFS_TargetShowList(num: c_int, list: *const *const c_char);
@@ -5440,8 +5443,74 @@ pub unsafe extern "C" fn FS_Init() {
         // failed validation, and putting the directory back would serve a
         // broken install's files to the mod anyway (uhexen2-6h8x/ofgb).
         if i < (*host_parms).argc - 1 {
-            FS_Gamedir(*(*host_parms).argv.add((i + 1) as usize));
+            fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));
         }
+    }
+    if QuakeFS_TargetHasConsole() == 0 {
+        FS_PrintStartupNotice();
+    }
+}
+
+/// What FS_Init has to tell the player, held until there is a console to
+/// tell it in (#1242).
+static mut FS_STARTUP_NOTICE: [c_char; 512] = [0; 512];
+
+/// `-game`/`-mod` at launch, held to what `game <dir>` holds a runtime switch
+/// to (#1238): Quake's data is refused, and a game the client cannot draw
+/// leaves the base game as FS_Init built it, rather than a Sys_Error in
+/// Draw_Init (#1242).
+unsafe fn fs_startup_game(dir: *const c_char) {
+    let notice = (&raw mut FS_STARTUP_NOTICE).cast::<c_char>();
+    if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
+        || FS_IsQuakeData((*host_parms).userdir, dir) != 0
+    {
+        q_snprintf(
+            notice,
+            512,
+            c"\"%s\" holds Quake's data, not a Hexen II mod: point quake_path at it and pick a mode from Mods > Quake\n".as_ptr(),
+            dir,
+        );
+        return;
+    }
+
+    let mut nopath = [0 as c_char; MAX_QPATH];
+    let mut gamedir = [0 as c_char; MAX_OSPATH];
+    let mut userdir = [0 as c_char; MAX_OSPATH];
+    q_strlcpy(nopath.as_mut_ptr(), (&raw const fs_gamedir_nopath).cast::<c_char>(), MAX_QPATH);
+    q_strlcpy(gamedir.as_mut_ptr(), (&raw const FS_GAMEDIR).cast::<c_char>(), MAX_OSPATH);
+    q_strlcpy(userdir.as_mut_ptr(), (&raw const FS_USERDIR).cast::<c_char>(), MAX_OSPATH);
+
+    FS_Gamedir(dir);
+    if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr()) == 0 {
+        return; // nothing was mounted: the base game, or a reserved name
+    }
+    let why = QuakeFS_TargetGameUnusable();
+    if why.is_null() {
+        return;
+    }
+    q_snprintf(
+        notice,
+        512,
+        c"Can't start in \"%s\": %s.  Staying in %s.\n".as_ptr(),
+        dir,
+        why,
+        nopath.as_ptr(),
+    );
+    fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
+    q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);
+    q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), gamedir.as_ptr(), MAX_OSPATH);
+    q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), userdir.as_ptr(), MAX_OSPATH);
+}
+
+/// `FS_PrintStartupNotice` -- print, once, what FS_Init refused at launch.
+/// The servers print it from FS_Init; the client calls this after Con_Init,
+/// so the player sees it in the console too (#1242).
+#[no_mangle]
+pub unsafe extern "C" fn FS_PrintStartupNotice() {
+    let notice = (&raw mut FS_STARTUP_NOTICE).cast::<c_char>();
+    if *notice != 0 {
+        CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), notice);
+        *notice = 0;
     }
 }
 

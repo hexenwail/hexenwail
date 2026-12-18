@@ -97,6 +97,9 @@ int FS_QuakeProbe (const char *setting, char *found, size_t foundsize, int *regi
 	 * to, or "" (found may be NULL).  registered gets whether PAK1 and later
 	 * make it registered Quake (may be NULL). */
 int FS_IsQuakeData (const char *root, const char *dir);
+/* What FS_Init refused at launch (-game with Quake's data, or a game the
+ * client cannot draw), printed once; the client calls it after Con_Init. */
+void FS_PrintStartupNotice (void);
 	/* root/dir holds Quake's own pak0 (E1M1 and Quake's palette): a Quake
 	 * install, never a Hexen II mod, whatever the folder is named (#1238) */
 #define	FS_QUAKE_FROM_NONE		0

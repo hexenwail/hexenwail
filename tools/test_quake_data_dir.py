@@ -19,7 +19,12 @@ lump the client fetches by name.  This pins, without game data:
     Host_Game_f refuses it before anything is torn down, and after mounting
     any other game asks the client whether it can run it and goes back to
     data1 when it cannot, before Draw_ReInit; the dedicated targets answer
-    "usable"; the hook is in the ABI stubs and the symbol gate.
+    "usable"; the hook is in the ABI stubs and the symbol gate;
+  - the same at launch (#1242): FS_Init hands -game/-mod to
+    fs_startup_game, which refuses Quake's data under both roots and, after
+    mounting any other game, falls back to the base game FS_Init built when
+    the client cannot run it; the notice is printed by the servers from
+    FS_Init and by the client after Con_Init, so it reaches the console.
 
 Every check is run against mutants of the sources too, and each mutant must
 be caught.
@@ -41,6 +46,7 @@ FILES = {
     "h": ROOT / "engine/h2shared/quakefs.h",
     "abi": ROOT / "engine/rust/tests/abi_layout.c",
     "gate": ROOT / "scripts/check-rust-quakefs.sh",
+    "host": ROOT / "engine/hexen2/host.c",
 }
 
 
@@ -272,6 +278,73 @@ def source_checks(s):
         errs.append("check-rust-quakefs.sh does not look for the hook in every binary")
     if "int FS_IsQuakeData (const char *root, const char *dir);" not in s["h"]:
         errs.append("quakefs.h does not declare FS_IsQuakeData")
+    errs += startup_checks(s)
+    return errs
+
+
+def startup_checks(s):
+    """-game/-mod at launch (#1242)."""
+    errs = []
+    try:
+        init = block(s["rs"], "pub unsafe extern \"C\" fn FS_Init()")
+        start = block(s["rs"], "unsafe fn fs_startup_game(dir: *const c_char)")
+        show = block(s["rs"], "pub unsafe extern \"C\" fn FS_PrintStartupNotice()")
+        hinit = block(s["host"], "void Host_Init (void)")
+    except ValueError as e:
+        return ["startup: " + str(e)]
+    if "fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));" not in init:
+        errs.append("FS_Init does not check -game")
+    if "FS_Gamedir(*(*host_parms).argv" in init:
+        errs.append("FS_Init mounts -game unchecked")
+    if not re.search(r"if QuakeFS_TargetHasConsole\(\) == 0 \{\s*FS_PrintStartupNotice\(\);\s*\}\s*\}$", init):
+        errs.append("the servers never print the startup notice")
+
+    try:
+        refuse = start.index("if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0")
+        mount = start.index("FS_Gamedir(dir);")
+        ask = start.index("let why = QuakeFS_TargetGameUnusable();")
+    except ValueError as e:
+        return errs + ["fs_startup_game: " + str(e)]
+    if "|| FS_IsQuakeData((*host_parms).userdir, dir) != 0" not in start[refuse:mount]:
+        errs.append("a Quake copy in the userdir starts as a mod")
+    if not re.search(r"\);\s*return;\s*\}", start[refuse:mount]):
+        errs.append("Quake's data is mounted after it is refused")
+    saved = start.index("q_strlcpy(nopath.as_mut_ptr()")
+    if not refuse < saved < mount < ask:
+        errs.append("fs_startup_game checks out of order")
+    if not re.search(r"if why\.is_null\(\) \{\s*return;", start[ask:]):
+        errs.append("every game at launch falls back")
+    fallback = start[ask:]
+    for need, why in (
+        ("fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);", "keeps the unusable game mounted"),
+        ("q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);",
+         "keeps the unusable game's name"),
+        ("q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), gamedir.as_ptr(), MAX_OSPATH);",
+         "keeps the unusable game's directory"),
+        ("q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), userdir.as_ptr(), MAX_OSPATH);",
+         "keeps the unusable game's userdir"),
+    ):
+        if need not in fallback:
+            errs.append("the launch fallback " + why)
+    if "*notice = 0;" not in show or "CON_Printf(PRINT_NORMAL" not in show:
+        errs.append("the startup notice is not printed once")
+
+    con = hinit.find("\t\tCon_Init ();")
+    call = hinit.find("\tFS_PrintStartupNotice ();")
+    if con < 0 or call < con:
+        errs.append("the client prints the startup notice before its console exists")
+    if "int QuakeFS_TargetHasConsole (void) { return 0; }" not in s["shim"]:
+        errs.append("the servers claim a console of their own")
+    if not re.search(r"int QuakeFS_TargetHasConsole \(void\)\n\{\n\treturn 1;\n\}", s["shim"]):
+        errs.append("the client prints the startup notice from FS_Init")
+    if "fn QuakeFS_TargetHasConsole() -> c_int;" not in s["rs"]:
+        errs.append("quakefs.rs does not declare QuakeFS_TargetHasConsole")
+    if "int QuakeFS_TargetHasConsole (void) { abort(); }" not in s["abi"]:
+        errs.append("abi_layout.c has no stub for QuakeFS_TargetHasConsole")
+    if " QuakeFS_TargetHasConsole " not in s["gate"]:
+        errs.append("check-rust-quakefs.sh does not look for QuakeFS_TargetHasConsole")
+    if "void FS_PrintStartupNotice (void);" not in s["h"]:
+        errs.append("quakefs.h does not declare FS_PrintStartupNotice")
     return errs
 
 
@@ -328,6 +401,31 @@ MUTANTS = [
     ("the dedicated stub refuses", "shim",
      "const char *QuakeFS_TargetGameUnusable (void) { return NULL; }",
      'const char *QuakeFS_TargetGameUnusable (void) { return "x"; }', 1),
+    # at launch (#1242)
+    ("-game is mounted unchecked", "rs",
+     "            fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));",
+     "            FS_Gamedir(*(*host_parms).argv.add((i + 1) as usize));", 1),
+    ("Quake's data starts as a mod", "rs",
+     ".cast::<c_char>();\n    if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n",
+     ".cast::<c_char>();\n    if false\n", 1),
+    ("a userdir Quake copy starts as a mod", "rs",
+     "        || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n    {", "    {", 1),
+    ("Quake's data is refused and mounted anyway", "rs",
+     "            dir,\n        );\n        return;\n    }\n\n    let mut nopath",
+     "            dir,\n        );\n    }\n\n    let mut nopath", 1),
+    ("no fallback at launch", "rs", "    if why.is_null() {\n        return;\n    }",
+     "    if true {\n        return;\n    }", 1),
+    ("the launch fallback keeps the game mounted", "rs",
+     "    );\n    fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);\n    q_strlcpy(", "    );\n    q_strlcpy(", 1),
+    ("the launch fallback keeps the game's name", "rs",
+     "    q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);\n", "", 1),
+    ("the servers never print the notice", "rs",
+     "    if QuakeFS_TargetHasConsole() == 0 {\n        FS_PrintStartupNotice();\n    }\n", "", 1),
+    ("the client never prints the notice", "host", "\tFS_PrintStartupNotice ();", "", 1),
+    ("the servers wait for a console", "shim",
+     "int QuakeFS_TargetHasConsole (void) { return 0; }", "int QuakeFS_TargetHasConsole (void) { return 1; }", 1),
+    ("the client prints before its console", "shim",
+     "int QuakeFS_TargetHasConsole (void)\n{\n\treturn 1;", "int QuakeFS_TargetHasConsole (void)\n{\n\treturn 0;", 1),
 ]
 
 
@@ -353,7 +451,8 @@ def main():
                 missed.append(name)
         if missed:
             sys.exit("FAIL: mutants not caught: " + "; ".join(missed))
-    print("PASS Quake's data is no Hexen II mod and a game switch is never fatal (#1238): "
+    print("PASS Quake's data is no Hexen II mod, and neither a game switch nor -game at launch is fatal "
+          "(#1238, #1242): "
           "%d mutants caught" % len(MUTANTS))
 
 

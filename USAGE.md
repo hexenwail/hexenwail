@@ -94,10 +94,11 @@ stored in `<userdir>/quakepath.cfg` and shared by every game and mod. On
 Windows that file is in the Hexen II folder itself. `id1` is not listed
 as a Hexen II mod, and neither is a copy of Quake's data under another
 name (any folder whose `pak0.pak` holds Quake's `e1m1` and palette).
-`game` refuses one too and says to point `quake_path` at it. A mod whose
-`gfx.wad` lacks a picture Hexen II needs (`tinyfont`, say) cannot be
-switched to either: the console says which one is missing and the game
-goes back to `data1`.
+`game` and `-game` at launch refuse one too and say to point `quake_path`
+at it. A mod whose `gfx.wad` lacks a picture Hexen II needs (`tinyfont`,
+say) cannot be switched to or started in either: the console says which
+one is missing, and the game goes back to `data1`, or at launch stays in
+the base game.
 
 With `quake_path` unset and no `id1` in the Hexen II folder, Hexenwail
 looks for Quake where a store installed it, the way Ironwail does: Steam
