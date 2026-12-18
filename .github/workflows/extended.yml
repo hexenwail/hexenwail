@@ -471,6 +471,19 @@ jobs:
             engine/h2shared/r_lightstyles.c engine/hexen2/cl_parse.c -lm
           ./lightstyles_test
 
+      - name: Restore map visibility after switching off r_novis in place
+        run: |
+          for model in model gl_model; do
+            renderer="-DWEBSOFT -DWEBQUAKE"
+            if [ "$model" = gl_model ]; then renderer="-DGLQUAKE -DSDLQUAKE -DGL_DLSYM"; fi
+            nix develop --command cc -std=gnu11 $renderer -DNO_SPLASHES \
+              -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+              -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+              -fno-sanitize-recover=all -o mark_leaves_test engine/tests/mark_leaves_test.c \
+              "engine/h2shared/$model.c" -lm
+            ./mark_leaves_test
+          done
+
       - name: Check software world visibility and entity collection
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \

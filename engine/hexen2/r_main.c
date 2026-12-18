@@ -145,6 +145,7 @@ static int	SaveEdgesCount, SaveSurfacesCount, SaveEdgesSize, SaveSurfacesSize;
 static qboolean	AllowTranslucency;
 
 cvar_t	r_draworder = {"r_draworder", "0", CVAR_NONE};
+static cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
 cvar_t	r_timegraph = {"r_timegraph", "0", CVAR_NONE};
 cvar_t	r_graphheight = {"r_graphheight", "10", CVAR_NONE};
@@ -274,6 +275,7 @@ void R_Init (void)
 	R_DlightVis_Init ();	/* GitHub #97 */
 
 	Cvar_RegisterVariable (&r_draworder);
+	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_speeds);
 	Cvar_RegisterVariable (&r_showfields);
 	Cvar_RegisterVariable (&r_showfields_align);
@@ -631,40 +633,7 @@ void R_ViewChanged (float aspect)
 #undef FOV_ADAPTING
 
 
-/*
-===============
-R_MarkLeaves
-===============
-*/
-static void R_MarkLeaves (void)
-{
-	byte	*vis;
-	mnode_t	*node;
-	int		i;
-
-	if (r_oldviewleaf == r_viewleaf)
-		return;
-
-	r_visframecount++;
-	r_oldviewleaf = r_viewleaf;
-
-	vis = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
-
-	for (i = 0; i < cl.worldmodel->numleafs; i++)
-	{
-		if (vis[i>>3] & (1<<(i&7)))
-		{
-			node = (mnode_t *)&cl.worldmodel->leafs[i+1];
-			do
-			{
-				if (node->visframe == r_visframecount)
-					break;
-				node->visframe = r_visframecount;
-				node = node->parent;
-			} while (node);
-		}
-	}
-}
+#include "r_markleaves.inc"
 
 
 static void R_PrepareAlias (void)
