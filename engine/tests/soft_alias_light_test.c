@@ -52,12 +52,35 @@ static testmdl_t mesh = {
 };
 static qmodel_t model = {.cache = {.data = &mesh}};
 
+/* The same triangle with a two-pose frame group and a two-skin skin group,
+ * both cycling over [0, 1/4) and [1/4, 1/2) (#1137). */
+typedef struct {
+	testmdl_t base;
+	maliasgroup_t frames;
+	maliasgroupframedesc_t frame1;
+	float frameintervals[2];
+	trivertx_t vertices1[3];
+	maliasskingroup_t skins;
+	maliasskindesc_t skin1;
+	float skinintervals[2];
+	byte texels1[MAX_SKIN_HEIGHT];
+} groupmdl_t;
+static groupmdl_t grouped;
+static qmodel_t groupmodel = {.cache = {.data = &grouped}};
+extern trivertx_t *r_apverts;
+
 static int sample;
 int R_LightPoint (vec3_t p) { return sample; }
 qboolean R_DlightVis_Entity (int lnum, const entity_t *e) { abort (); }
 void *Mod_Extradata (qmodel_t *mod) { return mod->cache.data; }
 qpic_t *Draw_CachePic (const char *path) { abort (); }
-void CON_Printf (unsigned int flags, const char *fmt, ...) { abort (); }
+static int devprints_expected;
+void CON_Printf (unsigned int flags, const char *fmt, ...)
+{
+	if (flags != _PRINT_DEVEL || !devprints_expected)
+		abort ();
+	devprints_expected--;
+}
 void Sys_Error (const char *error, ...) { abort (); }
 void TransformVector (vec3_t in, vec3_t out) { abort (); }
 void D_DrawSprite (void) { abort (); }
@@ -450,6 +473,93 @@ static void CheckChasePitch (void)
 	chase_active.integer = 0;
 }
 
+static void DrawGrouped (double time, float syncbase, int member)
+{
+	vec3_t direction = {-1, 0, 0};
+	alight_t light = {64, 32, direction};
+	SetupDraw (0, 0, MLS_NONE);
+	currententity->model = &groupmodel;
+	currententity->syncbase = syncbase;
+	cl.time = time;
+	R_AliasDrawModel (&light, false);
+	assert (r_apverts == (member ? grouped.vertices1 : grouped.base.vertices));
+	assert (r_affinetridesc.pskindesc == (member ? &grouped.skin1 : &grouped.skins.skindescs[0]));
+	assert (r_affinetridesc.pskin == (member ? grouped.texels1 : grouped.base.texels));
+	assert (pixels[4][470] == TRANSLATED && pixels[28][110] == TRANSLATED);
+}
+
+static void CheckGroups (void)
+{
+	mspriteframe_t frames[3] = {{.width = 1, .height = 1}, {.width = 2, .height = 1}, {.width = 3, .height = 1}};
+	float intervals[3] = {0.125f, 0.25f, 0.5f};
+	mspritegroup_t *group = malloc (sizeof(*group) + 2 * sizeof(group->frames[0]));
+	msprite_t sprite = {.type = SPR_VP_PARALLEL, .numframes = 1};
+	msprite_t empty = {.type = SPR_VP_PARALLEL};
+	qmodel_t groupsprite = {.type = mod_sprite, .cache = {.data = &sprite}};
+	qmodel_t emptysprite = {.type = mod_sprite, .name = "empty.spr", .cache = {.data = &empty}};
+
+	/* Grouped alias poses and skins share the selector with sprites. */
+	grouped.base = mesh;
+	grouped.base.header.frames[0].type = ALIAS_GROUP;
+	grouped.base.header.frames[0].frame = offsetof(groupmdl_t, frames);
+	grouped.frames = (maliasgroup_t){.numframes = 2, .intervals = offsetof(groupmdl_t, frameintervals),
+		.frames = {{.frame = offsetof(groupmdl_t, base.vertices)}}};
+	grouped.frame1.frame = offsetof(groupmdl_t, vertices1);
+	grouped.frameintervals[0] = grouped.skinintervals[0] = 0.25f;
+	grouped.frameintervals[1] = grouped.skinintervals[1] = 0.5f;
+	memcpy (grouped.vertices1, mesh.vertices, sizeof(mesh.vertices));
+	grouped.base.skin.type = ALIAS_SKIN_GROUP;
+	grouped.base.skin.skin = offsetof(groupmdl_t, skins);
+	grouped.skins = (maliasskingroup_t){.numskins = 2, .intervals = offsetof(groupmdl_t, skinintervals),
+		.skindescs = {{.skin = offsetof(groupmdl_t, base.texels)}}};
+	grouped.skin1.skin = offsetof(groupmdl_t, texels1);
+	grouped.texels1[0] = TEXEL;
+
+	r_fullbright.integer = 1;
+	currententity = &cl_entities[1];
+	currententity->trivial_accept = 1;
+	DrawGrouped (0.1, 0, 0);
+	DrawGrouped (0.25, 0, 1);	/* an exact boundary selects the next member */
+	DrawGrouped (1e9 + 0.3, 0, 1);	/* a float clock reads 1e9 here */
+	DrawGrouped (1e9, 0.3f, 1);
+	DrawGrouped (-0.1, 0, 1);	/* negative time cycles backwards */
+	DrawGrouped (-0.3, 0, 0);
+	currententity->syncbase = 0;
+	r_fullbright.integer = 0;
+
+	group->numframes = 3;
+	group->intervals = intervals;
+	for (int i = 0; i < 3; i++)
+		group->frames[i] = &frames[i];
+	sprite.frames[0].type = SPR_GROUP;
+	sprite.frames[0].frameptr = (mspriteframe_t *)group;
+	currententity = &cl_entities[2];
+	currententity->model = &groupsprite;
+	currententity->frame = 0;
+	cl.time = 1e6 + 0.24;
+	assert (R_GetSpriteframe (&sprite) == &frames[1]);
+	cl.time = 1e9 + 0.3;
+	assert (R_GetSpriteframe (&sprite) == &frames[2]);
+	cl.time = 0.125;
+	assert (R_GetSpriteframe (&sprite) == &frames[1]);
+	cl.time = -0.1;
+	assert (R_GetSpriteframe (&sprite) == &frames[2]);
+	currententity->syncbase = 0.25f;
+	cl.time = 1e9;
+	assert (R_GetSpriteframe (&sprite) == &frames[2]);
+	currententity->syncbase = 0;
+
+	/* Like GL, a sprite with no frames is skipped, not indexed. */
+	currententity->model = &emptysprite;
+	r_spritedesc.pspriteframe = &frames[0];
+	devprints_expected = 2;
+	assert (R_GetSpriteframe (&empty) == NULL);
+	R_DrawSprite ();
+	assert (!devprints_expected && r_spritedesc.pspriteframe == NULL);
+	cl.time = 0;
+	free (group);
+}
+
 static void CheckPanel (void)
 {
 	entity_t panel = {.origin = {12, 2, 1}, .trivial_accept = 3};
@@ -644,6 +754,7 @@ int main (void)
 	CheckLightHistory ();
 	CheckChasePitch ();
 	CheckPanel ();
+	CheckGroups ();
 
 	currententity = &cl_entities[1];
 	currententity->trivial_accept = 1;

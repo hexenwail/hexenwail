@@ -34,6 +34,7 @@
 #include "texteff.h"	/* TextEff_ChromeUV (#809) */
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
 #include "mdl_warp_math.h"
+#include "anim_cycle.h"
 
 /* ES 3.0 compatibility */
 #ifdef USE_GLES
@@ -787,8 +788,7 @@ static mspriteframe_t *R_GetSpriteFrame (entity_t *e)
 	msprite_t	*psprite;
 	mspritegroup_t	*pspritegroup;
 	mspriteframe_t	*pspriteframe;
-	int			i, numframes, frame;
-	float		*pintervals, fullinterval, targettime, time;
+	int			frame;
 
 	psprite = (msprite_t *) e->model->cache.data;
 	frame = e->frame;
@@ -828,23 +828,8 @@ static mspriteframe_t *R_GetSpriteFrame (entity_t *e)
 	else
 	{
 		pspritegroup = (mspritegroup_t *)psprite->frames[frame].frameptr;
-		pintervals = pspritegroup->intervals;
-		numframes = pspritegroup->numframes;
-		fullinterval = pintervals[numframes-1];
-
-		time = cl.time + e->syncbase;
-
-	// when loading in Mod_LoadSpriteGroup, we guaranteed all interval values
-	// are positive, so we don't have to worry about division by 0
-		targettime = time - ((int)(time / fullinterval)) * fullinterval;
-
-		for (i = 0; i < (numframes-1); i++)
-		{
-			if (pintervals[i] > targettime)
-				break;
-		}
-
-		pspriteframe = pspritegroup->frames[i];
+		pspriteframe = pspritegroup->frames[R_AnimCycleIndex (cl.time, e->syncbase,
+				pspritegroup->intervals, pspritegroup->numframes)];
 	}
 
 	return pspriteframe;

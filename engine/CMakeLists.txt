@@ -1499,6 +1499,12 @@ if(BUILD_TESTING)
     add_test(NAME bsp_submodels COMMAND bsp_submodels_test)
     add_executable(host_tick_test tests/host_tick_test.c)
     add_test(NAME host_tick COMMAND host_tick_test)
+    # Group animation cycling (#1137): header-only, like host_tick.
+    add_executable(anim_cycle_test tests/anim_cycle_test.c)
+    if(NOT MSVC)
+        target_link_libraries(anim_cycle_test PRIVATE m)
+    endif()
+    add_test(NAME anim_cycle COMMAND anim_cycle_test)
     add_executable(language_test tests/language_test.c hexen2/cl_string.c
         h2shared/host_string.c ${UHEXEN2_SHARED}/qsnprint.c)
     target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
