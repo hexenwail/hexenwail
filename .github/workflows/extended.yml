@@ -51,6 +51,9 @@ jobs:
       - name: Mods menu labels stay distinct when shortened
         run: python3 tools/test_mods_label_fit.py
 
+      - name: Mods > Quake modes switch at runtime and keep their own saves
+        run: python3 tools/test_quake_modes.py
+
       - name: Music Type menu states map to fixed cvar pairs
         run: python3 tools/test_music_type_cycle.py
 

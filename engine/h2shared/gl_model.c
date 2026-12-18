@@ -1036,12 +1036,13 @@ static GLuint Mod_LoadFullbrightTexture (const char *, const byte *, int, int, i
 static qboolean Mod_UsesQuakePalette (const qmodel_t *mod)
 {
 	static qboolean ready;
+	static unsigned int ready_gen;
 	const byte *pal;
 	int i;
 
 	if (mod->path_id != 0 || mod->is_placeholder)
 		return false;
-	if (!ready)
+	if (!ready || ready_gen != FS_QuakeGeneration ())
 	{
 		pal = Mod_QuakePalette (mod->path_id);
 		for (i = 0; i < 256; i++)
@@ -1051,6 +1052,7 @@ static qboolean Mod_UsesQuakePalette (const qmodel_t *mod)
 			rgba[3] = i == 255 ? 0 : 255;
 		}
 		ready = true;
+		ready_gen = FS_QuakeGeneration ();
 	}
 	return true;
 }

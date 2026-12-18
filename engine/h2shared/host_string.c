@@ -122,8 +122,12 @@ char *Host_LoadGameTable (const char *name, qboolean use_malloc, unsigned int *p
 			(char *)FS_LoadHunkFile (name, path);
 		if (size)
 			*size = fs_filesize;
+		/* A Quake mode's gamedir sits on data1 alone (#1176), so data1's
+		 * table is the one it would have found. */
 		if (data || !(gameflags & GAME_REGISTERED) ||
-		    q_strcasecmp (fs_gamedir_nopath, "data1") || strcmp (name, "strings.txt"))
+		    (q_strcasecmp (fs_gamedir_nopath, "data1") &&
+		     FS_QuakeModeForGame (fs_gamedir_nopath) == FS_QUAKE_NONE) ||
+		    strcmp (name, "strings.txt"))
 			return data;
 		id = 1U;
 		src = h2_strings;

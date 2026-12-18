@@ -58,7 +58,45 @@ map surfaces but keeps visible entities, including moving doors, and your
 weapon. It doesn't reveal entities outside the map's visibility set.
 Use `r_drawworld 1` to bring the map back.
 
-## Quake shareware maps
+## Quake
+
+With registered Hexen II data and your own copy of Quake, open
+**Mods > Quake**. The first time, type where Quake is: its `id1` folder or
+the `PAK0.PAK` inside it (Ctrl+V pastes). The menu checks that it is
+Quake's `PAK0.PAK` and remembers it for every game and mod in
+`<userdir>/quakepath.cfg`. The console variable is `quake_path`.
+Hexenwail does not ship any Quake data.
+
+Pick a mode to switch the whole game to it, the same way picking a mod
+does. The game returns to the main menu. **New Game** starts that mode's
+first map, and **Load** and **Save** use that mode's own save slots. Each
+mode is a game directory of its own (`quake-pure`, `quake-cross` and
+`quake-maps` under the userdir), so modes never share saves or
+`config.cfg` with each other or with Hexen II. To go back, open
+**Mods > Hexen II**. This drops the Quake archive and reloads Hexen II's
+gamecode, palette, HUD and sounds.
+
+| Mode | What you play | New Game starts |
+|---|---|---|
+| Quake | The Quake player against Quake's monsters, on Quake's maps (#997) | `start`, Quake's skill hub |
+| Crossover | A Hexen II class against Quake's monsters (#998) | the class and difficulty menus, then `e1m1` |
+| Reverse crossover | The Quake player against Hexen II's monsters. **Not built yet** (#1174), so it is shown dimmed | |
+| Quake maps | A Hexen II class against Hexen II's monsters on Quake's maps (#1175). Only E1M1 has monsters so far | the class and difficulty menus, then `e1m1` |
+
+All the modes still use Hexen II's HUD, menus and console font. Quake's
+own HUD is part of #997. The browser build shows the Quake row as
+`(desktop)`: it cannot import a Quake install yet.
+
+The command-line switches below stay for scripts and tests. They choose a
+mode for the whole session while the game directory stays `data1`.
+Switching to a Quake mode in the menu replaces that mode, and switching
+back to any other game directory restores it. `-game quake-cross` (or
+another mode's directory) opens that mode's saves but mounts no Quake
+archive. Pick the mode in **Mods > Quake** to mount it, or run
+`game quake-cross` from the console. The dedicated servers have no
+`quake_path`, so on them use the switches below.
+
+### Command line
 
 With registered Hexen II data, run
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
@@ -84,7 +122,7 @@ monsters waiting behind it stay put. Doors, secret doors, buttons,
 platforms, trains and triggers play the sounds their Quake `sounds` key
 selects. Where Hexen II has a file of the same name, such as
 `buttons/switch21.wav` or `misc/secret.wav`, its version plays. Load crossover
-saves with the same gamecode, Quake PAK and `-quakecross` option. This is
+saves with the same gamecode, Quake PAK and crossover mode. This is
 a combat preview, not full campaign support.
 
 For the Quake player with native soldiers and dogs, use

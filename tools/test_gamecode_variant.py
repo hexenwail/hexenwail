@@ -155,6 +155,9 @@ static const char *PR_FindBundleDir (void) { return bundle_dir[0] ? bundle_dir :
 static qboolean PR_GamecodePakOnlyAvailable (void) { return pakonly_avail; }
 static qboolean FS_FileExists (const char *n, unsigned int *id) { (void)n; if (id) *id = file_path_id; return file_path_id != 0; }
 static unsigned int FS_GetPortalsPathID (void) { return portals_id; }
+#define FS_QUAKE_NONE 0
+/* quakefs.rs's Quake mode gamedirs (#1176) */
+static int FS_QuakeModeForGame (const char *d) { return !strcmp (d, "quake-cross") ? 3 : FS_QUAKE_NONE; }
 static qboolean FS_UserdirHasFile (const char *g, const char *n) { (void)g; (void)n; return userdir_has; }
 static int Sys_FileType (const char *p)
 {
@@ -374,6 +377,12 @@ int main (int argc, char **argv)
 	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "a mod's file is never replaced");
 	reset (); in_portals (); strcpy (fs_gamedir_nopath, "data1");
 	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "a gamedir the player is not in is never replaced");
+	/* a Quake mode's gamedir plays data1's gamecode (#1176) */
+	reset (); in_data1 (); strcpy (fs_gamedir_nopath, "quake-cross");
+	CHECK(PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)) &&
+	      ends (out, "/data1/progs.dat"), "a Quake mode runs data1's bundled program");
+	reset (); in_portals (); strcpy (fs_gamedir_nopath, "quake-cross");
+	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "a Quake mode never borrows portals' program");
 	reset (); in_portals (); bundle_dir[0] = 0;
 	CHECK(!PR_BundledProgsPath ("progs.dat", out, sizeof(out), fb, sizeof(fb)), "no bundle, nothing to substitute");
 
@@ -713,6 +722,12 @@ MUTANTS = [
      "\tif (0)\n", 1),
     ("the variant skips the user-directory stand-down", "pr",
      "\tif (FS_UserdirHasFile (gamedir, progname))\n\t\treturn false;\n", "", 1),
+    ("a Quake mode's gamedir is not data1", "pr",
+     "\t    !(path_id == 1U && FS_QuakeModeForGame (fs_gamedir_nopath) != FS_QUAKE_NONE))\n",
+     "\t    1)\n", 1),
+    ("a Quake mode's gamedir is any gamedir", "pr",
+     "\t    !(path_id == 1U && FS_QuakeModeForGame (fs_gamedir_nopath) != FS_QUAKE_NONE))\n",
+     "\t    !(FS_QuakeModeForGame (fs_gamedir_nopath) != FS_QUAKE_NONE))\n", 1),
     ("the variant path loses its namespace", "pr",
      '"%s/variants/%s/%s/%s"', '"%s/%s/%s/%s"', 1),
     ("a variant image carries no fallback", "pr",
