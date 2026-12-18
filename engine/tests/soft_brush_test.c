@@ -7,7 +7,7 @@
 extern cvar_t r_brush_alpha;
 client_state_t cl;
 viddef_t vid;
-cvar_t gl_waterwarp_amount, gl_waterwarp_speed;
+cvar_t gl_waterwarp_amount, gl_waterwarp_speed, r_wateralpha;
 int d_minmip;
 float d_scalemip[3];
 void (*d_drawspans)(espan_t *) = D_DrawSpans8;
@@ -23,8 +23,8 @@ static int indices[] = {1,2,3,4};
 static qmodel_t model = {.type = mod_brush, .edges = lines, .surfedges = indices};
 static entity_t brush = {.model = &model, .drawflags = DRF_TRANSLUCENT};
 static mplane_t plane = {.normal = {0,0,1}, .dist = 4};
-static struct { texture_t header; byte texel; } texture =
-	{{.name = "rtex", .offsets = {sizeof(texture_t)}}, 13};
+static struct { texture_t header; byte texels[64 * 64]; } texture =
+	{{.name = "rtex", .offsets = {sizeof(texture_t)}}, {13}};
 static mtexinfo_t info = {.texture = &texture.header, .vecs = {{0.25f,0,0,0}}};
 static msurface_t face = {.plane = &plane, .texinfo = &info, .numedges = 4, .extents = {4,1}};
 
@@ -42,6 +42,12 @@ void VID_UnlockBuffer (void) { abort (); }
 void S_ExtraUpdate (void) { abort (); }
 void CON_Printf (unsigned int flags, const char *fmt, ...) { (void)flags; (void)fmt; abort (); }
 
+enum { BRUSH, CLIPPED, WORLD };
+
+/* Positive partial coverage selects solid pixels, with tint between
+ * them for water. Negative coverage selects tint only: -1 for the
+ * native full tint or -8 for half the pixels tinted over clear water. */
+
 static void Draw (int clipped, float opacity, byte alpha, int coverage)
 {
 	bedge_t list[4];
@@ -49,12 +55,13 @@ static void Draw (int clipped, float opacity, byte alpha, int coverage)
 	surf_t saved_faces[4];
 	int x, y;
 
-	currententity = &brush;
+	insubmodel = clipped != WORLD;
+	currententity = insubmodel ? &brush : &r_worldentity;
 	brush.alpha = alpha;
 	r_brush_alpha.value = opacity;
 	r_polycount = 0;
 	R_BeginEdgeFrame ();
-	if (clipped)
+	if (clipped == CLIPPED)
 	{
 		for (x = 0; x < 4; x++)
 		{
@@ -94,8 +101,21 @@ static void Draw (int clipped, float opacity, byte alpha, int coverage)
 			int covered = coverage == 16 || coverage < 0 ||
 				(coverage == 8 && (x+y) % 2 == 0) ||
 				(coverage == 4 && x % 2 == 0 && y % 2 == 0);
-			int color = COLOR + ((face.flags & SURF_DRAWSOLID) ? 0 : x / 4);
+			int color = COLOR + ((face.flags & (SURF_DRAWSOLID | SURF_DRAWTURB)) ? 0 : x / 4);
 			int expected_z = TransCount ? (blocked ? 16384 : 1024) : inside && coverage == 16 ? 8192 : 0;
+			if (inside && !blocked && TransCount && (face.flags & SURF_DRAWTURB))
+			{
+				if (coverage == -8)
+					covered = (x+y) % 2 == 0;
+				else
+				{
+					if (!covered)
+						color += 50;
+					covered = 1;
+				}
+				if (covered)
+					expected_z = 8192;
+			}
 			if (coverage < 0)
 				color += 50;
 			if (!inside || !covered || blocked)
@@ -119,7 +139,7 @@ int main (void)
 	surfaces = faces;
 	surf_max = faces + 4;
 	r_pcurrentvertbase = verts;
-	insubmodel = true;
+	r_worldentity.model = &model;
 	vright[0] = base_vright[0] = vup[1] = base_vup[1] = vpn[2] = base_vpn[2] = 1;
 	xscale = yscale = 4;
 	xscaleinv = yscaleinv = 0.25f;
@@ -132,7 +152,7 @@ int main (void)
 	r_clearcolor.integer = BACKGROUND;
 	r_fullbright.integer = 1;
 	vid.colormap = colormap;
-	colormap[texture.texel] = COLOR;
+	colormap[texture.texels[0]] = COLOR;
 	mainTransTable = tint;
 	for (i = COLOR; i < COLOR + 4; i++)
 		tint[(i << 8) + BACKGROUND] = i + 50;
@@ -166,6 +186,38 @@ int main (void)
 		texture.header.name[0] = 'r';
 	}
 
+	/* Pool opacity is resolved before either edge pass, including for
+	 * world geometry. Dropping the water bit restores an opaque fluid. */
+	memset (texture.texels, COLOR, sizeof(texture.texels));
+	for (clipped = BRUSH; clipped <= WORLD; clipped++)
+	{
+		face.flags = SURF_DRAWTURB | SURF_DRAWTILED | SURF_TRANSLUCENT;
+		r_transwater.integer = 1;
+		r_wateralpha.value = 0.165f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
+		r_wateralpha.value = 0.33f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -1);
+		r_wateralpha.value = 0.665f;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 8);
+		r_transwater.integer = 0;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		if (clipped != WORLD)
+			Draw (clipped, 0, 128, 4);
+		r_transwater.integer = 1;
+		r_wateralpha.value = 1;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		if (clipped != WORLD)
+		{
+			Draw (clipped, 0, 128, 4);
+			Draw (clipped, 0, ENTALPHA_ZERO, 0);
+			r_wateralpha.value = 0.1f;
+			Draw (clipped, 0, 255, 16);
+		}
+		r_wateralpha.value = 0.1f;
+		face.flags &= ~SURF_TRANSLUCENT;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+	}
+
 	/* r_brush_alpha 0 does not suppress other materials on this entity. */
 	r_brush_alpha.value = 0;
 	for (i = 0; i < 4; i++)
@@ -176,9 +228,11 @@ int main (void)
 		brush.alpha = ENTALPHA_DEFAULT;
 		face.flags = flags[i];
 		state = R_SoftwareBrushRenderState (&brush, &face, &coverage);
-		assert (state.visible && coverage < 0);
+		assert (state.visible);
 		if (face.flags & SURF_DRAWTURB)
 			assert (state.translucent == !!(face.flags & SURF_TRANSLUCENT));
+		else
+			assert (coverage < 0);
 	}
 	return 0;
 }

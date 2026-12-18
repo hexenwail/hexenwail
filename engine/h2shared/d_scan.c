@@ -30,8 +30,10 @@ unsigned char	*r_turb_pbase, *r_turb_pdest;
 fixed16_t		r_turb_s, r_turb_t, r_turb_sstep, r_turb_tstep;
 int				*r_turb_turb;
 int				r_turb_spancount;
+#if id386 || id68k
 byte			scanList[SCAN_SIZE];
 int				ZScanCount;
+#endif
 ASM_LINKAGE_END
 
 
@@ -117,25 +119,57 @@ static void D_DrawTurbulent8Span (void)
 	} while (--r_turb_spancount > 0);
 }
 
-static void D_DrawTurbulent8TSpan (void)
+enum { LIQUID_SKIP, LIQUID_TINT, LIQUID_SOLID };
+
+/* Combine coverage with the depth test before sampling. A clear pixel
+ * must leave both color and depth alone; covered pixels keep the classic
+ * depth write for particles drawn after water. */
+static int D_LiquidZSpan (const espan_t *span, int coverage, byte *mask)
+{
+	short *depth = d_pzbuffer + d_zwidth * span->v + span->u;
+	float zi = d_ziorigin + span->v * d_zistepv + span->u * d_zistepu;
+	int izi = (int)(zi * 0x8000 * 0x10000);
+	int izistep = (int)(d_zistepu * 0x8000 * 0x10000);
+	int i, blocked = 0;
+
+	for (i = 0; i < span->count; i++, izi += izistep)
+	{
+		short z = (short)(izi >> 16);
+		byte mode = LIQUID_TINT;
+		if (depth[i] > z)
+			mode = LIQUID_SKIP;
+#ifdef WEBSOFT
+		else if (coverage < 0 && !Stipple_Passes (span->u + i, span->v, 16 + coverage))
+			mode = LIQUID_SKIP;
+		else if (coverage > 0 && Stipple_Passes (span->u + i, span->v, coverage))
+			mode = LIQUID_SOLID;
+#endif
+		if (mode == LIQUID_SKIP)
+			blocked++;
+		else
+			depth[i] = z;
+		mask[i] = mode;
+	}
+	return blocked;
+}
+
+static void D_DrawTurbulent8TSpan (const byte *mask)
 {
 	int		sturb, tturb;
 	unsigned char	temp;
 
 	do
 	{
-		sturb = ((r_turb_s + r_turb_turb[(r_turb_t>>16)&(CYCLE-1)])>>16)&63;
-		tturb = ((r_turb_t + r_turb_turb[(r_turb_s>>16)&(CYCLE-1)])>>16)&63;
-
-		if (scanList[r_turb_spancount-1] == 1)
+		if (*mask != LIQUID_SKIP)
 		{
-			temp = *(r_turb_pbase + (tturb<<6) + sturb);
-			*r_turb_pdest = mainTransTable[(temp<<8) + (*r_turb_pdest)];
-			r_turb_pdest++;
+			sturb = ((r_turb_s + r_turb_turb[(r_turb_t>>16)&(CYCLE-1)])>>16)&63;
+			tturb = ((r_turb_t + r_turb_turb[(r_turb_s>>16)&(CYCLE-1)])>>16)&63;
+			temp = r_turb_pbase[(tturb<<6) + sturb];
+			*r_turb_pdest = *mask == LIQUID_SOLID ? temp :
+				mainTransTable[(temp<<8) + *r_turb_pdest];
 		}
-		else
-			r_turb_pdest++;
-
+		mask++;
+		r_turb_pdest++;
 		r_turb_s += r_turb_sstep;
 		r_turb_t += r_turb_tstep;
 	} while (--r_turb_spancount > 0);
@@ -287,13 +321,19 @@ static void D_DrawTurbulent8 (espan_t *pspan)
 	} while ((pspan = pspan->pnext) != NULL);
 }
 
-static void D_DrawTurbulent8T (espan_t *pspan)
+static void D_DrawTurbulent8T (const surf_t *surf)
 {
+	espan_t			*pspan = surf->spans;
 	int				count;
 	fixed16_t		snext, tnext;
 	float			sdivz, tdivz, zi, z, du, dv, spancountminus1;
 	float			sdivz16stepu, tdivz16stepu, zi16stepu;
+#if id386
 	byte			origscanList[SCAN_SIZE];
+#else
+	byte			mask[MAXWIDTH];
+	int				blocked;
+#endif
 
 	r_turb_sstep = 0;	// keep compiler happy
 	r_turb_tstep = 0;	// ditto
@@ -309,12 +349,18 @@ static void D_DrawTurbulent8T (espan_t *pspan)
 		r_turb_pdest = (unsigned char *)((byte *)d_viewbuffer + (screenwidth * pspan->v) + pspan->u);
 		count = pspan->count;
 
+#if id386
 		D_DrawSingleZSpans(pspan);
 		if (ZScanCount == count)  // fully blocked
 			continue;
 
 		if (ZScanCount)
 			memcpy(origscanList,scanList,count);
+#else
+		blocked = D_LiquidZSpan (pspan, surf->coverage, mask);
+		if (blocked == count)
+			continue;
+#endif
 
 	// calculate the initial s/z, t/z, 1/z, s, and t and clamp
 		du = (float)pspan->u;
@@ -410,11 +456,16 @@ static void D_DrawTurbulent8T (espan_t *pspan)
 			r_turb_s = r_turb_s & ((CYCLE<<16)-1);
 			r_turb_t = r_turb_t & ((CYCLE<<16)-1);
 
+#if id386
 			if (ZScanCount)
 			{
 				memcpy(scanList,&origscanList[count],r_turb_spancount);
 				D_DrawTurbulent8TSpan ();
 			}
+#else
+			if (blocked || surf->coverage > 0)
+				D_DrawTurbulent8TSpan (mask + (pspan->count - count - r_turb_spancount));
+#endif
 			else
 				D_DrawTurbulent8TQuickSpan ();
 
@@ -454,8 +505,17 @@ void Turbulent8 (surf_t *s)
 	}
 	r_turb_turb = offsets + ((int64_t)(cl.time * SPEED * (2.0 * speed)) & (CYCLE-1));
 
+#ifdef WEBSOFT
+	/* The edge scan already resolved r_transwater and entity overrides. */
+	if (s->flags & SURF_TRANSLUCENT)
+#else
 	if (r_transwater.integer && s->flags & SURF_TRANSLUCENT)
-		D_DrawTurbulent8T(s->spans);
+#endif
+#if id68k
+		D_DrawTurbulent8T (s->spans);
+#else
+		D_DrawTurbulent8T (s);
+#endif
 	else
 		D_DrawTurbulent8(s->spans);
 }
@@ -794,59 +854,6 @@ void D_DrawZSpans (espan_t *pspan)
 			*pdest = (short)(izi >> 16);
 
 	} while ((pspan = pspan->pnext) != NULL);
-}
-
-
-/*
-=============
-D_DrawSingleZSpans
-=============
-*/
-void D_DrawSingleZSpans (espan_t *pspan)
-{
-	int			count, izistep;
-	int			izi;
-	short			*pdest;
-	float			zi;
-	float			du, dv;
-
-	ZScanCount = 0;
-
-// FIXME: check for clamping/range problems
-// we count on FP exceptions being turned off to avoid range problems
-	izistep = (int)(d_zistepu * 0x8000 * 0x10000);
-
-	pdest = d_pzbuffer + (d_zwidth * pspan->v) + pspan->u;
-
-	count = pspan->count;
-
-// calculate the initial 1/z
-	du = (float)pspan->u;
-	dv = (float)pspan->v;
-
-	zi = d_ziorigin + dv*d_zistepv + du*d_zistepu;
-// we count on FP exceptions being turned off to avoid range problems
-	izi = (int)(zi * 0x8000 * 0x10000);
-
-	if (count > 0)
-	{
-		do
-		{
-			if (*pdest > (short)(izi >> 16))
-			{
-				ZScanCount++;
-				scanList[count-1] = 0;
-			}
-			else
-			{
-				scanList[count-1] = 1;
-				*pdest = (short)(izi >> 16);
-			}
-			izi += izistep;
-			pdest++;
-			count--;
-		} while (count > 0);
-	}
 }
 
 #endif	/* !id386 && !id68k */

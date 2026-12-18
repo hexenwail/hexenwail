@@ -421,9 +421,10 @@ void R_RenderFace (msurface_t *fa, int clipflags)
 	}
 
 #ifdef WEBSOFT
-	/* Submodels wholly inside a leaf take this path rather than
-	 * R_RenderBmodelFace. World faces keep their material flags. */
-	if (insubmodel)
+	/* Unclipped submodels and marked world pools need the same pass
+	 * decision: solid water must participate in the first edge scan. */
+	if (insubmodel || (fa->flags & (SURF_DRAWTURB | SURF_TRANSLUCENT)) ==
+			  (SURF_DRAWTURB | SURF_TRANSLUCENT))
 	{
 		if (!R_SetBrushSurface (fa).visible)
 			return;

@@ -1058,7 +1058,7 @@ static void RotatedBBox (vec3_t mins, vec3_t maxs, vec3_t angles, vec3_t tmins, 
 }
 
 
-/* Keep the palette pass unless a regular face has a numeric opacity.
+/* Keep the palette pass unless the material has a numeric opacity.
  * Classify per face: a brush can contain both a portal and a liquid or
  * fence, so only explicit zero can reject the entire entity. */
 brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
@@ -1074,12 +1074,26 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 	if (surface->flags & SURF_DRAWTURB)
 	{
 		input.surface_kind = BRUSH_SURFACE_LIQUID;
-		/* The palette renderer has no continuous liquid alpha, so a liquid
-		 * already tagged for its translucent pass is represented by any
-		 * sub-opaque default.  The value is only used for classification;
-		 * Turbulent8 still performs the backend's palette quantization. */
-		input.default_alpha = (surface->flags & SURF_TRANSLUCENT) ?
-			0.5f : 1.0f;
+		input.default_alpha = 1.0f;
+#ifdef WEBSOFT
+		*coverage = 0;
+		if (surface->flags & SURF_TRANSLUCENT)
+		{
+			brush_render_state_t state;
+			/* The loader tags only *lowlight and *rtex078. The water
+			 * controls supply the material default, not an entity override. */
+			if (r_transwater.integer)
+				input.default_alpha = q_min (q_max (r_wateralpha.value, 0.1f), 1.0f);
+			state = R_ClassifyBrushRenderState (&input);
+			*coverage = R_WaterCoverage (state.alpha);
+			state.visible = *coverage > -16;
+			state.translucent = state.visible && *coverage < 16;
+			return state;
+		}
+#else
+		if (surface->flags & SURF_TRANSLUCENT)
+			input.default_alpha = 0.5f;
+#endif
 	}
 	else if (surface->texinfo->texture->name[0] == '{')
 	{

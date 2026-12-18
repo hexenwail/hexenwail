@@ -5,13 +5,12 @@
 #include "d_local.h"
 
 client_state_t cl;
-cvar_t r_transwater;
 int screenwidth;
 byte *mainTransTable;
 
 enum { WIDTH = 131, BACKGROUND = 7, OCCLUDER = 17 };
-static byte texture[64 * 64], blend[256 * 256], pixels[WIDTH];
-static short depth[WIDTH];
+static byte texture[64 * 64], blend[256 * 256], pixels[4 * WIDTH];
+static short depth[4 * WIDTH];
 
 /* Sample in texel space. The classic table uses 3.14159, not pi, and
  * continues past entry 127 rather than repeating its first half. */
@@ -32,7 +31,7 @@ static void Check (double time, float amount, float speed, int amplitude, int ph
 	gl_waterwarp_speed.value = speed;
 	for (mode = 0; mode < 3; mode++)
 	{
-		surface.flags = mode ? SURF_TRANSLUCENT : 0;
+		surface.flags = SURF_DRAWTURB | (mode ? SURF_TRANSLUCENT : 0);
 		memset (pixels, BACKGROUND, sizeof(pixels));
 		memset (depth, 0, sizeof(depth));
 		if (mode == 2)
@@ -47,6 +46,41 @@ static void Check (double time, float amount, float speed, int amplitude, int ph
 			if (mode)
 				expected = mode == 2 && x == OCCLUDER ? BACKGROUND : 255 - expected;
 			assert (pixels[x] == expected);
+			assert (depth[x] == (mode == 2 && x == OCCLUDER ? 24576 : mode ? 16384 : 0));
+		}
+	}
+}
+
+/* A clipped run crossing two 16-pixel subdivisions and a short tail.
+ * The same screen positions must survive with and without a Z blocker. */
+static void CheckOpacity (float alpha, int tinted, int solid)
+{
+	espan_t span = {.u = 3, .count = 37};
+	surf_t surface = {.flags = SURF_DRAWTURB | SURF_TRANSLUCENT, .spans = &span,
+		.coverage = R_WaterCoverage (alpha)};
+	int n, x, y;
+
+	for (n = 0; n < 3; n++)
+	{
+		for (y = 0; y < 4; y++)
+		{
+			span.v = y;
+			memset (pixels, BACKGROUND, sizeof(pixels));
+			memset (depth, 0, sizeof(depth));
+			for (x = 0; x < WIDTH; x++)
+				if (n == 2 || (n == 1 && x % 7 == 3))
+					depth[y * WIDTH + x] = 24576;
+			Turbulent8 (&surface);
+			for (x = 0; x < WIDTH; x++)
+			{
+				int i = y * WIDTH + x;
+				int blocked = n == 2 || (n == 1 && x % 7 == 3);
+				int covered = !blocked && x >= span.u && x < span.u + span.count &&
+					Stipple_Passes (x, y, tinted + solid);
+				int color = Stipple_Passes (x, y, solid) ? 41 : 214;
+				assert (pixels[i] == (covered ? color : BACKGROUND));
+				assert (depth[i] == (blocked ? 24576 : covered ? 16384 : 0));
+			}
 		}
 	}
 }
@@ -63,7 +97,6 @@ int main (void)
 	d_viewbuffer = pixels;
 	d_pzbuffer = depth;
 	screenwidth = d_zwidth = WIDTH;
-	r_transwater.integer = 1;
 
 	/* Constant depth, one texel per pixel, crossing both the texture seam
 	 * and the phase wrap in a span with a short final subdivision. */
@@ -83,5 +116,15 @@ int main (void)
 	Check (1.125, 4, 4, 64, 52);
 	Check (1.125, 10, 10, 64, 52);
 	Check (6.375, 0.5f, 0.5f, 8, 127); /* restore after live changes */
+
+	memset (texture, 41, sizeof(texture));
+	CheckOpacity (0.1f, 5, 0);
+	CheckOpacity (0.165f, 8, 0);
+	CheckOpacity (0.32f, 16, 0);
+	CheckOpacity (0.33f, 16, 0);
+	CheckOpacity (0.34f, 16, 0);
+	CheckOpacity (0.5f, 12, 4);
+	CheckOpacity (0.665f, 8, 8);
+	CheckOpacity (0.9f, 2, 14);
 	return 0;
 }
