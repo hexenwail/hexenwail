@@ -2082,8 +2082,9 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_intermission:
-			/* Quake's player code sends Quake's message: no payload. */
-			if (cl.stats[STAT_QUAKEHUD])
+			/* Quake's player code sends Quake's message: no payload.
+			 * On Hexen II's maps Hexen II's world sends its own. */
+			if (cl.stats[STAT_QUAKEHUD] == QHUD_QUAKE)
 			{
 				SbarQ_Intermission ();
 				break;
@@ -2095,7 +2096,7 @@ void CL_ParseServerMessage (void)
 		/* Quake-only messages: Hexen II's own servers never send them, and
 		 * the Raven client had them commented out below. */
 		case svc_finale:
-			if (!cl.stats[STAT_QUAKEHUD])
+			if (cl.stats[STAT_QUAKEHUD] != QHUD_QUAKE)
 				Host_Error ("CL_ParseServerMessage: svc_finale from Hexen II gamecode");
 			SbarQ_Finale (MSG_ReadString ());
 			break;
@@ -2103,7 +2104,7 @@ void CL_ParseServerMessage (void)
 		case svc_sellscreen:
 			/* Quake opens its help screens; Hexenwail has no Quake ones to
 			 * show, and Hexen II's would be the wrong game's. */
-			if (!cl.stats[STAT_QUAKEHUD])
+			if (cl.stats[STAT_QUAKEHUD] != QHUD_QUAKE)
 				Host_Error ("CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode");
 			break;
 

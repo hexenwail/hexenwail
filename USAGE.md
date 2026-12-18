@@ -174,9 +174,9 @@ mana, armor and health become Quake's (the four weapon pieces are the
 super shotgun, nailgun, grenade and rocket launchers; blue, green and
 combined mana are shells, nails and rockets), the Tome of Power, Ring of
 Invincibility and Invisibility become Quad, Pentagram and Ring of
-Shadows, and the other artifacts are gone. The HUD is still Hexen II's.
-Load these
-saves with the same gamecode, Quake PAK and `-quakeplayer` option.
+Shadows, and the other artifacts are gone. The status bar is Quake's; the
+end-of-level screens stay Hexen II's. Load these saves with the same
+gamecode, Quake PAK and `-quakeplayer` option.
 Quake maps aren't affected by this option.
 
 ## External textures

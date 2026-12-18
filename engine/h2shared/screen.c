@@ -1799,7 +1799,7 @@ void SCR_UpdateScreen (void)
 	/* no need to draw view in fullscreen intermission screens; Quake's
 	 * draw over the view from the intermission camera */
 #if !defined(H2W)
-	if (!cl.intermission || SbarQ_Active ())
+	if (!cl.intermission || SbarQ_Screens ())
 #else
 	if (!cl.intermission)
 #endif
@@ -1824,7 +1824,7 @@ void SCR_UpdateScreen (void)
 	{
 #if !defined(H2W)
 		/* Quake's player code gets Quake's screens (sbar_quake.c). */
-		if (SbarQ_Active ())
+		if (SbarQ_Screens ())
 			SbarQ_IntermissionScreen ();
 		else
 			SB_IntermissionOverlay();

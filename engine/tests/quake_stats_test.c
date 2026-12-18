@@ -152,7 +152,7 @@ static void TestValues (void)
 	s.weapon = 1;		/* IT_SHOTGUN */
 	s.items = 1 | 256 | 4096;	/* IT_SHOTGUN | IT_SHELLS | IT_AXE */
 	Compute (&s, out);
-	CHECK (out[0] == 1, "STAT_QUAKEHUD is 1");
+	CHECK (out[0] == QHUD_QUAKE && QHUD_QUAKE == 1, "STAT_QUAKEHUD is 1 for Quake's maps");
 	CHECK (out[1] == 100, "health");
 	CHECK (out[2] == 25, "currentammo");
 	CHECK (out[3] == 25 && out[4] == 0 && out[5] == 0 && out[6] == 0, "shells, nails, rockets, cells");
@@ -206,6 +206,13 @@ static void TestValues (void)
 	CHECK (out[3] == 0, "an enormous negative count saturates before the byte cut");
 	CHECK (out[8] == 0, "NaN items is 0");
 	CHECK (QStat_Int (2147483648.0f) == 2147483647, "QStat_Int saturates high");
+
+	/* The Quake player on Hexen II's maps (#1174): the same bar, Hexen
+	 * II's intermission. */
+	s.hexen2_world = 1;
+	Compute (&s, out);
+	CHECK (out[0] == QHUD_HEXEN2_WORLD && QHUD_HEXEN2_WORLD != QHUD_QUAKE && QHUD_HEXEN2_WORLD != 0,
+	       "STAT_QUAKEHUD says Hexen II's world");
 	CHECK (QStat_Int (-3e9f) == (-2147483647 - 1), "QStat_Int saturates low");
 }
 
@@ -219,6 +226,8 @@ static void TestSites (const char *dir)
 	char	*parse = ReadSource (dir, "hexen2/cl_parse.c");
 	char	*sbar = ReadSource (dir, "hexen2/sbar.c");
 	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
+	char	*glscr = ReadSource (dir, "h2shared/gl_screen.c");
+	char	*swscr = ReadSource (dir, "h2shared/screen.c");
 
 	CHECK (Contains (sv, NULL, "progs->crc == 5927"),
 	       "the server sends Quake stats only for Quake's v6 player code");
@@ -234,7 +243,21 @@ static void TestSites (const char *dir)
 	       "h2ded sends every stat at spawn");
 	CHECK (Contains (parse, "case svc_updatestat:", "SbarQ_StatChanged (i, old, cl.stats[i]);"),
 	       "the client tells the Quake HUD about each stat");
-	CHECK (Contains (parse, "case svc_intermission:", "if (cl.stats[STAT_QUAKEHUD])"),
+	CHECK (Contains (sv, NULL, "progs == pr_qplayer_image"),
+	       "the Quake player on Hexen II's maps gets Quake's HUD too (#1174)");
+	CHECK (Contains (sv, "SV_QuakeField", "va(\"qc.%s\", name)"),
+	       "there, Quake's private fields are read under their qc. names");
+	CHECK (Contains (sv, "SV_WriteQuakeStats", "src.hexen2_world = (progs == pr_qplayer_image);"),
+	       "and the client is told the world is Hexen II's");
+	CHECK (Contains (parse, "case svc_finale:", "if (cl.stats[STAT_QUAKEHUD] != QHUD_QUAKE)"),
+	       "svc_finale only from Quake's world");
+	CHECK (Contains (glscr, "else if (cl.intermission", "if (SbarQ_Screens ())\n\t\t\tSbarQ_IntermissionScreen ();") &&
+	       Contains (swscr, "else if (cl.intermission", "if (SbarQ_Screens ())\n\t\t\tSbarQ_IntermissionScreen ();"),
+	       "Hexen II's intermission screen on Hexen II's maps, GL/GLES and software");
+	CHECK (Contains (glscr, NULL, "if (!cl.intermission || SbarQ_Screens ())") &&
+	       Contains (swscr, NULL, "if (!cl.intermission || SbarQ_Screens ())"),
+	       "and no 3D view under it, as in Hexen II");
+	CHECK (Contains (parse, "case svc_intermission:", "if (cl.stats[STAT_QUAKEHUD] == QHUD_QUAKE)"),
 	       "Quake's payload-less svc_intermission only when the server said so");
 	CHECK (Contains (sbar, "int Sbar_Draw(void)", "if (SbarQ_Active ())\n\t\treturn SbarQ_Draw ();"),
 	       "Sbar_Draw hands over to the Quake HUD");
@@ -249,6 +272,8 @@ static void TestSites (const char *dir)
 	free (parse);
 	free (sbar);
 	free (rmisc);
+	free (glscr);
+	free (swscr);
 }
 
 int main (int argc, char **argv)
