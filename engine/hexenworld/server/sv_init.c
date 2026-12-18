@@ -241,21 +241,28 @@ static void SV_CalcPHS (void)
 	int		bitbyte;
 	unsigned int	*dest, *src;
 	byte	*scan;
-	int		count, vcount;
+	unsigned int	count, vcount;
 
 	Con_Printf ("Building PHS...\n");
 
 	num = sv.worldmodel->numleafs;
+	if (num < 1 || num > MAX_MAP_LEAFS)
+		SV_Error ("%s: invalid visible leaf count %d", __thisfunc__, num);
+	/* #1131: rows are indexed by actual BSP leaf, 0..num, so the last
+	 * visible leaf has a row of its own. Bits start with leaf 1; solid
+	 * leaf 0 has no bit, and its row (mod_novis) sees every leaf. */
 	rowwords = (num+31)>>5;
 	rowbytes = rowwords*4;
 
-	sv.pvs = (byte *) Hunk_AllocName (rowbytes*num, "pvs");
+	sv.pvs = (byte *) Hunk_AllocName (rowbytes*(num+1), "pvs");
 	scan = sv.pvs;
 	vcount = 0;
-	for (i = 0; i < num; i++, scan += rowbytes)
+	for (i = 0; i <= num; i++, scan += rowbytes)
 	{
 		memcpy (scan, Mod_LeafPVS(sv.worldmodel->leafs+i, sv.worldmodel),
-			rowbytes);
+			(num+7)>>3);
+		if (num & 7)	/* mod_novis is all ones: no bits past leaf num */
+			scan[num>>3] &= (1<<(num&7)) - 1;
 		if (i == 0)
 			continue;
 		for (j = 0; j < num; j++)
@@ -267,11 +274,13 @@ static void SV_CalcPHS (void)
 		}
 	}
 
-	sv.phs = (byte *) Hunk_AllocName (rowbytes*num, "phs");
+	sv.phs = (byte *) Hunk_AllocName (rowbytes*(num+1), "phs");
 	count = 0;
-	scan = sv.pvs;
-	dest = (unsigned int *)sv.phs;
-	for (i = 0; i < num; i++, dest += rowwords, scan += rowbytes)
+	/* Row zero is already all-visible. Only expand real source rows. */
+	memcpy (sv.phs, sv.pvs, rowbytes);
+	scan = sv.pvs + rowbytes;
+	dest = (unsigned int *)sv.phs + rowwords;
+	for (i = 1; i <= num; i++, dest += rowwords, scan += rowbytes)
 	{
 		memcpy (dest, scan, rowbytes);
 		for (j = 0; j < rowbytes; j++)
@@ -286,7 +295,7 @@ static void SV_CalcPHS (void)
 				// or this pvs row into the phs
 				// +1 because pvs is 1 based
 				idx = ((j<<3) + k + 1);
-				if (idx >= num)
+				if (idx > num)
 					continue;
 				src = (unsigned int *)sv.pvs + idx*rowwords;
 				for (l = 0; l < rowwords; l++)
@@ -294,8 +303,6 @@ static void SV_CalcPHS (void)
 			}
 		}
 
-		if (i == 0)
-			continue;
 		for (j = 0; j < num; j++)
 		{
 			if ( ((byte *)dest)[j>>3] & (1<<(j&7)) )
@@ -303,7 +310,7 @@ static void SV_CalcPHS (void)
 		}
 	}
 
-	Con_Printf ("Average leafs visible / hearable / total: %i / %i / %i\n",
+	Con_Printf ("Average leafs visible / hearable / total: %u / %u / %i\n",
 						vcount/num, count/num, num);
 }
 

@@ -22,18 +22,15 @@ ORIGINAL(SV_StartParticle4);
 ORIGINAL(SV_StartRainEffect);
 #define CALL(f, ...) (rust ? f : c_##f)(__VA_ARGS__)
 
-server_t sv;
-server_static_t svs;
+#include "sv_init.c"
 cvar_t sv_phs;
 unsigned int clients_multicast;
 sizebuf_t net_message;
 
 enum { ROWS = 65, WIDTH = 12, ENTITY = 300 };
 static qmodel_t world;
-static mleaf_t leaves[ROWS + 1];
-/* Flat, like the rows allocated by SV_CalcPHS. Negative indexing from
- * a nonzero row must stay within the same C array object. */
-static byte pvs[ROWS * WIDTH], phs[ROWS * WIDTH];
+static mleaf_t leaves[ROWS + 2];	/* one past the world's: see BEYOND_* */
+static _Alignas(unsigned int) byte pvs[(ROWS + 1) * WIDTH], phs[(ROWS + 1) * WIDTH];
 static int source, destination[MAX_CLIENTS];
 static edict_t edicts[ENTITY + 1];
 static vec3_t org = {1.0625f, -2.0625f, 3.125f}, dir = {-20.5f, 1.9f, 8.5f};
@@ -129,6 +126,30 @@ mleaf_t *Mod_PointInLeaf(vec3_t point, qmodel_t *model)
 	}
 	return leaf < 0 ? NULL : &leaves[leaf];
 }
+void *Hunk_AllocName(int size, const char *name)
+{
+	CHECK(size == sizeof pvs);
+	CHECK(!strcmp(name, "pvs") || !strcmp(name, "phs"));
+	byte *hunk = !strcmp(name, "pvs") ? pvs : phs;
+	return memset(hunk, 0, size);	/* like the real hunk */
+}
+
+/* 1 <-> 65 <-> 8 <-> 9. The last leaf is both a source and the
+ * only way for a listener in leaf 8 to hear a sound from leaf 1. */
+byte *Mod_LeafPVS(mleaf_t *leaf, qmodel_t *model)
+{
+	static byte row[(ROWS + 7) / 8];
+	int number = leaf - leaves;
+	CHECK(model == &world && number >= 0 && number <= ROWS);
+	memset(row, number ? 0 : 255, sizeof row);
+	if (number) row[(number - 1) / 8] |= 1 << ((number - 1) % 8);
+	if (number == 1 || number == 8) row[8] |= 1;
+	if (number == ROWS) row[0] |= 129;
+	if (number == 8) row[1] |= 1;
+	if (number == 9) row[0] |= 128;
+	return row;
+}
+
 
 static void init_buffer(sizebuf_t *buf, byte *data, int size, const char *name, int fill)
 {
@@ -188,7 +209,8 @@ static void setup(void)
 enum operation {
 	ALL, PHS, PVS, ALL_R, PHS_R, PVS_R, SPECIFIC, SPECIFIC_R, NONE, EMPTY, FULL,
 	NULL_SOURCE, SOLID_SOURCE, SUPPRESSED, PREV_ZERO, PREV_ONE, LAST_PREV, LAST_PREV_SET,
-	SOLID_ALL, SOLID_PHS, TERMINAL, STOP, STOP_BSP, UPDATE, UPDATE_BSP, START, VOLUME,
+	SOLID_ALL, SOLID_PHS, TERMINAL_PVS, TERMINAL_PHS, VIA_TERMINAL, BEYOND_SOURCE, BEYOND_CLIENT,
+	STOP, STOP_BSP, UPDATE, UPDATE_BSP, START, VOLUME,
 	ATTENUATION, BOTH, OVERRIDE, NO_PHS, BOTH_FLAGS, FIRST, LAST, MISSING, OVERFLOW, GAP,
 	PARTICLE, PARTICLE2, PARTICLE3, PARTICLE4, RAIN, DG_WRAP, REL_WRAP, STAGE_WRAP,
 	BAD_TO, LOW_VOLUME, HIGH_VOLUME, LOW_ATT, HIGH_ATT, LOW_CHAN, HIGH_CHAN,
@@ -216,6 +238,7 @@ static void invoke(int rust, enum operation op)
 		pvs[0] = 127;
 		CALL(SV_Multicast, org, op == SUPPRESSED ? MULTICAST_ALL : MULTICAST_PVS); break;
 	case PREV_ZERO: case PREV_ONE: case LAST_PREV: case LAST_PREV_SET:
+		/* #1131: leaf 0 has no bit; the preceding row's last bit no longer counts. */
 		destination[0] = 0;
 		if (op == LAST_PREV || op == LAST_PREV_SET) {
 			source = ROWS;
@@ -224,14 +247,19 @@ static void invoke(int rust, enum operation op)
 		}
 		pvs[source * WIDTH - 1] = op == PREV_ONE || op == LAST_PREV_SET ? 128 : 127;
 		CALL(SV_Multicast, org, MULTICAST_PVS); break;
-	case SOLID_ALL: case SOLID_PHS: /* No C execution: mask[-1] before row zero. */
+	case SOLID_ALL: case SOLID_PHS:
 		destination[0] = 0;
 		source = 0;
 		CALL(SV_Multicast, org, op == SOLID_ALL ? MULTICAST_ALL : MULTICAST_PHS); break;
-	case TERMINAL: /* No C execution: the requested source row is unallocated. */
-		source = ROWS;
+	case TERMINAL_PVS: case TERMINAL_PHS: case VIA_TERMINAL:
+		SV_CalcPHS();
+		source = op == VIA_TERMINAL ? 1 : ROWS;
+		CALL(SV_Multicast, org, op == TERMINAL_PVS ? MULTICAST_PVS : MULTICAST_PHS_R); break;
+	case BEYOND_SOURCE: case BEYOND_CLIENT: /* No row or bit past leaf ROWS. */
+		if (op == BEYOND_SOURCE) source = ROWS + 1;
+		else destination[9] = ROWS + 1;
 		phs[0] = 127;
-		CALL(SV_Multicast, org, MULTICAST_PHS); break;
+		CALL(SV_Multicast, org, op == BEYOND_SOURCE ? MULTICAST_PHS : MULTICAST_PVS); break;
 	case STOP: case STOP_BSP:
 		if (op == STOP_BSP) ent->v.solid = SOLID_BSP;
 		CALL(SV_StopSound, ent, 6); break;
@@ -334,8 +362,35 @@ static void packet(unsigned mask, int reliable, const char *data, int length)
 #define CENTER "\x0d\x00\xeb\xff\x29\x00"
 #define TAIL "\x34\x12\x01\x56"
 
+static void expect_row(const byte *rows, int row, const int *leaf, int n)
+{
+	byte want[WIDTH] = {0};
+	for (int i = 0; i < n; ++i)
+		want[(leaf[i] - 1) / 8] |= 1 << ((leaf[i] - 1) % 8);
+	CHECK(!memcmp(rows + row * WIDTH, want, WIDTH));
+}
+#define LEAVES(...) (const int[]){__VA_ARGS__}, (int)(sizeof((int[]){__VA_ARGS__}) / sizeof(int))
+
+/* #1131: one row per world leaf 0..ROWS, and the last leaf's row both
+ * exists and takes part in PHS expansion. */
+static void phs_rows(void)
+{
+	static const byte everything[WIDTH] = {255, 255, 255, 255, 255, 255, 255, 255, 1};
+	phase = "SV_CalcPHS rows";
+	memset(obs, 0, sizeof *obs);
+	setup();
+	SV_CalcPHS();
+	CHECK(!memcmp(pvs, everything, WIDTH) && !memcmp(phs, everything, WIDTH));
+	expect_row(pvs, 1, LEAVES(1, 65));
+	expect_row(pvs, ROWS, LEAVES(1, 8, 65));
+	expect_row(phs, 1, LEAVES(1, 8, 65));
+	expect_row(phs, 9, LEAVES(8, 9, 65));
+	expect_row(phs, ROWS, LEAVES(1, 8, 9, 65));
+}
+
 static void vectors(void)
 {
+	phs_rows();
 	PACKET(ALL, SPAWNED, 0, PREFIX);
 	PACKET(PHS, HEARD, 0, PREFIX);
 	PACKET(PVS, VISIBLE, 0, PREFIX);
@@ -349,14 +404,17 @@ static void vectors(void)
 	PACKET(NULL_SOURCE, SPAWNED & ~BIT(3), 0, PREFIX);
 	PACKET(SOLID_SOURCE, SPAWNED & ~BIT(3), 0, PREFIX);
 	PACKET(SUPPRESSED, SPAWNED & ~BIT(3), 0, PREFIX);
-	PACKET(PREV_ZERO, VISIBLE & ~BIT(0), 0, PREFIX);
+	PACKET(PREV_ZERO, VISIBLE, 0, PREFIX);
 	PACKET(PREV_ONE, VISIBLE, 0, PREFIX);
-	PACKET(LAST_PREV, 0, 0, PREFIX);
+	PACKET(LAST_PREV, BIT(0), 0, PREFIX);
 	PACKET(LAST_PREV_SET, BIT(0), 0, PREFIX);
-	phase = "unallocated visibility bits (Rust only)";
-	run(1, SOLID_ALL); packet(SPAWNED, 0, PREFIX, 2);
-	run(1, SOLID_PHS); packet(SPAWNED, 0, PREFIX, 2);
-	run(1, TERMINAL); packet(SPAWNED & ~BIT(3), 0, PREFIX, 2);
+	PACKET(SOLID_ALL, SPAWNED, 0, PREFIX);
+	PACKET(SOLID_PHS, SPAWNED, 0, PREFIX);
+	PACKET(TERMINAL_PVS, BIT(0) | BIT(3) | BIT(17) | BIT(31), 0, PREFIX);
+	PACKET(TERMINAL_PHS, SPAWNED & ~BIT(9), 1, PREFIX);
+	PACKET(VIA_TERMINAL, BIT(0) | BIT(3) | BIT(17) | BIT(31), 1, PREFIX);
+	PACKET(BEYOND_SOURCE, SPAWNED & ~BIT(3), 0, PREFIX);
+	PACKET(BEYOND_CLIENT, VISIBLE | BIT(9), 0, PREFIX);
 	PACKET(STOP, SPAWNED, 1, PREFIX "\x10\x66\x09");
 	PACKET(STOP_BSP, SPAWNED, 1, PREFIX "\x10\x66\x09");
 	PACKET(UPDATE, HEARD, 0, PREFIX "\x47\x65\x09" CENTER);
@@ -421,7 +479,7 @@ int main(void)
 	phase = "CPU budget";
 	clock_t c = bench(0), rust = bench(1);
 	rust += bench(1); c += bench(0);
-	printf("%d C/Rust comparisons, %d fatal children, 3 Rust-only visibility cases; CPU C %.3fs Rust %.3fs (%.3fx)\n",
+	printf("%d C/Rust comparisons, %d fatal children; CPU C %.3fs Rust %.3fs (%.3fx)\n",
 	       comparisons, children, (double)c/CLOCKS_PER_SEC, (double)rust/CLOCKS_PER_SEC, (double)rust/c);
 	CHECK(c > 0 && rust > 0 && rust <= 2 * c);
 	return 0;
