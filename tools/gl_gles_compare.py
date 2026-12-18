@@ -37,6 +37,8 @@ is at least MIN_PSNR and at most MAX_OFF_PIXELS pixels are off.
 
 The optional particle atlas must survive a map purge and render the same
 as a fresh upload after vid_restart, not merely agree across backends.
+The wall-hit view checks that each of the three decals changes its own
+part of the wall and that disabling decals clears all three.
 
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
@@ -69,6 +71,7 @@ VIEWS = (
     ('synth1-room', 'synth1', '0 -300 80 10 90 0'),
     ('synth2-spawn', 'synth2', ''),
     ('particle-atlas', 'synth2', ''),
+    ('wall-hits', 'synth1', '0 -400 32 0 270 0'),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -145,6 +148,22 @@ def psnr(a, b):
     return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
 
 
+def check_wall_hits(bare, marked, cleared):
+    if psnr(bare, cleared)[1]:
+        return 'marks survived r_decals 0'
+    # At 90 degrees horizontal FOV, the shots at x=48,0,-48 project
+    # 137 pixels apart on the wall 112 units from the camera. Count
+    # darkened pixels rather than accepting three equally blank images.
+    _, _, bpp, before = png_pixels(bare)
+    _, _, mpp, after = png_pixels(marked)
+    for kind, cx, minimum in (('impact', 183, 100), ('blood', 320, 500), ('scorch', 457, 3000)):
+        dark = sum(before[y][x*bpp+1] - after[y][x*mpp+1] > 10
+                   for y in range(192, 288) for x in range(cx-48, cx+48))
+        if dark < minimum:
+            return f'{kind}: only {dark} darkened pixels (need {minimum})'
+    return None
+
+
 def render(engine, base, out, view, mesa):
     name, mapname, pos = view
     u = out / name / 'userdir'
@@ -154,6 +173,7 @@ def render(engine, base, out, view, mesa):
     if pos:
         cfg.append('setpos ' + pos)
     atlas = name == 'particle-atlas'
+    decals = name == 'wall-hits'
     if atlas:
         # Switch after the startup texture cutoff, then purge map slots.
         # Let the player land; face a static wall rather than the pool.
@@ -166,6 +186,15 @@ def render(engine, base, out, view, mesa):
                 cfg.append('r_particle_jsatlas 0')
             cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
                     'screenshot', 'wait;wait']
+    elif decals:
+        # The south wall is unlit. Isolate the marks from transient
+        # particle and model effects produced by the same events.
+        cfg += ['r_fullbright 1', 'r_drawentities 0', 'r_drawparticles 0', W10, W10,
+                'cl_screenshotname shots/01-bare', 'screenshot', 'wait;wait',
+                'r_decals 1', 'impulse 200', W10,
+                'cl_screenshotname shots/02-marked', 'screenshot', 'wait;wait',
+                'r_decals 0', 'r_decals 1', W10,
+                'cl_screenshotname shots/03-cleared', 'screenshot', 'wait;wait']
     else:
         cfg += [W10, 'screenshot', 'wait;wait']
     cfg += ['echo GLESCMP-DONE', 'quit']
@@ -183,7 +212,7 @@ def render(engine, base, out, view, mesa):
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
     text = qlog.read_text(errors='replace') if qlog else ''
     renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
-    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != (3 if atlas else 1):
+    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != (3 if atlas or decals else 1):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
     if atlas:
         if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
@@ -193,6 +222,11 @@ def render(engine, base, out, view, mesa):
         if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
             return None, 'atlas: %d pixels changed on restart, %d on disable; see %s' % (
                 drift, changed, out / name)
+    if decals:
+        error = check_wall_hits(*shots)
+        if error:
+            return None, f'{error}; see {out / name}'
+        return shots[1], renderer
     return shots[0], renderer
 
 
