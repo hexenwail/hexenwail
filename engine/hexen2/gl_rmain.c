@@ -213,13 +213,6 @@ cvar_t	r_dynamic = {"r_dynamic", "1", CVAR_ARCHIVE};
 cvar_t	r_farclip = {"r_farclip", "4096", CVAR_ARCHIVE};
 cvar_t	r_entdist = {"r_entdist", "0", CVAR_ARCHIVE};	/* entity draw distance (0=unlimited) */
 cvar_t	r_viewmodel_fov = {"r_viewmodel_fov", "0", CVAR_ARCHIVE};
-/* Distance, in units, to re-project a mod's in-view menu panel to.  0 = off,
- * which is vanilla behaviour and the default.  See R_MenuPanelOrigin. */
-cvar_t	r_menupanel_dist = {"r_menupanel_dist", "24", CVAR_ARCHIVE};
-/* How far above the view centre the panel sits, as a fraction of screen
- * height.  Held in screen terms rather than units so it stays put across fov,
- * aspect and resolution changes.  See R_MenuPanelOrigin. */
-cvar_t	r_menupanel_lift = {"r_menupanel_lift", "0.1", CVAR_ARCHIVE};
 cvar_t	r_lavaalpha = {"r_lavaalpha", "0", CVAR_ARCHIVE};
 cvar_t	r_slimealpha = {"r_slimealpha", "0", CVAR_ARCHIVE};
 cvar_t	r_telealpha = {"r_telealpha", "0", CVAR_ARCHIVE};
@@ -688,133 +681,11 @@ void R_RotateForEntity (const entity_t *e, float offset)
 	GL_Rotatef (e->angles[ROLL], 1, 0, 0);
 }
 
-/* How far out we still consider a panel to be "in your face" and therefore a
- * candidate.  Shadows of Chaos's Menu_Project tops out at 25.5 units, so this
- * covers its whole range with room to spare and still excludes ordinary world
- * geometry.  uhexen2-461l */
-#define MENUPANEL_MAXDIST	32.0f
+#include "r_menupanel.inc"
 
-/*
-=================
-R_MenuPanelOrigin
-
-Shadows of Chaos builds its pop-up menus as world geometry parked directly in
-front of the eye: Menu_Project puts a flat, fullbright billboard at
-eye + v_forward * (25.5 - 0.15 * fov), which is exactly 12.0 units at the
-default fov.  menuoptn.mdl is 128 units wide natively and 32 after its 0.25
-entity scale, so at 12 units it subtends 110% of the viewport on both axes and
-the menu clips its own text off both margins.
-
-All four terms are measured rather than inferred -- r_aliasinfo reports
-scale=25, native 128x80, dist=12.1, fwd=12.0 right=0.0 -- and none of them
-differ from what r6303 computes: the entity-scale decode, the alias bbox pad,
-the fov cvar and the fov_adapt default are byte-identical between the trees.
-Nothing in the projection is wrong; the engine draws precisely what the mod
-asks for.  uhexen2-461l
-
-The mod cannot be edited from here, so this re-projects such a panel further
-along the same view ray.  The direction from the eye is preserved exactly, so
-the panel stays centred where the mod put it and only its apparent size
-changes -- at r_menupanel_dist 24 a 32-unit panel drops from 110% of the view
-to about 55%, which is the framing SoC's other menus already have.
-
-The signature is deliberately narrow, because this must not touch ordinary
-entities that happen to be near the camera: a flat (zero-depth) fullbright
-alias model, within arm's reach, dead ahead.  A monster in your face fails
-both the flatness and the fullbright test; an item underfoot fails the on-axis
-test; and the panel is never pulled closer than the mod placed it.
-=================
-*/
 qboolean R_IsMenuPanel (entity_t *e)
 {
-	vec3_t	d;
-	float	dist, fwd, side, up, depth;
-
-	if (r_menupanel_dist.value <= 0)
-		return false;
-	if (!e->model || e->model->type != mod_alias)
-		return false;
-	if ((e->drawflags & MLS_MASKIN) != MLS_FULLBRIGHT)
-		return false;
-
-	/* Flat billboard?  Both alias loaders pad mod->mins/maxs by 10 a side
-	 * (gl_model.c), so a zero-thickness model reads as exactly 20 deep. */
-	depth = (e->model->maxs[0] - e->model->mins[0]) - 20.0f;
-	if (depth > 1.0f)
-		return false;
-
-	VectorSubtract(e->origin, r_refdef.vieworg, d);
-	dist = VectorLength(d);
-	if (dist < 0.01f || dist > MENUPANEL_MAXDIST)
-		return false;
-	if (r_menupanel_dist.value <= dist)
-		return false;		/* never pull a panel closer in */
-
-	fwd  = DotProduct(d, vpn);
-	side = DotProduct(d, vright);
-	up   = DotProduct(d, vup);
-	if (fwd <= 0.0f)
-		return false;
-	if (fabs(side) > 0.5f*fwd || fabs(up) > 0.5f*fwd)
-		return false;		/* not dead ahead: not a menu panel */
-
-	return true;
-}
-
-/*
-=================
-R_MenuPanelOrigin
-
-The re-projected origin for a panel R_IsMenuPanel() accepted: pinned to this
-frame's view axis, dead centre, at r_menupanel_dist units.
-
-Pinned rather than merely pushed along the mod's own direction, because that
-direction is what makes the panel swim.  The mod recomputes the panel once per
-server tick from the server-side player origin and angles, while the frame in
-front of you is drawn from the client's interpolated, bob-affected vieworg and
-the mouse angles of this instant.  Carrying the mod's direction into the
-render carries that mismatch with it, so the panel lags every turn and rides
-the walk bob.
-
-The measurement says as much: the eye vector read fwd=12.0 right=0.0 up=2.0.
-The exact 12.0 and the exact 0.0 are the mod placing the panel precisely along
-its own forward with no lateral offset, so the 2.0 of "up" is not an intended
-offset -- it is the view bob at the instant of that dump, which is exactly the
-vertical drift being complained about.
-
-Consequence worth knowing: the panel now sits centred on the view axis, about
-9.5 degrees lower than the direction-preserving version did, since that
-version carried the bob offset as a permanent tilt.
-=================
-*/
-static qboolean R_MenuPanelOrigin (entity_t *e, vec3_t out)
-{
-	float	lift;
-
-	if (!R_IsMenuPanel(e))
-		return false;
-
-	VectorMA(r_refdef.vieworg, r_menupanel_dist.value, vpn, out);
-
-	/* Dead centre reads low, because a menu wants to sit above the weapon
-	 * rather than behind it.  r_menupanel_lift is a fraction of SCREEN
-	 * height, converted here to the world offset that subtends it at this
-	 * distance: a point h units up at distance d covers h/(d*tan(fov_y/2))
-	 * of half the screen, so a lift of f full-heights needs
-	 * h = 2*d*tan(fov_y/2)*f.  Expressed this way it holds still across fov,
-	 * aspect and resolution instead of drifting with them.
-	 *
-	 * Offset along vup rather than world Z so it stays a constant screen
-	 * position when the player looks up or down; the panel is pinned to the
-	 * view axis, and this keeps it pinned. */
-	if (r_menupanel_lift.value != 0.0f)
-	{
-		lift = 2.0f * r_menupanel_dist.value
-		     * (float)tan(r_refdef.fov_y * M_PI / 360.0)
-		     * r_menupanel_lift.value;
-		VectorMA(out, lift, vup, out);
-	}
-	return true;
+	return R_MenuPanelOrigin (e, NULL);
 }
 
 /*

@@ -78,7 +78,7 @@ static void Draw (int flags, int ex_flags, int drawflags)
 	vec3_t direction = {-1, 0, 0};
 	alight_t light = {64, 32, direction};
 	SetupDraw (flags, ex_flags, drawflags);
-	R_AliasDrawModel (&light);
+	R_AliasDrawModel (&light, false);
 }
 
 static void CheckFlat (int flags, int ex_flags, int drawflags, byte expected)
@@ -314,6 +314,56 @@ static void CheckChasePitch (void)
 	chase_active.integer = 0;
 }
 
+static void CheckPanel (void)
+{
+	entity_t panel = {.origin = {12, 2, 1}, .trivial_accept = 3};
+	currententity = &panel;
+	model.type = mod_alias;
+	mesh.mdl.scale_origin[0] = -16;	/* plane at the entity origin */
+	d_lightstylevalue[24 + MLS_FULLBRIGHT] = 510;
+	verticalFieldOfView = HEIGHT / yscale;
+	r_menupanel_lift.value = 0.1f;
+	r_menupanel_dist.value = 24;
+	r_entdist.value = 16;	/* test the original distance, not the pinned one */
+
+	/* The triangle now spans x=192..512 and ends four rows above
+	 * centre. Draw over a near wall without changing either depth. */
+	SetupDraw (EF_HOLEY, 0, MLS_FULLBRIGHT);
+	depth[15][490] = 32767;
+	R_PrepareAlias ();
+	assert (pixels[15][490] == TRANSLATED && depth[15][490] == 32767);
+	assert (pixels[16][490] == TRANSLATED && depth[16][490] == 0);
+	assert (pixels[27][240] == TRANSLATED && pixels[27][140] == BACKGROUND);
+	assert (pixels[28][490] == BACKGROUND);
+	assert (panel.origin[0] == 12 && panel.origin[1] == 2 && panel.origin[2] == 1);
+	assert (panel.trivial_accept == 3);
+
+	/* Clip through the right edge and blend, still ignoring the wall. */
+	r_refdef.aliasvrectright = 480;
+	SetupDraw (0, 0, MLS_FULLBRIGHT | DRF_TRANSLUCENT);
+	depth[15][460] = 32767;
+	R_PrepareAlias ();
+	assert (pixels[15][460] == BLENDED && depth[15][460] == 32767);
+	assert (pixels[15][490] == BACKGROUND);
+	r_refdef.aliasvrectright = WIDTH;
+
+	/* Both off settings restore original projection and depth handling. */
+	for (int dist = 0; dist >= -1; dist--)
+	{
+		r_menupanel_dist.value = dist;
+		SetupDraw (EF_HOLEY, 0, MLS_FULLBRIGHT);
+		depth[15][490] = 32767;
+		R_PrepareAlias ();
+		assert (pixels[15][490] == BACKGROUND && depth[15][490] == 32767);
+		assert (pixels[27][140] == TRANSLATED && depth[27][140] == 2730);
+		assert (pixels[28][490] == TRANSLATED);
+	}
+	mesh.mdl.scale_origin[0] = 0;
+	r_entdist.value = 0;
+	VectorClear (modelorg);
+	currententity = NULL;
+}
+
 static void CheckProjection (void)
 {
 	float side, up;
@@ -385,18 +435,18 @@ static void CheckWide (int width, int flags, int drawflags, int base)
 
 		memcpy (mesh.vertices, left, sizeof(left));
 		SetupDraw (flags, 0, drawflags);
-		R_AliasDrawModel (&light);
+		R_AliasDrawModel (&light, false);
 		assert (pixels[31][width / 32] == expected && pixels[31][width - 1] == expected);
 
 		memcpy (mesh.vertices, right, sizeof(right));
 		SetupDraw (flags, 0, drawflags);
-		R_AliasDrawModel (&light);
+		R_AliasDrawModel (&light, false);
 		assert (pixels[0][width - 1] == expected && pixels[31][width - 1] == expected);
 
 		/* The second left edge travels 392 pixels even at width 480. */
 		memcpy (mesh.vertices, split, sizeof(split));
 		SetupDraw (flags, 0, drawflags);
-		R_AliasDrawModel (&light);
+		R_AliasDrawModel (&light, false);
 		assert (pixels[30][width / 16 - 1] == expected);
 	}
 
@@ -409,13 +459,13 @@ static void CheckWide (int width, int flags, int drawflags, int base)
 		light.shadelight = 250;
 		memcpy (mesh.vertices, right, sizeof(right));
 		SetupDraw (flags, 0, drawflags);
-		R_AliasDrawModel (&light);
+		R_AliasDrawModel (&light, false);
 		assert (pixels[0][128] == base + 6);
 		assert (pixels[0][width - 1] == base + VID_GRADES - 1);
 
 		memcpy (mesh.vertices, left, sizeof(left));
 		SetupDraw (flags, 0, drawflags);
-		R_AliasDrawModel (&light);
+		R_AliasDrawModel (&light, false);
 		assert (pixels[31][40] == base);
 		assert (pixels[31][64] == base);	// 16000 - 1216 * 13 = 192
 		assert (pixels[31][1240] == base + 60);
@@ -456,6 +506,7 @@ int main (void)
 
 	CheckMinlight ();
 	CheckChasePitch ();
+	CheckPanel ();
 
 	currententity = &cl_entities[1];
 	currententity->trivial_accept = 1;

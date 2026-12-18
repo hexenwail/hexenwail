@@ -998,8 +998,11 @@ static void R_AliasSetupFrame (void)
 R_AliasDrawModel
 ================
 */
-void R_AliasDrawModel (alight_t *plighting)
+void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 {
+	/* Panels always use the clipped span path, without touching the
+	 * entity's world-space bbox result or taking the recursive path. */
+	int		trivial_accept = panel ? 0 : currententity->trivial_accept;
 	int		pimp_flags;
 	int		i, j;
 	byte		*dest, *source, *sourceA;
@@ -1025,7 +1028,7 @@ void R_AliasDrawModel (alight_t *plighting)
 
 	R_AliasSetupSkin ();
 	pimp_flags = R_GetPimpFlags (currententity, NULL);
-	R_AliasSetUpTransform (currententity->trivial_accept, pimp_flags);
+	R_AliasSetUpTransform (trivial_accept, pimp_flags);
 	R_AliasSetupLighting (plighting, pimp_flags);
 	R_AliasSetupFrame ();
 
@@ -1033,7 +1036,7 @@ void R_AliasDrawModel (alight_t *plighting)
 		Sys_Error ("%s: !currententity->colormap", __thisfunc__);
 
 	r_affinetridesc.drawtype =
-		(currententity->trivial_accept == 3) && r_recursiveaffinetriangles;
+		(trivial_accept == 3) && r_recursiveaffinetriangles;
 
 	if (r_affinetridesc.drawtype)
 	{
@@ -1077,12 +1080,31 @@ void R_AliasDrawModel (alight_t *plighting)
 		}
 	}
 
+	if (panel)
+	{
+		/* No depth test or writes against the world. Map all spans to
+		 * one zero row and emit zero depth, so every pixel passes (>=)
+		 * and leaves the row zero, even on clipped or blended triangles.
+		 * This keeps the ordinary rasterizer's inner loops unchanged. */
+		static short paneldepth[MAXWIDTH];
+		short *worlddepth = d_pzbuffer;
+		int worldwidth = d_zwidth;
+
+		d_pzbuffer = paneldepth;
+		d_zwidth = 0;
+		ziscale = 0;
+		R_AliasPreparePoints ();
+		d_zwidth = worldwidth;
+		d_pzbuffer = worlddepth;
+		return;
+	}
+
 	if (currententity != &cl.viewent)
 		ziscale = (float)0x8000 * (float)0x10000;
 	else
 		ziscale = (float)0x8000 * (float)0x10000 * 3.0;
 
-	if (currententity->trivial_accept)
+	if (trivial_accept)
 		R_AliasPrepareUnclippedPoints ();
 	else
 		R_AliasPreparePoints ();

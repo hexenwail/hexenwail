@@ -169,7 +169,7 @@ void R_DrawSolidClippedSubmodelPolygons (qmodel_t *pmodel);
 
 void R_AddPolygonEdges (emitpoint_t *pverts, int numverts, int miplevel);
 surf_t *R_GetSurf (void);
-void R_AliasDrawModel (alight_t *plighting);
+void R_AliasDrawModel (alight_t *plighting, qboolean panel);
 void R_BeginEdgeFrame (void);
 void R_ScanEdges (qboolean Translucent);
 

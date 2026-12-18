@@ -362,6 +362,10 @@ ordered stipple, plus colormap darkening.
 - In **Display → HUD Layout**, **Off** (`viewsize 130`) keeps your weapon
   visible. **Clean** (`viewsize 140`) hides it too. `r_drawviewmodel 0`
   hides just the weapon, while `r_drawentities 0` also hides other models.
+- If a mod draws a menu too close to read, `r_menupanel_dist` sets how
+  far in front of you it appears (default `24` units). Set it to `0` for
+  the mod's original placement. `r_menupanel_lift` moves the panel up
+  by a fraction of screen height (`0.1` by default, `0` to centre it).
 - **Misc / HUD → Crosshair Scale** (`scr_crosshairscale`) enlarges the
   built-in plus (`crosshair 1`) and dots (`crosshair 2`) from 1× to 4×.
   Auto (`0`) keeps the original 1× size. `cl_crossx` and `cl_crossy` move
