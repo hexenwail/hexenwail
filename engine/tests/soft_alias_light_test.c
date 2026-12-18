@@ -7,7 +7,7 @@
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS], *currententity;
 dlight_t cl_dlights[MAX_DLIGHTS];
-cvar_t scr_fov, chase_active;
+cvar_t scr_fov, scr_viewsize, chase_active;
 vec3_t modelorg, r_entorigin;
 int ubasestep, errorterm, erroradjustup, erroradjustdown;
 byte globalcolormap[VID_GRADES * 256], lastglobalcolor, *lastsourcecolormap;
@@ -127,6 +127,20 @@ static void CheckPrepared (int flags, int ex_flags, int drawflags, int top, int 
 	assert (pixels[28][110] == TRANSLATED + bottom);
 }
 
+static void CheckGun (int viewsize, int entities, qboolean visible)
+{
+	scr_viewsize.integer = viewsize;
+	r_drawentities.integer = entities;
+	/* Change the light on hidden frames to catch a stale gameplay sample. */
+	sample = visible ? 0 : 32;
+	cl_dlights[0].radius = visible ? 0 : 16;
+	SetupDraw (0, 0, MLS_NONE);
+	R_DrawViewModel ();
+	assert (cl.light_level == (visible ? 24 : 48));
+	assert (pixels[4][72] == (visible ? TRANSLATED + 52 : BACKGROUND));
+	assert (pixels[28][110] == (visible ? TRANSLATED + 57 : BACKGROUND));
+}
+
 static void CheckMinlight (void)
 {
 	/* A vertical left edge keeps both probes inside the triangle. */
@@ -169,13 +183,15 @@ static void CheckMinlight (void)
 	r_fullbright.integer = 0;
 
 	currententity = &cl.viewent;
-	SetupDraw (0, 0, MLS_NONE);
 	cl.v.health = 100;
 	r_drawviewmodel.integer = 1;
-	R_DrawViewModel ();
-	assert (cl.light_level == 24);
-	assert (pixels[4][72] == TRANSLATED + 52);
-	assert (pixels[28][110] == TRANSLATED + 57);
+	r_dynamic.integer = 1;
+	CheckGun (130, 1, true);
+	CheckGun (140, 1, false);
+	CheckGun (130, 1, true);
+	CheckGun (130, 0, false);
+	CheckGun (130, 1, true);
+	r_dynamic.integer = 0;
 	mesh.vertices[0].v[1] = 0;
 }
 

@@ -26,6 +26,8 @@ static void Check (entity_t *ent, float radius, int expected)
 	assert (aliases == expected && sprites == 0);
 }
 
+cvar_t scr_viewsize;
+
 int main (void)
 {
 	static const int flags[] = {0, EF_TRANSPARENT, EF_HOLEY, EF_SPECIAL_TRANS};

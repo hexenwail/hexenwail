@@ -321,6 +321,9 @@ ordered stipple, plus colormap darkening.
   draws land in the wrong place.
 - `SCR_CalcUIScale` is always 1 and `SCR_GuiSize` is the framebuffer: the UI is
   drawn unscaled into an image the presenter then scales as a whole.
+- In **Display → HUD Layout**, **Off** (`viewsize 130`) keeps your weapon
+  visible. **Clean** (`viewsize 140`) hides it too. `r_drawviewmodel 0`
+  hides just the weapon, while `r_drawentities 0` also hides other models.
 - **Misc / HUD → Crosshair Scale** (`scr_crosshairscale`) enlarges the
   built-in plus (`crosshair 1`) and dots (`crosshair 2`) from 1× to 4×.
   Auto (`0`) keeps the original 1× size. `cl_crossx` and `cl_crossy` move
