@@ -1,0 +1,1024 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// HexenWorld's operator console commands, from
+// engine/hexenworld/server/sv_ccmds.c (#1171, Phase 7 of #294): setmaster,
+// quit, logfile, fraglogfile, god, noclip, give, map, kick, smite, status,
+// say, heartbeat, serverinfo, localinfo, user, gamedir, sv_gamedir,
+// floodprot, floodprotmsg and SV_InitOperatorCommands, which registers them.
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// hwsv only.  sv_ccmds.c keeps the storage: the cheats flag and the flood
+// protection settings, which sv_ucmd_hw.rs reads too.  Every engine function
+// the commands call is an extern "C" call, so the harness records each one.
+// Layouts, globals and constants come from engine/rust/sv_ccmds_hw_target.c.
+// The C is frozen in engine/rust/sv_ccmds_hw/tests/original.c; the
+// differential harness beside it holds this module to it byte for byte.
+//
+// REACHABILITY
+//
+//   These run from hwsv's stdin, from the command buffer (server cfgs and
+//   QuakeC's localcmd), and from a remote `rcon` packet that carries the
+//   rcon_password.  A connected client cannot reach them: its string
+//   commands go to sv_ucmd_hw.rs's table, which answers anything else with
+//   "Bad user command".
+//
+// C SEMANTICS KEPT
+//
+//   * host_client, sv_player and every sv_globals pointer are the C
+//     globals, re-read after every engine call, as the C re-reads them.
+//   * god, noclip, give and user go through SV_SetPlayer, which leaves
+//     host_client and sv_player pointing at the named player.
+//   * setmaster clears the master list first, and a bad address or "none"
+//     stops it with the masters before that one still set and the
+//     heartbeat clock untouched.
+//
+// INHERITED C BUGS (#61: kept, reported in #1180, not fixed here)
+//
+//   * kick runs ClientKill with `self` set to sv_player, not to the kicked
+//     client: whichever player's packet the server read last.  That player
+//     is the one QuakeC treats as suiciding.  Before the first client
+//     packet sv_player is NULL, and self is the truncated distance from
+//     sv.edicts to address 0.
+//   * serverinfo on a cvar name replaces the cvar's string and value
+//     directly: not its `integer`, no callback, and no read-only, locked or
+//     server-info flag checks, so it can change a CVAR_ROM cvar.
+//   * say strips the last character when the arguments start with a quote,
+//     whether or not that character is the closing quote, and after
+//     q_strlcat has cut the text at 1023 bytes.
+//   * floodprot with no arguments and protection off prints "No floodprots
+//     enabled." and then the usage text too.
+//   * status's siege clock is not a clock: num_min is first the seconds
+//     left, and `(int)(t_limit - num_min) % 60` takes those from the limit
+//     in minutes, so the seconds column has nothing to do with the time.
+//   * give's s, n, r and c (Quake's ammo) do nothing.
+//
+// THE FLOATS
+//
+//   * Float to int conversions (status's CPU, response time, limits, frags,
+//     rates, the siege clock and losses; god's flags; give's items) go
+//     through int_f and int_d, the x86 cvttss2si / cvttsd2si result: NaN and
+//     anything past the int range is INT_MIN.  The harness feeds each NaN,
+//     both infinities, 3e9, -3e9 and 2^31.
+//   * The comparisons and truth tests are the C source's in IEEE.  The
+//     engine compiles the C with -O2 -ffast-math, under which GCC drops the
+//     unordered check from float comparisons, so a NaN may compare true:
+//     noclip's `movetype != MOVETYPE_NOCLIP' (a NaN movetype turns noclip
+//     OFF in the shipped C) and status's `if (cpu)' come out the other way.
+//     The port takes the IEEE reading, as sv_ucmd_hw and sv_send_hw do.
+//   * -ffast-math also changes two finite results, both in status:
+//       - `(int) floor (x)' is lowered to cvttsd2si and a compare that, for
+//         an x below the int range, steps INT_MIN down to INT_MAX.  So the
+//         siege time left and the losses print INT_MAX where the IEEE C and
+//         the port print INT_MIN (the conversion is undefined in C).
+//       - `(float) packets / STATFRAMES' becomes `* 0.01f', and
+//         `1000 * active / STATFRAMES' becomes `active * 10'.  The printed
+//         packets per frame differ from 6553606 packets up (65536.06 against
+//         65536.05).  A live server counts a few hundred.
+//     run_diff_harness.sh builds a second, -ffast-math copy of the oracle
+//     and counts it against the Rust.  A case may differ only if it drew a
+//     NaN, or if the harness's own IEEE arithmetic shows one of those two
+//     rewrites changes its inputs' result and the difference is confined to
+//     those status lines.  Over the default 6,000 seeds the -ffast-math C
+//     differs in 53 of the 2,000 cases that drew a NaN, in 97 of the 124
+//     without one where status floors past the int range or divides by the
+//     reciprocal (only in those lines), and in none of the other 3,876.
+//   * Undefined in the C, and the port gives what GCC on x86 gives: the
+//     float conversions above, the siege clock's `num_min - num_sec'
+//     overflowing (wraps), and EDICT_TO_PROG of a NULL sv_player (the
+//     address difference, truncated to int).
+//
+// DEPARTURE, UNDEFINED BEHAVIOUR ONLY
+//
+//   * setmaster with more than MAX_MASTERS (8) addresses: the C goes on
+//     writing master_adr[8], [9], ... past the array, into whatever global
+//     the linker put next (#1179).  The port aborts at the first address
+//     the C would write out of bounds.  "none" or a bad address before
+//     that point stops the C first, and the port with it.
+
+use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
+use core::ptr;
+
+/// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
+#[repr(C)]
+struct TargetFacts {
+    clients: *mut u8,
+    host_client: *mut *mut u8,
+    sv_player: *mut *mut u8,
+    edicts: *const *mut u8,
+    master_adr: *mut u8,
+    last_heartbeat: *mut c_double,
+    logfile: *mut *mut c_void,
+    fraglogfile: *mut *mut c_void,
+    allow_cheats: *mut c_int,
+    latched_active: *const c_double,
+    latched_idle: *const c_double,
+    latched_packets: *const c_int,
+    local_adr: *const u8,
+    dm_mode: *const c_int,
+    time: *const c_double,
+    name: *const c_char,
+    state: *const c_int,
+    redirected: *const c_int,
+    info: *mut c_char,
+    localinfo: *mut c_char,
+    fp_messages: *mut c_int,
+    fp_persecond: *mut c_int,
+    fp_secondsdead: *mut c_int,
+    fp_msg: *mut c_char,
+    g_time: *const *mut c_float,
+    g_self: *const *mut c_int,
+    g_client_kill: *const *mut c_int,
+    g_smite_player: *const *mut c_int,
+    g_def_losses: *const *mut c_float,
+    g_att_losses: *const *mut c_float,
+    client_size: usize,
+    state_off: usize,
+    userid: usize,
+    cl_name: usize,
+    edict: usize,
+    spectator: usize,
+    playerclass: usize,
+    siege_team: usize,
+    userinfo: usize,
+    remote_address: usize,
+    frame_rate: usize,
+    drop_count: usize,
+    incoming_sequence: usize,
+    old_health: usize,
+    old_flags2: usize,
+    v_flags: usize,
+    v_movetype: usize,
+    v_items: usize,
+    v_health: usize,
+    v_frags: usize,
+    cvar_string: usize,
+    cvar_value: usize,
+    max_clients: c_int,
+    max_masters: c_int,
+    port_master: c_int,
+    a2a_ping: c_int,
+    max_qpath: c_int,
+    max_ospath: c_int,
+    max_serverinfo: c_int,
+    max_localinfo: c_int,
+    fs_userdir: c_int,
+    cs_zombie: c_int,
+    cs_connected: c_int,
+    cs_spawned: c_int,
+    ss_active: c_int,
+    rd_none: c_int,
+    dm_siege: c_int,
+    print_high: c_int,
+    print_chat: c_int,
+    fl_godmode: c_int,
+    movetype_noclip: c_int,
+    movetype_walk: c_int,
+    it_shotgun: c_int,
+    class_paladin: c_int,
+    class_cleric: c_int,
+    class_necromancer: c_int,
+    class_theif: c_int,
+    class_demon: c_int,
+    class_dwarf: c_int,
+    st_defender: c_int,
+    st_attacker: c_int,
+}
+
+/// netadr_t: ip[4], port, pad; pinned by sv_ccmds_hw_target.c.
+const NETADR_SIZE: usize = 8;
+const NETADR_PORT: usize = 4;
+/// At least MAX_QPATH and MAX_OSPATH, pinned by sv_ccmds_hw_target.c.
+const QPATH_BUF: usize = 256;
+const OSPATH_BUF: usize = 4096;
+/// SV_ConSay_f's text[1024].
+const SAY_SIZE: usize = 1024;
+/// sizeof (fp_msg), pinned by sv_ccmds_hw_target.c.
+const FP_MSG_SIZE: usize = 255;
+/// STATFRAMES, pinned by sv_ccmds_hw_target.c.
+const STATFRAMES: c_int = 100;
+const PRINT_NORMAL: c_uint = 0;
+
+extern "C" {
+    static SvCcmdsHw_TargetFacts: TargetFacts;
+    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
+    fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
+    fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
+    fn SV_BroadcastCommand(fmt: *const c_char, ...);
+    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+    fn Cmd_Args() -> *const c_char;
+    fn Cmd_AddCommand(name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn COM_CheckParm(parm: *const c_char) -> c_int;
+    fn Cvar_VariableValue(name: *const c_char) -> c_float;
+    fn Cvar_FindVar(name: *const c_char) -> *mut u8;
+    fn Z_Free(ptr: *mut c_void);
+    fn Z_Strdup(s: *const c_char) -> *mut c_char;
+    fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
+    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+    fn Info_SetValueForStarKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+    fn Info_Print(s: *const c_char);
+    fn NET_StringToAdr(s: *const c_char, a: *mut u8) -> c_int;
+    fn NET_AdrToString(a: *const u8) -> *const c_char;
+    fn NET_BaseAdrToString(a: *const u8) -> *const c_char;
+    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const u8);
+    fn SV_FinalMessage(message: *const c_char);
+    fn SV_Shutdown();
+    fn Sys_Quit() -> !;
+    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+    fn FS_MakePath_VABUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, format: *const c_char, ...) -> *mut c_char;
+    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
+    fn FS_GetGamedir() -> *const c_char;
+    fn FS_Gamedir(dir: *const c_char);
+    fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn fclose(stream: *mut c_void) -> c_int;
+    fn fflush(stream: *mut c_void) -> c_int;
+    fn SV_GetLevelname() -> *const c_char;
+    fn SV_SendMessagesToAll();
+    fn SV_SpawnServer(server: *const c_char, startspot: *const c_char);
+    fn SV_DropClient(drop: *mut u8);
+    fn SV_CalcPing(cl: *mut u8) -> c_int;
+    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
+    fn atoi(s: *const c_char) -> c_int;
+    fn atof(s: *const c_char) -> c_double;
+    fn floor(x: c_double) -> c_double;
+    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+    fn strlen(s: *const c_char) -> usize;
+    fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
+    fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
+    fn abort() -> !;
+}
+
+#[inline(always)]
+unsafe fn facts() -> &'static TargetFacts {
+    &*ptr::addr_of!(SvCcmdsHw_TargetFacts)
+}
+
+/// The C's `(int) f` for a float: cvttss2si on x86, saturating elsewhere.
+#[inline(always)]
+fn int_f(f: f32) -> c_int {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if f.is_nan() || f >= 2147483648.0 {
+        return c_int::MIN;
+    }
+    f as c_int
+}
+
+/// The C's `(int) d` for a double: cvttsd2si on x86, saturating elsewhere.
+#[inline(always)]
+fn int_d(d: f64) -> c_int {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if d.is_nan() || d >= 2147483648.0 {
+        return c_int::MIN;
+    }
+    d as c_int
+}
+
+#[inline(always)]
+unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
+    base.wrapping_add(offset).cast::<T>()
+}
+
+#[inline(always)]
+unsafe fn int_of(base: *mut u8, offset: usize) -> c_int {
+    *at::<c_int>(base, offset)
+}
+
+#[inline(always)]
+unsafe fn host() -> *mut u8 {
+    *facts().host_client
+}
+
+#[inline(always)]
+unsafe fn player() -> *mut u8 {
+    *facts().sv_player
+}
+
+#[inline(always)]
+unsafe fn client(i: c_int) -> *mut u8 {
+    let f = facts();
+    f.clients.wrapping_add(i as usize * f.client_size)
+}
+
+#[inline(always)]
+unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
+    *at::<*mut u8>(cl, facts().edict)
+}
+
+/// EDICT_TO_PROG: the byte offset from sv.edicts, as the C's int.
+#[inline(always)]
+unsafe fn edict_to_prog(e: *mut u8) -> c_int {
+    (e as isize).wrapping_sub(*facts().edicts as isize) as c_int
+}
+
+#[inline(always)]
+unsafe fn con(fmt: &core::ffi::CStr) {
+    CON_Printf(PRINT_NORMAL, fmt.as_ptr());
+}
+
+#[inline(always)]
+unsafe fn progs_have_siege() -> bool {
+    let f = facts();
+    *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null()
+}
+
+unsafe fn no_cheats() -> bool {
+    if *facts().allow_cheats == 0 {
+        con(c"You must run the server with -cheats to enable this command.\n");
+        return true;
+    }
+    false
+}
+
+/// SV_SetMaster_f: make a master server current.
+unsafe extern "C" fn setmaster_f() {
+    let f = facts();
+    let mut data: [c_char; 2] = [0; 2];
+
+    memset(f.master_adr.cast(), 0, f.max_masters as usize * NETADR_SIZE);
+
+    let mut i: c_int = 1;
+    while i < Cmd_Argc() {
+        if strcmp(Cmd_Argv(i), c"none".as_ptr()) == 0 {
+            con(c"Setting nomaster mode.\n");
+            return;
+        }
+        // DEPARTURE: the C writes master_adr[i-1] past MAX_MASTERS.
+        if i - 1 >= f.max_masters {
+            abort();
+        }
+        let adr = f.master_adr.wrapping_add((i - 1) as usize * NETADR_SIZE);
+        if NET_StringToAdr(Cmd_Argv(i), adr) == 0 {
+            con(c"Setting nomaster mode.\n");
+            return;
+        }
+        if *at::<u16>(adr, NETADR_PORT) == 0 {
+            *at::<u16>(adr, NETADR_PORT) = (f.port_master as u16).to_be();
+        }
+
+        CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr));
+
+        con(c"Sending a ping.\n");
+
+        data[0] = f.a2a_ping as c_char;
+        data[1] = 0;
+        NET_SendPacket(2, data.as_mut_ptr().cast(), adr);
+        i += 1;
+    }
+
+    *f.last_heartbeat = -99999.0;
+}
+
+/// SV_Quit_f.
+unsafe extern "C" fn quit_f() {
+    SV_FinalMessage(c"server shutdown\n".as_ptr());
+    con(c"Shutting down.\n");
+    SV_Shutdown();
+    Sys_Quit();
+}
+
+/// SV_Logfile_f.
+unsafe extern "C" fn logfile_f() {
+    let f = facts();
+
+    if !(*f.logfile).is_null() {
+        con(c"File logging off.\n");
+        fclose(*f.logfile);
+        *f.logfile = ptr::null_mut();
+        return;
+    }
+
+    let name = FS_MakePath(f.fs_userdir, ptr::null_mut(), c"hwsv.log".as_ptr());
+    CON_Printf(PRINT_NORMAL, c"Logging text to %s.\n".as_ptr(), name);
+    *f.logfile = Sys_fopen(name, c"w".as_ptr());
+    if (*f.logfile).is_null() {
+        con(c"Failed opening hwsv.log\n");
+    } else {
+        fflush(*f.logfile);
+    }
+}
+
+/// SV_Fraglogfile_f.
+unsafe extern "C" fn fraglogfile_f() {
+    let f = facts();
+    let mut name: [c_char; OSPATH_BUF] = [0; OSPATH_BUF];
+
+    if !(*f.fraglogfile).is_null() {
+        con(c"Frag file logging off.\n");
+        fclose(*f.fraglogfile);
+        *f.fraglogfile = ptr::null_mut();
+        return;
+    }
+
+    // find an unused name
+    let mut i: c_int = 0;
+    while i < 1000 {
+        FS_MakePath_VABUF(f.fs_userdir, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize,
+                          c"frag_%i.log".as_ptr(), i);
+        *f.fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
+        if (*f.fraglogfile).is_null() {
+            // can't read it, so create this one
+            *f.fraglogfile = Sys_fopen(name.as_ptr(), c"w".as_ptr());
+            if (*f.fraglogfile).is_null() {
+                i = 1000; // give error
+            }
+            break;
+        }
+        fclose(*f.fraglogfile);
+        i += 1;
+    }
+    if i == 1000 {
+        con(c"Can't open any logfiles.\n");
+        *f.fraglogfile = ptr::null_mut();
+        return;
+    }
+
+    CON_Printf(PRINT_NORMAL, c"Logging frags to %s.\n".as_ptr(), name.as_ptr());
+    fflush(*f.fraglogfile);
+}
+
+/// SV_SetPlayer: host_client and sv_player to the player with userid
+/// Cmd_Argv(1).
+unsafe fn set_player() -> bool {
+    let f = facts();
+    let idnum = atoi(Cmd_Argv(1));
+
+    for i in 0..f.max_clients {
+        let cl = client(i);
+        if int_of(cl, f.state_off) == 0 {
+            continue;
+        }
+        if int_of(cl, f.userid) == idnum {
+            *f.host_client = cl;
+            *f.sv_player = edict_of(host());
+            return true;
+        }
+    }
+    CON_Printf(PRINT_NORMAL, c"Userid %i is not on the server\n".as_ptr(), idnum);
+    false
+}
+
+/// SV_God_f.
+unsafe extern "C" fn god_f() {
+    let f = facts();
+    if no_cheats() || !set_player() {
+        return;
+    }
+
+    let flags = at::<c_float>(player(), f.v_flags);
+    *flags = (int_f(*flags) ^ f.fl_godmode) as c_float;
+    if int_f(*at::<c_float>(player(), f.v_flags)) & f.fl_godmode == 0 {
+        SV_ClientPrintf(host(), f.print_high, c"godmode OFF\n".as_ptr());
+    } else {
+        SV_ClientPrintf(host(), f.print_high, c"godmode ON\n".as_ptr());
+    }
+}
+
+/// SV_Noclip_f.
+unsafe extern "C" fn noclip_f() {
+    let f = facts();
+    if no_cheats() || !set_player() {
+        return;
+    }
+
+    let movetype = at::<c_float>(player(), f.v_movetype);
+    if *movetype != f.movetype_noclip as c_float {
+        *movetype = f.movetype_noclip as c_float;
+        SV_ClientPrintf(host(), f.print_high, c"noclip ON\n".as_ptr());
+    } else {
+        *movetype = f.movetype_walk as c_float;
+        SV_ClientPrintf(host(), f.print_high, c"noclip OFF\n".as_ptr());
+    }
+}
+
+/// SV_Give_f.
+unsafe extern "C" fn give_f() {
+    let f = facts();
+    if no_cheats() || !set_player() {
+        return;
+    }
+
+    let t = Cmd_Argv(2);
+    let v = atoi(Cmd_Argv(3));
+
+    match *t as u8 {
+        c @ b'2'..=b'9' => {
+            let items = at::<c_float>(player(), f.v_items);
+            *items = (int_f(*items) | f.it_shotgun << (c - b'2')) as c_float;
+        }
+        // s, n, r and c set Quake's ammo, commented out by Raven
+        b'h' => *at::<c_float>(player(), f.v_health) = v as c_float,
+        _ => {}
+    }
+}
+
+/// SV_Map_f: map <levelname> [startspot].
+unsafe extern "C" fn map_f() {
+    let f = facts();
+    let mut level: [c_char; QPATH_BUF] = [0; QPATH_BUF];
+    let mut expanded: [c_char; QPATH_BUF] = [0; QPATH_BUF];
+    let mut startspot_buf: [c_char; QPATH_BUF] = [0; QPATH_BUF];
+    let qpath = f.max_qpath as usize;
+
+    if Cmd_Argc() < 2 {
+        con(c"map <levelname> : continue game on a new level\n");
+        if *f.state == f.ss_active {
+            CON_Printf(PRINT_NORMAL, c"Current level: %s [ %s ]\n".as_ptr(), SV_GetLevelname(), f.name);
+        }
+        return;
+    }
+
+    q_strlcpy(level.as_mut_ptr(), Cmd_Argv(1), qpath);
+    let startspot = if Cmd_Argc() == 2 {
+        ptr::null()
+    } else {
+        q_strlcpy(startspot_buf.as_mut_ptr(), Cmd_Argv(2), qpath);
+        startspot_buf.as_ptr()
+    };
+
+    // check to make sure the level exists
+    q_snprintf(expanded.as_mut_ptr(), qpath, c"maps/%s.bsp".as_ptr(), level.as_ptr());
+    if FS_FileExists(expanded.as_ptr(), ptr::null_mut()) == 0 {
+        CON_Printf(PRINT_NORMAL, c"Can't find %s\n".as_ptr(), expanded.as_ptr());
+        return;
+    }
+
+    SV_BroadcastCommand(c"changing\n".as_ptr());
+    SV_SendMessagesToAll();
+
+    SV_SpawnServer(level.as_ptr(), startspot);
+
+    SV_BroadcastCommand(c"reconnect\n".as_ptr());
+}
+
+/// SV_Kick_f: kick a user off of the server.
+unsafe extern "C" fn kick_f() {
+    let f = facts();
+    let uid = atoi(Cmd_Argv(1));
+
+    for i in 0..f.max_clients {
+        let cl = client(i);
+        if int_of(cl, f.state_off) == 0 {
+            continue;
+        }
+        if int_of(cl, f.userid) == uid {
+            SV_BroadcastPrintf(f.print_high, c"%s was kicked\n".as_ptr(), at::<c_char>(cl, f.cl_name));
+            // print directly, because the dropped client won't get the
+            // SV_BroadcastPrintf message
+            SV_ClientPrintf(cl, f.print_high, c"You were kicked from the game\n".as_ptr());
+            SV_DropClient(cl);
+
+            **f.g_time = *f.time as c_float;
+            // INHERITED (#1180): sv_player, not the kicked client
+            **f.g_self = edict_to_prog(player());
+            PR_ExecuteProgram(**f.g_client_kill, c"ClientKill".as_ptr());
+            return;
+        }
+    }
+
+    CON_Printf(PRINT_NORMAL, c"Couldn't find user number %i\n".as_ptr(), uid);
+}
+
+/// SV_Smite_f.
+unsafe extern "C" fn smite_f() {
+    let f = facts();
+
+    if (*f.g_smite_player).is_null() {
+        // needs HW v0.15 progs
+        return;
+    }
+
+    let uid = atoi(Cmd_Argv(1));
+
+    for i in 0..f.max_clients {
+        let cl = client(i);
+        if int_of(cl, f.state_off) != f.cs_spawned {
+            continue;
+        }
+        if int_of(cl, f.userid) == uid {
+            if *at::<c_float>(cl, f.old_health) <= 0.0 {
+                CON_Printf(PRINT_NORMAL, c"%s is already dead!\n".as_ptr(), at::<c_char>(cl, f.cl_name));
+                return;
+            }
+            SV_BroadcastPrintf(f.print_high, c"%s was Smitten by GOD!\n".as_ptr(), at::<c_char>(cl, f.cl_name));
+
+            let old_self = **f.g_self;
+
+            **f.g_time = *f.time as c_float;
+            **f.g_self = edict_to_prog(edict_of(cl));
+            PR_ExecuteProgram(**f.g_smite_player, c"SmitePlayer".as_ptr());
+
+            **f.g_self = old_self;
+            return;
+        }
+    }
+    CON_Printf(PRINT_NORMAL, c"Couldn't find user number %i\n".as_ptr(), uid);
+}
+
+/// `100.0 * drop_count / incoming_sequence`, status's drop percentage.
+#[inline(always)]
+unsafe fn drop_rate(cl: *mut u8) -> c_double {
+    let f = facts();
+    100.0 * int_of(cl, f.drop_count) as c_double / int_of(cl, f.incoming_sequence) as c_double
+}
+
+/// Print `16 - strlen(s)` spaces (none when s is longer).
+unsafe fn pad16(s: *const c_char) {
+    let l = 16usize.wrapping_sub(strlen(s)) as c_int;
+    for _ in 0..l {
+        con(c" ");
+    }
+}
+
+/// SV_Status_f.
+unsafe extern "C" fn status_f() {
+    let f = facts();
+
+    let mut cpu = (*f.latched_active + *f.latched_idle) as c_float;
+    if cpu != 0.0 {
+        cpu = (100.0 * *f.latched_active / cpu as c_double) as c_float;
+    }
+    let avg = (1000.0 * *f.latched_active / STATFRAMES as c_double) as c_float;
+    let pak = *f.latched_packets as c_float / STATFRAMES as c_float;
+
+    CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(f.local_adr));
+    CON_Printf(PRINT_NORMAL, c"cpu utilization  : %3i%%\n".as_ptr(), int_f(cpu));
+    CON_Printf(PRINT_NORMAL, c"avg response time: %i ms\n".as_ptr(), int_f(avg));
+    CON_Printf(PRINT_NORMAL, c"packets/frame    : %5.2f\n".as_ptr(), pak as c_double);
+    let t_limit = Cvar_VariableValue(c"timelimit".as_ptr());
+    let f_limit = Cvar_VariableValue(c"fraglimit".as_ptr());
+    if progs_have_siege() {
+        let mut num_min = int_d(floor((t_limit * 60.0) as c_double - *f.time));
+        // INHERITED (#1180): minutes less a float of minutes, as seconds
+        let num_sec = int_f(t_limit - num_min as c_float) % 60;
+        num_min = num_min.wrapping_sub(num_sec) / 60;
+        CON_Printf(PRINT_NORMAL, c"timeleft         : %i:".as_ptr(), num_min);
+        CON_Printf(PRINT_NORMAL, c"%2i\n".as_ptr(), num_sec);
+        CON_Printf(PRINT_NORMAL, c"deflosses        : %3i/%3i\n".as_ptr(),
+                   int_d(floor(**f.g_def_losses as c_double)), int_d(floor(f_limit as c_double)));
+        CON_Printf(PRINT_NORMAL, c"attlosses        : %3i/%3i\n".as_ptr(),
+                   int_d(floor(**f.g_att_losses as c_double)), int_d(floor((f_limit * 2.0) as c_double)));
+    } else {
+        CON_Printf(PRINT_NORMAL, c"time             : %5.2f\n".as_ptr(), *f.time);
+        CON_Printf(PRINT_NORMAL, c"timelimit        : %i\n".as_ptr(), int_f(t_limit));
+        CON_Printf(PRINT_NORMAL, c"fraglimit        : %i\n".as_ptr(), int_f(f_limit));
+    }
+
+    // min fps lat drp
+    if *f.redirected != f.rd_none {
+        // most remote clients are 40 columns
+        //           0123456789012345678901234567890123456789
+        con(c"name               userid frags\n");
+        con(c"  address          rate ping drop\n");
+        con(c"  ---------------- ---- ---- -----\n");
+        for i in 0..f.max_clients {
+            let cl = client(i);
+            if int_of(cl, f.state_off) == 0 {
+                continue;
+            }
+
+            CON_Printf(PRINT_NORMAL, c"%-16.16s  ".as_ptr(), at::<c_char>(cl, f.cl_name));
+
+            CON_Printf(PRINT_NORMAL, c"%6i %5i".as_ptr(), int_of(cl, f.userid),
+                       int_f(*at::<c_float>(edict_of(cl), f.v_frags)));
+            if int_of(cl, f.spectator) != 0 {
+                con(c" (s)\n");
+            } else {
+                con(c"\n");
+            }
+
+            let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address));
+            CON_Printf(PRINT_NORMAL, c"  %-16.16s".as_ptr(), s);
+            if int_of(cl, f.state_off) == f.cs_connected {
+                con(c"CONNECTING\n");
+                continue;
+            }
+            if int_of(cl, f.state_off) == f.cs_zombie {
+                con(c"ZOMBIE\n");
+                continue;
+            }
+            let rate = int_f(1000.0 * *at::<c_float>(cl, f.frame_rate));
+            CON_Printf(PRINT_NORMAL, c"%4i %4i %5.2f\n".as_ptr(), rate, SV_CalcPing(cl), drop_rate(cl));
+        }
+    } else {
+        con(c"frags userid address         name            rate ping drop  siege\n");
+        con(c"----- ------ --------------- --------------- ---- ---- ----- -----\n");
+        for i in 0..f.max_clients {
+            let cl = client(i);
+            if int_of(cl, f.state_off) == 0 {
+                continue;
+            }
+            CON_Printf(PRINT_NORMAL, c"%5i %6i ".as_ptr(), int_f(*at::<c_float>(edict_of(cl), f.v_frags)),
+                       int_of(cl, f.userid));
+
+            let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address));
+            CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), s);
+            pad16(s);
+
+            let name = at::<c_char>(cl, f.cl_name);
+            CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), name);
+            pad16(name);
+            if int_of(cl, f.state_off) == f.cs_connected {
+                con(c"CONNECTING\n");
+                continue;
+            }
+            if int_of(cl, f.state_off) == f.cs_zombie {
+                con(c"ZOMBIE\n");
+                continue;
+            }
+            let rate = int_f(1000.0 * *at::<c_float>(cl, f.frame_rate));
+            CON_Printf(PRINT_NORMAL, c"%4i %4i %5.2f".as_ptr(), rate, SV_CalcPing(cl), drop_rate(cl));
+
+            if int_of(cl, f.spectator) != 0 {
+                con(c" (s)\n");
+            } else {
+                con(c" ");
+                let class = int_of(cl, f.playerclass);
+                con(if class == f.class_paladin {
+                    c"P"
+                } else if class == f.class_cleric {
+                    c"C"
+                } else if class == f.class_necromancer {
+                    c"N"
+                } else if class == f.class_theif {
+                    c"A"
+                } else if class == f.class_demon {
+                    c"S"
+                } else if class == f.class_dwarf {
+                    c"D"
+                } else {
+                    c"?"
+                });
+                let team = int_of(cl, f.siege_team);
+                con(if team == f.st_defender {
+                    c"D"
+                } else if team == f.st_attacker {
+                    c"A"
+                } else {
+                    c"?"
+                });
+                let flags2 = int_f(*at::<c_float>(cl, f.old_flags2));
+                // defender of crown
+                con(if flags2 & 65536 != 0 { c"D" } else { c"-" });
+                // has siege key
+                con(if flags2 & 524288 != 0 { c"K" } else { c"-" });
+                con(c"\n");
+            }
+        }
+    }
+    con(c"\n");
+}
+
+/// SV_ConSay_f.
+unsafe extern "C" fn consay_f() {
+    let f = facts();
+    let mut text: [c_char; SAY_SIZE] = [0; SAY_SIZE];
+    let mut quoted = false;
+
+    if Cmd_Argc() < 2 {
+        return;
+    }
+
+    if progs_have_siege() {
+        q_strlcpy(text.as_mut_ptr(), c"GOD SAYS: ".as_ptr(), SAY_SIZE);
+    } else {
+        q_strlcpy(text.as_mut_ptr(), c"ServerAdmin: ".as_ptr(), SAY_SIZE);
+    }
+
+    let mut p = Cmd_Args();
+
+    if *p == b'"' as c_char {
+        p = p.add(1);
+        quoted = true;
+    }
+
+    q_strlcat(text.as_mut_ptr(), p, SAY_SIZE);
+    if quoted {
+        // remove trailing quotes
+        text[strlen(text.as_ptr()) - 1] = 0;
+    }
+
+    for j in 0..f.max_clients {
+        let cl = client(j);
+        if int_of(cl, f.state_off) != f.cs_spawned {
+            continue;
+        }
+        SV_ClientPrintf(cl, f.print_chat, c"%s\n".as_ptr(), text.as_ptr());
+    }
+}
+
+/// SV_Heartbeat_f.
+unsafe extern "C" fn heartbeat_f() {
+    *facts().last_heartbeat = -9999.0;
+}
+
+/// The checks serverinfo and localinfo share: true to go on and set.
+unsafe fn info_args(title: &core::ffi::CStr, info: *const c_char, usage: &core::ffi::CStr) -> bool {
+    if Cmd_Argc() == 1 {
+        con(title);
+        Info_Print(info);
+        return false;
+    }
+
+    if Cmd_Argc() != 3 {
+        con(usage);
+        return false;
+    }
+
+    if *Cmd_Argv(1) == b'*' as c_char {
+        con(c"Star variables cannot be changed.\n");
+        return false;
+    }
+    true
+}
+
+/// SV_Serverinfo_f: examine or change the serverinfo string.
+unsafe extern "C" fn serverinfo_f() {
+    let f = facts();
+
+    if !info_args(c"Server info settings:\n", f.info, c"usage: serverinfo [ <key> <value> ]\n") {
+        return;
+    }
+    Info_SetValueForKey(f.info, Cmd_Argv(1), Cmd_Argv(2), f.max_serverinfo as usize);
+
+    // if this is a cvar, change it too
+    let var = Cvar_FindVar(Cmd_Argv(1));
+    if !var.is_null() {
+        // INHERITED (#1180): no flags, no callback, `integer' stale
+        let string = at::<*mut c_char>(var, f.cvar_string);
+        Z_Free((*string).cast()); // free the old value string
+        let c = Cmd_Argv(2);
+        *string = Z_Strdup(c);
+        *at::<c_float>(var, f.cvar_value) = atof(*string) as c_float;
+    }
+
+    SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
+}
+
+/// SV_Localinfo_f: examine or change the localinfo string.
+unsafe extern "C" fn localinfo_f() {
+    let f = facts();
+
+    if !info_args(c"Local info settings:\n", f.localinfo, c"usage: localinfo [ <key> <value> ]\n") {
+        return;
+    }
+    Info_SetValueForKey(f.localinfo, Cmd_Argv(1), Cmd_Argv(2), f.max_localinfo as usize);
+}
+
+/// SV_User_f: examine a user's info string.
+unsafe extern "C" fn user_f() {
+    let f = facts();
+
+    if Cmd_Argc() != 2 {
+        con(c"Usage: info <userid>\n");
+        return;
+    }
+
+    if !set_player() {
+        return;
+    }
+
+    Info_Print(host().wrapping_add(f.userinfo).cast());
+}
+
+/// SV_Gamedir: sets the fake *gamedir to a different directory.
+unsafe extern "C" fn sv_gamedir() {
+    let f = facts();
+
+    if Cmd_Argc() == 1 {
+        CON_Printf(PRINT_NORMAL, c"Current *gamedir: %s\n".as_ptr(), Info_ValueForKey(f.info, c"*gamedir".as_ptr()));
+        return;
+    }
+
+    if Cmd_Argc() != 2 {
+        con(c"Usage: sv_gamedir <newgamedir>\n");
+        return;
+    }
+
+    let dir = Cmd_Argv(1);
+    if !strstr(dir, c"..".as_ptr()).is_null()
+        || !strstr(dir, c"/".as_ptr()).is_null()
+        || !strstr(dir, c"\\".as_ptr()).is_null()
+        || !strstr(dir, c":".as_ptr()).is_null()
+    {
+        con(c"gamedir should be a single directory name, not a path\n");
+        return;
+    }
+
+    Info_SetValueForStarKey(f.info, c"*gamedir".as_ptr(), dir, f.max_serverinfo as usize);
+}
+
+/// SV_Floodprot_f.
+unsafe extern "C" fn floodprot_f() {
+    let f = facts();
+
+    if Cmd_Argc() == 1 {
+        if *f.fp_messages != 0 {
+            CON_Printf(PRINT_NORMAL,
+                       c"Current floodprot settings: \nAfter %d msgs per %d seconds, silence for %d seconds\n".as_ptr(),
+                       *f.fp_messages, *f.fp_persecond, *f.fp_secondsdead);
+            return;
+        } else {
+            // INHERITED (#1180): and on to the usage
+            con(c"No floodprots enabled.\n");
+        }
+    }
+
+    if Cmd_Argc() != 4 {
+        con(c"Usage: floodprot <# of messages> <per # of seconds> <seconds to silence>\n");
+        con(c"Use floodprotmsg to set a custom message to say to the flooder.\n");
+        return;
+    }
+
+    let arg1 = atoi(Cmd_Argv(1));
+    let arg2 = atoi(Cmd_Argv(2));
+    let arg3 = atoi(Cmd_Argv(3));
+
+    if arg1 <= 0 || arg2 <= 0 || arg3 <= 0 {
+        con(c"All values must be positive numbers\n");
+        return;
+    }
+
+    if arg1 > 10 {
+        con(c"Can only track up to 10 messages.\n");
+        return;
+    }
+
+    *f.fp_messages = arg1;
+    *f.fp_persecond = arg2;
+    *f.fp_secondsdead = arg3;
+}
+
+/// SV_Floodprotmsg_f.
+unsafe extern "C" fn floodprotmsg_f() {
+    let f = facts();
+
+    if Cmd_Argc() == 1 {
+        CON_Printf(PRINT_NORMAL, c"Current msg: %s\n".as_ptr(), f.fp_msg);
+        return;
+    } else if Cmd_Argc() != 2 {
+        con(c"Usage: floodprotmsg \"<message>\"\n");
+        return;
+    }
+    q_snprintf(f.fp_msg, FP_MSG_SIZE, c"%s".as_ptr(), Cmd_Argv(1));
+}
+
+/// SV_Gamedir_f: sets the gamedir and path to a different directory.
+unsafe extern "C" fn gamedir_f() {
+    if Cmd_Argc() == 1 {
+        CON_Printf(PRINT_NORMAL, c"Current gamedir: %s\n".as_ptr(), FS_GetGamedir());
+        return;
+    }
+
+    if Cmd_Argc() != 2 {
+        con(c"Usage: gamedir <newdir>\n");
+        return;
+    }
+
+    FS_Gamedir(Cmd_Argv(1)); // also sets *gamedir
+}
+
+/// SV_InitOperatorCommands.
+#[no_mangle]
+pub unsafe extern "C" fn SV_InitOperatorCommands() {
+    let f = facts();
+
+    if COM_CheckParm(c"-cheats".as_ptr()) != 0 {
+        *f.allow_cheats = 1;
+        Info_SetValueForStarKey(f.info, c"*cheats".as_ptr(), c"ON".as_ptr(), f.max_serverinfo as usize);
+    }
+
+    Cmd_AddCommand(c"logfile".as_ptr(), Some(logfile_f));
+    Cmd_AddCommand(c"fraglogfile".as_ptr(), Some(fraglogfile_f));
+
+    Cmd_AddCommand(c"kick".as_ptr(), Some(kick_f));
+    Cmd_AddCommand(c"status".as_ptr(), Some(status_f));
+    Cmd_AddCommand(c"smite".as_ptr(), Some(smite_f));
+
+    Cmd_AddCommand(c"map".as_ptr(), Some(map_f));
+    Cmd_AddCommand(c"setmaster".as_ptr(), Some(setmaster_f));
+
+    Cmd_AddCommand(c"say".as_ptr(), Some(consay_f));
+    Cmd_AddCommand(c"heartbeat".as_ptr(), Some(heartbeat_f));
+    Cmd_AddCommand(c"quit".as_ptr(), Some(quit_f));
+    Cmd_AddCommand(c"god".as_ptr(), Some(god_f));
+    Cmd_AddCommand(c"give".as_ptr(), Some(give_f));
+    Cmd_AddCommand(c"noclip".as_ptr(), Some(noclip_f));
+    Cmd_AddCommand(c"serverinfo".as_ptr(), Some(serverinfo_f));
+    Cmd_AddCommand(c"localinfo".as_ptr(), Some(localinfo_f));
+    Cmd_AddCommand(c"user".as_ptr(), Some(user_f));
+    Cmd_AddCommand(c"gamedir".as_ptr(), Some(gamedir_f));
+    Cmd_AddCommand(c"sv_gamedir".as_ptr(), Some(sv_gamedir));
+    Cmd_AddCommand(c"floodprot".as_ptr(), Some(floodprot_f));
+    Cmd_AddCommand(c"floodprotmsg".as_ptr(), Some(floodprotmsg_f));
+}
+
+/// The layout check the harness makes against sv_ccmds_hw_target.c.
+#[no_mangle]
+pub extern "C" fn SvCcmdsHw_RustFactsSize() -> usize {
+    core::mem::size_of::<TargetFacts>()
+}

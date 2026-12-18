@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,sv_effect_h2;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -135,6 +135,10 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwucmd"
         check_count "$binary" "$sym" "$hwucmd"
     done
+    # #1171: so are its operator commands; Hexen II's are host_cmd.c's, under
+    # other names.
+    check_count "$archive" SV_InitOperatorCommands "$hwucmd"
+    check_count "$binary" SV_InitOperatorCommands "$hwucmd"
     for sym in SV_SendClientMessages SV_WriteClientdataToMessage; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1

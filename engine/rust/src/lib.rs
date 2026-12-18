@@ -200,6 +200,9 @@ pub mod sv_effect_hw;
 // #1151: HexenWorld's client string commands and message execution (hwsv only).
 #[cfg(feature = "sv_ucmd_hw")]
 pub mod sv_ucmd_hw;
+// #1171: HexenWorld's operator console commands (hwsv only).
+#[cfg(feature = "sv_ccmds_hw")]
+pub mod sv_ccmds_hw;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 

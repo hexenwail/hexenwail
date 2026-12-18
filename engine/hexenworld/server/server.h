@@ -495,7 +495,7 @@ void SV_BeginRedirect (redirect_t rd);
 void SV_EndRedirect (void);
 
 //
-// sv_ccmds.c
+// sv_ccmds.c, now engine/rust/src/sv_ccmds_hw.rs (#1171)
 //
 //void SV_Status_f (void);
 
