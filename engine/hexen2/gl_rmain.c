@@ -5510,7 +5510,6 @@ R_DrawEntitiesOnList
 static void R_DrawEntitiesOnList (void)
 {
 	int			i;
-	qboolean	item_trans = false;
 	qboolean	use_instancing;
 	mleaf_t		*pLeaf;
 	entity_t	*e;
@@ -5619,8 +5618,7 @@ static void R_DrawEntitiesOnList (void)
 					BRUSH_SURFACE_REGULAR, 1.0f);
 				if (!brush_state.visible)
 					continue;
-				item_trans = brush_state.translucent;
-				if (item_trans)
+				if (brush_state.translucent)
 				{
 					pLeaf = Mod_PointInLeaf (e->origin, cl.worldmodel);
 					if (pLeaf->contents != CONTENTS_WATER)
@@ -5677,8 +5675,7 @@ static void R_DrawEntitiesOnList (void)
 					BRUSH_SURFACE_REGULAR, 1.0f);
 				if (!brush_state.visible)
 					continue;
-				item_trans = brush_state.translucent;
-				if (!item_trans)
+				if (!brush_state.translucent)
 				{
 					if (r_speeds.integer >= 2) rprof_ents_n_brush_loop++;
 					R_DrawBrushModel (e, false);
@@ -5702,6 +5699,8 @@ static void R_DrawEntitiesOnList (void)
 	/* Phase 2: alias-fallback + sprite (latter deferred to trans pass) */
 	for (i = 0; i < cl_numvisedicts; i++)
 	{
+		qboolean item_trans;
+
 		e = cl_visedicts[i];
 		if (!e->model || e->model->type == mod_brush)
 			continue;
@@ -5727,7 +5726,7 @@ static void R_DrawEntitiesOnList (void)
 				float dist_sq = dx*dx + dy*dy + dz*dz;
 				if (dist_sq > r_entdist.value * r_entdist.value &&
 				    e != &cl_entities[cl.viewentity])
-					break;
+					continue;	/* skip the translucent queue too */
 			}
 
 			item_trans = ((e->drawflags & DRF_TRANSLUCENT) ||
