@@ -25,7 +25,7 @@
  *
  * The network (NET_*) and SV_DropClient are capture-and-record stubs both
  * sides call: SV_DropClient runs QuakeC in the real engine, so no harness
- * can run the real one.  SV_SetIdealPitch is sv_user.c's, out of this
+ * can run the real one.  SV_SetIdealPitch belongs to sv_user_h2.rs, outside this
  * slice; the stub records the call.  MSG_Write* and SZ_* are the
  * already-ported Rust, held to their C by their own harnesses.
  * SV_PrepareClientEntities and SV_CleanupEnts are slice B's Rust, called

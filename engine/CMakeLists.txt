@@ -1108,8 +1108,8 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # callback and SV_Edicts.  hwsv's SV_Init is HexenWorld's own, sv_main_hw's
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
-# H2 datagram control and data paths are shared across LAN drivers, including Winsock.
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dispatch_h2)
+# Both H2 targets run client think and the network stack, including on Winsock.
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node

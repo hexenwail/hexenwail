@@ -107,6 +107,7 @@ derived_map() {
 	engine/rust/src/net_dgrm_control/client.rs engine/hexen2/net_dgrm.c
 	engine/rust/src/net_main_h2.rs            engine/rust/net_main_h2/tests/net_main_original.c
 	engine/rust/src/net_dispatch_h2.rs        engine/rust/net_dispatch_h2/tests/net_dispatch_original.c
+	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
 	engine/rust/src/net_udp_h2.rs            engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c
@@ -128,6 +129,7 @@ derived_map() {
 	engine/rust/src/sv_main_init.rs       engine/hexen2/sv_main.c
 	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
+	engine/rust/src/sv_user_h2.rs         engine/rust/sv_user_h2/tests/original.c
 	engine/rust/src/sv_user_hw.rs         engine/rust/sv_user_hw/tests/sv_user_replay.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c

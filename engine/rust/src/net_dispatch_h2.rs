@@ -8,6 +8,7 @@
 // The driver and client cursors are observable by callbacks. Access the
 // engine's live globals and never borrow a socket across a driver call.
 
+use crate::cvar::CvarC;
 use crate::net_bsd_h2::NetDriver;
 use crate::net_dgrm_h2::{MAX_DATAGRAM, MAX_MESSAGE};
 use crate::net_loop_h2::QSocket;
@@ -18,8 +19,8 @@ use core::ptr;
 
 extern "C" {
     static mut net_drivers: NetDriver;
-    static net_numdrivers: c_int;
-    static mut net_driverlevel: c_int;
+    pub(crate) static net_numdrivers: c_int;
+    pub(crate) static mut net_driverlevel: c_int;
     static mut net_time: f64;
     static mut messagesSent: c_int;
     static mut messagesReceived: c_int;
@@ -27,21 +28,21 @@ extern "C" {
     static mut unreliableMessagesReceived: c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_DoubleTime() -> f64;
-    fn H2Net_MessageTimeout() -> f32;
+    pub(crate) static mut net_messagetimeout: CvarC;
     fn H2Net_BeginClients() -> c_int;
     fn H2Net_NextClient();
     fn H2Net_HostConnection() -> *mut QSocket;
     fn H2Dgram_ClientActive(index: c_int) -> c_int;
     #[cfg(not(feature = "h2ded_target"))]
-    fn H2Net_Listening() -> c_int;
+    pub(crate) static mut net_listening: c_int;
 }
 
-fn is_loop(index: c_int) -> bool {
+pub(crate) fn is_loop(index: c_int) -> bool {
     // The dedicated table starts with Datagram, not Loopback.
     !cfg!(feature = "h2ded_target") && index == 0
 }
 
-unsafe fn driver(index: c_int) -> *mut NetDriver {
+pub(crate) unsafe fn driver(index: c_int) -> *mut NetDriver {
     (&raw mut net_drivers).add(index as usize)
 }
 
@@ -130,7 +131,7 @@ pub unsafe extern "C" fn NET_CheckNewConnections() -> *mut QSocket {
     SetNetTime();
     first_connection(|d| {
         #[cfg(not(feature = "h2ded_target"))]
-        if !is_loop(net_driverlevel) && H2Net_Listening() == 0 {
+        if !is_loop(net_driverlevel) && net_listening == 0 {
             return ptr::null_mut();
         }
         (*d).check_new_connections.unwrap()()
@@ -165,7 +166,7 @@ pub unsafe extern "C" fn NET_GetMessage(sock: *mut QSocket) -> c_int {
     }
     let result = (*driver((*sock).driver)).get_message.unwrap()(sock);
     if !is_loop((*sock).driver) {
-        if result == 0 && net_time - (*sock).last_message_time > H2Net_MessageTimeout() as f64 {
+        if result == 0 && net_time - (*sock).last_message_time > net_messagetimeout.value as f64 {
             NET_Close(sock);
             return -1;
         }
