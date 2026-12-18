@@ -692,6 +692,7 @@ set(GL_RENDERER_SOURCES
     ${ENGINE_TOP}/hexen2/gl_rmain.c
     ${ENGINE_TOP}/hexen2/gl_rmisc.c
     ${ENGINE_TOP}/hexen2/gl_rsurf.c
+    ${ENGINE_TOP}/hexen2/gl_decal.c
     ${ENGINE_TOP}/hexen2/r_part.c
     # From h2shared
     ${COMMONDIR}/gl_refrag.c

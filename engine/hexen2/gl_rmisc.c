@@ -179,6 +179,8 @@ void R_InitParticleTexture (void)
 	int		ext_width, ext_height;
 	qboolean	has_alpha;
 
+	R_InitDecalTexture ();
+
 	// Try external particle texture first
 	// Check common particle texture names
 	external_data = IMG_LoadExternalTexture("particle", &ext_width, &ext_height, &has_alpha);
@@ -581,6 +583,7 @@ void R_Init (void)
 
 	TexMgr_Init ();
 	R_InitParticles ();
+	R_InitDecals ();
 	Cvar_RegisterVariable (&r_particle_jsatlas);
 	R_InitParticleTexture ();
 	R_InitExtraTextures ();
@@ -756,6 +759,7 @@ void R_NewMap (void)
 
 	r_viewleaf = NULL;
 	R_ClearParticles ();
+	R_ClearDecals ();
 	R_ClearPointFile ();
 
 	/* A world with no visdata is a world vis never ran on -- most often

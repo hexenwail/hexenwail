@@ -363,7 +363,7 @@ jobs:
       - name: Test HexenWorld local presentation state
         run: nix develop -c python3 tools/test_hw_viewmodel_feedback.py
 
-      - name: Test alias animation and lighting on both GL tiers
+      - name: Test alias animation, lighting and decal projection on both GL tiers
         run: |
           nix develop -c bash -ec '
             for mode in GL_DLSYM USE_GLES; do
@@ -372,6 +372,10 @@ jobs:
                 -ffunction-sections -fdata-sections -Wl,--gc-sections \
                 -o alias_animation_test engine/tests/alias_animation_test.c -lm
               ./alias_animation_test
+              cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
+                -Iengine/hexen2 -Iengine/h2shared -Icommon \
+                -o decal_project_test engine/tests/decal_project_test.c -lm
+              ./decal_project_test
             done'
 
       - name: Test vid_restart re-uploads every brush model's textures
