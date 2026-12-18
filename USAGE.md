@@ -71,7 +71,8 @@ For experimental crossover play with a Hexen II class and its own weapons,
 use `hexenwail -noportals -quakemaps /path/to/ID1/PAK0.PAK -quakecross +map e1m1`.
 This runs soldiers, dogs, knights, fiends, ogres, scrags, zombies and
 shamblers from a trusted Quake 1.06 shareware PAK. As in Quake, only a
-single hit of 60 or more gibs a zombie.
+single hit of 60 or more gibs a zombie. A shambler's lightning is drawn
+with Quake's bolt model.
 Weapon and ammunition pickups give class weapons and mana. Silver and gold
 keys appear in the puzzle inventory as the Castle Key and Treasury Key,
 respectively. Opening the matching door consumes the key. Secret areas
