@@ -3112,6 +3112,29 @@ static dfunction_t *ED_FindCrossFunction (const char *name)
 	return NULL;
 }
 
+/* Quake spawn functions crossover runs. Ambient sounds only precache and
+ * call ambientsound. Not ambient_drip: Hexen II's own ambience/drip1.wav
+ * shadows Quake's and has no loop, so it would only print "not looped".
+ * Exploding boxes die through Hexen II's T_Damage into Quake's
+ * barrel_explode and T_RadiusDamage. */
+static qboolean ED_IsCrossSpawn (const char *classname)
+{
+	static const char *const names[] = {
+		"monster_army", "monster_dog", "monster_knight", "monster_demon1",
+		"monster_ogre", "monster_wizard", "monster_zombie", "monster_shambler",
+		"ambient_comp_hum", "ambient_drone",
+		"ambient_flouro_buzz", "ambient_light_buzz", "ambient_suck_wind",
+		"ambient_swamp1", "ambient_swamp2", "ambient_thunder",
+		"misc_explobox", "misc_explobox2"
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (!strcmp (classname, names[i]))
+			return true;
+	return false;
+}
+
 /* Only the maps-only PAK mounted by -quakemaps has path_id zero. */
 static void ED_TranslateQuakeSpawn (edict_t *ent)
 {
@@ -3412,14 +3435,7 @@ void ED_LoadFromFile (const char *data)
 		/* Do not expose the appended Quake player or world functions
 		 * as map spawn entry points. */
 		if (progs == pr_cross_image && func && func - pr_functions >= pr_cross_first &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_army") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_dog") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_knight") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_demon1") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_ogre") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_wizard") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_zombie") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_shambler"))
+		    !ED_IsCrossSpawn (PR_GetString(ent->v.classname)))
 			func = NULL;
 		if (progs == pr_cross_image && !func &&
 		    !strcmp (PR_GetString(ent->v.classname), "trigger_secret"))

@@ -75,7 +75,9 @@ single hit of 60 or more gibs a zombie. A shambler's lightning is drawn
 with Quake's bolt model.
 Weapon and ammunition pickups give class weapons and mana. Silver and gold
 keys appear in the puzzle inventory as the Castle Key and Treasury Key,
-respectively. Opening the matching door consumes the key. Secret areas
+respectively. Opening the matching door consumes the key. Quake's ambient
+sounds play, except dripping water, and exploding boxes blow up with
+Quake's splash damage, but the boxes are not drawn yet. Secret areas
 count and announce themselves as they do in Quake. Teleporters behave
 as in Quake: one that a trigger switches on stays off until then, so
 monsters waiting behind it stay put. Doors, secret doors, buttons,
