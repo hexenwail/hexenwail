@@ -8808,7 +8808,7 @@ static const quakemode_t quake_modes[] =
 	{ "Quake",		"Quake player vs Quake monsters",	"quake-pure",	"start",	false },	/* #997 */
 	{ "Crossover",		"Hexen II classes vs Quake monsters",	"quake-cross",	"e1m1",		true },		/* #998 */
 	{ "Reverse crossover",	"Quake player in Hexen II: not built",	NULL,		NULL,		false },	/* #1174 */
-	{ "Quake maps",		"Hexen II on Quake maps: E1M1 only",	"quake-maps",	"e1m1",		true }		/* #1175 */
+	{ "Quake maps",		"Hexen II classes vs Hexen II monsters",	"quake-maps",	"e1m1",		true }		/* #1175 */
 };
 #define	QUAKE_MODES	((int)(sizeof(quake_modes) / sizeof(quake_modes[0])))
 #define	QUAKE_ROWS	(QUAKE_MODES + 1)	/* the data row, then the modes */

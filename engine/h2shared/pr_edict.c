@@ -2846,6 +2846,18 @@ ed should be a properly initialized empty edict.
 Used for initial level load and for savegames.
 ====================
 */
+#ifndef H2W
+/* Keys of the Quake entity being parsed that Hexen II has no field for,
+ * or only a float field: Quake's "message" is text, Hexen II's a line of
+ * strings.txt.  Collected by ED_ParseEdict during a mode-3 map load. */
+static struct
+{
+	qboolean	active;
+	int		sounds;
+	char		message[1024];
+} ed_qkeys;
+#endif
+
 const char *ED_ParseEdict (const char *data, edict_t *ent)
 {
 	ddef_t		*key;
@@ -2854,6 +2866,10 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 	int		n;
 
 	init = false;
+#ifndef H2W
+	ed_qkeys.sounds = 0;
+	ed_qkeys.message[0] = 0;
+#endif
 
 	// clear it
 	if (ent != sv.edicts)	// hack // we rely on this..
@@ -2919,6 +2935,24 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 			continue;
 		}
 
+#ifndef H2W
+		if (ed_qkeys.active)
+		{
+			if (!strcmp (keyname, "sounds"))
+			{
+				ed_qkeys.sounds = atoi (com_token);
+				continue;
+			}
+			if (!strcmp (keyname, "message"))
+			{
+				q_strlcpy (ed_qkeys.message, com_token, sizeof(ed_qkeys.message));
+				continue;
+			}
+			/* Quake's key and texture theme; Hexen II has one look. */
+			if (!strcmp (keyname, "worldtype"))
+				continue;
+		}
+#endif
 		key = ED_FindField (keyname);
 #ifndef H2W
 		/* Hexen II has no "sounds" field. Keep Quake's value in Quake's
@@ -3037,10 +3071,12 @@ static dfunction_t *ED_CrossSecret (edict_t *ent)
 	dfunction_t *multiple = ED_FindFunction ("trigger_multiple");
 	eval_t *wait = GetEdictFieldValue (ent, "wait");
 
-	if (!multiple || multiple - pr_functions >= pr_cross_first || !wait)
-		Host_Error ("-quakecross needs Hexen II trigger_multiple");
+	if (!multiple || !wait ||
+	    (progs == pr_cross_image && multiple - pr_functions >= pr_cross_first))
+		Host_Error ("-quakemaps needs Hexen II trigger_multiple");
 	wait->_float = -1;
-	ent->v.soundtype = 1;
+	if (!ent->v.soundtype)
+		ent->v.soundtype = 1;
 	if (!ent->v.message)
 		ent->v.message = 400;
 	*sv_globals.total_secrets += 1;
@@ -3162,8 +3198,239 @@ static qboolean ED_IsCrossSpawn (const char *classname)
 	return false;
 }
 
-/* Only the maps-only PAK mounted by -quakemaps has path_id zero. */
-static void ED_TranslateQuakeSpawn (edict_t *ent)
+#include "quakemap_spawn.h"
+
+/* -quakemaps with Hexen II's own gamecode: GitHub #1175's mode 3. */
+static qboolean ED_QuakeMapMode (void)
+{
+	return FS_QuakeMode () == FS_QUAKE_MAPS && sv.worldmodel &&
+	       sv.worldmodel->path_id == 0 && progs &&
+	       progs != pr_cross_image && progs->crc != 5927;
+}
+
+/* Quake message texts, numbered after the last strings.txt line so that
+ * getstring() finds them.  Rebuilt in the same order on every load of the
+ * map, a savegame load included, so a saved number keeps its text. */
+#define QM_MAX_STRINGS	512
+static string_t	qm_strings[QM_MAX_STRINGS];
+static int	qm_numstrings, qm_string_base;
+
+static float ED_QuakeMapString (const char *text)
+{
+	char	buf[sizeof(ed_qkeys.message)], *copy;
+	int	i, j;
+
+	for (i = j = 0; text[i] && j < (int)sizeof(buf) - 1; i++)
+	{
+		if (text[i] == '\\' && text[i + 1] == 'n')
+		{
+			buf[j++] = '\n';
+			i++;
+		}
+		else
+			buf[j++] = text[i];
+	}
+	buf[j] = 0;
+	for (i = 0; i < qm_numstrings; i++)
+		if (!strcmp (PR_GetString (qm_strings[i]), buf))
+			return qm_string_base + 1 + i;
+	if (qm_numstrings == QM_MAX_STRINGS)
+	{
+		Con_DPrintf ("Too many Quake messages, dropped \"%s\"\n", buf);
+		return 0;
+	}
+	qm_strings[qm_numstrings] = PR_AllocString (j + 1, &copy);
+	memcpy (copy, buf, j + 1);
+	return qm_string_base + 1 + qm_numstrings++;
+}
+
+qboolean PR_QuakeMapString (int idx, string_t *out)
+{
+	idx -= qm_string_base + 1;
+	if (idx < 0 || idx >= qm_numstrings || qm_string_base != host_string_count)
+		return false;
+	*out = qm_strings[idx];
+	return true;
+}
+
+/* A Quake teleporter with a targetname only works for 0.2 seconds after
+ * it fires, which keeps monsters in their closets until a trigger lets
+ * them out.  Hexen II's teleport_touch dropped that test, but its
+ * teleport_use still sets nextthink for the window, so the engine keeps
+ * the trigger out of the world outside it.  0 outside mode 3. */
+static func_t	qm_teleport_touch;
+static string_t	qm_boss_name;
+
+static void ED_QuakeTeleportGates (void)
+{
+	edict_t	*ent;
+	int	i, solid;
+
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		ent = EDICT_NUM (i);
+		if (ent->free || ent->v.touch != qm_teleport_touch ||
+		    !*PR_GetString (ent->v.targetname))
+			continue;
+		solid = ent->v.nextthink >= sv.time ? SOLID_TRIGGER : SOLID_NOT;
+		if (ent->v.solid != solid)
+		{
+			ent->v.solid = solid;
+			SV_LinkEdict (ent, false);
+		}
+	}
+}
+
+void SV_QuakeTeleportGates (void)
+{
+	if (qm_teleport_touch && sv.active)
+		ED_QuakeTeleportGates ();
+}
+
+static const qm_spawn_t *ED_QuakeRow (const qm_spawn_t *row, const char *name, int flags)
+{
+	for ( ; row->quake; row++)
+		if (!strcmp (row->quake, name) && (flags & row->when) == row->when)
+			return row;
+	return NULL;
+}
+
+/* Rename the entity by its row.  False removes it quietly.  If the
+ * gamecode defines none of the row's functions, the Quake name stays and
+ * "No spawn function" reports it. */
+static qboolean ED_ApplyQuakeRow (edict_t *ent, const qm_spawn_t *row)
+{
+	int i, flags;
+
+	for (i = 0; i < 3 && row->h2[i]; i++)
+	{
+		if (!row->h2[i][0])	/* QM_REMOVE */
+			return false;
+		if (ED_FindFunction (row->h2[i]))
+			break;
+	}
+	/* Nothing this gamecode defines: keep the Quake name, so the
+	 * "No spawn function" line says which entity went missing. */
+	if (i == 3 || !row->h2[i])
+		return true;
+	ent->v.classname = PR_SetEngineString (row->h2[i]);
+	flags = (int)ent->v.spawnflags;
+	ent->v.spawnflags = (flags & ~255) | (flags & row->keep) | row->add;
+	if (row->place == QM_FEET)
+		ent->v.origin[2] -= 24;
+	else if (row->place == QM_CORNER)
+	{
+		ent->v.origin[0] += 16;
+		ent->v.origin[1] += 16;
+	}
+	if (row->puzzle)
+	{
+		ED_CrossPuzzle (ent, "puzzle_id", row->puzzle);
+		ent->v.netname = PR_SetEngineString (row->netname);
+	}
+	return true;
+}
+
+static void ED_SetFloat (edict_t *ent, const char *field, float value)
+{
+	eval_t *v = GetEdictFieldValue (ent, field);
+	if (v)
+		v->_float = value;
+}
+
+/* The start map's episode halls.  Quake opens them when it is the
+ * registered game; here, when the PAK has the episode's maps. */
+static void ED_QuakeOnlyRegistered (edict_t *ent)
+{
+	unsigned int id;
+	eval_t *kill;
+
+	if (FS_FileExists ("maps/e2m1.bsp", &id) && id == 0)
+	{
+		ent->v.classname = PR_SetEngineString ("trigger_once");
+		ent->v.message = 0;
+		return;
+	}
+	ent->v.classname = PR_SetEngineString ("trigger_multiple");
+	kill = GetEdictFieldValue (ent, "killtarget");
+	ent->v.target = 0;
+	if (kill)
+		kill->string = 0;
+	ent->v.soundtype = 2;	/* Quake's talk.wav beep */
+	ED_SetFloat (ent, "wait", 2);
+}
+
+/* Mode 3: everything Hexen II's gamecode needs renamed, moved or set.
+ * False removes the entity. */
+static qboolean ED_TranslateQuakeMap (edict_t *ent, const char *name)
+{
+	const qm_spawn_t *row;
+	int flags = (int)ent->v.spawnflags;
+	int i;
+
+	for (i = 0; qm_sounds[i].classname; i++)
+		if (!strcmp (name, qm_sounds[i].classname))
+		{
+			if (ed_qkeys.sounds >= 0 && ed_qkeys.sounds < QM_SOUNDS &&
+			    qm_sounds[i].soundtype[ed_qkeys.sounds] >= 0)
+				ent->v.soundtype = qm_sounds[i].soundtype[ed_qkeys.sounds];
+			break;
+		}
+	for (i = 0; qm_ambient[i].quake; i++)
+		if (!strcmp (name, qm_ambient[i].quake))
+			ent->v.soundtype = qm_ambient[i].soundtype;
+
+	if (ent == sv.edicts)
+	{
+		/* SV_GetLevelname falls back to netname. */
+		if (ed_qkeys.message[0])
+			ent->v.netname = ED_NewString (ed_qkeys.message);
+		return true;
+	}
+	/* The mission pack's trigger_setskill reads the skill from "noise". */
+	if (!strcmp (name, "trigger_setskill"))
+		ent->v.noise = ED_NewString (ed_qkeys.message);
+	else if (ed_qkeys.message[0])
+		ent->v.message = ED_QuakeMapString (ed_qkeys.message);
+
+	if (!strcmp (name, "func_door"))
+	{
+		eval_t *msg = GetEdictFieldValue (ent, "no_puzzle_msg");
+
+		ED_CrossDoor (ent);
+		if (msg && (flags & 16))
+			msg->_float = ED_QuakeMapString ("You need the silver key");
+		else if (msg && (flags & 8))
+			msg->_float = ED_QuakeMapString ("You need the gold key");
+		return true;
+	}
+	if (!strcmp (name, "trigger_onlyregistered"))
+	{
+		ED_QuakeOnlyRegistered (ent);
+		return true;
+	}
+	if (!strcmp (name, "trigger_secret"))
+		return true;	/* ED_CrossSecret, at spawn */
+	if (!strcmp (name, "monster_boss"))
+		qm_boss_name = ent->v.targetname;
+	if (!strcmp (name, "event_lightning"))
+		ED_SetFloat (ent, "dmg", 200);	/* three, as in Quake, fell its 500 health */
+
+	if ((row = ED_QuakeRow (qm_monsters, name, flags)) != NULL ||
+	    (row = ED_QuakeRow (qm_items, name, flags)) != NULL ||
+	    (row = ED_QuakeRow (qm_world, name, flags)) != NULL)
+		return ED_ApplyQuakeRow (ent, row);
+
+	/* Quake places these origins 24 units above the feet. */
+	if (!strncmp (name, "info_player_", 12) ||
+	    !strcmp (name, "info_teleport_destination"))
+		ent->v.origin[2] -= 24;
+	return true;
+}
+
+/* Only the maps-only PAK mounted by -quakemaps has path_id zero.  False
+ * removes the entity. */
+static qboolean ED_TranslateQuakeSpawn (edict_t *ent)
 {
 	const char *name = PR_GetString(ent->v.classname);
 	int flags = (int)ent->v.spawnflags;
@@ -3180,56 +3447,84 @@ static void ED_TranslateQuakeSpawn (edict_t *ent)
 			if (title)
 				ent->v.netname = title->string;
 		}
-		return;
+		return true;
 	}
 	if (progs == pr_cross_image)
 	{
-		static const struct { const char *from, *to; } pickups[] = {
-			{ "weapon_supershotgun", "wp_weapon2" },
-			{ "weapon_nailgun", "wp_weapon3" },
-			{ "weapon_supernailgun", "wp_weapon3" },
-			{ "weapon_grenadelauncher", "wp_weapon4_head" },
-			{ "weapon_rocketlauncher", "wp_weapon4_staff" },
-			{ "item_shells", "item_mana_blue" },
-			{ "item_spikes", "item_mana_green" },
-			{ "item_rockets", "item_mana_both" },
-			{ "item_cells", "item_mana_both" }
-		};
-		size_t i;
+		const qm_spawn_t *row;
+
 		if (!strcmp (name, "func_door"))
 		{
 			ED_CrossDoor (ent);
-			return;
+			return true;
 		}
-		if (!strcmp (name, "item_key1") || !strcmp (name, "item_key2"))
-		{
-			qboolean silver = !strcmp (name, "item_key1");
-			ent->v.classname = PR_SetEngineString ("puzzle_piece");
-			ent->v.netname = PR_SetEngineString (silver ? "Silver Key" : "Gold Key");
-			ent->v.spawnflags = (int)ent->v.spawnflags & ~255;
-			ED_CrossPuzzle (ent, "puzzle_id", silver ? "cskey" : "trkey");
-			return;
-		}
-		for (i = 0; i < sizeof(pickups) / sizeof(pickups[0]); i++)
-			if (!strcmp (name, pickups[i].from))
-			{
-				ent->v.classname = PR_SetEngineString (pickups[i].to);
-				ent->v.spawnflags = (int)ent->v.spawnflags & ~255;
-				break;
-			}
+		if ((row = ED_QuakeRow (qm_items, name, flags)) != NULL)
+			return ED_ApplyQuakeRow (ent, row);
 		if (!strncmp (name, "info_player_", 12))
 			ent->v.origin[2] -= 24;
-		return;
+		return true;
 	}
-	if (!strcmp(name, "monster_army"))
-		ent->v.classname = PR_SetEngineString("monster_archer");
-	else if (!strcmp(name, "monster_dog"))
-		ent->v.classname = PR_SetEngineString("monster_spider_red_small");
-	else if (strncmp(name, "info_player_", 12))
-		return;
-
+	if (ed_qkeys.active)
+		return ED_TranslateQuakeMap (ent, name);
+	/* Hexen II gamecode on a Quake map outside the Quake maps mode (a
+	 * Quake map loaded in mode 2): only what it always had. */
+	if (!strcmp (name, "monster_army"))
+		ent->v.classname = PR_SetEngineString ("monster_archer");
+	else if (!strcmp (name, "monster_dog"))
+		ent->v.classname = PR_SetEngineString ("monster_spider_red_small");
+	else if (strncmp (name, "info_player_", 12))
+		return true;
 	/* Quake places the origin 24 units above the feet. */
 	ent->v.origin[2] -= 24;
+	return true;
+}
+
+/* After each spawn function.  Hexen II's door_touch also answers
+ * monsters and writes the door's owner; until LinkDoors runs a tick
+ * later that owner is the world, and a Quake monster waiting against a
+ * door touches it first.  Unlinked is how Quake's DOOR_DONT_LINK leaves
+ * a door: its own owner. */
+static void ED_QuakeMapSpawned (edict_t *ent, const char *spawnname)
+{
+	if (!ent->v.owner && !strcmp (spawnname, "func_door"))
+		ent->v.owner = EDICT_TO_PROG (ent);
+}
+
+/* After the last spawn function: what needs the whole map. */
+static void ED_QuakeMapLoaded (void)
+{
+	int	i;
+	edict_t	*ent;
+
+	if (!ed_qkeys.active)
+		return;
+	ed_qkeys.active = false;
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		ent = EDICT_NUM (i);
+		if (!ent->free && !ent->v.target && qm_boss_name &&
+		    !strcmp (PR_GetString (ent->v.classname), "trap_lightning"))
+			ent->v.target = qm_boss_name;
+	}
+	if (qm_teleport_touch)
+		ED_QuakeTeleportGates ();	/* closed before the settling frames */
+}
+
+/* Before the first entity of any map. */
+static void ED_QuakeMapLoading (void)
+{
+	dfunction_t *touch;
+
+	qm_numstrings = 0;
+	qm_string_base = host_string_count;
+	qm_teleport_touch = 0;
+	qm_boss_name = 0;
+	memset (&ed_qkeys, 0, sizeof(ed_qkeys));
+	if (!ED_QuakeMapMode ())
+		return;
+	ed_qkeys.active = true;
+	if ((touch = ED_FindFunction ("teleport_touch")) != NULL)
+		qm_teleport_touch = touch - pr_functions;
 }
 #endif
 
@@ -3260,6 +3555,9 @@ void ED_LoadFromFile (const char *data)
 	#endif
 
 	*sv_globals.time = sv.time;
+#ifndef H2W
+	ED_QuakeMapLoading ();
+#endif
 
 	// parse ents
 	while (1)
@@ -3286,8 +3584,12 @@ void ED_LoadFromFile (const char *data)
 			ent = ED_Alloc ();
 		data = ED_ParseEdict (data, ent);
 #ifndef H2W
-		if (sv.worldmodel->path_id == 0 && ent->v.classname)
-			ED_TranslateQuakeSpawn (ent);
+		if (sv.worldmodel->path_id == 0 && ent->v.classname &&
+		    !ED_TranslateQuakeSpawn (ent))
+		{
+			ED_Free (ent);
+			continue;
+		}
 #endif
 
 #if 0
@@ -3465,7 +3767,7 @@ void ED_LoadFromFile (const char *data)
 		if (progs == pr_cross_image && func && func - pr_functions >= pr_cross_first &&
 		    !ED_IsCrossSpawn (PR_GetString(ent->v.classname)))
 			func = NULL;
-		if (progs == pr_cross_image && !func &&
+		if ((progs == pr_cross_image || ed_qkeys.active) && !func &&
 		    !strcmp (PR_GetString(ent->v.classname), "trigger_secret"))
 			func = ED_CrossSecret (ent);
 		/* H2's teleporter ignores Quake's rule that a targeted one works
@@ -3498,6 +3800,8 @@ void ED_LoadFromFile (const char *data)
 			ED_QuakePlayerWorld ();
 		if (progs == pr_cross_image && ent == sv.edicts)
 			PR_CrossPrecache ();
+		if (ed_qkeys.active && !ent->free)
+			ED_QuakeMapSpawned (ent, spawnname);
 		/* Hexen II movers rename themselves, so match the map's name. */
 		if (progs == pr_cross_image && func - pr_functions < pr_cross_first && !ent->free)
 			ED_CrossSounds (ent, spawnname);
@@ -3519,6 +3823,9 @@ void ED_LoadFromFile (const char *data)
 		#endif
 	}
 
+#ifndef H2W
+	ED_QuakeMapLoaded ();
+#endif
 	Con_DPrintf ("%i entities inhibited\n", inhibit);
 }
 
