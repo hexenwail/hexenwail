@@ -34,6 +34,7 @@
 #include "gl_texteff.h"	/* R_TextEff_Init, R_TextEff_Apply after a purge (#808) */
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
+#include "menu_quake.h"	/* MQ_ArtPurged */
 
 /* gl_fog.c */
 void Fog_Init (void);
@@ -857,6 +858,8 @@ void D_ClearOpenGLTextures (int last_tex)
 	/* Quake's status bar loads its art late, above gl_texlevel, so this
 	 * range just took it; it reloads the next time it draws.  #997 */
 	SbarQ_TexturesPurged ();
+	/* ...and so do the Quake menus' (#1227) */
+	MQ_ArtPurged ();
 
 	Con_DPrintf ("Purged OpenGL textures\n");
 }

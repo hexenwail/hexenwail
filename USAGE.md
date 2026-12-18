@@ -125,8 +125,17 @@ gamecode, palette, HUD and sounds.
 | Reverse crossover | The Quake player against Hexen II's monsters, on Hexen II's maps (#1174) | Quake's skill menu (Easy, Normal, Hard, Nightmare), then `demo1`; no class menu |
 | Quake maps | A Hexen II class against Hexen II's monsters on Quake's maps (#1175) | the class and difficulty menus, then `e1m1` |
 
-Every mode keeps Hexen II's menus and console font. Quake and Reverse
-crossover draw Quake's status bar, and the other modes draw Hexen II's. The browser build shows the Quake row as
+**Quake** has Quake's own menus, as Ironwail draws them: the main menu
+with the spinning Quake cursor, Single Player (New Game starts `start`,
+where the hallways pick the skill), Load and Save with the mode's 12 save
+slots, Options, Quake's help pages and its quit prompt, all in Quake's
+art, font and menu sounds. The main menu has no Multiplayer, and adds
+**Mods**, the way back to Hexen II and the other modes. Options lists
+Hexenwail's own settings pages, which keep Hexen II's look, and
+`cl_confirmquit 2` picks one of Quake's classic quit messages. The other
+modes keep Hexen II's menus, and every mode keeps Hexen II's console
+font. Quake and Reverse crossover draw Quake's status bar, and the other
+modes draw Hexen II's. The browser build shows the Quake row as
 `(desktop)`: it cannot import a Quake install yet.
 
 The command-line switches below stay for scripts and tests. They choose a

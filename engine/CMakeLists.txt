@@ -803,6 +803,7 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
     ${ENGINE_TOP}/hexen2/menu.c
+    ${ENGINE_TOP}/hexen2/menu_quake.c
     ${ENGINE_TOP}/hexen2/sbar.c
     ${ENGINE_TOP}/hexen2/sbar_quake.c
     ${ENGINE_TOP}/hexen2/view.c

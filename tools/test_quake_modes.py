@@ -95,7 +95,8 @@ def source_checks(src):
     menu_games = {r[2].strip('"'): r for r in rows if r[2] != "NULL"}
     if set(menu_games) != set(games):
         errs.append("menu gamedirs %s != quakefs.rs %s" % (sorted(menu_games), sorted(games)))
-    # (label, desc, game, startmap, classes, skill)
+    # (label, desc, game, startmap, classes, skill, quakemenus); the last is
+    # test_quake_menus.py's (#1227)
     want = {"quake-pure": (2, '"start"', "false", "false"),
             "quake-cross": (3, '"e1m1"', "true", "false"),
             "quake-maps": (1, '"e1m1"', "true", "false"),
@@ -104,9 +105,9 @@ def source_checks(src):
         r = menu_games.get(g)
         if games.get(g) != mode:
             errs.append("%s is not mode %d in quakefs.rs" % (g, mode))
-        if not r or len(r) != 6 or r[3:] != [startmap, classes, skill]:
+        if not r or len(r) != 7 or r[3:6] != [startmap, classes, skill]:
             errs.append("%s starts %s, want %s (classes %s, skill %s)" %
-                        (g, r and r[3:], startmap, classes, skill))
+                        (g, r and r[3:6], startmap, classes, skill))
 
     # Reverse crossover's New Game asks Quake's skill, by Quake's names,
     # before demo1 (#1174); every other mode's path is unchanged.
@@ -487,9 +488,9 @@ MUTANTS = [
     ("the Quake player mode asks for a Hexen II class", "menu",
      '"quake-player",\t"demo1",\tfalse', '"quake-player",\t"demo1",\ttrue', 1),
     ("the Quake player mode starts demo1 without asking the skill", "menu",
-     '"demo1",\tfalse,\ttrue }', '"demo1",\tfalse,\tfalse }', 1),
+     '"demo1",\tfalse,\ttrue,', '"demo1",\tfalse,\tfalse,', 1),
     ("pure Quake asks the skill before its own skill hub", "menu",
-     '"start",\tfalse,\tfalse }', '"start",\tfalse,\ttrue }', 1),
+     '"start",\tfalse,\tfalse,', '"start",\tfalse,\ttrue,', 1),
     ("New Game never opens the Quake skill step", "menu",
      "if (map && !classes && M_QuakeSkillStep ())", "if (map && !classes && 0)", 1),
     ("the Quake skill step ignores a missing PAK", "menu",
