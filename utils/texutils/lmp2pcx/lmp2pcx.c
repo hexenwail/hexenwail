@@ -84,7 +84,8 @@ void WritePCX (const char *filename, unsigned char *data, int width, int height,
 	pcx_t	*pcx;
 	unsigned char	*pack, *dataend;
 
-	pcx = (pcx_t *) SafeMalloc (width*height*2 + 1000);
+	// Each pixel may need an escape byte, and odd rows need a pad byte.
+	pcx = (pcx_t *) SafeMalloc (sizeof(*pcx) + (2 * (size_t)width + (width & 1)) * height + 769);
 
 	pcx->manufacturer = 0x0A;	// PCX id
 	pcx->version = 5;		// 256 color
@@ -343,65 +344,56 @@ static unsigned char gamepal[768] =
 #include		"hexen2pal.h"
 };
 
-/*
-=============
-LoadLMP
-=============
-*/
-static unsigned char *LoadLMP (const char *filename, int idx)
-{
-	unsigned char		*data;
-	void			*lmpdata;
-
-	LoadFile (filename, &lmpdata);
-	image_width = LittleLong(((int *)lmpdata)[0]);
-	image_height = LittleLong(((int *)lmpdata)[1]);
-	if (image_width <= 0 || image_height <= 0)
-	{
-		free (lmpdata);
-		printf ("%s: \"%s\" [%dx%d] is not a %s file\n", __thisfunc__, filename, image_width, image_height, convertdata[idx].datatype);
-		return NULL;
-	}
-	data = (unsigned char *) SafeMalloc (image_width*image_height);
-	memcpy (data, (unsigned char *)lmpdata + 8, image_width*image_height);
-	free (lmpdata);
-	return data;
-}
-
 static void ConvertLMP (const char *filename, int idx)
 {
-	unsigned char		*data;
+	void		*lmpdata;
+	unsigned char	*data;
+	int		size, width, height;
 	char		tempname[1024];
 
 	q_snprintf (tempname, sizeof(tempname), "%s%c%s",
 				OUTPUT_DIR, DIR_SEPARATOR_CHAR, filename);
 	StripExtension (tempname);
-	// conchars = weird (hexen2 version)
+	if (!strcmp(&tempname[OUTDIR_LEN], "palette"))
+		return;
+
+	size = LoadFile (filename, &lmpdata);
+	data = (unsigned char *)lmpdata;
 	if (!strcmp(&tempname[OUTDIR_LEN], "conchars"))
 	{
-		void		*lmpdata;
-		LoadFile (filename, &lmpdata);
-		data = (unsigned char *)lmpdata;
-		image_width = 256;
-		image_height = 128;
-	}
-	// skip the palette file itself
-	else if (!strcmp(&tempname[OUTDIR_LEN], "palette"))
-	{
-		return;
+		// Hexen II console font: raw indices without a picture header.
+		width = 256;
+		height = 128;
 	}
 	else
 	{
-		data = LoadLMP (filename, idx);
+		if (size < 8)
+		{
+			printf ("Skipping \"%s\": incomplete %s picture header\n", filename, convertdata[idx].datatype);
+			free (lmpdata);
+			return;
+		}
+		width = LittleLong(((int *)lmpdata)[0]);
+		height = LittleLong(((int *)lmpdata)[1]);
+		data += 8;
+		size -= 8;
 	}
-	if (!data)
+
+	// PCX needs a 16-bit even stride; TGA reserves up to five bytes per pixel.
+	if (width <= 0 || height <= 0 || width > 65534 || height > 65535 ||
+	    width > size / height || width > (INT_MAX - 18) / 5 / height)
+	{
+		printf ("Skipping \"%s\": invalid %s picture [%dx%d] with %d bytes\n",
+			filename, convertdata[idx].datatype, width, height, size);
+		free (lmpdata);
 		return;
+	}
 	q_strlcat (tempname, ".pcx", sizeof(tempname));
-	WritePCX (tempname, data, image_width, image_height, gamepalette);
+	WritePCX (tempname, data, width, height, gamepalette);
 	StripExtension (tempname);
 	q_strlcat (tempname, ".tga", sizeof(tempname));
-	WriteTGA (tempname, data, image_width, image_height, gamepalette);
-	free (data);
+	WriteTGA (tempname, data, width, height, gamepalette);
+	free (lmpdata);
 }
 
 /*
