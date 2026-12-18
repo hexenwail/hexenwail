@@ -21,6 +21,7 @@
  */
 
 #include "quakedef.h"
+#include "bsp_liquid.h"
 #include "gl_sky.h"
 #include "gl_shader.h"
 #include "gl_uniforms.h"
@@ -1604,11 +1605,9 @@ static float R_LiquidAlpha (const texture_t *t)
 	switch (t->content_class)
 	{
 	case CONTENTS_WATER:
-		/* Vanilla H2 hardcoded SURF_TRANSLUCENT only for *lowlight +
-		 * *rtex078 (we extended to mod patterns water/ice/glass in
-		 * Mod_SetDrawingFlags).  Other '*' textures sharing a water leaf
-		 * — notably *rtex346 (Castle gold pool in demo1.bsp) — are meant
-		 * to be opaque regardless of r_wateralpha.  Lava/slime keep cvar
+		/* Unmarked textures sharing a water leaf — notably *rtex346
+		 * (Castle gold pool in demo1.bsp) — are meant to be opaque
+		 * regardless of r_wateralpha.  Lava/slime keep cvar
 		 * control because their cvars are a Hexenwail extension, not a
 		 * vanilla contract.  uhexen2-ft2q. */
 		if (t->name[0] == '*' && !t->translucent_turb)
@@ -1628,11 +1627,9 @@ static float R_LiquidAlpha (const texture_t *t)
 	if (t->name[0] == '*')
 	{
 		const char *n = t->name + 1;
-		/* Substring "water" / "ice" / "glass" for water-named brush-ent
-		 * submodels (Mathuzzz's winter.bsp: *coldwater on a brush ent,
-		 * no leaf assignment, content_class stays 0). */
-		if (strstr(n, "water") || strstr(n, "ice") ||
-		    strstr(n, "glass"))
+		/* With no leaf assignment, only mod substrings (e.g. *coldwater
+		 * in winter.bsp) select water, not the stock prefixes. */
+		if (Mod_HasWaterSubstring (t))
 		{	float a = r_wateralpha.value;
 			if (a < 0.1f) a = 0.1f; if (a > 1.0f) a = 1.0f; return a; }
 		if (!q_strncasecmp(n, "lava", 4))

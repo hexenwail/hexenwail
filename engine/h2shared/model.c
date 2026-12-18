@@ -25,6 +25,7 @@
 #include "quakedef.h"
 #include "bsp_submodels.h"
 #include "bsp_palette.h"
+#include "bsp_liquid.h"
 #include "hashindex.h"
 #include "hwal.h"
 #include "r_local.h"	/* MAXALIASVERTS, ALIAS_BASE_SIZE_RATIO */
@@ -1359,8 +1360,7 @@ static void Mod_SetDrawingFlags(msurface_t *out)
 			out->texturemins[i] = -8192;
 		}
 
-		if (!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
-		    !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9) )
+		if (Mod_TranslucentTurb (out->texinfo->texture))
 			out->flags |= SURF_TRANSLUCENT;
 
 		return;

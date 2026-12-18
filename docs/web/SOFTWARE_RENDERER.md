@@ -145,7 +145,10 @@ In **Display → Rendering**, **Water Alpha** changes how much you can see
 through pools marked as translucent. Use `r_wateralpha 0.1` for the
 clearest water, `0.33` for the original palette blend or `1` for opaque
 water. The setting is saved. If you disabled water blending, restore it
-with `r_transwater 1`. Opaque pools stay opaque.
+with `r_transwater 1`. This works on `*lowlight` and `*rtex078`, and on
+mod textures such as `*coldwater` whose names start with `*` and contain
+`water`, `ice` or `glass`. Other pools, including the gold pool in
+`demo1`, stay opaque.
 
 **Liquid Warp** changes how much water, slime and lava surfaces ripple.
 The default 50% keeps the classic software appearance. Choose **Off** for

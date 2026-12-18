@@ -190,7 +190,7 @@ cvar_t	r_drawparticles = {"r_drawparticles", "1", CVAR_ARCHIVE};
 cvar_t	r_mirroralpha = {"r_mirroralpha", "1", CVAR_NONE};
 /* Vanilla's default, restored (issue #250).  Two unrelated things read this
  * cvar and vanilla reads the SAME value for both: the translucent turb
- * allowlist in Mod_SetDrawingFlags (*lowlight, *rtex078) and every
+ * allowlist (extended to mod names in Mod_TranslucentTurb) and every
  * DRF_TRANSLUCENT brush entity.  Hexen II's teleporter shells are
  * func_illusionary with spawnflags 1 (gamecode/hc/h2/misc.hc), so defaulting
  * to 1 rendered the portals opaque out of the box where vanilla shows them
