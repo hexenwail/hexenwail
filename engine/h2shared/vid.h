@@ -98,6 +98,11 @@ typedef struct
 	int		maxwarpheight;
 	pixel_t		*direct;	// direct drawing to framebuffer,
 					// if not NULL
+	/* The window's pixel size changed under us (a compositor's late
+	 * fullscreen configure, a fractional-scale change, a drag).  Set by
+	 * the SDL event, consumed by GL_BeginRendering, as Ironwail's is.
+	 * #1258 */
+	int		resized;
 } viddef_t;
 
 extern	byte		globalcolormap[VID_GRADES*256];

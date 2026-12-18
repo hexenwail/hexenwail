@@ -2210,6 +2210,15 @@ void IN_SendKeyEvents (void)
 		case SDL_EVENT_WINDOW_EXPOSED:
 			scr_skipupdate = 0;
 			break;
+		/* Ironwail's SDL_WINDOWEVENT_SIZE_CHANGED.  Wayland applies
+		 * fullscreen and a fractional scale after SDL_SyncWindow has
+		 * returned, so the size VID_SetMode adopted can be the windowed
+		 * one; the renderer re-reads it at the next frame.  #1258 */
+		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+		case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+			vid.resized = true;
+			break;
 
 		case SDL_EVENT_TEXT_INPUT:
 			in_lastactive = IN_LAST_KEYBOARD;

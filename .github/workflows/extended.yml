@@ -258,6 +258,9 @@ jobs:
       - name: r_renderer auto
         run: python3 tools/test_renderer_auto.py
 
+      - name: Window resize adoption (#1258)
+        run: python3 tools/test_vid_resize.py
+
       - name: Post-process warp clock and the warp sweep's model
         run: python3 tools/test_pp_time.py
 
