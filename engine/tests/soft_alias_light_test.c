@@ -12,12 +12,12 @@ vec3_t modelorg, r_entorigin;
 int ubasestep, errorterm, erroradjustup, erroradjustdown;
 byte globalcolormap[VID_GRADES * 256], lastglobalcolor, *lastsourcecolormap;
 
-enum { WIDTH = 520, HEIGHT = 40, BACKGROUND = 11, TEXEL = 7, TRANSLATED = 80, BLENDED = 42 };
-static byte pixels[HEIGHT][WIDTH], translations[VID_GRADES * 256], blend[256 * 256];
-static short depth[HEIGHT][WIDTH];
+enum { WIDTH = 520, HEIGHT = 40, BACKGROUND = 11, TEXEL = 7, TRANSLATED = 80, BLENDED = 150, TINTED = 220 };
+static byte pixels[HEIGHT][MAXWIDTH], translations[VID_GRADES * 256], blend[256 * 256];
+static short depth[HEIGHT][MAXWIDTH];
 byte *d_viewbuffer = pixels[0];
 short *d_pzbuffer = depth[0], *zspantable[MAXHEIGHT];
-int d_zwidth = WIDTH, d_scantable[MAXHEIGHT];
+int d_zwidth = MAXWIDTH, d_scantable[MAXHEIGHT];
 
 typedef struct {
 	aliashdr_t header;
@@ -129,7 +129,7 @@ static void CheckPrepared (int flags, int ex_flags, int drawflags, int top, int 
 
 static void CheckMinlight (void)
 {
-	/* A vertical left edge avoids the rasterizer's negative-step bias. */
+	/* A vertical left edge keeps both probes inside the triangle. */
 	mesh.vertices[0].v[1] = 240;
 	currententity = &cl_entities[1];
 	sample = 0;
@@ -228,20 +228,83 @@ static void CheckProjection (void)
 	assert (fabs(side * xscale - 1.7498) < 0.001 && fabs(up * yscale - 1.7498) < 0.001);
 }
 
+/* At depth 16, model Y = 160 projects to x = 0 and Y = 0 to x = width.
+ * Normals on the left receive the full directional light, those on the
+ * right receive none. Lit blends preserve the grade in the result. */
+static void CheckWide (int width, int flags, int drawflags, int base)
+{
+	vec3_t direction = {-1, 0, 0};
+	alight_t light = {5, 0, direction};
+	const trivertx_t left[] = {{{16, 0, 32}, 143}, {{16, 0, 0}, 143}, {{16, 160, 0}, 52}};
+	const trivertx_t right[] = {{{16, 160, 32}, 52}, {{16, 0, 32}, 143}, {{16, 0, 0}, 143}};
+	const trivertx_t split[] = {{{16, 0, 32}, 143}, {{16, 160, 0}, 52}, {{16, 20, 30}, 143}};
+
+	aliasxscale = width / 10;
+	aliasxcenter = r_refdef.aliasvrectright = width;
+	for (int i = 0; i < 3; i++)
+	{
+		/* Darkest ambient, brightest ambient, fullbright override. */
+		r_fullbright.integer = i == 2;
+		light.ambientlight = i == 1 ? 255 : 5;
+		int expected = base + (i == 0 && flags != EF_SPECIAL_TRANS ? 62 : 0);
+
+		memcpy (mesh.vertices, left, sizeof(left));
+		SetupDraw (flags, 0, drawflags);
+		R_AliasDrawModel (&light);
+		assert (pixels[31][width / 32] == expected && pixels[31][width - 1] == expected);
+
+		memcpy (mesh.vertices, right, sizeof(right));
+		SetupDraw (flags, 0, drawflags);
+		R_AliasDrawModel (&light);
+		assert (pixels[0][width - 1] == expected && pixels[31][width - 1] == expected);
+
+		/* The second left edge travels 392 pixels even at width 480. */
+		memcpy (mesh.vertices, split, sizeof(split));
+		SetupDraw (flags, 0, drawflags);
+		R_AliasDrawModel (&light);
+		assert (pixels[30][width / 16 - 1] == expected);
+	}
+
+	if (width == MAXWIDTH && flags != EF_SPECIAL_TRANS)
+	{
+		/* A 0..16000 gradient over 1280 pixels rounds up to 13 per pixel.
+		 * Starting on the left overruns the dark end. Starting on the
+		 * right underruns zero on the last scanline, then recovers. */
+		r_fullbright.integer = 0;
+		light.shadelight = 250;
+		memcpy (mesh.vertices, right, sizeof(right));
+		SetupDraw (flags, 0, drawflags);
+		R_AliasDrawModel (&light);
+		assert (pixels[0][128] == base + 6);
+		assert (pixels[0][width - 1] == base + VID_GRADES - 1);
+
+		memcpy (mesh.vertices, left, sizeof(left));
+		SetupDraw (flags, 0, drawflags);
+		R_AliasDrawModel (&light);
+		assert (pixels[31][40] == base);
+		assert (pixels[31][64] == base);	// 16000 - 1216 * 13 = 192
+		assert (pixels[31][1240] == base + 60);
+	}
+}
+
 int main (void)
 {
 	int i;
 	for (i = 0; i < HEIGHT; i++)
 	{
-		d_scantable[i] = i * WIDTH;
+		d_scantable[i] = i * MAXWIDTH;
 		zspantable[i] = depth[i];
 	}
 	for (i = 0; i < VID_GRADES; i++)
-		translations[256 * i + TEXEL] = TRANSLATED + i;
-	blend[256 * TRANSLATED + BACKGROUND] = BLENDED;
+	{
+		translations[256 * i + TEXEL] = translations[256 * i + TEXEL + 1] = TRANSLATED + i;
+		blend[256 * (TRANSLATED + i) + BACKGROUND] = BLENDED + i;
+	}
+	blend[256 * TEXEL + BACKGROUND] = TINTED;
+	transTable = blend;
 	d_lightstylevalue[24 + MLS_TORCH] = 128;
 	mainTransTable = blend;
-	screenwidth = WIDTH;
+	screenwidth = MAXWIDTH;
 	vpn[0] = vup[2] = 1;
 	vright[1] = -1;
 	xscale = aliasxscale = 32;
@@ -285,5 +348,22 @@ int main (void)
 	CheckLighting ();
 	assert (pixels[4][500] == BACKGROUND);
 	CheckProjection ();
+
+	VectorClear (modelorg);
+	aliasycenter = 32;
+	currententity = &cl_entities[1];
+	currententity->trivial_accept = 1;
+	for (i = 0; i < 2; i++)
+	{
+		int width = i ? MAXWIDTH : 480;
+		CheckWide (width, 0, MLS_NONE, TRANSLATED);
+		CheckWide (width, EF_HOLEY, MLS_NONE, TRANSLATED);
+		CheckWide (width, 0, DRF_TRANSLUCENT, BLENDED);
+		CheckWide (width, EF_SPECIAL_TRANS, MLS_NONE, TINTED);
+		CheckWide (width, EF_TRANSPARENT, MLS_NONE, BLENDED);
+		mesh.texels[0] = TEXEL + 1;
+		CheckWide (width, EF_TRANSPARENT, MLS_NONE, TRANSLATED);
+		mesh.texels[0] = TEXEL;
+	}
 	return 0;
 }

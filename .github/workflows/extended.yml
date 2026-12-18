@@ -493,11 +493,11 @@ jobs:
             engine/h2shared/r_bsp.c -lm
           ./soft_world_test
 
-      - name: Test software alias model lighting
+      - name: Test software alias lighting and colormap bounds
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
-            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_alias_light_test engine/tests/soft_alias_light_test.c \
             engine/hexen2/r_alias.c engine/hexen2/r_soft_web.c engine/hexen2/view.c \
             engine/h2shared/r_aclip.c engine/h2shared/d_polyse.c engine/h2shared/mathlib.c -lm
