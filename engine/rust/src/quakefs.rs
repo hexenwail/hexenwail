@@ -57,6 +57,7 @@ use core::ffi::CStr;
 
 use crate::cvar::CvarC;
 use crate::hashindex::HashIndexC;
+use crate::quakestore;
 use crate::zone::CacheUserC;
 
 //============================================================================
@@ -4244,18 +4245,9 @@ pub unsafe extern "C" fn FS_QuakeModeForGame(dir: *const c_char) -> c_int {
 }
 
 /// Resolve the `quake_path` setting to a PAK file: the file itself, or
-/// PAK0.PAK inside it or inside its id1, in either case.  False when the
-/// setting is empty or names nothing usable.
+/// PAK0.PAK inside it or inside its id1, in either case (quakestore's
+/// find_pak0).  False when the setting is empty or names nothing usable.
 unsafe fn fs_quake_find(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
-    const CANDIDATES: [&CStr; 6] = [
-        c"%s/PAK0.PAK",
-        c"%s/pak0.pak",
-        c"%s/id1/PAK0.PAK",
-        c"%s/id1/pak0.pak",
-        c"%s/ID1/PAK0.PAK",
-        c"%s/ID1/pak0.pak",
-    ];
-
     if setting.is_null() || *setting == 0 {
         return false;
     }
@@ -4264,15 +4256,7 @@ unsafe fn fs_quake_find(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) 
             q_strlcpy(out.as_mut_ptr(), setting, MAX_OSPATH);
             true
         }
-        FS_ENT_DIRECTORY => {
-            for fmt in CANDIDATES {
-                q_snprintf(out.as_mut_ptr(), MAX_OSPATH, fmt.as_ptr(), setting);
-                if Sys_FileType(out.as_ptr()) == FS_ENT_FILE {
-                    return true;
-                }
-            }
-            false
-        }
+        FS_ENT_DIRECTORY => quakestore::find_pak0(setting, out),
         _ => false,
     }
 }
@@ -4295,42 +4279,64 @@ fn fs_quake_path_kind(setting: &[u8]) -> i32 {
 }
 
 /// The most places an unset `quake_path` is looked for.
-const FS_QUAKE_MAX_DEFAULTS: usize = 4;
+const FS_QUAKE_MAX_DEFAULTS: usize = quakestore::MAX_CANDIDATES;
 
-/// Where Quake may be when `quake_path` is unset, in order: its id1 beside
-/// data1 in the Hexen II folder.  Other installs (a store's library, say)
-/// would be appended here; each is a directory fs_quake_find searches.
-unsafe fn fs_quake_default_dirs(dirs: &mut [[c_char; MAX_OSPATH]; FS_QUAKE_MAX_DEFAULTS]) -> usize {
-    let mut count = 0;
-    for sub in [c"id1", c"ID1"] {
-        let n = q_snprintf(
-            dirs[count].as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/%s".as_ptr(),
-            FS_GetBasedir(),
-            sub.as_ptr(),
-        );
-        if (n as usize) < MAX_OSPATH {
-            count += 1;
-        }
+/// Which places an unset `quake_path` searches.  Ironwail's switches
+/// (common.c COM_InitBaseDir): -steam, -gog and -epic (or -egs) search only
+/// the stores named, not even the Hexen II folder; -nosteam, -nogog and
+/// -noegs (or -noepic) leave one out.
+unsafe fn fs_quake_search() -> u32 {
+    let mut only = 0;
+    if COM_CheckParm(c"-steam".as_ptr()) != 0 {
+        only |= quakestore::SEARCH_STEAM;
     }
-    count
+    if COM_CheckParm(c"-gog".as_ptr()) != 0 {
+        only |= quakestore::SEARCH_GOG;
+    }
+    if COM_CheckParm(c"-epic".as_ptr()) != 0 || COM_CheckParm(c"-egs".as_ptr()) != 0 {
+        only |= quakestore::SEARCH_EPIC;
+    }
+    let mut search = if only != 0 { only } else { quakestore::SEARCH_ALL };
+    if COM_CheckParm(c"-nosteam".as_ptr()) != 0 {
+        search &= !quakestore::SEARCH_STEAM;
+    }
+    if COM_CheckParm(c"-nogog".as_ptr()) != 0 {
+        search &= !quakestore::SEARCH_GOG;
+    }
+    if COM_CheckParm(c"-noegs".as_ptr()) != 0 || COM_CheckParm(c"-noepic".as_ptr()) != 0 {
+        search &= !quakestore::SEARCH_EPIC;
+    }
+    search
 }
 
-/// `quake_path` to a PAK file, by fs_quake_path_kind's rules.
+/// Where Quake may be when `quake_path` is unset, in order: its id1 beside
+/// data1 in the Hexen II folder, then a Steam, GOG or Epic install (#1186).
+/// Each is a directory fs_quake_find's search runs in.
+unsafe fn fs_quake_default_dirs(dirs: &mut [quakestore::Candidate; FS_QUAKE_MAX_DEFAULTS]) -> usize {
+    quakestore::candidates(FS_GetBasedir(), &quakestore::os_roots(), fs_quake_search(), dirs)
+}
+
+/// Where the last fs_quake_locate found its PAK, `quakestore::FROM_*`.
+static mut FS_QUAKE_FROM: c_int = quakestore::FROM_NONE;
+/// The same for the last FS_QuakeProbe, for the menu (FS_QuakeFoundFrom).
+static mut FS_QUAKE_PROBE_FROM: c_int = quakestore::FROM_NONE;
+
+/// `quake_path` to a PAK file, by fs_quake_path_kind's rules.  An unset one
+/// takes the first default whose PAK0.PAK is Quake's, or failing that the
+/// first PAK0.PAK at all, so the caller can say it is not Quake's.
 unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
     let bytes: &[u8] = if setting.is_null() {
         &[]
     } else {
         CStr::from_ptr(setting).to_bytes()
     };
-    match fs_quake_path_kind(bytes) {
+    FS_QUAKE_FROM = quakestore::FROM_NONE;
+    let found = match fs_quake_path_kind(bytes) {
         FS_QUAKE_PATH_UNSET => {
-            let mut dirs = [[0 as c_char; MAX_OSPATH]; FS_QUAKE_MAX_DEFAULTS];
+            let mut dirs = [quakestore::NO_CANDIDATE; FS_QUAKE_MAX_DEFAULTS];
             let count = fs_quake_default_dirs(&mut dirs);
-            dirs[..count].iter().any(|dir| {
-                Sys_FileType(dir.as_ptr()) == FS_ENT_DIRECTORY && fs_quake_find(dir.as_ptr(), out)
-            })
+            FS_QUAKE_FROM = quakestore::pick(&dirs[..count], out);
+            return FS_QUAKE_FROM != quakestore::FROM_NONE;
         }
         FS_QUAKE_PATH_RELATIVE => {
             let mut dir = [0 as c_char; MAX_OSPATH];
@@ -4344,7 +4350,11 @@ unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]
             (n as usize) < MAX_OSPATH && fs_quake_find(dir.as_ptr(), out)
         }
         _ => fs_quake_find(setting, out),
+    };
+    if found {
+        FS_QUAKE_FROM = quakestore::FROM_PATH;
     }
+    found
 }
 
 /// Does a pak loaded for a Quake mode hold `name` (already renamed)?
@@ -4580,6 +4590,7 @@ pub unsafe extern "C" fn FS_QuakeProbe(
     let flags = gameflags;
     let (mut set, result) = fs_quake_load(setting, FS_QUAKE_PROGS, &mut path);
     gameflags = flags;
+    FS_QUAKE_PROBE_FROM = FS_QUAKE_FROM;
     if !is_registered.is_null() {
         *is_registered = fs_quake_registered(&set) as c_int;
     }
@@ -4592,6 +4603,13 @@ pub unsafe extern "C" fn FS_QuakeProbe(
     result
 }
 
+/// `FS_QuakeFoundFrom` -- where the last FS_QuakeProbe found its PAK,
+/// `FS_QUAKE_FROM_*`, so the menu can say "Found Quake (Steam)".
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeFoundFrom() -> c_int {
+    FS_QUAKE_PROBE_FROM
+}
+
 /// Host_Game_f's half of fs_quake_load: the PAK, or a message and null.
 unsafe fn fs_quake_open(
     setting: *const c_char,
@@ -4600,7 +4618,12 @@ unsafe fn fs_quake_open(
 ) -> QuakePaks {
     let (set, result) = fs_quake_load(setting, mode, out);
     match result {
-        FS_QUAKE_PROBE_OK => {}
+        FS_QUAKE_PROBE_OK => CON_Printf(
+            PRINT_NORMAL,
+            c"Quake from %s: %s\n".as_ptr(),
+            quakestore::from_name(FS_QUAKE_FROM).as_ptr(),
+            out.as_ptr(),
+        ),
         // The menu registers quake_path, so the dedicated servers have none.
         FS_QUAKE_PROBE_UNSET if Cvar_FindVar(c"quake_path".as_ptr()).is_null() => CON_Printf(
             PRINT_NORMAL,
@@ -4609,7 +4632,7 @@ unsafe fn fs_quake_open(
         ),
         FS_QUAKE_PROBE_UNSET => CON_Printf(
             PRINT_NORMAL,
-            c"No Quake data: put Quake's id1 folder in %s, or set quake_path\n".as_ptr(),
+            c"No Quake data: put Quake's id1 folder in %s, or set quake_path (no Steam, GOG or Epic Quake was found)\n".as_ptr(),
             FS_GetBasedir(),
         ),
         FS_QUAKE_PROBE_MISSING

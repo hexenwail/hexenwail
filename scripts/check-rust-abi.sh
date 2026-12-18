@@ -90,7 +90,7 @@ echo "== 2. compile abi_layout.c with the target's C compiler and link it =="
 	-I"$engine/h2shared" -I"$root/common" -I"$crate" \
 	-DGLQUAKE -DH2W -DSERVERONLY \
 	-o "$exe" "$crate/tests/abi_layout.c" "${extra_c[@]}" \
-		"$crate/quakefs_variadic.c" "$engine/h2shared/miniz.c" "$lib" -lm
+		"$crate/quakefs_variadic.c" "$crate/quakefs_store.c" "$engine/h2shared/miniz.c" "$lib" -lm
 
 echo
 echo "== 3. run =="

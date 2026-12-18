@@ -114,6 +114,7 @@ derived_map() {
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
+	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/hexen2/sv_move.c
 	engine/rust/src/sv_phys.rs            engine/hexen2/sv_phys.c

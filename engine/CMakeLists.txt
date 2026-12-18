@@ -1312,6 +1312,9 @@ function(engine_rs_attach tgt variant)
         # and QuakeFS_TargetHostError, whose C name differs per build: H2W has
         # no Host_Error symbol at all.  See the file's header.
         ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
+        # The home folder, registry keys and ProgramData the Steam, GOG and
+        # Epic Quake lookup starts from (quakestore.rs, #1186).
+        ${RUST_ENGINE_RS_DIR}/quakefs_store.c
         # HexenWorld's transport storage and hwsv's plain NET_* names.  net.h
         # renames the whole transport in the client, so these cannot live in
         # the one archive.  See the file's header.

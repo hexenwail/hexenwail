@@ -286,7 +286,7 @@ done < <(grep -oE '^(const char|char|void|int|long|qboolean|size_t|byte|unsigned
 # The variadic and dirent entry points come from the C shim
 # (engine/rust/quakefs_variadic.c), which is compiled per target, so they are
 # checked in the binaries below and not in the archive.
-shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_CaseCacheFlush QuakeFS_TargetHostError)
+shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_CaseCacheFlush QuakeFS_TargetHostError QuakeFS_StoreRoot)
 globals=(fs_gamedir_nopath gameflags fs_filesize file_from_pak oem registered)
 for sym in "${symbols[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T ${sym}\$" || true)

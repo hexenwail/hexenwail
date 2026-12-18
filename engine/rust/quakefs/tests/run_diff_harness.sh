@@ -101,6 +101,8 @@ cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
 	-c "$engine/h2shared/miniz.c" -o "$OUT/miniz.o"
 cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
 	-c "$rust_root/quakefs_variadic.c" -o "$OUT/variadic.o"
+cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
+	-c "$rust_root/quakefs_store.c" -o "$OUT/store.o"
 
 echo "-- compiling the harness twice"
 cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" -c "$here/diff_harness.c" \
@@ -120,9 +122,9 @@ echo "-- linking both implementations over the same substrate"
 # quakefs module plus the variadic shim, which the C original does not need
 # (it defines those two functions itself).
 cc -Wl,--wrap=opendir -Wl,--wrap=time -o "$OUT/h_c" "$OUT/harness_c.o" "$OUT/quakefs_c.o" "$OUT/shim_c.o" \
-	"$OUT/variadic.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" "$RUST_LIB" -lm
+	"$OUT/variadic.o" "$OUT/store.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" "$RUST_LIB" -lm
 cc -Wl,--wrap=opendir -Wl,--wrap=time -o "$OUT/h_rust" "$OUT/harness_rust.o" "$OUT/shim_rust.o" \
-	"$OUT/variadic.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" \
+	"$OUT/variadic.o" "$OUT/store.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" \
 	"$RUST_LIB" -lm
 
 # FS_Init identifies the installation from known paks by size and CRC, so the

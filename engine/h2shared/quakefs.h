@@ -86,15 +86,26 @@ unsigned int FS_QuakeGeneration (void);
 int FS_QuakeModeForGame (const char *dir);
 	/* the mode a gamedir name selects, or FS_QUAKE_NONE */
 #define	FS_QUAKE_PROBE_OK		0
-#define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty and the basedir has no id1 */
+#define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty, and no id1 in the basedir or a store */
 #define	FS_QUAKE_PROBE_MISSING		2	/* no PAK0.PAK where it points */
 #define	FS_QUAKE_PROBE_NOT_QUAKE	3	/* a pak, but not Quake's */
 #define	FS_QUAKE_PROBE_RERELEASE	4	/* the 2021 rerelease's pak0, unsupported */
 int FS_QuakeProbe (const char *setting, char *found, size_t foundsize, int *registered);
 	/* would quake_path = setting work for a Quake mode?  An empty setting
-	 * means <basedir>/id1, a relative one is under the basedir.  found gets
-	 * the PAK0 it resolved to, or "" (found may be NULL).  registered gets
-	 * whether PAK1 and later make it registered Quake (may be NULL). */
+	 * means <basedir>/id1, then a Steam, GOG or Epic install (#1186); a
+	 * relative one is under the basedir.  found gets the PAK0 it resolved
+	 * to, or "" (found may be NULL).  registered gets whether PAK1 and later
+	 * make it registered Quake (may be NULL). */
+#define	FS_QUAKE_FROM_NONE		0
+#define	FS_QUAKE_FROM_PATH		1	/* quake_path */
+#define	FS_QUAKE_FROM_BASEDIR		2	/* id1 in the Hexen II folder */
+#define	FS_QUAKE_FROM_STEAM		3
+#define	FS_QUAKE_FROM_STEAM_RERELEASE	4	/* Steam's rerelease/id1 */
+#define	FS_QUAKE_FROM_GOG		5
+#define	FS_QUAKE_FROM_GOG_ENHANCED	6
+#define	FS_QUAKE_FROM_EPIC		7
+int FS_QuakeFoundFrom (void);
+	/* where the last FS_QuakeProbe found its PAK, FS_QUAKE_FROM_* */
 
 #ifdef H2W_INTEGRATED
 qboolean FS_HWGamedir (const char *dir);

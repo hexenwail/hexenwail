@@ -235,6 +235,11 @@ extern "C" {
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
 
+// Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
+// when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
+#[cfg(feature = "quakefs")]
+pub mod quakestore;
+
 // net_udp_hw is HexenWorld's transport.  Its C original is compiled into
 // hexenwail and hwsv only, and net.h renames every symbol of it in the client,
 // so the module exports the unambiguous HWNET_* spelling and the per-target C
