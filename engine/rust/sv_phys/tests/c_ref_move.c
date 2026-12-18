@@ -22,6 +22,7 @@ extern	cvar_t	sv_gravity;
 extern	cvar_t	sv_freezenonclients;
 #endif
 
+const char *Phys_WaterSound (void);	/* phys_target.c */
 #include SV_FIXTURE
 
 void cw_SV_Physics_None (edict_t *ent)		{ c_SV_Physics_None (ent); }

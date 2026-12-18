@@ -114,6 +114,7 @@ int Phys_FreezeNonClients (void) { return 0; }
 float *Phys_FrameTimeGlobal (void) { return NULL; }
 int *Phys_Newmis (void) { return NULL; }
 float Phys_MinTic (void) { return 0; }
+const char *Phys_WaterSound (void) { return NULL; }
 float Phys_MaxTic (void) { return 0; }
 /* Hexen II's sv_main.c ports (#469); the parenthesised name keeps a
  * Host_Error macro, if a header ever brings one, from rewriting the stub */

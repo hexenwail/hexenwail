@@ -96,6 +96,11 @@ static float Cvar_VariableValue (const char *name)
 	return 0;
 }
 static void Cvar_Set (const char *a, const char *b) { (void)a; (void)b; nset++; }
+/* Quake's gamecode reads Quake's registered (#997): 5 is neither cvar value */
+static int quake_code;
+static int quake_registered_asked;
+static qboolean PR_InQuakeCode (void) { return quake_code; }
+static int FS_QuakeRegistered (void) { quake_registered_asked++; return 5; }
 '''
 
 HARNESS = r'''
@@ -164,6 +169,21 @@ int main (void)
 		}
 	}
 	EXPECT (nset == 0, "PF_cvar called Cvar_Set");
+	v = ask ("registered");
+	EXPECT (v == 0 && nasked == 1 && !quake_registered_asked,
+		"Hexen II's code must read Hexen II's registered cvar");
+#if !defined(H2W)
+	quake_code = 1;
+	v = ask ("registered");
+	EXPECT (v == 5 && nasked == 0 && quake_registered_asked == 1,
+		"Quake's code must read FS_QuakeRegistered, not Hexen II's cvar (#997)");
+	v = ask ("skill");
+	EXPECT (v == 2 && nasked == 1, "Quake's code reads every other cvar as before");
+	quake_code = 0;
+#else
+	(void)PR_InQuakeCode;
+	(void)FS_QuakeRegistered;
+#endif
 	{
 		static const struct { const char *name; float want; } other[] = {
 			{ "skill", 2 }, { "jsp_levelup", 1 }, { "SV_PROTOCOL", 7 },
@@ -297,7 +317,11 @@ MUTANTS = [
     ("not 2026", "prcmds",
      "#define\tPR_JSHEXEN2_PROTOCOL\t2026", "#define\tPR_JSHEXEN2_PROTOCOL\t2025", 1),
     ("hwsv answers too", "prcmds",
-     '#if !defined(H2W)\n\tif (!strcmp (str, "sv_protocol"))', '#if 1\n\tif (!strcmp (str, "sv_protocol"))', 1),
+     '#if !defined(H2W)\n\t/* Quake\'s gamecode asks', '#if 1\n\t/* Quake\'s gamecode asks', 1),
+    ("Hexen II's code reads Quake's registered", "prcmds",
+     'if (PR_InQuakeCode () && !strcmp (str, "registered"))', 'if (!strcmp (str, "registered"))', 1),
+    ("Quake's code reads Hexen II's registered", "prcmds",
+     'if (PR_InQuakeCode () && !strcmp (str, "registered"))', 'if (0 && !strcmp (str, "registered"))', 1),
     ("the override writes the global", "prcmds",
      "\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n",
      "\t\tsv_protocol = 100;\n\t\tG_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;\n", 1),

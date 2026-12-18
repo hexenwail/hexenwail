@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "quake_sound.h"
 #ifdef PLATFORM_WINDOWS
 #include <windows.h>
 #endif
@@ -1405,6 +1406,60 @@ static void PF_particle4 (void)
 }
 
 
+#ifndef H2W
+/* Sound names by source (quake_sound.h, #997, #1168): Quake's gamecode asks
+ * for Quake's file under the private "quake:" name, Hexen II's gamecode for
+ * the plain one, so a map can hold both copies of misc/secret.wav. */
+static qboolean PR_SoundPrecached (const char *name)
+{
+	const int	SV_MAXSOUNDS = SV_MaxSounds ();
+	int		i;
+
+	for (i = 0; i < SV_MAXSOUNDS && sv.sound_precache[i]; i++)
+	{
+		if (!strcmp (sv.sound_precache[i], name))
+			return true;
+	}
+	return false;
+}
+
+static qboolean PR_QuakeSideSound (const char *samp)
+{
+	return QuakeSound_Wants (PR_InQuakeCode (), FS_QuakeMode () != FS_QUAKE_NONE, samp);
+}
+
+/* The precached name sound() and ambientsound() should play: the running
+ * code's own game's copy, else the other game's if only that one was
+ * precached (a sound one game precaches and the other plays), else samp
+ * unchanged for the caller's "not precached" report. */
+static const char *PR_SoundToPlay (const char *samp)
+{
+	static char	name[MAX_QPATH];
+	char		quake[MAX_QPATH];
+
+	if (!samp[0] || QuakeSound_IsQuake (samp) || FS_QuakeMode () == FS_QUAKE_NONE ||
+	    !QuakeSound_Name (quake, sizeof(quake), samp))
+		return samp;
+	if (PR_QuakeSideSound (samp))
+	{
+		if (PR_SoundPrecached (quake) || !PR_SoundPrecached (samp))
+		{
+			q_strlcpy (name, quake, sizeof(name));
+			return name;
+		}
+		return samp;
+	}
+	if (!PR_SoundPrecached (samp) && PR_SoundPrecached (quake))
+	{
+		q_strlcpy (name, quake, sizeof(name));
+		return name;
+	}
+	return samp;
+}
+#else
+#define PR_SoundToPlay(samp)	(samp)
+#endif
+
 /*
 =================
 PF_ambientsound
@@ -1422,7 +1477,7 @@ static void PF_ambientsound (void)
 	#endif
 
 	pos = G_VECTOR (OFS_PARM0);
-	samp = G_STRING(OFS_PARM1);
+	samp = PR_SoundToPlay (G_STRING(OFS_PARM1));
 	vol = G_FLOAT(OFS_PARM2);
 	attenuation = G_FLOAT(OFS_PARM3);
 
@@ -1528,7 +1583,7 @@ static void PF_sound (void)
 
 	entity = G_EDICT(OFS_PARM0);
 	channel = G_FLOAT(OFS_PARM1);
-	sample = G_STRING(OFS_PARM2);
+	sample = PR_SoundToPlay (G_STRING(OFS_PARM2));
 	volume = G_FLOAT(OFS_PARM3) * 255;
 	attenuation = G_FLOAT(OFS_PARM4);
 
@@ -2181,6 +2236,14 @@ static void PF_cvar (void)
 	str = G_STRING(OFS_PARM0);
 
 #if !defined(H2W)
+	/* Quake's gamecode asks about Quake's data (start.bsp's episode
+	 * gates, the sell screen, the episode-end text), never Hexen II's
+	 * registered cvar.  #997, #1192 */
+	if (PR_InQuakeCode () && !strcmp (str, "registered"))
+	{
+		G_FLOAT(OFS_RETURN) = FS_QuakeRegistered ();
+		return;
+	}
 	if (!strcmp (str, "sv_protocol"))
 	{
 		int player = NUM_FOR_EDICT (PROG_TO_EDICT (*sv_globals.self));
@@ -2594,9 +2657,30 @@ static void PR_PrecacheSound (const char *s)
 	PR_RunError ("%s: overflow", __thisfunc__);
 }
 
+#ifndef H2W
+/* Quake's side precaches its private name; the copy lives as long as the
+ * level's hunk, which is as long as the precache list does. */
+static void PR_PrecacheSoundSide (const char *s, qboolean quake_side)
+{
+	char	quake[MAX_QPATH];
+
+	if (!QuakeSound_Wants (quake_side, FS_QuakeMode () != FS_QUAKE_NONE, s) ||
+	    !QuakeSound_Name (quake, sizeof(quake), s))
+	{
+		PR_PrecacheSound (s);
+		return;
+	}
+	if (!PR_SoundPrecached (quake))
+		PR_PrecacheSound (Hunk_Strdup (quake, "qsound"));
+}
+#define PR_PrecacheSoundFromSide(s)	PR_PrecacheSoundSide (s, PR_InQuakeCode ())
+#else
+#define PR_PrecacheSoundFromSide(s)	PR_PrecacheSound (s)
+#endif
+
 static void PF_precache_sound (void)
 {
-	PR_PrecacheSound (G_STRING(OFS_PARM0));
+	PR_PrecacheSoundFromSide (G_STRING(OFS_PARM0));
 	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 }
 
@@ -2656,25 +2740,26 @@ static void PF_precache_model (void)
 
 #ifndef H2W
 /* Quake normally loads these in worldspawn and W_Precache, neither of
- * which runs when Hexen II owns the world and player weapons. */
+ * which runs when Hexen II owns the world and player weapons.  Quake's
+ * monsters and teleporters play the sounds, so they are Quake's files. */
 void PR_CrossPrecache (void)
 {
 	PR_PrecacheModel ("progs/gib1.mdl");
 	PR_PrecacheModel ("progs/gib2.mdl");
 	PR_PrecacheModel ("progs/gib3.mdl");
-	PR_PrecacheSound ("player/udeath.wav");
-	PR_PrecacheSound ("weapons/grenade.wav");
-	PR_PrecacheSound ("weapons/bounce.wav");
-	PR_PrecacheSound ("weapons/r_exp3.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "player/udeath.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "weapons/grenade.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "weapons/bounce.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "weapons/r_exp3.wav");
 	PR_PrecacheModel ("progs/s_explod.spr");
 	/* launch_spike sets this before Wiz_FastFire selects w_spike. */
 	PR_PrecacheModel ("progs/spike.mdl");
 	/* play_teleport picks one at random for Quake's teleporters. */
-	PR_PrecacheSound ("misc/r_tele1.wav");
-	PR_PrecacheSound ("misc/r_tele2.wav");
-	PR_PrecacheSound ("misc/r_tele3.wav");
-	PR_PrecacheSound ("misc/r_tele4.wav");
-	PR_PrecacheSound ("misc/r_tele5.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "misc/r_tele1.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "misc/r_tele2.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "misc/r_tele3.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "misc/r_tele4.wav");
+	PR_PrecacheSound (QUAKE_SOUND_PREFIX "misc/r_tele5.wav");
 }
 
 /* For sounds the engine assigns after a Hexen II spawn function. */
@@ -5085,7 +5170,7 @@ void PR_QuakePlayerPrecache (func_t worldspawn)
 		b = pr_builtin[-fn->first_statement];
 		s = PR_GetString (G_INT(store->a));
 		if (b == PF_precache_sound || b == PF_precache_sound2)
-			PR_PrecacheSound (s);
+			PR_PrecacheSoundSide (s, true);	/* the Quake player's own */
 		else if (b == PF_precache_model || b == PF_precache_model2)
 			PR_PrecacheModel (s);
 	}

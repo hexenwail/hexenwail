@@ -9,6 +9,7 @@
 
 #include "quakedef.h"
 #include "phys_target.h"
+#include "quake_sound.h"
 
 /* sv_phys.c's cvars; no header declares them */
 extern	cvar_t	sv_maxvelocity;
@@ -198,6 +199,15 @@ int *Phys_Newmis (void)
 #else
 	return NULL;
 #endif
+}
+
+const char *Phys_WaterSound (void)
+{
+#ifndef H2W
+	if (progs && progs->crc == 5927)
+		return QUAKE_SOUND_PREFIX "misc/h2ohit1.wav";
+#endif
+	return "misc/hith2o.wav";
 }
 
 float Phys_MinTic (void)

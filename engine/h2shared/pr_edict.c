@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "quake_sound.h"
 #include "q_ctype.h"
 
 #if defined(H2W) && !defined(SERVERONLY)
@@ -3086,7 +3087,11 @@ static dfunction_t *ED_CrossSecret (edict_t *ent)
 /* Quake movers and triggers choose their sounds with "sounds", Hexen II's
  * with "soundtype", which Quake maps never set. After the Hexen II spawn
  * function has run, give the entity the files Quake's would have chosen.
- * NULL keeps the Hexen II value, as does a value Quake doesn't define. */
+ * NULL keeps the Hexen II value, as does a value Quake doesn't define.
+ * These are a Quake map's fixtures, so they are Quake's files, under the
+ * private name (quake_sound.h; #1168), even though Hexen II's code plays
+ * them; misc/null.wav stays plain because the server reads it as "stop". */
+#define	Q	QUAKE_SOUND_PREFIX
 static void ED_CrossSounds (edict_t *ent, const char *spawnname)
 {
 	enum { NOISES = 4, VALUES = 5 };
@@ -3098,41 +3103,41 @@ static void ED_CrossSounds (edict_t *ent, const char *spawnname)
 	} table[] = {
 		{ "func_door", 0, {
 			{ NULL, "misc/null.wav", "misc/null.wav" },
-			{ NULL, "doors/drclos4.wav", "doors/doormv1.wav" },
-			{ NULL, "doors/hydro2.wav", "doors/hydro1.wav" },
-			{ NULL, "doors/stndr2.wav", "doors/stndr1.wav" },
-			{ NULL, "doors/ddoor2.wav", "doors/ddoor1.wav" } } },
+			{ NULL, Q "doors/drclos4.wav", Q "doors/doormv1.wav" },
+			{ NULL, Q "doors/hydro2.wav", Q "doors/hydro1.wav" },
+			{ NULL, Q "doors/stndr2.wav", Q "doors/stndr1.wav" },
+			{ NULL, Q "doors/ddoor2.wav", Q "doors/ddoor1.wav" } } },
 		{ "func_door_secret", 3, {
 			{ NULL },
-			{ NULL, "doors/latch2.wav", "doors/winch2.wav", "doors/drclos4.wav" },
-			{ NULL, "doors/airdoor2.wav", "doors/airdoor1.wav", "doors/airdoor2.wav" },
-			{ NULL, "doors/basesec2.wav", "doors/basesec1.wav", "doors/basesec2.wav" } } },
+			{ NULL, Q "doors/latch2.wav", Q "doors/winch2.wav", Q "doors/drclos4.wav" },
+			{ NULL, Q "doors/airdoor2.wav", Q "doors/airdoor1.wav", Q "doors/airdoor2.wav" },
+			{ NULL, Q "doors/basesec2.wav", Q "doors/basesec1.wav", Q "doors/basesec2.wav" } } },
 		{ "func_button", 0, {
-			{ "buttons/airbut1.wav" },
-			{ "buttons/switch21.wav" },
-			{ "buttons/switch02.wav" },
-			{ "buttons/switch04.wav" } } },
+			{ Q "buttons/airbut1.wav" },
+			{ Q "buttons/switch21.wav" },
+			{ Q "buttons/switch02.wav" },
+			{ Q "buttons/switch04.wav" } } },
 		{ "func_plat", 2, {
 			{ NULL },
-			{ "plats/plat1.wav", "plats/plat2.wav" },
-			{ "plats/medplat1.wav", "plats/medplat2.wav" } } },
+			{ Q "plats/plat1.wav", Q "plats/plat2.wav" },
+			{ Q "plats/medplat1.wav", Q "plats/medplat2.wav" } } },
 		{ "func_train", 0, {
 			{ "misc/null.wav", "misc/null.wav" },
-			{ "plats/train2.wav", "plats/train1.wav" } } },
+			{ Q "plats/train2.wav", Q "plats/train1.wav" } } },
 		{ "trigger_multiple", 0, {
 			{ NULL },
-			{ "misc/secret.wav" },
-			{ "misc/talk.wav" },
-			{ "misc/trigger1.wav" } } },
+			{ Q "misc/secret.wav" },
+			{ Q "misc/talk.wav" },
+			{ Q "misc/trigger1.wav" } } },
 		{ "trigger_once", 0, {
 			{ NULL },
-			{ "misc/secret.wav" },
-			{ "misc/talk.wav" },
-			{ "misc/trigger1.wav" } } },
+			{ Q "misc/secret.wav" },
+			{ Q "misc/talk.wav" },
+			{ Q "misc/trigger1.wav" } } },
 		{ "trigger_secret", 1, {
 			{ NULL },
-			{ "misc/secret.wav" },
-			{ "misc/talk.wav" } } }
+			{ Q "misc/secret.wav" },
+			{ Q "misc/talk.wav" } } }
 	};
 	eval_t *sounds = GetEdictFieldValue (ent, "qc.sounds");
 	size_t i;
@@ -3162,6 +3167,7 @@ static void ED_CrossSounds (edict_t *ent, const char *spawnname)
 		noise->string = PR_SetEngineString (path);
 	}
 }
+#undef	Q
 
 /* The appended Quake definition, where both images have one. */
 static dfunction_t *ED_FindCrossFunction (const char *name)
@@ -3176,16 +3182,17 @@ static dfunction_t *ED_FindCrossFunction (const char *name)
 }
 
 /* Quake spawn functions crossover runs. Ambient sounds only precache and
- * call ambientsound. Not ambient_drip: Hexen II's own ambience/drip1.wav
- * shadows Quake's and has no loop, so it would only print "not looped".
- * Exploding boxes die through Hexen II's T_Damage into Quake's
- * barrel_explode and T_RadiusDamage. */
+ * call ambientsound.  ambient_drip too: on a Quake map the client loads
+ * Quake's looped ambience/drip1.wav, not Hexen II's unlooped one of the
+ * same name: Quake's code precaches it under the private name (quake_sound.h,
+ * #1168).  Exploding boxes die through
+ * Hexen II's T_Damage into Quake's barrel_explode and T_RadiusDamage. */
 static qboolean ED_IsCrossSpawn (const char *classname)
 {
 	static const char *const names[] = {
 		"monster_army", "monster_dog", "monster_knight", "monster_demon1",
 		"monster_ogre", "monster_wizard", "monster_zombie", "monster_shambler",
-		"ambient_comp_hum", "ambient_drone",
+		"ambient_comp_hum", "ambient_drip", "ambient_drone",
 		"ambient_flouro_buzz", "ambient_light_buzz", "ambient_suck_wind",
 		"ambient_swamp1", "ambient_swamp2", "ambient_thunder",
 		"misc_explobox", "misc_explobox2"

@@ -358,6 +358,24 @@ void CL_PlayMapMusic (void)
 	BGM_PlayMapMusic (cl.midi_name, (byte)track, true);
 }
 
+/* Quake's player code breaks centerprint lines with '\n', where Hexen II's
+ * writes '@' (FindTextBreaks); Quake's SCR_DrawCenterString starts a new
+ * line at each.  Translated here so the shared layout code stays Hexen II's.
+ * #997 */
+static void CL_QuakeCenterPrint (const char *str)
+{
+	char	buf[1024];
+	char	*p;
+
+	q_strlcpy (buf, str, sizeof(buf));
+	for (p = buf; *p; p++)
+	{
+		if (*p == '\n')
+			*p = '@';
+	}
+	SCR_CenterPrint (buf);
+}
+
 /*
 ==================
 CL_ParseServerInfo
@@ -1796,7 +1814,11 @@ void CL_ParseServerMessage (void)
 
 		case svc_centerprint:
 			str = MSG_ReadString ();
-			if (!cls.demoseeking)
+			if (cls.demoseeking)
+				break;
+			if (cl.stats[STAT_QUAKEHUD])
+				CL_QuakeCenterPrint (str);
+			else
 				SCR_CenterPrint (str);
 			break;
 

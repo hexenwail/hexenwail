@@ -24,5 +24,6 @@ extern	cvar_t	sv_freezenonclients;
 #endif
 
 #define static
+const char *Phys_WaterSound (void);	/* phys_target.c */
 #include SV_FIXTURE
 #undef static

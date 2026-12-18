@@ -153,6 +153,10 @@ long FS_OpenFile (const char *filename, FILE **file, unsigned int *path_id);
 long FS_OpenFile_Silent (const char *filename, FILE **file, unsigned int *path_id);
 	/* Same as FS_OpenFile but does not print error messages for missing files.
 	 * Use for optional file checks (e.g., external textures).  */
+long FS_OpenPakFileFromPathID (const char *filename, FILE **file, unsigned int path_id);
+	/* the first pak member with this name among the searchpaths that carry
+	 * path_id only: one source's copy of a name another source shares (a
+	 * Quake mode's sounds, path_id 0).  Silent; -1 and *file NULL if none. */
 
 qboolean FS_FileExists (const char *filename, unsigned int *path_id);
 	/* Returns whether the file is found in the hexen2 filesystem.  if path_id is

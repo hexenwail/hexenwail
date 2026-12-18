@@ -91,6 +91,9 @@ cvar_t		sv_mintic = { "sv_mintic", "0.03", CVAR_NONE };
 cvar_t		sv_maxtic = { "sv_maxtic", "0.1", CVAR_NONE };
 #else
 cvar_t		sv_freezenonclients = { "sv_freezenonclients", "0", CVAR_NONE };
+#ifndef H2W
+dprograms_t	*progs;		/* phys_target.c's Phys_WaterSound reads its crc */
+#endif
 #endif
 #ifndef SV_HW
 static client_t	clients[NCLIENTS_HARNESS];
