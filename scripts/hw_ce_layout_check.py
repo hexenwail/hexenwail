@@ -9,10 +9,15 @@ misread (GitHub #213).
 Unlike the TE_* temp entities, effects are NOT written by gamecode.  They
 are written by the engine's own server:
 
-    svc_start_effect   SV_SendEffect       engine/hexenworld/server/sv_effect.c
+    svc_start_effect   SV_SendEffect       engine/rust/src/sv_effect_hw.rs
     svc_update_effect  PF_updateeffect     engine/h2shared/pr_cmds.c
-    svc_multieffect    SV_ParseMultiEffect engine/hexenworld/server/sv_effect.c
+    svc_multieffect    SV_ParseMultiEffect engine/rust/src/sv_effect_hw.rs
     svc_turn_effect    PF_turneffect       engine/h2shared/pr_cmds.c
+
+SV_SendEffect and SV_ParseMultiEffect are Rust since #1153.  This script
+reads their C original, engine/rust/sv_effect_hw/tests/original.c, which
+the sv_effect_hw differential harness holds the Rust to byte for byte (it
+runs from scripts/check-rust-datagram-pmove.sh).
 
 So those four functions are the contract, and this script derives the wire
 size of every case arm in them independently -- by walking the MSG_Write*
@@ -35,7 +40,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
-SV_EFFECT = os.path.join(ROOT, "engine", "hexenworld", "server", "sv_effect.c")
+SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
 CL_HW = os.path.join(ROOT, "engine", "hexen2", "cl_hw_effects.inc")
 

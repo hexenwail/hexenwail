@@ -17,10 +17,10 @@
  * Unlike the TE_* temp entities, effects are not written by gamecode.
  * The writers are engine code, and they are the contract:
  *
- *     svc_start_effect   SV_SendEffect        hexenworld/server/sv_effect.c
+ *     svc_start_effect   SV_SendEffect        rust/src/sv_effect_hw.rs
  *     svc_turn_effect    PF_turneffect        h2shared/pr_cmds.c
  *     svc_update_effect  PF_updateeffect      h2shared/pr_cmds.c
- *     svc_multieffect    SV_ParseMultiEffect  hexenworld/server/sv_effect.c
+ *     svc_multieffect    SV_ParseMultiEffect  rust/src/sv_effect_hw.rs
  *
  * scripts/hw_ce_layout_check.py re-derives every size from those four
  * functions and diffs them against what this file reads.
@@ -436,7 +436,7 @@ static qboolean HWCL_ParseMultiEffect (void)
 
 	if (type != CE_HWRAVENPOWER)
 	{
-		/* SV_ParseMultiEffect (engine/hexenworld/server/sv_effect.c) has a
+		/* SV_ParseMultiEffect (engine/rust/src/sv_effect_hw.rs) has a
 		 * PR_RunError default arm, so CE_HWRAVENPOWER is the only type any
 		 * HexenWorld server can put on the wire.  Anything else has no
 		 * knowable payload length, which is the one case left where the

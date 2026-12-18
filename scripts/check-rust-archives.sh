@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -148,6 +148,20 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"
     done
+    # #1153: HexenWorld's sv_effect.c is hwsv's archive's.  Hexen II has its
+    # own SV_ParseEffect, SV_SaveEffects and SV_LoadEffects (hexen2/sv_effect.c),
+    # so each binary has one of those; the other five and the facts are
+    # HexenWorld's alone.
+    for sym in SV_ParseEffect SV_SaveEffects SV_LoadEffects; do
+        [ "$target" = hwsv ] && check_count "$archive" "$sym" 1
+        check_count "$binary" "$sym" 1
+    done
+    for sym in SV_SendEffect SV_ParseMultiEffect SV_GetMultiEffectId SV_setseed SV_seedrand; do
+        [ "$target" = hwsv ] && check_count "$archive" "$sym" 1
+        check_count "$binary" "$sym" "$hwspawn"
+    done
+    check_count "$archive" SvEffectHw_TargetFacts 0
+    check_count "$binary" SvEffectHw_TargetFacts "$hwspawn"
     # E1 / slice E: the inventory and savegame helpers (#469).  The Hexen II
     # archives carry all eight; hwsv's carries only HexenWorld's own
     # SV_GetLevelname and SV_SaveSpawnparms (sv_spawn_hw.rs, #1136).

@@ -45,6 +45,11 @@ sv_send_hw = ["msg_io", "sizebuf"]
 # SV_SpawnServer.  hwsv only; reads engine/rust/sv_spawn_hw_target.c.  Its
 # callees are extern "C" calls resolved by the engine link.
 sv_spawn_hw = ["msg_io", "sizebuf"]
+# #1153: HexenWorld's sv_effect.c, the effect slots, SV_SendEffect,
+# SV_ParseEffect, SV_ParseMultiEffect, SV_GetMultiEffectId, SV_setseed,
+# SV_seedrand, SV_SaveEffects and SV_LoadEffects.  hwsv only; reads
+# engine/rust/sv_effect_hw_target.c.  SV_Multicast is an extern "C" call.
+sv_effect_hw = ["msg_io", "sizebuf"]
 sv_user_hw = ["pmove"]
 pmove = ["pmovetst", "msg_io"]
 pmovetst = ["world_trace", "mathlib"]

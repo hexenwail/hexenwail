@@ -466,6 +466,21 @@ for sym in "${hwsend_private[@]}"; do
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_send_hw.rs" >&2; exit 1; }
 done
 echo "  hwsv: the frame updates and send loop are sv_send_hw.rs's alone"
+# #1153: HexenWorld's sv_effect.c is sv_effect_hw.rs, and no HexenWorld
+# sv_effect.c object is built any more.  SV_ClearEffects stays private.
+hweffect_symbols=(SV_SendEffect SV_ParseEffect SV_ParseMultiEffect SV_GetMultiEffectId SV_setseed
+	SV_seedrand SV_SaveEffects SV_LoadEffects)
+for sym in "${hweffect_symbols[@]}"; do
+	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
+	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
+	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 1 ] || { echo "FAIL: hwsv has $n definitions of $sym, expected 1" >&2; exit 1; }
+done
+n=$(grep -cE " [Tt] SV_ClearEffects\$" <<<"$bsyms" || true)
+[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines SV_ClearEffects, which is private to sv_effect_hw.rs" >&2; exit 1; }
+stray=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_effect.c.o' -o -name 'sv_effect.c.obj' \) -print -quit)
+[ -z "$stray" ] || { echo "FAIL: ${stray#"$engine_build"/} is built; sv_effect.c is sv_effect_hw.rs (#1153)" >&2; exit 1; }
+echo "  hwsv: the effect slots and encoders are sv_effect_hw.rs's alone"
 # Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
 # none of them now.  The pattern anchors on the object's own source directory
 # (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's

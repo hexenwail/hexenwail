@@ -1147,6 +1147,12 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw sv_multicast_hw sv_s
 # SV_CalcPHS and SV_SpawnServer.  hwsv only; engine/rust/sv_spawn_hw_target.c
 # carries its facts.
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_spawn_hw)
+# HexenWorld's effects, hexenworld/server/sv_effect.c (#1153): the effect
+# slots, SV_SendEffect, SV_ParseEffect, SV_ParseMultiEffect,
+# SV_GetMultiEffectId, SV_setseed, SV_seedrand, SV_SaveEffects and
+# SV_LoadEffects.  hwsv only; engine/rust/sv_effect_hw_target.c carries its
+# facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_effect_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1803,7 +1809,8 @@ else()
         ${RUST_ENGINE_RS_DIR}/sv_user_hw_target.c
         ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
         # the server proper
-        ${HW_TOP}/server/sv_effect.c
+        # sv_effect.c is engine/rust/src/sv_effect_hw.rs (#1153)
+        ${RUST_ENGINE_RS_DIR}/sv_effect_hw_target.c
         ${HW_TOP}/server/sv_ccmds.c
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
         # only the server's globals: the functions are

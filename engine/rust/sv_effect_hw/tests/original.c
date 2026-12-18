@@ -23,6 +23,13 @@
 
 #include "quakedef.h"
 
+/* The C original of engine/rust/src/sv_effect_hw.rs (#1153), frozen from
+ * hexenworld/server/sv_effect.c at #1150.  run_diff_harness.sh adds c_ or f_
+ * to each function name; keep the diagnostics unchanged.  This file is also
+ * the writer side scripts/hw_ce_layout_check.py reads. */
+#undef __thisfunc__
+#define __thisfunc__ (__func__ + 2)
+
 // MACROS ------------------------------------------------------------------
 
 // TYPES -------------------------------------------------------------------

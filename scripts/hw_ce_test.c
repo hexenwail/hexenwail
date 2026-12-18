@@ -9,9 +9,9 @@
  * included -- is misread or dropped.
  *
  * Each case builds the payload the way the engine's server writes it
- * (SV_SendEffect in hexenworld/server/sv_effect.c, PF_updateeffect and
+ * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs, PF_updateeffect and
  * PF_turneffect in h2shared/pr_cmds.c, SV_ParseMultiEffect in
- * sv_effect.c), appends a sentinel byte, parses, and checks the reader
+ * sv_effect_hw.rs), appends a sentinel byte, parses, and checks the reader
  * stopped exactly on the sentinel.
  *
  * scripts/hw_ce_layout_check.py derives the same sizes independently by
@@ -195,10 +195,10 @@ static void run_exact (qboolean ok, int type, const char *what)
 /* ------------------------------------------------------------------ */
 
 /* Payload sizes after the index and type bytes, transcribed from
- * SV_SendEffect (engine/hexenworld/server/sv_effect.c).  -1 marks the two
+ * SV_SendEffect (engine/rust/src/sv_effect_hw.rs).  -1 marks the two
  * bolt-loop types, which are driven separately below. */
 /* Payload sizes in bytes after the index and type bytes, read off the
- * payload switch of SV_SendEffect (engine/hexenworld/server/sv_effect.c),
+ * payload switch of SV_SendEffect (engine/rust/src/sv_effect_hw.rs),
  * with the type numbers from engine/hexenworld/shared/effects.h.  On the
  * wire a coord and a short are 2 bytes, an angle or byte 1, a float 4.
  * The two bolt-loop types are data-dependent and are driven separately in
