@@ -105,8 +105,9 @@ cvar_t		sfxvolume = {"volume", "0.7", CVAR_ARCHIVE};
  * so a file written before this cvar existed (no line for it) reads as 0 and
  * is migrated once.  The default is the current version, so a fresh install
  * with no config.cfg is never migrated and writes the current version.  #819. */
-#define	BGM_CFGVERSION	1
-static cvar_t	bgm_cfgversion = {"bgm_cfgversion", "1", CVAR_ARCHIVE};
+#define	BGM_CFGVERSION	2
+static cvar_t	bgm_cfgversion = {"bgm_cfgversion", "2", CVAR_ARCHIVE};
+static	cvar_t	bgm_mutedvol = {"bgm_mutedvol", "0", CVAR_ARCHIVE};
 
 /*
 =================
@@ -118,6 +119,12 @@ map's named music, which is all some mods ship (Storm Over Thyrion), so move
 such a file to ALL CODECS once.  A player who picks CD ONLY again keeps it:
 the file is then saved with bgm_cfgversion 1.  autoexec.cfg runs after this,
 so a "bgmtype cd" there still wins.
+
+Version 2: until #916, S_Init raised a saved bgmvolume of 0 to 0.7 on every
+launch, so a config.cfg holding 0 still had music.  #916 dropped that clamp,
+as Ironwail has none, and such a file went silent.  Raise it once.  A 0 left
+by the mute command (bgm_mutedvol holds the level) stays muted, and so does a
++bgmvolume on the command line.  From then on a 0 is the player's choice.
 =================
 */
 static void S_MusicCfgMigrate_f (void)
@@ -129,6 +136,20 @@ static void S_MusicCfgMigrate_f (void)
 			Cvar_Set ("bgm_extmusic", "1");
 		Con_Printf ("Music Type: CD ONLY from an older config.cfg is now "
 			    "ALL CODECS (Options > Sound to change it back)\n");
+	}
+	if (bgm_cfgversion.integer < 2 && !(bgmvolume.value > 0) &&
+	    !bgm_mutedvol.value && !COM_CheckParm ("+bgmvolume"))
+	{
+		/* config.cfg runs inside Host_Init, while S_Init still has the
+		 * early-read volume locked against default.cfg. */
+		qboolean locked = (bgmvolume.flags & CVAR_LOCKED) != 0;
+		if (locked)
+			Cvar_UnlockVar (bgmvolume.name);
+		Cvar_Set (bgmvolume.name, "0.7");
+		if (locked)
+			Cvar_LockVar (bgmvolume.name);
+		Con_Printf ("Music Volume: 0 from an older config.cfg is now 0.7 "
+			    "(Options > Sound to change it back)\n");
 	}
 	if (bgm_cfgversion.integer != BGM_CFGVERSION)
 		Cvar_SetValue ("bgm_cfgversion", BGM_CFGVERSION);
@@ -152,7 +173,6 @@ cvar_t		snd_filterquality = {"snd_filterquality", "5", CVAR_ARCHIVE | CVAR_CALLB
 cvar_t		snd_mixspeed = {"snd_mixspeed", STRINGIFY(SND_DEFAULT_SPEED), CVAR_ARCHIVE};
 
 static	cvar_t	sfx_mutedvol = {"sfx_mutedvol", "0", CVAR_ARCHIVE};
-static	cvar_t	bgm_mutedvol = {"bgm_mutedvol", "0", CVAR_ARCHIVE};
 static	cvar_t	midi_mutedvol = {"midi_mutedvol", "0", CVAR_ARCHIVE};
 
 static	cvar_t	nosound = {"nosound", "0", CVAR_NONE};
