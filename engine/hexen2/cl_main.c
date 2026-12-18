@@ -45,9 +45,9 @@ cvar_t	cl_nolerp = {"cl_nolerp", "0", CVAR_NONE};
  * idle for most of them — visible as "move-pause-move-pause" stutter,
  * especially at 144 Hz.
  * When enabled, those entities skip the cl_main msg_origins path and
- * instead use a fixed 0.1s render-time lerp window that detects origin
- * changes between server pushes and smooths over whatever multi-tick
- * gap exists between them — Ironwail-style. */
+ * instead blend each new position over one think interval at render
+ * time -- Ironwail-style, except that Ironwail's server sends the interval
+ * and here the client measures it between thinks (cl_steplerp.h, #1196). */
 cvar_t	r_lerpmove = {"r_lerpmove", "1", CVAR_ARCHIVE};
 static cvar_t r_dlight_profiles = {"r_dlight_profiles", "0", CVAR_ARCHIVE};
 
@@ -1159,13 +1159,9 @@ static void CL_RelinkEntities (void)
 			if (!VectorCompare(ent->msg_origins[0], ent->currentorigin) ||
 			    !VectorCompare(ent->msg_angles[0], ent->currentangles))
 			{
-				// Follow the observed cadence, excluding long PVS gaps.
-				if (ent->movelerpstart > 0.0)
-				{
-					float measured = (float)(cl.time - ent->movelerpstart);
-					if (measured > 0.0f && measured <= 0.5f)
-						ent->movelerptime = measured;
-				}
+				/* The window is the think interval CL_ParseUpdate
+				 * measured, not the time since the last origin change:
+				 * that spans every think that did not move (#1196). */
 				if (ent->movelerptime <= 0.0f)
 					ent->movelerptime = 0.1f;
 				ent->movelerpstart = cl.time;

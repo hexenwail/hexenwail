@@ -113,7 +113,8 @@ typedef struct entity_s
 	vec3_t			currentangles;
 	double			movelerpstart;	// time movement lerp began
 	float			movelerptime;	// adaptive window duration (measured
-						// interval between origin changes)
+						// interval between thinks, cl_steplerp.h)
+	double			movethinktime;	// msgtime of the last think seen
 	int			lerpflags;
 	double			lerpfinish;	// absolute server time, valid with LERP_FINISH
 

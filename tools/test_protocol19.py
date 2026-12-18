@@ -55,6 +55,7 @@ def move(js=False, forward=320):
 HARNESS = r'''
 #include "quakedef.h"
 #include "cl_muzzle.h"
+#include "cl_steplerp.h"
 #include <assert.h>
 #include <strings.h>
 
