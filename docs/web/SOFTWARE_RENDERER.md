@@ -141,6 +141,12 @@ from `0` (invisible) to `1` (solid). This doesn't affect liquids or
 override opacity set by the game. Use `-1` for the original palette
 blending. The setting is saved.
 
+In **Display → Rendering**, **Water Alpha** changes how much you can see
+through pools marked as translucent. Use `r_wateralpha 0.1` for the
+clearest water, `0.33` for the original palette blend or `1` for opaque
+water. The setting is saved. If you disabled water blending, restore it
+with `r_transwater 1`. Opaque pools stay opaque.
+
 **Liquid Warp** changes how much water, slime and lava surfaces ripple.
 The default 50% keeps the classic software appearance. Choose **Off** for
 an undistorted texture, or set `gl_waterwarp_speed 0` to freeze the ripples

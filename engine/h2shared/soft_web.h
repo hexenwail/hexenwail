@@ -132,6 +132,17 @@ static inline qboolean Stipple_Passes (int x, int y, int threshold)
 	return stipple4x4[((y & 3) << 2) | (x & 3)] < threshold;
 }
 
+/* Signed change from the native water tint in a 4x4 tile. Below the
+ * default, leave some background untouched; above it, replace some
+ * tinted pixels with the original texel. */
+static inline int R_WaterCoverage (float alpha)
+{
+	const float native = 0.33f;
+	if (alpha < native)
+		return Stipple_Threshold (alpha / native) - 16;
+	return Stipple_Threshold ((alpha - native) / (1.0f - native));
+}
+
 /* Match GL's override order for embedded sprites. Keep the unquantized
  * alpha until after any intersection fade. Negative selects the original
  * palette tint (including odd-index blending). */

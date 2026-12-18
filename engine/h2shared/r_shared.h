@@ -109,7 +109,7 @@ typedef struct surf_s
 	qboolean	insubmodel;
 	float		d_ziorigin, d_zistepu, d_zistepv;
 
-	int		coverage;	// brush stipple threshold, -1 for palette tint
+	int		coverage;	// brush stipple (-1 for tint); signed tint delta on liquids
 	int		pad;		// to 64 bytes
 } surf_t;
 

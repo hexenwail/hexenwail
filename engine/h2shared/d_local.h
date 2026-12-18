@@ -112,9 +112,9 @@ ASM_LINKAGE_BEGIN
 void D_DrawSpans8 (espan_t *pspans);
 void D_DrawSpans8T (const surf_t *surf);
 void D_DrawZSpans (espan_t *pspans);
-void D_DrawSingleZSpans (espan_t *pspans);
 
 #if id386
+void D_DrawSingleZSpans (espan_t *pspans);
 void D_DrawSpans16 (espan_t *pspans);
 void D_DrawSpans16T (espan_t *pspans);
 void D_SpriteDrawSpans (sspan_t *pspan);
@@ -214,8 +214,10 @@ extern short	*zspantable[MAXHEIGHT];
 
 #define	SCAN_SIZE		2048
 
+#if id386 || id68k
 extern byte	scanList[SCAN_SIZE];
 extern int	ZScanCount;
+#endif
 
 extern int	d_aflatcolor;
 

@@ -4409,7 +4409,6 @@ static qboolean M_Rendering_IsSkip (int i)
 	case REND_LEGACYALPHA:
 	case REND_LMBICUBIC:
 	case REND_FULLBRIGHTS:
-	case REND_WATERALPHA:
 	case REND_FXAA:
 	case REND_MOTIONBLUR:
 	case REND_HDR:
@@ -4425,8 +4424,8 @@ static qboolean M_Rendering_IsSkip (int i)
 	 * row writes and the sources CMake compiles into it.
 	 *
 	 * soft-ok: REND_PARTICLES, REND_SOFTPARTICLES, REND_DYNLIGHT,
-	 *          REND_WATERCOLOR, REND_WATERWARP, REND_LIQUIDWARP,
-	 *          REND_GLOWS, REND_FLASHINTENSITY */
+	 *          REND_WATERCOLOR, REND_WATERALPHA, REND_WATERWARP,
+	 *          REND_LIQUIDWARP, REND_GLOWS, REND_FLASHINTENSITY */
 #else
 	/* Hide controls whose backing GL feature this context does not have,
 	 * rather than offering a slider that silently does nothing.  On the ES
@@ -4666,6 +4665,10 @@ static void M_Rendering_AdjustSliders (int dir)
 
 static const char *M_Rendering_Note (int row)
 {
+#ifdef WEBSOFT
+	if (row == REND_WATERALPHA && !(int)Cvar_VariableValue ("r_transwater"))
+		return "Enable water blending: r_transwater 1";
+#endif
 	switch (row)
 	{
 	case REND_RENDERSCALE:	return "3D drawn at a fraction of the window";	/* r_scale */
@@ -4681,6 +4684,7 @@ static const char *M_Rendering_Note (int row)
 	case REND_LMBICUBIC:	return "Smoother lightmaps, at a small cost";	/* r_lightmap_bicubic */
 	case REND_SOFTPARTICLES: return "Fade sprites where they cut into walls";	/* r_softparticles */
 	case REND_WATERCOLOR:	return "Screen tint while underwater";		/* r_watercolor */
+	case REND_WATERALPHA:	return "Opacity of translucent water";		/* r_wateralpha */
 	case REND_WATERWARP:	return "Wobble the view while underwater";	/* r_waterwarp */
 	case REND_LIQUIDWARP:	return "Ripple strength on liquid surfaces";	/* gl_waterwarp_amount */
 	case REND_FLASHINTENSITY: return "Reach of muzzle and effect lights";	/* gl_flashintensity */
@@ -4838,7 +4842,7 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_WATERALPHA))
 	{
 		M_Print (76, first + 8*REND_WATERALPHA, rend_labels[REND_WATERALPHA]);
-		r = r_wateralpha.value;
+		r = CLAMP (0.1f, r_wateralpha.value, 1.0f);
 		M_DrawSliderValue (220, first + 8*REND_WATERALPHA, r, "%.0f%%", r * 100);
 	}
 

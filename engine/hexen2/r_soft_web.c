@@ -60,7 +60,8 @@ cvar_t	r_drawparticles = {"r_drawparticles", "1", CVAR_ARCHIVE};
 cvar_t	r_softparticles = {"r_softparticles", "0", CVAR_ARCHIVE};
 cvar_t	r_softparticles_scale = {"r_softparticles_scale", "8", CVAR_ARCHIVE};
 
-/* Liquid surface turbulence in d_scan.c, separate from r_waterwarp. */
+/* Liquid opacity and surface turbulence, separate from r_waterwarp. */
+cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_speed = {"gl_waterwarp_speed", "0.5", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
 
@@ -95,7 +96,6 @@ cvar_t	r_softemu_lightmap_banding = {"r_softemu_lightmap_banding", "-1", CVAR_AR
 cvar_t	r_softemu_metric = {"r_softemu_metric", "-1", CVAR_ARCHIVE};
 cvar_t	r_lightmap_bicubic = {"r_lightmap_bicubic", "0", CVAR_ARCHIVE};
 cvar_t	gl_fullbrights = {"gl_fullbrights", "1", CVAR_ARCHIVE};
-cvar_t	r_wateralpha = {"r_wateralpha", "0.33", CVAR_ARCHIVE};
 cvar_t	gl_glows = {"gl_glows", "1", CVAR_ARCHIVE};
 cvar_t	gl_glow_intensity = {"gl_glow_intensity", "1", CVAR_ARCHIVE};
 cvar_t	gl_fxaa = {"gl_fxaa", "0", CVAR_ARCHIVE};
@@ -150,7 +150,6 @@ void R_SoftWebInitCvars (void)
 	Cvar_RegisterVariable (&gl_particles);
 	Cvar_RegisterVariable (&r_drawparticles);
 	Cvar_RegisterVariable (&gl_fullbrights);
-	Cvar_RegisterVariable (&r_wateralpha);
 	Cvar_RegisterVariable (&gl_glows);
 	Cvar_RegisterVariable (&gl_glow_intensity);
 	Cvar_RegisterVariable (&gl_fxaa);
@@ -160,6 +159,7 @@ void R_SoftWebInitCvars (void)
 	Cvar_RegisterVariable (&gl_coloredlight);
 	Cvar_RegisterVariable (&r_softparticles);
 	Cvar_RegisterVariable (&r_softparticles_scale);
+	Cvar_RegisterVariable (&r_wateralpha);
 	Cvar_RegisterVariable (&gl_waterwarp_speed);
 	Cvar_RegisterVariable (&gl_waterwarp_amount);
 	Cvar_RegisterVariable (&scr_demobar_timeout);

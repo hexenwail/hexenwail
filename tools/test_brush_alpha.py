@@ -15,9 +15,9 @@ has:
     gold pool) and any other non-allowlisted turb texture stay opaque, and
     *tele in a water volume is opaque too -- it is not on the allowlist.
   * An explicit entity alpha still wins on every surface kind.
-  * Without WEBSOFT's numeric override, the 8bpp renderer keeps its fixed
-    palette translucency at any r_wateralpha. soft_brush_test.c exercises
-    the web path with the actual edge scanner and rasterizer.
+  * In software, only the marked liquids follow Water Alpha. Regular
+    brushes retain their independent palette/override policy. soft_brush_test.c
+    exercises the actual edge scanner and rasterizer.
   * Opt-in indexed sprite alpha coexists with explicit/class opacity.
     Where a world texture spans pools with different visibility, only
     the vised faces enter the sorted or OIT translucent passes (#941).
@@ -48,11 +48,18 @@ PRELUDE = r'''
 /* engine/h2shared/gl_model.h — bspfile.h does not carry the render flags. */
 #define SURF_DRAWTURB 0x10
 #define SURF_TRANSLUCENT 0x80
+#define SURF_DRAWSKY 4
+#define SURF_DRAWTILED 0x20
+#define SURF_DRAWBACKGROUND 0x40
+#define SURF_DRAWBLACK 0x100
+#define q_min(a,b) ((a) < (b) ? (a) : (b))
+#define q_max(a,b) ((a) > (b) ? (a) : (b))
 #define ENTALPHA_DEFAULT 0
 #define ENTALPHA_DECODE(a) (((a)==ENTALPHA_DEFAULT)?1.0f:((float)(a)-1)/254.0f)
 #define q_strncasecmp strncasecmp
 typedef struct { float value; int integer; } cvar_t;
 static cvar_t r_wateralpha, r_lavaalpha, r_slimealpha, r_telealpha, r_turbalpha;
+static cvar_t r_transwater;
 static cvar_t r_fx_alpha, gl_spritealpha, r_brush_alpha, r_force_liquid_transparency;
 typedef struct msurface_s msurface_t;
 typedef struct {
@@ -291,6 +298,8 @@ int main(void)
     r_slimealpha.value = 0.6f;
     r_telealpha.value = 0.3f;
     r_turbalpha.value = 1.0f;
+    r_brush_alpha.value = -1;
+    r_transwater.integer = 1;
 
     for (i = 0; i < sizeof(water_values)/sizeof(water_values[0]); i++)
     {
@@ -311,7 +320,7 @@ int main(void)
         check_liquid("*water", CONTENTS_LAVA, 1, 0.8f);
         check_liquid("*lava", CONTENTS_WATER, 0, 1.0f);
 
-        /* The native palette pass is independent of the water slider. */
+        /* Software's regular palette pass is independent of the water slider. */
         surface.flags = 0;
         state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
         assert(state.visible && state.translucent && coverage < 0);
@@ -322,8 +331,19 @@ int main(void)
         assert(state.visible && !state.translucent && state.alpha == 1.0f);
         surface.flags |= SURF_TRANSLUCENT;
         state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
-        assert(state.visible && state.translucent);
+        assert(state.visible && state.alpha == r_wateralpha.value);
+        assert(state.translucent == (r_wateralpha.value < 1.0f));
     }
+    r_wateralpha.value = -1;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.visible && state.translucent && state.alpha == 0.1f);
+    r_transwater.integer = 0;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.visible && !state.translucent && state.alpha == 1.0f);
+    portal.alpha = 128;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.visible && state.translucent && state.alpha == 0.5f);
+    portal.alpha = ENTALPHA_DEFAULT;
 
     /* Name fallback still runs where content_class is 0 (brush submodels and
      * illusionary turb brushes in empty/solid space). */
@@ -413,6 +433,9 @@ def main():
          "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids", "void R_DrawWaterSurfaces")
     ) + function(
         "engine/hexen2/gl_rsurf.c", "brush_render_state_t R_BrushEntityRenderState"
+    ) + "\n#define WEBSOFT\n" + "".join(
+        function("engine/h2shared/soft_web.h", "static inline int " + name)
+        for name in ("Stipple_Threshold", "R_WaterCoverage")
     ) + soft_adapter + TEST
     with tempfile.TemporaryDirectory(prefix="brush-alpha-") as tmp:
         cfile = Path(tmp) / "brush_alpha.c"
