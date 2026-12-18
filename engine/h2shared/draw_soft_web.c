@@ -52,6 +52,7 @@ cvar_t	scr_sbarscale = {"scr_sbarscale", "0", CVAR_ARCHIVE};
 cvar_t	scr_menuscale = {"scr_menuscale", "0", CVAR_ARCHIVE};
 cvar_t	scr_crosshairscale = {"scr_crosshairscale", "0", CVAR_ARCHIVE};
 
+static cvar_t	gl_constretch = {"gl_constretch", "0", CVAR_ARCHIVE};
 cvar_t	scr_conalpha = {"scr_conalpha", "1", CVAR_ARCHIVE};
 cvar_t	scr_conbrightness = {"scr_conbrightness", "1", CVAR_ARCHIVE};
 cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
@@ -87,6 +88,7 @@ void Draw_SoftWebInit (void)
 	Cvar_RegisterVariable (&scr_sbarscale);
 	Cvar_RegisterVariable (&scr_menuscale);
 	Cvar_RegisterVariable (&scr_crosshairscale);
+	Cvar_RegisterVariable (&gl_constretch);
 	Cvar_RegisterVariable (&scr_conalpha);
 	Cvar_RegisterVariable (&scr_conbrightness);
 	Cvar_RegisterVariable (&scr_conchars_yellow);
@@ -337,18 +339,22 @@ void Draw_SoftConsolePic (const qpic_t *pic, int lines)
 {
 	int threshold = con_forcedup ? 16 : Stipple_Threshold (scr_conalpha.value);
 	int blend = con_forcedup ? 0 : scr_contrans.integer;
+	qboolean stretch = gl_constretch.integer && lines < vid.conheight;
 	const byte *remap;
 	byte *dest = vid.conbuffer;
 	int x, y, step = (pic->width << 16) / vid.conwidth;
 
-	if (!threshold)
+	if (lines <= 0 || !threshold)
 		return;
 	remap = Draw_ConsolePalette ();
 	if (blend < 0 || blend > 2)
 		blend = 0;
 	for (y = 0; y < lines; y++, dest += vid.conrowbytes)
 	{
-		int v = (vid.conheight - lines + y) * pic->height / vid.conheight;
+		/* Sample stretched rows at their centers (one line gets the middle).
+		 * Keep the classic crop, including full-height menu backdrops, exact. */
+		int v = stretch ? ((2 * y + 1) * pic->height) / (2 * lines)
+				: (vid.conheight - lines + y) * pic->height / vid.conheight;
 		const byte *src = pic->data + v * pic->width;
 		int f = 0;
 
