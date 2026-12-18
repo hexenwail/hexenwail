@@ -225,6 +225,13 @@ int main (int argc, char **argv)
 	check_skin(hdr, 2, 3, 0, 0);
 	check_i("no material probes", material_probes, 0);
 
+	printf("skins: streamed basename fallback and restart\n");
+	r_texture_streaming.integer = r_materialmaps.integer = 1;
+	skin_probes = material_probes = 0;
+	hdr = MD3_LoadMesh("models/test/quad.md3", file, (int)size, mins, maxs);
+	if (!hdr) { fprintf(stderr, "MD3_LoadMesh failed\n"); return 1; }
+	check_streamed_skin(hdr, "models/test/quad.mdl", 2);
+
 	/* A truncated file must be refused, not parsed from its own bad
 	 * numbers: every offset in an .md3 is self-declared. */
 	printf("truncation\n");

@@ -52,8 +52,10 @@ matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
 ### Loading textures on demand
 
 Set `r_texture_streaming 1` before loading a map to defer wall, fence and
-liquid textures until they come into view. The first use loads the texture
-and its glow and material maps together. Sky layers still load with the map.
+liquid textures until they come into view. The first draw of a model loads
+its skins together. Sprites load replacements one frame at a time. Glow
+and material maps load with the texture they belong to. Sky layers still
+load with the map.
 
 This saves loading time and video memory for areas you never visit. A large
 texture can cause a pause when you first see it. Once loaded, it stays in

@@ -263,6 +263,7 @@ typedef struct mspriteframe_s
 	float		up, down, left, right;
 	GLuint		gl_texturenum;
 	qboolean	indexed;	// embedded .spr frame, not external art
+	int		pending_frame;	// .spr replacement number, -1 once resolved
 } mspriteframe_t;
 
 typedef struct
@@ -488,6 +489,7 @@ typedef struct {
 	int		triangledata;	// offset to unsigned short[numtris*3] triangle indices (PV_IQM; 0 if not skeletal)
 
 	char		mesh_skin[MAX_QPATH];	// MD3/MD5 shader basename for texture reload
+	qboolean	mesh_skin_pending;
 	GLuint		gl_texturenum[MAX_SKINS][4];
 	GLuint		gl_fb_texturenum[MAX_SKINS][4];	// fullbright mask textures
 	/* Material-map sidecars, 0 when the pack ships none (uhexen2-4kcb).
@@ -570,7 +572,7 @@ typedef struct {
 #define MAX_ALIAS_BATCHES	MAX_ALIAS_INSTANCES
 
 typedef struct {
-	aliashdr_t	*hdr;		/* model -- determines VAO + pose texture */
+	struct qmodel_s	*model;		/* stable across alias cache moves */
 	GLuint		skin_tex;	/* resolved skin texture */
 	GLuint		fb_tex;		/* fullbright texture (0 if none) */
 	/* Material sidecars for this batch's skin, 0 when the pack ships none.
@@ -604,6 +606,7 @@ void Mod_LoadMaterialMaps (const char *name, const char *modelname,
 			   GLuint *norm_out, GLuint *gloss_out, qboolean *orm_out);
 /* Pass NULL for shader to reload the mesh's original skin and sidecars. */
 void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
+void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname);
 
 /* MD5mesh skeletal model loader.  out_mins/out_maxs receive the union of the
  * sibling .md5anim's per-frame bounds, or an all-zero box when the model has
@@ -923,6 +926,10 @@ typedef struct qmodel_s
 	 * EF_SPECIAL_TRANS reverses the func.  uhexen2-4y6w. */
 	qboolean	skin_replaced;
 
+	/* Flood-filled MDL skin records awaiting their first draw. Owned by
+	 * the model, not the movable cache entry or the file's temp hunk. */
+	daliasskintype_t *pending_skins;
+
 	/* Snapshot of the model's load-time flags / ex_flags / glow_settings,
 	 * captured at the end of Mod_LoadAliasModel{,New}.  PimpModel writes
 	 * through to mod->flags etc. so misc_modelpimp can change rendering
@@ -975,6 +982,8 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name);
 qmodel_t *Mod_FindName (const char *name);
 qmodel_t *Mod_FindExisting (const char *name);	/* never allocates, #801 */
 void	*Mod_Extradata (qmodel_t *mod);	// handles caching
+aliashdr_t *Mod_AliasForDraw (qmodel_t *mod);
+void	Mod_EnsureSpriteFrame (const char *modelname, mspriteframe_t *frame);
 void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);
 void	Mod_UploadPendingTexture (texture_t *tx);

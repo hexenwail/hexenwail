@@ -45,6 +45,8 @@ The brush-fog view moves just the camera into a red volume and back out,
 checking that disabling volumes or leaving restores the blue console fog.
 The ORM view checks occlusion on a wall and a model, metal and roughness
 on the wall, and live material toggles with a competing gloss map present.
+The streaming view admits world and entity draws separately, checking the
+first replacement reads and the rendered colours before and after vid_restart.
 
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
@@ -81,6 +83,7 @@ VIEWS = (
     ('light-probes', 'synth1', '-240 -144 32 0 270 0'),
     ('brush-fog', 'synth2', '120 -192 32 0 0 0'),
     ('orm', 'synth2', '0 -224 32 0 270 0'),
+    ('streaming', 'synth2', '0 -224 32 0 270 0'),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -211,19 +214,20 @@ def check_brush_fog(outside, inside, disabled, enabled, left):
     return None
 
 
-def write_orm_maps(data1):
-    # Vertical bands in uncompressed 24-bit TGA (BGR). Keep the generated
-    # wall and skin as albedo; a uniform _gloss must lose to _orm on both.
-    def bands(path, colours):
-        row = b''.join(bytes(rgb[::-1]) * (64 // len(colours)) for rgb in colours)
-        path.write_bytes(struct.pack('<2xB9xHHBx', 2, 64, 64, 24) + row * 64)
+def write_bands(path, colours, size=64):
+    # Vertical bands in uncompressed 24-bit TGA (BGR).
+    row = b''.join(bytes(rgb[::-1]) * (size // len(colours)) for rgb in colours)
+    path.write_bytes(struct.pack('<2xB9xHHBx', 2, size, size, 24) + row * size)
 
+
+def write_orm_maps(data1):
+    # Keep the generated wall and skin as albedo; uniform _gloss must lose to _orm.
     smooth, plain, occluded, rough = (255, 64, 255), (255, 64, 0), (0, 64, 0), (255, 255, 255)
     for name, colours in (('textures/wall', (smooth, plain, occluded, rough)),
                           ('models/synth_0', (occluded,))):
         (data1 / name).parent.mkdir()
-        bands(data1 / (name + '_orm.tga'), colours)
-        bands(data1 / (name + '_gloss.tga'), [(255, 255, 255)])
+        write_bands(data1 / (name + '_orm.tga'), colours)
+        write_bands(data1 / (name + '_gloss.tga'), [(255, 255, 255)])
 
 
 def check_orm(no_spec, enabled, disabled, restored):
@@ -256,12 +260,45 @@ def check_orm(no_spec, enabled, disabled, restored):
     return None
 
 
+# The MDL skin and sprite frame 0 share the basename synth_0. Give the
+# static test pyramid its own file so every read is attributable to one draw.
+STREAM_MAPS = (('textures/wall', (0, 255, 0), 320),
+               ('models/pyramid_0', (255, 0, 0), 240),
+               ('models/synth_1', (0, 0, 255), 400))
+
+
+def check_streaming(text, first, rebuilt):
+    if text.count('Video Mode Set :') < 2:
+        return 'streaming: vid_restart did not run'
+    for stage, shot in (('first', first), ('rebuilt', rebuilt)):
+        hidden, _, text = text.partition('STREAM-WORLD')
+        world, _, text = text.partition('STREAM-ENTITIES')
+        entities, _, text = text.partition('STREAM-REPEAT')
+        repeat, _, text = text.partition('STREAM-RESTART')
+        _, _, bpp, rows = png_pixels(shot)
+        # At 96 units, x=+24 and -24 project 80 pixels either side of
+        # centre. Sample inside the pyramid and sprite, and between them.
+        for name, colour, cx in STREAM_MAPS:
+            hit = f'replaced by {name}.tga (128x128)'
+            reads = tuple(part.count(hit) for part in (hidden, world, entities, repeat))
+            expected = (0, 1, 0, 0) if name == 'textures/wall' else (0, 0, 1, 0)
+            if reads != expected:
+                return f'{stage} {name}: hidden/world/entities/repeat reads {reads}, expected {expected}'
+            k = colour.index(255)
+            matches = sum(row[x+k] > max(row[x+(k+1)%3], row[x+(k+2)%3]) + 64
+                          for row in rows[248:264] for x in range((cx-8)*bpp, (cx+8)*bpp, bpp))
+            if matches < 240:
+                return f'{stage} {name}: only {matches}/256 pixels dominated by {colour}'
+    return None
+
+
 def render(engine, base, out, view, mesa):
     name, mapname, pos = view
     u = out / name / 'userdir'
     shutil.rmtree(out / name, ignore_errors=True)
     (u / 'data1').mkdir(parents=True)
     cfg = [W10, *SETUP]
+    startup = []
     if pos:
         cfg.append('setpos ' + pos)
     atlas = name == 'particle-atlas'
@@ -313,6 +350,21 @@ def render(engine, base, out, view, mesa):
                                ('03-disabled', 'r_vfog 0'), ('04-enabled', 'r_vfog 1'),
                                ('05-left', 'scr_ofsx 0')):
             cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
+    elif name == 'streaming':
+        startup = ['+developer', '1', '+r_texture_streaming', '1', '+r_norefresh', '1']
+        for path, colour, _ in STREAM_MAPS:
+            image = u / 'data1' / (path + '.tga')
+            image.parent.mkdir(exist_ok=True)
+            write_bands(image, [colour], 128)
+        shutil.copyfile(base / 'data1/models/synth.mdl', u / 'data1/models/pyramid.mdl')
+        cfg += ['r_fullbright 1', 'testentity models/pyramid.mdl 24 -320 82',
+                'testentity models/synth.spr -24 -320 82 0 0 0 1', W10]
+        for stage in ('01-first', '02-rebuilt'):
+            if stage == '02-rebuilt':
+                cfg += ['echo STREAM-RESTART', 'r_norefresh 1', 'vid_unlock', 'vid_restart', W10]
+            cfg += ['r_drawentities 0', 'echo STREAM-WORLD', 'r_norefresh 0', W10,
+                    'echo STREAM-ENTITIES', 'r_drawentities 1', 'wait', 'echo STREAM-REPEAT', W10,
+                    'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
     elif name == 'orm':
         check = check_orm
         write_orm_maps(u / 'data1')
@@ -336,7 +388,7 @@ def render(engine, base, out, view, mesa):
     with open(out / name / 'engine.stdout', 'w') as log:
         rc = subprocess.call(['timeout', '-k', '5', '120', str(engine), '-testdata', '-basedir', str(base),
                               '-userdir', str(u), '-nosound', '-window', '-width', '640', '-height', '480',
-                              '+host_framerate', FRAMETIME, '+map', mapname, '+exec', 'x.cfg'],
+                              '+host_framerate', FRAMETIME, *startup, '+map', mapname, '+exec', 'x.cfg'],
                              env=env, stdout=log, stderr=subprocess.STDOUT)
     shots = sorted((u / 'data1' / 'shots').glob('*.png')) if (u / 'data1' / 'shots').is_dir() else []
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
@@ -355,6 +407,10 @@ def render(engine, base, out, view, mesa):
         if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
             return None, 'atlas: %d pixels changed on restart, %d on disable; see %s' % (
                 drift, changed, out / name)
+    if name == 'streaming':
+        error = check_streaming(text, *shots)
+        if error:
+            return None, f'{error}; see {out / name}'
     if check:
         error = check(*shots)
         if error:

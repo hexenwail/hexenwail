@@ -5,10 +5,13 @@ static int stub_sidecars;
 static qboolean stub_orm;
 static int material_probes;
 cvar_t r_materialmaps;
+cvar_t r_texture_streaming;
+static int skin_probes;
 GLuint gl_solid_white_texture = 1;
 
 byte *IMG_LoadExternalTexture (const char *name, int *w, int *h, qboolean *a)
 {
+	skin_probes++;
 	if (!stub_skin || strcmp(name, stub_skin)) return NULL;
 	*w = *h = 1; *a = false;
 	return (byte *) calloc(1, 4);
@@ -66,4 +69,27 @@ static void check_skin (const aliashdr_t *hdr, int tex, int glow, int norm, int 
 		check_i("specular", hdr->gl_gloss_texturenum[0][i], gloss);
 		check_i("ORM", hdr->gl_orm[0][i], gloss == 6);
 	}
+}
+
+static void check_streamed_skin (aliashdr_t *hdr, const char *modelname, int probes)
+{
+	check_i("no precache lookup", skin_probes, 0);
+	check_i("no precache sidecars", material_probes, 0);
+	check_i("numskins", hdr->numskins, 1);
+	Mod_EnsureMeshSkin(hdr, modelname);
+	check_skin(hdr, 2, 3, 4, 6);
+	Mod_EnsureMeshSkin(hdr, modelname);
+	check_i("single resolution", skin_probes, probes);
+	check_i("one pair of sidecars", material_probes, 2);
+
+	/* Restart with the skin removed. A miss must replace every old slot
+	 * and must not issue another search on subsequent frames. */
+	stub_skin = NULL;
+	Mod_LoadMeshSkin(hdr, modelname, NULL);
+	check_i("no restart lookup", skin_probes, probes);
+	Mod_EnsureMeshSkin(hdr, modelname);
+	Mod_EnsureMeshSkin(hdr, modelname);
+	check_skin(hdr, 1, 0, 0, 0);
+	check_i("single miss", skin_probes, 2 * probes);
+	r_texture_streaming.integer = 0;
 }
