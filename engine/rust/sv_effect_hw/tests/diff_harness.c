@@ -742,9 +742,10 @@ static void parse_one(int side)
 		const struct EffectT *e = &sv.Effects[idx];
 		if (isfinite(sv.time) && (e->type != byte_type || (e->expire_time && !(e->expire_time > sv.time))))
 			obs->violation |= 1;
-		/* #1173: a bone shrapnel or bone ball spins by PARM4 */
+		/* #1201: a bone shrapnel or bone ball spins by PARM2, the
+		 * velocity, as stock HexenWorld servers send it */
 		if ((byte_type == CE_BONESHRAPNEL || byte_type == CE_HWBONEBALL) && e->type == byte_type &&
-		    memcmp(e->ef.Missile.avelocity, &globals[OFS_PARM4], sizeof (vec3_t)))
+		    memcmp(e->ef.Missile.avelocity, &globals[OFS_PARM2], sizeof (vec3_t)))
 			obs->violation |= 16;
 	}
 }
@@ -1003,7 +1004,7 @@ static void compare(uint64_t s, struct observation *trio)
 	if (cv || rv) {
 		fprintf(stderr, "#1156 invariant broken: C %#x, Rust %#x (1 starteffect slot free at once, "
 		        "2 multieffect slot not cleared, 4 multieffect slot reused or free at once, "
-		        "8 bad starteffect type claimed its slot, 16 bone spin not PARM4 (#1173), "
+		        "8 bad starteffect type claimed its slot, 16 bone spin not PARM2 (#1201), "
 		        "32 CE_FLOOR_EXPLOSION3 not dropped)\n", cv, rv);
 		phase = "#1156 effect slots";
 		CHECK(!"a #1156 invariant");
@@ -1338,8 +1339,9 @@ static void directed(int side)
 	}
 	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 100 + L_ERROR);
 
-	/* #1173: a bone ball spins by PARM4, and the wire carries that spin
-	 * as its last three floats. */
+	/* #1201: a bone ball spins by PARM2, the velocity, as stock
+	 * HexenWorld servers send it; the gamecode's PARM4 spin is ignored.
+	 * The wire carries the spin as its last three floats. */
 	directed_reset();
 	globals[OFS_PARM0] = CE_HWBONEBALL;
 	VectorSet(&globals[OFS_PARM1], 1, 2, 3);
@@ -1348,13 +1350,13 @@ static void directed(int side)
 	VectorSet(&globals[OFS_PARM4], -777, 333, 111);
 	CALL(SV_ParseEffect, out);
 	CHECK(sv.Effects[0].type == CE_HWBONEBALL && sv.Effects[0].ef.Missile.velocity[0] == 400 &&
-	      sv.Effects[0].ef.Missile.avelocity[0] == -777 && sv.Effects[0].ef.Missile.avelocity[1] == 333 &&
-	      sv.Effects[0].ef.Missile.avelocity[2] == 111);
+	      sv.Effects[0].ef.Missile.avelocity[0] == 400 && sv.Effects[0].ef.Missile.avelocity[1] == 500 &&
+	      sv.Effects[0].ef.Missile.avelocity[2] == 600);
 	{
 		float spin[3];
 		CHECK(out->cursize >= 12);
 		memcpy(spin, out->data + out->cursize - 12, 12);
-		CHECK(spin[0] == -777 && spin[1] == 333 && spin[2] == 111);
+		CHECK(spin[0] == 400 && spin[1] == 500 && spin[2] == 600);
 	}
 
 	/* #1173: a smoke's frame survives a save and a load; one without a
