@@ -49,7 +49,7 @@
 static qboolean PF_QuakeProgs (void)
 {
 #ifndef H2W
-	return progs && progs->crc == 5927;
+	return PR_InQuakeCode ();
 #else
 	return false;
 #endif
