@@ -66,6 +66,7 @@ client_static_t cls;
 net_landriver_t net_landrivers[] = {{.name = "UDP"}, {.name = "Long service name"}};
 #endif
 static qsocket_t pool[5];
+static unsigned pending_closes;
 static byte buffer[NET_MAXMESSAGE];
 static int timing, allocated, samples, failures, registrations;
 static double now;
@@ -130,6 +131,11 @@ static void event(const char *name, int id, int arg)
 
 static void close_socket(qsocket_t *sock)
 {
+	if (!timing) {
+		unsigned bit = 1u << slot(sock);
+		CHECK(pending_closes & bit);
+		pending_closes &= ~bit;
+	}
 	TRACE("close %d driver=%d cursor=%d next=%d time=%.3f\n", slot(sock), sock->driver,
 	      net_driverlevel, slot(sock->next), net_time);
 }
@@ -151,7 +157,10 @@ static void search(int id, qboolean transmit)
 #define CALLBACKS(id) \
 static int init##id(void) { event("init", id, failures); return (failures & (1 << id)) ? -1 : id; } \
 static void listen##id(qboolean on) { event("listen", id, on); } \
-static void shutdown##id(void) { event("shutdown", id, 0); } \
+static void shutdown##id(void) { \
+	CHECK(!net_activeSockets && !pending_closes); \
+	event("shutdown", id, 0); \
+} \
 SEARCH(id)
 CALLBACKS(0)
 CALLBACKS(1)
@@ -318,17 +327,19 @@ static void lists(void)
 static void finish(int active)
 {
 	net_driverlevel = 2;
-	for (int i = 0; i < active; ++i) CHECK(NET_NewQSocket());
+	for (int i = 0; i < active; ++i) {
+		qsocket_t *sock = NET_NewQSocket();
+		CHECK(sock);
+		pending_closes |= 1u << slot(sock);
+	}
+	CHECK(net_freeSockets);
 	now += 1.0;
 	lists();
 	api->shutdown();
 	lists();
-	/* The first close redirects the cursor into the free list. */
-	CHECK((net_activeSockets != NULL) == (active > 1));
-	if (active > 1) {
-		api->shutdown();
-		lists();
-	}
+	CHECK(!net_activeSockets && !pending_closes);
+	api->shutdown();
+	lists();
 }
 
 static void compare(void)
