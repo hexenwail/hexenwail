@@ -36,19 +36,19 @@ void R_ClearDecals (void)
 
 /* Three alpha masks in a 2x2 atlas. Local noise keeps cosmetic effects
  * out of the random stream shared with the game. */
-enum { SIZE = 32 };
+enum { DECAL_TILE = 32 };
 void R_InitDecalTexture (void)
 {
-	byte pixels[2 * SIZE][2 * SIZE][4];
+	byte pixels[2 * DECAL_TILE][2 * DECAL_TILE][4];
 	unsigned int seed = 1729;
 	int x, y;
 
 	memset (pixels, 255, sizeof(pixels));
-	for (y = 0; y < SIZE; y++)
-	for (x = 0; x < SIZE; x++)
+	for (y = 0; y < DECAL_TILE; y++)
+	for (x = 0; x < DECAL_TILE; x++)
 	{
-		float u = (2*x + 1 - SIZE) / (float)SIZE;
-		float v = (2*y + 1 - SIZE) / (float)SIZE;
+		float u = (2*x + 1 - DECAL_TILE) / (float)DECAL_TILE;
+		float v = (2*y + 1 - DECAL_TILE) / (float)DECAL_TILE;
 		float r = sqrtf (u*u + v*v);
 		float angle = atan2f (v, u);
 		float noise, edge, chip, blood, soot;
@@ -60,10 +60,10 @@ void R_InitDecalTexture (void)
 		blood = edge < 0.49f || (edge < 0.83f && noise > 0.90f) ? 0.88f : 0;
 		soot = (0.84f - edge) * (0.72f + 0.28f * noise);
 		pixels[y][x][3] = (byte)(255 * q_max (chip, 0));
-		pixels[y][x+SIZE][3] = (byte)(255 * blood);
-		pixels[y+SIZE][x][3] = (byte)(255 * q_max (soot, 0));
+		pixels[y][x+DECAL_TILE][3] = (byte)(255 * blood);
+		pixels[y+DECAL_TILE][x][3] = (byte)(255 * q_max (soot, 0));
 	}
-	decal_texture = GL_LoadTexture ("", (byte *)pixels, 2*SIZE, 2*SIZE,
+	decal_texture = GL_LoadTexture ("", (byte *)pixels, 2*DECAL_TILE, 2*DECAL_TILE,
 					TEX_ALPHA | TEX_RGBA | TEX_LINEAR | TEX_UNCOMPRESSED);
 }
 
@@ -129,8 +129,8 @@ void R_AddDecal (const vec3_t origin, decal_kind_t kind)
 			v->s = 1 - v->s;
 		if (next_mark & 2)
 			v->t = 1 - v->t;
-		v->s = (kind == DECAL_BLOOD ? 0.5f : 0) + (0.5f + (SIZE - 1) * v->s) / (2 * SIZE);
-		v->t = (kind == DECAL_SCORCH ? 0.5f : 0) + (0.5f + (SIZE - 1) * v->t) / (2 * SIZE);
+		v->s = (kind == DECAL_BLOOD ? 0.5f : 0) + (0.5f + (DECAL_TILE - 1) * v->s) / (2 * DECAL_TILE);
+		v->t = (kind == DECAL_SCORCH ? 0.5f : 0) + (0.5f + (DECAL_TILE - 1) * v->t) / (2 * DECAL_TILE);
 	}
 	next_mark = (next_mark + 1) % DECAL_SLOTS;
 	if (next_mark == oldest)
