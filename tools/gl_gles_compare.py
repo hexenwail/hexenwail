@@ -41,6 +41,8 @@ The wall-hit view checks that each of the three decals changes its own
 part of the wall and that disabling decals clears all three.
 The light-probe view checks that a lit ceiling brightens a model over a
 dark floor, but not one out of reach, and that disabling restores the view.
+The brush-fog view moves just the camera into a red volume and back out,
+checking that disabling volumes or leaving restores the blue console fog.
 
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
@@ -75,6 +77,7 @@ VIEWS = (
     ('particle-atlas', 'synth2', ''),
     ('wall-hits', 'synth1', '0 -400 32 0 270 0'),
     ('light-probes', 'synth1', '-240 -144 32 0 270 0'),
+    ('brush-fog', 'synth2', '120 -192 32 0 0 0'),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -186,6 +189,25 @@ def check_light_probes(default, enabled, disabled):
     return None
 
 
+def check_brush_fog(outside, inside, disabled, enabled, left):
+    before, entered = png_pixels(outside), png_pixels(inside)
+    if png_pixels(enabled) != entered:
+        return 'r_vfog 1 did not restore the volume'
+    if png_pixels(left) != before:
+        return 'leaving the volume did not restore the outside view'
+    # The east wall is over 250 units away: EXP2 should be almost
+    # opaque in both colours. Don't accept three equally blank views.
+    blue, red = (0, 0, 255), (255, 0, 0)
+    for stage, image, colour in (('outside', before, blue), ('inside', entered, red),
+                                 ('r_vfog 0', png_pixels(disabled), blue)):
+        _, _, bpp, rows = image
+        matches = sum(all(abs(row[x+i] - c) < 32 for i, c in enumerate(colour))
+                      for row in rows[208:272] for x in range(256*bpp, 384*bpp, bpp))
+        if matches < 7500:
+            return f'{stage}: only {matches}/8192 wall pixels near {colour}'
+    return None
+
+
 def render(engine, base, out, view, mesa):
     name, mapname, pos = view
     u = out / name / 'userdir'
@@ -195,8 +217,7 @@ def render(engine, base, out, view, mesa):
     if pos:
         cfg.append('setpos ' + pos)
     atlas = name == 'particle-atlas'
-    decals = name == 'wall-hits'
-    probes = name == 'light-probes'
+    check = None
     if atlas:
         # Switch after the startup texture cutoff, then purge map slots.
         # Let the player land; face a static wall rather than the pool.
@@ -211,7 +232,8 @@ def render(engine, base, out, view, mesa):
                 cfg.append('r_particle_jsatlas 0')
             cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
                     'screenshot', 'wait;wait']
-    elif decals:
+    elif name == 'wall-hits':
+        check = check_wall_hits
         # The south wall is unlit. Isolate the marks from transient
         # particle and model effects produced by the same events.
         cfg += ['r_fullbright 1', 'r_drawentities 0', 'r_drawparticles 0', W10, W10,
@@ -220,7 +242,8 @@ def render(engine, base, out, view, mesa):
                 'cl_screenshotname shots/02-marked', 'screenshot', 'wait;wait',
                 'r_decals 0', 'r_decals 1', W10,
                 'cl_screenshotname shots/03-cleared', 'screenshot', 'wait;wait']
-    elif probes:
+    elif name == 'light-probes':
+        check = check_light_probes
         # The southwest pillar shadows the floor from the light above
         # it. Both models' horizontal rays miss the pillar and walls;
         # the lit ceiling at z=320 is 238 and 268 units away respectively.
@@ -233,6 +256,15 @@ def render(engine, base, out, view, mesa):
                 'cl_screenshotname shots/02-enabled', 'screenshot', 'wait;wait',
                 'r_lightprobes 0', W10,
                 'cl_screenshotname shots/03-disabled', 'screenshot', 'wait;wait']
+    elif name == 'brush-fog':
+        check = check_brush_fog
+        # Let the eye settle at z=82, facing east. The player stays at
+        # x=120 while the eye crosses the x=128 plane. Enter at default.
+        cfg += ['r_drawentities 0', 'fog 0.5 0 0 1', W10, W10]
+        for stage, command in (('01-outside', 'scr_ofsx 0'), ('02-inside', 'scr_ofsx 12'),
+                               ('03-disabled', 'r_vfog 0'), ('04-enabled', 'r_vfog 1'),
+                               ('05-left', 'scr_ofsx 0')):
+            cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
     else:
         cfg += [W10, 'screenshot', 'wait;wait']
     cfg += ['echo GLESCMP-DONE', 'quit']
@@ -250,7 +282,7 @@ def render(engine, base, out, view, mesa):
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
     text = qlog.read_text(errors='replace') if qlog else ''
     renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
-    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != (3 if atlas or decals or probes else 1):
+    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != cfg.count('screenshot'):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
     if atlas:
         if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
@@ -263,8 +295,8 @@ def render(engine, base, out, view, mesa):
         if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
             return None, 'atlas: %d pixels changed on restart, %d on disable; see %s' % (
                 drift, changed, out / name)
-    if decals or probes:
-        error = check_wall_hits(*shots) if decals else check_light_probes(*shots)
+    if check:
+        error = check(*shots)
         if error:
             return None, f'{error}; see {out / name}'
         return shots[1], renderer
