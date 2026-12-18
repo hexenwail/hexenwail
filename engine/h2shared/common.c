@@ -152,7 +152,12 @@ is defined in VA_NUM_BUFFS.
 ============
 */
 #define	VA_NUM_BUFFS	4
+/* va() builds path names too, so it must hold a full MAX_OSPATH. */
+#if (MAX_OSPATH >= 1024)
+#define	VA_BUFFERLEN	MAX_OSPATH
+#else
 #define	VA_BUFFERLEN	1024
+#endif
 
 static char *get_va_buffer(void)
 {

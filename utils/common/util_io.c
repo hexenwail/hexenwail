@@ -72,7 +72,7 @@
 
 static HANDLE findhandle = INVALID_HANDLE_VALUE;
 static WIN32_FIND_DATA finddata;
-static char		findstr[256];
+static char		findstr[MAX_OSPATH];
 
 const char *Q_FindFirstFile (const char *path, const char *pattern)
 {
@@ -192,7 +192,7 @@ int Q_FileType (const char *path)
 
 static HDIR findhandle = HDIR_CREATE;
 static FILEFINDBUF3 findbuffer;
-static char	findstr[256];
+static char	findstr[MAX_OSPATH];
 
 const char *Q_FindFirstFile (const char *path, const char *pattern)
 {
@@ -317,7 +317,7 @@ int Q_FileType (const char *path)
 static DIR		*finddir;
 static struct dirent	*finddata;
 static char		*findpath, *findpattern;
-static char		matchpath[256];
+static char		matchpath[MAX_OSPATH];
 
 const char *Q_FindFirstFile (const char *path, const char *pattern)
 {

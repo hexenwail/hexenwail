@@ -320,6 +320,31 @@ jobs:
             engine/tests/sv_checkbottom_test.c
           ./sv_checkbottom_test
 
+      # va() builds path names, so it has to hold a whole MAX_OSPATH path
+      # (upstream uHexen2: "common.c, va(): make VA_BUFFERLEN the maximum of
+      # 1024 or MAX_OSPATH").
+      - name: Unit test va() holds a full MAX_OSPATH path
+        run: |
+          set -euo pipefail
+          nix develop --command cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -o va_test engine/tests/va_test.c engine/h2shared/common.c \
+            common/strlcpy.c common/qsnprint.c -lm
+          ./va_test
+
+      # The tools' directory walker must find files under a path longer than
+      # 256 bytes (upstream uHexen2: "utils/util_io.c: use MAX_OSPATH for
+      # filename arrays").
+      - name: Unit test util_io finds files under a long path
+        run: |
+          set -euo pipefail
+          nix develop --command cc -std=gnu11 -Wall -Werror \
+            -Iutils/common -Icommon -o util_find_test \
+            utils/tests/util_find_test.c utils/common/cmdlib.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c
+          ./util_find_test
+
       - name: Unit test desktop GL loader diagnostics
         run: |
           set -euo pipefail
