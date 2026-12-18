@@ -16,8 +16,8 @@
 // case the event is dropped.  The C originals moved verbatim into
 // engine/rust/sv_main/tests/sv_main_sound_h2.c.
 //
-// Hexen II only.  HexenWorld's server has its own sv_main.c and sends
-// sounds through SV_Multicast; that is #469's slice H.  The constants and
+// Hexen II only. HexenWorld's same-named exports send through SV_Multicast
+// in sv_multicast_hw.rs instead of appending to sv.datagram. The constants and
 // sv's members come through engine/rust/sv_main_target.c, the edict
 // offsets through world_target.c (world_hull.rs's facts).
 //

@@ -26,11 +26,11 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmove,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmove,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2;
+        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -71,7 +71,7 @@ for target in hexenwail h2ded hwsv; do
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
-        for sym in SV_SetIdealPitch SV_ClientThink; do
+        for sym in SV_SetIdealPitch SV_ClientThink SV_RunClients; do
             check_count "$file" "$sym" "$h2"
         done
         # hwsv supplies the plain names through its C transport shim.
@@ -116,13 +116,15 @@ for target in hexenwail h2ded hwsv; do
         # h2ded only.  hwsv has no SV_MaxSounds at all
         check_count "$file" SV_MaxSounds "$h2"
         check_count "$file" SV_PrepareClientEntities "$h2"
+        # Same exported names, different encoders for H2 and HexenWorld.
+        for sym in SV_StartParticle SV_StartParticle2 SV_StartParticle3 SV_StartParticle4 \
+                   SV_StopSound SV_UpdateSoundPos SV_StartSound; do
+            check_count "$file" "$sym" 1
+        done
     done
-    # hwsv has SV_StartParticle4 and the other message functions too, but as
-    # HexenWorld's own C (sv_send.c): its archive must not carry the Rust
-    check_count "$archive" SV_StartParticle4 "$h2"
-    check_count "$binary" SV_StartParticle4 1
-    # the datagram port (#469 slice C) is the same shape: hwsv defines its own
-    # SV_SendClientMessages, the other two get it from the archive
+    # hwsv still provides its own C input init and client send loop.
+    check_count "$archive" SV_UserInit "$h2"
+    check_count "$binary" SV_UserInit 1
     check_count "$archive" SV_SendClientMessages "$h2"
     check_count "$binary" SV_SendClientMessages 1
     # the connect/signon port (#469 slice D): the archive carries these in the
@@ -165,7 +167,8 @@ for target in hexenwail h2ded hwsv; do
     # sv_ents_hw_target.c's, so hwsv's binary has it and no archive does.
     # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
     # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).
-    for sym in SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
+    for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect \
+            SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
             SV_ResolveAlphaField SV_EmitPacketEntities SV_WriteInventory \
             SV_WriteEntitiesToClient; do
         check_count "$archive" "$sym" "$hwents"
