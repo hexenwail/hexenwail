@@ -115,11 +115,17 @@
 //     Every call that did not end the server is unchanged.  The shipped hw
 //     and siege progs never start it.
 //
+// KEPT ON PURPOSE (#1201)
+//
+//   * CE_BONESHRAPNEL/CE_HWBONEBALL copy PARM2, the velocity, into
+//     avelocity, as every stock HexenWorld server does, and the wire
+//     carries it as the last three floats.  hw boner.hc passes a random
+//     spin as PARM4 for the bone ball; stock ignores it, and so do we,
+//     because a HexenWorld server must look the same to its clients as a
+//     stock one.  #1177 took PARM4 (#1173 item 1); #1201 put PARM2 back.
+//
 // FIXED, IN THE FROZEN C TOO (#1173)
 //
-//   * CE_BONESHRAPNEL/CE_HWBONEBALL copied PARM2 (the velocity) into
-//     avelocity; the gamecode passes the spin as PARM4.  The wire is
-//     unchanged: the same twelve floats, the last three now the spin.
 //   * SV_SaveEffects wrote a smoke's frame length but never its frame (the
 //     frame is not on the wire; only a load sees it).  A frame that is set
 //     follows the frame length, the Hexen II 1.12 smoke line; one that is 0
@@ -739,8 +745,9 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
             *at::<Vec3>(e, f.missile_origin) = g_vector(OFS_PARM1);
             *at::<Vec3>(e, f.missile_velocity) = g_vector(OFS_PARM2);
             *at::<Vec3>(e, f.missile_angle) = g_vector(OFS_PARM3);
-            // #1173: PARM4, where the gamecode passes the spin
-            *at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM4);
+            // PARM2, the velocity, on purpose: stock's spin (#1201, see
+            // the header)
+            *at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM2);
             expire_in(e, 10.0);
         }
         missile!() => {

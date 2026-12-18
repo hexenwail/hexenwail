@@ -678,9 +678,11 @@ void SV_ParseEffect (sizebuf_t *sb)
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Missile.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.velocity);
 		VectorCopy(G_VECTOR(OFS_PARM3), sv.Effects[idx].ef.Missile.angle);
-		/* #1173: PARM4, where the gamecode passes the spin; PARM2 is
-		 * the velocity */
-		VectorCopy(G_VECTOR(OFS_PARM4), sv.Effects[idx].ef.Missile.avelocity);
+		/* PARM2, the velocity, on purpose (#1201): every stock
+		 * HexenWorld server sends it as the spin, and we must match
+		 * them.  hw boner.hc's random spin in PARM4 is ignored, as
+		 * stock ignores it (#1173 item 1, reverted). */
+		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.avelocity);
 		sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 		break;
 
