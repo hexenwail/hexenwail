@@ -2080,13 +2080,22 @@ static void CalcSurfaceExtents (msurface_t *s)
 
 	tex = s->texinfo;
 
+	/* Rim classification later indexes both endpoints, not just the
+	 * winding's starting vertex. Validate them on this first traversal. */
+	if (s->firstedge < 0 || s->numedges < 0 ||
+	    s->firstedge > loadmodel->numsurfedges - s->numedges)
+		Sys_Error ("%s: invalid face edges in %s", __thisfunc__, loadmodel->name);
 	for (i = 0; i < s->numedges; i++)
 	{
+		const medge_t *edge;
 		e = loadmodel->surfedges[s->firstedge+i];
-		if (e >= 0)
-			v = &loadmodel->vertexes[loadmodel->edges[e].v[0]];
-		else
-			v = &loadmodel->vertexes[loadmodel->edges[-e].v[1]];
+		if (e <= -loadmodel->numedges || e >= loadmodel->numedges)
+			Sys_Error ("%s: invalid edge in %s", __thisfunc__, loadmodel->name);
+		edge = &loadmodel->edges[abs (e)];
+		if (edge->v[0] >= (unsigned)loadmodel->numvertexes ||
+		    edge->v[1] >= (unsigned)loadmodel->numvertexes)
+			Sys_Error ("%s: invalid edge vertex in %s", __thisfunc__, loadmodel->name);
+		v = &loadmodel->vertexes[edge->v[e < 0]];
 
 		for (j = 0; j < 2; j++)
 		{
@@ -3235,14 +3244,9 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 		}
 	}
 
-	/* Heal T-junctions between adjacent turb surfaces (uhexen2-9o7u):
-	 * each turb surface was subdivided independently, so adjacent
-	 * brushes can have vertices on each other's edges that don't match,
-	 * producing visible cracks when the per-vertex warp displaces them.
-	 * Must run AFTER all turb surfaces have had GL_SubdivideSurface
-	 * applied (in Mod_LoadFaces) and BEFORE submodel partitioning so
-	 * every submodel sees the healed surfaces. */
-	GL_HealTurbTJunctions (loadmodel);
+	/* Heal liquid-to-liquid joins and pin liquid-to-wall rims once all
+	 * faces are subdivided, before sharing them with the submodels. */
+	GL_FinishTurbSurfaces (loadmodel);
 
 	Mod_LoadNodes (&header->lumps[LUMP_NODES], bsp2);
 	Mod_LoadClipnodes (&header->lumps[LUMP_CLIPNODES], bsp2);

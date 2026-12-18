@@ -96,6 +96,7 @@ static int dsurfedges[MAXV];
 static int is_bsp2;
 static void COM_Error (const char *m, ...) { (void)m; }
 /* the engine's side */
+#define __thisfunc__ __func__
 #define TEX_SPECIAL 1
 #define MAX_SURFACE_LIGHTMAP 256
 typedef struct { float vecs[2][4]; int flags; } mtexinfo_t;
@@ -105,7 +106,11 @@ typedef struct {
 	mtexinfo_t *texinfo; int firstedge, numedges;
 	short texturemins[2], extents[2];
 } msurface_t;
-static struct { int *surfedges; mvertex_t *vertexes; medge_t *edges; } model, *loadmodel = &model;
+static struct {
+	int *surfedges; mvertex_t *vertexes; medge_t *edges;
+	int numsurfedges, numvertexes, numedges;
+	const char *name;
+} model, *loadmodel = &model;
 static mvertex_t mvertexes[MAXV];
 static medge_t medges[MAXV + 1];
 static mtexinfo_t mtex;
@@ -144,6 +149,8 @@ int main (void)
 		memset (&s, 0, sizeof(s));
 		s.texinfo = &mtex; s.numedges = n;
 		model.surfedges = dsurfedges; model.vertexes = mvertexes; model.edges = medges;
+		model.numsurfedges = model.numvertexes = n; model.numedges = n + 1;
+		model.name = "layout";
 		CalcSurfaceExtents (&s);
 		printf ("%d %d %d %d %d %d %d %d %.9g %.9g\n", L.texmins[0], L.texmins[1], L.texsize[0], L.texsize[1],
 			s.texturemins[0] / 16, s.texturemins[1] / 16, s.extents[0] / 16, s.extents[1] / 16,
