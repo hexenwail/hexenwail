@@ -56,6 +56,10 @@ cvar_t	gl_particles = {"gl_particles", "1", CVAR_ARCHIVE};
  * linkage: the software R_DrawParticles honours it too. */
 cvar_t	r_drawparticles = {"r_drawparticles", "1", CVAR_ARCHIVE};
 
+/* Liquid surface turbulence in d_scan.c, separate from r_waterwarp. */
+cvar_t	gl_waterwarp_speed = {"gl_waterwarp_speed", "0.5", CVAR_ARCHIVE};
+cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
+
 /* The demo playback bar (uhexen2-itie).  gl_screen.c owns the cvar in the GL
  * build; the software build swaps that file for screen.c, which draws its own
  * copy of the bar (GitHub #123), so the cvar lives here.  Default matches
@@ -96,8 +100,6 @@ cvar_t	r_hdr_exposure = {"r_hdr_exposure", "1", CVAR_ARCHIVE};
 cvar_t	gl_overbright_models = {"gl_overbright_models", "1", CVAR_ARCHIVE};
 cvar_t	gl_coloredlight = {"gl_coloredlight", "1", CVAR_ARCHIVE};
 cvar_t	r_softparticles = {"r_softparticles", "0", CVAR_ARCHIVE};
-cvar_t	gl_waterwarp_speed = {"gl_waterwarp_speed", "0.5", CVAR_ARCHIVE};
-cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
 /* --- end of the GPU-only knobs --- */
 
 /* The renderer this build runs.  Kept out of the GPU-only block above on

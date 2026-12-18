@@ -49,8 +49,8 @@ brush-state classification (`r_main.c`), the `r_texture_external` rename
 (`model.c`, `r_main.c`), multiplayer transparency (#58, `r_main.c`), the alias
 models' dynamic lights asking whether the light can see them (#97, `r_main.c`), the MD3
 loader and the missing-precache placeholder (`model.{c,h}`), and the #104 cvar
-flags (`r_main.c`). `git log` on each file has the full list. Engine-wide work has also reached six that came back byte for
-byte:
+flags (`r_main.c`). `git log` on each file has the full list. Other changes
+to files that came back byte for byte include:
 - `r_alias.c`: misc_modelpimp effect flags (#70) and **Game → Gun FOV Scale**
   (`cl_gun_fovscale`, #923). Above `fov 90`, this slider blends from no
   correction to keeping the first-person weapon at its 90° size (the default).
@@ -68,8 +68,8 @@ byte:
   when two share a submodel (#496, `r_dlightmark.c`); `r_light.c` asks
   `r_dlightvis.c` whether a light can see the surface it marks (#97).
 
-So nine of the restored files differ from the original today; do not assume any
-one is pristine. To see exactly what a file carries beyond the original:
+Do not assume any restored file is pristine. To see exactly what a file
+carries beyond the original:
 
 ```bash
 git diff --stat 036a0b531~1 HEAD -- engine/h2shared/model.c engine/hexen2/r_main.c   # etc.
@@ -116,6 +116,13 @@ particles, `r_particles 2` draws squares, and `r_particles 0` turns them off.
 Both renderers share the saved shape (`gl_particles 1` for round, `0` for
 square) and on/off switch (`r_drawparticles`). Very small particles look
 the same in both styles.
+
+**Liquid Warp** changes how much water, slime and lava surfaces ripple.
+The default 50% keeps the classic software appearance. Choose **Off** for
+an undistorted texture, or set `gl_waterwarp_speed 0` to freeze the ripples
+in place. Both `gl_waterwarp_amount` and `gl_waterwarp_speed` default to
+`0.5` and accept `0` to `4`. **Water Warp** (`r_waterwarp`) is separate:
+it distorts the whole view while submerged.
 
 **Muzzle Flashes** controls the muzzle light and acid flash sprite.
 **Wall Torch DLs** controls

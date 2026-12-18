@@ -528,6 +528,13 @@ controls blood, detail, bloom, caustics, reflections, rust, shine and chrome.
 Fog density changes the current map only; projected shadows last for the
 session. **Progs** changes gameplay, not rendering.
 
+**Options → Display → Rendering → Liquid Warp** sets the strength of ripples
+on water, slime and lava, including in the web software renderer. Choose
+**Off** for flat textures or set `gl_waterwarp_speed 0` to freeze the ripples.
+The slider goes up to 200%. In the console, `gl_waterwarp_amount` and
+`gl_waterwarp_speed` both range from `0` to `4` and default to `0.5`.
+**Water Warp** (`r_waterwarp`) controls the separate underwater screen effect.
+
 In GL, set `gl_menu_linear` for fonts and `gl_hud_linear` for HUD and menu
 pictures (including large number graphics). Use `0` for sharp pixels or `1`
 for smoothing. Defaults: `gl_menu_linear -1` keeps only the big menu font
