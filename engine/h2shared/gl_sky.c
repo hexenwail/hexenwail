@@ -1619,8 +1619,9 @@ void Sky_ProcessEntities (void)
 		VectorSubtract (r_refdef.vieworg, e->origin, modelorg);
 		if (e->angles[0] || e->angles[1] || e->angles[2])
 		{
+			vec3_t angles = {R_EntityDrawPitch (e), e->angles[YAW], e->angles[ROLL]};
 			rotated = true;
-			AngleVectors (e->angles, forward, right, up);
+			AngleVectors (angles, forward, right, up);
 			VectorCopy (modelorg, temp);
 			modelorg[0] = DotProduct (temp, forward);
 			modelorg[1] = -DotProduct (temp, right);

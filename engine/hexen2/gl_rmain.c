@@ -675,14 +675,17 @@ qboolean R_CullBox (vec3_t mins, vec3_t maxs)
 /*
 =================
 R_RotateForEntity
+
+Brush models use positive pitch and roll, unlike alias models. Keep the
+z-fighting nudge and the viewentity pitch local to this matrix.
 =================
 */
-void R_RotateForEntity (entity_t *e)
+void R_RotateForEntity (const entity_t *e, float offset)
 {
-	GL_Translatef (e->origin[0], e->origin[1], e->origin[2]);
-	GL_Rotatef (e->angles[1], 0, 0, 1);
-	GL_Rotatef (-e->angles[0], 0, 1, 0);
-	GL_Rotatef (-e->angles[2], 1, 0, 0);
+	GL_Translatef (e->origin[0] + offset, e->origin[1] + offset, e->origin[2] + offset);
+	GL_Rotatef (e->angles[YAW], 0, 0, 1);
+	GL_Rotatef (R_EntityDrawPitch (e), 0, 1, 0);
+	GL_Rotatef (e->angles[ROLL], 1, 0, 0);
 }
 
 /* How far out we still consider a panel to be "in your face" and therefore a
@@ -818,8 +821,7 @@ static qboolean R_MenuPanelOrigin (entity_t *e, vec3_t out)
 =================
 R_RotateForEntity2
 
-Same as R_RotateForEntity(), but checks for
-EF_ROTATE and modifies yaw appropriately.
+Alias model transform, including EF_ROTATE and EF_FACE_VIEW.
 =================
 */
 static void R_RotateForEntity2 (entity_t *e)
@@ -891,7 +893,7 @@ static void R_RotateForEntity2 (entity_t *e)
 			GL_Rotatef (e->angles[1], 0, 0, 1);
 		}
 
-		GL_Rotatef (-e->angles[0], 0, 1, 0);
+		GL_Rotatef (-R_EntityDrawPitch (e), 0, 1, 0);
 		GL_Rotatef (-e->angles[2], 1, 0, 0);
 	}
 }
@@ -1147,7 +1149,8 @@ static mspriteframe_t *R_SpriteAxes (entity_t *e, spritedesc_t *desc)
 	else if (psprite->type == SPR_ORIENTED)
 	{
 	// generate the sprite's axes, according to the sprite's world orientation
-		AngleVectors (e->angles, desc->vpn, desc->vright, desc->vup);
+		vec3_t angles = {R_EntityDrawPitch (e), e->angles[YAW], e->angles[ROLL]};
+		AngleVectors (angles, desc->vpn, desc->vright, desc->vup);
 	}
 	else if (psprite->type == SPR_VP_PARALLEL_ORIENTED)
 	{
@@ -1358,7 +1361,7 @@ static int R_AliasShadeRow (const entity_t *e)
 {
 	if (r_lerp_model_light.integer && !r_fullbright.integer)
 	{
-		int angle = (int)floorf ((e->angles[1] + e->angles[0]) * (65536.0f / 360.0f) + 0.5f) & 65535;
+		int angle = (int)floorf ((e->angles[YAW] + R_EntityDrawPitch (e)) * (65536.0f / 360.0f) + 0.5f) & 65535;
 		int step = 65536 / SHADEDOT_QUANT;
 		return (angle / step) | (((angle % step) + 1) << ALIAS_INST_YAW_SHIFT);
 	}
@@ -2883,9 +2886,7 @@ shadow is the model the view shows, whichever path draws it.
 On a copy of the entity: the lerp advances the entity's own state, and that
 belongs to the draw later this frame.  Run before it, at R_SetupGL time, the
 copy sees exactly what the draw will.  The matrix is built from the entity
-itself (its misc_modelpimp flags are looked up by its place in cl_entities),
-with the chase-camera pitch the draw loops apply to the player (FrikaC's 0.3)
-put on for it and taken off again.
+itself: its misc_modelpimp flags and draw pitch depend on its identity.
 =================
 */
 qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *out)
@@ -2894,7 +2895,7 @@ qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *out)
 	static float		tmatrix[3][4];	/* its own; see R_DrawAliasModel */
 	aliashdr_t		*hdr;
 	alias_gpu_mesh_t	*gm;
-	float			mdl_t[3], mdl_s[3], blend, pitch;
+	float			mdl_t[3], mdl_s[3], blend;
 	int			pose, prevpose, scale;
 
 	if (!e->model || e->model->type != mod_alias)
@@ -2928,16 +2929,8 @@ qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *out)
 	GL_MatrixMode (GL_MAT_MODELVIEW);
 	GL_PushMatrix ();
 	GL_LoadIdentity ();
-	/* The transform from the entity itself, not the copy: R_GetPimpFlags
-	 * finds a misc_modelpimp's EF_SPIN / EF_FLOAT by the entity's index in
-	 * cl_entities, which a copy does not have.  The chase pitch is put on
-	 * and taken off again. */
-	pitch = e->angles[0];
-	if (e == &cl_entities[cl.viewentity])
-		e->angles[0] *= 0.3;
 	R_RotateForEntity2 (e);
 	R_AliasModelTransform (e, hdr, tmatrix, mdl_t, mdl_s);
-	e->angles[0] = pitch;
 	GL_Translatef (mdl_t[0], mdl_t[1], mdl_t[2]);
 	GL_Scalef (mdl_s[0], mdl_s[1], mdl_s[2]);
 	GL_GetModelview (out->model);
@@ -3885,8 +3878,6 @@ void R_CollectBrushInstances (void)
 	entity_t	*e;
 	qmodel_t	*clmodel;
 	vec3_t		mins, maxs;
-	float		modelorg_local[3];
-	qboolean	rotated;
 
 	num_world_instances = 0;
 	num_world_surf_keys = 0;
@@ -3896,8 +3887,6 @@ void R_CollectBrushInstances (void)
 
 	for (i = 0; i < cl_numvisedicts; i++)
 	{
-		float fwd[3], rt[3], up[3];
-		entity_t *eview;
 		brush_render_state_t render_state;
 
 		e = cl_visedicts[i];
@@ -3927,7 +3916,6 @@ void R_CollectBrushInstances (void)
 		clmodel = e->model;
 		if (e->angles[0] || e->angles[1] || e->angles[2])
 		{
-			rotated = true;
 			for (k = 0; k < 3; k++)
 			{
 				mins[k] = e->origin[k] - clmodel->radius;
@@ -3936,24 +3924,11 @@ void R_CollectBrushInstances (void)
 		}
 		else
 		{
-			rotated = false;
 			VectorAdd (e->origin, clmodel->mins, mins);
 			VectorAdd (e->origin, clmodel->maxs, maxs);
 		}
 		if (R_CullBox (mins, maxs))
 			continue;
-
-		/* Compute model-space view origin for backface culling */
-		VectorSubtract (r_refdef.vieworg, e->origin, modelorg_local);
-		if (rotated)
-		{
-			vec3_t tmp;
-			VectorCopy (modelorg_local, tmp);
-			AngleVectors (e->angles, fwd, rt, up);
-			modelorg_local[0] =  DotProduct (tmp, fwd);
-			modelorg_local[1] = -DotProduct (tmp, rt);
-			modelorg_local[2] =  DotProduct (tmp, up);
-		}
 
 		/* Mark dlights against this submodel's BSP — only when
 		 * a dlight is actually live this frame.  Skipped entirely when
@@ -3978,44 +3953,15 @@ void R_CollectBrushInstances (void)
 			}
 		}
 
-		/* Compute the world matrix.  R_RotateForEntity does:
-		 *   T(origin) * Rz(yaw) * Ry(-pitch) * Rx(-roll)
-		 * Bake that into a 3x4 (transposed mat3x4) row-major. */
+		/* Capture view * brush transform, as in R_DrawBrushModel. */
 		if (num_world_instances >= MAX_WORLD_INSTANCES)
 			break;
-		eview = e;
 		{
-			float saved_pitch = e->angles[0];
-			float saved_roll  = e->angles[2];
 			float mv_save[16];
 			world_instance_t *winst = &world_instances[num_world_instances];
 
 			GL_GetModelview (mv_save);
-			eview->angles[0] = -saved_pitch;
-			eview->angles[2] = -saved_roll;
-			/* Match the legacy R_DrawBrushModel z-fight workaround:
-			 * shift origin by DIST_EPSILON before applying the
-			 * entity transform so brush-entity surfaces don't co-
-			 * plane with the world.  Restore origin after. */
-			if (gl_zfix.integer)
-			{
-				eview->origin[0] -= DIST_EPSILON;
-				eview->origin[1] -= DIST_EPSILON;
-				eview->origin[2] -= DIST_EPSILON;
-			}
-			/* Post-multiply the entity transform onto the current
-			 * view matrix so MV becomes view * entity_transform =
-			 * entity-modelview, matching what the legacy
-			 * R_DrawBrushModel passes as u_modelview. */
-			R_RotateForEntity (eview);
-			if (gl_zfix.integer)
-			{
-				eview->origin[0] += DIST_EPSILON;
-				eview->origin[1] += DIST_EPSILON;
-				eview->origin[2] += DIST_EPSILON;
-			}
-			eview->angles[0] = saved_pitch;
-			eview->angles[2] = saved_roll;
+			R_RotateForEntity (e, gl_zfix.integer ? -DIST_EPSILON : 0);
 
 			/* Capture mv = view * entity_transform and
 			 * mvp = projection * mv.  Pre-multiplying on the CPU
@@ -4707,10 +4653,6 @@ static void R_CollectAndBatchAliasInstances (void)
 		e = cl_visedicts[i];
 		if (!e->model || e->model->type != mod_alias)
 			continue;
-
-		/* chase-cam pitch adj. by FrikaC */
-		if (e == &cl_entities[cl.viewentity])
-			e->angles[0] *= 0.3;
 
 		int old_count = num_alias_instances;
 		if (R_CollectAliasInstance(e))
@@ -5563,9 +5505,7 @@ static void R_DrawEntitiesOnList (void)
 	/* Two-phase split: brush models first, then alias-fallback +
 	 * sprite handling.  This keeps the world-VBO/shader/atlas state
 	 * stable across the entire brush phase so R_DrawBrushModel can
-	 * skip per-entity rebinds altogether.  The chase-cam pitch
-	 * adjustment for cl.viewentity fires exactly once per entity
-	 * since each entity belongs to one phase only. */
+	 * skip per-entity rebinds altogether. */
 
 	/* Phase 1: brush models.  Use the unified-shader brush-ent path
 	 * (R_CollectBrushInstances + R_DrawBrushInstanced through
@@ -5580,12 +5520,6 @@ static void R_DrawEntitiesOnList (void)
 		extern void	R_DrawBrushModelSpecialOnly(entity_t *e);
 		extern void	R_BeginBrushBatch(void);
 		extern void	R_EndBrushBatch(void);
-
-		/* Apply chase-cam pitch adjustment for cl.viewentity if it's
-		 * a brush model (rare — viewentity is normally alias). */
-		if (cl_entities[cl.viewentity].model &&
-		    cl_entities[cl.viewentity].model->type == mod_brush)
-			cl_entities[cl.viewentity].angles[0] *= 0.3;
 
 		if (R_BrushInst_Available())
 		{
@@ -5701,8 +5635,6 @@ static void R_DrawEntitiesOnList (void)
 		e = cl_visedicts[i];
 		if (!e->model || e->model->type == mod_brush)
 			continue;
-		if (e == &cl_entities[cl.viewentity] && !use_instancing)
-			e->angles[0] *= 0.3;	// chase-cam pitch adj. by FrikaC
 
 		switch (e->model->type)
 		{
@@ -7743,7 +7675,7 @@ static void R_ShowTris (void)
 			continue;
 
 		GL_PushMatrix ();
-		R_RotateForEntity (e);
+		R_RotateForEntity (e, 0);
 		GL_GetMVP (mvp);
 		GL_PopMatrix ();
 		R_SetMVP (mvp);

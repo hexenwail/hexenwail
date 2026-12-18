@@ -689,7 +689,7 @@ brush_render_state_t R_BrushEntityRenderState (const entity_t *e,
 	brush_surface_kind_t surface_kind, float default_alpha);
 void R_DrawWorld (void);
 void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override);
-void R_RotateForEntity (entity_t *e);
+void R_RotateForEntity (const entity_t *e, float offset);
 void R_StoreEfrags (efrag_t **ppefrag);
 
 #if defined(QUAKE2)

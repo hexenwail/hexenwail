@@ -608,8 +608,7 @@ for f in ("&a->c.gm", "&a->c.pose0", "&a->c.pose1", "&a->c.blend"):
         errors.append(f"SH_AliasPosed's hash must cover {f}: a pose change has to redraw the map")
 rc = body_of(rmain, r"qboolean R_AliasShadowCaster \(entity_t \*e, r_aliascaster_t \*out\)\s*\{") or ""
 for s in ("tmp = *e;", "R_AliasResolveLerp (&tmp, hdr, &prevpose, &pose, &blend);",
-          "pitch = e->angles[0];\n\tif (e == &cl_entities[cl.viewentity])\n\t\te->angles[0] *= 0.3;\n"
-          "\tR_RotateForEntity2 (e);\n\tR_AliasModelTransform (e, hdr, tmatrix, mdl_t, mdl_s);\n\te->angles[0] = pitch;",
+          "R_RotateForEntity2 (e);", "R_AliasModelTransform (e, hdr, tmatrix, mdl_t, mdl_s);",
           "GL_Translatef (mdl_t[0], mdl_t[1], mdl_t[2]);",
           "GL_Scalef (mdl_s[0], mdl_s[1], mdl_s[2]);", "out->pose0 = pose * scale;", "out->pose1 = prevpose * scale;",
           "out->spins = (e->model->flags & (EF_ROTATE | EF_FACE_VIEW)) ||\n\t\t     (R_GetPimpFlags (e, NULL) & (EF_SPIN | EF_FLOAT));"):
