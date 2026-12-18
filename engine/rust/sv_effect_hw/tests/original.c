@@ -57,6 +57,19 @@ static void SV_ClearEffects (void)
 	memset(sv.Effects, 0, sizeof(sv.Effects));
 }
 
+/* #1156: expire_time is a float.  Once sv.time is large, (float)(sv.time + n)
+ * rounds to sv.time or below it, which frees a slot the moment it is claimed:
+ * SV_ParseMultiEffect handed one slot out three times.  The next float up is
+ * past any finite sv.time, so a claimed slot is never free at once. */
+static float SV_EffectExpireTime (double seconds)
+{
+	float	t = sv.time + seconds;
+
+	if (t <= sv.time)
+		t = nextafterf (t, INFINITY);
+	return t;
+}
+
 // All changes need to be in SV_SendEffect(), SV_ParseEffect(),
 // SV_SaveEffects(), SV_LoadEffects(), CL_ParseEffect()
 void SV_SendEffect (sizebuf_t *sb, int idx)
@@ -65,6 +78,7 @@ void SV_SendEffect (sizebuf_t *sb, int idx)
 	vec3_t		TestO1;
 //	int		TestDistance; /* not used. (cf. hexen2 version of the function.) */
 	int		i;
+	edict_t		*owner;
 
 	if (sv_ce_scale.value > 0)
 		DoTest = true;
@@ -198,7 +212,10 @@ void SV_SendEffect (sizebuf_t *sb, int idx)
 		{
 			return;
 		}
-		VectorCopy(PROG_TO_EDICT(sv.Effects[idx].ef.Bubble.owner)->v.origin, TestO1);
+		/* #1156: owner is an edict number, not the byte offset
+		 * PROG_TO_EDICT took, which read inside the world edict. */
+		owner = EDICT_NUM(sv.Effects[idx].ef.Bubble.owner);
+		VectorCopy(owner->v.origin, TestO1);
 	//	TestDistance = 400;
 		break;
 
@@ -523,9 +540,6 @@ void SV_ParseEffect (sizebuf_t *sb)
 
 	memset(&sv.Effects[idx], 0, sizeof(struct EffectT));
 
-	sv.Effects[idx].type = effect;
-	G_FLOAT(OFS_RETURN) = idx;
-
 	switch (effect)
 	{
 	case CE_RAIN:
@@ -565,7 +579,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Smoke.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Smoke.velocity);
 		sv.Effects[idx].ef.Smoke.framelength = G_FLOAT(OFS_PARM3);
-		sv.Effects[idx].expire_time = sv.time + 1;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (1);
 		break;
 
 	case CE_ACID_MUZZFL:
@@ -577,7 +591,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Smoke.velocity);
 		sv.Effects[idx].ef.Smoke.framelength = 0.05;
 		sv.Effects[idx].ef.Smoke.frame = G_FLOAT(OFS_PARM3);
-		sv.Effects[idx].expire_time = sv.time + 1;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (1);
 		break;
 
 	case CE_SM_WHITE_FLASH:
@@ -614,7 +628,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 	case CE_BRN_BOUNCE:
 	case CE_LSHOCK:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Smoke.origin);
-		sv.Effects[idx].expire_time = sv.time + 1;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (1);
 		break;
 
 	case CE_WHITE_FLASH:
@@ -623,7 +637,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 	case CE_HWSPLITFLASH:
 	case CE_RED_FLASH:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Flash.origin);
-		sv.Effects[idx].expire_time = sv.time + 1;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (1);
 		break;
 
 	case CE_RIDER_DEATH:
@@ -632,14 +646,14 @@ void SV_ParseEffect (sizebuf_t *sb)
 
 	case CE_TELEPORTERPUFFS:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Teleporter.origin);
-		sv.Effects[idx].expire_time = sv.time + 1;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (1);
 		break;
 
 	case CE_TELEPORTERBODY:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Teleporter.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Teleporter.velocity[0]);
 		sv.Effects[idx].ef.Teleporter.skinnum = G_FLOAT(OFS_PARM3);
-		sv.Effects[idx].expire_time = sv.time + 1;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (1);
 		break;
 
 	case CE_BONESHRAPNEL:
@@ -648,7 +662,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.velocity);
 		VectorCopy(G_VECTOR(OFS_PARM3), sv.Effects[idx].ef.Missile.angle);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.avelocity);
-		sv.Effects[idx].expire_time = sv.time + 10;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 		break;
 
 	case CE_BONESHARD:
@@ -658,33 +672,33 @@ void SV_ParseEffect (sizebuf_t *sb)
 	case CE_HWRAVENPOWER:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Missile.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.velocity);
-		sv.Effects[idx].expire_time = sv.time + 10;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 		break;
 
 	case CE_DEATHBUBBLES:
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Bubble.offset);
 		sv.Effects[idx].ef.Bubble.owner = G_EDICTNUM(OFS_PARM1);
 		sv.Effects[idx].ef.Bubble.count = G_FLOAT(OFS_PARM3);
-		sv.Effects[idx].expire_time = sv.time + 30;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (30);
 		break;
 
 	case CE_HWDRILLA:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Missile.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.angle);
 		sv.Effects[idx].ef.Missile.speed = G_FLOAT(OFS_PARM3);
-		sv.Effects[idx].expire_time = sv.time + 10;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 		break;
 
 	case CE_TRIPMINESTILL:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Chain.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Chain.velocity);
-		sv.Effects[idx].expire_time = sv.time + 70;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (70);
 		break;
 
 	case CE_TRIPMINE:
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Chain.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Chain.velocity);
-		sv.Effects[idx].expire_time = sv.time + 10;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 		break;
 
 	case CE_SCARABCHAIN:
@@ -693,7 +707,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 		sv.Effects[idx].ef.Chain.material = G_INT(OFS_PARM3);
 		sv.Effects[idx].ef.Chain.tag = G_INT(OFS_PARM4);
 		sv.Effects[idx].ef.Chain.state = 0;
-		sv.Effects[idx].expire_time = sv.time + 15;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (15);
 		break;
 
 	case CE_HWSHEEPINATOR:
@@ -708,7 +722,7 @@ void SV_ParseEffect (sizebuf_t *sb)
 		sv.Effects[idx].ef.Xbow.activebolts = 31;
 		sv.Effects[idx].ef.Xbow.randseed = 0;
 		sv.Effects[idx].ef.Xbow.turnedbolts = 0;
-		sv.Effects[idx].expire_time = sv.time + 7;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (7);
 		break;
 
 	case CE_HWXBOWSHOOT:
@@ -730,12 +744,16 @@ void SV_ParseEffect (sizebuf_t *sb)
 		{
 			sv.Effects[idx].ef.Xbow.activebolts = 31;
 		}
-		sv.Effects[idx].expire_time = sv.time + 15;
+		sv.Effects[idx].expire_time = SV_EffectExpireTime (15);
 		break;
 
 	default:
 		PR_RunError ("%s: bad type", __thisfunc__);
 	}
+
+	/* #1156: stored once the type is known, so a bad one claims no slot. */
+	sv.Effects[idx].type = effect;
+	G_FLOAT(OFS_RETURN) = idx;
 
 	SV_SendEffect(sb, idx);
 }
@@ -800,10 +818,13 @@ void SV_ParseMultiEffect (sizebuf_t *sb)
 				return;
 			}
 			MSG_WriteByte(sb, idx);
+			/* #1156: cleared, as SV_ParseEffect clears, so nothing of
+			 * the slot's last effect (client_list included) carries over. */
+			memset(&sv.Effects[idx], 0, sizeof(struct EffectT));
 			sv.Effects[idx].type = CE_HWRAVENPOWER;
 			VectorCopy(orig, sv.Effects[idx].ef.Missile.origin);
 			VectorCopy(vel, sv.Effects[idx].ef.Missile.velocity);
-			sv.Effects[idx].expire_time = sv.time + 10;
+			sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 			MultiEffectIds[count] = idx;
 		}
 		break;
