@@ -13,8 +13,8 @@
  *    without #[used], so the C that reads them -- cl_parse.c, cl_tent.c,
  *    gl_sky.c and the rest -- fails to link.  On that target the Rust
  *    declares them extern (see the `target_family = "wasm"` arms) and this
- *    file defines them, with the C types and the zero initial values the Rust
- *    statics have.
+ *    file defines them with the C types and the same initial values as the
+ *    Rust statics.
  *
  * 2. sincos_tab.  mathlib.c defines this read-only table only when
  *    USE_SINCOS_TABLE is set, which mathlib.h does for builds that are
@@ -60,16 +60,14 @@ qboolean	msg_badread;
 vec3_t		vec3_origin;
 cmd_source_t	cmd_source;   /* written by Cmd_ExecuteString, read by the C that dispatches */
 
-/* quakefs.rs's six.  quakefs.h declares all of them, so the types here are the
- * header's rather than restated, and the values are the zero initialisers the
- * Rust statics carry (the two cvars are registered by FS_Init, which is what
- * gives them their "0"). */
+/* Match quakefs.rs: FS_Init registers both cvars, so their names, defaults
+ * and read-only flags must already be set before registration. */
 char		fs_gamedir_nopath[MAX_QPATH];
 unsigned int	gameflags;
 long		fs_filesize;
 int		file_from_pak;
-cvar_t		oem;
-cvar_t		registered;
+cvar_t		oem = {"oem", "0", CVAR_ROM};
+cvar_t		registered = {"registered", "0", CVAR_ROM};
 
 #ifdef USE_SINCOS_TABLE
 const float sincos_tab[SINCOS_SIZE] = {
