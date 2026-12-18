@@ -307,6 +307,10 @@ Filter** without restarting. The filter scales the whole frame, including the
 HUD and menus, rather than individual textures. **FPS Limit** caps the game
 below the browser's own frame rate; **Show FPS** displays the measured rate.
 
+**Contrast** (`contrast`) multiplies the palette colours before **Brightness**
+(`gamma`). Start at `1` for the original colours. Up to `2` makes dark scenes
+brighter, but can wash out highlights. Both controls apply immediately.
+
 - `vid_soft_mode 0` (the default) picks automatically, `1`..`10` pins a rung (a
   pinned rung larger than the canvas is scaled down), and `vid_softmode` with no
   argument lists them.

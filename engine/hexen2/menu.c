@@ -3352,6 +3352,12 @@ static int M_Display_DetectPreset (void)
 	return 0;	/* User — custom settings, no preset matches */
 }
 
+/* Display and step from the effective gain, even after a console override. */
+static float M_Display_Contrast (void)
+{
+	return v_contrast.value > 1 ? q_min (v_contrast.value, 2.0f) : 1.0f;
+}
+
 static void M_Display_AdjustSliders (int dir)
 {
 	float	f;
@@ -3542,11 +3548,7 @@ static void M_Display_AdjustSliders (int dir)
 		Cvar_SetValue ("gamma", f);
 		break;
 	case DISP_CONTRAST:
-		/* 1..2, Ironwail's range: contrast multiplies, and below 1 the
-		 * shader treats it as 1.  GitHub #112 follow-up. */
-		f = v_contrast.value + dir * 0.05;
-		if (f < 1)	f = 1;
-		else if (f > 2)	f = 2;
+		f = CLAMP (1.0f, M_Display_Contrast () + dir * 0.05f, 2.0f);
 		Cvar_SetValue ("contrast", f);
 		break;
 #ifdef GLQUAKE
@@ -3718,8 +3720,8 @@ static void M_Display_Draw (void)
 	if (!M_Display_IsSkip(DISP_CONTRAST))
 	{
 		M_Print (76, 92 + 8*DISP_CONTRAST, disp_labels[DISP_CONTRAST]);
-		r = (v_contrast.value - 1.0) / 1.0;
-		M_DrawSliderValue (220, 92 + 8*DISP_CONTRAST, r, "%.2f", v_contrast.value);
+		r = M_Display_Contrast ();
+		M_DrawSliderValue (220, 92 + 8*DISP_CONTRAST, r - 1, "%.2f", r);
 	}
 
 #ifdef GLQUAKE
@@ -3886,15 +3888,13 @@ static qboolean M_Display_IsSkip (int cursor)
 		return true;
 #endif
 #if defined(WEBSOFT)
-	/* The palette lookup does not use v_contrast. */
-	if (cursor == DISP_CONTRAST)
-		return true;
 	/* What stays, checked by tools/menu_soft_parity.py against the cvars
 	 * each row writes and the sources CMake compiles into the build.
 	 *
-	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_SCRSIZE, DISP_CANVASASPECT,
-	 *          DISP_RESOLUTION, DISP_SCALEFILTER, DISP_MAXFPS, DISP_SHOWFPS,
-	 *          DISP_MENUFADE, DISP_MENUFADEALPHA, DISP_TEXTCOLOR
+	 * soft-ok: DISP_PRESET, DISP_GAMMA, DISP_CONTRAST, DISP_SCRSIZE,
+	 *          DISP_CANVASASPECT, DISP_RESOLUTION, DISP_SCALEFILTER,
+	 *          DISP_MAXFPS, DISP_SHOWFPS, DISP_MENUFADE, DISP_MENUFADEALPHA,
+	 *          DISP_TEXTCOLOR
 	 *
 	 * DISP_MENUFADE, DISP_MENUFADEALPHA: menu.c draws every backdrop style
 	 * itself, Raven's through draw.c's Draw_FadeScreen and the rest through

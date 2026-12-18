@@ -385,9 +385,17 @@ byte		gammatable[256];	// palette is sent through this
 
 static void BuildGammaTable (float g)
 {
-	int		i, inf;
+	int		i;
+	double		contrast = 1;
 
-	if (g == 1.0)
+#ifndef GLQUAKE
+	/* GL applies contrast in the final shader. In software fold the same
+	 * gain into the post-shift table, before gamma's half-step and power. */
+	if (v_contrast.value > 1)
+		contrast = v_contrast.value < 2 ? v_contrast.value : 2;
+#endif
+
+	if (g == 1.0 && contrast == 1)
 	{
 		for (i = 0; i < 256; i++)
 			gammatable[i] = i;
@@ -396,12 +404,12 @@ static void BuildGammaTable (float g)
 
 	for (i = 0; i < 256; i++)
 	{
-		inf = 255 * pow((i + 0.5) / 255.5, g) + 0.5;
-		if (inf < 0)
-			inf = 0;
-		else if (inf > 255)
-			inf = 255;
-		gammatable[i] = inf;
+		double value = i * contrast;
+		if (value >= 255)
+			value = 255;
+		else if (g != 1.0)
+			value = 255 * pow ((value + 0.5) / 255.5, g);
+		gammatable[i] = (byte)(value + 0.5);
 	}
 }
 
@@ -791,14 +799,15 @@ void V_UpdatePalette (void)
 	if (cl.cshifts[CSHIFT_BONUS].percent <= 0)
 		cl.cshifts[CSHIFT_BONUS].percent = 0;
 
-	if (v_gamma.flags & CVAR_CHANGED)
+	if ((v_gamma.flags | v_contrast.flags) & CVAR_CHANGED)
 	{
-		if (v_gamma.value > 1.0 || v_gamma.value < (1.0 / GAMMA_MAX))
+		if (!(v_gamma.value >= 1.0 / GAMMA_MAX && v_gamma.value <= 1.0))
 			Cvar_SetQuick (&v_gamma, "1");
+		if (v_gamma.flags & CVAR_CHANGED)
+			vid.recalc_refdef = 1;		// force a surface cache flush
 		v_gamma.flags &= ~CVAR_CHANGED;
+		v_contrast.flags &= ~CVAR_CHANGED;
 		BuildGammaTable (v_gamma.value);
-		vid.recalc_refdef = 1;		// force a surface cache flush
-
 		is_new = true;
 	}
 
