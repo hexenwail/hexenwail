@@ -148,6 +148,7 @@ cvar_t	r_draworder = {"r_draworder", "0", CVAR_NONE};
 cvar_t	r_oldskyleaf = {"r_oldskyleaf", "0", CVAR_NONE};
 #ifdef WEBSOFT
 cvar_t	r_farclip = {"r_farclip", "4096", CVAR_ARCHIVE};
+cvar_t	r_lightmap = {"r_lightmap", "0", CVAR_NONE};
 static cvar_t	r_alphasort = {"r_alphasort", "1", CVAR_ARCHIVE};
 cvar_t	r_fx_alpha = {"r_fx_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	gl_spritealpha = {"gl_spritealpha", "-1", CVAR_ARCHIVE};
@@ -303,6 +304,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_waterwarp);
 #ifdef WEBSOFT
 	Cvar_RegisterVariable (&r_farclip);
+	Cvar_RegisterVariable (&r_lightmap);
 	Cvar_RegisterVariable (&r_alphasort);
 	Cvar_RegisterVariable (&r_fx_alpha);
 	Cvar_RegisterVariable (&gl_spritealpha);

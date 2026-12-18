@@ -28,11 +28,17 @@ R_CheckVariables
 */
 static void R_CheckVariables (void)
 {
-	static int	oldbright;
+	static int	oldlighting;
+	int		lighting = r_fullbright.integer != 0;
 
-	if (r_fullbright.integer != oldbright)
+#ifdef WEBSOFT
+	if (r_lightmap.integer)
+		lighting |= 2;
+#endif
+
+	if (lighting != oldlighting)
 	{
-		oldbright = r_fullbright.integer;
+		oldlighting = lighting;
 		D_FlushCaches ();	// so all lighting changes
 	}
 }

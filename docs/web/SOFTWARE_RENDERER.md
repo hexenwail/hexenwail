@@ -184,6 +184,9 @@ This includes alias models such as pickups, monsters and your weapon.
 Skin colours and transparency still apply. Use `r_fullbright 0` to restore
 normal lighting.
 
+To inspect the lighting on walls and doors without their textures, use
+`r_lightmap 1`. Set it back to `0` to restore the textures.
+
 If monsters disappear into dark corners, raise `r_alias_minlight` from
 its default of `24`. This sets a minimum brightness for models lit by
 the room, without brightening your weapon or the walls. Set it to `0`

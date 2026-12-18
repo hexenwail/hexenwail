@@ -48,6 +48,9 @@ static void R_DrawSurfaceBlock8_mip0 (void);
 static void R_DrawSurfaceBlock8_mip1 (void);
 static void R_DrawSurfaceBlock8_mip2 (void);
 static void R_DrawSurfaceBlock8_mip3 (void);
+#ifdef WEBSOFT
+static void R_DrawSurfaceBlock8_lightmap (void);
+#endif
 #endif
 
 static void	(*surfmiptable[4])(void) =
@@ -325,6 +328,13 @@ void R_DrawSurface (void)
 	if (r_pixbytes == 1)
 	{
 		pblockdrawer = surfmiptable[r_drawsurf.surfmip];
+#ifdef WEBSOFT
+		/* Absolute-light brushes bypass the map, as do unlit faces.
+		 * Sky, turbulence and the background never enter the cache. */
+		if (r_lightmap.integer && r_drawsurf.surf->samples &&
+		    (currententity->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT)
+			pblockdrawer = R_DrawSurfaceBlock8_lightmap;
+#endif
 	// TODO: only needs to be set when there is a display settings change
 		horzblockstep = blocksize;
 	}
@@ -375,14 +385,14 @@ void R_DrawSurface (void)
 //=============================================================================
 
 #if	!id386 && !id68k
-/*
-================
-R_DrawSurfaceBlock8_mip0
-================
-*/
-static void R_DrawSurfaceBlock8_mip0 (void)
+/* Specialize the textured drawers by mip as before. The debug view uses
+ * the same interpolation and wrapping, shading palette white instead of
+ * the diffuse texel. Keep both the transparent key and '{' fence holes. */
+static inline void R_DrawSurfaceBlock8 (int shift, qboolean lightmap)
 {
-	int		v, i, b, lightstep, lighttemp, light;
+	int		v, i, b, lightstep, light;
+	const int	size = 1 << shift;
+	const qboolean	fence = lightmap && r_drawsurf.texture->name[0] == '{';
 	unsigned char	pix, *psource, *prowdest;
 
 	psource = pbasesource;
@@ -390,24 +400,22 @@ static void R_DrawSurfaceBlock8_mip0 (void)
 
 	for (v = 0; v < r_numvblocks; v++)
 	{
-	// FIXME: make these locals?
-	// FIXME: use delta rather than both right and left, like ASM?
 		lightleft = r_lightptr[0];
 		lightright = r_lightptr[1];
 		r_lightptr += r_lightwidth;
-		lightleftstep = (r_lightptr[0] - lightleft) >> 4;
-		lightrightstep = (r_lightptr[1] - lightright) >> 4;
+		lightleftstep = ((int)r_lightptr[0] - lightleft) >> shift;
+		lightrightstep = ((int)r_lightptr[1] - lightright) >> shift;
 
-		for (i = 0; i < 16; i++)
+		for (i = 0; i < size; i++)
 		{
-			lighttemp = lightleft - lightright;
-			lightstep = lighttemp >> 4;
-
+			lightstep = (lightleft - lightright) >> shift;
 			light = lightright;
 
-			for (b = 15; b >= 0; b--)
+			for (b = size - 1; b >= 0; b--)
 			{
 				pix = psource[b];
+				if (lightmap && pix != TRANSPARENT_COLOR && (!fence || pix))
+					pix = 31;
 				prowdest[b] = ((unsigned char *)vid.colormap)[(light & 0xFF00) + pix];
 				light += lightstep;
 			}
@@ -423,152 +431,13 @@ static void R_DrawSurfaceBlock8_mip0 (void)
 	}
 }
 
-
-/*
-================
-R_DrawSurfaceBlock8_mip1
-================
-*/
-static void R_DrawSurfaceBlock8_mip1 (void)
-{
-	int		v, i, b, lightstep, lighttemp, light;
-	unsigned char	pix, *psource, *prowdest;
-
-	psource = pbasesource;
-	prowdest = (unsigned char *) prowdestbase;
-
-	for (v = 0; v < r_numvblocks; v++)
-	{
-	// FIXME: make these locals?
-	// FIXME: use delta rather than both right and left, like ASM?
-		lightleft = r_lightptr[0];
-		lightright = r_lightptr[1];
-		r_lightptr += r_lightwidth;
-		lightleftstep = (r_lightptr[0] - lightleft) >> 3;
-		lightrightstep = (r_lightptr[1] - lightright) >> 3;
-
-		for (i = 0; i < 8; i++)
-		{
-			lighttemp = lightleft - lightright;
-			lightstep = lighttemp >> 3;
-
-			light = lightright;
-
-			for (b = 7; b >= 0; b--)
-			{
-				pix = psource[b];
-				prowdest[b] = ((unsigned char *)vid.colormap)[(light & 0xFF00) + pix];
-				light += lightstep;
-			}
-
-			psource += sourcetstep;
-			lightright += lightrightstep;
-			lightleft += lightleftstep;
-			prowdest += surfrowbytes;
-		}
-
-		if (psource >= r_sourcemax)
-			psource -= r_stepback;
-	}
-}
-
-
-/*
-================
-R_DrawSurfaceBlock8_mip2
-================
-*/
-static void R_DrawSurfaceBlock8_mip2 (void)
-{
-	int		v, i, b, lightstep, lighttemp, light;
-	unsigned char	pix, *psource, *prowdest;
-
-	psource = pbasesource;
-	prowdest = (unsigned char *) prowdestbase;
-
-	for (v = 0; v < r_numvblocks; v++)
-	{
-	// FIXME: make these locals?
-	// FIXME: use delta rather than both right and left, like ASM?
-		lightleft = r_lightptr[0];
-		lightright = r_lightptr[1];
-		r_lightptr += r_lightwidth;
-		lightleftstep = (r_lightptr[0] - lightleft) >> 2;
-		lightrightstep = (r_lightptr[1] - lightright) >> 2;
-
-		for (i = 0; i < 4; i++)
-		{
-			lighttemp = lightleft - lightright;
-			lightstep = lighttemp >> 2;
-
-			light = lightright;
-
-			for (b = 3; b >= 0; b--)
-			{
-				pix = psource[b];
-				prowdest[b] = ((unsigned char *)vid.colormap)[(light & 0xFF00) + pix];
-				light += lightstep;
-			}
-
-			psource += sourcetstep;
-			lightright += lightrightstep;
-			lightleft += lightleftstep;
-			prowdest += surfrowbytes;
-		}
-
-		if (psource >= r_sourcemax)
-			psource -= r_stepback;
-	}
-}
-
-
-/*
-================
-R_DrawSurfaceBlock8_mip3
-================
-*/
-static void R_DrawSurfaceBlock8_mip3 (void)
-{
-	int		v, i, b, lightstep, lighttemp, light;
-	unsigned char	pix, *psource, *prowdest;
-
-	psource = pbasesource;
-	prowdest = (unsigned char *) prowdestbase;
-
-	for (v = 0; v < r_numvblocks; v++)
-	{
-	// FIXME: make these locals?
-	// FIXME: use delta rather than both right and left, like ASM?
-		lightleft = r_lightptr[0];
-		lightright = r_lightptr[1];
-		r_lightptr += r_lightwidth;
-		lightleftstep = (r_lightptr[0] - lightleft) >> 1;
-		lightrightstep = (r_lightptr[1] - lightright) >> 1;
-
-		for (i = 0; i < 2; i++)
-		{
-			lighttemp = lightleft - lightright;
-			lightstep = lighttemp >> 1;
-
-			light = lightright;
-
-			for (b = 1; b >= 0; b--)
-			{
-				pix = psource[b];
-				prowdest[b] = ((unsigned char *)vid.colormap)[(light & 0xFF00) + pix];
-				light += lightstep;
-			}
-
-			psource += sourcetstep;
-			lightright += lightrightstep;
-			lightleft += lightleftstep;
-			prowdest += surfrowbytes;
-		}
-
-		if (psource >= r_sourcemax)
-			psource -= r_stepback;
-	}
-}
+static void R_DrawSurfaceBlock8_mip0 (void) { R_DrawSurfaceBlock8 (4, false); }
+static void R_DrawSurfaceBlock8_mip1 (void) { R_DrawSurfaceBlock8 (3, false); }
+static void R_DrawSurfaceBlock8_mip2 (void) { R_DrawSurfaceBlock8 (2, false); }
+static void R_DrawSurfaceBlock8_mip3 (void) { R_DrawSurfaceBlock8 (1, false); }
+#ifdef WEBSOFT
+static void R_DrawSurfaceBlock8_lightmap (void) { R_DrawSurfaceBlock8 (blockdivshift, true); }
+#endif
 
 
 /*
