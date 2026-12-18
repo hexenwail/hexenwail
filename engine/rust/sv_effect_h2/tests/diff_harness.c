@@ -29,6 +29,11 @@
  * load).  Before the random seeds, a directed sweep sends every type 0..255
  * through parse, update and save under every protocol the server speaks
  * (18, 19, jsHexen2's 19, 20, 21, 100) and from both kinds of buffer.
+ *
+ * The #1158 fixes change the Rust and the frozen C together, so comparing
+ * them cannot see the fixes.  Each side is also held to them on its own:
+ * check_1158() runs in every child, on every case, and the parent fails any
+ * case where either side broke one (see its comment for the list).
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
@@ -97,6 +102,7 @@ enum { OUTMAX = 24 << 20, LOGMAX = 1 << 16 };
 struct shared {
 	size_t	len;
 	int	fatal;
+	unsigned violation;	/* #1158 invariants this side broke, check_1158() */
 	char	first_fatal[160];
 	int	nmarks;
 	size_t	mark_at[64];
@@ -171,10 +177,58 @@ static const char *const kind_name[NKINDS] = {
 	"parse", "update", "save", "load", "styles", "roundtrip"
 };
 
+/* What a load case must do, for check_1158(). */
+enum { LOAD_ANY, LOAD_MUST_SUCCEED, LOAD_MUST_FAIL };
+static int load_expect;
+static int (*load_check) (void);	/* on a load that returned: 0 when right */
+static int scan_slot;			/* the slot a starteffect scan finds */
+static float return_before;		/* OFS_RETURN before the starteffect */
+
+/* The #1158 invariants, on this side's own state as it ends:
+ *   1  starteffect of CE_BONESHARD/CE_BONESHRAPNEL: avelocity is PARM4
+ *   2  a bad starteffect type (PR_RunError) left its slot unclaimed and
+ *      OFS_RETURN as it was
+ *   4  every SV_LoadEffects error closed the file
+ *   8  a load ended as its fixture says it must: a well-formed save loads
+ *      (any random one built from the C's own SV_SaveEffects, and every
+ *      save-then-load), a short or garbled one fails
+ *  16  a load that returned left the slots load_check() expects */
+static unsigned check_1158 (int fatal)
+{
+	unsigned v = 0;
+	int load_error = fatal && !strncmp (obs->first_fatal, "Host_Error: SV_LoadEffects", 26);
+	if (case_kind == PARSE) {
+		float r = globals[OFS_RETURN];
+		if (!fatal && r >= 0 && r < MAX_EFFECTS) {
+			const struct EffectT *e = &sv.Effects[(int) r];
+			if ((e->type == CE_BONESHARD || e->type == CE_BONESHRAPNEL) &&
+			    memcmp (e->ef.Missile.avelocity, &globals[OFS_PARM4], sizeof (vec3_t)))
+				v |= 1;
+		}
+		if (fatal && strstr (obs->first_fatal, "SV_ParseEffect: bad type") && scan_slot < MAX_EFFECTS &&
+		    (sv.Effects[scan_slot].type != 0 || memcmp (&globals[OFS_RETURN], &return_before, sizeof (float))))
+			v |= 2;
+	}
+	if (case_kind == LOAD || case_kind == STYLES || case_kind == ROUNDTRIP) {
+		if (load_error && !case_file_closed)
+			v |= 4;
+		if (case_kind == ROUNDTRIP && load_error)
+			v |= 8;
+		if (load_expect == LOAD_MUST_SUCCEED && fatal)
+			v |= 8;
+		if (load_expect == LOAD_MUST_FAIL && !load_error)
+			v |= 8;
+		if (load_check && !fatal && load_check ())
+			v |= 16;
+	}
+	return v;
+}
+
 /* Everything the side left behind, then exit. */
 __attribute__((noreturn)) static void finish (int fatal)
 {
 	int i;
+	obs->violation = check_1158 (fatal);
 	obs->len = 0;
 	obs->nmarks = 0;
 	obs->fatal = fatal;
@@ -530,9 +584,13 @@ static void entry_text (int idx, int type, int protocol)
 	memcpy (sv.Effects, keep, sizeof keep);
 }
 
+/* Set by effects_text when it left the save as SV_SaveEffects wrote it. */
+static int well_formed;
+
 static void effects_text (void)
 {
 	int n = chance (10) ? between (0, 2) : between (1, 24), i, total = n;
+	well_formed = 1;
 	char line[64];
 	static const char junk[] = " \n\r\t0123456789.-+eEnaifEfct:x";
 
@@ -544,10 +602,12 @@ static void effects_text (void)
 	case 4: total = MAX_EFFECTS; break;
 	default: break;
 	}
+	if (total != n)
+		well_formed = 0;
 	if (chance (2))
-		text_str ("Effects: x\n");
+		text_str ("Effects: x\n"), well_formed = 0;
 	else if (chance (1))
-		text_str ("Effect: 3\n");
+		text_str ("Effect: 3\n"), well_formed = 0;
 	else {
 		snprintf (line, sizeof line, "Effects: %d\n", total);
 		text_str (line);
@@ -559,6 +619,7 @@ static void effects_text (void)
 		entry_text (idx < 0 || idx >= MAX_EFFECTS ? 0 : idx, type,
 			    protocols[rnd () % NPROTOCOLS][0]);
 		if (idx < 0 || idx >= MAX_EFFECTS) {
+			well_formed = 0;
 			/* rewrite the index in place */
 			char *colon = strchr (text + start, ' ');
 			char rest[4096];
@@ -572,7 +633,7 @@ static void effects_text (void)
 		if (chance (2)) {	/* a bad type in place of the real one */
 			char *sp = strchr (text + start + 8, ' ');
 			if (sp && sp[1] >= '0' && sp[1] <= '9')
-				sp[1] = chance (50) ? '0' : 'x';
+				sp[1] = chance (50) ? '0' : 'x', well_formed = 0;
 		}
 	}
 	if (chance (20)) {	/* a 1.11 smoke line cut at its frame length */
@@ -584,9 +645,11 @@ static void effects_text (void)
 	case 0:
 		if (text_len)
 			text_len = rnd () % text_len, text[text_len] = 0;
+		well_formed = 0;
 		break;
 	case 1: {
 		int k, flips = between (1, 6);
+		well_formed = 0;
 		for (k = 0; k < flips && text_len; k++)
 			text[rnd () % text_len] = junk[rnd () % (sizeof junk - 1)];
 		break;
@@ -670,6 +733,11 @@ static void run_side (enum side side)
 	case_kind = fx.kind;
 	switch (fx.kind) {
 	case PARSE:
+		for (scan_slot = 0; scan_slot < MAX_EFFECTS; scan_slot++)
+			if (!sv.Effects[scan_slot].type || (sv.Effects[scan_slot].expire_time &&
+			    sv.Effects[scan_slot].expire_time <= sv.time))
+				break;
+		return_before = globals[OFS_RETURN];
 		parse (pick_sb (fx.sb_choice));
 		break;
 	case UPDATE:
@@ -722,6 +790,7 @@ static const char *const outcome[] = {
 	"Host_Error: SV_LoadEffects: missing or invalid effect count",
 	"Host_Error: SV_LoadEffects: bad index",
 	"Host_Error: SV_LoadEffects: bad type",
+	"Host_Error: SV_LoadEffects: truncated or malformed effect",
 	"Host_Error: Truncated savefile: missing light style",
 	"Host_Error: Incompatible version-5 save: 64 light styles, expected 256 (jsHexen2 layout)",
 	"Host_Error: Incompatible version-5 save: 0 light styles",
@@ -836,6 +905,15 @@ static void compare (unsigned seed)
 	if (c != r || shared[C_SIDE].len != shared[RUST_SIDE].len ||
 	    memcmp (shared[C_SIDE].data, shared[RUST_SIDE].data, shared[C_SIDE].len))
 		report ("C and Rust", &shared[C_SIDE], &shared[RUST_SIDE], seed);
+	if (shared[C_SIDE].violation || shared[RUST_SIDE].violation) {
+		fprintf (stderr, "FAIL: #1158 invariant broken in case %s seed %u (directed type %d, protocol %d): "
+			 "C %#x, Rust %#x (1 bone avelocity not PARM4, 2 bad starteffect type claimed its slot, "
+			 "4 load error left the file open, 8 load ended wrongly, 16 load left the wrong slots); "
+			 "C ended: %s\n", kind_name[fx.kind], seed, fx.directed_type, sv_protocol,
+			 shared[C_SIDE].violation, shared[RUST_SIDE].violation,
+			 shared[C_SIDE].first_fatal[0] ? shared[C_SIDE].first_fatal : "returned");
+		exit (1);
+	}
 	if (c) {
 		fatals++;
 		kind_fatal[fx.kind]++;
@@ -887,6 +965,8 @@ static void begin (unsigned seed, enum kind kind)
 	has_nan = has_inf = 0;
 	fx.kind = kind;
 	fx.directed_type = -1;
+	load_expect = LOAD_ANY;
+	load_check = NULL;
 	text_len = 0;
 	if (text) text[0] = 0;
 }
@@ -923,6 +1003,8 @@ static void random_case (unsigned seed, enum kind kind)
 	case LOAD:
 		fill_table (50, 10);	/* what the load must clear */
 		effects_text ();
+		if (well_formed)
+			load_expect = LOAD_MUST_SUCCEED;
 		break;
 	case STYLES:
 		fill_table (30, 10);
@@ -1053,6 +1135,50 @@ static void directed_specials (void)
 
 /* hand-written savegame text: the stream edges the random damage seldom
  * lands on exactly */
+/* #1158: what slot 5 holds after a bone shard then a smoke at index 5,
+ * and after a rain then a snow: the second effect's fields alone. */
+static int expect_slot (int idx, const struct EffectT *want)
+{
+	return memcmp (&sv.Effects[idx], want, sizeof *want) != 0;
+}
+static int repeat_smoke (void)
+{
+	struct EffectT w;
+	memset (&w, 0, sizeof w);
+	w.type = CE_WHITE_SMOKE; w.expire_time = 1;
+	VectorSet (w.ef.Smoke.origin, 9, 9, 9); VectorSet (w.ef.Smoke.velocity, 9, 9, 9);
+	w.ef.Smoke.framelength = 0.5f; w.ef.Smoke.frame = 1.5f;
+	return expect_slot (5, &w);
+}
+static int repeat_snow (void)
+{
+	struct EffectT w;
+	memset (&w, 0, sizeof w);
+	w.type = CE_SNOW; w.expire_time = 1;
+	VectorSet (w.ef.Rain.min_org, 1, 2, 3); VectorSet (w.ef.Rain.max_org, 4, 5, 6);
+	w.ef.Rain.flags = 7; VectorSet (w.ef.Rain.dir, 8, 9, 10); w.ef.Rain.count = 11;
+	return expect_slot (5, &w);
+}
+/* A gravity well saved before the separators (see SV_SaveEffects): it
+ * still loads, as it always did, with colour 0 and lifetime 0.5. */
+static int legacy_gravity_well (void)
+{
+	struct EffectT w;
+	memset (&w, 0, sizeof w);
+	w.type = CE_GRAVITYWELL; w.expire_time = 1;
+	VectorSet (w.ef.RD.origin, 1, 2, 10.00000052f); w.ef.RD.lifetime = 0.5f;
+	return expect_slot (9, &w);
+}
+
+/* per fixture: L must load, F must fail, - either */
+static const struct { char expect; int (*check) (void); } load_fixture_expect[] = {
+	{'F'}, {'L'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'-'}, {'F'},
+	{'L'}, {'F'}, {'L'}, {'L'}, {'L'}, {'L'}, {'-'}, {'L'},
+	{'F'}, {'F'}, {'L'}, {'L'},
+	{'L', repeat_smoke}, {'L', repeat_snow}, {'L'}, {'L', legacy_gravity_well}, {'L'}, {'L'},
+	{'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'},
+};
+
 static const char *const load_fixtures[] = {
 	"",
 	"Effects: 0\n",
@@ -1087,6 +1213,16 @@ static const char *const load_fixtures[] = {
 	"Effects: 1\nEffect: 9 44 1.0: 1 2 10.00000052.500000\n",
 	"Effects: 1\nEffect: 9 2 1.0: 1 2 3 4 5 6 7 8 9 10 11\n",
 	"Effects: 1\nEffect: 9 39 1.0: 1 2 3\n",
+	/* #1158: short or garbled effects fail the load, file closed */
+	"Effects: 1\nEffect: 9 39 1.0: 1 2\n",
+	"Effects: 2\nEffect: 3 3 0.0: 1 2 x 4\nEffect: 4 3 0.0: 1 2 3 4\n",
+	"Effects: 1\nEffect: 3 3 x: 1 2 3 4\n",
+	"Effects: 1\nEffect: 3 1 0.0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14\n",
+	"Effects: 1\nEffect: 3 40 0.0: 1 2 3 4 5 6 7 8 9 10 11 ",
+	"Effects: 1\nEffect: 3 55 0.0: 1 2 3 7 4 5\n",
+	/* an expire time the scan gives up on partway ("1e"), good fields
+	 * after it: only the header's own count fails the effect */
+	"Effects: 1\nEffect: 3 3 1e 1 2 3 4\n",
 };
 #define NLOADFIX	((int) (sizeof load_fixtures / sizeof load_fixtures[0]))
 
@@ -1094,9 +1230,16 @@ static void directed_loads (void)
 {
 	int i, k, styles;
 	char tok[16];
+	CHECK (sizeof load_fixture_expect / sizeof load_fixture_expect[0] == (size_t) NLOADFIX);
 	for (i = 0; i < NLOADFIX; i++)
 		for (styles = 0; styles < 3; styles++) {
 			begin ((unsigned) i + 1, styles ? STYLES : LOAD);
+			/* 64 styles is the jsHexen2 layout, refused before the effects */
+			if (styles != 2) {
+				load_expect = load_fixture_expect[i].expect == 'L' ? LOAD_MUST_SUCCEED :
+					load_fixture_expect[i].expect == 'F' ? LOAD_MUST_FAIL : LOAD_ANY;
+				load_check = load_fixture_expect[i].check;
+			}
 			float_mode = 1;
 			setup_server (1, 0);
 			fill_table (50, 10);
