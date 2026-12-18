@@ -229,4 +229,38 @@ static const struct { const char *classname; int soundtype[QM_SOUNDS]; } qm_soun
 	{ NULL }
 };
 
+/* Quake's movers under Hexen II's spawn functions (GitHub #1193), in both
+ * crossover modes: what each of Quake's spawnflags 1..128 becomes.  A
+ * class listed here gets exactly these bits; a Quake bit with no row means
+ * nothing to Quake and is dropped, so it cannot switch on a Hexen II
+ * feature the map never asked for.  quake 0 is a Hexen II bit every Quake
+ * mover of the class gets.  Values are Quake's doors.qc / plats.qc and
+ * Hexen II's doors.hc / plats.hc / buttons.hc constants;
+ * tools/test_quake_movers.py checks them by name against both. */
+static const struct { const char *classname; int quake, h2; } qm_mover_flags[] =
+{
+	{ "func_door",		1,	1 },	/* START_OPEN -> DOOR_START_OPEN */
+	{ "func_door",		4,	4 },	/* DONT_LINK -> DOOR_DONT_LINK */
+	/* Hexen II's door glides to a stop (door_slide) unless NORMAL, and
+	 * overshoots by twice the gap a tick at Quake's fast door speeds;
+	 * Quake's doors move at one speed (SUB_CalcMove), as NORMAL does. */
+	{ "func_door",		0,	32 },	/* -> DOOR_NORMAL */
+	{ "func_door",		8,	64 },	/* GOLD_KEY -> DOOR_REMOVE_PP; the piece is the gold key */
+	{ "func_door",		16,	64 },	/* SILVER_KEY -> DOOR_REMOVE_PP; the piece is the silver key */
+	{ "func_door",		32,	8 },	/* TOGGLE -> DOOR_TOGGLE */
+	{ "func_door_secret",	1,	1 },	/* OPEN_ONCE -> SECRET_OPEN_ONCE */
+	{ "func_door_secret",	2,	2 },	/* 1ST_LEFT -> SECRET_1ST_LEFT */
+	{ "func_door_secret",	4,	4 },	/* 1ST_DOWN -> SECRET_1ST_DOWN */
+	{ "func_door_secret",	8,	8 },	/* NO_SHOOT -> SECRET_NO_SHOOT */
+	{ "func_door_secret",	16,	16 },	/* ALWAYS_SHOOT -> SECRET_YES_SHOOT */
+	{ "func_plat",		1,	1 },	/* LOW_TRIGGER -> PLAT_LOW_TRIGGER */
+	{ "func_button",	0,	0 },	/* Quake has none; 1 deactivates in Hexen II */
+	{ "func_train",		0,	0 },	/* Quake has none; Hexen II's glow, wait, return */
+	{ NULL }
+};
+
+/* Quake's func_button with health has no touch: it is shot, never pressed.
+ * Hexen II's button keeps its touch unless FIREONLY (buttons.hc). */
+#define QM_BUTTON_FIREONLY	2
+
 #endif	/* QUAKEMAP_SPAWN_H */

@@ -1,0 +1,6 @@
+# Differences from quake-pure that are deliberate or harmless.  Five
+# tab-separated columns: mode (cross, maps or *), map, entity (*n for one
+# brush entity, or a classname pattern), field, and the reason, which
+# must name the issue or maintainer decision it comes from (#n).
+# See README.md.
+#mode	map	entity	field	reason
