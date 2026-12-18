@@ -929,11 +929,13 @@ starts 48 units out, too far from the gun to slide, and is drawn as stock. Melee
 sunstaff beam and the Demoness's flame-stream puffs stay where they are. A shot
 is not moved when there is no gun on screen to start it from (chase view,
 `r_drawviewmodel 0`, intermission, while dead), when a wall stands between the
-muzzle and the real missile, or when the two are more than 40 units apart. In
-the OpenGL renderers (desktop and the WebGL2 web build) it follows
-`r_viewmodel_fov`, `cl_gun_fovscale` and `cl_gun_x`/`y`/`z`, so the shot leaves
-the tip as the gun is drawn; the web build's software renderer has none of
-those settings.
+muzzle and the real missile, or when the two are more than 40 units apart.
+
+To change how much of the weapon you see without changing the world view,
+set `r_viewmodel_fov` to a vertical angle in degrees. Positive values are
+limited to 30–170. Set it to `0` (the default) to use the world view again.
+The muzzle follows this setting, `cl_gun_fovscale` and `cl_gun_x`/`y`/`z`
+in both hardware and software rendering.
 
 A new missile counts as yours when it first appears within 48 units in front
 of your eye. In single player and on a server you host, the server then says
