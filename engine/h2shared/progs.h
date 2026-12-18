@@ -416,7 +416,7 @@ void SV_EntTraceStartSound (edict_t *ent, int channel, const char *sample,
 			    int volume, float attenuation);	/* PF_sound */
 void SV_EntTraceCenterprint (edict_t *ent, const char *text);	/* PF_centerprint */
 extern qboolean sv_enttrace_on;
-void ED_QuakeFixtureCall (int fnum);	/* pr_exec.c, #1228..#1231 */
+qboolean ED_QuakeFixtureCall (int fnum);	/* pr_exec.c, #1228..#1231 */
 extern qboolean qm_fixture_calls;
 #endif
 

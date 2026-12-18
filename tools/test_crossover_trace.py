@@ -81,7 +81,7 @@ def test_format():
     check(kinds.get("F", "").count("\\t") == 3, "F record is not F time entity how")
     check(kinds.get("M", "").count("\\t") == 3, "M record is not M map crc mode")
     check(kinds.get("U", "").count("\\t") == 2, "U record is not U entity other")
-    check(kinds.get("S", "").count("\\t") == 3, "S record is not S entity channel sample")
+    check(kinds.get("S", "").count("\\t") == 4, "S record is not S entity channel sample by")
     check(kinds.get("C", "").count("\\t") == 2, "C record is not C entity text")
     check("enttrace 2" in kinds.get("#", ""), "trace header version changed: update enttrace.py")
     # The hooks that write U, S and R, each in Hexen II's server only.
@@ -101,7 +101,10 @@ def test_format():
     check(ts.find("int\tbefore = sv.datagram.cursize;") >= 0 and
           ts.find("SV_StartSound (ent,") < ts.find("if (sv.datagram.cursize == before") < ts.find('fprintf (enttrace_fp, "S'),
           "the trace writes S before, or without asking whether, SV_StartSound sent the sound")
-    check(src.count('"S\\t%s\\t%d\\t%s\\n"') == 1, "another S writer skips SV_EntTraceStartSound")
+    check(src.count('"S\\t%s\\t%d\\t%s\\t%s\\n"') == 1 and src.count('"S\\t') == 1,
+          "another S writer skips SV_EntTraceStartSound")
+    check("SV_EntTraceName (PROG_TO_EDICT (*sv_globals.self)));" in ts,
+          "S does not say whose code played the sound")
     # Every inventory field the trace reads is a float or string field in some progs.
     names = re.search(r"enttrace_inv_names\[\] =\s*\{(.*?)\};", src, re.S)
     check(names and '"health"' in names.group(1) and '"rings"' in names.group(1),
@@ -267,6 +270,30 @@ def test_fired_twice():
           "a door set off twice is compared on its first fire's clock only")
 
 
+def test_player_sounds():
+    # *8 prints its message and beeps on the player; the player's own
+    # sounds (no map entity's code) are not compared.
+    def run(sample, chan=2):
+        text = "# enttrace 2\nM\te1m1\t1234\t3\n"
+        for i in range(200):
+            t = 1.0 + i / 72
+            text += "T\t%.4f\n" % t
+            if i == 0:
+                text += "F\t%.4f\t*8\ttouch\n" % t
+            if i == 36:
+                text += "S\tplayer\t%d\t%s\t*8\n" % (chan, sample)
+                text += "S\tplayer\t4\tplayer/land.wav\tplayer\n"
+        return enttrace.parse(text)
+    ref = run("quake:misc/talk.wav")
+    check([x[1:] for x in ref.psounds.get("*8", ())] == [(2, "quake:misc/talk.wav")] and list(ref.psounds) == ["*8"],
+          "a beep is not the entity's psound: %s" % ref.psounds)
+    check(enttrace.diff(ref, ref) == [], "a beep differs from itself")
+    d = enttrace.diff(ref, run("misc/comm.wav"))
+    check([(x["key"], x["field"]) for x in d] == [("*8", "psample")], "another beep's file: %s" % d)
+    d = enttrace.diff(ref, run("quake:misc/talk.wav", 4))
+    check([(x["key"], x["field"]) for x in d] == [("*8", "psound")], "another beep's channel: %s" % d)
+
+
 def test_pickups():
     def run(gain, loss=None, rot=False):
         inv = [(1.1, {"health": 1, "items": 4096})]
@@ -411,7 +438,7 @@ def test_fire_plan():
 
 
 def main():
-    for t in (test_format, test_diff, test_events, test_prints, test_linked, test_delayed, test_fired_twice, test_pickups, test_point_entities,
+    for t in (test_format, test_diff, test_events, test_prints, test_linked, test_delayed, test_fired_twice, test_player_sounds, test_pickups, test_point_entities,
               test_allowlist, test_fire_plan):
         t()
     if FAILS:

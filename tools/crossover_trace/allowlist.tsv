@@ -12,3 +12,7 @@ maps	start	trigger_setskill	present	#1175 table (quakemap_spawn.h): trigger_sets
 *	*	light	used	Measurement, not behaviour (#1195): Hexen II toggles a targeted light by its style from SUB_UseTargets (lightstyle_change), never through light.use, so there is no use call to see. The style change itself is not traced yet.
 *	e1m4	*13	sound	The maintainer decision on #1195 (issuecomment-7849361243): a train used a second time keeps Hexen II's pause. The run uses this train and then its trigger_counter does, so Hexen II's pauses (decap 2) where Quake's carries on, and it has no stop to sound.
 *	e1m4	*13	sample	Same train, same decision (#1195, issuecomment-7849361243): paused, it plays no stop sound to compare.
+*	*	item_*	psample	A Quake pickup is the Hexen II item of the #1175/#1174 tables, so the pickup sound it plays on the player is that item's own code, and its file, by the maintainer's rule that every sound comes from the game its source belongs to (#1168).
+*	*	item_*	psound	Same pickups (#1175, #1168): Hexen II's item code plays its pickup sound on CHAN_VOICE where Quake's plays CHAN_ITEM.
+*	*	weapon_*	psample	A Quake weapon is the class weapon of the #1174/#1175 tables, and its pickup sound is that Hexen II code's file (#1168).
+*	*	weapon_*	psound	Same weapons (#1175, #1168): Hexen II's weapon pickup plays on its own channel.
