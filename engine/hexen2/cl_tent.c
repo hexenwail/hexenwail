@@ -24,6 +24,8 @@
 // HEADER FILES ------------------------------------------------------------
 
 #include "quakedef.h"
+#include "quake_sound.h"
+#include "quake_tent.h"
 
 static cvar_t	cl_truelightning = {"cl_truelightning", "1", CVAR_ARCHIVE};
 
@@ -38,7 +40,7 @@ static cvar_t	cl_truelightning = {"cl_truelightning", "1", CVAR_ARCHIVE};
 #define	TE_SUPERSPIKE			1
 #define	TE_GUNSHOT			2
 #define	TE_EXPLOSION			3
-//#define	TE_TAREXPLOSION			4
+#define	TE_TAREXPLOSION			4	/* Quake's tarbaby; arrives only as Quake's (#1213) */
 #define	TE_LIGHTNING1			5
 #define	TE_LIGHTNING2			6
 #define	TE_WIZSPIKE			7
@@ -103,6 +105,11 @@ static sfx_t *cl_sfx_ric1;
 static sfx_t *cl_sfx_ric2;
 static sfx_t *cl_sfx_ric3;
 static sfx_t *cl_sfx_r_exp3;
+/* Quake's copies, for temp entities Quake's code raised (quake_tent.h,
+ * #1213); NULL with no Quake PAK mounted. */
+static struct {
+	sfx_t *tink1, *ric1, *ric2, *ric3, *r_exp3, *wizhit, *knighthit;
+} cl_qsfx;
 #ifdef QUAKE2
 static sfx_t *cl_sfx_imp;
 static sfx_t *cl_sfx_rail;
@@ -115,6 +122,22 @@ static sfx_t *cl_sfx_rail;
 // CL_InitTEnts
 //
 //==========================================================================
+
+/* Quake's copy of sound/<name> under its private name, or NULL when no
+ * Quake PAK is mounted or neither game has the file (hknight/hit.wav is
+ * not in the shareware PAK). */
+static sfx_t *CL_PrecacheQuakeTEntSound (const char *name)
+{
+	char	path[MAX_QPATH], quake[MAX_QPATH];
+
+	if (FS_QuakeMode () == FS_QUAKE_NONE)
+		return NULL;
+	q_snprintf (path, sizeof(path), "sound/%s", name);
+	if (!FS_FileExists (path, NULL))
+		return NULL;
+	q_snprintf (quake, sizeof(quake), "%s%s", QUAKE_SOUND_PREFIX, name);
+	return S_PrecacheSound (quake);
+}
 
 /*
 =================
@@ -129,6 +152,13 @@ every clear.  CL_InitTEnts itself cannot be re-run: it registers a cvar.
 */
 void CL_PrecacheTEntSounds (void)
 {
+	cl_qsfx.tink1 = CL_PrecacheQuakeTEntSound ("weapons/tink1.wav");
+	cl_qsfx.ric1 = CL_PrecacheQuakeTEntSound ("weapons/ric1.wav");
+	cl_qsfx.ric2 = CL_PrecacheQuakeTEntSound ("weapons/ric2.wav");
+	cl_qsfx.ric3 = CL_PrecacheQuakeTEntSound ("weapons/ric3.wav");
+	cl_qsfx.r_exp3 = CL_PrecacheQuakeTEntSound ("weapons/r_exp3.wav");
+	cl_qsfx.wizhit = CL_PrecacheQuakeTEntSound ("wizard/hit.wav");
+	cl_qsfx.knighthit = CL_PrecacheQuakeTEntSound ("hknight/hit.wav");
 	cl_sfx_tink1 = S_PrecacheSound ("weapons/tink1.wav");
 	cl_sfx_ric1 = S_PrecacheSound ("weapons/ric1.wav");
 	cl_sfx_ric2 = S_PrecacheSound ("weapons/ric2.wav");
@@ -184,11 +214,16 @@ void CL_ParseTEnt(void)
 	CL_ParseTEntType (MSG_ReadByte());
 }
 
+/* Quake's copy for a Quake source, Hexen II's otherwise (or if Quake's
+ * is missing). */
+#define TEntSfx(name)	(quake && cl_qsfx.name ? cl_qsfx.name : cl_sfx_##name)
+
 /* The body of CL_ParseTEnt for a type byte the caller has already read.
  * The HexenWorld parser (cl_hw_tent.inc) hands its effects that share this
  * numbering and payload straight to it rather than drawing them twice. */
 void CL_ParseTEntType(int type)
 {
+	int quake;
 	vec3_t pos;
 #ifdef QUAKE2
 	vec3_t endpos;
@@ -197,6 +232,7 @@ void CL_ParseTEntType(int type)
 	int rnd;
 //	int colorStart, colorLength;
 
+	type = QuakeTEnt_FromWire (type, &quake);
 	switch (type)
 	{
 	case TE_WIZSPIKE:
@@ -218,21 +254,37 @@ void CL_ParseTEntType(int type)
 			R_RunParticleEffect (pos, vec3_origin, 226, 20);
 		else
 			R_RunParticleEffect (pos, vec3_origin, 0, type == TE_SPIKE ? 10 : 20);
+		/* Quake's scrag and death knight hits have their own sound
+		 * (Ironwail Quake/cl_tent.c); Hexen II never played one. */
+		if (quake && type == TE_WIZSPIKE && cl_qsfx.wizhit)
+			S_StartSound (-1, 0, cl_qsfx.wizhit, pos, 1, 1);
+		if (quake && type == TE_KNIGHTSPIKE && cl_qsfx.knighthit)
+			S_StartSound (-1, 0, cl_qsfx.knighthit, pos, 1, 1);
 		if (type != TE_SPIKE && type != TE_SUPERSPIKE)
 			break;
 
 		if (rand() % 5)
-			S_StartSound (-1, 0, cl_sfx_tink1, pos, 1, 1);
+			S_StartSound (-1, 0, TEntSfx(tink1), pos, 1, 1);
 		else
 		{
 			rnd = rand() & 3;
 			if (rnd == 1)
-				S_StartSound (-1, 0, cl_sfx_ric1, pos, 1, 1);
+				S_StartSound (-1, 0, TEntSfx(ric1), pos, 1, 1);
 			else if (rnd == 2)
-				S_StartSound (-1, 0, cl_sfx_ric2, pos, 1, 1);
+				S_StartSound (-1, 0, TEntSfx(ric2), pos, 1, 1);
 			else
-				S_StartSound (-1, 0, cl_sfx_ric3, pos, 1, 1);
+				S_StartSound (-1, 0, TEntSfx(ric3), pos, 1, 1);
 		}
+		break;
+
+	case TE_TAREXPLOSION:	/* Quake's tarbaby (Ironwail Quake/cl_tent.c) */
+		pos[0] = MSG_ReadCoord ();
+		pos[1] = MSG_ReadCoord ();
+		pos[2] = MSG_ReadCoord ();
+		if (msg_badread)
+			break;
+		R_BlobExplosion (pos);
+		S_StartSound (-1, 0, TEntSfx(r_exp3), pos, 1, 1);
 		break;
 
 	case TE_EXPLOSION:	// rocket explosion
@@ -256,7 +308,7 @@ void CL_ParseTEntType(int type)
 		dl->color[1] = 0.2;
 		dl->color[2] = 0.2;
 		dl->color[3] = 0.7;
-		S_StartSound (-1, 0, cl_sfx_r_exp3, pos, 1, 1);
+		S_StartSound (-1, 0, TEntSfx(r_exp3), pos, 1, 1);
 		break;
 
 	case TE_LIGHTNING1:

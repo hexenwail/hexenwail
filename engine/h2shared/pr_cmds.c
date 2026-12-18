@@ -21,6 +21,7 @@
 
 #include "quakedef.h"
 #include "quake_sound.h"
+#include "quake_tent.h"
 #ifdef PLATFORM_WINDOWS
 #include <windows.h>
 #endif
@@ -3437,9 +3438,43 @@ static sizebuf_t *WriteDest (void)
 	return NULL;
 }
 
+#ifndef H2W
+/* The svc_temp_entity byte Quake's code last wrote (quake_tent.h, #1213):
+ * the buffer and its size just after it, so the very next byte written to
+ * that buffer is the type. */
+static sizebuf_t	*pr_qtent_buf;
+static int		pr_qtent_at = -1;
+
+static int PR_QuakeTEntByte (sizebuf_t *buf, int value)
+{
+	if (buf == pr_qtent_buf && buf->cursize == pr_qtent_at)
+		value = QuakeTEnt_ToWire (value);
+	pr_qtent_buf = NULL;
+	return value;
+}
+
+static void PR_QuakeTEntNote (sizebuf_t *buf, int value)
+{
+	if (value == svc_temp_entity && PR_InQuakeCode () && FS_QuakeMode () != FS_QUAKE_NONE)
+	{
+		pr_qtent_buf = buf;
+		pr_qtent_at = buf->cursize;
+	}
+}
+#endif
+
 static void PF_WriteByte (void)
 {
-	MSG_WriteByte (WriteDest(), G_FLOAT(OFS_PARM1));
+	sizebuf_t	*buf = WriteDest();
+	int		value = G_FLOAT(OFS_PARM1);
+
+#ifndef H2W
+	value = PR_QuakeTEntByte (buf, value);
+	MSG_WriteByte (buf, value);
+	PR_QuakeTEntNote (buf, value);
+#else
+	MSG_WriteByte (buf, value);
+#endif
 }
 
 static void PF_WriteChar (void)

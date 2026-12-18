@@ -181,6 +181,8 @@ selects. Every sound comes from the game it belongs to, even where both
 games have a file of the same name, such as `misc/secret.wav`: Quake's
 doors, buttons, secrets, ambient sounds and monsters sound as they do in
 Quake, and your Hexen II class and its weapons as they do in Hexen II.
+That includes the impacts: an ogre's grenade explodes with Quake's
+`weapons/r_exp3.wav`.
 Load crossover
 saves with the same gamecode, Quake PAK and crossover mode. This is
 a combat preview, not full campaign support.
@@ -193,7 +195,8 @@ drawn from the PAK's own `gfx.wad` with its palette and font: health,
 armor, ammunition, weapons, keys, powerups, the face, the scoreboard
 (hold Tab), and the level-complete and episode-end screens.
 `viewsize 110` keeps only the bottom row and `viewsize 120` hides it.
-The sounds are Quake's own, the screen tints for the quad damage,
+The sounds are Quake's own, explosions, ricochets and spike hits
+included, the screen tints for the quad damage,
 pentagram, ring and biosuit are Quake's, and centered messages break
 their lines as in Quake. The gamecode sees Quake's `registered`, not
 Hexen II's: 1 only when the Quake archive holds the registered game's

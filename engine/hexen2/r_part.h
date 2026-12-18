@@ -87,8 +87,8 @@ void R_DarkFieldParticles (entity_t *ent);
 void R_EntityParticles (entity_t *ent);
 
 /*
- * NOTES: R_EntityParticles, R_ParticleExplosion2
- *	and R_BlobExplosion actually are not used.
+ * NOTES: R_EntityParticles and R_ParticleExplosion2
+ *	actually are not used; R_BlobExplosion draws Quake's tarbaby (#1213).
  */
 
 #endif	/* __R_PART_H */
