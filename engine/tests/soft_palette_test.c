@@ -20,6 +20,7 @@ void VID_ShiftPalette (const byte *palette)
 void Cvar_SetQuick (cvar_t *var, const char *value)
 {
 	var->value = atof (value);
+	var->integer = atoi (value);
 	var->flags |= CVAR_CHANGED;
 }
 
@@ -29,7 +30,7 @@ static int Mix (int src, int dst, int weight)
 }
 
 /* Expected 0..256 weights after decay, applied in original software order. */
-static void Check (int water, int damage, int bonus, int frozen, int gray, int intervention)
+static void CheckBlend (int water, int damage, int bonus, int frozen, int gray, int intervention, int master)
 {
 	static const int brown[] = {130, 80, 50}, red[] = {255, 0, 0};
 	static const int gold[] = {215, 186, 69}, ice[] = {20, 70, 255};
@@ -50,23 +51,34 @@ static void Check (int water, int damage, int bonus, int frozen, int gray, int i
 		for (j = 0; j < 3; j++)
 		{
 			int v = Mix (rgb[j], intensity, gray);
-			assert (displayed[i + j] == Mix (v, 255, intervention));
+			v = Mix (v, 255, intervention);
+			assert (displayed[i + j] == Mix (base[i + j], v, master));
 		}
 	}
 }
 
+static void Check (int water, int damage, int bonus, int frozen, int gray, int intervention)
+{
+	CheckBlend (water, damage, bonus, frozen, gray, intervention, 256);
+}
+
+static void CheckUnchanged (void)
+{
+	int count = submissions;
+	V_UpdatePalette ();
+	assert (submissions == count);
+}
+
 static void CheckContrast (void)
 {
-	int i, count;
+	int i;
 
 	/* An unchanged frame must not upload another palette. */
 	Cvar_SetQuick (&v_contrast, "1.5");
 	V_UpdatePalette ();
 	for (i = 0; i < 768; i++)
 		assert (displayed[i] == (base[i] >= 170 ? 255 : (3 * base[i] + 1) / 2));
-	count = submissions;
-	V_UpdatePalette ();
-	assert (submissions == count);
+	CheckUnchanged ();
 
 	Cvar_SetQuick (&v_contrast, "3e38");
 	V_UpdatePalette ();
@@ -84,6 +96,20 @@ static void CheckContrast (void)
 	Cvar_SetQuick (&v_gamma, "0.5");
 	V_UpdatePalette ();
 	assert (displayed[0] == 158 && displayed[1] == 180 && displayed[2] == 211);
+	Cvar_SetQuick (&gl_cshiftpercent, "50");
+	V_UpdatePalette ();
+	for (i = 0; i < 768; i++)
+	{
+		static const int brown[] = {130, 80, 50};
+		int v = Mix (base[i], Mix (base[i], brown[i % 3], 128), 128);
+		double gain = v * 1.5;
+		assert (displayed[i] == (gain >= 255 ? 255 : (int)(255 * sqrt ((gain + 0.5) / 255.5) + 0.5)));
+	}
+	Cvar_SetQuick (&gl_polyblend, "0");
+	V_UpdatePalette ();
+	assert (displayed[0] == 11 && displayed[1] == 187 && displayed[2] == 255);
+	Cvar_SetQuick (&gl_polyblend, "1");
+	Cvar_SetQuick (&gl_cshiftpercent, "100");
 	Cvar_SetQuick (&v_contrast, "1");
 	V_UpdatePalette ();
 	for (i = 0; i < 768; i++)
@@ -109,6 +135,8 @@ int main (void)
 		base[i] = i * 91;
 	v_gamma.value = v_contrast.value = 1;
 	cls.state = ca_active;
+	gl_polyblend.integer = 1;
+	gl_cshiftpercent.value = 100;
 	gl_cshiftpercent_contents.value = gl_cshiftpercent_damage.value = 100;
 	gl_cshiftpercent_bonus.value = gl_cshiftpercent_powerup.value = 100;
 
@@ -126,6 +154,18 @@ int main (void)
 	Check (128, 120, 50, 65, 0, 48);
 	Cvar_SetQuick (&gl_cshiftpercent_damage, "50");
 	Check (128, 60, 50, 65, 0, 48);
+	Cvar_SetQuick (&gl_cshiftpercent, "50");
+	CheckBlend (128, 60, 50, 65, 0, 48, 128);
+	CheckUnchanged ();
+	Cvar_SetQuick (&gl_polyblend, "0");
+	Check (0, 0, 0, 0, 0, 0);
+	CheckUnchanged ();
+	Cvar_SetQuick (&gl_polyblend, "1");
+	CheckBlend (128, 60, 50, 65, 0, 48, 128);
+	Cvar_SetQuick (&gl_cshiftpercent, "0");
+	Check (0, 0, 0, 0, 0, 0);
+	Cvar_SetQuick (&gl_cshiftpercent, "100");
+	Check (128, 60, 50, 65, 0, 48);
 	Cvar_SetQuick (&gl_cshiftpercent_bonus, "-10");
 	Check (128, 60, 0, 65, 0, 48);
 	Cvar_SetQuick (&gl_cshiftpercent_powerup, "20");
@@ -138,6 +178,13 @@ int main (void)
 	Cvar_SetQuick (&gl_cshiftpercent_damage, "100");
 	Cvar_SetQuick (&gl_cshiftpercent_bonus, "100");
 	Check (128, 60, 10, 13, 0, 48);
+	Cvar_SetQuick (&gl_polyblend, "0");
+	Check (0, 0, 0, 0, 0, 0);
+	host_frametime = 0.1;
+	CheckUnchanged ();
+	Cvar_SetQuick (&gl_polyblend, "1");
+	host_frametime = 0;
+	Check (128, 15, 0, 13, 0, 48);
 	host_frametime = 1;
 	cl.v.artifact_active = ARTFLAG_STONED;
 	Cvar_SetQuick (&gl_cshiftpercent_powerup, "100");
@@ -145,6 +192,15 @@ int main (void)
 	host_frametime = 0;
 	Cvar_SetQuick (&gl_cshiftpercent_powerup, "50");
 	Check (128, 0, 0, 0, 128, 48);
+	Cvar_SetQuick (&gl_cshiftpercent, "50");
+	CheckBlend (128, 0, 0, 0, 128, 48, 128);
+	Cvar_SetQuick (&gl_cshiftpercent, "-1");
+	Check (0, 0, 0, 0, 0, 0);
+	Cvar_SetQuick (&gl_cshiftpercent, "3e38");
+	Check (128, 0, 0, 0, 128, 48);
+	Cvar_SetQuick (&gl_cshiftpercent, "nan");
+	Check (0, 0, 0, 0, 0, 0);
+	Cvar_SetQuick (&gl_cshiftpercent, "100");
 	Cvar_SetQuick (&gl_cshiftpercent_powerup, "0");
 	Check (128, 0, 0, 0, 0, 48);
 
