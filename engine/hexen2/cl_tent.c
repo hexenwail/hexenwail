@@ -83,6 +83,7 @@ typedef struct
 // PRIVATE FUNCTION PROTOTYPES ---------------------------------------------
 
 static void ParseStream(int type);
+static void ParseQuakeBeam(int type);
 static stream_t *NewStream(int ent, int tag);
 static entity_t *NewStreamEntity(void);
 
@@ -261,13 +262,7 @@ void CL_ParseTEntType(int type)
 	case TE_LIGHTNING1:
 	case TE_LIGHTNING2:
 	case TE_LIGHTNING3:
-		MSG_ReadShort();
-		MSG_ReadCoord();
-		MSG_ReadCoord();
-		MSG_ReadCoord();
-		MSG_ReadCoord();
-		MSG_ReadCoord();
-		MSG_ReadCoord();
+		ParseQuakeBeam(type);
 		break;
 
 	case TE_STREAM_CHAIN:
@@ -327,6 +322,44 @@ void CL_ParseTEntType(int type)
 		// Don't crash, just skip this effect
 		break;
 	}
+}
+
+//==========================================================================
+//
+// ParseQuakeBeam
+//
+//==========================================================================
+
+/* Quake gamecode's lightning: the shambler, the player's lightning gun and
+ * Chthon.  Only a server running Quake gamecode precaches the bolt models,
+ * so a Hexen II or HexenWorld server's beam is still read and dropped. */
+static void ParseQuakeBeam(int type)
+{
+	static const char *const names[] =
+		{ "progs/bolt.mdl", "progs/bolt2.mdl", "progs/bolt3.mdl" };
+	const char	*name = names[type == TE_LIGHTNING1 ? 0 : type == TE_LIGHTNING2 ? 1 : 2];
+	qmodel_t	*models[4] = { NULL, NULL, NULL, NULL };
+	vec3_t		source, dest;
+	int		ent, i;
+
+	ent = MSG_ReadShort();
+	source[0] = MSG_ReadCoord();
+	source[1] = MSG_ReadCoord();
+	source[2] = MSG_ReadCoord();
+	dest[0] = MSG_ReadCoord();
+	dest[1] = MSG_ReadCoord();
+	dest[2] = MSG_ReadCoord();
+
+	for (i = 1; i < MAX_MODELS; i++)
+		if (cl.model_precache[i] && !strcmp(cl.model_precache[i]->name, name))
+		{
+			models[0] = cl.model_precache[i];
+			break;
+		}
+	/* Quake's beam lasts 0.2 seconds and replaces the entity's previous
+	 * one.  Its start follows only the local player. */
+	CL_CreateStream(type, ent, ent == cl.viewentity ? STREAM_ATTACHED : 0,
+			0, 0.2, 0, models, source, dest, NULL);
 }
 
 //==========================================================================
@@ -720,6 +753,13 @@ void CL_UpdateTEnts(void)
 				ent->drawflags = MLS_ABSLIGHT;
 				ent->abslight = 128;
 				ent->frame = rand() % 5;
+				break;
+			case TE_LIGHTNING1:
+			case TE_LIGHTNING2:
+			case TE_LIGHTNING3:
+				ent->angles[2] = rand() % 360;
+				ent->drawflags = MLS_ABSLIGHT;
+				ent->abslight = 128;
 				break;
 
 			default:
