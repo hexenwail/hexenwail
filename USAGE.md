@@ -23,6 +23,17 @@ FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
 
+## Screenshots
+
+F12 saves a PNG on GPU renderers or a PCX in the web software renderer.
+To choose a format for one shot, enter `screenshot png`, `screenshot tga`
+or `screenshot jpg 95` in the console. JPEG quality ranges from 1 to 100
+and defaults to 90. The software renderer also accepts `screenshot pcx`.
+
+Set `cl_screenshotname "shots/%map%/view"` to group captures by map.
+Leave off the extension. Repeating a name adds a number instead of
+overwriting the previous shot.
+
 ## Quake shareware maps
 
 With registered Hexen II data, run
