@@ -39,6 +39,8 @@ The optional particle atlas must survive a map purge and render the same
 as a fresh upload after vid_restart, not merely agree across backends.
 The wall-hit view checks that each of the three decals changes its own
 part of the wall and that disabling decals clears all three.
+The light-probe view checks that a lit ceiling brightens a model over a
+dark floor, but not one out of reach, and that disabling restores the view.
 
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
@@ -72,6 +74,7 @@ VIEWS = (
     ('synth2-spawn', 'synth2', ''),
     ('particle-atlas', 'synth2', ''),
     ('wall-hits', 'synth1', '0 -400 32 0 270 0'),
+    ('light-probes', 'synth1', '-240 -144 32 0 270 0'),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -164,6 +167,25 @@ def check_wall_hits(bare, marked, cleared):
     return None
 
 
+def check_light_probes(default, enabled, disabled):
+    original = png_pixels(default)
+    if png_pixels(disabled) != original:
+        return 'r_lightprobes 0 did not restore the default view'
+    _, _, bpp, before = original
+    _, _, epp, after = png_pixels(enabled)
+    # The green pyramid is centred 96 units ahead. At 90 degrees FOV
+    # its base spans x=256..384 at y=304 and its tip is at y=187.
+    # Require a visible lift across the face, not just changed edges.
+    bright = sum(after[y][x*epp+1] - before[y][x*bpp+1] > OFF_BY
+                 for y in range(232, 296) for x in range(288, 352))
+    if bright < 2000:
+        return f'light probes: only {bright} brightened pixels (need 2000)'
+    # The lower model at screen left rules out a blanket ambient lift.
+    if any(before[y][128*bpp:192*bpp] != after[y][128*epp:192*epp] for y in range(320, 384)):
+        return 'light probes changed a model beyond probe range'
+    return None
+
+
 def render(engine, base, out, view, mesa):
     name, mapname, pos = view
     u = out / name / 'userdir'
@@ -174,6 +196,7 @@ def render(engine, base, out, view, mesa):
         cfg.append('setpos ' + pos)
     atlas = name == 'particle-atlas'
     decals = name == 'wall-hits'
+    probes = name == 'light-probes'
     if atlas:
         # Switch after the startup texture cutoff, then purge map slots.
         # Let the player land; face a static wall rather than the pool.
@@ -197,6 +220,19 @@ def render(engine, base, out, view, mesa):
                 'cl_screenshotname shots/02-marked', 'screenshot', 'wait;wait',
                 'r_decals 0', 'r_decals 1', W10,
                 'cl_screenshotname shots/03-cleared', 'screenshot', 'wait;wait']
+    elif probes:
+        # The southwest pillar shadows the floor from the light above
+        # it. Both models' horizontal rays miss the pillar and walls;
+        # the lit ceiling at z=320 is 238 and 268 units away respectively.
+        # Face south, away from the animated entities. Leave the first
+        # shot at the engine default and let the camera settle.
+        cfg += ['r_drawparticles 0', 'testentity models/synth.mdl -240 -240 82 0 0 0 0',
+                'testentity models/synth.mdl -192 -240 52 0 0 0 0', W10, W10, W10,
+                'cl_screenshotname shots/01-default', 'screenshot', 'wait;wait',
+                'r_lightprobes 1', W10,
+                'cl_screenshotname shots/02-enabled', 'screenshot', 'wait;wait',
+                'r_lightprobes 0', W10,
+                'cl_screenshotname shots/03-disabled', 'screenshot', 'wait;wait']
     else:
         cfg += [W10, 'screenshot', 'wait;wait']
     cfg += ['echo GLESCMP-DONE', 'quit']
@@ -214,7 +250,7 @@ def render(engine, base, out, view, mesa):
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
     text = qlog.read_text(errors='replace') if qlog else ''
     renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
-    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != (3 if atlas or decals else 1):
+    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != (3 if atlas or decals or probes else 1):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
     if atlas:
         if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
@@ -227,8 +263,8 @@ def render(engine, base, out, view, mesa):
         if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
             return None, 'atlas: %d pixels changed on restart, %d on disable; see %s' % (
                 drift, changed, out / name)
-    if decals:
-        error = check_wall_hits(*shots)
+    if decals or probes:
+        error = check_wall_hits(*shots) if decals else check_light_probes(*shots)
         if error:
             return None, f'{error}; see {out / name}'
         return shots[1], renderer

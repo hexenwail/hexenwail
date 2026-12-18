@@ -516,6 +516,11 @@ solid walls, floors and ceilings. The last 128 marks fade out over 30
 seconds. Changing maps or setting `r_decals 0` (the default) clears them.
 Available in GL, GLES/WebGL2 and `-gpu`, not the software renderer.
 
+If models look black on a dark floor beside a lit wall, try `r_lightprobes 1`.
+Models pick up some of the colour of nearby walls and ceilings. This leaves
+the weapon in your hand and the light level monsters see unchanged. The
+default `0` keeps floor-only sampling. GL, GLES/WebGL2 and `-gpu` only.
+
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|
 | Pickup and missile lights | `r_dlight_profiles 1` enables jsHexen2's 16 light profiles on live pickups, artifacts, missiles and light sources (default `0`). Requires `r_dynamic 1` and `gl_extra_dynamic_lights 1`. `gl_coloredlight 0` makes them white; `gl_torch_dlight 0` disables torch lights. Profiles replace automatic lights, not mapper overrides. `r_dlight_model_list` still adds native torch lights. |
