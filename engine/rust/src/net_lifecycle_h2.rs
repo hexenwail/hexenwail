@@ -104,12 +104,9 @@ pub unsafe extern "C" fn NET_Init() {
 #[no_mangle]
 pub unsafe extern "C" fn NET_Shutdown() {
     SetNetTime();
-    let mut sock = net_activeSockets;
-    while !sock.is_null() {
-        NET_Close(sock);
-        // Follow the post-close link, as in C: recycling redirects next to
-        // the free list, not necessarily to the next active connection.
-        sock = (*sock).next;
+    // Closing the head unlinks it and repurposes its next link for the free list.
+    while !net_activeSockets.is_null() {
+        NET_Close(net_activeSockets);
     }
     each_driver(|| {
         let d = driver(net_driverlevel);

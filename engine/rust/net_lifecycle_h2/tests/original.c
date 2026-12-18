@@ -378,12 +378,11 @@ NET_Shutdown
 
 void NET_Shutdown (void)
 {
-	qsocket_t	*sock;
-
 	SetNetTime();
 
-	for (sock = net_activeSockets; sock; sock = sock->next)
-		NET_Close(sock);
+	/* #1120: NET_Close recycles the socket's next link. */
+	while (net_activeSockets)
+		NET_Close(net_activeSockets);
 
 //
 // shutdown the drivers
