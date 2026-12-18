@@ -752,14 +752,8 @@ static void R_DrawEntitiesOnList (void)
 	{
 		currententity = cl_visedicts[i];
 
-		if (currententity == &cl_entities[cl.viewentity])
-		{
-			if (chase_active.integer == 0)
-				continue;	// don't draw the player
-			else
-			// chase-cam pitch adj. by FrikaC
-				currententity->angles[0] *= 0.3;
-		}
+		if (currententity == &cl_entities[cl.viewentity] && !chase_active.integer)
+			continue;	// don't draw the player in first person
 
 		switch (currententity->model->type)
 		{

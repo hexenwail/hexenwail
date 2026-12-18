@@ -452,6 +452,9 @@ static void R_AliasSetUpTransform (int trivial_accept, int pimp_flags)
 	{
 		angles[ROLL] = currententity->angles[ROLL];
 		angles[PITCH] = -currententity->angles[PITCH];
+		// Use the same draw-local chase pitch for bounds and vertices.
+		if (chase_active.integer && currententity == &cl_entities[cl.viewentity])
+			angles[PITCH] *= 0.3f;
 		if ((currententity->model->flags & EF_ROTATE) ||
 			(pimp_flags & EF_SPIN))
 		{

@@ -3,12 +3,14 @@
 #include <float.h>
 #include <stddef.h>
 #include "../hexen2/r_main.c"
+#include "../h2shared/r_sprite.c"
 
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS], *currententity;
 dlight_t cl_dlights[MAX_DLIGHTS];
 cvar_t scr_fov, scr_viewsize, chase_active;
 vec3_t modelorg, r_entorigin;
+clipplane_t view_clipplanes[4];
 int ubasestep, errorterm, erroradjustup, erroradjustdown;
 byte globalcolormap[VID_GRADES * 256], lastglobalcolor, *lastsourcecolormap;
 
@@ -56,6 +58,8 @@ void *Mod_Extradata (qmodel_t *mod) { return mod->cache.data; }
 qpic_t *Draw_CachePic (const char *path) { abort (); }
 void CON_Printf (unsigned int flags, const char *fmt, ...) { abort (); }
 void Sys_Error (const char *error, ...) { abort (); }
+void TransformVector (vec3_t in, vec3_t out) { abort (); }
+void D_DrawSprite (void) { abort (); }
 
 static void SetupDraw (int flags, int ex_flags, int drawflags)
 {
@@ -193,6 +197,42 @@ static void CheckMinlight (void)
 	CheckGun (130, 1, true);
 	r_dynamic.integer = 0;
 	mesh.vertices[0].v[1] = 0;
+}
+
+static void CheckChasePitch (void)
+{
+	mspriteframe_t frame = {.width = 1, .height = 1};
+	msprite_t sprite = {.type = SPR_ORIENTED, .numframes = 1, .frames = {{SPR_SINGLE, &frame}}};
+	qmodel_t oriented = {.type = mod_sprite, .cache = {.data = &sprite}};
+
+	cl.viewentity = 1;
+	chase_active.integer = 1;
+	r_fullbright.integer = 1;
+	for (int i = 1; i <= 2; i++)
+	{
+		currententity = &cl_entities[i];
+		currententity->angles[PITCH] = -40;
+		SetupDraw (0, 0, MLS_NONE);
+		R_PrepareAlias ();
+		/* At -12 degrees the triangle spans rows 12..34 and fits the
+		 * viewport. At -40 it starts at row 25 and extends offscreen. */
+		assert (currententity->trivial_accept == (i == 1));
+		assert (pixels[20][490] == (i == 1 ? TRANSLATED : BACKGROUND));
+		assert (pixels[37][490] == (i == 1 ? BACKGROUND : TRANSLATED));
+
+		/* An oriented sprite uses the opposite pitch sign. Backface
+		 * culling happens after its axes are built, before projection. */
+		currententity->model = &oriented;
+		modelorg[0] = 1;
+		R_DrawSprite ();
+		assert (fabs (r_spritedesc.vpn[2] - sin ((i == 1 ? 12 : 40) * M_PI / 180)) < 1e-6);
+		assert (currententity->angles[PITCH] == -40);
+		modelorg[0] = 0;
+		currententity->angles[PITCH] = 0;
+		currententity->model = &model;
+	}
+	r_fullbright.integer = 0;
+	chase_active.integer = 0;
 }
 
 static void CheckProjection (void)
@@ -335,6 +375,7 @@ int main (void)
 	r_refdef.vrectbottom = r_refdef.aliasvrectbottom = HEIGHT;
 
 	CheckMinlight ();
+	CheckChasePitch ();
 
 	currententity = &cl_entities[1];
 	currententity->trivial_accept = 1;

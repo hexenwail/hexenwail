@@ -369,8 +369,14 @@ void R_DrawSprite (void)
 	else if (psprite->type == SPR_ORIENTED)
 	{
 	// generate the sprite's axes, according to the sprite's world orientation
-		AngleVectors (currententity->angles, r_spritedesc.vpn,
-					  r_spritedesc.vright, r_spritedesc.vup);
+		vec_t *angles = currententity->angles;
+		if (chase_active.integer && currententity == &cl_entities[cl.viewentity])
+		{
+			VectorCopy (angles, tvec);
+			tvec[PITCH] *= 0.3f;
+			angles = tvec;
+		}
+		AngleVectors (angles, r_spritedesc.vpn, r_spritedesc.vright, r_spritedesc.vup);
 	}
 	else if (psprite->type == SPR_VP_PARALLEL_ORIENTED)
 	{
