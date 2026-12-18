@@ -187,6 +187,7 @@ window.Module = {
         FS.writeFile('/persistent/' + path, bytes);
       }
       const args = ['-basedir', '/persistent'];
+      if (SCREENSHOT) args.push('+bind', 'F11', '"screenshot png"');
       if (MODE === 'map') args.push(...EXTRA_ARGS, '+oem', '+registered', '+map', 'demo1');
       note('[smoke] callMain ' + args.join(' '));
       Module.callMain(args);
@@ -205,6 +206,7 @@ window.Module = {
 // then inspect the new file in the engine's filesystem. A WebGL shot read
 // back after the frame was presented comes out black (#405).
 const SCREENSHOT = $screenshot_flag;
+const K_F11 = 145;
 const K_F12 = 146;
 function* walkFiles(dir) {
   const FS = Module.FS || window.FS;
@@ -218,16 +220,27 @@ function* walkFiles(dir) {
   }
 }
 async function checkScreenshot() {
-  const { screenshotPaths, inspectScreenshot } = await import('./wasm-smoke-screenshot.mjs');
+  const { screenshotPaths, inspectScreenshot, readPng } = await import('./wasm-smoke-screenshot.mjs');
   const FS = Module.FS || window.FS;
   const before = screenshotPaths(walkFiles('/'));
+  // Software captures synchronously from the last completed framebuffer.
+  // Queue both commands in the same tick, leaving Raven's F12 bind intact.
+  const software = engineLines.some(s => s.startsWith('Software renderer:'));
   Module._Hexenwail_TouchKey(K_F12, 1);
+  if (software) Module._Hexenwail_TouchKey(K_F11, 1);
   await new Promise(r => setTimeout(r, 200));
   Module._Hexenwail_TouchKey(K_F12, 0);
+  if (software) Module._Hexenwail_TouchKey(K_F11, 0);
   await new Promise(r => setTimeout(r, 3000));
-  const [shot] = screenshotPaths(walkFiles('/'), before);
-  if (!shot) return [false, 'F12 wrote no new .png or .pcx'];
-  return inspectScreenshot(shot, FS.readFile(shot));
+  const shots = [...screenshotPaths(walkFiles('/'), before)];
+  const png = shots.find(p => /\.png$/i.test(p));
+  if (!software) {
+    if (!png) return [false, 'F12 wrote no new .png'];
+    return inspectScreenshot(png, FS.readFile(png));
+  }
+  const pcx = shots.find(p => /\.pcx$/i.test(p));
+  if (!pcx || !png) return [false, 'expected both F12 PCX and explicit PNG'];
+  return inspectScreenshot(pcx, FS.readFile(pcx), await readPng(FS.readFile(png)));
 }
 if (MODE === 'map') {
   setTimeout(async () => {

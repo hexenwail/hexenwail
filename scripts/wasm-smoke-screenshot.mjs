@@ -13,9 +13,9 @@ function nonBlack(bytes, i) {
   return bytes[i] > 16 || bytes[i + 1] > 16 || bytes[i + 2] > 16;
 }
 
-// screen.c's WritePCXfile writes one 8-bit plane followed by a VGA palette.
+// Software screenshots use one 8-bit plane followed by a VGA palette.
 // Count visible pixels directly from the runs, without expanding the frame.
-function inspectPcx(bytes) {
+function inspectPcx(bytes, reference) {
   const end = bytes.length - 1 - 256 * 3;
   if (end < 128 || bytes[end] !== 0x0c) throw new Error('missing PCX palette');
   if (bytes[0] !== 0x0a || bytes[1] !== 5 || bytes[2] !== 1 || bytes[3] !== 8 || bytes[65] !== 1)
@@ -28,6 +28,8 @@ function inspectPcx(bytes) {
   const stride = header.getUint16(66, true);
   if (width <= 0 || height <= 0 || stride < width || stride % 2 !== 0)
     throw new Error('invalid PCX row layout');
+  if (reference && (reference.width !== width || reference.height !== height))
+    throw new Error('PCX and PNG dimensions differ');
 
   let pos = 128, lit = 0;
   for (let y = 0; y < height; y++) {
@@ -40,7 +42,17 @@ function inspectPcx(bytes) {
         index = bytes[pos++];
       }
       // BytesPerLine may include padding, even within the last visible run.
-      if (x < width && nonBlack(bytes, end + 1 + index * 3)) lit += Math.min(count, width - x);
+      const visible = Math.min(count, width - x);
+      const rgb = end + 1 + index * 3;
+      if (visible > 0 && nonBlack(bytes, rgb)) lit += visible;
+      if (reference) {
+        for (let dx = 0; dx < visible; dx++) {
+          const p = 4 * (y * width + x + dx);
+          if (bytes[rgb] !== reference.data[p] || bytes[rgb + 1] !== reference.data[p + 1] ||
+              bytes[rgb + 2] !== reference.data[p + 2])
+            throw new Error(`PCX and PNG differ at ${x + dx},${y}`);
+        }
+      }
       x += count;
     }
   }
@@ -48,22 +60,27 @@ function inspectPcx(bytes) {
   return { width, height, lit };
 }
 
-async function inspectPng(bytes) {
+export async function readPng(bytes) {
   const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
   const c = document.createElement('canvas');
   c.width = bmp.width; c.height = bmp.height;
   const ctx = c.getContext('2d');
   ctx.drawImage(bmp, 0, 0);
-  const px = ctx.getImageData(0, 0, c.width, c.height).data;
+  bmp.close();
+  return ctx.getImageData(0, 0, c.width, c.height);
+}
+
+async function inspectPng(bytes) {
+  const { width, height, data: px } = await readPng(bytes);
   let lit = 0;
   for (let i = 0; i < px.length; i += 4) {
     if (nonBlack(px, i)) lit++;
   }
-  return { width: c.width, height: c.height, lit };
+  return { width, height, lit };
 }
 
-export async function inspectScreenshot(path, bytes) {
-  const { width, height, lit } = /\.pcx$/i.test(path) ? inspectPcx(bytes) : await inspectPng(bytes);
+export async function inspectScreenshot(path, bytes, reference) {
+  const { width, height, lit } = /\.pcx$/i.test(path) ? inspectPcx(bytes, reference) : await inspectPng(bytes);
   const frac = lit / (width * height);
   return [frac > 0.5, `${path} ${width}x${height}, ${(100 * frac).toFixed(1)}% of pixels non-black`];
 }

@@ -86,7 +86,8 @@ Two checks run against the result in CI and work locally too:
 
 With a basedir, set `SMOKE_SCREENSHOT=1` to press F12 in demo1 and check the
 new file (WebGL2 PNG or software PCX). More than half the visible pixels must
-have at least one RGB channel above 16. The screenshot checks also have a
+have at least one RGB channel above 16. In software the smoke test also
+compares the PCX with a PNG of the same frame, pixel for pixel. There is a
 data-free test: `node --test web/test/wasm-smoke-screenshot.test.js`.
 
 ### The two web renderers
