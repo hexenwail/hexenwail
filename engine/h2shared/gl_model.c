@@ -3598,10 +3598,17 @@ static GLuint Mod_LoadFullbrightTexture (const char *name, const byte *data, int
 	if (flags & TEX_QUAKE_PALETTE)
 	{
 		/* Opaque Quake skins and walls use all 32 bright colors. Index
-		 * 255 is a color here, so it cannot double as the mask key. */
+		 * 255 is a color here, so it cannot double as the mask key.
+		 * The rest is opaque black, not transparent: GL_Upload32 floods
+		 * every alpha-0 texel of an RGBA upload with its nearest opaque
+		 * colour, and the world shaders add the mask's rgb without
+		 * reading alpha, so a transparent rest lit a whole Quake brush
+		 * face in its fullbright colour (the red b_explob, #1167).
+		 * Black adds nothing to the world, nor to the alias pass's
+		 * GL_ONE, GL_ONE blend. */
 		unsigned int *rgba = (unsigned int *)Hunk_AllocName (s * sizeof(*rgba), "fb_skin");
 		for (i = 0; i < s; i++)
-			rgba[i] = data[i] >= first ? (gl_quakepalette[data[i]] | MASK_a) : 0;
+			rgba[i] = data[i] >= first ? (gl_quakepalette[data[i]] | MASK_a) : MASK_a;
 		i = GL_LoadTexture (name, (byte *)rgba, width, height, TEX_MIPMAP | TEX_ALPHA | TEX_RGBA | flags);
 		Hunk_FreeToLowMark(j);
 		return i;

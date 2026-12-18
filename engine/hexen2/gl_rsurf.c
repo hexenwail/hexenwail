@@ -22,6 +22,7 @@
 
 #include "quakedef.h"
 #include "bsp_liquid.h"
+#include "bmodel_vbo.h"
 #include "gl_sky.h"
 #include "gl_shader.h"
 #include "gl_uniforms.h"
@@ -3535,13 +3536,43 @@ typedef struct {
 static void LM_SurfaceLightmapUV (const msurface_t *fa, const float *vec,
 				  float *s_out, float *t_out);
 
+/* The world first, then every brush model with surfaces of its own (#1167).
+ * The world's index ranges come out exactly where they did when the VBO held
+ * the world alone, so gl_worldcull.c's retained copy and the shadow pass read
+ * the same offsets they always have. */
+static int R_VBOModels (qmodel_t **out)
+{
+	static const char	*names[MAX_MODELS];
+	static int		is_brush[MAX_MODELS];
+	static int		slots[MAX_MODELS];
+	int		j, n, world = -1;
+
+	for (j = 0; j < MAX_MODELS; j++)
+	{
+		qmodel_t	*pm = j ? cl.model_precache[j] : NULL;
+
+		names[j] = pm ? pm->name : NULL;
+		is_brush[j] = pm && pm->type == mod_brush;
+		if (pm && pm == cl.worldmodel)
+			world = j;
+	}
+
+	out[0] = cl.worldmodel;
+	n = BModel_ExternalSlots (names, is_brush, MAX_MODELS, world, slots);
+	for (j = 0; j < n; j++)
+		out[j + 1] = cl.model_precache[slots[j]];
+	return n + 1;
+}
+
 void R_BuildWorldVBO (void)
 {
-	qmodel_t	*m = cl.worldmodel;
+	static qmodel_t	*models[MAX_MODELS + 1];
+	qmodel_t	*m;
 	msurface_t	*surf;
 	worldvert_t	*verts;
 	unsigned int	*indices;
-	int		i, j, lindex, v_pos, idx_pos;
+	int		i, j, k, lindex, v_pos, idx_pos;
+	int		nummodels;
 	int		total_verts = 0, total_tris = 0;
 	int		lnumverts;
 	medge_t		*pedge;
@@ -3549,7 +3580,7 @@ void R_BuildWorldVBO (void)
 	float		s, t;
 	vec3_t		vec;
 
-	if (!m)
+	if (!cl.worldmodel)
 		return;
 
 	/* Free old VBO if reloading */
@@ -3558,18 +3589,24 @@ void R_BuildWorldVBO (void)
 	if (world_vao) { R_DeleteVertexArrays(1, &world_vao); world_vao = 0; }
 	if (world_index_data) { free(world_index_data); world_index_data = NULL; }
 
+	nummodels = R_VBOModels (models);
+
 	/* Pass 1: count vertices and triangles from BSP surfaces */
-	for (i = 0; i < m->numsurfaces; i++)
+	for (k = 0; k < nummodels; k++)
 	{
-		surf = &m->surfaces[i];
-		/* Skip sky and warped surfaces — they have special rendering */
-		if (surf->flags & (SURF_DRAWSKY | SURF_DRAWTURB))
-			continue;
-		lnumverts = surf->numedges;
-		if (lnumverts < 3)
-			continue;
-		total_verts += lnumverts;
-		total_tris += lnumverts - 2;
+		m = models[k];
+		for (i = 0; i < m->numsurfaces; i++)
+		{
+			surf = &m->surfaces[i];
+			/* Skip sky and warped surfaces — they have special rendering */
+			if (surf->flags & (SURF_DRAWSKY | SURF_DRAWTURB))
+				continue;
+			lnumverts = surf->numedges;
+			if (lnumverts < 3)
+				continue;
+			total_verts += lnumverts;
+			total_tris += lnumverts - 2;
+		}
 	}
 
 	if (total_verts == 0)
@@ -3587,56 +3624,60 @@ void R_BuildWorldVBO (void)
 	/* Pass 2: reconstruct vertices directly from BSP data */
 	v_pos = 0;
 	idx_pos = 0;
-	for (i = 0; i < m->numsurfaces; i++)
+	for (k = 0; k < nummodels; k++)
 	{
-		surf = &m->surfaces[i];
-		if (surf->flags & (SURF_DRAWSKY | SURF_DRAWTURB))
-			continue;
-		lnumverts = surf->numedges;
-		if (lnumverts < 3)
-			continue;
-
-		surf->vbo_firstvert = v_pos;
-		surf->vbo_firstindex = idx_pos;
-		surf->vbo_numtris = lnumverts - 2;
-
-		/* Reconstruct vertices from surfedges/edges/vertexes */
-		for (j = 0; j < lnumverts; j++)
+		m = models[k];
+		for (i = 0; i < m->numsurfaces; i++)
 		{
-			lindex = m->surfedges[surf->firstedge + j];
+			surf = &m->surfaces[i];
+			if (surf->flags & (SURF_DRAWSKY | SURF_DRAWTURB))
+				continue;
+			lnumverts = surf->numedges;
+			if (lnumverts < 3)
+				continue;
 
-			/* Get vertex position from edge lookup */
-			if (lindex > 0) {
-				pedge = &m->edges[lindex];
-				pvert = &m->vertexes[pedge->v[0]];
-			} else {
-				pedge = &m->edges[-lindex];
-				pvert = &m->vertexes[pedge->v[1]];
+			surf->vbo_firstvert = v_pos;
+			surf->vbo_firstindex = idx_pos;
+			surf->vbo_numtris = lnumverts - 2;
+
+			/* Reconstruct vertices from surfedges/edges/vertexes */
+			for (j = 0; j < lnumverts; j++)
+			{
+				lindex = m->surfedges[surf->firstedge + j];
+
+				/* Get vertex position from edge lookup */
+				if (lindex > 0) {
+					pedge = &m->edges[lindex];
+					pvert = &m->vertexes[pedge->v[0]];
+				} else {
+					pedge = &m->edges[-lindex];
+					pvert = &m->vertexes[pedge->v[1]];
+				}
+				VectorCopy(pvert->position, vec);
+
+				/* Compute diffuse texture coordinates */
+				s = DotProduct(vec, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3];
+				s /= surf->texinfo->texture->width;
+				t = DotProduct(vec, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3];
+				t /= surf->texinfo->texture->height;
+
+				verts[v_pos].pos[0] = vec[0];
+				verts[v_pos].pos[1] = vec[1];
+				verts[v_pos].pos[2] = vec[2];
+				verts[v_pos].st[0] = s;
+				verts[v_pos].st[1] = t;
+
+				LM_SurfaceLightmapUV (surf, vec, &verts[v_pos].lm[0], &verts[v_pos].lm[1]);
+				v_pos++;
 			}
-			VectorCopy(pvert->position, vec);
 
-			/* Compute diffuse texture coordinates */
-			s = DotProduct(vec, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3];
-			s /= surf->texinfo->texture->width;
-			t = DotProduct(vec, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3];
-			t /= surf->texinfo->texture->height;
-
-			verts[v_pos].pos[0] = vec[0];
-			verts[v_pos].pos[1] = vec[1];
-			verts[v_pos].pos[2] = vec[2];
-			verts[v_pos].st[0] = s;
-			verts[v_pos].st[1] = t;
-
-			LM_SurfaceLightmapUV (surf, vec, &verts[v_pos].lm[0], &verts[v_pos].lm[1]);
-			v_pos++;
-		}
-
-		/* Emit triangle fan indices */
-		for (j = 2; j < lnumverts; j++)
-		{
-			indices[idx_pos++] = surf->vbo_firstvert;
-			indices[idx_pos++] = surf->vbo_firstvert + j - 1;
-			indices[idx_pos++] = surf->vbo_firstvert + j;
+			/* Emit triangle fan indices */
+			for (j = 2; j < lnumverts; j++)
+			{
+				indices[idx_pos++] = surf->vbo_firstvert;
+				indices[idx_pos++] = surf->vbo_firstvert + j - 1;
+				indices[idx_pos++] = surf->vbo_firstvert + j;
+			}
 		}
 	}
 
@@ -3677,8 +3718,9 @@ void R_BuildWorldVBO (void)
 	 * of the world IBO for its compute source SSBO (uhexen2-vh5w). */
 	world_index_data = indices;
 
-	Con_SafePrintf("World VBO: %d verts, %d tris in static buffer\n",
-		       world_num_verts, world_num_indices / 3);
+	Con_SafePrintf("World VBO: %d verts, %d tris in static buffer (+%d brush model%s)\n",
+		       world_num_verts, world_num_indices / 3,
+		       nummodels - 1, nummodels == 2 ? "" : "s");
 }
 
 void R_FreeWorldVBO (void)
