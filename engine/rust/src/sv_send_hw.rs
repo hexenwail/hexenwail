@@ -15,6 +15,32 @@
 // the C loops walk it, re-read after every call, because the callbacks run
 // while it points at the client being updated and the loops advance from
 // wherever it was left.
+//
+// THE FLOATS
+//
+//   * QuakeC floats the C converts to int (damage, target angles and distance,
+//     frags as a short, level, effects, siege losses) go through `integer`,
+//     the x86 cvttss2si result: NaN and anything past the int range is
+//     INT_MIN.  The harness feeds every one of them.
+//   * The comparisons are the C source's in IEEE.  The engine compiles the C
+//     with -O2 -ffast-math, under which GCC drops the unordered check from
+//     float comparisons and truth tests, so a NaN compares equal to anything
+//     and tests false.  The shipped C therefore never sends damage, setangle
+//     or the target update for a NaN dmg_take, dmg_save, fixangle or
+//     targDist, never zeroes them, and keeps a NaN-deadflag player's name in
+//     view.  It also sends no frag update when the frags are NaN.  The IEEE
+//     reading sends svc_updatedminfo (and the siege losses) every frame,
+//     because `old_frags = (int)NaN' is INT_MIN and never equals NaN, and does
+//     the same with svc_entgravity and svc_maxspeed for a NaN gravity or
+//     maxspeed field.  This port takes the IEEE reading, as sv_ents_hw's G1
+//     to G4 and world_trace.rs do.  run_diff_harness.sh builds a second,
+//     -ffast-math copy of the oracle and counts it against the Rust: 2,704 of
+//     the 3,336 cases whose fixture drew a NaN differ, and none of the 3,334
+//     finite cases or the 3,330 cases with infinities and no NaN.
+//   * Undefined in the C, and the port gives what GCC on x86 gives:
+//     `1 << 31' for the last client's PIV bit (bit 31 of the unsigned mask),
+//     `chokecount++' past INT_MAX and `playerclass << 5' overflowing (both
+//     wrap), and the float conversions above.
 
 use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;

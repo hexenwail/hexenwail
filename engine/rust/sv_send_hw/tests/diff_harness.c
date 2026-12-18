@@ -4,6 +4,13 @@
  * randomized and edge-case server states, each in its own child process, and
  * compare every engine call, every buffer byte and every client and edict
  * field they leave behind, fatal exits included.
+ *
+ * The C goes in twice.  c_ is plain IEEE C, which the Rust must match exactly.
+ * f_ is built with the engine's -O2 -ffast-math, under which GCC drops the
+ * unordered check from float comparisons, so a NaN compares equal to anything
+ * and tests false.  The Rust follows IEEE, as the sv_ents_hw slices do, so f_
+ * is only counted against it: it must agree on every case whose fixture drew
+ * no NaN, and the NaN cases that differ are reported (see sv_send_hw.rs).
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
@@ -20,7 +27,13 @@ ORIGINAL(SV_FindModelNumbers);
 ORIGINAL(SV_WriteClientdataToMessage);
 ORIGINAL(SV_SendClientMessages);
 ORIGINAL(SV_SendMessagesToAll);
-#define CALL(f, ...) (rust ? f : c_##f)(__VA_ARGS__)
+#define FASTMATH(f) extern __typeof__(f) f_##f
+FASTMATH(SV_FindModelNumbers);
+FASTMATH(SV_WriteClientdataToMessage);
+FASTMATH(SV_SendClientMessages);
+FASTMATH(SV_SendMessagesToAll);
+/* side: 0 the IEEE C, 1 the Rust, 2 the -ffast-math C */
+#define CALL(f, ...) ((rust) == 1 ? f : (rust) == 2 ? f_##f : c_##f)(__VA_ARGS__)
 
 server_t sv;
 server_static_t svs;
@@ -48,7 +61,7 @@ static byte arena[MAX_EDICTS * ESIZE] __attribute__((aligned(16)));
 #define CL_TAIL offsetof (client_t, download)
 struct observation {
 	int status, loglen;
-	unsigned cover;
+	unsigned cover, drew;	/* drew: 1 a NaN, 2 an infinity in the fixture */
 	int models[8 + MAX_PLAYER_CLASS];
 	double next_piv;
 	ptrdiff_t host;
@@ -124,6 +137,19 @@ static void logbuf(const sizebuf_t *b)
 	}
 }
 
+/* Children leave through _exit, which skips libgcov's exit hook, so the
+ * coverage build flushes its counters first. */
+#ifdef HARNESS_GCOV
+extern void __gcov_dump(void);
+#endif
+__attribute__((noreturn)) static void leave(int code)
+{
+#ifdef HARNESS_GCOV
+	__gcov_dump();
+#endif
+	_exit(code);
+}
+
 static void capture(int status)
 {
 	if (!obs)
@@ -165,7 +191,7 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 #define FATAL(fn, kind, cover) void fn(const char *fmt, ...) { \
 	char text[1024]; va_list args; va_start(args, fmt); \
 	vsnprintf(text, sizeof text, fmt, args); va_end(args); \
-	COVER(cover); logi(kind); logs(text); capture(100 + kind); _exit(100 + kind); \
+	COVER(cover); logi(kind); logs(text); capture(100 + kind); leave(100 + kind); \
 }
 FATAL(SV_Error, L_ERROR, C_SV_ERROR)
 FATAL(Sys_Error, L_SYSERROR, C_SYS_ERROR)
@@ -340,7 +366,18 @@ static uint64_t next(void)
 }
 static int below(int n) { return (int)(next() % (uint64_t)n); }
 static int chance(int percent) { return below(100) < percent; }
-static float pick(const float *v, int n) { return v[below(n)]; }
+/* 0: any value, 1: finite values only, 2: no NaN (infinities allowed).
+ * Every list below starts with a finite value, which stands in. */
+static int finite_mode;
+static float pick(const float *v, int n)
+{
+	float f = v[below(n)];
+	if ((finite_mode == 1 && !isfinite(f)) || (finite_mode == 2 && isnan(f)))
+		f = v[0];
+	if (obs)
+		obs->drew |= isnan(f) ? 1 : isinf(f) ? 2 : 0;
+	return f;
+}
 #define PICK(...) ({ static const float v_[] = {__VA_ARGS__}; pick(v_, sizeof v_ / sizeof v_[0]); })
 
 static const char *special[] = {
@@ -380,7 +417,8 @@ static void edict_fields(edict_t *e, int num_edicts)
 	v->deadflag = PICK(0, 0, 0, 1, NAN);
 	v->hull = PICK(0, 1, 2, 5);
 	v->frags = PICK(0, 1, 5, -3, 32767, 1e10f, NAN, 2.5f);
-	v->level = PICK(1, 2, 31, 33, -1, NAN);
+	/* Past the int range C gives INT_MIN, whose low five bits are 0. */
+	v->level = PICK(1, 2, 31, 33, -1, NAN, 3e9f, -3e9f, 2147483648.0f, INFINITY, -INFINITY);
 	v->weaponmodel = chance(90) ? below(NSTRINGS - 1) : NSTRINGS - 1;
 	v->dmg_take = chance(70) ? 0 : PICK(1, 255, 300, -1, NAN, 12.75f);
 	v->dmg_save = chance(70) ? 0 : PICK(1, 255, 300, -1, NAN, 3);
@@ -396,6 +434,7 @@ static void edict_fields(edict_t *e, int num_edicts)
 static int setup(uint64_t s)
 {
 	enum flavor flavor = (enum flavor)(s % F_COUNT);
+	finite_mode = (int)(s / F_COUNT % 3);
 	rng = s * 0x2545f4914f6cdd1dull + 1;
 
 	pr_edict_size = ESIZE;
@@ -559,7 +598,7 @@ static pid_t run(int rust, uint64_t s, struct observation *into)
 		pre_cover();
 		invoke(rust, s);
 		capture(0);
-		_exit(0);
+		leave(0);
 	}
 	++children;
 	return pid;
@@ -573,32 +612,55 @@ static void reap(pid_t pid, struct observation *from)
 	CHECK(WEXITSTATUS(status) == from->status);
 }
 
+/* The first thing two runs left differently, or NULL. */
+static const char *differ(const struct observation *a, const struct observation *b)
+{
+	if (a->status != b->status) return "status";
+	if (a->loglen != b->loglen || memcmp(a->log, b->log, a->loglen)) return "engine call log";
+	if (memcmp(a->models, b->models, sizeof a->models)) return "model numbers";
+	if (memcmp(&a->next_piv, &b->next_piv, sizeof a->next_piv)) return "PIV clock";
+	if (a->host != b->host) return "host_client";
+	if (memcmp(&a->dgram, &b->dgram, sizeof a->dgram) || memcmp(a->dgram_buf, b->dgram_buf, sizeof a->dgram_buf))
+		return "sv.datagram";
+	if (memcmp(&a->rel, &b->rel, sizeof a->rel) || memcmp(a->rel_buf, b->rel_buf, sizeof a->rel_buf))
+		return "sv.reliable_datagram";
+	for (int i = 0; i < MAX_CLIENTS; ++i)
+		if (memcmp(a->head[i], b->head[i], sizeof a->head[i]) || memcmp(a->tail[i], b->tail[i], sizeof a->tail[i]))
+			return "client fields";
+	if (memcmp(a->ents, b->ents, sizeof a->ents)) return "edicts";
+	if (a->cover != b->cover) return "coverage bits";
+	return NULL;
+}
+
+static int fastmath = 1;
+static int fast_cases[3], fast_differ[3];	/* by fixture: finite, NaN, infinity without NaN */
+
 static void compare(uint64_t s, struct observation *pair)
 {
-	struct observation *c = &pair[0], *r = &pair[1];
+	struct observation *c = &pair[0], *r = &pair[1], *f = &pair[2];
 	seed = s;
-	pid_t cpid = run(0, s, c), rpid = run(1, s, r);
+	pid_t cpid = run(0, s, c), rpid = run(1, s, r), fpid = fastmath ? run(2, s, f) : 0;
 	phase = "C child"; reap(cpid, c);
 	phase = "Rust child"; reap(rpid, r);
-	phase = "status"; CHECK(c->status == r->status);
-	phase = "engine call log"; CHECK(c->loglen == r->loglen && !memcmp(c->log, r->log, c->loglen));
-	phase = "model numbers"; CHECK(!memcmp(c->models, r->models, sizeof c->models));
-	phase = "PIV clock"; CHECK(!memcmp(&c->next_piv, &r->next_piv, sizeof c->next_piv));
-	phase = "host_client"; CHECK(c->host == r->host);
-	phase = "sv.datagram"; CHECK(!memcmp(&c->dgram, &r->dgram, sizeof c->dgram) && !memcmp(c->dgram_buf, r->dgram_buf, sizeof c->dgram_buf));
-	phase = "sv.reliable_datagram"; CHECK(!memcmp(&c->rel, &r->rel, sizeof c->rel) && !memcmp(c->rel_buf, r->rel_buf, sizeof c->rel_buf));
-	for (int i = 0; i < MAX_CLIENTS; ++i) {
-		phase = "client fields";
-		CHECK(!memcmp(c->head[i], r->head[i], sizeof c->head[i]));
-		CHECK(!memcmp(c->tail[i], r->tail[i], sizeof c->tail[i]));
+	const char *where = differ(c, r);
+	if (where) {
+		phase = where;
+		CHECK(!"the Rust and the IEEE C left different state");
 	}
-	phase = "edicts";
-	CHECK(!memcmp(c->ents, r->ents, sizeof c->ents));
-	CHECK(c->cover == r->cover);
 	for (int k = 0; k < C_COUNT; ++k)
 		coverage[k] += !!(c->cover & (1u << k));
 	fatal_pairs += c->status != 0;
 	++comparisons;
+	if (fastmath) {
+		phase = "fast-math C child"; reap(fpid, f);
+		int kind = c->drew & 1 ? 1 : c->drew & 2 ? 2 : 0;
+		++fast_cases[kind];
+		if (differ(f, r)) {
+			++fast_differ[kind];
+			phase = "fast-math C on a fixture without NaN";
+			CHECK(kind == 1);
+		}
+	}
 	phase = "comparison";
 }
 
@@ -699,7 +761,9 @@ static clock_t bench(int rust)
 int main(int argc, char **argv)
 {
 	int cases = argc > 1 ? atoi(argv[1]) : 10000;
-	struct observation *pair = mmap(NULL, 2 * sizeof *pair, PROT_READ | PROT_WRITE,
+	const char *env = getenv("HARNESS_FASTMATH");
+	fastmath = !env || strcmp(env, "0");
+	struct observation *pair = mmap(NULL, 3 * sizeof *pair, PROT_READ | PROT_WRITE,
 	                                MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK(pair != MAP_FAILED);
 
@@ -707,7 +771,11 @@ int main(int argc, char **argv)
 	directed(1, pair);
 	for (int i = 0; i < cases; ++i)
 		compare((uint64_t)i, pair);
-	munmap(pair, 2 * sizeof *pair);
+	munmap(pair, 3 * sizeof *pair);
+	if (fastmath)
+		printf("-ffast-math C vs Rust: %d of %d NaN fixtures differ; %d of %d finite and %d of %d "
+		       "infinity-only fixtures differ\n", fast_differ[1], fast_cases[1], fast_differ[0],
+		       fast_cases[0], fast_differ[2], fast_cases[2]);
 
 	int missing = 0;
 	for (int k = 0; k < C_COUNT; ++k) {
@@ -719,6 +787,11 @@ int main(int argc, char **argv)
 	phase = "coverage";
 	CHECK(!missing);
 
+	if (getenv("HARNESS_SKIP_BENCH")) {
+		printf("%d C/Rust comparisons (%d fatal), %d children; CPU budget skipped\n",
+		       comparisons, fatal_pairs, children);
+		return 0;
+	}
 	phase = "CPU budget";
 	clock_t c = bench(0), rust = bench(1);
 	rust += bench(1); c += bench(0);
