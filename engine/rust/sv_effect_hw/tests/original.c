@@ -661,7 +661,9 @@ void SV_ParseEffect (sizebuf_t *sb)
 		VectorCopy(G_VECTOR(OFS_PARM1), sv.Effects[idx].ef.Missile.origin);
 		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.velocity);
 		VectorCopy(G_VECTOR(OFS_PARM3), sv.Effects[idx].ef.Missile.angle);
-		VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.avelocity);
+		/* #1173: PARM4, where the gamecode passes the spin; PARM2 is
+		 * the velocity */
+		VectorCopy(G_VECTOR(OFS_PARM4), sv.Effects[idx].ef.Missile.avelocity);
 		sv.Effects[idx].expire_time = SV_EffectExpireTime (10);
 		break;
 
@@ -936,7 +938,18 @@ void SV_SaveEffects (FILE *FH)
 			fprintf(FH, "%f ", sv.Effects[idx].ef.Smoke.velocity[0]);
 			fprintf(FH, "%f ", sv.Effects[idx].ef.Smoke.velocity[1]);
 			fprintf(FH, "%f ", sv.Effects[idx].ef.Smoke.velocity[2]);
-			fprintf(FH, "%f\n", sv.Effects[idx].ef.Smoke.framelength);
+			/* #1173: the frame follows the frame length when set;
+			 * without it the line is the old one, which every loader
+			 * reads.  also see in: SV_LoadEffects(). */
+			if (SV_EffectFloatSet(sv.Effects[idx].ef.Smoke.frame))
+			{
+				fprintf(FH, "%f ", sv.Effects[idx].ef.Smoke.framelength);
+				fprintf(FH, "%f\n", sv.Effects[idx].ef.Smoke.frame);
+			}
+			else
+			{
+				fprintf(FH, "%f\n", sv.Effects[idx].ef.Smoke.framelength);
+			}
 			break;
 
 		case CE_SM_WHITE_FLASH:
@@ -1139,6 +1152,8 @@ void SV_LoadEffects (FILE *FH)
 			fclose (FH);
 			Host_Error ("%s: bad index", __thisfunc__);
 		}
+		/* #1173: a repeated index starts from a clear slot */
+		memset (&sv.Effects[idx], 0, sizeof (sv.Effects[idx]));
 		err += fscanf(FH, "%d %f: ", &sv.Effects[idx].type, &sv.Effects[idx].expire_time) != 2;
 
 		switch (sv.Effects[idx].type)
@@ -1206,7 +1221,21 @@ void SV_LoadEffects (FILE *FH)
 			err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Smoke.velocity[0]) != 1;
 			err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Smoke.velocity[1]) != 1;
 			err += fscanf(FH, "%f ", &sv.Effects[idx].ef.Smoke.velocity[2]) != 1;
-			err += fscanf(FH, "%f\n", &sv.Effects[idx].ef.Smoke.framelength) != 1;
+			err += fscanf(FH, "%f", &sv.Effects[idx].ef.Smoke.framelength) != 1;
+			/* #1173: the frame is there when the line goes on; an old
+			 * save, or one without it, ends at the frame length. */
+			do
+				c = fgetc(FH);
+			while (c == ' ' || c == '\t');
+			ungetc(c, FH);
+			if (c == '\n' || c == '\r' || c == EOF)
+			{	/* the rest of what the old "%f\n" skipped */
+				c = fscanf(FH, "\n");	/* converts nothing: no count to check */
+			}
+			else
+			{
+				err += fscanf(FH, "%f\n", &sv.Effects[idx].ef.Smoke.frame) != 1;
+			}
 			if (err) goto fail;
 			break;
 
