@@ -125,6 +125,10 @@ ignore the map's visibility data. This can slow down rendering. Set
 `r_novis 0` to restore normal visibility without moving the camera.
 The setting is not saved.
 
+If a wall next to the sky is missing on an older map, try `r_oldskyleaf 1`.
+This draws faces visible only from inside the sky volume. The default (`0`)
+skips those faces, not the sky itself. The setting is not saved.
+
 **Liquid Warp** changes how much water, slime and lava surfaces ripple.
 The default 50% keeps the classic software appearance. Choose **Off** for
 an undistorted texture, or set `gl_waterwarp_speed 0` to freeze the ripples

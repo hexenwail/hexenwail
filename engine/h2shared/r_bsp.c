@@ -500,7 +500,9 @@ static void R_RecursiveWorldNode (mnode_t *node, int clipflags, qboolean drawwor
 	{
 		pleaf = (mleaf_t *)node;
 
-		if (drawworld && pleaf->nummarksurfaces)
+		// Skip only sky leaf marks; ordinary leaves still mark shared faces.
+		if (drawworld && pleaf->nummarksurfaces &&
+		    (pleaf->contents != CONTENTS_SKY || r_oldskyleaf.integer))
 		{
 			mark = pleaf->firstmarksurface;
 			c = pleaf->nummarksurfaces;
