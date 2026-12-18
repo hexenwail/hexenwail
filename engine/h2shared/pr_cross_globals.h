@@ -69,17 +69,24 @@ static void PR_CrossGlobals (pr_vmstate_t *q)
 			remap[q->sv_globals.parm - q->globals + i] =
 				sv_globals.parm - pr_globals + i - (i > 2);
 
-	/* H2 owns StartFrame, so Quake never runs its skill initialization. */
+	/* H2 owns StartFrame and the shared .takedamage field. Quake's
+	 * DAMAGE_AIM (2) triggers grenade impacts, whereas H2 explicitly
+	 * exempts 2. Bind the named constants, not numeric literals. */
 	for (i = 0; i < q->progs->numglobaldefs; i++)
 	{
 		const ddef_t *d = &q->globaldefs[i];
+		const char *name;
 		if ((unsigned)d->s_name >= (unsigned)q->stringssize)
 			Host_Error ("Invalid crossover global name");
-		if ((d->type & ~DEF_SAVEGLOBAL) == ev_float && !strcmp (q->strings + d->s_name, "skill"))
-		{
+		if ((d->type & ~DEF_SAVEGLOBAL) != ev_float)
+			continue;
+		name = q->strings + d->s_name;
+		if (!strcmp (name, "skill"))
 			q->globals[d->ofs] = skill.value;
-			break;
-		}
+		else if (!strcmp (name, "DAMAGE_AIM"))
+			q->globals[d->ofs] = DAMAGE_YES;
+		else if (!strcmp (name, "DAMAGE_YES"))
+			q->globals[d->ofs] = DAMAGE_NO_GRENADE;
 	}
 
 	for (i = 0; i < q->progs->numstatements; i++)

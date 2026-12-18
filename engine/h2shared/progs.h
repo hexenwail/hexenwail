@@ -398,6 +398,7 @@ extern	int		pr_xstatement;
 qboolean PR_InQuakeCode (void);
 extern dprograms_t *pr_cross_image;
 void PR_CrossCall (func_t target);
+void PR_CrossPrecache (void);
 #endif
 
 extern	unsigned short	pr_crc;

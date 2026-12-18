@@ -3297,7 +3297,9 @@ void ED_LoadFromFile (const char *data)
 		    strcmp (PR_GetString(ent->v.classname), "monster_army") &&
 		    strcmp (PR_GetString(ent->v.classname), "monster_dog") &&
 		    strcmp (PR_GetString(ent->v.classname), "monster_knight") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_demon1"))
+		    strcmp (PR_GetString(ent->v.classname), "monster_demon1") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_ogre") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_wizard"))
 			func = NULL;
 #endif
 
@@ -3318,6 +3320,8 @@ void ED_LoadFromFile (const char *data)
 		*sv_globals.self = EDICT_TO_PROG(ent);
 		PR_ExecuteProgram (func - pr_functions, PR_GetString(ent->v.classname));
 #ifndef H2W
+		if (progs == pr_cross_image && ent == sv.edicts)
+			PR_CrossPrecache ();
 		if (progs == pr_cross_image && func - pr_functions >= pr_cross_first && !ent->free)
 		{
 			eval_t *kind = GetEdictFieldValue (ent, "thingtype");
