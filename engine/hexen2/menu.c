@@ -8121,8 +8121,11 @@ static void M_Mods_ScanRoot (const char *root)
 			continue;
 		if (!q_strcasecmp(alldirs[i], "hw"))
 			continue;
-		/* a Quake mode's saves; the Quake row stands for them */
+		/* a Quake mode's saves, and Quake's own id1 beside data1 (its
+		 * default place); the Quake row stands for them */
 		if (FS_QuakeModeForGame(alldirs[i]) != FS_QUAKE_NONE)
+			continue;
+		if (!q_strcasecmp(alldirs[i], "id1"))
 			continue;
 		if (!FS_IsGamedir(root, alldirs[i]))
 			continue;
@@ -8820,6 +8823,7 @@ static void QuakePath_f (cvar_t *var);
 static cvar_t	quake_path = {"quake_path", "", CVAR_NONE};
 
 static int	quake_cursor;
+static char	quake_found[MAX_OSPATH];	/* the PAK quake_path resolved to, or "" */
 static int	quake_probe = -1;		/* FS_QuakeProbe of quake_path; -1 unknown */
 static qboolean	quake_editing;
 static int	quake_pending = -1;		/* mode to enter once the path works */
@@ -8874,6 +8878,26 @@ static const char *QuakePath_ParseLine (char *line)
 
 /* What quakepath.cfg holds, to undo a value it cannot. */
 static char	quake_path_saved[MAX_OSPATH];
+
+/* A path typed inside the Hexen II folder is kept relative to it, so a copied
+ * install (Quake's id1 beside data1) keeps finding Quake.  FS_QuakeProbe reads
+ * a relative quake_path against the basedir.  Pure, for test_quake_modes.py. */
+static const char *QuakePath_Relative (const char *path, const char *basedir)
+{
+	size_t	n = strlen (basedir);
+
+	while (n > 1 && (basedir[n - 1] == '/' || basedir[n - 1] == '\\'))
+		n--;
+#ifdef _WIN32
+	if (n == 0 || q_strncasecmp (path, basedir, n))
+#else
+	if (n == 0 || strncmp (path, basedir, n))
+#endif
+		return path;
+	if ((path[n] != '/' && path[n] != '\\') || !path[n + 1])
+		return path;
+	return path + n + 1;
+}
 
 static void QuakePath_Read (void)
 {
@@ -8950,7 +8974,7 @@ static void M_QuakeModes_Init (void)
 static int M_QuakeProbe (void)
 {
 	if (quake_probe < 0)
-		quake_probe = FS_QuakeProbe (quake_path.string);
+		quake_probe = FS_QuakeProbe (quake_path.string, quake_found, sizeof(quake_found));
 	return quake_probe;
 }
 
@@ -9008,8 +9032,9 @@ static const char *M_QuakeProbeText (int probe)
 {
 	switch (probe)
 	{
-	case FS_QUAKE_PROBE_OK:		return "Found Quake's PAK0.PAK";
-	case FS_QUAKE_PROBE_UNSET:	return "Not set: type where Quake is";
+	case FS_QUAKE_PROBE_OK:		return quake_path.string[0] ? "Found Quake's PAK0.PAK"
+						: "Found id1 in the Hexen II folder";
+	case FS_QUAKE_PROBE_UNSET:	return "Put id1 in the Hexen II folder";
 	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
 	default:			return "That is not Quake's PAK0.PAK";
 	}
@@ -9102,7 +9127,8 @@ static void M_QuakeModes_Draw (void)
 	else
 	{
 		M_QuakePrintTail (QUAKE_X, QUAKE_PATH_Y + 10,
-				  quake_path.string[0] ? quake_path.string : "(not set)",
+				  quake_path.string[0] ? quake_path.string :
+				  quake_found[0] ? quake_found : "(not set)",
 				  quake_cursor == 0);
 		if (probe == FS_QUAKE_PROBE_OK)
 			M_Print (QUAKE_X, QUAKE_PATH_Y + 22, M_QuakeProbeText (probe));
@@ -9154,7 +9180,7 @@ static void M_QuakeEditKey (int key)
 	case K_ENTER:
 	case K_GP_A:
 		S_LocalSound ("raven/menu2.wav");
-		Cvar_Set ("quake_path", quake_edit);
+		Cvar_Set ("quake_path", QuakePath_Relative (quake_edit, FS_GetBasedir ()));
 		quake_editing = false;
 		if (M_QuakeProbe () != FS_QUAKE_PROBE_OK)
 			return;		/* stay on the row; the status line says why */

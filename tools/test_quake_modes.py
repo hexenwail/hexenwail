@@ -15,6 +15,11 @@ to work, without game data:
     and before the client reloads;
   - the Mods scan skips the modes' gamedirs and adds the fixed Quake row;
   - QuakePath_ParseLine, compiled from menu.c, reads quakepath.cfg strictly;
+  - Quake is found relative to the Hexen II folder (the basedir): an unset
+    quake_path looks for <basedir>/id1, a relative one is under the basedir,
+    an absolute one is used as is.  fs_quake_path_kind is compiled from
+    quakefs.rs with rustc, QuakePath_Relative (a path typed inside the
+    basedir is saved relative) from menu.c;
   - New Game in each mode starts the map the table says, with or without the
     class menu.
 
@@ -39,7 +44,10 @@ MODES = {"FS_QUAKE_MAPS": 1, "FS_QUAKE_PROGS": 2, "FS_QUAKE_CROSS": 3}
 
 def function(text, signature):
     # The definition, not a forward declaration: its brace follows directly.
-    start = re.search(re.escape(signature) + r"\s*\{", text).start()
+    # A Rust signature may run on (arguments, a return type) to its brace;
+    # a C forward declaration stops at a semicolon first.
+    tail = r"[^{]*\{" if "fn " in signature else r"[^{;]*\{"
+    start = re.search(re.escape(signature) + tail, text).start()
     brace = text.index("{", start)
     depth, end = 1, brace + 1
     while depth:
@@ -140,10 +148,37 @@ def source_checks(src):
             not re.search(r"if \(row < 0\)\s*return true;", qpress):
         errs.append("a click while typing, or off every row, still acts")
 
+    # Quake beside data1: every lookup goes through fs_quake_locate, which
+    # reads an unset or relative quake_path against the basedir.
+    try:
+        locate = function(rs, "unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool")
+        if locate.count("FS_GetBasedir()") != 1:
+            errs.append("a relative quake_path is not read against the basedir")
+        if "fs_quake_default_dirs(&mut dirs)" not in locate:
+            errs.append("an unset quake_path no longer probes the default install dirs")
+        defaults = function(rs, "unsafe fn fs_quake_default_dirs(")
+        if 'for sub in [c"id1", c"ID1"]' not in defaults or "FS_GetBasedir()" not in defaults:
+            errs.append("an unset quake_path no longer looks for <basedir>/id1")
+        if not re.search(r"FS_QUAKE_PATH_RELATIVE => \{[^}]*fs_quake_find\(dir\.as_ptr\(\), out\)", locate):
+            errs.append("a relative quake_path is looked up as given (the cwd)")
+        load = function(rs, "unsafe fn fs_quake_load(")
+        if "fs_quake_locate(setting, out)" not in load:
+            errs.append("fs_quake_load skips the basedir rules")
+        if "fs_quake_locate(Cvar_VariableString(" not in function(rs, "unsafe fn fs_quake_mount_current("):
+            errs.append("re-entering a mode compares against the wrong path")
+    except (ValueError, AttributeError) as e:
+        errs.append("fs_quake_locate: %s" % e)
+    if 'Cvar_Set ("quake_path", QuakePath_Relative (quake_edit, FS_GetBasedir ()));' not in menu:
+        errs.append("a path typed inside the Hexen II folder is saved absolute")
+    if "quake_found[0] ? quake_found" not in function(menu, "static void M_QuakeModes_Draw (void)"):
+        errs.append("the menu hides the id1 it found by itself")
+
     # The Mods menu.
     scan = function(menu, "static void M_Mods_ScanRoot (const char *root)")
     if "FS_QuakeModeForGame(alldirs[i]) != FS_QUAKE_NONE" not in scan:
         errs.append("the Mods scan lists the Quake modes' gamedirs as mods")
+    if 'if (!q_strcasecmp(alldirs[i], "id1"))\n\t\t\tcontinue;' not in scan:
+        errs.append("Quake's id1 beside data1 shows up as a Hexen II mod")
     if not re.search(r"#define MODS_FIXED_COUNT\s+3", menu):
         errs.append("MODS_FIXED_COUNT is not 3 (Hexen II, Portal of Praevus, Quake)")
     if '"", MOD_QUAKE, "Quake")' not in function(menu, "static void M_ScanMods (void)"):
@@ -162,9 +197,18 @@ static const char *parse (const char *in)
 	strcpy (buf, in);
 	return QuakePath_ParseLine (buf);
 }
+#define REL(p, b, want) do { const char *r = QuakePath_Relative (p, b); \
+	CHECK (!strcmp (r, want), "QuakePath_Relative (" #p ", " #b ")"); } while (0)
 int main (void)
 {
 	const char *v;
+	REL ("/games/hexen2/id1", "/games/hexen2", "id1");
+	REL ("/games/hexen2/id1/PAK0.PAK", "/games/hexen2/", "id1/PAK0.PAK");
+	REL ("/games/hexen2sot/id1", "/games/hexen2", "/games/hexen2sot/id1");
+	REL ("/games/quake/id1", "/games/hexen2", "/games/quake/id1");
+	REL ("/games/hexen2/", "/games/hexen2", "/games/hexen2/");
+	REL ("/games/hexen2", "/games/hexen2", "/games/hexen2");
+	REL ("id1", "/games/hexen2", "id1");
 	v = parse ("quake_path \"/games/quake/id1\"\n");
 	CHECK (v && !strcmp (v, "/games/quake/id1"), "a written line reads back");
 	v = parse ("\t quake_path\t\"C:\\Quake\\ID1\\PAK0.PAK\"\r\n");
@@ -184,11 +228,55 @@ int main (void)
 """
 
 
+RUST_MAIN = r"""
+fn main() {
+    let cases: [(&[u8], i32); 10] = [
+        (b"", FS_QUAKE_PATH_UNSET),
+        (b"id1", FS_QUAKE_PATH_RELATIVE),
+        (b"id1/PAK0.PAK", FS_QUAKE_PATH_RELATIVE),
+        (b"../quake/id1", FS_QUAKE_PATH_RELATIVE),
+        (b"/games/quake/id1", FS_QUAKE_PATH_ABSOLUTE),
+        (b"C:\\Quake\\ID1", FS_QUAKE_PATH_ABSOLUTE),
+        (b"c:/quake", FS_QUAKE_PATH_ABSOLUTE),
+        (b"\\\\server\\quake", FS_QUAKE_PATH_ABSOLUTE),
+        (b"1:/x", FS_QUAKE_PATH_RELATIVE),
+        (b"quake:id1", FS_QUAKE_PATH_RELATIVE),
+    ];
+    let mut fails = 0;
+    for (input, want) in cases {
+        let got = fs_quake_path_kind(input);
+        if got != want {
+            println!("FAIL: fs_quake_path_kind({:?}) = {}, want {}",
+                     String::from_utf8_lossy(input), got, want);
+            fails += 1;
+        }
+    }
+    std::process::exit(if fails == 0 { 0 } else { 1 });
+}
+"""
+
+
+def run_kind(rs, td):
+    m = re.search(r"const FS_QUAKE_PATH_UNSET: i32 = 0;.*?\nfn fs_quake_path_kind\(setting: &\[u8\]\) -> i32 \{.*?\n\}\n", rs, re.S)
+    if not m:
+        return "fs_quake_path_kind not found"
+    src = Path(td) / "kind.rs"
+    exe = Path(td) / "kind"
+    src.write_text("#![allow(dead_code)]\n" + m.group(0) + RUST_MAIN)
+    r = subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-o", str(exe), str(src)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return "rustc failed:\n" + r.stdout + r.stderr
+    r = subprocess.run([str(exe)], capture_output=True, text=True)
+    return (r.stdout or "path kinds failed") if r.returncode else None
+
+
 def run_parser(cc, menu, td):
     parse = function(menu, "static const char *QuakePath_ParseLine (char *line)")
+    relative = function(menu, "static const char *QuakePath_Relative (const char *path, const char *basedir)")
     src = Path(td) / "parse.c"
     exe = Path(td) / "parse"
-    src.write_text("#include <string.h>\n" + parse + PROGRAM_MAIN)
+    src.write_text("#include <string.h>\n" + parse + relative + PROGRAM_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Werror", "-o", str(exe), str(src)],
                        capture_output=True, text=True)
     if r.returncode:
@@ -201,7 +289,7 @@ def check(cc, src, td):
     errs = source_checks(src)
     if errs:
         return "\n".join(errs)
-    return run_parser(cc, src["menu"], td)
+    return run_parser(cc, src["menu"], td) or run_kind(src["rs"], td)
 
 
 MUTANTS = [
@@ -239,6 +327,29 @@ MUTANTS = [
      "\tif (m_state == m_quakemodes)\n\t\treturn M_QuakeModes_MousePress ();\n", "", 1),
     ("a click off every row acts", "menu",
      "\tif (row < 0)\n\t\treturn true;\n", "\tif (row < 0)\n\t\trow = quake_cursor;\n", 1),
+    ("a drive letter is read as relative", "rs",
+     "        [drive, b':', ..] if drive.is_ascii_alphabetic() => FS_QUAKE_PATH_ABSOLUTE,\n", "", 1),
+    ("a backslash root is read as relative", "rs",
+     "[b'/' | b'\\\\', ..]", "[b'/', ..]", 1),
+    ("an empty path is read as relative", "rs",
+     "        [] => FS_QUAKE_PATH_UNSET,\n", "", 1),
+    ("an unset path looks in the cwd", "rs",
+     "            c\"%s/%s\".as_ptr(),\n            FS_GetBasedir(),\n            sub.as_ptr(),",
+     "            c\"%s/%s\".as_ptr(),\n            c\".\".as_ptr(),\n            sub.as_ptr(),", 1),
+    ("an unset path probes nothing", "rs",
+     "            let count = fs_quake_default_dirs(&mut dirs);", "            let count = 0;", 1),
+    ("a relative path is looked up from the cwd", "rs",
+     "            (n as usize) < MAX_OSPATH && fs_quake_find(dir.as_ptr(), out)",
+     "            (n as usize) < MAX_OSPATH && fs_quake_find(setting, out)", 1),
+    ("the probe ignores the basedir", "rs",
+     "    if !fs_quake_locate(setting, out) {", "    if !fs_quake_find(setting, out) {", 1),
+    ("id1 is listed as a mod", "menu",
+     '\t\tif (!q_strcasecmp(alldirs[i], "id1"))\n\t\t\tcontinue;\n', "", 1),
+    ("a typed path is saved absolute", "menu",
+     'Cvar_Set ("quake_path", QuakePath_Relative (quake_edit, FS_GetBasedir ()));',
+     'Cvar_Set ("quake_path", quake_edit);', 1),
+    ("a sibling folder is cut as if inside", "menu",
+     "\tif ((path[n] != '/' && path[n] != '\\\\') || !path[n + 1])\n\t\treturn path;\n", "", 1),
     ("the parser accepts a prefix", "menu",
      "\tif (strncmp (p, \"quake_path\", 10) || (p[10] != ' ' && p[10] != '\\t'))",
      "\tif (strncmp (p, \"quake_path\", 10))", 1),
