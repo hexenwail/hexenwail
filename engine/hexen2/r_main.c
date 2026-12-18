@@ -1095,8 +1095,8 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 		if (surface->flags & SURF_TRANSLUCENT)
 		{
 			brush_render_state_t state;
-			/* The loader tags only *lowlight and *rtex078. The water
-			 * controls supply the material default, not an entity override. */
+			/* Water controls supply the material default for marked
+			 * liquids, not an entity override. */
 			if (r_transwater.integer)
 				input.default_alpha = q_min (q_max (r_wateralpha.value, 0.1f), 1.0f);
 			state = R_ClassifyBrushRenderState (&input);

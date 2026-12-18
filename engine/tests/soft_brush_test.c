@@ -3,6 +3,8 @@
 #include "quakedef.h"
 #include "r_local.h"
 #include "d_local.h"
+#include "common.c"
+#include "model.c"
 
 extern cvar_t r_brush_alpha;
 client_state_t cl;
@@ -43,6 +45,13 @@ void S_ExtraUpdate (void) { abort (); }
 void CON_Printf (unsigned int flags, const char *fmt, ...) { (void)flags; (void)fmt; abort (); }
 
 enum { BRUSH, CLIPPED, WORLD };
+
+static void LoadFace (const char *name)
+{
+	strcpy (texture.header.name, name);
+	face.flags = 0;
+	Mod_SetDrawingFlags (&face);
+}
 
 /* Positive partial coverage selects solid pixels, with tint between
  * them for water. Negative coverage selects tint only: -1 for the
@@ -186,13 +195,20 @@ int main (void)
 		texture.header.name[0] = 'r';
 	}
 
-	/* Pool opacity is resolved before either edge pass, including for
-	 * world geometry. Dropping the water bit restores an opaque fluid. */
+	/* Use the loader's flags through both edge passes, including for world
+	 * geometry. Mod substrings are case-sensitive, stock prefixes aren't. */
 	memset (texture.texels, COLOR, sizeof(texture.texels));
 	for (clipped = BRUSH; clipped <= WORLD; clipped++)
 	{
-		face.flags = SURF_DRAWTURB | SURF_DRAWTILED | SURF_TRANSLUCENT;
+		static const char *const pools[] = {"*LOWLIGHT6", "*Rtex078b", "*blueice1", "*123456789glass"};
 		r_transwater.integer = 1;
+		r_wateralpha.value = 0.33f;
+		for (i = 0; i < (int)(sizeof(pools) / sizeof(pools[0])); i++)
+		{
+			LoadFace (pools[i]);
+			Draw (clipped, 0, ENTALPHA_DEFAULT, -1);
+		}
+		LoadFace ("*coldwater");
 		r_wateralpha.value = 0.165f;
 		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
 		r_wateralpha.value = 0.33f;
@@ -214,9 +230,13 @@ int main (void)
 			Draw (clipped, 0, 255, 16);
 		}
 		r_wateralpha.value = 0.1f;
-		face.flags &= ~SURF_TRANSLUCENT;
+		LoadFace ("*rtex346");
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		LoadFace ("*COLDWATER");
 		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
 	}
+	LoadFace ("*BLACKwater");
+	assert (face.flags == (SURF_DRAWBLACK | SURF_DRAWTILED));
 
 	/* r_brush_alpha 0 does not suppress other materials on this entity. */
 	r_brush_alpha.value = 0;

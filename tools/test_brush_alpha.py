@@ -11,9 +11,9 @@ has:
     same cvar for the translucent turb allowlist and for every DRF_TRANSLUCENT
     brush entity, so Hexen II's teleporter shells (func_illusionary with
     spawnflags 1) are translucent out of the box and opaque at r_wateralpha 1.
-  * Only *lowlight and *rtex078 are translucent liquids; *rtex346 (the Castle
-    gold pool) and any other non-allowlisted turb texture stay opaque, and
-    *tele in a water volume is opaque too -- it is not on the allowlist.
+  * *lowlight, *rtex078 and mod names containing water, ice or glass
+    follow Water Alpha in water volumes. Other turbulent textures, including
+    *rtex346 (the Castle gold pool) and *tele, stay opaque there.
   * An explicit entity alpha still wins on every surface kind.
   * In software, only the marked liquids follow Water Alpha. Regular
     brushes retain their independent palette/override policy. soft_brush_test.c
@@ -67,6 +67,7 @@ typedef struct {
     msurface_t *texturechain; unsigned gl_texturenum;
     const char *pending_bsp;
 } texture_t;
+#include "bsp_liquid.h"
 static void Mod_UploadPendingTexture(texture_t *t)
 {
     assert(t->pending_bsp && !t->gl_texturenum);
@@ -161,10 +162,12 @@ static void check_portal(float wateralpha)
     assert(state.visible && !state.translucent && state.alpha == 1.0f);
 }
 
-static void check_liquid(const char *name, int contents, int translucent, float alpha)
+static void check_liquid(const char *name, int contents, qboolean translucent, float alpha)
 {
-    texture_t t = {.content_class = contents, .translucent_turb = translucent};
+    texture_t t = {.content_class = contents};
     strcpy(t.name, name);
+    t.translucent_turb = Mod_TranslucentTurb(&t);
+    assert(t.translucent_turb == translucent);
     assert(R_LiquidAlpha(&t) == alpha);
 }
 
@@ -306,10 +309,12 @@ int main(void)
         r_wateralpha.value = water_values[i];
         check_portal(water_values[i]);
 
-        /* Vanilla allowlist: only these two turb textures are translucent,
-         * and both read r_wateralpha. */
+        /* The stock prefixes and mod substrings both read r_wateralpha. */
         check_liquid("*lowlight", CONTENTS_WATER, 1, r_wateralpha.value);
         check_liquid("*rtex078", CONTENTS_WATER, 1, r_wateralpha.value);
+        check_liquid("*coldwater", CONTENTS_WATER, 1, r_wateralpha.value);
+        check_liquid("*icewall", CONTENTS_WATER, 1, r_wateralpha.value);
+        check_liquid("*blueglass", CONTENTS_WATER, 1, r_wateralpha.value);
         /* Not allowlisted -> opaque even in a water volume.  This is the
          * Castle gold pool, and it is also why *tele is not special here:
          * vanilla has no teleport contents and no r_telealpha. */
@@ -350,6 +355,7 @@ int main(void)
     r_wateralpha.value = 0.33f;
     check_liquid("*lowlight", 0, 1, 1.0f);
     check_liquid("*coldwater", 0, 1, r_wateralpha.value);
+    check_liquid("*COLDWATER", 0, 0, 1.0f);
     check_liquid("*teleport", 0, 0, 0.3f);
     check_liquid("*tele", 0, 0, 0.3f);
     r_telealpha.value = 0.0f;
