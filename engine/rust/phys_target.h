@@ -81,5 +81,10 @@ float		*Phys_FrameTimeGlobal (void);
 int		*Phys_Newmis (void);
 float		Phys_MinTic (void);
 float		Phys_MaxTic (void);
+/* The sound SV_CheckWaterTransition plays: Hexen II's misc/hith2o.wav, or
+ * Quake's misc/h2ohit1.wav (under its private name, quake_sound.h) when
+ * Quake's own gamecode is running (#997),
+ * since that is the one its world.qc precached */
+const char	*Phys_WaterSound (void);
 
 #endif	/* PHYS_TARGET_H */

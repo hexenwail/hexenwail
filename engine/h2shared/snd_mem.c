@@ -21,6 +21,7 @@
  */
 
 #include "quakedef.h"
+#include "quake_sound.h"
 
 /*
 ===============================================================================
@@ -304,6 +305,28 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inwidth, byte *data)
 
 //=============================================================================
 
+/* A sound whose precache name carries QUAKE_SOUND_PREFIX was asked for by
+ * Quake's gamecode (or for a Quake map's fixtures), so it is Quake's file:
+ * read from the Quake PAKs (path_id 0) even where Hexen II has a file of
+ * the same name.  Into the temp hunk, setting fs_filesize as the FS loaders
+ * do; NULL when the Quake PAKs lack it.  #997, #1168 */
+static byte *S_LoadQuakeSound (const char *path)
+{
+	FILE	*f;
+	long	len;
+	byte	*data;
+
+	len = FS_OpenPakFileFromPathID (path, &f, 0);
+	if (len < 0 || !f)
+		return NULL;
+	data = (byte *) Hunk_TempAlloc (len + 1);
+	if (fread (data, 1, len, f) != (size_t) len)
+		data = NULL;
+	fclose (f);
+	fs_filesize = len;
+	return data;
+}
+
 /*
 ==============
 S_LoadSound
@@ -328,11 +351,13 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 
 // load it in
 	q_strlcpy(namebuffer, "sound/", sizeof(namebuffer));
-	q_strlcat(namebuffer, s->name, sizeof(namebuffer));
+	q_strlcat(namebuffer, QuakeSound_FileName (s->name), sizeof(namebuffer));
 
 //	Con_Printf ("loading %s\n",namebuffer);
 
-	data = FS_LoadStackFile(namebuffer, stackbuf, sizeof(stackbuf), NULL);
+	data = QuakeSound_IsQuake (s->name) ? S_LoadQuakeSound (namebuffer) : NULL;
+	if (!data)
+		data = FS_LoadStackFile(namebuffer, stackbuf, sizeof(stackbuf), NULL);
 
 	if (!data)
 	{

@@ -27,6 +27,7 @@
  */
 
 #include "quakedef.h"
+#include "quake_stats.h"
 #include "input.h"
 #include "cl_muzzle.h"
 #include "texteff.h"	/* the blood screen state (#808) */
@@ -599,8 +600,52 @@ void V_SetContentsColor (int contents)
 V_CalcPowerupCshift
 =============
 */
+/* Quake's player code: Quake's four powerup tints from cl.items, as Ironwail
+ * Quake/view.c V_CalcPowerupCshift (origin/master d5979e289c78) has them.
+ * #997 */
+static void V_CalcQuakePowerupCshift (void)
+{
+	cshift_t	*cs = &cl.cshifts[CSHIFT_POWERUP];
+
+	if (cl.items & IT_QUAD)
+	{
+		cs->destcolor[0] = 0;
+		cs->destcolor[1] = 0;
+		cs->destcolor[2] = 255;
+		cs->percent = 30;
+	}
+	else if (cl.items & IT_SUIT)
+	{
+		cs->destcolor[0] = 0;
+		cs->destcolor[1] = 255;
+		cs->destcolor[2] = 0;
+		cs->percent = 20;
+	}
+	else if (cl.items & IT_INVISIBILITY)
+	{
+		cs->destcolor[0] = 100;
+		cs->destcolor[1] = 100;
+		cs->destcolor[2] = 100;
+		cs->percent = 100;
+	}
+	else if (cl.items & IT_INVULNERABILITY)
+	{
+		cs->destcolor[0] = 255;
+		cs->destcolor[1] = 255;
+		cs->destcolor[2] = 0;
+		cs->percent = 30;
+	}
+	else
+		cs->percent = 0;
+}
+
 static void V_CalcPowerupCshift(void)
 {
+	if (cl.stats[STAT_QUAKEHUD])
+	{
+		V_CalcQuakePowerupCshift ();
+		return;
+	}
 	if ((int)cl.v.artifact_active&ARTFLAG_DIVINE_INTERVENTION)
 	{
 		cl.cshifts[CSHIFT_BONUS].destcolor[0] = 255;

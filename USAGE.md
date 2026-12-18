@@ -171,14 +171,17 @@ with Quake's bolt model.
 Pickups become class weapons, mana, armor and artifacts as above. Silver and gold
 keys appear in the puzzle inventory as the Castle Key and Treasury Key,
 respectively. Opening the matching door consumes the key. Quake's ambient
-sounds play, except dripping water, and exploding boxes blow up with
+sounds play, dripping water included, and exploding boxes blow up with
 Quake's splash damage, but the boxes are not drawn yet. Secret areas
 count and announce themselves as they do in Quake. Teleporters behave
 as in Quake: one that a trigger switches on stays off until then, so
 monsters waiting behind it stay put. Doors, secret doors, buttons,
 platforms, trains and triggers play the sounds their Quake `sounds` key
-selects. Where Hexen II has a file of the same name, such as
-`buttons/switch21.wav` or `misc/secret.wav`, its version plays. Load crossover
+selects. Every sound comes from the game it belongs to, even where both
+games have a file of the same name, such as `misc/secret.wav`: Quake's
+doors, buttons, secrets, ambient sounds and monsters sound as they do in
+Quake, and your Hexen II class and its weapons as they do in Hexen II.
+Load crossover
 saves with the same gamecode, Quake PAK and crossover mode. This is
 a combat preview, not full campaign support.
 
@@ -190,6 +193,13 @@ drawn from the PAK's own `gfx.wad` with its palette and font: health,
 armor, ammunition, weapons, keys, powerups, the face, the scoreboard
 (hold Tab), and the level-complete and episode-end screens.
 `viewsize 110` keeps only the bottom row and `viewsize 120` hides it.
+The sounds are Quake's own, the screen tints for the quad damage,
+pentagram, ring and biosuit are Quake's, and centered messages break
+their lines as in Quake. The gamecode sees Quake's `registered`, not
+Hexen II's: 1 only when the Quake archive holds the registered game's
+`gfx/pop.lmp`, as in Quake. With the shareware PAK the start map's
+registered-only gates stay shut and the end of episode 1 asks you to
+register. Hexen II's own `registered` is not changed.
 The network protocol is still Hexen II's. Loading a Hexen II map selects
 its usual gamecode and its own status bar.
 

@@ -102,6 +102,12 @@ cvar_t		sv_mintic = { "sv_mintic", "0.03", CVAR_NONE };
 cvar_t		sv_maxtic = { "sv_maxtic", "0.1", CVAR_NONE };
 #else
 cvar_t		sv_freezenonclients = { "sv_freezenonclients", "0", CVAR_NONE };
+#ifndef H2W
+dprograms_t	*progs;		/* phys_target.c's Phys_WaterSound reads its crc */
+#endif
+#ifndef SV_HW
+static dprograms_t	quake_progs = { .crc = 5927 };	/* Quake's v6 progdefs */
+#endif
 #endif
 #ifndef SV_HW
 static client_t	clients[NCLIENTS_HARNESS];
@@ -1154,6 +1160,8 @@ static void gen_call (call_t *c)
 #ifndef SV_HW
 	if (!(sv_freezenonclients.integer && sv.num_edicts < 4))
 		sv_freezenonclients.integer = chance (10);
+	/* Quake's own gamecode or none: the water transition's sound (#997) */
+	progs = chance (50) ? &quake_progs : NULL;
 #endif
 }
 
@@ -1303,6 +1311,22 @@ int main (void)
 	{
 		fprintf (stderr, "harness bug: the target shims are not this build's\n");
 		return 2;
+	}
+	/* Both sides take the sound from the shim, so agreement alone would
+	 * not catch the shim choosing wrong.  #997 */
+#ifndef SV_HW
+	progs = &quake_progs;
+	if (strcmp (Phys_WaterSound (), "quake:misc/h2ohit1.wav"))
+	{
+		fprintf (stderr, "FAIL: Quake's gamecode must hear its own misc/h2ohit1.wav\n");
+		return 1;
+	}
+	progs = NULL;
+#endif
+	if (strcmp (Phys_WaterSound (), "misc/hith2o.wav"))
+	{
+		fprintf (stderr, "FAIL: Hexen II's gamecode must hear misc/hith2o.wav\n");
+		return 1;
 	}
 	sv_globals.self = &g.self;
 	sv_globals.other = &g.other;

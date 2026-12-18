@@ -68,6 +68,7 @@ extern "C" {
     fn Phys_NumEdicts() -> c_int;
     fn Phys_ForceRetouch() -> *mut f32;
     fn Phys_StartFrame() -> c_int;
+    fn Phys_WaterSound() -> *const c_char;
 
     fn World_SvEdicts() -> *mut u8;
     fn World_SvTime() -> f64;
@@ -177,14 +178,14 @@ pub unsafe extern "C" fn SV_CheckWaterTransition(ent: *mut u8) {
     if cont <= CONTENTS_WATER {
         if *watertype == CONTENTS_EMPTY as f32 {
             // just crossed into water
-            SV_StartSound(ent, 0, c"misc/hith2o.wav".as_ptr(), 255, 1.0);
+            SV_StartSound(ent, 0, Phys_WaterSound(), 255, 1.0);
         }
         *watertype = cont as f32;
         *waterlevel = 1.0;
     } else {
         if *watertype != CONTENTS_EMPTY as f32 {
             // just crossed into water
-            SV_StartSound(ent, 0, c"misc/hith2o.wav".as_ptr(), 255, 1.0);
+            SV_StartSound(ent, 0, Phys_WaterSound(), 255, 1.0);
         }
         *watertype = CONTENTS_EMPTY as f32;
         *waterlevel = cont as f32;

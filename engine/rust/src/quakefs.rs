@@ -1336,6 +1336,55 @@ pub unsafe extern "C" fn FS_OpenFile_Silent(
     fs_open_file_internal(filename, file, path_id, 1, 0)
 }
 
+/// `FS_OpenPakFileFromPathID` -- the first pak member named `filename` among
+/// the searchpaths carrying `path_id`, ignoring everything above them.  Lets
+/// a caller prefer one source's copy of a name another source also has: a
+/// Quake mode's sounds (path_id 0) over Hexen II's same-named ones (#997).
+/// Silent; -1 with `*file` NULL when no such member exists.
+#[no_mangle]
+pub unsafe extern "C" fn FS_OpenPakFileFromPathID(
+    filename: *const c_char,
+    file: *mut *mut LibcFile,
+    path_id: c_uint,
+) -> c_long {
+    if !file.is_null() {
+        *file = core::ptr::null_mut();
+    }
+    let mut search = FS_SEARCHPATHS;
+    while !search.is_null() {
+        let pak = (*search).pack;
+        if (*search).path_id == path_id && !pak.is_null() {
+            let key = hash_generate_key_string(&mut (*pak).hash, filename, 0);
+            let mut i = hash_first(&mut (*pak).hash, key);
+            while i != -1 {
+                let entry = (*pak).files.add(i as usize);
+                if q_strcasecmp((*entry).name.as_ptr(), filename) != 0 {
+                    i = hash_next(&mut (*pak).hash, i);
+                    continue;
+                }
+                fs_filesize = (*entry).filelen as c_long;
+                file_from_pak = 1;
+                q_strlcpy(
+                    (&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(),
+                    (*pak).filename.as_ptr(),
+                    MAX_OSPATH,
+                );
+                if file.is_null() {
+                    return fs_filesize;
+                }
+                *file = fs_fopen((*pak).filename.as_ptr(), c"rb".as_ptr());
+                if (*file).is_null() {
+                    Sys_Error(c"Couldn't reopen %s".as_ptr(), (*pak).filename.as_ptr());
+                }
+                fseek(*file, (*entry).filepos as c_long, SEEK_SET);
+                return fs_filesize;
+            }
+        }
+        search = (*search).next;
+    }
+    -1
+}
+
 /// `FS_OpenFileHandle_Internal` -- `FS_OpenFile` for callers that read
 /// incrementally, and the only way to read a DEFLATED archive entry, which no
 /// `FILE *` can represent.
