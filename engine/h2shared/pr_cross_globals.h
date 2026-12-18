@@ -100,5 +100,13 @@ static void PR_CrossGlobals (pr_vmstate_t *q)
 			*operand[k] = remap[ofs];
 		}
 	}
+
+	/* Do not serialize the unused Quake copies of H2-owned globals. */
+	for (i = 0; i < q->progs->numglobaldefs; i++)
+	{
+		ddef_t *d = &q->globaldefs[i];
+		if ((d->type & DEF_SAVEGLOBAL) && remap[d->ofs] < base)
+			d->type &= ~DEF_SAVEGLOBAL;
+	}
 	Hunk_FreeToLowMark (mark);
 }

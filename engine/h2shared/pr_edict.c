@@ -54,6 +54,7 @@ sv_globals_t	sv_globals;
 #ifndef H2W
 dprograms_t *pr_cross_image;
 static int pr_cross_first;
+static unsigned short pr_cross_crc;
 
 qboolean PR_InQuakeCode (void)
 {
@@ -2131,6 +2132,15 @@ static const char *PR_UglyValueString (int type, eval_t *val)
 		break;
 	case ev_function:
 		f = pr_functions + val->function;
+#ifndef H2W
+		/* Both programs export callbacks such as monster_use. Loading
+		 * by bare name would silently bind those to the H2 function. */
+		if (progs == pr_cross_image && val->function >= pr_cross_first)
+		{
+			q_snprintf (line, sizeof(line), "qc.%s", PR_GetString(f->s_name));
+			break;
+		}
+#endif
 		q_snprintf (line, sizeof(line), "%s", PR_GetString(f->s_name));
 		break;
 	case ev_field:
@@ -2514,6 +2524,10 @@ void ED_WriteGlobals (FILE *f)
 	int			type;
 
 	fprintf (f, "{\n");
+#ifndef H2W
+	if (progs == pr_cross_image)
+		fprintf (f, "\"qc.program\" \"%u:%u\"\n", pr_crc, pr_cross_crc);
+#endif
 	for (i = 0; i < progs->numglobaldefs; i++)
 	{
 		def = &pr_globaldefs[i];
@@ -2541,6 +2555,9 @@ void ED_ParseGlobals (const char *data)
 {
 	char	keyname[64];
 	ddef_t	*key;
+#ifndef H2W
+	qboolean crossover = false;
+#endif
 
 	while (1)
 	{
@@ -2561,6 +2578,19 @@ void ED_ParseGlobals (const char *data)
 		if (com_token[0] == '}')
 			Host_Error ("%s: closing brace without data", __thisfunc__);
 
+#ifndef H2W
+		if (!strcmp (keyname, "qc.program"))
+		{
+			char expected[32];
+			if (progs != pr_cross_image)
+				Host_Error ("This save requires -quakecross and the original Quake PAK");
+			q_snprintf (expected, sizeof(expected), "%u:%u", pr_crc, pr_cross_crc);
+			if (strcmp (com_token, expected))
+				Host_Error ("Crossover save requires matching Hexen II and Quake gamecode");
+			crossover = true;
+			continue;
+		}
+#endif
 		key = ED_FindGlobal (keyname);
 		if (!key)
 		{
@@ -2571,6 +2601,10 @@ void ED_ParseGlobals (const char *data)
 		if (!ED_ParseEpair ((void *)pr_globals, key, com_token))
 			Host_Error ("%s: parse error", __thisfunc__);
 	}
+#ifndef H2W
+	if (progs == pr_cross_image && !crossover)
+		Host_Error ("Not a crossover save; load without -quakecross");
+#endif
 }
 
 //============================================================================
@@ -2679,7 +2713,21 @@ static qboolean	ED_ParseEpair (void *base, ddef_t *key, const char *s)
 		break;
 
 	case ev_function:
-		func = ED_FindFunction (s);
+#ifndef H2W
+		if (progs == pr_cross_image && !strncmp (s, "qc.", 3))
+		{
+			int i;
+			func = NULL;
+			for (i = pr_cross_first; i < progs->numfunctions; i++)
+				if (!strcmp (s + 3, PR_GetString (pr_functions[i].s_name)))
+				{
+					func = &pr_functions[i];
+					break;
+				}
+		}
+		else
+#endif
+			func = ED_FindFunction (s);
 		if (!func)
 		{
 			Con_Printf ("Can't find function %s\n", s);

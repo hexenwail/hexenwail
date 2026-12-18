@@ -30,8 +30,9 @@ small red spiders in place of soldiers and dogs.
 For experimental crossover play with a Hexen II class and its own weapons,
 use `hexenwail -noportals -quakemaps /path/to/ID1/PAK0.PAK -quakecross +map e1m1`.
 This runs soldier and dog logic from a trusted Quake 1.06 shareware PAK.
-Weapon and ammunition pickups give class weapons and mana. This is a combat
-preview, not campaign or savegame support.
+Weapon and ammunition pickups give class weapons and mana. Load crossover
+saves with the same gamecode, Quake PAK and `-quakecross` option. This is
+a combat preview, not full campaign support.
 
 For the Quake player with native soldiers and dogs, use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.

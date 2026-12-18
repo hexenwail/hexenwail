@@ -17,10 +17,59 @@ static void *PR_CrossJoin (const void *base, int count, const void *extra,
 	return out;
 }
 
+/* Save files identify fields and globals by name, not by offset. Publish
+ * only the private words; the H2 definition owns each shared word. */
+static int PR_CrossSaveName (const pr_vmstate_t *q, int offset)
+{
+	char *name;
+	int id;
+	size_t size;
+
+	if ((unsigned)offset >= (unsigned)q->stringssize)
+		Host_Error ("Invalid crossover save name");
+	size = sizeof("qc.") + strlen (q->strings + offset);
+	if (size > 64)
+		Host_Error ("Crossover save name too long");
+	id = PR_AllocString (size, &name);
+	q_snprintf (name, size, "qc.%s", q->strings + offset);
+	return id;
+}
+
+static void PR_CrossSaveDefs (pr_vmstate_t *q, int firstfield)
+{
+	int i, count = 0;
+	for (i = 1; i < q->progs->numfielddefs; i++)
+	{
+		ddef_t d = q->fielddefs[i];
+		if (d.ofs < firstfield)
+			continue;
+		d.s_name = PR_CrossSaveName (q, d.s_name);
+		q->fielddefs[count++] = d;
+	}
+	pr_fielddefs = PR_CrossJoin (pr_fielddefs, progs->numfielddefs,
+				q->fielddefs, count, sizeof(*pr_fielddefs));
+	progs->numfielddefs += count;
+
+	count = 0;
+	for (i = 0; i < q->progs->numglobaldefs; i++)
+	{
+		ddef_t d = q->globaldefs[i];
+		if (!(d.type & DEF_SAVEGLOBAL))
+			continue;
+		d.s_name = PR_CrossSaveName (q, d.s_name);
+		d.ofs += progs->numglobals;
+		q->globaldefs[count++] = d;
+	}
+	pr_globaldefs = PR_CrossJoin (pr_globaldefs, progs->numglobaldefs,
+				q->globaldefs, count, sizeof(*pr_globaldefs));
+	progs->numglobaldefs += count;
+}
+
 static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 {
 	dprograms_t *p = q->progs;
 	int i, first = progs->numfunctions;
+	int firstfield = progs->entityfields;
 	dfunction_t *damage = ED_FindFunction ("T_Damage");
 	dfunction_t *drop = ED_FindFunction ("DropBackpack");
 	const char *bad;
@@ -77,6 +126,7 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 
 	pr_strings = PR_CrossJoin (pr_strings, progs->numstrings, q->strings, p->numstrings, 1);
 	pr_globals = PR_CrossJoin (pr_globals, progs->numglobals, q->globals, p->numglobals, sizeof(*pr_globals));
+	PR_CrossSaveDefs (q, firstfield);
 	pr_functions = PR_CrossJoin (pr_functions, first, q->functions, p->numfunctions, sizeof(*pr_functions));
 	pr_statements = PR_CrossJoin (pr_statements, progs->numstatements, q->statements, p->numstatements, sizeof(*pr_statements));
 	progs->numstrings += p->numstrings;
@@ -92,5 +142,6 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 		Host_Error ("Crossover link: %s", bad);
 	pr_cross_image = progs;
 	pr_cross_first = first;
+	pr_cross_crc = q->crc;
 	Con_Printf ("Crossover: Hexen II players, Quake monster callbacks\n");
 }
