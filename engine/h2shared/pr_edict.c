@@ -2893,6 +2893,12 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		}
 
 		key = ED_FindField (keyname);
+#ifndef H2W
+		/* Hexen II has no "sounds" field. Keep Quake's value in Quake's
+		 * own field for ED_CrossSounds. */
+		if (!key && progs == pr_cross_image && !strcmp (keyname, "sounds"))
+			key = ED_FindField ("qc.sounds");
+#endif
 		if (!key)
 		{
 			/* Worldspawn keys the engine consumes itself are not progs
@@ -3014,6 +3020,86 @@ static dfunction_t *ED_CrossSecret (edict_t *ent)
 	return multiple;
 }
 
+/* Quake movers and triggers choose their sounds with "sounds", Hexen II's
+ * with "soundtype", which Quake maps never set. After the Hexen II spawn
+ * function has run, give the entity the files Quake's would have chosen.
+ * NULL keeps the Hexen II value, as does a value Quake doesn't define. */
+static void ED_CrossSounds (edict_t *ent, const char *spawnname)
+{
+	enum { NOISES = 4, VALUES = 5 };
+	static const char *const fields[NOISES] = { "noise", "noise1", "noise2", "noise3" };
+	static const struct {
+		const char	*classname;
+		int		zero;	/* what Quake's spawn function makes of 0 */
+		const char	*noise[VALUES][NOISES];
+	} table[] = {
+		{ "func_door", 0, {
+			{ NULL, "misc/null.wav", "misc/null.wav" },
+			{ NULL, "doors/drclos4.wav", "doors/doormv1.wav" },
+			{ NULL, "doors/hydro2.wav", "doors/hydro1.wav" },
+			{ NULL, "doors/stndr2.wav", "doors/stndr1.wav" },
+			{ NULL, "doors/ddoor2.wav", "doors/ddoor1.wav" } } },
+		{ "func_door_secret", 3, {
+			{ NULL },
+			{ NULL, "doors/latch2.wav", "doors/winch2.wav", "doors/drclos4.wav" },
+			{ NULL, "doors/airdoor2.wav", "doors/airdoor1.wav", "doors/airdoor2.wav" },
+			{ NULL, "doors/basesec2.wav", "doors/basesec1.wav", "doors/basesec2.wav" } } },
+		{ "func_button", 0, {
+			{ "buttons/airbut1.wav" },
+			{ "buttons/switch21.wav" },
+			{ "buttons/switch02.wav" },
+			{ "buttons/switch04.wav" } } },
+		{ "func_plat", 2, {
+			{ NULL },
+			{ "plats/plat1.wav", "plats/plat2.wav" },
+			{ "plats/medplat1.wav", "plats/medplat2.wav" } } },
+		{ "func_train", 0, {
+			{ "misc/null.wav", "misc/null.wav" },
+			{ "plats/train2.wav", "plats/train1.wav" } } },
+		{ "trigger_multiple", 0, {
+			{ NULL },
+			{ "misc/secret.wav" },
+			{ "misc/talk.wav" },
+			{ "misc/trigger1.wav" } } },
+		{ "trigger_once", 0, {
+			{ NULL },
+			{ "misc/secret.wav" },
+			{ "misc/talk.wav" },
+			{ "misc/trigger1.wav" } } },
+		{ "trigger_secret", 1, {
+			{ NULL },
+			{ "misc/secret.wav" },
+			{ "misc/talk.wav" } } }
+	};
+	eval_t *sounds = GetEdictFieldValue (ent, "qc.sounds");
+	size_t i;
+	int value, j;
+
+	for (i = 0; i < sizeof(table) / sizeof(table[0]); i++)
+		if (!strcmp (spawnname, table[i].classname))
+			break;
+	if (i == sizeof(table) / sizeof(table[0]))
+		return;
+	value = sounds ? (int)sounds->_float : 0;
+	if (!value)
+		value = table[i].zero;
+	if (value < 0 || value >= VALUES)
+		return;
+	for (j = 0; j < NOISES; j++)
+	{
+		const char *path = table[i].noise[value][j];
+		eval_t *noise;
+
+		if (!path)
+			continue;
+		noise = GetEdictFieldValue (ent, fields[j]);
+		if (!noise)
+			Host_Error ("-quakecross needs Hexen II field %s", fields[j]);
+		PR_CrossPrecacheSound (path);
+		noise->string = PR_SetEngineString (path);
+	}
+}
+
 /* The appended Quake definition, where both images have one. */
 static dfunction_t *ED_FindCrossFunction (const char *name)
 {
@@ -3115,6 +3201,7 @@ to call ED_CallSpawnFunctions () to let the objects initialize themselves.
 void ED_LoadFromFile (const char *data)
 {
 	dfunction_t	*func;
+	const char	*spawnname;
 	edict_t		*ent = NULL;
 	int		inhibit = 0;
 	#ifndef SERVERONLY
@@ -3359,11 +3446,15 @@ void ED_LoadFromFile (const char *data)
 			continue;
 		}
 
+		spawnname = PR_GetString (ent->v.classname);
 		*sv_globals.self = EDICT_TO_PROG(ent);
-		PR_ExecuteProgram (func - pr_functions, PR_GetString(ent->v.classname));
+		PR_ExecuteProgram (func - pr_functions, spawnname);
 #ifndef H2W
 		if (progs == pr_cross_image && ent == sv.edicts)
 			PR_CrossPrecache ();
+		/* Hexen II movers rename themselves, so match the map's name. */
+		if (progs == pr_cross_image && func - pr_functions < pr_cross_first && !ent->free)
+			ED_CrossSounds (ent, spawnname);
 		if (progs == pr_cross_image && func - pr_functions >= pr_cross_first && !ent->free &&
 		    !strncmp (PR_GetString(ent->v.classname), "monster_", 8))
 		{

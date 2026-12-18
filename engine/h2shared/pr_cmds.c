@@ -2671,6 +2671,12 @@ void PR_CrossPrecache (void)
 	PR_PrecacheSound ("misc/r_tele4.wav");
 	PR_PrecacheSound ("misc/r_tele5.wav");
 }
+
+/* For sounds the engine assigns after a Hexen II spawn function. */
+void PR_CrossPrecacheSound (const char *s)
+{
+	PR_PrecacheSound (s);
+}
 #endif
 
 static void PF_precache_model2 (void)
