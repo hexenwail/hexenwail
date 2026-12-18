@@ -1,0 +1,184 @@
+/* Project a brush through both face submitters and replay the real edge scan. */
+#include <assert.h>
+#include "quakedef.h"
+#include "r_local.h"
+#include "d_local.h"
+
+extern cvar_t r_brush_alpha;
+client_state_t cl;
+viddef_t vid;
+cvar_t gl_waterwarp_amount, gl_waterwarp_speed;
+int d_minmip;
+float d_scalemip[3];
+void (*d_drawspans)(espan_t *) = D_DrawSpans8;
+
+enum { WIDTH = 14, HEIGHT = 4, BACKGROUND = 7, COLOR = 41, BLOCKER = 2 };
+static byte pixels[WIDTH * HEIGHT], tint[65536], colormap[256];
+static short depth[WIDTH * HEIGHT];
+static edge_t edges[16];
+static surf_t faces[4];
+static mvertex_t verts[] = {{{1,0,4}}, {{13,0,4}}, {{13,-4,4}}, {{1,-4,4}}};
+static medge_t lines[] = {{{0,0}}, {{0,1}}, {{1,2}}, {{2,3}}, {{3,0}}};
+static int indices[] = {1,2,3,4};
+static qmodel_t model = {.type = mod_brush, .edges = lines, .surfedges = indices};
+static entity_t brush = {.model = &model, .drawflags = DRF_TRANSLUCENT};
+static mplane_t plane = {.normal = {0,0,1}, .dist = 4};
+static struct { texture_t header; byte texel; } texture =
+	{{.name = "rtex", .offsets = {sizeof(texture_t)}}, 13};
+static mtexinfo_t info = {.texture = &texture.header, .vecs = {{0.25f,0,0,0}}};
+static msurface_t face = {.plane = &plane, .texinfo = &info, .numedges = 4, .extents = {4,1}};
+
+/* A pre-lit four-texel gradient; the solid shortcut reads the base texel. */
+surfcache_t *D_CacheSurface (msurface_t *s, int mip)
+{
+	static surfcache_t cache = {.width = 4, .data = {41,42,43,44}};
+	assert (s == &face && mip == 0);
+	return &cache;
+}
+
+void D_DrawSkyScans8 (espan_t *span) { (void)span; abort (); }
+void VID_LockBuffer (void) { abort (); }
+void VID_UnlockBuffer (void) { abort (); }
+void S_ExtraUpdate (void) { abort (); }
+void CON_Printf (unsigned int flags, const char *fmt, ...) { (void)flags; (void)fmt; abort (); }
+
+static void Draw (int clipped, float opacity, byte alpha, int coverage)
+{
+	bedge_t list[4];
+	edge_t saved_edges[16];
+	surf_t saved_faces[4];
+	int x, y;
+
+	currententity = &brush;
+	brush.alpha = alpha;
+	r_brush_alpha.value = opacity;
+	r_polycount = 0;
+	R_BeginEdgeFrame ();
+	if (clipped)
+	{
+		for (x = 0; x < 4; x++)
+		{
+			list[x].v[0] = &verts[x];
+			list[x].v[1] = &verts[(x+1) % 4];
+			list[x].pnext = x < 3 ? &list[x+1] : NULL;
+		}
+		R_RenderBmodelFace (list, &face);
+	}
+	else
+		R_RenderFace (&face, 0);
+	assert (r_polycount == (coverage != 0));
+	/* A hidden face must leave no edges referring to the next surface. */
+	assert (edge_p == edges + (coverage ? 2 : 0));
+	memcpy (saved_edges, edges, sizeof(edges));
+	memcpy (saved_faces, faces, sizeof(faces));
+	R_ScanEdges (false);
+	assert (!!TransCount == (coverage != 0 && coverage != 16));
+	if (TransCount)
+	{
+		/* Opaque entities behind the brush and one nearer pixel. */
+		for (x = 0; x < WIDTH * HEIGHT; x++)
+			depth[x] = 1024;
+		depth[BLOCKER] = 16384;
+		memcpy (edges, saved_edges, sizeof(edges));
+		memcpy (faces, saved_faces, sizeof(faces));
+		R_ScanEdges (true);
+	}
+	assert (brush.alpha == alpha);
+	for (y = 0; y < HEIGHT; y++)
+	{
+		for (x = 0; x < WIDTH; x++)
+		{
+			int i = y * WIDTH + x;
+			int inside = x >= 1 && x < 13;
+			int blocked = i == BLOCKER && TransCount;
+			int covered = coverage == 16 || coverage < 0 ||
+				(coverage == 8 && (x+y) % 2 == 0) ||
+				(coverage == 4 && x % 2 == 0 && y % 2 == 0);
+			int color = COLOR + ((face.flags & SURF_DRAWSOLID) ? 0 : x / 4);
+			int expected_z = TransCount ? (blocked ? 16384 : 1024) : inside && coverage == 16 ? 8192 : 0;
+			if (coverage < 0)
+				color += 50;
+			if (!inside || !covered || blocked)
+				color = BACKGROUND;
+			if (pixels[i] != color || (expected_z ? depth[i] != expected_z : depth[i] >= 0))
+			{
+				fprintf (stderr, "clipped=%d flags=%d opacity=%g alpha=%u at (%d,%d): "
+					"got color=%d depth=%d, expected %d %d\n", clipped, face.flags,
+					opacity, alpha, x, y, pixels[i], depth[i], color, expected_z);
+				abort ();
+			}
+		}
+	}
+}
+
+int main (void)
+{
+	int i, clipped, solid;
+	r_edges = edges;
+	r_numallocatededges = 16;
+	surfaces = faces;
+	surf_max = faces + 4;
+	r_pcurrentvertbase = verts;
+	insubmodel = true;
+	vright[0] = base_vright[0] = vup[1] = base_vup[1] = vpn[2] = base_vpn[2] = 1;
+	xscale = yscale = 4;
+	xscaleinv = yscaleinv = 0.25f;
+	r_refdef.vrect.width = r_refdef.vrectright = r_refdef.fvrectright_adj = WIDTH;
+	r_refdef.vrectbottom = r_refdef.fvrectbottom_adj = HEIGHT;
+	r_refdef.vrectright_adj_shift20 = WIDTH << 20;
+	screenwidth = d_zwidth = WIDTH;
+	d_viewbuffer = pixels;
+	d_pzbuffer = depth;
+	r_clearcolor.integer = BACKGROUND;
+	r_fullbright.integer = 1;
+	vid.colormap = colormap;
+	colormap[texture.texel] = COLOR;
+	mainTransTable = tint;
+	for (i = COLOR; i < COLOR + 4; i++)
+		tint[(i << 8) + BACKGROUND] = i + 50;
+
+	for (clipped = 0; clipped <= 1; clipped++)
+	{
+		for (solid = 0; solid <= 1; solid++)
+		{
+			face.flags = solid ? SURF_DRAWSOLID : 0;
+			Draw (clipped, -1, ENTALPHA_DEFAULT, -1);
+			Draw (clipped, 0, ENTALPHA_DEFAULT, 0);
+			Draw (clipped, 0.25f, ENTALPHA_DEFAULT, 4);
+			Draw (clipped, 0.5f, ENTALPHA_DEFAULT, 8);
+			Draw (clipped, 1, ENTALPHA_DEFAULT, 16);
+			Draw (clipped, 2, ENTALPHA_DEFAULT, 16);
+			Draw (clipped, 0, 128, 8);
+			Draw (clipped, 0, 255, 16);
+			Draw (clipped, 1, ENTALPHA_ZERO, 0);
+			Draw (clipped, -1, ENTALPHA_DEFAULT, -1);
+		}
+		brush.drawflags = 0;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		Draw (clipped, 0, 128, 8);
+		face.flags = SURF_TRANSLUCENT;
+		Draw (clipped, 0, ENTALPHA_DEFAULT, -1);
+		brush.drawflags = DRF_TRANSLUCENT;
+		face.flags = 0;
+		texture.header.name[0] = '{';
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
+		Draw (clipped, 0, 128, -1);
+		texture.header.name[0] = 'r';
+	}
+
+	/* r_brush_alpha 0 does not suppress other materials on this entity. */
+	r_brush_alpha.value = 0;
+	for (i = 0; i < 4; i++)
+	{
+		const int flags[] = {SURF_DRAWTURB, SURF_DRAWTURB | SURF_TRANSLUCENT, SURF_DRAWSKY, SURF_DRAWBLACK};
+		brush_render_state_t state;
+		int coverage;
+		brush.alpha = ENTALPHA_DEFAULT;
+		face.flags = flags[i];
+		state = R_SoftwareBrushRenderState (&brush, &face, &coverage);
+		assert (state.visible && coverage < 0);
+		if (face.flags & SURF_DRAWTURB)
+			assert (state.translucent == !!(face.flags & SURF_TRANSLUCENT));
+	}
+	return 0;
+}

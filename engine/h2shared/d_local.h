@@ -110,7 +110,7 @@ extern void (*d_drawspans) (espan_t *pspan);
 ASM_LINKAGE_BEGIN
 
 void D_DrawSpans8 (espan_t *pspans);
-void D_DrawSpans8T(espan_t *pspans);
+void D_DrawSpans8T (const surf_t *surf);
 void D_DrawZSpans (espan_t *pspans);
 void D_DrawSingleZSpans (espan_t *pspans);
 
@@ -223,6 +223,26 @@ ASM_LINKAGE_END
 
 extern int	d_minmip;
 extern float	d_scalemip[3];
+
+/* Both kinds of translucent brush spans depth-test without writing Z.
+ * Keep the stipple in screen coordinates across clipped spans. */
+static inline void D_BlendBrushPixel (byte *dest, byte color, const byte *row,
+	int v, int coverage)
+{
+#ifdef WEBSOFT
+	if (coverage >= 0)
+	{
+		if (Stipple_Passes ((int)(dest - row), v, coverage))
+			*dest = color;
+		return;
+	}
+#else
+	(void)row;
+	(void)v;
+	(void)coverage;
+#endif
+	*dest = mainTransTable[(color << 8) + *dest];
+}
 
 #endif	/* D_LOCAL_H */
 
