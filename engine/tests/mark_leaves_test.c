@@ -72,9 +72,23 @@ int main (void)
 {
 	byte first[] = {0x81, 0xff}, second[] = {0x02, 0, 1};
 	qmodel_t world = {.leafs = leaves, .numleafs = 9};
+	efrag_t fragment = {0};
 	int i, stamp;
 
 	cl.worldmodel = &world;
+	/* A recycled pool slot must no longer be reachable from the last
+	 * world leaf. The next leaf belongs to a different model. */
+	for (i = 1; i <= 10; i++)
+		leaves[i].efrags = &fragment;
+	world.numleafs = 1;
+	R_InitEfrags ();
+	assert (!leaves[1].efrags && leaves[2].efrags == &fragment);
+	world.numleafs = 9;
+	R_InitEfrags ();
+	for (i = 1; i <= world.numleafs; i++)
+		assert (!leaves[i].efrags);
+	assert (leaves[10].efrags == &fragment);
+
 	left.parent = right.parent = &root;
 	for (i = 1; i <= world.numleafs; i++)
 		leaves[i].parent = i == 2 ? &right : &left;

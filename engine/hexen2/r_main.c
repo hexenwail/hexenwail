@@ -383,16 +383,10 @@ R_NewMap
 */
 void R_NewMap (void)
 {
-	int		i;
-
 	memset (&r_worldentity, 0, sizeof(r_worldentity));
 	r_worldentity.model = cl.worldmodel;
 
-// clear out efrags in case the level hasn't been reloaded
-// FIXME: is this one short?
-	for (i = 0; i < cl.worldmodel->numleafs; i++)
-		cl.worldmodel->leafs[i].efrags = NULL;
-
+	R_InitEfrags ();
 	r_viewleaf = NULL;
 	/* Roll back any misc_modelpimp mutations from the previous map before
 	 * clearing the per-entity overrides (matches gl_rmisc.c:R_NewMap). */

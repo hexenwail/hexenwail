@@ -411,7 +411,7 @@ def main():
     ) + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
         function("engine/h2shared/gl_model.c", sig) for sig in
         ("mleaf_t *Mod_PointInLeaf", "static byte *Mod_DecompressVis", "byte *Mod_LeafPVS")
-    ) + (ROOT / "engine/hexen2/r_markleaves.inc").read_text() + liquid + "".join(
+    ) + function("engine/hexen2/r_markleaves.inc", "static void R_MarkLeaves") + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
         ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
          "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids", "void R_DrawWaterSurfaces")

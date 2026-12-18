@@ -3,6 +3,17 @@
  * Copyright (C) 1997-1998  Raven Software Corp.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+/* A reused BSP still points into the fragment pool CL_ClearState just
+ * recycled. Linking the same fragment again would make it its own next
+ * link. As in R_MarkLeaves, numleafs excludes the solid leaf at zero. */
+void R_InitEfrags (void)
+{
+	int i;
+
+	for (i = 1; i <= cl.worldmodel->numleafs; i++)
+		cl.worldmodel->leafs[i].efrags = NULL;
+}
+
 static void R_MarkLeaves (void)
 {
 	static qboolean was_novis;
