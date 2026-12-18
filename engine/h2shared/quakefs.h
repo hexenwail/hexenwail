@@ -79,6 +79,8 @@ void FS_Gamedir (const char *dir);
 #define	FS_QUAKE_PLAYER		4	/* the Quake player on Hexen II maps (#1174) */
 int FS_QuakeMode (void);
 	/* what the mounted Quake PAK is for, FS_QUAKE_NONE when none is */
+int FS_QuakeRegistered (void);
+	/* the mounted Quake PAKs hold id's gfx/pop.lmp: registered Quake */
 unsigned int FS_QuakeGeneration (void);
 	/* changes whenever a Quake PAK is mounted or unmounted */
 int FS_QuakeModeForGame (const char *dir);
@@ -87,10 +89,12 @@ int FS_QuakeModeForGame (const char *dir);
 #define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty and the basedir has no id1 */
 #define	FS_QUAKE_PROBE_MISSING		2	/* no PAK0.PAK where it points */
 #define	FS_QUAKE_PROBE_NOT_QUAKE	3	/* a pak, but not Quake's */
-int FS_QuakeProbe (const char *setting, char *found, size_t foundsize);
+#define	FS_QUAKE_PROBE_RERELEASE	4	/* the 2021 rerelease's pak0, unsupported */
+int FS_QuakeProbe (const char *setting, char *found, size_t foundsize, int *registered);
 	/* would quake_path = setting work for a Quake mode?  An empty setting
 	 * means <basedir>/id1, a relative one is under the basedir.  found gets
-	 * the PAK it resolved to, or "" (found may be NULL). */
+	 * the PAK0 it resolved to, or "" (found may be NULL).  registered gets
+	 * whether PAK1 and later make it registered Quake (may be NULL). */
 
 #ifdef H2W_INTEGRATED
 qboolean FS_HWGamedir (const char *dir);
