@@ -49,10 +49,11 @@ void D_StartParticles (void)
 
 #if	!id386 && !id68k
 
-static inline void D_ParticleSpan (byte *pdest, short *pz, int start, int end,
-				   int izi, int color, qboolean is_trans)
+static inline void D_ParticleSpan (int y, int start, int end, int izi, int color, qboolean is_trans)
 {
 	int	x;
+	byte	*pdest = d_viewbuffer + d_scantable[y];
+	short	*pz = d_pzbuffer + d_zwidth * y;
 
 	for (x = start; x < end; x++)
 	{
@@ -68,7 +69,7 @@ static inline void D_ParticleSpan (byte *pdest, short *pz, int start, int end,
  * centres in doubled coordinates against the aspect-corrected ellipse.
  * The inset only increases; no square roots or per-pixel mask tests.
  * At MAXWIDTH the largest footprint is 16 by 32. */
-static void D_DrawRoundParticle (byte *dest, short *depth, int width, int height,
+static void D_DrawRoundParticle (int u, int v, int width, int height,
 				int izi, int color, qboolean is_trans)
 {
 	int	y, inset = 0;
@@ -79,6 +80,7 @@ static void D_DrawRoundParticle (byte *dest, short *depth, int width, int height
 		int	dy = height - 1 - 2 * y;
 		int	limit = width * width * (h2 - dy * dy);
 		int	dx = width - 1 - 2 * inset;
+		int	x0, x1, row = v + y;
 
 		while (dx * dx * h2 > limit)
 		{
@@ -89,14 +91,15 @@ static void D_DrawRoundParticle (byte *dest, short *depth, int width, int height
 		if (width == 3 && height == 3 && y == 0)
 			inset = 1;
 
-		D_ParticleSpan (dest + y * screenwidth, depth + y * d_zwidth,
-				inset, width - inset, izi, color, is_trans);
-		if (dy)	/* blend the centre row only once */
-		{
-			int	bottom = height - 1 - y;
-			D_ParticleSpan (dest + bottom * screenwidth, depth + bottom * d_zwidth,
-					inset, width - inset, izi, color, is_trans);
-		}
+		/* Clip after finding the original ellipse's endpoints. A clipped
+		 * row can still have a visible partner on the opposite side. */
+		x0 = q_max (r_refdef.vrect.x, u + inset);
+		x1 = q_min (r_refdef.vrectright, u + width - inset);
+		if (row >= r_refdef.vrect.y && row < r_refdef.vrectbottom)
+			D_ParticleSpan (row, x0, x1, izi, color, is_trans);
+		row += dy;
+		if (dy && row >= r_refdef.vrect.y && row < r_refdef.vrectbottom)
+			D_ParticleSpan (row, x0, x1, izi, color, is_trans);
 	}
 }
 
@@ -109,9 +112,7 @@ D_DrawParticle
 void D_DrawParticle (particle_t *pparticle)
 {
 	vec3_t	local, transformed;
-	float	zi;
-	byte	*pdest;
-	short	*pz;
+	float	zi, x, y;
 	int		izi, pix, count, u, v;
 	int		color;
 	qboolean	is_trans;
@@ -126,20 +127,14 @@ void D_DrawParticle (particle_t *pparticle)
 	if (transformed[2] < PARTICLE_Z_CLIP)
 		return;
 
-// project the point
-// FIXME: preadjust xcenter and ycenter
-	zi = 1.0 / transformed[2];
-	u = (int)(xcenter + zi * transformed[0] + 0.5);
-	v = (int)(ycenter - zi * transformed[1] + 0.5);
-
-	if ((v > d_vrectbottom_particle) || (u > d_vrectright_particle) ||
-	    (v < d_vrecty) || (u < d_vrectx))
-	{
+	/* Reject offscreen footprints before converting to pixel coordinates.
+	 * A small particle can reach the last column even when a large one
+	 * would extend past it. */
+	zi = 1.0f / transformed[2];
+	x = xcenter + zi * transformed[0] + 0.5f;
+	y = ycenter - zi * transformed[1] + 0.5f;
+	if (x >= r_refdef.vrectright || y >= r_refdef.vrectbottom)
 		return;
-	}
-
-	pz = d_pzbuffer + (d_zwidth * v) + u;
-	pdest = d_viewbuffer + d_scantable[v] + u;
 	izi = (int)(zi * 0x8000);
 
 	pix = izi >> d_pix_shift;
@@ -147,6 +142,14 @@ void D_DrawParticle (particle_t *pparticle)
 		pix = d_pix_min;
 	else if (pix > d_pix_max)
 		pix = d_pix_max;
+	count = (pix << d_y_aspect_shift) >> d_y_aspect_rshift;
+	if (!count)
+		count = 1;
+	if (x < r_refdef.vrect.x - pix + 1 || y < r_refdef.vrect.y - count + 1)
+		return;
+
+	u = (int)floorf (x);
+	v = (int)floorf (y);
 
 	/* clamp color to 0-511: particle->type 10 and 11 (pt_c_explode
 	 * and pt_c_explode2, e.g. Crusader's ice particles hitting a
@@ -156,100 +159,15 @@ void D_DrawParticle (particle_t *pparticle)
 	if ((is_trans = (color >= 256)))
 		color = (color - 256) << 8;	/* << 8 for transTable idx */
 
-	count = (pix << d_y_aspect_shift) >> d_y_aspect_rshift;
-	if (gl_particles.integer)
+	if (gl_particles.integer && pix >= 3 && count >= 3)
+		D_DrawRoundParticle (u, v, pix, count, izi, color, is_trans);
+	else
 	{
-		if (pix >= 3 && count >= 3)
-		{
-			D_DrawRoundParticle (pdest, pz, pix, count, izi, color, is_trans);
-			return;
-		}
-		if (!count)
-			count = 1;
-	}
-
-	switch (pix)
-	{
-	case 1:
-		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
-		{
-			if (pz[0] <= izi)
-			{
-				pz[0] = izi;
-				pdest[0] = (!is_trans) ? color : transTable[color + pdest[0]];
-			}
-		}
-		break;
-
-	case 2:
-		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
-		{
-			if (pz[0] <= izi)
-			{
-				pz[0] = izi;
-				pdest[0] = (!is_trans) ? color : transTable[color + pdest[0]];
-			}
-			if (pz[1] <= izi)
-			{
-				pz[1] = izi;
-				pdest[1] = (!is_trans) ? color : transTable[color + pdest[1]];
-			}
-		}
-		break;
-
-	case 3:
-		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
-		{
-			if (pz[0] <= izi)
-			{
-				pz[0] = izi;
-				pdest[0] = (!is_trans) ? color : transTable[color + pdest[0]];
-			}
-			if (pz[1] <= izi)
-			{
-				pz[1] = izi;
-				pdest[1] = (!is_trans) ? color : transTable[color + pdest[1]];
-			}
-			if (pz[2] <= izi)
-			{
-				pz[2] = izi;
-				pdest[2] = (!is_trans) ? color : transTable[color + pdest[2]];
-			}
-		}
-		break;
-
-	case 4:
-		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
-		{
-			if (pz[0] <= izi)
-			{
-				pz[0] = izi;
-				pdest[0] = (!is_trans) ? color : transTable[color + pdest[0]];
-			}
-			if (pz[1] <= izi)
-			{
-				pz[1] = izi;
-				pdest[1] = (!is_trans) ? color : transTable[color + pdest[1]];
-			}
-			if (pz[2] <= izi)
-			{
-				pz[2] = izi;
-				pdest[2] = (!is_trans) ? color : transTable[color + pdest[2]];
-			}
-			if (pz[3] <= izi)
-			{
-				pz[3] = izi;
-				pdest[3] = (!is_trans) ? color : transTable[color + pdest[3]];
-			}
-		}
-		break;
-
-	default:
-		for ( ; count ; count--, pz += d_zwidth, pdest += screenwidth)
-		{
-			D_ParticleSpan (pdest, pz, 0, pix, izi, color, is_trans);
-		}
-		break;
+		int left = q_max (u, r_refdef.vrect.x);
+		int right = q_min (u + pix, r_refdef.vrectright);
+		int bottom = q_min (v + count, r_refdef.vrectbottom);
+		for (v = q_max (v, r_refdef.vrect.y); v < bottom; v++)
+			D_ParticleSpan (v, left, right, izi, color, is_trans);
 	}
 }
 

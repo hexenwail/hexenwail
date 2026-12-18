@@ -118,7 +118,9 @@ without changing the shape. In the console, `r_particles 1` draws round
 particles, `r_particles 2` draws squares, and `r_particles 0` turns them off.
 Both renderers share the saved shape (`gl_particles 1` for round, `0` for
 square) and on/off switch (`r_drawparticles`). Very small particles look
-the same in both styles.
+the same in both styles. To compare them, pause a single-player game
+on skill 0–2 and run `testparticles 80`. Switch shapes while paused
+to compare the same snowflakes, rain and sparks.
 
 If part of a room disappears from one viewpoint, try `r_novis 1` to
 ignore the map's visibility data. This can slow down rendering. Set

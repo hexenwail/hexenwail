@@ -23,7 +23,9 @@
 #include "quakedef.h"
 #include "d_local.h"
 
+#if id386 || id68k
 int	d_vrectx, d_vrecty, d_vrectright_particle, d_vrectbottom_particle;
+#endif
 
 int	d_y_aspect_shift, d_y_aspect_rshift, d_pix_min, d_pix_max, d_pix_shift;
 
@@ -100,6 +102,7 @@ void D_ViewChanged (void)
 			d_y_aspect_rshift = 0;
 	}
 
+#if id386 || id68k
 	d_vrectx = r_refdef.vrect.x;
 	d_vrecty = r_refdef.vrect.y;
 	d_vrectright_particle = r_refdef.vrectright - d_pix_max;
@@ -107,9 +110,10 @@ void D_ViewChanged (void)
 	d_vrectbottom_particle =
 			r_refdef.vrectbottom - (d_pix_max << d_y_aspect_shift);
 #else
-	/* Even the most compressed round particle needs one scanline. */
+	/* Even the most compressed particle needs one scanline. */
 	i = (d_pix_max << d_y_aspect_shift) >> d_y_aspect_rshift;
 	d_vrectbottom_particle = r_refdef.vrectbottom - (i ? i : 1);
+#endif
 #endif
 
 	for (i = 0; i < vid.height; i++)
