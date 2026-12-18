@@ -400,6 +400,12 @@ extern dprograms_t *pr_cross_image;
 void PR_CrossCall (func_t target);
 void PR_CrossPrecache (void);
 void PR_CrossPrecacheSound (const char *s);
+/* Mode 2, -quakeplayer (#1174): pr_edict.c, pr_qplayer.h. */
+extern dprograms_t *pr_qplayer_image;
+func_t PR_QuakePlayerCall (func_t target);
+func_t PR_QuakePlayerEntry (func_t fnum);
+qboolean PR_QuakePlayerSpawnParms (void);
+void PR_QuakePlayerPrecache (func_t worldspawn);	/* pr_cmds.c */
 #endif
 
 extern	unsigned short	pr_crc;

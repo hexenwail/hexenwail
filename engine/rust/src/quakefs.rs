@@ -4162,9 +4162,13 @@ const FS_QUAKE_MAPS: c_int = 1;
 const FS_QUAKE_PROGS: c_int = 2;
 /// Hexen II classes against Quake's monsters (#998).
 const FS_QUAKE_CROSS: c_int = 3;
+/// The Quake player against Hexen II's monsters on Hexen II maps (#1174).
+const FS_QUAKE_PLAYER: c_int = 4;
 
 /// The gamedir each mode plays in.  None of these is the `quake` directory a
 /// Hexen II mod already uses ("Quake Sounds & Weapons").
+/// FS_QUAKE_PLAYER has no gamedir yet: -quakeplayer only, until the Mods
+/// menu lists it (#1174 follow-up to #1176).
 const FS_QUAKE_GAMES: [(&CStr, c_int); 3] = [
     (c"quake-pure", FS_QUAKE_PROGS),
     (c"quake-cross", FS_QUAKE_CROSS),
@@ -4623,6 +4627,17 @@ pub unsafe extern "C" fn FS_Init() {
     if maps == 0 && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
         Sys_Error(c"-quakeprogs requires -quakemaps <pak>".as_ptr());
     }
+    // Mode 2 (#1174): the Quake player on Hexen II maps.
+    if COM_CheckParm(c"-quakeplayer".as_ptr()) != 0 {
+        if maps == 0 {
+            Sys_Error(c"-quakeplayer requires -quakemaps <pak>".as_ptr());
+        }
+        if COM_CheckParm(c"-quakecross".as_ptr()) != 0
+            || COM_CheckParm(c"-quakeprogs".as_ptr()) != 0
+        {
+            Sys_Error(c"Choose one of -quakeplayer, -quakecross or -quakeprogs".as_ptr());
+        }
+    }
     if maps != 0 && QuakeFS_TargetIsH2W() == 0 {
         if maps >= (*host_parms).argc - 1 {
             Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr());
@@ -4630,6 +4645,8 @@ pub unsafe extern "C" fn FS_Init() {
         let path = *(*host_parms).argv.add((maps + 1) as usize);
         let mode = if COM_CheckParm(c"-quakecross".as_ptr()) != 0 {
             FS_QUAKE_CROSS
+        } else if COM_CheckParm(c"-quakeplayer".as_ptr()) != 0 {
+            FS_QUAKE_PLAYER
         } else if COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
             FS_QUAKE_PROGS
         } else {
@@ -5190,7 +5207,7 @@ unsafe fn fs_load_pack_file(
     // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
     // result always fits.
     let mut numfiles: c_int = 0;
-    let native = quake == FS_QUAKE_PROGS || quake == FS_QUAKE_CROSS;
+    let native = quake == FS_QUAKE_PROGS || quake == FS_QUAKE_CROSS || quake == FS_QUAKE_PLAYER;
     for n in 0..numpackfiles as usize {
         let name = &info[n].name;
         let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);
