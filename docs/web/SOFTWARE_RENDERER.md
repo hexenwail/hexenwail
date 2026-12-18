@@ -162,6 +162,11 @@ This includes alias models such as pickups, monsters and your weapon.
 Skin colours and transparency still apply. Use `r_fullbright 0` to restore
 normal lighting.
 
+If monsters disappear into dark corners, raise `r_alias_minlight` from
+its default of `24`. This sets a minimum brightness for models lit by
+the room, without brightening your weapon or the walls. Set it to `0`
+to disable the extra light. The setting is saved.
+
 `r_entdist 512` hides models such as monsters and pickups more than
 512 units from the camera. It leaves sprites, doors, your weapon and
 your own chase-view model alone. Use `r_entdist 0` for unlimited range
