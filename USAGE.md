@@ -810,6 +810,14 @@ Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
 runs from `0` (hidden) to `1` (solid, default). At low resolutions try
 `scr_sbarscale 1` and sharp fonts. Software rendering keeps `sbtrans`.
 
+**Options → Display → HUD Layout** cycles Full (`viewsize 110`), Mini
+(`120`), Off (`130`) and Clean (`140`). A fresh install starts on Full.
+Raven's `default.cfg` sets `viewsize 100`, which ends the view above a
+strip of background under the status bar, so the engine follows it with
+`viewsize 110`, as Ironwail does. A mod's own `default.cfg` and your saved
+`config.cfg` still win. With `cfg_enginedefaults 0`, Reset Defaults keeps
+Raven's value. `viewsize 100` and below still work from the console.
+
 Set `r_decals 1` to leave impact marks, blood and scorch marks on nearby
 solid walls, floors and ceilings. The last 128 marks fade out over 30
 seconds. Changing maps or setting `r_decals 0` (the default) clears them.

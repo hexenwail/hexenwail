@@ -657,6 +657,7 @@ qboolean host_initialized;
 extern int Cmd_TargetHasClientLists(void);
 extern int Cmd_TargetIsH2W(void);
 extern int Cmd_TargetHasMusicDefaults(void);
+extern int Cmd_TargetHasViewDefaults(void);
 
 /*----------------------------------------------------------------------------
  * state recording
@@ -1144,15 +1145,22 @@ static void scenario_client_startup(void)
  * player's config.cfg must still win.  The music lines follow Raven's own
  * default.cfg only, matched by exact length and FNV-1a 32: a mod's default.cfg
  * that says "bgmtype cd" keeps it.  Servers and no-sound clients get no music
- * lines.  The checks pin the absolute outcome, not just C/Rust parity. */
+ * lines.  The checks pin the absolute outcome, not just C/Rust parity.
+ *
+ * The same files say "viewsize 100": the view inset above a strip of backtile
+ * that the HUD Layout row calls "Full".  Every client comes out of Raven's
+ * default.cfg on 110, the "Full" preset, under the same rules (#1252). */
 static cvar_t harness_bgmtype = {"bgmtype", "midi", 1};
 static cvar_t harness_bgm_extmusic = {"bgm_extmusic", "1", 1};
+static cvar_t harness_viewsize = {"viewsize", "110", 1};
 
 /* Stand-ins for Raven's default.cfg without shipping Raven's files: same length
  * as the real body, and a 6-byte tail chosen so the FNV-1a 32 matches too.
- * Layout: "bgmtype        cd\n", 64-byte "//xxx...\n" comment lines while more
- * than 70 bytes remain, then "//xxx..." and the tail.  The tails were found by
- * a meet-in-the-middle search over [A-Za-z0-9_-]. */
+ * Layout: "bgmtype        cd\n" and "viewsize       100\n", 64-byte
+ * "//xxx...\n" comment lines while more than 70 bytes remain, then "//xxx..."
+ * and the tail.  The tails were found by a meet-in-the-middle search over
+ * [A-Za-z0-9_-]: forward three bytes from the body's FNV state, backward three
+ * from the target through the inverse of the FNV prime. */
 static char retail_pak0_standin[2793 + 1];
 static char retail_pak3_standin[3164 + 1];
 static char retail_aug97_standin[2646 + 1];	/* the Aug. 1997 demo's, #790 */
@@ -1161,7 +1169,7 @@ static void retail_standin(char *buf, size_t len, const char *tail)
 {
 	size_t n, at;
 
-	strcpy(buf, "bgmtype        cd\n");
+	strcpy(buf, "bgmtype        cd\nviewsize       100\n");
 	at = strlen(buf);
 	n = len - at;
 	while (n > 70) {
@@ -1189,7 +1197,14 @@ static void exec_startup_configs(const char *what, const char *script)
 	cur->Cbuf_Execute();
 	rec_str(harness_bgmtype.string);
 	rec_str(harness_bgm_extmusic.string);
+	rec_str(harness_viewsize.string);
 	rec_state();
+}
+
+static void expect_view(const char *what, const char *size)
+{
+	check(!strcmp(harness_viewsize.string, size),
+		"%s: viewsize %s, expected %s", what, harness_viewsize.string, size);
 }
 
 static void expect_music(const char *what, const char *type, const char *ext)
@@ -1203,6 +1218,9 @@ static void expect_music(const char *what, const char *type, const char *ext)
 static void scenario_engine_defaults(void)
 {
 	const int music = Cmd_TargetHasMusicDefaults();
+	const int view = Cmd_TargetHasViewDefaults();
+	/* What Raven's default.cfg leaves behind, with the engine's line or not. */
+	const char *full = view ? "110" : "100";
 	static char near_miss[sizeof retail_pak0_standin];
 	cvar_t *ced;
 
@@ -1210,6 +1228,7 @@ static void scenario_engine_defaults(void)
 	guarded("Cmd_Init", cur->Init);
 	Cvar_RegisterVariable(&harness_bgmtype);
 	Cvar_RegisterVariable(&harness_bgm_extmusic);
+	Cvar_RegisterVariable(&harness_viewsize);
 	ced = Cvar_FindVarAfter("", 0);
 	while (ced && strcmp(ced->name, "cfg_enginedefaults"))
 		ced = ced->next;
@@ -1222,10 +1241,17 @@ static void scenario_engine_defaults(void)
 		1
 #endif
 		), "Cmd_TargetHasMusicDefaults disagrees with this arm's defines");
+	check(view == (
+#if defined(SERVERONLY)
+		0
+#else
+		1
+#endif
+		), "Cmd_TargetHasViewDefaults disagrees with this arm's defines");
 
-	retail_standin(retail_pak0_standin, 2793, "5LEj6Y");
-	retail_standin(retail_pak3_standin, 3164, "E8cqZw");
-	retail_standin(retail_aug97_standin, 2646, "uQ7Dwi");
+	retail_standin(retail_pak0_standin, 2793, "6IF8Ol");
+	retail_standin(retail_pak3_standin, 3164, "Om2BZG");
+	retail_standin(retail_aug97_standin, 2646, "5V25Zh");
 
 	/* data1/pak0.pak's default.cfg, after MIDI ONLY had cleared bgm_extmusic:
 	 * "reset to defaults" must land on ALL CODECS, not MIDI ONLY. */
@@ -1233,17 +1259,22 @@ static void scenario_engine_defaults(void)
 	cur->ExecuteString("bgm_extmusic 0", src_command);
 	exec_startup_configs("exec retail data1 default.cfg", "exec default.cfg\n");
 	expect_music("retail data1 default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+	expect_view("retail data1 default.cfg", full);
 
-	/* hexen.rc's order with no config.cfg yet: a fresh install. */
+	/* hexen.rc's order with no config.cfg yet: a fresh install, the one
+	 * #1252 was reported from. */
+	cur->ExecuteString("viewsize 120", src_command);
 	exec_startup_configs("fresh install",
 		"exec default.cfg\nexec config.cfg\n");
 	expect_music("fresh install", music ? "midi" : "cd", music ? "1" : "0");
+	expect_view("fresh install", full);
 
 	/* portals/pak3.pak's default.cfg. */
 	fs_default_cfg = retail_pak3_standin;
 	cur->ExecuteString("bgm_extmusic 0", src_command);
 	exec_startup_configs("exec retail portals default.cfg", "exec default.cfg\n");
 	expect_music("retail portals default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+	expect_view("retail portals default.cfg", full);
 
 	/* The Aug. 1997 demo's data1/pak0.pak default.cfg (#790), after MIDI
 	 * ONLY: "reset to defaults" lands on ALL CODECS, as on retail data.  The
@@ -1253,12 +1284,15 @@ static void scenario_engine_defaults(void)
 	cur->ExecuteString("bgm_extmusic 0", src_command);
 	exec_startup_configs("exec Aug. 1997 demo default.cfg", "exec default.cfg\n");
 	expect_music("Aug. 1997 demo default.cfg", music ? "midi" : "cd", music ? "1" : "0");
+	expect_view("Aug. 1997 demo default.cfg", full);
 
-	/* A mod's own default.cfg choosing CD ONLY keeps it, in every arm. */
-	fs_default_cfg = "bgmtype cd\n";
+	/* A mod's own default.cfg choosing CD ONLY and the bar below the view
+	 * keeps both, in every arm. */
+	fs_default_cfg = "bgmtype cd\nviewsize 100\n";
 	cur->ExecuteString("bgmtype midi", src_command);
 	exec_startup_configs("exec a mod's default.cfg", "exec default.cfg\n");
 	expect_music("mod default.cfg", "cd", music ? "1" : "0");
+	expect_view("mod default.cfg", "100");
 
 	/* So does one that differs from Raven's by a single byte, same length. */
 	memcpy(near_miss, retail_pak0_standin, sizeof near_miss);
@@ -1267,13 +1301,16 @@ static void scenario_engine_defaults(void)
 	cur->ExecuteString("bgmtype midi", src_command);
 	exec_startup_configs("exec a near-miss default.cfg", "exec default.cfg\n");
 	expect_music("near-miss default.cfg", "cd", music ? "1" : "0");
+	expect_view("near-miss default.cfg", "100");
 
-	/* A saved Music Type survives: config.cfg runs after the defaults. */
+	/* A saved Music Type and HUD Layout survive: config.cfg runs after the
+	 * defaults. */
 	fs_default_cfg = retail_pak0_standin;
-	fs_config_cfg = "bgmtype \"cd\"\nbgm_extmusic \"0\"\n";
+	fs_config_cfg = "bgmtype \"cd\"\nbgm_extmusic \"0\"\nviewsize \"130\"\n";
 	exec_startup_configs("config.cfg chooses CD ONLY",
 		"exec default.cfg\nexec config.cfg\n");
 	expect_music("config.cfg CD ONLY", "cd", "0");
+	expect_view("config.cfg HUD Off", "130");
 
 	/* cfg_enginedefaults 0 is the unmodified retail default.cfg. */
 	fs_config_cfg = NULL;
@@ -1282,6 +1319,7 @@ static void scenario_engine_defaults(void)
 	exec_startup_configs("cfg_enginedefaults 0",
 		"exec default.cfg\nexec config.cfg\n");
 	expect_music("cfg_enginedefaults 0", "cd", "1");
+	expect_view("cfg_enginedefaults 0", "100");
 	cur->ExecuteString("cfg_enginedefaults 1", src_command);
 
 	/* The mission pack: exec config.cfg reads data1's file by its OS path,
