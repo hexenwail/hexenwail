@@ -893,6 +893,11 @@ static void R_DrawViewModel (void)
 
 	cl.light_level = r_viewlighting.ambientlight;
 
+#ifdef WEBSOFT
+	if (!r_drawentities.integer || scr_viewsize.integer >= 140)
+		return;
+#endif
+
 	if ((cl.v.health <= 0)		 ||
 	    (chase_active.integer)	 ||
 //rjr	    (cl.items & IT_INVISIBILITY) ||
