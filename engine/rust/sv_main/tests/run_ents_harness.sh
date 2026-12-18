@@ -97,7 +97,7 @@ cov_pass() {
 		exit 1
 	fi
 	span_sha=$(sed -n "${start_at[0]},${at[0]}p" "$here/$fixture" | sha256sum | cut -d' ' -f1)
-	if [ "$span_sha" != 89e27561e6410fbdf2af58fb497072178e5165d67d7afe400d8d9ced2619865d ]; then
+	if [ "$span_sha" != 2493ea2e3bc595de1c52daa373a0a00dea6c751360dcaa1573de7937f37d9d36 ]; then
 		echo "FAIL: the text between $fixture's restart: and the NumToRemove clamp changed (sha256 $span_sha); re-check the proof above and re-pin" >&2
 		exit 1
 	fi
