@@ -202,6 +202,10 @@ extern	struct texture_s	*r_notexture_mip;
 
 extern	entity_t	r_worldentity;
 
+extern	cvar_t	r_showfields, r_showfields_align;
+extern	int	r_showfields_edict;	/* current view's focused edict, 0 = none */
+qboolean R_ShowFieldsActive (void);
+
 void R_Init (void);
 void R_InitTextures (void);
 void R_InitEfrags (void);

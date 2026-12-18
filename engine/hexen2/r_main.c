@@ -23,6 +23,7 @@
 #include "d_local.h"
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
+#include "r_showfields.inc"
 
 //#define	PASSAGES
 
@@ -272,6 +273,8 @@ void R_Init (void)
 
 	Cvar_RegisterVariable (&r_draworder);
 	Cvar_RegisterVariable (&r_speeds);
+	Cvar_RegisterVariable (&r_showfields);
+	Cvar_RegisterVariable (&r_showfields_align);
 	Cvar_RegisterVariable (&r_timegraph);
 	Cvar_RegisterVariable (&r_graphheight);
 	Cvar_RegisterVariable (&r_drawflat);
@@ -1355,6 +1358,8 @@ static void R_RenderView_ (void)
 	}
 
 	R_SetupFrame ();
+	if (r_showfields.integer)
+		R_PickEdict (false, NULL);
 
 #ifdef PASSAGES
 	SetVisibilityByPassages ();

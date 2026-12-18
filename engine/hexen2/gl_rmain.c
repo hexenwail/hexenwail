@@ -522,17 +522,8 @@ cvar_t	r_showbboxes_think = {"r_showbboxes_think", "0", CVAR_NONE};	/* >0 = thin
 cvar_t	r_showbboxes_health = {"r_showbboxes_health", "0", CVAR_NONE};	/* >0 = health>0 only, <0 = health<=0 only (Ironwail parity) */
 cvar_t	r_showbboxes_targets = {"r_showbboxes_targets", "0", CVAR_NONE};	/* 1 = highlight target/targetname matches of the focused entity (Ironwail parity) */
 cvar_t	r_showbboxes_links = {"r_showbboxes_links", "0", CVAR_NONE};	/* 1 = draw line segments from the focused edict's entity-typed QC fields to their targets, and from edicts referencing the focused one back to it (uhexen2-4ej9) */
-/* r_showfields -- Ironwail (Quake/gl_rmain.c:108).  Live field inspector for
- * the entity under the crosshair.  Shares R_ShowBoundingBoxes' focus pick, so
- * it works with r_showbboxes off; the overlay itself is 2D and is drawn from
- * SCR_DrawShowFields.  r_showfields_align: 0 = at the entity, 1 = bottom-right. */
-cvar_t	r_showfields = {"r_showfields", "0", CVAR_NONE};
 cvar_t	r_showskel = {"r_showskel", "0", CVAR_NONE};
 cvar_t	r_showtris = {"r_showtris", "0", CVAR_NONE};
-cvar_t	r_showfields_align = {"r_showfields_align", "1", CVAR_ARCHIVE};
-/* Edict index the crosshair is on, republished every frame by
- * R_ShowBoundingBoxes for SCR_DrawShowFields.  0 = nothing focused. */
-int	r_showfields_edict = 0;
 cvar_t	r_pointfile_depthtest = {"r_pointfile_depthtest", "1", CVAR_NONE};	/* 0 = draw the `pointfile` leak arrows through world geometry (uhexen2-nwx1) */
 cvar_t	r_clearcolor = {"r_clearcolor", "0", CVAR_ARCHIVE};
 cvar_t	r_external_textures = {"r_external_textures", "1", CVAR_ARCHIVE};	/* HD replacement textures; uhexen2-dbnh, renamed uhexen2-yz1b */
@@ -7248,46 +7239,7 @@ static void R_DrawWireBox (vec3_t mins, vec3_t maxs)
 	GL_ImmVertex3f (mins[0], maxs[1], maxs[2]);
 }
 
-/*
-================
-RayVsAABB
-
-Standard slab test.  Returns true with `*out_t` set to the entry
-distance along the ray if the ray (origin + dir*t, t>0) first enters
-the box at some t>0.  Returns false if no intersection or if the
-camera origin lies inside the box.
-================
-*/
-static qboolean RayVsAABB (const vec3_t origin, const vec3_t dir,
-			   const vec3_t mins, const vec3_t maxs, float *out_t)
-{
-	float	t_near = -1e30f, t_far = 1e30f;
-	int	i;
-
-	for (i = 0; i < 3; i++)
-	{
-		if (fabsf (dir[i]) < 1e-6f)
-		{
-			if (origin[i] < mins[i] || origin[i] > maxs[i])
-				return false;
-		}
-		else
-		{
-			float	inv = 1.0f / dir[i];
-			float	t1 = (mins[i] - origin[i]) * inv;
-			float	t2 = (maxs[i] - origin[i]) * inv;
-			if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
-			if (t1 > t_near) t_near = t1;
-			if (t2 < t_far) t_far = t2;
-			if (t_near > t_far)
-				return false;
-		}
-	}
-	if (t_near <= 0.0f)
-		return false;	/* origin inside or behind box — skip */
-	*out_t = t_near;
-	return true;
-}
+#include "r_showfields.inc"
 
 /*
 ================
@@ -7401,67 +7353,34 @@ void R_ShowBBoxes_InitCommands (void)
 	Cmd_AddCommand ("r_showbboxes_filter_clear", R_ShowBBoxesFilterClear_f);
 }
 
-/* Pass kind for ShowBBoxes_GetColor — first pass surveys, second draws. */
-static qboolean ShowBBoxes_EdictPasses (edict_t *ed, vec3_t mins, vec3_t maxs)
+static qboolean ShowBBoxes_EdictPasses (edict_t *ed)
 {
-	if (!ed || ed->free)
-		return false;
 	if (!R_ShowBBoxes_Filter (ed))
 		return false;
 	if (r_showbboxes_think.value && (ed->v.nextthink <= 0) == (r_showbboxes_think.value > 0))
 		return false;
 	if (r_showbboxes_health.value && (ed->v.health <= 0) == (r_showbboxes_health.value > 0))
 		return false;
-
-	VectorAdd (ed->v.origin, ed->v.mins, mins);
-	VectorAdd (ed->v.origin, ed->v.maxs, maxs);
-	if (VectorCompare (mins, maxs))
-		return false;	/* zero-size bbox (point ent) */
-
 	return true;
 }
 
 static void R_ShowBoundingBoxes (void)
 {
-	edict_t		*ed, *focused = NULL;
+	edict_t		*ed, *focused;
 	vec3_t		mins, maxs;
 	int		i;
 	int		modelindex;
 	float		r, g, b, a;
-	float		bestdist = 1e30f;
 	const char	*focus_target = "", *focus_targetname = "";
 
-	/* Ironwail runs this whole pass when either cvar is on, because
-	 * r_showfields needs the focus pick and nothing else here. */
-	r_showfields_edict = 0;
 	if (!r_showbboxes.integer && !r_showfields.integer)
 		return;
-	if (cls.state != ca_active)
-		return;
-	if (!sv.active)
+	if (cls.state != ca_active || !sv.active)
 		return;
 
-	/* Pass 1: ray-cast through the screen center to pick the focused
-	 * entity (closest AABB hit along vpn from r_origin). */
-	for (i = 1; i < sv.num_edicts; i++)
-	{
-		float	dist;
-
-		ed = EDICT_NUM (i);
-		if (!ShowBBoxes_EdictPasses (ed, mins, maxs))
-			continue;
-		if (RayVsAABB (r_origin, vpn, mins, maxs, &dist) && dist < bestdist)
-		{
-			bestdist = dist;
-			focused = ed;
-		}
-	}
-
-	/* Hand the pick to the 2D pass; NUM_FOR_EDICT rather than the pointer
-	 * so a server frame between here and SCR_DrawShowFields cannot leave
-	 * the overlay holding a freed edict. */
-	if (focused)
-		r_showfields_edict = NUM_FOR_EDICT (focused);
+	focused = R_PickEdict (r_showbboxes.integer != 0, ShowBBoxes_EdictPasses);
+	if (!r_showbboxes.integer && !(focused && r_showbboxes_links.integer))
+		return;
 
 	if (focused && r_showbboxes_targets.integer)
 	{
@@ -7484,7 +7403,7 @@ static void R_ShowBoundingBoxes (void)
 		qboolean is_focused, is_linked;
 
 		ed = EDICT_NUM (i);
-		if (!ShowBBoxes_EdictPasses (ed, mins, maxs))
+		if (!R_EdictBounds (ed, mins, maxs, ShowBBoxes_EdictPasses))
 			continue;
 
 		is_focused = (ed == focused);
