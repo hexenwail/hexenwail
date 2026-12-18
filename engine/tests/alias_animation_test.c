@@ -87,6 +87,38 @@ static void check_timing (void)
 	hdr.frames[0].numposes = 1;
 }
 
+/* #1144: a pose group stays inside [firstpose, firstpose + numposes) at
+ * negative and huge times. Fresh entities, so no blend is in flight. */
+static int group_pose (double time)
+{
+	entity_t e = {0};
+	int a, b;
+	float blend;
+	e.model = &model;
+	cl.time = time;
+	R_AliasResolveLerp (&e, &hdr, &a, &b, &blend);
+	assert (a == b);
+	return b;
+}
+
+static void check_group_wrap (void)
+{
+	hdr.numframes = 1;
+	hdr.frames[0].firstpose = 4;
+	hdr.frames[0].numposes = 3;
+	hdr.frames[0].interval = 0.125f;
+	assert (group_pose (0.0) == 4);
+	assert (group_pose (0.25) == 6);
+	assert (group_pose (0.375) == 4);
+	/* floor(-1.2) = -2, wraps to pose 1; the old cast gave -1 */
+	assert (group_pose (-0.15) == 5);
+	assert (group_pose (-0.0625) == 6);
+	/* 1e9 / 0.125 = 8e9 > INT_MAX; 8e9 mod 3 = 2 */
+	assert (group_pose (1e9) == 6);
+	hdr.frames[0].firstpose = 0;
+	hdr.frames[0].numposes = 1;
+}
+
 static void check_flash (void)
 {
 	entity_t *gun = &cl.viewent, *other = &cl_entities[2];
@@ -295,6 +327,7 @@ int main (void)
 {
 	check_timing ();
 	check_flash ();
+	check_group_wrap ();
 	check_light ();
 	check_chase_draws ();
 	check_sprite_groups ();

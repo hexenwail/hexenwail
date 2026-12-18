@@ -2266,8 +2266,20 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 		/* Multi-pose group anim (flames, torches): pose advances on the
 		 * cycle interval; lerp duration equals the interval. */
 		float interval = paliashdr->frames[frame].interval;
+		double step = 0;
+		int k;
 		e->lerptime = interval;
-		posenum += (int)(cl.time / interval) % numposes;
+		/* #1144: wrap in double so negative or huge cl.time stays inside
+		 * the group; (int)(time / interval) % n went below firstpose for
+		 * negative time and overflowed int for huge ones. */
+		if (interval > 0 && isfinite (cl.time))
+		{
+			step = fmod (floor (cl.time / interval), numposes);
+			if (step < 0)
+				step += numposes;
+		}
+		k = (step >= 0 && step < numposes) ? (int)step : 0;
+		posenum += k;
 	}
 	/* For single-pose frames, e->lerptime is measured from the actual
 	 * elapsed time between pose changes (computed below on transition).
