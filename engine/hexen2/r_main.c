@@ -149,6 +149,8 @@ cvar_t	r_oldskyleaf = {"r_oldskyleaf", "0", CVAR_NONE};
 #ifdef WEBSOFT
 cvar_t	r_farclip = {"r_farclip", "4096", CVAR_ARCHIVE};
 static cvar_t	r_alphasort = {"r_alphasort", "1", CVAR_ARCHIVE};
+cvar_t	r_fx_alpha = {"r_fx_alpha", "-1", CVAR_ARCHIVE};
+cvar_t	gl_spritealpha = {"gl_spritealpha", "-1", CVAR_ARCHIVE};
 #endif
 static cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
@@ -296,6 +298,8 @@ void R_Init (void)
 #ifdef WEBSOFT
 	Cvar_RegisterVariable (&r_farclip);
 	Cvar_RegisterVariable (&r_alphasort);
+	Cvar_RegisterVariable (&r_fx_alpha);
+	Cvar_RegisterVariable (&gl_spritealpha);
 	Cvar_RegisterVariable (&r_fastsky);
 	Cvar_RegisterVariable (&r_skyspeed_back);
 	Cvar_RegisterVariable (&r_skyspeed_front);
@@ -764,9 +768,19 @@ static void R_DrawEntitiesOnList (void)
 		switch (currententity->model->type)
 		{
 		case mod_sprite:
+#ifdef WEBSOFT
+		{
+			int coverage = R_SpriteCoverage (currententity);
+			if (!coverage)
+				continue;
+			if (coverage < 16)
+				break;
+		}
+#else
 			if ((currententity->model->flags & EF_TRANSPARENT) ||
 				(currententity->drawflags & DRF_TRANSLUCENT))
 				break;
+#endif
 			VectorCopy (currententity->origin, r_entorigin);
 			VectorSubtract (r_origin, r_entorigin, modelorg);
 			R_DrawSprite ();

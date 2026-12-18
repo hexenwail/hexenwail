@@ -186,6 +186,12 @@ see through overlapping effects. Set `r_alphasort 0` for the original
 entity order, or `1` to restore sorting. The setting is saved, but
 `map_checks 1` temporarily disables sorting.
 
+Use `r_fx_alpha 0.5` for half-opacity translucent sprites, or
+`gl_spritealpha 90` to fade indexed sprites too (0–255). The software
+renderer uses a dot pattern for these overrides. The first setting wins
+for translucent effects; a sprite's own opacity takes priority over both.
+Set both to `-1` to restore the original palette blending.
+
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
   build (`gl_rmain.c`), and the client honours them. So does `r_dlight_occlusion`

@@ -96,6 +96,7 @@ int main (void)
 	cl.viewentity = 1;
 	cl_numvisedicts = 1;
 	r_drawentities.integer = 1;
+	gl_spritealpha.value = r_fx_alpha.value = -1;
 	// (2, -3, 6) from the camera, exactly seven units in 3-D.
 	r_origin[0] = 10;
 	r_origin[1] = 20;

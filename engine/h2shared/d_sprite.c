@@ -30,6 +30,9 @@ static sspan_t	*sprite_spans;
 
 #if	!id386 && !id68k
 
+static void D_SpriteDrawSpansT (sspan_t *pspan);
+static void D_SpriteDrawSpansT2 (sspan_t *pspan);
+
 /*
 =====================
 D_SpriteDrawSpans
@@ -45,6 +48,19 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	float		sdivz8stepu, tdivz8stepu, zi8stepu;
 	byte		btemp;
 	short		*pz;
+#ifdef WEBSOFT
+	const int	coverage = R_SpriteCoverage (currententity);
+	if (coverage == 0)
+		return;
+	if (coverage < 0)
+	{
+		if (currententity->drawflags & DRF_TRANSLUCENT)
+			D_SpriteDrawSpansT (pspan);
+		else
+			D_SpriteDrawSpansT2 (pspan);
+		return;
+	}
+#endif
 
 	sstep = 0;	// keep compiler happy
 	tstep = 0;	// ditto
@@ -60,7 +76,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 
 	do
 	{
-		pdest = (byte *)d_viewbuffer + (screenwidth * pspan->v) + pspan->u;
+		byte *row = d_viewbuffer + screenwidth * pspan->v;
+		pdest = row + pspan->u;
 		pz = d_pzbuffer + (d_zwidth * pspan->v) + pspan->u;
 
 		count = pspan->count;
@@ -166,8 +183,20 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 				{
 					if (*pz <= (izi >> 16))
 					{
-						*pz = izi >> 16;
-						*pdest = btemp;
+#ifdef WEBSOFT
+						/* Keep the stipple aligned across clipped spans.
+						 * Only solid sprites write depth. */
+						if (coverage < 16)
+						{
+							if (Stipple_Passes ((int)(pdest - row), pspan->v, coverage))
+								*pdest = btemp;
+						}
+						else
+#endif
+						{
+							*pz = izi >> 16;
+							*pdest = btemp;
+						}
 					}
 				}
 
@@ -760,10 +789,12 @@ void D_DrawSprite (void)
 	D_SpriteScanLeftEdge ();
 	D_SpriteScanRightEdge ();
 
+#ifndef WEBSOFT
 	if (currententity->drawflags & DRF_TRANSLUCENT)
 		D_SpriteDrawSpansT (sprite_spans);
 	else if (currententity->model->flags & EF_TRANSPARENT)
 		D_SpriteDrawSpansT2 (sprite_spans);
 	else
+#endif
 		D_SpriteDrawSpans (sprite_spans);
 }
