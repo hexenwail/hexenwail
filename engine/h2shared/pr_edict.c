@@ -1496,6 +1496,9 @@ void ED_Free (edict_t *ed)
 	}
 #endif
 
+#ifndef H2W
+	SV_EntTraceFreed (ed);
+#endif
 	ed->free = true;
 	ed->v.model = 0;
 	ed->v.takedamage = 0;
@@ -3305,29 +3308,60 @@ void SV_QuakeTeleportGates (void)
 ENTITY TRACE (GitHub #1195)
 
 tools/crossover_trace runs one Quake map under Quake's own progs and under
-the crossover modes, then diffs what every brush entity did.  sv_enttrace
-names a file under the userdir; each server frame appends the brush
-entities whose state changed.  sv_entfire sets a mover off the way a
-player would, so every mode gets the same stimulus.  The line format is in
-tools/crossover_trace/README.md.
+the crossover modes, then diffs what every map entity did.  sv_enttrace
+names a file under the userdir; each server frame appends the map entities
+whose state changed, the uses, the sounds and the player's inventory.
+sv_entfire sets an entity off the way a player would, so every mode gets
+the same stimulus.  The line format is in tools/crossover_trace/README.md.
+
+An entity is keyed by the map, never by edict number: "*n" for a brush
+entity (its model in the map), "@i" for the i-th entity of the entity lump.
+Both name the same entity under every progs.  Set sv_enttrace before the
+map loads to key point entities: the keys are taken as they spawn.
 
 ==============================================================================
 */
 
 static cvar_t	sv_enttrace = {"sv_enttrace", "", CVAR_NONE};
+qboolean	sv_enttrace_on;
 
 typedef struct
 {
-	float	v[9];	/* origin, angles, velocity */
-	int	solid, movetype, model;
+	float	v[15];	/* origin, angles, velocity, absmin, absmax */
+	int	solid, movetype, modelindex, model;
+	int	key;	/* > 0 brush model n, < 0 lump index -(i + 1), 0 none */
 } enttrace_state_t;
 
 static FILE		*enttrace_fp;
 static char		enttrace_file[MAX_OSPATH];
-static enttrace_state_t	*enttrace_last;	/* per edict; model 0 = not traced */
+static enttrace_state_t	*enttrace_last;	/* per edict */
+static int		*enttrace_key;	/* per edict, as enttrace_state_t.key */
 static int		enttrace_count;
 static char		enttrace_map[MAX_QPATH];
 static double		enttrace_time;
+static dprograms_t	*enttrace_progs;
+
+/* The player's inventory, whichever game's: the fields this progs has. */
+static const char *const enttrace_inv_names[] =
+{
+	"health", "armorvalue", "armortype", "items", "weapon",
+	"ammo_shells", "ammo_nails", "ammo_rockets", "ammo_cells",
+	"bluemana", "greenmana", "max_mana", "level", "experience",
+	"armor_amulet", "armor_bracer", "armor_breastplate", "armor_helmet",
+	"cnt_torch", "cnt_h_boost", "cnt_sh_boost", "cnt_mana_boost",
+	"cnt_teleport", "cnt_tome", "cnt_summon", "cnt_invisibility",
+	"cnt_glyph", "cnt_haste", "cnt_blast", "cnt_polymorph", "cnt_flight",
+	"cnt_cubeofforce", "cnt_invincibility",
+	"rings", "ring_water", "ring_flight", "ring_turning", "ring_regeneration",
+	"puzzle_inv1", "puzzle_inv2", "puzzle_inv3", "puzzle_inv4",
+	"puzzle_inv5", "puzzle_inv6", "puzzle_inv7", "puzzle_inv8"
+};
+#define ENTTRACE_INV	(int)(sizeof(enttrace_inv_names) / sizeof(enttrace_inv_names[0]))
+static ddef_t	*enttrace_inv_def[ENTTRACE_INV];
+static float	enttrace_inv_last[ENTTRACE_INV];
+/* Quake's runes are bits of this global, not of the player. */
+static ddef_t	*enttrace_sflags_def;
+static float	enttrace_sflags_last;
 
 static void SV_EntTraceClose (void)
 {
@@ -3336,11 +3370,50 @@ static void SV_EntTraceClose (void)
 	enttrace_fp = NULL;
 	enttrace_file[0] = 0;
 	enttrace_map[0] = 0;
+	sv_enttrace_on = false;
 }
 
-/* Brush entities only: "*N" names the same entity under every progs,
- * where edict numbers do not. */
-static int SV_EntTraceModel (edict_t *ent)
+static void SV_EntTraceAlloc (void)
+{
+	if (enttrace_last && enttrace_count >= sv_max_edicts)
+		return;
+	free (enttrace_last);
+	free (enttrace_key);
+	enttrace_count = sv_max_edicts;
+	enttrace_last = (enttrace_state_t *) calloc (enttrace_count, sizeof(*enttrace_last));
+	enttrace_key = (int *) calloc (enttrace_count, sizeof(*enttrace_key));
+	if (!enttrace_last || !enttrace_key)
+		Sys_Error ("%s: out of memory", __thisfunc__);
+	enttrace_map[0] = 0;
+}
+
+/* ED_LoadFromFile, before the first entity. */
+static void SV_EntTraceLoading (void)
+{
+	if (!sv_enttrace.string[0])
+		return;
+	SV_EntTraceAlloc ();
+	memset (enttrace_key, 0, enttrace_count * sizeof(*enttrace_key));
+}
+
+/* ED_LoadFromFile, after a map entity's spawn function kept it. */
+static void SV_EntTraceSpawned (edict_t *ent, int index, int brush)
+{
+	int n = NUM_FOR_EDICT (ent);
+
+	if (enttrace_key && n > 0 && n < enttrace_count && !ent->free)
+		enttrace_key[n] = brush > 0 ? brush : -(index + 1);
+}
+
+void SV_EntTraceFreed (edict_t *ent)
+{
+	int n = NUM_FOR_EDICT (ent);
+
+	if (enttrace_key && n > 0 && n < enttrace_count)
+		enttrace_key[n] = 0;
+}
+
+static int SV_EntTraceBrush (edict_t *ent)
 {
 	const char *model;
 
@@ -3350,11 +3423,126 @@ static int SV_EntTraceModel (edict_t *ent)
 	return model[0] == '*' ? atoi (model + 1) : 0;
 }
 
+/* The map's name for an entity; without keys (sv_enttrace was set after
+ * the map loaded) a brush entity is still found by its model. */
+static int SV_EntTraceKeyOf (edict_t *ent)
+{
+	int n = NUM_FOR_EDICT (ent);
+
+	if (ent->free)
+		return 0;
+	if (enttrace_key && n > 0 && n < enttrace_count && enttrace_key[n])
+		return enttrace_key[n];
+	return ent->v.modelindex ? SV_EntTraceBrush (ent) : 0;
+}
+
+static const char *SV_EntTraceName (edict_t *ent)
+{
+	static char	buf[4][32];
+	static int	which;
+	char		*s = buf[which++ & 3];
+	int		n = NUM_FOR_EDICT (ent), key;
+
+	if (n == 0)
+		return "world";
+	if (n <= svs.maxclients)
+		return n == 1 ? "player" : (q_snprintf (s, 32, "player%d", n), s);
+	key = SV_EntTraceKeyOf (ent);
+	if (key > 0)
+		q_snprintf (s, 32, "*%d", key);
+	else if (key < 0)
+		q_snprintf (s, 32, "@%d", -key - 1);
+	else
+		q_snprintf (s, 32, "#%d", n);	/* spawned at run time: no map name */
+	return s;
+}
+
+static void SV_EntTraceKeyString (int key, char *s, size_t size)
+{
+	if (key > 0)
+		q_snprintf (s, size, "*%d", key);
+	else
+		q_snprintf (s, size, "@%d", -key - 1);
+}
+
+static qboolean SV_EntTraceActive (void)
+{
+	return sv_enttrace_on && enttrace_fp && sv.active && progs == enttrace_progs;
+}
+
+/* pr_exec.c, at every call the bytecode makes: a call to the use function
+ * of the entity in self is a use, and other is what set it off. */
+void SV_EntTraceCall (int fnum)
+{
+	edict_t	*self, *other;
+	int	s = *sv_globals.self, o = *sv_globals.other;
+	int	limit = sv.num_edicts * pr_edict_size;
+
+	if (!SV_EntTraceActive () || s <= 0 || s >= limit || o < 0 || o >= limit)
+		return;
+	self = PROG_TO_EDICT (s);
+	if (self->free || self->v.use != fnum)
+		return;
+	other = PROG_TO_EDICT (o);
+	fprintf (enttrace_fp, "U\t%s\t%s\n", SV_EntTraceName (self), SV_EntTraceName (other));
+}
+
+/* PF_sound: the sample as played, after PR_SoundToPlay. */
+void SV_EntTraceSound (edict_t *ent, int channel, const char *sample)
+{
+	if (!SV_EntTraceActive ())
+		return;
+	fprintf (enttrace_fp, "S\t%s\t%d\t%s\n", SV_EntTraceName (ent), channel, sample);
+}
+
+static void SV_EntTraceInventory (qboolean all)
+{
+	edict_t	*player;
+	char	line[4096];	/* ~50 fields, each well under 64 */
+	size_t	len = 0;
+	int	i;
+
+	if (svs.maxclients < 1 || !svs.clients[0].active)
+		return;
+	player = svs.clients[0].edict;
+	line[0] = 0;
+	for (i = 0; i < ENTTRACE_INV; i++)
+	{
+		ddef_t	*def = enttrace_inv_def[i];
+		eval_t	*val;
+		float	f;
+
+		if (!def)
+			continue;
+		val = (eval_t *)((float *)&player->v + def->ofs);
+		/* puzzle_inv* are strings: a held piece is "1" */
+		f = (def->type & ~DEF_SAVEGLOBAL) == ev_string ?
+			(val->string && *PR_GetString (val->string)) : val->_float;
+		if (!all && f == enttrace_inv_last[i])
+			continue;
+		enttrace_inv_last[i] = f;
+		len += q_snprintf (line + len, sizeof(line) - len, "\t%s=%.9g", enttrace_inv_names[i], f);
+		if (len >= sizeof(line))
+			break;
+	}
+	if (enttrace_sflags_def && len < sizeof(line))
+	{
+		float f = G_FLOAT (enttrace_sflags_def->ofs);
+
+		if (all || f != enttrace_sflags_last)
+			q_snprintf (line + len, sizeof(line) - len, "\tserverflags=%.9g", f);
+		enttrace_sflags_last = f;
+	}
+	if (line[0])
+		fprintf (enttrace_fp, "P%s\n", line);
+}
+
 void SV_EntTrace (void)
 {
 	enttrace_state_t	now, *last;
 	edict_t	*ent;
-	int	i, j, model;
+	char	key[32];
+	int	i, j;
 
 	if (!sv_enttrace.string[0])
 	{
@@ -3378,39 +3566,48 @@ void SV_EntTrace (void)
 			return;
 		}
 		q_strlcpy (enttrace_file, sv_enttrace.string, sizeof(enttrace_file));
-		fprintf (enttrace_fp, "# enttrace 1\n");
+		fprintf (enttrace_fp, "# enttrace 2\n");
 	}
-	if (!enttrace_last || enttrace_count < sv_max_edicts)
-	{
-		free (enttrace_last);
-		enttrace_count = sv_max_edicts;
-		enttrace_last = (enttrace_state_t *) calloc (enttrace_count, sizeof(*enttrace_last));
-		if (!enttrace_last)
-			Sys_Error ("%s: out of memory", __thisfunc__);
-		enttrace_map[0] = 0;
-	}
+	SV_EntTraceAlloc ();
 	if (strcmp (enttrace_map, sv.name) || sv.time < enttrace_time)
 	{
 		q_strlcpy (enttrace_map, sv.name, sizeof(enttrace_map));
 		memset (enttrace_last, 0, enttrace_count * sizeof(*enttrace_last));
+		for (i = 0; i < ENTTRACE_INV; i++)
+		{
+			ddef_t *def = ED_FindField (enttrace_inv_names[i]);
+			int type = def ? def->type & ~DEF_SAVEGLOBAL : ev_void;
+
+			enttrace_inv_def[i] = (type == ev_float || type == ev_string) ? def : NULL;
+			enttrace_inv_last[i] = 0;
+		}
+		enttrace_sflags_def = ED_FindGlobal ("serverflags");
+		enttrace_sflags_last = 0;
+		enttrace_progs = progs;
 		fprintf (enttrace_fp, "M\t%s\t%u\t%d\n", sv.name, (unsigned)pr_crc,
 			 (int)FS_QuakeMode ());
+		fprintf (enttrace_fp, "T\t%.4f\n", sv.time);
+		SV_EntTraceInventory (true);
 	}
+	else
+		fprintf (enttrace_fp, "T\t%.4f\n", sv.time);
 	enttrace_time = sv.time;
-	fprintf (enttrace_fp, "T\t%.4f\n", sv.time);
+	sv_enttrace_on = true;
 
 	for (i = 1; i < sv.num_edicts && i < enttrace_count; i++)
 	{
 		ent = EDICT_NUM (i);
 		last = &enttrace_last[i];
-		/* A brush entity never given its model (Quake's func_episodegate
-		 * on a fresh game) is not in the world. */
-		model = ent->v.modelindex ? SV_EntTraceModel (ent) : 0;
-		if (!model)
+		memset (&now, 0, sizeof(now));
+		now.key = i <= svs.maxclients ? 0 : SV_EntTraceKeyOf (ent);
+		if (!now.key)
 		{
-			if (last->model)
-				fprintf (enttrace_fp, "R\t*%d\n", last->model);
-			last->model = 0;
+			if (last->key)
+			{
+				SV_EntTraceKeyString (last->key, key, sizeof(key));
+				fprintf (enttrace_fp, "R\t%s\n", key);
+			}
+			last->key = 0;
 			continue;
 		}
 		for (j = 0; j < 3; j++)
@@ -3418,22 +3615,34 @@ void SV_EntTrace (void)
 			now.v[j] = ent->v.origin[j];
 			now.v[3 + j] = ent->v.angles[j];
 			now.v[6 + j] = ent->v.velocity[j];
+			now.v[9 + j] = ent->v.absmin[j];
+			now.v[12 + j] = ent->v.absmax[j];
 		}
 		now.solid = (int)ent->v.solid;
 		now.movetype = (int)ent->v.movetype;
-		now.model = model;
+		now.modelindex = (int)ent->v.modelindex;
+		now.model = now.modelindex ? ent->v.model : 0;
 		if (!memcmp (&now, last, sizeof(now)))
 			continue;
+		if (last->key && last->key != now.key)
+		{
+			SV_EntTraceKeyString (last->key, key, sizeof(key));
+			fprintf (enttrace_fp, "R\t%s\n", key);
+		}
 		*last = now;
-		fprintf (enttrace_fp, "E\t*%d\t%s\t%s\t%.2f %.2f %.2f\t%.2f %.2f %.2f\t%.2f %.2f %.2f\t%d\t%d\n",
-			 model, PR_GetString (ent->v.classname), PR_GetString (ent->v.targetname),
+		SV_EntTraceKeyString (now.key, key, sizeof(key));
+		fprintf (enttrace_fp, "E\t%s\t%s\t%s\t%.2f %.2f %.2f\t%.2f %.2f %.2f\t%.2f %.2f %.2f\t%d\t%d\t%s\t%.2f %.2f %.2f\t%.2f %.2f %.2f\n",
+			 key, PR_GetString (ent->v.classname), PR_GetString (ent->v.targetname),
 			 now.v[0], now.v[1], now.v[2], now.v[3], now.v[4], now.v[5],
-			 now.v[6], now.v[7], now.v[8], now.solid, now.movetype);
+			 now.v[6], now.v[7], now.v[8], now.solid, now.movetype,
+			 now.model ? PR_GetString (now.model) : "",
+			 now.v[9], now.v[10], now.v[11], now.v[12], now.v[13], now.v[14]);
 	}
+	SV_EntTraceInventory (false);
 	fflush (enttrace_fp);
 }
 
-/* sv_entfire <*N|edict> <use|touch|trigger|die>: run the entity's use,
+/* sv_entfire <*n|@i|edict> <use|touch|trigger|die>: run the entity's use,
  * touch or th_die function, or the touch of the trigger it spawned (a
  * door's field, a plat's inside trigger), with the player as other and
  * activator. */
@@ -3443,22 +3652,29 @@ static void SV_EntFire_f (void)
 	const char	*what, *how;
 	ddef_t		*activator;
 	func_t		fn;
-	int		i;
+	int		i, want = 0;
 
 	if (Cmd_Argc () != 3)
 	{
-		Con_Printf ("usage: sv_entfire <*model|edict> <use|touch|trigger|die>\n");
+		Con_Printf ("usage: sv_entfire <*model|@index|edict> <use|touch|trigger|die>\n");
 		return;
 	}
 	if (!sv.active || svs.maxclients < 1 || !svs.clients[0].active)
 		return;
 	what = Cmd_Argv (1);
 	how = Cmd_Argv (2);
+	if (what[0] == '*')
+		want = atoi (what + 1);
+	else if (what[0] == '@')
+		want = -(atoi (what + 1) + 1);
 	for (i = 1; i < sv.num_edicts; i++)
 	{
 		e = EDICT_NUM (i);
-		if (what[0] == '*' ? (SV_EntTraceModel (e) == atoi (what + 1)) :
-				     (i == atoi (what) && !e->free))
+		if (e->free)
+			continue;
+		if (want ? (SV_EntTraceKeyOf (e) == want ||
+			    (want > 0 && SV_EntTraceBrush (e) == want)) :
+			   i == atoi (what))
 		{
 			ent = e;
 			break;
@@ -3515,6 +3731,35 @@ static void SV_EntFire_f (void)
 	if ((activator = ED_FindGlobal ("activator")) != NULL)
 		G_INT(activator->ofs) = EDICT_TO_PROG (player);
 	PR_ExecuteProgram (fn, "sv_entfire");
+}
+
+/* sv_entempty: the player down to 1 health and nothing else in the
+ * inventory, so the next pickup is never refused for being full and what
+ * it gives is all its own.  Fields this progs lacks are skipped. */
+static void SV_EntEmpty_f (void)
+{
+	edict_t	*player;
+	ddef_t	*def;
+	int	i;
+
+	if (!sv.active || svs.maxclients < 1 || !svs.clients[0].active || *sv_globals.deathmatch)
+		return;
+	player = svs.clients[0].edict;
+	for (i = 0; i < ENTTRACE_INV; i++)
+	{
+		const char *name = enttrace_inv_names[i];
+
+		/* the class's own limits and level, and the weapon in hand */
+		if (!strcmp (name, "max_mana") || !strcmp (name, "level") ||
+		    !strcmp (name, "experience") || !strcmp (name, "weapon"))
+			continue;
+		if (!(def = ED_FindField (name)))
+			continue;
+		if ((def->type & ~DEF_SAVEGLOBAL) == ev_string)
+			((eval_t *)((float *)&player->v + def->ofs))->string = 0;
+		else if ((def->type & ~DEF_SAVEGLOBAL) == ev_float)
+			((eval_t *)((float *)&player->v + def->ofs))->_float = !strcmp (name, "health");
+	}
 }
 
 static const qm_spawn_t *ED_QuakeRow (const qm_spawn_t *row, const char *name, int flags)
@@ -3811,6 +4056,9 @@ void ED_LoadFromFile (const char *data)
 	const char	*spawnname;
 	edict_t		*ent = NULL;
 	int		inhibit = 0;
+#ifndef H2W
+	int		mapindex = -1, brush;	/* the entity's map name, for sv_enttrace */
+#endif
 	#ifndef SERVERONLY
 	int		start_amount = current_loading_size;
 	const char	*orig = data;
@@ -3819,6 +4067,7 @@ void ED_LoadFromFile (const char *data)
 	*sv_globals.time = sv.time;
 #ifndef H2W
 	ED_QuakeMapLoading ();
+	SV_EntTraceLoading ();
 #endif
 
 	// parse ents
@@ -3846,6 +4095,8 @@ void ED_LoadFromFile (const char *data)
 			ent = ED_Alloc ();
 		data = ED_ParseEdict (data, ent);
 #ifndef H2W
+		mapindex++;
+		brush = SV_EntTraceBrush (ent);
 		if (sv.worldmodel->path_id == 0 && ent->v.classname &&
 		    !ED_TranslateQuakeSpawn (ent))
 		{
@@ -4067,6 +4318,7 @@ void ED_LoadFromFile (const char *data)
 			ED_QuakePlayerWorld ();
 		if (progs == pr_cross_image && ent == sv.edicts)
 			PR_CrossPrecache ();
+		SV_EntTraceSpawned (ent, mapindex, brush);
 		if (ed_qkeys.active && !ent->free)
 			ED_QuakeMapSpawned (ent, spawnname);
 		/* Hexen II movers rename themselves, so match the map's name. */
@@ -5788,6 +6040,7 @@ void PR_Init (void)
 	Cvar_RegisterVariable (&nomonsters);
 	Cvar_RegisterVariable (&sv_enttrace);
 	Cmd_AddCommand ("sv_entfire", SV_EntFire_f);
+	Cmd_AddCommand ("sv_entempty", SV_EntEmpty_f);
 	Cvar_RegisterVariable (&gamecfg);
 	Cvar_RegisterVariable (&savedgamecfg);
 	Cvar_RegisterVariable (&scratch1);

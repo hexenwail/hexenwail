@@ -4,31 +4,46 @@
 The engine writes the trace (engine/h2shared/pr_edict.c, SV_EntTrace and
 SV_EntFire_f).  One line per record, tab separated:
 
-    # enttrace 1                       header
+    # enttrace 2                       header
     M  <map>  <progs crc>  <quake mode>  a map started
     T  <sv.time>                       a server frame ran
     F  <sv.time>  <entity>  <how>      sv_entfire set an entity off
-    E  *<n>  <classname>  <targetname>  <ox oy oz>  <ax ay az>  <vx vy vz>  <solid>  <movetype>
-                                       brush entity *n changed this frame
-    R  *<n>                            brush entity *n went away
+    E  <key>  <classname>  <targetname>  <origin>  <angles>  <velocity>
+       <solid>  <movetype>  <model>  <absmin>  <absmax>
+                                       a map entity changed this frame
+    R  <key>                           a map entity went away
+    U  <key>  <other>                  the entity's use ran; other set it off
+    S  <key>  <channel>  <sample>      the entity started a sound (as played)
+                                       "sound" compares when and on which
+                                       channel, "sample" which file
+    P  <field>=<value> ...             the player's inventory changed (and
+                                       serverflags, where Quake's runes go)
 
-An E line holds until the entity's next E or R line.  Entities are keyed by
-their brush model, "*n", which names the same entity under every progs;
-edict numbers do not.
+Keys name an entity by the map, so they are the same under every progs:
+"*n" is the brush entity with model *n, "@i" the i-th entity of the
+entity lump.  In U and S, "player" is the player, "world" the world and
+"#n" an entity the gamecode spawned at run time (edict n), which has no
+name in the map and is not compared.
 
-The diff lines two runs up on their first F line (the stimulus), so a few
-frames' difference in load time does not matter, and compares each field
-frame by frame.  Hexen II and Quake think on the same 72 Hz server tick but
-can land a move one tick apart, so a field only differs if no frame within
-`slack` ticks of the other run's matches it.
+E, R and P lines belong to the frame of the T line before them.  An E
+holds until the entity's next E or R.  U and S lines are events: they
+happen at the time of the T line before them.
 """
 import bisect
 import fnmatch
 import math
 import re
 
-FIELDS = ('present', 'origin', 'angles', 'solid', 'velocity', 'movetype')
-DEFAULT_FIELDS = ('present', 'origin', 'angles', 'solid')
+STATE_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'velocity', 'movetype', 'model')
+EVENT_FIELDS = ('used', 'sound', 'sample', 'gives')
+FIELDS = STATE_FIELDS + EVENT_FIELDS
+DEFAULT_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'used', 'sound', 'sample', 'gives')
+# A point entity's origin and angles are each game's own business (an item
+# sits on its feet in one and above them in the other, and spins in one):
+# where it stands is "foot", the middle of the bottom of its box.
+BRUSH_ONLY = ('origin', 'angles', 'velocity')
+EVENT_TOL = 0.1		# seconds an event may land early or late
+PICKUP_WINDOW = 0.45	# seconds after a touch that count as its pickup
 
 
 class Trace:
@@ -39,6 +54,10 @@ class Trace:
         self.frames = []	# server times
         self.fires = []		# (time, entity, how)
         self.ents = {}		# key -> {'classname', 'targetname', 'times', 'states'}
+        self.used = {}		# key -> [(time, other)]
+        self.sounds = {}	# key -> [(time, channel, sample)]
+        self.inv_times = []	# player inventory: times and full states
+        self.inv_states = []
 
     @property
     def start(self):
@@ -55,15 +74,24 @@ class Trace:
         i = bisect.bisect_right(ent['times'], t + 1e-6) - 1
         return ent['states'][i] if i >= 0 else None
 
+    def inventory_at(self, t):
+        i = bisect.bisect_right(self.inv_times, t + 1e-6) - 1
+        return self.inv_states[i] if i >= 0 else {}
+
 
 def _vec(s):
     return tuple(float(x) for x in s.split())
+
+
+def _other(name):
+    return '#' if name.startswith('#') else name
 
 
 def parse(text):
     """One trace file -> Trace.  Only the first map in the file is read."""
     tr = Trace()
     now = None
+    inv = {}
     for n, line in enumerate(text.splitlines(), 1):
         if not line or line.startswith('#'):
             continue
@@ -74,23 +102,30 @@ def parse(text):
                 if tr.map is not None:
                     break
                 tr.map, tr.crc, tr.mode = f[1], int(f[2]), int(f[3])
-            elif kind == 'T':
+                continue
+            if kind == 'T':
                 now = float(f[1])
                 tr.frames.append(now)
-            elif kind == 'F':
+                continue
+            if kind == 'F':
                 tr.fires.append((float(f[1]), f[2], f[3]))
-            elif kind in ('E', 'R'):
-                if now is None:
-                    raise ValueError('%s before any T line' % kind)
+                continue
+            if now is None:
+                raise ValueError('%s before any T line' % kind)
+            if kind in ('E', 'R'):
                 key = f[1]
                 ent = tr.ents.setdefault(key, {'classname': '', 'targetname': '',
                                                'times': [], 'states': []})
                 if kind == 'E':
-                    if len(f) != 9:
-                        raise ValueError('E line has %d fields, not 9' % len(f))
-                    ent['classname'], ent['targetname'] = f[2], f[3]
-                    state = {'present': True, 'origin': _vec(f[4]), 'angles': _vec(f[5]),
-                             'velocity': _vec(f[6]), 'solid': int(f[7]), 'movetype': int(f[8])}
+                    if len(f) != 12:
+                        raise ValueError('E line has %d fields, not 12' % len(f))
+                    # the spawn's names: a picked-up Quake rune blanks its classname
+                    ent['classname'] = ent['classname'] or f[2]
+                    ent['targetname'] = ent['targetname'] or f[3]
+                    lo, hi = _vec(f[10]), _vec(f[11])
+                    state = {'origin': _vec(f[4]), 'angles': _vec(f[5]), 'velocity': _vec(f[6]),
+                             'solid': int(f[7]), 'movetype': int(f[8]), 'model': f[9],
+                             'foot': ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2])}
                 else:
                     state = None
                 if ent['times'] and ent['times'][-1] == now:
@@ -98,11 +133,30 @@ def parse(text):
                 else:
                     ent['times'].append(now)
                     ent['states'].append(state)
+            elif kind == 'U':
+                tr.used.setdefault(f[1], []).append((now, _other(f[2])))
+            elif kind == 'S':
+                tr.sounds.setdefault(f[1], []).append((now, int(f[2]), f[3]))
+            elif kind == 'P':
+                for kv in f[1:]:
+                    k, v = kv.split('=', 1)
+                    inv[k] = float(v)
+                if tr.inv_times and tr.inv_times[-1] == now:
+                    tr.inv_states[-1] = dict(inv)
+                else:
+                    tr.inv_times.append(now)
+                    tr.inv_states.append(dict(inv))
             else:
                 raise ValueError('unknown record %r' % kind)
         except (IndexError, ValueError) as err:
             raise ValueError('line %d: %s' % (n, err)) from None
     return tr
+
+
+def present(state):
+    """In the world: alive, and seen or solid.  A Quake func_episodegate on
+    a fresh game stays alive with no model and no solid; that is absent."""
+    return state is not None and bool(state['model'] or state['solid'])
 
 
 def _angle_delta(a, b):
@@ -112,70 +166,206 @@ def _angle_delta(a, b):
 
 def field_delta(field, a, b):
     """0 when equal; a distance for vectors; 1 for any other mismatch."""
-    if a is None or b is None:
-        if field == 'present':
-            return 0.0 if (a is None) == (b is None) else 1.0
+    if field == 'present':
+        return 0.0 if present(a) == present(b) else 1.0
+    if not present(a) or not present(b):
         return 0.0	# 'present' reports it
+    if field == 'foot' and not (a['solid'] and b['solid']):
+        return 0.0	# no box in the world to stand on
     va, vb = a[field], b[field]
-    if field in ('origin', 'velocity'):
+    if field in ('origin', 'velocity', 'foot'):
         return math.dist(va, vb)
     if field == 'angles':
         return math.sqrt(sum(_angle_delta(x, y) ** 2 for x, y in zip(va, vb)))
     return 0.0 if va == vb else 1.0
 
 
-def _compare(ref, test, key, field, shift, tol, slack):
-    """(first, frames, maxdev) for one field with test's clock shifted."""
-    tframes = test.frames
-    first = None
-    count = 0
-    maxdev = 0.0
-    for t in ref.frames:
-        if t + shift < tframes[0] - 1e-6:
-            continue	# before the other run's trace began
-        if t + shift > tframes[-1]:
-            break
+def _compare(ref, test, key, field, shifts, tol, slack, cuts):
+    """(first, frames, maxdev) for one field with test's clock shifted by
+    any of shifts.
+
+    Both states only change at the times in cuts, so each stretch of ref
+    frames away from them is checked once and counted whole."""
+    frames, tframes = ref.frames, test.frames
+    lo = bisect.bisect_left(frames, tframes[0] - min(shifts) - 1e-6)
+    hi = bisect.bisect_right(frames, tframes[-1] - max(shifts) + 1e-6)
+    near = set()
+    for c in cuts:
+        i = bisect.bisect_left(frames, c - 1e-6)
+        near.update(range(i - slack - 1, i + slack + 2))
+    limit = tol if field in ('origin', 'angles', 'velocity', 'foot') else 0.0
+    first, count, maxdev = None, 0, 0.0
+    i = lo
+    while i < hi:
+        j = i + 1
+        if i not in near:
+            while j < hi and j not in near:
+                j += 1
+        t = frames[i]
         a = ref.state_at(key, t)
-        j = bisect.bisect_left(tframes, t + shift - 1e-6)
-        cands = tframes[max(0, j - slack):j + slack + 1]
-        devs = [field_delta(field, a, test.state_at(key, u)) for u in cands]
-        dev = min(devs) if devs else math.inf
-        if dev <= (tol if field in ('origin', 'angles', 'velocity') else 0.0):
-            continue
-        count += 1
-        maxdev = max(maxdev, dev)
-        if first is None:
-            b = test.state_at(key, tframes[min(j, len(tframes) - 1)])
-            first = (t - ref.start, _show(field, a), _show(field, b))
+        cands = []
+        for shift in shifts:
+            k = bisect.bisect_left(tframes, t + shift - 1e-6)
+            cands += tframes[max(0, k - slack):k + slack + 1]
+        k = bisect.bisect_left(tframes, t + shifts[0] - 1e-6)
+        dev = min((field_delta(field, a, test.state_at(key, u)) for u in cands), default=math.inf)
+        if dev > limit:
+            count += j - i
+            maxdev = max(maxdev, dev)
+            if first is None:
+                b = test.state_at(key, tframes[min(k, len(tframes) - 1)])
+                first = (t - ref.start, _show(field, a), _show(field, b))
+        i = j
     return first, count, maxdev
+
+
+def _events(ref_list, test_list, shifts, start, part=None, window=None):
+    """First mismatch between two event lists: (time, ref, test, count).
+    An event matches at any of shifts.  part picks what of each event
+    after its time is compared; window (lo, hi), in ref's time, is when
+    both runs were tracing: an event outside it may have no counterpart
+    only because the other run had stopped, or not yet started."""
+    def pick(lst, sh):
+        out = []
+        for e in lst or []:
+            t = e[0] - sh
+            if window and not window[0] + EVENT_TOL <= t <= window[1] - EVENT_TOL:
+                continue
+            out.append((e[0],) + (e[1:] if part is None else tuple(e[i] for i in part)))
+        return out
+    ref_list = pick(ref_list, 0.0)
+    test_list = pick(test_list, shifts[0])
+    bad = 0
+    first = None
+    for i in range(max(len(ref_list), len(test_list))):
+        a = ref_list[i] if i < len(ref_list) else None
+        b = test_list[i] if i < len(test_list) else None
+        same = (a is not None and b is not None and a[1:] == b[1:] and
+                any(abs((b[0] - sh) - a[0]) <= EVENT_TOL + 1e-6 for sh in shifts))
+        if same:
+            continue
+        bad += 1
+        if first is None:
+            t = (a or (b[0] - shifts[0],))[0]
+            first = (t - start, _event_text(a), _event_text(b))
+    return first, bad
+
+
+def _event_text(e):
+    return 'none' if e is None else ' '.join(str(x) for x in e[1:])
+
+
+BITFIELDS = ('items', 'rings', 'serverflags')
+
+
+def pickups(tr):
+    """{entity: (time, gives)} for every entity sv_entfire touched: what
+    the player's inventory gained in the next PICKUP_WINDOW.  Only gains,
+    each at its peak: a pickup gives, and what falls meanwhile is something
+    else (Quake's megahealth rotting by one a second).  Bitfields give
+    their new bits."""
+    out = {}
+    for t, key, how in tr.fires:
+        if how != 'touch':
+            continue
+        before = tr.inventory_at(t)
+        # the most of each field in the window: a gain that starts to fall
+        # in it still counts whole
+        i = bisect.bisect_right(tr.inv_times, t + 1e-6)
+        j = bisect.bisect_right(tr.inv_times, t + PICKUP_WINDOW + 1e-6)
+        after = dict(before)
+        for state in tr.inv_states[i:j]:
+            for k, v in state.items():
+                if k in BITFIELDS:
+                    after[k] = float(int(after.get(k, 0.0)) | int(v))
+                else:
+                    after[k] = max(after.get(k, v), v)
+        gave = []
+        for k in sorted(set(before) | set(after)):
+            a, b = before.get(k, 0.0), after.get(k, 0.0)
+            if k in BITFIELDS:
+                new = int(b) & ~int(a)
+                if new:
+                    gave.append('%s|%d' % (k, new))
+            elif k != 'weapon' and b > a:
+                gave.append('%s+%g' % (k, b - a))
+        out[key] = (t, ' '.join(gave))
+    return out
 
 
 def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
     """Every (entity, field) where test strays from ref.
 
-    An entity runs on one of two clocks: the stimulus (a door a button
-    opens) or the map's (a train that starts itself at load).  The runs
-    load in different times, so the two clocks differ between them; each
-    entity is compared on the one that fits it better.
+    An entity runs on one of these clocks: its own sv_entfire (an item
+    picked up in turn), the sv_entfire of whatever uses it (the door a
+    key's pickup opens), the first sv_entfire (a door a button opens) or
+    the map's (a train that starts itself at load).  The runs load in
+    different times and the cfg waits frames, not server ticks, so the
+    clocks drift apart between runs; each entity is compared on the one
+    that fits it best.
 
-    Returns dicts: key, classname, field, time (seconds after the stimulus),
-    ref, test (the values then), frames (how many frames differ), maxdev
-    (the largest distance seen) and clock ("stimulus" or "map")."""
+    Returns dicts: key, classname (pure Quake's), field, time (seconds
+    after the stimulus), ref, test (the values then), frames (how many
+    frames or events differ), maxdev (the largest distance seen) and clock
+    ("own", "via <entity>", "stimulus", "map", or "mixed": every one of
+    those that applies, each move on whichever fits)."""
     out = []
     if not ref.frames or not test.frames:
         return out
-    clocks = [('stimulus', test.start - ref.start), ('map', 0.0)]
-    for key in sorted(set(ref.ents) | set(test.ents), key=_keyorder):
-        cls = (ref.ents.get(key) or test.ents.get(key))['classname']
+    stimulus = [('stimulus', test.start - ref.start), ('map', 0.0)]
+    ref_fired = {k: t for t, k, _ in reversed(ref.fires)}
+    test_fired = {k: t for t, k, _ in reversed(test.fires)}
+    state_fields = [f for f in fields if f in STATE_FIELDS]
+    ref_gives, test_gives = pickups(ref), pickups(test)
+    keys = set(ref.ents) | set(test.ents) | set(ref.used) | set(test.used)
+    keys |= set(ref.sounds) | set(test.sounds) | set(ref_gives) | set(test_gives)
+    keys = {k for k in keys if k[:1] in ('*', '@')}
+    for key in sorted(keys, key=_keyorder):
+        cls = (ref.ents.get(key) or test.ents.get(key) or {}).get('classname', '')
+        point = key.startswith('@')
+        mine = [f for f in state_fields if not (point and f in BRUSH_ONLY) and
+                not (not point and f == 'foot')]
         best = None
+        clocks = list(stimulus)
+        if key in ref_fired and key in test_fired:
+            # set off on its own (an item picked up in turn): its own clock
+            clocks.insert(0, ('own', test_fired[key] - ref_fired[key]))
+        for other in _users(ref, key):
+            if other in ref_fired and other in test_fired:
+                # set off, through a chain of uses, by something set off on
+                # its own (the doors a key's pickup opens): that one's clock
+                clocks.append(('via ' + other, test_fired[other] - ref_fired[other]))
+        if len(clocks) > 2:
+            # set off more than one way (a door a button opens and a
+            # pickup's trigger closes): each move on its own setter's clock
+            clocks.append(('mixed', tuple(sh for _, sh in clocks)))
         for clock, shift in clocks:
-            res = [(field, _compare(ref, test, key, field, shift, tol, slack)) for field in fields]
+            shifts = shift if isinstance(shift, tuple) else (shift,)
+            cuts = list(ref.ents.get(key, {}).get('times', ()))
+            cuts += [u - sh for u in test.ents.get(key, {}).get('times', ()) for sh in shifts]
+            res = [(f, _compare(ref, test, key, f, shifts, tol, slack, cuts)) for f in mine]
+            for f, lists, part in (('used', (ref.used, test.used), None),
+                                    ('sound', (ref.sounds, test.sounds), (1,)),
+                                    ('sample', (ref.sounds, test.sounds), (2,))):
+                if f in fields:
+                    window = (max(ref.frames[0], test.frames[0] - min(shifts)),
+                              min(ref.frames[-1], test.frames[-1] - max(shifts)))
+                    first, bad = _events(lists[0].get(key), lists[1].get(key), shifts, ref.start,
+                                         part, window)
+                    res.append((f, (first, bad, 0.0)))
             total = sum(r[1] for _, r in res)
             if best is None or total < best[0]:
                 best = (total, clock, res)
             if not total:
                 break
-        for field, (first, count, maxdev) in best[2]:
+        rows = best[2]
+        if 'gives' in fields and (key in ref_gives or key in test_gives):
+            a = ref_gives.get(key, (None, ''))
+            b = test_gives.get(key, (None, ''))
+            if bool(a[1]) != bool(b[1]):
+                rows = rows + [('gives', (((a[0] or b[0]) - ref.start, a[1] or 'nothing',
+                                           b[1] or 'nothing'), 1, 0.0))]
+        for field, (first, count, maxdev) in rows:
             if first:
                 out.append({'key': key, 'classname': cls, 'field': field,
                             'time': round(first[0], 4), 'ref': first[1], 'test': first[2],
@@ -183,28 +373,44 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
     return out
 
 
+def _users(tr, key, depth=4):
+    """Every map entity whose use chain reaches key, nearest first."""
+    seen, out, level = {key}, [], [key]
+    for _ in range(depth):
+        nxt = []
+        for k in level:
+            for o in sorted({o for _, o in tr.used.get(k, ())}):
+                if o not in seen and o[:1] in ('*', '@'):
+                    seen.add(o)
+                    nxt.append(o)
+        out += nxt
+        level = nxt
+    return out
+
+
 def _keyorder(key):
-    return (0, int(key[1:])) if key[1:].isdigit() else (1, key)
+    return ({'*': 0, '@': 1}.get(key[:1], 2), int(key[1:]) if key[1:].isdigit() else 0, key)
 
 
 def _show(field, state):
     if state is None:
         return 'absent'
     if field == 'present':
-        return 'present'
+        return 'present' if present(state) else 'absent'
     v = state[field]
     if isinstance(v, tuple):
         return ' '.join('%g' % x for x in v)
-    return str(v)
+    return str(v) if v != '' else '-'
 
 
 # ---------------------------------------------------------------- allowlist
 
 def parse_allowlist(text):
     """Tab-separated: mode  map  entity  field  reason.  map and field are
-    fnmatch patterns; entity is `*n` (one brush entity) or a classname
-    pattern; the reason says why the difference is deliberate and which
-    issue or maintainer decision it comes from, and may not be empty."""
+    fnmatch patterns; entity is `*n` or `@i` (one entity of the map) or a
+    classname pattern (pure Quake's classname); the reason says why the
+    difference is deliberate and which issue or maintainer decision it
+    comes from, and may not be empty."""
     rules = []
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith('#'):
@@ -225,9 +431,9 @@ def parse_allowlist(text):
 
 
 def _entity_match(pattern, d):
-    """`*n` is that brush entity exactly (so *1 is not *21); anything else
-    is a classname pattern, and `*` alone matches every entity."""
-    if re.fullmatch(r'\*\d+', pattern):
+    """`*n` and `@i` are that entity exactly (so *1 is not *21); anything
+    else is a classname pattern, and `*` alone matches every entity."""
+    if re.fullmatch(r'[*@]\d+', pattern):
         return d['key'] == pattern
     return fnmatch.fnmatchcase(d.get('classname', ''), pattern)
 

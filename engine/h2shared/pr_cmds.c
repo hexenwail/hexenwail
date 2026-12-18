@@ -1588,6 +1588,10 @@ static void PF_sound (void)
 	volume = G_FLOAT(OFS_PARM3) * 255;
 	attenuation = G_FLOAT(OFS_PARM4);
 
+#ifndef H2W
+	if (sv_enttrace_on)
+		SV_EntTraceSound (entity, channel, sample);
+#endif
 	SV_StartSound (entity, channel, sample, volume, attenuation);
 }
 
