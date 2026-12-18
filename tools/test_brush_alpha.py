@@ -42,6 +42,7 @@ PRELUDE = r'''
 #define ASM_LINKAGE_END
 #include "mathlib.h"
 #include <stdlib.h>
+#define GLQUAKE
 #define EF_TRANSPARENT (1 << 12)
 #define DRF_TRANSLUCENT 128
 /* engine/h2shared/gl_model.h — bspfile.h does not carry the render flags. */
@@ -233,6 +234,14 @@ static void check_pools(void)
         }
         assert(!pool.texturechain);
     }
+    /* A stationary r_novis round-trip must invalidate cached pool visibility. */
+    r_oldviewleaf = r_viewleaf;
+    r_novis.integer = 1;
+    R_MarkLeaves();
+    assert(R_LiquidVisible(&hidden));
+    r_novis.integer = 0;
+    R_MarkLeaves();
+    assert(!R_LiquidVisible(&hidden) && R_LiquidVisible(&seen));
     oit = 0;
     r_viewleaf = leaves+2;
     R_MarkLeaves();
@@ -241,6 +250,7 @@ static void check_pools(void)
     R_DrawWaterSurfaces(WATER_PHASE_ALL);
     assert(drawn == 0.5f && last == &seen);
     /* Same polygons, now a map with no cross-water visibility. */
+    r_oldviewleaf = r_viewleaf;
     pvs = 1;
     r_viewleaf = leaves+1;
     R_MarkLeaves();
@@ -401,7 +411,7 @@ def main():
     ) + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
         function("engine/h2shared/gl_model.c", sig) for sig in
         ("mleaf_t *Mod_PointInLeaf", "static byte *Mod_DecompressVis", "byte *Mod_LeafPVS")
-    ) + function("engine/hexen2/gl_rmain.c", "static void R_MarkLeaves (void)\n{") + liquid + "".join(
+    ) + (ROOT / "engine/hexen2/r_markleaves.inc").read_text() + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
         ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
          "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids", "void R_DrawWaterSurfaces")

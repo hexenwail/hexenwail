@@ -120,6 +120,11 @@ Both renderers share the saved shape (`gl_particles 1` for round, `0` for
 square) and on/off switch (`r_drawparticles`). Very small particles look
 the same in both styles.
 
+If part of a room disappears from one viewpoint, try `r_novis 1` to
+ignore the map's visibility data. This can slow down rendering. Set
+`r_novis 0` to restore normal visibility without moving the camera.
+The setting is not saved.
+
 **Liquid Warp** changes how much water, slime and lava surfaces ripple.
 The default 50% keeps the classic software appearance. Choose **Off** for
 an undistorted texture, or set `gl_waterwarp_speed 0` to freeze the ripples

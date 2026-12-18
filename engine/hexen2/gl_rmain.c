@@ -6446,50 +6446,7 @@ skip_dlights:
 //=============================================================================
 
 
-/*
-===============
-R_MarkLeaves
-===============
-*/
-static void R_MarkLeaves (void)
-{
-	byte	*vis;
-	mnode_t	*node;
-	int		i;
-	byte	solid[4096];
-
-	if (r_oldviewleaf == r_viewleaf && !r_novis.integer)
-		return;
-
-	if (mirror)
-		return;
-
-	r_visframecount++;
-	r_oldviewleaf = r_viewleaf;
-
-	if (r_novis.integer)
-	{
-		vis = solid;
-		memset (solid, 0xff, (cl.worldmodel->numleafs+7)>>3);
-	}
-	else
-		vis = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
-
-	for (i = 0; i < cl.worldmodel->numleafs; i++)
-	{
-		if ( vis[i>>3] & (1<<(i&7)) )
-		{
-			node = (mnode_t *)&cl.worldmodel->leafs[i+1];
-			do
-			{
-				if (node->visframe == r_visframecount)
-					break;
-				node->visframe = r_visframecount;
-				node = node->parent;
-			} while (node);
-		}
-	}
-}
+#include "r_markleaves.inc"
 
 //=============================================================================
 
