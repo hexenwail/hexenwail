@@ -4241,6 +4241,76 @@ unsafe fn fs_quake_find(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) 
     }
 }
 
+/// How `quake_path` is read: unset looks for the basedir's own id1, a
+/// relative path is under the basedir, an absolute one is taken as is, so a
+/// copied Hexen II folder with Quake's id1 in it keeps working.  A drive
+/// letter or a leading slash of either kind is absolute on every platform.
+/// Pure, so test_quake_modes.py compiles it on its own.
+const FS_QUAKE_PATH_UNSET: i32 = 0;
+const FS_QUAKE_PATH_RELATIVE: i32 = 1;
+const FS_QUAKE_PATH_ABSOLUTE: i32 = 2;
+fn fs_quake_path_kind(setting: &[u8]) -> i32 {
+    match setting {
+        [] => FS_QUAKE_PATH_UNSET,
+        [b'/' | b'\\', ..] => FS_QUAKE_PATH_ABSOLUTE,
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => FS_QUAKE_PATH_ABSOLUTE,
+        _ => FS_QUAKE_PATH_RELATIVE,
+    }
+}
+
+/// The most places an unset `quake_path` is looked for.
+const FS_QUAKE_MAX_DEFAULTS: usize = 4;
+
+/// Where Quake may be when `quake_path` is unset, in order: its id1 beside
+/// data1 in the Hexen II folder.  Other installs (a store's library, say)
+/// would be appended here; each is a directory fs_quake_find searches.
+unsafe fn fs_quake_default_dirs(dirs: &mut [[c_char; MAX_OSPATH]; FS_QUAKE_MAX_DEFAULTS]) -> usize {
+    let mut count = 0;
+    for sub in [c"id1", c"ID1"] {
+        let n = q_snprintf(
+            dirs[count].as_mut_ptr(),
+            MAX_OSPATH,
+            c"%s/%s".as_ptr(),
+            FS_GetBasedir(),
+            sub.as_ptr(),
+        );
+        if (n as usize) < MAX_OSPATH {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// `quake_path` to a PAK file, by fs_quake_path_kind's rules.
+unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
+    let bytes: &[u8] = if setting.is_null() {
+        &[]
+    } else {
+        CStr::from_ptr(setting).to_bytes()
+    };
+    match fs_quake_path_kind(bytes) {
+        FS_QUAKE_PATH_UNSET => {
+            let mut dirs = [[0 as c_char; MAX_OSPATH]; FS_QUAKE_MAX_DEFAULTS];
+            let count = fs_quake_default_dirs(&mut dirs);
+            dirs[..count].iter().any(|dir| {
+                Sys_FileType(dir.as_ptr()) == FS_ENT_DIRECTORY && fs_quake_find(dir.as_ptr(), out)
+            })
+        }
+        FS_QUAKE_PATH_RELATIVE => {
+            let mut dir = [0 as c_char; MAX_OSPATH];
+            let n = q_snprintf(
+                dir.as_mut_ptr(),
+                MAX_OSPATH,
+                c"%s/%s".as_ptr(),
+                FS_GetBasedir(),
+                setting,
+            );
+            (n as usize) < MAX_OSPATH && fs_quake_find(dir.as_ptr(), out)
+        }
+        _ => fs_quake_find(setting, out),
+    }
+}
+
 /// Does a pak loaded for a Quake mode hold `name` (already renamed)?
 unsafe fn fs_quake_pack_has(pak: *const PackC, name: &CStr) -> bool {
     for i in 0..(*pak).numfiles as usize {
@@ -4267,11 +4337,10 @@ unsafe fn fs_quake_load(
     mode: c_int,
     out: &mut [c_char; MAX_OSPATH],
 ) -> (*mut PackC, c_int) {
-    if setting.is_null() || *setting == 0 {
-        return (core::ptr::null_mut(), FS_QUAKE_PROBE_UNSET);
-    }
-    if !fs_quake_find(setting, out) {
-        return (core::ptr::null_mut(), FS_QUAKE_PROBE_MISSING);
+    if !fs_quake_locate(setting, out) {
+        let unset = setting.is_null() || *setting == 0;
+        let result = if unset { FS_QUAKE_PROBE_UNSET } else { FS_QUAKE_PROBE_MISSING };
+        return (core::ptr::null_mut(), result);
     }
     let pak = fs_load_pack_file(out.as_ptr(), 0, 0, mode);
     if pak.is_null() {
@@ -4295,7 +4364,11 @@ const FS_QUAKE_PROBE_NOT_QUAKE: c_int = 3;
 /// `FS_QuakeProbe` -- would `setting` work for a Quake mode?  The menu asks
 /// this to say what is wrong before the player picks a mode.
 #[no_mangle]
-pub unsafe extern "C" fn FS_QuakeProbe(setting: *const c_char) -> c_int {
+pub unsafe extern "C" fn FS_QuakeProbe(
+    setting: *const c_char,
+    found: *mut c_char,
+    foundsize: usize,
+) -> c_int {
     let mut path = [0 as c_char; MAX_OSPATH];
     // A look, not a mount: opening the menu must not mark the game modified.
     let flags = gameflags;
@@ -4303,6 +4376,11 @@ pub unsafe extern "C" fn FS_QuakeProbe(setting: *const c_char) -> c_int {
     gameflags = flags;
     if !pak.is_null() {
         fs_quake_free_pack(pak);
+    }
+    if !found.is_null() && foundsize > 0 {
+        // fs_quake_find leaves its last miss in `path`
+        let located = result == FS_QUAKE_PROBE_OK || result == FS_QUAKE_PROBE_NOT_QUAKE;
+        q_strlcpy(found, if located { path.as_ptr() } else { c"".as_ptr() }, foundsize);
     }
     result
 }
@@ -4324,8 +4402,19 @@ unsafe fn fs_quake_open(
         ),
         FS_QUAKE_PROBE_UNSET => CON_Printf(
             PRINT_NORMAL,
-            c"Set quake_path to Quake's id1 directory or its PAK0.PAK first\n".as_ptr(),
+            c"No Quake data: put Quake's id1 folder in %s, or set quake_path\n".as_ptr(),
+            FS_GetBasedir(),
         ),
+        FS_QUAKE_PROBE_MISSING
+            if fs_quake_path_kind(CStr::from_ptr(setting).to_bytes()) == FS_QUAKE_PATH_RELATIVE =>
+        {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"No PAK0.PAK at quake_path \"%s\" (relative to %s)\n".as_ptr(),
+                setting,
+                FS_GetBasedir(),
+            )
+        }
         FS_QUAKE_PROBE_MISSING => CON_Printf(
             PRINT_NORMAL,
             c"No PAK0.PAK at quake_path \"%s\"\n".as_ptr(),
@@ -4390,7 +4479,7 @@ unsafe fn fs_quake_mount_current(dir: *const c_char) -> bool {
     }
     let mut path = [0 as c_char; MAX_OSPATH];
     FS_QUAKE_MODE == mode
-        && fs_quake_find(Cvar_VariableString(c"quake_path".as_ptr()), &mut path)
+        && fs_quake_locate(Cvar_VariableString(c"quake_path".as_ptr()), &mut path)
         && strcmp(path.as_ptr(), (&raw const FS_QUAKE_PAK).cast::<c_char>()) == 0
 }
 

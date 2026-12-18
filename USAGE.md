@@ -60,12 +60,27 @@ Use `r_drawworld 1` to bring the map back.
 
 ## Quake
 
-With registered Hexen II data and your own copy of Quake, open
-**Mods > Quake**. The first time, type where Quake is: its `id1` folder or
-the `PAK0.PAK` inside it (Ctrl+V pastes). The menu checks that it is
-Quake's `PAK0.PAK` and remembers it for every game and mod in
-`<userdir>/quakepath.cfg`. The console variable is `quake_path`.
-Hexenwail does not ship any Quake data.
+Put Quake's `id1` folder in your Hexen II folder, next to `data1`, then
+open **Mods > Quake**. You need the registered Hexen II data and your own
+copy of Quake. Hexenwail does not ship any Quake data.
+
+```
+hexen2/
+  data1/      Hexen II
+  portals/
+  id1/        Quake: PAK0.PAK (pak0.pak works too)
+```
+
+Nothing has to be typed for that layout, and a copied Hexen II folder
+keeps finding Quake. The menu shows the `PAK0.PAK` it found. If Quake is
+somewhere else, select the path line and type its `id1` folder or its
+`PAK0.PAK` (Ctrl+V pastes). A path inside the Hexen II folder is saved
+relative to it. Any other path is saved as typed, and a relative path
+you set yourself is read from the Hexen II folder, not the current
+directory. The setting is the `quake_path` console variable. It is
+stored in `<userdir>/quakepath.cfg` and shared by every game and mod. On
+Windows that file is in the Hexen II folder itself. `id1` is not listed
+as a Hexen II mod.
 
 Pick a mode to switch the whole game to it, the same way picking a mod
 does. The game returns to the main menu. **New Game** starts that mode's

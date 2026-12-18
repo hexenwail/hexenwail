@@ -83,11 +83,13 @@ unsigned int FS_QuakeGeneration (void);
 int FS_QuakeModeForGame (const char *dir);
 	/* the mode a gamedir name selects, or FS_QUAKE_NONE */
 #define	FS_QUAKE_PROBE_OK		0
-#define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty */
+#define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty and the basedir has no id1 */
 #define	FS_QUAKE_PROBE_MISSING		2	/* no PAK0.PAK where it points */
 #define	FS_QUAKE_PROBE_NOT_QUAKE	3	/* a pak, but not Quake's */
-int FS_QuakeProbe (const char *setting);
-	/* would quake_path = setting work for a Quake mode? */
+int FS_QuakeProbe (const char *setting, char *found, size_t foundsize);
+	/* would quake_path = setting work for a Quake mode?  An empty setting
+	 * means <basedir>/id1, a relative one is under the basedir.  found gets
+	 * the PAK it resolved to, or "" (found may be NULL). */
 
 #ifdef H2W_INTEGRATED
 qboolean FS_HWGamedir (const char *dir);
