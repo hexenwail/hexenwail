@@ -5222,11 +5222,22 @@ unsafe fn fs_load_pack_file(
         // Private names keep Quake out of the normal palette and VM search.
         // Never expose startup scripts or configuration from a map archive.
         let mut path = core::slice::from_raw_parts(name.as_ptr().cast::<u8>(), namelen);
+        // "quake/" + a 56-byte PAK name still fits the 64-byte entry name.
+        let mut private = [0u8; 6 + PAK_PATH_LENGTH];
         if maps_only {
             if path == b"gfx/palette.lmp" {
                 path = b"gfx/quakepal.lmp";
             } else if native && path == b"progs.dat" {
                 path = b"quake/progs.dat";
+            } else if path == b"gfx.wad"
+                || (path.starts_with(b"gfx/") && path.ends_with(b".lmp"))
+            {
+                // The Quake status bar's art (sbar_quake.c), under private
+                // names so it can never stand in for Hexen II's gfx.wad or
+                // menu pictures.  Any mode with the PAK mounted may draw it.
+                private[..6].copy_from_slice(b"quake/");
+                private[6..6 + path.len()].copy_from_slice(path);
+                path = &private[..6 + path.len()];
             } else {
                 let bsp = path.starts_with(b"maps/") && path.ends_with(b".bsp");
                 let model = path.starts_with(b"progs/")

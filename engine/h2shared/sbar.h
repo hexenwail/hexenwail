@@ -40,6 +40,21 @@ int  SB_GetSelectedArtifact(void);	// artifact id to store in a savegame, -1 if 
 void SB_SetSelectedArtifact(int artifact);	// seed it back from a loaded savegame
 void SB_ViewSizeChanged(void);
 void Sbar_DeathmatchOverlay(void);
+qboolean Sbar_ScoresHeld(void);	// a scoreboard key is down
+
+/* sbar_quake.c: Quake's status bar, for a player running Quake's player
+ * code (#997).  Selected by the server through STAT_QUAKEHUD. */
+void SbarQ_Init(void);
+void SbarQ_TexturesPurged(void);	// its GL art went with a texture purge
+qboolean SbarQ_Active(void);
+int  SbarQ_Draw(void);
+int  SbarQ_Lines(void);	// status-bar canvas lines the view gives up to the bar
+void SbarQ_StatChanged(int stat, int oldval, int newval);
+void SbarQ_Intermission(void);
+void SbarQ_Finale(const char *text);
+void SbarQ_IntermissionOverlay(void);
+void SbarQ_FinaleOverlay(void);
+void SbarQ_IntermissionScreen(void);	// SCR_UpdateScreen, intermission
 
 // PUBLIC DATA DECLARATIONS ------------------------------------------------
 

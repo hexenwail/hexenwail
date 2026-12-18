@@ -521,6 +521,11 @@ static void SCR_CalcRefdef (void)
 		sb_lines = 0;		// no status bar
 	else
 		sb_lines = 46;
+#if !defined(H2W)
+	/* Quake's bar below the view, as in Ironwail; 1:1 canvas here. */
+	if (SbarQ_Active ())
+		sb_lines = SbarQ_Lines ();
+#endif
 
 // these calculations mirror those in R_Init() for r_refdef, but take no
 // account of water warping
@@ -1791,8 +1796,13 @@ void SCR_UpdateScreen (void)
 
 	r_showfields_edict = 0;	/* a skipped view must not reuse the previous pick */
 #if FULLSCREEN_INTERMISSIONS
-	// no need to draw view in fullscreen intermission screens
+	/* no need to draw view in fullscreen intermission screens; Quake's
+	 * draw over the view from the intermission camera */
+#if !defined(H2W)
+	if (!cl.intermission || SbarQ_Active ())
+#else
 	if (!cl.intermission)
+#endif
 #endif
 	{
 		VID_LockBuffer ();
@@ -1813,7 +1823,11 @@ void SCR_UpdateScreen (void)
 	else if (cl.intermission)
 	{
 #if !defined(H2W)
-		SB_IntermissionOverlay();
+		/* Quake's player code gets Quake's screens (sbar_quake.c). */
+		if (SbarQ_Active ())
+			SbarQ_IntermissionScreen ();
+		else
+			SB_IntermissionOverlay();
 		SCR_DrawDemoBar ();
 		if (!(cl.intermission_flags & INTERMISSION_NO_MENUS))
 		{
