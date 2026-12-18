@@ -77,42 +77,14 @@ static int D_MipLevelForScale (float scale)
 /*
 ==============
 D_DrawSolidSurface
-
-// FIXME: clean this up
 ==============
 */
 static void D_DrawSolidSurface (surf_t *surf, int color)
 {
 	espan_t	*span;
-	byte	*pdest;
-	int		u, u2, pix;
 
-	pix = (color<<24) | (color<<16) | (color<<8) | color;
 	for (span = surf->spans ; span ; span = span->pnext)
-	{
-		pdest = (byte *)d_viewbuffer + screenwidth*span->v;
-		u = span->u;
-		u2 = span->u + span->count - 1;
-		((byte *)pdest)[u] = pix;
-
-		if (u2 - u < 8)
-		{
-			for (u++ ; u <= u2 ; u++)
-				((byte *)pdest)[u] = pix;
-		}
-		else
-		{
-			for (u++ ; u & 3 ; u++)
-				((byte *)pdest)[u] = pix;
-
-			u2 -= 4;
-			for ( ; u <= u2 ; u += 4)
-				*(int *)((byte *)pdest + u) = pix;
-			u2 += 4;
-			for ( ; u <= u2 ; u++)
-				((byte *)pdest)[u] = pix;
-		}
-	}
+		memset (d_viewbuffer + screenwidth * span->v + span->u, color, span->count);
 }
 
 
@@ -132,7 +104,8 @@ static void D_DrawSolidSurfaceT (surf_t *surf, int color)
 	izistep = (int)(d_zistepu * 0x8000 * 0x10000);
 	for (pspan = surf->spans ; pspan ; pspan = pspan->pnext)
 	{
-		pdest = (byte *)d_viewbuffer + screenwidth*pspan->v + pspan->u;
+		byte *row = d_viewbuffer + screenwidth * pspan->v;
+		pdest = row + pspan->u;
 		pz = d_pzbuffer + (d_zwidth * pspan->v) + pspan->u;
 		count = pspan->count;
 		du = (float)pspan->u;
@@ -143,7 +116,7 @@ static void D_DrawSolidSurfaceT (surf_t *surf, int color)
 		{
 			if (*pz <= (izi >> 16))
 			{
-				*pdest = mainTransTable[(color<<8) + (*pdest)];
+				D_BlendBrushPixel (pdest, color, row, pspan->v, surf->coverage);
 			}
 			izi += izistep;
 			pdest++;
@@ -567,7 +540,7 @@ void D_DrawSurfaces (qboolean Translucent)
 #if id386 || id68k
 						D_DrawSpans16T(s->spans);
 #else
-						D_DrawSpans8T(s->spans);
+						D_DrawSpans8T (s);
 #endif
 					}
 

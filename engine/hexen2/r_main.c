@@ -180,6 +180,9 @@ cvar_t	r_aliastransadj = {"r_aliastransadj", "100", CVAR_NONE};
 cvar_t	r_aliasmip = {"r_aliasmip", "80", CVAR_NONE};
 cvar_t	r_wholeframe = {"r_wholeframe", "1", CVAR_ARCHIVE};
 cvar_t	r_transwater = {"r_transwater", "1", CVAR_ARCHIVE};
+#ifdef WEBSOFT
+cvar_t	r_brush_alpha = {"r_brush_alpha", "-1", CVAR_ARCHIVE};
+#endif
 cvar_t	r_external_textures = {"r_external_textures", "1", CVAR_ARCHIVE};	/* HD replacement textures; uhexen2-dbnh, renamed uhexen2-yz1b */
 cvar_t	r_texture_external  = {"r_texture_external", "1", CVAR_NONE};		/* deprecated; uhexen2-yz1b */
 
@@ -324,6 +327,9 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_aliasmip);
 	Cvar_RegisterVariable (&r_wholeframe);
 	Cvar_RegisterVariable (&r_transwater);
+#ifdef WEBSOFT
+	Cvar_RegisterVariable (&r_brush_alpha);
+#endif
 	Cvar_RegisterVariable (&r_external_textures);
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
@@ -1033,23 +1039,20 @@ static void RotatedBBox (vec3_t mins, vec3_t maxs, vec3_t angles, vec3_t tmins, 
 }
 
 
-/*
- * The 8bpp renderer has a single palette translucency table, but it still
- * shares the brush-level decisions with GL: explicit zero skips the entity,
- * partial alpha takes the translucent edge pass, and cutouts retain their
- * palette hole semantics.  ENTALPHA_DECODE stays here rather than in the
- * backend-neutral classifier because it is a protocol representation.
- */
+/* Keep the palette pass unless a regular face has a numeric opacity.
+ * Classify per face: a brush can contain both a portal and a liquid or
+ * fence, so only explicit zero can reject the entire entity. */
 brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
-	const msurface_t *surface)
+	const msurface_t *surface, int *coverage)
 {
 	brush_render_state_input_t input;
 
+	*coverage = -1;
 	input.has_explicit_alpha = e->alpha != ENTALPHA_DEFAULT;
 	input.explicit_alpha = input.has_explicit_alpha ?
 		ENTALPHA_DECODE(e->alpha) : 1.0f;
 	input.drawflag_translucent = (e->drawflags & DRF_TRANSLUCENT) != 0;
-	if (surface && (surface->flags & SURF_DRAWTURB))
+	if (surface->flags & SURF_DRAWTURB)
 	{
 		input.surface_kind = BRUSH_SURFACE_LIQUID;
 		/* The palette renderer has no continuous liquid alpha, so a liquid
@@ -1059,7 +1062,7 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 		input.default_alpha = (surface->flags & SURF_TRANSLUCENT) ?
 			0.5f : 1.0f;
 	}
-	else if (surface && surface->texinfo->texture->name[0] == '{')
+	else if (surface->texinfo->texture->name[0] == '{')
 	{
 		input.surface_kind = BRUSH_SURFACE_CUTOUT;
 		input.default_alpha = 1.0f;
@@ -1068,10 +1071,26 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 	{
 		input.surface_kind = BRUSH_SURFACE_REGULAR;
 		input.default_alpha = 1.0f;
+#ifdef WEBSOFT
+		if (!(surface->flags & (SURF_DRAWSKY | SURF_DRAWBLACK | SURF_DRAWBACKGROUND | SURF_DRAWTILED)) &&
+		    (input.has_explicit_alpha || (input.drawflag_translucent && r_brush_alpha.value >= 0)))
+		{
+			brush_render_state_t state;
+			if (!input.has_explicit_alpha)
+				input.default_alpha = q_min (r_brush_alpha.value, 1.0f);
+			state = R_ClassifyBrushRenderState(&input);
+			*coverage = Stipple_Threshold (state.alpha);
+			/* Quantize before the edge scan: empty coverage must not hide
+			 * a surface behind it, and full coverage must write depth. */
+			state.visible = *coverage > 0;
+			state.translucent = *coverage > 0 && *coverage < 16;
+			return state;
+		}
+#endif
 		/* SURF_TRANSLUCENT is a legacy surface-level request for the
 		 * non-liquid palette path.  Feed it through the shared classifier
 		 * rather than restoring it after classification. */
-		if (surface && (surface->flags & SURF_TRANSLUCENT))
+		if (surface->flags & SURF_TRANSLUCENT)
 			input.drawflag_translucent = true;
 	}
 
@@ -1105,7 +1124,7 @@ static void R_DrawBEntitiesOnList (void)
 		switch (currententity->model->type)
 		{
 		case mod_brush:
-			if (!R_SoftwareBrushRenderState(currententity, NULL).visible)
+			if (currententity->alpha == ENTALPHA_ZERO)
 				break;
 			clmodel = currententity->model;
 
@@ -1298,11 +1317,9 @@ static void R_EdgeDrawing (qboolean Translucent)
 			db_time1 = rw_time2;
 		}
 
-		/* Despite its historical name, this emits brush-model edges/surfaces; it
-		 * does not shade them immediately.  R_RenderBmodelFace propagates an
-		 * entity's DRF_TRANSLUCENT to SURF_TRANSLUCENT.  R_ScanEdges(false)
-		 * below skips those surfaces, then R_EdgeDrawing(true) reuses this saved
-		 * edge list and draws only them. */
+		/* Both brush paths emit edges now. The opaque scan skips
+		 * SURF_TRANSLUCENT; the second scan reuses the saved surfaces
+		 * and their coverage to draw just those faces. */
 		R_DrawBEntitiesOnList ();
 
 		SaveSurfacesCount = surface_p - surfaces;

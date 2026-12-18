@@ -338,16 +338,16 @@ shadows, not the shadows cast by individual light sources.
 
 `r_brush_alpha`, `r_model_alpha` and `r_fx_alpha` set opacity separately
 for translucent non-liquid brushes, translucent alias models and translucent
-sprites. Use 0–1 or reset to −1 to follow `r_wateralpha`. Explicit entity
-alpha takes priority. The overrides don't repaint indexed skins or holes.
+sprites. Use 0–1, or reset to −1 for `r_wateralpha` on GL and the original
+palette blending on web software. Software draws partial overrides with
+a 4×4 dot pattern. Explicit entity alpha takes priority. The overrides
+don't repaint indexed skins or holes.
 
 Set `gl_spritealpha 90` for jsHexen2's indexed sprite opacity (0–255,
 −1 restores native rendering). It affects embedded frames, not replacement
 images. Sprites flagged transparent by the model use 127 instead. An
 explicit `r_fx_alpha` still wins for translucent sprites, and entity alpha
-wins over both. In the web software renderer, sprite overrides use a
-4×4 dot pattern. Reset both sprite controls to −1 for the original
-palette blending instead of the GL water-opacity setting.
+wins over both.
 
 `r_force_liquid_transparency 1` (jsHexen2: `gl_force_liguid_transparency`,
 spelled that way) lets normally opaque world liquids follow `r_wateralpha`

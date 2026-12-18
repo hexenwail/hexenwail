@@ -595,8 +595,9 @@ void D_DrawSpans8 (espan_t *pspan)
 }
 
 
-void D_DrawSpans8T (espan_t *pspan)
+void D_DrawSpans8T (const surf_t *surf)
 {
+	espan_t			*pspan = surf->spans;
 	int				count, spancount;
 	unsigned char	*pbase, *pdest;
 	fixed16_t		s, t, snext, tnext, sstep, tstep;
@@ -619,7 +620,8 @@ void D_DrawSpans8T (espan_t *pspan)
 
 	do
 	{
-		pdest = (unsigned char *)((byte *)d_viewbuffer + (screenwidth * pspan->v) + pspan->u);
+		byte *row = d_viewbuffer + screenwidth * pspan->v;
+		pdest = row + pspan->u;
 		pz = d_pzbuffer + (d_zwidth * pspan->v) + pspan->u;
 		count = pspan->count;
 
@@ -715,16 +717,15 @@ void D_DrawSpans8T (espan_t *pspan)
 
 			do
 			{
-				btemp = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
 				if (*pz <= (izi >> 16))
 				{
-					*pdest = mainTransTable[(btemp<<8) + (*pdest)];
+					btemp = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
+					D_BlendBrushPixel (pdest, btemp, row, pspan->v, surf->coverage);
 				}
 				izi += izistep;
 				pdest++;
 				pz++;
 
-			//	*pdest++ = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
 				s += sstep;
 				t += tstep;
 			} while (--spancount > 0);

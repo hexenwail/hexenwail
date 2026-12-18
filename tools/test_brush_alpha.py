@@ -15,9 +15,9 @@ has:
     gold pool) and any other non-allowlisted turb texture stay opaque, and
     *tele in a water volume is opaque too -- it is not on the allowlist.
   * An explicit entity alpha still wins on every surface kind.
-  * The 8bpp renderer keeps its own fixed palette translucency: it consumes
-    only the visible/translucent bits, so its DRF_TRANSLUCENT brushes stay
-    translucent at any r_wateralpha, as vanilla's software path did.
+  * Without WEBSOFT's numeric override, the 8bpp renderer keeps its fixed
+    palette translucency at any r_wateralpha. soft_brush_test.c exercises
+    the web path with the actual edge scanner and rasterizer.
   * Opt-in indexed sprite alpha coexists with explicit/class opacity.
     Where a world texture spans pools with different visibility, only
     the vised faces enter the sorted or OIT translucent passes (#941).
@@ -278,6 +278,7 @@ int main(void)
 {
     entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT, NULL};
     brush_render_state_t state;
+    int coverage;
     const float water_values[] = {1.0f, 0.5f, 0.33f};
     unsigned i;
     texture_t regular = {.name="rtex412"};
@@ -310,21 +311,17 @@ int main(void)
         check_liquid("*water", CONTENTS_LAVA, 1, 0.8f);
         check_liquid("*lava", CONTENTS_WATER, 0, 1.0f);
 
-        /* The 8bpp renderer has no continuous alpha: it rebuilds
-         * SURF_TRANSLUCENT from the classified bits, so a DRF_TRANSLUCENT
-         * brush takes the palette translucent pass at any r_wateralpha. */
+        /* The native palette pass is independent of the water slider. */
         surface.flags = 0;
-        state = R_SoftwareBrushRenderState(&portal, &surface);
-        assert(state.visible && state.translucent);
-        state = R_SoftwareBrushRenderState(&portal, NULL);
-        assert(state.visible && state.translucent);
+        state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+        assert(state.visible && state.translucent && coverage < 0);
         /* A liquid's own bit decides there, and a non-allowlisted liquid
          * stays opaque. */
         surface.flags = SURF_DRAWTURB;
-        state = R_SoftwareBrushRenderState(&portal, &surface);
+        state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
         assert(state.visible && !state.translucent && state.alpha == 1.0f);
         surface.flags |= SURF_TRANSLUCENT;
-        state = R_SoftwareBrushRenderState(&portal, &surface);
+        state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
         assert(state.visible && state.translucent);
     }
 
@@ -363,10 +360,10 @@ int main(void)
     portal.alpha = ENTALPHA_DEFAULT;
     strcpy(regular.name, "{fence");
     surface.flags = 0;
-    state = R_SoftwareBrushRenderState(&portal, &surface);
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.cutout && !state.translucent && state.alpha == 1.0f);
     portal.alpha = 128;
-    state = R_SoftwareBrushRenderState(&portal, &surface);
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.cutout && state.translucent && state.alpha == 0.5f);
 
     puts("PASS: brush, sprite and liquid alpha, mixed PVS, OIT passes and palette path");
@@ -404,7 +401,6 @@ def main():
     # First unindented closing brace ends this top-level function; unlike a
     # naive brace counter, this isn't confused by the '{' texture-name literal.
     soft_adapter = soft[start:soft.index("\n}", start) + 2]
-    assert "return R_ClassifyBrushRenderState(&input);" in soft_adapter
 
     source = PRELUDE + function(
         "engine/h2shared/glquake.h", "static inline float R_TranslucentAlpha"

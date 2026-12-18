@@ -109,7 +109,8 @@ typedef struct surf_s
 	qboolean	insubmodel;
 	float		d_ziorigin, d_zistepu, d_zistepv;
 
-	int		pad[2];		// to 64 bytes
+	int		coverage;	// brush stipple threshold, -1 for palette tint
+	int		pad;		// to 64 bytes
 } surf_t;
 
 ASM_LINKAGE_BEGIN

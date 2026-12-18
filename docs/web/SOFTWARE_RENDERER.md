@@ -129,6 +129,11 @@ If a wall next to the sky is missing on an older map, try `r_oldskyleaf 1`.
 This draws faces visible only from inside the sky volume. The default (`0`)
 skips those faces, not the sky itself. The setting is not saved.
 
+To change the opacity of translucent walls or doors, set `r_brush_alpha`
+from `0` (invisible) to `1` (solid). This doesn't affect liquids or
+override opacity set by the game. Use `-1` for the original palette
+blending. The setting is saved.
+
 **Liquid Warp** changes how much water, slime and lava surfaces ripple.
 The default 50% keeps the classic software appearance. Choose **Off** for
 an undistorted texture, or set `gl_waterwarp_speed 0` to freeze the ripples

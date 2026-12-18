@@ -379,6 +379,18 @@ static void R_EmitCachedEdge (void)
 
 static qboolean makeleftedge, makerightedge;
 
+/* Classify before R_ClipEdge: every emitted edge already references
+ * surface_p, which would otherwise be reused by the next visible face. */
+static brush_render_state_t R_SetBrushSurface (const msurface_t *face)
+{
+	brush_render_state_t state = R_SoftwareBrushRenderState (currententity, face, &surface_p->coverage);
+
+	surface_p->flags = face->flags & ~SURF_TRANSLUCENT;
+	if (state.translucent)
+		surface_p->flags |= SURF_TRANSLUCENT;
+	return state;
+}
+
 /*
 ================
 R_RenderFace
@@ -407,6 +419,21 @@ void R_RenderFace (msurface_t *fa, int clipflags)
 		r_outofedges += fa->numedges;
 		return;
 	}
+
+#ifdef WEBSOFT
+	/* Submodels wholly inside a leaf take this path rather than
+	 * R_RenderBmodelFace. World faces keep their material flags. */
+	if (insubmodel)
+	{
+		if (!R_SetBrushSurface (fa).visible)
+			return;
+	}
+	else
+	{
+		surface_p->flags = fa->flags;
+		surface_p->coverage = -1;
+	}
+#endif
 
 	c_faceclip++;
 
@@ -547,10 +574,12 @@ void R_RenderFace (msurface_t *fa, int clipflags)
 
 	surface_p->data = (void *)fa;
 	surface_p->nearzi = r_nearzi;
+#ifndef WEBSOFT
+	surface_p->coverage = -1;
+	surface_p->flags = fa->flags;
 	if (currententity->drawflags & DRF_TRANSLUCENT)
-		surface_p->flags = fa->flags | SURF_TRANSLUCENT;
-	else
-		surface_p->flags = fa->flags;
+		surface_p->flags |= SURF_TRANSLUCENT;
+#endif
 	surface_p->insubmodel = insubmodel;
 	surface_p->spanstate = 0;
 	surface_p->entity = currententity;
@@ -602,6 +631,10 @@ void R_RenderBmodelFace (bedge_t *pedges, msurface_t *psurf)
 		r_outofedges += psurf->numedges;
 		return;
 	}
+
+	render_state = R_SetBrushSurface (psurf);
+	if (!render_state.visible)
+		return;
 
 	c_faceclip++;
 
@@ -661,22 +694,10 @@ void R_RenderBmodelFace (bedge_t *pedges, msurface_t *psurf)
 	if (!r_emitted)
 		return;
 
-	render_state = R_SoftwareBrushRenderState(currententity, psurf);
-	if (!render_state.visible)
-		return;
-
-	/* Counted after the visibility test: a zero-alpha surface is never
-	 * queued, so counting it first inflates r_speeds. */
 	r_polycount++;
 
 	surface_p->data = (void *)psurf;
 	surface_p->nearzi = r_nearzi;
-	/* Rebuild the dispatch bit from the classified state.  In particular,
-	 * an explicit opaque alpha overrides a liquid's legacy SURF_TRANSLUCENT
-	 * bit; default-alpha liquids were classified from that bit above. */
-	surface_p->flags = psurf->flags & ~SURF_TRANSLUCENT;
-	if (render_state.translucent)
-		surface_p->flags |= SURF_TRANSLUCENT;
 	surface_p->insubmodel = true;
 	surface_p->spanstate = 0;
 	surface_p->entity = currententity;
