@@ -1230,6 +1230,20 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 			cnt = 30;
 	}
 
+#ifdef GLQUAKE
+	if (chType == THINGTYPE_FLESH && cnt > 0)
+	{
+		if (type == HWTE_CHUNK2)
+		{
+			vec3_t centre;
+			VectorMA (pos, 0.5f, vel, centre);
+			R_AddDecal (centre, DECAL_BLOOD);
+		}
+		else
+			R_AddDecal (pos, DECAL_BLOOD);
+	}
+#endif
+
 	for (i = 0; i < cnt; i++)
 	{
 		hwcl_explosion_t	t, *ex = &t;
@@ -1318,6 +1332,19 @@ static hwcl_explosion_t *HWCL_TEntBurstPiece (const int *models, int count,
 	return ex;
 }
 
+/* For blasts whose final field is their origin. One mark at the centre,
+ * independent of how many sprites this frame's budget allows. */
+static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
+{
+	HWCL_ReadCoords (pos);
+	if (msg_badread)
+		return false;
+#ifdef GLQUAKE
+	R_AddDecal (pos, DECAL_SCORCH);
+#endif
+	return true;
+}
+
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
@@ -1332,8 +1359,7 @@ static void HWCL_TEntEffect (int type)
 	switch (type)
 	{
 	case HWTE_DRILLA_EXPLODE:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		ex = HWCL_NewExplosion (HWM_GEN_EXPL);
 		if (ex)
@@ -1346,8 +1372,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_BIGGRENADE:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		R_RunParticleEffect (pos, pos, 225, 1024);
 		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
@@ -1380,6 +1405,12 @@ static void HWCL_TEntEffect (int type)
 		if (msg_badread)
 			return;
 		(void)chType;
+#ifdef GLQUAKE
+		if (chType == THINGTYPE_FLESH)
+			R_AddDecal (pos, DECAL_BLOOD);
+		else if (!damage)
+			R_AddDecal (pos, DECAL_IMPACT);
+#endif
 		/* generic spinny impact image */
 		ex = HWCL_NewExplosion (HWM_ARROWHIT);
 		if (ex)
@@ -1408,8 +1439,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_METEORHIT:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		/* always make 8 meteors */
 		i = (host_frametime < .07) ? 0 : 4;	/* based on framerate */
@@ -1467,6 +1497,9 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (movedir);
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_SCORCH);
+#endif
 		R_RunParticleEffect4 (pos, 50, 368 + (rand() % 16), pt_grav, 10);
 
 		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
@@ -1542,6 +1575,10 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		if (!cnt2)
+			R_AddDecal (pos, DECAL_IMPACT);
+#endif
 		ex = HWCL_NewExplosion (HWM_WHTSMK1);	/* white smoke */
 		if (ex)
 		{
@@ -1594,6 +1631,10 @@ static void HWCL_TEntEffect (int type)
 		cnt2 = MSG_ReadByte ();		/* 0 for person, 1 for wall, 2 shatter */
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		if (cnt2 == 1)
+			R_AddDecal (pos, DECAL_IMPACT);
+#endif
 		if (cnt2)
 		{
 			i = (host_frametime < .07) ? 0 : 5;	/* based on framerate */
@@ -1776,6 +1817,9 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_SCORCH);
+#endif
 		if (HWCL_TEntEntityOrigin (ent, org))
 		{
 			HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
@@ -1815,6 +1859,9 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_IMPACT);
+#endif
 		ex = HWCL_NewExplosion (HWM_SPARK);
 		if (ex)
 		{
@@ -1830,8 +1877,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_AXE_EXPLODE:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		i = (host_frametime < .07) ? 0 : 3;	/* based on framerate */
 		for ( ; i < 5; i++)
@@ -1859,8 +1905,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_TIME_BOMB:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		i = (host_frametime < .07) ? 0 : 14;	/* based on framerate */
 		for ( ; i < 20; i++)
@@ -1882,8 +1927,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_FIREBALL:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		ex = HWCL_NewExplosion (HWM_BLAST);
 		if (ex)
@@ -1951,8 +1995,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_PURIFY2_EXPLODE:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		ex = HWCL_NewExplosion (HWM_XPLOD29);
 		if (ex)
@@ -1998,6 +2041,9 @@ static void HWCL_TEntEffect (int type)
 		style = MSG_ReadByte ();
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_BLOOD);
+#endif
 
 		i = (host_frametime < 0.07) ? 0 : 8;
 		for ( ; i < 12; i++)
@@ -2064,6 +2110,9 @@ static void HWCL_TEntEffect (int type)
 			return;
 		HWCL_TEntDirection (angle, pitch, dist, endPos);
 		VectorAdd (endPos, pos, endPos);
+#ifdef GLQUAKE
+		R_AddDecal (endPos, DECAL_SCORCH);
+#endif
 
 		R_RocketTrail (pos, endPos, rt_purify);
 		HWCL_TEntSound (HWS_PURIFY1_FIRE, pos);
@@ -2175,6 +2224,9 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_IMPACT);
+#endif
 		i = (host_frametime < 0.07) ? 0 : 2;
 		for ( ; i < 5; i++)
 		{
@@ -2195,8 +2247,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_ACIDBLOB:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		i = (host_frametime < 0.07) ? 0 : 7;
 		for ( ; i < 12; i++)
@@ -2307,8 +2358,7 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_FIREWALL_IMPACT:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		i = (host_frametime < 0.07) ? 0 : 8;
 		for ( ; i < 12; i++)
@@ -2331,6 +2381,9 @@ static void HWCL_TEntEffect (int type)
 		cnt = MSG_ReadByte ();
 		if (msg_badread)
 			return;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_IMPACT);
+#endif
 		R_RunParticleEffect4 (pos, 3, 368 + (rand() % 16), pt_grav, cnt);
 		rnd = rand() % 100;
 		if (rnd > 95)
@@ -2681,8 +2734,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_LIGHTNINGEXPLODE:
 		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
 		for (i = 0; i < 10; i++)

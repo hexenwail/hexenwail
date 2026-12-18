@@ -6923,6 +6923,7 @@ static void R_RenderScene (void)
 
 	RPROF_CPU_BEGIN();
 	R_DrawWorld ();		// adds static entities to the list
+	R_DrawDecals ();
 	RPROF_CPU_END(rprof_cpu_drawworld);
 
 	/* r_ssao: the world's depth, before the sky or any entity writes some

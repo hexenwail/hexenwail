@@ -42,6 +42,13 @@ void R_InitParticles (void);
 void R_ClearParticles (void);
 #ifdef GLQUAKE
 void R_GPU_Particles_Shutdown (void);
+
+typedef enum { DECAL_IMPACT, DECAL_BLOOD, DECAL_SCORCH } decal_kind_t;
+void R_InitDecals (void);
+void R_InitDecalTexture (void);
+void R_ClearDecals (void);
+void R_AddDecal (const vec3_t origin, decal_kind_t kind);
+void R_DrawDecals (void);
 #endif
 void R_UpdateParticles (void);
 

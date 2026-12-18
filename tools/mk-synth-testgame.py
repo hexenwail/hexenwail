@@ -347,7 +347,7 @@ def map2(wad):
 # gamecode
 
 # Entry points the engine calls (global.hc's REQUIRED FUNCTIONS) and spawn
-# functions for every classname the two maps use.  Nothing else.
+# functions for every classname the two maps use, plus a wall-hit fixture.
 SYNTH_HC = r"""
 // tools/mk-synth-testgame.py: the least gamecode that loads, spawns and
 // walks a player through the synthetic maps.
@@ -355,7 +355,25 @@ SYNTH_HC = r"""
 void() main = {};
 void() StartFrame = {};
 void() PlayerPreThink = {};
-void() PlayerPostThink = {};
+void() PlayerPostThink =
+{
+	if (self.impulse != 200)
+		return;
+	self.impulse = 0;
+	// Three hits along synth1's south wall, including a melee strike
+	// delivered four units into the solid.
+	WriteByte (MSG_BROADCAST, SVC_TEMPENTITY);
+	WriteByte (MSG_BROADCAST, TE_GUNSHOT);
+	WriteCoord (MSG_BROADCAST, 48);
+	WriteCoord (MSG_BROADCAST, -516);
+	WriteCoord (MSG_BROADCAST, 82);
+	particle4 ('0 -510 82', 16, 388, PARTICLETYPE_FASTGRAV, 40);
+	WriteByte (MSG_BROADCAST, SVC_TEMPENTITY);
+	WriteByte (MSG_BROADCAST, TE_EXPLOSION);
+	WriteCoord (MSG_BROADCAST, -48);
+	WriteCoord (MSG_BROADCAST, -510);
+	WriteCoord (MSG_BROADCAST, 82);
+};
 void() ClientKill = {};
 void() ClientConnect = {};
 void() ClientDisconnect = {};

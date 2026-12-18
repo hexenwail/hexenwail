@@ -511,6 +511,11 @@ Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
 runs from `0` (hidden) to `1` (solid, default). At low resolutions try
 `scr_sbarscale 1` and sharp fonts. Software rendering keeps `sbtrans`.
 
+Set `r_decals 1` to leave impact marks, blood and scorch marks on nearby
+solid walls, floors and ceilings. The last 128 marks fade out over 30
+seconds. Changing maps or setting `r_decals 0` (the default) clears them.
+Available in GL, GLES/WebGL2 and `-gpu`, not the software renderer.
+
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|
 | Pickup and missile lights | `r_dlight_profiles 1` enables jsHexen2's 16 light profiles on live pickups, artifacts, missiles and light sources (default `0`). Requires `r_dynamic 1` and `gl_extra_dynamic_lights 1`. `gl_coloredlight 0` makes them white; `gl_torch_dlight 0` disables torch lights. Profiles replace automatic lights, not mapper overrides. `r_dlight_model_list` still adds native torch lights. |
