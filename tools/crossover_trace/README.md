@@ -215,8 +215,10 @@ train's stop sound at a `wait -1` corner (#1229), a fired once-trigger
 that stayed (#1230), and quake-cross's start map skill and
 registered-only triggers (#1231).  Quake's message text in quake-cross,
 with its line breaks as Hexen II's `@` in both modes, a key door's "You need the silver keycard" by the world's look, and its
-try sound, in both modes (#1239).  The key sounds are Quake's files in
-quake-maps too, which mounts them alone of the PAK's sounds, and the
+try sound, in both modes (#1239).  The key sounds, and the start map's
+registered-only beep, are Quake's files in quake-maps too, which mounts
+them alone of the PAK's sounds (the beep is the player's, so the trace
+does not compare it), and the
 sigil centerprints Quake's "You got the rune!" (#1247).  The engine plays Quake's part where
 Hexen II's code differs (`ED_QuakeFixtureCall` in pr_edict.c, pinned by
 `tools/test_quake_fixtures.py`).

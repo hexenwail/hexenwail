@@ -3415,11 +3415,11 @@ static void ED_QuakeSound (edict_t *ent, const char *sample)
 	ED_QuakeSoundOn (ent, 2 /* CHAN_VOICE */, sample);
 }
 
-/* Quake's onlyregistered beep: Quake's file, or Hexen II's in the Quake
- * maps mode, where Hexen II's code plays a map's sounds (#1168). */
+/* Quake's onlyregistered beep, Quake's file in both modes (#1247): the
+ * Quake maps mode mounts it (quakefs.rs FS_QUAKE_MAPS_SOUNDS). */
 static const char *ED_QuakeTalkSound (void)
 {
-	return progs == pr_cross_image ? QUAKE_SOUND_PREFIX "misc/talk.wav" : "misc/comm.wav";
+	return QUAKE_SOUND_PREFIX "misc/talk.wav";
 }
 
 /* Quake's func_door gives every door of the map its world's key sound,
