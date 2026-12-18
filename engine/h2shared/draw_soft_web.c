@@ -42,8 +42,8 @@ int	glwidth, glheight;
  * GL_SetCanvas, applied by every drawing primitive in draw.c. */
 int	draw_canvas_x, draw_canvas_y;
 
-/* The scale rows are hidden: SCR_CalcUIScale below is always 1. These
- * cvars must default exactly as gl_draw.c does: they are
+/* HUD and menu stay at native scale. Draw_Crosshair scales its own pixels.
+ * These cvars must default exactly as gl_draw.c does: they are
  * archived, and a config this build writes first carries its default into
  * the GL build ("1" here used to pin its auto-scaled HUD, menu and crosshair
  * at 1x).
@@ -100,8 +100,8 @@ GL_SetCanvas
 The software rasteriser has no projection matrix, so a canvas is simply a
 translation of the 2D drawing origin: the 320-wide UI canvases are placed
 on the framebuffer where gl_draw.c's GL_SetCanvas puts its viewports, which
-is the same rectangle once its UI scale resolves to 1. This renderer cannot
-scale 2D, so SCR_CalcUIScale reports 1 here and the scale never differs.
+is the same rectangle once its UI scale resolves to 1. Canvas coordinates
+are never scaled; crosshair magnification does not change the canvas.
 The canvas rectangles are:
 
   CANVAS_SBAR : 320 x UI_SBAR_CANVAS_HEIGHT, bottom of screen, centred
@@ -146,9 +146,9 @@ void GL_SetCanvas (canvastype newcanvas)
 ================
 SCR_CalcUIScale
 
-The 2D layer draws unscaled into a framebuffer that is itself already a
-low resolution upscaled by the presenter, so the effective UI scale is
-always 1. Returning anything else would move HUD/menu hit-testing away
+The HUD and menus draw unscaled into a low-resolution framebuffer upscaled
+by the presenter, so their effective UI scale is always 1. Returning
+anything else would move HUD/menu hit-testing away
 from where the glyphs actually land.
 ================
 */

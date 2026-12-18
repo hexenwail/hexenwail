@@ -370,6 +370,25 @@ void Draw_SetCharacterAlpha (float a)
 	draw_char_threshold = Stipple_Threshold (a);
 }
 
+static const byte *Draw_GlyphSource (unsigned int num)
+{
+	return draw_chars + ((num & 511) >> 5)*2048 + (num & 31)*8;
+}
+
+static inline void Draw_GlyphPixel (byte *dest, int x, int y, byte c)
+{
+	if (draw_char_threshold < 16 && !Stipple_Passes (x, y, draw_char_threshold))
+		return;
+	if (r_pixbytes == 2)
+		*(unsigned short *)dest = d_8to16table[c];
+	else if (trans_level == 1)
+		*dest = mainTransTable[(*dest << 8) + c];
+	else if (trans_level == 2)
+		*dest = mainTransTable[(c << 8) + *dest];
+	else
+		*dest = c;
+}
+
 /*
 ================
 Draw_Character
@@ -381,14 +400,12 @@ smoothly scrolled off.
 */
 void Draw_Character (int x, int y, unsigned int num)
 {
-	byte		*source;
+	const byte	*source;
 	int		drawline;
-	int		row, col;
+	int		col;
 
 	x += draw_canvas_x;
 	y += draw_canvas_y;
-
-	num &= 511;
 
 	if (!draw_char_threshold || y <= -8)
 		return;
@@ -396,9 +413,7 @@ void Draw_Character (int x, int y, unsigned int num)
 	if (y > vid.height - 8 || x < 0 || x > vid.width - 8)
 		return;
 
-	row = num >> 5;
-	col = num & 31;
-	source = draw_chars + (row<<11) + (col<<3);
+	source = Draw_GlyphSource (num);
 
 	if (y < 0)
 	{	// clipped
@@ -419,16 +434,8 @@ void Draw_Character (int x, int y, unsigned int num)
 			for (col = 0; col < 8; col++)
 			{
 				byte c = source[col];
-				if (!c || !Stipple_Passes (x + col, y, draw_char_threshold))
-					continue;
-				if (r_pixbytes == 2)
-					((unsigned short *)dest)[col] = d_8to16table[c];
-				else if (trans_level == 1)
-					dest[col] = mainTransTable[(dest[col] << 8) + c];
-				else if (trans_level == 2)
-					dest[col] = mainTransTable[(c << 8) + dest[col]];
-				else
-					dest[col] = c;
+				if (c)
+					Draw_GlyphPixel (dest + col*r_pixbytes, x + col, y, c);
 			}
 			y++;
 			source += 256;
@@ -569,24 +576,25 @@ void Draw_RedString (int x, int y, const char *str)
 	}
 }
 
-static void Draw_Pixel (int x, int y, const byte color)
+static void Draw_CrosshairBlock (int x, int y, int scale, byte color, qboolean glyph)
 {
-	x += draw_canvas_x;
-	y += draw_canvas_y;
-	if (x < 0 || x >= vid.conwidth || y < 0 || y >= vid.conheight)
-		return;
+	int right = q_min (x + scale, vid.conwidth);
+	int bottom = q_min (y + scale, vid.conheight);
+	int col;
 
-	if (r_pixbytes == 1)
+	x = q_max (0, x);
+	for (y = q_max (0, y); y < bottom; y++)
 	{
-		byte *dest = vid.conbuffer + y*vid.conrowbytes + x;
-		*dest = color;
-	}
-	else /* r_pixbytes == 2 */
-	{
-		// FIXME: pre-expand to native format?
-		unsigned short *dest = (unsigned short *)
-				((byte *)vid.conbuffer + y*vid.conrowbytes + (x<<1));
-		*dest = d_8to16table[color];
+		byte *row = vid.conbuffer + y*vid.conrowbytes;
+		for (col = x; col < right; col++)
+		{
+			if (glyph)
+				Draw_GlyphPixel (row + col*r_pixbytes, col, y, color);
+			else if (r_pixbytes == 1)
+				row[col] = color;
+			else
+				((unsigned short *)row)[col] = d_8to16table[color];
+		}
 	}
 }
 
@@ -599,31 +607,41 @@ void Draw_Crosshair (void)
 {
 	float cx = scr_vrect.x + scr_vrect.width/2 + cl_crossx.value;
 	float cy = scr_vrect.y + scr_vrect.height/2 + cl_crossy.value;
-	int x, y;
-	byte c = (byte)crosshaircolor.integer;
+	int x, y, i, j;
+	int scale = 1;
+#if defined(WEBSOFT)
+	/* Auto is native. Scale the sight, not the viewport or aim offsets. */
+	scale = CLAMP (1, scr_crosshairscale.integer, 4);
+#endif
 
 	/* Reject even non-finite or enormous offsets before converting to int.
 	 * Leave room for the 8x8 glyph or individual dots to straddle an edge. */
-	if (!(cx > -4 - draw_canvas_x && cx < vid.conwidth + 4 - draw_canvas_x &&
-	      cy > -4 - draw_canvas_y && cy < vid.conheight + 4 - draw_canvas_y))
+	if (IS_NAN (cx) || IS_NAN (cy) ||
+	    cx <= -4*scale - draw_canvas_x || cx >= vid.conwidth + 4*scale - draw_canvas_x ||
+	    cy <= -4*scale - draw_canvas_y || cy >= vid.conheight + 4*scale - draw_canvas_y)
 		return;
-	x = (int)cx;
-	y = (int)cy;
+	x = (int)cx + draw_canvas_x;
+	y = (int)cy + draw_canvas_y;
 
 	if (crosshair.integer == 2)
 	{
-		Draw_Pixel(x - 1, y, c);
-		Draw_Pixel(x - 3, y, c);
-		Draw_Pixel(x + 1, y, c);
-		Draw_Pixel(x + 3, y, c);
-		Draw_Pixel(x, y - 1, c);
-		Draw_Pixel(x, y - 3, c);
-		Draw_Pixel(x, y + 1, c);
-		Draw_Pixel(x, y + 3, c);
+		byte c = (byte)crosshaircolor.integer;
+		x -= scale/2;
+		y -= scale/2;
+		for (i = -3; i <= 3; i += 2)
+		{
+			Draw_CrosshairBlock (x + i*scale, y, scale, c, false);
+			Draw_CrosshairBlock (x, y + i*scale, scale, c, false);
+		}
 	}
-	else if (crosshair.integer)
+	else if (crosshair.integer && draw_char_threshold)
 	{
-		Draw_Character (x - 4, y - 4, '+');
+		const byte *source = Draw_GlyphSource ('+');
+		for (j = 0; j < 8; j++, source += 256)
+			for (i = 0; i < 8; i++)
+				if (source[i])
+					Draw_CrosshairBlock (x + (i-4)*scale, y + (j-4)*scale,
+							     scale, source[i], true);
 	}
 }
 
