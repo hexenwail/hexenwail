@@ -2,7 +2,11 @@
  * calls before either renderer has a chance to clip them (#1049). */
 #include <assert.h>
 #include <time.h>
-#include "net_main.c"
+#include "q_stdinc.h"
+#include "arch_def.h"
+#include "net_sys.h"
+#include "quakedef.h"
+#include "net_defs.h"
 #include "pr_edict.c"
 #include "r_showfields.inc"
 #include "scr_readouts.inc"
@@ -182,6 +186,7 @@ int main (void)
 	r_showfields.integer = 0; check_hidden (); r_showfields.integer = 1;
 	sv.active = false; check_hidden (); sv.active = true;
 	connection.driver = 1; check_hidden (); connection.driver = 0;
+	cls.netcon = NULL; check_hidden (); cls.netcon = &connection;
 	cls.state = ca_disconnected; check_hidden (); cls.state = ca_active;
 	cls.signon--; check_hidden (); cls.signon++;
 	cls.demoplayback = true; check_hidden (); cls.demoplayback = false;
