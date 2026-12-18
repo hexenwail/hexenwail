@@ -177,6 +177,10 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 		Host_Error("%s", error_msg);
 	}
 
+#ifndef H2W
+	if (pr_qplayer_image && progs == pr_qplayer_image)
+		fnum = PR_QuakePlayerEntry (fnum);
+#endif
 	f = &pr_functions[fnum];
 
 	/* A builtin is not entered: OP_CALL dispatches builtins before it gets
@@ -583,6 +587,10 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 			PR_RunError("Bad function call number %d", a->function);
 		}
 		newf = &pr_functions[a->function];
+#ifndef H2W
+		if (progs == pr_qplayer_image)
+			newf = &pr_functions[PR_QuakePlayerCall (a->function)];
+#endif
 		if (newf->first_statement < 0)
 		{ // Built-in function
 			int i = -newf->first_statement;

@@ -56,10 +56,16 @@ dprograms_t *pr_cross_image;
 static int pr_cross_first;
 static unsigned short pr_cross_crc;
 
+/* -quakecross or -quakeplayer: a Quake image appended to Hexen II's. */
+static qboolean PR_TwoImages (void)
+{
+	return progs && (progs == pr_cross_image || progs == pr_qplayer_image);
+}
+
 qboolean PR_InQuakeCode (void)
 {
 	return progs && (progs->crc == 5927 ||
-		(progs == pr_cross_image && pr_xfunction &&
+		(PR_TwoImages () && pr_xfunction &&
 		 pr_xfunction - pr_functions >= pr_cross_first));
 }
 
@@ -1648,12 +1654,14 @@ dfunction_t *ED_FindFunctioni (const char *fn_name)
 }
 
 #if !defined(H2W)
+#include "pr_qplayer.h"
+
 /* The playerclass message also arrives on signon after loading a save.
  * Let gamecode that knows the saved weapon frames keep an idle weapon
  * ready instead of replaying a draw that alerts nearby monsters. */
 void PR_ChangePlayerWeapon (void)
 {
-	if (progs->crc == 5927)
+	if (progs->crc == 5927 || progs == pr_qplayer_image)
 		return;	/* Quake has no class changes. */
 	if (sv.loadgame && !host_client->spawned)
 	{
@@ -1669,6 +1677,8 @@ void PR_ChangePlayerWeapon (void)
 
 void PR_InitSpawnParms (void)
 {
+	if (PR_QuakePlayerSpawnParms ())
+		return;
 	if (progs->crc == 5927)
 	{
 		dfunction_t *fn = ED_FindFunction ("SetNewParms");
@@ -2135,7 +2145,7 @@ static const char *PR_UglyValueString (int type, eval_t *val)
 #ifndef H2W
 		/* Both programs export callbacks such as monster_use. Loading
 		 * by bare name would silently bind those to the H2 function. */
-		if (progs == pr_cross_image && val->function >= pr_cross_first)
+		if (PR_TwoImages () && val->function >= pr_cross_first)
 		{
 			q_snprintf (line, sizeof(line), "qc.%s", PR_GetString(f->s_name));
 			break;
@@ -2527,6 +2537,9 @@ void ED_WriteGlobals (FILE *f)
 #ifndef H2W
 	if (progs == pr_cross_image)
 		fprintf (f, "\"qc.program\" \"%u:%u\"\n", pr_crc, pr_cross_crc);
+	/* Its own key, so neither mode loads the other's saves. */
+	if (progs == pr_qplayer_image)
+		fprintf (f, "\"qc.player\" \"%u:%u\"\n", pr_crc, pr_cross_crc);
 #endif
 	for (i = 0; i < progs->numglobaldefs; i++)
 	{
@@ -2557,6 +2570,7 @@ void ED_ParseGlobals (const char *data)
 	ddef_t	*key;
 #ifndef H2W
 	qboolean crossover = false;
+	qboolean qplayer = false;
 #endif
 
 	while (1)
@@ -2590,6 +2604,17 @@ void ED_ParseGlobals (const char *data)
 			crossover = true;
 			continue;
 		}
+		if (!strcmp (keyname, "qc.player"))
+		{
+			char expected[32];
+			if (progs != pr_qplayer_image)
+				Host_Error ("This save is from the Quake player mode (-quakeplayer)");
+			q_snprintf (expected, sizeof(expected), "%u:%u", pr_crc, pr_cross_crc);
+			if (strcmp (com_token, expected))
+				Host_Error ("Quake player save requires matching Hexen II and Quake gamecode");
+			qplayer = true;
+			continue;
+		}
 #endif
 		key = ED_FindGlobal (keyname);
 		if (!key)
@@ -2604,6 +2629,8 @@ void ED_ParseGlobals (const char *data)
 #ifndef H2W
 	if (progs == pr_cross_image && !crossover)
 		Host_Error ("Not a crossover save; load it outside the Quake crossover mode");
+	if (progs == pr_qplayer_image && !qplayer)
+		Host_Error ("Not a Quake player save; load it outside the Quake player mode");
 #endif
 }
 
@@ -2714,7 +2741,7 @@ static qboolean	ED_ParseEpair (void *base, ddef_t *key, const char *s)
 
 	case ev_function:
 #ifndef H2W
-		if (progs == pr_cross_image && !strncmp (s, "qc.", 3))
+		if (PR_TwoImages () && !strncmp (s, "qc.", 3))
 		{
 			int i;
 			func = NULL;
@@ -3432,6 +3459,7 @@ void ED_LoadFromFile (const char *data)
 	// look for the spawn function
 		func = ED_FindFunction ( PR_GetString(ent->v.classname) );
 #ifndef H2W
+		func = ED_QuakePlayerSpawn (ent, func);
 		/* Do not expose the appended Quake player or world functions
 		 * as map spawn entry points. */
 		if (progs == pr_cross_image && func && func - pr_functions >= pr_cross_first &&
@@ -3466,6 +3494,8 @@ void ED_LoadFromFile (const char *data)
 		*sv_globals.self = EDICT_TO_PROG(ent);
 		PR_ExecuteProgram (func - pr_functions, spawnname);
 #ifndef H2W
+		if (progs == pr_qplayer_image && ent == sv.edicts)
+			ED_QuakePlayerWorld ();
 		if (progs == pr_cross_image && ent == sv.edicts)
 			PR_CrossPrecache ();
 		/* Hexen II movers rename themselves, so match the map's name. */
@@ -4643,6 +4673,18 @@ static qboolean PR_UseQuakeProgs (void)
 	q_snprintf (map, sizeof(map), "maps/%s.bsp", sv.name);
 	return FS_FileExists (map, &id) && id == 0;
 }
+
+/* The Quake player mode on a Hexen II map: any map not from the Quake PAK. */
+static qboolean PR_UseQuakePlayer (void)
+{
+	char map[MAX_QPATH];
+	unsigned int id;
+
+	if (FS_QuakeMode () != FS_QUAKE_PLAYER)
+		return false;
+	q_snprintf (map, sizeof(map), "maps/%s.bsp", sv.name);
+	return FS_FileExists (map, &id) && id != 0;
+}
 #endif
 
 /*
@@ -4658,11 +4700,16 @@ void PR_LoadProgs (void)
 	char		progsource[MAX_OSPATH];
 	sv_def_t	*def;
 #ifndef H2W
+	const qboolean qplayer = PR_UseQuakePlayer ();
 	qboolean quake = PR_UseQuakeProgs ();
 	qboolean cross = quake && FS_QuakeMode () == FS_QUAKE_CROSS;
 	pr_vmstate_t monster_vm;
 	sv_def_t *layout;
 	pr_cross_image = NULL;
+	pr_qplayer_image = NULL;
+	/* The Quake player links the same two images as crossover. */
+	if (qplayer)
+		quake = cross = true;
 #endif
 	#if defined(H2W)
 	char		num[32];
@@ -5101,7 +5148,11 @@ load_image:
 		}
 	}
 	else if (cross)
-		PR_CrossLink (&monster_vm, layout);
+	{
+		PR_CrossLink (&monster_vm, layout, qplayer);
+		if (qplayer)
+			PR_QuakePlayerLink ();
+	}
 #endif
 	pr_edict_size = progs->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
 	// round off to next highest whole word address (esp for Alpha)

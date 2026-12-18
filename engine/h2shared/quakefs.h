@@ -76,6 +76,7 @@ void FS_Gamedir (const char *dir);
 #define	FS_QUAKE_MAPS		1	/* Hexen II gamecode on Quake maps (#1175) */
 #define	FS_QUAKE_PROGS		2	/* Quake's own gamecode (#997) */
 #define	FS_QUAKE_CROSS		3	/* Hexen II classes vs Quake monsters (#998) */
+#define	FS_QUAKE_PLAYER		4	/* the Quake player on Hexen II maps (#1174) */
 int FS_QuakeMode (void);
 	/* what the mounted Quake PAK is for, FS_QUAKE_NONE when none is */
 unsigned int FS_QuakeGeneration (void);

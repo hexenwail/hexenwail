@@ -285,6 +285,16 @@ jobs:
             engine/tests/cfgshare_test.c
           ./cfgshare_test
 
+      # -quakeplayer (#1174): which T_Damage runs, the entry-point swap,
+      # Quad across the hand-off, FL_ALIVE and the axe-only start.
+      - name: Unit test Quake player routing (mode 2)
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o qplayer_route_test \
+            engine/tests/qplayer_route_test.c
+          ./qplayer_route_test
+
       - name: Unit test SV_CheckBottom corner box
         run: |
           set -euo pipefail

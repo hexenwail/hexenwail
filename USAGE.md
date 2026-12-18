@@ -131,6 +131,15 @@ This experimental mode runs the archive's QuakeC gamecode on its maps,
 so use a trusted Quake 1.06 shareware PAK. The HUD and network protocol
 are still Hexen II's. Loading a Hexen II map selects its usual gamecode.
 
+To play Hexen II's own maps as the Quake player, use
+`hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeplayer +map demo1`.
+This experimental mode runs the Quake player, weapons, armor and damage
+rules from the archive's gamecode against Hexen II's monsters, triggers
+and puzzles. You start with the axe only. Hexen II pickups don't give
+Quake weapons or ammo yet, and the HUD is still Hexen II's. Load these
+saves with the same gamecode, Quake PAK and `-quakeplayer` option.
+Quake maps aren't affected by this option.
+
 ## External textures
 
 Hexenwail supports external texture overrides — drop hi-res files into the game

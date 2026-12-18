@@ -65,7 +65,9 @@ static void PR_CrossSaveDefs (pr_vmstate_t *q, int firstfield)
 	progs->numglobaldefs += count;
 }
 
-static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
+/* player: -quakeplayer (pr_qplayer.h). Quake keeps its own T_Damage and
+ * DropBackpack there; PR_QuakePlayerCall routes damage at call time. */
+static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout, qboolean player)
 {
 	dprograms_t *p = q->progs;
 	int i, first = progs->numfunctions;
@@ -74,8 +76,9 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 	dfunction_t *drop = ED_FindFunction ("DropBackpack");
 	const char *bad;
 
-	if (!is_progs_v6 || !damage || damage->numparms != 4 || !drop || drop->numparms)
-		Host_Error ("-quakecross needs Hexen II v6 combat and inventory functions");
+	if (!is_progs_v6 || (!player && (!damage || damage->numparms != 4 || !drop || drop->numparms)))
+		Host_Error ("%s needs Hexen II v6 combat and inventory functions",
+			    player ? "-quakeplayer" : "-quakecross");
 	PR_CrossFields (q);
 	PR_CrossGlobals (q);
 
@@ -100,7 +103,9 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 				Host_Error ("Invalid crossover function constant");
 			/* Shared signatures. Hits go through H2 armor, artifacts,
 			 * pain and XP; drops must not write Quake ammo into players. */
-			if (!strcmp (q->strings + q->functions[*word].s_name, "T_Damage"))
+			if (player)
+				*word += first;
+			else if (!strcmp (q->strings + q->functions[*word].s_name, "T_Damage"))
 				*word = damage - pr_functions;
 			else if (!strcmp (q->strings + q->functions[*word].s_name, "DropBackpack"))
 				*word = drop - pr_functions;
@@ -143,8 +148,10 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 			pr_functions, progs->numfunctions, progs->numglobals, true, 0, NULL);
 	if (bad)
 		Host_Error ("Crossover link: %s", bad);
-	pr_cross_image = progs;
 	pr_cross_first = first;
 	pr_cross_crc = q->crc;
+	if (player)
+		return;
+	pr_cross_image = progs;
 	Con_Printf ("Crossover: Hexen II players, Quake monster callbacks\n");
 }

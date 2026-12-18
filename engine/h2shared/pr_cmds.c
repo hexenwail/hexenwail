@@ -3088,7 +3088,14 @@ static void PF_aim (void)
 	trace_t	tr;
 	float	dist, bestdist;
 	const qboolean quake = PF_QuakeProgs ();
-	const int aim_damage = quake ? 2 : DAMAGE_YES;	/* Quake DAMAGE_AIM */
+#ifndef H2W
+	/* -quakeplayer aims at Hexen II monsters, which stand on their
+	 * origin; the link already moved Quake's DAMAGE_AIM to DAMAGE_YES. */
+	const qboolean h2targets = quake && progs == pr_qplayer_image;
+#else
+	const qboolean h2targets = false;
+#endif
+	const int aim_damage = quake && !h2targets ? 2 : DAMAGE_YES;	/* Quake DAMAGE_AIM */
 	float	*shot_org;
 	float	save_hull;
 
@@ -3149,7 +3156,7 @@ static void PF_aim (void)
 
 	if (bestent)
 	{
-		if (quake)
+		if (quake && !h2targets)
 			VectorSubtract (bestent->v.origin, shot_org, dir);
 		else
 		{	/* Hexen II origins are at the base; aim at the middle. */
@@ -5034,3 +5041,44 @@ static builtin_t pr_builtin[] =
 
 const builtin_t *pr_builtins = pr_builtin;
 int pr_numbuiltins = sizeof(pr_builtin) / sizeof(pr_builtin[0]);
+
+#ifndef H2W
+/* Mode 2 (#1174): Hexen II's worldspawn owns the map, so Quake's never
+ * runs. Precache what it would have: W_Precache, then every literal its
+ * worldspawn passes to precache_sound or precache_model. Read from the
+ * player's own progs rather than a copied list. Statement operands are
+ * already relocated into the joined image. */
+void PR_QuakePlayerPrecache (func_t worldspawn)
+{
+	const dfunction_t *ws = &pr_functions[worldspawn];
+	int i;
+
+	if (ws->first_statement <= 0)
+		return;
+	for (i = ws->first_statement; i + 1 < progs->numstatements; i++)
+	{
+		const dstatement_t *store = &pr_statements[i], *call = store + 1;
+		const dfunction_t *fn;
+		builtin_t b;
+		const char *s;
+
+		if (store->op == OP_DONE || store->op == OP_RETURN)
+			break;
+		/* id's qcc copies every argument with STORE_V. */
+		if ((store->op != OP_STORE_S && store->op != OP_STORE_V) ||
+		    store->b != OFS_PARM0 || call->op != OP_CALL1)
+			continue;
+		if ((unsigned)G_INT(call->a) >= (unsigned)progs->numfunctions)
+			continue;
+		fn = &pr_functions[G_INT(call->a)];
+		if (fn->first_statement >= 0 || -fn->first_statement >= pr_numbuiltins)
+			continue;
+		b = pr_builtin[-fn->first_statement];
+		s = PR_GetString (G_INT(store->a));
+		if (b == PF_precache_sound || b == PF_precache_sound2)
+			PR_PrecacheSound (s);
+		else if (b == PF_precache_model || b == PF_precache_model2)
+			PR_PrecacheModel (s);
+	}
+}
+#endif
