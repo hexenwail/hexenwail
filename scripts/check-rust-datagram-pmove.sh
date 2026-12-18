@@ -39,6 +39,7 @@ check_port net_dispatch_h2 client h2ded
 check_port net_lifecycle_h2 client h2ded
 check_port sv_user_h2 client h2ded
 check_port sv_input_h2 client h2ded
+check_port sv_effect_h2 client h2ded
 check_port pmovetst client hwsv
 check_port pmove client hwsv
 check_port sv_user_hw hwsv

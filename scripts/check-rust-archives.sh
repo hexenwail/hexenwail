@@ -26,9 +26,9 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmove,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,pmove,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,sv_effect_h2;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
+        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,sv_effect_h2;
             wad=0; info=0; hw=0 ;;
         hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw;
             wad=0; info=1; hw=1 ;;
@@ -148,12 +148,13 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"
     done
-    # #1153: HexenWorld's sv_effect.c is hwsv's archive's.  Hexen II has its
-    # own SV_ParseEffect, SV_SaveEffects and SV_LoadEffects (hexen2/sv_effect.c),
-    # so each binary has one of those; the other five and the facts are
-    # HexenWorld's alone.
+    # #1153/#1152: both sv_effect.c files are Rust now.  SV_ParseEffect,
+    # SV_SaveEffects and SV_LoadEffects are named in both, so every archive
+    # defines its own one (sv_effect_hw.rs in hwsv's, sv_effect_h2.rs in the
+    # Hexen II ones) and every binary has exactly one, from the archive.  The
+    # other five and the facts are HexenWorld's alone.
     for sym in SV_ParseEffect SV_SaveEffects SV_LoadEffects; do
-        [ "$target" = hwsv ] && check_count "$archive" "$sym" 1
+        check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done
     for sym in SV_SendEffect SV_ParseMultiEffect SV_GetMultiEffectId SV_setseed SV_seedrand; do
@@ -265,6 +266,16 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Callback_Serverinfo 0
     check_count "$archive" SvMainHw_InitFacts 0
     check_count "$binary" SvMainHw_InitFacts "$hwents"
+    # #1152: Hexen II's sv_effect.c is the Hexen II archives' (sv_effect_h2.rs),
+    # its facts sv_effect_h2_target.c's.  SV_UpdateEffects and
+    # SV_LoadLightstyles are Hexen II's alone; the three names both games
+    # share are counted with #1153's above.
+    for sym in SV_UpdateEffects SV_LoadLightstyles SvEffectH2_RustFactsSize; do
+        check_count "$archive" "$sym" "$h2"
+        check_count "$binary" "$sym" "$h2"
+    done
+    check_count "$archive" SvEffectH2_TargetFacts 0
+    check_count "$binary" SvEffectH2_TargetFacts "$h2"
     # The hull traces' fatal path names the target's own error function: the
     # hwsv archive must reach SV_Error (world_trace_hw) and the other two must
     # not, since only hwsv defines it -- an archive that did would fail to
