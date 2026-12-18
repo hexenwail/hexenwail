@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -132,25 +132,36 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" 1
     done
     # the connect/signon port (#469 slice D): the archive carries these in the
-    # Hexen II targets only.  hwsv's binary has none of them except
-    # SV_ModelIndex, which is HexenWorld's own C in sv_init.c; the Hexen II
-    # binaries get exactly one of each from the archive.
+    # Hexen II targets only.  hwsv's has none of them except SV_ModelIndex,
+    # which is HexenWorld's own, sv_spawn_hw.rs's since #1136; every target
+    # gets exactly one SV_ModelIndex from its archive.
     for sym in SV_CheckForNewClients SV_ModelIndex SV_ReserveSignonSpace SV_SendSignonBuffer SV_SendServerinfo; do
-        check_count "$archive" "$sym" "$h2"
-        case "$sym" in SV_ModelIndex) check_count "$binary" "$sym" 1 ;; *) check_count "$binary" "$sym" "$h2" ;; esac
+        case "$sym" in SV_ModelIndex) want=1 ;; *) want=$h2 ;; esac
+        check_count "$archive" "$sym" "$want"
+        check_count "$binary" "$sym" "$want"
+    done
+    # #1136: HexenWorld's sv_init.c.  SV_FlushSignon is hwsv's archive's
+    # alone (Hexen II's signon is slice D's SV_ReserveSignonSpace); the
+    # harness doors are in no other archive.
+    if [ "$target" = hwsv ]; then hwspawn=1; else hwspawn=0; fi
+    for sym in SV_FlushSignon SvSpawnHw_CalcPHS SvSpawnHw_CreateBaseline; do
+        check_count "$archive" "$sym" "$hwspawn"
+        check_count "$binary" "$sym" "$hwspawn"
     done
     # E1 / slice E: the inventory and savegame helpers (#469).  The Hexen II
-    # archives carry all eight; hwsv's carries none, and its binary has only
-    # the two its own sv_init.c defines, SV_GetLevelname and SV_SaveSpawnparms.
+    # archives carry all eight; hwsv's carries only HexenWorld's own
+    # SV_GetLevelname and SV_SaveSpawnparms (sv_spawn_hw.rs, #1136).
     for sym in SV_ParseWorldspawnSky SV_ClientInventoryPage INV_UpdateExItem SV_GetLevelname \
         SV_SaveSpawnparms INV_WritePage SV_LoadInventory INV_SavePages; do
-        check_count "$archive" "$sym" "$h2"
-        case "$sym" in SV_GetLevelname|SV_SaveSpawnparms) check_count "$binary" "$sym" 1 ;; *) check_count "$binary" "$sym" "$h2" ;; esac
+        case "$sym" in SV_GetLevelname|SV_SaveSpawnparms) want=1 ;; *) want=$h2 ;; esac
+        check_count "$archive" "$sym" "$want"
+        check_count "$binary" "$sym" "$want"
     done
-    # E2 / slice E: SV_SpawnServer is the archive's in the Hexen II targets;
-    # hwsv's is HexenWorld's own C (sv_init.c), so every binary has one.
+    # E2 / slice E: SV_SpawnServer is the archive's in the Hexen II targets,
+    # and hwsv's is HexenWorld's own in its archive (sv_spawn_hw.rs, #1136),
+    # so every archive and every binary has one.
     # SV_PrintMapCheck is C (sv_main_variadic.c) and in no archive.
-    check_count "$archive" SV_SpawnServer "$h2"
+    check_count "$archive" SV_SpawnServer 1
     check_count "$binary" SV_SpawnServer 1
     check_count "$archive" SV_PrintMapCheck 0
     check_count "$binary" SV_PrintMapCheck "$h2"

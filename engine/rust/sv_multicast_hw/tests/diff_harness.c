@@ -23,6 +23,16 @@ ORIGINAL(SV_StartRainEffect);
 #define CALL(f, ...) (rust ? f : c_##f)(__VA_ARGS__)
 
 #include "sv_init.c"
+/* #1136 moved SV_CalcPHS to Rust; the fixture below builds its rows with the
+ * frozen C original, which the sv_spawn_hw harness holds the Rust to. */
+#define SV_ModelIndex c_SV_ModelIndex
+#define SV_FlushSignon c_SV_FlushSignon
+#define SV_CreateBaseline c_SV_CreateBaseline
+#define SV_GetLevelname c_SV_GetLevelname
+#define SV_SaveSpawnparms c_SV_SaveSpawnparms
+#define SV_CalcPHS c_SV_CalcPHS
+#define SV_SpawnServer c_SV_SpawnServer
+#include "../../sv_spawn_hw/tests/original.c"
 cvar_t sv_phs;
 unsigned int clients_multicast;
 sizebuf_t net_message;

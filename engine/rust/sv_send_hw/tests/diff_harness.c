@@ -279,7 +279,7 @@ const char *PR_GetString(int num)
 	return num >= 0 && num < NSTRINGS ? strings[num] : "bad string";
 }
 
-/* hexenworld/server/sv_init.c's, which stays C. */
+/* A stub of SV_ModelIndex, engine/rust/src/sv_spawn_hw.rs (#1136) in hwsv. */
 int SV_ModelIndex(const char *name)
 {
 	int i;

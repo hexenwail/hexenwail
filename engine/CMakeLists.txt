@@ -1101,8 +1101,8 @@ set(RUST_ENGINE_H2_SERVER_FEATURES sv_main_sound sv_main_ents sv_main_datagram s
 # E1 / slice E: the extended inventory, worldspawn sky, level name and
 # savegame helpers (sv_main_inv.rs); sv_main_target.c again.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
-# E2 / slice E: SV_SpawnServer and the map_checks readout.  hwsv keeps its own
-# SV_SpawnServer, HexenWorld's sv_init.c.
+# E2 / slice E: SV_SpawnServer and the map_checks readout.  hwsv's
+# SV_SpawnServer is HexenWorld's own, sv_spawn_hw's since #1136.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # Slice F: SV_Init, the sv_protocol and sv_edicts verbs, the max_edicts
 # callback and SV_Edicts.  hwsv's SV_Init is HexenWorld's own, sv_main_hw's
@@ -1142,6 +1142,11 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # sv_send_hw: the rest of hexenworld/server/sv_send.c after the print
 # functions (multicast and effects; frame updates and the send loop).
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw sv_multicast_hw sv_send_hw)
+# HexenWorld's map spawn, hexenworld/server/sv_init.c (#1136): SV_ModelIndex,
+# SV_FlushSignon, SV_CreateBaseline, SV_GetLevelname, SV_SaveSpawnparms,
+# SV_CalcPHS and SV_SpawnServer.  hwsv only; engine/rust/sv_spawn_hw_target.c
+# carries its facts.
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_spawn_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1801,7 +1806,10 @@ else()
         ${HW_TOP}/server/sv_effect.c
         ${HW_TOP}/server/sv_ccmds.c
         # sv_ents.c is engine/rust/src/sv_ents_hw.rs (#469 slice G)
+        # only the server's globals: the functions are
+        # engine/rust/src/sv_spawn_hw.rs (#1136)
         ${HW_TOP}/server/sv_init.c
+        ${RUST_ENGINE_RS_DIR}/sv_spawn_hw_target.c
         # less SV_CalcPing, SV_FullClientUpdate and SV_ExtractFromUserinfo
         # (#469 slice H1), the packet filtering (slice H2), the
         # connectionless packet handlers (slice H3), the client drop and

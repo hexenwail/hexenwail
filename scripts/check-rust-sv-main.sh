@@ -131,7 +131,7 @@ done
 
 step=1
 # E2 / slice E: SV_SpawnServer is the archive's in hexenwail and h2ded and
-# hwsv's own (HexenWorld's sv_init.c) in hwsv; SV_PrintMapCheck, the
+# hwsv's own (HexenWorld's, sv_spawn_hw.rs since #1136) in hwsv; SV_PrintMapCheck, the
 # C-variadic half of the checklist, is sv_main_variadic.c's, Hexen II only.
 spawn_symbols=(SV_SpawnServer SV_PrintMapCheck)
 # Slice F: SV_Init is the archive's in hexenwail and h2ded; SV_Edicts is
@@ -326,8 +326,7 @@ for bin in hexenwail h2ded hwsv; do
 	done
 	for sym in "${connect_symbols[@]}"; do
 		if [ "$bin" = hwsv ]; then want=0; else want=1; fi
-		# hwsv's own sv_init.c defines SV_ModelIndex (its SV_CreateBaseline
-		# is static and inlined away)
+		# hwsv's own SV_ModelIndex is sv_spawn_hw.rs's (#1136)
 		[ "$bin" = hwsv ] && [ "$sym" = SV_ModelIndex ] && want=1
 		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
@@ -337,7 +336,7 @@ for bin in hexenwail h2ded hwsv; do
 	done
 	for sym in "${inv_symbols[@]}"; do
 		if [ "$bin" = hwsv ]; then want=0; else want=1; fi
-		# hwsv's own sv_init.c defines SV_GetLevelname and SV_SaveSpawnparms
+		# hwsv's own SV_GetLevelname and SV_SaveSpawnparms are sv_spawn_hw.rs's
 		[ "$bin" = hwsv ] && case "$sym" in SV_GetLevelname|SV_SaveSpawnparms) want=1 ;; esac
 		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
