@@ -28,7 +28,8 @@
  * declarations below is one the port removed from sv_ccmds.c, in order.  The harness prefixes each
  * function with c_ (and f_ for the -ffast-math copy); keep the diagnostics
  * unchanged.  The cheats flag and the flood protection settings stay in
- * sv_ccmds.c, the flag no longer static. */
+ * sv_ccmds.c, the flag no longer static.  Since then the oracle carries the
+ * fixes the port made with it, each marked with its issue: #1179. */
 extern	qboolean	sv_allow_cheats;
 extern	int	fp_messages, fp_persecond, fp_secondsdead;
 extern	char	fp_msg[255];
@@ -58,6 +59,12 @@ static void SV_SetMaster_f (void)
 
 	for (i = 1; i < Cmd_Argc(); i++)
 	{
+		/* #1179: the address past MAX_MASTERS was written past master_adr */
+		if (i > MAX_MASTERS && strcmp(Cmd_Argv(i), "none"))
+		{
+			Con_Printf ("Only %d master servers; ignoring the other %d.\n", MAX_MASTERS, Cmd_Argc() - i);
+			break;
+		}
 		if (!strcmp(Cmd_Argv(i), "none") || !NET_StringToAdr (Cmd_Argv(i), &master_adr[i-1]))
 		{
 			Con_Printf ("Setting nomaster mode.\n");

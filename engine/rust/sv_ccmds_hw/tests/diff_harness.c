@@ -27,6 +27,11 @@
  * The C goes in twice.  c_ is plain IEEE C, which the Rust must match.  f_
  * is the engine's -O2 -ffast-math build, only counted against the Rust: it
  * must agree on every case whose fixture drew no NaN (see sv_ccmds_hw.rs).
+ *
+ * #1179 is fixed in the port and the oracle together, so it is checked per
+ * side as well, not only C against Rust: no side may touch the guard after
+ * master_adr, and setmaster with ten addresses must keep eight and warn
+ * (masters_past below).
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
@@ -75,11 +80,11 @@ qboolean	sv_allow_cheats;
 int		fp_messages, fp_persecond, fp_secondsdead;
 char		fp_msg[255];
 cvar_t		dmMode = {"dmMode", "0", CVAR_NONE};
-/* master_adr, with room after it: setmaster past MAX_MASTERS writes there
- * in the C (the departure below) */
+/* master_adr, with a guard after it that setup fills with GUARD_BYTE:
+ * setmaster past MAX_MASTERS wrote there before #1179 */
 #define STR_(x)	#x
 #define STR(x)	STR_(x)
-enum { GUARD_ADRS = 8 };
+enum { GUARD_ADRS = 8, GUARD_BYTE = 0xa5 };
 struct masters { netadr_t adr[MAX_MASTERS]; netadr_t guard[GUARD_ADRS]; };
 struct masters master_store __asm__ (STR(__USER_LABEL_PREFIX__) "master_adr");
 
@@ -135,6 +140,7 @@ struct observation {
 	int cvar_integer[NCVARS];
 	int fp[3];
 	char fp_msg[255];
+	int violation;			/* #1179 invariants, checked per side */
 };
 static struct observation *obs, *shared;
 static const char *phase;
@@ -158,15 +164,18 @@ static const char *const outcome[] = {
 	"Current floodprot settings", "No floodprots enabled", "Usage: floodprot",
 	"All values must be positive", "Can only track up to 10", "Current msg",
 	"Usage: floodprotmsg", "Current gamedir", "Usage: gamedir", "FS_Gamedir",
-	"*cheats", "SV_CalcPing", "SV_DropClient", "unknown command"
+	"*cheats", "SV_CalcPing", "SV_DropClient", "unknown command",
+	"master servers; ignoring"
 };
 #define NOUTCOMES	((int)(sizeof outcome / sizeof outcome[0]))
 static unsigned long long outcome_count[NOUTCOMES];
-enum { P_NAN, P_FLOOR_RANGE, P_RECIP, P_SIEGE_WRAP, P_DROP_ZERO, P_OVERLONG, P_CHEAT_EDGE, P_COUNT };
+enum { P_NAN, P_FLOOR_RANGE, P_RECIP, P_SIEGE_WRAP, P_DROP_ZERO, P_OVERLONG, P_CHEAT_EDGE,
+       P_MASTERS_PAST, P_COUNT };
 static const char *const path_name[P_COUNT] = {
 	"NaN fixture", "status floors a value past the int range",
 	"status packets or response time by the reciprocal differs", "siege clock num_min - num_sec wraps", "drop rate over no packets", "say past 1023 bytes",
-	"cheat or smite target at a float edge"
+	"cheat or smite target at a float edge",
+	"setmaster past MAX_MASTERS (#1179)"
 };
 static unsigned paths;
 static unsigned long long path_count[P_COUNT];
@@ -760,13 +769,15 @@ static void make_command (char *out)
 			"192.168.1.1", "10.0.0.1:27900", "master.example:0", "bad.host", "none", "",
 			"host:65535", "250.1.1.1", "nonex"
 		};
-		n = (int) (rnd () % 10);
+		static const char *const good[] = { "192.168.1.1", "10.0.0.1:27900", "250.1.1.1" };
+		/* up to 12: past MAX_MASTERS, #1179.  A run of good addresses
+		 * half the time, or the C stops at its first bad one. */
+		int all_good = chance (50);
+		n = (int) (rnd () % 13);
 		for (i = 0; i < n; i++) {
-			const char *a = adrs[rnd () % (sizeof adrs / sizeof adrs[0])];
-			/* past MAX_MASTERS only as "none", which stops the C
-			 * before it writes (the departure covers the rest) */
-			if (i == MAX_MASTERS)
-				a = "none";
+			const char *a = all_good && (i < MAX_MASTERS || chance (70))
+				? good[rnd () % (sizeof good / sizeof good[0])]
+				: adrs[rnd () % (sizeof adrs / sizeof adrs[0])];
 			put (&p, end, *a ? " %s" : " \"%s\"", a);
 		}
 	} else if (!strcmp (cmd, "god") || !strcmp (cmd, "noclip") || !strcmp (cmd, "kick") ||
@@ -859,12 +870,27 @@ static void cheat_edges (void)
 	}
 }
 
+/* masters_past's one command line, in place of the generated ones */
+static const char *forced_line;
+
+static int guard_intact (void)
+{
+	const byte *g = (const byte *) master_store.guard;
+	size_t i;
+	for (i = 0; i < sizeof master_store.guard; i++)
+		if (g[i] != GUARD_BYTE)
+			return 0;
+	return 1;
+}
+
 static void setup (void)
 {
 	int i;
 	const char *name;
 	static const int classes[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
 	static const float flags2[] = { 0, 65536, 524288, 589824, 65537, -65536 };
+
+	memset (master_store.guard, GUARD_BYTE, sizeof master_store.guard);
 
 	/* Every child forks from a parent that never runs this, so sv, svs,
 	 * the edicts and the globals start zeroed. */
@@ -982,6 +1008,10 @@ static void setup (void)
 		     !strncmp (fx.line[i], "give", 4) || !strncmp (fx.line[i], "smite", 5)) && chance (30))
 			cheat_edges ();
 	}
+	if (forced_line) {
+		fx.ncmds = 1;
+		q_strlcpy (fx.line[0], forced_line, LINEMAX);
+	}
 }
 
 static void make_fixture (unsigned seed)
@@ -1032,6 +1062,8 @@ static void run_line (const char *line)
 	tokenize (line);
 	if (!argc_)
 		return;
+	if (!strcmp (argv_[0], "setmaster") && argc_ > MAX_MASTERS + 1)
+		paths |= 1u << P_MASTERS_PAST;
 	if (!strcmp (argv_[0], "status")) {
 		/* the siege clock and losses: (int) floor (x) with x past the
 		 * int range, NaN or infinite (see floor_out) */
@@ -1087,6 +1119,9 @@ static void snapshot (void)
 	obs->fraglogfile = file_label (sv_fraglogfile);
 	obs->cheats = sv_allow_cheats;
 	memcpy (&obs->masters, &master_store, sizeof master_store);
+	/* #1179: nothing past master_adr is written, on any side */
+	if (!guard_intact ())
+		obs->violation |= 1;
 	for (i = 0; i < MAX_CLIENTS; i++) {
 		memcpy (obs->head[i], &svs.clients[i], CL_HEAD);
 		memcpy (obs->tail[i], (byte *) &svs.clients[i] + CL_TAIL, sizeof obs->tail[i]);
@@ -1269,6 +1304,11 @@ static void compare (unsigned seed)
 			exit (42);
 	}
 	CHECK (!what);
+	if (cs < BY_SIGNAL && rs < BY_SIGNAL && (c->violation || r->violation)) {
+		fprintf (stderr, "#1179 invariant %d/%d at seed %u\n", c->violation, r->violation, seed);
+		phase = "#1179 setmaster past MAX_MASTERS";
+		CHECK (0);
+	}
 	if (fastmath) {
 		int fs, nan = (c->truncated >> 1) & (1u << P_NAN);
 		int floors = (c->truncated >> 1) & (1u << P_FLOOR_RANGE);
@@ -1276,6 +1316,9 @@ static void compare (unsigned seed)
 		int range = !nan && (floors || recip);
 		make_fixture (seed);
 		fs = run_child (FAST_SIDE, f);
+		phase = "#1179 setmaster past MAX_MASTERS, -ffast-math C";
+		CHECK (fs >= BY_SIGNAL || !f->violation);
+		phase = "operator commands";
 		fast_cases[fx.float_mode]++;
 		fast_nan_cases += !!nan;
 		fast_floor_cases += !!range;
@@ -1309,34 +1352,49 @@ static void compare (unsigned seed)
 		fatals++;
 }
 
-/* The departure: setmaster with more than MAX_MASTERS addresses.  The C
- * writes master_adr[MAX_MASTERS] (here the guard after it); the Rust aborts
- * before it would. */
-static unsigned long long aborts_checked;
-static void departure (void)
+/* #1179, per side: setmaster with ten good addresses keeps the first
+ * MAX_MASTERS, pings each once, warns about the other two, resets the
+ * heartbeat clock, and writes nothing past master_adr.  Before the fix the
+ * C wrote the ninth and tenth into the guard and the port aborted. */
+static unsigned long long masters_past_checked;
+static void masters_past (void)
 {
-	pid_t pid;
-	int status, side;
-	phase = "setmaster past MAX_MASTERS (C writes past, Rust aborts)";
-	for (side = C_SIDE; side <= RUST_SIDE; side++) {
+	static const enum side sides[] = { C_SIDE, RUST_SIDE, FAST_SIDE };
+	static const char *const side_name[] = { "C", "Rust", "-ffast-math C" };
+	struct observation *o = shared;
+	size_t k;
+	for (k = 0; k < sizeof sides / sizeof sides[0]; k++) {
+		const char *p;
+		int st, pings = 0, j;
 		make_fixture (77);
-		pid = fork ();
-		CHECK (pid >= 0);
-		if (!pid) {
-			obs = NULL;
-			setup ();
-			CALL (SV_InitOperatorCommands);
-			run_line ("setmaster 1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4 1.1.1.5 1.1.1.6 1.1.1.7 1.1.1.8 "
-				  "1.1.1.9 none");
-			/* the C wrote the ninth into the guard */
-			leave (master_store.guard[0].ip[3] == 9 && master_store.guard[0].port ? 0 : 1);
-		}
-		CHECK (waitpid (pid, &status, 0) == pid);
-		if (side == RUST_SIDE)
-			CHECK (WIFSIGNALED (status) && WTERMSIG (status) == SIGABRT);
-		else
-			CHECK (WIFEXITED (status) && WEXITSTATUS (status) == 0);
-		aborts_checked++;
+		memset (o, 0, sizeof *o);
+		forced_line = "setmaster 1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4 1.1.1.5 1.1.1.6 1.1.1.7 "
+			      "1.1.1.8 1.1.1.9 1.1.1.10";
+		st = run_child (sides[k], o);
+		forced_line = NULL;
+		for (p = o->log; (p = strstr (p, "NET_SendPacket")); p++)
+			pings++;
+		if (st != 0 || o->violation || pings != MAX_MASTERS ||
+		    !strstr (o->log, "Only 8 master servers; ignoring the other 2.") ||
+		    o->last_heartbeat != -99999)
+			goto fail;
+		/* the stub parses into ip[3] 9 and no port: all eight set, the
+		 * port defaulted */
+		for (j = 0; j < MAX_MASTERS; j++)
+			if (o->masters.adr[j].ip[3] != 9 ||
+			    o->masters.adr[j].port != (unsigned short) ShortSwap (PORT_MASTER))
+				goto fail;
+		masters_past_checked++;
+		continue;
+	fail:
+		fprintf (stderr, "#1179 invariant: %s side, setmaster with ten addresses: exit %d, "
+			 "guard %s, %d pings, warning %s, heartbeat %g\n", side_name[k], st,
+			 o->violation ? "WRITTEN" : "intact", pings,
+			 strstr (o->log, "master servers; ignoring") ? "printed" : "missing",
+			 o->last_heartbeat);
+		fprintf (stderr, "its call log:\n%.1500s\n", o->log);
+		phase = "#1179 setmaster past MAX_MASTERS";
+		CHECK (0);
 	}
 }
 
@@ -1384,13 +1442,13 @@ int main (int argc, char **argv)
 	shared = mmap (NULL, 3 * sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK (shared != MAP_FAILED);
 
-	departure ();
+	masters_past ();
 	for (seed = 1; seed <= cases; seed++)
 		compare (seed);
 
 	printf ("sv_ccmds_hw differential harness (hwsv): PASS (%llu cases, %llu children, %llu ended "
-		"in Sys_Quit on both sides, %llu crashed alike, %llu departure children)\n",
-		comparisons, children, fatals, signals, aborts_checked);
+		"in Sys_Quit on both sides, %llu crashed alike, %llu sides kept 8 of 10 masters)\n",
+		comparisons, children, fatals, signals, masters_past_checked);
 	for (k = 0; k < NOUTCOMES; k++)
 		printf ("  reached \"%s\": %llu\n", outcome[k], outcome_count[k]);
 	for (k = 0; k < P_COUNT; k++)
