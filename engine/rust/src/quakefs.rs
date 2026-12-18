@@ -1135,6 +1135,13 @@ unsafe fn fs_open_file_internal(
     FS_LASTZIP = core::ptr::null_mut();
     FS_LASTZIPENTRY = core::ptr::null();
 
+    if paks_only == 0 && FS_QUAKE_MODE != FS_QUAKE_NONE {
+        let found = fs_quake_music_open(filename, file, path_id);
+        if found >= 0 {
+            return found;
+        }
+    }
+
     // search through the path, one element at a time
     let mut search = FS_SEARCHPATHS;
     while !search.is_null() {
@@ -1551,6 +1558,91 @@ pub unsafe extern "C" fn FS_FileExistsInPak(
     } else {
         1
     }
+}
+
+/// The file a Quake music name stands for: `quake/music/<leaf>` with one
+/// plain file name after the prefix, or None.  Pure, so
+/// tools/test_quake_music.py runs it with rustc.
+fn fs_quake_music_leaf(name: &[u8]) -> Option<&[u8]> {
+    const PREFIX: &[u8] = b"quake/music/";
+    if name.len() <= PREFIX.len() || !name[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
+        return None;
+    }
+    let leaf = &name[PREFIX.len()..];
+    if leaf[0] == b'.' || leaf.iter().any(|&c| c == b'/' || c == b'\\' || c == b':') {
+        return None;
+    }
+    Some(leaf)
+}
+
+/// Quake's music (#1212).  Quake keeps its CD rips loose in
+/// `<game>/music/trackNN.*`, which Ironwail's BGM_PlayCDtrack finds through
+/// its search path (Quake/bgmusic.c).  Here the Quake install is no search
+/// path -- only its PAKs are mounted, filtered -- and data1/music holds
+/// Hexen II's rips of the same names, so Quake's are asked for by the
+/// private name `quake/music/<leaf>` (bgmusic.c, for a Quake map) and found
+/// in the Quake mode's own gamedir (userdir first, then the install), then in
+/// the folder of the mounted Quake PAK (its id1).  -1 when none has it.
+unsafe fn fs_quake_music_open(
+    filename: *const c_char,
+    file: *mut *mut LibcFile,
+    path_id: *mut c_uint,
+) -> c_long {
+    let name = core::slice::from_raw_parts(filename.cast::<u8>(), strlen(filename));
+    let Some(leaf) = fs_quake_music_leaf(name) else {
+        return -1;
+    };
+    let mut rel = [0 as c_char; MAX_QPATH];
+    if leaf.len() + 7 >= MAX_QPATH {
+        return -1;
+    }
+    core::ptr::copy_nonoverlapping(c"music/".as_ptr(), rel.as_mut_ptr(), 6);
+    core::ptr::copy_nonoverlapping(leaf.as_ptr().cast::<c_char>(), rel.as_mut_ptr().add(6), leaf.len());
+
+    let mut quakedir = [0 as c_char; MAX_OSPATH];
+    q_strlcpy(quakedir.as_mut_ptr(), (&raw const FS_QUAKE_PAK).cast::<c_char>(), MAX_OSPATH);
+    let slash = quakedir.iter().rposition(|&c| c == b'/' as c_char || c == b'\\' as c_char);
+    match slash {
+        Some(i) => quakedir[i] = 0,
+        None => quakedir[0] = 0,
+    }
+    let mode_dir = FS_QuakeModeForGame((&raw const fs_gamedir_nopath).cast::<c_char>()) != FS_QUAKE_NONE;
+    let dirs: [*const c_char; 3] = [
+        if mode_dir { (&raw const FS_USERDIR).cast::<c_char>() } else { core::ptr::null() },
+        if mode_dir { (&raw const FS_GAMEDIR).cast::<c_char>() } else { core::ptr::null() },
+        quakedir.as_ptr(),
+    ];
+    let mut ospath = [0 as c_char; MAX_OSPATH];
+    for dir in dirs {
+        if dir.is_null() || *dir == 0 {
+            continue;
+        }
+        q_snprintf(ospath.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), dir, rel.as_ptr());
+        let mut size = Sys_filesize(ospath.as_ptr());
+        #[cfg(not(windows))]
+        {
+            if size < 0 && FS_ResolveCasePath(dir, rel.as_ptr(), ospath.as_mut_ptr()) != 0 {
+                size = Sys_filesize(ospath.as_ptr());
+            }
+        }
+        if size < 0 {
+            continue;
+        }
+        fs_filesize = size;
+        q_strlcpy((&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(), ospath.as_ptr(), MAX_OSPATH);
+        if !path_id.is_null() {
+            *path_id = 0;
+        }
+        if file.is_null() {
+            return size;
+        }
+        *file = fs_fopen(ospath.as_ptr(), c"rb".as_ptr());
+        if (*file).is_null() {
+            return -1;
+        }
+        return size;
+    }
+    -1
 }
 
 /// `FS_FileInGamedir` -- a readable loose file in fs_gamedir or fs_userdir,

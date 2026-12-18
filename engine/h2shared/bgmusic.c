@@ -643,6 +643,41 @@ void BGM_PlayStartupMusic (void)
 	}
 }
 
+/* A Quake map's CD track (#1212): the disc under CD ONLY, then Quake's own
+ * rip, music/trackNN.<ext>, asked for by the private name quakefs.rs
+ * resolves into the Quake mode's gamedir and the Quake install, never
+ * data1's Hexen II rip of the same number.  Hexen II's remaps, campaign
+ * folders and music packs name Hexen II's tracks, so none applies.  The
+ * search follows Ironwail's BGM_PlayCDtrack (Quake/bgmusic.c). */
+static qboolean BGM_PlayQuakeTrack (byte track, qboolean looping, qboolean allow_disc)
+{
+	char		tmp[MAX_QPATH];
+	music_handler_t	*handler;
+
+	if (allow_disc && CDAudio_Play(track, looping) == 0)
+		return true;
+	if (music_handlers == NULL || no_extmusic || !bgm_extmusic.value)
+		return false;
+	for (handler = music_handlers; handler; handler = handler->next)
+	{
+		if (!handler->is_available || !CDRIPTYPE(handler->type))
+			continue;
+		q_snprintf (tmp, sizeof(tmp), "quake/music/track%02d.%s", (int)track, handler->ext);
+		if (!FS_FileExists (tmp, NULL))
+			continue;
+		bgmstream = S_CodecOpenStreamType (tmp, handler->type, bgmloop);
+		if (bgmstream)
+		{
+			Con_DPrintf ("BGM: playing Quake's %s\n", tmp);
+			return true;
+		}
+		BGM_Warn ("BGM: couldn't decode %s\n", tmp);
+	}
+	BGM_Warn ("BGM: no Quake music file for track %d (music/track%02d.* in the Quake mode's folder or Quake's id1)\n",
+		  (int)track, (int)track);
+	return false;
+}
+
 static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc, qboolean pack_only)
 {
 /* instead of searching by the order of music_handlers, do so by
@@ -670,6 +705,9 @@ static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc
 	 * would loop forever if something looping had played before it.
 	 * uhexen2-oocu. */
 	bgmloop = looping;
+
+	if (cl.worldmodel && cl.worldmodel->path_id == 0 && FS_QuakeMode () != FS_QUAKE_NONE)
+		return BGM_PlayQuakeTrack (track, looping, allow_disc);
 
 	/* If a filename remap is set, route through the named-music path. */
 	if (bgm_remap_names[track][0])

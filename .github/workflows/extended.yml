@@ -54,6 +54,9 @@ jobs:
       - name: Mods > Quake modes switch at runtime and keep their own saves
         run: python3 tools/test_quake_modes.py
 
+      - name: Quake maps play Quake's CD track
+        run: python3 tools/test_quake_music.py
+
       - name: Mods > Quake finds Steam, GOG and Epic Quake installs
         run: python3 tools/test_quake_store.py
 

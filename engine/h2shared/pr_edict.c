@@ -2935,6 +2935,16 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 			sv.cd_track = (byte)atoi(com_token);
 			continue;
 		}
+#ifndef H2W
+		/* Quake's worldspawn names its CD track with "sounds" (Ironwail
+		 * SV_SendServerinfo sends sv.edicts->v.sounds as svc_cdtrack).
+		 * A map from the Quake PAK plays it in every mode, since the
+		 * music belongs to the map.  The key still reaches the progs.
+		 * #1212 */
+		if (ent == sv.edicts && sv.worldmodel && sv.worldmodel->path_id == 0 &&
+		    !strcmp (keyname, "sounds"))
+			sv.cd_track = (byte)atoi(com_token);
+#endif
 
 #ifndef H2W
 		if (ed_qkeys.active)
