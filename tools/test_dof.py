@@ -473,10 +473,10 @@ def source_checks(t):
             errs.append("%s: R_SetupGL's far clamp no longer mentions %s" % (RMAIN, lo_hi))
         if lo_hi + ".0f" not in (function(pp, "static qboolean PP_DofPass (void)") or ""):
             errs.append("%s: PP_DofPass's far clamp lost %s" % (PP, lo_hi))
-    vm = function(rmain, "static void R_ViewModelBegin (qboolean depthrange)") or ""
+    vm = function(rmain, "static void R_GunDepthRange (void)") or ""
     slice_ = num(define(math, "DOF_VIEWMODEL_SLICE"))
     if not re.search(r"gldepthmax\s*-\s*0\.3\s*\*", vm) or not re.search(r"gldepthmin\s*\+\s*0\.3\s*\*", vm) or slice_ != 0.3:
-        errs.append("%s DOF_VIEWMODEL_SLICE %s and R_ViewModelBegin's 0.3 slice disagree" % (MATH, slice_))
+        errs.append("%s DOF_VIEWMODEL_SLICE %s and R_GunDepthRange's 0.3 slice disagree" % (MATH, slice_))
     return errs
 
 

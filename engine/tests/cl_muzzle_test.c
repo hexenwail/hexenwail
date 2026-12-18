@@ -540,6 +540,63 @@ static void TestSegment (void)
 	Check(MZ_IsChild(32, 60), "at the edge of the range");
 }
 
+
+/* ---- the gun's depth slice (#1197) ------------------------------------ */
+
+static void TestGunReach (void)
+{
+	/* models/boneshot.mdl and models/spllbook.mdl as retail ships them: the
+	 * .mdl header's origin, and origin + 255 * scale */
+	const float	shard_mins[3] = {-3.5f, -1.4369f, -1.0352f};
+	const float	shard_maxs[3] = {12.6f, 1.4224f, 1.0286f};
+	const float	book_mins[3] = {-1.07f, -35.096f, -45.004f};
+	const float	book_maxs[3] = {38.677f, 24.460f, 4.689f};
+	const float	eye[3] = {100, 200, 50};
+	const float	unit_mins[3] = {-1, -2, -2}, unit_maxs[3] = {1, 1, 2};
+	float		shard_r = MZ_BoundsRadius(shard_mins, shard_maxs);
+	float		book_r = MZ_BoundsRadius(book_mins, book_maxs);
+	float		shot[3], gun[3], reach;
+
+	Check(Near(MZ_BoundsRadius(unit_mins, unit_maxs), 3.0, 1e-6),
+	      "bounds radius takes the far side of each axis");
+	Check(Near(shard_r, 12.724, 0.01), "the bone shard's radius");
+
+	/* The bone shards spell's muzzle, 23 forward, 11 right, 4 down, with the
+	 * view along +x (right is -y): the shot's first drawn frame.  It is level
+	 * with the hand, so it has to share the hand's slice, or the hand drawn
+	 * nearer than the world hides it there and it seems to start behind. */
+	shot[0] = eye[0] + 23; shot[1] = eye[1] - 11; shot[2] = eye[2] - 4;
+	Check(MZ_InGunReach(shot, shard_r, eye, eye, book_r),
+	      "a bone shard at the casting hand is drawn in the gun's slice");
+
+	/* One tick of flight at 1500 u/s past the hand is still within it. */
+	shot[0] = eye[0] + 23 + 21;
+	Check(MZ_InGunReach(shot, shard_r, eye, eye, book_r),
+	      "a bone shard a tick past the hand is still in the gun's slice");
+
+	/* Past the gun's far side it is behind all of it: back to the world's
+	 * slice, so a wall it reaches sorts against it again. */
+	shot[0] = eye[0] + 200; shot[1] = eye[1]; shot[2] = eye[2];
+	Check(!MZ_InGunReach(shot, shard_r, eye, eye, book_r),
+	      "a bone shard 200 out is drawn in the world's slice");
+
+	/* The boundary: shot's near side exactly at the gun's far side is out. */
+	reach = book_r;
+	shot[0] = eye[0] + reach + shard_r + 0.01f;
+	Check(!MZ_InGunReach(shot, shard_r, eye, eye, book_r),
+	      "just past the gun's far side is out");
+	shot[0] = eye[0] + reach + shard_r - 0.01f;
+	Check(MZ_InGunReach(shot, shard_r, eye, eye, book_r),
+	      "just inside the gun's far side is in");
+
+	/* The bob and cl_gun_z push the gun out from the eye; its reach goes
+	 * with it. */
+	gun[0] = eye[0] + 6; gun[1] = eye[1]; gun[2] = eye[2];
+	shot[0] = eye[0] + reach + shard_r + 3;
+	Check(MZ_InGunReach(shot, shard_r, eye, gun, book_r),
+	      "a gun moved out from the eye reaches farther");
+}
+
 int main (void)
 {
 	TestWeight();
@@ -553,6 +610,7 @@ int main (void)
 	TestFliesOut();
 	TestHold();
 	TestSegment();
+	TestGunReach();
 
 	if (failures)
 	{

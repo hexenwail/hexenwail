@@ -1676,6 +1676,39 @@ void CL_Muzzle_ViewReady (void)
 	}
 }
 
+qboolean CL_Muzzle_InGunSpace (const entity_t *ent)
+{
+	const entity_t		*gun = &cl.viewent;
+	const mzslide_t		*m;
+	float			shot_radius, gun_radius, fovscale;
+
+	/* R_ViewModelVisible's conditions: no gun drawn, no slice to share */
+	if (!mz_count || !ent->model || !gun->model || !r_drawviewmodel.integer ||
+	    !r_drawentities.integer || scr_viewsize.integer >= 140 ||
+	    chase_active.integer || cl.v.health <= 0)
+		return false;
+	/* drawn displaced this frame, not yet put back on its real path */
+	if (!(m = MZ_Find (ent)) || m->state != MZ_SLIDING || !m->drawn_valid ||
+	    !VectorCompare (ent->origin, m->drawn))
+		return false;
+	shot_radius = MZ_BoundsRadius (ent->model->mins, ent->model->maxs);
+	if (ent->scale > 100)
+		shot_radius *= ent->scale / 100.0f;
+	/* the gun is widened by its FOV correction, never narrowed */
+	fovscale = V_GunFovScale ();
+	if (fovscale < 1)
+		fovscale = 1;
+	gun_radius = MZ_BoundsRadius (gun->model->mins, gun->model->maxs) * fovscale;
+	if (gun->model->type == mod_alias)
+	{	/* and moved by cl_gun_x/y/z */
+		vec3_t	offset;
+
+		V_GunOffset (MZ_GunHeader (gun->model)->scale, fovscale, offset);
+		gun_radius += VectorLength (offset);
+	}
+	return MZ_InGunReach (ent->origin, shot_radius, r_refdef.vieworg, gun->origin, gun_radius);
+}
+
 qboolean CL_Muzzle_Apply (entity_t *ent, vec3_t trailstart)
 {
 	mzslide_t	*m;
