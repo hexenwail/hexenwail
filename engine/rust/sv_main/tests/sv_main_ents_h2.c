@@ -507,7 +507,15 @@ skipA:
 		*set_ent = *ref_ent;
 
 		if (IgnoreEnt)
+		{
+			/* #1141: the only path after bcount++ with no limit check.
+			 * Without it the next entity writes states[MAX_CLIENT_STATES],
+			 * one past the end; the Rust stops at the loop head. */
+			if (bcount >= MAX_CLIENT_STATES)
+				break;
+
 			continue;
+		}
 
 		// send an update
 		for (i = 0; i < 3; i++)
