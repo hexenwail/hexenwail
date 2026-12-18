@@ -1010,6 +1010,10 @@ static void PF_centerprint (void)
 
 	client = &svs.clients[entnum-1];
 
+#ifndef H2W
+	if (sv_enttrace_on)
+		SV_EntTraceCenterprint (PROG_TO_EDICT (*sv_globals.self), s);
+#endif
 	MSG_WriteChar (&SV_NETMSG(client),svc_centerprint);
 	MSG_WriteString (&SV_NETMSG(client), s);
 }

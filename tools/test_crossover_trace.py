@@ -75,17 +75,19 @@ def test_format():
     fmts = re.findall(r'fprintf \(enttrace_fp, "([A-Z#][^"]*)"', src)
     kinds = {f[0]: f for f in fmts}
     check('Cmd_AddCommand ("sv_entempty", SV_EntEmpty_f)' in src, "sv_entempty is not registered")
-    check(set(kinds) == {"#", "M", "T", "F", "E", "R", "U", "S", "P"}, "pr_edict.c writes records %s" % sorted(kinds))
+    check(set(kinds) == {"#", "M", "T", "F", "E", "R", "U", "S", "P", "C"}, "pr_edict.c writes records %s" % sorted(kinds))
     e = kinds.get("E", "")
     check(e.count("\\t") == 11, "E record has %d tabs, enttrace.parse wants 11" % e.count("\\t"))
     check(kinds.get("F", "").count("\\t") == 3, "F record is not F time entity how")
     check(kinds.get("M", "").count("\\t") == 3, "M record is not M map crc mode")
     check(kinds.get("U", "").count("\\t") == 2, "U record is not U entity other")
     check(kinds.get("S", "").count("\\t") == 3, "S record is not S entity channel sample")
+    check(kinds.get("C", "").count("\\t") == 2, "C record is not C entity text")
     check("enttrace 2" in kinds.get("#", ""), "trace header version changed: update enttrace.py")
     # The hooks that write U, S and R, each in Hexen II's server only.
     for path, hook in (("engine/h2shared/pr_exec.c", "SV_EntTraceCall (a->function)"),
                        ("engine/h2shared/pr_cmds.c", "SV_EntTraceSound (entity, channel, sample)"),
+                       ("engine/h2shared/pr_cmds.c", "SV_EntTraceCenterprint (PROG_TO_EDICT (*sv_globals.self), s)"),
                        ("engine/h2shared/pr_edict.c", "SV_EntTraceFreed (ed)")):
         text = (ROOT / path).read_text()
         i = text.find(hook)
@@ -138,7 +140,7 @@ def test_diff():
         pass
 
 
-def events(fires=(), uses=(), sounds=(), inv=(), ents=(), start=1.0, frames=200, dt=1 / 72):
+def events(fires=(), uses=(), sounds=(), inv=(), ents=(), prints=(), start=1.0, frames=200, dt=1 / 72):
     """A trace of events only.  Each list holds (time, ...) tuples."""
     out = ["# enttrace 2", "M\te1m1\t1234\t3"]
     for i in range(frames):
@@ -148,6 +150,7 @@ def events(fires=(), uses=(), sounds=(), inv=(), ents=(), start=1.0, frames=200,
         out += ["F\t%.4f\t%s\t%s" % (t, k, h) for _, k, h in now(fires)]
         out += ["U\t%s\t%s" % x[1:] for x in now(uses)]
         out += ["S\t%s\t%d\t%s" % x[1:] for x in now(sounds)]
+        out += ["C\t%s\t%s" % x[1:] for x in now(prints)]
         out += ["P" + "".join("\t%s=%g" % kv for kv in x[1].items()) for x in now(inv)]
         for x in now(ents):
             key, cls, o, solid, model, lo, hi = x[1:]
@@ -184,6 +187,63 @@ def test_events():
     quiet = events(**dict(base, sounds=[(1.5, "player", 3, "items/a.wav"), (1.5, "#9", 1, "b.wav")]))
     check([x["field"] for x in enttrace.diff(events(**dict(base, sounds=[])), quiet)] == [],
           "sounds of the player or a run-time entity are compared")
+
+
+def test_prints():
+    said = [(1.5, "*3", "You need the silver keycard"), (2.0, "*4", "This hall selects\\nEASY skill")]
+    ref = events(fires=[(1.5, "*3", "touch")], prints=said)
+    check(enttrace.diff(ref, ref) == [], "a print differs from itself")
+    check(ref.prints["*4"][0][1] == "This hall selects\\nEASY skill", "C lines read: %s" % ref.prints)
+    spaced = events(fires=[(1.5, "*3", "touch")],
+                    prints=[(1.5, "*3", "You need the silver keycard "), (2.0, "*4", "This hall  selects \\nEASY skill")])
+    check(enttrace.diff(ref, spaced) == [], "spacing at a line's ends or between words differs")
+    d = enttrace.diff(ref, events(fires=[(1.5, "*3", "touch")], prints=said[1:]))
+    check([(x["key"], x["field"]) for x in d] == [("*3", "print")], "a dropped message: %s" % d)
+    d = enttrace.diff(ref, events(fires=[(1.5, "*3", "touch")],
+                                  prints=[(1.5, "*3", "You need the silver key"), said[1]]))
+    check([(x["key"], x["field"], x["test"]) for x in d] == [("*3", "print", "You need the silver key")],
+          "another text: %s" % d)
+    plan = crossover_trace.message_plan([
+        {"classname": "worldspawn", "message": "The Slipgate Complex"},
+        {"classname": "trigger_once", "model": "*1", "message": "hi"},
+        {"classname": "trigger_once", "model": "*2"},
+        {"classname": "trigger_teleport", "model": "*3", "message": "away"},
+        {"classname": "func_door", "model": "*4", "spawnflags": "16"},
+        {"classname": "func_door", "model": "*5", "message": "This door opens elsewhere"},
+        {"classname": "func_door", "model": "*6"},
+        {"classname": "trigger_secret", "model": "*7", "message": "A secret"},
+        {"classname": "trigger_relay", "message": "relayed"}])
+    check(plan == ([("*4", "touch"), ("*5", "touch")], [("*1", "touch"), ("*7", "touch")]), "message_plan: %s" % (plan,))
+
+
+def test_linked():
+    # *9 moves with its master *8, which a pickup's trigger uses; *9 has
+    # no use of its own, and the pickup's clock slipped 0.2 s.
+    def run(t):
+        return events(fires=[(2.0, "*1", "use"), (t, "@7", "touch")],
+                      uses=[(t, "*8", "@7")],
+                      ents=[(1.1, "*9", "door", (0, 0, 0), 4, "*9", (0, 0, 0), (1, 1, 1)),
+                            (t, "*9", "door", (0, 40, 0), 4, "*9", (0, 0, 0), (1, 1, 1))])
+    check(enttrace.diff(run(3.0), run(3.2)) == [], "a linked door is not compared on its master's setter's clock")
+    late = events(fires=[(2.0, "*1", "use"), (3.2, "@7", "touch")], uses=[(3.2, "*8", "@7")],
+                  ents=[(1.1, "*9", "door", (0, 0, 0), 4, "*9", (0, 0, 0), (1, 1, 1)),
+                        (3.7, "*9", "door", (0, 40, 0), 4, "*9", (0, 0, 0), (1, 1, 1))])
+    check([(x["key"], x["field"]) for x in enttrace.diff(run(3.0), late)] == [("*9", "origin")],
+          "a linked door moving late after its master is not caught")
+
+
+def test_delayed():
+    # *9 is used by a trigger's delay entity (#n, no clock) 10.5 s after
+    # the stimulus; one run rounds the delay ticks earlier.
+    def run(u, move):
+        return events(fires=[(2.0, "*1", "use")], uses=[(u, "*9", "#285")], frames=1100,
+                      ents=[(1.1, "*9", "door", (0, 0, 0), 4, "*9", (0, 0, 0), (1, 1, 1)),
+                            (move, "*9", "door", (0, 0, -40), 4, "*9", (0, 0, 0), (1, 1, 1))])
+    check(enttrace.diff(run(12.5, 12.6), run(12.5 - 3 / 72, 12.6 - 3 / 72)) == [],
+          "a delayed use's rounding is reported")
+    d = enttrace.diff(run(12.5, 12.6), run(12.8, 12.9))
+    check(sorted(set(x["field"] for x in d if x["key"] == "*9")) == ["origin", "used"],
+          "a delayed use 0.3 s late is not reported: %s" % d)
 
 
 def test_pickups():
@@ -313,25 +373,30 @@ def test_fire_plan():
                                        {"classname": "func_door", "model": "*1"},
                                        {"classname": "weapon_nailgun"}, {"classname": "light"}])
     check(items == [("@1", "touch"), ("@3", "touch")], "item_plan: %s" % items)
-    cfg = crossover_trace.script(got, items, 3)
+    cfg = crossover_trace.script(got, items, 3, [("*29", "touch")], [("*30", "touch")])
     lines = cfg.splitlines()
     check(cfg.index("setpos") < cfg.index("sv_entfire *1 touch"), "the player leaves the world before the stimulus")
     check(cfg.index("sv_entfire *15 die") < cfg.index("sv_entfire @1 touch"), "items go after the movers")
     a, b = lines.index("sv_entfire @1 touch"), lines.index("sv_entfire @3 touch")
     check(lines[a - 2:a] == ["sv_entempty", "wait"], "the player is not emptied a frame before each pickup")
     check(lines[a + 1:b].count("w36") == 1, "pickups are not half a second apart")
+    d = lines.index("sv_entfire *29 touch")
+    check(lines.index("setpos 0 0 16000") < d < lines.index("sv_entfire *1 touch") and
+          lines[d - 2:d] == ["sv_entempty", "wait"], "doors are not touched before the movers, each after emptying")
+    m = lines.index("sv_entfire *30 touch")
+    check(m > b and lines[m - 2:m] == ["sv_entempty", "wait"], "messages are not touched last, each after emptying")
     check(cfg.rstrip().endswith("quit") and 'sv_enttrace ""' in cfg, "the run closes the trace and quits")
     check("sv_enttrace trace" not in cfg, "the cfg starts the trace: it belongs on the command line, before the map")
 
 
 def main():
-    for t in (test_format, test_diff, test_events, test_pickups, test_point_entities,
+    for t in (test_format, test_diff, test_events, test_prints, test_linked, test_delayed, test_pickups, test_point_entities,
               test_allowlist, test_fire_plan):
         t()
     if FAILS:
         print("\n".join("FAIL: " + f for f in FAILS))
         return 1
-    print("ok: crossover trace format, diff, events, pickups, allowlist and fire plan")
+    print("ok: crossover trace format, diff, events, prints, pickups, allowlist and fire plan")
     return 0
 
 

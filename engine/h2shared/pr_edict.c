@@ -2955,8 +2955,8 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		if (ent == sv.edicts && sv.worldmodel && sv.worldmodel->path_id == 0 &&
 		    !strcmp (keyname, "worldtype"))
 			qm_worldtype = atoi (com_token);
-		/* quake-cross keeps Hexen II's float message, but the start map's
-		 * triggers want Quake's text (ED_TranslateQuakeSpawn). */
+		/* quake-cross keeps Quake's text, not Hexen II's float
+		 * (ED_TranslateQuakeSpawn). */
 		if (qm_fixture_calls && progs == pr_cross_image && !strcmp (keyname, "message"))
 			q_strlcpy (ed_qkeys.message, com_token, sizeof(ed_qkeys.message));
 		if (ed_qkeys.active)
@@ -3234,7 +3234,10 @@ static qboolean ED_QuakeMapMode (void)
 
 /* Quake message texts, numbered after the last strings.txt line so that
  * getstring() finds them.  Rebuilt in the same order on every load of the
- * map, a savegame load included, so a saved number keeps its text. */
+ * map, a savegame load included, so a saved number keeps its text.  A
+ * Quake "\n" becomes '@', the line break of Hexen II's centerprint and
+ * strings.txt (screen.c FindTextBreaks); a newline would be drawn as a
+ * glyph, on one line (#1239). */
 #define QM_MAX_STRINGS	512
 static string_t	qm_strings[QM_MAX_STRINGS];
 static int	qm_numstrings, qm_string_base;
@@ -3248,7 +3251,7 @@ static float ED_QuakeMapString (const char *text)
 	{
 		if (text[i] == '\\' && text[i + 1] == 'n')
 		{
-			buf[j++] = '\n';
+			buf[j++] = '@';
 			i++;
 		}
 		else
@@ -3318,6 +3321,7 @@ static void ED_QuakeTeleportGates (void)
  * them.  qm_fixture_calls is false everywhere else. */
 qboolean	qm_fixture_calls;
 static int	qm_door_fire, qm_train_wait, qm_multi_trigger, qm_sub_null, qm_sub_remove;
+static int	qm_centerprint;
 static float	*qm_fired;	/* per edict: the time its multi_trigger ran */
 static int	qm_fired_count;
 static qboolean	qm_fired_pending;
@@ -3383,6 +3387,7 @@ static void ED_QuakeFixturesLoading (void)
 	qm_multi_trigger = ED_FindH2Function ("multi_trigger");
 	qm_sub_null = ED_FindH2Function ("SUB_Null");
 	qm_sub_remove = ED_FindH2Function ("SUB_Remove");
+	qm_centerprint = ED_FindH2Function ("centerprint");
 	if (qm_fired_count < sv_max_edicts)
 	{
 		free (qm_fired);
@@ -3395,14 +3400,29 @@ static void ED_QuakeFixturesLoading (void)
 	qm_fixture_calls = true;
 }
 
-static void ED_QuakeSound (edict_t *ent, const char *sample)
+static void ED_QuakeSoundOn (edict_t *ent, int channel, const char *sample)
 {
 	if (sv_enttrace_on)
-		SV_EntTraceSound (ent, 2, sample);
-	SV_StartSound (ent, 2 /* CHAN_VOICE */, sample, 255, 1 /* ATTN_NORM */);
+		SV_EntTraceSound (ent, channel, sample);
+	SV_StartSound (ent, channel, sample, 255, 1 /* ATTN_NORM */);
 }
 
-/* Quake's func_door gives every door of the map its world's key sound. */
+static void ED_QuakeSound (edict_t *ent, const char *sample)
+{
+	ED_QuakeSoundOn (ent, 2 /* CHAN_VOICE */, sample);
+}
+
+/* Quake's onlyregistered beep: Quake's file, or Hexen II's in the Quake
+ * maps mode, where Hexen II's code plays a map's sounds (#1168). */
+static const char *ED_QuakeTalkSound (void)
+{
+	return progs == pr_cross_image ? QUAKE_SOUND_PREFIX "misc/talk.wav" : "misc/comm.wav";
+}
+
+/* Quake's func_door gives every door of the map its world's key sound.
+ * The Quake maps mode reads no sound from the Quake PAK (#1168), so it
+ * gets Hexen II's nearest: using an inventory item, and a door that
+ * will not open (Hexen II's own door noise3). */
 static const char *ED_QuakeKeySound (void)
 {
 	static const char *const use[3] = {
@@ -3411,7 +3431,23 @@ static const char *ED_QuakeKeySound (void)
 		QUAKE_SOUND_PREFIX "doors/baseuse.wav"
 	};
 
+	if (progs != pr_cross_image)
+		return "misc/invuse.wav";
 	return qm_worldtype >= 0 && qm_worldtype <= 2 ? use[qm_worldtype] : NULL;
+}
+
+/* And the sound of a key door tried without the key. */
+static const char *ED_QuakeTrySound (void)
+{
+	static const char *const try_[3] = {
+		QUAKE_SOUND_PREFIX "doors/medtry.wav",
+		QUAKE_SOUND_PREFIX "doors/runetry.wav",
+		QUAKE_SOUND_PREFIX "doors/basetry.wav"
+	};
+
+	if (progs != pr_cross_image)
+		return "doors/baddoor.wav";
+	return qm_worldtype >= 0 && qm_worldtype <= 2 ? try_[qm_worldtype] : NULL;
 }
 
 static qboolean ED_HasString (edict_t *ent, const char *field)
@@ -3445,12 +3481,24 @@ void ED_QuakeFixtureCall (int fnum)
 	int		s = *sv_globals.self;
 	const char	*sample;
 
-	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger)
+	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger &&
+	    fnum != qm_centerprint)
 		return;
 	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
 		return;
 	self = PROG_TO_EDICT (s);
-	if (fnum == qm_door_fire)
+	if (fnum == qm_centerprint)
+	{
+		/* Quake's door_touch sounds noise3 as it names the missing
+		 * key; Hexen II's prints its no_puzzle_msg in silence. */
+		string_t text;
+
+		v = GetEdictFieldValue (self, "no_puzzle_msg");
+		if (v && v->_float && PR_QuakeMapString ((int)v->_float, &text) &&
+		    G_INT(OFS_PARM1) == text && (sample = ED_QuakeTrySound ()) != NULL)
+			ED_QuakeSound (self, sample);
+	}
+	else if (fnum == qm_door_fire)
 	{
 		/* Quake's door_fire: "play use key sound" */
 		if (ED_QuakeKeyDoor (self) && (sample = ED_QuakeKeySound ()) != NULL)
@@ -3475,6 +3523,18 @@ void ED_QuakeFixtureCall (int fnum)
 		{
 			qm_fired[n] = *sv_globals.time;
 			qm_fired_pending = true;
+		}
+		/* Quake's trigger_onlyregistered_touch, unregistered: the beep
+		 * is the toucher's, not the trigger's.  multi_trigger returns
+		 * at once while it waits. */
+		if (!strcmp (PR_GetString (self->v.classname), "trigger_onlyregistered") &&
+		    self->v.message && self->v.nextthink <= *sv_globals.time)
+		{
+			int o = *sv_globals.other;
+
+			if (o > 0 && o < sv.num_edicts * pr_edict_size &&
+			    NUM_FOR_EDICT (PROG_TO_EDICT (o)) <= svs.maxclients)
+				ED_QuakeSoundOn (PROG_TO_EDICT (o), 4 /* CHAN_BODY */, ED_QuakeTalkSound ());
 		}
 		/* Quake's trigger_skill_touch */
 		if (!strcmp (PR_GetString (self->v.classname), "trigger_setskill") &&
@@ -3674,6 +3734,29 @@ void SV_EntTraceSound (edict_t *ent, int channel, const char *sample)
 	if (!SV_EntTraceActive ())
 		return;
 	fprintf (enttrace_fp, "S\t%s\t%d\t%s\n", SV_EntTraceName (ent), channel, sample);
+}
+
+/* PF_centerprint: what self printed to the player, one line, with its
+ * line breaks as \n (Hexen II's '@' is one too). */
+void SV_EntTraceCenterprint (edict_t *ent, const char *text)
+{
+	char	line[1024];
+	size_t	i = 0;
+
+	if (!SV_EntTraceActive ())
+		return;
+	for ( ; *text && i < sizeof(line) - 2; text++)
+	{
+		if (*text == '\n' || *text == '@')
+		{
+			line[i++] = '\\';
+			line[i++] = 'n';
+		}
+		else
+			line[i++] = (*text == '\t' || *text == '\r') ? ' ' : *text;
+	}
+	line[i] = 0;
+	fprintf (enttrace_fp, "C\t%s\t%s\n", SV_EntTraceName (ent), line);
 }
 
 static void SV_EntTraceInventory (qboolean all)
@@ -4006,13 +4089,34 @@ static void ED_QuakeOnlyRegistered (edict_t *ent)
 		ent->v.message = 0;
 		return;
 	}
-	ent->v.classname = PR_SetEngineString ("trigger_multiple");
+	/* Hexen II's trigger_multiple under its own name, so that
+	 * ED_QuakeFixtureCall can beep the toucher as Quake's does. */
+	ent->v.classname = PR_SetEngineString ("trigger_onlyregistered");
 	kill = GetEdictFieldValue (ent, "killtarget");
 	ent->v.target = 0;
 	if (kill)
 		kill->string = 0;
-	ent->v.soundtype = 2;	/* Quake's talk.wav beep */
+	PR_CrossPrecacheSound (ED_QuakeTalkSound ());
 	ED_SetFloat (ent, "wait", 2);
+}
+
+/* Quake's door_touch names the missing key by the world's look
+ * (doors.qc); Hexen II's prints the door's no_puzzle_msg.  Hexen II's
+ * door_fire clears it, so it is said only until the door opens. */
+static void ED_QuakeKeyMessage (edict_t *ent, int flags)
+{
+	static const char *const kind[3] = { "key", "runekey", "keycard" };
+	eval_t	*msg = GetEdictFieldValue (ent, "no_puzzle_msg");
+	char	text[64];
+
+	if (!msg || !(flags & (8 | 16)) || qm_worldtype < 0 || qm_worldtype > 2)
+		return;
+	q_snprintf (text, sizeof(text), "You need the %s %s",
+		    (flags & 16) ? "silver" : "gold", kind[qm_worldtype]);
+	msg->_float = ED_QuakeMapString (text);
+	/* ED_QuakeFixtureCall plays them. */
+	PR_CrossPrecacheSound (ED_QuakeKeySound ());
+	PR_CrossPrecacheSound (ED_QuakeTrySound ());
 }
 
 /* Both crossover modes run Hexen II's movers on Quake's map: rebuild
@@ -4039,7 +4143,10 @@ static void ED_QuakeMover (edict_t *ent, const char *name)
 	if (!strcmp (name, "func_button") && ent->v.health > 0)
 		ent->v.spawnflags = (int)ent->v.spawnflags | QM_BUTTON_FIREONLY;
 	if (!strcmp (name, "func_door"))
+	{
 		ED_CrossDoor (ent, flags);
+		ED_QuakeKeyMessage (ent, flags);
+	}
 }
 
 /* Mode 3: everything Hexen II's gamecode needs renamed, moved or set.
@@ -4076,15 +4183,7 @@ static qboolean ED_TranslateQuakeMap (edict_t *ent, const char *name)
 		ent->v.message = ED_QuakeMapString (ed_qkeys.message);
 
 	if (!strcmp (name, "func_door"))
-	{
-		eval_t *msg = GetEdictFieldValue (ent, "no_puzzle_msg");
-
-		if (msg && (flags & 16))
-			msg->_float = ED_QuakeMapString ("You need the silver key");
-		else if (msg && (flags & 8))
-			msg->_float = ED_QuakeMapString ("You need the gold key");
-		return true;
-	}
+		return true;	/* its key message: ED_QuakeKeyMessage */
 	if (!strcmp (name, "trigger_onlyregistered"))
 	{
 		ED_QuakeOnlyRegistered (ent);
@@ -4134,6 +4233,16 @@ static qboolean ED_TranslateQuakeSpawn (edict_t *ent)
 	{
 		const qm_spawn_t *row;
 
+		/* Quake's text, where Hexen II's message is a strings.txt
+		 * number (#1239): the level name, and what a trigger or door
+		 * prints, as the Quake maps mode does. */
+		if (ent == sv.edicts)
+		{
+			if (ed_qkeys.message[0])
+				ent->v.netname = ED_NewString (ed_qkeys.message);
+			return true;
+		}
+		ent->v.message = ed_qkeys.message[0] ? ED_QuakeMapString (ed_qkeys.message) : 0;
 		ED_QuakeMover (ent, name);
 		/* Hexen II has no start-map gates: the Quake maps mode's rows. */
 		if ((!strcmp (name, "func_bossgate") || !strcmp (name, "func_episodegate")) &&
@@ -4154,10 +4263,7 @@ static qboolean ED_TranslateQuakeSpawn (edict_t *ent)
 		{
 			ED_QuakeOnlyRegistered (ent);
 			if (!FS_QuakeRegistered () && ed_qkeys.message[0])
-			{
 				ent->v.message = ED_QuakeMapString (ed_qkeys.message);
-				ED_SetFloat (ent, "qc.sounds", 2);	/* Quake's talk.wav */
-			}
 			else
 				ent->v.message = 0;
 			return true;
@@ -4500,6 +4606,10 @@ void ED_LoadFromFile (const char *data)
 		 * ED_QuakeFixtureCall sets when it fires (#1231). */
 		if (progs == pr_cross_image && qm_fixture_calls &&
 		    !strcmp (PR_GetString(ent->v.classname), "trigger_setskill"))
+			func = ED_FindFunction ("trigger_multiple");
+		/* The unregistered gate, in both crossover modes. */
+		if (qm_fixture_calls &&
+		    !strcmp (PR_GetString(ent->v.classname), "trigger_onlyregistered"))
 			func = ED_FindFunction ("trigger_multiple");
 #endif
 
