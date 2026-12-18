@@ -325,6 +325,18 @@ jobs:
             common/strlcpy.c common/qsnprint.c -lm
           ./va_test
 
+      # The tools' directory walker must find files under a path longer than
+      # 256 bytes (upstream uHexen2: "utils/util_io.c: use MAX_OSPATH for
+      # filename arrays").
+      - name: Unit test util_io finds files under a long path
+        run: |
+          set -euo pipefail
+          nix develop --command cc -std=gnu11 -Wall -Werror \
+            -Iutils/common -Icommon -o util_find_test \
+            utils/tests/util_find_test.c utils/common/cmdlib.c \
+            common/strlcpy.c common/strlcat.c common/qsnprint.c
+          ./util_find_test
+
       - name: Unit test desktop GL loader diagnostics
         run: |
           set -euo pipefail
