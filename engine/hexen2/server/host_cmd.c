@@ -1594,6 +1594,8 @@ static void Host_Spawn_f (void)
 	MSG_WriteByte (&host_client->message, STAT_MONSTERS);
 	MSG_WriteLong (&host_client->message, *sv_globals.killed_monsters);
 
+	SV_SpawnQuakeStats (host_client);
+
 	SV_UpdateEffects(&host_client->message);
 
 //

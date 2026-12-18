@@ -300,6 +300,47 @@ qpic_t *Draw_PicFromWad (const char *name)
 	return p;
 }
 
+/*
+================
+Draw_MakeQuakePic
+
+The upload keeps Quake's colours: TEX_QUAKE_PALETTE selects gl_quakepalette,
+which a Quake BSP fills the same way the first time one loads (gl_model.c).
+The HUD can come first, so it fills the table here too.  The source pixels
+are not touched -- unlike Draw_PicFromWad, which overwrites its lump with
+the glpic_t -- so the caller can make the pic again after a vid_restart.
+================
+*/
+qpic_t *Draw_MakeQuakePic (const char *name, const qpic_t *src, const byte *quakepal)
+{
+	qpic_t	*p;
+	glpic_t	gl;
+	int	i;
+
+	for (i = 0; i < 256; i++)
+	{
+		byte *rgba = (byte *)&gl_quakepalette[i];
+		memcpy (rgba, quakepal + 3*i, 3);
+		rgba[3] = i == 255 ? 0 : 255;
+	}
+
+	p = (qpic_t *) malloc (sizeof(qpic_t) + sizeof(glpic_t));
+	if (!p)
+		Sys_Error ("%s: out of memory", __thisfunc__);
+	p->width = src->width;
+	p->height = src->height;
+
+	gl.texnum = GL_LoadTexture (name, (byte *)src->data, src->width, src->height,
+				    TEX_UI_PIC|TEX_ALPHA|TEX_NEAREST|TEX_UNCOMPRESSED|TEX_QUAKE_PALETTE);
+	gl.sl = 0;
+	gl.sh = 1;
+	gl.tl = 0;
+	gl.th = 1;
+	memcpy (p->data, &gl, sizeof(glpic_t));
+
+	return p;
+}
+
 
 /*
 ================
@@ -1601,6 +1642,22 @@ void Draw_Character (int x, int y, unsigned int num)
 	frow = row*ysize;
 
 	Draw_AddCharQuad (&char_texture, x, y, 8, 8, fcol, frow, xsize, ysize);
+}
+
+void Draw_PicCharacter (int x, int y, qpic_t *charset, unsigned int num)
+{
+	const glpic_t	*gl = (const glpic_t *)charset->data;
+	drawatlas_t	atlas;
+
+	num &= 255;
+	if (num == 32 || y <= -8)
+		return;
+
+	atlas.texnum = gl->texnum;
+	atlas.width = charset->width;
+	atlas.height = charset->height;
+	Draw_AddCharQuad (&atlas, x, y, 8, 8, (num & 15) * 0.0625f,
+			  (num >> 4) * 0.0625f, 0.0625f, 0.0625f);
 }
 
 /*

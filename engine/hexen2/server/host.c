@@ -610,6 +610,7 @@ static void Host_ServerFrame (void)
 		SV_Physics ();
 
 // send all messages to the clients
+	SV_UpdateQuakeStats ();
 	SV_SendClientMessages ();
 }
 

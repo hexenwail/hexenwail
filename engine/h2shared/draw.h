@@ -36,6 +36,17 @@ qpic_t *Draw_PicFromWad (const char *name);
 qpic_t *Draw_PicFromFile (const char *name);
 
 qpic_t *Draw_CachePic (const char *path);
+
+/* Quake's HUD art (sbar_quake.c, #997).  src is a picture indexed into the
+ * Quake palette quakepal (768 bytes of RGB), 255 transparent; the result is
+ * a drawable pic the caller owns and free()s once the renderer's textures
+ * are gone (Sbar_Init).  GL draws it in Quake's own colours, the 8bpp
+ * renderer remaps it to the nearest Hexen II palette entries, as it does a
+ * Quake map's textures. */
+qpic_t *Draw_MakeQuakePic (const char *name, const qpic_t *src, const byte *quakepal);
+/* One 8x8 glyph, 255 transparent, from a 128x128 charset made by
+ * Draw_MakeQuakePic: Quake's 16x16 conchars grid. */
+void Draw_PicCharacter (int x, int y, qpic_t *charset, unsigned int num);
 #if !defined(DRAW_PROGRESSBARS)
 qpic_t *Draw_CacheLoadingPic (void);	/* without the progress bars. */
 #else

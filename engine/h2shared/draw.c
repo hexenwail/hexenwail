@@ -553,6 +553,82 @@ void Draw_Character (int x, int y, unsigned int num)
 
 /*
 ================
+Draw_MakeQuakePic
+
+The framebuffer has one palette, Hexen II's, so the Quake pixels are mapped
+to their nearest entries once, the way model.c's Mod_LoadTextures maps a
+Quake map's textures.  255 stays 255: the transparent key.
+================
+*/
+qpic_t *Draw_MakeQuakePic (const char *name, const qpic_t *src, const byte *quakepal)
+{
+	byte	remap[256];
+	qpic_t	*p;
+	int	i, j, size;
+
+	(void)name;
+	remap[255] = 255;
+	for (i = 0; i < 255; i++)
+	{
+		int best = 3*255*255 + 1;
+
+		remap[i] = 0;
+		for (j = 0; j < 255; j++)
+		{
+			int r = quakepal[3*i] - host_basepal[3*j];
+			int g = quakepal[3*i+1] - host_basepal[3*j+1];
+			int b = quakepal[3*i+2] - host_basepal[3*j+2];
+			int distance = r*r + g*g + b*b;
+
+			if (distance < best)
+			{
+				remap[i] = j;
+				best = distance;
+			}
+		}
+	}
+
+	size = src->width * src->height;
+	p = (qpic_t *) malloc (sizeof(qpic_t) + size);
+	if (!p)
+		Sys_Error ("%s: out of memory", __thisfunc__);
+	p->width = src->width;
+	p->height = src->height;
+	for (i = 0; i < size; i++)
+		p->data[i] = remap[src->data[i]];
+	return p;
+}
+
+void Draw_PicCharacter (int x, int y, qpic_t *charset, unsigned int num)
+{
+	const byte	*source;
+	byte		*dest;
+	int		row, col;
+
+	num &= 255;
+	if (num == 32 || !draw_char_threshold)
+		return;
+	x += draw_canvas_x;
+	y += draw_canvas_y;
+	if (y < 0 || y > vid.height - 8 || x < 0 || x > vid.width - 8)
+		return;
+
+	source = charset->data + (num >> 4) * 8 * charset->width + (num & 15) * 8;
+	dest = vid.conbuffer + y*vid.conrowbytes + x*r_pixbytes;
+	for (row = 0; row < 8; row++)
+	{
+		for (col = 0; col < 8; col++)
+		{
+			if (source[col] != 255)
+				Draw_GlyphPixel (dest + col*r_pixbytes, x + col, y + row, source[col]);
+		}
+		source += charset->width;
+		dest += vid.conrowbytes;
+	}
+}
+
+/*
+================
 Draw_String
 ================
 */

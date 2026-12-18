@@ -24,6 +24,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_muzzle.h"
+#include "quake_stats.h"
 #if defined(GLQUAKE)
 #include "gl_postprocess.h"
 #endif
@@ -2035,7 +2036,12 @@ void CL_ParseServerMessage (void)
 			i = MSG_ReadByte ();
 			if (i < 0 || i >= MAX_CL_STATS)
 				Sys_Error ("svc_updatestat: %i is invalid", i);
-			cl.stats[i] = MSG_ReadLong ();
+			{
+				int	old = cl.stats[i];
+
+				cl.stats[i] = MSG_ReadLong ();
+				SbarQ_StatChanged (i, old, cl.stats[i]);
+			}
 			break;
 
 		case svc_spawnstaticsound:
@@ -2076,8 +2082,29 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_intermission:
+			/* Quake's player code sends Quake's message: no payload. */
+			if (cl.stats[STAT_QUAKEHUD])
+			{
+				SbarQ_Intermission ();
+				break;
+			}
 			CL_SetupIntermission (MSG_ReadByte());
 			vid.recalc_refdef = true;	// go to full screen
+			break;
+
+		/* Quake-only messages: Hexen II's own servers never send them, and
+		 * the Raven client had them commented out below. */
+		case svc_finale:
+			if (!cl.stats[STAT_QUAKEHUD])
+				Host_Error ("CL_ParseServerMessage: svc_finale from Hexen II gamecode");
+			SbarQ_Finale (MSG_ReadString ());
+			break;
+
+		case svc_sellscreen:
+			/* Quake opens its help screens; Hexenwail has no Quake ones to
+			 * show, and Hexen II's would be the wrong game's. */
+			if (!cl.stats[STAT_QUAKEHUD])
+				Host_Error ("CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode");
 			break;
 
 		/*

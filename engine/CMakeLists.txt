@@ -804,6 +804,7 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/keys.c
     ${ENGINE_TOP}/hexen2/menu.c
     ${ENGINE_TOP}/hexen2/sbar.c
+    ${ENGINE_TOP}/hexen2/sbar_quake.c
     ${ENGINE_TOP}/hexen2/view.c
     ${ENGINE_TOP}/hexen2/chase.c
     ${ENGINE_TOP}/hexen2/cl_csqc.c
@@ -822,6 +823,7 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/host_cmd.c
     ${ENGINE_TOP}/hexen2/host_async.c
     ${ENGINE_TOP}/hexen2/sv_main.c
+    ${ENGINE_TOP}/hexen2/sv_quakestats.c
     ${ENGINE_TOP}/hexen2/sv_phys.c
     ${ENGINE_TOP}/hexen2/sv_user.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
@@ -1533,6 +1535,16 @@ if(BUILD_TESTING)
     target_compile_definitions(bmodel_vbo_test PRIVATE
         BMODEL_VBO_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME bmodel_vbo COMMAND bmodel_vbo_test)
+    # The Quake player's HUD stats and where they are sent and read (#997):
+    # header plus source text.
+    add_executable(quake_stats_test tests/quake_stats_test.c)
+    target_include_directories(quake_stats_test PRIVATE hexen2)
+    target_compile_definitions(quake_stats_test PRIVATE
+        QUAKE_STATS_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(NOT MSVC)
+        target_link_libraries(quake_stats_test PRIVATE m)
+    endif()
+    add_test(NAME quake_stats COMMAND quake_stats_test)
     add_executable(host_tick_test tests/host_tick_test.c)
     add_test(NAME host_tick COMMAND host_tick_test)
     # Group animation cycling (#1137): header-only, like host_tick.

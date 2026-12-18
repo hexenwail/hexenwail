@@ -200,6 +200,7 @@ void Sbar_Init(void)
 	sb_nums[10] = Draw_PicFromWad("num_minus");
 	sb_colon = Draw_PicFromWad("num_colon");
 	sb_slash = Draw_PicFromWad("num_slash");
+	SbarQ_Init ();
 
 	if (draw_reinit)
 		return;
@@ -265,6 +266,9 @@ int Sbar_Draw(void)
 
 	if (scr_con_current == vid.height)	// console is full screen
 		return 0;
+
+	if (SbarQ_Active ())
+		return SbarQ_Draw ();
 
 	occupied = DrawArtifactInventory();
 
@@ -1453,6 +1457,12 @@ static int DrawArtifactInventory(void)
 //
 //==========================================================================
 
+/* Either of Hexen II's scoreboard keys, for Quake's status bar. */
+qboolean Sbar_ScoresHeld (void)
+{
+	return sb_ShowInfo || sb_ShowDM;
+}
+
 static void ShowDMDown_f(void)
 {
 	if (sb_ShowDM)
@@ -1481,6 +1491,11 @@ static void ShowInfoDown_f(void)
 {
 	if (sb_ShowInfo || cl.intermission || cls.state < ca_connected)
 		return;
+	if (SbarQ_Active ())
+	{	/* Quake's bar has no lower panel to raise: show its scoreboard. */
+		sb_ShowInfo = true;
+		return;
+	}
 //	if (cls.demoplayback) return;	// demoplay check not needed -- O.S.
 	S_LocalSound("misc/barmovup.wav");
 	BarTargetHeight = BAR_TOTAL_HEIGHT;
@@ -1496,6 +1511,11 @@ static void ShowInfoDown_f(void)
 
 static void ShowInfoUp_f(void)
 {
+	if (SbarQ_Active ())
+	{
+		sb_ShowInfo = false;
+		return;
+	}
 	if (cl.intermission || (scr_viewsize.integer > 110/* && !sbtrans.integer*/))
 		BarTargetHeight = 0.0-BAR_BUMP_HEIGHT;
 	else	BarTargetHeight = BAR_TOP_HEIGHT;

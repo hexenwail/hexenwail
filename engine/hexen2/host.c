@@ -1169,6 +1169,7 @@ static void Host_ServerFrame (void)
 	host_frametime = save_host_frametime;
 
 // send all messages to the clients
+	SV_UpdateQuakeStats ();
 	SV_SendClientMessages ();
 
 	Host_CheckAutosave ();
@@ -1196,6 +1197,7 @@ static void Host_ServerFrame (void)
 		SV_Physics ();
 
 // send all messages to the clients
+	SV_UpdateQuakeStats ();
 	SV_SendClientMessages ();
 
 	Host_CheckAutosave ();

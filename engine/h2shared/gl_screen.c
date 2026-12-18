@@ -550,6 +550,19 @@ static void SCR_CalcRefdef (void)
 	else
 		sb_lines = 36;	// FIXME: why not 46, i.e. BAR_TOP_HEIGHT?
 
+#if !defined(H2W)
+	/* Quake's opaque bar sits below the view, as in Ironwail: its canvas
+	 * lines, in the units vid.height counts. */
+	if (SbarQ_Active ())
+	{
+		int	w, h;
+
+		SCR_SbarCanvasSize (&w, &h);
+		sb_lines = (int)((float) SbarQ_Lines () * h / UI_SBAR_CANVAS_HEIGHT
+				 * vid.height / glheight + 0.5f);
+	}
+#endif
+
 #if !defined(SERVERONLY) && !defined(H2W)
 	if (csqc_active)
 		sb_lines = 0;		// CSQC draws its own HUD
@@ -1708,6 +1721,16 @@ static void SB_IntermissionOverlay (void)
 	scr_fullupdate = 0;
 
 #if !defined(H2W)
+	if (SbarQ_Active ())
+	{
+		if (cl.intermission == 1)
+			SbarQ_IntermissionOverlay ();
+		else
+			SbarQ_FinaleOverlay ();
+		GL_SetCanvas (CANVAS_DEFAULT);
+		return;
+	}
+
 	if (cl.gametype == GAME_DEATHMATCH)
 #else
 	if (!cl_siege)
@@ -1923,8 +1946,13 @@ void SCR_UpdateScreen (void)
 	if (!scr_loadinglive)
 #endif
 #if FULLSCREEN_INTERMISSIONS
-	// no need to draw view in fullscreen intermission screens
+	/* no need to draw view in fullscreen intermission screens; Quake's
+	 * draw over the view from the intermission camera */
+#if !defined(H2W)
+	if (!cl.intermission || SbarQ_Active ())
+#else
 	if (!cl.intermission)
+#endif
 #endif
 		V_RenderView ();
 

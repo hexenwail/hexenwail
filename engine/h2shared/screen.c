@@ -521,6 +521,11 @@ static void SCR_CalcRefdef (void)
 		sb_lines = 0;		// no status bar
 	else
 		sb_lines = 46;
+#if !defined(H2W)
+	/* Quake's bar below the view, as in Ironwail; 1:1 canvas here. */
+	if (SbarQ_Active ())
+		sb_lines = SbarQ_Lines ();
+#endif
 
 // these calculations mirror those in R_Init() for r_refdef, but take no
 // account of water warping
@@ -1465,6 +1470,16 @@ static void SB_IntermissionOverlay (void)
 	scr_fullupdate = 0;
 
 #if !defined(H2W)
+	if (SbarQ_Active ())
+	{
+		if (cl.intermission == 1)
+			SbarQ_IntermissionOverlay ();
+		else
+			SbarQ_FinaleOverlay ();
+		GL_SetCanvas (CANVAS_DEFAULT);
+		return;
+	}
+
 	if (cl.gametype == GAME_DEATHMATCH)
 #else
 	if (!cl_siege)
@@ -1791,8 +1806,13 @@ void SCR_UpdateScreen (void)
 
 	r_showfields_edict = 0;	/* a skipped view must not reuse the previous pick */
 #if FULLSCREEN_INTERMISSIONS
-	// no need to draw view in fullscreen intermission screens
+	/* no need to draw view in fullscreen intermission screens; Quake's
+	 * draw over the view from the intermission camera */
+#if !defined(H2W)
+	if (!cl.intermission || SbarQ_Active ())
+#else
 	if (!cl.intermission)
+#endif
 #endif
 	{
 		VID_LockBuffer ();

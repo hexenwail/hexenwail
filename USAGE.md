@@ -128,8 +128,13 @@ a combat preview, not full campaign support.
 For the Quake player with native soldiers and dogs, use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.
 This experimental mode runs the archive's QuakeC gamecode on its maps,
-so use a trusted Quake 1.06 shareware PAK. The HUD and network protocol
-are still Hexen II's. Loading a Hexen II map selects its usual gamecode.
+so use a trusted Quake 1.06 shareware PAK. The status bar is Quake's,
+drawn from the PAK's own `gfx.wad` with its palette and font: health,
+armor, ammunition, weapons, keys, powerups, the face, the scoreboard
+(hold Tab), and the level-complete and episode-end screens.
+`viewsize 110` keeps only the bottom row and `viewsize 120` hides it.
+The network protocol is still Hexen II's. Loading a Hexen II map selects
+its usual gamecode and its own status bar.
 
 ## External textures
 

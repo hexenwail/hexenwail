@@ -416,6 +416,10 @@ void SV_DropClient (qboolean crash);
 void SV_Edicts (const char *Name);
 
 void SV_SendClientMessages (void);
+/* sv_quakestats.c: Quake's HUD stats for a Quake player (#997) */
+qboolean SV_QuakeHudActive (void);
+void SV_SpawnQuakeStats (struct client_s *client);
+void SV_UpdateQuakeStats (void);
 /* Call before writing a signon record, with the record's size in bytes, so it
  * cannot end up split across two signon buffers.  See MAX_SIGNON_SIZE. */
 void SV_ReserveSignonSpace (int length);
