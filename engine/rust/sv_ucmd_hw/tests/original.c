@@ -298,7 +298,8 @@ static void SV_PreSpawn_f (void)
 	}
 
 	buf = atoi(Cmd_Argv(2));
-	if (buf >= sv.num_signon_buffers)
+	/* #1161: a negative index read before both signon arrays */
+	if (buf < 0 || buf >= sv.num_signon_buffers)
 		buf = 0;
 
 	SZ_Write (&host_client->netchan.message, sv.signon_buffers[buf], sv.signon_buffer_size[buf]);
@@ -561,6 +562,11 @@ static void SV_BeginDownload_f(void)
 
 	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
 
+	/* #1161: lowercase before the policy checks, not after them, so
+	 * "MAPS/x.bsp" is subject to allow_download_maps like "maps/x.bsp" */
+	for (p = name; *p; p++)
+		*p = (char)q_tolower(*p);
+
 	// hacked by zoid to allow more conrol over download
 	// first off, no .. or global allow check
 	if (strstr (name, "..") || !allow_download.integer
@@ -571,7 +577,7 @@ static void SV_BeginDownload_f(void)
 		// next up, skin check
 		|| (strncmp(name, "skins/", 6) == 0 && !allow_download_skins.integer)
 		// now models
-		|| (strncmp(name, "models/", 6) == 0 && !allow_download_models.integer)
+		|| (strncmp(name, "models/", 7) == 0 && !allow_download_models.integer)
 		// now sounds
 		|| (strncmp(name, "sound/", 6) == 0 && !allow_download_sounds.integer)
 		// now maps (note special case for maps, must not be in pak)
@@ -591,10 +597,6 @@ static void SV_BeginDownload_f(void)
 		fclose (host_client->download);
 		host_client->download = NULL;
 	}
-
-	// lowercase the name (needed for case sensitive file systems)
-	for (p = name; *p; p++)
-		*p = (char)q_tolower(*p);
 
 	host_client->downloadsize = FS_OpenFile (name, &host_client->download, NULL);
 	host_client->downloadcount = 0;
