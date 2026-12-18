@@ -8,10 +8,12 @@ client_state_t cl;
 viddef_t vid;
 double host_frametime;
 static byte base[768], displayed[768];
+static int submissions;
 byte *host_basepal = base;
 
 void VID_ShiftPalette (const byte *palette)
 {
+	submissions++;
 	memcpy (displayed, palette, sizeof(displayed));
 }
 
@@ -53,17 +55,64 @@ static void Check (int water, int damage, int bonus, int frozen, int gray, int i
 	}
 }
 
+static void CheckContrast (void)
+{
+	int i, count;
+
+	/* An unchanged frame must not upload another palette. */
+	Cvar_SetQuick (&v_contrast, "1.5");
+	V_UpdatePalette ();
+	for (i = 0; i < 768; i++)
+		assert (displayed[i] == (base[i] >= 170 ? 255 : (3 * base[i] + 1) / 2));
+	count = submissions;
+	V_UpdatePalette ();
+	assert (submissions == count);
+
+	Cvar_SetQuick (&v_contrast, "3e38");
+	V_UpdatePalette ();
+	for (i = 0; i < 768; i++)
+		assert (displayed[i] == (base[i] >= 128 ? 255 : 2 * base[i]));
+	Cvar_SetQuick (&v_contrast, "-1");
+	Check (0, 0, 0, 0, 0, 0);
+
+	/* Water turns the first RGB triplet into (65, 85, 116). Gain
+	 * precedes gamma; restoring either control keeps the other live. */
+	V_SetContentsColor (CONTENTS_WATER);
+	Cvar_SetQuick (&v_contrast, "1.5");
+	V_UpdatePalette ();
+	assert (displayed[0] == 98 && displayed[1] == 128 && displayed[2] == 174);
+	Cvar_SetQuick (&v_gamma, "0.5");
+	V_UpdatePalette ();
+	assert (displayed[0] == 158 && displayed[1] == 180 && displayed[2] == 211);
+	Cvar_SetQuick (&v_contrast, "1");
+	V_UpdatePalette ();
+	for (i = 0; i < 768; i++)
+	{
+		static const int brown[] = {130, 80, 50};
+		int v = Mix (base[i], brown[i % 3], 128);
+		assert (displayed[i] == (int)(255 * sqrt ((v + 0.5) / 255.5) + 0.5));
+	}
+	Cvar_SetQuick (&v_contrast, "1.5");
+	Cvar_SetQuick (&v_gamma, "1");
+	V_UpdatePalette ();
+	assert (displayed[0] == 98 && displayed[1] == 128 && displayed[2] == 174);
+	Cvar_SetQuick (&v_contrast, "nan");
+	Cvar_SetQuick (&v_gamma, "nan");
+	Check (128, 0, 0, 0, 0, 0);
+	Cvar_SetQuick (&v_contrast, "1");
+}
+
 int main (void)
 {
 	int i;
 	for (i = 0; i < 768; i++)
 		base[i] = i * 91;
-	BuildGammaTable (1);
+	v_gamma.value = v_contrast.value = 1;
 	cls.state = ca_active;
 	gl_cshiftpercent_contents.value = gl_cshiftpercent_damage.value = 100;
 	gl_cshiftpercent_bonus.value = gl_cshiftpercent_powerup.value = 100;
 
-	V_SetContentsColor (CONTENTS_WATER);
+	CheckContrast ();
 	Check (128, 0, 0, 0, 0, 0);
 	Cvar_SetQuick (&gl_cshiftpercent_contents, "0");
 	Check (0, 0, 0, 0, 0, 0);

@@ -14,6 +14,11 @@ Adjust **Options → Display → Backdrop Dim**
 to change the contrast behind the lettering, or set it to zero to remove the
 shading.
 
+**Options → Display → Contrast** brightens the entire picture, including
+the HUD, before the Brightness (gamma) adjustment. `contrast 1` is neutral;
+`contrast 2` doubles each colour channel, so highlights can lose detail.
+This also works in the web software renderer.
+
 FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
