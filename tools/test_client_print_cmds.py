@@ -42,7 +42,7 @@ against a recording CON_Printf, and checks:
 and pins the wiring (source checks): CL_Init registers both through
 CL_InitPrintCommands (not CL_Cmd_Init, which runs on a dedicated server
 too); cl_cmd.c is a client-only source in engine/CMakeLists.txt; screen.h
-declares SCR_CenterPrintNoLog; and sv_user.c's clc_stringcmd list lets no
+declares SCR_CenterPrintNoLog; and the H2 clc_stringcmd list lets no
 remote client run them on the host.
 
 Every run also applies a list of mutations in memory and requires each to
@@ -71,7 +71,7 @@ FILES = {
     "screen": ROOT / "engine/h2shared/screen.c",
     "center": ROOT / "engine/h2shared/scr_centerprint.inc",
     "screenh": ROOT / "engine/h2shared/screen.h",
-    "svuser": ROOT / "engine/hexen2/sv_user.c",
+    "svuser": ROOT / "engine/rust/src/sv_input_h2.rs",
     "cmake": ROOT / "engine/CMakeLists.txt",
 }
 
@@ -360,13 +360,14 @@ def source_checks(s):
         errs.append("cl_cmd.c must be listed only in CLIENT_SOURCES (h2ded and hwsv must not get it)")
     # A remote client's clc_stringcmd runs on the host only if it starts with
     # one of these names (q_strncasecmp prefixes).
-    names = re.findall(r'q_strncasecmp\(s, "(\w+)", (\d+)\) == 0', s["svuser"])
+    table = re.search(r'const CLIENT_COMMANDS:.*?=\s*&\[(.*?)\];', s["svuser"], re.S)
+    names = re.findall(r'b"(\w*)"', table.group(1)) if table else []
     if len(names) < 10:
-        errs.append("sv_user.c's clc_stringcmd list not found (%d names)" % len(names))
-    for n, k in names:
+        errs.append("H2 clc_stringcmd list not found (%d names)" % len(names))
+    for name in names:
         for cmd in ("centerprint", "logprint"):
-            if cmd[:int(k)].lower() == n[:int(k)].lower():
-                errs.append("sv_user.c lets a remote client run %s (matches %r)" % (cmd, n))
+            if cmd.startswith(name.lower()):
+                errs.append("H2 lets a remote client run %s (matches %r)" % (cmd, name))
     return errs
 
 
@@ -468,9 +469,7 @@ MUTANTS = [
     ("software leaves crouch warnings unregistered", "screen",
      "\tCvar_RegisterVariable (&cl_showcrouchmsg);\n", "", 1),
     ("a remote client may run centerprint on the host", "svuser",
-     "\t\t\t\telse if (q_strncasecmp(s, \"ping\", 4) == 0)\n",
-     "\t\t\t\telse if (q_strncasecmp(s, \"centerprint\", 11) == 0)\n\t\t\t\t\tret = 1;\n"
-     "\t\t\t\telse if (q_strncasecmp(s, \"ping\", 4) == 0)\n", 1),
+     'b"ping"', 'b"centerprint", b"ping"', 1),
 ]
 
 CONTROLS = [

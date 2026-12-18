@@ -1109,7 +1109,7 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 # Both H2 targets run client think and the network stack, including on Winsock.
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1139,7 +1139,7 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # SV_FinalMessage, SV_Shutdown, SV_InitNet).  I2: the server init (SV_Init,
 # SV_InitLocal, SV_Callback_Serverinfo).  hwsv only;
 # engine/rust/sv_main_hw_target.c carries its facts.
-list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw)
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw sv_multicast_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1808,6 +1808,7 @@ else()
         ${HW_TOP}/server/sv_move.c
         ${HW_TOP}/server/sv_phys.c
         ${HW_TOP}/server/sv_send.c
+        ${RUST_ENGINE_RS_DIR}/sv_multicast_hw_target.c
         ${HW_TOP}/server/sv_user.c
         ${HW_TOP}/server/world.c
     )
