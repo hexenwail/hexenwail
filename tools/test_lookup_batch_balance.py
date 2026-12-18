@@ -19,7 +19,8 @@ Nothing here needs game data.
     After every sequence the depth must be back to 0.
   - host.c: Host_Error and Host_EndGame reset the batches before their
     longjmp, and Host_Error ends the plaque before the reset.
-  - gl_model.c and model.c: Mod_LoadModel brackets the real loader.
+  - gl_model.c and model.c: every load goes through Mod_LoadModelBatched,
+    which brackets Mod_LoadModel.
   - screen.c (WEBSOFT): SCR_BeginLoadingPlaque opens the batch before
     its early return, and SCR_UpdateScreen closes it once no plaque holds it.
   - img_load.c: one search is bracketed in both of its callers.
@@ -182,10 +183,13 @@ def run_static(t):
                            "longjmp (host_abort"):
         errs.append("host.c: Host_Error does not end the plaque, then reset, then longjmp")
     for k in ("glmodel", "model"):
-        m = body(t[k], "static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)")
-        if not m or not order(m, "FS_LookupBatchBegin ();", "Mod_LoadModelUnbatched (",
+        m = body(t[k], "static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash)")
+        if not m or not order(m, "FS_LookupBatchBegin ();", "Mod_LoadModel (mod, crash);",
                               "FS_LookupBatchEnd ();"):
-            errs.append("%s: Mod_LoadModel does not bracket the loader" % FILES[k].name)
+            errs.append("%s: Mod_LoadModelBatched does not bracket the loader" % FILES[k].name)
+        # every load goes through the batch: the loader's only caller is it
+        if len(re.findall(r"(?<![\w*])Mod_LoadModel ?\(", t[k])) != 1:
+            errs.append("%s: Mod_LoadModel is called outside Mod_LoadModelBatched" % FILES[k].name)
     sc = t["screen"]
     bp = body(sc, "void SCR_BeginLoadingPlaque (void)")
     if not bp or not order(bp, "SCR_LoadBatchBegin ();", "if (cls.state != ca_connected)"):
@@ -224,6 +228,8 @@ MUTANTS = [
      "\tlongjmp (host_abort, 1);\n}\n\n/*"),
     ("glmodel", "\tFS_LookupBatchEnd ();\n\treturn loaded;", "\treturn loaded;"),
     ("model", "\tFS_LookupBatchBegin ();\n\tloaded", "\tloaded"),
+    ("glmodel", "\treturn Mod_LoadModelBatched (mod, crash);", "\treturn Mod_LoadModel (mod, crash);"),
+    ("model", "\tMod_LoadModelBatched (mod, true);", "\tMod_LoadModel (mod, true);"),
     ("screen", "\tSCR_LoadBatchBegin ();\n\tif (cls.state != ca_connected)", "\tif (cls.state != ca_connected)"),
     ("screen", "\tif (!scr_loadactive)\n\t\tSCR_LoadBatchEnd ();", ""),
     ("img", "\tFS_LookupBatchEnd ();\n\timg_dirskip = false;", "\timg_dirskip = false;"),

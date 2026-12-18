@@ -43,6 +43,7 @@ static qmodel_t	*mod_texture_world;
 static unsigned int mod_mapdirs;	/* IMG_MAP_* directories in the current world */
 
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash);
+static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash);
 static void Mod_ClearLerpPairs (qmodel_t *mod);
 static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer);
 static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize);
@@ -227,11 +228,11 @@ void *Mod_Extradata (qmodel_t *mod)
 				   Mod_StreamAliasSkins ()))
 	{
 		int flags = mod->flags;
-		Mod_LoadModel (mod, true);
+		Mod_LoadModelBatched (mod, true);
 		mod->flags = flags;
 	}
 	else
-		Mod_LoadModel (mod, true);
+		Mod_LoadModelBatched (mod, true);
 
 	if (!mod->cache.data)
 		Sys_Error ("%s: caching failed", __thisfunc__);
@@ -800,7 +801,7 @@ Mod_LoadModel
 Loads a model into the cache
 ==================
 */
-static qmodel_t *Mod_LoadModelUnbatched (qmodel_t *mod, qboolean crash)
+static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 {
 	byte	*buf;
 	byte	stackbuf[1024];		// avoid dirtying the cache heap
@@ -970,15 +971,15 @@ static qmodel_t *Mod_LoadModelUnbatched (qmodel_t *mod, qboolean crash)
 	return mod;
 }
 
-/* One lookup batch per model (#1225): its textures and sidecars are searched
- * under many names in every searchpath, and inside a batch each directory is
- * checked on disk once. */
-static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
+/* Mod_LoadModel inside a lookup batch (#1225): a model's skins, sidecars and
+ * substitutes ask for many names that miss, and a batch checks each directory
+ * on disk once for all of them. */
+static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash)
 {
 	qmodel_t	*loaded;
 
 	FS_LookupBatchBegin ();
-	loaded = Mod_LoadModelUnbatched (mod, crash);
+	loaded = Mod_LoadModel (mod, crash);
 	FS_LookupBatchEnd ();
 	return loaded;
 }
@@ -996,7 +997,7 @@ qmodel_t *Mod_ForName (const char *name, qboolean crash)
 
 	mod = Mod_FindName (name);
 
-	return Mod_LoadModel (mod, crash);
+	return Mod_LoadModelBatched (mod, crash);
 }
 
 /*
@@ -1020,7 +1021,7 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name)
 
 	if (!mod->is_placeholder)
 	{
-		qmodel_t	*loaded = Mod_LoadModel (mod, false);
+		qmodel_t	*loaded = Mod_LoadModelBatched (mod, false);
 
 		if (loaded)
 			return loaded;
@@ -1030,7 +1031,7 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name)
 		mod->is_placeholder = true;
 	}
 
-	return Mod_LoadModel (mod, false);
+	return Mod_LoadModelBatched (mod, false);
 }
 
 /*
@@ -1610,7 +1611,7 @@ void Mod_ReloadTextures (void)
 			if (Cache_Check(&(mod_known[j].cache)))
 				Cache_Free(&(mod_known[j].cache));
 			mod_known[j].needload = NL_NEEDS_LOADED;
-			Mod_LoadModel(mod_known + j, false);
+			Mod_LoadModelBatched(mod_known + j, false);
 			if (present && mod_known[j].pending_skins)
 				mod_known[j].flags = flags;
 		}
@@ -1618,7 +1619,7 @@ void Mod_ReloadTextures (void)
 		{
 			mod_known[j].needload = NL_NEEDS_LOADED;
 			spr_reload_only = true;
-			Mod_LoadModel(mod_known + j, false);
+			Mod_LoadModelBatched(mod_known + j, false);
 			spr_reload_only = false;
 		}
 	}
