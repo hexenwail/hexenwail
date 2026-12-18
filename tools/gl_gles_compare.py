@@ -181,7 +181,9 @@ def render(engine, base, out, view, mesa):
                 'setpos 0 -300 32 0 270 0', W10, W10]
         for stage in ('01-purged', '02-rebuilt', '03-native'):
             if stage == '02-rebuilt':
-                cfg += ['vid_unlock', 'vid_restart', W10]
+                cfg += ['r_softparticles 1', 'r_softparticles_scale 13',
+                        'vid_unlock', 'vid_restart', W10, 'r_softparticles', 'r_softparticles_scale',
+                        'r_softparticles 0', 'r_softparticles_scale 8', W10]
             if stage == '03-native':
                 cfg.append('r_particle_jsatlas 0')
             cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
@@ -217,6 +219,9 @@ def render(engine, base, out, view, mesa):
     if atlas:
         if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
             return None, 'static texture count changed or vid_restart did not run; see %s' % qlog
+        if ("Can't register variable r_softparticles" in text or
+                '"r_softparticles" is "1"' not in text or '"r_softparticles_scale" is "13"' not in text):
+            return None, 'soft particle controls re-registered or lost on vid_restart; see %s' % qlog
         _, drift = psnr(shots[0], shots[1])
         _, changed = psnr(shots[1], shots[2])
         if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
