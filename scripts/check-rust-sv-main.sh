@@ -481,6 +481,36 @@ n=$(grep -cE " [Tt] SV_ClearEffects\$" <<<"$bsyms" || true)
 stray=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_effect.c.o' -o -name 'sv_effect.c.obj' \) -print -quit)
 [ -z "$stray" ] || { echo "FAIL: ${stray#"$engine_build"/} is built; sv_effect.c is sv_effect_hw.rs (#1153)" >&2; exit 1; }
 echo "  hwsv: the effect slots and encoders are sv_effect_hw.rs's alone"
+# #1151: the client commands and message execution are hwsv's archive's
+# (sv_ucmd_hw.rs), and the HexenWorld sv_user.c object, which keeps
+# sv_player, its cvars and the pmove area walk, defines none of them.  The
+# commands were static there and are private to the Rust, so the binary has
+# no symbol of those names either, in their C or their Rust spelling.
+hwucmd_symbols=(SV_ExecuteUserCommand SV_ExecuteClientMessage SV_UserInit)
+hwucmd_private=(SV_New_f SV_SoundlistChunks SV_Soundlist_f SV_ModellistChunks SV_Modellist_f
+	SV_PreSpawn_f SV_Spawn_f SV_SpawnSpectator SV_Begin_f SV_NextDownload_f SV_BeginDownload_f
+	SV_Say SV_Say_f SV_Say_Team_f SV_Pings_f SV_Kill_f SV_Drop_f SV_PTrack_f SV_Rate_f SV_Msg_f
+	SV_SetInfo_f SV_ShowServerinfo_f new_f list_chunks soundlist_f modellist_f prespawn_f
+	spawn_f spawn_spectator begin_f next_download_f begin_download_f say say_f say_team_f
+	pings_f kill_f drop_f ptrack_f rate_f msg_f setinfo_f show_serverinfo_f)
+for sym in "${hwucmd_symbols[@]}"; do
+	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
+	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
+done
+objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_user.c.o' -o -name 'sv_user.c.obj' \) | sort)
+[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_user.c object in the build" >&2; exit 1; }
+while IFS= read -r obj; do
+	osyms=$(nm "$obj")
+	for sym in "${hwucmd_symbols[@]}" "${hwucmd_private[@]}"; do
+		n=$(grep -cE " [Tt] $sym\$" <<<"$osyms" || true)
+		[ "$n" -eq 0 ] || { echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2; exit 1; }
+	done
+done <<<"$objects"
+for sym in "${hwucmd_private[@]}"; do
+	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ucmd_hw.rs" >&2; exit 1; }
+done
+echo "  hwsv: the client commands and message execution are sv_ucmd_hw.rs's alone"
 # Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
 # none of them now.  The pattern anchors on the object's own source directory
 # (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's

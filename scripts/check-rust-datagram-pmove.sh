@@ -47,3 +47,4 @@ check_port sv_multicast_hw hwsv
 check_port sv_send_hw hwsv
 check_port sv_spawn_hw hwsv
 check_port sv_effect_hw hwsv
+check_port sv_ucmd_hw hwsv

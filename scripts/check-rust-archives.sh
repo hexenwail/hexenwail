@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,sv_effect_h2;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -122,11 +122,19 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" 1
         done
     done
-    # hwsv still provides its own C input init.  The client send loop and
-    # client data block are every archive's: Hexen II's sv_main_datagram.rs,
-    # HexenWorld's sv_send_hw.rs.
-    check_count "$archive" SV_UserInit "$h2"
+    # SV_UserInit is every archive's: Hexen II's sv_input_h2.rs, HexenWorld's
+    # sv_ucmd_hw.rs (#1151).  The client send loop and client data block are
+    # every archive's too: Hexen II's sv_main_datagram.rs, HexenWorld's
+    # sv_send_hw.rs.
+    check_count "$archive" SV_UserInit 1
     check_count "$binary" SV_UserInit 1
+    # #1151: HexenWorld's client commands and message execution are hwsv's
+    # archive's alone.
+    if [ "$target" = hwsv ]; then hwucmd=1; else hwucmd=0; fi
+    for sym in SV_ExecuteUserCommand SV_ExecuteClientMessage; do
+        check_count "$archive" "$sym" "$hwucmd"
+        check_count "$binary" "$sym" "$hwucmd"
+    done
     for sym in SV_SendClientMessages SV_WriteClientdataToMessage; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
