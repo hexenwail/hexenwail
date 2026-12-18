@@ -18,6 +18,11 @@ has:
   * In software, only the marked liquids follow Water Alpha. Regular
     brushes retain their independent palette/override policy. soft_brush_test.c
     exercises the actual edge scanner and rasterizer.
+  * Both renderers read r_lavaalpha, r_slimealpha, r_telealpha and
+    r_turbalpha through Mod_LiquidAlpha (bsp_liquid.h): leaf contents first,
+    then the name. Software keeps two differences: r_transwater 0 makes
+    marked water opaque, and stock *lowlight / *rtex078 follow Water Alpha
+    even without a water leaf.
   * Opt-in indexed sprite alpha coexists with explicit/class opacity.
     Where a world texture spans pools with different visibility, only
     the vised faces enter the sorted or OIT translucent passes (#941).
@@ -67,7 +72,6 @@ typedef struct {
     msurface_t *texturechain; unsigned gl_texturenum;
     const char *pending_bsp;
 } texture_t;
-#include "bsp_liquid.h"
 static void Mod_UploadPendingTexture(texture_t *t)
 {
     assert(t->pending_bsp && !t->gl_texturenum);
@@ -92,12 +96,14 @@ typedef struct node_s {
     struct node_s *parent, *children[2];
     mplane_t *plane;
     byte *compressed_vis;
+    msurface_t **firstmarksurface; int nummarksurfaces;
 } mnode_t, mleaf_t;
 typedef struct {
     mnode_t *nodes; const char *name;
     int numleafs; mleaf_t *leafs;
     int numtextures; texture_t **textures; int haslitwater;
 } qmodel_t;
+#include "bsp_liquid.h"
 static struct { qmodel_t *worldmodel; } cl;
 static mleaf_t *r_viewleaf, *r_oldviewleaf;
 static int r_visframecount, mirror;
@@ -169,6 +175,31 @@ static void check_liquid(const char *name, int contents, qboolean translucent, f
     t.translucent_turb = Mod_TranslucentTurb(&t);
     assert(t.translucent_turb == translucent);
     assert(R_LiquidAlpha(&t) == alpha);
+}
+
+/* Software reads the same policy through its own adapter. It differs from
+ * GL in two places only: its loader-marked stock water (*lowlight, *rtex078)
+ * follows Water Alpha even where no water leaf classified the texture, and
+ * r_transwater 0 (software only) makes marked water opaque. */
+static void check_soft_liquid(const char *name, int contents, float alpha)
+{
+    entity_t world = {0, ENTALPHA_DEFAULT, NULL};
+    texture_t t = {.content_class = contents};
+    mtexinfo_t info = {&t};
+    msurface_t s = {.flags = SURF_DRAWTURB, .texinfo = &info};
+    brush_render_state_t state;
+    int coverage;
+    strcpy(t.name, name);
+    t.translucent_turb = Mod_TranslucentTurb(&t);
+    if (t.translucent_turb)
+        s.flags |= SURF_TRANSLUCENT;
+    state = R_SoftwareBrushRenderState(&world, &s, &coverage);
+    assert(state.visible && state.alpha == alpha);
+    assert(coverage == R_WaterCoverage(alpha));
+    assert(state.translucent == (coverage < 16));
+    if (!t.translucent_turb || (r_transwater.integer &&
+        (contents || Mod_HasWaterSubstring(&t))))
+        assert(R_LiquidAlpha(&t) == alpha);
 }
 
 static void check_sprites(void)
@@ -367,6 +398,43 @@ int main(void)
     r_telealpha.value = 2.0f;
     check_liquid("*teleport", 0, 0, 1.0f);
 
+    /* Every liquid cvar reaches the 8bpp adapter, contents first. */
+    r_transwater.integer = 1;
+    r_wateralpha.value = 0.5f;
+    r_lavaalpha.value = 0.8f;
+    r_slimealpha.value = 0.6f;
+    r_telealpha.value = 0.3f;
+    r_turbalpha.value = 0.4f;
+    check_soft_liquid("*rtex078", CONTENTS_WATER, 0.5f);
+    check_soft_liquid("*rtex346", CONTENTS_WATER, 1.0f);
+    check_soft_liquid("*rtex078", CONTENTS_LAVA, 0.8f);
+    check_soft_liquid("*lava1", CONTENTS_SLIME, 0.6f);
+    check_soft_liquid("*rtex346", CONTENTS_LAVA, 0.8f);
+    check_soft_liquid("*rtex400", CONTENTS_SLIME, 0.6f);
+    check_soft_liquid("*lava1", 0, 0.8f);
+    check_soft_liquid("*SLIME2", 0, 0.6f);
+    check_soft_liquid("*teleport", 0, 0.3f);
+    check_soft_liquid("*rtex346", 0, 0.4f);
+    check_soft_liquid("*lowlight", 0, 0.5f);
+    check_soft_liquid("*coldwater", 0, 0.5f);
+    r_transwater.integer = 0;
+    check_soft_liquid("*lowlight", CONTENTS_WATER, 1.0f);
+    check_soft_liquid("*lava1", CONTENTS_LAVA, 0.8f);
+    r_transwater.integer = 1;
+    /* Zero is the opaque default for lava and slime, 70% for teleporters. */
+    r_lavaalpha.value = r_slimealpha.value = r_telealpha.value = 0;
+    r_turbalpha.value = 1;
+    check_soft_liquid("*lava1", CONTENTS_LAVA, 1.0f);
+    check_soft_liquid("*slime", CONTENTS_SLIME, 1.0f);
+    check_soft_liquid("*lava1", 0, 1.0f);
+    check_soft_liquid("*teleport", 0, 0.7f);
+    check_soft_liquid("*rtex346", 0, 1.0f);
+    r_lavaalpha.value = 0.01f;
+    check_soft_liquid("*lava1", 0, 0.1f);
+    r_lavaalpha.value = 2;
+    check_soft_liquid("*lava1", 0, 1.0f);
+    r_lavaalpha.value = 0;
+
     /* Explicit entity alpha wins on every surface kind, and survives the
      * water slider. */
     for (i = BRUSH_SURFACE_REGULAR; i <= BRUSH_SURFACE_CUTOUT; i++)
@@ -415,10 +483,26 @@ def main():
                      menu), "Water Alpha slider range must include 0.33"
 
     # No *tele carve-out ahead of the content switch: vanilla's allowlist
-    # decides, and *tele is not on it.
+    # decides, and *tele is not on it. GL and software share the policy.
     liquid = function("engine/hexen2/gl_rsurf.c", "static float R_LiquidAlpha (const texture_t *t)\n{")
-    assert '"*tele"' not in liquid, "no *tele exception may precede the content switch"
-    assert 'q_strncasecmp(n, "tele", 4)' in liquid, "the unclassified fallback keeps r_telealpha"
+    policy = function("engine/h2shared/bsp_liquid.h", "static inline float Mod_LiquidAlpha")
+    assert "Mod_LiquidAlpha (" in liquid, "GL must use the shared liquid policy"
+    assert '"*tele"' not in policy, "no *tele exception may precede the content switch"
+    assert policy.index("switch (t->content_class)") < policy.index('"tele"'), \
+        "the unclassified fallback keeps r_telealpha, after the contents"
+
+    # Both loaders must classify liquid textures once, after the leafs (lump
+    # or external .vis) and marksurfaces exist. Without the call every
+    # liquid falls back to its name, and *rtex346 follows r_turbalpha.
+    for loader in ("engine/h2shared/model.c", "engine/h2shared/gl_model.c"):
+        text = (ROOT / loader).read_text()
+        call = "\tMod_ClassifyLiquidTextures (loadmodel);"
+        assert text.count(call) == 1, f"{loader} must classify liquids exactly once"
+        at = text.index(call)
+        for prior in ("Mod_LoadMarksurfaces (&header->lumps[LUMP_MARKSURFACES]",
+                      "Mod_LoadLeafsExternal (fvis);",
+                      "Mod_LoadLeafs (&header->lumps[LUMP_LEAFS]"):
+            assert 0 <= text.find(prior) < at, f"{loader}: classify after {prior}"
 
     main_source = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
     assert main_source.count("R_BrushEntityRenderState(e,") >= 3

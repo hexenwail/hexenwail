@@ -2212,6 +2212,7 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 			Mod_LoadLeafs (&header->lumps[LUMP_LEAFS], bsp2);
 		}
 	}
+	Mod_ClassifyLiquidTextures (loadmodel);
 	Mod_LoadNodes (&header->lumps[LUMP_NODES], bsp2);
 	Mod_LoadClipnodes (&header->lumps[LUMP_CLIPNODES], bsp2);
 	Mod_LoadEntities (&header->lumps[LUMP_ENTITIES]);

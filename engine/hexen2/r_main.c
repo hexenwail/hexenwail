@@ -21,6 +21,7 @@
 #include "quakedef.h"
 #include "r_local.h"
 #include "d_local.h"
+#include "bsp_liquid.h"
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
 #include "r_showfields.inc"
@@ -188,6 +189,11 @@ cvar_t	r_wholeframe = {"r_wholeframe", "1", CVAR_ARCHIVE};
 cvar_t	r_transwater = {"r_transwater", "1", CVAR_ARCHIVE};
 #ifdef WEBSOFT
 cvar_t	r_brush_alpha = {"r_brush_alpha", "-1", CVAR_ARCHIVE};
+/* Same names and defaults as GL (gl_rmain.c), shared through bsp_liquid.h. */
+cvar_t	r_lavaalpha = {"r_lavaalpha", "0", CVAR_ARCHIVE};
+cvar_t	r_slimealpha = {"r_slimealpha", "0", CVAR_ARCHIVE};
+cvar_t	r_telealpha = {"r_telealpha", "0", CVAR_ARCHIVE};
+cvar_t	r_turbalpha = {"r_turbalpha", "1", CVAR_ARCHIVE};
 #endif
 cvar_t	r_external_textures = {"r_external_textures", "1", CVAR_ARCHIVE};	/* HD replacement textures; uhexen2-dbnh, renamed uhexen2-yz1b */
 cvar_t	r_texture_external  = {"r_texture_external", "1", CVAR_NONE};		/* deprecated; uhexen2-yz1b */
@@ -343,6 +349,10 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_transwater);
 #ifdef WEBSOFT
 	Cvar_RegisterVariable (&r_brush_alpha);
+	Cvar_RegisterVariable (&r_lavaalpha);
+	Cvar_RegisterVariable (&r_slimealpha);
+	Cvar_RegisterVariable (&r_telealpha);
+	Cvar_RegisterVariable (&r_turbalpha);
 #endif
 	Cvar_RegisterVariable (&r_external_textures);
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
@@ -1093,14 +1103,16 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 		input.surface_kind = BRUSH_SURFACE_LIQUID;
 		input.default_alpha = 1.0f;
 #ifdef WEBSOFT
-		*coverage = 0;
-		if (surface->flags & SURF_TRANSLUCENT)
 		{
 			brush_render_state_t state;
-			/* Water controls supply the material default for marked
-			 * liquids, not an entity override. */
-			if (r_transwater.integer)
-				input.default_alpha = q_min (q_max (r_wateralpha.value, 0.1f), 1.0f);
+			/* The liquid cvars supply the material default, not an entity
+			 * override. Software keeps its stock water: marked faces follow
+			 * Water Alpha even without a water leaf, and r_transwater 0
+			 * makes them opaque. */
+			const qboolean marked = (surface->flags & SURF_TRANSLUCENT) != 0;
+			const liquid_alpha_t a = {r_transwater.integer ? r_wateralpha.value : 1.0f,
+				r_lavaalpha.value, r_slimealpha.value, r_telealpha.value, r_turbalpha.value};
+			input.default_alpha = Mod_LiquidAlpha (surface->texinfo->texture, marked, marked, &a);
 			state = R_ClassifyBrushRenderState (&input);
 			*coverage = R_WaterCoverage (state.alpha);
 			state.visible = *coverage > -16;
