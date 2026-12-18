@@ -3330,7 +3330,9 @@ void ED_LoadFromFile (const char *data)
 		    strcmp (PR_GetString(ent->v.classname), "monster_knight") &&
 		    strcmp (PR_GetString(ent->v.classname), "monster_demon1") &&
 		    strcmp (PR_GetString(ent->v.classname), "monster_ogre") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_wizard"))
+		    strcmp (PR_GetString(ent->v.classname), "monster_wizard") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_zombie") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_shambler"))
 			func = NULL;
 		if (progs == pr_cross_image && !func &&
 		    !strcmp (PR_GetString(ent->v.classname), "trigger_secret"))
