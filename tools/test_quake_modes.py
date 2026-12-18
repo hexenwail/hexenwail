@@ -140,6 +140,15 @@ def source_checks(src):
     before_init = rs[:rs.index("pub unsafe extern \"C\" fn FS_Init()")]
     if re.search(r'COM_CheckParm\(c"-quake', before_init):
         errs.append("quakefs.rs reads a -quake* switch outside FS_Init")
+    # -quakeplayer plays in quake-player/, as the menu row does, unless
+    # -game/-mod name a gamedir; only the registered game switches (#1232).
+    if not re.search(r"if i == 0\s*&& QuakeFS_TargetIsH2W\(\) == 0\s*"
+                     r"&& FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\s*"
+                     r"&& \(gameflags & \(GAME_REGISTERED \| GAME_REGISTERED_OLD\)\) != 0\s*\{\s*"
+                     r"FS_Gamedir\(fs_quake_game_for_mode\(FS_QUAKE_PLAYER\)\.as_ptr\(\)\);", init):
+        errs.append("-quakeplayer from the command line stays in data1")
+    elif init.index("FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER)") < init.index("FS_QUAKE_STARTUP_MODE = mode;"):
+        errs.append("-quakeplayer picks its gamedir before the mode is known")
     if "FS_QuakeMode () != FS_QUAKE_PROGS && FS_QuakeMode () != FS_QUAKE_CROSS" not in pr:
         errs.append("PR_UseQuakeProgs no longer asks FS_QuakeMode")
     if "cross = quake && FS_QuakeMode () == FS_QUAKE_CROSS" not in pr:
@@ -495,6 +504,16 @@ MUTANTS = [
     ("Escape from Quake's skill menu opens the class menu", "menu",
      "\t\tif (m_diff_quake)\n\t\t\tM_Menu_SinglePlayer_f ();\n\t\telse\n\t\t\tM_Menu_Class_f ();",
      "\t\tM_Menu_Class_f ();", 1),
+    ("-quakeplayer stays in data1 (#1232)", "rs",
+     "FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER).as_ptr());", ";", 1),
+    ("-quakeplayer overrides -game (#1232)", "rs",
+     "    if i == 0\n        && QuakeFS_TargetIsH2W() == 0\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER",
+     "    if QuakeFS_TargetIsH2W() == 0\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", 1),
+    ("-quakeplayer skips the registered gate (#1232)", "rs",
+     "        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0\n",
+     "        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n", 1),
+    ("-quakecross moves out of data1 too (#1232)", "rs",
+     "&& FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", "&& FS_QUAKE_STARTUP_MODE != FS_QUAKE_NONE", 1),
     ("the server reads the command line again", "pr",
      "if (FS_QuakeMode () != FS_QUAKE_PROGS && FS_QuakeMode () != FS_QUAKE_CROSS)",
      'if (!COM_CheckParm("-quakeprogs") && !COM_CheckParm("-quakecross"))', 1),
