@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Phase 7: H2 datagram peers and HW player traces. The native archive gate
+# Phase 7: H2 sockets, polls, datagrams and HW movement. The native archive gate
 # checks symbol ownership separately, including absence on the other server.
 set -euo pipefail
 
@@ -31,4 +31,6 @@ for variant in client h2ded; do
 	VARIANT=$variant OUT="$work/control-$variant" RUST_LIB="$target/release/libengine_rs.a" \
 		bash "$crate/net_dgrm_h2/tests/run_control_harness.sh"
 done
+check_port net_main_h2 h2ded
 check_port pmovetst hwsv
+check_port pmove hwsv

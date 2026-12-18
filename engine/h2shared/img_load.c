@@ -1051,21 +1051,32 @@ qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, img
 
 /*
 =================
-IMG_LoadReplacementGloss
+IMG_LoadReplacementSpecular
 
-Resolve the specular sidecar: <name>_gloss.  One suffix, no alias -- DarkPlaces
-(model_shared.c:2459, darkplaces.txt:264) and FTE both spell it this way and
-nothing else is in circulation.
-
-Compression is allowed.  A gloss map is a low-frequency mask feeding a
-multiply, which is the case block compression damages least.
+Packed occlusion, roughness and metallic share a sampler with legacy gloss.
+Try the complete replacement search for each suffix, including compressed
+containers. A name can fit _orm but not _gloss; never probe a partial suffix.
 =================
 */
-qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out)
+qboolean IMG_LoadReplacementSpecular (const char *name, const char *modelname,
+				     imgreplace_t *out, qboolean *orm)
 {
 	char	buf[MAX_QPATH];
 
-	q_snprintf (buf, sizeof(buf), "%s_gloss", name);
+	*orm = false;
+	if (q_snprintf (buf, sizeof(buf), "%s_orm", name) >= (int)sizeof(buf))
+	{
+		memset (out, 0, sizeof(*out));
+		return false;
+	}
+	if (IMG_LoadReplacement (buf, modelname, true, out))
+	{
+		*orm = true;
+		return true;
+	}
+
+	if (q_snprintf (buf, sizeof(buf), "%s_gloss", name) >= (int)sizeof(buf))
+		return false;
 	return IMG_LoadReplacement (buf, modelname, true, out);
 }
 

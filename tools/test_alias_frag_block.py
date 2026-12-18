@@ -265,9 +265,11 @@ for want in ("v_eyepos", "v_dlightscale", '#include "lightgrid.inc"',
              '#include "alias_dlight.inc"', "ClusteredAliasDlight(lit, v_eyepos, v_dlightscale)"):
     if want not in deskall:
         errors.append(f"salias_frag.glsl: {want} must sit under #ifndef GL_ES")
-es = re.search(r"#else\n(.*?)#endif", fcode[fcode.index("ClusteredAliasDlight(lit"):] if "ClusteredAliasDlight(lit" in fcode else "", re.S)
-if not es or "vec4 color = tex * tint;" not in es.group(1):
-    errors.append("the ES arm must be the plain `vec4 color = tex * tint;`")
+# GLES uses the unmodified vertex tint. Only desktop adds clustered light
+# before the shared colour and metallic highlight calculation.
+if not re.search(r"vec3 lit = tint\.rgb;\s*#ifndef GL_ES\s*[^#]*#endif\s*"
+                 r"vec4 color = vec4\(tex\.rgb \* lit, tex\.a \* tint\.a\);", fcode):
+    errors.append("GLES base colour must multiply the texture by the vertex tint alone")
 # The OIT twins are `#define OIT 1` variants: the colour output is the #else
 # arm of the oit.inc include (#450 W3; tools/test_oit_frag_block.py pins the
 # arm's slot counts and the C side).
@@ -460,7 +462,7 @@ gate = re.search(r"if \(shader->ub_afrag >= 0\)\s*\{(.*?)\}", strip(push or ""),
 for w in (r"R_SetAliasCausticsU \(imm_alias_caustics\[0\], imm_alias_caustics\[1\]\);",
           r"R_SetSoftParams \(imm_soft\[0\], imm_soft\[1\], imm_soft\[2\]\);",
           r"R_SetAliasTurb \(imm_turb\[0\], imm_turb\[1\]\);",
-          r"R_SetAliasMaterialU \(imm_alias_material\[0\], imm_alias_material\[1\],\s*imm_alias_material\[2\]\);",
+          r"R_SetAliasMaterialU \(imm_alias_material\[0\], imm_alias_material\[1\],\s*imm_alias_material\[2\], imm_alias_material\[3\]\);",
           r"R_SetAliasLightDirU \(imm_alias_lightdir\);"):
     if not gate or not re.search(w, gate.group(1)):
         errors.append(f"GL_ImmPushBlocks (hazard 8): the ub_afrag branch must write {w}")
@@ -478,7 +480,7 @@ ordered(skel, "GL_DrawAliasSkeletal (hazards 2, 5)", [
     r"R_SetAlphaMask \(GL_GetAlphaThreshold\(\), GL_GetForceOpaqueAlpha\(\)\);",
     r"R_SetAliasCausticsU \(caustics\[0\], caustics\[1\]\);",
     r"R_SetSoftParams \(0\.0f, 0\.0f, 0\.0f\);", r"R_SetAliasTurb \(0\.0f, 0\.0f\);",
-    r"R_SetAliasSpans \(0\.0f\);", r"R_SetAliasMaterialU \(mat\[0\], mat\[1\], mat\[2\]\);",
+    r"R_SetAliasSpans \(0\.0f\);", r"R_SetAliasMaterialU \(mat\[0\], mat\[1\], mat\[2\], mat\[3\]\);",
     r"R_SetAliasLightDirU \(dir\);", r"R_FlushUniforms \(\);"], r"R_DrawElements \(GL_TRIANGLES")
 
 inst_draw = body_of(rmain, r"static void R_DrawAliasInstanced \(void\)\s*\{") or ""
@@ -492,7 +494,7 @@ ordered(main_pre + "\nLOOP\n", "R_DrawAliasInstanced main pass (hazards 1, 3)", 
     r"R_SetAliasSpans \(0\.0f\);"], r"\nLOOP\n")
 ordered(main_loop, "R_DrawAliasInstanced batch loop (hazards 4, 5)", [
     r"R_SetAliasMaterialU \(nrm, gls,", r"R_AliasMaterialLightDirWorld \(dir\);\s*R_SetAliasLightDirU \(dir\);",
-    r"else\s*R_SetAliasMaterialU \(0\.0f, 0\.0f, 1\.0f\);", r"R_FlushUniforms \(\);"],
+    r"else\s*R_SetAliasMaterialU \(0\.0f, 0\.0f, 1\.0f, 0\.0f\);", r"R_FlushUniforms \(\);"],
     r"R_DrawElementsInstanced")
 fb = inst_draw[fbi:]
 loop2 = fb.find("for (b = 0; b < num_alias_batches; b++)")
@@ -500,7 +502,7 @@ ordered(fb[:loop2] + "\nLOOP\n", "R_DrawAliasInstanced fullbright pass (hazard 3
     r"R_SetFog \(r_fog_density, vec3_origin\);", r"R_SetAlphaMask \(0\.01f, 1\.0f\);",
     r"R_SetAliasCausticsU \(R_CausticsIntensity\(\), \(float\)cl\.time\);",
     r"R_SetSoftParams \(0\.0f, 0\.0f, 0\.0f\);", r"R_SetAliasTurb \(0\.0f, 0\.0f\);",
-    r"R_SetAliasSpans \(0\.0f\);", r"R_SetAliasMaterialU \(0\.0f, 0\.0f, 1\.0f\);",
+    r"R_SetAliasSpans \(0\.0f\);", r"R_SetAliasMaterialU \(0\.0f, 0\.0f, 1\.0f, 0\.0f\);",
     r"R_FlushUniforms \(\);"], r"\nLOOP\n")
 if not re.search(r"R_DrawElementsInstanced.*?R_SetFog \(r_fog_density, r_fog_color\);", strip(fb[loop2:]), re.S):
     errors.append("R_DrawAliasInstanced fullbright pass (hazard 3): must put the scene fog back after its draws")

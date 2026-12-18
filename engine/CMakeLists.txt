@@ -32,6 +32,7 @@ option(USE_CODEC_FLAC "Enable FLAC codec" ON)
 option(USE_CODEC_XMP "Enable tracker music via libxmp" ON)
 option(USE_CODEC_UMX "Enable Unreal UMX container support" ON)
 option(USE_CODEC_OPUS "Enable Opus codec" ON)
+option(USE_CODEC_FFMPEG "Enable additional music formats via FFmpeg 6 or newer" OFF)
 option(USE_FLUIDSYNTH "Use FluidSynth as the MIDI driver when available" ON)
 # BGM tier 2 only: activated solely on targets where no MIDI driver claims
 # tier 1 (no FluidSynth, or WASM).  FluidSynth always wins where present.
@@ -200,6 +201,7 @@ if(EMSCRIPTEN)
     set(USE_ALSA OFF)
     set(USE_CODEC_FLAC OFF)
     set(USE_CODEC_OPUS OFF)
+    set(USE_CODEC_FFMPEG OFF)
     set(USE_CODEC_XMP OFF)
     # -sUSE_SDL=3 is already on the link line, but Emscripten's SDL3 port only
     # puts SDL3/*.h on the include path when the flag is present at *compile*
@@ -690,6 +692,7 @@ set(GL_RENDERER_SOURCES
     ${ENGINE_TOP}/hexen2/gl_rmain.c
     ${ENGINE_TOP}/hexen2/gl_rmisc.c
     ${ENGINE_TOP}/hexen2/gl_rsurf.c
+    ${ENGINE_TOP}/hexen2/gl_decal.c
     ${ENGINE_TOP}/hexen2/r_part.c
     # From h2shared
     ${COMMONDIR}/gl_refrag.c
@@ -890,6 +893,14 @@ if(USE_SOUND)
         add_definitions(-DUSE_CODEC_OPUS)
     endif()
 
+    if(USE_CODEC_FFMPEG)
+        # Explicit opt-in: don't silently build a client without this backend.
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+            libavformat>=60 libavcodec>=60 libavutil>=58 libswresample>=4)
+        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_ffmpeg.c)
+    endif()
+
     # Platform-specific sound (SDL3 on all platforms)
     if(WIN32)
         list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_sdl.c)
@@ -1071,7 +1082,7 @@ if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
 endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan pmovetst)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan pmove)
 endif()
 set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
@@ -1095,13 +1106,13 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 # H2 datagram control and data paths are shared across LAN drivers, including Winsock.
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dgrm_control)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_dgrm_control net_main_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
 # through SV_Error, which hwsv alone defines (#455).
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
-    info_str huffman net_udp_hw net_chan pmovetst world_trace_hw)
+    info_str huffman net_udp_hw net_chan pmove world_trace_hw)
 # HexenWorld's server entity updates, what was hexenworld/server/sv_ents.c
 # (#469 slice G).  G1: the fat PVS and the packed missile and raven updates.
 # G2: the packet entity delta encoding.  G3: the inventory update.  G4: the
@@ -1346,7 +1357,7 @@ endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     set(HW_CLIENT_NET_SOURCES
         ${ENGINE_TOP}/hexen2/cl_hw.c
-        ${ENGINE_TOP}/hexenworld/shared/pmove.c
+        ${RUST_ENGINE_RS_DIR}/pmove_target.c
         ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
     )
     # net_udp.c and net_chan.c are not compiled here: HexenWorld's transport
@@ -1644,6 +1655,11 @@ elseif(UNIX)
     endif()
 endif()
 
+if(USE_SOUND AND USE_CODEC_FFMPEG)
+    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE USE_CODEC_FFMPEG)
+    target_link_libraries(${EXECUTABLE_NAME} PRIVATE PkgConfig::FFMPEG)
+endif()
+
 # FluidSynth MIDI
 if(USE_SOUND AND FLUIDSYNTH_FOUND)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_LIBRARIES})
@@ -1767,7 +1783,7 @@ else()
         # compiled here, the plain NET_* and Netchan_* names their C calls are
         # forwarded from the Rust modules by engine/rust/net_udp_hw_target.c
         # and engine/rust/net_chan_target.c.
-        ${HW_TOP}/shared/pmove.c
+        ${RUST_ENGINE_RS_DIR}/pmove_target.c
         ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
         # the server proper
         ${HW_TOP}/server/sv_effect.c
@@ -1838,6 +1854,7 @@ message(STATUS "MIDI fallback codec (libTiMidity): ${TIMIDITY_CODEC_ENABLED}")
 message(STATUS "Tracker (libxmp): ${USE_CODEC_XMP}")
 message(STATUS "UMX container:    ${USE_CODEC_UMX}")
 message(STATUS "Opus codec:       ${USE_CODEC_OPUS}")
+message(STATUS "FFmpeg music:     ${USE_CODEC_FFMPEG}")
 message(STATUS "Dedicated server: ${BUILD_DEDICATED}")
 message(STATUS "=============================")
 message(STATUS "")

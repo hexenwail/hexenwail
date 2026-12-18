@@ -5,9 +5,9 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// pmove.c owns the command, player bounds and physents. As in C, movement is
-// single-threaded and non-reentrant: only the reusable six-plane box is ours.
-// BSP storage is borrowed from each model for the duration of a query.
+// The movement target supplies the command, player bounds and physents.
+// Queries are single-threaded and non-reentrant: only the reusable six-plane
+// box is ours. BSP storage is borrowed from each model during a query.
 
 use core::ffi::{c_char, c_int, c_uint};
 use core::mem::{align_of, offset_of, size_of};
@@ -15,13 +15,13 @@ use core::mem::{align_of, offset_of, size_of};
 use crate::mathlib::{AngleVectors, MPlane, Vec3};
 use crate::world_trace::{Hull, MClipNode, TracePlane};
 
-const CONTENTS_EMPTY: c_int = -1;
-const CONTENTS_SOLID: c_int = -2;
+pub(super) const CONTENTS_EMPTY: c_int = -1;
+pub(super) const CONTENTS_SOLID: c_int = -2;
 const DIST_EPSILON: f64 = 0.03125;
 const PRINT_DEVEL: c_uint = 2;
 
 #[repr(C)]
-struct Physent {
+pub(super) struct Physent {
     origin: Vec3,
     model: *const u8,
     mins: Vec3,
@@ -34,14 +34,14 @@ struct Physent {
 // physent array index, not an edict pointer (nor the physent's info field).
 #[repr(C)]
 pub struct PmTrace {
-    allsolid: c_int,
-    startsolid: c_int,
+    pub(super) allsolid: c_int,
+    pub(super) startsolid: c_int,
     inopen: c_int,
     inwater: c_int,
-    fraction: f32,
-    endpos: Vec3,
-    plane: TracePlane,
-    ent: c_int,
+    pub(super) fraction: f32,
+    pub(super) endpos: Vec3,
+    pub(super) plane: TracePlane,
+    pub(super) ent: c_int,
 }
 
 extern "C" {
@@ -51,7 +51,7 @@ extern "C" {
     static PM_Crouched: *const c_int;
     static PM_ModelHulls: usize;
 
-    static mut player_mins: Vec3;
+    pub(super) static mut player_mins: Vec3;
     static mut player_maxs: Vec3;
     static mut player_maxs_crouch: Vec3;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
@@ -97,7 +97,7 @@ unsafe fn model_hull(pe: &Physent, index: usize) -> *const Hull {
 }
 
 #[inline]
-fn dot(a: Vec3, b: Vec3) -> f32 {
+pub(super) fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -317,6 +317,9 @@ macro_rules! layout {
         )+
     };
 }
+#[cfg(feature = "pmove")]
+pub(super) use layout;
+
 layout!(Physent, PMPhysent_sizeof, PMPhysent_alignof,
     origin => PMPhysent_offsetof_origin, model => PMPhysent_offsetof_model,
     mins => PMPhysent_offsetof_mins, maxs => PMPhysent_offsetof_maxs,

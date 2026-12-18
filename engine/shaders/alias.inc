@@ -48,7 +48,7 @@ FRAG_UBO(1) uniform AliasFrag {
     highp vec4 u_afgrid;        /*  64  xy viewport origin, zw froxels per pixel */
     highp vec4 u_afgridz;       /*  80  xy zlogscale, zlogbias */
     highp vec4 u_afwarp;        /*  96  xy liquid warp (amplitude, time), z span cell */
-    highp vec4 u_afmaterial;    /* 112  xyz normal-map and gloss intensity, gloss exponent */
+    highp vec4 u_afmaterial;    /* 112  normal intensity, gloss intensity, exponent, ORM */
     highp vec4 u_aflightdir;    /* 128  xyz model light direction, in v_matpos's frame */
     highp vec4 u_afchrome;      /* 144  jsHexen2 TextEff chrome (#809): x 2 * strength, 0 = off */
 };                              /* 160 bytes */

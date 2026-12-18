@@ -202,7 +202,7 @@ cvar_t	pausable = {"pausable", "1", CVAR_NONE};
 
 cvar_t	temp1 = {"temp1", "0", CVAR_NONE};
 
-/* Puts the level, the skill and the kill/secret counts in the window title, so
+/* Puts the level, skill and kill count in the window title, so
  * a second monitor or a taskbar entry says where you are without the game
  * having to be visible.  Ironwail's name, default and CVAR_ARCHIVE verbatim, so
  * a config written by either engine means the same thing in both.
@@ -1268,15 +1268,8 @@ Host_UpdateWindowTitle
 
 Ironwail's cl_titlestats.  Rebuilt at most eight times a second and written
 only when the text actually changes: SDL_SetWindowTitle is a round trip to the
-window manager on X11, and the numbers behind it move on kill and secret
-pickups, not on frames.
-
-Hexen II carries all four of the stats upstream shows -- STAT_MONSTERS /
-STAT_TOTALMONSTERS / STAT_SECRETS / STAT_TOTALSECRETS are written by the server
-in host_cmd.c and bumped on the client by svc_killedmonster / svc_foundsecret --
-so this is a straight port rather than an adaptation.  The secrets pair is kept
-even though Hexen II leans on puzzle pieces instead: a map that sets no secrets
-reads 0/0, which is the truth about that map.
+window manager on X11.  Hexen II doesn't count secrets like Quake does,
+so only the kill count is shown.
 
 `skill` is the local cvar, so on a remote server it is what this client last
 asked for rather than what that server is running.  Upstream has the same hole
@@ -1306,16 +1299,14 @@ static void Host_UpdateWindowTitle (void)
 		Host_PlainText (levelname, sizeof(levelname), cl.levelname);
 		if (levelname[0])
 			q_snprintf (title, sizeof(title),
-				    "%s (%s)  |  skill %d  |  %d/%d kills  |  %d/%d secrets  -  ",
+				    "%s (%s)  |  skill %d  |  %d/%d kills  -  ",
 				    levelname, cl.mapname, skill.integer,
-				    cl.stats[STAT_MONSTERS], cl.stats[STAT_TOTALMONSTERS],
-				    cl.stats[STAT_SECRETS], cl.stats[STAT_TOTALSECRETS]);
+				    cl.stats[STAT_MONSTERS], cl.stats[STAT_TOTALMONSTERS]);
 		else
 			q_snprintf (title, sizeof(title),
-				    "%s  |  skill %d  |  %d/%d kills  |  %d/%d secrets  -  ",
+				    "%s  |  skill %d  |  %d/%d kills  -  ",
 				    cl.mapname, skill.integer,
-				    cl.stats[STAT_MONSTERS], cl.stats[STAT_TOTALMONSTERS],
-				    cl.stats[STAT_SECRETS], cl.stats[STAT_TOTALSECRETS]);
+				    cl.stats[STAT_MONSTERS], cl.stats[STAT_TOTALMONSTERS]);
 	}
 
 	if (!strcmp (title, last))

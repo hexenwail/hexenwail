@@ -74,12 +74,11 @@ typedef struct texture_s
 	unsigned int	width, height;
 	GLuint			gl_texturenum;
 	GLuint			gl_fb_texturenum;	// fullbright mask, 0 if no fullbright pixels (uhexen2-sjvf)
-	/* Material-map sidecars, 0 when the pack shipped none.  Only ever set
-	 * on the external-replacement path: a BSP miptex is 8-bit indexed and
-	 * carries no surface detail to recover, so there is nothing to derive
-	 * these from without a replacement.  uhexen2-mfql. */
+	/* Optional sidecars for both embedded and replaced textures. */
 	GLuint			gl_norm_texturenum;	// tangent-space normal map (_norm / _bump)
-	GLuint			gl_gloss_texturenum;	// specular mask (_gloss)
+	GLuint			gl_gloss_texturenum;	// packed _orm or specular mask (_gloss)
+	qboolean		gl_orm;			// packed channels in gl_gloss_texturenum
+	const char		*pending_bsp;		// owning model's name until first upload
 	struct msurface_s	*texturechain;	// for gl_texsort drawing
 	int		anim_total;		// total tenths in sequence ( 0 = no)
 	int		anim_min, anim_max;	// time for this frame min <=time< max
@@ -259,6 +258,7 @@ typedef struct mspriteframe_s
 	float		up, down, left, right;
 	GLuint		gl_texturenum;
 	qboolean	indexed;	// embedded .spr frame, not external art
+	int		pending_frame;	// .spr replacement number, -1 once resolved
 } mspriteframe_t;
 
 typedef struct
@@ -483,6 +483,8 @@ typedef struct {
 	int		boneposedata;	// offset to bonepose_t array (numposes*numbones entries)
 	int		triangledata;	// offset to unsigned short[numtris*3] triangle indices (PV_IQM; 0 if not skeletal)
 
+	char		mesh_skin[MAX_QPATH];	// MD3/MD5 shader basename for texture reload
+	qboolean	mesh_skin_pending;
 	GLuint		gl_texturenum[MAX_SKINS][4];
 	GLuint		gl_fb_texturenum[MAX_SKINS][4];	// fullbright mask textures
 	/* Material-map sidecars, 0 when the pack ships none (uhexen2-4kcb).
@@ -492,7 +494,8 @@ typedef struct {
 	 * source for relief or specular, so a sidecar is the only source either
 	 * way.  Same reasoning Mod_LoadTextures uses on the world half. */
 	GLuint		gl_norm_texturenum[MAX_SKINS][4];	// _norm / _bump normal map
-	GLuint		gl_gloss_texturenum[MAX_SKINS][4];	// _gloss specular map
+	GLuint		gl_gloss_texturenum[MAX_SKINS][4];	// _orm or _gloss
+	qboolean	gl_orm[MAX_SKINS][4];
 	/* Which alias_gpu_meshes[] slot is this model's, and for which
 	 * generation of that table (GL_FreeAliasGPUMeshes starts a new one).
 	 * Carried in the header rather than looked up by its address: the
@@ -564,7 +567,7 @@ typedef struct {
 #define MAX_ALIAS_BATCHES	MAX_ALIAS_INSTANCES
 
 typedef struct {
-	aliashdr_t	*hdr;		/* model -- determines VAO + pose texture */
+	struct qmodel_s	*model;		/* stable across alias cache moves */
 	GLuint		skin_tex;	/* resolved skin texture */
 	GLuint		fb_tex;		/* fullbright texture (0 if none) */
 	/* Material sidecars for this batch's skin, 0 when the pack ships none.
@@ -573,6 +576,7 @@ typedef struct {
 	 * pair.  uhexen2-4kcb. */
 	GLuint		norm_tex;
 	GLuint		gloss_tex;
+	qboolean	orm;
 	int		first;		/* first instance index */
 	int		count;		/* number of instances */
 } alias_batch_t;
@@ -593,8 +597,11 @@ void GL_AliasGPUMeshes_ContextLost (void);
 void GL_ReleaseAliasGPUMesh (int slot, int gen);	/* GitHub #387 */
 extern	aliashdr_t	*pheader;
 
-void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *gloss_out);
+void Mod_LoadMaterialMaps (const char *name, const char *modelname,
+			   GLuint *norm_out, GLuint *gloss_out, qboolean *orm_out);
+/* Pass NULL for shader to reload the mesh's original skin and sidecars. */
 void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
+void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname);
 
 /* MD5mesh skeletal model loader.  out_mins/out_maxs receive the union of the
  * sibling .md5anim's per-frame bounds, or an all-zero box when the model has
@@ -914,6 +921,10 @@ typedef struct qmodel_s
 	 * EF_SPECIAL_TRANS reverses the func.  uhexen2-4y6w. */
 	qboolean	skin_replaced;
 
+	/* Flood-filled MDL skin records awaiting their first draw. Owned by
+	 * the model, not the movable cache entry or the file's temp hunk. */
+	daliasskintype_t *pending_skins;
+
 	/* Snapshot of the model's load-time flags / ex_flags / glow_settings,
 	 * captured at the end of Mod_LoadAliasModel{,New}.  PimpModel writes
 	 * through to mod->flags etc. so misc_modelpimp can change rendering
@@ -952,9 +963,8 @@ typedef struct qmodel_s
 void	Mod_Init (void);
 void	Mod_ClearAll (void);
 
-/* True when any loaded brush model has a _norm/_bump or _gloss sidecar.
- * Sampled once per map by R_NewMap to decide whether the world shader's
- * material path runs at all.  uhexen2-mfql. */
+/* True when any loaded brush model has a _norm/_bump, _orm or _gloss sidecar.
+ * Sampled on map load or texture reload to gate the world material path. */
 qboolean Mod_MaterialMapsPresent (void);
 void	Mod_SaveAliasModelDefaults (qmodel_t *mod);	/* uhexen2-oq0a */
 void	Mod_RestoreAliasModelDefaults (void);		/* uhexen2-oq0a */
@@ -967,8 +977,11 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name);
 qmodel_t *Mod_FindName (const char *name);
 qmodel_t *Mod_FindExisting (const char *name);	/* never allocates, #801 */
 void	*Mod_Extradata (qmodel_t *mod);	// handles caching
+aliashdr_t *Mod_AliasForDraw (qmodel_t *mod);
+void	Mod_EnsureSpriteFrame (const char *modelname, mspriteframe_t *frame);
 void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);
+void	Mod_UploadPendingTexture (texture_t *tx);
 void	Mod_ReuploadAliasSkins (qmodel_t *mod);
 void	Mod_WaterAlphaChanged (struct cvar_s *var);	/* r_wateralpha callback, #124 */
 void	Mod_WaterAlphaFrame (void);	/* applies it once the value settles */

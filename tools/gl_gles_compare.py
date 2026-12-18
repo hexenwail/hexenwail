@@ -35,6 +35,19 @@ on the GLES liquid only took synth2 from 52 to 41 dB, but moved its count of
 pixels off by more than OFF_BY from 0 to 572 (and synth1's from 0 to 127).  A view passes when PSNR
 is at least MIN_PSNR and at most MAX_OFF_PIXELS pixels are off.
 
+The optional particle atlas must survive a map purge and render the same
+as a fresh upload after vid_restart, not merely agree across backends.
+The wall-hit view checks that each of the three decals changes its own
+part of the wall and that disabling decals clears all three.
+The light-probe view checks that a lit ceiling brightens a model over a
+dark floor, but not one out of reach, and that disabling restores the view.
+The brush-fog view moves just the camera into a red volume and back out,
+checking that disabling volumes or leaving restores the blue console fog.
+The ORM view checks occlusion on a wall and a model, metal and roughness
+on the wall, and live material toggles with a competing gloss map present.
+The streaming view admits world and entity draws separately, checking the
+first replacement reads and the rendered colours before and after vid_restart.
+
 The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
 Both screenshots and a per-view report stay in <outdir>.
@@ -65,6 +78,12 @@ FRAMETIME = '0.0138889'
 VIEWS = (
     ('synth1-room', 'synth1', '0 -300 80 10 90 0'),
     ('synth2-spawn', 'synth2', ''),
+    ('particle-atlas', 'synth2', ''),
+    ('wall-hits', 'synth1', '0 -400 32 0 270 0'),
+    ('light-probes', 'synth1', '-240 -144 32 0 270 0'),
+    ('brush-fog', 'synth2', '120 -192 32 0 0 0'),
+    ('orm', 'synth2', '0 -224 32 0 270 0'),
+    ('streaming', 'synth2', '0 -224 32 0 270 0'),
 )
 SETUP = ('r_flatlightstyles 1', 'r_dynamic 0', 'crosshair 0', 'r_drawviewmodel 0',
          'viewsize 120', 'con_notifytime 0',
@@ -141,13 +160,226 @@ def psnr(a, b):
     return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
 
 
+def check_wall_hits(bare, marked, cleared):
+    if psnr(bare, cleared)[1]:
+        return 'marks survived r_decals 0'
+    # At 90 degrees horizontal FOV, the shots at x=48,0,-48 project
+    # 137 pixels apart on the wall 112 units from the camera. Count
+    # darkened pixels rather than accepting three equally blank images.
+    _, _, bpp, before = png_pixels(bare)
+    _, _, mpp, after = png_pixels(marked)
+    for kind, cx, minimum in (('impact', 183, 100), ('blood', 320, 500), ('scorch', 457, 3000)):
+        dark = sum(before[y][x*bpp+1] - after[y][x*mpp+1] > 10
+                   for y in range(192, 288) for x in range(cx-48, cx+48))
+        if dark < minimum:
+            return f'{kind}: only {dark} darkened pixels (need {minimum})'
+    return None
+
+
+def check_light_probes(default, enabled, disabled):
+    original = png_pixels(default)
+    if png_pixels(disabled) != original:
+        return 'r_lightprobes 0 did not restore the default view'
+    _, _, bpp, before = original
+    _, _, epp, after = png_pixels(enabled)
+    # The green pyramid is centred 96 units ahead. At 90 degrees FOV
+    # its base spans x=256..384 at y=304 and its tip is at y=187.
+    # Require a visible lift across the face, not just changed edges.
+    bright = sum(after[y][x*epp+1] - before[y][x*bpp+1] > OFF_BY
+                 for y in range(232, 296) for x in range(288, 352))
+    if bright < 2000:
+        return f'light probes: only {bright} brightened pixels (need 2000)'
+    # The lower model at screen left rules out a blanket ambient lift.
+    if any(before[y][128*bpp:192*bpp] != after[y][128*epp:192*epp] for y in range(320, 384)):
+        return 'light probes changed a model beyond probe range'
+    return None
+
+
+def check_brush_fog(outside, inside, disabled, enabled, left):
+    before, entered = png_pixels(outside), png_pixels(inside)
+    if png_pixels(enabled) != entered:
+        return 'r_vfog 1 did not restore the volume'
+    if png_pixels(left) != before:
+        return 'leaving the volume did not restore the outside view'
+    # The east wall is over 250 units away: EXP2 should be almost
+    # opaque in both colours. Don't accept three equally blank views.
+    blue, red = (0, 0, 255), (255, 0, 0)
+    for stage, image, colour in (('outside', before, blue), ('inside', entered, red),
+                                 ('r_vfog 0', png_pixels(disabled), blue)):
+        _, _, bpp, rows = image
+        matches = sum(all(abs(row[x+i] - c) < 32 for i, c in enumerate(colour))
+                      for row in rows[208:272] for x in range(256*bpp, 384*bpp, bpp))
+        if matches < 7500:
+            return f'{stage}: only {matches}/8192 wall pixels near {colour}'
+    return None
+
+
+def write_bands(path, colours, size=64):
+    # Vertical bands in uncompressed 24-bit TGA (BGR).
+    row = b''.join(bytes(rgb[::-1]) * (size // len(colours)) for rgb in colours)
+    path.write_bytes(struct.pack('<2xB9xHHBx', 2, size, size, 24) + row * size)
+
+
+def write_orm_maps(data1):
+    # Keep the generated wall and skin as albedo; uniform _gloss must lose to _orm.
+    smooth, plain, occluded, rough = (255, 64, 255), (255, 64, 0), (0, 64, 0), (255, 255, 255)
+    for name, colours in (('textures/wall', (smooth, plain, occluded, rough)),
+                          ('models/synth_0', (occluded,))):
+        (data1 / name).parent.mkdir()
+        write_bands(data1 / (name + '_orm.tga'), colours)
+        write_bands(data1 / (name + '_gloss.tga'), [(255, 255, 255)])
+
+
+def check_orm(no_spec, enabled, disabled, restored):
+    on = png_pixels(enabled)
+    if png_pixels(restored) != on:
+        return 'r_materialmaps 1 did not restore ORM shading'
+    off, matte = png_pixels(disabled), png_pixels(no_spec)
+
+    def green(image, x, y):
+        _, _, bpp, rows = image
+        return sum(rows[j][i*bpp+1] for j in range(y-16, y+16)
+                   for i in range(x-4, x+4)) / 256
+
+    # Facing south, 160 units to the wall gives two pixels per texel,
+    # S increasing to the left. From x=480: occluded, plain, smooth metal,
+    # rough metal, each 32 pixels wide. Compare away from the highlight.
+    plain = green(on, 528, 240)
+    for channel, x in (('occlusion', 496), ('metallic', 560)):
+        drop = min(plain, green(off, x, 240)) - green(on, x, 240)
+        if drop <= OFF_BY:
+            return f'wall ORM {channel}: only {drop:.1f} levels darker than controls'
+    # Straddle the smooth/rough metal seam near the reflected light at
+    # (449,111). Subtract the same pixels without specular to isolate G.
+    smooth, rough = (green(on, x, 64) - green(matte, x, 64) for x in (441, 457))
+    if abs(smooth - rough) <= OFF_BY:
+        return f'wall ORM roughness: similar highlights ({smooth:.1f} vs {rough:.1f})'
+    # Inside the static pyramid, over a plain (not occluded) wall band.
+    if green(off, 272, 256) - green(on, 272, 256) <= OFF_BY:
+        return 'model ORM occlusion did not darken the skin'
+    return None
+
+
+# The MDL skin and sprite frame 0 share the basename synth_0. Give the
+# static test pyramid its own file so every read is attributable to one draw.
+STREAM_MAPS = (('textures/wall', (0, 255, 0), 320),
+               ('models/pyramid_0', (255, 0, 0), 240),
+               ('models/synth_1', (0, 0, 255), 400))
+
+
+def check_streaming(text, first, rebuilt):
+    if text.count('Video Mode Set :') < 2:
+        return 'streaming: vid_restart did not run'
+    for stage, shot in (('first', first), ('rebuilt', rebuilt)):
+        hidden, _, text = text.partition('STREAM-WORLD')
+        world, _, text = text.partition('STREAM-ENTITIES')
+        entities, _, text = text.partition('STREAM-REPEAT')
+        repeat, _, text = text.partition('STREAM-RESTART')
+        _, _, bpp, rows = png_pixels(shot)
+        # At 96 units, x=+24 and -24 project 80 pixels either side of
+        # centre. Sample inside the pyramid and sprite, and between them.
+        for name, colour, cx in STREAM_MAPS:
+            hit = f'replaced by {name}.tga (128x128)'
+            reads = tuple(part.count(hit) for part in (hidden, world, entities, repeat))
+            expected = (0, 1, 0, 0) if name == 'textures/wall' else (0, 0, 1, 0)
+            if reads != expected:
+                return f'{stage} {name}: hidden/world/entities/repeat reads {reads}, expected {expected}'
+            k = colour.index(255)
+            matches = sum(row[x+k] > max(row[x+(k+1)%3], row[x+(k+2)%3]) + 64
+                          for row in rows[248:264] for x in range((cx-8)*bpp, (cx+8)*bpp, bpp))
+            if matches < 240:
+                return f'{stage} {name}: only {matches}/256 pixels dominated by {colour}'
+    return None
+
+
 def render(engine, base, out, view, mesa):
     name, mapname, pos = view
     u = out / name / 'userdir'
     shutil.rmtree(out / name, ignore_errors=True)
     (u / 'data1').mkdir(parents=True)
-    cfg = [W10] + list(SETUP) + ([('setpos ' + pos)] if pos else []) + [W10, 'screenshot', 'wait;wait',
-                                                                         'echo GLESCMP-DONE', 'quit']
+    cfg = [W10, *SETUP]
+    startup = []
+    if pos:
+        cfg.append('setpos ' + pos)
+    atlas = name == 'particle-atlas'
+    check = None
+    if atlas:
+        # Switch after the startup texture cutoff, then purge map slots.
+        # Let the player land; face a static wall rather than the pool.
+        cfg += ['r_drawentities 0', 'r_particle_jsatlas 1', 'changelevel synth1', W10,
+                'setpos 0 -300 32 0 270 0', W10, W10]
+        for stage in ('01-purged', '02-rebuilt', '03-native'):
+            if stage == '02-rebuilt':
+                cfg += ['r_softparticles 1', 'r_softparticles_scale 13',
+                        'vid_unlock', 'vid_restart', W10, 'r_softparticles', 'r_softparticles_scale',
+                        'r_softparticles 0', 'r_softparticles_scale 8', W10]
+            if stage == '03-native':
+                cfg.append('r_particle_jsatlas 0')
+            cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
+                    'screenshot', 'wait;wait']
+    elif name == 'wall-hits':
+        check = check_wall_hits
+        # The south wall is unlit. Isolate the marks from transient
+        # particle and model effects produced by the same events.
+        cfg += ['r_fullbright 1', 'r_drawentities 0', 'r_drawparticles 0', W10, W10,
+                'cl_screenshotname shots/01-bare', 'screenshot', 'wait;wait',
+                'r_decals 1', 'impulse 200', W10,
+                'cl_screenshotname shots/02-marked', 'screenshot', 'wait;wait',
+                'r_decals 0', 'r_decals 1', W10,
+                'cl_screenshotname shots/03-cleared', 'screenshot', 'wait;wait']
+    elif name == 'light-probes':
+        check = check_light_probes
+        # The southwest pillar shadows the floor from the light above
+        # it. Both models' horizontal rays miss the pillar and walls;
+        # the lit ceiling at z=320 is 238 and 268 units away respectively.
+        # Face south, away from the animated entities. Leave the first
+        # shot at the engine default and let the camera settle.
+        cfg += ['r_drawparticles 0', 'testentity models/synth.mdl -240 -240 82 0 0 0 0',
+                'testentity models/synth.mdl -192 -240 52 0 0 0 0', W10, W10, W10,
+                'cl_screenshotname shots/01-default', 'screenshot', 'wait;wait',
+                'r_lightprobes 1', W10,
+                'cl_screenshotname shots/02-enabled', 'screenshot', 'wait;wait',
+                'r_lightprobes 0', W10,
+                'cl_screenshotname shots/03-disabled', 'screenshot', 'wait;wait']
+    elif name == 'brush-fog':
+        check = check_brush_fog
+        # Let the eye settle at z=82, facing east. The player stays at
+        # x=120 while the eye crosses the x=128 plane. Enter at default.
+        cfg += ['r_drawentities 0', 'fog 0.5 0 0 1', W10, W10]
+        for stage, command in (('01-outside', 'scr_ofsx 0'), ('02-inside', 'scr_ofsx 12'),
+                               ('03-disabled', 'r_vfog 0'), ('04-enabled', 'r_vfog 1'),
+                               ('05-left', 'scr_ofsx 0')):
+            cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
+    elif name == 'streaming':
+        startup = ['+developer', '1', '+r_texture_streaming', '1', '+r_norefresh', '1']
+        for path, colour, _ in STREAM_MAPS:
+            image = u / 'data1' / (path + '.tga')
+            image.parent.mkdir(exist_ok=True)
+            write_bands(image, [colour], 128)
+        shutil.copyfile(base / 'data1/models/synth.mdl', u / 'data1/models/pyramid.mdl')
+        cfg += ['r_fullbright 1', 'testentity models/pyramid.mdl 24 -320 82',
+                'testentity models/synth.spr -24 -320 82 0 0 0 1', W10]
+        for stage in ('01-first', '02-rebuilt'):
+            if stage == '02-rebuilt':
+                cfg += ['echo STREAM-RESTART', 'r_norefresh 1', 'vid_unlock', 'vid_restart', W10]
+            cfg += ['r_drawentities 0', 'echo STREAM-WORLD', 'r_norefresh 0', W10,
+                    'echo STREAM-ENTITIES', 'r_drawentities 1', 'wait', 'echo STREAM-REPEAT', W10,
+                    'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
+    elif name == 'orm':
+        check = check_orm
+        write_orm_maps(u / 'data1')
+        # Use the baked light: r_fullbright bypasses wall ORM. The
+        # animated entities are behind us; the test pyramid is fixed.
+        cfg += ['gl_overbright 0',
+                'testentity models/synth.mdl 14 -320 82 0 0 0 0', W10, W10]
+        for stage, command in (('01-no-spec', 'r_gloss_intensity 0'),
+                               ('02-enabled', 'r_gloss_intensity 1'),
+                               ('03-disabled', 'r_materialmaps 0'),
+                               ('04-restored', 'r_materialmaps 1')):
+            cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
+    else:
+        cfg += [W10, 'screenshot', 'wait;wait']
+    cfg += ['echo GLESCMP-DONE', 'quit']
     (u / 'data1' / 'x.cfg').write_text('\n'.join(cfg) + '\n')
     env = dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy',
                LIBGL_ALWAYS_SOFTWARE='1',
@@ -156,14 +388,34 @@ def render(engine, base, out, view, mesa):
     with open(out / name / 'engine.stdout', 'w') as log:
         rc = subprocess.call(['timeout', '-k', '5', '120', str(engine), '-testdata', '-basedir', str(base),
                               '-userdir', str(u), '-nosound', '-window', '-width', '640', '-height', '480',
-                              '+host_framerate', FRAMETIME, '+map', mapname, '+exec', 'x.cfg'],
+                              '+host_framerate', FRAMETIME, *startup, '+map', mapname, '+exec', 'x.cfg'],
                              env=env, stdout=log, stderr=subprocess.STDOUT)
     shots = sorted((u / 'data1' / 'shots').glob('*.png')) if (u / 'data1' / 'shots').is_dir() else []
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
     text = qlog.read_text(errors='replace') if qlog else ''
     renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
-    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != 1:
+    if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != cfg.count('screenshot'):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
+    if atlas:
+        if 'static textures, gl_texlevel is' in text or text.count('Video Mode Set :') < 2:
+            return None, 'static texture count changed or vid_restart did not run; see %s' % qlog
+        if ("Can't register variable r_softparticles" in text or
+                '"r_softparticles" is "1"' not in text or '"r_softparticles_scale" is "13"' not in text):
+            return None, 'soft particle controls re-registered or lost on vid_restart; see %s' % qlog
+        _, drift = psnr(shots[0], shots[1])
+        _, changed = psnr(shots[1], shots[2])
+        if drift > MAX_OFF_PIXELS or changed <= MAX_OFF_PIXELS:
+            return None, 'atlas: %d pixels changed on restart, %d on disable; see %s' % (
+                drift, changed, out / name)
+    if name == 'streaming':
+        error = check_streaming(text, *shots)
+        if error:
+            return None, f'{error}; see {out / name}'
+    if check:
+        error = check(*shots)
+        if error:
+            return None, f'{error}; see {out / name}'
+        return shots[1], renderer
     return shots[0], renderer
 
 

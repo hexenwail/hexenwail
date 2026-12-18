@@ -71,6 +71,19 @@ On Linux and other case-sensitive systems, file and directory names are
 matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
 `textures/keep1/rtex395`.
 
+### Loading textures on demand
+
+Set `r_texture_streaming 1` before loading a map to defer wall, fence and
+liquid textures until they come into view. The first draw of a model loads
+its skins together. Sprites load replacements one frame at a time. Glow
+and material maps load with the texture they belong to. Sky layers still
+load with the map.
+
+This saves loading time and video memory for areas you never visit. A large
+texture can cause a pause when you first see it. Once loaded, it stays in
+memory until the usual map or video reset. Use `r_texture_streaming 0`
+(the default) and reload the map to load everything up front.
+
 ### Search order
 
 The active mod takes priority over lower game directories, even across
@@ -114,10 +127,25 @@ DarkPlaces work unmodified. Model skins use the same convention
 (`models/mummy_0_glow.png`). Without a companion file a replaced texture simply
 has no glow layer — `gl_fullbrights 0` disables the whole feature.
 
-### Model material maps
+### Wall and model material maps
 
 Use `_norm` for a normal map or `_bump` for a grayscale height map. If both
 exist, `_norm` wins. Add `_gloss` to control highlights.
+
+For metallic/roughness materials, put `textures/wall01_orm.png` beside
+`textures/wall01.png`, or `models/armor_orm.png` beside a model skin.
+Pack three grayscale masks into the RGB channels of one image:
+
+| Channel | Black | White |
+| --- | --- | --- |
+| Red: ambient occlusion | Occluded | Unoccluded |
+| Green: roughness | Smooth, sharp highlights | Rough, broad highlights |
+| Blue: metallic | Nonmetal | Metal, highlights tinted by the base colour |
+
+If you have no occlusion map, fill red with white. `_orm` replaces `_gloss`
+when both exist. `r_gloss_intensity` scales highlights for either format;
+`r_gloss_exponent` applies only to `_gloss`. Walls still use baked lighting
+with a fixed light direction for relief and highlights.
 
 For MDL, use the skin name (`models/mummy_0_norm.png`), even if you keep
 the original skin. For MD3 and MD5, put the maps beside the skin image:
@@ -532,6 +560,25 @@ Set `scr_sbaralpha` for the full bar, `scr_minialpha` for the mini HUD
 (`viewsize 120`) and `scr_inventoryalpha` for the inventory strip. Each
 runs from `0` (hidden) to `1` (solid, default). At low resolutions try
 `scr_sbarscale 1` and sharp fonts. Software rendering keeps `sbtrans`.
+
+Set `r_decals 1` to leave impact marks, blood and scorch marks on nearby
+solid walls, floors and ceilings. The last 128 marks fade out over 30
+seconds. Changing maps or setting `r_decals 0` (the default) clears them.
+Available in GL, GLES/WebGL2 and `-gpu`, not the software renderer.
+
+If models look black on a dark floor beside a lit wall, try `r_lightprobes 1`.
+Models pick up some of the colour of nearby walls and ceilings. This leaves
+the weapon in your hand and the light level monsters see unchanged. The
+default `0` keeps floor-only sampling. GL, GLES/WebGL2 and `-gpu` only.
+
+**Local fog for mappers.** Make a static brush entity named `trigger_fog`
+and set `_fog` to `0.4 0.2 0.3 0.5` for blue mist (density, then RGB from
+0 to 1). No gamecode change is needed. The whole view takes on that fog
+when the camera enters the brush, not when the player's feet touch it.
+Leaving restores the current map or server fog. A density of `0` makes a
+clear pocket; the last matching entity in the BSP wins where brushes overlap.
+`r_vfog 0` disables these areas. The air and liquid overrides below take
+precedence. GL, GLES/WebGL2 and `-gpu` only.
 
 | jsHexen2 setting or effect | Hexenwail choice |
 |---|---|

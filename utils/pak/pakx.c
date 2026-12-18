@@ -25,7 +25,6 @@
 #include "util_io.h"
 #include "byteordr.h"
 #include "pathutil.h"
-#include "pakfile.h"
 #include "pak.h"
 #include "filenames.h"
 
@@ -49,8 +48,10 @@ static int ExtractFile (pack_t *pak, const char *filename, const char *destdir)
 
 	else
 	{
-		strcpy (dest, destdir);
-		dptr = strchr(dest, '\0');
+		size_t len = q_strlcpy (dest, destdir, sizeof(dest));
+		if (len >= sizeof(dest) - 1)
+			COM_Error ("Output directory too long: %s", destdir);
+		dptr = dest + len;
 		if (!IS_DIR_SEPARATOR(*(dptr - 1)))
 			*dptr++ = DIR_SEPARATOR_CHAR;
 	}
@@ -62,9 +63,11 @@ static int ExtractFile (pack_t *pak, const char *filename, const char *destdir)
 		if (!filename || (!strncmp (pak->files[i].name, filename, filenamelen) &&
 			(fileisdir || pak->files[i].name[filenamelen] == '\0')))
 		{
-			fseek (pak->handle, pak->files[i].filepos, SEEK_SET);
-			strcpy (dptr, pak->files[i].name);
-			dest[sizeof(dest) - 1] = '\0';
+			size_t available = sizeof(dest) - (dptr - dest);
+			if (fseek (pak->handle, pak->files[i].filepos, SEEK_SET) != 0)
+				COM_Error ("Cannot seek to %s in %s.", pak->files[i].name, pak->filename);
+			if (q_strlcpy (dptr, pak->files[i].name, available) >= available)
+				COM_Error ("Output path too long for %s", pak->files[i].name);
 			printf ("%s --> %s\n", pak->files[i].name, dest);
 			if (Q_WriteFileFromHandle(pak->handle, dest, pak->files[i].filelen) != 0)
 				COM_Error ("I/O errors during copy.");
@@ -121,11 +124,7 @@ int main (int argc, char **argv)
 	ValidateByteorder ();
 
 	pak = LoadPackFile (argv[i]);
-	if (!pak)
-		COM_Error ("Unable to open file %s", argv[i]);
 	printf ("Opened %s (%i files)\n", pak->filename, pak->numfiles);
-	if (!pak->numfiles)
-		COM_Error ("%s has no files.", pak->filename);
 	if (++i >= argc)
 		res |= ExtractFile (pak, NULL, destdir);
 	else

@@ -650,16 +650,14 @@ int Q_CopyFile (const char *frompath, const char *topath)
 	return (remaining == 0)? 0 : 1;
 }
 
-int Q_WriteFileFromHandle (FILE *fromfile, const char *topath, size_t size)
+int Q_WriteFileFromHandle (FILE *fromfile, char *topath, size_t size)
 {
 	char	buf[COPY_READ_BUFSIZE];
 	FILE	*out;
 /*	off_t	remaining, count;*/
 	size_t	remaining, count;
-	char	temp[1024];
 
-	strcpy (temp, topath);
-	CreatePath (temp);
+	CreatePath (topath);
 
 	out = fopen (topath, "wb");
 	if (!out)

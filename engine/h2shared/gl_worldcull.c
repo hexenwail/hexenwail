@@ -30,7 +30,6 @@
 #include "gl_postprocess.h"
 #include "gl_fbo.h"	/* the Hi-Z depth resolve, through the seam (#340 P5a-1) */
 #include "gl_compute.h"	/* dispatch, barriers, readback, program deletes (#340 P5a-1) */
-#include "gl_texteff.h"	/* R_TextEff_BindWorldTexture (#809) */
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU (), the CullParams mirror, the stats readback (#340 P5c) */
 #define WC_GPU()	R_GPU ()
@@ -1482,8 +1481,7 @@ void R_DrawWorldCulled (void)
 		/* sworld_opaque_frag's whole set from FragParams and WorldFrag
 		 * (#450 W2), the fog / alpha / overbright this path used to upload
 		 * by hand among it; then sworld_vert's pair from VertParams (W1).
-		 * The texture binds between the flush and the indirect draws write
-		 * no block. */
+		 * Per-texture bindings flush their own WorldFrag changes. */
 		R_SetWorldFrag (r_fog_density, r_fog_color, 0.01f, 1.0f,
 				R_WorldOverbright (), 0.0f, 0.0f);
 		R_SetMVP (mvp);
@@ -1505,13 +1503,20 @@ void R_DrawWorldCulled (void)
 		texture_t *t = (cl.worldmodel->textures) ? cl.worldmodel->textures[i] : NULL;
 		if (!t)
 			continue;
+		/* There is a command even for an empty bucket. Only resolve a
+		 * pending image for a chain the CPU visibility walk actually
+		 * found. DrawTextureChains still draws the complete world. */
+		if (t->pending_bsp)
+		{
+			if (!t->texturechain)
+				continue;
+			Mod_UploadPendingTexture (t);
+		}
 
 		/* Bind diffuse texture + matching fullbright mask (uhexen2-sjvf) */
 		R_BindTextureSlot (0, t->gl_texturenum);
 		R_BindTextureSlot (2, t->gl_fb_texturenum ? t->gl_fb_texturenum : gl_null_fb_texture);
-		/* and the texture's jsHexen2 shine and overlay (#809) */
-		if (r_texeff_live)
-			R_TextEff_BindWorldTexture (t);
+		GL_BindMaterialMaps (t);
 
 		/* Issue indirect draw for this bucket */
 		R_DrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT,

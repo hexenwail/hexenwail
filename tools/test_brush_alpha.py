@@ -57,7 +57,14 @@ typedef struct msurface_s msurface_t;
 typedef struct {
     char name[16]; int content_class; qboolean translucent_turb;
     msurface_t *texturechain; unsigned gl_texturenum;
+    const char *pending_bsp;
 } texture_t;
+static void Mod_UploadPendingTexture(texture_t *t)
+{
+    assert(t->pending_bsp && !t->gl_texturenum);
+    t->pending_bsp = NULL;
+    t->gl_texturenum = 5;
+}
 typedef struct { int flags; } model_t;
 typedef struct { int drawflags; uint8_t alpha; model_t *model; } entity_t;
 typedef struct { qboolean indexed; } mspriteframe_t;
@@ -193,7 +200,7 @@ static void check_pools(void)
     mplane_t level = {{0,0,1},0}, divider = {{1,0,0},0};
     mnode_t lower = {.plane=&divider, .children={leaves+2, leaves+3}};
     mnode_t root = {.plane=&level, .children={leaves+1, &lower}};
-    texture_t pool = {.name="*pool", .content_class=CONTENTS_WATER, .gl_texturenum=5};
+    texture_t pool = {.name="*pool", .content_class=CONTENTS_WATER, .pending_bsp="pools"};
     texture_t *tex = &pool;
     mtexinfo_t info = {tex};
     glpoly_t right = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};

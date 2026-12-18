@@ -62,12 +62,21 @@ reload = function("void Mod_ReloadTextures (void)")
 selection = reload[:reload.index("\t// Reload alias models and sprites")] + "}\n"
 harness = r'''
 #include <stdio.h>
+#include <stdbool.h>
+typedef bool qboolean;
 #include <string.h>
 #define NL_PRESENT 0
 #define NL_NEEDS_LOADED 1
 #define NL_UNREFERENCED 2
 enum { mod_brush, mod_sprite, mod_alias };
-typedef struct { char name[16]; } texture_t;
+typedef struct {
+	char name[16];
+	const char *pending_bsp;
+	unsigned gl_texturenum, gl_fb_texturenum, gl_norm_texturenum, gl_gloss_texturenum;
+	bool gl_orm;
+} texture_t;
+static struct { int integer; } r_texture_streaming, r_external_textures = {1};
+static bool gl_materialmaps_present;
 typedef struct { char name[64]; int type, needload, numtextures; texture_t **textures; } qmodel_t;
 static qmodel_t mod_known[16];
 static int mod_numknown;
@@ -77,8 +86,18 @@ static unsigned int IMG_SetTextureMap (const char *world)
 { return !strcmp (world, "maps/demo1.bsp"); }
 static char log_[1024];
 static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
-{ strcat (log_, modelname); strcat (log_, ":"); strcat (log_, tx->name); strcat (log_, " "); }
-''' + function("static void Mod_ReloadBrushTextures (qmodel_t *mod)") + "\n" + selection + r'''
+{
+	strcat (log_, modelname); strcat (log_, ":"); strcat (log_, tx->name); strcat (log_, " ");
+	tx->gl_texturenum = 1;
+	if (!strcmp(tx->name, "crate"))
+		tx->gl_gloss_texturenum = tx->gl_orm = 1;
+}
+''' + "\n".join(function(sig) for sig in (
+    "static void Mod_PrepareBrushTexture (texture_t *tx, const char *modelname)",
+    "void Mod_UploadPendingTexture (texture_t *tx)",
+    "static void Mod_ReloadBrushTextures (qmodel_t *mod)",
+    "qboolean Mod_MaterialMapsPresent (void)",
+)) + "\n" + selection + r'''
 static texture_t w0 = {"rtex001"}, w1 = {"sky1"}, b0 = {"crate"};
 static texture_t *world_tex[] = { &w0, NULL, &w1 }, *bsp_tex[] = { &b0 };
 static void add (const char *n, int type, int nl, texture_t **t, int nt)
@@ -100,6 +119,22 @@ int main (void)
 		printf ("got: %s\n", log_);
 		return 1;
 	}
+	if (!gl_materialmaps_present)
+		return 2;
+	log_[0] = 0;
+	r_texture_streaming.integer = 1;
+	Mod_ReloadTextures ();
+	if (strcmp (log_, "maps/demo1.bsp:sky1 ") || w0.gl_texturenum || b0.gl_orm ||
+	    gl_materialmaps_present || !w0.pending_bsp || !b0.pending_bsp || w1.pending_bsp)
+		return 3;
+	Mod_UploadPendingTexture (&b0);
+	if (strcmp (log_, "maps/demo1.bsp:sky1 models/crate.bsp:crate ") ||
+	    b0.pending_bsp || !b0.gl_texturenum || !b0.gl_orm || !Mod_MaterialMapsPresent ())
+		return 4;
+	r_texture_streaming.integer = 0;
+	Mod_ReloadTextures ();
+	if (w0.pending_bsp || !w0.gl_texturenum || !gl_materialmaps_present)
+		return 5;
 	return 0;
 }
 '''

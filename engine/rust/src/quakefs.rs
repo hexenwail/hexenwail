@@ -2756,6 +2756,10 @@ unsafe fn add_file_name(
     add_list_name(cur_name.as_ptr())
 }
 
+// Unix fnmatch must not reject mixed-case loose maps before add_file_name
+// sees them. Windows wildcards already ignore case.
+const BSP_GLOB: &CStr = if cfg!(windows) { c"*.bsp" } else { c"*.[bB][sS][pP]" };
+
 /// `FS_ScanFilesEx` -- walk every searchpath collecting files with the given
 /// extension.  `subdir` names a directory below the gamedir, or is NULL to
 /// scan the root, in which case pak entries in subdirectories are ignored.
@@ -2783,12 +2787,12 @@ unsafe fn fs_scan_files_ex(
         );
     }
     let dirlen = strlen(pakdir.as_ptr());
-    q_snprintf(
-        pattern.as_mut_ptr(),
-        MAX_QPATH,
-        c"*%s".as_ptr(),
-        ext,
-    );
+    let glob = if strcmp(ext, c".bsp".as_ptr()) == 0 {
+        BSP_GLOB.as_ptr()
+    } else {
+        q_snprintf(pattern.as_mut_ptr(), MAX_QPATH, c"*%s".as_ptr(), ext);
+        pattern.as_ptr()
+    };
 
     let mut search = FS_SEARCHPATHS;
     while !search.is_null() {
@@ -2855,7 +2859,7 @@ unsafe fn fs_scan_files_ex(
                 } else {
                     (*search).filename.as_ptr()
                 },
-                pattern.as_ptr(),
+                glob,
             );
             while !findname.is_null() {
                 if add_file_name(findname, prefix, pre_len, ext) < 0 {
@@ -3496,7 +3500,7 @@ pub unsafe extern "C" fn FS_IsGamedir(basedir: *const c_char, dir: *const c_char
     }
 
     let mut find: FSFindC = core::mem::zeroed();
-    let findname = Sys_FindFirstFile(&mut find, path.as_ptr(), c"*.bsp".as_ptr());
+    let findname = Sys_FindFirstFile(&mut find, path.as_ptr(), BSP_GLOB.as_ptr());
     let found = !findname.is_null();
     Sys_FindClose(&mut find);
 

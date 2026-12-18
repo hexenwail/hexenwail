@@ -57,7 +57,6 @@ typedef struct {
 } edict_t;
 static edict_t the_edict;
 static vec3_t the_colour;
-static int the_return;
 static qmodel_t the_model;
 static pimp_override_t the_pimp;
 static int findname_calls, prints;
@@ -67,7 +66,6 @@ static jmp_buf sys_error;
 #define OFS_RETURN 2
 #define G_EDICT(o) (&the_edict)
 #define G_VECTOR(o) (the_colour)
-#define G_INT(o) (the_return)
 #define NUM_FOR_EDICT(e) 1
 
 /* pr_strings[0] is "" by progs convention; offset 7 stands for a compiled ""
@@ -129,7 +127,7 @@ static void run (void (*fn) (void), const char *side, int i)
 	the_edict.v.health = 10;
 	the_colour[0] = the_colour[1] = the_colour[2] = 255;
 	findname_calls = prints = 0;
-	the_return = -1;
+	result.f = -1;
 	if (setjmp (sys_error))
 	{
 		printf ("%s|%s|SYS_ERROR|%d|%d|%d\n", side, cases[i].what,
@@ -137,7 +135,7 @@ static void run (void (*fn) (void), const char *side, int i)
 		return;
 	}
 	fn ();
-	printf ("%s|%s|%d|%d|%d|%d\n", side, cases[i].what, the_return,
+	printf ("%s|%s|%.9g|%d|%d|%d\n", side, cases[i].what, result.f,
 		findname_calls, prints, the_pimp.active);
 }
 

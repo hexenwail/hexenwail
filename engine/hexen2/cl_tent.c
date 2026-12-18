@@ -198,46 +198,27 @@ void CL_ParseTEntType(int type)
 
 	switch (type)
 	{
-	case TE_WIZSPIKE:	// spike hitting wall
+	case TE_WIZSPIKE:
+	case TE_KNIGHTSPIKE:
+	case TE_SPIKE:
+	case TE_SUPERSPIKE:
+	case TE_GUNSHOT:	// also Hexen II's melee hits on walls
 		pos[0] = MSG_ReadCoord ();
 		pos[1] = MSG_ReadCoord ();
 		pos[2] = MSG_ReadCoord ();
-		R_RunParticleEffect (pos, vec3_origin, 20, 30);
-//		S_StartSound (-1, 0, cl_sfx_wizhit, pos, 1, 1);
-		break;
-
-	case TE_KNIGHTSPIKE:	// spike hitting wall
-		pos[0] = MSG_ReadCoord ();
-		pos[1] = MSG_ReadCoord ();
-		pos[2] = MSG_ReadCoord ();
-		R_RunParticleEffect (pos, vec3_origin, 226, 20);
-//		S_StartSound (-1, 0, cl_sfx_knighthit, pos, 1, 1);
-		break;
-
-	case TE_SPIKE:		// spike hitting wall
-		pos[0] = MSG_ReadCoord ();
-		pos[1] = MSG_ReadCoord ();
-		pos[2] = MSG_ReadCoord ();
-		R_RunParticleEffect (pos, vec3_origin, 0, 10);
-		if (rand() % 5)
-			S_StartSound (-1, 0, cl_sfx_tink1, pos, 1, 1);
+		if (msg_badread)
+			break;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_IMPACT);
+#endif
+		if (type == TE_WIZSPIKE)
+			R_RunParticleEffect (pos, vec3_origin, 20, 30);
+		else if (type == TE_KNIGHTSPIKE)
+			R_RunParticleEffect (pos, vec3_origin, 226, 20);
 		else
-		{
-			rnd = rand() & 3;
-			if (rnd == 1)
-				S_StartSound (-1, 0, cl_sfx_ric1, pos, 1, 1);
-			else if (rnd == 2)
-				S_StartSound (-1, 0, cl_sfx_ric2, pos, 1, 1);
-			else
-				S_StartSound (-1, 0, cl_sfx_ric3, pos, 1, 1);
-		}
-		break;
-
-	case TE_SUPERSPIKE:	// super spike hitting wall
-		pos[0] = MSG_ReadCoord ();
-		pos[1] = MSG_ReadCoord ();
-		pos[2] = MSG_ReadCoord ();
-		R_RunParticleEffect (pos, vec3_origin, 0, 20);
+			R_RunParticleEffect (pos, vec3_origin, 0, type == TE_SPIKE ? 10 : 20);
+		if (type != TE_SPIKE && type != TE_SUPERSPIKE)
+			break;
 
 		if (rand() % 5)
 			S_StartSound (-1, 0, cl_sfx_tink1, pos, 1, 1);
@@ -251,19 +232,17 @@ void CL_ParseTEntType(int type)
 			else
 				S_StartSound (-1, 0, cl_sfx_ric3, pos, 1, 1);
 		}
-		break;
-
-	case TE_GUNSHOT:	// bullet hitting wall
-		pos[0] = MSG_ReadCoord ();
-		pos[1] = MSG_ReadCoord ();
-		pos[2] = MSG_ReadCoord ();
-		R_RunParticleEffect (pos, vec3_origin, 0, 20);
 		break;
 
 	case TE_EXPLOSION:	// rocket explosion
 		pos[0] = MSG_ReadCoord ();
 		pos[1] = MSG_ReadCoord ();
 		pos[2] = MSG_ReadCoord ();
+		if (msg_badread)
+			break;
+#ifdef GLQUAKE
+		R_AddDecal (pos, DECAL_SCORCH);
+#endif
 		R_ParticleExplosion (pos);
 	//	break;	// why was this here???
 		dl = CL_AllocDlight (0);

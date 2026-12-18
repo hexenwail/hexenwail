@@ -1105,14 +1105,8 @@ static void CL_RelinkEntities (void)
 			ent->lerpflags |= LERP_RESETMOVE | LERP_RESETANIM;
 		}
 		else if (r_lerpmove.integer && (ent->lerpflags & LERP_MOVESTEP) && i != cl.viewentity)
-		{	// Step-mover (MOVETYPE_STEP — monsters, doors, plats).  These
-			// only think every 0.1s, several server ticks apart, so the
-			// per-tick msg_origins lerp would sit idle for most of them
-			// and produce visible "move-pause-move-pause" stutter.
-			// Use a fixed-window render-time lerp (Ironwail's approach):
-			// detect msg_origins changes here, lerp over 0.1s.  Whatever
-			// multi-tick gap exists between actual server-side moves, the
-			// 0.1s window naturally covers it.
+		{	// Grounded monsters often move only on 0.1s think ticks,
+			// but a jumping monster moves on every physics tick.
 			// A held entity's msg_origins pair is from its last update,
 			// already acted on: re-testing it would reset every frame.
 			qboolean teleport = false;
@@ -1136,41 +1130,9 @@ static void CL_RelinkEntities (void)
 				VectorCopy (ent->msg_angles[0], ent->currentangles);
 				ent->lerpflags &= ~LERP_RESETMOVE;
 			}
-			else if (!VectorCompare(ent->msg_origins[0], ent->currentorigin) ||
-				 !VectorCompare(ent->msg_angles[0],  ent->currentangles))
-			{	// server pushed a new step — start a new lerp window.
-				// Seed previousorigin from the last rendered position
-				// (oldorg / ent->angles), not from the prior window's
-				// destination.  If a move arrives before blend hits 1.0,
-				// the prior currentorigin was never actually drawn — the
-				// eye was midway from previous to current.  Resuming from
-				// that drawn midpoint keeps motion C0-continuous; resuming
-				// from currentorigin would snap forward to a point the
-				// entity never visited.
-				//
-				// Adaptive window: measure the gap since the last move and
-				// use it as the next window duration.  Fixed 0.1s assumes
-				// monsters always think on a 0.1s cadence, but several H2
-				// monsters add random offsets to nextthink (newai.hc's
-				// "nextthink + random()*0.5") so the actual cadence
-				// fluctuates.  Bounds [0.04, 0.5] filter near-instant
-				// double-updates and entities returning after a long PVS
-				// dropout.  Outside the bounds we keep the prior measure.
-				if (ent->movelerpstart > 0.0)
-				{
-					float measured = (float)(cl.time - ent->movelerpstart);
-					if (measured >= 0.04f && measured <= 0.5f)
-						ent->movelerptime = measured;
-				}
-				if (ent->movelerptime <= 0.0f)
-					ent->movelerptime = 0.1f;
-				ent->movelerpstart = cl.time;
-				VectorCopy (oldorg,              ent->previousorigin);
-				VectorCopy (ent->msg_origins[0], ent->currentorigin);
-				VectorCopy (ent->angles,         ent->previousangles);
-				VectorCopy (ent->msg_angles[0],  ent->currentangles);
-			}
 
+			// Advance the old window before retargeting. Otherwise a new
+			// position every render frame restarts at blend zero forever.
 			{
 				float window = ent->movelerptime > 0.0f ? ent->movelerptime : 0.1f;
 				float blend = (ent->lerpflags & LERP_FINISH)
@@ -1192,6 +1154,25 @@ static void CL_RelinkEntities (void)
 					ent->origin[j] = ent->previousorigin[j] + dorg[j] * blend;
 					ent->angles[j] = ent->previousangles[j] + dang[j] * blend;
 				}
+			}
+
+			if (!VectorCompare(ent->msg_origins[0], ent->currentorigin) ||
+			    !VectorCompare(ent->msg_angles[0], ent->currentangles))
+			{
+				// Follow the observed cadence, excluding long PVS gaps.
+				if (ent->movelerpstart > 0.0)
+				{
+					float measured = (float)(cl.time - ent->movelerpstart);
+					if (measured > 0.0f && measured <= 0.5f)
+						ent->movelerptime = measured;
+				}
+				if (ent->movelerptime <= 0.0f)
+					ent->movelerptime = 0.1f;
+				ent->movelerpstart = cl.time;
+				VectorCopy (ent->origin,         ent->previousorigin);
+				VectorCopy (ent->msg_origins[0], ent->currentorigin);
+				VectorCopy (ent->angles,         ent->previousangles);
+				VectorCopy (ent->msg_angles[0],  ent->currentangles);
 			}
 		}
 		else if (ent->msgtime != cl.mtime[0])

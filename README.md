@@ -15,7 +15,9 @@ For the base game with **Bundled** gamecode, put your retail v1.11 `pak0.pak` an
 
 If the game or mod supplies `hexen.rc`, that script controls startup. Otherwise the client runs `default.cfg`, `config.cfg`, `autoexec.cfg` and then any `+` commands from the command line.
 
-Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run. For Portal of Praevus, add the complete `portals` folder alongside `data1`; it is auto-included when you launch with `-game modname` / `-mod modname` (use `-noportals` to opt out), and is toggleable from the Mods menu. Portal of Praevus shares the base game's `data1/config.cfg`, so your key bindings and settings are the same in both; a mod keeps its own `config.cfg`.
+Raven's free three-level 1997 demo also runs: `scripts/get_demo.sh` (or `nix run .#get-demo`) downloads and verifies it for a native build, and the web launcher offers it on first run.
+
+For **Portal of Praevus** with Bundled gamecode, add `portals/pak3.pak` alongside the `data1/` folder and launch with `-portals` or select the expansion in Mods. Keep the complete expansion folder for original gamecode. Portal of Praevus is auto-included with `-game modname` / `-mod modname` (use `-noportals` to opt out). It shares the base game's `data1/config.cfg`; mods keep their own.
 
 **Music from your CDs:** Put Hexen II rips in `data1/music/` and Portal of Praevus rips in `portals/music/`. Use the [track rename tables and setup guide](docs/README.music) — track 3 is `casa2` on the original Hexen II CD but `tulku1` on the mission pack CD. In **Options → Sound**, select **ALL CODECS** and turn up **Music Volume**. To play the mission pack, select **Portal of Praevus** in **Mods** or start with `-portals`.
 
@@ -161,6 +163,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 
 ### Audio
 - Ogg Vorbis, Opus, MP3, FLAC and WAV music. ALL CODECS tries the map's song name (including the original MIDI) before its numbered track; CD ONLY tries the track first, then the name.
+- Optional [FFmpeg music build](docs/README.music) for AAC (`.m4a` or `.aac`), AC-3 and WMA. Not required for the standard formats.
 - Tracker music via libxmp (MOD/S3M/XM/IT) and UMX containers
 - MIDI via FluidSynth (Linux) or native Windows MIDI, with soundfont auto-detection; libTiMidity plays the same soundfont as a fallback wherever FluidSynth isn't found
 - Per-mod music subdirs (`<gamedir>/music/<author>/`)
@@ -228,6 +231,7 @@ cmake .. && make -j$(nproc)
 **Nix:**
 ```bash
 nix build              # NixOS
+nix build .#ffmpeg-music  # NixOS with extra music formats
 nix build .#linux-fhs  # Portable Linux binary
 nix build .#win64      # Windows 64-bit (cross-compiled)
 nix build .#gles       # Desktop client on the GLES 3 tier (the WebGL2 render path)
@@ -268,6 +272,7 @@ Resolved from the system or the Nix flake rather than vendored:
 - [libogg/libvorbis](https://xiph.org/) (BSD-3) — OGG Vorbis audio
 - [libopus/opusfile](https://opus-codec.org/) (BSD-3) — Opus audio
 - [libxmp](https://github.com/libxmp/libxmp) (MIT) — tracker music (MOD, S3M, XM, IT)
+- [FFmpeg](https://ffmpeg.org/legal.html) (LGPL or GPL depending on configuration) — optional music decoder, not linked in release builds
 - [FluidSynth](https://www.fluidsynth.org/) (LGPL-2.1) — MIDI synthesis, pulling [libsndfile](https://libsndfile.github.io/libsndfile/) (LGPL-2.1) and [FLAC](https://xiph.org/flac/) (BSD-3) through pkg-config
 - [ALSA](https://www.alsa-project.org/) (LGPL-2.1) — Linux audio output
 - zlib (Zlib) and the system OpenGL loader

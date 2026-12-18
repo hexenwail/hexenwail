@@ -275,6 +275,47 @@ static void CL_VectorToAngles (const vec3_t vec, vec3_t angles)
 	angles[2] = 0;
 }
 
+#ifdef GLQUAKE
+/* Shared by Hexen II and the translated HW start_effect messages. Only
+ * the one-shot hits and blasts, not flashes, sparks or animated flames. */
+static void CL_SpriteDecal (int type, const vec3_t origin)
+{
+	vec3_t ground;
+
+	switch (type)
+	{
+	case CE_ICEHIT:
+	case CE_MEDUSA_HIT:
+	case CE_ACID_HIT:
+		R_AddDecal (origin, DECAL_IMPACT);
+		break;
+	case CE_FLOOR_EXPLOSION:
+		/* BecomeExplosion lifts fl_expld.spr 64 units above the blast. */
+		VectorCopy (origin, ground);
+		ground[2] -= 64;
+		R_AddDecal (ground, DECAL_SCORCH);
+		break;
+	case CE_SM_CIRCLE_EXP:
+	case CE_BG_CIRCLE_EXP:
+	case CE_SM_EXPLOSION:
+	case CE_LG_EXPLOSION:
+	case CE_FLOOR_EXPLOSION2:
+	case CE_FLOOR_EXPLOSION3:
+	case CE_BLUE_EXPLOSION:
+	case CE_XBOW_EXPLOSION:
+	case CE_NEW_EXPLOSION:
+	case CE_MAGIC_MISSILE_EXPLOSION:
+	case CE_BONE_EXPLOSION:
+	case CE_ACID_EXPL:
+	case CE_LBALL_EXPL:
+	case CE_FBOOM:
+	case CE_BOMB:
+		R_AddDecal (origin, DECAL_SCORCH);
+		break;
+	}
+}
+#endif
+
 static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 {
 	int		i, idx, wire_type;
@@ -494,6 +535,10 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		cl.Effects[idx].ef.Smoke.origin[0] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Smoke.origin[1] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Smoke.origin[2] = MSG_ReadCoord ();
+#ifdef GLQUAKE
+		if (!msg_badread)
+			CL_SpriteDecal (cl.Effects[idx].type, cl.Effects[idx].ef.Smoke.origin);
+#endif
 		if ((cl.Effects[idx].ef.Smoke.entity_index = NewEffectEntity()) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
@@ -1014,6 +1059,11 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		cl.Effects[idx].ef.Chunk.srcVel[2] = MSG_ReadCoord ();
 
 		cl.Effects[idx].ef.Chunk.numChunks = MSG_ReadByte ();
+#ifdef GLQUAKE
+		if (!msg_badread && cl.Effects[idx].ef.Chunk.type == THINGTYPE_FLESH &&
+				cl.Effects[idx].ef.Chunk.numChunks)
+			R_AddDecal (cl.Effects[idx].ef.Chunk.origin, DECAL_BLOOD);
+#endif
 
 		cl.Effects[idx].ef.Chunk.time_amount = 12.0;
 
@@ -1414,6 +1464,10 @@ void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity)
 	}
 }
 
+/* GetImpactType in hw/explode.hc uses a separate three-bit material
+ * code, not THINGTYPE_*; bit zero is the crossbow hit flag. */
+#define XBOW_IMPACT_REDFLESH	4
+
 void CL_UpdateHWEffect (int idx, int type, int command,
 		float value, const vec3_t angles, const vec3_t origin, int extra)
 {
@@ -1435,6 +1489,10 @@ void CL_UpdateHWEffect (int idx, int type, int command,
 	{
 		if (!command)
 		{
+#ifdef GLQUAKE
+			if (extra == XBOW_IMPACT_REDFLESH)
+				R_AddDecal (origin, DECAL_BLOOD);
+#endif
 			R_RunParticleEffect4 (origin, 24, 256 + 3 * 16 + 4,
 					pt_fastgrav, 20);
 			return;
@@ -1469,6 +1527,15 @@ void CL_UpdateHWEffect (int idx, int type, int command,
 		VectorNormalizeFast (forward);
 		VectorMA (cl.Effects[idx].ef.Xbow.origin[bolt], value, forward,
 				ent->origin);
+#ifdef GLQUAKE
+		if (type == CE_HW_XBOWSHOOT)
+		{
+			if ((command & 14) == XBOW_IMPACT_REDFLESH)
+				R_AddDecal (ent->origin, DECAL_BLOOD);
+			else if (!(command & 128))	/* not a damageable target */
+				R_AddDecal (ent->origin, DECAL_IMPACT);
+		}
+#endif
 		R_RunParticleEffect4 (ent->origin, 20,
 				type == CE_HW_SHEEPINATOR ? 144 + rand() % 16 :
 				256 + 3 * 16 + 4, pt_fastgrav, 20);

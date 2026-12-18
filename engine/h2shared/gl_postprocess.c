@@ -2924,58 +2924,58 @@ qboolean GL_PostProcess_GetSceneSize (int *w, int *h)
 
 void GL_PostProcess_Init (void)
 {
-	Cvar_RegisterVariable(&r_scale);
-	Cvar_RegisterVariable(&r_softemu);
-	Cvar_RegisterVariable(&r_dither);
-	Cvar_RegisterVariable(&r_softemu_dither_screen);
-	Cvar_RegisterVariable(&r_softemu_dither_texture);
-	Cvar_RegisterVariable(&r_softemu_lightmap_banding);
-	Cvar_RegisterVariable(&r_softemu_mdl_warp);
-	Cvar_RegisterVariable(&r_softemu_spans);
-	Cvar_RegisterVariable(&r_softemu_metric);
-	Cvar_RegisterVariable(&r_hdr);
-	Cvar_RegisterVariable(&r_hdr_exposure);
-	Cvar_RegisterVariable(&r_oit);
-	Cvar_RegisterVariable(&r_bloom);
-	Cvar_RegisterVariable(&r_bloom_intensity);
-	Cvar_RegisterVariable(&r_bloom_threshold);
-	Cvar_RegisterVariable(&r_js_display);
-	Cvar_RegisterVariable(&gl_gamma_level);
-	Cvar_RegisterVariable(&gl_contrast_level);
-	Cvar_RegisterVariable(&gl_overbright_level);
-	Cvar_RegisterVariable(&gl_bloom);
-	Cvar_RegisterVariable(&gl_bloom_alpha);
-	Cvar_RegisterVariable(&gl_bloom_intensity);
-	Cvar_RegisterVariable(&gl_bloom_darken);
-	Cvar_RegisterVariable(&gl_bloom_diamond_size);
-	Cvar_RegisterVariable(&gl_bloom_sample_size);
-	Cvar_RegisterVariable(&gl_bloom_fast_sample);
-	Cvar_RegisterVariable(&waterscreendeform);
-	Cvar_RegisterVariable(&r_dof);
-	Cvar_RegisterVariable(&r_dof_focus);
-	Cvar_RegisterVariable(&r_dof_range);
-	Cvar_RegisterVariable(&r_dof_strength);
-	Cvar_RegisterVariable(&r_softparticles);
-	Cvar_RegisterVariable(&r_softparticles_scale);
-	Cvar_RegisterVariable(&r_pp_time);
+	static qboolean registered;
 
-	Cvar_SetCallback(&r_hdr, PP_FormatChanged);
-	Cvar_SetCallback(&r_bloom, PP_FormatChanged);
-	Cvar_SetCallback(&r_js_display, PP_FormatChanged);
-	Cvar_SetCallback(&gl_bloom, PP_FormatChanged);
-	Cvar_SetCallback(&r_dof, PP_DofChanged);
-	Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
-#ifndef USE_GLES
+	/* The console outlives the graphics context. Register its controls
+	 * once, but always rebuild the context-owned resources below. */
+	if (!registered)
 	{
-		/* vid_restart runs this again, after Host_Init, where adding a
-		 * command is fatal */
-		static qboolean	added;
+		Cvar_RegisterVariable(&r_scale);
+		Cvar_RegisterVariable(&r_softemu);
+		Cvar_RegisterVariable(&r_dither);
+		Cvar_RegisterVariable(&r_softemu_dither_screen);
+		Cvar_RegisterVariable(&r_softemu_dither_texture);
+		Cvar_RegisterVariable(&r_softemu_lightmap_banding);
+		Cvar_RegisterVariable(&r_softemu_mdl_warp);
+		Cvar_RegisterVariable(&r_softemu_spans);
+		Cvar_RegisterVariable(&r_softemu_metric);
+		Cvar_RegisterVariable(&r_hdr);
+		Cvar_RegisterVariable(&r_hdr_exposure);
+		Cvar_RegisterVariable(&r_oit);
+		Cvar_RegisterVariable(&r_bloom);
+		Cvar_RegisterVariable(&r_bloom_intensity);
+		Cvar_RegisterVariable(&r_bloom_threshold);
+		Cvar_RegisterVariable(&r_js_display);
+		Cvar_RegisterVariable(&gl_gamma_level);
+		Cvar_RegisterVariable(&gl_contrast_level);
+		Cvar_RegisterVariable(&gl_overbright_level);
+		Cvar_RegisterVariable(&gl_bloom);
+		Cvar_RegisterVariable(&gl_bloom_alpha);
+		Cvar_RegisterVariable(&gl_bloom_intensity);
+		Cvar_RegisterVariable(&gl_bloom_darken);
+		Cvar_RegisterVariable(&gl_bloom_diamond_size);
+		Cvar_RegisterVariable(&gl_bloom_sample_size);
+		Cvar_RegisterVariable(&gl_bloom_fast_sample);
+		Cvar_RegisterVariable(&waterscreendeform);
+		Cvar_RegisterVariable(&r_dof);
+		Cvar_RegisterVariable(&r_dof_focus);
+		Cvar_RegisterVariable(&r_dof_range);
+		Cvar_RegisterVariable(&r_dof_strength);
+		Cvar_RegisterVariable(&r_softparticles);
+		Cvar_RegisterVariable(&r_softparticles_scale);
+		Cvar_RegisterVariable(&r_pp_time);
 
-		if (!added)
-			Cmd_AddCommand ("r_softemu_lutcheck", PP_LutCheck_f);
-		added = true;
-	}
+		Cvar_SetCallback(&r_hdr, PP_FormatChanged);
+		Cvar_SetCallback(&r_bloom, PP_FormatChanged);
+		Cvar_SetCallback(&r_js_display, PP_FormatChanged);
+		Cvar_SetCallback(&gl_bloom, PP_FormatChanged);
+		Cvar_SetCallback(&r_dof, PP_DofChanged);
+		Cvar_SetCallback(&r_softemu_metric, PP_MetricChanged);
+#ifndef USE_GLES
+		Cmd_AddCommand ("r_softemu_lutcheck", PP_LutCheck_f);
 #endif
+		registered = true;
+	}
 
 	/* Report only -- deliberately NOT Cvar_Set("r_hdr", "0"), which is what
 	 * d2c46f078 did here.  PP_HDRActive() already gates every functional

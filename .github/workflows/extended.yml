@@ -285,13 +285,17 @@ jobs:
       - name: World fragment stages on FragParams + WorldFrag
         run: python3 tools/test_world_frag_block.py
 
-      - name: Map and liquid fog, authored fades and shader visibility
+      - name: Map, brush and liquid fog, authored fades and shader visibility
         run: |
           nix develop -c cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
             -ffunction-sections -fdata-sections -Wl,--gc-sections \
             engine/tests/fog_test.c engine/h2shared/common.c common/strlcpy.c -lm -o fog_test
           ./fog_test
+          nix develop -c cc -std=gnu11 -Wall -Werror -DGLQUAKE -DSDLQUAKE \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon \
+            engine/tests/fogvolume_test.c -lm -o fogvolume_test
+          ./fogvolume_test
 
       - name: TextEff effect maps wiring
         run: python3 tools/test_texteff_wiring.py
@@ -363,7 +367,7 @@ jobs:
       - name: Test HexenWorld local presentation state
         run: nix develop -c python3 tools/test_hw_viewmodel_feedback.py
 
-      - name: Test alias animation and lighting on both GL tiers
+      - name: Test alias animation, lighting and decal projection on both GL tiers
         run: |
           nix develop -c bash -ec '
             for mode in GL_DLSYM USE_GLES; do
@@ -372,6 +376,15 @@ jobs:
                 -ffunction-sections -fdata-sections -Wl,--gc-sections \
                 -o alias_animation_test engine/tests/alias_animation_test.c -lm
               ./alias_animation_test
+              cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
+                -Iengine/hexen2 -Iengine/h2shared -Icommon \
+                -o decal_project_test engine/tests/decal_project_test.c -lm
+              ./decal_project_test
+              cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
+                -Iengine/hexen2 -Iengine/h2shared -Icommon \
+                -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                -o lightprobe_test engine/tests/lightprobe_test.c -lm
+              ./lightprobe_test
             done'
 
       - name: Test vid_restart re-uploads every brush model's textures
@@ -514,6 +527,18 @@ jobs:
           gamecode=$(nix build .#gamecode --no-link --print-out-paths)
           utils=$(nix build .#utils --no-link --print-out-paths)
           printf 'gamecode=%s\nutils=%s\n' "$gamecode" "$utils" >> "$GITHUB_ENV"
+
+      - name: Decode and loop FFmpeg music on synthetic content
+        run: |
+          set -euo pipefail
+          engine=$(nix build .#ffmpeg-music --no-link --print-out-paths)
+          stock=$(nix build .#default --no-link --print-out-paths)
+          for client in "$engine" "$stock"; do
+            test -s "$client/share/hexenwail/variants/jshexen2/portals/progs.dat"
+          done
+          python3 tools/mk-synth-testgame.py "$RUNNER_TEMP/music" --utils "$utils/bin"
+          nix shell --inputs-from . nixpkgs#ffmpeg-headless -c \
+            python3 tools/test_ffmpeg_music.py "$engine/bin/hexenwail" "$RUNNER_TEMP/music"
 
       # A school fish writes fish_leader_count only through leaders that are
       # still fish; the counter shares the player's camera_time slot (#759).

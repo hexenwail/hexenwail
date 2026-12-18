@@ -230,8 +230,12 @@ pub mod net_dgrm_h2;
 
 #[cfg(feature = "pmovetst")]
 pub mod pmovetst;
+#[cfg(feature = "pmove")]
+pub mod pmove;
+#[cfg(feature = "net_main_h2")]
+pub mod net_main_h2;
 
-#[cfg(any(feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2"))]
+#[cfg(any(feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
 pub mod net_loop_h2;
 #[cfg(any(feature = "net_bsd_h2", feature = "net_dgrm_control"))]
 pub mod net_bsd_h2;

@@ -266,10 +266,14 @@ static void SwapBSPFile (qboolean todisk, int bsp2)
 	if (texdatasize)
 	{
 		mtl = (dmiptexlump_t *)dtexdata;
+		if (texdatasize < (int)sizeof(int))
+			COM_Error ("Incomplete texture directory");
 		if (todisk)
 			c = mtl->nummiptex;
 		else
 			c = LittleLong(mtl->nummiptex);
+		if (c < 0 || c > texdatasize / (int)sizeof(int) - 1)
+			COM_Error ("Invalid texture directory: %i entries in %i bytes", c, texdatasize);
 		mtl->nummiptex = LittleLong (mtl->nummiptex);
 		for (i = 0 ; i < c ; i++)
 			mtl->dataofs[i] = LittleLong(mtl->dataofs[i]);
@@ -359,11 +363,13 @@ LoadBSPFile
 */
 void LoadBSPFile (const char *filename)
 {
-	int			i;
+	int			i, length;
 	void		*pbuf;
 
 // load the file header
-	LoadFile (filename, &pbuf);
+	length = LoadFile (filename, &pbuf);
+	if (length < (int)sizeof(dheader_t))
+		COM_Error ("%s: incomplete BSP header", filename);
 	header = (dheader_t *)pbuf;
 
 // swap the header
@@ -375,6 +381,13 @@ void LoadBSPFile (const char *filename)
 		is_bsp2 = 1;
 	else if (header->version != BSPVERSION)
 		COM_Error ("%s has unsupported version %i", filename, header->version);
+
+	for (i = 0; i < HEADER_LUMPS; i++)
+	{
+		const lump_t *l = &header->lumps[i];
+		if (l->filelen < 0 || l->fileofs < 0 || l->fileofs > length - l->filelen)
+			COM_Error ("%s: lump %i outside BSP file", filename, i);
+	}
 
 	nummodels = CopyLump (LUMP_MODELS, dmodels, sizeof(dmodel_t), MAX_MAP_MODELS);
 	numvertexes = CopyLump (LUMP_VERTEXES, dvertexes, sizeof(dvertex_t), MAX_MAP_VERTS);
