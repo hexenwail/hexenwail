@@ -153,6 +153,7 @@ cvar_t	r_clearcolor = {"r_clearcolor", "0", CVAR_ARCHIVE};	/* archived as in gl_
 cvar_t	r_waterwarp = {"r_waterwarp", "1", CVAR_ARCHIVE};
 cvar_t	r_fullbright = {"r_fullbright", "0", CVAR_NONE};
 cvar_t	r_drawentities = {"r_drawentities", "1", CVAR_NONE};
+static cvar_t	r_entdist = {"r_entdist", "0", CVAR_ARCHIVE};
 cvar_t	r_drawworld = {"r_drawworld", "1", CVAR_NONE};
 cvar_t	r_drawviewmodel = {"r_drawviewmodel", "1", CVAR_NONE};
 cvar_t	r_viewmodel_fov = {"r_viewmodel_fov", "0", CVAR_ARCHIVE};
@@ -292,6 +293,7 @@ void R_Init (void)
 #endif
 	Cvar_RegisterVariable (&r_fullbright);
 	Cvar_RegisterVariable (&r_drawentities);
+	Cvar_RegisterVariable (&r_entdist);
 	Cvar_RegisterVariable (&r_drawworld);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_viewmodel_fov);
@@ -649,6 +651,11 @@ static void R_PrepareAlias (void)
 
 	VectorCopy (currententity->origin, r_entorigin);
 	VectorSubtract (r_origin, r_entorigin, modelorg);
+
+	// Both alias passes come here; keep the chase camera's player visible.
+	if (r_entdist.value > 0 && currententity != &cl_entities[cl.viewentity] &&
+	    DotProduct (modelorg, modelorg) > r_entdist.value * r_entdist.value)
+		return;
 
 	// see if the bounding box lets us trivially reject, also sets
 	// trivial accept status

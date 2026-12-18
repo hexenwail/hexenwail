@@ -162,6 +162,11 @@ This includes alias models such as pickups, monsters and your weapon.
 Skin colours and transparency still apply. Use `r_fullbright 0` to restore
 normal lighting.
 
+`r_entdist 512` hides models such as monsters and pickups more than
+512 units from the camera. It leaves sprites, doors, your weapon and
+your own chase-view model alone. Use `r_entdist 0` for unlimited range
+(the default). The setting is saved.
+
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
   build (`gl_rmain.c`), and the client honours them. So does `r_dlight_occlusion`
