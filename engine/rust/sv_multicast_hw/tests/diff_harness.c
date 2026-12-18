@@ -1,0 +1,428 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 Hexenwail contributors.
+ * Compare both senders with the same BSP answers, edicts and real sizebufs.
+ */
+#include "quakedef.h"
+#include <stdarg.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define ORIGINAL(f) extern __typeof__(f) c_##f
+ORIGINAL(SV_Multicast);
+ORIGINAL(SV_MulticastSpecific);
+ORIGINAL(SV_StopSound);
+ORIGINAL(SV_UpdateSoundPos);
+ORIGINAL(SV_StartSound);
+ORIGINAL(SV_StartParticle);
+ORIGINAL(SV_StartParticle2);
+ORIGINAL(SV_StartParticle3);
+ORIGINAL(SV_StartParticle4);
+ORIGINAL(SV_StartRainEffect);
+#define CALL(f, ...) (rust ? f : c_##f)(__VA_ARGS__)
+
+server_t sv;
+server_static_t svs;
+cvar_t sv_phs;
+unsigned int clients_multicast;
+sizebuf_t net_message;
+
+enum { ROWS = 65, WIDTH = 12, ENTITY = 300 };
+static qmodel_t world;
+static mleaf_t leaves[ROWS + 1];
+/* Flat, like the rows allocated by SV_CalcPHS. Negative indexing from
+ * a nonzero row must stay within the same C array object. */
+static byte pvs[ROWS * WIDTH], phs[ROWS * WIDTH];
+static int source, destination[MAX_CLIENTS];
+static edict_t edicts[ENTITY + 1];
+static vec3_t org = {1.0625f, -2.0625f, 3.125f}, dir = {-20.5f, 1.9f, 8.5f};
+static vec3_t lo = {-1, -0.0f, 1.5f}, hi = {2, 8, -4};
+static vec3_t box = {1.95f, -2.5f, 300.8f}, extent = {8.5f, -1.5f, .0625f};
+static const char *phase;
+static int children, comparisons;
+
+#define CHECK(condition) do { if (!(condition)) { \
+	fprintf(stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, phase, #condition); exit(1); \
+} } while (0)
+
+enum { LEAF, NUMBER, PRINT, SERVER_ERROR, SYSTEM_ERROR };
+struct event {
+	int op, arg, staged;
+	unsigned mask;
+	vec3_t point;
+	char text[192];
+};
+struct output {
+	sizebuf_t reliable, datagram;
+	byte rbuf[HWNET_MAX_MSGLEN], dbuf[MAX_DATAGRAM];
+};
+struct observation {
+	int count;
+	struct event event[96];
+	unsigned mask;
+	sizebuf_t stage;
+	byte data[MAX_MSGLEN];
+	struct output out[MAX_CLIENTS];
+};
+static struct observation *obs;
+
+static void capture(void)
+{
+	obs->mask = clients_multicast;
+	obs->stage = sv.multicast;
+	memcpy(obs->data, sv.multicast_buf, sizeof obs->data);
+	for (int i = 0; i < MAX_CLIENTS; ++i) {
+		client_t *cl = &svs.clients[i];
+		struct output *o = &obs->out[i];
+		o->reliable = cl->netchan.message;
+		o->datagram = cl->datagram;
+		memcpy(o->rbuf, cl->netchan.message_buf, sizeof o->rbuf);
+		memcpy(o->dbuf, cl->datagram_buf, sizeof o->dbuf);
+	}
+}
+
+static struct event *record(int op, int arg)
+{
+	CHECK(obs && obs->count < 96);
+	struct event *e = &obs->event[obs->count++];
+	e->op = op;
+	e->arg = arg;
+	e->staged = sv.multicast.cursize;
+	e->mask = clients_multicast;
+	return e;
+}
+
+void CON_Printf(unsigned flags, const char *fmt, ...)
+{
+	struct event *e = record(PRINT, flags);
+	va_list args;
+	va_start(args, fmt);
+	vsnprintf(e->text, sizeof e->text, fmt, args);
+	va_end(args);
+}
+
+#define FATAL(fn, kind) void fn(const char *fmt, ...) { \
+	struct event *e = record(kind, 0); \
+	va_list args; va_start(args, fmt); \
+	vsnprintf(e->text, sizeof e->text, fmt, args); va_end(args); \
+	capture(); _exit(100 + kind); \
+}
+FATAL(SV_Error, SERVER_ERROR)
+FATAL(Sys_Error, SYSTEM_ERROR)
+
+int NUM_FOR_EDICT(edict_t *ent)
+{
+	int n = ent - edicts;
+	if (obs)
+		record(NUMBER, n);
+	return n;
+}
+
+mleaf_t *Mod_PointInLeaf(vec3_t point, qmodel_t *model)
+{
+	int leaf = point[0] < 100 ? source : destination[(int)point[0] - 100];
+	if (obs) {
+		CHECK(model == &world);
+		struct event *e = record(LEAF, leaf);
+		VectorCopy(point, e->point);
+	}
+	return leaf < 0 ? NULL : &leaves[leaf];
+}
+
+static void init_buffer(sizebuf_t *buf, byte *data, int size, const char *name, int fill)
+{
+	memset(data, fill, size);
+	*buf = (sizebuf_t){.name = name, .data = data, .maxsize = size, .cursize = 2};
+}
+
+#define BIT(n) (1u << (n))
+#define VISIBLE (BIT(0) | BIT(7) | BIT(17) | BIT(31))
+#define HEARD (BIT(3) | BIT(9) | BIT(31))
+#define SPAWNED (VISIBLE | HEARD)
+
+static void setup(void)
+{
+	static const int leaf[MAX_CLIENTS] = {[0]=1, [3]=8, [7]=9, [9]=32, [17]=65, [31]=-1};
+	world.leafs = leaves;
+	world.numleafs = ROWS;
+	sv.worldmodel = &world;
+	sv.pvs = pvs;
+	sv.phs = phs;
+	memset(pvs, 0, sizeof pvs);
+	memset(phs, 0, sizeof phs);
+	memset(pvs, 255, WIDTH);
+	memset(phs, 255, WIDTH);
+	source = 2;
+	pvs[2 * WIDTH] = pvs[2 * WIDTH + 1] = pvs[2 * WIDTH + 8] = 1;
+	phs[2 * WIDTH] = phs[2 * WIDTH + 3] = 128;
+	clients_multicast = 0xdeadbeef;
+	init_buffer(&sv.multicast, sv.multicast_buf, MAX_MSGLEN, "stage", 0x5a);
+	sv.multicast.overflowed = true;
+	sv_phs.integer = 1;
+	memset(sv.sound_precache, 0, sizeof sv.sound_precache);
+	sv.sound_precache[0] = "";
+	sv.sound_precache[1] = "Bell.wav";
+	sv.sound_precache[2] = "bell.wav";
+	sv.sound_precache[3] = "bell.wav";
+	sv.sound_overflow = false;
+	edict_t *ent = &edicts[ENTITY];
+	VectorCopy(org, ent->v.origin);
+	ent->v.solid = SOLID_BBOX;
+	ent->v.mins[0] = -8; ent->v.mins[1] = -2; ent->v.mins[2] = -3;
+	ent->v.maxs[0] = 9; ent->v.maxs[1] = 1; ent->v.maxs[2] = 7;
+	for (int i = 0; i < MAX_CLIENTS; ++i) {
+		client_t *cl = &svs.clients[i];
+		cl->state = (SPAWNED & BIT(i)) ? cs_spawned : i % 3;
+		cl->spectator = i == 31;
+		cl->edict = &edicts[i + 1];
+		cl->edict->v.origin[0] = 100 + i;
+		cl->edict->v.origin[1] = -i;
+		cl->edict->v.origin[2] = 2.25f * i;
+		destination[i] = leaf[i];
+		init_buffer(&cl->datagram, cl->datagram_buf, MAX_DATAGRAM, "datagram", 0x20 + i);
+		init_buffer(&cl->netchan.message, cl->netchan.message_buf, HWNET_MAX_MSGLEN, "reliable", 0xa0 + i);
+	}
+}
+
+enum operation {
+	ALL, PHS, PVS, ALL_R, PHS_R, PVS_R, SPECIFIC, SPECIFIC_R, NONE, EMPTY, FULL,
+	NULL_SOURCE, SOLID_SOURCE, SUPPRESSED, PREV_ZERO, PREV_ONE, LAST_PREV, LAST_PREV_SET,
+	SOLID_ALL, SOLID_PHS, TERMINAL, STOP, STOP_BSP, UPDATE, UPDATE_BSP, START, VOLUME,
+	ATTENUATION, BOTH, OVERRIDE, NO_PHS, BOTH_FLAGS, FIRST, LAST, MISSING, OVERFLOW, GAP,
+	PARTICLE, PARTICLE2, PARTICLE3, PARTICLE4, RAIN, DG_WRAP, REL_WRAP, STAGE_WRAP,
+	BAD_TO, LOW_VOLUME, HIGH_VOLUME, LOW_ATT, HIGH_ATT, LOW_CHAN, HIGH_CHAN,
+	STAGE_FATAL, CLIENT_FATAL, TOO_LARGE
+};
+
+static void invoke(int rust, enum operation op)
+{
+	edict_t *ent = &edicts[ENTITY];
+	sizebuf_t *dg = &svs.clients[7].datagram, *rel = &svs.clients[7].netchan.message;
+	switch (op) {
+	case ALL: case PHS: case PVS: case ALL_R: case PHS_R: case PVS_R:
+		CALL(SV_Multicast, org, (int)op); break;
+	case SPECIFIC: case SPECIFIC_R: case NONE:
+		CALL(SV_MulticastSpecific, op == NONE ? 0 : 0x8000008e, op == SPECIFIC_R); break;
+	case EMPTY: case FULL:
+		sv.multicast.cursize = op == FULL ? MAX_MSGLEN : 0;
+		for (int i = 0; i < MAX_CLIENTS; ++i)
+			svs.clients[i].netchan.message.cursize = 0;
+		for (int i = 0; i < sv.multicast.cursize; ++i)
+			sv.multicast.data[i] = (byte)(i * 37);
+		CALL(SV_MulticastSpecific, ~0u, true); break;
+	case NULL_SOURCE: case SOLID_SOURCE: case SUPPRESSED:
+		source = op == NULL_SOURCE ? -1 : 0;
+		pvs[0] = 127;
+		CALL(SV_Multicast, org, op == SUPPRESSED ? MULTICAST_ALL : MULTICAST_PVS); break;
+	case PREV_ZERO: case PREV_ONE: case LAST_PREV: case LAST_PREV_SET:
+		destination[0] = 0;
+		if (op == LAST_PREV || op == LAST_PREV_SET) {
+			source = ROWS;
+			for (int i = 1; i < MAX_CLIENTS; ++i)
+				svs.clients[i].state = cs_free;
+		}
+		pvs[source * WIDTH - 1] = op == PREV_ONE || op == LAST_PREV_SET ? 128 : 127;
+		CALL(SV_Multicast, org, MULTICAST_PVS); break;
+	case SOLID_ALL: case SOLID_PHS: /* No C execution: mask[-1] before row zero. */
+		destination[0] = 0;
+		source = 0;
+		CALL(SV_Multicast, org, op == SOLID_ALL ? MULTICAST_ALL : MULTICAST_PHS); break;
+	case TERMINAL: /* No C execution: the requested source row is unallocated. */
+		source = ROWS;
+		phs[0] = 127;
+		CALL(SV_Multicast, org, MULTICAST_PHS); break;
+	case STOP: case STOP_BSP:
+		if (op == STOP_BSP) ent->v.solid = SOLID_BSP;
+		CALL(SV_StopSound, ent, 6); break;
+	case UPDATE: case UPDATE_BSP:
+		if (op == UPDATE_BSP) ent->v.solid = SOLID_BSP;
+		CALL(SV_UpdateSoundPos, ent, 5); break;
+	case START: case VOLUME: case ATTENUATION: case BOTH:
+		if (op == BOTH) ent->v.solid = SOLID_BSP;
+		CALL(SV_StartSound, ent, 3, "bell.wav", op == BOTH || op == VOLUME ? 0 : 255,
+		     op == BOTH ? 4 : op == ATTENUATION ? 0.78125f : 1); break;
+	case OVERRIDE: case NO_PHS: case BOTH_FLAGS:
+		sv_phs.integer = op == OVERRIDE;
+		CALL(SV_StartSound, ent, op == NO_PHS ? 0 : 15, "bell.wav", 255, 0); break;
+	case FIRST: CALL(SV_StartSound, ent, 0, "", 255, 1); break;
+	case LAST: case MISSING: case OVERFLOW: case GAP:
+		for (int i = 4; i < MAX_SOUNDS; ++i) sv.sound_precache[i] = "filler";
+		sv.sound_precache[MAX_SOUNDS - 1] = "last.wav";
+		if (op == GAP) sv.sound_precache[4] = NULL;
+		sv.sound_overflow = op == OVERFLOW || op == LAST;
+		CALL(SV_StartSound, ent, 7, op == OVERFLOW || op == MISSING ? "absent.wav" : "last.wav", 255, 1);
+		break;
+	case PARTICLE: CALL(SV_StartParticle, org, dir, 0x1234, 257); break;
+	case PARTICLE2: CALL(SV_StartParticle2, org, lo, hi, 0x1234, 0x56, 257); break;
+	case PARTICLE3: CALL(SV_StartParticle3, org, box, 0x1234, 0x56, 257); break;
+	case PARTICLE4: CALL(SV_StartParticle4, org, 254.25f, 0x1234, 0x56, 257); break;
+	case RAIN: CALL(SV_StartRainEffect, org, extent, -90, 450, 0x1234, 0x5678); break;
+	case DG_WRAP: case CLIENT_FATAL: case TOO_LARGE:
+		dg->allowoverflow = op != CLIENT_FATAL;
+		dg->maxsize = op == TOO_LARGE ? 2 : 14;
+		CALL(SV_StartParticle, org, dir, 1, 2); break;
+	case REL_WRAP:
+		rel->allowoverflow = true; rel->maxsize = 5;
+		CALL(SV_StopSound, ent, 1); break;
+	case STAGE_WRAP: case STAGE_FATAL:
+		sv.multicast.maxsize = 10;
+		sv.multicast.allowoverflow = op == STAGE_WRAP;
+		CALL(SV_StartParticle2, org, lo, hi, 2, 3, 4); break;
+	case BAD_TO: CALL(SV_Multicast, org, -7); break;
+	case LOW_VOLUME: case HIGH_VOLUME: case LOW_ATT: case HIGH_ATT: case LOW_CHAN: case HIGH_CHAN:
+		CALL(SV_StartSound, ent, op == LOW_CHAN ? -1 : 16, "absent.wav",
+		     op == LOW_VOLUME ? -1 : op == HIGH_VOLUME ? 256 : 255,
+		     op == LOW_ATT ? -0.25f : op == HIGH_ATT ? 4.125f : 1); break;
+	}
+}
+
+static void run(int rust, enum operation op)
+{
+	memset(obs, 0, sizeof *obs);
+	setup();
+	if (op < BAD_TO) {
+		invoke(rust, op);
+		capture();
+		return;
+	}
+	pid_t pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		invoke(rust, op);
+		_exit(1);
+	}
+	int status;
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status));
+	CHECK(WEXITSTATUS(status) == 100 + (op >= STAGE_FATAL ? SYSTEM_ERROR : SERVER_ERROR));
+	++children;
+}
+
+static void compare(enum operation op, const char *label)
+{
+	phase = label;
+	struct observation *reference = obs;
+	run(0, op);
+	++obs;
+	run(1, op);
+	CHECK(obs->mask == reference->mask);
+	CHECK(obs->count == reference->count);
+	CHECK(!memcmp(obs->event, reference->event, sizeof obs->event));
+	CHECK(!memcmp(&obs->stage, &reference->stage, sizeof obs->stage));
+	CHECK(!memcmp(obs->data, reference->data, sizeof obs->data));
+	for (int i = 0; i < MAX_CLIENTS; ++i)
+		CHECK(!memcmp(&obs->out[i], &reference->out[i], sizeof obs->out[i]));
+	--obs;
+	++comparisons;
+}
+#define DIFF(op) compare(op, #op)
+
+static void packet(unsigned mask, int reliable, const char *data, int length)
+{
+	CHECK(obs->mask == mask && !obs->stage.cursize && !obs->stage.overflowed);
+	for (int i = 0; i < MAX_CLIENTS; ++i) {
+		struct output *o = &obs->out[i];
+		int n = mask & BIT(i) ? length : 0;
+		CHECK(o->reliable.cursize == 2 + (reliable ? n : 0));
+		CHECK(o->datagram.cursize == 2 + (reliable ? 0 : n));
+		CHECK(!memcmp((reliable ? o->rbuf : o->dbuf) + 2, data, n));
+	}
+}
+#define PACKET(op, mask, rel, data) do { DIFF(op); packet(mask, rel, data, sizeof(data) - 1); } while (0)
+#define PREFIX "\x5a\x5a"
+#define POS "\x09\x00\xef\xff\x19\x00"
+#define CENTER "\x0d\x00\xeb\xff\x29\x00"
+#define TAIL "\x34\x12\x01\x56"
+
+static void vectors(void)
+{
+	PACKET(ALL, SPAWNED, 0, PREFIX);
+	PACKET(PHS, HEARD, 0, PREFIX);
+	PACKET(PVS, VISIBLE, 0, PREFIX);
+	PACKET(ALL_R, SPAWNED, 1, PREFIX);
+	PACKET(PHS_R, HEARD, 1, PREFIX);
+	PACKET(PVS_R, VISIBLE, 1, PREFIX);
+	PACKET(SPECIFIC, BIT(3) | BIT(7) | BIT(31), 0, PREFIX);
+	PACKET(SPECIFIC_R, BIT(3) | BIT(7) | BIT(31), 1, PREFIX);
+	PACKET(NONE, 0, 0, PREFIX);
+	DIFF(EMPTY); DIFF(FULL);
+	PACKET(NULL_SOURCE, SPAWNED & ~BIT(3), 0, PREFIX);
+	PACKET(SOLID_SOURCE, SPAWNED & ~BIT(3), 0, PREFIX);
+	PACKET(SUPPRESSED, SPAWNED & ~BIT(3), 0, PREFIX);
+	PACKET(PREV_ZERO, VISIBLE & ~BIT(0), 0, PREFIX);
+	PACKET(PREV_ONE, VISIBLE, 0, PREFIX);
+	PACKET(LAST_PREV, 0, 0, PREFIX);
+	PACKET(LAST_PREV_SET, BIT(0), 0, PREFIX);
+	phase = "unallocated visibility bits (Rust only)";
+	run(1, SOLID_ALL); packet(SPAWNED, 0, PREFIX, 2);
+	run(1, SOLID_PHS); packet(SPAWNED, 0, PREFIX, 2);
+	run(1, TERMINAL); packet(SPAWNED & ~BIT(3), 0, PREFIX, 2);
+	PACKET(STOP, SPAWNED, 1, PREFIX "\x10\x66\x09");
+	PACKET(STOP_BSP, SPAWNED, 1, PREFIX "\x10\x66\x09");
+	PACKET(UPDATE, HEARD, 0, PREFIX "\x47\x65\x09" CENTER);
+	PACKET(UPDATE_BSP, HEARD, 0, PREFIX "\x47\x65\x09" CENTER);
+	PACKET(START, HEARD, 0, PREFIX "\x06\x63\x09\x02" POS);
+	PACKET(VOLUME, HEARD, 0, PREFIX "\x06\x63\x89\x00\x02" POS);
+	PACKET(ATTENUATION, HEARD, 0, PREFIX "\x06\x63\x49\x19\x02" POS);
+	PACKET(BOTH, HEARD, 0, PREFIX "\x06\x63\xc9\x00\x80\x02" CENTER);
+	PACKET(OVERRIDE, SPAWNED, 1, PREFIX "\x06\x67\x49\x00\x02" POS);
+	PACKET(NO_PHS, SPAWNED, 0, PREFIX "\x06\x60\x49\x00\x02" POS);
+	PACKET(BOTH_FLAGS, SPAWNED, 1, PREFIX "\x06\x67\x49\x00\x02" POS);
+	PACKET(FIRST, HEARD, 0, PREFIX "\x06\x60\x09\x00" POS);
+	PACKET(LAST, HEARD, 0, PREFIX "\x06\x67\x09\xff" POS);
+	DIFF(MISSING); CHECK(obs->event[0].arg == _PRINT_NORMAL);
+	DIFF(OVERFLOW); CHECK(obs->event[0].arg == _PRINT_DEVEL);
+	DIFF(GAP);
+	PACKET(PARTICLE, VISIBLE, 0, PREFIX "\x12" POS "\x80\x1e\x7f\x01\x34");
+	PACKET(PARTICLE2, VISIBLE, 0, PREFIX "\x3b" POS "\x00\x00\x80\xbf\x00\x00\x00\x80\x00\x00\xc0\x3f"
+	       "\x00\x00\x00\x40\x00\x00\x00\x41\x00\x00\x80\xc0" TAIL);
+	PACKET(PARTICLE3, VISIBLE, 0, PREFIX "\x3c" POS "\x01\xfe\x2c" TAIL);
+	PACKET(PARTICLE4, VISIBLE, 0, PREFIX "\x3d" POS "\xfe" TAIL);
+	PACKET(RAIN, VISIBLE, 0, PREFIX "\x42" POS "\x44\x00\xf4\xff\x01\x00\xc0\x40\x34\x12\x78\x56");
+	DIFF(DG_WRAP); DIFF(REL_WRAP); DIFF(STAGE_WRAP);
+	DIFF(BAD_TO); DIFF(LOW_VOLUME); DIFF(HIGH_VOLUME); DIFF(LOW_ATT); DIFF(HIGH_ATT);
+	DIFF(LOW_CHAN); DIFF(HIGH_CHAN); DIFF(STAGE_FATAL); DIFF(CLIENT_FATAL); DIFF(TOO_LARGE);
+}
+
+static clock_t bench(int rust)
+{
+	setup();
+	edict_t *ent = &edicts[ENTITY];
+	clock_t start = clock();
+	for (int i = 0; i < 60000; ++i) {
+		if (!(i % 10)) {
+			for (int j = 0; j < MAX_CLIENTS; ++j) {
+				svs.clients[j].netchan.message.cursize = 0;
+				svs.clients[j].datagram.cursize = 0;
+			}
+		}
+		CALL(SV_StartSound, ent, i & 15, "bell.wav", 100, .5f);
+		CALL(SV_UpdateSoundPos, ent, 3);
+		CALL(SV_StopSound, ent, 2);
+		CALL(SV_StartParticle, org, dir, 20, 32);
+		CALL(SV_StartParticle2, org, lo, hi, 300, 4, 8);
+		CALL(SV_StartParticle3, org, box, 400, 7, 9);
+		CALL(SV_StartParticle4, org, 12, 500, 8, 10);
+		CALL(SV_StartRainEffect, org, extent, -15, 60, 1, 100);
+		sv.multicast.cursize = 4;
+		CALL(SV_MulticastSpecific, 0x80000009u, i & 1);
+	}
+	return clock() - start;
+}
+
+int main(void)
+{
+	phase = "shared fixture";
+	obs = mmap(NULL, 2 * sizeof *obs, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	CHECK(obs != MAP_FAILED);
+	vectors();
+	munmap(obs, 2 * sizeof *obs);
+	obs = NULL;
+	phase = "CPU budget";
+	clock_t c = bench(0), rust = bench(1);
+	rust += bench(1); c += bench(0);
+	printf("%d C/Rust comparisons, %d fatal children, 3 Rust-only visibility cases; CPU C %.3fs Rust %.3fs (%.3fx)\n",
+	       comparisons, children, (double)c/CLOCKS_PER_SEC, (double)rust/CLOCKS_PER_SEC, (double)rust/c);
+	CHECK(c > 0 && rust > 0 && rust <= 2 * c);
+	return 0;
+}
