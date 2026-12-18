@@ -385,17 +385,17 @@ for fn, wants in FRAME.items():
             errors.append(f"{fn} must run {w}")
     if re.search(r"\b(?:vertparams|fragparams|worldfrag|aliasfrag|aliasvert)\b|_dirty\b", b):
         errors.append(f"{fn} touches a shadow or a dirty flag; the frame record reaches the GPU only through R_SetWorldFrag")
-# The unit-4 format can change after the batch flush. Its per-texture
-# binder updates only material.w, including the next immediate draw.
-orm = body_of(ucs, r"\nvoid R_BindWorldORM \([^)]*\)\s*\{") or ""
-if re.findall(r"\bworldframe\.(\w+\[\d+\])", orm) != ["material[3]"]:
-    errors.append("R_BindWorldORM must set only the per-texture format in the frame record")
+# Unit 4's format and the first streamed sidecar can change the material
+# after the batch flush. No other frame parameters change at texture bind.
+bind = body_of(ucs, r"\nvoid R_BindWorldMaterial \([^)]*\)\s*\{") or ""
+if set(re.findall(r"\bworldframe\.(\w+)", bind)) != {"material"}:
+    errors.append("R_BindWorldMaterial must update only the material in the frame record")
 for m in re.finditer(r"\bworldframe(?:_\w+)?\b", ucs):
     owner = None
     for fm in re.finditer(r"\n(?:static\s+)?\w[\w \t\*]*?\b(\w+)\s*\([^;{)]*\)\s*\{", ucs[:m.start()]):
         owner = fm.group(1)
     depth = ucs[:m.start()].count("{") - ucs[:m.start()].count("}")
-    if depth and owner not in set(FRAME) | {"R_SetWorldFrag", "R_Uniforms_Init", "R_BindWorldORM"}:
+    if depth and owner not in set(FRAME) | {"R_SetWorldFrag", "R_Uniforms_Init", "R_BindWorldMaterial"}:
         errors.append(f"gl_uniforms.c: {owner} names the world frame record; only its setters may")
 if len(re.findall(r"\bworldfrag\s*=", ucs)) != 1:
     errors.append("WorldFrag's shadow must be assigned in R_SetWorldFrag alone")

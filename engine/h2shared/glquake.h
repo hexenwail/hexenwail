@@ -509,6 +509,7 @@ extern	cvar_t	r_clearcolor;
 extern	cvar_t	r_alphasort;
 extern	cvar_t	r_vm_watch;	/* log viewmodel draw-state transitions (uhexen2-ac4c) */
 extern	cvar_t	r_external_textures;
+extern	cvar_t	r_texture_streaming;
 void R_TextureExternal_Deprecated (cvar_t *var);	/* uhexen2-yz1b */
 extern	cvar_t	r_texture_external;
 extern	cvar_t	r_texture_external_hud;
@@ -520,9 +521,7 @@ extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;
 extern	cvar_t	r_gloss_exponent;
 
-/* True when the loaded map has any material sidecar; set once per
- * map by R_NewMap.  Gates the world shader's material path so a map without
- * them never enters it.  uhexen2-mfql. */
+/* Set on map load, video restart or first streamed material. */
 extern	qboolean gl_materialmaps_present;
 void	GL_MaterialParams (float *out);	/* the world material vec3, #450 W2 */
 void	GL_BindMaterialMaps (const texture_t *t);

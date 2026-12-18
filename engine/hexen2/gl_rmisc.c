@@ -510,6 +510,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_clearcolor);
 	Cvar_SetCallback (&r_clearcolor, R_SetClearColor_f);
 	Cvar_RegisterVariable (&r_external_textures);
+	Cvar_RegisterVariable (&r_texture_streaming);
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
 	Cvar_RegisterVariable (&r_texture_external_hud);
@@ -732,11 +733,7 @@ void R_NewMap (void)
 	memset (&r_worldentity, 0, sizeof(r_worldentity));
 	r_worldentity.model = cl.worldmodel;
 
-	/* Ask once per map whether the world shader's material path has any
-	 * work to do.  Placed here rather than at texture-load time because a
-	 * map's textures arrive across several Mod_LoadTextures calls (the
-	 * world plus any .bsp entity models), and this runs after all of them.
-	 * uhexen2-mfql. */
+	/* Streamed sidecars can also enable the material path at first bind. */
 	gl_materialmaps_present = Mod_MaterialMapsPresent ();
 
 	if (!cl.worldmodel) {

@@ -49,6 +49,17 @@ On Linux and other case-sensitive systems, file and directory names are
 matched without regard to case, so `Textures/KEEP1/Rtex395.TGA` is found for
 `textures/keep1/rtex395`.
 
+### Loading textures on demand
+
+Set `r_texture_streaming 1` before loading a map to defer wall, fence and
+liquid textures until they come into view. The first use loads the texture
+and its glow and material maps together. Sky layers still load with the map.
+
+This saves loading time and video memory for areas you never visit. A large
+texture can cause a pause when you first see it. Once loaded, it stays in
+memory until the usual map or video reset. Use `r_texture_streaming 0`
+(the default) and reload the map to load everything up front.
+
 ### Search order
 
 The active mod takes priority over lower game directories, even across

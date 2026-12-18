@@ -1019,13 +1019,6 @@ first load did, replacements and material maps included (#430).
 */
 static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 {
-	/* A reload finds the names of the dead context here; every branch
-	 * below that uploads nothing must leave 0, as the first load did. */
-	tx->gl_fb_texturenum = 0;
-	tx->gl_norm_texturenum = 0;
-	tx->gl_gloss_texturenum = 0;
-	tx->gl_orm = false;
-
 	if (!strncmp(tx->name,"sky",3))
 	{
 		R_InitSky (tx);
@@ -1138,6 +1131,39 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 			Mod_LoadMaterialMaps (tx->name, modelname, &tx->gl_norm_texturenum,
 					      &tx->gl_gloss_texturenum, &tx->gl_orm);
 	}
+}
+
+/* The BSP already retains all four indexed mip levels. Delay the entire
+ * choice of embedded vs external, including its matching sidecars, so a
+ * hidden surface costs neither a file search nor a temporary GPU texture.
+ * Sky setup also derives map state (including the fast-sky colour). */
+static void Mod_PrepareBrushTexture (texture_t *tx, const char *modelname)
+{
+	tx->gl_texturenum = 0;
+	/* A reload finds the names of the dead context here; every branch
+	 * below that uploads nothing must leave 0, as the first load did. */
+	tx->gl_fb_texturenum = 0;
+	tx->gl_norm_texturenum = 0;
+	tx->gl_gloss_texturenum = 0;
+	tx->gl_orm = false;
+
+	if (r_texture_streaming.integer && r_external_textures.integer &&
+	    strncmp (tx->name, "sky", 3))
+	{
+		/* mod_known owns the name for the lifetime of this texture, also
+		 * for inline *N models which share the parent's texture array. */
+		tx->pending_bsp = modelname;
+		return;
+	}
+	tx->pending_bsp = NULL;
+	Mod_UploadBrushTexture (tx, modelname);
+}
+
+void Mod_UploadPendingTexture (texture_t *tx)
+{
+	const char *name = tx->pending_bsp;
+	tx->pending_bsp = NULL;
+	Mod_UploadBrushTexture (tx, name);
 }
 
 /*
@@ -1335,7 +1361,7 @@ bsp_tex_internal:
 			continue;
 #endif
 
-		Mod_UploadBrushTexture (tx, loadmodel->name);
+		Mod_PrepareBrushTexture (tx, loadmodel->name);
 	}
 
 	/* The jsHexen2 shine / overlay class (#809), by name, for the WAL and
@@ -1462,7 +1488,7 @@ static void Mod_ReloadBrushTextures (qmodel_t *mod)
 	for (j = 0; j < mod->numtextures; j++)
 	{
 		if (mod->textures[j])
-			Mod_UploadBrushTexture (mod->textures[j], mod->name);
+			Mod_PrepareBrushTexture (mod->textures[j], mod->name);
 	}
 }
 
