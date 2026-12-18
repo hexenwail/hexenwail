@@ -3561,11 +3561,7 @@ static void R_RecursiveWorldNode (mnode_t *node)
 		 * the other side of it -- so this drops work, not geometry.  1
 		 * restores the pre-FitzQuake behaviour for a map that turns out
 		 * to depend on it.  uhexen2-a5nn.11.
-		 *
-		 * The GPU cull path needs no matching gate: it already excludes
-		 * SURF_DRAWSKY from its marksurface list at build time
-		 * (gl_worldcull.c), and the non-sky faces of a sky leaf reach it
-		 * through their other leaf. */
+		 * The compute path applies the same rule to its leaf mask. */
 		if (pleaf->contents == CONTENTS_SKY && !r_oldskyleaf.integer)
 			c = 0;
 		if (c)

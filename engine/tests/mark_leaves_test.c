@@ -2,6 +2,7 @@
 #include <assert.h>
 #ifdef GLQUAKE
 #include "gl_rmain.c"
+#include "gl_worldcull.c"
 #else
 #include "r_main.c"
 #endif
@@ -30,6 +31,42 @@ static void Frame (int eye, int novis, int expected)
 	assert ((left.visframe == r_visframecount) == !!(expected & FIRST));
 	assert ((right.visframe == r_visframecount) == !!(expected & SECOND));
 }
+
+#ifdef GLQUAKE
+static void CheckCullMask (void)
+{
+	mleaf_t cells[33] = {0};
+	qmodel_t world = {.leafs = cells, .numleafs = 32};
+	unsigned int bits[2];
+	byte pvs[] = {1, 0, 2, 0xc0};
+
+	cl.worldmodel = &world;
+	r_oldviewleaf = NULL;
+	r_viewleaf = &cells[1];
+	cells[1].compressed_vis = pvs;
+	cells[31].contents = CONTENTS_SKY;
+	vis_bits = bits;
+	vis_bytes = sizeof(bits);
+	R_MarkLeaves ();
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && bits[1] == 1);
+	wc_last_leaf = r_oldviewleaf = r_viewleaf;
+	r_oldskyleaf.integer = 1;
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 0x80000002u && bits[1] == 1);
+	r_novis.integer = 1;
+	R_MarkLeaves ();
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 0xfffffffeu && bits[1] == 1);
+	r_oldskyleaf.integer = 0;
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 0x7ffffffeu && bits[1] == 1);
+	r_novis.integer = 0;
+	R_MarkLeaves ();
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && bits[1] == 1);
+}
+#endif
 
 int main (void)
 {
@@ -67,5 +104,8 @@ int main (void)
 	leaves[2].visframe = 0;
 	Frame (1, 1, ALL);
 	Frame (1, 0, FIRST);
+#ifdef GLQUAKE
+	CheckCullMask ();
+#endif
 	return 0;
 }
