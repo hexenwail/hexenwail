@@ -483,6 +483,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_lerp_fixed);
 	Cvar_RegisterVariable (&r_lerp_muzzle);
 	Cvar_RegisterVariable (&r_lerp_model_light);
+	Cvar_RegisterVariable (&r_lightprobes);
 	Cvar_RegisterVariable (&r_lerp_complete);
 	Cvar_RegisterVariable (&r_nolerp_list);
 	Cvar_SetCallback (&r_nolerp_list, R_Model_ExtraFlags_List_f);
@@ -760,6 +761,7 @@ void R_NewMap (void)
 	r_viewleaf = NULL;
 	R_ClearParticles ();
 	R_ClearDecals ();
+	R_ClearLightProbes ();
 	R_ClearPointFile ();
 
 	/* A world with no visdata is a world vis never ran on -- most often

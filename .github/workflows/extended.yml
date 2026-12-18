@@ -376,6 +376,11 @@ jobs:
                 -Iengine/hexen2 -Iengine/h2shared -Icommon \
                 -o decal_project_test engine/tests/decal_project_test.c -lm
               ./decal_project_test
+              cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
+                -Iengine/hexen2 -Iengine/h2shared -Icommon \
+                -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                -o lightprobe_test engine/tests/lightprobe_test.c -lm
+              ./lightprobe_test
             done'
 
       - name: Test vid_restart re-uploads every brush model's textures

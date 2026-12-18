@@ -261,6 +261,7 @@ cvar_t	r_lerp_viewmodel = {"r_lerp_viewmodel", "0", CVAR_ARCHIVE};
 cvar_t	r_lerp_fixed = {"r_lerp_fixed", "0", CVAR_ARCHIVE};
 cvar_t	r_lerp_muzzle = {"r_lerp_muzzle", "0", CVAR_ARCHIVE};
 cvar_t	r_lerp_model_light = {"r_lerp_model_light", "0", CVAR_ARCHIVE};
+cvar_t	r_lightprobes = {"r_lightprobes", "0", CVAR_ARCHIVE};
 /* When 1 (default), world-model lerp uses a halved effective duration so
  * the blend completes by the midpoint of the inter-pose interval — the
  * eye then reads a crisp target pose for the remainder.  Matches the
@@ -2623,6 +2624,17 @@ static void AliasModelGetLightInfo (entity_t *e)
 	ambientlight = shadelight = R_LightPointColor (adjust_origin, &e->lightcache);
 }
 
+static void AliasModelSampleLight (entity_t *e)
+{
+	/* With shadows the floor was sampled before the lighting overrides.
+	 * Only ordinary world models get the indirect term, never the weapon
+	 * (its light level feeds monster AI) or an authored light style. */
+	if (!r_shadows.integer)
+		AliasModelGetLightInfo (e);
+	if (r_lightprobes.integer)
+		ambientlight = shadelight = R_AddLightProbe (e->lightcache.pos, ambientlight);
+}
+
 /*
 ===============
 R_CausticsIntensity
@@ -3033,8 +3045,7 @@ static void R_DrawAliasModel (entity_t *e)
 	else
 	{
 		sampled = true;
-		if (!r_shadows.integer)
-			AliasModelGetLightInfo (e);
+		AliasModelSampleLight (e);
 
 		/* THE ONE ARM OF THIS CHAIN THAT TAKES DYNAMIC LIGHT, and so the
 		 * only one phase C can move to the GPU (uhexen2-waum).  When the
@@ -4416,8 +4427,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	else
 	{
 		sampled = true;
-		if (!r_shadows.integer)
-			AliasModelGetLightInfo(e);
+		AliasModelSampleLight (e);
 
 		/* See the twin of this loop in R_DrawAliasModel for why it stands
 		 * down and what that costs.  uhexen2-waum. */
@@ -5289,6 +5299,8 @@ static void R_DumpAliasInfo (void)
 		/* NULL cache: a debug dump must not seed or disturb the
 		 * entity's real light cache. */
 		amb = R_LightPointColor(adjust_origin, NULL);
+		if (r_lightprobes.integer)
+			amb = R_AddLightProbe (adjust_origin, amb);
 
 		Con_Printf("%3d %4d %-30s %-30s (%7.1f %7.1f %7.1f) amb=%6.1f lc=(%6.1f %6.1f %6.1f)\n",
 			   i, (int)(e - cl_entities), e->model->name, fbuf,

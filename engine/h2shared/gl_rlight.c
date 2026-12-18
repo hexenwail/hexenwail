@@ -27,6 +27,7 @@
 #include "gl_lightcluster.h"
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
+#include "gl_lightprobe.h"
 
 static int	r_dlightframecount;
 
@@ -538,7 +539,7 @@ static void InterpolateLightmap (vec3_t color, msurface_t *surf, int ds, int dt)
 {
 	byte	*lightmap;
 	float	scale;
-	int	maps, line3,
+	int	maps, line3, step,
 		dsfrac = ds & 15,
 		dtfrac = dt & 15,
 		r00 = 0, g00 = 0, b00 = 0,
@@ -546,24 +547,28 @@ static void InterpolateLightmap (vec3_t color, msurface_t *surf, int ds, int dt)
 		r10 = 0, g10 = 0, b10 = 0,
 		r11 = 0, g11 = 0, b11 = 0;
 
-	line3 = ((surf->extents[0]>>4) + 1) * 3;
-	lightmap = surf->samples + ((dt>>4) * ((surf->extents[0]>>4) + 1) + (ds>>4)) * 3;
+	/* A hit on the final luxel has zero fractional weight beyond it.
+	 * Repeat that tap rather than reading past the row or style. */
+	int width = (surf->extents[0] >> 4) + 1;
+	step = dsfrac ? 3 : 0;
+	line3 = dtfrac ? width * 3 : 0;
+	lightmap = surf->samples + ((dt >> 4) * width + (ds >> 4)) * 3;
 	for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
 	{
 		scale = (float) d_lightstylevalue[surf->styles[maps]] * 1.0 / 256.0;
 		r00 += (float) lightmap[0] * scale;
 		g00 += (float) lightmap[1] * scale;
 		b00 += (float) lightmap[2] * scale;
-		r01 += (float) lightmap[3] * scale;
-		g01 += (float) lightmap[4] * scale;
-		b01 += (float) lightmap[5] * scale;
+		r01 += (float) lightmap[step+0] * scale;
+		g01 += (float) lightmap[step+1] * scale;
+		b01 += (float) lightmap[step+2] * scale;
 		r10 += (float) lightmap[line3+0] * scale;
 		g10 += (float) lightmap[line3+1] * scale;
 		b10 += (float) lightmap[line3+2] * scale;
-		r11 += (float) lightmap[line3+3] * scale;
-		g11 += (float) lightmap[line3+4] * scale;
-		b11 += (float) lightmap[line3+5] * scale;
-		lightmap += ((surf->extents[0] >> 4) + 1) * ((surf->extents[1] >> 4) + 1) * 3;
+		r11 += (float) lightmap[line3+step+0] * scale;
+		g11 += (float) lightmap[line3+step+1] * scale;
+		b11 += (float) lightmap[line3+step+2] * scale;
+		lightmap += width * ((surf->extents[1] >> 4) + 1) * 3;
 	}
 
 	color[0] += (float) ((int) ((((((((r11-r10) * dsfrac) >> 4) + r10)-((((r01-r00) * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) + r00)));
@@ -714,5 +719,83 @@ float R_LightPointColor (vec3_t p, lightcache_t *cache)
 		InterpolateLightmap (lightcolor, cl.worldmodel->surfaces + cache->surfidx - 1, cache->ds, cache->dt);
 
 	return (lightcolor[0] + lightcolor[1] + lightcolor[2]) / 3.0;
+}
+
+/* A local probe samples the four walls and ceiling around a model. The
+ * floor is already in lightcolor. Cache the hits, not their colours: a
+ * flickering lightstyle must still animate on a stationary model. Keep
+ * the cache bounded rather than growing every entity_t by five traces. */
+typedef struct
+{
+	int surfidx, ds, dt;
+} probe_hit_t;
+
+static const vec3_t probe_rays[] = {
+	{256, 0, 0}, {-256, 0, 0}, {0, 256, 0}, {0, -256, 0}, {0, 0, 256}
+};
+enum { PROBE_RAYS = sizeof(probe_rays) / sizeof(probe_rays[0]) };
+
+typedef struct
+{
+	vec3_t pos;
+	qboolean valid;
+	int count;
+	probe_hit_t hits[PROBE_RAYS];
+} lightprobe_t;
+
+static lightprobe_t lightprobes[512];
+
+void R_ClearLightProbes (void)
+{
+	memset (lightprobes, 0, sizeof(lightprobes));
+}
+
+float R_AddLightProbe (const vec3_t pos, float ambient)
+{
+	lightprobe_t *probe;
+	vec3_t sum = {0, 0, 0};
+	unsigned int key;
+	int i;
+	float weight;
+
+	if (ambient >= 96 || r_fullbright.integer)
+		return ambient;
+
+	/* Only the bucket is quantized. Never share a hit through a wall. */
+	key = (int)pos[0] * 73856093u ^ (int)pos[1] * 19349663u ^ (int)pos[2] * 83492791u;
+	probe = &lightprobes[key % (sizeof(lightprobes) / sizeof(lightprobes[0]))];
+	if (!probe->valid || !VectorCompare (probe->pos, pos))
+	{
+		probe->valid = true;
+		probe->count = 0;
+		VectorCopy (pos, probe->pos);
+		for (i = 0; i < PROBE_RAYS; i++)
+		{
+			vec3_t end;
+			probe_hit_t *hit = &probe->hits[probe->count];
+			VectorAdd (pos, probe_rays[i], end);
+			if (R_TraceLightProbe (cl.worldmodel, pos, end, &hit->surfidx, &hit->ds, &hit->dt))
+				probe->count++;
+		}
+	}
+
+	if (!probe->count)
+		return ambient;
+	for (i = 0; i < probe->count; i++)
+	{
+		const probe_hit_t *hit = &probe->hits[i];
+		InterpolateLightmap (sum, cl.worldmodel->surfaces + hit->surfidx - 1, hit->ds, hit->dt);
+	}
+
+	/* Lift only channels darker than their surroundings. Fade the fill
+	 * out as the floor brightens, before adding any dynamic lights. */
+	weight = 0.3f * (1.0f - ambient / 96.0f);
+	for (i = 0; i < 3; i++)
+	{
+		float delta = sum[i] / probe->count - lightcolor[i];
+		if (delta > 0)
+			lightcolor[i] += delta * weight;
+	}
+	return (lightcolor[0] + lightcolor[1] + lightcolor[2]) / 3.0f;
 }
 

@@ -481,6 +481,7 @@ extern	cvar_t	r_lerp_viewmodel;
 extern	cvar_t	r_lerp_fixed;
 extern	cvar_t	r_lerp_muzzle;
 extern	cvar_t	r_lerp_model_light;
+extern	cvar_t	r_lightprobes;
 void R_AliasMuzzleFlash (int entitynum, qboolean event);
 extern	cvar_t	r_lerp_complete;
 extern	cvar_t	r_nolerp_list;
@@ -727,6 +728,8 @@ void R_BuildFrustum (const vec3_t origin, const vec3_t pn, const vec3_t right,
 		     const vec3_t up, float fov_x, float fov_y, mplane_t out[4]);
 void R_AnimateLight(void);
 float R_LightPointColor (vec3_t p, lightcache_t *cache);
+void R_ClearLightProbes (void);
+float R_AddLightProbe (const vec3_t pos, float ambient);
 void GL_BuildLightmaps (void);
 void R_BuildWorldVBO (void);
 void R_FreeWorldVBO (void);
