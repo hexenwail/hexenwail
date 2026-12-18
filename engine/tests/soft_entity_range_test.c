@@ -74,6 +74,14 @@ static void CheckAlphaSort (void)
 	CheckOrder (0, 0, original);
 	CheckOrder (1, 1, original);
 	CheckOrder (1, 0, sorted);
+
+	/* A solid override moves the near alias into the first pass. An
+	 * explicitly faded, otherwise opaque entity goes into the sort. */
+	entity_t *overridden[] = {&close, &opaque_sprite, &distant, &cutout, &tie_sprite, &tie_alias, &opaque_alias};
+	r_model_alpha.value = 1;
+	opaque_alias.alpha = 128;
+	CheckOrder (1, 0, overridden);
+	assert (close.alpha == ENTALPHA_DEFAULT && opaque_alias.alpha == 128);
 }
 
 static void Check (entity_t *ent, float radius, int expected)
@@ -133,7 +141,7 @@ int main (void)
 	cl.viewentity = 1;
 	cl_numvisedicts = 1;
 	r_drawentities.integer = 1;
-	gl_spritealpha.value = r_fx_alpha.value = -1;
+	gl_spritealpha.value = r_fx_alpha.value = r_model_alpha.value = -1;
 	// (2, -3, 6) from the camera, exactly seven units in 3-D.
 	r_origin[0] = 10;
 	r_origin[1] = 20;
@@ -150,6 +158,12 @@ int main (void)
 	Check (&ent, 6.99f, 0);
 	Check (&ent, 0, 1);
 	Check (&ent, -1, 1);
+	r_model_alpha.value = 0;
+	Check (&ent, 0, 0);
+	ent.alpha = ENTALPHA_ONE;
+	Check (&ent, 0, 1);
+	ent.alpha = ENTALPHA_DEFAULT;
+	r_model_alpha.value = -1;
 
 	cl_entities[1] = ent;
 	Check (&cl_entities[1], 0, 0);

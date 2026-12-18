@@ -186,6 +186,10 @@ see through overlapping effects. Set `r_alphasort 0` for the original
 entity order, or `1` to restore sorting. The setting is saved, but
 `map_checks 1` temporarily disables sorting.
 
+For translucent models, `r_model_alpha 0.5` draws half the pixels in a
+dot pattern. Use `0` to hide them, `1` for solid models or `-1` for the
+original palette blending. A model's own explicit opacity takes priority.
+
 Use `r_fx_alpha 0.5` for half-opacity translucent sprites, or
 `gl_spritealpha 90` to fade indexed sprites too (0–255). The software
 renderer uses a dot pattern for these overrides. The first setting wins

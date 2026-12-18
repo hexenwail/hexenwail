@@ -139,6 +139,33 @@ static inline void do_PolysetDrawFinalVerts (finalvert_t *pv)
 	}
 }
 
+/* Shared by the original vertices, subdivision midpoints and affine
+ * spans. The caller has already tested depth. */
+static inline void D_PolysetTranslucentPixel (byte *dest, short *zbuf, int z,
+		byte texel, const byte *lightmap, int x, int y)
+{
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0)
+	{
+		/* Index zero is a hole in DRF_TRANSLUCENT skins, but a real
+		 * colour on ordinary models faded by per-entity alpha. */
+		if (!texel && (currententity->drawflags & DRF_TRANSLUCENT))
+			return;
+		if (r_alias_coverage < 16 && !Stipple_Passes (x, y, r_alias_coverage))
+			return;
+		*dest = lightmap[texel];
+		if (r_alias_coverage == 16 || currententity == &cl.viewent)
+			*zbuf = z;
+		return;
+	}
+#endif
+	if (texel)
+	{
+		*dest = mainTransTable[(lightmap[texel] << 8) + *dest];
+		*zbuf = z;
+	}
+}
+
 static inline void do_PolysetDrawFinalVertsT (finalvert_t *pv)
 {
 	int		z;
@@ -152,18 +179,9 @@ static inline void do_PolysetDrawFinalVertsT (finalvert_t *pv)
 		zbuf = zspantable[pv->v[1]] + pv->v[0];
 		if (z >= *zbuf)
 		{
-			const byte color_map_idx = skintable[pv->v[3]>>16][pv->v[2]>>16];
-
-			if (color_map_idx != 0)
-			{
-				unsigned int	pix, pix2;
-
-				*zbuf = z;
-				pix = ((byte *)acolormap)[color_map_idx + (pv->v[4] & 0xFF00)];
-				pix2 = d_viewbuffer[d_scantable[pv->v[1]] + pv->v[0]];
-				pix = mainTransTable[(pix<<8) + pix2];
-				d_viewbuffer[d_scantable[pv->v[1]] + pv->v[0]] = pix;
-			}
+			D_PolysetTranslucentPixel (d_viewbuffer + d_scantable[pv->v[1]] + pv->v[0],
+					zbuf, z, skintable[pv->v[3]>>16][pv->v[2]>>16],
+					(byte *)acolormap + (pv->v[4] & 0xFF00), pv->v[0], pv->v[1]);
 		}
 	}
 }
@@ -261,6 +279,13 @@ static inline void do_PolysetDrawFinalVertsT5 (finalvert_t *pv)
 
 void D_PolysetDrawFinalVerts (finalvert_t *pv1, finalvert_t *pv2, finalvert_t *pv3)
 {
+#ifdef WEBSOFT
+	if (r_alias_coverage < 16)
+	{
+		D_PolysetDrawFinalVertsT (pv1, pv2, pv3);
+		return;
+	}
+#endif
 	do_PolysetDrawFinalVerts (pv1);
 	do_PolysetDrawFinalVerts (pv2);
 	do_PolysetDrawFinalVerts (pv3);
@@ -441,18 +466,9 @@ split:
 	zbuf = zspantable[new_p[1]] + new_p[0];
 	if (z >= *zbuf)
 	{
-		const byte color_map_idx = skintable[new_p[3]>>16][new_p[2]>>16];
-
-		if (color_map_idx != 0)
-		{
-			unsigned int	pix, pix2;
-
-			*zbuf = z;
-			pix = d_pcolormap[color_map_idx];
-			pix2 = d_viewbuffer[d_scantable[new_p[1]] + new_p[0]];
-			pix = mainTransTable[(pix<<8) + pix2];
-			d_viewbuffer[d_scantable[new_p[1]] + new_p[0]] = pix;
-		}
+		D_PolysetTranslucentPixel (d_viewbuffer + d_scantable[new_p[1]] + new_p[0],
+				zbuf, z, skintable[new_p[3]>>16][new_p[2]>>16],
+				d_pcolormap, new_p[0], new_p[1]);
 	}
 
 nodraw:
@@ -1060,7 +1076,12 @@ void D_PolysetDraw (void)
 
 	if (r_affinetridesc.drawtype)
 	{
-		D_DrawSubdiv ();
+#ifdef WEBSOFT
+		if (r_alias_coverage < 16)
+			D_DrawSubdivT ();
+		else
+#endif
+			D_DrawSubdiv ();
 	}
 	else
 	{
@@ -1391,6 +1412,14 @@ static void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 	int		lzi;
 	short		*lpz;
 
+#ifdef WEBSOFT
+	if (r_alias_coverage < 16)
+	{
+		D_PolysetDrawSpans8T (pspanpackage);
+		return;
+	}
+#endif
+
 	do
 	{
 		lcount = d_aspancount - pspanpackage->count;
@@ -1455,7 +1484,9 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 	int		llight;
 	int		lzi;
 	short		*lpz;
-	byte		btemp;
+	/* Span counts are offsets from the first right vertex, even on
+	 * the second edge. Rows advance through the same span array. */
+	int		y = pedgetable->prightedgevert0[1] + (pspanpackage - a_spans);
 
 	do
 	{
@@ -1474,6 +1505,7 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 
 		if (lcount)
 		{
+			int x = pedgetable->prightedgevert0[0] + pspanpackage->count;
 			lpdest = (byte *) pspanpackage->pdest;
 			lptex = pspanpackage->ptex;
 			lpz = pspanpackage->pz;
@@ -1484,16 +1516,10 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 
 			do
 			{
-				const byte color_map_idx = lptex[0];
-				if (color_map_idx != 0)
-				{
-					if ((lzi >> 16) >= *lpz)
-					{
-						btemp = ((byte *) acolormap)[color_map_idx + D_PolysetLightOffset(llight)];
-						*lpdest = mainTransTable[(btemp<<8) + (*lpdest)];
-						*lpz = lzi >> 16;
-					}
-				}
+				if ((lzi >> 16) >= *lpz)
+					D_PolysetTranslucentPixel (lpdest, lpz, lzi >> 16, *lptex,
+							(byte *)acolormap + D_PolysetLightOffset(llight), x, y);
+				x++;
 				lpdest++;
 				lzi += r_zistepx;
 				lpz++;
@@ -1511,6 +1537,7 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 			} while (--lcount);
 		}
 
+		y++;
 		pspanpackage++;
 	} while (pspanpackage->count != -999999);
 }
