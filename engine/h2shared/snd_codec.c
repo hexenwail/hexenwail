@@ -35,6 +35,7 @@
 #include "snd_xmp.h"
 #include "snd_umx.h"
 #include "snd_opus.h"
+#include "snd_ffmpeg.h"
 #include "snd_timidity.h"
 
 
@@ -63,6 +64,12 @@ void S_CodecInit (void)
 
 	/* Register in the inverse order
 	 * of codec choice preference: */
+#ifdef USE_CODEC_FFMPEG
+	S_CodecRegister(&ffmpeg_wma_codec);
+	S_CodecRegister(&ffmpeg_ac3_codec);
+	S_CodecRegister(&ffmpeg_aac_codec);
+	S_CodecRegister(&ffmpeg_m4a_codec);
+#endif
 	S_CodecRegister(&wav_codec);
 #ifdef USE_CODEC_FLAC
 	S_CodecRegister(&flac_codec);

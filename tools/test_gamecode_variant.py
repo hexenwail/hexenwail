@@ -660,7 +660,7 @@ def composition_checks(flake):
     release tree too; this catches the two bundles CI does not build."""
     errs = []
     want = {
-        "nixos-bundled": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
+        "bundleClient": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
         "h2ded-bundled": ["cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/"],
         "release": ["${self.packages.${system}.gamecode-jshexen2}/share/hexenwail/variants \\\n"
                     "              $out/release/gamecode/",

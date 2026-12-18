@@ -95,6 +95,7 @@ void S_CodecUtilClose(snd_stream_t **stream);
 #define CODECTYPE_VORBIS	(1U << 5)
 #define CODECTYPE_OPUS		(1U << 6)
 #define CODECTYPE_UMX		(1U << 7)
+#define CODECTYPE_FFMPEG	(1U << 8)
 
 #define CODECTYPE_WAVE		CODECTYPE_WAV
 #define CODECTYPE_MIDI		CODECTYPE_MID

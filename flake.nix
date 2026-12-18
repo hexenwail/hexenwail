@@ -379,9 +379,6 @@
               runHook postInstall
             '';
           });
-        in {
-          # Native client with Nix store rpaths.
-          nixos = linuxClient pkgs linuxBuildAttrs;
 
           # The engine plus the gamecode it should run: what `nix run` and
           # `nix profile install` give you.  uhexen2-9die.
@@ -402,9 +399,8 @@
           # at ../share/hexenwail, which is PR_FindBundleDir()'s layer 2.
           # HexenWorld clients need both string tables, not server bytecode
           # (#214, #167). See docs/GAMECODE.md for the server packages.
-          nixos-bundled =
+          bundleClient = nixosPkg:
             let
-              nixosPkg = self.packages.${system}.nixos;
               gamecodePkg = self.packages.${system}.gamecode;
               jshexen2Pkg = self.packages.${system}.gamecode-jshexen2;
             in pkgs.runCommand "hexenwail-bundled-${nixosPkg.version}" {
@@ -448,6 +444,16 @@
               # namespace, so value 1's flat paths above are unchanged.
               cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
+        in {
+          # Native client with Nix store rpaths.
+          nixos = linuxClient pkgs linuxBuildAttrs;
+          nixos-bundled = bundleClient self.packages.${system}.nixos;
+
+          # Keep libav* out of the default client and release packages.
+          ffmpeg-music = bundleClient (linuxClient pkgs (linuxBuildAttrs // {
+            buildInputs = linuxBuildAttrs.buildInputs ++ [ pkgs.ffmpeg-headless ];
+            cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DUSE_CODEC_FFMPEG=ON" ];
+          }));
 
           # Same composition for the dedicated server.  h2ded runs
           # PR_LoadProgs() exactly as the client does, so a bare .#h2ded has

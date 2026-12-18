@@ -163,6 +163,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 
 ### Audio
 - Ogg Vorbis, Opus, MP3, FLAC and WAV music. ALL CODECS tries the map's song name (including the original MIDI) before its numbered track; CD ONLY tries the track first, then the name.
+- Optional [FFmpeg music build](docs/README.music) for AAC (`.m4a` or `.aac`), AC-3 and WMA. Not required for the standard formats.
 - Tracker music via libxmp (MOD/S3M/XM/IT) and UMX containers
 - MIDI via FluidSynth (Linux) or native Windows MIDI, with soundfont auto-detection; libTiMidity plays the same soundfont as a fallback wherever FluidSynth isn't found
 - Per-mod music subdirs (`<gamedir>/music/<author>/`)
@@ -230,6 +231,7 @@ cmake .. && make -j$(nproc)
 **Nix:**
 ```bash
 nix build              # NixOS
+nix build .#ffmpeg-music  # NixOS with extra music formats
 nix build .#linux-fhs  # Portable Linux binary
 nix build .#win64      # Windows 64-bit (cross-compiled)
 nix build .#gles       # Desktop client on the GLES 3 tier (the WebGL2 render path)
@@ -270,6 +272,7 @@ Resolved from the system or the Nix flake rather than vendored:
 - [libogg/libvorbis](https://xiph.org/) (BSD-3) — OGG Vorbis audio
 - [libopus/opusfile](https://opus-codec.org/) (BSD-3) — Opus audio
 - [libxmp](https://github.com/libxmp/libxmp) (MIT) — tracker music (MOD, S3M, XM, IT)
+- [FFmpeg](https://ffmpeg.org/legal.html) (LGPL or GPL depending on configuration) — optional music decoder, not linked in release builds
 - [FluidSynth](https://www.fluidsynth.org/) (LGPL-2.1) — MIDI synthesis, pulling [libsndfile](https://libsndfile.github.io/libsndfile/) (LGPL-2.1) and [FLAC](https://xiph.org/flac/) (BSD-3) through pkg-config
 - [ALSA](https://www.alsa-project.org/) (LGPL-2.1) — Linux audio output
 - zlib (Zlib) and the system OpenGL loader

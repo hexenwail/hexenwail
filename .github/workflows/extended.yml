@@ -515,6 +515,18 @@ jobs:
           utils=$(nix build .#utils --no-link --print-out-paths)
           printf 'gamecode=%s\nutils=%s\n' "$gamecode" "$utils" >> "$GITHUB_ENV"
 
+      - name: Decode and loop FFmpeg music on synthetic content
+        run: |
+          set -euo pipefail
+          engine=$(nix build .#ffmpeg-music --no-link --print-out-paths)
+          stock=$(nix build .#default --no-link --print-out-paths)
+          for client in "$engine" "$stock"; do
+            test -s "$client/share/hexenwail/variants/jshexen2/portals/progs.dat"
+          done
+          python3 tools/mk-synth-testgame.py "$RUNNER_TEMP/music" --utils "$utils/bin"
+          nix shell --inputs-from . nixpkgs#ffmpeg-headless -c \
+            python3 tools/test_ffmpeg_music.py "$engine/bin/hexenwail" "$RUNNER_TEMP/music"
+
       # A school fish writes fish_leader_count only through leaders that are
       # still fish; the counter shares the player's camera_time slot (#759).
       # fish_friends walks a chain of leaders only while they are live fish,

@@ -233,8 +233,9 @@ CD ONLY
     music/track03.ogg, .opus, .mp3, .flac or .wav
     (and the same in music/<subfolder>/)
 
-  using the same game folder priority as above. Only those five formats
-  count as CD rips here: no trackers, no MIDI. This step needs
+  using the same game folder priority as above. The optional FFmpeg
+  build adds four more extensions (section 5). Trackers and MIDI do
+  not count as CD rips here. This step needs
   bgm_extmusic 1, which the menu's CD ONLY sets; with it at 0 (from the
   console or a config file) it is skipped, and with developer 1 the
   engine prints "BGM: external music disabled".
@@ -331,6 +332,19 @@ The engine prints what it has at startup, for example:
 If a rip format is missing from "stream codecs", that build cannot
 play it. Check the separate MIDI driver line for MIDI support.
 
+For AAC (.m4a or .aac), AC-3 (.ac3) and Windows Media Audio (.wma),
+build the optional native client with "nix build .#ffmpeg-music".
+For a CMake build, set -DUSE_CODEC_FFMPEG=ON with FFmpeg 6 or newer
+development files for libavformat, libavcodec, libavutil and
+libswresample available through pkg-config. Installing the ffmpeg
+command does not add formats to an existing client.
+
+Look for "m4a aac ac3 wma" on the stream codecs line. This build
+tries those extensions in that order after the standard digital
+formats, before MIDI. Try "music casa1.m4a" for data1/music/casa1.m4a.
+Numbered rips such as music/track02.wma work too. MUSIC PACK and
+startup music still require Ogg Vorbis or MP3.
+
 MIDI is played by the system's MIDI synthesizer on Windows, by
 FluidSynth with a SoundFont on Linux and macOS (set snd_soundfont to a
 .sf2 file to choose your own), and by the built-in TiMidity player
@@ -345,9 +359,9 @@ format only in the "music" folder.
 
 music <name>
   Plays a music file now. Without an extension, as in "music meso3",
-  it tries music/meso3 with .ogg, .opus, .mp3, .flac, .wav, .it, .s3m,
-  .xm, .mod, .umx and then midi/meso3.mid, stopping at the first one
-  that plays. Use an extension to test a specific file:
+  it tries the available formats in the order shown by "BGM: stream
+  codecs" and then midi/meso3.mid, stopping at the first one that
+  plays. Use an extension to test a specific file:
   "music tulku1.ogg" cannot fall back to the original MIDI. Include
   any subfolder yourself, as in "music cd-rips/tulku1.ogg". Unlike
   map playback, this command tries formats before comparing folders,
