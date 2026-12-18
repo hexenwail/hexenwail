@@ -124,6 +124,13 @@ in place. Both `gl_waterwarp_amount` and `gl_waterwarp_speed` default to
 `0.5` and accept `0` to `4`. **Water Warp** (`r_waterwarp`) is separate:
 it distorts the whole view while submerged.
 
+**Water Tint** changes the underwater colour: Classic, Blue, Green or
+Clear. To remove the tint in water, slime and lava without turning off
+**Water Warp**, set `gl_cshiftpercent_contents 0`. Damage flashes, pickup
+flashes and power-up tints have their own strengths: `gl_cshiftpercent_damage`,
+`gl_cshiftpercent_bonus` and `gl_cshiftpercent_powerup`. Each defaults to
+`100` (full strength).
+
 **Muzzle Flashes** controls the muzzle light and acid flash sprite.
 **Wall Torch DLs** controls
 dynamic lights on live torch entities, including models added through
