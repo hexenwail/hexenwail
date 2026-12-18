@@ -1032,17 +1032,17 @@ unsigned int gl_quakepalette[256];
 static GLuint Mod_LoadFullbrightTexture (const char *, const byte *, int, int, int);
 
 /* A precached model can be the first Quake asset loaded, before any BSP. */
-static qboolean Mod_UsesQuakePalette (void)
+static qboolean Mod_UsesQuakePalette (const qmodel_t *mod)
 {
 	static qboolean ready;
 	const byte *pal;
 	int i;
 
-	if (loadmodel->path_id != 0 || loadmodel->is_placeholder)
+	if (mod->path_id != 0 || mod->is_placeholder)
 		return false;
 	if (!ready)
 	{
-		pal = Mod_QuakePalette (loadmodel->path_id);
+		pal = Mod_QuakePalette (mod->path_id);
 		for (i = 0; i < 256; i++)
 		{
 			byte *rgba = (byte *)&gl_quakepalette[i];
@@ -1225,7 +1225,7 @@ Mod_LoadTextures
 static void Mod_LoadTextures (lump_t *l)
 {
 	int		i, j, pixels, num, maxanim, altmax;
-	qboolean quake_palette = Mod_UsesQuakePalette ();
+	qboolean quake_palette = Mod_UsesQuakePalette (loadmodel);
 	miptex_t	*mt;
 	texture_t	*tx, *tx2;
 	texture_t	*anims[10];
@@ -4007,7 +4007,7 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 	else
 	{
 		hdr->gl_texturenum[i][slot] = GL_LoadTexture (name, pixels, w, h, tex_mode);
-		hdr->gl_fb_texturenum[i][slot] = Mod_LoadFullbrightTexture (fbname, pixels, w, h);
+		hdr->gl_fb_texturenum[i][slot] = Mod_LoadFullbrightTexture (fbname, pixels, w, h, tex_mode);
 	}
 	/* An embedded diffuse can still have material maps. */
 	Mod_LoadMaterialMaps (name, NULL, &hdr->gl_norm_texturenum[i][slot],
@@ -4018,7 +4018,9 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 					    daliasskintype_t *start, qboolean defer)
 {
 	int		i, j, count, size = hdr->skinwidth * hdr->skinheight;
-	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP;
+	/* Deferred uploads can run long after loadmodel has changed. */
+	int		palette = Mod_UsesQuakePalette (mod) ? TEX_QUAKE_PALETTE : 0;
+	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP | palette;
 	char		base[MAX_QPATH], name[MAX_QPATH], *dot;
 	byte		*player = NULL;
 	daliasskintype_t *type = start;
@@ -4061,7 +4063,8 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 			 * each member's own pixels exactly once (#154, #202). */
 			if (!mod->pending_skins)
 			{
-				Mod_FloodFillSkin (pixels, hdr->skinwidth, hdr->skinheight);
+				Mod_FloodFillSkin (pixels, hdr->skinwidth, hdr->skinheight,
+						   palette ? gl_quakepalette : d_8to24table);
 				if (!group && player)
 					memcpy (player, pixels, size);
 			}
@@ -5227,7 +5230,8 @@ static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int frame
 	{
 		q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
 		pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1),
-						width, height, TEX_MIPMAP | TEX_ALPHA | TEX_HOLEY);
+						width, height, TEX_MIPMAP | TEX_ALPHA |
+						(Mod_UsesQuakePalette (loadmodel) ? TEX_QUAKE_PALETTE : TEX_HOLEY));
 	}
 
 	return (void *)((byte *)pinframe + sizeof (dspriteframe_t) + size);

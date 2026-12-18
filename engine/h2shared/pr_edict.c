@@ -4748,7 +4748,7 @@ void PR_LoadProgs (void)
 			pr_globals = padded;
 		}
 	}
-	for (; def->field; def++)
+	for (; def && def->field; def++)
 		set_address (def, &G_FLOAT(def->offset));
 
 #ifndef H2W
