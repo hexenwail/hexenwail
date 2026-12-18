@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Display presets' dynamic-light occlusion tiers, and the menu row (GitHub #97, P5).
 
-engine/hexen2/menu.c, M_Display_AdjustSliders, gives each preset a shadow-map
+On GL, engine/hexen2/menu.c, M_Display_AdjustSliders, gives each preset a shadow-map
 tier through PRESET_SHADOWS (res, lights, filter, updates, casters):
 
   preset      r_shadow_resolution  maxlights  filter  updates  casters
@@ -17,9 +17,8 @@ and every preset sets r_dlight_occlusion to M_DLOCCLUSION_MAX, the most the
 tier renders: 2 (the cube shadow maps) on desktop GL, 1 on the ES tier and the
 software renderer, where a 2 renders as 1.  Checked here:
 
-  * the table, preset by preset, exactly once each, and the macro's two arms
-    (the software build has no r_shadow_* cvars, so its arm sets only the
-    occlusion) and M_DLOCCLUSION_MAX's two values;
+  * the table, preset by preset, exactly once each. Software sets only the
+    occlusion level, not the r_shadow_* cvars;
   * every value inside what gl_shadow.c accepts (the resolution clamp, the
     maxlights clamp to SHADOW_MAX_MAPS, casters 1 or 2), and the cvars it
     names registered there;
@@ -100,28 +99,27 @@ if not m or (m.group(1), m.group(2)) != ("2", "1"):
 
 # ------------------------------------------------------------------ the macro
 mac = re.search(r"#ifdef GLQUAKE\s*#define PRESET_SHADOWS\((\w+), (\w+), (\w+), (\w+), (\w+)\)((?:[^\n]*\\\n)*[^\n]*)\n"
-                r"#else\s*#define PRESET_SHADOWS\([^)]*\)((?:[^\n]*\\\n)*[^\n]*)\n#endif", menu)
+                r"#endif", menu)
 if not mac:
-    errors.append("menu.c: no `#ifdef GLQUAKE / #define PRESET_SHADOWS(res, lights, filter, updates, casters) "
-                  "... / #else / #define PRESET_SHADOWS(...) ... / #endif`")
-    gl_sets, soft_sets, params = [], [], ARGS
+    errors.append("menu.c: missing GL-only PRESET_SHADOWS definition")
+    gl_sets, params = [], ARGS
 else:
     params = list(mac.group(1, 2, 3, 4, 5))
     gl_sets = re.findall(r'Cvar_SetValue \("(\w+)", (\w+)\);', mac.group(6))
-    soft_sets = re.findall(r'Cvar_SetValue \("(\w+)", (\w+)\);', mac.group(7))
 if params != ARGS:
     errors.append(f"PRESET_SHADOWS takes {params}, not {ARGS}")
 want_gl = [("r_dlight_occlusion", "M_DLOCCLUSION_MAX")] + list(zip(CVARS, ARGS))
 if gl_sets != want_gl:
     errors.append(f"PRESET_SHADOWS' GL arm writes {gl_sets}; it must write {want_gl}, in that order")
-if soft_sets != [("r_dlight_occlusion", "M_DLOCCLUSION_MAX")]:
-    errors.append(f"PRESET_SHADOWS' software arm writes {soft_sets}; it must write only "
-                  "r_dlight_occlusion = M_DLOCCLUSION_MAX (that build has no r_shadow_* cvars)")
 
 # ------------------------------------------------------------------ the table
 adj = body_of(menu, r"static void M_Display_AdjustSliders \(int dir\)\s*\{") or ""
 case = re.search(r"case DISP_PRESET:\s*\{(.*?)\n\t\tbreak;\n\t\}", adj, re.S)
 case = case.group(1) if case else ""
+soft_case = case.partition("#else")[0]
+if ('Cvar_SetValue ("r_dlight_occlusion", M_DLOCCLUSION_MAX);' not in soft_case
+        or "r_shadow_" in soft_case or "PRESET_SHADOWS" in soft_case):
+    errors.append("software presets must use wall occlusion without GPU shadow maps")
 common = re.search(r"#define PRESET_COMMON((?:[^\n]*\\\n)*[^\n]*)\n", case)
 common_sets = re.findall(r'Cvar_Set(?:Value)? \("(\w+)", ([^)]+)\);', common.group(1)) if common else []
 if not common:

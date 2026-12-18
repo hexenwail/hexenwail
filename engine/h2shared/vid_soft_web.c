@@ -670,7 +670,7 @@ void VID_AutoConScale (void) { }
 
 void VID_MenuInit (void) { vid_menu_mode = vid_current_mode; }
 qboolean VID_MenuNeedApply (void) { return false; }
-void VID_MenuApply (void) {}
+void VID_MenuApply (void) { VID_CheckMode (); }
 void VID_MenuReset (void) { vid_menu_mode = vid_current_mode; }
 
 const char *VID_MenuGetResolution (qboolean *is_current)
@@ -722,7 +722,7 @@ void VID_MenuAdjustResolution (int dir)
 	else if (mode > NUM_SOFTMODES)
 		mode = 0;
 	Cvar_SetValueQuick (&vid_soft_mode, mode);
-	VID_CheckMode ();
+	VID_MenuApply ();
 }
 
 void VID_MenuAdjustMultisample (int dir) { (void)dir; }

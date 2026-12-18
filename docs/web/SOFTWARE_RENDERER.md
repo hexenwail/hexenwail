@@ -402,6 +402,18 @@ Filter** without restarting. The filter scales the whole frame, including the
 HUD and menus, rather than individual textures. **FPS Limit** caps the game
 below the browser's own frame rate; **Show FPS** displays the measured rate.
 
+**Preset** changes the picture immediately:
+
+- **Classic** uses 320×240, nearest-neighbour scaling and square particles.
+- **Sharp** uses Auto resolution, nearest-neighbour scaling and round particles.
+- **Smooth** uses Auto and round particles, filters the scaled image and
+  fades sprites where they meet walls.
+
+All three set **DLight Occlusion** to **Walls**. **Classic** and **Sharp**
+turn **Soft Sprites** off. If you change these settings to a combination
+outside the three presets, the row reads **User**. The presets leave
+WebGL-only settings alone.
+
 **Contrast** (`contrast`) multiplies the palette colours before **Brightness**
 (`gamma`). Start at `1` for the original colours. Up to `2` makes dark scenes
 brighter, but can wash out highlights. Both controls apply immediately.
@@ -486,7 +498,6 @@ extra steps. These keep this one alive:
   every row must be either hidden by that arm or listed as `soft-ok`, and every
   `soft-ok` row must reach a live reader. Reading a setting to display its value
   or toggle it does not count. A group with no `WEBSOFT` arm is not checked.
-  Display presets may also write GPU-only settings for use by the GL build.
 - **The launcher asks for what this build needs.** CMake writes the
   configuration to `hexenwail-renderer.txt`; `scripts/wasm-assemble-artifact.sh`
   stamps it into the site's `web/app.js` as `BUILD_RENDERER_STAMP`. For a software
