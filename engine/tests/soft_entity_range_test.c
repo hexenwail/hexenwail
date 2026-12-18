@@ -17,7 +17,7 @@ static entity_t *rejected;
 qboolean R_AliasCheckBBox (void) { return currententity != rejected; }
 int R_LightPoint (vec3_t p) { return 64; }
 qboolean R_DlightVis_Entity (int lnum, const entity_t *e) { abort (); }
-void R_AliasDrawModel (alight_t *lighting)
+void R_AliasDrawModel (alight_t *lighting, qboolean panel)
 {
 	assert (currententity->model->type == mod_alias);
 	drawn[aliases + sprites] = currententity;
@@ -140,6 +140,55 @@ static void CheckChase (modtype_t type, int flags)
 	chase_active.integer = 0;
 }
 
+static void CheckPanel (void)
+{
+	qmodel_t model = {.type = mod_alias};
+	entity_t ent = {.model = &model, .origin = {12, 21, 42}, .drawflags = MLS_FULLBRIGHT};
+	vec3_t origin;
+
+	/* Looking straight up: the lift must move along camera up, not Z.
+	 * Ignore small lateral offsets from view bob and interpolation. */
+	VectorCopy (r_origin, r_refdef.vieworg);
+	vpn[2] = vup[0] = 1;
+	vright[1] = -1;
+	verticalFieldOfView = 2;
+	r_menupanel_dist.value = 24;
+	r_menupanel_lift.value = 0.1f;
+	assert (R_MenuPanelOrigin (&ent, origin));
+	assert (fabsf (origin[0] - 14.8f) < 0.001f && origin[1] == 20 && origin[2] == 54);
+	verticalFieldOfView = 1;
+	r_menupanel_lift.value = -0.25f;
+	assert (R_MenuPanelOrigin (&ent, origin) && origin[0] == 4);
+
+	/* Software MDL bounds have no ten-unit pad on either side. */
+	model.maxs[0] = 2;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	model.maxs[0] = 1;
+	ent.drawflags |= DRF_TRANSLUCENT;
+	assert (R_MenuPanelOrigin (&ent, origin));
+	ent.drawflags = MLS_ABSLIGHT;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	ent.drawflags = MLS_FULLBRIGHT;
+	model.type = mod_sprite;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	model.type = mod_alias;
+	ent.origin[1] = 27;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	ent.origin[1] = 20;
+	ent.origin[0] = 3;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	ent.origin[0] = 10;
+	ent.origin[2] = 18;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	ent.origin[2] = 54;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+	r_menupanel_dist.value = 48;
+	ent.origin[2] = 62;
+	assert (R_MenuPanelOrigin (&ent, origin));
+	ent.origin[2] = 63;
+	assert (!R_MenuPanelOrigin (&ent, origin));
+}
+
 cvar_t scr_viewsize;
 
 int main (void)
@@ -198,5 +247,6 @@ int main (void)
 	CheckChase (mod_sprite, 0);
 	CheckChase (mod_sprite, EF_TRANSPARENT);
 	CheckAlphaSort ();
+	CheckPanel ();
 	return 0;
 }

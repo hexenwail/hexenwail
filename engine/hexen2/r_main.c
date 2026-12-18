@@ -168,6 +168,7 @@ cvar_t	r_model_alpha = {"r_model_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	r_drawworld = {"r_drawworld", "1", CVAR_NONE};
 cvar_t	r_drawviewmodel = {"r_drawviewmodel", "1", CVAR_NONE};
 cvar_t	r_viewmodel_fov = {"r_viewmodel_fov", "0", CVAR_ARCHIVE};
+#include "r_menupanel.inc"
 cvar_t	r_aliasstats = {"r_polymodelstats", "0", CVAR_NONE};
 cvar_t	r_dspeeds = {"r_dspeeds", "0", CVAR_NONE};
 cvar_t	r_drawflat = {"r_drawflat", "0", CVAR_NONE};
@@ -321,6 +322,8 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_drawworld);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_viewmodel_fov);
+	Cvar_RegisterVariable (&r_menupanel_dist);
+	Cvar_RegisterVariable (&r_menupanel_lift);
 	Cvar_RegisterVariable (&r_aliasstats);
 	Cvar_RegisterVariable (&r_dspeeds);
 	Cvar_RegisterVariable (&r_reportsurfout);
@@ -682,6 +685,16 @@ static void R_PrepareAlias (void)
 	    DotProduct (modelorg, modelorg) > r_entdist.value * r_entdist.value)
 		return;
 
+	/* Test range at the interpolated position, but draw the panel at
+	 * the pinned position. Only the translation changes; the mod's
+	 * angles and any face-view calculation still use the real entity. */
+	if (R_MenuPanelOrigin (currententity, r_entorigin))
+	{
+		VectorSubtract (r_origin, r_entorigin, modelorg);
+		R_AliasDrawModel (&lighting, true);
+		return;
+	}
+
 	// see if the bounding box lets us trivially reject, also sets
 	// trivial accept status
 	if (!R_AliasCheckBBox ())
@@ -745,7 +758,7 @@ static void R_PrepareAlias (void)
 			lighting.shadelight = 192 - lighting.ambientlight;
 	}
 
-	R_AliasDrawModel (&lighting);
+	R_AliasDrawModel (&lighting, false);
 }
 
 
@@ -929,7 +942,7 @@ static void R_DrawViewModel (void)
 		return;
 	}
 
-	R_AliasDrawModel (&r_viewlighting);
+	R_AliasDrawModel (&r_viewlighting, false);
 }
 
 
