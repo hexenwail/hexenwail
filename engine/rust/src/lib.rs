@@ -182,6 +182,9 @@ pub mod sv_ents_hw;
 pub mod sv_main_hw;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
+// #1152: Hexen II's sv_effect.c, the server side of the client effects.
+#[cfg(feature = "sv_effect_h2")]
+pub mod sv_effect_h2;
 #[cfg(feature = "sv_input_h2")]
 pub mod sv_input_h2;
 #[cfg(feature = "sv_multicast_hw")]

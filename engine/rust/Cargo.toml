@@ -50,6 +50,12 @@ sv_spawn_hw = ["msg_io", "sizebuf"]
 # SV_seedrand, SV_SaveEffects and SV_LoadEffects.  hwsv only; reads
 # engine/rust/sv_effect_hw_target.c.  SV_Multicast is an extern "C" call.
 sv_effect_hw = ["msg_io", "sizebuf"]
+# #1152: Hexen II's sv_effect.c, SV_ParseEffect, SV_UpdateEffects,
+# SV_SaveEffects, SV_LoadLightstyles and SV_LoadEffects.  hexenwail (with the
+# web build) and h2ded; reads engine/rust/sv_effect_h2_target.c.  PR_RunError,
+# Host_Error, Hunk_Strdup and the C library's stdio are extern "C" calls
+# resolved by the engine link.
+sv_effect_h2 = ["msg_io", "sizebuf"]
 sv_user_hw = ["pmove"]
 pmove = ["pmovetst", "msg_io"]
 pmovetst = ["world_trace", "mathlib"]

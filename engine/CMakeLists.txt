@@ -824,7 +824,7 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/sv_main.c
     ${ENGINE_TOP}/hexen2/sv_phys.c
     ${ENGINE_TOP}/hexen2/sv_user.c
-    ${ENGINE_TOP}/hexen2/sv_effect.c
+    # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     ${ENGINE_TOP}/hexen2/sv_move.c
     ${ENGINE_TOP}/hexen2/world.c
     ${ENGINE_TOP}/hexen2/net_main.c
@@ -1110,6 +1110,11 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 # Both H2 targets run client think and the network stack, including on Winsock.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_h2)
+# Hexen II's server side of the client effects, engine/hexen2/sv_effect.c
+# (#1152): SV_ParseEffect, SV_UpdateEffects, SV_SaveEffects,
+# SV_LoadLightstyles and SV_LoadEffects.  engine/rust/sv_effect_h2_target.c
+# carries its facts.  hwsv's effects are sv_effect_hw's (#1153).
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1324,6 +1329,11 @@ function(engine_rs_attach tgt variant)
     list(FIND ARGN sv_main_sound _h2_sv_main_feature)
     if(_h2_sv_main_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_target.c)
+    endif()
+    # Hexen II's effect table layout and globals, for sv_effect_h2.rs (#1152).
+    list(FIND ARGN sv_effect_h2 _h2_sv_effect_feature)
+    if(_h2_sv_effect_feature GREATER -1)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_effect_h2_target.c)
     endif()
     # E2 / slice E: SV_PrintMapCheck, the C-variadic half of the map_checks
     # readout sv_main_spawn.rs prints.  See the file's header.
