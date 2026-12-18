@@ -199,6 +199,7 @@ typedef float vec3_t[3];
 #define VectorClear(v) ((v)[0] = (v)[1] = (v)[2] = 0)
 typedef struct { struct { float spawnflags, health; vec3_t angles; } v; } edict_t;
 static void ED_CrossDoor (edict_t *ent, int flags) { (void)ent; (void)flags; }
+static void ED_QuakeKeyMessage (edict_t *ent, int flags) { (void)ent; (void)flags; }
 #include "quakemap_spawn.h"
 %s
 int main (int argc, char **argv)

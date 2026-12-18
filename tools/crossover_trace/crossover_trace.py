@@ -92,24 +92,53 @@ def item_plan(ents):
             if e.get('classname', '').startswith(('item_', 'weapon_'))]
 
 
-def script(plan, items, seconds):
+MESSAGE_TRIGGERS = ('trigger_once', 'trigger_multiple', 'trigger_secret', 'trigger_onlyregistered')
+
+
+def message_plan(ents):
+    """([(door, "touch")], [(trigger, "touch")]) for what prints when the
+    player touches it: a door with a message or a key (which names the
+    key the player lacks), and a trigger with a message.  A door says it
+    only until it opens, so the doors go before the movers.  Teleporters,
+    level changes and hurt or push triggers would move or harm the
+    player, so they are left to the chains that fire them."""
+    doors, triggers = [], []
+    for e in ents:
+        cls, model = e.get('classname', ''), e.get('model', '')
+        if not model.startswith('*'):
+            continue
+        flags = int(float(e.get('spawnflags', '0') or 0))
+        if cls in MESSAGE_TRIGGERS and e.get('message'):
+            triggers.append((model, 'touch'))
+        elif cls == 'func_door' and (e.get('message') or flags & Q_DOOR_KEYS):
+            doors.append((model, 'touch'))
+    return doors, triggers
+
+
+def script(plan, items, seconds, doors=(), triggers=()):
     """The cfg a run execs, after the map has loaded with sv_enttrace on.
     The player is put out of the world first, so nothing but the plan sets
     a mover off.  Every mover goes at once; then the items are touched one
     at a time, ITEM_GAP frames apart, so each pickup's effect on the
     inventory is its own.  The player is emptied (sv_entempty) before
-    each, as a pickup only gives what the player lacks."""
+    each, as a pickup only gives what the player lacks.  What prints is
+    touched the same way, so a key door finds no key: the doors before
+    the movers, the triggers last."""
     w = ['alias w9 "wait;wait;wait;wait;wait;wait;wait;wait;wait"',
          'alias w36 "w9;w9;w9;w9"',
          'alias w72 "w36;w36"',
          'host_maxfps %d' % FPS, 'god', 'notarget', 'noclip',
          'setpos 0 0 16000', 'w72', 'w72']
+    for p in doors:
+        w += ['sv_entempty', 'wait', 'sv_entfire %s %s' % p, 'w36']
     w += ['sv_entfire %s %s' % p for p in plan]
     for p in items:
         # Empty first, so no pickup is refused for being full; a frame
         # later, so the inventory before the touch already says so.
         w += ['w36', 'sv_entempty', 'wait', 'sv_entfire %s %s' % p]
-    left = max(seconds * 2 - len(items), 6)	# in half seconds
+    for p in triggers:
+        w += ['w36', 'sv_entempty', 'wait', 'sv_entfire %s %s' % p]
+    left = max(seconds * 2 - len(items) - len(triggers), 6)	# in half seconds
     w += ['w36'] * left
     w += ['sv_enttrace ""', 'quit']
     return '\n'.join(w) + '\n'
@@ -131,7 +160,8 @@ def run(args, mapname, mode, out, skill=None):
                                                            encoding='latin-1')
         if args.progs:
             shutil.copy(args.progs, game / 'progs.dat')
-        (game / 'xtrace.cfg').write_text(script(fire_plan(ents), item_plan(ents), args.seconds))
+        (game / 'xtrace.cfg').write_text(script(fire_plan(ents), item_plan(ents), args.seconds,
+                                                  *message_plan(ents)))
         # sv_enttrace before the map, so point entities get their keys as
         # they spawn.
         cmd = [args.engine, '-basedir', args.basedir, '-userdir', str(user), '-window',

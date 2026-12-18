@@ -73,12 +73,20 @@ crossover_trace.py diff pure.trace cross.trace --mode cross
    shootable door through `th_die`, a secret door through its use, a plat
    through its inside trigger, anything a trigger aims at through its use.  Movers that another mover aims at are left to
    it, so a button opens its door.  Trains with no name start themselves.
+   Before the movers, every door with a message or a key is touched
+   (`message_plan`), half a second apart, each a frame after
+   `sv_entempty`, so a key door finds no key and names it: a door says
+   its message only until it opens.
 4. Then picks up every item and weapon (`item_plan`), one every half
    second, by touching it with `sv_entfire @i touch`.  A frame before
    each, `sv_entempty` takes the player down to 1 health and nothing else
    (no ammo, mana, armor, items or artifacts), since a pickup gives only
    what the player lacks.
-5. Traces at least `--seconds` (30) after the movers, then quits.
+5. Then touches every trigger with a message (`trigger_once`,
+   `trigger_multiple`, `trigger_secret`, `trigger_onlyregistered`) the
+   same way.  Teleporters, level changes and hurt or push triggers are
+   left to the chains that fire them.
+6. Traces at least `--seconds` (30) after the movers, then quits.
 
 Single-player rules only: deathmatch respawn is not run, since cheats
 (`noclip`, `give`) are off in deathmatch.
@@ -98,23 +106,24 @@ Single-player rules only: deathmatch respawn is not run, since cheats
 | `R` | key | a map entity went away |
 | `U` | key, other | the entity's `use` ran; `other` is what set it off |
 | `S` | key, channel, sample | the entity started a sound (`quake:` names are Quake's files, #1208) |
+| `C` | key, text | the entity centerprinted text to the player (`PF_centerprint`); a line break, Quake's newline or Hexen II's `@`, is written `\n` |
 | `P` | `field=value` ... | the player's inventory changed (only the fields that did), and the `serverflags` global, which holds Quake's runes |
 
 Keys name an entity by the map, so they are the same under every progs;
 edict numbers are not.  `*n` is the entity with brush model `*n`; `@i` is
 the i-th entity in the entity lump (`@0` is worldspawn), for a point
 entity, which has no brush model.  The key is given at spawn, so the trace
-has to be on when the map loads.  In `U` and `S`, `player` is the player,
+has to be on when the map loads.  In `U`, `S` and `C`, `player` is the player,
 `world` the world, and `#n` an entity the gamecode spawned at run time
 (edict n); those have no name in the map and are not compared.
 
-An `E` holds until the next `E` or `R` for the same entity; `U`, `S` and
-`P` happen at the time of the `T` before them.  An entity with no model
+An `E` holds until the next `E` or `R` for the same entity; `U`, `S`, `C`
+and `P` happen at the time of the `T` before them.  An entity with no model
 and not solid (Quake's `func_episodegate` on a fresh game never calls
 `setmodel`; a picked-up item) counts as absent.  Only changes are
 written, so a still door costs one line.  `U` comes from the VM's call
 (`OP_CALL`, when the function called is `self.use`), `S` from `PF_sound`,
-`R` from `ED_Free`, all in Hexen II's server only (not HexenWorld).
+`C` from `PF_centerprint` (keyed by `self`), `R` from `ED_Free`, all in Hexen II's server only (not HexenWorld).
 
 `sv_entfire <*n|@i|edict> <use|touch|trigger|die>` runs the entity's use,
 touch or `th_die` function, or the touch of the trigger it spawned (a
@@ -162,6 +171,7 @@ order, each within 0.1 s.
 | `used` | the `use` calls that reach it, and from what |
 | `sound` | when it starts a sound, on which channel |
 | `sample` | which sound file |
+| `print` | what it centerprints, and when.  Spaces at a line's ends, and runs of them, are not compared |
 | `gives` | for a pickup: that it gives something, and the same health when both give health.  What else it gives is the mapping tables' business (#1174, #1175), listed in `pickups.tsv` |
 
 `--fields` picks the fields compared (default: all of the above);
@@ -199,17 +209,24 @@ the allowlist, because none of it is decided:
   `wait` of 20 seconds.  The maintainer decided they follow Quake; that
   is the boss event, stage 3.  `event_lightning`'s own use and sound rows
   are the same thing.
-- **A clock slip**: e1m6 `*20`, a door linked to `*7`, moves with it but
-  gets no `use` of its own, so the trace cannot tell which setter's clock
-  it runs on, and a tick's slip between the runs shows (quake-cross,
-  skill 0).
+- **The rune's pickup message**, e1m7 `@108`: Quake centerprints "You
+  got the rune!"; the Hexen II puzzle piece it maps to (#1175) prints
+  "You have acquired Rune of Earth Magic" to the console.  Which one the
+  crossover modes show is a decision, not a bug.
 
 Fixed, and gone from the sweep: a key door's unlock sound (#1228), a
 train's stop sound at a `wait -1` corner (#1229), a fired once-trigger
 that stayed (#1230), and quake-cross's start map skill and
-registered-only triggers (#1231).  The engine plays Quake's part where
+registered-only triggers (#1231).  Quake's message text in quake-cross,
+with its line breaks as Hexen II's `@` in both modes, a key door's "You need the silver keycard" by the world's look, and its
+try sound, in both modes (#1239).  The engine plays Quake's part where
 Hexen II's code differs (`ED_QuakeFixtureCall` in pr_edict.c, pinned by
 `tools/test_quake_fixtures.py`).
+
+A door linked to another (e1m6 `*20`, to `*7`) moves with its master
+and gets no `use` of its own.  It is compared on the clock of whatever
+was used as it began to move, and of what set that off (`_partners` in
+enttrace.py), as an entity that is used is on its user's.
 
 ## Stages still to build (#1195)
 

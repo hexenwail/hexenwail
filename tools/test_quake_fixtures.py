@@ -14,7 +14,14 @@ engine/h2shared/pr_edict.c, called from pr_exec.c's OP_CALL:
     (#1230), and quake-cross's trigger_setskill sets the skill (#1231).
 
 quake-cross also gives the start map's trigger_onlyregistered the Quake
-maps mode's gate, read from FS_QuakeRegistered (#1231).
+maps mode's gate, read from FS_QuakeRegistered (#1231), which beeps the
+toucher as Quake's does.  And quake-cross keeps Quake's message text
+(#1239): Hexen II's message is a strings.txt number, so the text goes
+through ED_QuakeMapString as in the Quake maps mode (a Quake "\\n" as
+'@', Hexen II's centerprint line break), worldspawn's becomes
+the level name, and a key door names the missing key by the world's look,
+in both modes, sounding Quake's try sound as it does (Hexen II's
+nearest in the Quake maps mode, which reads no sound from the Quake PAK).
 
 The crossover harness (tools/crossover_trace) proves the behaviour against
 pure Quake with a Quake PAK.  This pins, with no game data:
@@ -142,7 +149,39 @@ def checks(src):
           "quake-cross's trigger_setskill does not spawn as Hexen II's trigger_multiple")
     check(re.search(r"qm_fixture_calls && progs == pr_cross_image && !strcmp \(keyname, \"message\"\)", ed),
           "quake-cross does not keep a Quake message's text")
+    cross = tr.split("if (progs == pr_cross_image)")[1] if "if (progs == pr_cross_image)" in tr else ""
+    head = cross.split("ED_QuakeMover (ent, name);")[0]
+    check("ent->v.message = ed_qkeys.message[0] ? ED_QuakeMapString (ed_qkeys.message) : 0;" in head,
+          "quake-cross does not carry Quake's message text (#1239)")
+    check("ent == sv.edicts" in head and "ent->v.netname = ED_NewString (ed_qkeys.message);" in head,
+          "quake-cross does not make worldspawn's message the level name")
+    ms = func_body(ed, "ED_QuakeMapString")
+    check("if (text[i] == '\\\\' && text[i + 1] == 'n')\n\t\t{\n\t\t\tbuf[j++] = '@';" in ms,
+          "a Quake \\n is not Hexen II's centerprint line break '@'")
+    km = func_body(ed, "ED_QuakeKeyMessage")
+    check('{ "key", "runekey", "keycard" }' in km and '(flags & 16) ? "silver" : "gold"' in km and
+          '"You need the %s %s"' in km, "a key door's message is not Quake's, by worldtype")
+    check(re.search(r"ED_CrossDoor \(ent, flags\);\s*ED_QuakeKeyMessage \(ent, flags\);", ed),
+          "ED_QuakeMover does not give key doors their message")
+    beep = call.split('"trigger_onlyregistered"')[1] if '"trigger_onlyregistered"' in call else ""
+    check("4 /* CHAN_BODY */" in beep and "*sv_globals.other" in beep and
+          "self->v.message && self->v.nextthink <= *sv_globals.time" in beep,
+          "the unregistered gate does not beep the toucher on CHAN_BODY")
+    check(re.search(r'qm_fixture_calls &&\s*!strcmp \(PR_GetString\(ent->v.classname\), "trigger_onlyregistered"\)\)'
+                    r'\s*func = ED_FindFunction \("trigger_multiple"\);', ed),
+          "the unregistered gate does not spawn as Hexen II's trigger_multiple")
+    fc = func_body(ed, "ED_QuakeFixtureCall")
+    check("fnum == qm_centerprint" in fc and "G_INT(OFS_PARM1) == text" in fc and "ED_QuakeTrySound ()" in fc,
+          "a key door tried without its key makes no sound")
+    check('qm_centerprint = ED_FindH2Function ("centerprint");' in ed, "the centerprint call is never found")
+    for f, h2 in (("ED_QuakeKeySound", '"misc/invuse.wav"'), ("ED_QuakeTrySound", '"doors/baddoor.wav"')):
+        check("if (progs != pr_cross_image)\n\t\treturn " + h2 in func_body(ed, f),
+              "%s gives the Quake maps mode a Quake file it cannot load" % f)
+    check("PR_CrossPrecacheSound (ED_QuakeKeySound ());" in km and "PR_CrossPrecacheSound (ED_QuakeTrySound ());" in km,
+          "the key sounds are not precached")
     reg = func_body(ed, "ED_QuakeOnlyRegistered")
+    check('ent->v.classname = PR_SetEngineString ("trigger_onlyregistered");' in reg,
+          "the unregistered gate loses its name, so the hook cannot find it")
     check("FS_QuakeRegistered ()" in reg and "e2m1" not in reg,
           "the registered gate does not read FS_QuakeRegistered")
 
@@ -176,8 +215,20 @@ MUTANTS = [
     (EDICT, 'Cvar_Set ("skill", PR_GetString (self->v.netname))', 'Cvar_Set ("skill", "1")'),
     (EDICT, '\tif (FS_QuakeRegistered ())\n\t{', '\tif (FS_FileExists ("maps/e2m1.bsp", NULL))\n\t{'),
     (EDICT, '"puzzle_piece_2")', '"puzzle_piece_3")'),
+    (EDICT, "ent->v.message = ed_qkeys.message[0] ? ED_QuakeMapString (ed_qkeys.message) : 0;", ""),
+    (EDICT, '{ "key", "runekey", "keycard" }', '{ "key", "key", "key" }'),
+    (EDICT, "ED_CrossDoor (ent, flags);\n\t\tED_QuakeKeyMessage (ent, flags);", "ED_CrossDoor (ent, flags);"),
+    (EDICT, "4 /* CHAN_BODY */", "2 /* CHAN_BODY */"),
+    (EDICT, "G_INT(OFS_PARM1) == text", "G_INT(OFS_PARM0) == text"),
+    (EDICT, "\t\t\tbuf[j++] = '@';", "\t\t\tbuf[j++] = '\\n';"),
+    (EDICT, "self->v.message && self->v.nextthink", "self->v.nextthink"),
+    (EDICT, '\t\treturn "doors/baddoor.wav";', '\t\treturn QUAKE_SOUND_PREFIX "doors/baddoor.wav";'),
+    (EDICT, "\tPR_CrossPrecacheSound (ED_QuakeKeySound ());\n", ""),
+    (EDICT, 'ent->v.classname = PR_SetEngineString ("trigger_onlyregistered");',
+     'ent->v.classname = PR_SetEngineString ("trigger_multiple");'),
     (EDICT, "ED_QuakeMapLoading ();\n\tED_QuakeFixturesLoading ();", "ED_QuakeMapLoading ();"),
-    (EDICT, 'func = ED_FindFunction ("trigger_multiple");', 'func = ED_FindFunction ("trigger_once");'),
+    (EDICT, '"trigger_setskill"))\n\t\t\tfunc = ED_FindFunction ("trigger_multiple");',
+     '"trigger_setskill"))\n\t\t\tfunc = ED_FindFunction ("trigger_once");'),
     ("gamecode/hc/h2/doors.hc", "\tself.no_puzzle_msg = 0;\n",
      "\tself.no_puzzle_msg = 0;\n\tsound (self, CHAN_VOICE, self.noise4, 1, ATTN_NORM);\n"),
     ("gamecode/hc/portals/plats.hc", "self.nextthink=-1;", "{self.nextthink=-1;sound (self, CHAN_VOICE, self.noise, 1, ATTN_NORM);}"),
@@ -202,7 +253,7 @@ def main():
         print("\n".join("FAIL: " + m for m in missed))
         return 1
     print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers "
-          "(#1228..#1231): %d mutants caught" % len(MUTANTS))
+          "and Quake's message text (#1228..#1231, #1239): %d mutants caught" % len(MUTANTS))
     return 0
 
 

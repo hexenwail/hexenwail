@@ -13,6 +13,8 @@ SV_EntFire_f).  One line per record, tab separated:
                                        a map entity changed this frame
     R  <key>                           a map entity went away
     U  <key>  <other>                  the entity's use ran; other set it off
+    C  <key>  <text>                   the entity centerprinted text to the
+                                       player, line breaks as \\n
     S  <key>  <channel>  <sample>      the entity started a sound (as played)
                                        "sound" compares when and on which
                                        channel, "sample" which file
@@ -35,9 +37,10 @@ import math
 import re
 
 STATE_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'velocity', 'movetype', 'model')
-EVENT_FIELDS = ('used', 'sound', 'sample', 'gives')
+EVENT_FIELDS = ('used', 'sound', 'sample', 'print', 'gives')
 FIELDS = STATE_FIELDS + EVENT_FIELDS
-DEFAULT_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'used', 'sound', 'sample', 'gives')
+DEFAULT_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'used', 'sound', 'sample', 'print',
+                  'gives')
 # A point entity's origin and angles are each game's own business (an item
 # sits on its feet in one and above them in the other, and spins in one):
 # where it stands is "foot", the middle of the bottom of its box.
@@ -56,6 +59,7 @@ class Trace:
         self.ents = {}		# key -> {'classname', 'targetname', 'times', 'states'}
         self.used = {}		# key -> [(time, other)]
         self.sounds = {}	# key -> [(time, channel, sample)]
+        self.prints = {}	# key -> [(time, text)]
         self.inv_times = []	# player inventory: times and full states
         self.inv_states = []
 
@@ -81,6 +85,13 @@ class Trace:
 
 def _vec(s):
     return tuple(float(x) for x in s.split())
+
+
+def _text(s):
+    """A centerprint as both games mean it: Hexen II breaks lines with '@'
+    (the engine already wrote it as \\n), and neither game shows the
+    spaces at the ends of a line."""
+    return '\\n'.join(' '.join(part.split()) for part in s.split('\\n')).strip('\\n ')
 
 
 def _other(name):
@@ -135,6 +146,8 @@ def parse(text):
                     ent['states'].append(state)
             elif kind == 'U':
                 tr.used.setdefault(f[1], []).append((now, _other(f[2])))
+            elif kind == 'C':
+                tr.prints.setdefault(f[1], []).append((now, _text(f[2] if len(f) > 2 else '')))
             elif kind == 'S':
                 tr.sounds.setdefault(f[1], []).append((now, int(f[2]), f[3]))
             elif kind == 'P':
@@ -319,6 +332,7 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
     ref_gives, test_gives = pickups(ref), pickups(test)
     keys = set(ref.ents) | set(test.ents) | set(ref.used) | set(test.used)
     keys |= set(ref.sounds) | set(test.sounds) | set(ref_gives) | set(test_gives)
+    keys |= set(ref.prints) | set(test.prints)
     keys = {k for k in keys if k[:1] in ('*', '@')}
     for key in sorted(keys, key=_keyorder):
         cls = (ref.ents.get(key) or test.ents.get(key) or {}).get('classname', '')
@@ -330,11 +344,13 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
         if key in ref_fired and key in test_fired:
             # set off on its own (an item picked up in turn): its own clock
             clocks.insert(0, ('own', test_fired[key] - ref_fired[key]))
-        for other in _users(ref, key):
+        sources = _users(ref, key) or _partners(ref, key)
+        for other in sources:
             if other in ref_fired and other in test_fired:
                 # set off, through a chain of uses, by something set off on
                 # its own (the doors a key's pickup opens): that one's clock
                 clocks.append(('via ' + other, test_fired[other] - ref_fired[other]))
+        clocks += _use_clocks(ref, test, key, [sh for _, sh in clocks])
         if len(clocks) > 2:
             # set off more than one way (a door a button opens and a
             # pickup's trigger closes): each move on its own setter's clock
@@ -346,7 +362,8 @@ def diff(ref, test, fields=DEFAULT_FIELDS, tol=1.0, slack=1):
             res = [(f, _compare(ref, test, key, f, shifts, tol, slack, cuts)) for f in mine]
             for f, lists, part in (('used', (ref.used, test.used), None),
                                     ('sound', (ref.sounds, test.sounds), (1,)),
-                                    ('sample', (ref.sounds, test.sounds), (2,))):
+                                    ('sample', (ref.sounds, test.sounds), (2,)),
+                                    ('print', (ref.prints, test.prints), None)):
                 if f in fields:
                     window = (max(ref.frames[0], test.frames[0] - min(shifts)),
                               min(ref.frames[-1], test.frames[-1] - max(shifts)))
@@ -385,6 +402,40 @@ def _users(tr, key, depth=4):
                     nxt.append(o)
         out += nxt
         level = nxt
+    return out
+
+
+def _partners(tr, key, ticks=3):
+    """For an entity nothing uses: what was used just as it began each
+    move, and whatever set that off.  A Quake door linked to another
+    moves when its master's use runs, with no use of its own."""
+    uses = sorted((t, k) for k, lst in tr.used.items() for t, _ in lst if k != key)
+    times = [t for t, _ in uses]
+    out = []
+    for c in tr.ents.get(key, {}).get('times', ())[1:]:
+        lo = bisect.bisect_left(times, c - ticks / 72.0 - 1e-6)
+        hi = bisect.bisect_right(times, c + 1e-6)
+        for _, k in uses[lo:hi]:
+            for o in [k] + _users(tr, k):
+                if o not in out and o != key:
+                    out.append(o)
+    return out
+
+
+def _use_clocks(ref, test, key, shifts):
+    """For an entity used by one the gamecode spawned (a trigger's
+    delay), which has no clock: each use's own, matched in order, where it
+    is within EVENT_TOL of a clock it already has.  A delay rounds to the
+    tick differently from run to run; a later use than that is still a
+    'used' difference."""
+    out = []
+    for (rt, ru), (tt, tu) in zip(ref.used.get(key, ()), test.used.get(key, ())):
+        if not (ru.startswith('#') and tu.startswith('#')):
+            continue
+        sh = tt - rt
+        if any(abs(sh - s) <= EVENT_TOL for s in shifts) and \
+           all(abs(sh - c) > 1e-6 for _, c in out) and all(abs(sh - s) > 1e-6 for s in shifts):
+            out.append(('use', sh))
     return out
 
 
