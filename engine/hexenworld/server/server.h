@@ -524,7 +524,9 @@ extern int sv_alpha_field_ofs;
 void SV_EmitPacketEntities (client_t *client, packet_entities_t *to, sizebuf_t *msg);
 
 //
-// sv_effect.c
+// sv_effect.c, now engine/rust/src/sv_effect_hw.rs (#1153); pr_cmds.c
+// declares SV_setseed, SV_seedrand, SV_ParseMultiEffect and
+// SV_GetMultiEffectId itself
 //
 void SV_ParseEffect (sizebuf_t *sb);
 void SV_SendEffect (sizebuf_t *sb, int idx);

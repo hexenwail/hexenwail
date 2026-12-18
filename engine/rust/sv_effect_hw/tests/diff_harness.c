@@ -1,0 +1,1233 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 Hexenwail contributors.
+ * Run hexenworld/server/sv_effect.c and sv_effect_hw.rs (#1153) over the
+ * same randomized and edge-case effect slots, QuakeC globals, clients and
+ * save files, each in its own child process, and compare every engine call,
+ * every byte the multicast delivered to each client, every slot, every
+ * buffer and every byte written to or left unread in the save file, fatal
+ * exits included.
+ *
+ * The C goes in twice.  c_ is plain IEEE C, which the Rust must match exactly.
+ * f_ is built with the engine's -O2 -ffast-math, under which GCC drops the
+ * unordered check from float comparisons and truth tests.  The Rust follows
+ * IEEE, as the sv_send_hw and sv_spawn_hw slices do, so f_ is only counted
+ * against it: it must agree on every case whose fixture drew no NaN, and the
+ * NaN cases that differ are reported (see sv_effect_hw.rs).
+ *
+ * Recipients are real.  SV_Multicast is the frozen C of sv_multicast_hw
+ * (#1135), and the PVS and PHS rows it reads are built per seed by the frozen
+ * SV_CalcPHS of sv_spawn_hw (#1136) from a random 65-leaf visibility, as the
+ * sv_multicast_hw harness builds its #1147 fixture.  The leaf of a point is a
+ * hash of its bits, so the effect origins, the edict origins and the bogus
+ * CE_DEATHBUBBLES origin all pick leaves, and the delivered bytes show which
+ * clients each effect reached.
+ */
+#define _GNU_SOURCE
+#include "quakedef.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define EFFECT_FUNCTIONS(X) X(SV_SendEffect) X(SV_ParseEffect) X(SV_ParseMultiEffect) \
+	X(SV_GetMultiEffectId) X(SV_setseed) X(SV_seedrand) X(SV_SaveEffects) X(SV_LoadEffects)
+void SV_ParseMultiEffect (sizebuf_t *sb);
+float SV_GetMultiEffectId (void);
+void SV_setseed (int seed);
+float SV_seedrand (void);
+#define ORIGINAL(f) extern __typeof__(f) c_##f;
+#define FASTMATH(f) extern __typeof__(f) f_##f;
+EFFECT_FUNCTIONS(ORIGINAL)
+EFFECT_FUNCTIONS(FASTMATH)
+/* side: 0 the IEEE C, 1 the Rust, 2 the -ffast-math C */
+#define CALL(f, ...) (side == 1 ? f : side == 2 ? f_##f : c_##f)(__VA_ARGS__)
+
+/* The server's globals, then the frozen C the fixture is built from: the
+ * PHS rows (sv_spawn_hw's SV_CalcPHS) and the delivery (sv_multicast_hw's
+ * SV_Multicast), both under c_ names so SV_Multicast is free for the
+ * recorder below. */
+#include "sv_init.c"
+#define SV_ModelIndex c_SV_ModelIndex
+#define SV_FlushSignon c_SV_FlushSignon
+#define SV_CreateBaseline c_SV_CreateBaseline
+#define SV_GetLevelname c_SV_GetLevelname
+#define SV_SaveSpawnparms c_SV_SaveSpawnparms
+#define SV_CalcPHS c_SV_CalcPHS
+#define SV_SpawnServer c_SV_SpawnServer
+#include "../../sv_spawn_hw/tests/original.c"
+#define SV_Multicast c_SV_Multicast
+#define SV_MulticastSpecific c_SV_MulticastSpecific
+#define SV_StopSound c_SV_StopSound
+#define SV_UpdateSoundPos c_SV_UpdateSoundPos
+#define SV_StartSound c_SV_StartSound
+#define SV_StartParticle c_SV_StartParticle
+#define SV_StartParticle2 c_SV_StartParticle2
+#define SV_StartParticle3 c_SV_StartParticle3
+#define SV_StartParticle4 c_SV_StartParticle4
+#define SV_StartRainEffect c_SV_StartRainEffect
+#include "../../sv_multicast_hw/tests/original.c"
+#undef SV_Multicast
+
+cvar_t sv_phs, sv_ce_scale, sv_ce_max_size;
+unsigned int clients_multicast;
+sizebuf_t net_message;
+float *pr_globals;
+int pr_edict_size;
+
+static float globals[64];
+#define ESIZE ((int)((sizeof (edict_t) + 15) & ~15))
+static byte arena[MAX_EDICTS * ESIZE] __attribute__((aligned(16)));
+#define EDICT(n) ((edict_t *)(arena + (size_t)(n) * ESIZE))
+
+enum { ROWS = 65, WIDTH = ((ROWS + 31) >> 5) * 4 };
+static qmodel_t world;
+static mleaf_t leaves[ROWS + 1];
+static _Alignas(unsigned int) byte pvs_rows[(ROWS + 1) * WIDTH], phs_rows[(ROWS + 1) * WIDTH];
+static byte leaf_pvs[ROWS + 1][(ROWS + 7) / 8];
+
+/* ------------------------------------------------------------------------ */
+/* What one run leaves behind.                                               */
+
+#define LOGMAX (1 << 18)
+#define FILEMAX (1 << 16)
+struct client_out {
+	sizebuf_t message, datagram;
+	byte message_buf[HWNET_MAX_MSGLEN], datagram_buf[MAX_DATAGRAM];
+};
+struct observation {
+	int status, loglen, filelen, restlen, closed;
+	unsigned drew;		/* 1 a NaN, 2 an infinity in the fixture */
+	unsigned nan_in;	/* 1 sv.time, 2 sv_ce_scale, 4 a live slot's expire_time */
+	uint64_t cover;
+	unsigned mask;
+	int parse_type, send_type, save_type, load_type;	/* last type each reached, for the floors */
+	unsigned char types[4][256];	/* per function: effect types reached */
+	sizebuf_t multicast, reliable;
+	byte multicast_buf[MAX_MSGLEN], reliable_buf[MAX_MSGLEN];
+	struct EffectT effects[MAX_EFFECTS];
+	float globals[64];
+	struct client_out clients[MAX_CLIENTS];
+	byte file[FILEMAX], rest[FILEMAX];
+	byte log[LOGMAX];
+};
+static struct observation *obs;
+static int logging = 1;
+static const char *phase = "setup";
+static uint64_t seed;
+
+#define CHECK(condition) do { if (!(condition)) { \
+	fprintf(stderr, "%s:%d: %s (seed %llu): %s\n", __FILE__, __LINE__, phase, \
+	        (unsigned long long)seed, #condition); exit(1); \
+} } while (0)
+
+enum { L_PRINT = 1, L_MULTICAST, L_DELIVERED, L_NUM, L_RUNERROR, L_ERROR, L_SYSERROR, L_FCLOSE,
+       L_RETURN, L_CALL };
+/* Paths a run reached; the parent requires each to be reached many times. */
+enum { C_PVS, C_ALL, C_TO_BUFFER, C_BUBBLE_RANGE, C_BUBBLE_SENT, C_FULL, C_EXPIRED_REUSE,
+       C_RUN_ERROR, C_SV_ERROR, C_BAD_PARSE, C_BAD_SEND, C_BAD_SAVE, C_BAD_LOAD, C_MULTI,
+       C_MULTI_BAD, C_MULTI_FULL, C_SAME_SLOT, C_SEED, C_IDS, C_SAVE, C_LOAD_OK,
+       C_LOAD_TOTAL, C_LOAD_INDEX, C_LOAD_FAILED, C_TURNED, C_BOLTS3,
+       C_NUM_BAD, C_SCALE_OFF, C_DELIVERED_SOME, C_DELIVERED_NONE, C_COUNT };
+static const char *cover_names[C_COUNT] = {
+	"PVS multicast", "multicast to all", "written to a buffer", "bubble owner out of range",
+	"bubble sent", "MAX_EFFECTS reached", "expired slot reused", "PR_RunError", "SV_Error",
+	"bad starteffect type", "bad send type", "bad save type", "bad load type", "multieffect",
+	"bad multieffect type", "multieffect full", "multieffect reuses its slot", "seedrand",
+	"multieffect ids", "save", "load succeeded", "load: bad count", "load: bad index",
+	"load: a read failed", "turned bolts",
+	"three bolts", "NUM_FOR_EDICT bad pointer", "sv_ce_scale off", "delivered to some",
+	"delivered to none"
+};
+static int coverage[C_COUNT];
+static int type_floor[4][256];
+#define COVER(c) (obs ? (void)(obs->cover |= 1ull << (c)) : (void)0)
+
+static void logw(const void *p, int n)
+{
+	if (!logging || !obs)
+		return;
+	CHECK(obs->loglen + n <= LOGMAX);
+	memcpy(obs->log + obs->loglen, p, n);
+	obs->loglen += n;
+}
+static void logi(int v) { logw(&v, sizeof v); }
+static void logs(const char *s) { logw(s, (int)strlen(s) + 1); }
+
+/* The save file: a cookie stream, so the bytes written, the bytes left
+ * unread and the close are all seen. */
+static FILE *save_file;
+static const char *load_text;
+static int load_len, load_pos;
+
+static ssize_t file_write(void *cookie, const char *buf, size_t size)
+{
+	(void)cookie;
+	if (obs) {
+		CHECK(obs->filelen + (int)size <= FILEMAX);
+		memcpy(obs->file + obs->filelen, buf, size);
+		obs->filelen += (int)size;
+	}
+	return (ssize_t)size;
+}
+static ssize_t file_read(void *cookie, char *buf, size_t size)
+{
+	(void)cookie;
+	size_t n = (size_t)(load_len - load_pos) < size ? (size_t)(load_len - load_pos) : size;
+	/* Short reads, so where a failed scan stops shows in what is left. */
+	if (n > 7)
+		n = 7;
+	memcpy(buf, load_text + load_pos, n);
+	load_pos += (int)n;
+	return (ssize_t)n;
+}
+static int file_close(void *cookie)
+{
+	(void)cookie;
+	logi(L_FCLOSE);
+	if (obs)
+		obs->closed = 1;
+	save_file = NULL;
+	return 0;
+}
+static FILE *open_file(int reading)
+{
+	cookie_io_functions_t io = { .read = file_read, .write = file_write, .close = file_close };
+	FILE *f = fopencookie(NULL, reading ? "r" : "w", io);
+	CHECK(f != NULL);
+	return f;
+}
+
+#ifdef HARNESS_GCOV
+extern void __gcov_dump(void);
+#endif
+__attribute__((noreturn)) static void leave(int code)
+{
+#ifdef HARNESS_GCOV
+	__gcov_dump();
+#endif
+	_exit(code);
+}
+
+static void capture(int status)
+{
+	if (!obs)
+		return;
+	obs->status = status;
+	obs->mask = clients_multicast;
+	obs->multicast = sv.multicast;
+	obs->reliable = sv.reliable_datagram;
+	memcpy(obs->multicast_buf, sv.multicast_buf, sizeof obs->multicast_buf);
+	memcpy(obs->reliable_buf, sv.reliable_datagram_buf, sizeof obs->reliable_buf);
+	memcpy(obs->effects, sv.Effects, sizeof obs->effects);
+	memcpy(obs->globals, globals, sizeof obs->globals);
+	for (int i = 0; i < MAX_CLIENTS; ++i) {
+		client_t *cl = &svs.clients[i];
+		struct client_out *o = &obs->clients[i];
+		o->message = cl->netchan.message;
+		o->datagram = cl->datagram;
+		memcpy(o->message_buf, cl->netchan.message_buf, sizeof o->message_buf);
+		memcpy(o->datagram_buf, cl->datagram_buf, sizeof o->datagram_buf);
+	}
+	if (save_file) {
+		int was = logging;
+		logging = 0;	/* the harness's own reads are not the run's calls */
+		fflush(save_file);
+		if (load_text) {
+			int c;
+			while ((c = fgetc(save_file)) != EOF && obs->restlen < FILEMAX)
+				obs->rest[obs->restlen++] = (byte)c;
+		}
+		logging = was;
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* The engine around the two encoders.                                       */
+
+void CON_Printf(unsigned flags, const char *fmt, ...)
+{
+	char text[1024];
+	va_list args;
+	va_start(args, fmt);
+	vsnprintf(text, sizeof text, fmt, args);
+	va_end(args);
+	logi(L_PRINT); logi(flags); logs(text);
+}
+
+/* The error paths, told apart by their messages. */
+static void classify(const char *text)
+{
+	if (strstr(text, "bad numeffects")) COVER(C_LOAD_TOTAL);
+	if (strstr(text, "bad index")) COVER(C_LOAD_INDEX);
+	if (strstr(text, "Error while loading")) COVER(C_LOAD_FAILED);
+	if (strstr(text, "LoadEffects: bad type")) COVER(C_BAD_LOAD);
+}
+
+#define FATAL(fn, kind, cover) void fn(const char *fmt, ...) { \
+	char text[1024]; va_list args; va_start(args, fmt); \
+	vsnprintf(text, sizeof text, fmt, args); va_end(args); \
+	if (!obs) fprintf(stderr, "%s: %s (%s, seed %llu)\n", #fn, text, phase, (unsigned long long)seed); \
+	COVER(cover); classify(text); logi(kind); logs(text); capture(100 + kind); leave(100 + kind); \
+}
+FATAL(PR_RunError, L_RUNERROR, C_RUN_ERROR)
+FATAL(SV_Error, L_ERROR, C_SV_ERROR)
+FATAL(Sys_Error, L_SYSERROR, C_SV_ERROR)
+
+void *Hunk_AllocName(int size, const char *name)
+{
+	CHECK(size == sizeof pvs_rows);
+	return memset(!strcmp(name, "pvs") ? pvs_rows : phs_rows, 0, size);
+}
+
+byte *Mod_LeafPVS(mleaf_t *leaf, qmodel_t *model)
+{
+	int number = leaf - leaves;
+	CHECK(model == &world && number >= 0 && number <= ROWS);
+	return leaf_pvs[number];
+}
+
+/* A point's leaf is a hash of its bits: NULL now and then, solid leaf 0
+ * sometimes, and every leaf up to the last. */
+mleaf_t *Mod_PointInLeaf(vec3_t point, qmodel_t *model)
+{
+	uint32_t h = 2166136261u;
+	const byte *b = (const byte *)point;
+	CHECK(model == &world);
+	for (int i = 0; i < 12; ++i)
+		h = (h ^ b[i]) * 16777619u;
+	h ^= h >> 13;
+	if (h % 23 == 0)
+		return NULL;
+	return &leaves[(h >> 5) % (ROWS + 1)];
+}
+
+/* As pr_edict.c's: a pointer outside the edicts is reported and is 0. */
+int NUM_FOR_EDICT(edict_t *e)
+{
+	int b = (int)((byte *)e - (byte *)sv.edicts);
+	b = b / pr_edict_size;
+	logi(L_NUM); logi(b);
+	if (b < 0 || b >= sv.num_edicts) {
+		COVER(C_NUM_BAD);
+		CON_Printf(_PRINT_DEVEL, "%s: bad pointer, Index %d, Total %d\n", "NUM_FOR_EDICT", b, sv.num_edicts);
+		return 0;
+	}
+	return b;
+}
+
+/* Record the encoder's request, then deliver it for real. */
+void SV_Multicast(vec3_t origin, int to)
+{
+	logi(L_MULTICAST); logw(origin, sizeof (vec3_t)); logi(to);
+	logi(sv.multicast.cursize);
+	if (sv.multicast.cursize > 0 && sv.multicast.cursize <= sv.multicast.maxsize)
+		logw(sv.multicast.data, sv.multicast.cursize);
+	COVER(to == MULTICAST_PVS_R ? C_PVS : C_ALL);
+	c_SV_Multicast(origin, to);
+	logi(L_DELIVERED); logi((int)clients_multicast);
+	COVER(clients_multicast ? C_DELIVERED_SOME : C_DELIVERED_NONE);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Fixtures                                                                  */
+
+static uint64_t rng;
+static uint64_t next(void)
+{
+	uint64_t z = (rng += 0x9e3779b97f4a7c15ull);
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+	z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+	return z ^ (z >> 31);
+}
+static int below(int n) { return (int)(next() % (uint64_t)n); }
+static int chance(int percent) { return below(100) < percent; }
+/* 0: any value, 1: finite values only, 2: no NaN (infinities allowed).
+ * Every list below starts with a finite value, which stands in. */
+static int finite_mode;
+static float pick(const float *v, int n)
+{
+	float f = v[below(n)];
+	if ((finite_mode == 1 && !isfinite(f)) || (finite_mode == 2 && isnan(f)))
+		f = v[0];
+	if (obs)
+		obs->drew |= isnan(f) ? 1 : isinf(f) ? 2 : 0;
+	return f;
+}
+#define PICK(...) ({ static const float v_[] = {__VA_ARGS__}; pick(v_, sizeof v_ / sizeof v_[0]); })
+#define DPICK(...) ({ const float v_[] = {__VA_ARGS__}; pick(v_, sizeof v_ / sizeof v_[0]); })
+static float frand(float lo, float hi) { return lo + (hi - lo) * (float)(next() % 100001) / 100000.0f; }
+
+/* Any float a QuakeC vector component or a slot field might hold. */
+static float value(void)
+{
+	if (chance(55))
+		return frand(-4096, 4096);
+	return PICK(0, -0.0f, 0.5f, -1, 127.5f, 255.9f, 256, -129, 32767.5f, 65536, 1e6f, -2.5e7f,
+	            NAN, -NAN, INFINITY, -INFINITY, 3e9f, -3e9f, 2147483648.0f, 1e-40f, 3.4e38f);
+}
+/* Something that converts to an int: small mostly, out of range sometimes. */
+static float int_value(void)
+{
+	if (chance(60))
+		return (float)(below(600) - 100) + (chance(20) ? 0.75f : 0);
+	return value();
+}
+
+/* The effect types: every one effects.h defines, CE_NONE, and past them. */
+#define MAXTYPE 76
+static int any_type(void)
+{
+	static const int odd[] = {0, CE_FLOOR_EXPLOSION3, 75, 255, 300};
+	if (chance(4))
+		return odd[below(5)];
+	return 1 + below(74);
+}
+
+static void vec(float *v)
+{
+	for (int k = 0; k < 3; ++k)
+		v[k] = value();
+}
+
+/* A slot of the given type with every word set, then the ints of its own
+ * union member set as ints. */
+static void fill_slot(int idx, int type)
+{
+	struct EffectT *e = &sv.Effects[idx];
+	float *w = (float *)e;
+	for (size_t i = 0; i < sizeof *e / sizeof (float); ++i)
+		w[i] = value();
+	e->type = type;
+	e->expire_time = chance(30) ? 0 : (float)(sv.time + PICK(1, -0.25f, 10, 0, -50, 1e9f, NAN, INFINITY));
+	e->client_list = (unsigned)next();
+	switch (type) {
+	case CE_RAIN:
+		e->ef.Rain.color = below(70000) - 2000;
+		e->ef.Rain.count = chance(90) ? below(400) : (int)next();
+		break;
+	case CE_FOUNTAIN:
+		e->ef.Fountain.color = below(70000) - 2000;
+		e->ef.Fountain.cnt = below(600) - 100;
+		break;
+	case CE_SCARABCHAIN:
+		e->ef.Chain.owner = chance(80) ? below(sv.num_edicts) : (int)next();
+		e->ef.Chain.material = chance(80) ? below(30) : (int)next();
+		e->ef.Chain.tag = below(600) - 100;
+		e->ef.Chain.state = below(3);
+		break;
+	case CE_DEATHBUBBLES:
+		e->ef.Bubble.owner = chance(80) ? below(sv.num_edicts) : (int[]){sv.num_edicts, -1, (int)next()}[below(3)];
+		e->ef.Bubble.count = below(600) - 100;
+		break;
+	case CE_HWSHEEPINATOR: case CE_HWXBOWSHOOT:
+		e->ef.Xbow.turnedbolts = chance(40) ? 0 : chance(80) ? below(32) : (int)next();
+		e->ef.Xbow.activebolts = chance(50) ? 31 : (int)next();
+		e->ef.Xbow.bolts = below(8);
+		e->ef.Xbow.randseed = (int)next();
+		if (e->ef.Xbow.turnedbolts & 31) COVER(C_TURNED);
+		break;
+	}
+}
+
+static void edicts(void)
+{
+	pr_edict_size = ESIZE;
+	sv.edicts = EDICT(0);
+	sv.num_edicts = chance(5) ? MAX_EDICTS : MAX_CLIENTS + 1 + below(100);
+	for (int n = 0; n < sv.num_edicts; ++n)
+		vec(EDICT(n)->v.origin);
+}
+
+static void clients(void)
+{
+	for (int i = 0; i < MAX_CLIENTS; ++i) {
+		client_t *cl = &svs.clients[i];
+		static const int states[] = {cs_free, cs_zombie, cs_connected, cs_spawned, cs_spawned, cs_spawned};
+		cl->state = states[below(6)];
+		cl->edict = EDICT(i + 1);
+		cl->spectator = chance(10);
+		SZ_Init(&cl->netchan.message, cl->netchan.message_buf, chance(5) ? 40 : HWNET_MAX_MSGLEN);
+		cl->netchan.message.allowoverflow = true;
+		cl->netchan.message.cursize = below(30);
+		SZ_Init(&cl->datagram, cl->datagram_buf, MAX_DATAGRAM);
+		cl->datagram.allowoverflow = true;
+		cl->datagram.cursize = below(30);
+		for (int k = 0; k < cl->netchan.message.cursize; ++k)
+			cl->netchan.message_buf[k] = (byte)next();
+		for (int k = 0; k < cl->datagram.cursize; ++k)
+			cl->datagram_buf[k] = (byte)next();
+	}
+}
+
+/* A random visibility over ROWS leaves, made into PVS and PHS rows by the
+ * frozen SV_CalcPHS (logging off: its prints are the fixture's). */
+static void visibility(void)
+{
+	world.leafs = leaves;
+	world.numleafs = ROWS;
+	sv.worldmodel = &world;
+	memset(leaf_pvs[0], 255, sizeof leaf_pvs[0]);
+	int density = 2 + below(60);
+	for (int n = 1; n <= ROWS; ++n) {
+		for (int j = 0; j < (int)sizeof leaf_pvs[n]; ++j) {
+			byte bits = 0;
+			for (int k = 0; k < 8; ++k)
+				bits |= (byte)(below(100) < density) << k;
+			leaf_pvs[n][j] = bits;
+		}
+		leaf_pvs[n][(n - 1) >> 3] |= 1 << ((n - 1) & 7);
+	}
+	int was = logging;
+	logging = 0;
+	c_SV_CalcPHS();
+	logging = was;
+}
+
+static void globals_random(void)
+{
+	for (int i = 0; i < 64; ++i)
+		globals[i] = value();
+	pr_globals = globals;
+}
+
+/* G_INT of an edict reference: a byte offset into the edicts. */
+static int edict_ref(void)
+{
+	if (chance(85))
+		return below(sv.num_edicts) * ESIZE + (chance(10) ? below(ESIZE) : 0);
+	return chance(50) ? sv.num_edicts * ESIZE + below(3) * ESIZE : -ESIZE * (1 + below(4));
+}
+
+/* starteffect's parameters for a type, the way the gamecode passes them. */
+static void start_parms(int type)
+{
+	globals_random();
+	globals[OFS_PARM0] = chance(90) ? (float)type : DPICK((float)type + 0.75f, (float)type + 256,
+	                                                     (float)type - 256, NAN, INFINITY, -1, 3e9f, 2147483648.0f);
+	switch (type) {
+	case CE_DEATHBUBBLES:
+		((int *)globals)[OFS_PARM1] = edict_ref();
+		break;
+	case CE_SCARABCHAIN:
+		((int *)globals)[OFS_PARM2] = edict_ref();
+		if (chance(50)) ((int *)globals)[OFS_PARM3] = below(30);
+		if (chance(50)) ((int *)globals)[OFS_PARM4] = below(300);
+		break;
+	case CE_HWXBOWSHOOT:
+		globals[OFS_PARM3] = chance(40) ? 3 : chance(50) ? 5 : int_value();
+		if (globals[OFS_PARM3] == 3) COVER(C_BOLTS3);
+		globals[OFS_PARM4] = int_value();
+		break;
+	default:
+		for (int p = 3; p <= 7; ++p)
+			if (chance(60))
+				globals[OFS_PARM0 + 3 * p] = int_value();
+	}
+}
+
+/* Slots: some free, some live, some expired; full sometimes. */
+static void slots(void)
+{
+	memset(sv.Effects, 0, sizeof sv.Effects);
+	int full = chance(8);
+	for (int i = 0; i < MAX_EFFECTS; ++i) {
+		if (!full && chance(70))
+			continue;
+		fill_slot(i, any_type() ? : 1);
+		if (full && sv.Effects[i].expire_time && !(sv.Effects[i].expire_time > sv.time + 1e6))
+			sv.Effects[i].expire_time = 0;
+	}
+	if (full && chance(50))	/* one expired slot near the end */
+		sv.Effects[MAX_EFFECTS - 1 - below(4)].expire_time = (float)(sv.time - 1);
+}
+
+static void note_type(int which, int type)
+{
+	if (obs && type >= 0 && type < 256)
+		obs->types[which][type] = 1;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Save files for SV_LoadEffects                                             */
+
+static char text[FILEMAX];
+static int textlen;
+static void put(const char *fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	int n = vsnprintf(text + textlen, sizeof text - textlen, fmt, args);
+	va_end(args);
+	if (n > 0 && textlen + n < (int)sizeof text)
+		textlen += n;
+}
+
+/* Fields per type as SV_SaveEffects writes them: f a float, d an int, and
+ * an upper-case letter for one followed by a newline. */
+static const char *fields_of(int type)
+{
+	switch (type) {
+	case CE_RAIN: return "ffffffffffffddF";
+	case CE_FOUNTAIN: return "fffffffffdD";
+	case CE_QUAKE: return "fffF";
+	case CE_WHITE_SMOKE: case CE_GREEN_SMOKE: case CE_GREY_SMOKE: case CE_RED_SMOKE:
+	case CE_SLOW_WHITE_SMOKE: case CE_TELESMK1: case CE_TELESMK2: case CE_GHOST: case CE_REDCLOUD:
+	case CE_ACID_MUZZFL: case CE_FLAMESTREAM: case CE_FLAMEWALL: case CE_FLAMEWALL2: case CE_ONFIRE:
+	case CE_RIPPLE: return "ffffffF";
+	case CE_BONESHRAPNEL: case CE_HWBONEBALL: return "ffffffffffff";
+	case CE_BONESHARD: case CE_HWRAVENSTAFF: case CE_HWRAVENPOWER: case CE_HWMISSILESTAR:
+	case CE_HWEIDOLONSTAR: case CE_TRIPMINESTILL: case CE_TRIPMINE: return "ffffff";
+	case CE_DEATHBUBBLES: return "fffdd";
+	case CE_HWDRILLA: return "fffffff";
+	case CE_SCARABCHAIN: return "fffddd";
+	case CE_HWSHEEPINATOR: case CE_HWXBOWSHOOT: return "ffffffddd";
+	case CE_FLOOR_EXPLOSION3: case 0: case 75: return "ffF";
+	default: return "ffF";
+	}
+}
+
+static void put_float(void)
+{
+	switch (below(12)) {
+	case 0: put("nan "); break;
+	case 1: put("-inf "); break;
+	case 2: put("1e39 "); break;
+	case 3: put("0x1p-3 "); break;
+	case 4: put("%g ", value()); break;
+	default: put("%f ", (double)frand(-5000, 5000)); break;
+	}
+}
+static void put_int(void)
+{
+	switch (below(10)) {
+	case 0: put("2147483648 "); break;
+	case 1: put("-%d ", below(1000)); break;
+	case 2: put("3.5 "); break;
+	default: put("%d ", below(5000)); break;
+	}
+}
+
+static void save_text(void)
+{
+	textlen = 0;
+	int total = below(12);
+	int stated = chance(85) ? total : (int[]){-1, MAX_EFFECTS + 1, total + 1, total - 1}[below(4)];
+	if (chance(4))
+		put("Effect %d\n", stated);
+	else if (chance(3))
+		put("Effects: x\n");
+	else
+		put("Effects: %d\n", stated);
+	if (chance(5)) {
+		total = MAX_EFFECTS;
+		textlen = 0;
+		put("Effects: %d\n", total);
+	}
+	for (int n = 0; n < total; ++n) {
+		int idx = chance(95) ? below(MAX_EFFECTS) : (int[]){-1, MAX_EFFECTS, 1000}[below(3)];
+		int type = chance(93) ? 1 + below(74) : (int[]){0, CE_FLOOR_EXPLOSION3, 75, -4}[below(4)];
+		note_type(3, type);
+		if (chance(2)) put("Effectz: %d ", idx);
+		else put("Effect: %d ", idx);
+		if (chance(2)) put("x%d %f: ", type, (double)frand(0, 200));
+		/* An expire time the scan gives up on partway, with good fields
+		 * after it: only the header's own count fails the slot. */
+		else if (chance(3)) put("%d %s ", type, (const char *[]){"1e", "-", "+e", "."}[below(4)]);
+		else if (chance(2)) put("%d %f ", type, (double)frand(0, 200));	/* no colon */
+		else put("%d %f: ", type, chance(10) ? (double)value() : (double)frand(0, 200));
+		const char *f = fields_of(type);
+		int drop = chance(4) ? below((int)strlen(f)) : -1;
+		for (int i = 0; f[i]; ++i) {
+			if (i == drop) {
+				put(chance(50) ? "abc " : "");
+				continue;
+			}
+			if (f[i] == 'f' || f[i] == 'F') put_float(); else put_int();
+			if (f[i] == 'F' || f[i] == 'D') put("\n");
+		}
+		if (chance(10)) put("\n");
+	}
+	if (chance(10))
+		textlen = below(textlen + 1);	/* truncated */
+	load_text = text;
+	load_len = textlen;
+	load_pos = 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Runs and comparison                                                       */
+
+enum op { OP_PARSE, OP_SEND, OP_MULTI, OP_SEED, OP_SAVE, OP_LOAD, OP_MIXED, OP_COUNT };
+
+
+static sizebuf_t *some_buffer(void)
+{
+	if (chance(75))
+		return NULL;
+	COVER(C_TO_BUFFER);
+	return chance(50) ? &sv.reliable_datagram : &svs.clients[below(MAX_CLIENTS)].netchan.message;
+}
+
+static void parse_one(int side)
+{
+	static const int edict_types[] = {CE_DEATHBUBBLES, CE_SCARABCHAIN, CE_HWXBOWSHOOT, CE_HWSHEEPINATOR};
+	int type = chance(16) ? edict_types[below(4)] : any_type();
+	start_parms(type);
+	int byte_type = (int)(byte)(int)globals[OFS_PARM0];
+	if (isnan(globals[OFS_PARM0]) || fabsf(globals[OFS_PARM0]) >= 2147483648.0f)
+		byte_type = 0;
+	note_type(0, byte_type);
+	/* Which slot the scan will find, for the floors. */
+	int idx;
+	for (idx = 0; idx < MAX_EFFECTS; ++idx)
+		if (!sv.Effects[idx].type || (sv.Effects[idx].expire_time && sv.Effects[idx].expire_time <= sv.time))
+			break;
+	if (idx == MAX_EFFECTS) COVER(C_FULL);
+	else if (sv.Effects[idx].type) COVER(C_EXPIRED_REUSE);
+	if (byte_type < 1 || byte_type > 74 || byte_type == CE_FLOOR_EXPLOSION3) COVER(C_BAD_PARSE);
+	if (byte_type == CE_DEATHBUBBLES) COVER(C_BUBBLE_SENT);
+	sizebuf_t *sb = some_buffer();
+	logi(L_CALL); logi(OP_PARSE);
+	CALL(SV_ParseEffect, sb);
+}
+
+static void send_one(int side)
+{
+	int idx = below(MAX_EFFECTS);
+	int type = chance(5) ? CE_DEATHBUBBLES : any_type();
+	fill_slot(idx, type);
+	note_type(1, type);
+	if (type < 1 || type > 74 || type == CE_FLOOR_EXPLOSION3) COVER(C_BAD_SEND);
+	if (type == CE_DEATHBUBBLES && chance(40))
+		sv.Effects[idx].ef.Bubble.owner = chance(50) ? sv.num_edicts : -1 - below(5);
+	if (type == CE_DEATHBUBBLES) {
+		int owner = sv.Effects[idx].ef.Bubble.owner;
+		COVER(owner < 0 || owner >= sv.num_edicts ? C_BUBBLE_RANGE : C_BUBBLE_SENT);
+	}
+	sizebuf_t *sb = some_buffer();
+	logi(L_CALL); logi(OP_SEND); logi(idx);
+	CALL(SV_SendEffect, sb, idx);
+}
+
+static void multi_one(int side)
+{
+	globals_random();
+	globals[OFS_PARM0] = chance(85) ? CE_HWRAVENPOWER : PICK(CE_HWRAVENPOWER + 256, 52, NAN, -203);
+	int byte_type = isnan(globals[OFS_PARM0]) ? 0 : (int)(byte)(int)globals[OFS_PARM0];
+	COVER(byte_type == CE_HWRAVENPOWER ? C_MULTI : C_MULTI_BAD);
+	int free_slots = 0;
+	for (int i = 0; i < MAX_EFFECTS; ++i)
+		free_slots += !sv.Effects[i].type || (sv.Effects[i].expire_time && sv.Effects[i].expire_time <= sv.time);
+	if (byte_type == CE_HWRAVENPOWER && free_slots < 3) COVER(C_MULTI_FULL);
+	if ((float)(sv.time + 10) <= sv.time) COVER(C_SAME_SLOT);
+	logi(L_CALL); logi(OP_MULTI);
+	CALL(SV_ParseMultiEffect, chance(80) ? &sv.reliable_datagram : &svs.clients[below(MAX_CLIENTS)].netchan.message);
+}
+
+static void ids(int side, int n)
+{
+	COVER(C_IDS);
+	for (int i = 0; i < n; ++i) {
+		float id = CALL(SV_GetMultiEffectId);
+		logi(L_RETURN); logw(&id, sizeof id);
+	}
+}
+
+static void seeds(int side)
+{
+	COVER(C_SEED);
+	if (chance(80)) {
+		int s = chance(50) ? below(20000) - 5000 : (int)next();
+		if (chance(5)) s = chance(50) ? INT_MIN : INT_MAX;
+		logi(L_CALL); logi(OP_SEED); logi(s);
+		CALL(SV_setseed, s);
+	}
+	/* The seed value each call reached: the IEEE C and the Rust round 15 of
+	 * the 9968 quotients differently by design, which directed() pins bit
+	 * for bit; here the sequence is what has to agree. */
+	for (int i = below(40); i >= 0; --i) {
+		float r = CALL(SV_seedrand);
+		logi(L_RETURN); logi((int)lrintf(r * 9968.0f));
+	}
+}
+
+/* The whole case: fixture, then the calls, in one child. */
+static void scenario(int side, uint64_t s)
+{
+	enum op op = (enum op)(s % OP_COUNT);
+	finite_mode = (int)(s / OP_COUNT % 3);
+	rng = s * 0x2545f4914f6cdd1dull + 7;
+
+	sv.time = chance(90) ? 100 + below(4000) * 0.25 : PICK(5e8f, 1e9f, 3e9f, 1e12f, 0, NAN, INFINITY);
+	sv_ce_scale.value = PICK(1, 1, 1, 0, -1, 0.25f, NAN, INFINITY);
+	if (!(sv_ce_scale.value > 0)) COVER(C_SCALE_OFF);
+	edicts();
+	clients();
+	visibility();
+	SZ_Init(&sv.multicast, sv.multicast_buf, chance(5) ? 24 : MAX_MSGLEN);
+	sv.multicast.allowoverflow = true;
+	sv.multicast.cursize = chance(10) ? below(8) : 0;
+	SZ_Init(&sv.reliable_datagram, sv.reliable_datagram_buf, chance(5) ? 30 : MAX_MSGLEN);
+	sv.reliable_datagram.allowoverflow = true;
+	clients_multicast = (unsigned)next();
+	slots();
+	globals_random();
+	if (obs) {
+		obs->nan_in = isnan(sv.time) | isnan(sv_ce_scale.value) << 1;
+		for (int i = 0; i < MAX_EFFECTS; ++i)
+			if (sv.Effects[i].type && isnan(sv.Effects[i].expire_time))
+				obs->nan_in |= 4;
+	}
+
+	switch (op) {
+	case OP_PARSE:
+		for (int n = 1 + below(6); n > 0; --n) {
+			parse_one(side);
+			if (chance(50)) sv.time += PICK(0.5f, 1, 2, 11, 31);
+		}
+		break;
+	case OP_SEND:
+		for (int n = 1 + below(4); n > 0; --n)
+			send_one(side);
+		break;
+	case OP_MULTI:
+		if (chance(30)) ids(side, below(4));
+		multi_one(side);
+		ids(side, below(11));
+		if (chance(30)) { multi_one(side); ids(side, below(6)); }
+		break;
+	case OP_SEED:
+		seeds(side);
+		if (chance(30)) seeds(side);
+		break;
+	case OP_SAVE:
+		COVER(C_SAVE);
+		/* Mostly types it can save, so a run writes many slots. */
+		if (chance(75))
+			for (int i = 0; i < MAX_EFFECTS; ++i)
+				if (sv.Effects[i].type > 74 || sv.Effects[i].type == CE_FLOOR_EXPLOSION3)
+					sv.Effects[i].type = 1 + below(71);
+		for (int i = 0; i < MAX_EFFECTS; ++i)
+			note_type(2, sv.Effects[i].type);
+		for (int i = 0; i < MAX_EFFECTS; ++i)
+			if (sv.Effects[i].type && (sv.Effects[i].type > 74 || sv.Effects[i].type == CE_FLOOR_EXPLOSION3))
+				COVER(C_BAD_SAVE);
+		save_file = open_file(0);
+		logi(L_CALL); logi(OP_SAVE);
+		CALL(SV_SaveEffects, save_file);
+		break;
+	case OP_LOAD:
+		save_text();
+		save_file = open_file(1);
+		logi(L_CALL); logi(OP_LOAD);
+		CALL(SV_LoadEffects, save_file);
+		COVER(C_LOAD_OK);
+		break;
+	case OP_MIXED:
+		for (int n = 2 + below(8); n > 0; --n) {
+			switch (below(4)) {
+			case 0: parse_one(side); break;
+			case 1: send_one(side); break;
+			case 2: multi_one(side); ids(side, below(4)); break;
+			default: seeds(side); break;
+			}
+			sv.time += PICK(0, 0.5f, 3, 12);
+		}
+		break;
+	default: break;
+	}
+}
+
+static int comparisons, children, fatal_pairs;
+
+static pid_t run(int side, uint64_t s, struct observation *into)
+{
+	pid_t pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		obs = into;
+		memset(obs, 0, offsetof (struct observation, clients));
+		obs->filelen = obs->restlen = 0;
+		scenario(side, s);
+		capture(0);
+		leave(0);
+	}
+	++children;
+	return pid;
+}
+
+static void reap(pid_t pid, struct observation *from)
+{
+	int status;
+	CHECK(waitpid(pid, &status, 0) == pid);
+	CHECK(WIFEXITED(status));
+	CHECK(WEXITSTATUS(status) == from->status);
+}
+
+static const char *differ(const struct observation *a, const struct observation *b)
+{
+	if (a->status != b->status) return "status";
+	if (a->loglen != b->loglen || memcmp(a->log, b->log, a->loglen)) return "engine call log";
+	if (memcmp(a->effects, b->effects, sizeof a->effects)) return "effect slots";
+	if (a->mask != b->mask) return "clients_multicast";
+	if (memcmp(&a->multicast, &b->multicast, sizeof a->multicast) ||
+	    memcmp(a->multicast_buf, b->multicast_buf, sizeof a->multicast_buf)) return "sv.multicast";
+	if (memcmp(&a->reliable, &b->reliable, sizeof a->reliable) ||
+	    memcmp(a->reliable_buf, b->reliable_buf, sizeof a->reliable_buf)) return "sv.reliable_datagram";
+	if (memcmp(a->globals, b->globals, sizeof a->globals)) return "QuakeC globals";
+	for (int i = 0; i < MAX_CLIENTS; ++i)
+		if (memcmp(&a->clients[i], &b->clients[i], sizeof a->clients[i])) return "client buffers";
+	if (a->filelen != b->filelen || memcmp(a->file, b->file, a->filelen)) return "save file";
+	if (a->restlen != b->restlen || memcmp(a->rest, b->rest, a->restlen)) return "unread save file";
+	if (a->closed != b->closed) return "fclose";
+	return NULL;
+}
+
+static int fastmath = 1;
+static int fast_cases[3], fast_differ[3];	/* by fixture: finite, NaN, infinity without NaN */
+static const char *fast_where[3];
+static int fast_why[8];	/* NaN differences by obs->nan_in */
+
+static void compare(uint64_t s, struct observation *trio)
+{
+	struct observation *c = &trio[0], *r = &trio[1], *f = &trio[2];
+	seed = s;
+	pid_t cpid = run(0, s, c), rpid = run(1, s, r), fpid = fastmath ? run(2, s, f) : 0;
+	phase = "C child"; reap(cpid, c);
+	phase = "Rust child"; reap(rpid, r);
+	const char *where = differ(c, r);
+	if (where) {
+		phase = where;
+		CHECK(!"the Rust and the IEEE C left different state");
+	}
+	if (c->cover != r->cover) {
+		phase = "coverage bits";
+		CHECK(!"the two runs took different paths");
+	}
+	for (int k = 0; k < C_COUNT; ++k)
+		coverage[k] += !!(c->cover & (1ull << k));
+	for (int w = 0; w < 4; ++w)
+		for (int t = 0; t < 256; ++t)
+			type_floor[w][t] += c->types[w][t];
+	fatal_pairs += c->status != 0;
+	++comparisons;
+	if (fastmath) {
+		phase = "fast-math C child"; reap(fpid, f);
+		int kind = c->drew & 1 ? 1 : c->drew & 2 ? 2 : 0;
+		++fast_cases[kind];
+		const char *fw = differ(f, r);
+		if (fw) {
+			++fast_differ[kind];
+			fast_where[kind] = fw;
+			++fast_why[c->nan_in & 7];
+			phase = "fast-math C on a fixture without NaN";
+			if (kind != 1)
+				fprintf(stderr, "fast-math differs in %s\n", fw);
+			CHECK(kind == 1);
+		}
+	}
+	phase = "comparison";
+}
+
+/* ------------------------------------------------------------------------ */
+/* Directed cases: readings against hand-computed bytes, so both sides      */
+/* being wrong the same way is caught too.                                  */
+
+static void directed_reset(void)
+{
+	memset(&sv.Effects, 0, sizeof sv.Effects);
+	memset(arena, 0, (size_t)8 * ESIZE);
+	memset(globals, 0, sizeof globals);
+	pr_globals = globals;
+	pr_edict_size = ESIZE;
+	sv.edicts = EDICT(0);
+	sv.num_edicts = 8;
+	sv.time = 50;
+	sv_ce_scale.value = 1;
+	rng = 99;
+	clients();
+	for (int i = 0; i < MAX_CLIENTS; ++i) {
+		svs.clients[i].state = cs_free;
+		svs.clients[i].netchan.message.cursize = 0;
+	}
+	visibility();
+	SZ_Init(&sv.multicast, sv.multicast_buf, MAX_MSGLEN);
+	SZ_Init(&sv.reliable_datagram, sv.reliable_datagram_buf, MAX_MSGLEN);
+}
+
+/* SV_seedrand's result for a seed value: the IEEE C's quotient, or the
+ * -ffast-math reciprocal product the engine ships and the Rust gives. */
+static float quotient(int side, unsigned v)
+{
+	return side ? (float)v * (1.0f / 9968.0f) : (float)v / 9968.0f;
+}
+
+static void directed(int side)
+{
+	phase = side ? "directed (Rust)" : "directed (C)";
+	logging = 0;
+
+	/* A crossbow volley with bolts 1 and 3 turned, into a buffer. */
+	directed_reset();
+	struct EffectT *e = &sv.Effects[9];
+	e->type = CE_HWXBOWSHOOT;
+	for (int i = 0; i < 6; ++i) { e->ef.Xbow.origin[i][0] = 8 * i; e->ef.Xbow.origin[i][1] = -1; e->ef.Xbow.origin[i][2] = 0.5f; }
+	e->ef.Xbow.angle[0] = 90; e->ef.Xbow.angle[1] = 180;
+	e->ef.Xbow.vel[1][0] = 45; e->ef.Xbow.vel[1][1] = 270;
+	e->ef.Xbow.vel[3][0] = -90; e->ef.Xbow.vel[3][1] = 0;
+	e->ef.Xbow.bolts = 5; e->ef.Xbow.randseed = 0x1ab; e->ef.Xbow.turnedbolts = 0x0a; e->ef.Xbow.activebolts = 31;
+	sizebuf_t *out = &sv.reliable_datagram;
+	CALL(SV_SendEffect, out, 9);
+	static const byte volley[] = {
+		svc_start_effect, 9, CE_HWXBOWSHOOT, 0x40, 0x01, 0xf8, 0xff, 0x04, 0x00, 64, 128, 5, 0xab, 0x0a, 31,
+		0x40, 0x00, 0xf8, 0xff, 0x04, 0x00, 32, 192,	/* bolt 1 */
+		0xc0, 0x00, 0xf8, 0xff, 0x04, 0x00, 192, 0	/* bolt 3 */
+	};
+	CHECK(out->cursize == sizeof volley && !memcmp(out->data, volley, sizeof volley));
+	CHECK(sv.multicast.cursize == 0);
+
+	/* Death bubbles: the origin tested is `owner' bytes into the edicts
+	 * (PROG_TO_EDICT of an edict number), not the owner's.  With the world
+	 * edict at leaf L and edict 3 elsewhere, the multicast says which. */
+	directed_reset();
+	e = &sv.Effects[4];
+	e->type = CE_DEATHBUBBLES;
+	e->ef.Bubble.owner = 3;
+	e->ef.Bubble.offset[0] = 2.9f; e->ef.Bubble.offset[1] = -1; e->ef.Bubble.offset[2] = 300;
+	e->ef.Bubble.count = 7;
+	for (int k = 0; k < 3; ++k) EDICT(3)->v.origin[k] = 777 + k;
+	byte *raw = arena + 3 + offsetof (edict_t, v.origin);
+	for (int k = 0; k < 12; ++k) raw[k] = (byte)(0x40 + k);
+	vec3_t expect;
+	memcpy(expect, raw, sizeof expect);
+	obs = mmap(NULL, sizeof *obs, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	CHECK(obs != MAP_FAILED);
+	memset(obs, 0, offsetof (struct observation, clients));
+	logging = 1;
+	CALL(SV_SendEffect, NULL, 4);
+	logging = 0;
+	int op;
+	vec3_t tested;
+	memcpy(&op, obs->log, sizeof op);
+	memcpy(tested, obs->log + sizeof op, sizeof tested);
+	CHECK(op == L_MULTICAST && !memcmp(tested, expect, sizeof tested));
+	static const byte bubbles[] = {svc_start_effect, 4, CE_DEATHBUBBLES, 3, 0, 2, 255, 44, 7};
+	int staged;
+	memcpy(&staged, obs->log + sizeof op + sizeof tested + sizeof (int), sizeof staged);
+	CHECK(staged == sizeof bubbles && !memcmp(obs->log + sizeof op + sizeof tested + 2 * sizeof (int), bubbles, sizeof bubbles));
+	munmap(obs, sizeof *obs);
+	obs = NULL;
+
+	/* An owner past num_edicts sends nothing and leaves client_list. */
+	directed_reset();
+	e = &sv.Effects[4];
+	e->type = CE_DEATHBUBBLES;
+	e->ef.Bubble.owner = 8;
+	e->client_list = 0x1234;
+	CALL(SV_SendEffect, NULL, 4);
+	CHECK(sv.multicast.cursize == 0 && e->client_list == 0x1234);
+
+	/* The seeded generator: 0 -> 573 -> (573*877+573) % 9968, then every
+	 * value the seed can hold.  The IEEE C divides; the engine's -ffast-math
+	 * C multiplies by the float reciprocal, as the client's own copy
+	 * (CL_HWEffectRandom, also -ffast-math) does, and the Rust gives that
+	 * shipped quotient (see sv_effect_hw.rs). */
+	CALL(SV_setseed, 0);
+	float r1 = CALL(SV_seedrand), r2 = CALL(SV_seedrand);
+	CHECK(r1 == quotient(side, 573) && r2 == quotient(side, (573u * 877 + 573) % 9968));
+	for (int v = 0; v < 9968; ++v) {
+		CALL(SV_setseed, (v * 8229 + 9615) % 9968);	/* 877^-1 mod 9968 is 8229 */
+		float q = CALL(SV_seedrand);
+		if (q != quotient(side, v))
+			fprintf(stderr, "seedrand: side %d, value %d gave %.9g\n", side, v, q);
+		CHECK(q == quotient(side, v));
+	}
+
+	/* A multieffect: header, origin, velocity as coords, three free slots;
+	 * the ids come back in order, then stale ones. */
+	directed_reset();
+	sv.Effects[0].type = CE_RAIN;
+	sv.Effects[2].type = CE_QUAKE;
+	globals[OFS_PARM0] = CE_HWRAVENPOWER;
+	globals[OFS_PARM1] = 1; globals[OFS_PARM1 + 1] = 2; globals[OFS_PARM1 + 2] = 3;
+	globals[OFS_PARM2] = -1; globals[OFS_PARM2 + 1] = 0.5f; globals[OFS_PARM2 + 2] = 8;
+	CALL(SV_ParseMultiEffect, out);
+	static const byte multi[] = {svc_multieffect, CE_HWRAVENPOWER, 8, 0, 16, 0, 24, 0,
+	                             0xf8, 0xff, 4, 0, 64, 0, 1, 3, 4};
+	CHECK(out->cursize == sizeof multi && !memcmp(out->data, multi, sizeof multi));
+	CHECK(sv.Effects[3].type == CE_HWRAVENPOWER && sv.Effects[3].expire_time == 60);
+	CHECK(CALL(SV_GetMultiEffectId) == 1 && CALL(SV_GetMultiEffectId) == 3 && CALL(SV_GetMultiEffectId) == 4);
+	for (int i = 3; i < 10; ++i)
+		CHECK(CALL(SV_GetMultiEffectId) == 0);
+	if (side == 1) {
+		/* DEPARTURE: the C reads past MultiEffectIds here. */
+		CHECK(SV_GetMultiEffectId() == -1 && SV_GetMultiEffectId() == -1);
+	}
+
+	/* starteffect: the type byte wraps (256 + CE_RIPPLE), the slot is the
+	 * first expired one, and the return value is its index. */
+	directed_reset();
+	sv.Effects[0].type = CE_RAIN;
+	sv.Effects[1].type = CE_ICEHIT; sv.Effects[1].expire_time = 50;
+	globals[OFS_PARM0] = 256 + CE_RIPPLE;
+	globals[OFS_PARM1] = 16; globals[OFS_PARM2] = 1.5f; globals[OFS_PARM3] = 0.125f;
+	CALL(SV_ParseEffect, out);
+	CHECK(globals[OFS_RETURN] == 1 && sv.Effects[1].type == CE_RIPPLE && sv.Effects[1].expire_time == 51);
+	static const byte ripple[] = {svc_start_effect, 1, CE_RIPPLE, 128, 0, 0, 0, 0, 0,
+	                              0, 0, 0xc0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3e};
+	CHECK(out->cursize == sizeof ripple && !memcmp(out->data, ripple, sizeof ripple));
+
+	/* Save, then load the same text back: the slots return as saved. */
+	directed_reset();
+	sv.Effects[5].type = CE_SCARABCHAIN; sv.Effects[5].expire_time = 2.5f;
+	sv.Effects[5].ef.Chain.origin[0] = 1.25f; sv.Effects[5].ef.Chain.owner = 4;
+	sv.Effects[5].ef.Chain.material = 2; sv.Effects[5].ef.Chain.tag = 9;
+	sv.Effects[7].type = CE_QUAKE; sv.Effects[7].ef.Quake.radius = 300;
+	char saved[512];
+	FILE *mem = fmemopen(saved, sizeof saved, "w");
+	CALL(SV_SaveEffects, mem);
+	fclose(mem);
+	static const char want[] = "Effects: 2\n"
+		"Effect: 5 49 2.500000: 1.250000 0.000000 0.000000 4 2 9 "
+		"Effect: 7 3 0.000000: 0.000000 0.000000 0.000000 300.000000\n";
+	CHECK(!strcmp(saved, want));
+	struct EffectT before[MAX_EFFECTS];
+	memcpy(before, sv.Effects, sizeof before);
+	sv.Effects[5].ef.Chain.velocity[0] = 99;	/* not saved, so cleared by the load */
+	mem = fmemopen(saved, strlen(saved), "r");
+	CALL(SV_LoadEffects, mem);
+	fclose(mem);
+	CHECK(!memcmp(before, sv.Effects, sizeof before));
+
+	logging = 1;
+}
+
+/* ------------------------------------------------------------------------ */
+
+static clock_t bench(int side)
+{
+	logging = 0;
+	clock_t total = 0;
+	for (int round = 0; round < 300; ++round) {
+		rng = 1000 + round;
+		finite_mode = 1;
+		sv.time = 100;
+		sv_ce_scale.value = 1;
+		edicts();
+		clients();
+		for (int i = 0; i < MAX_CLIENTS; ++i) {
+			client_t *cl = &svs.clients[i];
+			cl->state = cs_spawned;
+			SZ_Init(&cl->netchan.message, cl->netchan.message_buf, HWNET_MAX_MSGLEN);
+			cl->netchan.message.allowoverflow = true;
+		}
+		visibility();
+		SZ_Init(&sv.multicast, sv.multicast_buf, MAX_MSGLEN);
+		SZ_Init(&sv.reliable_datagram, sv.reliable_datagram_buf, MAX_MSGLEN);
+		memset(sv.Effects, 0, sizeof sv.Effects);
+		static float parms[74][64];
+		for (int t = 0; t < 74; ++t) {
+			start_parms(t + 1 == CE_FLOOR_EXPLOSION3 ? CE_FLOOR_EXPLOSION : t + 1);
+			globals[OFS_PARM0] = t + 1 == CE_FLOOR_EXPLOSION3 ? CE_FLOOR_EXPLOSION : t + 1;
+			((int *)globals)[OFS_PARM1] = ESIZE;
+			((int *)globals)[OFS_PARM2] = 2 * ESIZE;
+			memcpy(parms[t], globals, sizeof globals);
+		}
+		clock_t start = clock();
+		for (int k = 0; k < 40; ++k) {
+			for (int t = 0; t < 74; ++t) {
+				memcpy(globals, parms[t], sizeof globals);
+				CALL(SV_ParseEffect, k & 1 ? NULL : &sv.reliable_datagram);
+				SZ_Clear(&sv.reliable_datagram);
+			}
+			for (int i = 0; i < MAX_EFFECTS; ++i) {
+				if (sv.Effects[i].type)
+					CALL(SV_SendEffect, &sv.reliable_datagram, i);
+				SZ_Clear(&sv.reliable_datagram);
+			}
+			memset(sv.Effects, 0, sizeof sv.Effects);
+			for (int i = 0; i < MAX_CLIENTS; ++i) {
+				SZ_Clear(&svs.clients[i].netchan.message);
+				SZ_Clear(&svs.clients[i].datagram);
+			}
+		}
+		total += clock() - start;
+	}
+	logging = 1;
+	return total;
+}
+
+int main(int argc, char **argv)
+{
+	int cases = argc > 1 ? atoi(argv[1]) : 14000;
+	const char *env = getenv("HARNESS_FASTMATH");
+	fastmath = !env || strcmp(env, "0");
+
+	/* In children, so the parent's generator and multieffect statics stay
+	 * untouched for the cases forked from it. */
+	for (int side = 0; side < 3; ++side) {
+		pid_t pid = fork();
+		CHECK(pid >= 0);
+		if (!pid) {
+			directed(side);
+			leave(0);
+		}
+		int status;
+		phase = "directed child";
+		CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	}
+
+	struct observation *trio = mmap(NULL, 3 * sizeof *trio, PROT_READ | PROT_WRITE,
+	                                MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	CHECK(trio != MAP_FAILED);
+	for (int i = 0; i < cases; ++i)
+		compare((uint64_t)i, trio);
+	munmap(trio, 3 * sizeof *trio);
+	if (fastmath)
+		printf("-ffast-math C vs Rust: %d of %d NaN fixtures differ; %d of %d finite and %d of %d "
+		       "infinity-only fixtures differ%s%s\n", fast_differ[1], fast_cases[1], fast_differ[0],
+		       fast_cases[0], fast_differ[2], fast_cases[2], fast_where[1] ? "; last NaN difference in " : "",
+		       fast_where[1] ? fast_where[1] : "");
+
+	if (fastmath) {
+		static const char *why[8] = {"no NaN in sv.time, sv_ce_scale or a live expire_time",
+			"NaN sv.time", "NaN sv_ce_scale", "NaN sv.time and sv_ce_scale", "NaN expire_time",
+			"NaN sv.time and expire_time", "NaN sv_ce_scale and expire_time", "all three NaN"};
+		for (int k = 0; k < 8; ++k)
+			if (fast_why[k])
+				printf("  -ffast-math differences with %s: %d\n", why[k], fast_why[k]);
+	}
+	phase = "coverage";
+	int missing = 0;
+	for (int k = 0; k < C_COUNT; ++k) {
+		if (coverage[k] < 20) {
+			fprintf(stderr, "coverage: %s reached in only %d pairs\n", cover_names[k], coverage[k]);
+			missing = 1;
+		}
+	}
+	static const char *what[4] = {"starteffect", "SV_SendEffect", "SV_SaveEffects", "SV_LoadEffects"};
+	for (int w = 0; w < 4; ++w)
+		for (int t = 1; t <= 74; ++t)
+			if (type_floor[w][t] < 5) {
+				fprintf(stderr, "coverage: %s saw type %d in only %d pairs\n", what[w], t, type_floor[w][t]);
+				missing = 1;
+			}
+	CHECK(!missing);
+
+	if (getenv("HARNESS_SKIP_BENCH")) {
+		printf("%d C/Rust comparisons (%d fatal), %d children; CPU budget skipped\n",
+		       comparisons, fatal_pairs, children);
+		return 0;
+	}
+	phase = "CPU budget";
+	clock_t c = bench(0), rust = bench(1);
+	rust += bench(1); c += bench(0);
+	printf("%d C/Rust comparisons (%d fatal), %d children; CPU C %.3fs Rust %.3fs (%.3fx)\n",
+	       comparisons, fatal_pairs, children, (double)c / CLOCKS_PER_SEC, (double)rust / CLOCKS_PER_SEC,
+	       (double)rust / c);
+	CHECK(c > 0 && rust > 0 && rust <= 2 * c);
+	return 0;
+}
