@@ -152,6 +152,7 @@ cvar_t	r_clearcolor = {"r_clearcolor", "0", CVAR_ARCHIVE};	/* archived as in gl_
 cvar_t	r_waterwarp = {"r_waterwarp", "1", CVAR_ARCHIVE};
 cvar_t	r_fullbright = {"r_fullbright", "0", CVAR_NONE};
 cvar_t	r_drawentities = {"r_drawentities", "1", CVAR_NONE};
+cvar_t	r_drawworld = {"r_drawworld", "1", CVAR_NONE};
 cvar_t	r_drawviewmodel = {"r_drawviewmodel", "1", CVAR_NONE};
 cvar_t	r_viewmodel_fov = {"r_viewmodel_fov", "0", CVAR_ARCHIVE};
 cvar_t	r_aliasstats = {"r_polymodelstats", "0", CVAR_NONE};
@@ -284,6 +285,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_waterwarp);
 	Cvar_RegisterVariable (&r_fullbright);
 	Cvar_RegisterVariable (&r_drawentities);
+	Cvar_RegisterVariable (&r_drawworld);
 	Cvar_RegisterVariable (&r_drawviewmodel);
 	Cvar_RegisterVariable (&r_viewmodel_fov);
 	Cvar_RegisterVariable (&r_aliasstats);

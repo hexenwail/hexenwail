@@ -1,0 +1,92 @@
+/* Exercise software world submission and entity discovery in the same BSP walk. */
+#include <assert.h>
+#include "quakedef.h"
+#include "r_local.h"
+
+client_state_t cl;
+cvar_t r_drawworld;
+entity_t r_worldentity;
+vec3_t r_origin;
+mvertex_t *r_pcurrentvertbase;
+btofpoly_t *pbtofpolys;
+clipplane_t view_clipplanes[4];
+int *pfrustum_indexes[4];
+int r_framecount, r_visframecount = 1, r_currentkey;
+
+static mleaf_t leaves[2];
+static efrag_t fragments[2], *seen[2];
+static int numseen;
+static msurface_t faces[2], *submitted;
+
+void R_StoreEfrags (efrag_t **link)
+{
+	assert (numseen < 2);
+	seen[numseen++] = *link;
+}
+
+void R_RenderFace (msurface_t *face, int clipflags)
+{
+	assert (!submitted && !clipflags);
+	submitted = face;
+}
+
+static void Frame (int side, int clients, msurface_t *expected)
+{
+	cl.maxclients = clients;
+	r_origin[0] = side ? -10 : 10;
+	r_framecount++;
+	r_currentkey = 0;
+	numseen = 0;
+	submitted = NULL;
+	R_RenderWorld ();
+	assert (submitted == expected);
+	assert (seen[0] == &fragments[side]);
+	assert (leaves[side].key == 0);
+	if (leaves[!side].visframe == r_visframecount)
+	{
+		assert (numseen == 2 && seen[1] == &fragments[!side]);
+		assert (leaves[!side].key == 2);
+	}
+	else
+		assert (numseen == 1);
+}
+
+int main (void)
+{
+	int i, indexes[] = {3, 4, 5, 0, 1, 2};
+	mplane_t split = {.type = PLANE_X, .normal = {1, 0, 0}};
+	mnode_t root = {.plane = &split, .visframe = 1, .numsurfaces = 2};
+	qmodel_t world = {.nodes = &root, .surfaces = faces};
+	msurface_t *marks[] = {&faces[0], &faces[1]};
+
+	cl.worldmodel = r_worldentity.model = &world;
+	faces[1].flags = SURF_PLANEBACK;
+	for (i = 0; i < 2; i++)
+	{
+		root.children[i] = (mnode_t *)&leaves[i];
+		leaves[i].contents = CONTENTS_EMPTY;
+		leaves[i].visframe = r_visframecount;
+		leaves[i].efrags = &fragments[i];
+		leaves[i].firstmarksurface = marks;
+		leaves[i].nummarksurfaces = 2;
+	}
+	for (i = 0; i < 4; i++)
+	{
+		pfrustum_indexes[i] = indexes;
+		view_clipplanes[i].normal[0] = 1;
+		view_clipplanes[i].dist = -20;
+	}
+
+	r_drawworld.integer = 1;
+	Frame (0, 1, &faces[0]);
+	r_drawworld.integer = 0;
+	Frame (0, 1, NULL);
+	Frame (1, 1, NULL);
+	Frame (1, 2, &faces[1]);
+	Frame (1, 1, NULL);
+	leaves[1].visframe = 0;
+	Frame (0, 1, NULL);
+	r_drawworld.integer = 1;
+	Frame (0, 1, &faces[0]);
+	return 0;
+}

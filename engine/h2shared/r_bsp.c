@@ -442,7 +442,7 @@ void R_DrawSubmodelPolygons (qmodel_t *pmodel, int clipflags)
 R_RecursiveWorldNode
 ================
 */
-static void R_RecursiveWorldNode (mnode_t *node, int clipflags)
+static void R_RecursiveWorldNode (mnode_t *node, int clipflags, qboolean drawworld)
 {
 	int			i, c, side, *pindex;
 	vec3_t		acceptpt, rejectpt;
@@ -500,11 +500,10 @@ static void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 	{
 		pleaf = (mleaf_t *)node;
 
-		mark = pleaf->firstmarksurface;
-		c = pleaf->nummarksurfaces;
-
-		if (c)
+		if (drawworld && pleaf->nummarksurfaces)
 		{
+			mark = pleaf->firstmarksurface;
+			c = pleaf->nummarksurfaces;
 			do
 			{
 				(*mark)->visframe = r_framecount;
@@ -549,12 +548,12 @@ static void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 			side = 1;
 
 	// recurse down the children, front side first
-		R_RecursiveWorldNode (node->children[side], clipflags);
+		R_RecursiveWorldNode (node->children[side], clipflags, drawworld);
 
 	// draw stuff
 		c = node->numsurfaces;
 
-		if (c)
+		if (drawworld && c)
 		{
 			surf = cl.worldmodel->surfaces + node->firstsurface;
 
@@ -626,13 +625,14 @@ static void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 					surf++;
 				} while (--c);
 			}
-
-		// all surfaces on the same node share the same sequence number
-			r_currentkey++;
 		}
 
+	// Keep brush model ordering keys unchanged even when hiding world faces.
+		if (node->numsurfaces)
+			r_currentkey++;
+
 	// recurse down the back side
-		R_RecursiveWorldNode (node->children[!side], clipflags);
+		R_RecursiveWorldNode (node->children[!side], clipflags, drawworld);
 	}
 }
 
@@ -654,7 +654,8 @@ void R_RenderWorld (void)
 	clmodel = currententity->model;
 	r_pcurrentvertbase = clmodel->vertexes;
 
-	R_RecursiveWorldNode (clmodel->nodes, 15);
+	// Always walk the BSP for visible entities. Multiplayer forces world faces on.
+	R_RecursiveWorldNode (clmodel->nodes, 15, r_drawworld.integer || cl.maxclients > 1);
 
 #if 0
 // if the driver wants the polygons back to front,
