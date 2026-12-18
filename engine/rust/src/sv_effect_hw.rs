@@ -107,6 +107,19 @@
 //     line goes on and stops at the origin when it ends there, so a save
 //     without them is the old line byte for byte and every older one loads.
 //
+// FIXED, IN THE FROZEN C TOO (#1173)
+//
+//   * CE_BONESHRAPNEL/CE_HWBONEBALL copied PARM2 (the velocity) into
+//     avelocity; the gamecode passes the spin as PARM4.  The wire is
+//     unchanged: the same twelve floats, the last three now the spin.
+//   * SV_SaveEffects wrote a smoke's frame length but never its frame (the
+//     frame is not on the wire; only a load sees it).  A frame that is set
+//     follows the frame length, the Hexen II 1.12 smoke line; one that is 0
+//     or -0 is saved as the old line, and the loader reads both.
+//   * SV_LoadEffects reused a repeated index's slot without clearing it, so
+//     fields of the first effect the second did not read survived.  Each
+//     index starts from a clear slot.
+//
 // DEPARTURE, UNDEFINED BEHAVIOUR ONLY
 //
 //   * SV_GetMultiEffectId past the tenth call since the last multieffect:
@@ -698,7 +711,8 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
             *at::<Vec3>(e, f.missile_origin) = g_vector(OFS_PARM1);
             *at::<Vec3>(e, f.missile_velocity) = g_vector(OFS_PARM2);
             *at::<Vec3>(e, f.missile_angle) = g_vector(OFS_PARM3);
-            *at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM2);
+            // #1173: PARM4, where the gamecode passes the spin
+            *at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM4);
             expire_in(e, 10.0);
         }
         missile!() => {
@@ -826,9 +840,32 @@ enum Saved {
     Int(usize),
     FloatLine(usize),
     IntLine(usize),
-    /// CE_TELEPORTERBODY's origin[2], and velocity[0] and the skin after
-    /// it when set (#1156): see SV_SaveEffects and SV_LoadEffects.
-    BodyEnd(usize),
+    /// The line's last float, then `Tail`'s fields after it when any is
+    /// set (#1156, #1173): see save_line_end and load_line_tail.
+    End(usize, Tail),
+}
+
+/// What may follow a line's last float; an old save never has it.
+#[derive(Clone, Copy)]
+enum Tail {
+    /// CE_TELEPORTERBODY: velocity[0] and the skin, after origin[2].
+    Body,
+    /// The smokes: the frame, after the frame length.
+    Smoke,
+}
+
+impl Tail {
+    /// The tail's float offsets, and how many there are.
+    unsafe fn fields(self) -> ([usize; 4], usize) {
+        let f = facts();
+        match self {
+            Tail::Body => {
+                let v = f.teleporter_velocity; // velocity[0]
+                ([v, v + 4, v + 8, f.teleporter_skinnum], 4)
+            }
+            Tail::Smoke => ([f.smoke_frame, 0, 0, 0], 1),
+        }
+    }
 }
 
 impl Saved {
@@ -838,7 +875,7 @@ impl Saved {
             Saved::Int(_) => c"%d ".as_ptr(),
             Saved::FloatLine(_) => c"%f\n".as_ptr(),
             Saved::IntLine(_) => c"%d\n".as_ptr(),
-            Saved::BodyEnd(_) => c"%f".as_ptr(),
+            Saved::End(..) => c"%f".as_ptr(),
         }
     }
 }
@@ -877,11 +914,11 @@ unsafe fn saved_fields(kind: c_int, mut visit: impl FnMut(Saved)) -> bool {
         smoke!() => {
             floats(visit, f.smoke_origin, 3);
             floats(visit, f.smoke_velocity, 3);
-            visit(Saved::FloatLine(f.smoke_framelength));
+            visit(Saved::End(f.smoke_framelength, Tail::Smoke));
         }
         CE_TELEPORTERBODY => {
             floats(visit, f.teleporter_origin, 2);
-            visit(Saved::BodyEnd(f.teleporter_origin + 8));
+            visit(Saved::End(f.teleporter_origin + 8, Tail::Body));
         }
         explosion!() | flash!() | CE_RIDER_DEATH | CE_TELEPORTERPUFFS => {
             let origin = match kind {
@@ -961,7 +998,7 @@ pub unsafe extern "C" fn SV_SaveEffects(fh: *mut File) {
             Saved::Int(o) | Saved::IntLine(o) => {
                 fprintf(fh, field.format(), *at::<c_int>(e, o));
             }
-            Saved::BodyEnd(o) => save_body_end(fh, e, o),
+            Saved::End(o, tail) => save_line_end(fh, e, o, tail),
         });
         if !known {
             SV_Error(c"%s: bad type".as_ptr(), c"SV_SaveEffects".as_ptr());
@@ -975,29 +1012,26 @@ unsafe fn float_set(e: *mut u8, offset: usize) -> bool {
     (*at::<c_float>(e, offset)).to_bits() & 0x7fff_ffff != 0
 }
 
-/// A teleporter body's origin[2], then velocity[0] and the skin when either
-/// is set; without them the line ends at the origin, as every save before
-/// #1156 did.
-unsafe fn save_body_end(fh: *mut File, e: *mut u8, origin_z: usize) {
-    let f = facts();
-    let v = f.teleporter_velocity; // velocity[0]
-    let z = *at::<c_float>(e, origin_z) as c_double;
-    if float_set(e, v) || float_set(e, v + 4) || float_set(e, v + 8) || float_set(e, f.teleporter_skinnum) {
-        fprintf(fh, c"%f ".as_ptr(), z);
-        for i in 0..3 {
-            fprintf(fh, c"%f ".as_ptr(), *at::<c_float>(e, v + i * 4) as c_double);
+/// A line's last float, then the tail when any of it is set; without it the
+/// line ends at that float, as every save before #1156 and #1173 did.
+unsafe fn save_line_end(fh: *mut File, e: *mut u8, last: usize, tail: Tail) {
+    let (fields, n) = tail.fields();
+    let fields = &fields[..n];
+    let value = |o: usize| *at::<c_float>(e, o) as c_double;
+    if fields.iter().any(|&o| float_set(e, o)) {
+        fprintf(fh, c"%f ".as_ptr(), value(last));
+        for (i, &o) in fields.iter().enumerate() {
+            let format = if i + 1 < n { c"%f ".as_ptr() } else { c"%f\n".as_ptr() };
+            fprintf(fh, format, value(o));
         }
-        fprintf(fh, c"%f\n".as_ptr(), *at::<c_float>(e, f.teleporter_skinnum) as c_double);
     } else {
-        fprintf(fh, c"%f\n".as_ptr(), z);
+        fprintf(fh, c"%f\n".as_ptr(), value(last));
     }
 }
 
-/// After a teleporter body's origin: velocity[0] and the skin when the line
-/// goes on, or what the old "%f\n" skipped when it ends there.  Returns the
-/// failed scans.
-unsafe fn load_body_tail(fh: *mut File, e: *mut u8) -> c_int {
-    let f = facts();
+/// After a line's last float: the tail when the line goes on, or what the
+/// old "%f\n" skipped when it ends there.  Returns the failed scans.
+unsafe fn load_line_tail(fh: *mut File, e: *mut u8, tail: Tail) -> c_int {
     let mut c = fgetc(fh);
     while c == b' ' as c_int || c == b'\t' as c_int {
         c = fgetc(fh);
@@ -1007,11 +1041,13 @@ unsafe fn load_body_tail(fh: *mut File, e: *mut u8) -> c_int {
         fscanf(fh, c"\n".as_ptr());
         return 0;
     }
+    let (fields, n) = tail.fields();
     let mut err = 0;
-    for i in 0..3 {
-        err += (fscanf(fh, c"%f ".as_ptr(), e.add(f.teleporter_velocity + i * 4)) != 1) as c_int;
+    for (i, &o) in fields[..n].iter().enumerate() {
+        let format = if i + 1 < n { c"%f ".as_ptr() } else { c"%f\n".as_ptr() };
+        err += (fscanf(fh, format, e.add(o)) != 1) as c_int;
     }
-    err + (fscanf(fh, c"%f\n".as_ptr(), e.add(f.teleporter_skinnum)) != 1) as c_int
+    err
 }
 
 unsafe fn load_failed(fh: *mut File) -> ! {
@@ -1045,14 +1081,16 @@ pub unsafe extern "C" fn SV_LoadEffects(fh: *mut File) {
             SV_Error(c"%s: bad index".as_ptr(), c"SV_LoadEffects".as_ptr());
         }
         let e = slot(idx);
+        // #1173: a repeated index starts from a clear slot.
+        ptr::write_bytes(e, 0, f.effect_size);
         let header = fscanf(fh, c"%d %f: ".as_ptr(), at::<c_int>(e, f.kind), at::<c_float>(e, f.expire_time));
         err += (header != 2) as c_int;
         let known = saved_fields(*at::<c_int>(e, f.kind), |field| {
-            let (Saved::Float(o) | Saved::Int(o) | Saved::FloatLine(o) | Saved::IntLine(o) | Saved::BodyEnd(o)) =
+            let (Saved::Float(o) | Saved::Int(o) | Saved::FloatLine(o) | Saved::IntLine(o) | Saved::End(o, _)) =
                 field;
             err += (fscanf(fh, field.format(), e.add(o)) != 1) as c_int;
-            if let Saved::BodyEnd(_) = field {
-                err += load_body_tail(fh, e);
+            if let Saved::End(_, tail) = field {
+                err += load_line_tail(fh, e, tail);
             }
         });
         if !known {

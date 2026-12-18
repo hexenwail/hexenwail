@@ -656,6 +656,9 @@ static void save_text(void)
 		else put("%d %f: ", type, chance(10) ? (double)value() : (double)frand(0, 200));
 		/* #1156: a body's line goes on with velocity and skin when set */
 		const char *f = type == CE_TELEPORTERBODY && chance(50) ? "fffffffF" : fields_of(type);
+		/* #1173: a smoke's line goes on with the frame when set */
+		if (!strcmp(f, "ffffffF") && chance(50))
+			f = "fffffffF";
 		int drop = chance(4) ? below((int)strlen(f)) : -1;
 		for (int i = 0; f[i]; ++i) {
 			if (i == drop) {
@@ -720,6 +723,10 @@ static void parse_one(int side)
 		const struct EffectT *e = &sv.Effects[idx];
 		if (isfinite(sv.time) && (e->type != byte_type || (e->expire_time && !(e->expire_time > sv.time))))
 			obs->violation |= 1;
+		/* #1173: a bone shrapnel or bone ball spins by PARM4 */
+		if ((byte_type == CE_BONESHRAPNEL || byte_type == CE_HWBONEBALL) && e->type == byte_type &&
+		    memcmp(e->ef.Missile.avelocity, &globals[OFS_PARM4], sizeof (vec3_t)))
+			obs->violation |= 16;
 	}
 }
 
@@ -977,7 +984,7 @@ static void compare(uint64_t s, struct observation *trio)
 	if (cv || rv) {
 		fprintf(stderr, "#1156 invariant broken: C %#x, Rust %#x (1 starteffect slot free at once, "
 		        "2 multieffect slot not cleared, 4 multieffect slot reused or free at once, "
-		        "8 bad starteffect type claimed its slot)\n", cv, rv);
+		        "8 bad starteffect type claimed its slot, 16 bone spin not PARM4 (#1173))\n", cv, rv);
 		phase = "#1156 effect slots";
 		CHECK(!"a #1156 invariant");
 	}
@@ -1291,6 +1298,88 @@ static void directed(int side)
 		leave(0);
 	}
 	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 100 + L_ERROR);
+
+	/* #1173: a bone ball spins by PARM4, and the wire carries that spin
+	 * as its last three floats. */
+	directed_reset();
+	globals[OFS_PARM0] = CE_HWBONEBALL;
+	VectorSet(&globals[OFS_PARM1], 1, 2, 3);
+	VectorSet(&globals[OFS_PARM2], 400, 500, 600);
+	VectorSet(&globals[OFS_PARM3], 7, 8, 9);
+	VectorSet(&globals[OFS_PARM4], -777, 333, 111);
+	CALL(SV_ParseEffect, out);
+	CHECK(sv.Effects[0].type == CE_HWBONEBALL && sv.Effects[0].ef.Missile.velocity[0] == 400 &&
+	      sv.Effects[0].ef.Missile.avelocity[0] == -777 && sv.Effects[0].ef.Missile.avelocity[1] == 333 &&
+	      sv.Effects[0].ef.Missile.avelocity[2] == 111);
+	{
+		float spin[3];
+		CHECK(out->cursize >= 12);
+		memcpy(spin, out->data + out->cursize - 12, 12);
+		CHECK(spin[0] == -777 && spin[1] == 333 && spin[2] == 111);
+	}
+
+	/* #1173: a smoke's frame survives a save and a load; one without a
+	 * frame is saved as the old line. */
+	directed_reset();
+	sv.Effects[2].type = CE_FLAMEWALL; sv.Effects[2].expire_time = 1;
+	VectorSet(sv.Effects[2].ef.Smoke.origin, 1, 2, 3);
+	VectorSet(sv.Effects[2].ef.Smoke.velocity, 4, 5, 6);
+	sv.Effects[2].ef.Smoke.framelength = 0.5f; sv.Effects[2].ef.Smoke.frame = 3;
+	sv.Effects[3].type = CE_WHITE_SMOKE;
+	sv.Effects[3].ef.Smoke.framelength = 0.25f; sv.Effects[3].ef.Smoke.frame = -0.0f;
+	memset(saved, 0, sizeof saved);
+	mem = fmemopen(saved, sizeof saved, "w");
+	CALL(SV_SaveEffects, mem);
+	fclose(mem);
+	char smokes[512];
+	snprintf(smokes, sizeof smokes, "Effects: 2\n"
+		"Effect: 2 %d 1.000000: 1.000000 2.000000 3.000000 4.000000 5.000000 6.000000 0.500000 3.000000\n"
+		"Effect: 3 %d 0.000000: 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.250000\n",
+		CE_FLAMEWALL, CE_WHITE_SMOKE);
+	CHECK(!strcmp(saved, smokes));
+	sv.Effects[3].ef.Smoke.frame = 0;
+	memcpy(before, sv.Effects, sizeof before);
+	mem = fmemopen(saved, strlen(saved), "r");
+	CALL(SV_LoadEffects, mem);
+	fclose(mem);
+	CHECK(!memcmp(before, sv.Effects, sizeof before));
+
+	/* A smoke saved before #1173, frame length last, loads as it always
+	 * did and the effect after it too: CRLF, blanks, and EOF. */
+	static const char *const old_smokes[] = {
+		"Effects: 2\r\nEffect: 2 %d 1.0: 1 2 3 4 5 6 0.5\r\nEffect: 3 3 0.0: 1 2 3 4\r\n",
+		"Effects: 2\nEffect: 2 %d 1.0: 1 2 3 4 5 6 0.5 \t\n\nEffect: 3 3 0.0: 1 2 3 4\n",
+		"Effects: 2\nEffect: 3 3 0.0: 1 2 3 4\nEffect: 2 %d 1.0: 1 2 3 4 5 6 0.5",
+	};
+	for (size_t i = 0; i < sizeof old_smokes / sizeof old_smokes[0]; ++i) {
+		char old[256];
+		snprintf(old, sizeof old, old_smokes[i], CE_WHITE_SMOKE);
+		directed_reset();
+		mem = fmemopen(old, strlen(old), "r");
+		CALL(SV_LoadEffects, mem);
+		fclose(mem);
+		CHECK(sv.Effects[2].type == CE_WHITE_SMOKE && sv.Effects[2].ef.Smoke.velocity[2] == 6 &&
+		      sv.Effects[2].ef.Smoke.framelength == 0.5f && sv.Effects[2].ef.Smoke.frame == 0);
+		CHECK(sv.Effects[3].type == CE_QUAKE && sv.Effects[3].ef.Quake.radius == 4);
+	}
+
+	/* #1173: a repeated index starts from a clear slot: a rain, then an
+	 * earthquake, at 5 leave the earthquake alone. */
+	{
+		char repeat[256];
+		snprintf(repeat, sizeof repeat, "Effects: 2\n"
+			"Effect: 5 %d 1.0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15\n"
+			"Effect: 5 %d 2.0: 1 2 3 4\n", CE_RAIN, CE_QUAKE);
+		directed_reset();
+		mem = fmemopen(repeat, strlen(repeat), "r");
+		CALL(SV_LoadEffects, mem);
+		fclose(mem);
+		struct EffectT want;
+		memset(&want, 0, sizeof want);
+		want.type = CE_QUAKE; want.expire_time = 2;
+		VectorSet(want.ef.Quake.origin, 1, 2, 3); want.ef.Quake.radius = 4;
+		CHECK(!memcmp(&sv.Effects[5], &want, sizeof want));
+	}
 
 	logging = 1;
 }
