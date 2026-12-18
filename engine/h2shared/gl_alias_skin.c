@@ -15,30 +15,30 @@
 #include "img_load.h"
 #include "gl_shader.h"
 
-/* MDL calls this even for embedded skins: a pack can add relief to stock
- * art without replacing the diffuse. MD3 and MD5 use the resolved skin path.
- * Never let a truncated suffix alias the diffuse or another cache key. */
-void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *gloss_out)
+/* Even embedded BSP and MDL art can have sidecars. Mesh models use the
+ * resolved skin path. Keep the GL cache key distinct for each encoding. */
+void Mod_LoadMaterialMaps (const char *name, const char *modelname,
+			   GLuint *norm_out, GLuint *gloss_out, qboolean *orm_out)
 {
 	imgreplace_t	mat;
 	char		matname[MAX_QPATH];
-	size_t		len;
 
 	*norm_out = *gloss_out = 0;
+	*orm_out = false;
 	if (!r_materialmaps.integer)
 		return;
 
-	len = strlen (name);
-	if (len + sizeof("_norm") <= sizeof(matname) && IMG_LoadReplacementNormal (name, NULL, &mat))
+	if (strlen (name) + sizeof("_norm") <= sizeof(matname) &&
+	    IMG_LoadReplacementNormal (name, modelname, &mat))
 	{
 		q_snprintf (matname, sizeof(matname), "%s_norm", name);
 		/* The _bump conversion stores height in alpha. */
 		*norm_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP | TEX_ALPHA);
 		IMG_FreeReplacement (&mat);
 	}
-	if (len + sizeof("_gloss") <= sizeof(matname) && IMG_LoadReplacementGloss (name, NULL, &mat))
+	if (IMG_LoadReplacementSpecular (name, modelname, &mat, orm_out))
 	{
-		q_snprintf (matname, sizeof(matname), "%s_gloss", name);
+		q_snprintf (matname, sizeof(matname), "%s%s", name, *orm_out ? "_orm" : "_gloss");
 		*gloss_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP);
 		IMG_FreeReplacement (&mat);
 	}
@@ -48,31 +48,35 @@ void Mod_LoadAliasMaterialMaps (const char *name, GLuint *norm_out, GLuint *glos
  * appends its own, so drop it, but leave dots in directories alone. */
 static void SkinBaseName (char *path, const char *name)
 {
-	char *dot, *slash;
+	const char *slash = strrchr (name, '/');
+	const char *dot = strrchr (slash ? slash : name, '.');
+	size_t len = dot ? (size_t)(dot - name) : strlen (name);
 
-	q_strlcpy (path, name, MAX_QPATH);
-	dot = strrchr (path, '.');
-	slash = strrchr (path, '/');
-	if (dot && (!slash || dot > slash))
-		*dot = '\0';
+	if (len >= MAX_QPATH)
+		len = 0;
+	memcpy (path, name, len);
+	path[len] = '\0';
 }
 
 void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader)
 {
-	char		path[MAX_QPATH];
+	char		fallback[MAX_QPATH];
+	const char	*path = hdr->mesh_skin;
 	byte		*rgba;
 	int		w, h, i;
-	qboolean	has_alpha;
+	qboolean	has_alpha, orm = false;
 	GLuint		tex, fbtex = 0, norm = 0, gloss = 0;
 
-	SkinBaseName (path, shader);
+	if (shader)
+		SkinBaseName (hdr->mesh_skin, shader);
 	rgba = path[0] ? IMG_LoadExternalTexture (path, &w, &h, &has_alpha) : NULL;
 	/* A converted MD3 often names an unresolvable Quake III shader but
 	 * ships the image alongside the model. MD5 names only its material. */
 	if (!rgba && hdr->poseverttype == PV_MD3)
 	{
-		SkinBaseName (path, modelname);
-		rgba = IMG_LoadExternalTexture (path, &w, &h, &has_alpha);
+		SkinBaseName (fallback, modelname);
+		path = fallback;
+		rgba = path[0] ? IMG_LoadExternalTexture (path, &w, &h, &has_alpha) : NULL;
 	}
 
 	if (rgba)
@@ -85,7 +89,7 @@ void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shade
 
 		/* RGBA has no palette fullbrights. Load the glow regardless of
 		 * gl_fullbrights: the draw pass checks it every frame. */
-		if (strlen (path) + sizeof("_glow") <= sizeof(path) && IMG_LoadReplacementGlow (path, NULL, &glow))
+		if (strlen (path) + sizeof("_glow") <= MAX_QPATH && IMG_LoadReplacementGlow (path, NULL, &glow))
 		{
 			char fbname[MAX_QPATH];
 
@@ -93,14 +97,14 @@ void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shade
 			fbtex = GL_LoadReplacement (fbname, &glow, TEX_MIPMAP | TEX_ALPHA);
 			IMG_FreeReplacement (&glow);
 		}
-		Mod_LoadAliasMaterialMaps (path, &norm, &gloss);
+		Mod_LoadMaterialMaps (path, NULL, &norm, &gloss, &orm);
 	}
 	else
 	{
 		/* The draw path binds a texture unconditionally. Object 0 is
 		 * undefined in a core profile, so use the white sentinel. */
 		Con_DPrintf ("%s: no skin image for %s (shader \"%s\")\n",
-			     hdr->poseverttype == PV_MD3 ? "MD3" : "MD5", modelname, shader);
+			     hdr->poseverttype == PV_MD3 ? "MD3" : "MD5", modelname, hdr->mesh_skin);
 		tex = gl_solid_white_texture;
 	}
 	if (!tex)
@@ -115,5 +119,6 @@ void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shade
 		hdr->gl_fb_texturenum[0][i] = fbtex;
 		hdr->gl_norm_texturenum[0][i] = norm;
 		hdr->gl_gloss_texturenum[0][i] = gloss;
+		hdr->gl_orm[0][i] = orm;
 	}
 }

@@ -92,10 +92,25 @@ DarkPlaces work unmodified. Model skins use the same convention
 (`models/mummy_0_glow.png`). Without a companion file a replaced texture simply
 has no glow layer — `gl_fullbrights 0` disables the whole feature.
 
-### Model material maps
+### Wall and model material maps
 
 Use `_norm` for a normal map or `_bump` for a grayscale height map. If both
 exist, `_norm` wins. Add `_gloss` to control highlights.
+
+For metallic/roughness materials, put `textures/wall01_orm.png` beside
+`textures/wall01.png`, or `models/armor_orm.png` beside a model skin.
+Pack three grayscale masks into the RGB channels of one image:
+
+| Channel | Black | White |
+| --- | --- | --- |
+| Red: ambient occlusion | Occluded | Unoccluded |
+| Green: roughness | Smooth, sharp highlights | Rough, broad highlights |
+| Blue: metallic | Nonmetal | Metal, highlights tinted by the base colour |
+
+If you have no occlusion map, fill red with white. `_orm` replaces `_gloss`
+when both exist. `r_gloss_intensity` scales highlights for either format;
+`r_gloss_exponent` applies only to `_gloss`. Walls still use baked lighting
+with a fixed light direction for relief and highlights.
 
 For MDL, use the skin name (`models/mummy_0_norm.png`), even if you keep
 the original skin. For MD3 and MD5, put the maps beside the skin image:

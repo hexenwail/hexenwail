@@ -1024,6 +1024,7 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 	tx->gl_fb_texturenum = 0;
 	tx->gl_norm_texturenum = 0;
 	tx->gl_gloss_texturenum = 0;
+	tx->gl_orm = false;
 
 	if (!strncmp(tx->name,"sky",3))
 	{
@@ -1133,32 +1134,9 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 		 * mid-game stops the effect immediately, while the
 		 * memory comes back at the next map load.
 		 * uhexen2-mfql. */
-		if (tx->name[0] != '*' &&
-		    strncmp(tx->name, "sky", 3) != 0 &&
-		    r_materialmaps.integer)
-		{
-			imgreplace_t	mat;
-			char		matname[MAX_QPATH];
-
-			if (IMG_LoadReplacementNormal (tx->name, modelname, &mat))
-			{
-				q_snprintf (matname, sizeof(matname), "%s_norm", tx->name);
-				/* TEX_ALPHA because the _bump path parks
-				 * the height field in alpha and a future
-				 * offset-mapping pass wants it kept. */
-				tx->gl_norm_texturenum = GL_LoadReplacement (matname, &mat,
-								TEX_MIPMAP | TEX_ALPHA);
-				IMG_FreeReplacement (&mat);
-			}
-
-			if (IMG_LoadReplacementGloss (tx->name, modelname, &mat))
-			{
-				q_snprintf (matname, sizeof(matname), "%s_gloss", tx->name);
-				tx->gl_gloss_texturenum = GL_LoadReplacement (matname, &mat,
-								TEX_MIPMAP);
-				IMG_FreeReplacement (&mat);
-			}
-		}
+		if (tx->name[0] != '*')
+			Mod_LoadMaterialMaps (tx->name, modelname, &tx->gl_norm_texturenum,
+					      &tx->gl_gloss_texturenum, &tx->gl_orm);
 	}
 }
 
@@ -1510,16 +1488,19 @@ void Mod_ReloadTextures (void)
 		    mod_known[j].name[0] && mod_known[j].name[0] != '*')
 			Mod_ReloadBrushTextures (&mod_known[j]);
 	}
+	gl_materialmaps_present = Mod_MaterialMapsPresent ();
 
 	// Reload alias models and sprites
 	for (j = 0; j < mod_numknown; j++)
 	{
-		/* MD5mesh/MD3 models own no engine-loaded skins and live on the
-		 * hunk, so there is nothing to re-upload and the cache calls below
-		 * would corrupt the LRU chain.  uhexen2-zjux.  Alias only: sprites
-		 * are hunk too, and still need their frames re-uploaded.  GH #128. */
+		/* MD3/MD5 headers live on the hunk, outside the cache LRU.
+		 * Reload just the skin; reparsing would leak the old mesh. */
 		if (mod_known[j].type == mod_alias && mod_known[j].cache_is_hunk)
+		{
+			if (mod_known[j].needload == NL_PRESENT)
+				Mod_LoadMeshSkin (mod_known[j].cache.data, mod_known[j].name, NULL);
 			continue;
+		}
 
 		if ((mod_known[j].type == mod_alias) && (mod_known[j].needload != NL_UNREFERENCED))
 		{
@@ -1562,20 +1543,16 @@ void Mod_ReloadTextures (void)
 =================
 Mod_MaterialMapsPresent
 
-Whether any loaded brush model carries a _norm/_bump or _gloss sidecar.
+Whether any loaded brush model carries a _norm/_bump, _orm or _gloss sidecar.
 
-The world fragment shader has one material path for every surface, so the
-decision to run it at all is per-frame rather than per-texture.  Asking the
-question here, once at R_NewMap, means a map whose pack ships no material maps
-never enters that branch -- no derivatives, no tangent frame, no two extra
-texture fetches -- while a map that ships some pays for them on every surface,
-including the ones without maps, which then sample the flat sentinels and come
-out unchanged.
+Rescan on a new map or texture reload: a pack or r_materialmaps may have
+changed since the last upload. Worlds without sidecars can skip the material
+path altogether.
 
 Scanning rather than tracking a load-time counter because brush models come
 and go independently (a .bsp entity model is its own qmodel_t with its own
 texture list) and a counter would have to be decremented on unload, which
-nothing currently does.  A scan is exact and runs once per map.
+nothing currently does.
 =================
 */
 qboolean Mod_MaterialMapsPresent (void)
@@ -4053,19 +4030,18 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype, int md
 			}
 		}
 		/* Outside the replaced/embedded branch on purpose -- see
-		 * Mod_LoadAliasMaterialMaps.  uhexen2-4kcb. */
+		 * Mod_LoadMaterialMaps.  uhexen2-4kcb. */
 		{
 			GLuint	nrm, gls;
+			qboolean orm;
 
-			Mod_LoadAliasMaterialMaps (name, &nrm, &gls);
-			pheader->gl_norm_texturenum[i][0] =
-			pheader->gl_norm_texturenum[i][1] =
-			pheader->gl_norm_texturenum[i][2] =
-			pheader->gl_norm_texturenum[i][3] = nrm;
-			pheader->gl_gloss_texturenum[i][0] =
-			pheader->gl_gloss_texturenum[i][1] =
-			pheader->gl_gloss_texturenum[i][2] =
-			pheader->gl_gloss_texturenum[i][3] = gls;
+			Mod_LoadMaterialMaps (name, NULL, &nrm, &gls, &orm);
+			for (j = 0; j < 4; j++)
+			{
+				pheader->gl_norm_texturenum[i][j] = nrm;
+				pheader->gl_gloss_texturenum[i][j] = gls;
+				pheader->gl_orm[i][j] = orm;
+			}
 		}
 
 		pskintype = (daliasskintype_t *)((byte *)(pskintype+1) + s);
@@ -4157,9 +4133,10 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype, int md
 				}
 			}
 			/* Outside the replaced/embedded branch, as above. */
-			Mod_LoadAliasMaterialMaps (name,
-						   &pheader->gl_norm_texturenum[i][j&3],
-						   &pheader->gl_gloss_texturenum[i][j&3]);
+			Mod_LoadMaterialMaps (name, NULL,
+					      &pheader->gl_norm_texturenum[i][j&3],
+					      &pheader->gl_gloss_texturenum[i][j&3],
+					      &pheader->gl_orm[i][j&3]);
 
 			pskintype = (daliasskintype_t *)((byte *)(pskintype) + s);
 		}
@@ -4169,6 +4146,7 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype, int md
 			pheader->gl_fb_texturenum[i][j&3] = pheader->gl_fb_texturenum[i][j - k];
 			pheader->gl_norm_texturenum[i][j&3] = pheader->gl_norm_texturenum[i][j - k];
 			pheader->gl_gloss_texturenum[i][j&3] = pheader->gl_gloss_texturenum[i][j - k];
+			pheader->gl_orm[i][j&3] = pheader->gl_orm[i][j - k];
 		}
 	    }
 	}
@@ -4199,8 +4177,8 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 		return;
 	/* An MD5/MD3 substitute lives on the hunk with an aliashdr_t of its own
 	 * (one skin, no skinwidth): running the .mdl's skins over it replaces
-	 * the material it picked with a 0x0 upload.  It owns no engine skins
-	 * and bakes nothing, which is why Mod_ReloadTextures skips it too. */
+	 * the material it picked with a 0x0 upload. Its external skin does
+	 * not bake the MDL flags. */
 	if (mod->cache_is_hunk)
 		return;
 
@@ -4267,6 +4245,7 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 		memcpy (live->gl_fb_texturenum, work.gl_fb_texturenum, sizeof(work.gl_fb_texturenum));
 		memcpy (live->gl_norm_texturenum, work.gl_norm_texturenum, sizeof(work.gl_norm_texturenum));
 		memcpy (live->gl_gloss_texturenum, work.gl_gloss_texturenum, sizeof(work.gl_gloss_texturenum));
+		memcpy (live->gl_orm, work.gl_orm, sizeof(work.gl_orm));
 	}
 
 	Con_DPrintf("Mod_ReuploadAliasSkins: %s, %d skin(s), flags 0x%x\n",

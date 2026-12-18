@@ -515,16 +515,18 @@ extern	cvar_t	r_texture_external_hud;
 void Draw_ExternalHud_f (cvar_t *var);	/* re-applies the font/conback overrides (#785) */
 void Draw_ApplyExternalFonts (void);	/* also after every map-texture purge (#785) */
 void Draw_CheckStaticSet (const char *where);	/* warns if a rebuild != gl_texlevel (#785) */
-extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss sidecars (uhexen2-mfql) */
+extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss/_orm sidecars */
 extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;
 extern	cvar_t	r_gloss_exponent;
 
-/* True when the loaded map has any _norm/_bump/_gloss sidecar; set once per
+/* True when the loaded map has any material sidecar; set once per
  * map by R_NewMap.  Gates the world shader's material path so a map without
  * them never enters it.  uhexen2-mfql. */
 extern	qboolean gl_materialmaps_present;
 void	GL_MaterialParams (float *out);	/* the world material vec3, #450 W2 */
+void	GL_BindMaterialMaps (const texture_t *t);
+void	GL_BindMaterialDefaults (void);
 
 #if defined(H2W)
 extern	cvar_t	r_netgraph;

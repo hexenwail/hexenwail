@@ -101,9 +101,9 @@ void	GL_GetAliasCaustics (float *out2);
 /* Material maps on alias skins (uhexen2-4kcb).  Both intensities 0 is the
  * resting state and disables the path; dir3 is the light direction in the
  * frame that program's v_matpos uses. */
-void	GL_SetAliasMaterial (float nrm, float gloss, float glossexp);
+void	GL_SetAliasMaterial (float nrm, float gloss, float glossexp, qboolean orm);
 void	GL_SetAliasLightDir (const float *dir3);
-void	GL_GetAliasMaterial (float *out3);
+void	GL_GetAliasMaterial (float *out4);
 void	GL_GetAliasLightDir (float *out3);		/* 2 floats: intensity, time */
 float	GL_GetAliasDlight (void);		/* uhexen2-waum */
 /* Soft-particle depth fade for subsequent sprite batches (uhexen2-mf9u).

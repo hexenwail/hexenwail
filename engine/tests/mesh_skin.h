@@ -2,6 +2,7 @@
  * Only the named skin exists, so a model fallback must move all its maps. */
 static const char *stub_skin;
 static int stub_sidecars;
+static qboolean stub_orm;
 static int material_probes;
 cvar_t r_materialmaps;
 GLuint gl_solid_white_texture = 1;
@@ -32,11 +33,13 @@ qboolean IMG_LoadReplacementNormal (const char *name, const char *modelname, img
 	material_probes++;
 	return sidecar(name, out, 4);
 }
-qboolean IMG_LoadReplacementGloss (const char *name, const char *modelname, imgreplace_t *out)
+qboolean IMG_LoadReplacementSpecular (const char *name, const char *modelname,
+				     imgreplace_t *out, qboolean *orm)
 {
 	(void)modelname;
 	material_probes++;
-	return sidecar(name, out, 5);
+	*orm = stub_orm && stub_sidecars;
+	return sidecar(name, out, *orm ? 6 : 5);
 }
 void IMG_FreeReplacement (imgreplace_t *r) { (void)r; }
 GLuint GL_LoadTexture (const char *id, byte *data, int w, int h, int flags)
@@ -44,7 +47,8 @@ GLuint GL_LoadTexture (const char *id, byte *data, int w, int h, int flags)
 GLuint GL_LoadReplacement (const char *id, const struct imgreplace_s *r, int flags)
 {
 	char expected[MAX_QPATH];
-	const char *suffix = r->width == 3 ? "_fb" : r->width == 4 ? "_norm" : "_gloss";
+	const char *suffix = r->width == 3 ? "_fb" : r->width == 4 ? "_norm" :
+			     r->width == 6 ? "_orm" : "_gloss";
 	q_snprintf(expected, sizeof(expected), "%s%s", stub_skin, suffix);
 	if (strcmp(id, expected) || !(flags & TEX_MIPMAP)) return 0;
 	if (r->width == 4 && !(flags & TEX_ALPHA)) return 0;
@@ -59,6 +63,7 @@ static void check_skin (const aliashdr_t *hdr, int tex, int glow, int norm, int 
 		check_i("texture", hdr->gl_texturenum[0][i], tex);
 		check_i("glow", hdr->gl_fb_texturenum[0][i], glow);
 		check_i("normal", hdr->gl_norm_texturenum[0][i], norm);
-		check_i("gloss", hdr->gl_gloss_texturenum[0][i], gloss);
+		check_i("specular", hdr->gl_gloss_texturenum[0][i], gloss);
+		check_i("ORM", hdr->gl_orm[0][i], gloss == 6);
 	}
 }

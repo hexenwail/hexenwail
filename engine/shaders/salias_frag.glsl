@@ -50,7 +50,7 @@ FRAG_TEX(0) uniform sampler2D u_texture0;
  * GLSL accepts the qualifier and ignores it. */
 FRAG_TEX(1) uniform highp sampler2D u_soft_depth;
 /* Material maps on model skins (uhexen2-4kcb): the normal map, a flat
- * sentinel when absent, and the gloss map, a black sentinel when absent.  Their
+ * sentinel when absent, and ORM or gloss, a black sentinel when absent. Their
  * parameters, u_alias_material and u_alias_lightdir, are named apart from the
  * world's u_material because this program is also the sprite / particle /
  * warp-poly / unlit-brush-poly program and its value is per-batch state.  The
@@ -161,17 +161,13 @@ void main() {
     vec3 reflection = texture(u_watertex, v_color.gb).rgb;
     tint.gb = tint.rr;
 #endif
-#ifndef GL_ES
     vec3 lit = tint.rgb;
+#ifndef GL_ES
     if (v_dlightscale > 0.0) lit = ClusteredAliasDlight(lit, v_eyepos, v_dlightscale);
-    vec4 color = vec4(tex.rgb * lit, tex.a * tint.a);
-#else
-    /* Exactly the desktop arm with the grid off, so the tiers stay provably
-     * identical when the path is not in use. */
-    vec4 color = tex * tint;
 #endif
+    vec4 color = vec4(tex.rgb * lit, tex.a * tint.a);
     /* Material maps on the skin (uhexen2-4kcb).  Uniform-static branch, so a
-     * model with no _norm/_bump/_gloss sidecar -- or r_materialmaps 0, or any
+     * model with no material sidecar -- or r_materialmaps 0, or any
      * of the sprite / particle / warp / brush batches that share this program
      * and leave the member at its resting zero -- skips the derivatives, the
      * frame build and both texture fetches.
@@ -181,7 +177,7 @@ void main() {
      * derivatives, and both are undefined in a 2x2 quad where some lanes have
      * already discarded.  Sampling after the discard draws dark outlines along
      * every cutout edge (Ironwail 017fdd2). */
-    vec3 matspec = vec3(0.0);
+    highp vec3 matspec = vec3(0.0);
     /* The caustic light, fetched here, before the discard, for the reason
      * the material maps below are (a TextEff frame is a texture read). */
     vec3 causttex = vec3(0.5);
@@ -199,15 +195,13 @@ void main() {
         chrome = texture(u_chrometex, v_chromeuv).rgb * u_alias_chrome;
 #endif
     if (u_alias_material.x > 0.0 || u_alias_material.y > 0.0) {
-        vec4 m = MaterialShadeDir(u_texture3, u_texture4, uv, v_matpos,
-                                  u_alias_lightdir,
-                                  u_alias_material.xy, u_alias_material.z);
-        /* Weight the highlight by the light that reaches the model, not by
-         * the shaded colour, so a bright skin does not get a brighter
-         * highlight than a dark one under the same lamp.  tint.rgb is this
-         * path's analogue of the lightmap sworld_frag weights by: the static
-         * light with shadedots and the entity tint already folded in. */
-        matspec = m.yzw * tint.rgb;
+        bool useORM = u_afmaterial.w > 0.5;
+        highp vec4 m = MaterialShadeDir(u_texture3, u_texture4, uv, v_matpos,
+                                        u_alias_lightdir, u_alias_material, useORM, tex.rgb);
+        /* Metal already gets its colour from the skin in F0. Multiply by
+         * the incident light alone, including clustered lights for ORM;
+         * legacy gloss keeps its original vertex-light weighting. */
+        matspec = m.yzw * (useORM ? lit : tint.rgb);
         color.rgb *= m.x;
     }
     /* uhexen2-khsa r20: revert r15's threshold gate.  r15 only ran the

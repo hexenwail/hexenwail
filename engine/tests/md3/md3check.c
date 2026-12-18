@@ -205,11 +205,18 @@ int main (int argc, char **argv)
 	if (!hdr) { fprintf(stderr, "MD3_LoadMesh failed\n"); return 1; }
 	check_skin(hdr, 2, 3, 4, 5);
 
-	printf("skins: model basename fallback with sidecars\n");
+	printf("skins: model basename fallback with ORM\n");
+	stub_orm = true;
 	stub_skin = "models/test/quad";
 	hdr = MD3_LoadMesh("models/test/quad.md3", file, (int)size, mins, maxs);
 	if (!hdr) { fprintf(stderr, "MD3_LoadMesh failed\n"); return 1; }
-	check_skin(hdr, 2, 3, 4, 5);
+	check_skin(hdr, 2, 3, 4, 6);
+
+	printf("skins: reload without fallback sidecars\n");
+	stub_sidecars = 0;
+	Mod_LoadMeshSkin(hdr, "models/test/quad.mdl", NULL);
+	check_skin(hdr, 2, 0, 0, 0);
+	stub_sidecars = 1;
 
 	printf("skins: material maps disabled\n");
 	r_materialmaps.integer = material_probes = 0;
