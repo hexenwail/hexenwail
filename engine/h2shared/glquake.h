@@ -478,7 +478,6 @@ extern	cvar_t	r_lerpmodels;
 extern	cvar_t	r_lerp_viewmodel;
 extern	cvar_t	r_lerp_fixed;
 extern	cvar_t	r_lerp_muzzle;
-extern	cvar_t	r_lerp_model_light;
 extern	cvar_t	r_lightprobes;
 void R_AliasMuzzleFlash (int entitynum, qboolean event);
 extern	cvar_t	r_lerp_complete;

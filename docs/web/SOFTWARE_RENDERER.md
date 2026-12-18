@@ -192,6 +192,10 @@ its default of `24`. This sets a minimum brightness for models lit by
 the room, without brightening your weapon or the walls. Set it to `0`
 to disable the extra light. The setting is saved.
 
+To soften sudden changes in brightness as monsters or your weapon move
+between light and shade, set `r_lerp_model_light 1`. Set it to `0` (the
+default) for an immediate change. The setting is saved.
+
 `r_farclip` sets how far to draw the world. For example, try `r_farclip 2048`
 to skip distant sections of a large map. A section stays visible if any
 part of its bounds is in range. Loading a map sets the distance back to

@@ -125,13 +125,48 @@ typedef struct entity_s
 	float			lerpstart;	// animation lerp start time
 	float			lerptime;	// animation lerp duration
 
-	lightcache_t		lightcache;	// alias light trace cache (uhexen2-ayrn)
 #ifdef GLQUAKE
+	lightcache_t		lightcache;	// alias light trace cache (uhexen2-ayrn)
+#endif
 	struct qmodel_s		*lightmodel;	// NULL until a filtered sample exists
 	unsigned int		lightframe;
-	vec3_t			light_history;
+#ifdef GLQUAKE
+	vec3_t			light_history;	// RGB
+#else
+	float			light_history[2];	// ambient and directional
 #endif
 } entity_t;
+
+extern	cvar_t	r_lerp_model_light;
+
+/* Blend only consecutive displayed samples. Another pass in this host
+ * frame reuses the first result. Authored and disabled draws break history. */
+static inline void R_LerpAliasLight (entity_t *e, float *light, qboolean sampled)
+{
+	unsigned int frame = host_framecount;
+
+	if (!r_lerp_model_light.integer || !sampled)
+	{
+		e->lightmodel = NULL;
+		return;
+	}
+	if (e->lightmodel == e->model && !(e->lerpflags & LERP_RESETANIM))
+	{
+		if (e->lightframe == frame)
+		{
+			memcpy (light, e->light_history, sizeof(e->light_history));
+			return;
+		}
+		if (e->lightframe == frame - 1)
+		{
+			for (size_t i = 0; i < sizeof(e->light_history) / sizeof(float); i++)
+				light[i] = (light[i] + e->light_history[i]) * 0.5f;
+		}
+	}
+	memcpy (e->light_history, light, sizeof(e->light_history));
+	e->lightmodel = e->model;
+	e->lightframe = frame;
+}
 
 /* Caller clamps the fraction. A deadline may have passed before the first
  * render, and a transmitted interval of zero is legal. */

@@ -1374,29 +1374,7 @@ tint still applies downstream: it is the entity's colour, not its light.
 */
 static void R_AliasFinishLight (entity_t *e, qboolean sampled)
 {
-	/* Half the new sample, half this entity's last displayed RGB. Do not
-	 * average again for a mirror or a second draw in the same host frame.
-	 * Discontinuities seed at the new colour, never black or an old slot.
-	 * Authored brightness, emissive redraws and cl.light_level stay exact. */
-	if (r_lerp_model_light.integer && sampled && !r_fullbright.integer)
-	{
-		unsigned int frame = host_framecount;
-		if (e->lightmodel == e->model && !(e->lerpflags & LERP_RESETANIM))
-		{
-			if (e->lightframe == frame)
-				VectorCopy (e->light_history, lightcolor);
-			else if (e->lightframe == frame - 1)
-			{
-				for (int i = 0; i < 3; i++)
-					lightcolor[i] = (lightcolor[i] + e->light_history[i]) * 0.5f;
-			}
-		}
-		VectorCopy (lightcolor, e->light_history);
-		e->lightmodel = e->model;
-		e->lightframe = frame;
-	}
-	else
-		e->lightmodel = NULL;
+	R_LerpAliasLight (e, lightcolor, sampled && !r_fullbright.integer);
 
 	if (r_fullbright.integer)
 	{
