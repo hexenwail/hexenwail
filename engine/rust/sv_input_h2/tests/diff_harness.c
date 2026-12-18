@@ -1,0 +1,491 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Same production message codec and target layouts on both sides. Only the
+ * network queue and the actions of engine callbacks are scripted. */
+#include "q_stdinc.h"
+#include "arch_def.h"
+#include "net_sys.h"
+#include "quakedef.h"
+#include "net_defs.h"
+#include <time.h>
+
+/* Share even the dedicated build's private roll cvars with the oracle. */
+#include "sv_user.c"
+#define SV_RunClients c_SV_RunClients
+#define SV_UserInit c_SV_UserInit
+#include "original.c"
+#undef SV_UserInit
+#undef SV_RunClients
+
+static int cases;
+#define CHECK(x) do { if (!(x)) { \
+	fprintf(stderr, "input case %d %s:%d: %s\n", cases, __func__, __LINE__, #x); exit(1); \
+} } while (0)
+
+enum { SLOTS = 4, PACKETS = 8, CAPACITY = 2304, EVENTS = 64 };
+static client_t clients[SLOTS];
+static edict_t players[SLOTS];
+static qsocket_t sockets[SLOTS];
+static quakeparms_t parms;
+quakeparms_t *host_parms = &parms;
+server_t sv;
+server_static_t svs;
+client_t *host_client;
+int sv_protocol;
+qboolean sv_protocol_userset, isDedicated;
+sizebuf_t net_message;
+
+static struct {
+	int slot, result;
+	sizebuf_t buf;
+	byte bytes[CAPACITY];
+} queue[PACKETS];
+static int queued, next_packet, timing;
+static int protocol, js, count, inactive, unspawned, paused, destination;
+
+/* Capture intermediate state too: for example a bad suffix must not apply
+ * the first move before either diagnostic, even if drop resets the client. */
+typedef struct {
+	char kind;
+	int arg, cursor, bad, packet, paused, protocol, userset, js;
+	client_t *client;
+	edict_t *player;
+	int active, spawned, pings, frame, sequence;
+	float times[NUM_PING_TIMES];
+	usercmd_t cmd;
+	entvars_t vars;
+	char text[CAPACITY];
+} event_t;
+static event_t logbook[EVENTS];
+static int logged;
+
+static event_t *record(char kind, int arg)
+{
+	CHECK(logged < EVENTS);
+	event_t *e = &logbook[logged++];
+	memset(e, 0, sizeof(*e));
+	e->kind = kind;
+	e->arg = arg;
+	e->cursor = msg_readcount;
+	e->bad = msg_badread;
+	e->packet = next_packet;
+	e->client = host_client;
+	e->player = sv_player;
+	e->paused = sv.paused;
+	e->protocol = sv_protocol;
+	e->userset = sv_protocol_userset;
+	e->js = svs.js_protocol19;
+	if (host_client && host_client < clients + SLOTS) {
+		e->active = host_client->active;
+		e->spawned = host_client->spawned;
+		e->pings = host_client->num_pings;
+		e->frame = host_client->last_frame;
+		e->sequence = host_client->last_sequence;
+		memcpy(e->times, host_client->ping_times, sizeof(e->times));
+		memcpy(&e->cmd, &host_client->cmd, sizeof(e->cmd));
+		memcpy(&e->vars, &host_client->edict->v, sizeof(e->vars));
+	}
+	return e;
+}
+
+static int events(char kind)
+{
+	int n = 0;
+	for (int i = 0; i < logged; i++) n += logbook[i].kind == kind;
+	return n;
+}
+
+void Sys_Error(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+	abort();
+}
+
+void CON_Printf(unsigned flags, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(record('P', flags)->text, CAPACITY, fmt, ap);
+	va_end(ap);
+}
+
+void SV_ClientPrintf(unsigned unused, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(record('R', unused)->text, CAPACITY, fmt, ap);
+	va_end(ap);
+}
+
+void Cvar_RegisterVariable(cvar_t *var)
+{
+	CHECK(var == &cl_rollspeed || var == &cl_rollangle);
+	record('V', var == &cl_rollangle);
+}
+
+#ifndef SERVERONLY
+keydest_t Key_GetDest(void)
+{
+	if (!timing) record('K', destination);
+	return destination;
+}
+#endif
+
+int NET_GetMessage(qsocket_t *sock)
+{
+	int result = 0;
+	if (!timing) CHECK(sock == host_client->netconnection);
+	if (next_packet < queued && sock == &sockets[queue[next_packet].slot]) {
+		result = queue[next_packet].result;
+		if (result > 0) net_message = queue[next_packet].buf;
+		next_packet++;
+	}
+	if (!timing) record('N', result);
+	return result;
+}
+
+void Cmd_ExecuteString(const char *s, cmd_source_t src)
+{
+	CHECK(src == src_client);
+	strcpy(record('C', src)->text, s);
+	if (!strcmp(s, "kick self")) host_client->active = false;
+	if (!strcmp(s, "pause")) sv.paused = !sv.paused;
+	if (!strcmp(s, "begin")) host_client->spawned = true;
+}
+
+void SV_DropClient(qboolean crash)
+{
+	record('D', crash);
+	host_client->active = false;
+}
+
+void SV_ClientThink(void)
+{
+	if (!timing) record('T', 0);
+}
+
+static void setup(int p, int opt)
+{
+	protocol = p;
+	js = opt;
+	queued = inactive = unspawned = paused = destination = 0;
+	count = 1;
+}
+
+static sizebuf_t *packet(int slot, int result)
+{
+	CHECK(queued < PACKETS);
+	int i = queued++;
+	queue[i].slot = slot;
+	queue[i].result = result;
+	queue[i].buf = (sizebuf_t){ .data = queue[i].bytes, .maxsize = CAPACITY };
+	return &queue[i].buf;
+}
+
+static void reset(void)
+{
+	logged = next_packet = 0;
+	msg_readcount = 13;
+	msg_badread = true;
+	memset(&net_message, 0, sizeof(net_message));
+	memset(clients, 0, sizeof(clients));
+	memset(players, 0, sizeof(players));
+	sv.time = 432.123456789;
+	sv.paused = paused;
+	svs.clients = clients;
+	svs.maxclients = count;
+	svs.js_protocol19 = js;
+	sv_protocol = protocol;
+	sv_protocol_userset = false;
+	host_client = NULL;
+	sv_player = NULL;
+	for (int i = 0; i < count; i++) {
+		client_t *c = &clients[i];
+		c->active = !(inactive & (1 << i));
+		c->spawned = !(unspawned & (1 << i));
+		c->netconnection = &sockets[i];
+		c->edict = &players[i];
+		snprintf(c->name, sizeof(c->name), "peer%d", i);
+		c->num_pings = NUM_PING_TIMES - 1;
+		c->edict->v.flags2 = FL2_CROUCHED + 33.5f;
+		c->edict->v.impulse = 77;
+		memset(&c->cmd, 0x55, sizeof(c->cmd));
+	}
+}
+
+static void compare(void (*original)(void), void (*rust)(void))
+{
+	static client_t expected[SLOTS];
+	static edict_t edicts[SLOTS];
+	static event_t trace[EVENTS];
+	static byte bytes[PACKETS][CAPACITY];
+	cases++;
+	reset();
+	original();
+	int n = logged;
+	memcpy(trace, logbook, n * sizeof(event_t));
+	memcpy(expected, clients, sizeof(expected));
+	memcpy(edicts, players, sizeof(edicts));
+	for (int i = 0; i < queued; i++) memcpy(bytes[i], queue[i].bytes, queue[i].buf.cursize);
+	client_t *client = host_client;
+	edict_t *player = sv_player;
+	server_static_t saved = svs;
+	sizebuf_t msg = net_message;
+	int bad = msg_badread, cursor = msg_readcount, packets = next_packet;
+	int p = sv_protocol, userset = sv_protocol_userset, pause = sv.paused;
+	reset();
+	rust();
+	CHECK(n == logged);
+	for (int i = 0; i < n; i++) CHECK(!memcmp(&trace[i], &logbook[i], sizeof(event_t)));
+	CHECK(!memcmp(expected, clients, sizeof(expected)));
+	CHECK(!memcmp(edicts, players, sizeof(edicts)));
+	CHECK(host_client == client && sv_player == player);
+	CHECK(!memcmp(&saved, &svs, sizeof(saved)));
+	CHECK(sv_protocol == p && sv_protocol_userset == userset && sv.paused == pause);
+	CHECK(msg_badread == bad && msg_readcount == cursor && next_packet == packets);
+	CHECK(!memcmp(&msg, &net_message, sizeof(msg)));
+	for (int i = 0; i < queued; i++) CHECK(!memcmp(bytes[i], queue[i].bytes, queue[i].buf.cursize));
+}
+
+static void check(void) { compare(c_SV_RunClients, SV_RunClients); }
+
+static void init_cases(void)
+{
+	static char *args[] = { "server", "-protocol", "21", "-jsprotocol19" };
+	parms.argv = args;
+	for (int dedicated = 0; dedicated < 2; dedicated++) {
+		isDedicated = dedicated;
+		for (int opt = 0; opt < 2; opt++) {
+			setup(21, !opt);
+			parms.argc = 3 + opt;
+			compare(c_SV_UserInit, SV_UserInit);
+			CHECK(svs.js_protocol19 == opt && sv_protocol_userset == opt);
+			CHECK(sv_protocol == (opt ? 19 : 21));
+#ifdef SERVERONLY
+			CHECK(logged == 2);
+#else
+			CHECK(logged == 2 * dedicated);
+#endif
+			if (logged) CHECK(logbook[0].arg == 0 && logbook[1].arg == 1);
+		}
+	}
+	isDedicated = false;
+}
+
+static void command(sizebuf_t *b, const char *s)
+{
+	MSG_WriteByte(b, clc_stringcmd);
+	MSG_WriteString(b, s);
+}
+
+static void policy(void)
+{
+	static const char *const allowed[] = {
+		"status", "god", "notarget", "fly", "name", "playerclass", "noclip", "setpos",
+		"say", "say_team", "tell", "color", "kill", "pause", "spawn", "begin", "prespawn",
+		"kick", "ping", "give", "ban", "StAtUs extra", "BANana", "GoDmode", "SaY;xyz",
+		"playerclass\xff", "tell me 100%"
+	};
+	static const char *const denied[] = {
+		"", " centerprint", "centerprint", "logprint", "exec autoexec.cfg", "quit", "map",
+		"sv_protocol", " playerclass", "sta", "playeRclas", "pi", "sa", "\xffsay"
+	};
+	for (int pass = 0; pass < 2; pass++) {
+		int n = pass ? sizeof(allowed)/sizeof(*allowed) : sizeof(denied)/sizeof(*denied);
+		for (int i = 0; i < n; i++) {
+			setup(19, 0);
+			const char *s = pass ? allowed[i] : denied[i];
+			command(packet(0, 1), s);
+			check();
+			CHECK(events('C') == pass && events('P') == !pass);
+		}
+	}
+	char longcmd[2050];
+	memset(longcmd, 'a', sizeof(longcmd));
+	memcpy(longcmd, "say ", 4);
+	for (int i = 2049; i >= 2046; i--) {
+		longcmd[i] = 0;
+		setup(19, 1);
+		command(packet(0, 2), longcmd);
+		check();
+	}
+}
+
+static void move_cmd(sizebuf_t *b, int wide, int forward, int bits, int impulse)
+{
+	MSG_WriteByte(b, clc_move);
+	MSG_WriteFloat(b, 1.25f);
+	if (wide) {
+		MSG_WriteFloat(b, 45.25f);
+		MSG_WriteFloat(b, 90.5f);
+		MSG_WriteFloat(b, -45.75f);
+	} else {
+		MSG_WriteAngle(b, 45);
+		MSG_WriteAngle(b, 90);
+		MSG_WriteAngle(b, -45);
+	}
+	MSG_WriteShort(b, forward);
+	MSG_WriteShort(b, -32768);
+	MSG_WriteShort(b, 32767);
+	MSG_WriteByte(b, bits);
+	MSG_WriteByte(b, impulse);
+	MSG_WriteByte(b, 201);
+}
+
+static void frame(sizebuf_t *b)
+{
+	MSG_WriteByte(b, clc_frame);
+	MSG_WriteByte(b, 7);
+	MSG_WriteByte(b, 255);
+}
+
+static void streams(void)
+{
+	static const int protocols[] = { 18, 19, 20, 21, 100 };
+	for (int opt = 0; opt < 2; opt++) {
+		for (int i = 0; i < 5; i++) {
+			setup(protocols[i], opt);
+			sizebuf_t *b = packet(0, 2);
+			frame(b);
+			move_cmd(b, opt && protocol == 19, 320, 3, 17);
+			command(b, "ping");
+			frame(b); /* nine legitimate suffix bytes, just like a float move */
+			int end = b->cursize;
+			for (int cut = 0; cut <= end; cut++) {
+				b->cursize = cut;
+				check();
+			}
+			CHECK(events('C') == 1 && events('T') == 1 && clients[0].cmd.forwardmove == 320);
+		}
+		for (int op = 0; op < 256; op++) {
+			setup(19, opt);
+			sizebuf_t *b = packet(0, 1);
+			MSG_WriteByte(b, op);
+			check();
+			SZ_Clear(b);
+			move_cmd(b, opt, -320, 7, 0);
+			MSG_WriteByte(b, op);
+			check();
+		}
+		setup(19, opt);
+		sizebuf_t *b = packet(0, 1);
+		move_cmd(b, opt, 320, 0, 17);
+		MSG_WriteByte(b, clc_nop);
+		MSG_WriteByte(b, clc_inv_select);
+		MSG_WriteByte(b, 255);
+		command(b, "ping");
+		move_cmd(b, opt, -42, 255, 0);
+		int end = b->cursize;
+		for (int cut = 1; cut <= end; cut++) {
+			b->cursize = cut;
+			check();
+			if (events('R')) CHECK(!events('C') && clients[0].num_pings == NUM_PING_TIMES - 1);
+		}
+		CHECK(players[0].v.impulse == 17 && players[0].v.inventory == 255);
+		CHECK(clients[0].num_pings == NUM_PING_TIMES + 1);
+		MSG_WriteByte(b, clc_disconnect);
+		check();
+		MSG_WriteByte(b, clc_bad);
+		check();
+		CHECK(events('R') == 1 && !events('C'));
+		for (int fwd = 257; fwd <= 320; fwd += 63) {
+			setup(19, opt);
+			move_cmd(packet(0, 2), !opt, fwd, 3, 17);
+			check();
+			CHECK(events('R') == 1 && events('D') == 1);
+		}
+	}
+	static const float angles[] = { NAN, INFINITY, -INFINITY, -0.0f, 360.f*32767, 360.f*32767+1, -1e35f };
+	for (int axis = 0; axis < 3; axis++) {
+		for (size_t i = 0; i < sizeof(angles)/sizeof(*angles); i++) {
+			setup(19, 1);
+			sizebuf_t *b = packet(0, 1);
+			move_cmd(b, 1, 10, 4, 0);
+			int end = b->cursize;
+			b->cursize = 5 + 4*axis;
+			MSG_WriteFloat(b, angles[i]);
+			b->cursize = end;
+			check();
+			CHECK(events('D') == !isfinite(angles[i]));
+		}
+	}
+}
+
+static void scheduling(void)
+{
+	setup(19, 0);
+	count = 0;
+	check();
+	for (int mode = 0; mode < 16; mode++) {
+		setup(19, 0);
+		paused = mode & 1;
+		destination = (mode & 2) ? 4 : 0;
+		count = (mode & 4) ? 2 : 1;
+		unspawned = (mode & 8) ? 1 : 0;
+		move_cmd(packet(0, 2), 0, 7, 1, 1);
+		check();
+		int thinking = paused ? 0 : count - unspawned;
+#ifndef SERVERONLY
+		if (count == 1 && destination == key_menu) thinking = 0;
+#endif
+		CHECK(events('T') == thinking);
+	}
+	setup(19, 0);
+	count = SLOTS;
+	inactive = 2;
+	unspawned = 4;
+	packet(0, -1);
+	command(packet(2, 1), "begin");
+	command(packet(2, 2), "pause");
+	command(packet(3, 1), "kick self");
+	command(&queue[queued-1].buf, "ping");
+	check();
+	CHECK(events('D') == 2 && events('C') == 3 && !events('T'));
+	setup(19, 1);
+	MSG_WriteByte(packet(0, 1), 255);
+	move_cmd(packet(0, 2), 1, 7, 5, 3);
+	move_cmd(packet(0, 1), 1, 22, 5, 3);
+	queue[2].buf.cursize--;
+	check();
+	CHECK(events('R') == 1 && clients[0].cmd.forwardmove == 7);
+}
+
+static double bench(void (*run)(void))
+{
+	setup(19, 0);
+	for (int opt = 0; opt < 2; opt++) {
+		sizebuf_t *b = packet(0, 2);
+		frame(b);
+		move_cmd(b, opt, -42, 5, 0);
+		MSG_WriteByte(b, clc_nop);
+	}
+	reset();
+	timing = 1;
+	clock_t start = clock();
+	for (int i = 0; i < 300000; i++) {
+		next_packet = svs.js_protocol19 = i & 1;
+		queued = next_packet + 1;
+		run();
+	}
+	double elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+	timing = 0;
+	CHECK(clients[0].num_pings == NUM_PING_TIMES - 1 + 300000);
+	return elapsed;
+}
+
+int main(void)
+{
+	init_cases();
+	policy();
+	streams();
+	scheduling();
+	printf("%d exact input, state and ordered callback comparisons\n", cases);
+	double c = 0, rust = 0;
+	for (int i = 0; i < 3; i++) {
+		c += bench(c_SV_RunClients);
+		rust += bench(SV_RunClients);
+	}
+	printf("CPU C %.6fs Rust %.6fs (%.3fx)\n", c, rust, rust / c);
+	CHECK(c > 0 && rust > 0 && rust <= 2*c);
+	return 0;
+}
