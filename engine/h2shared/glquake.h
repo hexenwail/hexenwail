@@ -475,6 +475,7 @@ extern	cvar_t	r_alias_gpu;
 extern	cvar_t	r_alphatocoverage;
 extern	cvar_t	r_novis;
 extern	cvar_t	r_lerpmodels;
+extern	cvar_t	r_lerpmodels_quake;
 extern	cvar_t	r_lerp_viewmodel;
 extern	cvar_t	r_lerp_fixed;
 extern	cvar_t	r_lerp_muzzle;

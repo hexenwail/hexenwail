@@ -479,6 +479,7 @@ void R_Init (void)
 	R_TextEff_Init ();	/* after r_caustics_intensity, which it aliases (#808) */
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
+	Cvar_RegisterVariable (&r_lerpmodels_quake);
 	Cvar_RegisterVariable (&r_lerp_viewmodel);
 	Cvar_RegisterVariable (&r_lerp_fixed);
 	Cvar_RegisterVariable (&r_lerp_muzzle);

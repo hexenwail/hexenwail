@@ -5851,6 +5851,7 @@ enum
 	GAME_MUZZLE,
 	GAME_MUZZLE_HW,
 	GAME_ANIMSMOOTH,
+	GAME_ANIMSMOOTH_Q,
 	GAME_LERPVIEWMDL,
 	GAME_UIPREVIEW,
 	GAME_CONTRANS,
@@ -5886,6 +5887,7 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Shots From    :",	/* GAME_MUZZLE */
 	"HW Shots From :",	/* GAME_MUZZLE_HW */
 	"Anim Smoothing:",	/* GAME_ANIMSMOOTH */
+	"Smooth Quake  :",	/* GAME_ANIMSMOOTH_Q */
 	"Smooth Weapon :",	/* GAME_LERPVIEWMDL */
 	"Live Preview  :",	/* GAME_UIPREVIEW */
 	"Console Blend :",	/* GAME_CONTRANS */
@@ -5986,7 +5988,7 @@ static qboolean M_Game_IsSkip (int i)
 #endif
 #if defined(WEBSOFT)
 	/* Only the GL renderers interpolate alias poses. */
-	if (i == GAME_ANIMSMOOTH || i == GAME_LERPVIEWMDL)
+	if (i == GAME_ANIMSMOOTH || i == GAME_ANIMSMOOTH_Q || i == GAME_LERPVIEWMDL)
 		return true;
 	/* soft-ok: GAME_FOV GAME_GUN_FOVSCALE GAME_ALWAYRUN GAME_MOUSESPEED
 	 * GAME_INVMOUSE GAME_MLOOK GAME_USEMOUSE GAME_RAWINPUT GAME_MFILTER
@@ -6126,6 +6128,9 @@ static void M_Game_AdjustSliders (int dir)
 		break;
 	case GAME_ANIMSMOOTH:
 		Cvar_SetValue ("r_lerpmodels", !Cvar_VariableValue("r_lerpmodels"));
+		break;
+	case GAME_ANIMSMOOTH_Q:	/* models from the Quake PAK (#1219) */
+		Cvar_SetValue ("r_lerpmodels_quake", !Cvar_VariableValue("r_lerpmodels_quake"));
 		break;
 	case GAME_LERPVIEWMDL:
 		Cvar_SetValue ("r_lerp_viewmodel", !Cvar_VariableValue("r_lerp_viewmodel"));
@@ -6315,6 +6320,12 @@ static void M_Game_Draw (void)
 	{
 		M_Print (76, first + 8*GAME_ANIMSMOOTH, game_labels[GAME_ANIMSMOOTH]);
 		M_DrawCheckbox (220, first + 8*GAME_ANIMSMOOTH, (int)Cvar_VariableValue("r_lerpmodels"));
+	}
+
+	if (!M_Game_IsSkip(GAME_ANIMSMOOTH_Q))
+	{
+		M_Print (76, first + 8*GAME_ANIMSMOOTH_Q, game_labels[GAME_ANIMSMOOTH_Q]);
+		M_DrawCheckbox (220, first + 8*GAME_ANIMSMOOTH_Q, (int)Cvar_VariableValue("r_lerpmodels_quake"));
 	}
 
 	if (!M_Game_IsSkip(GAME_LERPVIEWMDL))

@@ -323,8 +323,65 @@ static void check_sprite_groups (void)
 	free (group);
 }
 
+/* #1219: a model from the Quake PAK (path_id 0) follows r_lerpmodels_quake,
+ * on by default, and blends over its whole pose interval as Ironwail's
+ * R_SetupAliasFrame does.  Hexen II models keep r_lerpmodels and
+ * r_lerp_complete's half interval. */
+static void check_quake_models (void)
+{
+	qmodel_t quake = {0}, hexen2 = {0}, missing = {0};
+	entity_t q = {0}, h = {0};
+	int saved_lerpmodels = r_lerpmodels.integer;
+
+	assert (!strcmp (r_lerpmodels_quake.name, "r_lerpmodels_quake"));
+	assert (!strcmp (r_lerpmodels_quake.string, "1"));
+	assert (r_lerpmodels_quake.flags & CVAR_ARCHIVE);
+	assert (!strcmp (r_lerpmodels.string, "0"));	/* Hexen II's default stays */
+
+	hexen2.path_id = 1;		/* data1 and anything above it */
+	missing.is_placeholder = true;	/* the engine's stand-in, path_id 0 */
+	assert (R_AliasIsQuakeModel (&quake));
+	assert (!R_AliasIsQuakeModel (&hexen2));
+	assert (!R_AliasIsQuakeModel (&missing));
+	assert (!R_AliasIsQuakeModel (NULL));
+
+	hdr.numframes = hdr.frames[0].numposes = 1;
+	r_lerp_fixed.integer = 0;
+	r_lerp_complete.integer = 1;
+	r_lerpmodels.integer = 0;
+	r_lerpmodels_quake.integer = 1;	/* what Cvar_RegisterVariable makes of "1" */
+	q.model = &quake;
+	h.model = &hexen2;
+
+	/* Quake: poses 0.1 s apart, sampled halfway through the next one. */
+	pose (&q, 10.0, 0, 0, 0);
+	pose (&q, 10.1, 1, 0, 1);
+	pose (&q, 10.2, 2, 1, 2);
+	close_enough (pose (&q, 10.25, 2, 1, 2), 0.5f);	/* whole interval */
+	close_enough (pose (&q, 10.275, 2, 1, 2), 0.75f);
+
+	/* Hexen II: r_lerpmodels 0 snaps, as before */
+	pose (&h, 10.0, 0, 0, 0);
+	pose (&h, 10.1, 1, 1, 1);
+	/* and with it on, r_lerp_complete still halves the interval */
+	r_lerpmodels.integer = 1;
+	pose (&h, 10.2, 2, 1, 2);
+	close_enough (pose (&h, 10.25, 2, 2, 2), 1.0f);	/* done at the midpoint */
+	pose (&h, 10.3, 3, 2, 3);
+	close_enough (pose (&h, 10.325, 3, 2, 3), 0.5f);
+
+	/* r_lerpmodels_quake 0 snaps Quake models whatever r_lerpmodels says */
+	r_lerpmodels_quake.integer = 0;
+	pose (&q, 10.3, 3, 3, 3);
+	r_lerpmodels.integer = saved_lerpmodels;
+}
+
 int main (void)
 {
+	/* the shared test models stand for Hexen II's; Quake's are checked
+	 * on their own */
+	model.path_id = replacement.path_id = 1;
+	check_quake_models ();
 	check_timing ();
 	check_flash ();
 	check_group_wrap ();
