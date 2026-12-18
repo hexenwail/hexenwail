@@ -254,8 +254,8 @@ static inline void GL_BindFullbright (GLuint texnum)
 	R_BindTextureSlot (2, texnum);
 }
 
-/* Set once per map by R_NewMap.  See Mod_MaterialMapsPresent for why the
- * question is asked per map rather than per texture.  uhexen2-mfql. */
+/* Initialized by R_NewMap and vid_restart; the first visible streamed
+ * sidecar can switch it on after R_SetupFrame has already run. */
 qboolean gl_materialmaps_present;
 
 /*
@@ -266,7 +266,7 @@ The world shader's vec3(normalmap intensity, gloss intensity, gloss exponent),
 into out[3].  Both intensities zero switches the whole material path off inside
 the shader, which is the state every map without material maps runs in.
 
-Called once per frame from R_SetupFrame, not per texture: the intensities are
+Called at frame setup and on the first streamed material: the intensities are
 global cvars, and whether a PARTICULAR texture has maps is expressed by what is
 bound at units 3 and 4 -- the flat-normal and black-gloss sentinels are the
 identity for this maths, so a texture without maps comes out unchanged without
@@ -310,11 +310,20 @@ sibling above.  uhexen2-mfql.
 */
 void GL_BindMaterialMaps (const texture_t *t)
 {
+	float mat[3];
+	qboolean activate = !gl_materialmaps_present &&
+			    (t->gl_norm_texturenum || t->gl_gloss_texturenum);
+
+	if (activate)
+	{
+		gl_materialmaps_present = true;
+		GL_MaterialParams (mat);
+	}
 	R_BindTextureSlot (3,
 		t->gl_norm_texturenum ? t->gl_norm_texturenum : gl_flat_normal_texture);
 	R_BindTextureSlot (4,
 		t->gl_gloss_texturenum ? t->gl_gloss_texturenum : gl_null_gloss_texture);
-	R_BindWorldORM (t->gl_orm && r_materialmaps.integer);
+	R_BindWorldMaterial (t->gl_orm && r_materialmaps.integer, activate ? mat : NULL);
 	/* The texture's jsHexen2 shine and overlay ride the same per-texture
 	 * bind (#809): units 16 / 17 and WorldFrag, flushed when they change. */
 	if (r_texeff_live)
@@ -328,7 +337,7 @@ void GL_BindMaterialDefaults (void)
 {
 	R_BindTextureSlot (3, gl_flat_normal_texture);
 	R_BindTextureSlot (4, gl_null_gloss_texture);
-	R_BindWorldORM (false);
+	R_BindWorldMaterial (false, NULL);
 	if (r_texeff_live)
 		R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);	/* #809 */
 }
@@ -780,21 +789,22 @@ texture_t *R_TextureAnimation (entity_t *e, texture_t *base)
 			base = base->alternate_anims;
 	}
 
-	if (!base->anim_total)
-		return base;
-
-	reletive = (int)(cl.time*10) % base->anim_total;
-
-	count = 0;
-	while (base->anim_min > reletive || base->anim_max <= reletive)
+	if (base->anim_total)
 	{
-		base = base->anim_next;
-		if (!base)
-			Sys_Error ("%s: broken cycle", __thisfunc__);
-		if (++count > 100)
-			Sys_Error ("%s: infinite cycle", __thisfunc__);
+		reletive = (int)(cl.time*10) % base->anim_total;
+		count = 0;
+		while (base->anim_min > reletive || base->anim_max <= reletive)
+		{
+			base = base->anim_next;
+			if (!base)
+				Sys_Error ("%s: broken cycle", __thisfunc__);
+			if (++count > 100)
+				Sys_Error ("%s: infinite cycle", __thisfunc__);
+		}
 	}
 
+	if (base->pending_bsp)
+		Mod_UploadPendingTexture (base);
 	return base;
 }
 
@@ -1815,6 +1825,10 @@ void R_DrawWaterSurfaces (int phase)
 			continue;
 		if (!(s->flags & SURF_DRAWTURB))
 			continue;
+		/* Liquids use the chain directly, not R_TextureAnimation.
+		 * Resolve before the opaque blocked-face pass too. */
+		if (t->pending_bsp)
+			Mod_UploadPendingTexture (t);
 
 		a = R_LiquidAlpha(t);
 		if (a >= 1.0f)

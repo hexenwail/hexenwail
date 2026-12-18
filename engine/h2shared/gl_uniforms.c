@@ -496,14 +496,18 @@ void R_SetWorldDetail (float strength, float scale)
 
 /* Texture changes can come before R_SetWorldFrag (immediate) or after
  * the batch's flush (indirect). Keep both copies in sync on a transition. */
-void R_BindWorldORM (qboolean orm)
+void R_BindWorldMaterial (qboolean orm, const float *activate3)
 {
 	float mode = orm ? 1.0f : 0.0f;
 
 	worldframe.material[3] = mode;
-	if (worldfrag.material[3] != mode)
+	if (activate3 || worldfrag.material[3] != mode)
 	{
-		worldfrag.material[3] = mode;
+		/* The first streamed material needs the live intensities now,
+		 * not on the second frame the surface is visible. */
+		if (activate3)
+			memcpy (worldframe.material, activate3, 3 * sizeof(float));
+		memcpy (worldfrag.material, worldframe.material, sizeof(worldfrag.material));
 		wfrag_dirty = true;
 		R_FlushUniforms ();
 	}

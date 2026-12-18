@@ -84,6 +84,7 @@ typedef struct texture_s
 	GLuint			gl_norm_texturenum;	// tangent-space normal map (_norm / _bump)
 	GLuint			gl_gloss_texturenum;	// packed _orm or specular mask (_gloss)
 	qboolean		gl_orm;			// packed channels in gl_gloss_texturenum
+	const char		*pending_bsp;		// owning model's name until first upload
 	struct msurface_s	*texturechain;	// for gl_texsort drawing
 	int		anim_total;		// total tenths in sequence ( 0 = no)
 	int		anim_min, anim_max;	// time for this frame min <=time< max
@@ -976,6 +977,7 @@ qmodel_t *Mod_FindExisting (const char *name);	/* never allocates, #801 */
 void	*Mod_Extradata (qmodel_t *mod);	// handles caching
 void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);
+void	Mod_UploadPendingTexture (texture_t *tx);
 void	Mod_ReuploadAliasSkins (qmodel_t *mod);
 void	Mod_WaterAlphaChanged (struct cvar_s *var);	/* r_wateralpha callback, #124 */
 void	Mod_WaterAlphaFrame (void);	/* applies it once the value settles */

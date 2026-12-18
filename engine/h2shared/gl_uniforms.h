@@ -306,7 +306,7 @@ void	R_SetWorldDlight (float scale, const float *view16, const float *grid4,
  * frame's back. */
 void	R_SetWorldLiquid (qboolean liquid);
 void	R_SetWorldLMStyles (float on, float shift);
-void	R_BindWorldORM (qboolean orm);	/* unit 4 holds packed ORM, not legacy gloss */
+void	R_BindWorldMaterial (qboolean orm, const float *activate3);
 /* TextEff detail texture (#808): strength 0 is off.  R_SetWorldFrag writes it
  * into FragParams' texeff.zw, as 0 inside the R_SetWorldLiquid bracket. */
 void	R_SetWorldDetail (float strength, float scale);

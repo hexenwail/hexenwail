@@ -536,6 +536,7 @@ int	r_showfields_edict = 0;
 cvar_t	r_pointfile_depthtest = {"r_pointfile_depthtest", "1", CVAR_NONE};	/* 0 = draw the `pointfile` leak arrows through world geometry (uhexen2-nwx1) */
 cvar_t	r_clearcolor = {"r_clearcolor", "0", CVAR_ARCHIVE};
 cvar_t	r_external_textures = {"r_external_textures", "1", CVAR_ARCHIVE};	/* HD replacement textures; uhexen2-dbnh, renamed uhexen2-yz1b */
+cvar_t	r_texture_streaming = {"r_texture_streaming", "0", CVAR_ARCHIVE};
 cvar_t	r_texture_external  = {"r_texture_external", "1", CVAR_NONE};		/* deprecated; uhexen2-yz1b */
 
 /* uhexen2-yz1b: r_texture_external was a DEAD cvar defaulting to 0 -- it gated

@@ -1503,6 +1503,15 @@ void R_DrawWorldCulled (void)
 		texture_t *t = (cl.worldmodel->textures) ? cl.worldmodel->textures[i] : NULL;
 		if (!t)
 			continue;
+		/* There is a command even for an empty bucket. Only resolve a
+		 * pending image for a chain the CPU visibility walk actually
+		 * found. DrawTextureChains still draws the complete world. */
+		if (t->pending_bsp)
+		{
+			if (!t->texturechain)
+				continue;
+			Mod_UploadPendingTexture (t);
+		}
 
 		/* Bind diffuse texture + matching fullbright mask (uhexen2-sjvf) */
 		R_BindTextureSlot (0, t->gl_texturenum);
