@@ -452,7 +452,8 @@ void SV_Impact (edict_t *e1, edict_t *e2);
 void SV_SetMoveVars (void);
 
 //
-// sv_send.c
+// sv_send.c; multicast and effects in engine/rust/src/sv_multicast_hw.rs,
+// frame updates and the send loop in engine/rust/src/sv_send_hw.rs (#1135)
 //
 extern unsigned int	clients_multicast;
 
@@ -502,9 +503,9 @@ void SV_EndRedirect (void);
 // sv_ents.c, now engine/rust/src/sv_ents_hw.rs (#469 slice G)
 //
 void SV_ResolveAlphaField (void);
-/* slice G4, called by sv_send.c */
+/* slice G4, called by sv_send_hw.rs */
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg);
-/* slice G3, called by sv_send.c */
+/* slice G3, called by sv_send_hw.rs */
 void SV_WriteInventory (client_t *host_cl, edict_t *ent, sizebuf_t *msg);
 /* slice G1: sv_ents.c's fat PVS and its packed missile and raven updates,
  * which SV_WriteEntitiesToClient calls in the Rust; exported for the

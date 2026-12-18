@@ -169,8 +169,8 @@ const char *NET_QSocketGetAddressString (const void *sock) { (void) sock; return
 int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime; return 0; }
 /* H4c (#469): hwsv's SV_Frame calls SV_SendClientMessages, which in this
  * all-features link resolves to Hexen II's Rust version (slice C), so what
- * that one reaches has to be stood in for here. hwsv itself links sv_send.c's
- * C version and never sees these. */
+ * that one reaches has to be stood in for here. hwsv itself links
+ * sv_send_hw.rs's HexenWorld version and never sees these. */
 const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
 struct sizebuf_s *SvMain_ReliableDatagram (void) { return NULL; }
 void SvMain_SetDatagramDropped (int v) { (void) v; }
@@ -247,7 +247,7 @@ void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
 void SV_UserInit (void) { abort (); }
 FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode; abort (); }
 /* Slice G1: sv_ents_hw.rs's facts, fat PVS storage and the model indices it
- * reads from sv_send.c; none is ever used. */
+ * reads from sv_send_hw_target.c; none is ever used. */
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts;
 unsigned char *SvEntsHw_FatPvs (void) { return NULL; }
 int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
@@ -256,7 +256,7 @@ int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
 int sv_alpha_field_ofs;
 int ED_NumFieldDefs (void) { abort (); }
 void *ED_FieldDefAt (int i) { (void) i; abort (); }
-/* Slice G4: the player models sv_send.c sets and the server globals
+/* Slice G4: the player models sv_send_hw_target.c holds and the server globals
  * sv_ents_hw_target.c reads; none is ever used. */
 int sv_playermodel[6];
 unsigned char *SvEntsHw_Clients (void) { return NULL; }

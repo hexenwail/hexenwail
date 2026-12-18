@@ -28,7 +28,7 @@
 // limits, its team, the two loss counts and the server time, then its ping
 // (SV_CalcPing: the mean of the frames' ping times, in milliseconds), how
 // long it has been connected, and its userinfo with the `_' keys (the
-// passwords) removed.  sv_main.c's SV_DropClient, sv_send.c's
+// passwords) removed.  sv_main.c's SV_DropClient, sv_send_hw.rs's
 // SV_UpdateToReliableMessages and sv_user.c's SV_Spawn_f call it.
 // SV_ExtractFromUserinfo pulls the name, rate, player class and message
 // level out of a client's userinfo after a connect (SVC_DirectConnect) or a

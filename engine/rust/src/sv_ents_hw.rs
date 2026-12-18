@@ -14,7 +14,7 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// SV_WriteEntitiesToClient, which sv_send.c's SV_SendClientDatagram calls
+// SV_WriteEntitiesToClient, which sv_send_hw.rs's SV_SendClientDatagram calls
 // for each client every frame, writes the players that client can see
 // (SV_WritePlayersToClient: svc_playerinfo each, or svc_player_sound for one
 // it can only hear), then builds that frame's packet entities from the
@@ -28,7 +28,7 @@
 // frame being built against the one the client last acknowledged (or against
 // each edict's baseline when it has none), entity by entity through
 // SV_WriteDelta, which sends only the fields that changed.  SV_WriteInventory,
-// which sv_send.c calls for each client every frame, diffs the client's own
+// which sv_send_hw.rs calls for each client every frame, diffs the client's own
 // stats and inventory (its edict's entvars) against the copy it last sent,
 // client_t's old_v, and sends the changed fields on the reliable stream as
 // svc_update_inv.  The C originals moved verbatim into
@@ -60,10 +60,10 @@
 // SV_WriteEntitiesToClient reads per entity, is sv_ents_hw_target.c's storage
 // now (extern in server.h), so that caller still reads a global.
 //
-// G3: SV_WriteInventory keeps its server.h prototype; sv_send.c's
+// G3: SV_WriteInventory keeps its server.h prototype; sv_send_hw.rs's
 // SV_UpdateToReliableMessages calls it.
 //
-// G4: SV_WriteEntitiesToClient keeps its server.h prototype; sv_send.c's
+// G4: SV_WriteEntitiesToClient keeps its server.h prototype; sv_send_hw.rs's
 // SV_SendClientDatagram calls it.  SV_WritePlayersToClient, static in C,
 // stays private.
 //
@@ -74,7 +74,7 @@
 // the world model's leaf count, CONTENTS_SOLID, the two svc numbers and the
 // fat PVS storage from engine/rust/sv_ents_hw_target.c, compiled with hwsv's
 // headers.  sv_magicmissmodel, sv_ravenmodel and sv_raven2model are
-// sv_send.c's ints, read where SV_AddMissileUpdate read them.
+// sv_send_hw_target.c's ints, read where SV_AddMissileUpdate read them.
 //
 // G2: entity_state_t and packet_entities_t hold ints, floats and one byte,
 // so they are mirrored below as #[repr(C)]; g2_harness.c checks them against
@@ -99,7 +99,7 @@
 // ENTALPHA_DEFAULT, the two svc numbers and the PF_ bits come from
 // sv_ents_hw_target.c, and so do svs.clients, sv.num_edicts,
 // pr_edict_size, dmMode.integer and SV_PROGS_HAVE_SIEGE, read at call time.
-// usercmd_t is msg_io.rs's UsercmdC.  sv_playermodel is sv_send.c's array,
+// usercmd_t is msg_io.rs's UsercmdC.  sv_playermodel is sv_send_hw_target.c's array,
 // declared here at MAX_PLAYER_CLASS (6), which g4_harness.c checks.
 //
 // C SEMANTICS KEPT
@@ -177,7 +177,7 @@
 //     no NaN.
 //   * SV_WritePlayersToClient compares the float modelindex with all six
 //     sv_playermodel entries, as the C does by literal index.
-//     SV_FindModelNumbers (sv_send.c) sets the first five per map, to -1 when
+//     SV_FindModelNumbers (sv_send_hw.rs) sets the first five per map, to -1 when
 //     the model is not precached, and never touches sv_playermodel[5], the
 //     dwarf's, so it stays 0 from program start: a player edict of
 //     modelindex 0 (or -0.0) counts as wearing a player model and is sent
@@ -513,7 +513,7 @@ extern "C" {
     fn SvEntsHw_FatPvs() -> *mut u8;
     fn World_SvWorldModel() -> *mut u8;
 
-    /// sv_send.c's model indices, set per map by SV_FindModelNumbers.
+    /// sv_send_hw_target.c's model indices, set per map by SV_FindModelNumbers.
     static sv_magicmissmodel: c_int;
     static sv_ravenmodel: c_int;
     static sv_raven2model: c_int;
@@ -539,7 +539,7 @@ extern "C" {
     fn World_SvTime() -> f64;
 
     // slice G4
-    /// sv_send.c's `int sv_playermodel[MAX_PLAYER_CLASS]`, of which
+    /// sv_send_hw_target.c's `int sv_playermodel[MAX_PLAYER_CLASS]`, of which
     /// SV_FindModelNumbers sets the first five per map; see the header.
     static sv_playermodel: [c_int; PLAYER_MODELS];
     fn SvEntsHw_Clients() -> *mut u8;

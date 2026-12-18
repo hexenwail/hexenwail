@@ -1138,8 +1138,10 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ents_hw)
 # shutdown and network init (Master_Heartbeat, Master_Shutdown,
 # SV_FinalMessage, SV_Shutdown, SV_InitNet).  I2: the server init (SV_Init,
 # SV_InitLocal, SV_Callback_Serverinfo).  hwsv only;
-# engine/rust/sv_main_hw_target.c carries its facts.
-list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw sv_multicast_hw)
+# engine/rust/sv_main_hw_target.c carries its facts.  sv_multicast_hw and
+# sv_send_hw: the rest of hexenworld/server/sv_send.c after the print
+# functions (multicast and effects; frame updates and the send loop).
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_main_hw sv_user_hw sv_multicast_hw sv_send_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking
@@ -1815,6 +1817,7 @@ else()
         ${HW_TOP}/server/sv_phys.c
         ${HW_TOP}/server/sv_send.c
         ${RUST_ENGINE_RS_DIR}/sv_multicast_hw_target.c
+        ${RUST_ENGINE_RS_DIR}/sv_send_hw_target.c
         ${HW_TOP}/server/sv_user.c
         ${HW_TOP}/server/world.c
     )

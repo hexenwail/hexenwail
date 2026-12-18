@@ -43,3 +43,4 @@ check_port pmovetst client hwsv
 check_port pmove client hwsv
 check_port sv_user_hw hwsv
 check_port sv_multicast_hw hwsv
+check_port sv_send_hw hwsv
