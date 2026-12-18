@@ -655,7 +655,8 @@ jobs:
             for renderer in "-DGLQUAKE -DSDLQUAKE -DGL_DLSYM" "-DWEBSOFT -DWEBQUAKE"; do
               cc -std=gnu11 $renderer -DNO_SPLASHES -Iengine/hexen2 -Iengine/h2shared \
                 -Icommon -ffunction-sections -fdata-sections -Wl,--gc-sections \
-                engine/tests/particle_profile_test.c -o particle_profile_test -lm
+                engine/tests/particle_profile_test.c engine/h2shared/mathlib.c \
+                -o particle_profile_test -lm
               ./particle_profile_test
             done'
 
