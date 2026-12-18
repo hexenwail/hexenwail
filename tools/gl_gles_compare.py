@@ -35,6 +35,8 @@ on the GLES liquid only took synth2 from 52 to 41 dB, but moved its count of
 pixels off by more than OFF_BY from 0 to 572 (and synth1's from 0 to 127).  A view passes when PSNR
 is at least MIN_PSNR and at most MAX_OFF_PIXELS pixels are off.
 
+The alias-range view checks that the translucent brush does not send
+out-of-range models back through the deferred pass.
 The lava-edge view checks both sides of the synth2 pool for exposed white
 background before and after vid_restart, even if both renderers agree.
 The optional particle atlas must survive a map purge and render the same
@@ -79,6 +81,7 @@ FRAMETIME = '0.0138889'
 # name, map, setpos ("" keeps the spawn point)
 VIEWS = (
     ('synth1-room', 'synth1', '0 -300 80 10 90 0'),
+    ('alias-range', 'synth1', ''),
     ('synth2-spawn', 'synth2', ''),
     ('lava-edges', 'synth2', '0 -150 32 0 90 0'),
     ('particle-atlas', 'synth2', ''),
@@ -161,6 +164,22 @@ def psnr(a, b):
             differ += max(abs(v) for v in d) > OFF_BY
     mse = se / n
     return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
+
+
+def check_alias_range(unlimited, limited, restored):
+    original = png_pixels(unlimited)
+    if png_pixels(restored) != original:
+        return 'r_entdist 0 did not restore the room'
+    _, _, bpp, before = original
+    _, _, _, after = png_pixels(limited)
+    # Looking north from (0,-400), the two nearest pyramids at x=±120
+    # are 280 units ahead. The translucent brush is queued before them.
+    for kind, cx in (('opaque', 183), ('translucent', 457)):
+        changed = sum(abs(before[y][x*bpp+1] - after[y][x*bpp+1]) > OFF_BY
+                      for y in range(218, 268) for x in range(cx-28, cx+28))
+        if changed < 100:
+            return f'r_entdist: {kind} model changed only {changed} pixels'
+    return None
 
 
 def check_lava_edges(first, rebuilt):
@@ -345,6 +364,13 @@ def render(engine, base, out, view, mesa):
             if stage == '03-native':
                 cfg.append('r_particle_jsatlas 0')
             cfg += ['testparticles 80', 'wait;wait', 'cl_screenshotname shots/' + stage,
+                    'screenshot', 'wait;wait']
+    elif name == 'alias-range':
+        check = check_alias_range
+        # Freeze the animated models so that only their visibility changes.
+        cfg += ['r_fullbright 1', 'showpause 0', W10, W10, W10, 'pause', W10]
+        for stage, limit in (('01-all', 0), ('02-limited', 1), ('03-restored', 0)):
+            cfg += [f'r_entdist {limit}', 'wait;wait', 'cl_screenshotname shots/' + stage,
                     'screenshot', 'wait;wait']
     elif name == 'lava-edges':
         check = check_lava_edges
