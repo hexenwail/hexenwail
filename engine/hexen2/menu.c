@@ -36,6 +36,7 @@ float Fog_GetDensity (void);
 #endif
 #include "sbar.h"
 #include "menu_pointer.h"
+#include "menu_quake.h"
 #include "sdl_inc.h"
 #include <sys/stat.h>
 #include <time.h>
@@ -81,6 +82,20 @@ static void M_Menu_GameOptions_f (void);
 static void M_Menu_Mods_f (void);
 static void M_Menu_QuakeModes_f (void);
 static qboolean M_QuakeModesAvailable (void);
+static qboolean M_QuakeMenus (void);
+static qboolean M_QuakeStyleState (enum m_state_e state);
+static qboolean M_QuakeBackdrop (void);
+static void M_QMain_Draw (void);
+static void M_QMain_Key (int key);
+static void M_QSinglePlayer_Draw (void);
+static void M_QSinglePlayer_Key (int key);
+static void M_QLoadSave_Draw (const char *title);
+static void M_QOptions_Draw (void);
+static void M_QOptions_Key (int key);
+static void M_QHelp_Draw (void);
+static void M_QHelp_Key (int key);
+static void M_QQuit_Draw (void);
+static void M_QuakeChooseQuitMessage (void);
 static const char *M_QuakeStartMap (qboolean *classes);
 static qboolean M_QuakeSkillStep (void);
 static qboolean M_QuakeModes_MousePress (void);
@@ -137,6 +152,14 @@ static void M_HWServers_Key (int key);
 static void M_HWConnect_Key (int key);
 #endif
 
+
+/* The Quake menus (#1227) sound like Quake's, as Ironwail's do: while they are
+ * up every menu sound plays Quake's misc/menuN.wav for Hexen II's
+ * raven/menuN.wav, the same three roles (move, enter, adjust) in both games.
+ * A macro, so every call site and the tests that compile them against their
+ * own S_LocalSound stub read as they always did. */
+static void M_LocalSound (const char *sample);
+#define	S_LocalSound(sample)	M_LocalSound (sample)
 
 static qboolean	m_entersound;		// play after drawing a frame, so caching
 					// won't disrupt the sound
@@ -723,6 +746,32 @@ static void M_TextBg_End (void)
 	menubg_level--;
 }
 
+/* What M_Draw is drawing is one of the Quake menus (#1227): the text and
+ * the box come from Quake's conchars and box art.  Set per dispatch level in
+ * M_Draw and false outside it, so text printed elsewhere stays Hexen II's. */
+static qboolean	m_quakestyle;
+
+/* A Hexen II menu glyph as Quake's conchars numbers it.  Hexen II's second
+ * 256 glyphs are its menu face (M_Print's default), Quake's top 128 its
+ * coloured one, and a character M_Print was handed with the high bit set
+ * comes out the other way round, as in Quake's own M_Print ((*str)+128):
+ * the quit prompt's "Yes" and "No" lead with a white letter that way.  The
+ * slider pieces line up too, 256-259 there and 128-131 here. */
+static int M_QuakeGlyph (int num)
+{
+	return (num & 255) ^ ((num >> 1) & 128);
+}
+
+static void M_QuakeCharacter (int x, int y, int num)
+{
+	qpic_t	*conchars = MQ_Conchars ();
+
+	if (conchars)
+		Draw_PicCharacter (x, y, conchars, M_QuakeGlyph (num));
+	else
+		Draw_Character (x, y, num);
+}
+
 /*
 ================
 M_DrawCharacter
@@ -734,7 +783,10 @@ void M_DrawCharacter (int cx, int line, int num)
 {
 	if ((num & 127) != ' ')
 		M_TextBg_Span (cx + M_CenterOfs(), line, 8);
-	Draw_Character (cx + M_CenterOfs(), line, num);
+	if (m_quakestyle)
+		M_QuakeCharacter (cx + M_CenterOfs(), line, num);
+	else
+		Draw_Character (cx + M_CenterOfs(), line, num);
 }
 
 void M_Print (int cx, int cy, const char *str)
@@ -833,6 +885,15 @@ static void M_BuildTranslationTable(int top, int bottom)
 }
 
 
+/* Quake's box in the Quake menus (#1227): the pieces have the same names and
+ * sizes in both games. */
+static qpic_t *M_BoxPic (const char *name)
+{
+	qpic_t	*p = m_quakestyle ? MQ_CachePic (name) : NULL;
+
+	return p ? p : Draw_CachePic (name);
+}
+
 void M_DrawTextBox (int x, int y, int width, int lines)
 {
 	qpic_t	*p, *tm, *bm;
@@ -842,31 +903,31 @@ void M_DrawTextBox (int x, int y, int width, int lines)
 	// draw left side
 	cx = x;
 	cy = y;
-	p = Draw_CachePic ("gfx/box_tl.lmp");
+	p = M_BoxPic ("gfx/box_tl.lmp");
 	M_DrawTransPic (cx, cy, p);
-	p = Draw_CachePic ("gfx/box_ml.lmp");
+	p = M_BoxPic ("gfx/box_ml.lmp");
 	for (n = 0; n < lines; n++)
 	{
 		cy += 8;
 		M_DrawTransPic (cx, cy, p);
 	}
-	p = Draw_CachePic ("gfx/box_bl.lmp");
+	p = M_BoxPic ("gfx/box_bl.lmp");
 	M_DrawTransPic (cx, cy+8, p);
 
 	// draw middle
 	cx += 8;
-	tm = Draw_CachePic ("gfx/box_tm.lmp");
-	bm = Draw_CachePic ("gfx/box_bm.lmp");
+	tm = M_BoxPic ("gfx/box_tm.lmp");
+	bm = M_BoxPic ("gfx/box_bm.lmp");
 	while (width > 0)
 	{
 		cy = y;
 		M_DrawTransPic (cx, cy, tm);
-		p = Draw_CachePic ("gfx/box_mm.lmp");
+		p = M_BoxPic ("gfx/box_mm.lmp");
 		for (n = 0; n < lines; n++)
 		{
 			cy += 8;
 			if (n == 1)
-				p = Draw_CachePic ("gfx/box_mm2.lmp");
+				p = M_BoxPic ("gfx/box_mm2.lmp");
 			M_DrawTransPic (cx, cy, p);
 		}
 		M_DrawTransPic (cx, cy+8, bm);
@@ -876,15 +937,15 @@ void M_DrawTextBox (int x, int y, int width, int lines)
 
 	// draw right side
 	cy = y;
-	p = Draw_CachePic ("gfx/box_tr.lmp");
+	p = M_BoxPic ("gfx/box_tr.lmp");
 	M_DrawTransPic (cx, cy, p);
-	p = Draw_CachePic ("gfx/box_mr.lmp");
+	p = M_BoxPic ("gfx/box_mr.lmp");
 	for (n = 0; n < lines; n++)
 	{
 		cy += 8;
 		M_DrawTransPic (cx, cy, p);
 	}
-	p = Draw_CachePic ("gfx/box_br.lmp");
+	p = M_BoxPic ("gfx/box_br.lmp");
 	M_DrawTransPic (cx, cy+8, p);
 
 	M_TextBg_Box (x + M_CenterOfs(), y, cx + 8 + M_CenterOfs(), cy + 16);
@@ -1238,6 +1299,12 @@ static void M_Main_Draw (void)
 	int		f;
 	const int	first = MAIN_FIRST_ROW;
 
+	if (m_quakestyle)
+	{
+		M_QMain_Draw ();
+		return;
+	}
+
 	ScrollTitle ("gfx/menu/title0.lmp");
 	M_DrawBigString (72, first, "SINGLE PLAYER");
 	M_DrawBigString (72, first + 20, "MULTIPLAYER");
@@ -1303,6 +1370,13 @@ static void M_Main_Draw (void)
 
 static void M_Main_Key (int key)
 {
+	/* Leaving the menu is the same in Quake's (#1227). */
+	if (key != K_ESCAPE && M_QuakeMenus ())
+	{
+		M_QMain_Key (key);
+		return;
+	}
+
 	switch (key)
 	{
 	case K_ESCAPE:
@@ -1668,6 +1742,12 @@ static void M_SinglePlayer_Draw (void)
 	int	f;
 	qboolean mod = M_RunningMod();
 
+	if (m_quakestyle)
+	{
+		M_QSinglePlayer_Draw ();
+		return;
+	}
+
 	ScrollTitle("gfx/menu/title1.lmp");
 
 	if (mod)
@@ -1701,6 +1781,12 @@ static void M_SinglePlayer_Draw (void)
 
 static void M_SinglePlayer_Key (int key)
 {
+	if (M_QuakeMenus ())
+	{
+		M_QSinglePlayer_Key (key);
+		return;
+	}
+
 	switch (key)
 	{
 	case K_ESCAPE:
@@ -2078,6 +2164,11 @@ static void M_Load_Draw (void)
 {
 	int		i;
 
+	if (m_quakestyle)
+	{
+		M_QLoadSave_Draw ("gfx/p_load.lmp");
+		return;
+	}
 	ScrollTitle("gfx/menu/load.lmp");
 
 	for (i = 0; i < MAX_SAVEGAMES; i++)
@@ -2100,6 +2191,11 @@ static void M_Save_Draw (void)
 {
 	int		i;
 
+	if (m_quakestyle)
+	{
+		M_QLoadSave_Draw ("gfx/p_save.lmp");
+		return;
+	}
 	ScrollTitle("gfx/menu/save.lmp");
 
 	for (i = 0; i < MAX_SAVEGAMES; i++)
@@ -3162,6 +3258,11 @@ static void M_Options_Draw (void)
 	 * the menus read, so it left Options and every submenu reached from it
 	 * with dead hover.  The main menu released the mouse; leaving the menus
 	 * takes it back.  GitHub #91. */
+	if (m_quakestyle)
+	{
+		M_QOptions_Draw ();
+		return;
+	}
 	ScrollTitle("gfx/menu/title3.lmp");
 
 	M_Print (76, 92 + 8*OPT_CUSTOMIZE,	"Key Setup");
@@ -3184,8 +3285,50 @@ static void M_Options_Draw (void)
 }
 
 
+/* What Enter on an Options row does; the Quake options page (#1227) runs
+ * the same actions. */
+static void M_Options_Enter (int opt)
+{
+	switch (opt)
+	{
+	case OPT_CUSTOMIZE:
+		M_Menu_Keys_f ();
+		break;
+	case OPT_DISPLAY:
+		M_Menu_Display_f ();
+		break;
+	case OPT_SOUND:
+		M_Menu_Sound_f ();
+		break;
+	case OPT_GAME:
+		M_Menu_Game_f ();
+		break;
+	case OPT_GAMEPAD:
+		M_Menu_Gamepad_f ();
+		break;
+	case OPT_CONSOLE:
+		m_state = m_none;
+		Con_ToggleConsole_f ();
+		break;
+	case OPT_DEFAULTS:
+		/* Re-bind keys from default.cfg, then enable mouse-look —
+		 * default.cfg only sets bindings, not the mlook state, so
+		 * a fresh install hitting Reset Defaults still gets
+		 * classic mouse-turn-only without the +mlook here. */
+		Cbuf_AddText ("unbindall\nexec default.cfg\n+mlook\n");
+		vid.recalc_refdef = 1;
+		break;
+	}
+}
+
 static void M_Options_Key (int k)
 {
+	if (M_QuakeMenus ())
+	{
+		M_QOptions_Key (k);
+		return;
+	}
+
 	switch (k)
 	{
 	case K_ESCAPE:
@@ -3194,36 +3337,7 @@ static void M_Options_Key (int k)
 
 	case K_ENTER:
 		m_entersound = true;
-		switch (options_cursor)
-		{
-		case OPT_CUSTOMIZE:
-			M_Menu_Keys_f ();
-			break;
-		case OPT_DISPLAY:
-			M_Menu_Display_f ();
-			break;
-		case OPT_SOUND:
-			M_Menu_Sound_f ();
-			break;
-		case OPT_GAME:
-			M_Menu_Game_f ();
-			break;
-		case OPT_GAMEPAD:
-			M_Menu_Gamepad_f ();
-			break;
-		case OPT_CONSOLE:
-			m_state = m_none;
-			Con_ToggleConsole_f ();
-			break;
-		case OPT_DEFAULTS:
-			/* Re-bind keys from default.cfg, then enable mouse-look —
-			 * default.cfg only sets bindings, not the mlook state, so
-			 * a fresh install hitting Reset Defaults still gets
-			 * classic mouse-turn-only without the +mlook here. */
-			Cbuf_AddText ("unbindall\nexec default.cfg\n+mlook\n");
-			vid.recalc_refdef = 1;
-			break;
-		}
+		M_Options_Enter (options_cursor);
 		return;
 
 	case K_UPARROW:
@@ -8844,14 +8958,17 @@ typedef struct
 	const char	*startmap;	/* what New Game runs in it */
 	qboolean	classes;	/* New Game picks a Hexen II class first */
 	qboolean	skill;		/* else, New Game picks Quake's skill first */
+	qboolean	quakemenus;	/* Quake's own menus, not Hexen II's (#1227) */
 } quakemode_t;
 
+/* Only pure Quake has Quake's menus so far.  The modes that play Quake's maps
+ * may follow (#1227); reverse crossover is Hexen II's world. */
 static const quakemode_t quake_modes[] =
 {
-	{ "Quake",		"Quake player vs Quake monsters",	"quake-pure",	"start",	false,	false },	/* #997 */
-	{ "Crossover",		"Hexen II classes vs Quake monsters",	"quake-cross",	"e1m1",		true,	false },	/* #998 */
-	{ "Reverse crossover",	"Quake player vs Hexen II monsters",	"quake-player",	"demo1",	false,	true },	/* #1174 */
-	{ "Quake maps",		"Hexen II classes vs Hexen II monsters",	"quake-maps",	"e1m1",		true,	false }	/* #1175 */
+	{ "Quake",		"Quake player vs Quake monsters",	"quake-pure",	"start",	false,	false,	true },	/* #997 */
+	{ "Crossover",		"Hexen II classes vs Quake monsters",	"quake-cross",	"e1m1",		true,	false,	false },	/* #998 */
+	{ "Reverse crossover",	"Quake player vs Hexen II monsters",	"quake-player",	"demo1",	false,	true,	false },	/* #1174 */
+	{ "Quake maps",		"Hexen II classes vs Hexen II monsters",	"quake-maps",	"e1m1",		true,	false,	false }	/* #1175 */
 };
 #define	QUAKE_MODES	((int)(sizeof(quake_modes) / sizeof(quake_modes[0])))
 #define	QUAKE_ROWS	(QUAKE_MODES + 1)	/* the data row, then the modes */
@@ -9378,6 +9495,65 @@ static const char *M_QuakeStartMap (qboolean *classes)
 	return m ? m->startmap : NULL;
 }
 
+/* The Quake menus are up (#1227): this gamedir is a mode whose flag asks for
+ * them, that mode's Quake PAK is the one mounted (`-game quake-pure' alone
+ * mounts none), and its palette and conchars load.  Anything short of that
+ * keeps Hexen II's menus, which need nothing from Quake. */
+static qboolean M_QuakeMenus (void)
+{
+	const quakemode_t	*m = M_QuakeModeForGame (fs_gamedir_nopath);
+
+	return m && m->quakemenus && FS_QuakeMode () == FS_QuakeModeForGame (m->game) &&
+		MQ_Ready ();
+}
+
+/* The screens the Quake menus draw as Quake's.  The rest -- Options'
+ * submenus, Mods and the Quake modes list, the class and skill menus -- stay
+ * Hexen II's even then.  A yes/no question belongs to the screen that asked
+ * it, and the quit prompt is always the game's own. */
+static qboolean M_QuakeStyleState (enum m_state_e state)
+{
+	if (state == m_confirm)
+		state = m_confirm_prevstate;
+	switch (state)
+	{
+	case m_main:
+	case m_singleplayer:
+	case m_load:
+	case m_save:
+	case m_options:
+	case m_help:
+	case m_quit:
+		return M_QuakeMenus ();
+	default:
+		return false;
+	}
+}
+
+static void M_LocalSound (const char *sample)
+{
+	static const char *const sounds[][2] =
+	{
+		{ "raven/menu1.wav", "quake:misc/menu1.wav" },
+		{ "raven/menu2.wav", "quake:misc/menu2.wav" },
+		{ "raven/menu3.wav", "quake:misc/menu3.wav" }
+	};
+	int	i;
+
+	if (M_QuakeMenus ())
+	{
+		for (i = 0; i < (int)(sizeof(sounds) / sizeof(sounds[0])); i++)
+		{
+			if (!strcmp (sample, sounds[i][0]))
+			{
+				sample = sounds[i][1];
+				break;
+			}
+		}
+	}
+	(S_LocalSound) (sample);	/* the function, not the macro */
+}
+
 
 //=============================================================================
 /* HELP MENU */
@@ -9421,6 +9597,12 @@ static void M_Help_Draw (void)
 
 static void M_Help_Key (int key)
 {
+	if (M_QuakeMenus ())
+	{
+		M_QHelp_Key (key);
+		return;
+	}
+
 	switch (key)
 	{
 	case K_ESCAPE:
@@ -10147,6 +10329,7 @@ void M_Menu_Quit_f (void)
 	m_state = m_quit;
 	m_entersound = true;
 //	msgNumber = rand()&7;
+	M_QuakeChooseQuitMessage ();
 
 	LinePos = 0;
 	LineTimes = 0;
@@ -10213,6 +10396,11 @@ static void M_Quit_Draw (void)
 	int i, x, y, place, topy;
 	qpic_t	*p;
 
+	if (m_quakestyle)
+	{
+		M_QQuit_Draw ();
+		return;
+	}
 	if (wasInMenus)
 	{
 		m_state = m_quit_prevstate;
@@ -10307,6 +10495,463 @@ static void M_Quit_Draw (void)
 	M_Prompt_DrawAnswers ((320 - (int)strlen(QUIT_HINT2) * 8) / 2 - 8,
 			      (320 + (int)strlen(QUIT_HINT2) * 8) / 2 + 8,
 			      y, QUIT_HINT1, QUIT_HINT2);
+}
+
+//=============================================================================
+/* QUAKE MENUS (#1227)
+
+Pure Quake (quake_modes[].quakemenus) has Quake's own menus, ported from
+Ironwail's Quake/menu.c, origin/master d5979e289c788f24df5ede727a41386c864ca731
+(2026-12-08): M_Main_Draw, M_SinglePlayer_Draw, M_Load_Draw/M_Save_Draw,
+M_Options_Draw's layout, M_Help_Draw and M_DrawQuitMessage, with Quake's art,
+conchars and box from the mounted PAK (menu_quake.c) and Quake's
+misc/menuN.wav (M_LocalSound).  They are the same menu states as Hexen II's:
+each screen's draw and key function hands over to the one here while
+M_QuakeMenus says so, which keeps every way into a screen (menu_load,
+togglemenu, `quit', Escape back from a submenu) landing on the right one.
+
+Departures from Ironwail, all because this is Hexen II's client:
+- A Mods row on the main menu always, under Options as Ironwail draws its
+  own (the PAK's mainmenu.lmp has no such row, so it is printed large the
+  way Ironwail prints it without the rerelease's menumods.lmp).  It opens
+  Hexen II's Mods menu, the way back to Hexen II and the other modes.
+- No Multiplayer: Quake's netplay is not something this mode offers yet,
+  and Hexen II's multiplayer menus would start Hexen II's game.
+- Options is Ironwail's page -- p_option.lmp, right-aligned names, "..."
+  and the arrow cursor -- over Hexenwail's own submenus, which keep their
+  look; the brightness, mouse and volume rows are theirs.
+- Load and Save keep Hexen II's save directories (Quake's 12 slots, in the
+  mode's gamedir), the erase key and its hint.
+- Quake's conback stands behind the menus when nothing is loaded. */
+
+#define	QMENU_CURSOR_X		54	/* M_DrawQuakeCursor's x */
+#define	QMENU_TOP		32	/* the first row of a big-menu picture */
+
+/* The cursor and the right-aligned options column: Ironwail's
+ * OPTIONS_MIDPOS, and the arrow 20 to its left. */
+#define	QOPT_MIDPOS		204
+#define	QOPT_TOP		44	/* OPTIONS_LISTOFS 36 + the short list's 8 */
+
+static void M_QuakePic (int x, int y, const char *name)
+{
+	qpic_t	*p = MQ_CachePic (name);
+
+	if (p)
+		M_DrawTransPicCropped (x, y, p);
+}
+
+/* Ironwail's M_Main_Draw title: the plaque on the left, the title centred. */
+static void M_QuakeTitle (const char *name)
+{
+	qpic_t	*p = MQ_CachePic (name);
+
+	M_QuakePic (16, 4, "gfx/qplaque.lmp");
+	if (p)
+		M_DrawTransPicCropped ((320 - p->width) / 2, 4, p);
+}
+
+/* M_DrawQuakeCursor: the spinning Quake logo. */
+static void M_QuakeCursor (int y)
+{
+	M_QuakePic (QMENU_CURSOR_X, y, va("gfx/menudot%i.lmp", (int)(realtime * 10) % 6 + 1));
+}
+
+static int M_QuakeHoverRow (int first, int height, int rows, int *cursor)
+{
+	int	row = M_MouseToMenuItem (menu_mouse_y, first, height, rows);
+
+	if (row >= 0)
+		*cursor = row;
+	return row;
+}
+
+/* Nothing is loaded: Quake's console art behind the menu, as Quake's own
+ * forced-up console puts it there. */
+static qboolean M_QuakeBackdrop (void)
+{
+	qpic_t	*p;
+
+	if (!M_QuakeMenus () || !(p = MQ_CachePic ("gfx/conback.lmp")))
+		return false;
+#if FULLSCREEN_INTERMISSIONS && (defined(GLQUAKE) || defined(WEBQUAKE))
+	Draw_IntermissionPic (p);
+#else
+	Draw_Pic (0, 0, p);
+#endif
+	return true;
+}
+
+/* ---- main ---- */
+
+enum
+{
+	QMAIN_SINGLEPLAYER,
+	QMAIN_OPTIONS,
+	QMAIN_MODS,
+	QMAIN_HELP,
+	QMAIN_QUIT,
+	QMAIN_ITEMS
+};
+
+static int	m_qmain_cursor;
+
+static void M_QMain_Draw (void)
+{
+	qpic_t	*p;
+
+	M_QuakeTitle ("gfx/ttl_main.lmp");
+
+	/* mainmenu.lmp is five 20-line rows: Single Player, Multiplayer,
+	 * Options, Help/Ordering, Quit.  Multiplayer's is left out, and Mods
+	 * goes in under Options. */
+	if ((p = MQ_CachePicRows ("gfx/mainmenu.lmp", 0, 20)) != NULL)
+		M_DrawTransPicCropped (72, QMENU_TOP, p);
+	if ((p = MQ_CachePicRows ("gfx/mainmenu.lmp", 40, 20)) != NULL)
+		M_DrawTransPicCropped (72, QMENU_TOP + 20, p);
+	/* M_PrintEx (74, 32 + split + 1, 16, "MODS"): the coloured half */
+	if ((p = MQ_BigText ("\xcd\xcf\xc4\xd3")) != NULL)
+		M_DrawTransPicCropped (74, QMENU_TOP + 40 + 1, p);
+	if ((p = MQ_CachePicRows ("gfx/mainmenu.lmp", 60, 52)) != NULL)
+		M_DrawTransPicCropped (72, QMENU_TOP + 60, p);
+
+	M_QuakeHoverRow (QMENU_TOP, 20, QMAIN_ITEMS, &m_qmain_cursor);
+	M_QuakeCursor (QMENU_TOP + m_qmain_cursor * 20);
+}
+
+/* M_MousePress: a click lands on the row under it, as on Hexen II's. */
+static qboolean M_QMain_MousePress (void)
+{
+	return M_QuakeHoverRow (QMENU_TOP, 20, QMAIN_ITEMS, &m_qmain_cursor) < 0;
+}
+
+static void M_QMain_Key (int key)
+{
+	switch (key)
+	{
+	case K_DOWNARROW:
+		M_ThrottledSound ("raven/menu1.wav");
+		if (++m_qmain_cursor >= QMAIN_ITEMS)
+			m_qmain_cursor = 0;
+		break;
+
+	case K_UPARROW:
+		M_ThrottledSound ("raven/menu1.wav");
+		if (--m_qmain_cursor < 0)
+			m_qmain_cursor = QMAIN_ITEMS - 1;
+		break;
+
+	case K_ENTER:
+		m_entersound = true;
+		switch (m_qmain_cursor)
+		{
+		case QMAIN_SINGLEPLAYER:
+			M_Menu_SinglePlayer_f ();
+			break;
+		case QMAIN_OPTIONS:
+			M_Menu_Options_f ();
+			break;
+		case QMAIN_MODS:
+			M_Menu_Mods_f ();
+			break;
+		case QMAIN_HELP:
+			M_Menu_Help_f ();
+			break;
+		case QMAIN_QUIT:
+			M_Menu_Quit_f ();
+			break;
+		}
+		break;
+	}
+}
+
+/* ---- single player ---- */
+
+#define	QSP_ITEMS	3	/* sp_menu.lmp: New Game, Load, Save */
+
+static int	m_qsp_cursor;
+
+static void M_QSinglePlayer_Draw (void)
+{
+	M_QuakeTitle ("gfx/ttl_sgl.lmp");
+	M_QuakePic (72, QMENU_TOP, "gfx/sp_menu.lmp");
+	M_QuakeHoverRow (QMENU_TOP, 20, QSP_ITEMS, &m_qsp_cursor);
+	M_QuakeCursor (QMENU_TOP + m_qsp_cursor * 20);
+}
+
+static void M_QSinglePlayer_Key (int key)
+{
+	switch (key)
+	{
+	case K_ESCAPE:
+		M_Menu_Main_f ();
+		break;
+
+	case K_DOWNARROW:
+		M_ThrottledSound ("raven/menu1.wav");
+		if (++m_qsp_cursor >= QSP_ITEMS)
+			m_qsp_cursor = 0;
+		break;
+
+	case K_UPARROW:
+		M_ThrottledSound ("raven/menu1.wav");
+		if (--m_qsp_cursor < 0)
+			m_qsp_cursor = QSP_ITEMS - 1;
+		break;
+
+	case K_ENTER:
+		m_entersound = true;
+		switch (m_qsp_cursor)
+		{
+		case 0:
+			/* Quake's start map: the hallways pick the skill, so
+			 * no skill menu (M_ConfirmAction, M_QuakeStartMap) */
+			m_enter_portals = 0;
+			if (sv.active)
+				M_Confirm (CONFIRM_NEWGAME,
+					   "Are you sure you want to\nstart a new game?\n");
+			else
+				M_ConfirmAction (CONFIRM_NEWGAME);
+			break;
+		case 1:
+			M_Menu_Load_f ();
+			break;
+		case 2:
+			M_Menu_Save_f ();
+			break;
+		}
+		break;
+	}
+}
+
+/* ---- load / save: M_Load_Key and M_Save_Key do the work ---- */
+
+static void M_QLoadSave_Draw (const char *title)
+{
+	qpic_t	*p = MQ_CachePic (title);
+	int	i;
+
+	if (p)
+		M_DrawTransPicCropped ((320 - p->width) / 2, 4, p);
+	for (i = 0; i < MAX_SAVEGAMES; i++)
+		M_Print (16, QMENU_TOP + 8*i, m_filenames[i]);
+	M_QuakeHoverRow (QMENU_TOP, 8, MAX_SAVEGAMES, &load_cursor);
+	M_DrawCharacter (8, QMENU_TOP + load_cursor*8, 12 + ((int)(realtime*4) & 1));
+	M_Print (16, QMENU_TOP + 8*MAX_SAVEGAMES + 8, "Del or Backspace erases this save");
+}
+
+/* ---- options ---- */
+
+typedef struct
+{
+	const char	*name;
+	int		opt;		/* the Options action it runs, or -1 */
+} qoption_t;
+
+#define	QOPT_MODS	(-2)
+
+static const qoption_t	qoptions[] =
+{
+	{ "Display",		OPT_DISPLAY },
+	{ "Sound",		OPT_SOUND },
+	{ "Game",		OPT_GAME },
+	{ "Key Setup",		OPT_CUSTOMIZE },
+	{ "Controller",		OPT_GAMEPAD },
+	{ "Mods",		QOPT_MODS },
+	{ "",			-1 },
+	{ "Console",		OPT_CONSOLE },
+	{ "Reset Defaults",	OPT_DEFAULTS }
+};
+#define	QOPT_ITEMS	((int)(sizeof(qoptions) / sizeof(qoptions[0])))
+
+static int	m_qopt_cursor;
+
+static qboolean M_QOption_Selectable (int i)
+{
+	return i >= 0 && i < QOPT_ITEMS && qoptions[i].name[0];
+}
+
+static void M_QOptions_Draw (void)
+{
+	int	i, y, hover;
+
+	M_QuakeTitle ("gfx/p_option.lmp");
+
+	for (i = 0, y = QOPT_TOP; i < QOPT_ITEMS; i++, y += 8)
+	{
+		if (!qoptions[i].name[0])
+			continue;
+		M_Print (QOPT_MIDPOS - 28 - 8 * (int)strlen (qoptions[i].name), y, qoptions[i].name);
+		if (qoptions[i].opt != OPT_CONSOLE && qoptions[i].opt != OPT_DEFAULTS)
+			M_Print (QOPT_MIDPOS - 4, y, "...");
+	}
+
+	hover = M_MouseToMenuItem (menu_mouse_y, QOPT_TOP, 8, QOPT_ITEMS);
+	if (M_QOption_Selectable (hover))
+		m_qopt_cursor = hover;
+	/* M_DrawArrowCursor */
+	M_DrawCharacter (QOPT_MIDPOS - 20, QOPT_TOP + 8 * m_qopt_cursor, 12 + ((int)(realtime*4) & 1));
+}
+
+static void M_QOptions_Key (int key)
+{
+	int	dir = 0;
+
+	switch (key)
+	{
+	case K_ESCAPE:
+		M_Menu_Main_f ();
+		break;
+
+	case K_ENTER:
+		m_entersound = true;
+		if (qoptions[m_qopt_cursor].opt == QOPT_MODS)
+			M_Menu_Mods_f ();
+		else if (qoptions[m_qopt_cursor].opt >= 0)
+			M_Options_Enter (qoptions[m_qopt_cursor].opt);
+		break;
+
+	case K_UPARROW:
+		dir = -1;
+		break;
+
+	case K_DOWNARROW:
+		dir = 1;
+		break;
+	}
+	if (dir)
+	{
+		M_ThrottledSound ("raven/menu1.wav");
+		do
+		{
+			m_qopt_cursor = (m_qopt_cursor + dir + QOPT_ITEMS) % QOPT_ITEMS;
+		} while (!M_QOption_Selectable (m_qopt_cursor));
+	}
+}
+
+/* ---- help: Quake's six pages ---- */
+
+#define	QHELP_PAGES	6
+
+static void M_QHelp_Draw (void)
+{
+	qpic_t	*p = MQ_CachePic (va("gfx/help%i.lmp", help_page));
+
+	if (p)
+		M_DrawPic (0, 0, p);
+}
+
+static void M_QHelp_Key (int key)
+{
+	if (help_page >= QHELP_PAGES)
+		help_page = 0;
+	switch (key)
+	{
+	case K_ESCAPE:
+		M_Menu_Main_f ();
+		break;
+
+	case K_UPARROW:
+	case K_RIGHTARROW:
+	case K_ENTER:		/* Ironwail's K_MOUSE1: a click turns the page */
+		m_entersound = true;
+		if (++help_page >= QHELP_PAGES)
+			help_page = 0;
+		break;
+
+	case K_DOWNARROW:
+	case K_LEFTARROW:
+		m_entersound = true;
+		if (--help_page < 0)
+			help_page = QHELP_PAGES - 1;
+		break;
+	}
+}
+
+/* ---- quit ---- */
+
+static int	m_qquit_msg;
+
+static const char *const quake_quit_messages[] =
+{
+/* .........1.........2.... */
+  "  Are you gonna quit    ",
+  "  this game just like   ",
+  "   everything else?     ",
+  "                        ",
+
+  " Milord, methinks that  ",
+  "   thou art a lowly     ",
+  " quitter. Is this true? ",
+  "                        ",
+
+  " Do I need to bust your ",
+  "  face open for trying  ",
+  "        to quit?        ",
+  "                        ",
+
+  " Man, I oughta smack you",
+  "   for trying to quit!  ",
+  "     Press Y to get     ",
+  "      smacked out.      ",
+
+  " Press Y to quit like a ",
+  "   big loser in life.   ",
+  "  Press N to stay proud ",
+  "    and successful!     ",
+
+  "   If you press Y to    ",
+  "  quit, I will summon   ",
+  "  Satan all over your   ",
+  "      hard drive!       ",
+
+  "  Um, Asmodeus dislikes ",
+  " his children trying to ",
+  " quit. Press Y to return",
+  "   to your Tinkertoys.  ",
+
+  "  If you quit now, I'll ",
+  "  throw a blanket-party ",
+  "   for you next time!   ",
+  "                        ",
+
+  "  Leave QUAKE?  ",
+  "",
+  "",
+  "\xD9\x65s   \xCE\x6F",
+};
+
+/* M_ChooseQuitMessage: cl_confirmquit 2 is Quake's classic insults, 1 the
+ * plain question. */
+static void M_QuakeChooseQuitMessage (void)
+{
+	m_qquit_msg = (cl_confirmquit.value >= 2.f) ?
+			(int)(realtime * (5.0 * 1.61803399)) & 7 : 8;
+}
+
+static void M_QQuit_Draw (void)
+{
+	const char *const	*msg = quake_quit_messages + m_qquit_msg * 4;
+	int			i, boxlen = 0;
+
+	if (wasInMenus)
+	{
+		m_state = m_quit_prevstate;
+		m_recursiveDraw = true;
+		M_Draw ();
+		m_state = m_quit;
+		GL_SetCanvas (CANVAS_MENU);
+		m_canvas_active = true;
+		m_quakestyle = true;	/* the nested M_Draw ended its own */
+	}
+
+	/* M_DrawQuitMessage.  M_DrawTextBox's width and lines are the inside;
+	 * its x and y include the border. */
+	for (i = 0; i < 4; i++)
+		boxlen = q_max (boxlen, (int)strlen (msg[i]));
+	boxlen = (boxlen + 1) & ~1;
+	M_DrawTextBox (160 - 4 * (boxlen + 2), 76, boxlen, 5);
+	for (i = 0; i < 4; i++)
+		M_Print (160 - 8 * (((int)strlen (msg[i]) + 1) >> 1), 88 + i * 8, msg[i]);
 }
 
 //=============================================================================
@@ -12363,8 +13008,11 @@ void M_Draw (void)
 		{
 			/* No demo or game running — paint the conback as the
 			 * Hexen II splash backdrop. Dedicated backdrop draw
-			 * (no version watermark, full opacity, full screen). */
-			Draw_MenuBackdrop ();
+			 * (no version watermark, full opacity, full screen).
+			 * The Quake menus have Quake's console art behind
+			 * them, as Quake's own do with nothing loaded. */
+			if (!M_QuakeBackdrop ())
+				Draw_MenuBackdrop ();
 		}
 		else if (M_MenuBgStyle () != MENUBG_STYLE_OFF
 			 && M_MenuBgStyle () != MENUBG_STYLE_PANEL)
@@ -12430,6 +13078,7 @@ void M_Draw (void)
 	GL_SetCanvas (CANVAS_MENU);
 	m_canvas_active = true;
 	M_TextBg_Begin ((int)m_state);
+	m_quakestyle = M_QuakeStyleState (m_state);
 
 	switch (m_state)
 	{
@@ -12530,6 +13179,11 @@ void M_Draw (void)
 		break;
 
 	case m_help:
+		if (m_quakestyle)
+		{
+			M_QHelp_Draw ();	/* Quake's pages, in the menu canvas */
+			break;
+		}
 		/* Help pics are full-screen sized — render in CANVAS_DEFAULT,
 		 * then put the menu canvas back so the post-switch teardown
 		 * matches state. */
@@ -12577,6 +13231,7 @@ void M_Draw (void)
 		break;
 	}
 	M_TextBg_End ();
+	m_quakestyle = false;
 
 	/* Consume the motion flag now that every hover test for this frame has
 	 * run.  Held rather than cleared at the event, because input is
@@ -12810,7 +13465,7 @@ static qboolean M_MousePress (void)
 	/* Resolve the press, not the last frame's hover. A click in the
 	 * margin above Main must not activate a stale row. */
 	if (m_state == m_main)
-		return M_MainHover (MAIN_FIRST_ROW) < 0;
+		return M_QuakeMenus () ? M_QMain_MousePress () : M_MainHover (MAIN_FIRST_ROW) < 0;
 	if (m_state == m_mods)
 		return M_Mods_MousePress ();
 	if (m_state == m_quakemodes)

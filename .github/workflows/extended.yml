@@ -54,6 +54,9 @@ jobs:
       - name: Mods > Quake modes switch at runtime and keep their own saves
         run: python3 tools/test_quake_modes.py
 
+      - name: Pure Quake has Quake's menus, the other Quake modes Hexen II's
+        run: python3 tools/test_quake_menus.py
+
       - name: Quake maps play Quake's CD track
         run: python3 tools/test_quake_music.py
 

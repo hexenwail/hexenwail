@@ -88,6 +88,14 @@ static void Draw_Character (int x, int y, unsigned int num)
     glyphs[nglyphs].x = x; glyphs[nglyphs].y = y;
     nglyphs++;
 }
+/* The Quake menus' font (#1227): drawn like any glyph here. */
+typedef struct qpic_s qpic_t;
+static qpic_t *MQ_Conchars (void) { return NULL; }
+static void Draw_PicCharacter (int x, int y, qpic_t *charset, unsigned int num)
+{
+    (void)charset;
+    Draw_Character (x, y, num);
+}
 """
 
 TEST = r"""

@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "menu_quake.h"
 
 // MACROS ------------------------------------------------------------------
 
@@ -201,6 +202,7 @@ void Sbar_Init(void)
 	sb_colon = Draw_PicFromWad("num_colon");
 	sb_slash = Draw_PicFromWad("num_slash");
 	SbarQ_Init ();
+	MQ_ArtPurged ();	/* the Quake menus' art went with the textures (#1227) */
 
 	if (draw_reinit)
 		return;

@@ -123,6 +123,9 @@ static void record (int white, int cx, int cy, const char *str)
 }
 static void M_Print (int cx, int cy, const char *str) { record (0, cx, cy, str); }
 static void M_PrintWhite (int cx, int cy, const char *str) { record (1, cx, cy, str); }
+/* Hexen II's prompt: the Quake menus' quit box (#1227) is not drawn here. */
+static qboolean m_quakestyle;
+static void M_QQuit_Draw (void) {}
 """
 
 # M_Keydown's click block, lifted out whole: `return;` leaves out_key at 0,
