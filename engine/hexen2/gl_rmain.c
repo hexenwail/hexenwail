@@ -245,6 +245,11 @@ cvar_t	r_caustics_intensity = {"r_caustics_intensity", "0.35", CVAR_ARCHIVE};
 cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
 cvar_t	r_wholeframe = {"r_wholeframe", "1", CVAR_ARCHIVE};
 cvar_t	r_lerpmodels = {"r_lerpmodels", "0", CVAR_ARCHIVE};	/* smooth model animation interpolation; off by default */
+/* r_lerpmodels for models from the Quake PAK (#1219).  Quake's monsters
+ * animate at 10 Hz, half Hexen II's rate, so an unblended Quake walk cycle
+ * reads as stepping where a Hexen II one does not: Quake models blend by
+ * default, as in Ironwail, while Hexen II models keep r_lerpmodels. */
+cvar_t	r_lerpmodels_quake = {"r_lerpmodels_quake", "1", CVAR_ARCHIVE};
 /* Off by default — vanilla Hexen II viewmodels have large pose-to-pose
  * deltas (idle vs attack are very different meshes), so interpolation
  * produces unnatural in-between shapes that read as a stuttery wobble.
@@ -2183,6 +2188,20 @@ static void GL_DrawAliasShadow (entity_t *e, aliashdr_t *paliashdr, int posenum,
 }
 
 
+/* A model from the Quake PAK: path_id 0 is only ever the Quake PAK, which
+ * a Quake mode mounts below data1 (quakefs.h).  A placeholder for a missing
+ * model is the engine's own, not Quake's. */
+static qboolean R_AliasIsQuakeModel (const qmodel_t *m)
+{
+	return m && m->path_id == 0 && !m->is_placeholder;
+}
+
+static qboolean R_AliasLerpEnabled (const entity_t *e)
+{
+	return R_AliasIsQuakeModel (e->model) ? r_lerpmodels_quake.integer != 0
+					      : r_lerpmodels.integer != 0;
+}
+
 /* HW's svc_muzzleflash is a pulse. EF_MUZZLEFLASH can be held for
  * multiple renders of the same update; only its leading edge is a shot. */
 void R_AliasMuzzleFlash (int entitynum, qboolean event)
@@ -2199,7 +2218,7 @@ void R_AliasMuzzleFlash (int entitynum, qboolean event)
 			return;
 		e->lerpflags |= LERP_FLASH_HELD;
 	}
-	if (!r_lerp_muzzle.integer || !r_lerpmodels.integer)
+	if (!r_lerp_muzzle.integer)
 		return;
 	if (entitynum == cl.viewentity)
 	{
@@ -2207,6 +2226,8 @@ void R_AliasMuzzleFlash (int entitynum, qboolean event)
 			return;
 		e = &cl.viewent;
 	}
+	if (!R_AliasLerpEnabled (e))
+		return;
 	e->lerpflags |= LERP_MUZZLE;
 }
 
@@ -2314,7 +2335,7 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 	if (numposes == 1 && (e->lerpflags & LERP_FINISH) && e->lerpfinish - e->lerpstart > stale_threshold)
 		stale_threshold = e->lerpfinish - e->lerpstart;
 	if ((e->lerpflags & (LERP_MUZZLE | LERP_RESETANIM2)) &&
-	    (!r_lerp_muzzle.integer || !r_lerpmodels.integer ||
+	    (!r_lerp_muzzle.integer || !R_AliasLerpEnabled (e) ||
 	     (e == &cl.viewent && !r_lerp_viewmodel.integer)))
 		e->lerpflags &= ~(LERP_MUZZLE | LERP_RESETANIM2);
 	if ((e->lerpflags & (LERP_RESETANIM | LERP_MUZZLE)) ||
@@ -2372,7 +2393,7 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 	}
 	}
 
-	if (r_lerpmodels.integer &&
+	if (R_AliasLerpEnabled (e) &&
 	    !(e->model->flags & MOD_NOLERP) && e->lerptime > 0.0f &&
 	    !R_AliasPairSnaps (e->model, e->previouspose, e->currentpose) &&
 	    (e != &cl.viewent || r_lerp_viewmodel.integer))
@@ -2389,8 +2410,14 @@ static void R_AliasResolveLerp (entity_t *e, aliashdr_t *paliashdr,
 		 * the cvar's comment). */
 		/* The optional 50 ms is the full blend duration, not a new
 		 * measurement to halve. Keep tracking cadence for live toggles. */
+		/* Quake models blend over the whole interval, as Ironwail's
+		 * R_SetupAliasFrame does (Quake/r_alias.c, origin/master
+		 * d5979e28): the halving is tuned for Hexen II's 20 Hz poses,
+		 * and at Quake's 10 Hz it holds each pose for ~55 ms (#1219). */
 		float effective_lerptime = (numposes == 1 && r_lerp_fixed.integer)
 				? 0.05f
+				: R_AliasIsQuakeModel (e->model)
+					? e->lerptime
 				: (e == &cl.viewent || r_lerp_complete.integer)
 					? e->lerptime * 0.5f
 					: e->lerptime;
