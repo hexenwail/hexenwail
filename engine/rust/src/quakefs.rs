@@ -3512,6 +3512,7 @@ extern "C" {
     fn QuakeFS_TargetClientReset();
     fn QuakeFS_TargetClientClearState();
     fn QuakeFS_TargetClientReinit();
+    fn QuakeFS_TargetGameUnusable() -> *const c_char;
     fn QuakeFS_TargetVidLock();
     fn QuakeFS_TargetStartupScript() -> *const c_char;
     fn QuakeFS_TargetShowList(num: c_int, list: *const *const c_char);
@@ -4071,6 +4072,31 @@ pub unsafe extern "C" fn CheckRegistered() -> c_int {
     0
 }
 
+/// Point the gamedir tracking back at data1, whose paths are the base ones.
+unsafe fn fs_gamedir_data1() {
+    qerr_strlcpy(
+        c"Host_Game_f".as_ptr(),
+        3471,
+        (&raw mut fs_gamedir_nopath).cast::<c_char>(),
+        c"data1".as_ptr(),
+        MAX_QPATH,
+    );
+    FS_MakePath_BUF(
+        MAKEPATH_BASEDIR,
+        core::ptr::null_mut(),
+        (&raw mut FS_GAMEDIR).cast::<c_char>(),
+        MAX_OSPATH,
+        c"data1".as_ptr(),
+    );
+    FS_MakePath_BUF(
+        MAKEPATH_USERBASE,
+        core::ptr::null_mut(),
+        (&raw mut FS_USERDIR).cast::<c_char>(),
+        MAX_OSPATH,
+        c"data1".as_ptr(),
+    );
+}
+
 /// `Host_Game_f` -- runtime mod switching: "game <dirname>" to switch, "game"
 /// to print the current one.
 #[no_mangle]
@@ -4186,6 +4212,18 @@ unsafe extern "C" fn Host_Game_f() {
                 return;
             }
         }
+        // Quake's own data is not a Hexen II mod: mounted as one, its
+        // gfx.wad replaces Hexen II's (#1238).  It is what quake_path is for.
+        if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
+            || FS_IsQuakeData((*host_parms).userdir, dir) != 0
+        {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"\"%s\" holds Quake's data, not a Hexen II mod: point quake_path at it and pick a mode from Mods > Quake\n".as_ptr(),
+                dir,
+            );
+            return;
+        }
     }
 
     // === FULL ENGINE RESET ===
@@ -4251,28 +4289,28 @@ unsafe extern "C" fn Host_Game_f() {
         };
         fs_add_game_directory(dir, base_fs);
     } else {
-        // reset gamedir tracking to data1
-        qerr_strlcpy(
-            c"Host_Game_f".as_ptr(),
-            3471,
-            (&raw mut fs_gamedir_nopath).cast::<c_char>(),
-            c"data1".as_ptr(),
-            MAX_QPATH,
-        );
-        FS_MakePath_BUF(
-            MAKEPATH_BASEDIR,
-            core::ptr::null_mut(),
-            (&raw mut FS_GAMEDIR).cast::<c_char>(),
-            MAX_OSPATH,
-            c"data1".as_ptr(),
-        );
-        FS_MakePath_BUF(
-            MAKEPATH_USERBASE,
-            core::ptr::null_mut(),
-            (&raw mut FS_USERDIR).cast::<c_char>(),
-            MAX_OSPATH,
-            c"data1".as_ptr(),
-        );
+        fs_gamedir_data1();
+    }
+
+    // A game the client cannot run -- a gfx.wad without a lump it fetches by
+    // name would be a Sys_Error in Draw_ReInit -- falls back to data1, with
+    // a message, before anything loads from it (#1238).
+    if q_strcasecmp(dir, c"data1".as_ptr()) != 0 {
+        let why = QuakeFS_TargetGameUnusable();
+        if !why.is_null() {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"Can't switch to \"%s\": %s.  Back to data1.\n".as_ptr(),
+                dir,
+                why,
+            );
+            fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);
+            FS_BASE_SEARCHPATHS = FS_BASE_NOMP_SEARCHPATHS;
+            gameflags &= !GAME_PORTALS;
+            fs_quake_restore_startup();
+            fs_gamedir_data1();
+            dir = c"data1".as_ptr();
+        }
     }
 
     // Reload the client's view of the new mod and hold the video mode across
@@ -4758,6 +4796,73 @@ pub unsafe extern "C" fn FS_QuakeProbe(
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeFoundFrom() -> c_int {
     FS_QUAKE_PROBE_FROM
+}
+
+/// Does a PAK directory (`dir`, whole 64-byte entries) name Quake's E1M1 and
+/// palette -- what fs_quake_load asks of any Quake mode's pak0?  Hexen II's
+/// pak0 has the palette and no E1M1.  Pure, so test_quake_data_dir.py
+/// compiles it.
+fn fs_pak_dir_is_quake(dir: &[u8]) -> bool {
+    let mut map = false;
+    let mut pal = false;
+    for entry in dir.chunks_exact(64) {
+        let name = &entry[..56];
+        let len = name.iter().position(|&c| c == 0).unwrap_or(56);
+        map |= name[..len].eq_ignore_ascii_case(b"maps/e1m1.bsp");
+        pal |= name[..len].eq_ignore_ascii_case(b"gfx/palette.lmp");
+    }
+    map && pal
+}
+
+/// `FS_IsQuakeData` -- is `<root>/<dir>` a Quake install, by its pak0's
+/// directory (fs_pak_dir_is_quake)?  Such a folder is not a Hexen II mod,
+/// whatever it is named (#1238).  Reads the directory and nothing else, so
+/// the Mods menu can ask it of every folder without mounting or printing.
+#[no_mangle]
+pub unsafe extern "C" fn FS_IsQuakeData(root: *const c_char, dir: *const c_char) -> c_int {
+    let mut folder = [0 as c_char; MAX_OSPATH];
+    let mut pak0 = [0 as c_char; MAX_OSPATH];
+    let n = q_snprintf(folder.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), root, dir);
+    if n < 0 || n as usize >= MAX_OSPATH || Sys_FileType(folder.as_ptr()) != FS_ENT_DIRECTORY {
+        return 0;
+    }
+    if !quakestore::find_pak0(folder.as_ptr(), &mut pak0) {
+        return 0;
+    }
+    let handle = fs_fopen(pak0.as_ptr(), c"rb".as_ptr());
+    if handle.is_null() {
+        return 0;
+    }
+    let mut header: PackHeaderC = core::mem::zeroed();
+    let mut quake = false;
+    if fread(
+        (&mut header as *mut PackHeaderC).cast::<c_void>(),
+        1,
+        core::mem::size_of::<PackHeaderC>(),
+        handle,
+    ) == core::mem::size_of::<PackHeaderC>()
+        && header.id[..4].iter().map(|&c| c as u8).eq(*b"PACK")
+    {
+        let dirofs = little_long(header.dirofs);
+        let dirlen = little_long(header.dirlen);
+        let entsize = core::mem::size_of::<PackFileC>() as c_int;
+        if dirofs >= 0
+            && dirlen > 0
+            && dirlen % entsize == 0
+            && dirlen <= MAX_FILES_IN_PACK * entsize
+            && fseek(handle, dirofs as c_long, SEEK_SET) == 0
+        {
+            let buf = malloc(dirlen as usize).cast::<u8>();
+            if !buf.is_null() {
+                if fread(buf.cast::<c_void>(), 1, dirlen as usize, handle) == dirlen as usize {
+                    quake = fs_pak_dir_is_quake(core::slice::from_raw_parts(buf, dirlen as usize));
+                }
+                free(buf.cast::<c_void>());
+            }
+        }
+    }
+    fclose(handle);
+    quake as c_int
 }
 
 /// Host_Game_f's half of fs_quake_load: the PAK, or a message and null.

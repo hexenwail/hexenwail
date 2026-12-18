@@ -8285,6 +8285,14 @@ static void M_Mods_ScanRoot (const char *root)
 			continue;
 		if (!FS_IsGamedir(root, alldirs[i]))
 			continue;
+		/* ...and Quake's data under any other name: not a Hexen II mod,
+		 * and selecting it would refuse to switch (#1238) */
+		if (FS_IsQuakeData(root, alldirs[i]))
+		{
+			Con_DPrintf ("Mods: %s/%s is Quake's data, for quake_path, not a mod\n",
+				     root, alldirs[i]);
+			continue;
+		}
 
 		for (j = MODS_FIXED_COUNT; j < mods_count; j++)
 		{
