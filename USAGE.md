@@ -49,6 +49,11 @@ Use `r_showfields_align 0` to put the list beside the crosshair or
 `r_showfields_align 1` (the default) to stack it above the corner readouts.
 `r_showfields 0` closes the panel.
 
+To isolate models in single-player, use `r_drawworld 0`. This hides the
+map surfaces but keeps visible entities, including moving doors, and your
+weapon. It doesn't reveal entities outside the map's visibility set.
+Use `r_drawworld 1` to bring the map back.
+
 ## Quake shareware maps
 
 With registered Hexen II data, run
