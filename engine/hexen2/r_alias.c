@@ -23,6 +23,7 @@
 #include "d_local.h"	// FIXME: shouldn't be needed (is needed for patch
 			//	  right now, but that should move)
 #include "anim_cycle.h"
+#include "cl_muzzle.h"
 
 #define LIGHT_MIN	5	// lowest light value we'll allow, to avoid the
 				// need for inner-loop light clamping
@@ -1079,7 +1080,9 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 		return;
 	}
 
-	if (currententity != &cl.viewent)
+	/* A shot still leaving the gun takes the gun's depth scale, or the gun
+	 * hides it where they overlap (GitHub #1197, CL_Muzzle_InGunSpace). */
+	if (currententity != &cl.viewent && !CL_Muzzle_InGunSpace (currententity))
 		ziscale = (float)0x8000 * (float)0x10000;
 	else
 		ziscale = (float)0x8000 * (float)0x10000 * 3.0;

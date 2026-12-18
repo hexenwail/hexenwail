@@ -266,6 +266,45 @@ static inline int MZ_OffsetTooLong (const float offset[3])
 		> MZ_MAX_OFFSET * MZ_MAX_OFFSET;
 }
 
+/* Radius of the sphere about a model's origin that holds its bounds. */
+static inline float MZ_BoundsRadius (const float mins[3], const float maxs[3])
+{
+	float	r2 = 0;
+	int	i;
+
+	for (i = 0; i < 3; i++)
+	{
+		float	a = fabsf(mins[i]) > fabsf(maxs[i]) ? fabsf(mins[i]) : fabsf(maxs[i]);
+		r2 += a * a;
+	}
+	return (float)sqrt(r2);
+}
+
+/*
+ * GitHub #1197.  The view model is drawn in its own depth slice, in front of
+ * everything the world draws, so a shot drawn at the muzzle in the world's
+ * depth is hidden wherever the gun covers it on screen: the bone shards
+ * seemed to come from behind the Necromancer's hand.  A sliding shot that
+ * could still be level with some part of the gun is drawn in the gun's slice,
+ * where the two sort by their real depths.  Past the far side of the gun's
+ * bounds it is behind all of the gun in either slice, so it goes back to the
+ * world's and sorts against a wall again.  Distances are from the eye; each
+ * radius bounds its model about its origin.
+ */
+static inline int MZ_InGunReach (const float shot[3], float shot_radius,
+				 const float eye[3], const float gun[3], float gun_radius)
+{
+	float	s = 0, g = 0;
+	int	i;
+
+	for (i = 0; i < 3; i++)
+	{
+		s += (shot[i] - eye[i]) * (shot[i] - eye[i]);
+		g += (gun[i] - eye[i]) * (gun[i] - eye[i]);
+	}
+	return (float)sqrt(s) - shot_radius < (float)sqrt(g) + gun_radius;
+}
+
 /* The same, for a shot fired from an eye eyeshift behind the camera's (a
  * HexenWorld shot, fired where the server had us a round trip ago): the
  * slide carries the camera's move since, and only the rest is held to

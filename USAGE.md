@@ -1050,6 +1050,12 @@ default), and from then on what you see is where the missile is. Aim, what it
 hits and where are exactly as stock, in single player and online, with any
 mod's gamecode. Each player picks it for themselves.
 
+The weapon is drawn in front of the world, so it never pokes into a wall. A
+shot still within the weapon's reach is drawn the same way, so the shot and
+the weapon cover each other as they really stand: the bone shards leave from
+the casting hand instead of seeming to come from behind it. Once the shot is
+past the far side of the weapon it is drawn with the world again.
+
 It covers every missile a player weapon fires in the base game and the Portal
 of Praevus, the Demoness included, and the bone shards spell. The tomed magic missile is the one exception: it
 starts 48 units out, too far from the gun to slide, and is drawn as stock. Melee, the

@@ -70,6 +70,10 @@ qboolean CL_Muzzle_Apply (entity_t *ent, vec3_t trailstart);
 void CL_Muzzle_ApplyEffects (void);
 /* V_RenderView, after this frame's view and gun are placed. */
 void CL_Muzzle_ViewReady (void);
+/* The renderers, per entity: ent is a shot sliding from the gun in view and
+ * still within the gun's reach, so it is drawn in the view model's depth
+ * slice (GitHub #1197, MZ_InGunReach). */
+qboolean CL_Muzzle_InGunSpace (const entity_t *ent);
 
 /* Demo rewind (cl_demo.c, GitHub #76). */
 void CL_Muzzle_SaveState (demostate_t *s);

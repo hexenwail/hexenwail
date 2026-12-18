@@ -35,6 +35,10 @@
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
 #include "mdl_warp_math.h"
 #include "anim_cycle.h"
+#include "cl_muzzle.h"	/* CL_Muzzle_InGunSpace (#1197) */
+
+static qboolean R_InGunSpace (entity_t *e);
+static void R_DrawAliasModelInGunSpace (entity_t *e);
 
 /* ES 3.0 compatibility */
 #ifdef USE_GLES
@@ -4499,6 +4503,8 @@ static void R_CollectAndBatchAliasInstances (void)
 		e = cl_visedicts[i];
 		if (!e->model || e->model->type != mod_alias)
 			continue;
+		if (R_InGunSpace (e))
+			continue;	/* drawn alone, in the gun's slice */
 
 		int old_count = num_alias_instances;
 		if (R_CollectAliasInstance(e))
@@ -5512,7 +5518,7 @@ static void R_DrawEntitiesOnList (void)
 				if (!use_instancing || !inst_collected[i])
 				{
 					double _t0al = (r_speeds.integer >= 2) ? Sys_DoubleTime() : 0;
-					R_DrawAliasModel (e);
+					R_DrawAliasModelInGunSpace (e);
 					if (r_speeds.integer >= 2)
 					{
 						rprof_cpu_alias_legacy += Sys_DoubleTime() - _t0al;
@@ -5612,7 +5618,7 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 			}
 			else
 			{
-				R_DrawAliasModel (e);
+				R_DrawAliasModelInGunSpace (e);
 			}
 			break;
 		case mod_brush:
@@ -6041,20 +6047,45 @@ static qboolean R_ViewModelVisible (void)
 	       scr_viewsize.integer < 140;
 }
 
-/* The viewmodel's own depth slice and weapon FOV, around its draw.  depthrange
- * false keeps the caller's range: r_showtris 1 draws through everything. */
-static void R_ViewModelBegin (qboolean depthrange)
+/* The viewmodel's depth slice. */
+static void R_GunDepthRange (void)
 {
 	// hack the depth range to prevent view model from poking into walls.
 	// Reversed-Z: near is gldepthmax (1.0), so the viewmodel slice sits
 	// at the upper 30% of the range instead of the lower 30%.
-	if (depthrange)
+	if (gl_clipcontrol_able)
+		R_SetDepthRange (gldepthmax - 0.3*(gldepthmax-gldepthmin), gldepthmax);
+	else
+		R_SetDepthRange (gldepthmin, gldepthmin + 0.3*(gldepthmax-gldepthmin));
+}
+
+/* A shot still leaving the gun in view shares the gun's depth slice, or the
+ * gun, drawn nearer than the world, hides it where it overlaps on screen and
+ * the shot seems to start behind the hand (GitHub #1197).  The world
+ * projection stays: cl_muzzle already places the shot for it. */
+static qboolean R_InGunSpace (entity_t *e)
+{
+	return R_ViewModelVisible () && CL_Muzzle_InGunSpace (e);
+}
+
+static void R_DrawAliasModelInGunSpace (entity_t *e)
+{
+	if (!R_InGunSpace (e))
 	{
-		if (gl_clipcontrol_able)
-			R_SetDepthRange (gldepthmax - 0.3*(gldepthmax-gldepthmin), gldepthmax);
-		else
-			R_SetDepthRange (gldepthmin, gldepthmin + 0.3*(gldepthmax-gldepthmin));
+		R_DrawAliasModel (e);
+		return;
 	}
+	R_GunDepthRange ();
+	R_DrawAliasModel (e);
+	R_SetDepthRange (gldepthmin, gldepthmax);
+}
+
+/* The viewmodel's own depth slice and weapon FOV, around its draw.  depthrange
+ * false keeps the caller's range: r_showtris 1 draws through everything. */
+static void R_ViewModelBegin (qboolean depthrange)
+{
+	if (depthrange)
+		R_GunDepthRange ();
 
 	/* override projection for weapon FOV if set */
 	if (r_viewmodel_fov.value > 0)
