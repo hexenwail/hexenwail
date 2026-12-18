@@ -18,9 +18,13 @@
  * (#1135), and the PVS and PHS rows it reads are built per seed by the frozen
  * SV_CalcPHS of sv_spawn_hw (#1136) from a random 65-leaf visibility, as the
  * sv_multicast_hw harness builds its #1147 fixture.  The leaf of a point is a
- * hash of its bits, so the effect origins, the edict origins and the bogus
- * CE_DEATHBUBBLES origin all pick leaves, and the delivered bytes show which
- * clients each effect reached.
+ * hash of its bits, so the effect origins and the edict origins all pick
+ * leaves, and the delivered bytes show which clients each effect reached.
+ *
+ * The #1156 fixes change the Rust and the frozen C together, so the C/Rust
+ * comparison cannot see them.  Each side is also held to them on its own:
+ * directed() checks hand-computed results, and every random case checks the
+ * invariants in check_1156().
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
@@ -104,6 +108,9 @@ struct observation {
 	uint64_t cover;
 	unsigned mask;
 	int parse_type, send_type, save_type, load_type;	/* last type each reached, for the floors */
+	unsigned violation;	/* #1156 invariants a run broke, see check_1156() */
+	int bad_slot;		/* the slot a bad starteffect type would claim, or -1 */
+	float return_before;	/* OFS_RETURN before that starteffect */
 	unsigned char types[4][256];	/* per function: effect types reached */
 	sizebuf_t multicast, reliable;
 	byte multicast_buf[MAX_MSGLEN], reliable_buf[MAX_MSGLEN];
@@ -124,7 +131,7 @@ static uint64_t seed;
 } } while (0)
 
 enum { L_PRINT = 1, L_MULTICAST, L_DELIVERED, L_NUM, L_RUNERROR, L_ERROR, L_SYSERROR, L_FCLOSE,
-       L_RETURN, L_CALL };
+       L_RETURN, L_CALL, L_EDICT_NUM };
 /* Paths a run reached; the parent requires each to be reached many times. */
 enum { C_PVS, C_ALL, C_TO_BUFFER, C_BUBBLE_RANGE, C_BUBBLE_SENT, C_FULL, C_EXPIRED_REUSE,
        C_RUN_ERROR, C_SV_ERROR, C_BAD_PARSE, C_BAD_SEND, C_BAD_SAVE, C_BAD_LOAD, C_MULTI,
@@ -135,7 +142,7 @@ static const char *cover_names[C_COUNT] = {
 	"PVS multicast", "multicast to all", "written to a buffer", "bubble owner out of range",
 	"bubble sent", "MAX_EFFECTS reached", "expired slot reused", "PR_RunError", "SV_Error",
 	"bad starteffect type", "bad send type", "bad save type", "bad load type", "multieffect",
-	"bad multieffect type", "multieffect full", "multieffect reuses its slot", "seedrand",
+	"bad multieffect type", "multieffect full", "sv.time + 10 rounds to sv.time", "seedrand",
 	"multieffect ids", "save", "load succeeded", "load: bad count", "load: bad index",
 	"load: a read failed", "turned bolts",
 	"three bolts", "NUM_FOR_EDICT bad pointer", "sv_ce_scale off", "delivered to some",
@@ -316,6 +323,15 @@ int NUM_FOR_EDICT(edict_t *e)
 		return 0;
 	}
 	return b;
+}
+
+/* As pr_edict.c's: a number outside the edicts is a Host_Error. */
+edict_t *EDICT_NUM(int n)
+{
+	logi(L_EDICT_NUM); logi(n);
+	if (n < 0 || n >= sv.num_edicts)
+		SV_Error("%s: bad number %i", "EDICT_NUM", n);
+	return EDICT(n);
 }
 
 /* Record the encoder's request, then deliver it for real. */
@@ -689,9 +705,21 @@ static void parse_one(int side)
 	else if (sv.Effects[idx].type) COVER(C_EXPIRED_REUSE);
 	if (byte_type < 1 || byte_type > 74 || byte_type == CE_FLOOR_EXPLOSION3) COVER(C_BAD_PARSE);
 	if (byte_type == CE_DEATHBUBBLES) COVER(C_BUBBLE_SENT);
+	int bad = byte_type < 1 || byte_type > 74 || byte_type == CE_FLOOR_EXPLOSION3;
+	if (obs) {
+		obs->bad_slot = bad && idx < MAX_EFFECTS ? idx : -1;
+		obs->return_before = globals[OFS_RETURN];
+	}
 	sizebuf_t *sb = some_buffer();
 	logi(L_CALL); logi(OP_PARSE);
 	CALL(SV_ParseEffect, sb);
+	if (obs) {
+		obs->bad_slot = -1;
+		/* #1156: the slot just claimed is not free at once. */
+		const struct EffectT *e = &sv.Effects[idx];
+		if (isfinite(sv.time) && (e->type != byte_type || (e->expire_time && !(e->expire_time > sv.time))))
+			obs->violation |= 1;
+	}
 }
 
 static void send_one(int side)
@@ -723,8 +751,31 @@ static void multi_one(int side)
 		free_slots += !sv.Effects[i].type || (sv.Effects[i].expire_time && sv.Effects[i].expire_time <= sv.time);
 	if (byte_type == CE_HWRAVENPOWER && free_slots < 3) COVER(C_MULTI_FULL);
 	if ((float)(sv.time + 10) <= sv.time) COVER(C_SAME_SLOT);
+	sizebuf_t *sb = chance(80) ? &sv.reliable_datagram : &svs.clients[below(MAX_CLIENTS)].netchan.message;
+	int before = sb->cursize;
+	float parms[6];
+	memcpy(parms, &globals[OFS_PARM1], sizeof parms);
 	logi(L_CALL); logi(OP_MULTI);
-	CALL(SV_ParseMultiEffect, chance(80) ? &sv.reliable_datagram : &svs.clients[below(MAX_CLIENTS)].netchan.message);
+	CALL(SV_ParseMultiEffect, sb);
+	/* #1156: three distinct slots, each cleared of its last effect and not
+	 * free at once.  The ids are the message's last three bytes. */
+	if (obs && byte_type == CE_HWRAVENPOWER && sb->cursize == before + 17) {
+		const byte *id = sb->data + before + 14;
+		for (int k = 0; k < 3; ++k) {
+			struct EffectT want, *e = &sv.Effects[id[k]];
+			memset(&want, 0, sizeof want);
+			want.type = CE_HWRAVENPOWER;
+			want.expire_time = e->expire_time;
+			memcpy(want.ef.Missile.origin, parms, sizeof (vec3_t));
+			memcpy(want.ef.Missile.velocity, parms + 3, sizeof (vec3_t));
+			if (memcmp(&want, e, sizeof want))
+				obs->violation |= 2;
+			if (isfinite(sv.time) && !(e->expire_time > sv.time))
+				obs->violation |= 4;
+		}
+		if (isfinite(sv.time) && (id[0] == id[1] || id[1] == id[2] || id[0] == id[2]))
+			obs->violation |= 4;
+	}
 }
 
 static void ids(int side, int n)
@@ -851,6 +902,7 @@ static pid_t run(int side, uint64_t s, struct observation *into)
 		obs = into;
 		memset(obs, 0, offsetof (struct observation, clients));
 		obs->filelen = obs->restlen = 0;
+		obs->bad_slot = -1;
 		scenario(side, s);
 		capture(0);
 		leave(0);
@@ -886,6 +938,19 @@ static const char *differ(const struct observation *a, const struct observation 
 	return NULL;
 }
 
+/* The #1156 invariants, on one side's own results: a run's violation bits,
+ * and a bad starteffect type, fatal, must leave the slot the scan found
+ * unclaimed and OFS_RETURN as it was. */
+static unsigned check_1156(const struct observation *o)
+{
+	unsigned v = o->violation;
+	if (o->status == 100 + L_RUNERROR && o->bad_slot >= 0 &&
+	    (o->effects[o->bad_slot].type != 0 ||
+	     memcmp(&o->globals[OFS_RETURN], &o->return_before, sizeof (float))))
+		v |= 8;
+	return v;
+}
+
 static int fastmath = 1;
 static int fast_cases[3], fast_differ[3];	/* by fixture: finite, NaN, infinity without NaN */
 static const char *fast_where[3];
@@ -906,6 +971,14 @@ static void compare(uint64_t s, struct observation *trio)
 	if (c->cover != r->cover) {
 		phase = "coverage bits";
 		CHECK(!"the two runs took different paths");
+	}
+	unsigned cv = check_1156(c), rv = check_1156(r);
+	if (cv || rv) {
+		fprintf(stderr, "#1156 invariant broken: C %#x, Rust %#x (1 starteffect slot free at once, "
+		        "2 multieffect slot not cleared, 4 multieffect slot reused or free at once, "
+		        "8 bad starteffect type claimed its slot)\n", cv, rv);
+		phase = "#1156 effect slots";
+		CHECK(!"a #1156 invariant");
 	}
 	for (int k = 0; k < C_COUNT; ++k)
 		coverage[k] += !!(c->cover & (1ull << k));
@@ -989,9 +1062,10 @@ static void directed(int side)
 	CHECK(out->cursize == sizeof volley && !memcmp(out->data, volley, sizeof volley));
 	CHECK(sv.multicast.cursize == 0);
 
-	/* Death bubbles: the origin tested is `owner' bytes into the edicts
-	 * (PROG_TO_EDICT of an edict number), not the owner's.  With the world
-	 * edict at leaf L and edict 3 elsewhere, the multicast says which. */
+	/* Death bubbles (#1156): the origin tested is edict 3's own, from
+	 * EDICT_NUM.  The bytes `owner' bytes into the world edict, which the
+	 * old PROG_TO_EDICT of an edict number read, are set to something else,
+	 * so the multicast says which was read. */
 	directed_reset();
 	e = &sv.Effects[4];
 	e->type = CE_DEATHBUBBLES;
@@ -1001,23 +1075,26 @@ static void directed(int side)
 	for (int k = 0; k < 3; ++k) EDICT(3)->v.origin[k] = 777 + k;
 	byte *raw = arena + 3 + offsetof (edict_t, v.origin);
 	for (int k = 0; k < 12; ++k) raw[k] = (byte)(0x40 + k);
-	vec3_t expect;
-	memcpy(expect, raw, sizeof expect);
+	vec3_t expect = {777, 778, 779};
 	obs = mmap(NULL, sizeof *obs, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK(obs != MAP_FAILED);
 	memset(obs, 0, offsetof (struct observation, clients));
 	logging = 1;
 	CALL(SV_SendEffect, NULL, 4);
 	logging = 0;
-	int op;
+	int op, number;
 	vec3_t tested;
 	memcpy(&op, obs->log, sizeof op);
-	memcpy(tested, obs->log + sizeof op, sizeof tested);
+	memcpy(&number, obs->log + sizeof op, sizeof number);
+	CHECK(op == L_EDICT_NUM && number == 3);
+	const byte *at = obs->log + 2 * sizeof (int);
+	memcpy(&op, at, sizeof op);
+	memcpy(tested, at + sizeof op, sizeof tested);
 	CHECK(op == L_MULTICAST && !memcmp(tested, expect, sizeof tested));
 	static const byte bubbles[] = {svc_start_effect, 4, CE_DEATHBUBBLES, 3, 0, 2, 255, 44, 7};
 	int staged;
-	memcpy(&staged, obs->log + sizeof op + sizeof tested + sizeof (int), sizeof staged);
-	CHECK(staged == sizeof bubbles && !memcmp(obs->log + sizeof op + sizeof tested + 2 * sizeof (int), bubbles, sizeof bubbles));
+	memcpy(&staged, at + sizeof op + sizeof tested + sizeof (int), sizeof staged);
+	CHECK(staged == sizeof bubbles && !memcmp(at + sizeof op + sizeof tested + 2 * sizeof (int), bubbles, sizeof bubbles));
 	munmap(obs, sizeof *obs);
 	obs = NULL;
 
@@ -1051,6 +1128,9 @@ static void directed(int side)
 	directed_reset();
 	sv.Effects[0].type = CE_RAIN;
 	sv.Effects[2].type = CE_QUAKE;
+	/* #1156: free slot 1 still holds a last effect's fields; they go. */
+	sv.Effects[1].client_list = 0x55;
+	sv.Effects[1].ef.Missile.angle[0] = 7;
 	globals[OFS_PARM0] = CE_HWRAVENPOWER;
 	globals[OFS_PARM1] = 1; globals[OFS_PARM1 + 1] = 2; globals[OFS_PARM1 + 2] = 3;
 	globals[OFS_PARM2] = -1; globals[OFS_PARM2 + 1] = 0.5f; globals[OFS_PARM2 + 2] = 8;
@@ -1059,6 +1139,8 @@ static void directed(int side)
 	                             0xf8, 0xff, 4, 0, 64, 0, 1, 3, 4};
 	CHECK(out->cursize == sizeof multi && !memcmp(out->data, multi, sizeof multi));
 	CHECK(sv.Effects[3].type == CE_HWRAVENPOWER && sv.Effects[3].expire_time == 60);
+	CHECK(sv.Effects[1].type == CE_HWRAVENPOWER && sv.Effects[1].client_list == 0 &&
+	      sv.Effects[1].ef.Missile.angle[0] == 0);
 	CHECK(CALL(SV_GetMultiEffectId) == 1 && CALL(SV_GetMultiEffectId) == 3 && CALL(SV_GetMultiEffectId) == 4);
 	for (int i = 3; i < 10; ++i)
 		CHECK(CALL(SV_GetMultiEffectId) == 0);
@@ -1066,6 +1148,55 @@ static void directed(int side)
 		/* DEPARTURE: the C reads past MultiEffectIds here. */
 		CHECK(SV_GetMultiEffectId() == -1 && SV_GetMultiEffectId() == -1);
 	}
+
+	/* #1156: at sv.time 1e9, (float)(sv.time + 10) is 1e9 itself, which
+	 * freed each slot as it was claimed and gave slot 0 three times.  Now
+	 * three slots, each expiring at the next float past sv.time. */
+	directed_reset();
+	sv.time = 1e9;
+	globals[OFS_PARM0] = CE_HWRAVENPOWER;
+	SZ_Clear(out);
+	CALL(SV_ParseMultiEffect, out);
+	CHECK(out->cursize == 17 && out->data[14] == 0 && out->data[15] == 1 && out->data[16] == 2);
+	for (int i = 0; i < 3; ++i)
+		CHECK(sv.Effects[i].type == CE_HWRAVENPOWER && sv.Effects[i].expire_time == 1e9f + 64);
+	/* The same for starteffect: two effects, two slots. */
+	directed_reset();
+	sv.time = 1e9;
+	globals[OFS_PARM0] = CE_SM_EXPLOSION;
+	CALL(SV_ParseEffect, out);
+	CALL(SV_ParseEffect, out);
+	CHECK(globals[OFS_RETURN] == 1 && sv.Effects[0].expire_time == 1e9f + 64 &&
+	      sv.Effects[1].type == CE_SM_EXPLOSION);
+	/* sv.time + n is added in double and rounded once: at 500000011 a
+	 * still tripmine's 70 s is 500000096, where rounding sv.time to float
+	 * first would give 500000064. */
+	directed_reset();
+	sv.time = 500000011;
+	globals[OFS_PARM0] = CE_TRIPMINESTILL;
+	CALL(SV_ParseEffect, out);
+	CHECK(sv.Effects[0].type == CE_TRIPMINESTILL && sv.Effects[0].expire_time == 500000096.0f);
+
+	/* #1156: a bad starteffect type (PR_RunError) leaves the slot the scan
+	 * found unclaimed and the return value alone.  Fatal, so in a child. */
+	directed_reset();
+	sv.Effects[0].type = CE_RAIN;
+	globals[OFS_PARM0] = CE_FLOOR_EXPLOSION3;
+	globals[OFS_RETURN] = -7;
+	obs = mmap(NULL, sizeof *obs, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	CHECK(obs != MAP_FAILED);
+	memset(obs, 0, offsetof (struct observation, clients));
+	pid_t pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		CALL(SV_ParseEffect, out);
+		leave(0);
+	}
+	int status;
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 100 + L_RUNERROR);
+	CHECK(obs->effects[0].type == CE_RAIN && obs->effects[1].type == 0 && obs->globals[OFS_RETURN] == -7);
+	munmap(obs, sizeof *obs);
+	obs = NULL;
 
 	/* starteffect: the type byte wraps (256 + CE_RIPPLE), the slot is the
 	 * first expired one, and the return value is its index. */

@@ -20,7 +20,7 @@
 // every CE_* number matched below.
 //
 // Every engine function is called as the C called it, through extern "C":
-// SV_Multicast (sv_multicast_hw.rs), NUM_FOR_EDICT, PR_RunError, SV_Error
+// SV_Multicast (sv_multicast_hw.rs), NUM_FOR_EDICT, EDICT_NUM, PR_RunError, SV_Error
 // (HexenWorld's Host_Error), and libc's fprintf, fscanf and fclose for the
 // save file.  Clients ask for live effects when they connect with
 // clc_get_effect, which sv_user.c answers through SV_SendEffect with the
@@ -29,24 +29,14 @@
 // C SEMANTICS KEPT
 //
 //   * A slot is free when its type is 0 or its expire_time is set and not
-//     after sv.time; the scan takes the first.  SV_ParseMultiEffect claims
-//     three slots without clearing them, so their other fields, client_list
-//     included, are whatever the slot held before.
+//     after sv.time; the scan takes the first.
 //   * The type byte of starteffect is `(byte) G_FLOAT(OFS_PARM0)`: 300 is 44.
-//     SV_ParseEffect stores it and the return value before it knows the type,
-//     so a bad type leaves the slot claimed when PR_RunError fires.
 //   * CE_FLOOR_EXPLOSION3 has a test origin in SV_SendEffect's first switch
 //     but no payload in its second, no arm in SV_ParseEffect and none in the
 //     save code: starting it is a PR_RunError, and a slot of that type can
 //     never be sent (PR_RunError after the three header bytes) or saved.
 //     Kept, as #61 asks.
-//   * CE_DEATHBUBBLES tests visibility from PROG_TO_EDICT(owner)'s origin,
-//     but owner is an edict NUMBER: PROG_TO_EDICT takes a byte offset, so the
-//     origin read is `owner' bytes into the edict area, inside the world
-//     edict for every real owner, not the owner's.  Bubbles therefore go to
-//     the clients that can see a point taken from the world's own fields
-//     (or a float straddling two of them).  Kept, as #61 asks; the harness
-//     pins it.  An owner outside 0..num_edicts sends nothing at all.
+//   * An owner outside 0..num_edicts sends CE_DEATHBUBBLES nowhere at all.
 //   * CE_SCARABCHAIN sends owner + material as one short; the sum wraps.
 //   * SV_SaveEffects writes CE_TELEPORTERBODY's origin only, so a load loses
 //     its velocity and skin.  Neither function has a caller in hwsv
@@ -63,9 +53,9 @@
 //     result: NaN and anything past the int range is INT_MIN.  The harness
 //     feeds every one NaN, both infinities, 3e9, -3e9 and 2^31.
 //   * expire_time is `sv.time + n' in double, rounded once to float; the
-//     free-slot test promotes it back to double.  A large enough sv.time
-//     rounds `sv.time + 10' to at or below sv.time, so the slot just claimed
-//     is free again: SV_ParseMultiEffect then hands out one slot three times.
+//     free-slot test promotes it back to double.  Where that float is not
+//     past sv.time (a large sv.time), the next float up is taken instead
+//     (FIXED below).
 //   * The comparisons are the C source's in IEEE.  The engine compiles the C
 //     with -O2 -ffast-math, under which GCC drops the unordered check from
 //     float comparisons.  The one place that shows is `sv_ce_scale.value >
@@ -91,6 +81,27 @@
 //     client for those 15.  The harness checks every one of the 9968 values
 //     bit for bit on all three sides: the IEEE C against the quotient, the
 //     -ffast-math C and the Rust against the product.
+//
+// FIXED, IN THE FROZEN C TOO (#1156)
+//
+//   * CE_DEATHBUBBLES tested visibility from PROG_TO_EDICT(owner), but owner
+//     is an edict NUMBER and PROG_TO_EDICT takes a byte offset: the origin
+//     came from `owner' bytes into the world edict, so bubbles reached the
+//     clients that could see a point made of the world's own fields.  It is
+//     EDICT_NUM(owner)'s origin now.  The wire is unchanged.
+//   * SV_ParseEffect stored the type and the return value before it knew the
+//     type, so a bad one left its slot claimed when PR_RunError fired.  Both
+//     are stored after the type is validated.
+//   * SV_ParseMultiEffect claimed three slots without clearing them, so the
+//     last effect's fields, client_list included, carried over.  Each slot
+//     is cleared as SV_ParseEffect clears it, so client_list starts at 0: a
+//     multieffect is written to the caller's buffer, not multicast, so there
+//     is no recipient set to record.  The hw and siege progs never call it.
+//   * At a large sv.time `(float)(sv.time + n)' rounded to sv.time or below,
+//     which freed a slot the moment it was claimed: SV_ParseMultiEffect could
+//     hand one slot out three times, and every effect could be overwritten at
+//     once.  The next float up is past any finite sv.time, so a claimed slot
+//     stays claimed; only an infinite sv.time has no float past it.
 //
 // DEPARTURE, UNDEFINED BEHAVIOUR ONLY
 //
@@ -184,6 +195,7 @@ extern "C" {
     static mut clients_multicast: c_uint;
     fn SV_Multicast(origin: *const f32, to: c_int);
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
+    fn EDICT_NUM(n: c_int) -> *mut u8;
     fn PR_RunError(fmt: *const c_char, ...) -> !;
     fn SV_Error(fmt: *const c_char, ...) -> !;
     fn fprintf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
@@ -444,7 +456,24 @@ unsafe fn free_slot() -> c_int {
 
 unsafe fn expire_in(e: *mut u8, seconds: c_double) {
     let f = facts();
-    *at::<c_float>(e, f.expire_time) = (*f.time + seconds) as c_float;
+    let mut t = (*f.time + seconds) as c_float;
+    // #1156: a float at or below sv.time would free the slot at once.
+    if t as c_double <= *f.time {
+        t = next_up(t);
+    }
+    *at::<c_float>(e, f.expire_time) = t;
+}
+
+/// C's nextafterf(x, INFINITY); f32::next_up is newer than the crate's MSRV.
+fn next_up(x: f32) -> f32 {
+    if x.is_nan() || x == f32::INFINITY {
+        return x;
+    }
+    if x == 0.0 {
+        return f32::from_bits(1);
+    }
+    let bits = x.to_bits();
+    f32::from_bits(if x > 0.0 { bits + 1 } else { bits - 1 })
 }
 
 /// The crossbow bolts that have turned, each after the volley's own fields.
@@ -480,9 +509,8 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
             if owner < 0 || owner >= *f.num_edicts {
                 return;
             }
-            // PROG_TO_EDICT of an edict number: `owner' bytes in (see the header).
-            let entity = (*f.edicts).wrapping_add(owner as usize);
-            test = entity.wrapping_add(f.origin).cast::<Vec3>().read_unaligned();
+            // #1156: the owner's own origin (see FIXED in the header).
+            test = vec3(EDICT_NUM(owner), f.origin);
         }
         CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = vec3(e, f.missile_origin),
         _ => bad_type(c"SV_SendEffect"),
@@ -601,8 +629,6 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
 
     let e = slot(idx);
     ptr::write_bytes(e, 0, f.effect_size);
-    *at::<c_int>(e, f.kind) = effect as c_int;
-    *(*f.globals).add(OFS_RETURN) = idx as c_float;
 
     match effect as c_int {
         CE_RAIN => {
@@ -720,6 +746,10 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
         _ => bad_type(c"SV_ParseEffect"),
     }
 
+    // #1156: stored once the type is known, so a bad one claims no slot.
+    *at::<c_int>(e, f.kind) = effect as c_int;
+    *(*f.globals).add(OFS_RETURN) = idx as c_float;
+
     SV_SendEffect(sb, idx);
 }
 
@@ -758,6 +788,8 @@ pub unsafe extern "C" fn SV_ParseMultiEffect(sb: *mut SizeBufC) {
         }
         MSG_WriteByte(sb, idx);
         let e = slot(idx);
+        // #1156: cleared, so nothing of the slot's last effect carries over.
+        ptr::write_bytes(e, 0, f.effect_size);
         *at::<c_int>(e, f.kind) = CE_HWRAVENPOWER;
         *at::<Vec3>(e, f.missile_origin) = origin;
         *at::<Vec3>(e, f.missile_velocity) = velocity;
