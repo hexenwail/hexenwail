@@ -80,7 +80,7 @@ static aedge_t	aedges[12] =
 #if !id386 && !id68k
 static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pstverts);
 #endif
-static void R_AliasSetUpTransform (int trivial_accept);
+static void R_AliasSetUpTransform (int trivial_accept, int pimp_flags);
 #if !id68k
 static void R_AliasTransformVector (vec3_t in, vec3_t out);
 static void R_AliasTransformFinalVert (finalvert_t *fv, auxvert_t *av, trivertx_t *pverts);
@@ -111,7 +111,7 @@ qboolean R_AliasCheckBBox (void)
 	pahdr = (aliashdr_t *) Mod_Extradata (pmodel);
 	pmdl = (newmdl_t*)((byte *)pahdr + pahdr->model);
 
-	R_AliasSetUpTransform (0);
+	R_AliasSetUpTransform (0, R_GetPimpFlags (currententity, NULL));
 
 // construct the base bounding box for this frame
 	frame = currententity->frame;
@@ -385,7 +385,7 @@ static void R_AliasPreparePoints (void)
 R_AliasSetUpTransform
 ================
 */
-static void R_AliasSetUpTransform (int trivial_accept)
+static void R_AliasSetUpTransform (int trivial_accept, int pimp_flags)
 {
 	int			i;
 	float		rotationmatrix[3][4], t2matrix[3][4];
@@ -396,9 +396,6 @@ static void R_AliasSetUpTransform (int trivial_accept)
 	float		xyfact = 1.0, zfact = 1.0; // avoid compiler warning
 	float		forward;
 	float		yaw, pitch;
-	int		pimp_flags;
-
-	pimp_flags = R_GetPimpFlags (currententity, NULL);
 
 // TODO: should really be stored with the entity instead of being reconstructed
 // TODO: should use a look-up table
@@ -578,6 +575,25 @@ static void R_AliasSetUpTransform (int trivial_accept)
 
 
 #if !id68k
+/* Both vertex paths store the colormap row in the high byte of v[4]. */
+static inline int R_AliasVertexLight (const trivertx_t *vert)
+{
+	float	lightcos;
+	int	light = r_ambientlight;
+
+	if (!r_shadelight)
+		return light;
+
+	lightcos = DotProduct (r_avertexnormals[vert->lightnormalindex], r_plightvec);
+	if (lightcos < 0)
+	{
+		light += (int)(r_shadelight * lightcos);
+		if (light < 0)
+			light = 0;
+	}
+	return light;
+}
+
 /*
 ================
 R_AliasTransformFinalVert
@@ -585,29 +601,10 @@ R_AliasTransformFinalVert
 */
 static void R_AliasTransformFinalVert (finalvert_t *fv, auxvert_t *av, trivertx_t *pverts)
 {
-	int		temp;
-	float	lightcos, *plightnormal;
-
 	av->fv[0] = DotProduct(pverts->v, aliastransform[0]) + aliastransform[0][3];
 	av->fv[1] = DotProduct(pverts->v, aliastransform[1]) + aliastransform[1][3];
 	av->fv[2] = DotProduct(pverts->v, aliastransform[2]) + aliastransform[2][3];
-
-// lighting
-	plightnormal = r_avertexnormals[pverts->lightnormalindex];
-	lightcos = DotProduct (plightnormal, r_plightvec);
-	temp = r_ambientlight;
-
-	if (lightcos < 0)
-	{
-		temp += (int)(r_shadelight * lightcos);
-
-	// clamp; because we limited the minimum ambient and shading light, we
-	// don't have to clamp low light, just bright
-		if (temp < 0)
-			temp = 0;
-	}
-
-	fv->v[4] = temp;
+	fv->v[4] = R_AliasVertexLight (pverts);
 }
 #endif
 
@@ -621,8 +618,8 @@ R_AliasTransformAndProjectFinalVerts
 */
 static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pstverts)
 {
-	int			i, temp;
-	float		lightcos, *plightnormal, zi;
+	int			i;
+	float		zi;
 	trivertx_t	*pverts;
 
 	pverts = r_apverts;
@@ -646,23 +643,7 @@ static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pst
 		fv->v[2] = pstverts->s;
 		fv->v[3] = pstverts->t;
 		fv->flags = pstverts->onseam;
-
-	// lighting
-		plightnormal = r_avertexnormals[pverts->lightnormalindex];
-		lightcos = DotProduct (plightnormal, r_plightvec);
-		temp = r_ambientlight;
-
-		if (lightcos < 0)
-		{
-			temp += (int)(r_shadelight * lightcos);
-
-		// clamp; because we limited the minimum ambient and shading
-		// light, we don't have to clamp low light, just bright
-			if (temp < 0)
-				temp = 0;
-		}
-
-		fv->v[4] = temp;
+		fv->v[4] = R_AliasVertexLight (pverts);
 	}
 }
 
@@ -862,25 +843,59 @@ static void R_AliasSetupSkin (void)
 R_AliasSetupLighting
 ================
 */
-static void R_AliasSetupLighting (alight_t *plighting)
+static void R_AliasSetupLighting (const alight_t *plighting, int pimp_flags)
 {
+	int	mls;
+
+	/* Row zero of the entity's own colormap keeps skin translations.
+	 * Override even pulsing pickups, absolute lights and model styles. */
+	if (r_fullbright.integer)
+	{
+		r_ambientlight = 0;
+		r_shadelight = 0;
+		VectorClear (r_plightvec);
+		return;
+	}
+
+	mls = currententity->drawflags & MLS_MASKIN;
+	if ((currententity->model->flags & EF_ROTATE) || (pimp_flags & (EF_SPIN | EF_FLOAT)))
+	{
+		r_ambientlight = 94 + q_sinrad(currententity->origin[0] + currententity->origin[1] + (cl.time*3.8))*34;
+		r_shadelight = 0;
+	}
+	else if (mls == MLS_ABSLIGHT)
+	{
+		r_ambientlight = currententity->abslight;
+		r_shadelight = 0;
+	}
+	else if (mls != MLS_NONE)
+	{
+		// Use a model light style (25-30)
+		r_ambientlight = d_lightstylevalue[24+mls]/2;
+		r_shadelight = r_ambientlight;
+	}
+	else
+	{
+		r_ambientlight = plighting->ambientlight;
+		r_shadelight = plighting->shadelight;
+	}
 
 // guarantee that no vertex will ever be lit below LIGHT_MIN, so we don't have
 // to clamp off the bottom
-	r_ambientlight = plighting->ambientlight;
+	if (r_ambientlight < LIGHT_MIN)
+		r_ambientlight = LIGHT_MIN;
+
+	r_ambientlight = (255 - r_ambientlight) * VID_GRADES;
 
 	if (r_ambientlight < LIGHT_MIN)
 		r_ambientlight = LIGHT_MIN;
 
-	r_ambientlight = (255 - r_ambientlight) << VID_CBITS;
-
-	if (r_ambientlight < LIGHT_MIN)
-		r_ambientlight = LIGHT_MIN;
-
-	r_shadelight = plighting->shadelight;
-
-	if (r_shadelight < 0)
+	if (r_shadelight <= 0)
+	{
 		r_shadelight = 0;
+		VectorClear (r_plightvec);
+		return;
+	}
 
 	r_shadelight *= VID_GRADES;
 
@@ -949,7 +964,6 @@ R_AliasDrawModel
 */
 void R_AliasDrawModel (alight_t *plighting)
 {
-	int		mls;
 	int		pimp_flags;
 	int		i, j;
 	byte		*dest, *source, *sourceA;
@@ -967,38 +981,9 @@ void R_AliasDrawModel (alight_t *plighting)
 	pmdl = (newmdl_t *)((byte *)paliashdr + paliashdr->model);
 
 	R_AliasSetupSkin ();
-	R_AliasSetUpTransform (currententity->trivial_accept);
-
 	pimp_flags = R_GetPimpFlags (currententity, NULL);
-	mls = currententity->drawflags & MLS_MASKIN;
-	if ((currententity->model->flags & EF_ROTATE) ||
-		(pimp_flags & (EF_SPIN | EF_FLOAT)))
-	{
-		plighting->ambientlight =
-		plighting->shadelight =
-			60 + 34 + q_sinrad(currententity->origin[0] + currententity->origin[1] + (cl.time*3.8))*34;
-		R_AliasSetupLighting (plighting);
-		r_plightvec[0] = r_plightvec[1] = r_plightvec[2] = 0;
-	}
-	else if (mls == MLS_ABSLIGHT)
-	{
-		plighting->ambientlight =
-		plighting->shadelight =
-					currententity->abslight;
-		R_AliasSetupLighting (plighting);
-		r_plightvec[0] = r_plightvec[1] = r_plightvec[2] = 0;
-	}
-	else if (mls != MLS_NONE)
-	{
-		// Use a model light style (25-30)
-		plighting->ambientlight =
-		plighting->shadelight =
-					d_lightstylevalue[24+mls]/2;
-		R_AliasSetupLighting (plighting);
-	}
-	else
-		R_AliasSetupLighting (plighting);
-
+	R_AliasSetUpTransform (currententity->trivial_accept, pimp_flags);
+	R_AliasSetupLighting (plighting, pimp_flags);
 	R_AliasSetupFrame ();
 
 	if (!currententity->colormap)

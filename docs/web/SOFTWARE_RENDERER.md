@@ -144,6 +144,11 @@ dynamic lights on live torch entities, including models added through
 It does not change baked lighting on static scenery. The software renderer
 has no glow orbs or glow intensity setting.
 
+In single-player, use `r_fullbright 1` to see textures without lighting.
+This includes alias models such as pickups, monsters and your weapon.
+Skin colours and transparency still apply. Use `r_fullbright 0` to restore
+normal lighting.
+
 - **Policy cvars.** `gl_missile_glows`, `gl_torch_dlight`, `gl_flashintensity`,
   `gl_extra_dynamic_lights` and friends mean the same thing here as in the GL
   build (`gl_rmain.c`), and the client honours them. So does `r_dlight_occlusion`

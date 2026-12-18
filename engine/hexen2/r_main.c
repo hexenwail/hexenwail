@@ -657,9 +657,9 @@ static void R_PrepareAlias (void)
 {
 	int			j;
 	int			lnum;
-	alight_t	lighting;
 // FIXME: remove and do real lighting
 	float		lightvec[3] = {-1, 0, 0};
+	alight_t	lighting = {0, 0, lightvec};
 	vec3_t		dist;
 	float		add;
 	vec3_t		adjust_origin;
@@ -669,7 +669,10 @@ static void R_PrepareAlias (void)
 
 	// see if the bounding box lets us trivially reject, also sets
 	// trivial accept status
-	if (R_AliasCheckBBox ())
+	if (!R_AliasCheckBBox ())
+		return;
+
+	if (!r_fullbright.integer)
 	{
 		VectorCopy(currententity->origin, adjust_origin);
 		adjust_origin[2] += (currententity->model->mins[2] + currententity->model->maxs[2]) / 2;
@@ -677,8 +680,6 @@ static void R_PrepareAlias (void)
 
 		lighting.ambientlight = j;
 		lighting.shadelight = j;
-
-		lighting.plightvec = lightvec;
 
 		if (r_dynamic.integer)
 		{
@@ -715,9 +716,9 @@ static void R_PrepareAlias (void)
 			lighting.ambientlight = 0;
 		if (lighting.ambientlight + lighting.shadelight > 192)
 			lighting.shadelight = 192 - lighting.ambientlight;
-
-		R_AliasDrawModel (&lighting);
 	}
+
+	R_AliasDrawModel (&lighting);
 }
 
 
