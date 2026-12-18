@@ -70,7 +70,7 @@ extern cvar_t	r_clearcolor;
 extern cvar_t	r_waterwarp;
 #ifdef WEBSOFT
 extern cvar_t	r_farclip;
-extern cvar_t	r_fastsky, r_skyspeed_back, r_skyspeed_front;
+extern cvar_t	r_fastsky, r_skyalpha, r_skyspeed_back, r_skyspeed_front;
 #endif
 extern cvar_t	r_fullbright;
 extern cvar_t	r_drawentities;

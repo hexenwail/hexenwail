@@ -27,11 +27,14 @@
 
 #ifdef WEBSOFT
 cvar_t	r_fastsky = {"r_fastsky", "0", CVAR_ARCHIVE};
+cvar_t	r_skyalpha = {"r_skyalpha", "0.67", CVAR_ARCHIVE};
 cvar_t	r_skyspeed_back = {"r_skyspeed_back", "8", CVAR_ARCHIVE};
 cvar_t	r_skyspeed_front = {"r_skyspeed_front", "16", CVAR_ARCHIVE};
 
 fixed16_t	r_skyphase;
 byte		r_skyflatcolor;
+static float	lastalpha;
+static byte	skyblend[256][256];
 #else
 static int	iskyspeed = 4;
 static int	iskyspeed2 = 1;
@@ -60,9 +63,9 @@ ASM_LINKAGE_END
 
 
 #ifdef WEBSOFT
-/* Compare against the exact mean without rounding it to an RGB triplet.
+/* Match the exact RGB blend or foreground mean, without rounding first.
  * A completely transparent foreground gives black, as in gl_warp.c (#323). */
-static byte R_SkyFlatColor (int r, int g, int b, int count)
+static byte R_SkyPaletteColor (double r, double g, double b, int count)
 {
 	int i, best = 0;
 	double bestdist = DBL_MAX;
@@ -80,18 +83,46 @@ static byte R_SkyFlatColor (int r, int g, int b, int count)
 		{
 			best = i;
 			bestdist = dist;
+			if (!dist)
+				break;
 		}
 	}
 	return best;
 }
 
+/* Match each pair of palette indices just once across all scroll phases.
+ * TRANSPARENT_COLOR is never returned by the palette search. */
+static byte R_SkyBlend (byte front, byte back, float alpha)
+{
+	byte *color;
+
+	if (!front)
+		return back;
+	color = &skyblend[front][back];
+	if (*color == TRANSPARENT_COLOR)
+	{
+		const byte *fg = host_basepal + 3 * front;
+		const byte *bg = host_basepal + 3 * back;
+		*color = R_SkyPaletteColor (bg[0] + alpha * (fg[0] - bg[0]),
+					    bg[1] + alpha * (fg[1] - bg[1]),
+					    bg[2] + alpha * (fg[2] - bg[2]), 1);
+	}
+	return *color;
+}
+
+/* Check non-finite cvars even under -ffast-math. */
+static qboolean R_SkyFinite (float value)
+{
+	unsigned int bits;
+	memcpy (&bits, &value, sizeof(bits));
+	return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
 static int R_SkyPhase (float speed)
 {
-	/* Check non-finite cvars even under -ffast-math. Wrap in double
-	 * before conversion; floor keeps reverse motion aligned at the seam. */
-	unsigned int bits;
-	memcpy (&bits, &speed, sizeof(bits));
-	if ((bits & 0x7f800000u) == 0x7f800000u)
+	/* Wrap in double before conversion; floor keeps reverse motion aligned
+	 * at the seam. */
+	if (!R_SkyFinite (speed))
 		return 0;
 	return (int)floor (fmod (realtime * speed, SKYSIZE)) & SKYMASK;
 }
@@ -138,7 +169,8 @@ void R_InitSky (texture_t *mt)
 		memcpy (mask + SKYSIZE, mask, 3);
 	}
 #ifdef WEBSOFT
-	r_skyflatcolor = R_SkyFlatColor (r, g, b, count);
+	r_skyflatcolor = R_SkyPaletteColor (r, g, b, count);
+	lastalpha = -1;	/* A new map can bring a new palette. */
 #endif
 #if !id68k
 	lastshift = -1;
@@ -159,17 +191,33 @@ void R_MakeSky (void)
 {
 	int x, y, shift;
 #ifdef WEBSOFT
+	float alpha = CLAMP (0.0f, r_skyalpha.value, 1.0f);
+	int back = R_SkyPhase (r_skyspeed_back.value);
+#endif
+	r_skymade = 1;
+#ifdef WEBSOFT
 	/* Quantize each layer independently so a frozen layer never moves
 	 * with the other's fractional phase. The span sampler adds the back
 	 * phase to both axes, so the tile needs only the relative offset. */
-	int back = R_SkyPhase (r_skyspeed_back.value);
-	int front = R_SkyPhase (r_skyspeed_front.value);
 	r_skyphase = back << 16;
-	shift = (front - back) & SKYMASK;
+	if (!R_SkyFinite (alpha) || alpha <= 0)
+	{
+		/* Sample the right half directly, leaving the cached tile intact. */
+		r_skysource = newsky + SKYSIZE;
+		return;
+	}
+	r_skysource = newsky;
+	shift = (R_SkyPhase (r_skyspeed_front.value) - back) & SKYMASK;
+	if (alpha != lastalpha)
+	{
+		if (alpha < 1)
+			memset (skyblend, TRANSPARENT_COLOR, sizeof(skyblend));
+		lastalpha = alpha;
+		lastshift = -1;
+	}
 #else
 	shift = (int)(skytime * skyspeed) & SKYMASK;
 #endif
-	r_skymade = 1;
 	if (shift == lastshift)
 		return;
 	lastshift = shift;
@@ -178,6 +226,16 @@ void R_MakeSky (void)
 	{
 		int row = ((y + shift) & SKYMASK) * 131;
 		byte *dest = newsky + y * 256;
+#ifdef WEBSOFT
+		if (alpha < 1)
+		{
+			const byte *clouds = bottomsky + row;
+			for (x = 0; x < SKYSIZE; x++)
+				dest[x] = R_SkyBlend (clouds[(x + shift) & SKYMASK],
+						      dest[SKYSIZE + x], alpha);
+			continue;
+		}
+#endif
 		for (x = 0; x < SKYSIZE; x += 4)
 		{
 			int ofs = row + ((x + shift) & SKYMASK);
