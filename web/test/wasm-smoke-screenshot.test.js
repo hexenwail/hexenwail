@@ -35,6 +35,16 @@ test('PCX counts palette colours, escaped high indices and runs, skipping row pa
   assert.match(why, /3x2, 66\.7%/);
 });
 
+test('same-frame comparison checks every visible colour, not the PCX padding', async () => {
+  const bytes = pcx([0xc2, 0, 1, 1, 1, 0xc3, 0]);
+  const lit = [0, 0, 17, 255], dark = [0, 0, 0, 255];
+  const reference = { width: 3, height: 2, data: [...lit, ...lit, ...dark, ...dark, ...lit, ...lit] };
+  assert.equal((await inspectScreenshot(shot, bytes, reference))[0], true);
+  await assert.rejects(inspectScreenshot(shot, bytes, { ...reference, width: 4 }), /dimensions/);
+  reference.data[22] = 18; // Last visible pixel in a run that also includes the pad.
+  await assert.rejects(inspectScreenshot(shot, bytes, reference), /differ at 2,1/);
+});
+
 test('PCX requires even scanlines and a zero reserved byte', async () => {
   // Complete, bright rows, but no padding for the odd width.
   await assert.rejects(inspectScreenshot(shot, pcx([0xc3, 0, 0xc3, 0], 3, 2, 3)), /PCX row layout/);

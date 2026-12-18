@@ -64,6 +64,7 @@
 =============================================================================*/
 
 #include "quakedef.h"
+#include "image.h"
 #include <time.h>	/* SCR_DrawClock's wall-clock modes */
 //#include "r_local.h"
 #ifdef PLATFORM_WINDOWS
@@ -1051,26 +1052,21 @@ typedef struct
 } pcx_t;
 #endif	/* H2W */
 
-/*
-==============
-WritePCXfile
-==============
-*/
-static int WritePCXfile (const char *filename, byte *data, int width, int height, int rowbytes, byte *palette)
+/* The presenter's table is packed low byte first. Ignore alpha even for
+ * index 255: the screen, unlike a transparent sprite, is opaque. */
+static inline void SCR_PackColor (byte *dest, unsigned int rgb, qboolean bgr)
 {
+	dest[bgr ? 2 : 0] = rgb;
+	dest[1] = rgb >> 8;
+	dest[bgr ? 0 : 2] = rgb >> 16;
+}
+
+static size_t SCR_EncodePCX (pcx_t *pcx)
+{
+	const int width = vid.width, height = vid.height;
 	const int pad = width & 1;	// PCX scanlines must be even
 	int	i, j;
-	size_t	length;
-	pcx_t	*pcx;
 	byte	*pack;
-
-	// Header, worst case (every pixel escaped) plus literal row padding, VGA palette.
-	pcx = (pcx_t *) Hunk_TempAlloc (128 + (width * 2 + pad) * height + 1 + 768);
-	if (pcx == NULL)
-	{
-		Con_Printf("%s: not enough memory\n", __thisfunc__);
-		return -1;
-	}
 
 	pcx->manufacturer = 0x0a;	// PCX id
 	pcx->version = 5;		// 256 color
@@ -1094,6 +1090,7 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 
 	for (i = 0; i < height; i++)
 	{
+		const byte *data = vid.buffer + i * vid.rowbytes;
 		for (j = 0; j < width; j++)
 		{
 			if ( (*data & 0xc0) != 0xc0)
@@ -1106,18 +1103,41 @@ static int WritePCXfile (const char *filename, byte *data, int width, int height
 		}
 		if (pad)
 			*pack++ = 0;
-
-		data += rowbytes - width;
 	}
 
 // write the palette
 	*pack++ = 0x0c;	// palette ID byte
-	for (i = 0; i < 768; i++)
-		*pack++ = *palette++;
+	for (i = 0; i < 256; i++, pack += 3)
+		SCR_PackColor (pack, d_8to24table[i], false);
+	return pack - (byte *)pcx;
+}
 
-// write output file 
-	length = pack - (byte *)pcx;
-	return FS_WriteFile(filename, pcx, length);
+/* Pack straight into the writer's top-down RGB input, or into the final
+ * TGA file (top-left origin, BGR). Neither needs a flip or a second frame. */
+#define SCR_TGA_HEADER 18
+static void SCR_PackScreen (byte *dest, qboolean tga)
+{
+	int	x, y;
+
+	if (tga)
+	{
+		memset (dest, 0, SCR_TGA_HEADER);
+		dest[2] = 2;		// uncompressed true colour
+		dest[12] = vid.width;
+		dest[13] = vid.width >> 8;
+		dest[14] = vid.height;
+		dest[15] = vid.height >> 8;
+		dest[16] = 24;
+		dest[17] = 0x20;	// top-left origin
+		dest += SCR_TGA_HEADER;
+	}
+
+	for (y = 0; y < vid.height; y++)
+	{
+		const byte *row = vid.buffer + y * vid.rowbytes;
+		for (x = 0; x < vid.width; x++, dest += 3)
+			SCR_PackColor (dest, d_8to24table[row[x]], tga);
+	}
 }
 
 /*
@@ -1127,26 +1147,61 @@ SCR_ScreenShot_f
 */
 static void SCR_ScreenShot_f (void)
 {
-	char	pcxname[FS_WRITEPATH_SIZE];
-	char	fullpath[FS_WRITEPATH_SIZE];
-	int	i;
+	const int	argc = Cmd_Argc ();
+	const char	*ext = argc >= 2 ? Cmd_Argv (1) : "pcx";
+	const qboolean	pcx = !q_strcasecmp (ext, "pcx");
+	const qboolean	tga = !q_strcasecmp (ext, "tga");
+	const qboolean	jpg = !q_strcasecmp (ext, "jpg");
+	char	filename[FS_WRITEPATH_SIZE], fullpath[FS_WRITEPATH_SIZE];
+	int	quality = 90;
+	size_t	size;
+	byte	*buffer;
+	qboolean	ok;
 
-	if (!SCR_ShotName ("pcx", pcxname, fullpath))
+	if (argc > 3 || (!pcx && !tga && !jpg && q_strcasecmp (ext, "png")))
+	{
+		Con_Printf ("usage: screenshot [pcx|png|tga|jpg] [quality]\n");
+		return;
+	}
+	if (jpg && argc == 3)
+	{
+		quality = atoi (Cmd_Argv (2));
+		if (quality < 1 || quality > 100)
+			quality = 90;
+	}
+	if (!SCR_ShotName (ext, filename, fullpath))
 		return;
 
-//
-// save the pcx file
-//
-	D_EnableBackBufferAccess ();	// enable direct drawing of console
-					// to back buffer
+	if (pcx)
+		// Header, every pixel escaped, even row padding and VGA palette.
+		size = 128 + (vid.width * 2 + (vid.width & 1)) * vid.height + 1 + 768;
+	else
+		size = (size_t)vid.width * vid.height * 3 + (tga ? SCR_TGA_HEADER : 0);
+	buffer = (byte *) malloc (size);
+	if (!buffer)
+	{
+		Con_Printf ("Screenshot: out of memory\n");
+		return;
+	}
 
-	i = WritePCXfile (pcxname, vid.buffer, vid.width, vid.height, vid.rowbytes, host_basepal);
+	D_EnableBackBufferAccess ();
+	if (pcx)
+		size = SCR_EncodePCX ((pcx_t *)buffer);
+	else
+		SCR_PackScreen (buffer, tga);
+	D_DisableBackBufferAccess ();
 
-	D_DisableBackBufferAccess ();	// for adapters that can't stay mapped
-					// in for linear writes all the time
+	/* FS_WriteFile roots relative names in the user directory. The stb
+	 * writers take a full path and true for already top-down input. */
+	if (pcx || tga)
+		ok = FS_WriteFile (filename, buffer, size) == 0;
+	else if (jpg)
+		ok = Image_WriteJPG (fullpath, buffer, vid.width, vid.height, 24, quality, true);
+	else
+		ok = Image_WritePNG (fullpath, buffer, vid.width, vid.height, 24, true);
+	free (buffer);
 
-	if (i == 0)
-		Con_Printf ("Wrote %s\n", pcxname);
+	Con_Printf (ok ? "Wrote %s\n" : "Couldn't write %s\n", filename);
 }
 
 /* Match GL's FNV-1a over bottom-up RGB, before canvas scaling. Use the

@@ -728,7 +728,6 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_texcreate.c
     ${COMMONDIR}/gl_vbo.c
     ${COMMONDIR}/gl_texteff.c
-    ${COMMONDIR}/image.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
 )
@@ -807,6 +806,8 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/chase.c
     ${ENGINE_TOP}/hexen2/cl_csqc.c
     ${COMMONDIR}/pr_csqc.c
+    # Both renderers use the PNG and JPEG screenshot writers.
+    ${COMMONDIR}/image.c
     # jsHexen2 TextEff naming and the blood screen's timing (#808): pure C,
     # read by view.c and cl_main.c, so every client build links it.
     ${COMMONDIR}/texteff.c
