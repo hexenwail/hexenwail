@@ -882,11 +882,14 @@ R_AliasSetupLighting
 static void R_AliasSetupLighting (const alight_t *plighting, int pimp_flags)
 {
 	int	mls;
+	float	light[2];	// ambient and directional, before colormap conversion
+	qboolean sampled = false;
 
 	/* Row zero of the entity's own colormap keeps skin translations.
 	 * Override even pulsing pickups, absolute lights and model styles. */
 	if (r_fullbright.integer)
 	{
+		currententity->lightmodel = NULL;
 		r_ambientlight = 0;
 		r_shadelight = 0;
 		VectorClear (r_plightvec);
@@ -896,44 +899,49 @@ static void R_AliasSetupLighting (const alight_t *plighting, int pimp_flags)
 	mls = currententity->drawflags & MLS_MASKIN;
 	if ((currententity->model->flags & EF_ROTATE) || (pimp_flags & (EF_SPIN | EF_FLOAT)))
 	{
-		r_ambientlight = 94 + q_sinrad(currententity->origin[0] + currententity->origin[1] + (cl.time*3.8))*34;
-		r_shadelight = 0;
+		light[0] = (int)(94 + q_sinrad(currententity->origin[0] + currententity->origin[1] + (cl.time*3.8))*34);
+		light[1] = 0;
 	}
 	else if (mls == MLS_ABSLIGHT)
 	{
-		r_ambientlight = currententity->abslight;
-		r_shadelight = 0;
+		light[0] = currententity->abslight;
+		light[1] = 0;
 	}
 	else if (mls != MLS_NONE)
 	{
 		// Use a model light style (25-30)
-		r_ambientlight = d_lightstylevalue[24+mls]/2;
-		r_shadelight = r_ambientlight;
+		light[0] = light[1] = d_lightstylevalue[24+mls]/2;
 	}
 	else
 	{
-		r_ambientlight = plighting->ambientlight;
-		r_shadelight = plighting->shadelight;
+		light[0] = plighting->ambientlight;
+		light[1] = plighting->shadelight;
+		sampled = true;
 	}
+	/* Both draws arrive here after dynamic lights and clamps. The gun's
+	 * unfiltered ambient has already been copied to cl.light_level. */
+	R_LerpAliasLight (currententity, light, sampled);
 
 // guarantee that no vertex will ever be lit below LIGHT_MIN, so we don't have
 // to clamp off the bottom
+	if (light[0] < LIGHT_MIN)
+		light[0] = LIGHT_MIN;
+
+	/* Round at the rasterizer's precision. Truncating a fading light
+	 * just short of its target can select the adjacent palette row. */
+	r_ambientlight = (int)((255 - light[0]) * VID_GRADES + 0.5f);
+
 	if (r_ambientlight < LIGHT_MIN)
 		r_ambientlight = LIGHT_MIN;
 
-	r_ambientlight = (255 - r_ambientlight) * VID_GRADES;
-
-	if (r_ambientlight < LIGHT_MIN)
-		r_ambientlight = LIGHT_MIN;
-
-	if (r_shadelight <= 0)
+	if (light[1] <= 0)
 	{
 		r_shadelight = 0;
 		VectorClear (r_plightvec);
 		return;
 	}
 
-	r_shadelight *= VID_GRADES;
+	r_shadelight = (int)(light[1] * VID_GRADES + 0.5f);
 
 // rotate the lighting vector into the model's frame of reference
 	r_plightvec[0] = DotProduct (plighting->plightvec, alias_forward);
@@ -1030,6 +1038,8 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 	pimp_flags = R_GetPimpFlags (currententity, NULL);
 	R_AliasSetUpTransform (trivial_accept, pimp_flags);
 	R_AliasSetupLighting (plighting, pimp_flags);
+	/* Unlike GL, software has no pose interpolator to consume this bit. */
+	currententity->lerpflags &= ~LERP_RESETANIM;
 	R_AliasSetupFrame ();
 
 	if (!currententity->colormap)

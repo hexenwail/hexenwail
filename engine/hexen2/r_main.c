@@ -163,6 +163,7 @@ cvar_t	r_fullbright = {"r_fullbright", "0", CVAR_NONE};
 cvar_t	r_drawentities = {"r_drawentities", "1", CVAR_NONE};
 static cvar_t	r_entdist = {"r_entdist", "0", CVAR_ARCHIVE};
 static cvar_t	r_alias_minlight = {"r_alias_minlight", "24", CVAR_ARCHIVE};
+cvar_t	r_lerp_model_light = {"r_lerp_model_light", "0", CVAR_ARCHIVE};
 #ifdef WEBSOFT
 cvar_t	r_model_alpha = {"r_model_alpha", "-1", CVAR_ARCHIVE};
 #endif
@@ -318,6 +319,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_drawentities);
 	Cvar_RegisterVariable (&r_entdist);
 	Cvar_RegisterVariable (&r_alias_minlight);
+	Cvar_RegisterVariable (&r_lerp_model_light);
 #ifdef WEBSOFT
 	Cvar_RegisterVariable (&r_model_alpha);
 #endif

@@ -6,6 +6,7 @@
 #include "../h2shared/r_sprite.c"
 
 client_state_t cl;
+int host_framecount;
 entity_t cl_entities[MAX_EDICTS], *currententity;
 dlight_t cl_dlights[MAX_DLIGHTS];
 cvar_t scr_fov, scr_viewsize, chase_active;
@@ -278,6 +279,141 @@ static void CheckMinlight (void)
 	mesh.vertices[0].v[1] = 0;
 }
 
+static void CheckGunLight (int level, int top, int bottom)
+{
+	currententity = &cl.viewent;
+	SetupDraw (0, 0, MLS_NONE);
+	R_DrawViewModel ();
+	assert (cl.light_level == level);
+	assert (pixels[4][72] == TRANSLATED + top);
+	assert (pixels[28][110] == TRANSLATED + bottom);
+}
+
+static void CheckLightHistory (void)
+{
+	entity_t *world = &cl_entities[1];
+	qmodel_t replacement = {.cache = {.data = &mesh}};
+	const int other = LERP_RESETMOVE | LERP_MOVESTEP | LERP_FINISH;
+	mesh.vertices[0].v[1] = 240;
+	r_alias_minlight.value = 24;
+	r_lerp_model_light.integer = 1;
+
+	/* Same model, independent world and weapon samples. */
+	currententity = world;
+	sample = 24;
+	CheckPrepared (0, 0, MLS_NONE, 52, 57);
+	sample = 64;
+	CheckGunLight (64, 33, 45);
+	host_framecount++;
+	currententity = world;
+	r_dynamic.integer = 1;
+	cl_dlights[0].radius = 16;
+	CheckPrepared (0, 0, MLS_NONE, 41, 49);	// 52 ambient, 44 shade
+	sample = 32;
+	CheckGunLight (48, 39, 48);		// 56 ambient, 48 shade
+
+	/* Another pass changes the game reading but not the displayed light. */
+	r_dynamic.integer = 0;
+	sample = 96;
+	CheckGunLight (96, 39, 48);
+	currententity = world;
+	CheckPrepared (0, 0, MLS_NONE, 41, 49);
+	host_framecount++;
+	CheckPrepared (0, 0, MLS_NONE, 29, 43);	// 74 ambient, 70 shade
+	r_drawviewmodel.integer = 0;
+	R_DrawViewModel ();
+	assert (cl.light_level == 96);
+	r_drawviewmodel.integer = 1;
+	host_framecount++;
+	sample = 0;
+	CheckGunLight (24, 52, 57);		// hidden frame: seed at gun floor
+	host_framecount++;
+	cl.viewent.lerpflags = LERP_RESETANIM | other;
+	sample = 64;
+	CheckGunLight (64, 33, 45);
+	assert (cl.viewent.lerpflags == other);
+	host_framecount++;
+	sample = 0;
+	CheckGunLight (24, 43, 51);
+	cl.viewent.lerpflags = 0;
+
+	currententity = world;
+	CheckPrepared (0, 0, MLS_NONE, 60, 61);	// gap: seed at world floor
+	host_framecount++;
+	world->lerpflags = LERP_RESETANIM | other;
+	sample = 64;
+	CheckPrepared (0, 0, MLS_NONE, 33, 45);
+	assert (world->lerpflags == other);
+	host_framecount++;
+	sample = 0;
+	CheckPrepared (0, 0, MLS_NONE, 46, 53);
+	world->lerpflags = 0;
+	host_framecount++;
+	SetupDraw (0, 0, MLS_NONE);
+	world->model = &replacement;
+	R_PrepareAlias ();
+	assert (pixels[4][72] == TRANSLATED + 60 && pixels[28][110] == TRANSLATED + 61);
+
+	/* Every bypass must discard the previous sample, not just skip blending. */
+	static const struct {
+		int flags, ex_flags, drawflags, top, bottom;
+	} authored[] = {
+		{EF_ROTATE, 0, MLS_NONE, 40, 40},
+		{0, EF_SPIN, MLS_NONE, 40, 40},
+		{0, EF_FLOAT, MLS_NONE, 40, 40},
+		{0, 0, MLS_ABSLIGHT, 31, 31},
+		{0, 0, MLS_TORCH, 33, 45}
+	};
+	sample = 64;
+	CheckPrepared (0, 0, MLS_NONE, 33, 45);
+	for (size_t i = 0; i < sizeof(authored) / sizeof(authored[0]); i++)
+	{
+		sample = 0;
+		CheckPrepared (authored[i].flags, authored[i].ex_flags, authored[i].drawflags,
+		               authored[i].top, authored[i].bottom);
+		host_framecount++;
+		CheckPrepared (0, 0, MLS_NONE, 60, 61);
+		host_framecount++;
+		sample = 64;
+		CheckPrepared (0, 0, MLS_NONE, 46, 53);
+	}
+	r_fullbright.integer = 1;
+	CheckPrepared (0, 0, MLS_NONE, 0, 0);
+	r_fullbright.integer = 0;
+	host_framecount++;
+	CheckPrepared (0, 0, MLS_NONE, 33, 45);
+	r_lerp_model_light.integer = 0;
+	sample = 0;
+	CheckPrepared (0, 0, MLS_NONE, 60, 61);
+	r_lerp_model_light.integer = 1;
+	host_framecount++;
+	CheckPrepared (0, 0, MLS_NONE, 60, 61);
+
+	/* With all normals facing away, ambient 31 is exactly the start of
+	 * palette row 56. A fading flash must not leave it on row 55. */
+	mesh.vertices[0].lightnormalindex = 143;
+	sample = 31;
+	host_framecount += 2;
+	CheckPrepared (0, 0, MLS_NONE, 56, 56);
+	r_dynamic.integer = 1;
+	cl_dlights[0].radius = 256;
+	host_framecount++;
+	SetupDraw (0, 0, MLS_NONE);
+	R_PrepareAlias ();
+	assert (pixels[4][72] < TRANSLATED + 56);
+	r_dynamic.integer = 0;
+	for (int i = 0; i < 16; i++)
+	{
+		host_framecount++;
+		SetupDraw (0, 0, MLS_NONE);
+		R_PrepareAlias ();
+	}
+	assert (pixels[4][72] == TRANSLATED + 56);
+	mesh.vertices[0].lightnormalindex = 52;
+	r_lerp_model_light.integer = 0;
+	mesh.vertices[0].v[1] = 0;
+}
+
 static void CheckChasePitch (void)
 {
 	mspriteframe_t frame = {.width = 1, .height = 1};
@@ -505,6 +641,7 @@ int main (void)
 	r_refdef.vrectbottom = r_refdef.aliasvrectbottom = HEIGHT;
 
 	CheckMinlight ();
+	CheckLightHistory ();
 	CheckChasePitch ();
 	CheckPanel ();
 
