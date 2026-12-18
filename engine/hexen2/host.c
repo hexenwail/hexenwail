@@ -1140,6 +1140,7 @@ static void _Host_ServerFrame (void)
 	{
 		SV_QuakeTeleportGates ();
 		SV_Physics ();
+		SV_EntTrace ();
 	}
 }
 
@@ -1198,6 +1199,7 @@ static void Host_ServerFrame (void)
 	{
 		SV_QuakeTeleportGates ();
 		SV_Physics ();
+		SV_EntTrace ();
 	}
 
 // send all messages to the clients

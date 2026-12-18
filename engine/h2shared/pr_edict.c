@@ -3046,21 +3046,16 @@ static void ED_CrossPuzzle (edict_t *ent, const char *field, const char *id)
 	value->string = PR_SetEngineString (id);
 }
 
-static void ED_CrossDoor (edict_t *ent)
+/* A Quake key door wants the key as a Hexen II puzzle piece; flags are
+ * the door's Quake spawnflags.  ED_QuakeMover translates the bits. */
+static void ED_CrossDoor (edict_t *ent, int flags)
 {
-	enum { Q_GOLD = 8, Q_SILVER = 16, Q_TOGGLE = 32 };
-	enum { H2_TOGGLE = 8, H2_REMOVE_PIECES = 64 };
-	int flags = (int)ent->v.spawnflags;
+	enum { Q_GOLD = 8, Q_SILVER = 16 };
 
-	/* The same bits mean toggle, slide and normal in Hexen II. */
-	ent->v.spawnflags = (flags & ~(Q_GOLD | Q_SILVER | Q_TOGGLE)) |
-			    ((flags & Q_TOGGLE) ? H2_TOGGLE : 0);
 	if (flags & Q_SILVER)
 		ED_CrossPuzzle (ent, "puzzle_piece_1", "cskey");
 	if (flags & Q_GOLD)
 		ED_CrossPuzzle (ent, "puzzle_piece_2", "trkey");
-	if (flags & (Q_SILVER | Q_GOLD))
-		ent->v.spawnflags = (int)ent->v.spawnflags | H2_REMOVE_PIECES;
 }
 
 /* H2's multi_trigger still counts and announces a trigger_secret by
@@ -3294,6 +3289,224 @@ void SV_QuakeTeleportGates (void)
 		ED_QuakeTeleportGates ();
 }
 
+/*
+==============================================================================
+
+ENTITY TRACE (GitHub #1195)
+
+tools/crossover_trace runs one Quake map under Quake's own progs and under
+the crossover modes, then diffs what every brush entity did.  sv_enttrace
+names a file under the userdir; each server frame appends the brush
+entities whose state changed.  sv_entfire sets a mover off the way a
+player would, so every mode gets the same stimulus.  The line format is in
+tools/crossover_trace/README.md.
+
+==============================================================================
+*/
+
+static cvar_t	sv_enttrace = {"sv_enttrace", "", CVAR_NONE};
+
+typedef struct
+{
+	float	v[9];	/* origin, angles, velocity */
+	int	solid, movetype, model;
+} enttrace_state_t;
+
+static FILE		*enttrace_fp;
+static char		enttrace_file[MAX_OSPATH];
+static enttrace_state_t	*enttrace_last;	/* per edict; model 0 = not traced */
+static int		enttrace_count;
+static char		enttrace_map[MAX_QPATH];
+static double		enttrace_time;
+
+static void SV_EntTraceClose (void)
+{
+	if (enttrace_fp)
+		fclose (enttrace_fp);
+	enttrace_fp = NULL;
+	enttrace_file[0] = 0;
+	enttrace_map[0] = 0;
+}
+
+/* Brush entities only: "*N" names the same entity under every progs,
+ * where edict numbers do not. */
+static int SV_EntTraceModel (edict_t *ent)
+{
+	const char *model;
+
+	if (ent->free || !ent->v.model)
+		return 0;
+	model = PR_GetString (ent->v.model);
+	return model[0] == '*' ? atoi (model + 1) : 0;
+}
+
+void SV_EntTrace (void)
+{
+	enttrace_state_t	now, *last;
+	edict_t	*ent;
+	int	i, j, model;
+
+	if (!sv_enttrace.string[0])
+	{
+		SV_EntTraceClose ();
+		return;
+	}
+	if (!sv.active)
+		return;
+	if (!enttrace_fp || strcmp (enttrace_file, sv_enttrace.string))
+	{
+		char path[MAX_OSPATH];
+
+		SV_EntTraceClose ();
+		if (strstr (sv_enttrace.string, "..") ||
+		    q_snprintf (path, sizeof(path), "%s/%s", host_parms->userdir,
+				sv_enttrace.string) >= (int)sizeof(path) ||
+		    !(enttrace_fp = fopen (path, "w")))
+		{
+			Con_Printf ("sv_enttrace: cannot write %s\n", sv_enttrace.string);
+			Cvar_Set ("sv_enttrace", "");
+			return;
+		}
+		q_strlcpy (enttrace_file, sv_enttrace.string, sizeof(enttrace_file));
+		fprintf (enttrace_fp, "# enttrace 1\n");
+	}
+	if (!enttrace_last || enttrace_count < sv_max_edicts)
+	{
+		free (enttrace_last);
+		enttrace_count = sv_max_edicts;
+		enttrace_last = (enttrace_state_t *) calloc (enttrace_count, sizeof(*enttrace_last));
+		if (!enttrace_last)
+			Sys_Error ("%s: out of memory", __thisfunc__);
+		enttrace_map[0] = 0;
+	}
+	if (strcmp (enttrace_map, sv.name) || sv.time < enttrace_time)
+	{
+		q_strlcpy (enttrace_map, sv.name, sizeof(enttrace_map));
+		memset (enttrace_last, 0, enttrace_count * sizeof(*enttrace_last));
+		fprintf (enttrace_fp, "M\t%s\t%u\t%d\n", sv.name, (unsigned)pr_crc,
+			 (int)FS_QuakeMode ());
+	}
+	enttrace_time = sv.time;
+	fprintf (enttrace_fp, "T\t%.4f\n", sv.time);
+
+	for (i = 1; i < sv.num_edicts && i < enttrace_count; i++)
+	{
+		ent = EDICT_NUM (i);
+		last = &enttrace_last[i];
+		/* A brush entity never given its model (Quake's func_episodegate
+		 * on a fresh game) is not in the world. */
+		model = ent->v.modelindex ? SV_EntTraceModel (ent) : 0;
+		if (!model)
+		{
+			if (last->model)
+				fprintf (enttrace_fp, "R\t*%d\n", last->model);
+			last->model = 0;
+			continue;
+		}
+		for (j = 0; j < 3; j++)
+		{
+			now.v[j] = ent->v.origin[j];
+			now.v[3 + j] = ent->v.angles[j];
+			now.v[6 + j] = ent->v.velocity[j];
+		}
+		now.solid = (int)ent->v.solid;
+		now.movetype = (int)ent->v.movetype;
+		now.model = model;
+		if (!memcmp (&now, last, sizeof(now)))
+			continue;
+		*last = now;
+		fprintf (enttrace_fp, "E\t*%d\t%s\t%s\t%.2f %.2f %.2f\t%.2f %.2f %.2f\t%.2f %.2f %.2f\t%d\t%d\n",
+			 model, PR_GetString (ent->v.classname), PR_GetString (ent->v.targetname),
+			 now.v[0], now.v[1], now.v[2], now.v[3], now.v[4], now.v[5],
+			 now.v[6], now.v[7], now.v[8], now.solid, now.movetype);
+	}
+	fflush (enttrace_fp);
+}
+
+/* sv_entfire <*N|edict> <use|touch|trigger|die>: run the entity's use,
+ * touch or th_die function, or the touch of the trigger it spawned (a
+ * door's field, a plat's inside trigger), with the player as other and
+ * activator. */
+static void SV_EntFire_f (void)
+{
+	edict_t		*ent = NULL, *player, *e;
+	const char	*what, *how;
+	ddef_t		*activator;
+	func_t		fn;
+	int		i;
+
+	if (Cmd_Argc () != 3)
+	{
+		Con_Printf ("usage: sv_entfire <*model|edict> <use|touch|trigger|die>\n");
+		return;
+	}
+	if (!sv.active || svs.maxclients < 1 || !svs.clients[0].active)
+		return;
+	what = Cmd_Argv (1);
+	how = Cmd_Argv (2);
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		e = EDICT_NUM (i);
+		if (what[0] == '*' ? (SV_EntTraceModel (e) == atoi (what + 1)) :
+				     (i == atoi (what) && !e->free))
+		{
+			ent = e;
+			break;
+		}
+	}
+	if (!ent)
+	{
+		Con_Printf ("sv_entfire: no entity %s\n", what);
+		return;
+	}
+	player = svs.clients[0].edict;
+	if (!strcmp (how, "trigger"))
+	{
+		for (i = 1, e = NULL; i < sv.num_edicts; i++)
+		{
+			e = EDICT_NUM (i);
+			if (!e->free && e != ent && e->v.solid == SOLID_TRIGGER && e->v.touch &&
+			    (e->v.owner == EDICT_TO_PROG (ent) || e->v.enemy == EDICT_TO_PROG (ent)))
+				break;
+		}
+		if (i == sv.num_edicts)
+		{
+			Con_Printf ("sv_entfire: %s has no trigger\n", what);
+			return;
+		}
+		ent = e;
+		fn = ent->v.touch;
+	}
+	else if (!strcmp (how, "touch"))
+		fn = ent->v.touch;
+	else if (!strcmp (how, "use"))
+		fn = ent->v.use;
+	else if (!strcmp (how, "die"))
+	{
+		/* th_die is gamecode's own field in both games: a shot that kills. */
+		eval_t *die = GetEdictFieldValue (ent, "th_die");
+		fn = die ? die->function : 0;
+	}
+	else
+	{
+		Con_Printf ("sv_entfire: %s is not use, touch, trigger or die\n", how);
+		return;
+	}
+	if (!fn)
+	{
+		Con_Printf ("sv_entfire: %s has no %s\n", what, how);
+		return;
+	}
+	if (enttrace_fp)
+		fprintf (enttrace_fp, "F\t%.4f\t%s\t%s\n", sv.time, what, how);
+	*sv_globals.time = sv.time;
+	*sv_globals.self = EDICT_TO_PROG (ent);
+	*sv_globals.other = EDICT_TO_PROG (player);
+	if ((activator = ED_FindGlobal ("activator")) != NULL)
+		G_INT(activator->ofs) = EDICT_TO_PROG (player);
+	PR_ExecuteProgram (fn, "sv_entfire");
+}
+
 static const qm_spawn_t *ED_QuakeRow (const qm_spawn_t *row, const char *name, int flags)
 {
 	for ( ; row->quake; row++)
@@ -3367,6 +3580,33 @@ static void ED_QuakeOnlyRegistered (edict_t *ent)
 	ED_SetFloat (ent, "wait", 2);
 }
 
+/* Both crossover modes run Hexen II's movers on Quake's map: rebuild
+ * spawnflags 1..128 from qm_mover_flags, and undo what else Hexen II
+ * reads that Quake never did (GitHub #1193). */
+static void ED_QuakeMover (edict_t *ent, const char *name)
+{
+	int flags = (int)ent->v.spawnflags, h2 = 0, i;
+	qboolean listed = false;
+
+	for (i = 0; qm_mover_flags[i].classname; i++)
+	{
+		if (strcmp (name, qm_mover_flags[i].classname))
+			continue;
+		listed = true;
+		if (!qm_mover_flags[i].quake || (flags & qm_mover_flags[i].quake))
+			h2 |= qm_mover_flags[i].h2;
+	}
+	if (listed)
+		ent->v.spawnflags = (flags & ~255) | h2;
+	/* Quake's trains ignore a path_corner's angle; Hexen II's turn by it. */
+	if (!strcmp (name, "path_corner"))
+		VectorClear (ent->v.angles);
+	if (!strcmp (name, "func_button") && ent->v.health > 0)
+		ent->v.spawnflags = (int)ent->v.spawnflags | QM_BUTTON_FIREONLY;
+	if (!strcmp (name, "func_door"))
+		ED_CrossDoor (ent, flags);
+}
+
 /* Mode 3: everything Hexen II's gamecode needs renamed, moved or set.
  * False removes the entity. */
 static qboolean ED_TranslateQuakeMap (edict_t *ent, const char *name)
@@ -3404,7 +3644,6 @@ static qboolean ED_TranslateQuakeMap (edict_t *ent, const char *name)
 	{
 		eval_t *msg = GetEdictFieldValue (ent, "no_puzzle_msg");
 
-		ED_CrossDoor (ent);
 		if (msg && (flags & 16))
 			msg->_float = ED_QuakeMapString ("You need the silver key");
 		else if (msg && (flags & 8))
@@ -3460,11 +3699,11 @@ static qboolean ED_TranslateQuakeSpawn (edict_t *ent)
 	{
 		const qm_spawn_t *row;
 
-		if (!strcmp (name, "func_door"))
-		{
-			ED_CrossDoor (ent);
-			return true;
-		}
+		ED_QuakeMover (ent, name);
+		/* Hexen II has no start-map gates: the Quake maps mode's rows. */
+		if ((!strcmp (name, "func_bossgate") || !strcmp (name, "func_episodegate")) &&
+		    (row = ED_QuakeRow (qm_world, name, flags)) != NULL)
+			return ED_ApplyQuakeRow (ent, row);
 		if ((row = ED_QuakeRow (qm_items, name, flags)) != NULL)
 			return ED_ApplyQuakeRow (ent, row);
 		if (!strncmp (name, "info_player_", 12))
@@ -3472,7 +3711,13 @@ static qboolean ED_TranslateQuakeSpawn (edict_t *ent)
 		return true;
 	}
 	if (ed_qkeys.active)
-		return ED_TranslateQuakeMap (ent, name);
+	{
+		/* After: the door's key message reads Quake's key bits. */
+		if (!ED_TranslateQuakeMap (ent, name))
+			return false;
+		ED_QuakeMover (ent, name);
+		return true;
+	}
 	/* Hexen II gamecode on a Quake map outside the Quake maps mode (a
 	 * Quake map loaded in mode 2): only what it always had. */
 	if (!strcmp (name, "monster_army"))
@@ -5526,6 +5771,8 @@ void PR_Init (void)
 
 #if !defined(H2W)
 	Cvar_RegisterVariable (&nomonsters);
+	Cvar_RegisterVariable (&sv_enttrace);
+	Cmd_AddCommand ("sv_entfire", SV_EntFire_f);
 	Cvar_RegisterVariable (&gamecfg);
 	Cvar_RegisterVariable (&savedgamecfg);
 	Cvar_RegisterVariable (&scratch1);
