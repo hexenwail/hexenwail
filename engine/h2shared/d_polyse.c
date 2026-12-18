@@ -1192,7 +1192,7 @@ static void D_PolysetScanLeftEdge (int height)
 		d_pedgespanpackage->sfrac = d_sfrac;
 		d_pedgespanpackage->tfrac = d_tfrac;
 
-	// FIXME: need to clamp l, s, t, at both ends?
+	// FIXME: need to clamp s, t at both ends?
 		d_pedgespanpackage->light = d_light;
 		d_pedgespanpackage->zi = d_zi;
 
@@ -1315,7 +1315,7 @@ static void D_PolysetCalcGradients (int skin_width)
 		r_lstepx = r_lstepy = 0;
 	else
 	{
-		// Round light steps up to bias away from visible underflow.
+		// Keep the original rounding for shaded spans.
 		t0 = r_p0[4] - r_p2[4];
 		t1 = r_p1[4] - r_p2[4];
 		r_lstepx = (int)ceil((t1 * p01_minus_p21 - t0 * p11_minus_p21) * xstepdenominv);
@@ -1367,6 +1367,14 @@ void InitGel (byte *palette)
 
 
 #if	!id386 && !id68k
+/* Rounded gradients can drift beyond either end of the colormap. Saturate
+ * only the lookup, not the interpolant: the next pixel can be in range. */
+static inline int D_PolysetLightOffset (int light)
+{
+	if ((unsigned int)light >= VID_GRADES * 256)
+		return light < 0 ? 0 : (VID_GRADES - 1) * 256;
+	return light & 0xFF00;
+}
 
 /*
 ================
@@ -1412,7 +1420,7 @@ static void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 			{
 				if ((lzi >> 16) >= *lpz)
 				{
-					*lpdest = ((byte *)acolormap)[*lptex + (llight & 0xFF00)];
+					*lpdest = ((byte *)acolormap)[*lptex + D_PolysetLightOffset(llight)];
 				// gel mapping
 				//	*lpdest = gelmap[*lpdest];
 					*lpz = lzi >> 16;
@@ -1481,7 +1489,7 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 				{
 					if ((lzi >> 16) >= *lpz)
 					{
-						btemp = ((byte *) acolormap)[color_map_idx + (llight & 0xFF00)];
+						btemp = ((byte *) acolormap)[color_map_idx + D_PolysetLightOffset(llight)];
 						*lpdest = mainTransTable[(btemp<<8) + (*lpdest)];
 						*lpz = lzi >> 16;
 					}
@@ -1550,7 +1558,7 @@ static void D_PolysetDrawSpans8T2 (spanpackage_t *pspanpackage)
 				{
 					if ((lzi >> 16) >= *lpz)
 					{
-						btemp = ((byte *) acolormap)[color_map_idx + (llight & 0xFF00)];
+						btemp = ((byte *) acolormap)[color_map_idx + D_PolysetLightOffset(llight)];
 						*lpdest = (color_map_idx & 0x1) ? mainTransTable[(btemp<<8) + (*lpdest)] : btemp;
 						*lpz = lzi >> 16;
 					}
@@ -1618,7 +1626,7 @@ static void D_PolysetDrawSpans8T3 (spanpackage_t *pspanpackage)
 				{
 					if ((lzi >> 16) >= *lpz)
 					{
-						*lpdest = ((byte *) acolormap)[color_map_idx + (llight & 0xFF00)];
+						*lpdest = ((byte *) acolormap)[color_map_idx + D_PolysetLightOffset(llight)];
 						*lpz = lzi >> 16;
 					}
 				}
@@ -1757,7 +1765,7 @@ void D_RasterizeAliasPolySmooth (void)
 {
 	int		initialleftheight, initialrightheight;
 	int		*plefttop, *prighttop, *pleftbottom, *prightbottom;
-	int		working_lstepx, originalcount;
+	int		originalcount;
 
 	plefttop = pedgetable->pleftedgevert0;
 	prighttop = pedgetable->prightedgevert0;
@@ -1820,7 +1828,7 @@ void D_RasterizeAliasPolySmooth (void)
 		d_pedgespanpackage->sfrac = d_sfrac;
 		d_pedgespanpackage->tfrac = d_tfrac;
 
-	// FIXME: need to clamp l, s, t, at both ends?
+	// FIXME: need to clamp s, t at both ends?
 		d_pedgespanpackage->light = d_light;
 		d_pedgespanpackage->zi = d_zi;
 
@@ -1843,16 +1851,6 @@ void D_RasterizeAliasPolySmooth (void)
 
 	// TODO: can reuse partial expressions here
 
-	// for negative steps in x along left edge, bias toward overflow rather than
-	// underflow (sort of turning the floor () we did in the gradient calcs into
-	// ceil (), but plus a little bit)
-	// Without lighting, that bias alone would darken wide triangles by a
-	// colormap row for every 256 pixels the left edge travels to the left.
-		if (ubasestep < 0 && !r_fullbright.integer)
-			working_lstepx = r_lstepx - 1;
-		else
-			working_lstepx = r_lstepx;
-
 		d_countextrastep = ubasestep + 1;
 		d_ptexbasestep = ((r_sstepy + r_sstepx * ubasestep) >> 16) +
 				((r_tstepy + r_tstepx * ubasestep) >> 16) * r_affinetridesc.skinwidth;
@@ -1863,7 +1861,9 @@ void D_RasterizeAliasPolySmooth (void)
 		d_sfracbasestep = (r_sstepy + r_sstepx * ubasestep) & 0xFFFF;
 		d_tfracbasestep = (r_tstepy + r_tstepx * ubasestep) & 0xFFFF;
 #endif
-		d_lightbasestep = r_lstepy + working_lstepx * ubasestep;
+	// Use the span's X gradient on both left edges. Biasing negative X
+	// steps darkens even a flat triangle by one grade per 256 pixels.
+		d_lightbasestep = r_lstepy + r_lstepx * ubasestep;
 		d_zibasestep = r_zistepy + r_zistepx * ubasestep;
 
 		d_ptexextrastep = ((r_sstepy + r_sstepx * d_countextrastep) >> 16) +
@@ -1875,7 +1875,7 @@ void D_RasterizeAliasPolySmooth (void)
 		d_sfracextrastep = (r_sstepy + r_sstepx*d_countextrastep) & 0xFFFF;
 		d_tfracextrastep = (r_tstepy + r_tstepx*d_countextrastep) & 0xFFFF;
 #endif
-		d_lightextrastep = d_lightbasestep + working_lstepx;
+		d_lightextrastep = d_lightbasestep + r_lstepx;
 		d_ziextrastep = d_zibasestep + r_zistepx;
 
 		if (currententity->model->flags & EF_SPECIAL_TRANS)
@@ -1926,7 +1926,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_pedgespanpackage->sfrac = d_sfrac;
 			d_pedgespanpackage->tfrac = d_tfrac;
 
-		// FIXME: need to clamp l, s, t, at both ends?
+		// FIXME: need to clamp s, t at both ends?
 			d_pedgespanpackage->light = d_light;
 			d_pedgespanpackage->zi = d_zi;
 
@@ -1947,11 +1947,6 @@ void D_RasterizeAliasPolySmooth (void)
 			d_pzextrastep = d_pzbasestep + 1;
 #endif
 
-			if (ubasestep < 0 && !r_fullbright.integer)
-				working_lstepx = r_lstepx - 1;
-			else
-				working_lstepx = r_lstepx;
-
 			d_countextrastep = ubasestep + 1;
 			d_ptexbasestep = ((r_sstepy + r_sstepx * ubasestep) >> 16) +
 					((r_tstepy + r_tstepx * ubasestep) >> 16) * r_affinetridesc.skinwidth;
@@ -1962,7 +1957,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_sfracbasestep = (r_sstepy + r_sstepx * ubasestep) & 0xFFFF;
 			d_tfracbasestep = (r_tstepy + r_tstepx * ubasestep) & 0xFFFF;
 #endif
-			d_lightbasestep = r_lstepy + working_lstepx * ubasestep;
+			d_lightbasestep = r_lstepy + r_lstepx * ubasestep;
 			d_zibasestep = r_zistepy + r_zistepx * ubasestep;
 
 			d_ptexextrastep = ((r_sstepy + r_sstepx * d_countextrastep) >> 16) +
@@ -1974,7 +1969,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_sfracextrastep = (r_sstepy+r_sstepx*d_countextrastep) & 0xFFFF;
 			d_tfracextrastep = (r_tstepy+r_tstepx*d_countextrastep) & 0xFFFF;
 #endif
-			d_lightextrastep = d_lightbasestep + working_lstepx;
+			d_lightextrastep = d_lightbasestep + r_lstepx;
 			d_ziextrastep = d_zibasestep + r_zistepx;
 
 			if (currententity->model->flags & EF_SPECIAL_TRANS)
