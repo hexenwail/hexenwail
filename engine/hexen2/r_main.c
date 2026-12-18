@@ -146,6 +146,9 @@ static qboolean	AllowTranslucency;
 
 cvar_t	r_draworder = {"r_draworder", "0", CVAR_NONE};
 cvar_t	r_oldskyleaf = {"r_oldskyleaf", "0", CVAR_NONE};
+#ifdef WEBSOFT
+cvar_t	r_farclip = {"r_farclip", "4096", CVAR_ARCHIVE};
+#endif
 static cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
 cvar_t	r_timegraph = {"r_timegraph", "0", CVAR_NONE};
@@ -290,6 +293,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_clearcolor);
 	Cvar_RegisterVariable (&r_waterwarp);
 #ifdef WEBSOFT
+	Cvar_RegisterVariable (&r_farclip);
 	Cvar_RegisterVariable (&r_fastsky);
 	Cvar_RegisterVariable (&r_skyspeed_back);
 	Cvar_RegisterVariable (&r_skyspeed_front);
@@ -394,6 +398,10 @@ void R_NewMap (void)
 		cl.worldmodel->leafs[i].efrags = NULL;
 
 	r_viewleaf = NULL;
+#ifdef WEBSOFT
+	/* Match GL's longer draw distance for large mod maps. */
+	Cvar_SetValue ("r_farclip", sv_protocol >= PROTOCOL_UH2_114 ? 16384 : 8192);
+#endif
 	/* Roll back any misc_modelpimp mutations from the previous map before
 	 * clearing the per-entity overrides (matches gl_rmisc.c:R_NewMap). */
 	Mod_RestoreAliasModelDefaults ();

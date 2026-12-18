@@ -4,7 +4,7 @@
 #include "r_local.h"
 
 client_state_t cl;
-cvar_t r_drawworld, r_oldskyleaf;
+cvar_t r_drawworld, r_oldskyleaf, r_farclip;
 entity_t r_worldentity;
 vec3_t r_origin;
 mvertex_t *r_pcurrentvertbase;
@@ -30,16 +30,21 @@ void R_RenderFace (msurface_t *face, int clipflags)
 	submitted = face;
 }
 
-static void Frame (int side, int clients, msurface_t *expected)
+static void Walk (msurface_t *expected)
 {
-	cl.maxclients = clients;
-	r_origin[0] = side ? -10 : 10;
 	r_framecount++;
 	r_currentkey = 0;
 	numseen = 0;
 	submitted = NULL;
 	R_RenderWorld ();
 	assert (submitted == expected);
+}
+
+static void Frame (int side, int clients, msurface_t *expected)
+{
+	cl.maxclients = clients;
+	r_origin[0] = side ? -10 : 10;
+	Walk (expected);
 	assert (seen[0] == &fragments[side]);
 	assert (leaves[side].key == 0);
 	if (leaves[!side].visframe == r_visframecount)
@@ -77,6 +82,7 @@ int main (void)
 		view_clipplanes[i].dist = -20;
 	}
 
+	r_farclip.value = 4096;
 	r_drawworld.integer = 1;
 	Frame (0, 1, &faces[0]);
 	r_drawworld.integer = 0;
@@ -103,5 +109,33 @@ int main (void)
 	r_oldskyleaf.integer = 0;
 	Frame (0, 1, NULL);
 	Frame (1, 1, &faces[1]);
+
+	/* A wide front leaf starts 3 units ahead and 4 below the eye.
+	 * The back leaf is in range but cannot mark the front face. */
+	leaves[0].contents = CONTENTS_EMPTY;
+	root.minmaxs[0] = leaves[1].minmaxs[0] = -10;
+	root.minmaxs[3] = leaves[0].minmaxs[3] = 4096;
+	root.minmaxs[5] = leaves[1].minmaxs[5] = 4;
+	leaves[0].minmaxs[0] = 5;
+	r_origin[0] = 2;
+	r_origin[2] = 4;
+	r_farclip.value = 5;
+	Walk (&faces[0]);
+	assert (numseen == 2 && seen[0] == &fragments[0] && seen[1] == &fragments[1]);
+	r_farclip.value = 4.99f;
+	Walk (NULL);
+	assert (numseen == 1 && seen[0] == &fragments[1]);
+	r_farclip.value = 5.01f;
+	Walk (&faces[0]);
+	assert (numseen == 2 && seen[0] == &fragments[0] && seen[1] == &fragments[1]);
+	leaves[0].visframe = 0;
+	Walk (NULL);
+	assert (numseen == 1 && seen[0] == &fragments[1]);
+	leaves[0].visframe = r_visframecount;
+
+	/* Move beyond the entire subtree: not even the root key advances. */
+	r_origin[2] = 10;
+	Walk (NULL);
+	assert (!numseen && r_currentkey == 0);
 	return 0;
 }
