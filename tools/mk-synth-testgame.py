@@ -20,7 +20,7 @@ same bytes, and --self-test checks the parts it writes itself).
                                          models (opaque, translucent, glowing)
                                          and a sprite
   <basedir>/data1/maps/synth2.bsp        a second room with an opaque warp
-                                         liquid, for map changes
+                                         liquid and a fog volume
 
 The gamecode is a purpose-written handful of functions, not .#gamecode's
 progs.dat.  That one precaches 338 models and ~386 sounds and reads
@@ -340,6 +340,10 @@ def map2(wad):
     out += ent("info_player_start", origin="0 -300 60", angle=90)
     out += ent("misc_synthmodel", origin="-100 -100 64")
     out += ent("misc_synthsprite", origin="100 -100 100")
+    # Off the spawn path, above the player's feet. Use a regular solid
+    # texture so qbsp keeps the draw hull; the engine never draws the brush.
+    out += ['{', '"classname" "trigger_fog"', '"_fog" "0.75 1 0 0"',
+            brush((128, -224, 64), (192, -160, 128), "wall"), '}']
     return "\n".join(out) + "\n"
 
 
@@ -347,7 +351,7 @@ def map2(wad):
 # gamecode
 
 # Entry points the engine calls (global.hc's REQUIRED FUNCTIONS) and spawn
-# functions for every classname the two maps use, plus a wall-hit fixture.
+# functions for game entities (the renderer owns trigger_fog), plus wall hits.
 SYNTH_HC = r"""
 // tools/mk-synth-testgame.py: the least gamecode that loads, spawns and
 // walks a player through the synthetic maps.
@@ -559,14 +563,14 @@ def self_test():
             fails.append("%s.map is malformed" % name)
     classes = {l.split('"')[3] for t in (map1("x"), map2("x")) for l in t.splitlines()
                if l.startswith('"classname"')}
-    for c in classes:
+    for c in classes - {"trigger_fog"}:
         if "void() %s =" % c not in SYNTH_HC:
             fails.append("map classname %s has no spawn function in SYNTH_HC" % c)
     if fails:
         print("FAIL:\n  " + "\n  ".join(fails))
         return 1
     print("ok: mk-synth-testgame.py writes a deterministic palette, colormap, wad, "
-          "mdl, spr and marker, and both maps' classnames have spawn functions")
+          "mdl, spr and marker, and both maps' game entities have spawn functions")
     return 0
 
 
