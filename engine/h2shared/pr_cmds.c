@@ -407,6 +407,11 @@ static void PF_setmodel (void)
 	 * server" (uhexen2-3coq). */
 	mod = sv.models[ (int)e->v.modelindex];	// Mod_ForName (m, true);
 
+	/* Quake's exploding boxes take their box from an external .bsp, which
+	 * a dedicated server has not loaded. */
+	if (!mod && PF_QuakeProgs () && !q_strcasecmp (COM_FileGetExtension (m), "bsp"))
+		mod = Mod_ForName (m, false);
+
 	/* Original Quake gives alias models a fixed box until setsize, not
 	 * Hexen II's padded render bounds. Dedicated servers don't load MDLs. */
 	if (PF_QuakeProgs () && (mod ? mod->type == mod_alias : !q_strcasecmp (COM_FileGetExtension (m), "mdl")))
