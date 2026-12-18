@@ -3348,6 +3348,7 @@ static void GL_Upload8_EmbeddedMips (byte *data, gltexture_t *glt)
 	byte		*mip_ptr;
 	unsigned int	*conv;
 	int		mark;
+	const unsigned int *pal = glt->flags & TEX_QUAKE_PALETTE ? gl_quakepalette : d_8to24table;
 
 	samples = GL_InternalFormat (glt, (glt->flags & TEX_ALPHA) ? gl_alpha_format : gl_solid_format);
 	start_mip = gl_picmip.integer;
@@ -3374,7 +3375,7 @@ static void GL_Upload8_EmbeddedMips (byte *data, gltexture_t *glt)
 	{
 		ms = cur_w * cur_h;
 		for (i = 0; i < ms; i++)
-			conv[i] = d_8to24table[mip_ptr[i]] |
+			conv[i] = pal[mip_ptr[i]] |
 				  ((!(glt->flags & TEX_ALPHA) && !gl_renderer_caps.texture_swizzle) ? MASK_a : 0);	/* #112 */
 
 		R_TexImage2D(GL_TEXTURE_2D, glt->texnum, gl_level, samples, cur_w, cur_h,
@@ -3450,6 +3451,7 @@ static void GL_Upload8 (byte *data, gltexture_t *glt)
 	unsigned int		*trans;
 	int			mark;
 	int			i, p, s;
+	const unsigned int *pal = glt->flags & TEX_QUAKE_PALETTE ? gl_quakepalette : d_8to24table;
 
 	s = glt->width * glt->height;
 	mark = Hunk_LowMark();
@@ -3464,7 +3466,7 @@ static void GL_Upload8 (byte *data, gltexture_t *glt)
 		for (i = 0; i < s; i++)
 		{
 			p = data[i];
-			trans[i] = d_8to24table[p];
+			trans[i] = pal[p];
 
 			if (p == 255)
 			{
@@ -3486,9 +3488,7 @@ static void GL_Upload8 (byte *data, gltexture_t *glt)
 				else
 					p = 0;
 				/* copy rgb components */
-				((byte *)&trans[i])[0] = ((byte *)&d_8to24table[p])[0];
-				((byte *)&trans[i])[1] = ((byte *)&d_8to24table[p])[1];
-				((byte *)&trans[i])[2] = ((byte *)&d_8to24table[p])[2];
+				memcpy (&trans[i], &pal[p], 3);
 			}
 
 			if (glt->flags & TEX_TRANSPARENT)
@@ -3558,7 +3558,7 @@ static void GL_Upload8 (byte *data, gltexture_t *glt)
 		// Handle non-multiple-of-4 texture sizes (for SoT mod compatibility)
 		for (i = 0; i < s; i++)
 		{
-			trans[i] = d_8to24table[data[i]];
+			trans[i] = pal[data[i]];
 		}
 	}
 
@@ -3685,6 +3685,7 @@ static GLuint GL_LoadTextureEx (const char *identifier, byte *data, int width, i
 			{
 				if (crc != glt->crc || wateralpha != glt->wateralpha ||
 				    (glt->flags & TEX_MIPMAP) != (flags & TEX_MIPMAP) ||
+				    ((glt->flags ^ flags) & TEX_QUAKE_PALETTE) ||
 				    (glt->flags & (TEX_ALPHA|TEX_HOLEY|TEX_FENCE)) != (flags & (TEX_ALPHA|TEX_HOLEY|TEX_FENCE)) ||
 				    width  != glt->width || height != glt->height)
 				{ /* not the same, mark stale and create new entry.

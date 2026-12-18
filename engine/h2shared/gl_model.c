@@ -25,6 +25,7 @@
 
 #include "quakedef.h"
 #include "bsp_submodels.h"
+#include "bsp_palette.h"
 #include "hashindex.h"
 #include "hwal.h"
 #include "img_load.h"
@@ -53,7 +54,6 @@ static qboolean Mod_SetupMD5Model (qmodel_t *mod, const char *srcname,
 				   const byte *data, int mdlflags,
 				   synctype_t synctype);
 static qboolean Mod_TryEnhancedModel (qmodel_t *mod, const mdl_t *mdlhdr);
-/* Mod_LoadFullbrightTexture: prototype now in gl_model.h (uhexen2-sjvf) */
 
 static void Mod_Print (void);
 
@@ -1028,6 +1028,31 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name)
 */
 
 static byte	*mod_base;
+unsigned int gl_quakepalette[256];
+static GLuint Mod_LoadFullbrightTexture (const char *, const byte *, int, int, int);
+
+/* A precached model can be the first Quake asset loaded, before any BSP. */
+static qboolean Mod_UsesQuakePalette (const qmodel_t *mod)
+{
+	static qboolean ready;
+	const byte *pal;
+	int i;
+
+	if (mod->path_id != 0 || mod->is_placeholder)
+		return false;
+	if (!ready)
+	{
+		pal = Mod_QuakePalette (mod->path_id);
+		for (i = 0; i < 256; i++)
+		{
+			byte *rgba = (byte *)&gl_quakepalette[i];
+			memcpy (rgba, pal + 3*i, 3);
+			rgba[3] = i == 255 ? 0 : 255;
+		}
+		ready = true;
+	}
+	return true;
+}
 
 
 /*
@@ -1107,6 +1132,8 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 		{
 			// Fall back to internal BSP texture
 			int tex_flags = TEX_MIPMAP | TEX_EMBEDDED_MIPS;
+			if (tx->quake_palette)
+				tex_flags |= TEX_QUAKE_PALETTE;
 			// Check for fence texture (name starts with '{')
 			// Per Spoike: index 255 is alpha=0, hexenwail also uses index 0
 			if (tx->name[0] == '{')
@@ -1123,8 +1150,8 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 			{
 				char fbname[32];
 				q_snprintf(fbname, sizeof(fbname), "%s_glow", tx->name);
-				tx->gl_fb_texturenum = Mod_LoadFullbrightTexture(
-					fbname, (byte *)(tx+1), tx->width, tx->height);
+				tx->gl_fb_texturenum = Mod_LoadFullbrightTexture (
+					fbname, (byte *)(tx+1), tx->width, tx->height, tex_flags & TEX_QUAKE_PALETTE);
 			}
 		}
 
@@ -1198,6 +1225,7 @@ Mod_LoadTextures
 static void Mod_LoadTextures (lump_t *l)
 {
 	int		i, j, pixels, num, maxanim, altmax;
+	qboolean quake_palette = Mod_UsesQuakePalette (loadmodel);
 	miptex_t	*mt;
 	texture_t	*tx, *tx2;
 	texture_t	*anims[10];
@@ -1376,6 +1404,7 @@ bsp_tex_internal:
 				tx->offsets[j] = mt->offsets[j] + sizeof(texture_t) - sizeof(miptex_t);
 			// the pixels immediately follow the structures
 			memcpy (tx+1, mt+1, (size_t) (pixels64 < avail ? pixels64 : avail));
+			tx->quake_palette = quake_palette;
 #ifdef WAL_TEXTURES
 		}
 #endif
@@ -3516,7 +3545,7 @@ do {								\
 		fdc = pos[(off)];				\
 } while (0)
 
-static void Mod_FloodFillSkin (byte *skin, int skinwidth, int skinheight)
+static void Mod_FloodFillSkin (byte *skin, int skinwidth, int skinheight, const unsigned int *pal)
 {
 	byte		fillcolor = *skin; // assume this is the pixel to fill
 	floodfill_t	fifo[FLOODFILL_FIFO_SIZE];
@@ -3530,7 +3559,7 @@ static void Mod_FloodFillSkin (byte *skin, int skinwidth, int skinheight)
 		// attempt to find opaque black
 		for (i = 0; i < 256; ++i)
 		{
-			if (d_8to24table[i] == (255 << 0)) // alpha 1.0
+			if (pal[i] == (255 << 0)) // alpha 1.0
 			{
 				filledcolor = i;
 				break;
@@ -3580,19 +3609,18 @@ static void Mod_FloodFillSkin (byte *skin, int skinwidth, int skinheight)
 ===============
 Mod_LoadFullbrightTexture
 
-Creates a fullbright mask texture from indexed skin data.
-Pixels with palette index >= vid.fullbright (typically 224) are kept,
-all others become transparent. Returns 0 if no fullbright pixels found.
+Keep emissive pixels from an indexed skin or brush texture, making the rest
+transparent. Returns 0 if no fullbright pixels are found.
 ===============
 */
-GLuint Mod_LoadFullbrightTexture (const char *name, byte *data, int width, int height)
+static GLuint Mod_LoadFullbrightTexture (const char *name, const byte *data, int width, int height, int flags)
 {
 	int	i, j, s;
 	byte	*fbdata;
-	qboolean has_fb = false;
+	int	first = flags & TEX_QUAKE_PALETTE ? 224 : vid.fullbright;
+	int	end = flags & TEX_QUAKE_PALETTE ? 256 : 255;
 
-	/* Safety: vid.fullbright must be valid (224-255 range) */
-	if (vid.fullbright < 1 || vid.fullbright > 255 || !gl_fullbrights.integer)
+	if (first < 1 || first > 255 || !gl_fullbrights.integer)
 		return 0;
 
 	s = width * height;
@@ -3600,28 +3628,37 @@ GLuint Mod_LoadFullbrightTexture (const char *name, byte *data, int width, int h
 	/* Quick scan: any fullbright pixels? */
 	for (i = 0; i < s; i++)
 	{
-		if (data[i] >= vid.fullbright && data[i] < 255)
-		{
-			has_fb = true;
+		if (data[i] >= first && data[i] < end)
 			break;
-		}
 	}
 
-	if (!has_fb)
+	if (i == s)
 		return 0;
 
-	/* Build fullbright mask: keep fullbright pixels, make others index 255 (transparent) */
 	j = Hunk_LowMark();
+	if (flags & TEX_QUAKE_PALETTE)
+	{
+		/* Opaque Quake skins and walls use all 32 bright colors. Index
+		 * 255 is a color here, so it cannot double as the mask key. */
+		unsigned int *rgba = (unsigned int *)Hunk_AllocName (s * sizeof(*rgba), "fb_skin");
+		for (i = 0; i < s; i++)
+			rgba[i] = data[i] >= first ? (gl_quakepalette[data[i]] | MASK_a) : 0;
+		i = GL_LoadTexture (name, (byte *)rgba, width, height, TEX_MIPMAP | TEX_ALPHA | TEX_RGBA | flags);
+		Hunk_FreeToLowMark(j);
+		return i;
+	}
+
+	/* Hexen II reserves index 255 for transparency. */
 	fbdata = (byte *) Hunk_AllocName(s, "fb_skin");
 	for (i = 0; i < s; i++)
 	{
-		if (data[i] >= vid.fullbright && data[i] < 255)
+		if (data[i] >= first && data[i] < 255)
 			fbdata[i] = data[i];
 		else
 			fbdata[i] = 255;	/* transparent */
 	}
 
-	i = GL_LoadTexture (name, fbdata, width, height, TEX_MIPMAP | TEX_ALPHA);
+	i = GL_LoadTexture (name, fbdata, width, height, TEX_MIPMAP | TEX_ALPHA | flags);
 	Hunk_FreeToLowMark(j);
 	return i;
 }
@@ -3974,7 +4011,7 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 	else
 	{
 		hdr->gl_texturenum[i][slot] = GL_LoadTexture (name, pixels, w, h, tex_mode);
-		hdr->gl_fb_texturenum[i][slot] = Mod_LoadFullbrightTexture (fbname, pixels, w, h);
+		hdr->gl_fb_texturenum[i][slot] = Mod_LoadFullbrightTexture (fbname, pixels, w, h, tex_mode);
 	}
 	/* An embedded diffuse can still have material maps. */
 	Mod_LoadMaterialMaps (name, NULL, &hdr->gl_norm_texturenum[i][slot],
@@ -3985,7 +4022,9 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 					    daliasskintype_t *start, qboolean defer)
 {
 	int		i, j, count, size = hdr->skinwidth * hdr->skinheight;
-	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP;
+	/* Deferred uploads can run long after loadmodel has changed. */
+	int		palette = Mod_UsesQuakePalette (mod) ? TEX_QUAKE_PALETTE : 0;
+	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP | palette;
 	char		base[MAX_QPATH], name[MAX_QPATH], *dot;
 	byte		*player = NULL;
 	daliasskintype_t *type = start;
@@ -4028,7 +4067,8 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 			 * each member's own pixels exactly once (#154, #202). */
 			if (!mod->pending_skins)
 			{
-				Mod_FloodFillSkin (pixels, hdr->skinwidth, hdr->skinheight);
+				Mod_FloodFillSkin (pixels, hdr->skinwidth, hdr->skinheight,
+						   palette ? gl_quakepalette : d_8to24table);
 				if (!group && player)
 					memcpy (player, pixels, size);
 			}
@@ -5194,7 +5234,8 @@ static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int frame
 	{
 		q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
 		pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1),
-						width, height, TEX_MIPMAP | TEX_ALPHA | TEX_HOLEY);
+						width, height, TEX_MIPMAP | TEX_ALPHA |
+						(Mod_UsesQuakePalette (loadmodel) ? TEX_QUAKE_PALETTE : TEX_HOLEY));
 	}
 
 	return (void *)((byte *)pinframe + sizeof (dspriteframe_t) + size);

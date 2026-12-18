@@ -61,7 +61,7 @@ mh = GLMODELH.read_text()
 
 DEFS = {n: define(glq, n) for n in
         ("TEX_MIPMAP", "TEX_ALPHA", "TEX_RGBA", "TEX_TRANSPARENT", "TEX_HOLEY",
-         "TEX_FENCE", "TEX_SPECIAL_TRANS", "TEX_EMBEDDED_MIPS")}
+         "TEX_FENCE", "TEX_SPECIAL_TRANS", "TEX_EMBEDDED_MIPS", "TEX_QUAKE_PALETTE")}
 DEFS["EF_TRANSPARENT"] = define(mh, "EF_TRANSPARENT")
 DEFS["NL_PRESENT"] = define(mh, "NL_PRESENT")
 DEFS["NL_NEEDS_LOADED"] = define(mh, "NL_NEEDS_LOADED")
@@ -315,7 +315,7 @@ PART4 = PRELUDE + r'''
 #define MASK_rgb 0x00ffffffu
 #define MASK_a 0xff000000u
 typedef struct { int width, height, flags, wateralpha; } gltexture_t;
-static unsigned int d_8to24table[256], pixels[4];
+static unsigned int d_8to24table[256], gl_quakepalette[256], pixels[4];
 static int ColorIndex[16], ColorPercent[16];
 static cvar_t r_embeddedmipmaps;
 #define Hunk_LowMark() 0

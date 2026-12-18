@@ -1711,7 +1711,7 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
                 MAX_OSPATH,
                 i,
             );
-            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs);
+            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs, false);
             if !pak.is_null() {
                 let search = Z_Malloc(
                     core::mem::size_of::<SearchPathC>() as c_int,
@@ -4300,6 +4300,32 @@ pub unsafe extern "C" fn FS_Init() {
             Sys_Error(c"Unable to verify retail version data.".as_ptr());
         }
     }
+    let maps = COM_CheckParm(c"-quakemaps".as_ptr());
+    if maps == 0 && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
+        Sys_Error(c"-quakeprogs requires -quakemaps <pak>".as_ptr());
+    }
+    if maps != 0 && QuakeFS_TargetIsH2W() == 0 {
+        if maps >= (*host_parms).argc - 1 {
+            Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr());
+        }
+        let path = *(*host_parms).argv.add((maps + 1) as usize);
+        let pak = fs_load_pack_file(path, 0, 0, true);
+        if pak.is_null() {
+            Sys_Error(c"No usable Quake maps in %s".as_ptr(), path);
+        }
+        // Below data1: ordinary gamedirs start at 1 and double. Reserve 0
+        // for this archive so ED_LoadFromFile can identify its maps.
+        let search = Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE)
+            .cast::<SearchPathC>();
+        (*search).pack = pak;
+        (*search).path_id = 0;
+        let mut tail = FS_SEARCHPATHS;
+        while !(*tail).next.is_null() {
+            tail = (*tail).next;
+        }
+        (*tail).next = search;
+    }
+
     // C: `#if !(defined(H2W) && defined(SERVERONLY))`, i.e. everywhere but
     // hwsv.  This used to read a QuakeFS_TargetIsServerOnly() that was h2ded:
     // the inverse, so h2ded ran modified content on demo data and hwsv
@@ -4703,6 +4729,7 @@ unsafe fn fs_load_pack_file(
     packfile: *const c_char,
     paknum: c_int,
     base_fs: c_int,
+    maps_only: bool,
 ) -> *mut PackC {
     let mut header: PackHeaderC = core::mem::zeroed();
     let mut info = [PackFileC {
@@ -4840,6 +4867,7 @@ unsafe fn fs_load_pack_file(
     // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
     // result always fits.
     let mut numfiles: c_int = 0;
+    let native = maps_only && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0;
     for n in 0..numpackfiles as usize {
         let name = &info[n].name;
         let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);
@@ -4850,6 +4878,24 @@ unsafe fn fs_load_pack_file(
                 n as c_int,
             );
             continue;
+        }
+        // Private names keep Quake out of the normal palette and VM search.
+        // Never expose startup scripts or configuration from a map archive.
+        let mut path = core::slice::from_raw_parts(name.as_ptr().cast::<u8>(), namelen);
+        if maps_only {
+            if path == b"gfx/palette.lmp" {
+                path = b"gfx/quakepal.lmp";
+            } else if native && path == b"progs.dat" {
+                path = b"quake/progs.dat";
+            } else {
+                let bsp = path.starts_with(b"maps/") && path.ends_with(b".bsp");
+                let model = path.starts_with(b"progs/")
+                    && (path.ends_with(b".mdl") || path.ends_with(b".spr"));
+                let sound = path.starts_with(b"sound/") && path.ends_with(b".wav");
+                if !bsp && !(native && (model || sound)) {
+                    continue;
+                }
+            }
         }
         let filepos = little_long(info[n].filepos);
         let filelen = little_long(info[n].filelen);
@@ -4864,8 +4910,8 @@ unsafe fn fs_load_pack_file(
             continue;
         }
         let dst = newfiles.add(numfiles as usize);
-        core::ptr::copy_nonoverlapping(name.as_ptr(), (*dst).name.as_mut_ptr(), namelen);
-        (*dst).name[namelen] = 0;
+        core::ptr::copy_nonoverlapping(path.as_ptr().cast(), (*dst).name.as_mut_ptr(), path.len());
+        (*dst).name[path.len()] = 0;
         (*dst).filepos = filepos;
         (*dst).filelen = filelen;
         let key = hash_generate_key_string(&mut (*pack).hash, (*dst).name.as_ptr(), 0);

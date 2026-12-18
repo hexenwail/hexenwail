@@ -23,6 +23,21 @@ FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
 
+## Quake shareware maps
+
+With registered Hexen II data, run
+`hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
+The engine reads the archive's `maps/*.bsp` files and automatically uses
+its `gfx/palette.lmp` for their textures. Hexen II models, HUD and native
+maps keep their own colors. By default E1M1 uses Hexen II archers and
+small red spiders in place of soldiers and dogs.
+
+For native soldiers and dogs, use
+`hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeprogs +map e1m1`.
+This experimental mode runs the archive's QuakeC gamecode on its maps,
+so use a trusted Quake 1.06 shareware PAK. The HUD and network protocol
+are still Hexen II's. Loading a Hexen II map selects its usual gamecode.
+
 ## External textures
 
 Hexenwail supports external texture overrides — drop hi-res files into the game

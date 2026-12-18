@@ -150,7 +150,11 @@ static const char *pr_opnames[] =
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
 {
 	eval_t		*ptr, *a, *b, *c;
-	float		*vecptr;
+#ifndef H2W
+	const qboolean	quake = progs && progs->crc == 5927;
+#else
+	const qboolean	quake = false;
+#endif
 	dstatement_t	*st;
 	dfunction_t	*f, *newf;
 	edict_t		*ed;
@@ -552,17 +556,21 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	case OP_CALL5:
 	case OP_CALL4:
 	case OP_CALL3:
-	case OP_CALL2:	// Copy second arg to shared space
-		vecptr = G_VECTOR(OFS_PARM1);
-		VectorCopy(c->vector, vecptr);
-	case OP_CALL1:	// Copy first arg to shared space
-		vecptr = G_VECTOR(OFS_PARM0);
-		VectorCopy(b->vector, vecptr);
+	case OP_CALL2:
+	case OP_CALL1:
 	case OP_CALL0:
 		pr_xfunction->profile += profile - startprofile;
 		startprofile = profile;
 		pr_xstatement = st - pr_statements;
 		pr_argc = st->op - OP_CALL0;
+		/* Quake's compiler has already stored every argument in OFS_PARMn.
+		 * Hexen II passes the first two in b and c, even in v6 programs. */
+		if (!quake && pr_argc)
+		{
+			if (pr_argc >= 2)
+				VectorCopy(c->vector, G_VECTOR(OFS_PARM1));
+			VectorCopy(b->vector, G_VECTOR(OFS_PARM0));
+		}
 		if (!a->function)
 		{
 			PR_RunError("NULL function");
@@ -615,14 +623,7 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 			PR_RunError("OP_STATE in client progs");
 		}
 		ed = PROG_TO_EDICT(*sv_globals.self);
-/* Id 1.07 changes
-#ifdef FPS_20
-		ed->v.nextthink = *sv_globals.time + 0.05;
-#else
-		ed->v.nextthink = *sv_globals.time + 0.1;
-#endif
-*/
-		ed->v.nextthink = *sv_globals.time + HX_FRAME_TIME;
+		ed->v.nextthink = *sv_globals.time + (quake ? 0.1 : HX_FRAME_TIME);
 		ed->v.frame = a->_float;
 		ed->v.think = b->function;
 		break;
