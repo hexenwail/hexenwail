@@ -21,6 +21,7 @@
 
 #include "quakedef.h"
 #include "r_local.h"
+#include "anim_cycle.h"
 
 static int		clip_current;
 static vec5_t		clip_verts[2][MAXWORKINGVERTS];
@@ -236,8 +237,16 @@ static mspriteframe_t *R_GetSpriteframe (msprite_t *psprite)
 {
 	mspritegroup_t	*pspritegroup;
 	mspriteframe_t	*pspriteframe;
-	int			i, numframes, frame;
-	float		*pintervals, fullinterval, targettime, time;
+	int			frame;
+
+	/* Mirrors the GL guard in gl_rmain.c R_GetSpriteFrame: a sprite with
+	 * no frames has no frames[0] to fall back to. uhexen2-hv68 */
+	if (psprite->numframes <= 0)
+	{
+		Con_DPrintf ("%s: %s has no frames, not drawing\n", __thisfunc__,
+				currententity->model->name);
+		return NULL;
+	}
 
 	frame = currententity->frame;
 
@@ -254,23 +263,9 @@ static mspriteframe_t *R_GetSpriteframe (msprite_t *psprite)
 	else
 	{
 		pspritegroup = (mspritegroup_t *)psprite->frames[frame].frameptr;
-		pintervals = pspritegroup->intervals;
-		numframes = pspritegroup->numframes;
-		fullinterval = pintervals[numframes-1];
-
-		time = cl.time + currententity->syncbase;
-
-	// when loading in Mod_LoadSpriteGroup, we guaranteed all interval
-	// values are positive, so we don't have to worry about division by 0
-		targettime = time - ((int)(time / fullinterval)) * fullinterval;
-
-		for (i = 0 ; i < (numframes-1) ; i++)
-		{
-			if (pintervals[i] > targettime)
-				break;
-		}
-
-		pspriteframe = pspritegroup->frames[i];
+		pspriteframe = pspritegroup->frames[R_AnimCycleIndex (cl.time,
+				currententity->syncbase, pspritegroup->intervals,
+				pspritegroup->numframes)];
 	}
 
 	return pspriteframe;
@@ -292,6 +287,8 @@ void R_DrawSprite (void)
 	psprite = (msprite_t *) currententity->model->cache.data;
 
 	r_spritedesc.pspriteframe = R_GetSpriteframe (psprite);
+	if (!r_spritedesc.pspriteframe)
+		return;
 
 	sprite_width = r_spritedesc.pspriteframe->width;
 	sprite_height = r_spritedesc.pspriteframe->height;

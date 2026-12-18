@@ -249,6 +249,24 @@ jobs:
             engine/tests/host_tick_test.c
           ./host_tick_test
 
+      # Sprite groups and software grouped poses/skins share one selector
+      # that wraps in double; the legacy float/int selector must still fail.
+      - name: Unit test group animation cycling
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all \
+            -Iengine/h2shared -o anim_cycle_test \
+            engine/tests/anim_cycle_test.c -lm
+          ./anim_cycle_test
+          nix develop --command cc -Wall -Wextra -Werror -DANIM_CYCLE_LEGACY \
+            -Iengine/h2shared -o anim_cycle_legacy \
+            engine/tests/anim_cycle_test.c -lm
+          if ./anim_cycle_legacy; then
+            echo "legacy selector unexpectedly passed" >&2
+            exit 1
+          fi
+
       # The mission pack reads and writes data1's config.cfg, so binds made in
       # either game hold in both: cfgshare.h includes no engine header.
       - name: Unit test shared mission-pack config.cfg rules

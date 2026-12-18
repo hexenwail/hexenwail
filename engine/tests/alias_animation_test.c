@@ -257,12 +257,47 @@ static void check_chase_draws (void)
 	check_matrix (15, 0, -17, 0, origin);
 }
 
+/* Sprite groups go through the same cycle selector as software (#1137). */
+static void check_sprite_groups (void)
+{
+	mspriteframe_t frames[3] = {{.width = 1}, {.width = 2}, {.width = 3}};
+	float intervals[3] = {0.125f, 0.25f, 0.5f};
+	mspritegroup_t *group = malloc (sizeof(*group) + 2 * sizeof(group->frames[0]));
+	msprite_t sprite = {.type = SPR_VP_PARALLEL, .numframes = 1};
+	qmodel_t spritemodel = {.type = mod_sprite, .cache = {.data = &sprite}};
+	entity_t e = {.model = &spritemodel};
+	int i;
+
+	group->numframes = 3;
+	group->intervals = intervals;
+	for (i = 0; i < 3; i++)
+		group->frames[i] = &frames[i];
+	sprite.frames[0].type = SPR_GROUP;
+	sprite.frames[0].frameptr = (mspriteframe_t *)group;
+	cl.time = 0.1;
+	assert (R_GetSpriteFrame (&e) == &frames[0]);
+	cl.time = 0.125;	/* an exact boundary selects the next frame */
+	assert (R_GetSpriteFrame (&e) == &frames[1]);
+	cl.time = 1e6 + 0.24;
+	assert (R_GetSpriteFrame (&e) == &frames[1]);
+	cl.time = 1e9 + 0.3;
+	assert (R_GetSpriteFrame (&e) == &frames[2]);
+	cl.time = -0.1;	/* negative time cycles backwards */
+	assert (R_GetSpriteFrame (&e) == &frames[2]);
+	e.syncbase = 0.25f;
+	cl.time = 1e9;
+	assert (R_GetSpriteFrame (&e) == &frames[2]);
+	cl.time = 0;
+	free (group);
+}
+
 int main (void)
 {
 	check_timing ();
 	check_flash ();
 	check_light ();
 	check_chase_draws ();
-	puts ("PASS alias pose timing, muzzle resets, moving model light and chase transforms");
+	check_sprite_groups ();
+	puts ("PASS alias pose timing, muzzle resets, moving model light, chase transforms and sprite groups");
 	return 0;
 }

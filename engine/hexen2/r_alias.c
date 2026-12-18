@@ -22,6 +22,7 @@
 #include "r_local.h"
 #include "d_local.h"	// FIXME: shouldn't be needed (is needed for patch
 			//	  right now, but that should move)
+#include "anim_cycle.h"
 
 #define LIGHT_MIN	5	// lowest light value we'll allow, to avoid the
 				// need for inner-loop light clamping
@@ -804,11 +805,9 @@ R_AliasSetupSkin
 */
 static void R_AliasSetupSkin (void)
 {
-	int			i, numskins, skinnum;
+	int			skinnum;
 	int			a_skinwidth;
 	maliasskingroup_t	*paliasskingroup;
-	float			*pskinintervals, fullskininterval;
-	float			skintargettime, skintime;
 	qpic_t			*stonepic;
 	char			temp[40];
 
@@ -833,24 +832,10 @@ static void R_AliasSetupSkin (void)
 	if (pskindesc->type == ALIAS_SKIN_GROUP)
 	{
 		paliasskingroup = (maliasskingroup_t *)((byte *)paliashdr + pskindesc->skin);
-		pskinintervals = (float *)((byte *)paliashdr + paliasskingroup->intervals);
-		numskins = paliasskingroup->numskins;
-		fullskininterval = pskinintervals[numskins-1];
-
-		skintime = cl.time + currententity->syncbase;
-
-	// when loading in Mod_LoadAliasSkinGroup, we guaranteed all interval
-	// values are positive, so we don't have to worry about division by 0
-		skintargettime = skintime -
-				((int)(skintime / fullskininterval)) * fullskininterval;
-
-		for (i = 0 ; i < (numskins-1) ; i++)
-		{
-			if (pskinintervals[i] > skintargettime)
-				break;
-		}
-
-		pskindesc = &paliasskingroup->skindescs[i];
+		pskindesc = &paliasskingroup->skindescs[R_AnimCycleIndex (cl.time,
+				currententity->syncbase,
+				(float *)((byte *)paliashdr + paliasskingroup->intervals),
+				paliasskingroup->numskins)];
 	}
 
 	if (currententity->skinnum >= 100)
@@ -958,9 +943,8 @@ set r_apverts
 */
 static void R_AliasSetupFrame (void)
 {
-	int		i, frame, numframes;
+	int		i, frame;
 	maliasgroup_t	*paliasgroup;
-	float		*pintervals, fullinterval, targettime, time;
 
 	frame = currententity->frame;
 	if ((frame >= pmdl->numframes) || (frame < 0))
@@ -978,23 +962,9 @@ static void R_AliasSetupFrame (void)
 
 	paliasgroup = (maliasgroup_t *)
 				((byte *)paliashdr + paliashdr->frames[frame].frame);
-	pintervals = (float *)((byte *)paliashdr + paliasgroup->intervals);
-	numframes = paliasgroup->numframes;
-	fullinterval = pintervals[numframes-1];
-
-	time = cl.time + currententity->syncbase;
-
-//
-// when loading in Mod_LoadAliasGroup, we guaranteed all interval values
-// are positive, so we don't have to worry about division by 0
-//
-	targettime = time - ((int)(time / fullinterval)) * fullinterval;
-
-	for (i = 0 ; i < (numframes-1) ; i++)
-	{
-		if (pintervals[i] > targettime)
-			break;
-	}
+	i = R_AnimCycleIndex (cl.time, currententity->syncbase,
+			(float *)((byte *)paliashdr + paliasgroup->intervals),
+			paliasgroup->numframes);
 
 	r_apverts = (trivertx_t *)
 			((byte *)paliashdr + paliasgroup->frames[i].frame);
