@@ -152,6 +152,11 @@ static music_handler_t mp3 = {CODECTYPE_MP3, "mp3", 1, NULL};
 static music_handler_t ogg = {CODECTYPE_VORBIS, "ogg", 1, &mp3}, *music_handlers = &ogg;
 static int S_CodecIsAvailable (unsigned type) { return type != CODECTYPE_VORBIS || !no_vorbis; }
 static unsigned FS_GetPortalsPathID (void) { return 4; }
+/* No Quake PAK is mounted: Quake maps take BGM_PlayQuakeTrack (#1212,
+ * tools/test_quake_music.py), never reached here. */
+#define FS_QUAKE_NONE 0
+static int FS_QuakeMode (void) { return FS_QUAKE_NONE; }
+static qboolean BGM_PlayQuakeTrack (byte t, qboolean l, qboolean d) { (void) t; (void) l; (void) d; return false; }
 static int FS_ListSearchSubdirs (const char *dir, char subdirs[][64], int max)
 {
 	if (!loose) return 0;
