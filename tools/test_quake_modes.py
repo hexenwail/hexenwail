@@ -46,7 +46,7 @@ QUAKEFS = ROOT / "engine/rust/src/quakefs.rs"
 PR_EDICT = ROOT / "engine/h2shared/pr_edict.c"
 QUAKEFS_H = ROOT / "engine/h2shared/quakefs.h"
 
-MODES = {"FS_QUAKE_MAPS": 1, "FS_QUAKE_PROGS": 2, "FS_QUAKE_CROSS": 3}
+MODES = {"FS_QUAKE_MAPS": 1, "FS_QUAKE_PROGS": 2, "FS_QUAKE_CROSS": 3, "FS_QUAKE_PLAYER": 4}
 
 
 def function(text, signature):
@@ -97,7 +97,8 @@ def source_checks(src):
     # (label, desc, game, startmap, classes)
     want = {"quake-pure": (2, '"start"', "false"),
             "quake-cross": (3, '"e1m1"', "true"),
-            "quake-maps": (1, '"e1m1"', "true")}
+            "quake-maps": (1, '"e1m1"', "true"),
+            "quake-player": (4, '"demo1"', "false")}
     for g, (mode, startmap, classes) in want.items():
         r = menu_games.get(g)
         if games.get(g) != mode:
@@ -105,8 +106,6 @@ def source_checks(src):
         if not r or r[3] != startmap or r[4] != classes:
             errs.append("%s starts %s (classes %s), want %s (%s)" %
                         (g, r and r[3], r and r[4], startmap, classes))
-    if not any(r[2] == "NULL" for r in rows):
-        errs.append("the unbuilt reverse crossover row (#1174) is gone")
 
     # The server follows the mount, not the command line.
     for name, text in (("pr_edict.c", pr), ("menu.c", menu)):
@@ -443,6 +442,12 @@ MUTANTS = [
      '"quake-cross",\t"e1m1",\t\ttrue', '"quake-cross",\t"e1m1",\t\tfalse', 1),
     ("modes swapped in quakefs.rs", "rs",
      '(c"quake-cross", FS_QUAKE_CROSS)', '(c"quake-cross", FS_QUAKE_PROGS)', 1),
+    ("the Quake player mode (#1174) loses its gamedir", "rs",
+     '    (c"quake-player", FS_QUAKE_PLAYER),\n', '', 1),
+    ("the Quake player mode starts on a Quake map", "menu",
+     '"quake-player",\t"demo1"', '"quake-player",\t"e1m1"', 1),
+    ("the Quake player mode asks for a Hexen II class", "menu",
+     '"quake-player",\t"demo1",\tfalse', '"quake-player",\t"demo1",\ttrue', 1),
     ("the server reads the command line again", "pr",
      "if (FS_QuakeMode () != FS_QUAKE_PROGS && FS_QuakeMode () != FS_QUAKE_CROSS)",
      'if (!COM_CheckParm("-quakeprogs") && !COM_CheckParm("-quakecross"))', 1),

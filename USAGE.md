@@ -97,8 +97,8 @@ as a Hexen II mod.
 Pick a mode to switch the whole game to it, the same way picking a mod
 does. The game returns to the main menu. **New Game** starts that mode's
 first map, and **Load** and **Save** use that mode's own save slots. Each
-mode is a game directory of its own (`quake-pure`, `quake-cross` and
-`quake-maps` under the userdir), so modes never share saves or
+mode is a game directory of its own (`quake-pure`, `quake-cross`,
+`quake-player` and `quake-maps` under the userdir), so modes never share saves or
 `config.cfg` with each other or with Hexen II. To go back, open
 **Mods > Hexen II**. This drops every Quake PAK and reloads Hexen II's
 gamecode, palette, HUD and sounds.
@@ -107,11 +107,11 @@ gamecode, palette, HUD and sounds.
 |---|---|---|
 | Quake | The Quake player against Quake's monsters, on Quake's maps (#997) | `start`, Quake's skill hub |
 | Crossover | A Hexen II class against Quake's monsters (#998) | the class and difficulty menus, then `e1m1` |
-| Reverse crossover | The Quake player against Hexen II's monsters. **Not built yet** (#1174), so it is shown dimmed | |
+| Reverse crossover | The Quake player against Hexen II's monsters, on Hexen II's maps (#1174) | `demo1` at the current skill, with no class menu |
 | Quake maps | A Hexen II class against Hexen II's monsters on Quake's maps (#1175) | the class and difficulty menus, then `e1m1` |
 
-All the modes still use Hexen II's HUD, menus and console font. Quake's
-own HUD is part of #997. The browser build shows the Quake row as
+Every mode keeps Hexen II's menus and console font. Quake and Reverse
+crossover draw Quake's status bar, and the other modes draw Hexen II's. The browser build shows the Quake row as
 `(desktop)`: it cannot import a Quake install yet.
 
 The command-line switches below stay for scripts and tests. They choose a
@@ -178,7 +178,8 @@ armor, ammunition, weapons, keys, powerups, the face, the scoreboard
 The network protocol is still Hexen II's. Loading a Hexen II map selects
 its usual gamecode and its own status bar.
 
-To play Hexen II's own maps as the Quake player, use
+To play Hexen II's own maps as the Quake player, pick **Reverse
+crossover** in **Mods > Quake**, or use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeplayer +map demo1`.
 This experimental mode runs the Quake player, weapons, armor and damage
 rules from the archive's gamecode against Hexen II's monsters, triggers
