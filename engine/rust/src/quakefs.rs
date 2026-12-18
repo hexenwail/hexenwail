@@ -3547,6 +3547,9 @@ extern "C" {
     /// Whether this build has a console of its own, which exists only after
     /// FS_Init: the client.  The servers' console is the terminal.
     fn QuakeFS_TargetHasConsole() -> c_int;
+    /// Where Quake's data belongs instead of `game`/`-game`: the client's
+    /// Mods > Quake, or a server's -quakemaps.
+    fn QuakeFS_TargetQuakeDataHint() -> *const c_char;
     fn QuakeFS_TargetVidLock();
     fn QuakeFS_TargetStartupScript() -> *const c_char;
     fn QuakeFS_TargetShowList(num: c_int, list: *const *const c_char);
@@ -4253,8 +4256,9 @@ unsafe extern "C" fn Host_Game_f() {
         {
             CON_Printf(
                 PRINT_NORMAL,
-                c"\"%s\" holds Quake's data, not a Hexen II mod: point quake_path at it and pick a mode from Mods > Quake\n".as_ptr(),
+                c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
                 dir,
+                QuakeFS_TargetQuakeDataHint(),
             );
             return;
         }
@@ -5484,8 +5488,9 @@ unsafe fn fs_startup_game(dir: *const c_char) {
         q_snprintf(
             notice,
             512,
-            c"\"%s\" holds Quake's data, not a Hexen II mod: point quake_path at it and pick a mode from Mods > Quake\n".as_ptr(),
+            c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
             dir,
+            QuakeFS_TargetQuakeDataHint(),
         );
         return;
     }

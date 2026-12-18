@@ -152,6 +152,9 @@ void QuakeFS_TargetSetHwServerinfo (const char *dir) { (void)dir; }
  * the dedicated builds, where the C has no such code at all, get a no-op.
  *==========================================================================*/
 
+/* Quake's data on a server, whose Quake PAK comes from the command line */
+#define	QUAKEFS_SERVER_QUAKE_HINT	"start the server with -quakemaps <that folder>/pak0.pak instead"
+
 #if defined(SERVERONLY)
 
 void QuakeFS_TargetClientReset (void) { }
@@ -165,6 +168,12 @@ void QuakeFS_TargetEndDisc (void) { }
 const char *QuakeFS_TargetGameUnusable (void) { return NULL; }
 /* the servers' console is the terminal, there from the start */
 int QuakeFS_TargetHasConsole (void) { return 0; }
+/* a server has no quake_path or Mods menu: its Quake PAK comes from the
+ * command line (#1244) */
+const char *QuakeFS_TargetQuakeDataHint (void)
+{
+	return QUAKEFS_SERVER_QUAKE_HINT;
+}
 
 #else	/* !SERVERONLY */
 
@@ -343,6 +352,16 @@ const char *QuakeFS_TargetGameUnusable (void)
 int QuakeFS_TargetHasConsole (void)
 {
 	return 1;
+}
+
+/* the client's own way in, unless it runs as a dedicated server (#1244) */
+const char *QuakeFS_TargetQuakeDataHint (void)
+{
+	extern qboolean isDedicated;
+
+	if (isDedicated)
+		return QUAKEFS_SERVER_QUAKE_HINT;
+	return "point quake_path at it and pick a mode from Mods > Quake";
 }
 
 #endif	/* !SERVERONLY */
