@@ -56,6 +56,10 @@ cvar_t	gl_particles = {"gl_particles", "1", CVAR_ARCHIVE};
  * linkage: the software R_DrawParticles honours it too. */
 cvar_t	r_drawparticles = {"r_drawparticles", "1", CVAR_ARCHIVE};
 
+/* Sprite intersections in d_sprite.c, in view-space world units. */
+cvar_t	r_softparticles = {"r_softparticles", "0", CVAR_ARCHIVE};
+cvar_t	r_softparticles_scale = {"r_softparticles_scale", "8", CVAR_ARCHIVE};
+
 /* Liquid surface turbulence in d_scan.c, separate from r_waterwarp. */
 cvar_t	gl_waterwarp_speed = {"gl_waterwarp_speed", "0.5", CVAR_ARCHIVE};
 cvar_t	gl_waterwarp_amount = {"gl_waterwarp_amount", "0.5", CVAR_ARCHIVE};
@@ -99,7 +103,6 @@ cvar_t	r_hdr = {"r_hdr", "0", CVAR_ARCHIVE};
 cvar_t	r_hdr_exposure = {"r_hdr_exposure", "1", CVAR_ARCHIVE};
 cvar_t	gl_overbright_models = {"gl_overbright_models", "1", CVAR_ARCHIVE};
 cvar_t	gl_coloredlight = {"gl_coloredlight", "1", CVAR_ARCHIVE};
-cvar_t	r_softparticles = {"r_softparticles", "0", CVAR_ARCHIVE};
 /* --- end of the GPU-only knobs --- */
 
 /* The renderer this build runs.  Kept out of the GPU-only block above on
@@ -156,6 +159,7 @@ void R_SoftWebInitCvars (void)
 	Cvar_RegisterVariable (&gl_overbright_models);
 	Cvar_RegisterVariable (&gl_coloredlight);
 	Cvar_RegisterVariable (&r_softparticles);
+	Cvar_RegisterVariable (&r_softparticles_scale);
 	Cvar_RegisterVariable (&gl_waterwarp_speed);
 	Cvar_RegisterVariable (&gl_waterwarp_amount);
 	Cvar_RegisterVariable (&scr_demobar_timeout);

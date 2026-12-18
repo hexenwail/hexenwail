@@ -7,6 +7,7 @@ entity_t cl_entities[MAX_EDICTS], *cl_visedicts[MAX_VISEDICTS], *currententity;
 int cl_numvisedicts;
 dlight_t cl_dlights[MAX_DLIGHTS];
 cvar_t chase_active, r_dlight_occlusion, map_checks;
+cvar_t r_softparticles, r_softparticles_scale;
 vec3_t modelorg, r_entorigin;
 
 static int aliases, sprites;
@@ -74,6 +75,16 @@ static void CheckAlphaSort (void)
 	CheckOrder (0, 0, original);
 	CheckOrder (1, 1, original);
 	CheckOrder (1, 0, sorted);
+
+	/* A soft sprite needs the opaque alias depth even if the sprite
+	 * was listed first. Sub-unit fade distances disable the effect. */
+	entity_t *soft[] = {&opaque_alias, &distant, &cutout, &tie_sprite, &tie_alias, &opaque_sprite, &close};
+	r_softparticles.integer = 1;
+	r_softparticles_scale.value = 8;
+	CheckOrder (1, 0, soft);
+	r_softparticles_scale.value = 0.5f;
+	CheckOrder (1, 0, sorted);
+	r_softparticles.integer = 0;
 
 	/* A solid override moves the near alias into the first pass. An
 	 * explicitly faded, otherwise opaque entity goes into the sort. */

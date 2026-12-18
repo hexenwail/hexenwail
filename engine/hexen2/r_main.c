@@ -776,10 +776,12 @@ static void R_DrawEntitiesOnList (void)
 		case mod_sprite:
 #ifdef WEBSOFT
 		{
-			int coverage = R_SpriteCoverage (currententity);
+			int coverage = R_SpriteCoverage (R_SpriteAlpha (currententity));
 			if (!coverage)
 				continue;
-			if (coverage < 16)
+			/* Even a solid sprite needs the opaque models' depths
+			 * before it can fade against them. */
+			if (coverage < 16 || R_SoftSpritesEnabled (r_softparticles.integer, r_softparticles_scale.value))
 				break;
 		}
 #else

@@ -33,6 +33,36 @@ static sspan_t	*sprite_spans;
 static void D_SpriteDrawSpansT (sspan_t *pspan);
 static void D_SpriteDrawSpansT2 (sspan_t *pspan);
 
+#ifdef WEBSOFT
+/* The z buffer holds 32768 / view distance. Subtract the two distances
+ * over a common denominator, so only samples inside the fade need a
+ * divide. Nonpositive scene depth is background, not a surface. */
+static inline void D_SoftSpritePixel (byte *dest, byte texel, int x, int y,
+				     int scenezi, int spritezi, float scale, float alpha, int coverage)
+{
+	int threshold = coverage < 0 ? 16 : coverage;
+
+	if (spritezi <= 0)
+		return;
+	if (scenezi > 0)
+	{
+		float gap = (spritezi - scenezi) * scale;
+		float product = spritezi * scenezi;
+		if (gap < product)
+			threshold = Stipple_Threshold ((coverage < 0 ? 1.0f : alpha) * (gap / product));
+	}
+	if (threshold < 16 && !Stipple_Passes (x, y, threshold))
+		return;
+
+	/* Like GL's translucent pass, leave the scene depth intact for
+	 * subsequent sprites, including where this one reaches full alpha. */
+	if (coverage < 0 && ((currententity->drawflags & DRF_TRANSLUCENT) || (texel & 1)))
+		*dest = mainTransTable[(texel << 8) + *dest];
+	else
+		*dest = texel;
+}
+#endif
+
 /*
 =====================
 D_SpriteDrawSpans
@@ -49,10 +79,18 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	byte		btemp;
 	short		*pz;
 #ifdef WEBSOFT
-	const int	coverage = R_SpriteCoverage (currententity);
+	const float	alpha = R_SpriteAlpha (currententity);
+	const int	coverage = R_SpriteCoverage (alpha);
+	float		softscale = 0;
 	if (coverage == 0)
 		return;
-	if (coverage < 0)
+	if (R_SoftSpritesEnabled (r_softparticles.integer, r_softparticles_scale.value))
+	{
+		if (!(d_zistepu > -1 && d_zistepu < 1))
+			return;
+		softscale = 32768.0f / r_softparticles_scale.value;
+	}
+	else if (coverage < 0)
 	{
 		if (currententity->drawflags & DRF_TRANSLUCENT)
 			D_SpriteDrawSpansT (pspan);
@@ -92,6 +130,16 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 		sdivz = d_sdivzorigin + dv*d_sdivzstepv + du*d_sdivzstepu;
 		tdivz = d_tdivzorigin + dv*d_tdivzstepv + du*d_tdivzstepu;
 		zi = d_ziorigin + dv*d_zistepv + du*d_zistepu;
+#ifdef WEBSOFT
+		if (softscale)
+		{
+			/* Both ends must fit the positive signed fixed-point
+			 * depth range before projecting or converting to int. */
+			float lastzi = zi + (count - 1) * d_zistepu;
+			if (!(zi >= 1.0f / 32768 && zi < 1 && lastzi >= 1.0f / 32768 && lastzi < 1))
+				goto NextSpan;
+		}
+#endif
 		z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
@@ -184,9 +232,12 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 					if (*pz <= (izi >> 16))
 					{
 #ifdef WEBSOFT
+						if (softscale)
+							D_SoftSpritePixel (pdest, btemp, (int)(pdest - row), pspan->v,
+									   *pz, izi >> 16, softscale, alpha, coverage);
 						/* Keep the stipple aligned across clipped spans.
 						 * Only solid sprites write depth. */
-						if (coverage < 16)
+						else if (coverage < 16)
 						{
 							if (Stipple_Passes ((int)(pdest - row), pspan->v, coverage))
 								*pdest = btemp;
@@ -200,7 +251,12 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 					}
 				}
 
+#ifdef WEBSOFT
+				/* The unused step past the last pixel can overflow. */
+				izi = (int)((unsigned)izi + izistep);
+#else
 				izi += izistep;
+#endif
 				pdest++;
 				pz++;
 				s += sstep;
