@@ -130,7 +130,10 @@ crossover draw Quake's status bar, and the other modes draw Hexen II's. The brow
 `(desktop)`: it cannot import a Quake install yet.
 
 The command-line switches below stay for scripts and tests. They choose a
-mode for the whole session while the game directory stays `data1`.
+mode for the whole session while the game directory stays `data1`,
+except `-quakeplayer`, which plays in `quake-player` as the menu row does
+(unless `-game` names another directory), so its New Game asks Quake's
+skill and its saves stay apart.
 Switching to a Quake mode in the menu replaces that mode, and switching
 back to any other game directory restores it. `-game quake-cross` (or
 another mode's directory) opens that mode's saves but mounts no Quake

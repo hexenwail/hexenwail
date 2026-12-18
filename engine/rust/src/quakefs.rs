@@ -4384,6 +4384,16 @@ pub unsafe extern "C" fn FS_QuakeModeForGame(dir: *const c_char) -> c_int {
     FS_QUAKE_NONE
 }
 
+/// The gamedir a mode plays in, from FS_QUAKE_GAMES.
+fn fs_quake_game_for_mode(mode: c_int) -> &'static CStr {
+    for (name, m) in FS_QUAKE_GAMES {
+        if m == mode {
+            return name;
+        }
+    }
+    c"data1"
+}
+
 /// Resolve the `quake_path` setting to a PAK file: the file itself, or
 /// PAK0.PAK inside it or inside its id1, in either case (quakestore's
 /// find_pak0).  False when the setting is empty or names nothing usable.
@@ -5264,6 +5274,18 @@ pub unsafe extern "C" fn FS_Init() {
     let mut i = COM_CheckParm(c"-game".as_ptr());
     if i == 0 {
         i = COM_CheckParm(c"-mod".as_ptr());
+    }
+    // -quakeplayer plays in the mode's own gamedir, as the menu row's `game
+    // quake-player` does, so New Game asks Quake's skill and saves stay apart
+    // (#1174).  The other switches stay in data1: tools/crossover_trace
+    // stages its maps and progs there.  -game/-mod still win, and the menu's
+    // registered-only gate applies here too.
+    if i == 0
+        && QuakeFS_TargetIsH2W() == 0
+        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER
+        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0
+    {
+        FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER).as_ptr());
     }
     if i != 0 {
         // only registered versions can do -game/-mod
