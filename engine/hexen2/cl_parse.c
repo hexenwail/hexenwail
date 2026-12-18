@@ -160,16 +160,14 @@ void CL_SetLightstyleLevels (lightstyle_t *ls)
 	int		total = 0, i;
 	char		peak;
 
-	if (len > 0 && (map[0] == '1' || map[0] == '2' || map[0] == '3'))
+	if (CL_LightstyleHasRate (ls))
 	{
 		map++;
 		len--;
 	}
 
 	if (len <= 0)
-	{	/* no frames, or a rate prefix and nothing after it.  256 is what
-		 * R_AnimateLight uses for "no style def", and 'a' + 256/22 is
-		 * past 'z', so name the level that maps back onto it. */
+	{	/* No frames. R_AnimateLight uses 256 directly, even in flat modes. */
 		ls->average = ls->peak = 'a' + (256 / 22);
 		return;
 	}

@@ -455,8 +455,6 @@ static inline float R_TranslucentAlpha (float value)
 extern	cvar_t	r_litwater;
 extern	cvar_t	r_skyalpha;
 extern	cvar_t	r_dynamic;
-extern	cvar_t	r_lerplightstyles;
-extern	cvar_t	r_flatlightstyles;	/* uhexen2-a5nn.11 */
 extern	cvar_t	r_oldskyleaf;		/* uhexen2-a5nn.11 */
 extern	cvar_t	r_drawparticles;	/* uhexen2-a5nn.11 */
 extern	cvar_t	r_farclip;
@@ -726,7 +724,6 @@ void R_MarkLights (dlight_t *light, int lnum, mnode_t *node, const entity_t *ent
  * frustum[].  R_PushDlights needs them before R_SetFrustum runs.  uhexen2-137k */
 void R_BuildFrustum (const vec3_t origin, const vec3_t pn, const vec3_t right,
 		     const vec3_t up, float fov_x, float fov_y, mplane_t out[4]);
-void R_AnimateLight(void);
 float R_LightPointColor (vec3_t p, lightcache_t *cache);
 void R_ClearLightProbes (void);
 float R_AddLightProbe (const vec3_t pos, float ambient);

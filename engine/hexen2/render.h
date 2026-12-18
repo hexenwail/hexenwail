@@ -218,6 +218,8 @@ void R_NewMap (void);
 
 void R_InitSky (struct texture_s *mt);	// called at level load
 
+extern	cvar_t	r_lerplightstyles, r_flatlightstyles;
+void R_AnimateLight (void);
 void R_PushDlights (void);
 
 void R_AddEfrags (entity_t *ent);

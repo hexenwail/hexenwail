@@ -144,6 +144,11 @@ dynamic lights on live torch entities, including models added through
 It does not change baked lighting on static scenery. The software renderer
 has no glow orbs or glow intensity setting.
 
+Map lights now fade between frames by default, as in WebGL2. Set
+`r_lerplightstyles 0` for the old stepped lighting. To hold lights steady
+instead, use `r_flatlightstyles 1` (average) or `2` (peak). The smoothing
+preference is saved; steady lighting lasts only for the session.
+
 In single-player, use `r_fullbright 1` to see textures without lighting.
 This includes alias models such as pickups, monsters and your weapon.
 Skin colours and transparency still apply. Use `r_fullbright 0` to restore

@@ -453,6 +453,15 @@ jobs:
             engine/h2shared/d_scan.c engine/h2shared/d_vars.c engine/hexen2/r_soft_web.c -lm
           ./soft_liquid_test
 
+      - name: Test map lighting rates, interpolation and steady levels
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o lightstyles_test engine/tests/lightstyles_test.c \
+            engine/h2shared/r_lightstyles.c engine/hexen2/cl_parse.c -lm
+          ./lightstyles_test
+
       - name: Test software alias model lighting
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
