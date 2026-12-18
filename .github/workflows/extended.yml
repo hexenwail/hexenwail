@@ -57,6 +57,9 @@ jobs:
       - name: Pure Quake has Quake's menus, the other Quake modes Hexen II's
         run: python3 tools/test_quake_menus.py
 
+      - name: Quake's data is no Hexen II mod, and a game switch is never fatal
+        run: python3 tools/test_quake_data_dir.py
+
       - name: Quake maps play Quake's CD track
         run: python3 tools/test_quake_music.py
 
