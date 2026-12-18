@@ -32,6 +32,7 @@ option(USE_CODEC_FLAC "Enable FLAC codec" ON)
 option(USE_CODEC_XMP "Enable tracker music via libxmp" ON)
 option(USE_CODEC_UMX "Enable Unreal UMX container support" ON)
 option(USE_CODEC_OPUS "Enable Opus codec" ON)
+option(USE_CODEC_FFMPEG "Enable additional music formats via FFmpeg 6 or newer" OFF)
 option(USE_FLUIDSYNTH "Use FluidSynth as the MIDI driver when available" ON)
 # BGM tier 2 only: activated solely on targets where no MIDI driver claims
 # tier 1 (no FluidSynth, or WASM).  FluidSynth always wins where present.
@@ -200,6 +201,7 @@ if(EMSCRIPTEN)
     set(USE_ALSA OFF)
     set(USE_CODEC_FLAC OFF)
     set(USE_CODEC_OPUS OFF)
+    set(USE_CODEC_FFMPEG OFF)
     set(USE_CODEC_XMP OFF)
     # -sUSE_SDL=3 is already on the link line, but Emscripten's SDL3 port only
     # puts SDL3/*.h on the include path when the flag is present at *compile*
@@ -888,6 +890,14 @@ if(USE_SOUND)
     if(USE_CODEC_OPUS)
         list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_opus.c)
         add_definitions(-DUSE_CODEC_OPUS)
+    endif()
+
+    if(USE_CODEC_FFMPEG)
+        # Explicit opt-in: don't silently build a client without this backend.
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+            libavformat>=60 libavcodec>=60 libavutil>=58 libswresample>=4)
+        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_ffmpeg.c)
     endif()
 
     # Platform-specific sound (SDL3 on all platforms)
@@ -1644,6 +1654,11 @@ elseif(UNIX)
     endif()
 endif()
 
+if(USE_SOUND AND USE_CODEC_FFMPEG)
+    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE USE_CODEC_FFMPEG)
+    target_link_libraries(${EXECUTABLE_NAME} PRIVATE PkgConfig::FFMPEG)
+endif()
+
 # FluidSynth MIDI
 if(USE_SOUND AND FLUIDSYNTH_FOUND)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_LIBRARIES})
@@ -1838,6 +1853,7 @@ message(STATUS "MIDI fallback codec (libTiMidity): ${TIMIDITY_CODEC_ENABLED}")
 message(STATUS "Tracker (libxmp): ${USE_CODEC_XMP}")
 message(STATUS "UMX container:    ${USE_CODEC_UMX}")
 message(STATUS "Opus codec:       ${USE_CODEC_OPUS}")
+message(STATUS "FFmpeg music:     ${USE_CODEC_FFMPEG}")
 message(STATUS "Dedicated server: ${BUILD_DEDICATED}")
 message(STATUS "=============================")
 message(STATUS "")
