@@ -30,7 +30,7 @@ for target in hexenwail h2ded hwsv; do
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -122,11 +122,15 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" 1
         done
     done
-    # hwsv still provides its own C input init and client send loop.
+    # hwsv still provides its own C input init.  The client send loop and
+    # client data block are every archive's: Hexen II's sv_main_datagram.rs,
+    # HexenWorld's sv_send_hw.rs.
     check_count "$archive" SV_UserInit "$h2"
     check_count "$binary" SV_UserInit 1
-    check_count "$archive" SV_SendClientMessages "$h2"
-    check_count "$binary" SV_SendClientMessages 1
+    for sym in SV_SendClientMessages SV_WriteClientdataToMessage; do
+        check_count "$archive" "$sym" 1
+        check_count "$binary" "$sym" 1
+    done
     # the connect/signon port (#469 slice D): the archive carries these in the
     # Hexen II targets only.  hwsv's binary has none of them except
     # SV_ModelIndex, which is HexenWorld's own C in sv_init.c; the Hexen II
@@ -168,6 +172,7 @@ for target in hexenwail h2ded hwsv; do
     # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
     # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).
     for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect \
+            SV_FindModelNumbers SV_SendMessagesToAll \
             SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPackedEntities \
             SV_ResolveAlphaField SV_EmitPacketEntities SV_WriteInventory \
             SV_WriteEntitiesToClient; do
@@ -176,6 +181,11 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$archive" sv_alpha_field_ofs 0
     check_count "$binary" sv_alpha_field_ofs "$hwents"
+    # The model numbers SV_FindModelNumbers sets are sv_send_hw_target.c's.
+    for sym in sv_playermodel sv_magicmissmodel sv_ravenmodel sv_raven2model; do
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" "$hwents"
+    done
     # Slice H1 likewise: HexenWorld's sv_main.c scoreboard and userinfo
     # functions, which hwsv's own C defined before.  Hexen II has none.
     for sym in SV_CalcPing SV_FullClientUpdate SV_ExtractFromUserinfo; do

@@ -147,9 +147,9 @@ hwents_symbols=(SV_FatPVS SV_AddMissileUpdate SV_EmitPackedEntities SV_ClearPack
 # SV_SpawnServer, SV_EmitPacketEntities for SV_WriteEntitiesToClient;
 # SV_WriteDelta is private to sv_ents_hw.rs.
 hwdelta_symbols=(SV_ResolveAlphaField SV_EmitPacketEntities)
-# Slice G3: HexenWorld's alone, for sv_send.c's SV_UpdateToReliableMessages.
+# Slice G3: HexenWorld's alone, for sv_send_hw.rs's SV_UpdateToReliableMessages.
 hwinv_symbols=(SV_WriteInventory)
-# Slice G4: HexenWorld's alone, for sv_send.c's SV_SendClientDatagram.
+# Slice G4: HexenWorld's alone, for sv_send_hw.rs's SV_SendClientDatagram.
 # SV_WritePlayersToClient is private to sv_ents_hw.rs, and the MGNET arm's
 # cardioid_rating is gone.
 hwplayers_symbols=(SV_WriteEntitiesToClient)
@@ -441,6 +441,32 @@ for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect "${sound_symbols
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq "$want" ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected $want" >&2; exit 1; }
 done
+# #1135: the frame updates and send loop are hwsv's archive's (sv_send_hw.rs),
+# and the HexenWorld sv_send.c object, which keeps the print functions,
+# defines none of them.  Its statics are private to the Rust, so the binary
+# has no symbol of those names either.
+hwsend_symbols=(SV_FindModelNumbers SV_WriteClientdataToMessage SV_SendClientMessages SV_SendMessagesToAll)
+hwsend_private=(SV_UpdateClientStats SV_SendClientDatagram ValidToShowName UpdatePIV
+	SV_UpdateToReliableMessages SV_CleanupEnts)
+for sym in "${hwsend_symbols[@]}"; do
+	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
+	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
+done
+objects=$(find "$engine_build" -path '*.dir/hexenworld/server/*' \( -name 'sv_send.c.o' -o -name 'sv_send.c.obj' \) | sort)
+[ -n "$objects" ] || { echo "FAIL: no HexenWorld sv_send.c object in the build" >&2; exit 1; }
+while IFS= read -r obj; do
+	osyms=$(nm "$obj")
+	for sym in "${hwsend_symbols[@]}" "${hwsend_private[@]}"; do
+		n=$(grep -cE " [Tt] $sym\$" <<<"$osyms" || true)
+		[ "$n" -eq 0 ] || { echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2; exit 1; }
+	done
+done <<<"$objects"
+bsyms=$(nm "$engine_build/bin/hwsv")
+for sym in "${hwsend_private[@]}"; do
+	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_send_hw.rs" >&2; exit 1; }
+done
+echo "  hwsv: the frame updates and send loop are sv_send_hw.rs's alone"
 # Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
 # none of them now.  The pattern anchors on the object's own source directory
 # (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's
