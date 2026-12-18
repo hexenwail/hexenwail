@@ -125,6 +125,9 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 	}
 
 	pr_strings = PR_CrossJoin (pr_strings, progs->numstrings, q->strings, p->numstrings, 1);
+	/* Quake's reserved words are addressed through H2's parameter block.
+	 * Their unused copies form the zero tail for old H2 scalar returns. */
+	memset (q->globals, 0, PR_GLOBALS_TAIL_SLACK * sizeof(*q->globals));
 	pr_globals = PR_CrossJoin (pr_globals, progs->numglobals, q->globals, p->numglobals, sizeof(*pr_globals));
 	PR_CrossSaveDefs (q, firstfield);
 	pr_functions = PR_CrossJoin (pr_functions, first, q->functions, p->numfunctions, sizeof(*pr_functions));
@@ -137,7 +140,7 @@ static void PR_CrossLink (pr_vmstate_t *q, sv_def_t *layout)
 	for (; layout->field; layout++)
 		set_address (layout, &G_FLOAT(layout->offset));
 	bad = PR_ValidateBytecode (pr_statements, progs->numstatements,
-			pr_functions, progs->numfunctions, progs->numglobals, true, 0);
+			pr_functions, progs->numfunctions, progs->numglobals, true, 0, NULL);
 	if (bad)
 		Host_Error ("Crossover link: %s", bad);
 	pr_cross_image = progs;

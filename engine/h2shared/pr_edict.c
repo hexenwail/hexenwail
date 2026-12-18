@@ -3254,7 +3254,9 @@ void ED_LoadFromFile (const char *data)
 		 * as map spawn entry points. */
 		if (progs == pr_cross_image && func && func - pr_functions >= pr_cross_first &&
 		    strcmp (PR_GetString(ent->v.classname), "monster_army") &&
-		    strcmp (PR_GetString(ent->v.classname), "monster_dog"))
+		    strcmp (PR_GetString(ent->v.classname), "monster_dog") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_knight") &&
+		    strcmp (PR_GetString(ent->v.classname), "monster_demon1"))
 			func = NULL;
 #endif
 
@@ -4879,6 +4881,11 @@ load_image:
 			pr_globals = padded;
 		}
 	}
+#ifndef H2W
+	/* Linking replaces the padded globals array. Retain the layout
+	 * so the server pointers can be rebound to the joined image. */
+	layout = def;
+#endif
 	for (; def && def->field; def++)
 		set_address (def, &G_FLOAT(def->offset));
 
