@@ -82,6 +82,7 @@ static void M_Menu_Mods_f (void);
 static void M_Menu_QuakeModes_f (void);
 static qboolean M_QuakeModesAvailable (void);
 static const char *M_QuakeStartMap (qboolean *classes);
+static qboolean M_QuakeSkillStep (void);
 static qboolean M_QuakeModes_MousePress (void);
 static void M_Menu_Maps_f (void);
 static void M_Menu_Search_f (void);
@@ -234,6 +235,16 @@ static const char *ClassNamesU[MAX_PLAYER_CLASS] =
 };
 
 #define	NUM_DIFFLEVELS		4
+
+/* Quake's four skills, as its start map's halls name them, for a Quake
+ * player starting on a map with no such hall (#1174). */
+static const char *QuakeSkillNames[NUM_DIFFLEVELS] =
+{
+	"EASY",
+	"NORMAL",
+	"HARD",
+	"NIGHTMARE"
+};
 
 static const char *DiffNames[MAX_PLAYER_CLASS][NUM_DIFFLEVELS] =
 {
@@ -1389,6 +1400,7 @@ static void M_Menu_Difficulty_f (void)
 
 static int	m_diff_cursor;
 static int	m_enter_portals = 0;
+static qboolean	m_diff_quake;	/* Quake's skill names, no class first */
 #define	DIFF_ITEMS	NUM_DIFFLEVELS
 
 static void M_Difficulty_Draw (void)
@@ -1396,6 +1408,13 @@ static void M_Difficulty_Draw (void)
 	int	f, i;
 
 	ScrollTitle("gfx/menu/title5.lmp");
+
+	if (m_diff_quake)
+	{
+		for (i = 0; i < NUM_DIFFLEVELS; ++i)
+			M_DrawBigString (72, 60 + (i * 20), QuakeSkillNames[i]);
+		goto cursor;
+	}
 
 	setup_class = cl_playerclass.integer;
 
@@ -1408,6 +1427,7 @@ static void M_Difficulty_Draw (void)
 	for (i = 0; i < NUM_DIFFLEVELS; ++i)
 		M_DrawBigString (72, 60 + (i * 20), DiffNames[setup_class][i]);
 
+cursor:
 	{ int h = M_MouseToMenuItem(menu_mouse_y, 60, 20, DIFF_ITEMS); if (h >= 0) m_diff_cursor = h; }
 	f = (int)(realtime * 10)%8;
 	M_DrawTransPic (43, 54 + m_diff_cursor * 20, Draw_CachePic(va("gfx/menu/menudot%i.lmp", f+1)) );
@@ -1437,7 +1457,10 @@ static void M_Difficulty_Key (int key)
 	case K_RIGHTARROW:
 		break;
 	case K_ESCAPE:
-		M_Menu_Class_f ();
+		if (m_diff_quake)
+			M_Menu_SinglePlayer_f ();
+		else
+			M_Menu_Class_f ();
 		break;
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
@@ -1496,6 +1519,7 @@ static int	class_flag;
 static void M_Menu_Class_f (void)
 {
 	class_flag = 0;
+	m_diff_quake = false;
 	Key_SetDest (key_menu);
 	m_state = m_class;
 }
@@ -2279,6 +2303,13 @@ static void M_ConfirmAction (confirm_action_t action)
 			qboolean	classes;
 			const char	*map = M_QuakeStartMap (&classes);
 
+			if (map && !classes && M_QuakeSkillStep ())
+			{
+				m_diff_quake = true;
+				m_enter_portals = 0;	/* demo1, not the mission pack's start */
+				M_Menu_Difficulty_f ();
+				break;
+			}
 			if (map && !classes)
 			{
 				m_state = m_none;
@@ -8801,14 +8832,15 @@ typedef struct
 	const char	*game;		/* its gamedir; NULL while not built */
 	const char	*startmap;	/* what New Game runs in it */
 	qboolean	classes;	/* New Game picks a Hexen II class first */
+	qboolean	skill;		/* else, New Game picks Quake's skill first */
 } quakemode_t;
 
 static const quakemode_t quake_modes[] =
 {
-	{ "Quake",		"Quake player vs Quake monsters",	"quake-pure",	"start",	false },	/* #997 */
-	{ "Crossover",		"Hexen II classes vs Quake monsters",	"quake-cross",	"e1m1",		true },		/* #998 */
-	{ "Reverse crossover",	"Quake player vs Hexen II monsters",	"quake-player",	"demo1",	false },	/* #1174 */
-	{ "Quake maps",		"Hexen II classes vs Hexen II monsters",	"quake-maps",	"e1m1",		true }		/* #1175 */
+	{ "Quake",		"Quake player vs Quake monsters",	"quake-pure",	"start",	false,	false },	/* #997 */
+	{ "Crossover",		"Hexen II classes vs Quake monsters",	"quake-cross",	"e1m1",		true,	false },	/* #998 */
+	{ "Reverse crossover",	"Quake player vs Hexen II monsters",	"quake-player",	"demo1",	false,	true },	/* #1174 */
+	{ "Quake maps",		"Hexen II classes vs Hexen II monsters",	"quake-maps",	"e1m1",		true,	false }	/* #1175 */
 };
 #define	QUAKE_MODES	((int)(sizeof(quake_modes) / sizeof(quake_modes[0])))
 #define	QUAKE_ROWS	(QUAKE_MODES + 1)	/* the data row, then the modes */
@@ -9310,6 +9342,15 @@ static void M_QuakeModes_Key (int key)
 		M_QuakeEnter (&quake_modes[quake_cursor - 1]);
 		break;
 	}
+}
+
+/* Whether New Game in this Quake mode asks Quake's skill first: the Quake
+ * player on a map that has no skill hall of its own. */
+static qboolean M_QuakeSkillStep (void)
+{
+	const quakemode_t	*m = M_QuakeModeForGame (fs_gamedir_nopath);
+
+	return m && m->skill && FS_QuakeMode () == FS_QuakeModeForGame (m->game);
 }
 
 /* New Game in a Quake mode starts that mode's map instead of demo1, and says

@@ -29,6 +29,9 @@ typedef struct
 	int	h2_entry[QP_NUM_ENTRIES];
 	int	q_entry[QP_NUM_ENTRIES];
 	int	h2_reenter;	/* Hexen II ClientReEnter: hub arrival, restart restore */
+	int	q_spawnpoint;	/* Quake SelectSpawnPoint */
+	int	h2_spawnpoint;	/* Hexen II SelectSpawnPoint */
+	int	q_respawn;	/* Quake respawn, after death */
 } qp_routes_t;
 
 /* Damage goes by target, not by who fired: the Quake player takes hits
@@ -50,6 +53,27 @@ static inline int QP_RouteDamage (const qp_routes_t *r, int callee, int targ_is_
 static inline float QP_QuadDamage (float damage, float quad_finished, float now)
 {
 	return quad_finished > now ? damage * 4 : damage;
+}
+
+/* Quake's SelectSpawnPoint knows nothing of Hexen II's hubs: it takes the
+ * first info_player_start. Hexen II's matches the spot to the startspot
+ * the changelevel named, so a hub return lands at the right door. Both
+ * take no arguments and return the spot. */
+static inline int QP_RouteSpawnPoint (const qp_routes_t *r, int callee)
+{
+	if (r->q_spawnpoint && callee == r->q_spawnpoint)
+		return r->h2_spawnpoint;
+	return callee;
+}
+
+/* Death in single player: Quake's respawn runs "restart", which reloads
+ * the map from scratch (here, the latest autosave). Hexen II's runs
+ * "restart restore", which puts the level back as it was entered, the
+ * Quake player's loadout included. Coop and deathmatch respawn in place,
+ * as in both games, so Quake's code keeps those. */
+static inline int QP_RespawnRestores (const qp_routes_t *r, int callee, int coop, int deathmatch)
+{
+	return r->q_respawn && callee == r->q_respawn && !coop && !deathmatch;
 }
 
 static inline int QP_RouteEntry (const qp_routes_t *r, int fnum)

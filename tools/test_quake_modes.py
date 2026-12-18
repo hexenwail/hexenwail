@@ -95,18 +95,42 @@ def source_checks(src):
     menu_games = {r[2].strip('"'): r for r in rows if r[2] != "NULL"}
     if set(menu_games) != set(games):
         errs.append("menu gamedirs %s != quakefs.rs %s" % (sorted(menu_games), sorted(games)))
-    # (label, desc, game, startmap, classes)
-    want = {"quake-pure": (2, '"start"', "false"),
-            "quake-cross": (3, '"e1m1"', "true"),
-            "quake-maps": (1, '"e1m1"', "true"),
-            "quake-player": (4, '"demo1"', "false")}
-    for g, (mode, startmap, classes) in want.items():
+    # (label, desc, game, startmap, classes, skill)
+    want = {"quake-pure": (2, '"start"', "false", "false"),
+            "quake-cross": (3, '"e1m1"', "true", "false"),
+            "quake-maps": (1, '"e1m1"', "true", "false"),
+            "quake-player": (4, '"demo1"', "false", "true")}
+    for g, (mode, startmap, classes, skill) in want.items():
         r = menu_games.get(g)
         if games.get(g) != mode:
             errs.append("%s is not mode %d in quakefs.rs" % (g, mode))
-        if not r or r[3] != startmap or r[4] != classes:
-            errs.append("%s starts %s (classes %s), want %s (%s)" %
-                        (g, r and r[3], r and r[4], startmap, classes))
+        if not r or len(r) != 6 or r[3:] != [startmap, classes, skill]:
+            errs.append("%s starts %s, want %s (classes %s, skill %s)" %
+                        (g, r and r[3:], startmap, classes, skill))
+
+    # Reverse crossover's New Game asks Quake's skill, by Quake's names,
+    # before demo1 (#1174); every other mode's path is unchanged.
+    try:
+        step = function(menu, "static qboolean M_QuakeSkillStep (void)")
+        if "m->skill && FS_QuakeMode () == FS_QuakeModeForGame (m->game)" not in step:
+            errs.append("the Quake skill step runs with no Quake PAK mounted")
+        newgame = function(menu, "static void M_ConfirmAction (confirm_action_t action)")
+        if not re.search(r"if \(map && !classes && M_QuakeSkillStep \(\)\)\s*\{\s*"
+                         r"m_diff_quake = true;\s*m_enter_portals = 0;[^\n]*\n\s*M_Menu_Difficulty_f \(\);",
+                         newgame):
+            errs.append("New Game in Reverse crossover skips Quake's skill menu")
+        if "m_diff_quake = false;" not in function(menu, "static void M_Menu_Class_f (void)"):
+            errs.append("a Hexen II New Game after Reverse crossover shows Quake's skill names")
+        if "QuakeSkillNames[i]" not in function(menu, "static void M_Difficulty_Draw (void)"):
+            errs.append("the Quake skill step draws Hexen II's class titles")
+        names = re.search(r"static const char \*QuakeSkillNames\[NUM_DIFFLEVELS\] =\s*\{(.*?)\};", menu, re.S)
+        if not names or re.findall(r'"([^"]*)"', names.group(1)) != ["EASY", "NORMAL", "HARD", "NIGHTMARE"]:
+            errs.append("Quake's skills are not Easy, Normal, Hard, Nightmare in order")
+        if not re.search(r"case K_ESCAPE:\s*if \(m_diff_quake\)\s*M_Menu_SinglePlayer_f \(\);",
+                         function(menu, "static void M_Difficulty_Key (int key)")):
+            errs.append("Escape from Quake's skill menu opens the class menu")
+    except ValueError as e:
+        errs.append("Quake skill step: %s" % e)
 
     # The server follows the mount, not the command line.
     for name, text in (("pr_edict.c", pr), ("menu.c", menu)):
@@ -453,6 +477,24 @@ MUTANTS = [
      '"quake-player",\t"demo1"', '"quake-player",\t"e1m1"', 1),
     ("the Quake player mode asks for a Hexen II class", "menu",
      '"quake-player",\t"demo1",\tfalse', '"quake-player",\t"demo1",\ttrue', 1),
+    ("the Quake player mode starts demo1 without asking the skill", "menu",
+     '"demo1",\tfalse,\ttrue }', '"demo1",\tfalse,\tfalse }', 1),
+    ("pure Quake asks the skill before its own skill hub", "menu",
+     '"start",\tfalse,\tfalse }', '"start",\tfalse,\ttrue }', 1),
+    ("New Game never opens the Quake skill step", "menu",
+     "if (map && !classes && M_QuakeSkillStep ())", "if (map && !classes && 0)", 1),
+    ("the Quake skill step ignores a missing PAK", "menu",
+     "return m && m->skill && FS_QuakeMode () == FS_QuakeModeForGame (m->game);",
+     "return m && m->skill;", 1),
+    ("the Quake skill step goes to the mission pack opening", "menu",
+     "\t\t\t\tm_enter_portals = 0;\t/* demo1", "\t\t\t\t/* demo1", 1),
+    ("a class New Game keeps Quake's skill names", "menu",
+     "\tclass_flag = 0;\n\tm_diff_quake = false;\n", "\tclass_flag = 0;\n", 1),
+    ("Quake's hardest skill is misnamed", "menu",
+     '\t"NIGHTMARE"\n', '\t"LORD"\n', 1),
+    ("Escape from Quake's skill menu opens the class menu", "menu",
+     "\t\tif (m_diff_quake)\n\t\t\tM_Menu_SinglePlayer_f ();\n\t\telse\n\t\t\tM_Menu_Class_f ();",
+     "\t\tM_Menu_Class_f ();", 1),
     ("the server reads the command line again", "pr",
      "if (FS_QuakeMode () != FS_QUAKE_PROGS && FS_QuakeMode () != FS_QUAKE_CROSS)",
      'if (!COM_CheckParm("-quakeprogs") && !COM_CheckParm("-quakecross"))', 1),

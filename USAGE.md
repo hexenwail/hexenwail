@@ -122,7 +122,7 @@ gamecode, palette, HUD and sounds.
 |---|---|---|
 | Quake | The Quake player against Quake's monsters, on Quake's maps (#997) | `start`, Quake's skill hub |
 | Crossover | A Hexen II class against Quake's monsters (#998) | the class and difficulty menus, then `e1m1` |
-| Reverse crossover | The Quake player against Hexen II's monsters, on Hexen II's maps (#1174) | `demo1` at the current skill, with no class menu |
+| Reverse crossover | The Quake player against Hexen II's monsters, on Hexen II's maps (#1174) | Quake's skill menu (Easy, Normal, Hard, Nightmare), then `demo1`; no class menu |
 | Quake maps | A Hexen II class against Hexen II's monsters on Quake's maps (#1175) | the class and difficulty menus, then `e1m1` |
 
 Every mode keeps Hexen II's menus and console font. Quake and Reverse
@@ -216,6 +216,20 @@ Invincibility and Invisibility become Quad, Pentagram and Ring of
 Shadows, and the other artifacts are gone. The status bar is Quake's; the
 end-of-level screens stay Hexen II's. Load these saves with the same
 gamecode, Quake PAK and `-quakeplayer` option.
+
+The Quake player has no Hexen II class, so he collects the placements
+meant for every class. Returning to a hub level puts him at the entrance
+he came through, carrying his weapons and ammo; Quake's own rule drops
+keys and powerups at each level change. Dying in single player restarts
+the level as he entered it, as it does for a Hexen II class.
+
+Some of Quake isn't there, by design. Hexen II's maps hold nothing that
+becomes the plain shotgun, super nailgun, lightning gun or cells. The
+artifacts with no Quake match are removed, not replaced, and pickups
+that Hexen II's code drops while you play (from broken pots, for
+instance) stay Hexen II's. Hexen II experience and levels do nothing
+for the Quake player. He can't crouch, so spots reachable only by
+crouching are out of reach, and Hexen II's climbing isn't his (#1203).
 Quake maps aren't affected by this option.
 
 ## External textures

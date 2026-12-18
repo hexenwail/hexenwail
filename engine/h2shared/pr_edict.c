@@ -3964,6 +3964,11 @@ void ED_LoadFromFile (const char *data)
 			skip = 0;
 
 			#ifndef SERVERONLY
+#if !defined(H2W)
+			/* The Quake player has no Hexen II class, so every class's
+			 * placements are his (#1174). */
+			if (progs != pr_qplayer_image)
+#endif
 			switch (cl_playerclass.integer)
 			{
 			case CLASS_PALADIN:
