@@ -8826,6 +8826,7 @@ static int	quake_cursor;
 static char	quake_found[MAX_OSPATH];	/* the PAK quake_path resolved to, or "" */
 static int	quake_probe = -1;		/* FS_QuakeProbe of quake_path; -1 unknown */
 static int	quake_registered;		/* ...and whether PAK1 makes it registered */
+static int	quake_from;			/* where it found the PAK, FS_QUAKE_FROM_* */
 static qboolean	quake_editing;
 static int	quake_pending = -1;		/* mode to enter once the path works */
 static char	quake_edit[QUAKE_PATH_MAX];
@@ -8975,8 +8976,11 @@ static void M_QuakeModes_Init (void)
 static int M_QuakeProbe (void)
 {
 	if (quake_probe < 0)
+	{
 		quake_probe = FS_QuakeProbe (quake_path.string, quake_found, sizeof(quake_found),
 					     &quake_registered);
+		quake_from = FS_QuakeFoundFrom ();
+	}
 	return quake_probe;
 }
 
@@ -9030,13 +9034,36 @@ static void M_Menu_QuakeModes_f (void)
 	}
 }
 
+/* Which install an unset quake_path found (#1186); the path line above it
+ * shows the PAK itself. */
+static const char *M_QuakeFoundText (void)
+{
+	if (quake_registered)
+	{
+		switch (quake_from)
+		{
+		case FS_QUAKE_FROM_STEAM:	return "Found registered Quake (Steam)";
+		case FS_QUAKE_FROM_GOG:		return "Found registered Quake (GOG)";
+		default:			return "Found Quake (registered)";
+		}
+	}
+	switch (quake_from)
+	{
+	case FS_QUAKE_FROM_BASEDIR:		return "Found id1 in the Hexen II folder";
+	case FS_QUAKE_FROM_STEAM:		return "Found Quake (Steam)";
+	case FS_QUAKE_FROM_STEAM_RERELEASE:	return "Found Quake (Steam rerelease)";
+	case FS_QUAKE_FROM_GOG:			return "Found Quake (GOG)";
+	case FS_QUAKE_FROM_GOG_ENHANCED:	return "Found Quake (GOG Enhanced)";
+	case FS_QUAKE_FROM_EPIC:		return "Found Quake (Epic Games Store)";
+	default:				return "Found Quake's PAK0.PAK";
+	}
+}
+
 static const char *M_QuakeProbeText (int probe)
 {
 	switch (probe)
 	{
-	case FS_QUAKE_PROBE_OK:		return quake_registered ? "Found Quake (registered)"
-						: quake_path.string[0] ? "Found Quake's PAK0.PAK"
-						: "Found id1 in the Hexen II folder";
+	case FS_QUAKE_PROBE_OK:		return M_QuakeFoundText ();
 	case FS_QUAKE_PROBE_UNSET:	return "Put id1 in the Hexen II folder";
 	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
 	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: not supported";

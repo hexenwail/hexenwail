@@ -94,6 +94,21 @@ stored in `<userdir>/quakepath.cfg` and shared by every game and mod. On
 Windows that file is in the Hexen II folder itself. `id1` is not listed
 as a Hexen II mod.
 
+With `quake_path` unset and no `id1` in the Hexen II folder, Hexenwail
+looks for Quake where a store installed it, the way Ironwail does: Steam
+(on Linux and macOS under `~/.steam/steam`, `~/.local/share/Steam` or
+their Flatpak copies; on Windows where the registry says), then GOG, then
+the Epic Games Store (both Windows only). The original Quake from Steam
+or GOG is tried before any 2021 rerelease (Steam's `rerelease` folder,
+GOG's Quake Enhanced, Epic), and the first `PAK0.PAK` that is really
+Quake's is used. The menu says which one it found, for example
+"Found Quake (Steam)", and typing a path still overrides it. Only the
+path is used: nothing is copied. `-steam`, `-gog` or `-epic` searches
+only that store, and `-nosteam`, `-nogog` or `-noepic` (`-noegs`) skips
+it. A rerelease is picked only when no original is found, and is then
+refused as above. The dedicated servers do not search: they take the PAK
+from `-quakemaps`.
+
 Pick a mode to switch the whole game to it, the same way picking a mod
 does. The game returns to the main menu. **New Game** starts that mode's
 first map, and **Load** and **Save** use that mode's own save slots. Each

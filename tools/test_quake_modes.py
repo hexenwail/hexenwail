@@ -16,7 +16,8 @@ to work, without game data:
   - the Mods scan skips the modes' gamedirs and adds the fixed Quake row;
   - QuakePath_ParseLine, compiled from menu.c, reads quakepath.cfg strictly;
   - Quake is found relative to the Hexen II folder (the basedir): an unset
-    quake_path looks for <basedir>/id1, a relative one is under the basedir,
+    quake_path looks for <basedir>/id1 (then a store's install, which
+    test_quake_store.py covers), a relative one is under the basedir,
     an absolute one is used as is.  fs_quake_path_kind is compiled from
     quakefs.rs with rustc, QuakePath_Relative (a path typed inside the
     basedir is saved relative) from menu.c;
@@ -162,8 +163,10 @@ def source_checks(src):
             errs.append("a relative quake_path is not read against the basedir")
         if "fs_quake_default_dirs(&mut dirs)" not in locate:
             errs.append("an unset quake_path no longer probes the default install dirs")
+        # The candidates themselves, and their order after the basedir's
+        # id1, are tools/test_quake_store.py's (#1186).
         defaults = function(rs, "unsafe fn fs_quake_default_dirs(")
-        if 'for sub in [c"id1", c"ID1"]' not in defaults or "FS_GetBasedir()" not in defaults:
+        if "quakestore::candidates(FS_GetBasedir()," not in defaults:
             errs.append("an unset quake_path no longer looks for <basedir>/id1")
         if not re.search(r"FS_QUAKE_PATH_RELATIVE => \{[^}]*fs_quake_find\(dir\.as_ptr\(\), out\)", locate):
             errs.append("a relative quake_path is looked up as given (the cwd)")
@@ -215,7 +218,9 @@ def source_checks(src):
     if "&quake_registered);" not in function(menu, "static int M_QuakeProbe (void)"):
         errs.append("the menu does not ask whether Quake is registered")
     probe_text = function(menu, "static const char *M_QuakeProbeText (int probe)")
-    if 'quake_registered ? "Found Quake (registered)"' not in probe_text:
+    found_text = function(menu, "static const char *M_QuakeFoundText (void)")
+    if "case FS_QUAKE_PROBE_OK:\t\treturn M_QuakeFoundText ();" not in probe_text or \
+            "\tif (quake_registered)\n" not in found_text or '"Found Quake (registered)"' not in found_text:
         errs.append("the menu does not say a registered install is registered")
     if "case FS_QUAKE_PROBE_RERELEASE:" not in probe_text:
         errs.append("the menu calls the rerelease `not Quake's PAK0.PAK'")
@@ -481,8 +486,7 @@ MUTANTS = [
     ("an empty path is read as relative", "rs",
      "        [] => FS_QUAKE_PATH_UNSET,\n", "", 1),
     ("an unset path looks in the cwd", "rs",
-     "            c\"%s/%s\".as_ptr(),\n            FS_GetBasedir(),\n            sub.as_ptr(),",
-     "            c\"%s/%s\".as_ptr(),\n            c\".\".as_ptr(),\n            sub.as_ptr(),", 1),
+     "quakestore::candidates(FS_GetBasedir(),", "quakestore::candidates(c\".\".as_ptr(),", 1),
     ("an unset path probes nothing", "rs",
      "            let count = fs_quake_default_dirs(&mut dirs);", "            let count = 0;", 1),
     ("a relative path is looked up from the cwd", "rs",
@@ -542,7 +546,7 @@ MUTANTS = [
     ("the rerelease is let through", "rs",
      '    if fs_quake_pack_has(pak, c"maps/e2m1.bsp") {', "    if false {", 1),
     ("the menu hides registered", "menu",
-     'quake_registered ? "Found Quake (registered)"', '0 ? "Found Quake (registered)"', 1),
+     "\tif (quake_registered)\n\t{\n\t\tswitch (quake_from)", "\tif (0)\n\t{\n\t\tswitch (quake_from)", 1),
 ]
 
 
