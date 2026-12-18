@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
  *
- * Borrow pmove.c's live query inputs without mirroring playermove_t or
+ * Borrow the live movement inputs without mirroring playermove_t or
  * assuming a common qmodel_t layout between the GL client and hwsv.
  */
 #ifdef H2W_INTEGRATED

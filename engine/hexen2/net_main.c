@@ -76,101 +76,8 @@ int		net_driverlevel;
 
 double		net_time;
 
-
-double SetNetTime (void)
-{
-	net_time = Sys_DoubleTime();
-	return net_time;
-}
-
-
-/*
-===================
-NET_NewQSocket
-
-Called by drivers when a new communications endpoint is required
-The sequence and buffer fields will be filled in properly
-===================
-*/
-qsocket_t *NET_NewQSocket (void)
-{
-	qsocket_t	*sock;
-
-	if (net_freeSockets == NULL)
-		return NULL;
-
-	if (net_activeconnections >= svs.maxclients)
-		return NULL;
-
-	// get one from free list
-	sock = net_freeSockets;
-	net_freeSockets = sock->next;
-
-	// add it to active list
-	sock->next = net_activeSockets;
-	net_activeSockets = sock;
-
-	sock->disconnected = false;
-	sock->connecttime = net_time;
-	strcpy (sock->address,"UNSET ADDRESS");
-	sock->driver = net_driverlevel;
-	sock->socket = 0;
-	sock->driverdata = NULL;
-	sock->canSend = true;
-	sock->sendNext = false;
-	sock->lastMessageTime = net_time;
-	sock->ackSequence = 0;
-	sock->sendSequence = 0;
-	sock->unreliableSendSequence = 0;
-	sock->sendMessageLength = 0;
-	sock->receiveSequence = 0;
-	sock->unreliableReceiveSequence = 0;
-	sock->receiveMessageLength = 0;
-
-	return sock;
-}
-
-
-void NET_FreeQSocket(qsocket_t *sock)
-{
-	qsocket_t	*s;
-
-	// remove it from active list
-	if (sock == net_activeSockets)
-		net_activeSockets = net_activeSockets->next;
-	else
-	{
-		for (s = net_activeSockets; s; s = s->next)
-		{
-			if (s->next == sock)
-			{
-				s->next = sock->next;
-				break;
-			}
-		}
-
-		if (!s)
-			Sys_Error ("%s: not active", __thisfunc__);
-	}
-
-	// add it to free list
-	sock->next = net_freeSockets;
-	net_freeSockets = sock;
-	sock->disconnected = true;
-}
-
-
-double NET_QSocketGetTime (const qsocket_t *s)
-{
-	return s->connecttime;
-}
-
-
-const char *NET_QSocketGetAddressString (const qsocket_t *s)
-{
-	return s->address;
-}
-
+/* The socket lists and clock remain visible to the drivers. Rust owns
+ * list mutation, timing and the poll queue (net_main_h2.rs). */
 
 #if !defined(SERVERONLY)
 static void NET_Listen_f (void)
@@ -802,7 +709,6 @@ NET_Init
 void NET_Init (void)
 {
 	int			i;
-	qsocket_t	*s;
 
 #if defined(__EMSCRIPTEN__)
 	/* Rust's wasm32 staticlib cannot export data globals. C owns only the
@@ -824,23 +730,13 @@ void NET_Init (void)
 	}
 	net_hostport = DEFAULTnet_hostport;
 
-	net_numsockets = svs.maxclientslimit;
 #if !defined(SERVERONLY)
-	if (cls.state != ca_dedicated)
-		net_numsockets++;
 	if (COM_CheckParm("-listen") || cls.state == ca_dedicated)
 		listening = true;
-#endif	/* SERVERONLY */
-
-	SetNetTime();
-
-	for (i = 0; i < net_numsockets; i++)
-	{
-		s = (qsocket_t *)Hunk_AllocName(sizeof(qsocket_t), "qsocket");
-		s->next = net_freeSockets;
-		net_freeSockets = s;
-		s->disconnected = true;
-	}
+	NET_InitSocketPool (svs.maxclientslimit, cls.state != ca_dedicated);
+#else
+	NET_InitSocketPool (svs.maxclientslimit, false);
+#endif
 
 	// allocate space for network message buffer
 //	SZ_Init (&net_message, net_message_buffer, sizeof(net_message_buffer));
@@ -911,47 +807,5 @@ void NET_Shutdown (void)
 			net_drivers[net_driverlevel].initialized = false;
 		}
 	}
-}
-
-
-static PollProcedure *pollProcedureList = NULL;
-
-void NET_Poll(void)
-{
-	PollProcedure *pp;
-
-	SetNetTime();
-
-	for (pp = pollProcedureList; pp; pp = pp->next)
-	{
-		if (pp->nextTime > net_time)
-			break;
-		pollProcedureList = pp->next;
-		pp->procedure(pp->arg);
-	}
-}
-
-
-void SchedulePollProcedure(PollProcedure *proc, double timeOffset)
-{
-	PollProcedure *pp, *prev;
-
-	proc->nextTime = Sys_DoubleTime() + timeOffset;
-	for (pp = pollProcedureList, prev = NULL; pp; pp = pp->next)
-	{
-		if (pp->nextTime >= proc->nextTime)
-			break;
-		prev = pp;
-	}
-
-	if (prev == NULL)
-	{
-		proc->next = pollProcedureList;
-		pollProcedureList = proc;
-		return;
-	}
-
-	proc->next = pp;
-	prev->next = proc;
 }
 

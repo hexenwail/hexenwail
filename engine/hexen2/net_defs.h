@@ -233,6 +233,7 @@ extern int		unreliableMessagesReceived;
 qsocket_t *NET_NewQSocket (void);
 void NET_FreeQSocket(qsocket_t *);
 double SetNetTime(void);
+void NET_InitSocketPool (int limit, qboolean local);
 
 
 #define HOSTCACHESIZE	8
