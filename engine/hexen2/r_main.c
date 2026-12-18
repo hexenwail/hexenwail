@@ -145,6 +145,7 @@ static int	SaveEdgesCount, SaveSurfacesCount, SaveEdgesSize, SaveSurfacesSize;
 static qboolean	AllowTranslucency;
 
 cvar_t	r_draworder = {"r_draworder", "0", CVAR_NONE};
+cvar_t	r_oldskyleaf = {"r_oldskyleaf", "0", CVAR_NONE};
 static cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
 cvar_t	r_timegraph = {"r_timegraph", "0", CVAR_NONE};
@@ -276,6 +277,7 @@ void R_Init (void)
 	R_DlightVis_Init ();	/* GitHub #97 */
 
 	Cvar_RegisterVariable (&r_draworder);
+	Cvar_RegisterVariable (&r_oldskyleaf);
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_speeds);
 	Cvar_RegisterVariable (&r_showfields);

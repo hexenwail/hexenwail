@@ -4,7 +4,7 @@
 #include "r_local.h"
 
 client_state_t cl;
-cvar_t r_drawworld;
+cvar_t r_drawworld, r_oldskyleaf;
 entity_t r_worldentity;
 vec3_t r_origin;
 mvertex_t *r_pcurrentvertbase;
@@ -88,5 +88,20 @@ int main (void)
 	Frame (0, 1, NULL);
 	r_drawworld.integer = 1;
 	Frame (0, 1, &faces[0]);
+
+	/* Only the sky leaf marks face 0; both leaves reference face 1. */
+	leaves[0].contents = CONTENTS_SKY;
+	leaves[1].visframe = r_visframecount;
+	leaves[1].firstmarksurface = &marks[1];
+	leaves[1].nummarksurfaces = 1;
+	Frame (0, 1, NULL);
+	r_oldskyleaf.integer = 1;
+	Frame (0, 1, &faces[0]);
+	r_drawworld.integer = 0;
+	Frame (0, 1, NULL);
+	r_drawworld.integer = 1;
+	r_oldskyleaf.integer = 0;
+	Frame (0, 1, NULL);
+	Frame (1, 1, &faces[1]);
 	return 0;
 }
