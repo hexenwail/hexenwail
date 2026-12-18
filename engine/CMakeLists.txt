@@ -1524,6 +1524,12 @@ if(BUILD_TESTING)
     # LUMP_MODELS in Hexen II's or Quake's layout (#169): header-only too.
     add_executable(bsp_submodels_test tests/bsp_submodels_test.c)
     add_test(NAME bsp_submodels COMMAND bsp_submodels_test)
+    # Brush models from their own .bsp in the shared VBO, and Quake
+    # fullbright masks that cannot flood (#1167): header plus source text.
+    add_executable(bmodel_vbo_test tests/bmodel_vbo_test.c)
+    target_compile_definitions(bmodel_vbo_test PRIVATE
+        BMODEL_VBO_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME bmodel_vbo COMMAND bmodel_vbo_test)
     add_executable(host_tick_test tests/host_tick_test.c)
     add_test(NAME host_tick COMMAND host_tick_test)
     # Group animation cycling (#1137): header-only, like host_tick.
