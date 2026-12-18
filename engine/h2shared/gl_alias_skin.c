@@ -60,6 +60,16 @@ static void SkinBaseName (char *path, const char *name)
 
 void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader)
 {
+	if (shader)
+		SkinBaseName (hdr->mesh_skin, shader);
+	hdr->numskins = 1;
+	hdr->mesh_skin_pending = true;
+	if (!r_texture_streaming.integer)
+		Mod_EnsureMeshSkin (hdr, modelname);
+}
+
+void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname)
+{
 	char		fallback[MAX_QPATH];
 	const char	*path = hdr->mesh_skin;
 	byte		*rgba;
@@ -67,16 +77,20 @@ void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shade
 	qboolean	has_alpha, orm = false;
 	GLuint		tex, fbtex = 0, norm = 0, gloss = 0;
 
-	if (shader)
-		SkinBaseName (hdr->mesh_skin, shader);
+	if (!hdr->mesh_skin_pending)
+		return;
+	hdr->mesh_skin_pending = false;
 	rgba = path[0] ? IMG_LoadExternalTexture (path, &w, &h, &has_alpha) : NULL;
 	/* A converted MD3 often names an unresolvable Quake III shader but
 	 * ships the image alongside the model. MD5 names only its material. */
 	if (!rgba && hdr->poseverttype == PV_MD3)
 	{
 		SkinBaseName (fallback, modelname);
-		path = fallback;
-		rgba = path[0] ? IMG_LoadExternalTexture (path, &w, &h, &has_alpha) : NULL;
+		if (fallback[0] && strcmp (fallback, path))
+		{
+			path = fallback;
+			rgba = IMG_LoadExternalTexture (path, &w, &h, &has_alpha);
+		}
 	}
 
 	if (rgba)
@@ -112,7 +126,6 @@ void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shade
 
 	/* All alias draw paths index the animation slot by time, even for
 	 * a single skin. A missing slot would flicker three frames in four. */
-	hdr->numskins = 1;
 	for (i = 0; i < 4; i++)
 	{
 		hdr->gl_texturenum[0][i] = tex;

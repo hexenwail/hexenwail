@@ -1221,6 +1221,28 @@ static void R_DrawSpriteModel (entity_t *e)
 	frame = R_SpriteAxes (e, &r_spritedesc);
 	if (!frame)
 		return;
+	if (frame->pending_frame >= 0)
+	{
+		int i;
+
+		if (e->alpha == ENTALPHA_ZERO ||
+		    (e->alpha == ENTALPHA_DEFAULT && r_fx_alpha.value == 0 &&
+		     ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))))
+			return;
+
+		/* Sprites reach this pass without a frustum test. Test the actual
+		 * billboard (its origin need not be centered) before touching art. */
+		for (i = 0; i < 4; i++)
+		{
+			float up = DotProduct (r_spritedesc.vup, frustum[i].normal);
+			float right = DotProduct (r_spritedesc.vright, frustum[i].normal);
+			if (DotProduct (e->origin, frustum[i].normal)
+			    + up * (up < 0 ? frame->down : frame->up)
+			    + right * (right < 0 ? frame->left : frame->right) < frustum[i].dist)
+				return;
+		}
+		Mod_EnsureSpriteFrame (e->model->name, frame);
+	}
 	sprite_alpha = R_SpriteAlpha (e, frame);
 	if (sprite_alpha <= 0.0f)
 		return;
@@ -3142,7 +3164,7 @@ static void R_DrawAliasModel (entity_t *e)
 	//
 	// locate the proper data
 	//
-	paliashdr = (aliashdr_t *)Mod_Extradata (e->model);
+	paliashdr = Mod_AliasForDraw (clmodel);
 
 	c_alias_polys += paliashdr->numtris;
 
@@ -3713,7 +3735,6 @@ static qboolean		inst_collected[MAX_VISEDICTS]; /* true if visedict was instance
 /* Per-entity bookkeeping for shadow/batch passes after instanced draw */
 typedef struct {
 	entity_t	*ent;
-	aliashdr_t	*hdr;
 	int		pose;
 	int		prevpose;
 	float		blend;
@@ -3729,7 +3750,7 @@ static int		num_inst_entities;
 /* Sort key for batch grouping */
 typedef struct {
 	int	instance_idx;
-	size_t	model_key;	/* aliashdr_t pointer as integer */
+	qmodel_t *model;
 	GLuint	skin_tex;
 	GLuint	fb_tex;
 	GLuint	norm_tex;	/* uhexen2-4kcb */
@@ -4268,8 +4289,8 @@ static int inst_sort_cmp (const void *a, const void *b)
 {
 	const inst_sort_t *sa = (const inst_sort_t *)a;
 	const inst_sort_t *sb = (const inst_sort_t *)b;
-	if (sa->model_key != sb->model_key)
-		return (sa->model_key < sb->model_key) ? -1 : 1;
+	if (sa->model != sb->model)
+		return (sa->model < sb->model) ? -1 : 1;
 	if (sa->skin_tex != sb->skin_tex)
 		return (sa->skin_tex < sb->skin_tex) ? -1 : 1;
 	return 0;
@@ -4364,7 +4385,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * have one and the threshold was too aggressive on dense maps.
 	 * uhexen2-l0ac. */
 
-	paliashdr = (aliashdr_t *)Mod_Extradata(clmodel);
+	paliashdr = Mod_AliasForDraw (clmodel);
 	gm = GL_GetAliasGPUMesh(paliashdr);
 	/* GL_MakeAliasGPUMesh builds one pose buffer per mesh, ssbo_pose for
 	 * PV_QUAKE1 and ssbo_pose_md3 for PV_MD3, so admit a mesh on its own
@@ -4375,6 +4396,13 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	if (!gm || !gm->valid || gm->poseverttype == PV_IQM ||
 	    !(gm->poseverttype == PV_MD3 ? gm->ssbo_pose_md3 : gm->ssbo_pose))
 		return false;
+
+	/* A lazy mesh rebuild (e.g. after vid_restart) must publish the new
+	 * slot too. Texture uploads can move or evict the CPU header while
+	 * collecting other models, but only a reload releases this GPU slot,
+	 * and that reload publishes its replacement on the same model. */
+	clmodel->gpu_mesh_slot = paliashdr->gpu_mesh;
+	clmodel->gpu_mesh_slot_gen = paliashdr->gpu_mesh_gen;
 
 	/* --- Lighting (same as R_DrawAliasModel) --- */
 	VectorCopy(e->origin, r_entorigin);
@@ -4657,7 +4685,6 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 		inst_entities[num_alias_instances].orm = paliashdr->gl_orm[skinnum][anim];
 	}
 	inst_entities[num_alias_instances].ent = e;
-	inst_entities[num_alias_instances].hdr = paliashdr;
 	inst_entities[num_alias_instances].pose = pose;
 	inst_entities[num_alias_instances].prevpose = prevpose;
 	inst_entities[num_alias_instances].blend = lerpfrac;
@@ -4710,11 +4737,11 @@ static void R_CollectAndBatchAliasInstances (void)
 			{
 				int idx = num_alias_instances - 1;
 				inst_collected[i] = true;
-				/* Use skin/hdr already resolved in R_CollectAliasInstance
-				 * — avoids a second Mod_Extradata that could return a
-				 * different pointer after cache eviction. */
+				/* Uploading the next instance's skin can move or evict
+				 * any cached header. Key by the stable model, and keep
+				 * the texture names resolved during collection. */
 				inst_sort_keys[idx].instance_idx = idx;
-				inst_sort_keys[idx].model_key = (size_t)inst_entities[idx].hdr;
+				inst_sort_keys[idx].model = e->model;
 				inst_sort_keys[idx].skin_tex = inst_entities[idx].skin_tex;
 				inst_sort_keys[idx].fb_tex = inst_entities[idx].fb_tex;
 				inst_sort_keys[idx].norm_tex = inst_entities[idx].norm_tex;
@@ -4744,9 +4771,8 @@ static void R_CollectAndBatchAliasInstances (void)
 	/* Build batch list */
 	{
 		alias_batch_t *batch = &alias_batches[0];
-		aliashdr_t *hdr = (aliashdr_t *)(size_t)inst_sort_keys[0].model_key;
 
-		batch->hdr = hdr;
+		batch->model = inst_sort_keys[0].model;
 		batch->skin_tex = inst_sort_keys[0].skin_tex;
 		batch->fb_tex = inst_sort_keys[0].fb_tex;
 		batch->norm_tex = inst_sort_keys[0].norm_tex;
@@ -4758,7 +4784,7 @@ static void R_CollectAndBatchAliasInstances (void)
 
 		for (i = 1; i < num_alias_instances; i++)
 		{
-			if (inst_sort_keys[i].model_key == inst_sort_keys[i-1].model_key &&
+			if (inst_sort_keys[i].model == inst_sort_keys[i-1].model &&
 			    inst_sort_keys[i].skin_tex == inst_sort_keys[i-1].skin_tex)
 			{
 				batch->count++;
@@ -4768,7 +4794,7 @@ static void R_CollectAndBatchAliasInstances (void)
 				if (num_alias_batches >= MAX_ALIAS_BATCHES)
 					break;
 				batch = &alias_batches[num_alias_batches++];
-				batch->hdr = (aliashdr_t *)(size_t)inst_sort_keys[i].model_key;
+				batch->model = inst_sort_keys[i].model;
 				batch->skin_tex = inst_sort_keys[i].skin_tex;
 				batch->fb_tex = inst_sort_keys[i].fb_tex;
 				batch->norm_tex = inst_sort_keys[i].norm_tex;
@@ -4892,7 +4918,8 @@ static void R_DrawAliasInstanced (void)
 	for (b = 0; b < num_alias_batches; b++)
 	{
 		alias_batch_t	*batch = &alias_batches[b];
-		alias_gpu_mesh_t *gm = GL_GetAliasGPUMesh(batch->hdr);
+		int slot = batch->model->gpu_mesh_slot;
+		alias_gpu_mesh_t *gm = slot >= 0 ? &alias_gpu_meshes[slot] : NULL;
 
 		if (!gm || !gm->valid)
 			continue;
@@ -4995,7 +5022,7 @@ static void R_DrawAliasInstanced (void)
 		for (i = 0; i < num_inst_entities; i++)
 		{
 			entity_t *se = inst_entities[i].ent;
-			aliashdr_t *shdr = inst_entities[i].hdr;
+			aliashdr_t *shdr;
 			int spose = inst_entities[i].pose;
 			float an;
 
@@ -5004,6 +5031,7 @@ static void R_DrawAliasInstanced (void)
 			 * or the toggle depends on which path an entity took. */
 			if (se->model && (se->model->flags & MOD_NOSHADOW))
 				continue;
+			shdr = (aliashdr_t *)Mod_Extradata (se->model);
 
 			/* GL_DrawAliasShadow consumes two per-entity globals:
 			 * lightspot (floor height, a side effect of R_LightPoint*)
@@ -5122,13 +5150,14 @@ static void R_DrawAliasInstanced (void)
 			for (b = 0; b < num_alias_batches; b++)
 			{
 				alias_batch_t *batch = &alias_batches[b];
+				int slot = batch->model->gpu_mesh_slot;
 				alias_gpu_mesh_t *gm;
 				GLuint pose_ssbo;
 
 				if (!batch->fb_tex)
 					continue;
 
-				gm = GL_GetAliasGPUMesh(batch->hdr);
+				gm = slot >= 0 ? &alias_gpu_meshes[slot] : NULL;
 				if (!gm || !gm->valid)
 					continue;
 

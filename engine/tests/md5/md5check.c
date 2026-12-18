@@ -175,7 +175,13 @@ int main (int argc, char **argv)
 	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
 	check_skin(hdr, 2, 3, 0, 0);
 	check_i("no material probes", material_probes, 0);
-	stub_skin = NULL;
+
+	printf("skins: streamed shader and restart\n");
+	r_texture_streaming.integer = r_materialmaps.integer = 1;
+	skin_probes = material_probes = 0;
+	hdr = MD5_LoadMesh("models/test/chain.md5mesh", mesh, 1024*1024, mins, maxs);
+	if (!hdr) { fprintf(stderr, "MD5_LoadMesh failed\n"); return 1; }
+	check_streamed_skin(hdr, "models/test/chain.mdl", 1);
 
 	free(mesh);
 
