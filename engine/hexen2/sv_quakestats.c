@@ -33,24 +33,29 @@ static int	sv_qstats_sent[MAX_CLIENTS][QSTAT_COUNT];
 SV_QuakeHudActive
 
 Whether the player runs Quake's player code and so needs Quake's HUD.
-Today that is pure Quake (-quakeprogs): the main image is Quake's v6
+That is pure Quake (-quakeprogs), where the main image is Quake's v6
 progs.dat, progdefs crc 5927, which PR_LoadProgs admits only from the
-mounted Quake PAK.  Crossover (-quakecross) keeps Hexen II's image as the
-main one, so its Hexen II classes keep Hexen II's HUD.
-
-A mode that puts the Quake player somewhere else (#1174, the Quake player
-on Hexen II maps) adds its condition here, and the client side follows with
-no other change: it draws whatever STAT_QUAKEHUD says.
+mounted Quake PAK.  It is also the Quake player on Hexen II's maps
+(-quakeplayer, #1174), where Quake's image is linked after Hexen II's.
+Crossover (-quakecross) keeps Hexen II's classes, so it keeps Hexen II's
+HUD.
 ==================
 */
 qboolean SV_QuakeHudActive (void)
 {
-	return sv.active && progs && progs->crc == 5927;
+	return sv.active && progs && (progs->crc == 5927 || progs == pr_qplayer_image);
 }
 
 static float SV_QuakeField (edict_t *ent, const char *name)
 {
-	eval_t	*val = GetEdictFieldValue (ent, name);
+	eval_t	*val = NULL;
+
+	/* On Hexen II's maps Quake's image is linked second, and the fields
+	 * Hexen II lacks are published as "qc.<name>" (pr_cross.h). */
+	if (progs == pr_qplayer_image)
+		val = GetEdictFieldValue (ent, va("qc.%s", name));
+	if (!val)
+		val = GetEdictFieldValue (ent, name);
 
 	return val ? val->_float : 0;
 }
@@ -72,6 +77,7 @@ static void SV_WriteQuakeStats (client_t *client, qboolean force)
 	src.weapon = ent->v.weapon;
 	src.items = ent->v.items;
 	src.serverflags = *sv_globals.serverflags;
+	src.hexen2_world = (progs == pr_qplayer_image);
 	QStat_Compute (&src, stats);
 
 	for (i = 0; i < QSTAT_COUNT; i++)

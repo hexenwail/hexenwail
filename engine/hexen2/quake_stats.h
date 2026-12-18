@@ -37,6 +37,13 @@
 #define	STAT_ITEMS		15
 #define	STAT_QUAKEHUD		31
 
+/* STAT_QUAKEHUD's values.  The bar is Quake's in both; what differs is
+ * whose world sends the intermission.  On Hexen II's maps (-quakeplayer,
+ * #1174) Hexen II's gamecode does, in Hexen II's format, with Hexen II's
+ * screens. */
+#define	QHUD_QUAKE		1	/* Quake's player code on Quake's maps */
+#define	QHUD_HEXEN2_WORLD	2	/* the Quake player on Hexen II's maps */
+
 /* The Quake player's fields and the one global that reaches the HUD.
  * serverflags carries the episode sigils, which Quake folds into items
  * bits 28..31 (Ironwail SV_WriteClientdataToMessage). */
@@ -48,6 +55,7 @@ typedef struct
 	float	weapon;
 	float	items;
 	float	serverflags;
+	int	hexen2_world;	/* the Quake player on Hexen II's maps */
 } qstat_source_t;
 
 #define	QSTAT_COUNT	9
@@ -103,7 +111,7 @@ static inline void QStat_Compute (const qstat_source_t *s, int out[QSTAT_COUNT])
 	unsigned int	items = (unsigned int) QStat_Int (s->items)
 			      | ((unsigned int) QStat_Int (s->serverflags) << 28);
 
-	out[0] = 1;
+	out[0] = s->hexen2_world ? QHUD_HEXEN2_WORLD : QHUD_QUAKE;
 	out[1] = QStat_Short (s->health);
 	out[2] = QStat_Byte (s->currentammo);
 	out[3] = QStat_Byte (s->ammo_shells);

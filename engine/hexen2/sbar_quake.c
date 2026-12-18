@@ -445,6 +445,20 @@ qboolean SbarQ_Active (void)
 
 /*
 ===============
+SbarQ_Screens
+
+Quake's intermission and finale screens: only where Quake's world sent the
+intermission.  The Quake player on Hexen II's maps keeps Hexen II's screens,
+which CL_SetupIntermission prepared.
+===============
+*/
+qboolean SbarQ_Screens (void)
+{
+	return SbarQ_Active () && cl.stats[STAT_QUAKEHUD] == QHUD_QUAKE;
+}
+
+/*
+===============
 SbarQ_Lines
 
 How many status-bar canvas lines Quake's bar keeps the 3D view out of
