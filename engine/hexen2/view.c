@@ -360,25 +360,21 @@ cshift_t	cshift_water = { {130,80,50}, 128 };
 cshift_t	cshift_slime = { {0,25,5}, 150 };
 cshift_t	cshift_lava = { {255,80,0}, 150 };
 
-/* Per-source colour-shift scalars, Ironwail parity (uhexen2-a5nn.16).  The
- * existing gl_cshiftpercent is a MASTER on the combined blend, applied late
- * (gl_rmain.c, scaling v_blend[3]); these four scale one source each, applied
- * in V_CalcBlend BEFORE the sources are combined.  Different knobs, both
- * wanted: the point of these is to kill the damage flash without also losing
- * the underwater tint, which one global cannot express.
- *
- * HEXEN II HAS FIVE COLOUR SHIFTS, NOT QUAKE'S FOUR.  CSHIFT_INTERVENTION
- * (client.h) is Raven's own -- Divine Intervention -- and has no upstream
- * counterpart, so upstream's four names cover indices 0..3 and index 4 has
- * none.  It is deliberately left governed only by the master gl_cshiftpercent:
- * inventing a fifth name that no Ironwail config or guide would ever mention
- * buys nothing, and Divine Intervention is a scripted one-shot rather than a
- * repeated flash anyone would want to suppress.  Recorded as a choice rather
- * than left to be discovered as an oversight. */
+/* Scale each source before combining it, as in Ironwail. GL also has a
+ * master gl_cshiftpercent on the final blend. Raven's extra shift slot,
+ * CSHIFT_INTERVENTION, has no per-source control. */
 static	cvar_t	gl_cshiftpercent_contents = {"gl_cshiftpercent_contents", "100", CVAR_ARCHIVE};
 static	cvar_t	gl_cshiftpercent_damage = {"gl_cshiftpercent_damage", "100", CVAR_ARCHIVE};
 static	cvar_t	gl_cshiftpercent_bonus = {"gl_cshiftpercent_bonus", "100", CVAR_ARCHIVE};
 static	cvar_t	gl_cshiftpercent_powerup = {"gl_cshiftpercent_powerup", "100", CVAR_ARCHIVE};
+static cvar_t *const cshiftpercent[NUM_CSHIFTS] =
+{
+	&gl_cshiftpercent_contents,
+	&gl_cshiftpercent_damage,
+	&gl_cshiftpercent_bonus,
+	&gl_cshiftpercent_powerup,
+	NULL
+};
 
 cvar_t		v_gamma = {"gamma", "1", CVAR_ARCHIVE};
 cvar_t		v_contrast = {"contrast", "1", CVAR_ARCHIVE};
@@ -662,18 +658,8 @@ void V_CalcBlend (void)
 		}
 
 		a2 = cl.cshifts[j].percent / 255.0;
-
-		/* Scale this source before it is combined (uhexen2-a5nn.16).
-		 * CSHIFT_INTERVENTION has no cvar on purpose -- see the block
-		 * where these are declared. */
-		switch (j)
-		{
-		case CSHIFT_CONTENTS: a2 *= gl_cshiftpercent_contents.value / 100.0; break;
-		case CSHIFT_DAMAGE:   a2 *= gl_cshiftpercent_damage.value   / 100.0; break;
-		case CSHIFT_BONUS:    a2 *= gl_cshiftpercent_bonus.value    / 100.0; break;
-		case CSHIFT_POWERUP:  a2 *= gl_cshiftpercent_powerup.value  / 100.0; break;
-		default: break;
-		}
+		if (cshiftpercent[j])
+			a2 *= cshiftpercent[j]->value / 100.0;
 
 		if (a2 <= 0)
 			continue;
@@ -762,6 +748,7 @@ void V_UpdatePalette (void)
 	qboolean	is_new;
 	byte	*basepal, *newpal;
 	byte	pal[768];
+	int		weight[NUM_CSHIFTS];
 	int		r, g, b;
 
 	if (cls.state == ca_active)
@@ -771,6 +758,12 @@ void V_UpdatePalette (void)
 
 	for (i = 0; i < NUM_CSHIFTS; i++)
 	{
+		if (cshiftpercent[i] && (cshiftpercent[i]->flags & CVAR_CHANGED))
+		{
+			cshiftpercent[i]->flags &= ~CVAR_CHANGED;
+			if (cl.cshifts[i].percent)
+				is_new = true;
+		}
 		if (cl.cshifts[i].percent != cl.prev_cshifts[i].percent)
 		{
 			is_new = true;
@@ -778,10 +771,12 @@ void V_UpdatePalette (void)
 		}
 		for (j = 0; j < 3; j++)
 		{
-			if (cl.cshifts[i].destcolor[j] != cl.prev_cshifts[i].destcolor[j])
+			/* v_cshift accepts arbitrary channel values. */
+			int color = CLAMP (0, cl.cshifts[i].destcolor[j], 255);
+			if (color != cl.prev_cshifts[i].destcolor[j])
 			{
 				is_new = true;
-				cl.prev_cshifts[i].destcolor[j] = cl.cshifts[i].destcolor[j];
+				cl.prev_cshifts[i].destcolor[j] = color;
 			}
 		}
 	}
@@ -810,6 +805,17 @@ void V_UpdatePalette (void)
 	if (!is_new)
 		return;
 
+	/* Scale after decay, never the stored flash or the grayscale marker.
+	 * Bound the 8-bit fixed-point mix before converting to int. */
+	for (i = 0; i < NUM_CSHIFTS; i++)
+	{
+		int percent = cl.cshifts[i].percent;
+		double amount = percent > 10000 ? 256 : percent;
+		if (cshiftpercent[i])
+			amount *= cshiftpercent[i]->value / 100.0;
+		weight[i] = !(amount > 0) ? 0 : amount >= 256 ? 256 : (int)amount;
+	}
+
 	basepal = host_basepal;
 	newpal = pal;
 
@@ -822,16 +828,20 @@ void V_UpdatePalette (void)
 
 		for (j = 0; j < NUM_CSHIFTS; j++)
 		{
+			int dr, dg, db;
+			if (!weight[j])
+				continue;
 			if (cl.cshifts[j].percent > 10000)
-			{ // Create a grayscale
-				r = g = b = (r*76 + g*141 + b*38) / 256;
-			}
+				dr = dg = db = (r*76 + g*141 + b*38) / 256;
 			else
 			{
-				r += (cl.cshifts[j].percent * (cl.cshifts[j].destcolor[0] - r)) >> 8;
-				g += (cl.cshifts[j].percent * (cl.cshifts[j].destcolor[1] - g)) >> 8;
-				b += (cl.cshifts[j].percent * (cl.cshifts[j].destcolor[2] - b)) >> 8;
+				dr = cl.prev_cshifts[j].destcolor[0];
+				dg = cl.prev_cshifts[j].destcolor[1];
+				db = cl.prev_cshifts[j].destcolor[2];
 			}
+			r += (weight[j] * (dr - r)) >> 8;
+			g += (weight[j] * (dg - g)) >> 8;
+			b += (weight[j] * (db - b)) >> 8;
 		}
 
 		newpal[0] = gammatable[r];

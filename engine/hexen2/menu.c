@@ -4403,7 +4403,6 @@ static qboolean M_Rendering_IsSkip (int i)
 	case REND_LMBICUBIC:
 	case REND_SOFTPARTICLES:
 	case REND_FULLBRIGHTS:
-	case REND_WATERCOLOR:
 	case REND_WATERALPHA:
 	case REND_FXAA:
 	case REND_MOTIONBLUR:
@@ -4419,8 +4418,8 @@ static qboolean M_Rendering_IsSkip (int i)
 	 * software build; the script checks that claim against the cvars each
 	 * row writes and the sources CMake compiles into it.
 	 *
-	 * soft-ok: REND_PARTICLES, REND_DYNLIGHT, REND_WATERWARP, REND_LIQUIDWARP,
-	 *          REND_GLOWS, REND_FLASHINTENSITY */
+	 * soft-ok: REND_PARTICLES, REND_DYNLIGHT, REND_WATERCOLOR, REND_WATERWARP,
+	 *          REND_LIQUIDWARP, REND_GLOWS, REND_FLASHINTENSITY */
 #else
 	/* Hide controls whose backing GL feature this context does not have,
 	 * rather than offering a slider that silently does nothing.  On the ES
