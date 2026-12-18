@@ -83,6 +83,25 @@ int Cmd_TargetHasMusicDefaults (void)
 
 #endif	/* SERVERONLY || _NO_SOUND */
 
+/* Whether this target compiles cmd_engine_view_defaults (cmd.c, under
+ * !SERVERONLY): a client puts viewsize back on the "Full" HUD over the retail
+ * default.cfg's "viewsize 100"; a server has no viewsize.  #1252. */
+#if defined(SERVERONLY)
+
+int Cmd_TargetHasViewDefaults (void)
+{
+	return 0;
+}
+
+#else
+
+int Cmd_TargetHasViewDefaults (void)
+{
+	return 1;
+}
+
+#endif	/* SERVERONLY */
+
 /* Whether this target is the HexenWorld build -- hwsv, and only hwsv, in this
  * tree: hexenwail is GLQUAKE + H2W_INTEGRATED and never H2W. */
 #if defined(H2W)

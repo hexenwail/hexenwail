@@ -856,6 +856,7 @@ int Cmd_TargetHasClientLists (void) { abort(); }
 int Cmd_TargetIsH2W (void) { abort(); }
 int Cmd_TargetHasBuiltinStartupScript (void) { abort(); }
 int Cmd_TargetHasMusicDefaults (void) { abort(); }
+int Cmd_TargetHasViewDefaults (void) { abort(); }
 int q_snprintf (char *str, size_t size, const char *format, ...)
 {
 	(void)str; (void)size; (void)format; abort();

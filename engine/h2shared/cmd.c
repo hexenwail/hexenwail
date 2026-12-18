@@ -363,6 +363,21 @@ static const char cmd_engine_music_defaults[] =
  * player chose it or not.  #819. */
 static const char cmd_config_music_pre[] = "bgm_cfgversion 0\n";
 static const char cmd_config_music_post[] = "bgm_cfgmigrate\n";
+#endif	/* !SERVERONLY && !_NO_SOUND */
+
+#ifndef SERVERONLY
+/* "Full" HUD, over Raven's "viewsize 100".  At 100 sb_lines keeps the bottom
+ * 36 lines (46 in software) for the status bar and SCR_TileClear fills what
+ * the bar does not cover, so on any screen wider than 320 the view ends above
+ * a strip of backtile -- and the Display menu's HUD Layout row reads "Full",
+ * which is what 110 is.  110 is the engine's own default (gl_screen.c,
+ * screen.c) and the first of the menu's presets; Ironwail makes the same
+ * change in the default.cfg its pak ships ("//viewsize 100" over
+ * "viewsize 110").  Only after Raven's own default.cfg: a mod's default.cfg
+ * that chooses a viewsize keeps it.  #1252. */
+static const char cmd_engine_view_defaults[] =
+	"viewsize 110\n"
+;
 
 /* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
  * data1/pak0.pak of v1.11 (byte-identical in the Nov. 1997 demo's pak0),
@@ -400,7 +415,7 @@ static qboolean Cmd_IsRetailDefaultCfg (const char *text)
 	}
 	return false;
 }
-#endif	/* !SERVERONLY && !_NO_SOUND */
+#endif	/* !SERVERONLY */
 
 #ifndef SERVERONLY
 /*
@@ -475,13 +490,19 @@ static void Cmd_Exec_f (void)
 	Con_Printf ("execing %s\n", Cmd_Argv(1));
 
 /* Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
- * body ends up ahead of the engine defaults (zoom, then music), which end up
- * ahead of the rest of the buffer.  Order is default.cfg -> engine defaults ->
- * config.cfg. */
+ * body ends up ahead of the engine defaults (zoom, then music, then view),
+ * which end up ahead of the rest of the buffer.  Order is default.cfg ->
+ * engine defaults -> config.cfg. */
 	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "default.cfg"))
 	{
+#ifndef SERVERONLY
+		qboolean	retail = Cmd_IsRetailDefaultCfg(f);
+
+		if (retail)
+			Cbuf_InsertText (cmd_engine_view_defaults);
+#endif
 #if !defined(SERVERONLY) && !defined(_NO_SOUND)
-		if (Cmd_IsRetailDefaultCfg(f))
+		if (retail)
 			Cbuf_InsertText (cmd_engine_music_defaults);
 #endif
 		Cbuf_InsertText (cmd_engine_defaults);

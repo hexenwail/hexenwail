@@ -290,6 +290,7 @@ extern "C" {
     fn Cmd_TargetIsH2W() -> c_int;
     fn Cmd_TargetHasBuiltinStartupScript() -> c_int;
     fn Cmd_TargetHasMusicDefaults() -> c_int;
+    fn Cmd_TargetHasViewDefaults() -> c_int;
 }
 
 //============================================================================
@@ -367,6 +368,13 @@ static CMD_ENGINE_DEFAULTS: &[u8] =
 /// compiles it (a client with sound).  CD ONLY plays a real disc only on Linux
 /// (cd_linux.c); elsewhere cd_sdl.c falls back to cd_null.c.  #786.
 static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
+
+/// `cmd_engine_view_defaults[]` -- the "Full" HUD over Raven's "viewsize
+/// 100", injected after Raven's own default.cfg only, and only where the shim
+/// says this target compiles it (a client).  At 100 the view ends above a
+/// strip of backtile that the HUD Layout row calls "Full"; Ironwail's own
+/// default.cfg makes the same change.  #1252.
+static CMD_ENGINE_VIEW_DEFAULTS: &[u8] = b"viewsize 110\n\0";
 
 /// `cmd_config_music_pre[]` / `cmd_config_music_post[]` -- around config.cfg,
 /// where the shim says this target has music: bgm_cfgversion reads 0 unless
@@ -674,12 +682,16 @@ unsafe extern "C" fn Cmd_Exec_f() {
     CON_Printf(PRINT_NORMAL, c"execing %s\n".as_ptr(), Cmd_Argv(1));
 
     // Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
-    // body ends up ahead of the engine defaults (zoom, then music), which end
-    // up ahead of the rest of the buffer.  Order is default.cfg -> engine
-    // defaults -> config.cfg.
+    // body ends up ahead of the engine defaults (zoom, then music, then view),
+    // which end up ahead of the rest of the buffer.  Order is default.cfg ->
+    // engine defaults -> config.cfg.
     let cfg = &raw const CFG_ENGINEDEFAULTS;
     if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
-        if Cmd_TargetHasMusicDefaults() != 0 && cmd_is_retail_default_cfg(f) {
+        let retail = cmd_is_retail_default_cfg(f);
+        if Cmd_TargetHasViewDefaults() != 0 && retail {
+            Cbuf_InsertText(CMD_ENGINE_VIEW_DEFAULTS.as_ptr().cast::<c_char>());
+        }
+        if Cmd_TargetHasMusicDefaults() != 0 && retail {
             Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast::<c_char>());
         }
         Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());

@@ -61,6 +61,7 @@ symbols=(
 predicates=(
 	Cmd_TargetHasClientLists Cmd_TargetIsH2W
 	Cmd_TargetHasBuiltinStartupScript Cmd_TargetHasMusicDefaults
+	Cmd_TargetHasViewDefaults
 )
 accessors=(
 	CmdFunctionC_sizeof CmdFunctionC_alignof CmdFunctionC_offsetof_next
