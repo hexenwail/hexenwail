@@ -611,6 +611,11 @@ solid walls, floors and ceilings. The last 128 marks fade out over 30
 seconds. Changing maps or setting `r_decals 0` (the default) clears them.
 Available in GL, GLES/WebGL2 and `-gpu`, not the software renderer.
 
+To stop map lights flickering, set `r_flatlightstyles 1` for their average
+brightness or `2` for their brightest frame. Set it back to `0` to resume
+animation. By default, `r_lerplightstyles 1` smooths transitions between
+frames. Use `r_lerplightstyles 0` for the classic stepped effect.
+
 If models look black on a dark floor beside a lit wall, try `r_lightprobes 1`.
 Models pick up some of the colour of nearby walls and ceilings. This leaves
 the weapon in your hand and the light level monsters see unchanged. The

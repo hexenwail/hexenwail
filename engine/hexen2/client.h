@@ -148,7 +148,7 @@ typedef struct
 {
 	int		length;
 	char		map[MAX_STYLESTRING];
-	/* Precomputed by CL_SetLightstyle for r_flatlightstyles, which holds a
+	/* Precomputed by CL_SetLightstyleLevels for r_flatlightstyles, which holds a
 	 * style at a constant level instead of animating it.  Both are the raw
 	 * 'a'..'z' map characters, not the *22 light values, and both are
 	 * computed once when the style arrives rather than per frame.
@@ -156,6 +156,11 @@ typedef struct
 	char		average;
 	char		peak;
 } lightstyle_t;
+
+static inline qboolean CL_LightstyleHasRate (const lightstyle_t *ls)
+{
+	return ls->length > 0 && ls->map[0] >= '1' && ls->map[0] <= '3';
+}
 
 #define	MAX_EFRAGS		32768
 

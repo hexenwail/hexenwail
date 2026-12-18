@@ -301,6 +301,8 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_texture_external);	/* deprecated; uhexen2-yz1b */
 	Cvar_SetCallback (&r_texture_external, R_TextureExternal_Deprecated);
 	Cvar_RegisterVariable (&r_dynamic);
+	Cvar_RegisterVariable (&r_lerplightstyles);
+	Cvar_RegisterVariable (&r_flatlightstyles);
 
 	Cvar_SetValueQuick (&r_maxedges, (float)NUMSTACKEDGES);
 	Cvar_SetValueQuick (&r_maxsurfs, (float)NUMSTACKSURFACES);

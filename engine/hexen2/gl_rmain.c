@@ -172,11 +172,6 @@ cvar_t	gl_shadowstencil = {"gl_shadowstencil", "1", CVAR_ARCHIVE};
  * and single-player engine in practice; anyone who wants to see through walls
  * already has notarget and noclip. */
 cvar_t	r_drawworld = {"r_drawworld", "1", CVAR_NONE};
-/* 0 = animate lightstyles normally, 1 = hold each style at its average level,
- * 2 = hold it at its peak.  Flattens the ANIMATION, which is a different thing
- * from r_drawflat (flat-shaded surfaces) and from r_lerplightstyles (smooth
- * the animation); all three exist and none of them is the other. */
-cvar_t	r_flatlightstyles = {"r_flatlightstyles", "0", CVAR_NONE};
 /* 1 restores the pre-FitzQuake behaviour of marking the surfaces of leaves
  * whose contents are CONTENTS_SKY.  Default 0 skips them, as upstream does. */
 cvar_t	r_oldskyleaf = {"r_oldskyleaf", "0", CVAR_NONE};
