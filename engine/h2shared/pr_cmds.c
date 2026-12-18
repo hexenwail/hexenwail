@@ -2549,9 +2549,8 @@ static void PF_precache_file (void)
 	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 }
 
-static void PF_precache_sound (void)
+static void PR_PrecacheSound (const char *s)
 {
-	const char	*s;
 	int		i;
 	#ifndef H2W /* just to be on the safe side */
 	const int SV_MAXSOUNDS = SV_MaxSounds ();
@@ -2560,8 +2559,6 @@ static void PF_precache_sound (void)
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError ("%s: Precache can only be done in spawn functions", __thisfunc__);
 
-	s = G_STRING(OFS_PARM0);
-	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 	PR_CheckEmptyString (s);
 
 	for (i = 0; i < SV_MAXSOUNDS; i++)
@@ -2592,6 +2589,12 @@ static void PF_precache_sound (void)
 	PR_RunError ("%s: overflow", __thisfunc__);
 }
 
+static void PF_precache_sound (void)
+{
+	PR_PrecacheSound (G_STRING(OFS_PARM0));
+	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
+}
+
 static void PF_precache_sound2 (void)
 {
 	if (!registered.integer && !PF_QuakeProgs ())
@@ -2618,16 +2621,13 @@ static void PF_precache_sound4 (void)
 }
 #endif
 
-static void PF_precache_model (void)
+static void PR_PrecacheModel (const char *s)
 {
-	const char	*s;
 	int		i;
 
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError ("%s: Precache can only be done in spawn functions", __thisfunc__);
 
-	s = G_STRING(OFS_PARM0);
-	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 	PR_CheckEmptyString (s);
 
 	for (i = 0; i < MAX_MODELS; i++)
@@ -2642,6 +2642,30 @@ static void PF_precache_model (void)
 	}
 	PR_RunError ("%s: overflow", __thisfunc__);
 }
+
+static void PF_precache_model (void)
+{
+	PR_PrecacheModel (G_STRING(OFS_PARM0));
+	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
+}
+
+#ifndef H2W
+/* Quake normally loads these in worldspawn and W_Precache, neither of
+ * which runs when Hexen II owns the world and player weapons. */
+void PR_CrossPrecache (void)
+{
+	PR_PrecacheModel ("progs/gib1.mdl");
+	PR_PrecacheModel ("progs/gib2.mdl");
+	PR_PrecacheModel ("progs/gib3.mdl");
+	PR_PrecacheSound ("player/udeath.wav");
+	PR_PrecacheSound ("weapons/grenade.wav");
+	PR_PrecacheSound ("weapons/bounce.wav");
+	PR_PrecacheSound ("weapons/r_exp3.wav");
+	PR_PrecacheModel ("progs/s_explod.spr");
+	/* launch_spike sets this before Wiz_FastFire selects w_spike. */
+	PR_PrecacheModel ("progs/spike.mdl");
+}
+#endif
 
 static void PF_precache_model2 (void)
 {
