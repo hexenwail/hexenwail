@@ -21,7 +21,14 @@ to work, without game data:
     quakefs.rs with rustc, QuakePath_Relative (a path typed inside the
     basedir is saved relative) from menu.c;
   - New Game in each mode starts the map the table says, with or without the
-    class menu.
+    class menu;
+  - every mode mounts pak0 and then pak1, pak2, ... from the same folder, as
+    Ironwail's COM_AddGameDirectory does (#1185): either case, stopping at
+    the first missing one, the later ones searched first.  fs_quake_scan,
+    fs_quake_pak_name and fs_quake_pak0_dir are compiled from quakefs.rs with
+    rustc and run against a real directory; leaving a mode unmounts them all;
+    a registered set is told by id's pop.lmp and the menu says so; the 2021
+    rerelease's all-in-one pak0 is refused (#1191).
 
 Every check is run against mutants of the sources too, and each mutant must
 be caught.
@@ -119,12 +126,12 @@ def source_checks(src):
         body = function(rs, "unsafe extern \"C\" fn Host_Game_f()")
         order = [body.index("fs_quake_open("), body.index("QuakeFS_TargetClientReset()"),
                  body.index("fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS"),
-                 body.index("fs_quake_install(qpak"), body.index("QuakeFS_TargetClientReinit()")]
+                 body.index("fs_quake_install(&qpaks"), body.index("QuakeFS_TargetClientReinit()")]
         if order != sorted(order):
             errs.append("Host_Game_f: open PAK < reset < unwind < install < reinit is broken")
         if "fs_quake_restore_startup()" not in body:
             errs.append("Host_Game_f no longer restores the command line's mount")
-        if not re.search(r"if qpak\.is_null\(\) \{\s*return;", body):
+        if not re.search(r"if qpaks\.count == 0 \{\s*return;", body):
             errs.append("a missing Quake PAK no longer refuses the switch")
     except ValueError as e:
         errs.append("Host_Game_f: %s" % e)
@@ -172,6 +179,47 @@ def source_checks(src):
         errs.append("a path typed inside the Hexen II folder is saved absolute")
     if "quake_found[0] ? quake_found" not in function(menu, "static void M_QuakeModes_Draw (void)"):
         errs.append("the menu hides the id1 it found by itself")
+
+    # PAK1 and later (#1185).
+    try:
+        install = function(rs, "unsafe fn fs_quake_install(")
+        if not re.search(r"for &pak in set\.pak\[\.\.set\.count\]\.iter\(\)\.rev\(\) \{", install):
+            errs.append("fs_quake_install does not put the last PAK first (pak1 must override pak0)")
+        if "(*tail).next = search;\n        tail = search;" not in install:
+            errs.append("fs_quake_install does not chain every PAK at the tail")
+        unmount = function(rs, "unsafe fn fs_quake_unmount(")
+        if "break;" in unmount or "continue;" not in unmount:
+            errs.append("fs_quake_unmount stops after one PAK; leaving a mode must unmount all")
+        load = function(rs, "unsafe fn fs_quake_load(")
+        if load.index("fs_quake_add_siblings(&mut set, out.as_ptr(), mode)") < load.index('c"maps/e1m1.bsp"'):
+            errs.append("fs_quake_load opens the siblings before pak0 is checked")
+        if 'fs_quake_pack_has(pak, c"maps/e2m1.bsp")' not in load or "FS_QUAKE_PROBE_RERELEASE" not in load:
+            errs.append("the 2021 rerelease's all-in-one pak0 is no longer refused")
+        siblings = function(rs, "unsafe fn fs_quake_add_siblings(")
+        if "fs_quake_pak0_dir(bytes)" not in siblings or "fs_quake_scan(FS_QUAKE_MAX_PAKS" not in siblings:
+            errs.append("fs_quake_add_siblings skips the pak0 rule or the scan")
+        if "fs_quake_load_paks(FS_QUAKE_STARTUP_PAK" not in function(rs, "unsafe fn fs_quake_restore_startup("):
+            errs.append("leaving a menu mode restores -quakemaps without its PAK1")
+        if "let set = fs_quake_load_paks(path, mode);" not in rs[rs.index('pub unsafe extern "C" fn FS_Init()'):]:
+            errs.append("-quakemaps <pak0> no longer mounts its PAK1")
+        reg = function(rs, "unsafe fn fs_quake_registered(")
+        if 'c"quake/gfx/pop.lmp"' not in reg or "POP[i] == big_short(check[i])" not in reg:
+            errs.append("registered Quake is no longer id's pop.lmp, byte for byte")
+        if "FS_QUAKE_REGISTERED = fs_quake_registered(set);" not in install or \
+                "FS_QUAKE_REGISTERED = false;" not in unmount:
+            errs.append("FS_QuakeRegistered does not follow the mount")
+        probe = function(rs, 'pub unsafe extern "C" fn FS_QuakeProbe(')
+        if "*is_registered = fs_quake_registered(&set)" not in probe or "fs_quake_free_paks(&mut set)" not in probe:
+            errs.append("FS_QuakeProbe no longer reports registered, or leaks the set")
+    except (ValueError, AttributeError) as e:
+        errs.append("PAK1: %s" % e)
+    if "&quake_registered);" not in function(menu, "static int M_QuakeProbe (void)"):
+        errs.append("the menu does not ask whether Quake is registered")
+    probe_text = function(menu, "static const char *M_QuakeProbeText (int probe)")
+    if 'quake_registered ? "Found Quake (registered)"' not in probe_text:
+        errs.append("the menu does not say a registered install is registered")
+    if "case FS_QUAKE_PROBE_RERELEASE:" not in probe_text:
+        errs.append("the menu calls the rerelease `not Quake's PAK0.PAK'")
 
     # The Mods menu.
     scan = function(menu, "static void M_Mods_ScanRoot (const char *root)")
@@ -256,6 +304,100 @@ fn main() {
 """
 
 
+SCAN_MAIN = r"""
+use std::path::Path;
+
+fn name(n: usize, upper: bool) -> String {
+    let mut out = [0u8; 16];
+    let len = fs_quake_pak_name(n, upper, &mut out);
+    String::from_utf8(out[..len].to_vec()).unwrap()
+}
+
+// A folder holding `files`, scanned as the engine scans it; `unusable` files
+// exist but fail to load.  The PAKs mounted after pak0, in order, and the
+// index the scan stopped at.
+fn scan(root: &Path, case: &str, files: &[&str], unusable: &[&str], max: usize) -> (Vec<String>, usize) {
+    let dir = root.join(case);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in files {
+        std::fs::write(dir.join(f), b"PACK").unwrap();
+    }
+    let mut mounted = Vec::new();
+    let stop = fs_quake_scan(max, |n| {
+        let s = String::from_utf8(n.to_vec()).unwrap();
+        if !dir.join(&s).is_file() {
+            return QuakeScan::Missing;
+        }
+        if unusable.contains(&s.as_str()) {
+            return QuakeScan::Unusable;
+        }
+        mounted.push(s);
+        QuakeScan::Mounted
+    });
+    (mounted, stop)
+}
+
+fn main() {
+    let root = Path::new(&std::env::args().nth(1).unwrap()).to_path_buf();
+    let mut fails = 0;
+    let mut check = |ok: bool, what: &str| {
+        if !ok {
+            println!("FAIL: {}", what);
+            fails += 1;
+        }
+    };
+    check(name(1, false) == "pak1.pak" && name(1, true) == "PAK1.PAK", "pak1 names");
+    check(name(10, false) == "pak10.pak" && name(123, true) == "PAK123.PAK", "multi-digit names");
+
+    let (m, stop) = scan(&root, "shareware", &["PAK0.PAK"], &[], 16);
+    check(m.is_empty() && stop == 1, "shareware: nothing after PAK0");
+    let (m, _) = scan(&root, "registered", &["PAK0.PAK", "PAK1.PAK"], &[], 16);
+    check(m == ["PAK1.PAK"], "registered CD case: PAK1.PAK");
+    let (m, _) = scan(&root, "lower", &["pak0.pak", "pak1.pak", "pak2.pak"], &[], 16);
+    check(m == ["pak1.pak", "pak2.pak"], "lower case: pak1, pak2 in order");
+    let (m, stop) = scan(&root, "mixed", &["PAK0.PAK", "pak1.pak", "PAK2.PAK", "pak4.pak"], &[], 16);
+    check(m == ["pak1.pak", "PAK2.PAK"] && stop == 3, "mixed case, and a missing pak3 stops before pak4");
+    let (m, _) = scan(&root, "both", &["pak0.pak", "pak1.pak", "PAK1.PAK"], &[], 16);
+    check(m == ["pak1.pak"], "both cases of one index: lower only, once");
+    let (m, _) = scan(&root, "unusable", &["pak0.pak", "pak1.pak", "pak2.pak", "pak3.pak"], &["pak2.pak"], 16);
+    check(m == ["pak1.pak", "pak3.pak"], "an unusable pak2 is skipped, not a stop");
+    let many: Vec<String> = (0..20).map(|n| name(n, false)).collect();
+    let many: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
+    let (m, stop) = scan(&root, "many", &many, &[], 16);
+    check(m.len() == 15 && m[14] == "pak15.pak" && stop == 16, "at most pak0..pak15");
+
+    check(fs_quake_pak0_dir(b"/q/id1/PAK0.PAK") == Some(7), "a pak0 path's folder");
+    check(fs_quake_pak0_dir(b"C:\\Quake\\ID1\\pak0.pak") == Some(13), "a Windows pak0 path");
+    check(fs_quake_pak0_dir(b"Pak0.Pak") == Some(0), "a bare pak0, any case");
+    check(fs_quake_pak0_dir(b"/q/id1/quake.pak") == None, "a PAK by another name is mounted alone");
+    check(fs_quake_pak0_dir(b"/q/id1/pak01.pak") == None, "pak01 is not pak0");
+    check(fs_quake_pak0_dir(b"/q/xpak0.pak") == None, "xpak0 is not pak0");
+    std::process::exit(if fails == 0 { 0 } else { 1 });
+}
+"""
+
+
+def run_scan(rs, td):
+    try:
+        pieces = [function(rs, "fn fs_quake_pak_name("), function(rs, "enum QuakeScan"),
+                  function(rs, "fn fs_quake_scan("), function(rs, "fn fs_quake_pak0_dir(")]
+    except (ValueError, AttributeError):
+        return "the PAK scan helpers are not found"
+    src = Path(td) / "scan.rs"
+    exe = Path(td) / "scan"
+    src.write_text("#![allow(dead_code)]\n" + pieces[0] + "\n#[derive(Clone, Copy, PartialEq, Debug)]\n"
+                   + "\n".join(pieces[1:]) + SCAN_MAIN)
+    r = subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-o", str(exe), str(src)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return "rustc failed:\n" + r.stdout + r.stderr
+    dirs = Path(td) / "paks"
+    subprocess.run(["rm", "-rf", str(dirs)])
+    dirs.mkdir()
+    r = subprocess.run([str(exe), str(dirs)], capture_output=True, text=True)
+    return (r.stdout or "PAK scan failed") if r.returncode else None
+
+
 def run_kind(rs, td):
     m = re.search(r"const FS_QUAKE_PATH_UNSET: i32 = 0;.*?\nfn fs_quake_path_kind\(setting: &\[u8\]\) -> i32 \{.*?\n\}\n", rs, re.S)
     if not m:
@@ -289,7 +431,7 @@ def check(cc, src, td):
     errs = source_checks(src)
     if errs:
         return "\n".join(errs)
-    return run_parser(cc, src["menu"], td) or run_kind(src["rs"], td)
+    return run_parser(cc, src["menu"], td) or run_kind(src["rs"], td) or run_scan(src["rs"], td)
 
 
 MUTANTS = [
@@ -308,10 +450,10 @@ MUTANTS = [
      "cross = quake && FS_QuakeMode () == FS_QUAKE_CROSS",
      'cross = quake && COM_CheckParm ("-quakecross")', 1),
     ("the PAK is mounted before the reset", "rs",
-     "    if qmode != FS_QUAKE_NONE {\n        fs_quake_install(qpak, qmode, qpath.as_ptr());\n    } else {\n        fs_quake_restore_startup();\n    }\n",
+     "    if qmode != FS_QUAKE_NONE {\n        fs_quake_install(&qpaks, qmode, qpath.as_ptr());\n    } else {\n        fs_quake_restore_startup();\n    }\n",
      "    fs_quake_restore_startup();\n", 1),
     ("a bad path switches anyway", "rs",
-     "        if qpak.is_null() {\n            return;\n        }\n",
+     "        if qpaks.count == 0 {\n            return;\n        }\n",
      "", 1),
     ("the scan lists mode gamedirs", "menu",
      "\t\tif (FS_QuakeModeForGame(alldirs[i]) != FS_QUAKE_NONE)\n\t\t\tcontinue;\n", "", 1),
@@ -356,6 +498,46 @@ MUTANTS = [
     ("the parser accepts an unterminated value", "menu",
      "\tend = strchr (p, '\\\"');\n\tif (!end)\n\t\treturn NULL;\n\t*end = '\\0';",
      "\tend = strchr (p, '\\\"');\n\tif (end)\n\t\t*end = '\\0';", 1),
+    # PAK1 and later (#1185).
+    ("pak0 overrides pak1 (no reverse)", "rs",
+     "for &pak in set.pak[..set.count].iter().rev() {", "for &pak in set.pak[..set.count].iter() {", 1),
+    ("only one PAK is chained", "rs",
+     "        (*tail).next = search;\n        tail = search;\n", "        (*tail).next = search;\n", 1),
+    ("leaving a mode unmounts only pak0", "rs",
+     "            Z_Free(search.cast::<c_void>());\n            continue;\n",
+     "            Z_Free(search.cast::<c_void>());\n            break;\n", 1),
+    ("a missing PAK no longer stops the scan", "rs",
+     "        if !found {\n            break;\n        }\n", "", 1),
+    ("an unusable PAK stops the scan", "rs",
+     "            if open(&name[..len]) != QuakeScan::Missing {",
+     "            if open(&name[..len]) == QuakeScan::Mounted {", 1),
+    ("upper case PAK1.PAK is not tried", "rs",
+     "        for upper in [false, true] {", "        for upper in [false] {", 1),
+    ("the scan starts at pak0 again", "rs",
+     "    let mut n = 1;\n    while n < max {", "    let mut n = 0;\n    while n < max {", 1),
+    ("pak10 is named pak01", "rs",
+     "        out[3 + i] = digits[len - 1 - i];", "        out[3 + i] = digits[i];", 1),
+    ("any PAK's folder is scanned", "rs",
+     '    if path[cut..].eq_ignore_ascii_case(b"pak0.pak") {', "    if true {", 1),
+    ("pak0 is matched in one case only", "rs",
+     '    if path[cut..].eq_ignore_ascii_case(b"pak0.pak") {', '    if &path[cut..] == b"pak0.pak" {', 1),
+    ("a backslash path is not split", "rs",
+     "rposition(|&c| c == b'/' || c == b'\\\\')", "rposition(|&c| c == b'/')", 1),
+    ("the menu mode skips the siblings", "rs",
+     "    fs_quake_add_siblings(&mut set, out.as_ptr(), mode);\n", "", 1),
+    ("-quakemaps mounts pak0 alone", "rs",
+     "        let set = fs_quake_load_paks(path, mode);",
+     "        let mut set = QuakePaks::none();\n        set.pak[0] = fs_load_pack_file(path, 0, 0, mode);\n        set.count = (!set.pak[0].is_null()) as usize;", 1),
+    ("registered is any pop.lmp", "rs",
+     "                && (0..128).all(|i| POP[i] == big_short(check[i]));", "                && true;", 1),
+    ("the probe never reports registered", "rs",
+     "        *is_registered = fs_quake_registered(&set) as c_int;", "        *is_registered = 0;", 1),
+    ("FS_QuakeRegistered outlives the mount", "rs",
+     "    FS_QUAKE_REGISTERED = false;\n", "", 1),
+    ("the rerelease is let through", "rs",
+     '    if fs_quake_pack_has(pak, c"maps/e2m1.bsp") {', "    if false {", 1),
+    ("the menu hides registered", "menu",
+     'quake_registered ? "Found Quake (registered)"', '0 ? "Found Quake (registered)"', 1),
 ]
 
 

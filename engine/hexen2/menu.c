@@ -8825,6 +8825,7 @@ static cvar_t	quake_path = {"quake_path", "", CVAR_NONE};
 static int	quake_cursor;
 static char	quake_found[MAX_OSPATH];	/* the PAK quake_path resolved to, or "" */
 static int	quake_probe = -1;		/* FS_QuakeProbe of quake_path; -1 unknown */
+static int	quake_registered;		/* ...and whether PAK1 makes it registered */
 static qboolean	quake_editing;
 static int	quake_pending = -1;		/* mode to enter once the path works */
 static char	quake_edit[QUAKE_PATH_MAX];
@@ -8974,7 +8975,8 @@ static void M_QuakeModes_Init (void)
 static int M_QuakeProbe (void)
 {
 	if (quake_probe < 0)
-		quake_probe = FS_QuakeProbe (quake_path.string, quake_found, sizeof(quake_found));
+		quake_probe = FS_QuakeProbe (quake_path.string, quake_found, sizeof(quake_found),
+					     &quake_registered);
 	return quake_probe;
 }
 
@@ -9032,10 +9034,12 @@ static const char *M_QuakeProbeText (int probe)
 {
 	switch (probe)
 	{
-	case FS_QUAKE_PROBE_OK:		return quake_path.string[0] ? "Found Quake's PAK0.PAK"
+	case FS_QUAKE_PROBE_OK:		return quake_registered ? "Found Quake (registered)"
+						: quake_path.string[0] ? "Found Quake's PAK0.PAK"
 						: "Found id1 in the Hexen II folder";
 	case FS_QUAKE_PROBE_UNSET:	return "Put id1 in the Hexen II folder";
 	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
+	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: not supported";
 	default:			return "That is not Quake's PAK0.PAK";
 	}
 }

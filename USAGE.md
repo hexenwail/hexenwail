@@ -68,8 +68,20 @@ copy of Quake. Hexenwail does not ship any Quake data.
 hexen2/
   data1/      Hexen II
   portals/
-  id1/        Quake: PAK0.PAK (pak0.pak works too)
+  id1/        Quake: PAK0.PAK, and PAK1.PAK for registered Quake
 ```
+
+Every mode mounts `PAK0.PAK`, then `PAK1.PAK`, `PAK2.PAK` and so on from
+the same folder, as Ironwail does. Each is looked for in upper case and
+in lower case, and the first missing one ends the list. A later PAK
+overrides an earlier one. Registered Quake's `PAK1.PAK` brings episodes
+2 to 4, `end`, and the monsters shareware lacks. The menu says
+"Found Quake (registered)" when the PAKs hold id's `gfx/pop.lmp`, the
+same check Quake makes. A path to `PAK0.PAK` mounts its siblings as
+well; a PAK with any other name is mounted alone. The 2021 rerelease's
+`id1` (its single `pak0.pak` holds all four episodes) is not supported
+yet (#1191), so point at the original `id1`. Steam keeps it beside the
+`rerelease` folder.
 
 Nothing has to be typed for that layout, and a copied Hexen II folder
 keeps finding Quake. The menu shows the `PAK0.PAK` it found. If Quake is
@@ -88,7 +100,7 @@ first map, and **Load** and **Save** use that mode's own save slots. Each
 mode is a game directory of its own (`quake-pure`, `quake-cross` and
 `quake-maps` under the userdir), so modes never share saves or
 `config.cfg` with each other or with Hexen II. To go back, open
-**Mods > Hexen II**. This drops the Quake archive and reloads Hexen II's
+**Mods > Hexen II**. This drops every Quake PAK and reloads Hexen II's
 gamecode, palette, HUD and sounds.
 
 | Mode | What you play | New Game starts |
@@ -115,7 +127,8 @@ archive. Pick the mode in **Mods > Quake** to mount it, or run
 
 With registered Hexen II data, run
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK +map e1m1`.
-The engine reads the archive's `maps/*.bsp` files and automatically uses
+A path to `PAK0.PAK` mounts `PAK1.PAK` and later beside it too, as the
+menu does. The engine reads the archive's `maps/*.bsp` files and automatically uses
 its `gfx/palette.lmp` for their textures. Hexen II models, HUD and native
 maps keep their own colors.
 
