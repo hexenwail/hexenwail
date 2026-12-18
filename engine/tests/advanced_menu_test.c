@@ -11,8 +11,17 @@ static float density;
 static int writes;
 
 void Key_SetDest (keydest_t dest) { assert (dest == key_menu); }
+/* menu.c routes its sounds through M_LocalSound with an S_LocalSound macro
+ * (#1227), and M_LocalSound calls the real one: stub that, not the macro. */
+#undef S_LocalSound
 void S_LocalSound (const char *name) { (void)name; }
 void VID_MenuInit (void) {}
+/* Hexen II, not a Quake mode: M_QuakeMenus () is false (#1227). */
+char fs_gamedir_nopath[MAX_QPATH] = "data1";
+int FS_QuakeMode (void) { return 0; }
+int FS_QuakeModeForGame (const char *dir) { (void)dir; return 0; }
+qboolean MQ_Ready (void) { return false; }
+int q_strcasecmp (const char *s1, const char *s2) { return strcasecmp (s1, s2); }
 qboolean VID_MenuNeedApply (void) { return false; }
 
 void Cvar_SetValueQuick (cvar_t *var, float value)
