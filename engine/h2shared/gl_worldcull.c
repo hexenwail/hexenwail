@@ -159,7 +159,9 @@ static int	cull_num_surfs;		/* total world surfaces */
 static int	cull_num_marksurfs;	/* total marksurface entries */
 static int	cull_num_buckets;	/* texture buckets (= numtextures) */
 static int	cull_drawn_buckets;	/* those with a texture: R_DrawWorldCulled's draws */
-static int	cull_num_leaves;	/* total BSP leaves */
+static unsigned int *vis_bits;		/* indexed by BSP leaf, including bit zero */
+static size_t	vis_bytes;
+static int	wc_visframe;
 
 static int	*cull_bucket_map;	/* surface index -> texture bucket */
 /* What the passes were given, kept for worldcull_verify (#340 P5c): the
@@ -169,6 +171,7 @@ static gpu_surface_t	*cull_cpu_surfs;
 static gpu_marksurf_t	*cull_cpu_marks;
 static unsigned int	*cull_bucket_first;
 static mleaf_t		*wc_last_leaf;
+static qboolean		wc_last_novis, wc_last_oldskyleaf;
 static float		wc_last_frust[16];
 static qboolean		wc_last_hiz;
 /* and, with Hi-Z on, what its test compared against (#340 P5d) */
@@ -369,7 +372,6 @@ void R_BuildWorldCull (void)
 	}
 
 	cull_num_surfs = m->numsurfaces;
-	cull_num_leaves = m->numleafs;
 	cull_num_buckets = m->numtextures;
 
 	/* Build per-surface GPU data */
@@ -457,9 +459,20 @@ void R_BuildWorldCull (void)
 			gpu_surfs, GL_STATIC_DRAW);
 	cull_cpu_surfs = gpu_surfs;	/* worldcull_verify's; R_FreeWorldCull frees it */
 
+	/* numleafs counts PVS bits. The shader addresses BSP leaves 1..N,
+	 * so the mask needs bit N even when N is a multiple of 32. */
+	vis_bytes = (m->numleafs / 32 + 1) * sizeof(*vis_bits);
+	vis_bits = (unsigned int *) malloc(vis_bytes);
+	if (!vis_bits)
+	{
+		Con_Printf("GPU world culling: malloc failed for leaf mask\n");
+		R_FreeWorldCull();
+		return;
+	}
+
 	/* Build marksurface entries: flatten (leaf, surface) pairs */
 	ms_count = 0;
-	for (i = 1; i < cull_num_leaves; i++)
+	for (i = 1; i <= m->numleafs; i++)
 		ms_count += m->leafs[i].nummarksurfaces;
 
 	gpu_marks = (gpu_marksurf_t *) malloc(ms_count * sizeof(gpu_marksurf_t));
@@ -470,7 +483,7 @@ void R_BuildWorldCull (void)
 		return;
 	}
 	ms_count = 0;
-	for (i = 1; i < cull_num_leaves; i++)
+	for (i = 1; i <= m->numleafs; i++)
 	{
 		leaf = &m->leafs[i];
 		for (j = 0; j < leaf->nummarksurfaces; j++)
@@ -642,6 +655,7 @@ void R_FreeWorldCull (void)
 	free(cull_cpu_surfs); cull_cpu_surfs = NULL;
 	free(cull_cpu_marks); cull_cpu_marks = NULL;
 	free(cull_bucket_first); cull_bucket_first = NULL;
+	free(vis_bits); vis_bits = NULL;
 	wc_last_leaf = NULL;
 	wc_verify_pending = false;
 	R_FreeHiZ();
@@ -1199,11 +1213,32 @@ static void WC_StatsCollect (void)
 /* Per-frame dispatch                                                  */
 /* ------------------------------------------------------------------ */
 
+/* R_MarkLeaves already decoded the PVS and applied r_novis. Only the
+ * surface walk filters sky leaves, so that switch can change without
+ * advancing r_visframecount. R_FreeWorldCull clears wc_last_leaf. */
+static void WC_MarkLeaves (const qmodel_t *m)
+{
+	qboolean oldsky = r_oldskyleaf.integer != 0;
+	int i;
+
+	if (wc_last_leaf && wc_visframe == r_visframecount && wc_last_oldskyleaf == oldsky)
+		return;
+
+	memset (vis_bits, 0, vis_bytes);
+	for (i = 1; i <= m->numleafs; i++)
+	{
+		const mleaf_t *leaf = &m->leafs[i];
+		if (leaf->visframe == r_visframecount && (oldsky || leaf->contents != CONTENTS_SKY))
+			vis_bits[i >> 5] |= 1u << (i & 31);
+	}
+	wc_visframe = r_visframecount;
+	wc_last_oldskyleaf = oldsky;
+	wc_last_novis = r_novis.integer != 0;
+}
+
 void R_DispatchWorldCull (void)
 {
-	byte		*pvs;
-	unsigned int	*vis_bits;
-	int		vis_size, i;
+	int		i;
 	static int	framecount;
 	extern vec3_t	r_origin;
 	/* Hoisted for the CullParams upload below: the Hi-Z gate, the stats
@@ -1224,25 +1259,13 @@ void R_DispatchWorldCull (void)
 
 	framecount++;
 
-	/* Decompress PVS for current viewleaf */
-	pvs = Mod_LeafPVS(r_viewleaf, cl.worldmodel);
-	vis_size = (cull_num_leaves + 31) / 32;
-	vis_bits = (unsigned int *) alloca(vis_size * sizeof(unsigned int));
-	memset(vis_bits, 0, vis_size * sizeof(unsigned int));
-
-	/* Convert byte PVS to bit array */
-	for (i = 0; i < cull_num_leaves - 1; i++)
-	{
-		if (pvs[i >> 3] & (1 << (i & 7)))
-			vis_bits[(i + 1) >> 5] |= (1u << ((i + 1) & 31));
-	}
+	WC_MarkLeaves (cl.worldmodel);
 
 	/* Stream PVS into this frame's host ring slot (uhexen2-o35n).
 	 * Persistent-mapped when available, falls back to BufferSubData. */
 	{
 		GLuint		vis_buf;
 		GLintptr	vis_ofs;
-		GLsizeiptr	vis_bytes = vis_size * sizeof(unsigned int);
 		GL_Upload(GL_SHADER_STORAGE_BUFFER, vis_bits, vis_bytes,
 			  &vis_buf, &vis_ofs);
 		GL_BindBufferRange(GL_SHADER_STORAGE_BUFFER, 2,
@@ -1728,7 +1751,7 @@ static int WC_PyramidOff (const wc_pyramid_t *p, int mip)
 }
 
 /* cull_mark_comp's tests on the CPU: the surface marksurface `ms` draws, or
- * NULL.  `pvs` is the view leaf's, decompressed; `seen` the dedup across
+ * NULL.  `pvs` is the view leaf's, or NULL for r_novis; `seen` the dedup across
  * leaves.  With `p`, the Hi-Z test too, between the frustum and the dedup as
  * the shader has it: a surface too close to call is drawn when `keep_amb`
  * says so and counted in `amb`, a culled one in `hiz`. */
@@ -1739,7 +1762,9 @@ static const gpu_surface_t *WC_CpuAccepts (const gpu_marksurf_t *ms, const byte 
 	const gpu_surface_t	*s;
 	int			leaf = ms->leaf_idx, k;
 
-	if (leaf < 1 || !(pvs[(leaf - 1) >> 3] & (1 << ((leaf - 1) & 7))))
+	if (leaf < 1 || (pvs && !(pvs[(leaf - 1) >> 3] & (1 << ((leaf - 1) & 7)))))
+		return NULL;
+	if (!wc_last_oldskyleaf && cl.worldmodel->leafs[leaf].contents == CONTENTS_SKY)
 		return NULL;
 	if (ms->surf_idx < 0 || ms->surf_idx >= cull_num_surfs)
 		return NULL;
@@ -1945,7 +1970,7 @@ static void WC_Verify (void)
 
 	/* cull_mark_comp's tests over the same marksurfaces, in its order: once
 	 * keeping the surfaces too close to call, once culling them */
-	pvs = Mod_LeafPVS (wc_last_leaf, m);
+	pvs = wc_last_novis ? NULL : Mod_LeafPVS (wc_last_leaf, m);
 	accepted = WC_CpuCull (pvs, seen, p, true, want, nwant, first, &total, &hiz, &amb);
 	WC_CpuCull (pvs, seen, p, false, want_lo, nwant_lo, first_lo, &total_lo, &hiz_lo, &amb_lo);
 
