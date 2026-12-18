@@ -3687,10 +3687,7 @@ static void R_DrawAliasModel (entity_t *e)
 
 //=============================================================================
 
-typedef struct sortedent_s {
-	entity_t	*ent;
-	vec_t		len;
-} sortedent_t;
+#include "r_alphasort.inc"
 
 static sortedent_t	cl_transvisedicts[MAX_VISEDICTS];
 static sortedent_t	cl_transwateredicts[MAX_VISEDICTS];
@@ -5785,65 +5782,6 @@ R_DrawTransEntitiesOnList
 Implemented by: jack
 ================
 */
-
-/*
- * R_AlphaSortRadix
- *
- * LSD radix sort over the 4 bytes of the IEEE 754 bit pattern of `len`.
- * `len` is a squared distance (always >= 0), so the unsigned bit pattern
- * compares in the same order as the float value.  Inverting the bits
- * makes the natural ascending sort yield descending output (back-to-
- * front) without an extra reverse pass.  Stable, O(n), matches Ironwail.
- */
-static void R_AlphaSortRadix (sortedent_t *ents, int n)
-{
-	static sortedent_t	tmp[MAX_VISEDICTS];
-	uint32_t		hist[4][256];
-	int			i, b;
-	sortedent_t		*src, *dst, *swap;
-
-	if (n < 2)
-		return;
-
-	memset (hist, 0, sizeof (hist));
-	for (i = 0; i < n; i++)
-	{
-		uint32_t bits;
-		memcpy (&bits, &ents[i].len, 4);
-		bits = ~bits;
-		hist[0][(bits      ) & 0xFF]++;
-		hist[1][(bits >>  8) & 0xFF]++;
-		hist[2][(bits >> 16) & 0xFF]++;
-		hist[3][(bits >> 24) & 0xFF]++;
-	}
-
-	for (b = 0; b < 4; b++)
-	{
-		uint32_t s = 0;
-		for (i = 0; i < 256; i++)
-		{
-			uint32_t c = hist[b][i];
-			hist[b][i] = s;
-			s += c;
-		}
-	}
-
-	src = ents;
-	dst = tmp;
-	for (b = 0; b < 4; b++)
-	{
-		for (i = 0; i < n; i++)
-		{
-			uint32_t bits;
-			memcpy (&bits, &src[i].len, 4);
-			bits = ~bits;
-			dst[hist[b][(bits >> (b * 8)) & 0xFF]++] = src[i];
-		}
-		swap = src; src = dst; dst = swap;
-	}
-	/* 4 swaps -> src is back at `ents`, which holds the final result. */
-}
-
 static void R_DrawTransEntitiesOnList (qboolean inwater)
 {
 	int		i;
@@ -5851,17 +5789,9 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 	sortedent_t	*theents;
 	entity_t	*e;
 	int	depthMaskWrite = 0;
-	vec3_t	result;
 
 	theents = (inwater) ? cl_transwateredicts : cl_transvisedicts;
 	numents = (inwater) ? cl_numtranswateredicts : cl_numtransvisedicts;
-
-	for (i = 0; i < numents; i++)
-	{
-		VectorSubtract(theents[i].ent->origin, r_origin, result);
-	//	theents[i].len = VectorLength(result);
-		theents[i].len = (result[0] * result[0]) + (result[1] * result[1]) + (result[2] * result[2]);
-	}
 
 	/* map_checks turns the sort off so a mapper sees the draw order their
 	 * translucent brushwork actually produces, rather than the one the

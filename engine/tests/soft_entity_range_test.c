@@ -6,16 +6,74 @@ client_state_t cl;
 entity_t cl_entities[MAX_EDICTS], *cl_visedicts[MAX_VISEDICTS], *currententity;
 int cl_numvisedicts;
 dlight_t cl_dlights[MAX_DLIGHTS];
-cvar_t chase_active, r_dlight_occlusion;
+cvar_t chase_active, r_dlight_occlusion, map_checks;
 vec3_t modelorg, r_entorigin;
 
 static int aliases, sprites;
+static entity_t *drawn[MAX_VISEDICTS];
 
 qboolean R_AliasCheckBBox (void) { return true; }
 int R_LightPoint (vec3_t p) { return 64; }
 qboolean R_DlightVis_Entity (int lnum, const entity_t *e) { abort (); }
-void R_AliasDrawModel (alight_t *lighting) { aliases++; }
-void R_DrawSprite (void) { sprites++; }
+void R_AliasDrawModel (alight_t *lighting)
+{
+	assert (currententity->model->type == mod_alias);
+	drawn[aliases + sprites] = currententity;
+	aliases++;
+}
+
+void R_DrawSprite (void)
+{
+	assert (currententity->model->type == mod_sprite);
+	drawn[aliases + sprites] = currententity;
+	sprites++;
+}
+
+static void CheckOrder (int sort, int checks, entity_t **expected)
+{
+	int i;
+
+	r_alphasort.integer = sort;
+	map_checks.integer = checks;
+	aliases = sprites = 0;
+	R_DrawEntitiesOnList ();
+	assert (aliases == 4 && sprites == 3);
+	for (i = 0; i < aliases + sprites; i++)
+		assert (drawn[i] == expected[i]);
+}
+
+static void CheckAlphaSort (void)
+{
+	qmodel_t alias = {.type = mod_alias};
+	qmodel_t sprite = {.type = mod_sprite};
+	qmodel_t transparent = {.type = mod_sprite, .flags = EF_TRANSPARENT};
+	qmodel_t special = {.type = mod_alias, .flags = EF_SPECIAL_TRANS};
+	qmodel_t holey = {.type = mod_alias, .flags = EF_HOLEY};
+	entity_t close = {.model = &alias, .origin = {10, 20, 31}, .drawflags = DRF_TRANSLUCENT};
+	entity_t opaque_sprite = {.model = &sprite, .origin = {10, 20, 32}};
+	entity_t opaque_alias = {.model = &alias, .origin = {10, 20, 34}};
+	// Equal distances from the camera, not from the world origin.
+	entity_t tie_sprite = {.model = &transparent, .origin = {13, 24, 30}};
+	entity_t tie_alias = {.model = &special, .origin = {10, 20, 25}};
+	entity_t cutout = {.model = &holey, .origin = {10, 14, 30}};
+	// The alias range limit must not cull a more distant sprite.
+	entity_t culled = {.model = &special, .origin = {18, 20, 30}};
+	entity_t distant = {.model = &sprite, .origin = {10, 20, 18}, .drawflags = DRF_TRANSLUCENT};
+	entity_t *visible[] = {&close, &tie_sprite, &opaque_sprite, &culled, &cl_entities[1],
+	                       &distant, &tie_alias, &opaque_alias, &cutout};
+	entity_t *sorted[] = {&opaque_sprite, &opaque_alias, &distant, &cutout, &tie_sprite, &tie_alias, &close};
+	entity_t *original[] = {&opaque_sprite, &opaque_alias, &close, &tie_sprite, &distant, &tie_alias, &cutout};
+
+	cl_entities[1] = close;
+	cl_numvisedicts = sizeof(visible) / sizeof(visible[0]);
+	memcpy (cl_visedicts, visible, sizeof(visible));
+	r_entdist.value = 7;
+	CheckOrder (1, 0, sorted);
+	assert (!memcmp (cl_visedicts, visible, sizeof(visible)));
+	CheckOrder (0, 0, original);
+	CheckOrder (1, 1, original);
+	CheckOrder (1, 0, sorted);
+}
 
 static void Check (entity_t *ent, float radius, int expected)
 {
@@ -71,5 +129,7 @@ int main (void)
 	model.type = mod_sprite;
 	R_DrawEntitiesOnList ();
 	assert (sprites == 1);
+
+	CheckAlphaSort ();
 	return 0;
 }

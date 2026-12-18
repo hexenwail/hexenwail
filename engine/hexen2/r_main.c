@@ -148,6 +148,7 @@ cvar_t	r_draworder = {"r_draworder", "0", CVAR_NONE};
 cvar_t	r_oldskyleaf = {"r_oldskyleaf", "0", CVAR_NONE};
 #ifdef WEBSOFT
 cvar_t	r_farclip = {"r_farclip", "4096", CVAR_ARCHIVE};
+static cvar_t	r_alphasort = {"r_alphasort", "1", CVAR_ARCHIVE};
 #endif
 static cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
@@ -294,6 +295,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_waterwarp);
 #ifdef WEBSOFT
 	Cvar_RegisterVariable (&r_farclip);
+	Cvar_RegisterVariable (&r_alphasort);
 	Cvar_RegisterVariable (&r_fastsky);
 	Cvar_RegisterVariable (&r_skyspeed_back);
 	Cvar_RegisterVariable (&r_skyspeed_front);
@@ -730,6 +732,8 @@ static void R_PrepareAlias (void)
 }
 
 
+#include "r_alphasort.inc"
+
 /*
 =============
 R_DrawEntitiesOnList
@@ -737,6 +741,8 @@ R_DrawEntitiesOnList
 */
 static void R_DrawEntitiesOnList (void)
 {
+	static sortedent_t	deferred[MAX_VISEDICTS];
+	int			count = 0;
 	int			i;
 
 	if (!r_drawentities.integer)
@@ -760,59 +766,42 @@ static void R_DrawEntitiesOnList (void)
 		case mod_sprite:
 			if ((currententity->model->flags & EF_TRANSPARENT) ||
 				(currententity->drawflags & DRF_TRANSLUCENT))
-			{
 				break;
-			}
 			VectorCopy (currententity->origin, r_entorigin);
 			VectorSubtract (r_origin, r_entorigin, modelorg);
 			R_DrawSprite ();
-			break;
+			continue;
 
 		case mod_alias:
 			if ((currententity->model->flags & (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS)) ||
 				(currententity->drawflags & DRF_TRANSLUCENT))
-			{
 				break;
-			}
 			R_PrepareAlias ();
-			break;
+			continue;
 
 		default:
-			break;
+			continue;
 		}
+
+		// Keep the client list intact and defer only translucent draws.
+		deferred[count++].ent = currententity;
 	}
 
-	// Draw the transparent stuff
-	for (i = 0; i < cl_numvisedicts; i++)
+#ifdef WEBSOFT
+	if (r_alphasort.integer && !map_checks.integer)
+		R_AlphaSortRadix (deferred, count);
+#endif
+	for (i = 0; i < count; i++)
 	{
-		currententity = cl_visedicts[i];
-
-		if (currententity == &cl_entities[cl.viewentity] && chase_active.integer == 0)
-			continue;	// don't draw the player
-
-		switch (currententity->model->type)
+		currententity = deferred[i].ent;
+		if (currententity->model->type == mod_sprite)
 		{
-		case mod_sprite:
-			if ((currententity->model->flags & EF_TRANSPARENT) ||
-				(currententity->drawflags & DRF_TRANSLUCENT))
-			{
-				VectorCopy (currententity->origin, r_entorigin);
-				VectorSubtract (r_origin, r_entorigin, modelorg);
-				R_DrawSprite ();
-			}
-			break;
-
-		case mod_alias:
-			if ((currententity->model->flags & (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS)) ||
-				(currententity->drawflags & DRF_TRANSLUCENT))
-			{
-				R_PrepareAlias ();
-			}
-			break;
-
-		default:
-			break;
+			VectorCopy (currententity->origin, r_entorigin);
+			VectorSubtract (r_origin, r_entorigin, modelorg);
+			R_DrawSprite ();
 		}
+		else
+			R_PrepareAlias ();
 	}
 }
 
