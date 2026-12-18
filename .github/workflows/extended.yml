@@ -490,6 +490,14 @@ jobs:
             engine/h2shared/r_aclip.c engine/h2shared/d_polyse.c engine/h2shared/mathlib.c -lm
           ./soft_alias_light_test
 
+      - name: Check software alias draw distance and chase view
+        run: |
+          nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
+            -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -o soft_entity_range_test engine/tests/soft_entity_range_test.c -lm
+          ./soft_entity_range_test
+
       - name: Test software palette shifts and live tint strengths
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
