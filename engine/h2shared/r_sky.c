@@ -19,22 +19,33 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include <float.h>
 #include "quakedef.h"
 #include "r_local.h"
 #include "d_local.h"
 
 
+#ifdef WEBSOFT
+cvar_t	r_fastsky = {"r_fastsky", "0", CVAR_ARCHIVE};
+cvar_t	r_skyspeed_back = {"r_skyspeed_back", "8", CVAR_ARCHIVE};
+cvar_t	r_skyspeed_front = {"r_skyspeed_front", "16", CVAR_ARCHIVE};
+
+fixed16_t	r_skyphase;
+byte		r_skyflatcolor;
+#else
 static int	iskyspeed = 4;
 static int	iskyspeed2 = 1;
 float		skyspeed, skyspeed2;
 float		skytime;
+#endif
 
 byte		*r_skysource;
 
 int		r_skymade;
 
-
-// TODO: clean up these routines
+#if !id68k
+static int	lastshift = -1;
+#endif
 
 // these are global for amiga m68k asm
 ASM_LINKAGE_BEGIN
@@ -48,44 +59,91 @@ ASM_LINKAGE_END
 		//  drawers need 256-byte scan widths
 
 
+#ifdef WEBSOFT
+/* Compare against the exact mean without rounding it to an RGB triplet.
+ * A completely transparent foreground gives black, as in gl_warp.c (#323). */
+static byte R_SkyFlatColor (int r, int g, int b, int count)
+{
+	int i, best = 0;
+	double bestdist = DBL_MAX;
+
+	if (!count)
+		count = 1;
+	for (i = 0; i < TRANSPARENT_COLOR; i++)
+	{
+		const byte *rgb = host_basepal + 3 * i;
+		double dr = r - count * rgb[0];
+		double dg = g - count * rgb[1];
+		double db = b - count * rgb[2];
+		double dist = dr*dr + dg*dg + db*db;
+		if (dist < bestdist)
+		{
+			best = i;
+			bestdist = dist;
+		}
+	}
+	return best;
+}
+
+static int R_SkyPhase (float speed)
+{
+	/* Check non-finite cvars even under -ffast-math. Wrap in double
+	 * before conversion; floor keeps reverse motion aligned at the seam. */
+	unsigned int bits;
+	memcpy (&bits, &speed, sizeof(bits));
+	if ((bits & 0x7f800000u) == 0x7f800000u)
+		return 0;
+	return (int)floor (fmod (realtime * speed, SKYSIZE)) & SKYMASK;
+}
+#endif
+
 /*
 =============
 R_InitSky
 
-A sky texture is 256*128, with the right side being a masked overlay
+A sky texture is 256*128, with the left side being a masked overlay
 ==============
 */
 void R_InitSky (texture_t *mt)
 {
 	int			i, j;
-	byte		*src;
+	const byte	*src = (byte *)mt + mt->offsets[0];
+#ifdef WEBSOFT
+	int r = 0, g = 0, b = 0, count = 0;
+#endif
 
-	src = (byte *)mt + mt->offsets[0];
-
-	for (i = 0; i < 128; i++)
+	for (i = 0; i < SKYSIZE; i++, src += 256)
 	{
-		for (j = 0; j < 128; j++)
-		{
-			newsky[(i*256) + j + 128] = src[i*256 + j + 128];
-		}
-	}
+		byte *front = bottomsky + i * 131;
+		byte *mask = bottommask + i * 131;
 
-	for (i = 0; i < 128; i++)
-	{
-		for (j = 0; j < 131; j++)
+		memcpy (newsky + i * 256 + SKYSIZE, src + SKYSIZE, SKYSIZE);
+		for (j = 0; j < SKYSIZE; j++)
 		{
-			if (src[i*256 + (j & 0x7F)])
+			front[j] = src[j];
+			mask[j] = src[j] ? 0 : 0xff;
+#ifdef WEBSOFT
+			if (src[j])
 			{
-				bottomsky[(i*131) + j] = src[i*256 + (j & 0x7F)];
-				bottommask[(i*131) + j] = 0;
+				const byte *rgb = host_basepal + 3 * src[j];
+				r += rgb[0];
+				g += rgb[1];
+				b += rgb[2];
+				count++;
 			}
-			else
-			{
-				bottomsky[(i*131) + j] = 0;
-				bottommask[(i*131) + j] = 0xff;
-			}
+#endif
 		}
+		/* Allow a four-texel read across the seam. */
+		memcpy (front + SKYSIZE, front, 3);
+		memcpy (mask + SKYSIZE, mask, 3);
 	}
+#ifdef WEBSOFT
+	r_skyflatcolor = R_SkyFlatColor (r, g, b, count);
+#endif
+#if !id68k
+	lastshift = -1;
+#endif
+	r_skymade = 0;
 
 	r_skysource = newsky;
 }
@@ -99,60 +157,40 @@ R_MakeSky
 */
 void R_MakeSky (void)
 {
-	int			x, y;
-	int			ofs, baseofs;
-	int			xshift, yshift;
-	unsigned int	*pnewsky;
-	static int	xlast = -1, ylast = -1;
-
-	xshift = skytime * skyspeed;
-	yshift = skytime * skyspeed;
-
-	if ((xshift == xlast) && (yshift == ylast))
+	int x, y, shift;
+#ifdef WEBSOFT
+	/* Quantize each layer independently so a frozen layer never moves
+	 * with the other's fractional phase. The span sampler adds the back
+	 * phase to both axes, so the tile needs only the relative offset. */
+	int back = R_SkyPhase (r_skyspeed_back.value);
+	int front = R_SkyPhase (r_skyspeed_front.value);
+	r_skyphase = back << 16;
+	shift = (front - back) & SKYMASK;
+#else
+	shift = (int)(skytime * skyspeed) & SKYMASK;
+#endif
+	r_skymade = 1;
+	if (shift == lastshift)
 		return;
-
-	xlast = xshift;
-	ylast = yshift;
-
-	pnewsky = (unsigned int *)&newsky[0];
+	lastshift = shift;
 
 	for (y = 0; y < SKYSIZE; y++)
 	{
-		baseofs = ((y + yshift) & SKYMASK) * 131;
-
-// FIXME: clean this up
-#if UNALIGNED_OK
-
+		int row = ((y + shift) & SKYMASK) * 131;
+		byte *dest = newsky + y * 256;
 		for (x = 0; x < SKYSIZE; x += 4)
 		{
-			ofs = baseofs + ((x + xshift) & SKYMASK);
+			int ofs = row + ((x + shift) & SKYMASK);
+			unsigned int backpixels, mask, clouds;
 
-		// PORT: unaligned dword access to bottommask and bottomsky
-
-			*pnewsky = (*(pnewsky + (128 / sizeof(unsigned int))) &
-						*(unsigned int *)&bottommask[ofs]) |
-						*(unsigned int *)&bottomsky[ofs];
-			pnewsky++;
+			/* The shifted row need not be word-aligned. */
+			memcpy (&backpixels, dest + SKYSIZE + x, 4);
+			memcpy (&mask, bottommask + ofs, 4);
+			memcpy (&clouds, bottomsky + ofs, 4);
+			backpixels = (backpixels & mask) | clouds;
+			memcpy (dest + x, &backpixels, 4);
 		}
-
-#else
-
-		for (x = 0; x < SKYSIZE; x++)
-		{
-			ofs = baseofs + ((x + xshift) & SKYMASK);
-
-			*(byte *)pnewsky = (*((byte *)pnewsky + 128) &
-						*(byte *)&bottommask[ofs]) |
-						*(byte *)&bottomsky[ofs];
-			pnewsky = (unsigned int *)((byte *)pnewsky + 1);
-		}
-
-#endif
-
-		pnewsky += 128 / sizeof(unsigned int);
 	}
-
-	r_skymade = 1;
 }
 #endif /* !id68k */
 
@@ -266,6 +304,7 @@ R_SetSkyFrame
 */
 void R_SetSkyFrame (void)
 {
+#ifndef WEBSOFT
 	int		g, s1, s2;
 	float	temp;
 
@@ -278,6 +317,7 @@ void R_SetSkyFrame (void)
 	temp = SKYSIZE * s1 * s2;
 
 	skytime = cl.time - ((int)(cl.time / temp) * temp);
+#endif
 
 	r_skymade = 0;
 }

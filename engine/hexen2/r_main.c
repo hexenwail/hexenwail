@@ -283,6 +283,11 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_ambient);
 	Cvar_RegisterVariable (&r_clearcolor);
 	Cvar_RegisterVariable (&r_waterwarp);
+#ifdef WEBSOFT
+	Cvar_RegisterVariable (&r_fastsky);
+	Cvar_RegisterVariable (&r_skyspeed_back);
+	Cvar_RegisterVariable (&r_skyspeed_front);
+#endif
 	Cvar_RegisterVariable (&r_fullbright);
 	Cvar_RegisterVariable (&r_drawentities);
 	Cvar_RegisterVariable (&r_drawworld);

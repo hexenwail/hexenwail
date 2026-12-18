@@ -35,8 +35,11 @@ D_Sky_uv_To_st
 */
 static void D_Sky_uv_To_st (int u, int v, fixed16_t *s, fixed16_t *t)
 {
-	float	wu, wv, temp;
+	float	wu, wv;
 	vec3_t	end;
+#ifndef WEBSOFT
+	float	temp = skytime * skyspeed;
+#endif
 
 	/*if (r_refdef.vrect.width >= r_refdef.vrect.height)
 		temp = (float)r_refdef.vrect.width;
@@ -61,9 +64,13 @@ static void D_Sky_uv_To_st (int u, int v, fixed16_t *s, fixed16_t *t)
 	end[2] *= 3;
 	VectorNormalizeFast (end);
 
-	temp = skytime*skyspeed;	// TODO: add D_SetupFrame & set this there
+#ifdef WEBSOFT
+	*s = r_skyphase + (int)(6*(SKYSIZE/2-1)*end[0] * 0x10000);
+	*t = r_skyphase + (int)(6*(SKYSIZE/2-1)*end[1] * 0x10000);
+#else
 	*s = (int)((temp + 6*(SKYSIZE/2-1)*end[0]) * 0x10000);
 	*t = (int)((temp + 6*(SKYSIZE/2-1)*end[1]) * 0x10000);
+#endif
 }
 
 
@@ -78,6 +85,18 @@ void D_DrawSkyScans8 (espan_t *pspan)
 	unsigned char	*pdest;
 	fixed16_t		s, t, snext, tnext, sstep, tstep;
 	int				spancountminus1;
+
+#ifdef WEBSOFT
+	if (r_fastsky.value)
+	{
+		for (; pspan; pspan = pspan->pnext)
+			memset (d_viewbuffer + screenwidth * pspan->v + pspan->u,
+				r_skyflatcolor, pspan->count);
+		return;
+	}
+#endif
+	if (!r_skymade)
+		R_MakeSky ();
 
 	sstep = 0;	// keep compiler happy
 	tstep = 0;	// ditto

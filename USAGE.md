@@ -584,6 +584,11 @@ choose **Options → Display → Misc → Crosshair Scale**. Auto keeps the
 original size. Use `crosshair 1` for the plus or `crosshair 2` for dots;
 `scr_crosshairscale 2` doubles either sight without enlarging the HUD.
 
+For a still sky, set both `r_skyspeed_back 0` and `r_skyspeed_front 0`.
+The classic sky scrolls at 8 and 16 texels per second by default. Negative
+speeds reverse a layer. Use `r_fastsky 1` to replace the clouds with a
+solid colour, or `r_fastsky 0` to show both layers again.
+
 **Options → Display → Rendering → Liquid Warp** sets the strength of ripples
 on water, slime and lava, including in the web software renderer. Choose
 **Off** for flat textures or set `gl_waterwarp_speed 0` to freeze the ripples.
