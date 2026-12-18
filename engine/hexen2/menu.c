@@ -3242,9 +3242,6 @@ static int M_DlightOcclusion (void)
 	Cvar_SetValue ("r_shadow_filter", filter); \
 	Cvar_SetValue ("r_shadow_updates", updates); \
 	Cvar_SetValue ("r_shadow_casters", casters);
-#else
-#define PRESET_SHADOWS(res, lights, filter, updates, casters) \
-	Cvar_SetValue ("r_dlight_occlusion", M_DLOCCLUSION_MAX);
 #endif
 
 //=============================================================================
@@ -3352,6 +3349,35 @@ static void M_Menu_Display_f (void)
 #endif
 }
 
+#if defined(WEBSOFT)
+/* vid_soft_mode 1 pins the bottom rung; 0 follows the canvas. Compare
+ * the setting, not the framebuffer: Auto can also choose 320x240. */
+static const struct
+{
+	const char *name;
+	int mode, filter, round_particles, soft_sprites;
+} soft_presets[] = {
+	{"Classic", 1, 0, 0, 0},
+	{"Sharp",   0, 0, 1, 0},
+	{"Smooth",  0, 1, 1, 1}
+};
+#define NUM_SOFT_PRESETS ((int)(sizeof(soft_presets) / sizeof(soft_presets[0])))
+
+static int M_Display_SoftPreset (void)
+{
+	int i, mode = (int)Cvar_VariableValue ("vid_soft_mode");
+	int filter = VID_MenuGetTexFilter ();
+
+	if (M_DlightOcclusion () != M_DLOCCLUSION_MAX)
+		return -1;
+	for (i = 0; i < NUM_SOFT_PRESETS; i++)
+		if (mode == soft_presets[i].mode && filter == soft_presets[i].filter &&
+		    !!gl_particles.integer == soft_presets[i].round_particles &&
+		    !!r_softparticles.integer == soft_presets[i].soft_sprites)
+			return i;
+	return -1;
+}
+#else
 /* Detect the active display preset by matching key cvars.
  * Returns 0=User, 1=Crunchy, 2=Retro, 3=Authentic, 4=Faithful, 5=Clean,
  * 6=Modern, 7=Ultra. */
@@ -3379,6 +3405,7 @@ static int M_Display_DetectPreset (void)
 		return 7;	/* Ultra */
 	return 0;	/* User — custom settings, no preset matches */
 }
+#endif
 
 /* Display and step from the effective gain, even after a console override. */
 static float M_Display_Contrast (void)
@@ -3396,6 +3423,19 @@ static void M_Display_AdjustSliders (int dir)
 	{
 	case DISP_PRESET:
 	{
+#if defined(WEBSOFT)
+		int i = M_Display_SoftPreset ();
+		if (i < 0)
+			i = dir > 0 ? 0 : NUM_SOFT_PRESETS - 1;
+		else
+			i = (i + dir + NUM_SOFT_PRESETS) % NUM_SOFT_PRESETS;
+		Cvar_SetValue ("vid_soft_mode", soft_presets[i].mode);
+		Cvar_SetValue ("vid_soft_filter", soft_presets[i].filter);
+		Cvar_SetValue ("gl_particles", soft_presets[i].round_particles);
+		Cvar_SetValue ("r_softparticles", soft_presets[i].soft_sprites);
+		Cvar_SetValue ("r_dlight_occlusion", M_DLOCCLUSION_MAX);
+		VID_MenuApply ();
+#else
 		/* Cycle through presets (skip "User" — that's auto-detected).
 		 * 1=Crunchy, 2=Retro, 3=Authentic, 4=Faithful, 5=Clean,
 		 * 6=Modern, 7=Ultra.
@@ -3567,6 +3607,7 @@ static void M_Display_AdjustSliders (int dir)
 		}
 #undef PRESET_COMMON
 		Con_Printf ("Preset applied. Reload map for full effect.\n");
+#endif
 		break;
 	}
 	case DISP_GAMMA:
@@ -3686,6 +3727,7 @@ static const char *M_Display_Note (int row)
 #ifdef GLQUAKE
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #elif defined(WEBSOFT)
+	case DISP_PRESET:	return "Resolution, filter, particles, lights";
 	case DISP_RESOLUTION:	return va ("Rendering at %d x %d", vid.width, vid.height);
 	case DISP_SCALEFILTER:	return "Filters the whole image when scaled";
 #endif
@@ -3731,11 +3773,17 @@ static void M_Display_Draw (void)
 
 	if (!M_Display_IsSkip(DISP_PRESET))
 	{
+#if defined(WEBSOFT)
+		int i = M_Display_SoftPreset ();
+		const char *name = i < 0 ? "User" : soft_presets[i].name;
+#else
 		static const char *preset_names[] = {
 			"User", "Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra"
 		};
+		const char *name = preset_names[M_Display_DetectPreset()];
+#endif
 		M_Print (76, 92 + 8*DISP_PRESET, disp_labels[DISP_PRESET]);
-		M_PrintWhite (220, 92 + 8*DISP_PRESET, preset_names[M_Display_DetectPreset()]);
+		M_PrintWhite (220, 92 + 8*DISP_PRESET, name);
 	}
 
 	if (!M_Display_IsSkip(DISP_GAMMA))

@@ -29,7 +29,6 @@ Per menu group whose IsSkip helper has a `#if defined(WEBSOFT)` arm:
      `soft-nav:` comment instead.  Enum members declared under
      `#ifdef GLQUAKE` do not exist in the software build and are left out.
   4. Every `soft-ok:` row writes cvars the software build actually reads.
-     Only the cross-renderer display presets may also set GPU-only options.
 
 Reads engine/CMakeLists.txt for the source sets rather than globbing, so the
 "software build" this checks against is the one CMake actually compiles.
@@ -384,7 +383,7 @@ def main():
                      % (lineno(text, off), name, group))
                 continue
             unread = {c for c in driven - readers if not menu_draws(c, soft_menu)}
-            if unread and (name != 'DISP_PRESET' or unread == driven):
+            if unread:
                 fail('menu.c:%d: %s is declared soft-ok, but the software '
                      'build does not read %s'
                      % (lineno(text, off), name, ', '.join(sorted(unread))))

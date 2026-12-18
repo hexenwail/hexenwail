@@ -85,8 +85,6 @@ extern cvar_t	r_renderer;	/* "software" here; "opengl"/"gles" on the GL builds *
 extern cvar_t	r_dynamic;
 extern cvar_t	r_fx_alpha, gl_spritealpha;
 extern cvar_t	r_waterwarp;
-extern int	gl_filter_idx;
-extern float	gl_max_anisotropy;
 
 void R_SoftWebInitCvars (void);
 void GL_PostProcess_ResetWaterwarpPreview (void);

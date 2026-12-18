@@ -112,9 +112,6 @@ cvar_t	gl_coloredlight = {"gl_coloredlight", "1", CVAR_ARCHIVE};
  * EXCEPTIONS entry in tools/test_soft_cvar_defaults.py.  GitHub #103. */
 cvar_t	r_renderer = {"r_renderer", "software", CVAR_ARCHIVE};
 
-int	gl_filter_idx = 0;
-float	gl_max_anisotropy = 1.0f;
-
 /*
 ================
 R_SoftWebInitCvars
