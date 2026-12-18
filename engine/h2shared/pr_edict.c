@@ -3097,8 +3097,14 @@ void ED_LoadFromFile (const char *data)
 
 		if (!func)
 		{
-			Con_Printf ("No spawn function for:\n");
-			ED_Print (ent);
+			/* A static trigger_fog is read from the BSP by the client.
+			 * Still let mods with their own spawn function run it. */
+			if (strcmp (PR_GetString (ent->v.classname), "trigger_fog") ||
+			    !ent->v.model || PR_GetString (ent->v.model)[0] != '*')
+			{
+				Con_Printf ("No spawn function for:\n");
+				ED_Print (ent);
+			}
 			ED_Free (ent);
 			continue;
 		}
