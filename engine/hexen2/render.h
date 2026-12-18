@@ -140,6 +140,18 @@ static inline float R_DeadlineBlend (double now, double start, double finish)
 	return finish <= start ? 1.0f : (float)((now - start) / (finish - start));
 }
 
+/* A subtree can reach the camera even when its centre is far away.
+ * Use the nearest point of the BSP bounds on every rendering path. */
+static inline qboolean R_BeyondFarClip (const float bounds[6], const vec3_t eye, float clip_sq)
+{
+	vec3_t delta;
+	int i;
+
+	for (i = 0; i < 3; i++)
+		delta[i] = eye[i] - CLAMP (bounds[i], eye[i], bounds[i+3]);
+	return DotProduct (delta, delta) > clip_sq;
+}
+
 
 // !!! if this is changed, it must be changed in asm_draw.h too !!!
 typedef struct

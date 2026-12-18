@@ -36,7 +36,8 @@ static void Frame (int eye, int novis, int expected)
 static void CheckCullMask (void)
 {
 	mleaf_t cells[33] = {0};
-	qmodel_t world = {.leafs = cells, .numleafs = 32};
+	mnode_t node = {.minmaxs = {-10, -10, -10, 100, 10, 10}};
+	qmodel_t world = {.nodes = &node, .leafs = cells, .numleafs = 32};
 	unsigned int bits[2];
 	byte pvs[] = {1, 0, 2, 0xc0};
 
@@ -45,6 +46,11 @@ static void CheckCullMask (void)
 	r_viewleaf = &cells[1];
 	cells[1].compressed_vis = pvs;
 	cells[31].contents = CONTENTS_SKY;
+	cells[32].minmaxs[0] = 3;
+	cells[32].minmaxs[1] = 4;
+	cells[32].minmaxs[3] = 100;
+	cells[32].minmaxs[4] = 10;
+	r_farclip.value = 8192;
 	vis_bits = bits;
 	vis_bytes = sizeof(bits);
 	R_MarkLeaves ();
@@ -63,6 +69,24 @@ static void CheckCullMask (void)
 	assert (bits[0] == 0x7ffffffeu && bits[1] == 1);
 	r_novis.integer = 0;
 	R_MarkLeaves ();
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && bits[1] == 1);
+
+	/* Same PVS throughout. Leaf 32 starts exactly five units away,
+	 * though its centre is much farther. Move, then change range. */
+	r_farclip.value = 5;
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && bits[1] == 1);
+	r_origin[0] = -1;
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && !bits[1]);
+	r_farclip.value = 6;
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && bits[1] == 1);
+	r_farclip.value = 4;
+	WC_MarkLeaves (&world);
+	assert (bits[0] == 2 && !bits[1]);
+	r_farclip.value = 8192;
 	WC_MarkLeaves (&world);
 	assert (bits[0] == 2 && bits[1] == 1);
 }
