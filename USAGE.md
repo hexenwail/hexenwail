@@ -10,6 +10,10 @@ If you shrink the window, the game uses a smaller scale as needed and restores
 your choice when there is room. HUD and console size are independent.
 The web software renderer uses its native 1× menu.
 
+Set `scr_conspeed 0` to open and close the console instantly. Negative values
+also skip the slide. To restore the default, enter `scr_conspeed 300`
+(300 pixels per second). Timed demos always skip the slide.
+
 Adjust **Options → Display → Backdrop Dim**
 to change the contrast behind the lettering, or set it to zero to remove the
 shading.
