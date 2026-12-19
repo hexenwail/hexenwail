@@ -1186,7 +1186,7 @@ static void Host_ServerFrame (void)
 
 // send all messages to the clients
 	SV_UpdateQuakeStats ();
-	SV_SendClientMessages ();
+	SV_SendClientMessagesQuake ();
 
 	Host_CheckAutosave ();
 }
@@ -1219,7 +1219,7 @@ static void Host_ServerFrame (void)
 
 // send all messages to the clients
 	SV_UpdateQuakeStats ();
-	SV_SendClientMessages ();
+	SV_SendClientMessagesQuake ();
 
 	Host_CheckAutosave ();
 }

@@ -31,6 +31,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CL_MAIN = ROOT / "engine/hexen2/cl_main.c"
 GL_MODEL = ROOT / "engine/h2shared/gl_model.h"
+QUAKE_EFFECTS = ROOT / "engine/h2shared/quake_effects.h"
 
 START = "pflags = R_GetPimpFlags (ent, &pimp_gs);"
 END = "/* Use per-entity trail flags"
@@ -50,6 +51,10 @@ SOURCES = [
     ("EF_LIGHT", "effects"),
     ("XF_TORCH_GLOW", "pflags"),
     ("EF_ILLUMINATE", "pflags"),
+    # the 2021 Quake rerelease's quad and pent lights (#1291), which the
+    # code before the block has already moved out of `effects'
+    ("QEX_EF_QUADLIGHT", "qex"),
+    ("QEX_EF_PENTALIGHT", "qex"),
 ]
 UNGATED = {"EF_MUZZLEFLASH"}
 
@@ -129,14 +134,16 @@ def main():
     for name, where, nod in cases:
         eff = name if where == "effects" else "0"
         pfl = name if where == "pflags" else "0"
-        calls.append("\trun (%s, (%s)%s, \"%s\", %d);"
-                     % (eff, pfl, " | XF_NO_DLIGHT" if nod else "", name, nod))
+        qex = name if where == "qex" else "0"
+        calls.append("\trun (%s, (%s)%s, %s, \"%s\", %d);"
+                     % (eff, pfl, " | XF_NO_DLIGHT" if nod else "", qex, name, nod))
 
     program = "\n".join([
         PRELUDE,
         constants(),
+        QUAKE_EFFECTS.read_text(),
         light,
-        "static void run (int effects, int model_flags, const char *name, int nod)",
+        "static void run (int effects, int model_flags, int qexlights, const char *name, int nod)",
         "{",
         "\tentity_t real_ent, *ent = &real_ent;",
         "\tdlight_t *dl;",

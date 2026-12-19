@@ -505,6 +505,7 @@ def client_program(cl_main, list_src, list_name, gl_model, client_h, pr_cmds, qu
     visible = "\n".join([
         "static void visible (int i, entity_t *ent)", "{",
         "\tdlight_t *dl; float *pimp_gs; int pflags, profile = 0; qboolean nodlight;",
+        "\tint qexlights = 0, effects = ent->effects;	/* set before the block (#1291) */",
         "\t" + cl_main[a:b],
         "\t(void)dl;", "}"])
     client = "\n".join([
@@ -519,6 +520,7 @@ def client_program(cl_main, list_src, list_name, gl_model, client_h, pr_cmds, qu
     return "\n".join([
         line(quakedef, r"^#define\s+MAX_LIGHTSTYLES\s+\d+", "quakedef.h"),
         PRELUDE, constants(gl_model),
+        (ROOT / "engine/h2shared/quake_effects.h").read_text(),
         line(client_h, r"^#define\s+MAX_DLIGHTS\s+\d+", "client.h"),
         dl, "static dlight_t cl_dlights[MAX_DLIGHTS];",
         pimp_t, lst, client, visible, PF_STUBS, pf_head(pr_cmds), DRIVER])

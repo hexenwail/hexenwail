@@ -90,6 +90,28 @@ under any other mode; the command line refuses `-quakeprogs`,
 modes, point at the original `id1`. Steam keeps it beside the `rerelease`
 folder.
 
+What the rerelease's `progs.dat` needs is ported from Ironwail as it lands
+(#1291):
+- **Text.** Its `$` strings come from `localization/loc_<language>.txt`
+  in `QuakeEX.kpf`, the zip beside its `id1`. The language is the
+  `quake_language` console variable: `auto` follows the system, or set
+  `english`, `french`, `german`, `italian` or `spanish`. Hexen II's own
+  `language` variable is separate.
+- **Builtins.** The extension builtins are in, with Ironwail's answers.
+  There is no finale screen to wait for, no player settings, and monsters
+  chase without the rerelease's path nodes.
+- **Lights.** Quad Damage and the Pentagram light the player blue and
+  red, as in Ironwail. That covers every entity in pure Quake and the
+  players in the Quake player mode. Bits 16, 32 and 64 of any other Quake
+  `progs.dat` are dropped, as Ironwail drops them, and Hexen II's own
+  entities keep their meanings in every mode.
+- **Not reachable.** The rerelease's progs uses `MOVETYPE_GIB` (gibs with
+  their own gravity) and `EF_CANDLELIGHT` (a glow on Ogre grenades and
+  Hell Knight spikes) only when `checkextension` reports
+  `EX_MOVETYPE_GIB` or `EX_EXTENDED_EF`. Ironwail reports neither, and
+  Hexenwail does the same, so they never come up. Gibs bounce as in the
+  original, and the projectiles have no glow.
+
 Nothing has to be typed for that layout, and a copied Hexen II folder
 keeps finding Quake. The menu shows the `PAK0.PAK` it found. If Quake is
 somewhere else, select the path line and type its `id1` folder or its

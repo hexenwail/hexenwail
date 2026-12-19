@@ -149,10 +149,23 @@ static void *PR_QuakeGlobal (const char *name, etype_t type)
 	return &G_FLOAT(d->ofs);
 }
 
+/* Ironwail's PR_HasGlobal: a float global `name' holding `value'. */
+static qboolean PR_QuakeHasGlobal (const char *name, float value)
+{
+	const ddef_t *d = ED_FindGlobal (name);
+
+	return d && (d->type & ~DEF_SAVEGLOBAL) == ev_float && G_FLOAT(d->ofs) == value;
+}
+
 static void PR_BindQuakeABI (void)
 {
 	PR_RemapQuakeFields ();
 	PR_BindQuakeBuiltins ();	/* the 2021 rerelease's (#1291) */
+	/* Ironwail's PR_FindSupportedEffects: the rerelease's progs, and so its
+	 * quad and pent lights (quake_effects.h, #1291). */
+	pr_quake_qex_effects = PR_QuakeHasGlobal ("EF_QUADLIGHT", QEX_EF_QUADLIGHT) &&
+		(PR_QuakeHasGlobal ("EF_PENTLIGHT", QEX_EF_PENTALIGHT) ||
+		 PR_QuakeHasGlobal ("EF_PENTALIGHT", QEX_EF_PENTALIGHT));
 
 #define BIND(t,m) sv_globals.m = PR_QuakeGlobal (#m, ev_##t)
 	BIND(entity, self);

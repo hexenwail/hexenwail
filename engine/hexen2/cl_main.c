@@ -27,6 +27,7 @@
 #include "cl_muzzle.h"
 #include "cl_hw.h"
 #include "texteff.h"	/* TextEff_BloodReset (#808) */
+#include "quake_effects.h"
 
 // we need to declare some mouse variables here, because the menu system
 // references them even when on a unix system.
@@ -1032,6 +1033,7 @@ static void CL_RelinkEntities (void)
 	int		pflags;
 	qboolean	nodlight;
 	const model_light_t *profile;
+	int		qexlights, effects;
 
 // determine partial update time
 #if defined(H2W_INTEGRATED)
@@ -1224,7 +1226,14 @@ static void CL_RelinkEntities (void)
 	//	if (ent->effects & EF_BRIGHTFIELD);
 	//		R_EntityParticles (ent);
 
-		if (ent->effects & EF_DARKFIELD)
+		/* The 2021 Quake rerelease's quad and pent lights, where Quake's
+		 * reading of bits 16 and 32 applies (quake_effects.h, #1291);
+		 * `effects' is what is left for Hexen II's. */
+		qexlights = QuakeEffects_ClientLights (FS_QuakeMode (), i, cl.maxclients) ?
+			ent->effects & (QEX_EF_QUADLIGHT | QEX_EF_PENTALIGHT) : 0;
+		effects = ent->effects & ~qexlights;
+
+		if (effects & EF_DARKFIELD)
 			R_DarkFieldParticles (ent);
 
 		/* Per-entity dynamic-light gate, hoisted above the whole dlight run
@@ -1301,7 +1310,32 @@ static void CL_RelinkEntities (void)
 			dl->color[3] = 0.7;
 		}
 
-		if ((ent->effects & EF_DARKLIGHT) && !nodlight)
+		/* Ironwail's colours (cl_main.c CL_RelinkEntities), at
+		 * EF_DIMLIGHT's radius as here */
+		if ((qexlights & QEX_EF_QUADLIGHT) && !nodlight)
+		{
+			dl = CL_AllocDlight (i);
+			VectorCopy (ent->origin,  dl->origin);
+			dl->radius = (200 + (rand() & 31)) * gl_flashintensity.value;
+			dl->die = cl.time + 0.001;
+			dl->color[0] = 0.25;
+			dl->color[1] = 0.25;
+			dl->color[2] = 1.0;
+			dl->color[3] = 0.7;
+		}
+		if ((qexlights & QEX_EF_PENTALIGHT) && !nodlight)
+		{
+			dl = CL_AllocDlight (i);
+			VectorCopy (ent->origin,  dl->origin);
+			dl->radius = (200 + (rand() & 31)) * gl_flashintensity.value;
+			dl->die = cl.time + 0.001;
+			dl->color[0] = 1.0;
+			dl->color[1] = 0.25;
+			dl->color[2] = 0.25;
+			dl->color[3] = 0.7;
+		}
+
+		if ((effects & EF_DARKLIGHT) && !nodlight)
 		{
 			dl = CL_AllocDlight (i);
 			VectorCopy (ent->origin,  dl->origin);
