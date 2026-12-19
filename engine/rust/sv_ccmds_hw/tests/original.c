@@ -29,7 +29,7 @@
  * function with c_ (and f_ for the -ffast-math copy); keep the diagnostics
  * unchanged.  The cheats flag and the flood protection settings stay in
  * sv_ccmds.c, the flag no longer static.  Since then the oracle carries the
- * fixes the port made with it, each marked with its issue: #1179, #1180. */
+ * fixes the port made with it, each marked with its issue: #1179, #1180, #1149. */
 extern	qboolean	sv_allow_cheats;
 extern	int	fp_messages, fp_persecond, fp_secondsdead;
 extern	char	fp_msg[255];
@@ -894,6 +894,13 @@ static void SV_Gamedir_f (void)
 }
 
 
+/* #1149: the HexenWorld and siege progs' single-player respawn runs
+ * localcmd ("restart restore\n"); stock servers have no restart, and this
+ * one answers it with nothing rather than "Unknown command" */
+static void SV_Restart_f (void)
+{
+}
+
 /*
 ==================
 SV_InitOperatorCommands
@@ -930,5 +937,6 @@ void SV_InitOperatorCommands (void)
 	Cmd_AddCommand ("sv_gamedir", SV_Gamedir);
 	Cmd_AddCommand ("floodprot", SV_Floodprot_f);
 	Cmd_AddCommand ("floodprotmsg", SV_Floodprotmsg_f);
+	Cmd_AddCommand ("restart", SV_Restart_f);	/* #1149 */
 }
 

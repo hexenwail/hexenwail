@@ -4,7 +4,8 @@
 // engine/hexenworld/server/sv_ccmds.c (#1171, Phase 7 of #294): setmaster,
 // quit, logfile, fraglogfile, god, noclip, give, map, kick, smite, status,
 // say, heartbeat, serverinfo, localinfo, user, gamedir, sv_gamedir,
-// floodprot, floodprotmsg and SV_InitOperatorCommands, which registers them.
+// floodprot, floodprotmsg, restart (#1149) and SV_InitOperatorCommands,
+// which registers them.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
@@ -63,6 +64,16 @@
 //     "%i:%02i", 0:00 once the limit has passed.  The C took the seconds
 //     left from the limit in minutes, so its seconds column had nothing to
 //     do with the time.
+//
+// ADDED IN BOTH THE PORT AND ITS ORACLE (#1149)
+//
+//   * restart, a no-op that takes any arguments and prints nothing.  With
+//     deathmatch 0 and coop 0, the HexenWorld and siege progs' respawn()
+//     runs localcmd ("restart restore\n"), a Hexen II command Raven's hwsv
+//     never had, so every respawn attempt printed `Unknown command
+//     "restart"`.  The dead player stays dead, as on every stock server;
+//     reloading the map would be a gameplay change.  Hexen II's own restart
+//     (host_cmd.c) and the HexenWorld client are not this file.
 //
 // INHERITED C BUGS (#61: kept, a decision for the maintainer, #1180)
 //
@@ -986,6 +997,10 @@ unsafe extern "C" fn gamedir_f() {
     FS_Gamedir(Cmd_Argv(1)); // also sets *gamedir
 }
 
+/// SV_Restart_f (#1149): the progs' single-player respawn asks for it; stock
+/// HexenWorld servers have nothing to give, so this does nothing, quietly.
+unsafe extern "C" fn restart_f() {}
+
 /// SV_InitOperatorCommands.
 #[no_mangle]
 pub unsafe extern "C" fn SV_InitOperatorCommands() {
@@ -1019,6 +1034,7 @@ pub unsafe extern "C" fn SV_InitOperatorCommands() {
     Cmd_AddCommand(c"sv_gamedir".as_ptr(), Some(sv_gamedir));
     Cmd_AddCommand(c"floodprot".as_ptr(), Some(floodprot_f));
     Cmd_AddCommand(c"floodprotmsg".as_ptr(), Some(floodprotmsg_f));
+    Cmd_AddCommand(c"restart".as_ptr(), Some(restart_f));
 }
 
 /// The layout check the harness makes against sv_ccmds_hw_target.c.

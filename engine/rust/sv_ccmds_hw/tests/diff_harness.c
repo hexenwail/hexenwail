@@ -35,7 +35,8 @@
  * (masters_past below).  So are the #1180 fixes (fixed_1180 below): kick
  * runs no QuakeC, serverinfo respects a cvar's flags and sets its integer,
  * say strips only a closing quote, floodprot with protection off prints no
- * usage, and status's siege time left is a clock.
+ * usage, and status's siege time left is a clock.  And #1149 (fixed_1149):
+ * restart is registered and does nothing, whatever its arguments.
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
@@ -1653,6 +1654,59 @@ static void fixed_1180 (void)
 	}
 }
 
+/* ---- #1149, per side: restart is registered and does nothing.  On master
+ * every case failed on all three sides with "unknown command restart".
+ * restart is not among the generated commands: a longer table shifts every
+ * seed's draws, and three mutants that 3,000 seeds kill today then survive.
+ * These cases run every line of it, coverage pass included. ---- */
+
+/* the call log ends at the command line itself: no engine call at all */
+static int restart_line;
+static int restart_holds (const struct observation *o)
+{
+	static const char *const tails[] = {
+		"> restart restore\n", "> restart\n", "> restart a \"b c\" 1\n"
+	};
+	const char *tail = tails[restart_line];
+	size_t n = strlen (tail);
+	return has (o, "Cmd_AddCommand restart\n") && !has (o, "unknown command") &&
+		o->loglen >= n && !memcmp (o->log + o->loglen - n, tail, n) &&
+		o->globals[G_SELF] == KICK_SELF && o->globals[G_TIME] == 0x3f800000;
+}
+
+static unsigned long long fixed_1149_checked;
+static void fixed_1149 (void)
+{
+	static const char *const lines[] = { "restart restore", "restart", "restart a \"b c\" 1" };
+	static const enum side sides[] = { C_SIDE, RUST_SIDE, FAST_SIDE };
+	static const char *const side_name[] = { "C", "Rust", "-ffast-math C" };
+	struct observation *o = shared;
+	size_t k;
+	int n;
+
+	for (n = 0; n < (int) (sizeof lines / sizeof lines[0]); n++) {
+		for (k = 0; k < sizeof sides / sizeof sides[0]; k++) {
+			int st;
+			make_fixture (1149);
+			memset (o, 0, sizeof *o);
+			forced_line = lines[n];
+			forced_fix = fix_quiet;
+			restart_line = n;
+			st = run_child (sides[k], o);
+			forced_line = NULL;
+			forced_fix = NULL;
+			if (st == 0 && !(o->truncated & 1) && restart_holds (o)) {
+				fixed_1149_checked++;
+				continue;
+			}
+			fprintf (stderr, "#1149 invariant: %s side, \"%s\": exit %d; its call log:\n%.2500s\n",
+				 side_name[k], lines[n], st, o->log);
+			phase = "#1149 quiet restart";
+			CHECK (0);
+		}
+	}
+}
+
 /* A live operator's mix, for the CPU budget: no recording. */
 static double bench (enum side side)
 {
@@ -1699,13 +1753,15 @@ int main (int argc, char **argv)
 
 	masters_past ();
 	fixed_1180 ();
+	fixed_1149 ();
 	for (seed = 1; seed <= cases; seed++)
 		compare (seed);
 
 	printf ("sv_ccmds_hw differential harness (hwsv): PASS (%llu cases, %llu children, %llu ended "
 		"in Sys_Quit on both sides, %llu crashed alike, %llu sides kept 8 of 10 masters, "
-		"%llu #1180 checks held)\n",
-		comparisons, children, fatals, signals, masters_past_checked, fixed_1180_checked);
+		"%llu #1180 checks held, %llu #1149 checks held)\n",
+		comparisons, children, fatals, signals, masters_past_checked, fixed_1180_checked,
+		fixed_1149_checked);
 	for (k = 0; k < NOUTCOMES; k++)
 		printf ("  reached \"%s\": %llu\n", outcome[k], outcome_count[k]);
 	for (k = 0; k < P_COUNT; k++)
