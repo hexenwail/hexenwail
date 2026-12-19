@@ -390,6 +390,9 @@ jobs:
       - name: Offset and relief mapping on world surfaces
         run: python3 tools/test_offsetmapping.py
 
+      - name: Auto exposure follows FTEQW's eye adaptation
+        run: python3 tools/test_autoexposure.py
+
       - name: A coloured light meets the lightmap ceiling without changing colour
         run: python3 tools/test_lm_ceiling.py
 

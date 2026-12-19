@@ -4266,7 +4266,7 @@ enum
 {
 	ADV_CROSSHAIR, ADV_SIZE, ADV_OPACITY, ADV_BLOOD, ADV_DETAIL, ADV_FOG,
 	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_PLANAR, ADV_SHADOWS, ADV_RUST,
-	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_PARALLAX, ADV_ITEMS
+	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_PARALLAX, ADV_AUTOEXPOSURE, ADV_ITEMS
 };
 
 static int advanced_cursor;
@@ -4292,7 +4292,8 @@ static const struct
 	{"Shine", &r_shiny, "Needs TextEff surface maps"},
 	{"Chrome", &r_chrome, "Needs TextEff model maps"},
 	{"Sky Chrome", &r_skychrome, "Skybox on _reflect skins and pimped models"},
-	{"Parallax", &r_offsetmapping, "Depth from height in _norm alpha or _bump"}
+	{"Parallax", &r_offsetmapping, "Depth from height in _norm alpha or _bump"},
+	{"Auto Exposure", &r_hdr_irisadaptation, "Eye adaptation; needs HDR Tonemap"}
 };
 
 static qboolean M_Advanced_IsSkip (int i)

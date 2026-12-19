@@ -52,6 +52,8 @@ const PROGRAM_SPECS = [
   ['bloom_bright', 'RPROG_BLOOM_BRIGHT', 'sbloom_vert', 'sbloom_bright_frag'],
   ['bloom_down', 'RPROG_BLOOM_DOWN', 'sbloom_vert', 'sbloom_down_frag'],
   ['bloom_up', 'RPROG_BLOOM_UP', 'sbloom_vert', 'sbloom_up_frag'],
+  // Auto exposure (r_hdr_irisadaptation, #1304 P1) runs wherever r_hdr does.
+  ['exposure', 'RPROG_EXPOSURE', 'sbloom_vert', 'sexposure_frag'],
   // The single-sample resolve runs on the ES tier whenever OIT does.  Its MSAA
   // twin (soit_resolve_msaa_frag) is desktop-only -- sampler2DMS is ES 3.10 --
   // and deliberately not listed.

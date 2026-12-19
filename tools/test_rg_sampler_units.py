@@ -159,6 +159,9 @@ CANON.update({
     # unit 1 in cull_mark (TEXBIND2(1, 0)), the level below at 0 in the
     # reduce (TEXBIND(0))
     "u_hiz_pyramid": "1", "u_src": "0",
+    # auto exposure (PP_InitAutoExposureShader, #1304 P1): the pass's source
+    # at 0 as the Hi-Z reduce's, last frame's 1x1 exposure at 1
+    "u_prev": "1",
 })
 # (set-up function, program, sampler) -> its unit, where one sampler name is
 # bound at different units by different programs: ssao_mip reads the scene's

@@ -353,7 +353,7 @@ def source_checks(t):
         errs.append("%s: End3D must hand dof_tex/dof_fbo on only when the pass ran, pp_color_tex/pp_fbo otherwise" % PP)
     create = function(pp, "static qboolean PP_CreateDofFBOs (int width, int height, int samples)") or ""
     g = re.search(r"if\s*\(\s*!\s*PP_DofOn\s*\(\s*\)\s*\)\s*return\s+true\s*;", create)
-    first_alloc = min([x for x in (create.find("R_Gen"), create.find("PP_CreateDofTarget (")) if x >= 0] or [-1])
+    first_alloc = min([x for x in (create.find("R_Gen"), create.find("PP_CreateTarget (")) if x >= 0] or [-1])
     if not g or first_alloc < 0 or g.start() > first_alloc:
         errs.append("%s: PP_CreateDofFBOs must return before any allocation when PP_DofOn is false" % PP)
     for site in ("PP_CreateDofFBOs(width, height, samples);", "PP_CreateDofFBOs(width, height, 0);"):

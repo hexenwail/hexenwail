@@ -163,14 +163,14 @@ DRAWS = (
 # The OIT resolve's VAO and bufferless draw and the shadow maps' buffers,
 # VAOs and draws go through the seams since P6a; so does oit_ubo's creation.
 _PP_UBO = ("the post-process uniform buffers: under -gpu PpVert / PpParams are mirrors "
-           "(P4a-1), BloomParams (P4e) and OitParams (P6a), and DofParams (#181) is "
-           "desktop GL only, never created under -gpu; the deletes are "
+           "(P4a-1), BloomParams (P4e), OitParams (P6a) and ExposureParams (#1304 P1), "
+           "and DofParams (#181) is desktop GL only, never created under -gpu; the deletes are "
            "shutdown's, under `if (*_ubo)`")
 _UBO = ("uniform-block buffers: -gpu pushes gl_uniforms.c's CPU mirrors instead "
         "(RG_UniformBlockRegister), so the GL buffers behind them are never read there")
 ALLOWED = {
-    ("engine/h2shared/gl_postprocess.c", "DeleteBuffers"): (5, _PP_UBO),
-    ("engine/h2shared/gl_postprocess.c", "GenBuffers"): (4, _PP_UBO),
+    ("engine/h2shared/gl_postprocess.c", "DeleteBuffers"): (6, _PP_UBO),
+    ("engine/h2shared/gl_postprocess.c", "GenBuffers"): (5, _PP_UBO),
     ("engine/h2shared/gl_uniforms.c", "DeleteBuffers"): (6, _UBO),
     ("engine/h2shared/gl_uniforms.c", "GenBuffers"): (6, _UBO),
 }

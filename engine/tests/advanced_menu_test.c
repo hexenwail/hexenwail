@@ -10,6 +10,7 @@ cvar_t r_bloom = {"r_bloom"}, r_shadows = {"r_shadows"};
 cvar_t r_skychrome = {"r_skychrome"};
 cvar_t r_water_planar = {"r_water_planar"};
 cvar_t r_offsetmapping = {"r_offsetmapping"};
+cvar_t r_hdr_irisadaptation = {"r_hdr_irisadaptation"};
 static float density;
 static int writes;
 
@@ -76,7 +77,8 @@ int main (void)
 		{"blood", &r_bloodscreen}, {"detail", &r_detail}, {"bloom", &r_bloom},
 		{"Caustics", &r_caustics}, {"reflections", &r_water_reflection},
 		{"shadows", &r_shadows}, {"rust", &r_rusty}, {"shine", &r_shiny},
-		{"chrome", &r_chrome}, {"sky chrome", &r_skychrome}, {"parallax", &r_offsetmapping}
+		{"chrome", &r_chrome}, {"sky chrome", &r_skychrome}, {"parallax", &r_offsetmapping},
+		{"auto exposure", &r_hdr_irisadaptation}
 	};
 	unsigned i;
 	int before;
@@ -190,6 +192,17 @@ int main (void)
 	r_offsetmapping.integer = 7;
 	Press (K_LEFTARROW);
 	assert (r_offsetmapping.integer == 1);
+	Press (K_GP_B);
+	assert (m_state == m_advanced);
+	/* Auto exposure: an on/off row, found by its label and by FTEQW's
+	 * cvar name, toggled both ways (#1304 P1). */
+	Search ("irisadaptation");
+	assert (!M_Advanced_IsSkip (ADV_AUTOEXPOSURE) && advanced_cursor == ADV_AUTOEXPOSURE);
+	r_hdr_irisadaptation.integer = 0;
+	Press (K_RIGHTARROW);
+	assert (r_hdr_irisadaptation.integer == 1);
+	Press (K_LEFTARROW);
+	assert (r_hdr_irisadaptation.integer == 0);
 	Press (K_GP_B);
 	assert (m_state == m_advanced);
 	Search ("fog");
