@@ -382,7 +382,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 {
 	static char	tok[RTL_TOKEN];
 	static char	switchnames[RTL_MAX_STYLE + 1][RTL_NAME];
-	float		world_anglescale = RTL_SCALECOS;
+	float		world_anglescale = RTL_SCALECOS, sun_anglescale = -1.0f;
 	int		n = 0, i, j, nswitch = 0, modern = 0;
 
 	memset (world, 0, sizeof(*world));
@@ -506,6 +506,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 					memcpy (world->sun_color, e->color, sizeof(e->color));
 					RTL_ColorScale (world->sun_color);
 				}
+				sun_anglescale = e->anglescale;
 			}
 			continue;
 		}
@@ -563,6 +564,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 			l->flags |= RTL_SPOT;
 		}
 	}
+	world->sun_anglescale = RTL_Clamp01 (sun_anglescale >= 0.0f ? sun_anglescale : world_anglescale);
 	if (world->sunlight != 0.0f)
 		world->flags |= RTW_SUN;
 	if (world->minlight != 0.0f)

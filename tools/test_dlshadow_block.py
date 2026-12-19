@@ -165,7 +165,10 @@ def c_struct(text, name):
 # Which C field mirrors which block member: equal sizes in a different order
 # would pass every offset check and still swap two values.
 NAMES = {"u_shadowvp": "vp", "u_shadowmodel": "model", "u_shadowlight": "light", "u_shadowpose": "pose",
-         "u_dlsmask": "mask", "u_dlslayers": "layers", "u_dlsparams": "params", "u_dlsorigin": "origin"}
+         "u_dlsmask": "mask", "u_dlslayers": "layers", "u_dlsparams": "params", "u_dlsorigin": "origin",
+         # the sun's cascades (#158 slice 4)
+         "u_sunvp": "sunvp", "u_sunsplit": "sunsplit", "u_sundir": "sundir", "u_suncolor": "suncolor",
+         "u_sunparams": "sunparams", "u_suntexel": "suntexel"}
 
 
 def check_pair(gname, gtext, cname, csize):
@@ -192,7 +195,7 @@ def check_pair(gname, gtext, cname, csize):
 
 check_pair("ShadowPass", svert, "r_shadowpass_t", 160)
 check_pair("ShadowPass", avert, "r_shadowpass_t", 160)
-check_pair("DlShadow", dls, "r_dlshadow_t", 1120)
+check_pair("DlShadow", dls, "r_dlshadow_t", 1456)
 if DEF.get("DLSHADOW_MAX_MAPS") != DEF.get("SHADOW_MAX_MAPS"):
     errors.append(f"DLSHADOW_MAX_MAPS {DEF.get('DLSHADOW_MAX_MAPS')} != SHADOW_MAX_MAPS {DEF.get('SHADOW_MAX_MAPS')}")
 if not DEF.get("SHADOW_MAX_MAPS") or DEF["SHADOW_MAX_MAPS"] > 64 or DEF["SHADOW_MAX_MAPS"] % 16:
@@ -374,7 +377,8 @@ for trial in range(300):
 # ------------------------------------------------------------ the stages
 WS = {"sworld_frag": "world_dlight.inc", "sworld_opaque_frag": "world_dlight.inc", "salias_frag": "alias_dlight.inc"}
 FORBID = ["u_dlshadowmap", "samplerCubeArrayShadow", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlslayers", "u_dlsparams",
-          "u_dlsorigin", "bitCount", "DlShadowWorldPos"]
+          "u_dlsorigin", "bitCount", "DlShadowWorldPos", "u_sunshadowmap", "sampler2DArrayShadow", "SunTerm",
+          "SunShadow"]
 
 
 def expand(text):
@@ -428,8 +432,9 @@ for st, inc in WS.items():
     desk = "".join(gles_desk_blocks(code))
     tex = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
     # Optional TextEff samplers follow the last common sampler.
+    # So do the sun's cascades (world stages, desktop), after those.
     tex = [t for t in tex if t[2] not in ("u_shinytex", "u_rustytex", "u_chrometex", "u_watertex",
-                                          "u_envmap")]
+                                          "u_envmap", "u_sunshadowmap")]
     if not tex or tex[-1][1:] != ("samplerCubeArrayShadow", "u_dlshadowmap"):
         errors.append(f"{st}: u_dlshadowmap must be the last plain sampler (FRAG_TEX before oit.inc's)")
     if "uniform highp samplerCubeArrayShadow u_dlshadowmap;" not in desk:

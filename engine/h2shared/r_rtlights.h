@@ -88,6 +88,8 @@ typedef struct {
 	float	sunlight;
 	float	sun_color[3];
 	float	sun_dir[3];	/* unit, the direction the light travels */
+	float	sun_anglescale;	/* the sun's (1 - s) + s cos: its _sun light's
+				 * _anglescale, else worldspawn's, else 0.5 */
 } rtworld_t;
 
 /* Parses `ents`, writing at most `maxlights` lights to `out` and the
@@ -120,5 +122,10 @@ int	R_RTLights_Shading (void);	/* boolean; the parser has no qboolean */
 int	R_RTLights_Select (const rtlight_t **out, int max);
 float	R_RTLights_LightmapScale (void);
 void	R_RTLights_MinLight (float out[3]);
+/* Slice 4, the sun.  True when r_rtworld shades a map with a sun (or
+ * r_rtsun names one): `tosun` the unit vector toward it, `color` what it
+ * adds to a luxel it reaches square on, in R_RTLights_MinLight's units
+ * (light * rangescale * style 0 * colour), `anglescale` its (1 - s) + s cos. */
+int	R_RTLights_Sun (float tosun[3], float color[3], float *anglescale);
 
 #endif	/* __R_RTLIGHTS_H */

@@ -117,6 +117,8 @@ CANON.update({
     "u_mboit_b0": "MBOIT_TMU_B0", "u_mboit_mom": "MBOIT_TMU_MOM",
     "u_mboit_b0_ms": "MBOIT_TMU_B0_MS", "u_mboit_mom_ms": "MBOIT_TMU_MOM_MS",
     "u_dlshadowmap": "DLSHADOW_TMU", "u_shadowdbg": "DLSHADOW_TMU",
+    # the sun's cascades (gl_shadow.c SUN_*, #158 slice 4)
+    "u_sunshadowmap": "SUNSHADOW_TMU",
     # the jsHexen2 TextEff caustic frame and detail texture (gl_texteff.c, #808)
     "u_caustictex": "TEXEFF_CAUSTIC_TMU", "u_detailtex": "TEXEFF_DETAIL_TMU",
     # its shine, overlay and chrome maps (#809): the world programs' shine and

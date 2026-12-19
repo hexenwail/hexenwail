@@ -79,7 +79,15 @@ FRAG_UBO(DLSHADOW_SET3_SLOT) uniform DlShadow {
     highp vec4  u_dlsorigin[DLSHADOW_MAX_MAPS];
                                 /*  96  per layer: xyz the origin it was drawn from,
                                  *      w 1 / the radius it was drawn with */
-};                              /* 1120 bytes */
+    highp mat4  u_sunvp[4];     /* 1120 the sun (#158 slice 4): world -> cascade c's
+                                 *      (s, t, depth) */
+    highp vec4  u_sunsplit;     /* 1376 the view depth each cascade reaches */
+    highp vec4  u_sundir;       /* 1392 xyz unit toward the sun, w 1 = a sun */
+    highp vec4  u_suncolor;     /* 1408 rgb what it adds square on, w anglescale */
+    highp vec4  u_sunparams;    /* 1424 x cascades, y depth bias, z normal offset
+                                 *      in texels */
+    highp vec4  u_suntexel;     /* 1440 per cascade, a texel's world width */
+};                              /* 1456 bytes */
 
 /* The world position of eye-space p; see the header for why the transpose. */
 highp vec3 DlShadowWorldPos(highp vec3 p) {
