@@ -1877,6 +1877,7 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
         MAX_OSPATH,
         dir,
     );
+    fs_quake_flavor_userdir(dir);
 
     // assign a path_id to this game directory
     if !FS_SEARCHPATHS.is_null() {
@@ -4372,7 +4373,8 @@ unsafe extern "C" fn Host_Game_f() {
     // A Quake mode's gamedir needs its Quake PAK, loaded here, before
     // anything is torn down, so a missing or wrong PAK refuses the switch and
     // leaves the running game alone.  Its directory under the userdir holds
-    // that mode's saves and config.cfg and is created on first use.
+    // that mode's saves and config.cfg and is created on first use; the
+    // rerelease's is under .rerelease, made by fs_quake_flavor_userdir.
     let mut qpaks = QuakePaks::none();
     let mut qpath = [0 as c_char; MAX_OSPATH];
     if qmode != FS_QUAKE_NONE {
@@ -4380,14 +4382,16 @@ unsafe extern "C" fn Host_Game_f() {
         if qpaks.count == 0 {
             return;
         }
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/%s".as_ptr(),
-            (*host_parms).userdir,
-            dir,
-        );
-        Sys_mkdir(path.as_ptr(), 0);
+        if fs_quake_flavor_subdir(qmode, fs_quake_set_rerelease(&qpaks)).is_none() {
+            q_snprintf(
+                path.as_mut_ptr(),
+                MAX_OSPATH,
+                c"%s/%s".as_ptr(),
+                (*host_parms).userdir,
+                dir,
+            );
+            Sys_mkdir(path.as_ptr(), 0);
+        }
     }
     // validate that every directory exists (data1 is never in the list)
     else {
@@ -4624,6 +4628,61 @@ static mut FS_QUAKE_PAK: [c_char; MAX_OSPATH] = [0; MAX_OSPATH];
 static mut FS_QUAKE_STARTUP_MODE: c_int = FS_QUAKE_NONE;
 static mut FS_QUAKE_STARTUP_PAK: *const c_char = core::ptr::null();
 static mut FS_QUAKE_REGISTERED: bool = false;
+/// The mounted Quake PAKs are the 2021 rerelease's (its pak0 holds E2M1).
+static mut FS_QUAKE_RERELEASE: bool = false;
+
+/// Where a Quake mode played on the 2021 rerelease keeps its saves,
+/// config.cfg, demos and screenshots: `<userdir>/.rerelease/<mode>`.
+/// Ironwail keeps the two flavours in separate settings folders
+/// (sys_sdl_unix.c Sys_GetAltUserPrefDir, `.original` and `.rerelease`);
+/// here the original keeps `<userdir>/<mode>`, which every mode had before
+/// the rerelease ran (#1291), so nothing has to move.  The leading dot keeps
+/// the folder out of every Sys_ListDirectories, so out of the Mods menu.
+const FS_QUAKE_RERELEASE_DIR: &CStr = c".rerelease";
+
+/// The userdir subfolder a gamedir's userdir half lives under, or None for
+/// `<userdir>/<dir>` itself: the rerelease's folder for a Quake mode's
+/// gamedir with the rerelease mounted.  Pure, so test_quake_flavor.py
+/// compiles it.
+fn fs_quake_flavor_subdir(mode: c_int, rerelease: bool) -> Option<&'static CStr> {
+    if mode != FS_QUAKE_NONE && rerelease {
+        Some(FS_QUAKE_RERELEASE_DIR)
+    } else {
+        None
+    }
+}
+
+/// fs_add_game_directory's half of fs_quake_flavor_subdir: point FS_USERDIR
+/// at `<userdir>/.rerelease/<dir>` and create it.  Where the gamedir itself
+/// was the original's folder (Windows and the browser keep the userdir in
+/// the Hexen II folder), it moves too, so the original's saves and
+/// config.cfg are not on the search path at all.
+unsafe fn fs_quake_flavor_userdir(dir: *const c_char) {
+    let Some(sub) = fs_quake_flavor_subdir(FS_QuakeModeForGame(dir), FS_QUAKE_RERELEASE) else {
+        return;
+    };
+    let mut path = [0 as c_char; MAX_OSPATH];
+    let mut err: c_int = 0;
+    FS_MakePath_BUF(MAKEPATH_USERBASE, &mut err, path.as_mut_ptr(), MAX_OSPATH, sub.as_ptr());
+    if err != 0 {
+        return;
+    }
+    Sys_mkdir(path.as_ptr(), 0);
+    let n = strlen(path.as_ptr());
+    if q_snprintf(path.as_mut_ptr().add(n), MAX_OSPATH - n, c"/%s".as_ptr(), dir) as usize >= MAX_OSPATH - n {
+        return;
+    }
+    Sys_mkdir(path.as_ptr(), 0);
+    if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {
+        q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);
+    }
+    q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);
+}
+
+/// pak0 of `set` holds E2M1, which only the 2021 rerelease's does.
+unsafe fn fs_quake_set_rerelease(set: &QuakePaks) -> bool {
+    set.count > 0 && fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp")
+}
 
 /// The most PAKs one mount takes, pak0 included.  Ironwail has no limit; with
 /// no allocator the set is a fixed array, and id shipped two.
@@ -4769,14 +4828,55 @@ unsafe fn fs_quake_default_dirs(dirs: &mut [quakestore::Candidate; FS_QUAKE_MAX_
     quakestore::candidates(FS_GetBasedir(), &quakestore::os_roots(), fs_quake_search(), dirs)
 }
 
+/// Which Quake an unset `quake_path` takes when it finds both the original
+/// and the 2021 rerelease, `quakestore::FLAVOR_*`.  Ironwail's switches
+/// first (common.c COM_InitBaseDir: -prefremaster, -remaster or -remastered,
+/// then -preforiginal or -original), and `fixed` says one decided; then
+/// the `quake_flavor` cvar the Quake modes menu keeps in quakepath.cfg.  The
+/// dedicated servers have no such cvar, so only the switches choose there.
+unsafe fn fs_quake_flavor(fixed: &mut bool) -> c_int {
+    *fixed = true;
+    for flag in [c"-prefremaster", c"-remaster", c"-remastered"] {
+        if COM_CheckParm(flag.as_ptr()) != 0 {
+            return quakestore::FLAVOR_REMASTERED;
+        }
+    }
+    for flag in [c"-preforiginal", c"-original"] {
+        if COM_CheckParm(flag.as_ptr()) != 0 {
+            return quakestore::FLAVOR_ORIGINAL;
+        }
+    }
+    *fixed = false;
+    fs_quake_flavor_value(CStr::from_ptr(Cvar_VariableString(c"quake_flavor".as_ptr())).to_bytes())
+}
+
+/// A `quake_flavor` value, `quakestore::FLAVOR_*`: Ironwail's button
+/// labels, in any case; anything else has not been asked.  Pure, so
+/// test_quake_flavor.py compiles it.
+fn fs_quake_flavor_value(value: &[u8]) -> c_int {
+    if value.eq_ignore_ascii_case(b"remastered") {
+        quakestore::FLAVOR_REMASTERED
+    } else if value.eq_ignore_ascii_case(b"original") {
+        quakestore::FLAVOR_ORIGINAL
+    } else {
+        quakestore::FLAVOR_ASK
+    }
+}
+
 /// Where the last fs_quake_locate found its PAK, `quakestore::FROM_*`.
 static mut FS_QUAKE_FROM: c_int = quakestore::FROM_NONE;
 /// The same for the last FS_QuakeProbe, for the menu (FS_QuakeFoundFrom).
 static mut FS_QUAKE_PROBE_FROM: c_int = quakestore::FROM_NONE;
+/// Which flavours the last fs_quake_locate's store search saw,
+/// `quakestore::FOUND_*`; 0 when quake_path was set.
+static mut FS_QUAKE_FOUND: u32 = 0;
+/// The same for the last FS_QuakeProbe, for the menu (FS_QuakeFlavors).
+static mut FS_QUAKE_PROBE_FOUND: u32 = 0;
 
 /// `quake_path` to a PAK file, by fs_quake_path_kind's rules.  An unset one
-/// takes the first default whose PAK0.PAK is Quake's, or failing that the
-/// first PAK0.PAK at all, so the caller can say it is not Quake's.
+/// takes the first default whose PAK0.PAK is Quake's, of the flavour
+/// fs_quake_flavor names when both are found, or failing that the first
+/// PAK0.PAK at all, so the caller can say it is not Quake's.
 unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
     let bytes: &[u8] = if setting.is_null() {
         &[]
@@ -4784,11 +4884,16 @@ unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]
         CStr::from_ptr(setting).to_bytes()
     };
     FS_QUAKE_FROM = quakestore::FROM_NONE;
+    FS_QUAKE_FOUND = 0;
     let found = match fs_quake_path_kind(bytes) {
         FS_QUAKE_PATH_UNSET => {
             let mut dirs = [quakestore::NO_CANDIDATE; FS_QUAKE_MAX_DEFAULTS];
             let count = fs_quake_default_dirs(&mut dirs);
-            FS_QUAKE_FROM = quakestore::pick(&dirs[..count], out);
+            let mut fixed = false;
+            let flavor = fs_quake_flavor(&mut fixed);
+            let mut seen = 0;
+            FS_QUAKE_FROM = quakestore::pick(&dirs[..count], flavor, out, &mut seen);
+            FS_QUAKE_FOUND = seen;
             return FS_QUAKE_FROM != quakestore::FROM_NONE;
         }
         FS_QUAKE_PATH_RELATIVE => {
@@ -5077,6 +5182,7 @@ pub unsafe extern "C" fn FS_QuakeProbe(
     let (mut set, result) = fs_quake_load(setting, FS_QUAKE_PROGS, &mut path);
     gameflags = flags;
     FS_QUAKE_PROBE_FROM = FS_QUAKE_FROM;
+    FS_QUAKE_PROBE_FOUND = FS_QUAKE_FOUND;
     if !is_registered.is_null() {
         *is_registered = fs_quake_registered(&set) as c_int;
     }
@@ -5094,6 +5200,26 @@ pub unsafe extern "C" fn FS_QuakeProbe(
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeFoundFrom() -> c_int {
     FS_QUAKE_PROBE_FROM
+}
+
+/// `FS_QuakeFlavors` -- which flavours the last FS_QuakeProbe's store search
+/// found, `FS_QUAKE_FOUND_*`: both is when the menu asks which to play.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeFlavors() -> c_int {
+    FS_QUAKE_PROBE_FOUND as c_int
+}
+
+/// `FS_QuakeFlavor` -- the flavour an unset quake_path takes when it finds
+/// both, `FS_QUAKE_FLAVOR_*`; `fixed` (may be null) gets whether a
+/// command-line switch chose it, which the menu cannot change.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeFlavor(fixed: *mut c_int) -> c_int {
+    let mut f = false;
+    let flavor = fs_quake_flavor(&mut f);
+    if !fixed.is_null() {
+        *fixed = f as c_int;
+    }
+    flavor
 }
 
 /// Does a PAK directory (`dir`, whole 64-byte entries) name Quake's E1M1 and
@@ -5171,12 +5297,25 @@ unsafe fn fs_quake_open(
 ) -> QuakePaks {
     let (set, result) = fs_quake_load(setting, mode, out);
     match result {
-        FS_QUAKE_PROBE_OK => CON_Printf(
-            PRINT_NORMAL,
-            c"Quake from %s: %s\n".as_ptr(),
-            quakestore::from_name(FS_QUAKE_FROM).as_ptr(),
-            out.as_ptr(),
-        ),
+        FS_QUAKE_PROBE_OK => {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"Quake from %s: %s\n".as_ptr(),
+                quakestore::from_name(FS_QUAKE_FROM).as_ptr(),
+                out.as_ptr(),
+            );
+            // Where Ironwail would have asked: say there was a choice.
+            let mut fixed = false;
+            if FS_QUAKE_FOUND == quakestore::FOUND_ORIGINAL | quakestore::FOUND_RERELEASE
+                && fs_quake_flavor(&mut fixed) == quakestore::FLAVOR_ASK
+            {
+                CON_Printf(
+                    PRINT_NORMAL,
+                    c"The 2021 rerelease is installed too; Mods > Quake, quake_flavor or -remastered picks it\n"
+                        .as_ptr(),
+                );
+            }
+        }
         // The menu registers quake_path, so the dedicated servers have none.
         FS_QUAKE_PROBE_UNSET if Cvar_FindVar(c"quake_path".as_ptr()).is_null() => CON_Printf(
             PRINT_NORMAL,
@@ -5240,6 +5379,7 @@ unsafe fn fs_quake_unmount() {
     }
     FS_QUAKE_MODE = FS_QUAKE_NONE;
     FS_QUAKE_REGISTERED = false;
+    FS_QUAKE_RERELEASE = false;
     FS_QUAKE_PAK[0] = 0;
     FS_QUAKE_GEN = FS_QUAKE_GEN.wrapping_add(1);
 }
@@ -5265,6 +5405,7 @@ unsafe fn fs_quake_install(set: &QuakePaks, mode: c_int, path: *const c_char) {
     }
     FS_QUAKE_MODE = mode;
     FS_QUAKE_REGISTERED = fs_quake_registered(set);
+    FS_QUAKE_RERELEASE = fs_quake_set_rerelease(set);
     q_strlcpy((&raw mut FS_QUAKE_PAK).cast::<c_char>(), path, MAX_OSPATH);
     CON_Printf(
         PRINT_NORMAL,

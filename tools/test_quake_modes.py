@@ -187,7 +187,7 @@ def source_checks(src):
         errs.append("a click in the Quake modes menu fires the stale hover row")
     qpress = function(menu, "static qboolean M_QuakeModes_MousePress (void)")
     if not re.search(r"if \(quake_editing\)\s*return true;", qpress) or \
-            not re.search(r"if \(row < 0\)\s*return true;", qpress):
+            not re.search(r"row = M_QuakeHover \(\);\s*if \(row < 0\)\s*return true;", qpress):
         errs.append("a click while typing, or off every row, still acts")
 
     # Quake beside data1: every lookup goes through fs_quake_locate, which
@@ -279,12 +279,13 @@ PROGRAM_MAIN = r"""
 #include <string.h>
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf ("FAIL: %s\n", m); fails++; } } while (0)
-static const char *parse (const char *in)
+static const char *parse_as (const char *in, const char *name)
 {
 	static char buf[512];
 	strcpy (buf, in);
-	return QuakePath_ParseLine (buf);
+	return QuakePath_ParseLine (buf, name);
 }
+#define parse(in) parse_as (in, "quake_path")
 #define REL(p, b, want) do { const char *r = QuakePath_Relative (p, b); \
 	CHECK (!strcmp (r, want), "QuakePath_Relative (" #p ", " #b ")"); } while (0)
 int main (void)
@@ -311,6 +312,12 @@ int main (void)
 	CHECK (!parse ("quake_path /x"), "an unquoted value");
 	CHECK (!parse ("quake_path \"/x"), "an unterminated value");
 	CHECK (!parse ("bind q quit"), "any other command");
+	/* the same file keeps quake_flavor (Ironwail's ChooseQuakeFlavor) */
+	v = parse_as ("quake_flavor \"remastered\"\n", "quake_flavor");
+	CHECK (v && !strcmp (v, "remastered"), "a quake_flavor line reads back");
+	CHECK (!parse_as ("quake_flavor \"remastered\"\n", "quake_path"), "quake_flavor read as quake_path");
+	CHECK (!parse_as ("quake_path \"/x\"\n", "quake_flavor"), "quake_path read as quake_flavor");
+	CHECK (!parse_as ("quake_flavorx \"original\"", "quake_flavor"), "a longer name read as quake_flavor");
 	return fails != 0;
 }
 """
@@ -454,7 +461,7 @@ def run_kind(rs, td):
 
 
 def run_parser(cc, menu, td):
-    parse = function(menu, "static const char *QuakePath_ParseLine (char *line)")
+    parse = function(menu, "static const char *QuakePath_ParseLine (char *line, const char *name)")
     relative = function(menu, "static const char *QuakePath_Relative (const char *path, const char *basedir)")
     src = Path(td) / "parse.c"
     exe = Path(td) / "parse"
@@ -566,8 +573,8 @@ MUTANTS = [
     ("a sibling folder is cut as if inside", "menu",
      "\tif ((path[n] != '/' && path[n] != '\\\\') || !path[n + 1])\n\t\treturn path;\n", "", 1),
     ("the parser accepts a prefix", "menu",
-     "\tif (strncmp (p, \"quake_path\", 10) || (p[10] != ' ' && p[10] != '\\t'))",
-     "\tif (strncmp (p, \"quake_path\", 10))", 1),
+     "\tif (strncmp (p, name, len) || (p[len] != ' ' && p[len] != '\\t'))",
+     "\tif (strncmp (p, name, len))", 1),
     ("the parser accepts an unterminated value", "menu",
      "\tend = strchr (p, '\\\"');\n\tif (!end)\n\t\treturn NULL;\n\t*end = '\\0';",
      "\tend = strchr (p, '\\\"');\n\tif (end)\n\t\t*end = '\\0';", 1),

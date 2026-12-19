@@ -72,6 +72,9 @@ jobs:
       - name: The 2021 rerelease runs every Quake mode
         run: python3 tools/test_quake_rerelease.py
 
+      - name: Mods > Quake asks which Quake to play when both are found
+        run: python3 tools/test_quake_flavor.py
+
       - name: The 2021 rerelease's $ strings print their text in the Quake VM
         run: python3 tools/test_quake_localization.py
 

@@ -8969,7 +8969,14 @@ needs (quakefs.rs).  Each mode has its own gamedir, so saves and config.cfg
 never mix between modes or with Hexen II; Mods > Hexen II switches back.
 
 Quake's data is never shipped: the player points quake_path at their own
-install once, here or on the console, and it is kept for every gamedir. */
+install once, here or on the console, and it is kept for every gamedir.
+
+When an unset quake_path finds both id's original Quake and the 2021
+rerelease, this menu asks which to play the first time it opens, where
+Ironwail asks with a message box at every launch (steam.c ChooseQuakeFlavor;
+there is no message box on this path).  The answer is kept as quake_flavor in
+quakepath.cfg, and the Version row under the modes changes it.  Ironwail's
+-remastered and -original switches still decide for the run when given. */
 
 typedef struct
 {
@@ -8992,7 +8999,8 @@ static const quakemode_t quake_modes[] =
 	{ "Quake maps",		"Hexen II classes vs Hexen II monsters",	"quake-maps",	"e1m1",		true,	false,	false }	/* #1175 */
 };
 #define	QUAKE_MODES	((int)(sizeof(quake_modes) / sizeof(quake_modes[0])))
-#define	QUAKE_ROWS	(QUAKE_MODES + 1)	/* the data row, then the modes */
+#define	QUAKE_VERSION_ROW	(QUAKE_MODES + 1)	/* only when both flavours are found */
+#define	QUAKE_ROWS	(QUAKE_MODES + 2)	/* the data row, the modes, Version */
 
 /* Shared by every gamedir, like renderer.cfg (rg_device.c): config.cfg is per
  * gamedir, and the Quake modes are gamedirs, so an archived cvar would come
@@ -9001,13 +9009,19 @@ static const quakemode_t quake_modes[] =
 #define	QUAKE_PATH_MAX		(MAX_OSPATH - 16)	/* room for "/id1/PAK0.PAK" */
 
 static void QuakePath_f (cvar_t *var);
+static void QuakeFlavor_f (cvar_t *var);
 static cvar_t	quake_path = {"quake_path", "", CVAR_NONE};
+/* "remastered", "original", or "" for not asked yet (FS_QuakeFlavor) */
+static cvar_t	quake_flavor = {"quake_flavor", "", CVAR_NONE};
 
 static int	quake_cursor;
 static char	quake_found[MAX_OSPATH];	/* the PAK quake_path resolved to, or "" */
 static int	quake_probe = -1;		/* FS_QuakeProbe of quake_path; -1 unknown */
 static int	quake_registered;		/* ...and whether PAK1 makes it registered */
 static int	quake_from;			/* where it found the PAK, FS_QUAKE_FROM_* */
+static int	quake_flavors;			/* which flavours it saw, FS_QUAKE_FOUND_* */
+static qboolean	quake_asking;			/* ChooseQuakeFlavor's question is up */
+static int	quake_ask_cursor;		/* 0 Remastered, 1 Original */
 static qboolean	quake_editing;
 static int	quake_pending = -1;		/* mode to enter once the path works */
 static char	quake_edit[QUAKE_PATH_MAX];
@@ -9027,17 +9041,18 @@ static const quakemode_t *M_QuakeModeForGame (const char *dir)
 	return NULL;
 }
 
-/* The value of a `quake_path "<path>"' line, or NULL.  Strict, as
+/* The value of a `<name> "<value>"' line, or NULL.  Strict, as
  * RG_ParseRendererLine is: anything else in the file is ignored. */
-static const char *QuakePath_ParseLine (char *line)
+static const char *QuakePath_ParseLine (char *line, const char *name)
 {
 	char	*p = line, *end;
+	size_t	len = strlen (name);
 
 	while (*p == ' ' || *p == '\t')
 		p++;
-	if (strncmp (p, "quake_path", 10) || (p[10] != ' ' && p[10] != '\t'))
+	if (strncmp (p, name, len) || (p[len] != ' ' && p[len] != '\t'))
 		return NULL;
-	p += 10;
+	p += len;
 	while (*p == ' ' || *p == '\t')
 		p++;
 	if (*p++ != '\"')
@@ -9051,6 +9066,7 @@ static const char *QuakePath_ParseLine (char *line)
 
 /* What quakepath.cfg holds, to undo a value it cannot. */
 static char	quake_path_saved[MAX_OSPATH];
+static char	quake_flavor_saved[16];
 
 /* A path typed inside the Hexen II folder is kept relative to it, so a copied
  * install (Quake's id1 beside data1) keeps finding Quake.  FS_QuakeProbe reads
@@ -9084,18 +9100,23 @@ static void QuakePath_Read (void)
 		return;
 	while (fgets (line, sizeof(line), f))
 	{
-		value = QuakePath_ParseLine (line);
-		if (value)
+		if ((value = QuakePath_ParseLine (line, "quake_path")) != NULL)
 		{
 			q_strlcpy (quake_path_saved, value, sizeof(quake_path_saved));
 			Cvar_Set ("quake_path", value);
+		}
+		else if ((value = QuakePath_ParseLine (line, "quake_flavor")) != NULL)
+		{
+			q_strlcpy (quake_flavor_saved, value, sizeof(quake_flavor_saved));
+			Cvar_Set ("quake_flavor", value);
 		}
 	}
 	fclose (f);
 }
 
-/* Through a temporary and a rename, as RG_WriteSharedRenderer does. */
-static void QuakePath_Write (const char *value)
+/* Through a temporary and a rename, as RG_WriteSharedRenderer does.  Both
+ * settings, every time: the file is the only place either is kept. */
+static void QuakePath_Write (const char *value, const char *flavor)
 {
 	char	path[MAX_OSPATH], temppath[MAX_OSPATH];
 	FILE	*f;
@@ -9108,9 +9129,11 @@ static void QuakePath_Write (const char *value)
 		Con_Printf ("Couldn't write %s\n", QUAKE_PATH_FILE);
 		return;
 	}
-	fprintf (f, "// Where Quake's data is, for Mods > Quake.  Every game and mod\n"
-		    "// shares this file; the Quake modes menu writes it.\n"
-		    "quake_path \"%s\"\n", value);
+	fprintf (f, "// Where Quake's data is, for Mods > Quake, and which Quake to play\n"
+		    "// when both the original and the 2021 rerelease are found.  Every\n"
+		    "// game and mod shares this file; the Quake modes menu writes it.\n"
+		    "quake_path \"%s\"\n"
+		    "quake_flavor \"%s\"\n", value, flavor);
 	err = ferror (f);
 	if (fclose (f) != 0)
 		err = 1;
@@ -9121,6 +9144,7 @@ static void QuakePath_Write (const char *value)
 		return;
 	}
 	q_strlcpy (quake_path_saved, value, sizeof(quake_path_saved));
+	q_strlcpy (quake_flavor_saved, flavor, sizeof(quake_flavor_saved));
 }
 
 static void QuakePath_f (cvar_t *var)
@@ -9134,14 +9158,31 @@ static void QuakePath_f (cvar_t *var)
 		Cvar_Set (var->name, quake_path_saved);
 		return;
 	}
-	QuakePath_Write (var->string);
+	QuakePath_Write (var->string, quake_flavor.string);
+}
+
+/* Only what FS_QuakeFlavor reads, so a typo is refused, not taken as
+ * "not asked yet"; the saved value goes back. */
+static void QuakeFlavor_f (cvar_t *var)
+{
+	quake_probe = -1;
+	if (var->string[0] && q_strcasecmp (var->string, "remastered") &&
+	    q_strcasecmp (var->string, "original"))
+	{
+		Con_Printf ("quake_flavor is \"remastered\", \"original\" or \"\"\n");
+		Cvar_Set (var->name, quake_flavor_saved);
+		return;
+	}
+	QuakePath_Write (quake_path.string, var->string);
 }
 
 static void M_QuakeModes_Init (void)
 {
 	Cvar_RegisterVariable (&quake_path);
+	Cvar_RegisterVariable (&quake_flavor);
 	QuakePath_Read ();
 	Cvar_SetCallback (&quake_path, QuakePath_f);
+	Cvar_SetCallback (&quake_flavor, QuakeFlavor_f);
 }
 
 static int M_QuakeProbe (void)
@@ -9151,8 +9192,39 @@ static int M_QuakeProbe (void)
 		quake_probe = FS_QuakeProbe (quake_path.string, quake_found, sizeof(quake_found),
 					     &quake_registered);
 		quake_from = FS_QuakeFoundFrom ();
+		quake_flavors = FS_QuakeFlavors ();
 	}
 	return quake_probe;
+}
+
+/* The search found both the original and the rerelease: the Version row,
+ * and the question while none is chosen. */
+static qboolean M_QuakeBothFound (void)
+{
+	M_QuakeProbe ();
+	return quake_flavors == (FS_QUAKE_FOUND_ORIGINAL | FS_QUAKE_FOUND_RERELEASE);
+}
+
+/* Ironwail asks when both are found and no switch names one (common.c
+ * COM_InitBaseDir); here also not when quakepath.cfg holds an answer.  A
+ * switch never leaves FS_QUAKE_FLAVOR_ASK. */
+static qboolean M_QuakeFlavorAsk (void)
+{
+	return M_QuakeBothFound () && FS_QuakeFlavor (NULL) == FS_QUAKE_FLAVOR_ASK;
+}
+
+/* The Version row can change the flavour: shown, and no switch decided it. */
+static qboolean M_QuakeFlavorChangeable (void)
+{
+	int	fixed;
+
+	FS_QuakeFlavor (&fixed);
+	return M_QuakeBothFound () && !fixed;
+}
+
+static void M_QuakeFlavorSet (int flavor)
+{
+	Cvar_Set ("quake_flavor", flavor == FS_QUAKE_FLAVOR_REMASTERED ? "remastered" : "original");
 }
 
 /* Whether a mode runs on the data quake_path found: any mode on id's
@@ -9169,6 +9241,8 @@ static qboolean M_QuakeModeUsable (const quakemode_t *m)
 
 static qboolean M_QuakeRowSelectable (int row)
 {
+	if (row == QUAKE_VERSION_ROW)
+		return M_QuakeFlavorChangeable ();
 	return row == 0 || (row > 0 && row <= QUAKE_MODES && quake_modes[row - 1].game);
 }
 
@@ -9202,12 +9276,20 @@ static void M_Menu_QuakeModes_f (void)
 	quake_probe = -1;
 	quake_pending = -1;
 	quake_editing = false;
+	quake_asking = false;
 
 	/* First time here: straight into typing where Quake is. */
 	if (M_QuakeProbe () == FS_QUAKE_PROBE_UNSET)
 	{
 		M_QuakeEditBegin ();
 		return;
+	}
+	/* Both Quakes and no answer yet: ChooseQuakeFlavor's question, with
+	 * its return-key default, Remastered. */
+	if (M_QuakeFlavorAsk ())
+	{
+		quake_asking = true;
+		quake_ask_cursor = 0;
 	}
 	quake_cursor = 1;
 	for (i = 0; i < QUAKE_MODES; i++)
@@ -9265,10 +9347,18 @@ static const char *M_QuakeProbeText (int probe)
 #define	QUAKE_TEXT_COLS	((320 - QUAKE_X) / 8 - 1)
 #define	QUAKE_TAG_RIGHT	312	/* clear of the longest label, "Reverse crossover" */
 
+#define	QUAKE_DESC_Y	(QUAKE_LIST_Y + QUAKE_MODES * 10 + 22)	/* under Version */
+
 static int M_QuakeRowY (int row)
 {
+	if (row == QUAKE_VERSION_ROW)
+		return QUAKE_LIST_Y + QUAKE_MODES * 10 + 4;
 	return row == 0 ? QUAKE_PATH_Y : QUAKE_LIST_Y + (row - 1) * 10;
 }
+
+/* The question's answers, Ironwail's buttons as rows: Remastered first. */
+static const char *const quake_ask_labels[2] = { "Remastered", "Original" };
+static const int quake_ask_flavors[2] = { FS_QUAKE_FLAVOR_REMASTERED, FS_QUAKE_FLAVOR_ORIGINAL };
 
 /* The tail of a path is the part that tells installs apart. */
 static void M_QuakePrintTail (int x, int y, const char *text, qboolean white)
@@ -9301,6 +9391,20 @@ static int M_QuakeHover (void)
 	return -1;
 }
 
+/* The question's answer under the pointer, or -1. */
+static int M_QuakeAskHover (void)
+{
+	int	i, y, vy = M_ScreenYToCanvasY (menu_mouse_y);
+
+	for (i = 0; i < 2; i++)
+	{
+		y = M_QuakeRowY (i + 1);
+		if (vy >= y && vy < y + 8)
+			return i;
+	}
+	return -1;
+}
+
 /* A press acts on the row under it, never on the last hovered one: a click
  * on the dimmed row or the margin must not switch the game.  While the path
  * is being typed, a press does nothing rather than save half of it. */
@@ -9310,11 +9414,47 @@ static qboolean M_QuakeModes_MousePress (void)
 
 	if (quake_editing)
 		return true;
+	if (quake_asking)
+	{
+		row = M_QuakeAskHover ();
+		if (row < 0)
+			return true;
+		quake_ask_cursor = row;
+		return false;
+	}
 	row = M_QuakeHover ();
 	if (row < 0)
 		return true;
 	quake_cursor = row;
 	return false;
+}
+
+/* ChooseQuakeFlavor's message box, drawn where the modes would be. */
+static void M_QuakeAskDraw (void)
+{
+	int	i;
+
+	if (menu_mouse_moved && m_grab == MGRAB_NONE)
+	{
+		i = M_QuakeAskHover ();
+		if (i >= 0)
+		{
+			quake_ask_cursor = i;
+			M_HoverSound (i);
+		}
+	}
+	M_PrintWhite (QUAKE_X, QUAKE_PATH_Y, "Which Quake version would");
+	M_PrintWhite (QUAKE_X, QUAKE_PATH_Y + 10, "you like to play?");
+	for (i = 0; i < 2; i++)
+	{
+		if (quake_ask_cursor == i)
+			M_PrintWhite (QUAKE_X + 16, M_QuakeRowY (i + 1), quake_ask_labels[i]);
+		else
+			M_Print (QUAKE_X + 16, M_QuakeRowY (i + 1), quake_ask_labels[i]);
+	}
+	M_Print (QUAKE_X, QUAKE_DESC_Y, "Both are installed. Version,");
+	M_Print (QUAKE_X, QUAKE_DESC_Y + 10, "under the modes, changes it.");
+	M_DrawCharacter (QUAKE_X, M_QuakeRowY (quake_ask_cursor + 1), 12 + ((int)(realtime * 4) & 1));
 }
 
 static void M_QuakeModes_Draw (void)
@@ -9323,6 +9463,12 @@ static void M_QuakeModes_Draw (void)
 	int			i, y, probe = M_QuakeProbe ();
 
 	ScrollTitle ("gfx/menu/title0.lmp");
+
+	if (quake_asking)
+	{
+		M_QuakeAskDraw ();
+		return;
+	}
 
 	if (!quake_editing && menu_mouse_moved && m_grab == MGRAB_NONE)
 	{
@@ -9375,17 +9521,33 @@ static void M_QuakeModes_Draw (void)
 			M_PrintWhite (QUAKE_TAG_RIGHT - 2 * 8, y, "<-");
 	}
 
-	if (!quake_editing && quake_cursor > 0)
+	if (M_QuakeBothFound ())
+	{
+		int		fixed;
+		const char	*value = FS_QuakeFlavor (&fixed) == FS_QUAKE_FLAVOR_REMASTERED ?
+					 "Remastered" : "Original";
+
+		y = M_QuakeRowY (QUAKE_VERSION_ROW);
+		if (!quake_editing && quake_cursor == QUAKE_VERSION_ROW)
+			M_PrintWhite (QUAKE_X + 16, y, "Version");
+		else
+			M_Print (QUAKE_X + 16, y, "Version");
+		M_PrintWhite (QUAKE_TAG_RIGHT - (int)strlen (value) * 8, y, value);
+	}
+
+	if (!quake_editing && quake_cursor == QUAKE_VERSION_ROW)
+		M_Print (QUAKE_X, QUAKE_DESC_Y, "Original or 2021 rerelease");
+	else if (!quake_editing && quake_cursor > 0)
 	{
 		const quakemode_t *m = &quake_modes[quake_cursor - 1];
 
 		/* a mode the rerelease cannot run says so where it is picked */
 		if (probe == FS_QUAKE_PROBE_RERELEASE && !M_QuakeModeUsable (m))
-			M_PrintWhite (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, "2021 rerelease: not supported");
+			M_PrintWhite (QUAKE_X, QUAKE_DESC_Y, "2021 rerelease: not supported");
 		else
-			M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, m->desc);
+			M_Print (QUAKE_X, QUAKE_DESC_Y, m->desc);
 	}
-	M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 22, "Mods > Hexen II returns");
+	M_Print (QUAKE_X, QUAKE_DESC_Y + 16, "Mods > Hexen II returns");
 
 	if (!quake_editing)
 		M_DrawCharacter (QUAKE_X + (quake_cursor == 0 ? -8 : 0),
@@ -9461,6 +9623,35 @@ static void M_QuakeEditKey (int key)
 	}
 }
 
+/* ChooseQuakeFlavor's question: an answer is kept, Esc declines.  Ironwail
+ * quits when its box is closed; here it is only the menu that closes. */
+static void M_QuakeAskKey (int key)
+{
+	switch (key)
+	{
+	case K_ESCAPE:
+	case K_GP_B:
+		quake_asking = false;
+		M_Menu_Mods_f ();
+		break;
+
+	case K_UPARROW:
+	case K_DOWNARROW:
+	case K_LEFTARROW:
+	case K_RIGHTARROW:
+		S_LocalSound ("raven/menu1.wav");
+		quake_ask_cursor ^= 1;
+		break;
+
+	case K_ENTER:
+	case K_GP_A:
+		S_LocalSound ("raven/menu2.wav");
+		quake_asking = false;
+		M_QuakeFlavorSet (quake_ask_flavors[quake_ask_cursor]);
+		break;
+	}
+}
+
 static void M_QuakeModes_Key (int key)
 {
 	int	i;
@@ -9468,6 +9659,19 @@ static void M_QuakeModes_Key (int key)
 	if (quake_editing)
 	{
 		M_QuakeEditKey (key);
+		return;
+	}
+	if (quake_asking)
+	{
+		M_QuakeAskKey (key);
+		return;
+	}
+	if (quake_cursor == QUAKE_VERSION_ROW && M_QuakeRowSelectable (quake_cursor) &&
+	    (key == K_ENTER || key == K_GP_A || key == K_LEFTARROW || key == K_RIGHTARROW))
+	{
+		S_LocalSound ("raven/menu3.wav");
+		M_QuakeFlavorSet (FS_QuakeFlavor (NULL) == FS_QUAKE_FLAVOR_REMASTERED ?
+				  FS_QUAKE_FLAVOR_ORIGINAL : FS_QUAKE_FLAVOR_REMASTERED);
 		return;
 	}
 

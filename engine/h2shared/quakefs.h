@@ -118,6 +118,18 @@ void FS_PrintStartupNotice (void);
 #define	FS_QUAKE_FROM_EPIC		7
 int FS_QuakeFoundFrom (void);
 	/* where the last FS_QuakeProbe found its PAK, FS_QUAKE_FROM_* */
+#define	FS_QUAKE_FOUND_ORIGINAL		1
+#define	FS_QUAKE_FOUND_RERELEASE	2
+int FS_QuakeFlavors (void);
+	/* which flavours the last FS_QuakeProbe of an unset quake_path found,
+	 * FS_QUAKE_FOUND_* bits; both is when Ironwail asks which to play */
+#define	FS_QUAKE_FLAVOR_ASK		0	/* not chosen: the original */
+#define	FS_QUAKE_FLAVOR_ORIGINAL	1
+#define	FS_QUAKE_FLAVOR_REMASTERED	2
+int FS_QuakeFlavor (int *fixed);
+	/* the flavour an unset quake_path takes when it finds both: Ironwail's
+	 * -remastered or -original switches, else the quake_flavor cvar.
+	 * fixed (may be NULL) gets whether a switch chose it */
 
 #ifdef H2W_INTEGRATED
 qboolean FS_HWGamedir (const char *dir);
