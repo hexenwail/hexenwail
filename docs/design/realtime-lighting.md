@@ -1,6 +1,7 @@
 # Realtime lighting path (#158, #198)
 
-Status: design, with slice 1 landed alongside it.  Refs #158 (epic) and #198
+Status: design; slice 1 (extraction) and slice 2 (realtime world, no
+shadows) landed.  Refs #158 (epic) and #198
 (cascaded shadow maps).
 
 ## 1. Why, and what "done" looks like
@@ -162,94 +163,131 @@ light dims), with a spotlight's direction; `2` adds each light's reach (three
 great circles) or cone; `3` draws through walls.  `r_rtlights_list` prints the
 set.  Both GL tiers; WEBSOFT does not compile the file.
 
-## 5. The light manager and culling (slice 2)
+## 5. The light manager and culling (slice 2, landed)
 
 Several hundred lights per map against a 128-light froxel mask, shared with up
 to 128 dynamic lights, means a per-frame active set.
 
-**At map load**, per light: its leaf, and the list of leaves its sphere
-touches (a BSP walk with the sphere, stopping at solid).  Stored compactly
-(leaf indices into one hunk array).
+**At map load** (`R_RTLights_NewMap`), per light: a bit set of the leaves its
+sphere touches (a BSP walk with the sphere, in `Mod_LeafPVS`'s layout), cut
+to the leaves the light's own leaf can see.  What the compiler lit it reached
+by a ray from the light, so every lit point is in a leaf the light's PVS
+holds.
 
-**Per frame**, a light is active when:
+**Per frame** (`R_RTLights_Select`, from the cluster gather), a light is
+active when:
 
 1. its style value is non-zero (an off switchable light costs nothing);
-2. any leaf it touches is in the view's PVS this frame (`leaf->visframe ==
-   r_visframecount`, which `R_MarkLeaves` already computes);
-3. its sphere intersects the view frustum, or the mirror's, when one is
-   drawn.
+2. one of its leaves is in the view leaf's PVS (`Mod_LeafPVS (r_viewleaf)`,
+   not `visframe`, because the gather runs in `R_SetupGL`, before
+   `R_MarkLeaves`; `r_novis` keeps every light);
+3. its sphere is not wholly behind a frustum plane.
 
-Survivors are ranked by the same priority `gl_shadow.c` uses (frustum-visible,
-then radius over distance), and the top `R_RTL_MAX_ACTIVE` go into the grid
-after the frame's dynamic lights.
+Survivors are ranked by radius over distance (distance clamped at 1, ties by
+index), and as many as the dynamic lights leave room for go into the grid.
+**Dynamic lights keep their slots**; past the room, map lights drop and are
+counted (`r_rtworld_stats 1` prints active, dropped and culled per frame).
 
-**Grid capacity.**  The mask is `uvec4` (128 bits) in one RGBA32UI texel.
-Measured worst case for retail must be taken in slice 2 with a counter
-(`r_rtworld_stats`): the PVS-and-frustum survivors on cath and village2.  If
-the 99th percentile exceeds about 100, the mask widens to 256 bits (a second
-RGBA32UI grid texture, 512 KB total) and `LIGHT_MASK_WORDS` becomes 8 on the
-compute and fragment sides.  Over the cap, the lowest-priority lights drop and
-are counted, never silently.
+**Grid capacity: measured, and the mask stays 128 bits.**  120 vantages on
+ten retail maps (cath, village2, demo1, demo2, castle4, egypt1, meso2,
+romeric1, tower, eidolon), the eye placed at every twelfth light's origin.
+On the 99 where the PVS culled anything, the lights that survived PVS and
+frustum were p50 24, p90 51, **p99 97**, max 106, under the "about 100"
+the plan set for widening.  Every vantage that went over 128 culled nothing
+by PVS, which is the eye in solid (noclip), where every light is "visible".
+Widening to 256 bits would touch the compute pass, both shading loops, the
+shadow block's per-light index and the SDL_GPU image, for no retail view
+that needs it.
 
-**Light struct.**  `Light` in the SSBO is `{origin, radius, color, minlight}`.
-Realtime lights need a kind, a style index, the spot direction and cone, and
-the angle scale.  It grows to 64 bytes:
+**Light struct.**  `Light` grew to 64 bytes in `lightgrid.inc`,
+`lightcluster_comp.glsl` and `gpulight_t` (pinned):
 
 ```glsl
-struct Light {
-    vec3 origin; float radius;
-    vec3 color;  float minlight;   /* dlight: minlight; rtlight: anglescale */
-    vec3 spotdir; float spotcos;   /* spotcos -2: not a spot */
-    uint kind; uint style; uint pad0; uint pad1;
-};
+struct Light { vec3 origin; float radius; vec3 color; float minlight;
+               vec3 spotdir; float spotcos; vec4 rt; };
 ```
 
-The compute pass reads only origin and radius, so clustering is unchanged.
-`gl_lightcluster.c`'s `gpulight_t` mirrors it, with a `COMPILE_TIME_ASSERT` on
-its size, and `test_lcparams_block.py`'s pattern pins the GLSL against the C.
+A dynamic light has `rt.w` -1 and reads only the first two rows.  A map
+light carries colour times rangescale, its angle scale in `minlight`, its
+cone in `spotdir` / `spotcos` (-2: none) and `rt` = (signed intensity,
+distance scale, formula, style).  Floats, not a `uint kind`, so one layout
+serves GL, ES and SPIR-V without integer packing.  The compute pass still
+reads only origin and radius.
 
-## 6. Shading model and the lightmap (slice 2)
+## 6. Shading model and the lightmap (slice 2, landed)
 
-Forward+, in the existing loops: `ClusteredDlight` (world) and
-`ClusteredAliasDlight` (alias) branch on `Lights[i].kind`.
-
-**World term, per realtime light**, in light.exe's units:
+Forward+, in the existing loop: `ClusteredDlight` (world_dlight.inc)
+evaluates `RTLightTerm` for each map light in the froxel, which is
+`RTL_Contribution` (r_rtlights_parse.c) in GLSL:
 
 ```
-add = (light - d) * ((1 - s) + s * dot(N, L))     d < radius, dot(N, L) > 0, inside the cone
-lm += add * 0.5 / 255 * LightStyles[style] * color
+add = f(light, d * atten) * ((1 - s) + s * dot(N, L))   in front of the face, inside the reach and cone
+lm += add * 0.5 * LightStyles[style] * color * u_dlight_scale
 ```
 
-which is exactly what the bake put in a luxel, per pixel instead of per 16
-units, with the shadow term to come (slice 3).
+`f` is light.exe's `light - x`, or the modern formulas.  The units are the
+dynamic lights': a luxel byte at style 256 is what `(rad - d)` is for a
+dynamic light, so the same `u_dlight_scale` puts both on the atlas's scale,
+with `gl_overbright` either way.  `tools/test_rtlights_world.py` compiles
+`RTLightTerm` as C++ and checks it against `RTL_Contribution` on 3004 cases.
 
-**Lightmaps on lit surfaces: off** (FTE's model, `r_shadow_realtime_world_lightmaps
-0`).  Additive would double every light.  `r_rtworld_lightmaps` (0..1, default
-0) scales the baked term back in, for maps whose bake holds light no entity
-describes (`RTW_EXTRAS`: ericw-tools bounce, surface lights, sun domes).  On
-such maps the engine prints one line saying the realtime result will be
-missing that light, rather than guessing a scale.
+**Order.**  Map lights are laid out before dynamic lights, so their sum is
+complete by the first dynamic light's index; it is folded into `lm` there
+(or at the end), floored at minlight.  A dark dynamic light then subtracts
+from the whole static term, as it subtracted from the baked lightmap.
 
-**Minlight**: `RTW_MINLIGHT` maps add worldspawn minlight as a constant floor,
-as the compiler did.
+**Lightmaps on lit surfaces: off** (FTE's model).  Additive would double
+every light.  `r_rtworld_lightmaps` (0..1, default 0) scales the baked term
+back in, for maps whose bake holds light no entity describes (ericw-tools
+bounce, surface lights, the sun until slice 4).
+
+**Minlight**: worldspawn `light` / `_minlight` on modern lumps.  The
+compiler raised each style-0 luxel to it, so the shader takes
+`max(sum, minlight)`, not a sum.  karma2's valley (minlight 100) reads 100
+in every unlit corner, as its lightmap does.
 
 **Clamping.**  The bake clamps each style's map at 255 before styles combine;
 the shader can only clamp the sum.  Visible only where two styles overlap at
 full scale; recorded, not fixed.
 
-**Alias models** take realtime lights through `alias_dlight.inc`, and their
-static term (`R_LightPoint`, a lightmap sample) drops to the minlight floor
-while the realtime path shades, or they would be lit twice.  This changes how
-every model looks, which is the point (a torch lights the side of a monster
-facing it), so it gets its own switch, `r_rtworld_models` (default 1 while
-`r_rtworld` is on), as `r_lightclusters_models` did for dlights.
+**Alias models keep the baked light.**  `R_LightPoint` reads the compiler's
+lightmap under a model, and that is what the map gave it; the realtime pass
+does not change it, so `alias_dlight.inc` skips map lights (and the alias
+grid lookup now runs only when there are dynamic lights).  This answers the
+section 13 question by fidelity: realtime model lighting (`r_rtworld_models`)
+is not built.  It would change how every monster looks, with nothing in the
+bake to match against.
 
-**What stays baked**: sky, unlit liquids, fullbright texels, and every surface
-when `r_rtworld 0`.  Lit liquids (`haslitwater`) take realtime light like any
-lit surface.
+**.lit tint.**  On a map with a `.lit`, a light with no `_color`, no torch
+colour and not dark takes the hue of the `.lit` under it (`R_LightPointColor`,
+brightest channel 1).  jsh2color coloured such lights from the textures they
+lit, or 255 225 200 when none did, and the lump keeps neither; the `.lit`
+does.  ericw-tools leaves them white and its `.lit` reads white there: on
+karma2's valley, lake and columbia, all 14 such lights come back 1 1 1.
+No jsh2color-built map is on the dev box, so the tinted case is pinned by
+the test but not yet seen on screen.
 
-**Brush entities** (doors, platforms) are lit realtime too, from wherever they
-are, which fixes the classic "door carries its spawn-position lightmap" look.
+**What stays baked**: sky, unlit liquids, fullbright texels, models, and
+every surface with `r_rtworld 0`, under `r_fullbright`, or on a frame the
+grid could not be built (the switch is set only with a live grid).  Lit
+liquids take realtime light like any lit surface.  Brush entities (doors,
+platforms) are lit from where they are now.
+
+**Measured** (RTX 3060; GPU idle beforehand; `timerefresh` medians of five,
+r_rtworld 0 against 1, same process; with `r_lightmap 1`, the share of
+pixels within 8 levels of the baked lightmap):
+
+| Vantage | 1280x720 | 1920x1080 | Pixels within 8 of baked | Where they differ |
+|---|---|---|---|---|
+| demo1 spawn | 0.628 / 0.642 ms | 0.623 / 0.766 ms | 88.3% | 7.6% brighter: unshadowed |
+| cath spawn | 0.729 / 0.793 ms | 0.743 / 0.924 ms | 68.9% | 23.5% brighter: unshadowed |
+| castle4 spawn | | 0.491 / 0.624 ms | | |
+| village2 spawn | | 0.517 / 0.577 ms | | |
+| karma2 valley | 1.443 / 1.435 ms | | 88.0% | 11.9% darker: the sun (slice 4) |
+
+Every cost is under the +1.0 ms budget.  The worst A/B is wherever the bake
+had shadows, which is slice 3's job; darker only where the bake had light
+no entity gives (the sun).
 
 ## 7. Shadows
 
@@ -356,8 +394,7 @@ All default to the vanilla look.
 | `r_rtlights_list` (command) | | 1 | print the extracted set |
 | `r_rtworld` | 0 | 2 | realtime world lighting from the extracted lights |
 | `r_rtworld_lightmaps` | 0 | 2 | baked term scale on lit surfaces |
-| `r_rtworld_models` | 1 | 2 | models lit by realtime lights while `r_rtworld` is on |
-| `r_rtworld_stats` | 0 | 2 | per-frame active/culled/dropped counts |
+| `r_rtworld_stats` | 0 | 2 | per-frame active/culled/dropped counts, printed |
 | `r_rtworld_shadows` | 1 | 3 | shadow maps for realtime lights while `r_rtworld` is on |
 | `r_rtworld_shadow_resolution` | 256 | 3 | cube face size |
 | `r_rtworld_shadow_maps` | 64 | 3 | resident cube maps |
@@ -375,24 +412,28 @@ for its deterministic parts, and all five nix targets plus the WEBSOFT link.
    `gl_rtlights.c`; `tools/test_rtlights_parse.py` (rules, the contribution
    function against `SingleLightFace`, a Python oracle on random lumps and on
    every retail map, mutants).  Refs #158.
-2. **Realtime world lighting, no shadows** (sections 5, 6).  Test: the shader
-   term against `RTL_Contribution` (the reference slice 1 ships) on a
-   synthetic scene read back from the GPU, and an A/B against the baked
-   lightmap on retail vantages, which must agree except where the bake's
-   rays were blocked.
+2. **Realtime world lighting, no shadows** (sections 5, 6).
+   `tools/test_rtlights_world.py`: the shader term compiled as C++ against
+   `RTL_Contribution` (the reference slice 1 ships), the gather and the
+   selection lifted and run, pins, mutants.  The A/B against the baked
+   lightmap on retail vantages agrees except where the bake's rays were
+   blocked (section 6's table).  The GPU readback the plan named became the
+   C++ compile: it tests the same function exactly, with no GPU in CI.
 3. **Point-light shadow maps** (7.1).  Test: the existing leak oracle with
    realtime lights.
 4. **CSM** (7.2).  Fixes #198.
 5. **Normal and gloss maps on lit surfaces** (8).  Fixes #158.
 
-## 13. Open questions for the maintainer
+## 13. Questions, and what was decided
 
-- `r_rtworld_models`: lighting models from realtime lights is the biggest
-  visible change after the world itself.  Default on (with `r_rtworld`) is
-  proposed; it is one line to flip.
-- `r_rtsun` override on retail maps: useful for screenshots and testing #198,
-  but it invents a sun the map never had.  Proposed as a cvar that is empty
-  by default and not in the menu.
-- jsh2color tinted plain `light` entities from nearby textures when it wrote a
-  `.lit`.  The realtime path keeps them white.  Sampling the `.lit` near each
-  light to recover a tint is possible and not planned.
+Settled by fidelity to what the compiler baked, none of which changes the
+default look (every switch is off):
+
+- **`r_rtworld_models`**: models keep the baked sample `R_LightPoint` reads,
+  which is what the compiler's lightmap gave them.  Realtime model light is
+  not built (section 6).
+- **`r_rtsun` override on retail maps**: retail maps have no sun, so none is
+  invented.  Slice 4 lights only maps whose lump names one; an override, if
+  ever wanted for screenshots, stays out of the menu and empty by default.
+- **jsh2color's tint on plain lights**: recovered from the `.lit` under each
+  light (section 6).

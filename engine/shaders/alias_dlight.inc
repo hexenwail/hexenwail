@@ -69,6 +69,10 @@ vec3 ClusteredAliasDlight(vec3 lit, highp vec3 p, float scale) {
         while (bits != 0u) {
             int i = (w << 5) + findLSB(bits);
             bits &= bits - 1u;  /* clear that bit before any continue */
+            /* A realtime map light (#158) lights the world only: a model
+             * keeps the baked light R_LightPoint reads under it, which is
+             * what the compiler's lightmap gave it. */
+            if (Lights[i].rt.w >= 0.0) continue;
             vec3 lpos = (u_lightview * vec4(Lights[i].origin, 1.0)).xyz;
             float add = Lights[i].radius - distance(lpos, p);
             if (add <= 0.0) continue;

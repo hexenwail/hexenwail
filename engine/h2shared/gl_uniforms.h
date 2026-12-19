@@ -147,7 +147,7 @@ typedef struct {
  * record the R_SetWorldFrame* setters below fill, once a frame, from where the
  * values are decided: R_SetupFrame (caustics, bicubic, debug views, material,
  * softemu, span cell), R_LightCluster_BindForWorld (the froxel lookup, dlight
- * scale and one-sided tolerance) and R_LightStyles_FrameSetup (the lightstyle
+ * scale, one-sided tolerance and the realtime map lights' switch, #158) and R_LightStyles_FrameSetup (the lightstyle
  * mode).  Two frame values are overridden mid-frame, both by lit water around
  * its batches: the span cell, through R_SetSpanCell, exactly as it did the
  * loose u_spans, and the one-sided tolerance, through R_SetWorldLiquid, which
@@ -167,7 +167,9 @@ typedef struct {
 	float	shiny[4];	/* 160  TextEff shine (#809): x 2 * alpha (0 = off), y uv scale,
 				 *      z distance factor, w normalize; per texture */
 	float	rusty[4];	/* 176  TextEff overlay (#809): x uv scale (0 = off); per texture */
-} r_worldfrag_t;		/* 192 */
+	float	rtworld[4];	/* 192  realtime map lights (#158): x 1 = on, y baked lightmap scale */
+	float	rtmin[4];	/* 208  rgb the compiler's minlight floor, lightmap units */
+} r_worldfrag_t;		/* 224 */
 
 /* OitFrag (engine/shaders/oit.inc), the OIT twins' own block, at
  * UBO_BINDING_OIT_FRAG (#450 W3): what the OIT programs' fragment stages
@@ -306,6 +308,9 @@ void	R_SetWorldDlight (float scale, const float *view16, const float *grid4,
  * frame's back. */
 void	R_SetWorldLiquid (qboolean liquid);
 void	R_SetWorldLMStyles (float on, float shift);
+/* r_rtworld (#158), from R_LightCluster_BindForWorld: on, the baked
+ * lightmap's scale under it, and the compiler's minlight in lightmap units. */
+void	R_SetWorldRTWorld (float on, float lmscale, const float *minlight3);
 void	R_BindWorldMaterial (qboolean orm, const float *activate3);
 /* TextEff detail texture (#808): strength 0 is off.  R_SetWorldFrag writes it
  * into FragParams' texeff.zw, as 0 inside the R_SetWorldLiquid bracket. */

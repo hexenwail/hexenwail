@@ -50,6 +50,7 @@
 #define RTL_COLORED	2	/* colour from its own _color key */
 #define RTL_TORCHCOLOR	4	/* colour from jsh2color's classname table */
 #define RTL_DARK	8	/* negative light: subtracts (tyrlite) */
+#define RTL_LITTINT	16	/* white, tinted from the .lit under it (gl_rtlights.c) */
 
 typedef struct {
 	float	origin[3];
@@ -109,5 +110,15 @@ void	R_RTLights_DrawDebug (void);	/* r_rtlights_show, from R_RenderScene */
 int	R_RTLights_Count (void);
 const rtlight_t	*R_RTLights_Get (int i);
 const rtworld_t	*R_RTLights_World (void);
+/* Slice 2, the realtime world (r_rtworld).  Shading: r_rtworld is on and
+ * the set is this world's.  Select writes this frame's active lights, at
+ * most `max`, best first, from the view's PVS and frustum; call it after
+ * R_SetFrustum.  LightmapScale is r_rtworld_lightmaps clamped to 0..1, and
+ * MinLight the compiler's minlight floor in luxel units at style 0's
+ * current value. */
+int	R_RTLights_Shading (void);	/* boolean; the parser has no qboolean */
+int	R_RTLights_Select (const rtlight_t **out, int max);
+float	R_RTLights_LightmapScale (void);
+void	R_RTLights_MinLight (float out[3]);
 
 #endif	/* __R_RTLIGHTS_H */

@@ -22,6 +22,14 @@
  *   3  as 2, through walls
  * r_rtlights_list prints the set.
  *
+ * Slice 2 adds the light manager: R_RTLights_Select hands the light cluster
+ * (gl_lightcluster.c) this frame's active set, and r_rtworld turns the
+ * realtime world term in world_dlight.inc on.  A light is active when its
+ * lightstyle is not off, a leaf its sphere touches is in the view's PVS, and
+ * its sphere meets the view frustum; past the cluster's room, the ones that
+ * reach least far relative to their distance drop, counted in
+ * r_rtworld_stats.
+ *
  * Built for both GL tiers (desktop and GLES / WebGL2): extraction is CPU
  * work and the markers are GL_Imm lines.  WEBSOFT does not compile this
  * file, and nothing outside the GL renderer names anything in it.
@@ -32,14 +40,26 @@
 #include "gl_shader.h"
 #include "gl_vbo.h"
 #include "r_rtlights.h"
+#include "gl_lightcluster.h"
 
 cvar_t	r_rtlights_show = {"r_rtlights_show", "0", CVAR_NONE};
+cvar_t	r_rtworld = {"r_rtworld", "0", CVAR_ARCHIVE};
+cvar_t	r_rtworld_lightmaps = {"r_rtworld_lightmaps", "0", CVAR_ARCHIVE};
+cvar_t	r_rtworld_stats = {"r_rtworld_stats", "0", CVAR_NONE};
 
 static rtlight_t	rtl_lights[RTL_MAX_LIGHTS];
 static rtworld_t	rtl_world;
 static int		rtl_numlights;
 static int		rtl_insolid;	/* parsed, then dropped: origin in solid */
 static const qmodel_t	*rtl_model;	/* the world the set was built for */
+
+/* Which leaves each light's sphere touches: rtl_leafbytes bytes per light, in
+ * Mod_LeafPVS's layout (bit i is leaf i + 1), so the PVS test is a byte AND. */
+static byte		*rtl_leafbits;
+static int		rtl_leafbytes;
+
+/* The last selection's counts, for r_rtworld_stats. */
+static int		rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
 
 int R_RTLights_Count (void)
 {
@@ -79,10 +99,42 @@ static qboolean RTL_OriginSolid (const qmodel_t *model, const float p[3])
 	return node->contents == CONTENTS_SOLID;
 }
 
+/* Every non-solid leaf the sphere (o, r) touches, as light.exe's reach is a
+ * sphere and the PVS is per leaf.  Conservative: a leaf counts when the
+ * sphere crosses any plane on the way to it. */
+static void RTL_MarkLeaves (const qmodel_t *model, const mnode_t *node,
+			    const float o[3], float r, byte *bits)
+{
+	while (node->contents >= 0)
+	{
+		float	d = DotProduct (o, node->plane->normal) - node->plane->dist;
+
+		if (d >= r)
+			node = node->children[0];
+		else if (d <= -r)
+			node = node->children[1];
+		else
+		{
+			RTL_MarkLeaves (model, node->children[1], o, r, bits);
+			node = node->children[0];
+		}
+	}
+	if (node->contents != CONTENTS_SOLID)
+	{
+		int	leaf = (int)((const mleaf_t *)node - model->leafs) - 1;
+
+		if (leaf >= 0)
+			bits[leaf >> 3] |= (byte)(1 << (leaf & 7));
+	}
+}
+
 void R_RTLights_NewMap (void)
 {
 	int	i, kept;
 
+	free (rtl_leafbits);
+	rtl_leafbits = NULL;
+	rtl_leafbytes = 0;
 	rtl_numlights = 0;
 	rtl_insolid = 0;
 	rtl_model = NULL;
@@ -107,11 +159,179 @@ void R_RTLights_NewMap (void)
 	rtl_numlights = rtl_world.numlights = kept;
 	rtl_model = cl.worldmodel;
 
+	rtl_leafbytes = (cl.worldmodel->numleafs + 7) >> 3;
+	if (rtl_numlights && rtl_leafbytes)
+	{
+		rtl_leafbits = (byte *) calloc ((size_t)rtl_numlights, (size_t)rtl_leafbytes);
+		if (!rtl_leafbits)
+			Sys_Error ("R_RTLights_NewMap: no memory for %d lights' leaves", rtl_numlights);
+		for (i = 0; i < rtl_numlights; i++)
+		{
+			byte		*bits = rtl_leafbits + i * rtl_leafbytes;
+			const byte	*lpvs;
+			int		j;
+
+			RTL_MarkLeaves (cl.worldmodel, cl.worldmodel->nodes, rtl_lights[i].origin,
+					rtl_lights[i].radius, bits);
+			/* What the compiler lit, it reached by a ray from the light, so
+			 * every lit point is in a leaf the light's own leaf can see. */
+			lpvs = Mod_LeafPVS (Mod_PointInLeaf (rtl_lights[i].origin, cl.worldmodel),
+					    cl.worldmodel);
+			for (j = 0; j < rtl_leafbytes; j++)
+				bits[j] &= lpvs[j];
+		}
+	}
+
+	/* jsh2color coloured every plain light of a map it wrote a .lit for:
+	 * from the textures it lit (tyrlite.c TestLightThread), or 255 225 200
+	 * when none did, and the lump records neither.  The .lit under each
+	 * light does: its hue there is the bake's, so the light takes it,
+	 * brightest channel 1.  ericw-tools leaves a plain light white, and its
+	 * .lit under one reads white too (karma2's valley, lake and columbia:
+	 * all 14 such lights come back 1 1 1), so this runs on any .lit: the
+	 * lump cannot tell the two compilers apart. */
+	if (cl.worldmodel->haslit)
+	{
+		for (i = 0; i < rtl_numlights; i++)
+		{
+			rtlight_t	*l = &rtl_lights[i];
+			float		m;
+
+			if (l->flags & (RTL_COLORED | RTL_TORCHCOLOR | RTL_DARK))
+				continue;
+			R_LightPointColor (l->origin, NULL);
+			m = q_max (lightcolor[0], q_max (lightcolor[1], lightcolor[2]));
+			if (m <= 0.0f)
+				continue;
+			l->color[0] = lightcolor[0] / m;
+			l->color[1] = lightcolor[1] / m;
+			l->color[2] = lightcolor[2] / m;
+			l->flags |= RTL_LITTINT;
+		}
+	}
+
 	if (rtl_world.overflow)
 		Con_Printf ("rtlights: %d lights past the %d kept, ignored\n",
 			    rtl_world.overflow, RTL_MAX_LIGHTS);
 	Con_DPrintf ("rtlights: %d lights (%d in solid dropped) from %d entities\n",
 		     rtl_numlights, rtl_insolid, rtl_world.numentities);
+}
+
+int R_RTLights_Shading (void)
+{
+	return r_rtworld.integer != 0 && !r_fullbright.integer &&
+	       rtl_model != NULL && rtl_model == cl.worldmodel;
+}
+
+float R_RTLights_LightmapScale (void)
+{
+	float	v = r_rtworld_lightmaps.value;
+
+	return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+void R_RTLights_MinLight (float out[3])
+{
+	/* The compiler raised each style-0 luxel to minlight, in its own units
+	 * before rangescale; the engine then scales style 0 like any luxel. */
+	float	m = 0.0f;
+	int	c;
+
+	if (rtl_world.flags & RTW_MINLIGHT)
+		m = rtl_world.minlight * RTL_RANGESCALE * (float)d_lightstylevalue[0] * (1.0f / 256.0f);
+	if (m > 255.0f * 2.0f)
+		m = 255.0f * 2.0f;
+	for (c = 0; c < 3; c++)
+		out[c] = m * rtl_world.minlight_color[c];
+}
+
+typedef struct {
+	int	light;
+	float	score;
+} rtlrank_t;
+
+static int RTL_RankCompare (const void *a, const void *b)
+{
+	float	sa = ((const rtlrank_t *)a)->score, sb = ((const rtlrank_t *)b)->score;
+
+	if (sa != sb)
+		return sa > sb ? -1 : 1;
+	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;
+}
+
+int R_RTLights_Select (const rtlight_t **out, int max)
+{
+	static rtlrank_t	rank[RTL_MAX_LIGHTS];
+	const byte	*pvs = NULL;
+	int		i, j, n = 0;
+
+	rtl_stat_off = rtl_stat_pvs = rtl_stat_frustum = rtl_stat_kept = rtl_stat_dropped = 0;
+	if (!R_RTLights_Shading () || max <= 0)
+		return 0;
+	if (!r_novis.integer && r_viewleaf && rtl_leafbits)
+		pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
+
+	for (i = 0; i < rtl_numlights; i++)
+	{
+		const rtlight_t	*l = &rtl_lights[i];
+		float		d[3], dist;
+
+		if (d_lightstylevalue[l->style] <= 0)
+		{
+			rtl_stat_off++;
+			continue;
+		}
+		if (pvs)
+		{
+			const byte	*bits = rtl_leafbits + i * rtl_leafbytes;
+
+			for (j = 0; j < rtl_leafbytes; j++)
+				if (bits[j] & pvs[j])
+					break;
+			if (j == rtl_leafbytes)
+			{
+				rtl_stat_pvs++;
+				continue;
+			}
+		}
+		for (j = 0; j < 4; j++)
+			if (DotProduct (l->origin, frustum[j].normal) - frustum[j].dist <= -l->radius)
+				break;
+		if (j < 4)
+		{
+			rtl_stat_frustum++;
+			continue;
+		}
+		VectorSubtract (l->origin, r_origin, d);
+		dist = VectorLength (d);
+		rank[n].light = i;
+		rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);
+		n++;
+	}
+
+	if (n > max)
+	{
+		qsort (rank, (size_t)n, sizeof(rank[0]), RTL_RankCompare);
+		rtl_stat_dropped = n - max;
+		n = max;
+	}
+	for (i = 0; i < n; i++)
+		out[i] = &rtl_lights[rank[i].light];
+	rtl_stat_kept = n;
+
+	if (r_rtworld_stats.integer)
+		Con_Printf ("rtworld: %d lights, %d active, %d dropped past the cap; "
+			    "culled %d style off, %d PVS, %d frustum\n",
+			    rtl_numlights, rtl_stat_kept, rtl_stat_dropped,
+			    rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum);
+	return n;
+}
+
+static void R_RTWorld_Changed (cvar_t *var)
+{
+	if (var->integer && !R_LightCluster_ShadesWorld ())
+		Con_Printf ("r_rtworld: needs the clustered light path (desktop GL 4.3, "
+			    "or -gpu, with r_lightclusters 1); the world stays baked\n");
 }
 
 static void R_RTLights_List_f (void)
@@ -140,6 +360,8 @@ static void R_RTLights_List_f (void)
 			Con_Printf (" delay %d wait %g", l->formula, l->atten);
 		if (l->flags & RTL_DARK)
 			Con_Printf (" dark");
+		if (l->flags & RTL_LITTINT)
+			Con_Printf (" lit-tint");
 		Con_Printf (" reach %.0f\n", l->radius);
 	}
 	Con_Printf ("rtlights: %d lights, %d in solid dropped, %d past the cap, "
@@ -300,5 +522,9 @@ void R_RTLights_DrawDebug (void)
 void R_RTLights_Init (void)
 {
 	Cvar_RegisterVariable (&r_rtlights_show);
+	Cvar_RegisterVariable (&r_rtworld);
+	Cvar_RegisterVariable (&r_rtworld_lightmaps);
+	Cvar_RegisterVariable (&r_rtworld_stats);
+	Cvar_SetCallback (&r_rtworld, R_RTWorld_Changed);
 	Cmd_AddCommand ("r_rtlights_list", R_RTLights_List_f);
 }

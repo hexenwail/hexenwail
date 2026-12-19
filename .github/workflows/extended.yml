@@ -366,6 +366,9 @@ jobs:
       - name: Realtime lights come out of the entity lump as light.exe lit the map
         run: python3 tools/test_rtlights_parse.py
 
+      - name: The realtime world term lights a pixel as light.exe lit its luxel
+        run: python3 tools/test_rtlights_world.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 
