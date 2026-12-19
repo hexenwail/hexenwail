@@ -17,10 +17,15 @@ Issue #1195 tracks the whole harness.  What exists:
   map, and the harness checks it spawns, stands where Quake's does, and
   gives the player something when picked up; `pickups.tsv` lists what
   each gives in every mode, to read against the mapping tables.
+- **Stage 3, monsters** (`--monsters`): the map with its monsters, every
+  one hit by the same damage rounds, compared by aggregates: which spawn,
+  their size and health, which die and after how many rounds, the damage
+  they take and deal, which teleport in, and the map's kill, secret and
+  item counts.  See "Stage 3: monsters" below.
 
 It needs your Quake `pak0.pak`, so it runs locally, never in CI.  CI runs
-`tools/test_crossover_trace.py` (the trace format, diff engine, allowlist
-fire plan and pickups, on synthetic traces) and
+`tools/test_crossover_trace.py` (the trace format, diff engine, allowlist,
+fire plan, pickups and monster aggregates, on synthetic traces) and
 `tools/test_quake_movers.py` (the mover spawnflag table).
 
 ## Running it
@@ -64,8 +69,11 @@ crossover_trace.py diff pure.trace cross.trace --mode cross
    fresh userdir.  Monsters open doors and ride plats when they like, so
    stages 1 and 2 leave them out.
 2. Starts the engine offscreen with `+sv_enttrace trace.txt` before
-   `+map`, so the trace sees every entity spawn, and puts the player out
-   of the world with `noclip` and `setpos`.
+   `+map`, so the trace sees every entity spawn, and a second later puts
+   the player out of the world with `god`, `notarget`, `noclip` and
+   `setpos`.  Not sooner: the cfg runs as the client connects, and a
+   cheat that reaches the server before the client's `spawn` is undone
+   by `PutClientInServer` (until stage 3, none of them ever took).
 3. After two seconds, sets off every mover the way the map would, with
    `sv_entfire` (`fire_plan` in `crossover_trace.py`): a button is touched
    (a shootable one is touched, which must do nothing, then killed), a
@@ -108,6 +116,9 @@ Single-player rules only: deathmatch respawn is not run, since cheats
 | `S` | key, channel, sample, by | the entity started a sound, as `SV_StartSound` sent it: one it drops (not precached, no room) is not written (#1247).  `quake:` names are Quake's files, #1208.  `by` is `self`, whose code played it (#1255) |
 | `C` | key, text | the entity centerprinted text to the player (`PF_centerprint`); a line break, Quake's newline or Hexen II's `@`, is written `\n` |
 | `P` | `field=value` ... | the player's inventory changed (only the fields that did), and the `serverflags` global, which holds Quake's runes |
+| `H` | key, health | a map monster's health (a `monster_*` or `FL_MONSTER` map entity), first as it spawns, then when it changes |
+| `G` | monsters, killed, secrets, found | the gamecode's `total_monsters`, `killed_monsters`, `total_secrets` and `found_secrets`, when one changes |
+| `D` | target, attacker, amount | the gamecode's `T_Damage` was called (from the VM's `OP_CALL`, or `sv_entfire ... damage`): the damage asked for, before armour, god mode or a monster's own rules |
 
 Keys name an entity by the map, so they are the same under every progs;
 edict numbers are not.  `*n` is the entity with brush model `*n`; `@i` is
@@ -128,7 +139,9 @@ written, so a still door costs one line.  `U` comes from the VM's call
 `sv_entfire <*n|@i|edict> <use|touch|trigger|die>` runs the entity's use,
 touch or `th_die` function, or the touch of the trigger it spawned (a
 door's field, a plat's inside trigger), with the player as `other` and
-`activator`.  It works for
+`activator`.  `sv_entfire <entity> damage <n>` calls the gamecode's own
+`T_Damage` on it for `n`, from the world (so neither game's class,
+weapon or powerup scales it), and does nothing to one already dead.  It works for
 any progs, which is what lets the same stimulus go to all three modes.
 
 `sv_entempty` empties the player's inventory to 1 health, whichever
@@ -180,8 +193,8 @@ order, each within 0.1 s.
 
 ## The allowlist
 
-`allowlist.tsv` lists the differences that are deliberate.  One per line,
-five tab-separated columns:
+`allowlist.tsv` lists the differences that are deliberate, for every
+stage.  One per line, five tab-separated columns:
 
 ```
 mode	map	entity	field	reason
@@ -197,9 +210,89 @@ that matches an entry is counted, not reported.  Anything not on the list
 is a bug: fix it, or file it and, if the maintainer decides it stays, add
 it here.
 
+## Stage 3: monsters
+
+```sh
+tools/crossover_trace/crossover_trace.py sweep --monsters \
+    --engine /tmp/hw/bin/hexenwail --pak ~/quake/id1/pak0.pak \
+    --basedir ~/hexen2 --progs /tmp/hwgc/share/hexenwail/data1/progs.dat \
+    --outdir /tmp/xmonsters
+```
+
+Same maps, modes and skills as the stage 1 and 2 sweep, about 45 minutes
+with `--jobs 2`.  It writes `skill<k>/<map>-<mode>.monsters`,
+`monsters.json` and `aggregates.tsv` (each monster's class, health,
+hits, killed, damage and dealt in every mode, and each map's counts, to
+read the stand-ins against the #1175 table), and exits 1 on any difference the
+allowlist does not explain.  `run --monsters` and `diff --monsters` do one.
+
+A monster's AI is random (where it walks, when it attacks, a pain
+animation's length), so frames cannot be compared.  The run takes the
+AI out of what it can: the player is out of the world, with `god` and
+`notarget`, so no monster finds them, and every monster takes the same
+damage from the world.  `monster_script` in `crossover_trace.py`:
+
+1. The stage 1 and 2 plan, with the monsters in the map.
+2. `release_plan`: every trigger that sets off a targeted
+   `trigger_teleport` (directly or through a `trigger_relay`) is
+   touched, so the monsters in closets teleport in.
+3. `secret_plan`: every `trigger_secret` is touched, as the message
+   triggers are, so `found` counts them.
+4. `lightning_plan`, on a map with an `event_lightning` (e1m7): three
+   times, the electrodes down and the button pressed, so Chthon, woken
+   by the sigil the item plan picked up, takes the bolts that kill him.
+5. `DAMAGE_ROUNDS`: every monster, half a second apart, gets
+   `sv_entfire @i damage 25` four times, then `damage 100` six times.
+   The small rounds sort them by health, and the large ones kill the rest.
+   Then `FINISH_ROUNDS`: `damage 100` once a second for 12 seconds, to
+   outlast a monster that cannot be hurt for a while (Hexen II's
+   werepanther may roar for about five seconds below 100 health with
+   `takedamage` off, healing).  A dead monster is never hit again.
+
+Then each monster is reduced to aggregates (`aggregates` in
+enttrace.py), compared with pure Quake's (`diff_aggregates`):
+
+| field | what is compared |
+|---|---|
+| `spawned` | it is there once the map loads.  A monster only one run has gets this row alone |
+| `size` | its box, `absmax - absmin`, as it spawned |
+| `health` | its health as it spawned (Quake's Chthon has 0 until he wakes) |
+| `killed` | `Killed` ran on it, or its health fell to 0 or below after being above it |
+| `hits` | how many damage rounds it took to fall: its toughness, under the same blows |
+| `damage` | the health it lost until it died, the killing blow counted down to 0.  Overkill is not counted: Quake's `Killed` sets the health to -99, and Hexen II gives a corpse or head health again |
+| `teleported` | it moved more than 100 units at once while alive, or in the frame it died (a closet that opens as the rounds kill what is in it).  Not after: a corpse rides a teleporter, a gib flies |
+| `dealt` | the damage it asked `T_Damage` to do to the player |
+
+The map gets `monsters`, `kills`, `secrets` and `found` (the gamecode's
+own counts, at the end), `items` (how many of pure Quake's items and
+weapons are gone by the end), `taken` (all the monsters' `damage`) and
+`dealt_total` (all their `dealt`).
+
+What the AI decides is compared loosely: `dealt`, `taken` and
+`dealt_total` match within 30 points or half the larger.  So does a
+monster's `damage` once anything but the rounds hurt it first, in either
+run (a train that crushes a soldier that walked a little further this
+time, a grenade that catches a neighbour); its `hits` are not compared
+then.  Everything else must match exactly.  A difference reads the same
+as in stages 1 and 2, with the class and the two values; `t`, `frames`
+and `max` mean nothing here.
+
+To allowlist a difference, write the same five columns, with a stage 3
+field: `maps	*	monster_ogre	health	why (#n)`.  A map total's entity
+is `(map)`.
+
 ## Known differences
 
-The shareware sweep (skills 0 and 2) reports none outside the allowlist.
+The shareware sweeps (skills 0 and 2), stages 1 and 2 and stage 3,
+report none outside the allowlist.
+
+Stage 3: in quake-cross every monster matches pure Quake's, and every
+map's counts do.  In quake-maps every monster spawns where Quake's does,
+falls to the damage rounds, and counts as a kill, and every secret and
+item is found as in Quake; the stand-ins' own size, health and
+toughness are the #1175 table's (allowlisted), and so is the monster
+count, which Hexen II's imp doubles (#1283).  Chthon dies to the bolts
+in all three modes.
 
 Fixed, and gone from the sweep: a key door's unlock sound (#1228), a
 train's stop sound at a `wait -1` corner (#1229), a fired once-trigger
@@ -228,15 +321,8 @@ enttrace.py), as an entity that is used is on its user's.  An entity
 the plan sets off more than once (a door touched for its message, then
 used) has a clock for each time, matched in order.
 
-## Stages still to build (#1195)
+## Still to build
 
-- **Stage 3, monsters**: aggregate comparison (who dies, damage, counts).
-  The harness leaves monsters out, so Chthon's part was checked by hand,
-  on e1m7 with its monsters, at skills 0 and 2: no harm from a bolt
-  before he wakes, then the bolts he takes and the exit his death opens
-  1.889 seconds after the last one, the same in all three modes, with
-  Quake's pain and death sounds in both crossover modes (the Quake maps
-  mode plays boss.qc itself since #1275: Quake's model and lava balls).
 - **Light styles**: a targeted light is compared only by its `use`, which
   Hexen II does not have (allowlisted); the style change it makes is not
   traced.

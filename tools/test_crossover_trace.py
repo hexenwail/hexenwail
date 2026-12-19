@@ -20,7 +20,13 @@ feeds the diff engine synthetic traces and pins:
   - events: a use and a sound are compared by order, time, channel and
     sample; a pickup by whether it gives anything (what it gives is the
     mapping tables', and Hexen II's health box heals 10 to Quake's 25);
-  - point entities: where one stands is compared, how it spins is not.
+  - point entities: where one stands is compared, how it spins is not;
+  - stage 3, the monsters: H, G and D are written where the parser looks,
+    sv_entfire damage goes through the gamecode's T_Damage, and the
+    aggregates (spawned, size, health, killed, hits, damage, teleported,
+    dealt, and the map's counts) catch a tougher, a missing, a smaller and
+    an unkilled monster, a lost kill count, and nothing in identical runs;
+    the monster run lets the closets out before the damage rounds.
 """
 from pathlib import Path
 import re
@@ -75,7 +81,12 @@ def test_format():
     fmts = re.findall(r'fprintf \(enttrace_fp, "([A-Z#][^"]*)"', src)
     kinds = {f[0]: f for f in fmts}
     check('Cmd_AddCommand ("sv_entempty", SV_EntEmpty_f)' in src, "sv_entempty is not registered")
-    check(set(kinds) == {"#", "M", "T", "F", "E", "R", "U", "S", "P", "C"}, "pr_edict.c writes records %s" % sorted(kinds))
+    check(set(kinds) == {"#", "M", "T", "F", "E", "R", "U", "S", "P", "C", "H", "G", "D", "K"},
+          "pr_edict.c writes records %s" % sorted(kinds))
+    check(kinds.get("H", "").count("\\t") == 2, "H record is not H entity health")
+    check(kinds.get("G", "").count("\\t") == 4, "G record is not G monsters killed secrets found")
+    check(kinds.get("D", "").count("\\t") == 3, "D record is not D target attacker amount")
+    check(kinds.get("K", "").count("\\t") == 2, "K record is not K target attacker")
     e = kinds.get("E", "")
     check(e.count("\\t") == 11, "E record has %d tabs, enttrace.parse wants 11" % e.count("\\t"))
     check(kinds.get("F", "").count("\\t") == 3, "F record is not F time entity how")
@@ -367,6 +378,214 @@ def test_point_entities():
           "allowlist @i matches one entity")
 
 
+def monster_trace(monsters, counts=(2, 2, 0, 0), items=(), frames=600, dt=1 / 72, item_class="item_shells",
+                  clamp=None, crush=(), corpse=None):
+    """monsters: {key: (health, size, take, origins)}: the monster's health
+    at spawn, its box, how much of each damage round (25, 25, 100) it
+    loses, and {time: origin} where it is moved to then."""
+    rounds = (3.0, 3.5, 4.0)
+    out = ["# enttrace 2", "M\te1m1\t1234\t3"]
+    hp = {k: m[0] for k, m in monsters.items()}
+    dead = set()
+    killed = 0
+    for i in range(frames):
+        t = 1.0 + i * dt
+        out.append("T\t%.4f" % t)
+        for key, (health, size, take, origins) in monsters.items():
+            if i == 0 or any(abs(t - ot) < dt / 2 for ot in origins):
+                o = [ov for ot, ov in sorted(origins.items()) if ot <= t + dt / 2]
+                o = o[-1] if o else (0, 0, 0)
+                out.append("E\t%s\tmonster_army\t\t%g %g %g\t0 0 0\t0 0 0\t3\t4\tprogs/soldier.mdl"
+                           "\t%g %g %g\t%g %g %g" % ((key,) + tuple(o) + tuple(o) +
+                                                    tuple(a + b for a, b in zip(o, size))))
+            if i == 0:
+                out.append("H\t%s\t%g" % (key, health))
+        for item in items:
+            if i == 0:
+                out.append("E\t%s\t%s\t\t0 0 0\t0 0 0\t0 0 0\t1\t0\tx.mdl"
+                           "\t0 0 0\t16 16 16" % (item[0], item_class))
+            if item[1] is not None and abs(t - item[1]) < dt / 2:
+                out.append("R\t%s" % item[0])
+        for r, amount in zip(rounds, (25, 25, 100)):
+            if abs(t - r) < dt / 2:
+                for key, (health, size, take, origins) in monsters.items():
+                    if hp[key] <= 0:
+                        continue
+                    out.append("F\t%.4f\t%s\tdamage" % (t, key))
+                    if key in dead:		# a Hexen II corpse takes the rest
+                        out.append("D\t%s\tworld\t%d" % (key, amount))
+                        hp[key] -= amount
+                        continue
+                    out.append("D\t%s\tworld\t%d" % (key, amount))
+                    hp[key] -= amount * take
+                    if clamp is not None and hp[key] < clamp:
+                        hp[key] = clamp
+                    out.append("H\t%s\t%g" % (key, hp[key]))
+                    if hp[key] <= 0:
+                        killed += 1
+                        out.append("D\tplayer\t%s\t5" % key)
+                        if corpse is not None:
+                            dead.add(key)
+                            out.append("K\t%s\tworld" % key)
+                            hp[key] = corpse
+                            out.append("H\t%s\t%g" % (key, hp[key]))
+        for crusher in crush:
+            ct, key, amount = crusher[:3]
+            if abs(t - ct) < dt / 2:
+                out.append("D\t%s\t%s\t%d" % (key, crusher[3] if len(crusher) > 3 else "*13", amount))
+                hp[key] -= amount
+                out.append("H\t%s\t%g" % (key, hp[key]))
+        if i == 0:
+            out.append("G\t%g\t0\t%g\t0" % (counts[0], counts[2]))
+        if abs(t - 4.5) < dt / 2:
+            out.append("G\t%g\t%g\t%g\t%g" % counts)
+    return enttrace.parse("\n".join(out) + "\n")
+
+
+def test_monsters():
+    src = (ROOT / "engine/h2shared/pr_edict.c").read_text()
+    fire = re.search(r'else if \(!strcmp \(how, "damage"\)\)(.*?)return;\n\t\}', src, re.S)
+    fire = fire.group(1) if fire else ""
+    check('ED_FindFunction ("T_Damage")' in fire and "PR_ExecuteProgram (damage - pr_functions" in fire,
+          "sv_entfire damage does not run the gamecode's T_Damage")
+    check("ent->v.health <= 0" in fire, "sv_entfire damage hits a monster already dead")
+    check("enttrace_dead[NUM_FOR_EDICT (ent)]" in fire and "enttrace_dead[t / pr_edict_size] = true;" in src,
+          "sv_entfire damage hits a Hexen II corpse that has health again, and Killed counts it twice")
+    check("SV_EntTraceMonsters ();" in src, "SV_EntTrace does not write H and G")
+    soldier = (30, (32, 32, 56), 1.0, {})
+    ref = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)))
+    agg = enttrace.aggregates(ref)
+    a = agg["@5"]
+    check(a["spawned"] and a["killed"] and a["health"] == 30 and a["hits"] == 2 and a["damage"] == 30 and not a["ai"] and
+          a["dealt"] == 5 and not a["teleported"] and a["size"] == (32, 32, 56), "aggregates of a soldier: %s" % a)
+    check(agg["map"]["kills"] == 2 and agg["map"]["items"] == 1 and agg["map"]["taken"] == 60,
+          "the map's aggregates: %s" % agg["map"])
+    same = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)))
+    check(enttrace.diff_aggregates(ref, same) == [], "identical runs differ: %s" % enttrace.diff_aggregates(ref, same))
+    def fields(test):
+        return {(d["key"], d["field"]) for d in enttrace.diff_aggregates(ref, test)}
+    tough = monster_trace({"@5": (80, (32, 32, 56), 1.0, {}), "@6": soldier}, items=(("@9", 2.0), ("@10", None)))
+    check({("@5", "health"), ("@5", "hits"), ("@5", "damage")} <= fields(tough), "a tougher monster: %s" % fields(tough))
+    check(not any(k == "@6" for k, _ in fields(tough)), "the other monster differs too")
+    gone = monster_trace({"@5": soldier}, counts=(1, 1, 0, 0), items=(("@9", 2.0), ("@10", None)))
+    check(("@6", "spawned") in fields(gone) and ("map", "monsters") in fields(gone) and
+          ("map", "kills") in fields(gone), "a missing monster: %s" % fields(gone))
+    check(not any(k == "@6" and f != "spawned" for k, f in fields(gone)), "a missing monster has more rows than spawned")
+    small = monster_trace({"@5": (30, (32, 32, 24), 1.0, {}), "@6": soldier}, items=(("@9", 2.0), ("@10", None)))
+    check(fields(small) == {("@5", "size")}, "a smaller monster: %s" % fields(small))
+    tank = monster_trace({"@5": (30, (32, 32, 56), 0.0, {}), "@6": soldier}, counts=(2, 1, 0, 0),
+                         items=(("@9", 2.0), ("@10", None)))
+    check({("@5", "killed"), ("@5", "damage"), ("map", "kills")} <= fields(tank), "a monster that never falls: %s" % fields(tank))
+    jump = monster_trace({"@5": (30, (32, 32, 56), 1.0, {2.0: (500, 0, 0)}), "@6": soldier},
+                         items=(("@9", 2.0), ("@10", None)))
+    check(enttrace.aggregates(jump)["@5"]["teleported"] and ("@5", "teleported") in fields(jump),
+          "a teleport-in is not seen")
+    # Quake's Killed() sets a dead monster's health to -99: overkill is not damage
+    capped = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)), clamp=-99)
+    check(enttrace.diff_aggregates(ref, capped) == [], "overkill counts: %s" % enttrace.diff_aggregates(ref, capped))
+    # Hexen II gives a corpse health again (MakeSolidCorpse, a head's 5):
+    # the death is Killed's, and nothing after it counts
+    h2dead = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)), corpse=20)
+    check([k[1:3] for k in h2dead.kills] == [("@5", "world"), ("@6", "world")], "K records: %s" % h2dead.kills)
+    check(enttrace.diff_aggregates(ref, h2dead) == [], "a corpse's health counts: %s" % enttrace.diff_aggregates(ref, h2dead))
+    # a train that crushes a monster before the rounds is the AI's luck:
+    # its hits are not compared, its damage loosely, its death strictly
+    crushed = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)),
+                            crush=((2.0, "@5", 10),))
+    check(enttrace.aggregates(crushed)["@5"]["ai"] and enttrace.aggregates(crushed)["@5"]["hits"] == 1,
+          "a crushed monster: %s" % enttrace.aggregates(crushed)["@5"])
+    check(fields(crushed) == set(), "a crushed monster differs: %s" % fields(crushed))
+    crushed_far = monster_trace({"@5": (300, (32, 32, 56), 1.0, {}), "@6": soldier},
+                                items=(("@9", 2.0), ("@10", None)), crush=((2.0, "@5", 10),))
+    check({("@5", "health"), ("@5", "damage")} <= fields(crushed_far) and ("@5", "hits") not in fields(crushed_far),
+          "a crushed, tougher monster: %s" % fields(crushed_far))
+    # the slime a monster stands in hurts it from the world too, and is no round
+    slimed = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)),
+                           crush=((2.0, "@5", 5, "world"),))
+    check(enttrace.aggregates(slimed)["@5"]["ai"] and not enttrace.aggregates(ref)["@6"]["ai"],
+          "world damage that is not a round is not the AI's")
+    corpse_ride = monster_trace({"@5": (30, (32, 32, 56), 1.0, {4.2: (500, 0, 0)}), "@6": soldier},
+                                items=(("@9", 2.0), ("@10", None)))
+    check(not enttrace.aggregates(corpse_ride)["@5"]["teleported"], "a corpse that rides a teleporter teleported")
+    kept = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", None), ("@10", None)))
+    check(("map", "items") in fields(kept), "an item not picked up is not seen")
+    # a crossover mode's items are Hexen II's classes: counted by pure's keys
+    h2 = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)), item_class="art_tomeofpower")
+    check(("map", "items") not in fields(h2), "items are counted by the crossover run's own classnames")
+    rules = enttrace.parse_allowlist("maps\t*\tmonster_army\thealth\tstand-in, #1\n"
+                                     "maps\t*\t(map)\ttaken\tstand-ins, #1\n")
+    rows = enttrace.diff_aggregates(ref, tough)
+    check(all(enttrace.allowed(rules, "maps", "e1m1", d) for d in rows if d["field"] in ("health", "taken")),
+          "a stage 3 row cannot be allowlisted by class and field")
+
+
+def test_monster_plan():
+    ents = [
+        {"classname": "worldspawn"},
+        {"classname": "trigger_once", "model": "*1", "target": "go"},
+        {"classname": "trigger_relay", "targetname": "go", "target": "tele"},
+        {"classname": "trigger_teleport", "model": "*2", "targetname": "tele", "target": "out"},
+        {"classname": "trigger_multiple", "model": "*3", "target": "tele"},
+        {"classname": "trigger_once", "model": "*4", "target": "door"},
+        {"classname": "func_door", "model": "*5", "targetname": "door"},
+        {"classname": "monster_army", "origin": "0 0 0"},
+        {"classname": "monster_dog", "origin": "0 0 0"},
+        {"classname": "item_shells"},
+        {"classname": "trigger_secret", "model": "*6"},
+        {"classname": "trigger_secret", "model": "*7", "message": "a secret, said by the map"},
+    ]
+    plan = crossover_trace.release_plan(ents)
+    check(plan == [("*1", "touch"), ("*3", "touch")], "release_plan: %s" % plan)
+    lines = crossover_trace.monster_script(ents, 3).splitlines()
+    rounds = crossover_trace.DAMAGE_ROUNDS
+    check(crossover_trace.secret_plan(ents) == [("*6", "touch")], "secret_plan: %s" % crossover_trace.secret_plan(ents))
+    first = next(i for i, l in enumerate(lines) if " damage " in l)
+    s6 = lines.index("sv_entfire *6 touch")
+    check(lines[s6 - 2:s6] == ["sv_entempty", "wait"] and lines.index("sv_entfire *1 touch") < s6 < first,
+          "the secrets are not found after the closets and before the rounds, each after emptying")
+    check(lines.count("sv_entfire *7 touch") == 1, "a secret with a message is touched twice")
+    for key in ("@7", "@8"):
+        hits = [l for l in lines if l.startswith("sv_entfire %s damage " % key)]
+        check([int(h.split()[-1]) for h in hits] == list(rounds) + [100] * crossover_trace.FINISH_ROUNDS,
+              "%s takes %s" % (key, hits))
+    # a second apart, for longer than two werepanther roars (about 5 s each)
+    last = [i for i, l in enumerate(lines) if l.startswith("sv_entfire @7 damage 100")][-crossover_trace.FINISH_ROUNDS:]
+    check(all(lines[a + 2] == "w72" for a in last) and crossover_trace.FINISH_ROUNDS >= 10,
+          "the finishing rounds do not outlast a werepanther's roar")
+    check(sum(rounds) > 600 and rounds[0] < 30,  # a shambler has 600
+          "the rounds neither sort the monsters nor finish them")
+    first = next(i for i, l in enumerate(lines) if " damage " in l)
+    check(lines.index("sv_entfire *1 touch") < first and lines.index("sv_entfire @9 touch") < first,
+          "the closets and the pickups do not come before the damage")
+    check(lines.index("sv_entfire *5 use") < lines.index("sv_entfire *1 touch"), "the stage 1 plan is not kept")
+    check(lines[-2:] == ['sv_enttrace ""', "quit"], "the monster run does not close the trace and quit")
+    check(lines.count('sv_enttrace ""') == 1, "the trace is closed before the damage rounds")
+    check(crossover_trace.lightning_plan(ents) == [], "a map with no event_lightning gets bolts")
+    boss = ents + [
+        {"classname": "event_lightning", "targetname": "t14"},
+        {"classname": "func_door", "model": "*10", "target": "lightning", "targetname": "t12"},
+        {"classname": "func_door", "model": "*11", "target": "lightning", "targetname": "t13"},
+        {"classname": "func_button", "model": "*13", "target": "t14"},
+        {"classname": "monster_boss"},
+    ]
+    bolt = ["sv_entfire *10 use", "sv_entfire *11 use", "w72", "w72", "sv_entfire *13 touch", "w72", "w72", "w72"]
+    check(crossover_trace.lightning_plan(boss) == bolt * crossover_trace.BOLTS,
+          "lightning_plan: %s" % crossover_trace.lightning_plan(boss))
+    check(crossover_trace.BOLTS >= 3, "fewer bolts than Chthon takes at skill 2")
+    lines = crossover_trace.monster_script(boss, 3).splitlines()
+    first = next(i for i, l in enumerate(lines) if " damage " in l)
+    bolts = [i for i, l in enumerate(lines) if l == "sv_entfire *13 touch"]
+    check(len(bolts) == crossover_trace.BOLTS + 1 and lines.index("sv_entfire @9 touch") < bolts[1] and
+          bolts[-1] < first, "the bolts do not come after the pickups (the sigil wakes him) and before the rounds")
+    # Quake's Chthon has health 0 until boss_awake: that is not a death
+    chthon = enttrace.parse("# enttrace 2\nM\te1m7\t1\t3\nT\t1.0\nE\t@28\tmonster_boss\t\t0 0 0\t0 0 0\t0 0 0"
+                            "\t0\t0\t\t0 0 0\t0 0 0\nH\t@28\t0\nT\t2.0\nH\t@28\t3\nT\t3.0\nH\t@28\t2\n")
+    c = enttrace.aggregates(chthon)["@28"]
+    check(not c["killed"] and c["damage"] == 1, "Chthon asleep: %s" % c)
+    chthon = enttrace.parse("# enttrace 2\nM\te1m7\t1\t3\nT\t1.0\nH\t@28\t0\nT\t2.0\nH\t@28\t1\nT\t3.0\nH\t@28\t0\n")
+    check(enttrace.aggregates(chthon)["@28"]["killed"], "Chthon's last bolt is not a death")
+
+
 def test_allowlist():
     rules = enttrace.parse_allowlist("# c\nmaps\te1m*\t*3\torigin\tdecided in #1\n"
                                      "*\t*\ttrigger_*\tpresent\tharmless, #2\n")
@@ -424,6 +643,11 @@ def test_fire_plan():
     cfg = crossover_trace.script(got, items, 3, [("*29", "touch")], [("*30", "touch")])
     lines = cfg.splitlines()
     check(cfg.index("setpos") < cfg.index("sv_entfire *1 touch"), "the player leaves the world before the stimulus")
+    # The cfg runs as the client connects; a cheat sent then reaches the
+    # server before the client's spawn, whose PutClientInServer undoes it
+    # (flags, movetype, origin).  So the cheats wait for the spawn.
+    for cheat in ("god", "notarget", "noclip", "setpos 0 0 16000"):
+        check(cheat in lines and lines.index("w72") < lines.index(cheat), "%s runs before the player has spawned" % cheat)
     check(cfg.index("sv_entfire *15 die") < cfg.index("sv_entfire @1 touch"), "items go after the movers")
     a, b = lines.index("sv_entfire @1 touch"), lines.index("sv_entfire @3 touch")
     check(lines[a - 2:a] == ["sv_entempty", "wait"], "the player is not emptied a frame before each pickup")
@@ -439,12 +663,12 @@ def test_fire_plan():
 
 def main():
     for t in (test_format, test_diff, test_events, test_prints, test_linked, test_delayed, test_fired_twice, test_player_sounds, test_pickups, test_point_entities,
-              test_allowlist, test_fire_plan):
+              test_allowlist, test_fire_plan, test_monsters, test_monster_plan):
         t()
     if FAILS:
         print("\n".join("FAIL: " + f for f in FAILS))
         return 1
-    print("ok: crossover trace format, diff, events, prints, pickups, allowlist and fire plan")
+    print("ok: crossover trace format, diff, events, prints, pickups, allowlist, fire plan and monsters")
     return 0
 
 

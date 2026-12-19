@@ -4614,6 +4614,13 @@ static int		enttrace_count;
 static char		enttrace_map[MAX_QPATH];
 static double		enttrace_time;
 static dprograms_t	*enttrace_progs;
+/* Stage 3 (monsters): a monster's health, per edict, and the map's counts */
+static float		*enttrace_health;
+static qboolean		*enttrace_hseen;
+static qboolean		*enttrace_dead;		/* Killed ran on it */
+static float		enttrace_counts[4];
+static int		enttrace_damage[2];	/* T_Damage: Hexen II's, Quake's */
+static int		enttrace_killed[2];	/* Killed, the same */
 
 /* The player's inventory, whichever game's: the fields this progs has. */
 static const char *const enttrace_inv_names[] =
@@ -4653,10 +4660,16 @@ static void SV_EntTraceAlloc (void)
 		return;
 	free (enttrace_last);
 	free (enttrace_key);
+	free (enttrace_health);
+	free (enttrace_hseen);
+	free (enttrace_dead);
 	enttrace_count = sv_max_edicts;
 	enttrace_last = (enttrace_state_t *) calloc (enttrace_count, sizeof(*enttrace_last));
 	enttrace_key = (int *) calloc (enttrace_count, sizeof(*enttrace_key));
-	if (!enttrace_last || !enttrace_key)
+	enttrace_health = (float *) calloc (enttrace_count, sizeof(*enttrace_health));
+	enttrace_hseen = (qboolean *) calloc (enttrace_count, sizeof(*enttrace_hseen));
+	enttrace_dead = (qboolean *) calloc (enttrace_count, sizeof(*enttrace_dead));
+	if (!enttrace_last || !enttrace_key || !enttrace_health || !enttrace_hseen || !enttrace_dead)
 		Sys_Error ("%s: out of memory", __thisfunc__);
 	enttrace_map[0] = 0;
 }
@@ -4684,7 +4697,11 @@ void SV_EntTraceFreed (edict_t *ent)
 	int n = NUM_FOR_EDICT (ent);
 
 	if (enttrace_key && n > 0 && n < enttrace_count)
+	{
 		enttrace_key[n] = 0;
+		enttrace_hseen[n] = false;
+		enttrace_dead[n] = false;
+	}
 }
 
 static int SV_EntTraceBrush (edict_t *ent)
@@ -4758,6 +4775,30 @@ void SV_EntTraceCall (int fnum)
 		return;
 	s = *sv_globals.self;
 	o = *sv_globals.other;
+	if (fnum && (fnum == enttrace_damage[0] || fnum == enttrace_damage[1]))
+	{
+		/* T_Damage (targ, inflictor, attacker, damage), its parameters
+		 * already in place: what it asks for, not what it takes */
+		int t = G_INT(OFS_PARM0), a = G_INT(OFS_PARM2);
+
+		if (t > 0 && t < limit && a >= 0 && a < limit)
+			fprintf (enttrace_fp, "D\t%s\t%s\t%.9g\n", SV_EntTraceName (PROG_TO_EDICT (t)),
+				 SV_EntTraceName (PROG_TO_EDICT (a)), G_FLOAT(OFS_PARM3));
+	}
+	else if (fnum && (fnum == enttrace_killed[0] || fnum == enttrace_killed[1]))
+	{
+		/* Killed (targ, attacker): a death, which the health may not
+		 * show, since Hexen II's corpse and head get health again */
+		int t = G_INT(OFS_PARM0), a = G_INT(OFS_PARM1);
+
+		if (t > 0 && t < limit && a >= 0 && a < limit)
+		{
+			fprintf (enttrace_fp, "K\t%s\t%s\n", SV_EntTraceName (PROG_TO_EDICT (t)),
+				 SV_EntTraceName (PROG_TO_EDICT (a)));
+			if (t / pr_edict_size < enttrace_count)
+				enttrace_dead[t / pr_edict_size] = true;
+		}
+	}
 	if (s <= 0 || s >= limit || o < 0 || o >= limit)
 		return;
 	self = PROG_TO_EDICT (s);
@@ -4851,12 +4892,48 @@ static void SV_EntTraceInventory (qboolean all)
 		fprintf (enttrace_fp, "P%s\n", line);
 }
 
+/* Stage 3: H for a map monster's health as it changes, G for the map's
+ * monster and secret counts. */
+static void SV_EntTraceMonsters (void)
+{
+	float	counts[4];
+	char	key[32];
+	int	i, k;
+
+	for (i = svs.maxclients + 1; i < sv.num_edicts && i < enttrace_count; i++)
+	{
+		edict_t	*ent = EDICT_NUM (i);
+
+		/* once a monster, followed to the end: a dead Hexen II monster
+		 * turns into its head, which keeps the health it died with */
+		if (ent->free || !(k = SV_EntTraceKeyOf (ent)) ||
+		    (!enttrace_hseen[i] && !((int)ent->v.flags & FL_MONSTER) &&
+		     strncmp (PR_GetString (ent->v.classname), "monster_", 8)))
+			continue;
+		if (enttrace_hseen[i] && enttrace_health[i] == ent->v.health)
+			continue;
+		enttrace_hseen[i] = true;
+		enttrace_health[i] = ent->v.health;
+		SV_EntTraceKeyString (k, key, sizeof(key));
+		fprintf (enttrace_fp, "H\t%s\t%.9g\n", key, ent->v.health);
+	}
+	counts[0] = *sv_globals.total_monsters;
+	counts[1] = *sv_globals.killed_monsters;
+	counts[2] = *sv_globals.total_secrets;
+	counts[3] = *sv_globals.found_secrets;
+	if (memcmp (counts, enttrace_counts, sizeof(counts)))
+	{
+		memcpy (enttrace_counts, counts, sizeof(counts));
+		fprintf (enttrace_fp, "G\t%g\t%g\t%g\t%g\n", counts[0], counts[1], counts[2], counts[3]);
+	}
+}
+
 void SV_EntTrace (void)
 {
 	enttrace_state_t	now, *last;
 	edict_t	*ent;
 	char	key[32];
-	int	i, j;
+	int	i, j, k;
 
 	if (!sv_enttrace.string[0])
 	{
@@ -4898,6 +4975,20 @@ void SV_EntTrace (void)
 		enttrace_sflags_def = ED_FindGlobal ("serverflags");
 		enttrace_sflags_last = 0;
 		enttrace_progs = progs;
+		memset (enttrace_hseen, 0, enttrace_count * sizeof(*enttrace_hseen));
+		memset (enttrace_dead, 0, enttrace_count * sizeof(*enttrace_dead));
+		enttrace_counts[0] = enttrace_counts[1] = enttrace_counts[2] = enttrace_counts[3] = -1;
+		enttrace_damage[0] = enttrace_damage[1] = 0;
+		enttrace_killed[0] = enttrace_killed[1] = 0;
+		for (i = 1, j = 0, k = 0; i < progs->numfunctions; i++)
+		{
+			const char *name = PR_GetString (pr_functions[i].s_name);
+
+			if (j < 2 && !strcmp (name, "T_Damage"))
+				enttrace_damage[j++] = i;
+			else if (k < 2 && !strcmp (name, "Killed"))
+				enttrace_killed[k++] = i;
+		}
 		fprintf (enttrace_fp, "M\t%s\t%u\t%d\n", sv.name, (unsigned)pr_crc,
 			 (int)FS_QuakeMode ());
 		fprintf (enttrace_fp, "T\t%.4f\n", sv.time);
@@ -4953,13 +5044,16 @@ void SV_EntTrace (void)
 			 now.v[9], now.v[10], now.v[11], now.v[12], now.v[13], now.v[14]);
 	}
 	SV_EntTraceInventory (false);
+	SV_EntTraceMonsters ();
 	fflush (enttrace_fp);
 }
 
 /* sv_entfire <*n|@i|edict> <use|touch|trigger|die>: run the entity's use,
  * touch or th_die function, or the touch of the trigger it spawned (a
  * door's field, a plat's inside trigger), with the player as other and
- * activator. */
+ * activator.  sv_entfire <entity> damage <n>: the gamecode's T_Damage of
+ * n, from the world, so that no class or powerup scales it; nothing for
+ * one already dead (stage 3, the monsters). */
 static void SV_EntFire_f (void)
 {
 	edict_t		*ent = NULL, *player, *e;
@@ -4968,9 +5062,10 @@ static void SV_EntFire_f (void)
 	func_t		fn;
 	int		i, want = 0;
 
-	if (Cmd_Argc () != 3)
+	if (Cmd_Argc () != 3 && (Cmd_Argc () != 4 || strcmp (Cmd_Argv (2), "damage")))
 	{
-		Con_Printf ("usage: sv_entfire <*model|@index|edict> <use|touch|trigger|die>\n");
+		Con_Printf ("usage: sv_entfire <*model|@index|edict> <use|touch|trigger|die>\n"
+			    "       sv_entfire <*model|@index|edict> damage <amount>\n");
 		return;
 	}
 	if (!sv.active || svs.maxclients < 1 || !svs.clients[0].active)
@@ -5021,6 +5116,30 @@ static void SV_EntFire_f (void)
 		fn = ent->v.touch;
 	else if (!strcmp (how, "use"))
 		fn = ent->v.use;
+	else if (!strcmp (how, "damage"))
+	{
+		dfunction_t *damage = ED_FindFunction ("T_Damage");
+
+		/* a Hexen II corpse or head has health again; hit it and its
+		 * Killed counts the monster twice */
+		if (Cmd_Argc () != 4 || !damage || ent->v.health <= 0 ||
+		    (enttrace_dead && NUM_FOR_EDICT (ent) < enttrace_count && enttrace_dead[NUM_FOR_EDICT (ent)]))
+			return;
+		if (enttrace_fp)
+			fprintf (enttrace_fp, "F\t%.4f\t%s\tdamage\n", sv.time, what);
+		*sv_globals.time = sv.time;
+		*sv_globals.self = EDICT_TO_PROG (sv.edicts);
+		*sv_globals.other = EDICT_TO_PROG (sv.edicts);
+		G_INT(OFS_PARM0) = EDICT_TO_PROG (ent);
+		G_INT(OFS_PARM1) = EDICT_TO_PROG (sv.edicts);
+		G_INT(OFS_PARM2) = EDICT_TO_PROG (sv.edicts);
+		G_FLOAT(OFS_PARM3) = atof (Cmd_Argv (3));
+		/* engine-made, so the trace's D record is written here */
+		if (sv_enttrace_on)
+			SV_EntTraceCall (damage - pr_functions);
+		PR_ExecuteProgram (damage - pr_functions, "sv_entfire");
+		return;
+	}
 	else if (!strcmp (how, "die"))
 	{
 		/* th_die is gamecode's own field in both games: a shot that kills. */
