@@ -4495,8 +4495,8 @@ qboolean ED_QuakeFixtureCall (int fnum)
 	    fnum != qm_sound && fnum != qm_fixture_fn)
 		return false;
 	/* CSQC's VM runs through OP_CALL too, with sv_globals zeroed and
-	 * function numbers of its own that can match these (#1282); and
-	 * qm_fixture_calls outlives the server that set it. */
+	 * function numbers of its own that can match these (#1282); and no
+	 * hook is wanted while the map's spawn functions run. */
 	if (!sv_globals.self || sv.state != ss_active)
 		return false;
 	s = *sv_globals.self;
@@ -4749,10 +4749,16 @@ static qboolean SV_EntTraceActive (void)
 void SV_EntTraceCall (int fnum)
 {
 	edict_t	*self, *other;
-	int	s = *sv_globals.self, o = *sv_globals.other;
-	int	limit = sv.num_edicts * pr_edict_size;
+	int	s, o, limit = sv.num_edicts * pr_edict_size;
 
-	if (!SV_EntTraceActive () || s <= 0 || s >= limit || o < 0 || o >= limit)
+	/* CSQC's calls come through OP_CALL too, with sv_globals zeroed:
+	 * SV_EntTraceActive turns them away (another progs), so read
+	 * after it (#1282). */
+	if (!SV_EntTraceActive () || !sv_globals.self || !sv_globals.other)
+		return;
+	s = *sv_globals.self;
+	o = *sv_globals.other;
+	if (s <= 0 || s >= limit || o < 0 || o >= limit)
 		return;
 	self = PROG_TO_EDICT (s);
 	if (self->free || self->v.use != fnum)

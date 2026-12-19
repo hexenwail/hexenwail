@@ -82,9 +82,10 @@ pure Quake with a Quake PAK.  This pins, with no game data:
     being exactly the ones played, Quake's finale under Hexen II's HUD,
     and the Hexen II gamecode they call: T_Damage, T_RadiusDamage and
     Killed's th_die;
-  - neither hook reads sv_globals while CSQC's VM runs (it zeroes them,
-    and its function numbers can match the hooked ones) or with no active
-    server (#1282).
+  - neither hook, nor the trace's, reads sv_globals while CSQC's VM runs
+    (it zeroes them, and its function numbers can match the hooked ones)
+    or with no active server, and the server's shutdown clears
+    qm_fixture_calls (#1282).
 
 Every check also runs against mutants of the sources, each of which must
 be caught.
@@ -410,7 +411,7 @@ def lightning_checks(src, check):
 
 def boss_checks(src, check):
     """Quake's own Chthon and Shub-Niggurath in the Quake maps mode (#1275)."""
-    ed, ex, spawn, cl = src[EDICT], src[EXEC], src[SPAWN], src[CLPARSE]
+    ed, ex, spawn, cl, host = src[EDICT], src[EXEC], src[SPAWN], src[CLPARSE], src[HOST]
     check('"monster_boss"' not in spawn.split("qm_monsters[]")[-1] and
           '"monster_oldone"' not in spawn.split("qm_monsters[]")[-1],
           "a boss still has a Hexen II stand-in row")
@@ -437,6 +438,15 @@ def boss_checks(src, check):
     guard = "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;\n"
     check(guard in call and call.count("*sv_globals.self") == 1,
           "the OP_CALL hook reads sv_globals.self under CSQC or with no active server (#1282)")
+    tc = func_body(ed, "SV_EntTraceCall")
+    check("\tif (!SV_EntTraceActive () || !sv_globals.self || !sv_globals.other)\n\t\treturn;\n"
+          "\ts = *sv_globals.self;\n\to = *sv_globals.other;\n" in tc and tc.count("*sv_globals.") == 2 and
+          "progs == enttrace_progs" in func_body(ed, "SV_EntTraceActive"),
+          "the trace's OP_CALL hook reads sv_globals before it knows the call is the server's (#1282)")
+    m = re.search(r"^void Host_ShutdownServer ?\(qboolean crash\)\n\{\n(.*?)^\}", host, re.S | re.M)
+    shut = m.group(1) if m else ""
+    check("\tsv.active = false;\n" in shut and "\tqm_fixture_calls = false;\n" in shut,
+          "qm_fixture_calls outlives the server that set it (#1282)")
     answer = func_body(ed, "ED_QuakeFixtureAnswer")
     check("if (!entry || self->v.touch != qm_fixture_fn)\n\t\t\treturn false;" in answer,
           "a lava ball's touch is answered from the bytecode, or without its touch")
@@ -653,6 +663,10 @@ MUTANTS = [
     (EDICT, "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;",
      "\tif (!sv_globals.self)\n\t\treturn false;\n\ts = *sv_globals.self;"),
     (EDICT, "\tint\t\ts;\n\tconst char\t*sample;", "\tint\t\ts = *sv_globals.self;\n\tconst char\t*sample;"),
+    (EDICT, "\tif (!SV_EntTraceActive () || !sv_globals.self || !sv_globals.other)\n\t\treturn;\n\ts = *sv_globals.self;\n\to = *sv_globals.other;\n\tif (s <= 0",
+     "\ts = *sv_globals.self;\n\to = *sv_globals.other;\n\tif (!SV_EntTraceActive () || !sv_globals.self || !sv_globals.other)\n\t\treturn;\n\tif (s <= 0"),
+    (EDICT, "sv_enttrace_on && enttrace_fp && sv.active && progs == enttrace_progs;", "sv_enttrace_on && enttrace_fp && sv.active;"),
+    (HOST, "\tqm_fixture_calls = false;\n", ""),
     ("gamecode/hc/portals/damage.hc", "void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDamage =",
      "void(entity inflictor, float damage, entity attacker, entity ignore) T_RadiusDamage ="),
 ]
