@@ -258,8 +258,11 @@ becomes the plain shotgun, super nailgun, lightning gun or cells. The
 artifacts with no Quake match are removed, not replaced, and pickups
 that Hexen II's code drops while you play (from broken pots, for
 instance) stay Hexen II's. Hexen II experience and levels do nothing
-for the Quake player. He can't crouch, so spots reachable only by
-crouching are out of reach, and Hexen II's climbing isn't his (#1203).
+for the Quake player. He crouches with Hexen II's crouch key, into a
+Hexen II class's crouching size and speed, so he fits where they do:
+Blackmarsh's Lens of Seeing is reached only through a fireplace you
+crawl into (#1203). Hexen II's climbing onto barrels and other objects
+isn't his; no level needs it to be finished.
 Quake maps aren't affected by this option.
 
 ## External textures

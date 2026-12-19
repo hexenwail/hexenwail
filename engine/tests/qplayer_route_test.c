@@ -7,7 +7,9 @@
  * II resistances, so the rule is pinned here: the target picks, not the
  * caller.  Also pinned: the entry-point swap, Quad surviving the hand-off
  * to Hexen II, FL_ALIVE for Hexen II's AI, the maintainer's axe-only
- * start, and the pickup table.
+ * start, the pickup table, and Hexen II's crouch for the Quake player
+ * (#1203), checked against Hexen II's own numbers in allplay.hc and
+ * client.hc.
  *
  * Run with Hexen II's gamecode sources as arguments
  * (every .hc file under gamecode/hc/h2) to check the table against every pickup the
@@ -261,6 +263,99 @@ static void test_world_rules (void)
 	CHECK(!QP_RespawnRestores (&z, 0, 0, 0), "zero table never restores");
 }
 
+static void test_crouch (void)
+{
+	/* What SV_HullForEntity picks: hull 3 for a box no taller than 28. */
+	CHECK(QP_CROUCH_HEIGHT <= 28 && QP_STAND_HEIGHT > 28, "crouch box must take hull 3, standing hull 1");
+	CHECK(QP_IsCrouched (QP_CROUCH_HEIGHT), "a 28-unit box is crouched");
+	CHECK(!QP_IsCrouched (QP_STAND_HEIGHT), "a 56-unit box is standing");
+
+	/* alive, button held: down, whatever else */
+	CHECK(QP_WantCrouch (0, QP_FL2_CROUCHED, 1, 1), "+crouch crouches a standing player");
+	CHECK(QP_WantCrouch (1, QP_FL2_CROUCHED, 1, 1), "+crouch keeps a crouched player down");
+	CHECK(QP_WantCrouch (1, QP_FL2_CROUCHED | QP_FL2_ALIVE, 1, 0), "other flags2 bits do not matter");
+	/* alive, button released */
+	CHECK(!QP_WantCrouch (1, 0, 1, 1), "letting go stands him up where there is room");
+	CHECK(QP_WantCrouch (1, 0, 1, 0), "no room: he stays down");
+	CHECK(!QP_WantCrouch (0, 0, 1, 0), "a standing player stays up");
+	CHECK(!QP_WantCrouch (0, QP_FL2_ALIVE, 1, 1), "FL_ALIVE is not the crouch bit");
+	/* dead: whatever box he died in */
+	CHECK(QP_WantCrouch (1, 0, 0, 1), "a dead crouched player is left crouched");
+	CHECK(!QP_WantCrouch (0, QP_FL2_CROUCHED, 0, 1), "a dead player does not crouch");
+}
+
+static char *read_file (const char *path)
+{
+	FILE *f = fopen (path, "rb");
+	char *buf, *o;
+	const char *i;
+	long n;
+
+	if (!f)
+		return NULL;
+	fseek (f, 0, SEEK_END);
+	n = ftell (f);
+	fseek (f, 0, SEEK_SET);
+	buf = (char *) malloc (n + 1);
+	if (!buf || fread (buf, 1, n, f) != (size_t)n)
+	{
+		fclose (f);
+		free (buf);
+		return NULL;
+	}
+	fclose (f);
+	buf[n] = 0;
+	/* compare without blanks: Raven spaced these by hand */
+	for (i = o = buf; *i; i++)
+		if (*i != ' ' && *i != '\t' && *i != '\r')
+			*o++ = *i;
+	*o = 0;
+	return buf;
+}
+
+/* The numbers above are Hexen II's own: its crouch and standing boxes
+ * (allplay.hc), its eye heights (client.hc CheckCrouch) and its crouched
+ * speed (allplay.hc PlayerSpeed_Calc). */
+static void test_crouch_matches_gamecode (int argc, char **argv)
+{
+	int a, seen = 0;
+	char want[64];
+
+	for (a = 1; a < argc; a++)
+	{
+		const char *base = strrchr (argv[a], '/');
+		char *text;
+
+		base = base ? base + 1 : argv[a];
+		if (strcmp (base, "allplay.hc") && strcmp (base, "client.hc"))
+			continue;
+		text = read_file (argv[a]);
+		if (!text)
+		{
+			CHECK(0, "cannot read %s", argv[a]);
+			continue;
+		}
+		seen++;
+		if (!strcmp (base, "allplay.hc"))
+		{
+			snprintf (want, sizeof(want), "setsize(self,'-16-160','161628');");
+			CHECK(QP_CROUCH_HEIGHT == 28 && strstr (text, want), "allplay.hc crouch box is not 28 tall");
+			snprintf (want, sizeof(want), "setsize(self,'-16-160','161656');");
+			CHECK(QP_STAND_HEIGHT == 56 && strstr (text, want), "allplay.hc standing box is not 56 tall");
+			CHECK(QP_CROUCH_HASTED == 0.6f && strstr (text, "self.hasted*=.6;"),
+			      "allplay.hc no longer slows a crouched class to .6");
+		}
+		else
+		{
+			CHECK(strstr (text, "self.view_ofs_z=24;") && strstr (text, "self.view_ofs_z=50;") &&
+			      QP_CROUCH_EYE_DROP == 50 - 24, "client.hc CheckCrouch eye heights are not 50 and 24");
+		}
+		free (text);
+	}
+	if (argc > 1)
+		CHECK(seen == 2, "allplay.hc and client.hc must be among the gamecode arguments");
+}
+
 int main (int argc, char **argv)
 {
 	test_monster_names ();
@@ -273,6 +368,8 @@ int main (int argc, char **argv)
 	test_world_rules ();
 	test_pickup_table ();
 	test_pickups_cover_gamecode (argc, argv);
+	test_crouch ();
+	test_crouch_matches_gamecode (argc, argv);
 	if (failures)
 	{
 		fprintf (stderr, "qplayer_route: %d failure(s)\n", failures);

@@ -129,6 +129,43 @@ static inline int QP_AliveFlags2 (int flags2, float health, float deadflag)
 	return flags2 & ~QP_FL2_ALIVE;
 }
 
+/* Hexen II's crouch, for the Quake player (GitHub #1203).  Hexen II's
+ * maps have passages only a crouching class fits, and one of them leads
+ * to village2's Lens of Seeing, without which Blackmarsh cannot be
+ * finished.  Hexen II's +crouch sets FL2_CROUCHED on every player
+ * (sv_input_h2.rs); Hexen II's player code then takes the crouch box
+ * (allplay.hc PlayerCrouching) and Quake's ignores it, so the engine does
+ * the same for the Quake player, keeping his feet where they are:
+ *
+ *   - his box shrinks from 56 units tall to 28, which SV_HullForEntity
+ *     clips with hull 3, Hexen II's crouch hull;
+ *   - his eye drops 26 units, as Hexen II's does from 50 to 24 (CheckCrouch);
+ *   - he moves at 0.6 of his speed, as PlayerSpeed_Calc slows a crouched
+ *     class, through .hasted, which the client scales the move by;
+ *   - letting go stands him up only where there is room, or he stays down
+ *     and tries again next frame (PlayerUnCrouching);
+ *   - a dead player keeps the box he died in: Quake's death code owns his
+ *     view then, and PutClientInServer stands him up again. */
+#define QP_FL2_CROUCHED		4096	/* server.h FL2_CROUCHED */
+#define QP_STAND_HEIGHT		56.0f
+#define QP_CROUCH_HEIGHT	28.0f
+#define QP_CROUCH_EYE_DROP	26.0f
+#define QP_CROUCH_HASTED	0.6f
+
+static inline int QP_IsCrouched (float height)
+{
+	return height < (QP_STAND_HEIGHT + QP_CROUCH_HEIGHT) / 2;
+}
+
+static inline int QP_WantCrouch (int crouched, int flags2, int alive, int room_to_stand)
+{
+	if (!alive)
+		return crouched;
+	if (flags2 & QP_FL2_CROUCHED)
+		return 1;
+	return crouched && !room_to_stand;
+}
+
 /* Quake's ClientObituary names only Quake monsters and prints nothing,
  * not even the newline after the victim's name, for any other. The
  * engine prints this obituary instead when a Hexen II monster kills the

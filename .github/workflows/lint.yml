@@ -128,6 +128,12 @@ jobs:
       - name: Quake fixtures Hexen II's code plays another way
         run: python3 tools/test_quake_fixtures.py
 
+      - name: The crouch survey reads a map's hulls right (#1203)
+        run: python3 tools/test_crouch_survey.py
+
+      - name: The Quake player crouches into Hexen II's crouch hull (#1203)
+        run: python3 tools/test_quake_player_crouch.py
+
       - name: One SoundFont pin
         run: python3 tools/test_soundfont_pin.py
 
