@@ -87,12 +87,14 @@ static const qm_spawn_t qm_monsters[] =
 	/* Rotfish: water biter.  Both games put a swimmer's origin mid-body. */
 	{ "monster_fish",	0, { "monster_hydra" },			0, 0, QM_KEEP_AT },
 	/* Chthon: a boss that rises from the lava when its targetname fires
-	 * and dies to the event_lightning electrodes.  The fallen angel lord
-	 * flies, so the pit does not hold it, and keeps its targetname when
-	 * used, so event_lightning (a trap_lightning aimed at it below) still
-	 * finds it.  Its origin is 41 above its feet: Quake's spot, unmoved,
-	 * leaves it just under the lava as Chthon is.  Not the imp lord: that
-	 * one is the Summon Imp artifact's, and unsummoned it dies at once. */
+	 * and dies to the event_lightning electrodes, one bolt at skill 0 and
+	 * three above, and to nothing else (pr_edict.c ED_QuakeLightningHit).
+	 * The fallen angel lord flies, so the pit does not hold it, and keeps
+	 * its targetname when used, so event_lightning (aimed at it after
+	 * load) still finds it.  Its origin is 41 above its feet: Quake's
+	 * spot, unmoved, leaves it just under the lava as Chthon is.  Not the
+	 * imp lord: that one is the Summon Imp artifact's, and unsummoned it
+	 * dies at once. */
 	{ "monster_boss",	0, { "monster_fallen_angel_lord" },	0, 0, QM_KEEP_AT },
 	/* Shub-Niggurath (registered end.bsp, untested): a stand-in boss.
 	 * Quake kills it by telefrag; this one has to be fought. */
@@ -163,8 +165,6 @@ static const qm_spawn_t qm_world[] =
 	{ "func_episodegate",	0, { QM_REMOVE } },
 	/* Stays shut until all four runes, which this mode cannot collect. */
 	{ "func_bossgate",	0, { "func_wall" },		0, 0, QM_KEEP_AT },
-	/* Chthon's electrodes: aimed at the boss stand-in after load. */
-	{ "event_lightning",	0, { "trap_lightning" },	0, 0, QM_KEEP_AT },
 	{ "misc_explobox",	0, { "obj_barrel_exploding" },	0, 0, QM_CORNER },
 	{ "misc_explobox2",	0, { "obj_barrel_exploding" },	0, 0, QM_CORNER },
 	{ "light_fluoro",	0, { "light" },			1, 0, QM_KEEP_AT },

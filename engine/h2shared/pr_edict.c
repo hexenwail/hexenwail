@@ -3209,6 +3209,7 @@ static qboolean ED_IsCrossSpawn (const char *classname)
 	static const char *const names[] = {
 		"monster_army", "monster_dog", "monster_knight", "monster_demon1",
 		"monster_ogre", "monster_wizard", "monster_zombie", "monster_shambler",
+		"monster_boss",
 		"ambient_comp_hum", "ambient_drip", "ambient_drone",
 		"ambient_flouro_buzz", "ambient_light_buzz", "ambient_suck_wind",
 		"ambient_swamp1", "ambient_swamp2", "ambient_thunder",
@@ -3287,6 +3288,7 @@ qboolean PR_QuakeMapString (int idx, string_t *out)
  * the trigger out of the world outside it.  0 outside mode 3. */
 static func_t	qm_teleport_touch;
 static string_t	qm_boss_name;
+static edict_t	*qm_boss_standin;	/* while the map loads */
 
 static void ED_QuakeTeleportGates (void)
 {
@@ -3322,6 +3324,10 @@ static void ED_QuakeTeleportGates (void)
 qboolean	qm_fixture_calls;
 static int	qm_door_fire, qm_train_wait, qm_multi_trigger, qm_sub_null, qm_sub_remove;
 static int	qm_centerprint, qm_sprint, qm_get_puzzle, qm_sound;
+/* Chthon's electrodes, ED_QuakeLightningUse */
+static int	qm_lightning_use, qm_monster_use, qm_door_go_down, qm_t_damage;
+static int	qm_boss_shock[3];	/* Quake's boss_shocka1, b1, c1 */
+static qboolean	qm_lightning_pending;
 static float	*qm_fired;	/* per edict: the time its multi_trigger ran */
 static int	qm_fired_count;
 static qboolean	qm_fired_pending;
@@ -3373,6 +3379,19 @@ static int ED_FindH2Function (const char *name)
 	return 0;
 }
 
+/* An appended Quake function, or 0 */
+static int ED_FindQuakeFunction (const char *name)
+{
+	int i;
+
+	if (progs != pr_cross_image)
+		return 0;
+	for (i = pr_cross_first; i < progs->numfunctions; i++)
+		if (!strcmp (PR_GetString (pr_functions[i].s_name), name))
+			return i;
+	return 0;
+}
+
 /* Quake's message beep (ED_QuakeMessageBeep), Quake's file in both
  * modes (#1247): the Quake maps mode mounts it (quakefs.rs
  * FS_QUAKE_MAPS_SOUNDS). */
@@ -3399,6 +3418,20 @@ static void ED_QuakeFixturesLoading (void)
 	qm_sprint = ED_FindH2Function ("sprint");
 	qm_get_puzzle = ED_FindH2Function ("GetPuzzle");
 	qm_sound = ED_FindH2Function ("sound");
+	/* Hexen II's SUB_UseTargets passes over a use of SUB_Null; this
+	 * one every progs has, and an empty body it must have. */
+	qm_lightning_use = ED_FindH2Function ("info_player_start");
+	if (qm_lightning_use && (pr_functions[qm_lightning_use].first_statement <= 0 ||
+	    pr_statements[pr_functions[qm_lightning_use].first_statement].op != OP_DONE))
+		qm_lightning_use = 0;
+	qm_monster_use = ED_FindH2Function ("monster_use");
+	qm_door_go_down = ED_FindH2Function ("door_go_down");
+	qm_t_damage = ED_FindH2Function ("T_Damage");
+	qm_boss_shock[0] = ED_FindQuakeFunction ("boss_shocka1");
+	qm_boss_shock[1] = ED_FindQuakeFunction ("boss_shockb1");
+	qm_boss_shock[2] = ED_FindQuakeFunction ("boss_shockc1");
+	/* a savegame's bolt, if one was saved mid-flight */
+	qm_lightning_pending = true;
 	if (qm_fired_count < sv_max_edicts)
 	{
 		free (qm_fired);
@@ -3542,6 +3575,330 @@ static qboolean ED_QuakeMessageBeep (edict_t *self)
 	return false;
 }
 
+/* Quake's event_lightning, Chthon's electrodes (boss.qc), on a Quake map
+ * in either crossover mode (#1195).  Hexen II has no such entity, and
+ * Quake's own cannot run in quake-cross: its lightning_use reads and moves
+ * the electrodes through Quake's door fields, which the crossover image
+ * keeps apart from the Hexen II doors' own (pr_cross_fields.h).  So the
+ * entity keeps its classname, an empty use (qm_lightning_use) that
+ * ED_QuakeFixtureCall answers with lightning_use, and SV_QuakeFixturesFrame
+ * runs the bolt as lightning_fire's think did.  Quake keeps the bolt's end
+ * and electrodes in globals; the end and the next bolt are kept on the
+ * entity instead, so a savegame holds them:
+ *   attack_finished  lightning_end
+ *   pausetime        when lightning_fire runs next, 0 for not at all
+ * Chthon is Quake's own in quake-cross (ED_IsCrossSpawn).  In quake-maps
+ * he is a stand-in (qm_monsters) the entity's target names; Quake's boss
+ * health, the number of bolts he takes, is the entity's own health. */
+#define	QM_STATE_TOP		0	/* both games' */
+#define	QM_STATE_BOTTOM		1
+#define	QM_TE_LIGHTNING3	9
+#define	QM_TE_STREAM_LIGHTNING	28
+
+static qboolean ED_IsQuakeLightning (edict_t *ent)
+{
+	return !ent->free && !strcmp (PR_GetString (ent->v.classname), "event_lightning");
+}
+
+/* QuakeC's find (from, target, name) */
+static edict_t *ED_QuakeFindTarget (edict_t *from, const char *name)
+{
+	int	i;
+
+	for (i = from ? NUM_FOR_EDICT (from) + 1 : 1; i < sv.num_edicts; i++)
+	{
+		edict_t *e = EDICT_NUM (i);
+
+		if (!e->free && !strcmp (PR_GetString (e->v.target), name))
+			return e;
+	}
+	return NULL;
+}
+
+static float ED_QuakeDoorState (edict_t *door)
+{
+	eval_t *state = GetEdictFieldValue (door, "state");
+
+	return state ? state->_float : -1;
+}
+
+/* A call from inside ED_QuakeFixtureCall, which OP_CALL makes after it
+ * has saved pr_xstatement for the function it is about to enter: left as
+ * the nested call's last statement, that function would return there. */
+static void ED_QuakeRun (int fnum, edict_t *self)
+{
+	int	oself = *sv_globals.self, oother = *sv_globals.other;
+	int	ostatement = pr_xstatement, oargc = pr_argc;
+
+	*sv_globals.self = EDICT_TO_PROG (self);
+	PR_ExecuteProgram (fnum, "event_lightning");
+	*sv_globals.self = oself;
+	*sv_globals.other = oother;
+	pr_xstatement = ostatement;
+	pr_argc = oargc;
+}
+
+static int ED_QuakeActivator (void)
+{
+	ddef_t *activator = ED_FindGlobal ("activator");
+
+	return activator ? G_INT(activator->ofs) : 0;
+}
+
+/* lightning_fire: a bolt between the electrodes every 0.1 seconds, and
+ * when the second is up, the electrodes back where they came from. */
+static void ED_QuakeLightningFire (edict_t *self, float t)
+{
+	eval_t	*end = GetEdictFieldValue (self, "attack_finished");
+	eval_t	*next = GetEdictFieldValue (self, "pausetime");
+	edict_t	*le1 = ED_QuakeFindTarget (NULL, "lightning");
+	edict_t	*le2 = le1 ? ED_QuakeFindTarget (le1, "lightning") : NULL;
+	vec3_t	p1, p2, dir;
+	int	i;
+
+	next->_float = 0;
+	if (!le1 || !le2)
+		return;
+	if (t >= end->_float)
+	{
+		*sv_globals.time = t;
+		if (qm_door_go_down)
+		{
+			ED_QuakeRun (qm_door_go_down, le1);
+			ED_QuakeRun (qm_door_go_down, le2);
+		}
+		return;
+	}
+	/* mins and maxs, not absmin and absmax, as Quake's has it */
+	for (i = 0; i < 3; i++)
+	{
+		p1[i] = (le1->v.mins[i] + le1->v.maxs[i]) * 0.5;
+		p2[i] = (le2->v.mins[i] + le2->v.maxs[i]) * 0.5;
+	}
+	p1[2] = le1->v.absmin[2] - 16;
+	p2[2] = le2->v.absmin[2] - 16;
+	/* compensate for length of bolt */
+	VectorSubtract (p2, p1, dir);
+	VectorNormalize (dir);
+	VectorMA (p2, -100, dir, p2);
+	next->_float = t + 0.1f;
+	qm_lightning_pending = true;
+
+	if (progs == pr_cross_image)
+	{
+		/* Quake's bolt3.mdl beam, as Quake's code sends it */
+		MSG_WriteByte (&sv.reliable_datagram, svc_temp_entity);
+		MSG_WriteByte (&sv.reliable_datagram, QM_TE_LIGHTNING3);
+		MSG_WriteShort (&sv.reliable_datagram, 0);
+		for (i = 0; i < 3; i++)
+			MSG_WriteCoord (&sv.reliable_datagram, p1[i]);
+		for (i = 0; i < 3; i++)
+			MSG_WriteCoord (&sv.reliable_datagram, p2[i]);
+	}
+	else
+	{
+		/* The Quake maps mode has none of Quake's models: Hexen II's
+		 * lightning stream, kept up for the 0.2 seconds a Quake
+		 * beam lasts, as do_lightning sends it. */
+		MSG_WriteByte (&sv.datagram, svc_temp_entity);
+		MSG_WriteByte (&sv.datagram, QM_TE_STREAM_LIGHTNING);
+		MSG_WriteShort (&sv.datagram, NUM_FOR_EDICT (self));
+		MSG_WriteByte (&sv.datagram, 1);	/* tag */
+		MSG_WriteByte (&sv.datagram, 4);	/* in 0.05 seconds */
+		for (i = 0; i < 3; i++)
+			MSG_WriteCoord (&sv.datagram, p1[i]);
+		for (i = 0; i < 3; i++)
+			MSG_WriteCoord (&sv.datagram, p2[i]);
+	}
+}
+
+/* The boss the electrodes hurt: Quake's first monster_boss, or the Quake
+ * maps mode's stand-in. */
+static edict_t *ED_QuakeBoss (edict_t *self)
+{
+	int i;
+
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		edict_t *e = EDICT_NUM (i);
+
+		if (e->free)
+			continue;
+		if (progs == pr_cross_image ?
+		    !strcmp (PR_GetString (e->v.classname), "monster_boss") :
+		    (self->v.target && ((int)e->v.flags & FL_MONSTER) &&
+		     !strcmp (PR_GetString (e->v.targetname), PR_GetString (self->v.target))))
+			return e;
+	}
+	return NULL;
+}
+
+/* lightning_use's "advance the boss pain if down" */
+static void ED_QuakeLightningHit (edict_t *self, qboolean down)
+{
+	edict_t	*boss = ED_QuakeBoss (self);
+	int	activator = ED_QuakeActivator ();
+
+	if (!boss)
+		return;
+	if (progs == pr_cross_image)
+	{
+		int shock, oself = *sv_globals.self;
+
+		boss->v.enemy = activator;
+		if (!down || boss->v.health <= 0)
+			return;
+		/* Quake's lightning_use is the boss's self from here on */
+		*sv_globals.self = EDICT_TO_PROG (boss);
+		ED_QuakeSound (boss, QUAKE_SOUND_PREFIX "boss1/pain.wav");
+		*sv_globals.self = oself;
+		boss->v.health -= 1;
+		shock = boss->v.health >= 2 ? qm_boss_shock[0] :
+			boss->v.health == 1 ? qm_boss_shock[1] :
+			boss->v.health == 0 ? qm_boss_shock[2] : 0;
+		if (shock)
+			ED_QuakeRun (shock, boss);
+		return;
+	}
+	if (!down || self->v.health <= 0)
+		return;
+	self->v.health -= 1;
+	if (self->v.health > 0)
+	{
+		/* Quake's boss_shocka1 or b1: the stand-in's own pain */
+		eval_t *pain = GetEdictFieldValue (boss, "th_pain");
+
+		if (pain && pain->function)
+		{
+			G_INT(OFS_PARM0) = activator;
+			G_FLOAT(OFS_PARM1) = boss->v.health;
+			ED_QuakeRun (pain->function, boss);
+		}
+	}
+	else if (qm_t_damage)
+	{
+		eval_t *delay;
+
+		/* boss_shockc1, then boss_death: Hexen II's own death, which
+		 * fires the boss's targets as Quake's boss_death10 does, the
+		 * 19 frames of shockc and death later (SUB_UseTargets's delay). */
+		if ((delay = GetEdictFieldValue (boss, "delay")) != NULL)
+			delay->_float = 1.9;
+		boss->v.flags = (int)boss->v.flags & ~FL_GODMODE;
+		boss->v.takedamage = DAMAGE_YES;
+		boss->v.health = 1;
+		G_INT(OFS_PARM0) = EDICT_TO_PROG (boss);
+		G_INT(OFS_PARM1) = EDICT_TO_PROG (self);
+		G_INT(OFS_PARM2) = activator;
+		G_FLOAT(OFS_PARM3) = 1;
+		ED_QuakeRun (qm_t_damage, boss);
+	}
+}
+
+/* lightning_use */
+static void ED_QuakeLightningUse (edict_t *self)
+{
+	eval_t	*end = GetEdictFieldValue (self, "attack_finished");
+	eval_t	*next = GetEdictFieldValue (self, "pausetime");
+	edict_t	*le1, *le2;
+	float	t = *sv_globals.time, s1, s2;
+
+	if (!end || !next || end->_float >= t + 1.0f)
+		return;
+	le1 = ED_QuakeFindTarget (NULL, "lightning");
+	le2 = le1 ? ED_QuakeFindTarget (le1, "lightning") : NULL;
+	if (!le1 || !le2)
+	{
+		Con_DPrintf ("missing lightning targets\n");
+		return;
+	}
+	s1 = ED_QuakeDoorState (le1);
+	s2 = ED_QuakeDoorState (le2);
+	if ((s1 != QM_STATE_TOP && s1 != QM_STATE_BOTTOM) ||
+	    (s2 != QM_STATE_TOP && s2 != QM_STATE_BOTTOM) || s1 != s2)
+		return;
+	/* don't let the electrodes go back up until the bolt is done */
+	le1->v.nextthink = -1;
+	le2->v.nextthink = -1;
+	end->_float = t + 1.0f;
+	ED_QuakeSound (self, QUAKE_SOUND_PREFIX "misc/power.wav");
+	ED_QuakeLightningFire (self, t);
+	ED_QuakeLightningHit (self, s1 == QM_STATE_TOP);
+}
+
+/* Quake's boss_awake sets the health the electrodes take down: the
+ * stand-in's Hexen II monster_use, the moment it is used. */
+static void ED_QuakeBossAwake (edict_t *boss)
+{
+	int i;
+
+	if (progs == pr_cross_image || !boss->v.targetname)
+		return;
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		edict_t *e = EDICT_NUM (i);
+
+		if (ED_IsQuakeLightning (e) && e->v.target &&
+		    !strcmp (PR_GetString (e->v.target), PR_GetString (boss->v.targetname)))
+			e->v.health = skill.value == 0 ? 1 : 3;
+	}
+}
+
+/* An event_lightning's spawn function: the empty one, which leaves it as
+ * it is. */
+static dfunction_t *ED_QuakeLightning (edict_t *ent)
+{
+	if (!qm_lightning_use)
+	{
+		Con_Printf ("event_lightning: no empty info_player_start in this progs\n");
+		return NULL;
+	}
+	ent->v.use = qm_lightning_use;
+	PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "misc/power.wav");
+	if (progs == pr_cross_image)
+	{
+		PR_CrossPrecacheModel ("progs/bolt3.mdl");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/pain.wav");
+	}
+	return &pr_functions[qm_lightning_use];
+}
+
+/* After the frame's physics: each bolt whose think time has come, as
+ * SV_RunThink would have run lightning_fire in the same frame. */
+void SV_QuakeFixturesFrame (void)
+{
+	int		i;
+	qboolean	left = false;
+
+	int		oself, oother;
+
+	if (!qm_lightning_pending || !qm_fixture_calls || !sv.active)
+		return;
+	oself = *sv_globals.self;
+	oother = *sv_globals.other;
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		edict_t	*e = EDICT_NUM (i);
+		eval_t	*next;
+
+		if (!ED_IsQuakeLightning (e) ||
+		    (next = GetEdictFieldValue (e, "pausetime")) == NULL || next->_float <= 0)
+			continue;
+		if (next->_float <= sv.time)
+		{
+			*sv_globals.time = next->_float;
+			*sv_globals.self = EDICT_TO_PROG (e);
+			*sv_globals.other = EDICT_TO_PROG (sv.edicts);
+			ED_QuakeLightningFire (e, next->_float);
+		}
+		if (next->_float > 0)
+			left = true;
+	}
+	*sv_globals.self = oself;
+	*sv_globals.other = oother;
+	qm_lightning_pending = left;
+}
+
 /* pr_exec.c, at every call the bytecode makes while qm_fixture_calls.
  * True: skip the call, a builtin Hexen II makes where Quake does not. */
 qboolean ED_QuakeFixtureCall (int fnum)
@@ -3553,12 +3910,27 @@ qboolean ED_QuakeFixtureCall (int fnum)
 
 	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger &&
 	    fnum != qm_centerprint && fnum != qm_sprint && fnum != qm_get_puzzle &&
-	    fnum != qm_sound)
+	    fnum != qm_sound && fnum != qm_lightning_use && fnum != qm_monster_use)
 		return false;
 	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
 		return false;
 	self = PROG_TO_EDICT (s);
-	if (fnum == qm_sound)
+	if (fnum == qm_lightning_use)
+	{
+		/* SUB_UseTargets's self.use ().  The calls it makes write
+		 * the parameters and return value the bytecode's own call
+		 * is about to read. */
+		float parms[RESERVED_OFS - OFS_RETURN];
+
+		if (self->v.use != fnum || !ED_IsQuakeLightning (self))
+			return false;
+		memcpy (parms, &pr_globals[OFS_RETURN], sizeof(parms));
+		ED_QuakeLightningUse (self);
+		memcpy (&pr_globals[OFS_RETURN], parms, sizeof(parms));
+	}
+	else if (fnum == qm_monster_use)
+		ED_QuakeBossAwake (self);
+	else if (fnum == qm_sound)
 		return ED_QuakeMessageBeep (self);
 	else if (fnum == qm_sprint || fnum == qm_get_puzzle)
 	{
@@ -4280,9 +4652,10 @@ static qboolean ED_TranslateQuakeMap (edict_t *ent, const char *name)
 	if (!strcmp (name, "trigger_secret"))
 		return true;	/* ED_CrossSecret, at spawn */
 	if (!strcmp (name, "monster_boss"))
+	{
 		qm_boss_name = ent->v.targetname;
-	if (!strcmp (name, "event_lightning"))
-		ED_SetFloat (ent, "dmg", 200);	/* three, as in Quake, fell its 500 health */
+		qm_boss_standin = ent;
+	}
 
 	if ((row = ED_QuakeRow (qm_monsters, name, flags)) != NULL ||
 	    (row = ED_QuakeRow (qm_items, name, flags)) != NULL ||
@@ -4404,10 +4777,16 @@ static void ED_QuakeMapLoaded (void)
 	for (i = 1; i < sv.num_edicts; i++)
 	{
 		ent = EDICT_NUM (i);
-		if (!ent->free && !ent->v.target && qm_boss_name &&
-		    !strcmp (PR_GetString (ent->v.classname), "trap_lightning"))
+		if (!ent->v.target && qm_boss_name && ED_IsQuakeLightning (ent))
 			ent->v.target = qm_boss_name;
 	}
+	/* Quake's Chthon takes no damage but the electrodes'
+	 * (ED_QuakeLightningHit), as Hexen II's own Eidolon is kept. */
+	if (qm_boss_standin && !qm_boss_standin->free &&
+	    qm_boss_standin->v.targetname == qm_boss_name &&
+	    ((int)qm_boss_standin->v.flags & FL_MONSTER))
+		qm_boss_standin->v.flags = (int)qm_boss_standin->v.flags | FL_GODMODE;
+	qm_boss_standin = NULL;
 	if (qm_teleport_touch)
 		ED_QuakeTeleportGates ();	/* closed before the settling frames */
 }
@@ -4421,6 +4800,7 @@ static void ED_QuakeMapLoading (void)
 	qm_string_base = host_string_count;
 	qm_teleport_touch = 0;
 	qm_boss_name = 0;
+	qm_boss_standin = NULL;
 	memset (&ed_qkeys, 0, sizeof(ed_qkeys));
 	if (!ED_QuakeMapMode ())
 		return;
@@ -4699,6 +5079,10 @@ void ED_LoadFromFile (const char *data)
 		if (qm_fixture_calls &&
 		    !strcmp (PR_GetString(ent->v.classname), "trigger_onlyregistered"))
 			func = ED_FindFunction ("trigger_multiple");
+		/* Chthon's electrodes, in both (ED_QuakeLightningUse). */
+		if (qm_fixture_calls &&
+		    !strcmp (PR_GetString(ent->v.classname), "event_lightning"))
+			func = ED_QuakeLightning (ent);
 #endif
 
 		if (!func)
