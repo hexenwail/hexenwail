@@ -1,6 +1,6 @@
 /* Shared by gl_screen.c and screen.c.  Hexen II measures speed in pixels
  * per second, independent of the window height. */
-static cvar_t scr_conspeed = {"scr_conspeed", "300", CVAR_NONE};
+static cvar_t scr_conspeed = {"scr_conspeed", "2000", CVAR_ARCHIVE};
 
 static void SCR_UpdateConsoleHeight (qboolean open)
 {

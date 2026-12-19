@@ -454,6 +454,16 @@ cvar_t	cl_upspeed = {"cl_upspeed", "200", CVAR_NONE};
 cvar_t	cl_forwardspeed = {"cl_forwardspeed", "200", CVAR_ARCHIVE};
 cvar_t	cl_backspeed = {"cl_backspeed", "200", CVAR_ARCHIVE};
 cvar_t	cl_sidespeed = {"cl_sidespeed", "225", CVAR_NONE};
+
+/* Raven's CL_BaseMove hardcodes the side and back speeds, so these two are
+ * never read.  Making them live would change Hexen II movement; a Quake
+ * habit like `cl_sidespeed 350` should at least hear that it did nothing.
+ * #1273 */
+void CL_FixedSpeedChanged (cvar_t *var)
+{
+	if (!Cvar_HasValue (var, var->default_string))
+		Con_Printf ("%s has no effect in Hexen II; movement speeds are fixed\n", var->name);
+}
 cvar_t	cl_movespeedkey = {"cl_movespeedkey", "2.0", CVAR_NONE};
 cvar_t	cl_alwaysrun = {"cl_alwaysrun", "0", CVAR_ARCHIVE};	/* 1 = always run; +speed acts as slow key */
 cvar_t	cl_maxpitch = {"cl_maxpitch", "80", CVAR_ARCHIVE};	/* max look-down pitch (degrees) */

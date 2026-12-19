@@ -154,7 +154,7 @@ static cvar_t	r_alphasort = {"r_alphasort", "1", CVAR_ARCHIVE};
 cvar_t	r_fx_alpha = {"r_fx_alpha", "-1", CVAR_ARCHIVE};
 cvar_t	gl_spritealpha = {"gl_spritealpha", "-1", CVAR_ARCHIVE};
 #endif
-static cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
+static cvar_t	r_novis = {"r_novis", "0", CVAR_ARCHIVE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
 cvar_t	r_timegraph = {"r_timegraph", "0", CVAR_NONE};
 cvar_t	r_graphheight = {"r_graphheight", "10", CVAR_NONE};

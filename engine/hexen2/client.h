@@ -405,6 +405,7 @@ extern	cvar_t	cl_upspeed;
 extern	cvar_t	cl_forwardspeed;
 extern	cvar_t	cl_backspeed;
 extern	cvar_t	cl_sidespeed;
+void CL_FixedSpeedChanged (cvar_t *var);
 
 extern	cvar_t	cl_movespeedkey;
 extern	cvar_t	cl_alwaysrun;

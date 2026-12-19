@@ -1882,6 +1882,8 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cl_forwardspeed);
 	Cvar_RegisterVariable (&cl_backspeed);
 	Cvar_RegisterVariable (&cl_sidespeed);
+	Cvar_SetCallback (&cl_backspeed, CL_FixedSpeedChanged);
+	Cvar_SetCallback (&cl_sidespeed, CL_FixedSpeedChanged);
 	Cvar_RegisterVariable (&cl_movespeedkey);
 	Cvar_RegisterVariable (&cl_alwaysrun);
 	Cvar_RegisterVariable (&cl_maxpitch);

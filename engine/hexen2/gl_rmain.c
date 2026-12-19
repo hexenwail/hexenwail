@@ -246,7 +246,7 @@ cvar_t	r_turbtjunc = {"r_turbtjunc", "1", CVAR_ARCHIVE};
  * fragment shader, gated by u_caustics.x.  uhexen2-6bfm. */
 cvar_t	r_caustics = {"r_caustics", "1", CVAR_ARCHIVE};
 cvar_t	r_caustics_intensity = {"r_caustics_intensity", "0.35", CVAR_ARCHIVE};
-cvar_t	r_novis = {"r_novis", "0", CVAR_NONE};
+cvar_t	r_novis = {"r_novis", "0", CVAR_ARCHIVE};
 cvar_t	r_wholeframe = {"r_wholeframe", "1", CVAR_ARCHIVE};
 cvar_t	r_lerpmodels = {"r_lerpmodels", "0", CVAR_ARCHIVE};	/* smooth model animation interpolation; off by default */
 /* r_lerpmodels for models from the Quake PAK (#1219).  Quake's monsters

@@ -77,7 +77,8 @@ static cvar_t	gl_max_size_cvar = {"gl_max_size", "0", CVAR_NONE};
  * write out.  So this is a bisection tool -- if turning it off changes a
  * rendered pixel, the SIMD path has a bug -- not a quality or compatibility
  * setting, and there is no reason for a player to touch it.  Read at upload
- * time, so set it before the map loads. */
+ * time, so set it before the map loads.  Not archived, unlike upstream: a
+ * saved 0 would quietly keep a debugging state across restarts (#1273). */
 cvar_t		r_simd = {"r_simd", "1", CVAR_NONE};
 #endif
 static cvar_t	r_embeddedmipmaps = {"r_embeddedmipmaps", "0", CVAR_ARCHIVE};
