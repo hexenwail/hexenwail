@@ -92,6 +92,13 @@ static unsigned int	v_bloodscreen_rng = 0x2545F491u;	/* TextEff_Rand, not rand (
  * upstream -- the value people's configs and expectations already carry. */
 cvar_t	v_gunkick = {"v_gunkick", "2", CVAR_ARCHIVE};
 
+/* r_viewmodel_quake -- Ironwail's (MarkV's) switch for the viewsize-keyed
+ * gun-height fudge in V_CalcRefdef.  Ironwail removes the fudge by default
+ * and keeps this to restore it; here the default is 1, because the fudge is
+ * how Raven's Hexen II has always placed the weapon, and 0 is upstream's
+ * look on request.  GitHub #1274. */
+cvar_t	r_viewmodel_quake = {"r_viewmodel_quake", "1", CVAR_ARCHIVE};
+
 /* Copied from cl.punchangle by CL_ParseClientdata: [0] current, [1] previous. */
 vec3_t	v_punchangles[2];
 
@@ -1259,14 +1266,17 @@ static void V_CalcRefdef (void)
 #if 0
 	if (cl.model_precache[cl.stats[STAT_WEAPON]] && strcmp (cl.model_precache[cl.stats[STAT_WEAPON]]->name,  "progs/v_shot2.mdl"))
 #endif
-	if (scr_viewsize.integer >= 110)
-		view->origin[2] += 1;
-	else if (scr_viewsize.integer == 100)
-		view->origin[2] += 2;
-	else if (scr_viewsize.integer == 90)
-		view->origin[2] += 1;
-	else if (scr_viewsize.integer == 80)
-		view->origin[2] += 0.5;
+	if (r_viewmodel_quake.value)
+	{
+		if (scr_viewsize.integer >= 110)
+			view->origin[2] += 1;
+		else if (scr_viewsize.integer == 100)
+			view->origin[2] += 2;
+		else if (scr_viewsize.integer == 90)
+			view->origin[2] += 1;
+		else if (scr_viewsize.integer == 80)
+			view->origin[2] += 0.5;
+	}
 
 	/* Reset alias-lerp state when the viewmodel changes — view->currentpose
 	 * is a pose index in the previous model and would otherwise be reused
@@ -1457,6 +1467,7 @@ void V_Init (void)
 
 	Cvar_RegisterVariable (&v_idlescale);
 	Cvar_RegisterVariable (&v_gunkick);
+	Cvar_RegisterVariable (&r_viewmodel_quake);
 	Cvar_RegisterVariable (&cl_gun_fovscale);
 	Cvar_RegisterVariable (&cl_gun_x);
 	Cvar_RegisterVariable (&cl_gun_y);

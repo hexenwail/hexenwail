@@ -36,6 +36,9 @@
 #include "mdl_warp_math.h"
 #include "anim_cycle.h"
 #include "cl_muzzle.h"	/* CL_Muzzle_InGunSpace (#1197) */
+#ifdef USE_SDL_GPU
+#include "rg_device.h"	/* RG_Finish: gl_finish under -gpu (#1274) */
+#endif
 
 static qboolean R_InGunSpace (entity_t *e);
 static void R_DrawAliasModelInGunSpace (entity_t *e);
@@ -118,6 +121,7 @@ cvar_t	r_drawentities = {"r_drawentities", "1", CVAR_NONE};
 cvar_t	r_drawviewmodel = {"r_drawviewmodel", "1", CVAR_NONE};
 cvar_t	r_speeds = {"r_speeds", "0", CVAR_NONE};
 cvar_t	r_speeds_gpufinish = {"r_speeds_gpufinish", "0", CVAR_NONE};	/* diagnostic: glFinish() at start of chains to attribute GPU sync */
+cvar_t	gl_finish = {"gl_finish", "0", CVAR_NONE};	/* Ironwail's: glFinish() before each view, #1274 */
 cvar_t	r_waterwarp = {"r_waterwarp", "0", CVAR_ARCHIVE};
 cvar_t	r_motionblur = {"r_motionblur", "0", CVAR_ARCHIVE};
 /* Default OFF.  GL_SAMPLE_ALPHA_TO_COVERAGE only does anything on a
@@ -8356,6 +8360,17 @@ void R_RenderView (void)
 		/* Report the newest frame the GPU has finished (non-blocking) */
 		R_ProfileReport();
 		R_ProfileBeginFrame();
+	}
+
+	/* Ironwail's spot, ahead of the view's first draw. */
+	if (gl_finish.value)
+	{
+#ifdef USE_SDL_GPU
+		if (R_GPU())
+			RG_Finish ();
+		else
+#endif
+			glFinish_fp ();
 	}
 
 	mirror = false;

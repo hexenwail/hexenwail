@@ -487,6 +487,7 @@ static const char	*gl_renderer;
 static const char	*gl_version;
 
 GLint		gl_max_size = 256;
+GLint		gl_hardware_max_size = 256;
 GLfloat		gl_max_anisotropy;
 gl_renderer_caps_t gl_renderer_caps;
 qboolean	gl_have_s3tc = false;
@@ -736,7 +737,10 @@ static void GL_Info_f (void)
 	Con_Printf ("GL_VERSION:  %s\n", gl_version ? gl_version : "(unknown)");
 	Con_Printf ("GLSL:        %s\n",
 		    (const char *) glGetString_fp (GL_SHADING_LANGUAGE_VERSION));
-	Con_Printf ("max texture size: %d\n", (int) gl_max_size);
+	Con_Printf ("max texture size: %d", (int) gl_hardware_max_size);
+	if (gl_max_size != gl_hardware_max_size)
+		Con_Printf (", capped to %d by gl_max_size", (int) gl_max_size);
+	Con_Printf ("\n");
 	Con_Printf ("max anisotropy:   %g\n", (double) gl_max_anisotropy);
 
 	Con_Printf ("texture compression: S3TC=%s RGTC=%s BPTC=%s\n",
@@ -2455,8 +2459,9 @@ static void GL_Init_NullGL (void)
 	Con_SafePrintf ("GL: %s -- no GL context, every GL call is counted (gpu_unrouted)\n",
 			gl_renderer);
 
-	gl_max_size = RG_MaxTextureSize ();
-	Con_SafePrintf ("SDL_GPU max texture size: %i\n", (int) gl_max_size);
+	gl_hardware_max_size = RG_MaxTextureSize ();
+	GL_ApplyMaxSize ();
+	Con_SafePrintf ("SDL_GPU max texture size: %i\n", (int) gl_hardware_max_size);
 	/* The device's, not the null table's 0 (#340 P6d): the MSAA scene's
 	 * renderbuffers are rg_target.c's, and the menu's Antialiasing row and
 	 * PP_SceneSamples' clamp both read this. */
@@ -2581,10 +2586,11 @@ static void GL_Init (void)
 	Con_SafeDPrintf ("[RENDERER] Drawable: %dx%d, logical video: %dx%d\n",
 			WRWidth, WRHeight, vid.width, vid.height);
 
-	glGetIntegerv_fp(GL_MAX_TEXTURE_SIZE, &gl_max_size);
-	if (gl_max_size < 256)	// Refuse to work when less than 256
+	glGetIntegerv_fp(GL_MAX_TEXTURE_SIZE, &gl_hardware_max_size);
+	if (gl_hardware_max_size < 256)	// Refuse to work when less than 256
 		Sys_Error ("hardware capable of min. 256k opengl texture size needed");
-	Con_SafePrintf("OpenGL max.texture size: %i\n", (int) gl_max_size);
+	GL_ApplyMaxSize ();
+	Con_SafePrintf("OpenGL max.texture size: %i\n", (int) gl_hardware_max_size);
 
 	/* MSAA capability query — populated post-context for the menu picker.
 	 * Ironwail-parity: enumerate supported sample counts at runtime. */

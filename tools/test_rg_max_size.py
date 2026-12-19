@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Under -gpu, gl_max_size is the SDL_GPU device's limit, never the null GL
-table's placeholder (GitHub #513).
+"""Under -gpu, gl_hardware_max_size is the SDL_GPU device's limit, never the
+null GL table's placeholder (GitHub #513).
 
-gl_max_size caps every texture upload (gl_draw.c, img_load.c, gl_rmisc.c)
-and decides whether the lightmap atlas fits (gl_rsurf.c).  Under -gpu every
+gl_hardware_max_size decides whether the lightmap atlas fits (gl_rsurf.c),
+and through GL_ApplyMaxSize (gl_draw.c, which folds in the gl_max_size cvar,
+#1274) sets gl_max_size, the cap on every texture upload (gl_draw.c,
+img_load.c, gl_rmisc.c).  Under -gpu every
 GL entry point is a counting no-op from rg_null.c, whose GL_MAX_TEXTURE_SIZE
 answer is a fixed 16384, so reading it there handed a 4096 Vulkan part
 uploads it cannot create.  SDL 3.4 has no query for the limit, so
@@ -16,13 +18,16 @@ compiler (extended.yml):
 
   * GL_Init dispatches to GL_Init_NullGL under R_GPU () and returns, so
     the GL arm's GL_MAX_TEXTURE_SIZE query never runs under -gpu;
-  * GL_Init_NullGL sets gl_max_size from RG_MaxTextureSize () and makes
-    no GL_MAX_TEXTURE_SIZE query of its own;
-  * GL_Init_NullGL writes gl_max_size once, that assignment, and nothing
-    else in the engine's .c, .h or .m files writes it (a plain or compound
-    assignment, an increment, or its address handed out, even read-only:
-    the check cannot tell), so no later query can put the null table's
-    value back;
+  * GL_Init_NullGL sets gl_hardware_max_size from RG_MaxTextureSize ()
+    and makes no GL_MAX_TEXTURE_SIZE query of its own, then calls
+    GL_ApplyMaxSize () so the upload cap follows;
+  * GL_Init_NullGL writes gl_hardware_max_size once, that assignment, and
+    nothing else in the engine's .c, .h or .m files writes it (a plain or
+    compound assignment, an increment, or its address handed out, even
+    read-only: the check cannot tell), so no later query can put the null
+    table's value back;
+  * gl_max_size is written by GL_ApplyMaxSize alone, so the upload cap is
+    always derived from the hardware limit and never queried directly;
   * RG_MaxTextureSize, lifted and run against each SDL_GPU driver name and
     Vulkan answer: direct3d12 and metal 16384; vulkan the device's limit,
     4096 when it was not asked or answered below 4096, never above
@@ -138,20 +143,43 @@ def check_nullgl(vidsdl):
     if re.search(r"\bGL_MAX_TEXTURE_SIZE\b|\b0[xX]0*[dD]33\b", body):
         fail("gl_vidsdl.c GL_Init_NullGL queries GL_MAX_TEXTURE_SIZE: under -gpu that is "
              "rg_null.c's placeholder, not the device's limit (#513)")
-    writes = list(WRITE_RX.finditer(body))
-    ok = re.compile(r"\bgl_max_size\s*=\s*RG_MaxTextureSize\s*\(\s*\)\s*;")
+    writes = list(write_rx(HW).finditer(body))
+    ok = re.compile(r"\bgl_hardware_max_size\s*=\s*RG_MaxTextureSize\s*\(\s*\)\s*;")
     if len(writes) != 1 or not ok.match(body, writes[0].start()):
-        fail("gl_vidsdl.c GL_Init_NullGL: its one write of gl_max_size must be "
-             "`gl_max_size = RG_MaxTextureSize ();` (found %d writes)" % len(writes))
+        fail("gl_vidsdl.c GL_Init_NullGL: its one write of gl_hardware_max_size must be "
+             "`gl_hardware_max_size = RG_MaxTextureSize ();` (found %d writes)" % len(writes))
+    elif not re.search(r"\bGL_ApplyMaxSize\s*\(\s*\)\s*;", body[writes[0].end():]):
+        fail("gl_vidsdl.c GL_Init_NullGL: no GL_ApplyMaxSize () after the hardware limit is "
+             "set, so the upload cap keeps the 256 it started at (#1274)")
 
 
-WRITE_RX = re.compile(r"&\s*gl_max_size\b|\bgl_max_size\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|"
-                      r"(?:\+\+|--)\s*gl_max_size\b|\bgl_max_size\s*(?:\+\+|--)")
+HW = "gl_hardware_max_size"
+CAP = "gl_max_size"
+
+
+def write_rx(name):
+    n = re.escape(name)
+    return re.compile(r"&\s*%s\b|\b%s\s*(?:[-+*/%%&|^]|<<|>>)?=(?!=)|"
+                      r"(?:\+\+|--)\s*%s\b|\b%s\s*(?:\+\+|--)" % (n, n, n, n))
+
+
+# Who may write each: (file name, function) pairs.
+WRITERS = {
+    HW: {("gl_vidsdl.c", "GL_Init"), ("gl_vidsdl.c", "GL_Init_NullGL")},
+    CAP: {("gl_draw.c", "GL_ApplyMaxSize")},
+}
 
 
 def check_writers(root):
-    """Every write of gl_max_size is GL_Init's query or GL_Init_NullGL's
-    assignment."""
+    """Every write of gl_hardware_max_size is GL_Init's query or
+    GL_Init_NullGL's assignment; every write of gl_max_size is
+    GL_ApplyMaxSize's."""
+    for name in (HW, CAP):
+        check_writers_of(root, name)
+
+
+def check_writers_of(root, name):
+    rx = write_rx(name)
     seen = set()
     paths = [q for ext in ("*.c", "*.h", "*.m") for q in (root / "engine").rglob(ext)]
     for path in sorted(paths):
@@ -160,21 +188,20 @@ def check_writers(root):
         if path.relative_to(root / "engine").parts[0] in ("rust", "tests"):
             continue
         code = strip_c(path.read_text(errors="replace"))
-        for m in WRITE_RX.finditer(code):
+        for m in rx.finditer(code):
             fn = enclosing(code, m.start())
             rel = path.relative_to(root)
             line = code.count("\n", 0, m.start()) + 1
             where = "%s:%d (%s)" % (rel, line, fn or "file scope")
-            if fn is None and re.match(r"GLint\s+gl_max_size\s*=", code[code.rfind("\n", 0, m.start()) + 1:].lstrip()):
+            if fn is None and re.match(r"GLint\s+%s\s*=" % name, code[code.rfind("\n", 0, m.start()) + 1:].lstrip()):
                 continue	# the definition's initializer, before any GL_Init
-            if path.name == "gl_vidsdl.c" and fn in ("GL_Init", "GL_Init_NullGL"):
-                seen.add(fn)
+            if (path.name, fn) in WRITERS[name]:
+                seen.add((path.name, fn))
                 continue
-            fail("%s writes gl_max_size: under -gpu only GL_Init_NullGL may, from "
-                 "RG_MaxTextureSize (#513)" % where)
-    for fn in ("GL_Init", "GL_Init_NullGL"):
-        if fn not in seen:
-            fail("gl_vidsdl.c %s no longer writes gl_max_size; this test's writer list is stale" % fn)
+            fail("%s writes %s: only %s may (#513, #1274)" %
+                 (where, name, ", ".join(sorted(f for _, f in WRITERS[name]))))
+    for f, fn in sorted(WRITERS[name] - seen):
+        fail("%s %s no longer writes %s; this test's writer list is stale" % (f, fn, name))
 
 
 def check_limits(root):
@@ -230,7 +257,7 @@ def main():
         for e in errors:
             print("FAIL: " + e)
         sys.exit(1)
-    print("test_rg_max_size: OK, -gpu takes gl_max_size from RG_MaxTextureSize "
+    print("test_rg_max_size: OK, -gpu takes gl_hardware_max_size from RG_MaxTextureSize "
           "(%s)" % ", ".join("%s@%d %d" % e for e in EXPECT))
 
 

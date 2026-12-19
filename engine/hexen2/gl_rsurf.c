@@ -4738,11 +4738,11 @@ void GL_BuildLightmaps (void)
 	 * budget of the 256-page 128x128 layout this replaced.  So a WASM user
 	 * on any map that filled the old engine would land here.  uhexen2-6yzs. */
 	if (lm_atlas_enabled &&
-	    (LM_ATLAS_WIDTH > gl_max_size || lm_atlas_height > gl_max_size))
+	    (LM_ATLAS_WIDTH > gl_hardware_max_size || lm_atlas_height > gl_hardware_max_size))
 	{
 		Con_Printf ("Lightmap atlas %dx%d exceeds this driver's %d texture "
 			    "limit — using per-page lightmaps\n",
-			    LM_ATLAS_WIDTH, lm_atlas_height, (int)gl_max_size);
+			    LM_ATLAS_WIDTH, lm_atlas_height, (int)gl_hardware_max_size);
 		lm_atlas_enabled = false;
 	}
 

@@ -798,6 +798,18 @@ SDL_GPUTextureFormat RG_Frame_DepthFormat (void)
 /* Recording                                                           */
 /* ------------------------------------------------------------------ */
 
+/* gl_finish (#1274), glFinish's counterpart: wait until every frame still in
+ * flight has finished on the GPU.  The open frame's own commands go out at
+ * RG_EndFrame, so unlike glFinish this cannot wait for them too; what it
+ * removes is the same thing, the CPU running frames ahead of the GPU. */
+void RG_Finish (void)
+{
+	Uint64	t0 = SDL_GetTicksNS ();
+
+	RGF_FencesWait (0);
+	rgf_frame_fence_ns += SDL_GetTicksNS () - t0;	/* a wait, not CPU, in gpu_frametimes */
+}
+
 void RG_BeginFrame (int width, int height)
 {
 	if (width <= 0 || height <= 0)

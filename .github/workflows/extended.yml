@@ -291,6 +291,9 @@ jobs:
       - name: -gpu texture limit comes from the device
         run: python3 tools/test_rg_max_size.py
 
+      - name: Ironwail's r_viewmodel_quake, gl_max_size, gl_finish and fly (#1274)
+        run: python3 tools/test_ironwail_names_1274.py
+
       - name: Alias vertex stage on VertParams
         run: python3 tools/test_alias_vert_block.py
 
