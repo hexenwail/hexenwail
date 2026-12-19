@@ -36,6 +36,10 @@ PINS = {
     "cl_confirmquit": ("2", True),  # Quake/host_cmd.c; 2 = Classic
     "r_showbboxes_links": ("3", False),    # Quake/gl_rmain.c; #1271
     "r_showbboxes_targets": ("1", False),  # Quake/gl_rmain.c; #1271
+    "con_notifyfade": ("0", True),         # Quake/console.c; #1273
+    "con_notifyfadetime": ("0.5", True),   # Quake/console.c; #1273
+    "scr_conspeed": ("2000", True),        # Quake/gl_screen.c; #1273
+    "r_novis": ("0", True),                # Quake/gl_rmain.c; #1273, both renderers
 }
 
 failures = []
@@ -217,6 +221,18 @@ MUTANTS = [
      '{"r_showbboxes_links", "3", CVAR_NONE}', '{"r_showbboxes_links", "0", CVAR_NONE}'),
     ("r_showbboxes_targets back to 0", "engine/hexen2/gl_rmain.c",
      '{"r_showbboxes_targets", "1", CVAR_NONE}', '{"r_showbboxes_targets", "0", CVAR_NONE}'),
+    ("con_notifyfade back on", "engine/hexen2/console.c",
+     '{"con_notifyfade", "0", CVAR_ARCHIVE}', '{"con_notifyfade", "1", CVAR_ARCHIVE}'),
+    ("con_notifyfadetime back to 1", "engine/hexen2/console.c",
+     '{"con_notifyfadetime", "0.5", CVAR_ARCHIVE}', '{"con_notifyfadetime", "1", CVAR_ARCHIVE}'),
+    ("scr_conspeed back to 300", "engine/h2shared/scr_console.inc",
+     '{"scr_conspeed", "2000", CVAR_ARCHIVE}', '{"scr_conspeed", "300", CVAR_ARCHIVE}'),
+    ("scr_conspeed unarchived", "engine/h2shared/scr_console.inc",
+     '{"scr_conspeed", "2000", CVAR_ARCHIVE}', '{"scr_conspeed", "2000", CVAR_NONE}'),
+    ("r_novis unarchived (GL)", "engine/hexen2/gl_rmain.c",
+     '{"r_novis", "0", CVAR_ARCHIVE}', '{"r_novis", "0", CVAR_NONE}'),
+    ("r_novis unarchived (software)", "engine/hexen2/r_main.c",
+     '{"r_novis", "0", CVAR_ARCHIVE}', '{"r_novis", "0", CVAR_NONE}'),
     ("a new unarchived slider", "engine/h2shared/gl_draw.c",
      '{"scr_conbrightness", "1", CVAR_ARCHIVE}', '{"scr_conbrightness", "1", CVAR_NONE}'),
 ]

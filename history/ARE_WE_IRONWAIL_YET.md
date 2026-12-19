@@ -152,7 +152,7 @@ The one ❌ that survives from the old count is bindless textures, and it remain
 | Menu background style | ✅ | `scr_menubgstyle` (default 3 since #769; was 1): 0=off / 1=Raven's amber fade (Draw_FadeScreen) / 2=amber fade plus a translucent quad over the menu-item area in CANVAS_MENU / 3=Panel, one black panel at 0.7 x `scr_menubgalpha` around the menu's recorded text, world undimmed around it / 4=Dark, Ironwail's fade: the whole screen black at 0.7 x `scr_menubgalpha` (Ironwail: `Draw_FadeScreen(1)` x its `scr_menubgalpha` default 0.7). Display submenu cycles Off/Raven/Raven + Box/Panel/Dark. Configs that archived 1 or 2 keep them. Replaces legacy `scr_menufade`. |
 | Center-print background | ✅ | `scr_centerprintbg` (`gl_screen.c`) with menu cycle Off / Simple / Menu Box (`menu.c`). Default 2 (Ironwail parity, `df5219c`). Mode 1 = full-width thin dim strip (alpha 0.30), mode 2 = text-width box (alpha 0.50). |
 | Console mouse support | ✅ | **Phase 1 complete** (2026-05-12: commit e091812e7): text selection via drag with visual blue highlight, clipboard copy (Ctrl+C with fallback to abort), select-all (Ctrl+A), cursor shape feedback (I-beam/pointer). **Phase 2 complete** (2026-05-13: commit 77bb5727a): URL detection (http/https/ftp), blue underlines with alpha feedback on hover, hand cursor (MCURSOR_HAND) over URLs, SDL_OpenURL on click. |
-| Console notification fade | ✅ | `con_notifyfade` (default 1) — alpha ramps 1→0 over the last 1 s of `con_notifytime`. Per-quad alpha threaded through `Draw_AddCharQuad` via new `Draw_SetCharacterAlpha` setter (gl_draw.c). |
+| Console notification fade | ✅ | `con_notifyfade` (default 0 since #1273, upstream's; was 1) — alpha ramps 1→0 over the last `con_notifyfadetime` seconds (default 0.5) of `con_notifytime`. Per-quad alpha threaded through `Draw_AddCharQuad` via new `Draw_SetCharacterAlpha` setter (gl_draw.c). |
 | Console max columns | ✅ | `con_maxcols` (default 0 = no cap), menu slider in Misc/HUD submenu (`menu.c`, commit `ab108d760`) |
 | Menu search with filtering | ✅ | Shared `M_Filter_*` facility — type printable chars in Display/Rendering/Graphics/Game submenus to live-filter rows by case-insensitive substring; backspace edits, ESC clears (then exits on second press), up/down skip filtered rows, cursor snaps to first match on filter change. Sound (4 rows) and Gamepad (controller-driven) intentionally not wired (uhexen2-rawq). Since 2026-09-01 the buffer also expires `ui_search_timeout` seconds after the last keystroke (uhexen2-a5nn.14); the mods and maps menus carry the selection across that rebuild by absolute list index, which their ESC path deliberately does not. |
 | Menu live preview | ✅ | **🔶 → ✅ on 2026-09-01** (uhexen2-a5nn.14).  The 2026-08-31 demotion rested on a misreading of upstream, corrected here against the source.  Ironwail's `ui_live_preview` does **not** apply settings during adjustment — its adjust handlers set the cvar immediately whatever the flag says.  What it gates is `M_Options_UpdatePreview` (`menu.c:3575`, `if (!ui_live_preview.value) id = -1;`), which ramps `optionsmenu.preview.frac` so the menu is drawn at `alpha = 1.f - frac`: the *menu* gets out of the way of the scene being judged.  Ours makes the same trade from the other side — the Display / Rendering / Graphics / Video submenus skip `Draw_FadeScreen` so the scene stays undimmed behind an opaque menu (`menu.c`, `M_Draw`) — and is now gated by the same cvar under the same name, default and archive flag.  Off dims those submenus like every other menu.  Verified headless: `10-display-preview-on` vs `11-display-preview-off`, RMSE 0.082. |
@@ -260,6 +260,8 @@ The one ❌ that survives from the old count is bindless textures, and it remain
 
 **Since, #1269:** `joy_flick_adjust_speed` default 1.0 → 30.0, and it and `joy_flick_recenter` take upstream's meanings (see the Flick stick row), so the inventory lists 51.
 
+**Since, #1273:** the last open rows decided.  `con_notifyfade` / `con_notifyfadetime` take upstream's `0` / `0.5`, `scr_conspeed` upstream's `2000` and `CVAR_ARCHIVE` (#1047's snap at 0, negative and NaN speeds is unchanged), `r_novis` is archived in both renderers; those four leave the list, which now holds 48 default and 12 archive drifts.  `r_simd` and `cl_sidespeed` / `cl_backspeed` stay as they are, with the reasons in their rows.  `tools/test_ironwail_drift_1273.py` pins all of it.
+
 Verdicts: **deliberate** (a commit, issue or source comment chose it — cited), **heritage** (Raven's or uHexen2's value, part of how Hexen II plays or looks), **harmless** (a flag difference with no visible effect), **open** (no recorded reason; filed).
 
 | cvar | ours | Ironwail | verdict |
@@ -268,8 +270,7 @@ Verdicts: **deliberate** (a commit, issue or source comment chose it — cited),
 | `cl_alwaysrun` | 0 | 1 | deliberate: Hexen II's walk-by-default, chosen in `Ironwail harmonization: cl_alwaysrun` |
 | `cl_maxpitch` / `cl_minpitch` | 80 / -70 | 90 / -90 | deliberate: Hexen II's pitch limits (`Ironwail harmonization: cl_maxpitch, cl_minpitch`) |
 | `cl_screenshotname` | `shots/…` | `screenshots/…` | deliberate: `shots/` is this tree's folder (uhexen2-a5nn.16) |
-| `cl_sidespeed`, `cl_backspeed` | 225, 200 (never read) | 350, 200 | heritage, **open (#1273)**: Raven's `CL_BaseMove` hardcodes the speeds, so both cvars are dead knobs |
-| `con_notifyfade` / `con_notifyfadetime` | 1 / 1 | 0 / 0.5 | **open (#1273)** |
+| `cl_sidespeed`, `cl_backspeed` | 225, 200 (never read) | 350, 200 | heritage (#1273): Raven's `CL_BaseMove` hardcodes 225 / 200, and reading the cvars would change Hexen II movement, so they stay dead; setting either off its default prints "has no effect in Hexen II; movement speeds are fixed" (`CL_FixedSpeedChanged`), and `USAGE.md` says so |
 | `freelook` | 0 (1 in the browser) | 1 | deliberate: `feat(input): freelook, …` keeps Hexen II's controls; #478 for the web |
 | `gl_farclip` | 16384 | 65536 | deliberate: the far plane the engine always had (uhexen2-li13) |
 | `gl_lodbias` | 0 | `auto` | deliberate: "0 (no change)" (uhexen2-dax2); the main FBO has no MSAA since uhexen2-mex9, so `auto` would bias for samples never rendered |
@@ -291,7 +292,6 @@ Verdicts: **deliberate** (a commit, issue or source comment chose it — cited),
 | `scr_centertime` | 4 | 2 | heritage: Raven's |
 | `scr_conalpha` | 1 | 0.5 | deliberate: keeps the opaque console (uhexen2-tgoa) |
 | `scr_conscale` / `scr_conwidth` | 0 / 640 | 1 / 0 | deliberate: 0 makes them one setting (`feat(vid): scr_conwidth + scr_conscale, …`) |
-| `scr_conspeed` | 300, not archived | 2000, archived | **open (#1273)**: #1047 kept the existing value without weighing upstream's |
 | `scr_crosshairscale`, `scr_menuscale`, `scr_sbarscale`, `scr_infoscale` | 0 | 1 / 1 / 1 / 2.0 | deliberate: 0 = auto, a value upstream lacks (#860) |
 | `scr_menubgalpha` / `scr_menubgstyle` | 1 / 3 | 0.7 / -1 | deliberate: existing dim preserved; style 3 is ours (#770) |
 | `scr_sbaralpha` | 1 | 0.75 | deliberate: Hexen II's bar is solid art (#83) |
@@ -304,7 +304,7 @@ Verdicts: **deliberate** (a commit, issue or source comment chose it — cited),
 | `developer` | archived | not archived | heritage: uHexen2 2006 |
 | `snd_mixspeed` | archived | not archived | deliberate: a menu setting since #956 |
 | `r_fastsky` | archived | not archived | harmless: saved as a preference; the source comment claiming parity was corrected 2026-12-18 |
-| `r_novis`, `r_simd` | not archived | archived | **open (#1273)** |
+| `r_simd` | not archived | archived | deliberate (#1273): a bisection tool for the SSE2 mipmap path, not a setting; a saved `0` would silently keep a debugging state across restarts (`gl_draw.c`) |
 
 **Ironwail-only names recorded N/A here** (the rest have rows above): `gl_triplebuffer`, which upstream reads only for `vid.numpages` tile-clear bookkeeping and uHexen2 commented out (`gl_screen.c`); `st`, `sts` and `v_water`, server commands for QSS-protocol stat and `forcewater` sync that our protocol never sends; and `__cfgmarker`, upstream's internal config sentinel, whose job `cfg_enginedefaults` does here.
 

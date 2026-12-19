@@ -14,9 +14,10 @@ Type in **Game**, **Display**, **Rendering** or **Misc** to filter the
 settings. When **No matches** appears, Enter and Left/Right leave settings
 alone. Backspace edits the search; Escape clears it before leaving the menu.
 
-Set `scr_conspeed 0` to open and close the console instantly. Negative values
-also skip the slide. To restore the default, enter `scr_conspeed 300`
-(300 pixels per second). Timed demos always skip the slide.
+`scr_conspeed` sets how fast the console slides, in pixels per second
+(default `2000`, Ironwail's, and saved). Set `scr_conspeed 0` to open and
+close the console instantly. Negative values also skip the slide. The old
+Hexen II slide is `scr_conspeed 300`. Timed demos always skip the slide.
 
 Adjust **Options → Display → Backdrop Dim**
 to change the contrast behind the lettering, or set it to zero to remove the
@@ -781,6 +782,11 @@ restart commands have no equivalent.
   of 1, so an older config may still hold `joy_flick_adjust_speed "1.0"`.
   Under the new meaning that makes turning crawl; fix it with
   `joy_flick_adjust_speed 30`.
+- `cl_sidespeed` and `cl_backspeed` do nothing here. Raven fixed Hexen II's
+  strafe speed at 225 and backpedal speed at 200, and changing them would
+  change how the game plays, so a Quake habit like `cl_sidespeed 350` prints
+  a notice instead. Use `cl_movespeedkey` with `+speed` or `cl_alwaysrun`
+  to change speed.
 
 ### Picture and HUD
 
@@ -1281,6 +1287,23 @@ Four settings with Ironwail's names and meanings (#1274):
 - `fly`, `fly 1`, `fly 0`: toggle flying, or turn it on or off, in single player
   at skill 0 to 2, like `noclip`. It sets nothing else, so Raven's own flight
   cheat (`impulse 39`) and the Ring of Flight still behave as they always have.
+
+## Notify fade, console speed and map visibility
+
+Ironwail's defaults, taken in #1273:
+
+- `con_notifyfade` (default `0`, saved): `1` fades the notify lines at the top
+  of the screen out over the last `con_notifyfadetime` seconds (default `0.5`)
+  instead of removing them all at once.
+- `scr_conspeed` (default `2000`, saved): see
+  [Menu size and contrast](#menu-size-and-contrast).
+- `r_novis` (default `0`, now saved): `1` draws the whole map, ignoring the
+  visibility data, for maps whose vis is broken. It is saved like upstream's,
+  so turn it back off with `r_novis 0` when you are done.
+
+`r_simd` (default `1`) is the one Ironwail saves and this engine does not. It
+only exists to check the SSE2 mipmap code against the plain code, and a saved
+`0` would keep that test running silently after a restart.
 
 ## Server tick rate
 

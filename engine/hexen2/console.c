@@ -56,12 +56,12 @@ static int con_hover_url = -1;
 
 static	cvar_t	con_notifytime = {"con_notifytime", "3", CVAR_NONE};	//seconds
 static	cvar_t	con_notifycenter = {"con_notifycenter", "0", CVAR_ARCHIVE};	/* center notify text horizontally */
-static	cvar_t	con_notifyfade = {"con_notifyfade", "1", CVAR_ARCHIVE};	/* fade notify lines over the last second instead of hard-cutting (Ironwail parity) */
+static	cvar_t	con_notifyfade = {"con_notifyfade", "0", CVAR_ARCHIVE};	/* 1 fades notify lines out over con_notifyfadetime instead of hard-cutting; off by default as upstream (#1273) */
 /* How long that fade takes, in seconds (uhexen2-a5nn.16).  The ramp was
  * hardcoded at 1.0 here; upstream makes it a cvar and so does this.  0 makes
  * the fade instantaneous, i.e. a hard cut -- the same thing con_notifyfade 0
  * gives -- so the two controls agree at their edges rather than fighting. */
-static	cvar_t	con_notifyfadetime = {"con_notifyfadetime", "1", CVAR_ARCHIVE};
+static	cvar_t	con_notifyfadetime = {"con_notifyfadetime", "0.5", CVAR_ARCHIVE};
 /* Optional cap on console line width.  0 = no cap (use full screen).
  * At 4K the natural width is ~238 cols, which is unreadable; this lets
  * the user pin a saner column count (e.g. 80, 100, 120) regardless of
@@ -753,7 +753,7 @@ void Con_DrawNotify (void)
 			clearnotify = 0;
 		scr_copytop = 1;
 
-		/* fade out over the last second; cvar 0 disables (Ironwail parity) */
+		/* fade out over the last con_notifyfadetime seconds; con_notifyfade 0 hard-cuts */
 		alpha = 1.0f;
 		if (con_notifyfade.integer && con_notifyfadetime.value > 0.0f)
 		{
