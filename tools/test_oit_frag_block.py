@@ -294,7 +294,8 @@ if oit_users < 5:
     errors.append(f"only {oit_users} functions pick an OIT program; the scan is broken")
 
 # ------------------------------------------------------------ the shader files
-ARM = re.compile(r'#ifdef OIT\s*\n\s*(?:#if[^\n]+\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n\s*)?'
+ARM = re.compile(r'#ifdef OIT\s*\n\s*(?:#if[^\n]+\n\s*#define OIT_TEX0 \d+\s*\n\s*'
+                 r'(?:#elif[^\n]+\n\s*#define OIT_TEX0 \d+\s*\n\s*)?#else\s*\n\s*)?'
                  r'#define OIT_TEX0 \d+\s*\n\s*(?:#endif\s*\n\s*)?#define OIT_UBO (\d+)\s*\n\s*'
                  r'#include "oit\.inc"\s*\n\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n')
 

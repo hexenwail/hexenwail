@@ -731,6 +731,8 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_texcreate.c
     ${COMMONDIR}/gl_vbo.c
     ${COMMONDIR}/gl_texteff.c
+    ${COMMONDIR}/gl_envmap.c
+    ${COMMONDIR}/envmap.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
 )
@@ -1607,6 +1609,14 @@ if(BUILD_TESTING)
         target_link_libraries(texteff_test PRIVATE m)
     endif()
     add_test(NAME texteff COMMAND texteff_test)
+    # Cubemap chrome's strength rule, mask name, octahedral normal, normal
+    # matrix and cube basis (#31): envmap.c includes no engine header either.
+    add_executable(envmap_test tests/envmap_test.c h2shared/envmap.c)
+    target_include_directories(envmap_test PRIVATE h2shared ${UHEXEN2_SHARED})
+    if(NOT MSVC)
+        target_link_libraries(envmap_test PRIVATE m)
+    endif()
+    add_test(NAME envmap COMMAND envmap_test)
     # vid_restart GL-context lifetime (issue #205).  Same source-text shape as
     # brush_render_state_test: the caches are file-static in TUs that need SDL
     # and the GL backend to link.

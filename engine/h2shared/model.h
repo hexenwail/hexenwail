@@ -456,6 +456,10 @@ int R_GetPimpFlags (entity_t *e, float **gsettings_out);
  * software/WebAssembly build reads this header, the GL build reads that one,
  * and cl_main.c is shared between them.  uhexen2-kd3g */
 #define XF_NO_DLIGHT		(1 << 8 )	/* don't cast a dynamic light			*/
+/* Reflect the skybox cubemap (r_skychrome, #31).  Set from misc_modelpimp
+ * spawnflag 128.  GL only; the software renderer ignores it.  Kept in step
+ * with gl_model.h for the same reason as XF_NO_DLIGHT. */
+#define XF_ENVMAP		(1 << 9 )	/* cubemap chrome				*/
 
 typedef struct qmodel_s
 {

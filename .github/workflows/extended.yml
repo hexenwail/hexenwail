@@ -671,6 +671,22 @@ jobs:
             engine/tests/texteff_test.c engine/h2shared/texteff.c -lm
           ./texteff_test
 
+      # Cubemap chrome (#31): strength rule, _reflect name, octahedral
+      # normal, normal matrix and cube basis.  envmap.c includes no engine
+      # header.
+      - name: Unit test cubemap chrome maths
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -Icommon -o envmap_test \
+            engine/tests/envmap_test.c engine/h2shared/envmap.c -lm
+          ./envmap_test
+
+      # ...and the switches that reach the draw: cvar, menu row, sampler
+      # unit on every link path, arming, instanced refusal, lmcoord normal.
+      - name: Test cubemap chrome wiring
+        run: python3 tools/test_envmap_wiring.py --mutants
+
       - name: Unit test vid_restart context lifetime
         run: |
           set -euo pipefail

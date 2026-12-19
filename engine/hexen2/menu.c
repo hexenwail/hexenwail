@@ -32,6 +32,7 @@
 #include "gl_pipeline.h"
 #include "gl_lightcluster.h"
 #include "gl_texteff.h"
+#include "gl_envmap.h"
 float Fog_GetDensity (void);
 #endif
 #include "sbar.h"
@@ -4262,7 +4263,7 @@ enum
 {
 	ADV_CROSSHAIR, ADV_SIZE, ADV_OPACITY, ADV_BLOOD, ADV_DETAIL, ADV_FOG,
 	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_SHADOWS, ADV_RUST,
-	ADV_SHINE, ADV_CHROME, ADV_ITEMS
+	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_ITEMS
 };
 
 static int advanced_cursor;
@@ -4285,7 +4286,8 @@ static const struct
 	{"Shadows", &r_shadows, "Projected model shadows; session only"},
 	{"Rust", &r_rusty, "Needs TextEff surface maps"},
 	{"Shine", &r_shiny, "Needs TextEff surface maps"},
-	{"Chrome", &r_chrome, "Needs TextEff model maps"}
+	{"Chrome", &r_chrome, "Needs TextEff model maps"},
+	{"Sky Chrome", &r_skychrome, "Skybox on _reflect skins and pimped models"}
 };
 
 static qboolean M_Advanced_IsSkip (int i)

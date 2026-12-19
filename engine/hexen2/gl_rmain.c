@@ -34,6 +34,8 @@
 #include "gl_display_math.h"
 #include "texteff.h"	/* TextEff_ChromeUV (#809) */
 #include "gl_texteff.h"	/* R_TextEff_SetupFrame (#808) */
+#include "gl_envmap.h"	/* cubemap chrome (#31) */
+#include "envmap.h"
 #include "mdl_warp_math.h"
 #include "anim_cycle.h"
 #include "cl_muzzle.h"	/* CL_Muzzle_InGunSpace (#1197) */
@@ -1263,7 +1265,8 @@ R_AliasProgram / R_SkeletalProgram
 As in Ironwail's alias shader table, the output pass (OIT or normal) and
 texture interpolation (affine or perspective) are independent. TextEff
 chrome adds a third axis: only a chromed model needs its extra varying
-and sampler. Both OIT modes use the same row; OitFrag selects the pass.
+and sampler. Cubemap chrome (#31) rides the same chrome programs, so it is
+the same axis. Both OIT modes use the same row; OitFrag selects the pass.
 
 R_AliasWarp is the per-entity half: r_softemu_mdl_warp's frame-wide answer,
 less the models whose triangles are scenery-sized (mdl_warp_math.h).  Affine
@@ -1288,7 +1291,7 @@ static const glprogram_t *R_AliasProgram (const entity_t *e)
 	};
 
 	return GL_SelectModelProgram (passes, OIT_InPass(), R_AliasWarp(e),
-				      r_texeff_live && R_TextEff_AliasChromeOn ());
+				      (r_texeff_live && R_TextEff_AliasChromeOn ()) || R_EnvMap_AliasOn ());
 }
 
 #ifndef USE_GLES
@@ -1302,7 +1305,7 @@ static const glprogram_t *R_SkeletalProgram (const entity_t *e)
 	};
 
 	return GL_SelectModelProgram (passes, OIT_InPass(), R_AliasWarp(e),
-				      r_texeff_live && R_TextEff_AliasChromeOn ());
+				      (r_texeff_live && R_TextEff_AliasChromeOn ()) || R_EnvMap_AliasOn ());
 }
 #endif
 
@@ -1613,6 +1616,42 @@ static void GL_AliasChromeUV (const aliaschrome_t *c, const float *raw, const fl
 	TextEff_ChromeUV (eye, pos, normal, c->scale, c->drift, uv);
 }
 
+/*
+=============
+GL_AliasEnvSetup
+
+Cubemap chrome (#31) for one immediate-path frame: false when the entity
+has none, which includes every fullbright re-draw (R_DrawAliasModel clears it
+for those).  Otherwise the matrix that takes a model-space normal to the eye
+space salias_frag reflects in, built from the modelview the vertices go
+through and the per-axis scale `s` those raw vertices still carry (the
+header's for MDL, unit for MD3).  GL_AliasEnvNormal then turns each vertex's
+normal into the two floats the lmcoord slot carries.
+=============
+*/
+typedef struct
+{
+	float	nm[9];
+} aliasenv_t;
+
+static qboolean GL_AliasEnvSetup (const vec3_t s, aliasenv_t *env)
+{
+	float	mv[16];
+
+	if (!R_EnvMap_AliasOn ())
+		return false;
+	GL_GetModelview (mv);
+	return EnvMap_NormalMatrix (mv, s, env->nm);
+}
+
+static void GL_AliasEnvNormal (const aliasenv_t *env, const float *normal, float *out2)
+{
+	float	eye[3];
+
+	EnvMap_Mul3 (env->nm, normal, eye);
+	EnvMap_OctEncode (eye, out2);
+}
+
 /* Quake's 162 vertex normals, for the chrome's reflection (#809). */
 static const float chrome_anorms[162][3] = {
 #include "anorms.h"
@@ -1648,13 +1687,15 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 	static float		tmp_chrome[MAX_ALIAS_STRIP_VERTS][2];
 	int			vi;
 	aliaschrome_t		chrome;
-	qboolean		do_chrome;
+	aliasenv_t		env;
+	qboolean		do_chrome, do_env;
 	static const vec3_t	md3_one = { 1.0f, 1.0f, 1.0f }, md3_zero = { 0.0f, 0.0f, 0.0f };
 
 	lastposenum = posenum;
 	/* MD3 positions are already model space once scaled by MD3_XYZ_SCALE,
 	 * which tmp_pos applies: unit scale, no origin. */
 	do_chrome = r_texeff_live && GL_AliasChromeSetup (md3_one, md3_zero, &chrome);
+	do_env = !do_chrome && GL_AliasEnvSetup (md3_one, &env);	/* #31 */
 
 	verts = (const md3Vertex_t *)((byte *)paliashdr + paliashdr->posedata);
 	verts += posenum * paliashdr->poseverts;
@@ -1768,7 +1809,7 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 				for (k = 0; k < 3; k++)
 					tmp_pos[vi][k] = verts->xyz[k] * MD3_XYZ_SCALE;
 			}
-			if (do_chrome)
+			if (do_chrome || do_env)
 			{
 				/* verts_prev has already stepped when lerping */
 				vec3_t	n;
@@ -1784,7 +1825,10 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 						n[k] = np[k] + (n[k] - np[k]) * lerpfrac;
 					VectorNormalize (n);
 				}
-				GL_AliasChromeUV (&chrome, tmp_pos[vi], n, tmp_chrome[vi]);
+				if (do_env)
+					GL_AliasEnvNormal (&env, n, tmp_chrome[vi]);
+				else
+					GL_AliasChromeUV (&chrome, tmp_pos[vi], n, tmp_chrome[vi]);
 			}
 			verts++;
 		}
@@ -1797,7 +1841,7 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 
 #define EMIT_VERT(idx) do { \
 	GL_ImmTexCoord2f(tmp_tc[idx][0], tmp_tc[idx][1]); \
-	if (do_chrome) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]); \
+	if (do_chrome || do_env) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]); \
 	GL_ImmColor4f(tmp_color[idx][0], tmp_color[idx][1], tmp_color[idx][2], tmp_color[idx][3]); \
 	GL_ImmVertex3f(tmp_pos[idx][0], tmp_pos[idx][1], tmp_pos[idx][2]); \
 } while(0)
@@ -1910,6 +1954,8 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 	aliaschrome_t	chrome;
 	qboolean	do_chrome = r_texeff_live &&
 				    GL_AliasChromeSetup (paliashdr->scale, paliashdr->scale_origin, &chrome);
+	aliasenv_t	env;
+	qboolean	do_env = !do_chrome && GL_AliasEnvSetup (paliashdr->scale, &env);	/* #31 */
 
 	GL_ImmBegin ();
 
@@ -1970,7 +2016,7 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 				tmp_pos[vi][1] = verts->v[1];
 				tmp_pos[vi][2] = verts->v[2];
 			}
-			if (do_chrome)
+			if (do_chrome || do_env)
 			{
 				/* jsHexen2 blends the two poses' normals too */
 				const float	*n1 = chrome_anorms[verts->lightnormalindex];
@@ -1987,7 +2033,10 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 				}
 				else
 					VectorCopy (n1, n);
-				GL_AliasChromeUV (&chrome, tmp_pos[vi], n, tmp_chrome[vi]);
+				if (do_env)
+					GL_AliasEnvNormal (&env, n, tmp_chrome[vi]);
+				else
+					GL_AliasChromeUV (&chrome, tmp_pos[vi], n, tmp_chrome[vi]);
 			}
 			verts++;
 		}
@@ -2006,7 +2055,7 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 			{
 #define EMIT_VERT(idx) do { \
 	GL_ImmTexCoord2f(tmp_tc[idx][0], tmp_tc[idx][1]); \
-	if (do_chrome) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]); \
+	if (do_chrome || do_env) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]); \
 	GL_ImmColor4f(tmp_color[idx][0], tmp_color[idx][1], tmp_color[idx][2], tmp_color[idx][3]); \
 	GL_ImmVertex3f(tmp_pos[idx][0], tmp_pos[idx][1], tmp_pos[idx][2]); \
 } while(0)
@@ -3383,6 +3432,26 @@ static void R_DrawAliasModel (entity_t *e)
 	 * the fullbright re-draw (the glow is emissive) and on the way out. */
 	if (r_texeff_live)
 		R_TextEff_SetAliasChrome (e);
+	/* Cubemap chrome (#31), after the TextEff chrome it displaces: both
+	 * want the immediate vertex's lmcoord slot.  The skin's _reflect mask,
+	 * or a misc_modelpimp grant with the skin's gloss as the mask. */
+	if (r_skychrome.value > 0.0f)
+	{
+		qboolean	pimp_env = (R_GetPimpFlags (e, NULL) & XF_ENVMAP) != 0;
+
+		if (skinnum >= 0 && skinnum < 100 && skinnum < paliashdr->numskins)
+		{
+			int	anim_env = (int)(cl.time*10) & 3;
+
+			R_EnvMap_SetAlias (pimp_env, paliashdr->gl_reflect_texturenum[skinnum][anim_env],
+					   paliashdr->gl_gloss_texturenum[skinnum][anim_env],
+					   paliashdr->gl_orm[skinnum][anim_env]);
+		}
+		else
+			R_EnvMap_SetAlias (pimp_env, 0, 0, false);
+	}
+	else
+		R_EnvMap_ClearAlias ();
 
 	/* Once per draw, and both passes draw this pair: the glow has to sit on
 	 * the blend the skin under it was drawn at. #493. */
@@ -3463,6 +3532,7 @@ static void R_DrawAliasModel (entity_t *e)
 			R_ClearAliasMaterial ();
 			if (r_texeff_live)
 				R_TextEff_ClearAliasChrome ();	/* #809, same reasoning */
+			R_EnvMap_ClearAlias ();		/* #31, same reasoning */
 
 			model_fullbright_pass = true;
 			R_SetupAliasFrame (e, paliashdr, lerp_prevpose, lerp_pose, lerp_blend);
@@ -3541,6 +3611,7 @@ static void R_DrawAliasModel (entity_t *e)
 		R_ClearAliasMaterial();		/* uhexen2-4kcb, same reasoning */
 		if (r_texeff_live)
 			R_TextEff_ClearAliasChrome ();	/* #809, same reasoning */
+		R_EnvMap_ClearAlias ();		/* #31, same reasoning */
 	}
 
 	GL_PopMatrix();
@@ -4171,6 +4242,9 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * (only the anorm index for the shadedots lookup), so a chrome model
 	 * takes R_DrawAliasModel instead.  Never true with r_chrome 0. */
 	if (r_texeff_live && R_TextEff_ChromeWanted (clmodel))
+		return false;
+	/* Cubemap chrome (#31) streams the normal the same way. */
+	if (r_skychrome.value > 0.0f && R_EnvMap_Wanted (clmodel, R_GetPimpFlags (e, NULL)))
 		return false;
 
 	/* The instanced draw picks one program, affine or not, for every batch.

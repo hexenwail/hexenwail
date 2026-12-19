@@ -393,7 +393,7 @@ jobs:
           for k in md3 md5; do
             nix develop --command sh -c "cc -o ${k}check \
               engine/tests/$k/${k}check.c engine/h2shared/${k}mesh.c \
-              engine/h2shared/gl_alias_skin.c \
+              engine/h2shared/gl_alias_skin.c engine/h2shared/envmap.c \
               common/strlcpy.c common/qsnprint.c \
               -Iengine/hexen2 -Iengine/h2shared -Icommon \
               -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

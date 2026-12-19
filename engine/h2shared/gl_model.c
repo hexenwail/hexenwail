@@ -4000,6 +4000,9 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 	/* An embedded diffuse can still have material maps. */
 	Mod_LoadMaterialMaps (name, NULL, &hdr->gl_norm_texturenum[i][slot],
 			      &hdr->gl_gloss_texturenum[i][slot], &hdr->gl_orm[i][slot]);
+	hdr->gl_reflect_texturenum[i][slot] = Mod_LoadReflectMap (name);	/* #31 */
+	if (hdr->gl_reflect_texturenum[i][slot])
+		mod->envmap_skin = true;
 }
 
 static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
@@ -4020,6 +4023,7 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 	if (!defer)
 	{
 		mod->skin_soft_alpha = mod->skin_replaced = false;
+		mod->envmap_skin = false;
 		q_strlcpy (base, mod->name, sizeof(base));
 		dot = strrchr (base, '.');
 		if (dot)
@@ -4074,6 +4078,7 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 				hdr->gl_norm_texturenum[i][j] = hdr->gl_norm_texturenum[i][j - count];
 				hdr->gl_gloss_texturenum[i][j] = hdr->gl_gloss_texturenum[i][j - count];
 				hdr->gl_orm[i][j] = hdr->gl_orm[i][j - count];
+				hdr->gl_reflect_texturenum[i][j] = hdr->gl_reflect_texturenum[i][j - count];
 			}
 		}
 	}
@@ -4123,6 +4128,7 @@ static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
 		memcpy (live->gl_norm_texturenum, work.gl_norm_texturenum, n * sizeof(work.gl_norm_texturenum[0]));
 		memcpy (live->gl_gloss_texturenum, work.gl_gloss_texturenum, n * sizeof(work.gl_gloss_texturenum[0]));
 		memcpy (live->gl_orm, work.gl_orm, n * sizeof(work.gl_orm[0]));
+		memcpy (live->gl_reflect_texturenum, work.gl_reflect_texturenum, n * sizeof(work.gl_reflect_texturenum[0]));
 	}
 	return live;
 }
@@ -4134,7 +4140,11 @@ aliashdr_t *Mod_AliasForDraw (qmodel_t *mod)
 	aliashdr_t *hdr = (aliashdr_t *)Mod_Extradata (mod);
 
 	if (mod->cache_is_hunk)
+	{
 		Mod_EnsureMeshSkin (hdr, mod->name);
+		if (hdr->gl_reflect_texturenum[0][0])
+			mod->envmap_skin = true;	/* #31 */
+	}
 	else if (mod->pending_skins)
 		hdr = Mod_UpdateAliasSkins (mod, hdr, mod->pending_skins);
 	return hdr;
@@ -5466,7 +5476,11 @@ static void Mod_Print (void)
 			if (mod->ex_flags & XF_MISSILE_GLOW)	MOD_Printf (FH, " MISSILE_GLOW");
 			if (mod->ex_flags & EF_ILLUMINATE)	MOD_Printf (FH, " ILLUMINATE");
 			if (mod->ex_flags & XF_NO_DLIGHT)	MOD_Printf (FH, " NO_DLIGHT");
+			if (mod->ex_flags & XF_ENVMAP)		MOD_Printf (FH, " ENVMAP");
 		}
+		/* A loaded _reflect mask: the other route to cubemap chrome (#31). */
+		if (mod->type == mod_alias && mod->envmap_skin)
+			MOD_Printf (FH, " REFLECT_MASK");
 		MOD_Printf (FH, "\n");
 	}
 	if (FH)

@@ -448,6 +448,39 @@ skin, use that filename for the maps too.
 `r_materialmaps 0` disables the effect and skips loading the maps. If it
 was off when the model loaded, enable it and reload the map.
 
+### Sky chrome on models (`_reflect`)
+
+A model can reflect the map's skybox, like polished metal or glass. Mark
+where with a `_reflect` mask, DarkPlaces' name for it, beside the skin the
+way `_gloss` sits: `models/gauntlet_0_reflect.png` for skin 0 of
+`gauntlet.mdl`, or `models/armor_reflect.png` beside an MD3 or MD5 skin.
+Each texel's colour is how much of the sky that texel reflects, in that
+tint: black reflects nothing, white the full sky.
+
+It is off by default, so models look as they always have:
+
+```
+r_skychrome 1         // 0 off; 1 full strength, up to 4
+```
+
+or **Options > Display > Advanced Graphics > Sky Chrome**.
+
+- The sky is the skybox the map or the `sky` command loaded, turning with
+  it under `r_skybox_speed`. A map with Hexen II's scrolling sky, or `sky ""`, has no
+  skybox, so models reflect a dim grey-blue sky instead: still shiny,
+  never a wrong picture.
+- The reflection is added to the skin before lighting, so a chrome model in
+  shadow stays dark and a lit one brightens.
+- A `misc_modelpimp` with spawnflag 128 chromes a model that has no mask (see
+  [docs/MODELPIMP.md](docs/MODELPIMP.md)). The mask then comes from the
+  skin's `_gloss` map if it has one, or covers the whole skin.
+- On a model that also takes jsHexen2's `r_chrome`, the sky chrome wins.
+- The mask loads with the other material maps, so `r_materialmaps 0` skips
+  it; reload the map after turning that back on. `r_skychrome` itself takes
+  effect at once.
+- Desktop GL, the GLES/WebGL2 tier and `-gpu` all draw it. The software
+  renderer does not.
+
 ### Sky layers and sprite frames
 
 The classic scrolling sky has two layers: a solid one behind and a masked one

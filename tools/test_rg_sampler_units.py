@@ -88,6 +88,7 @@ SHADERS = "engine/shaders"
 CONST_HEADERS = ("engine/h2shared/gl_shader.h", "engine/h2shared/gl_lightcluster.h",
                  "engine/h2shared/gl_shadow.h", "engine/h2shared/gl_texbind.h",
                  "engine/h2shared/gl_texteff.h",   # TEXEFF_*_TMU (#808)
+                 "engine/h2shared/gl_envmap.h",    # ENVMAP_TMU (#31)
                  # SSAO_TEX_UNIT, the composite's first unit (#340 P5a-1)
                  "engine/h2shared/gl_ssao.c")
 SCAN_DIRS = ("engine/h2shared", "engine/hexen2", "engine/hexenworld")
@@ -105,6 +106,7 @@ RAW_PROGRAMS = set()
 # Files whose functions set sampler units through the seam.
 SETUP_FILES = (SHADER_C, SHADOW_C, "engine/h2shared/gl_postprocess.c", "engine/h2shared/gl_ssao.c",
                "engine/h2shared/gl_texteff.c",   # R_TextEff_InitProgram (#808)
+               "engine/h2shared/gl_envmap.c",    # R_EnvMap_InitProgram (#31)
                "engine/h2shared/gl_worldcull.c")
 
 # The unit each sampler is bound at, as the C spells it.
@@ -122,6 +124,9 @@ CANON.update({
     "u_shinytex": "TEXEFF_SHINY_TMU", "u_rustytex": "TEXEFF_RUSTY_TMU",
     "u_chrometex": "TEXEFF_SHINY_TMU",
     "u_watertex": "TEXEFF_RUSTY_TMU",
+    # the cubemap chrome's cube (gl_envmap.c, #31): its own unit, since a
+    # cube and a 2D sampler must never share one in a draw
+    "u_envmap": "ENVMAP_TMU",
     # unit 1, which no program declaring it also uses (gl_shader.c, uhexen2-mf9u)
     "u_soft_depth": "1",
     # the post-process chain (gl_postprocess.c, #340 P4a-1): the composited

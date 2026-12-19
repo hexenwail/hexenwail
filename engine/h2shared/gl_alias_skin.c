@@ -14,6 +14,7 @@
 #include "gl_model.h"
 #include "img_load.h"
 #include "gl_shader.h"
+#include "envmap.h"
 
 /* Even embedded BSP and MDL art can have sidecars. Mesh models use the
  * resolved skin path. Keep the GL cache key distinct for each encoding. */
@@ -42,6 +43,25 @@ void Mod_LoadMaterialMaps (const char *name, const char *modelname,
 		*gloss_out = GL_LoadReplacement (matname, &mat, TEX_MIPMAP);
 		IMG_FreeReplacement (&mat);
 	}
+}
+
+/* DarkPlaces' reflection mask (#31), under the same switch as the other
+ * material sidecars: a model skin only, so no modelname, and compressed
+ * containers allowed like _gloss, which it stands beside. */
+GLuint Mod_LoadReflectMap (const char *name)
+{
+	imgreplace_t	mat;
+	char		matname[MAX_QPATH];
+	GLuint		tex = 0;
+
+	if (!r_materialmaps.integer || !EnvMap_MaskName (matname, sizeof(matname), name))
+		return 0;
+	if (IMG_LoadReplacement (matname, NULL, true, &mat))
+	{
+		tex = GL_LoadReplacement (matname, &mat, TEX_MIPMAP);
+		IMG_FreeReplacement (&mat);
+	}
+	return tex;
 }
 
 /* Exporters may include the source art extension. IMG_LoadExternalTexture
@@ -75,7 +95,7 @@ void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname)
 	byte		*rgba;
 	int		w, h, i;
 	qboolean	has_alpha, orm = false;
-	GLuint		tex, fbtex = 0, norm = 0, gloss = 0;
+	GLuint		tex, fbtex = 0, norm = 0, gloss = 0, reflect = 0;
 
 	if (!hdr->mesh_skin_pending)
 		return;
@@ -112,6 +132,7 @@ void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname)
 			IMG_FreeReplacement (&glow);
 		}
 		Mod_LoadMaterialMaps (path, NULL, &norm, &gloss, &orm);
+		reflect = Mod_LoadReflectMap (path);
 	}
 	else
 	{
@@ -133,5 +154,6 @@ void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname)
 		hdr->gl_norm_texturenum[0][i] = norm;
 		hdr->gl_gloss_texturenum[0][i] = gloss;
 		hdr->gl_orm[0][i] = orm;
+		hdr->gl_reflect_texturenum[0][i] = reflect;
 	}
 }

@@ -73,6 +73,9 @@ VERT_OUT(6) flat out float v_dlightscale;
  * (texteff.inc ChromeUV), the eye in this model's space from C
  * (R_TextEff_BindAliasChrome).  Read only where u_alias_chrome > 0. */
 VERT_OUT(7) TCQUAL out highp vec2 v_chromeuv;
+/* Cubemap chrome (#31): the skinned normal in eye space, like v_matpos.
+ * Read only where u_alias_envmap > 0. */
+VERT_OUT(8) out highp vec3 v_envnormal;
 #endif
 
 #ifdef TEXEFF
@@ -131,6 +134,9 @@ void main() {
     v_chromeuv = vec2(0.0);
     if (u_chrome_on > 0.5)
         v_chromeuv = ChromeUV(u_chrome_eye, skinned_pos, skinned_normal, u_chrome_scale, u_chrome_drift);
+    /* The inverse transpose keeps the normal perpendicular under a
+     * drawflags axis scale (SCALE_TYPE_ZONLY and friends). */
+    v_envnormal = transpose(inverse(mat3(u_modelview))) * skinned_normal;
 #endif
     gl_Position = u_mvp * vec4(skinned_pos, 1.0);
     VK_FLIP_Y()

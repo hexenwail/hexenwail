@@ -33,6 +33,7 @@
 #include "gl_sky.h"
 #include "gl_pipeline.h"	/* R_SetClearColor */
 #include "gl_texteff.h"	/* R_TextEff_Init, R_TextEff_Apply after a purge (#808) */
+#include "gl_envmap.h"	/* R_EnvMap_Init (#31) */
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
 #include "menu_quake.h"	/* MQ_ArtPurged */
@@ -480,6 +481,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_caustics);
 	Cvar_RegisterVariable (&r_caustics_intensity);
 	R_TextEff_Init ();	/* after r_caustics_intensity, which it aliases (#808) */
+	R_EnvMap_Init ();	/* #31 */
 	Cvar_RegisterVariable (&r_novis);
 	Cvar_RegisterVariable (&r_lerpmodels);
 	Cvar_RegisterVariable (&r_lerpmodels_quake);

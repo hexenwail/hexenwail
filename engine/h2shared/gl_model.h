@@ -496,6 +496,9 @@ typedef struct {
 	GLuint		gl_norm_texturenum[MAX_SKINS][4];	// _norm / _bump normal map
 	GLuint		gl_gloss_texturenum[MAX_SKINS][4];	// _orm or _gloss
 	qboolean	gl_orm[MAX_SKINS][4];
+	/* The DarkPlaces "_reflect" mask, 0 for none: a skin with one reflects
+	 * the skybox under r_skychrome, scaled per texel by its rgb (#31). */
+	GLuint		gl_reflect_texturenum[MAX_SKINS][4];
 	/* Which alias_gpu_meshes[] slot is this model's, and for which
 	 * generation of that table (GL_FreeAliasGPUMeshes starts a new one).
 	 * Carried in the header rather than looked up by its address: the
@@ -599,6 +602,9 @@ extern	aliashdr_t	*pheader;
 
 void Mod_LoadMaterialMaps (const char *name, const char *modelname,
 			   GLuint *norm_out, GLuint *gloss_out, qboolean *orm_out);
+/* An alias skin's "_reflect" mask (#31), 0 when there is none or
+ * r_materialmaps is off. */
+GLuint Mod_LoadReflectMap (const char *name);
 /* Pass NULL for shader to reload the mesh's original skin and sidecars. */
 void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *modelname, const char *shader);
 void Mod_EnsureMeshSkin (aliashdr_t *hdr, const char *modelname);
@@ -762,6 +768,10 @@ int R_GetEntityModelFlags (entity_t *e);
  * out of the dlight set and let the baked lightmap carry it.  Set from
  * misc_modelpimp spawnflag 64.  uhexen2-kd3g */
 #define XF_NO_DLIGHT		(1 << 8 )	/* don't cast a dynamic light			*/
+/* Reflect the skybox cubemap (r_skychrome, gl_envmap.h, #31).  Set from
+ * misc_modelpimp spawnflag 128; a skin's _reflect mask does the same without
+ * it.  The software renderer ignores it. */
+#define XF_ENVMAP		(1 << 9 )	/* cubemap chrome				*/
 
 typedef struct qmodel_s
 {
@@ -923,6 +933,11 @@ typedef struct qmodel_s
 	 * for these flags", and why EF_HOLEY models were unaffected: only
 	 * EF_SPECIAL_TRANS reverses the func.  uhexen2-4y6w. */
 	qboolean	skin_replaced;
+
+	/* Any of this model's skins shipped a _reflect mask (#31).  The
+	 * instanced collector reads it to send the model to R_DrawAliasModel,
+	 * which alone draws cubemap chrome.  Set by Mod_LoadAllSkins. */
+	qboolean	envmap_skin;
 
 	/* Flood-filled MDL skin records awaiting their first draw. Owned by
 	 * the model, not the movable cache entry or the file's temp hunk. */

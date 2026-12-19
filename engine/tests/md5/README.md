@@ -27,7 +27,7 @@ vertices land at `(0,0,0)`, `(0,0,10)` and `(0,-10,10)`.
 ```bash
 nix develop --command gcc -o /tmp/md5check \
     engine/tests/md5/md5check.c engine/h2shared/md5mesh.c \
-    engine/h2shared/gl_alias_skin.c \
+    engine/h2shared/gl_alias_skin.c engine/h2shared/envmap.c \
     common/strlcpy.c common/qsnprint.c \
     -Iengine/hexen2 -Iengine/h2shared -Icommon \
     -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

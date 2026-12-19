@@ -17,6 +17,7 @@
 #include "gl_shader.h"		/* UBO_BINDING_VERT / _FRAG / _ALIAS_FRAG / _ALIAS_VERT / _WORLD_FRAG / _OIT_FRAG */
 #include "gl_uniforms.h"
 #include "gl_texteff.h"		/* R_TextEff_BindUnits */
+#include "gl_envmap.h"		/* R_EnvMap_BindAlias (#31) */
 #ifdef USE_SDL_GPU
 #include "rg_device.h"
 #endif
@@ -99,7 +100,7 @@ static qboolean		ofrag_layout_checked;
  * 4 vec4, 1 mat4 + 8 vec4, and 1 ivec4. */
 COMPILE_TIME_ASSERT(vertparams_size, sizeof(r_vertparams_t) == 4 * 64 + 7 * 16);
 COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 10 * 16);
-COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16);
+COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16 + 64);
 COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 4 * 16);
 COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 8 * 16);
 COMPILE_TIME_ASSERT(oitfrag_size, sizeof(r_oitfrag_t) == 16);
@@ -317,6 +318,9 @@ void R_SetAliasCausticsU (float intensity, float time)
 	R_TextEff_BindUnits ();
 	if (r_texeff_live)
 		R_TextEff_BindAliasChrome ();
+	/* After the TextEff chrome: an entity with cubemap chrome puts its mask
+	 * on the unit that one just bound (gl_envmap.h). */
+	R_EnvMap_BindAlias ();
 }
 
 void R_SetCausticsTexture (float textured, float uvscale)
@@ -423,7 +427,22 @@ void R_SetAliasLightDirU (const float *dir3)
 
 void R_SetAliasChromeU (float strength2)
 {
-	if (RU_Set4(aliasfrag.chrome, strength2, 0.0f, 0.0f, 0.0f))
+	/* .x only: .y is the cubemap chrome's (#31), written beside it. */
+	if (aliasfrag.chrome[0] != strength2)
+	{
+		aliasfrag.chrome[0] = strength2;
+		afrag_dirty = true;
+	}
+}
+
+void R_SetAliasEnvmapU (float strength, const float *basis16)
+{
+	if (aliasfrag.chrome[1] != strength)
+	{
+		aliasfrag.chrome[1] = strength;
+		afrag_dirty = true;
+	}
+	if (basis16 && RU_SetMat(aliasfrag.envbasis, basis16))
 		afrag_dirty = true;
 }
 
