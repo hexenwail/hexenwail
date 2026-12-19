@@ -166,6 +166,10 @@ cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 
 cvar_t	samelevel = {"samelevel", "0", CVAR_NONE};
 cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
+/* The 2021 Quake rerelease's progs read these (Ironwail host.c); nothing in
+ * the engine does.  campaign 1 is the rerelease's episode-select mode. */
+cvar_t	campaign = {"campaign", "0", CVAR_NONE};
+cvar_t	horde = {"horde", "0", CVAR_NONE};
 
 cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
 /* Mapper mode: stop hiding authoring mistakes.  Ironwail's map_checks, name
@@ -571,6 +575,8 @@ static void Host_InitLocal (void)
 	Cvar_SetCallback (&teamplay, Host_Callback_Notify);
 	Cvar_RegisterVariable (&samelevel);
 	Cvar_RegisterVariable (&noexit);
+	Cvar_RegisterVariable (&campaign);
+	Cvar_RegisterVariable (&horde);
 	Cvar_SetCallback (&noexit, Host_Callback_Notify);
 	Cvar_RegisterVariable (&skill);
 	Cvar_RegisterVariable (&cl_titlestats);

@@ -152,6 +152,7 @@ static void *PR_QuakeGlobal (const char *name, etype_t type)
 static void PR_BindQuakeABI (void)
 {
 	PR_RemapQuakeFields ();
+	PR_BindQuakeBuiltins ();	/* the 2021 rerelease's (#1291) */
 
 #define BIND(t,m) sv_globals.m = PR_QuakeGlobal (#m, ev_##t)
 	BIND(entity, self);

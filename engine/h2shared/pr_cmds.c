@@ -24,6 +24,7 @@
 #include "quake_tent.h"
 #ifndef H2W
 #include "localization.h"
+#include "q_ctype.h"
 #endif
 #ifdef PLATFORM_WINDOWS
 #include <windows.h>
@@ -3886,6 +3887,23 @@ static void PF_cos (void)
 }
 #endif	/* QUAKE2 */
 
+/* HexenWorld's #101; Quake's progs reach it as #81 (PF_QuakeStof, #1291). */
+/*
+==============
+PF_stof
+
+float(string s) stof
+==============
+*/
+static void PF_stof (void)
+{
+	const char	*s;
+
+	s = G_STRING(OFS_PARM0);
+
+	G_FLOAT(OFS_RETURN) = atof(s);
+}
+
 #ifdef H2W
 /*
 ==============
@@ -3951,22 +3969,6 @@ static void PF_infokey (void)
 		value = "";
 
 	RETURN_STRING(value);
-}
-
-/*
-==============
-PF_stof
-
-float(string s) stof
-==============
-*/
-static void PF_stof (void)
-{
-	const char	*s;
-
-	s = G_STRING(OFS_PARM0);
-
-	G_FLOAT(OFS_RETURN) = atof(s);
 }
 
 
@@ -5062,6 +5064,137 @@ static void PF_update_ex_item(void)
 #endif	/* !H2W */
 
 
+
+#ifndef H2W
+/*
+===============================================================================
+
+	THE 2021 QUAKE RERELEASE'S BUILTINS (#1291)
+
+Ironwail d5979e28, pr_cmds.c "2021 re-release" (PF_finalefinished,
+PF_CheckPlayerEXFlags, PF_walkpathtogoal, PF_localsound) and pr_builtindefs,
+pr_edict.c PR_InitBuiltins.  Quake's progs alone reach them: Hexen II's
+numbers stop at #130, and PR_BindQuakeBuiltins points only a Quake image's
+calls past it.
+
+===============================================================================
+*/
+
+/* A Hexen II progs that calls past #130 meets PF_Fixme's error, as before. */
+static qboolean PF_QuakeOnly (void)
+{
+	if (PF_QuakeProgs ())
+		return true;
+	PR_RunError ("unimplemented builtin");
+	return false;
+}
+
+/* float() finaleFinished: the rerelease's ending asks whether its own
+ * finale screen is done.  Ironwail answers 0, and so does this. */
+static void PF_finaleFinished (void)
+{
+	if (PF_QuakeOnly ())
+		G_FLOAT(OFS_RETURN) = 0;
+}
+
+/* float(entity player) CheckPlayerEXFlags: the rerelease client's player
+ * settings (weapon swap order).  None here; Ironwail answers 0 too. */
+static void PF_CheckPlayerEXFlags (void)
+{
+	if (PF_QuakeOnly ())
+		G_FLOAT(OFS_RETURN) = 0;
+}
+
+/* float(string s) stof, the rerelease's #81: HexenWorld's #101. */
+static void PF_QuakeStof (void)
+{
+	if (PF_QuakeOnly ())
+		PF_stof ();
+}
+
+/* float(float dist, vector goal) walkpathtogoal: path monsters along the
+ * rerelease's nav nodes.  0 is PATH_ERROR, on which ai_pathtogoal falls
+ * back to movetogoal, Quake's own chase; Ironwail answers the same. */
+static void PF_walkpathtogoal (void)
+{
+	if (PF_QuakeOnly ())
+		G_FLOAT(OFS_RETURN) = 0;
+}
+
+/* void(entity client, string sample) localsound: a sound only that client
+ * hears.  Ironwail sends svc_localsound, which Hexen II's protocol lacks;
+ * the client's own `play' (snd_dma.c S_Play) is the same thing -- a local,
+ * unspatialised sound -- and every Hexen II client has it.  As Ironwail,
+ * the sample must be precached; PR_SoundToPlay picks the copy sound()
+ * would, so in the cross modes a Quake sample plays as its "quake:" name.
+ * The name is quoted, because the console splits a word at ':', and must
+ * hold nothing that could end the quotes or the command. */
+static void PF_localsound (void)
+{
+	const char	*sample, *name, *c;
+	client_t	*client;
+	int		entnum;
+
+	if (!PF_QuakeOnly ())
+		return;
+	entnum = G_EDICTNUM(OFS_PARM0);
+	sample = G_STRING(OFS_PARM1);
+	if (entnum < 1 || entnum > SV_MAXCLIENTS)
+	{
+		Con_Printf ("tried to localsound to a non-client\n");
+		return;
+	}
+	for (c = sample; *c; c++)
+	{
+		if (!(q_isalnum (*c) || *c == '_' || *c == '-' || *c == '.' || *c == '/'))
+		{
+			Con_Printf ("SV_LocalSound: %s is not a sound name\n", sample);
+			return;
+		}
+	}
+	name = PR_SoundToPlay (sample);
+	if (!sample[0] || !PR_SoundPrecached (name))
+	{
+		Con_Printf ("SV_LocalSound: %s not precached\n", sample);
+		return;
+	}
+	client = &svs.clients[entnum - 1];
+	if (!client->active)
+		return;
+	MSG_WriteByte (&SV_NETMSG(client), svc_stufftext);
+	MSG_WriteString (&SV_NETMSG(client), va("play \"%s\"\n", name));
+}
+
+/* What a Quake image's builtin #0 functions are bound to by name, and its
+ * numbered ones whose number means something else in Hexen II's table.
+ * Ironwail binds a #0 function by its name (pr_edict.c PR_InitBuiltins);
+ * the rerelease's update 3 declares bprint, sprint, centerprint,
+ * finaleFinished, localsound, CheckPlayerEXFlags and walkpathtogoal so.
+ * Its first release numbered finaleFinished #79 and localsound #80, and it
+ * calls stof #81 and checkextension #99: Hexen II's plaque_draw, rain_go,
+ * particleexplosion and matchAngleToSlope.  ex_draw_* and ex_bot_* stay
+ * unbound, as in Ironwail: debug drawing and the rerelease's bots. */
+static const struct
+{
+	const char	*name;		/* a #0 function's name, or NULL */
+	int		number;		/* a numbered call to move, or 0 */
+	builtin_t	func;
+} pr_quake_rerelease[] =
+{
+	{ "ex_centerprint",		0,	PF_centerprint },
+	{ "ex_bprint",			0,	PF_bprint },
+	{ "ex_sprint",			0,	PF_sprint },
+	{ "ex_finalefinished",		0,	PF_finaleFinished },
+	{ "ex_CheckPlayerEXFlags",	0,	PF_CheckPlayerEXFlags },
+	{ "ex_walkpathtogoal",		0,	PF_walkpathtogoal },
+	{ "ex_localsound",		0,	PF_localsound },
+	{ "finaleFinished",		79,	PF_finaleFinished },
+	{ "localsound",			80,	PF_localsound },
+	{ "stof",			81,	PF_QuakeStof },
+	{ "checkextension",		99,	PF_checkextension },
+};
+#endif	/* !H2W */
+
 static builtin_t pr_builtin[] =
 {
 	PF_Fixme,
@@ -5293,10 +5426,80 @@ static builtin_t pr_builtin[] =
 	/* Common to every build, which is the whole point of the number.
 	 * uhexen2-a5nn.35 */
 	PF_checkextension,	// 130
+
+#ifndef H2W
+	/* the 2021 Quake rerelease's, for Quake's progs alone (#1291) */
+	PF_finaleFinished,	// 131
+	PF_CheckPlayerEXFlags,	// 132
+	PF_walkpathtogoal,	// 133
+	PF_localsound,		// 134
+	PF_QuakeStof,		// 135
+#endif
 };
 
 const builtin_t *pr_builtins = pr_builtin;
 int pr_numbuiltins = sizeof(pr_builtin) / sizeof(pr_builtin[0]);
+
+#ifndef H2W
+/* The slot in pr_builtin[] that holds `func', or 0 (PF_Fixme). */
+static int PR_BuiltinNumber (builtin_t func)
+{
+	int	i;
+
+	for (i = 1; i < pr_numbuiltins; i++)
+	{
+		if (pr_builtin[i] == func)
+			return i;
+	}
+	return 0;
+}
+
+/* The pr_quake_rerelease entry a Quake function binds to, or -1: a #0
+ * function (no statements, parameters or locals, as Ironwail tests) by its
+ * name, a numbered one by the number it calls.  The name is matched without
+ * case: Ironwail spells ex_finalefinished in lower case while the
+ * rerelease's defs.qc declares ex_finaleFinished, and a progs compiled
+ * either way must bind.  Pure over its arguments, so
+ * test_quake_rerelease_builtins.py compiles it. */
+int PR_QuakeRereleaseEntry (int first_statement, int parm_start, int locals,
+			    const char *name)
+{
+	size_t	i;
+
+	for (i = 0; i < sizeof(pr_quake_rerelease) / sizeof(pr_quake_rerelease[0]); i++)
+	{
+		if (first_statement == 0 && !parm_start && !locals && name &&
+		    pr_quake_rerelease[i].name && !q_strcasecmp (name, pr_quake_rerelease[i].name))
+			return (int) i;
+		if (first_statement < 0 && pr_quake_rerelease[i].number &&
+		    -first_statement == pr_quake_rerelease[i].number)
+			return (int) i;
+	}
+	return -1;
+}
+
+/* Called by PR_BindQuakeABI while the Quake image is the current one, so its
+ * functions and strings are still its own: point every rerelease call at
+ * the Hexen II slot that does what the rerelease means. */
+void PR_BindQuakeBuiltins (void)
+{
+	int	i, e, bound = 0;
+
+	for (i = 0; i < progs->numfunctions; i++)
+	{
+		dfunction_t *f = &pr_functions[i];
+
+		e = PR_QuakeRereleaseEntry (f->first_statement, f->parm_start, f->locals,
+					    f->first_statement ? NULL : PR_GetString (f->s_name));
+		if (e < 0)
+			continue;
+		f->first_statement = -PR_BuiltinNumber (pr_quake_rerelease[e].func);
+		bound++;
+	}
+	if (bound)
+		Con_DPrintf ("Quake progs: %d rerelease builtin(s) bound\n", bound);
+}
+#endif
 
 #ifndef H2W
 /* Mode 2 (#1174): Hexen II's worldspawn owns the map, so Quake's never
