@@ -372,6 +372,9 @@ jobs:
       - name: The realtime world term lights a pixel as light.exe lit its luxel
         run: python3 tools/test_rtlights_world.py
 
+      - name: The map's lights cast shadows through the cube maps
+        run: python3 tools/test_rtlights_shadow.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

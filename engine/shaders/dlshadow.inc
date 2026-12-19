@@ -27,10 +27,11 @@
  * under a unit).
  *
  * WHICH LIGHTS HAVE ONE.  At most DLSHADOW_MAX_MAPS of a frame's lights
- * (r_shadow_maxlights), chosen and cached by gl_shadow.c.  u_dlsmask has light
+ * (r_shadow_maxlights dynamic ones, and r_rtworld_shadow_maps of the map's own
+ * under r_rtworld, #158), chosen and cached by gl_shadow.c.  u_dlsmask has light
  * i's bit set when it has a map; the k-th mapped light in ascending light
  * index -- k is the popcount of the mask below i -- has its map at layer
- * (u_dlslayers[k >> 3] >> 4 * (k & 7)) & 15, so the layer a light's map lives
+ * (u_dlslayers[k >> 4][(k >> 2) & 3] >> 8 * (k & 3)) & 255, so the layer a light's map lives
  * in is free to stay put in the cache while the lights around it come and go.
  * A light without a bit is unshadowed, exactly as before this existed, so the
  * light order the dark-light clamp depends on (world_dlight.inc) is untouched:
@@ -65,19 +66,20 @@
 #else
   #define DLSHADOW_SET3_SLOT	DLSHADOW_UBO_SLOT
 #endif
-#define DLSHADOW_MAX_MAPS	16
+#define DLSHADOW_MAX_MAPS	64
 
 /* GL binding point 15 (UBO_BINDING_DLSHADOW), assigned from C. */
 FRAG_UBO(DLSHADOW_SET3_SLOT) uniform DlShadow {
     highp ivec4 u_dlsmask;      /*   0  bit i & 31 of word i >> 5: light i has a map */
-    highp ivec4 u_dlslayers;    /*  16  4-bit map layer of the k-th mapped light, 8 per word */
-    highp vec4  u_dlsparams;    /*  32  x 1 = any light has a map, y bias in units,
+    highp ivec4 u_dlslayers[4]; /* DLSHADOW_MAX_MAPS / 16 */
+                                /*  16  8-bit map layer of the k-th mapped light, 4 per int */
+    highp vec4  u_dlsparams;    /*  80  x 1 = any light has a map, y bias in units,
                                  *      z bias per unit of distance, w normal
                                  *      offset per unit of distance */
     highp vec4  u_dlsorigin[DLSHADOW_MAX_MAPS];
-                                /*  48  per layer: xyz the origin it was drawn from,
+                                /*  96  per layer: xyz the origin it was drawn from,
                                  *      w 1 / the radius it was drawn with */
-};                              /* 304 bytes */
+};                              /* 1120 bytes */
 
 /* The world position of eye-space p; see the header for why the transpose. */
 highp vec3 DlShadowWorldPos(highp vec3 p) {
@@ -126,7 +128,7 @@ float DlShadowFactor(int i, highp vec3 wp, highp vec3 nw) {
     int k = bitCount(bits & (bit - 1u));
     for (int w = 0; w < (i >> 5); w++)
         k += bitCount(uint(u_dlsmask[w]));
-    int layer = (u_dlslayers[k >> 3] >> (4 * (k & 7))) & 15;
+    int layer = (u_dlslayers[k >> 4][(k >> 2) & 3] >> (8 * (k & 3))) & 255;
     highp vec4 o = u_dlsorigin[layer];
     highp vec3 d = wp - o.xyz;
     highp float dist = length(d);

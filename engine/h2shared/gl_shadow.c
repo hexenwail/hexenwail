@@ -112,6 +112,7 @@
 #include "gl_pipeline.h"
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
+#include "r_rtlights.h"	/* R_RTLights_Shading: the map lights take maps too (#158) */
 #include "gl_vbo.h"	/* the draws, multi-draw included (#340 P6a) */
 #include "gl_fbo.h"	/* the layer-face framebuffers (#340 P6a) */
 #ifdef USE_SDL_GPU
@@ -132,6 +133,11 @@ cvar_t	r_shadow_cache = {"r_shadow_cache", "1", CVAR_NONE};	/* 0: redraw every f
 cvar_t	r_shadow_debug = {"r_shadow_debug", "0", CVAR_NONE};
 /* 1: the world and the opaque brush entities cast; 2: the alias models too (P6). */
 cvar_t	r_shadow_casters = {"r_shadow_casters", "1", CVAR_ARCHIVE};
+/* The map's realtime lights (#158 slice 3), while r_rtworld shades: their
+ * own map count and redraw budget, in the same array as the dynamic lights'. */
+cvar_t	r_rtworld_shadows = {"r_rtworld_shadows", "1", CVAR_ARCHIVE};
+cvar_t	r_rtworld_shadow_maps = {"r_rtworld_shadow_maps", "56", CVAR_ARCHIVE};
+cvar_t	r_rtworld_shadow_updates = {"r_rtworld_shadow_updates", "16", CVAR_ARCHIVE};
 
 #ifndef USE_GLES
 
@@ -255,12 +261,20 @@ COMPILE_TIME_ASSERT(shadowpass_pose_format, offsetof(r_shadowpass_t, pose) + 2 *
 /* Mirrors the std140 DlShadow block in engine/shaders/dlshadow.inc. */
 typedef struct {
 	int	mask[4];			/* bit i & 31 of word i >> 5: light i has a map */
-	int	layers[4];			/* 4-bit layer of the k-th mapped light, 8 per word */
+	int	layers[16];			/* 8-bit layer of the k-th mapped light, 4 per int:
+						 * SHADOW_MAX_MAPS / 4 */
 	float	params[4];			/* x any map, y bias in units, z bias per unit distance,
 						 * w normal offset per unit distance */
 	float	origin[SHADOW_MAX_MAPS][4];	/* per layer: xyz drawn from, w 1 / radius */
-} r_dlshadow_t;					/* 304 bytes */
-COMPILE_TIME_ASSERT(dlshadow_size, sizeof(r_dlshadow_t) == 304);
+} r_dlshadow_t;					/* 1120 bytes */
+COMPILE_TIME_ASSERT(dlshadow_size, sizeof(r_dlshadow_t) == 1120);
+COMPILE_TIME_ASSERT(dlshadow_layers, sizeof(((r_dlshadow_t *)0)->layers) * 1 == SHADOW_MAX_MAPS);
+
+/* A map light's cache key (#158): it is keyed by its name, -2 - n, alone,
+ * and takes no shadow from a model -- the compiler drew none. */
+#define SH_KEY_MAPLIGHT	(-0x7fffffff)
+#define SH_MAX_BYTES	(256.0 * 1024.0 * 1024.0)	/* the depth cube array's VRAM ceiling */
+static int SH_MapLightMaps (void);
 
 typedef struct {
 	qboolean	valid;
@@ -517,7 +531,7 @@ static qboolean SH_EnsureTexture (void)
 	GLuint	prevfbo;
 	GLenum	status = GL_FRAMEBUFFER_COMPLETE, none = GL_NONE;
 	int	i, res = r_shadow_resolution.integer;
-	int	maps = r_shadow_maxlights.integer;
+	int	maps = q_max (r_shadow_maxlights.integer, 0) + SH_MapLightMaps ();
 	int	filter = r_shadow_filter.integer ? 1 : 0;
 
 	if (maps > SHADOW_MAX_MAPS)
@@ -531,6 +545,10 @@ static qboolean SH_EnsureTexture (void)
 		res = 1024;
 	if (maxsize > 0 && res > maxsize)
 		res = maxsize;
+	/* 64 cubes at 1024 would be 805 MB; the map's lights made 64 reachable
+	 * (#158), and 16 at 1024, the most there was before, still fits. */
+	while (res > 16 && (double)maps * 6.0 * res * res * 2.0 > SH_MAX_BYTES)
+		res /= 2;
 
 	if (sh_tex && (res != sh_res || maps != sh_maps))
 		SH_FreeTexture ();
@@ -970,6 +988,8 @@ static qboolean SH_AliasCasts (const shalias_t *a, const vec3_t org, float radiu
 
 	if (key > 0 && a->num == key)
 		return false;
+	if (key == SH_KEY_MAPLIGHT)
+		return false;
 	if (org[0] >= a->mins[0] && org[0] <= a->maxs[0] &&
 	    org[1] >= a->mins[1] && org[1] <= a->maxs[1] &&
 	    org[2] >= a->mins[2] && org[2] <= a->maxs[2])
@@ -1044,6 +1064,8 @@ static void SH_GatherAlias (const shcand_t *cand, int n)
 			vec3_t	d;
 
 			R_LightCluster_GetLight (cand[j].light, org, &radius, &dl);
+			if (dl <= -2)
+				continue;	/* a map light takes no model's shadow */
 			reach = SH_MapRadius (radius) + SH_RBAND + SH_SLOP + sqrtf (r2) + 8.0f;
 			VectorSubtract (e->origin, org, d);
 			if (DotProduct (d, d) <= reach * reach)
@@ -1446,6 +1468,23 @@ static float SH_MapRadius (float radius)
 	return (ceilf (radius / SH_RSTEP) + 1.0f) * SH_RSTEP;
 }
 
+/* The cache key of a light by its GetLight name: a dynamic light's slot key,
+ * or SH_KEY_MAPLIGHT. */
+static int SH_Key (int dlight)
+{
+	return dlight >= 0 ? cl_dlights[dlight].key : SH_KEY_MAPLIGHT;
+}
+
+/* Maps for the map's lights this frame: r_rtworld shading with shadows on. */
+static int SH_MapLightMaps (void)
+{
+	int	n = r_rtworld_shadows.integer ? r_rtworld_shadow_maps.integer : 0;
+
+	if (n <= 0 || !R_RTLights_Shading ())
+		return 0;
+	return n;
+}
+
 /* Is slot s, assigned to cand's light, a map of it as it is now? */
 static qboolean SH_Fresh (const shslot_t *s, const float *org, float radius, unsigned int hash)
 {
@@ -1463,7 +1502,8 @@ static void SH_Select (void)
 {
 	static shcand_t	cand[MAX_DLIGHTS];
 	qboolean	nocache, complete;
-	int		n = 0, nl, i, s, take, budget;
+	int		n = 0, nl, i, s, take, budget, rtbudget;
+	int		rtmaps = SH_MapLightMaps (), ndl, nrt;
 
 	sh_ndraws = sh_nents = sh_neruns = sh_nacasts = 0;
 	sh_nalias = 0;
@@ -1475,7 +1515,9 @@ static void SH_Select (void)
 		mleaf_t		*leaf;
 		vec3_t		v;
 
-		if (!R_LightCluster_GetLight (i, org, &radius, &dlight) || dlight < 0)
+		if (!R_LightCluster_GetLight (i, org, &radius, &dlight) || dlight == -1)
+			continue;
+		if (dlight <= -2 && !rtmaps)
 			continue;
 		leaf = Mod_PointInLeaf (org, cl.worldmodel);
 		if (leaf->contents == CONTENTS_SOLID || leaf->contents == CONTENTS_SKY)
@@ -1497,17 +1539,28 @@ static void SH_Select (void)
 	if (n == 0)
 		return;
 	qsort (cand, n, sizeof(cand[0]), SH_CompareScore);
-	take = n < sh_maps ? n : sh_maps;
+	/* Best first, up to r_shadow_maxlights dynamic lights and rtmaps map
+	 * lights, which sh_maps holds both of (SH_EnsureTexture). */
+	for (i = take = ndl = nrt = 0; i < n && take < sh_maps; i++)
+	{
+		if (cand[i].dlight >= 0 ? ndl >= r_shadow_maxlights.integer : nrt >= rtmaps)
+			continue;
+		if (cand[i].dlight >= 0)
+			ndl++;
+		else
+			nrt++;
+		cand[take++] = cand[i];
+	}
 
 	/* First every chosen light finds the slot already drawn for it, so a
 	 * redraw below can never take a slot a light kept this frame. */
 	for (i = 0; i < take; i++)
 	{
-		const dlight_t *dl = &cl_dlights[cand[i].dlight];
+		int key = SH_Key (cand[i].dlight);
 		for (s = 0; s < sh_maps; s++)
 		{
 			if (sh_slots[s].valid && sh_slots[s].dlight == cand[i].dlight &&
-			    sh_slots[s].key == dl->key && sh_slots[s].frame != r_framecount)
+			    sh_slots[s].key == key && sh_slots[s].frame != r_framecount)
 			{
 				cand[i].slot = s;
 				sh_slots[s].frame = r_framecount;
@@ -1520,12 +1573,15 @@ static void SH_Select (void)
 
 	nocache = !r_shadow_cache.integer;
 	budget = r_shadow_updates.integer > 0 ? r_shadow_updates.integer : MAX_DLIGHTS;
+	rtbudget = r_rtworld_shadow_updates.integer > 0 ? r_rtworld_shadow_updates.integer : MAX_DLIGHTS;
 	for (i = 0; i < take; i++)
 	{
 		float		org[3], radius, mapr;
 		int		dlight;
 		unsigned int	hash;
 		shslot_t	*sl;
+		int		*left = cand[i].dlight >= 0 ? &budget : &rtbudget;
+		int		key = SH_Key (cand[i].dlight);
 
 		R_LightCluster_GetLight (cand[i].light, org, &radius, &dlight);
 		mapr = SH_MapRadius (radius);
@@ -1538,10 +1594,10 @@ static void SH_Select (void)
 			if (!nocache && SH_Fresh (sl, org, radius, hash))
 				continue;
 			VectorSubtract (org, sl->origin, moved);
-			if (budget <= 0 && DotProduct (moved, moved) > SH_STALE * SH_STALE)
+			if (*left <= 0 && DotProduct (moved, moved) > SH_STALE * SH_STALE)
 				cand[i].slot = -1;	/* too far from where it was drawn */
 		}
-		if (budget <= 0)
+		if (*left <= 0)
 			continue;	/* a nearby stale map if it has one, none if not */
 		if (cand[i].slot < 0)
 		{
@@ -1561,8 +1617,8 @@ static void SH_Select (void)
 			cand[i].slot = best;
 		}
 		sl = &sh_slots[cand[i].slot];
-		hash = SH_EntityHash (org, mapr, cl_dlights[cand[i].dlight].key);
-		if (!SH_CollectMap (cand[i].slot, org, mapr, cl_dlights[cand[i].dlight].key, &complete))
+		hash = SH_EntityHash (org, mapr, key);
+		if (!SH_CollectMap (cand[i].slot, org, mapr, key, &complete))
 		{
 			cand[i].slot = -1;	/* out of list memory: unshadowed this frame */
 			sl->valid = false;
@@ -1571,14 +1627,14 @@ static void SH_Select (void)
 		sl->valid = true;
 		sl->acasts = sh_draws[sh_ndraws - 1].acount;
 		sl->dlight = cand[i].dlight;
-		sl->key = cl_dlights[cand[i].dlight].key;
+		sl->key = key;
 		VectorCopy (org, sl->origin);
 		sl->radius = mapr;
 		/* A map that left a brush entity out (the per-frame caster caps)
 		 * must not pass for complete: a hash no frame computes redraws it. */
 		sl->enthash = complete ? hash : ~hash;
 		sl->frame = r_framecount;
-		budget--;
+		(*left)--;
 		sh_frame_updates++;
 	}
 
@@ -1596,7 +1652,7 @@ static void SH_Select (void)
 		if (!sl->valid)
 			continue;
 		sh_block.mask[l >> 5] |= (int)(1u << (l & 31));
-		sh_block.layers[s >> 3] |= (int)((unsigned int)layer << (4 * (s & 7)));
+		sh_block.layers[s >> 2] |= (int)((unsigned int)layer << (8 * (s & 3)));
 		sh_block.origin[layer][0] = sl->origin[0];
 		sh_block.origin[layer][1] = sl->origin[1];
 		sh_block.origin[layer][2] = sl->origin[2];
@@ -1631,7 +1687,7 @@ void R_Shadow_Prepare (void)
 	/* Under -gpu too since #340 P6b: the maps are layer-faces of an
 	 * SDL_GPU cube-map array, each a depth-only render pass. */
 	if (r_dlight_occlusion.integer >= 2 && !sh_failed && R_LightCluster_Available () &&
-	    r_shadow_maxlights.integer > 0 && world_vao && cl.worldmodel &&
+	    (r_shadow_maxlights.integer > 0 || SH_MapLightMaps () > 0) && world_vao && cl.worldmodel &&
 	    SH_BuildPrograms () && SH_EnsureSurfaces () && SH_EnsureTexture ())
 	{
 		SH_Select ();
@@ -1819,6 +1875,9 @@ void R_Shadow_Init (void)
 	Cvar_RegisterVariable (&r_shadow_cache);
 	Cvar_RegisterVariable (&r_shadow_debug);
 	Cvar_RegisterVariable (&r_shadow_casters);
+	Cvar_RegisterVariable (&r_rtworld_shadows);
+	Cvar_RegisterVariable (&r_rtworld_shadow_maps);
+	Cvar_RegisterVariable (&r_rtworld_shadow_updates);
 #ifndef USE_GLES
 	Cmd_AddCommand ("r_shadowinfo", R_ShadowInfo_f);
 #endif

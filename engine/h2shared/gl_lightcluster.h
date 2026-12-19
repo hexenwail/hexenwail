@@ -77,8 +77,9 @@ qboolean R_LightCluster_Available (void);
 /* This frame's grid lights, in the order the shader indexes them -- what
  * gl_shadow.c's DlShadow block is keyed on (#97).  GetLight hands back light
  * i's origin and radius and the cl_dlights[] slot it came from, -1 for one of
- * lightcluster_verify's synthetic lights; false past the end or when the grid
- * is not valid this frame, when NumLights is 0. */
+ * lightcluster_verify's synthetic lights, and -2 - n for the map's realtime
+ * light n (R_RTLights_Get, #158); false past the end or when the grid is not
+ * valid this frame, when NumLights is 0. */
 int	R_LightCluster_NumLights (void);
 qboolean R_LightCluster_GetLight (int i, float origin[3], float *radius, int *dlight);
 

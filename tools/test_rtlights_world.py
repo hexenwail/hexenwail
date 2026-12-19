@@ -253,6 +253,8 @@ struct { double time; } cl;
 cvar_t r_dynamic, gl_flashblend;
 static const rtlight_t *offer[MAX_DLIGHTS];
 static int noffer, asked;
+static rtlight_t L[4];
+const rtlight_t *R_RTLights_Get (int i) { return &L[i]; }
 int R_RTLights_Select (const rtlight_t **out, int max)
 {
     int i, n = noffer < max ? noffer : max;
@@ -263,7 +265,6 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 """
 
 GATHER_MAIN = r"""
-static rtlight_t L[4];
 static void dump (const char *tag)
 {
     int i;
@@ -312,6 +313,11 @@ int main (void)
     for (i = 0; i < MAX_DLIGHTS; i++) { cl_dlights[i].die = 11; cl_dlights[i].radius = 10 + i; }
     R_LightCluster_GatherLights ();
     printf ("D n=%d d=%d asked=%d first=%d last=%d\n", lc_numlights, lc_numdlights, asked, lc_src[0], lc_src[127]);
+    /* a map light's name is its index in the map's list, whatever order
+     * the selection hands them over in (gl_shadow.c caches on it) */
+    r_dynamic.integer = 0; offer[0] = &L[3]; offer[1] = &L[1]; noffer = 2;
+    R_LightCluster_GatherLights ();
+    printf ("E n=%d src=%d,%d\n", lc_numlights, lc_src[0], lc_src[1]);
     return 0;
 }
 """
@@ -328,23 +334,24 @@ def check_gather(cc, cxx, td):
         "static int lc_numlights, lc_numdlights;\n"
     out = compile_and_run(cc, cxx, td, {"gather.c": ("c", pre + gather + GATHER_MAIN)})
     want = """A n=6 d=2 asked=126
-0 src=-1 o=100,7,-3 r=290 c=0.5,0.25,0.125 m=0 sd=0,0,-1 sc=-2 rt=300,1,0,0
-1 src=-1 o=200,7,-3 r=240 c=0.5,0.25,0.125 m=0.25 sd=0,0,-1 sc=0.9 rt=250,2,1,10
-2 src=-1 o=300,7,-3 r=190 c=0.5,0.25,0.125 m=0.5 sd=0,0,-1 sc=-2 rt=200,3,2,20
-3 src=-1 o=400,7,-3 r=140 c=0.5,0.25,0.125 m=0.75 sd=0,0,-1 sc=-2 rt=150,4,5,30
+0 src=-2 o=100,7,-3 r=290 c=0.5,0.25,0.125 m=0 sd=0,0,-1 sc=-2 rt=300,1,0,0
+1 src=-3 o=200,7,-3 r=240 c=0.5,0.25,0.125 m=0.25 sd=0,0,-1 sc=0.9 rt=250,2,1,10
+2 src=-4 o=300,7,-3 r=190 c=0.5,0.25,0.125 m=0.5 sd=0,0,-1 sc=-2 rt=200,3,2,20
+3 src=-5 o=400,7,-3 r=140 c=0.5,0.25,0.125 m=0.75 sd=0,0,-1 sc=-2 rt=150,4,5,30
 4 src=3 o=33,0,0 r=200 c=1,1,1 m=4 sd=0,0,0 sc=0 rt=0,0,0,-1
 5 src=7 o=0,0,0 r=150 c=-1,-0.5,-0 m=0 sd=0,0,0 sc=0 rt=0,0,0,-1
 B n=4 d=0 asked=128
-0 src=-1 o=100,7,-3 r=290 c=0.5,0.25,0.125 m=0 sd=0,0,-1 sc=-2 rt=300,1,0,0
-1 src=-1 o=200,7,-3 r=240 c=0.5,0.25,0.125 m=0.25 sd=0,0,-1 sc=0.9 rt=250,2,1,10
-2 src=-1 o=300,7,-3 r=190 c=0.5,0.25,0.125 m=0.5 sd=0,0,-1 sc=-2 rt=200,3,2,20
-3 src=-1 o=400,7,-3 r=140 c=0.5,0.25,0.125 m=0.75 sd=0,0,-1 sc=-2 rt=150,4,5,30
+0 src=-2 o=100,7,-3 r=290 c=0.5,0.25,0.125 m=0 sd=0,0,-1 sc=-2 rt=300,1,0,0
+1 src=-3 o=200,7,-3 r=240 c=0.5,0.25,0.125 m=0.25 sd=0,0,-1 sc=0.9 rt=250,2,1,10
+2 src=-4 o=300,7,-3 r=190 c=0.5,0.25,0.125 m=0.5 sd=0,0,-1 sc=-2 rt=200,3,2,20
+3 src=-5 o=400,7,-3 r=140 c=0.5,0.25,0.125 m=0.75 sd=0,0,-1 sc=-2 rt=150,4,5,30
 C n=4 d=0 asked=128
-0 src=-1 o=100,7,-3 r=290 c=0.5,0.25,0.125 m=0 sd=0,0,-1 sc=-2 rt=300,1,0,0
-1 src=-1 o=200,7,-3 r=240 c=0.5,0.25,0.125 m=0.25 sd=0,0,-1 sc=0.9 rt=250,2,1,10
-2 src=-1 o=300,7,-3 r=190 c=0.5,0.25,0.125 m=0.5 sd=0,0,-1 sc=-2 rt=200,3,2,20
-3 src=-1 o=400,7,-3 r=140 c=0.5,0.25,0.125 m=0.75 sd=0,0,-1 sc=-2 rt=150,4,5,30
+0 src=-2 o=100,7,-3 r=290 c=0.5,0.25,0.125 m=0 sd=0,0,-1 sc=-2 rt=300,1,0,0
+1 src=-3 o=200,7,-3 r=240 c=0.5,0.25,0.125 m=0.25 sd=0,0,-1 sc=0.9 rt=250,2,1,10
+2 src=-4 o=300,7,-3 r=190 c=0.5,0.25,0.125 m=0.5 sd=0,0,-1 sc=-2 rt=200,3,2,20
+3 src=-5 o=400,7,-3 r=140 c=0.5,0.25,0.125 m=0.75 sd=0,0,-1 sc=-2 rt=150,4,5,30
 D n=128 d=128 asked=0 first=0 last=127
+E n=2 src=-5,-3
 """
     if out != want:
         raise Fail("gather: got\n%s\nwant\n%s" % (out, want))
@@ -547,7 +554,7 @@ def check_pins():
         (r"vec3 lpos = \(u_lightview \* vec4\(Lights\[i\]\.origin, 1\.0\)\)\.xyz;\s*"
          r"if \(Lights\[i\]\.rt\.w >= 0\.0\) \{\s*float t = RTLightTerm\(lpos - p, N, mat3\(u_lightview\) \* "
          r"Lights\[i\]\.spotdir,\s*Lights\[i\]\.spotcos, Lights\[i\]\.radius,\s*Lights\[i\]\.minlight, "
-         r"Lights\[i\]\.rt\);\s*rtsum \+= t \* LightStyles\[int\(Lights\[i\]\.rt\.w\)\] \* Lights\[i\]\.color;\s*"
+         r"Lights\[i\]\.rt\);\s*(?:if \(shadowed && t != 0\.0\) t \*= DlShadowFactor\(i, wp, nw\);\s*)?rtsum \+= t \* LightStyles\[int\(Lights\[i\]\.rt\.w\)\] \* Lights\[i\]\.color;\s*"
          r"continue;\s*\}\s*if \(!folded\) \{\s*lm = max\(lm \+ rtsum \* u_dlight_scale, u_rtmin\);\s*"
          r"folded = true;\s*\}\s*float pdist",
          "a map light adds its styled term to rtsum, and the sum is folded in before the first dynamic light"),

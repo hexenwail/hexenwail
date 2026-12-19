@@ -151,6 +151,8 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
                 float t = RTLightTerm(lpos - p, N, mat3(u_lightview) * Lights[i].spotdir,
                                       Lights[i].spotcos, Lights[i].radius,
                                       Lights[i].minlight, Lights[i].rt);
+                /* Its cube map (#158 slice 3): what light.exe's TestLine was. */
+                if (shadowed && t != 0.0) t *= DlShadowFactor(i, wp, nw);
                 rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;
                 continue;
             }
