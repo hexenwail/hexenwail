@@ -23,6 +23,7 @@
  */
 
 #include "quakedef.h"
+#include "localization.h"
 #include "cfgfile.h"
 #include "cfgshare.h"
 #include "debuglog.h"
@@ -530,6 +531,7 @@ static void Host_InitLocal (void)
 	Cmd_AddCommand ("version", Host_Version_f);
 
 	Host_InitCommands ();
+	LOC_Init ();	/* the 2021 Quake rerelease's text (#1291) */
 
 	Cvar_RegisterVariable (&developer);
 	Cvar_RegisterVariable (&map_checks);

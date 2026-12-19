@@ -72,6 +72,9 @@ jobs:
       - name: The 2021 rerelease runs Quake maps and only Quake maps
         run: python3 tools/test_quake_rerelease.py
 
+      - name: The 2021 rerelease's $ strings print their text in the Quake VM
+        run: python3 tools/test_quake_localization.py
+
       - name: Music Type menu states map to fixed cvar pairs
         run: python3 tools/test_music_type_cycle.py
 

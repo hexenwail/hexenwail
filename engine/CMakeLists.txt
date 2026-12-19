@@ -840,6 +840,9 @@ set(COMMON_SOURCES
     ${COMMONDIR}/pr_edict.c
     ${COMMONDIR}/pr_exec.c
     ${COMMONDIR}/miniz.c
+    # The 2021 Quake rerelease's `$' strings, for the Quake VM (#1291).
+    ${COMMONDIR}/loc_core.c
+    ${COMMONDIR}/localization.c
     ${COMMONDIR}/debuglog.c
     ${COMMONDIR}/host_string.c
     ${COMMONDIR}/cfgfile.c

@@ -4658,6 +4658,13 @@ pub unsafe extern "C" fn FS_QuakeRegistered() -> c_int {
     FS_QUAKE_REGISTERED as c_int
 }
 
+/// `FS_QuakePak` -- the pak0 the mounted Quake PAKs came from, "" when none
+/// is mounted.  localization.c reads QuakeEX.kpf from beside its id1 (#1291).
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {
+    (&raw const FS_QUAKE_PAK).cast::<c_char>()
+}
+
 /// `FS_QuakeGeneration` -- bumped on every mount and unmount, so code that
 /// caches something read from the PAK (the Quake palette) knows to reread it.
 #[no_mangle]
