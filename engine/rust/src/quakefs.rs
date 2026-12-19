@@ -3570,6 +3570,7 @@ extern "C" {
     fn Cvar_SetROM(var_name: *const c_char, value: *const c_char);
     fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
     fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
+    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
     /// The other hooks this group needs.
     fn QuakeFS_TargetHasClientCommands() -> c_int;
     fn QuakeFS_TargetOldProtocolRequest() -> c_int;
@@ -4167,60 +4168,181 @@ unsafe fn fs_gamedir_data1() {
     );
 }
 
-/// `Host_Game_f` -- runtime mod switching: "game <dirname>" to switch, "game"
-/// to print the current one.
+/// The longest list `game` reports, and the most directories it takes.
+const FS_GAMENAMES_LEN: usize = 1024;
+const FS_GAME_MAXDIRS: usize = 16;
+
+/// `FS_GameNames` -- what `game` reports, the way Ironwail's
+/// COM_GetGameNames(true) does: data1, then every gamedir above it, bottom to
+/// top, joined by ';' -- "data1;portals;mymod".  Read off the search path
+/// rather than kept beside it, so -game at launch, the mission pack FS_Init
+/// folds in and a runtime switch all report what is actually mounted.  Each
+/// gamedir is one path_id (its basedir and userdir halves share it), and the
+/// Quake PAK's path_id 0 is no gamedir.
+unsafe fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN]) {
+    let mut names: [*const c_char; 32] = [core::ptr::null(); 32];
+    let mut ids = [0 as c_uint; 32];
+    let mut n = 0usize;
+    let mut search = FS_SEARCHPATHS;
+    while !search.is_null() && n < 32 {
+        let s = &*search;
+        if s.pack.is_null() && s.zip.is_null() && s.path_id != 0 && !ids[..n].contains(&s.path_id) {
+            // COM_SkipPath: what follows the last separator
+            let full = s.filename.as_ptr();
+            let mut base = full;
+            let mut p = full;
+            while *p != 0 {
+                if *p == b'/' as c_char || *p == b'\\' as c_char {
+                    base = p.add(1);
+                }
+                p = p.add(1);
+            }
+            ids[n] = s.path_id;
+            names[n] = base;
+            n += 1;
+        }
+        search = s.next;
+    }
+    out[0] = 0;
+    while n > 0 {
+        n -= 1;
+        if out[0] != 0 {
+            q_strlcat(out.as_mut_ptr(), c";".as_ptr(), FS_GAMENAMES_LEN);
+        }
+        q_strlcat(out.as_mut_ptr(), names[n], FS_GAMENAMES_LEN);
+    }
+}
+
+/// `Host_Game_f` -- "game" prints what is mounted; "game <dir> [<dir>...]"
+/// switches to it.  Ironwail's COM_Game_f/COM_SwitchGame, adapted to Hexen
+/// II: a "-name" argument is a mission pack and is mounted first, so "game
+/// mymod -portals" runs mymod over Portal of Praevus.  portals is the base
+/// for whatever sits above it, so it goes first wherever it is named.  The
+/// old "game <dir> 1" is kept: a number after the first argument is the
+/// portals flag, and adds portals only under a mod, and only where it is
+/// installed, as it always did.  #1272.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Host_Game_f() {
     let mut path = [0 as c_char; MAX_OSPATH];
+    let mut dirs = [[0 as c_char; MAX_QPATH]; FS_GAME_MAXDIRS];
+    let mut names = [0 as c_char; FS_GAMENAMES_LEN];
+    let mut current = [0 as c_char; FS_GAMENAMES_LEN];
+    let mut ndirs = 0usize;
+    let mut legacy_portals = false;
 
+    fs_game_names(&mut current);
     if Cmd_Argc() < 2 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Current game directory: %s\n".as_ptr(),
-            (&raw const fs_gamedir_nopath).cast::<c_char>(),
-        );
+        CON_Printf(PRINT_NORMAL, c"\"game\" is \"%s\"\n".as_ptr(), current.as_ptr());
         return;
     }
 
-    let mut dir = Cmd_Argv(1);
+    for pri in 0..2 {
+        for i in 1..Cmd_Argc() {
+            let mut p = Cmd_Argv(i);
+            let arg = CStr::from_ptr(p).to_bytes();
+            if i > 1 && !arg.is_empty() && arg.iter().all(u8::is_ascii_digit) {
+                if pri == 0 && atoi(p) != 0 {
+                    legacy_portals = true;
+                }
+                continue;
+            }
+            if *p == 0 {
+                p = c"data1".as_ptr();
+            }
+            if pri == 0 {
+                if *p != b'-' as c_char {
+                    continue;
+                }
+                p = p.add(1);
+            } else if *p == b'-' as c_char {
+                continue;
+            }
 
-    // optional second arg: 1 = include portals data
-    let use_portals = Cmd_Argc() >= 3 && atoi(Cmd_Argv(2)) != 0;
+            // ':' too: on Windows "C:foo" is a drive-relative path, which
+            // FS_Gamedir already refuses at launch
+            let name = CStr::from_ptr(p).to_bytes();
+            if name.is_empty()
+                || name == b"."
+                || name.windows(2).any(|w| w == b"..")
+                || name.iter().any(|&c| c == b'/' || c == b'\\' || c == b':')
+                || name.len() >= MAX_QPATH
+            {
+                CON_Printf(
+                    PRINT_NORMAL,
+                    c"gamedir should be a single directory name, not a path\n".as_ptr(),
+                );
+                return;
+            }
+            if q_strcasecmp(p, c"data1".as_ptr()) == 0 {
+                continue; // always there, below everything
+            }
+            if dirs[..ndirs].iter().any(|d| q_strcasecmp(d.as_ptr(), p) == 0) {
+                continue;
+            }
+            if ndirs == FS_GAME_MAXDIRS {
+                CON_Printf(PRINT_NORMAL, c"too many game directories\n".as_ptr());
+                return;
+            }
+            q_strlcpy(dirs[ndirs].as_mut_ptr(), p, MAX_QPATH);
+            ndirs += 1;
+        }
+    }
 
-    // validate
-    if *dir == 0
-        || strcmp(dir, c".".as_ptr()) == 0
-        || !strstr(dir, c"..".as_ptr()).is_null()
-        || !strstr(dir, c"/".as_ptr()).is_null()
-        || !strstr(dir, c"\\".as_ptr()).is_null()
+    let portals_at = dirs[..ndirs]
+        .iter()
+        .position(|d| q_strcasecmp(d.as_ptr(), c"portals".as_ptr()) == 0);
+    if portals_at.is_none() && legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS {
+        q_snprintf(
+            path.as_mut_ptr(),
+            MAX_OSPATH,
+            c"%s/portals".as_ptr(),
+            fs_basedir_ptr(),
+        ); // uhexen2-5mhd
+        if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
+            q_strlcpy(dirs[ndirs].as_mut_ptr(), c"portals".as_ptr(), MAX_QPATH);
+            ndirs += 1;
+        }
+    }
+    if let Some(j) = dirs[..ndirs]
+        .iter()
+        .position(|d| q_strcasecmp(d.as_ptr(), c"portals".as_ptr()) == 0)
     {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"gamedir should be a single directory name, not a path\n".as_ptr(),
-        );
-        return;
+        dirs[..=j].rotate_right(1);
+        q_strlcpy(dirs[0].as_mut_ptr(), c"portals".as_ptr(), MAX_QPATH);
     }
 
-    // switching back to base game
-    if q_strcasecmp(dir, c"data1".as_ptr()) == 0 {
-        dir = c"data1".as_ptr();
+    q_strlcpy(names.as_mut_ptr(), c"data1".as_ptr(), FS_GAMENAMES_LEN);
+    for d in &dirs[..ndirs] {
+        q_strlcat(names.as_mut_ptr(), c";".as_ptr(), FS_GAMENAMES_LEN);
+        q_strlcat(names.as_mut_ptr(), d.as_ptr(), FS_GAMENAMES_LEN);
     }
+
+    // The top of the list: the gamedir, and the one a Quake mode is named by.
+    let mut dir = if ndirs > 0 {
+        dirs[ndirs - 1].as_ptr()
+    } else {
+        c"data1".as_ptr()
+    };
 
     // already the current game?  A Quake mode's gamedir counts only with its
     // PAK mounted from where quake_path points now: `-game quake-cross`
     // starts with none, and a changed quake_path must take effect (#1176).
-    if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), dir) == 0
+    if q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0
         && fs_quake_mount_current(dir)
     {
-        CON_Printf(PRINT_NORMAL, c"Already running: %s\n".as_ptr(), dir);
+        CON_Printf(
+            PRINT_NORMAL,
+            c"\"game\" is already \"%s\"\n".as_ptr(),
+            current.as_ptr(),
+        );
         return;
     }
 
     // FS_Init's -game gate, at runtime too: only the full game runs modified
     // content.  hwsv is exempt, as it is from the startup check.  #171.
     if QuakeFS_TargetIsH2W() == 0
-        && q_strcasecmp(dir, c"data1".as_ptr()) != 0
+        && ndirs > 0
         && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
     {
         CON_Printf(
@@ -4230,11 +4352,27 @@ unsafe extern "C" fn Host_Game_f() {
         return;
     }
 
-    // A Quake mode's gamedir (#1176) needs its Quake PAK, loaded here, before
+    // A Quake mode's gamedir (#1176) runs alone: it is a whole game with its
+    // own PAK, saves and config.cfg, not a layer over another one.
+    let qmode = FS_QuakeModeForGame(dir);
+    if ndirs > 1 {
+        if let Some(d) = dirs[..ndirs]
+            .iter()
+            .find(|d| FS_QuakeModeForGame(d.as_ptr()) != FS_QUAKE_NONE)
+        {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"\"%s\" is a Quake mode and runs on its own\n".as_ptr(),
+                d.as_ptr(),
+            );
+            return;
+        }
+    }
+
+    // A Quake mode's gamedir needs its Quake PAK, loaded here, before
     // anything is torn down, so a missing or wrong PAK refuses the switch and
     // leaves the running game alone.  Its directory under the userdir holds
     // that mode's saves and config.cfg and is created on first use.
-    let qmode = FS_QuakeModeForGame(dir);
     let mut qpaks = QuakePaks::none();
     let mut qpath = [0 as c_char; MAX_OSPATH];
     if qmode != FS_QUAKE_NONE {
@@ -4251,49 +4389,52 @@ unsafe extern "C" fn Host_Game_f() {
         );
         Sys_mkdir(path.as_ptr(), 0);
     }
-    // validate that the directory exists (skip for data1)
-    else if q_strcasecmp(dir, c"data1".as_ptr()) != 0 {
-        // fs_basedir, not host_parms->basedir: -basedir moves the former and
-        // never touches the latter (uhexen2-5mhd).
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/%s".as_ptr(),
-            fs_basedir_ptr(),
-            dir,
-        );
-        if Sys_FileType(path.as_ptr()) != FS_ENT_DIRECTORY {
-            // ...or under the userdir: FS_AddGameDirectory mounts both and
-            // requires neither to exist, so a mod installed only under
-            // ~/.hexen2/<dir> loads perfectly well (uhexen2-3m0h).
+    // validate that every directory exists (data1 is never in the list)
+    else {
+        for d in &dirs[..ndirs] {
+            dir = d.as_ptr();
+            // fs_basedir, not host_parms->basedir: -basedir moves the former
+            // and never touches the latter (uhexen2-5mhd).
             q_snprintf(
                 path.as_mut_ptr(),
                 MAX_OSPATH,
                 c"%s/%s".as_ptr(),
-                (*host_parms).userdir,
+                fs_basedir_ptr(),
                 dir,
             );
             if Sys_FileType(path.as_ptr()) != FS_ENT_DIRECTORY {
+                // ...or under the userdir: FS_AddGameDirectory mounts both and
+                // requires neither to exist, so a mod installed only under
+                // ~/.hexen2/<dir> loads perfectly well (uhexen2-3m0h).
+                q_snprintf(
+                    path.as_mut_ptr(),
+                    MAX_OSPATH,
+                    c"%s/%s".as_ptr(),
+                    (*host_parms).userdir,
+                    dir,
+                );
+                if Sys_FileType(path.as_ptr()) != FS_ENT_DIRECTORY {
+                    CON_Printf(
+                        PRINT_NORMAL,
+                        c"Game directory \"%s\" not found\n".as_ptr(),
+                        dir,
+                    );
+                    return;
+                }
+            }
+            // Quake's own data is not a Hexen II mod: mounted as one, its
+            // gfx.wad replaces Hexen II's (#1238).  It is what quake_path is for.
+            if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
+                || FS_IsQuakeData((*host_parms).userdir, dir) != 0
+            {
                 CON_Printf(
                     PRINT_NORMAL,
-                    c"Game directory \"%s\" not found\n".as_ptr(),
+                    c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
                     dir,
+                    QuakeFS_TargetQuakeDataHint(),
                 );
                 return;
             }
-        }
-        // Quake's own data is not a Hexen II mod: mounted as one, its
-        // gfx.wad replaces Hexen II's (#1238).  It is what quake_path is for.
-        if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
-            || FS_IsQuakeData((*host_parms).userdir, dir) != 0
-        {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
-                dir,
-                QuakeFS_TargetQuakeDataHint(),
-            );
-            return;
         }
     }
 
@@ -4334,45 +4475,34 @@ unsafe extern "C" fn Host_Game_f() {
         fs_quake_restore_startup();
     }
 
-    // optionally add portals as base for custom mods
-    if use_portals
-        && q_strcasecmp(dir, c"data1".as_ptr()) != 0
-        && q_strcasecmp(dir, c"portals".as_ptr()) != 0
-    {
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/portals".as_ptr(),
-            fs_basedir_ptr(),
-        );
-        if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
-            fs_add_game_directory(c"portals".as_ptr(), 1);
-            FS_BASE_SEARCHPATHS = FS_SEARCHPATHS;
-        }
-    }
-
-    // add the new game directory (skip for data1 -- already in base)
-    if q_strcasecmp(dir, c"data1".as_ptr()) != 0 {
+    // mount them bottom to top.  portals under a mod is the base the mod
+    // reads, so the base mark moves above it; portals alone does not.
+    for (j, d) in dirs[..ndirs].iter().enumerate() {
+        dir = d.as_ptr();
         let base_fs = if q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
             1
         } else {
             0
         };
         fs_add_game_directory(dir, base_fs);
-    } else {
+        if base_fs != 0 && j + 1 < ndirs {
+            FS_BASE_SEARCHPATHS = FS_SEARCHPATHS;
+        }
+    }
+    if ndirs == 0 {
         fs_gamedir_data1();
     }
 
     // A game the client cannot run -- a gfx.wad without a lump it fetches by
     // name would be a Sys_Error in Draw_ReInit -- falls back to data1, with
     // a message, before anything loads from it (#1238).
-    if q_strcasecmp(dir, c"data1".as_ptr()) != 0 {
+    if ndirs > 0 {
         let why = QuakeFS_TargetGameUnusable();
         if !why.is_null() {
             CON_Printf(
                 PRINT_NORMAL,
                 c"Can't switch to \"%s\": %s.  Back to data1.\n".as_ptr(),
-                dir,
+                names.as_ptr(),
                 why,
             );
             fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);
@@ -4380,8 +4510,14 @@ unsafe extern "C" fn Host_Game_f() {
             gameflags &= !GAME_PORTALS;
             fs_quake_restore_startup();
             fs_gamedir_data1();
-            dir = c"data1".as_ptr();
         }
+    }
+
+    // One mod's edict limit does not carry into the next (Ironwail's
+    // COM_SwitchGame).  By name: the cvar is the server's (sv_main.c).
+    let edicts = Cvar_FindVar(c"max_edicts".as_ptr());
+    if !edicts.is_null() && !(*edicts).default_string.is_null() {
+        Cvar_SetQuick(edicts, (*edicts).default_string);
     }
 
     // Reload the client's view of the new mod and hold the video mode across
@@ -4391,7 +4527,8 @@ unsafe extern "C" fn Host_Game_f() {
     Cbuf_AddText(c"unbindall\nunaliasall\n".as_ptr());
     Cbuf_AddText(QuakeFS_TargetStartupScript());
     Cbuf_AddText(c"vid_unlock\n".as_ptr());
-    CON_Printf(PRINT_NORMAL, c"\ngame changed to \"%s\"\n".as_ptr(), dir);
+    fs_game_names(&mut names);
+    CON_Printf(PRINT_NORMAL, c"\n\"game\" changed to \"%s\"\n".as_ptr(), names.as_ptr());
 }
 
 //============================================================================

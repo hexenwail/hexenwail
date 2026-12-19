@@ -60,6 +60,9 @@ jobs:
       - name: Quake's data is no Hexen II mod, and a game switch is never fatal
         run: python3 tools/test_quake_data_dir.py
 
+      - name: The game command takes Ironwail's syntax
+        run: python3 tools/test_game_command.py
+
       - name: Quake maps play Quake's CD track
         run: python3 tools/test_quake_music.py
 

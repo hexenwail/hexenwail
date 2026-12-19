@@ -908,6 +908,25 @@ Options: `--scale 2|3|4` (default 4), `--upscaler realcugan|realesrgan` (default
 
 To launch a mod with portals data included: `hexenwail -mod <modname>`
 
+### Switching games from the console
+
+`game` on its own prints what is mounted, bottom to top, the way Ironwail
+does: `"game" is "data1;portals;mymod"`. `game <dir>` switches to a mod,
+and `game data1` goes back to the base game. Several directories stack in
+the order given, with the last one on top, so `game base addon` puts
+`addon` over `base`. A directory written as `-name` is a mission pack and
+goes first: `game mymod -portals` runs `mymod` over Portal of Praevus.
+`portals` always goes first, however it is named. Each directory may be in
+the Hexen II folder or the userdir. A name with `/`, `\`, `..` or `:` is
+refused, and so is a missing directory, before anything is unloaded.
+
+Older configs that say `game mymod 1` keep working: a number after the
+first directory is the old portals flag. `1` adds `portals` under the mod
+when Portal of Praevus is installed, and `0` adds nothing. Every switch
+puts `max_edicts` back to its default, so one mod's limit does not carry
+into the next. A Quake mode's directory (`quake-cross` and the others) is
+a whole game and cannot be stacked with another.
+
 **jsHexen2 1.21.01 saves.** Direct loading still rejects these 64-light-style
 saves. With the game closed, use Python 3 from the source tree to import
 a trusted slot into a **new** directory beside your Hexenwail saves:

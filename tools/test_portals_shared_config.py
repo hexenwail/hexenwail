@@ -118,7 +118,7 @@ def case_runtime(tmp):
     # query runs from portals' autoexec.cfg, exec'd right after config.cfg.
     write(f"{u}/portals/autoexec.cfg", "bind k\nquit\n", OLDER)
     rc, log = run(u, ["+game", "portals"])
-    check('game changed to "portals"' in log, "the switch happened")
+    check('"game" changed to "data1;portals"' in log, "the switch happened")
     check(bound(log, "k") == ["echo DATA1"],
           f"k after the switch is data1's bind (got {bound(log, 'k')}, rc={rc})")
 
