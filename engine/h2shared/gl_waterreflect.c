@@ -242,15 +242,15 @@ static qboolean WR_EnsureTarget (int w, int h, GLenum fmt)
 
 	R_GenTextures (1, &wr_color);
 	R_BindTextureForEdit (GL_TEXTURE_2D, wr_color);
-	R_TexImage2D (GL_TEXTURE_2D, wr_color, 0, fmt, w, h, GL_RGBA,
-		      fmt == GL_RGBA16F ? GL_FLOAT : GL_UNSIGNED_BYTE, NULL);
+	/* Immutable storage, as gl_ssao.c's targets: no client format or
+	 * type to name, which the Windows GL 1.1 headers lack for D24S8. */
+	R_TexStorage2D (GL_TEXTURE_2D, wr_color, 1, fmt, w, h);
 	R_TexSetFilter (GL_TEXTURE_2D, wr_color, GL_LINEAR, GL_LINEAR);
 	R_TexSetWrap (GL_TEXTURE_2D, wr_color, GL_CLAMP_TO_EDGE);
 	/* Depth and stencil: the classic sky stencils its faces (gl_sky.c). */
 	R_GenTextures (1, &wr_depth);
 	R_BindTextureForEdit (GL_TEXTURE_2D, wr_depth);
-	R_TexImage2D (GL_TEXTURE_2D, wr_depth, 0, GL_DEPTH24_STENCIL8, w, h,
-		      GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+	R_TexStorage2D (GL_TEXTURE_2D, wr_depth, 1, GL_DEPTH24_STENCIL8, w, h);
 	R_TexSetFilter (GL_TEXTURE_2D, wr_depth, GL_NEAREST, GL_NEAREST);
 	R_TexSetWrap (GL_TEXTURE_2D, wr_depth, GL_CLAMP_TO_EDGE);
 	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
