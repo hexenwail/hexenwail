@@ -119,6 +119,81 @@ static void Load (const char *version, const char *omit, const char *failure)
 	}
 }
 
+#ifdef USE_SDL_GPU
+/* The SDL_GPU stand-in for a context GL cannot run on (#833). */
+const char *SDLCALL SDL_GetError (void)
+{
+	return "Test SDL error";
+}
+
+int q_snprintf (char *str, size_t size, const char *format, ...)
+{
+	va_list	args;
+	int	n;
+
+	va_start (args, format);
+	n = vsnprintf (str, size, format, args);
+	va_end (args);
+	return n;
+}
+
+static void Unusable (const char *version, const char *omit, const char *expect)
+{
+	char		why[256];
+	const char	*got;
+
+	version_text = version;
+	missing = omit;
+	vendor_queries = renderer_queries = version_queries = 0;
+	why[0] = 0;
+	got = VID_GLUnusable (why, sizeof(why));
+	if (!expect)
+	{
+		CHECK (!got);
+		CHECK (!renderer_queries);	/* only GL_VERSION for a usable one */
+		return;
+	}
+	CHECK (got == why);
+	if (!strstr (why, expect))
+	{
+		fprintf (stderr, "FAIL: \"%s\" lacks \"%s\"\n", why, expect);
+		exit (1);
+	}
+}
+
+static void FallbackTests (void)
+{
+	/* What Windows hands back with no OpenGL driver: GDI Generic, GL 1.1. */
+	Unusable ("1.1.0", "", "1.1.0 on Test Renderer");
+	Unusable ("4.2.0 Test", "", "4.2.0 Test on Test Renderer, and 4.3 is required");
+	Unusable ("4.3.0 Test", "", NULL);
+	Unusable ("4.6 (Compatibility Profile) Test", "", NULL);
+	Unusable ("5.0", "", NULL);
+	Unusable (NULL, "", "unknown version");
+	Unusable ("4.6", "glGetString", "unknown version on an unknown renderer");
+	glcontext = NULL;
+	Unusable ("4.6", "", "no OpenGL 4.3 context (Test SDL error)");
+	glcontext = (SDL_GLContext)&context;
+
+	/* Once per process, at startup, and never under -gllibrary: these are
+	 * what bound VID_SetMode's GL -> SDL_GPU -> GL recursion. */
+	vid_initialized = false;
+	vid_gpu_tried = false;
+	gl_library = NULL;
+	CHECK (VID_GLFallbackAllowed ());
+	vid_gpu_tried = true;
+	CHECK (!VID_GLFallbackAllowed ());
+	vid_gpu_tried = false;
+	gl_library = "opengl32.dll";
+	CHECK (!VID_GLFallbackAllowed ());
+	gl_library = NULL;
+	vid_initialized = true;
+	CHECK (!VID_GLFallbackAllowed ());
+	vid_initialized = false;
+	puts ("PASS: OpenGL stands aside for SDL_GPU only when it cannot run GL 4.3");
+}
+#endif
+
 int main (void)
 {
 	glcontext = (SDL_GLContext)&context;
@@ -132,6 +207,9 @@ int main (void)
 	Load ("4.2 Test", "", "too old");
 	Load (NULL, "", "version");
 	Load ("4.6", "glGetString", "glGetString");
+#ifdef USE_SDL_GPU
+	FallbackTests ();
+#endif
 	current = 0;
 	Load ("4.6", "", "not current");
 	puts ("PASS: desktop GL context and required entry point diagnostics");

@@ -656,6 +656,10 @@ def functions(code):
 # The loaders SDL_GPU mode never reaches: GL_Init returns into GL_Init_NullGL
 # before calling either of the first two, and before its own loads.
 VIDSDL_LOADERS = ("GL_Init_Functions", "GL_LoadFunctionPointers", "GL_Init")
+# VID_GLUnusable loads glGetString into a local, never a gl_func.h pointer, and
+# runs only from VID_SetMode's `if (!R_GPU())` arm, to decide whether SDL_GPU
+# stands in for a context GL 4.3 cannot run on (#833).
+VIDSDL_PROBES = ("VID_GLUnusable",)
 GPU_SKIP = re.compile(r"if\s*\(\s*!\s*R_GPU\s*\(\s*\)\s*\)\s*(?:#\s*endif\s*)?$")
 
 
@@ -677,6 +681,13 @@ def check_proc_loads(root):
             ln = code.count("\n", 0, m.start()) + 1
             fn = next((f for f in funcs if f[1] < m.start() < f[2]), None)
             if p == vid and fn and fn[0] in VIDSDL_LOADERS:
+                continue
+            if p == vid and fn and fn[0] in VIDSDL_PROBES:
+                line = code[code.rfind("\n", 0, m.start()) + 1:code.find("\n", m.start())]
+                if not re.match(r"\s*\w+\s*=\s*\(\s*glGetString_f\s*\)\s*SDL_GL_GetProcAddress", line) \
+                        or "_fp" in line:
+                    fail("%s:%d: %s may load only into a local, never a gl_func.h pointer"
+                         % (rel, ln, fn[0]))
                 continue
             # walk outwards through the enclosing blocks for an `if (!R_GPU())`
             ok, pos, depth = False, m.start(), 0
@@ -709,6 +720,12 @@ def check_proc_loads(root):
     if not arm or arm.start() > first:
         fail("gl_vidsdl.c: GL_Init does not return into GL_Init_NullGL under R_GPU() before its "
              "first GL load")
+    for name in VIDSDL_PROBES:
+        for m in re.finditer(r"\b%s\s*\(" % name, code):
+            fn = next((f for f in funcs.values() if f[1] < m.start() < f[2]), None)
+            if fn and fn[0] not in ("VID_SetMode", name):
+                fail("gl_vidsdl.c:%d: %s called from %s, not VID_SetMode's GL arm"
+                     % (code.count("\n", 0, m.start()) + 1, name, fn[0]))
     for name in ("GL_Init_Functions", "GL_LoadFunctionPointers"):
         for m in re.finditer(r"\b%s\s*\(" % name, code):
             fn = next((f for f in funcs.values() if f[1] < m.start() < f[2]), None)

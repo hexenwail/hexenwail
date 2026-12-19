@@ -364,12 +364,16 @@ jobs:
       - name: Unit test desktop GL loader diagnostics
         run: |
           set -euo pipefail
-          nix develop --command sh -c 'cc -Wall -Werror -o gl_loader_test \
-            scripts/gl_loader_test.c -ffunction-sections -fdata-sections -Wl,--gc-sections \
-            -Iengine/hexen2 -Iengine/h2shared -Icommon \
-            -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
-            $(pkg-config --cflags sdl3)'
-          ./gl_loader_test
+          # Twice: without SDL_GPU, and with it, where a context GL 4.3
+          # cannot run on hands the window to SDL_GPU instead (#833).
+          for gpu in "" -DUSE_SDL_GPU; do
+            nix develop --command sh -c "cc -Wall -Werror $gpu -o gl_loader_test \
+              scripts/gl_loader_test.c -ffunction-sections -fdata-sections -Wl,--gc-sections \
+              -Iengine/hexen2 -Iengine/h2shared -Icommon \
+              -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
+              \$(pkg-config --cflags sdl3)"
+            ./gl_loader_test
+          done
 
       # The .md3 and .md5mesh loaders, linked against stubs per each test's
       # README: vertex order and normals for MD3, bind-pose joints for MD5,
