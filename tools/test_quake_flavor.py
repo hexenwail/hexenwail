@@ -26,7 +26,14 @@ the rest:
     fits the 320x200 menu;
   - quakefs.rs passes the flavour to quakestore::pick, records what the
     probe found for the menu, and says on the console when it played the
-    original without asking.
+    original without asking;
+  - the two flavours never share a folder, as Ironwail keeps them apart:
+    fs_quake_flavor_subdir and fs_quake_flavor_userdir, compiled from
+    quakefs.rs against a real temporary userdir, move a Quake mode's
+    userdir half to <userdir>/.rerelease/<mode> only with the rerelease
+    mounted, take the gamedir along where it was the original's folder (the
+    Windows and browser layout), and leave the original's <userdir>/<mode>,
+    which every mode used before #1291, where it was.
 
 Every check also runs against mutants of quakefs.rs and menu.c, and each
 must be caught.  Needs rustc and cc.
@@ -155,6 +162,164 @@ def run_rust(rs, store, td, tag):
             for (a, v, want), g in zip(RUST_CASES, got) if g != want]
     if len(got) != len(RUST_CASES):
         errs.append("fs_quake_flavor answered %d of %d cases" % (len(got), len(RUST_CASES)))
+    return "\n".join(errs) or None
+
+
+# ------------------------------------- the Rust half: one folder per flavour
+
+USERDIR_MAIN = r"""
+#![allow(dead_code, non_snake_case, static_mut_refs, non_upper_case_globals)]
+use core::ffi::{c_char, c_int, CStr};
+use std::ffi::CString;
+
+@CONSTS@
+@GAMES@
+const MAX_OSPATH: usize = 4096;
+const MAKEPATH_USERBASE: c_int = 3;
+
+extern "C" {
+    #[link_name = "snprintf"]
+    fn q_snprintf(buf: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
+    fn strlen(s: *const c_char) -> usize;
+    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+}
+
+static mut USERBASE: Vec<u8> = Vec::new();
+static mut FS_GAMEDIR: [c_char; MAX_OSPATH] = [0; MAX_OSPATH];
+static mut FS_USERDIR: [c_char; MAX_OSPATH] = [0; MAX_OSPATH];
+static mut FS_QUAKE_RERELEASE: bool = false;
+
+unsafe fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize) -> usize {
+    let s = CStr::from_ptr(src).to_bytes();
+    let c = s.len().min(n - 1);
+    core::ptr::copy_nonoverlapping(s.as_ptr().cast(), dst, c);
+    *dst.add(c) = 0;
+    s.len()
+}
+
+unsafe fn FS_MakePath_BUF(base: c_int, err: *mut c_int, buf: *mut c_char, siz: usize, name: *const c_char) -> *mut c_char {
+    assert_eq!(base, MAKEPATH_USERBASE);
+    let p = format!("{}/{}", String::from_utf8_lossy(&USERBASE), CStr::from_ptr(name).to_string_lossy());
+    if p.len() >= siz { *err = 1; return buf; }
+    let c = CString::new(p).unwrap();
+    q_strlcpy(buf, c.as_ptr(), siz);
+    buf
+}
+
+unsafe fn Sys_mkdir(path: *const c_char, _crash: c_int) -> c_int {
+    match std::fs::create_dir(CStr::from_ptr(path).to_str().unwrap()) {
+        Ok(()) => 0,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => 0,
+        Err(_) => -1,
+    }
+}
+
+unsafe fn FS_QuakeModeForGame(dir: *const c_char) -> c_int {
+    let d = CStr::from_ptr(dir);
+    for (name, m) in FS_QUAKE_GAMES {
+        if name.to_bytes().eq_ignore_ascii_case(d.to_bytes()) { return m; }
+    }
+    FS_QUAKE_NONE
+}
+
+@FUNCS@
+
+fn set(buf: &mut [c_char; MAX_OSPATH], s: &str) {
+    let c = CString::new(s).unwrap();
+    unsafe { q_strlcpy(buf.as_mut_ptr(), c.as_ptr(), MAX_OSPATH); }
+}
+fn get(buf: &[c_char; MAX_OSPATH]) -> String {
+    unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned()
+}
+
+fn main() {
+    // each line: userbase|basedir|gamedir|rerelease (0/1); prints the
+    // gamedir and userdir paths afterwards
+    for line in std::io::stdin().lines() {
+        let line = line.unwrap();
+        let f: Vec<&str> = line.split('|').collect();
+        unsafe {
+            USERBASE = f[0].as_bytes().to_vec();
+            set(&mut FS_GAMEDIR, &format!("{}/{}", f[1], f[2]));
+            set(&mut FS_USERDIR, &format!("{}/{}", f[0], f[2]));
+            FS_QUAKE_RERELEASE = f[3] == "1";
+            let d = CString::new(f[2]).unwrap();
+            fs_quake_flavor_userdir(d.as_ptr());
+            println!("{}|{}", get(&FS_GAMEDIR), get(&FS_USERDIR));
+        }
+    }
+    // the pure rule, every mode and none, either flavour
+    for m in [FS_QUAKE_NONE, FS_QUAKE_MAPS, FS_QUAKE_PROGS, FS_QUAKE_CROSS, FS_QUAKE_PLAYER] {
+        for r in [false, true] {
+            println!("subdir {} {} {}", m, r as i32,
+                     fs_quake_flavor_subdir(m, r).map(|c| c.to_string_lossy().into_owned()).unwrap_or("-".into()));
+        }
+    }
+}
+"""
+
+
+def run_userdir(rs, td, tag):
+    try:
+        consts = "\n".join(re.search(r"^const %s: c_int = \d+;" % n, rs, re.M).group(0)
+                           for n in ("FS_QUAKE_NONE", "FS_QUAKE_MAPS", "FS_QUAKE_PROGS",
+                                     "FS_QUAKE_CROSS", "FS_QUAKE_PLAYER"))
+        games = re.search(r"const FS_QUAKE_GAMES: \[\(&CStr, c_int\); 4\] = \[.*?\];", rs, re.S).group(0)
+        rdir = re.search(r"const FS_QUAKE_RERELEASE_DIR: &CStr = c\"[^\"]*\";", rs).group(0)
+        funcs = rdir + "\n" + function(rs, "fn fs_quake_flavor_subdir(mode: c_int, rerelease: bool)") + "\n" + \
+            function(rs, "unsafe fn fs_quake_flavor_userdir(dir: *const c_char)")
+    except (AttributeError, ValueError) as e:
+        return "the rerelease's userdir code not found: %s" % e
+    src = Path(td) / ("userdir_%s.rs" % tag)
+    exe = Path(td) / ("userdir_%s" % tag)
+    src.write_text(USERDIR_MAIN.replace("@CONSTS@", consts).replace("@GAMES@", games)
+                   .replace("@FUNCS@", funcs))
+    r = subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-o", str(exe), str(src)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return "rustc failed:\n" + r.stdout + r.stderr
+    root = Path(td) / ("dirs_%s" % tag)
+    user, base = root / "user", root / "base"
+    user.mkdir(parents=True)
+    base.mkdir()
+    # (userbase, basedir, gamedir, rerelease) -> (gamedir after, userdir after)
+    cases = [
+        # Linux and macOS: the userdir apart from the Hexen II folder
+        ((user, base, "quake-pure", 0), (base / "quake-pure", user / "quake-pure")),
+        ((user, base, "quake-pure", 1), (base / "quake-pure", user / ".rerelease/quake-pure")),
+        ((user, base, "quake-maps", 1), (base / "quake-maps", user / ".rerelease/quake-maps")),
+        ((user, base, "quake-cross", 1), (base / "quake-cross", user / ".rerelease/quake-cross")),
+        ((user, base, "quake-player", 1), (base / "quake-player", user / ".rerelease/quake-player")),
+        # a mod, or data1, never moves, whatever is mounted
+        ((user, base, "portals", 1), (base / "portals", user / "portals")),
+        ((user, base, "data1", 1), (base / "data1", user / "data1")),
+        # Windows and the browser: the userdir is the Hexen II folder
+        ((base, base, "quake-pure", 1), (base / ".rerelease/quake-pure", base / ".rerelease/quake-pure")),
+        ((base, base, "quake-pure", 0), (base / "quake-pure", base / "quake-pure")),
+    ]
+    stdin = "".join("%s|%s|%s|%d\n" % c for c, _ in cases)
+    r = subprocess.run([str(exe)], input=stdin, capture_output=True, text=True)
+    if r.returncode:
+        return "fs_quake_flavor_userdir crashed: " + r.stderr
+    lines = r.stdout.splitlines()
+    errs = []
+    for (c, (want_g, want_u)), line in zip(cases, lines):
+        got = tuple(line.split("|"))
+        if got != (str(want_g), str(want_u)):
+            errs.append("gamedir %s, rerelease %d, userdir %s: (gamedir, userdir) %s, want %s"
+                        % (c[2], c[3], c[0].name, got, (str(want_g), str(want_u))))
+    for d in (user / ".rerelease/quake-pure", user / ".rerelease/quake-maps", base / ".rerelease/quake-pure"):
+        if not d.is_dir():
+            errs.append("%s was not created" % d.relative_to(root))
+    if (user / "quake-pure").exists() or (user / ".rerelease/portals").exists():
+        errs.append("fs_quake_flavor_userdir created a folder the rerelease does not use")
+    want_sub = {(m, r): (".rerelease" if m and r else "-") for m in range(5) for r in (0, 1)}
+    for line in lines[len(cases):]:
+        _, m, r, sub = line.split()
+        if want_sub.get((int(m), int(r))) != sub:
+            errs.append("fs_quake_flavor_subdir(mode %s, rerelease %s) = %s" % (m, r, sub))
+    if len(lines) != len(cases) + 10:
+        errs.append("fs_quake_flavor_userdir answered %d lines, want %d" % (len(lines), len(cases) + 10))
     return "\n".join(errs) or None
 
 
@@ -627,6 +792,24 @@ def source_checks(srcs):
             errs.append("Host_Game_f does not say it played the original without asking")
     except (AttributeError, ValueError) as e:
         errs.append("quakefs.rs: %s" % e)
+    try:
+        add = function(rs, "unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int)")
+        if not re.search(r"\(&raw mut FS_USERDIR\)\.cast::<c_char>\(\),\s*MAX_OSPATH,\s*dir,\s*\);\s*"
+                         r"fs_quake_flavor_userdir\(dir\);", add):
+            errs.append("fs_add_game_directory does not move the rerelease's userdir half")
+        if "FS_QUAKE_RERELEASE = fs_quake_set_rerelease(set);" not in function(rs, "unsafe fn fs_quake_install("):
+            errs.append("mounting the Quake PAKs does not record whether they are the rerelease's")
+        if "FS_QUAKE_RERELEASE = false;" not in function(rs, "unsafe fn fs_quake_unmount("):
+            errs.append("unmounting the Quake PAKs keeps the rerelease's flag")
+        if 'set.count > 0 && fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp")' not in \
+                function(rs, "unsafe fn fs_quake_set_rerelease(set: &QuakePaks) -> bool"):
+            errs.append("fs_quake_set_rerelease is not fs_quake_pak0_verdict's E2M1 test")
+        game = function(rs, 'unsafe extern "C" fn Host_Game_f()')
+        if not re.search(r"if fs_quake_flavor_subdir\(qmode, fs_quake_set_rerelease\(&qpaks\)\)\.is_none\(\) \{"
+                         r"\s*q_snprintf\(", game):
+            errs.append("game <mode> on the rerelease creates the original's folder")
+    except (AttributeError, ValueError) as e:
+        errs.append("quakefs.rs: %s" % e)
     for decl in ("int FS_QuakeFlavors (void);", "int FS_QuakeFlavor (int *fixed);"):
         if decl not in h:
             errs.append("quakefs.h does not declare %s" % decl)
@@ -635,7 +818,7 @@ def source_checks(srcs):
             errs.append("the menu probe forgets which flavours it found")
     except (AttributeError, ValueError) as e:
         errs.append("menu.c: %s" % e)
-    for text in ("quake_flavor", "-remastered", "-original", "ChooseQuakeFlavor", "Version"):
+    for text in ("quake_flavor", "-remastered", "-original", "ChooseQuakeFlavor", "Version", ".rerelease"):
         if text not in usage:
             errs.append("USAGE.md does not mention %s" % text)
     return errs
@@ -645,7 +828,8 @@ def check(srcs, cc, td, tag):
     errs = source_checks(srcs)
     if errs:
         return "\n".join(errs)
-    return run_rust(srcs["rs"], srcs["store"], td, tag) or run_menu(cc, srcs["menu"], srcs["h"], td, tag)
+    return run_rust(srcs["rs"], srcs["store"], td, tag) or run_userdir(srcs["rs"], td, tag) or \
+        run_menu(cc, srcs["menu"], srcs["h"], td, tag)
 
 
 MUTANTS = [
@@ -674,6 +858,31 @@ MUTANTS = [
     ("the hint shows after an answer", "rs",
      "&& fs_quake_flavor(&mut fixed) == quakestore::FLAVOR_ASK", "&& fs_quake_flavor(&mut fixed) != quakestore::FLAVOR_ASK", 1),
     ("a set quake_path keeps the store's flavours", "rs", "    FS_QUAKE_FOUND = 0;\n", "", 1),
+    # quakefs.rs: one folder per flavour
+    ("the original's folder moves too", "rs",
+     "    if mode != FS_QUAKE_NONE && rerelease {", "    if mode != FS_QUAKE_NONE {", 1),
+    ("a mod's folder moves under the rerelease", "rs",
+     "    if mode != FS_QUAKE_NONE && rerelease {", "    if rerelease {", 1),
+    ("the rerelease's folder is not hidden", "rs",
+     'const FS_QUAKE_RERELEASE_DIR: &CStr = c".rerelease";', 'const FS_QUAKE_RERELEASE_DIR: &CStr = c"rerelease";', 1),
+    ("the gamedir stays the original's folder where the userdir is the Hexen II folder", "rs",
+     "    if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {\n"
+     "        q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);\n    }\n", "", 1),
+    ("the gamedir always moves", "rs",
+     "    if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {\n",
+     "    if true {\n", 1),
+    ("the .rerelease folder is not created", "rs",
+     "    Sys_mkdir(path.as_ptr(), 0);\n    let n = strlen(path.as_ptr());", "    let n = strlen(path.as_ptr());", 1),
+    ("fs_add_game_directory keeps the original's folder", "rs", "    fs_quake_flavor_userdir(dir);\n", "", 1),
+    ("the mount forgets it is the rerelease", "rs",
+     "    FS_QUAKE_RERELEASE = fs_quake_set_rerelease(set);\n", "    FS_QUAKE_RERELEASE = false;\n", 1),
+    ("unmounting keeps the rerelease flag", "rs", "    FS_QUAKE_RERELEASE = false;\n    FS_QUAKE_PAK[0] = 0;",
+     "    FS_QUAKE_PAK[0] = 0;", 1),
+    ("the rerelease is told by E1M1", "rs",
+     'fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp")', 'fs_quake_pack_has(set.pak[0], c"maps/e1m1.bsp")', 1),
+    ("game <mode> on the rerelease creates the original's folder", "rs",
+     "        if fs_quake_flavor_subdir(qmode, fs_quake_set_rerelease(&qpaks)).is_none() {",
+     "        if true {", 1),
     # menu.c: the question
     ("the question is never asked", "menu",
      "\tif (M_QuakeFlavorAsk ())\n\t{\n\t\tquake_asking = true;", "\tif (0)\n\t{\n\t\tquake_asking = true;", 1),

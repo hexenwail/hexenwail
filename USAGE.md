@@ -157,16 +157,26 @@ console says on the console that the rerelease is installed too. Ironwail's
 given, the menu does not ask and the Version row shows the choice but
 cannot change it.
 
-This follows Ironwail's `ChooseQuakeFlavor` with three differences:
+The two never share a folder, as in Ironwail, which keeps separate
+settings folders for them. Played on the original, a mode keeps
+`quake-pure` (and the rest) under the userdir, as before. Played on the
+rerelease, it uses `.rerelease/quake-pure` under the userdir instead, so
+saves, `config.cfg`, demos and screenshots stay apart. (On Windows that is
+in the Hexen II folder.) Which one applies follows the `pak0.pak` that is
+mounted, so a `quake_path` pointing at a rerelease `id1` uses the
+`.rerelease` folder too. The leading dot keeps it out of the Mods menu.
+
+This follows Ironwail's `ChooseQuakeFlavor` with these differences:
 - **Where it asks.** Ironwail asks in a message box before anything
   starts, and only on Windows; elsewhere it plays the rerelease. A
   Hexenwail Quake mode is started from Mods > Quake, which has no message
   box, so the question is there, on every platform.
 - **Kept.** Ironwail asks at every launch. Here the answer is kept, and
   Version changes it.
-- **Settings and saves.** Ironwail keeps separate settings folders for
-  the two (`.original` and `.rerelease`). Here each mode is one gamedir
-  for both, so a save made in one is listed in the other.
+- **Folders.** Ironwail puts each flavour's settings in a folder of its
+  own (`.original` and `.rerelease`). Here only the rerelease moves, per
+  mode, and the original keeps the folders every mode already had, so
+  nothing has to move.
 
 Pick a mode to switch the whole game to it, the same way picking a mod
 does. The game returns to the main menu. **New Game** starts that mode's
