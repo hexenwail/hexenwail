@@ -398,6 +398,9 @@ const char *VID_RendererName (void)
 }
 extern cvar_t	gl_texture_anisotropy;	/* defined in gl_draw.c */
 static cvar_t	vid_borderless = {"vid_borderless", "0", CVAR_ARCHIVE};
+/* Ironwail's: a window dragged to a new size keeps that size across a restart
+ * only when this is set.  Off, the mode cvars stay the player's request.  #1270 */
+static cvar_t	vid_saveresize = {"vid_saveresize", "0", CVAR_ARCHIVE};
 /* Pixel aspect ratio: displayed pixel width / height.  0 means derive it
  * from the video mode, see VID_PixelAspect.  Set it explicitly for a
  * display whose scaling the engine cannot see -- a CRT, a scaler box, or
@@ -459,6 +462,11 @@ static qboolean	vid_internal_change = false;
 /* One reserved, reused mode-list slot for a size the display never advertised;
  * see VID_ModeForSize. */
 static int	vid_usermode = -1;
+/* The windowed drawable size the last mode set came out at: what
+ * VID_WriteSizeCvars writes back while windowed.  Not WRWidth/WRHeight, which a
+ * drag moves, so that vid_unlock or a failed vid_restart cannot save a dragged
+ * size behind vid_saveresize 0's back.  #1270 */
+static int	vid_adopted_w, vid_adopted_h;
 
 byte		globalcolormap[VID_GRADES*256];
 float		RTint[256], GTint[256], BTint[256];
@@ -907,8 +915,8 @@ EMSCRIPTEN_KEEPALIVE void Hexenwail_ResizeCanvas (int css_width, int css_height)
 	if (WRWidth == dw && WRHeight == dh)
 		return;
 
-	WRWidth = dw;
-	WRHeight = dh;
+	WRWidth = vid_adopted_w = dw;
+	WRHeight = vid_adopted_h = dh;
 	vid.width = vid.conwidth = WRWidth;
 	vid.height = vid.conheight = WRHeight;
 	VID_RecalcInterfaceSize ();
@@ -1079,10 +1087,37 @@ static void VID_PixelAspect_f (cvar_t *var)
 	vid.recalc_refdef = 1;
 }
 
+/* The size a scaled console is fitted to: the mode, unless a windowed window
+ * has been dragged off it (#1270), when it is the window as it stands -- in the
+ * mode's units, so logical, not pixels.  The browser keeps the mode: its canvas
+ * resize has its own path, Hexenwail_ResizeCanvas. */
+static void VID_ConBasis (int modenum, int *basew, int *baseh)
+{
+	*basew = modelist[modenum].width;
+	*baseh = modelist[modenum].height;
+#ifndef __EMSCRIPTEN__
+	if (window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
+	{
+		int	lw = 0, lh = 0;
+		if (SDL_GetWindowSize (window, &lw, &lh) && lw > 0 && lh > 0)
+		{
+			*basew = lw;
+			*baseh = lh;
+		}
+	}
+#endif
+}
+
+/* modewidth is still what the archived width tracks and what says whether the
+ * console is scaled at all, so a drag fits the console to the window without
+ * rewriting either. */
 static void VID_ConWidth (int modenum)
 {
 	const int	modewidth = modelist[modenum].width;
+	int		basew, baseh;
 	int		w, h;
+
+	VID_ConBasis (modenum, &basew, &baseh);
 
 	if (vid_config_consize.integer > 0)
 	{
@@ -1101,7 +1136,7 @@ static void VID_ConWidth (int modenum)
 	{
 		/* A ratio needs no such guard -- meaning the same thing at every
 		 * mode is the whole reason to have it. */
-		w = (int)(modewidth / scr_conscale.value);
+		w = (int)(basew / scr_conscale.value);
 	}
 	else
 	{
@@ -1116,11 +1151,11 @@ static void VID_ConWidth (int modenum)
 	w &= ~7; /* make it a multiple of eight */
 	if (w < MIN_WIDTH)
 		w = MIN_WIDTH;
-	else if (w > modewidth)
-		w = modewidth;
+	else if (w > basew)
+		w = basew;
 
-	h = w * modelist[modenum].height / modewidth;
-	if (h < MIN_HEIGHT || h > modelist[modenum].height)
+	h = w * baseh / basew;
+	if (h < MIN_HEIGHT || h > baseh)
 	{
 		vid_conscale = false;
 		VID_StoreConWidth (modewidth);
@@ -1543,7 +1578,7 @@ static void VID_WriteSizeCvars (void)
 	int	w, h;
 
 	VID_RequestSize ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0,
-			 WRWidth, WRHeight,
+			 vid_adopted_w, vid_adopted_h,
 			 modelist[vid_modenum].width, modelist[vid_modenum].height,
 			 &w, &h);
 	Cvar_SetValueQuick (&vid_config_glx, w);
@@ -1749,8 +1784,8 @@ static void VID_AdoptWindowSize (int modenum)
 	/* Use drawable pixel size for rendering dimensions.
 	 * SDL3 HiDPI: logical size can differ from actual framebuffer size. */
 	SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
-	WRWidth = drawable_w;
-	WRHeight = drawable_h;
+	WRWidth = vid_adopted_w = drawable_w;
+	WRHeight = vid_adopted_h = drawable_h;
 
 	// set vid_modenum properly and adjust other vars
 	vid_modenum = modenum;
@@ -1775,11 +1810,45 @@ static void VID_AdoptWindowSize (int modenum)
 
 /*
 ================
+VID_SaveResize
+
+vid_saveresize 1: a window the player dragged to a new size comes back at it
+after a restart.  Ironwail writes vid_width/vid_height from GL_BeginRendering;
+so do we, and also point the mode at the new size, because our Display menu
+shows the running mode by index where Ironwail's reads the cvars -- otherwise
+it would name the size the window had before the drag.  Windowed only: a
+fullscreen drawable is the desktop, and writing it back is #645 again.  #1270
+================
+*/
+static void VID_SaveResize (void)
+{
+	qboolean	saved;
+	int		m;
+
+	if (!vid_saveresize.integer || (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
+		return;
+	vid_adopted_w = WRWidth;
+	vid_adopted_h = WRHeight;
+	saved = vid_internal_change;
+	vid_internal_change = true;	/* nothing is pending a vid_restart */
+	m = VID_ModeForSize (WRWidth, WRHeight);
+	if (m >= 0)
+	{
+		vid_modenum = m;
+		Cvar_SetValueQuick (&vid_mode, m);
+	}
+	Cvar_SetValueQuick (&vid_config_glx, WRWidth);
+	Cvar_SetValueQuick (&vid_config_gly, WRHeight);
+	vid_internal_change = saved;
+}
+
+/*
+================
 VID_AdoptResize
 
 The window's pixel size, adopted after the fact: what VID_AdoptWindowSize does
-at mode set, less the mode cvars, which stay the player's request (Ironwail
-writes them only under vid_saveresize).  Ironwail's GL_BeginRendering does the
+at mode set, less the mode cvars, which stay the player's request unless
+vid_saveresize is set (VID_SaveResize).  Ironwail's GL_BeginRendering does the
 same with vid.resized.  Under Wayland at a fractional scale the size adopted at
 mode set was the windowed request times the scale (2113x1320 for 1920x1200 at
 110%), and nothing re-read it, so GL drew that into the smaller fullscreen
@@ -1804,6 +1873,7 @@ static void VID_AdoptResize (void)
 	vid.width = vid.conwidth = WRWidth;
 	vid.height = vid.conheight = WRHeight;
 	VID_RecalcInterfaceSize ();
+	VID_SaveResize ();	/* first: it can move the mode the console tracks */
 	VID_ConWidth (vid_modenum);
 	vid.recalc_refdef = 1;
 }
@@ -1906,6 +1976,13 @@ static qboolean VID_SetMode (int modenum)
 #endif
 		if (vid_borderless.integer && vid_config_fscr.integer == 0)
 			wflags |= SDL_WINDOW_BORDERLESS;
+#ifndef __EMSCRIPTEN__
+		/* Ironwail's, fullscreen or not, so a window alt-entered back out of
+		 * fullscreen can still be dragged.  Not in the browser: SDL would size
+		 * a resizable canvas to the page itself, and Hexenwail_ResizeCanvas
+		 * owns that. */
+		wflags |= SDL_WINDOW_RESIZABLE;
+#endif
 		window = SDL_CreateWindow("",
 					  modelist[modenum].width, modelist[modenum].height,
 					  wflags);
@@ -1918,6 +1995,9 @@ static qboolean VID_SetMode (int modenum)
 		else
 		{
 			Uint32 rflags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifndef __EMSCRIPTEN__
+			rflags |= SDL_WINDOW_RESIZABLE;
+#endif
 
 			Con_SafePrintf ("multisample window failed\n");
 			multisample = 0;
@@ -1933,6 +2013,11 @@ static qboolean VID_SetMode (int modenum)
 				Sys_Error ("Couldn't set video mode: %s", SDL_GetError());
 		}
 	}
+
+#ifndef __EMSCRIPTEN__
+	/* Ironwail's floor, so a drag cannot collapse the 2D canvases. */
+	SDL_SetWindowMinimumSize (window, 320, 240);
+#endif
 
 	// Restore saved window position, or center on first run
 	if (vid_config_fscr.integer == 0 && vid_window_x.integer >= 0 && vid_window_y.integer >= 0)
@@ -3517,6 +3602,7 @@ void	VID_Init (const unsigned char *palette)
 	Cvar_RegisterVariable (&vid_vsync);
 	Cvar_RegisterVariable (&r_renderer);
 	Cvar_RegisterVariable (&vid_borderless);
+	Cvar_RegisterVariable (&vid_saveresize);
 	Cvar_RegisterVariable (&vid_pixelaspect);
 	Cvar_RegisterVariable (&vid_config_swy);
 	Cvar_RegisterVariable (&vid_config_swx);
@@ -3907,8 +3993,8 @@ void VID_ToggleFullscreen (void)
 		}
 
 		SDL_GetWindowSizeInPixels(window, &dw, &dh);
-		WRWidth = dw;
-		WRHeight = dh;
+		WRWidth = vid_adopted_w = dw;
+		WRHeight = vid_adopted_h = dh;
 		vid.width = vid.conwidth = WRWidth;
 		vid.height = vid.conheight = WRHeight;
 		VID_RecalcInterfaceSize ();
