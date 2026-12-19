@@ -572,6 +572,12 @@ cvar_t	r_materialmaps = {"r_materialmaps", "1", CVAR_ARCHIVE};
 cvar_t	r_normalmap_intensity = {"r_normalmap_intensity", "1", CVAR_ARCHIVE};
 cvar_t	r_gloss_intensity = {"r_gloss_intensity", "1", CVAR_ARCHIVE};
 cvar_t	r_gloss_exponent = {"r_gloss_exponent", "16", CVAR_ARCHIVE};
+/* Offset mapping (#1304 M1), FTEQW's r_glsl_offsetmapping and its relief mode
+ * folded into one switch: 0 off, 1 offset, 2 relief.  The height is the
+ * normal map's alpha, so it rides the material switch above.  The depth is
+ * FTEQW's and DarkPlaces' default, in texture repeats. */
+cvar_t	r_offsetmapping = {"r_offsetmapping", "0", CVAR_ARCHIVE};
+cvar_t	r_offsetmapping_scale = {"r_offsetmapping_scale", "0.04", CVAR_ARCHIVE};
 
 cvar_t	gl_clear = {"gl_clear", "1", CVAR_NONE};
 cvar_t	gl_cull = {"gl_cull", "1", CVAR_NONE};
@@ -6497,6 +6503,8 @@ static void R_SetupWorldFrame (void)
 	 *               (uhexen2-isq7).
 	 *   material    the intensities are global cvars; whether a texture has
 	 *               maps is what is bound at units 3 and 4 (uhexen2-mfql).
+	 *   offset map  r_offsetmapping's mode and depth, off on a map with no
+	 *               material maps (#1304 M1).
 	 *   softemu     R_SoftEmuParams, all zeros at r_softemu 0, the default
 	 *               (uhexen2-a5nn.3).
 	 *   span cell   the 1997 span cell (#176), always written, so turning
@@ -6505,10 +6513,12 @@ static void R_SetupWorldFrame (void)
 	 * Overbright is not here: each world draw path passes it per draw,
 	 * the one R_WorldOverbright value (see r_worldfrag_t). */
 	{
-		float	mat[3], se[4];
+		float	mat[3], se[4], om[2];
 
 		R_TextEff_SetupFrame (cl.time);
 		GL_MaterialParams (mat);
+		GL_OffsetMapParams (om);
+		R_SetWorldOffsetMap (om[0], om[1]);
 		R_SoftEmuParams (se);
 		R_SetWorldFrame (r_surface_caustics ? r_caustics_intensity.value : R_CausticsIntensity(), (float)cl.time,
 				 r_lightmap_bicubic.integer ? 1.0f : 0.0f,

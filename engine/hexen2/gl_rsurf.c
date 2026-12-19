@@ -303,6 +303,33 @@ void GL_MaterialParams (float *out)
 
 /*
 ===============
+GL_OffsetMapParams
+
+The world shader's vec2(offset mapping mode, depth), into out[2]: mode 0 off,
+1 offset, 2 relief, from r_offsetmapping, rounded down and held to that range so
+a stray value picks a real mode rather than a branch nothing tests.
+
+Off with the material maps, because the height is the normal map's alpha: a map
+that loaded no sidecar has only the flat sentinel to read, whose height of 1
+moves nothing, so the reads would be pure cost.  A first streamed sidecar turns
+it on from the next frame, which GL_BindMaterialMaps' immediate flush does not
+cover; one frame of a texture that is itself still streaming in.  #1304 M1.
+===============
+*/
+void GL_OffsetMapParams (float *out)
+{
+	float	v = r_offsetmapping.value;
+
+	/* Compared, not cast: (int) of a NaN or a huge value is undefined. */
+	if (!gl_materialmaps_present || !r_materialmaps.integer || !(v >= 1.0f))
+		out[0] = 0.0f;
+	else
+		out[0] = (v >= 2.0f) ? 2.0f : 1.0f;
+	out[1] = r_offsetmapping_scale.value;
+}
+
+/*
+===============
 GL_BindMaterialMaps
 
 Bind a texture's normal and gloss maps at units 3 and 4, falling back to the

@@ -448,6 +448,43 @@ skin, use that filename for the maps too.
 `r_materialmaps 0` disables the effect and skips loading the maps. If it
 was off when the model loaded, enable it and reload the map.
 
+### Parallax on walls (offset and relief mapping)
+
+A wall's height map can give it real depth: mortar sinks between the
+bricks and shifts behind them as you move. The height is the alpha
+channel of the `_norm` map, white at the surface and black at the deepest,
+which is the DarkPlaces and FTEQW convention. A `_bump` map's grey already
+is a height, so it works with no extra step.
+
+It is off by default, so walls look as they always have:
+
+```
+r_offsetmapping 1          // 0 off, 1 offset, 2 relief
+r_offsetmapping_scale 0.04 // depth, in repeats of the texture
+```
+
+or **Options > Display > Advanced Graphics > Parallax**.
+
+- **Offset** (`1`) is cheap: three extra reads per pixel. It shifts the
+  texture by its depth, which reads well head-on and softens at
+  grazing angles.
+- **Relief** (`2`) marches down the view ray and finds where it meets the
+  height: 15 reads per pixel on desktop, 9 on WebGL2 and the GLES build.
+  Edges stay sharp at grazing angles, and a deep groove hides what is
+  behind its rim.
+- The depth is a fraction of one repeat of the texture, as in FTEQW and
+  DarkPlaces, so a pack tuned for either looks the same here. A negative
+  value turns the height map inside out.
+- A `_norm` with no alpha channel, or none at all, has no height, and the
+  texture stays where it was.
+- Walls and brush entities only, under baked lighting and `r_rtworld 1`
+  alike. Models, water and sky are not offset. The lightmap is not either,
+  so shadows stay on the wall's face.
+- `r_materialmaps 0` turns it off along with the other maps. On a map with
+  no material maps it costs nothing.
+- Desktop GL, the GLES/WebGL2 tier and `-gpu` all draw it. The software
+  renderer does not.
+
 ### Sky chrome on models (`_reflect`)
 
 A model can reflect the map's skybox, like polished metal or glass. Mark

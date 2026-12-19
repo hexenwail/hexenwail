@@ -381,6 +381,9 @@ jobs:
       - name: Normal and gloss maps take each realtime light's direction
         run: python3 tools/test_rtmaterial.py
 
+      - name: Offset and relief mapping on world surfaces
+        run: python3 tools/test_offsetmapping.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

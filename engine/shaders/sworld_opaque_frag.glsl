@@ -121,6 +121,10 @@ void main() {
         highp vec2 lmlim = ((u_lightmap_bicubic > 0.5) ? 1.0 : 1.5) / vec2(textureSize(u_texture1, 0));
         lmc = v_lmcoord + clamp(lmc - v_lmcoord, -lmlim, lmlim);
     }
+    /* Offset mapping (#1304 M1); see sworld_frag.  stc keeps the surface's
+     * own coordinate for the material frame. */
+    highp vec2 stc = tc;
+    if (u_offsetmap.x > 0.0) tc = OffsetMapUV(u_texture3, tc, v_eyepos, u_offsetmap.x, u_offsetmap.y);
     float lodbias = (u_softemu.w > 0.0) ? ((u_softemu.y > 0.0) ? -1.0 : -0.5) : 0.0;
     vec4 tex = texture(u_texture0, tc, lodbias);
     vec2 lmsize = vec2(textureSize(u_texture1, 0)) * 16.0;
@@ -145,7 +149,7 @@ void main() {
                  (!rtORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5);
     vec3 rtspec = vec3(0.0);
     if (rtmat) lm.rgb = ClusteredDlightMat(lm.rgb, v_eyepos,
-                                           RtMaterialAt(u_texture3, u_texture4, tc, v_eyepos,
+                                           RtMaterialAt(u_texture3, u_texture4, tc, stc, v_eyepos,
                                                         u_material, rtORM, tex.rgb), rtspec);
     else if (u_dlight_scale > 0.0) lm.rgb = ClusteredDlight(lm.rgb, v_eyepos);
     else if (u_rtworld.x > 0.5) lm.rgb = max(lm.rgb, u_rtmin);
@@ -179,7 +183,7 @@ void main() {
 #endif
     if ((u_material.x > 0.0 || u_material.y > 0.0) &&
         (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
-        highp vec4 m = MaterialShade(u_texture3, u_texture4, tc,
+        highp vec4 m = MaterialShade(u_texture3, u_texture4, tc, stc,
                                      v_eyepos, u_material, useORM, tex.rgb);
         /* Weight the highlight by the lightmap BEFORE the relief term is
          * folded into it.  Relief redistributes the light that is already

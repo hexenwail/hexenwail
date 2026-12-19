@@ -190,6 +190,13 @@ void main() {
      * shoreline shading around with the ripple. */
     highp vec2 uv = tc;
     if (u_turb.x > 0.0) uv = TurbUV(tc, u_turb);
+    /* Offset mapping (#1304 M1) moves every read keyed to the texture --
+     * diffuse, fullbright, the material maps, TextEff's overlay and detail --
+     * but not the lightmap, for the same reason as the warp, and the material
+     * frame stays on the surface's own coordinate (suv): the offset one jumps
+     * with the height, and a frame read off its derivatives would too. */
+    highp vec2 suv = uv;
+    if (u_offsetmap.x > 0.0) uv = OffsetMapUV(u_texture3, uv, v_eyepos, u_offsetmap.x, u_offsetmap.y);
     /* Negative LOD bias under softemu, as upstream: the 1997 rasteriser had
      * no trilinear blend, so biasing toward the sharper mip is closer to it
      * than letting the hardware pick.  -1 where the lightmap is banded too,
@@ -226,7 +233,7 @@ void main() {
                  (!rtORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5);
     vec3 rtspec = vec3(0.0);
     if (rtmat) lm.rgb = ClusteredDlightMat(lm.rgb, v_eyepos,
-                                           RtMaterialAt(u_texture3, u_texture4, uv, v_eyepos,
+                                           RtMaterialAt(u_texture3, u_texture4, uv, suv, v_eyepos,
                                                         u_material, rtORM, tex.rgb), rtspec);
     else if (u_dlight_scale > 0.0) lm.rgb = ClusteredDlight(lm.rgb, v_eyepos);
     else if (u_rtworld.x > 0.5) lm.rgb = max(lm.rgb, u_rtmin);
@@ -300,7 +307,7 @@ void main() {
 #endif
     if ((u_material.x > 0.0 || u_material.y > 0.0) &&
         (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
-        highp vec4 m = MaterialShade(u_texture3, u_texture4, uv,
+        highp vec4 m = MaterialShade(u_texture3, u_texture4, uv, suv,
                                      v_eyepos, u_material, useORM, tex.rgb);
         /* Weight the highlight by the lightmap BEFORE the relief term is
          * folded into it.  Relief redistributes the light that is already

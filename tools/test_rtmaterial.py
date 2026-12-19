@@ -602,10 +602,12 @@ def check_pins(texts):
         errors.append("world_dlight.inc: ClusteredDlight must be ClusteredDlightMat with the material off")
     at = glsl_block(dl, "RtMaterial RtMaterialAt(", "world_dlight.inc")
     for s in ("m.on = true;", "m.t = MaterialSample(normtex, surfaceTex, uv, params);",
-              "m.TBN = MaterialFrame(p, uv);", "m.params = params;", "m.orm = orm;", "m.albedo = albedo;"):
+              "m.TBN = MaterialFrame(p, fuv);", "m.params = params;", "m.orm = orm;", "m.albedo = albedo;"):
         if s not in at:
             errors.append("RtMaterialAt: no `%s`" % s)
-    for f, uv in ((FRAG, "uv"), (OPAQUE, "tc")):
+    # fuv: the surface's own coordinate, which the frame is taken from; the
+    # maps are read at uv, which offset mapping moves (#1304 M1).
+    for f, uv, fuv in ((FRAG, "uv", "suv"), (OPAQUE, "tc", "stc")):
         t = strip_comments(texts[f])
         if not re.search(
                 r"if \(u_rtworld\.x > 0\.5\) lm\.rgb \*= u_rtworld\.y;\s*"
@@ -615,16 +617,16 @@ def check_pins(texts):
                 r"\(!rtORM \|\| max\(u_lightdebug\.x, u_lightdebug\.y\) < 0\.5\);\s*"
                 r"vec3 rtspec = vec3\(0\.0\);\s*"
                 r"if \(rtmat\) lm\.rgb = ClusteredDlightMat\(lm\.rgb, v_eyepos,\s*"
-                r"RtMaterialAt\(u_texture3, u_texture4, %s, v_eyepos,\s*u_material, rtORM, tex\.rgb\), rtspec\);\s*"
+                r"RtMaterialAt\(u_texture3, u_texture4, %s, %s, v_eyepos,\s*u_material, rtORM, tex\.rgb\), rtspec\);\s*"
                 r"else if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\s*"
-                r"else if \(u_rtworld\.x > 0\.5\) lm\.rgb = max\(lm\.rgb, u_rtmin\);\s*#endif" % uv, t):
+                r"else if \(u_rtworld\.x > 0\.5\) lm\.rgb = max\(lm\.rgb, u_rtmin\);\s*#endif" % (uv, fuv), t):
             errors.append("%s: the realtime material path must run only under r_rtworld with a live grid "
                           "and a material, on the texel the fixed-direction path reads" % f)
         if not re.search(r"bool useORM = u_wfmaterial\.w > 0\.5;\s*#ifndef GL_ES\s*"
                          r"if \(rtmat\) matspec = rtspec \* \(1\.0 - u_lightdebug\.y\);\s*else\s*#endif\s*"
                          r"if \(\(u_material\.x > 0\.0 \|\| u_material\.y > 0\.0\) &&", t):
             errors.append("%s: the per-light highlight must take MaterialShade's place, and only there" % f)
-        if t.count("MaterialShade(u_texture3, u_texture4, %s," % uv) != 1:
+        if t.count("MaterialShade(u_texture3, u_texture4, %s, %s," % (uv, fuv)) != 1:
             errors.append("%s: the fixed-direction MaterialShade must stay for r_rtworld 0" % f)
         # the whole realtime block is desktop-only: ClusteredDlight is
         i = t.find("bool rtmat")
@@ -665,8 +667,8 @@ MUTANTS = [
     (FRAG, "stage: on without r_rtworld", "bool rtmat = u_rtworld.x > 0.5 && u_dlight_scale > 0.0 &&",
      "bool rtmat = u_dlight_scale > 0.0 &&"),
     (FRAG, "stage: highlight twice", "    if (rtmat) matspec = rtspec * (1.0 - u_lightdebug.y);\n    else\n", ""),
-    (OPAQUE, "stage: warped uv on the opaque stage", "RtMaterialAt(u_texture3, u_texture4, tc, v_eyepos,",
-     "RtMaterialAt(u_texture3, u_texture4, v_texcoord, v_eyepos,"),
+    (OPAQUE, "stage: warped uv on the opaque stage", "RtMaterialAt(u_texture3, u_texture4, tc, stc, v_eyepos,",
+     "RtMaterialAt(u_texture3, u_texture4, v_texcoord, stc, v_eyepos,"),
     (OPAQUE, "stage: fixed path dropped", "    else\n#endif\n    if ((u_material.x > 0.0 || u_material.y > 0.0) &&",
      "    else\n#endif\n    if (false && (u_material.x > 0.0 || u_material.y > 0.0) &&"),
 ]

@@ -518,10 +518,13 @@ extern	cvar_t	r_materialmaps;		/* _norm/_bump/_gloss/_orm sidecars */
 extern	cvar_t	r_normalmap_intensity;
 extern	cvar_t	r_gloss_intensity;
 extern	cvar_t	r_gloss_exponent;
+extern	cvar_t	r_offsetmapping;		/* 0 off, 1 offset, 2 relief (#1304 M1) */
+extern	cvar_t	r_offsetmapping_scale;
 
 /* Set on map load, video restart or first streamed material. */
 extern	qboolean gl_materialmaps_present;
 void	GL_MaterialParams (float *out);	/* the world material vec3, #450 W2 */
+void	GL_OffsetMapParams (float *out);	/* the world offset map mode, depth (#1304 M1) */
 void	GL_BindMaterialMaps (const texture_t *t);
 void	GL_BindMaterialDefaults (void);
 

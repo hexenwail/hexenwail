@@ -207,13 +207,84 @@ highp vec4 MaterialShadeCore(sampler2D normtex, sampler2D surfaceTex, highp vec2
                         params, useORM, albedo);
 }
 /* World surfaces: a fixed tangent-space direction, anchored to the texture's
- * own axes because a BSP face carries no light direction. */
-highp vec4 MaterialShade(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv,
+ * own axes because a BSP face carries no light direction.  `uv` is where the
+ * maps are read, `fuv` the surface's own coordinate the frame is taken from:
+ * the two differ only under offset mapping (OffsetMapUV below). */
+highp vec4 MaterialShade(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, highp vec2 fuv,
                          highp vec3 p, vec3 params, bool useORM, vec3 albedo) {
-    return MaterialShadeCore(normtex, surfaceTex, uv, MaterialFrame(p, uv), p,
+    return MaterialShadeCore(normtex, surfaceTex, uv, MaterialFrame(p, fuv), p,
                              useORM ? normalize(MAT_LIGHTDIR) : MAT_LIGHTDIR,
                              params, useORM, albedo);
 }
+
+/* OFFSET MAPPING (r_offsetmapping, FTEQW gap M1 in #1304).  The normal map's
+ * alpha is a height, 1 at the surface and 0 at the deepest: the DarkPlaces
+ * convention every pack was authored against (darkplaces.txt, "_norm ... alpha
+ * channel may carry bumpmap height") and what IMG_HeightToNormal leaves in
+ * alpha when it converts a _bump.  The flat sentinel's alpha is 1, and so is a
+ * _norm's that was saved without one, so a texture with no height comes back
+ * at exactly its own coordinate in both modes: depth 0, and D * 0 adds nothing.
+ *
+ * The maths is FTEQW's offsetmap() (gl_vidcommon.c, sys/offsetmapping.h), which
+ * is DarkPlaces': the full depth is `scale` texture repeats along the view
+ * ray's tangent projection, NOT divided by its z ("offset limiting"), so a
+ * grazing view cannot run the read off to infinity.  Mode 1 starts at full
+ * depth and backs off by a third of it per unit of height, three times.  Mode
+ * 2 marches down the ray in equal steps while it is above the height, then
+ * bisects the last step.  Two departures, both so a height of 1 moves nothing:
+ * the march advances only while strictly above (FTEQW's step() also advances
+ * when level, so a flat top slid one step), and the bisection's result is
+ * capped at the surface.
+ *
+ * The sign is not FTEQW's vec2(-1, 1): its frame comes from Quake's s/t axes,
+ * where t runs down the texture, while the cotangent frame here is the true
+ * gradient of u and v, so a deeper texel lies simply further from the eye,
+ * along -V.xy.
+ *
+ * Height reads take the SURFACE's derivatives (textureGrad): a relief march's
+ * coordinate jumps at every step, and an implicit-gradient read there would
+ * pick the smallest mip along each step's edge.
+ *
+ * The ES tier marches in fewer, larger steps, since every step is a dependent
+ * read on a phone's GPU.  FTEQW drops relief on ES altogether. */
+#ifdef GL_ES
+#define OFFSETMAP_LINEAR 6
+#define OFFSETMAP_REFINE 3
+#else
+#define OFFSETMAP_LINEAR 10
+#define OFFSETMAP_REFINE 5
+#endif
+/* `mode` 1 offset, 2 relief; `scale` the full depth in texture repeats.  `uv`
+ * is the surface's coordinate, and the frame is taken from it. */
+highp vec2 OffsetMapUV(sampler2D normtex, highp vec2 uv, highp vec3 p, float mode, float scale) {
+    highp vec3 V = MaterialUnit(-p) * MaterialFrame(p, uv);
+    highp vec2 dx = dFdx(uv);
+    highp vec2 dy = dFdy(uv);
+    /* The read for a depth d is uv + D * d, d 0 at the surface, 1 deepest. */
+    highp vec2 D = -V.xy * scale;
+    if (mode > 1.5) {
+        highp float dz = 1.0 / float(OFFSETMAP_LINEAR);
+        highp float z = 1.0;    /* the ray's height, 1 - depth */
+        for (int i = 0; i < OFFSETMAP_LINEAR; i++)
+            z -= dz * (1.0 - step(z, textureGrad(normtex, uv + D * (1.0 - z), dx, dy).a));
+        /* The crossing is inside the last step: start at its middle. */
+        highp float f = 0.5 * dz;
+        z += f;
+        for (int i = 0; i < OFFSETMAP_REFINE; i++) {
+            f *= 0.5;
+            /* At or below the height: back up the ray; above it: on down. */
+            z += f * (2.0 * step(z, textureGrad(normtex, uv + D * (1.0 - z), dx, dy).a) - 1.0);
+        }
+        return uv + D * (1.0 - min(z, 1.0));
+    }
+    highp vec2 D3 = D * (1.0 / 3.0);
+    highp float k = 3.0;    /* three times the depth */
+    k -= textureGrad(normtex, uv + D3 * k, dx, dy).a;
+    k -= textureGrad(normtex, uv + D3 * k, dx, dy).a;
+    k -= textureGrad(normtex, uv + D3 * k, dx, dy).a;
+    return uv + D3 * k;
+}
+
 /* Alias models: `L` arrives in the SAME frame as `p` -- eye space on the
  * immediate and skeletal paths, world space on the instanced one -- and is
  * rotated into tangent space here.  The two frames differ by a pure rotation,
