@@ -397,7 +397,8 @@ def check_sun(cc, td):
     rtw = re.search(r"typedef struct \{[^{}]*\} rtworld_t;", hdr)
     if not rtw:
         raise Fail("r_rtlights.h: no rtworld_t")
-    prog = (SUN_PRE + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") + rtw.group(0) +
+    prog = (SUN_PRE + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") +
+            define(hdr, "RTL_MAX_SUBMODELS") + rtw.group(0) +
             "\nstatic rtworld_t rtl_world;\n" +
             c_function(rt, "int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)") + SUN_MAIN)
     rs = float(define(hdr, "RTL_RANGESCALE").split()[2].rstrip("f"))

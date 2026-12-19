@@ -3401,8 +3401,8 @@ def check_p6a(root):
     for rel, fn, want in (
             (sh, "SH_DrawMap", ("R_BindFramebuffer (GL_FRAMEBUFFER, sh_fbos[slot * 6 + f]);",
                                 "R_ClearBufferfv (GL_DEPTH, 0, &one);",
-                                "R_MultiDrawElements (GL_TRIANGLES, &sh_counts[d->wfirst[f]], GL_UNSIGNED_INT, "
-                                "&sh_offsets[d->wfirst[f]], d->wcount[f]);",
+                                "R_MultiDrawElements (GL_TRIANGLES, &sh_world[slot].counts[d->wfirst[f]], "
+                                "GL_UNSIGNED_INT, &sh_world[slot].offsets[d->wfirst[f]], d->wcount[f]);",
                                 "R_MultiDrawElements (GL_TRIANGLES, &sh_ecounts[sh_ents[i].first], GL_UNSIGNED_INT, "
                                 "&sh_eoffsets[sh_ents[i].first], sh_ents[i].runs);")),
             (sh, "SH_EnsureTexture", ("maxsize = R_MaxCubeMapSize ();",

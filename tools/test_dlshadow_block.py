@@ -319,9 +319,9 @@ if not re.search(r"if \(sh_failed\)\s*return false;\s*if \(sh_prog\)\s*return tr
         or bp2.count("return SH_Fail ();") < 3 or "!sh_failed && R_LightCluster_Available ()" not in pr:
     errors.append("SH_BuildPrograms must check sh_failed first and fail through SH_Fail; R_Shadow_Prepare must stop on it")
 if "if (*left <= 0 && DotProduct (moved, moved) > SH_STALE * SH_STALE)\n\t\t\t\tcand[i].slot = -1;" not in sel \
-        or "hash = SH_EntityHash (sl->origin, sl->radius, sl->key);" not in sel:
+        or "SH_EntityHash (sl->origin, sl->radius, sl->key, hash);" not in sel:
     errors.append("SH_Select must drop a stale map drawn more than SH_STALE away, and hash about the drawn origin")
-if "sl->enthash = complete ? hash : ~hash;" not in sel:
+if "sl->enthash[f] = complete ? hash[f] : ~hash[f];" not in sel:
     errors.append("SH_Select must keep a map that left a caster out from passing for fresh")
 
 # ------------------------------------------------------------ the packing
@@ -599,7 +599,7 @@ for s in ("(e->drawflags & DRF_TRANSLUCENT)", "(EF_TRANSPARENT | EF_HOLEY | EF_S
         errors.append(f"SH_AliasEligible and R_CollectAliasInstance must both refuse `{s}`")
 if "r_entdist.value > 0 && e != &cl_entities[cl.viewentity]" not in el:
     errors.append("SH_AliasEligible must apply the view's r_entdist")
-eh = body_of(shadow_c, r"static unsigned int SH_EntityHash \(const vec3_t org, float radius, int key\)\s*\{") or ""
+eh = body_of(shadow_c, r"static void SH_EntityHash \(const vec3_t org, float radius, int key, unsigned int h\[6\]\)\s*\{") or ""
 cm = body_of(shadow_c, r"static qboolean SH_CollectMap \([^)]*\)\s*\{") or ""
 if "if (SH_AliasCasts (a, org, radius, key) && SH_AliasPosed (a))" not in eh or "if (SH_AliasOn ())" not in eh:
     errors.append("SH_EntityHash must hash every alias caster SH_AliasCasts admits, under SH_AliasOn")
@@ -609,14 +609,14 @@ if "if (sh_alias_full)\n\t\t*complete = false;" not in cm \
         or not re.search(r"if \(sh_nacasts >= SH_MAX_ACASTS\)\s*\{\s*\*complete = false;", cm):
     errors.append("SH_CollectMap: a capped alias list leaves the map incomplete")
 sel2 = body_of(shadow_c, r"static void SH_Select \(void\)\s*\{") or ""
-for s in ("hash = SH_EntityHash (sl->origin, sl->radius, sl->key);",
+for s in ("SH_EntityHash (sl->origin, sl->radius, sl->key, hash);",
           "int key = SH_Key (cand[i].dlight);",
-          "hash = SH_EntityHash (org, mapr, key);",
-          "SH_CollectMap (cand[i].slot, org, mapr, key, &complete)",
+          "SH_EntityHash (org, mapr, key, hash);",
+          "SH_CollectMap (cand[i].slot, org, mapr, key, redraw, &complete)",
           "SH_GatherAlias (cand, take);"):
     if s not in sel2:
         errors.append(f"SH_Select must key both questions to the light: `{s}`")
-if sel2.find("SH_GatherAlias (cand, take);") > sel2.find("hash = SH_EntityHash (sl->origin"):
+if sel2.find("SH_GatherAlias (cand, take);") > sel2.find("SH_EntityHash (sl->origin"):
     errors.append("SH_Select must gather the alias casters before the first hash")
 ps = body_of(shadow_c, r"static qboolean SH_AliasPosed \(shalias_t \*a\)\s*\{") or ""
 for f in ("&a->c.gm", "&a->c.pose0", "&a->c.pose1", "&a->c.blend"):
