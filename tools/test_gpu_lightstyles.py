@@ -105,10 +105,17 @@ for frag in ("sworld_frag", "sworld_opaque_frag"):
         if need not in desk:
             errors.append(f"{frag}.glsl: {need} must sit under #ifndef GL_ES")
     # r_rtworld (#158) scales the summed lightmap between the two, and floors
-    # it at the compiler's minlight when no light is clustered.
+    # it at the compiler's minlight when no light is clustered.  Under
+    # r_rtworld with a material the add is ClusteredDlightMat (#158 slice 5),
+    # behind a flag that holds only when the cluster ran: either way the
+    # styles are summed in first, and nothing else comes between.
     if not re.search(r"#ifndef GL_ES\n(?:\s*/\*.*?\*/\n)?\s*if \(u_lmstyles\.x > 0\.5\) lm = LMStyles\(lm, lmuv\);\n"
                      r"(?:\s*/\*.*?\*/\n)?\s*if \(u_rtworld\.x > 0\.5\) lm\.rgb \*= u_rtworld\.y;\n"
-                     r"\s*if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\n"
+                     r"(?:\s*/\*.*?\*/\n)?\s*bool rtORM = u_wfmaterial\.w > 0\.5;\n"
+                     r"\s*bool rtmat = u_rtworld\.x > 0\.5 && u_dlight_scale > 0\.0 &&[^;]*;\n"
+                     r"\s*vec3 rtspec = vec3\(0\.0\);\n"
+                     r"\s*if \(rtmat\) lm\.rgb = ClusteredDlightMat\(lm\.rgb, v_eyepos,[^;]*\), rtspec\);\n"
+                     r"\s*else if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\n"
                      r"\s*else if \(u_rtworld\.x > 0\.5\) lm\.rgb = max\(lm\.rgb, u_rtmin\);\n#endif", body, re.S):
         errors.append(f"{frag}.glsl: the style sum must come right before the clustered dlight add, desktop only")
 if not re.search(r"#define\s+u_lmstyles\s+u_wflmstyles\.xy\n", (SH / "world.inc").read_text()):

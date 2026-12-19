@@ -164,9 +164,12 @@ Checked, from the sources (stock python3, extended.yml):
       VertParams u_poseverttype is another pose block's format in the same
       stage.  Shader side: no COMPUTE_FED member is named outside a function
       (no macro, no global), every read reaches main() only through a call
-      that is the whole of an `if (<gate>) ...;` line, gate from
-      STANDIN_GATES, and v_dlightscale is u_alias_dlight or 0; in a stage
-      that selects by u_poseverttype, each pose block is read only inside
+      in the one simple statement an `[else] if (<gate>)` controls, gate from
+      STANDIN_GATES or a local bool declared once as a plain && conjunction
+      holding one and used only as a whole if-condition (#158 slice 5's
+      rtmat; standin_ungated, self-tested on STANDIN_SELFTEST), and
+      v_dlightscale is u_alias_dlight or 0; in a stage that selects by
+      u_poseverttype, each pose block is read only inside
       `if (u_poseverttype == N)` / else regions that do not run at the
       types it is excused at.  C side: the chain from compute_shaders to
       each gate (STANDIN_PINS), each gate's one writer in gl_uniforms.c
@@ -2098,6 +2101,103 @@ def match_brace(text, o):
     return -1
 
 
+def top_level(expr):
+    """expr with every parenthesised group dropped, innermost first."""
+    prev = None
+    while expr != prev:
+        prev, expr = expr, re.sub(r"\([^()]*\)", "", expr)
+    return expr
+
+
+def standin_local_gate(body, name):
+    """True when `name` is a local `bool name = ... && <gate> && ...;`,
+    declared once in this body and named nowhere else but as the whole
+    condition of an `if (name)`: then it is false wherever its gate is
+    (#158 slice 5's `rtmat`, #520)."""
+    d = re.search(r"\bbool\s+(%s)\s*=([^;]*);" % re.escape(name), body)
+    if not d:
+        return False
+    # Any other mention, a second declaration included, is not an if (name).
+    conds = [u.start(1) for u in re.finditer(r"\bif\s*\(\s*(%s)\s*\)" % re.escape(name), body)]
+    uses = [u.start() for u in re.finditer(r"\b%s\b" % re.escape(name), body) if u.start() != d.start(1)]
+    if not conds or uses != conds or min(conds) < d.end():
+        return False
+    # Only a plain conjunction: one `||` or `?:` at the top and a term no
+    # longer bounds the whole.
+    if re.search(r"\|\||\?|,", top_level(d.group(2))):
+        return False
+    return any(re.sub(r"\s+", "", t) in STANDIN_GATES for t in and_terms(d.group(2)))
+
+
+def standin_ungated(body, rx):
+    """The first name rx matches in body that is not gated, or None.
+
+    Gated: the match lies in the controlled statement of an
+    `[else] if (<cond>) <statement>;`, where <cond> is one of STANDIN_GATES
+    or a standin_local_gate, and <statement> is a single simple statement
+    (no block, no nested if), which may span lines.  A leading `else`
+    does not loosen this: the statement still runs only when <cond> holds.
+    """
+    for c in rx.finditer(body):
+        s = max(body.rfind(ch, 0, c.start()) for ch in ";{}") + 1
+        s = skip_ws_pp(body, s)
+        m = re.compile(r"(?:else\s+)?if\s*\(").match(body, s)
+        if not m:
+            return c.group(1)
+        depth, o = 0, m.end() - 1
+        for close in range(o, len(body)):
+            depth += {"(": 1, ")": -1}.get(body[close], 0)
+            if depth == 0:
+                break
+        cond = re.sub(r"\s+", "", body[o + 1:close])
+        if cond not in STANDIN_GATES and not (re.fullmatch(r"\w+", cond) and standin_local_gate(body, cond)):
+            return c.group(1)
+        # s is just past the last `;`, `{` or `}` before the read, so the read
+        # cannot lie past the controlled statement's `;`, nor in a block or an
+        # else arm (each starts its own statement), and a read in <cond> fails
+        # the gate test.  What is left to refuse is a nested if.
+        if re.match(r"if\b", body[skip_ws_pp(body, close + 1):]):
+            return c.group(1)
+    return None
+
+
+# standin_ungated, on bodies whose verdict is known: gated (None) or not.
+STANDIN_SELFTEST = (
+    ("if (u_dlight_scale > 0.0) lm = R(lm);", None),
+    ("if (u_lmstyles.x > 0.5)\n    lm = R(lm,\n          p);", None),
+    ("if (a) x = 1;\nelse if (u_dlight_scale > 0.0) lm = R(lm);", None),
+    ("bool g = u_rtworld.x > 0.5 && u_dlight_scale > 0.0 && (m.x > 0.0 || m.y > 0.0);\n"
+     "if (g) lm = R(lm,\n   q);\nelse if (u_dlight_scale > 0.0) lm = R(lm);", None),
+    ("lm = R(lm);", "R"),
+    ("if (u_rtworld.x > 0.5) lm = R(lm);", "R"),
+    ("if (u_dlight_scale > 0.0) x = 1; else lm = R(lm);", "R"),
+    ("if (u_dlight_scale > 0.0) x = 1;\nelse lm = R(lm);", "R"),
+    ("if (u_dlight_scale > 0.0) { lm = R(lm); }", "R"),
+    ("if (u_dlight_scale > 0.0) x = 1; lm = R(lm);", "R"),
+    ("if (u_dlight_scale > 0.0) if (b) lm = R(lm);", "R"),
+    ("if (u_dlight_scale >= 0.0) lm = R(lm);", "R"),
+    ("if (u_dlight_scale > 0.0 || b) lm = R(lm);", "R"),
+    ("if (!(u_dlight_scale > 0.0)) lm = R(lm);", "R"),
+    ("if (R(lm).x > 0.0) lm = R(lm);", "R"),
+    ("bool g = u_rtworld.x > 0.5;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_rtworld.x > 0.5 || u_dlight_scale > 0.0;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0 ? b : true;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0 && a || b;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0 && a ? b : true;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0 && (a || b);\nif (g) lm = R(lm);", None),
+    ("bool g = u_dlight_scale > 0.0 && a, h = b;\nif (g) lm = R(lm);", "R"),
+    ("bool g = (b || u_rtworld.x > 0.5) && u_dlight_scale > 0.0;\nif (g) lm = R(lm);", None),
+    ("bool g = u_dlight_scale > 0.0;\ng = true;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0;\ng = g || b;\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0;\nif (!g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0;\nif (g || b) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0;\nF(g);\nif (g) lm = R(lm);", "R"),
+    ("bool g = u_dlight_scale > 0.0;\nbool g = true;\nif (g) lm = R(lm);", "R"),
+    ("if (g) lm = R(lm);\nbool g = u_dlight_scale > 0.0;", "R"),
+    ("if (g) lm = R(lm);", "R"),
+)
+
+
 def check_standin(root):
     """#520: the zeroed storage stand-in is counted unless provably unread."""
     rs = "engine/h2shared/rg_shader.c"
@@ -2120,14 +2220,20 @@ def check_standin(root):
                      r"\s*sb->format\s*=\s*\(Sint8\)\s*format\s*;", code):
         fail("%s: the reflection does not record each storage block's kind and format (#520)" % rs)
 
+    for body, want in STANDIN_SELFTEST:
+        got = standin_ungated(body, re.compile(r"\b(R)\s*[\[(]"))
+        if got != want:
+            fail("tools/test_rg_sources.py: standin_ungated calls %r %s (#520 self-test)"
+                 % (body, "gated" if got is None else "ungated"))
+
     files = {}
     for p in sorted((root / "engine/shaders").glob("*")):
         if p.suffix in (".glsl", ".inc") and not p.name.endswith("_comp.glsl"):
             files[p.name] = strip_c_comments(p.read_text(errors="replace"))
 
     # COMPUTE_FED: every read of the block's members is in a function, and
-    # reaches main() only through a call that is the whole of an
-    # `if (<gate>) ...;` line.
+    # reaches main() only through a call inside a simple statement behind
+    # `if (<gate>)` (see standin_ungated).
     for block in sorted(b for b, k in kinds.items() if k[0] == "RG_SSBO_COMPUTE_FED"):
         members = set()
         for code in files.values():
@@ -2146,19 +2252,6 @@ def check_standin(root):
                 fail("engine/shaders/%s: %s[] named outside a function (a macro or a global) -- the #520 "
                      "proof follows reads through functions only" % (fname, hit.group(1)))
 
-        def ungated(body, rx):
-            for c in rx.finditer(body):
-                ls = body.rfind("\n", 0, c.start()) + 1
-                le = body.find("\n", c.start())
-                line = re.sub(r"\s+", "", body[ls:le if le >= 0 else len(body)])
-                g = re.match(r"if\((.*?)\)", line)
-                if not g or g.group(1) not in STANDIN_GATES or "else" in line or ";" not in line \
-                        or line.index(";") != len(line) - 1:
-                    return c.group(1)
-                prev = body[:ls].rstrip()
-                if prev.endswith("else"):
-                    return c.group(1)
-            return None
         readers, why = set(), {}
         while True:
             rx = re.compile(r"\b(%s)\s*[\[(]" % "|".join(sorted(members | readers)))
@@ -2167,7 +2260,7 @@ def check_standin(root):
                 for n, b, e in functions(code):
                     if not n or n in readers:
                         continue
-                    hit = ungated(code[b:e], rx)
+                    hit = standin_ungated(code[b:e], rx)
                     if hit:
                         readers.add(n)
                         why[n] = (fname, hit)
@@ -2178,8 +2271,8 @@ def check_standin(root):
             fail("engine/shaders: no function reads %s -- the #520 proof has nothing to hold" % block)
         if "main" in readers:
             fname, hit = why["main"]
-            fail("engine/shaders/%s: main() reaches %s (through %s) outside a whole-line `if (<gate>) ...;` "
-                 "with a gate from %s -- under -gpu that read is the zeroed stand-in, which rg_frame.c "
+            fail("engine/shaders/%s: main() reaches %s (through %s) outside `if (<gate>) <statement>;` "
+                 "with a gate from %s, or a local bool that ANDs one in -- under -gpu that read is the zeroed stand-in, which rg_frame.c "
                  "does not count (#520)" % (fname, block, hit, ", ".join(STANDIN_GATES)))
     # The alias gate's varying is the batch scale or 0, nothing else.
     for fname, code in sorted(files.items()):
