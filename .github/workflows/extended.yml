@@ -393,6 +393,9 @@ jobs:
       - name: A coloured light meets the lightmap ceiling without changing colour
         run: python3 tools/test_lm_ceiling.py
 
+      - name: BSPX lumps and RGBLIGHTING never read outside the map
+        run: python3 tools/test_bspx.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 
