@@ -233,9 +233,9 @@ static void TestSites (const char *dir)
 	       "the server sends Quake stats only for Quake's v6 player code");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "svc_updatestat"), "stats travel as svc_updatestat");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "&client->message"), "on the reliable channel");
-	CHECK (Contains (host, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessages ();"),
+	CHECK (Contains (host, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
 	       "the listen server sends changes before flushing");
-	CHECK (Contains (dhost, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessages ();"),
+	CHECK (Contains (dhost, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
 	       "h2ded sends changes before flushing");
 	CHECK (Contains (cmd, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
 	       "the listen server sends every stat at spawn");

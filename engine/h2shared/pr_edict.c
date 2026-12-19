@@ -21,6 +21,7 @@
 
 #include "quakedef.h"
 #include "quake_sound.h"
+#include "quake_effects.h"
 #include "q_ctype.h"
 
 #if defined(H2W) && !defined(SERVERONLY)
@@ -56,6 +57,9 @@ sv_globals_t	sv_globals;
 dprograms_t *pr_cross_image;
 static int pr_cross_first;
 static unsigned short pr_cross_crc;
+/* The Quake image is the 2021 rerelease's: Ironwail's PR_FindSupportedEffects
+ * (quake_effects.h, #1291). */
+static qboolean pr_quake_qex_effects;
 
 /* -quakecross or -quakeplayer: a Quake image appended to Hexen II's. */
 static qboolean PR_TwoImages (void)
@@ -86,6 +90,76 @@ void PR_CrossCall (func_t target)
 	die = GetEdictFieldValue (self, "th_die");
 	if (die && die->function == target)
 		self->v.takedamage = DAMAGE_NO;
+}
+
+/* Whether the Quake image's code runs entity `num': every entity in pure
+ * Quake, the players in the quake-player mode, and otherwise one whose
+ * think (or, with none, touch) is Quake's -- a Quake monster, or a missile
+ * Quake's code launched, while Hexen II's freezing or stoning it hands it
+ * back to Hexen II. */
+static qboolean PR_QuakeOwnsEdict (const edict_t *ent, int num)
+{
+	func_t fn;
+
+	if (!PR_TwoImages ())
+		return true;	/* pure Quake: the caller has seen the crc */
+	if (progs == pr_qplayer_image && num >= 1 && num <= svs.maxclients)
+		return true;
+	fn = ent->v.think ? ent->v.think : ent->v.touch;
+	return fn >= pr_cross_first;
+}
+
+/* SV_SendClientMessages with Ironwail's effects mask on the Quake image's
+ * entities (quake_effects.h, #1291).  Ironwail masks as it writes the
+ * entity (sv_main.c, qcvm->effects_mask); the writer here is Rust's and
+ * Hexen II's, so each such entity carries its wire value for the send and
+ * gets its own back after.  A bit the send itself clears (SV_CleanupEnts'
+ * muzzle flash) stays cleared. */
+void SV_SendClientMessagesQuake (void)
+{
+	static int	*num, *wire;
+	static float	*saved;
+	static int	cap;
+	int		i, n = 0, effects, mode;
+	edict_t		*ent;
+
+	if (progs && (progs->crc == 5927 || PR_TwoImages ()))
+	{
+		if (cap < sv.num_edicts)
+		{
+			cap = sv.num_edicts;
+			num = (int *) realloc (num, cap * sizeof(*num));
+			wire = (int *) realloc (wire, cap * sizeof(*wire));
+			saved = (float *) realloc (saved, cap * sizeof(*saved));
+			if (!num || !wire || !saved)
+				Sys_Error ("SV_SendClientMessagesQuake: out of memory");
+		}
+		mode = FS_QuakeMode ();
+		for (i = 1; i < sv.num_edicts; i++)
+		{
+			ent = EDICT_NUM(i);
+			effects = (int) ent->v.effects;
+			if (ent->free || !(effects & QEX_EF_ALL) || !PR_QuakeOwnsEdict (ent, i))
+				continue;
+			effects = QuakeEffects_Wire (effects, pr_quake_qex_effects,
+						     QuakeEffects_ClientLights (mode, i, svs.maxclients));
+			if (effects == (int) ent->v.effects)
+				continue;
+			num[n] = i;
+			wire[n] = effects;
+			saved[n++] = ent->v.effects;
+			ent->v.effects = effects;
+		}
+	}
+	SV_SendClientMessages ();
+	for (i = 0; i < n; i++)
+	{
+		int cleared;
+
+		ent = EDICT_NUM(num[i]);
+		cleared = wire[i] & ~(int) ent->v.effects;
+		ent->v.effects = cleared ? (float) ((int) saved[i] & ~cleared) : saved[i];
+	}
 }
 #endif
 int		pr_edict_size;		/* in bytes */
@@ -7023,6 +7097,7 @@ void PR_LoadProgs (void)
 	sv_def_t *layout;
 	pr_cross_image = NULL;
 	pr_qplayer_image = NULL;
+	pr_quake_qex_effects = false;
 	/* The Quake player links the same two images as crossover. */
 	if (qplayer)
 		quake = cross = true;

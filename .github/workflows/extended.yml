@@ -78,6 +78,9 @@ jobs:
       - name: The 2021 rerelease's builtins work in the Quake VM
         run: python3 tools/test_quake_rerelease_builtins.py
 
+      - name: The 2021 rerelease's quad and pent lights are Ironwail's
+        run: python3 tools/test_quake_effects.py
+
       - name: Music Type menu states map to fixed cvar pairs
         run: python3 tools/test_music_type_cycle.py
 

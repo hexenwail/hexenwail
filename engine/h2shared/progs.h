@@ -399,6 +399,8 @@ qboolean PR_InQuakeCode (void);
 void PR_BindQuakeBuiltins (void);
 	/* the 2021 Quake rerelease's builtins, for the current Quake image (#1291) */
 int PR_QuakeRereleaseEntry (int first_statement, int parm_start, int locals, const char *name);
+void SV_SendClientMessagesQuake (void);
+	/* SV_SendClientMessages, with the Quake image's effects masked (#1291) */
 extern dprograms_t *pr_cross_image;
 void PR_CrossCall (func_t target);
 void PR_CrossPrecache (void);
