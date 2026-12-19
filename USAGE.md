@@ -136,10 +136,37 @@ Quake's is used. The menu says which one it found, for example
 "Found Quake (Steam)", and typing a path still overrides it. Only the
 path is used: nothing is copied. `-steam`, `-gog` or `-epic` searches
 only that store, and `-nosteam`, `-nogog` or `-noepic` (`-noegs`) skips
-it. A rerelease is picked only when no original is found. (Ironwail
-asks which one to play; here an existing setup keeps the original it
-found.) The dedicated servers do not search: they take the PAK
+it. The dedicated servers do not search: they take the PAK
 from `-quakemaps`.
+
+When that search finds both an original and a rerelease, in one store or
+in two, the Quake modes menu asks "Which Quake version would you like to
+play?" the first time it opens, with **Remastered** and **Original** to
+pick from. Remastered is the default. Esc goes back to Mods without
+answering, and the menu asks again next time. The answer is kept as the
+`quake_flavor` console variable (`remastered`, `original`, or empty for
+not asked yet) in `quakepath.cfg`, beside `quake_path`. To change it
+later, select **Version** under the modes; that row only appears when
+both are found. Which `pak0.pak` is which comes from what it holds, so a
+rerelease `id1` in the Hexen II folder counts as a rerelease. Until there
+is an answer, the original is played, so a setup from before the
+rerelease ran keeps what it found, and switching to a mode from the
+console says on the console that the rerelease is installed too. Ironwail's
+`-remastered` (or `-remaster`, `-prefremaster`) and `-original` (or
+`-preforiginal`) pick one for that run instead. While one of them is
+given, the menu does not ask and the Version row shows the choice but
+cannot change it.
+
+This follows Ironwail's `ChooseQuakeFlavor` with three differences:
+- **Where it asks.** Ironwail asks in a message box before anything
+  starts, and only on Windows; elsewhere it plays the rerelease. A
+  Hexenwail Quake mode is started from Mods > Quake, which has no message
+  box, so the question is there, on every platform.
+- **Kept.** Ironwail asks at every launch. Here the answer is kept, and
+  Version changes it.
+- **Settings and saves.** Ironwail keeps separate settings folders for
+  the two (`.original` and `.rerelease`). Here each mode is one gamedir
+  for both, so a save made in one is listed in the other.
 
 Pick a mode to switch the whole game to it, the same way picking a mod
 does. The game returns to the main menu. **New Game** starts that mode's

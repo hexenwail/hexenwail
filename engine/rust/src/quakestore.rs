@@ -21,7 +21,10 @@
 //   Quake/steam.h         QUAKE_STEAM_APPID and the QUAKE_EGS_* ids
 //   Quake/sys_sdl_unix.c  Sys_GetSteamDir's four Steam folders
 //   Quake/common.c        COM_InitBaseDir's store order: Steam, then GOG,
-//                         then Epic, within the original and the rerelease
+//                         then Epic, within the original and the rerelease;
+//                         its choice when both are found (-prefremaster,
+//                         -remaster, -remastered, -preforiginal, -original)
+//   Quake/steam.c         ChooseQuakeFlavor's question, Remastered first
 //
 // steam.c and steam.h are kept verbatim as original_steam.c and
 // original_steam.h in engine/rust/quakestore/tests/; tools/test_quake_store.py
@@ -31,14 +34,18 @@
 //
 // Where this differs from Ironwail, and why:
 //
-// - It only finds folders.  Ironwail makes the store's install its basedir
-//   and asks which flavour to play; here a store is one more place an unset
-//   quake_path looks, after Quake's id1 in the Hexen II folder, and the
-//   first candidate whose PAK0.PAK is Quake's (pak_quake) is used.
-// - Every original install is tried before any rerelease, and a rerelease
-//   pak0 (one holding maps/e2m1.bsp) is taken only when no original is
-//   found.  Ironwail asks which to play (ChooseQuakeFlavor); here an
-//   existing setup keeps finding the original it found before #1191.
+// - It only finds folders.  Ironwail makes the store's install its basedir;
+//   here a store is one more place an unset quake_path looks, after Quake's
+//   id1 in the Hexen II folder, and the first candidate whose PAK0.PAK is
+//   Quake's (pak_quake) is used.
+// - When an original and a rerelease are both found, `pick` takes the
+//   flavour asked for.  Ironwail asks at every launch with a message box
+//   (ChooseQuakeFlavor) unless a switch names one; here Mods > Quake asks
+//   once and quakepath.cfg keeps the answer (quake_flavor), the same
+//   switches still win, and nothing asked for yet means the original, so
+//   an existing setup keeps what it found before #1191.  Which pak0 is
+//   which is read from the pak (PAK_RERELEASE), not from which folder
+//   holds it, so the Hexen II folder's id1 takes part too.
 // - Every valid Steam folder is tried, not only the first: native and
 //   Flatpak Steam can both exist, with Quake in either.
 // - A Steam manifest with no installdir is a miss.  Ironwail's
@@ -102,6 +109,18 @@ pub const SEARCH_STEAM: u32 = 2;
 pub const SEARCH_GOG: u32 = 4;
 pub const SEARCH_EPIC: u32 = 8;
 pub const SEARCH_ALL: u32 = SEARCH_BASEDIR | SEARCH_STEAM | SEARCH_GOG | SEARCH_EPIC;
+
+/// Which flavour `pick` prefers when an original and a rerelease are both
+/// found: Ironwail's quakeflavor_t, plus not asked yet, which keeps the
+/// original.  `FS_QUAKE_FLAVOR_*` in quakefs.h.
+pub const FLAVOR_ASK: c_int = 0;
+pub const FLAVOR_ORIGINAL: c_int = 1;
+pub const FLAVOR_REMASTERED: c_int = 2;
+
+/// What `pick` saw among the candidates, `FS_QUAKE_FOUND_*` in quakefs.h:
+/// both bits is when Ironwail asks.
+pub const FOUND_ORIGINAL: u32 = 1;
+pub const FOUND_RERELEASE: u32 = 2;
 
 /// The most candidates `candidates` makes: id1 and ID1 in the Hexen II
 /// folder, Steam's original and rerelease, GOG's two, Epic's one.
@@ -266,7 +285,8 @@ fn le32(b: &[u8]) -> i64 {
 
 /// pak_quake's answers, worst first, so pick can rank by them.
 pub const PAK_NOT_QUAKE: c_int = 0;
-/// The 2021 rerelease's pak0: Quake's, ranked after the original (#1191).
+/// The 2021 rerelease's pak0: Quake's, ranked after the original unless
+/// FLAVOR_REMASTERED asks for it (`rank`).
 pub const PAK_RERELEASE: c_int = 1;
 /// id's original pak0, shareware or registered.
 pub const PAK_ORIGINAL: c_int = 2;
@@ -973,8 +993,7 @@ pub const NO_CANDIDATE: Candidate = Candidate { dir: [0; PATH_MAX], from: FROM_N
 /// folder, then the original Quake from Steam and GOG, then the 2021
 /// rerelease from Steam, GOG and Epic -- COM_InitBaseDir's store order
 /// within each flavour, as Ironwail fills `original` and `remastered`.
-/// Every original comes first, so an existing setup keeps the original it
-/// found before the rerelease ran (#1191, #1291).
+/// Within each flavour this order decides; which flavour wins is `pick`'s.
 /// Only the places in `search`.  Folders, each one find_pak0 searches; a
 /// store appears only when its records name an install.
 pub unsafe fn candidates(basedir: *const c_char, roots: &Roots, search: u32, out: &mut [Candidate]) -> usize {
@@ -1012,36 +1031,60 @@ pub unsafe fn candidates(basedir: *const c_char, roots: &Roots, search: u32, out
     n
 }
 
-/// The first candidate whose PAK0.PAK is id's original Quake, its PAK into
-/// `out`, and where it came from.  When none is, the first rerelease pak0,
+/// How `pick` ranks a pak_quake answer: the flavour asked for first, the
+/// other Quake second, a pak that is not Quake's last.
+fn rank(kind: c_int, flavor: c_int) -> c_int {
+    match (kind, flavor) {
+        (PAK_RERELEASE, FLAVOR_REMASTERED) => 2,
+        (PAK_ORIGINAL, FLAVOR_REMASTERED) => 1,
+        _ => kind,
+    }
+}
+
+/// The first candidate whose PAK0.PAK is the flavour asked for, its PAK into
+/// `out`, and where it came from: id's original unless `flavor` is
+/// FLAVOR_REMASTERED.  When none is, the first pak0 of the other flavour,
 /// and failing that the first PAK0.PAK found at all, so the caller can say
-/// what is wrong with it; FROM_NONE when there is none.
-pub unsafe fn pick(cands: &[Candidate], out: &mut Path) -> c_int {
+/// what is wrong with it; FROM_NONE when there is none.  Every candidate is
+/// read, so `found` gets FOUND_ORIGINAL and FOUND_RERELEASE for whichever
+/// flavours exist anywhere: both is the question to ask.
+pub unsafe fn pick(cands: &[Candidate], flavor: c_int, out: &mut Path, found: &mut u32) -> c_int {
     let mut pak = [0 as c_char; PATH_MAX];
     let mut best = FROM_NONE;
-    let mut best_kind = -1;
+    let mut best_rank = -1;
+    *found = 0;
     for c in cands {
         if Sys_FileType(c.dir.as_ptr()) != FS_ENT_DIRECTORY || !find_pak0(c.dir.as_ptr(), &mut pak) {
             continue;
         }
         let kind = pak_quake(pak.as_ptr());
-        if kind > best_kind {
+        *found |= match kind {
+            PAK_ORIGINAL => FOUND_ORIGINAL,
+            PAK_RERELEASE => FOUND_RERELEASE,
+            _ => 0,
+        };
+        let r = rank(kind, flavor);
+        if r > best_rank {
             *out = pak;
             best = c.from;
-            best_kind = kind;
-            if kind == PAK_ORIGINAL {
-                break;
-            }
+            best_rank = r;
         }
     }
     best
 }
 
 /// candidates then pick: the whole search for an unset quake_path.
-pub unsafe fn locate(basedir: *const c_char, roots: &Roots, search: u32, out: &mut Path) -> c_int {
+pub unsafe fn locate(
+    basedir: *const c_char,
+    roots: &Roots,
+    search: u32,
+    flavor: c_int,
+    out: &mut Path,
+    found: &mut u32,
+) -> c_int {
     let mut cands = [NO_CANDIDATE; MAX_CANDIDATES];
     let n = candidates(basedir, roots, search, &mut cands);
-    pick(&cands[..n], out)
+    pick(&cands[..n], flavor, out, found)
 }
 
 /// What a FROM_* is called in a message.

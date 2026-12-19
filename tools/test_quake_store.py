@@ -4,10 +4,12 @@
 When quake_path is unset, engine/rust/src/quakestore.rs searches, in order:
 Quake's id1 in the Hexen II folder, the original Quake from Steam and GOG,
 then the 2021 rerelease from Steam (its rerelease folder), GOG (Quake
-Enhanced) and the Epic Games Store.  Every original comes before any
-rerelease, so an existing setup keeps the original it found (#1191).  The first
-candidate whose PAK0.PAK is Quake's wins.  The search is ported from Ironwail
-(d5979e289c78, Quake/steam.c, sys_sdl_unix.c, sys_sdl_win.c, common.c).
+Enhanced) and the Epic Games Store.  The first candidate whose PAK0.PAK is
+Quake's wins, of the flavour asked for when both an original and a rerelease
+are found (Ironwail's ChooseQuakeFlavor, kept as quake_flavor); not asked
+yet, the original, so an existing setup keeps the original it found (#1191).
+The search is ported from Ironwail (d5979e289c78, Quake/steam.c,
+sys_sdl_unix.c, sys_sdl_win.c, common.c).
 
 This runs the real module, compiled with rustc beside a small std shim for the
 engine calls it makes (Sys_FileType, Sys_FindFirstFile...).  Its roots -- the
@@ -22,6 +24,9 @@ arguments, so nothing here reads the real home folder or any store:
     Enhanced > Epic, and the command-line narrowing, are pinned;
   - a candidate whose PAK0.PAK is not Quake's is skipped, and is reported
     only when nothing better exists;
+  - with both flavours installed, in one store or across stores, each
+    flavour takes its own pak0, falls back to the other when its own is
+    missing, and the search reports that both were found;
   - the VDF parser is differential: Ironwail's own VDB_Parse, compiled from
     the verbatim engine/rust/quakestore/tests/original_steam.c, and the Rust
     one must report the same pairs for a corpus and 400 random inputs;
@@ -56,6 +61,9 @@ FROM = {"NONE": 0, "PATH": 1, "BASEDIR": 2, "STEAM": 3, "STEAM_RERELEASE": 4,
         "GOG": 5, "GOG_ENHANCED": 6, "EPIC": 7}
 SEARCH_BASEDIR, SEARCH_STEAM, SEARCH_GOG, SEARCH_EPIC = 1, 2, 4, 8
 SEARCH_ALL = 15
+ASK, ORIGINAL, REMASTERED = 0, 1, 2          # quakestore FLAVOR_*
+FOUND_ORIGINAL, FOUND_RERELEASE = 1, 2       # quakestore FOUND_*
+BOTH = FOUND_ORIGINAL | FOUND_RERELEASE
 
 QUAKE_PAK = ["maps/e1m1.bsp", "gfx/palette.lmp", "progs.dat", "progs/player.mdl"]
 NOT_QUAKE = ["maps/demo1.bsp", "gfx/palette.lmp"]   # Hexen II's shape
@@ -170,11 +178,14 @@ fn main() {
             root(&a[6], &mut roots.gog_enhanced);
             root(&a[7], &mut roots.programdata);
             let search: u32 = a[8].parse().unwrap();
+            let flavor: c_int = a[9].parse().unwrap();
             let base = CString::new(a[2].clone()).unwrap();
             let basep = if a[2] == "-" { std::ptr::null() } else { base.as_ptr() };
             let mut out = [0 as c_char; quakestore::PATH_MAX];
-            let from = unsafe { quakestore::locate(basep, &roots, search, &mut out) };
-            println!("{} {}", from, String::from_utf8_lossy(quakestore::path_bytes(&out)));
+            // not 0, so a pick that never clears it shows
+            let mut found: u32 = 0xf0;
+            let from = unsafe { quakestore::locate(basep, &roots, search, flavor, &mut out, &mut found) };
+            println!("{} {} {}", from, found, String::from_utf8_lossy(quakestore::path_bytes(&out)));
         }
         "pak" => {
             let p = CString::new(a[2].clone()).unwrap();
@@ -339,13 +350,14 @@ def egs_manifest(programdata, location, incomplete=False, name="ABCD.item"):
                  % ("true" if incomplete else "false", location), encoding="utf-8")
 
 
-def locate(exe, base="-", home="-", steam="-", gog="-", gog_enh="-", programdata="-", search=SEARCH_ALL):
+def locate(exe, base="-", home="-", steam="-", gog="-", gog_enh="-", programdata="-", search=SEARCH_ALL,
+           flavor=ASK):
     r = subprocess.run([str(exe), "locate", str(base), str(home), str(steam), str(gog), str(gog_enh),
-                        str(programdata), str(search)], capture_output=True, text=True)
+                        str(programdata), str(search), str(flavor)], capture_output=True, text=True)
     if r.returncode:
         return None, "locate crashed: " + r.stderr
-    from_, _, path = r.stdout.strip().partition(" ")
-    return (int(from_), path), None
+    from_, found, path = r.stdout.rstrip("\n").split(" ", 2)
+    return (int(from_), int(found), path), None
 
 
 def scenario_checks(exe, td):
@@ -361,14 +373,16 @@ def scenario_checks(exe, td):
         d.mkdir()
         return d
 
-    def expect(name, got, want_from, want_suffix):
+    def expect(name, got, want_from, want_suffix, want_found=None):
         res, err = got
         if err:
             errs.append("%s: %s" % (name, err))
             return
-        f, path = res
+        f, found, path = res
         if f != FROM[want_from] or not path.endswith(want_suffix):
             errs.append("%s: got (%d, %s), want (%s, ...%s)" % (name, f, path, want_from, want_suffix))
+        if want_found is not None and found != want_found:
+            errs.append("%s: found flavours %d, want %d" % (name, found, want_found))
 
     # Steam under each of its four home folders, with the library elsewhere.
     for sub in [".steam/steam", ".local/share/Steam", ".var/app/com.valvesoftware.Steam/.steam/steam",
@@ -475,9 +489,9 @@ def scenario_checks(exe, td):
     make_pak(base / "ID1/pak0.pak", QUAKE_PAK)
     expect("ID1/pak0.pak in the Hexen II folder", locate(exe, base=base), "BASEDIR", "hexen2/ID1/pak0.pak")
 
-    # Only Quake maps runs on the 2021 rerelease's pak0 (#1191), so any
-    # original wins over it wherever it sits, and it is taken only when
-    # there is no original -- for Quake maps, and so the menu can say why.
+    # Not asked which to play, any original wins over the 2021 rerelease's
+    # pak0 wherever it sits, so a setup from before #1191 keeps its original;
+    # a rerelease is taken only when there is no original.
     d = fresh()
     base = d / "hexen2"
     make_pak(base / "id1/pak0.pak", RERELEASE)
@@ -492,6 +506,8 @@ def scenario_checks(exe, td):
     make_pak(base / "id1/pak0.pak", NOT_QUAKE)
     expect("a rerelease beats a PAK that is not Quake", locate(exe, **every), "STEAM_RERELEASE",
            "rerelease/id1/pak0.pak")
+
+    errs += flavor_checks(exe, fresh, expect)
 
     # pak_quake against fs_load_pack_file's refusals.
     def pak(name, body):
@@ -527,6 +543,86 @@ def scenario_checks(exe, td):
     struct.pack_into("<ii", b, len(b) - 64 * 1 + 56, 10 ** 6, 4)    # progs.dat past the end
     if pak("badprogs2.pak", bytes(b)) != "0":
         errs.append("pak_quake takes a progs.dat that lies outside the file")
+    return errs
+
+
+def flavor_checks(exe, fresh, expect):
+    """Both the original and the rerelease found: which one each flavour
+    takes, and that `found` reports both, which is when Mods > Quake asks
+    (Ironwail's ChooseQuakeFlavor)."""
+    errs = []
+
+    # One Steam install: its Id1 and its rerelease folder.
+    d = fresh()
+    make_steam(d / "Steam", d / "Lib", rerelease=RERELEASE)
+    for flavor, want, suffix in ((ASK, "STEAM", "Quake/Id1/PAK0.PAK"),
+                                 (ORIGINAL, "STEAM", "Quake/Id1/PAK0.PAK"),
+                                 (REMASTERED, "STEAM_RERELEASE", "rerelease/id1/pak0.pak")):
+        expect("Steam holding both, flavour %d" % flavor, locate(exe, steam=d / "Steam", flavor=flavor),
+               want, suffix, BOTH)
+    # Narrowed to a store that has only one of them: no choice to make.
+    make_pak(d / "GOGE/id1/pak0.pak", RERELEASE)
+    expect("-gog with only GOG Enhanced: the rerelease, not both",
+           locate(exe, steam=d / "Steam", gog_enh=d / "GOGE", search=SEARCH_GOG, flavor=ORIGINAL),
+           "GOG_ENHANCED", "GOGE/id1/pak0.pak", FOUND_RERELEASE)
+
+    # Across stores, as Ironwail fills `original` and `remastered` from
+    # different ones: GOG's original and Steam's rerelease.
+    d = fresh()
+    make_steam(d / "Steam", d / "Lib", orig=NOT_QUAKE, rerelease=RERELEASE)
+    make_pak(d / "GOG/id1/PAK0.PAK", QUAKE_PAK)
+    make_pak(d / "GOGE/id1/pak0.pak", RERELEASE)
+    make_pak(d / "Epic/id1/pak0.pak", RERELEASE)
+    egs_launcher(d / "PD", d / "Epic")
+    every = dict(steam=d / "Steam", gog=d / "GOG", gog_enh=d / "GOGE", programdata=d / "PD")
+    expect("across stores, not asked: GOG's original", locate(exe, **every), "GOG", "GOG/id1/PAK0.PAK", BOTH)
+    expect("across stores, remastered: the first rerelease, Steam's", locate(exe, flavor=REMASTERED, **every),
+           "STEAM_RERELEASE", "rerelease/id1/pak0.pak", BOTH)
+    expect("remastered, -nosteam: GOG Enhanced before Epic",
+           locate(exe, flavor=REMASTERED, search=SEARCH_ALL & ~SEARCH_STEAM, **every),
+           "GOG_ENHANCED", "GOGE/id1/pak0.pak", BOTH)
+    expect("remastered, -epic: Epic's, the only Quake there",
+           locate(exe, flavor=REMASTERED, search=SEARCH_EPIC, **every), "EPIC", "Epic/id1/pak0.pak",
+           FOUND_RERELEASE)
+
+    # The flavour asked for is missing: the other one, never nothing.
+    d = fresh()
+    make_steam(d / "Steam", d / "Lib")
+    expect("remastered with only the original", locate(exe, steam=d / "Steam", flavor=REMASTERED),
+           "STEAM", "Quake/Id1/PAK0.PAK", FOUND_ORIGINAL)
+    d = fresh()
+    make_steam(d / "Steam", d / "Lib", quake_files=False, rerelease=RERELEASE)
+    expect("original with only the rerelease", locate(exe, steam=d / "Steam", flavor=ORIGINAL),
+           "STEAM_RERELEASE", "rerelease/id1/pak0.pak", FOUND_RERELEASE)
+
+    # A pak that is not Quake's ranks below either flavour, whichever is
+    # asked for, and is in neither bit.
+    d = fresh()
+    base = d / "hexen2"
+    make_pak(base / "id1/PAK0.PAK", NOT_QUAKE)
+    make_steam(d / "Steam", d / "Lib", quake_files=False, rerelease=RERELEASE)
+    expect("remastered: a rerelease over a Hexen II id1 that is not Quake",
+           locate(exe, base=base, steam=d / "Steam", flavor=REMASTERED), "STEAM_RERELEASE",
+           "rerelease/id1/pak0.pak", FOUND_RERELEASE)
+    shutil.rmtree(d / "Lib/steamapps/common/Quake/rerelease")
+    make_pak(d / "Lib/steamapps/common/Quake/Id1/PAK0.PAK", QUAKE_PAK)
+    expect("remastered: the original over a Hexen II id1 that is not Quake",
+           locate(exe, base=base, steam=d / "Steam", flavor=REMASTERED), "STEAM", "Quake/Id1/PAK0.PAK",
+           FOUND_ORIGINAL)
+    shutil.rmtree(d / "Lib")
+    expect("nothing that is Quake: no flavour found", locate(exe, base=base, steam=d / "Steam", flavor=REMASTERED),
+           "BASEDIR", "hexen2/id1/PAK0.PAK", 0)
+
+    # The pak decides the flavour, not the folder: a rerelease id1 in the
+    # Hexen II folder is the rerelease, and comes first among rereleases.
+    d = fresh()
+    base = d / "hexen2"
+    make_pak(base / "id1/pak0.pak", RERELEASE)
+    make_steam(d / "Steam", d / "Lib", rerelease=RERELEASE)
+    expect("Hexen II folder rerelease, remastered", locate(exe, base=base, steam=d / "Steam", flavor=REMASTERED),
+           "BASEDIR", "hexen2/id1/pak0.pak", BOTH)
+    expect("Hexen II folder rerelease, original: Steam's original",
+           locate(exe, base=base, steam=d / "Steam", flavor=ORIGINAL), "STEAM", "Quake/Id1/PAK0.PAK", BOTH)
     return errs
 
 
@@ -594,8 +690,8 @@ def source_checks(srcs):
     # quake_path, when set, beats every store; unset, it searches them.
     locate_fn = function(rs, "unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool")
     unset, _, rest = locate_fn.partition("FS_QUAKE_PATH_RELATIVE =>")
-    if "quakestore::pick(&dirs[..count], out)" not in unset:
-        errs.append("an unset quake_path no longer picks among the store candidates")
+    if "quakestore::pick(&dirs[..count], flavor, out, &mut seen);" not in unset:
+        errs.append("an unset quake_path no longer picks among the store candidates by flavour")
     if "quakestore::" in rest.replace("quakestore::FROM_PATH", ""):
         errs.append("a set quake_path consults the stores")
     defaults = function(rs, "unsafe fn fs_quake_default_dirs(")
@@ -609,12 +705,19 @@ def source_checks(srcs):
         errs.append("a quake_path folder is searched for PAK0.PAK some other way than the stores'")
     if "FS_QUAKE_PROBE_FROM = FS_QUAKE_FROM;" not in function(rs, 'pub unsafe extern "C" fn FS_QuakeProbe('):
         errs.append("FS_QuakeProbe does not record where it found the PAK")
+    if "FS_QUAKE_PROBE_FOUND = FS_QUAKE_FOUND;" not in function(rs, 'pub unsafe extern "C" fn FS_QuakeProbe('):
+        errs.append("FS_QuakeProbe does not record which flavours it found")
 
     # The constants agree across the boundary.
     rust_from = dict(re.findall(r"pub const FROM_(\w+): c_int = (\d+);", store))
     c_from = dict(re.findall(r"#define\s+FS_QUAKE_FROM_(\w+)\s+(\d+)", h))
     if not rust_from or rust_from != c_from:
         errs.append("FS_QUAKE_FROM_* %s != quakestore FROM_* %s" % (c_from, rust_from))
+    for kind, ty in (("FLAVOR", "c_int"), ("FOUND", "u32")):
+        r = dict(re.findall(r"pub const %s_(\w+): %s = (\d+);" % (kind, ty), store))
+        c = dict(re.findall(r"#define\s+FS_QUAKE_%s_(\w+)\s+(\d+)" % kind, h))
+        if not r or r != c:
+            errs.append("FS_QUAKE_%s_* %s != quakestore %s_* %s" % (kind, c, kind, r))
     rust_roots = dict(re.findall(r"const ROOT_(\w+): c_int = (\d+);", store))
     c_roots = dict(re.findall(r"#define\s+QUAKE_STORE_(\w+)\s+(\d+)", sc))
     if not rust_roots or rust_roots != c_roots:
@@ -690,7 +793,29 @@ MUTANTS = [
     ("a rerelease pak0 ranks with the original (#1191)", "store",
      "        15 => PAK_RERELEASE,", "        15 => PAK_ORIGINAL,", 1),
     ("the first rerelease is not kept over a later one", "store",
-     "        if kind > best_kind {", "        if kind >= best_kind {", 1),
+     "        if r > best_rank {", "        if r >= best_rank {", 1),
+    ("remastered still prefers the original", "store",
+     "        (PAK_RERELEASE, FLAVOR_REMASTERED) => 2,", "        (PAK_RERELEASE, FLAVOR_REMASTERED) => 1,", 1),
+    ("remastered ranks the original with a PAK that is not Quake's", "store",
+     "        (PAK_ORIGINAL, FLAVOR_REMASTERED) => 1,", "        (PAK_ORIGINAL, FLAVOR_REMASTERED) => 0,", 1),
+    ("not asked plays the rerelease", "store",
+     "FLAVOR_REMASTERED) =>", "FLAVOR_REMASTERED | FLAVOR_ASK) =>", 2),
+    ("original plays the rerelease", "store",
+     "FLAVOR_REMASTERED) =>", "FLAVOR_REMASTERED | FLAVOR_ORIGINAL) =>", 2),
+    ("a rerelease is not reported found", "store",
+     "            PAK_RERELEASE => FOUND_RERELEASE,", "            PAK_RERELEASE => 0,", 1),
+    ("an original is not reported found", "store",
+     "            PAK_ORIGINAL => FOUND_ORIGINAL,", "            PAK_ORIGINAL => 0,", 1),
+    ("a pak that is not Quake's is reported as the original", "store",
+     "            _ => 0,\n        };", "            _ => FOUND_ORIGINAL,\n        };", 1),
+    ("the search stops at the first original, before seeing a rerelease", "store",
+     "            best_rank = r;\n", "            best_rank = r;\n            if kind == PAK_ORIGINAL {\n                break;\n            }\n", 1),
+    ("found is not cleared", "store", "    *found = 0;\n", "", 1),
+    ("the probe drops which flavours it found", "quakefs",
+     "    FS_QUAKE_PROBE_FOUND = FS_QUAKE_FOUND;\n", "", 1),
+    ("an unset quake_path ignores the flavour", "quakefs",
+     "quakestore::pick(&dirs[..count], flavor, out, &mut seen);",
+     "quakestore::pick(&dirs[..count], quakestore::FLAVOR_ASK, out, &mut seen);", 1),
     ("Steam's Id1 spelling dropped", "store",
      '    b"Id1/PAK0.PAK",\n', "", 1),
     ("Flatpak Steam dropped", "store",
@@ -721,7 +846,7 @@ MUTANTS = [
      "            if pos < 0 || len < 0 || pos + len > size {\n                continue;\n            }", "", 1),
     ("a set quake_path searches the stores", "quakefs",
      "        _ => fs_quake_find(setting, out),\n    };",
-     "        _ => fs_quake_find(setting, out) || quakestore::pick(&[], out) != 0,\n    };", 1),
+     "        _ => fs_quake_find(setting, out) || quakestore::pick(&[], 0, out, &mut 0) != 0,\n    };", 1),
     ("a registered Steam install hides the store", "menu",
      '\t\tcase FS_QUAKE_FROM_STEAM:\treturn "Found registered Quake (Steam)";\n', "", 1),
     ("the menu forgets which store", "menu",
