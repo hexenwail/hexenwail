@@ -274,6 +274,9 @@ COMPILE_TIME_ASSERT(dlshadow_layers, sizeof(((r_dlshadow_t *)0)->layers) * 1 == 
  * and takes no shadow from a model -- the compiler drew none. */
 #define SH_KEY_MAPLIGHT	(-0x7fffffff)
 #define SH_MAX_BYTES	(256.0 * 1024.0 * 1024.0)	/* the depth cube array's VRAM ceiling */
+/* SDL_GPU binds no layer of a depth texture with more than 255 layers
+ * (SDL_GPUDepthStencilTargetInfo.layer is a Uint8): 42 cubes is 252. */
+#define SH_GPU_MAX_MAPS	42
 static int SH_MapLightMaps (void);
 
 typedef struct {
@@ -536,6 +539,8 @@ static qboolean SH_EnsureTexture (void)
 
 	if (maps > SHADOW_MAX_MAPS)
 		maps = SHADOW_MAX_MAPS;
+	if (SH_GPU () && maps > SH_GPU_MAX_MAPS)
+		maps = SH_GPU_MAX_MAPS;
 	if (maps < 1)
 		return false;
 	maxsize = R_MaxCubeMapSize ();

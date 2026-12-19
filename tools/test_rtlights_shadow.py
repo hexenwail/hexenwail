@@ -11,8 +11,9 @@ here, not read:
            r_shadow_maxlights dynamic lights and r_rtworld_shadow_maps map
            lights, neither crowding out the other, within the array
   ensure   SH_EnsureTexture's size, lifted and run: the array holds both
-           counts, clamped at SHADOW_MAX_MAPS, and halves its resolution
-           rather than go past SH_MAX_BYTES
+           counts, clamped at SHADOW_MAX_MAPS (SH_GPU_MAX_MAPS under -gpu,
+           whose depth targets take at most 255 layers), and halves its
+           resolution rather than go past SH_MAX_BYTES
   maps     SH_MapLightMaps and SH_Key, lifted and run: map lights take maps
            only while r_rtworld shades with r_rtworld_shadows on, and are
            cached under their own key, never a dynamic light's
@@ -82,7 +83,8 @@ typedef struct entity_s entity_t; typedef struct { int dummy; } r_aliascaster_t;
 dlight_t cl_dlights[MAX_DLIGHTS];
 cvar_t r_shadow_maxlights, r_shadow_resolution, r_shadow_filter;
 cvar_t r_rtworld_shadows, r_rtworld_shadow_maps;
-static int shading, maxcube;
+static int shading, maxcube, gpu;
+#define SH_GPU() gpu
 int R_RTLights_Shading (void) { return shading; }
 GLint R_MaxCubeMapSize (void) { return maxcube; }
 typedef struct { int light, dlight, slot; float score; } shcand_t;
@@ -152,6 +154,10 @@ int main (void)
 	show_ensure (-4, 1, 10, 256);
 	maxcube = 256;
 	show_ensure (8, 1, 8, 1024);
+	maxcube = 16384; gpu = 1;
+	show_ensure (8, 1, 56, 128);
+	show_ensure (8, 1, 20, 128);
+	gpu = 0;
 	printf ("A %d %d %d\n", SH_AliasCasts (&a, L, 150, 0), SH_AliasCasts (&a, L, 150, SH_KEY_MAPLIGHT),
 		SH_AliasCasts (&a, L, 150, 9));
 	return 0;
@@ -171,6 +177,8 @@ E 8 0 56 128 -> 8 128
 E 0 0 56 128 -> 0 0
 E -4 1 10 256 -> 10 256
 E 8 1 8 1024 -> 16 256
+E 8 1 56 128 -> 42 128
+E 8 1 20 128 -> 28 128
 A 1 0 1
 """
 
@@ -191,7 +199,7 @@ def check_run(cc, td):
     if not struct:
         raise Fail("gl_shadow.c: no shalias_t")
     prog = (PRE + define(TEXTS[SHH], "SHADOW_MAX_MAPS") + define(sh, "SH_KEY_MAPLIGHT") +
-            define(sh, "SH_MAX_BYTES") + struct.group(0) + "\n" +
+            define(sh, "SH_MAX_BYTES") + define(sh, "SH_GPU_MAX_MAPS") + struct.group(0) + "\n" +
             c_function(sh, "static int SH_Key (int dlight)") +
             c_function(sh, "static int SH_MapLightMaps (void)") +
             c_function(sh, "static qboolean SH_AliasCasts (const shalias_t *a, const vec3_t org, float radius, int key)") +
@@ -273,6 +281,8 @@ MUTANTS = [
     (SH, "ensure: negative maxlights subtracts",
      "int\tmaps = q_max (r_shadow_maxlights.integer, 0) + SH_MapLightMaps ();",
      "int\tmaps = r_shadow_maxlights.integer + SH_MapLightMaps ();"),
+    (SH, "ensure: past SDL_GPU's 255 depth layers", "\tif (SH_GPU () && maps > SH_GPU_MAX_MAPS)\n\t\tmaps = SH_GPU_MAX_MAPS;\n", ""),
+    (SH, "ensure: SDL_GPU cap at 43", "#define SH_GPU_MAX_MAPS\t42", "#define SH_GPU_MAX_MAPS\t43"),
     (SH, "ensure: no VRAM ceiling", "while (res > 16 && (double)maps", "while (0 && (double)maps"),
     (SH, "ensure: no hardware clamp",
      "\tif (maxsize > 0 && res > maxsize)\n\t\tres = maxsize;\n\t/* 64",
