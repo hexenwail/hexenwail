@@ -518,8 +518,8 @@ cvar_t	r_alphasort = {"r_alphasort", "1", CVAR_ARCHIVE};
 cvar_t	r_showbboxes = {"r_showbboxes", "0", CVAR_NONE};
 cvar_t	r_showbboxes_think = {"r_showbboxes_think", "0", CVAR_NONE};	/* >0 = thinkers only, <0 = non-thinkers only (Ironwail parity) */
 cvar_t	r_showbboxes_health = {"r_showbboxes_health", "0", CVAR_NONE};	/* >0 = health>0 only, <0 = health<=0 only (Ironwail parity) */
-cvar_t	r_showbboxes_targets = {"r_showbboxes_targets", "0", CVAR_NONE};	/* 1 = highlight target/targetname matches of the focused entity (Ironwail parity) */
-cvar_t	r_showbboxes_links = {"r_showbboxes_links", "0", CVAR_NONE};	/* 1 = draw line segments from the focused edict's entity-typed QC fields to their targets, and from edicts referencing the focused one back to it (uhexen2-4ej9) */
+cvar_t	r_showbboxes_targets = {"r_showbboxes_targets", "1", CVAR_NONE};	/* 1 = target/targetname matches of the focused entity are highlighted and, under r_showbboxes_links, linked (Ironwail parity) */
+cvar_t	r_showbboxes_links = {"r_showbboxes_links", "3", CVAR_NONE};	/* 0 = off, 1 = outgoing, 2 = incoming, 3 = both: lines between the focused edict and what it references / what references it (Ironwail parity, #1271) */
 cvar_t	r_showskel = {"r_showskel", "0", CVAR_NONE};
 cvar_t	r_showtris = {"r_showtris", "0", CVAR_NONE};
 cvar_t	r_pointfile_depthtest = {"r_pointfile_depthtest", "1", CVAR_NONE};	/* 0 = draw the `pointfile` leak arrows through world geometry (uhexen2-nwx1) */
@@ -7081,12 +7081,72 @@ static qboolean ShowBBoxes_EdictPasses (edict_t *ed)
 	return true;
 }
 
+/*
+================
+ShowBBoxes_LinkFlags -- Ironwail's r_showbboxes_links bitmask (#1271)
+
+Which of `mask`'s directions link `ed` to `focused`: outgoing when focused
+names ed in an entity-typed QC field or its target is ed's targetname,
+incoming the other way round.  The `chain` field is skipped -- QC uses it as
+a transient find/findradius list.  Empty target strings never match, which
+is how r_showbboxes_targets 0 is passed in.
+================
+*/
+#define SHOWBBOX_LINK_OUTGOING	1
+#define SHOWBBOX_LINK_INCOMING	2
+
+static qboolean ShowBBoxes_RefersTo (edict_t *from, edict_t *to)
+{
+	int	nfd = ED_NumFieldDefs ();
+	int	prog = EDICT_TO_PROG (to);
+	int	j;
+
+	for (j = 0; j < nfd; j++)
+	{
+		ddef_t		*d = ED_FieldDefAt (j);
+		const char	*fname;
+
+		if (!d || (d->type & ~DEF_SAVEGLOBAL) != ev_entity)
+			continue;
+		fname = PR_GetString (d->s_name);
+		if (!fname || !strcmp (fname, "chain"))
+			continue;
+		if (E_INT (from, d->ofs) == prog)
+			return true;
+	}
+	return false;
+}
+
+static qboolean ShowBBoxes_StrMatch (const char *want, string_t have)
+{
+	const char *s;
+
+	if (!*want)
+		return false;
+	s = PR_GetString (have);
+	return s && !strcmp (want, s);
+}
+
+static int ShowBBoxes_LinkFlags (edict_t *ed, edict_t *focused, int mask,
+				 const char *focus_target, const char *focus_targetname)
+{
+	int	flags = 0;
+
+	if ((mask & SHOWBBOX_LINK_OUTGOING) &&
+	    (ShowBBoxes_RefersTo (focused, ed) || ShowBBoxes_StrMatch (focus_target, ed->v.targetname)))
+		flags |= SHOWBBOX_LINK_OUTGOING;
+	if ((mask & SHOWBBOX_LINK_INCOMING) &&
+	    (ShowBBoxes_RefersTo (ed, focused) || ShowBBoxes_StrMatch (focus_targetname, ed->v.target)))
+		flags |= SHOWBBOX_LINK_INCOMING;
+	return flags;
+}
+
 static void R_ShowBoundingBoxes (void)
 {
 	edict_t		*ed, *focused;
 	vec3_t		mins, maxs;
 	int		i;
-	int		modelindex;
+	int		modelindex, links;
 	float		r, g, b, a;
 	const char	*focus_target = "", *focus_targetname = "";
 
@@ -7096,7 +7156,8 @@ static void R_ShowBoundingBoxes (void)
 		return;
 
 	focused = R_PickEdict (r_showbboxes.integer != 0, ShowBBoxes_EdictPasses);
-	if (!r_showbboxes.integer && !(focused && r_showbboxes_links.integer))
+	links = r_showbboxes_links.integer & (SHOWBBOX_LINK_OUTGOING | SHOWBBOX_LINK_INCOMING);
+	if (!r_showbboxes.integer && !(focused && links))
 		return;
 
 	if (focused && r_showbboxes_targets.integer)
@@ -7177,19 +7238,12 @@ static void R_ShowBoundingBoxes (void)
 		GL_ImmEnd (GL_LINES, &gl_shader_flat);
 	}
 
-	/* uhexen2-4ej9: link visualization.  Walk QC entity-typed fields to
-	 * find directed references involving the focused edict, and emit a
-	 * line segment between their centers.  Outgoing links (focused → X)
-	 * use green; incoming links (X → focused) use red.  Cyan when both
-	 * directions exist between the same pair, drawn once.  Skips the
-	 * `chain` field, which QC uses as a transient findradius/find linked
-	 * list and would produce many spurious lines. */
-	if (focused && r_showbboxes_links.integer)
+	/* Link visualization (uhexen2-4ej9; bitmask since #1271): one line
+	 * per edict linked to the focused one, green outgoing, red incoming,
+	 * cyan when both directions are on and present. */
+	if (focused && links)
 	{
 		vec3_t	fmin, fmax, fc;
-		int	nfd = ED_NumFieldDefs ();
-		int	j;
-		edict_t	*ed_iter;
 
 		VectorAdd (focused->v.origin, focused->v.mins, fmin);
 		VectorAdd (focused->v.origin, focused->v.maxs, fmax);
@@ -7199,86 +7253,33 @@ static void R_ShowBoundingBoxes (void)
 
 		GL_ImmBegin ();
 
-		/* Outgoing: walk focused's entity-typed fields. */
-		for (j = 0; j < nfd; j++)
-		{
-			ddef_t		*d = ED_FieldDefAt (j);
-			const char	*fname;
-			int		progofs;
-			edict_t		*tgt;
-			vec3_t		tmin, tmax, tc;
-
-			if (!d || (d->type & ~DEF_SAVEGLOBAL) != ev_entity)
-				continue;
-			fname = PR_GetString (d->s_name);
-			if (!fname || !strcmp (fname, "chain"))
-				continue;
-			progofs = E_INT (focused, d->ofs);
-			if (progofs == 0)
-				continue;
-			tgt = PROG_TO_EDICT (progofs);
-			{
-				int tgtnum = NUM_FOR_EDICT (tgt);
-				if (tgtnum <= 0 || tgtnum >= sv.num_edicts)
-					continue;	/* out-of-range progofs */
-			}
-			if (tgt == focused || tgt->free)
-				continue;
-
-			VectorAdd (tgt->v.origin, tgt->v.mins, tmin);
-			VectorAdd (tgt->v.origin, tgt->v.maxs, tmax);
-			tc[0] = 0.5f * (tmin[0] + tmax[0]);
-			tc[1] = 0.5f * (tmin[1] + tmax[1]);
-			tc[2] = 0.5f * (tmin[2] + tmax[2]);
-
-			GL_ImmColor4f (0.4f, 1.0f, 0.4f, 0.85f);	/* green: focused → X */
-			GL_ImmVertex3f (fc[0], fc[1], fc[2]);
-			GL_ImmVertex3f (tc[0], tc[1], tc[2]);
-		}
-
-		/* Incoming: for each other edict, scan its entity fields for a
-		 * pointer back to `focused`.  O(num_edicts * numfielddefs); fine
-		 * for debug viz, ed counts are small. */
+		/* O(num_edicts * numfielddefs); fine for debug viz. */
 		for (i = 1; i < sv.num_edicts; i++)
 		{
-			ed_iter = EDICT_NUM (i);
-			if (!ed_iter || ed_iter == focused || ed_iter->free)
+			vec3_t	omin, omax, oc;
+			int	flags;
+
+			ed = EDICT_NUM (i);
+			if (ed == focused || ed->free)
 				continue;
-			for (j = 0; j < nfd; j++)
-			{
-				ddef_t		*d = ED_FieldDefAt (j);
-				const char	*fname;
-				int		progofs;
-				vec3_t		omin, omax, oc;
+			flags = ShowBBoxes_LinkFlags (ed, focused, links, focus_target, focus_targetname);
+			if (!flags)
+				continue;
 
-				if (!d || (d->type & ~DEF_SAVEGLOBAL) != ev_entity)
-					continue;
-				fname = PR_GetString (d->s_name);
-				if (!fname || !strcmp (fname, "chain"))
-					continue;
-				progofs = E_INT (ed_iter, d->ofs);
-				if (progofs == 0)
-					continue;
-				{
-					edict_t *ref = PROG_TO_EDICT (progofs);
-					int refnum = NUM_FOR_EDICT (ref);
-					if (refnum <= 0 || refnum >= sv.num_edicts)
-						continue;
-					if (ref != focused)
-						continue;
-				}
+			VectorAdd (ed->v.origin, ed->v.mins, omin);
+			VectorAdd (ed->v.origin, ed->v.maxs, omax);
+			oc[0] = 0.5f * (omin[0] + omax[0]);
+			oc[1] = 0.5f * (omin[1] + omax[1]);
+			oc[2] = 0.5f * (omin[2] + omax[2]);
 
-				VectorAdd (ed_iter->v.origin, ed_iter->v.mins, omin);
-				VectorAdd (ed_iter->v.origin, ed_iter->v.maxs, omax);
-				oc[0] = 0.5f * (omin[0] + omax[0]);
-				oc[1] = 0.5f * (omin[1] + omax[1]);
-				oc[2] = 0.5f * (omin[2] + omax[2]);
-
-				GL_ImmColor4f (1.0f, 0.4f, 0.4f, 0.85f);	/* red: X → focused */
-				GL_ImmVertex3f (oc[0], oc[1], oc[2]);
-				GL_ImmVertex3f (fc[0], fc[1], fc[2]);
-				break;	/* one line per source edict is enough */
-			}
+			if (flags == (SHOWBBOX_LINK_OUTGOING | SHOWBBOX_LINK_INCOMING))
+				GL_ImmColor4f (0.4f, 1.0f, 1.0f, 0.85f);	/* cyan: both ways */
+			else if (flags == SHOWBBOX_LINK_OUTGOING)
+				GL_ImmColor4f (0.4f, 1.0f, 0.4f, 0.85f);	/* green: focused -> X */
+			else
+				GL_ImmColor4f (1.0f, 0.4f, 0.4f, 0.85f);	/* red: X -> focused */
+			GL_ImmVertex3f (fc[0], fc[1], fc[2]);
+			GL_ImmVertex3f (oc[0], oc[1], oc[2]);
 		}
 
 		GL_ImmEnd (GL_LINES, &gl_shader_flat);

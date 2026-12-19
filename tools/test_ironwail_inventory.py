@@ -34,6 +34,8 @@ PINS = {
     "cl_bob": ("0.02", True),       # Quake/view.c
     "cl_rollangle": ("2.0", True),  # Quake/view.c
     "cl_confirmquit": ("2", True),  # Quake/host_cmd.c; 2 = Classic
+    "r_showbboxes_links": ("3", False),    # Quake/gl_rmain.c; #1271
+    "r_showbboxes_targets": ("1", False),  # Quake/gl_rmain.c; #1271
 }
 
 failures = []
@@ -211,6 +213,10 @@ MUTANTS = [
      '{"cl_rollangle", "2.0", CVAR_ARCHIVE}', '{"cl_rollangle", "2.0", CVAR_NONE}'),
     ("cl_confirmquit back to 1", "engine/hexen2/host_cmd.c",
      '{"cl_confirmquit", "2", CVAR_ARCHIVE}', '{"cl_confirmquit", "1", CVAR_ARCHIVE}'),
+    ("r_showbboxes_links back to 0", "engine/hexen2/gl_rmain.c",
+     '{"r_showbboxes_links", "3", CVAR_NONE}', '{"r_showbboxes_links", "0", CVAR_NONE}'),
+    ("r_showbboxes_targets back to 0", "engine/hexen2/gl_rmain.c",
+     '{"r_showbboxes_targets", "1", CVAR_NONE}', '{"r_showbboxes_targets", "0", CVAR_NONE}'),
     ("a new unarchived slider", "engine/h2shared/gl_draw.c",
      '{"scr_conbrightness", "1", CVAR_ARCHIVE}', '{"scr_conbrightness", "1", CVAR_NONE}'),
 ]
