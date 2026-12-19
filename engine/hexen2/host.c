@@ -819,6 +819,9 @@ void Host_ShutdownServer(qboolean crash)
 	Host_WaitForSaveThread();
 
 	sv.active = false;
+	/* the Quake map hooks are this server's: a CSQC or a later server
+	 * must not see them (#1282) */
+	qm_fixture_calls = false;
 
 // stop all client sounds immediately
 	if (cls.state == ca_connected)
