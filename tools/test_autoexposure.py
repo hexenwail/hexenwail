@@ -22,15 +22,19 @@ compiles both, and the shader's main() itself, and runs them:
   passes    sexposure_frag.glsl's main(), compiled as C++ against a GLSL
             shim and run pass by pass as PP_AutoExposure runs it (the
             64x64 luminance target, the 2x2 reductions down to one texel,
-            the adapt pass, the multiplying blend): a 256x256 scene comes
-            out at exactly its geometric mean, a status bar outside the 3D
-            view does not move it, and a walk from a dark corridor into a
-            bright yard follows FTEQW's trace frame by frame
+            the adapt pass, the apply pass that is End3D's copy of the
+            scene): a 256x256 scene comes out at exactly its geometric
+            mean, a status bar outside the 3D view does not move it, a walk
+            from a dark corridor into a bright yard follows FTEQW's trace
+            frame by frame, and the apply pass copies every pixel as a
+            GL_NEAREST blit would, upscaled, times the exposure, alpha kept
   pins      the cvars at FTEQW's names and defaults, registered; the
             program row on every tier; ExposureParams against ae_params_t;
-            End3D running it only under PP_AutoExposureOn, which needs r_hdr,
-            after the scene reaches the composite and before the 2D and the
-            diamond bloom; the blend restored; the menu row and USAGE
+            End3D measuring only under PP_AutoExposureOn, which needs r_hdr,
+            and applying it in the copy of the scene to the composite (its
+            own pass in place of the blit, or spp_frag's multiply in
+            PP_BlitWith3DEffects, cleared for EndFrame's pass) before the 2D and
+            the diamond bloom; the menu row and USAGE
 
 Then every mutant in MUTANTS must fail one of them.  Needs cc and c++.
 """
@@ -53,7 +57,8 @@ TABLE = "engine/h2shared/gl_shader.c"
 PROGID = "engine/h2shared/gl_progid.h"
 MENU = "engine/hexen2/menu.c"
 USAGE = "USAGE.md"
-FILES = (INC, FRAG, MATH, PP, PPH, TABLE, PROGID, MENU, USAGE)
+SPP = "engine/shaders/spp_frag.glsl"
+FILES = (INC, FRAG, MATH, PP, PPH, TABLE, PROGID, MENU, USAGE, SPP)
 
 # FTEQW's renderer.c, origin/master f09ac7cc.
 FTEQW_DEFAULTS = {
@@ -324,10 +329,12 @@ struct ivec2 { int x, y; ivec2 () : x(0), y(0) {} explicit ivec2 (int a) : x(a),
 struct vec2 { float x, y; vec2 () : x(0), y(0) {} vec2 (float a, float b) : x(a), y(b) {}
               explicit vec2 (ivec2 v) : x((float)v.x), y((float)v.y) {} };
 struct vec3 { float r, g, b; };
+static inline vec3 operator* (vec3 v, float s) { vec3 o = { v.r * s, v.g * s, v.b * s }; return o; }
 struct vec4 {
 	union { struct { float x, y, z, w; }; struct { float r, g, b, a; }; };
 	vec4 () : x(0), y(0), z(0), w(0) {}
 	vec4 (double a_, double b_, double c_, double d_) : x((float)a_), y((float)b_), z((float)c_), w((float)d_) {}
+	vec4 (vec3 v, double d_) : x(v.r), y(v.g), z(v.b), w((float)d_) {}
 	vec2 xy_ () const { return vec2 (x, y); }
 	vec2 zw_ () const { return vec2 (z, w); }
 	vec3 rgb_ () const { vec3 v = { x, y, z }; return v; }
@@ -370,6 +377,7 @@ static void draw (float mode, tex &dst)
 		for (int x = 0; x < dst.w; x++)
 		{
 			gl_FragCoord = vec4 (x + 0.5, y + 0.5, 0.5, 1.0);
+			v_uv = vec2 ((float)((x + 0.5) / dst.w), (float)((y + 0.5) / dst.h));
 			main_ ();
 			dst.px[y * dst.w + x] = fragColor;
 		}
@@ -396,7 +404,7 @@ int main (void)
 		{
 			double r, g, b;
 			scanf ("%lf %lf %lf", &r, &g, &b);
-			scene.px[i] = vec4 (r, g, b, 1.0);
+			scene.px[i] = vec4 (r, g, b, 0.25 + 0.5 * (i % 2));
 		}
 		u_ae2 = vec4 (v0, v1, v2, v3);
 		for (int f = 0; f < frames; f++)
@@ -414,14 +422,30 @@ int main (void)
 			u_prev = bind (exp_[cur]);
 			draw (2, exp_[next]);
 			cur = next;
-			/* the apply pass, under GL_ZERO / GL_SRC_COLOR: dst * src */
-			tex out (1, 1);
-			u_src = bind (exp_[cur]);
-			draw (3, out);
-			vec4 d = scene.px[0];
-			printf ("%.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", (double)exp_[cur].px[0].x, (double)exp_[cur].px[0].y,
-				(double)exp_[cur].px[0].z, (double)(d.r * out.px[0].r), (double)out.px[0].a,
-				(double)(d.g * out.px[0].g), (double)(d.b * out.px[0].b));
+			/* the apply pass: End3D's copy of the scene to a composite
+			 * half as large again (r_scale 2/3), times the exposure.
+			 * Count the pixels that are not the GL_NEAREST blit's texel
+			 * times e, alpha unscaled. */
+			int bad = 0;
+			if (f == frames - 1)
+			{
+				int ow = sw + sw / 2, oh = sh + sh / 2;
+				float e = exp_[cur].px[0].x;
+				tex out (ow, oh);
+				u_src = bind (scene);
+				u_prev = bind (exp_[cur]);
+				draw (3, out);
+				for (int y = 0; y < oh; y++)
+					for (int x = 0; x < ow; x++)
+					{
+						vec4 c = scene.px[(int)((y + 0.5) * sh / oh) * sw + (int)((x + 0.5) * sw / ow)];
+						vec4 o = out.px[y * ow + x];
+						if (o.r != c.r * e || o.g != c.g * e || o.b != c.b * e || o.a != c.a)
+							bad++;
+					}
+			}
+			printf ("%.9g %.9g %.9g %d\n", (double)exp_[cur].px[0].x, (double)exp_[cur].px[0].y,
+				(double)exp_[cur].px[0].z, bad);
 		}
 		fflush (stdout);
 	}
@@ -467,6 +491,13 @@ def run_passes(exe, params, scenes):
     return [[float(v) for v in line.split()] for line in r.stdout.strip().split("\n")]
 
 
+def apply_errors(out, what):
+    if out[3]:
+        return ["%s: the apply pass got %d pixels wrong, against a GL_NEAREST blit times exposure %g, "
+                "alpha unscaled" % (what, out[3], out[0])]
+    return []
+
+
 def luma(c):
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 
@@ -484,9 +515,7 @@ def check_passes(exe):
         if not close(out[1], math.log2(L), 1e-5, 1e-5) or not close(out[0], want, 1e-5):
             errs.append("a flat scene of luma %g measures log2 %g (want %g) and exposure %g (want %g)"
                         % (L, out[1], math.log2(L), out[0], want))
-        if not all(close(v, L * out[0], 1e-5) for v in (out[3], out[5], out[6])) or out[4] != 1.0:
-            errs.append("the apply pass makes %g of %g at exposure %g (alpha %g): it must multiply, alpha 1"
-                        % (out[3], L, out[0], out[4]))
+        errs += apply_errors(out, "a flat scene of luma %g" % L)
 
     # 256x256 random HDR: every scene texel is sampled exactly once, so the
     # result is the whole frame's mean log2 luma.
@@ -497,6 +526,7 @@ def check_passes(exe):
     out = run_passes(exe, params, [scene_text(256, 256, full, 0.0, 1, 1, lambda x, y: px[y * 256 + x])])[0]
     if not close(out[1], want, 1e-4, 1e-4):
         errs.append("a 256x256 frame measures mean log2 luma %g, its true mean is %g" % (out[1], want))
+    errs += apply_errors(out, "a 256x256 frame")
 
     # The 3D view is the bottom 256 of 320 rows; the 64 above are a bright
     # status bar, which must not count.
@@ -521,6 +551,7 @@ def check_passes(exe):
             if not close(got, e, 1e-4, 1e-5):
                 errs.append("walk, stage %d frame %d: exposure %g, FTEQW's gives %g" % (i, f, got, e))
                 return errs
+    errs += apply_errors(trace[-1], "the walk's last frame")
     if not close(trace[29][0], 4.0) or not close(trace[629][0], 2 * KEY / 0.12, 1e-4):
         errs.append("the walk did not end each stage adapted: %g in the dark, %g in the yard"
                     % (trace[29][0], trace[429][0]))
@@ -569,7 +600,7 @@ def check_pins(t):
                         ("u_reset", "u_ae1.w"), ("u_view", "u_ae2")):
         if not re.search(r"#define\s+%s\s+%s\b" % (alias, re.escape(lane)), t[FRAG]):
             errs.append("%s: %s must alias %s" % (FRAG, alias, lane))
-    ae = function(pp, "static void PP_AutoExposure (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)", PP)
+    ae = function(pp, "static qboolean PP_AutoExposureMeasure (GLuint src)", PP)
     aes = squash(ae)
     for lane, value in (("p0[1]", "AE_NonNegative(r_hdr_irisadaptation_multiplier.value)"),
                         ("p0[2]", "lo"), ("p0[3]", "hi"), ("p1[0]", "dt"),
@@ -577,19 +608,49 @@ def check_pins(t):
                         ("p1[2]", "AE_NonNegative(r_hdr_irisadaptation_fade_down.value)"),
                         ("p1[3]", "reset?1.0f:0.0f")):
         if "ae_params.%s=%s;" % (lane, value) not in aes:
-            errs.append("%s: PP_AutoExposure must set ae_params.%s = %s" % (PP, lane, value))
+            errs.append("%s: PP_AutoExposureMeasure must set ae_params.%s = %s" % (PP, lane, value))
     if "AE_Bounds(r_hdr_irisadaptation_minvalue.value,r_hdr_irisadaptation_maxvalue.value,&lo,&hi);" not in aes \
             or "reset=AE_Reset(realtime,ae_time,cl.worldmodel,ae_world,&dt);" not in aes:
-        errs.append("%s: PP_AutoExposure must take its bounds from AE_Bounds and its step from AE_Reset" % PP)
-    order = [aes.find(s) for s in ("PP_AutoExposureDraw(0.0f,ae_fbo[0],AE_LUM_SIZE,AE_LUM_SIZE);",
+        errs.append("%s: PP_AutoExposureMeasure must take its bounds from AE_Bounds and its step from AE_Reset" % PP)
+    order = [aes.find(s) for s in ("R_SetBlend(false);",
+                                   "PP_AutoExposureDraw(0.0f,ae_fbo[0],AE_LUM_SIZE,AE_LUM_SIZE);",
                                    "PP_AutoExposureDraw(1.0f,ae_fbo[i],AE_LUM_SIZE>>i,AE_LUM_SIZE>>i);",
-                                   "PP_AutoExposureDraw(2.0f,ae_exp_fbo[next],1,1);",
-                                   "R_SetBlendFunc(GL_ZERO,GL_SRC_COLOR);",
-                                   "PP_AutoExposureDraw(3.0f,dst_fbo,dst_w,dst_h);",
-                                   "R_SetBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);R_SetBlend(false);")]
-    if min(order) < 0 or order != sorted(order):
-        errs.append("%s: PP_AutoExposure must measure, reduce, adapt, then multiply the composite under "
-                    "GL_ZERO / GL_SRC_COLOR and restore the resting blend" % PP)
+                                   "R_BindTextureSlot(1,ae_exp_tex[ae_cur]);PP_AutoExposureDraw(2.0f,ae_exp_fbo[next],1,1);ae_cur=next;")]
+    if min(order) < 0 or order != sorted(order) or "PP_AutoExposureDraw(3.0f" in aes:
+        errs.append("%s: PP_AutoExposureMeasure must measure, reduce and adapt, unblended, and apply nothing" % PP)
+    apply_ = squash(function(pp, "static void PP_AutoExposureApply (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)", PP))
+    if not re.search(r"R_SetBlend\(false\);.*R_BindTextureSlot\(0,src\);R_BindTextureSlot\(1,ae_exp_tex\[ae_cur\]\);"
+                     r"PP_AutoExposureDraw\(3\.0f,dst_fbo,dst_w,dst_h\);", apply_) or "R_SetBlend(true)" in apply_:
+        errs.append("%s: PP_AutoExposureApply must copy the scene (unit 0) times this frame's exposure (unit 1) "
+                    "into the composite, unblended" % PP)
+    if "R_SetBlendFunc(GL_ZERO,GL_SRC_COLOR)" in pps:
+        errs.append("%s: the exposure is applied in the copy, never as a blend pass of its own" % PP)
+
+    # spp_frag's multiply for the warp / blur copy, set for that draw alone.
+    spp = squash(strip_comments(t[SPP]))
+    i_mb = spp.find("color.rgb+=texture(scene,uv+vel*1.00).rgb*0.125;}")
+    i_ae = spp.find("if(autoexposure!=0){color.rgb*=texelFetch(u_exposure,ivec2(0,0),0).r;}")
+    i_bl = spp.find("if(u_bloom_strength>0.0){")
+    if not (0 <= i_mb < i_ae < i_bl) or not re.search(r"#define\s+autoexposure\s+pp_i0\.y\b", t[SPP]) \
+            or "FRAG_TEX(3)uniformhighpsampler2Du_exposure;" not in spp:
+        errs.append("%s: spp_frag must multiply by u_exposure (unit 3, pp_i0.y) after the motion blur, "
+                    "before the bloom and the tonemap" % SPP)
+    blit = squash(function(pp, "static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, float blur, float scale,\n\t\t\t\t  GLuint exposure_tex)", PP))
+    i_set = blit.find("pp_params.i0[1]=exposure_tex?1:0;if(exposure_tex)R_BindTextureSlot(PP_EXPOSURE_UNIT,exposure_tex);")
+    i_push = blit.find("PP_PushParams();")
+    i_draw = blit.find("GL_ImmDraw(GL_QUADS);")
+    if not (0 <= i_set < i_push < i_draw):
+        errs.append("%s: PP_BlitWith3DEffects must set pp_i0.y and bind the exposure before its push and draw" % PP)
+    endframe = squash(function(pp, "void GL_PostProcess_EndFrame (void)", PP))
+    i_clr = endframe.find("pp_params.i0[1]=0;")
+    if not (0 <= i_clr < endframe.find("PP_PushParams();")):
+        errs.append("%s: EndFrame's pass must clear pp_i0.y before its push: it shares the shadow and must "
+                    "not multiply again" % PP)
+    if "R_ProgramSamplerUnit(pp_program,pp_loc_exposure,\"u_exposure\",PP_EXPOSURE_UNIT);" not in pps or \
+            not re.search(r"#define\s+PP_EXPOSURE_UNIT\s+3\b", pp):
+        errs.append("%s: u_exposure must be bound to unit PP_EXPOSURE_UNIT 3" % PP)
+    if len(re.findall(r"pp_params\.i0\[1\]\s*=", strip_comments(pp))) != 2:
+        errs.append("%s: only PP_BlitWith3DEffects and EndFrame may set pp_params.i0[1]" % PP)
     if (1 << (int(re.search(r"#define\s+AE_LEVELS\s+(\d+)", pp).group(1)) - 1)) != \
             int(re.search(r"#define\s+AE_LUM_SIZE\s+(\d+)", pp).group(1)) or \
             not re.search(r"#define\s+AE_LUM_SIZE\s+64\.0\b", t[FRAG]):
@@ -599,19 +660,23 @@ def check_pins(t):
     on = squash(function(pp, "static qboolean PP_AutoExposureOn (void)", PP))
     if "returnr_hdr_irisadaptation.integer&&PP_HDRActive()&&ae_prog&&!ae_failed;" not in on:
         errs.append("%s: PP_AutoExposureOn must need r_hdr_irisadaptation, r_hdr (PP_HDRActive) and the program" % PP)
-    calls = [m.start() for m in re.finditer(r"\bPP_AutoExposure\s*\(", strip_comments(pp))]
-    if len(calls) != 2:  # the definition and End3D's call
-        errs.append("%s: PP_AutoExposure must be called once, from End3D" % PP)
+    for fn in ("PP_AutoExposureMeasure", "PP_AutoExposureApply"):
+        if len(re.findall(r"\b%s\s*\(" % fn, strip_comments(pp))) != 2:  # the definition and End3D's call
+            errs.append("%s: %s must be called once, from End3D" % (PP, fn))
     if len(re.findall(r"\bPP_CreateAutoExposureTargets\s*\(", strip_comments(pp))) != 2:
-        errs.append("%s: the targets must be made only inside PP_AutoExposure" % PP)
-    end3d = squash(function(pp, "void GL_PostProcess_End3D (void)", PP))
-    i_call = end3d.find("if(PP_AutoExposureOn())PP_AutoExposure(dof_done?dof_tex:pp_color_tex,pp_native_fbo,native_w,native_h);")
-    i_blit = end3d.find("PP_BlitWith3DEffects(dof_done?dof_tex:pp_color_tex,")
-    i_simple = end3d.find("R_BindFramebuffer(GL_FRAMEBUFFER,pp_native_fbo);}")
+        errs.append("%s: the targets must be made only inside PP_AutoExposureMeasure" % PP)
+    end3d = squash(strip_comments(function(pp, "void GL_PostProcess_End3D (void)", PP)))
+    i_dof = end3d.find("dof_done=PP_DofOn()&&PP_DofPass();")
+    i_scene = end3d.find("scene_tex=dof_done?dof_tex:pp_color_tex;")
+    i_meas = end3d.find("exposed=PP_AutoExposureOn()&&PP_AutoExposureMeasure(scene_tex);")
+    i_warp = end3d.find("PP_BlitWith3DEffects(scene_tex,native_w,native_h,warp,blur,scale,exposed?ae_exp_tex[ae_cur]:0);")
+    i_apply = end3d.find("}elseif(exposed)PP_AutoExposureApply(scene_tex,pp_native_fbo,native_w,native_h);else{")
+    i_blit = end3d.find("R_BlitFramebuffer(0,0,pp_width,pp_height,0,0,native_w,native_h,")
     i_js = end3d.find("if(pp_js_display)PP_DiamondBloom();")
-    if not (0 <= i_blit < i_call and 0 <= i_simple < i_call and 0 <= i_call < i_js):
-        errs.append("%s: End3D must run auto exposure under PP_AutoExposureOn, on the scene it composited, "
-                    "after both composite paths and before the diamond bloom" % PP)
+    if not (0 <= i_dof < i_scene < i_meas < i_warp < i_apply < i_blit < i_js):
+        errs.append("%s: End3D must measure under PP_AutoExposureOn after the depth of field, then apply it in "
+                    "the copy to the composite (the warp / blur pass, or PP_AutoExposureApply in place of the "
+                    "blit), before the diamond bloom" % PP)
     shut = squash(function(pp, "void GL_PostProcess_Shutdown (void)", PP))
     if "PP_DeleteAutoExposureTargets();" not in shut or "glDeleteProgram_fp(ae_prog);" not in shut:
         errs.append("%s: Shutdown must free the auto exposure program and targets" % PP)
@@ -693,16 +758,28 @@ MUTANTS = [
     (FRAG, "three taps", "+ texelFetch(u_src, q + ivec2(0, 1), 0).r ", ""),
     (FRAG, "one tap per texel", "for (int x = 0; x < 4; x++)", "for (int x = 0; x < 1; x++)"),
     (FRAG, "reset inverted", "(u_reset > 0.5) ? target", "(u_reset < 0.5) ? target"),
-    (FRAG, "apply red only", "fragColor = vec4(e, e, e, 1.0);", "fragColor = vec4(e, 1.0, 1.0, 1.0);"),
+    (FRAG, "apply unexposed", "fragColor = vec4(c.rgb * e, c.a);", "fragColor = vec4(c.rgb, c.a);"),
+    (FRAG, "apply alpha 1", "fragColor = vec4(c.rgb * e, c.a);", "fragColor = vec4(c.rgb * e, 1.0);"),
+    (FRAG, "apply not scaled", "clamp(ivec2(v_uv * vec2(size)), ivec2(0), size - 1), 0);",
+     "clamp(ivec2(gl_FragCoord.xy), ivec2(0), size - 1), 0);"),
+    (FRAG, "apply last frame's", "float e = texelFetch(u_prev, ivec2(0, 0), 0).r;\n        fragColor",
+     "float e = texelFetch(u_src, ivec2(0, 0), 0).r;\n        fragColor"),
     (FRAG, "prev ignored", "AE_Step(texelFetch(u_prev, ivec2(0, 0), 0).r,", "AE_Step(1.0,"),
     (PP, "fade_up default", '"r_hdr_irisadaptation_fade_up", "0.1"', '"r_hdr_irisadaptation_fade_up", "0.5"'),
     (PP, "on without r_hdr", "return r_hdr_irisadaptation.integer && PP_HDRActive () && ae_prog && !ae_failed;",
      "return r_hdr_irisadaptation.integer && ae_prog && !ae_failed;"),
-    (PP, "blend not restored", "\tR_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);\n\tR_SetBlend (false);\n\n\tR_BindTextureSlot (0, 0);",
-     "\tR_SetBlend (false);\n\n\tR_BindTextureSlot (0, 0);"),
-    (PP, "after the diamond bloom",
-     "\tif (PP_AutoExposureOn ())\n\t\tPP_AutoExposure (dof_done ? dof_tex : pp_color_tex, pp_native_fbo, native_w, native_h);\n\n\tif (pp_js_display)\n\t\tPP_DiamondBloom ();\n",
-     "\tif (pp_js_display)\n\t\tPP_DiamondBloom ();\n\tif (PP_AutoExposureOn ())\n\t\tPP_AutoExposure (dof_done ? dof_tex : pp_color_tex, pp_native_fbo, native_w, native_h);\n"),
+    (PP, "measured after the copy",
+     "\texposed = PP_AutoExposureOn () && PP_AutoExposureMeasure (scene_tex);\n\n\t/* Bind composite FBO",
+     "\texposed = false;\n\n\t/* Bind composite FBO"),
+    (PP, "warp copy unexposed", "\t\t\t\t     exposed ? ae_exp_tex[ae_cur] : 0);", "\t\t\t\t     0);"),
+    (PP, "blit kept", "\telse if (exposed)\n\t\tPP_AutoExposureApply (scene_tex, pp_native_fbo, native_w, native_h);\n", ""),
+    (PP, "flag left set", "\tpp_params.i0[1] = 0;\t\t\t/* autoexposure */\n", ""),
+    (PP, "exposure not bound", "\tif (exposure_tex)\n\t\tR_BindTextureSlot (PP_EXPOSURE_UNIT, exposure_tex);\n", ""),
+    (PP, "unit clash", "#define PP_EXPOSURE_UNIT\t3", "#define PP_EXPOSURE_UNIT\t2"),
+    (SPP, "spp unexposed", "color.rgb *= texelFetch(u_exposure, ivec2(0, 0), 0).r;", "color.rgb *= 1.0;"),
+    (SPP, "spp after the tonemap",
+     "    if (autoexposure != 0) {\n        color.rgb *= texelFetch(u_exposure, ivec2(0, 0), 0).r;\n    }\n",
+     ""),
     (PP, "multiplier unsanitized", "ae_params.p0[1] = AE_NonNegative (r_hdr_irisadaptation_multiplier.value);",
      "ae_params.p0[1] = r_hdr_irisadaptation_multiplier.value;"),
 ]

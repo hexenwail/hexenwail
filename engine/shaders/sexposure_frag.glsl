@@ -15,9 +15,12 @@
  *   the fade rates (AE_Step), or at once on u_reset.  Writes exposure, mean
  *   log2 luma and target, which r_hdr_irisadaptation_status reads back.
  *
- *   mode 3, apply: the 3D view's composite target, blended GL_ZERO,
- *   GL_SRC_COLOR, so the scene is multiplied by the exposure before the
- *   final pass tonemaps it.
+ *   mode 3, apply: the copy of the scene (u_src) to the composite target
+ *   that End3D's blit would make -- the nearest texel under each target
+ *   pixel, as GL_NEAREST blits -- multiplied by this frame's exposure
+ *   (u_prev, the target mode 2 just wrote).  It replaces that blit, so
+ *   applying the exposure costs no pass of its own.  With r_waterwarp or
+ *   r_motionblur the copy is spp_frag's instead, which multiplies too.
  *
  * Every read is a texelFetch: the source's filter state does not matter,
  * and R32F, which none of the tiers filter, is fine.  The arithmetic is
@@ -81,7 +84,9 @@ void main() {
                 : AE_Step(texelFetch(u_prev, ivec2(0, 0), 0).r, target, u_dt, u_up, u_down, u_lo, u_hi);
         fragColor = vec4(e, logavg, target, 1.0);
     } else {
-        float e = texelFetch(u_src, ivec2(0, 0), 0).r;
-        fragColor = vec4(e, e, e, 1.0);
+        ivec2 size = textureSize(u_src, 0);
+        vec4 c = texelFetch(u_src, clamp(ivec2(v_uv * vec2(size)), ivec2(0), size - 1), 0);
+        float e = texelFetch(u_prev, ivec2(0, 0), 0).r;
+        fragColor = vec4(c.rgb * e, c.a);
     }
 }

@@ -348,7 +348,8 @@ def source_checks(t):
     i_hiz, i_dof, i_vp = sq.find("R_BuildHiZForNextFrame();"), sq.find("dof_done=PP_DofOn()"), sq.find("glwidth=pp_saved_glwidth;")
     if not (0 <= i_hiz < i_dof < i_vp):
         errs.append("%s: End3D's DOF pass must follow the MSAA resolve and Hi-Z and precede the 2D's native target" % PP)
-    if "PP_BlitWith3DEffects(dof_done?dof_tex:pp_color_tex," not in sq or \
+    # auto exposure (#1304 P1) names End3D's scene scene_tex, for both copies
+    if "scene_tex=dof_done?dof_tex:pp_color_tex;" not in sq or "PP_BlitWith3DEffects(scene_tex," not in sq or \
        "GLuintsrc=dof_done?dof_fbo:(pp_samples>1)?pp_resolve_fbo:pp_fbo;" not in sq:
         errs.append("%s: End3D must hand dof_tex/dof_fbo on only when the pass ran, pp_color_tex/pp_fbo otherwise" % PP)
     create = function(pp, "static qboolean PP_CreateDofFBOs (int width, int height, int samples)") or ""

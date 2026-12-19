@@ -95,7 +95,9 @@ tuning cvars and their defaults are FTEQW's.
   heading for and the frame's measured brightness. Under `-gpu` it can
   say only that it is running.
 - Desktop GL, the GLES/WebGL2 tier and `-gpu` all run it. The software
-  renderer has no HDR. It costs about 0.02 ms a frame on a desktop GPU.
+  renderer has no HDR. Measuring costs about 0.06 ms a frame at
+  1920x1080 on an RTX 3060. Applying it costs nothing extra, since the
+  scale rides on the copy of the 3D view the frame makes anyway.
 
 ## Inspect an entity
 

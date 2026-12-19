@@ -90,7 +90,9 @@ CONST_HEADERS = ("engine/h2shared/gl_shader.h", "engine/h2shared/gl_lightcluster
                  "engine/h2shared/gl_texteff.h",   # TEXEFF_*_TMU (#808)
                  "engine/h2shared/gl_envmap.h",    # ENVMAP_TMU (#31)
                  # SSAO_TEX_UNIT, the composite's first unit (#340 P5a-1)
-                 "engine/h2shared/gl_ssao.c")
+                 "engine/h2shared/gl_ssao.c",
+                 # PP_EXPOSURE_UNIT, spp_frag's u_exposure (#1304 P1)
+                 "engine/h2shared/gl_postprocess.c")
 SCAN_DIRS = ("engine/h2shared", "engine/hexen2", "engine/hexenworld")
 # Not engine call sites: the loader table, the loader, the generated null-GL
 # table, and the WEBSOFT canvas blit (raw GLES, outside the renderer).
@@ -162,6 +164,8 @@ CANON.update({
     # auto exposure (PP_InitAutoExposureShader, #1304 P1): the pass's source
     # at 0 as the Hi-Z reduce's, last frame's 1x1 exposure at 1
     "u_prev": "1",
+    # and spp_frag's copy of that exposure for End3D's warp / blur blit
+    "u_exposure": "PP_EXPOSURE_UNIT",
 })
 # (set-up function, program, sampler) -> its unit, where one sampler name is
 # bound at different units by different programs: ssao_mip reads the scene's

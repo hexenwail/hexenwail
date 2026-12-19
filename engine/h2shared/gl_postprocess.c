@@ -226,13 +226,15 @@ static GLint	pp_loc_scene;
  * where GL_Upload is a stub (see PP_PushBloomParams). */
 #define PP_VERT_UBO_BINDING	8
 #define PP_FRAG_UBO_BINDING	9
+/* spp_frag's u_exposure: after scene 0, paletteLUT 1 and u_bloom 2. */
+#define PP_EXPOSURE_UNIT	3
 
 typedef struct {
 	float	p0[4];	/* gamma, contrast, dither, lutmax */
 	float	p1[4];	/* scale, waterwarp, time, fxaa_on */
 	float	p2[4];	/* rcpFrame.xy, viewdelta.xy */
 	float	p3[4];	/* motionblur, hdr_exposure, u_bloom_strength, js_overbright */
-	GLint	i0[4];	/* softemu */
+	GLint	i0[4];	/* softemu, autoexposure (PP_BlitWith3DEffects only) */
 } pp_params_t;		/* 80 bytes, std140 */
 
 COMPILE_TIME_ASSERT(ppparams_size, sizeof(pp_params_t) == 80);
@@ -252,6 +254,7 @@ static float PP_Contrast (void)
 	return c;
 }
 static GLint	pp_loc_paletteLUT;
+static GLint	pp_loc_exposure;	/* spp_frag's u_exposure, unit PP_EXPOSURE_UNIT */
 static GLint	pp_loc_bloom_tex;
 
 /* Palette LUT state.  LUT_DIM^3 grid, RGBA8 -- see PP_UploadLUT for why the
@@ -1390,13 +1393,15 @@ static void PP_AutoExposureDraw (float mode, GLuint fbo, int w, int h)
 	R_DrawArrays (GL_TRIANGLES, 0, 3);
 }
 
-/* Auto exposure on the 3D scene alone (End3D, after the scene reaches the
- * native composite target and before the 2D draws over it).  src is the
- * resolved scene at src_w x src_h; the composite, dst_fbo, is left bound at
- * dst_w x dst_h with its colour multiplied by this frame's exposure.  Every
- * pass stays on the GPU: the CPU never reads the luminance back, so no
- * frame waits on one. */
-static void PP_AutoExposure (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)
+/* Auto exposure's measurement, on the 3D scene alone (End3D, before the
+ * scene is copied to the native composite target).  src is the resolved
+ * scene.  Leaves this frame's exposure in ae_exp_tex[ae_cur], for the copy
+ * that applies it: PP_AutoExposureApply, or PP_BlitWith3DEffects under
+ * water or with motion blur.  Every pass stays on the GPU: the CPU never
+ * reads the luminance back, so no frame waits on one.  False when the
+ * targets could not be made; the effect is then off and the frame is
+ * copied as without it. */
+static qboolean PP_AutoExposureMeasure (GLuint src)
 {
 	float		lo, hi, dt;
 	int		next, i, reset;
@@ -1405,9 +1410,7 @@ static void PP_AutoExposure (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)
 	{
 		ae_failed = true;
 		Con_Printf ("r_hdr_irisadaptation: the luminance targets could not be made; auto exposure is off\n");
-		R_BindFramebuffer (GL_FRAMEBUFFER, dst_fbo);
-		R_SetViewport (0, 0, dst_w, dst_h);
-		return;
+		return false;
 	}
 
 	AE_Bounds (r_hdr_irisadaptation_minvalue.value, r_hdr_irisadaptation_maxvalue.value, &lo, &hi);
@@ -1449,17 +1452,29 @@ static void PP_AutoExposure (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)
 	R_BindTextureSlot (1, ae_exp_tex[ae_cur]);
 	PP_AutoExposureDraw (2.0f, ae_exp_fbo[next], 1, 1);
 	ae_cur = next;
+
 	R_BindTextureSlot (1, 0);
+	R_BindTextureSlot (0, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthTest (true);
+	return true;
+}
 
-	/* dst *= exposure: GL_ZERO, GL_SRC_COLOR, with alpha untouched (the
-	 * pass writes 1). */
-	R_BindTextureSlot (0, ae_exp_tex[ae_cur]);
-	R_SetBlend (true);
-	R_SetBlendFunc (GL_ZERO, GL_SRC_COLOR);
-	PP_AutoExposureDraw (3.0f, dst_fbo, dst_w, dst_h);
-	R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+/* The scene's copy to the native composite target, multiplied by this
+ * frame's exposure: in place of End3D's blit, so the exposure costs no
+ * fullscreen pass of its own.  Leaves dst_fbo bound at dst_w x dst_h. */
+static void PP_AutoExposureApply (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)
+{
+	R_SetDepthTest (false);
 	R_SetBlend (false);
-
+	R_SetCull (false);
+	R_BindVertexArray (ae_vao);
+	R_UseProgram (ae_prog);
+	R_BindTextureSlot (0, src);
+	R_BindTextureSlot (1, ae_exp_tex[ae_cur]);
+	PP_AutoExposureDraw (3.0f, dst_fbo, dst_w, dst_h);
+	R_BindTextureSlot (1, 0);
 	R_BindTextureSlot (0, 0);
 	R_UseProgram (0);
 	R_BindVertexArray (0);
@@ -1540,6 +1555,8 @@ static qboolean PP_InitShader (void)
 	R_ProgramSamplerUnit(pp_program, pp_loc_paletteLUT, "paletteLUT", 1);
 	pp_loc_bloom_tex = R_ProgramSamplerLoc(pp_program, "u_bloom");
 	R_ProgramSamplerUnit(pp_program, pp_loc_bloom_tex, "u_bloom", 2);
+	pp_loc_exposure = R_ProgramSamplerLoc(pp_program, "u_exposure");
+	R_ProgramSamplerUnit(pp_program, pp_loc_exposure, "u_exposure", PP_EXPOSURE_UNIT);
 	R_UseProgram (0);
 
 	PP_InitDofShader ();
@@ -3557,7 +3574,10 @@ void GL_PostProcess_BeginFrame (void)
 
 /* Apply warp+blur shader to src_tex into the currently-bound framebuffer.
  * Uses identity gamma/contrast/fxaa — 3D-scene effects only. */
-static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, float blur, float scale)
+/* exposure_tex: r_hdr_irisadaptation's 1x1 exposure to multiply the scene
+ * by (End3D, PP_AutoExposureMeasure's), or 0 for none. */
+static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, float blur, float scale,
+				  GLuint exposure_tex)
 {
 	R_SetDepthTest (false);
 	R_SetBlend (false);
@@ -3582,6 +3602,9 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	pp_params.p3[1] = 0.0f;			/* hdr_exposure */
 	pp_params.p3[3] = 0.0f;			/* js_overbright */
 	pp_params.i0[0] = 0;			/* softemu */
+	pp_params.i0[1] = exposure_tex ? 1 : 0;	/* autoexposure */
+	if (exposure_tex)
+		R_BindTextureSlot (PP_EXPOSURE_UNIT, exposure_tex);
 	pp_params.p0[2] = 0.0f;			/* dither */
 	pp_params.p1[3] = 0.0f;			/* fxaa_on */
 	pp_params.p1[0] = scale;		/* scale */
@@ -3632,6 +3655,9 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	GL_ImmTexCoord2f(1, 1); GL_ImmVertex2f(1, 1);
 	GL_ImmTexCoord2f(0, 1); GL_ImmVertex2f(0, 1);
 	GL_ImmDraw(GL_QUADS);
+
+	if (exposure_tex)
+		R_BindTextureSlot (PP_EXPOSURE_UNIT, 0);
 
 	R_UseProgram (0);
 
@@ -3838,7 +3864,8 @@ void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
-	qboolean dof_done;
+	qboolean dof_done, exposed;
+	GLuint scene_tex;
 
 	if (!pp_active)
 		return;
@@ -3880,7 +3907,7 @@ void GL_PostProcess_End3D (void)
 			scale = r_scale.value;
 			if (scale < 0.25f) scale = 0.25f;
 			if (scale > 1.0f)  scale = 1.0f;
-			PP_BlitWith3DEffects(pp_copyback_tex, w, h, warp, blur, scale);
+			PP_BlitWith3DEffects(pp_copyback_tex, w, h, warp, blur, scale, 0);
 
 			/* 2D will now draw on top of the already-warped 3D scene.
 			 * Tell EndFrame to skip warp/blur and only apply gamma/FXAA. */
@@ -3923,6 +3950,11 @@ void GL_PostProcess_End3D (void)
 		return;
 	}
 
+	/* The eye adapts to the 3D scene alone, before bloom and the tonemap
+	 * see it: measured here, applied by the copy below. */
+	scene_tex = dof_done ? dof_tex : pp_color_tex;
+	exposed = PP_AutoExposureOn () && PP_AutoExposureMeasure (scene_tex);
+
 	/* Bind composite FBO — 2D will draw into this after we return */
 	R_BindFramebuffer(GL_FRAMEBUFFER, pp_native_fbo);
 	R_SetViewport(0, 0, native_w, native_h);
@@ -3938,8 +3970,11 @@ void GL_PostProcess_End3D (void)
 	{
 		/* Shader blit: apply warp+blur, upscale to native res.
 		 * Identity gamma/contrast/fxaa so only 3D effects are baked in. */
-		PP_BlitWith3DEffects(dof_done ? dof_tex : pp_color_tex, native_w, native_h, warp, blur, scale);
+		PP_BlitWith3DEffects(scene_tex, native_w, native_h, warp, blur, scale,
+				     exposed ? ae_exp_tex[ae_cur] : 0);
 	}
+	else if (exposed)
+		PP_AutoExposureApply (scene_tex, pp_native_fbo, native_w, native_h);
 	else
 	{
 		/* Simple blit: upscale (or same-size copy) with no shader overhead */
@@ -3951,11 +3986,6 @@ void GL_PostProcess_End3D (void)
 				   GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		R_BindFramebuffer(GL_FRAMEBUFFER, pp_native_fbo);
 	}
-
-	/* Before the diamond bloom, which is extracted from what this leaves:
-	 * the eye adapts first, then bright areas glow. */
-	if (PP_AutoExposureOn ())
-		PP_AutoExposure (dof_done ? dof_tex : pp_color_tex, pp_native_fbo, native_w, native_h);
 
 	if (pp_js_display)
 		PP_DiamondBloom ();
@@ -4162,6 +4192,8 @@ apply_shader:
 
 	/* softemu uniforms */
 	pp_params.i0[0] = (int)r_softemu.value;	/* softemu */
+	/* End3D's copy of the scene applied the exposure already. */
+	pp_params.i0[1] = 0;			/* autoexposure */
 	pp_params.p0[3] = lutmax;		/* lutmax */
 	{
 		/* r_softemu_dither_screen scales the master strength, which is what

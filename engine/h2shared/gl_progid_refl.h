@@ -58,7 +58,7 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "spart.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "spart_gpu.vert", RPROG_REFL_VERTEX, 0, 0, 1, 0, 0, 1, { 0, 0, 0 } },
 	{ "spart_oit.frag", RPROG_REFL_FRAGMENT, 5, 0, 0, 0, 0, 2, { 0, 0, 0 } },
-	{ "spp.frag", RPROG_REFL_FRAGMENT, 3, 0, 0, 0, 0, 1, { 0, 0, 0 } },
+	{ "spp.frag", RPROG_REFL_FRAGMENT, 4, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "spp.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "ssao_composite.frag", RPROG_REFL_FRAGMENT, 4, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "ssao_composite.vert", RPROG_REFL_VERTEX, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } },

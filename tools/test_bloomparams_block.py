@@ -138,7 +138,7 @@ ALIASES = {"gamma": "pp_p0.x", "contrast": "pp_p0.y", "dither": "pp_p0.z", "lutm
            "scale": "pp_p1.x", "waterwarp": "pp_p1.y", "time": "pp_p1.z", "fxaa_on": "pp_p1.w",
            "rcpFrame": "pp_p2.xy", "viewdelta": "pp_p2.zw", "motionblur": "pp_p3.x",
            "hdr_exposure": "pp_p3.y", "u_bloom_strength": "pp_p3.z", "js_overbright": "pp_p3.w",
-           "softemu": "pp_i0.x"}
+           "softemu": "pp_i0.x", "autoexposure": "pp_i0.y"}
 for name, target in ALIASES.items():
     if not re.search(rf"#define\s+{name}\s+{re.escape(target)}\b", ppf):
         errors.append(f"{name} is not aliased to {target}")
