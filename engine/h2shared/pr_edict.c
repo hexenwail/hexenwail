@@ -4487,13 +4487,19 @@ qboolean ED_QuakeFixtureCall (int fnum)
 {
 	edict_t		*self;
 	eval_t		*v;
-	int		s = *sv_globals.self;
+	int		s;
 	const char	*sample;
 
 	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger &&
 	    fnum != qm_centerprint && fnum != qm_sprint && fnum != qm_get_puzzle &&
 	    fnum != qm_sound && fnum != qm_fixture_fn)
 		return false;
+	/* CSQC's VM runs through OP_CALL too, with sv_globals zeroed and
+	 * function numbers of its own that can match these (#1282); and
+	 * qm_fixture_calls outlives the server that set it. */
+	if (!sv_globals.self || sv.state != ss_active)
+		return false;
+	s = *sv_globals.self;
 	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
 		return false;
 	self = PROG_TO_EDICT (s);

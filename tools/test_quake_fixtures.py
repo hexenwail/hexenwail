@@ -81,7 +81,10 @@ pure Quake with a Quake PAK.  This pins, with no game data:
     thrashes and finale), the host-side touch hook, the mounted files
     being exactly the ones played, Quake's finale under Hexen II's HUD,
     and the Hexen II gamecode they call: T_Damage, T_RadiusDamage and
-    Killed's th_die.
+    Killed's th_die;
+  - neither hook reads sv_globals while CSQC's VM runs (it zeroes them,
+    and its function numbers can match the hooked ones) or with no active
+    server (#1282).
 
 Every check also runs against mutants of the sources, each of which must
 be caught.
@@ -430,6 +433,10 @@ def boss_checks(src, check):
     check("if (sv.state != ss_active)\n\t\treturn false;" in entry,
           "the spawn function's call is answered as a use")
     check("ED_QuakeFixtureAnswer (PROG_TO_EDICT (s), true);" in entry, "the host hook does not answer")
+    call = func_body(ed, "ED_QuakeFixtureCall")
+    guard = "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;\n"
+    check(guard in call and call.count("*sv_globals.self") == 1,
+          "the OP_CALL hook reads sv_globals.self under CSQC or with no active server (#1282)")
     answer = func_body(ed, "ED_QuakeFixtureAnswer")
     check("if (!entry || self->v.touch != qm_fixture_fn)\n\t\t\treturn false;" in answer,
           "a lava ball's touch is answered from the bytecode, or without its touch")
@@ -640,6 +647,12 @@ MUTANTS = [
     (QUAKEFS, "|| (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))", "|| FS_QUAKE_MAPS_MODELS.contains(&path)"),
     (BOSSES, "\tQB_SHOCKB,", "\tQB_SHOCKB_,"),
     (CLPARSE, "if (FS_QuakeMode () != FS_QUAKE_MAPS)\n\t\t\t\t\tHost_Error", "if (0)\n\t\t\t\t\tHost_Error"),
+    # CSQC's calls, and a stale qm_fixture_calls (#1282)
+    (EDICT, "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;",
+     "\tif (sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;"),
+    (EDICT, "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;",
+     "\tif (!sv_globals.self)\n\t\treturn false;\n\ts = *sv_globals.self;"),
+    (EDICT, "\tint\t\ts;\n\tconst char\t*sample;", "\tint\t\ts = *sv_globals.self;\n\tconst char\t*sample;"),
     ("gamecode/hc/portals/damage.hc", "void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDamage =",
      "void(entity inflictor, float damage, entity attacker, entity ignore) T_RadiusDamage ="),
 ]
@@ -666,7 +679,7 @@ def main():
         return 1
     print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers, "
           "Quake's message text and beeps, key sounds in quake-maps, the sigil, "
-          "Chthon's electrodes and Quake's bosses (#1228..#1231, #1239, #1247, #1255, #1195, #1275): "
+          "Chthon's electrodes and Quake's bosses (#1228..#1231, #1239, #1247, #1255, #1195, #1275, #1282): "
           "%d mutants caught" % len(MUTANTS))
     return 0
 
