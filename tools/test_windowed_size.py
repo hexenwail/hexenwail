@@ -59,6 +59,9 @@ static unsigned	win_flags;
 static SDL_Window	*window;
 static unsigned SDL_GetWindowFlags (SDL_Window *w) { (void)w; return win_flags; }
 static int	WRWidth, WRHeight;
+/* What the engine records at each adoption for VID_WriteSizeCvars, so that a
+ * window dragged since (#1270) does not leak into the request. */
+static int	vid_adopted_w, vid_adopted_h;
 static int	vid_modenum = -1;
 static vmode_t	modes[] = { {640, 480}, {800, 600}, {1024, 768}, {1920, 1080} };
 static vmode_t	*modelist = modes;
@@ -88,6 +91,8 @@ static void set_mode (int m, int fscr, int dpi, int display_has_mode)
 		WRWidth = modelist[m].width * dpi;
 		WRHeight = modelist[m].height * dpi;
 	}
+	vid_adopted_w = WRWidth;
+	vid_adopted_h = WRHeight;
 	VID_WriteSizeCvars ();
 }
 
@@ -112,6 +117,8 @@ static void toggle (int to_fscr)
 	win_flags = to_fscr ? SDL_WINDOW_FULLSCREEN : 0;
 	WRWidth = to_fscr ? DESK_W : modelist[vid_modenum].width;
 	WRHeight = to_fscr ? DESK_H : modelist[vid_modenum].height;
+	vid_adopted_w = WRWidth;
+	vid_adopted_h = WRHeight;
 	VID_WriteSizeCvars ();
 }
 
