@@ -238,7 +238,7 @@ def check_pins():
                      r"if \(dl <= -2\)\s*continue;", ga):
         errors.append("SH_GatherAlias must not gather models for a map light's reach")
     order = ["float t = RTLightTerm(", "if (shadowed && t != 0.0) t *= DlShadowFactor(i, wp, nw);",
-             "rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;"]
+             "vec3 c = t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;", "rtsum += c;"]
     pos = [dl.find(x) for x in order]
     if -1 in pos or pos != sorted(pos):
         errors.append("ClusteredDlight must scale a map light's term by its map before summing it")

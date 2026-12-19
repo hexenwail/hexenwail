@@ -163,7 +163,51 @@ vec3 SunTerm(highp vec3 p, highp vec3 N) {
 }
 #endif
 
-vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
+/* Normal and gloss maps under the realtime lights (#158 slice 5).  With
+ * r_rtworld off the material path has no light direction and fakes one
+ * (material.inc MAT_LIGHTDIR); here every light has one, so each light's
+ * term is shaded by MaterialEval with its own direction, rotated into the
+ * texel's tangent frame: .x scales the term (relief; exactly what the flat
+ * normal gives it, 1, on a flat map), .yzw is the highlight it adds.  The
+ * minlight floor is ambient and takes no relief. */
+struct RtMaterial {
+    bool on;
+    MatTexel t;
+    mat3 TBN;
+    vec3 params;
+    bool orm;
+    vec3 albedo;
+};
+highp vec4 RtRelief(RtMaterial m, highp vec3 p, highp vec3 L) {
+    return MaterialEval(m.t, m.TBN, p, MaterialUnit(L * m.TBN), m.params, m.orm, m.albedo);
+}
+/* The same for the light with no direction -- the floor and whatever share
+ * of the lightmap r_rtworld keeps: no relief and no highlight, but an ORM
+ * texel still occludes it, splits its energy and reflects F0 from it, as
+ * MaterialORM does with no direct lobe. */
+highp vec4 RtAmbient(RtMaterial m) {
+    if (!m.orm) return vec4(1.0, vec3(0.0));
+    highp vec3 orm = m.t.surf;
+    if (m.params.y <= 0.0) return vec4(orm.r, vec3(0.0));
+    return orm.r * vec4(0.96 * (1.0 - orm.b), mix(vec3(0.04), m.albedo, orm.b) * m.params.y);
+}
+/* Fold the map lights' sum into the lightmap with the compiler's minlight
+ * floor.  With a material, the part that is not the lights' -- what the
+ * lightmap kept, or the floor where that is higher -- is the ambient, and
+ * takes RtAmbient instead of a light's relief. */
+vec3 RtFold(vec3 lm, vec3 rtsum, vec3 rtspec, RtMaterial m, inout vec3 spec) {
+    if (!m.on) return max(lm + rtsum * u_dlight_scale, u_rtmin);
+    vec3 lit = rtsum * u_dlight_scale;
+    vec3 amb = max(lm + lit, u_rtmin) - lit;
+    highp vec4 a = RtAmbient(m);
+    spec += amb * a.yzw + rtspec * u_dlight_scale;
+    return amb * a.x + lit;
+}
+
+/* The lighting with the material shaded per light; `spec` the highlights,
+ * in the units of the returned light, which the caller adds after the
+ * diffuse as it adds MaterialShade's. */
+vec3 ClusteredDlightMat(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec) {
     /* Geometric normal first -- see the header comment on derivatives. */
     highp vec3 N = normalize(cross(dFdx(p), dFdy(p)));
     if (dot(N, p) > 0.0) N = -N;   /* toward the eye: the face's front */
@@ -177,8 +221,17 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
      * from the whole static term, as it did from the baked one. */
     bool folded = u_rtworld.x < 0.5;
     vec3 rtsum = vec3(0.0);
+    vec3 rtspec = vec3(0.0);
+    spec = vec3(0.0);
 #ifdef SUNSHADOW
-    if (!folded && u_sundir.w > 0.0) rtsum = SunTerm(p, N);
+    if (!folded && u_sundir.w > 0.0) {
+        rtsum = SunTerm(p, N);
+        if (m.on && rtsum != vec3(0.0)) {
+            highp vec4 r = RtRelief(m, p, mat3(u_lightview) * u_sundir.xyz);
+            rtspec = rtsum * r.yzw;
+            rtsum *= r.x;
+        }
+    }
 #endif
     for (int w = 0; w < 4; w++) {
         uint bits = mask[w];
@@ -192,11 +245,17 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
                                       Lights[i].minlight, Lights[i].rt);
                 /* Its cube map (#158 slice 3): what light.exe's TestLine was. */
                 if (shadowed && t != 0.0) t *= DlShadowFactor(i, wp, nw);
-                rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;
+                vec3 c = t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;
+                if (m.on && t > 0.0) {   /* a negative light subtracts; nothing to shade */
+                    highp vec4 r = RtRelief(m, p, lpos - p);
+                    rtspec += c * r.yzw;
+                    c *= r.x;
+                }
+                rtsum += c;
                 continue;
             }
             if (!folded) {
-                lm = max(lm + rtsum * u_dlight_scale, u_rtmin);
+                lm = RtFold(lm, rtsum, rtspec, m, spec);
                 folded = true;
             }
             float pdist = dot(lpos - p, N);
@@ -230,6 +289,13 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
              * mean carrying the unclamped sum, which the 8-bit atlas cannot. */
             vec3 add = (rad - d) * u_dlight_scale * Lights[i].color;
             if (shadowed) add *= DlShadowFactor(i, wp, nw);
+            /* A light, not a dark one: relief has nothing to redistribute
+             * in a subtraction. */
+            if (m.on && add.r + add.g + add.b > 0.0) {
+                highp vec4 r = RtRelief(m, p, lpos - p);
+                spec += add * r.yzw;
+                add *= r.x;
+            }
             lm = max(lm + add, vec3(0.0));
         }
     }
@@ -238,8 +304,38 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
      * it keeps the A/B honest.  There IS headroom to be had here -- nothing
      * forces a GPU-evaluated light through an 8-bit texel -- but taking it
      * would be a brightness change dressed up as a port. */
-    if (!folded) lm = max(lm + rtsum * u_dlight_scale, u_rtmin);
+    if (!folded) lm = RtFold(lm, rtsum, rtspec, m, spec);
+    /* MaterialShade weights its highlight by the clamped light; so does
+     * this, in proportion. */
+    spec /= max(1.0, max(lm.r, max(lm.g, lm.b)));
     return min(lm, vec3(1.0));
+}
+
+/* The texel's material, for ClusteredDlightMat: the frame and the reads
+ * MaterialShade would make, once. */
+RtMaterial RtMaterialAt(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, highp vec3 p,
+                        vec3 params, bool orm, vec3 albedo) {
+    RtMaterial m;
+    m.on = true;
+    m.t = MaterialSample(normtex, surfaceTex, uv, params);
+    m.TBN = MaterialFrame(p, uv);
+    m.params = params;
+    m.orm = orm;
+    m.albedo = albedo;
+    return m;
+}
+
+vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
+    RtMaterial m;
+    m.on = false;
+    m.t.n = vec3(0.0, 0.0, 1.0);
+    m.t.surf = vec3(0.0);
+    m.TBN = mat3(1.0);
+    m.params = vec3(0.0);
+    m.orm = false;
+    m.albedo = vec3(0.0);
+    vec3 spec;
+    return ClusteredDlightMat(lm, p, m, spec);
 }
 
 #endif /* WORLD_DLIGHT_INC */

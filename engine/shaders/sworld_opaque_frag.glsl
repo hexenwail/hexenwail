@@ -136,7 +136,18 @@ void main() {
     /* r_rtworld (#158): the map's lights replace its lightmap, which
      * ClusteredDlight sums in with the minlight floor. */
     if (u_rtworld.x > 0.5) lm.rgb *= u_rtworld.y;
-    if (u_dlight_scale > 0.0) lm.rgb = ClusteredDlight(lm.rgb, v_eyepos);
+    /* Under r_rtworld every light has a direction, so the normal and gloss
+     * maps are shaded per light inside the sum (#158 slice 5), in place of
+     * the fixed direction below.  The same test as the material block's. */
+    bool rtORM = u_wfmaterial.w > 0.5;
+    bool rtmat = u_rtworld.x > 0.5 && u_dlight_scale > 0.0 &&
+                 (u_material.x > 0.0 || u_material.y > 0.0) &&
+                 (!rtORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5);
+    vec3 rtspec = vec3(0.0);
+    if (rtmat) lm.rgb = ClusteredDlightMat(lm.rgb, v_eyepos,
+                                           RtMaterialAt(u_texture3, u_texture4, tc, v_eyepos,
+                                                        u_material, rtORM, tex.rgb), rtspec);
+    else if (u_dlight_scale > 0.0) lm.rgb = ClusteredDlight(lm.rgb, v_eyepos);
     else if (u_rtworld.x > 0.5) lm.rgb = max(lm.rgb, u_rtmin);
 #endif
     if (u_softemu.y > 0.0)
@@ -161,6 +172,11 @@ void main() {
      * occlusion and energy split out of the raw texture/lightmap views. */
     highp vec3 matspec = vec3(0.0);
     bool useORM = u_wfmaterial.w > 0.5;
+#ifndef GL_ES
+    /* Already in lm, per light; the highlight as MaterialShade's below. */
+    if (rtmat) matspec = rtspec * (1.0 - u_lightdebug.y);
+    else
+#endif
     if ((u_material.x > 0.0 || u_material.y > 0.0) &&
         (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
         highp vec4 m = MaterialShade(u_texture3, u_texture4, tc,

@@ -378,6 +378,9 @@ jobs:
       - name: The sun casts shadows through its cascades
         run: python3 tools/test_rtsun.py
 
+      - name: Normal and gloss maps take each realtime light's direction
+        run: python3 tools/test_rtmaterial.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

@@ -126,23 +126,37 @@ highp vec4 MaterialORM(highp vec3 orm, highp vec3 albedo, highp vec3 N,
     return orm.r * vec4(diffuse * kd, spec * intensity);
 }
 
+/* What a texel of the material maps says, read once: the decoded, scaled
+ * normal and the gloss or ORM texel.  Split from the shading so realtime
+ * lighting (#158 slice 5) can shade one texel under many lights. */
+struct MatTexel {
+    highp vec3 n;
+    highp vec3 surf;
+};
+MatTexel MaterialSample(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, vec3 params) {
+    MatTexel t;
+    /* Decode [0,1] -> [-1,1].  A pack that ships a flat 128,128,255 map, or
+     * the sentinel bound when it ships none, decodes to (0,0,1). */
+    t.n = vec3(0.0, 0.0, 1.0);
+    if (params.x > 0.0) {
+        highp vec3 mapped = mix(t.n, texture(normtex, uv).xyz * 2.0 - 1.0, params.x);
+        if (dot(mapped, mapped) > 0.0) t.n = normalize(mapped);
+    }
+    t.surf = texture(surfaceTex, uv).rgb;
+    return t;
+}
+
 /* Returns vec4(diffuse scale, specular rgb): .x multiplies the lightmap, .yzw
  * is added after it.  One call rather than two so the cutout and opaque
  * fragment variants cannot drift apart.
  *
  * `Lt` is the light direction ALREADY IN TANGENT SPACE.  The world half passes
  * the MAT_LIGHTDIR constant straight through; the model half (uhexen2-4kcb)
- * rotates a real direction into the frame first. */
-highp vec4 MaterialShadeCore(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv,
-                             mat3 TBN, highp vec3 p, highp vec3 Lt,
-                             vec3 params, bool useORM, vec3 albedo) {
-    /* Decode [0,1] -> [-1,1].  A pack that ships a flat 128,128,255 map, or
-     * the sentinel bound when it ships none, decodes to (0,0,1). */
-    highp vec3 n = vec3(0.0, 0.0, 1.0);
-    if (params.x > 0.0) {
-        highp vec3 mapped = mix(n, texture(normtex, uv).xyz * 2.0 - 1.0, params.x);
-        if (dot(mapped, mapped) > 0.0) n = normalize(mapped);
-    }
+ * rotates a real direction into the frame first, and so does realtime
+ * lighting, once per light (world_dlight.inc, #158 slice 5). */
+highp vec4 MaterialEval(MatTexel t, mat3 TBN, highp vec3 p, highp vec3 Lt,
+                        vec3 params, bool useORM, vec3 albedo) {
+    highp vec3 n = t.n;
     float ndotl = max(dot(n, Lt), 0.0);
     /* Divide out the flat response so flat == no change.  Lt.z IS that
      * response, because a flat normal is (0,0,1), which is why the ratio is
@@ -167,7 +181,7 @@ highp vec4 MaterialShadeCore(sampler2D normtex, sampler2D surfaceTex, highp vec2
     float ratio = min(ndotl / max(Lt.z, 1e-4), MAT_MAXGAIN);
     float diffuse = mix(1.0, ratio, w);
     if (useORM) {
-        highp vec3 orm = texture(surfaceTex, uv).rgb;
+        highp vec3 orm = t.surf;
         /* With highlights disabled keep relief and AO, including on metal. */
         if (params.y <= 0.0) return vec4(diffuse * orm.r, vec3(0.0));
         /* Cotangent axes need not be unit length on a stretched UV chart. */
@@ -182,9 +196,15 @@ highp vec4 MaterialShadeCore(sampler2D normtex, sampler2D surfaceTex, highp vec2
         float s = pow(max(dot(n, H), 0.0), params.z);
         /* Same fade as the diffuse term, and for the same reason: a highlight
          * on a face the light cannot reach is light invented from nothing. */
-        spec = texture(surfaceTex, uv).rgb * s * params.y * w;
+        spec = t.surf * s * params.y * w;
     }
     return vec4(diffuse, spec);
+}
+highp vec4 MaterialShadeCore(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv,
+                             mat3 TBN, highp vec3 p, highp vec3 Lt,
+                             vec3 params, bool useORM, vec3 albedo) {
+    return MaterialEval(MaterialSample(normtex, surfaceTex, uv, params), TBN, p, Lt,
+                        params, useORM, albedo);
 }
 /* World surfaces: a fixed tangent-space direction, anchored to the texture's
  * own axes because a BSP face carries no light direction. */

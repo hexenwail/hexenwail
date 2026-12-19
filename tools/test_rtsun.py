@@ -693,8 +693,8 @@ def check_pins():
               "if (n > SUN_MAX_CASCADES)\n\t\tn = SUN_MAX_CASCADES;"):
         if p not in sp:
             errors.append("SUN_Prepare: missing `%s`" % p.replace("\n", "\\n").replace("\t", " "))
-    i_sun = dl.find("if (!folded && u_sundir.w > 0.0) rtsum = SunTerm(p, N);")
-    i_loop = dl.find("for (int w = 0; w < 4; w++) {", dl.find("vec3 ClusteredDlight("))
+    i_sun = dl.find("if (!folded && u_sundir.w > 0.0) {\n        rtsum = SunTerm(p, N);")
+    i_loop = dl.find("for (int w = 0; w < 4; w++) {", dl.find("vec3 ClusteredDlightMat("))
     if i_sun < 0 or i_loop < 0 or i_sun > i_loop:
         errors.append("ClusteredDlight must seed the static sum with the sun, before the lights, under r_rtworld")
     if "#define SUNSHADOW_TMU\t\t19" not in shh or "#define SUN_MAX_CASCADES\t4" not in shh:
@@ -775,8 +775,8 @@ MUTANTS = [
      "highp vec3 q = (u_sunvp[c] * vec4(wp, 1.0)).xyz;"),
     (DLIGHT, "shader: bias away", "highp float ref = q.z - u_sunparams.y;", "highp float ref = q.z + u_sunparams.y;"),
     (DLIGHT, "shader: one tap", "    return 0.25 * sum;", "    return texture(u_sunshadowmap, vec4(q.x, q.y, float(c), ref));"),
-    (DLIGHT, "shader: sun outside r_rtworld", "if (!folded && u_sundir.w > 0.0) rtsum = SunTerm(p, N);",
-     "if (u_sundir.w > 0.0) rtsum = SunTerm(p, N);"),
+    (DLIGHT, "shader: sun outside r_rtworld", "if (!folded && u_sundir.w > 0.0) {",
+     "if (u_sundir.w > 0.0) {"),
 ]
 
 
