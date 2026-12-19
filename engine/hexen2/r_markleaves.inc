@@ -22,8 +22,8 @@ static void R_MarkLeaves (void)
 	int i;
 
 #ifdef GLQUAKE
-	if (mirror)
-		return;	/* the reflection uses the main view's marks */
+	if (mirror || r_waterpass)
+		return;	/* the reflections use the main view's marks */
 #endif
 
 	/* R_SetupFrame remembers the previous camera leaf, not whether we

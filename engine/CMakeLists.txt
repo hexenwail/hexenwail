@@ -733,6 +733,9 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_texteff.c
     ${COMMONDIR}/gl_envmap.c
     ${COMMONDIR}/envmap.c
+    # Planar water reflections (#30): the pass, and its maths alone.
+    ${COMMONDIR}/gl_waterreflect.c
+    ${COMMONDIR}/waterreflect.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
 )
@@ -1617,6 +1620,14 @@ if(BUILD_TESTING)
         target_link_libraries(envmap_test PRIVATE m)
     endif()
     add_test(NAME envmap COMMAND envmap_test)
+    # Planar water reflection maths (#30): waterreflect.c includes no engine
+    # header, so the test links the real file.
+    add_executable(waterreflect_test tests/waterreflect_test.c h2shared/waterreflect.c)
+    target_include_directories(waterreflect_test PRIVATE h2shared)
+    if(NOT MSVC)
+        target_link_libraries(waterreflect_test PRIVATE m)
+    endif()
+    add_test(NAME waterreflect COMMAND waterreflect_test)
     # vid_restart GL-context lifetime (issue #205).  Same source-text shape as
     # brush_render_state_test: the caches are file-static in TUs that need SDL
     # and the GL backend to link.

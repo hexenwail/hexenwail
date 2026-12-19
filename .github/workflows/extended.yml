@@ -345,6 +345,9 @@ jobs:
       - name: TextEff shine, overlay and chrome wiring
         run: python3 tools/test_texteff_chrome.py
 
+      - name: Planar water reflection wiring
+        run: python3 tools/test_water_planar_wiring.py --mutants
+
       - name: OIT twins on oit.inc + OitFrag
         run: python3 tools/test_oit_frag_block.py
 
@@ -689,6 +692,17 @@ jobs:
       # unit on every link path, arming, instanced refusal, lmcoord normal.
       - name: Test cubemap chrome wiring
         run: python3 tools/test_envmap_wiring.py --mutants
+
+      # Planar water reflection maths (#30): presets, target and viewport
+      # scaling, the mirrored eye, plane scoring and the oblique near plane
+      # in both clip conventions.  waterreflect.c includes no engine header.
+      - name: Unit test planar water reflection maths
+        run: |
+          set -euo pipefail
+          nix develop --command cc -Wall -Wextra -Werror \
+            -Iengine/h2shared -o waterreflect_test \
+            engine/tests/waterreflect_test.c engine/h2shared/waterreflect.c -lm
+          ./waterreflect_test
 
       - name: Unit test vid_restart context lifetime
         run: |

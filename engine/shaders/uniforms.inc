@@ -87,7 +87,9 @@ FRAG_UBO(0) uniform FragParams {
     highp vec4 u_ftexeff;       /* 144 x 0 procedural, 1 world XY, 2 face UV, 3 unlit brush grain;
                                  *     y caustic UV scale or unlit brush tile count;
                                  *     z detail strength, w repeats per 256 texels or negative per tile */
-};                              /* 160 bytes */
+    highp vec4 u_fwater;        /* 160 planar water reflection (#30): x target scale (0 off),
+                                 *     y eye height above the water, z warp offset, w warp phase */
+};                              /* 176 bytes */
 
 #define u_eyepos              u_fscene.xyz
 #define u_time                u_fscene.w
@@ -108,4 +110,8 @@ FRAG_UBO(0) uniform FragParams {
 #define u_skyrot              u_fskydir.w
 #define u_caustics_tex        u_ftexeff.xy
 #define u_detail              u_ftexeff.zw
+#define u_water_planar        u_fwater.x
+#define u_water_eyeheight     u_fwater.y
+#define u_water_offset        u_fwater.z
+#define u_water_phase         u_fwater.w
 #endif  /* UNIFORMS_FRAG */

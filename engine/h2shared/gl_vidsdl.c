@@ -45,6 +45,7 @@
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"		/* R_Shadow_Shutdown, #97 */
 #include "gl_ssao.h"
+#include "gl_waterreflect.h"	/* R_WaterReflect_Shutdown (#30) */
 #include "gl_pipeline.h"
 #include "gl_vbo.h"
 #include "gl_uniforms.h"
@@ -3049,6 +3050,7 @@ static void VID_ChangeVideoMode (int newmode)
 	R_GPU_Particles_Shutdown();
 	R_LightCluster_Shutdown();	/* before the shader manager: GL reuses program names */
 	R_SSAO_Shutdown ();	/* GitHub #188; GL reuses program names */
+	R_WaterReflect_Shutdown ();	/* GitHub #30 */
 	R_Shadow_Shutdown ();	/* GitHub #97; likewise */
 	GL_Shaders_Shutdown();
 	R_Uniforms_Shutdown();

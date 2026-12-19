@@ -69,7 +69,10 @@ typedef struct {
 	float	skydir[4];	/* 128  xyz cubemap wind direction, w cubemap yaw */
 	float	texeff[4];	/* 144  TextEff: xy sampler mode and scale, zw detail
 				 *      strength and scale (negative for repeats per tile) */
-} r_fragparams_t;		/* 160 */
+	float	water[4];	/* 160  planar water reflection (#30): x target scale
+				 *      (0 off), y eye height above the water, z warp
+				 *      offset, w warp phase */
+} r_fragparams_t;		/* 176 */
 
 /* AliasFrag (engine/shaders/alias.inc), salias_frag's own block, at
  * UBO_BINDING_ALIAS_FRAG (#450, alias slice S2).  A block member is GLOBAL,
@@ -272,6 +275,9 @@ void	R_SetSkyFog (float r, float g, float b, float a);
 void	R_SetSkyWind (float u, float v);
 /* The cubemap sky's wind as a direction offset, plus r_skybox_speed as a yaw. */
 void	R_SetSkyCubeWind (const float *dir3, float yaw);
+/* Planar water reflection (#30), around one liquid batch: scale 0 is off,
+ * which is where every other draw must find it. */
+void	R_SetWaterReflectU (float scale, float eyeheight, float offset, float phase);
 void	R_SetLightDebug (float fullbright, float lightmapdbg);
 
 /* AliasFrag; R_SetAliasLightGrid writes AliasVert's copy of the view too */

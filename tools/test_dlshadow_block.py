@@ -685,14 +685,14 @@ int main (void) {
 # ------------------------------------------------------------ the frame
 setup = body_of(rmain, r"static void R_SetupGL \(void\)\s*\{") or ""
 i_alias = setup.find("R_LightCluster_BindForAlias ();")
-m = re.search(r"if \(!mirror\)\s*\{[^{}]*?R_Shadow_Prepare \(\);[^{}]*?R_ProfileShadowTimestamp \(false\);\s*"
+m = re.search(r"if \(!mirror && !r_waterpass\)\s*\{[^{}]*?R_Shadow_Prepare \(\);[^{}]*?R_ProfileShadowTimestamp \(false\);\s*"
               r"R_Shadow_Draw \(\);\s*R_ProfileShadowTimestamp \(true\);\s*\}", setup)
 for fn in ("R_Shadow_Prepare", "R_Shadow_Draw"):
     if len(re.findall(r"\b" + fn + r" \(\)", rmain)) != 1:
         errors.append(f"gl_rmain.c must call {fn} exactly once, from R_SetupGL")
 if not m or i_alias < 0 or m.start() < i_alias:
     errors.append("R_SetupGL must run R_Shadow_Prepare, then R_Shadow_Draw between the two shadow timestamps, "
-                  "after R_LightCluster_BindForAlias and outside the mirror pass")
+                  "after R_LightCluster_BindForAlias and outside the mirror and water reflection passes")
 if not re.search(r"#define RPROF_SHADOW\s+\(RPROF_COUNT \+ 1\)", rmain) \
         or not re.search(r"#define RPROF_QUERIES\s+\(RPROF_COUNT \+ 3\)", rmain) \
         or "glGenQueries_fp(RPROF_RING * RPROF_QUERIES, rprof_queries[0]);" not in rmain:

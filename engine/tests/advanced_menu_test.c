@@ -8,6 +8,7 @@ cvar_t crosshair, scr_menubgstyle;
 cvar_t r_bloodscreen = {"r_bloodscreen"}, r_caustics = {"r_caustics"};
 cvar_t r_bloom = {"r_bloom"}, r_shadows = {"r_shadows"};
 cvar_t r_skychrome = {"r_skychrome"};
+cvar_t r_water_planar = {"r_water_planar"};
 static float density;
 static int writes;
 
@@ -129,6 +130,23 @@ int main (void)
 		Press (K_GP_B);
 		assert (m_state == m_advanced);
 	}
+	/* Planar water: four presets that wrap both ways, and a stray value
+	 * from the console stepped from the nearest preset (#30). */
+	Search ("planar");
+	Press (K_RIGHTARROW);
+	assert (r_water_planar.integer == 1);
+	Press (K_RIGHTARROW);
+	Press (K_RIGHTARROW);
+	assert (r_water_planar.integer == 3);
+	Press (K_RIGHTARROW);
+	assert (r_water_planar.integer == 0);
+	Press (K_LEFTARROW);
+	assert (r_water_planar.integer == 3);
+	r_water_planar.integer = 9;
+	Press (K_LEFTARROW);
+	assert (r_water_planar.integer == 2);
+	Press (K_GP_B);
+	assert (m_state == m_advanced);
 	Search ("fog");
 	Press (K_RIGHTARROW);
 	assert (density == 0.01f);

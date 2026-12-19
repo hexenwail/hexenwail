@@ -3955,10 +3955,11 @@ void R_DrawWorld (void)
 	 * rasterizer's cull, so with none they draw -- the chain pass never
 	 * does -- and through the hole the mirror leaves in the view's depth
 	 * the back of the wall covered the reflection
-	 * (tools/sweep-mirror-gpu.steps 04-wall-nocull). */
+	 * (tools/sweep-mirror-gpu.steps 04-wall-nocull).  Off for the planar
+	 * water reflection (#30) for the first reason. */
 	gpu_cull_active = R_WorldCullAvailable() && r_gpucull.integer &&
 			  lm_atlas_enabled && lm_atlas_texture &&
-			  r_drawworld.integer && !mirror &&
+			  r_drawworld.integer && !mirror && !r_waterpass &&
 			  !(mirrortexturenum >= 0 && r_mirroralpha.value != 1.0 &&
 			    !gl_cull.integer);
 	if (gpu_cull_active)
@@ -3968,7 +3969,7 @@ void R_DrawWorld (void)
 		R_DispatchWorldCull();
 		R_DrawWorldCulled();
 	}
-	else if (!mirror)
+	else if (!mirror && !r_waterpass)
 		R_HiZ_ForgetView ();
 #else
 	gpu_cull_active = false;

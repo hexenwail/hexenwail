@@ -106,7 +106,7 @@ typedef struct {
 #include "bsp_liquid.h"
 static struct { qmodel_t *worldmodel; } cl;
 static mleaf_t *r_viewleaf, *r_oldviewleaf;
-static int r_visframecount, mirror;
+static int r_visframecount, mirror, r_waterpass;
 static cvar_t r_novis, r_litwater;
 static byte mod_novis[(MAX_MAP_LEAFS+7)/8];
 #define Sys_Error(...) abort()

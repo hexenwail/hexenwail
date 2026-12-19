@@ -131,6 +131,11 @@ int main (void)
 	Frame (1, 0, SECOND);
 	mirror = false;
 	r_viewleaf = &leaves[2];
+	/* So does the planar water reflection's pass (#30). */
+	r_waterpass = true;
+	Frame (1, 0, SECOND);
+	r_waterpass = false;
+	r_viewleaf = &leaves[2];
 #endif
 	Frame (2, 1, ALL);
 	stamp = r_visframecount;

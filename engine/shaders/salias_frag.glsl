@@ -131,6 +131,9 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "turb_uv.inc"
 #include "span_uv.inc"
 #include "material.inc"
+#ifdef WATER_REFLECTION
+#include "waterreflect.inc"
+#endif
 #ifndef GL_ES
 #if defined(TEXEFF)
 #define LIGHTGRID_SSBO_SLOT 9
@@ -169,8 +172,10 @@ void main() {
 #endif
     vec4 tint = v_color;
 #ifdef WATER_REFLECTION
-    /* Unlit liquid, same GL_ImmWaterVertex packing as sworld_frag. */
-    vec3 reflection = texture(u_watertex, v_color.gb).rgb;
+    /* Unlit liquid, same GL_ImmWaterVertex packing as sworld_frag, or the
+     * planar reflection (#30) by screen position, as there. */
+    vec3 reflection = u_water_planar > 0.0 ? WaterReflectSample(u_watertex, v_texcoord)
+                                           : texture(u_watertex, v_color.gb).rgb;
     tint.gb = tint.rr;
 #endif
     vec3 lit = tint.rgb;
@@ -241,7 +246,10 @@ void main() {
      * sworld_frag adds its own.  uhexen2-4kcb. */
     color.rgb += matspec;
 #ifdef WATER_REFLECTION
-    color.rgb *= 1.0 + reflection;
+    if (u_water_planar > 0.0)
+        color = WaterReflectBlend(color, reflection, WaterFresnel(u_water_eyeheight, v_fogdist));
+    else
+        color.rgb *= 1.0 + reflection;
 #endif
 #ifdef TEXEFF
     /* jsHexen2's chrome pass blended its map over the finished model at
