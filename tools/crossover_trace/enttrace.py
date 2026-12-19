@@ -25,6 +25,12 @@ SV_EntFire_f).  One line per record, tab separated:
                                        and "psample" (a message's beep)
     P  <field>=<value> ...             the player's inventory changed (and
                                        serverflags, where Quake's runes go)
+    H  <key>  <health>                 a map monster's health, when it changes
+    G  <monsters>  <killed>  <secrets>  <found>
+                                       the map's counts, when they change
+    D  <target>  <attacker>  <amount>  the gamecode's T_Damage was called:
+                                       what was asked, not what was taken
+    K  <target>  <attacker>            the gamecode's Killed was called
 
 Keys name an entity by the map, so they are the same under every progs:
 "*n" is the brush entity with model *n, "@i" the i-th entity of the
@@ -43,7 +49,10 @@ import re
 
 STATE_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'velocity', 'movetype', 'model')
 EVENT_FIELDS = ('used', 'sound', 'sample', 'psound', 'psample', 'print', 'gives')
-FIELDS = STATE_FIELDS + EVENT_FIELDS
+# Stage 3, the monsters: aggregates, not frames (see aggregates()).
+MONSTER_FIELDS = ('spawned', 'size', 'health', 'killed', 'hits', 'damage', 'teleported', 'dealt')
+MAP_FIELDS = ('monsters', 'kills', 'secrets', 'found', 'items', 'taken', 'dealt_total')
+FIELDS = STATE_FIELDS + EVENT_FIELDS + MONSTER_FIELDS + MAP_FIELDS
 DEFAULT_FIELDS = ('present', 'origin', 'foot', 'angles', 'solid', 'used', 'sound', 'sample',
                   'psound', 'psample', 'print',
                   'gives')
@@ -69,6 +78,11 @@ class Trace:
         self.prints = {}	# key -> [(time, text)]
         self.inv_times = []	# player inventory: times and full states
         self.inv_states = []
+        self.health = {}	# key -> [(time, health, line)]
+        self.counts = []	# [(time, (monsters, killed, secrets, found))]
+        self.damage = []	# [(time, target, attacker, amount, line)]
+        self.kills = []		# [(time, target, attacker, line)]
+        self.rounds = set()	# lines of the D records sv_entfire damage wrote
 
     @property
     def start(self):
@@ -127,6 +141,8 @@ def parse(text):
                 continue
             if kind == 'F':
                 tr.fires.append((float(f[1]), f[2], f[3]))
+                if f[3] == 'damage':
+                    tr.rounds.add(n + 1)	# SV_EntFire_f writes its D next
                 continue
             if now is None:
                 raise ValueError('%s before any T line' % kind)
@@ -143,7 +159,8 @@ def parse(text):
                     lo, hi = _vec(f[10]), _vec(f[11])
                     state = {'origin': _vec(f[4]), 'angles': _vec(f[5]), 'velocity': _vec(f[6]),
                              'solid': int(f[7]), 'movetype': int(f[8]), 'model': f[9],
-                             'foot': ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2])}
+                             'foot': ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]),
+                             'size': tuple(h - l for h, l in zip(hi, lo))}
                 else:
                     state = None
                 if ent['times'] and ent['times'][-1] == now:
@@ -160,6 +177,14 @@ def parse(text):
                 by = f[4] if len(f) > 4 else ''
                 if f[1] == 'player' and by[:1] in ('*', '@'):
                     tr.psounds.setdefault(by, []).append((now, int(f[2]), f[3]))
+            elif kind == 'H':
+                tr.health.setdefault(f[1], []).append((now, float(f[2]), n))
+            elif kind == 'G':
+                tr.counts.append((now, tuple(float(x) for x in f[1:5])))
+            elif kind == 'K':
+                tr.kills.append((now, f[1], f[2], n))
+            elif kind == 'D':
+                tr.damage.append((now, f[1], f[2], float(f[3]), n))
             elif kind == 'P':
                 for kv in f[1:]:
                     k, v = kv.split('=', 1)
@@ -470,6 +495,164 @@ def _show(field, state):
     if isinstance(v, tuple):
         return ' '.join('%g' % x for x in v)
     return str(v) if v != '' else '-'
+
+
+# ---------------------------------------------------------------- stage 3
+
+TELEPORT = 100.0	# a move this long between two records is a teleport
+
+
+def item_keys(tr):
+    """The map's items and weapons, by this trace's classnames: pure
+    Quake's, since a crossover mode's are the Hexen II items they became."""
+    return {k for k, e in tr.ents.items() if e['classname'].startswith(('item_', 'weapon_'))}
+
+
+def aggregates(tr, items=None):
+    """Stage 3: {key: {field: value}} for each map monster, and the map's
+    totals under the key "map".  The run hits every monster with the same
+    damage rounds (crossover_trace.DAMAGE_ROUNDS), so what each takes and
+    when it falls are the script's, unless the AI got there first: a
+    monster woken by a trigger attacks the player (god mode, so to no
+    effect), a grenade catches its neighbour, a train crushes one that
+    walked a few units further than last time.
+      spawned     there once the map has loaded
+      size        its box, absmax - absmin, as it spawned
+      health      its health as it spawned
+      killed      Killed was called on it, or its health went to 0 or
+                  below (Quake's Chthon dies without Killed); after that
+                  nothing is counted, since a Hexen II corpse or head
+                  has health again
+      ai          anything but the damage rounds hurt it before it fell:
+                  a monster, a crushing mover, the slime it stands in
+      hits        the damage rounds it took to fall (0: never fell)
+      damage      the health it lost, each drop counted down to 0 only:
+                  past that is overkill, and Quake's Killed() sets a dead
+                  monster's health to -99 where Hexen II's does not
+      teleported  it moved more than TELEPORT units at once while alive or
+                  in the frame it died (a closet), not after
+      dealt       the damage it asked T_Damage to do to the player (a
+                  telefrag is the teleporter's in Quake, the monster's in
+                  Hexen II, and monsters hurting monsters is "ai")
+    Map: monsters, kills and secrets, found (the counts the gamecode keeps,
+    at the end), items (of the entities `items` names, by default this
+    trace's item_keys(), how many are gone by the end), taken
+    and dealt_total (damage and dealt summed over the monsters)."""
+    out = {}
+    first = tr.frames[0] if tr.frames else 0.0
+    hits = {}
+    for t, key, how in tr.fires:
+        if how == 'damage':
+            hits.setdefault(key, []).append(t)
+    keys = set(tr.health) | {k for k, e in tr.ents.items() if e['classname'].startswith('monster_')}
+    for key in keys:
+        ent = tr.ents.get(key, {'classname': '', 'times': [], 'states': []})
+        hs = tr.health.get(key, [])
+        a = {'classname': ent['classname']}
+        st = ent['states'][0] if ent['states'] else None
+        a['spawned'] = bool(st) and ent['times'][0] <= first + 1e-6
+        a['size'] = None
+        if ent['states']:
+            for s0 in ent['states']:
+                if s0:
+                    a['size'] = s0['size']
+                    break
+        a['health'] = hs[0][1] if hs else None
+        # by line, not time: sv_entfire's D and K come after the H lines
+        # of the frame they are timed with
+        # alive first: Quake's Chthon has health 0 until boss_awake
+        up = next((i for i, (_, h, _) in enumerate(hs) if h > 0), len(hs))
+        deaths = [(n, t) for t, h, n in hs[up:] if h <= 0][:1] + \
+                 [(n, t) for t, tgt, _, n in tr.kills if tgt == key][:1]
+        dead = min(deaths) if deaths else None
+        a['killed'] = dead is not None
+        a['ai'] = any(tgt == key and n not in tr.rounds and (dead is None or n < dead[0])
+                      for _, tgt, att, _, n in tr.damage)
+        a['hits'] = sum(1 for t in hits.get(key, ()) if dead is not None and t <= dead[1] + 1e-6)
+        alive = [h for _, h, n in hs[up:] if dead is None or n < dead[0]]
+        a['damage'] = sum(max(0.0, p - max(h, 0.0)) for p, h in zip(alive, alive[1:]))
+        if dead is not None and alive:
+            a['damage'] += max(alive[-1], 0.0)	# the killing blow, down to 0
+        # alive, and the frame it died in (a closet that opens as the
+        # damage rounds kill what is in it), not after: a corpse rides
+        # a teleporter, a gib flies
+        last = None
+        if dead is not None:
+            i = bisect.bisect_right(tr.frames, dead[1] + 1e-6)
+            last = tr.frames[i] if i < len(tr.frames) else dead[1]
+        moved = [s1['origin'] for t, s1 in zip(ent['times'], ent['states'])
+                 if s1 and (last is None or t <= last + 1e-6)]
+        a['teleported'] = any(math.dist(p, q) > TELEPORT for p, q in zip(moved, moved[1:]))
+        a['dealt'] = sum(amt for _, tgt, att, amt, _ in tr.damage if att == key and tgt == 'player')
+        out[key] = a
+    counts = tr.counts[-1][1] if tr.counts else (0, 0, 0, 0)
+    end = tr.frames[-1] if tr.frames else 0.0
+    items = sum(1 for k in (item_keys(tr) if items is None else items)
+                if not present(tr.state_at(k, end)))
+    out['map'] = {'classname': '(map)', 'monsters': counts[0], 'kills': counts[1],
+                  'secrets': counts[2], 'found': counts[3], 'items': items,
+                  'taken': sum(a['damage'] for a in out.values() if 'damage' in a),
+                  'dealt_total': sum(a['dealt'] for a in out.values() if 'dealt' in a)}
+    return out
+
+
+def _agg_text(v):
+    if v is None:
+        return 'none'
+    if isinstance(v, bool):
+        return 'yes' if v else 'no'
+    if isinstance(v, tuple):
+        return ' '.join('%g' % x for x in v)
+    return '%g' % v
+
+
+# What the AI decides, so compared loosely: within LOOSE_ABS points, or
+# LOOSE_REL of the larger.  A monster that never attacks where Quake's
+# does, or deals ten times the damage, still shows.
+LOOSE = ('dealt', 'taken', 'dealt_total')
+LOOSE_ABS = 30.0
+LOOSE_REL = 0.5
+
+
+def _agg_same(a, b, loose=False):
+    if loose and a is not None and b is not None:
+        return abs(a - b) <= max(LOOSE_ABS, LOOSE_REL * max(abs(a), abs(b)))
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return max(abs(x - y) for x, y in zip(a, b)) <= 0.5
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and \
+            not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(a - b) <= 0.5
+    return a == b
+
+
+def diff_aggregates(ref, test):
+    """Stage 3's rows, shaped as diff()'s: every monster and map total
+    where test's aggregate is not pure Quake's.  The class is pure
+    Quake's; a monster only one run has is a "spawned" row alone.  The
+    fields in LOOSE are the AI's, compared loosely; so are a monster's
+    hits and damage once anything but the damage rounds hurt it in
+    either run ("ai"): then hits are not compared, and damage is loose."""
+    keys = item_keys(ref)
+    ra, ta = aggregates(ref, keys), aggregates(test, keys)
+    out = []
+    for key in sorted(set(ra) | set(ta), key=_keyorder):
+        a, b = ra.get(key), ta.get(key)
+        cls = (a or b)['classname'] if key != 'map' else '(map)'
+        if a is None or b is None or a.get('spawned') != b.get('spawned'):
+            fields = ['spawned']
+            a = a or {'spawned': False}
+            b = b or {'spawned': False}
+        else:
+            fields = MAP_FIELDS if key == 'map' else MONSTER_FIELDS[1:]
+        ai = a.get('ai') or b.get('ai')
+        for field in fields:
+            if field == 'hits' and ai:
+                continue
+            if not _agg_same(a.get(field), b.get(field), field in LOOSE or (field == 'damage' and ai)):
+                out.append({'key': key, 'classname': cls, 'field': field, 'time': 0.0,
+                            'ref': _agg_text(a.get(field)), 'test': _agg_text(b.get(field)),
+                            'frames': 1, 'maxdev': 0.0, 'clock': 'aggregate'})
+    return out
 
 
 # ---------------------------------------------------------------- allowlist

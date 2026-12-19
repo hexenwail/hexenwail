@@ -16,3 +16,14 @@ maps	start	trigger_setskill	present	#1175 table (quakemap_spawn.h): trigger_sets
 *	*	item_*	psound	Same pickups (#1175, #1168): Hexen II's item code plays its pickup sound on CHAN_VOICE where Quake's plays CHAN_ITEM.
 *	*	weapon_*	psample	A Quake weapon is the class weapon of the #1174/#1175 tables, and its pickup sound is that Hexen II code's file (#1168).
 *	*	weapon_*	psound	Same weapons (#1175, #1168): Hexen II's weapon pickup plays on its own channel.
+# Stage 3, monsters (--monsters).  quake-maps runs each Quake monster as the Hexen II stand-in of the #1175 table (qm_monsters in engine/h2shared/quakemap_spawn.h), except Chthon, who is Quake's own since #1275 and so is compared in full (monster_[!b]* leaves out monster_boss); quake-cross runs Quake's own and has no entry here.
+maps	*	monster_[!b]*	size	#1175 table: a quake-maps monster is its Hexen II stand-in (soldier an archer, dog a small red spider, knight a yellow scorpion, ogre an archer lord, scrag a fire imp, fiend a werepanther, shambler an iron golem, zombie a mummy), with that monster's box.
+maps	*	monster_[!b]*	health	#1175 table: the stand-in's own health (an archer 80 to a soldier's 30, an archer lord 325 to an ogre's 200, a mummy 200 to a zombie's 60).
+maps	*	monster_[!b]*	hits	#1175 table: under the same damage rounds the stand-in falls after the rounds its own health takes.  That it falls is compared ("killed"), and does not differ.
+maps	*	monster_[!b]*	damage	#1175 table: the health a stand-in loses before it falls is its own health.
+maps	*	(map)	taken	#1175 table: the map's total is the stand-ins' health, summed.
+maps	*	(map)	monsters	#1283: Hexen II's init_imp counts an imp twice in total_monsters (vanilla Hexen II), and quake-maps' scrags are imps; on every shareware map the difference is exactly the imp count, and kills match.
+maps	start	monster_zombie	spawned	#1175 table: a crucified zombie (spawnflags 1) is scenery Hexen II has no monster for, so quake-maps removes it.  All nine of start's zombies are crucified; no other shareware map has one.
+maps	e1m7	monster_zombie	teleported	#1195 stage 3: the closet zombies' teleporters drop them on each other and both modes telefrag them, but Hexen II's mummy gibs and is removed (chunk_death) in the frame it arrives, so the trace never sees it there; Quake's corpse stays.  They die the same way.
+maps	e1m4	@292	teleported	#1195 stage 3: the fire imp standing in for this scrag lurches 354 units in the frame it dies to the damage rounds (Hexen II's imp code; no teleporter is near it).  It spawns, dies and counts as the scrag does.
+*	e1m4	@285	teleported	#1195 stage 3: this scrag walks a path (target t41) from inside its closet, so whether it is in the teleporter when the trigger opens it is where its walk has got to; pure Quake's own teleported it in two sweeps and not in a third.

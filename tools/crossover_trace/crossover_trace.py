@@ -127,8 +127,8 @@ def script(plan, items, seconds, doors=(), triggers=()):
     w = ['alias w9 "wait;wait;wait;wait;wait;wait;wait;wait;wait"',
          'alias w36 "w9;w9;w9;w9"',
          'alias w72 "w36;w36"',
-         'host_maxfps %d' % FPS, 'god', 'notarget', 'noclip',
-         'setpos 0 0 16000', 'w72', 'w72']
+         'host_maxfps %d' % FPS, 'w72', 'god', 'notarget', 'noclip',
+         'setpos 0 0 16000', 'w72']
     for p in doors:
         w += ['sv_entempty', 'wait', 'sv_entfire %s %s' % p, 'w36']
     w += ['sv_entfire %s %s' % p for p in plan]
@@ -144,13 +144,106 @@ def script(plan, items, seconds, doors=(), triggers=()):
     return '\n'.join(w) + '\n'
 
 
+# Stage 3: every monster takes these, from the world, all of them each
+# round, half a second apart.  The small hits sort the monsters by health
+# (a soldier falls to the second, a knight to the third, a zombie, which
+# Quake kills only with 60 at once, to none); the large ones finish the
+# rest, so each map's kills are all its monsters.
+DAMAGE_ROUNDS = (25, 25, 25, 25, 100, 100, 100, 100, 100, 100)
+# Then 100 a second for long enough to outlast a monster that cannot be
+# hurt for a while: Hexen II's werepanther, below 100 health, may roar
+# for about five seconds with takedamage off, healing (mezzo_roar).
+FINISH_ROUNDS = 12
+
+
+def release_plan(ents):
+    """[(trigger, "touch")] for each trigger that sets off a targeted
+    trigger_teleport, directly or through a trigger_relay: what lets a
+    monster out of its closet when the player walks by."""
+    by_name = {}
+    for e in ents:
+        if e.get('targetname'):
+            by_name.setdefault(e['targetname'], []).append(e)
+
+    def releases(target, depth=0):
+        for e in by_name.get(target, ()):
+            cls = e.get('classname', '')
+            if cls == 'trigger_teleport':
+                return True
+            if cls == 'trigger_relay' and depth < 3 and releases(e.get('target'), depth + 1):
+                return True
+        return False
+
+    return [(e['model'], 'touch') for e in ents
+            if e.get('classname') in ('trigger_once', 'trigger_multiple')
+            and e.get('model', '').startswith('*') and releases(e.get('target'))]
+
+
+def secret_plan(ents):
+    """[(trigger, "touch")] for every trigger_secret the message plan
+    leaves out: its "You found a secret area!" is the code's, not the
+    map's, so it has no message key there.  Stage 3 counts what is found."""
+    told = set(message_plan(ents)[1])
+    return [(e['model'], 'touch') for e in ents
+            if e.get('classname') == 'trigger_secret' and e.get('model', '').startswith('*')
+            and (e['model'], 'touch') not in told]
+
+
+BOLTS = 3	# Chthon takes one at skill 0, three above
+
+
+def lightning_plan(ents):
+    """The bolts that kill Chthon, once he is awake: each time, both
+    electrodes down (the doors whose target is "lightning", which is how
+    Quake's lightning_fire finds them), then what fires the
+    event_lightning, as the stage 1 plan would.  Through the button, so
+    the bolt runs inside the gamecode's own call, where the crossover
+    modes' fixture hook sees it."""
+    names = {e.get('targetname') for e in ents if e.get('classname') == 'event_lightning'}
+    names.discard(None)
+    doors = [e['model'] for e in ents
+             if e.get('classname') == 'func_door' and e.get('target') == 'lightning' and e.get('model')]
+    plan = dict(fire_plan(ents))
+    fire = [(e['model'], plan.get(e['model'], 'touch' if e.get('classname') == 'func_button' else 'use'))
+            for e in ents if e.get('target') in names and e.get('model', '').startswith('*')]
+    if not names or not doors or not fire:
+        return []
+    out = []
+    for _ in range(BOLTS):
+        out += ['sv_entfire %s use' % d for d in doors] + ['w72', 'w72']
+        out += ['sv_entfire %s %s' % f for f in fire] + ['w72', 'w72', 'w72']
+    return out
+
+
+def monster_script(ents, seconds):
+    """Stage 3's cfg: stage 1 and 2's plan with the monsters in, then the
+    closets let out, the secrets found, Chthon's bolts, and the damage
+    rounds."""
+    w = script(fire_plan(ents), item_plan(ents), 0, *message_plan(ents)).splitlines()
+    w = w[:w.index('sv_enttrace ""')]
+    while w and w[-1] == 'w36':
+        w.pop()
+    w += ['sv_entfire %s %s' % p for p in release_plan(ents)] + ['w72', 'w72']
+    for p in secret_plan(ents):
+        w += ['sv_entempty', 'wait', 'sv_entfire %s %s' % p, 'w36']
+    w += lightning_plan(ents)
+    monsters = ['@%d' % i for i, e in enumerate(ents) if e.get('classname', '').startswith('monster_')]
+    for amount in DAMAGE_ROUNDS:
+        w += ['sv_entfire %s damage %d' % (m, amount) for m in monsters] + ['w36']
+    for _ in range(FINISH_ROUNDS):
+        w += ['sv_entfire %s damage 100' % m for m in monsters] + ['w72']
+    w += ['w72'] * max(seconds // 10, 3) + ['sv_enttrace ""', 'quit']
+    return '\n'.join(w) + '\n'
+
+
 def run(args, mapname, mode, out, skill=None):
     skill = args.skill if skill is None else skill
     if getattr(args, 'reuse', False) and Path(out).exists() and Path(out).stat().st_size:
         return out
     files = qdata.pak_files(args.pak)
+    monsters = getattr(args, 'monsters', False)
     ents = [e for e in qdata.map_entities(files, mapname)
-            if not e.get('classname', '').startswith('monster_')]
+            if monsters or not e.get('classname', '').startswith('monster_')]
     user = Path(tempfile.mkdtemp(prefix='xtrace-', dir=args.tmp))
     try:
         game = user / 'data1'
@@ -160,8 +253,9 @@ def run(args, mapname, mode, out, skill=None):
                                                            encoding='latin-1')
         if args.progs:
             shutil.copy(args.progs, game / 'progs.dat')
-        (game / 'xtrace.cfg').write_text(script(fire_plan(ents), item_plan(ents), args.seconds,
-                                                  *message_plan(ents)))
+        (game / 'xtrace.cfg').write_text(
+            monster_script(ents, args.seconds) if monsters else
+            script(fire_plan(ents), item_plan(ents), args.seconds, *message_plan(ents)))
         # sv_enttrace before the map, so point entities get their keys as
         # they spawn.
         cmd = [args.engine, '-basedir', args.basedir, '-userdir', str(user), '-window',
@@ -186,10 +280,10 @@ def run(args, mapname, mode, out, skill=None):
     return out
 
 
-def compare(ref_path, test_path, mode, rules, fields):
+def compare(ref_path, test_path, mode, rules, fields, monsters=False):
     ref = enttrace.parse(Path(ref_path).read_text())
     test = enttrace.parse(Path(test_path).read_text())
-    rows = enttrace.diff(ref, test, fields=fields)
+    rows = enttrace.diff_aggregates(ref, test) if monsters else enttrace.diff(ref, test, fields=fields)
     for d in rows:
         rule = enttrace.allowed(rules, mode, ref.map or '', d)
         d['allowed'] = rule['reason'] if rule else None
@@ -208,6 +302,33 @@ def pickup_table(traces):
             cls = tr.ents.get(key, {}).get('classname', '') or '-'
             row += [cls, gives[mode].get(key, (0, ''))[1] or 'nothing']
         rows.append(row)
+    return rows
+
+
+AGG_COLUMNS = ('class', 'health', 'hits', 'killed', 'damage', 'dealt')
+
+
+def aggregate_table(traces):
+    """{mode: Trace} for one map and skill -> rows of each monster's
+    aggregates in every mode, then the map's counts: stage 3's
+    pickups.tsv, for reading the stand-ins against the #1175 table."""
+    items = enttrace.item_keys(traces['pure']) if 'pure' in traces else None
+    aggs = {mode: enttrace.aggregates(tr, items) for mode, tr in traces.items()}
+    keys = sorted(set().union(*aggs.values()) - {'map'}, key=enttrace._keyorder)
+    rows = []
+    for key in keys:
+        row = [key]
+        for mode in traces:
+            a = aggs[mode].get(key)
+            row += [a['classname'] or '-'] + [enttrace._agg_text(a[c]) for c in AGG_COLUMNS[1:]] \
+                if a else ['-'] * len(AGG_COLUMNS)
+        rows.append(row)
+    row = ['map']
+    for mode in traces:
+        m = aggs[mode]['map']
+        row += ['(map)', '%g monsters' % m['monsters'], '%g secrets' % m['secrets'],
+                '%g kills' % m['kills'], '%g found' % m['found'], '%g items' % m['items']]
+    rows.append(row)
     return rows
 
 
@@ -239,6 +360,8 @@ def main():
         p.add_argument('--seconds', type=int, default=30, help='how long to trace after the stimulus')
         p.add_argument('--tmp', default=None, help='where run directories go')
         p.add_argument('--keep', action='store_true', help='keep the run directories')
+        p.add_argument('--monsters', action='store_true',
+                       help='stage 3: the map with its monsters, damage rounds, aggregates')
     p = sub.choices['run']
     p.add_argument('--map', required=True)
     p.add_argument('--mode', required=True, choices=sorted(MODES))
@@ -260,6 +383,7 @@ def main():
     p.add_argument('ref', help='quake-pure trace')
     p.add_argument('test', help='crossover trace')
     p.add_argument('--mode', default='cross', choices=('cross', 'maps'))
+    p.add_argument('--monsters', action='store_true', help="stage 3: compare the runs' aggregates")
     args = ap.parse_args()
 
     if args.cmd == 'run':
@@ -269,7 +393,7 @@ def main():
     fields = tuple(args.fields.split(','))
     results = []
     if args.cmd == 'diff':
-        mapname, rows = compare(args.ref, args.test, args.mode, rules, fields)
+        mapname, rows = compare(args.ref, args.test, args.mode, rules, fields, args.monsters)
         results.append({'map': mapname, 'mode': args.mode, 'rows': rows})
     else:
         outdir = Path(args.outdir)
@@ -282,16 +406,18 @@ def main():
             skill, m = job
             base = outdir / ('skill%d' % skill)
             base.mkdir(exist_ok=True)
-            paths = {'pure': run(args, m, 'pure', base / ('%s-pure.trace' % m), skill)}
+            ext = 'monsters' if args.monsters else 'trace'
+            paths = {'pure': run(args, m, 'pure', base / ('%s-pure.%s' % (m, ext)), skill)}
             out = []
             for mode in modes:
-                paths[mode] = run(args, m, mode, base / ('%s-%s.trace' % (m, mode)), skill)
-                _, rows = compare(paths['pure'], paths[mode], mode, rules, fields)
+                paths[mode] = run(args, m, mode, base / ('%s-%s.%s' % (m, mode, ext)), skill)
+                _, rows = compare(paths['pure'], paths[mode], mode, rules, fields, args.monsters)
                 out.append({'map': m, 'mode': mode, 'skill': skill, 'rows': rows})
                 print('skill %d %s %s: %d' % (skill, m, mode, sum(1 for d in rows if not d['allowed'])),
                       file=sys.stderr)
             traces = {k: enttrace.parse(Path(p).read_text()) for k, p in paths.items()}
-            picks = [[skill, m] + r for r in pickup_table(traces)]
+            table = aggregate_table if args.monsters else pickup_table
+            picks = [[skill, m] + r for r in table(traces)]
             return out, picks
 
         picks = []
@@ -299,10 +425,11 @@ def main():
             for out, p in pool.map(one, jobs):
                 results += out
                 picks += p
-        (outdir / 'report.json').write_text(report(results, 'json'))
-        head = ['skill', 'map', 'entity'] + [x for mode in ['pure'] + modes
-                                             for x in ('%s class' % mode, '%s gives' % mode)]
-        (outdir / 'pickups.tsv').write_text('\t'.join(head) + '\n' +
+        stem = 'monsters' if args.monsters else 'report'
+        (outdir / ('%s.json' % stem)).write_text(report(results, 'json'))
+        cols = AGG_COLUMNS if args.monsters else ('class', 'gives')
+        head = ['skill', 'map', 'entity'] + ['%s %s' % (mode, c) for mode in ['pure'] + modes for c in cols]
+        (outdir / ('%s.tsv' % ('aggregates' if args.monsters else 'pickups'))).write_text('\t'.join(head) + '\n' +
                                             ''.join('\t'.join(map(str, r)) + '\n' for r in picks))
     sys.stdout.write(report(results, args.format))
     return 1 if any(not d['allowed'] for r in results for d in r['rows']) else 0
