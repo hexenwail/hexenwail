@@ -232,13 +232,20 @@ def source_checks(s):
         ("gameflags &= !GAME_PORTALS;", "keeps the portals flag after unwinding portals"),
         ("fs_quake_restore_startup();", "leaves a Quake mode's PAK mounted"),
         ("fs_gamedir_data1();", "keeps the unusable gamedir's name"),
-        ('dir = c"data1".as_ptr();', "announces the unusable game as the one changed to"),
         ("if !why.is_null()", "drops every game"),
     ):
         if need not in fallback:
             errs.append("the fallback " + why)
-    if 'q_strcasecmp(dir, c"data1".as_ptr()) != 0 {\n        let why' not in game:
+    if 'if ndirs > 0 {\n        let why' not in game:
         errs.append("data1 itself is checked and could be refused")
+    # the report reads the search path after the fallback, so an unusable
+    # game is announced as data1 (#1272 reads it off the mounts)
+    try:
+        report = game.index("fs_game_names(&mut names);\n    CON_Printf(")
+    except ValueError:
+        report = -1
+    if not ask < report:
+        errs.append("the fallback announces the unusable game as the one changed to")
 
     detect = block(s["rs"], "pub unsafe extern \"C\" fn FS_IsQuakeData(")
     for need, why in (
@@ -389,14 +396,15 @@ MUTANTS = [
     ("a ragged tail counts", "rs", "for entry in dir.chunks_exact(64) {",
      "for entry in dir.chunks(64) {\n        if entry.len() < 56 { map = true; continue; }", 1),
     ("Quake's data in the basedir is let through", "rs",
-     "        if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n", "        if false\n", 1),
+     "            if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n", "            if false\n", 1),
     ("the userdir copy is let through", "rs",
-     "            || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n", "", 1),
+     "                || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n", "", 1),
     ("the fallback keeps the game mounted", "rs",
      "            fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);\n            FS_BASE_SEARCHPATHS",
      "            FS_BASE_SEARCHPATHS", 1),
     ("the fallback keeps the gamedir name", "rs",
-     "            fs_gamedir_data1();\n            dir", "            dir", 1),
+     "            fs_quake_restore_startup();\n            fs_gamedir_data1();\n",
+     "            fs_quake_restore_startup();\n", 1),
     ("the fallback keeps a Quake PAK", "rs",
      "            fs_quake_restore_startup();\n            fs_gamedir_data1", "            fs_gamedir_data1", 1),
     ("no fallback", "rs", "        if !why.is_null() {", "        if false && !why.is_null() {", 1),
@@ -437,8 +445,8 @@ MUTANTS = [
     ("a dedicated client is pointed at the menu", "shim",
      "\tif (isDedicated)\n\t\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\treturn \"point", "\treturn \"point", 1),
     ("the runtime refusal says nothing of where Quake goes", "rs",
-     "                dir,\n                QuakeFS_TargetQuakeDataHint(),\n",
-     '                dir,\n                c"".as_ptr(),\n', 1),
+     "                    dir,\n                    QuakeFS_TargetQuakeDataHint(),\n",
+     '                    dir,\n                    c"".as_ptr(),\n', 1),
     ("the launch refusal says nothing of where Quake goes", "rs",
      "            dir,\n            QuakeFS_TargetQuakeDataHint(),\n",
      '            dir,\n            c"".as_ptr(),\n', 1),

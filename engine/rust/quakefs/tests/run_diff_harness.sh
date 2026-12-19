@@ -118,14 +118,16 @@ echo "-- linking both implementations over the same substrate"
 # opendir is wrapped so the case-path case can count directory reads (a kept
 # listing must cost none), time so it can step the clock back, and stat so the
 # lookup-batch case can count what a batched miss costs (none, #1225), and
-# readdir so it can break a listing part way.  Both arms,
-# so the two binaries stay alike.
+# readdir so it can break a listing part way.  Cmd_StartupScript is wrapped
+# because the cmd substrate's asks FS_FileExists by its unrenamed name, which
+# in the C arm is the Rust module's, uninitialised there (the game cases).
+# Both arms, so the two binaries stay alike.
 # The C arm links the renamed C original; the Rust arm links the archive's
 # quakefs module plus the variadic shim, which the C original does not need
 # (it defines those two functions itself).
-cc -Wl,--wrap=opendir -Wl,--wrap=time -Wl,--wrap=stat -Wl,--wrap=readdir -o "$OUT/h_c" "$OUT/harness_c.o" "$OUT/quakefs_c.o" "$OUT/shim_c.o" \
+cc -Wl,--wrap=opendir -Wl,--wrap=time -Wl,--wrap=stat -Wl,--wrap=readdir -Wl,--wrap=Cmd_StartupScript -o "$OUT/h_c" "$OUT/harness_c.o" "$OUT/quakefs_c.o" "$OUT/shim_c.o" \
 	"$OUT/variadic.o" "$OUT/store.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" "$RUST_LIB" -lm
-cc -Wl,--wrap=opendir -Wl,--wrap=time -Wl,--wrap=stat -Wl,--wrap=readdir -o "$OUT/h_rust" "$OUT/harness_rust.o" "$OUT/shim_rust.o" \
+cc -Wl,--wrap=opendir -Wl,--wrap=time -Wl,--wrap=stat -Wl,--wrap=readdir -Wl,--wrap=Cmd_StartupScript -o "$OUT/h_rust" "$OUT/harness_rust.o" "$OUT/shim_rust.o" \
 	"$OUT/variadic.o" "$OUT/store.o" "$OUT/miniz.o" "$OUT/compat.o" "$OUT/qsnprint.o" "$OUT/q_endian.o" "$OUT/cmd_target.o" "$OUT/zone_target.o" \
 	"$RUST_LIB" -lm
 

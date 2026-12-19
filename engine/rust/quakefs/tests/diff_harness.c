@@ -2013,6 +2013,185 @@ static void scenario_testdata_short(void) { testdata_case("testdata-short", 1, 3
 static void scenario_testdata_dir(void) { testdata_case("testdata-dir", 1, 4, 0); }
 static void scenario_testdata_userdir(void) { testdata_case("testdata-userdir", 1, 5, 0); }
 
+/* The `game` command (#1272): Ironwail's COM_Game_f syntax over the C
+ * original's Host_Game_f and the port's.  Client arm only -- the dedicated
+ * builds register no `game`.  Every mod lives in the userdir (the demo base
+ * is a read-only store), each with a game1272.txt naming itself, so which
+ * one a lookup resolves pins the mount order.  The demo is not registered,
+ * and `game` refuses mods to it (#171), so the case grants the flag the way
+ * a registered pak0 would; both arms get the same poke. */
+#ifndef SERVERONLY
+static cvar_t game_max_edicts = {"max_edicts", "16384", CVAR_NONE};
+
+static void game_mod(const char *dir)
+{
+	char p[512], f[512];
+
+	path_join(p, sizeof p, user, dir);
+	mkdir(p, 0755);
+	path_join(f, sizeof f, p, "game1272.txt");
+	write_bytes(f, dir, strlen(dir) + 1);
+}
+
+/* The startup script Host_Game_f queues.  The real one (the cmd substrate's)
+ * looks hexen.rc up through FS_FileExists by its unrenamed name, which in the
+ * C arm is the Rust module's, never initialised there -- so the two arms would
+ * differ on a lookup that is not the one under test.  Linked with
+ * --wrap=Cmd_StartupScript, so the C original's direct call and the shim's
+ * both land here. */
+const char *__wrap_Cmd_StartupScript(void);
+const char *__wrap_Cmd_StartupScript(void)
+{
+	rec_int(0x5C01);
+	return "exec hexen.rc\n";
+}
+
+static void game_setup(void)
+{
+	parms_init();
+	Cbuf_Init();
+	FS_Init();
+	gameflags |= GAME_REGISTERED;
+	Cvar_RegisterVariable(&game_max_edicts);
+	game_mod("moda");
+	game_mod("modb");
+	game_mod("portals");	/* userdir only: there is no basedir/portals */
+}
+
+/* One command, then everything a switch changes. */
+static void game_cmd(const char *text)
+{
+	unsigned int path_id = 0;
+	byte *top;
+
+	con_log[0] = '\0';
+	call(text);
+	Cmd_ExecuteString(text, src_command);
+	rec_str(fs_gamedir_nopath);
+	rec_str(FS_GetGamedir());
+	rec_str(FS_GetUserdir());
+	rec_int((int)FS_GetPortalsPathID());
+	rec_int((int)FS_GetGamedirPathID());
+	rec_int((int)(gameflags & GAME_PORTALS));
+	rec_str(game_max_edicts.string);
+	top = FS_LoadMallocFile("game1272.txt", &path_id);
+	rec_str(top ? (const char *)top : "(none)");
+	rec_int((int)path_id);
+	free(top);
+}
+
+static int game_said(const char *want)
+{
+	return strstr(con_log, want) != NULL;
+}
+
+/* "game" reports Ironwail's way; several directories mount bottom to top,
+ * the last one the gamedir; the same list again is no switch. */
+static void scenario_game_dirs(void)
+{
+	game_setup();
+	game_cmd("game");
+	check(game_said("\"game\" is \"data1\"\n"), "game: base report: %s", con_log);
+	game_cmd("game moda modb");
+	check(game_said("\"game\" changed to \"data1;moda;modb\""), "game: two dirs: %s", con_log);
+	check(!strcmp(fs_gamedir_nopath, "modb"), "game: the gamedir is the last dir, not %s",
+	      fs_gamedir_nopath);
+	game_cmd("game");
+	check(game_said("\"game\" is \"data1;moda;modb\"\n"), "game: two-dir report: %s", con_log);
+	game_cmd("game MODA modb data1 moda");
+	check(game_said("\"game\" is already \"data1;moda;modb\""),
+	      "game: data1 and a repeat are no new dirs: %s", con_log);
+	game_cmd("game modb moda");
+	check(game_said("\"game\" changed to \"data1;modb;moda\""), "game: order is the order given: %s",
+	      con_log);
+	game_cmd("game -modb moda");
+	check(game_said("\"game\" is already \"data1;modb;moda\""), "game: a -name dir goes first: %s",
+	      con_log);
+	game_cmd("game moda nosuch");
+	check(game_said("Game directory \"nosuch\" not found"), "game: a missing dir: %s", con_log);
+	check(!strcmp(fs_gamedir_nopath, "moda"), "game: a refused switch moved the gamedir to %s",
+	      fs_gamedir_nopath);
+	game_cmd("game data1");
+	check(game_said("\"game\" changed to \"data1\""), "game: back to data1: %s", con_log);
+	gameflags &= ~GAME_REGISTERED;
+	game_cmd("game moda");
+	check(game_said("full version of Hexen II"), "game: the demo gate: %s", con_log);
+}
+
+/* -portals is the mission pack flag; portals goes first wherever it is
+ * named; the old trailing number still parses as the flag, never a dir. */
+static void scenario_game_portals(void)
+{
+	game_setup();
+	game_cmd("game moda -portals");
+	check(game_said("\"game\" changed to \"data1;portals;moda\""), "game: -portals: %s", con_log);
+	check(FS_GetPortalsPathID() != 0, "game: -portals mounted no portals path id");
+	game_cmd("game moda portals");
+	check(game_said("\"game\" is already \"data1;portals;moda\""),
+	      "game: portals is hoisted below the mod: %s", con_log);
+	game_cmd("game portals");
+	check(game_said("\"game\" changed to \"data1;portals\""), "game: portals alone: %s", con_log);
+	/* The base mark: under a mod, portals is the base FS_Gamedir keeps;
+	 * alone it is the gamedir, and FS_Gamedir unwinds it, as before. */
+	call("FS_Gamedir over portals alone");
+	FS_Gamedir("modb");
+	rec_int((int)FS_GetPortalsPathID());
+	game_cmd("game moda -portals");
+	call("FS_Gamedir over a mod on portals");
+	FS_Gamedir("modb");
+	rec_int((int)FS_GetPortalsPathID());
+	check(FS_GetPortalsPathID() != 0, "game: FS_Gamedir dropped the portals under a mod");
+	/* basedir/portals does not exist here, so the number adds nothing, and
+	 * it is not taken for a directory named "1" */
+	game_cmd("game moda 1");
+	check(game_said("\"game\" changed to \"data1;moda\""), "game: legacy flag: %s", con_log);
+	game_cmd("game moda 0");
+	check(game_said("\"game\" is already \"data1;moda\""), "game: legacy 0: %s", con_log);
+	game_cmd("game 1");
+	check(game_said("Game directory \"1\" not found"), "game: a first-argument number is a dir: %s",
+	      con_log);
+}
+
+/* ':' is refused at runtime as -game refuses it at launch, with every other
+ * path form, before anything is torn down. */
+static void scenario_game_paths(void)
+{
+	static const char *const bad[] = {
+		"game x:y", "game C:moda", "game moda x:y", "game -x:y", "game moda/x",
+		"game ..", "game moda\\x", "game .", "game -",
+	};
+	size_t i;
+
+	game_setup();
+	game_cmd("game moda");
+	for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+		game_cmd(bad[i]);
+		check(game_said("gamedir should be a single directory name, not a path"),
+		      "game: %s was not refused: %s", bad[i], con_log);
+		check(!strcmp(fs_gamedir_nopath, "moda"), "game: %s moved the gamedir to %s",
+		      bad[i], fs_gamedir_nopath);
+	}
+}
+
+/* max_edicts goes back to its default on every switch, and only on one. */
+static void scenario_game_edicts(void)
+{
+	game_setup();
+	Cvar_Set("max_edicts", "2048");
+	game_cmd("game moda");
+	check(!strcmp(game_max_edicts.string, "16384"), "game: max_edicts kept %s across a switch",
+	      game_max_edicts.string);
+	Cvar_Set("max_edicts", "4096");
+	game_cmd("game moda");
+	check(!strcmp(game_max_edicts.string, "4096"), "game: the same game again reset max_edicts");
+	game_cmd("game x:y");
+	check(!strcmp(game_max_edicts.string, "4096"), "game: a bad path reset max_edicts");
+	game_cmd("game data1");
+	check(!strcmp(game_max_edicts.string, "16384"), "game: back to data1 kept max_edicts %s",
+	      game_max_edicts.string);
+}
+#endif	/* !SERVERONLY */
+
 /*----------------------------------------------------------------------------
  * case runner
  *--------------------------------------------------------------------------*/
@@ -2166,6 +2345,14 @@ int main(int argc, char **argv)
 		run_case("testdata-dir", scenario_testdata_dir);
 	if (!only || !strcmp(only, "testdata-userdir"))
 		run_case("testdata-userdir", scenario_testdata_userdir);
+#ifndef SERVERONLY
+	if (!only || !strcmp(only, "game")) {
+		run_case("game-dirs", scenario_game_dirs);
+		run_case("game-portals", scenario_game_portals);
+		run_case("game-paths", scenario_game_paths);
+		run_case("game-edicts", scenario_game_edicts);
+	}
+#endif
 
 	rec_int(0xF1A1);
 	rec_int(checks);

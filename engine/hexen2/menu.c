@@ -8949,8 +8949,11 @@ static void M_Mods_Key (int key)
 		Key_SetDest (key_game);
 		m_state = m_none;
 		M_Filter_Clear ();
-		Cbuf_AddText (va("game \"%s\" %d\n", e->dir,
-				mods_portals_toggle ? 1 : 0));
+		/* Ironwail's spelling (#1272): the mission pack as a -name
+		 * argument, and only under a custom mod, where the toggle shows */
+		Cbuf_AddText (va("game \"%s\"%s\n", e->dir,
+				(e->kind == MOD_CUSTOM && mods_have_portals &&
+				 mods_portals_toggle) ? " -portals" : ""));
 		break;
 	}
 }
@@ -9172,7 +9175,7 @@ static void M_QuakeEnter (const quakemode_t *m)
 	m_entersound = true;
 	/* Even when it is the current gamedir: Host_Game_f mounts the PAK if
 	 * `-game' started the mode without one, or quake_path has moved. */
-	Cbuf_AddText (va("game %s 0\n", m->game));
+	Cbuf_AddText (va("game %s\n", m->game));
 	M_Menu_Main_f ();
 }
 

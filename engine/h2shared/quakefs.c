@@ -3290,45 +3290,162 @@ static int CheckRegistered (void)
 
 /*
 ================
-Host_Game_f
+FS_GameNames
 
-Runtime mod switching: "game <dirname>" to switch, "game" to print current.
+What `game` reports, the way Ironwail's COM_GetGameNames(true) does: data1,
+then every gamedir above it, bottom to top, joined by ';' -- "data1;portals;
+mymod".  Read off the search path rather than kept beside it, so -game at
+launch, the mission pack FS_Init folds in and a runtime switch all report
+what is actually mounted.  Each gamedir is one path_id (its basedir and
+userdir halves share it), and the Quake PAK's path_id 0 is no gamedir.
 ================
 */
 #if !defined(SERVERONLY)
+#define	FS_GAMENAMES_LEN	1024
+#define	FS_GAME_MAXDIRS		16
+
+static void FS_GameNames (char *out, size_t size)
+{
+	const char	*names[32];
+	unsigned int	ids[32];
+	searchpath_t	*search;
+	int		n = 0, i;
+
+	for (search = fs_searchpaths; search && n < 32; search = search->next)
+	{
+		if (search->pack || search->zip || !search->path_id)
+			continue;
+		for (i = 0; i < n; i++)
+		{
+			if (ids[i] == search->path_id)
+				break;
+		}
+		if (i < n)
+			continue;
+		ids[n] = search->path_id;
+		names[n++] = COM_SkipPath (search->filename);
+	}
+
+	*out = 0;
+	while (n--)
+	{
+		if (*out)
+			q_strlcat (out, ";", size);
+		q_strlcat (out, names[n], size);
+	}
+}
+
+/*
+================
+Host_Game_f
+
+"game" prints what is mounted; "game <dir> [<dir>...]" switches to it.
+Ironwail's COM_Game_f/COM_SwitchGame, adapted to Hexen II: a "-name"
+argument is a mission pack and is mounted first, so "game mymod -portals"
+runs mymod over Portal of Praevus.  portals is the base for whatever sits
+above it, so it goes first wherever it is named.  The old "game <dir> 1" is
+kept: a number after the first argument is the portals flag, and adds
+portals only under a mod, and only where it is installed, as it always did.
+#1272.
+================
+*/
 static void Host_Game_f (void)
 {
-	const char	*dir;
+	char		dirs[FS_GAME_MAXDIRS][MAX_QPATH];
+	char		names[FS_GAMENAMES_LEN], current[FS_GAMENAMES_LEN];
 	char		path[MAX_OSPATH];
-	qboolean	use_portals = false;
+	const char	*dir, *p;
+	int		ndirs = 0, i, j, pri;
+	qboolean	legacy_portals = false;
+	cvar_t		*var;
 
+	FS_GameNames (current, sizeof(current));
 	if (Cmd_Argc() < 2)
 	{
-		Con_Printf ("Current game directory: %s\n", fs_gamedir_nopath);
+		Con_Printf ("\"game\" is \"%s\"\n", current);
 		return;
 	}
 
-	dir = Cmd_Argv(1);
-
-	/* optional second arg: 1 = include portals data */
-	if (Cmd_Argc() >= 3)
-		use_portals = (atoi(Cmd_Argv(2)) != 0);
-
-	/* validate */
-	if (!*dir || !strcmp(dir, ".") || strstr(dir, "..") || strstr(dir, "/") || strstr(dir, "\\"))
+	for (pri = 0; pri <= 1; pri++)
 	{
-		Con_Printf ("gamedir should be a single directory name, not a path\n");
-		return;
+		for (i = 1; i < Cmd_Argc(); i++)
+		{
+			p = Cmd_Argv(i);
+			if (i > 1 && *p && strspn(p, "0123456789") == strlen(p))
+			{
+				if (pri == 0 && atoi(p) != 0)
+					legacy_portals = true;
+				continue;
+			}
+			if (!*p)
+				p = "data1";
+			if (pri == 0)
+			{
+				if (*p != '-')
+					continue;
+				p++;
+			}
+			else if (*p == '-')
+				continue;
+
+			/* ':' too: on Windows "C:foo" is a drive-relative path, which
+			 * FS_Gamedir already refuses at launch */
+			if (!*p || !strcmp(p, ".") || strstr(p, "..") || strchr(p, '/') ||
+			    strchr(p, '\\') || strchr(p, ':') || strlen(p) >= MAX_QPATH)
+			{
+				Con_Printf ("gamedir should be a single directory name, not a path\n");
+				return;
+			}
+			if (!q_strcasecmp(p, "data1"))
+				continue;	/* always there, below everything */
+			for (j = 0; j < ndirs; j++)
+			{
+				if (!q_strcasecmp(dirs[j], p))
+					break;
+			}
+			if (j < ndirs)
+				continue;
+			if (ndirs == FS_GAME_MAXDIRS)
+			{
+				Con_Printf ("too many game directories\n");
+				return;
+			}
+			q_strlcpy (dirs[ndirs++], p, MAX_QPATH);
+		}
 	}
 
-	/* switching back to base game */
-	if (!q_strcasecmp(dir, "data1"))
-		dir = "data1";
-
-	/* already the current game? */
-	if (!q_strcasecmp(fs_gamedir_nopath, dir))
+	for (j = 0; j < ndirs; j++)
 	{
-		Con_Printf ("Already running: %s\n", dir);
+		if (!q_strcasecmp(dirs[j], "portals"))
+			break;
+	}
+	if (j == ndirs && legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS)
+	{
+		q_snprintf (path, sizeof(path), "%s/portals", fs_basedir);	/* uhexen2-5mhd */
+		if (Sys_FileType(path) == FS_ENT_DIRECTORY)
+			q_strlcpy (dirs[ndirs++], "portals", MAX_QPATH);
+	}
+	for (j = 0; j < ndirs; j++)
+	{
+		if (!q_strcasecmp(dirs[j], "portals"))
+		{
+			for (; j > 0; j--)
+				memcpy (dirs[j], dirs[j - 1], MAX_QPATH);
+			q_strlcpy (dirs[0], "portals", MAX_QPATH);
+			break;
+		}
+	}
+
+	q_strlcpy (names, "data1", sizeof(names));
+	for (j = 0; j < ndirs; j++)
+	{
+		q_strlcat (names, ";", sizeof(names));
+		q_strlcat (names, dirs[j], sizeof(names));
+	}
+
+	if (!q_strcasecmp(names, current))
+	{
+		Con_Printf ("\"game\" is already \"%s\"\n", current);
 		return;
 	}
 
@@ -3337,16 +3454,17 @@ static void Host_Game_f (void)
 	 * runs modified content.  The demo used to refuse -game mymod at
 	 * startup and accept "game mymod" from the console or the MODS menu.
 	 * hwsv is exempt, as it is from the startup check.  GitHub #171. */
-	if (q_strcasecmp(dir, "data1") && !(gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD)))
+	if (ndirs > 0 && !(gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD)))
 	{
 		Con_Printf ("You must have the full version of Hexen II to play modified games\n");
 		return;
 	}
 #endif
 
-	/* validate that the directory exists (skip for data1) */
-	if (q_strcasecmp(dir, "data1"))
+	/* validate that every directory exists, before anything is torn down */
+	for (j = 0; j < ndirs; j++)
 	{
+		dir = dirs[j];
 		/* fs_basedir, not host_parms->basedir: -basedir moves the former and
 		 * never touches the latter, so probing host_parms->basedir looks for
 		 * mods under the working directory the process happened to start in.
@@ -3434,21 +3552,17 @@ static void Host_Game_f (void)
 
 	Cache_Flush ();
 
-	/* optionally add portals as base for custom mods */
-	if (use_portals && q_strcasecmp(dir, "data1") && q_strcasecmp(dir, "portals"))
+	/* mount them bottom to top.  portals under a mod is the base the mod
+	 * reads, so the base mark moves above it; portals alone does not. */
+	for (j = 0; j < ndirs; j++)
 	{
-		q_snprintf (path, sizeof(path), "%s/portals", fs_basedir);	/* uhexen2-5mhd */
-		if (Sys_FileType(path) == FS_ENT_DIRECTORY)
-		{
-			FS_AddGameDirectory ("portals", true);
-			fs_base_searchpaths = fs_searchpaths;
-		}
-	}
+		qboolean	base_fs = !q_strcasecmp(dirs[j], "portals");
 
-	/* add the new game directory (skip for data1 — already in base) */
-	if (q_strcasecmp(dir, "data1"))
-		FS_AddGameDirectory (dir, !q_strcasecmp(dir, "portals"));
-	else
+		FS_AddGameDirectory (dirs[j], base_fs);
+		if (base_fs && j + 1 < ndirs)
+			fs_base_searchpaths = fs_searchpaths;
+	}
+	if (ndirs == 0)
 	{
 		/* reset gamedir tracking to data1 */
 		qerr_strlcpy(__thisfunc__, __LINE__, fs_gamedir_nopath, "data1",
@@ -3456,6 +3570,12 @@ static void Host_Game_f (void)
 		FS_MakePath_BUF (FS_BASEDIR, NULL, fs_gamedir, sizeof(fs_gamedir), "data1");
 		FS_MakePath_BUF (FS_USERBASE, NULL, fs_userdir, sizeof(fs_userdir), "data1");
 	}
+
+	/* one mod's edict limit does not carry into the next (Ironwail's
+	 * COM_SwitchGame).  By name: the cvar is the server's (sv_main.c). */
+	var = Cvar_FindVar ("max_edicts");
+	if (var && var->default_string)
+		Cvar_SetQuick (var, var->default_string);
 
 	/* Reload the client's view of the new mod: GL textures, menu/HUD graphics,
 	 * music, key-bind list.  Skipped entirely when running dedicated, which
@@ -3497,7 +3617,8 @@ static void Host_Game_f (void)
 	Cbuf_AddText ("unbindall\nunaliasall\n");
 	Cbuf_AddText (Cmd_StartupScript ());
 	Cbuf_AddText ("vid_unlock\n");
-	Con_Printf ("\ngame changed to \"%s\"\n", dir);
+	FS_GameNames (names, sizeof(names));
+	Con_Printf ("\n\"game\" changed to \"%s\"\n", names);
 }
 #endif	/* !SERVERONLY */
 
