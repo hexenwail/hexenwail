@@ -4286,7 +4286,7 @@ static const struct
 	{"Bloom", &r_bloom, "Glow around bright areas"},
 	{"Caustics", &r_caustics, "Underwater light patterns"},
 	{"Reflections", &r_water_reflection, "Needs TextEff/Shinywater"},
-	{"Planar Water", &r_water_planar, "Mirrors the scene; draws it twice"},
+	{"Planar Water", &r_water_planar, NULL},	/* M_Advanced_Note, per level */
 	{"Shadows", &r_shadows, "Projected model shadows; session only"},
 	{"Rust", &r_rusty, "Needs TextEff surface maps"},
 	{"Shine", &r_shiny, "Needs TextEff surface maps"},
@@ -4392,6 +4392,41 @@ static void M_Advanced_Adjust (int dir)
 	}
 }
 
+/* The line under the menu for the highlighted row: what is missing when
+ * the row cannot show its effect, else the row's own note.  Planar Water's
+ * four levels differ in what the reflection holds and what it costs, which
+ * the value names alone do not say, so it has one note per level (#30). */
+static const char *M_Advanced_Note (int row)
+{
+	static const char *const planar[] = {
+		"Water shows no mirror image",
+		"Room, no monsters; half resolution",
+		"Room and monsters; half resolution",
+		"Room and monsters; full resolution"
+	};
+	int caustics, detail, count, blood, sight;
+
+	if (M_Advanced_IsSkip (row))
+		return "No matches";
+	R_TextEff_Counts (&caustics, &detail, &count, &blood);
+	sight = M_Advanced_Sight (count);
+	if (row <= ADV_OPACITY && !count)
+		return "No TextEff crosshair images loaded";
+	if (row <= ADV_OPACITY && crosshair_image.integer >= count && sight)
+		return "Missing image; using built-in sight";
+	if ((row == ADV_SIZE || row == ADV_OPACITY) && sight < 3)
+		return "Select an image to see this setting";
+	if (row == ADV_BLOOD && !blood)
+		return "No TextEff blood images loaded";
+	if (row == ADV_DETAIL && !detail)
+		return "No TextEff detail texture loaded";
+	if (row == ADV_CAUSTICS && !caustics)
+		return "Uses the built-in underwater pattern";
+	if (row == ADV_PLANAR)
+		return planar[CLAMP (0, r_water_planar.integer, 3)];
+	return advanced_rows[row].note;
+}
+
 static void M_Advanced_Draw (void)
 {
 	static const char *const sights[] = {"Off", "Plus", "Reticle"};
@@ -4401,7 +4436,6 @@ static void M_Advanced_Draw (void)
 	static const char *const parallax[] = {"Off", "Offset", "Relief"};
 	int first = M_OptionsFirstRow (m_advanced);
 	int caustics, detail, count, blood, sight, i;
-	const char *note;
 	int hover = M_MouseToMenuItem (menu_mouse_y, first, 8, ADV_ITEMS);
 
 	if (!M_Advanced_IsSkip (hover) && M_PointerCanvasX () < 236)
@@ -4444,26 +4478,9 @@ static void M_Advanced_Draw (void)
 		Draw_CrosshairPreview (276, first + 48, 64);
 	else
 		M_PrintWhite (264, first + 44, "Off");
-	if (M_Advanced_IsSkip (advanced_cursor))
-		note = "No matches";
-	else
-	{
+	if (!M_Advanced_IsSkip (advanced_cursor))
 		M_DrawCharacter (8, first + 8*advanced_cursor, 12 + ((int)(realtime*4)&1));
-		note = advanced_rows[advanced_cursor].note;
-		if (advanced_cursor <= ADV_OPACITY && !count)
-			note = "No TextEff crosshair images loaded";
-		else if (advanced_cursor <= ADV_OPACITY && crosshair_image.integer >= count && sight)
-			note = "Missing image; using built-in sight";
-		else if ((advanced_cursor == ADV_SIZE || advanced_cursor == ADV_OPACITY) && sight < 3)
-			note = "Select an image to see this setting";
-		else if (advanced_cursor == ADV_BLOOD && !blood)
-			note = "No TextEff blood images loaded";
-		else if (advanced_cursor == ADV_DETAIL && !detail)
-			note = "No TextEff detail texture loaded";
-		else if (advanced_cursor == ADV_CAUSTICS && !caustics)
-			note = "Uses the built-in underwater pattern";
-	}
-	M_DrawRowNote (first + 8*ADV_ITEMS, note);
+	M_DrawRowNote (first + 8*ADV_ITEMS, M_Advanced_Note (advanced_cursor));
 	M_Filter_Draw (20, first + 8*(ADV_ITEMS + 1));
 }
 
