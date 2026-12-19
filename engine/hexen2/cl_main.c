@@ -166,6 +166,26 @@ devstats_t	dev_stats, dev_peakstats;
  * same as r_speeds.  uhexen2-a5nn.34 */
 cvar_t		devstats = {"devstats", "0", CVAR_NONE};
 entity_t	*cl_visedicts[MAX_VISEDICTS];
+static int	cl_relinks;	/* CL_RelinkEntities calls: one a client frame */
+
+/* Before each render: the entity list as this client frame built it.  The
+ * renderer appends the static entities its world walk reaches
+ * (R_StoreEfrags) and only the next client frame empties the list, so a
+ * frame rendered again without one -- timerefresh's 128 views, envmap's six
+ * -- stored every static entity again for each view and drew them all,
+ * 8 ms a frame more for each timerefresh run on sot's mill (#1315). */
+void CL_VisEdictsForRender (void)
+{
+	static int	relinks = -1, count;
+
+	if (relinks != cl_relinks)
+	{
+		relinks = cl_relinks;
+		count = cl_numvisedicts;
+	}
+	else if (cl_numvisedicts > count)
+		cl_numvisedicts = count;
+}
 
 
 /*
@@ -1046,6 +1066,7 @@ static void CL_RelinkEntities (void)
 	CL_Muzzle_BeginFrame ();
 
 	cl_numvisedicts = 0;
+	cl_relinks++;
 
 // interpolate player info
 	for (i = 0; i < 3; i++)
