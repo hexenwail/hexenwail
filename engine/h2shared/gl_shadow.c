@@ -1802,11 +1802,11 @@ static float SUN_Cascade (const float L[3], const float eye[3], float tx, float 
 }
 
 /* The far view depth of cascade i of n, from SUN_NEAR to far. */
-static float SUN_Split (int i, int n, float far)
+static float SUN_Split (int i, int n, float farz)
 {
 	float	t = (float)(i + 1) / (float)n;
-	float	lg = SUN_NEAR * powf (far / SUN_NEAR, t);
-	float	un = SUN_NEAR + (far - SUN_NEAR) * t;
+	float	lg = SUN_NEAR * powf (farz / SUN_NEAR, t);
+	float	un = SUN_NEAR + (farz - SUN_NEAR) * t;
 
 	return SUN_LAMBDA * lg + (1.0f - SUN_LAMBDA) * un;
 }
@@ -2103,8 +2103,9 @@ static qboolean SUN_EnsureTexture (int n, int res)
 }
 
 /* A 1x1 one-layer depth array at 1.0, for SUNSHADOW_TMU on a frame with no
- * sun: GL validates every sampler at every draw (#526), and SDL_GPU has no
- * placeholder of this kind, so under -gpu too. */
+ * sun: GL validates every sampler at every draw (#526).  GL only, as
+ * SH_NoneTexture: -gpu takes no depth upload, and fills the empty slot with
+ * its own 2D-array shadow placeholder (rg_resource.c). */
 static GLuint SUN_NoneTexture (void)
 {
 	static const unsigned short far_depth[2] = { 0xFFFF, 0xFFFF };
@@ -2124,7 +2125,7 @@ static GLuint SUN_NoneTexture (void)
  * view has moved.  After SH_Select (which clears nothing of it). */
 static void SUN_Prepare (void)
 {
-	float	tosun[3], color[3], as, L[3], eye[3], tx, ty, far, dmin = 1e30f, dmax = -1e30f;
+	float	tosun[3], color[3], as, L[3], eye[3], tx, ty, farz, dmin = 1e30f, dmax = -1e30f;
 	float	tex[16], model[16], vp[16], kz, key[4], texel;
 	int	n = r_rtsun_cascades.integer, res = r_rtsun_resolution.integer, i, c;
 	const qmodel_t *w = cl.worldmodel;
@@ -2156,21 +2157,21 @@ static void SUN_Prepare (void)
 	/* Whole units, so a map's cascades key the same every frame. */
 	dmin = floorf (dmin) - 16.0f;
 	dmax = ceilf (dmax) + 16.0f;
-	far = r_rtsun_distance.value;
-	if (far <= 0.0f)
+	farz = r_rtsun_distance.value;
+	if (farz <= 0.0f)
 	{
 		vec3_t	d;
 		VectorSubtract (w->maxs, w->mins, d);
-		far = VectorLength (d);
+		farz = VectorLength (d);
 	}
-	far = q_max (far, SUN_NEAR * 4.0f);
+	farz = q_max (farz, SUN_NEAR * 4.0f);
 	tx = tanf (r_refdef.fov_x * (float)(M_PI / 360.0));
 	ty = tanf (r_refdef.fov_y * (float)(M_PI / 360.0));
 
 	for (c = 0; c < n; c++)
 	{
 		suncascade_t	*sc = &sun_c[c];
-		float		split = SUN_Split (c, n, far);
+		float		split = SUN_Split (c, n, farz);
 
 		texel = SUN_Cascade (L, eye, tx, ty, split, dmin, dmax, sun_res,
 				     model, vp, tex, &kz, key);
@@ -2317,7 +2318,8 @@ void R_Shadow_Draw (void)
 	 * own shadow placeholder fills the slot, with its D32 fallback. */
 	R_BindTextureTarget (DLSHADOW_TMU, GL_TEXTURE_CUBE_MAP_ARRAY,
 			     sh_frame_maps > 0 ? sh_tex : SH_GPU () ? 0 : SH_NoneTexture ());
-	R_BindTextureTarget (SUNSHADOW_TMU, GL_TEXTURE_2D_ARRAY, sun_on ? sun_tex : SUN_NoneTexture ());
+	R_BindTextureTarget (SUNSHADOW_TMU, GL_TEXTURE_2D_ARRAY,
+			     sun_on ? sun_tex : SH_GPU () ? 0 : SUN_NoneTexture ());
 
 #ifdef USE_SDL_GPU
 	/* The same upload for the backend: every draw from here on pushes this

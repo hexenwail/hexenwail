@@ -782,7 +782,7 @@ typedef struct rgupload_s { int x; } rgupload_t;
 static rgtex_t		rgt_tab[4];
 static GLuint		rgt_units[RT_MAX_TEXTURE_UNITS][RG_TT_COUNT];
 static SDL_GPUTexture	*rgt_ph[RG_SC_COUNT][RG_TT_COUNT];
-static SDL_GPUTexture	*rgt_ph_shadow;
+static SDL_GPUTexture	*rgt_ph_shadow, *rgt_ph_shadow2d;
 static SDL_GPUSampler	*rgt_ph_sampler, *rgt_ph_shadow_sampler;
 static char		fake[64];
 static rgtex_t *RGT_Get (GLuint name) { return (name && name < 4 && rgt_tab[name].alive) ? &rgt_tab[name] : NULL; }
@@ -878,6 +878,7 @@ int main (int argc, char **argv)
 		for (i = 0; i < RG_TT_COUNT; i++)
 			rgt_ph[c][i] = (SDL_GPUTexture *) &fake[c * RG_TT_COUNT + i];
 	rgt_ph_shadow = (SDL_GPUTexture *) &fake[30];
+	rgt_ph_shadow2d = (SDL_GPUTexture *) &fake[33];
 	rgt_ph_sampler = (SDL_GPUSampler *) &fake[31];
 	rgt_ph_shadow_sampler = (SDL_GPUSampler *) &fake[32];
 	for (c = 0; c < RG_SC_COUNT; c++)
@@ -1157,6 +1158,11 @@ def check_backend(root, verbose):
         if t == T["CUBE_ARRAY"]:
             if not ok or tex != 30 or smp != 32:
                 fail("a samplerCubeArrayShadow must get the depth cube array and the compare sampler")
+        elif t == T["2D_ARRAY"]:
+            # The sun's cascades (#198): GL binds a 1.0 sentinel, -gpu
+            # binds 0 and takes this one, which takes no depth upload.
+            if not ok or tex != 33 or smp != 32:
+                fail("a sampler2DArrayShadow must get the depth 2D array and the compare sampler (#198)")
         elif ok:
             fail("a shadow sampler of type %d has no placeholder; RG_Res_ForDraw must refuse it, "
                  "not bind a colour texture" % t)
@@ -1193,6 +1199,17 @@ def check_backend(root, verbose):
                 fail("placeholder format for class %s is %s" % (cname, fl[i] if i < len(fl) else None))
     made = [split_args(cp[m.end():match_close(cp, m.end() - 1, "(", ")") - 1])
             for m in re.finditer(r"rgt_ph_shadow = RGT_MakePlaceholder \(", cp)]
+    made2d = [split_args(cp[m.end():match_close(cp, m.end() - 1, "(", ")") - 1])
+              for m in re.finditer(r"rgt_ph_shadow2d = RGT_MakePlaceholder \(", cp)]
+    if not made2d or any(
+            len(a) != 3 or a[0] != "RG_TT_2D_ARRAY"
+            or not re.fullmatch(r"SDL_GPU_TEXTUREFORMAT_D(16_UNORM|32_FLOAT)", a[1])
+            or "SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET" not in a[2] for a in made2d):
+        fail("the sun's shadow placeholder must be a depth 2D array created as a depth target (#198)")
+    clr = lift(rgr, r"^void RG_Res_ClearPlaceholders \(", "RG_Res_ClearPlaceholders")
+    if not re.search(r"\?\s*rgt_ph_shadow\s*:\s*rgt_ph_shadow2d;", clr) or "ds.texture = t;" not in clr \
+            or "clear_depth = 1.0f" not in clr:
+        fail("RG_Res_ClearPlaceholders must clear the 2D-array shadow placeholder to 1.0 too (#198)")
     # The placeholder samplers are built in RGT_CreatePhSamplers, which the
     # sampler-cache flush also calls (GitHub #521).
     ps = lift(rgr, r"^static void RGT_CreatePhSamplers \(", "RGT_CreatePhSamplers")

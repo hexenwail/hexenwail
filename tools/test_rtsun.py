@@ -213,7 +213,7 @@ def check_geometry(cc, td):
             c_function(sh, "static float SUN_Cascade (const float L[3], const float eye[3], float tx, float ty, "
                            "float f,\n\t\t\t  float dmin, float dmax, int res,\n\t\t\t  float model[16], "
                            "float vp[16], float tex[16], float *kz, float key[4])") +
-            c_function(sh, "static float SUN_Split (int i, int n, float far)") +
+            c_function(sh, "static float SUN_Split (int i, int n, float farz)") +
             c_function(sh, "static int SUN_BuildRuns (float cu, float cv, float R)") + GEO_MAIN)
     near = float(define(sh, "SUN_NEAR").split()[2].rstrip("f"))
     sun_open = float(define(sh, "SUN_OPEN").split()[2].rstrip("f"))
@@ -672,8 +672,11 @@ def check_pins():
     sky = c_function(sh, "static void SUN_BuildSky (const qmodel_t *m)")
     if "(s->flags & SURF_DRAWSKY) && s->numedges >= 3" not in sky:
         errors.append("SUN_BuildSky must take the world's sky faces")
-    if "R_BindTextureTarget (SUNSHADOW_TMU, GL_TEXTURE_2D_ARRAY, sun_on ? sun_tex : SUN_NoneTexture ());" not in sh:
-        errors.append("R_Shadow_Draw must bind the cascades, or the none texture, every frame (#526)")
+    # GL takes the 1.0 sentinel; -gpu takes no depth upload and binds 0, so
+    # its own 2D-array shadow placeholder fills the slot (gpu_unrouted 0).
+    if not re.search(r"R_BindTextureTarget \(SUNSHADOW_TMU, GL_TEXTURE_2D_ARRAY,\s*"
+                     r"sun_on \? sun_tex : SH_GPU \(\) \? 0 : SUN_NoneTexture \(\)\);", sh):
+        errors.append("R_Shadow_Draw must bind the cascades, or the none texture (GL) / 0 (-gpu), every frame (#526)")
     prep = c_function(sh, "void R_Shadow_Prepare (void)")
     if not re.search(r"if \(!sh_failed && R_LightCluster_Available \(\) && world_vao && cl\.worldmodel &&\s*"
                      r"SH_BuildPrograms \(\) && SH_EnsureSurfaces \(\)\)\s*SUN_Prepare \(\);\s*else\s*sun_on = false;",
@@ -741,7 +744,9 @@ MUTANTS = [
     (SH, "draw: no sky", "R_DrawElements (GL_TRIANGLES, sun_nskyverts, GL_UNSIGNED_INT, NULL);", "(void)0;"),
     (SH, "draw: sky depth-tested", "\t\t\tR_SetDepthFunc (GL_ALWAYS);\n", ""),
     (SH, "draw: sky at its height", "\t\t\tfor (i = 0; i < 3; i++)\n\t\t\t\tpass.model[i * 4 + 2] = 0.0f;\n", ""),
-    (SH, "frame: none texture missing", "sun_on ? sun_tex : SUN_NoneTexture ()", "sun_tex"),
+    (SH, "frame: none texture missing", "sun_on ? sun_tex : SH_GPU () ? 0 : SUN_NoneTexture ()", "sun_tex"),
+    (SH, "frame: -gpu given the GL sentinel", "sun_on ? sun_tex : SH_GPU () ? 0 : SUN_NoneTexture ()",
+     "sun_on ? sun_tex : SUN_NoneTexture ()"),
     (SH, "frame: sun needs occlusion 2", "\tif (!sh_failed && R_LightCluster_Available () && world_vao && cl.worldmodel &&\n\t    SH_BuildPrograms () && SH_EnsureSurfaces ())\n\t\tSUN_Prepare ();",
      "\tif (r_dlight_occlusion.integer >= 2 && !sh_failed && R_LightCluster_Available () && world_vao && cl.worldmodel &&\n\t    SH_BuildPrograms () && SH_EnsureSurfaces ())\n\t\tSUN_Prepare ();"),
     (SH, "prepare: cache ignores the direction", "memcmp (sc->key, key, sizeof(key)) || memcmp (sc->L, L, sizeof(L))",
