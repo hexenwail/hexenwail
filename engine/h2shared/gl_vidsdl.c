@@ -1844,6 +1844,36 @@ static void VID_SaveResize (void)
 
 /*
 ================
+VID_AdoptFullscreen
+
+Whether the window is fullscreen, re-read after the fact into modestate and
+vid_fullscreen, as Ironwail's VID_SyncCvars reads it from the window flags.
+Under Wayland the compositor applies fullscreen after VID_SetMode's
+SDL_SyncWindow can have returned, so VID_AdoptWindowSize saw a window and took
+it for SDL declining fullscreen: a -fullscreen start then saved
+vid_fullscreen "0".  SDL3 updates the flag with ENTER_FULLSCREEN /
+LEAVE_FULLSCREEN, which in_sdl.c turns into vid.resized.  Written as
+vid_fullscreen, not vid_config_fscr, so borderless-vs-exclusive comes from
+vid_desktopfullscreen, the player's preference.  #1279
+================
+*/
+static void VID_AdoptFullscreen (void)
+{
+	qboolean	fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+	qboolean	saved;
+
+	modestate = fs ? MS_FULLDIB : MS_WINDOWED;
+	if ((vid_config_fscr.integer != 0) == fs)
+		return;
+	Con_DPrintf ("Window %s fullscreen\n", fs ? "entered" : "left");
+	saved = vid_internal_change;
+	vid_internal_change = true;	/* what is running, not a pending request */
+	Cvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");
+	vid_internal_change = saved;
+}
+
+/*
+================
 VID_AdoptResize
 
 The window's pixel size, adopted after the fact: what VID_AdoptWindowSize does
@@ -1862,6 +1892,7 @@ static void VID_AdoptResize (void)
 	vid.resized = false;
 	if (!window || vid_modenum < 0 || in_mode_set)
 		return;
+	VID_AdoptFullscreen ();
 	SDL_GetWindowSizeInPixels (window, &dw, &dh);
 	if (dw <= 0 || dh <= 0)
 		return;		/* minimised */
