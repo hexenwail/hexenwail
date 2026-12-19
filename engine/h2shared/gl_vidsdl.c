@@ -262,6 +262,10 @@ static qboolean		vid_gpu_try;
 #ifdef GL_DLSYM
 static qboolean GL_OpenLibrary (const char *name);	/* the GL fallback */
 #endif
+/* SDL_GPU has had its one attempt this process (VID_SetMode). */
+static qboolean		vid_gpu_tried;
+/* Why OpenGL could not start, once SDL_GPU has been asked to stand in (#833). */
+static char		vid_gl_refused[256];
 #endif
 static int	vid_menu_fs;	/* 0=windowed, 1=borderless, 2=fullscreen */
 static qboolean	fs_toggle_works = true;
@@ -748,6 +752,10 @@ static void GL_RendererStatus_f (void)
 		GL_PostProcess_GPUStatus ();
 	}
 	RG_StartStatus ();
+#endif
+#ifdef USE_SDL_GPU
+	if (vid_gl_refused[0])
+		Con_Printf ("[RENDERER] OpenGL could not start (%s); SDL_GPU took over\n", vid_gl_refused);
 #endif
 	Con_Printf("[RENDERER] %s | GL=%s | GLSL=%s\n",
 		   gl_renderer_caps.profile_name, gl_version,
@@ -1800,6 +1808,54 @@ static void VID_AdoptResize (void)
 	vid.recalc_refdef = 1;
 }
 
+#if defined(GL_DLSYM) && !defined(USE_GLES)
+/* GL 4.3 or newer, by the "major.minor" GL_VERSION starts with. */
+static qboolean GL_VersionIs43 (int major, int minor)
+{
+	return major > 4 || (major == 4 && minor >= 3);
+}
+#endif
+
+#ifdef USE_SDL_GPU
+/* Why the context VID_SetMode just made cannot run the GL renderer, or NULL.
+ *
+ * #833: on Windows with no OpenGL driver for the adapter (Microsoft Basic
+ * Display Adapter, a driver installed without its OpenGL ICD, a remote
+ * session), WGL has no accelerated pixel format.  SDL then takes a generic
+ * one, finds no wglCreateContextAttribsARB, and hands back the GL 1.1 GDI
+ * context as a success.  glGetString resolves from opengl32.dll's exports;
+ * the first GL 1.2+ entry point, glCompressedTexImage2D, cannot.  Nothing on
+ * the engine's side makes that context run GL 4.3, so it is caught here,
+ * while SDL_GPU can still take the window. */
+static const char *VID_GLUnusable (char *why, size_t size)
+{
+	glGetString_f	getstring;
+	const char	*version, *renderer;
+	int		major, minor;
+
+	if (!glcontext)
+	{
+		q_snprintf (why, size, "no OpenGL 4.3 context (%s)", SDL_GetError ());
+		return why;
+	}
+	getstring = (glGetString_f) SDL_GL_GetProcAddress ("glGetString");
+	version = getstring ? (const char *) getstring (GL_VERSION) : NULL;
+	if (version && sscanf (version, "%d.%d", &major, &minor) == 2 && GL_VersionIs43 (major, minor))
+		return NULL;
+	renderer = getstring ? (const char *) getstring (GL_RENDERER) : NULL;
+	q_snprintf (why, size, "the OpenGL context is %s on %s, and 4.3 is required",
+		    version ? version : "of unknown version", renderer ? renderer : "an unknown renderer");
+	return why;
+}
+
+/* GL stands aside for SDL_GPU only at startup, only when SDL_GPU has not
+ * been tried yet, and never under -gllibrary, which asked for GL by name. */
+static qboolean VID_GLFallbackAllowed (void)
+{
+	return !vid_initialized && !vid_gpu_tried && gl_library == NULL;
+}
+#endif
+
 static qboolean VID_SetMode (int modenum)
 {
 	int	i;
@@ -1897,6 +1953,7 @@ static qboolean VID_SetMode (int modenum)
 	if (vid_gpu_try)
 	{
 		vid_gpu_try = false;	/* one attempt per process: restart-only (#340) */
+		vid_gpu_tried = true;
 		if (!RG_CreateDevice(window, vid_vsync.integer))
 		{
 #ifdef RG_ONLY
@@ -1906,6 +1963,13 @@ static qboolean VID_SetMode (int modenum)
 			Sys_Error ("SDL_GPU (Metal) could not start, and this build has no other renderer; "
 				   "the console log says why");
 #endif
+			/* GL already failed: going back to it would only loop. */
+			if (vid_gl_refused[0])
+				Sys_Error ("OpenGL could not start: %s.\n"
+					   "SDL_GPU could not start either; the log says why.\n"
+					   "Check your graphics driver.\n"
+					   "Include qconsole.log (-condebug) in your report.",
+					   vid_gl_refused);
 			/* Not fatal: the GL renderer is the shipping one, so a box
 			 * without a usable SDL_GPU device still plays. */
 			Con_SafePrintf ("SDL_GPU unavailable, falling back to OpenGL\n");
@@ -1923,6 +1987,21 @@ static qboolean VID_SetMode (int modenum)
 #endif
 	{
 	glcontext = SDL_GL_CreateContext(window);
+#ifdef USE_SDL_GPU
+	if (VID_GLFallbackAllowed () && VID_GLUnusable (vid_gl_refused, sizeof(vid_gl_refused)))
+	{
+		/* The game still starts where SDL_GPU can draw it (#833). */
+		Con_SafePrintf ("OpenGL cannot start: %s; trying SDL_GPU\n", vid_gl_refused);
+		if (glcontext)
+			SDL_GL_DestroyContext (glcontext);
+		glcontext = NULL;
+		SDL_DestroyWindow (window);
+		window = NULL;
+		vid_gpu_try = true;
+		in_mode_set = false;
+		return VID_SetMode (modenum);
+	}
+#endif
 	if (!glcontext)
 	{
 		SDL_DestroyWindow(window);
@@ -2194,7 +2273,7 @@ static void GL_Init_Functions (void)
 	GL_LogContext ();
 	if (sscanf (gl_version, "%d.%d", &major, &minor) != 2)
 		GL_ContextError ("Could not determine the desktop OpenGL version.");
-	if (major < 4 || (major == 4 && minor < 3))
+	if (!GL_VersionIs43 (major, minor))
 		GL_ContextError ("The OpenGL context is too old.");
 
 	/* GL_ResetFunctions clears the table on vid_restart. Only glGetString
