@@ -2126,8 +2126,15 @@ void CL_ParseServerMessage (void)
 		/* Quake-only messages: Hexen II's own servers never send them, and
 		 * the Raven client had them commented out below. */
 		case svc_finale:
+			/* and the engine's Shub-Niggurath in the Quake maps
+			 * mode, where the HUD is Hexen II's (#1275) */
 			if (cl.stats[STAT_QUAKEHUD] != QHUD_QUAKE)
-				Host_Error ("CL_ParseServerMessage: svc_finale from Hexen II gamecode");
+			{
+				if (FS_QuakeMode () != FS_QUAKE_MAPS)
+					Host_Error ("CL_ParseServerMessage: svc_finale from Hexen II gamecode");
+				SbarQ_FinaleQuakeMaps (MSG_ReadString ());
+				break;
+			}
 			SbarQ_Finale (MSG_ReadString ());
 			break;
 

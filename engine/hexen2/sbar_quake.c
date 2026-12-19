@@ -415,25 +415,29 @@ or off -- a Quake map after a Hexen II one, or back -- and has the view
 resized for the other bar.
 ===============
 */
+/* The art, loaded on first use */
+static qboolean SbarQ_ArtReady (void)
+{
+	if (sbq_state == SBQ_UNTRIED)
+	{
+		if (SbarQ_LoadWad () && SbarQ_LoadPics ())
+			sbq_state = SBQ_READY;
+		else
+		{
+			Con_Printf ("Quake HUD unavailable: the mounted Quake PAK lacks gfx.wad or its pictures\n");
+			SbarQ_FreeArt ();
+			sbq_state = SBQ_FAILED;
+		}
+	}
+	return sbq_state == SBQ_READY;
+}
+
 qboolean SbarQ_Active (void)
 {
 	qboolean	active = false;
 
 	if (cl.stats[STAT_QUAKEHUD])
-	{
-		if (sbq_state == SBQ_UNTRIED)
-		{
-			if (SbarQ_LoadWad () && SbarQ_LoadPics ())
-				sbq_state = SBQ_READY;
-			else
-			{
-				Con_Printf ("Quake HUD unavailable: the mounted Quake PAK lacks gfx.wad or its pictures\n");
-				SbarQ_FreeArt ();
-				sbq_state = SBQ_FAILED;
-			}
-		}
-		active = (sbq_state == SBQ_READY);
-	}
+		active = SbarQ_ArtReady ();
 
 	if (active != sbq_was_active)
 	{
@@ -449,11 +453,15 @@ SbarQ_Screens
 
 Quake's intermission and finale screens: only where Quake's world sent the
 intermission.  The Quake player on Hexen II's maps keeps Hexen II's screens,
-which CL_SetupIntermission prepared.
+which CL_SetupIntermission prepared.  And Quake's finale text where the
+Quake maps mode's Shub-Niggurath died (#1275), over Hexen II's HUD:
+SbarQ_FinaleQuakeMaps took it only with the art there.
 ===============
 */
 qboolean SbarQ_Screens (void)
 {
+	if (cl.quake_finale && cl.intermission == 2)
+		return true;
 	return SbarQ_Active () && cl.stats[STAT_QUAKEHUD] == QHUD_QUAKE;
 }
 
@@ -525,6 +533,29 @@ void SbarQ_Finale (const char *text)
 	vid.recalc_refdef = true;
 	q_strlcpy (sbq_finale_text, text, sizeof(sbq_finale_text));
 	sbq_finale_start = cl.time;
+}
+
+/* svc_finale from the Quake maps mode's Shub-Niggurath (#1275), where the
+ * HUD is Hexen II's: Quake's finale screen, drawn with the Quake PAK's
+ * art.  Without it, the text is centerprinted, and the view stays the
+ * game's, since Hexen II's intermission screen has no picture for it. */
+void SbarQ_FinaleQuakeMaps (const char *text)
+{
+	if (!SbarQ_ArtReady ())
+	{
+		char	buf[sizeof(sbq_finale_text)], *c;
+
+		/* '@' is Hexen II's centerprint line break (#1239) */
+		q_strlcpy (buf, text, sizeof(buf));
+		for (c = buf; *c; c++)
+			if (*c == '\n')
+				*c = '@';
+		if (*buf)
+			SCR_CenterPrint (buf);
+		return;
+	}
+	cl.quake_finale = true;
+	SbarQ_Finale (text);
 }
 
 /*

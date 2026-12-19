@@ -4413,21 +4413,25 @@ unsafe extern "C" fn Host_Game_f() {
 
 /// `FS_QUAKE_*` in quakefs.h.
 const FS_QUAKE_NONE: c_int = 0;
-/// Maps, palette and FS_QUAKE_MAPS_SOUNDS only: Hexen II gamecode on
-/// Quake maps (#1175, #1247).
+/// Maps, palette, FS_QUAKE_MAPS_SOUNDS and FS_QUAKE_MAPS_MODELS only:
+/// Hexen II gamecode on Quake maps (#1175, #1247, #1275).
 const FS_QUAKE_MAPS: c_int = 1;
 /// Quake's own gamecode, models and sounds on its maps (#997).
 const FS_QUAKE_PROGS: c_int = 2;
 /// The only Quake sounds the maps mode mounts: a key door's unlock and
 /// try sounds, the beep of a fixture's message (#1255), which the
-/// maintainer decided are Quake's own there too (#1247), and the hum of
-/// Chthon's electrodes, which follow Quake's (#1195).  pr_edict.c
-/// ED_QuakeKeySound, ED_QuakeTrySound, ED_QuakeTalkSound and
-/// ED_QuakeLightningUse play them under the quake: name, so the client
-/// reads them from this PAK alone (snd_mem.c S_LoadQuakeSound).  Hexen II
-/// ships none of these names; HexenWorld's hw/ has its own misc/talk.wav,
-/// mounted above this PAK.
-const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 8] = [
+/// maintainer decided are Quake's own there too (#1247), the hum of
+/// Chthon's electrodes, which follow Quake's (#1195), and what Quake's
+/// two bosses play, which the maintainer decided stay Quake's own there
+/// (#1275).  pr_edict.c ED_QuakeKeySound, ED_QuakeTrySound,
+/// ED_QuakeTalkSound, ED_QuakeLightningUse and the boss code play them
+/// under the quake: name, so the client reads them from this PAK alone
+/// (snd_mem.c S_LoadQuakeSound); the lava ball's r_exp3.wav is played by
+/// the client for the explosion Quake's code raised (quake_tent.h).
+/// Hexen II ships none of these names but weapons/r_exp3.wav, which stays
+/// its own: its PAKs are mounted above this one.  HexenWorld's hw/ has its
+/// own misc/talk.wav, mounted above this PAK.
+const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 17] = [
     b"sound/doors/meduse.wav",
     b"sound/doors/runeuse.wav",
     b"sound/doors/baseuse.wav",
@@ -4436,6 +4440,32 @@ const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 8] = [
     b"sound/doors/basetry.wav",
     b"sound/misc/talk.wav",
     b"sound/misc/power.wav",
+    // Chthon, boss.qc
+    b"sound/boss1/out1.wav",
+    b"sound/boss1/sight1.wav",
+    b"sound/boss1/throw.wav",
+    b"sound/boss1/pain.wav",
+    b"sound/boss1/death.wav",
+    b"sound/weapons/r_exp3.wav",
+    // Shub-Niggurath, oldone.qc (registered PAK1)
+    b"sound/boss2/death.wav",
+    b"sound/boss2/pop2.wav",
+    b"sound/misc/r_tele1.wav",
+];
+/// The only Quake models the maps mode mounts, Quake's bosses' (#1275):
+/// Chthon, his lava ball and its explosion, Shub-Niggurath and the gibs of
+/// her end.  Mounted as quake/<name>, a private name like the status bar's
+/// art, so they can never stand in for a Hexen II file, nor a mod's file
+/// stand in for them by its Quake name.  pr_edict.c QM_BOSS_MDL and its
+/// neighbours precache them under these names.
+const FS_QUAKE_MAPS_MODELS: [&[u8]; 7] = [
+    b"progs/boss.mdl",
+    b"progs/lavaball.mdl",
+    b"progs/s_explod.spr",
+    b"progs/oldone.mdl",
+    b"progs/gib1.mdl",
+    b"progs/gib2.mdl",
+    b"progs/gib3.mdl",
 ];
 /// Hexen II classes against Quake's monsters (#998).
 const FS_QUAKE_CROSS: c_int = 3;
@@ -5997,10 +6027,12 @@ unsafe fn fs_load_pack_file(
                 path = b"quake/progs.dat";
             } else if path == b"gfx.wad"
                 || (path.starts_with(b"gfx/") && path.ends_with(b".lmp"))
+                || (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))
             {
                 // The Quake status bar's art (sbar_quake.c), under private
                 // names so it can never stand in for Hexen II's gfx.wad or
                 // menu pictures.  Any mode with the PAK mounted may draw it.
+                // And the maps mode's boss models, under the same prefix.
                 private[..6].copy_from_slice(b"quake/");
                 private[6..6 + path.len()].copy_from_slice(path);
                 path = &private[..6 + path.len()];

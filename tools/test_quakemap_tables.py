@@ -8,7 +8,9 @@ it only shows up as a "No spawn function" line on whichever map has that
 entity.  This test turns that into a gate:
 
   - every Quake monster and pickup classname has a row, and every class with
-    a conditional row also has an unconditional one to fall back on;
+    a conditional row also has an unconditional one to fall back on; but
+    Quake's two bosses, which the engine plays as Quake's own (#1275), have
+    none, and pr_edict.c keeps them under their Quake names;
   - every Hexen II name in a row is a spawn function compiled into the h2 or
     the portals gamecode, and each row resolves under both: some name it
     lists is defined there, or QM_REMOVE comes first;
@@ -29,7 +31,9 @@ HEADER = ROOT / "engine/h2shared/quakemap_spawn.h"
 
 # Every monster and pickup classname in id's Quake (QuakeC 1.06).
 QUAKE_MONSTERS = """army dog knight hell_knight ogre ogre_marksman wizard demon1
-    shambler zombie enforcer shalrath tarbaby fish boss oldone""".split()
+    shambler zombie enforcer shalrath tarbaby fish""".split()
+# Quake's own in the Quake maps mode (pr_edict.c ED_QuakeBossSpawn, #1275)
+ENGINE_MONSTERS = ["monster_boss", "monster_oldone"]
 QUAKE_ITEMS = """weapon_supershotgun weapon_nailgun weapon_supernailgun
     weapon_grenadelauncher weapon_rocketlauncher weapon_lightning
     item_shells item_spikes item_rockets item_cells item_health
@@ -111,6 +115,11 @@ def check(text, trees, puzzles, edict_c, quaked):
             errors.append(f"{table}: no row for Quake's {want}")
         elif mine[-1]["when"] != 0:
             errors.append(f"{table}: {want} has no unconditional (when 0) last row")
+    for want in ENGINE_MONSTERS:
+        if any(r["quake"] == want for _, r in rows):
+            errors.append(f"{want} has a row, but the engine plays it as Quake's own")
+    if 'if (!strcmp (name, "monster_boss") || !strcmp (name, "monster_oldone"))\n\t\treturn true;' not in edict_c:
+        errors.append("pr_edict.c does not keep Quake's bosses under their own names")
     for name in ("qm_monsters", "qm_items", "qm_world"):
         seen = {}
         for r in t.get(name, []):
@@ -204,6 +213,11 @@ def main():
     bad = text.replace('{ "monster_archer" }', '{ "monster_archr" }', 1)
     if bad == text or not any("monster_archr" in e for e in check(bad, trees, puzzles, edict_c, quaked)):
         print("FAIL: self-check: a misspelt monster was not caught")
+        return 1
+
+    bad = text.replace('\t{ "monster_shambler",', '\t{ "monster_boss",\t0, { "monster_fallen_angel_lord" },\t0, 0, QM_KEEP_AT },\n\t{ "monster_shambler",', 1)
+    if bad == text or not any("monster_boss has a row" in e for e in check(bad, trees, puzzles, edict_c, quaked)):
+        print("FAIL: self-check: a stand-in row for Quake's Chthon was not caught")
         return 1
 
     errors = check(text, trees, puzzles, edict_c, quaked)

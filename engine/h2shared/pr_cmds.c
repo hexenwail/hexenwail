@@ -3330,6 +3330,49 @@ void PF_changeyaw (void)
 	ent->v.angles[1] = anglemod (current + move);
 }
 
+#ifndef H2W
+/* The builtins Quake's boss code calls, for the engine that plays it in
+ * the Quake maps mode (pr_edict.c, #1275).  They write the parameter
+ * globals: a caller inside OP_CALL keeps its own. */
+void PR_QuakeSetModel (edict_t *e, const char *m)
+{
+	G_INT(OFS_PARM0) = EDICT_TO_PROG(e);
+	G_INT(OFS_PARM1) = PR_SetEngineString(m);
+	PF_setmodel ();
+}
+
+void PR_QuakeSetSize (edict_t *e, const vec3_t mins, const vec3_t maxs)
+{
+	vec3_t	lo, hi;
+
+	VectorCopy (mins, lo);
+	VectorCopy (maxs, hi);
+	SetMinMaxSize (e, lo, hi, false);
+}
+
+float PR_QuakeRandom (void)
+{
+	return PR_RandomFloat ();
+}
+
+void PR_QuakeLightStyle (int style, const char *val)
+{
+	G_FLOAT(OFS_PARM0) = style;
+	G_INT(OFS_PARM1) = PR_SetEngineString(val);
+	PF_lightstyle ();
+}
+
+/* ChangeYaw, on e */
+void PR_QuakeChangeYaw (edict_t *e)
+{
+	int	oself = *sv_globals.self;
+
+	*sv_globals.self = EDICT_TO_PROG(e);
+	PF_changeyaw ();
+	*sv_globals.self = oself;
+}
+#endif
+
 #ifdef QUAKE2
 /*
 ==============
