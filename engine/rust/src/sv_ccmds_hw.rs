@@ -39,25 +39,35 @@
 //     [9], ... past the array.  "none" there still means nomaster mode, as
 //     it always did, and eight or fewer arguments behave as before.
 //
-// INHERITED C BUGS (#61: kept, reported in #1180, not fixed here)
+// FIXED IN BOTH THE PORT AND ITS ORACLE (#1180)
 //
-//   * kick runs ClientKill with `self` set to sv_player, not to the kicked
-//     client: whichever player's packet the server read last.  That player
-//     is the one QuakeC treats as suiciding.  Before the first client
-//     packet sv_player is NULL, and self is the truncated distance from
-//     sv.edicts to address 0.
-//   * serverinfo on a cvar name replaces the cvar's string and value
-//     directly: not its `integer`, no callback, and no read-only, locked or
-//     server-info flag checks, so it can change a CVAR_ROM cvar.
-//   * say strips the last character when the arguments start with a quote,
-//     whether or not that character is the closing quote, and after
-//     q_strlcat has cut the text at 1023 bytes.
-//   * floodprot with no arguments and protection off prints "No floodprots
-//     enabled." and then the usage text too.
-//   * status's siege clock is not a clock: num_min is first the seconds
-//     left, and `(int)(t_limit - num_min) % 60` takes those from the limit
-//     in minutes, so the seconds column has nothing to do with the time.
-//   * give's s, n, r and c (Quake's ammo) do nothing.
+//   * kick drops the client and stops there, as QuakeWorld's SV_Kick_f and
+//     Ironwail's Host_Kick_f do.  The C then ran ClientKill with `self` set
+//     to sv_player: whichever client the server read a packet from last, so
+//     a bystander took the suicide and its -2 frags, and before the first
+//     client packet sv_player was NULL.  It is not moved to the kicked
+//     player: SV_DropClient has run ClientDisconnect on that edict already
+//     (gibbed, dead frame, puzzle piece dropped), and ClientKill's
+//     respawn() would stand the body back up after its client had gone.
+//   * serverinfo on a cvar name sets it with Cvar_SetQuick, so a read-only
+//     or locked cvar keeps its value, `integer` follows, and the callback
+//     runs; the serverinfo key gets the value the cvar ended up with, so
+//     the two never disagree.  The C freed and replaced the string, set
+//     `value` alone and checked no flag.
+//   * say strips the last character of quoted text only when it is the
+//     closing quote.  The C stripped it blindly, so `say "abc` lost the
+//     `c`, and so did text that q_strlcat had cut at 1023 bytes.
+//   * floodprot with no arguments and protection off says "No floodprots
+//     enabled." and stops; the C printed the usage after it.
+//   * status's siege time left is the seconds left as minutes:seconds,
+//     "%i:%02i", 0:00 once the limit has passed.  The C took the seconds
+//     left from the limit in minutes, so its seconds column had nothing to
+//     do with the time.
+//
+// INHERITED C BUGS (#61: kept, a decision for the maintainer, #1180)
+//
+//   * give's s, n, r and c (Quake's ammo) do nothing, as in Hexen II's own
+//     Host_Give_f.  Making them give mana, or refuse, is a design choice.
 //
 // THE FLOATS
 //
@@ -75,8 +85,9 @@
 //   * -ffast-math also changes two finite results, both in status:
 //       - `(int) floor (x)' is lowered to cvttsd2si and a compare that, for
 //         an x below the int range, steps INT_MIN down to INT_MAX.  So the
-//         siege time left and the losses print INT_MAX where the IEEE C and
-//         the port print INT_MIN (the conversion is undefined in C).
+//         losses print INT_MAX where the IEEE C and the port print INT_MIN,
+//         and the siege time left a clock of INT_MAX seconds where theirs
+//         is 0:00 (the conversion is undefined in C).
 //       - `(float) packets / STATFRAMES' becomes `* 0.01f', and
 //         `1000 * active / STATFRAMES' becomes `active * 10'.  The printed
 //         packets per frame differ from 6553606 packets up (65536.06 against
@@ -86,13 +97,11 @@
 //     NaN, or if the harness's own IEEE arithmetic shows one of those two
 //     rewrites changes its inputs' result and the difference is confined to
 //     those status lines.  Over the default 6,000 seeds the -ffast-math C
-//     differs in 52 of the 2,000 cases that drew a NaN, in 97 of the 123
+//     differs in 68 of the 1,999 cases that drew a NaN, in 92 of the 117
 //     without one where status floors past the int range or divides by the
-//     reciprocal (only in those lines), and in none of the other 3,877.
+//     reciprocal (only in those lines), and in none of the other 3,884.
 //   * Undefined in the C, and the port gives what GCC on x86 gives: the
-//     float conversions above, the siege clock's `num_min - num_sec'
-//     overflowing (wraps), and EDICT_TO_PROG of a NULL sv_player (the
-//     address difference, truncated to int).
+//     float conversions above.
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
@@ -126,7 +135,6 @@ struct TargetFacts {
     fp_msg: *mut c_char,
     g_time: *const *mut c_float,
     g_self: *const *mut c_int,
-    g_client_kill: *const *mut c_int,
     g_smite_player: *const *mut c_int,
     g_def_losses: *const *mut c_float,
     g_att_losses: *const *mut c_float,
@@ -151,7 +159,6 @@ struct TargetFacts {
     v_health: usize,
     v_frags: usize,
     cvar_string: usize,
-    cvar_value: usize,
     max_clients: c_int,
     max_masters: c_int,
     port_master: c_int,
@@ -213,8 +220,7 @@ extern "C" {
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn Cvar_VariableValue(name: *const c_char) -> c_float;
     fn Cvar_FindVar(name: *const c_char) -> *mut u8;
-    fn Z_Free(ptr: *mut c_void);
-    fn Z_Strdup(s: *const c_char) -> *mut c_char;
+    fn Cvar_SetQuick(var: *mut u8, value: *const c_char);
     fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
     fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
     fn Info_SetValueForStarKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
@@ -241,7 +247,6 @@ extern "C" {
     fn SV_CalcPing(cl: *mut u8) -> c_int;
     fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn atoi(s: *const c_char) -> c_int;
-    fn atof(s: *const c_char) -> c_double;
     fn floor(x: c_double) -> c_double;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn strlen(s: *const c_char) -> usize;
@@ -573,12 +578,8 @@ unsafe extern "C" fn kick_f() {
             // print directly, because the dropped client won't get the
             // SV_BroadcastPrintf message
             SV_ClientPrintf(cl, f.print_high, c"You were kicked from the game\n".as_ptr());
+            // #1180: no ClientKill after the drop (it ran on sv_player)
             SV_DropClient(cl);
-
-            **f.g_time = *f.time as c_float;
-            // INHERITED (#1180): sv_player, not the kicked client
-            **f.g_self = edict_to_prog(player());
-            PR_ExecuteProgram(**f.g_client_kill, c"ClientKill".as_ptr());
             return;
         }
     }
@@ -655,12 +656,10 @@ unsafe extern "C" fn status_f() {
     let t_limit = Cvar_VariableValue(c"timelimit".as_ptr());
     let f_limit = Cvar_VariableValue(c"fraglimit".as_ptr());
     if progs_have_siege() {
-        let mut num_min = int_d(floor((t_limit * 60.0) as c_double - *f.time));
-        // INHERITED (#1180): minutes less a float of minutes, as seconds
-        let num_sec = int_f(t_limit - num_min as c_float) % 60;
-        num_min = num_min.wrapping_sub(num_sec) / 60;
-        CON_Printf(PRINT_NORMAL, c"timeleft         : %i:".as_ptr(), num_min);
-        CON_Printf(PRINT_NORMAL, c"%2i\n".as_ptr(), num_sec);
+        // #1180: the seconds left as a clock, none past the limit
+        let left = int_d(floor((t_limit * 60.0) as c_double - *f.time)).max(0);
+        CON_Printf(PRINT_NORMAL, c"timeleft         : %i:".as_ptr(), left / 60);
+        CON_Printf(PRINT_NORMAL, c"%02i\n".as_ptr(), left % 60);
         CON_Printf(PRINT_NORMAL, c"deflosses        : %3i/%3i\n".as_ptr(),
                    int_d(floor(**f.g_def_losses as c_double)), int_d(floor(f_limit as c_double)));
         CON_Printf(PRINT_NORMAL, c"attlosses        : %3i/%3i\n".as_ptr(),
@@ -800,9 +799,11 @@ unsafe extern "C" fn consay_f() {
     }
 
     q_strlcat(text.as_mut_ptr(), p, SAY_SIZE);
-    if quoted {
+    let last = strlen(text.as_ptr()) - 1;
+    // #1180: only a closing quote; the cut at 1023 bytes may have taken it
+    if quoted && text[last] == b'"' as c_char {
         // remove trailing quotes
-        text[strlen(text.as_ptr()) - 1] = 0;
+        text[last] = 0;
     }
 
     for j in 0..f.max_clients {
@@ -846,18 +847,18 @@ unsafe extern "C" fn serverinfo_f() {
     if !info_args(c"Server info settings:\n", f.info, c"usage: serverinfo [ <key> <value> ]\n") {
         return;
     }
-    Info_SetValueForKey(f.info, Cmd_Argv(1), Cmd_Argv(2), f.max_serverinfo as usize);
 
     // if this is a cvar, change it too
+    // #1180: Cvar_SetQuick honours CVAR_ROM and CVAR_LOCKED, sets `integer`
+    // and runs the callback; the key gets whatever value the cvar kept
     let var = Cvar_FindVar(Cmd_Argv(1));
-    if !var.is_null() {
-        // INHERITED (#1180): no flags, no callback, `integer' stale
-        let string = at::<*mut c_char>(var, f.cvar_string);
-        Z_Free((*string).cast()); // free the old value string
-        let c = Cmd_Argv(2);
-        *string = Z_Strdup(c);
-        *at::<c_float>(var, f.cvar_value) = atof(*string) as c_float;
-    }
+    let value = if var.is_null() {
+        Cmd_Argv(2)
+    } else {
+        Cvar_SetQuick(var, Cmd_Argv(2));
+        *at::<*const c_char>(var, f.cvar_string)
+    };
+    Info_SetValueForKey(f.info, Cmd_Argv(1), value, f.max_serverinfo as usize);
 
     SV_BroadcastCommand(c"fullserverinfo \"%s\"\n".as_ptr(), f.info);
 }
@@ -925,10 +926,10 @@ unsafe extern "C" fn floodprot_f() {
                        c"Current floodprot settings: \nAfter %d msgs per %d seconds, silence for %d seconds\n".as_ptr(),
                        *f.fp_messages, *f.fp_persecond, *f.fp_secondsdead);
             return;
-        } else {
-            // INHERITED (#1180): and on to the usage
-            con(c"No floodprots enabled.\n");
         }
+        // #1180: not the usage as well
+        con(c"No floodprots enabled.\n");
+        return;
     }
 
     if Cmd_Argc() != 4 {

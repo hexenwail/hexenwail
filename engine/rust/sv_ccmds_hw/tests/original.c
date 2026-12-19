@@ -29,7 +29,7 @@
  * function with c_ (and f_ for the -ffast-math copy); keep the diagnostics
  * unchanged.  The cheats flag and the flood protection settings stay in
  * sv_ccmds.c, the flag no longer static.  Since then the oracle carries the
- * fixes the port made with it, each marked with its issue: #1179. */
+ * fixes the port made with it, each marked with its issue: #1179, #1180. */
 extern	qboolean	sv_allow_cheats;
 extern	int	fp_messages, fp_persecond, fp_secondsdead;
 extern	char	fp_msg[255];
@@ -385,11 +385,10 @@ static void SV_Kick_f (void)
 			// print directly, because the dropped client won't get the
 			// SV_BroadcastPrintf message
 			SV_ClientPrintf (cl, PRINT_HIGH, "You were kicked from the game\n");
+			/* #1180: no ClientKill after the drop, as QuakeWorld.  It ran
+			 * on sv_player, a bystander or NULL; SV_DropClient has already
+			 * run ClientDisconnect on the kicked player. */
 			SV_DropClient (cl);
-
-			*sv_globals.time = sv.time;
-			*sv_globals.self = EDICT_TO_PROG(sv_player);
-			PR_ExecuteProgram (*sv_globals.ClientKill, "ClientKill");
 			return;
 		}
 	}
@@ -473,12 +472,14 @@ static void SV_Status_f (void)
 	f_limit = Cvar_VariableValue("fraglimit");
 	if (dmMode.integer == DM_SIEGE && SV_PROGS_HAVE_SIEGE)
 	{
-		num_min = floor((t_limit*60)-sv.time);
-		num_sec = (int)(t_limit - num_min)%60;
-		num_sec = floor(num_sec);
-		num_min = floor((num_min - num_sec)/60);
+		/* #1180: minutes and seconds of the seconds left, none past the limit */
+		num_sec = floor((t_limit*60)-sv.time);
+		if (num_sec < 0)
+			num_sec = 0;
+		num_min = num_sec / 60;
+		num_sec %= 60;
 		Con_Printf ("timeleft         : %i:", num_min);
-		Con_Printf ("%2i\n", num_sec);
+		Con_Printf ("%02i\n", num_sec);
 		Con_Printf ("deflosses        : %3i/%3i\n", (int)floor(*sv_globals.defLosses), (int)floor(f_limit));
 		Con_Printf ("attlosses        : %3i/%3i\n", (int)floor(*sv_globals.attLosses), (int)floor(f_limit*2));
 	}
@@ -649,7 +650,8 @@ static void SV_ConSay_f(void)
 	}
 
 	q_strlcat (text, p, sizeof(text));
-	if (j == 1)	// remove trailing quotes
+	/* #1180: only a closing quote; the text may have none, or lost it to the cut */
+	if (j == 1 && text[strlen(text)-1] == '"')	// remove trailing quotes
 		text[strlen(text)-1] = '\0';
 
 	for (j = 0, client = svs.clients; j < MAX_CLIENTS; j++, client++)
@@ -701,19 +703,13 @@ static void SV_Serverinfo_f (void)
 		Con_Printf ("Star variables cannot be changed.\n");
 		return;
 	}
-	Info_SetValueForKey (svs.info, Cmd_Argv(1), Cmd_Argv(2), MAX_SERVERINFO_STRING);
-
 	// if this is a cvar, change it too
+	/* #1180: through Cvar_SetQuick, which keeps a read-only or locked cvar,
+	 * sets its integer and runs its callback; the key gets the cvar's value */
 	var = Cvar_FindVar (Cmd_Argv(1));
 	if (var)
-	{
-		const char	*c;
-
-		Z_Free ((void *)var->string);	// free the old value string
-		c = Cmd_Argv(2);
-		var->string = Z_Strdup (c);
-		var->value = atof (var->string);
-	}
+		Cvar_SetQuick (var, Cmd_Argv(2));
+	Info_SetValueForKey (svs.info, Cmd_Argv(1), var ? var->string : Cmd_Argv(2), MAX_SERVERINFO_STRING);
 
 	SV_BroadcastCommand ("fullserverinfo \"%s\"\n", svs.info);
 }
@@ -823,8 +819,9 @@ static void SV_Floodprot_f (void)
 				fp_messages, fp_persecond, fp_secondsdead);
 			return;
 		}
-		else
-			Con_Printf ("No floodprots enabled.\n");
+		/* #1180: not the usage as well */
+		Con_Printf ("No floodprots enabled.\n");
+		return;
 	}
 
 	if (Cmd_Argc() != 4)
