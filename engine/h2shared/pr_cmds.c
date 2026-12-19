@@ -22,6 +22,9 @@
 #include "quakedef.h"
 #include "quake_sound.h"
 #include "quake_tent.h"
+#ifndef H2W
+#include "localization.h"
+#endif
 #ifdef PLATFORM_WINDOWS
 #include <windows.h>
 #endif
@@ -144,11 +147,68 @@ static sizebuf_t *SV_BroadcastDest (void)
 ===============================================================================
 */
 
+#ifndef H2W
+/* Quake's progs: Ironwail's PF_GetStringArg and PF_VarString (pr_cmds.c,
+ * d5979e28), so the 2021 rerelease's "$qc_*" keys print their text and its
+ * {} / {N} placeholders take the arguments after the format (#1291).  With
+ * no rerelease table loaded every string passes through as Quake 1.06's
+ * did.  The 1024-byte buffer is Ironwail's; past 255 it warns, as there. */
+static const char *PF_QuakeStringArg (int idx, void *userdata)
+{
+	if (userdata)
+		idx += *(int *)userdata;
+	if (idx < 0 || idx >= pr_argc)
+		return "";
+	return LOC_GetString (G_STRING(OFS_PARM0 + idx * 3));
+}
+
+static char *PF_QuakeVarString (int first)
+{
+	int		i;
+	static char	out[1024];
+	const char	*format;
+	size_t		s;
+
+	out[0] = 0;
+	s = 0;
+
+	if (first >= pr_argc)
+		return out;
+
+	format = LOC_GetString (G_STRING(OFS_PARM0 + first * 3));
+	if (LOC_HasPlaceholders (format))
+	{
+		int offset = first + 1;
+		s = LOC_Format (format, PF_QuakeStringArg, &offset, out, sizeof(out));
+	}
+	else
+	{
+		for (i = first; i < pr_argc; i++)
+		{
+			s = q_strlcat (out, LOC_GetString (G_STRING(OFS_PARM0 + i * 3)), sizeof(out));
+			if (s >= sizeof(out))
+			{
+				Con_Printf ("PF_VarString: overflow (string truncated)\n");
+				return out;
+			}
+		}
+	}
+	if (s > 255)
+		Con_DPrintf ("PF_VarString: %i characters exceeds standard limit of 255 (max = %d).\n",
+			     (int) s, (int)(sizeof(out) - 1));
+	return out;
+}
+#endif
+
 static char *PF_VarString (int	first)
 {
 	int		i;
 	static char out[256];
 
+#ifndef H2W
+	if (PF_QuakeProgs ())
+		return PF_QuakeVarString (first);
+#endif
 	out[0] = 0;
 	for (i = first; i < pr_argc; i++)
 	{
@@ -3567,6 +3627,14 @@ static void PF_WriteCoord (void)
 
 static void PF_WriteString (void)
 {
+#ifndef H2W
+	/* Ironwail localises what Quake's progs write, too (#1291) */
+	if (PF_QuakeProgs ())
+	{
+		MSG_WriteString (WriteDest(), LOC_GetString (G_STRING(OFS_PARM1)));
+		return;
+	}
+#endif
 	MSG_WriteString (WriteDest(), G_STRING(OFS_PARM1));
 }
 

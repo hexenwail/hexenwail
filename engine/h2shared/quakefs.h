@@ -81,6 +81,8 @@ int FS_QuakeMode (void);
 	/* what the mounted Quake PAK is for, FS_QUAKE_NONE when none is */
 int FS_QuakeRegistered (void);
 	/* the mounted Quake PAKs hold id's gfx/pop.lmp: registered Quake */
+const char *FS_QuakePak (void);
+	/* the pak0 path the mounted Quake PAKs came from, "" when none is */
 unsigned int FS_QuakeGeneration (void);
 	/* changes whenever a Quake PAK is mounted or unmounted */
 int FS_QuakeModeForGame (const char *dir);
