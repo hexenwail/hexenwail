@@ -58,7 +58,8 @@ static inline float QP_QuadDamage (float damage, float quad_finished, float now)
 /* Quake's SelectSpawnPoint knows nothing of Hexen II's hubs: it takes the
  * first info_player_start. Hexen II's matches the spot to the startspot
  * the changelevel named, so a hub return lands at the right door. Both
- * take no arguments and return the spot. */
+ * return the spot; Hexen II's takes no arguments, and whatever Quake's
+ * caller passed (the 2021 rerelease's forceSpawn) goes unread. */
 static inline int QP_RouteSpawnPoint (const qp_routes_t *r, int callee)
 {
 	if (r->q_spawnpoint && callee == r->q_spawnpoint)

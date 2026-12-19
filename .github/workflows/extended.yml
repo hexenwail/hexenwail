@@ -69,7 +69,7 @@ jobs:
       - name: Mods > Quake finds Steam, GOG and Epic Quake installs
         run: python3 tools/test_quake_store.py
 
-      - name: The 2021 rerelease runs Quake maps and only Quake maps
+      - name: The 2021 rerelease runs every Quake mode
         run: python3 tools/test_quake_rerelease.py
 
       - name: The 2021 rerelease's $ strings print their text in the Quake VM

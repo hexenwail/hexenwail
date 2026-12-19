@@ -9254,7 +9254,7 @@ static const char *M_QuakeProbeText (int probe)
 	case FS_QUAKE_PROBE_UNSET:	return "Put id1 in the Hexen II folder";
 #endif
 	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
-	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: Quake maps only";
+	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: not supported";
 	default:			return "That is not Quake's PAK0.PAK";
 	}
 }
@@ -9379,7 +9379,7 @@ static void M_QuakeModes_Draw (void)
 	{
 		const quakemode_t *m = &quake_modes[quake_cursor - 1];
 
-		/* a mode the rerelease cannot run yet says so where it is picked */
+		/* a mode the rerelease cannot run says so where it is picked */
 		if (probe == FS_QUAKE_PROBE_RERELEASE && !M_QuakeModeUsable (m))
 			M_PrintWhite (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, "2021 rerelease: not supported");
 		else

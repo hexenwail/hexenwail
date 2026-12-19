@@ -5,7 +5,7 @@ When quake_path is unset, engine/rust/src/quakestore.rs searches, in order:
 Quake's id1 in the Hexen II folder, the original Quake from Steam and GOG,
 then the 2021 rerelease from Steam (its rerelease folder), GOG (Quake
 Enhanced) and the Epic Games Store.  Every original comes before any
-rerelease, because only Quake maps runs on the rerelease's pak0 (#1191).  The first
+rerelease, so an existing setup keeps the original it found (#1191).  The first
 candidate whose PAK0.PAK is Quake's wins.  The search is ported from Ironwail
 (d5979e289c78, Quake/steam.c, sys_sdl_unix.c, sys_sdl_win.c, common.c).
 

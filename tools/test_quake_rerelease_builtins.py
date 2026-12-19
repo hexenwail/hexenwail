@@ -538,8 +538,11 @@ def live(h2ded, utils, basedir):
         subprocess.run([str(Path(utils) / "hcc"), "-src", str(src)], check=True, capture_output=True)
         quake = td / "quake"
         (quake / "id1").mkdir(parents=True)
+        # Shaped as the rerelease's pak0 (E2M1 beside E1M1), which pure
+        # Quake runs since #1291.
         write_pak(quake / "id1/PAK0.PAK", {
             "maps/e1m1.bsp": (synth / "data1/maps/synth1.bsp").read_bytes(),
+            "maps/e2m1.bsp": (synth / "data1/maps/synth2.bsp").read_bytes(),
             "gfx/palette.lmp": (synth / "data1/gfx/palette.lmp").read_bytes(),
             "progs.dat": quake_progs((td / "progs.dat").read_bytes()),
         })

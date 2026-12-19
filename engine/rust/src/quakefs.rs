@@ -4984,16 +4984,13 @@ unsafe fn fs_quake_registered(set: &QuakePaks) -> bool {
     })
 }
 
-/// The modes that run on the 2021 rerelease's id1 (#1191).  Quake maps runs
-/// Hexen II's gamecode, so it needs only the rerelease's maps, palette and
-/// the boss and fixture files FS_QUAKE_MAPS_SOUNDS and FS_QUAKE_MAPS_MODELS
-/// name, all under the names id's original PAKs use.  Every other mode runs
-/// Quake's progs.dat, and the rerelease's calls the rerelease's extension
-/// builtins (ex_*, finaleFinished, localsound) and prints `$qc_*'
-/// localisation keys, neither of which the Quake VM here has yet.  Pure, so
-/// test_quake_rerelease.py compiles it.
+/// The modes that run on the 2021 rerelease's id1 (#1191): all four.  Quake
+/// maps runs Hexen II's gamecode on the rerelease's maps.  The other three
+/// run its progs.dat, whose `$' text, builtins and quad and pent lights the
+/// Quake VM has had since #1291.  A mode added later is refused until it is
+/// named here.  Pure, so test_quake_rerelease.py compiles it.
 fn fs_quake_rerelease_supports(mode: c_int) -> bool {
-    mode == FS_QUAKE_MAPS
+    matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)
 }
 
 /// `FS_QuakeRereleaseSupports` -- whether `mode` runs on the 2021
@@ -5208,7 +5205,7 @@ unsafe fn fs_quake_open(
         ),
         FS_QUAKE_PROBE_RERELEASE => CON_Printf(
             PRINT_NORMAL,
-            c"%s is the 2021 rerelease's, which only Quake maps supports yet (#1191); point quake_path at the original id1 with PAK0.PAK and PAK1.PAK\n"
+            c"%s is the 2021 rerelease's, which this mode does not run (#1191); point quake_path at the original id1 with PAK0.PAK and PAK1.PAK\n"
                 .as_ptr(),
             out.as_ptr(),
         ),
@@ -5558,7 +5555,7 @@ pub unsafe extern "C" fn FS_Init() {
             == FS_QUAKE_PROBE_RERELEASE
         {
             Sys_Error(
-                c"%s is the 2021 rerelease's: only Quake maps (-quakemaps alone) supports it yet (#1191)"
+                c"%s is the 2021 rerelease's, which this mode does not run (#1191)"
                     .as_ptr(),
                 path,
             );
