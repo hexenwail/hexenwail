@@ -384,6 +384,9 @@ jobs:
       - name: Offset and relief mapping on world surfaces
         run: python3 tools/test_offsetmapping.py
 
+      - name: A coloured light meets the lightmap ceiling without changing colour
+        run: python3 tools/test_lm_ceiling.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

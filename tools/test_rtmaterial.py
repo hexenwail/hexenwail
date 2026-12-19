@@ -409,8 +409,9 @@ def oracle(c):
         lm = [max(x + y, 0.0) for x, y in zip(lm, a)]
     if not folded:
         lm = fold(lm)
-    spec = mul(spec, 1 / max(1.0, max(lm)))
-    return [min(x, 1.0) for x in lm], spec
+    # scaled as a whole past 1, not clipped per channel (lm_ceiling.h, #1310)
+    peak = max(1.0, max(lm))
+    return [x / peak for x in lm], mul(spec, 1 / peak)
 
 
 # ------------------------------------------------------------- the cases
@@ -660,7 +661,8 @@ MUTANTS = [
     (DLIGHT, "ambient: no F0", "mix(vec3(0.04), m.albedo, orm.b) * m.params.y", "vec3(0.0)"),
     (DLIGHT, "ambient: plain texel darkened", "if (!m.orm) return vec4(1.0, vec3(0.0));",
      "if (!m.orm) return vec4(m.t.surf.r, vec3(0.0));"),
-    (DLIGHT, "spec: not brought to the clamped light", "    spec /= max(1.0, max(lm.r, max(lm.g, lm.b)));\n", ""),
+    (DLIGHT, "spec: not brought to the clamped light", "    spec /= peak;\n", ""),
+    (DLIGHT, "ceiling: clipped per channel (#1310)", "    return lm / peak;", "    return min(lm, vec3(1.0));"),
     (MAT, "eval: flat is not identity", "float ratio = min(ndotl / max(Lt.z, 1e-4), MAT_MAXGAIN);",
      "float ratio = min(ndotl / max(Lt.z, MAT_GRAZE), MAT_MAXGAIN);"),
     (MAT, "eval: no graze fade", "float diffuse = mix(1.0, ratio, w);", "float diffuse = ratio;"),

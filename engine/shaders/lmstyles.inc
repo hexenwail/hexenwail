@@ -37,7 +37,9 @@ vec4 LMStyles(vec4 lm0, highp vec2 uv) {
             if (a < NONE) l += LMLayer(u_lmlayer3, uv).rgb * LMStyle(a);
         }
     }
-    return vec4(min(l * u_lmstyles.y, vec3(1.0)), 1.0);
+    /* Scaled as a whole past 1, as R_BuildLightMap does (lm_ceiling.h). */
+    l *= u_lmstyles.y;
+    return vec4(l / max(1.0, max(l.r, max(l.g, l.b))), 1.0);
 }
 
 #endif /* LMSTYLES_INC */
