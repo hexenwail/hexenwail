@@ -141,6 +141,34 @@ static void PR_QuakePlayerFields (edict_t *ent)
 	ent->v.flags2 = QP_AliveFlags2 ((int)ent->v.flags2, ent->v.health, ent->v.deadflag);
 }
 
+/* Hexen II's crouch, before Quake's PlayerPreThink: qplayer_route.h. */
+static void PR_QuakePlayerCrouch (edict_t *ent)
+{
+	const int alive = ent->v.health > 0 && !ent->v.deadflag;
+	const int crouched = QP_IsCrouched (ent->v.maxs[2] - ent->v.mins[2]);
+	int room = 1, want;
+	vec3_t maxs;
+
+	VectorCopy (ent->v.maxs, maxs);
+	if (crouched && alive && !((int)ent->v.flags2 & FL2_CROUCHED))
+	{
+		trace_t tr;
+		maxs[2] = ent->v.mins[2] + QP_STAND_HEIGHT;
+		tr = SV_Move (ent->v.origin, ent->v.mins, maxs, ent->v.origin, MOVE_NORMAL, ent);
+		room = !tr.startsolid && !tr.allsolid;
+	}
+	want = QP_WantCrouch (crouched, (int)ent->v.flags2, alive, room);
+	if (alive)
+		ent->v.hasted = want ? QP_CROUCH_HASTED : 0;
+	if (want == crouched)
+		return;
+	maxs[2] = ent->v.mins[2] + (want ? QP_CROUCH_HEIGHT : QP_STAND_HEIGHT);
+	VectorCopy (maxs, ent->v.maxs);
+	VectorSubtract (ent->v.maxs, ent->v.mins, ent->v.size);
+	ent->v.view_ofs[2] += want ? -QP_CROUCH_EYE_DROP : QP_CROUCH_EYE_DROP;
+	SV_LinkEdict (ent, false);
+}
+
 /* PR_ExecuteProgram: a server entry point named by a Hexen II global. */
 func_t PR_QuakePlayerEntry (func_t fnum)
 {
@@ -170,6 +198,8 @@ func_t PR_QuakePlayerEntry (func_t fnum)
 	}
 	self = PROG_TO_EDICT(*sv_globals.self);
 	PR_QuakePlayerFields (self);
+	if (fnum == qp_routes.q_entry[QP_PLAYERPRETHINK])
+		PR_QuakePlayerCrouch (self);
 	return fnum;
 }
 
