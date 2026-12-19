@@ -89,6 +89,8 @@ qboolean R_SoftEmuMdlWarp (void);
 /* HDR rendering (0=off, 1=ACES tonemapping) */
 extern cvar_t r_hdr;
 extern cvar_t r_hdr_exposure;
+/* Auto exposure (eye adaptation) on top of it, FTEQW's cvar (#1304 P1) */
+extern cvar_t r_hdr_irisadaptation;
 
 /* Order-Independent Transparency (WBOIT) */
 extern cvar_t r_oit;

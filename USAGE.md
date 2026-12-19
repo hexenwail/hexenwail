@@ -43,6 +43,62 @@ Set `cl_screenshotname "shots/%map%/view"` to group captures by map.
 Leave off the extension. Repeating a name adds a number instead of
 overwriting the previous shot.
 
+## HDR
+
+`r_hdr 1` renders the 3D view into a floating-point target and
+tonemaps it (ACES) at the end, so lights brighter than white keep their
+colour instead of clipping. `r_hdr_exposure` (default 1) scales the
+frame before the tonemap. **Options > Display > Rendering > HDR
+Tonemap** has both. It needs float render targets: every desktop GPU,
+`-gpu`, and browsers with `EXT_color_buffer_float`.
+
+### Auto exposure
+
+With HDR on, the view can adapt to the light like an eye, FTEQW's
+`r_hdr_irisadaptation`. In a dark corridor the picture brightens over a
+few seconds. Step out into daylight and it is blown out for a moment,
+then settles. It is off by default:
+
+```
+r_hdr 1
+r_hdr_irisadaptation 1                 // 0 off, 1 on
+r_hdr_irisadaptation_multiplier 2      // how bright it aims for
+r_hdr_irisadaptation_minvalue 0.5      // the darkest it scales the view
+r_hdr_irisadaptation_maxvalue 4        // the brightest
+r_hdr_irisadaptation_fade_up 0.1       // exposure per second, into the dark
+r_hdr_irisadaptation_fade_down 0.5     // exposure per second, into the light
+```
+
+or **Options > Display > Advanced Graphics > Auto Exposure**. The
+tuning cvars and their defaults are FTEQW's.
+
+- It measures the frame you see: the average brightness of the 3D view
+  (a geometric mean, so a few bright lamps do not dominate), not the HUD
+  or the status bar. FTEQW measures the light at your feet instead.
+- It aims for `multiplier / (frame / 0.04)`, held between the min and the
+  max. At the default 2 a lit room of demo1 stays where it was (scale 1),
+  a dark corridor is lifted to 4, and the brightest rooms come down
+  toward 0.5.
+- The fades are FTEQW's: the scale moves at most `fade_up` per second as
+  it brightens and `fade_down` per second as it darkens, so it takes
+  about 6 seconds to settle in daylight after a dark corridor, and about
+  30 to fully open up again in the dark. The frame rate does not change
+  how fast.
+- It snaps instead of fading on a new map, when you turn it on, and after
+  half a second without a 3D view (a menu, a loading screen).
+- It scales the 3D view only, on top of `r_hdr_exposure`, before bloom
+  and the tonemap. The HUD and menus keep their brightness.
+- With `r_hdr 0`, or where float targets are missing, it does nothing.
+  An 8-bit frame has already clipped its highlights, so there is nothing
+  left to measure them by.
+- `r_hdr_irisadaptation_status` prints the current scale, what it is
+  heading for and the frame's measured brightness. Under `-gpu` it can
+  say only that it is running.
+- Desktop GL, the GLES/WebGL2 tier and `-gpu` all run it. The software
+  renderer has no HDR. Measuring costs about 0.06 ms a frame at
+  1920x1080 on an RTX 3060. Applying it costs nothing extra, since the
+  scale rides on the copy of the 3D view the frame makes anyway.
+
 ## Inspect an entity
 
 In a local single-player game, enter `r_showfields 1` and aim at a monster,

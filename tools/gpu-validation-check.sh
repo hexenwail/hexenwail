@@ -37,6 +37,7 @@
 #   synth-fsaa4-bloom     the same at -fsaa 4
 #   synth-fsaa0-hdr       synth1, -fsaa 0, r_hdr 1
 #   synth-fsaa4-hdr       synth1, -fsaa 4, r_hdr 1
+#   synth-fsaa4-autoexp   the same with r_hdr_irisadaptation 1 (#1304 P1)
 #   synth-oit0 synth-oit1 synth-oit2
 #                         synth1, -fsaa 4, r_bloom 1, r_oit 0 / 1 / 2
 #   synth-oit2-fsaa0      synth1, -fsaa 0, r_oit 2
@@ -194,6 +195,7 @@ config() {
     synth-fsaa4-bloom)     ;;
     synth-fsaa0-hdr)       ARGS=(-fsaa 0) CVARS=("r_hdr 1");;
     synth-fsaa4-hdr)       CVARS=("r_hdr 1");;
+    synth-fsaa4-autoexp)   CVARS=("r_hdr 1" "r_hdr_irisadaptation 1");;
     synth-oit[012])        CVARS=("r_bloom 1" "r_oit ${1#synth-oit}");;
     synth-oit2-fsaa0)      ARGS=(-fsaa 0) CVARS=("r_oit 2");;
     synth-session)         MAPS=(synth1 "changelevel synth2" "map synth1" "changelevel synth2")
@@ -212,7 +214,7 @@ config() {
 
 if [ $# -gt 0 ]; then CONFIGS=("$@")
 elif [ $SYNTH = 1 ]; then
-  CONFIGS=(synth-fsaa0-bloom synth-fsaa4-bloom synth-fsaa0-hdr synth-fsaa4-hdr
+  CONFIGS=(synth-fsaa0-bloom synth-fsaa4-bloom synth-fsaa0-hdr synth-fsaa4-hdr synth-fsaa4-autoexp
            synth-oit0 synth-oit1 synth-oit2 synth-oit2-fsaa0 synth-session)
 else
   CONFIGS=(demo1-fsaa4-bloom demo-session courtyard-fsaa4-bloom courtyard-fsaa4-hdr

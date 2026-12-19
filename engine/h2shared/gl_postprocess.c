@@ -27,6 +27,7 @@
 #include "gl_ssao.h"	/* R_SSAO_WantsSceneFBO: SSAO draws through the scene FBO (#539) */
 #include "gl_sky.h"	/* gl_farclip: r_dof linearises depth against the far plane */
 #include "gl_dof_math.h"
+#include "gl_exposure_math.h"
 #include "gl_display_math.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU(): the chain's -gpu gates and uniform mirrors */
@@ -179,6 +180,34 @@ COMPILE_TIME_ASSERT(dofparams_size, sizeof(dof_params_t) == 64);
 static dof_params_t	dof_params;
 static GLuint		dof_ubo;
 
+/* Auto exposure, r_hdr_irisadaptation (#1304 P1): engine/shaders/
+ * sexposure_frag.glsl, run by PP_AutoExposure.  ExposureParams is GL binding
+ * point 17, after DofParams' 16; its own buffer, as bloom's. */
+#define AE_PARAMS_UBO_BINDING	17
+#define AE_LUM_SIZE		64	/* the luminance target's side; sexposure_frag.glsl's */
+#define AE_LEVELS		7	/* 64, 32, 16, 8, 4, 2, 1 */
+
+typedef struct {
+	float	p0[4];	/* mode, multiplier, min, max */
+	float	p1[4];	/* dt, fade up, fade down, reset */
+	float	p2[4];	/* the 3D view in uv: x0, y0, x1, y1 (bottom-up) */
+} ae_params_t;
+
+COMPILE_TIME_ASSERT(aeparams_size, sizeof(ae_params_t) == 48);
+static ae_params_t	ae_params;
+static GLuint		ae_prog, ae_ubo, ae_vao;
+/* The log-luma pyramid, R32F: ae_tex[0] is AE_LUM_SIZE square, each level
+ * half the last, ae_tex[AE_LEVELS - 1] one texel.  Then the exposure, two
+ * 1x1 RGBA32F targets that swap each frame (exposure, mean log2 luma,
+ * target): float32, because a frame's step at 0.1 per second and a high
+ * frame rate is below half a float16 ulp at 2, and would round to nothing. */
+static GLuint		ae_fbo[AE_LEVELS], ae_tex[AE_LEVELS];
+static GLuint		ae_exp_fbo[2], ae_exp_tex[2];
+static int		ae_cur;
+static double		ae_time;	/* realtime of the last measured frame, 0 = none */
+static const void	*ae_world;	/* the map it was measured on */
+static qboolean		ae_failed;	/* targets refused: off until vid_restart */
+
 /* Shader state */
 static GLuint	pp_program;
 static GLint	pp_loc_scene;
@@ -197,13 +226,15 @@ static GLint	pp_loc_scene;
  * where GL_Upload is a stub (see PP_PushBloomParams). */
 #define PP_VERT_UBO_BINDING	8
 #define PP_FRAG_UBO_BINDING	9
+/* spp_frag's u_exposure: after scene 0, paletteLUT 1 and u_bloom 2. */
+#define PP_EXPOSURE_UNIT	3
 
 typedef struct {
 	float	p0[4];	/* gamma, contrast, dither, lutmax */
 	float	p1[4];	/* scale, waterwarp, time, fxaa_on */
 	float	p2[4];	/* rcpFrame.xy, viewdelta.xy */
 	float	p3[4];	/* motionblur, hdr_exposure, u_bloom_strength, js_overbright */
-	GLint	i0[4];	/* softemu */
+	GLint	i0[4];	/* softemu, autoexposure (PP_BlitWith3DEffects only) */
 } pp_params_t;		/* 80 bytes, std140 */
 
 COMPILE_TIME_ASSERT(ppparams_size, sizeof(pp_params_t) == 80);
@@ -223,6 +254,7 @@ static float PP_Contrast (void)
 	return c;
 }
 static GLint	pp_loc_paletteLUT;
+static GLint	pp_loc_exposure;	/* spp_frag's u_exposure, unit PP_EXPOSURE_UNIT */
 static GLint	pp_loc_bloom_tex;
 
 /* Palette LUT state.  LUT_DIM^3 grid, RGBA8 -- see PP_UploadLUT for why the
@@ -394,6 +426,23 @@ qboolean R_SoftEmuMdlWarp (void)
 }
 cvar_t	r_hdr = {"r_hdr", "0", CVAR_ARCHIVE};		/* 0=off, 1=ACES tonemap */
 cvar_t	r_hdr_exposure = {"r_hdr_exposure", "1.0", CVAR_ARCHIVE};
+/* Auto exposure, FTEQW's r_hdr_irisadaptation and its tuning, at FTEQW's
+ * defaults (renderer.c), under r_hdr only (#1304 P1):
+ *   r_hdr_irisadaptation             0 off, 1 on
+ *   r_hdr_irisadaptation_multiplier  the exposure a frame of geometric-mean
+ *                                    luminance 0.04 asks for (exposure.inc)
+ *   r_hdr_irisadaptation_minvalue    the exposure it never goes below
+ *   r_hdr_irisadaptation_maxvalue    ... or above
+ *   r_hdr_irisadaptation_fade_up     exposure per second it gains in the dark
+ *   r_hdr_irisadaptation_fade_down   exposure per second it loses in the light
+ * The result multiplies the 3D scene before the tonemap, on top of
+ * r_hdr_exposure.  gl_exposure_math.h and exposure.inc have the arithmetic. */
+cvar_t	r_hdr_irisadaptation = {"r_hdr_irisadaptation", "0", CVAR_ARCHIVE};
+cvar_t	r_hdr_irisadaptation_multiplier = {"r_hdr_irisadaptation_multiplier", "2", CVAR_ARCHIVE};
+cvar_t	r_hdr_irisadaptation_minvalue = {"r_hdr_irisadaptation_minvalue", "0.5", CVAR_ARCHIVE};
+cvar_t	r_hdr_irisadaptation_maxvalue = {"r_hdr_irisadaptation_maxvalue", "4", CVAR_ARCHIVE};
+cvar_t	r_hdr_irisadaptation_fade_down = {"r_hdr_irisadaptation_fade_down", "0.5", CVAR_ARCHIVE};
+cvar_t	r_hdr_irisadaptation_fade_up = {"r_hdr_irisadaptation_fade_up", "0.1", CVAR_ARCHIVE};
 /* 0 off, 1 weighted blended OIT, 2 moment-based OIT (GitHub #87; falls
  * back to 1 where the moment targets cannot be built). */
 cvar_t	r_oit = {"r_oit", "0", CVAR_ARCHIVE};
@@ -826,7 +875,7 @@ static void PP_DeleteDofFBOs (void)
 
 /* One colour texture and the framebuffer around it; false when the driver
  * calls it incomplete, leaving the caller to free what was made. */
-static qboolean PP_CreateDofTarget (GLuint *fbo, GLuint *tex, GLint ifmt, GLenum fmt, GLenum type,
+static qboolean PP_CreateTarget (GLuint *fbo, GLuint *tex, GLint ifmt, GLenum fmt, GLenum type,
 				    int w, int h, GLenum filter, const void *pixels)
 {
 	GLenum status;
@@ -845,7 +894,7 @@ static qboolean PP_CreateDofTarget (GLuint *fbo, GLuint *tex, GLint ifmt, GLenum
 	R_BindFramebuffer (GL_FRAMEBUFFER, 0);
 	if (status != GL_FRAMEBUFFER_COMPLETE)
 	{
-		Con_DPrintf ("DOF: %dx%d target incomplete (status 0x%x)\n", w, h, status);
+		Con_DPrintf ("PostProcess: %dx%d target incomplete (status 0x%x)\n", w, h, status);
 		return false;
 	}
 	return true;
@@ -870,12 +919,12 @@ static qboolean PP_CreateDofFBOs (int width, int height, int samples)
 	color_fmt = PP_HDRActive() ? GL_RGBA16F : GL_RGBA8;
 	color_type = PP_HDRActive() ? GL_FLOAT : GL_UNSIGNED_BYTE;
 
-	if (!PP_CreateDofTarget (&dof_fbo, &dof_tex, color_fmt, GL_RGBA, color_type,
+	if (!PP_CreateTarget (&dof_fbo, &dof_tex, color_fmt, GL_RGBA, color_type,
 				 width, height, GL_NEAREST, NULL))
 		goto fail;
 	for (i = 0; i < 2; i++)
 	{
-		if (!PP_CreateDofTarget (&dof_focus_fbo[i], &dof_focus_tex[i], GL_R32F, GL_RED, GL_FLOAT,
+		if (!PP_CreateTarget (&dof_focus_fbo[i], &dof_focus_tex[i], GL_R32F, GL_RED, GL_FLOAT,
 					 1, 1, GL_NEAREST, &focus_init))
 			goto fail;
 	}
@@ -1231,6 +1280,244 @@ static void PP_PushDofParams (void)
 	GL_BindBufferBase (GL_UNIFORM_BUFFER, DOF_PARAMS_UBO_BINDING, dof_ubo);
 }
 
+/* r_hdr_irisadaptation's program, block and VAO, on every tier: the passes
+ * are fullscreen triangles into float targets, which the ES tier has
+ * wherever r_hdr does (EXT_color_buffer_float) and -gpu routes like
+ * bloom's.  Optional: a failure leaves ae_prog 0 and the cvar inert. */
+static void PP_InitAutoExposureShader (void)
+{
+	GLint	loc_src, loc_prev;
+
+	ae_prog = R_Program_Create (RPROG_EXPOSURE);
+	if (!ae_prog)
+		return;
+	loc_src = R_ProgramSamplerLoc (ae_prog, "u_src");
+	loc_prev = R_ProgramSamplerLoc (ae_prog, "u_prev");
+	PP_BindUniformBlock (ae_prog, "ExposureParams", AE_PARAMS_UBO_BINDING, sizeof(ae_params_t));
+	R_UseProgram (ae_prog);
+	R_ProgramSamplerUnit (ae_prog, loc_src, "u_src", 0);
+	R_ProgramSamplerUnit (ae_prog, loc_prev, "u_prev", 1);
+	R_UseProgram (0);
+	R_GenVertexArrays (1, &ae_vao);
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_UniformBlockRegister ("ExposureParams", &ae_params, sizeof(ae_params));
+	else
+#endif
+	{
+		glGenBuffers_fp (1, &ae_ubo);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, ae_ubo);
+		glBufferData_fp (GL_UNIFORM_BUFFER, sizeof(ae_params_t), NULL, GL_DYNAMIC_DRAW);
+		GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	}
+}
+
+static void PP_PushAutoExposureParams (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		RG_UniformBlockFlushed ("ExposureParams");
+		return;
+	}
+#endif
+	GL_BindBuffer (GL_UNIFORM_BUFFER, ae_ubo);
+	glBufferSubData_fp (GL_UNIFORM_BUFFER, 0, sizeof(ae_params), &ae_params);
+	GL_BindBuffer (GL_UNIFORM_BUFFER, 0);
+	GL_BindBufferBase (GL_UNIFORM_BUFFER, AE_PARAMS_UBO_BINDING, ae_ubo);
+}
+
+static void PP_DeleteAutoExposureTargets (void)
+{
+	int	i;
+
+	for (i = 0; i < AE_LEVELS; i++)
+	{
+		if (ae_tex[i]) { R_DeleteTextures (1, &ae_tex[i]); ae_tex[i] = 0; }
+		if (ae_fbo[i]) { R_DeleteFramebuffers (1, &ae_fbo[i]); ae_fbo[i] = 0; }
+	}
+	for (i = 0; i < 2; i++)
+	{
+		if (ae_exp_tex[i]) { R_DeleteTextures (1, &ae_exp_tex[i]); ae_exp_tex[i] = 0; }
+		if (ae_exp_fbo[i]) { R_DeleteFramebuffers (1, &ae_exp_fbo[i]); ae_exp_fbo[i] = 0; }
+	}
+	ae_time = 0.0;
+}
+
+/* Made the first frame the effect runs, not with the scene FBO: their size
+ * does not follow the view's, and at r_hdr_irisadaptation 0 nothing is
+ * allocated.  The exposure targets start undefined; the first frame snaps
+ * (AE_Reset), so the shader never reads them before writing one. */
+static qboolean PP_CreateAutoExposureTargets (void)
+{
+	int	i;
+
+	for (i = 0; i < AE_LEVELS; i++)
+	{
+		int	size = AE_LUM_SIZE >> i;
+
+		if (!PP_CreateTarget (&ae_fbo[i], &ae_tex[i], GL_R32F, GL_RED, GL_FLOAT,
+				      size, size, GL_NEAREST, NULL))
+			goto fail;
+	}
+	for (i = 0; i < 2; i++)
+	{
+		if (!PP_CreateTarget (&ae_exp_fbo[i], &ae_exp_tex[i], GL_RGBA32F, GL_RGBA, GL_FLOAT,
+				      1, 1, GL_NEAREST, NULL))
+			goto fail;
+	}
+	ae_cur = 0;
+	ae_time = 0.0;
+	return true;
+
+fail:
+	PP_DeleteAutoExposureTargets ();
+	return false;
+}
+
+/* On under r_hdr only.  An 8-bit scene has clipped every highlight before it
+ * can be measured, and an exposure above 1 would band what is left; so with
+ * r_hdr 0 (or no float targets) the cvar does nothing, and the frame is the
+ * one it would be without it. */
+static qboolean PP_AutoExposureOn (void)
+{
+	return r_hdr_irisadaptation.integer && PP_HDRActive () && ae_prog && !ae_failed;
+}
+
+static void PP_AutoExposureDraw (float mode, GLuint fbo, int w, int h)
+{
+	ae_params.p0[0] = mode;
+	R_SetViewport (0, 0, w, h);
+	R_BindFramebuffer (GL_FRAMEBUFFER, fbo);
+	PP_PushAutoExposureParams ();
+	R_DrawArrays (GL_TRIANGLES, 0, 3);
+}
+
+/* Auto exposure's measurement, on the 3D scene alone (End3D, before the
+ * scene is copied to the native composite target).  src is the resolved
+ * scene.  Leaves this frame's exposure in ae_exp_tex[ae_cur], for the copy
+ * that applies it: PP_AutoExposureApply, or PP_BlitWith3DEffects under
+ * water or with motion blur.  Every pass stays on the GPU: the CPU never
+ * reads the luminance back, so no frame waits on one.  False when the
+ * targets could not be made; the effect is then off and the frame is
+ * copied as without it. */
+static qboolean PP_AutoExposureMeasure (GLuint src)
+{
+	float		lo, hi, dt;
+	int		next, i, reset;
+
+	if (!ae_fbo[0] && !PP_CreateAutoExposureTargets ())
+	{
+		ae_failed = true;
+		Con_Printf ("r_hdr_irisadaptation: the luminance targets could not be made; auto exposure is off\n");
+		return false;
+	}
+
+	AE_Bounds (r_hdr_irisadaptation_minvalue.value, r_hdr_irisadaptation_maxvalue.value, &lo, &hi);
+	reset = AE_Reset (realtime, ae_time, cl.worldmodel, ae_world, &dt);
+	ae_time = realtime;
+	ae_world = cl.worldmodel;
+
+	ae_params.p0[1] = AE_NonNegative (r_hdr_irisadaptation_multiplier.value);
+	ae_params.p0[2] = lo;
+	ae_params.p0[3] = hi;
+	ae_params.p1[0] = dt;
+	ae_params.p1[1] = AE_NonNegative (r_hdr_irisadaptation_fade_up.value);
+	ae_params.p1[2] = AE_NonNegative (r_hdr_irisadaptation_fade_down.value);
+	ae_params.p1[3] = reset ? 1.0f : 0.0f;
+	/* The 3D view in uv, y flipped (vrect counts down from the top, GL up
+	 * from the bottom): the status bar and the border below viewsize 110
+	 * are not the scene, and would pull the average toward their colour. */
+	ae_params.p2[0] = r_refdef.vrect.x / (float)vid.width;
+	ae_params.p2[1] = 1.0f - (r_refdef.vrect.y + r_refdef.vrect.height) / (float)vid.height;
+	ae_params.p2[2] = (r_refdef.vrect.x + r_refdef.vrect.width) / (float)vid.width;
+	ae_params.p2[3] = 1.0f - r_refdef.vrect.y / (float)vid.height;
+
+	R_SetDepthTest (false);
+	R_SetBlend (false);
+	R_SetCull (false);
+	R_BindVertexArray (ae_vao);
+	R_UseProgram (ae_prog);
+
+	R_BindTextureSlot (0, src);
+	PP_AutoExposureDraw (0.0f, ae_fbo[0], AE_LUM_SIZE, AE_LUM_SIZE);
+	for (i = 1; i < AE_LEVELS; i++)
+	{
+		R_BindTextureSlot (0, ae_tex[i - 1]);
+		PP_AutoExposureDraw (1.0f, ae_fbo[i], AE_LUM_SIZE >> i, AE_LUM_SIZE >> i);
+	}
+
+	next = ae_cur ^ 1;
+	R_BindTextureSlot (0, ae_tex[AE_LEVELS - 1]);
+	R_BindTextureSlot (1, ae_exp_tex[ae_cur]);
+	PP_AutoExposureDraw (2.0f, ae_exp_fbo[next], 1, 1);
+	ae_cur = next;
+
+	R_BindTextureSlot (1, 0);
+	R_BindTextureSlot (0, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthTest (true);
+	return true;
+}
+
+/* The scene's copy to the native composite target, multiplied by this
+ * frame's exposure: in place of End3D's blit, so the exposure costs no
+ * fullscreen pass of its own.  Leaves dst_fbo bound at dst_w x dst_h. */
+static void PP_AutoExposureApply (GLuint src, GLuint dst_fbo, int dst_w, int dst_h)
+{
+	R_SetDepthTest (false);
+	R_SetBlend (false);
+	R_SetCull (false);
+	R_BindVertexArray (ae_vao);
+	R_UseProgram (ae_prog);
+	R_BindTextureSlot (0, src);
+	R_BindTextureSlot (1, ae_exp_tex[ae_cur]);
+	PP_AutoExposureDraw (3.0f, dst_fbo, dst_w, dst_h);
+	R_BindTextureSlot (1, 0);
+	R_BindTextureSlot (0, 0);
+	R_UseProgram (0);
+	R_BindVertexArray (0);
+	R_SetDepthTest (true);
+}
+
+/* r_hdr_irisadaptation_status: what the eye is doing, read back from the
+ * exposure target -- a synchronous readback, so a command, never per frame.
+ * Desktop GL and the ES tier; -gpu reads back RGBA8 only (RG_ReadPixels),
+ * so there it says only that the effect is running. */
+static void PP_AutoExposureStatus_f (void)
+{
+	float	v[4];
+	GLuint	prev;
+
+	if (!r_hdr_irisadaptation.integer)
+		Con_Printf ("r_hdr_irisadaptation is 0\n");
+	else if (!PP_HDRActive ())
+		Con_Printf ("r_hdr_irisadaptation needs r_hdr 1 (and float render targets)\n");
+	else if (!ae_prog || ae_failed)
+		Con_Printf ("r_hdr_irisadaptation: unavailable on this renderer\n");
+	if (!ae_exp_fbo[ae_cur] || ae_time <= 0.0)
+	{
+		Con_Printf ("auto exposure: no frame measured yet\n");
+		return;
+	}
+#ifdef USE_SDL_GPU
+	/* Asked anyway, it would be counted as an unhandled call. */
+	if (R_GPU ())
+	{
+		Con_Printf ("auto exposure: measured at %.2f s; -gpu reads back RGBA8 only, so not its value\n",
+			    ae_time);
+		return;
+	}
+#endif
+	prev = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, ae_exp_fbo[ae_cur]);
+	R_ReadPixels (0, 0, 1, 1, GL_RGBA, GL_FLOAT, v);
+	R_BindFramebuffer (GL_READ_FRAMEBUFFER, prev);
+	Con_Printf ("auto exposure %.4f, target %.4f, frame luminance %.5f (log2 %.3f), measured at %.2f s\n",
+		    v[0], v[2], exp2f (v[1]), v[1], ae_time);
+}
+
 static qboolean PP_InitShader (void)
 {
 	pp_program = R_Program_Create(RPROG_POSTPROCESS);
@@ -1268,9 +1555,12 @@ static qboolean PP_InitShader (void)
 	R_ProgramSamplerUnit(pp_program, pp_loc_paletteLUT, "paletteLUT", 1);
 	pp_loc_bloom_tex = R_ProgramSamplerLoc(pp_program, "u_bloom");
 	R_ProgramSamplerUnit(pp_program, pp_loc_bloom_tex, "u_bloom", 2);
+	pp_loc_exposure = R_ProgramSamplerLoc(pp_program, "u_exposure");
+	R_ProgramSamplerUnit(pp_program, pp_loc_exposure, "u_exposure", PP_EXPOSURE_UNIT);
 	R_UseProgram (0);
 
 	PP_InitDofShader ();
+	PP_InitAutoExposureShader ();
 
 	/* Bloom shaders; bloom is optional, so a failure still returns true */
 	bloom_bright_prog = R_Program_Create(RPROG_BLOOM_BRIGHT);
@@ -2941,6 +3231,13 @@ void GL_PostProcess_Init (void)
 		Cvar_RegisterVariable(&r_softemu_metric);
 		Cvar_RegisterVariable(&r_hdr);
 		Cvar_RegisterVariable(&r_hdr_exposure);
+		Cvar_RegisterVariable(&r_hdr_irisadaptation);
+		Cvar_RegisterVariable(&r_hdr_irisadaptation_multiplier);
+		Cvar_RegisterVariable(&r_hdr_irisadaptation_minvalue);
+		Cvar_RegisterVariable(&r_hdr_irisadaptation_maxvalue);
+		Cvar_RegisterVariable(&r_hdr_irisadaptation_fade_down);
+		Cvar_RegisterVariable(&r_hdr_irisadaptation_fade_up);
+		Cmd_AddCommand ("r_hdr_irisadaptation_status", PP_AutoExposureStatus_f);
 		Cvar_RegisterVariable(&r_oit);
 		Cvar_RegisterVariable(&r_bloom);
 		Cvar_RegisterVariable(&r_bloom_intensity);
@@ -3019,6 +3316,15 @@ void GL_PostProcess_Init (void)
 	dof_ubo = 0;
 	dof_prog = 0;
 	dof_vao = 0;
+	ae_ubo = 0;
+	ae_prog = 0;
+	ae_vao = 0;
+	memset (ae_fbo, 0, sizeof(ae_fbo));
+	memset (ae_tex, 0, sizeof(ae_tex));
+	memset (ae_exp_fbo, 0, sizeof(ae_exp_fbo));
+	memset (ae_exp_tex, 0, sizeof(ae_exp_tex));
+	ae_time = 0.0;
+	ae_failed = false;
 	pp_vert_ubo = 0;
 	pp_frag_ubo = 0;
 
@@ -3090,6 +3396,11 @@ void GL_PostProcess_Shutdown (void)
 	if (dof_ubo) { GL_ForgetBuffer(dof_ubo); glDeleteBuffers_fp(1, &dof_ubo); dof_ubo = 0; }
 	if (dof_prog) { glDeleteProgram_fp(dof_prog); dof_prog = 0; }
 	if (dof_vao) { R_DeleteVertexArrays(1, &dof_vao); dof_vao = 0; }
+	if (ae_ubo) { GL_ForgetBuffer(ae_ubo); glDeleteBuffers_fp(1, &ae_ubo); ae_ubo = 0; }
+	if (ae_prog) { glDeleteProgram_fp(ae_prog); ae_prog = 0; }
+	if (ae_vao) { R_DeleteVertexArrays(1, &ae_vao); ae_vao = 0; }
+	PP_DeleteAutoExposureTargets ();
+	ae_failed = false;
 	if (pp_vert_ubo) { GL_ForgetBuffer(pp_vert_ubo); glDeleteBuffers_fp(1, &pp_vert_ubo); pp_vert_ubo = 0; }
 	if (pp_frag_ubo) { GL_ForgetBuffer(pp_frag_ubo); glDeleteBuffers_fp(1, &pp_frag_ubo); pp_frag_ubo = 0; }
 	PP_DeleteFBO();
@@ -3263,7 +3574,10 @@ void GL_PostProcess_BeginFrame (void)
 
 /* Apply warp+blur shader to src_tex into the currently-bound framebuffer.
  * Uses identity gamma/contrast/fxaa — 3D-scene effects only. */
-static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, float blur, float scale)
+/* exposure_tex: r_hdr_irisadaptation's 1x1 exposure to multiply the scene
+ * by (End3D, PP_AutoExposureMeasure's), or 0 for none. */
+static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, float blur, float scale,
+				  GLuint exposure_tex)
 {
 	R_SetDepthTest (false);
 	R_SetBlend (false);
@@ -3288,6 +3602,9 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	pp_params.p3[1] = 0.0f;			/* hdr_exposure */
 	pp_params.p3[3] = 0.0f;			/* js_overbright */
 	pp_params.i0[0] = 0;			/* softemu */
+	pp_params.i0[1] = exposure_tex ? 1 : 0;	/* autoexposure */
+	if (exposure_tex)
+		R_BindTextureSlot (PP_EXPOSURE_UNIT, exposure_tex);
 	pp_params.p0[2] = 0.0f;			/* dither */
 	pp_params.p1[3] = 0.0f;			/* fxaa_on */
 	pp_params.p1[0] = scale;		/* scale */
@@ -3338,6 +3655,9 @@ static void PP_BlitWith3DEffects (GLuint src_tex, int w, int h, float warp, floa
 	GL_ImmTexCoord2f(1, 1); GL_ImmVertex2f(1, 1);
 	GL_ImmTexCoord2f(0, 1); GL_ImmVertex2f(0, 1);
 	GL_ImmDraw(GL_QUADS);
+
+	if (exposure_tex)
+		R_BindTextureSlot (PP_EXPOSURE_UNIT, 0);
 
 	R_UseProgram (0);
 
@@ -3544,7 +3864,8 @@ void GL_PostProcess_End3D (void)
 {
 	int native_w, native_h;
 	float warp, blur, scale;
-	qboolean dof_done;
+	qboolean dof_done, exposed;
+	GLuint scene_tex;
 
 	if (!pp_active)
 		return;
@@ -3586,7 +3907,7 @@ void GL_PostProcess_End3D (void)
 			scale = r_scale.value;
 			if (scale < 0.25f) scale = 0.25f;
 			if (scale > 1.0f)  scale = 1.0f;
-			PP_BlitWith3DEffects(pp_copyback_tex, w, h, warp, blur, scale);
+			PP_BlitWith3DEffects(pp_copyback_tex, w, h, warp, blur, scale, 0);
 
 			/* 2D will now draw on top of the already-warped 3D scene.
 			 * Tell EndFrame to skip warp/blur and only apply gamma/FXAA. */
@@ -3629,6 +3950,11 @@ void GL_PostProcess_End3D (void)
 		return;
 	}
 
+	/* The eye adapts to the 3D scene alone, before bloom and the tonemap
+	 * see it: measured here, applied by the copy below. */
+	scene_tex = dof_done ? dof_tex : pp_color_tex;
+	exposed = PP_AutoExposureOn () && PP_AutoExposureMeasure (scene_tex);
+
 	/* Bind composite FBO — 2D will draw into this after we return */
 	R_BindFramebuffer(GL_FRAMEBUFFER, pp_native_fbo);
 	R_SetViewport(0, 0, native_w, native_h);
@@ -3644,8 +3970,11 @@ void GL_PostProcess_End3D (void)
 	{
 		/* Shader blit: apply warp+blur, upscale to native res.
 		 * Identity gamma/contrast/fxaa so only 3D effects are baked in. */
-		PP_BlitWith3DEffects(dof_done ? dof_tex : pp_color_tex, native_w, native_h, warp, blur, scale);
+		PP_BlitWith3DEffects(scene_tex, native_w, native_h, warp, blur, scale,
+				     exposed ? ae_exp_tex[ae_cur] : 0);
 	}
+	else if (exposed)
+		PP_AutoExposureApply (scene_tex, pp_native_fbo, native_w, native_h);
 	else
 	{
 		/* Simple blit: upscale (or same-size copy) with no shader overhead */
@@ -3863,6 +4192,8 @@ apply_shader:
 
 	/* softemu uniforms */
 	pp_params.i0[0] = (int)r_softemu.value;	/* softemu */
+	/* End3D's copy of the scene applied the exposure already. */
+	pp_params.i0[1] = 0;			/* autoexposure */
 	pp_params.p0[3] = lutmax;		/* lutmax */
 	{
 		/* r_softemu_dither_screen scales the master strength, which is what

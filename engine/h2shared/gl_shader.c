@@ -532,6 +532,9 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_BLOOM_UP] = { "bloom_up", RPROG_LINK_PLAIN, {
 		{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },
 		{ PP_FRAG_HEADER, sbloom_up_frag, "sbloom_up.frag" } } },
+	[RPROG_EXPOSURE] = { "exposure", RPROG_LINK_PLAIN, {
+		{ PP_VERT_HEADER, sbloom_vert, "sbloom.vert" },
+		{ PP_FRAG_HEADER, sexposure_frag, "sexposure.frag" } } },
 	[RPROG_OIT_RESOLVE] = { "oit_resolve", RPROG_LINK_PLAIN, {
 		{ PP_VERT_HEADER, soit_resolve_vert, "soit_resolve.vert" },
 		{ PP_FRAG_HEADER, soit_resolve_frag, "soit_resolve.frag" } } },
