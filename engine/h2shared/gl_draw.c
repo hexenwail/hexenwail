@@ -60,6 +60,12 @@ unsigned int	SHIFT_a;
 qboolean	draw_reinit = false;
 
 static cvar_t	gl_picmip = {"gl_picmip", "0", CVAR_NONE};
+/* Ironwail's texture-size cap (gl_texmgr.c), a low-VRAM knob: 0 is the
+ * driver's limit, anything else is rounded up to a power of two and caps
+ * every upload under the driver's.  Not the gl_max_size int, which is the
+ * cap this works out (GL_ApplyMaxSize).  Like gl_picmip it reaches textures
+ * as they are next uploaded: a map load or vid_restart.  GitHub #1274. */
+static cvar_t	gl_max_size_cvar = {"gl_max_size", "0", CVAR_NONE};
 #ifdef __SSE2__
 /* Ironwail's r_simd, uhexen2-a5nn.11.  Only exists on a build that HAS a SIMD
  * path to switch off, which upstream also does (#if defined(USE_SIMD)); a cvar
@@ -542,6 +548,43 @@ static void Draw_SetUIFilter (const gltexture_t *glt)
 	GLint filter = (mode > 0 || (mode < 0 && (glt->flags & TEX_LINEAR))) ? GL_LINEAR : GL_NEAREST;
 
 	R_TexSetFilter (GL_TEXTURE_2D, glt->texnum, filter, filter);
+}
+
+/*
+===============
+GL_ApplyMaxSize
+
+gl_max_size, the int every upload is capped by, from the driver's limit and
+the gl_max_size cvar -- Ironwail's TexMgr_SafeTextureSize, worked out once
+here instead of per upload.  Called whenever either input changes: GL_Init
+(both backends) and the cvar's callback.  The lightmap atlas asks the driver's
+limit itself (gl_hardware_max_size), since a lightmap page is not a texture
+the cap can shrink.
+===============
+*/
+void GL_ApplyMaxSize (void)
+{
+	float	v = gl_max_size_cvar.value;
+	int	size = gl_hardware_max_size;
+
+	/* compared as a float first: (int) of 1e30 or a NaN is undefined */
+	if (v >= 1 && v < size)
+	{
+		int	cap = (int) v;
+		int	pad = 1;
+
+		while (pad < cap)
+			pad <<= 1;
+		if (pad < size)
+			size = pad;
+	}
+	gl_max_size = size;
+}
+
+static void GL_MaxSize_f (cvar_t *var)
+{
+	(void) var;
+	GL_ApplyMaxSize ();
 }
 
 /* Change existing samplers, not the cached textures or their static slots. */
@@ -1353,6 +1396,9 @@ void Draw_Init (void)
 	if (!draw_reinit)
 	{
 		Cvar_RegisterVariable (&gl_picmip);
+		Cvar_RegisterVariable (&gl_max_size_cvar);
+		Cvar_SetCallback (&gl_max_size_cvar, GL_MaxSize_f);
+		GL_ApplyMaxSize ();	/* a value set before registration */
 #ifdef __SSE2__
 		Cvar_RegisterVariable (&r_simd);
 #endif
@@ -3411,6 +3457,11 @@ static void GL_Upload8_EmbeddedMips (byte *data, gltexture_t *glt)
 	start_mip = gl_picmip.integer;
 	if (start_mip < 0) start_mip = 0;
 	if (start_mip > 3) start_mip = 3;
+	/* gl_max_size drops whole levels, as in GL_UploadCompressed; the caller
+	 * sends anything mip 3 cannot fit to GL_Upload32's resample instead. */
+	while (start_mip < 3 &&
+	       ((glt->width >> start_mip) > gl_max_size || (glt->height >> start_mip) > gl_max_size))
+		start_mip++;
 
 	/* walk to starting mip data pointer and dimensions */
 	mip_ptr = data;
@@ -3625,6 +3676,7 @@ static void GL_Upload8 (byte *data, gltexture_t *glt)
 	if (r_embeddedmipmaps.integer
 	    && (glt->flags & TEX_EMBEDDED_MIPS)
 	    && (glt->flags & TEX_MIPMAP)
+	    && (glt->width >> 3) <= gl_max_size && (glt->height >> 3) <= gl_max_size
 	    && !(glt->flags & (TEX_ALPHA|TEX_TRANSPARENT|TEX_HOLEY|TEX_SPECIAL_TRANS|TEX_FENCE)))
 	{
 		Hunk_FreeToLowMark(mark);

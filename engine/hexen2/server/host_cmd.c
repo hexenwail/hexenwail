@@ -162,6 +162,45 @@ static void Host_Noclip_f (void)
 	}
 }
 
+/*
+==================
+Host_Fly_f
+
+Ironwail's fly: toggle MOVETYPE_FLY, or set it with `fly 1` / `fly 0`.  Only
+the movetype changes, as upstream; Raven's own flight cheat (impulse 39,
+player_fly in impulse.hc) also gives a 100 upward push and a hover bob, and
+the Ring of Flight keeps its own timer, which still ends in MOVETYPE_WALK.
+Neither is touched here, so the three can be mixed without one stranding the
+other.  Cheat-gated like noclip and impulse 39, not like upstream's
+deathmatch-only test: single player, skill <= 2.  GitHub #1274.
+==================
+*/
+static void Host_Fly_f (void)
+{
+	qboolean	on;
+
+	if (cmd_source == src_command)
+		return;
+
+	if (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)
+		return;
+
+	switch (Cmd_Argc())
+	{
+	case 1:
+		on = (sv_player->v.movetype != MOVETYPE_FLY);
+		break;
+	case 2:
+		on = (atof (Cmd_Argv(1)) != 0);
+		break;
+	default:
+		SV_ClientPrintf (0, "fly [value] : toggle fly mode. values: 0 = off, 1 = on\n");
+		return;
+	}
+	sv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_WALK;
+	SV_ClientPrintf (0, "flymode %s\n", on ? "ON" : "OFF");
+}
+
 
 /*
 ==================
@@ -1796,6 +1835,7 @@ void Host_InitCommands (void)
 	Cmd_AddCommand ("name", Host_Name_f);
 	Cmd_AddCommand ("playerclass", Host_Class_f);
 	Cmd_AddCommand ("noclip", Host_Noclip_f);
+	Cmd_AddCommand ("fly", Host_Fly_f);
 	Cmd_AddCommand ("say", Host_Say_f);
 	Cmd_AddCommand ("say_team", Host_Say_Team_f);
 	Cmd_AddCommand ("tell", Host_Tell_f);

@@ -1231,6 +1231,26 @@ not moved.
 position of each sliding shot. `cl_muzzle_debug 2` does the same and, for
 testing only, treats a local game as if its server were remote.
 
+## Gun height, texture cap, frame sync and fly
+
+Four settings with Ironwail's names and meanings (#1274):
+
+- `r_viewmodel_quake` (default `1`, saved): raises the weapon a little at
+  `viewsize` 80 to 140, the way Hexen II always has. `0` turns that off, which
+  is Ironwail's default look.
+- `gl_max_size` (default `0`): the largest texture size the engine uploads. `0`
+  is whatever the driver allows; any other value is rounded up to a power of
+  two, so `gl_max_size 256` keeps every texture at 256x256 or smaller. It saves
+  video memory on small cards and takes effect at the next map load or
+  `vid_restart`. Lightmaps are not affected.
+- `gl_finish` (default `0`): `1` waits for the GPU to finish the previous frame
+  before drawing the next one. That can cut input lag when the GPU is the
+  bottleneck, at some cost in frame rate. Under `-gpu` it waits for every frame
+  in flight.
+- `fly`, `fly 1`, `fly 0`: toggle flying, or turn it on or off, in single player
+  at skill 0 to 2, like `noclip`. It sets nothing else, so Raven's own flight
+  cheat (`impulse 39`) and the Ring of Flight still behave as they always have.
+
 ## Server tick rate
 
 The server and physics run at 72 Hz, set by `sv_physfps` (default `72`, clamped

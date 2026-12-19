@@ -258,7 +258,9 @@ extern	qboolean	r_envmap;	/* drawing a cube face, not the player view */
 extern	glmode_t	gl_texmodes[NUM_GL_FILTERS];
 
 /* hardware-caps related globals */
-extern	GLint		gl_max_size;
+extern	GLint		gl_max_size;		/* upload cap: the driver's, or the gl_max_size cvar's */
+extern	GLint		gl_hardware_max_size;	/* GL_MAX_TEXTURE_SIZE, or RG_MaxTextureSize under -gpu */
+void	GL_ApplyMaxSize (void);			/* gl_max_size from the two (#1274) */
 extern	GLfloat		gl_max_anisotropy;
 extern	int		gl_max_samples;	/* GL_MAX_SAMPLES; bounds both the Options
 					 * picker and the scene FBO's sample count */
@@ -505,6 +507,7 @@ extern	cvar_t	r_alphasort;
 extern	cvar_t	r_vm_watch;	/* log viewmodel draw-state transitions (uhexen2-ac4c) */
 extern	cvar_t	r_external_textures;
 extern	cvar_t	r_texture_streaming;
+extern	cvar_t	gl_finish;
 void R_TextureExternal_Deprecated (cvar_t *var);	/* uhexen2-yz1b */
 extern	cvar_t	r_texture_external;
 extern	cvar_t	r_texture_external_hud;

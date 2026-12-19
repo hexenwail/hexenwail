@@ -60,7 +60,7 @@ qboolean RG_PointsUnsized (void);
 qboolean RG_VulkanLargePoints (void);
 /* renderer_status's word for how the square particles draw. */
 const char *RG_PointsModeName (void);
-/* gl_max_size under -gpu: the largest 2D texture dimension the device's
+/* gl_hardware_max_size under -gpu: the largest 2D texture dimension the device's
  * backend guarantees.  GL_Init_NullGL's only source for it; the null GL
  * table's GL_MAX_TEXTURE_SIZE is a placeholder (#513). */
 int	RG_MaxTextureSize (void);
@@ -306,6 +306,8 @@ qboolean RG_TargetFormatBlends (GLenum internalformat);
 
 /* gl_vidsdl.c GL_BeginRendering: the frame's render target size. */
 void	RG_BeginFrame (int width, int height);
+/* gl_rmain.c R_RenderView, under gl_finish: wait out the frames in flight. */
+void	RG_Finish (void);
 
 /* gl_vidsdl.c GL_Init_NullGL: the scene's depth target has a stencil
  * aspect, so have_stencil is true and the sky pre-pass and the stencilled

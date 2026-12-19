@@ -506,6 +506,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_pointfile_depthtest);
 	Cvar_RegisterVariable (&r_speeds);
 	{ extern cvar_t r_speeds_gpufinish; Cvar_RegisterVariable (&r_speeds_gpufinish); }
+	Cvar_RegisterVariable (&gl_finish);
 	Cvar_RegisterVariable (&r_wholeframe);
 	Cvar_RegisterVariable (&r_alphasort);
 	Cvar_RegisterVariable (&r_vm_watch);

@@ -318,6 +318,7 @@ typedef struct { int width, height, flags, wateralpha; } gltexture_t;
 static unsigned int d_8to24table[256], gl_quakepalette[256], pixels[4];
 static int ColorIndex[16], ColorPercent[16];
 static cvar_t r_embeddedmipmaps;
+static int gl_max_size = 16384;	/* the embedded-mip path's fit test (#1274) */
 #define Hunk_LowMark() 0
 #define Hunk_AllocName(n,name) pixels
 #define Hunk_FreeToLowMark(mark) assert((mark) == 0)
