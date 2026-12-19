@@ -69,6 +69,9 @@ jobs:
       - name: Mods > Quake finds Steam, GOG and Epic Quake installs
         run: python3 tools/test_quake_store.py
 
+      - name: The 2021 rerelease runs Quake maps and only Quake maps
+        run: python3 tools/test_quake_rerelease.py
+
       - name: Music Type menu states map to fixed cvar pairs
         run: python3 tools/test_music_type_cycle.py
 

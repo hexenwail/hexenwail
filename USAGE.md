@@ -80,9 +80,15 @@ overrides an earlier one. Registered Quake's `PAK1.PAK` brings episodes
 "Found Quake (registered)" when the PAKs hold id's `gfx/pop.lmp`, the
 same check Quake makes. A path to `PAK0.PAK` mounts its siblings as
 well; a PAK with any other name is mounted alone. The 2021 rerelease's
-`id1` (its single `pak0.pak` holds all four episodes) is not supported
-yet (#1191), so point at the original `id1`. Steam keeps it beside the
-`rerelease` folder.
+`id1` (its single `pak0.pak` holds all four episodes) runs **Quake maps**
+only, since that mode plays Hexen II's own gamecode on Quake's maps. The
+other modes run the rerelease's `progs.dat`, which needs the rerelease's
+extension builtins and localised text, not supported yet (#1191). The menu
+says "2021 rerelease: Quake maps only", and "2021 rerelease: not supported"
+under any other mode; the command line refuses `-quakeprogs`,
+`-quakecross` and `-quakeplayer` with a rerelease `pak0.pak`. For those
+modes, point at the original `id1`. Steam keeps it beside the `rerelease`
+folder.
 
 Nothing has to be typed for that layout, and a copied Hexen II folder
 keeps finding Quake. The menu shows the `PAK0.PAK` it found. If Quake is
@@ -113,8 +119,8 @@ Quake's is used. The menu says which one it found, for example
 "Found Quake (Steam)", and typing a path still overrides it. Only the
 path is used: nothing is copied. `-steam`, `-gog` or `-epic` searches
 only that store, and `-nosteam`, `-nogog` or `-noepic` (`-noegs`) skips
-it. A rerelease is picked only when no original is found, and is then
-refused as above. The dedicated servers do not search: they take the PAK
+it. A rerelease is picked only when no original is found, and then runs
+Quake maps only, as above. The dedicated servers do not search: they take the PAK
 from `-quakemaps`.
 
 Pick a mode to switch the whole game to it, the same way picking a mod

@@ -37,7 +37,7 @@
 //   first candidate whose PAK0.PAK is Quake's (pak_quake) is used.
 // - Every original install is tried before any rerelease, and a rerelease
 //   pak0 (one holding maps/e2m1.bsp) is taken only when no original is
-//   found: the Quake modes refuse it (#1191).
+//   found: only Quake maps runs on it so far (#1191).
 // - Every valid Steam folder is tried, not only the first: native and
 //   Flatpak Steam can both exist, with Quake in either.
 // - A Steam manifest with no installdir is a miss.  Ironwail's
@@ -265,7 +265,8 @@ fn le32(b: &[u8]) -> i64 {
 
 /// pak_quake's answers, worst first, so pick can rank by them.
 pub const PAK_NOT_QUAKE: c_int = 0;
-/// The 2021 rerelease's pak0: Quake's, but the Quake modes refuse it (#1191).
+/// The 2021 rerelease's pak0: Quake's, but only Quake maps runs on it so far
+/// (#1191).
 pub const PAK_RERELEASE: c_int = 1;
 /// id's original pak0, shareware or registered.
 pub const PAK_ORIGINAL: c_int = 2;
@@ -972,8 +973,8 @@ pub const NO_CANDIDATE: Candidate = Candidate { dir: [0; PATH_MAX], from: FROM_N
 /// folder, then the original Quake from Steam and GOG, then the 2021
 /// rerelease from Steam, GOG and Epic -- COM_InitBaseDir's store order
 /// within each flavour, as Ironwail fills `original` and `remastered`.
-/// Every original comes first because the Quake modes refuse the
-/// rerelease's pak0 (#1191); it is still found, so the menu can say so.
+/// Every original comes first because only Quake maps runs on the
+/// rerelease's pak0 so far (#1191); it is still found, for that mode.
 /// Only the places in `search`.  Folders, each one find_pak0 searches; a
 /// store appears only when its records name an install.
 pub unsafe fn candidates(basedir: *const c_char, roots: &Roots, search: u32, out: &mut [Candidate]) -> usize {
