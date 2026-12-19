@@ -31,6 +31,7 @@
 #include "r_local.h"	/* MAXALIASVERTS, ALIAS_BASE_SIZE_RATIO */
 #include "mod_placeholder.h"
 #include "mod_alias_glow.h"
+#include "bspx.h"
 
 /* gl_model.h's alias caps, mirrored: this loader must refuse the same
  * models the GL one does, or a map/model that is safe on one renderer
@@ -561,6 +562,9 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name)
 */
 
 static byte	*mod_base;
+/* The BSPX directory of the BSP being loaded (#1304 L4): points into the
+ * load buffer, so it lives only as long as Mod_LoadBrushModel does. */
+static bspx_t	mod_bspx;
 
 
 /*
@@ -885,6 +889,18 @@ static void Mod_LoadLighting (lump_t *l)
 {
 	if (!l->filelen)
 	{
+		/* light -novanilla writes no white lump, only BSPX RGBLIGHTING
+		 * (#1304 L4); make the white one from it, as the compiler
+		 * would have. */
+		const byte	*rgb;
+		long		n = BSPX_RGBLighting (&mod_bspx, 0, &rgb);
+
+		if (n > 0)
+		{
+			loadmodel->lightdata = (byte *) Hunk_AllocName (n, "light");
+			BSPX_RGBToMono (rgb, loadmodel->lightdata, n);
+			return;
+		}
 		loadmodel->lightdata = NULL;
 		return;
 	}
@@ -2167,6 +2183,11 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 				   filesize);
 	}
 
+	if (BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,
+			HEADER_LUMPS) == BSPX_BAD)
+		Con_Printf ("%s: BSPX lump directory runs past the end of the file; ignored\n",
+			    mod->name);
+
 // load into heap
 	Mod_LoadVertexes (&header->lumps[LUMP_VERTEXES]);
 	Mod_LoadEdges (&header->lumps[LUMP_EDGES], bsp2);
@@ -2275,6 +2296,9 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 			mod = loadmodel;
 		}
 	}
+
+	/* The directory points into the load buffer, which the caller frees. */
+	memset (&mod_bspx, 0, sizeof(mod_bspx));
 }
 
 /*

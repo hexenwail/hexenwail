@@ -36,6 +36,7 @@
 #include "texteff.h"		/* TextEff_AnimSurfaceClass (#809) */
 #include "gl_texteff.h"		/* R_TextEff_Apply for per-map packs */
 #include "mdl_warp_math.h"
+#include "bspx.h"
 
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
@@ -1043,6 +1044,12 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name)
 */
 
 static byte	*mod_base;
+/* The BSPX directory of the BSP being loaded (#1304 L4): points into the
+ * load buffer, so it lives only as long as Mod_LoadBrushModel does. */
+static bspx_t	mod_bspx;
+/* How many RGB samples Mod_LoadLighting left in loadmodel->lightdata, so
+ * Mod_LoadFaces can keep every face's lightmap inside them. */
+static long	mod_lightsamples;
 unsigned int gl_quakepalette[256];
 static GLuint Mod_LoadFullbrightTexture (const char *, const byte *, int, int, int);
 
@@ -1686,6 +1693,110 @@ qboolean Mod_MaterialMapsPresent (void)
 
 /*
 =================
+Mod_BlendColoredLight
+
+gl_coloredlight 2: brightens coloured samples that are dimmer than the white
+lump says the same luxel is, and never lets a channel under min_light.
+=================
+*/
+static void Mod_BlendColoredLight (byte *rgb, const byte *mono, long count)
+{
+	int	min_light = 8;
+	long	k;
+	int	r, g, b;
+	float	l2lc = 0;
+	float	lc = 0;
+	float	li = 0;
+
+	for (k = 0; k < count; k++, rgb += 3)
+	{
+		// set some minimal light level
+		r = q_max(rgb[0], min_light);
+		g = q_max(rgb[1], min_light);
+		b = q_max(rgb[2], min_light);
+
+		// compute brightness of colored ligths present in .lit file
+		lc = (r + g + b) / 3.0f;
+		li = (float) mono[k];
+		if (li == 0)
+			li = min_light;
+		if (lc == 0)
+			lc = min_light;
+
+		// compute light amplification level
+		l2lc = li / lc;
+		if (l2lc < 1.5f)
+			l2lc = 1.0f;
+
+		// update colors
+		rgb[0] = (byte) q_min (q_max(ceil(r*l2lc), min_light), 255);
+		rgb[1] = (byte) q_min (q_max(ceil(g*l2lc), min_light), 255);
+		rgb[2] = (byte) q_min (q_max(ceil(b*l2lc), min_light), 255);
+	}
+}
+
+/*
+=================
+Mod_LoadBSPXLighting
+
+The BSPX RGBLIGHTING lump (#1304 L4): what a .lit holds, inside the BSP.  A
+.lit beside the map is read first and wins, as in FTEQW (gl_model.c
+Mod_LoadLighting: the lump is looked for only when no .lit loaded): a .lit is
+how a map's lighting is replaced without recompiling it, so it has to be able
+to override what the compiler put in.  Returns false to fall through to the
+white lump.
+=================
+*/
+static qboolean Mod_LoadBSPXLighting (lump_t *l)
+{
+	const byte	*rgb;
+	long		i, n = BSPX_RGBLighting (&mod_bspx, l->filelen, &rgb);
+
+	if (n < 0)
+	{
+		long	size;
+
+		BSPX_FindLump (&mod_bspx, "RGBLIGHTING", &size);
+		Con_Printf ("%s: BSPX RGBLIGHTING is %ld bytes, not %ld; ignored\n",
+			    loadmodel->name, size, 3L * l->filelen);
+		return false;
+	}
+	if (!n)
+		return false;
+	/* White light was asked for, and the map has its own. */
+	if (!gl_coloredlight.integer && l->filelen)
+		return false;
+
+	loadmodel->lightdata = (byte *) Hunk_AllocName (n * 3, "light");
+	mod_lightsamples = n;
+	if (!gl_coloredlight.integer)
+	{	/* light -novanilla wrote no white lump: make it, as the
+		 * compiler would have (BSPX_RGBToMono), then expand it */
+		byte	*out = loadmodel->lightdata;
+		const byte	*mono = out + n * 2;	/* expanded front to back, as
+							 * below: never overrun */
+
+		BSPX_RGBToMono (rgb, out + n * 2, n);
+		for (i = 0; i < n; i++, out += 3)
+			out[0] = out[1] = out[2] = mono[i];
+		Con_DPrintf ("Loaded white light from BSPX RGBLIGHTING\n");
+		return true;
+	}
+
+	memcpy (loadmodel->lightdata, rgb, n * 3);
+	loadmodel->haslit = true;
+	if (gl_coloredlight.integer == 2 && l->filelen)
+	{
+		Mod_BlendColoredLight (loadmodel->lightdata, mod_base + l->fileofs, n);
+		Con_DPrintf ("Blended BSPX RGBLIGHTING and white light.\n");
+	}
+	else
+		Con_DPrintf ("Loaded colored light from BSPX RGBLIGHTING\n");
+	return true;
+}
+
+/*
+=================
 Mod_LoadLighting
 =================
 */
@@ -1704,6 +1815,7 @@ static void Mod_LoadLighting (lump_t *l)
 	gl_coloredstatic = gl_coloredlight.integer;
 
 	loadmodel->lightdata = NULL;
+	mod_lightsamples = 0;
 
 	if (gl_coloredlight.integer)
 	{	// LordHavoc: check for a .lit file
@@ -1731,7 +1843,9 @@ static void Mod_LoadLighting (lump_t *l)
 			Con_DPrintf("ignored %s from a gamedir with lower priority\n", litfilename);
 			goto _load_internal;
 		}
-		if (data[0] != 'Q' || data[1] != 'L' || data[2] != 'I' || data[3] != 'T')
+		/* litsize >= 8 before the header is read: a .lit shorter than
+		 * its own header would be read past its end. */
+		if (litsize < 8 || data[0] != 'Q' || data[1] != 'L' || data[2] != 'I' || data[3] != 'T')
 		{
 			Hunk_FreeToLowMark(mark);
 			Con_Printf("Corrupt .lit file (old version?), ignoring\n");
@@ -1771,66 +1885,33 @@ static void Mod_LoadLighting (lump_t *l)
 		if (gl_coloredlight.integer == 1)
 		{
 			loadmodel->lightdata = data + 8;
+			mod_lightsamples = (litsize - 8) / 3;
 			return;
 		}
 		else if (!l->filelen)
 		{
 			loadmodel->lightdata = data + 8;
+			mod_lightsamples = (litsize - 8) / 3;
 			Con_Printf("No white light data. Using colored only\n");
 			return;
 		}
 		else	// experimental blend code for gl_coloredlight.integer == 2
 		{
-			int	min_light = 8;
-			int	k = 0;
-			int	j, r, g, b;
-			float	l2lc = 0;
-			float	lc = 0;
-			float	li = 0;
-
-			// allocate memory and load light data from .bsp
-			mark = Hunk_LowMark();
-			loadmodel->lightdata = (byte *) Hunk_AllocName (l->filelen, "light");
-			memcpy (loadmodel->lightdata, mod_base + l->fileofs, l->filelen);
-
-			for (i = 0, j = 0, k = 0; i < l->filelen * 3; i += 3, j += 3)
-			{
-				// set some minimal light level
-				r = q_max(data[8+i  ], min_light);
-				g = q_max(data[8+i+1], min_light);
-				b = q_max(data[8+i+2], min_light);
-
-				// compute brightness of colored ligths present in .lit file
-				lc = (r + g + b) / 3.0f;
-				li = (float) loadmodel->lightdata[k];
-				if (li == 0)
-					li = min_light;
-				if (lc == 0)
-					lc = min_light;
-
-				// compute light amplification level
-				l2lc = li / lc;
-				if (l2lc < 1.5f)
-					l2lc = 1.0f;
-
-				// update colors
-				data[8+j]   = (byte) q_min (q_max(ceil(r*l2lc), min_light), 255);
-				data[8+j+1] = (byte) q_min (q_max(ceil(g*l2lc), min_light), 255);
-				data[8+j+2] = (byte) q_min (q_max(ceil(b*l2lc), min_light), 255);
-				k++;
-			}
-			Hunk_FreeToLowMark(mark);
-
+			Mod_BlendColoredLight (data + 8, mod_base + l->fileofs, l->filelen);
 			loadmodel->lightdata = data + 8;
+			mod_lightsamples = l->filelen;
 			Con_DPrintf("Blended colored and white light.\n");
 			return;
 		}
 	}
   _load_internal:
+	if (Mod_LoadBSPXLighting (l))
+		return;
 	// no .lit found, expand the white lighting data to color
 	if (!l->filelen)
 		return;
 	loadmodel->lightdata = (byte *) Hunk_AllocName (l->filelen*3, "light");
+	mod_lightsamples = l->filelen;
 	in = loadmodel->lightdata + l->filelen*2; // place the file at the end, so it will not be overwritten until the very last write
 	out = loadmodel->lightdata;
 	memcpy (in, mod_base + l->fileofs, l->filelen);
@@ -2175,6 +2256,39 @@ static void CalcSurfaceExtents (msurface_t *s)
 
 
 /*
+================
+Mod_FaceSamples
+
+A face's lightmap is smax * tmax samples for each of its styles, read by
+R_BuildLightMap and R_LightPoint without a bound.  One that runs past the
+lightdata gets none (#1304 L4): the samples may come from a BSPX lump now,
+and no map's own offsets may make the renderer read outside what was loaded.
+Every face of the 78 retail and mission-pack maps passes.
+================
+*/
+static byte *Mod_FaceSamples (const msurface_t *s, int lightofs)
+{
+	long long	size;	/* a TEX_SPECIAL face's extents are unbounded */
+	int	maps;
+
+	if (lightofs == -1)
+		return NULL;
+	if (!loadmodel->lightdata)	/* never read: R_BuildLightMap checks first */
+		return loadmodel->lightdata + (lightofs * 3);
+
+	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255; maps++)
+		;
+	size = (long long)((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1) * maps;
+	if (lightofs < 0 || lightofs > mod_lightsamples || size > mod_lightsamples - lightofs)
+	{
+		Con_DPrintf ("%s: a face lightmap at %d runs outside the %ld light samples\n",
+			     loadmodel->name, lightofs, mod_lightsamples);
+		return NULL;
+	}
+	return loadmodel->lightdata + (lightofs * 3);
+}
+
+/*
 =================
 Mod_LoadFaces
 =================
@@ -2227,15 +2341,7 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 	// lighting info
 		for (i = 0; i < MAXLIGHTMAPS; i++)
 			out->styles[i] = in->styles[i];
-		i = LittleLong(in->lightofs);
-		if (i == -1)
-		{
-			out->samples = NULL;
-		}
-		else
-		{
-			out->samples = loadmodel->lightdata + (i * 3);
-		}
+		out->samples = Mod_FaceSamples (out, LittleLong(in->lightofs));
 
 	// set the drawing flags flag
 		Mod_SetDrawingFlags(out);
@@ -2279,15 +2385,7 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 	// lighting info
 		for (i = 0; i < MAXLIGHTMAPS; i++)
 			out->styles[i] = in->styles[i];
-		i = LittleLong(in->lightofs);
-		if (i == -1)
-		{
-			out->samples = NULL;
-		}
-		else
-		{
-			out->samples = loadmodel->lightdata + (i * 3);
-		}
+		out->samples = Mod_FaceSamples (out, LittleLong(in->lightofs));
 
 	// set the drawing flags flag
 		Mod_SetDrawingFlags(out);
@@ -3123,6 +3221,32 @@ static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs)
 
 /*
 =================
+Mod_SetupBSPX
+
+Finds the BSPX directory (#1304 L4), after the header's lumps have been
+swapped and bounds-checked.
+=================
+*/
+static void Mod_SetupBSPX (const qmodel_t *mod, const void *buffer, long filesize,
+			   const dheader_t *header)
+{
+	switch (BSPX_Setup (&mod_bspx, buffer, filesize,
+			    (const int *) header->lumps, HEADER_LUMPS))
+	{
+	case BSPX_OK:
+		Con_DPrintf ("%s: %d BSPX lumps\n", mod->name, mod_bspx.numlumps);
+		break;
+	case BSPX_BAD:
+		Con_Printf ("%s: BSPX lump directory runs past the end of the file; ignored\n",
+			    mod->name);
+		break;
+	case BSPX_NONE:
+		break;
+	}
+}
+
+/*
+=================
 Mod_LoadBrushModel
 =================
 */
@@ -3177,6 +3301,8 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 				   __thisfunc__, mod->name, i, l->fileofs, l->filelen,
 				   filesize);
 	}
+
+	Mod_SetupBSPX (mod, buffer, filesize, header);
 
 // load into heap
 	/* Mod_SetDrawingFlags raises this while reading the faces below; a
@@ -3320,6 +3446,9 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 			mod = loadmodel;
 		}
 	}
+
+	/* The directory points into the load buffer, which the caller frees. */
+	memset (&mod_bspx, 0, sizeof(mod_bspx));
 }
 
 /*

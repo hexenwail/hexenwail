@@ -880,6 +880,36 @@ used; the engine builds any needed mipmaps.
 take a compressed source. They are uploaded unmipped at their native size,
 which is exactly the case block compression damages most.
 
+## Coloured map lighting: `.lit` files and BSPX lumps
+
+A map's coloured lighting can come from two places:
+
+- a `.lit` file beside the map (`maps/demo1.lit` for `maps/demo1.bsp`), from
+  the same game folder as the map or one searched before it;
+- an `RGBLIGHTING` lump inside the map itself, which `light -bspx` or
+  `light -bspxlit` from ericw-tools writes. Lumps like this are called
+  BSPX lumps. They sit after the map's normal data, so an engine that does
+  not know them still loads the map.
+
+If both are there, the `.lit` file wins, as it does in FTEQW. That lets you
+replace a map's lighting without recompiling the map. A `.lit` or lump of the
+wrong size for the map is ignored, and the console says so.
+
+`gl_coloredlight` picks what is drawn:
+
+| `gl_coloredlight` | With a `.lit` or `RGBLIGHTING` |
+|---|---|
+| `0` | white light from the map. A map compiled with `light -novanilla` has no white light, so it is made from the coloured light: each spot takes its brightest colour channel, which is what the compiler writes as white light. |
+| `1` (default) | the coloured light as it is |
+| `2` | the coloured light, brightened where it is dimmer than the map's white light |
+
+The 8-bit software renderer in the web build draws white light only. On a
+`-novanilla` map it makes the white light the same way.
+
+`tools/bspx_tool.py` lists a map's BSPX lumps. It can also put a `.lit` file
+into a map (`add-lit MAP.bsp MAP.lit OUT.bsp`) or remove the white lighting,
+as `-novanilla` would.
+
 ## Moving settings from jsHexen2
 
 Start with a clean Hexenwail config. Copy individual settings you want,

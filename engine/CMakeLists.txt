@@ -852,6 +852,8 @@ set(COMMON_SOURCES
     ${COMMONDIR}/localization.c
     ${COMMONDIR}/debuglog.c
     ${COMMONDIR}/host_string.c
+    # The BSPX lump directory every BSP loader reads (#1304 L4).
+    ${COMMONDIR}/bspx.c
     ${COMMONDIR}/cfgfile.c
     ${COMMONDIR}/common.c
     ${COMMONDIR}/sys_exedir.c
@@ -1856,6 +1858,7 @@ else()
         ${COMMONDIR}/miniz.c
         ${COMMONDIR}/host_string.c
         ${COMMONDIR}/sv_model.c
+        ${COMMONDIR}/bspx.c
         ${COMMONDIR}/pr_cmds.c
         ${COMMONDIR}/pr_edict.c
         ${COMMONDIR}/pr_exec.c
