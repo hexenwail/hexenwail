@@ -299,16 +299,21 @@ vec3 ClusteredDlightMat(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec) {
             lm = max(lm + add, vec3(0.0));
         }
     }
-    /* R_BuildLightMap clamps the blocklight sum at 255 before it reaches the
-     * atlas, so the CPU path cannot exceed a full lightmap either.  Matching
-     * it keeps the A/B honest.  There IS headroom to be had here -- nothing
-     * forces a GPU-evaluated light through an 8-bit texel -- but taking it
-     * would be a brightness change dressed up as a port. */
+    /* R_BuildLightMap brings the blocklight sum under 255 before it reaches
+     * the atlas, so the CPU path cannot exceed a full lightmap either.
+     * Matching it keeps the A/B honest.  There IS headroom to be had here --
+     * nothing forces a GPU-evaluated light through an 8-bit texel -- but
+     * taking it would be a brightness change dressed up as a port.
+     *
+     * Both scale the sum as a whole, not channel by channel (lm_ceiling.h):
+     * clipping only the channel that overflows turns an orange torch on an
+     * orange-lit wall yellow-green (#1310). */
     if (!folded) lm = RtFold(lm, rtsum, rtspec, m, spec);
+    float peak = max(1.0, max(lm.r, max(lm.g, lm.b)));
     /* MaterialShade weights its highlight by the clamped light; so does
      * this, in proportion. */
-    spec /= max(1.0, max(lm.r, max(lm.g, lm.b)));
-    return min(lm, vec3(1.0));
+    spec /= peak;
+    return lm / peak;
 }
 
 /* The texel's material, for ClusteredDlightMat: the frame and the reads

@@ -32,6 +32,7 @@
 #include "gl_postprocess.h"
 #include "gl_lightcluster.h"
 #include "r_dlightmark.h"
+#include "lm_ceiling.h"
 #include "texteff.h"
 #include "gl_texteff.h"		/* R_TextEff_BindWorldTexture (#809) */
 
@@ -755,12 +756,9 @@ store:
 			{
 				for (j = 0; j < smax; j++)
 				{
-					q = blcr[0] >> lmshift; if (q > 255) q = 255;
-					r = blcr[1] >> lmshift; if (r > 255) r = 255;
-					s = blcr[2] >> lmshift; if (s > 255) s = 255;
-					dest[0] = q;
-					dest[1] = r;
-					dest[2] = s;
+					/* scaled as a whole past 255, not per
+					 * channel: lm_ceiling.h, #1310 */
+					LM_CeilLuxel (blcr, lmshift, dest);
 					dest[3] = lm_alpha;
 					dest += 4;
 					blcr += 3;

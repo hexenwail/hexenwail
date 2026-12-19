@@ -560,8 +560,8 @@ def check_pins():
          r"folded = true;\s*\}\s*float pdist",
          "a map light adds its styled term to rtsum, and the sum is folded in before the first dynamic light"),
         (r"if \(!folded\) lm = RtFold\(lm, rtsum, rtspec, m, spec\);\s*"
-         r"spec /= max\(1\.0, max\(lm\.r, max\(lm\.g, lm\.b\)\)\);\s*return min\(lm, vec3\(1\.0\)\);",
-         "a frame of map lights only folds at the end, before the clamp"),
+         r"float peak = max\(1\.0, max\(lm\.r, max\(lm\.g, lm\.b\)\)\);\s*spec /= peak;\s*return lm / peak;",
+         "a frame of map lights only folds at the end, before the ceiling (#1310)"),
         (r"if \(!m\.on\) return max\(lm \+ rtsum \* u_dlight_scale, u_rtmin\);",
          "with no material the fold is slice 2's: the sum scaled, with the minlight floor"),
     ):

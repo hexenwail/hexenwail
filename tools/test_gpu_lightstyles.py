@@ -17,7 +17,7 @@ Held here:
   - both world fragment shaders (engine/shaders, #450 W2) apply the sum
     after sampling and right before the clustered dlight add, desktop only
     (#ifndef GL_ES, where the ES tier has no SSBO), scale by u_lmstyles.y
-    (WorldFrag) and clamp at 1 (lmstyles.inc);
+    (WorldFrag) and scale the sum under 1 as a whole (lmstyles.inc, #1310);
   - the mode is settled once per frame after the cluster update, into the
     world frame record every world draw copies into WorldFrag;
   - the rebuild skips SURF_DRAWTILED only, so lit liquids are rebuilt too.
@@ -120,8 +120,9 @@ for frag in ("sworld_frag", "sworld_opaque_frag"):
         errors.append(f"{frag}.glsl: the style sum must come right before the clustered dlight add, desktop only")
 if not re.search(r"#define\s+u_lmstyles\s+u_wflmstyles\.xy\n", (SH / "world.inc").read_text()):
     errors.append("world.inc: u_lmstyles must be WorldFrag's u_wflmstyles.xy")
-if "    return vec4(min(l * u_lmstyles.y, vec3(1.0)), 1.0);\n" not in (SH / "lmstyles.inc").read_text():
-    errors.append("LMStyles must apply the CPU shift factor and clamp at 1")
+if ("    l *= u_lmstyles.y;\n    return vec4(l / max(1.0, max(l.r, max(l.g, l.b))), 1.0);\n"
+        not in (SH / "lmstyles.inc").read_text()):
+    errors.append("LMStyles must apply the CPU shift factor and scale the sum under 1 as a whole (#1310)")
 fs = rs[rs.index("void R_LightStyles_FrameSetup (void)"):]
 fs = fs[:fs.index("\n}\n")]
 if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f);" not in fs:
