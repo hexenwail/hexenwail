@@ -351,7 +351,7 @@ A/B against the baked lightmap (`r_lightmap 1`, share of pixels within 8
 levels): demo1 89.7% unshadowed -> 95.8% shadowed, cath 72.7% -> 98.3%,
 castle4 77.8% -> 94.6%, egypt1 89.4% -> 91.5%.
 
-### 7.2 Sun and sky: cascaded shadow maps (slice 4, #198)
+### 7.2 Sun and sky: cascaded shadow maps (slice 4, #198, built)
 
 Hexen II has no sun entity.  Candidates for a directional light:
 
@@ -363,25 +363,88 @@ Hexen II has no sun entity.  Candidates for a directional light:
 2. **Sky-surface derived.**  A sky texture has no direction, so the direction
    would be invented.  ericw-tools' `_sunlight2` is a dome (light from every
    sky direction), which a single shadow map cannot represent.  Rejected.
-3. **A user override**, `r_rtsun "pitch yaw intensity r g b"`, default empty:
-   for testing CSM on retail maps and for players who want it, clearly a
-   departure from the map's bake.
+3. **A user override**, `r_rtsun "yaw pitch light [r g b]"` (the order of
+   `_sunlight_mangle`), default empty: for trying the sun on a map that has
+   none.  It is a console cvar, not archived and not in the menu.
 
-Design: three cascades (PSSM split, lambda 0.75), 1024x1024 each in one D32F
-2D array, texel-snapped per cascade so shadows do not swim, casters are the
-world (sky surfaces excluded: in a BSP the sky brushes enclose the map, and
-the sun has to come through their faces), brush entities and, optionally,
-alias models.  The sun term is evaluated in the world and alias fragment
-stages outside the froxel loop (a directional light is in every froxel), as
-`sunlight * ((1 - s) + s cos)` with tyrlite's no-falloff sun, times the
-cascade's PCF result.
+**The term.**  light.exe added `_sunlight * ((1 - s) + s cos)` to a luxel
+whose ray toward the sun reached a sky face, nothing to one facing away, with
+no falloff.  `R_RTLights_Sun` scales that as every light is scaled
+(`RTL_RANGESCALE`, then lightstyle 0, as the engine scales every style-0
+luxel), and `SunTerm` (world_dlight.inc) evaluates it in the world stages,
+outside the froxel loop: it seeds `ClusteredDlight`'s static sum, so the
+minlight floor and a dark dynamic light see it as they see a map light.  `s`
+is the `_sun` entity's `_anglescale`, else worldspawn's, else 0.5.
+
+**The ray.**  Up to four cascades (`r_rtsun_cascades`, default 4), each
+`r_rtsun_resolution` (1024) square, in one D16 2D array at `SUNSHADOW_TMU`
+(19).  What was built, and why it differs from the plan:
+
+- **The cube maps' program.**  The cascades are drawn with `sshadow_vert` /
+  `sshadow_frag`, the program that draws the cube maps: their depth is the
+  length of the light-relative position, so the cascade's model matrix
+  squeezes the two lateral axes by 1/8192 and its projection stretches them
+  back.  The length is then the depth along the light to under 0.01 units,
+  and the same light-facing push serves both.  No new program, no new
+  shader, no new pipeline under `-gpu`.
+- **Sky-opened, not cleared lit.**  light.exe's ray was lit only when it
+  reached a SKY face; a ray that met solid was dark whether or not a face
+  bounded that solid.  A brush that touches the sky or the void has no face
+  there, so a cascade cleared to "lit" let the sun through every wall top
+  and drew a lit line along the foot of every wall in shadow.  So a cascade
+  starts dark (depth 0), the world's sky faces (`SURF_DRAWSKY`, which the
+  world VBO leaves out, so their own buffer) are drawn at a depth past every
+  receiver with depth test off, and then the world is drawn both sides with
+  `GL_LESS`.  A column is lit only where a sky face opens it and nothing
+  stands between.
+- **Eye-centred, snapped.**  Each cascade holds the sphere round the eye that
+  the view reaches to its split (PSSM, lambda 0.9, the far split
+  `r_rtsun_distance` or the world's diagonal), so turning never moves it.
+  Its square is a quarter wider than that sphere and its centre snaps to an
+  eighth of it in whole texels: the shadows do not swim, and a cascade is
+  redrawn only when the eye has moved that far (cached like the cube maps,
+  under `r_shadow_cache`).
+- **Culled casters.**  A caster is drawn into a cascade only if its box,
+  projected across the sun, meets the cascade's square.
+- **Filtering.**  Four hardware 2x2 compares half a texel apart (a 3x3
+  footprint), the lookup moved 1.5 texels along the face's normal and the
+  reference one unit nearer, both scaled by `r_shadow_bias`.
+- **Desktop only, and not in one variant.**  The ES tier has no shadow maps.
+  The reflective-water OIT twin already uses all 16 of SDL_GPU's sampler
+  slots, so it has no sun (a translucent water surface lit by the sun keeps
+  its baked light).  The sampler follows each variant's own samplers, so
+  theirs keep their numbers.
+- **Not built: brush-entity and model casters.**  The compiler's sun rays
+  passed through brush entities and models (`_shadow` aside), so neither
+  casts the sun here either.  Fidelity first.
+
+**What it does not reproduce.**  `_sunlight2` (the sky dome), `_bounce` and
+`_dirt` are baked-only, and on the community maps that use them they carry
+most of the outdoor light: egypt (sot) is lit by the dome where the sun does
+not reach, so under `r_rtworld 1` those areas fall to minlight.  A second
+ericw-tools sun (`numsuns` > 1) is counted, and only the first is used.
+`_sunlight_penumbra` is not reproduced; the edges are as soft as the 3x3
+filter makes them.
+
+Measured at 1920x1080, RTX 3060, `timerefresh` medians (ms/frame; the view
+spins):
+
+| Map (spawn) | `r_rtworld 0` | 1, no sun | 1, sun | sun, every cascade and map redrawn every frame |
+|---|---|---|---|---|
+| pass (karma2) | 0.479 | 0.514 | 0.555 | 1.930 |
+| transtest (karma2) | 0.232 | 0.881 | 0.941 | 1.178 |
+| egypt (sot) | 1.161 | 1.386 | 1.381 | 3.294 |
+| keep (sot) | 0.537 | 1.238 | 1.317 | 5.611 |
+| mill (sot) | 5.376 | 12.550 | 12.533 | 14.081 |
+| demo1 (retail, no sun) | 0.421 | 0.943 | 0.946 | 1.148 |
+
+The sun costs 0.00 to 0.08 ms with the cache.  A/B against the baked
+lightmap (`r_lightmap 1`, pixels within 8 levels): pass 29.5% without the sun
+-> 76.4% with it (mean 166.2 baked, 169.4 realtime); egypt 8.3% -> 47.7%,
+the rest being the dome.  Under `-gpu` the realtime frame on pass differs
+from GL's by as much as the baked one does (PSNR 29.5 against 28.9 dB).
 
 The point-light cube maps (7.1) are not CSM: #198 is only the sun.
-
-**Feasibility gate**: if, after slice 3, the frame budget (section 9) has no
-room for 3 x 1024^2 passes per frame on the reference GPU, CSM ships with
-cascades cached and redrawn on camera movement past a threshold, or is
-reported as not worth it with the numbers.
 
 ## 8. Normal and gloss maps on lit surfaces (slice 5)
 
@@ -404,7 +467,7 @@ vantages.  Budgets are deltas against the same vantage with the feature off:
 |---|---|---|
 | 2, realtime unshadowed | +1.0 ms | grid +256 KB if widened |
 | 3, point shadows, steady state | +1.5 ms on top of 2; at most `r_rtworld_shadow_updates` cube redraws a frame | 12.6 MB default (64 cubes at 128, shared with the dynamic lights) |
-| 4, CSM | +2.0 ms | 12 MB (3 x 1024^2 D32F) |
+| 4, CSM | +2.0 ms | 8 MB (4 x 1024^2 D16) |
 | 5, normal + gloss | +0.5 ms on top of 2 | none new |
 
 A slice that misses its budget by more than 50% after one round of
@@ -433,9 +496,10 @@ All default to the vanilla look.
 | `r_rtworld_shadows` | 1 | 3 | shadow maps for realtime lights while `r_rtworld` is on (needs `r_dlight_occlusion 2`, the desktop default) |
 | `r_rtworld_shadow_maps` | 56 | 3 | cube maps for map lights, on top of `r_shadow_maxlights`; the face size is `r_shadow_resolution` |
 | `r_rtworld_shadow_updates` | 16 | 3 | map-light cube redraws a frame, 0 unlimited |
-| `r_rtsun` | "" | 4 | override sun: pitch yaw intensity r g b |
-| `r_rtsun_cascades` | 3 | 4 | CSM cascade count, 0 disables |
-| `r_rtsun_resolution` | 1024 | 4 | cascade size |
+| `r_rtsun` | "" | 4 | override sun, not archived: yaw pitch light [r g b] |
+| `r_rtsun_cascades` | 4 | 4 | sun cascades while `r_rtworld` is on, 0 no sun |
+| `r_rtsun_resolution` | 1024 | 4 | cascade size, 128..4096 |
+| `r_rtsun_distance` | 0 | 4 | how far the last cascade reaches, 0 the whole map |
 
 ## 12. Slices
 
@@ -460,7 +524,13 @@ for its deterministic parts, and all five nix targets plus the WEBSOFT link.
    8-bit packing on random light sets.  The leak oracle
    (`tools/dlight-leak-check.sh`, `SHADOWS=1`) still passes every scene, so
    the dynamic lights' maps are unchanged.
-4. **CSM** (7.2).  Fixes #198.
+4. **CSM** (7.2).  `tools/test_rtsun.py`: the cascade geometry (every view
+   point inside the map, the pass's depth equal to the receiver's, the snap
+   on the texel grid and stable under a walk), the splits, the caster cull,
+   `R_RTLights_Sun` and the shader's `SunTerm` / `SunShadow` (compiled as
+   C++ through a GLSL shim) lifted and run against oracles; pins on the
+   sky-opened draw; mutants.  `test_world_frag_block.py` now checks the
+   sampler layout of every variant.  Fixes #198.
 5. **Normal and gloss maps on lit surfaces** (8).  Fixes #158.
 
 ## 13. Questions, and what was decided
@@ -472,7 +542,11 @@ default look (every switch is off):
   which is what the compiler's lightmap gave them.  Realtime model light is
   not built (section 6).
 - **`r_rtsun` override on retail maps**: retail maps have no sun, so none is
-  invented.  Slice 4 lights only maps whose lump names one; an override, if
-  ever wanted for screenshots, stays out of the menu and empty by default.
+  invented.  Slice 4 lights only maps whose lump names one; the override
+  stays out of the menu, unarchived and empty by default.
+- **The sun's casters**: the world only.  The compiler's sun rays passed
+  through brush entities and models, so neither casts the sun (7.2).
+- **Where no sky face opens the column**: dark, as light.exe's ray that met
+  solid was, not lit as an empty depth map would say (7.2).
 - **jsh2color's tint on plain lights**: recovered from the `.lit` under each
   light (section 6).

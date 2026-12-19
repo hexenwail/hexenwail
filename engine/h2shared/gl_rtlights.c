@@ -46,6 +46,10 @@ cvar_t	r_rtlights_show = {"r_rtlights_show", "0", CVAR_NONE};
 cvar_t	r_rtworld = {"r_rtworld", "0", CVAR_ARCHIVE};
 cvar_t	r_rtworld_lightmaps = {"r_rtworld_lightmaps", "0", CVAR_ARCHIVE};
 cvar_t	r_rtworld_stats = {"r_rtworld_stats", "0", CVAR_NONE};
+/* "yaw pitch light [r g b]", _sun_mangle's order: a sun for a map that has
+ * none, or another one for a map that has.  Empty, the map's own (#158 slice
+ * 4).  Not archived: it is a departure from the map's bake, for one session. */
+cvar_t	r_rtsun = {"r_rtsun", "", CVAR_NONE};
 
 static rtlight_t	rtl_lights[RTL_MAX_LIGHTS];
 static rtworld_t	rtl_world;
@@ -228,6 +232,56 @@ float R_RTLights_LightmapScale (void)
 	float	v = r_rtworld_lightmaps.value;
 
 	return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)
+{
+	float	m[3], c[3] = {1.0f, 1.0f, 1.0f}, light, dir[3], s;
+	int	i, n;
+
+	if (!R_RTLights_Shading ())
+		return 0;
+	if (r_rtsun.string[0])
+	{
+		n = sscanf (r_rtsun.string, "%f %f %f %f %f %f", &m[0], &m[1], &light, &c[0], &c[1], &c[2]);
+		if (n < 3)
+			return 0;
+		if (n < 6)
+			c[0] = c[1] = c[2] = 1.0f;
+		else if (c[0] > 1.0f || c[1] > 1.0f || c[2] > 1.0f)
+			for (i = 0; i < 3; i++)
+				c[i] /= 255.0f;
+		m[0] *= (float)(M_PI / 180.0);
+		m[1] *= (float)(M_PI / 180.0);
+		dir[0] = cosf (m[0]) * cosf (m[1]);
+		dir[1] = sinf (m[0]) * cosf (m[1]);
+		dir[2] = sinf (m[1]);
+		*anglescale = rtl_world.sun_anglescale;
+	}
+	else
+	{
+		if (!(rtl_world.flags & RTW_SUN))
+			return 0;
+		light = rtl_world.sunlight;
+		for (i = 0; i < 3; i++)
+		{
+			dir[i] = rtl_world.sun_dir[i];
+			c[i] = rtl_world.sun_color[i];
+		}
+		*anglescale = rtl_world.sun_anglescale;
+	}
+	if (light <= 0.0f)
+		return 0;
+	/* What the compiler wrote, light * angle term * colour, scaled by
+	 * rangescale like every light, then by style 0 as the engine scales
+	 * every style-0 luxel. */
+	s = light * RTL_RANGESCALE * (float)d_lightstylevalue[0] * (1.0f / 256.0f);
+	for (i = 0; i < 3; i++)
+	{
+		tosun[i] = -dir[i];
+		color[i] = s * c[i];
+	}
+	return 1;
 }
 
 void R_RTLights_MinLight (float out[3])
@@ -525,6 +579,7 @@ void R_RTLights_Init (void)
 	Cvar_RegisterVariable (&r_rtworld);
 	Cvar_RegisterVariable (&r_rtworld_lightmaps);
 	Cvar_RegisterVariable (&r_rtworld_stats);
+	Cvar_RegisterVariable (&r_rtsun);
 	Cvar_SetCallback (&r_rtworld, R_RTWorld_Changed);
 	Cmd_AddCommand ("r_rtlights_list", R_RTLights_List_f);
 }

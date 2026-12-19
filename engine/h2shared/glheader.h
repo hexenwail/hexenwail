@@ -220,6 +220,9 @@ typedef int64_t  GLint64;
 #ifndef GL_TEXTURE_WRAP_R
 #define GL_TEXTURE_WRAP_R			0x8072
 #endif
+#ifndef GL_TEXTURE_2D_ARRAY
+#define GL_TEXTURE_2D_ARRAY			0x8C1A
+#endif
 #ifndef GL_R8
 #define GL_R8					0x8229
 #endif

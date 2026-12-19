@@ -326,9 +326,11 @@ for name, src in WORLD.items():
     if not m or len(re.findall(r"uniform sampler2D u_(?:shiny|rusty)tex;", raw)) != 2:
         errors.append(f"{name}: u_shinytex / u_rustytex at 11 / 12, once each, under #ifdef TEXEFF "
                       "(after the 0..10 block; the OIT twin, at 15 of 16, never defines TEXEFF)")
-    if not re.search(r"#ifdef TEXEFF\s*\n#define LIGHTGRID_SSBO_SLOT 14\b[^\n]*\n#else\s*\n"
-                     r"#define LIGHTGRID_SSBO_SLOT 12\s*\n#endif", raw):
-        errors.append(f"{name}: LIGHTGRID_SSBO_SLOT must be 14 under TEXEFF (13 samplers + u_lightgrid), 12 without")
+    # desktop, where the sun's cascades follow the pair (#158 slice 4)
+    if not re.search(r"#ifdef TEXEFF\s*\n#define LIGHTGRID_SSBO_SLOT 15\b[^\n]*\n#else\s*\n"
+                     r"#define LIGHTGRID_SSBO_SLOT 13\s*\n#endif", raw):
+        errors.append(f"{name}: LIGHTGRID_SSBO_SLOT must be 15 under TEXEFF (13 samplers + the sun's "
+                      "+ u_lightgrid), 13 without")
 araw = read("engine/shaders/salias_frag.glsl")
 if not re.search(r"#ifdef TEXEFF\s*\nFRAG_TEX\(6\) uniform sampler2D u_chrometex;\s*\n(?:/\*(?:[^*]|\*(?!/))*\*/\s*\n)?"
                  r"FRAG_TEX\(7\) uniform samplerCube u_envmap;\s*\n#endif", araw):
@@ -342,12 +344,13 @@ for want in (r"FRAG_TEX\(5\) uniform highp samplerCubeArrayShadow u_dlshadowmap;
 refl = read("engine/h2shared/gl_progid_refl.h")
 rows = {m.group(1): int(m.group(2)) for m in
         re.finditer(r'\{\s*"([\w.]+\.frag)",\s*RPROG_REFL_FRAGMENT,\s*(\d+),', refl)}
-# master's counts for the off programs, plus the effect twins'
-for blob, want in (("sworld_oit.frag", 15), ("sworld.frag", 11), ("sworld_opaque.frag", 11),
+# master's counts for the off programs, plus the effect twins'; the world
+# stages one more each for the sun's cascades (#158 slice 4)
+for blob, want in (("sworld_oit.frag", 16), ("sworld.frag", 12), ("sworld_opaque.frag", 12),
                    ("salias.frag", 6), ("salias_oit.frag", 10), ("salias_np.frag", 6),
                    ("salias_np_oit.frag", 10), ("salias_np_texeff.frag", 8),
                    ("salias_texeff_oit.frag", 12), ("salias_np_texeff_oit.frag", 12),
-                   ("sworld_texeff.frag", 13), ("sworld_opaque_texeff.frag", 13), ("salias_texeff.frag", 8)):
+                   ("sworld_texeff.frag", 14), ("sworld_opaque_texeff.frag", 14), ("salias_texeff.frag", 8)):
     if rows.get(blob) != want:
         errors.append(f"gl_progid_refl.h: {blob} has {rows.get(blob)} samplers, want {want} "
                       "(regenerate with tools/gen_program_reflection.py)")

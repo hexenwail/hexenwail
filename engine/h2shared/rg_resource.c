@@ -38,7 +38,8 @@
  * are read-only storage textures, as every integer texture is, because
  * D3D12 samples no integer format: RGT_ReadUsage), and a depth cube array
  * read through a compare sampler (depth 1.0: "lit") for
- * samplerCubeArrayShadow.  A texture a sampler cannot read -- a float one
+ * samplerCubeArrayShadow, and a depth 2D array the same way for the sun's
+ * sampler2DArrayShadow (#198).  A texture a sampler cannot read -- a float one
  * on a uint sampler, a colour one on a shadow sampler -- is swapped for the
  * placeholder and counted, rather than handed to the draw.
  *
@@ -153,6 +154,7 @@ static int		rgt_numretired, rgt_maxretired;
  * the format for that dimensionality. */
 static SDL_GPUTexture	*rgt_ph[RG_SC_COUNT][RG_TT_COUNT];
 static SDL_GPUTexture	*rgt_ph_shadow;		/* RG_TT_CUBE_ARRAY */
+static SDL_GPUTexture	*rgt_ph_shadow2d;	/* RG_TT_2D_ARRAY, the sun's cascades */
 static SDL_GPUSampler	*rgt_ph_sampler, *rgt_ph_shadow_sampler;
 static qboolean		rgt_ph_uploaded, rgt_ph_shadow_cleared;
 static qboolean		rgt_ph_storage_read;	/* the 2D float one has COMPUTE_STORAGE_READ */
@@ -1165,6 +1167,13 @@ static void RGT_CreatePlaceholders (void)
 		rgt_ph_shadow = RGT_MakePlaceholder (RG_TT_CUBE_ARRAY, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
 						     SDL_GPU_TEXTUREUSAGE_SAMPLER |
 						     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+	rgt_ph_shadow2d = RGT_MakePlaceholder (RG_TT_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_D16_UNORM,
+					       SDL_GPU_TEXTUREUSAGE_SAMPLER |
+					       SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+	if (!rgt_ph_shadow2d)
+		rgt_ph_shadow2d = RGT_MakePlaceholder (RG_TT_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+						       SDL_GPU_TEXTUREUSAGE_SAMPLER |
+						       SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
 	RGT_CreatePhSamplers ();
 	rgt_ph_uploaded = false;
 	rgt_ph_shadow_cleared = false;
@@ -1174,20 +1183,26 @@ void RG_Res_ClearPlaceholders (SDL_GPUCommandBuffer *cmd)
 {
 	SDL_GPUDepthStencilTargetInfo	ds;
 	SDL_GPURenderPass		*pass;
-	int				k;
+	int				k, n;
 
-	if (rgt_ph_shadow_cleared || !rgt_ph_shadow)
+	if (rgt_ph_shadow_cleared || (!rgt_ph_shadow && !rgt_ph_shadow2d))
 		return;
-	for (k = 0; k < RGT_PhLayers (RG_TT_CUBE_ARRAY); k++)
+	/* The cube array's six layer-faces, then the 2D array's one layer. */
+	n = RGT_PhLayers (RG_TT_CUBE_ARRAY);
+	for (k = 0; k < n + 1; k++)
 	{
+		SDL_GPUTexture	*t = (k < n) ? rgt_ph_shadow : rgt_ph_shadow2d;
+
+		if (!t)
+			continue;
 		SDL_zero (ds);
-		ds.texture = rgt_ph_shadow;
+		ds.texture = t;
 		ds.clear_depth = 1.0f;
 		ds.load_op = SDL_GPU_LOADOP_CLEAR;
 		ds.store_op = SDL_GPU_STOREOP_STORE;
 		ds.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		ds.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		ds.layer = (Uint8) k;
+		ds.layer = (Uint8) ((k < n) ? k : 0);
 		pass = SDL_BeginGPURenderPass (cmd, NULL, 0, &ds);
 		if (!pass)
 			return;		/* tried again after the next copy pass */
@@ -1273,7 +1288,8 @@ qboolean RG_Res_ForDraw (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, 
 			}
 		}
 	}
-	out->texture = shadow ? ((type == RG_TT_CUBE_ARRAY) ? rgt_ph_shadow : NULL)
+	out->texture = shadow ? ((type == RG_TT_CUBE_ARRAY) ? rgt_ph_shadow :
+				 (type == RG_TT_2D_ARRAY) ? rgt_ph_shadow2d : NULL)
 			      : rgt_ph[sclass][type];
 	out->sampler = shadow ? rgt_ph_shadow_sampler : rgt_ph_sampler;
 	if (!out->texture || !out->sampler)
@@ -2172,6 +2188,9 @@ void RG_Res_Shutdown (void)
 	if (rgt_ph_shadow)
 		SDL_ReleaseGPUTexture (rg_dev, rgt_ph_shadow);
 	rgt_ph_shadow = NULL;
+	if (rgt_ph_shadow2d)
+		SDL_ReleaseGPUTexture (rg_dev, rgt_ph_shadow2d);
+	rgt_ph_shadow2d = NULL;
 	for (i = 0; i < rgt_numscratch; i++)
 	{
 		if (rgt_scratch[i].tex)

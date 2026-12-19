@@ -36,6 +36,8 @@
 /* GLSL ES 3.00 has no early_fragment_tests.  Safe here because nothing in this
  * stage discards; see sworld_frag for why its twin must never have it. */
 layout(early_fragment_tests) in;
+/* The sun's cascades (#158 slice 4); see sworld_frag. */
+#define SUNSHADOW
 #endif
 
 FRAG_TEX(0) uniform sampler2D u_texture0;   /* diffuse */
@@ -60,6 +62,14 @@ FRAG_TEX(10) uniform highp samplerCubeArrayShadow u_dlshadowmap;   /* #97 P4 */
 FRAG_TEX(11) uniform sampler2D u_shinytex;
 FRAG_TEX(12) uniform sampler2D u_rustytex;
 #endif
+/* After the TextEff pair, so theirs keep their numbers. */
+#ifdef SUNSHADOW
+#ifdef TEXEFF
+FRAG_TEX(13) uniform highp sampler2DArrayShadow u_sunshadowmap;
+#else
+FRAG_TEX(11) uniform highp sampler2DArrayShadow u_sunshadowmap;
+#endif
+#endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
 FRAG_IN(1) in highp vec2 v_lmcoord;     /* see sworld_frag */
@@ -83,9 +93,9 @@ FRAG_OUT(0) out vec4 fragColor;
 #endif
 #ifndef GL_ES
 #ifdef TEXEFF
-#define LIGHTGRID_SSBO_SLOT 14
+#define LIGHTGRID_SSBO_SLOT 15
 #else
-#define LIGHTGRID_SSBO_SLOT 12
+#define LIGHTGRID_SSBO_SLOT 13
 #endif
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
