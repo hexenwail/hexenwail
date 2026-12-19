@@ -548,28 +548,36 @@ def check_pins():
         errors.append("gpulight_t must be pinned at 64 bytes")
 
     dl = strip_comments(TEXTS[DLIGHT])
-    cd = dl[dl.index("vec3 ClusteredDlight("):]
+    cd = dl[dl.index("vec3 RtFold("):]
     for rx, why in (
         (r"bool folded = u_rtworld\.x < 0\.5;\s*vec3 rtsum = vec3\(0\.0\);", "the fold starts done unless r_rtworld"),
         (r"vec3 lpos = \(u_lightview \* vec4\(Lights\[i\]\.origin, 1\.0\)\)\.xyz;\s*"
          r"if \(Lights\[i\]\.rt\.w >= 0\.0\) \{\s*float t = RTLightTerm\(lpos - p, N, mat3\(u_lightview\) \* "
          r"Lights\[i\]\.spotdir,\s*Lights\[i\]\.spotcos, Lights\[i\]\.radius,\s*Lights\[i\]\.minlight, "
-         r"Lights\[i\]\.rt\);\s*(?:if \(shadowed && t != 0\.0\) t \*= DlShadowFactor\(i, wp, nw\);\s*)?rtsum \+= t \* LightStyles\[int\(Lights\[i\]\.rt\.w\)\] \* Lights\[i\]\.color;\s*"
-         r"continue;\s*\}\s*if \(!folded\) \{\s*lm = max\(lm \+ rtsum \* u_dlight_scale, u_rtmin\);\s*"
+         r"Lights\[i\]\.rt\);\s*(?:if \(shadowed && t != 0\.0\) t \*= DlShadowFactor\(i, wp, nw\);\s*)?vec3 c = t \* LightStyles\[int\(Lights\[i\]\.rt\.w\)\] \* Lights\[i\]\.color;\s*"
+         r"if \(m\.on && t > 0\.0\) \{[^{}]*\}\s*rtsum \+= c;\s*"
+         r"continue;\s*\}\s*if \(!folded\) \{\s*lm = RtFold\(lm, rtsum, rtspec, m, spec\);\s*"
          r"folded = true;\s*\}\s*float pdist",
          "a map light adds its styled term to rtsum, and the sum is folded in before the first dynamic light"),
-        (r"if \(!folded\) lm = max\(lm \+ rtsum \* u_dlight_scale, u_rtmin\);\s*return min\(lm, vec3\(1\.0\)\);",
+        (r"if \(!folded\) lm = RtFold\(lm, rtsum, rtspec, m, spec\);\s*"
+         r"spec /= max\(1\.0, max\(lm\.r, max\(lm\.g, lm\.b\)\)\);\s*return min\(lm, vec3\(1\.0\)\);",
          "a frame of map lights only folds at the end, before the clamp"),
+        (r"if \(!m\.on\) return max\(lm \+ rtsum \* u_dlight_scale, u_rtmin\);",
+         "with no material the fold is slice 2's: the sum scaled, with the minlight floor"),
     ):
         if not re.search(rx, cd):
             errors.append("world_dlight.inc ClusteredDlight: " + why)
+    if not re.search(r"vec3 ClusteredDlight\(vec3 lm, highp vec3 p\) \{\s*RtMaterial m;\s*m\.on = false;", dl):
+        errors.append("world_dlight.inc: ClusteredDlight must be ClusteredDlightMat with no material")
     al = strip_comments(TEXTS[ALIAS])
     if not re.search(r"bits &= bits - 1u;\s*if \(Lights\[i\]\.rt\.w >= 0\.0\) continue;", al):
         errors.append("alias_dlight.inc: a model must skip the map lights")
     for f in (FRAG, OPAQUE):
         t = strip_comments(TEXTS[f])
         if not re.search(r"if \(u_rtworld\.x > 0\.5\) lm\.rgb \*= u_rtworld\.y;\s*"
-                         r"if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\s*"
+                         r"bool rtORM = [^;]*;\s*bool rtmat = [^;]*;\s*vec3 rtspec = vec3\(0\.0\);\s*"
+                         r"if \(rtmat\) lm\.rgb = ClusteredDlightMat\([^;]*;\s*"
+                         r"else if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\s*"
                          r"else if \(u_rtworld\.x > 0\.5\) lm\.rgb = max\(lm\.rgb, u_rtmin\);", t):
             errors.append("%s: r_rtworld must scale the lightmap, then shade or floor it" % f)
 
@@ -627,10 +635,13 @@ MUTANTS = [
      "else add = rt.x * 16384.0 / ((x + 64.0) * (x + 64.0));"),
     (DLIGHT, "term: angle", "return add * ((1.0 - anglescale) + anglescale * pd / dist);", "return add;"),
     # the fold
-    (DLIGHT, "fold: not before dynamic lights", "            if (!folded) {\n                lm = max(lm + rtsum * u_dlight_scale, u_rtmin);\n                folded = true;\n            }\n", ""),
-    (DLIGHT, "fold: no style", "rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;",
-     "rtsum += t * Lights[i].color;"),
-    (DLIGHT, "fold: no end fold", "    if (!folded) lm = max(lm + rtsum * u_dlight_scale, u_rtmin);\n", ""),
+    (DLIGHT, "fold: not before dynamic lights", "            if (!folded) {\n                lm = RtFold(lm, rtsum, rtspec, m, spec);\n                folded = true;\n            }\n", ""),
+    (DLIGHT, "fold: no style", "vec3 c = t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;",
+     "vec3 c = t * Lights[i].color;"),
+    (DLIGHT, "fold: no end fold", "    if (!folded) lm = RtFold(lm, rtsum, rtspec, m, spec);\n", ""),
+    (DLIGHT, "fold: no floor without a material", "if (!m.on) return max(lm + rtsum * u_dlight_scale, u_rtmin);",
+     "if (!m.on) return lm + rtsum * u_dlight_scale;"),
+    (DLIGHT, "fold: the plain path shades a material", "    RtMaterial m;\n    m.on = false;", "    RtMaterial m;\n    m.on = true;"),
     (DLIGHT, "fold: always on", "bool folded = u_rtworld.x < 0.5;", "bool folded = false;"),
     (DLIGHT, "fold: map light shaded as a dlight", "            if (Lights[i].rt.w >= 0.0) {",
      "            if (Lights[i].rt.w > 1000.0) {"),

@@ -446,16 +446,55 @@ from GL's by as much as the baked one does (PSNR 29.5 against 28.9 dB).
 
 The point-light cube maps (7.1) are not CSM: #198 is only the sun.
 
-## 8. Normal and gloss maps on lit surfaces (slice 5)
+## 8. Normal and gloss maps on lit surfaces (slice 5, built)
 
-`material.inc` already builds the cotangent frame from derivatives and samples
-`_norm` / `_gloss`.  Under `r_rtworld`, the realtime loop takes the perturbed
-normal instead of the face normal for `dot(N, L)`, and `_gloss` adds
-Blinn-Phong specular per realtime light (`r_gloss_exponent`,
-`r_gloss_intensity` reused).  The fixed-vector trick stays the path with
-`r_rtworld 0`.  Brightness on a flat normal map must equal slice 2's result
-exactly (the identity the material commit already proves for its own trick).
-Alias skins follow through `alias_dlight.inc` and their own tangent frame.
+`material.inc` builds the cotangent frame from derivatives and samples
+`_norm` / `_gloss` / `_orm`.  With `r_rtworld 0` a world face carries no light
+direction, so `MaterialShade` fakes one (`MAT_LIGHTDIR`) and scales the whole
+lightmap by the relief it gives.  That path is unchanged: with `r_rtworld 0`
+the world renders byte-identical to slice 4, materials or not.
+
+Under `r_rtworld` every light has a direction, so the material is shaded per
+light, inside the sum (`world_dlight.inc`):
+
+- `material.inc` splits `MaterialShadeCore` into `MaterialSample` (the two
+  texture reads, once per pixel) and `MaterialEval` (the shading for one
+  tangent-space direction).  `MaterialShade` and `MaterialShadeDir` call both,
+  as before.
+- `ClusteredDlightMat` is `ClusteredDlight` with the texel's material
+  (`RtMaterialAt`: the sample and the frame, built once).  Each map light's
+  term, the sun's and each dynamic light's is shaded by `RtRelief` with its own
+  direction, `lpos - p` (the sun's `u_sundir`), turned into eye space and then
+  into the frame.  Relief scales that light's term; its highlight is weighted
+  by that light's colour and summed separately.
+- The light with no direction -- the minlight floor, and the share of the
+  lightmap `r_rtworld_lightmaps` keeps -- takes no relief and no highlight.
+  An ORM texel still occludes it, splits its energy and reflects F0 from it
+  (`RtAmbient`), as `MaterialORM` does with no direct lobe.  `RtFold` is the
+  slice 2 fold with that split; with no material it is the slice 2 fold
+  verbatim.
+- Dark dynamic lights and negative map lights subtract; they take no relief,
+  since there is nothing to redistribute.
+- The highlight sum is brought back to the clamped light's scale (divided by
+  the brightest channel when that passes 1), because `MaterialShade` weights its
+  highlight by the clamped lightmap.  The world stage adds it where
+  `MaterialShade`'s went, and the fixed-direction block is skipped.
+- `ClusteredDlight` is `ClusteredDlightMat` with the material off, so every
+  other caller and the material-free path compile to slice 2's arithmetic.
+
+A flat normal gives exactly slice 2's brightness: each light's ratio is
+`Lt.z / Lt.z`.  A pack's flat `128,128,255` texel decodes to a normal 0.4%
+off true, which moves a pixel by at most one level, the same as it does with
+`r_rtworld 0`.
+
+Models keep `MaterialShadeDir` and the direction they already have: they are
+lit by the light grid and the dynamic lights, not the map lights (section 6),
+so there is no per-light sum on the alias side to shade.
+
+The GLES tier has no light grid and never sees this path.
+`tools/test_rtmaterial.py` compiles the shader code as C++ against an oracle
+of this section, and checks that a flat map is slice 2, that relief follows
+every kind of light, and the stage pins, with mutants.
 
 ## 9. Performance budgets
 
@@ -531,7 +570,11 @@ for its deterministic parts, and all five nix targets plus the WEBSOFT link.
    C++ through a GLSL shim) lifted and run against oracles; pins on the
    sky-opened draw; mutants.  `test_world_frag_block.py` now checks the
    sampler layout of every variant.  Fixes #198.
-5. **Normal and gloss maps on lit surfaces** (8).  Fixes #158.
+5. **Normal and gloss maps on lit surfaces** (8).  `tools/test_rtmaterial.py`:
+   `ClusteredDlightMat` with `material.inc`'s shading, compiled as C++
+   through a GLSL shim, against an oracle on random light sets (map,
+   dynamic, dark, sun; plain and ORM materials); a flat map equal to slice 2;
+   relief that follows every kind of light; stage pins; mutants.  Fixes #158.
 
 ## 13. Questions, and what was decided
 

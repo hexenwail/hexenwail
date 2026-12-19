@@ -458,7 +458,7 @@ for st, inc in WS.items():
         errors.append(f"{st}: the desktop arm does not declare DlShadow")
 
 wd = strip(read("engine/shaders/world_dlight.inc"))
-fn = body_of(wd, r"vec3 ClusteredDlight\(vec3 lm, highp vec3 p\)\s*\{") or ""
+fn = body_of(wd, r"vec3 ClusteredDlightMat\(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec\)\s*\{") or ""
 for a, b in (("if (d >= rad - ml) continue;", "if (shadowed) add *= DlShadowFactor(i, wp, nw);"),
              ("if (shadowed) add *= DlShadowFactor(i, wp, nw);", "lm = max(lm + add, vec3(0.0));")):
     if a not in fn or b not in fn or fn.find(a) > fn.find(b):
@@ -477,7 +477,7 @@ for name, f, want in (("ClusteredDlight", fn, 2), ("ClusteredAliasDlight", fa, 1
     if len(re.findall(r"\bDlShadowFactor\s*\(", f)) != want:
         errors.append(f"{name} must ask DlShadowFactor exactly once per light, after the rejects")
 RT = ["float t = RTLightTerm(", "if (shadowed && t != 0.0) t *= DlShadowFactor(i, wp, nw);",
-      "rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;", "continue;"]
+      "vec3 c = t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;", "rtsum += c;", "continue;"]
 pos = [fn.find(x) for x in RT]
 if -1 in pos or pos != sorted(pos):
     errors.append("ClusteredDlight: a map light's term must be scaled by its shadow map after RTLightTerm and "

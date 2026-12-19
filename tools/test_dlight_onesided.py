@@ -525,7 +525,7 @@ def check_calls():
 # ------------------------------------------------------------------ the GPU
 def check_gpu():
     dl = strip_comments(read("engine/shaders/world_dlight.inc"))
-    fn = body_of(dl, r"vec3 ClusteredDlight\(vec3 lm, highp vec3 p\)\s*\{") or ""
+    fn = body_of(dl, r"vec3 ClusteredDlightMat\(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec\)\s*\{") or ""
     if not fn:
         errors.append("world_dlight.inc: no ClusteredDlight")
         return
