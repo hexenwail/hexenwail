@@ -37,12 +37,15 @@ UBO(0) uniform LcParams {
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-struct Light
+struct Light	/* lightgrid.inc's, 64 bytes; this pass reads origin and radius */
 {
     vec3  origin;
     float radius;
     vec3  color;
     float minlight;
+    vec3  spotdir;
+    float spotcos;
+    vec4  rt;
 };
 
 /* The only storage resource: GL point LIGHT_SSBO_BINDING (8, above

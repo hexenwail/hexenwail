@@ -4,7 +4,7 @@ world slice W2).
 
 Checks the pieces that have to move together:
   * WorldFrag in engine/shaders/world.inc and r_worldfrag_t in gl_uniforms.h
-    agree member for member by name, size and int/float kind (192 bytes), each
+    agree member for member by name, size and int/float kind (224 bytes), each
     old loose name aliases the member its value now lives in (world.inc for
     WorldFrag, uniforms.inc for the FragParams slots the world shares), and
     the block has a binding of its own, bound, uploaded with glBufferData into
@@ -98,7 +98,8 @@ SIZE = {"mat4": 64, "vec4": 16, "ivec4": 16}
 KIND = {"mat4": "float", "vec4": "float", "ivec4": "int"}
 CNAME = {"u_wflightview": "lightview", "u_wfgrid": "grid", "u_wfgridz": "gridz", "u_wfwarp": "warp",
          "u_wfmaterial": "material", "u_wfsoftemu": "softemu", "u_wflmstyles": "lmstyles",
-         "u_wfshiny": "shiny", "u_wfrusty": "rusty"}   # TextEff shine / overlay, #809
+         "u_wfshiny": "shiny", "u_wfrusty": "rusty",   # TextEff shine / overlay, #809
+         "u_wfrtworld": "rtworld", "u_wfrtmin": "rtmin"}   # realtime map lights, #158
 wb = re.search(r"uniform WorldFrag \{(.*?)\};", strip(world_inc), re.S)
 if not wb:
     errors.append("no uniform WorldFrag block in world.inc")
@@ -110,20 +111,21 @@ else:
     c = [(n, 4 * int(k), t) for t, n, k in re.findall(r"\b(float|int)\s+(\w+)\[(\d+)\];", cm.group(1))] if cm else []
     if [(s, k) for _, s, k in g] != [(s, k) for _, s, k in c]:
         errors.append(f"WorldFrag {g} and r_worldfrag_t {c} differ in size/kind/order")
-    if sum(s for _, s, _ in g) != 192:
-        errors.append(f"WorldFrag is {sum(s for _, s, _ in g)} bytes, expected 192")
+    if sum(s for _, s, _ in g) != 224:
+        errors.append(f"WorldFrag is {sum(s for _, s, _ in g)} bytes, expected 224")
     if [CNAME.get(n, f"?{n}") for n, _, _ in g] != [n for n, _, _ in c]:
         errors.append(f"r_worldfrag_t fields {[n for n, _, _ in c]} are not the C names of WorldFrag's members")
 if not re.search(r"FRAG_UBO\(1\) uniform WorldFrag", world_inc):
     errors.append("WorldFrag must be FRAG_UBO(1), after FragParams' 0")
-if "COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 8 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_worldfrag_t at 64 + 8*16")
+if "COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 10 * 16);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_worldfrag_t at 64 + 10*16")
 # Old loose name -> where its value lives now.
 WORLD_ALIASES = {"u_lightview": "u_wflightview", "u_lightgrid_xy": "u_wfgrid", "u_lightgrid_z": "u_wfgridz.xy",
                  "u_dlight_scale": "u_wfgridz.z", "u_dlight_onesided": "u_wfgridz.w",
                  "u_turb": "u_wfwarp.xy", "u_spans": "u_wfwarp.z",
                  "u_material": "u_wfmaterial.xyz", "u_softemu": "u_wfsoftemu", "u_lmstyles": "u_wflmstyles.xy",
-                 "u_shiny": "u_wfshiny", "u_rusty": "u_wfrusty.x"}
+                 "u_shiny": "u_wfshiny", "u_rusty": "u_wfrusty.x",
+                 "u_rtworld": "u_wfrtworld.xy", "u_rtmin": "u_wfrtmin.rgb"}
 FRAG_ALIASES = {"u_fog_color": "u_ffogv.xyz", "u_fog_density": "u_ffogv.w", "u_alpha_threshold": "u_fmask.x",
                 "u_force_opaque_alpha": "u_fmask.y", "u_overbright": "u_fmask.z", "u_lightmap_bicubic": "u_fmask.w",
                 "u_caustics": "u_fcaustics.xy", "u_lightdebug": "u_fdebug.xy"}
@@ -234,7 +236,8 @@ def preprocess(text, defined):
 
 
 ALIASES = {**WORLD_ALIASES, **FRAG_ALIASES}
-DESKTOP_ONLY = {"u_dlight_scale", "u_dlight_onesided", "u_lightview", "u_lightgrid_xy", "u_lightgrid_z", "u_lmstyles"}
+DESKTOP_ONLY = {"u_dlight_scale", "u_dlight_onesided", "u_lightview", "u_lightgrid_xy", "u_lightgrid_z", "u_lmstyles",
+                "u_rtworld"}
 ES_FORBIDDEN = DESKTOP_ONLY | {"u_lightgrid", "u_lmlayer1", "u_lmlayer2", "u_lmlayer3", "Lights", "LightStyles",
                                "findLSB", "early_fragment_tests", "buffer", "u_wflightview", "u_wfgrid",
                                "u_wflmstyles", "u_dlshadowmap", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlsparams",
@@ -374,6 +377,9 @@ FRAME = {
     # The TextEff detail texture's strength and scale (#808).
     "R_SetWorldDetail": [r"worldframe_detail\[0\] = strength;", r"worldframe_detail\[1\] = scale;"],
     "R_SetWorldLMStyles": [r"RU_Set4 \(worldframe\.lmstyles, on, shift, 0\.0f, 0\.0f\);"],
+    # The realtime map lights' switch, lightmap scale and minlight (#158).
+    "R_SetWorldRTWorld": [r"RU_Set4 \(worldframe\.rtworld, on, lmscale, 0\.0f, 0\.0f\);",
+                          r"RU_Set4 \(worldframe\.rtmin, minlight3\[0\], minlight3\[1\], minlight3\[2\], 0\.0f\);"],
 }
 for fn, wants in FRAME.items():
     b = body_of(ucs, rf"\nvoid {fn} \([^)]*\)\s*\{{") or ""
@@ -432,6 +438,7 @@ if not re.search(r"R_SetWorldLiquid \(true\);.*GL_ImmBegin \(\);.*GL_ImmEnd \(GL
     errors.append("lit water must bracket its batches with R_SetWorldLiquid (true) / (false): a liquid is lit "
                   "from both sides (GitHub #97)")
 CALLS = {"R_SetWorldFrame": 1, "R_SetWorldSpans": 2, "R_SetWorldDlight": 1, "R_SetWorldLMStyles": 1,
+         "R_SetWorldRTWorld": 1,
          "R_SetWorldLiquid": 2}
 engine_c = {p: strip(p.read_text(errors="replace")) for d in ("engine/h2shared", "engine/hexen2")
             for p in sorted((ROOT / d).glob("*.c")) if p.name != "gl_uniforms.c"}
@@ -511,5 +518,5 @@ if re.search(r"static const char sworld_frag(?:_opaque)?\[\]", gl_shader):
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(dict.fromkeys(errors)))
-print(f"PASS sworld_frag / sworld_opaque_frag read FragParams + WorldFrag (192 bytes); files, both tiers, the frame "
+print(f"PASS sworld_frag / sworld_opaque_frag read FragParams + WorldFrag (224 bytes); files, both tiers, the frame "
       f"record and all six paths' arguments agree (#450 W2)")

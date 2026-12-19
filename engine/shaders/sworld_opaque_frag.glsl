@@ -123,7 +123,11 @@ void main() {
 #ifndef GL_ES
     /* Before banding and the debug views; see sworld_frag. */
     if (u_lmstyles.x > 0.5) lm = LMStyles(lm, lmuv);
+    /* r_rtworld (#158): the map's lights replace its lightmap, which
+     * ClusteredDlight sums in with the minlight floor. */
+    if (u_rtworld.x > 0.5) lm.rgb *= u_rtworld.y;
     if (u_dlight_scale > 0.0) lm.rgb = ClusteredDlight(lm.rgb, v_eyepos);
+    else if (u_rtworld.x > 0.5) lm.rgb = max(lm.rgb, u_rtmin);
 #endif
     if (u_softemu.y > 0.0)
         lm.rgb = floor(lm.rgb * 63.0 + 0.5) * (1.0/63.0);

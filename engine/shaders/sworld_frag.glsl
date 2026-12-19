@@ -181,7 +181,11 @@ void main() {
      * views, overbright and the material weighting all have to keep acting on
      * the sum.  uhexen2-26bm. */
     if (u_lmstyles.x > 0.5) lm = LMStyles(lm, lmuv);
+    /* r_rtworld (#158): the map's lights replace its lightmap, which
+     * ClusteredDlight sums in with the minlight floor. */
+    if (u_rtworld.x > 0.5) lm.rgb *= u_rtworld.y;
     if (u_dlight_scale > 0.0) lm.rgb = ClusteredDlight(lm.rgb, v_eyepos);
+    else if (u_rtworld.x > 0.5) lm.rgb = max(lm.rgb, u_rtmin);
 #endif
     /* 64 light levels, which is what colormap.lmp had.  Upstream folds its
      * overbright doubling into the same expression; ours stays separate in

@@ -63,7 +63,11 @@ layout(set = 2, binding = LIGHTGRID_SET2_SLOT - 1) uniform utexture3D u_lightgri
 FRAG_TEX(LIGHTGRID_SET2_SLOT - 1) uniform usampler3D u_lightgrid;
 #endif
 
-struct Light { vec3 origin; float radius; vec3 color; float minlight; };
+/* 64 bytes, gl_lightcluster.c's gpulight_t.  rt.w < 0 is a dynamic light,
+ * which reads origin to minlight only; rt.w >= 0 a realtime map light (#158)
+ * with lightstyle rt.w, whose fields world_dlight.inc's RTLightTerm says. */
+struct Light { vec3 origin; float radius; vec3 color; float minlight;
+               vec3 spotdir; float spotcos; vec4 rt; };
 /* Layout and binding must match gl_lightcluster.c's compute pass.  LightStyles
  * is not read by the alias family, but it has to be declared or std430 puts
  * Lights[] at the wrong offset; the world reads it for GPU lightstyles. */

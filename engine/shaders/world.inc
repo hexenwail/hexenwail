@@ -49,7 +49,9 @@ FRAG_UBO(1) uniform WorldFrag {
     highp vec4 u_wfshiny;       /* 160  jsHexen2 TextEff shine (#809), per texture: x 2 * alpha
                                  *      (0 = off), y uv scale, z distance factor, w normalize */
     highp vec4 u_wfrusty;       /* 176  TextEff overlay (#809), per texture: x uv scale (0 = off) */
-};                              /* 192 bytes */
+    highp vec4 u_wfrtworld;     /* 192  realtime map lights (#158): x 1 = on, y baked lightmap scale */
+    highp vec4 u_wfrtmin;       /* 208  rgb the compiler's minlight floor, lightmap units */
+};                              /* 224 bytes */
 
 #define u_lightview     u_wflightview
 #define u_lightgrid_xy  u_wfgrid
@@ -63,6 +65,8 @@ FRAG_UBO(1) uniform WorldFrag {
 #define u_lmstyles      u_wflmstyles.xy
 #define u_shiny         u_wfshiny
 #define u_rusty         u_wfrusty.x
+#define u_rtworld       u_wfrtworld.xy
+#define u_rtmin         u_wfrtmin.rgb
 #endif  /* UNIFORMS_FRAG */
 
 #endif /* WORLD_INC */

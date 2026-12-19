@@ -72,6 +72,7 @@
 #include "gl_sky.h"		/* gl_farclip -- the projection far plane lives there */
 #include "gl_lightcluster.h"
 #include "gl_uniforms.h"	/* R_SetWorldDlight, R_SetAliasLightGrid -- see the two binds */
+#include "r_rtlights.h"	/* the realtime map lights the grid carries too (#158) */
 #include "gl_compute.h"	/* dispatch, readback, the storage limits (#340 P5a-1) */
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* R_GPU (): LcParams is a registered mirror there (#340 P5b) */
@@ -82,13 +83,23 @@
 #define LIGHT_MASK_WORDS	(MAX_DLIGHTS / 32)	/* 4 at MAX_DLIGHTS 128 */
 #define LIGHT_FROXELS		(LIGHT_TILES_X * LIGHT_TILES_Y * LIGHT_TILES_Z)
 
-/* Matches the std430 `Light` in the shader: vec3+float, vec3+float. */
+/* Matches the std430 `Light` in lightgrid.inc and lightcluster_comp.glsl:
+ * four vec3+float / vec4 rows.  A dynamic light uses the first two and has
+ * rt[3] -1.  A realtime map light (#158, gl_rtlights.c) carries light.exe's
+ * terms: color is its colour times rangescale, minlight its anglescale,
+ * spotdir / spotcos its cone (spotcos -2: none), and rt its signed
+ * intensity, distance scale, falloff formula and lightstyle. */
 typedef struct {
 	float	origin[3];
 	float	radius;
 	float	color[3];
 	float	minlight;
+	float	spotdir[3];
+	float	spotcos;
+	float	rt[4];
 } gpulight_t;
+
+COMPILE_TIME_ASSERT(gpulight_size, sizeof(gpulight_t) == 64);
 
 cvar_t	r_lightclusters = {"r_lightclusters", "1", CVAR_ARCHIVE};
 /* Phase C's own switch (uhexen2-waum).  Separate from r_lightclusters because
@@ -135,6 +146,7 @@ static lc_params_t	lc_params;
 static gpulight_t	lc_lights[MAX_DLIGHTS];
 static int		lc_src[MAX_DLIGHTS];	/* cl_dlights[] slot of each; -1 synthetic */
 static int		lc_numlights;
+static int		lc_numdlights;	/* of which dynamic lights; realtime map lights come first */
 static float		lc_view[16];
 static float		lc_tproj[16];
 static float		lc_zlogscale, lc_zlogbias;
@@ -298,9 +310,46 @@ static qboolean R_LightCluster_Build (void)
  * nothing is dropped rather than clustered into every froxel it grazes. */
 static void R_LightCluster_GatherLights (void)
 {
-	int	i;
+	static const rtlight_t	*rtl[MAX_DLIGHTS];
+	int	i, n, nrt;
 
 	lc_numlights = 0;
+	lc_numdlights = 0;
+
+	/* Dynamic lights are counted first, because they keep their slots: the
+	 * realtime map lights (#158) get the room that is left.  They are then
+	 * laid out AFTER the map lights, which world_dlight.inc relies on --
+	 * a dark dynamic light has to subtract from the realtime term, so that
+	 * term has to be complete by the first dynamic light's index. */
+	n = 0;
+	if (r_dynamic.integer && !gl_flashblend.integer)
+	{
+		for (i = 0; i < MAX_DLIGHTS; i++)
+			if (!(cl_dlights[i].die < cl.time || cl_dlights[i].radius <= 0.0f))
+				n++;
+	}
+	nrt = R_RTLights_Select (rtl, MAX_DLIGHTS - n);
+	for (i = 0; i < nrt; i++)
+	{
+		const rtlight_t	*l = rtl[i];
+		gpulight_t	*out = &lc_lights[lc_numlights];
+		int		c;
+
+		lc_src[lc_numlights++] = -1;
+		for (c = 0; c < 3; c++)
+		{
+			out->origin[c] = l->origin[c];
+			out->color[c] = l->color[c] * RTL_RANGESCALE;
+			out->spotdir[c] = l->spotdir[c];
+		}
+		out->radius = l->radius;
+		out->minlight = l->anglescale;
+		out->spotcos = (l->flags & RTL_SPOT) ? l->spotcos : -2.0f;
+		out->rt[0] = l->light;
+		out->rt[1] = l->atten;
+		out->rt[2] = (float)l->formula;
+		out->rt[3] = (float)l->style;
+	}
 
 	/* The two switches that make the CPU path contribute nothing, honoured
 	 * here so the GPU path contributes nothing either.  Getting this wrong
@@ -329,6 +378,9 @@ static void R_LightCluster_GatherLights (void)
 
 		lc_src[lc_numlights] = i;
 		out = &lc_lights[lc_numlights++];
+		lc_numdlights++;
+		memset (out, 0, sizeof(*out));
+		out->rt[3] = -1.0f;
 		out->origin[0] = dl->origin[0];
 		out->origin[1] = dl->origin[1];
 		out->origin[2] = dl->origin[2];
@@ -516,7 +568,7 @@ qboolean R_LightCluster_AliasActive (void)
 	 * R_LightCluster_BindForWorld takes for world surfaces.  r_fullbright
 	 * excluded on the same grounds it is there: nothing is lit at all. */
 	return R_LightCluster_ShadesAlias () && lc_valid_this_frame &&
-	       lc_numlights > 0 && !r_fullbright.integer;
+	       lc_numdlights > 0 && !r_fullbright.integer;
 }
 
 /* ------------------------------------------------------------------ */
@@ -565,6 +617,22 @@ void R_LightCluster_BindForWorld (void)
 	 * whatever the last live frame left.  The last argument is the
 	 * one-sided tolerance ClusteredDlight drops a light behind a face with,
 	 * the same test and the same constant as the CPU path's (#97). */
+	/* r_rtworld (#158): on only with a live grid, so a frame the cluster
+	 * could not build keeps the baked lightmap rather than going dark. */
+	{
+		float	minlight[3] = {0.0f, 0.0f, 0.0f};
+		float	on = (lc_valid_this_frame && R_RTLights_Shading ()) ? 1.0f : 0.0f;
+		float	tolm = 256.0f / (255.0f * (float)(1 << (7 + (gl_overbright.integer ? 1 : 0))));
+		int	c;
+
+		if (on > 0.0f)
+		{
+			R_RTLights_MinLight (minlight);
+			for (c = 0; c < 3; c++)
+				minlight[c] *= tolm;
+		}
+		R_SetWorldRTWorld (on, R_RTLights_LightmapScale (), minlight);
+	}
 	R_SetWorldDlight (scale, lc_view, lc_vp, lc_zlogscale, lc_zlogbias,
 			  r_dlight_occlusion.integer >= 1 ? DLIGHT_PLANE_EPSILON : 0.0f);
 
@@ -684,6 +752,8 @@ static void R_LightCluster_Verify_f (void)
 			lc_lights[i].radius = 40.0f + (float)(i % 9) * 45.0f;
 			lc_lights[i].color[0] = lc_lights[i].color[1] = lc_lights[i].color[2] = 1.0f;
 			lc_lights[i].minlight = 0.0f;
+			lc_lights[i].spotcos = -2.0f;
+			lc_lights[i].rt[3] = -1.0f;
 			lc_src[i] = -1;
 		}
 		lc_numlights = want;
@@ -791,6 +861,7 @@ void R_LightCluster_Shutdown (void)
 	lc_failed = false;
 	lc_valid_this_frame = false;
 	lc_numlights = 0;
+	lc_numdlights = 0;
 }
 
 #else	/* USE_GLES: no compute shaders and no SSBOs on this tier */

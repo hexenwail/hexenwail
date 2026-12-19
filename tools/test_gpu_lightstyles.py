@@ -104,8 +104,12 @@ for frag in ("sworld_frag", "sworld_opaque_frag"):
                  "uniform sampler2D u_lmlayer3;"):
         if need not in desk:
             errors.append(f"{frag}.glsl: {need} must sit under #ifndef GL_ES")
+    # r_rtworld (#158) scales the summed lightmap between the two, and floors
+    # it at the compiler's minlight when no light is clustered.
     if not re.search(r"#ifndef GL_ES\n(?:\s*/\*.*?\*/\n)?\s*if \(u_lmstyles\.x > 0\.5\) lm = LMStyles\(lm, lmuv\);\n"
-                     r"\s*if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\n#endif", body, re.S):
+                     r"(?:\s*/\*.*?\*/\n)?\s*if \(u_rtworld\.x > 0\.5\) lm\.rgb \*= u_rtworld\.y;\n"
+                     r"\s*if \(u_dlight_scale > 0\.0\) lm\.rgb = ClusteredDlight\(lm\.rgb, v_eyepos\);\n"
+                     r"\s*else if \(u_rtworld\.x > 0\.5\) lm\.rgb = max\(lm\.rgb, u_rtmin\);\n#endif", body, re.S):
         errors.append(f"{frag}.glsl: the style sum must come right before the clustered dlight add, desktop only")
 if not re.search(r"#define\s+u_lmstyles\s+u_wflmstyles\.xy\n", (SH / "world.inc").read_text()):
     errors.append("world.inc: u_lmstyles must be WorldFrag's u_wflmstyles.xy")

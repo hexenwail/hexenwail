@@ -102,6 +102,31 @@
 #ifndef WORLD_DLIGHT_INC
 #define WORLD_DLIGHT_INC
 
+/* REALTIME MAP LIGHTS (#158, docs/design/realtime-lighting.md section 6).
+ * What one light.exe light adds at a point, before rangescale, lightstyle and
+ * colour: the same function as RTL_Contribution (r_rtlights_parse.c), which
+ * tools/test_rtlights_shader.py compiles this against.  dv is light minus
+ * point and N the unit face normal toward the eye, in any one space;
+ * spotcos -2 is no cone, and rt is (signed intensity, distance scale,
+ * formula, style).  Written with nothing but float and vec3 arithmetic so
+ * that test can compile it as C++. */
+float RTLightTerm(highp vec3 dv, highp vec3 N, highp vec3 spotdir, float spotcos,
+                  float radius, float anglescale, vec4 rt) {
+    float pd = dot(dv, N);
+    if (pd <= 0.0) return 0.0;                      /* behind the face, or on it */
+    float dist = length(dv);
+    if (dist >= radius) return 0.0;
+    if (-dot(spotdir, dv) < spotcos * dist) return 0.0;
+    float x = dist * rt.y;
+    float add;
+    if (rt.z < 0.5) add = (rt.x >= 0.0) ? rt.x - x : rt.x + x;     /* light.exe's */
+    else if (rt.z < 1.5) add = rt.x * 128.0 / x;
+    else if (rt.z < 2.5) add = rt.x * 16384.0 / (x * x);
+    else if (rt.z < 3.5) add = rt.x;
+    else add = rt.x * 16384.0 / ((x + 128.0) * (x + 128.0));
+    return add * ((1.0 - anglescale) + anglescale * pd / dist);
+}
+
 vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
     /* Geometric normal first -- see the header comment on derivatives. */
     highp vec3 N = normalize(cross(dFdx(p), dFdy(p)));
@@ -110,12 +135,29 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
     bool shadowed = u_dlsparams.x > 0.0;
     highp vec3 wp = shadowed ? DlShadowWorldPos(p) : vec3(0.0);
     highp vec3 nw = shadowed ? transpose(mat3(u_lightview)) * N : vec3(0.0);
+    /* Realtime map lights come first in the list (gl_lightcluster.c), so
+     * their sum is folded into lm, with the compiler's minlight floor, at the
+     * first dynamic light or at the end: a dark dynamic light then subtracts
+     * from the whole static term, as it did from the baked one. */
+    bool folded = u_rtworld.x < 0.5;
+    vec3 rtsum = vec3(0.0);
     for (int w = 0; w < 4; w++) {
         uint bits = mask[w];
         while (bits != 0u) {
             int i = (w << 5) + findLSB(bits);
             bits &= bits - 1u;  /* clear that bit before any continue */
             vec3 lpos = (u_lightview * vec4(Lights[i].origin, 1.0)).xyz;
+            if (Lights[i].rt.w >= 0.0) {
+                float t = RTLightTerm(lpos - p, N, mat3(u_lightview) * Lights[i].spotdir,
+                                      Lights[i].spotcos, Lights[i].radius,
+                                      Lights[i].minlight, Lights[i].rt);
+                rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;
+                continue;
+            }
+            if (!folded) {
+                lm = max(lm + rtsum * u_dlight_scale, u_rtmin);
+                folded = true;
+            }
             float pdist = dot(lpos - p, N);
             if (u_dlight_onesided > 0.0 && pdist < -u_dlight_onesided) continue;
             float rad = Lights[i].radius - abs(pdist);
@@ -155,6 +197,7 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
      * it keeps the A/B honest.  There IS headroom to be had here -- nothing
      * forces a GPU-evaluated light through an 8-bit texel -- but taking it
      * would be a brightness change dressed up as a port. */
+    if (!folded) lm = max(lm + rtsum * u_dlight_scale, u_rtmin);
     return min(lm, vec3(1.0));
 }
 
