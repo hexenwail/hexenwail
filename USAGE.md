@@ -769,6 +769,18 @@ restart commands have no equivalent.
   `joyyawthreshold` ignore travel up to 0.15 by default (1 = full travel).
   Replace `threshold` with `sensitivity` for signed gain (respectively
   −1, 1, −1, −1). Changes apply immediately and are saved.
+- `joy_flick 1` turns the right stick into a flick stick, as in Ironwail.
+  Push it past `joy_flick_deadzone` (0.9) and the view turns to face that
+  direction over `joy_flick_time` seconds (0.125). While the stick is held
+  out, rotating it turns the view by the same angle. Rotations of less than
+  `joy_flick_noise_thresh` degrees per frame (2) are damped.
+  `joy_flick_adjust_speed` (30) is how quickly that rotation is applied, per
+  second; 0 applies it at once. `joy_flick_recenter` (0.0) is the share of
+  your pitch that each flick levels out, from 0 to 1. These two have meant
+  this since #1269. Before that, adjust speed was a multiplier with a default
+  of 1, so an older config may still hold `joy_flick_adjust_speed "1.0"`.
+  Under the new meaning that makes turning crawl; fix it with
+  `joy_flick_adjust_speed 30`.
 
 ### Picture and HUD
 

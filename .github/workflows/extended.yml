@@ -171,6 +171,9 @@ jobs:
       - name: Gyro modes and config migration
         run: python3 tools/test_gyro_mode.py
 
+      - name: Flick stick as Ironwail's, and config migration
+        run: python3 tools/test_flick_stick.py
+
       - name: WebGL2 ES-tier fixes
         run: python3 tools/test_webgl2_es_fixes.py
 

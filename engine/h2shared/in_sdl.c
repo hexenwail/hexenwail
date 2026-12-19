@@ -184,28 +184,27 @@ cvar_t	joy_outer_threshold_move = {"joy_outer_threshold_move", "0.02", CVAR_ARCH
  * Applied on gamepad open and whenever the cvar changes.  Pure aesthetic
  * (Ironwail parity, uhexen2-3fpt). */
 cvar_t	joy_led = {"joy_led", "", CVAR_ARCHIVE};
-/* Flick stick: right-stick gesture aim (Jibb Smart's GDC technique,
- * popular on Steam Deck).  When enabled, a fast deflection of the look
- * stick past joy_flick_deadzone captures the stick's angle as the target
- * world direction, then animates yaw to that target over joy_flick_time
- * seconds.  After the flick completes, further rotation of the deflected
- * stick maps directly to fine-grain yaw (1:1 angle delta).  Releasing
- * the stick (mag < deadzone) returns to idle.  Ironwail parity,
- * uhexen2-98oo.  Pitch is left on the conventional analog path. */
+/* Flick stick: right-stick gesture aim (Jibb Smart's GDC technique),
+ * Ironwail's IN_JoyMove computation and cvars (uhexen2-98oo, #1269).
+ * Pushing the look stick past joy_flick_deadzone turns yaw to the
+ * stick's direction, eased out over joy_flick_time seconds.  While the
+ * stick stays out, turning it turns the view by the same angle, with
+ * moves under joy_flick_noise_thresh degrees a frame damped.
+ *
+ * joy_flick_recenter: 0..1, the fraction of the pitch held when a flick
+ *     starts that the flick takes off, on the same easing as its yaw.
+ * joy_flick_adjust_speed: a rate, per second.  Each frame turns
+ *     min(1, frametime * rate) of the stick rotation still owed, so the
+ *     total always equals the stick's own turn; 0 turns it at once.
+ *
+ * Unlike Ironwail, flick works without a gyro, and the stick's Y axis
+ * keeps steering pitch on the conventional analog path. */
 cvar_t	joy_flick              = {"joy_flick",              "0",     CVAR_ARCHIVE};
 cvar_t	joy_flick_time         = {"joy_flick_time",         "0.125", CVAR_ARCHIVE};
 cvar_t	joy_flick_deadzone     = {"joy_flick_deadzone",     "0.9",   CVAR_ARCHIVE};
 cvar_t	joy_flick_noise_thresh = {"joy_flick_noise_thresh", "2.0",   CVAR_ARCHIVE};
-/* Pull pitch toward 0 during the flick rotation phase, at a fraction of
- * the current pitch per second.  0 = disabled (default); 1.0 ≈ ~63% of
- * pitch shed per second.  Useful if you flick around a lot and want the
- * view to settle back to horizon. */
-cvar_t	joy_flick_recenter     = {"joy_flick_recenter",     "0",     CVAR_ARCHIVE};
-/* Tracking-phase gain on the 1:1 stick-angle delta after rotation
- * completes.  1.0 = pure 1:1 (default).  Values >1 amplify fine
- * adjustments; <1 slows them.  Independent of yaw sensitivity (which
- * scales the analog stick path, not flick tracking). */
-cvar_t	joy_flick_adjust_speed = {"joy_flick_adjust_speed", "1.0",   CVAR_ARCHIVE};
+cvar_t	joy_flick_recenter     = {"joy_flick_recenter",     "0.0",   CVAR_ARCHIVE};
+cvar_t	joy_flick_adjust_speed = {"joy_flick_adjust_speed", "30.0",  CVAR_ARCHIVE};
 /* Gyroscope aiming (Ironwail parity, uhexen2-xpbi): SDL3 reads the
  * controller's built-in gyro (PS4/PS5/Steam Deck/Switch Pro) and adds
  * its yaw/pitch rates to viewangles.  Layers on top of analog/flick
@@ -249,17 +248,16 @@ typedef struct {
 static stickpair_t	gp_old_move, gp_old_look;
 static qboolean		gp_old_ltrigger, gp_old_rtrigger;
 
-/* Flick stick state (uhexen2-98oo) */
-typedef enum {
-	FLICK_IDLE,		/* stick below deadzone */
-	FLICK_ROTATING,		/* animating yaw toward captured target */
-	FLICK_TRACKING		/* animation done; delta-tracking stick angle */
-} flick_state_t;
-static flick_state_t	flick_state = FLICK_IDLE;
-static float		flick_total_deg;	/* signed target rotation */
-static float		flick_progress;		/* eased 0..1 — fraction applied */
-static float		flick_elapsed;		/* seconds since flick start */
-static float		flick_prev_angle_rad;	/* last frame's stick angle */
+/* Flick stick state, as Ironwail's (in_sdl.c `flick`) */
+static struct
+{
+	float	yaw;		/* stick direction the flick turns to, degrees */
+	float	pitch;		/* pitch when the flick started */
+	float	yaw_delta;	/* stick rotation not yet turned */
+	float	prev_lerp_frac;
+	float	prev_angle;
+	float	prev_scale;
+} flick;
 
 /* Gyro state (uhexen2-xpbi) */
 #define GYRO_CAL_SAMPLES	300	/* ~2.5s at 120 Hz sensor */
@@ -370,7 +368,8 @@ static void IN_GPMenuMove (stickpair_t old_s, stickpair_t new_s)
 }
 
 static void IN_ApplyGamepadLED (void);
-static qboolean IN_FlickStickUpdate (float lx, float ly, float dt);
+static void IN_ResetFlickState (void);
+static void IN_FlickStickUpdate (float lx, float ly, double dt);
 static void IN_GyroMove (void);
 
 static gamepad_type_t IN_ClassifyGamepad (SDL_Gamepad *gp)
@@ -471,6 +470,7 @@ static void IN_CloseGamepad (qboolean led_off)
 	gp_active_index = -1;
 	gp_type = GAMEPAD_TYPE_UNKNOWN;
 	gp_has_gyro = false;
+	IN_ResetFlickState ();
 }
 
 /*
@@ -1029,19 +1029,18 @@ static void IN_GPMove (void)
 
 	/* look — yaw via flick stick if enabled, else conventional analog.
 	 * Pitch always uses the conventional path. */
-	if (joy_flick.integer)
+	if (joy_flick.value)
 	{
-		/* Feed raw (pre-deadzone) look stick to the flick state
-		 * machine — it has its own deadzone (joy_flick_deadzone)
-		 * tuned much higher than the analog one. */
+		/* Raw, pre-deadzone: flick has its own, joy_flick_deadzone. */
 		IN_FlickStickUpdate(look_raw.x, look_raw.y, host_frametime);
 	}
 	else
 	{
+		IN_ResetFlickState ();
 		cl.viewangles[YAW] -= look.x * joy_sensitivity_yaw.value * host_frametime;
-		if (look.x != 0 || look.y != 0)
-			V_StopPitchDrift();
 	}
+	if (look.x != 0 || look.y != 0)
+		V_StopPitchDrift();
 	cl.viewangles[PITCH] += look.y * joy_sensitivity_pitch.value * host_frametime *
 				(joy_invert.integer ? -1.0f : 1.0f);
 
@@ -1050,107 +1049,106 @@ static void IN_GPMove (void)
 	CL_ClampPitch ();
 }
 
+static void IN_ResetFlickState (void)
+{
+	memset (&flick, 0, sizeof(flick));
+}
+
+/* Ironwail's NormalizeAngle: -180..180, without fmod's sign handling. */
+static float IN_FlickNormalizeAngle (float degrees)
+{
+	degrees += 180.f;
+	degrees -= floor (degrees * (1.f/360.f)) * 360.f;
+	degrees -= 180.f;
+	return degrees;
+}
+
+static float IN_FlickStickEasing (float frac)
+{
+	frac = 1.f - frac;
+	frac = 1.f - frac * frac;
+	return frac;
+}
+
 /*
 ===========
-IN_FlickStickUpdate  (uhexen2-98oo)
+IN_FlickStickUpdate  (uhexen2-98oo, #1269)
 
-Drives the flick-stick yaw state machine.  Takes raw (pre-deadzone)
-look-stick deflection and frame dt; updates cl.viewangles[YAW] directly.
-Returns true if flick consumed the look stick this frame, signalling
-the caller to skip the conventional analog yaw path.
+Ironwail's flick block from IN_JoyMove, on raw (pre-deadzone) look-stick
+deflection and the frame time.  Turns cl.viewangles[YAW], and PITCH by
+joy_flick_recenter; the caller handles stick pitch.
 ===========
 */
-static qboolean IN_FlickStickUpdate (float lx, float ly, float dt)
+static void IN_FlickStickUpdate (float lx, float ly, double dt)
 {
-	float mag = sqrtf(lx*lx + ly*ly);
-	float dz  = joy_flick_deadzone.value;
-	float duration, t, new_p, delta_deg;
-	float angle_rad, ddeg, dvel, gate;
+	float		angle, scale, lerp_frac, delta;
+	qboolean	isactive, wasactive;
 
-	if (dz < 0.1f) dz = 0.1f;	/* must be well above noise floor */
+	/* stick up = 0, right = 90: a + turn is to the right, so yaw goes down */
+	angle = IN_FlickNormalizeAngle (atan2 (ly, lx) * (180.0 / M_PI) + 90.f);
+	scale = sqrtf (lx * lx + ly * ly);
 
-	if (flick_state == FLICK_IDLE)
+	isactive = scale > joy_flick_deadzone.value;
+	wasactive = flick.prev_scale > joy_flick_deadzone.value;
+	if (isactive != wasactive)
 	{
-		if (mag >= dz)
+		if (!wasactive)	/* start a new flick */
 		{
-			/* Capture stick angle (atan2(x, -y): stick up = 0,
-			 * stick right = +pi/2, matches Quake yaw convention
-			 * where + yaw = left turn). */
-			float a = atan2f(lx, -ly);
-			flick_total_deg      = a * (180.0f / (float)M_PI);
-			flick_progress       = 0;
-			flick_elapsed        = 0;
-			flick_prev_angle_rad = a;
-			flick_state          = FLICK_ROTATING;
+			flick.prev_lerp_frac = 0.f;
+			flick.yaw = angle;
+			flick.pitch = cl.viewangles[PITCH];
 		}
-		else
-			return false;
 	}
-
-	if (flick_state == FLICK_ROTATING)
+	else if (isactive)	/* turning the held stick */
 	{
-		duration = joy_flick_time.value;
-		if (duration < 0.01f) duration = 0.01f;
-		flick_elapsed += dt;
-		t = flick_elapsed / duration;
-		if (t > 1.0f) t = 1.0f;
-		/* Smoothstep — same curve Ironwail uses. */
-		new_p = t * t * (3.0f - 2.0f * t);
-		delta_deg = (new_p - flick_progress) * flick_total_deg;
-		flick_progress = new_p;
-		cl.viewangles[YAW] -= delta_deg;
-
-		/* Optional pitch recenter during rotation. */
-		if (joy_flick_recenter.value > 0.0f)
+		delta = IN_FlickNormalizeAngle (angle - flick.prev_angle);
+		if (joy_flick_noise_thresh.value > 0.f)
 		{
-			float k = joy_flick_recenter.value * dt;
-			if (k > 1.0f) k = 1.0f;
-			cl.viewangles[PITCH] -= cl.viewangles[PITCH] * k;
+			float filter_scale = fabs (delta) / joy_flick_noise_thresh.value;
+			if (filter_scale < 1.f)
+			{
+				filter_scale = 0.05f + (1.f - 0.05f) * (filter_scale * filter_scale);
+				delta *= filter_scale;
+				angle = IN_FlickNormalizeAngle (flick.prev_angle + delta);
+			}
 		}
-
-		if (t >= 1.0f)
-		{
-			float a = atan2f(lx, -ly);
-			flick_prev_angle_rad = a;
-			flick_state = FLICK_TRACKING;
-		}
-		if (lx != 0 || ly != 0)
-			V_StopPitchDrift();
-		return true;
+		flick.yaw_delta += delta;
 	}
 
-	/* FLICK_TRACKING */
-	if (mag < dz)
+	/* the rotation still owed, at joy_flick_adjust_speed per second */
+	if (joy_flick_adjust_speed.value > 0.f)
+		delta = flick.yaw_delta * q_min (1.0, dt * joy_flick_adjust_speed.value);
+	else
+		delta = flick.yaw_delta;
+	if (fabs (delta) > 0.01)
 	{
-		flick_state    = FLICK_IDLE;
-		flick_progress = 0;
-		return true;
+		cl.viewangles[YAW] -= delta;
+		flick.yaw_delta -= delta;
 	}
-	angle_rad = atan2f(lx, -ly);
-	ddeg = (angle_rad - flick_prev_angle_rad) * (180.0f / (float)M_PI);
-	/* wrap to [-180, 180] */
-	while (ddeg > 180.0f)  ddeg -= 360.0f;
-	while (ddeg < -180.0f) ddeg += 360.0f;
-	flick_prev_angle_rad = angle_rad;
-	/* Noise gate: degrees-per-second threshold with a linear ramp
-	 * up to 2× threshold for smooth attenuation. */
-	if (dt > 0.0f && joy_flick_noise_thresh.value > 0.0f)
+
+	if (joy_flick_time.value > 0.f)
 	{
-		dvel = fabsf(ddeg) / dt;
-		if (dvel < joy_flick_noise_thresh.value)
-			gate = 0.0f;
-		else if (dvel < 2.0f * joy_flick_noise_thresh.value)
-			gate = (dvel - joy_flick_noise_thresh.value) / joy_flick_noise_thresh.value;
-		else
-			gate = 1.0f;
-		ddeg *= gate;
+		lerp_frac = flick.prev_lerp_frac + dt / joy_flick_time.value;
+		lerp_frac = lerp_frac < 0.f ? 0.f : (lerp_frac > 1.f ? 1.f : lerp_frac);
 	}
-	if (joy_flick_adjust_speed.value > 0.0f)
-		ddeg *= joy_flick_adjust_speed.value;
-	cl.viewangles[YAW] -= ddeg;
-	if (lx != 0 || ly != 0)
-		V_StopPitchDrift();
-	return true;
+	else
+		lerp_frac = 1.f;
+
+	delta = IN_FlickStickEasing (lerp_frac) - IN_FlickStickEasing (flick.prev_lerp_frac);
+	cl.viewangles[YAW] -= flick.yaw * delta;
+	cl.viewangles[PITCH] -= flick.pitch * delta *
+		(joy_flick_recenter.value < 0.f ? 0.f :
+		 joy_flick_recenter.value > 1.f ? 1.f : joy_flick_recenter.value);
+
+	flick.prev_scale = scale;
+	flick.prev_angle = angle;
+	flick.prev_lerp_frac = lerp_frac;
+}
+
+static void IN_JoyFlickChanged (cvar_t *var)
+{
+	(void)var;
+	IN_ResetFlickState ();
 }
 
 /* What gyro_mode makes of this frame: 1 = steer, 0 = drop the frame,
@@ -1647,6 +1645,7 @@ void IN_Init (void)
 	Cvar_RegisterVariable (&joy_led);
 	Cvar_SetCallback (&joy_led, IN_JoyLEDChanged);
 	Cvar_RegisterVariable (&joy_flick);
+	Cvar_SetCallback (&joy_flick, IN_JoyFlickChanged);
 	Cvar_RegisterVariable (&joy_flick_time);
 	Cvar_RegisterVariable (&joy_flick_deadzone);
 	Cvar_RegisterVariable (&joy_flick_noise_thresh);
