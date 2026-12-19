@@ -10,7 +10,8 @@
  * Every engine function they call is a recorder here.  It appends its name,
  * its arguments and the live host_client, sv_player and self to a call
  * log, then does what the engine's does to the state read afterwards: the
- * tokenizer tokenizes, the info functions edit the info string, Sys_fopen
+ * tokenizer tokenizes, the info functions edit the info string,
+ * Cvar_SetQuick is cvar.c's (flags, integer, callback), Sys_fopen
  * opens an in-memory file (fclose and fflush are logged on their way to the
  * C library), SV_DropClient makes the client a zombie, PR_ExecuteProgram
  * and SV_DropClient may move sv_player and self, Sys_Quit leaves.
@@ -31,7 +32,10 @@
  * #1179 is fixed in the port and the oracle together, so it is checked per
  * side as well, not only C against Rust: no side may touch the guard after
  * master_adr, and setmaster with ten addresses must keep eight and warn
- * (masters_past below).
+ * (masters_past below).  So are the #1180 fixes (fixed_1180 below): kick
+ * runs no QuakeC, serverinfo respects a cvar's flags and sets its integer,
+ * say strips only a closing quote, floodprot with protection off prints no
+ * usage, and status's siege time left is a clock.
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
@@ -90,14 +94,17 @@ struct masters master_store __asm__ (STR(__USER_LABEL_PREFIX__) "master_adr");
 
 /* ---- fixture storage ---- */
 enum { NEDICTS = MAX_CLIENTS + 2, NPROGS = 16, LOGMAX = 1 << 20, LINEMAX = 1600, NCVARS = 4,
-       NFILES = 1100, ZPOOL = 16 };
+       NFILES = 3100, ZPOOL = 16 };	/* NFILES: three fraglogfiles past 1000 frag logs */
 #define ESIZE	((int)((sizeof (edict_t) + 15) & ~15))
 static _Alignas(16) byte arena[NEDICTS * ESIZE];
 #define EDICT(n)	((edict_t *)(arena + (size_t)(n) * ESIZE))
 static union { float f; int i; } globals[NPROGS];
 enum { G_TIME, G_SELF, G_CLIENTKILL, G_SMITE, G_DEFLOSSES, G_ATTLOSSES };
 
-/* the cvars Cvar_FindVar knows; serverinfo rewrites their strings */
+/* the cvars Cvar_FindVar knows; serverinfo sets them.  setup gives each its
+ * flags: registered or not, now and then read-only or locked, and the three
+ * the engine mirrors in svs.info the serverinfo callback. */
+enum { C_TIMELIMIT, C_FRAGLIMIT, C_HOSTNAME, C_SAMELEVEL };
 static cvar_t cvars[NCVARS] = {
 	{"timelimit", "", CVAR_NONE}, {"fraglimit", "", CVAR_NONE}, {"hostname", "", CVAR_NONE},
 	{"samelevel", "", CVAR_NONE}
@@ -138,6 +145,7 @@ struct observation {
 	char cvar_string[NCVARS][LINEMAX];
 	float cvar_value[NCVARS];
 	int cvar_integer[NCVARS];
+	unsigned cvar_flags[NCVARS];
 	int fp[3];
 	char fp_msg[255];
 	int violation;			/* #1179 invariants, checked per side */
@@ -155,10 +163,11 @@ static const char *const outcome[] = {
 	"You must run the server with -cheats", "godmode ON", "godmode OFF", "noclip ON",
 	"noclip OFF", "map <levelname>", "Current level", "Can't find", "SV_SpawnServer",
 	"SV_SpawnServer demo1 (null)", "reconnect", "was kicked", "Couldn't find user number",
-	"is already dead", "Smitten by GOD", "SmitePlayer", "ClientKill", "timeleft", "deflosses",
+	"is already dead", "Smitten by GOD", "SmitePlayer", "timeleft", "deflosses",
 	"time             :", "CONNECTING", "ZOMBIE", " (s)", "userid frags", "GOD SAYS",
 	"ServerAdmin", "Server info settings", "usage: serverinfo", "Star variables",
-	"Z_Free", "Z_Strdup", "fullserverinfo", "Local info settings", "usage: localinfo",
+	"Z_Free", "fullserverinfo", "Cvar_SetQuick", "-> read-only", "-> unchanged",
+	"-> unregistered", "-> set", "SV_Callback_Serverinfo", "Local info settings", "usage: localinfo",
 	"Info_SetValueForKey localinfo", "Usage: info", "Info_Print userinfo", "Current *gamedir",
 	"Usage: sv_gamedir", "single directory name", "Info_SetValueForStarKey svs.info *gamedir",
 	"Current floodprot settings", "No floodprots enabled", "Usage: floodprot",
@@ -169,11 +178,11 @@ static const char *const outcome[] = {
 };
 #define NOUTCOMES	((int)(sizeof outcome / sizeof outcome[0]))
 static unsigned long long outcome_count[NOUTCOMES];
-enum { P_NAN, P_FLOOR_RANGE, P_RECIP, P_SIEGE_WRAP, P_DROP_ZERO, P_OVERLONG, P_CHEAT_EDGE,
+enum { P_NAN, P_FLOOR_RANGE, P_RECIP, P_SIEGE_PAST, P_DROP_ZERO, P_OVERLONG, P_CHEAT_EDGE,
        P_MASTERS_PAST, P_COUNT };
 static const char *const path_name[P_COUNT] = {
 	"NaN fixture", "status floors a value past the int range",
-	"status packets or response time by the reciprocal differs", "siege clock num_min - num_sec wraps", "drop rate over no packets", "say past 1023 bytes",
+	"status packets or response time by the reciprocal differs", "siege clock past the limit (0:00)", "drop rate over no packets", "say past 1023 bytes",
 	"cheat or smite target at a float edge",
 	"setmaster past MAX_MASTERS (#1179)"
 };
@@ -456,6 +465,54 @@ char *Z_Strdup (const char *s)
 	p = zpool[zcount++];
 	strcpy (p, s);
 	return p;
+}
+
+static int cvar_index (const cvar_t *var)
+{
+	ptrdiff_t i = var - cvars;
+	CHECK (i >= 0 && i < NCVARS);
+	return (int) i;
+}
+
+/* sv_main_hw.rs's SV_Callback_Serverinfo, as the engine registers it on the
+ * cvars it mirrors in svs.info */
+static void serverinfo_callback (cvar_t *var)
+{
+	logf_ ("SV_Callback_Serverinfo %d\n", cvar_index (var));
+	Info_SetValueForKey (svs.info, var->name, var->string, MAX_SERVERINFO_STRING);
+	SV_BroadcastCommand ("fullserverinfo \"%s\"\n", svs.info);
+}
+
+/* cvar.c's Cvar_SetQuick, step for step */
+void Cvar_SetQuick (cvar_t *var, const char *value)
+{
+	size_t len = strlen (value);
+	int i = cvar_index (var);
+	logf_ ("Cvar_SetQuick %d \"%s\" flags %#x ", i, value, var->flags);
+	if (var->flags & (CVAR_ROM|CVAR_LOCKED)) {
+		logf_ ("-> read-only\n");
+		return;
+	}
+	if (!(var->flags & CVAR_REGISTERED)) {
+		logf_ ("-> unregistered\n");
+		return;
+	}
+	if (!strcmp (var->string, value)) {
+		logf_ ("-> unchanged\n");
+		return;
+	}
+	logf_ ("-> set\n");
+	var->flags |= CVAR_CHANGED;
+	if (len != strlen (var->string)) {
+		Z_Free ((void *) var->string);
+		CHECK (zcount < ZPOOL && len < LINEMAX);
+		var->string = zpool[zcount++];
+	}
+	memcpy ((char *) var->string, value, len + 1);
+	var->value = atof (var->string);
+	var->integer = (int) var->value;
+	if (var->callback)
+		var->callback (var);
 }
 
 /* ---- info strings: \key\value pairs ---- */
@@ -831,7 +888,8 @@ static void make_command (char *out)
 		n = chance (25) ? 0 : chance (15) ? (int) (rnd () % 4) : 2;
 		for (i = 0; i < n; i++)
 			put (&p, end, " %s", i == 0 ? keys[rnd () % (sizeof keys / sizeof keys[0])]
-						  : values[rnd () % (sizeof values / sizeof values[0])]);
+						  /* "10" may be the cvar's own value, which Cvar_SetQuick leaves alone */
+						  : chance (25) ? "10" : values[rnd () % (sizeof values / sizeof values[0])]);
 	} else if (!strcmp (cmd, "gamedir") || !strcmp (cmd, "sv_gamedir")) {
 		static const char *const dirs[] = {
 			"portals", "../up", "a/b", "a\\b", "c:", "siege", "\"\"", "x..y", "hw"
@@ -870,8 +928,10 @@ static void cheat_edges (void)
 	}
 }
 
-/* masters_past's one command line, in place of the generated ones */
+/* masters_past's and fixed_1180's one command line, in place of the
+ * generated ones, and fixed_1180's changes to the fixture */
 static const char *forced_line;
+static void (*forced_fix) (void);
 
 static int guard_intact (void)
 {
@@ -899,9 +959,19 @@ static void setup (void)
 	zcount = 0;
 	ncommands_added = 0;
 	for (i = 0; i < NCVARS; i++) {
-		cvars[i].string = Z_Strdup (i == 2 ? "Hexenwail" : chance (50) ? "10" : "0.5");
+		cvars[i].string = Z_Strdup (i == C_HOSTNAME ? "Hexenwail" : chance (50) ? "10" : "0.5");
 		cvars[i].value = (float) atof (cvars[i].string);
 		cvars[i].integer = (int) cvars[i].value;
+		cvars[i].flags = chance (92) ? CVAR_REGISTERED : CVAR_NONE;
+		if (chance (12))
+			cvars[i].flags |= CVAR_ROM;
+		if (chance (8))
+			cvars[i].flags |= CVAR_LOCKED;
+		cvars[i].callback = NULL;
+		if (i != C_HOSTNAME) {
+			cvars[i].flags |= CVAR_SERVERINFO | CVAR_CALLBACK;
+			cvars[i].callback = serverinfo_callback;
+		}
 	}
 	zcount = NCVARS;
 	if (obs)
@@ -997,7 +1067,7 @@ static void setup (void)
 	for (i = 0; i < fx.ncmds; i++) {
 		make_command (fx.line[i]);
 		/* now and then the siege clock at its edge: a negative limit and a
-		 * level time past the int range, where num_min - num_sec wraps */
+		 * level time past the int range, the time left far past 0:00 */
 		if (!strncmp (fx.line[i], "status", 6) && chance (25)) {
 			fx.timelimit = chance (50) ? -256.0f : -1000.0f;
 			sv.time = 3e9;
@@ -1012,6 +1082,8 @@ static void setup (void)
 		fx.ncmds = 1;
 		q_strlcpy (fx.line[0], forced_line, LINEMAX);
 	}
+	if (forced_fix)
+		forced_fix ();
 }
 
 static void make_fixture (unsigned seed)
@@ -1074,15 +1146,10 @@ static void run_line (const char *line)
 			paths |= 1u << P_FLOOR_RANGE;
 		if (recip_differs ())
 			paths |= 1u << P_RECIP;
-		/* num_min - num_sec past INT_MIN: the C's signed overflow */
-		if (dmMode.integer == DM_SIEGE && sv_globals.defLosses) {
-			double m = floor ((double) (fx.timelimit * 60) - sv.time);
-			int num_min = m >= -2147483648.0 && m < 2147483648.0 ? (int) m : INT_MIN;
-			float t = fx.timelimit - (float) num_min;
-			int num_sec = (t >= -2147483648.0f && t < 2147483648.0f ? (int) t : INT_MIN) % 60;
-			if ((long long) num_min - num_sec < INT_MIN)
-				paths |= 1u << P_SIEGE_WRAP;
-		}
+		/* the time left below zero: the clock stops at 0:00 */
+		if (dmMode.integer == DM_SIEGE && sv_globals.defLosses &&
+		    floor ((double) (fx.timelimit * 60) - sv.time) < 0)
+			paths |= 1u << P_SIEGE_PAST;
 		for (i = 0; i < MAX_CLIENTS; i++)
 			if (svs.clients[i].state == cs_spawned && !svs.clients[i].netchan.incoming_sequence)
 				paths |= 1u << P_DROP_ZERO;
@@ -1133,6 +1200,7 @@ static void snapshot (void)
 		q_strlcpy (obs->cvar_string[i], cvars[i].string, LINEMAX);
 		obs->cvar_value[i] = cvars[i].value;
 		obs->cvar_integer[i] = cvars[i].integer;
+		obs->cvar_flags[i] = cvars[i].flags;
 	}
 	obs->fp[0] = fp_messages;
 	obs->fp[1] = fp_persecond;
@@ -1198,7 +1266,8 @@ static const char *differs_state (const struct observation *c, const struct obse
 	if (memcmp (c->globals, r->globals, sizeof c->globals)) return "progs globals";
 	if (memcmp (c->cvar_string, r->cvar_string, sizeof c->cvar_string) ||
 	    memcmp (c->cvar_value, r->cvar_value, sizeof c->cvar_value) ||
-	    memcmp (c->cvar_integer, r->cvar_integer, sizeof c->cvar_integer)) return "cvars";
+	    memcmp (c->cvar_integer, r->cvar_integer, sizeof c->cvar_integer) ||
+	    memcmp (c->cvar_flags, r->cvar_flags, sizeof c->cvar_flags)) return "cvars";
 	if (memcmp (c->fp, r->fp, sizeof c->fp) || memcmp (c->fp_msg, r->fp_msg, sizeof c->fp_msg))
 		return "flood protection";
 	return NULL;
@@ -1398,6 +1467,192 @@ static void masters_past (void)
 	}
 }
 
+/* ---- #1180, per side: each fix holds on the C, the Rust and the
+ * -ffast-math C alike.  Every case below failed on all three before. ---- */
+
+enum { KICK_SELF = 4242 };
+
+/* the fixture under every case: no QuakeC or drop moving the globals, no
+ * siege progs, client 2 spawned as userid 102 and client 5 a bystander */
+static void fix_quiet (void)
+{
+	int i;
+	fx.qc_moves = fx.drop_moves = 0;
+	dmMode.integer = 0;
+	for (i = 0; i < MAX_CLIENTS; i++)
+		svs.clients[i].userid = 200 + i;
+	svs.clients[2].state = cs_spawned;
+	svs.clients[2].userid = 102;
+	svs.clients[5].state = cs_spawned;
+	svs.clients[5].userid = 105;
+	globals[G_SELF].i = KICK_SELF;
+	globals[G_TIME].f = 1.0f;
+}
+static void fix_kick_null (void)	{ fix_quiet (); sv_player = NULL; }
+static void fix_kick_bystander (void)	{ fix_quiet (); sv_player = EDICT (6); }
+static void fix_cvar (int i, unsigned flags)
+{
+	fix_quiet ();
+	cvars[i].string = Z_Strdup ("10");
+	cvars[i].value = 10;
+	cvars[i].integer = 10;
+	cvars[i].flags = flags;
+	cvars[i].callback = serverinfo_callback;
+	q_strlcpy (svs.info, "\\hostname\\test", sizeof svs.info);
+}
+static void fix_rom (void)	{ fix_cvar (C_TIMELIMIT, CVAR_REGISTERED | CVAR_SERVERINFO | CVAR_ROM); }
+static void fix_locked (void)	{ fix_cvar (C_SAMELEVEL, CVAR_REGISTERED | CVAR_SERVERINFO | CVAR_LOCKED); }
+static void fix_settable (void)	{ fix_cvar (C_FRAGLIMIT, CVAR_REGISTERED | CVAR_SERVERINFO | CVAR_CALLBACK); }
+static void fix_flood_off (void) { fix_quiet (); fp_messages = 0; }
+static void fix_siege (float limit, double time)
+{
+	fix_quiet ();
+	dmMode.integer = DM_SIEGE;
+	sv_globals.defLosses = &globals[G_DEFLOSSES].f;
+	fx.timelimit = limit;
+	sv.time = time;
+}
+static void fix_siege_left (void)	{ fix_siege (10, 125); }	/* 475 s */
+static void fix_siege_pad (void)	{ fix_siege (10, 55); }		/* 545 s */
+static void fix_siege_past (void)	{ fix_siege (1, 125); }		/* -65 s */
+
+static int has (const struct observation *o, const char *text)
+{
+	return memmem (o->log, o->loglen, text, strlen (text)) != NULL;
+}
+static int info_has (const struct observation *o, const char *pair)
+{
+	return strstr (o->info, pair) != NULL;
+}
+static int cvar_is (const struct observation *o, int i, const char *string, int integer)
+{
+	return !strcmp (o->cvar_string[i], string) && o->cvar_value[i] == (float) integer &&
+		o->cvar_integer[i] == integer;
+}
+/* "ServerAdmin: " and then n letters a, b, c, ..., to the client */
+static int said_letters (const struct observation *o, int n)
+{
+	static const char head[] = "SV_ClientPrintf 2 3 ServerAdmin: ";
+	const char *p = memmem (o->log, o->loglen, head, sizeof head - 1);
+	int i;
+	if (!p)
+		return 0;
+	p += sizeof head - 1;
+	for (i = 0; i < n; i++)
+		if (p[i] != 'a' + i % 26)
+			return 0;
+	return p[n] == '\n';
+}
+
+static int kick_holds (const struct observation *o)
+{
+	return has (o, "SV_DropClient 2\n") && !has (o, "PR_ExecuteProgram") &&
+		o->globals[G_SELF] == KICK_SELF && o->globals[G_TIME] == 0x3f800000;
+}
+static int rom_holds (const struct observation *o)
+{
+	return has (o, "-> read-only") && cvar_is (o, C_TIMELIMIT, "10", 10) &&
+		info_has (o, "\\timelimit\\10") && !info_has (o, "\\timelimit\\25") &&
+		has (o, "SV_BroadcastCommand fullserverinfo");
+}
+static int locked_holds (const struct observation *o)
+{
+	return has (o, "-> read-only") && cvar_is (o, C_SAMELEVEL, "10", 10) &&
+		info_has (o, "\\samelevel\\10") && !info_has (o, "\\samelevel\\3");
+}
+static int settable_holds (const struct observation *o)
+{
+	return has (o, "-> set") && cvar_is (o, C_FRAGLIMIT, "25", 25) &&
+		(o->cvar_flags[C_FRAGLIMIT] & CVAR_CHANGED) && has (o, "SV_Callback_Serverinfo 1") &&
+		info_has (o, "\\fraglimit\\25");
+}
+static int say_open_holds (const struct observation *o)
+{
+	return has (o, "SV_ClientPrintf 2 3 ServerAdmin: abc\n") &&
+		has (o, "SV_ClientPrintf 5 3 ServerAdmin: abc\n");
+}
+static int say_closed_holds (const struct observation *o)
+{
+	return has (o, "SV_ClientPrintf 2 3 ServerAdmin: abc\n");
+}
+static int say_cut_holds (const struct observation *o)
+{
+	/* q_strlcat keeps 1023 bytes: the 13 of the prefix, 1010 letters */
+	return said_letters (o, 1023 - 13);
+}
+static int flood_holds (const struct observation *o)
+{
+	return has (o, "No floodprots enabled.") && !has (o, "Usage: floodprot");
+}
+static int siege_left_holds (const struct observation *o)
+{
+	return has (o, "CON 0 timeleft         : 7:|\nCON 0 55\n|");
+}
+static int siege_pad_holds (const struct observation *o)
+{
+	return has (o, "CON 0 timeleft         : 9:|\nCON 0 05\n|");
+}
+static int siege_past_holds (const struct observation *o)
+{
+	return has (o, "CON 0 timeleft         : 0:|\nCON 0 00\n|");
+}
+
+static char say_cut_line[LINEMAX];
+static unsigned long long fixed_1180_checked;
+static void fixed_1180 (void)
+{
+	static const struct {
+		const char *name, *line;
+		void (*fix) (void);
+		int (*holds) (const struct observation *);
+	} cases[] = {
+		{ "kick with no sv_player runs no ClientKill", "kick 102", fix_kick_null, kick_holds },
+		{ "kick runs no ClientKill on a bystander", "kick 102", fix_kick_bystander, kick_holds },
+		{ "serverinfo keeps a read-only cvar", "serverinfo timelimit 25", fix_rom, rom_holds },
+		{ "serverinfo keeps a locked cvar", "serverinfo samelevel 3", fix_locked, locked_holds },
+		{ "serverinfo sets a cvar's integer and runs its callback", "serverinfo fraglimit 25",
+		  fix_settable, settable_holds },
+		{ "say \"abc keeps the c", "say \"abc", fix_quiet, say_open_holds },
+		{ "say \"abc\" loses the quote", "say \"abc\"", fix_quiet, say_closed_holds },
+		{ "say cut at 1023 bytes keeps its last letter", say_cut_line, fix_quiet, say_cut_holds },
+		{ "floodprot with protection off prints no usage", "floodprot", fix_flood_off, flood_holds },
+		{ "siege time left 475 s is 7:55", "status", fix_siege_left, siege_left_holds },
+		{ "siege time left 545 s is 9:05", "status", fix_siege_pad, siege_pad_holds },
+		{ "siege time left past the limit is 0:00", "status", fix_siege_past, siege_past_holds },
+	};
+	static const enum side sides[] = { C_SIDE, RUST_SIDE, FAST_SIDE };
+	static const char *const side_name[] = { "C", "Rust", "-ffast-math C" };
+	struct observation *o = shared;
+	size_t n, k;
+	int i;
+
+	q_strlcpy (say_cut_line, "say \"", sizeof say_cut_line);
+	for (i = 0; i < 1100; i++)
+		say_cut_line[5 + i] = (char) ('a' + i % 26);
+	say_cut_line[5 + i] = 0;
+
+	for (n = 0; n < sizeof cases / sizeof cases[0]; n++) {
+		for (k = 0; k < sizeof sides / sizeof sides[0]; k++) {
+			int st;
+			make_fixture (1180);
+			memset (o, 0, sizeof *o);
+			forced_line = cases[n].line;
+			forced_fix = cases[n].fix;
+			st = run_child (sides[k], o);
+			forced_line = NULL;
+			forced_fix = NULL;
+			if (st == 0 && !(o->truncated & 1) && cases[n].holds (o)) {
+				fixed_1180_checked++;
+				continue;
+			}
+			fprintf (stderr, "#1180 invariant: %s side, %s: exit %d; its call log:\n%.2500s\n",
+				 side_name[k], cases[n].name, st, o->log);
+			phase = "#1180 operator command fixes";
+			CHECK (0);
+		}
+	}
+}
+
 /* A live operator's mix, for the CPU budget: no recording. */
 static double bench (enum side side)
 {
@@ -1443,12 +1698,14 @@ int main (int argc, char **argv)
 	CHECK (shared != MAP_FAILED);
 
 	masters_past ();
+	fixed_1180 ();
 	for (seed = 1; seed <= cases; seed++)
 		compare (seed);
 
 	printf ("sv_ccmds_hw differential harness (hwsv): PASS (%llu cases, %llu children, %llu ended "
-		"in Sys_Quit on both sides, %llu crashed alike, %llu sides kept 8 of 10 masters)\n",
-		comparisons, children, fatals, signals, masters_past_checked);
+		"in Sys_Quit on both sides, %llu crashed alike, %llu sides kept 8 of 10 masters, "
+		"%llu #1180 checks held)\n",
+		comparisons, children, fatals, signals, masters_past_checked, fixed_1180_checked);
 	for (k = 0; k < NOUTCOMES; k++)
 		printf ("  reached \"%s\": %llu\n", outcome[k], outcome_count[k]);
 	for (k = 0; k < P_COUNT; k++)
