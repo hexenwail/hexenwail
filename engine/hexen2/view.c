@@ -41,7 +41,9 @@ static	cvar_t	scr_ofsx = {"scr_ofsx", "0", CVAR_NONE};
 static	cvar_t	scr_ofsy = {"scr_ofsy", "0", CVAR_NONE};
 static	cvar_t	scr_ofsz = {"scr_ofsz", "0", CVAR_NONE};
 
-static	cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_NONE};
+/* Archived as in Ironwail, as is cl_rollangle below: both are Game Options
+ * sliders, and an unarchived slider resets on restart (#1268). */
+static	cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_ARCHIVE};
 static	cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
 static	cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
 static	cvar_t	cl_gun_fovscale = {"cl_gun_fovscale", "1", CVAR_ARCHIVE};
@@ -63,7 +65,7 @@ static	cvar_t	v_ipitch_level = {"v_ipitch_level", "0.3", CVAR_NONE};
 static	cvar_t	v_idlescale = {"v_idlescale", "0", CVAR_NONE};
 
 cvar_t	cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
-cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_NONE};
+cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
 
 cvar_t	crosshair = {"crosshair", "0", CVAR_ARCHIVE};
 cvar_t	cl_crossx = {"cl_crossx", "0", CVAR_ARCHIVE};

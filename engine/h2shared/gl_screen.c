@@ -105,7 +105,7 @@ int		trans_level = 0;
  * event before it fades out.  See SCR_DrawDemoBar. */
 cvar_t		scr_demobar_timeout = {"scr_demobar_timeout", "1", CVAR_ARCHIVE};
 cvar_t		scr_viewsize = {"viewsize", "110", CVAR_ARCHIVE};
-cvar_t		scr_fov = {"fov", "90", CVAR_NONE};	// 10 - 170
+cvar_t		scr_fov = {"fov", "90", CVAR_ARCHIVE};	// 10 - 170; archived as in Ironwail: a Game Options slider (#1268)
 cvar_t		scr_fov_adapt = {"fov_adapt", "1", CVAR_ARCHIVE};	// "Hor+" scaling
 
 /* Read-only mirrors of the field of view the engine actually renders with,

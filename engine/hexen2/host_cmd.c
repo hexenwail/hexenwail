@@ -42,9 +42,12 @@ Host_Quit_f
 ==================
 */
 
-/* Ironwail's cl_confirmquit (uhexen2-a5nn.16).  1 keeps the confirmation
- * prompt on the menu's Quit entry, 0 takes that entry straight out.  Read in
- * M_Menu_Quit_f, which is now the only thing that asks.
+/* Ironwail's cl_confirmquit (uhexen2-a5nn.16), with upstream's default.
+ * Nonzero keeps the confirmation prompt on the menu's Quit entry, 0 takes
+ * that entry straight out.  Read in M_Menu_Quit_f, which is now the only thing
+ * that asks.  1 and 2 differ only on pure Quake's quit screen, as upstream's
+ * Simple and Classic: 2 picks one of Quake's insults, 1 asks "Leave QUAKE?".
+ * Hexen II's own quit screen is the same for both.
  *
  * THE PROMPT BELONGS TO THE MENU, NOT TO THE `quit` COMMAND (GitHub #204).
  * Upstream raises it from here whenever the client is connected and the console
@@ -63,7 +66,7 @@ Host_Quit_f
  * menu, and the menu still asks.  A `quit` command is an instruction, and the
  * dedicated server's own Host_Quit_f (engine/hexen2/server/host_cmd.c) has
  * always treated it as one. */
-cvar_t	cl_confirmquit = {"cl_confirmquit", "1", CVAR_ARCHIVE};
+cvar_t	cl_confirmquit = {"cl_confirmquit", "2", CVAR_ARCHIVE};
 
 void Host_Quit_f (void)
 {
