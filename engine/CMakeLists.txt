@@ -717,6 +717,8 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_worldcull.c
     ${COMMONDIR}/gl_lightcluster.c
     ${COMMONDIR}/gl_shadow.c
+    ${COMMONDIR}/gl_rtlights.c
+    ${COMMONDIR}/r_rtlights_parse.c
     ${COMMONDIR}/gl_ssao.c
     ${COMMONDIR}/gl_matrix.c
     ${COMMONDIR}/gl_shader.c

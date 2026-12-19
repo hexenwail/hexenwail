@@ -41,6 +41,7 @@ whether you may edit it freely.
 |---|---|
 | [`BUNDLED_GAMECODE.md`](BUNDLED_GAMECODE.md) | Why bundled gamecode works the way it does: findings, rejected designs, failure modes. Read "we recommend X" as "X is what shipped". Companion to `GAMECODE.md`. |
 | [`UNIFIED_BINARY.md`](UNIFIED_BINARY.md) | Whether one `hexenwail` binary can replace `h2ded`/`hwsv`: feasibility per binary, the `h2ed` and #340 corrections, and the decisions the maintainer still has to make. |
+| [`design/realtime-lighting.md`](design/realtime-lighting.md) | The realtime lighting path (#158, #198): lights from the entity lump as the light compiler read them, the clustered shading and shadow maps it builds on, CSM for suns, normal and gloss maps, budgets, pathways, cvars, and the slices it ships in. |
 
 ### Process
 

@@ -363,6 +363,9 @@ jobs:
       - name: Shadow-map faces are GL's cube faces
         run: python3 tools/test_shadow_cube_faces.py
 
+      - name: Realtime lights come out of the entity lump as light.exe lit the map
+        run: python3 tools/test_rtlights_parse.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 
