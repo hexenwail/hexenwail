@@ -1,7 +1,7 @@
 # Realtime lighting path (#158, #198)
 
 Status: design; slice 1 (extraction) and slice 2 (realtime world, no
-shadows) landed.  Refs #158 (epic) and #198
+shadows) landed; slice 3 (point-light shadows) built.  Refs #158 (epic) and #198
 (cascaded shadow maps).
 
 ## 1. Why, and what "done" looks like
@@ -291,30 +291,65 @@ no entity gives (the sun).
 
 ## 7. Shadows
 
-### 7.1 Point lights (slice 3)
+### 7.1 Point lights (slice 3, built)
 
-`gl_shadow.c` already draws cached cube maps for clustered lights.  The
-realtime lights join its candidate list.
+light.exe gave a luxel a light's term only if `TestLine` found no solid between
+them.  Under `r_rtworld` that ray is a lookup into a depth cube map drawn from
+the light: `gl_shadow.c`'s maps (#97), which the map's lights now share with
+the dynamic lights.  In `ClusteredDlight` a map light's `RTLightTerm` is scaled
+by `DlShadowFactor` before it joins the static sum, so the fold, the minlight
+floor and a dark dynamic light's subtraction all see the shadowed term.
 
-- **Static maps.**  A realtime light's world casters never move, so its map is
-  drawn once and kept until a brush entity in its radius moves (the existing
-  transform hash).  The `r_shadow_updates` budget then only bites while new
-  lights come into view.
-- **Capacity.**  `SHADOW_MAX_MAPS` is 16 layers, and `DLSHADOW_MAX_MAPS` names
-  them with 4 bits per light.  Realtime use wants more resident maps: a second
-  cube-map array for realtime lights, default 64 layers at 256x256 D16 = 48 MB,
-  with LRU eviction, and the DlShadow block widened to 8 bits per light.
-  `r_rtworld_shadow_resolution` (128/256/512) and `r_rtworld_shadow_maps`
-  bound the memory.
-- **Small lights.**  FTE gives lights under 50 units no shadow.  Retail has many
-  small fill lights; slice 3 measures the cost and picks the threshold from
-  numbers, not by copying 50.
-- **Alias casters** under `r_shadow_casters 2` make a light's map dynamic
-  whenever a model moves in range.  For realtime lights that would redraw most
-  visible maps every frame, so slice 3 splits a map into a cached static layer
-  and a per-frame dynamic layer for the N nearest lights only (DP's approach),
-  or leaves alias casters off for realtime lights if the split costs more than
-  it shows.  Decided from measurements.
+What was built, and why it differs from the plan above it:
+
+- **One array, not two.**  The plan was a second cube array.  The existing one
+  grew instead: `SHADOW_MAX_MAPS` 16 -> 64, and the DlShadow block names a
+  layer with 8 bits (`u_dlslayers` four `ivec4`, 1120 bytes, was 304).  The
+  array holds `r_shadow_maxlights` (8) plus `r_rtworld_shadow_maps` (56): 64
+  cubes at the default `r_shadow_resolution` 128 is 12.6 MB of D16.  A
+  second array would have been a second sampler in every world and alias
+  program for no gain.  The array halves its resolution before it passes
+  256 MB (64 cubes at 1024 would be 805 MB; 16 at 1024, the most there was
+  before, still fits).
+- **Each kind its own cap and budget.**  Candidates are ranked together (the
+  existing radius / distance score, in-frustum first), then taken best first
+  with at most `r_shadow_maxlights` dynamic lights and
+  `r_rtworld_shadow_maps` map lights, so neither crowds the other out.  Map
+  lights redraw at most `r_rtworld_shadow_updates` (16) maps a frame, apart
+  from the dynamic lights' `r_shadow_updates`.
+- **Cached by name.**  The gather names map light *n* `-2 - n`
+  (`R_LightCluster_GetLight`), stable whatever the frame's list order, and the
+  cache keys it with `SH_KEY_MAPLIGHT`.  A map light does not move, so its map
+  is drawn once and kept until a brush entity in reach moves (the existing
+  entity hash).  Measured: with a still view the shadow pass is 0.00 ms on
+  demo1 (`r_speeds 2`), against 1.48 ms redrawing every map every frame.
+- **No small-light threshold.**  FTE's 50-unit cut was to be measured.  It is
+  not needed: the cap ranks small far lights last, and the cache makes a kept
+  map free.  Every light the selection keeps can have a map.
+- **No model casters for map lights.**  The compiler drew no model's shadow
+  and the models keep the baked light (section 13), so `SH_AliasCasts` turns
+  a map light down and `SH_GatherAlias` gathers no model for one.  Fidelity
+  first, and it removes the per-frame redraw the split layer was for.
+- **What it does not do.**  A map light with no map yet (its first frames in
+  view, past the update budget) is unshadowed until drawn, as a dynamic light
+  is.  Shadows come from the cube map's 128-texel faces with 2x2 PCF, so their
+  edges are sharper and blockier than the bake's 4x-sampled luxels; raise
+  `r_shadow_resolution` for finer ones.
+
+Measured at 1920x1080, RTX 3060, `timerefresh` medians (ms/frame; the view
+spins, so maps come and go):
+
+| Vantage | `r_rtworld 0` | 1, no shadows | 1, shadows | every map every frame |
+|---|---|---|---|---|
+| demo1 spawn | 0.615 | 0.794 | 0.946 | 1.162 |
+| cath spawn | 0.777 | 0.926 | 1.022 | 1.448 |
+| castle4 courtyard | 4.306 | 4.304 | 4.339 | 5.266 |
+| village2 spawn | 0.514 | 0.586 | 0.682 | 0.978 |
+| egypt1 spawn | 0.334 | 0.731 | 0.881 | 1.027 |
+
+A/B against the baked lightmap (`r_lightmap 1`, share of pixels within 8
+levels): demo1 89.7% unshadowed -> 95.8% shadowed, cath 72.7% -> 98.3%,
+castle4 77.8% -> 94.6%, egypt1 89.4% -> 91.5%.
 
 ### 7.2 Sun and sky: cascaded shadow maps (slice 4, #198)
 
@@ -368,7 +403,7 @@ vantages.  Budgets are deltas against the same vantage with the feature off:
 | Slice | Budget (GPU, per frame) | Memory |
 |---|---|---|
 | 2, realtime unshadowed | +1.0 ms | grid +256 KB if widened |
-| 3, point shadows, steady state | +1.5 ms on top of 2; at most `r_shadow_updates` cube redraws a frame | 48 MB default |
+| 3, point shadows, steady state | +1.5 ms on top of 2; at most `r_rtworld_shadow_updates` cube redraws a frame | 12.6 MB default (64 cubes at 128, shared with the dynamic lights) |
 | 4, CSM | +2.0 ms | 12 MB (3 x 1024^2 D32F) |
 | 5, normal + gloss | +0.5 ms on top of 2 | none new |
 
@@ -395,9 +430,9 @@ All default to the vanilla look.
 | `r_rtworld` | 0 | 2 | realtime world lighting from the extracted lights |
 | `r_rtworld_lightmaps` | 0 | 2 | baked term scale on lit surfaces |
 | `r_rtworld_stats` | 0 | 2 | per-frame active/culled/dropped counts, printed |
-| `r_rtworld_shadows` | 1 | 3 | shadow maps for realtime lights while `r_rtworld` is on |
-| `r_rtworld_shadow_resolution` | 256 | 3 | cube face size |
-| `r_rtworld_shadow_maps` | 64 | 3 | resident cube maps |
+| `r_rtworld_shadows` | 1 | 3 | shadow maps for realtime lights while `r_rtworld` is on (needs `r_dlight_occlusion 2`, the desktop default) |
+| `r_rtworld_shadow_maps` | 56 | 3 | cube maps for map lights, on top of `r_shadow_maxlights`; the face size is `r_shadow_resolution` |
+| `r_rtworld_shadow_updates` | 16 | 3 | map-light cube redraws a frame, 0 unlimited |
 | `r_rtsun` | "" | 4 | override sun: pitch yaw intensity r g b |
 | `r_rtsun_cascades` | 3 | 4 | CSM cascade count, 0 disables |
 | `r_rtsun_resolution` | 1024 | 4 | cascade size |
@@ -419,8 +454,12 @@ for its deterministic parts, and all five nix targets plus the WEBSOFT link.
    lightmap on retail vantages agrees except where the bake's rays were
    blocked (section 6's table).  The GPU readback the plan named became the
    C++ compile: it tests the same function exactly, with no GPU in CI.
-3. **Point-light shadow maps** (7.1).  Test: the existing leak oracle with
-   realtime lights.
+3. **Point-light shadow maps** (7.1).  `tools/test_rtlights_shadow.py`:
+   the choice, the array sizing, the keys and the casters lifted out of
+   `gl_shadow.c` and run, pins, mutants; `test_dlshadow_block.py` checks the
+   8-bit packing on random light sets.  The leak oracle
+   (`tools/dlight-leak-check.sh`, `SHADOWS=1`) still passes every scene, so
+   the dynamic lights' maps are unchanged.
 4. **CSM** (7.2).  Fixes #198.
 5. **Normal and gloss maps on lit surfaces** (8).  Fixes #158.
 

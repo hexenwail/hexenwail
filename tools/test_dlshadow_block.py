@@ -8,8 +8,8 @@ models cast as their draw poses them, and never into their own light (P6).
     (engine/shaders/dlshadow.inc) and r_dlshadow_t (engine/h2shared/gl_shadow.c):
     same members in the same order, every one vec4 / ivec4 / mat4 (arrays of
     them included), std140 offsets equal to the C offsets, sizes pinned by
-    COMPILE_TIME_ASSERT; DLSHADOW_MAX_MAPS == SHADOW_MAX_MAPS, and at most 16
-    because a layer is four bits.
+    COMPILE_TIME_ASSERT; DLSHADOW_MAX_MAPS == SHADOW_MAX_MAPS, and at most 64
+    because a layer is eight bits of u_dlslayers[4] (#158).
   * Bindings: UBO_BINDING_SHADOW_PASS and UBO_BINDING_DLSHADOW exist in
     gl_shader.h and share their number with no other block; gl_shadow.c pins
     ShadowPass with glUniformBlockBinding and uploads it per pass with
@@ -18,7 +18,7 @@ models cast as their draw poses them, and never into their own light (P6).
     and points u_dlshadowmap at DLSHADOW_TMU, and every program-link path that
     can link salias_frag or sworld_frag calls it while the program is current.
     DLSHADOW_TMU is a unit nothing else in those programs uses.
-  * The packing: the mask bit and 4-bit layer list R_Shadow_Prepare writes
+  * The packing: the mask bit and 8-bit layer list R_Shadow_Prepare writes
     decode, through DlShadow's own expressions, to the layer each light was
     given -- checked by running both sides' arithmetic on random light sets.
   * The stages: sworld_frag, sworld_opaque_frag and salias_frag declare
@@ -192,11 +192,12 @@ def check_pair(gname, gtext, cname, csize):
 
 check_pair("ShadowPass", svert, "r_shadowpass_t", 160)
 check_pair("ShadowPass", avert, "r_shadowpass_t", 160)
-check_pair("DlShadow", dls, "r_dlshadow_t", 304)
+check_pair("DlShadow", dls, "r_dlshadow_t", 1120)
 if DEF.get("DLSHADOW_MAX_MAPS") != DEF.get("SHADOW_MAX_MAPS"):
     errors.append(f"DLSHADOW_MAX_MAPS {DEF.get('DLSHADOW_MAX_MAPS')} != SHADOW_MAX_MAPS {DEF.get('SHADOW_MAX_MAPS')}")
-if not DEF.get("SHADOW_MAX_MAPS") or DEF["SHADOW_MAX_MAPS"] > 16:
-    errors.append("SHADOW_MAX_MAPS must be 1..16: a layer is four bits of u_dlslayers")
+if not DEF.get("SHADOW_MAX_MAPS") or DEF["SHADOW_MAX_MAPS"] > 64 or DEF["SHADOW_MAX_MAPS"] % 16:
+    errors.append("SHADOW_MAX_MAPS must be 16..64 in sixteens: a layer is eight bits of u_dlslayers[4], "
+                  "one ivec4 per sixteen mapped lights (#158)")
 if "if (maps > SHADOW_MAX_MAPS)\n\t\tmaps = SHADOW_MAX_MAPS;" not in read("engine/h2shared/gl_shadow.c"):
     errors.append("SH_EnsureTexture must clamp r_shadow_maxlights to SHADOW_MAX_MAPS")
 for name, text in (("sshadow_vert", svert), ("sshadow_alias_vert", avert)):
@@ -314,7 +315,7 @@ bp2 = body_of(shadow_c, r"static qboolean SH_BuildPrograms \(void\)\s*\{") or ""
 if not re.search(r"if \(sh_failed\)\s*return false;\s*if \(sh_prog\)\s*return true;", bp2) \
         or bp2.count("return SH_Fail ();") < 3 or "!sh_failed && R_LightCluster_Available ()" not in pr:
     errors.append("SH_BuildPrograms must check sh_failed first and fail through SH_Fail; R_Shadow_Prepare must stop on it")
-if "if (budget <= 0 && DotProduct (moved, moved) > SH_STALE * SH_STALE)\n\t\t\t\tcand[i].slot = -1;" not in sel \
+if "if (*left <= 0 && DotProduct (moved, moved) > SH_STALE * SH_STALE)\n\t\t\t\tcand[i].slot = -1;" not in sel \
         or "hash = SH_EntityHash (sl->origin, sl->radius, sl->key);" not in sel:
     errors.append("SH_Select must drop a stale map drawn more than SH_STALE away, and hash about the drawn origin")
 if "sl->enthash = complete ? hash : ~hash;" not in sel:
@@ -324,7 +325,7 @@ if "sl->enthash = complete ? hash : ~hash;" not in sel:
 sel = body_of(shadow_c, r"static void SH_Select \(void\)\s*\{") or ""
 PACK = ["qsort (cand, take, sizeof(cand[0]), SH_CompareLight);",
         "sh_block.mask[l >> 5] |= (int)(1u << (l & 31));",
-        "sh_block.layers[s >> 3] |= (int)((unsigned int)layer << (4 * (s & 7)));",
+        "sh_block.layers[s >> 2] |= (int)((unsigned int)layer << (8 * (s & 3)));",
         "sh_block.origin[layer][3] = 1.0f / sl->radius;"]
 for p in PACK:
     if p not in sel:
@@ -333,7 +334,7 @@ if sel.find(PACK[0]) > sel.find(PACK[1]):
     errors.append("SH_Select must sort the mapped lights by light index before packing them")
 UNPACK = ["uint bits = uint(u_dlsmask[i >> 5]);", "uint bit = 1u << uint(i & 31);",
           "int k = bitCount(bits & (bit - 1u));", "k += bitCount(uint(u_dlsmask[w]));",
-          "int layer = (u_dlslayers[k >> 3] >> (4 * (k & 7))) & 15;", "highp vec4 o = u_dlsorigin[layer];"]
+          "int layer = (u_dlslayers[k >> 4][(k >> 2) & 3] >> (8 * (k & 3))) & 255;", "highp vec4 o = u_dlsorigin[layer];"]
 for p in UNPACK:
     if p not in dls:
         errors.append(f"DlShadow no longer decodes with `{p}`")
@@ -347,13 +348,13 @@ def to_i32(v):
 rng = random.Random(9797)
 for trial in range(300):
     n = rng.randint(1, 128)
-    maps = rng.randint(1, 16)
+    maps = rng.randint(1, 64)
     lights = sorted(rng.sample(range(n), min(n, maps)))
-    layers = rng.sample(range(16), len(lights))
-    mask, packed = [0] * 4, [0] * 4
+    layers = rng.sample(range(64), len(lights))
+    mask, packed = [0] * 4, [0] * 16
     for s, (l, layer) in enumerate(zip(lights, layers)):      # the C side, ascending light index
         mask[l >> 5] = to_i32(mask[l >> 5] | (1 << (l & 31)))
-        packed[s >> 3] = to_i32(packed[s >> 3] | (layer << (4 * (s & 7))))
+        packed[s >> 2] = to_i32(packed[s >> 2] | (layer << (8 * (s & 3))))
     want = dict(zip(lights, layers))
     for i in range(n):                                         # the shader side
         bits = mask[i >> 5] & 0xffffffff
@@ -363,7 +364,7 @@ for trial in range(300):
                 errors.append(f"trial {trial}: light {i} lost its map")
             continue
         k = bin(bits & (bit - 1)).count("1") + sum(bin(mask[w] & 0xffffffff).count("1") for w in range(i >> 5))
-        layer = (packed[k >> 3] >> (4 * (k & 7))) & 15
+        layer = (packed[(k >> 4) * 4 + ((k >> 2) & 3)] >> (8 * (k & 3))) & 255
         if want.get(i) != layer:
             errors.append(f"trial {trial}: light {i} decodes to layer {layer}, was given {want.get(i)}")
             break
@@ -465,9 +466,17 @@ for a, b in (("if (add <= 0.0) continue;", "if (shadowed) term *= DlShadowFactor
              ("if (shadowed) term *= DlShadowFactor(i, wp, vec3(0.0));", "lit = max(lit + term, vec3(0.0));")):
     if a not in fa or b not in fa or fa.find(a) > fa.find(b):
         errors.append(f"ClusteredAliasDlight: `{b}` must follow `{a}`")
-for name, f in (("ClusteredDlight", fn), ("ClusteredAliasDlight", fa)):
-    if len(re.findall(r"\bDlShadowFactor\s*\(", f)) != 1:
+# ClusteredDlight asks twice: once in the map lights' branch (#158 slice 3),
+# once for the dynamic lights; each light takes exactly one of the two.
+for name, f, want in (("ClusteredDlight", fn, 2), ("ClusteredAliasDlight", fa, 1)):
+    if len(re.findall(r"\bDlShadowFactor\s*\(", f)) != want:
         errors.append(f"{name} must ask DlShadowFactor exactly once per light, after the rejects")
+RT = ["float t = RTLightTerm(", "if (shadowed && t != 0.0) t *= DlShadowFactor(i, wp, nw);",
+      "rtsum += t * LightStyles[int(Lights[i].rt.w)] * Lights[i].color;", "continue;"]
+pos = [fn.find(x) for x in RT]
+if -1 in pos or pos != sorted(pos):
+    errors.append("ClusteredDlight: a map light's term must be scaled by its shadow map after RTLightTerm and "
+                  "before it is summed (#158 slice 3)")
     if "bool shadowed = u_dlsparams.x > 0.0;" not in f \
             or "highp vec3 wp = shadowed ? DlShadowWorldPos(p) : vec3(0.0);" not in f:
         errors.append(f"{name} must gate the lookups on u_dlsparams.x and take the world position once")
@@ -596,8 +605,9 @@ if "if (sh_alias_full)\n\t\t*complete = false;" not in cm \
     errors.append("SH_CollectMap: a capped alias list leaves the map incomplete")
 sel2 = body_of(shadow_c, r"static void SH_Select \(void\)\s*\{") or ""
 for s in ("hash = SH_EntityHash (sl->origin, sl->radius, sl->key);",
-          "hash = SH_EntityHash (org, mapr, cl_dlights[cand[i].dlight].key);",
-          "SH_CollectMap (cand[i].slot, org, mapr, cl_dlights[cand[i].dlight].key, &complete)",
+          "int key = SH_Key (cand[i].dlight);",
+          "hash = SH_EntityHash (org, mapr, key);",
+          "SH_CollectMap (cand[i].slot, org, mapr, key, &complete)",
           "SH_GatherAlias (cand, take);"):
     if s not in sel2:
         errors.append(f"SH_Select must key both questions to the light: `{s}`")
@@ -656,7 +666,7 @@ static shalias_t mk (int num, float x, float y, float z) {
 int main (void) {
 	vec3_t L = {0, 0, 100}, in = {5, 5, 20};
 	shalias_t near = mk (7, 0, 60, 0), far = mk (8, 0, 400, 0), holds = mk (9, 0, 0, 0);
-	printf ("%%d %%d %%d %%d %%d %%d %%d %%d\n",
+	printf ("%%d %%d %%d %%d %%d %%d %%d %%d %%d\n",
 		SH_AliasCasts (&near, L, 150, 0),	/* in reach, no owner: 1 */
 		SH_AliasCasts (&near, L, 150, 7),	/* keyed to it: 0 */
 		SH_AliasCasts (&near, L, 150, 8),	/* keyed to another: 1 */
@@ -664,10 +674,12 @@ int main (void) {
 		SH_AliasCasts (&holds, in, 150, 0),	/* light inside its box: 0 */
 		SH_AliasCasts (&holds, L, 150, 0),	/* the same model, light above its box: 1 */
 		SH_AliasCasts (&near, L, 30, -1),	/* 116.6 apart, 30 + 20 reach: 0 */
-		SH_AliasCasts (&far, L, 400, 0));	/* 412 apart, 420 reach: 1 */
+		SH_AliasCasts (&far, L, 400, 0),	/* 412 apart, 420 reach: 1 */
+		SH_AliasCasts (&near, L, 150, SH_KEY_MAPLIGHT));	/* a map light (#158): 0 */
 	return 0;
 }
-""" % (struct.group(0), casts_fn.group(0))
+""" % (struct.group(0) + "\n" + (re.search(r"#define SH_KEY_MAPLIGHT\s+\([^)]*\)", shadow_c) or
+                               re.search(r"$^", "")).group(0), casts_fn.group(0))
     with tempfile.TemporaryDirectory() as td:
         c, exe = Path(td) / "casts.c", Path(td) / "casts"
         c.write_text(prog)
@@ -677,10 +689,11 @@ int main (void) {
             errors.append("SH_AliasCasts harness failed to compile: " + r.stderr.strip()[:300])
         else:
             out = subprocess.run([str(exe)], capture_output=True, text=True).stdout.split()
-            want = ["1", "0", "1", "0", "0", "1", "0", "1"]
+            want = ["1", "0", "1", "0", "0", "1", "0", "1", "0"]
             if out != want:
                 errors.append(f"SH_AliasCasts answers {out}, want {want} (in reach / keyed to it / keyed "
-                              "elsewhere / beyond / light in its box / light above it / just out / far, big radius)")
+                              "elsewhere / beyond / light in its box / light above it / just out / far, big radius / "
+                              "a map light)")
 
 # ------------------------------------------------------------ the frame
 setup = body_of(rmain, r"static void R_SetupGL \(void\)\s*\{") or ""

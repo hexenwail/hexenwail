@@ -335,7 +335,8 @@ static void R_LightCluster_GatherLights (void)
 		gpulight_t	*out = &lc_lights[lc_numlights];
 		int		c;
 
-		lc_src[lc_numlights++] = -1;
+		/* -2 - its index: a stable name for gl_shadow.c's cache (#158) */
+		lc_src[lc_numlights++] = -2 - (int)(l - R_RTLights_Get (0));
 		for (c = 0; c < 3; c++)
 		{
 			out->origin[c] = l->origin[c];

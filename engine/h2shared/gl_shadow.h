@@ -24,8 +24,10 @@
 #define DLSHADOW_TMU		9
 
 /* Most lights shadowed at once: the layers the DlShadow block can name
- * (dlshadow.inc's DLSHADOW_MAX_MAPS, four bits each). */
-#define SHADOW_MAX_MAPS		16
+ * (dlshadow.inc's DLSHADOW_MAX_MAPS, eight bits each).  64 since the map's
+ * realtime lights share the array (#158 slice 3): r_shadow_maxlights for the
+ * dynamic lights plus r_rtworld_shadow_maps for the map's. */
+#define SHADOW_MAX_MAPS		64
 
 /* gl_shadow.c's ShadowPass block (r_shadowpass_t): its size, and the byte
  * offset of u_shadowpose.z, the pose format an alias caster's draw reads.
