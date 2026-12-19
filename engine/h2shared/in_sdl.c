@@ -2213,10 +2213,14 @@ void IN_SendKeyEvents (void)
 		/* Ironwail's SDL_WINDOWEVENT_SIZE_CHANGED.  Wayland applies
 		 * fullscreen and a fractional scale after SDL_SyncWindow has
 		 * returned, so the size VID_SetMode adopted can be the windowed
-		 * one; the renderer re-reads it at the next frame.  #1258 */
+		 * one; the renderer re-reads it at the next frame.  #1258
+		 * Fullscreen itself lands the same way, so entering or leaving it
+		 * re-reads the flag too (VID_AdoptFullscreen).  #1279 */
 		case SDL_EVENT_WINDOW_RESIZED:
 		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 		case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+		case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+		case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
 			vid.resized = true;
 			break;
 

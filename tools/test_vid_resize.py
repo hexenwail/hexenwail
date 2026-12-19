@@ -102,6 +102,8 @@ static int VID_ModeForSize (int w, int h)
   return fake_modeforsize; }
 static void Cvar_SetValueQuick (cvar_t *v, float f)
 { v->value = f; v->integer = (int)f; cvar_writes++; if (!vid_internal_change) cvar_external_writes++; }
+/* #1279's fullscreen re-read; tools/test_vid_fullscreen_adopt.py covers it */
+static void VID_AdoptFullscreen (void) { }
 
 @@BODY@@
 
@@ -414,8 +416,9 @@ MUTANTS = [
      "save arms the vid_restart reminder"),
     (VIDSDL, "\tCvar_SetValueQuick (&vid_config_glx, WRWidth);\n\tCvar_SetValueQuick (&vid_config_gly, WRHeight);\n\tvid_internal_change = saved;",
      "\tvid_internal_change = saved;", "size never saved"),
-    (VIDSDL, "\tvid_internal_change = saved;\n}\n\n/*\n================\nVID_AdoptResize",
-     "\tvid_internal_change = saved || true;\n}\n\n/*\n================\nVID_AdoptResize", "vid_internal_change left set"),
+    (VIDSDL, "\tCvar_SetValueQuick (&vid_config_gly, WRHeight);\n\tvid_internal_change = saved;\n}",
+     "\tCvar_SetValueQuick (&vid_config_gly, WRHeight);\n\tvid_internal_change = saved || true;\n}",
+     "vid_internal_change left set"),
     (VIDSDL, "\t\tvid_modenum = m;\n\t\tCvar_SetValueQuick (&vid_mode, m);\n", "\t\tCvar_SetValueQuick (&vid_mode, m);\n",
      "mode does not follow the saved size"),
     (VIDSDL, "\tif (m >= 0)\n\t{\n\t\tvid_modenum = m;", "\t{\n\t\tvid_modenum = m;", "mode set to -1"),

@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""A fullscreen the compositor applies late is still recorded (GitHub #1279).
+
+Under Wayland the compositor applies fullscreen after VID_SetMode's
+SDL_SyncWindow can have returned.  VID_AdoptWindowSize read the window flags
+then, saw a window, took it for SDL declining fullscreen and wrote
+vid_config_fscr 0, and nothing read the flags again: a `-fullscreen` start
+under sway saved vid_fullscreen "0" and the next start came up windowed.
+
+Ironwail reads fullscreen from the window flags whenever it syncs; under SDL2
+they are set synchronously.  Under SDL3 they change with
+SDL_EVENT_WINDOW_ENTER_FULLSCREEN / LEAVE_FULLSCREEN, which in_sdl.c now turns
+into vid.resized, and VID_AdoptResize re-reads the flag through
+VID_AdoptFullscreen at the next frame (GL, GLES and -gpu all start there).
+
+This lifts VID_AdoptFullscreen out of engine/h2shared/gl_vidsdl.c, compiles it
+against a fake SDL and a model of the vid_fullscreen <-> vid_config_fscr mirror,
+and checks:
+
+  * a window that became fullscreen after the mode set: vid_fullscreen 1, and
+    the mirror picks borderless or exclusive from vid_desktopfullscreen;
+  * a window that left fullscreen: vid_fullscreen 0;
+  * when the cvars already agree with the window, nothing is written;
+  * modestate follows the window in every case;
+  * the write is engine-made (vid_internal_change set, then restored), so no
+    "applied after a vid_restart" reminder;
+
+and, from the source:
+
+  * in_sdl.c sets vid.resized for ENTER_FULLSCREEN and LEAVE_FULLSCREEN;
+  * VID_AdoptResize calls VID_AdoptFullscreen after its no-window / no-mode /
+    mode-set guard and before the minimised and same-size returns (entering
+    fullscreen at the size the window already has changes no size).
+
+The checks then run on mutants that must fail (`--no-mutants` skips them).
+Stock python3 and a C compiler; extended.yml.
+"""
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VIDSDL = "engine/h2shared/gl_vidsdl.c"
+INSDL = "engine/h2shared/in_sdl.c"
+
+HARNESS = r'''
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+typedef int qboolean;
+#define true 1
+#define false 0
+#define SDL_WINDOW_FULLSCREEN 0x1u
+typedef struct SDL_Window SDL_Window;
+typedef enum { MS_UNINIT, MS_WINDOWED, MS_FULLDIB } modestate_t;
+typedef struct { const char *name; const char *string; int integer; } cvar_t;
+static SDL_Window *window;
+static unsigned fake_flags;
+static modestate_t modestate;
+static qboolean vid_internal_change;
+static cvar_t vid_fullscreen = {"vid_fullscreen"}, vid_config_fscr = {"vid_config_fscr"},
+	vid_desktopfullscreen = {"vid_desktopfullscreen"};
+static int writes, external_writes;
+static unsigned SDL_GetWindowFlags (SDL_Window *w) { (void)w; return fake_flags; }
+static void Con_DPrintf (const char *fmt, ...) { (void)fmt; }
+/* VID_MirrorFullscreen_f's vid_fullscreen arm, as a model */
+static void Cvar_SetQuick (cvar_t *v, const char *s)
+{
+	v->string = s; v->integer = atoi (s);
+	writes++;
+	if (!vid_internal_change)
+		external_writes++;
+	if (v == &vid_fullscreen)
+		vid_config_fscr.integer = vid_fullscreen.integer ? (vid_desktopfullscreen.integer ? 1 : 2) : 0;
+}
+
+@@BODY@@
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
+
+static void setup (unsigned flags, int fscr, int desktop)
+{
+	window = (SDL_Window *)&fake_flags;
+	fake_flags = flags;
+	modestate = MS_UNINIT;
+	vid_internal_change = false;
+	vid_config_fscr.integer = fscr;
+	vid_fullscreen.integer = fscr != 0;
+	vid_desktopfullscreen.integer = desktop;
+	writes = external_writes = 0;
+}
+
+int main (void)
+{
+	/* the #1279 case: -fullscreen, the mode set saw a window and wrote 0 */
+	setup (SDL_WINDOW_FULLSCREEN, 0, 1);
+	VID_AdoptFullscreen ();
+	CHECK (vid_fullscreen.integer == 1, "entered: vid_fullscreen %d", vid_fullscreen.integer);
+	CHECK (vid_config_fscr.integer == 1, "entered borderless: fscr %d", vid_config_fscr.integer);
+	CHECK (modestate == MS_FULLDIB, "entered: modestate %d", modestate);
+	CHECK (external_writes == 0, "entered: %d writes armed the vid_restart reminder", external_writes);
+	CHECK (!vid_internal_change, "entered: vid_internal_change left set");
+
+	/* exclusive preference survives the round trip */
+	setup (SDL_WINDOW_FULLSCREEN, 0, 0);
+	VID_AdoptFullscreen ();
+	CHECK (vid_config_fscr.integer == 2, "entered exclusive: fscr %d", vid_config_fscr.integer);
+
+	/* the engine already inside a change keeps its flag */
+	setup (SDL_WINDOW_FULLSCREEN, 0, 1);
+	vid_internal_change = true;
+	VID_AdoptFullscreen ();
+	CHECK (vid_internal_change, "caller's vid_internal_change cleared");
+
+	/* the compositor took fullscreen away */
+	setup (0, 1, 1);
+	VID_AdoptFullscreen ();
+	CHECK (vid_fullscreen.integer == 0 && vid_config_fscr.integer == 0,
+	       "left: vid_fullscreen %d, fscr %d", vid_fullscreen.integer, vid_config_fscr.integer);
+	CHECK (modestate == MS_WINDOWED, "left: modestate %d", modestate);
+	CHECK (vid_desktopfullscreen.integer == 1, "left: preference lost");
+
+	/* already in agreement: nothing written, modestate still follows */
+	setup (SDL_WINDOW_FULLSCREEN, 2, 0);
+	VID_AdoptFullscreen ();
+	CHECK (writes == 0 && vid_config_fscr.integer == 2, "fullscreen agreed: %d writes, fscr %d",
+	       writes, vid_config_fscr.integer);
+	CHECK (modestate == MS_FULLDIB, "fullscreen agreed: modestate %d", modestate);
+	setup (0, 0, 1);
+	VID_AdoptFullscreen ();
+	CHECK (writes == 0, "windowed agreed: %d writes", writes);
+	CHECK (modestate == MS_WINDOWED, "windowed agreed: modestate %d", modestate);
+
+	return fails ? 1 : 0;
+}
+'''
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def compiler():
+    for cc in (os.environ.get("CC"), "cc", "gcc", "clang"):
+        if cc and shutil.which(cc):
+            return cc
+    print("FAIL: no C compiler (set CC)")
+    sys.exit(1)
+
+
+def extract(src, name):
+    m = re.search(r"^static void %s \(void\)\n\{\n.*?^\}\n" % re.escape(name), src, re.S | re.M)
+    return m.group(0) if m else None
+
+
+def run_unit(vidsdl, cc, work):
+    body = extract(vidsdl, "VID_AdoptFullscreen")
+    if body is None:
+        return ["VID_AdoptFullscreen not found in gl_vidsdl.c"]
+    c = Path(work) / "t.c"
+    exe = Path(work) / "t"
+    c.write_text(HARNESS.replace("@@BODY@@", body))
+    r = subprocess.run([cc, "-std=c99", "-Wall", "-Werror", "-Wno-unused-function", "-o", str(exe), str(c)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return ["harness does not compile: " + (r.stderr.strip().splitlines() or ["?"])[0]]
+    r = subprocess.run([str(exe)], capture_output=True, text=True)
+    return [l[6:] for l in r.stdout.splitlines() if l.startswith("FAIL: ")] or \
+        ([] if r.returncode == 0 else ["harness exited %d" % r.returncode])
+
+
+def run_source(vidsdl, insdl):
+    errs = []
+    loop = insdl[insdl.find("while (SDL_PollEvent(&event))"):]
+    for ev in ("SDL_EVENT_WINDOW_ENTER_FULLSCREEN", "SDL_EVENT_WINDOW_LEAVE_FULLSCREEN"):
+        if not re.search(r"case %s:\n(?:\s*case [A-Z_]+:\n)*\s*vid\.resized = true;\n\s*break;" % ev, loop):
+            errs.append("in_sdl.c: %s does not set vid.resized" % ev)
+    m = re.search(r"^static void VID_AdoptResize \(void\)\n\{\n(.*?)^\}", vidsdl, re.S | re.M)
+    if not m:
+        return errs + ["VID_AdoptResize not found"]
+    b = m.group(1)
+    call = b.find("\tVID_AdoptFullscreen ();\n")
+    guard = b.find("in_mode_set)\n\t\treturn;")
+    if call < 0:
+        errs.append("VID_AdoptResize never re-reads fullscreen")
+    else:
+        if guard < 0 or call < guard:
+            errs.append("VID_AdoptResize re-reads fullscreen before its no-window / mode-set guard")
+        for later in ("/* minimised */", "if (dw == WRWidth && dh == WRHeight)"):
+            at = b.find(later)
+            if at < 0 or at < call:
+                errs.append("VID_AdoptResize re-reads fullscreen only after %s" % later)
+    return errs
+
+
+def check(texts, cc):
+    with tempfile.TemporaryDirectory() as work:
+        return run_unit(texts[VIDSDL], cc, work) + run_source(texts[VIDSDL], texts[INSDL])
+
+
+MUTANTS = [
+    (VIDSDL, "\tmodestate = fs ? MS_FULLDIB : MS_WINDOWED;\n", "", "modestate not followed"),
+    (VIDSDL, "\tif ((vid_config_fscr.integer != 0) == fs)\n\t\treturn;\n", "", "agreeing cvars rewritten"),
+    (VIDSDL, "\tif ((vid_config_fscr.integer != 0) == fs)", "\tif ((vid_config_fscr.integer != 0) != fs)",
+     "the check inverted"),
+    (VIDSDL, '\tCvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");', '\tCvar_SetQuick (&vid_fullscreen, "1");',
+     "never leaves fullscreen"),
+    (VIDSDL, '\tCvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");', '\tCvar_SetQuick (&vid_fullscreen, "0");',
+     "the #1279 bug: never enters fullscreen"),
+    (VIDSDL, '\tCvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");', '\tCvar_SetQuick (&vid_config_fscr, fs ? "1" : "0");',
+     "exclusive preference ignored"),
+    (VIDSDL, "\tvid_internal_change = true;\t/* what is running, not a pending request */\n", "",
+     "arms the vid_restart reminder"),
+    (VIDSDL, '\tCvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");\n\tvid_internal_change = saved;',
+     '\tCvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");\n\tvid_internal_change = saved || true;',
+     "vid_internal_change left set"),
+    (VIDSDL, "\tVID_AdoptFullscreen ();\n\tSDL_GetWindowSizeInPixels (window, &dw, &dh);",
+     "\tSDL_GetWindowSizeInPixels (window, &dw, &dh);", "never called"),
+    (VIDSDL, "\tVID_AdoptFullscreen ();\n\tSDL_GetWindowSizeInPixels (window, &dw, &dh);\n"
+     "\tif (dw <= 0 || dh <= 0)\n\t\treturn;\t\t/* minimised */\n\tif (dw == WRWidth && dh == WRHeight)\n\t\treturn;\n",
+     "\tSDL_GetWindowSizeInPixels (window, &dw, &dh);\n"
+     "\tif (dw <= 0 || dh <= 0)\n\t\treturn;\t\t/* minimised */\n\tif (dw == WRWidth && dh == WRHeight)\n\t\treturn;\n"
+     "\tVID_AdoptFullscreen ();\n",
+     "called only when the size changed"),
+    (VIDSDL, "\tvid.resized = false;\n\tif (!window || vid_modenum < 0 || in_mode_set)\n\t\treturn;\n\tVID_AdoptFullscreen ();\n",
+     "\tvid.resized = false;\n\tVID_AdoptFullscreen ();\n\tif (!window || vid_modenum < 0 || in_mode_set)\n\t\treturn;\n",
+     "called with no window or mid mode set"),
+    (INSDL, "\t\tcase SDL_EVENT_WINDOW_ENTER_FULLSCREEN:\n", "", "ENTER_FULLSCREEN unhandled"),
+    (INSDL, "\t\tcase SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:\n", "", "LEAVE_FULLSCREEN unhandled"),
+]
+
+
+def main():
+    cc = compiler()
+    texts = {p: read(p) for p in (VIDSDL, INSDL)}
+    errs = check(texts, cc)
+    if errs:
+        for e in errs:
+            print("FAIL: " + e)
+        sys.exit(1)
+    if "--no-mutants" in sys.argv[1:]:
+        print("PASS fullscreen re-read (#1279), mutants skipped")
+        return
+    caught = 0
+    for path, old, new, what in MUTANTS:
+        if texts[path].count(old) != 1:
+            print("FAIL: mutant '%s' does not apply (%d matches)" % (what, texts[path].count(old)))
+            sys.exit(1)
+        m = dict(texts)
+        m[path] = texts[path].replace(old, new, 1)
+        if not check(m, cc):
+            print("FAIL: mutant survived: " + what)
+            sys.exit(1)
+        caught += 1
+    print("PASS fullscreen re-read (#1279): %d mutants caught" % caught)
+
+
+if __name__ == "__main__":
+    main()

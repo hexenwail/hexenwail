@@ -264,6 +264,9 @@ jobs:
       - name: Window resize adoption (#1258)
         run: python3 tools/test_vid_resize.py
 
+      - name: Fullscreen re-read after the compositor applies it (#1279)
+        run: python3 tools/test_vid_fullscreen_adopt.py
+
       - name: Post-process warp clock and the warp sweep's model
         run: python3 tools/test_pp_time.py
 
