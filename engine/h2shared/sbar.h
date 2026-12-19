@@ -53,6 +53,7 @@ int  SbarQ_Lines(void);	// status-bar canvas lines the view gives up to the bar
 void SbarQ_StatChanged(int stat, int oldval, int newval);
 void SbarQ_Intermission(void);
 void SbarQ_Finale(const char *text);
+void SbarQ_FinaleQuakeMaps(const char *text);	// the Quake maps mode's end (#1275)
 void SbarQ_IntermissionOverlay(void);
 void SbarQ_FinaleOverlay(void);
 void SbarQ_IntermissionScreen(void);	// SCR_UpdateScreen, intermission

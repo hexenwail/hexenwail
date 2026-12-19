@@ -178,6 +178,9 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	}
 
 #ifndef H2W
+	/* a touch or use the engine plays for Quake's bosses (#1275) */
+	if (qm_fixture_calls && ED_QuakeFixtureEntry (fnum))
+		return;
 	if (pr_qplayer_image && progs == pr_qplayer_image)
 		fnum = PR_QuakePlayerEntry (fnum);
 #endif

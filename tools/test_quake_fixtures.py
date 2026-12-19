@@ -38,9 +38,21 @@ electrodes through Quake's door fields, which the crossover image keeps
 apart from the Hexen II doors'), and Hexen II has none, so the engine
 plays boss.qc's lightning_use from the hook and lightning_fire's think
 after each frame's physics (SV_QuakeFixturesFrame): the electrodes must
-be level, the bolt lasts a second and sends them back, and Chthon,
-Quake's own in quake-cross, the Quake maps mode's stand-in otherwise,
-takes one bolt at skill 0 and three above, and nothing else.
+be level, the bolt lasts a second and sends them back, and Chthon takes
+one bolt at skill 0 and three above, and nothing else.
+
+Quake's bosses are Quake's own in the Quake maps mode too (#1275).  Quake's
+progs are not loaded there, so the engine plays boss.qc and oldone.qc:
+each frame function is a step of quake_bosses.h (pinned frame by frame
+against Quake 1.06's progs by engine/tests/quake_bosses_test.c), kept in
+the entity's lip and pausetime so a savegame carries it, and run after
+each frame's physics.  Chthon rises when used, throws lava balls whose
+touch is Quake's T_MissileTouch through Hexen II's T_Damage and
+T_RadiusDamage, takes the bolts, and fires the exit at boss_death10;
+Shub-Niggurath dies to the telefrag through Hexen II's Killed and plays
+finale_1..4.  Their models and sounds are Quake's files under private
+names, mounted for exactly these (quakefs.rs FS_QUAKE_MAPS_MODELS and
+FS_QUAKE_MAPS_SOUNDS).
 
 The crossover harness (tools/crossover_trace) proves the behaviour against
 pure Quake with a Quake PAK.  This pins, with no game data:
@@ -63,8 +75,13 @@ pure Quake with a Quake PAK.  This pins, with no game data:
   - boss.qc's rules for the electrodes, the bolt and Chthon's health,
     the frame hook after SV_Physics, and the Hexen II gamecode they lean
     on: an empty info_player_start for the use, door_go_down for the
-    return, FL_GODMODE for the stand-in, SUB_UseTargets's delay for the
-    timing of its death.
+    return;
+  - the Quake maps mode's bosses (#1275): Quake's spawn values, the steps'
+    bodies (boss_missile's aim, lava ball damage, the exit, Shub's
+    thrashes and finale), the host-side touch hook, the mounted files
+    being exactly the ones played, Quake's finale under Hexen II's HUD,
+    and the Hexen II gamecode they call: T_Damage, T_RadiusDamage and
+    Killed's th_die.
 
 Every check also runs against mutants of the sources, each of which must
 be caught.
@@ -79,6 +96,8 @@ QUAKEFS = "engine/rust/src/quakefs.rs"
 EXEC = "engine/h2shared/pr_exec.c"
 HOST = "engine/hexen2/host.c"
 SPAWN = "engine/h2shared/quakemap_spawn.h"
+BOSSES = "engine/h2shared/quake_bosses.h"
+CLPARSE = "engine/hexen2/cl_parse.c"
 GAMECODE = ("gamecode/hc/h2", "gamecode/hc/portals")
 
 
@@ -219,14 +238,27 @@ def checks(src):
         body = func_body(ed, f)
         check("progs != pr_cross_image" not in body, "%s gives the Quake maps mode another file" % f)
         played |= set(re.findall(r'QUAKE_SOUND_PREFIX "([^"]+)"', body))
+    for f in BOSS_SOUNDS:
+        played |= set(re.findall(r'QUAKE_SOUND_PREFIX "([^"]+)"', func_body(ed, f)))
+    # the lava ball's explosion, raised as Quake's: the client plays Quake's r_exp3.wav
+    if "QuakeTEnt_ToWire (QM_TE_EXPLOSION)" in func_body(ed, "ED_QuakeLavaBallTouch"):
+        played.add("weapons/r_exp3.wav")
     fs = src[QUAKEFS]
     allowed = re.search(r"const FS_QUAKE_MAPS_SOUNDS: \[&\[u8\]; \d+\] = \[(.*?)\];", fs, re.S)
     mounted = set(re.findall(r'b"sound/([^"]+)"', allowed.group(1))) if allowed else set()
-    check(len(played) == 8 and played == mounted,
+    check(len(played) == 17 and played == mounted,
           "the Quake maps mode mounts %s but plays %s" % (sorted(mounted), sorted(played)))
     check("let key_sound = quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_SOUNDS.contains(&path);" in fs and
           "if !bsp && !key_sound && !(native && (model || sound)) {" in fs,
           "the Quake maps mode does not mount its key sounds, or mounts them in every mode")
+    models = re.search(r"const FS_QUAKE_MAPS_MODELS: \[&\[u8\]; \d+\] = \[(.*?)\];", fs, re.S)
+    mounted = set(re.findall(r'b"(progs/[^"]+)"', models.group(1))) if models else set()
+    used = set(re.findall(r'"quake/(progs/[^"]+)"', ed))
+    check(len(used) == 7 and used == mounted,
+          "the Quake maps mode mounts the models %s but uses %s" % (sorted(mounted), sorted(used)))
+    check("|| (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))\n            {\n" in fs and
+          'private[..6].copy_from_slice(b"quake/");' in fs,
+          "the bosses' models are not mounted under private quake/ names, in the Quake maps mode only")
     sg = fc.split("if (fnum == qm_sprint || fnum == qm_get_puzzle)")[1].split("else if (fnum == qm_centerprint)")[0] \
         if "if (fnum == qm_sprint || fnum == qm_get_puzzle)" in fc else ""
     check("if (!ED_QuakeSigil (self))" in sg and 'G_INT(OFS_PARM1) = PR_SetEngineString ("");' in sg and
@@ -265,14 +297,18 @@ def checks(src):
     return fails
 
 
+BOSS_SOUNDS = ("ED_QuakeLightningHit", "ED_QuakeBossSpawn", "ED_QuakeBossEnter", "ED_QuakeBossMissile",
+               "ED_QuakeFinaleStep", "ED_QuakeFinale4")
+
+
 def lightning_checks(src, check):
     """Chthon's electrodes (#1195 stage 3)."""
-    ed, host, spawn = src[EDICT], src[HOST], src[SPAWN]
+    ed, host, spawn, ex = src[EDICT], src[HOST], src[SPAWN], src[EXEC]
     load = func_body(ed, "ED_QuakeFixturesLoading")
-    for name in ("info_player_start", "monster_use", "door_go_down", "T_Damage"):
+    for name in ("info_player_start", "door_go_down", "T_Damage", "T_RadiusDamage", "SUB_UseTargets"):
         check('ED_FindH2Function ("%s")' % name in load, "%s is not looked up among Hexen II's functions" % name)
-    check(".op != OP_DONE))\n\t\tqm_lightning_use = 0;" in load,
-          "the lightning's use is not checked to be an empty function")
+    check(".op != OP_DONE))\n\t\tqm_fixture_fn = 0;" in load,
+          "the engine's use and touch are not checked to be an empty function")
     for name in ("boss_shocka1", "boss_shockb1", "boss_shockc1"):
         check('ED_FindQuakeFunction ("%s")' % name in load, "Quake's %s is not looked up" % name)
     check("progs != pr_cross_image)\n\t\treturn 0;" in func_body(ed, "ED_FindQuakeFunction"),
@@ -281,21 +317,20 @@ def lightning_checks(src, check):
                     r'\s*func = ED_QuakeLightning \(ent\);', ed),
           "event_lightning does not spawn as the engine's, in both modes")
     li = func_body(ed, "ED_QuakeLightning")
-    check("ent->v.use = qm_lightning_use;" in li and "return &pr_functions[qm_lightning_use];" in li,
+    check("ent->v.use = qm_fixture_fn;" in li and "return &pr_functions[qm_fixture_fn];" in li,
           "event_lightning is not given the empty use the hook answers")
     check('PR_CrossPrecacheModel ("progs/bolt3.mdl");' in li and
           'PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/pain.wav");' in li and
           li.index('PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "misc/power.wav");') < li.index("if (progs == pr_cross_image)"),
           "the bolt's sound, model or Chthon's pain are not precached where they play")
     call = func_body(ed, "ED_QuakeFixtureCall")
-    check("if (self->v.use != fnum || !ED_IsQuakeLightning (self))" in call and
-          "ED_QuakeLightningUse (self);" in call,
+    answer = func_body(ed, "ED_QuakeFixtureAnswer")
+    check("if (ED_IsQuakeLightning (self) && self->v.use == qm_fixture_fn)" in answer and
+          "if (!entry)\n\t\t\tED_QuakeLightningUse (self);" in answer,
           "an event_lightning's use is not answered with lightning_use")
     check(re.search(r"memcpy \(parms, &pr_globals\[OFS_RETURN\], sizeof\(parms\)\);\s*"
-                    r"ED_QuakeLightningUse \(self\);\s*memcpy \(&pr_globals\[OFS_RETURN\], parms", call),
-          "lightning_use's calls overwrite the parameters of the call that set it off")
-    check("else if (fnum == qm_monster_use)\n\t\tED_QuakeBossAwake (self);" in call,
-          "the stand-in's waking does not set the bolts it takes")
+                    r"ED_QuakeFixtureAnswer \(self, false\);\s*memcpy \(&pr_globals\[OFS_RETURN\], parms", call),
+          "the engine's answers overwrite the parameters of the call that set them off")
     run = func_body(ed, "ED_QuakeRun")
     check("int\tostatement = pr_xstatement" in run and "pr_xstatement = ostatement;" in run and
           "pr_argc = oargc;" in run,
@@ -323,54 +358,180 @@ def lightning_checks(src, check):
     check("QM_TE_LIGHTNING3" in fire.split("else")[0] and "QM_TE_STREAM_LIGHTNING" in fire.split("else")[-1],
           "the bolt is not Quake's beam in quake-cross and Hexen II's stream in quake-maps")
     hit = func_body(ed, "ED_QuakeLightningHit")
-    check("boss->v.enemy = activator;\n\t\tif (!down || boss->v.health <= 0)" in hit and
+    check("boss->v.enemy = ED_QuakeActivator ();\n\tif (!down || boss->v.health <= 0)\n\t\treturn;" in hit and
           'ED_QuakeSound (boss, QUAKE_SOUND_PREFIX "boss1/pain.wav");' in hit and
           "boss->v.health -= 1;" in hit,
           "Quake's Chthon is not hurt as lightning_use hurts him")
-    check("shock = boss->v.health >= 2 ? qm_boss_shock[0] :\n\t\t\tboss->v.health == 1 ? qm_boss_shock[1] :\n"
-          "\t\t\tboss->v.health == 0 ? qm_boss_shock[2] : 0;" in hit,
-          "Quake's Chthon does not play boss_shocka1, b1 and c1 by his health")
-    check("if (!down || self->v.health <= 0)\n\t\treturn;\n\tself->v.health -= 1;" in hit,
-          "the stand-in's bolts are not counted as Quake's boss health")
-    check(re.search(r"delay->_float = 1\.9;\s*boss->v.flags = \(int\)boss->v.flags & ~FL_GODMODE;", hit),
-          "the stand-in's death does not fire its targets when Quake's boss_death10 does")
-    check("G_INT(OFS_PARM0) = EDICT_TO_PROG (boss);" in hit and "ED_QuakeRun (qm_t_damage, boss);" in hit,
-          "the stand-in's last bolt does not kill it")
-    check("e->v.health = skill.value == 0 ? 1 : 3;" in func_body(ed, "ED_QuakeBossAwake"),
-          "the stand-in does not take Quake's boss health (1 at skill 0, 3 above) when it wakes")
+    check("shock = boss->v.health >= 2 ? 0 : boss->v.health == 1 ? 1 : boss->v.health == 0 ? 2 : -1;" in hit,
+          "Chthon does not play boss_shocka1, b1 and c1 by his health")
+    check("if (progs != pr_cross_image)\n\t\tED_QuakeBossEnter (boss, QuakeBoss_Step (QB_SHOCKA + shock, 0));\n"
+          "\telse if (qm_boss_shock[shock])\n\t\tED_QuakeRun (qm_boss_shock[shock], boss);" in hit,
+          "Chthon's shock is not the engine's step in quake-maps and Quake's function in quake-cross")
+    check(re.search(r"QB_SHOCKA,[^\n]*\n\tQB_SHOCKB,[^\n]*\n\tQB_SHOCKC,", src[BOSSES]),
+          "QB_SHOCKA + shock is not shocka, b and c")
     boss = func_body(ed, "ED_QuakeBoss")
-    check('"monster_boss")' in boss and "FL_MONSTER" in boss, "the boss is not Quake's or the stand-in")
+    check('"monster_boss")' in boss and "FL_MONSTER" not in boss, "the boss is not Quake's Chthon")
     check('"monster_shambler",\n\t\t"monster_boss",' in ed, "quake-cross does not spawn Quake's own Chthon")
-    loaded = func_body(ed, "ED_QuakeMapLoaded")
-    check("if (!ent->v.target && qm_boss_name && ED_IsQuakeLightning (ent))" in loaded,
-          "event_lightning is not aimed at the stand-in")
-    check("qm_boss_standin->v.flags = (int)qm_boss_standin->v.flags | FL_GODMODE;" in loaded,
-          "the stand-in can be hurt by what cannot hurt Chthon")
     check('"event_lightning"' not in spawn.split("qm_world[]")[-1] and "trap_lightning" not in spawn,
           "event_lightning is still a Hexen II trap_lightning in quake-maps")
     frame = func_body(ed, "SV_QuakeFixturesFrame")
-    check("if (next->_float <= sv.time)" in frame and "*sv_globals.time = next->_float;" in frame and
-          "ED_QuakeLightningFire (e, next->_float);" in frame,
+    check("if (*next <= sv.time)" in frame and "*sv_globals.time = t;" in frame and
+          "ED_QuakeLightningFire (e, t);" in frame,
           "the bolt does not run at its think time")
     check(host.count("SV_Physics ();\n\t\tSV_QuakeFixturesFrame ();\n\t\tSV_EntTrace ();") == 2,
           "the bolt does not run after each frame's physics, before the trace")
-    check("qm_lightning_pending = true;" in load, "a savegame's bolt is not picked up")
+    check("qm_fixtures_pending = true;" in load, "a savegame's bolt or boss is not picked up")
+
+    boss_checks(src, check)
 
     for d in GAMECODE:
-        client, subs, damage, const, doors = (src[d + f] for f in
-                                                 ("/client.hc", "/subs.hc", "/damage.hc", "/constant.hc", "/doors.hc"))
+        client, const, doors, damage = (src[d + f] for f in
+                                        ("/client.hc", "/constant.hc", "/doors.hc", "/damage.hc"))
         check(re.search(r"^void\(\)\s*info_player_start\s*=\s*\{\s*\};", client, re.M),
               "%s info_player_start is not empty: the lightning's use would run it" % d)
-        check(re.search(r"\bif\s*\(\s*targ\.flags\s*&\s*FL_GODMODE\s*\)\s*return;", damage),
-              "%s T_Damage no longer spares FL_GODMODE: the stand-in could be shot down" % d)
         check(re.search(r"^float\s+STATE_TOP\s*=\s*0;", const, re.M) and
               re.search(r"^float\s+STATE_BOTTOM\s*=\s*1;", const, re.M),
               "%s door states are not Quake's" % d)
-        check(re.search(r"if\s*\(\s*self\.delay\s*\)", qc_body(subs, "SUB_UseTargets")),
-              "%s SUB_UseTargets has no delay: the stand-in's death would open the exit at once" % d)
         down = qc_body(doors, "door_go_down")
         check("self.noise2" in down and "self.state = STATE_DOWN;" in down and "self.pos1" in down,
               "%s door_go_down no longer returns a door as Quake's does" % d)
+        check(re.search(r"^void\(entity targ, entity inflictor, entity attacker, float damage\) T_Damage\s*=",
+                        damage, re.M) and
+              re.search(r"^void\(entity inflictor, entity attacker, float damage, entity ignore\) T_RadiusDamage\s*=",
+                        damage, re.M),
+              "%s T_Damage or T_RadiusDamage no longer take the lava ball's parameters" % d)
+        killed = damage[damage.find("Killed ="):]
+        check(re.search(r"\bif\s*\(\s*self\.th_die\s*\)", killed[:4000]) and "self.th_die()" in killed[:4000],
+              "%s Killed no longer calls th_die: Shub-Niggurath's finale would not start" % d)
+
+
+def boss_checks(src, check):
+    """Quake's own Chthon and Shub-Niggurath in the Quake maps mode (#1275)."""
+    ed, ex, spawn, cl = src[EDICT], src[EXEC], src[SPAWN], src[CLPARSE]
+    check('"monster_boss"' not in spawn.split("qm_monsters[]")[-1] and
+          '"monster_oldone"' not in spawn.split("qm_monsters[]")[-1],
+          "a boss still has a Hexen II stand-in row")
+    check('if (!strcmp (name, "monster_boss") || !strcmp (name, "monster_oldone"))\n\t\treturn true;' in
+          func_body(ed, "ED_TranslateQuakeMap"),
+          "the Quake maps mode does not keep the bosses' Quake classnames")
+    check(re.search(r"if \(qm_fixture_calls && progs != pr_cross_image &&\s*"
+                    r'\(!strcmp \(PR_GetString\(ent->v.classname\), "monster_boss"\) \|\|\s*'
+                    r'!strcmp \(PR_GetString\(ent->v.classname\), "monster_oldone"\)\)\)\s*\{\s*'
+                    r"func = ED_QuakeBossSpawn \(ent\);", ed),
+          "the bosses do not spawn as the engine's in the Quake maps mode only")
+
+    # the host's touch and use
+    check("if (qm_fixture_calls && ED_QuakeFixtureEntry (fnum))\n\t\treturn;" in ex and
+          guarded(ex, "ED_QuakeFixtureEntry (fnum)"),
+          "PR_ExecuteProgram does not let the engine answer a boss's touch or use, or HexenWorld's does")
+    entry = func_body(ed, "ED_QuakeFixtureEntry")
+    check("fnum != qm_fixture_fn || !qm_fixture_fn || !sv_globals.self || !sv_globals.other" in entry,
+          "the host hook reads sv_globals under CSQC, or answers other functions")
+    check("if (sv.state != ss_active)\n\t\treturn false;" in entry,
+          "the spawn function's call is answered as a use")
+    check("ED_QuakeFixtureAnswer (PROG_TO_EDICT (s), true);" in entry, "the host hook does not answer")
+    answer = func_body(ed, "ED_QuakeFixtureAnswer")
+    check("if (!entry || self->v.touch != qm_fixture_fn)\n\t\t\treturn false;" in answer,
+          "a lava ball's touch is answered from the bytecode, or without its touch")
+    check("ED_QuakeBossAwake (self);" in answer and "if (self->v.use != qm_fixture_fn)" in answer,
+          "Chthon does not rise when used")
+    check("die->function = 0;\t/* once */\n\tED_QuakeFinale1 (self);" in answer,
+          "Shub-Niggurath's death does not run finale_1, once")
+    check("progs != pr_cross_image &&" in func_body(ed, "ED_IsQuakeBossActor"),
+          "the engine plays steps for quake-cross's own Chthon")
+
+    sp = func_body(ed, "ED_QuakeBossSpawn")
+    check("if (*sv_globals.deathmatch)\n\t\treturn NULL;" in sp, "the bosses are not removed in deathmatch")
+    check("ent->v.use = qm_fixture_fn;" in sp, "Chthon is not given the use the hook answers")
+    check("static const vec3_t mins = {-160, -128, -24}, maxs = {160, 128, 256};" in sp and
+          "ent->v.health = 40000;" in sp and "ent->v.takedamage = DAMAGE_YES;" in sp and
+          "ent->v.solid = SOLID_SLIDEBOX;" in sp and "ent->v.movetype = MOVETYPE_STEP;" in sp,
+          "Shub-Niggurath is not set up as monster_oldone")
+    check("die->function = qm_fixture_fn;" in sp, "Shub-Niggurath's th_die is not finale_1")
+    check("*state = QuakeBoss_Step (QB_OLD_IDLE, 0);\n\t\t\t*next = *sv_globals.time + 0.1f;" in sp,
+          "Shub-Niggurath does not idle from old_idle1 0.1 s in")
+    check("*sv_globals.total_monsters += 1;" in sp, "the bosses are not counted")
+
+    sounds = set()
+    for f in BOSS_SOUNDS:
+        sounds |= set(re.findall(r'QUAKE_SOUND_PREFIX "([^"]+)"', func_body(ed, f)))
+    cached = set(re.findall(r'PR_CrossPrecacheSound \(QUAKE_SOUND_PREFIX "([^"]+)"\);', sp))
+    check(sounds and sounds == cached,
+          "the bosses play %s but precache %s" % (sorted(sounds), sorted(cached)))
+    defs = dict(re.findall(r'#define\t(QM_\w+)\t+"(quake/[^"]+)"', ed))
+    cached = set(defs[m] for m in re.findall(r"PR_CrossPrecacheModel \((QM_\w+)\);", sp) if m in defs)
+    if "PR_CrossPrecacheModel (qm_gibs[i]);" in sp:
+        cached |= set(re.findall(r'"(quake/progs/gib\d\.mdl)"', ed))
+    check(len(cached) == 7 and cached == set(re.findall(r'"(quake/progs/[^"]+)"', ed)),
+          "the bosses' models are not all precached at spawn: %s" % sorted(cached))
+
+    aw = func_body(ed, "ED_QuakeBossAwake")
+    check("self->v.health = skill.value == 0 ? 1 : 3;" in aw,
+          "Chthon does not take Quake's boss health (1 at skill 0, 3 above) when he wakes")
+    check("static const vec3_t mins = {-128, -128, -24}, maxs = {128, 128, 256};" in aw and
+          "self->v.takedamage = DAMAGE_NO;" in aw and "PR_QuakeSetModel (self, QM_BOSS_MDL);" in aw and
+          "self->v.yaw_speed = 20;" in aw and "ED_QuakeBossEnter (self, QuakeBoss_Step (QB_RISE, 0));" in aw,
+          "boss_awake is not Quake's")
+
+    en = func_body(ed, "ED_QuakeBossEnter")
+    check("self->v.frame = QuakeBoss_Frame (seq, i);\n\t*state = QuakeBoss_Next (seq, i);\n"
+          "\t*next = *sv_globals.time + 0.1f;" in en, "a step does not show its frame and think its next 0.1 s on")
+    check("if (i == 8)\n\t\t\tED_QuakeBossMissile (self, 100, 100, 200);\n"
+          "\t\telse if (i == 19)\n\t\t\tED_QuakeBossMissile (self, 100, -100, 200);\n"
+          "\t\telse\n\t\t\tED_QuakeBossFace (self);" in en,
+          "boss_missile9 and 20 do not throw from Quake's offsets")
+    check("case QB_IDLE:\n\t\tif (i > 0)\n\t\t\tED_QuakeBossFace (self);" in en, "boss_idle2..31 do not face")
+    death = en.split("case QB_DEATH:")[-1].split("case QB_OLD_THRASH:")[0]
+    check("*sv_globals.killed_monsters += 1;" in death and "svc_killedmonster" in death and
+          "ED_QuakeRun (qm_use_targets, self);" in death and "ED_Free (self);" in death and
+          death.index("else if (i == 9)") < death.index("qm_use_targets"),
+          "boss_death10 does not count the kill and fire the exit")
+    check("ED_QuakeSoundOn (self, QM_CHAN_BODY, QUAKE_SOUND_PREFIX \"boss1/out1.wav\");" in death,
+          "boss_death9 does not sink with out1.wav")
+    th = en.split("case QB_OLD_THRASH:")[-1]
+    check("PR_QuakeLightStyle (0, qb_thrash_light[i]);" in th and "if (*cnt != 3)" in th and
+          "*state = QuakeBoss_Step (QB_OLD_THRASH, 0);" in th and "else if (i == 19)\n\t\t\tED_QuakeFinale4 (self);" in th,
+          "Shub-Niggurath does not thrash three times, then explode")
+
+    face = func_body(ed, "ED_QuakeBossFace")
+    check("float\tr = PR_QuakeRandom ();" in face and "enemy->v.health <= 0 || r < 0.02f" in face,
+          "boss_face does not draw its random number every time, as QuakeC's || does")
+    mi = func_body(ed, "ED_QuakeBossMissile")
+    check("if (skill.value > 1)" in mi and "t = VectorLength (vec) / 300;" in mi and "vec[2] = 0;" in mi,
+          "boss_missile does not lead the enemy on hard skill")
+    check("VectorScale (vec, 300, ball->v.velocity);" in mi and "ball->v.nextthink = *sv_globals.time + 6;" in mi and
+          "ball->v.movetype = MOVETYPE_FLYMISSILE;" in mi and "ball->v.touch = qm_fixture_fn;" in mi and
+          "VectorSet (ball->v.avelocity, 200, 100, 300);" in mi,
+          "the lava ball is not launched as Quake's")
+    check("if (enemy->v.health <= 0)\n\t\tED_QuakeBossEnter (self, QuakeBoss_Step (QB_IDLE, 0));" in mi,
+          "Chthon does not stop throwing at a dead enemy")
+    lb = func_body(ed, "ED_QuakeLavaBallTouch")
+    check("if (other == owner)\n\t\treturn;" in lb and "damg = 100 + PR_QuakeRandom () * 20;" in lb and
+          "ED_QuakeRun (qm_t_damage, self);" in lb,
+          "the lava ball does not hurt what it hits as T_MissileTouch does, through Hexen II's T_Damage")
+    check("G_FLOAT(OFS_PARM2) = 120;" in lb and "G_INT(OFS_PARM3) = EDICT_TO_PROG (other);" in lb and
+          "ED_QuakeRun (qm_t_radius_damage, self);" in lb,
+          "the lava ball's blast is not T_RadiusDamage 120, sparing what it hit")
+    check("QuakeTEnt_ToWire (QM_TE_EXPLOSION)" in lb and "VectorMA (self->v.origin, -8, dir, self->v.origin);" in lb,
+          "the lava ball's explosion is not Quake's")
+
+    f1 = func_body(ed, "ED_QuakeFinale1")
+    check('ED_FindGlobal ("intermission_running")' in f1 and "G_FLOAT(g->ofs) = 1;" in f1 and
+          'MSG_WriteString (&sv.reliable_datagram, "");' in f1 and "*next = *sv_globals.time + 1;" in f1,
+          "finale_1 does not start the intermission and wait a second")
+    fs = func_body(ed, "ED_QuakeFinaleStep")
+    check("o[1] -= 100;" in fs and "ED_QuakeBroadcastTEnt (QM_TE_TELEPORT, o);" in fs and
+          "*next = *sv_globals.time + 2;" in fs and "*sstate = QuakeBoss_Step (QB_OLD_THRASH, 0);" in fs,
+          "finale_2 and 3 are not Quake's")
+    f4 = func_body(ed, "ED_QuakeFinale4")
+    check("for (z = 16; z <= 144; z += 96)" in f4 and "for (x = -64; x <= 64; x += 32)" in f4 and
+          "MSG_WriteString (&sv.reliable_datagram, QB_FINALE_TEXT);" in f4 and
+          "MSG_WriteByte (&sv.reliable_datagram, 3);\n\tMSG_WriteByte (&sv.reliable_datagram, 3);" in f4,
+          "finale_4 is not Quake's: gibs, the end text and track 3")
+    fin = cl.split("case svc_finale:")[1].split("break;")[0] if "case svc_finale:" in cl else ""
+    check("if (FS_QuakeMode () != FS_QUAKE_MAPS)\n\t\t\t\t\tHost_Error" in fin and
+          "SbarQ_FinaleQuakeMaps (MSG_ReadString ());" in fin,
+          "the Quake maps mode's finale is not shown under Hexen II's HUD, or other gamecode's is")
 
 
 MUTANTS = [
@@ -422,28 +583,70 @@ MUTANTS = [
     (EDICT, "next->_float = t + 0.1f;", "next->_float = t + 0.2f;"),
     (EDICT, "\t\t\tED_QuakeRun (qm_door_go_down, le2);\n", ""),
     (EDICT, "p1[2] = le1->v.absmin[2] - 16;", "p1[2] = le1->v.absmin[2] + 16;"),
-    (EDICT, "boss->v.health >= 2 ? qm_boss_shock[0]", "boss->v.health >= 2 ? qm_boss_shock[1]"),
-    (EDICT, "e->v.health = skill.value == 0 ? 1 : 3;", "e->v.health = 3;"),
-    (EDICT, "\t\tqm_boss_standin->v.flags = (int)qm_boss_standin->v.flags | FL_GODMODE;\n", "\t\t;\n"),
-    (EDICT, "delay->_float = 1.9;", "delay->_float = 0;"),
+    (EDICT, "shock = boss->v.health >= 2 ? 0 :", "shock = boss->v.health >= 2 ? 1 :"),
+    (EDICT, "self->v.health = skill.value == 0 ? 1 : 3;", "self->v.health = 3;"),
     (EDICT, "\tpr_xstatement = ostatement;\n", ""),
     (EDICT, "\t\tmemcpy (&pr_globals[OFS_RETURN], parms, sizeof(parms));\n", ""),
-    (EDICT, ".op != OP_DONE))\n\t\tqm_lightning_use = 0;", ".op == -1))\n\t\tqm_lightning_use = 0;"),
-    (EDICT, "if (self->v.use != fnum || !ED_IsQuakeLightning (self))", "if (!ED_IsQuakeLightning (self))"),
+    (EDICT, ".op != OP_DONE))\n\t\tqm_fixture_fn = 0;", ".op == -1))\n\t\tqm_fixture_fn = 0;"),
+    (EDICT, "if (ED_IsQuakeLightning (self) && self->v.use == qm_fixture_fn)", "if (ED_IsQuakeLightning (self))"),
     (EDICT, "end->_float >= t + 1.0f)", "end->_float > t)"),
     (EDICT, "\tED_QuakeSound (self, QUAKE_SOUND_PREFIX \"misc/power.wav\");\n", ""),
     (EDICT, "ED_QuakeLightningHit (self, s1 == QM_STATE_TOP);", "ED_QuakeLightningHit (self, 1);"),
-    (EDICT, "\tqm_lightning_pending = true;\n\tif (qm_fired_count", "\tif (qm_fired_count"),
+    (EDICT, "\tqm_fixtures_pending = true;\n\tif (qm_fired_count", "\tif (qm_fired_count"),
     (SPAWN, '\t{ "misc_explobox",', '\t{ "event_lightning",\t0, { "trap_lightning" },\t0, 0, QM_KEEP_AT },\n\t{ "misc_explobox",'),
     (HOST, "\t\tSV_QuakeFixturesFrame ();\n\t\tSV_EntTrace ();\n\t}\n\n// send", "\t\tSV_EntTrace ();\n\t}\n\n// send"),
     (QUAKEFS, '    b"sound/misc/power.wav",\n', ''),
     ("gamecode/hc/h2/client.hc", "void() info_player_start =\n{\n};", "void() info_player_start =\n{\n\tself.health = 1;\n};"),
-    ("gamecode/hc/portals/damage.hc", "\tif (targ.flags & FL_GODMODE)\n\t\treturn;", "\tif (targ.flags & FL_GODMODE)\n\t\ttarg.health = targ.health;"),
+    # Quake's bosses in the Quake maps mode (#1275)
+    (SPAWN, '\t{ "monster_shambler",', '\t{ "monster_boss",\t0, { "monster_fallen_angel_lord" },\t0, 0, 0 },\n\t{ "monster_shambler",'),
+    (EDICT, '/* Quake\'s own (ED_QuakeBossSpawn, #1275) */\n\tif (!strcmp (name, "monster_boss") || !strcmp (name, "monster_oldone"))\n\t\treturn true;\n', ""),
+    (EDICT, "if (qm_fixture_calls && progs != pr_cross_image &&\n\t\t    (!strcmp", "if (qm_fixture_calls &&\n\t\t    (!strcmp"),
+    (EXEC, "\tif (qm_fixture_calls && ED_QuakeFixtureEntry (fnum))\n\t\treturn;\n", ""),
+    (EDICT, " || !sv_globals.self || !sv_globals.other)\n\t\treturn false;", ")\n\t\treturn false;"),
+    (EDICT, "\tif (sv.state != ss_active)\n\t\treturn false;\n", ""),
+    (EDICT, "if (!entry || self->v.touch != qm_fixture_fn)", "if (self->v.touch != qm_fixture_fn)"),
+    (EDICT, "\tdie->function = 0;\t/* once */\n", ""),
+    (EDICT, "\treturn progs != pr_cross_image &&\n", "\treturn\n"),
+    (EDICT, "\tif (*sv_globals.deathmatch)\n\t\treturn NULL;\n", ""),
+    (EDICT, "ent->v.health = 40000;", "ent->v.health = 4000;"),
+    (EDICT, "\t\t\tdie->function = qm_fixture_fn;\n", ""),
+    (EDICT, "*state = QuakeBoss_Step (QB_OLD_IDLE, 0);", "*state = QuakeBoss_Step (QB_OLD_THRASH, 0);"),
+    (EDICT, "\t*sv_globals.total_monsters += 1;\n", ""),
+    (EDICT, "maxs = {128, 128, 256};", "maxs = {128, 128, 128};"),
+    (EDICT, "\tself->v.takedamage = DAMAGE_NO;\n\tPR_QuakeSetModel (self, QM_BOSS_MDL);",
+     "\tself->v.takedamage = DAMAGE_YES;\n\tPR_QuakeSetModel (self, QM_BOSS_MDL);"),
+    (EDICT, "\t*next = *sv_globals.time + 0.1f;\n\tqm_fixtures_pending = true;\n\n\tswitch (seq)",
+     "\t*next = *sv_globals.time + 0.2f;\n\tqm_fixtures_pending = true;\n\n\tswitch (seq)"),
+    (EDICT, "ED_QuakeBossMissile (self, 100, -100, 200);", "ED_QuakeBossMissile (self, 100, 100, 200);"),
+    (EDICT, "\t\tif (i == 8)\n\t\t\tED_QuakeBossMissile", "\t\tif (i == 9)\n\t\t\tED_QuakeBossMissile"),
+    (EDICT, "\t\t\t\tED_QuakeRun (qm_use_targets, self);\n", ""),
+    (EDICT, "\t\t\t*sv_globals.killed_monsters += 1;\n", ""),
+    (EDICT, "if (*cnt != 3)", "if (*cnt != 2)"),
+    (EDICT, "\tfloat\tr = PR_QuakeRandom ();\t/* QuakeC's || evaluates both sides */\n\tvec3_t\tdir;\n\n\tif (enemy->v.health <= 0 || r < 0.02f)",
+     "\tvec3_t\tdir;\n\n\tif (enemy->v.health <= 0 || PR_QuakeRandom () < 0.02f)"),
+    (EDICT, "\tif (skill.value > 1)\n\t{\n\t\tfloat t;", "\tif (skill.value > 2)\n\t{\n\t\tfloat t;"),
+    (EDICT, "VectorScale (vec, 300, ball->v.velocity);", "VectorScale (vec, 600, ball->v.velocity);"),
+    (EDICT, "damg = 100 + PR_QuakeRandom () * 20;", "damg = 100;"),
+    (EDICT, "G_FLOAT(OFS_PARM2) = 120;", "G_FLOAT(OFS_PARM2) = 160;"),
+    (EDICT, "\tif (other == owner)\n\t\treturn;\n", ""),
+    (EDICT, "QuakeTEnt_ToWire (QM_TE_EXPLOSION)", "QM_TE_EXPLOSION"),
+    (EDICT, "\t\t*next = *sv_globals.time + 2;", "\t\t*next = *sv_globals.time + 1;"),
+    (EDICT, "MSG_WriteString (&sv.reliable_datagram, QB_FINALE_TEXT);", "MSG_WriteString (&sv.reliable_datagram, \"\");"),
+    (EDICT, '"quake/progs/gib3.mdl"', '"progs/gib3.mdl"'),
+    (EDICT, '\t\tPR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss2/pop2.wav");\n', ""),
+    (QUAKEFS, '    b"sound/boss1/throw.wav",\n', ""),
+    (EDICT, "\t\tPR_CrossPrecacheModel (QM_EXPLOSION_SPR);\n", ""),
+    (QUAKEFS, '    b"progs/lavaball.mdl",\n', ""),
+    (QUAKEFS, "|| (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))", "|| FS_QUAKE_MAPS_MODELS.contains(&path)"),
+    (BOSSES, "\tQB_SHOCKB,", "\tQB_SHOCKB_,"),
+    (CLPARSE, "if (FS_QuakeMode () != FS_QUAKE_MAPS)\n\t\t\t\t\tHost_Error", "if (0)\n\t\t\t\t\tHost_Error"),
+    ("gamecode/hc/portals/damage.hc", "void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDamage =",
+     "void(entity inflictor, float damage, entity attacker, entity ignore) T_RadiusDamage ="),
 ]
 
 
 def main():
-    paths = [EDICT, EXEC, QUAKEFS, HOST, SPAWN] + \
+    paths = [EDICT, EXEC, QUAKEFS, HOST, SPAWN, BOSSES, CLPARSE] + \
         ["%s/%s" % (d, f) for d in GAMECODE
          for f in ("doors.hc", "plats.hc", "triggers.hc", "client.hc", "subs.hc", "damage.hc", "constant.hc")]
     src = {p: (ROOT / p).read_text(errors="replace") for p in paths}
@@ -462,8 +665,8 @@ def main():
         print("\n".join("FAIL: " + m for m in missed))
         return 1
     print("PASS Quake fixtures: key and train stop sounds, once-triggers, start map triggers, "
-          "Quake's message text and beeps, key sounds in quake-maps, the sigil "
-          "and Chthon's electrodes (#1228..#1231, #1239, #1247, #1255, #1195): "
+          "Quake's message text and beeps, key sounds in quake-maps, the sigil, "
+          "Chthon's electrodes and Quake's bosses (#1228..#1231, #1239, #1247, #1255, #1195, #1275): "
           "%d mutants caught" % len(MUTANTS))
     return 0
 

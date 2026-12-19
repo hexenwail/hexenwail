@@ -297,6 +297,9 @@ typedef struct
 	const char	*intermission_pic;
 	int		lasting_time;
 	int		intermission_next;
+	/* Quake's finale text over Hexen II's HUD: the Quake maps mode's end
+	 * after Shub-Niggurath (#1275), drawn by sbar_quake.c */
+	qboolean	quake_finale;
 
 	double		mtime[2];		// the timestamp of last two messages
 	double		time;			// clients view of time, should be between

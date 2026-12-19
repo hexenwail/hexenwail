@@ -235,8 +235,8 @@ used) has a clock for each time, matched in order.
   on e1m7 with its monsters, at skills 0 and 2: no harm from a bolt
   before he wakes, then the bolts he takes and the exit his death opens
   1.889 seconds after the last one, the same in all three modes, with
-  Quake's pain and death sounds in quake-cross (the Quake maps mode's
-  stand-in has its own).
+  Quake's pain and death sounds in both crossover modes (the Quake maps
+  mode plays boss.qc itself since #1275: Quake's model and lava balls).
 - **Light styles**: a targeted light is compared only by its `use`, which
   Hexen II does not have (allowlisted); the style change it makes is not
   traced.

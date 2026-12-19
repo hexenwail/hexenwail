@@ -401,6 +401,12 @@ void PR_CrossCall (func_t target);
 void PR_CrossPrecache (void);
 void PR_CrossPrecacheSound (const char *s);
 void PR_CrossPrecacheModel (const char *s);
+/* Quake's bosses in the Quake maps mode (#1275): pr_cmds.c */
+void PR_QuakeSetModel (edict_t *e, const char *m);
+void PR_QuakeSetSize (edict_t *e, const vec3_t mins, const vec3_t maxs);
+float PR_QuakeRandom (void);
+void PR_QuakeLightStyle (int style, const char *val);
+void PR_QuakeChangeYaw (edict_t *e);
 /* Mode 2, -quakeplayer (#1174): pr_edict.c, pr_qplayer.h. */
 extern dprograms_t *pr_qplayer_image;
 func_t PR_QuakePlayerCall (func_t target);
@@ -419,6 +425,7 @@ void SV_EntTraceStartSound (edict_t *ent, int channel, const char *sample,
 void SV_EntTraceCenterprint (edict_t *ent, const char *text);	/* PF_centerprint */
 extern qboolean sv_enttrace_on;
 qboolean ED_QuakeFixtureCall (int fnum);	/* pr_exec.c, #1228..#1231 */
+qboolean ED_QuakeFixtureEntry (int fnum);	/* pr_exec.c, #1275 */
 extern qboolean qm_fixture_calls;
 #endif
 

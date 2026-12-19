@@ -86,19 +86,10 @@ static const qm_spawn_t qm_monsters[] =
 	{ "monster_tarbaby",	0, { "monster_spider_yellow_large" },	1, 0, QM_FEET },
 	/* Rotfish: water biter.  Both games put a swimmer's origin mid-body. */
 	{ "monster_fish",	0, { "monster_hydra" },			0, 0, QM_KEEP_AT },
-	/* Chthon: a boss that rises from the lava when its targetname fires
-	 * and dies to the event_lightning electrodes, one bolt at skill 0 and
-	 * three above, and to nothing else (pr_edict.c ED_QuakeLightningHit).
-	 * The fallen angel lord flies, so the pit does not hold it, and keeps
-	 * its targetname when used, so event_lightning (aimed at it after
-	 * load) still finds it.  Its origin is 41 above its feet: Quake's
-	 * spot, unmoved, leaves it just under the lava as Chthon is.  Not the
-	 * imp lord: that one is the Summon Imp artifact's, and unsummoned it
-	 * dies at once. */
-	{ "monster_boss",	0, { "monster_fallen_angel_lord" },	0, 0, QM_KEEP_AT },
-	/* Shub-Niggurath (registered end.bsp, untested): a stand-in boss.
-	 * Quake kills it by telefrag; this one has to be fought. */
-	{ "monster_oldone",	0, { "monster_golem_bronze" },		0, 0, QM_FEET },
+	/* Chthon (monster_boss) and Shub-Niggurath (monster_oldone) have no
+	 * row: the maintainer chose Quake's own bosses here, so they keep
+	 * Quake's models, sounds and set pieces (pr_edict.c ED_QuakeBossSpawn,
+	 * #1275). */
 	{ NULL }
 };
 

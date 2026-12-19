@@ -3224,6 +3224,8 @@ static qboolean ED_IsCrossSpawn (const char *classname)
 }
 
 #include "quakemap_spawn.h"
+#include "quake_bosses.h"
+#include "quake_tent.h"
 
 /* -quakemaps with Hexen II's own gamecode: GitHub #1175's mode 3. */
 static qboolean ED_QuakeMapMode (void)
@@ -3287,8 +3289,6 @@ qboolean PR_QuakeMapString (int idx, string_t *out)
  * teleport_use still sets nextthink for the window, so the engine keeps
  * the trigger out of the world outside it.  0 outside mode 3. */
 static func_t	qm_teleport_touch;
-static string_t	qm_boss_name;
-static edict_t	*qm_boss_standin;	/* while the map loads */
 
 static void ED_QuakeTeleportGates (void)
 {
@@ -3324,10 +3324,14 @@ static void ED_QuakeTeleportGates (void)
 qboolean	qm_fixture_calls;
 static int	qm_door_fire, qm_train_wait, qm_multi_trigger, qm_sub_null, qm_sub_remove;
 static int	qm_centerprint, qm_sprint, qm_get_puzzle, qm_sound;
-/* Chthon's electrodes, ED_QuakeLightningUse */
-static int	qm_lightning_use, qm_monster_use, qm_door_go_down, qm_t_damage;
+/* Chthon's electrodes (ED_QuakeLightningUse), and the Quake maps mode's
+ * Chthon and Shub-Niggurath (ED_QuakeBossEnter).  qm_fixture_fn is an
+ * empty Hexen II function: an entity's use, touch or th_die set to it is
+ * one the engine answers. */
+static int	qm_fixture_fn, qm_door_go_down, qm_t_damage, qm_t_radius_damage;
+static int	qm_use_targets;
 static int	qm_boss_shock[3];	/* Quake's boss_shocka1, b1, c1 */
-static qboolean	qm_lightning_pending;
+static qboolean	qm_fixtures_pending;
 static float	*qm_fired;	/* per edict: the time its multi_trigger ran */
 static int	qm_fired_count;
 static qboolean	qm_fired_pending;
@@ -3420,18 +3424,19 @@ static void ED_QuakeFixturesLoading (void)
 	qm_sound = ED_FindH2Function ("sound");
 	/* Hexen II's SUB_UseTargets passes over a use of SUB_Null; this
 	 * one every progs has, and an empty body it must have. */
-	qm_lightning_use = ED_FindH2Function ("info_player_start");
-	if (qm_lightning_use && (pr_functions[qm_lightning_use].first_statement <= 0 ||
-	    pr_statements[pr_functions[qm_lightning_use].first_statement].op != OP_DONE))
-		qm_lightning_use = 0;
-	qm_monster_use = ED_FindH2Function ("monster_use");
+	qm_fixture_fn = ED_FindH2Function ("info_player_start");
+	if (qm_fixture_fn && (pr_functions[qm_fixture_fn].first_statement <= 0 ||
+	    pr_statements[pr_functions[qm_fixture_fn].first_statement].op != OP_DONE))
+		qm_fixture_fn = 0;
 	qm_door_go_down = ED_FindH2Function ("door_go_down");
 	qm_t_damage = ED_FindH2Function ("T_Damage");
+	qm_t_radius_damage = ED_FindH2Function ("T_RadiusDamage");
+	qm_use_targets = ED_FindH2Function ("SUB_UseTargets");
 	qm_boss_shock[0] = ED_FindQuakeFunction ("boss_shocka1");
 	qm_boss_shock[1] = ED_FindQuakeFunction ("boss_shockb1");
 	qm_boss_shock[2] = ED_FindQuakeFunction ("boss_shockc1");
-	/* a savegame's bolt, if one was saved mid-flight */
-	qm_lightning_pending = true;
+	/* a savegame's bolt or boss, if one was saved mid-flight */
+	qm_fixtures_pending = true;
 	if (qm_fired_count < sv_max_edicts)
 	{
 		free (qm_fired);
@@ -3580,16 +3585,16 @@ static qboolean ED_QuakeMessageBeep (edict_t *self)
  * Quake's own cannot run in quake-cross: its lightning_use reads and moves
  * the electrodes through Quake's door fields, which the crossover image
  * keeps apart from the Hexen II doors' own (pr_cross_fields.h).  So the
- * entity keeps its classname, an empty use (qm_lightning_use) that
+ * entity keeps its classname, an empty use (qm_fixture_fn) that
  * ED_QuakeFixtureCall answers with lightning_use, and SV_QuakeFixturesFrame
  * runs the bolt as lightning_fire's think did.  Quake keeps the bolt's end
  * and electrodes in globals; the end and the next bolt are kept on the
  * entity instead, so a savegame holds them:
  *   attack_finished  lightning_end
  *   pausetime        when lightning_fire runs next, 0 for not at all
- * Chthon is Quake's own in quake-cross (ED_IsCrossSpawn).  In quake-maps
- * he is a stand-in (qm_monsters) the entity's target names; Quake's boss
- * health, the number of bolts he takes, is the entity's own health. */
+ * Chthon is Quake's own in quake-cross (ED_IsCrossSpawn), and the engine's
+ * in quake-maps (ED_QuakeBossSpawn, #1275); in both, Quake's boss health
+ * is the number of bolts he takes. */
 #define	QM_STATE_TOP		0	/* both games' */
 #define	QM_STATE_BOTTOM		1
 #define	QM_TE_LIGHTNING3	9
@@ -3682,7 +3687,7 @@ static void ED_QuakeLightningFire (edict_t *self, float t)
 	VectorNormalize (dir);
 	VectorMA (p2, -100, dir, p2);
 	next->_float = t + 0.1f;
-	qm_lightning_pending = true;
+	qm_fixtures_pending = true;
 
 	if (progs == pr_cross_image)
 	{
@@ -3712,9 +3717,9 @@ static void ED_QuakeLightningFire (edict_t *self, float t)
 	}
 }
 
-/* The boss the electrodes hurt: Quake's first monster_boss, or the Quake
- * maps mode's stand-in. */
-static edict_t *ED_QuakeBoss (edict_t *self)
+/* The boss the electrodes hurt: Quake's first monster_boss, Quake's own
+ * in quake-cross and the engine's in the Quake maps mode (ED_QuakeBossSpawn). */
+static edict_t *ED_QuakeBoss (void)
 {
 	int i;
 
@@ -3722,77 +3727,37 @@ static edict_t *ED_QuakeBoss (edict_t *self)
 	{
 		edict_t *e = EDICT_NUM (i);
 
-		if (e->free)
-			continue;
-		if (progs == pr_cross_image ?
-		    !strcmp (PR_GetString (e->v.classname), "monster_boss") :
-		    (self->v.target && ((int)e->v.flags & FL_MONSTER) &&
-		     !strcmp (PR_GetString (e->v.targetname), PR_GetString (self->v.target))))
+		if (!e->free && !strcmp (PR_GetString (e->v.classname), "monster_boss"))
 			return e;
 	}
 	return NULL;
 }
 
+static void ED_QuakeBossEnter (edict_t *self, int step);
+
 /* lightning_use's "advance the boss pain if down" */
 static void ED_QuakeLightningHit (edict_t *self, qboolean down)
 {
-	edict_t	*boss = ED_QuakeBoss (self);
-	int	activator = ED_QuakeActivator ();
+	edict_t	*boss = ED_QuakeBoss ();
+	int	shock, oself = *sv_globals.self;
 
 	if (!boss)
 		return;
-	if (progs == pr_cross_image)
-	{
-		int shock, oself = *sv_globals.self;
-
-		boss->v.enemy = activator;
-		if (!down || boss->v.health <= 0)
-			return;
-		/* Quake's lightning_use is the boss's self from here on */
-		*sv_globals.self = EDICT_TO_PROG (boss);
-		ED_QuakeSound (boss, QUAKE_SOUND_PREFIX "boss1/pain.wav");
-		*sv_globals.self = oself;
-		boss->v.health -= 1;
-		shock = boss->v.health >= 2 ? qm_boss_shock[0] :
-			boss->v.health == 1 ? qm_boss_shock[1] :
-			boss->v.health == 0 ? qm_boss_shock[2] : 0;
-		if (shock)
-			ED_QuakeRun (shock, boss);
+	boss->v.enemy = ED_QuakeActivator ();
+	if (!down || boss->v.health <= 0)
 		return;
-	}
-	if (!down || self->v.health <= 0)
+	/* Quake's lightning_use is the boss's self from here on */
+	*sv_globals.self = EDICT_TO_PROG (boss);
+	ED_QuakeSound (boss, QUAKE_SOUND_PREFIX "boss1/pain.wav");
+	*sv_globals.self = oself;
+	boss->v.health -= 1;
+	shock = boss->v.health >= 2 ? 0 : boss->v.health == 1 ? 1 : boss->v.health == 0 ? 2 : -1;
+	if (shock < 0)
 		return;
-	self->v.health -= 1;
-	if (self->v.health > 0)
-	{
-		/* Quake's boss_shocka1 or b1: the stand-in's own pain */
-		eval_t *pain = GetEdictFieldValue (boss, "th_pain");
-
-		if (pain && pain->function)
-		{
-			G_INT(OFS_PARM0) = activator;
-			G_FLOAT(OFS_PARM1) = boss->v.health;
-			ED_QuakeRun (pain->function, boss);
-		}
-	}
-	else if (qm_t_damage)
-	{
-		eval_t *delay;
-
-		/* boss_shockc1, then boss_death: Hexen II's own death, which
-		 * fires the boss's targets as Quake's boss_death10 does, the
-		 * 19 frames of shockc and death later (SUB_UseTargets's delay). */
-		if ((delay = GetEdictFieldValue (boss, "delay")) != NULL)
-			delay->_float = 1.9;
-		boss->v.flags = (int)boss->v.flags & ~FL_GODMODE;
-		boss->v.takedamage = DAMAGE_YES;
-		boss->v.health = 1;
-		G_INT(OFS_PARM0) = EDICT_TO_PROG (boss);
-		G_INT(OFS_PARM1) = EDICT_TO_PROG (self);
-		G_INT(OFS_PARM2) = activator;
-		G_FLOAT(OFS_PARM3) = 1;
-		ED_QuakeRun (qm_t_damage, boss);
-	}
+	if (progs != pr_cross_image)
+		ED_QuakeBossEnter (boss, QuakeBoss_Step (QB_SHOCKA + shock, 0));
+	else if (qm_boss_shock[shock])
+		ED_QuakeRun (qm_boss_shock[shock], boss);
 }
 
 /* lightning_use */
@@ -3826,45 +3791,649 @@ static void ED_QuakeLightningUse (edict_t *self)
 	ED_QuakeLightningHit (self, s1 == QM_STATE_TOP);
 }
 
-/* Quake's boss_awake sets the health the electrodes take down: the
- * stand-in's Hexen II monster_use, the moment it is used. */
-static void ED_QuakeBossAwake (edict_t *boss)
-{
-	int i;
-
-	if (progs == pr_cross_image || !boss->v.targetname)
-		return;
-	for (i = 1; i < sv.num_edicts; i++)
-	{
-		edict_t *e = EDICT_NUM (i);
-
-		if (ED_IsQuakeLightning (e) && e->v.target &&
-		    !strcmp (PR_GetString (e->v.target), PR_GetString (boss->v.targetname)))
-			e->v.health = skill.value == 0 ? 1 : 3;
-	}
-}
-
 /* An event_lightning's spawn function: the empty one, which leaves it as
  * it is. */
 static dfunction_t *ED_QuakeLightning (edict_t *ent)
 {
-	if (!qm_lightning_use)
+	if (!qm_fixture_fn)
 	{
 		Con_Printf ("event_lightning: no empty info_player_start in this progs\n");
 		return NULL;
 	}
-	ent->v.use = qm_lightning_use;
+	ent->v.use = qm_fixture_fn;
 	PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "misc/power.wav");
 	if (progs == pr_cross_image)
 	{
 		PR_CrossPrecacheModel ("progs/bolt3.mdl");
 		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/pain.wav");
 	}
-	return &pr_functions[qm_lightning_use];
+	return &pr_functions[qm_fixture_fn];
 }
 
-/* After the frame's physics: each bolt whose think time has come, as
- * SV_RunThink would have run lightning_fire in the same frame. */
+/* Quake's Chthon (boss.qc) and Shub-Niggurath (oldone.qc) in the Quake maps
+ * mode (#1275).  The maintainer chose Quake's own bosses there, not Hexen
+ * II stand-ins, and Quake's progs are not loaded, so the engine plays
+ * them, step by step as quake_bosses.h numbers boss.qc's and oldone.qc's
+ * frame functions.  The entities keep Quake's classnames.  What their
+ * QuakeC "think" names is kept on the entity, so a savegame holds it:
+ *   lip        the step to come (QuakeBoss_Step), Quake's .think
+ *   pausetime  when it comes, Quake's .nextthink; 0 for never
+ *   count      Shub's thrashes, Quake's .cnt
+ * and SV_QuakeFixturesFrame runs each step after the frame's physics, as
+ * SV_RunThink would have.  Hexen II's own think stays 0, so Hexen II's code
+ * (Killed sets Shub's) cannot stop the chain.
+ *
+ * Their use, touch and th_die are qm_fixture_fn, which the engine answers:
+ * through OP_CALL (ED_QuakeFixtureCall) for SUB_UseTargets's use and
+ * Killed's th_die, and from the host (ED_QuakeFixtureEntry) for a touch.
+ *
+ * The models are Quake's files under private names (quakefs.rs
+ * FS_QUAKE_MAPS_MODELS), and the sounds Quake's under "quake:" names
+ * (FS_QUAKE_MAPS_SOUNDS), so neither can be a Hexen II file. */
+#define	QM_BOSS_MDL		"quake/progs/boss.mdl"
+#define	QM_LAVABALL_MDL		"quake/progs/lavaball.mdl"
+#define	QM_EXPLOSION_SPR	"quake/progs/s_explod.spr"
+#define	QM_OLDONE_MDL		"quake/progs/oldone.mdl"
+#define	QM_FINALE		"quake_finale"	/* finale_1's timer */
+#define	QM_CHAN_WEAPON		1	/* both games' */
+#define	QM_CHAN_VOICE		2
+#define	QM_CHAN_BODY		4
+#define	QM_TE_EXPLOSION		3
+#define	QM_TE_LAVASPLASH	10
+#define	QM_TE_TELEPORT		11
+
+static const char *const qm_gibs[3] =
+{
+	"quake/progs/gib1.mdl", "quake/progs/gib2.mdl", "quake/progs/gib3.mdl"
+};
+
+static qboolean ED_IsQuakeClass (edict_t *e, const char *name)
+{
+	return !e->free && !strcmp (PR_GetString (e->v.classname), name);
+}
+
+/* A lava ball, or the explosion it became */
+static qboolean ED_IsQuakeLavaBall (edict_t *e)
+{
+	return ED_IsQuakeClass (e, "spike") && e->v.model &&
+	       (!strcmp (PR_GetString (e->v.model), QM_LAVABALL_MDL) ||
+		!strcmp (PR_GetString (e->v.model), QM_EXPLOSION_SPR));
+}
+
+/* An entity the engine plays boss steps for: Quake's own in quake-cross
+ * are not. */
+static qboolean ED_IsQuakeBossActor (edict_t *e)
+{
+	return progs != pr_cross_image &&
+	       (ED_IsQuakeClass (e, "monster_boss") || ED_IsQuakeClass (e, "monster_oldone") ||
+		ED_IsQuakeLavaBall (e));
+}
+
+static float *ED_QuakeFloat (edict_t *e, const char *field)
+{
+	eval_t *v = GetEdictFieldValue (e, field);
+
+	return v ? &v->_float : NULL;
+}
+
+/* QuakeC's find (from, classname, name) */
+static edict_t *ED_QuakeFindClass (edict_t *from, const char *name)
+{
+	int	i;
+
+	for (i = from ? NUM_FOR_EDICT (from) + 1 : 1; i < sv.num_edicts; i++)
+	{
+		edict_t *e = EDICT_NUM (i);
+
+		if (ED_IsQuakeClass (e, name))
+			return e;
+	}
+	return NULL;
+}
+
+static void ED_QuakeBroadcastTEnt (int type, const vec3_t org)
+{
+	int i;
+
+	MSG_WriteByte (&sv.datagram, svc_temp_entity);
+	MSG_WriteByte (&sv.datagram, type);
+	for (i = 0; i < 3; i++)
+		MSG_WriteCoord (&sv.datagram, org[i]);
+}
+
+/* QuakeC's vectoangles, truncating as PF_vectoangles does */
+static void ED_QuakeVecToAngles (const vec3_t v, vec3_t angles)
+{
+	float	yaw, pitch, forward;
+
+	if (v[1] == 0 && v[0] == 0)
+	{
+		yaw = 0;
+		pitch = v[2] > 0 ? 90 : 270;
+	}
+	else
+	{
+		yaw = (int) (atan2 (v[1], v[0]) * 180 / M_PI);
+		if (yaw < 0)
+			yaw += 360;
+		forward = sqrt (v[0]*v[0] + v[1]*v[1]);
+		pitch = (int) (atan2 (v[2], forward) * 180 / M_PI);
+		if (pitch < 0)
+			pitch += 360;
+	}
+	angles[0] = pitch;
+	angles[1] = yaw;
+	angles[2] = 0;
+}
+
+/* boss_face: another player now and then, and turn to him */
+static void ED_QuakeBossFace (edict_t *self)
+{
+	edict_t	*enemy = PROG_TO_EDICT (self->v.enemy);
+	float	r = PR_QuakeRandom ();	/* QuakeC's || evaluates both sides */
+	vec3_t	dir;
+
+	if (enemy->v.health <= 0 || r < 0.02f)
+	{
+		enemy = ED_QuakeFindClass (enemy == sv.edicts ? NULL : enemy, "player");
+		if (!enemy)
+			enemy = ED_QuakeFindClass (NULL, "player");
+		if (!enemy)
+			enemy = sv.edicts;
+		self->v.enemy = EDICT_TO_PROG (enemy);
+	}
+	/* ai_face */
+	VectorSubtract (enemy->v.origin, self->v.origin, dir);
+	if (dir[1] == 0 && dir[0] == 0)
+		self->v.ideal_yaw = 0;
+	else
+	{
+		self->v.ideal_yaw = (int) (atan2 (dir[1], dir[0]) * 180 / M_PI);
+		if (self->v.ideal_yaw < 0)
+			self->v.ideal_yaw += 360;
+	}
+	PR_QuakeChangeYaw (self);
+}
+
+/* boss_missile: a lava ball at the enemy, led on hard skill */
+static void ED_QuakeBossMissile (edict_t *self, float px, float py, float pz)
+{
+	edict_t	*enemy = PROG_TO_EDICT (self->v.enemy), *ball;
+	vec3_t	offang, forward, right, up, org, vec, d;
+	float	*next, *state;
+	int	i;
+
+	VectorSubtract (enemy->v.origin, self->v.origin, vec);
+	ED_QuakeVecToAngles (vec, offang);
+	AngleVectors (offang, forward, right, up);
+	for (i = 0; i < 3; i++)
+		org[i] = self->v.origin[i] + px * forward[i] + py * right[i];
+	org[2] += pz;
+	if (skill.value > 1)
+	{
+		float t;
+
+		VectorSubtract (enemy->v.origin, org, vec);
+		t = VectorLength (vec) / 300;
+		VectorCopy (enemy->v.velocity, vec);
+		vec[2] = 0;
+		VectorMA (enemy->v.origin, t, vec, d);
+	}
+	else
+		VectorCopy (enemy->v.origin, d);
+	VectorSubtract (d, org, vec);
+	VectorNormalize (vec);
+
+	/* launch_spike, then boss_missile's own */
+	ball = ED_Alloc ();
+	ball->v.owner = EDICT_TO_PROG (self);
+	ball->v.movetype = MOVETYPE_FLYMISSILE;
+	ball->v.solid = SOLID_BBOX;
+	ED_QuakeVecToAngles (vec, ball->v.angles);
+	ball->v.touch = qm_fixture_fn;
+	ball->v.classname = PR_SetEngineString ("spike");
+	ball->v.think = qm_sub_remove;
+	ball->v.nextthink = *sv_globals.time + 6;
+	PR_QuakeSetModel (ball, QM_LAVABALL_MDL);
+	PR_QuakeSetSize (ball, vec3_origin, vec3_origin);
+	VectorCopy (org, ball->v.origin);
+	SV_LinkEdict (ball, false);
+	VectorSet (ball->v.avelocity, 200, 100, 300);
+	VectorScale (vec, 300, ball->v.velocity);
+	if ((next = ED_QuakeFloat (ball, "pausetime")) != NULL)
+		*next = 0;
+	if ((state = ED_QuakeFloat (ball, "lip")) != NULL)
+		*state = 0;
+	ED_QuakeSoundOn (self, QM_CHAN_WEAPON, QUAKE_SOUND_PREFIX "boss1/throw.wav");
+
+	/* check for dead enemy */
+	if (enemy->v.health <= 0)
+		ED_QuakeBossEnter (self, QuakeBoss_Step (QB_IDLE, 0));
+}
+
+/* T_MissileTouch: the lava ball's, through Hexen II's T_Damage and
+ * T_RadiusDamage, so the classes' armour and health take it. */
+static void ED_QuakeLavaBallTouch (edict_t *self, edict_t *other)
+{
+	edict_t	*owner = PROG_TO_EDICT (self->v.owner);
+	float	damg, *next, *state;
+	vec3_t	dir;
+
+	if (other == owner)
+		return;
+	if (SV_PointContents (self->v.origin) == CONTENTS_SKY)
+	{
+		ED_Free (self);
+		return;
+	}
+	damg = 100 + PR_QuakeRandom () * 20;
+	if (other->v.health && qm_t_damage)
+	{
+		G_INT(OFS_PARM0) = EDICT_TO_PROG (other);
+		G_INT(OFS_PARM1) = EDICT_TO_PROG (self);
+		G_INT(OFS_PARM2) = EDICT_TO_PROG (owner);
+		G_FLOAT(OFS_PARM3) = damg;
+		ED_QuakeRun (qm_t_damage, self);
+	}
+	if (self->free)
+		return;
+	if (qm_t_radius_damage)
+	{
+		G_INT(OFS_PARM0) = EDICT_TO_PROG (self);
+		G_INT(OFS_PARM1) = EDICT_TO_PROG (owner);
+		G_FLOAT(OFS_PARM2) = 120;
+		G_INT(OFS_PARM3) = EDICT_TO_PROG (other);
+		ED_QuakeRun (qm_t_radius_damage, self);
+	}
+	if (self->free)
+		return;
+	VectorCopy (self->v.velocity, dir);
+	VectorNormalize (dir);
+	VectorMA (self->v.origin, -8, dir, self->v.origin);
+	/* Quake's code raised it, so the client plays Quake's r_exp3.wav */
+	ED_QuakeBroadcastTEnt (QuakeTEnt_ToWire (QM_TE_EXPLOSION), self->v.origin);
+
+	/* BecomeExplosion */
+	self->v.movetype = MOVETYPE_NONE;
+	VectorClear (self->v.velocity);
+	self->v.touch = 0;
+	PR_QuakeSetModel (self, QM_EXPLOSION_SPR);
+	self->v.solid = SOLID_NOT;
+	SV_LinkEdict (self, false);
+	self->v.think = 0;
+	self->v.nextthink = 0;
+	self->v.frame = 0;	/* s_explode1 */
+	if ((next = ED_QuakeFloat (self, "pausetime")) != NULL &&
+	    (state = ED_QuakeFloat (self, "lip")) != NULL)
+	{
+		*state = 1;	/* s_explode2 */
+		*next = *sv_globals.time + 0.1f;
+		qm_fixtures_pending = true;
+	}
+	else
+		ED_Free (self);
+}
+
+/* s_explode2..6, then SUB_Remove */
+static void ED_QuakeExplosionStep (edict_t *self, float *state, float *next)
+{
+	if (*state < 1 || *state > 5)
+	{
+		ED_Free (self);
+		return;
+	}
+	self->v.frame = *state;
+	*state += 1;
+	*next = *sv_globals.time + 0.1f;
+}
+
+static void ED_QuakeFinale4 (edict_t *self);
+
+/* Enter a step: Quake's frame function, its frame, its next and its body */
+static void ED_QuakeBossEnter (edict_t *self, int step)
+{
+	float	*state = ED_QuakeFloat (self, "lip"), *next = ED_QuakeFloat (self, "pausetime");
+	int	seq = QuakeBoss_Seq (step), i = QuakeBoss_Index (step);
+	float	*cnt;
+
+	if (!state || !next || !QuakeBoss_Valid (step))
+		return;
+	self->v.frame = QuakeBoss_Frame (seq, i);
+	*state = QuakeBoss_Next (seq, i);
+	*next = *sv_globals.time + 0.1f;
+	qm_fixtures_pending = true;
+
+	switch (seq)
+	{
+	case QB_RISE:
+		if (i == 0)
+			ED_QuakeSoundOn (self, QM_CHAN_WEAPON, QUAKE_SOUND_PREFIX "boss1/out1.wav");
+		else if (i == 1)
+			ED_QuakeSoundOn (self, QM_CHAN_VOICE, QUAKE_SOUND_PREFIX "boss1/sight1.wav");
+		break;
+	case QB_IDLE:
+		if (i > 0)
+			ED_QuakeBossFace (self);
+		break;
+	case QB_MISSILE:
+		if (i == 8)
+			ED_QuakeBossMissile (self, 100, 100, 200);
+		else if (i == 19)
+			ED_QuakeBossMissile (self, 100, -100, 200);
+		else
+			ED_QuakeBossFace (self);
+		break;
+	case QB_DEATH:
+		if (i == 0)
+			ED_QuakeSoundOn (self, QM_CHAN_VOICE, QUAKE_SOUND_PREFIX "boss1/death.wav");
+		else if (i == 8)
+		{
+			ED_QuakeSoundOn (self, QM_CHAN_BODY, QUAKE_SOUND_PREFIX "boss1/out1.wav");
+			ED_QuakeBroadcastTEnt (QM_TE_LAVASPLASH, self->v.origin);
+		}
+		else if (i == 9)
+		{
+			/* boss_death10: the exit */
+			*sv_globals.killed_monsters += 1;
+			MSG_WriteByte (&sv.reliable_datagram, svc_killedmonster);
+			if (qm_use_targets)
+			{
+				ddef_t	*activator = ED_FindGlobal ("activator");
+				int	oactivator = activator ? G_INT(activator->ofs) : 0;
+
+				ED_QuakeRun (qm_use_targets, self);
+				if (activator)
+					G_INT(activator->ofs) = oactivator;
+			}
+			ED_Free (self);
+		}
+		break;
+	case QB_OLD_THRASH:
+		if (i < 19)
+			PR_QuakeLightStyle (0, qb_thrash_light[i]);
+		if (i == 14 && (cnt = ED_QuakeFloat (self, "count")) != NULL)
+		{
+			*cnt += 1;
+			if (*cnt != 3)
+				*state = QuakeBoss_Step (QB_OLD_THRASH, 0);
+		}
+		else if (i == 19)
+			ED_QuakeFinale4 (self);
+		break;
+	}
+}
+
+/* boss_awake: Chthon rises when the map uses him */
+static void ED_QuakeBossAwake (edict_t *self)
+{
+	static const vec3_t mins = {-128, -128, -24}, maxs = {128, 128, 256};
+
+	self->v.solid = SOLID_SLIDEBOX;
+	self->v.movetype = MOVETYPE_STEP;
+	self->v.takedamage = DAMAGE_NO;
+	PR_QuakeSetModel (self, QM_BOSS_MDL);
+	PR_QuakeSetSize (self, mins, maxs);
+	self->v.health = skill.value == 0 ? 1 : 3;
+	self->v.enemy = ED_QuakeActivator ();
+	ED_QuakeBroadcastTEnt (QM_TE_LAVASPLASH, self->v.origin);
+	self->v.yaw_speed = 20;
+	ED_QuakeBossEnter (self, QuakeBoss_Step (QB_RISE, 0));
+}
+
+/* finale_1: Shub-Niggurath telefragged.  The players go to the
+ * intermission spot and the end begins. */
+static void ED_QuakeFinale1 (edict_t *self)
+{
+	edict_t	*pos, *pl, *timer;
+	ddef_t	*g;
+	eval_t	*mangle;
+	float	*next, *state;
+
+	if ((g = ED_FindGlobal ("intermission_exittime")) != NULL)
+		G_FLOAT(g->ofs) = *sv_globals.time + 10000000;	/* never allow exit */
+	if ((g = ED_FindGlobal ("intermission_running")) != NULL)
+		G_FLOAT(g->ofs) = 1;
+	/* Quake stops with an error for these; the game is over either way */
+	pos = ED_QuakeFindClass (NULL, "info_intermission");
+	if (!pos)
+		Con_Printf ("finale_1: no info_intermission\n");
+	if ((pl = ED_QuakeFindClass (NULL, "misc_teleporttrain")) != NULL)
+		ED_Free (pl);
+	MSG_WriteByte (&sv.reliable_datagram, svc_finale);
+	MSG_WriteString (&sv.reliable_datagram, "");
+
+	for (pl = ED_QuakeFindClass (NULL, "player"); pl; pl = ED_QuakeFindClass (pl, "player"))
+	{
+		VectorClear (pl->v.view_ofs);
+		if (pos && (mangle = GetEdictFieldValue (pos, "mangle")) != NULL)
+			VectorCopy (mangle->vector, pl->v.angles);
+		pl->v.fixangle = 1;
+		pl->v.takedamage = DAMAGE_NO;
+		pl->v.solid = SOLID_NOT;
+		pl->v.movetype = MOVETYPE_NONE;
+		pl->v.modelindex = 0;
+		if (pos)
+			VectorCopy (pos->v.origin, pl->v.origin);
+		SV_LinkEdict (pl, false);
+	}
+
+	/* wait for 1 second */
+	timer = ED_Alloc ();
+	timer->v.classname = PR_SetEngineString (QM_FINALE);
+	if ((next = ED_QuakeFloat (timer, "pausetime")) != NULL &&
+	    (state = ED_QuakeFloat (timer, "lip")) != NULL)
+	{
+		*state = 2;	/* finale_2 */
+		*next = *sv_globals.time + 1;
+		qm_fixtures_pending = true;
+	}
+}
+
+/* finale_2 and finale_3, the timer's */
+static void ED_QuakeFinaleStep (edict_t *self, float *state, float *next)
+{
+	edict_t	*shub = ED_QuakeFindClass (NULL, "monster_oldone");
+	float	*sstate;
+	vec3_t	o;
+
+	if (*state == 2 && shub)
+	{
+		/* start a teleport splash inside shub */
+		VectorCopy (shub->v.origin, o);
+		o[1] -= 100;
+		ED_QuakeBroadcastTEnt (QM_TE_TELEPORT, o);
+		ED_QuakeSoundOn (shub, QM_CHAN_VOICE, QUAKE_SOUND_PREFIX "misc/r_tele1.wav");
+		*state = 3;	/* finale_3 */
+		*next = *sv_globals.time + 2;
+		return;
+	}
+	if (*state == 3 && shub && (sstate = ED_QuakeFloat (shub, "lip")) != NULL)
+	{
+		/* start shub thrashing wildly: her think, not its time */
+		*sstate = QuakeBoss_Step (QB_OLD_THRASH, 0);
+		ED_QuakeSoundOn (shub, QM_CHAN_VOICE, QUAKE_SOUND_PREFIX "boss2/death.wav");
+		PR_QuakeLightStyle (0, "abcdefghijklmlkjihgfedcb");
+	}
+	/* Quake's timer lingers with nothing to do */
+	ED_Free (self);
+}
+
+/* finale_4: throw tons of meat chunks, and the end text */
+static void ED_QuakeFinale4 (edict_t *self)
+{
+	edict_t	*n, *pl;
+	vec3_t	oldo;
+	float	x, y, z, r;
+	int	i;
+
+	ED_QuakeSoundOn (self, QM_CHAN_VOICE, QUAKE_SOUND_PREFIX "boss2/pop2.wav");
+	VectorCopy (self->v.origin, oldo);
+	for (z = 16; z <= 144; z += 96)
+		for (x = -64; x <= 64; x += 32)
+			for (y = -64; y <= 64; y += 32)
+			{
+				/* ThrowGib (..., -999) */
+				r = PR_QuakeRandom ();
+				n = ED_Alloc ();
+				VectorSet (n->v.origin, oldo[0] + x, oldo[1] + y, oldo[2] + z);
+				PR_QuakeSetModel (n, qm_gibs[r < 0.3f ? 0 : r < 0.6f ? 1 : 2]);
+				PR_QuakeSetSize (n, vec3_origin, vec3_origin);
+				/* VelocityForDamage (-999): crandom, crandom, random, times 10 */
+				n->v.velocity[0] = 100 * (2 * (PR_QuakeRandom () - 0.5f));
+				n->v.velocity[1] = 100 * (2 * (PR_QuakeRandom () - 0.5f));
+				n->v.velocity[2] = 200 + 100 * PR_QuakeRandom ();
+				VectorScale (n->v.velocity, 10, n->v.velocity);
+				n->v.movetype = MOVETYPE_BOUNCE;
+				n->v.solid = SOLID_NOT;
+				for (i = 0; i < 3; i++)
+					n->v.avelocity[i] = PR_QuakeRandom () * 600;
+				n->v.think = qm_sub_remove;
+				n->v.ltime = *sv_globals.time;
+				n->v.nextthink = *sv_globals.time + 10 + PR_QuakeRandom () * 10;
+				n->v.frame = 0;
+				n->v.flags = 0;
+			}
+	/* start the end text */
+	MSG_WriteByte (&sv.reliable_datagram, svc_finale);
+	MSG_WriteString (&sv.reliable_datagram, QB_FINALE_TEXT);
+
+	/* put a player model down: the player's own, a Hexen II class */
+	if ((pl = ED_QuakeFindClass (NULL, "player")) != NULL && pl->v.model &&
+	    *PR_GetString (pl->v.model))
+	{
+		n = ED_Alloc ();
+		PR_QuakeSetModel (n, PR_GetString (pl->v.model));
+		VectorSet (n->v.origin, oldo[0] - 32, oldo[1] - 264, oldo[2]);
+		SV_LinkEdict (n, false);
+		VectorSet (n->v.angles, 0, 290, 0);
+		n->v.frame = 1;
+	}
+
+	ED_Free (self);
+
+	/* switch cd track */
+	MSG_WriteByte (&sv.reliable_datagram, svc_cdtrack);
+	MSG_WriteByte (&sv.reliable_datagram, 3);
+	MSG_WriteByte (&sv.reliable_datagram, 3);
+	PR_QuakeLightStyle (0, "m");
+}
+
+/* Quake's monster_boss and monster_oldone in the Quake maps mode: the
+ * empty spawn function, the entity set up as Quake's spawn left it.  NULL
+ * in deathmatch, which removes them, as Quake's does. */
+static dfunction_t *ED_QuakeBossSpawn (edict_t *ent)
+{
+	static const vec3_t mins = {-160, -128, -24}, maxs = {160, 128, 256};
+	eval_t	*die;
+	float	*next, *state;
+	int	i;
+
+	if (!qm_fixture_fn)
+	{
+		Con_Printf ("%s: no empty info_player_start in this progs\n", PR_GetString (ent->v.classname));
+		return NULL;
+	}
+	if (*sv_globals.deathmatch)
+		return NULL;
+	if (ED_IsQuakeClass (ent, "monster_boss"))
+	{
+		PR_CrossPrecacheModel (QM_BOSS_MDL);
+		PR_CrossPrecacheModel (QM_LAVABALL_MDL);
+		PR_CrossPrecacheModel (QM_EXPLOSION_SPR);
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/out1.wav");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/sight1.wav");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/throw.wav");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/pain.wav");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss1/death.wav");
+		/* boss_awake, when the map uses him */
+		ent->v.use = qm_fixture_fn;
+	}
+	else
+	{
+		PR_CrossPrecacheModel (QM_OLDONE_MDL);
+		for (i = 0; i < 3; i++)
+			PR_CrossPrecacheModel (qm_gibs[i]);
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss2/death.wav");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "boss2/pop2.wav");
+		PR_CrossPrecacheSound (QUAKE_SOUND_PREFIX "misc/r_tele1.wav");
+		ent->v.solid = SOLID_SLIDEBOX;
+		ent->v.movetype = MOVETYPE_STEP;
+		PR_QuakeSetModel (ent, QM_OLDONE_MDL);
+		PR_QuakeSetSize (ent, mins, maxs);
+		ent->v.health = 40000;	/* kill by telefrag */
+		ent->v.takedamage = DAMAGE_YES;
+		/* Hexen II's Killed calls it: finale_1 */
+		if ((die = GetEdictFieldValue (ent, "th_die")) != NULL)
+			die->function = qm_fixture_fn;
+		if ((next = ED_QuakeFloat (ent, "pausetime")) != NULL &&
+		    (state = ED_QuakeFloat (ent, "lip")) != NULL)
+		{
+			*state = QuakeBoss_Step (QB_OLD_IDLE, 0);
+			*next = *sv_globals.time + 0.1f;
+		}
+	}
+	*sv_globals.total_monsters += 1;
+	return &pr_functions[qm_fixture_fn];
+}
+
+/* The engine's answer for an entity whose use, touch or th_die is
+ * qm_fixture_fn; false for any other.  entry: called from the host (a
+ * touch, or sv_entfire), not by the bytecode's OP_CALL. */
+static qboolean ED_QuakeFixtureAnswer (edict_t *self, qboolean entry)
+{
+	eval_t *die;
+
+	if (ED_IsQuakeLightning (self) && self->v.use == qm_fixture_fn)
+	{
+		if (!entry)
+			ED_QuakeLightningUse (self);
+		return !entry;
+	}
+	if (!ED_IsQuakeBossActor (self))
+		return false;
+	if (ED_IsQuakeLavaBall (self))
+	{
+		if (!entry || self->v.touch != qm_fixture_fn)
+			return false;
+		ED_QuakeLavaBallTouch (self, PROG_TO_EDICT (*sv_globals.other));
+		return true;
+	}
+	if (ED_IsQuakeClass (self, "monster_boss"))
+	{
+		if (self->v.use != qm_fixture_fn)
+			return false;
+		ED_QuakeBossAwake (self);
+		return true;
+	}
+	/* Shub-Niggurath */
+	die = GetEdictFieldValue (self, "th_die");
+	if (!die || die->function != qm_fixture_fn)
+		return false;
+	die->function = 0;	/* once */
+	ED_QuakeFinale1 (self);
+	return true;
+}
+
+/* pr_exec.c, at PR_ExecuteProgram: a call from the host, not the bytecode.
+ * True: the engine has answered it, so the empty function is not run. */
+qboolean ED_QuakeFixtureEntry (int fnum)
+{
+	int	s;
+
+	if (fnum != qm_fixture_fn || !qm_fixture_fn || !sv_globals.self || !sv_globals.other)
+		return false;	/* CSQC's VM has no sv_globals */
+	/* ED_LoadFromFile runs it as the spawn function (ED_QuakeBossSpawn) */
+	if (sv.state != ss_active)
+		return false;
+	s = *sv_globals.self;
+	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
+		return false;
+	return ED_QuakeFixtureAnswer (PROG_TO_EDICT (s), true);
+}
+
+/* After the frame's physics: each bolt and boss step whose think time has
+ * come, as SV_RunThink would have run lightning_fire or the step in the
+ * same frame. */
 void SV_QuakeFixturesFrame (void)
 {
 	int		i;
@@ -3872,31 +4441,44 @@ void SV_QuakeFixturesFrame (void)
 
 	int		oself, oother;
 
-	if (!qm_lightning_pending || !qm_fixture_calls || !sv.active)
+	if (!qm_fixtures_pending || !qm_fixture_calls || !sv.active)
 		return;
 	oself = *sv_globals.self;
 	oother = *sv_globals.other;
 	for (i = 1; i < sv.num_edicts; i++)
 	{
 		edict_t	*e = EDICT_NUM (i);
-		eval_t	*next;
+		float	*next, *state, t;
 
-		if (!ED_IsQuakeLightning (e) ||
-		    (next = GetEdictFieldValue (e, "pausetime")) == NULL || next->_float <= 0)
+		if ((!ED_IsQuakeLightning (e) && !ED_IsQuakeBossActor (e) &&
+		     !ED_IsQuakeClass (e, QM_FINALE)) ||
+		    (next = ED_QuakeFloat (e, "pausetime")) == NULL || *next <= 0)
 			continue;
-		if (next->_float <= sv.time)
+		if (*next <= sv.time)
 		{
-			*sv_globals.time = next->_float;
+			t = *next;
+			*sv_globals.time = t;
 			*sv_globals.self = EDICT_TO_PROG (e);
 			*sv_globals.other = EDICT_TO_PROG (sv.edicts);
-			ED_QuakeLightningFire (e, next->_float);
+			if (ED_IsQuakeLightning (e))
+				ED_QuakeLightningFire (e, t);
+			else if ((state = ED_QuakeFloat (e, "lip")) == NULL)
+				*next = 0;
+			else if (ED_IsQuakeClass (e, QM_FINALE))
+				ED_QuakeFinaleStep (e, state, next);
+			else if (ED_IsQuakeLavaBall (e))
+				ED_QuakeExplosionStep (e, state, next);
+			else if (!QuakeBoss_Valid ((int)*state))
+				*next = 0;
+			else
+				ED_QuakeBossEnter (e, (int)*state);
 		}
-		if (next->_float > 0)
+		if (!e->free && *next > 0)
 			left = true;
 	}
 	*sv_globals.self = oself;
 	*sv_globals.other = oother;
-	qm_lightning_pending = left;
+	qm_fixtures_pending = left;
 }
 
 /* pr_exec.c, at every call the bytecode makes while qm_fixture_calls.
@@ -3910,26 +4492,22 @@ qboolean ED_QuakeFixtureCall (int fnum)
 
 	if (fnum != qm_door_fire && fnum != qm_train_wait && fnum != qm_multi_trigger &&
 	    fnum != qm_centerprint && fnum != qm_sprint && fnum != qm_get_puzzle &&
-	    fnum != qm_sound && fnum != qm_lightning_use && fnum != qm_monster_use)
+	    fnum != qm_sound && fnum != qm_fixture_fn)
 		return false;
 	if (s <= 0 || s >= sv.num_edicts * pr_edict_size)
 		return false;
 	self = PROG_TO_EDICT (s);
-	if (fnum == qm_lightning_use)
+	if (fnum == qm_fixture_fn)
 	{
-		/* SUB_UseTargets's self.use ().  The calls it makes write
-		 * the parameters and return value the bytecode's own call
-		 * is about to read. */
+		/* SUB_UseTargets's self.use (), or Killed's self.th_die ().
+		 * The calls the answer makes write the parameters and return
+		 * value the bytecode's own call is about to read. */
 		float parms[RESERVED_OFS - OFS_RETURN];
 
-		if (self->v.use != fnum || !ED_IsQuakeLightning (self))
-			return false;
 		memcpy (parms, &pr_globals[OFS_RETURN], sizeof(parms));
-		ED_QuakeLightningUse (self);
+		ED_QuakeFixtureAnswer (self, false);
 		memcpy (&pr_globals[OFS_RETURN], parms, sizeof(parms));
 	}
-	else if (fnum == qm_monster_use)
-		ED_QuakeBossAwake (self);
 	else if (fnum == qm_sound)
 		return ED_QuakeMessageBeep (self);
 	else if (fnum == qm_sprint || fnum == qm_get_puzzle)
@@ -4651,11 +5229,9 @@ static qboolean ED_TranslateQuakeMap (edict_t *ent, const char *name)
 	}
 	if (!strcmp (name, "trigger_secret"))
 		return true;	/* ED_CrossSecret, at spawn */
-	if (!strcmp (name, "monster_boss"))
-	{
-		qm_boss_name = ent->v.targetname;
-		qm_boss_standin = ent;
-	}
+	/* Quake's own (ED_QuakeBossSpawn, #1275) */
+	if (!strcmp (name, "monster_boss") || !strcmp (name, "monster_oldone"))
+		return true;
 
 	if ((row = ED_QuakeRow (qm_monsters, name, flags)) != NULL ||
 	    (row = ED_QuakeRow (qm_items, name, flags)) != NULL ||
@@ -4768,25 +5344,9 @@ static void ED_QuakeMapSpawned (edict_t *ent, const char *spawnname)
 /* After the last spawn function: what needs the whole map. */
 static void ED_QuakeMapLoaded (void)
 {
-	int	i;
-	edict_t	*ent;
-
 	if (!ed_qkeys.active)
 		return;
 	ed_qkeys.active = false;
-	for (i = 1; i < sv.num_edicts; i++)
-	{
-		ent = EDICT_NUM (i);
-		if (!ent->v.target && qm_boss_name && ED_IsQuakeLightning (ent))
-			ent->v.target = qm_boss_name;
-	}
-	/* Quake's Chthon takes no damage but the electrodes'
-	 * (ED_QuakeLightningHit), as Hexen II's own Eidolon is kept. */
-	if (qm_boss_standin && !qm_boss_standin->free &&
-	    qm_boss_standin->v.targetname == qm_boss_name &&
-	    ((int)qm_boss_standin->v.flags & FL_MONSTER))
-		qm_boss_standin->v.flags = (int)qm_boss_standin->v.flags | FL_GODMODE;
-	qm_boss_standin = NULL;
 	if (qm_teleport_touch)
 		ED_QuakeTeleportGates ();	/* closed before the settling frames */
 }
@@ -4799,8 +5359,6 @@ static void ED_QuakeMapLoading (void)
 	qm_numstrings = 0;
 	qm_string_base = host_string_count;
 	qm_teleport_touch = 0;
-	qm_boss_name = 0;
-	qm_boss_standin = NULL;
 	memset (&ed_qkeys, 0, sizeof(ed_qkeys));
 	if (!ED_QuakeMapMode ())
 		return;
@@ -5083,6 +5641,18 @@ void ED_LoadFromFile (const char *data)
 		if (qm_fixture_calls &&
 		    !strcmp (PR_GetString(ent->v.classname), "event_lightning"))
 			func = ED_QuakeLightning (ent);
+		/* Quake's own bosses in the Quake maps mode (#1275) */
+		if (qm_fixture_calls && progs != pr_cross_image &&
+		    (!strcmp (PR_GetString(ent->v.classname), "monster_boss") ||
+		     !strcmp (PR_GetString(ent->v.classname), "monster_oldone")))
+		{
+			func = ED_QuakeBossSpawn (ent);
+			if (!func && *sv_globals.deathmatch)
+			{
+				ED_Free (ent);
+				continue;
+			}
+		}
 #endif
 
 		if (!func)

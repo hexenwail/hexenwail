@@ -181,8 +181,11 @@ Soldiers become archers, dogs small red spiders, knights scorpions, death
 knights werejaguars, ogres archer lords, scrags fire imps, fiends
 werepanthers, shamblers iron golems, zombies mummies, enforcers skull
 wizards, vores skull wizard lords, spawn large yellow spiders, rotfish
-hydras, and Chthon a fallen angel lord. As in Quake, only the lightning
-between the electrodes hurts him: one bolt at skill 0, three above.
+hydras. The two bosses stay Quake's own, with Quake's models and sounds:
+Chthon rises from the lava when the rune is taken and throws lava balls
+at you, and as in Quake only the lightning between the electrodes hurts
+him: one bolt at skill 0, three above. Shub-Niggurath (registered
+`end.bsp`) dies to the teleporter's telefrag, and Quake's ending follows.
 Weapons, ammunition, armor, health and powerups become class weapons,
 mana, armor pieces and artifacts. Silver and gold keys open their doors
 and runes go to the puzzle inventory. Doors, secrets, teleporters, exits
