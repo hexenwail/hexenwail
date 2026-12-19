@@ -64,7 +64,6 @@ RENAME=(
 	-DCvar_SetCallback=c_Cvar_SetCallback
 	-DCvar_RegisterAlias=c_Cvar_RegisterAlias
 	-DCvar_Command=c_Cvar_Command
-	-DCvar_MoveToFront=c_Cvar_MoveToFront
 	-DCvar_WriteVariables=c_Cvar_WriteVariables
 )
 

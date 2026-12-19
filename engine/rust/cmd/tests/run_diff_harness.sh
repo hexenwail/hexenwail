@@ -55,7 +55,6 @@ RENAME=(
 	-DCmd_Exists=c_Cmd_Exists
 	-DCmd_AliasExists=c_Cmd_AliasExists
 	-DCmd_CheckCommand=c_Cmd_CheckCommand
-	-DCmd_MoveToFront=c_Cmd_MoveToFront
 	-DCmd_Argc=c_Cmd_Argc
 	-DCmd_Argv=c_Cmd_Argv
 	-DCmd_Args=c_Cmd_Args

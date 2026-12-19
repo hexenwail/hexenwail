@@ -54,7 +54,7 @@ symbols=(
 	Cbuf_Init Cbuf_Clear Cbuf_AddText Cbuf_InsertText Cbuf_Execute
 	Cmd_StuffCmds_f Cmd_StartupScript Cmd_Unalias_f Cmd_Unaliasall_f
 	Cmd_Argc Cmd_Argv Cmd_Args Cmd_TokenizeString Cmd_AddCommand
-	Cmd_Exists Cmd_AliasExists Cmd_CheckCommand Cmd_MoveToFront
+	Cmd_Exists Cmd_AliasExists Cmd_CheckCommand
 	Cmd_ExecuteString Cmd_CheckParm ListCommands ListCvars ListAlias
 	Cmd_Init
 )

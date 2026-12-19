@@ -54,7 +54,8 @@ jobs:
             engine/rust/mathlib/tests/gen_fixtures.sh engine/rust/mathlib/tests/mutants.sh \
             scripts/check-rust-hashindex.sh \
             engine/rust/hashindex/tests/gen_fixtures.sh engine/rust/hashindex/tests/mutants.sh \
-            engine/rust/info_str/tests/gen_fixtures.sh engine/rust/info_str/tests/mutants.sh
+            engine/rust/info_str/tests/gen_fixtures.sh engine/rust/info_str/tests/mutants.sh \
+            engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub
       # rejects a submission whose metainfo does not validate.  Nothing checked

@@ -64,7 +64,6 @@
 	extern qboolean P##Cmd_Exists (const char *cmd_name); \
 	extern qboolean P##Cmd_AliasExists (const char *alias_name); \
 	extern qboolean P##Cmd_CheckCommand (const char *partial); \
-	extern void P##Cmd_MoveToFront (const char *cmd_name); \
 	extern int P##Cmd_Argc (void); \
 	extern const char *P##Cmd_Argv (int arg); \
 	extern const char *P##Cmd_Args (void); \
@@ -124,7 +123,6 @@ typedef struct cmd_impl_s {
 	qboolean (*Exists)(const char *);
 	qboolean (*AliasExists)(const char *);
 	qboolean (*CheckCommand)(const char *);
-	void (*MoveToFront)(const char *);
 	int (*Argc)(void);
 	const char *(*Argv)(int);
 	const char *(*Args)(void);
@@ -158,7 +156,7 @@ static const cmd_impl_t impls[IMPL_COUNT] = {
 		"C",
 		c_Cbuf_Init, c_Cbuf_Clear, c_Cbuf_AddText, c_Cbuf_InsertText,
 		c_Cbuf_Execute, c_Cmd_Init, c_Cmd_AddCommand, c_Cmd_Exists,
-		c_Cmd_AliasExists, c_Cmd_CheckCommand, c_Cmd_MoveToFront, c_Cmd_Argc,
+		c_Cmd_AliasExists, c_Cmd_CheckCommand, c_Cmd_Argc,
 		c_Cmd_Argv, c_Cmd_Args, c_Cmd_CheckParm, c_Cmd_TokenizeString,
 		c_Cmd_ExecuteString, c_Cmd_StuffCmds_f, c_Cmd_StartupScript,
 		c_Cmd_Unalias_f, c_Cmd_Unaliasall_f, C_LIST_FNS,
@@ -168,7 +166,7 @@ static const cmd_impl_t impls[IMPL_COUNT] = {
 		"Rust",
 		Cbuf_Init, Cbuf_Clear, Cbuf_AddText, Cbuf_InsertText,
 		Cbuf_Execute, Cmd_Init, Cmd_AddCommand, Cmd_Exists,
-		Cmd_AliasExists, Cmd_CheckCommand, Cmd_MoveToFront, Cmd_Argc,
+		Cmd_AliasExists, Cmd_CheckCommand, Cmd_Argc,
 		Cmd_Argv, Cmd_Args, Cmd_CheckParm, Cmd_TokenizeString,
 		Cmd_ExecuteString, Cmd_StuffCmds_f, Cmd_StartupScript,
 		Cmd_Unalias_f, Cmd_Unaliasall_f, ListCommands, ListCvars,
@@ -1049,12 +1047,6 @@ static void scenario_dispatch(void)
 	rec_int(cur->CheckParm("-width"));
 	rec_int(cur->CheckParm("+height"));
 	rec_int(cur->CheckParm("-nosuch"));
-	rec_state();
-
-	call("move to front");
-	cur->MoveToFront("harnesscmd");
-	rec_state();
-	cur->MoveToFront("nosuchcmd");
 	rec_state();
 }
 

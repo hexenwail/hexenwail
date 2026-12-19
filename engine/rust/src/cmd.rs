@@ -1038,25 +1038,6 @@ pub unsafe extern "C" fn Cmd_CheckCommand(partial: *const c_char) -> c_int {
     0
 }
 
-/// `Cmd_MoveToFront`
-#[no_mangle]
-pub unsafe extern "C" fn Cmd_MoveToFront(name: *const c_char) {
-    let mut cmd = CMD_FUNCTIONS;
-
-    while !cmd.is_null() {
-        let next = (*cmd).next;
-        if !next.is_null() && strcmp(name, (*next).name) == 0 {
-            // remove from the list
-            (*cmd).next = (*next).next;
-            // move to the front
-            (*next).next = CMD_FUNCTIONS;
-            CMD_FUNCTIONS = next;
-            break;
-        }
-        cmd = (*cmd).next;
-    }
-}
-
 /// `Cmd_ExecuteString` -- functions, then aliases, then cvars, then the
 /// silently ignored legacy names, then the diagnostic.
 #[no_mangle]

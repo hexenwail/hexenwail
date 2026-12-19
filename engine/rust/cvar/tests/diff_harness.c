@@ -73,7 +73,6 @@
 	extern void P##Cvar_SetCallback (cvar_t *var, cvarcallback_t func); \
 	extern void P##Cvar_RegisterAlias (cvar_t *alias, cvar_t *target); \
 	extern qboolean P##Cvar_Command (void); \
-	extern void P##Cvar_MoveToFront (const char *name); \
 	extern void P##Cvar_WriteVariables (FILE *f)
 
 DECLARE_CVAR_IMPL(c_);
@@ -119,7 +118,6 @@ typedef struct cvar_impl_s {
 	void (*SetCallback)(cvar_t *, cvarcallback_t);
 	void (*RegisterAlias)(cvar_t *, cvar_t *);
 	qboolean (*Command)(void);
-	void (*MoveToFront)(const char *);
 	void (*WriteVariables)(FILE *);
 } cvar_impl_t;
 
@@ -135,7 +133,7 @@ static const cvar_impl_t impls[IMPL_COUNT] = {
 		c_Cvar_SetValueQuick, c_Cvar_Set, c_Cvar_SetValue, c_Cvar_SetROM,
 		c_Cvar_SetValueROM, c_Cvar_RegisterVariable, c_Cvar_Reset,
 		c_Cvar_HasValue, c_Cvar_Init, c_Cvar_SetCallback,
-		c_Cvar_RegisterAlias, c_Cvar_Command, c_Cvar_MoveToFront,
+		c_Cvar_RegisterAlias, c_Cvar_Command,
 		c_Cvar_WriteVariables,
 	},
 	{
@@ -147,7 +145,7 @@ static const cvar_impl_t impls[IMPL_COUNT] = {
 		Cvar_SetValueQuick, Cvar_Set, Cvar_SetValue, Cvar_SetROM,
 		Cvar_SetValueROM, Cvar_RegisterVariable, Cvar_Reset,
 		Cvar_HasValue, Cvar_Init, Cvar_SetCallback,
-		Cvar_RegisterAlias, Cvar_Command, Cvar_MoveToFront,
+		Cvar_RegisterAlias, Cvar_Command,
 		Cvar_WriteVariables,
 	},
 };
@@ -831,33 +829,19 @@ static void scenario_reads(void)
 	rec_counters();
 }
 
-// Cvar_MoveToFront: the order is observable, so this is list surgery the port
-// has to reproduce exactly, including that the head itself is the only thing
-// that moves when the named cvar is already at the front.
+// The list order is observable (Cvar_FindVarAfter, Cvar_WriteVariables), and
+// registration is the only thing that sets it: each new cvar goes on the
+// front.  Upstream removed Cvar_MoveToFront, the one call that reordered it.
 static void scenario_order(void)
 {
 	node_init(0, "one", "1", 0);
 	node_init(1, "two", "2", 0);
 	node_init(2, "three", "3", 0);
 	cur->RegisterVariable(&nodes[0]);
+	rec_state();
 	cur->RegisterVariable(&nodes[1]);
+	rec_state();
 	cur->RegisterVariable(&nodes[2]);
-	rec_state();
-
-	call("move the head to the front");
-	cur->MoveToFront("three");
-	rec_state();
-
-	call("move the middle cvar to the front");
-	cur->MoveToFront("one");
-	rec_state();
-
-	call("move the tail to the front");
-	cur->MoveToFront("two");
-	rec_state();
-
-	call("move an unknown cvar");
-	cur->MoveToFront("nosuch");
 	rec_state();
 	rec_counters();
 }
