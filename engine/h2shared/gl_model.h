@@ -782,6 +782,9 @@ typedef struct qmodel_s
 	 * Ironwail gl_model.h:504.  Cached so the draw path can ask the question
 	 * once per map instead of per surface.  uhexen2-a5nn.2. */
 	qboolean	haslitwater;
+	/* Its lighting came from a .lit sidecar.  The realtime lights tint
+	 * torches the way jsh2color did when it wrote one (GitHub #158). */
+	qboolean	haslit;
 
 //
 // volume occupied by the model graphics

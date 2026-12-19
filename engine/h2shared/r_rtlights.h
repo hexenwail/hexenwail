@@ -1,0 +1,113 @@
+/* r_rtlights.h -- realtime lights taken from a map's entity lump (GitHub #158)
+ *
+ * Copyright (C) 2026  Contributors of the uHexen2 project
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or (at
+ * your option) any later version.
+ */
+
+#ifndef __R_RTLIGHTS_H
+#define __R_RTLIGHTS_H
+
+/* docs/design/realtime-lighting.md is the plan this is slice 1 of.
+ *
+ * r_rtlights_parse.c turns an entity lump into the lights the map's light
+ * compiler lit it with, so a realtime pass can reproduce the baked look
+ * before it improves on it.  It is plain C with no engine dependency, so
+ * tools/test_rtlights_parse.py compiles it verbatim.  gl_rtlights.c is the
+ * engine side: it runs the parse on a new map, drops lights in solid, and
+ * owns the cvars and the r_rtlights_show debug view. */
+
+#define RTL_MAX_LIGHTS		2048	/* kept per map; retail's most is cath's 420 */
+#define RTL_MAX_ENTITIES	8192	/* entities read for target matching */
+#define RTL_NAME		32	/* light.exe's target / targetname width */
+
+/* utils/light: DEFAULTLIGHTLEVEL, and the two globals no Hexen II retail
+ * map was compiled away from (scalecos, rangescale; light.c). */
+#define RTL_DEFAULT_LIGHT	300
+#define RTL_SCALECOS		0.5f
+#define RTL_RANGESCALE		0.5f
+/* A spotlight with no "angle": light.exe's 20 degree half-angle. */
+#define RTL_SPOT_DEFAULT_HALF	20.0f
+/* First style light.exe hands a switchable (targetname, no style) light. */
+#define RTL_FIRST_SWITCH_STYLE	32
+#define RTL_MAX_STYLE		255
+
+/* Farthest any light reaches (tyrlite's 1/x lights never reach zero). */
+#define RTL_MAX_RADIUS		4096.0f
+
+/* rtlight_t.formula: tyrlite / ericw-tools "delay", modern lumps only. */
+#define RTL_FORMULA_LINEAR	0	/* light - d */
+#define RTL_FORMULA_INVERSE	1	/* light * 128 / d */
+#define RTL_FORMULA_INVERSE2	2	/* light * 16384 / d^2 */
+#define RTL_FORMULA_NONE	3	/* light */
+#define RTL_FORMULA_INVERSE2B	5	/* light * 16384 / (d + 128)^2 */
+
+/* rtlight_t.flags */
+#define RTL_SPOT	1	/* cone toward a target or along mangle */
+#define RTL_COLORED	2	/* colour from its own _color key */
+#define RTL_TORCHCOLOR	4	/* colour from jsh2color's classname table */
+#define RTL_DARK	8	/* negative light: subtracts (tyrlite) */
+
+typedef struct {
+	float	origin[3];
+	float	light;		/* light.exe intensity, signed */
+	float	radius;		/* where it stops adding (RTL_Reach) */
+	float	color[3];	/* 0..1, white when the map gives none */
+	float	spotdir[3];	/* unit, light -> lit point, RTL_SPOT only */
+	float	spotcos;	/* lit iff dot (spotdir, dir) >= spotcos */
+	float	anglescale;	/* light.exe scalecos, or _anglescale */
+	float	atten;		/* distance scale: "wait", or from _falloff; 1 */
+	int	formula;	/* RTL_FORMULA_* */
+	int	style;		/* lightstyle, 0..RTL_MAX_STYLE */
+	int	flags;
+	int	entnum;		/* entity index in the lump, 0 = worldspawn */
+	char	classname[RTL_NAME];
+} rtlight_t;
+
+/* rtworld_t.flags: what worldspawn and the lump ask for beyond point
+ * lights.  RTW_EXTRAS marks lighting a realtime pass cannot rebuild from
+ * entities alone (surface lights, bounce, a sun dome), so the design doc's
+ * hybrid mode keeps the baked lightmap for it. */
+#define RTW_SUN		1	/* _sunlight with a direction: slice 4's CSM */
+#define RTW_MINLIGHT	2	/* worldspawn light / _minlight */
+#define RTW_EXTRAS	4
+#define RTW_MODERN	8	/* a key starts with '_': tyrlite / ericw-tools rules */
+
+typedef struct {
+	int	numlights;
+	int	numentities;
+	int	overflow;	/* lights past maxlights, not kept */
+	int	flags;
+	int	numsuns;	/* ericw-tools _sun lights; the first is the sun */
+	float	minlight;	/* in light.exe units, pre-rangescale */
+	float	minlight_color[3];
+	float	sunlight;
+	float	sun_color[3];
+	float	sun_dir[3];	/* unit, the direction the light travels */
+} rtworld_t;
+
+/* Parses `ents`, writing at most `maxlights` lights to `out` and the
+ * worldspawn summary to `world`.  `litcolors` is true when the map's
+ * lighting came with a .lit: jsh2color tinted its torches orange, so the
+ * realtime torches are tinted the same.  Returns world->numlights. */
+int	RTL_ParseEntities (const char *ents, int litcolors,
+			   rtlight_t *out, int maxlights, rtworld_t *world);
+
+/* What one light adds at a point, in light.exe's own units before
+ * rangescale and the 255 clamp: the reference the shaders are checked
+ * against.  `n` is the unit surface normal. */
+float	RTL_Contribution (const rtlight_t *l, const float p[3], const float n[3]);
+
+/* gl_rtlights.c, the engine side.  Count is 0 until R_RTLights_NewMap has
+ * run for the current cl.worldmodel. */
+void	R_RTLights_Init (void);		/* cvars and commands, from R_Init */
+void	R_RTLights_NewMap (void);	/* extract the new map's lights, from R_NewMap */
+void	R_RTLights_DrawDebug (void);	/* r_rtlights_show, from R_RenderScene */
+int	R_RTLights_Count (void);
+const rtlight_t	*R_RTLights_Get (int i);
+const rtworld_t	*R_RTLights_World (void);
+
+#endif	/* __R_RTLIGHTS_H */

@@ -1,0 +1,621 @@
+/* r_rtlights_parse.c -- the lights a map was compiled with, from its entity lump
+ *
+ * Copyright (C) 2026  Contributors of the uHexen2 project
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or (at
+ * your option) any later version.
+ */
+
+/*
+ * GitHub #158, slice 1.  The realtime path starts by reproducing the baked
+ * lightmap, so these rules are the ones the map's light compiler used, not
+ * DarkPlaces' or FTE's (whose R_ImportRTLights picks its own radius and
+ * colour scales, and falls off as 1 - d^2/r^2).
+ *
+ * TWO DIALECTS, and the lump says which.  Retail Hexen II was lit by Raven's
+ * light.exe, which is in this tree (utils/light).  Community maps since are
+ * lit by tyrlite-derived compilers (jsh2color, ericw-tools), which read more
+ * keys, and two of those keys -- "wait" and "delay" -- are also Hexen II
+ * gamecode fields that retail light entities carry for the gamecode's sake
+ * (eidolon's light_thunderstorm has wait 100, its flash interval; tower's
+ * statue2 light has delay 1).  Reading them under light.exe would shrink the
+ * thunderstorm to 5 units and turn the statue light into a 1/x light.  So:
+ * a lump with ANY key starting with '_' was written for a modern compiler
+ * (every ericw / tyrlite extension is underscored, and so is every TrenchBroom
+ * key); a lump without one is light.exe's.  No retail lump has one.
+ *
+ * Both dialects:
+ *  - A light is any entity whose classname starts with "light" (strncmp 5),
+ *    torches, flames, gems and light_thunderstorm included.  Intensity 0 or
+ *    missing is 300.
+ *  - A light with a targetname and no style gets style 32, 33, ... in
+ *    entity order, and an entity with a target takes the style of the first
+ *    entity that target names, if that one has a style (MatchTargets).
+ *    light.exe wrote both back, so a compiled lump already has them; doing
+ *    it again is a no-op there and right for a lump that was not rewritten.
+ *  - A light whose target matches is a spotlight toward the target's origin,
+ *    half-angle angle/2 (default 20).  "mangle" does the same with a
+ *    direction when there is no target.
+ *  - The angle term is (1 - s) + s * cos, s = 0.5 or _anglescale.
+ *  - Negative lights subtract, as tyrlite and ericw-tools do; light.exe
+ *    skipped them, and no retail map has one.
+ *
+ * light.exe only: the intensity key is any key starting with "light" -- so
+ * Hexen II's own lightvalue1 / lightvalue2 gamecode fields counted.  light.exe
+ * took the last such key it read, and it read the lump before it wrote it
+ * back reversed (WriteEntitiesToString walks a prepend list), so in the lump
+ * we load that is the FIRST such key.  An exact "light" key wins outright:
+ * the one retail light with both (eidolon's thunderstorm) was lit at its
+ * "light" 500.  Falloff is linear, light - distance.
+ *
+ * Modern only: intensity from "light" or "_light"; "wait" scales distance;
+ * "delay" picks tyrlite's falloff (0 linear, 1 1/x, 2 1/x^2, 3 none, 5
+ * ericw's 1/(x+128)^2; 4, ericw's local minlight, is read as linear, as FTE
+ * does); "_falloff" sets a linear light's reach; "_sun" makes the light a
+ * sun rather than a point light.  "color" without the underscore is
+ * jsh2color's exclusion (Hipnotic particle fields) and is never read.
+ */
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "r_rtlights.h"
+
+#ifndef M_PI
+#define M_PI	3.14159265358979323846
+#endif
+
+/* ------------------------------------------------------------------ */
+/* Tokens: common.c's COM_Parse rules, so the lump reads as the engine's
+ * own entity loader reads it -- whitespace-separated words, quoted
+ * strings, // and slash-star comments, and braces as ordinary words. */
+
+#define RTL_TOKEN	1024
+
+static const char *RTL_Token (const char *data, char *tok)
+{
+	int	c, len = 0;
+
+	tok[0] = 0;
+	if (!data)
+		return NULL;
+skipwhite:
+	while ((c = (unsigned char)*data) <= ' ')
+	{
+		if (c == 0)
+			return NULL;
+		data++;
+	}
+	if (c == '/' && data[1] == '/')
+	{
+		while (*data && *data != '\n')
+			data++;
+		goto skipwhite;
+	}
+	if (c == '/' && data[1] == '*')
+	{
+		data += 2;
+		while (*data && !(*data == '*' && data[1] == '/'))
+			data++;
+		if (*data)
+			data += 2;
+		goto skipwhite;
+	}
+	if (c == '\"')
+	{
+		data++;
+		for (;;)
+		{
+			if ((c = (unsigned char)*data) != 0)
+				data++;
+			if (c == '\"' || !c)
+			{
+				tok[len] = 0;
+				return data;
+			}
+			if (len < RTL_TOKEN - 1)
+				tok[len++] = (char)c;
+		}
+	}
+	do
+	{
+		if (len < RTL_TOKEN - 1)
+			tok[len++] = (char)c;
+		data++;
+		c = (unsigned char)*data;
+	} while (c > ' ');
+	tok[len] = 0;
+	return data;
+}
+
+/* ------------------------------------------------------------------ */
+/* One entity, as much of it as the rules above read. */
+
+typedef struct {
+	char	classname[RTL_NAME];
+	char	target[RTL_NAME];
+	char	targetname[RTL_NAME];
+	float	origin[3];
+	float	light;	/* exact "light" */
+	float	ulight;	/* "_light" */
+	float	plight;	/* the first other key starting with "light" */
+	int	haslight, hasulight, hasplight;
+	float	wait, falloff;
+	int	delay, sun;
+	float	angle;
+	float	mangle[3];
+	int	hasmangle;
+	float	color[3];
+	int	hascolor;
+	float	anglescale;	/* < 0: not given */
+	int	style;
+	int	surface;	/* ericw-tools surface-light template */
+	int	islight;
+} rtl_ent_t;
+
+static rtl_ent_t	rtl_ents[RTL_MAX_ENTITIES];
+
+static void RTL_Copy (char *dst, const char *src)
+{
+	int	i;
+
+	for (i = 0; i < RTL_NAME - 1 && src[i]; i++)
+		dst[i] = src[i];
+	dst[i] = 0;
+}
+
+static int RTL_Vec3 (const char *s, float v[3])
+{
+	double	a, b, c;
+	char	*end;
+
+	a = strtod (s, &end);
+	if (end == s) return 0;
+	s = end; b = strtod (s, &end);
+	if (end == s) return 0;
+	s = end; c = strtod (s, &end);
+	if (end == s) return 0;
+	v[0] = (float)a; v[1] = (float)b; v[2] = (float)c;
+	return 1;
+}
+
+/* ericw-tools' rule for _color and its kin: all three within 0..1 is a
+ * fraction, anything bigger is 0..255. */
+static void RTL_ColorScale (float c[3])
+{
+	if (c[0] > 1.0f || c[1] > 1.0f || c[2] > 1.0f)
+	{
+		c[0] /= 255.0f; c[1] /= 255.0f; c[2] /= 255.0f;
+	}
+}
+
+/* tyrlite's _sun_mangle / ericw's mangle: yaw and pitch in degrees, the
+ * direction the light travels. */
+static void RTL_MangleDir (const float m[3], float dir[3])
+{
+	double	y = m[0] * (M_PI / 180.0), p = m[1] * (M_PI / 180.0);
+
+	dir[0] = (float)(cos (y) * cos (p));
+	dir[1] = (float)(sin (y) * cos (p));
+	dir[2] = (float)sin (p);
+}
+
+static void RTL_Normalize (float v[3])
+{
+	float	len = sqrtf (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+
+	if (len > 0.0f)
+	{
+		v[0] /= len; v[1] /= len; v[2] /= len;
+	}
+}
+
+static int RTL_KeyNonzero (const char *value)
+{
+	return atof (value) != 0.0;
+}
+
+/* Reads one entity's key/value pairs, up to and including its '}'.
+ * Worldspawn's keys go straight into `world`. */
+static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
+				   rtworld_t *world, float *world_anglescale, int *modern)
+{
+	static char	key[RTL_TOKEN], value[RTL_TOKEN];
+	float		v[3];
+
+	memset (e, 0, sizeof(*e));
+	e->anglescale = -1.0f;
+	for (;;)
+	{
+		data = RTL_Token (data, key);
+		if (!data || !strcmp (key, "}"))
+			return data;
+		data = RTL_Token (data, value);
+		if (!data)
+			return NULL;
+		if (key[0] == '_')
+			*modern = 1;
+
+		if (!strcmp (key, "classname"))
+			RTL_Copy (e->classname, value);
+		else if (!strcmp (key, "target"))
+			RTL_Copy (e->target, value);
+		else if (!strcmp (key, "targetname"))
+			RTL_Copy (e->targetname, value);
+		else if (!strcmp (key, "origin"))
+			RTL_Vec3 (value, e->origin);
+		else if (!strcmp (key, "style"))
+		{
+			e->style = atoi (value);
+			if (e->style < 0 || e->style > RTL_MAX_STYLE)
+				e->style = 0;	/* light.exe stops the compile here */
+		}
+		else if (!strcmp (key, "angle"))
+			e->angle = (float)atof (value);
+		else if (!strcmp (key, "mangle"))
+			e->hasmangle = RTL_Vec3 (value, e->mangle);
+		else if (!strcmp (key, "_color"))
+		{
+			if (RTL_Vec3 (value, e->color))
+				e->hascolor = 1;
+		}
+		else if (!strcmp (key, "_anglescale") || !strcmp (key, "_anglesense"))
+			e->anglescale = (float)atof (value);
+		else if (!strcmp (key, "_surface"))
+			e->surface = value[0] != 0;
+		else if (!strcmp (key, "light"))
+		{
+			e->light = (float)atof (value);
+			e->haslight = 1;
+		}
+		else if (!strcmp (key, "_light"))
+		{
+			e->ulight = (float)atof (value);
+			e->hasulight = 1;
+		}
+		else if (!strncmp (key, "light", 5))
+		{
+			if (!e->hasplight)
+			{
+				e->plight = (float)atof (value);
+				e->hasplight = 1;
+			}
+		}
+		else if (!strcmp (key, "wait"))
+			e->wait = (float)atof (value);
+		else if (!strcmp (key, "delay"))
+			e->delay = atoi (value);
+		else if (!strcmp (key, "_falloff"))
+			e->falloff = (float)atof (value);
+		else if (!strcmp (key, "_sun"))
+			e->sun = RTL_KeyNonzero (value);
+
+		if (!isworld)
+			continue;
+
+		if (!strcmp (key, "_sunlight"))
+			world->sunlight = (float)atof (value);
+		else if (!strcmp (key, "_sun_mangle") || !strcmp (key, "_sunlight_mangle"))
+		{
+			if (RTL_Vec3 (value, v))
+				RTL_MangleDir (v, world->sun_dir);
+		}
+		else if (!strcmp (key, "_sunlight_color"))
+		{
+			if (RTL_Vec3 (value, v))
+			{
+				RTL_ColorScale (v);
+				memcpy (world->sun_color, v, sizeof(v));
+			}
+		}
+		else if (!strcmp (key, "_minlight"))
+			world->minlight = (float)atof (value);
+		else if (!strcmp (key, "_minlight_color"))
+		{
+			if (RTL_Vec3 (value, v))
+			{
+				RTL_ColorScale (v);
+				memcpy (world->minlight_color, v, sizeof(v));
+			}
+		}
+		else if (!strcmp (key, "_anglescale") || !strcmp (key, "_anglesense"))
+			*world_anglescale = (float)atof (value);
+		else if (!strcmp (key, "_sunlight2") || !strcmp (key, "_sunlight3") ||
+			 !strcmp (key, "_bounce"))
+		{
+			if (RTL_KeyNonzero (value))
+				world->flags |= RTW_EXTRAS;
+		}
+	}
+}
+
+/* jsh2color's table (utils/jsh2color/entities.c): with a .lit, these were
+ * baked orange. */
+static int RTL_TorchClass (const char *c)
+{
+	return !strncmp (c, "light_flame", 11) || !strncmp (c, "light_torch", 11) ||
+	       !strcmp (c, "light_gem") || !strcmp (c, "light_candle") ||
+	       !strcmp (c, "light_lantern");
+}
+
+static float RTL_Clamp01 (float f)
+{
+	return f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+}
+
+/* Where a light stops adding anything, in world units.  Linear lights reach
+ * zero at |light| / atten.  tyrlite's other falloffs never do, so they stop
+ * where they would add less than one lightmap step (rangescale 0.5 puts that
+ * at 2 in light units), and none may reach past RTL_MAX_RADIUS: a light the
+ * clustering has to put in every froxel is not a point light. */
+static float RTL_Reach (float light, int formula, float atten)
+{
+	float	a = fabsf (light), r;
+
+	switch (formula)
+	{
+	case RTL_FORMULA_INVERSE:	/* a * 128 / (d * atten) = 2 */
+		r = 64.0f * a / atten;
+		break;
+	case RTL_FORMULA_INVERSE2:	/* a * 16384 / (d * atten)^2 = 2 */
+		r = sqrtf (8192.0f * a) / atten;
+		break;
+	case RTL_FORMULA_INVERSE2B:	/* a * 16384 / (d * atten + 128)^2 = 2 */
+		r = (sqrtf (8192.0f * a) - 128.0f) / atten;
+		if (r < 0.0f)
+			r = 0.0f;
+		break;
+	case RTL_FORMULA_NONE:
+		r = RTL_MAX_RADIUS;
+		break;
+	default:
+		r = a / atten;
+		break;
+	}
+	return r < RTL_MAX_RADIUS ? r : RTL_MAX_RADIUS;
+}
+
+int RTL_ParseEntities (const char *ents, int litcolors,
+		       rtlight_t *out, int maxlights, rtworld_t *world)
+{
+	static char	tok[RTL_TOKEN];
+	static char	switchnames[RTL_MAX_STYLE + 1][RTL_NAME];
+	float		world_anglescale = RTL_SCALECOS;
+	int		n = 0, i, j, nswitch = 0, modern = 0;
+
+	memset (world, 0, sizeof(*world));
+	world->sun_dir[2] = -1.0f;	/* tyrlite and ericw: 0 -90 0, straight down */
+	world->sun_color[0] = world->sun_color[1] = world->sun_color[2] = 1.0f;
+	world->minlight_color[0] = world->minlight_color[1] = world->minlight_color[2] = 1.0f;
+
+	/* Pass 1: every entity, in lump order. */
+	while (ents && n < RTL_MAX_ENTITIES)
+	{
+		rtl_ent_t	*e = &rtl_ents[n];
+
+		ents = RTL_Token (ents, tok);
+		if (!ents || strcmp (tok, "{"))
+			break;
+		ents = RTL_ReadEntity (ents, e, n == 0, world, &world_anglescale, &modern);
+		e->islight = !strncmp (e->classname, "light", 5);
+		n++;
+	}
+	world->numentities = n;
+	if (modern)
+		world->flags |= RTW_MODERN;
+
+	/* Intensity, which needs the dialect, so after the whole lump; then
+	 * LightStyleForTargetname, in entity order. */
+	for (i = 0; i < n; i++)
+	{
+		rtl_ent_t	*e = &rtl_ents[i];
+
+		if (i == 0 && !strcmp (e->classname, "worldspawn"))
+		{
+			/* jsh2color and ericw-tools read worldspawn "light" as minlight */
+			if (e->haslight && world->minlight == 0.0f)
+				world->minlight = e->light;
+		}
+		if (!e->islight)
+			continue;
+		if (!e->haslight)
+		{
+			if (e->hasulight)
+				e->light = e->ulight;
+			else if (e->hasplight && !modern)
+				e->light = e->plight;
+		}
+		if (e->light == 0.0f)
+			e->light = RTL_DEFAULT_LIGHT;
+		if (e->targetname[0] && !e->style)
+		{
+			for (j = 0; j < nswitch; j++)
+				if (!strcmp (switchnames[j], e->targetname))
+					break;
+			if (j == nswitch && RTL_FIRST_SWITCH_STYLE + nswitch <= RTL_MAX_STYLE)
+				RTL_Copy (switchnames[nswitch++], e->targetname);
+			if (j < nswitch)
+				e->style = RTL_FIRST_SWITCH_STYLE + j;
+		}
+	}
+
+	/* MatchTargets, in place and in order, exactly as light.exe ran it. */
+	for (i = 0; i < n; i++)
+	{
+		if (!rtl_ents[i].target[0])
+			continue;
+		for (j = 0; j < n; j++)
+			if (!strcmp (rtl_ents[j].targetname, rtl_ents[i].target))
+				break;
+		if (j < n && rtl_ents[j].style)
+			rtl_ents[i].style = rtl_ents[j].style;
+	}
+
+	/* Pass 2: the lights. */
+	world->numlights = 0;
+	for (i = 0; i < n; i++)
+	{
+		const rtl_ent_t	*e = &rtl_ents[i];
+		rtlight_t	*l;
+		float		half, dir[3] = {0, 0, 0};
+		int		aimed = 0;
+
+		if (!e->islight)
+			continue;
+		if (e->surface)
+		{
+			world->flags |= RTW_EXTRAS;	/* a template, not a point light */
+			continue;
+		}
+
+		/* Aim: toward a matched target, else along mangle. */
+		if (e->target[0])
+		{
+			for (j = 0; j < n; j++)
+				if (!strcmp (rtl_ents[j].targetname, e->target))
+					break;
+			if (j < n)
+			{
+				dir[0] = rtl_ents[j].origin[0] - e->origin[0];
+				dir[1] = rtl_ents[j].origin[1] - e->origin[1];
+				dir[2] = rtl_ents[j].origin[2] - e->origin[2];
+				RTL_Normalize (dir);
+				aimed = 1;
+			}
+		}
+		if (!aimed && e->hasmangle)
+		{
+			RTL_MangleDir (e->mangle, dir);
+			aimed = 1;
+		}
+
+		if (modern && e->sun)
+		{
+			/* ericw-tools' _sun light: a sun, not a point light.  The
+			 * first one is the map's sun unless worldspawn named one. */
+			world->numsuns++;
+			if (world->sunlight == 0.0f)
+			{
+				world->sunlight = e->light;
+				if (aimed)
+					memcpy (world->sun_dir, dir, sizeof(dir));
+				if (e->hascolor)
+				{
+					memcpy (world->sun_color, e->color, sizeof(e->color));
+					RTL_ColorScale (world->sun_color);
+				}
+			}
+			continue;
+		}
+
+		if (world->numlights >= maxlights)
+		{
+			world->overflow++;
+			continue;
+		}
+		l = &out[world->numlights++];
+		memset (l, 0, sizeof(*l));
+		memcpy (l->origin, e->origin, sizeof(l->origin));
+		l->light = e->light;
+		l->style = e->style;
+		l->entnum = i;
+		RTL_Copy (l->classname, e->classname);
+		l->anglescale = RTL_Clamp01 (e->anglescale >= 0.0f ? e->anglescale : world_anglescale);
+		if (e->light < 0.0f)
+			l->flags |= RTL_DARK;
+
+		l->formula = RTL_FORMULA_LINEAR;
+		l->atten = 1.0f;
+		if (modern)
+		{
+			if (e->delay == RTL_FORMULA_INVERSE || e->delay == RTL_FORMULA_INVERSE2 ||
+			    e->delay == RTL_FORMULA_NONE || e->delay == RTL_FORMULA_INVERSE2B)
+				l->formula = e->delay;
+			if (e->wait > 0.0f)
+				l->atten = e->wait;
+			if (l->formula == RTL_FORMULA_LINEAR && e->falloff > 0.0f)
+				l->atten = fabsf (e->light) / e->falloff;
+		}
+		l->radius = RTL_Reach (l->light, l->formula, l->atten);
+
+		l->color[0] = l->color[1] = l->color[2] = 1.0f;
+		if (e->hascolor)
+		{
+			memcpy (l->color, e->color, sizeof(l->color));
+			RTL_ColorScale (l->color);
+			l->flags |= RTL_COLORED;
+		}
+		else if (litcolors && RTL_TorchClass (e->classname))
+		{
+			l->color[0] = 1.0f;
+			l->color[1] = 128.0f / 255.0f;
+			l->color[2] = 64.0f / 255.0f;
+			l->flags |= RTL_TORCHCOLOR;
+		}
+
+		if (aimed)
+		{
+			memcpy (l->spotdir, dir, sizeof(dir));
+			half = e->angle ? e->angle * 0.5f : RTL_SPOT_DEFAULT_HALF;
+			l->spotcos = (float)cos (half * (M_PI / 180.0));
+			l->flags |= RTL_SPOT;
+		}
+	}
+	if (world->sunlight != 0.0f)
+		world->flags |= RTW_SUN;
+	if (world->minlight != 0.0f)
+		world->flags |= RTW_MINLIGHT;
+	return world->numlights;
+}
+
+/* ltface.c's SingleLightFace for one sample point, with tyrlite's falloffs
+ * (utils/jsh2color/ltface.c scaledLight) and the ray always clear: the
+ * shadow half is slice 3's job. */
+float RTL_Contribution (const rtlight_t *l, const float p[3], const float n[3])
+{
+	float	d[3], dist, inv, cosang, add, x;
+
+	d[0] = l->origin[0] - p[0];
+	d[1] = l->origin[1] - p[1];
+	d[2] = l->origin[2] - p[2];
+	/* behind the surface, or on it */
+	if (d[0] * n[0] + d[1] * n[1] + d[2] * n[2] <= 0.0f)
+		return 0.0f;
+	dist = sqrtf (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	if (dist >= l->radius)
+		return 0.0f;
+	inv = 1.0f / dist;
+	if (l->flags & RTL_SPOT)
+	{
+		/* light -> point is -d */
+		float c = -(l->spotdir[0] * d[0] + l->spotdir[1] * d[1] + l->spotdir[2] * d[2]) * inv;
+		if (c < l->spotcos)
+			return 0.0f;
+	}
+	cosang = (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) * inv;
+	x = dist * l->atten;
+	switch (l->formula)
+	{
+	case RTL_FORMULA_INVERSE:
+		add = l->light * 128.0f / x;
+		break;
+	case RTL_FORMULA_INVERSE2:
+		add = l->light * 16384.0f / (x * x);
+		break;
+	case RTL_FORMULA_INVERSE2B:
+		add = l->light * 16384.0f / ((x + 128.0f) * (x + 128.0f));
+		break;
+	case RTL_FORMULA_NONE:
+		add = l->light;
+		break;
+	default:
+		if (l->light >= 0.0f)
+			add = l->light - x;
+		else
+			add = l->light + x;
+		break;
+	}
+	return add * ((1.0f - l->anglescale) + l->anglescale * cosang);
+}

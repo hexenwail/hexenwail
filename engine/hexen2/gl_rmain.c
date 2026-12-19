@@ -24,6 +24,7 @@
 #include "gl_uniforms.h"
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
+#include "r_rtlights.h"
 #include "r_dlightvis.h"
 #include "gl_ssao.h"
 #include "gl_pipeline.h"
@@ -8428,6 +8429,8 @@ void R_RenderView (void)
 	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_MIRROR);
 
 	R_ShowBoundingBoxes ();
+
+	R_RTLights_DrawDebug ();	/* r_rtlights_show, #158 */
 
 	R_ShowSkeletons ();
 

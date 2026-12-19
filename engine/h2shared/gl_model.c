@@ -1767,6 +1767,7 @@ static void Mod_LoadLighting (lump_t *l)
 		}
 		Con_DPrintf("%s loaded\n", litfilename);
 		Con_DPrintf("Loaded colored light (32-bit)\n");
+		loadmodel->haslit = true;
 		if (gl_coloredlight.integer == 1)
 		{
 			loadmodel->lightdata = data + 8;
@@ -3181,6 +3182,7 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	/* Mod_SetDrawingFlags raises this while reading the faces below; a
 	 * reused mod_known slot may still carry the previous map's answer. */
 	loadmodel->haslitwater = false;
+	loadmodel->haslit = false;
 
 	Mod_LoadVertexes (&header->lumps[LUMP_VERTEXES]);
 	Mod_LoadEdges (&header->lumps[LUMP_EDGES], bsp2);
