@@ -66,8 +66,9 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 const MAX_QPATH: usize = 64;
-/// `MAX_OSPATH` from common/q_stdinc.h.
-const MAX_OSPATH: usize = 256;
+/// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
+/// quakestore.rs holds the table.
+const MAX_OSPATH: usize = quakestore::PATH_MAX;
 /// `PAK_PATH_LENGTH` from common/pakfile.h -- a pak entry's name field.
 const PAK_PATH_LENGTH: usize = 56;
 /// `MAX_FILES_IN_PACK` from common/pakfile.h.
@@ -281,15 +282,18 @@ const _: () = {
     assert!(core::mem::offset_of!(PakFilesC, filepos) == MAX_QPATH);
     assert!(core::mem::size_of::<PakFilesC>() == MAX_QPATH + 8);
 
+    // MAX_OSPATH is mingw-w64's 260 on Windows, which is not a multiple of a
+    // pointer, so the handle after the name is padded up to one.
     assert!(core::mem::offset_of!(PackC, filename) == 0);
-    assert!(core::mem::offset_of!(PackC, handle) == MAX_OSPATH);
-    assert!(core::mem::offset_of!(PackC, numfiles) == MAX_OSPATH + PTR_SIZE);
+    assert!(core::mem::offset_of!(PackC, handle) == align_up(MAX_OSPATH, PTR_ALIGN));
+    assert!(core::mem::offset_of!(PackC, numfiles)
+        == align_up(MAX_OSPATH, PTR_ALIGN) + PTR_SIZE);
     // numfiles is an int and files is a pointer, so the padding between them
     // is the pointer's alignment, not a constant: 4 bytes of padding on LP64,
     // none on ILP32.  The wasm arm of check-rust-abi.sh is what caught the
     // hardcoded 8 here -- the layout has to be derived for any pointer width.
     assert!(core::mem::offset_of!(PackC, files)
-        == align_up(MAX_OSPATH + PTR_SIZE + 4, PTR_ALIGN));
+        == align_up(align_up(MAX_OSPATH, PTR_ALIGN) + PTR_SIZE + 4, PTR_ALIGN));
 
     assert!(core::mem::offset_of!(ZipFilesC, index) == MAX_QPATH);
     assert!(core::mem::offset_of!(ZipFilesC, filelen) == MAX_QPATH + 4);
@@ -1760,6 +1764,35 @@ const _: () = {
     assert!(core::mem::offset_of!(FSFindC, name) == PTR_SIZE);
     assert!(core::mem::size_of::<FSFindC>() == align_up(PTR_SIZE + MAX_OSPATH, PTR_ALIGN));
 };
+
+// The asserts above only restate this file's own arithmetic; these let
+// engine/rust/tests/abi_layout.c hold FSFindC against sys.h's fsfind_t as the
+// target's C compiler lays it out, which is what catches a MAX_OSPATH that is
+// not the C library's PATH_MAX (#1205).
+#[no_mangle]
+pub extern "C" fn FSFindC_sizeof() -> usize {
+    core::mem::size_of::<FSFindC>()
+}
+
+#[no_mangle]
+pub extern "C" fn FSFindC_alignof() -> usize {
+    core::mem::align_of::<FSFindC>()
+}
+
+#[no_mangle]
+pub extern "C" fn FSFindC_offsetof_priv() -> usize {
+    core::mem::offset_of!(FSFindC, priv_)
+}
+
+#[no_mangle]
+pub extern "C" fn FSFindC_offsetof_name() -> usize {
+    core::mem::offset_of!(FSFindC, name)
+}
+
+#[no_mangle]
+pub extern "C" fn QuakeFS_MAX_OSPATH() -> usize {
+    MAX_OSPATH
+}
 
 extern "C" {
     fn Sys_FindFirstFile(

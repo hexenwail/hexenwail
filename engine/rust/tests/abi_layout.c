@@ -841,6 +841,16 @@ const char *Sys_FindFirstFile (fsfind_t *ctx, const char *path, const char *patt
 }
 const char *Sys_FindNextFile (fsfind_t *ctx) { (void)ctx; abort(); }
 void Sys_FindClose (fsfind_t *ctx) { (void)ctx; abort(); }
+
+/* quakefs.rs's FSFindC is sys.h's fsfind_t, whose name is MAX_OSPATH: the C
+ * library's PATH_MAX, so a different size per platform.  The Sys_Find* above
+ * write into the caller's struct, so a Rust view smaller than this one is a
+ * stack overrun, not a short name (#1205). */
+STRUCT_ACCESSORS(FSFindC)
+RUST_ACCESSOR(FSFindC_alignof)
+RUST_ACCESSOR(FSFindC_offsetof_priv)
+RUST_ACCESSOR(FSFindC_offsetof_name)
+RUST_ACCESSOR(QuakeFS_MAX_OSPATH)
 char *va (const char *format, ...) { (void)format; abort(); }
 
 int q_strcasecmp (const char *s1, const char *s2) { (void)s1; (void)s2; abort(); }
@@ -1106,6 +1116,14 @@ int main (void)
 
 	check("Cmd_MAX_ARGS", (size_t)80, (size_t)Cmd_MAX_ARGS());
 	check("Cmd_MAX_ALIAS_NAME", (size_t)32, (size_t)Cmd_MAX_ALIAS_NAME());
+
+	SIZE(fsfind_t, FSFindC);
+	ALIGN(fsfind_t, FSFindC);
+	OFF(fsfind_t, priv, FSFindC, priv);
+	OFF(fsfind_t, name, FSFindC, name);
+	/* Apart from the size: on mingw-w64 a 260-byte name pads to the same
+	 * 272-byte struct as a 264-byte one would. */
+	check("QuakeFS_MAX_OSPATH", sizeof(((fsfind_t *)0)->name), QuakeFS_MAX_OSPATH());
 
 	SIZE(wadinfo_t, WadInfoC);
 	OFF(wadinfo_t, identification, WadInfoC, identification);

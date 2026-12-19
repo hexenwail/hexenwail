@@ -25,9 +25,9 @@
 //    act, and SV_Callback_Serverinfo (sv_main_hw.rs, HexenWorld's) reads other
 //    cvars from inside that call.  Nothing here holds Rust-owned state across
 //    the callback: the list is walked with raw pointers into caller-owned
-//    nodes, and cvar_vars is re-read rather than captured.  Cvar_MoveToFront,
-//    Cvar_ResetAll_f and Cvar_ResetCfg_f therefore read `next` after the
-//    callback returns, exactly as the C's for-loop does.
+//    nodes, and cvar_vars is re-read rather than captured.  Cvar_ResetAll_f
+//    and Cvar_ResetCfg_f therefore read `next` after the callback returns,
+//    exactly as the C's for-loop does.
 //
 // The C's statement order is part of the contract and is kept literally:
 // Cvar_SetQuick's no-change return sits above the CVAR_CHANGED flag and above
@@ -958,27 +958,6 @@ pub unsafe extern "C" fn Cvar_Command() -> c_int {
 
     Cvar_Set((*v).name, Cmd_Argv(1));
     1
-}
-
-/// `Cvar_MoveToFront` -- the list order is observable through
-/// Cvar_FindVarAfter and Cvar_WriteVariables, so the surgery is the C's.
-#[cfg(feature = "cvar")]
-#[no_mangle]
-pub unsafe extern "C" fn Cvar_MoveToFront(name: *const c_char) {
-    let mut var = CVAR_VARS;
-
-    while !var.is_null() {
-        let next = (*var).next;
-        if !next.is_null() && strcmp(name, (*next).name) == 0 {
-            // remove from the list
-            (*var).next = (*next).next;
-            // move to the front
-            (*next).next = CVAR_VARS;
-            CVAR_VARS = next;
-            break;
-        }
-        var = (*var).next;
-    }
 }
 
 /// `Cvar_WriteVariables`

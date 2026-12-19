@@ -58,7 +58,7 @@ symbols=(
 	Cvar_RegisterVariable Cvar_SetCallback Cvar_RegisterAlias Cvar_Set
 	Cvar_SetValue Cvar_Reset Cvar_HasValue Cvar_Init Cvar_SetROM
 	Cvar_SetValueROM Cvar_SetQuick Cvar_SetValueQuick Cvar_VariableValue
-	Cvar_VariableString Cvar_Command Cvar_MoveToFront Cvar_WriteVariables
+	Cvar_VariableString Cvar_Command Cvar_WriteVariables
 	Cvar_MarkConfigDirty Cvar_ConfigDirty Cvar_ConfigWritten Cvar_FindVar
 	Cvar_FindVarAfter Cvar_LockVar Cvar_UnlockVar Cvar_UnlockAll
 )

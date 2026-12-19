@@ -51,8 +51,21 @@
 
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
-/// `MAX_OSPATH` as quakefs.rs has it: every path here is that buffer.
-pub const PATH_MAX: usize = 256;
+/// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
+/// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
+/// and the BSDs.  sys.h's `fsfind_t` holds a name this long, so FindC here
+/// and quakefs.rs's FSFindC (whose MAX_OSPATH is this) must agree with it
+/// byte for byte (#1205); scripts/check-rust-abi.sh compares them.  It lives
+/// here rather than in quakefs.rs because tools/test_quake_store.py compiles
+/// this file on its own.
+#[cfg(windows)]
+pub const PATH_MAX: usize = 260;
+#[cfg(any(target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
+          target_os = "openbsd", target_os = "dragonfly"))]
+pub const PATH_MAX: usize = 1024;
+#[cfg(not(any(windows, target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
+              target_os = "openbsd", target_os = "dragonfly")))]
+pub const PATH_MAX: usize = 4096;
 pub type Path = [c_char; PATH_MAX];
 
 /// steam.h `QUAKE_STEAM_APPID`, as the text the VDF files hold.
@@ -116,8 +129,8 @@ const MAX_STORE_FILE: c_long = 16 << 20;
 const SEEK_SET: c_int = 0;
 const SEEK_END: c_int = 2;
 
-// quakefs.rs declares the Sys_Find* calls over its FSFindC, whose name is
-// 256 bytes; FindC below is the same struct with room for C's MAX_OSPATH.
+// quakefs.rs declares fopen and the Sys_Find* calls again, over its own
+// types (FSFindC is FindC below under another name).
 #[allow(clashing_extern_declarations)]
 extern "C" {
     // On Windows, sys_fopen.c's Sys_fopen: the paths are UTF-8 (#647).
@@ -139,13 +152,11 @@ extern "C" {
     fn QuakeFS_StoreRoot(which: c_int, out: *mut c_char, outsize: usize) -> c_int;
 }
 
-/// sys.h's `fsfind_t`.  `name` is MAX_OSPATH there, which is PATH_MAX (4096
-/// on Linux) in C and not this module's 256, so it is sized past any C
-/// value: the C writes into its own, smaller, view of it.
+/// sys.h's `fsfind_t`: `name` is MAX_OSPATH, which is PATH_MAX above.
 #[repr(C)]
 struct FindC {
     priv_: *mut c_void,
-    name: [c_char; 4096],
+    name: [c_char; PATH_MAX],
 }
 
 //============================================================================
@@ -879,7 +890,7 @@ unsafe fn egs_find_quake(programdata: &[u8], out: &mut Path) -> bool {
     if !join(&mut dir, &[programdata, b"/Epic/EpicGamesLauncher/Data/Manifests"]) {
         return false;
     }
-    let mut find = FindC { priv_: core::ptr::null_mut(), name: [0; 4096] };
+    let mut find = FindC { priv_: core::ptr::null_mut(), name: [0; PATH_MAX] };
     let mut name = Sys_FindFirstFile(&mut find, dir.as_ptr(), c"*.item".as_ptr());
     let mut found = false;
     while !name.is_null() && !found {
