@@ -22,7 +22,7 @@ an English and a French loc file and checks:
     stubs, concatenate plain arguments, format a localised one, and leave a
     string with no table untouched (an original id1's progs is unchanged);
   - the glue is wired: Quake's progs alone take that path, WriteString is
-    localised, LOC_Init runs from Host_InitLocal, the table follows
+    localised, LOC_Init runs from both Host_InitLocals (client and h2ded), the table follows
     FS_QuakeGeneration, QuakeEX.kpf is looked for above the pak0's folder
     then in it, English is the fallback, and both new files are built.
 
@@ -43,6 +43,7 @@ CORE = H2S / "loc_core.c"
 GLUE = H2S / "localization.c"
 PR_CMDS = H2S / "pr_cmds.c"
 HOST = ROOT / "engine/hexen2/host.c"
+SV_HOST = ROOT / "engine/hexen2/server/host.c"
 CMAKE = ROOT / "engine/CMakeLists.txt"
 QUAKEFS_RS = ROOT / "engine/rust/src/quakefs.rs"
 
@@ -279,6 +280,8 @@ def source_checks(src):
         errs.append("pr_cmds.c: %s" % e)
     if not re.search(r"Host_InitCommands \(\);\s*LOC_Init \(\);", host):
         errs.append("LOC_Init does not run from Host_InitLocal")
+    if not re.search(r"Host_InitCommands \(\);\s*LOC_Init \(\);", src["svhost"]):
+        errs.append("LOC_Init does not run from h2ded's Host_InitLocal (hexen2/server/host.c)")
     try:
         refresh = function(glue, "static void LOC_Refresh (void)")
         if "loc_generation == FS_QuakeGeneration ()" not in refresh or \
@@ -379,6 +382,7 @@ MUTANTS = [
     ("the kpf is looked for in id1 only", "glue", "for (up = 1; up >= 0; up--)", "for (up = 0; up >= 0; up--)", 1),
     ("a language change keeps the old file", "glue", "\tloc_stale = true;\n}", "}", 1),
     ("LOC_Init never runs", "host", "\tLOC_Init ();", "", 1),
+    ("LOC_Init never runs on h2ded", "svhost", "\tLOC_Init ();", "", 1),
 ]
 
 
@@ -394,7 +398,7 @@ def apply(srcs, which, old, new, count):
 def main():
     cc = os.environ.get("CC", "cc")
     srcs = {"core": CORE.read_text(), "glue": GLUE.read_text(), "pr": PR_CMDS.read_text(),
-            "host": HOST.read_text(), "cmake": CMAKE.read_text(), "rs": QUAKEFS_RS.read_text()}
+            "host": HOST.read_text(), "svhost": SV_HOST.read_text(), "cmake": CMAKE.read_text(), "rs": QUAKEFS_RS.read_text()}
     with tempfile.TemporaryDirectory() as td:
         with zipfile.ZipFile(Path(td) / "QuakeEX.kpf", "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("localization/loc_english.txt", ENGLISH.encode("utf-8"))
