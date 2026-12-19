@@ -492,8 +492,10 @@ Pack three grayscale masks into the RGB channels of one image:
 
 If you have no occlusion map, fill red with white. `_orm` replaces `_gloss`
 when both exist. `r_gloss_intensity` scales highlights for either format;
-`r_gloss_exponent` applies only to `_gloss`. Walls still use baked lighting
-with a fixed light direction for relief and highlights.
+`r_gloss_exponent` applies only to `_gloss`. Walls still use baked lighting.
+Relief and highlights take their light direction from the map's deluxemap,
+if it has one (see [Deluxemaps](#deluxemaps-light-direction-for-normal-maps)),
+or from a fixed direction if it does not.
 
 For MDL, use the skin name (`models/mummy_0_norm.png`), even if you keep
 the original skin. For MD3 and MD5, put the maps beside the skin image:
@@ -991,6 +993,46 @@ those faces have no light in the software renderer.
 
 `developer 1` prints how many faces used each kind when a map loads.
 `tools/bspx_light.py` writes these lumps into a map for testing.
+
+### Deluxemaps: light direction for normal maps
+
+A lightmap stores how much light reaches a wall, but not where it comes from.
+So on a map without one, normal and gloss maps (see
+[Wall and model material maps](#wall-and-model-material-maps)) are lit from a
+fixed direction. A deluxemap adds the direction for each luxel. With one,
+bumps are lit on the side that faces the lamp, and highlights sit where the
+lamp would put them.
+
+ericw-tools `light -lux` writes a deluxemap beside the map, and
+`light -bspxlux` writes it into the map. The engine looks for these, in this
+order, and uses the first one that fits:
+
+1. `maps/NAME.lux`
+2. `luxs/NAME.lux`
+3. `maps/NAME.dlit` (the DarkPlaces name)
+4. the BSPX `LIGHTINGDIR` lump inside the map
+
+A deluxemap must be exactly as long as the map's lighting. One that is not,
+for example a `.lux` left over from an older compile of the map, is skipped,
+and the console says so. A `.lux` from a lower-priority game directory than
+the map is ignored, as a `.lit` is.
+
+```
+r_deluxemapping 1   // 0 lights normal maps from the fixed direction
+```
+
+- Each luxel uses one direction: the brightest light's, roughly. Styles are
+  blended by how bright each one is, so a flickering light does not move the
+  direction while it flickers.
+- It has no effect on a map without normal or gloss maps. On a map without a
+  deluxemap it costs nothing, and walls look as they did before.
+- It needs the lightmap atlas (`gl_lmatlas 1`, the default). Translucent
+  walls and water keep the fixed direction. Under `r_rtworld 1` every light
+  already has its own direction, so the deluxemap is not used.
+- The OpenGL, GLES/WebGL2 and `-gpu` renderers use it. The software renderer
+  has no normal maps.
+- The rules follow FTEQW. Ironwail does not read deluxemaps.
+  `tools/bspx_light.py --lux` (or `--luxfile`) writes one into a test map.
 
 ## Moving settings from jsHexen2
 

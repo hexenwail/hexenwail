@@ -45,7 +45,8 @@ FRAG_UBO(1) uniform WorldFrag {
     highp vec4 u_wfwarp;        /*  96  xy liquid warp (amplitude, time), z span cell */
     highp vec4 u_wfmaterial;    /* 112  normal intensity, gloss intensity, exponent, ORM */
     highp vec4 u_wfsoftemu;     /* 128  software emulation: texture dither, banding, screen dither, any live */
-    highp vec4 u_wflmstyles;    /* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
+    highp vec4 u_wflmstyles;    /* 144  x 1 = GPU lightstyles, y the CPU shift as a factor,
+                                 *      z 1 = the deluxemap atlas is bound (#1304 L3) */
     highp vec4 u_wfshiny;       /* 160  jsHexen2 TextEff shine (#809), per texture: x 2 * alpha
                                  *      (0 = off), y uv scale, z distance factor, w normalize */
     highp vec4 u_wfrusty;       /* 176  TextEff overlay (#809), per texture: x uv scale (0 = off) */
@@ -65,6 +66,7 @@ FRAG_UBO(1) uniform WorldFrag {
 #define u_material      u_wfmaterial.xyz
 #define u_softemu       u_wfsoftemu
 #define u_lmstyles      u_wflmstyles.xy
+#define u_deluxe        u_wflmstyles.z
 #define u_shiny         u_wfshiny
 #define u_rusty         u_wfrusty.x
 #define u_rtworld       u_wfrtworld.xy

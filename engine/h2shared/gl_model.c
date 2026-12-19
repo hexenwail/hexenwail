@@ -1925,6 +1925,88 @@ static void Mod_LoadLighting (lump_t *l)
 	Con_DPrintf("Loaded white light (32-bit)\n");
 }
 
+/*
+=================
+Mod_LoadDeluxemap
+
+The light direction of every lightmap sample (#1304 L3), for the world
+programs' normal and gloss maps (material.inc WorldLightDir).  Looked for as
+FTEQW does (gl_model.c Mod_LoadLighting), first found wins: maps/NAME.lux,
+luxs/NAME.lux, maps/NAME.dlit (DarkPlaces' name), each a QLIT version 1 file;
+then the BSPX LIGHTINGDIR lump, which is the same thing without the header.
+ericw-tools writes the files for -lux and the lump for -bspxlux.
+
+A deluxemap is indexed exactly as the lighting is, three bytes a sample, so it
+must be exactly as long as the lighting Mod_LoadLighting kept, or every face
+would read another compile's directions -- and a short one past its end.
+Holding it to that length is also what keeps every face inside it: the face
+loader keeps each face's samples inside mod_lightsamples.  FTEQW checks a file
+against the white lump and the lump against its own sample count; one rule for
+both here, and against the lighting actually loaded, so a colored-only .lit or
+an RGBLIGHTING map with no white lump is checked too.
+
+A file from a gamedir below the map's is ignored, as a .lit is.
+=================
+*/
+static void Mod_LoadDeluxemap (void)
+{
+	static const char	*const fmt[3] = { "%s.lux", "luxs/%s.lux", "%s.dlit" };
+	char		base[MAX_QPATH], name[MAX_QPATH];
+	const unsigned char	*lump;
+	long		size, want;
+	int		i, mark;
+	unsigned int	path_id;
+	byte		*data;
+
+	loadmodel->deluxdata = NULL;
+	if (!loadmodel->lightdata || mod_lightsamples <= 0)
+		return;
+	want = mod_lightsamples * 3;
+
+	q_strlcpy (base, loadmodel->name, sizeof(base));
+	COM_StripExtension (base, base, sizeof(base));
+	for (i = 0; i < 3; i++)
+	{
+		q_snprintf (name, sizeof(name), fmt[i],
+			    i == 1 ? COM_SkipPath (base) : base);
+		mark = Hunk_LowMark ();
+		data = (byte *) FS_LoadHunkFile (name, &path_id);
+		if (!data)
+			continue;
+		size = fs_filesize;	/* before anything else touches the FS */
+		if (path_id < loadmodel->path_id)
+			Con_DPrintf ("ignored %s from a gamedir with lower priority\n", name);
+		else if (size < 8 || memcmp (data, "QLIT", 4))
+			Con_Printf ("%s is not a deluxemap, ignored\n", name);
+		else if (LittleLong (((int *) data)[1]) != 1)
+			Con_Printf ("%s is deluxemap version %d, not 1, ignored\n",
+				    name, LittleLong (((int *) data)[1]));
+		else if (size - 8 != want)
+			Con_Printf ("Outdated deluxemap (%s should be %ld bytes, not %ld), ignored\n",
+				    name, 8 + want, size);
+		else
+		{
+			loadmodel->deluxdata = data + 8;
+			Con_DPrintf ("%s loaded\n", name);
+			return;
+		}
+		Hunk_FreeToLowMark (mark);
+	}
+
+	lump = BSPX_FindLump (&mod_bspx, "LIGHTINGDIR", &size);
+	if (!lump)
+		return;
+	if (size != want)
+	{
+		Con_Printf ("%s: BSPX LIGHTINGDIR is %ld bytes, not %ld; ignored\n",
+			    loadmodel->name, size, want);
+		return;
+	}
+	loadmodel->deluxdata = (byte *) Hunk_AllocName (want, "deluxe");
+	memcpy (loadmodel->deluxdata, lump, want);
+	Con_DPrintf ("Loaded deluxemap from BSPX LIGHTINGDIR\n");
+}
+
 
 /*
 =================
@@ -3451,6 +3533,7 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	Mod_LoadSurfedges (&header->lumps[LUMP_SURFEDGES]);
 	Mod_LoadTextures (&header->lumps[LUMP_TEXTURES]);
 	Mod_LoadLighting (&header->lumps[LUMP_LIGHTING]);
+	Mod_LoadDeluxemap ();
 	Mod_LoadPlanes (&header->lumps[LUMP_PLANES]);
 	Mod_LoadTexinfo (&header->lumps[LUMP_TEXINFO]);
 	Mod_LoadFaces (&header->lumps[LUMP_FACES], bsp2);

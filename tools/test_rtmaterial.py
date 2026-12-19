@@ -627,7 +627,9 @@ def check_pins(texts):
                          r"if \(rtmat\) matspec = rtspec \* \(1\.0 - u_lightdebug\.y\);\s*else\s*#endif\s*"
                          r"if \(\(u_material\.x > 0\.0 \|\| u_material\.y > 0\.0\) &&", t):
             errors.append("%s: the per-light highlight must take MaterialShade's place, and only there" % f)
-        if t.count("MaterialShade(u_texture3, u_texture4, %s, %s," % (uv, fuv)) != 1:
+        # the baked-light path for r_rtworld 0: the fixed direction, or the
+        # deluxemap's through MaterialShadeLt (#1304 L3; test_deluxemaps.py)
+        if len(re.findall(r"MaterialShade(?:Lt)?\(u_texture3, u_texture4, %s, %s," % (uv, fuv), t)) < 1:
             errors.append("%s: the fixed-direction MaterialShade must stay for r_rtworld 0" % f)
         # the whole realtime block is desktop-only: ClusteredDlight is
         i = t.find("bool rtmat")

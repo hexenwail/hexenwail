@@ -530,6 +530,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&r_gloss_exponent);
 	Cvar_RegisterVariable (&r_offsetmapping);
 	Cvar_RegisterVariable (&r_offsetmapping_scale);
+	Cvar_RegisterVariable (&r_deluxemapping);
 
 	Cvar_RegisterVariable (&gl_clear);
 	{

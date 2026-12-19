@@ -37,13 +37,14 @@
 #ifndef GL_TEXBIND_H
 #define GL_TEXBIND_H
 
-/* Units 0-19 are in use; the shadow covers all twenty so an added slot does
- * not silently fall off the end of it.  16 and 17 are the TextEff shine and
- * overlay maps (#809, gl_texteff.h), 18 the cubemap chrome's cube (#31,
+/* Units 0-20 are in use; the shadow covers all twenty-one so an added slot
+ * does not silently fall off the end of it.  16 and 17 are the TextEff shine
+ * and overlay maps (#809, gl_texteff.h), 18 the cubemap chrome's cube (#31,
  * gl_envmap.h), 19 the sun's cascades (gl_shadow.h SUNSHADOW_TMU, desktop
- * only): past 15 is still well inside the 32 combined units ES 3.0 and
- * WebGL2 guarantee, and no stage samples more than 16 at once. */
-#define RT_MAX_TEXTURE_UNITS	20
+ * only), 20 the deluxemap atlas (gl_shader.h DELUXEMAP_TMU, #1304 L3): past
+ * 15 is still well inside the 32 combined units ES 3.0 and WebGL2
+ * guarantee, and no stage samples more than 16 at once. */
+#define RT_MAX_TEXTURE_UNITS	21
 
 void	R_TexBind_Init (void);
 void	R_TexBind_Shutdown (void);

@@ -168,7 +168,8 @@ typedef struct {
 	float	warp[4];	/*  96  xy liquid warp (amplitude, time), z span cell */
 	float	material[4];	/* 112  normal intensity, gloss intensity, exponent, ORM */
 	float	softemu[4];	/* 128  texture dither, banding, screen dither, any live */
-	float	lmstyles[4];	/* 144  x 1 = GPU lightstyles, y the CPU shift as a factor */
+	float	lmstyles[4];	/* 144  x 1 = GPU lightstyles, y the CPU shift as a factor,
+				 *      z 1 = deluxemap atlas bound (#1304 L3) */
 	float	shiny[4];	/* 160  TextEff shine (#809): x 2 * alpha (0 = off), y uv scale,
 				 *      z distance factor, w normalize; per texture */
 	float	rusty[4];	/* 176  TextEff overlay (#809): x uv scale (0 = off); per texture */
@@ -321,7 +322,9 @@ void	R_SetWorldDlight (float scale, const float *view16, const float *grid4,
  * one-sided tolerance of 0 (light both sides) into the record, false puts the
  * frame's back. */
 void	R_SetWorldLiquid (qboolean liquid);
-void	R_SetWorldLMStyles (float on, float shift);
+/* R_LightStyles_FrameSetup: the lightstyle mode, and whether the deluxemap
+ * atlas is bound at DELUXEMAP_TMU for the world programs to read (#1304 L3). */
+void	R_SetWorldLMStyles (float on, float shift, float deluxe);
 /* r_rtworld (#158), from R_LightCluster_BindForWorld: on, the baked
  * lightmap's scale under it, and the compiler's minlight in lightmap units. */
 void	R_SetWorldRTWorld (float on, float lmscale, const float *minlight3);

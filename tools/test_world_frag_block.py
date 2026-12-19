@@ -125,6 +125,7 @@ WORLD_ALIASES = {"u_lightview": "u_wflightview", "u_lightgrid_xy": "u_wfgrid", "
                  "u_dlight_scale": "u_wfgridz.z", "u_dlight_onesided": "u_wfgridz.w",
                  "u_turb": "u_wfwarp.xy", "u_spans": "u_wfwarp.z",
                  "u_material": "u_wfmaterial.xyz", "u_softemu": "u_wfsoftemu", "u_lmstyles": "u_wflmstyles.xy",
+                 "u_deluxe": "u_wflmstyles.z",
                  "u_shiny": "u_wfshiny", "u_rusty": "u_wfrusty.x",
                  "u_rtworld": "u_wfrtworld.xy", "u_rtmin": "u_wfrtmin.rgb",
                  "u_offsetmap": "u_wfoffsetmap.xy"}
@@ -240,9 +241,12 @@ def preprocess(text, defined):
 ALIASES = {**WORLD_ALIASES, **FRAG_ALIASES}
 DESKTOP_ONLY = {"u_dlight_scale", "u_dlight_onesided", "u_lightview", "u_lightgrid_xy", "u_lightgrid_z", "u_lmstyles",
                 "u_rtworld"}
+# u_wflmstyles' .xy (u_lmstyles), the GPU lightstyle mode, is desktop-only;
+# its .z (u_deluxe), the deluxemap switch, is read on both tiers (#1304 L3),
+# and R_LightStyles_FrameSetup writes the member on both.
 ES_FORBIDDEN = DESKTOP_ONLY | {"u_lightgrid", "u_lmlayer1", "u_lmlayer2", "u_lmlayer3", "Lights", "LightStyles",
                                "findLSB", "early_fragment_tests", "buffer", "u_wflightview", "u_wfgrid",
-                               "u_wflmstyles", "u_dlshadowmap", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlsparams",
+                               "u_lmstyles", "u_dlshadowmap", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlsparams",
                                "bitCount", "u_sunshadowmap", "SunShadow", "SunTerm", "u_sunvp", "u_sundir"}
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
@@ -292,7 +296,12 @@ for f in FRAGS:
         want_sun = not ("WATER_REFLECTION" in v and "OIT" in v)
         if ("u_sunshadowmap" in names) != want_sun or names.count("u_sunshadowmap") > 1:
             errors.append(f"{f}.glsl [{vname}]: u_sunshadowmap must be declared {'once' if want_sun else 'not at all'}")
-        if want_sun and names and names[-1] != "u_sunshadowmap":
+        # then the deluxemap, in every variant but the OIT twins (#1304 L3)
+        want_dlx = "OIT" not in v
+        if names.count("u_deluxemap") != (1 if want_dlx else 0) or (want_dlx and names[-1] != "u_deluxemap"):
+            errors.append(f"{f}.glsl [{vname}]: u_deluxemap must be the last sampler, and only without OIT")
+        own = [n for n in names if n != "u_deluxemap"]
+        if want_sun and own and own[-1] != "u_sunshadowmap":
             errors.append(f"{f}.glsl [{vname}]: u_sunshadowmap must follow the variant's own samplers")
         if "u_sunshadowmap" in preprocess(code, v | {"GL_ES"}):
             errors.append(f"{f}.glsl [{vname}]: u_sunshadowmap must not reach the ES tier")
@@ -399,7 +408,8 @@ FRAME = {
                          r"worldframe_liquid = liquid;"],
     # The TextEff detail texture's strength and scale (#808).
     "R_SetWorldDetail": [r"worldframe_detail\[0\] = strength;", r"worldframe_detail\[1\] = scale;"],
-    "R_SetWorldLMStyles": [r"RU_Set4 \(worldframe\.lmstyles, on, shift, 0\.0f, 0\.0f\);"],
+    # The lightstyle mode and CPU shift; z whether the deluxemap is bound (#1304 L3).
+    "R_SetWorldLMStyles": [r"RU_Set4 \(worldframe\.lmstyles, on, shift, deluxe, 0\.0f\);"],
     # The realtime map lights' switch, lightmap scale and minlight (#158).
     "R_SetWorldRTWorld": [r"RU_Set4 \(worldframe\.rtworld, on, lmscale, 0\.0f, 0\.0f\);",
                           r"RU_Set4 \(worldframe\.rtmin, minlight3\[0\], minlight3\[1\], minlight3\[2\], 0\.0f\);"],
@@ -451,7 +461,7 @@ if not re.search(r"\}\s*R_SetWorldDlight \(scale, lc_view, lc_vp, lc_zlogscale, 
                  r"r_dlight_occlusion\.integer >= 1 \? DLIGHT_PLANE_EPSILON : 0\.0f\);\s*if \(scale <= 0\.0f\)", bfw):
     errors.append("R_LightCluster_BindForWorld must record the scale and lookup for every frame, after deciding the scale")
 lsf = body_of(rsurf, r"void R_LightStyles_FrameSetup \(void\)\s*\{") or ""
-if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f);" not in lsf:
+if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f,\n\t\t\t    deluxe ? 1.0f : 0.0f);" not in lsf:  # z: the deluxemap (#1304 L3)
     errors.append("R_LightStyles_FrameSetup must record the lightstyle mode and the CPU shift factor")
 spc = body_of(rmain, r"void R_SetSpanCell \(const glprogram_t \*p, float cell\)\s*\{") or ""
 if not re.search(r"if \(p->ub_wfrag >= 0\)\s*R_SetWorldSpans \(cell\);", spc):

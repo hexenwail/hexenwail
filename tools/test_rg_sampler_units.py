@@ -116,6 +116,8 @@ CANON = {"u_texture%d" % n: str(n) for n in range(5)}
 CANON.update({
     "u_lightgrid": "LIGHT_GRID_TMU",
     "u_lmlayer1": "LMSTYLE_TMU", "u_lmlayer2": "LMSTYLE_TMU + 1", "u_lmlayer3": "LMSTYLE_TMU + 2",
+    # the deluxemap atlas, at the lightmap atlas's UVs (gl_rsurf.c, #1304 L3)
+    "u_deluxemap": "DELUXEMAP_TMU",
     "u_mboit_b0": "MBOIT_TMU_B0", "u_mboit_mom": "MBOIT_TMU_MOM",
     "u_mboit_b0_ms": "MBOIT_TMU_B0_MS", "u_mboit_mom_ms": "MBOIT_TMU_MOM_MS",
     "u_dlshadowmap": "DLSHADOW_TMU", "u_shadowdbg": "DLSHADOW_TMU",

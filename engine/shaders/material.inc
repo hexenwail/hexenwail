@@ -20,10 +20,10 @@
  * into the lightmap on the CPU (R_AddDynamicLights), so at this point there
  * is no light DIRECTION anywhere in the frame -- only an irradiance value.
  * Real per-pixel normal mapping needs one, and the ways to get it are a
- * deluxemap (which Hexen II BSPs do not have) or realtime lights (a far
- * larger project than this).  DarkPlaces hits the same wall and answers it
- * with r_glsl_deluxemapping 2, a fixed light vector in tangent space; this
- * is the same trick.  It is not physically correct and is not claimed to be:
+ * deluxemap (which stock Hexen II BSPs do not have; a map compiled with one
+ * gets it, see DELUXEMAPS below) or realtime lights (r_rtworld).  DarkPlaces
+ * hits the same wall and answers it with r_glsl_deluxemapping 2, a fixed
+ * light vector in tangent space; this is the same trick.  It is not physically correct and is not claimed to be:
  * it makes surface relief legible, which is the thing the feature was asked
  * for, and it does so consistently because the tangent frame is anchored to
  * the texture's own axes.
@@ -151,7 +151,8 @@ MatTexel MaterialSample(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, 
  * fragment variants cannot drift apart.
  *
  * `Lt` is the light direction ALREADY IN TANGENT SPACE.  The world half passes
- * the MAT_LIGHTDIR constant straight through; the model half (uhexen2-4kcb)
+ * the MAT_LIGHTDIR constant straight through, or a deluxemap's direction
+ * (WorldLightDir); the model half (uhexen2-4kcb)
  * rotates a real direction into the frame first, and so does realtime
  * lighting, once per light (world_dlight.inc, #158 slice 5). */
 highp vec4 MaterialEval(MatTexel t, mat3 TBN, highp vec3 p, highp vec3 Lt,
@@ -206,15 +207,49 @@ highp vec4 MaterialShadeCore(sampler2D normtex, sampler2D surfaceTex, highp vec2
     return MaterialEval(MaterialSample(normtex, surfaceTex, uv, params), TBN, p, Lt,
                         params, useORM, albedo);
 }
-/* World surfaces: a fixed tangent-space direction, anchored to the texture's
- * own axes because a BSP face carries no light direction.  `uv` is where the
- * maps are read, `fuv` the surface's own coordinate the frame is taken from:
- * the two differ only under offset mapping (OffsetMapUV below). */
+/* World surfaces: `Lt` in tangent space, from WorldLightDir below.  `uv` is
+ * where the maps are read, `fuv` the surface's own coordinate the frame is
+ * taken from: the two differ only under offset mapping (OffsetMapUV below). */
+highp vec4 MaterialShadeLt(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, highp vec2 fuv,
+                           highp vec3 p, highp vec3 Lt, vec3 params, bool useORM, vec3 albedo) {
+    return MaterialShadeCore(normtex, surfaceTex, uv, MaterialFrame(p, fuv), p, Lt,
+                             params, useORM, albedo);
+}
+/* The fixed direction, anchored to the texture's own axes, for a face that
+ * carries no light direction: every face of a map without a deluxemap. */
+highp vec3 WorldFixedLightDir(bool useORM) {
+    return useORM ? normalize(MAT_LIGHTDIR) : MAT_LIGHTDIR;
+}
 highp vec4 MaterialShade(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, highp vec2 fuv,
                          highp vec3 p, vec3 params, bool useORM, vec3 albedo) {
-    return MaterialShadeCore(normtex, surfaceTex, uv, MaterialFrame(p, fuv), p,
-                             useORM ? normalize(MAT_LIGHTDIR) : MAT_LIGHTDIR,
-                             params, useORM, albedo);
+    return MaterialShadeLt(normtex, surfaceTex, uv, fuv, p, WorldFixedLightDir(useORM),
+                           params, useORM, albedo);
+}
+
+/* DELUXEMAPS (#1304 L3): the direction the baked light arrives from, per
+ * luxel, which a compiler writes beside the lightmap (ericw-tools -lux or
+ * -bspxlux; a .lux, a .dlit or the BSPX LIGHTINGDIR lump).  gl_rsurf.c
+ * (LM_BuildDeluxemapBlock) folds a face's styles into one direction per luxel,
+ * already turned into THIS frame -- x along the texture's u, y along its v, z
+ * the face normal -- and stores it as (d + 1) / 2 in the rgb of an atlas laid
+ * out exactly as the lightmap's, so `lmuv` addresses both.  Alpha is 1 on a
+ * face that has a direction and 0 on one that has none (no lighting, or a
+ * brush model whose map came with no deluxemap): that face keeps the fixed
+ * direction.  Every face's alpha is uniform and LM_GUTTER copies its edge
+ * outward, so bilinear filtering never mixes the two.
+ *
+ * The stages call this only while the frame's u_deluxe is set (the map has
+ * a deluxemap and r_deluxemapping is on), and MaterialShade itself otherwise:
+ * not this function's fallback, because with MAT_LIGHTDIR a constant the
+ * compiler folds it into the shading, and a Vulkan driver rounds a pixel of
+ * that differently from the same maths on a vector chosen at run time.
+ * MaterialEval already handles a light that grazes or backfaces the surface
+ * (the model half's fade), which a real direction, unlike the fixed one, can
+ * do. */
+highp vec3 WorldLightDir(sampler2D deluxemap, highp vec2 lmuv, bool useORM) {
+    vec4 d = texture(deluxemap, lmuv);
+    if (d.a > 0.5) return MaterialUnit(d.rgb * 2.0 - 1.0);
+    return WorldFixedLightDir(useORM);
 }
 
 /* OFFSET MAPPING (r_offsetmapping, FTEQW gap M1 in #1304).  The normal map's

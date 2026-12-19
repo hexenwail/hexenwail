@@ -184,6 +184,7 @@ static void GL_InitProgramUniforms (glprogram_t *p)
 	p->u_lmlayer1        = R_ProgramSamplerLoc (p->program, "u_lmlayer1");
 	p->u_lmlayer2        = R_ProgramSamplerLoc (p->program, "u_lmlayer2");
 	p->u_lmlayer3        = R_ProgramSamplerLoc (p->program, "u_lmlayer3");
+	p->u_deluxemap       = R_ProgramSamplerLoc (p->program, "u_deluxemap");	/* #1304 L3 */
 	p->u_mboit_b0        = R_ProgramSamplerLoc (p->program, "u_mboit_b0");	/* #87 */
 	p->u_mboit_mom       = R_ProgramSamplerLoc (p->program, "u_mboit_mom");
 	p->u_mboit_b0_ms     = R_ProgramSamplerLoc (p->program, "u_mboit_b0_ms");
@@ -885,6 +886,7 @@ static qboolean GL_InitProgramSplit (glprogram_t *p, rprog_id_t id)
 	R_ProgramSamplerUnit (p->program, p->u_lmlayer1, "u_lmlayer1", LMSTYLE_TMU);	/* #439 */
 	R_ProgramSamplerUnit (p->program, p->u_lmlayer2, "u_lmlayer2", LMSTYLE_TMU + 1);
 	R_ProgramSamplerUnit (p->program, p->u_lmlayer3, "u_lmlayer3", LMSTYLE_TMU + 2);
+	R_ProgramSamplerUnit (p->program, p->u_deluxemap, "u_deluxemap", DELUXEMAP_TMU);	/* #1304 L3 */
 	/* uhexen2-mf9u.  Unit 1 is free on every program that declares this —
 	 * gl_shader_alias has no u_texture1 — so the depth snapshot can sit
 	 * there permanently and only the sprite path ever binds to it. */

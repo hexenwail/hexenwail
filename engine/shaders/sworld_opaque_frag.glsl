@@ -70,6 +70,13 @@ FRAG_TEX(13) uniform highp sampler2DArrayShadow u_sunshadowmap;
 FRAG_TEX(11) uniform highp sampler2DArrayShadow u_sunshadowmap;
 #endif
 #endif
+/* The deluxemap atlas (#1304 L3; material.inc WorldLightDir), unit
+ * DELUXEMAP_TMU, both tiers.  Last, so every other sampler keeps its number. */
+#ifdef TEXEFF
+FRAG_TEX(14) uniform sampler2D u_deluxemap;
+#else
+FRAG_TEX(12) uniform sampler2D u_deluxemap;
+#endif
 
 FRAG_IN(0) in highp vec2 v_texcoord;    /* highp: see sworld_vert (uhexen2-mfql) */
 FRAG_IN(1) in highp vec2 v_lmcoord;     /* see sworld_frag */
@@ -93,9 +100,9 @@ FRAG_OUT(0) out vec4 fragColor;
 #endif
 #ifndef GL_ES
 #ifdef TEXEFF
-#define LIGHTGRID_SSBO_SLOT 15
+#define LIGHTGRID_SSBO_SLOT 16
 #else
-#define LIGHTGRID_SSBO_SLOT 13
+#define LIGHTGRID_SSBO_SLOT 14
 #endif
 #include "lightgrid.inc"
 #define DLSHADOW_UBO_SLOT 2
@@ -183,8 +190,16 @@ void main() {
 #endif
     if ((u_material.x > 0.0 || u_material.y > 0.0) &&
         (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
-        highp vec4 m = MaterialShade(u_texture3, u_texture4, tc, stc,
-                                     v_eyepos, u_material, useORM, tex.rgb);
+        /* The deluxemap's direction (#1304 L3), or the fixed one through
+         * its own call: material.inc WorldLightDir says why. */
+        highp vec4 m;
+        if (u_deluxe > 0.5)
+            m = MaterialShadeLt(u_texture3, u_texture4, tc, stc, v_eyepos,
+                                WorldLightDir(u_deluxemap, lmuv, useORM),
+                                u_material, useORM, tex.rgb);
+        else
+            m = MaterialShade(u_texture3, u_texture4, tc, stc,
+                              v_eyepos, u_material, useORM, tex.rgb);
         /* Weight the highlight by the lightmap BEFORE the relief term is
          * folded into it.  Relief redistributes the light that is already
          * arriving; applying it to the specular as well would count it twice

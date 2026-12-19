@@ -507,15 +507,19 @@ def check_pins(texts):
             errors.append("%s: the diffuse must be read at the offset coordinate" % f)
         if re.search(r"texture\(u_texture2, %s\)" % uv, main) is None:
             errors.append("%s: the fullbright mask must follow the offset" % f)
-        if "MaterialShade(u_texture3, u_texture4, %s, %s," % (uv, fuv) not in main:
+        # MaterialShadeLt with the deluxemap's direction (#1304 L3), or MaterialShade
+        calls = re.findall(r"MaterialShade(?:Lt)?\(u_texture3, u_texture4, (\w+), (\w+),", main)
+        if not calls or any(c != (uv, fuv) for c in calls):
             errors.append("%s: MaterialShade must read at %s and take its frame at %s" % (f, uv, fuv))
         if "RtMaterialAt(u_texture3, u_texture4, %s, %s, v_eyepos," % (uv, fuv) not in main:
             errors.append("%s: RtMaterialAt must read at %s and take its frame at %s" % (f, uv, fuv))
         if re.search(r"lmc?\s*=[^;]*\b%s\b" % uv, main) or re.search(r"lmuv\s*=[^;]*\b%s\b" % uv, main):
             errors.append("%s: the lightmap must not follow the offset" % f)
     mt = strip_comments(texts[MAT])
+    # MaterialShade is MaterialShadeLt with the fixed direction (#1304 L3)
     ms = block(mt, "highp vec4 MaterialShade(", MAT)
-    if "MaterialFrame(p, fuv)" not in ms:
+    mlt = block(mt, "highp vec4 MaterialShadeLt(", MAT)
+    if "MaterialFrame(p, fuv)" not in mlt or "MaterialShadeLt(normtex, surfaceTex, uv, fuv, p," not in ms:
         errors.append("material.inc: MaterialShade must take its frame from fuv")
     at = block(strip_comments(texts[DLIGHT]), "RtMaterial RtMaterialAt(", DLIGHT)
     if "m.TBN = MaterialFrame(p, fuv);" not in at or "MaterialSample(normtex, surfaceTex, uv, params)" not in at:
@@ -562,8 +566,8 @@ MUTANTS = [
     (MAT, "frame from the offset coordinate", "MaterialFrame(p, fuv), p,", "MaterialFrame(p, uv), p,"),
     (DLIGHT, "rt frame from the offset coordinate", "m.TBN = MaterialFrame(p, fuv);", "m.TBN = MaterialFrame(p, uv);"),
     (FRAG, "stage: never on", "if (u_offsetmap.x > 0.0) uv = OffsetMapUV(", "if (u_offsetmap.x > 9.0) uv = OffsetMapUV("),
-    (FRAG, "stage: frame on the offset coordinate", "MaterialShade(u_texture3, u_texture4, uv, suv,",
-     "MaterialShade(u_texture3, u_texture4, uv, uv,"),
+    (FRAG, "stage: frame on the offset coordinate", "MaterialShadeLt(u_texture3, u_texture4, uv, suv,",
+     "MaterialShadeLt(u_texture3, u_texture4, uv, uv,"),
     (OPAQUE, "opaque: offset after the diffuse",
      "    highp vec2 stc = tc;\n    if (u_offsetmap.x > 0.0) tc = OffsetMapUV(u_texture3, tc, v_eyepos, u_offsetmap.x, u_offsetmap.y);\n    float lodbias = (u_softemu.w > 0.0) ? ((u_softemu.y > 0.0) ? -1.0 : -0.5) : 0.0;\n    vec4 tex = texture(u_texture0, tc, lodbias);\n",
      "    highp vec2 stc = tc;\n    float lodbias = (u_softemu.w > 0.0) ? ((u_softemu.y > 0.0) ? -1.0 : -0.5) : 0.0;\n    vec4 tex = texture(u_texture0, tc, lodbias);\n    if (u_offsetmap.x > 0.0) tc = OffsetMapUV(u_texture3, tc, v_eyepos, u_offsetmap.x, u_offsetmap.y);\n"),
