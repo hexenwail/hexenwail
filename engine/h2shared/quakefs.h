@@ -91,8 +91,8 @@ int FS_QuakeModeForGame (const char *dir);
 #define	FS_QUAKE_PROBE_UNSET		1	/* quake_path is empty, and no id1 in the basedir or a store */
 #define	FS_QUAKE_PROBE_MISSING		2	/* no PAK0.PAK where it points */
 #define	FS_QUAKE_PROBE_NOT_QUAKE	3	/* a pak, but not Quake's */
-#define	FS_QUAKE_PROBE_RERELEASE	4	/* the 2021 rerelease's pak0: only the modes
-						 * FS_QuakeRereleaseSupports names (#1191) */
+#define	FS_QUAKE_PROBE_RERELEASE	4	/* the 2021 rerelease's pak0, for a mode
+						 * FS_QuakeRereleaseSupports does not name (#1191) */
 int FS_QuakeProbe (const char *setting, char *found, size_t foundsize, int *registered);
 	/* would quake_path = setting work for a Quake mode?  An empty setting
 	 * means <basedir>/id1, then a Steam, GOG or Epic install (#1186); a

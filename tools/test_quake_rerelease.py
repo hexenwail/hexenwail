@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""The 2021 rerelease's id1 runs Quake maps, and only Quake maps (#1191).
+"""The 2021 rerelease's id1 runs every Quake mode (#1191, #1291).
 
 The rerelease's id1 is one pak0.pak holding all four episodes; id's own pak0
 is the shareware episode in every release up to 1.09.  So a pak0 holding
 maps/e2m1.bsp is the rerelease's (engine/rust/src/quakefs.rs,
-fs_quake_pak0_verdict).  Quake maps (#1175) runs Hexen II's gamecode and
-reads only the maps, the palette and a few boss and fixture files from the
-PAK, so it runs on the rerelease.  Every other mode runs Quake's progs.dat,
-and the rerelease's calls extension builtins and prints localisation keys
-the Quake VM here does not have yet, so they still refuse it.
+fs_quake_pak0_verdict).  Quake maps (#1175) runs Hexen II's gamecode on its
+maps.  Pure Quake, crossover and the Quake player run its progs.dat, whose
+`$' text, builtins and quad and pent lights the Quake VM has had since
+#1291.  The refusal stays for a mode added later and not named in
+fs_quake_rerelease_supports, so its machinery is still tested here, through
+a sixth, unknown mode.
 
 No rerelease data is on the dev box and none may be committed, so this builds
 synthetic PAKs of each shape -- id's shareware pak0, a registered pak0 and
@@ -24,10 +25,13 @@ and checks:
   - fs_quake_load takes its verdict from fs_quake_pak0_verdict, and FS_Init
     refuses -quakeprogs, -quakecross and -quakeplayer on a rerelease pak0
     by the same verdict;
-  - M_QuakeModeUsable, compiled from menu.c against stubs, lets Quake maps
-    through on the rerelease and no other mode, and the menu gates Enter and
-    a saved path on it, says "Quake maps only" on the status line and
-    "not supported" under a mode that does not run.
+  - the Quake player's link no longer needs an argument-free Quake
+    SelectSpawnPoint: the rerelease's takes forceSpawn, and the call is
+    routed to Hexen II's, which takes none;
+  - M_QuakeModeUsable, compiled from menu.c against stubs, lets through on
+    the rerelease exactly the modes FS_QuakeRereleaseSupports names (all
+    four now, Quake maps alone before #1291), and the menu gates Enter and a
+    saved path on it and says "not supported" where a mode does not run.
 
 Every check is run against mutants of the sources too, and each mutant must
 be caught.  Live verification with real rerelease data is still owed (#1191).
@@ -44,6 +48,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MENU = ROOT / "engine/hexen2/menu.c"
 QUAKEFS = ROOT / "engine/rust/src/quakefs.rs"
 QUAKEFS_H = ROOT / "engine/h2shared/quakefs.h"
+QPLAYER = ROOT / "engine/h2shared/pr_qplayer.h"
 
 
 def function(text, signature):
@@ -88,15 +93,16 @@ FIXTURES = {
 }
 
 # (pak0, mode) -> verdict.  OK 0, NOT_QUAKE 3, RERELEASE 4; modes are
-# FS_QUAKE_MAPS 1, PROGS 2, CROSS 3, PLAYER 4.
+# FS_QUAKE_MAPS 1, PROGS 2, CROSS 3, PLAYER 4, and 5, a mode added later
+# that fs_quake_rerelease_supports does not name.
 EXPECT = {
-    "shareware": [0, 0, 0, 0],
-    "registered": [0, 0, 0, 0],   # pak0 alone decides; pak1's E2M1 is not pak0's
-    "rerelease": [0, 4, 4, 4],
-    "noprogs": [0, 4, 4, 4],      # still "rerelease", never "not Quake"
-    "mapsonly": [0, 3, 3, 3],     # maps and palette: Quake maps only
-    "hexen2": [3, 3, 3, 3],
-    "nopalette": [3, 3, 3, 3],
+    "shareware": [0, 0, 0, 0, 0],
+    "registered": [0, 0, 0, 0, 0],   # pak0 alone decides; pak1's E2M1 is not pak0's
+    "rerelease": [0, 0, 0, 0, 4],
+    "noprogs": [0, 3, 3, 3, 4],      # an unnamed mode reads "rerelease", never "not Quake"
+    "mapsonly": [0, 3, 3, 3, 3],     # maps and palette: Quake maps only
+    "hexen2": [3, 3, 3, 3, 3],
+    "nopalette": [3, 3, 3, 3, 3],
 }
 
 RUST_MAIN = r"""
@@ -129,7 +135,7 @@ fn main() {
     let mut out = String::new();
     for path in &args {
         let mut row = Vec::new();
-        for mode in 1..=4 {
+        for mode in 1..=5 {
             let names = pak_names(path, mode);
             row.push(fs_quake_pak0_verdict(mode, |n| names.iter().any(|x| x.as_c_str() == n)).to_string());
         }
@@ -159,31 +165,39 @@ static int FS_QuakeModeForGame (const char *g)
 	switch (g[6]) { case 'p': return g[7] == 'u' ? 2 : 4; case 'c': return 3; case 'm': return 1; }
 	return 0;
 }
-static int FS_QuakeRereleaseSupports (int mode) { return mode == 1; }
+static int supported;	/* a mask of modes, as FS_QuakeRereleaseSupports might name */
+static int FS_QuakeRereleaseSupports (int mode) { return (supported >> mode) & 1; }
 %s
 int main (void)
 {
 	static const quakemode_t modes[] = {
 		{ 0, 0, "quake-pure" }, { 0, 0, "quake-cross" }, { 0, 0, "quake-player" }, { 0, 0, "quake-maps" } };
-	int p, i;
+	int p, i, s;
 	static const int probes[] = { FS_QUAKE_PROBE_OK, FS_QUAKE_PROBE_NOT_QUAKE, FS_QUAKE_PROBE_RERELEASE };
-	for (p = 0; p < 3; p++)
+	static const int masks[] = { 1 << 1, (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) };
+	for (s = 0; s < 2; s++)
 	{
-		probe = probes[p];
-		for (i = 0; i < 4; i++)
-			printf ("%%d", M_QuakeModeUsable (&modes[i]) ? 1 : 0);
-		printf ("\n");
+		supported = masks[s];
+		for (p = 0; p < 3; p++)
+		{
+			probe = probes[p];
+			for (i = 0; i < 4; i++)
+				printf ("%%d", M_QuakeModeUsable (&modes[i]) ? 1 : 0);
+			printf ("\n");
+		}
 	}
 	return 0;
 }
 """
-# pure, cross, player, maps -- for OK, NOT_QUAKE, RERELEASE
-MENU_EXPECT = "1111\n0000\n0001\n"
+# pure, cross, player, maps -- for OK, NOT_QUAKE, RERELEASE; first with Quake
+# maps alone supported (as before #1291), then with all four (now)
+MENU_EXPECT = "1111\n0000\n0001\n1111\n0000\n1111\n"
 
 
 def consts(rs):
     out = []
-    for name in ("FS_QUAKE_MAPS", "FS_QUAKE_PROBE_OK", "FS_QUAKE_PROBE_NOT_QUAKE",
+    for name in ("FS_QUAKE_MAPS", "FS_QUAKE_PROGS", "FS_QUAKE_CROSS", "FS_QUAKE_PLAYER",
+                 "FS_QUAKE_PROBE_OK", "FS_QUAKE_PROBE_NOT_QUAKE",
                  "FS_QUAKE_PROBE_RERELEASE"):
         m = re.search(r"const %s: c_int = \d+;" % name, rs)
         if not m:
@@ -221,8 +235,8 @@ def run_rust(rs, td):
         got = [int(x) for x in line.split()]
         if got != EXPECT[case]:
             errs.append("%s pak0: verdicts by mode %s, want %s" % (case, got, EXPECT[case]))
-    if lines[-1] != "0 1 0 0 0 0":
-        errs.append("modes that run on the rerelease (0..5): %s, want only Quake maps (1)" % lines[-1])
+    if lines[-1] != "0 1 1 1 1 0":
+        errs.append("modes that run on the rerelease (0..5): %s, want the four Quake modes (1..4)" % lines[-1])
     return "\n".join(errs) or None
 
 
@@ -268,13 +282,19 @@ def source_checks(src):
             errs.append("FS_QuakeProbe no longer probes as a Quake-gamecode mode (the rerelease would read OK)")
     except (ValueError, AttributeError) as e:
         errs.append("quakefs.rs: %s" % e)
+    # The Quake player routes Quake's SelectSpawnPoint call to Hexen II's,
+    # and the rerelease's takes an argument (forceSpawn): only Hexen II's
+    # may be required to take none, or -quakeplayer refuses the rerelease.
+    if not re.search(r"if \(pr_functions\[qp_routes\.h2_spawnpoint\]\.numparms\)\s*Host_Error", src["qp"]) or \
+            "q_spawnpoint].numparms" in src["qp"]:
+        errs.append("-quakeplayer still needs an argument-free Quake SelectSpawnPoint, which the rerelease's is not")
     if "int FS_QuakeRereleaseSupports (int mode);" not in src["h"]:
         errs.append("quakefs.h does not declare FS_QuakeRereleaseSupports")
 
     try:
         text = function(menu, "static const char *M_QuakeProbeText (int probe)")
-        if 'case FS_QUAKE_PROBE_RERELEASE:\treturn "2021 rerelease: Quake maps only";' not in text:
-            errs.append("the status line does not say the rerelease runs Quake maps only")
+        if 'case FS_QUAKE_PROBE_RERELEASE:\treturn "2021 rerelease: not supported";' not in text:
+            errs.append("the status line does not say an unsupported rerelease is not supported")
         draw = function(menu, "static void M_QuakeModes_Draw (void)")
         if not re.search(r'if \(probe == FS_QUAKE_PROBE_RERELEASE && !M_QuakeModeUsable \(m\)\)\s*'
                          r'M_PrintWhite \([^;]*"2021 rerelease: not supported"\);\s*else\s*'
@@ -304,10 +324,22 @@ def check(cc, src, td):
 
 
 MUTANTS = [
-    ("every mode runs on the rerelease", "rs",
-     "    mode == FS_QUAKE_MAPS\n}", "    true\n}", 1),
+    ("an unknown mode runs on the rerelease", "rs",
+     "    matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)\n}", "    true\n}", 1),
     ("no mode runs on the rerelease", "rs",
-     "    mode == FS_QUAKE_MAPS\n}", "    false\n}", 1),
+     "    matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)\n}", "    false\n}", 1),
+    ("only Quake maps runs on the rerelease (the old refusal)", "rs",
+     "    matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)\n}",
+     "    mode == FS_QUAKE_MAPS\n}", 1),
+    ("pure Quake refuses the rerelease", "rs",
+     "matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)",
+     "matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)", 1),
+    ("crossover refuses the rerelease", "rs",
+     "matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)",
+     "matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_PLAYER)", 1),
+    ("the Quake player refuses the rerelease", "rs",
+     "matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)",
+     "matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS)", 1),
     ("the rerelease is let through", "rs",
      '    if has(c"maps/e2m1.bsp") && !fs_quake_rerelease_supports(mode) {', "    if false {", 1),
     ("Quake maps refuses the rerelease too", "rs",
@@ -342,8 +374,13 @@ MUTANTS = [
      "\treturn probe == FS_QUAKE_PROBE_OK || (0 &&", 1),
     ("the menu lets a bad path through", "menu",
      "\treturn probe == FS_QUAKE_PROBE_OK ||", "\treturn probe != FS_QUAKE_PROBE_RERELEASE ||", 1),
-    ("the status line still says not supported", "menu",
-     '"2021 rerelease: Quake maps only"', '"2021 rerelease: not supported"', 1),
+    ("-quakeplayer needs Quake's SelectSpawnPoint argument-free again", "qp",
+     "\tif (pr_functions[qp_routes.h2_spawnpoint].numparms)",
+     "\tif (pr_functions[qp_routes.q_spawnpoint].numparms || pr_functions[qp_routes.h2_spawnpoint].numparms)", 1),
+    ("-quakeplayer stops checking Hexen II's SelectSpawnPoint", "qp",
+     "\tif (pr_functions[qp_routes.h2_spawnpoint].numparms)", "\tif (0)", 1),
+    ("the status line still says Quake maps only", "menu",
+     'return "2021 rerelease: not supported";', 'return "2021 rerelease: Quake maps only";', 1),
     ("an unsupported mode shows its usual line", "menu",
      "\t\tif (probe == FS_QUAKE_PROBE_RERELEASE && !M_QuakeModeUsable (m))",
      "\t\tif (0)", 1),
@@ -366,7 +403,8 @@ def apply(srcs, which, old, new, count):
 
 def main():
     cc = os.environ.get("CC", "cc")
-    srcs = {"menu": MENU.read_text(), "rs": QUAKEFS.read_text(), "h": QUAKEFS_H.read_text()}
+    srcs = {"menu": MENU.read_text(), "rs": QUAKEFS.read_text(), "h": QUAKEFS_H.read_text(),
+            "qp": QPLAYER.read_text()}
     with tempfile.TemporaryDirectory() as td:
         for rel, names in FIXTURES.items():
             make_pak(Path(td) / "data" / rel, names)
@@ -379,7 +417,7 @@ def main():
                 missed.append(name)
         if missed:
             sys.exit("FAIL: mutants not caught: " + "; ".join(missed))
-    print("PASS the 2021 rerelease runs Quake maps and only Quake maps (#1191): %d mutants caught"
+    print("PASS the 2021 rerelease runs every Quake mode (#1191, #1291): %d mutants caught"
           % len(MUTANTS))
 
 

@@ -72,8 +72,11 @@ static void PR_QuakePlayerLink (void)
 	qp_routes.h2_reenter = *sv_globals.ClientReEnter;
 	qp_routes.q_spawnpoint = PR_QuakePlayerFind ("SelectSpawnPoint");
 	qp_routes.h2_spawnpoint = PR_QuakePlayerFindH2 ("SelectSpawnPoint");
-	if (pr_functions[qp_routes.q_spawnpoint].numparms || pr_functions[qp_routes.h2_spawnpoint].numparms)
-		Host_Error ("-quakeplayer needs argument-free SelectSpawnPoint in both programs");
+	/* Quake's call is routed to Hexen II's, so only Hexen II's must take
+	 * no arguments.  The 2021 rerelease's takes one, forceSpawn, which
+	 * Hexen II's spot then ignores (#1291). */
+	if (pr_functions[qp_routes.h2_spawnpoint].numparms)
+		Host_Error ("-quakeplayer needs an argument-free Hexen II SelectSpawnPoint");
 	qp_routes.q_respawn = PR_QuakePlayerFind ("respawn");
 	qp_setnewparms = PR_QuakePlayerFind ("SetNewParms");
 	qp_setchangeparms = PR_QuakePlayerFind ("SetChangeParms");

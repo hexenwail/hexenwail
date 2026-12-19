@@ -80,18 +80,13 @@ overrides an earlier one. Registered Quake's `PAK1.PAK` brings episodes
 "Found Quake (registered)" when the PAKs hold id's `gfx/pop.lmp`, the
 same check Quake makes. A path to `PAK0.PAK` mounts its siblings as
 well; a PAK with any other name is mounted alone. The 2021 rerelease's
-`id1` (its single `pak0.pak` holds all four episodes) runs **Quake maps**
-only, since that mode plays Hexen II's own gamecode on Quake's maps. The
-other modes run the rerelease's `progs.dat`, which needs the rerelease's
-extension builtins and localised text, not supported yet (#1191). The menu
-says "2021 rerelease: Quake maps only", and "2021 rerelease: not supported"
-under any other mode; the command line refuses `-quakeprogs`,
-`-quakecross` and `-quakeplayer` with a rerelease `pak0.pak`. For those
-modes, point at the original `id1`. Steam keeps it beside the `rerelease`
-folder.
+`id1` (its single `pak0.pak` holds all four episodes) runs every mode
+(#1191, #1291). **Quake maps** plays Hexen II's own gamecode on its maps,
+and the other modes run the rerelease's own `progs.dat`. For the
+original game instead, point at the original `id1`; Steam keeps it beside
+the `rerelease` folder.
 
-What the rerelease's `progs.dat` needs is ported from Ironwail as it lands
-(#1291):
+What the rerelease's `progs.dat` needs is ported from Ironwail:
 - **Text.** Its `$` strings come from `localization/loc_<language>.txt`
   in `QuakeEX.kpf`, the zip beside its `id1`. The language is the
   `quake_language` console variable: `auto` follows the system, or set
@@ -141,8 +136,9 @@ Quake's is used. The menu says which one it found, for example
 "Found Quake (Steam)", and typing a path still overrides it. Only the
 path is used: nothing is copied. `-steam`, `-gog` or `-epic` searches
 only that store, and `-nosteam`, `-nogog` or `-noepic` (`-noegs`) skips
-it. A rerelease is picked only when no original is found, and then runs
-Quake maps only, as above. The dedicated servers do not search: they take the PAK
+it. A rerelease is picked only when no original is found. (Ironwail
+asks which one to play; here an existing setup keeps the original it
+found.) The dedicated servers do not search: they take the PAK
 from `-quakemaps`.
 
 Pick a mode to switch the whole game to it, the same way picking a mod
