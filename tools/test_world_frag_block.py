@@ -241,7 +241,7 @@ DESKTOP_ONLY = {"u_dlight_scale", "u_dlight_onesided", "u_lightview", "u_lightgr
 ES_FORBIDDEN = DESKTOP_ONLY | {"u_lightgrid", "u_lmlayer1", "u_lmlayer2", "u_lmlayer3", "Lights", "LightStyles",
                                "findLSB", "early_fragment_tests", "buffer", "u_wflightview", "u_wfgrid",
                                "u_wflmstyles", "u_dlshadowmap", "DlShadow", "DlShadowFactor", "u_dlsmask", "u_dlsparams",
-                               "bitCount"}
+                               "bitCount", "u_sunshadowmap", "SunShadow", "SunTerm", "u_sunvp", "u_sundir"}
 ARMS = {"desk": set(), "es": {"GL_ES"}}
 expanded = {f: expand(src[f]) for f in FRAGS}
 decls = {}
@@ -269,22 +269,43 @@ for f in FRAGS:
         strip(expanded[f]), re.M)]
     if loose:
         errors.append(f"{f}.glsl declares loose non-opaque uniforms {loose}")
-    samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
-    # Only the liquid variants have this sampler; test_oit_frag_block checks their layout.
-    samplers = [s for s in samplers if s[2] != "u_watertex"]
-    if [int(b) for b, _, _ in samplers] != list(range(len(samplers))):
-        errors.append(f"{f}.glsl: FRAG_TEX bindings must be 0..n-1 in set 2, in order: {samplers}")
-    # The light buffer follows the sampled textures and u_lightgrid, a
-    # read-only storage texture under VULKAN that lightgrid.inc declares
-    # (#340 P7c): one more than the samplers this file declares.
-    if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", code):
-        errors.append(f"{f}.glsl: LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled textures "
-                      f"and the light grid's storage texture in set 2 ({len(samplers) + 1})")
+    # Per variant, as the compiler sees it: the sun's cascades (#158 slice 4)
+    # come after each variant's own samplers, so their number moves with the
+    # variant, and the reflective-water OIT twin has none (16 of 16 already).
+    # Every variant's samplers are 0..n-1 in set 2; the light buffer follows
+    # them and u_lightgrid, a read-only storage texture under VULKAN that
+    # lightgrid.inc declares (#340 P7c); an OIT twin's own samplers start at
+    # OIT_TEX0, right after them.
+    variants = ([set(), {"TEXEFF"}, {"WATER_REFLECTION"}, {"OIT"}, {"WATER_REFLECTION", "OIT"}]
+                if f == "sworld_frag" else [set(), {"TEXEFF"}])
+    vsamplers = {}
+    for v in variants:
+        vname = "+".join(sorted(v)) or "plain"
+        pp = preprocess(code, v)
+        samplers = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", pp)
+        vsamplers[vname] = samplers
+        if [int(b) for b, _, _ in samplers] != list(range(len(samplers))):
+            errors.append(f"{f}.glsl [{vname}]: FRAG_TEX bindings must be 0..n-1 in set 2, in order: {samplers}")
+        names = [n for _, _, n in samplers]
+        want_sun = not ("WATER_REFLECTION" in v and "OIT" in v)
+        if ("u_sunshadowmap" in names) != want_sun or names.count("u_sunshadowmap") > 1:
+            errors.append(f"{f}.glsl [{vname}]: u_sunshadowmap must be declared {'once' if want_sun else 'not at all'}")
+        if want_sun and names and names[-1] != "u_sunshadowmap":
+            errors.append(f"{f}.glsl [{vname}]: u_sunshadowmap must follow the variant's own samplers")
+        if "u_sunshadowmap" in preprocess(code, v | {"GL_ES"}):
+            errors.append(f"{f}.glsl [{vname}]: u_sunshadowmap must not reach the ES tier")
+        if not re.search(rf"#define LIGHTGRID_SSBO_SLOT {len(samplers) + 1}\n", pp):
+            errors.append(f"{f}.glsl [{vname}]: LIGHTGRID_SSBO_SLOT must follow the {len(samplers)} sampled "
+                          f"textures and the light grid's storage texture in set 2 ({len(samplers) + 1})")
+        if "OIT" in v and not re.search(rf"#define OIT_TEX0 {len(samplers)}\n", pp):
+            errors.append(f"{f}.glsl [{vname}]: OIT_TEX0 must be {len(samplers)}, right after the stage's samplers")
+    samplers = vsamplers["plain"]
     decls[f] = (samplers, [" ".join(x.split()) for x in re.findall(r"^FRAG_(?:IN|OUT)\(\d+\).*$", code, re.M)])
     # The colour output: sworld_frag's is the #else arm of the oit.inc include
     # its OIT twin takes (#450 W3; tools/test_oit_frag_block.py pins the arm),
     # the opaque twin, which has no OIT twin, declares it plainly.
-    arm = re.search(r'#ifdef OIT\s*\n\s*#ifdef WATER_REFLECTION\s*\n\s*#define OIT_TEX0 12\s*\n\s*#else\s*\n'
+    arm = re.search(r'#ifdef OIT\s*\n\s*#if defined\(WATER_REFLECTION\) \|\| defined\(SUNSHADOW\)\s*\n'
+                    r'\s*#define OIT_TEX0 12\s*\n\s*#else\s*\n'
                     r'\s*#define OIT_TEX0 11\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                     r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', text)
     if f == "sworld_frag" and not arm:

@@ -23,6 +23,12 @@
  * and no other sampler type may share it in those programs. */
 #define DLSHADOW_TMU		9
 
+/* The sun's cascaded shadow maps (#158 slice 4, #198): a depth 2D array, one
+ * layer per cascade, sampled by the world stages only (u_sunshadowmap).
+ * Past every unit a world draw binds (0-17) and the chrome cube (18). */
+#define SUNSHADOW_TMU		19
+#define SUN_MAX_CASCADES	4
+
 /* Most lights shadowed at once: the layers the DlShadow block can name
  * (dlshadow.inc's DLSHADOW_MAX_MAPS, eight bits each).  64 since the map's
  * realtime lights share the array (#158 slice 3): r_shadow_maxlights for the

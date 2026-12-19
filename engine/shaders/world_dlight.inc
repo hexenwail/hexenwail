@@ -127,6 +127,42 @@ float RTLightTerm(highp vec3 dv, highp vec3 N, highp vec3 spotdir, float spotcos
     return add * ((1.0 - anglescale) + anglescale * pd / dist);
 }
 
+#ifdef SUNSHADOW
+/* The sun (#158 slice 4, #198): light.exe added sunlight * ((1 - s) + s cos)
+ * to a luxel whose ray toward the sun reached a sky face, and nothing to one
+ * facing away.  The ray is cascade c's depth map (gl_shadow.c SUN_Cascade):
+ * the first cascade whose reach covers the view depth vd, the lookup moved
+ * u_sunparams.z texels along the face's normal and compared u_sunparams.y
+ * nearer.  Past the last cascade, the last cascade (r_rtsun_distance 0
+ * reaches the whole map). */
+float SunShadow(highp vec3 wp, highp vec3 nw, highp float vd) {
+    int n = int(u_sunparams.x);
+    int c = 0;
+    for (int k = 0; k < 3; k++)
+        if (k < n - 1 && vd > u_sunsplit[k]) c = k + 1;
+    highp vec3 q = (u_sunvp[c] * vec4(wp + nw * (u_sunparams.z * u_suntexel[c]), 1.0)).xyz;
+    /* Four bilinear compares half a texel apart: a 3x3-texel footprint,
+     * nearer the soft edge of a luxel grid than one 2x2 compare. */
+    highp float h = 0.5 / float(textureSize(u_sunshadowmap, 0).x);
+    highp float ref = q.z - u_sunparams.y;
+    float sum = texture(u_sunshadowmap, vec4(q.x - h, q.y - h, float(c), ref))
+              + texture(u_sunshadowmap, vec4(q.x + h, q.y - h, float(c), ref))
+              + texture(u_sunshadowmap, vec4(q.x - h, q.y + h, float(c), ref))
+              + texture(u_sunshadowmap, vec4(q.x + h, q.y + h, float(c), ref));
+    return 0.25 * sum;
+}
+
+/* What the sun adds at eye-space p with eye-space front normal N, in the
+ * units the map lights' sum takes (ClusteredDlight's rtsum). */
+vec3 SunTerm(highp vec3 p, highp vec3 N) {
+    highp vec3 nw = transpose(mat3(u_lightview)) * N;
+    float c = dot(nw, u_sundir.xyz);
+    if (c <= 0.0) return vec3(0.0);
+    float a = (1.0 - u_suncolor.w) + u_suncolor.w * c;
+    return a * SunShadow(DlShadowWorldPos(p), nw, -p.z) * u_suncolor.rgb;
+}
+#endif
+
 vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
     /* Geometric normal first -- see the header comment on derivatives. */
     highp vec3 N = normalize(cross(dFdx(p), dFdy(p)));
@@ -141,6 +177,9 @@ vec3 ClusteredDlight(vec3 lm, highp vec3 p) {
      * from the whole static term, as it did from the baked one. */
     bool folded = u_rtworld.x < 0.5;
     vec3 rtsum = vec3(0.0);
+#ifdef SUNSHADOW
+    if (!folded && u_sundir.w > 0.0) rtsum = SunTerm(p, N);
+#endif
     for (int w = 0; w < 4; w++) {
         uint bits = mask[w];
         while (bits != 0u) {

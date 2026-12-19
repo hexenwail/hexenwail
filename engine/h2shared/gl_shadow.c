@@ -138,6 +138,12 @@ cvar_t	r_shadow_casters = {"r_shadow_casters", "1", CVAR_ARCHIVE};
 cvar_t	r_rtworld_shadows = {"r_rtworld_shadows", "1", CVAR_ARCHIVE};
 cvar_t	r_rtworld_shadow_maps = {"r_rtworld_shadow_maps", "56", CVAR_ARCHIVE};
 cvar_t	r_rtworld_shadow_updates = {"r_rtworld_shadow_updates", "16", CVAR_ARCHIVE};
+/* The sun (#158 slice 4, #198): cascades (0 turns the sun off: it is never
+ * drawn unshadowed), their size, and how far from the eye they reach (0, the
+ * whole map). */
+cvar_t	r_rtsun_cascades = {"r_rtsun_cascades", "4", CVAR_ARCHIVE};
+cvar_t	r_rtsun_resolution = {"r_rtsun_resolution", "1024", CVAR_ARCHIVE};
+cvar_t	r_rtsun_distance = {"r_rtsun_distance", "0", CVAR_ARCHIVE};
 
 #ifndef USE_GLES
 
@@ -266,14 +272,23 @@ typedef struct {
 	float	params[4];			/* x any map, y bias in units, z bias per unit distance,
 						 * w normal offset per unit distance */
 	float	origin[SHADOW_MAX_MAPS][4];	/* per layer: xyz drawn from, w 1 / radius */
-} r_dlshadow_t;					/* 1120 bytes */
-COMPILE_TIME_ASSERT(dlshadow_size, sizeof(r_dlshadow_t) == 1120);
+	float	sunvp[SUN_MAX_CASCADES][16];	/* world -> cascade c's (s, t, depth), column-major */
+	float	sunsplit[4];			/* the view depth each cascade reaches */
+	float	sundir[4];			/* xyz unit toward the sun, w 1 = a sun this frame */
+	float	suncolor[4];			/* rgb what it adds square on, w its anglescale */
+	float	sunparams[4];			/* x cascades, y depth bias, z normal offset in texels */
+	float	suntexel[4];			/* per cascade, a texel's width in world units */
+} r_dlshadow_t;					/* 1456 bytes */
+COMPILE_TIME_ASSERT(dlshadow_size, sizeof(r_dlshadow_t) == 1456);
 COMPILE_TIME_ASSERT(dlshadow_layers, sizeof(((r_dlshadow_t *)0)->layers) * 1 == SHADOW_MAX_MAPS);
 
 /* A map light's cache key (#158): it is keyed by its name, -2 - n, alone,
  * and takes no shadow from a model -- the compiler drew none. */
 #define SH_KEY_MAPLIGHT	(-0x7fffffff)
 #define SH_MAX_BYTES	(256.0 * 1024.0 * 1024.0)	/* the depth cube array's VRAM ceiling */
+/* SDL_GPU binds no layer of a depth texture with more than 255 layers
+ * (SDL_GPUDepthStencilTargetInfo.layer is a Uint8): 42 cubes is 252. */
+#define SH_GPU_MAX_MAPS	42
 static int SH_MapLightMaps (void);
 
 typedef struct {
@@ -536,6 +551,8 @@ static qboolean SH_EnsureTexture (void)
 
 	if (maps > SHADOW_MAX_MAPS)
 		maps = SHADOW_MAX_MAPS;
+	if (SH_GPU () && maps > SH_GPU_MAX_MAPS)
+		maps = SH_GPU_MAX_MAPS;
 	if (maps < 1)
 		return false;
 	maxsize = R_MaxCubeMapSize ();
@@ -1669,6 +1686,576 @@ static void SH_Select (void)
 	}
 }
 
+/* ------------------------------------------------------------------ */
+/* The sun: cascaded shadow maps (#158 slice 4, #198)                  */
+/* ------------------------------------------------------------------ */
+
+/* light.exe gave a luxel the sun only when the ray toward it reached a sky
+ * face.  Here a depth map drawn along the sun's direction holds the nearest
+ * world face that is not sky (SH_Caster): a receiver behind one is in
+ * shadow, and the sky brushes, drawn by nothing, let the sun through.  The
+ * compiler cast no brush entity's shadow and no model's (ericw-tools wants
+ * _shadow 1 for a brush entity), so neither do the cascades -- which also
+ * makes them static: a cascade is redrawn only when the view moves it.
+ *
+ * THE DEPTH is sshadow_frag's: the length of the pass's light-relative
+ * position.  SUN_Cascade squeezes that position's two lateral axes by
+ * SUN_SQUEEZE and the projection stretches them back, so the length is the
+ * planar depth along the sun to within SUN_SQUEEZE^2 * r^2 / (2 * SUN_Z0)
+ * units (r the cascade's half-width) -- under 0.01 for any cascade a map can
+ * have -- and the same program, the same pass state and the same
+ * light-facing push (2 x the depth slope) serve the cube maps and the sun. */
+#define SUN_SQUEEZE	(1.0f / 8192.0f)
+#define SUN_Z0		1024.0f		/* the depth of the nearest caster, in units */
+#define SUN_LAMBDA	0.9f		/* PSSM: log splits 9/10, uniform 1/10 */
+#define SUN_NEAR	8.0f
+#define SUN_BIAS_UNITS	1.0f
+#define SUN_NORMAL_TEXELS	1.5f
+
+/* The sun's lateral axes: u = a x L, v = u x L, so u x v = -L, the cube
+ * faces' handedness -- a face turned toward the sun rasterizes back-facing
+ * and is the one sshadow_frag pushes back. */
+static void SUN_Basis (const float L[3], float u[3], float v[3])
+{
+	float	a[3] = {0.0f, 0.0f, 1.0f}, len;
+	int	i;
+
+	if (fabsf (L[2]) > 0.99f)
+	{
+		a[0] = 1.0f;
+		a[2] = 0.0f;
+	}
+	u[0] = a[1] * L[2] - a[2] * L[1];
+	u[1] = a[2] * L[0] - a[0] * L[2];
+	u[2] = a[0] * L[1] - a[1] * L[0];
+	len = sqrtf (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+	for (i = 0; i < 3; i++)
+		u[i] /= len;
+	v[0] = u[1] * L[2] - u[2] * L[1];
+	v[1] = u[2] * L[0] - u[0] * L[2];
+	v[2] = u[0] * L[1] - u[1] * L[0];
+}
+
+/* One cascade's matrices.  L the way the sun's light travels (unit); the
+ * eye, tx / ty the tangents of the view's half-angles, f the view depth the
+ * cascade reaches; the world's extent along L, dmin..dmax; res texels a
+ * side.  Out:
+ *   model  world -> the pass's light-relative position (ShadowPass model)
+ *   vp     that -> clip (ShadowPass vp); kz = ShadowPass light.x
+ *   tex    world -> (s, t, depth) the receiver compares (DlShadow sunvp)
+ *   key    what the cascade was drawn for: equal keys draw equal maps
+ * and returns a texel's width in world units.  The cascade holds the sphere
+ * round the EYE that every point of the view to depth f lies in, so turning
+ * never moves it -- no redraw and no shimmer on a turn -- its radius rounded
+ * up to 16 units, in a square a quarter wider whose centre snaps to whole
+ * steps of an eighth of it in texels: the map does not swim, and moves only
+ * when the eye has moved that far. */
+static float SUN_Cascade (const float L[3], const float eye[3], float tx, float ty, float f,
+			  float dmin, float dmax, int res,
+			  float model[16], float vp[16], float tex[16], float *kz, float key[4])
+{
+	float	u[3], v[3], r, R, texel, step, cu, cv, z;
+	int	i;
+
+	SUN_Basis (L, u, v);
+	r = ceilf (f * sqrtf (1.0f + tx * tx + ty * ty) / 16.0f) * 16.0f;
+	R = r * 1.25f;
+	texel = 2.0f * R / (float)res;
+	step = texel * floorf (R / 8.0f / texel);
+	if (step < texel)
+		step = texel;
+	cu = floorf ((eye[0] * u[0] + eye[1] * u[1] + eye[2] * u[2]) / step + 0.5f) * step;
+	cv = floorf ((eye[0] * v[0] + eye[1] * v[1] + eye[2] * v[2]) / step + 0.5f) * step;
+	z = SUN_Z0 + (dmax - dmin) + 16.0f;
+	*kz = 1.0f / z;
+
+	/* column-major: m[col * 4 + row] */
+	memset (model, 0, 16 * sizeof(float));
+	memset (vp, 0, 16 * sizeof(float));
+	memset (tex, 0, 16 * sizeof(float));
+	for (i = 0; i < 3; i++)
+	{
+		model[i * 4 + 0] = SUN_SQUEEZE * u[i];
+		model[i * 4 + 1] = SUN_SQUEEZE * v[i];
+		model[i * 4 + 2] = L[i];
+		tex[i * 4 + 0] = u[i] / (2.0f * R);
+		tex[i * 4 + 1] = v[i] / (2.0f * R);
+		tex[i * 4 + 2] = L[i] * *kz;
+	}
+	model[12] = -SUN_SQUEEZE * cu;
+	model[13] = -SUN_SQUEEZE * cv;
+	model[14] = SUN_Z0 - dmin;
+	model[15] = 1.0f;
+	vp[0] = 1.0f / (SUN_SQUEEZE * R);
+	vp[5] = 1.0f / (SUN_SQUEEZE * R);
+	vp[10] = *kz;
+	vp[15] = 1.0f;
+	tex[12] = 0.5f - cu / (2.0f * R);
+	tex[13] = 0.5f - cv / (2.0f * R);
+	tex[14] = (SUN_Z0 - dmin) * *kz;
+	tex[15] = 1.0f;
+	key[0] = cu;
+	key[1] = cv;
+	key[2] = R;
+	key[3] = dmin;
+	return texel;
+}
+
+/* The far view depth of cascade i of n, from SUN_NEAR to far. */
+static float SUN_Split (int i, int n, float farz)
+{
+	float	t = (float)(i + 1) / (float)n;
+	float	lg = SUN_NEAR * powf (farz / SUN_NEAR, t);
+	float	un = SUN_NEAR + (farz - SUN_NEAR) * t;
+
+	return SUN_LAMBDA * lg + (1.0f - SUN_LAMBDA) * un;
+}
+
+typedef struct {
+	qboolean	valid;
+	float		key[4], L[3];
+	int		res;
+	float		model[16], vp[16], kz;
+} suncascade_t;
+
+static GLuint		sun_tex, sun_none;
+static GLuint		sun_fbos[SUN_MAX_CASCADES];
+static int		sun_res, sun_n;			/* the texture as allocated */
+static suncascade_t	sun_c[SUN_MAX_CASCADES];
+static int		sun_draw;			/* cascades to (re)draw this frame, a mask */
+static qboolean		sun_on;				/* a sun shades this frame */
+static int		*sun_list;			/* the world's casters, by first index */
+static float		*sun_uv;			/* each one's u / v extent: 4 a caster */
+static float		sun_uvL[3];			/* the direction sun_uv was taken along */
+static int		sun_nlist;
+static GLsizei		*sun_counts;			/* SUN_BuildRuns' output */
+static const void	**sun_offsets;
+static qmodel_t		*sun_model;
+static int		sun_frame_draws;		/* r_shadowinfo */
+static GLuint		sun_skyvao, sun_skyvbo, sun_skyibo;	/* the world's sky faces, triangles */
+static int		sun_nskyverts;
+
+static void SUN_FreeSky (void)
+{
+	if (sun_skyvao)
+		R_DeleteVertexArrays (1, &sun_skyvao);
+	if (sun_skyvbo)
+	{
+		GL_ForgetBuffer (sun_skyvbo);
+		R_DeleteBuffers (1, &sun_skyvbo);
+	}
+	if (sun_skyibo)
+	{
+		GL_ForgetBuffer (sun_skyibo);
+		R_DeleteBuffers (1, &sun_skyibo);
+	}
+	sun_skyvao = sun_skyvbo = sun_skyibo = 0;
+	sun_nskyverts = 0;
+}
+
+/* The world's sky faces as a triangle list in their own buffer: the world
+ * VBO leaves sky out.  They are where light.exe's sun rays could end.
+ * Indexed, 0..n-1, because SDL_GPU's array draw is bufferless only. */
+static void SUN_BuildSky (const qmodel_t *m)
+{
+	float		*v, *o;
+	unsigned int	*idx;
+	int		i, j, k, n = 0;
+
+	for (i = 0; i < m->nummodelsurfaces; i++)
+	{
+		const msurface_t *s = &m->surfaces[m->firstmodelsurface + i];
+		if ((s->flags & SURF_DRAWSKY) && s->numedges >= 3)
+			n += (s->numedges - 2) * 3;
+	}
+	if (!n)
+		return;
+	v = o = (float *) malloc (n * 3 * sizeof(float));
+	idx = (unsigned int *) malloc (n * sizeof(unsigned int));
+	if (!v || !idx)
+	{
+		free (v);
+		free (idx);
+		return;
+	}
+	for (i = 0; i < n; i++)
+		idx[i] = (unsigned int)i;
+	for (i = 0; i < m->nummodelsurfaces; i++)
+	{
+		const msurface_t *s = &m->surfaces[m->firstmodelsurface + i];
+		const float	*p[3];
+
+		if (!(s->flags & SURF_DRAWSKY) || s->numedges < 3)
+			continue;
+		for (j = 0; j < s->numedges; j++)
+		{
+			int e = m->surfedges[s->firstedge + j];
+			const float *pos = (e >= 0) ? m->vertexes[m->edges[e].v[0]].position
+						    : m->vertexes[m->edges[-e].v[1]].position;
+			if (j == 0)
+				p[0] = pos;
+			else if (j == 1)
+				p[1] = pos;
+			else
+			{
+				p[2] = pos;
+				for (k = 0; k < 3; k++, o += 3)
+					memcpy (o, p[k], 3 * sizeof(float));
+				p[1] = pos;
+			}
+		}
+	}
+	R_GenVertexArrays (1, &sun_skyvao);
+	R_BindVertexArray (sun_skyvao);
+	R_GenBuffers (1, &sun_skyvbo);
+	GL_BindBuffer (GL_ARRAY_BUFFER, sun_skyvbo);
+	R_BufferData (GL_ARRAY_BUFFER, n * 3 * sizeof(float), v, GL_STATIC_DRAW);
+	R_EnableVertexAttribArray (0);
+	R_VertexAttribPointer (0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), NULL);
+	R_GenBuffers (1, &sun_skyibo);
+	GL_BindBuffer (GL_ELEMENT_ARRAY_BUFFER, sun_skyibo);
+	R_BufferData (GL_ELEMENT_ARRAY_BUFFER, n * sizeof(unsigned int), idx, GL_STATIC_DRAW);
+	R_BindVertexArray (0);
+	GL_BindBuffer (GL_ARRAY_BUFFER, 0);
+	free (v);
+	free (idx);
+	sun_nskyverts = n;
+}
+
+static void SUN_FreeRuns (void)
+{
+	SUN_FreeSky ();
+	free (sun_list);
+	free (sun_uv);
+	free (sun_counts);
+	free ((void *)sun_offsets);
+	sun_list = NULL;
+	sun_uv = NULL;
+	sun_counts = NULL;
+	sun_offsets = NULL;
+	sun_nlist = 0;
+	sun_model = NULL;
+}
+
+/* The world's casters (SH_Caster), in index order so neighbours merge. */
+static qboolean SUN_EnsureList (void)
+{
+	qmodel_t	*m = cl.worldmodel;
+	int		i, k;
+
+	if (sun_model == m && sun_list)
+		return true;
+	SUN_FreeRuns ();
+	sun_list = (int *) malloc (m->numsurfaces * sizeof(int));
+	sun_uv = (float *) malloc (m->numsurfaces * 4 * sizeof(float));
+	sun_counts = (GLsizei *) malloc (m->numsurfaces * sizeof(GLsizei));
+	sun_offsets = (const void **) malloc (m->numsurfaces * sizeof(void *));
+	if (!sun_list || !sun_uv || !sun_counts || !sun_offsets)
+	{
+		SUN_FreeRuns ();
+		return false;
+	}
+	for (i = 0; i < m->nummodelsurfaces; i++)
+	{
+		k = m->firstmodelsurface + i;
+		if (SH_Caster (&m->surfaces[k]))
+			sun_list[sun_nlist++] = k;
+	}
+	qsort (sun_list, sun_nlist, sizeof(int), SH_CompareFirstIndex);
+	sun_uvL[0] = sun_uvL[1] = sun_uvL[2] = 0.0f;
+	SUN_BuildSky (m);
+	sun_model = m;
+	return true;
+}
+
+/* Each caster's extent across the sun's axes, from its box: once per
+ * direction (a map's sun does not move; r_rtsun may). */
+static void SUN_ProjectList (const float L[3])
+{
+	float	u[3], v[3];
+	int	i, j;
+
+	if (!memcmp (sun_uvL, L, sizeof(sun_uvL)))
+		return;
+	SUN_Basis (L, u, v);
+	for (i = 0; i < sun_nlist; i++)
+	{
+		const float	*b = &sh_sbox[sun_list[i] * 6];
+		float		*o = &sun_uv[i * 4];
+
+		o[0] = o[2] = 1e30f;
+		o[1] = o[3] = -1e30f;
+		for (j = 0; j < 8; j++)
+		{
+			float x = (j & 1) ? b[3] : b[0], y = (j & 2) ? b[4] : b[1], z = (j & 4) ? b[5] : b[2];
+			float pu = x * u[0] + y * u[1] + z * u[2], pv = x * v[0] + y * v[1] + z * v[2];
+			o[0] = q_min (o[0], pu);
+			o[1] = q_max (o[1], pu);
+			o[2] = q_min (o[2], pv);
+			o[3] = q_max (o[3], pv);
+		}
+	}
+	memcpy (sun_uvL, L, sizeof(sun_uvL));
+}
+
+/* The casters whose extent meets the square of half-width R round (cu, cv)
+ * -- a caster outside it can shadow nothing in it, the rays being parallel
+ * -- as merged index runs; returns how many. */
+static int SUN_BuildRuns (float cu, float cv, float R)
+{
+	int	i, n = 0, first = 0, len = 0;
+
+	for (i = 0; i < sun_nlist; i++)
+	{
+		const float		*o = &sun_uv[i * 4];
+		const msurface_t	*s;
+
+		if (o[1] < cu - R || o[0] > cu + R || o[3] < cv - R || o[2] > cv + R)
+			continue;
+		s = &sun_model->surfaces[sun_list[i]];
+		if (len && s->vbo_firstindex == first + len)
+		{
+			len += s->vbo_numtris * 3;
+			continue;
+		}
+		if (len)
+		{
+			sun_counts[n] = len;
+			sun_offsets[n++] = (const void *)((intptr_t)first * (intptr_t)sizeof(unsigned int));
+		}
+		first = s->vbo_firstindex;
+		len = s->vbo_numtris * 3;
+	}
+	if (len)
+	{
+		sun_counts[n] = len;
+		sun_offsets[n++] = (const void *)((intptr_t)first * (intptr_t)sizeof(unsigned int));
+	}
+	return n;
+}
+
+static void SUN_FreeTexture (void)
+{
+	if (sun_n > 0 && sun_fbos[0])
+		R_DeleteFramebuffers (sun_n, sun_fbos);
+	memset (sun_fbos, 0, sizeof(sun_fbos));
+	if (sun_tex)
+		R_DeleteTextures (1, &sun_tex);
+	sun_tex = 0;
+	sun_res = sun_n = 0;
+	memset (sun_c, 0, sizeof(sun_c));
+}
+
+/* A depth 2D array set up for a sampler2DArrayShadow. */
+static void SUN_TexParams (GLuint t, GLint filter)
+{
+	R_TexParameteri (GL_TEXTURE_2D_ARRAY, t, GL_TEXTURE_BASE_LEVEL, 0);
+	R_TexParameteri (GL_TEXTURE_2D_ARRAY, t, GL_TEXTURE_MAX_LEVEL, 0);
+	R_TexSetFilter (GL_TEXTURE_2D_ARRAY, t, filter, filter);
+	R_TexSetWrap (GL_TEXTURE_2D_ARRAY, t, GL_CLAMP_TO_EDGE);
+	R_TexParameteri (GL_TEXTURE_2D_ARRAY, t, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+	R_TexParameteri (GL_TEXTURE_2D_ARRAY, t, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+}
+
+static qboolean SUN_EnsureTexture (int n, int res)
+{
+	GLuint	prevfbo;
+	GLenum	status = GL_FRAMEBUFFER_COMPLETE, none = GL_NONE;
+	GLint	maxsize = 0;
+	int	i;
+
+	maxsize = R_MaxCubeMapSize ();	/* no larger than a 2D one, and -gpu answers it */
+	if (maxsize > 0 && res > maxsize)
+		res = maxsize;
+	if (sun_tex && (res != sun_res || n != sun_n))
+		SUN_FreeTexture ();
+	if (sun_tex)
+		return true;
+	R_GenTextures (1, &sun_tex);
+	R_BindTextureForEdit (GL_TEXTURE_2D_ARRAY, sun_tex);
+	R_TexImage3D (GL_TEXTURE_2D_ARRAY, sun_tex, 0, GL_DEPTH_COMPONENT16,
+		      res, res, n, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, NULL);
+	SUN_TexParams (sun_tex, GL_LINEAR);
+	R_BindTextureForEdit (GL_TEXTURE_2D_ARRAY, 0);
+	sun_res = res;
+	sun_n = n;
+
+	prevfbo = R_FramebufferBinding (GL_FRAMEBUFFER_BINDING);
+	R_GenFramebuffers (n, sun_fbos);
+	for (i = 0; i < n && status == GL_FRAMEBUFFER_COMPLETE; i++)
+	{
+		R_BindFramebuffer (GL_FRAMEBUFFER, sun_fbos[i]);
+		R_DrawBuffers (1, &none);
+		R_FramebufferTextureLayer (GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, sun_tex, 0, i);
+		status = R_CheckFramebufferStatus (GL_FRAMEBUFFER);
+	}
+	R_BindFramebuffer (GL_FRAMEBUFFER, prevfbo);
+	if (status != GL_FRAMEBUFFER_COMPLETE)
+	{
+		Con_Printf ("Sun shadows: disabled, the %dx%d depth array is not renderable here (0x%x)\n",
+			    res, res, (unsigned int)status);
+		SUN_FreeTexture ();
+		return false;
+	}
+	if (developer.integer >= 2)
+		Con_SafePrintf ("Sun shadows: %d cascades of %dx%d\n", n, res, res);
+	return true;
+}
+
+/* A 1x1 one-layer depth array at 1.0, for SUNSHADOW_TMU on a frame with no
+ * sun: GL validates every sampler at every draw (#526).  GL only, as
+ * SH_NoneTexture: -gpu takes no depth upload, and fills the empty slot with
+ * its own 2D-array shadow placeholder (rg_resource.c). */
+static GLuint SUN_NoneTexture (void)
+{
+	static const unsigned short far_depth[2] = { 0xFFFF, 0xFFFF };
+
+	if (sun_none)
+		return sun_none;
+	R_GenTextures (1, &sun_none);
+	R_BindTextureForEdit (GL_TEXTURE_2D_ARRAY, sun_none);
+	R_TexImage3D (GL_TEXTURE_2D_ARRAY, sun_none, 0, GL_DEPTH_COMPONENT16,
+		      1, 1, 1, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, far_depth);
+	SUN_TexParams (sun_none, GL_NEAREST);
+	R_BindTextureForEdit (GL_TEXTURE_2D_ARRAY, 0);
+	return sun_none;
+}
+
+/* This frame's sun: fills the block's sun half and marks the cascades the
+ * view has moved.  After SH_Select (which clears nothing of it). */
+static void SUN_Prepare (void)
+{
+	float	tosun[3], color[3], as, L[3], eye[3], tx, ty, farz, dmin = 1e30f, dmax = -1e30f;
+	float	tex[16], model[16], vp[16], kz, key[4], texel;
+	int	n = r_rtsun_cascades.integer, res = r_rtsun_resolution.integer, i, c;
+	const qmodel_t *w = cl.worldmodel;
+
+	sun_on = false;
+	sun_draw = 0;
+	if (n <= 0 || !R_RTLights_Sun (tosun, color, &as))
+		return;
+	if (n > SUN_MAX_CASCADES)
+		n = SUN_MAX_CASCADES;
+	res = res < 128 ? 128 : res > 4096 ? 4096 : res;
+	if (!SUN_EnsureList () || !SUN_EnsureTexture (n, res))
+		return;
+
+	for (i = 0; i < 3; i++)
+	{
+		L[i] = -tosun[i];
+		eye[i] = r_origin[i];
+	}
+	SUN_ProjectList (L);
+	for (i = 0; i < 8; i++)
+	{
+		float d = ((i & 1) ? w->maxs[0] : w->mins[0]) * L[0] +
+			  ((i & 2) ? w->maxs[1] : w->mins[1]) * L[1] +
+			  ((i & 4) ? w->maxs[2] : w->mins[2]) * L[2];
+		dmin = q_min (dmin, d);
+		dmax = q_max (dmax, d);
+	}
+	/* Whole units, so a map's cascades key the same every frame. */
+	dmin = floorf (dmin) - 16.0f;
+	dmax = ceilf (dmax) + 16.0f;
+	farz = r_rtsun_distance.value;
+	if (farz <= 0.0f)
+	{
+		vec3_t	d;
+		VectorSubtract (w->maxs, w->mins, d);
+		farz = VectorLength (d);
+	}
+	farz = q_max (farz, SUN_NEAR * 4.0f);
+	tx = tanf (r_refdef.fov_x * (float)(M_PI / 360.0));
+	ty = tanf (r_refdef.fov_y * (float)(M_PI / 360.0));
+
+	for (c = 0; c < n; c++)
+	{
+		suncascade_t	*sc = &sun_c[c];
+		float		split = SUN_Split (c, n, farz);
+
+		texel = SUN_Cascade (L, eye, tx, ty, split, dmin, dmax, sun_res,
+				     model, vp, tex, &kz, key);
+		memcpy (sh_block.sunvp[c], tex, sizeof(tex));
+		sh_block.sunsplit[c] = split;
+		sh_block.suntexel[c] = texel;
+		if (!sc->valid || !r_shadow_cache.integer || sc->res != sun_res ||
+		    memcmp (sc->key, key, sizeof(key)) || memcmp (sc->L, L, sizeof(L)))
+		{
+			sc->valid = true;
+			sc->res = sun_res;
+			memcpy (sc->key, key, sizeof(key));
+			memcpy (sc->L, L, sizeof(L));
+			memcpy (sc->model, model, sizeof(model));
+			memcpy (sc->vp, vp, sizeof(vp));
+			sc->kz = kz;
+			sun_draw |= 1 << c;
+		}
+	}
+	sh_block.sundir[0] = tosun[0];
+	sh_block.sundir[1] = tosun[1];
+	sh_block.sundir[2] = tosun[2];
+	sh_block.sundir[3] = 1.0f;
+	sh_block.suncolor[0] = color[0];
+	sh_block.suncolor[1] = color[1];
+	sh_block.suncolor[2] = color[2];
+	sh_block.suncolor[3] = as;
+	sh_block.sunparams[0] = (float)n;
+	sh_block.sunparams[1] = SUN_BIAS_UNITS * r_shadow_bias.value * sun_c[0].kz;
+	sh_block.sunparams[2] = SUN_NORMAL_TEXELS * r_shadow_bias.value;
+	sun_on = true;
+}
+
+/* The cascades SUN_Prepare marked, inside R_Shadow_Draw's saved state.
+ *
+ * light.exe lit a luxel with the sun when the ray toward it reached a SKY
+ * face; a ray that met solid was dark, whether or not a face bounded that
+ * solid (a brush touching the sky or the void has no face there).  So a
+ * cascade starts dark everywhere (depth 0), the sky faces open their
+ * columns (depth SUN_OPEN, beyond every receiver), and then the nearest
+ * caster in each column is kept (GL_LESS).  The world and the casters are
+ * drawn both sides, sshadow_frag pushing the side turned to the sun back, as
+ * the cube maps are. */
+#define SUN_OPEN	0.9999f
+static void SUN_Draw (void)
+{
+	r_shadowpass_t	pass;
+	float		zero = 0.0f;
+	int		c, runs, i;
+
+	R_SetViewport (0, 0, sun_res, sun_res);
+	memset (&pass, 0, sizeof(pass));
+	for (c = 0; c < sun_n; c++)
+	{
+		if (!(sun_draw & (1 << c)))
+			continue;
+		R_BindFramebuffer (GL_FRAMEBUFFER, sun_fbos[c]);
+		R_ClearBufferfv (GL_DEPTH, 0, &zero);
+		memcpy (pass.vp, sun_c[c].vp, sizeof(pass.vp));
+		pass.light[0] = sun_c[c].kz;
+		if (sun_nskyverts > 0)
+		{
+			/* the sky at SUN_OPEN: the depth row zeroed, a constant */
+			memcpy (pass.model, sun_c[c].model, sizeof(pass.model));
+			for (i = 0; i < 3; i++)
+				pass.model[i * 4 + 2] = 0.0f;
+			pass.model[14] = SUN_OPEN / sun_c[c].kz;
+			SH_Pass (&pass);
+			R_SetDepthFunc (GL_ALWAYS);
+			R_BindVertexArray (sun_skyvao);
+			R_DrawElements (GL_TRIANGLES, sun_nskyverts, GL_UNSIGNED_INT, NULL);
+			R_SetDepthFunc (GL_LESS);
+			R_BindVertexArray (world_vao);
+		}
+		memcpy (pass.model, sun_c[c].model, sizeof(pass.model));
+		SH_Pass (&pass);
+		runs = SUN_BuildRuns (sun_c[c].key[0], sun_c[c].key[1], sun_c[c].key[2]);
+		if (runs > 0)
+			R_MultiDrawElements (GL_TRIANGLES, sun_counts, GL_UNSIGNED_INT, sun_offsets, runs);
+		sun_frame_draws++;
+	}
+	sun_draw = 0;
+}
+
 void R_Shadow_Prepare (void)
 {
 	memset (&sh_block, 0, sizeof(sh_block));
@@ -1692,6 +2279,12 @@ void R_Shadow_Prepare (void)
 	{
 		SH_Select ();
 	}
+	sun_frame_draws = 0;
+	if (!sh_failed && R_LightCluster_Available () && world_vao && cl.worldmodel &&
+	    SH_BuildPrograms () && SH_EnsureSurfaces ())
+		SUN_Prepare ();
+	else
+		sun_on = false;
 }
 
 void R_Shadow_Draw (void)
@@ -1699,7 +2292,7 @@ void R_Shadow_Draw (void)
 	shstate_t	saved;
 	int		i;
 
-	if (sh_ndraws > 0)
+	if (sh_ndraws > 0 || (sun_on && sun_draw))
 	{
 		SH_SaveState (&saved);
 		SH_PassState ();
@@ -1712,6 +2305,12 @@ void R_Shadow_Draw (void)
 			GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 3, 0);
 			GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 4, 0);
 		}
+		if (sun_on && sun_draw)
+		{
+			R_UseProgram (sh_prog);
+			R_BindVertexArray (world_vao);
+			SUN_Draw ();
+		}
 		SH_RestoreState (&saved);
 		sh_ndraws = 0;
 	}
@@ -1719,6 +2318,8 @@ void R_Shadow_Draw (void)
 	 * own shadow placeholder fills the slot, with its D32 fallback. */
 	R_BindTextureTarget (DLSHADOW_TMU, GL_TEXTURE_CUBE_MAP_ARRAY,
 			     sh_frame_maps > 0 ? sh_tex : SH_GPU () ? 0 : SH_NoneTexture ());
+	R_BindTextureTarget (SUNSHADOW_TMU, GL_TEXTURE_2D_ARRAY,
+			     sun_on ? sun_tex : SH_GPU () ? 0 : SUN_NoneTexture ());
 
 #ifdef USE_SDL_GPU
 	/* The same upload for the backend: every draw from here on pushes this
@@ -1750,6 +2351,8 @@ void R_Shadow_InitProgram (GLuint program)
 	{
 		loc = R_ProgramSamplerLoc (program, "u_dlshadowmap");
 		R_ProgramSamplerUnit (program, loc, "u_dlshadowmap", DLSHADOW_TMU);
+		loc = R_ProgramSamplerLoc (program, "u_sunshadowmap");
+		R_ProgramSamplerUnit (program, loc, "u_sunshadowmap", SUNSHADOW_TMU);
 		return;
 	}
 #endif
@@ -1771,6 +2374,8 @@ void R_Shadow_InitProgram (GLuint program)
 	}
 	loc = R_ProgramSamplerLoc (program, "u_dlshadowmap");
 	R_ProgramSamplerUnit (program, loc, "u_dlshadowmap", DLSHADOW_TMU);
+	loc = R_ProgramSamplerLoc (program, "u_sunshadowmap");
+	R_ProgramSamplerUnit (program, loc, "u_sunshadowmap", SUNSHADOW_TMU);
 }
 
 void R_Shadow_DrawDebug (void)
@@ -1836,7 +2441,9 @@ static void R_ShadowInfo_f (void)
 void R_Shadow_NewMap (void)
 {
 	memset (sh_slots, 0, sizeof(sh_slots));
+	memset (sun_c, 0, sizeof(sun_c));
 	SH_FreeSurfaces ();
+	SUN_FreeRuns ();
 }
 
 void R_Shadow_Shutdown (void)
@@ -1848,9 +2455,15 @@ void R_Shadow_Shutdown (void)
 	if (sh_dbgvao) { R_DeleteVertexArrays (1, &sh_dbgvao); sh_dbgvao = 0; }
 	if (sh_ubo) { GL_ForgetBuffer (sh_ubo); R_DeleteBuffers (1, &sh_ubo); sh_ubo = 0; }
 	SH_FreeTexture ();
+	SUN_FreeTexture ();
+	SUN_FreeRuns ();
 	if (sh_none)
 		R_DeleteTextures (1, &sh_none);
 	sh_none = 0;
+	if (sun_none)
+		R_DeleteTextures (1, &sun_none);
+	sun_none = 0;
+	sun_on = false;
 	sh_failed = false;
 }
 
@@ -1878,6 +2491,9 @@ void R_Shadow_Init (void)
 	Cvar_RegisterVariable (&r_rtworld_shadows);
 	Cvar_RegisterVariable (&r_rtworld_shadow_maps);
 	Cvar_RegisterVariable (&r_rtworld_shadow_updates);
+	Cvar_RegisterVariable (&r_rtsun_cascades);
+	Cvar_RegisterVariable (&r_rtsun_resolution);
+	Cvar_RegisterVariable (&r_rtsun_distance);
 #ifndef USE_GLES
 	Cmd_AddCommand ("r_shadowinfo", R_ShadowInfo_f);
 #endif

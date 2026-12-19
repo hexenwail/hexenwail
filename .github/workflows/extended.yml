@@ -375,6 +375,9 @@ jobs:
       - name: The map's lights cast shadows through the cube maps
         run: python3 tools/test_rtlights_shadow.py
 
+      - name: The sun casts shadows through its cascades
+        run: python3 tools/test_rtsun.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

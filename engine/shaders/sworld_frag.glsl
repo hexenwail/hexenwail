@@ -41,6 +41,13 @@
 #include "world.inc"
 #include "fog.inc"
 
+/* The sun's cascades (#158 slice 4; world_dlight.inc SunTerm), desktop only,
+ * and never in the reflective-water OIT twin: that stage already uses all 16
+ * of SDL_GPU's sampler slots.  There the sun adds nothing. */
+#if !defined(GL_ES) && !(defined(WATER_REFLECTION) && defined(OIT))
+#define SUNSHADOW
+#endif
+
 FRAG_TEX(0) uniform sampler2D u_texture0;   /* diffuse */
 FRAG_TEX(1) uniform sampler2D u_texture1;   /* lightmap atlas */
 FRAG_TEX(2) uniform sampler2D u_texture2;   /* fullbright mask (uhexen2-sjvf) */
@@ -71,8 +78,8 @@ FRAG_TEX(10) uniform highp samplerCubeArrayShadow u_dlshadowmap;
  * TEXEFF variant (gl_shader.c GLSL_TEXEFF, chosen per view while r_shiny or
  * r_rusty is on), so with the effects off the GPU runs the stage as it was.
  * Never in the OIT twin: jsHexen2 draws neither on a translucent surface, and
- * that stage already uses 15 of SDL_GPU's 16 sampler slots.  After the
- * desktop block, so the Vulkan numbering stays dense (0..12). */
+ * that stage already uses 16 of SDL_GPU's 16 sampler slots.  After the
+ * desktop block, so the Vulkan numbering stays dense (0..12, the sun 13). */
 #ifdef TEXEFF
 FRAG_TEX(11) uniform sampler2D u_shinytex;
 FRAG_TEX(12) uniform sampler2D u_rustytex;
@@ -91,8 +98,18 @@ FRAG_IN(7) flat in float v_surface;
 #ifdef WATER_REFLECTION
 FRAG_TEX(11) uniform sampler2D u_watertex;
 #endif
+/* After every variant's own samplers, so theirs keep their numbers. */
+#ifdef SUNSHADOW
+#if defined(TEXEFF)
+FRAG_TEX(13) uniform highp sampler2DArrayShadow u_sunshadowmap;
+#elif defined(WATER_REFLECTION)
+FRAG_TEX(12) uniform highp sampler2DArrayShadow u_sunshadowmap;
+#else
+FRAG_TEX(11) uniform highp sampler2DArrayShadow u_sunshadowmap;
+#endif
+#endif
 #ifdef OIT
-#ifdef WATER_REFLECTION
+#if defined(WATER_REFLECTION) || defined(SUNSHADOW)
 #define OIT_TEX0 12
 #else
 #define OIT_TEX0 11
@@ -116,6 +133,18 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "waterreflect.inc"
 #endif
 #ifndef GL_ES
+/* One past the samplers and u_lightgrid's storage texture */
+#ifdef SUNSHADOW
+#ifdef WATER_REFLECTION
+#define LIGHTGRID_SSBO_SLOT 14
+#else
+#ifdef TEXEFF
+#define LIGHTGRID_SSBO_SLOT 15
+#else
+#define LIGHTGRID_SSBO_SLOT 13
+#endif
+#endif
+#else
 #ifdef WATER_REFLECTION
 #define LIGHTGRID_SSBO_SLOT 13
 #else
@@ -123,6 +152,7 @@ FRAG_OUT(0) out vec4 fragColor;
 #define LIGHTGRID_SSBO_SLOT 14
 #else
 #define LIGHTGRID_SSBO_SLOT 12
+#endif
 #endif
 #endif
 #include "lightgrid.inc"

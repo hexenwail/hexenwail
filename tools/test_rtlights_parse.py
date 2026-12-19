@@ -98,11 +98,11 @@ int main (int argc, char **argv)
 		char *ents = slurp (stdin);
 		rtworld_t w;
 		int i, n = RTL_ParseEntities (ents, lit, lights, max, &w);
-		printf ("W %d %d %d %d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n",
+		printf ("W %d %d %d %d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n",
 			n, w.numentities, w.overflow, w.flags, w.numsuns, w.minlight,
 			w.minlight_color[0], w.minlight_color[1], w.minlight_color[2],
 			w.sunlight, w.sun_color[0], w.sun_color[1], w.sun_color[2],
-			w.sun_dir[0], w.sun_dir[1], w.sun_dir[2]);
+			w.sun_dir[0], w.sun_dir[1], w.sun_dir[2], w.sun_anglescale);
 		for (i = 0; i < n; i++)
 		{
 			const rtlight_t *l = &lights[i];
@@ -122,7 +122,7 @@ int main (int argc, char **argv)
 FIELDS = ["entnum", "classname", "ox", "oy", "oz", "light", "radius", "style", "flags",
           "r", "g", "b", "sx", "sy", "sz", "spotcos", "anglescale", "formula", "atten"]
 WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr", "mg", "mb",
-           "sunlight", "sr", "sg", "sb", "dx", "dy", "dz"]
+           "sunlight", "sr", "sg", "sb", "dx", "dy", "dz", "sas"]
 
 SPOT, COLORED, TORCH, DARK = 1, 2, 4, 8
 RTW_SUN, RTW_MINLIGHT, RTW_EXTRAS, RTW_MODERN = 1, 2, 4, 8
@@ -340,7 +340,15 @@ def check_rules(exe):
            dx=0, dy=math.cos(math.radians(-30)), dz=math.sin(math.radians(-30)))
     w, L = run_parse(exe, ent(("classname", "worldspawn"), ("_sunlight", "80"))
                      + ent(("classname", "light"), ("_sun", "1"), ("light", "150")))
-    expect("worldspawn sun first", w, n=0, numsuns=1, sunlight=80, dz=-1)
+    expect("worldspawn sun first", w, n=0, numsuns=1, sunlight=80, dz=-1, sas=0.5)
+    w, L = run_parse(exe, ent(("classname", "worldspawn"), ("_anglescale", "0.2"))
+                     + ent(("classname", "light"), ("_sun", "1"), ("light", "150"), ("_anglescale", "0.9")))
+    expect("a _sun light's own _anglescale is the sun's", w, sunlight=150, sas=0.9)
+    w, L = run_parse(exe, ent(("classname", "worldspawn"), ("_anglescale", "0.2"))
+                     + ent(("classname", "light"), ("_sun", "1"), ("light", "150")))
+    expect("else worldspawn's", w, sunlight=150, sas=0.2)
+    w, L = run_parse(exe, ent(("classname", "worldspawn"), ("_sunlight", "80"), ("_anglesense", "3")))
+    expect("clamped", w, sunlight=80, sas=1)
     w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("_sun", "1"), ("light", "150")))
     expect("_sun alone makes the lump modern; no aim is straight down", w, n=0, numsuns=1,
            sunlight=150, flags=RTW_SUN | RTW_MODERN, dx=0, dy=0, dz=-1)
@@ -488,6 +496,7 @@ def oracle(text, lit, maxl=2048):
         i += 1
         ents.append(kv)
     world = dict(minlight=0.0, sunlight=0.0, flags=0, sun=[0, 0, -1.0], sunc=[1.0] * 3, minc=[1.0] * 3)
+    sun_as = None
     world_as = 0.5
 
     def cscale(c):
@@ -615,6 +624,7 @@ def oracle(text, lit, maxl=2048):
                     world["sun"] = aim
                 if e["color"]:
                     world["sunc"] = cscale(e["color"])
+                sun_as = e["anglescale"]
             continue
         if len(out) >= maxl:
             over += 1
@@ -648,6 +658,8 @@ def oracle(text, lit, maxl=2048):
             L["spotcos"] = math.cos(math.radians(half))
             L["flags"] |= SPOT
         out.append(L)
+    a = sun_as if sun_as is not None and sun_as >= 0 else world_as
+    world["sas"] = min(1.0, max(0.0, a))
     if world["sunlight"]:
         world["flags"] |= RTW_SUN
     if world["minlight"]:
@@ -666,7 +678,7 @@ def compare(exe, text, lit, label):
         raise Fail("%s: world flags %d, oracle %d" % (label, w["flags"], ow["flags"]))
     for k, v in (("minlight", ow["minlight"]), ("sunlight", ow["sunlight"]),
                  ("dx", ow["sun"][0]), ("dy", ow["sun"][1]), ("dz", ow["sun"][2]),
-                 ("sr", ow["sunc"][0]), ("mb", ow["minc"][2])):
+                 ("sr", ow["sunc"][0]), ("mb", ow["minc"][2]), ("sas", ow["sas"])):
         if not close(w[k], v):
             raise Fail("%s: world %s %s, oracle %s" % (label, k, w[k], v))
     for c, o in zip(L, oL):
@@ -796,6 +808,10 @@ def check_pins(texts):
 
 
 MUTANTS = [
+    (PARSE_C, "the sun ignores its _sun light's _anglescale", "\t\t\t\tsun_anglescale = e->anglescale;\n", ""),
+    (PARSE_C, "the sun's anglescale unclamped",
+     "world->sun_anglescale = RTL_Clamp01 (sun_anglescale >= 0.0f ? sun_anglescale : world_anglescale);",
+     "world->sun_anglescale = (sun_anglescale >= 0.0f ? sun_anglescale : world_anglescale);"),
     (PARSE_C, "default 300 dropped",
      "if (e->light == 0.0f)\n\t\t\te->light = RTL_DEFAULT_LIGHT;", "if (0)\n\t\t\te->light = RTL_DEFAULT_LIGHT;"),
     (PARSE_C, "an exact light key does not win", "\t\tif (!e->haslight)\n", "\t\tif (1)\n"),
