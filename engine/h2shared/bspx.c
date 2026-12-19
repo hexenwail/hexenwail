@@ -157,3 +157,130 @@ void BSPX_RGBToMono (const unsigned char *rgb, unsigned char *mono, long numsamp
 		mono[i] = m;
 	}
 }
+
+/* A lump of exactly count * each bytes, or NULL; *bad says it was there but
+ * the wrong size.  count * each is formed in 64 bits: a BSP2 face count times
+ * 40 passes 2^31. */
+static const unsigned char *BSPX_SizedLump (const bspx_t *bx, const char *name,
+					    long long count, long long each, int *bad)
+{
+	long			size;
+	const unsigned char	*p = BSPX_FindLump (bx, name, &size);
+
+	*bad = 0;
+	if (!p)
+		return NULL;
+	if (count <= 0 || (long long)size != count * each)
+	{
+		*bad = 1;
+		return NULL;
+	}
+	return p;
+}
+
+/* The styles lumps hold a whole number of styles a face, at least one. */
+static const unsigned char *BSPX_StylesLump (const bspx_t *bx, const char *name, long long count,
+					     int bytes, int *perface, int *bad)
+{
+	long			size;
+	const unsigned char	*p = BSPX_FindLump (bx, name, &size);
+
+	*bad = 0;
+	if (!p)
+		return NULL;
+	if (count <= 0 || size % (count * bytes) || size / (count * bytes) > 255)
+	{
+		*bad = 1;
+		return NULL;
+	}
+	*perface = (int)(size / (count * bytes));
+	return p;
+}
+
+int BSPX_LightmapLumps (const bspx_t *bx, long numfaces, bspx_lmlumps_t *lm)
+{
+	int	mask = 0, bad, perface = 0;
+
+	memset (lm, 0, sizeof(*lm));
+	lm->offsets = BSPX_SizedLump (bx, "LMOFFSET", numfaces, 4, &bad);
+	if (bad)
+		mask |= BSPX_BAD_LMOFFSET;
+	lm->styles = BSPX_StylesLump (bx, "LMSTYLE16", numfaces, 2, &perface, &bad);
+	if (bad)
+		mask |= BSPX_BAD_LMSTYLE;
+	if (lm->styles)
+		lm->stylebytes = 2;
+	else
+	{
+		lm->styles = BSPX_StylesLump (bx, "LMSTYLE", numfaces, 1, &perface, &bad);
+		if (bad)
+			mask |= BSPX_BAD_LMSTYLE;
+		if (lm->styles)
+			lm->stylebytes = 1;
+	}
+	lm->stylesperface = lm->styles ? perface : 0;
+	lm->shifts = BSPX_SizedLump (bx, "LMSHIFT", numfaces, 1, &bad);
+	if (bad)
+	{
+		mask |= BSPX_BAD_LMSHIFT;
+		lm->offsets = NULL;
+		lm->styles = NULL;
+		lm->stylebytes = lm->stylesperface = 0;
+	}
+	lm->decoupled = BSPX_SizedLump (bx, "DECOUPLED_LM", numfaces, BSPX_DECOUPLED_SIZE, &bad);
+	if (bad)
+		mask |= BSPX_BAD_DECOUPLED;
+	return mask;
+}
+
+void BSPX_FaceLightmap (const bspx_lmlumps_t *lm, long face, int lightofs, bspx_facelm_t *out)
+{
+	int	i, j;
+
+	memset (out, 0, sizeof(*out));
+	out->shift = 4;
+	out->lightofs = lightofs;
+
+	if (lm->decoupled)
+	{
+		const unsigned char	*d = lm->decoupled + (long long)face * BSPX_DECOUPLED_SIZE;
+		unsigned int		ofs = BSPX_ReadU32 (d + 4);
+
+		out->shift = BSPX_LM_DECOUPLED;
+		out->size[0] = BSPX_ReadU16 (d);
+		out->size[1] = BSPX_ReadU16 (d + 2);
+		out->lightofs = ofs == 0xffffffffu ? -1 : (long long)ofs;
+		for (i = 0; i < 2; i++)
+			for (j = 0; j < 4; j++)
+				out->vecs[i][j] = BSPX_ReadFloat (d + 8 + (i * 4 + j) * 4);
+	}
+	else
+	{
+		if (lm->shifts)
+			out->shift = lm->shifts[face];
+		if (lm->offsets)
+			out->lightofs = (int)BSPX_ReadU32 (lm->offsets + (long long)face * 4);
+	}
+
+	if (lm->styles)
+	{
+		const unsigned char	*p = lm->styles +
+			(long long)face * lm->stylesperface * lm->stylebytes;
+		int			ended = 0;
+
+		out->hasstyles = 1;
+		for (i = 0; i < 4; i++)
+		{
+			unsigned int	st = 255;
+
+			if (!ended && i < lm->stylesperface)
+				st = lm->stylebytes == 2 ? BSPX_ReadU16 (p + i * 2) : p[i];
+			if (st >= 255)
+			{
+				st = 255;
+				ended = 1;
+			}
+			out->styles[i] = (unsigned char)st;
+		}
+	}
+}

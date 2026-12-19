@@ -210,6 +210,106 @@ static void IndirectColour (void)
 	CHECK (R_AddLightProbe (centre, 0) == 0);
 }
 
+/* BSPX lightmap geometry (#1304 L4).  The floor's 16x16 square, lit three
+ * ways that must agree: an LMSHIFT 3 face (a luxel every 8 texture units,
+ * 3x3 of them), and a DECOUPLED_LM face whose axes say the same thing; and a
+ * DECOUPLED_LM face describing the vanilla 2x2 lightmap, which must find the
+ * luxels the vanilla face does. */
+static byte samples3[3 * 3 * 3];
+static msurflm_t lm_shift3, lm_dec3, lm_dec16;
+
+static void BSPXFace (int which)
+{
+	InitWorld ();
+	cl.worldmodel = &world;
+	world.lightdata = samples3;
+	faces[0].samples = samples3;
+	faces[1].samples = NULL;	/* the step is not under these probes */
+	nodes[0].children[0] = &air;
+	world.numsurfaces = world.nummodelsurfaces = 1;
+	if (which == 3)
+	{	/* LMSHIFT 3: texturemins and extents at an 8-unit grid */
+		lm_shift3.shift = 3;
+		lm_shift3.size[0] = lm_shift3.size[1] = 3;
+		faces[0].lm = &lm_shift3;
+	}
+	else if (which == -3)
+	{	/* u = (x - 16 - -16) / 8, v = (y + 16 - 16) / 8 */
+		memset (&lm_dec3, 0, sizeof(lm_dec3));
+		lm_dec3.decoupled = true;
+		lm_dec3.size[0] = lm_dec3.size[1] = 3;
+		lm_dec3.vecs[0][0] = lm_dec3.vecs[1][1] = 0.125f;
+		lm_dec3.unitsper[0] = lm_dec3.unitsper[1] = 8;
+		faces[0].lm = &lm_dec3;
+	}
+	else if (which == -16)
+	{
+		memset (&lm_dec16, 0, sizeof(lm_dec16));
+		lm_dec16.decoupled = true;
+		lm_dec16.size[0] = lm_dec16.size[1] = 2;
+		lm_dec16.vecs[0][0] = lm_dec16.vecs[1][1] = 0.0625f;
+		lm_dec16.unitsper[0] = lm_dec16.unitsper[1] = 16;
+		faces[0].lm = &lm_dec16;
+	}
+}
+
+static float LightAt (float x, float y)
+{
+	const vec3_t p = {x, y, 8};
+	R_LightPointColor ((float *)p, NULL);
+	return lightcolor[0];
+}
+
+static void BSPXGeometry (void)
+{
+	const vec3_t start = {4,7,8}, end = {4,7,-8};
+	const vec3_t edge = {16,16,8}, edge_end = {16,16,-8};
+	int i, vds, vdt;
+
+	for (i = 0; i < 27; i++)
+		samples3[i] = (byte)(10 * (i / 3) + 1);	/* luxel n reads 10n + 1 */
+	d_lightstylevalue[0] = 256;
+
+	/* the probe: vanilla, then the same lightmap described by DECOUPLED_LM */
+	BSPXFace (0);
+	nodes[0].children[1] = &solid;
+	CHECK (Trace (start, end));
+	vds = ds; vdt = dt;
+	CHECK (vds == 4 && vdt == 7);
+	BSPXFace (-16);
+	nodes[0].children[1] = &solid;
+	CHECK (Trace (start, end) && ds == vds && dt == vdt);
+	CHECK (Trace (edge, edge_end) && ds == 16 && dt == 16);	/* the last luxel is on it */
+	lm_dec16.size[0] = 1;	/* now x = 16 is a luxel past the lightmap */
+	CHECK (!Trace (edge, edge_end));
+	lm_dec16.size[0] = 2;
+	lm_dec16.vecs[0][3] = NAN;
+	CHECK (!Trace (start, end));
+
+	/* LMSHIFT 3: the same texture offset is twice as many sixteenths of a luxel */
+	BSPXFace (3);
+	nodes[0].children[1] = &solid;
+	CHECK (Trace (start, end) && ds == 2 * vds && dt == 2 * vdt);
+	BSPXFace (-3);
+	nodes[0].children[1] = &solid;
+	CHECK (Trace (start, end) && ds == 2 * vds && dt == 2 * vdt);
+
+	/* the light under a point, read with the face's own luxel rows: luxel
+	 * (s, t) is x = 8s, y = 8t on both the LMSHIFT and DECOUPLED_LM faces */
+	for (i = 3; i >= -3; i -= 6)
+	{
+		BSPXFace (i);
+		CHECK (LightAt (0, 0) == 1);		/* luxel 0 */
+		CHECK (LightAt (8, 0) == 11);		/* luxel 1 */
+		CHECK (LightAt (16, 0) == 21);		/* luxel 2, the row's last */
+		CHECK (LightAt (0, 8) == 31);		/* luxel 3: rows are 3 wide */
+		CHECK (LightAt (16, 16) == 81);		/* luxel 8, nothing read past it */
+		CHECK (LightAt (4, 0) == 6);		/* halfway between 1 and 11 */
+		CHECK (LightAt (0, 12) == 46);		/* halfway down, 31 and 61 */
+		CHECK (LightAt (17, 0) == 0);		/* off the face */
+	}
+}
+
 int main (void)
 {
 	LimitsAndCoordinates ();
@@ -217,5 +317,6 @@ int main (void)
 	OrderedCrossings ();
 	Occlusion ();
 	IndirectColour ();
+	BSPXGeometry ();
 	return failures != 0;
 }

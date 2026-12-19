@@ -130,6 +130,24 @@ typedef struct glpoly_s
 	float	verts[4][VERTEXSIZE];	// variable sized (xyz s1t1 s2t2)
 } glpoly_t;
 
+/* A face's lightmap geometry when a BSPX lump sets it (#1304), which a vanilla
+ * face does not have: its lightmap is a luxel every 16 texture units from
+ * texturemins, (extents >> 4) + 1 of them.  LMSHIFT changes the spacing to
+ * 1 << shift texture units; DECOUPLED_LM gives the face axes of its own. */
+typedef struct msurflm_s
+{
+	int		size[2];	/* luxels on each axis, 1 to MAX_SURFACE_LIGHTMAP */
+	int		shift;		/* LMSHIFT: log2 of the texture units between luxels */
+	qboolean	decoupled;	/* DECOUPLED_LM: vecs and unitsper, not shift */
+	float		vecs[2][4];	/* world -> luxels, luxel (0,0)'s centre at (0,0) */
+	float		unitsper[2];	/* world units between luxels */
+} msurflm_t;
+
+/* The lightmap's luxels across and down; the vanilla expression unchanged
+ * for every face without BSPX geometry. */
+#define SURF_LMWIDTH(s)		((s)->lm ? (s)->lm->size[0] : ((s)->extents[0] >> 4) + 1)
+#define SURF_LMHEIGHT(s)	((s)->lm ? (s)->lm->size[1] : ((s)->extents[1] >> 4) + 1)
+
 typedef struct msurface_s
 {
 	int		visframe;	// should be drawn when node is crossed
@@ -143,6 +161,7 @@ typedef struct msurface_s
 
 	int		texturemins[2];
 	int		extents[2];
+	const msurflm_t	*lm;		/* BSPX lightmap geometry, NULL for vanilla (#1304) */
 
 	int		light_s, light_t;	// gl lightmap coordinates
 

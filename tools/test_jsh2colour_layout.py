@@ -151,7 +151,7 @@ int main (void)
 		model.surfedges = dsurfedges; model.vertexes = mvertexes; model.edges = medges;
 		model.numsurfedges = model.numvertexes = n; model.numedges = n + 1;
 		model.name = "layout";
-		CalcSurfaceExtents (&s);
+		CalcSurfaceExtents (&s, 4);
 		printf ("%d %d %d %d %d %d %d %d %.9g %.9g\n", L.texmins[0], L.texmins[1], L.texsize[0], L.texsize[1],
 			s.texturemins[0] / 16, s.texturemins[1] / 16, s.extents[0] / 16, s.extents[1] / 16,
 			L.texshift[0], L.texshift[1]);
@@ -190,7 +190,7 @@ def layout_faces():
 def check_layout(ltface, call, tmp):
     tool = c_function(Path(ltface).read_text(), call.split("(")[0].strip().join(
         ("static void ", " (")))
-    engine = c_function(GL_MODEL.read_text(), "static void CalcSurfaceExtents (msurface_t *s)")
+    engine = c_function(GL_MODEL.read_text(), "static qboolean CalcSurfaceExtents (msurface_t *s, int shift)")
     src = HARNESS.replace("@TOOL@", tool).replace("@ENGINE@", engine).replace("@CALL@", call)
     (tmp / "layout.c").write_text(src)
     exe = tmp / "layout"

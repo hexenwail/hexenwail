@@ -2192,16 +2192,21 @@ static void Mod_LoadTexinfo (lump_t *l)
 ================
 CalcSurfaceExtents
 
-Fills in s->texturemins[] and s->extents[]
+Fills in s->texturemins[] and s->extents[], for a luxel every 1 << shift
+texture units (4, sixteen units, unless BSPX LMSHIFT says otherwise).  False
+when the lightmap that makes would be more than MAX_SURFACE_LIGHTMAP luxels
+across, which vanilla treats as a broken map.
 ================
 */
-static void CalcSurfaceExtents (msurface_t *s)
+static qboolean CalcSurfaceExtents (msurface_t *s, int shift)
 {
 	float	mins[2], maxs[2], val;
 	int		i, j, e;
 	mvertex_t	*v;
 	mtexinfo_t	*tex;
 	int		bmins[2], bmaxs[2];
+	const int	unit = 1 << shift;
+	qboolean	fits = true;
 
 	mins[0] = mins[1] = 9999999;	/* FIXME: change these two to FLT_MAX/-FLT_MAX */
 	maxs[0] = maxs[1] = -9999999;
@@ -2244,14 +2249,15 @@ static void CalcSurfaceExtents (msurface_t *s)
 
 	for (i = 0; i < 2; i++)
 	{
-		bmins[i] = (int) floor(mins[i]/16);
-		bmaxs[i] = (int) ceil(maxs[i]/16);
+		bmins[i] = (int) floor(mins[i]/unit);
+		bmaxs[i] = (int) ceil(maxs[i]/unit);
 
-		s->texturemins[i] = bmins[i] * 16;
-		s->extents[i] = (bmaxs[i] - bmins[i]) * 16;
-		if ( !(tex->flags & TEX_SPECIAL) && (s->extents[i]>>4)+1 > MAX_SURFACE_LIGHTMAP /* 256 */ )
-			Sys_Error ("Bad surface extents");
+		s->texturemins[i] = bmins[i] * unit;
+		s->extents[i] = (bmaxs[i] - bmins[i]) * unit;
+		if ( !(tex->flags & TEX_SPECIAL) && (s->extents[i]>>shift)+1 > MAX_SURFACE_LIGHTMAP /* 256 */ )
+			fits = false;
 	}
+	return fits;
 }
 
 
@@ -2266,7 +2272,7 @@ and no map's own offsets may make the renderer read outside what was loaded.
 Every face of the 78 retail and mission-pack maps passes.
 ================
 */
-static byte *Mod_FaceSamples (const msurface_t *s, int lightofs)
+static byte *Mod_FaceSamples (const msurface_t *s, long long lightofs)
 {
 	long long	size;	/* a TEX_SPECIAL face's extents are unbounded */
 	int	maps;
@@ -2278,14 +2284,149 @@ static byte *Mod_FaceSamples (const msurface_t *s, int lightofs)
 
 	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255; maps++)
 		;
-	size = (long long)((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1) * maps;
+	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;
 	if (lightofs < 0 || lightofs > mod_lightsamples || size > mod_lightsamples - lightofs)
 	{
-		Con_DPrintf ("%s: a face lightmap at %d runs outside the %ld light samples\n",
-			     loadmodel->name, lightofs, mod_lightsamples);
+		Con_DPrintf ("%s: a face lightmap at %ld runs outside the %ld light samples\n",
+			     loadmodel->name, (long)lightofs, mod_lightsamples);
 		return NULL;
 	}
 	return loadmodel->lightdata + (lightofs * 3);
+}
+
+/* The BSPX per-face lightmap lumps of the map being loaded (#1304 L4), and
+ * a msurflm_t a face for the faces they give a lightmap of their own. */
+static bspx_lmlumps_t	mod_lmlumps;
+static msurflm_t	*mod_facelms;
+static int		mod_lmshifted, mod_lmdecoupled, mod_lmfellback;	/* for developer 1 */
+
+#define BSPX_MAXSHIFT	8	/* 256 texture units a luxel */
+
+static void Mod_SetupBSPXLightmaps (long numfaces)
+{
+	const int	bad = BSPX_LightmapLumps (&mod_bspx, numfaces, &mod_lmlumps);
+
+	if (bad & BSPX_BAD_LMSHIFT)
+		Con_Printf ("%s: BSPX LMSHIFT is the wrong size; LMSHIFT, LMOFFSET and LMSTYLE ignored\n", loadmodel->name);
+	if (bad & BSPX_BAD_LMOFFSET)
+		Con_Printf ("%s: BSPX LMOFFSET is the wrong size; ignored\n", loadmodel->name);
+	if (bad & BSPX_BAD_LMSTYLE)
+		Con_Printf ("%s: BSPX LMSTYLE is the wrong size; ignored\n", loadmodel->name);
+	if (bad & BSPX_BAD_DECOUPLED)
+		Con_Printf ("%s: BSPX DECOUPLED_LM is the wrong size; ignored\n", loadmodel->name);
+	mod_facelms = NULL;
+	mod_lmshifted = mod_lmdecoupled = mod_lmfellback = 0;
+	if (mod_lmlumps.shifts || mod_lmlumps.decoupled)
+		mod_facelms = (msurflm_t *) Hunk_AllocName (numfaces * sizeof(msurflm_t), "faceslm");
+}
+
+/* A DECOUPLED_LM face's geometry, or false for one no lightmap can be built
+ * from: no luxels, too many, or axes that are not finite and non-zero. */
+static qboolean Mod_DecoupledGeometry (msurflm_t *lm, const bspx_facelm_t *f)
+{
+	int	i;
+
+	for (i = 0; i < 2; i++)
+	{
+		const double	len = sqrt ((double)f->vecs[i][0] * f->vecs[i][0] +
+					    (double)f->vecs[i][1] * f->vecs[i][1] +
+					    (double)f->vecs[i][2] * f->vecs[i][2]);
+
+		if (f->size[i] < 1 || f->size[i] > MAX_SURFACE_LIGHTMAP)
+			return false;
+		/* written negated so that a NaN fails */
+		if (!(len > 1e-6 && len < 1e6 && fabs (f->vecs[i][3]) < 1e9))
+			return false;
+		lm->size[i] = f->size[i];
+		lm->unitsper[i] = (float)(1.0 / len);
+		memcpy (lm->vecs[i], f->vecs[i], sizeof(lm->vecs[i]));
+	}
+	lm->shift = 0;
+	lm->decoupled = true;
+	return true;
+}
+
+/*
+=================
+Mod_FaceLighting
+
+A face's extents, styles and samples: the face's own, unless the BSPX lumps
+give it a lightmap of another scale (LMSHIFT) or on axes of its own
+(DECOUPLED_LM), as FTEQW reads them; Ironwail has neither.  A face whose
+BSPX lightmap cannot be used falls back to the face's own, which a compiler
+writes beside it unless told -novanilla.
+=================
+*/
+static void Mod_FaceLighting (msurface_t *s, long surfnum, const byte *styles, int lightofs)
+{
+	bspx_facelm_t	f;
+	msurflm_t	*lm;
+	qboolean	ok = false;
+	int		i;
+
+	for (i = 0; i < MAXLIGHTMAPS; i++)
+		s->styles[i] = styles[i];
+	s->lm = NULL;
+
+	if (!mod_lmlumps.shifts && !mod_lmlumps.offsets && !mod_lmlumps.styles && !mod_lmlumps.decoupled)
+	{
+		if (!CalcSurfaceExtents (s, 4))
+			Sys_Error ("Bad surface extents");
+		s->samples = Mod_FaceSamples (s, lightofs);
+		return;
+	}
+
+	BSPX_FaceLightmap (&mod_lmlumps, surfnum, lightofs, &f);
+	lm = mod_facelms ? &mod_facelms[surfnum] : NULL;
+	if (f.shift == BSPX_LM_DECOUPLED)
+	{
+		/* the texture-space extents stay a bound on the face, which is all
+		 * the dlight marking asks of them; the lightmap is lm's */
+		CalcSurfaceExtents (s, 4);
+		if (lm && f.lightofs == -1)
+		{	/* no lightmap: one luxel, so a face too wide for the 16-unit
+			 * grid (nothing bounds it on this one) allocates no more */
+			memset (lm, 0, sizeof(*lm));
+			lm->size[0] = lm->size[1] = 1;
+			lm->unitsper[0] = lm->unitsper[1] = 1;
+			lm->decoupled = true;
+			s->lm = lm;
+			ok = true;
+		}
+		else if (lm && Mod_DecoupledGeometry (lm, &f))
+		{
+			s->lm = lm;
+			mod_lmdecoupled++;
+			ok = true;
+		}
+	}
+	else if (f.shift == 4)
+		ok = CalcSurfaceExtents (s, 4);
+	else if (f.shift >= 0 && f.shift <= BSPX_MAXSHIFT && lm && CalcSurfaceExtents (s, f.shift))
+	{
+		lm->shift = f.shift;
+		lm->decoupled = false;
+		lm->size[0] = (s->extents[0] >> f.shift) + 1;
+		lm->size[1] = (s->extents[1] >> f.shift) + 1;
+		s->lm = lm;
+		mod_lmshifted++;
+		ok = true;
+	}
+
+	if (!ok)
+	{
+		Con_DPrintf ("%s: face %ld: its BSPX lightmap cannot be used, so its own is\n",
+			     loadmodel->name, surfnum);
+		s->lm = NULL;
+		mod_lmfellback++;
+		if (!CalcSurfaceExtents (s, 4))
+			Sys_Error ("Bad surface extents");
+		s->samples = Mod_FaceSamples (s, lightofs);
+		return;
+	}
+	if (f.hasstyles)
+		memcpy (s->styles, f.styles, MAXLIGHTMAPS);
+	s->samples = Mod_FaceSamples (s, f.lightofs);
 }
 
 /*
@@ -2309,7 +2450,7 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 {
 	dface2_t	*in;
 	msurface_t	*out;
-	int			i, count, surfnum;
+	int			count, surfnum;
 	int			planenum, side;
 
 	in = (dface2_t *)(mod_base + l->fileofs);
@@ -2320,6 +2461,7 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 
 	loadmodel->surfaces = out;
 	loadmodel->numsurfaces = count;
+	Mod_SetupBSPXLightmaps (count);
 
 	for (surfnum = 0; surfnum < count; surfnum++, in++, out++)
 	{
@@ -2336,12 +2478,8 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 
 		out->texinfo = loadmodel->texinfo + LittleLong (in->texinfo);
 
-		CalcSurfaceExtents (out);
-
-	// lighting info
-		for (i = 0; i < MAXLIGHTMAPS; i++)
-			out->styles[i] = in->styles[i];
-		out->samples = Mod_FaceSamples (out, LittleLong(in->lightofs));
+	// extents and lighting info
+		Mod_FaceLighting (out, surfnum, in->styles, LittleLong(in->lightofs));
 
 	// set the drawing flags flag
 		Mod_SetDrawingFlags(out);
@@ -2353,7 +2491,7 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 {
 	dface_t		*in;
 	msurface_t	*out;
-	int			i, count, surfnum;
+	int			count, surfnum;
 	int			planenum, side;
 
 	in = (dface_t *)(mod_base + l->fileofs);
@@ -2364,6 +2502,7 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 
 	loadmodel->surfaces = out;
 	loadmodel->numsurfaces = count;
+	Mod_SetupBSPXLightmaps (count);
 
 	for (surfnum = 0; surfnum < count; surfnum++, in++, out++)
 	{
@@ -2380,12 +2519,8 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 
 		out->texinfo = loadmodel->texinfo + LittleShort (in->texinfo);
 
-		CalcSurfaceExtents (out);
-
-	// lighting info
-		for (i = 0; i < MAXLIGHTMAPS; i++)
-			out->styles[i] = in->styles[i];
-		out->samples = Mod_FaceSamples (out, LittleLong(in->lightofs));
+	// extents and lighting info
+		Mod_FaceLighting (out, surfnum, in->styles, LittleLong(in->lightofs));
 
 	// set the drawing flags flag
 		Mod_SetDrawingFlags(out);
@@ -2440,6 +2575,7 @@ static void Mod_SetDrawingFlags(msurface_t *out)
 				out->extents[i] = 16384;
 				out->texturemins[i] = -8192;
 			}
+			out->lm = NULL;
 		}
 
 		GL_SubdivideSurface (loadmodel, out);	// cut up polygon for warps
@@ -3318,6 +3454,10 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	Mod_LoadPlanes (&header->lumps[LUMP_PLANES]);
 	Mod_LoadTexinfo (&header->lumps[LUMP_TEXINFO]);
 	Mod_LoadFaces (&header->lumps[LUMP_FACES], bsp2);
+	if (mod_facelms)
+		Con_DPrintf ("%s: BSPX lightmaps: %d faces scaled (LMSHIFT), %d on their own axes "
+			     "(DECOUPLED_LM), %d fell back to their own\n",
+			     mod->name, mod_lmshifted, mod_lmdecoupled, mod_lmfellback);
 	Mod_LoadMarksurfaces (&header->lumps[LUMP_MARKSURFACES], bsp2);
 	/* An external .vis replaces both the visdata AND the leaf array -- leaf
 	 * visofs values index into the vis data, so patched vis against the BSP's
@@ -3449,6 +3589,8 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 
 	/* The directory points into the load buffer, which the caller frees. */
 	memset (&mod_bspx, 0, sizeof(mod_bspx));
+	memset (&mod_lmlumps, 0, sizeof(mod_lmlumps));
+	mod_facelms = NULL;
 }
 
 /*

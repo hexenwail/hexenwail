@@ -451,6 +451,7 @@ static void R_AddDynamicLights (msurface_t *surf)
 	int			sd, td;
 	float		dist, rad, minlight;
 	vec3_t		impact, local, lorg;
+	float		step[2];
 	int			s, t;
 	int			i;
 	int			smax, tmax;
@@ -460,9 +461,18 @@ static void R_AddDynamicLights (msurface_t *surf)
 	unsigned int	*bl;
 	qboolean	known;
 
-	smax = (surf->extents[0] >> 4) + 1;
-	tmax = (surf->extents[1] >> 4) + 1;
+	smax = SURF_LMWIDTH (surf);
+	tmax = SURF_LMHEIGHT (surf);
 	tex = surf->texinfo;
+	/* luxels apart, in the units local[] is in: texture units, or world
+	 * units on a BSPX DECOUPLED_LM face (#1304 L4) */
+	if (surf->lm && surf->lm->decoupled)
+	{
+		step[0] = surf->lm->unitsper[0];
+		step[1] = surf->lm->unitsper[1];
+	}
+	else
+		step[0] = step[1] = surf->lm ? (float)(1 << surf->lm->shift) : 16.0f;
 
 	/* Skip 32 lights at a time over empty words rather than testing every
 	 * bit: with MAX_DLIGHTS at 128 most surfaces are touched by a handful
@@ -505,11 +515,19 @@ static void R_AddDynamicLights (msurface_t *surf)
 			impact[i] = lorg[i] - surf->plane->normal[i]*dist;
 		}
 
-		local[0] = DotProduct (impact, tex->vecs[0]) + tex->vecs[0][3];
-		local[1] = DotProduct (impact, tex->vecs[1]) + tex->vecs[1][3];
+		if (surf->lm && surf->lm->decoupled)
+		{
+			local[0] = (DotProduct (impact, surf->lm->vecs[0]) + surf->lm->vecs[0][3]) * step[0];
+			local[1] = (DotProduct (impact, surf->lm->vecs[1]) + surf->lm->vecs[1][3]) * step[1];
+		}
+		else
+		{
+			local[0] = DotProduct (impact, tex->vecs[0]) + tex->vecs[0][3];
+			local[1] = DotProduct (impact, tex->vecs[1]) + tex->vecs[1][3];
 
-		local[0] -= surf->texturemins[0];
-		local[1] -= surf->texturemins[1];
+			local[0] -= surf->texturemins[0];
+			local[1] -= surf->texturemins[1];
+		}
 
 		// lit support (LordHavoc)
 		bl = blocklightscolor;
@@ -519,12 +537,12 @@ static void R_AddDynamicLights (msurface_t *surf)
 
 		for (t = 0; t < tmax; t++)
 		{
-			td = local[1] - t*16;
+			td = local[1] - t*step[1];
 			if (td < 0)
 				td = -td;
 			for (s = 0; s < smax; s++)
 			{
-				sd = local[0] - s*16;
+				sd = local[0] - s*step[0];
 				if (sd < 0)
 					sd = -sd;
 				if (sd > td)
@@ -680,8 +698,8 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 
 	surf->cached_dlight = (surf->dlightframe == r_framecount);
 
-	smax = (surf->extents[0] >> 4) + 1;
-	tmax = (surf->extents[1] >> 4) + 1;
+	smax = SURF_LMWIDTH (surf);
+	tmax = SURF_LMHEIGHT (surf);
 	size = smax*tmax;
 	lightmap = surf->samples;
 
@@ -1431,7 +1449,7 @@ dynamic:
 		 * Skipping the rebuild leaves stale bright squares when r_dynamic
 		 * is toggled off after a light was applied. */
 		LM_ExpandDirtyRect(fa->lightmaptexturenum, fa->light_s, fa->light_t,
-				   (fa->extents[0] >> 4) + 1, (fa->extents[1] >> 4) + 1);
+				   SURF_LMWIDTH (fa), SURF_LMHEIGHT (fa));
 		base = lightmaps + fa->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
 		base += fa->light_t * BLOCK_WIDTH * lightmap_bytes + fa->light_s * lightmap_bytes;
 		R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
@@ -1580,7 +1598,7 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 		{
 dynamic1:
 			LM_ExpandDirtyRect(fa->lightmaptexturenum, fa->light_s, fa->light_t,
-					   (fa->extents[0] >> 4) + 1, (fa->extents[1] >> 4) + 1);
+					   SURF_LMWIDTH (fa), SURF_LMHEIGHT (fa));
 			base = lightmaps + fa->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
 			base += fa->light_t * BLOCK_WIDTH * lightmap_bytes + fa->light_s * lightmap_bytes;
 			R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
@@ -1957,7 +1975,7 @@ static void R_BatchEmitSurface (msurface_t *fa)
 	{
 dynamic_batch:
 		LM_ExpandDirtyRect(fa->lightmaptexturenum, fa->light_s, fa->light_t,
-				   (fa->extents[0] >> 4) + 1, (fa->extents[1] >> 4) + 1);
+				   SURF_LMWIDTH (fa), SURF_LMHEIGHT (fa));
 		base = lightmaps + fa->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
 		base += fa->light_t * BLOCK_WIDTH * lightmap_bytes + fa->light_s * lightmap_bytes;
 		R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
@@ -2082,7 +2100,7 @@ void R_LightmapRebuildIfDirty (msurface_t *surf)
 		R_BuildLightMap (surf, base, BLOCK_WIDTH * lightmap_bytes);
 		LM_ExpandDirtyRect (surf->lightmaptexturenum,
 		    surf->light_s, surf->light_t,
-		    (surf->extents[0] >> 4) + 1, (surf->extents[1] >> 4) + 1);
+		    SURF_LMWIDTH (surf), SURF_LMHEIGHT (surf));
 	}
 }
 
@@ -2951,8 +2969,8 @@ static void DrawTextureChains (entity_t *e)
 							R_BuildLightMap (s, base, BLOCK_WIDTH * lightmap_bytes);
 							LM_ExpandDirtyRect(s->lightmaptexturenum,
 									   s->light_s, s->light_t,
-									   (s->extents[0] >> 4) + 1,
-									   (s->extents[1] >> 4) + 1);
+									   SURF_LMWIDTH (s),
+									   SURF_LMHEIGHT (s));
 							if (e == &r_worldentity)
 							{
 								rprof_chains_n_lmrebuilt++;
@@ -3314,8 +3332,8 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 					R_BuildLightMap (surf, base, BLOCK_WIDTH * lightmap_bytes);
 					LM_ExpandDirtyRect(surf->lightmaptexturenum,
 					    surf->light_s, surf->light_t,
-					    (surf->extents[0] >> 4) + 1,
-					    (surf->extents[1] >> 4) + 1);
+					    SURF_LMWIDTH (surf),
+					    SURF_LMHEIGHT (surf));
 				}
 			}
 
@@ -4159,17 +4177,46 @@ static void LM_SurfaceLightmapUV (const msurface_t *fa, const float *vec,
 {
 	float	s, t;
 
-	s = DotProduct (vec, fa->texinfo->vecs[0]) + fa->texinfo->vecs[0][3];
-	s -= fa->texturemins[0];
-	s += fa->light_s*16;
-	s += 8;
-	s /= BLOCK_WIDTH*16;
+	if (fa->lm && fa->lm->decoupled)
+	{	/* BSPX DECOUPLED_LM (#1304 L4): the face's own axes, in luxels */
+		s = DotProduct (vec, fa->lm->vecs[0]) + fa->lm->vecs[0][3];
+		s += fa->light_s + 0.5f;
+		s /= BLOCK_WIDTH;
 
-	t = DotProduct (vec, fa->texinfo->vecs[1]) + fa->texinfo->vecs[1][3];
-	t -= fa->texturemins[1];
-	t += fa->light_t*16;
-	t += 8;
-	t /= BLOCK_HEIGHT*16;
+		t = DotProduct (vec, fa->lm->vecs[1]) + fa->lm->vecs[1][3];
+		t += fa->light_t + 0.5f;
+		t /= BLOCK_HEIGHT;
+	}
+	else if (fa->lm)
+	{	/* BSPX LMSHIFT: a luxel every 1 << shift texture units */
+		const int	shift = fa->lm->shift;
+
+		s = DotProduct (vec, fa->texinfo->vecs[0]) + fa->texinfo->vecs[0][3];
+		s -= fa->texturemins[0];
+		s += fa->light_s << shift;
+		s += (1 << shift) * 0.5f;
+		s /= BLOCK_WIDTH << shift;
+
+		t = DotProduct (vec, fa->texinfo->vecs[1]) + fa->texinfo->vecs[1][3];
+		t -= fa->texturemins[1];
+		t += fa->light_t << shift;
+		t += (1 << shift) * 0.5f;
+		t /= BLOCK_HEIGHT << shift;
+	}
+	else
+	{
+		s = DotProduct (vec, fa->texinfo->vecs[0]) + fa->texinfo->vecs[0][3];
+		s -= fa->texturemins[0];
+		s += fa->light_s*16;
+		s += 8;
+		s /= BLOCK_WIDTH*16;
+
+		t = DotProduct (vec, fa->texinfo->vecs[1]) + fa->texinfo->vecs[1][3];
+		t -= fa->texturemins[1];
+		t += fa->light_t*16;
+		t += 8;
+		t /= BLOCK_HEIGHT*16;
+	}
 
 	/* Remap page-local UV to atlas position (if atlas enabled) */
 	if (lm_atlas_enabled)
@@ -4355,8 +4402,8 @@ static void GL_CreateSurfaceLightmap (msurface_t *surf)
 	if (surf->flags & SURF_DRAWTILED)
 		return;
 
-	smax = (surf->extents[0] >> 4) + 1;
-	tmax = (surf->extents[1] >> 4) + 1;
+	smax = SURF_LMWIDTH (surf);
+	tmax = SURF_LMHEIGHT (surf);
 
 	surf->lightmaptexturenum = AllocBlock (smax, tmax, &surf->light_s, &surf->light_t);
 	base = lightmaps + surf->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
@@ -4508,8 +4555,8 @@ static qboolean LM_GpuStylesWanted (void)
  * R_BuildLightMap's layer 0, for map index `map`. */
 static void LM_BuildRawLayer (const msurface_t *surf, int map, byte *block, int stride)
 {
-	const int	smax = (surf->extents[0] >> 4) + 1;
-	const int	tmax = (surf->extents[1] >> 4) + 1;
+	const int	smax = SURF_LMWIDTH (surf);
+	const int	tmax = SURF_LMHEIGHT (surf);
 	const byte	*src = surf->samples ? surf->samples + (size_t)map * smax * tmax * 3 : NULL;
 	byte		*dest;
 	int		i, j, r, g, b;
@@ -4582,8 +4629,8 @@ static qboolean LM_BuildStyleLayers (void)
 			for (i = 0; i < m->numsurfaces; i++)
 			{
 				const msurface_t *surf = m->surfaces + i;
-				const int	smax = (surf->extents[0] >> 4) + 1;
-				const int	tmax = (surf->extents[1] >> 4) + 1;
+				const int	smax = SURF_LMWIDTH (surf);
+				const int	tmax = SURF_LMHEIGHT (surf);
 				const int	w = smax + LM_GUTTER * 2, h = tmax + LM_GUTTER * 2;
 				const int	page = surf->lightmaptexturenum;
 				const int	x0 = (page % LM_ATLAS_COLS) * BLOCK_WIDTH + surf->light_s - LM_GUTTER;
