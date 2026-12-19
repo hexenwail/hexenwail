@@ -378,6 +378,9 @@ jobs:
       - name: A map light's shadow map is redrawn only where its casters moved
         run: python3 tools/test_rtlights_cost.py
 
+      - name: A frame rendered again draws each static entity once (timerefresh)
+        run: python3 tools/test_timerefresh_visedicts.py
+
       - name: The sun casts shadows through its cascades
         run: python3 tools/test_rtsun.py
 

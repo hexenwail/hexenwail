@@ -285,6 +285,10 @@ pixels within 8 levels of the baked lightmap):
 | village2 spawn | | 0.517 / 0.577 ms | | |
 | karma2 valley | 1.443 / 1.435 ms | | 88.0% | 11.9% darker: the sun (slice 4) |
 
+Measured before #1315: `r_rtworld 1` ran second in its process, so its
+column also carries the static entities the first run left in the list
+(7.2), and the deltas read high by however many a map has.
+
 Every cost is under the +1.0 ms budget.  The worst A/B is wherever the bake
 had shadows, which is slice 3's job; darker only where the bake had light
 no entity gives (the sun).
@@ -368,6 +372,9 @@ spins, so maps come and go):
 | village2 spawn | 0.514 | 0.586 | 0.682 | 0.978 |
 | egypt1 spawn | 0.334 | 0.731 | 0.881 | 1.027 |
 
+Measured before #1315, several runs to a process, so the later columns
+read high on a map with many static entities (7.2).
+
 A/B against the baked lightmap (`r_lightmap 1`, share of pixels within 8
 levels): demo1 89.7% unshadowed -> 95.8% shadowed, cath 72.7% -> 98.3%,
 castle4 77.8% -> 94.6%, egypt1 89.4% -> 91.5%.
@@ -447,34 +454,52 @@ ericw-tools sun (`numsuns` > 1) is counted, and only the first is used.
 `_sunlight_penumbra` is not reproduced; the edges are as soft as the 3x3
 filter makes them.
 
-Measured at 1920x1080, RTX 3060, `timerefresh` medians (ms/frame; the view
-spins):
+Measured at 1920x1080, RTX 3060, `timerefresh` (ms/frame; the view spins),
+one run per process, the median of three rotated rounds.  "No sun" is
+`r_rtsun "0 0 0"`, the last column `r_shadow_cache 0`.  Remeasured for #1315;
+the first table measured each map in one process, where every run after the
+first, and each run's own later views, drew the static entities again (below):
 
 | Map (spawn) | `r_rtworld 0` | 1, no sun | 1, sun | sun, every cascade and map redrawn every frame |
 |---|---|---|---|---|
-| pass (karma2) | 0.479 | 0.514 | 0.555 | 1.930 |
-| transtest (karma2) | 0.232 | 0.881 | 0.941 | 1.178 |
-| egypt (sot) | 1.161 | 1.386 | 1.381 | 3.294 |
-| keep (sot) | 0.537 | 1.238 | 1.317 | 5.611 |
-| mill (sot) | 5.376 | 12.550 | 12.533 | 14.081 |
-| demo1 (retail, no sun) | 0.421 | 0.943 | 0.946 | 1.148 |
+| pass (karma2) | 1.673 | 1.448 | 1.802 | 1.841 |
+| transtest (karma2) | 1.311 | 1.974 | 2.126 | 2.257 |
+| egypt (sot) | 1.173 | 0.982 | 1.271 | 15.610 |
+| keep (sot) | 1.182 | 1.979 | 1.928 | 16.288 |
+| mill (sot) | 1.522 | 1.801 | 1.849 | 21.630 |
+| demo1 (retail, no sun) | 1.447 | 2.153 | 2.193 | 2.193 |
 
-The mill row is mostly not the realtime path (#1307).  `timerefresh` slows
-by about 8 ms a frame each time it runs in one process, under `r_rtworld 0`
-as much as under 1 (mill: 5.6, then 12.6 ms baked), and each row above
-measured `r_rtworld 0` first.  Run once per process, mill is 5.4 ms baked
-and was 13.0 ms realtime, 2.4 times the baked cost; the realtime half was
-real.  Three maps redrew nearly every frame: the 1/x light reaching the whole
-map, for the wheels turning in a corner of its reach, and the two torches
-inside the windmill, all six faces, for the sails.  None of those casters
-cast in the bake (7.1).  With brush casters held to the compiler's rule and
-maps redrawn by the face, the same run is 7.4 ms, and a 10 s timedemo
-spinning in the mill (`r_speeds 2`, median of four rotated rounds) went from
-5.32 to 3.74 ms against 3.43 baked; the shadow prepare went from 2.7 ms of
-CPU a frame to 0.08.  demo1, pass and egypt did not move (1.58 / 1.28 /
-2.88 ms realtime, within noise of before).
+Read the columns against each other, not against older tables.  Another
+process held 11.3 of the card's 12 GB the whole time, so the engine's
+buffers spilled to system memory: every column is higher than an idle card
+gives, and the last one most, since it redraws every cube map and cascade
+each frame.  The run-to-run spread is about 0.3 ms, which is as large as
+most gaps between the first four columns.
 
-The sun costs 0.00 to 0.08 ms with the cache.  A/B against the baked
+What changed (#1315): the renderer's world walk appends the static entities
+it reaches to the entity list, and only the next client frame empties it.
+`timerefresh` renders its 128 views in one host frame, so each view stored
+every static entity again and drew them all, and a second `timerefresh` in
+the process started from where the first left off.  mill has enough static
+entities to show it.  Three runs in one process, baked, went 5.6, 12.3 and
+18.9 ms before the fix, and 1.6, 1.4 and 1.3 after it.
+`CL_VisEdictsForRender` puts the list back to the client frame's own at
+the top of each `R_RenderView`.  A real frame renders once per client frame,
+so play is unchanged: mill and demo1 frames are pixel-identical before and
+after.  The tables in 6 and 7.1 were measured the old way too, and read
+high on a map with many static entities.
+
+The mill row was also the realtime path (#1307).  Run once per process
+before that fix, mill was 13.0 ms realtime against 5.4 baked.  Three maps
+redrew nearly every frame: the 1/x light reaching the whole map, for the
+wheels turning in a corner of its reach, and the two torches inside the
+windmill, all six faces, for the sails.  None of those casters cast in the
+bake (7.1).  With brush casters held to the compiler's rule and maps redrawn
+by the face, a 10 s timedemo spinning in the mill (`r_speeds 2`, median of
+four rotated rounds) went from 5.32 to 3.74 ms against 3.43 baked; the
+shadow prepare went from 2.7 ms of CPU a frame to 0.08.
+
+With the cache the sun costs -0.05 to 0.35 ms, within the spread.  A/B against the baked
 lightmap (`r_lightmap 1`, pixels within 8 levels): pass 29.5% without the sun
 -> 76.4% with it (mean 166.2 baked, 169.4 realtime); egypt 8.3% -> 47.7%,
 the rest being the dome.  Under `-gpu` the realtime frame on pass differs

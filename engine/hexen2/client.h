@@ -550,6 +550,7 @@ void CL_NextDemo (void);
 #define	MAX_VISEDICTS		16384
 extern	int		cl_numvisedicts;
 extern	entity_t	*cl_visedicts[MAX_VISEDICTS];
+void CL_VisEdictsForRender (void);
 
 //
 // cl_cmd

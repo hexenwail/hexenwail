@@ -1552,6 +1552,7 @@ void R_RenderView (void)
 	if ( (intptr_t)(&r_warpbuffer) & 3 )
 		Sys_Error ("Globals are missaligned");
 
+	CL_VisEdictsForRender ();
 	R_RenderView_ ();
 }
 
