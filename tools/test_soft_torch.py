@@ -19,7 +19,7 @@ surface = (ROOT / "engine/hexen2/gl_rsurf.c").read_text()
 wall_start = surface.index("static void R_AddDynamicLights (msurface_t *surf)")
 wall = surface[wall_start:surface.index("\n}\n", wall_start) + 3]
 helpers = client[client.index("static void CL_ProfileLight"):client.index("/*\n===============\nCL_PimpCastLight")]
-start = client.index("profile = NULL;", client.index("static void CL_RelinkEntities"))
+start = client.index("qexlights = QuakeEffects_ClientLights", client.index("static void CL_RelinkEntities"))
 lights = client[start:client.index("ent->forcelink = false;", start)]
 
 
@@ -28,6 +28,7 @@ HARNESS = r'''
 #include "model.c"
 #include "r_dlightmark.h"
 #include "texteff.h"
+#include "quake_effects.h"
 
 int r_pixbytes = 1;
 unsigned short d_8to16table[256];
@@ -70,12 +71,15 @@ dlight_t *CL_AllocDlight (int key)
 }
 static dlight_t *CL_AllocDlightAt (int key, const float *org) { return CL_AllocDlight(key); }
 void R_RocketTrail (vec3_t start, vec3_t end, int type) { ++trails; }
+/* Hexen II's reading of effects 16 and 32: no Quake mode */
+int FS_QuakeMode (void) { return 0; }
+void R_DarkFieldParticles (entity_t *ent) { abort(); }
 '''
 
 RELINK = r'''
 static void run_lights (int expected)
 {
-    int i = 1, pflags, nodlight;
+    int i = 1, pflags, nodlight, qexlights, effects;
     entity_t *ent = &cl_entities[i];
     float *pimp_gs;
     dlight_t *dl;
