@@ -82,6 +82,10 @@ mutants=(
 	'KILL|cheats without -cheats|s/if COM_CheckParm\(c"-cheats"\.as_ptr\(\)\) != 0 \{/if true {/'
 	'KILL|give registered before god|s/(    Cmd_AddCommand\(c"god"\.as_ptr\(\), Some\(god_f\)\);\n)(    Cmd_AddCommand\(c"give"\.as_ptr\(\), Some\(give_f\)\);\n)/$2$1/'
 	'KILL|cheat commands open without the flag|s/if \*facts\(\)\.allow_cheats == 0 \{/if *facts().allow_cheats < 0 {/'
+	'KILL|restart not registered (#1149 undone)|s/    Cmd_AddCommand\(c"restart"\.as_ptr\(\), Some\(restart_f\)\);\n//'
+	'KILL|restart prints a line (#1149)|s/fn restart_f\(\) \{\}/fn restart_f() {\n    con(c"restart\\n");\n}/'
+	'KILL|restart reloads the map (#1149)|s/fn restart_f\(\) \{\}/fn restart_f() {\n    map_f();\n}/'
+	'KILL|restart registered under another name (#1149)|s/c"restart"\.as_ptr\(\)/c"restart_hw".as_ptr()/'
 )
 
 pick=("$@")

@@ -30,7 +30,7 @@ rename() { # prefix
 	for symbol in SV_SetMaster_f SV_Quit_f SV_Logfile_f SV_Fraglogfile_f SV_SetPlayer SV_God_f \
 		      SV_Noclip_f SV_Give_f SV_Map_f SV_Kick_f SV_Smite_f SV_Status_f SV_ConSay_f \
 		      SV_Heartbeat_f SV_Serverinfo_f SV_Localinfo_f SV_User_f SV_Gamedir SV_Gamedir_f \
-		      SV_Floodprot_f SV_Floodprotmsg_f SV_InitOperatorCommands; do
+		      SV_Floodprot_f SV_Floodprotmsg_f SV_Restart_f SV_InitOperatorCommands; do
 		printf -- '-D%s=%s%s\n' "$symbol" "$1" "$symbol"
 	done
 }

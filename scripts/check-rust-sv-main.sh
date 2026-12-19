@@ -520,9 +520,9 @@ hwccmds_symbols=(SV_InitOperatorCommands)
 hwccmds_private=(SV_SetMaster_f SV_Quit_f SV_Logfile_f SV_Fraglogfile_f SV_SetPlayer SV_God_f
 	SV_Noclip_f SV_Give_f SV_Map_f SV_Kick_f SV_Smite_f SV_Status_f SV_ConSay_f SV_Heartbeat_f
 	SV_Serverinfo_f SV_Localinfo_f SV_User_f SV_Gamedir SV_Gamedir_f SV_Floodprot_f
-	SV_Floodprotmsg_f setmaster_f quit_f logfile_f fraglogfile_f set_player god_f noclip_f
-	give_f map_f kick_f smite_f status_f consay_f heartbeat_f serverinfo_f localinfo_f user_f
-	sv_gamedir gamedir_f floodprot_f floodprotmsg_f)
+	SV_Floodprotmsg_f SV_Restart_f setmaster_f quit_f logfile_f fraglogfile_f set_player god_f
+	noclip_f give_f map_f kick_f smite_f status_f consay_f heartbeat_f serverinfo_f localinfo_f
+	user_f sv_gamedir gamedir_f floodprot_f floodprotmsg_f restart_f)
 for sym in "${hwccmds_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
