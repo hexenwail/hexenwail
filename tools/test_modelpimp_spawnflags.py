@@ -21,7 +21,7 @@ the orb for bit 4 only.  Shipped Storm over Thyrion content is shaped for that:
 colour that never drew an orb there.
 
 This lifts PF_pimpmodel out of engine/h2shared/pr_cmds.c verbatim, compiles it
-against stubs, and calls it for every spawnflags value 0..127, with and
+against stubs, and calls it for every spawnflags value 0..255, with and
 without a glow_color, on a plain model and on one with a built-in glow
 (XF_GLOW, the mana models).  For each it reads what a drawn sibling sharing the
 model gets (the model's ex_flags, which R_GetPimpFlags ORs in) and what the
@@ -30,7 +30,10 @@ controller's own override holds, and requires:
   - an orb (EF_GLOW, shared or self-only) exactly when bit 4 is set;
   - EF_SPIN on the drawn model exactly when bit 1 is set, EF_FLOAT exactly
     when bit 2 is;
-  - a model's built-in glow left as it was (the pimp is additive).
+  - a model's built-in glow left as it was (the pimp is additive);
+  - cubemap chrome (XF_ENVMAP, #31) on the controller exactly when bit 128
+    is set, and shared to the drawn model exactly when 128 is set without
+    16, the reach rule glow and cast light follow.
 
 An optional argument names another pr_cmds.c, for showing the test fails
 without the fix.
@@ -47,7 +50,7 @@ PR_CMDS = ROOT / "engine/h2shared/pr_cmds.c"
 GL_MODEL = ROOT / "engine/h2shared/gl_model.h"
 
 CONSTANTS = ["EF_SPIN", "EF_FLOAT", "EF_GLOW", "EF_ILLUMINATE", "XF_GLOW",
-             "XF_NO_DLIGHT", "EF_ROCKET", "EF_GRENADE", "EF_GIB", "EF_ROTATE",
+             "XF_NO_DLIGHT", "XF_ENVMAP", "EF_ROCKET", "EF_GRENADE", "EF_GIB", "EF_ROTATE",
              "EF_TRACER", "EF_ZOMGIB", "EF_TRACER2", "EF_TRACER3",
              "EF_FIREBALL", "EF_ICE", "EF_MIP_MAP", "EF_SPIT",
              "EF_TRANSPARENT", "EF_SPELL", "EF_HOLEY", "EF_SPECIAL_TRANS",
@@ -116,7 +119,7 @@ int main (void)
 	int sf, col, builtin;
 	for (builtin = 0; builtin < 2; builtin++)
 	for (col = 0; col < 2; col++)
-	for (sf = 0; sf < 128; sf++)
+	for (sf = 0; sf < 256; sf++)
 	{
 		memset (&the_model, 0, sizeof(the_model));
 		memset (&the_pimp, 0, sizeof(the_pimp));
@@ -236,6 +239,13 @@ def main():
             errors.append("%s: drawn model floats %s, want %s" % (tag, flt, bool(sf & 2)))
         if builtin and not (mod_ex & bit["XF_GLOW"]):
             errors.append("%s: built-in XF_GLOW stripped" % tag)
+        env_ctl = bool(pimp_ex & bit["XF_ENVMAP"])
+        env_shared = bool(mod_ex & bit["XF_ENVMAP"])
+        if env_ctl != bool(sf & 128):
+            errors.append("%s: controller XF_ENVMAP %s, want %s" % (tag, env_ctl, bool(sf & 128)))
+        want_shared = bool(sf & 128) and not (sf & 16)
+        if env_shared != want_shared:
+            errors.append("%s: drawn model XF_ENVMAP %s, want %s" % (tag, env_shared, want_shared))
         table[(builtin, col, sf)] = (orb, spin, flt)
 
     print("sf  colour | orb  spin float  (drawn sibling of a plain model)")

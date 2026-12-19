@@ -40,6 +40,9 @@ void Sky_LoadTexture (texture_t *mt);
  * <skyname>_alpha when a pack ships both (gl_warp.c, #785). */
 void R_InitSkyReplacement (const char *skyname, const char *modelname);
 void Sky_LoadSkyBox (const char *name);
+/* The active skybox as one cubemap, 0 when the sky is not a skybox or its
+ * faces would not make one.  The cubemap chrome reflects it (#31). */
+GLuint Sky_EnvCubemap (void);
 void Sky_LoadWindCfg (const char *name);
 void Sky_UpdateWind (void);
 void Sky_ProcessPoly (glpoly_t *p);

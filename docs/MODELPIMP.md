@@ -80,10 +80,14 @@ the model even though the spawnflag 4 is off").
 | 16 | Self only | keep glow and cast light on this entity instead of sharing; with 4, **one orb, here**, and with 8, **one light, here**: at the controller's origin (see [below](#the-controller-is-never-drawn)) |
 | 32 | Share motion | accepted, no effect: spin and float are always shared (#277) |
 | 64 | No dynamic light | grant `XF_NO_DLIGHT`; cast no dlight at all |
+| 128 | Sky chrome | grant `XF_ENVMAP`; reflect the skybox while `r_skychrome` is on (#31) |
 
 Bits 1–8 are Inky's originals. 16, 32 and 64 were added in 0.8.0-beta.r15 and
 are **off by default**. 32 has had no effect since #277, when spin and float
-became shared on every controller.
+became shared on every controller. 128 was added for #31 and does nothing
+until the player turns `r_skychrome` on; the model's `_reflect` mask, else its
+`_gloss`, else the whole skin says where it shines (USAGE.md, "Sky chrome on
+models").
 
 ## Reach: who else is affected
 
@@ -100,7 +104,7 @@ travels:
 
 | Effect | Reach | Override |
 |---|---|---|
-| `EF_GLOW`, `EF_ILLUMINATE`, `XF_NO_DLIGHT` | **shared** | spawnflag 16 keeps them per-entity |
+| `EF_GLOW`, `EF_ILLUMINATE`, `XF_NO_DLIGHT`, `XF_ENVMAP` | **shared** | spawnflag 16 keeps them per-entity |
 | `EF_SPIN`, `EF_FLOAT` | **shared** | none: 16 does not apply to motion |
 | `flags` (trail / transparency) | shared, plus a per-entity layer when non-zero | — |
 
@@ -229,7 +233,7 @@ palettized texels directly.
 ## Software / WebAssembly renderer limits
 
 `EF_SPIN` and `EF_FLOAT` drive the software alias transform as well as the
-GL/GLES transform. Glow orbs remain GL-only; `EF_ILLUMINATE` does work,
+GL/GLES transform. Glow orbs and sky chrome (128) remain GL-only; `EF_ILLUMINATE` does work,
 because the dlight is allocated in `cl_main.c`, which both renderers share. The
 self-only light (8 + 16) works too: `r_soft_web.c` keeps the same self-only
 list as `gl_rmain.c`.
@@ -325,8 +329,8 @@ That gives two things to enumerate before adding a spawnflag bit:
 2. every `spflags` argument at an `entity_fx` call site — currently 44 sites
    passing 0, 4, 8 or 12.
 
-Neither set touches bits 16, 32 or 64, which is why r15 changed nothing that
-shipped. Re-running the enumeration today over both mods' `.bsp` files gives 151
+Neither set touches bits 16, 32, 64 or 128, which is why r15 and #31 changed
+nothing that shipped. Re-running the enumeration today over both mods' `.bsp` files gives 151
 `misc_modelpimp` entities with spawnflags 0, 1, 4, 5, 8, 12, 13, 29, 1796 and
 3332; the single entity carrying a reach bit is sf=29 (`1|4|8|16`) in
 `karma2/testmod_mathuz.bsp`.
@@ -335,7 +339,7 @@ shipped. Re-running the enumeration today over both mods' `.bsp` files gives 151
 controllers with spawnflags 0 or 1 and a colour lose the inferred orb (33 of
 them puzzle keys), and the 51 with bit 1 (43 of them puzzle keys; none sets
 bit 2) now spin their props.
-`tools/test_modelpimp_spawnflags.py` pins the rule for all 128 spawnflag
+`tools/test_modelpimp_spawnflags.py` pins the rule for all 256 spawnflag
 values. Note that 1796 and 3332 do carry high bits — 256, 512, 1024 and 2048 —
 that the engine currently never tests, and so silently ignores. A future
 spawnflag must not claim one of those.

@@ -130,7 +130,7 @@ def check_mirror(glsl_text, block, cstruct, total):
     return g
 
 
-af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 160)
+af = check_mirror(alias_inc, "AliasFrag", "r_aliasfrag_t", 224)
 fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 
 # Sizes and kinds alone let two same-shaped members swap places (material and
@@ -139,7 +139,8 @@ fp = check_mirror(uniforms_inc, "FragParams", "r_fragparams_t", 160)
 NAMES = {
     "r_aliasfrag_t": {"u_aflightview": "lightview", "u_afgrid": "grid", "u_afgridz": "gridz",
                       "u_afwarp": "warp", "u_afmaterial": "material", "u_aflightdir": "lightdir",
-                      "u_afchrome": "chrome"},   # TextEff chrome, #809
+                      "u_afchrome": "chrome",    # TextEff chrome, #809; .y cubemap chrome, #31
+                      "u_afenvbasis": "envbasis"},   # cubemap chrome's eye -> cube, #31
     "r_fragparams_t": {"u_fscene": "scene", "u_ffogv": "fog", "u_fmask": "mask",
                        "u_fcaustics": "caustics", "u_fsoft": "soft", "u_fskyfog": "skyfog",
                        "u_fsky": "sky", "u_fdebug": "debug", "u_fskydir": "skydir",
@@ -161,8 +162,8 @@ fl = re.search(r"if \(afrag_dirty[^{]*\{(.*?)\n\t\}", uc, re.S)
 if not fl or not re.search(r"GL_BindBuffer\s*\(\s*GL_UNIFORM_BUFFER\s*,\s*ubo_afrag\s*\)", fl.group(1)) \
         or re.search(r"\bubo_(?:vert|frag)\b", fl.group(1)):
     errors.append("R_FlushUniforms' afrag branch must bind and fill ubo_afrag, and only ubo_afrag")
-if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16);" not in uc:
-    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 6*16")
+if "COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16 + 64);" not in uc:
+    errors.append("COMPILE_TIME_ASSERT must pin r_aliasfrag_t at 64 + 6*16 + 64")
 if not re.search(r"FRAG_UBO\(1\) uniform AliasFrag", alias_inc):
     errors.append("AliasFrag must be FRAG_UBO(1), after FragParams' 0")
 
@@ -172,6 +173,7 @@ ALIASES = {
     "u_turb": "u_afwarp.xy", "u_spans": "u_afwarp.z",
     "u_alias_material": "u_afmaterial.xyz", "u_alias_lightdir": "u_aflightdir.xyz",
     "u_alias_chrome": "u_afchrome.x",
+    "u_alias_envmap": "u_afchrome.y",
 }
 for old, new in ALIASES.items():
     if not re.search(rf"#define\s+{old}\s+{re.escape(new)}\s*\n", alias_inc):
@@ -273,7 +275,8 @@ if not re.search(r"vec3 lit = tint\.rgb;\s*#ifndef GL_ES\s*[^#]*#endif\s*"
 # The OIT twins are `#define OIT 1` variants: the colour output is the #else
 # arm of the oit.inc include (#450 W3; tools/test_oit_frag_block.py pins the
 # arm's slot counts and the C side).
-if not re.search(r'#ifdef OIT\s*\n\s*#if defined\(TEXEFF\) \|\| defined\(WATER_REFLECTION\)\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n'
+if not re.search(r'#ifdef OIT\s*\n\s*#if defined\(TEXEFF\)\s*\n\s*#define OIT_TEX0 \d+\s*\n'
+                 r'\s*#elif defined\(WATER_REFLECTION\)\s*\n\s*#define OIT_TEX0 \d+\s*\n\s*#else\s*\n'
                  r'\s*#define OIT_TEX0 \d+\s*\n\s*#endif\s*\n\s*#define OIT_UBO \d+\s*\n\s*#include "oit\.inc"\s*\n'
                  r'\s*#else\s*\n\s*FRAG_OUT\(0\) out vec4 fragColor;\s*\n\s*#endif\s*\n', frag):
     errors.append("salias_frag.glsl: the colour output must be the #else arm of `#ifdef OIT ... #include \"oit.inc\"`")

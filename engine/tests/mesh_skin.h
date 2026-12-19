@@ -44,6 +44,19 @@ qboolean IMG_LoadReplacementSpecular (const char *name, const char *modelname,
 	*orm = stub_orm && stub_sidecars;
 	return sidecar(name, out, *orm ? 6 : 5);
 }
+/* The _reflect mask (#31) is a whole name, not a suffix the search adds. */
+qboolean IMG_LoadReplacement (const char *name, const char *modelname,
+			      qboolean allow_compressed, imgreplace_t *out)
+{
+	char want[MAX_QPATH];
+	(void)modelname; (void)allow_compressed;
+	if (!stub_sidecars || !stub_skin) return false;
+	q_snprintf(want, sizeof(want), "%s_reflect", stub_skin);
+	if (strcmp(name, want)) return false;
+	memset(out, 0, sizeof(*out));
+	out->width = 7;
+	return true;
+}
 void IMG_FreeReplacement (imgreplace_t *r) { (void)r; }
 GLuint GL_LoadTexture (const char *id, byte *data, int w, int h, int flags)
 { (void)id; (void)data; (void)w; (void)h; (void)flags; return 2; }
@@ -51,7 +64,7 @@ GLuint GL_LoadReplacement (const char *id, const struct imgreplace_s *r, int fla
 {
 	char expected[MAX_QPATH];
 	const char *suffix = r->width == 3 ? "_fb" : r->width == 4 ? "_norm" :
-			     r->width == 6 ? "_orm" : "_gloss";
+			     r->width == 6 ? "_orm" : r->width == 7 ? "_reflect" : "_gloss";
 	q_snprintf(expected, sizeof(expected), "%s%s", stub_skin, suffix);
 	if (strcmp(id, expected) || !(flags & TEX_MIPMAP)) return 0;
 	if (r->width == 4 && !(flags & TEX_ALPHA)) return 0;
@@ -68,6 +81,8 @@ static void check_skin (const aliashdr_t *hdr, int tex, int glow, int norm, int 
 		check_i("normal", hdr->gl_norm_texturenum[0][i], norm);
 		check_i("specular", hdr->gl_gloss_texturenum[0][i], gloss);
 		check_i("ORM", hdr->gl_orm[0][i], gloss == 6);
+		/* the reflection mask rides r_materialmaps with the normal map */
+		check_i("reflect", hdr->gl_reflect_texturenum[0][i], norm ? 7 : 0);
 	}
 }
 

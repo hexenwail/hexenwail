@@ -353,7 +353,9 @@ GOLDEN = {
         "v_eyepos = eyepos . xyz ; "
         "v_dlightscale = u_alias_dlight ; "
         "# ifdef TEXEFF v_chromeuv = vec2 ( 0.0 ) ; if ( u_chrome_on > 0.5 ) "
-        "v_chromeuv = ChromeUV ( u_chrome_eye , skinned_pos , skinned_normal , u_chrome_scale , u_chrome_drift ) ; # endif "
+        "v_chromeuv = ChromeUV ( u_chrome_eye , skinned_pos , skinned_normal , u_chrome_scale , u_chrome_drift ) ; "
+        # cubemap chrome's eye-space normal (#31)
+        "v_envnormal = transpose ( inverse ( mat3 ( u_modelview ) ) ) * skinned_normal ; # endif "
         "gl_Position = u_mvp * vec4 ( skinned_pos , 1.0 ) ; }",
 }
 TOK = r"\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+|\w+|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S"

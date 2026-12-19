@@ -80,6 +80,9 @@ FRAG_IN(4) in highp vec3 v_matpos;
  * (texteff.inc ChromeUV): the CPU's for the immediate path, sskeletal_vert's
  * own. Interpolate it like the skin, including on the affine twins. */
 FRAG_IN(7) TCQUAL in highp vec2 v_chromeuv;
+/* Cubemap chrome (#31): the vertex normal in eye space, v_matpos's frame,
+ * from salias_vert's octahedral decode or sskeletal_vert's skinning. */
+FRAG_IN(8) in highp vec3 v_envnormal;
 #endif
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only: the
@@ -100,13 +103,20 @@ FRAG_TEX(5) uniform highp samplerCubeArrayShadow u_dlshadowmap;
  * Vulkan numbering stays dense. The OIT moment samplers follow it. */
 #ifdef TEXEFF
 FRAG_TEX(6) uniform sampler2D u_chrometex;
+/* Cubemap chrome (#31), unit ENVMAP_TMU: the skybox as a cube, or the
+ * tinted fallback when the sky is not a skybox (gl_envmap.c).  For a cubemap
+ * chrome entity u_chrometex holds its _reflect mask instead of a TextEff
+ * map: the two effects never share an entity. */
+FRAG_TEX(7) uniform samplerCube u_envmap;
 #endif
 
 #ifdef WATER_REFLECTION
 FRAG_TEX(6) uniform sampler2D u_watertex;
 #endif
 #ifdef OIT
-#if defined(TEXEFF) || defined(WATER_REFLECTION)
+#if defined(TEXEFF)
+#define OIT_TEX0 8
+#elif defined(WATER_REFLECTION)
 #define OIT_TEX0 7
 #else
 #define OIT_TEX0 6
@@ -122,7 +132,9 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "span_uv.inc"
 #include "material.inc"
 #ifndef GL_ES
-#if defined(TEXEFF) || defined(WATER_REFLECTION)
+#if defined(TEXEFF)
+#define LIGHTGRID_SSBO_SLOT 9
+#elif defined(WATER_REFLECTION)
 #define LIGHTGRID_SSBO_SLOT 8
 #else
 #define LIGHTGRID_SSBO_SLOT 7
@@ -166,6 +178,18 @@ void main() {
     if (v_dlightscale > 0.0) lit = ClusteredAliasDlight(lit, v_eyepos, v_dlightscale);
 #endif
     vec4 color = vec4(tex.rgb * lit, tex.a * tint.a);
+#ifdef TEXEFF
+    /* Cubemap chrome (#31), DarkPlaces' USEREFLECTCUBE term: the mask times
+     * the cube along the eye ray reflected about the vertex normal, added
+     * to the skin before lighting (lit distributes over the sum), so a
+     * chrome model in shadow stays dark.  Fetched here, before the discard,
+     * like every texture read below. */
+    if (u_alias_envmap > 0.0) {
+        highp vec3 r = reflect(normalize(v_matpos), normalize(v_envnormal));
+        color.rgb += texture(u_chrometex, uv).rgb
+                   * texture(u_envmap, mat3(u_afenvbasis) * r).rgb * u_alias_envmap * lit;
+    }
+#endif
     /* Material maps on the skin (uhexen2-4kcb).  Uniform-static branch, so a
      * model with no material sidecar -- or r_materialmaps 0, or any
      * of the sprite / particle / warp / brush batches that share this program

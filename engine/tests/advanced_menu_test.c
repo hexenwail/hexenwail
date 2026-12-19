@@ -7,6 +7,7 @@ double realtime;
 cvar_t crosshair, scr_menubgstyle;
 cvar_t r_bloodscreen = {"r_bloodscreen"}, r_caustics = {"r_caustics"};
 cvar_t r_bloom = {"r_bloom"}, r_shadows = {"r_shadows"};
+cvar_t r_skychrome = {"r_skychrome"};
 static float density;
 static int writes;
 
@@ -73,7 +74,7 @@ int main (void)
 		{"blood", &r_bloodscreen}, {"detail", &r_detail}, {"bloom", &r_bloom},
 		{"Caustics", &r_caustics}, {"reflections", &r_water_reflection},
 		{"shadows", &r_shadows}, {"rust", &r_rusty}, {"shine", &r_shiny},
-		{"chrome", &r_chrome}
+		{"chrome", &r_chrome}, {"sky chrome", &r_skychrome}
 	};
 	unsigned i;
 	int before;

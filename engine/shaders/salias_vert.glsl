@@ -41,8 +41,11 @@ VERT_IN(1) in vec2 a_texcoord;
 #ifdef TEXEFF
 /* The TextEff chrome uv (#809): GL_DrawAliasFrame computes it per vertex
  * on the CPU (TextEff_ChromeUV) and streams it in the immediate vertex's
- * lmcoord slot, which no other alias-program batch reads. */
+ * lmcoord slot, which no other alias-program batch reads.  For a cubemap
+ * chrome entity (#31) the slot carries the octahedral eye-space normal
+ * instead; the two never share an entity (gl_envmap.c). */
 VERT_IN(2) in vec2 a_lmcoord;
+#include "envmap.inc"
 #endif
 VERT_IN(3) in vec4 a_color;
 /* u_alias_model: model-only matrix (entity rotation + scale_origin + scale,
@@ -62,6 +65,8 @@ VERT_OUT(3) out vec2 v_worldxy;
 VERT_OUT(4) out highp vec3 v_matpos;
 #ifdef TEXEFF
 VERT_OUT(7) TCQUAL out highp vec2 v_chromeuv;
+/* Cubemap chrome (#31): the vertex normal, eye space, like v_matpos. */
+VERT_OUT(8) out highp vec3 v_envnormal;
 #endif
 #ifndef GL_ES
 /* Clustered dynamic lighting on alias models (uhexen2-waum), desktop only:
@@ -81,6 +86,9 @@ void main() {
     v_matpos = eyepos.xyz;
 #ifdef TEXEFF
     v_chromeuv = a_lmcoord;
+    /* Decoded unconditionally: a chrome uv decodes to some unit vector too,
+     * and salias_frag reads this only where u_alias_envmap > 0. */
+    v_envnormal = EnvOctDecode(a_lmcoord);
 #endif
 #ifndef GL_ES
     v_eyepos = eyepos.xyz;

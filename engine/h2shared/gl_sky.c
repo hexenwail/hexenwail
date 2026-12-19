@@ -688,6 +688,11 @@ done:
 	}
 }
 
+GLuint Sky_EnvCubemap (void)
+{
+	return skybox_cubemap;
+}
+
 /*
 ==================
 Sky_LoadSkyBox

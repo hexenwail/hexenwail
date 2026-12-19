@@ -50,8 +50,10 @@ FRAG_UBO(1) uniform AliasFrag {
     highp vec4 u_afwarp;        /*  96  xy liquid warp (amplitude, time), z span cell */
     highp vec4 u_afmaterial;    /* 112  normal intensity, gloss intensity, exponent, ORM */
     highp vec4 u_aflightdir;    /* 128  xyz model light direction, in v_matpos's frame */
-    highp vec4 u_afchrome;      /* 144  jsHexen2 TextEff chrome (#809): x 2 * strength, 0 = off */
-};                              /* 160 bytes */
+    highp vec4 u_afchrome;      /* 144  x jsHexen2 TextEff chrome (#809), 2 * strength, 0 = off;
+                                 *      y cubemap chrome (#31) strength, 0 = off */
+    highp mat4 u_afenvbasis;    /* 160  eye -> skybox cube direction, cubemap chrome (#31) */
+};                              /* 224 bytes */
 
 #define u_lightview       u_aflightview
 #define u_lightgrid_xy    u_afgrid
@@ -61,6 +63,7 @@ FRAG_UBO(1) uniform AliasFrag {
 #define u_alias_material  u_afmaterial.xyz
 #define u_alias_lightdir  u_aflightdir.xyz
 #define u_alias_chrome    u_afchrome.x
+#define u_alias_envmap    u_afchrome.y
 #endif  /* UNIFORMS_FRAG */
 
 #ifdef UNIFORMS_VERT

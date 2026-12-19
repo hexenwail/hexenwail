@@ -561,6 +561,7 @@ static void PF_setpuzzlemodel (void)
 #define	PIMP_SF_SELFONLY	16	/* keep glow/light on this entity only */
 #define	PIMP_SF_SHAREMOTION	32	/* no-op: spin/float are always shared */
 #define	PIMP_SF_NODLIGHT	64	/* cast no dynamic light (see XF_NO_DLIGHT) */
+#define	PIMP_SF_ENVMAP		128	/* reflect the skybox under r_skychrome (XF_ENVMAP, #31) */
 
 /*
 =================
@@ -683,6 +684,8 @@ static void PF_pimpmodel (void)
 		pimp->ex_flags |= EF_ILLUMINATE;
 	if (spawnflags & PIMP_SF_NODLIGHT)
 		pimp->ex_flags |= XF_NO_DLIGHT;
+	if (spawnflags & PIMP_SF_ENVMAP)
+		pimp->ex_flags |= XF_ENVMAP;
 
 	/* A self-only orb stays on the controller, and Inky's controllers have
 	 * effects exactly EF_NODRAW, which SV_WriteEntitiesToClient never sends:
@@ -808,7 +811,7 @@ static void PF_pimpmodel (void)
 	 *   uhexen2-oq0a / regression fix uhexen2-oq0a-followup. */
 	if (!(spawnflags & PIMP_SF_SELFONLY))
 	{
-		mod->ex_flags |= (pimp->ex_flags & (EF_GLOW | EF_ILLUMINATE | XF_NO_DLIGHT));
+		mod->ex_flags |= (pimp->ex_flags & (EF_GLOW | EF_ILLUMINATE | XF_NO_DLIGHT | XF_ENVMAP));
 		if (pimp->ex_flags & (EF_GLOW | EF_ILLUMINATE))
 		{
 			memcpy(mod->glow_settings, pimp->glow_settings,

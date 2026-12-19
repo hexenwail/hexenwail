@@ -35,7 +35,7 @@ python3 engine/tests/md3/gen.py       # rewrites quad.md3 in place
 ```bash
 nix develop --command gcc -o /tmp/md3check \
     engine/tests/md3/md3check.c engine/h2shared/md3mesh.c \
-    engine/h2shared/gl_alias_skin.c \
+    engine/h2shared/gl_alias_skin.c engine/h2shared/envmap.c \
     common/strlcpy.c common/qsnprint.c \
     -Iengine/hexen2 -Iengine/h2shared -Icommon \
     -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

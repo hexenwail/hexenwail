@@ -98,8 +98,10 @@ typedef struct {
 	float	warp[4];	/*  96  xy liquid warp (amplitude, time), z span cell */
 	float	material[4];	/* 112  normal intensity, gloss intensity, exponent, ORM */
 	float	lightdir[4];	/* 128  xyz model light direction */
-	float	chrome[4];	/* 144  TextEff chrome (#809): x 2 * strength, 0 = off */
-} r_aliasfrag_t;		/* 160 */
+	float	chrome[4];	/* 144  x TextEff chrome (#809), 2 * strength, 0 = off;
+				 *      y cubemap chrome (#31) strength, 0 = off */
+	float	envbasis[16];	/* 160  eye -> skybox cube direction (#31) */
+} r_aliasfrag_t;		/* 224 */
 
 /* AliasVert (engine/shaders/alias.inc), the alias vertex stages' own block, at
  * UBO_BINDING_ALIAS_VERT (#450, alias slices S3 and S4):
@@ -280,6 +282,10 @@ void	R_SetAliasLightDirU (const float *dir3);
 /* TextEff chrome (#809): 2 * the category strength, 0 for every draw that is
  * not a chrome model.  Written by R_TextEff_BindAliasChrome only. */
 void	R_SetAliasChromeU (float strength2);
+/* Cubemap chrome (#31): the entity's strength, 0 for every draw that is not
+ * a cubemap chrome model, and the eye -> cube basis (EnvMap_Basis).  Written
+ * by R_EnvMap_BindAlias only; the basis is left alone while off. */
+void	R_SetAliasEnvmapU (float strength, const float *basis16);
 
 /* AliasVert: sskeletal_vert's lighting (#450 S4).  shadevec3 is the model-
  * space shade vector, light4 the rgb light with tint and scale folded in plus

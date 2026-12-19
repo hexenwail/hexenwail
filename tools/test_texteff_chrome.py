@@ -129,8 +129,11 @@ GATED = {
               (r"texture\s*\(\s*u_rustytex", "u_rusty > 0.0 && u_lightdebug.y < 0.5"),
               (r"tex\.rgb\s*=\s*mix\s*\(\s*tex\.rgb\s*,\s*rust", "u_rusty > 0.0 && u_lightdebug.y < 0.5"),
               (r"color\.rgb\s*\*=\s*shine", "u_shiny.x > 0.0")],
-    "alias": [(r"texture\s*\(\s*u_chrometex", "u_alias_chrome > 0.0"),
-              (r"color\.rgb\s*\*=\s*chrome", "u_alias_chrome > 0.0")],
+    "alias": [(r"texture\s*\(\s*u_chrometex\s*,\s*v_chromeuv", "u_alias_chrome > 0.0"),
+              (r"color\.rgb\s*\*=\s*chrome", "u_alias_chrome > 0.0"),
+              # the cubemap chrome (#31) reads the same unit for its mask
+              (r"texture\s*\(\s*u_chrometex\s*,\s*uv\b", "u_alias_envmap > 0.0"),
+              (r"texture\s*\(\s*u_envmap\b", "u_alias_envmap > 0.0")],
 }
 
 
@@ -327,10 +330,13 @@ for name, src in WORLD.items():
                      r"#define LIGHTGRID_SSBO_SLOT 12\s*\n#endif", raw):
         errors.append(f"{name}: LIGHTGRID_SSBO_SLOT must be 14 under TEXEFF (13 samplers + u_lightgrid), 12 without")
 araw = read("engine/shaders/salias_frag.glsl")
-if not re.search(r"#ifdef TEXEFF\s*\nFRAG_TEX\(6\) uniform sampler2D u_chrometex;\s*\n#endif", araw):
-    errors.append("salias_frag: u_chrometex must be FRAG_TEX(6), after the desktop block, under #ifdef TEXEFF")
+if not re.search(r"#ifdef TEXEFF\s*\nFRAG_TEX\(6\) uniform sampler2D u_chrometex;\s*\n(?:/\*(?:[^*]|\*(?!/))*\*/\s*\n)?"
+                 r"FRAG_TEX\(7\) uniform samplerCube u_envmap;\s*\n#endif", araw):
+    errors.append("salias_frag: u_chrometex must be FRAG_TEX(6), then the cubemap chrome's u_envmap "
+                  "FRAG_TEX(7) (#31), after the desktop block, under #ifdef TEXEFF")
 for want in (r"FRAG_TEX\(5\) uniform highp samplerCubeArrayShadow u_dlshadowmap;", r"#define OIT_TEX0 6\b",
-             r"#if defined\(TEXEFF\) \|\| defined\(WATER_REFLECTION\)\s*\n#define LIGHTGRID_SSBO_SLOT 8\b[^\n]*\n#else\s*\n#define LIGHTGRID_SSBO_SLOT 7\s*\n#endif"):
+             r"#if defined\(TEXEFF\)\s*\n#define LIGHTGRID_SSBO_SLOT 9\b[^\n]*\n#elif defined\(WATER_REFLECTION\)\s*\n"
+             r"#define LIGHTGRID_SSBO_SLOT 8\b[^\n]*\n#else\s*\n#define LIGHTGRID_SSBO_SLOT 7\s*\n#endif"):
     if not re.search(want, araw):
         errors.append(f"salias_frag: want `{want}` (master's numbering, plus the chrome sampler under TEXEFF)")
 refl = read("engine/h2shared/gl_progid_refl.h")
@@ -339,9 +345,9 @@ rows = {m.group(1): int(m.group(2)) for m in
 # master's counts for the off programs, plus the effect twins'
 for blob, want in (("sworld_oit.frag", 15), ("sworld.frag", 11), ("sworld_opaque.frag", 11),
                    ("salias.frag", 6), ("salias_oit.frag", 10), ("salias_np.frag", 6),
-                   ("salias_np_oit.frag", 10), ("salias_np_texeff.frag", 7),
-                   ("salias_texeff_oit.frag", 11), ("salias_np_texeff_oit.frag", 11),
-                   ("sworld_texeff.frag", 13), ("sworld_opaque_texeff.frag", 13), ("salias_texeff.frag", 7)):
+                   ("salias_np_oit.frag", 10), ("salias_np_texeff.frag", 8),
+                   ("salias_texeff_oit.frag", 12), ("salias_np_texeff_oit.frag", 12),
+                   ("sworld_texeff.frag", 13), ("sworld_opaque_texeff.frag", 13), ("salias_texeff.frag", 8)):
     if rows.get(blob) != want:
         errors.append(f"gl_progid_refl.h: {blob} has {rows.get(blob)} samplers, want {want} "
                       "(regenerate with tools/gen_program_reflection.py)")
@@ -584,7 +590,8 @@ else:
     errors.append("GL_DrawAliasSkeletal (the storage-buffer arm): not found")
 for fn in (r"static void GL_DrawAliasFrame\s*\(", r"static void GL_DrawAliasFrameMD3\s*\("):
     b = body_of(rmain, fn)
-    need(b, "if (do_chrome) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]);", fn)
+    # the lmcoord slot carries the cubemap chrome's packed normal too (#31)
+    need(b, "if (do_chrome || do_env) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]);", fn)
     need(b, "GL_AliasChromeUV (&chrome, tmp_pos[vi], n, tmp_chrome[vi]);", fn)
 need(body_of(rmain, r"static qboolean GL_AliasChromeSetup\s*\("),
      "if (!R_TextEff_AliasChrome (&c->scale, c->drift)) return false;", "GL_AliasChromeSetup")
@@ -677,8 +684,9 @@ need(body_of(GL_TEXTEFF, r"void R_TextEff_SetupFrame\s*\("), "GL_SelectWorldTexE
 # Both families use the same pass-local selector (exercised by mdl_warp_test).
 for fn, family in (("R_AliasProgram", "alias"), ("R_SkeletalProgram", "skeletal")):
     selector = body_of(rmain, rf"static const glprogram_t \*{fn}\s*\(")
+    # the TextEff twins also carry the cubemap chrome (#31)
     need(selector, "return GL_SelectModelProgram (passes, OIT_InPass(), R_AliasWarp(e), "
-                   "r_texeff_live && R_TextEff_AliasChromeOn ());", fn)
+                   "(r_texeff_live && R_TextEff_AliasChromeOn ()) || R_EnvMap_AliasOn ());", fn)
     passes = []
     for oit in ("", "_oit"):
         programs = [f"&gl_shader_{family}{suffix}{oit}" for suffix in ("", "_np", "_texeff", "_np_texeff")]
