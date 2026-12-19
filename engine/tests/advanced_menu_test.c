@@ -146,6 +146,31 @@ int main (void)
 	r_water_planar.integer = 9;
 	Press (K_LEFTARROW);
 	assert (r_water_planar.integer == 2);
+	/* Each level says what its reflection holds, on the help line that
+	 * M_DrawRowNote centres on the 320-unit canvas (#30). */
+	{
+		static const char *const said[] = {
+			"Water shows no mirror image",
+			"Room, no monsters; half resolution",
+			"Room and monsters; half resolution",
+			"Room and monsters; full resolution"
+		};
+		int level;
+		r_water_planar.integer = 3;
+		for (level = 0; level < 4; level++)
+		{
+			const char *note;
+			Press (K_RIGHTARROW);
+			assert (r_water_planar.integer == level);
+			note = M_Advanced_Note (advanced_cursor);
+			assert (note && strlen (note) <= M_ROWNOTE_MAX && 8 * strlen (note) <= 320);
+			assert (!strcmp (note, said[level]));
+		}
+		r_water_planar.integer = 9;
+		assert (!strcmp (M_Advanced_Note (ADV_PLANAR), said[3]));
+		r_water_planar.integer = -1;
+		assert (!strcmp (M_Advanced_Note (ADV_PLANAR), said[0]));
+	}
 	Press (K_GP_B);
 	assert (m_state == m_advanced);
 	/* Parallax: off, offset, relief, wrapping both ways, a stray value
