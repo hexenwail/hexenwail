@@ -9155,6 +9155,18 @@ static int M_QuakeProbe (void)
 	return quake_probe;
 }
 
+/* Whether a mode runs on the data quake_path found: any mode on id's
+ * original PAKs, only the modes FS_QuakeRereleaseSupports names on the 2021
+ * rerelease's (#1191). */
+static qboolean M_QuakeModeUsable (const quakemode_t *m)
+{
+	int	probe = M_QuakeProbe ();
+
+	return probe == FS_QUAKE_PROBE_OK ||
+		(probe == FS_QUAKE_PROBE_RERELEASE &&
+		 FS_QuakeRereleaseSupports (FS_QuakeModeForGame (m->game)));
+}
+
 static qboolean M_QuakeRowSelectable (int row)
 {
 	return row == 0 || (row > 0 && row <= QUAKE_MODES && quake_modes[row - 1].game);
@@ -9242,7 +9254,7 @@ static const char *M_QuakeProbeText (int probe)
 	case FS_QUAKE_PROBE_UNSET:	return "Put id1 in the Hexen II folder";
 #endif
 	case FS_QUAKE_PROBE_MISSING:	return "No PAK0.PAK there";
-	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: not supported";
+	case FS_QUAKE_PROBE_RERELEASE:	return "2021 rerelease: Quake maps only";
 	default:			return "That is not Quake's PAK0.PAK";
 	}
 }
@@ -9364,7 +9376,15 @@ static void M_QuakeModes_Draw (void)
 	}
 
 	if (!quake_editing && quake_cursor > 0)
-		M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, quake_modes[quake_cursor - 1].desc);
+	{
+		const quakemode_t *m = &quake_modes[quake_cursor - 1];
+
+		/* a mode the rerelease cannot run yet says so where it is picked */
+		if (probe == FS_QUAKE_PROBE_RERELEASE && !M_QuakeModeUsable (m))
+			M_PrintWhite (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, "2021 rerelease: not supported");
+		else
+			M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 6, m->desc);
+	}
 	M_Print (QUAKE_X, M_QuakeRowY (QUAKE_ROWS) + 22, "Mods > Hexen II returns");
 
 	if (!quake_editing)
@@ -9389,16 +9409,25 @@ static void M_QuakeEditKey (int key)
 		S_LocalSound ("raven/menu2.wav");
 		Cvar_Set ("quake_path", QuakePath_Relative (quake_edit, FS_GetBasedir ()));
 		quake_editing = false;
-		if (M_QuakeProbe () != FS_QUAKE_PROBE_OK)
-			return;		/* stay on the row; the status line says why */
 		if (quake_pending >= 0)
 		{
 			const quakemode_t *m = &quake_modes[quake_pending];
+
+			if (!M_QuakeModeUsable (m))
+				return;	/* stay on the row; the status line says why */
 			quake_pending = -1;
 			M_QuakeEnter (m);
 			return;
 		}
-		quake_cursor = 1;
+		/* onto the first mode this data runs, or stay on the row when
+		 * none does; the status line says why */
+		for (quake_cursor = 1; quake_cursor <= QUAKE_MODES; quake_cursor++)
+		{
+			if (quake_modes[quake_cursor - 1].game &&
+			    M_QuakeModeUsable (&quake_modes[quake_cursor - 1]))
+				return;
+		}
+		quake_cursor = 0;
 		return;
 
 	case K_BACKSPACE:
@@ -9475,7 +9504,7 @@ static void M_QuakeModes_Key (int key)
 			M_QuakeEditBegin ();
 			break;
 		}
-		if (M_QuakeProbe () != FS_QUAKE_PROBE_OK)
+		if (!M_QuakeModeUsable (&quake_modes[quake_cursor - 1]))
 		{
 			/* Ask where Quake is, then carry on into this mode. */
 			S_LocalSound ("raven/menu2.wav");

@@ -4977,6 +4977,50 @@ unsafe fn fs_quake_registered(set: &QuakePaks) -> bool {
     })
 }
 
+/// The modes that run on the 2021 rerelease's id1 (#1191).  Quake maps runs
+/// Hexen II's gamecode, so it needs only the rerelease's maps, palette and
+/// the boss and fixture files FS_QUAKE_MAPS_SOUNDS and FS_QUAKE_MAPS_MODELS
+/// name, all under the names id's original PAKs use.  Every other mode runs
+/// Quake's progs.dat, and the rerelease's calls the rerelease's extension
+/// builtins (ex_*, finaleFinished, localsound) and prints `$qc_*'
+/// localisation keys, neither of which the Quake VM here has yet.  Pure, so
+/// test_quake_rerelease.py compiles it.
+fn fs_quake_rerelease_supports(mode: c_int) -> bool {
+    mode == FS_QUAKE_MAPS
+}
+
+/// `FS_QuakeRereleaseSupports` -- whether `mode` runs on the 2021
+/// rerelease's id1, so the menu can tell which modes a FS_QUAKE_PROBE_RERELEASE
+/// leaves usable.
+#[no_mangle]
+pub unsafe extern "C" fn FS_QuakeRereleaseSupports(mode: c_int) -> c_int {
+    fs_quake_rerelease_supports(mode) as c_int
+}
+
+/// What fs_quake_load makes of a pak0 loaded for `mode`, by whether it holds
+/// a name (as the mode's filter renamed it): FS_QUAKE_PROBE_OK, _NOT_QUAKE
+/// or _RERELEASE.  Quake's E1M1 and palette first, so Hexen II's own pak0 is
+/// not Quake's whatever else it holds.  Then the rerelease: id's pak0 is the
+/// shareware episode in every release up to 1.09, and only the 2021
+/// rerelease folds the other episodes into it, so a pak0 with E2M1 is the
+/// rerelease's, refused for the modes fs_quake_rerelease_supports leaves out.
+/// That comes before the progs.dat a Quake-gamecode mode needs, so the menu
+/// says "rerelease", not "not Quake", whatever the rerelease's progs.dat is
+/// called.  Pure over `has`, so test_quake_rerelease.py runs it on
+/// synthetic PAK directories.
+fn fs_quake_pak0_verdict(mode: c_int, has: impl Fn(&CStr) -> bool) -> c_int {
+    if !has(c"maps/e1m1.bsp") || !has(c"gfx/quakepal.lmp") {
+        return FS_QUAKE_PROBE_NOT_QUAKE;
+    }
+    if has(c"maps/e2m1.bsp") && !fs_quake_rerelease_supports(mode) {
+        return FS_QUAKE_PROBE_RERELEASE;
+    }
+    if mode != FS_QUAKE_MAPS && !has(c"quake/progs.dat") {
+        return FS_QUAKE_PROBE_NOT_QUAKE;
+    }
+    FS_QUAKE_PROBE_OK
+}
+
 /// Load the PAK the setting names for `mode`.  Quake's E1M1 and palette are
 /// what every mode starts from, so a PAK without them -- Hexen II's own
 /// pak0.pak, say -- is refused here, not at the first map load.
@@ -4996,18 +5040,10 @@ unsafe fn fs_quake_load(
     if pak.is_null() {
         return (set, FS_QUAKE_PROBE_NOT_QUAKE);
     }
-    if !fs_quake_pack_has(pak, c"maps/e1m1.bsp") || !fs_quake_pack_has(pak, c"gfx/quakepal.lmp")
-        || (mode != FS_QUAKE_MAPS && !fs_quake_pack_has(pak, c"quake/progs.dat"))
-    {
+    let verdict = fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name));
+    if verdict != FS_QUAKE_PROBE_OK {
         fs_quake_free_pack(pak);
-        return (set, FS_QUAKE_PROBE_NOT_QUAKE);
-    }
-    // id's pak0 is the shareware episode in every release up to 1.09; only
-    // the 2021 rerelease folds the other episodes into it.  Its gamecode
-    // needs the rerelease's extension builtins, which this engine lacks.
-    if fs_quake_pack_has(pak, c"maps/e2m1.bsp") {
-        fs_quake_free_pack(pak);
-        return (set, FS_QUAKE_PROBE_RERELEASE);
+        return (set, verdict);
     }
     set.pak[0] = pak;
     set.count = 1;
@@ -5165,7 +5201,7 @@ unsafe fn fs_quake_open(
         ),
         FS_QUAKE_PROBE_RERELEASE => CON_Printf(
             PRINT_NORMAL,
-            c"%s is the 2021 rerelease's, which Quake modes do not support yet (#1191); point quake_path at the original id1 with PAK0.PAK and PAK1.PAK\n"
+            c"%s is the 2021 rerelease's, which only Quake maps supports yet (#1191); point quake_path at the original id1 with PAK0.PAK and PAK1.PAK\n"
                 .as_ptr(),
             out.as_ptr(),
         ),
@@ -5509,6 +5545,16 @@ pub unsafe extern "C" fn FS_Init() {
         let set = fs_quake_load_paks(path, mode);
         if set.count == 0 {
             Sys_Error(c"No usable Quake maps in %s".as_ptr(), path);
+        }
+        // The menu's refusal, for the command line's mode (#1191).
+        if fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(set.pak[0], name))
+            == FS_QUAKE_PROBE_RERELEASE
+        {
+            Sys_Error(
+                c"%s is the 2021 rerelease's: only Quake maps (-quakemaps alone) supports it yet (#1191)"
+                    .as_ptr(),
+                path,
+            );
         }
         // Remembered so a game switch out of a menu-picked Quake mode puts
         // the command line's archive and mode back (fs_quake_follow_game).

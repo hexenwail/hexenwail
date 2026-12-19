@@ -28,8 +28,9 @@ to work, without game data:
     the first missing one, the later ones searched first.  fs_quake_scan,
     fs_quake_pak_name and fs_quake_pak0_dir are compiled from quakefs.rs with
     rustc and run against a real directory; leaving a mode unmounts them all;
-    a registered set is told by id's pop.lmp and the menu says so; the 2021
-    rerelease's all-in-one pak0 is refused (#1191).
+    a registered set is told by id's pop.lmp and the menu says so; pak0 is
+    judged before any sibling opens (which modes take the 2021 rerelease's
+    all-in-one pak0 is test_quake_rerelease.py's, #1191).
 
 Every check is run against mutants of the sources too, and each mutant must
 be caught.
@@ -227,10 +228,11 @@ def source_checks(src):
         if "break;" in unmount or "continue;" not in unmount:
             errs.append("fs_quake_unmount stops after one PAK; leaving a mode must unmount all")
         load = function(rs, "unsafe fn fs_quake_load(")
-        if load.index("fs_quake_add_siblings(&mut set, out.as_ptr(), mode)") < load.index('c"maps/e1m1.bsp"'):
+        if load.index("fs_quake_add_siblings(&mut set, out.as_ptr(), mode)") < load.index("fs_quake_pak0_verdict("):
             errs.append("fs_quake_load opens the siblings before pak0 is checked")
-        if 'fs_quake_pack_has(pak, c"maps/e2m1.bsp")' not in load or "FS_QUAKE_PROBE_RERELEASE" not in load:
-            errs.append("the 2021 rerelease's all-in-one pak0 is no longer refused")
+        # Which modes take the rerelease's pak0 is test_quake_rerelease.py's.
+        if "fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name))" not in load:
+            errs.append("fs_quake_load no longer judges pak0 (the 2021 rerelease is let through)")
         siblings = function(rs, "unsafe fn fs_quake_add_siblings(")
         if "fs_quake_pak0_dir(bytes)" not in siblings or "fs_quake_scan(FS_QUAKE_MAX_PAKS" not in siblings:
             errs.append("fs_quake_add_siblings skips the pak0 rule or the scan")
@@ -606,7 +608,8 @@ MUTANTS = [
     ("FS_QuakeRegistered outlives the mount", "rs",
      "    FS_QUAKE_REGISTERED = false;\n", "", 1),
     ("the rerelease is let through", "rs",
-     '    if fs_quake_pack_has(pak, c"maps/e2m1.bsp") {', "    if false {", 1),
+     "    let verdict = fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name));",
+     "    let verdict = FS_QUAKE_PROBE_OK;", 1),
     ("the menu hides registered", "menu",
      "\tif (quake_registered)\n\t{\n\t\tswitch (quake_from)", "\tif (0)\n\t{\n\t\tswitch (quake_from)", 1),
 ]

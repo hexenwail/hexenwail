@@ -5,7 +5,7 @@ When quake_path is unset, engine/rust/src/quakestore.rs searches, in order:
 Quake's id1 in the Hexen II folder, the original Quake from Steam and GOG,
 then the 2021 rerelease from Steam (its rerelease folder), GOG (Quake
 Enhanced) and the Epic Games Store.  Every original comes before any
-rerelease, because the Quake modes refuse the rerelease's pak0 (#1191).  The first
+rerelease, because only Quake maps runs on the rerelease's pak0 (#1191).  The first
 candidate whose PAK0.PAK is Quake's wins.  The search is ported from Ironwail
 (d5979e289c78, Quake/steam.c, sys_sdl_unix.c, sys_sdl_win.c, common.c).
 
@@ -475,9 +475,9 @@ def scenario_checks(exe, td):
     make_pak(base / "ID1/pak0.pak", QUAKE_PAK)
     expect("ID1/pak0.pak in the Hexen II folder", locate(exe, base=base), "BASEDIR", "hexen2/ID1/pak0.pak")
 
-    # The 2021 rerelease's pak0 is refused by the Quake modes (#1191), so any
-    # original wins over it wherever it sits, and it is reported only when
-    # there is no original -- so the menu can say why.
+    # Only Quake maps runs on the 2021 rerelease's pak0 (#1191), so any
+    # original wins over it wherever it sits, and it is taken only when
+    # there is no original -- for Quake maps, and so the menu can say why.
     d = fresh()
     base = d / "hexen2"
     make_pak(base / "id1/pak0.pak", RERELEASE)
