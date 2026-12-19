@@ -97,12 +97,12 @@ static qboolean		ofrag_layout_checked;
 /* The mirrors are only trustworthy if they are the size std140 says they are.
  * All are built from vec4/mat4/ivec4 only, so this is arithmetic rather than
  * hope: 4 mat4 + 6 vec4 + 1 ivec4, 11 vec4, 1 mat4 + 6 vec4, 1 mat4 +
- * 4 vec4, 1 mat4 + 10 vec4, and 1 ivec4. */
+ * 4 vec4, 1 mat4 + 11 vec4, and 1 ivec4. */
 COMPILE_TIME_ASSERT(vertparams_size, sizeof(r_vertparams_t) == 4 * 64 + 7 * 16);
 COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 11 * 16);
 COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16 + 64);
 COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 4 * 16);
-COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 10 * 16);
+COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 11 * 16);
 COMPILE_TIME_ASSERT(oitfrag_size, sizeof(r_oitfrag_t) == 16);
 
 /* ------------------------------------------------------------------ */
@@ -575,6 +575,11 @@ void R_SetWorldRTWorld (float on, float lmscale, const float *minlight3)
 {
 	RU_Set4 (worldframe.rtworld, on, lmscale, 0.0f, 0.0f);
 	RU_Set4 (worldframe.rtmin, minlight3[0], minlight3[1], minlight3[2], 0.0f);
+}
+
+void R_SetWorldOffsetMap (float mode, float scale)
+{
+	RU_Set4 (worldframe.offsetmap, mode, scale, 0.0f, 0.0f);
 }
 
 /* The whole of WorldFrag is replaced from the frame record on every call, and

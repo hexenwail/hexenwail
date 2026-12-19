@@ -4266,7 +4266,7 @@ enum
 {
 	ADV_CROSSHAIR, ADV_SIZE, ADV_OPACITY, ADV_BLOOD, ADV_DETAIL, ADV_FOG,
 	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_PLANAR, ADV_SHADOWS, ADV_RUST,
-	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_ITEMS
+	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_PARALLAX, ADV_ITEMS
 };
 
 static int advanced_cursor;
@@ -4291,7 +4291,8 @@ static const struct
 	{"Rust", &r_rusty, "Needs TextEff surface maps"},
 	{"Shine", &r_shiny, "Needs TextEff surface maps"},
 	{"Chrome", &r_chrome, "Needs TextEff model maps"},
-	{"Sky Chrome", &r_skychrome, "Skybox on _reflect skins and pimped models"}
+	{"Sky Chrome", &r_skychrome, "Skybox on _reflect skins and pimped models"},
+	{"Parallax", &r_offsetmapping, "Depth from height in _norm alpha or _bump"}
 };
 
 static qboolean M_Advanced_IsSkip (int i)
@@ -4379,6 +4380,7 @@ static void M_Advanced_Adjust (int dir)
 		break;
 	case ADV_BLOOD:
 	case ADV_SHADOWS:
+	case ADV_PARALLAX:
 		Cvar_SetValueQuick (var, (CLAMP (0, var->integer, 2) + dir + 3) % 3);
 		break;
 	case ADV_PLANAR:
@@ -4396,6 +4398,7 @@ static void M_Advanced_Draw (void)
 	static const char *const blood_modes[] = {"Off", "Health", "Armour"};
 	static const char *const shadows[] = {"Off", "Flat", "Slope"};
 	static const char *const planar[] = {"Off", "Low", "Medium", "High"};
+	static const char *const parallax[] = {"Off", "Offset", "Relief"};
 	int first = M_OptionsFirstRow (m_advanced);
 	int caustics, detail, count, blood, sight, i;
 	const char *note;
@@ -4430,6 +4433,7 @@ static void M_Advanced_Draw (void)
 		case ADV_FOG:     value = va ("%.3g", Fog_GetDensity ()); break;
 		case ADV_SHADOWS: value = shadows[CLAMP (0, var->integer, 2)]; break;
 		case ADV_PLANAR:  value = planar[CLAMP (0, var->integer, 3)]; break;
+		case ADV_PARALLAX: value = parallax[CLAMP (0, var->integer, 2)]; break;
 		default:          value = var->integer ? "On" : "Off"; break;
 		}
 		M_PrintWhite (152, y, value);

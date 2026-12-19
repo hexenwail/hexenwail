@@ -312,13 +312,13 @@ vec3 ClusteredDlightMat(vec3 lm, highp vec3 p, RtMaterial m, out vec3 spec) {
 }
 
 /* The texel's material, for ClusteredDlightMat: the frame and the reads
- * MaterialShade would make, once. */
-RtMaterial RtMaterialAt(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, highp vec3 p,
-                        vec3 params, bool orm, vec3 albedo) {
+ * MaterialShade would make, once.  `fuv` is the frame's coordinate, as there. */
+RtMaterial RtMaterialAt(sampler2D normtex, sampler2D surfaceTex, highp vec2 uv, highp vec2 fuv,
+                        highp vec3 p, vec3 params, bool orm, vec3 albedo) {
     RtMaterial m;
     m.on = true;
     m.t = MaterialSample(normtex, surfaceTex, uv, params);
-    m.TBN = MaterialFrame(p, uv);
+    m.TBN = MaterialFrame(p, fuv);
     m.params = params;
     m.orm = orm;
     m.albedo = albedo;
