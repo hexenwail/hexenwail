@@ -39,6 +39,8 @@
 #include "mdl_warp_math.h"
 #include "anim_cycle.h"
 #include "cl_muzzle.h"	/* CL_Muzzle_InGunSpace (#1197) */
+#include "gl_waterreflect.h"	/* planar water reflections (#30) */
+#include "waterreflect.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* RG_Finish: gl_finish under -gpu (#1274) */
 #endif
@@ -81,6 +83,11 @@ GLuint			gl_extra_textures[MAX_EXTRA_TEXTURES];   // generic textures for models
 int			mirrortexturenum;	// quake texturenum, not gltexturenum
 qboolean	mirror;
 mplane_t	*mirror_plane;
+/* Here, not in gl_waterreflect.c, for the tests that build this file and
+ * r_markleaves.inc alone. */
+qboolean	r_waterpass;
+/* The planar water reflection's entities, or the world alone (#30). */
+static qboolean	r_waterpass_entities;
 
 static float	model_constant_alpha;
 static qboolean	model_fullbright_pass;	// true during fullbright overlay pass
@@ -5418,6 +5425,9 @@ static void R_DrawEntitiesOnList (void)
 	cl_numtransvisedicts = 0;
 	cl_numtranswateredicts = 0;
 
+	if (r_waterpass && !r_waterpass_entities)
+		return;
+
 	if (r_speeds.integer >= 2)
 	{
 		rprof_cpu_ents_collect = 0;
@@ -6534,11 +6544,16 @@ static void R_SetupFrame (void)
 	AngleVectors (r_refdef.viewangles, vpn, vright, vup);
 
 // current viewleaf
-	r_oldviewleaf = r_viewleaf;
-	r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
+	/* The water reflection's eye is under the water: it keeps the view's
+	 * leaf, so its PVS, the view's tint and no re-mark (#30). */
+	if (!r_waterpass)
+	{
+		r_oldviewleaf = r_viewleaf;
+		r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
 
-	V_SetContentsColor (r_viewleaf->contents);
-	V_CalcBlend ();
+		V_SetContentsColor (r_viewleaf->contents);
+		V_CalcBlend ();
+	}
 
 	R_SetupWorldFrame ();
 
@@ -6591,7 +6606,10 @@ static void R_SetupGL (void)
 	w = x2 - x;
 	h = y - y2;
 
-	R_SetViewport (glx + x, gly + y2, w, h);
+	if (r_waterpass)
+		R_WaterReflect_Viewport (glx + x, gly + y2, w, h);
+	else
+		R_SetViewport (glx + x, gly + y2, w, h);
 
 	{
 		GLdouble xmax = NEARCLIP * tan(r_refdef.fov_x * M_PI / 360.0);
@@ -6625,6 +6643,12 @@ static void R_SetupGL (void)
 			GL_Scalef(1, -1, 1);
 		else
 			GL_Scalef(-1, 1, 1);
+		R_SetCullFace (GL_BACK);
+	}
+	else if (r_waterpass)
+	{
+		/* A floor mirror's flip (#30) */
+		GL_Scalef(1, -1, 1);
 		R_SetCullFace (GL_BACK);
 	}
 	else
@@ -6661,12 +6685,17 @@ static void R_SetupGL (void)
 	R_LightCluster_Update ();
 	R_LightCluster_BindForWorld ();
 	R_LightCluster_BindForAlias ();	/* uhexen2-waum, phase C */
+	/* The water as the near plane of the water reflection (#30).  After
+	 * the grid, though it would not mind: the oblique projection keeps x, y
+	 * and w, and the froxel slice is the eye-space depth, not the window's. */
+	if (r_waterpass)
+		R_WaterReflect_Oblique ();
 	/* The dynamic-light cube shadow maps (#97, P3/P4): after the cluster
 	 * update, whose light list their block indexes, and before anything is
 	 * drawn.  Not in the mirror pass: its lights and so its block are the
 	 * main pass's, already bound, and redrawing maps there would only spend
-	 * the frame's update budget twice. */
-	if (!mirror)
+	 * the frame's update budget twice.  The water reflection likewise. */
+	if (!mirror && !r_waterpass)
 	{
 		double t0 = (r_speeds.integer >= 2) ? Sys_DoubleTime () : 0;
 		R_Shadow_Prepare ();
@@ -6744,7 +6773,8 @@ static void R_RenderScene (void)
 
 	/* r_ssao: the world's depth, before the sky or any entity writes some
 	 * (GitHub #188). */
-	R_SSAO_CaptureWorld ();
+	if (!r_waterpass)	/* the view's own, not the water reflection's (#30) */
+		R_SSAO_CaptureWorld ();
 
 	RPROF_CPU_BEGIN();
 	Sky_DrawSky ();		// render skybox
@@ -6758,7 +6788,8 @@ static void R_RenderScene (void)
 
 	/* r_ssao: the occlusion the entities add, onto the world, while the
 	 * world's fog is still the one in force (GitHub #188). */
-	R_SSAO_Apply ();
+	if (!r_waterpass)
+		R_SSAO_Apply ();
 
 	/* R_DrawAllGlows moved to R_RenderView, after OIT_EndTranslucency. */
 
@@ -6975,6 +7006,112 @@ static void R_Mirror (void)
 	cl.worldmodel->textures[mirrortexturenum]->texturechain = NULL;
 	GL_ImmColor4f (1.0f, 1.0f, 1.0f, 1.0f);
 	R_SetBlend (false);
+}
+
+
+/*
+=============
+R_WaterReflect
+
+The planar water reflection (#30): the scene from the eye mirrored in the
+chosen water plane, into gl_waterreflect.c's target, for the view's liquids
+to sample.  Between the view's R_RenderScene and its first liquid, so the
+liquid chains that view's world walk left are still pending: they are set
+aside, because the mirrored walk links the same surfaces again, and put back
+after.  Everything the mirrored R_RenderScene derives from the eye is the
+view's again on the way out, as R_Mirror does it, and so are the translucent
+lists the view's OIT loop has yet to draw.
+
+No particles: they would cost as much again for a few pixels each.
+=============
+*/
+static void R_WaterReflect (void)
+{
+	static sortedent_t	trans[MAX_VISEDICTS], transwater[MAX_VISEDICTS];
+	int		ntrans, ntranswater, numvisedicts, entities;
+	float		height, scale, proj[16], world[16], blend[4];
+	vec3_t		vieworg, viewangles, origin, forward, right, up;
+	GLint		viewport[4];
+	cshift_t	contents;
+
+	R_WaterReflect_BeginFrame ();
+	if (mirror || !R_WaterReflect_Choose (r_origin, &height, &scale, &entities))
+		return;
+
+	/* The view's, before R_WaterReflect_Begin sets the target's. */
+	R_GetViewport (viewport);
+	R_WaterReflect_Stash ();
+	if (!R_WaterReflect_Begin ())
+	{
+		R_WaterReflect_Unstash ();
+		return;
+	}
+
+	VectorCopy (r_refdef.vieworg, vieworg);
+	VectorCopy (r_refdef.viewangles, viewangles);
+	VectorCopy (r_origin, origin);
+	VectorCopy (vpn, forward);
+	VectorCopy (vright, right);
+	VectorCopy (vup, up);
+	contents = cl.cshifts[CSHIFT_CONTENTS];
+	memcpy (blend, v_blend, sizeof(blend));
+	GL_GetProjection (proj);
+	memcpy (world, r_world_matrix, sizeof(world));
+	numvisedicts = cl_numvisedicts;
+	ntrans = cl_numtransvisedicts;
+	ntranswater = cl_numtranswateredicts;
+	memcpy (trans, cl_transvisedicts, ntrans * sizeof(trans[0]));
+	memcpy (transwater, cl_transwateredicts, ntranswater * sizeof(transwater[0]));
+
+	WaterReflect_MirrorView (vieworg, viewangles, height, r_refdef.vieworg, r_refdef.viewangles);
+	r_waterpass_entities = entities;
+	/* The player, as R_Mirror adds it: the view leaves its own model out. */
+	if (entities && !chase_active.integer && cl_numvisedicts < MAX_VISEDICTS)
+		cl_visedicts[cl_numvisedicts++] = &cl_entities[cl.viewentity];
+
+	/* R_SetupFrame counts a frame; this pass is the view's frame, so its
+	 * dynamic-light stamps (r_dlightframecount) and efrag marks hold. */
+	r_framecount--;
+	R_RenderScene ();
+	R_SetDepthMask (false);
+	R_DrawTransEntitiesOnList (true);	/* restores the depth mask */
+	R_DrawWaterSurfaces (WATER_PHASE_ALL);	/* outside OIT, as the mirror */
+	R_DrawTransEntitiesOnList (false);
+
+	R_WaterReflect_End ();
+
+	VectorCopy (vieworg, r_refdef.vieworg);
+	VectorCopy (viewangles, r_refdef.viewangles);
+	VectorCopy (origin, r_origin);
+	VectorCopy (forward, vpn);
+	VectorCopy (right, vright);
+	VectorCopy (up, vup);
+	cl.cshifts[CSHIFT_CONTENTS] = contents;
+	memcpy (v_blend, blend, sizeof(blend));
+	cl_numvisedicts = numvisedicts;
+	cl_numtransvisedicts = ntrans;
+	cl_numtranswateredicts = ntranswater;
+	memcpy (cl_transvisedicts, trans, ntrans * sizeof(trans[0]));
+	memcpy (cl_transwateredicts, transwater, ntranswater * sizeof(transwater[0]));
+
+	R_SetViewport (viewport[0], viewport[1], viewport[2], viewport[3]);
+	GL_MatrixMode (GL_MAT_PROJECTION);
+	GL_LoadMatrixf (proj);
+	GL_MatrixMode (GL_MAT_MODELVIEW);
+	GL_LoadMatrixf (world);
+	memcpy (r_world_matrix, world, sizeof(r_world_matrix));
+	R_SetCullFace (GL_FRONT);
+	R_SetDepthMask (true);
+	/* As R_Mirror's way out: what the mirrored R_SetupFrame / R_SetupGL
+	 * derived from its eye, the grid after the matrices it reads. */
+	R_SetFrustum ();
+	R_SetupWorldFrame ();
+	R_LightCluster_Update ();
+	R_LightCluster_BindForWorld ();
+	R_LightCluster_BindForAlias ();
+	Fog_SetupFrame ();
+
+	R_WaterReflect_Unstash ();
 }
 
 
@@ -8459,6 +8596,7 @@ void R_RenderView (void)
 		R_RenderScene ();
 		if (r_speeds.integer >= 2) rprof_cpu_world = Sys_DoubleTime() - cpu_start;
 	}
+	R_WaterReflect ();	/* r_water_planar (#30), before the first liquid */
 	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_PARTICLES);
 
 	/* Opaque liquids draw before OIT_BeginTranslucency; translucent

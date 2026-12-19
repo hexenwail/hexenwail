@@ -112,6 +112,9 @@ FRAG_OUT(0) out vec4 fragColor;
 #ifdef TEXEFF
 #include "texteff.inc"
 #endif
+#ifdef WATER_REFLECTION
+#include "waterreflect.inc"
+#endif
 #ifndef GL_ES
 #ifdef WATER_REFLECTION
 #define LIGHTGRID_SSBO_SLOT 13
@@ -265,8 +268,11 @@ void main() {
     }
 #ifdef WATER_REFLECTION
     /* GL_ImmWaterVertex packs intensity, reflection UV and opacity.
-     * Sample before discard, apply DST_COLOR, ONE before fog and OIT. */
-    vec3 reflection = texture(u_watertex, v_color.gb).rgb * (1.0 - u_lightdebug.y);
+     * Sample before discard, apply DST_COLOR, ONE before fog and OIT.
+     * The planar reflection (#30) packs nothing: its vertex colour is the
+     * plain (c, c, c, a), and it reads by screen position instead. */
+    vec3 reflection = (u_water_planar > 0.0 ? WaterReflectSample(u_watertex, v_texcoord)
+                                            : texture(u_watertex, v_color.gb).rgb) * (1.0 - u_lightdebug.y);
     vec4 color = tex * lm * v_color.rrra;
 #else
     vec4 color = tex * lm * v_color;
@@ -277,7 +283,10 @@ void main() {
     color.rgb += fb;
     color.rgb += matspec;
 #ifdef WATER_REFLECTION
-    color.rgb *= 1.0 + reflection;
+    if (u_water_planar > 0.0)
+        color = WaterReflectBlend(color, reflection, WaterFresnel(u_water_eyeheight, v_fogdist));
+    else
+        color.rgb *= 1.0 + reflection;
 #endif
 #ifdef TEXEFF
     /* The shine multiplies everything the wall shows, fullbright and gloss

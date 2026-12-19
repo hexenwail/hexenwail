@@ -33,6 +33,9 @@
 #include "gl_lightcluster.h"
 #include "gl_texteff.h"
 #include "gl_envmap.h"
+#ifdef GLQUAKE
+#include "gl_waterreflect.h"	/* r_water_planar (#30) */
+#endif
 float Fog_GetDensity (void);
 #endif
 #include "sbar.h"
@@ -4262,7 +4265,7 @@ static void M_Display_Key (int k)
 enum
 {
 	ADV_CROSSHAIR, ADV_SIZE, ADV_OPACITY, ADV_BLOOD, ADV_DETAIL, ADV_FOG,
-	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_SHADOWS, ADV_RUST,
+	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_PLANAR, ADV_SHADOWS, ADV_RUST,
 	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_ITEMS
 };
 
@@ -4283,6 +4286,7 @@ static const struct
 	{"Bloom", &r_bloom, "Glow around bright areas"},
 	{"Caustics", &r_caustics, "Underwater light patterns"},
 	{"Reflections", &r_water_reflection, "Needs TextEff/Shinywater"},
+	{"Planar Water", &r_water_planar, "Mirrors the scene; draws it twice"},
 	{"Shadows", &r_shadows, "Projected model shadows; session only"},
 	{"Rust", &r_rusty, "Needs TextEff surface maps"},
 	{"Shine", &r_shiny, "Needs TextEff surface maps"},
@@ -4377,6 +4381,9 @@ static void M_Advanced_Adjust (int dir)
 	case ADV_SHADOWS:
 		Cvar_SetValueQuick (var, (CLAMP (0, var->integer, 2) + dir + 3) % 3);
 		break;
+	case ADV_PLANAR:
+		Cvar_SetValueQuick (var, (CLAMP (0, var->integer, 3) + dir + 4) % 4);
+		break;
 	default:
 		Cvar_SetValueQuick (var, !var->integer);
 		break;
@@ -4388,6 +4395,7 @@ static void M_Advanced_Draw (void)
 	static const char *const sights[] = {"Off", "Plus", "Reticle"};
 	static const char *const blood_modes[] = {"Off", "Health", "Armour"};
 	static const char *const shadows[] = {"Off", "Flat", "Slope"};
+	static const char *const planar[] = {"Off", "Low", "Medium", "High"};
 	int first = M_OptionsFirstRow (m_advanced);
 	int caustics, detail, count, blood, sight, i;
 	const char *note;
@@ -4421,6 +4429,7 @@ static void M_Advanced_Draw (void)
 		case ADV_BLOOD:   value = blood_modes[CLAMP (0, var->integer, 2)]; break;
 		case ADV_FOG:     value = va ("%.3g", Fog_GetDensity ()); break;
 		case ADV_SHADOWS: value = shadows[CLAMP (0, var->integer, 2)]; break;
+		case ADV_PLANAR:  value = planar[CLAMP (0, var->integer, 3)]; break;
 		default:          value = var->integer ? "On" : "Off"; break;
 		}
 		M_PrintWhite (152, y, value);

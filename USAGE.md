@@ -661,6 +661,35 @@ shift with your viewpoint and drift even when you stand still. They come
 from the image, not a mirror view of nearby scenery. The effect is off by
 default and does nothing if the image is missing.
 
+#### Planar water reflections
+
+`r_water_planar` mirrors the room in still water, the way jsHexen2 does.
+It is off by default. Turn it on in **Options > Display > Advanced
+Graphics > Planar Water**, or from the console:
+
+| Value | Reflection |
+|---|---|
+| `0` | Off (default) |
+| `1` | Half resolution, walls and floors only |
+| `2` | Half resolution, with monsters, items and you |
+| `3` | Full resolution, with monsters, items and you |
+
+Each frame reflects one water surface: the level one below you that takes
+up most of the view. Water at other heights looks as it always did. Lava,
+slime, teleporters and water on moving brushes are never mirrored. The
+reflection is faint when you look straight down and grows toward the
+horizon, the way real water behaves. It ripples with the surface's warp,
+`gl_waterwarp_amount`.
+
+`r_wateralpha` still decides how much shows through translucent water.
+The reflection takes the place of part of what is under the surface, and
+opaque liquids stay opaque. On the surface it reflects, the mirror view
+replaces `r_water_reflection`'s Shinywater highlights.
+
+The reflection draws the scene a second time, so it costs frame rate.
+Lower the setting if it does. It works on desktop GL, GLES/WebGL2 and
+`-gpu`. The 8-bit software renderer has no reflections.
+
 #### Shiny surfaces, rust and chrome
 
 jsHexen2 makes some walls and floors shine, puts rust, cracks or scratches

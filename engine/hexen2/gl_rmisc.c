@@ -35,6 +35,7 @@
 #include "gl_texteff.h"	/* R_TextEff_Init, R_TextEff_Apply after a purge (#808) */
 #include "gl_envmap.h"	/* R_EnvMap_Init (#31) */
 #include "r_dlightvis.h"
+#include "gl_waterreflect.h"	/* r_water_planar (#30) */
 #include "r_dlightmark.h"
 #include "menu_quake.h"	/* MQ_ArtPurged */
 
@@ -458,6 +459,7 @@ void R_Init (void)
 	R_Shadow_Init ();	/* GitHub #97, the cube shadow maps */
 	R_RTLights_Init ();	/* GitHub #158, the map's realtime lights */
 	R_SSAO_Init ();		/* GitHub #188 */
+	R_WaterReflect_Init ();	/* GitHub #30 */
 	Cvar_RegisterVariable (&r_lerplightstyles);
 	/* Ironwail parity toggles, uhexen2-a5nn.11 */
 	Cvar_RegisterVariable (&r_drawworld);

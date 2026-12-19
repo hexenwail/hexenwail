@@ -563,9 +563,11 @@ def check_gpu():
                       "0 otherwise")
     warp = strip_comments(read("engine/h2shared/gl_warp.c"))
     ewp = body_of(warp, r"void EmitWaterPolys \(msurface_t \*fa\)\s*\{") or ""
-    if not re.search(r"R_SetWorldLiquid \(true\);.*?GL_ImmBegin \(\);.*?GL_ImmEnd \(GL_TRIANGLES, prog\);"
-                     r".*?R_SetWorldLiquid \(false\);", ewp, re.S) \
-            or re.search(r"\breturn\b", ewp):
+    bracket = re.search(r"R_SetWorldLiquid \(true\);(.*?GL_ImmBegin \(\);.*?GL_ImmEnd \(GL_TRIANGLES, prog\);"
+                        r".*?)R_SetWorldLiquid \(false\);", ewp, re.S)
+    # A face the planar water reflection leaves out returns before the
+    # bracket opens (#30); none may leave it open.
+    if not bracket or re.search(r"\breturn\b", bracket.group(1)):
         errors.append("EmitWaterPolys must bracket its batch with R_SetWorldLiquid (true) / (false), "
                       "with no return in between")
 

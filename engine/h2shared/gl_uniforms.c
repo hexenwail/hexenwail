@@ -96,10 +96,10 @@ static qboolean		ofrag_layout_checked;
 
 /* The mirrors are only trustworthy if they are the size std140 says they are.
  * All are built from vec4/mat4/ivec4 only, so this is arithmetic rather than
- * hope: 4 mat4 + 6 vec4 + 1 ivec4, 10 vec4, 1 mat4 + 6 vec4, 1 mat4 +
+ * hope: 4 mat4 + 6 vec4 + 1 ivec4, 11 vec4, 1 mat4 + 6 vec4, 1 mat4 +
  * 4 vec4, 1 mat4 + 10 vec4, and 1 ivec4. */
 COMPILE_TIME_ASSERT(vertparams_size, sizeof(r_vertparams_t) == 4 * 64 + 7 * 16);
-COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 10 * 16);
+COMPILE_TIME_ASSERT(fragparams_size, sizeof(r_fragparams_t) == 11 * 16);
 COMPILE_TIME_ASSERT(aliasfrag_size, sizeof(r_aliasfrag_t) == 64 + 6 * 16 + 64);
 COMPILE_TIME_ASSERT(aliasvert_size, sizeof(r_aliasvert_t) == 64 + 4 * 16);
 COMPILE_TIME_ASSERT(worldfrag_size, sizeof(r_worldfrag_t) == 64 + 10 * 16);
@@ -367,6 +367,20 @@ void R_SetSkyCubeWind (const float *dir3, float yaw)
 		frag_dirty = true;
 }
 
+/* Kept as well as written: R_SetWorldFrag writes every FragParams lane a
+ * world stage reads, so a lit liquid's draw finds these as they were set. */
+static float	water_planar[4];
+
+void R_SetWaterReflectU (float scale, float eyeheight, float offset, float phase)
+{
+	water_planar[0] = scale;
+	water_planar[1] = eyeheight;
+	water_planar[2] = offset;
+	water_planar[3] = phase;
+	if (RU_Set4(fragparams.water, scale, eyeheight, offset, phase))
+		frag_dirty = true;
+}
+
 void R_SetLightDebug (float fullbright, float lightmapdbg)
 {
 	if (RU_Set4(fragparams.debug, fullbright, lightmapdbg, 0.0f, 0.0f))
@@ -583,6 +597,7 @@ void R_SetWorldFrag (float fog_density, const float *fog_rgb,
 	R_SetTextEffU (texeff_caustics[0], texeff_caustics[1],
 		       worldframe_liquid ? 0.0f : worldframe_detail[0], worldframe_detail[1]);
 	R_TextEff_BindUnits ();
+	R_SetWaterReflectU (water_planar[0], water_planar[1], water_planar[2], water_planar[3]);
 
 	w.warp[0] = turb_amplitude;
 	w.warp[1] = turb_time;

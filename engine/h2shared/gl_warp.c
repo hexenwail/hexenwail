@@ -29,6 +29,7 @@
 #include "gl_sky.h"	/* R_InitSkyReplacement */
 #include "img_load.h"
 #include "gl_texteff.h"	/* R_TextEff_BindWater */
+#include "gl_waterreflect.h"	/* R_WaterReflect_Surface (#30) */
 
 int		skytexturenum;
 
@@ -387,6 +388,10 @@ void EmitWaterPolys (msurface_t *fa)
 	qboolean	lit = R_LitWaterSurface (fa);
 	const glprogram_t *prog;
 	const float	*motion;
+	qboolean	planar = false;
+
+	if (R_WaterReflect_Hidden (fa))
+		return;
 
 	if (lit)
 	{
@@ -396,16 +401,25 @@ void EmitWaterPolys (msurface_t *fa)
 	else
 		prog = OIT_InPass() ? &gl_shader_alias_oit : &gl_shader_alias;
 
-	motion = R_TextEff_BindWater ();
-	if (motion)
+	/* The planar reflection (#30) takes the Shinywater programs and unit
+	 * from it on the face it is drawn on: one reflection is enough. */
+	motion = NULL;
 	{
 		const glprogram_t *water = lit
 			? (OIT_InPass() ? &gl_shader_world_water_oit : &gl_shader_world_water)
 			: (OIT_InPass() ? &gl_shader_alias_water_oit : &gl_shader_alias_water);
-		if (water->program)
+
+		if (water->program && R_WaterReflect_Surface (fa))
+		{
+			planar = true;
 			prog = water;
-		else
-			motion = NULL;
+		}
+		else if (water->program)
+		{
+			motion = R_TextEff_BindWater ();
+			if (motion)
+				prog = water;
+		}
 	}
 
 	if (ripple < 0) ripple = 0;
@@ -498,6 +512,8 @@ void EmitWaterPolys (msurface_t *fa)
 	 * the world's, the shared alias program to none. */
 	R_SetSpanCell (prog, lit ? R_SpanCell (false) : 0.0f);
 	R_SetWorldLiquid (false);
+	if (planar)
+		R_WaterReflect_Release ();
 
 	if (lit)
 		R_LitWaterReleaseTextures ();

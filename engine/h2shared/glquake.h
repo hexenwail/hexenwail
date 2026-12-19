@@ -589,6 +589,7 @@ extern	const int	color_offsets[MAX_PLAYER_CLASS];
 
 extern	qboolean	mirror;
 extern	mplane_t	*mirror_plane;
+extern	qboolean	r_waterpass;	/* the planar water reflection's pass (#30) */
 extern	int		mirrortexturenum;	/* quake texturenum, not gltexturenum */
 extern	int		skytexturenum;		/* index in cl.loadmodel, not gl texture object */
 
