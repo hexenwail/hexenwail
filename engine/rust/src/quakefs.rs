@@ -4419,13 +4419,15 @@ const FS_QUAKE_MAPS: c_int = 1;
 /// Quake's own gamecode, models and sounds on its maps (#997).
 const FS_QUAKE_PROGS: c_int = 2;
 /// The only Quake sounds the maps mode mounts: a key door's unlock and
-/// try sounds, and the beep of a fixture's message (#1255), which the
-/// maintainer decided are Quake's own there too (#1247).  pr_edict.c
-/// ED_QuakeKeySound, ED_QuakeTrySound and ED_QuakeTalkSound play them
-/// under the quake: name, so the client reads them from this PAK alone
-/// (snd_mem.c S_LoadQuakeSound).  Hexen II ships none of these names;
-/// HexenWorld's hw/ has its own misc/talk.wav, mounted above this PAK.
-const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 7] = [
+/// try sounds, the beep of a fixture's message (#1255), which the
+/// maintainer decided are Quake's own there too (#1247), and the hum of
+/// Chthon's electrodes, which follow Quake's (#1195).  pr_edict.c
+/// ED_QuakeKeySound, ED_QuakeTrySound, ED_QuakeTalkSound and
+/// ED_QuakeLightningUse play them under the quake: name, so the client
+/// reads them from this PAK alone (snd_mem.c S_LoadQuakeSound).  Hexen II
+/// ships none of these names; HexenWorld's hw/ has its own misc/talk.wav,
+/// mounted above this PAK.
+const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 8] = [
     b"sound/doors/meduse.wav",
     b"sound/doors/runeuse.wav",
     b"sound/doors/baseuse.wav",
@@ -4433,6 +4435,7 @@ const FS_QUAKE_MAPS_SOUNDS: [&[u8]; 7] = [
     b"sound/doors/runetry.wav",
     b"sound/doors/basetry.wav",
     b"sound/misc/talk.wav",
+    b"sound/misc/power.wav",
 ];
 /// Hexen II classes against Quake's monsters (#998).
 const FS_QUAKE_CROSS: c_int = 3;

@@ -2779,6 +2779,11 @@ void PR_CrossPrecacheSound (const char *s)
 {
 	PR_PrecacheSound (s);
 }
+
+void PR_CrossPrecacheModel (const char *s)
+{
+	PR_PrecacheModel (s);
+}
 #endif
 
 static void PF_precache_model2 (void)

@@ -400,6 +400,7 @@ extern dprograms_t *pr_cross_image;
 void PR_CrossCall (func_t target);
 void PR_CrossPrecache (void);
 void PR_CrossPrecacheSound (const char *s);
+void PR_CrossPrecacheModel (const char *s);
 /* Mode 2, -quakeplayer (#1174): pr_edict.c, pr_qplayer.h. */
 extern dprograms_t *pr_qplayer_image;
 func_t PR_QuakePlayerCall (func_t target);
@@ -409,6 +410,7 @@ void PR_QuakePlayerPrecache (func_t worldspawn);	/* pr_cmds.c */
 /* -quakemaps with Hexen II gamecode (GitHub #1175) */
 qboolean PR_QuakeMapString (int idx, string_t *out);
 void SV_QuakeTeleportGates (void);
+void SV_QuakeFixturesFrame (void);	/* after SV_Physics */
 void SV_EntTrace (void);	/* sv_enttrace, GitHub #1195 */
 void SV_EntTraceFreed (edict_t *ent);
 void SV_EntTraceCall (int fnum);	/* pr_exec.c */

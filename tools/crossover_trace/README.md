@@ -195,21 +195,11 @@ give the map too) or a pattern on pure Quake's classname such as
 decision behind it (`#n`); CI rejects an entry without one.  A difference
 that matches an entry is counted, not reported.  Anything not on the list
 is a bug: fix it, or file it and, if the maintainer decides it stays, add
-it here.  Chthon's electrodes are not on it on purpose: the maintainer
-decided they follow Quake (#1195), which is stage 3's work.
+it here.
 
 ## Known differences
 
-What the shareware sweep (skills 0 and 2) still reports, none of it on
-the allowlist, because none of it is decided:
-
-- **Chthon's electrodes, e1m7 `*10` and `*11`**, skill 0: under Quake's
-  progs, `event_lightning` sends them back up a second after the bolt;
-  Hexen II's stand-in (`trap_lightning` in quake-maps, nothing in
-  quake-cross, which has no `event_lightning`) leaves them for the door's
-  `wait` of 20 seconds.  The maintainer decided they follow Quake; that
-  is the boss event, stage 3.  `event_lightning`'s own use and sound rows
-  are the same thing.
+The shareware sweep (skills 0 and 2) reports none outside the allowlist.
 
 Fixed, and gone from the sweep: a key door's unlock sound (#1228), a
 train's stop sound at a `wait -1` corner (#1229), a fired once-trigger
@@ -223,7 +213,11 @@ does not compare it), and the
 sigil centerprints Quake's "You got the rune!" (#1247).  A fixture's
 message beeps Quake's `misc/talk.wav` on Quake's channel, the
 unregistered gate beeps once, and a counter's "Sequence completed!" is
-silent, as in Quake (#1255).  The engine plays Quake's part where
+silent, as in Quake (#1255).  Chthon's electrodes (e1m7 `*10`, `*11`
+and `event_lightning`) are Quake's in both modes: the bolt fires only
+with the electrodes level, lasts a second and sends them back up, and
+Chthon takes one bolt at skill 0 and three above, and nothing else
+(#1195).  The engine plays Quake's part where
 Hexen II's code differs (`ED_QuakeFixtureCall` in pr_edict.c, pinned by
 `tools/test_quake_fixtures.py`).
 
@@ -236,8 +230,13 @@ used) has a clock for each time, matched in order.
 
 ## Stages still to build (#1195)
 
-- **Stage 3, monsters and boss events**: aggregate comparison (who dies,
-  damage, counts), and Chthon's electrodes.
+- **Stage 3, monsters**: aggregate comparison (who dies, damage, counts).
+  The harness leaves monsters out, so Chthon's part was checked by hand,
+  on e1m7 with its monsters, at skills 0 and 2: no harm from a bolt
+  before he wakes, then the bolts he takes and the exit his death opens
+  1.889 seconds after the last one, the same in all three modes, with
+  Quake's pain and death sounds in quake-cross (the Quake maps mode's
+  stand-in has its own).
 - **Light styles**: a targeted light is compared only by its `use`, which
   Hexen II does not have (allowlisted); the style change it makes is not
   traced.

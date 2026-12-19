@@ -181,7 +181,8 @@ Soldiers become archers, dogs small red spiders, knights scorpions, death
 knights werejaguars, ogres archer lords, scrags fire imps, fiends
 werepanthers, shamblers iron golems, zombies mummies, enforcers skull
 wizards, vores skull wizard lords, spawn large yellow spiders, rotfish
-hydras, and Chthon a fallen angel lord that the lightning traps bring down.
+hydras, and Chthon a fallen angel lord. As in Quake, only the lightning
+between the electrodes hurts him: one bolt at skill 0, three above.
 Weapons, ammunition, armor, health and powerups become class weapons,
 mana, armor pieces and artifacts. Silver and gold keys open their doors
 and runes go to the puzzle inventory. Doors, secrets, teleporters, exits
@@ -191,10 +192,11 @@ the episode 2 to 4 halls stay shut unless the PAK has those maps.
 
 For experimental crossover play with a Hexen II class and its own weapons,
 use `hexenwail -noportals -quakemaps /path/to/ID1/PAK0.PAK -quakecross +map e1m1`.
-This runs soldiers, dogs, knights, fiends, ogres, scrags, zombies and
-shamblers from a trusted Quake 1.06 shareware PAK. As in Quake, only a
+This runs soldiers, dogs, knights, fiends, ogres, scrags, zombies,
+shamblers and Chthon from a trusted Quake 1.06 shareware PAK. As in Quake, only a
 single hit of 60 or more gibs a zombie. A shambler's lightning is drawn
-with Quake's bolt model.
+with Quake's bolt model. Chthon rises when the rune is taken, and the
+electrodes' lightning brings him down as it does in Quake.
 Pickups become class weapons, mana, armor and artifacts as above. Silver and gold
 keys appear in the puzzle inventory as the Castle Key and Treasury Key,
 respectively. Opening the matching door consumes the key. Quake's ambient

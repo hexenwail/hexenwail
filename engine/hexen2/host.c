@@ -1142,6 +1142,7 @@ static void _Host_ServerFrame (void)
 	{
 		SV_QuakeTeleportGates ();
 		SV_Physics ();
+		SV_QuakeFixturesFrame ();
 		SV_EntTrace ();
 	}
 }
@@ -1201,6 +1202,7 @@ static void Host_ServerFrame (void)
 	{
 		SV_QuakeTeleportGates ();
 		SV_Physics ();
+		SV_QuakeFixturesFrame ();
 		SV_EntTrace ();
 	}
 
