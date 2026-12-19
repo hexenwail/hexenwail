@@ -35,6 +35,10 @@
 #define RTL_FIRST_SWITCH_STYLE	32
 #define RTL_MAX_STYLE		255
 
+/* Brush models *1 .. *n a lump can mark as shadow casters (ericw-tools
+ * _shadow); retail's most submodels is under 300. */
+#define RTL_MAX_SUBMODELS	4096
+
 /* Farthest any light reaches (tyrlite's 1/x lights never reach zero). */
 #define RTL_MAX_RADIUS		4096.0f
 
@@ -90,6 +94,11 @@ typedef struct {
 	float	sun_dir[3];	/* unit, the direction the light travels */
 	float	sun_anglescale;	/* the sun's (1 - s) + s cos: its _sun light's
 				 * _anglescale, else worldspawn's, else 0.5 */
+	/* Bit n: brush model *n casts the map's light (ericw-tools _shadow 1).
+	 * Raven's light.exe and jsh2color traced the world model alone, and
+	 * ericw-tools a brush entity only when it says _shadow. */
+	unsigned char	casters[RTL_MAX_SUBMODELS / 8];
+	int	numcasters;
 } rtworld_t;
 
 /* Parses `ents`, writing at most `maxlights` lights to `out` and the
@@ -103,6 +112,11 @@ int	RTL_ParseEntities (const char *ents, int litcolors,
  * rangescale and the 255 clamp: the reference the shaders are checked
  * against.  `n` is the unit surface normal. */
 float	RTL_Contribution (const rtlight_t *l, const float p[3], const float n[3]);
+
+/* Did the compiler let brush model `name` ("*n") shadow the map's lights?
+ * False for the world, for anything not a brush submodel, and for every
+ * brush entity of a lump that marks none. */
+int	RTL_BrushCasts (const rtworld_t *world, const char *name);
 
 /* gl_rtlights.c, the engine side.  Count is 0 until R_RTLights_NewMap has
  * run for the current cl.worldmodel. */
@@ -127,5 +141,7 @@ void	R_RTLights_MinLight (float out[3]);
  * adds to a luxel it reaches square on, in R_RTLights_MinLight's units
  * (light * rangescale * style 0 * colour), `anglescale` its (1 - s) + s cos. */
 int	R_RTLights_Sun (float tosun[3], float color[3], float *anglescale);
+/* Slice 3's casters: RTL_BrushCasts for this world's lump. */
+int	R_RTLights_BrushCasts (const char *name);
 
 #endif	/* __R_RTLIGHTS_H */

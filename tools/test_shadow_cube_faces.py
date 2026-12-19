@@ -294,9 +294,10 @@ cm = re.search(r"static qboolean SH_CollectMap \([^)]*\)\s*\{(.*?)\n\}", code, r
 dmap = re.search(r"static void SH_DrawMap \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
 if not mw or "faces = SH_FaceMask (org, &sh_sbox[idx * 6], &sh_sbox[idx * 6 + 3]);" not in mw.group(1) \
         or not cm or "if (!(sh_smask[sh_list[i]] & (1 << f)))" not in code \
-        or "d->wcount[f] = SH_BuildRuns (base, f);" not in cm.group(1) \
-        or "faces = SH_FaceMask (org, emins, emaxs);" not in cm.group(1) \
-        or not dmap or "&sh_counts[d->wfirst[f]]" not in dmap.group(1) \
+        or "w->count[f] = SH_BuildRuns (n, f);" not in code \
+        or "d->wcount[f] = (redraw & (1 << f)) ? sh_world[slot].count[f] : 0;" not in cm.group(1) \
+        or "faces = SH_FaceMask (org, emins, emaxs) & redraw;" not in cm.group(1) \
+        or not dmap or "&sh_world[slot].counts[d->wfirst[f]]" not in dmap.group(1) \
         or "if (!(sh_ents[i].faces & (1 << f)))" not in dmap.group(1):
     errors.append("the world's and the entities' runs must be culled per face with SH_FaceMask and drawn per face")
 

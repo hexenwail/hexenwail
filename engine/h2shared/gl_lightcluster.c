@@ -712,7 +712,7 @@ static void R_LightCluster_Verify_f (void)
 	static unsigned int	readback[LIGHT_FROXELS * 4];
 	float			tx, ty;
 	int			x, y, z, i;
-	int			mismatch = 0, occupied = 0, bits = 0;
+	int			mismatch = 0, occupied = 0, bits = 0, most = 0;
 
 	if (!lc_ready || !lc_valid_this_frame)
 	{
@@ -798,7 +798,7 @@ static void R_LightCluster_Verify_f (void)
 				float	ymax = q_max(q_max(ya, yb), q_max(yc, yd));
 				unsigned int	mask[4];
 				const unsigned int *got;
-				int	c;
+				int	c, n;
 
 				center[0] = (xmax + xmin) * 0.5f;  half[0] = (xmax - xmin) * 0.5f;
 				center[1] = (ymax + ymin) * 0.5f;  half[1] = (ymax - ymin) * 0.5f;
@@ -824,21 +824,26 @@ static void R_LightCluster_Verify_f (void)
 				}
 
 				got = &readback[((z * LIGHT_TILES_Y + y) * LIGHT_TILES_X + x) * 4];
-				for (c = 0; c < 4; c++)
+				for (c = n = 0; c < 4; c++)
 				{
 					if (got[c] != mask[c])
 						mismatch++;
-					bits += LC_PopCount (got[c]);
+					n += LC_PopCount (got[c]);
 				}
+				bits += n;
+				if (n > most)
+					most = n;
 				if (got[0] | got[1] | got[2] | got[3])
 					occupied++;
 			}
 		}
 	}
 
+	/* The light-refs and the most in one froxel are what the world
+	 * fragment's light loop costs (#1307). */
 	CON_Printf (_PRINT_NONOTIFY, "lightcluster_verify: %d lights, %d/%d froxels occupied, "
-		    "%d light-refs, %d of %d mask words disagree with the CPU\n",
-		    lc_numlights, occupied, LIGHT_FROXELS, bits,
+		    "%d light-refs (at most %d in one), %d of %d mask words disagree with the CPU\n",
+		    lc_numlights, occupied, LIGHT_FROXELS, bits, most,
 		    mismatch, LIGHT_FROXELS * 4);
 	if (mismatch)
 		CON_Printf (_PRINT_NONOTIFY, "  non-zero is a bug: the two sides derive the froxel bounds "

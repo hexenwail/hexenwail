@@ -320,9 +320,30 @@ What was built, and why it differs from the plan above it:
 - **Cached by name.**  The gather names map light *n* `-2 - n`
   (`R_LightCluster_GetLight`), stable whatever the frame's list order, and the
   cache keys it with `SH_KEY_MAPLIGHT`.  A map light does not move, so its map
-  is drawn once and kept until a brush entity in reach moves (the existing
-  entity hash).  Measured: with a still view the shadow pass is 0.00 ms on
-  demo1 (`r_speeds 2`), against 1.48 ms redrawing every map every frame.
+  is drawn once and kept until a caster in reach moves (the entity hash).
+  Measured: with a still view the shadow pass is 0.00 ms on demo1
+  (`r_speeds 2`), against 1.48 ms redrawing every map every frame.
+- **Brush entities cast only where the compiler let them** (#1307).  Raven's
+  light.exe and jsh2color trace the world model alone (`MakeTnodes
+  (&dmodels[0])`), and ericw-tools traces a brush entity only when it says
+  `_shadow 1`.  So a door, a lift or a turning wheel cast no shadow in the
+  bake, and a map light takes the shadow only of a brush entity whose lump
+  entry has `_shadow` above 0 (`RTL_BrushCasts`; a retail lump has none).
+  The dynamic lights keep every brush entity's shadow, as before.  This was
+  first a cost: sot's mill turns its sails and wheels through the reach of a
+  torch inside the windmill and of a 1/x light reaching the whole map, and
+  the hash redrew all three maps nearly every frame for a shadow the map
+  never had.
+- **Per face, and the world kept.**  The entity hash is one hash per cube
+  face, of the casters drawn into that face (the same `SH_FaceMask`), so a
+  caster that moves redraws the faces it was in and is in, and the rest keep
+  what they hold.  Only a map drawn exactly where the light is is redrawn in
+  part; a light that moved is redrawn whole, as before.  And each slot keeps
+  its world caster runs for the origin and radius they were collected about
+  (`SH_WorldRuns`): a redraw of a light that has not moved draws them again
+  without walking the BSP, which for a light reaching the whole map was most
+  of the CPU cost of a redraw.  `r_shadowinfo` prints the faces each map
+  redrew this frame.
 - **No small-light threshold.**  FTE's 50-unit cut was to be measured.  It is
   not needed: the cap ranks small far lights last, and the cache makes a kept
   map free.  Every light the selection keeps can have a map.
@@ -437,6 +458,21 @@ spins):
 | keep (sot) | 0.537 | 1.238 | 1.317 | 5.611 |
 | mill (sot) | 5.376 | 12.550 | 12.533 | 14.081 |
 | demo1 (retail, no sun) | 0.421 | 0.943 | 0.946 | 1.148 |
+
+The mill row is mostly not the realtime path (#1307).  `timerefresh` slows
+by about 8 ms a frame each time it runs in one process, under `r_rtworld 0`
+as much as under 1 (mill: 5.6, then 12.6 ms baked), and each row above
+measured `r_rtworld 0` first.  Run once per process, mill is 5.4 ms baked
+and was 13.0 ms realtime, 2.4 times the baked cost; the realtime half was
+real.  Three maps redrew nearly every frame: the 1/x light reaching the whole
+map, for the wheels turning in a corner of its reach, and the two torches
+inside the windmill, all six faces, for the sails.  None of those casters
+cast in the bake (7.1).  With brush casters held to the compiler's rule and
+maps redrawn by the face, the same run is 7.4 ms, and a 10 s timedemo
+spinning in the mill (`r_speeds 2`, median of four rotated rounds) went from
+5.32 to 3.74 ms against 3.43 baked; the shadow prepare went from 2.7 ms of
+CPU a frame to 0.08.  demo1, pass and egypt did not move (1.58 / 1.28 /
+2.88 ms realtime, within noise of before).
 
 The sun costs 0.00 to 0.08 ms with the cache.  A/B against the baked
 lightmap (`r_lightmap 1`, pixels within 8 levels): pass 29.5% without the sun

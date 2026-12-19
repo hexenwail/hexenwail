@@ -206,6 +206,8 @@ cvar_t	r_rtsun_distance = {"r_rtsun_distance", "0", CVAR_ARCHIVE};
  * (a cl_dlights[] slot reused by a new key-0 light, a missile), so the light
  * goes unshadowed until the budget reaches it. */
 #define SH_STALE	32.0f
+/* Every face of a cube map. */
+#define SH_ALL_FACES	0x3f
 /* Constant part of the receiver bias, in units (dlshadow.inc). */
 #define SH_BIAS		1.0f
 /* How far a receiver's lookup moves off its surface, in texels' width at its
@@ -297,9 +299,10 @@ typedef struct {
 	int		key;		/* and that slot's key then */
 	vec3_t		origin;		/* drawn from */
 	float		radius;		/* drawn with */
-	unsigned int	enthash;	/* brush entities in range, then */
+	unsigned int	enthash[6];	/* per face, the casters it was drawn with */
 	int		frame;		/* r_framecount it was last assigned */
 	int		acasts;		/* alias models drawn into it (r_shadowinfo) */
+	int		drawn, drawnframe;	/* the faces last redrawn, and when (r_shadowinfo) */
 } shslot_t;
 
 typedef struct {
@@ -330,11 +333,12 @@ static r_dlshadow_t	sh_block;
 static r_shadowpass_t	sh_pass_mirror;
 #endif
 static int		sh_frame_updates, sh_frame_maps, sh_frame_acasts;	/* r_shadowinfo */
+static int		sh_frame_faces;		/* cube faces drawn this frame, r_shadowinfo */
 
 /* The map's surface table: per world-model surface, its box (6 floats), and
- * the scratch the caster lists are built in.  sh_counts / sh_offsets hold the
- * world runs of every face of every map drawn this frame end to end
- * (sh_runcap entries, grown a map's worth -- 6 * sh_nsurf -- at a time). */
+ * the scratch the caster lists are built in.  sh_counts / sh_offsets hold one
+ * map's world runs, every face of them (sh_runcap entries, 6 * sh_nsurf), on
+ * their way into the slot's sh_world. */
 static qmodel_t		*sh_model;
 static int		sh_nsurf;
 static float		*sh_sbox;
@@ -355,7 +359,8 @@ typedef struct {
 	int	slot;
 	vec3_t	org;
 	float	radius;
-	int	wfirst[6], wcount[6];	/* each face's world runs, in sh_counts / sh_offsets */
+	int	faces;			/* the faces drawn: the rest keep what they hold */
+	int	wfirst[6], wcount[6];	/* each face's world runs, in sh_world[slot] */
 	int	efirst, ecount;		/* brush entities, in sh_ents */
 	int	afirst, acount;		/* alias casters, in sh_acasts */
 } shdraw_t;
@@ -366,6 +371,23 @@ typedef struct {
 } shent_t;
 static shdraw_t		sh_draws[SHADOW_MAX_MAPS];
 static int		sh_ndraws;
+
+/* Each slot's world caster runs, face by face, for the origin and radius
+ * they were collected about.  The world does not move, so a map redrawn
+ * where it was drawn -- a map light whose brush entity moved, a dynamic
+ * light standing still -- draws them again without walking the BSP, which
+ * for a light reaching the whole map is most of what a redraw costs on the
+ * CPU (#1307). */
+typedef struct {
+	const qmodel_t	*model;		/* NULL: nothing collected */
+	vec3_t		org;
+	float		radius;
+	int		first[6], count[6];	/* in counts / offsets */
+	int		cap;
+	GLsizei		*counts;
+	const void	**offsets;
+} shworld_t;
+static shworld_t	sh_world[SHADOW_MAX_MAPS];
 static shent_t		sh_ents[SH_MAX_ENTS];
 static int		sh_nents;
 static GLsizei		sh_ecounts[SH_ENT_RUNS];
@@ -524,6 +546,8 @@ static qboolean SH_BuildPrograms (void)
 	return true;
 }
 
+static void SH_FreeWorldRuns (void);
+
 static void SH_FreeTexture (void)
 {
 	if (sh_maps > 0 && sh_fbos[0])
@@ -535,6 +559,7 @@ static void SH_FreeTexture (void)
 	sh_res = sh_maps = 0;
 	sh_filter = -1;
 	memset (sh_slots, 0, sizeof(sh_slots));
+	SH_FreeWorldRuns ();	/* vid_restart rebuilds the world VBO they index */
 }
 
 /* (Re)allocates the array for r_shadow_resolution and r_shadow_maxlights, and
@@ -669,8 +694,21 @@ static GLuint SH_NoneTexture (void)
 /* The map's surface table                                             */
 /* ------------------------------------------------------------------ */
 
+static void SH_FreeWorldRuns (void)
+{
+	int	i;
+
+	for (i = 0; i < SHADOW_MAX_MAPS; i++)
+	{
+		free (sh_world[i].counts);
+		free ((void *)sh_world[i].offsets);
+	}
+	memset (sh_world, 0, sizeof(sh_world));
+}
+
 static void SH_FreeSurfaces (void)
 {
+	SH_FreeWorldRuns ();
 	free (sh_sbox);
 	free (sh_list);
 	free (sh_smask);
@@ -911,14 +949,22 @@ static int SH_BuildRuns (int base, int f)
 /* ------------------------------------------------------------------ */
 
 /* An opaque brush entity whose box the sphere touches; the box, in world
- * space, goes to mins / maxs. */
-static qboolean SH_EntityCasts (entity_t *e, const vec3_t org, float radius, vec3_t mins, vec3_t maxs)
+ * space, goes to mins / maxs.  A map light (key SH_KEY_MAPLIGHT) takes the
+ * shadow only of a brush entity its compiler traced (#1307): Raven's
+ * light.exe and jsh2color traced the world model alone, ericw-tools a
+ * brush entity only with _shadow 1, so a door, a lift or a mill's sails
+ * cast none in the bake.  Drawn anyway, a turning one redrew its lights'
+ * maps every frame for a shadow the map never had. */
+static qboolean SH_EntityCasts (entity_t *e, const vec3_t org, float radius, int key,
+				vec3_t mins, vec3_t maxs)
 {
 	brush_render_state_t	st;
 	qmodel_t		*m = e->model;
 	int			c;
 
 	if (!m || m->type != mod_brush || m == cl.worldmodel || m->nummodelsurfaces <= 0)
+		return false;
+	if (key == SH_KEY_MAPLIGHT && !R_RTLights_BrushCasts (m->name))
 		return false;
 	if (m->flags & EF_TRANSPARENT)
 		return false;
@@ -1044,6 +1090,18 @@ static qboolean SH_AliasPosed (shalias_t *a)
 	return a->ok;
 }
 
+/* The box SH_CollectMap culls an alias caster's faces by: its sphere's. */
+static void SH_AliasBox (const shalias_t *a, vec3_t lo, vec3_t hi)
+{
+	int	c;
+
+	for (c = 0; c < 3; c++)
+	{
+		lo[c] = a->center[c] - a->radius;
+		hi[c] = a->center[c] + a->radius;
+	}
+}
+
 /* This frame's candidates: every eligible alias entity whose sphere comes
  * within reach of one of the `n` lights.  The reach is padded by everything
  * the cache lets a map differ from its light by -- SH_SLOP of movement,
@@ -1110,21 +1168,30 @@ static void SH_GatherAlias (const shcand_t *cand, int n)
 /* What a map depends on beyond the world: which brush entities are in range
  * and where they stand, and under r_shadow_casters 2 which alias models and
  * in what pose -- a monster walking or animating in range redraws the map, a
- * barrel standing still does not. */
-static unsigned int SH_EntityHash (const vec3_t org, float radius, int key)
+ * barrel standing still does not.
+ *
+ * One hash per cube face, of the casters SH_CollectMap draws into that face
+ * (the same SH_FaceMask of the same box), so a caster that moves redraws only
+ * the faces it was in or is in now.  A mill wheel turning in a corner of a
+ * light's reach is one face of six, every frame, not the whole map; on sot's
+ * mill a 1/x light reaching the whole map (4096 units, 18000 world surfaces)
+ * was redrawn about every other frame for its wheels (#1307). */
+static void SH_EntityHash (const vec3_t org, float radius, int key, unsigned int h[6])
 {
-	unsigned int	h = 2166136261u;
-	int		i, k;
+	int		i, k, f, faces;
 	vec3_t		mins, maxs;
 
+	for (f = 0; f < 6; f++)
+		h[f] = 2166136261u;
 	for (i = 0; i < cl_numvisedicts; i++)
 	{
 		entity_t	*e = cl_visedicts[i];
 		unsigned int	w[7];
 		float		pitch;
 
-		if (!SH_EntityCasts (e, org, radius, mins, maxs))
+		if (!SH_EntityCasts (e, org, radius, key, mins, maxs))
 			continue;
+		faces = SH_FaceMask (org, mins, maxs);
 		w[0] = (unsigned int)(uintptr_t)e->model;
 		pitch = R_EntityDrawPitch (e);
 		for (k = 0; k < 3; k++)
@@ -1132,20 +1199,28 @@ static unsigned int SH_EntityHash (const vec3_t org, float radius, int key)
 			memcpy (&w[1 + k], &e->origin[k], sizeof(float));
 			memcpy (&w[4 + k], k == PITCH ? &pitch : &e->angles[k], sizeof(float));
 		}
-		for (k = 0; k < 7; k++)
-			h = (h ^ w[k]) * 16777619u;
+		for (f = 0; f < 6; f++)
+			if (faces & (1 << f))
+				for (k = 0; k < 7; k++)
+					h[f] = (h[f] ^ w[k]) * 16777619u;
 	}
 	if (SH_AliasOn ())
 	{
-		h = (h ^ 0xa11a5u) * 16777619u;	/* r_shadow_casters 1 -> 2 redraws */
+		for (f = 0; f < 6; f++)
+			h[f] = (h[f] ^ 0xa11a5u) * 16777619u;	/* r_shadow_casters 1 -> 2 redraws */
 		for (i = 0; i < sh_nalias; i++)
 		{
 			shalias_t *a = &sh_alias[i];
 			if (SH_AliasCasts (a, org, radius, key) && SH_AliasPosed (a))
-				h = (h ^ a->hash) * 16777619u;
+			{
+				SH_AliasBox (a, mins, maxs);
+				faces = SH_FaceMask (org, mins, maxs);
+				for (f = 0; f < 6; f++)
+					if (faces & (1 << f))
+						h[f] = (h[f] ^ a->hash) * 16777619u;
+			}
 		}
 	}
-	return h;
 }
 
 /* The same unnudged brush transform as the draw, including chase pitch. */
@@ -1182,34 +1257,69 @@ static void SH_Pass (const r_shadowpass_t *pass)
 	GL_BindBufferRange (GL_UNIFORM_BUFFER, UBO_BINDING_SHADOW_PASS, buf, ofs, sizeof(*pass));
 }
 
-/* Collect map `slot`'s casters for a light at org (keyed `key`): the world's
- * runs, each brush entity's, and under r_shadow_casters 2 each alias model's,
- * appended to this frame's lists.  False if there was no room; *complete false
- * if a caster in range was left out. */
-static qboolean SH_CollectMap (int slot, const vec3_t org, float radius, int key, qboolean *complete)
+/* The world's caster runs of a map about org, every face of them, into w:
+ * kept from the last time when they were collected about the same place.
+ * False if there was no memory for them. */
+static qboolean SH_WorldRuns (shworld_t *w, const vec3_t org, float radius)
 {
-	shdraw_t	*d;
-	int		i, f, base;
+	int	f, n = 0;
 
-	if (sh_ndraws >= SHADOW_MAX_MAPS)
-		return false;
-	base = sh_ndraws ? sh_draws[sh_ndraws - 1].wfirst[5] + sh_draws[sh_ndraws - 1].wcount[5] : 0;
-	if (!SH_ReserveRuns (base))
-		return false;
-	d = &sh_draws[sh_ndraws++];
-	d->slot = slot;
-	VectorCopy (org, d->org);
-	d->radius = radius;
-
-	/* The world's caster runs, face by face. */
+	if (w->model == sh_model && VectorCompare (w->org, org) && w->radius == radius)
+		return true;
+	w->model = NULL;
 	sh_nlist = 0;
 	SH_MarkWorld (sh_model->nodes, org, radius);
 	qsort (sh_list, sh_nlist, sizeof(int), SH_CompareFirstIndex);
 	for (f = 0; f < 6; f++)
 	{
-		d->wfirst[f] = base;
-		d->wcount[f] = SH_BuildRuns (base, f);
-		base += d->wcount[f];
+		w->first[f] = n;
+		w->count[f] = SH_BuildRuns (n, f);
+		n += w->count[f];
+	}
+	if (n > w->cap)
+	{
+		GLsizei		*c = (GLsizei *) realloc (w->counts, n * sizeof(GLsizei));
+		const void	**o;
+
+		if (c)
+			w->counts = c;
+		o = (const void **) realloc ((void *)w->offsets, n * sizeof(void *));
+		if (o)
+			w->offsets = o;
+		if (!c || !o)
+			return false;
+		w->cap = n;
+	}
+	memcpy (w->counts, sh_counts, n * sizeof(GLsizei));
+	memcpy ((void *)w->offsets, sh_offsets, n * sizeof(void *));
+	w->model = sh_model;
+	VectorCopy (org, w->org);
+	w->radius = radius;
+	return true;
+}
+
+/* Collect map `slot`'s casters for a light at org (keyed `key`), for the faces
+ * in `redraw`: the world's runs (SH_WorldRuns), each brush entity's and under
+ * r_shadow_casters 2 each alias model's, appended to this frame's lists.
+ * False if there was no room; *complete false if a caster in range was left
+ * out. */
+static qboolean SH_CollectMap (int slot, const vec3_t org, float radius, int key, int redraw,
+			       qboolean *complete)
+{
+	shdraw_t	*d;
+	int		i, f;
+
+	if (sh_ndraws >= SHADOW_MAX_MAPS || !SH_WorldRuns (&sh_world[slot], org, radius))
+		return false;
+	d = &sh_draws[sh_ndraws++];
+	d->slot = slot;
+	VectorCopy (org, d->org);
+	d->radius = radius;
+	d->faces = redraw;
+	for (f = 0; f < 6; f++)
+	{
+		d->wfirst[f] = sh_world[slot].first[f];
+		d->wcount[f] = (redraw & (1 << f)) ? sh_world[slot].count[f] : 0;
 	}
 
 	/* Each entity's: its own surfaces, which are contiguous in the VBO in
@@ -1225,9 +1335,9 @@ static qboolean SH_CollectMap (int slot, const vec3_t org, float radius, int key
 		vec3_t		emins, emaxs;
 		int		k, first = 0, len = 0, runs = 0, faces;
 
-		if (!SH_EntityCasts (e, org, radius, emins, emaxs))
+		if (!SH_EntityCasts (e, org, radius, key, emins, emaxs))
 			continue;
-		faces = SH_FaceMask (org, emins, emaxs);
+		faces = SH_FaceMask (org, emins, emaxs) & redraw;
 		if (!faces)
 			continue;
 		if (sh_nents >= SH_MAX_ENTS)
@@ -1287,16 +1397,12 @@ static qboolean SH_CollectMap (int slot, const vec3_t org, float radius, int key
 	{
 		shalias_t	*a = &sh_alias[i];
 		vec3_t		lo, hi;
-		int		faces, c;
+		int		faces;
 
 		if (!SH_AliasCasts (a, org, radius, key) || !SH_AliasPosed (a))
 			continue;
-		for (c = 0; c < 3; c++)
-		{
-			lo[c] = a->center[c] - a->radius;
-			hi[c] = a->center[c] + a->radius;
-		}
-		faces = SH_FaceMask (org, lo, hi);
+		SH_AliasBox (a, lo, hi);
+		faces = SH_FaceMask (org, lo, hi) & redraw;
 		if (!faces)
 			continue;
 		if (sh_nacasts >= SH_MAX_ACASTS)
@@ -1362,7 +1468,8 @@ static void SH_DrawAliasFace (const shdraw_t *d, int f, r_shadowpass_t *pass)
 	}
 }
 
-/* Draw one collected map: six faces, the world's runs then each entity's. */
+/* Draw one collected map: its faces to redraw, the world's runs then each
+ * entity's. */
 static void SH_DrawMap (const shdraw_t *d)
 {
 	r_shadowpass_t	pass;
@@ -1374,6 +1481,9 @@ static void SH_DrawMap (const shdraw_t *d)
 	pass.light[0] = 1.0f / d->radius;
 	for (f = 0; f < 6; f++)
 	{
+		if (!(d->faces & (1 << f)))
+			continue;	/* its casters are as it was drawn with */
+		sh_frame_faces++;
 		R_BindFramebuffer (GL_FRAMEBUFFER, sh_fbos[slot * 6 + f]);
 		R_ClearBufferfv (GL_DEPTH, 0, &one);
 		memcpy (pass.vp, sh_facevp[f], sizeof(pass.vp));
@@ -1382,8 +1492,8 @@ static void SH_DrawMap (const shdraw_t *d)
 			Mat4_Identity (pass.model);
 			Mat4_ApplyTranslation (pass.model, -org[0], -org[1], -org[2]);
 			SH_Pass (&pass);
-			R_MultiDrawElements (GL_TRIANGLES, &sh_counts[d->wfirst[f]], GL_UNSIGNED_INT,
-					     &sh_offsets[d->wfirst[f]], d->wcount[f]);
+			R_MultiDrawElements (GL_TRIANGLES, &sh_world[slot].counts[d->wfirst[f]], GL_UNSIGNED_INT,
+					     &sh_world[slot].offsets[d->wfirst[f]], d->wcount[f]);
 		}
 		for (i = d->efirst; i < d->efirst + d->ecount; i++)
 		{
@@ -1502,15 +1612,22 @@ static int SH_MapLightMaps (void)
 	return n;
 }
 
-/* Is slot s, assigned to cand's light, a map of it as it is now? */
-static qboolean SH_Fresh (const shslot_t *s, const float *org, float radius, unsigned int hash)
+/* Which faces of slot s, assigned to cand's light, are not a map of it as it
+ * is now: every face once the light has moved or outgrown it, else the faces
+ * whose casters moved (hash, SH_EntityHash about the slot's origin). */
+static int SH_Stale (const shslot_t *s, const float *org, float radius, const unsigned int hash[6])
 {
-	vec3_t d;
+	vec3_t	d;
+	int	f, faces = 0;
 
 	VectorSubtract (org, s->origin, d);
-	return DotProduct (d, d) <= SH_SLOP * SH_SLOP &&
-	       radius <= s->radius && radius > s->radius - SH_RBAND &&
-	       hash == s->enthash;
+	if (!(DotProduct (d, d) <= SH_SLOP * SH_SLOP &&
+	      radius <= s->radius && radius > s->radius - SH_RBAND))
+		return SH_ALL_FACES;
+	for (f = 0; f < 6; f++)
+		if (hash[f] != s->enthash[f])
+			faces |= 1 << f;
+	return faces;
 }
 
 /* Fills sh_block for this frame, and collects the maps to (re)draw within the
@@ -1594,8 +1711,8 @@ static void SH_Select (void)
 	for (i = 0; i < take; i++)
 	{
 		float		org[3], radius, mapr;
-		int		dlight;
-		unsigned int	hash;
+		int		dlight, redraw = SH_ALL_FACES, f;
+		unsigned int	hash[6];
 		shslot_t	*sl;
 		int		*left = cand[i].dlight >= 0 ? &budget : &rtbudget;
 		int		key = SH_Key (cand[i].dlight);
@@ -1607,18 +1724,29 @@ static void SH_Select (void)
 			vec3_t	moved;
 
 			sl = &sh_slots[cand[i].slot];
-			hash = SH_EntityHash (sl->origin, sl->radius, sl->key);
-			if (!nocache && SH_Fresh (sl, org, radius, hash))
-				continue;
+			SH_EntityHash (sl->origin, sl->radius, sl->key, hash);
+			if (!nocache)
+			{
+				redraw = SH_Stale (sl, org, radius, hash);
+				if (!redraw)
+					continue;
+			}
 			VectorSubtract (org, sl->origin, moved);
 			if (*left <= 0 && DotProduct (moved, moved) > SH_STALE * SH_STALE)
 				cand[i].slot = -1;	/* too far from where it was drawn */
+			/* Only some faces when the light is exactly where and as
+			 * large as the map was drawn (a map light always is): the
+			 * redrawn faces must be of the same map as the kept ones. */
+			else if (!VectorCompare (org, sl->origin) || mapr != sl->radius)
+				redraw = SH_ALL_FACES;
 		}
 		if (*left <= 0)
 			continue;	/* a nearby stale map if it has one, none if not */
 		if (cand[i].slot < 0)
 		{
 			int best = -1;
+
+			redraw = SH_ALL_FACES;
 			for (s = 0; s < sh_maps; s++)
 			{
 				if (sh_slots[s].frame == r_framecount && sh_slots[s].valid)
@@ -1634,8 +1762,8 @@ static void SH_Select (void)
 			cand[i].slot = best;
 		}
 		sl = &sh_slots[cand[i].slot];
-		hash = SH_EntityHash (org, mapr, key);
-		if (!SH_CollectMap (cand[i].slot, org, mapr, key, &complete))
+		SH_EntityHash (org, mapr, key, hash);
+		if (!SH_CollectMap (cand[i].slot, org, mapr, key, redraw, &complete))
 		{
 			cand[i].slot = -1;	/* out of list memory: unshadowed this frame */
 			sl->valid = false;
@@ -1647,10 +1775,15 @@ static void SH_Select (void)
 		sl->key = key;
 		VectorCopy (org, sl->origin);
 		sl->radius = mapr;
-		/* A map that left a brush entity out (the per-frame caster caps)
-		 * must not pass for complete: a hash no frame computes redraws it. */
-		sl->enthash = complete ? hash : ~hash;
+		/* A face that left a caster out (the per-frame caster caps) must
+		 * not pass for complete: a hash no frame computes redraws it.  A
+		 * face not redrawn keeps the hash it was drawn with. */
+		for (f = 0; f < 6; f++)
+			if (redraw & (1 << f))
+				sl->enthash[f] = complete ? hash[f] : ~hash[f];
 		sl->frame = r_framecount;
+		sl->drawn = redraw;
+		sl->drawnframe = r_framecount;
 		(*left)--;
 		sh_frame_updates++;
 	}
@@ -2259,7 +2392,7 @@ static void SUN_Draw (void)
 void R_Shadow_Prepare (void)
 {
 	memset (&sh_block, 0, sizeof(sh_block));
-	sh_frame_updates = sh_frame_maps = sh_frame_acasts = 0;
+	sh_frame_updates = sh_frame_maps = sh_frame_acasts = sh_frame_faces = 0;
 	sh_ndraws = 0;
 
 	/* Under -gpu the block is a mirror (R_Shadow_Init), not a buffer. */
@@ -2422,19 +2555,22 @@ static void R_ShadowInfo_f (void)
 	int s;
 
 	Con_Printf ("--- r_shadowinfo (r_dlight_occlusion %d, %d cubes of %d, "
-		    "this frame %d mapped, %d drawn, %d alias casts) ---\n",
+		    "this frame %d mapped, %d drawn (%d faces), %d alias casts) ---\n",
 		    r_dlight_occlusion.integer, sh_maps, sh_res, sh_frame_maps, sh_frame_updates,
-		    sh_frame_acasts);
+		    sh_frame_faces, sh_frame_acasts);
 	for (s = 0; s < sh_maps; s++)
 	{
 		const shslot_t *sl = &sh_slots[s];
 		if (!sl->valid)
 			continue;
 		Con_Printf ("slot %d: dlight %d key %d from=(%.0f,%.0f,%.0f) "
-			    "radius %.0f age %d alias %d%s\n", s, sl->dlight, sl->key,
+			    "radius %.0f age %d alias %d%s", s, sl->dlight, sl->key,
 			    sl->origin[0], sl->origin[1], sl->origin[2], sl->radius,
 			    r_framecount - sl->frame, sl->acasts,
 			    (sh_block.origin[s][3] > 0.0f) ? " in use" : "");
+		if (sl->drawnframe == r_framecount)
+			Con_Printf (" faces 0x%02x drawn", sl->drawn);
+		Con_Printf ("\n");
 	}
 }
 

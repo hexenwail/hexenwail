@@ -221,6 +221,11 @@ void R_RTLights_NewMap (void)
 		     rtl_numlights, rtl_insolid, rtl_world.numentities);
 }
 
+int R_RTLights_BrushCasts (const char *name)
+{
+	return rtl_model != NULL && rtl_model == cl.worldmodel && RTL_BrushCasts (&rtl_world, name);
+}
+
 int R_RTLights_Shading (void)
 {
 	return r_rtworld.integer != 0 && !r_fullbright.integer &&

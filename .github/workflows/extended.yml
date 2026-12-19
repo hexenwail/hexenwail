@@ -375,6 +375,9 @@ jobs:
       - name: The map's lights cast shadows through the cube maps
         run: python3 tools/test_rtlights_shadow.py
 
+      - name: A map light's shadow map is redrawn only where its casters moved
+        run: python3 tools/test_rtlights_cost.py
+
       - name: The sun casts shadows through its cascades
         run: python3 tools/test_rtsun.py
 

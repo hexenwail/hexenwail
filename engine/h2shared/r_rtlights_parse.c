@@ -152,6 +152,8 @@ typedef struct {
 	float	anglescale;	/* < 0: not given */
 	int	style;
 	int	surface;	/* ericw-tools surface-light template */
+	int	submodel;	/* "*n": n; 0 for none */
+	int	shadow;		/* ericw-tools _shadow > 0 */
 	int	islight;
 } rtl_ent_t;
 
@@ -265,6 +267,10 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			e->anglescale = (float)atof (value);
 		else if (!strcmp (key, "_surface"))
 			e->surface = value[0] != 0;
+		else if (!strcmp (key, "model"))
+			e->submodel = value[0] == '*' ? atoi (value + 1) : 0;
+		else if (!strcmp (key, "_shadow"))
+			e->shadow = atof (value) > 0.0;
 		else if (!strcmp (key, "light"))
 		{
 			e->light = (float)atof (value);
@@ -405,6 +411,16 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 	world->numentities = n;
 	if (modern)
 		world->flags |= RTW_MODERN;
+	for (i = 0; i < n; i++)
+	{
+		const rtl_ent_t	*e = &rtl_ents[i];
+
+		if (e->shadow && e->submodel > 0 && e->submodel < RTL_MAX_SUBMODELS)
+		{
+			world->casters[e->submodel >> 3] |= (unsigned char)(1 << (e->submodel & 7));
+			world->numcasters++;
+		}
+	}
 
 	/* Intensity, which needs the dialect, so after the whole lump; then
 	 * LightStyleForTargetname, in entity order. */
@@ -620,4 +636,16 @@ float RTL_Contribution (const rtlight_t *l, const float p[3], const float n[3])
 		break;
 	}
 	return add * ((1.0f - l->anglescale) + l->anglescale * cosang);
+}
+
+int RTL_BrushCasts (const rtworld_t *world, const char *name)
+{
+	int	n;
+
+	if (!name || name[0] != '*')
+		return 0;
+	n = atoi (name + 1);
+	if (n <= 0 || n >= RTL_MAX_SUBMODELS)
+		return 0;
+	return (world->casters[n >> 3] >> (n & 7)) & 1;
 }
