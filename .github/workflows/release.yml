@@ -383,13 +383,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create ${{ github.ref_name }} \
-            --repo ${{ github.repository }} \
-            --prerelease \
-            --title "${{ github.ref_name }}" \
+          # Only bare X.Y.Z and X.Y.Z.R are stable. Beta, RC and legacy
+          # date-based tags must not replace the latest stable download.
+          channel=--prerelease
+          if [[ $GITHUB_REF_NAME =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            channel=--latest
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            "$channel" \
+            --title "$GITHUB_REF_NAME" \
             --notes-file release-notes/release_notes.md \
-            dist/hexenwail-${{ github.ref_name }}-linux-x86_64.zip \
-            dist/hexenwail-${{ github.ref_name }}-windows-x86_64.zip \
-            dist/hexenwail-${{ github.ref_name }}.flatpak \
-            dist/hexenwail-${{ github.ref_name }}-x86_64.AppImage \
+            "dist/hexenwail-$GITHUB_REF_NAME-linux-x86_64.zip" \
+            "dist/hexenwail-$GITHUB_REF_NAME-windows-x86_64.zip" \
+            "dist/hexenwail-$GITHUB_REF_NAME.flatpak" \
+            "dist/hexenwail-$GITHUB_REF_NAME-x86_64.AppImage" \
             dist/SHA256SUMS
