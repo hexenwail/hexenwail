@@ -427,7 +427,7 @@ MUTANTS = [
     (SH, "faces: stale alias depth after bias edit",
      "h = SH_Fnv (h, &r_shadow_bias.value, sizeof(r_shadow_bias.value));", ""),
     (PARSE, "casters: _shadow 0 casts", "e->shadow = RTL_Number (value) > 0.0f;", "e->shadow = 1;"),
-    (PARSE, "casters: no model read", "e->submodel = value[0] == '*' ? atoi (value + 1) : 0;", "e->submodel = 1;"),
+    (PARSE, "casters: no model read", "e->submodel = value[0] == '*' ? RTL_Integer (value + 1) : 0;", "e->submodel = 1;"),
     (PARSE, "casters: past the bit set", "e->submodel > 0 && e->submodel < RTL_MAX_SUBMODELS",
      "e->submodel > 0 && e->submodel <= RTL_MAX_SUBMODELS"),
     (PARSE, "casters: name not a submodel", "if (!name || name[0] != '*')", "if (!name)"),

@@ -628,6 +628,14 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 	return valid;
 }
 
+static void RTL_ResetWorld (rtworld_t *world)
+{
+	memset (world, 0, sizeof(*world));
+	world->sun_dir[2] = -1.0f;	/* tyrlite and ericw: 0 -90 0, straight down */
+	world->sun_color[0] = world->sun_color[1] = world->sun_color[2] = 1.0f;
+	world->minlight_color[0] = world->minlight_color[1] = world->minlight_color[2] = 1.0f;
+}
+
 int RTL_ParseEntities (const char *ents, int litcolors,
 		       rtlight_t *out, int maxlights, rtworld_t *world)
 {
@@ -636,20 +644,29 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 	float		world_anglescale = RTL_SCALECOS, sun_anglescale = -1.0f;
 	int		n = 0, i, j, nswitch = 0, modern = 0;
 
-	memset (world, 0, sizeof(*world));
-	world->sun_dir[2] = -1.0f;	/* tyrlite and ericw: 0 -90 0, straight down */
-	world->sun_color[0] = world->sun_color[1] = world->sun_color[2] = 1.0f;
-	world->minlight_color[0] = world->minlight_color[1] = world->minlight_color[2] = 1.0f;
+	RTL_ResetWorld (world);
 
 	/* Pass 1: every entity, in lump order. */
 	while (ents && n < RTL_MAX_ENTITIES)
 	{
 		rtl_ent_t	*e = &rtl_ents[n];
+		int entity_modern = 0;
 
 		ents = RTL_Token (ents, tok);
 		if (!ents || strcmp (tok, "{"))
 			break;
-		ents = RTL_ReadEntity (ents, e, n == 0, world, &world_anglescale, &modern);
+		ents = RTL_ReadEntity (ents, e, n == 0, world, &world_anglescale, &entity_modern);
+		if (!ents)
+		{
+			/* Only worldspawn writes global settings while being read. */
+			if (!n)
+			{
+				RTL_ResetWorld (world);
+				world_anglescale = RTL_SCALECOS;
+			}
+			break;
+		}
+		modern |= entity_modern;
 		e->islight = !strncmp (e->classname, "light", 5);
 		n++;
 	}

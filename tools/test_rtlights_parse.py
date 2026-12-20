@@ -533,9 +533,15 @@ def check_rules(exe):
     if len(L) != 2:
         raise Fail("cap: %d lights" % len(L))
 
-    # truncated lumps do not crash
-    for cut in ('{ "classname" "light" "origin" "1 2', '{ "classname"', '{', '"', ''):
-        run_parse(exe, cut)
+    # Only closed records may contribute lights or change the lump dialect.
+    for cut in ('{ "classname" "light" "origin" "1 2', '{ "classname"', '{', '"', '',
+                '{ "classname" "worldspawn" "_sunlight" "120" "_anglescale" "1"'):
+        w, _ = run_parse(exe, cut)
+        expect("incomplete world", w, n=0, numentities=0, flags=0, sunlight=0, dz=-1, sas=.5)
+    w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("delay", "2"))
+                     + '{ "classname" "light" "_light" "500"')
+    expect("discard partial trailing light", w, n=1, numentities=2, flags=0)
+    expect("partial light cannot change earlier falloff", L[0], formula=0)
 
 
 def check_contrib(exe):
