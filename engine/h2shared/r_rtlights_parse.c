@@ -58,6 +58,7 @@
  * jsh2color's exclusion (Hipnotic particle fields) and is never read.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -179,6 +180,14 @@ static int RTL_Finite (float value)
 	return (bits & 0x7f800000u) != 0x7f800000u;
 }
 
+/* Keep atoi's decimal prefix rules without wrapping oversized map fields
+ * into a valid style, attenuation formula, flag mask or brush index. */
+static int RTL_Integer (const char *value)
+{
+	long long n = strtoll (value, NULL, 10);
+	return n >= INT_MIN && n <= INT_MAX ? (int)n : 0;
+}
+
 /* Match atof's zero for malformed fields, including overflow on narrowing. */
 static float RTL_Number (const char *value)
 {
@@ -270,7 +279,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			RTL_Vec3 (value, e->origin);
 		else if (!strcmp (key, "style"))
 		{
-			e->style = atoi (value);
+			e->style = RTL_Integer (value);
 			if (e->style < 0 || e->style > RTL_MAX_STYLE)
 				e->style = 0;	/* light.exe stops the compile here */
 		}
@@ -288,7 +297,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		else if (!strcmp (key, "_surface"))
 			e->surface = value[0] != 0;
 		else if (!strcmp (key, "model"))
-			e->submodel = value[0] == '*' ? atoi (value + 1) : 0;
+			e->submodel = value[0] == '*' ? RTL_Integer (value + 1) : 0;
 		else if (!strcmp (key, "_shadow"))
 			e->shadow = RTL_Number (value) > 0.0f;
 		else if (!strcmp (key, "light"))
@@ -312,7 +321,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		else if (!strcmp (key, "wait"))
 			e->wait = RTL_Number (value);
 		else if (!strcmp (key, "delay"))
-			e->delay = atoi (value);
+			e->delay = RTL_Integer (value);
 		else if (!strcmp (key, "_falloff"))
 			e->falloff = RTL_Number (value);
 		else if (!strcmp (key, "_sun"))
@@ -328,7 +337,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			e->hascoronasize = 1;
 		}
 		else if (!strcmp (key, "pflags"))
-			e->pflags = atoi (value);
+			e->pflags = RTL_Integer (value);
 
 		if (!isworld)
 			continue;
@@ -879,7 +888,7 @@ int RTL_BrushCasts (const rtworld_t *world, const char *name)
 
 	if (!name || name[0] != '*')
 		return 0;
-	n = atoi (name + 1);
+	n = RTL_Integer (name + 1);
 	if (n <= 0 || n >= RTL_MAX_SUBMODELS)
 		return 0;
 	return (world->casters[n >> 3] >> (n & 7)) & 1;

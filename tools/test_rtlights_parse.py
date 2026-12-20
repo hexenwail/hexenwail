@@ -219,6 +219,12 @@ def check_rules(exe):
     expect("nonfinite lamp fields", lights[0], ox=1, oy=2, oz=3, flags=0,
            light=300, radius=300, r=1, g=1, b=1, corona=0)
 
+    w, lights = run_parse(exe, WORLD + ent(("classname", "light"), ("_light", "300"),
+                                          ("style", "4294967297"), ("delay", "-4294967294"),
+                                          ("pflags", "4294967298")))
+    expect("oversized integers cannot select real light settings", lights[0],
+           style=0, formula=0, corona=0)
+
     rows = ('# lightmaps 0\r\n// comment\n1 2\n'
             ' !1 2 3 420 .2 .4 .8 7 "cube name" .6 0 0 0 .3 0 1 1 2\r\n'
             '1 2 3 nan\n0 0 0 12 1 1 1 256\ninf 0 0 100\n4 5 6 120')
