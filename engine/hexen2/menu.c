@@ -3883,7 +3883,7 @@ static const char *M_Display_Note (int row)
 	switch (row)
 	{
 #ifdef GLQUAKE
-	case DISP_PRESET:	return "Resolution, textures, lighting and water";
+	case DISP_PRESET:	return "Resolution, textures, lighting, water";
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #elif defined(WEBSOFT)
 	case DISP_PRESET:	return "Resolution, filter, particles, lights";
