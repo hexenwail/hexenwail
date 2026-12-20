@@ -409,6 +409,12 @@ def check_rules(exe):
     expect("target with no style", L[1], style=3, flags=SPOT, sx=0, sy=0, sz=-1,
            spotcos=math.cos(math.radians(30)))
     expect("unmatched target", L[2], style=0, flags=0, spotcos=0)
+    _, chain = run_parse(exe, WORLD
+                         + ent(("classname", "info_null"), ("targetname", "source"), ("style", "9"))
+                         + ent(("classname", "info_null"), ("targetname", "relay"),
+                               ("target", "source"), ("origin", "0 0 10"))
+                         + ent(("classname", "light"), ("target", "relay")))
+    expect("relay passes style but supplies its own aim", chain[0], style=9, flags=SPOT, sz=1)
     same = (("classname", "light"), ("origin", "1 2 3"), ("target", "here"))
     _, lights = run_parse(exe, WORLD
                           + ent(("classname", "info_null"), ("targetname", "here"),
@@ -984,7 +990,7 @@ MUTANTS = [
      "e->style = RTL_FIRST_SWITCH_STYLE + j + 1;"),
     (PARSE_C, "a styled light takes a switch style", "if (e->targetname[0] && !e->style)",
      "if (e->targetname[0])"),
-    (PARSE_C, "MatchTargets dropped", "if (j < n && rtl_ents[j].style)\n\t\t\trtl_ents[i].style = rtl_ents[j].style;",
+    (PARSE_C, "MatchTargets dropped", "if (j < n && rtl_ents[j].style)\n\t\t\t\te->style = rtl_ents[j].style;",
      ""),
     (PARSE_C, "MatchTargets copies a zero style", "if (j < n && rtl_ents[j].style)\n", "if (j < n)\n"),
     (PARSE_C, "spot angle read as the half-angle", "e->angle * 0.5f :", "e->angle :"),
@@ -1004,7 +1010,8 @@ MUTANTS = [
     (PARSE_C, "dark flag lost", "\t\t\tl->flags |= RTL_DARK;", "\t\t\t;"),
     (PARSE_C, "style out of range kept", "\t\t\t\te->style = 0;\t/* light.exe", "\t\t\t\te->style = RTL_MAX_STYLE;\t/* light.exe"),
     (PARSE_C, "worldspawn light not minlight", "\t\t\t\tworld->minlight = e->light;", "\t\t\t\tworld->minlight = 0.0f;"),
-    (PARSE_C, "spot without a matched target's style", "\t\tif (j < n && rtl_ents[j].style)\n\t\t\trtl_ents[i].style", "\t\tif (0)\n\t\t\trtl_ents[i].style"),
+    (PARSE_C, "non-light relays lose inherited styles", "if (j < n && rtl_ents[j].style)",
+     "if (e->islight && j < n && rtl_ents[j].style)"),
     (PARSE_C, "sun default points up", "world->sun_dir[2] = -1.0f;", "world->sun_dir[2] = 1.0f;"),
     (PARSE_C, "sun dir loses pitch", "dir[2] = (float)sin (p);", "dir[2] = 0.0f;"),
     (PARSE_C, "overflow not counted", "\t\t\tworld->overflow++;", "\t\t\t;"),

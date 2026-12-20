@@ -702,27 +702,26 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		}
 	}
 
-	/* MatchTargets, in place and in order, exactly as light.exe ran it. */
-	for (i = 0; i < n; i++)
-	{
-		if (!rtl_ents[i].target[0])
-			continue;
-		for (j = 0; j < n; j++)
-			if (!strcmp (rtl_ents[j].targetname, rtl_ents[i].target))
-				break;
-		if (j < n && rtl_ents[j].style)
-			rtl_ents[i].style = rtl_ents[j].style;
-	}
-
-	/* Pass 2: the lights. */
+	/* Pass 2: match targets in entity order, then emit each light. */
 	world->numlights = 0;
 	for (i = 0; i < n; i++)
 	{
-		const rtl_ent_t	*e = &rtl_ents[i];
+		rtl_ent_t	*e = &rtl_ents[i];
 		rtlight_t	*l;
 		float		half, dir[3] = {0, 0, 0};
 		int		aimed = 0;
 
+		/* MatchTargets propagates styles through non-lights too. Reuse
+		 * the first match for aiming, even when its style is zero. */
+		j = n;
+		if (e->target[0])
+		{
+			for (j = 0; j < n; j++)
+				if (!strcmp (rtl_ents[j].targetname, e->target))
+					break;
+			if (j < n && rtl_ents[j].style)
+				e->style = rtl_ents[j].style;
+		}
 		if (!e->islight)
 			continue;
 		if (e->surface)
@@ -732,14 +731,8 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		}
 
 		/* Aim: toward a matched target, else along mangle. */
-		if (e->target[0])
-		{
-			for (j = 0; j < n; j++)
-				if (!strcmp (rtl_ents[j].targetname, e->target))
-					break;
-			if (j < n)
-				aimed = RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
-		}
+		if (j < n)
+			aimed = RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
 		if (!aimed && e->hasmangle)
 		{
 			RTL_MangleDir (e->mangle, dir);
