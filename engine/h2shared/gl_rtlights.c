@@ -41,6 +41,7 @@
 #include "gl_vbo.h"
 #include "r_rtlights.h"
 #include "gl_lightcluster.h"
+#include "gl_shadow.h"
 
 cvar_t	r_rtlights_show = {"r_rtlights_show", "0", CVAR_NONE};
 cvar_t	r_rtworld = {"r_rtworld", "0", CVAR_ARCHIVE};
@@ -163,7 +164,9 @@ static void RTL_LoadSidecar (const qmodel_t *model)
 	free (text);
 }
 
-void R_RTLights_NewMap (void)
+typedef enum { RTL_AUTO, RTL_BSP, RTL_NONE } rtl_source_t;
+
+static void RTL_LoadLights (rtl_source_t source)
 {
 	int	i, kept;
 
@@ -179,7 +182,10 @@ void R_RTLights_NewMap (void)
 
 	RTL_ParseEntities (cl.worldmodel->entities, cl.worldmodel->haslit,
 			   rtl_lights, RTL_MAX_LIGHTS, &rtl_world);
-	RTL_LoadSidecar (cl.worldmodel);
+	if (source == RTL_AUTO)
+		RTL_LoadSidecar (cl.worldmodel);
+	else if (source == RTL_NONE)
+		rtl_world.numlights = rtl_world.overflow = 0;
 
 	for (i = kept = 0; i < rtl_world.numlights; i++)
 	{
@@ -239,6 +245,38 @@ void R_RTLights_NewMap (void)
 			    rtl_world.overflow, RTL_MAX_LIGHTS);
 	Con_DPrintf ("rtlights: %d lights (%d in solid dropped), %d map entities\n",
 		     rtl_numlights, rtl_insolid, rtl_world.numentities);
+}
+
+void R_RTLights_NewMap (void)
+{
+	RTL_LoadLights (RTL_AUTO);
+}
+
+static void R_EditLights_Reload_f (void)
+{
+	rtl_source_t	source;
+
+	if (Cmd_Argc () == 1)
+		source = RTL_AUTO;
+	else if (Cmd_Argc () == 2 && !q_strcasecmp (Cmd_Argv (1), "bsp"))
+		source = RTL_BSP;
+	else if (Cmd_Argc () == 2 && !q_strcasecmp (Cmd_Argv (1), "none"))
+		source = RTL_NONE;
+	else
+	{
+		Con_Printf ("usage: r_editlights_reload [bsp|none]\n");
+		return;
+	}
+	if (!rtl_model || rtl_model != cl.worldmodel)
+	{
+		Con_Printf ("rtlights: no map\n");
+		return;
+	}
+
+	/* Shadow slots are keyed by light index, not origin. */
+	R_Shadow_NewMap ();
+	RTL_LoadLights (source);
+	Con_Printf ("rtlights: %d point lights active\n", rtl_numlights);
 }
 
 int R_RTLights_BrushCasts (const char *name)
@@ -607,4 +645,5 @@ void R_RTLights_Init (void)
 	Cvar_RegisterVariable (&r_rtsun);
 	Cvar_SetCallback (&r_rtworld, R_RTWorld_Changed);
 	Cmd_AddCommand ("r_rtlights_list", R_RTLights_List_f);
+	Cmd_AddCommand ("r_editlights_reload", R_EditLights_Reload_f);
 }

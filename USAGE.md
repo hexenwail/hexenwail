@@ -974,7 +974,11 @@ which is exactly the case block compression damages most.
 ## Realtime light files
 
 On desktop GL and GLES/WebGL2, put `maps/<map>.rtlights` beside the map
-and reload it. `r_rtworld 1` uses these lights instead of the map's point
+and run `r_editlights_reload` to pick up changes without restarting the
+level. `r_editlights_reload bsp` uses only the map's own lights;
+`r_editlights_reload none` removes point lights but keeps the sun and
+minimum light. Loading a map restores automatic file selection.
+`r_rtworld 1` uses the selected lights instead of the map's baked point
 lights. The sun, minimum light and brush shadow casters still come from
 the map. `r_rtlights_list` shows the imported lights by file line.
 

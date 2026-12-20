@@ -605,7 +605,7 @@ def check_pins():
     for name, val in (("r_rtworld", "0"), ("r_rtworld_lightmaps", "0"), ("r_rtworld_stats", "0")):
         if not re.search(r'cvar_t\s+%s\s*=\s*\{"%s",\s*"%s"' % (name, name, val), g):
             errors.append("%s must default to %s" % (name, val))
-    nm = c_function(g, "void R_RTLights_NewMap (void)")
+    nm = c_function(g, "static void RTL_LoadLights (rtl_source_t source)")
     if not re.search(r"if \(cl\.worldmodel->haslit\)\s*\{\s*for \(i = 0; i < rtl_numlights; i\+\+\)\s*\{\s*"
                      r"rtlight_t\s*\*l = &rtl_lights\[i\];\s*float\s+m;\s*"
                      r"if \(l->flags & \(RTL_COLORED \| RTL_TORCHCOLOR \| RTL_DARK\)\)\s*continue;\s*"
