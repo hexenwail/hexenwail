@@ -48,6 +48,14 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for 352c55b (the 2026-12-20 sync), with jsHexen2-hcc 1.0.6:
+- Linux and upstream's win32 hcc.exe under Wine 11 produced the same
+  1053780-byte image, sha256
+  ba13727176d7d31ff1100b75170eb816250d16e0305aa0bd4dbf96a642c35289.
+- The 511 entity fields and progdefs CRC (26905) are unchanged.
+- Against 4e7dd19, tools/progs_audit.py reports four added functions,
+  none removed, no signature changes and nine changed code functions.
+
 Re-audit for 4e7dd19 (the 2026-12-17 sync), with jsHexen2-hcc 1.0.6:
 - Upstream's win32 hcc.exe (v1.0.6, verified as below, Wine 11) produced
   1052448 bytes, sha256
@@ -220,6 +228,16 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-20 [jsHexen2-progs 4e7dd19..352c55b]:
+- 4cf0b47, e491a7b, 707bb73, 3612ed4: count each eligible imp and
+  wall spider once, count stationary cobra kills, and exclude scenery
+  sheep, fish and summoned companions from monster statistics.
+- e980ee8, f86a188, 9a32dc1: finish a mummy flame trail at a direct hit
+  only if it falls short; shots from older saves with no trail history
+  skip the extra flame.
+- 6640a67, 62512f9, 352c55b: upstream documentation only.
+- Synced both single-player trees and the variant; hw and siege unchanged.
 
 2026-12-17 [trigger links, #975]:
 - In h2 and portals, link triggers with their new solidity when they are

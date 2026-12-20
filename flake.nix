@@ -934,9 +934,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              451a975633a58705e7a3ab784cb5666427ae3300e5d91821e2c3fe6c2abac3ff gamecode/hc/h2/progs.dat
-              e5dabe2c34d102ed0993bfa9378e71dabb6fdca93eee68934a0584826e723eae gamecode/hc/h2/progs2.dat
-              31fa97f4d2654a8e460e88946651e2b34da0f21319e326465a9a44ba9020e35b gamecode/hc/portals/progs.dat
+              095ad192f20a607b08d2ee01a80eda83ff09b05366d5e95bbdd55584515895e5 gamecode/hc/h2/progs.dat
+              f54c1a0a50a846bbabb2ae61cbab01e6e5195c48b41be0637a6911013067acff gamecode/hc/h2/progs2.dat
+              4f8969e7a93440bc92dcf864c2327e1e2c6b1a951621663c8d290917fd676c89 gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1182,7 +1182,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "4e7dd191a83490ac473a0e5cead19c81796d984d";
+            rev = "352c55b66b74f778222ea309dcd4d3b7ca3d6d74";
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1201,7 +1201,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-d77mJa6QuhXBtgZBEKTjIJ9vv7QVEERIfjYPT2uLs9c=";
+              hash = "sha256-rwVxh6EAO/Y8ZyOE1tIBtRfdQJ4rQ21P/WgJ1RWe838=";
             };
 
             nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
@@ -1241,7 +1241,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=41276b1c454ed52169c10d3ddb81516d693211746966a73d7dbaa908776c3eb0
+              want=ba13727176d7d31ff1100b75170eb816250d16e0305aa0bd4dbf96a642c35289
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2

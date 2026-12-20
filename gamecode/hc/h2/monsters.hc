@@ -179,7 +179,9 @@ void() walkmonster_start =
 
 	self.nextthink+=random(0.5);
 	self.think = walkmonster_start_go;
-	total_monsters = total_monsters + 1;
+	// [2026-12-19] Komi - Ordinary sheep are scenery and a polymorphed enemy already has its place in the total.
+	if (self.model != "models/sheep.mdl")
+		total_monsters = total_monsters + 1;
 };
 
 

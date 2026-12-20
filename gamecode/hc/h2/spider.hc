@@ -254,7 +254,6 @@ void spider_onwall_wait () [++ $swait1..$swait25]
 	
 void spider_onwall_wait_init ()
 {
-	total_monsters += 1;
 	if(self.angles_y==-2)
 		self.angles='90 0 0';	//face down
 	self.flags(+)FL_FLY;		//No gravity

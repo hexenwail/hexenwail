@@ -187,6 +187,22 @@ float DeferChainedExplosion ()
 	return TRUE;
 }
 
+// [2026-12-19] Komi - Only the Stone of Summoning assigns an imp number. Map spawners also use FL_SUMMONED.
+float IsSummonedImp (entity thing)
+{
+	return (thing.flags2 & FL_SUMMONED) && thing.imp_count;
+}
+
+// [2026-12-19] Komi - Keep the server count and client notification together without changing death effects or rewards.
+void RecordMonsterKill ()
+{
+	if (self.classname == "monster_fish" || IsSummonedImp(self))
+		return;
+
+	killed_monsters = killed_monsters + 1;
+	WriteByte (MSG_ALL, SVC_KILLEDMONSTER);
+}
+
 /*
 ============
 Killed
@@ -202,6 +218,9 @@ float exp_bonus;
 	if(!self.flags2&FL_ALIVE)
 		if (self.movetype == MOVETYPE_PUSH || self.movetype == MOVETYPE_NONE)
 		{	// doors, triggers, etc
+			// [2026-12-19] Komi - The stationary cobra shatters like a prop, but its spawn counts as a monster.
+			if (self.classname == "monster_snake")
+				RecordMonsterKill();
 			if(self.th_die)
 				if(!DeferChainedExplosion())	// [2026-10-28] jsH2+ stuck arrows, laid mines
 					self.th_die();
@@ -329,8 +348,7 @@ float exp_bonus;
 	if (self.flags & FL_MONSTER)
 	{
 		MonsterDropStuff();
-		killed_monsters = killed_monsters + 1;
-		WriteByte (MSG_ALL, SVC_KILLEDMONSTER);
+		RecordMonsterKill();
 		monster_death_use();
 		pitch_roll_for_slope('0 0 0');
 	}
