@@ -48,6 +48,13 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for 0beb5d6 (the 2026-12-20 sync), with jsHexen2-hcc 1.0.6:
+- Linux and upstream's win32 hcc.exe under Wine produced the same
+  1054012-byte image, sha256
+  df7b47079bc12af45292424bbb58591225cf7300bada6f263ae92a6a20e60762.
+- Against 352c55b, tools/progs_audit.py reports 16 changed code functions.
+  All 2102 function signatures and the progdefs CRC (26905) are unchanged.
+
 Re-audit for 352c55b (the 2026-12-20 sync), with jsHexen2-hcc 1.0.6:
 - Linux and upstream's win32 hcc.exe under Wine 11 produced the same
   1053780-byte image, sha256
@@ -228,6 +235,12 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-20 [jsHexen2-progs 352c55b..0beb5d6]:
+- ef1be84 (merged in c2aa77a) brings the variant our trigger relinking
+  (#975) and Eidolon yaw wrapping fixes. Both are already in h2 and
+  portals, so no local HexenC changes are needed.
+- 0beb5d6 documents the fixes upstream.
 
 2026-12-20 [jsHexen2-progs 4e7dd19..352c55b]:
 - 4cf0b47, e491a7b, 707bb73, 3612ed4: count each eligible imp and
