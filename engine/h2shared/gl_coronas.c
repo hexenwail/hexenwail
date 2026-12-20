@@ -59,7 +59,7 @@ float Fog_GlowVisibility (float distance, const vec3_t offset);
 /* Submitted, not necessarily visible: depth-tested coverage stays on the GPU. */
 static struct {
 	int	maplights, dlights;
-	int	style, pvs, frustum, too_close, faded, traced, fogged, same;
+	int	style, pvs, frustum, too_close, faded, traced, fogged, empty, same;
 	const char *occlusion;
 } cor_stat;
 
@@ -108,7 +108,10 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 	int	i;
 
 	if (!(radius > 0.0f))
+	{
+		cor_stat.empty++;
 		return false;
+	}
 	for (i = 0; i < 4; i++)
 	{
 		if (DotProduct (org, frustum[i].normal) - frustum[i].dist <= -radius)
@@ -195,7 +198,10 @@ static void Corona_MapLights (float scale, qboolean trace)
 			}
 		}
 		if (!Corona_Color (l->color, s * l->corona * scale, c))
+		{
+			cor_stat.empty++;
 			continue;
+		}
 		if (Corona_Add (l->origin, c, l->radius * l->coronasize, trace, l))
 			cor_mapflares[cor_stat.maplights++] = l;
 	}
@@ -218,7 +224,10 @@ static void Corona_DynamicLights (float scale, qboolean trace)
 		if (dl->key == cl.viewentity && !chase_active.integer)
 			continue;
 		if (!Corona_Color (dl->color, s, c))
+		{
+			cor_stat.empty++;
 			continue;
+		}
 		/* Only torch lights duplicate map sources. A missile passing the
 		 * same torch must keep its own flare. */
 		if (cor_stat.maplights && dl->key > 0 && dl->key < cl.num_entities &&
@@ -314,11 +323,11 @@ static void R_Coronas_Info_f (void)
 		memset (&cor_stat, 0, sizeof(cor_stat));
 	Con_Printf ("r_coronas: %d map lights, %d dynamic lights submitted; occlusion %s; "
 		    "left out %d style off, %d PVS, %d frustum, %d near, %d faded, "
-		    "%d traced, %d fogged, %d on a map light\n",
+		    "%d traced, %d fogged, %d no output, %d on a map light\n",
 		    cor_stat.maplights, cor_stat.dlights,
 		    cor_stat.occlusion ? cor_stat.occlusion : "inactive",
 		    cor_stat.style, cor_stat.pvs, cor_stat.frustum, cor_stat.too_close,
-		    cor_stat.faded, cor_stat.traced, cor_stat.fogged, cor_stat.same);
+		    cor_stat.faded, cor_stat.traced, cor_stat.fogged, cor_stat.empty, cor_stat.same);
 }
 
 void R_Coronas_Init (void)
