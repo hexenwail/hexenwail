@@ -2821,6 +2821,9 @@ void OIT_BeginTranslucency (void)
 	if (!OIT_Active ())
 		return;
 
+#ifndef USE_GLES
+	GL_EnsureOITShaders ();
+#endif
 	oit_in_pass = true;
 
 	/* r_oit 2: the moment pass first; OIT_NextPass moves on to the

@@ -1052,8 +1052,15 @@ void GL_AliasInst_Shutdown (void)
 	memset(&gl_shader_alias_inst_np, 0, sizeof(gl_shader_alias_inst_np));
 }
 
+#ifndef USE_GLES
+static qboolean oit_shaders_attempted;
+#endif
+
 void GL_Shaders_Init (void)
 {
+#ifndef USE_GLES
+	oit_shaders_attempted = false;
+#endif
 	Con_SafePrintf("Initializing shaders...\n");
 
 	/* Each program's stages are its rprog_defs row, above. */
@@ -1173,23 +1180,21 @@ void GL_Shaders_Init (void)
 	/* The cubemap chrome's cube when the sky is not a skybox (#31). */
 	R_EnvMap_CreateFallback ();
 
-	/* OIT variants for translucent rendering.
-	 *
-	 * Not on the ES tier, where they could never be selected: every call
-	 * site picks between the OIT and plain program with
-	 * `OIT_InPass() ? &gl_shader_X_oit : &gl_shader_X`, and oit_in_pass is
-	 * only ever set inside OIT_BeginTranslucency, which returns early
-	 * unless HW_OIT_HAS_BLEND_FUNCI — a literal 0 under USE_GLES, because
-	 * glBlendFunci is GL 4.0 and WebGL2 exposes no per-draw-buffer blend
-	 * equations at all.  So this was six shader compiles and three links
-	 * per startup for programs nothing can reach, on the tier least able to
-	 * spare either.  GL_PostProcess_Init already guards the resolve half of
-	 * OIT on the same condition; this is the half that missed it.
-	 *
-	 * Note for anyone arriving from uhexen2-g63k: that fixed a genuine
-	 * compile failure in these three on ES, but it did not make OIT work
-	 * there and could not have.  uhexen2-ha7n. */
 #ifndef USE_GLES
+	GL_InitParticleGPUProgram(&gl_shader_particle_gpu);
+#endif
+	GL_AliasInst_Init();
+}
+
+#ifndef USE_GLES
+/* Only an active transparency pass can select these twelve variants.
+ * Remember failures too: never retry a broken shader every frame. */
+void GL_EnsureOITShaders (void)
+{
+	if (oit_shaders_attempted)
+		return;
+	oit_shaders_attempted = true;
+
 	GL_InitOITProgramSplit(&gl_shader_world_oit, RPROG_WORLD_OIT);
 	GL_InitOITProgramSplit(&gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT);
 	GL_InitOITProgramSplit(&gl_shader_alias_water_oit, RPROG_ALIAS_WATER_OIT);
@@ -1202,13 +1207,9 @@ void GL_Shaders_Init (void)
 	GL_InitOITProgramSplit(&gl_shader_skeletal_texeff_oit, RPROG_SKELETAL_TEXEFF_OIT);
 	GL_InitOITProgramSplit(&gl_shader_skeletal_np_texeff_oit, RPROG_SKELETAL_NP_TEXEFF_OIT);
 	GL_InitOITProgramSplit(&gl_shader_particle_oit, RPROG_PARTICLE_OIT);
+}
 #endif
 
-#ifndef USE_GLES
-	GL_InitParticleGPUProgram(&gl_shader_particle_gpu);
-#endif
-	GL_AliasInst_Init();
-}
 
 /* Backs `renderer_status`.  A program that failed to link is a zero here, and
  * on the ES tier several are deliberately never built at all -- so "disabled"

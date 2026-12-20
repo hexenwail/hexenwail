@@ -242,6 +242,9 @@ void	GL_ParticleGPU_SetUniforms (const gl_particle_gpu_prog_t *prog,
 #define UBO_BINDING_DLSHADOW	15
 
 void	GL_Shaders_Init (void);
+#ifndef USE_GLES
+void	GL_EnsureOITShaders (void);
+#endif
 void	GL_Shaders_Shutdown (void);
 void	GL_ReportShaderStatus (void);	/* `renderer_status` diagnostic (d2c46f078) */
 
