@@ -8,10 +8,10 @@ GL presets give each setting a shadow-map tier:
   Retro       64                   8          0       2        1
   Authentic   64                   8          0       2        1
   Faithful    128                  16         1       4        1
-  Clean       128                  16         1       4        1
+  Clean       128                  16         1       4        2
   Modern      256                  16         1       8        2
   Ultra       512                  16         1       16       2
-  Cinematic   1024                 16         1       16       2
+  Cinematic   512                  16         1       16       2
 
 and every preset sets r_dlight_occlusion to M_DLOCCLUSION_MAX, the most the
 tier renders: 2 (the cube shadow maps) on desktop GL, 1 on the ES tier and the
@@ -84,9 +84,9 @@ draw = strip(read("engine/h2shared/gl_draw.c"))
 NAMES = ["Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra", "Cinematic"]
 TABLE = {
     1: (64, 8, 0, 2, 1), 2: (64, 8, 0, 2, 1), 3: (64, 8, 0, 2, 1),
-    4: (128, 16, 1, 4, 1), 5: (128, 16, 1, 4, 1),
+    4: (128, 16, 1, 4, 1), 5: (128, 16, 1, 4, 2),
     6: (256, 16, 1, 8, 2), 7: (512, 16, 1, 16, 2),
-    8: (1024, 16, 1, 16, 2),
+    8: (512, 16, 1, 16, 2),
 }
 CVARS = ["r_shadow_resolution", "r_shadow_maxlights", "r_shadow_filter", "r_shadow_updates", "r_shadow_casters"]
 
@@ -137,8 +137,11 @@ static void Cvar_Set(const char *name, const char *value) {
 PICKER
 #define CV(name) Cvar_FindVar(name)->value
 int main(void) {
-    int current = 5;
-    const int filters[] = {1, 1, 1, 1, 2, 4, 5, 5};
+    int current = 4;
+    const int filters[] = {1, 1, 1, 1, 2, 5, 5, 5};
+    M_Display_DefaultPreset();
+    assert(M_Display_DetectPreset() == current);
+    assert(!strcmp(display_preset_names[current], "Clean"));
     for (int dir = 1; dir >= -1; dir -= 2) {
         for (int n = 0; n < LEVELS; ++n) {
             current = (current + dir + LEVELS) % LEVELS;
@@ -151,6 +154,12 @@ int main(void) {
             assert(CV("r_water_planar") == (current < 4 ? 0 : current < 6 ? 2 : 3));
             assert(CV("r_lerpmodels") == (current >= 4));
             assert(CV("r_water_refract") == (current >= 5));
+            if (current >= 5) {
+                float strength = current == 5 ? 0.5f : current == 6 ? 0.75f : 1;
+                assert(CV("r_bloom_intensity") == strength);
+                assert(CV("r_coronas_intensity") == (current == 7 ? 0.1f : strength));
+                assert(CV("gl_glow_intensity") == (current == 5 ? 0.6f : 1));
+            }
             assert(CV("r_hdr") == (current >= 6));
             assert(CV("r_hdr_irisadaptation") == (current >= 6));
             assert(CV("r_dlight_occlusion") == M_DLOCCLUSION_MAX);
@@ -159,7 +168,8 @@ int main(void) {
 #else
             assert(CV("r_lightclusters") == 1 && CV("r_lightclusters_models") == 1);
             assert(CV("r_rtworld") == (current == 7));
-            assert(CV("r_ssao") == (current == 7 ? 3 : 0));
+            assert(CV("r_ssao") == (current > 4 ? current - 4 : 0));
+            assert(CV("r_rtworld_shadow_updates") == (current == 7 ? 24 : 16));
 #endif
             printf("%s %g %g %g %g %g\n", display_preset_names[current],
                    CV("r_shadow_resolution"), CV("r_shadow_maxlights"),
@@ -192,7 +202,7 @@ for c in CVARS + ["r_shadow_bias", "r_shadow_cache", "r_shadow_debug"]:
             or not re.search(r"Cvar_RegisterVariable \(&%s\);" % c, shadow):
         errors.append(f"gl_shadow.c must define and register {c}")
 if not re.search(r'cvar_t\s+r_shadow_casters = \{"r_shadow_casters", "1", CVAR_ARCHIVE\};', shadow):
-    errors.append('r_shadow_casters must default to "1", CVAR_ARCHIVE: alias casters are the Modern and Ultra tier')
+    errors.append('r_shadow_casters must register as "1", CVAR_ARCHIVE before preset selection')
 smax = re.search(r"#define\s+SHADOW_MAX_MAPS\s+(\d+)", shadow_h)
 smax = int(smax.group(1)) if smax else 0
 ens = body_of(shadow, r"static qboolean SH_EnsureTexture \(void\)\s*\{") or ""
@@ -210,8 +220,8 @@ for n, vals in TABLE.items():
         errors.append(f"{NAMES[n - 1]}: {lights} lights, SHADOW_MAX_MAPS is {smax}")
     if filt not in (0, 1) or cas not in (1, 2) or upd < 1:
         errors.append(f"{NAMES[n - 1]}: filter {filt}, casters {cas}, updates {upd} out of range")
-if [vals[4] for vals in TABLE.values()] != [1, 1, 1, 1, 1, 2, 2, 2]:
-    errors.append("alias casters start at Modern")
+if [vals[4] for vals in TABLE.values()] != [1, 1, 1, 1, 2, 2, 2, 2]:
+    errors.append("alias casters start at Clean")
 
 # ------------------------------------------------------------------ detection
 modes = re.search(r"glmode_t gl_texmodes\[NUM_GL_FILTERS\] =\s*\{(.*?)\};", draw, re.S)

@@ -3552,7 +3552,8 @@ static const char *const display_preset_names[] = {
 #define NUM_AVAILABLE_PRESETS NUM_DISPLAY_PRESETS
 #endif
 
-static const int display_filters[NUM_DISPLAY_PRESETS] = {1, 1, 1, 1, 2, 4, 5, 5};
+enum { DISPLAY_CLEAN = 4 };
+static const int display_filters[NUM_DISPLAY_PRESETS] = {1, 1, 1, 1, 2, 5, 5, 5};
 
 typedef struct
 {
@@ -3584,31 +3585,34 @@ static display_setting_t display_settings[] = {
 	{"r_skychrome",                {0, 0, 0, 0, 0, 1, 1, 1}},
 	{"r_softparticles",            {0, 0, 0, 0, 0, 1, 1, 1}},
 	{"r_bloom",                    {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_bloom_intensity",          {1, 1, 1, 1, 1, 0.5f, 0.75f, 1}},
 	{"r_hdr",                      {0, 0, 0, 0, 0, 0, 1, 1}},
 	{"r_hdr_irisadaptation",       {0, 0, 0, 0, 0, 0, 1, 1}},
 	{"gl_glows",                   {0, 0, 0, 1, 1, 1, 1, 1}},
 	{"gl_missile_glows",           {0, 0, 0, 1, 1, 1, 1, 1}},
 	{"gl_other_glows",             {0, 0, 0, 1, 1, 1, 1, 1}},
-	{"gl_glow_intensity",          {0.4f, 0.4f, 0.4f, 0.2f, 0.4f, 1, 1, 1}},
+	{"gl_glow_intensity",          {0.4f, 0.4f, 0.4f, 0.2f, 0.4f, 0.6f, 1, 1}},
 	{"r_coronas",                  {0, 0, 0, 0, 0, 1, 1, 1}},
+	/* Realtime map lights add their own halos to Cinematic's torches. */
+	{"r_coronas_intensity",        {1, 1, 1, 1, 1, 0.5f, 0.75f, 0.1f}},
 	{"gl_flashblend",              ALL_LEVELS(0)},
 	{"gl_torch_dlight",            ALL_LEVELS(1)},
 	{"r_dynamic",                  ALL_LEVELS(1)},
 	{"r_dlight_occlusion",         ALL_LEVELS(M_DLOCCLUSION_MAX)},
-	{"r_shadow_resolution",        {64, 64, 64, 128, 128, 256, 512, 1024}},
+	{"r_shadow_resolution",        {64, 64, 64, 128, 128, 256, 512, 512}},
 	{"r_shadow_maxlights",         {8, 8, 8, 16, 16, 16, 16, 16}},
 	{"r_shadow_filter",            {0, 0, 0, 1, 1, 1, 1, 1}},
 	{"r_shadow_updates",           {2, 2, 2, 4, 4, 8, 16, 16}},
-	{"r_shadow_casters",           {1, 1, 1, 1, 1, 2, 2, 2}},
+	{"r_shadow_casters",           {1, 1, 1, 1, 2, 2, 2, 2}},
 #ifndef USE_GLES
 	{"r_lightclusters",            ALL_LEVELS(1)},
 	{"r_lightclusters_models",     ALL_LEVELS(1)},
-	{"r_ssao",                     {0, 0, 0, 0, 0, 0, 0, 3}},
-	/* 16 dynamic + 48 map lights fill the 64 cube slots. The renderer
-	 * caps resolution to fit its memory budget and backend limits. */
+	{"r_ssao",                     {0, 0, 0, 0, 0, 1, 2, 3}},
+	/* Cinematic: 16 dynamic + 48 map lights at 512 fit the 256 MiB
+	 * cube budget. Allow two frames to refresh all map lights. */
 	{"r_rtworld_shadows",          ALL_LEVELS(1)},
 	{"r_rtworld_shadow_maps",      {56, 56, 56, 56, 56, 56, 56, 48}},
-	{"r_rtworld_shadow_updates",   {16, 16, 16, 16, 16, 16, 16, 48}},
+	{"r_rtworld_shadow_updates",   {16, 16, 16, 16, 16, 16, 16, 24}},
 	{"r_rtsun_cascades",           ALL_LEVELS(4)},
 	{"r_rtsun_resolution",         {1024, 1024, 1024, 1024, 1024, 1024, 1024, 4096}},
 	{"r_rtworld",                  {0, 0, 0, 0, 0, 0, 0, 1}},
@@ -3648,15 +3652,10 @@ static int M_Display_DetectPreset (void)
 	return -1;
 }
 
-static void M_Display_StepPreset (int dir)
+static void M_Display_ApplyPreset (int preset)
 {
-	static int preset = 5;	/* Modern, until the first match */
-	int detected = M_Display_DetectPreset ();
 	size_t i;
 
-	if (detected >= 0)
-		preset = detected;
-	preset = (preset + dir + NUM_AVAILABLE_PRESETS) % NUM_AVAILABLE_PRESETS;
 	Cvar_Set ("gl_texturemode", gl_texmodes[display_filters[preset]].name);
 	for (i = 0; i < sizeof(display_settings) / sizeof(display_settings[0]); i++)
 	{
@@ -3664,6 +3663,22 @@ static void M_Display_StepPreset (int dir)
 		float value = M_Display_Setting (setting, preset);
 		Cvar_SetValueQuick (setting->var, value);
 	}
+}
+
+void M_Display_DefaultPreset (void)
+{
+	M_Display_ApplyPreset (DISPLAY_CLEAN);
+}
+
+static void M_Display_StepPreset (int dir)
+{
+	static int preset = DISPLAY_CLEAN;
+	int detected = M_Display_DetectPreset ();
+
+	if (detected >= 0)
+		preset = detected;
+	preset = (preset + dir + NUM_AVAILABLE_PRESETS) % NUM_AVAILABLE_PRESETS;
+	M_Display_ApplyPreset (preset);
 }
 #endif
 
