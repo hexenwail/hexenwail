@@ -165,8 +165,15 @@ static struct { qmodel_t *worldmodel; } cl;
 static entity_t *cl_visedicts[16];
 static int cl_numvisedicts;
 static int R_RTLights_BrushCasts (const char *name) { return !strcmp (name, "*1"); }
-typedef struct { int dummy; } r_aliascaster_t;
-static qboolean SH_AliasOn (void) { return false; }
+typedef struct { qmodel_t *gm; int spins, pose0, pose1; float model[16], blend; } r_aliascaster_t;
+static struct { float value; } r_shadow_bias;
+static qboolean SH_AliasOn (void) { return true; }
+static qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *c)
+{
+	c->gm = e->model;
+	memcpy (c->model + 12, e->origin, sizeof(vec3_t));
+	return c->gm->type == mod_alias;
+}
 """
 
 SH_MAIN = r"""
@@ -229,6 +236,26 @@ int main (void)
 	int f;
 
 	cl.worldmodel = &world;
+	/* A stationary model occupies +X only. A bias edit must invalidate
+	 * that face once, without disturbing the other five. */
+	other.type = mod_alias;
+	ent (&ed, &other, 100, 0, 0, 0);
+	sh_nalias = 1;
+	sh_alias[0].ent = &ed;
+	sh_alias[0].center[0] = 100;
+	sh_alias[0].mins[0] = 90;
+	sh_alias[0].maxs[0] = 110;
+	sh_alias[0].radius = 10;
+	r_shadow_bias.value = 1;
+	SH_EntityHash (L, 224, 5, h);
+	r_shadow_bias.value = 2;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, sl.enthash);
+	printf ("bias %d", changed (h, sl.enthash));
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, h);
+	printf (" stable %d\n", changed (h, sl.enthash));
+	sh_nalias = 0;
 	model (&door, "*2"); model (&wall, "*1");
 	cl_visedicts[0] = &ed; cl_visedicts[1] = &ew; cl_numvisedicts = 2;
 	ent (&ed, &door, 100, 0, 0, 0); ent (&ew, &wall, -300, 0, 0, 0);
@@ -274,7 +301,8 @@ int main (void)
 }
 """
 
-SH_WANT = """H 1 1 5 0 20 16 | 0 2 0 5
+SH_WANT = """bias 1 stable 0
+H 1 1 5 0 20 16 | 0 2 0 5
 S 0 0 63 63 63 0 40 40
 W1 walks 1 first 1 3 15 count 1 6 gen 1 ok 1
 W2 walks 1 first 1 3 15 count 1 6 gen 1 ok 1
@@ -293,9 +321,10 @@ def check_shadow(cc, td):
     worldruns = c_function(sh, "static qboolean SH_WorldRuns (shworld_t *w, const vec3_t org, float radius)")
     prog = (PRE + "".join(define(sh, d) for d in ("SH_KEY_MAPLIGHT", "SH_SLOP", "SH_RBAND", "SH_ALL_FACES")) +
             axes.group(0) + struct(sh, "shslot_t") + struct(sh, "shalias_t") + struct(sh, "shworld_t") +
-            "static shalias_t sh_alias[4]; static int sh_nalias;\n"
-            "static qboolean SH_AliasCasts (const shalias_t *a, const vec3_t org, float radius, int key) { return false; }\n"
-            "static qboolean SH_AliasPosed (shalias_t *a) { return false; }\n"
+            "static shalias_t sh_alias[4]; static int sh_nalias;\n" +
+            c_function(sh, "static unsigned int SH_Fnv (unsigned int h, const void *p, size_t n)") +
+            c_function(sh, "static qboolean SH_AliasCasts (const shalias_t *a, const vec3_t org, float radius, int key)") +
+            c_function(sh, "static qboolean SH_AliasPosed (shalias_t *a)") +
             "static qmodel_t *sh_model; static int sh_nlist; static int sh_list[8];\n"
             "static GLsizei *sh_counts; static const void **sh_offsets;\n" +
             c_function(sh, "static void SH_AliasBox (const shalias_t *a, vec3_t lo, vec3_t hi)") +
@@ -348,6 +377,8 @@ def check_pins():
 
 
 MUTANTS = [
+    (SH, "faces: stale alias depth after bias edit",
+     "h = SH_Fnv (h, &r_shadow_bias.value, sizeof(r_shadow_bias.value));", ""),
     (PARSE, "casters: _shadow 0 casts", "e->shadow = RTL_Number (value) > 0.0f;", "e->shadow = 1;"),
     (PARSE, "casters: no model read", "e->submodel = value[0] == '*' ? atoi (value + 1) : 0;", "e->submodel = 1;"),
     (PARSE, "casters: past the bit set", "e->submodel > 0 && e->submodel < RTL_MAX_SUBMODELS",

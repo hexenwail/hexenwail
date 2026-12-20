@@ -1084,6 +1084,9 @@ static qboolean SH_AliasPosed (shalias_t *a)
 			h = SH_Fnv (h, &a->c.pose0, sizeof(a->c.pose0));
 			h = SH_Fnv (h, &a->c.pose1, sizeof(a->c.pose1));
 			h = SH_Fnv (h, &a->c.blend, sizeof(a->c.blend));
+			/* The alias vertex shader pushes casters by this bias, so
+			 * changing it changes stored depth even for a still pose. */
+			h = SH_Fnv (h, &r_shadow_bias.value, sizeof(r_shadow_bias.value));
 			a->hash = h;
 		}
 	}
