@@ -1599,7 +1599,6 @@ void impmonster_start ()
 	thinktime self : random(0.5);
 
 	self.think = impmonster_start_go;
-	total_monsters = total_monsters + 1;
 }
 
 void init_imp (float which_skin)
@@ -1739,7 +1738,9 @@ void init_imp (float which_skin)
 	else
 		self.flags (+) FL_MONSTER | FL_FLY;
 
-	total_monsters += 1;
+	// [2026-12-19] Komi - Count imps that can wake, excluding permanent gargoyles and temporary allies.
+	if (!IsSummonedImp(self) && (self.wait != -1 || !(self.spawnflags & SF_IMP_DORMANT)))
+		total_monsters += 1;
 	if(self.enemy)
 		self.th_run();
 	else if(self.wait!=-1)

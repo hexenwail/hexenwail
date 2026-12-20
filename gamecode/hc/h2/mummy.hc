@@ -252,12 +252,38 @@ void SpawnMummyFlame(void)
 	else
 	{
 		particle2(new.origin,'0 0 25','0 0 25',168,7,5);
+		self.pos1 = new.origin;
+		self.cnt = TRUE;
 
 	//	self.nextthink = time + .04;
 		thinktime self : .04;
 
 		self.think = SpawnMummyFlame;
 	}
+}
+
+// [2026-12-19] The missile stops at the player's edge, up to one trail interval past the last flame,
+// so that flame can fall short. Only then add one on the floor at the impact point, where knockback
+// or a step back still clears it, and leave shots whose trail already reaches the player alone.
+void MummyFlameFinish(void)
+{
+	vector reach;
+
+	if (!self.cnt)
+		return;
+
+	// A linked flame's box is its '-8 -8 0' '8 8 16' size grown by one unit, as the player's is.
+	if (self.cnt > 0)
+		if (self.pos1_x + 9 >= other.absmin_x && self.pos1_x - 9 <= other.absmax_x)
+		if (self.pos1_y + 9 >= other.absmin_y && self.pos1_y - 9 <= other.absmax_y)
+		if (self.pos1_z + 17 >= other.absmin_z && self.pos1_z - 1 <= other.absmax_z)
+			return;
+
+	reach = self.origin;
+	reach_z = other.origin_z - 16;
+	traceline(self.origin, reach, TRUE, self);
+	if (!trace_startsolid && trace_fraction < 1 && pointcontents(trace_endpos) != CONTENT_WATER)
+		MummyFlameAt(trace_endpos);
 }
 
 void mumshot_gone(void)
@@ -267,14 +293,8 @@ void mumshot_gone(void)
 	if (other.health)
 	{
 		damg = 15 + random() * 10;
-		// The missile stops at the player's edge, up to another trail
-		// interval beyond the last flame. Finish on the floor under them.
 		if (other.classname == "player")
-		{
-			traceline(other.origin + '0 0 8', other.origin - '0 0 16', TRUE, self);
-			if (!trace_startsolid && trace_fraction < 1 && pointcontents(trace_endpos) != CONTENT_WATER)
-				MummyFlameAt(trace_endpos);
-		}
+			MummyFlameFinish();
 		T_Damage (other, self, self.owner, damg);
 	}
 
@@ -300,6 +320,8 @@ void launch_mumshot ()
 	newmis.velocity = normalize(diff);
 	newmis.velocity = newmis.velocity * 400;
 	newmis.classname = "mumshot";
+	// [2026-12-20] Komi - Start at -1 so zero identifies a shot from an older save with unknown trail history.
+	newmis.cnt = -1;
 	newmis.angles = vectoangles(newmis.velocity);
 
 	newmis.touch = mumshot_gone;

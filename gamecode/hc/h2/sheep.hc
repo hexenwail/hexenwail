@@ -635,6 +635,9 @@ void Polymorph (entity loser)
 
 //For restoring monster:
 		newmis.th_spawn=loser.th_spawn;
+		// [2026-12-19] Komi - Turning a summoned ally into a sheep must not make it worth a monster kill.
+		if (IsSummonedImp(loser))
+			newmis.imp_count=loser.imp_count;
 		newmis.skin=0;
 		newmis.oldskin=loser.skin;
 		newmis.max_health=loser.health;
