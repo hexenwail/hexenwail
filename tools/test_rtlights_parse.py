@@ -257,6 +257,14 @@ def check_rules(exe):
     expect("before comment", lights[0], entnum=1, radius=40)
     expect("after comment", lights[1], entnum=3, radius=60)
     expect("quoted delimiter", lights[2], entnum=5, radius=70, corona=.5)
+    rows = ('1 2 3 80 # wall light\n'
+            '1 2 3 90 1 1 1 0 "#cube" .5 # fov=60\n'
+            '1 2 3 100 1 1 1 0 fov=45 # fov=0\n')
+    w, lights = run_parse(exe, rows, "file")
+    expect("inline hash comments", w, n=3, badrows=0)
+    expect("comment after radius", lights[0], radius=80)
+    expect("quoted hash is data", lights[1], corona=.5, flags=COLORED)
+    expect("comment cannot override cone", lights[2], flags=COLORED | SPOT)
     bom = "\xef\xbb\xbf"  # run_parse passes bytes through Latin-1
     w, lights = run_parse(exe, bom + "!1 2 3 420\r\ninvalid", "file")
     expect("UTF-8 signature", w, n=1, badrows=1, firstbad=2)

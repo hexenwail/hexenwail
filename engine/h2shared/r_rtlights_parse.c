@@ -574,7 +574,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
  * in place and reject an unterminated field on its own physical line. */
 static int RTL_PrepareFileRow (char *p, int *inblock)
 {
-	if (!*inblock && !strpbrk (p, "\"/"))
+	if (!*inblock && !strpbrk (p, "\"/#"))
 		return 1;
 	while (*p)
 	{
@@ -592,7 +592,12 @@ static int RTL_PrepareFileRow (char *p, int *inblock)
 			continue;
 		}
 		p += strspn (p, " \t");
-		if (!*p || *p == '#' || !strncmp (p, "//", 2))
+		if (*p == '#' || !strncmp (p, "//", 2))
+		{
+			*p = 0;
+			break;
+		}
+		if (!*p)
 			break;
 		if (!strncmp (p, "/*", 2))
 		{
@@ -640,7 +645,7 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		if (!status)
 		{
 			row += strspn (row, " \t");
-			if (*row && *row != '#' && strncmp (row, "//", 2))
+			if (*row)
 			{
 				if (!world->badrows)
 					world->firstbad = line;
