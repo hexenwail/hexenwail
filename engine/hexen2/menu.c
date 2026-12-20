@@ -6331,9 +6331,7 @@ static void M_Game_AdjustSliders (int dir)
 	}
 }
 
-/* See M_DrawRowNote.  The row below the last one holds the "Gamecode loaded"
- * status, so this menu's note sits one row lower and the search prompt one
- * below that. */
+/* Below the loaded code, reserve two help lines and the search prompt. */
 /* jsHexen2-progs ships for portals/ only; everywhere else the bundled Updated
  * copy runs (PR_BundledProgsPath).  tools/test_gamecode_variant.py holds it
  * to M_ROWNOTE_MAX, which test_menu_row_notes.py cannot see through the
@@ -6361,6 +6359,7 @@ static void M_Game_Draw (void)
 {
 	float	r;
 	int	first = M_OptionsFirstRow (m_game);
+	const char *description = NULL, *detail = NULL;
 
 	/* At 320x240 there is room for the heading, but not the plaque. */
 	if (first >= 92)
@@ -6539,13 +6538,26 @@ static void M_Game_Draw (void)
 		const char	*src;
 
 		if (gc == GAMECODE_JSHEXEN2)
-			src = "jsHexen2";	/* plays from portals only; see M_Game_Note */
-		else if (gc == 2)
-			src = "Pak";
-		else if (gc != 0)
+		{
+			src = "jsHexen2";
+			description = "Many fixes, optional gameplay tweaks";
+		}
+		else if (gc == GAMECODE_BUNDLE)
+		{
 			src = "Bundled";
-		else	/* state 0, and the states that fold onto it */
-			src = PR_GamecodeLooseShadowsPak() ? "Loose" : "Pak";
+			description = "Hexenwail: Raven code with bug fixes";
+			detail = "Recommended for most players";
+		}
+		else if (gc == GAMECODE_INSTALL && PR_GamecodeLooseShadowsPak())
+		{
+			src = "Loose";
+			description = "Custom gamecode in your game folder";
+		}
+		else
+		{
+			src = "Pak";
+			description = "Gamecode from PAKs, usually Raven's";
+		}
 
 		M_Print (76, first + 8*GAME_GAMECODE, game_labels[GAME_GAMECODE]);
 		M_PrintWhite (220, first + 8*GAME_GAMECODE, src);
@@ -6588,11 +6600,15 @@ static void M_Game_Draw (void)
 	if (!M_Game_IsSkip(game_cursor))
 	{
 		M_DrawCharacter (64, first + game_cursor*8, 12+((int)(realtime*4)&1));
-		M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Game_Note (game_cursor));
+		M_DrawRowNote (first + 8*(GAME_ITEMS + 1), game_cursor == GAME_GAMECODE
+				? description : M_Game_Note (game_cursor));
 	}
 	else
 		M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Filter_Active () ? "No matches" : NULL);
-	M_Filter_Draw (76, first + 8*(GAME_ITEMS + 2));
+	if (game_cursor == GAME_GAMECODE && description && !detail)
+		detail = M_Game_Note (GAME_GAMECODE);
+	M_DrawRowNote (first + 8*(GAME_ITEMS + 2), game_cursor == GAME_GAMECODE ? detail : NULL);
+	M_Filter_Draw (76, first + 8*(GAME_ITEMS + 3));
 }
 
 static void M_Game_Key (int k)
@@ -13808,7 +13824,7 @@ static int M_OptionsFirstRow (enum m_state_e state)
 #ifdef WEBSOFT
 	case m_rendering:	return MenuCanvas_OptionsFirst (vid.height, REND_ITEMS + 2);
 	case m_graphics:	return MenuCanvas_OptionsFirst (vid.height, GFX_ITEMS + 2);
-	case m_game:		return MenuCanvas_OptionsFirst (vid.height, GAME_ITEMS + 3);
+	case m_game:		return MenuCanvas_OptionsFirst (vid.height, GAME_ITEMS + 4);
 #endif
 	case m_gamepad:		return 90;
 	case m_options:		return M_QuakeMenus () ? QOPT_TOP : 92;
