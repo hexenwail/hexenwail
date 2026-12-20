@@ -132,7 +132,10 @@ mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *model)
 	if (!model->nodes)
 		Sys_Error ("%s: model w/o nodes : %s", __thisfunc__, model->name);
 
-	node = model->nodes;
+	/* Inline models share the node array, not the root of the tree. */
+	if ((unsigned)model->hulls[0].firstclipnode >= (unsigned)model->numnodes)
+		Sys_Error ("%s: invalid BSP root for %s", __thisfunc__, model->name);
+	node = model->nodes + model->hulls[0].firstclipnode;
 	while (1)
 	{
 		if (node->contents < 0)
@@ -2260,6 +2263,8 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	{
 		bm = &mod->submodels[i];
 
+		if (!i && (unsigned)bm->headnode[0] >= (unsigned)mod->numnodes)
+			Sys_Error ("%s: invalid world BSP root for %s", __thisfunc__, mod->name);
 		mod->hulls[0].firstclipnode = bm->headnode[0];
 		for (j = 1; j < MAX_MAP_HULLS; j++)
 		{
