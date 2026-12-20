@@ -481,6 +481,11 @@ int main (void)
     rtl_lights[4].radius = 4141; rtl_lights[4].origin[0] = 4142;
     sel ("precision", 4);
     rtl_lights[3].radius = rtl_lights[4].radius = 100;
+    /* At 32 units a 1/256-unit lateral offset disappears in float distance. */
+    rtl_lights[3].origin[0] = rtl_lights[4].origin[0] = 32;
+    rtl_lights[3].origin[1] = 1.0f / 256;
+    sel ("lateral", 4);
+    rtl_lights[3].origin[1] = 0;
     rtl_lights[3].origin[0] = 30; rtl_lights[4].origin[0] = 40;
     /* The two nearest sources contribute nothing. Keep a blue-only
        light and a subtractive green light even at a two-light cap. */
@@ -548,6 +553,7 @@ centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 precision n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
+lateral n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
 output n=2 off=0 pvs=0 fr=0 kept=2 drop=1 : 2 3
 no output 2 faded 0
 fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
@@ -743,7 +749,9 @@ MUTANTS = [
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
-    (GLUE, "select: rounded ratio tie", "rank[n].score = (double)l->radius", "rank[n].score = l->radius"),
+    (GLUE, "select: rounded ratio tie", "double\tscore;", "float\tscore;"),
+    (GLUE, "select: rounded distance tie", "dist = sqrt (DotProduct (d, d));",
+     "dist = sqrtf (DotProduct (d, d));"),
     (GLUE, "select: rank by distance only", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
      "rank[n].score = 1.0f / (dist > 1.0f ? dist : 1.0f);"),
     (GLUE, "select: ignore fade", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
