@@ -69,6 +69,7 @@ SRC = "".join(f"#define {k} {v}\n" for k, v in DESTS.items()) + r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 #define key_menubind (key_menu | key_bindbit)
 typedef int keydest_t;
 typedef int qboolean;
@@ -94,7 +95,9 @@ enum { IN_LAST_MOUSE };
 static int in_lastactive, in_mode_set, con_mouse_button_down;
 static int menu_mouse_x, menu_mouse_y, menu_mouse_moved, menu_mouse_buttons;
 static struct { int integer; } in_debugkeys, in_debugmouse;
-#define Con_Printf(...) ((void)0)
+static char trace[256];
+#define Key_KeynumToString(k) "button"
+#define Con_Printf(...) snprintf(trace, sizeof(trace), __VA_ARGS__)
 static void IN_MenuPointer (int *x, int *y) { *x = 17; *y = 23; }
 static void SDL_GetMouseState (float *x, float *y) { *x = *y = 0; }
 static void Con_MouseMove (int x, int y) {}
@@ -153,7 +156,9 @@ int main (void)
 	check_buttons ();
 	for (int b = 2; b <= 5; b++)
 	{
+		in_debugmouse.integer = 1;
 		assert (!button (b, 1));
+		assert (strstr (trace, "not sent to Key_Event: menu navigation"));
 		button (b, 0);
 		assert (!menu_mouse_moved && !menu_mouse_buttons);
 	}
@@ -187,6 +192,13 @@ int main (void)
 	IN_DeactivateMouse ();
 	IN_ReactivateMouse ();		assert (captured);
 	Key_SetDest (key_menubind);	assert (captured);
+	in_mode_set = 1;
+	assert (!button (3, 1) && strstr (trace, "not sent to Key_Event: video mode change"));
+	assert (button (3, 0) == -K_MOUSE2 && strstr (trace, ") sent to Key_Event"));
+	in_mode_set = 0;
+	IN_DeactivateMouse ();
+	assert (!button (2, 1) && strstr (trace, "not sent to Key_Event: mouse inactive"));
+	IN_ReactivateMouse ();
 	check_buttons ();
 
 	puts ("ok   a menu holds the pointer while open (with ui_mouse), the game takes it back");
