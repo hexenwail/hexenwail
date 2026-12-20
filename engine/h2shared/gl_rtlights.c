@@ -518,6 +518,8 @@ static void R_RTLights_List_f (void)
 			Con_Printf (" delay %d wait %g", l->formula, l->atten);
 		if (l->flags & RTL_DARK)
 			Con_Printf (" dark");
+		if (l->flags & RTL_NOSHADOW)
+			Con_Printf (" noshadow");
 		if (l->flags & RTL_LITTINT)
 			Con_Printf (" lit-tint");
 		if (l->fademin || l->fademax)
