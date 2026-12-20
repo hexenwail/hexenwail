@@ -29,6 +29,9 @@
 #include "debuglog.h"
 #include "bgmusic.h"
 #include "cl_hw.h"
+#ifdef USE_UPDATE_CHECK
+#include "update.h"
+#endif
 
 extern int VID_MenuGetVSync (void);
 #include "cdaudio.h"
@@ -1376,6 +1379,9 @@ static void _Host_Frame (float time)
 
 	NET_Poll();
 	AsyncQueue_Drain();
+#ifdef USE_UPDATE_CHECK
+	Update_Poll ();
+#endif
 
 // check for commands typed to the host
 	Host_GetConsoleCommands ();
@@ -1748,6 +1754,9 @@ void Host_Shutdown(void)
 
 	Host_WaitForSaveThread();
 	Host_ShutdownSave();
+#ifdef USE_UPDATE_CHECK
+	Update_Shutdown ();
+#endif
 
 // keep Con_Printf from trying to update the screen
 	scr_disabled_for_loading = true;

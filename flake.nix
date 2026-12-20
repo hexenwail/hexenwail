@@ -333,7 +333,11 @@
               mainProgram = "hexenwail";
             };
           };
-          linuxBuildAttrs = linuxBuildAttrsFor pkgs pkgs.sdl3;
+          # Native Nix builds have no /usr/bin/curl. The portable ZIP and
+          # AppImage use the host's, not a path into the builder's store.
+          linuxBuildAttrs = let base = linuxBuildAttrsFor pkgs pkgs.sdl3; in base // {
+            cmakeFlags = base.cmakeFlags ++ [ "-DUPDATE_CURL=${pkgs.curl}/bin/curl" ];
+          };
 
           linuxClient = pkgs: attrs: pkgs.stdenv.mkDerivation (attrs // {
             # USE_SDL_GPU (on by default) compiles the SDL_GPU backend's

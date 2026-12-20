@@ -1,0 +1,80 @@
+name: PR playground
+run-name: 'Playground · PR #${{ inputs.pr }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Open PR number (review its head before publishing)'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      artifact: ${{ steps.preview.outputs.artifact-id }}
+    steps:
+      - name: Resolve the open PR once, including forks
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ $PR =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'Enter a PR number.' >&2; exit 1; }
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'select(.state == "open") | .head.sha')
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected an open PR.' >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: trusted
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.resolve.outputs.sha }}
+          persist-credentials: false
+          path: source
+
+      # Do not run the fork's actions, build scripts or even its tests on
+      # the runner. No token, network, writable mounts or shared cache.
+      - name: Cross-compile the pinned head in a disposable container
+        run: bash trusted/scripts/playground-build.sh "$PWD/source" preview.hwp
+      - uses: actions/upload-artifact@v4
+        id: preview
+        with:
+          name: playground-${{ github.run_attempt }}
+          path: preview.hwp
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: playground-publication
+    steps:
+      # Fresh machine, trusted code only. The download is an inert binary,
+      # not a checkout, executable, HTML file or archive supplied by the PR.
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: incoming
+      - name: Replace the orphan playground snapshot (never Pages)
+        env:
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ needs.build.outputs.sha }}
+        run: python3 scripts/playground-publish.py incoming/preview.hwp

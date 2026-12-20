@@ -29,8 +29,9 @@ Comment with what you can test before starting. A reproducible observation on
 hardware we don't have is useful even without a patch.
 
 The [development dashboard](https://hexenwail.github.io/development/) links to
-nightlies (04:37 UTC, retained 14 days) and PR previews (3 days). Sign in to
-GitHub, open the run summary and choose the Windows or Linux ZIP. PRs test the
+nightlies (04:37 UTC, retained 14 days) and PR previews (3 days). Nightly ZIPs
+are also available without a GitHub account through nightly.link. For direct
+GitHub downloads, sign in and choose the Windows or Linux ZIP. PRs test the
 merge commit, not just the branch tip. **Only run code you trust.** Check the
 SHA-256 against that summary, unzip into a new directory, and use a separate
 `-userdir` so testing doesn't overwrite saves or settings. Game data is separate.

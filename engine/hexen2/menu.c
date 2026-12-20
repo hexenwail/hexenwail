@@ -41,6 +41,9 @@ float Fog_GetDensity (void);
 #include "sbar.h"
 #include "menu_pointer.h"
 #include "menu_quake.h"
+#ifdef USE_UPDATE_CHECK
+#include "update.h"
+#endif
 #include "sdl_inc.h"
 #include <sys/stat.h>
 #include <time.h>
@@ -1302,6 +1305,20 @@ static int M_MainHover (int first)
 	return row;
 }
 
+#ifdef USE_UPDATE_CHECK
+/* Beside Options in both menus; the footer already has two owners. */
+static void M_UpdateNotice (int y)
+{
+	const char *version = Update_Available ();
+
+	if (version)
+	{
+		M_Print (192, y + 2, "New release");
+		M_PrintWhite (192, y + 10, version);
+	}
+}
+#endif
+
 static void M_Main_Draw (void)
 {
 	int		f;
@@ -1317,6 +1334,9 @@ static void M_Main_Draw (void)
 	M_DrawBigString (72, first, "SINGLE PLAYER");
 	M_DrawBigString (72, first + 20, "MULTIPLAYER");
 	M_DrawBigString (72, first + 40, "OPTIONS");
+#ifdef USE_UPDATE_CHECK
+	M_UpdateNotice (first + 40);
+#endif
 	/* The demo cannot run mods: FS_Init refuses -game and Host_Game_f the
 	 * game command without the full game.  Show the row dimmed and say why
 	 * beside it, rather than offer a menu whose every choice fails.
@@ -3064,6 +3084,10 @@ enum
 	OPT_GAMEPAD,
 	OPT_CONSOLE,
 	OPT_DEFAULTS,
+#ifdef USE_UPDATE_CHECK
+	OPT_UPDATES,
+	OPT_RELEASES,
+#endif
 	OPTIONS_ITEMS
 };
 
@@ -3264,6 +3288,18 @@ void M_DrawCheckbox (int x, int y, int on)
 		M_Print (x, y, "off");
 }
 
+#ifdef USE_UPDATE_CHECK
+static void M_UpdateHint (int opt)
+{
+	const char *hint;
+
+	if (opt != OPT_UPDATES && opt != OPT_RELEASES)
+		return;
+	hint = opt == OPT_UPDATES ? Update_Status () : "Open latest release in browser";
+	M_PrintWhite (160 - 4 * (int)strlen (hint), 188, hint);
+}
+#endif
+
 static void M_Options_Draw (void)
 {
 	/* This used to take the mouse back every frame (menu_disabled_mouse =
@@ -3287,6 +3323,11 @@ static void M_Options_Draw (void)
 	M_Print (76, 92 + 8*OPT_GAMEPAD,	"Controller");
 	M_Print (76, 92 + 8*OPT_CONSOLE,	"Go to Console");
 	M_Print (76, 92 + 8*OPT_DEFAULTS,	"Reset to Defaults");
+#ifdef USE_UPDATE_CHECK
+	M_Print (76, 92 + 8*OPT_UPDATES,	"Check for updates");
+	M_DrawCheckbox (228, 92 + 8*OPT_UPDATES, Update_Enabled ());
+	M_Print (76, 92 + 8*OPT_RELEASES,	"Release notes");
+#endif
 
 	/* Mouse hover */
 	{
@@ -3297,6 +3338,9 @@ static void M_Options_Draw (void)
 
 	// cursor
 	M_DrawCharacter (64, 92 + 8*options_cursor, 12 + ((int)(realtime*4) & 1));
+#ifdef USE_UPDATE_CHECK
+	M_UpdateHint (options_cursor);
+#endif
 }
 
 
@@ -3325,6 +3369,14 @@ static void M_Options_Enter (int opt)
 		m_state = m_none;
 		Con_ToggleConsole_f ();
 		break;
+#ifdef USE_UPDATE_CHECK
+	case OPT_UPDATES:
+		Update_Toggle ();
+		break;
+	case OPT_RELEASES:
+		Update_OpenReleases ();
+		break;
+#endif
 	case OPT_DEFAULTS:
 		/* Re-bind keys from default.cfg, then enable mouse-look —
 		 * default.cfg only sets bindings, not the mlook state, so
@@ -10746,7 +10798,7 @@ Departures from Ironwail, all because this is Hexen II's client:
 /* The cursor and the right-aligned options column: Ironwail's
  * OPTIONS_MIDPOS, and the arrow 20 to its left. */
 #define	QOPT_MIDPOS		204
-#define	QOPT_TOP		36	/* OPTIONS_LISTOFS; 16 rows leave no yofs */
+#define	QOPT_TOP		36	/* OPTIONS_LISTOFS */
 
 static void M_QuakePic (int x, int y, const char *name)
 {
@@ -10824,6 +10876,9 @@ static void M_QMain_Draw (void)
 		M_DrawTransPicCropped (72, QMENU_TOP, p);
 	if ((p = MQ_CachePicRows ("gfx/mainmenu.lmp", 40, 20)) != NULL)
 		M_DrawTransPicCropped (72, QMENU_TOP + 20, p);
+#ifdef USE_UPDATE_CHECK
+	M_UpdateNotice (QMENU_TOP + 20);
+#endif
 	/* M_PrintEx (74, 32 + split + 1, 16, "MODS"): the coloured half */
 	if ((p = MQ_BigText ("\xcd\xcf\xc4\xd3")) != NULL)
 		M_DrawTransPicCropped (74, QMENU_TOP + 40 + 1, p);
@@ -10995,7 +11050,11 @@ static const qoption_t	qoptions[] =
 	{ "Mods",		QOPT_MODS },
 	{ "",			QOPT_SPACER },
 	{ "Console",		OPT_CONSOLE },
-	{ "Reset All",		OPT_DEFAULTS }
+	{ "Reset All",		OPT_DEFAULTS },
+#ifdef USE_UPDATE_CHECK
+	{ "Check for updates",	OPT_UPDATES },
+	{ "Release notes",	OPT_RELEASES },
+#endif
 };
 #define	QOPT_ITEMS	((int)(sizeof(qoptions) / sizeof(qoptions[0])))
 
@@ -11052,6 +11111,10 @@ static void M_QOptions_Draw (void)
 		M_Print (QOPT_MIDPOS - 28 - 8 * (int)strlen (qoptions[i].name), y, qoptions[i].name);
 		if (qoptions[i].opt == QOPT_SETTING)
 			M_QOptions_DrawValue (i, y);
+#ifdef USE_UPDATE_CHECK
+		else if (qoptions[i].opt == OPT_UPDATES)
+			M_DrawCheckbox (QOPT_MIDPOS, y, Update_Enabled ());
+#endif
 		else if (qoptions[i].opt != OPT_CONSOLE && qoptions[i].opt != OPT_DEFAULTS)
 			M_Print (QOPT_MIDPOS - 4, y, "...");
 	}
@@ -11061,6 +11124,9 @@ static void M_QOptions_Draw (void)
 		m_qopt_cursor = hover;
 	/* M_DrawArrowCursor */
 	M_DrawCharacter (QOPT_MIDPOS - 20, QOPT_TOP + 8 * m_qopt_cursor, 12 + ((int)(realtime*4) & 1));
+#ifdef USE_UPDATE_CHECK
+	M_UpdateHint (qoptions[m_qopt_cursor].opt);
+#endif
 }
 
 /* M_AdjustSliders for this page's rows: the steps and clamps of the
@@ -13308,6 +13374,9 @@ void M_Init (void)
 
 	M_BuildBindList ();
 	M_QuakeModes_Init ();
+#ifdef USE_UPDATE_CHECK
+	Update_Init ();
+#endif
 
 	Cvar_RegisterVariable (&ui_mouse);
 	Cvar_RegisterVariable (&ui_live_preview);

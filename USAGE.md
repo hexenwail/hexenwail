@@ -32,6 +32,21 @@ FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
 
+## Stable release notifications
+
+On desktop, **Options → Check for updates** is off by default. Turn it on
+to check now and once each time you start the game. A newer stable version
+appears beside **Options** on the main menu. Highlight **Check for updates**
+to see the result, or choose **Release notes** to open the latest release
+in your browser. Nothing downloads or installs automatically.
+
+The check asks GitHub for the latest release over HTTPS. GitHub sees your
+IP address and the name Hexenwail, not your installed version, player name,
+mods or saves. If you're offline or the system `curl` is unavailable, you
+can keep playing. Turn the option off to stop checking. This choice is
+shared across games and mods, in `updates.optin` in the user directory.
+The browser game and dedicated servers don't make this check.
+
 ## Screenshots
 
 F12 saves a PNG on GPU renderers or a PCX in the web software renderer.
