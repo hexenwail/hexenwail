@@ -606,12 +606,20 @@ int main(void)
     /* Cutouts keep their hole semantics and stay opaque by default. */
     portal.alpha = ENTALPHA_DEFAULT;
     strcpy(regular.name, "{fence");
+    r_brush_alpha.value = 0;
     surface.flags = 0;
     state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.cutout && !state.translucent && state.alpha == 1.0f);
     portal.alpha = 128;
     state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.cutout && state.translucent && state.alpha == 0.5f);
+    assert(coverage == 8);
+    portal.alpha = 2;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.cutout && !state.visible && coverage == 0);
+    portal.alpha = 255;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.cutout && state.visible && !state.translucent && coverage == 16);
 
     puts("PASS: brush, sprite and liquid alpha, mixed PVS, OIT passes and palette path");
     return 0;

@@ -1136,23 +1136,24 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 		if (surface->flags & SURF_TRANSLUCENT)
 			input.drawflag_translucent = true;
 		input.default_alpha = 1.0f;
-#ifdef WEBSOFT
-		if (!(surface->flags & (SURF_DRAWSKY | SURF_DRAWBLACK | SURF_DRAWBACKGROUND | SURF_DRAWTILED)) &&
-		    (input.has_explicit_alpha || (input.drawflag_translucent && r_brush_alpha.value >= 0)))
-		{
-			brush_render_state_t state;
-			if (!input.has_explicit_alpha)
-				input.default_alpha = q_min (r_brush_alpha.value, 1.0f);
-			state = R_ClassifyBrushRenderState(&input);
-			*coverage = Stipple_Threshold (state.alpha);
-			/* Quantize before the edge scan: empty coverage must not hide
-			 * a surface behind it, and full coverage must write depth. */
-			state.visible = *coverage > 0;
-			state.translucent = *coverage > 0 && *coverage < 16;
-			return state;
-		}
-#endif
 	}
+#ifdef WEBSOFT
+	if (!(surface->flags & (SURF_DRAWSKY | SURF_DRAWBLACK | SURF_DRAWBACKGROUND | SURF_DRAWTILED)) &&
+	    (input.has_explicit_alpha || (input.surface_kind == BRUSH_SURFACE_REGULAR &&
+	     input.drawflag_translucent && r_brush_alpha.value >= 0)))
+	{
+		brush_render_state_t state;
+		if (!input.has_explicit_alpha)
+			input.default_alpha = q_min (r_brush_alpha.value, 1.0f);
+		state = R_ClassifyBrushRenderState(&input);
+		*coverage = Stipple_Threshold (state.alpha);
+		/* Quantize before the edge scan: empty coverage must not hide
+		 * a surface behind it, and full coverage must write depth. */
+		state.visible = *coverage > 0;
+		state.translucent = *coverage > 0 && *coverage < 16;
+		return state;
+	}
+#endif
 
 	return R_ClassifyBrushRenderState(&input);
 }
