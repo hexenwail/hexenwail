@@ -405,6 +405,14 @@ static float RTL_Reach (float light, int formula, float atten)
 	return r < RTL_MAX_RADIUS ? r : RTL_MAX_RADIUS;
 }
 
+/* Release builds use -ffast-math, which can fold isfinite to true. */
+static int RTL_Finite (float value)
+{
+	unsigned int bits;
+	memcpy (&bits, &value, sizeof(bits));
+	return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
 /* DarkPlaces/FTE positional columns. Split lines before tokenizing so
  * omitted trailing columns cannot consume the next light's origin. */
 static int RTL_FileLight (const char *row, rtlight_t *l)
@@ -431,7 +439,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		if (i == CUBE)
 			continue;
 		v[i] = strtof (token, &end);
-		if (end == token || *end || !isfinite (v[i]) || fabsf (v[i]) > 1e7f)
+		if (end == token || *end || !RTL_Finite (v[i]) || fabsf (v[i]) > 1e7f)
 			return 0;
 	}
 	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
@@ -461,7 +469,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			float	fov = strtof (token + 4, &end);
 			float	mangle[3] = {v[YAW], -v[PITCH], 0};
 
-			if (end == token + 4 || *end || !isfinite (fov) || fov < 0 || fov >= 180)
+			if (end == token + 4 || *end || !RTL_Finite (fov) || fov < 0 || fov >= 180)
 				return 0;
 			if (fov > 0)
 			{
@@ -476,7 +484,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		{
 			float	dist = strtof (token + 8, &end);
 
-			if (end == token + 8 || *end || !isfinite (dist) || dist < 0)
+			if (end == token + 8 || *end || !RTL_Finite (dist) || dist < 0)
 				return 0;
 			if (!strncmp (token, "fademin=", 8))
 				l->fademin = dist;
@@ -490,6 +498,8 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)
 {
 	int	n = 0, valid = 0, overflow = 0, line = 0;
+
+	world->badrows = world->firstbad = 0;
 
 	while (*text)
 	{
@@ -505,7 +515,16 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		line++;
 		status = RTL_FileLight (row, &l);
 		if (!status)
+		{
+			row += strspn (row, " \t");
+			if (*row && *row != '#' && strncmp (row, "//", 2) && strncmp (row, "/*", 2))
+			{
+				if (!world->badrows)
+					world->firstbad = line;
+				world->badrows++;
+			}
 			continue;
+		}
 		valid = 1;
 		if (status < 0)
 			continue;

@@ -994,6 +994,8 @@ strength up to 512 units from the camera, then fades both linearly to
 zero at 1024. Omit `fademax` or set it to zero to disable distance fading.
 Cubemap projection, animated rotation and material scales are not applied.
 Missing, empty or wholly malformed files leave map lights intact.
+For malformed rows the console reports the first bad line and the number
+skipped. Valid lights in the same file still load.
 
 ## Light coronas
 
