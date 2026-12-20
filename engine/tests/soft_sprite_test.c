@@ -136,6 +136,23 @@ int main (void)
 	tint[3 << 8] = 42;
 	gl_spritealpha.value = r_fx_alpha.value = -1;
 	assert (Draw (3, true) == 16);
+	/* Invalid projection must not touch either buffer, even with
+	 * soft particles disabled and the legacy blend walkers active. */
+	for (int mode = 0; mode < 3; mode++)
+	{
+		sprite.drawflags = mode == 1 ? DRF_TRANSLUCENT : 0;
+		model.flags = mode == 2 ? EF_TRANSPARENT : 0;
+		d_zistepu = 0;
+		d_ziorigin = NAN;
+		assert (DrawAgainst (0, 0, false) == 0);
+		d_ziorigin = 0;
+		assert (DrawAgainst (0, 0, false) == 0);
+		d_zistepu = 0.25f;
+		assert (DrawAgainst (0, 0, false) == 0);
+		d_zistepu = 1;
+		assert (DrawAgainst (0, 0, false) == 0);
+	}
+	model.flags = 0;
 	/* Pixels 1..4 have valid inverse depths 6/16..15/16, but the
 	 * unused step to pixel 5 exceeds signed fixed-point range. */
 	d_ziorigin = d_zistepu = 3.0f / 16;

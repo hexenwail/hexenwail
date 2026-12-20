@@ -34,6 +34,13 @@ static void D_SpriteDrawSpansT (sspan_t *pspan);
 static void D_SpriteDrawSpansT2 (sspan_t *pspan);
 
 #ifdef WEBSOFT
+/* Both ends must fit positive fixed-point depth before projection. */
+static inline qboolean D_SpriteDepthValid (float zi, int count)
+{
+	float lastzi = zi + (count - 1) * d_zistepu;
+	return zi >= 1.0f / 32768 && zi < 1 && lastzi >= 1.0f / 32768 && lastzi < 1;
+}
+
 /* The z buffer holds 32768 / view distance. Subtract the two distances
  * over a common denominator, so only samples inside the fade need a
  * divide. Nonpositive scene depth is background, not a surface. */
@@ -82,12 +89,10 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	const float	alpha = R_SpriteAlpha (currententity);
 	const int	coverage = R_SpriteCoverage (alpha);
 	float		softscale = 0;
-	if (coverage == 0)
+	if (coverage == 0 || !(d_zistepu > -1 && d_zistepu < 1))
 		return;
 	if (R_SoftSpritesEnabled (r_softparticles.integer, r_softparticles_scale.value))
 	{
-		if (!(d_zistepu > -1 && d_zistepu < 1))
-			return;
 		softscale = 32768.0f / r_softparticles_scale.value;
 	}
 	else if (coverage < 0)
@@ -131,14 +136,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 		tdivz = d_tdivzorigin + dv*d_tdivzstepv + du*d_tdivzstepu;
 		zi = d_ziorigin + dv*d_zistepv + du*d_zistepu;
 #ifdef WEBSOFT
-		if (softscale)
-		{
-			/* Both ends must fit the positive signed fixed-point
-			 * depth range before projecting or converting to int. */
-			float lastzi = zi + (count - 1) * d_zistepu;
-			if (!(zi >= 1.0f / 32768 && zi < 1 && lastzi >= 1.0f / 32768 && lastzi < 1))
-				goto NextSpan;
-		}
+		if (!D_SpriteDepthValid (zi, count))
+			goto NextSpan;
 #endif
 		z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 	// we count on FP exceptions being turned off to avoid range problems
@@ -311,6 +310,10 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 		sdivz = d_sdivzorigin + dv*d_sdivzstepv + du*d_sdivzstepu;
 		tdivz = d_tdivzorigin + dv*d_tdivzstepv + du*d_tdivzstepu;
 		zi = d_ziorigin + dv*d_zistepv + du*d_zistepu;
+#ifdef WEBSOFT
+		if (!D_SpriteDepthValid (zi, count))
+			goto NextSpan;
+#endif
 		z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
@@ -466,6 +469,10 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 		sdivz = d_sdivzorigin + dv*d_sdivzstepv + du*d_sdivzstepu;
 		tdivz = d_tdivzorigin + dv*d_tdivzstepv + du*d_tdivzstepu;
 		zi = d_ziorigin + dv*d_zistepv + du*d_zistepu;
+#ifdef WEBSOFT
+		if (!D_SpriteDepthValid (zi, count))
+			goto NextSpan;
+#endif
 		z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
