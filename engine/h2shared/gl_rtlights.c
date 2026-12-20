@@ -145,6 +145,24 @@ static void RTL_LightLeaves (rtlight_t *light, mleaf_t *leaf, byte *bits)
 		bits[j] &= lpvs[j];
 }
 
+static void RTL_LoadSidecar (const qmodel_t *model)
+{
+	char		path[MAX_QPATH];
+	unsigned int	path_id;
+	byte		*text;
+
+	COM_StripExtension (model->name, path, sizeof(path));
+	if (q_strlcat (path, ".rtlights", sizeof(path)) >= sizeof(path))
+		return;
+	text = FS_LoadMallocFile (path, &path_id);
+	if (!text)
+		return;
+	if (path_id >= model->path_id &&
+	    RTL_ImportLights ((char *)text, rtl_lights, RTL_MAX_LIGHTS, &rtl_world))
+		Con_DPrintf ("rtlights: using %s\n", path);
+	free (text);
+}
+
 void R_RTLights_NewMap (void)
 {
 	int	i, kept;
@@ -161,6 +179,7 @@ void R_RTLights_NewMap (void)
 
 	RTL_ParseEntities (cl.worldmodel->entities, cl.worldmodel->haslit,
 			   rtl_lights, RTL_MAX_LIGHTS, &rtl_world);
+	RTL_LoadSidecar (cl.worldmodel);
 
 	for (i = kept = 0; i < rtl_world.numlights; i++)
 	{
@@ -218,7 +237,7 @@ void R_RTLights_NewMap (void)
 	if (rtl_world.overflow)
 		Con_Printf ("rtlights: %d lights past the %d kept, ignored\n",
 			    rtl_world.overflow, RTL_MAX_LIGHTS);
-	Con_DPrintf ("rtlights: %d lights (%d in solid dropped) from %d entities\n",
+	Con_DPrintf ("rtlights: %d lights (%d in solid dropped), %d map entities\n",
 		     rtl_numlights, rtl_insolid, rtl_world.numentities);
 }
 

@@ -405,6 +405,92 @@ static float RTL_Reach (float light, int formula, float atten)
 	return r < RTL_MAX_RADIUS ? r : RTL_MAX_RADIUS;
 }
 
+/* DarkPlaces/FTE positional columns. Split lines before tokenizing so
+ * omitted trailing columns cannot consume the next light's origin. */
+static int RTL_FileLight (const char *row, rtlight_t *l)
+{
+	enum { X, Y, Z, RADIUS, RED, GREEN, BLUE, STYLE, CUBE, CORONA,
+	       PITCH, YAW, ROLL, SIZE, AMBIENT, DIFFUSE, SPECULAR, MODES, COLUMNS };
+	float	v[COLUMNS] = {0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+			      RTL_CORONA_SIZE, 0, 1, 1, 2};
+	char	token[RTL_TOKEN], *end;
+	int	i;
+
+	row += strspn (row, " \t");
+	l->flags = RTL_COLORED;
+	if (*row == '!')
+	{
+		l->flags |= RTL_NOSHADOW;
+		row++;
+	}
+	for (i = 0; i < COLUMNS; i++)
+	{
+		row = RTL_Token (row, token);
+		if (!row)
+			break;
+		if (i == CUBE)
+			continue;
+		v[i] = strtof (token, &end);
+		if (end == token || *end || !isfinite (v[i]) || fabsf (v[i]) > 1e7f)
+			return 0;
+	}
+	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
+	    v[STYLE] != (int)v[STYLE] || v[MODES] < 0 || v[MODES] != (int)v[MODES])
+		return 0;
+	if (!((int)v[MODES] & 2))	/* not for realtime world lighting */
+		return -1;
+
+	RTL_Copy (l->classname, ".rtlights");
+	for (i = 0; i < 3; i++)
+	{
+		l->origin[i] = v[X + i];
+		l->color[i] = v[RED + i];
+	}
+	l->radius = l->light = fminf (v[RADIUS], RTL_MAX_RADIUS);
+	l->atten = 1;
+	l->anglescale = RTL_SCALECOS;
+	l->style = (int)v[STYLE];
+	l->corona = fmaxf (0, v[CORONA]);
+	l->coronasize = fmaxf (0, v[SIZE]);
+	return 1;
+}
+
+int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)
+{
+	int	n = 0, valid = 0, overflow = 0, line = 0;
+
+	while (*text)
+	{
+		char	*row = text;
+		rtlight_t l = {0};
+		int	status;
+
+		text += strcspn (text, "\r\n");
+		if (*text == '\r')
+			*text++ = 0;
+		if (*text == '\n')
+			*text++ = 0;
+		line++;
+		status = RTL_FileLight (row, &l);
+		if (!status)
+			continue;
+		valid = 1;
+		if (status < 0)
+			continue;
+		l.entnum = line;
+		if (n < maxlights)
+			out[n++] = l;
+		else
+			overflow++;
+	}
+	if (valid)
+	{
+		world->numlights = n;
+		world->overflow = overflow;
+	}
+	return valid;
+}
+
 int RTL_ParseEntities (const char *ents, int litcolors,
 		       rtlight_t *out, int maxlights, rtworld_t *world)
 {

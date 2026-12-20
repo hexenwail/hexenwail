@@ -1653,6 +1653,8 @@ static void SH_Select (void)
 			continue;
 		if (dlight <= -2 && !rtmaps)
 			continue;
+		if (dlight <= -2 && (R_RTLights_Get (-2 - dlight)->flags & RTL_NOSHADOW))
+			continue;
 		leaf = Mod_PointInLeaf (org, cl.worldmodel);
 		if (leaf->contents == CONTENTS_SOLID || leaf->contents == CONTENTS_SKY)
 			continue;

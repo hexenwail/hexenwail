@@ -68,6 +68,7 @@
 #define RTL_TORCHCOLOR	4	/* colour from jsh2color's classname table */
 #define RTL_DARK	8	/* negative light: subtracts (tyrlite) */
 #define RTL_LITTINT	16	/* white, tinted from the .lit under it (gl_rtlights.c) */
+#define RTL_NOSHADOW	32	/* .rtlights ! prefix */
 
 typedef struct {
 	float	origin[3];
@@ -123,6 +124,10 @@ typedef struct {
  * realtime torches are tinted the same.  Returns world->numlights. */
 int	RTL_ParseEntities (const char *ents, int litcolors,
 			   rtlight_t *out, int maxlights, rtworld_t *world);
+
+/* Consumes writable .rtlights text line by line. Replaces only the point
+ * lights, leaving entity-derived world settings and casters intact. */
+int	RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world);
 
 /* What one light adds at a point, in light.exe's own units before
  * rangescale and the 255 clamp: the reference the shaders are checked
