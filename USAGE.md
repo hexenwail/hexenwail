@@ -32,11 +32,10 @@ FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
 
-## Stable release notifications
+## Release notes
 
-On desktop, **Options → Check for updates** is temporarily disabled.
-Hexenwail skips startup checks and leaves your saved preference unchanged.
-Choose **Release notes** to open the latest stable release in your browser.
+On desktop, choose **Options → Release notes** to open the latest stable
+release in your browser. Hexenwail does not check for updates at startup.
 
 ## Screenshots
 
