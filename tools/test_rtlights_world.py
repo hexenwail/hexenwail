@@ -475,6 +475,13 @@ int main (void)
     pvsbits[0] = 1;
     sel ("all", 8);                       /* ranked by radius / distance, nearest first */
     sel ("cap", 2);
+    /* 4141/4142 beats 4140/4141 for the last slot, but both round to
+       the same float. Only an actual tie should favour the lower index. */
+    rtl_lights[3].radius = 4140; rtl_lights[3].origin[0] = 4141;
+    rtl_lights[4].radius = 4141; rtl_lights[4].origin[0] = 4142;
+    sel ("precision", 4);
+    rtl_lights[3].radius = rtl_lights[4].radius = 100;
+    rtl_lights[3].origin[0] = 30; rtl_lights[4].origin[0] = 40;
     /* The two nearest sources contribute nothing. Keep a blue-only
        light and a subtractive green light even at a two-light cap. */
     rtl_lights[0].color[0] = 0;
@@ -540,6 +547,7 @@ mark -150 60 -> 2
 centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
+precision n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
 output n=2 off=0 pvs=0 fr=0 kept=2 drop=1 : 2 3
 no output 2 faded 0
 fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
@@ -570,7 +578,7 @@ def check_select(cc, cxx, td):
     parts = [c_function(g, "static void RTL_MarkLeaves ("),
              c_function(g, "static void RTL_LightLeaves ("),
              c_function(g, "int R_RTLights_Shading (void)"),
-             re.search(r"typedef struct \{\s*int\s+light;\s*float\s+score;\s*\} rtlrank_t;", g).group(0) + "\n",
+             re.search(r"typedef struct \{[^{}]*\} rtlrank_t;", g).group(0) + "\n",
              c_function(g, "static int RTL_RankCompare ("),
              c_function(g, "int R_RTLights_Select (")]
     out = compile_and_run(cc, cxx, td, {"select.c": ("c", SELECT_PRE + "\n".join(parts) + SELECT_MAIN)})
@@ -735,12 +743,13 @@ MUTANTS = [
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
-    (GLUE, "select: rank by distance only", "rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+    (GLUE, "select: rounded ratio tie", "rank[n].score = (double)l->radius", "rank[n].score = l->radius"),
+    (GLUE, "select: rank by distance only", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
      "rank[n].score = 1.0f / (dist > 1.0f ? dist : 1.0f);"),
-    (GLUE, "select: ignore fade", "rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
-     "rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);"),
-    (GLUE, "select: near clamp", "rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
-     "rank[n].score = l->radius * l->viewfade / (dist > 0.1f ? dist : 0.1f);"),
+    (GLUE, "select: ignore fade", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+     "rank[n].score = (double)l->radius / (dist > 1.0f ? dist : 1.0f);"),
+    (GLUE, "select: near clamp", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+     "rank[n].score = (double)l->radius * l->viewfade / (dist > 0.1f ? dist : 0.1f);"),
     (GLUE, "select: ties by index reversed", "	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;",
      "	return ((const rtlrank_t *)b)->light - ((const rtlrank_t *)a)->light;"),
     (GLUE, "select: drops uncounted", "		rtl_stat_dropped = n - max;\n", ""),

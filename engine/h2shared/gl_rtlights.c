@@ -377,12 +377,12 @@ void R_RTLights_MinLight (float out[3])
 
 typedef struct {
 	int	light;
-	float	score;
+	double	score;
 } rtlrank_t;
 
 static int RTL_RankCompare (const void *a, const void *b)
 {
-	float	sa = ((const rtlrank_t *)a)->score, sb = ((const rtlrank_t *)b)->score;
+	double	sa = ((const rtlrank_t *)a)->score, sb = ((const rtlrank_t *)b)->score;
 
 	if (sa != sb)
 		return sa > sb ? -1 : 1;
@@ -454,7 +454,8 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 			continue;
 		}
 		rank[n].light = i;
-		rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);
+		/* Don't let float rounding turn distinct coverage ratios into index ties. */
+		rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);
 		n++;
 	}
 
