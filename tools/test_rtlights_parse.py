@@ -97,7 +97,16 @@ int main (int argc, char **argv)
 		int max = argc > 2 ? atoi (argv[2]) : RTL_MAX_LIGHTS;
 		char *ents = slurp (stdin);
 		rtworld_t w;
-		int i, n = RTL_ParseEntities (ents, lit, lights, max, &w);
+		int i, n;
+		if (argc > 1 && !strcmp (argv[1], "file"))
+		{
+			RTL_ParseEntities ("{ \"classname\" \"worldspawn\" \"light\" \"42\" }\n"
+					   "{ \"classname\" \"light\" \"light\" \"99\" }", 0, lights, max, &w);
+			RTL_ImportLights (ents, lights, max, &w);
+			n = w.numlights;
+		}
+		else
+			n = RTL_ParseEntities (ents, lit, lights, max, &w);
 		printf ("W %d %d %d %d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n",
 			n, w.numentities, w.overflow, w.flags, w.numsuns, w.minlight,
 			w.minlight_color[0], w.minlight_color[1], w.minlight_color[2],
@@ -199,6 +208,28 @@ def expect(name, got, **want):
 
 
 def check_rules(exe):
+    rows = ('# lightmaps 0\r\n// comment\n1 2\n'
+            ' !1 2 3 420 .2 .4 .8 7 "cube name" .6 0 0 0 .3 0 1 1 2\r\n'
+            '1 2 3 nan\n0 0 0 12 1 1 1 256\n4 5 6 120')
+    w, lights = run_parse(exe, rows, "file")
+    expect("sidecar keeps worldspawn", w, n=2, minlight=42)
+    expect("extended", lights[0], flags=COLORED | 32, ox=1, radius=420,
+           r=.2, g=.4, b=.8, style=7, corona=.6, coronasize=.3)
+    expect("short", lights[1], flags=COLORED, ox=4, light=120, r=1, g=1, b=1, style=0)
+    w, lights = run_parse(exe, rows, "file", 1)
+    expect("file cap", w, n=1, overflow=1)
+    w, lights = run_parse(exe, "invalid\n0 0 0 -1", "file")
+    expect("entity fallback", lights[0], light=99)
+    w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1', "file")
+    expect("normal mode only", w, n=0)
+    row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
+    w, lights = run_parse(exe, "\n".join(row + v for v in
+                          ("nan", "180", "60bad", "-10", "60", "0")), "file")
+    expect("valid cones only", w, n=2)
+    expect("FTE pitch down, yaw left", lights[0], flags=COLORED | SPOT,
+           sx=0, sy=math.sqrt(.75), sz=-.5, spotcos=math.sqrt(.75))
+    expect("zero fov is omnidirectional", lights[1], flags=COLORED)
+
     # classname prefix, case-sensitive, and the default intensity
     w, L = run_parse(exe, WORLD
                      + ent(("classname", "light"), ("origin", "1 2 3"))

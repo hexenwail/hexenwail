@@ -971,6 +971,27 @@ used; the engine builds any needed mipmaps.
 take a compressed source. They are uploaded unmipped at their native size,
 which is exactly the case block compression damages most.
 
+## Realtime light files
+
+On desktop GL and GLES/WebGL2, put `maps/<map>.rtlights` beside the map
+and run `r_editlights_reload` to pick up changes without restarting the
+level. `r_editlights_reload bsp` uses only the map's own lights;
+`r_editlights_reload none` removes point lights but keeps the sun and
+minimum light. Loading a map restores automatic file selection.
+`r_rtworld 1` uses the selected lights instead of the map's baked point
+lights. The sun, minimum light and brush shadow casters still come from
+the map. `r_rtlights_list` shows the imported lights by file line.
+
+Use one DarkPlaces/FTE light per line: `x y z radius [red green blue style]`.
+For example, `!64 32 96 300 1 0.5 0.2 0` casts warm light without shadows.
+The renderer uses linear falloff, with reach capped at 4096 units. Extended
+rows also supply corona intensity, corona size and the realtime mode bit.
+Append `fov=60` after the mode bits for a 60-degree spotlight. Pitch
+points down for positive angles, yaw turns left, and roll has no effect
+on a circular cone. Omit `fov` or use `fov=0` for a point light.
+Cubemap projection, animated rotation and material scales are not applied.
+Missing, empty or wholly malformed files leave map lights intact.
+
 ## Light coronas
 
 `r_coronas 1` adds soft, coloured halos to dynamic lights such as fireballs.
