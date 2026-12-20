@@ -700,6 +700,9 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		n++;
 	}
 	world->numentities = n;
+	/* A full table followed only by whitespace or comments is complete. */
+	if (n == RTL_MAX_ENTITIES && RTL_Token (ents, tok) && !strcmp (tok, "{"))
+		world->flags |= RTW_TRUNCATED;
 	if (modern)
 		world->flags |= RTW_MODERN;
 

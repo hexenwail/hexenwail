@@ -116,6 +116,7 @@ static inline float RTL_DistanceFade (const rtlight_t *l, float dist)
 #define RTW_MINLIGHT	2	/* worldspawn light / _minlight */
 #define RTW_EXTRAS	4
 #define RTW_MODERN	8	/* a key starts with '_': tyrlite / ericw-tools rules */
+#define RTW_TRUNCATED	16	/* more BSP entities than the target table holds */
 
 typedef struct {
 	int	numlights;

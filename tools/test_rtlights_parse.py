@@ -137,6 +137,7 @@ WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr",
 
 SPOT, COLORED, TORCH, DARK, NOSHADOW = 1, 2, 4, 8, 32
 RTW_SUN, RTW_MINLIGHT, RTW_EXTRAS, RTW_MODERN = 1, 2, 4, 8
+RTW_TRUNCATED = 16
 MAXR = 4096.0
 
 
@@ -532,6 +533,13 @@ def check_rules(exe):
     expect("cap", w, n=2, overflow=1)
     if len(L) != 2:
         raise Fail("cap: %d lights" % len(L))
+
+    full = WORLD + "{ }\n" * 8191 + "// end of table\n"
+    w, _ = run_parse(exe, full)
+    expect("full table with trailing comment", w, numentities=8192, flags=0)
+    w, _ = run_parse(exe, full + ent(("classname", "light")))
+    expect("entity truncation is distinct from light overflow", w, numentities=8192,
+           flags=RTW_TRUNCATED, n=0, overflow=0)
 
     # Only closed records may contribute lights or change the lump dialect.
     for cut in ('{ "classname" "light" "origin" "1 2', '{ "classname"', '{', '"', '',

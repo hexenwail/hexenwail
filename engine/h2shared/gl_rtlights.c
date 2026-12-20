@@ -249,6 +249,9 @@ static void RTL_LoadLights (rtl_source_t source)
 		}
 	}
 
+	if (rtl_world.flags & RTW_TRUNCATED)
+		Con_Printf ("rtlights: %s has more than %d entities; later lights, targets "
+			    "and shadow casters ignored\n", cl.worldmodel->name, RTL_MAX_ENTITIES);
 	if (rtl_world.overflow)
 		Con_Printf ("rtlights: %d lights past the %d kept, ignored\n",
 			    rtl_world.overflow, RTL_MAX_LIGHTS);
