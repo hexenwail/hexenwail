@@ -84,8 +84,6 @@ def summarise(lines, face=None):
     times = [float(m["t"]) for m in frames]
     moved_t = [times[i] for i in range(1, len(frames))
                if math.dist(srv(frames[i]), srv(frames[i - 1])) > 0.01]
-    if not moved_t:
-        return {"frames": len(frames), "walk": 0}
     walk, j = [], 0
     for i in range(1, len(frames)):
         # j: the first server move at or after this frame
@@ -93,6 +91,9 @@ def summarise(lines, face=None):
             j += 1
         if 0 < j < len(moved_t) and moved_t[j] - moved_t[j - 1] <= WINDOW:
             walk.append(i)
+    walk_seconds = sum(times[i] - times[i - 1] for i in walk)
+    if walk_seconds <= 0:
+        return {"walk": 0}
     t0, t1 = moved_t[0], moved_t[-1]
     speeds, advanced = [], 0
     for i in walk:
@@ -134,7 +135,7 @@ def summarise(lines, face=None):
     replay = sum(1 for i in walk if frames[i]["path"] == "replay")
     outstanding = [int(frames[i]["out"]) - int(frames[i]["ack"]) for i in walk]
     return {
-        "walk_seconds": sum(times[i] - times[i - 1] for i in walk),
+        "walk_seconds": walk_seconds,
         "frames": len(walk),
         "advanced": advanced,
         "speed_mean": mean,
@@ -170,7 +171,7 @@ def main():
     if r is None:
         sys.exit("no hwpred lines: was hw_predict_trace 1 set while walking?")
     if r.get("walk") == 0:
-        sys.exit("the server never moved the player: no walk to measure")
+        sys.exit("no walk to measure: need two server moves within a quarter second of each other")
     print("walk %.2fs: frames %d (%.0f fps), advanced %d (%.1f%%); speed mean %.0f u/s cv %.3f; "
           "post-ack err over %d acks: mean %.3f p95 %.3f max %.3f, %d unmeasured; "
           "replay frames %d/%d; packets in flight (median) %d; physents besides the world (max) %d; held %.2f"
