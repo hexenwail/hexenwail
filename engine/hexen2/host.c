@@ -1563,6 +1563,10 @@ Host_Init
 */
 void Host_Init (void)
 {
+#ifdef GLQUAKE
+	int config_status;
+#endif
+
 	Sys_Printf ("Host_Init\n");
 
 	Memory_Init (host_parms->membase, host_parms->memsize);
@@ -1573,7 +1577,11 @@ void Host_Init (void)
 	FS_Init ();
 	CL_Cmd_Init ();
 	Host_RemoveGIPFiles(NULL);
+#ifdef GLQUAKE
+	config_status = CFG_OpenConfig ("config.cfg");
+#else
 	CFG_OpenConfig ("config.cfg");
+#endif
 	Host_InitLocal ();
 	PR_Init ();
 	Mod_Init ();
@@ -1618,6 +1626,12 @@ void Host_Init (void)
 		Draw_Init ();
 		SCR_Init ();
 		R_Init ();
+#ifdef GLQUAKE
+		/* First run only, after renderer registration but before hexen.rc,
+		 * so autoexec and command-line overrides still take precedence. */
+		if (config_status < 0)
+			M_Display_DefaultPreset ();
+#endif
 		Sbar_Init();
 
 		S_Init ();

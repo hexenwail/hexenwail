@@ -611,10 +611,10 @@ def check_wiring():
     assert re.search(r"if \(!m_recursiveDraw\)\s*\{\s*scr_copyeverything = 1;\s*M_TextBg_ClearDimmed \(\);", draw), \
         "each frame's background starts with nothing dimmed (not the nested quit-screen draw)"
     assert draw.count("M_TextBg_Dimmed") == 2 and draw.count("M_TextBg_ClearDimmed") == 1
-    # Display presets leave the backdrop alone: the Panel default must not be
-    # switched off by picking one (it used to, through PRESET_COMMON).
+    # Neither the GL settings nor the software preset may change the backdrop.
     adjust_d = function(MENU, "static void M_Display_AdjustSliders (int dir)\n{")
-    preset = adjust_d[adjust_d.index("case DISP_PRESET:"):adjust_d.index("#undef PRESET_COMMON")]
+    preset = menu[menu.index("static display_setting_t display_settings"):menu.index("static float M_Display_Contrast")]
+    preset += adjust_d[adjust_d.index("case DISP_PRESET:"):adjust_d.index("case DISP_GAMMA:")]
     assert "scr_menubgstyle" not in preset and "scr_menubg\"" not in preset, \
         "a Display preset writes the menu backdrop"
     # The Backdrop Dim slider hides only when nothing it scales is drawn.

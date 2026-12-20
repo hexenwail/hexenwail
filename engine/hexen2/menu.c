@@ -3405,25 +3405,6 @@ static int M_DlightOcclusion (void)
 	return v < 0 ? 0 : v > max ? max : v;
 }
 
-/* A preset's shadow-map tier (#97, P5): cube size in texels, most lights
- * mapped, PCF, maps redrawn a frame, and casters (1 the world and brush
- * entities, 2 alias models too).  Every preset turns the occlusion on as far
- * as the tier goes: the maps measured 0.34 ms GPU a frame on the Tesla P4
- * with all eight redrawn every frame at 64 texels, 0.06 ms at two a frame,
- * nothing for a cached one -- inside the 0.5 ms the plan gave the retro
- * presets, so none of them is a tier too slow for it.  The r_shadow_* cvars
- * exist on every GL tier (a desktop config loads quietly on the web) and the
- * ES one ignores them; the software build has none. */
-#ifdef GLQUAKE
-#define PRESET_SHADOWS(res, lights, filter, updates, casters) \
-	Cvar_SetValue ("r_dlight_occlusion", M_DLOCCLUSION_MAX); \
-	Cvar_SetValue ("r_shadow_resolution", res); \
-	Cvar_SetValue ("r_shadow_maxlights", lights); \
-	Cvar_SetValue ("r_shadow_filter", filter); \
-	Cvar_SetValue ("r_shadow_updates", updates); \
-	Cvar_SetValue ("r_shadow_casters", casters);
-#endif
-
 //=============================================================================
 /* DISPLAY MENU */
 
@@ -3558,32 +3539,146 @@ static int M_Display_SoftPreset (void)
 	return -1;
 }
 #else
-/* Detect the active display preset by matching key cvars.
- * Returns 0=User, 1=Crunchy, 2=Retro, 3=Authentic, 4=Faithful, 5=Clean,
- * 6=Modern, 7=Ultra. */
+/* Display presets own quality settings, not motion blur, depth of field,
+ * texture packs or the user's display mode. Apply and match the same rows. */
+static const char *const display_preset_names[] = {
+	"Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra", "Cinematic"
+};
+#define NUM_DISPLAY_PRESETS ((int)(sizeof(display_preset_names) / sizeof(display_preset_names[0])))
+#ifdef USE_GLES
+/* Cinematic requires the desktop clustered world-light path. */
+#define NUM_AVAILABLE_PRESETS (NUM_DISPLAY_PRESETS - 1)
+#else
+#define NUM_AVAILABLE_PRESETS NUM_DISPLAY_PRESETS
+#endif
+
+enum { DISPLAY_CLEAN = 4 };
+static const int display_filters[NUM_DISPLAY_PRESETS] = {1, 1, 1, 1, 2, 5, 5, 5};
+
+typedef struct
+{
+	const char *name;
+	float values[NUM_DISPLAY_PRESETS];
+	cvar_t *var;
+} display_setting_t;
+
+#define ALL_LEVELS(v) {v, v, v, v, v, v, v, v}
+#define MAX_ANISO (-1)
+static display_setting_t display_settings[] = {
+	/*                            Crunchy Retro Auth Faith Clean Modern Ultra Cine */
+	{"r_scale",                    {0.25f, 0.5f, 0.5f, 1, 1, 1, 1, 1}},
+	{"r_softemu",                  {1, 2, 3, 0, 0, 0, 0, 0}},
+	{"r_dither",                   {1, 0.5f, 0.5f, 0, 0, 0, 0, 0}},
+	{"gl_texture_anisotropy",      {1, 1, 1, 1, 1, MAX_ANISO, MAX_ANISO, MAX_ANISO}},
+	{"gl_fullbrights",             ALL_LEVELS(1)},
+	{"gl_fxaa",                    {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_lightmap_bicubic",         {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_lerpmodels",               {0, 0, 0, 0, 1, 1, 1, 1}},
+	{"r_watercolor",               {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_waterwarp",                {0, 1, 1, 0, 1, 1, 1, 1}},
+	/* World-only planar reflections (1) remain a manual option. */
+	{"r_water_planar",             {0, 0, 0, 0, 2, 2, 3, 3}},
+	{"r_water_refract",            {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_caustics",                 {0, 0, 0, 0, 1, 1, 1, 1}},
+	{"r_offsetmapping",            {0, 0, 0, 0, 0, 1, 2, 2}},
+	{"r_detail",                   {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_skychrome",                {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_softparticles",            {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_bloom",                    {0, 0, 0, 0, 0, 1, 1, 1}},
+	{"r_bloom_intensity",          {1, 1, 1, 1, 1, 0.5f, 0.75f, 1}},
+	{"r_hdr",                      {0, 0, 0, 0, 0, 0, 1, 1}},
+	{"r_hdr_irisadaptation",       {0, 0, 0, 0, 0, 0, 1, 1}},
+	{"gl_glows",                   {0, 0, 0, 1, 1, 1, 1, 1}},
+	{"gl_missile_glows",           {0, 0, 0, 1, 1, 1, 1, 1}},
+	{"gl_other_glows",             {0, 0, 0, 1, 1, 1, 1, 1}},
+	{"gl_glow_intensity",          {0.4f, 0.4f, 0.4f, 0.2f, 0.4f, 0.6f, 1, 1}},
+	{"r_coronas",                  {0, 0, 0, 0, 0, 1, 1, 1}},
+	/* Realtime map lights add their own halos to Cinematic's torches. */
+	{"r_coronas_intensity",        {1, 1, 1, 1, 1, 0.5f, 0.75f, 0.1f}},
+	{"gl_flashblend",              ALL_LEVELS(0)},
+	{"gl_torch_dlight",            ALL_LEVELS(1)},
+	{"r_dynamic",                  ALL_LEVELS(1)},
+	{"r_dlight_occlusion",         ALL_LEVELS(M_DLOCCLUSION_MAX)},
+	{"r_shadow_resolution",        {64, 64, 64, 128, 128, 256, 512, 512}},
+	{"r_shadow_maxlights",         {8, 8, 8, 16, 16, 16, 16, 16}},
+	{"r_shadow_filter",            {0, 0, 0, 1, 1, 1, 1, 1}},
+	{"r_shadow_updates",           {2, 2, 2, 4, 4, 8, 16, 16}},
+	{"r_shadow_casters",           {1, 1, 1, 1, 2, 2, 2, 2}},
+#ifndef USE_GLES
+	{"r_lightclusters",            ALL_LEVELS(1)},
+	{"r_lightclusters_models",     ALL_LEVELS(1)},
+	{"r_ssao",                     {0, 0, 0, 0, 0, 1, 2, 3}},
+	/* Cinematic: 16 dynamic + 48 map lights at 512 fit the 256 MiB
+	 * cube budget. Allow two frames to refresh all map lights. */
+	{"r_rtworld_shadows",          ALL_LEVELS(1)},
+	{"r_rtworld_shadow_maps",      {56, 56, 56, 56, 56, 56, 56, 48}},
+	{"r_rtworld_shadow_updates",   {16, 16, 16, 16, 16, 16, 16, 24}},
+	{"r_rtsun_cascades",           ALL_LEVELS(4)},
+	{"r_rtsun_resolution",         {1024, 1024, 1024, 1024, 1024, 1024, 1024, 4096}},
+	{"r_rtworld",                  {0, 0, 0, 0, 0, 0, 0, 1}},
+#endif
+};
+#undef ALL_LEVELS
+
+static float M_Display_Setting (display_setting_t *setting, int preset)
+{
+	float value = setting->values[preset];
+	/* Renderer cvars outlive video restarts. Avoid a linked-list search
+	 * for every setting on every frame the menu is drawn. */
+	if (!setting->var)
+		setting->var = Cvar_FindVar (setting->name);
+	return value == MAX_ANISO ? gl_max_anisotropy : value;
+}
+#undef MAX_ANISO
+
 static int M_Display_DetectPreset (void)
 {
-	int se = (int)r_softemu.value;
-	float sc = r_scale.value;
-	int glow = (int)Cvar_VariableValue("gl_glows");
-	float mb = Cvar_VariableValue("r_motionblur");
-	int lmb = r_lightmap_bicubic.integer;
+	int preset;
+	size_t i;
+	for (preset = 0; preset < NUM_AVAILABLE_PRESETS; preset++)
+	{
+		if (gl_filter_idx != display_filters[preset])
+			continue;
+		for (i = 0; i < sizeof(display_settings) / sizeof(display_settings[0]); i++)
+		{
+			display_setting_t *setting = &display_settings[i];
+			float value = M_Display_Setting (setting, preset);
+			if (setting->var->value != value)
+				break;
+		}
+		if (i == sizeof(display_settings) / sizeof(display_settings[0]))
+			return preset;
+	}
+	return -1;
+}
 
-	if (sc <= 0.25f && se == 1 && !lmb)
-		return 1;	/* Crunchy */
-	if (sc <= 0.5f && se == 2 && !lmb)
-		return 2;	/* Retro */
-	if (sc <= 0.5f && se == 3 && !lmb)
-		return 3;	/* Authentic */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx <= 1 && glow && !lmb)
-		return 4;	/* Faithful */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx == 2 && glow && !lmb)
-		return 5;	/* Clean */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx >= 3 && mb <= 0 && lmb)
-		return 6;	/* Modern */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx >= 3 && mb > 0 && lmb)
-		return 7;	/* Ultra */
-	return 0;	/* User — custom settings, no preset matches */
+static void M_Display_ApplyPreset (int preset)
+{
+	size_t i;
+
+	Cvar_Set ("gl_texturemode", gl_texmodes[display_filters[preset]].name);
+	for (i = 0; i < sizeof(display_settings) / sizeof(display_settings[0]); i++)
+	{
+		display_setting_t *setting = &display_settings[i];
+		float value = M_Display_Setting (setting, preset);
+		Cvar_SetValueQuick (setting->var, value);
+	}
+}
+
+void M_Display_DefaultPreset (void)
+{
+	M_Display_ApplyPreset (DISPLAY_CLEAN);
+}
+
+static void M_Display_StepPreset (int dir)
+{
+	static int preset = DISPLAY_CLEAN;
+	int detected = M_Display_DetectPreset ();
+
+	if (detected >= 0)
+		preset = detected;
+	preset = (preset + dir + NUM_AVAILABLE_PRESETS) % NUM_AVAILABLE_PRESETS;
+	M_Display_ApplyPreset (preset);
 }
 #endif
 
@@ -3616,176 +3711,7 @@ static void M_Display_AdjustSliders (int dir)
 		Cvar_SetValue ("r_dlight_occlusion", M_DLOCCLUSION_MAX);
 		VID_MenuApply ();
 #else
-		/* Cycle through presets (skip "User" — that's auto-detected).
-		 * 1=Crunchy, 2=Retro, 3=Authentic, 4=Faithful, 5=Clean,
-		 * 6=Modern, 7=Ultra.
-		 * Snap to the actual cvar state before stepping so the cycle
-		 * starts from where we really are, not a stale static.  When
-		 * detection returns 0 (User) keep the last known preset. */
-
-		static int preset = 6;
-		int detected = M_Display_DetectPreset();
-		if (detected != 0)
-			preset = detected;
-		preset += dir;
-		if (preset < 1) preset = 7;
-		if (preset > 7) preset = 1;
-
-#define PRESET_COMMON \
-	Cvar_SetValue ("gl_flashblend", 0); \
-	Cvar_SetValue ("r_dynamic", 1); \
-	Cvar_SetValue ("gl_torch_dlight", 1);
-
-		if (preset == 1)	/* Crunchy — 25% scale, maximum lo-fi */
-		{
-			Cvar_SetValue ("r_scale", 0.25f);
-			Cvar_SetValue ("r_softemu", 1);
-			Cvar_SetValue ("r_dither", 1.0f);
-			Cvar_Set ("gl_texturemode", "GL_NEAREST_MIPMAP_NEAREST");
-			Cvar_SetValue ("gl_texture_anisotropy", 1);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 0);
-			Cvar_SetValue ("r_lightmap_bicubic", 0);
-			Cvar_SetValue ("r_watercolor", 0);
-			Cvar_SetValue ("r_waterwarp", 0);
-			Cvar_SetValue ("r_motionblur", 0);
-			Cvar_SetValue ("gl_glows", 0);
-			Cvar_SetValue ("gl_missile_glows", 0);
-			Cvar_SetValue ("gl_other_glows", 0);
-			Cvar_SetValue ("gl_glow_intensity", 0.4f);
-			Cvar_SetValue ("gl_torch_dlight", 1);
-			Cvar_SetValue ("r_lerpmodels", 0);	/* snappy lo-fi animation */
-			PRESET_SHADOWS (64, 8, 0, 2, 1)	/* nearest texels, the lo-fi edge */
-			PRESET_COMMON
-		}
-		else if (preset == 2)	/* Retro — half res, banded, old-school */
-		{
-			Cvar_SetValue ("r_scale", 0.5f);
-			Cvar_SetValue ("r_softemu", 2);
-			Cvar_SetValue ("r_dither", 0.5f);
-			Cvar_Set ("gl_texturemode", "GL_NEAREST_MIPMAP_NEAREST");
-			Cvar_SetValue ("gl_texture_anisotropy", 1);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 0);
-			Cvar_SetValue ("r_lightmap_bicubic", 0);
-			Cvar_SetValue ("r_watercolor", 0);
-			Cvar_SetValue ("r_waterwarp", 1);
-			Cvar_SetValue ("r_motionblur", 0);
-			Cvar_SetValue ("gl_glows", 0);
-			Cvar_SetValue ("gl_missile_glows", 0);
-			Cvar_SetValue ("gl_other_glows", 0);
-			Cvar_SetValue ("gl_glow_intensity", 0.4f);
-			Cvar_SetValue ("gl_torch_dlight", 1);
-			Cvar_SetValue ("r_lerpmodels", 0);	/* snappy lo-fi animation */
-			PRESET_SHADOWS (64, 8, 0, 2, 1)	/* nearest texels, the lo-fi edge */
-			PRESET_COMMON
-		}
-		else if (preset == 3)	/* Authentic — Retro, but quantized through Raven's own colormap */
-		{
-			Cvar_SetValue ("r_scale", 0.5f);
-			Cvar_SetValue ("r_softemu", 3);
-			Cvar_SetValue ("r_dither", 0.5f);
-			Cvar_Set ("gl_texturemode", "GL_NEAREST_MIPMAP_NEAREST");
-			Cvar_SetValue ("gl_texture_anisotropy", 1);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 0);
-			Cvar_SetValue ("r_lightmap_bicubic", 0);
-			Cvar_SetValue ("r_watercolor", 0);
-			Cvar_SetValue ("r_waterwarp", 1);
-			Cvar_SetValue ("r_motionblur", 0);
-			Cvar_SetValue ("gl_glows", 0);
-			Cvar_SetValue ("gl_missile_glows", 0);
-			Cvar_SetValue ("gl_other_glows", 0);
-			Cvar_SetValue ("gl_glow_intensity", 0.4f);
-			Cvar_SetValue ("gl_torch_dlight", 1);
-			Cvar_SetValue ("r_lerpmodels", 0);	/* snappy lo-fi animation */
-			PRESET_SHADOWS (64, 8, 0, 2, 1)	/* nearest texels, the lo-fi edge */
-			PRESET_COMMON
-		}
-		else if (preset == 4)	/* Faithful — native res, OG textures, static water */
-		{
-			Cvar_SetValue ("r_scale", 1.0f);
-			Cvar_SetValue ("r_softemu", 0);
-			Cvar_SetValue ("r_dither", 0);
-			Cvar_Set ("gl_texturemode", "GL_NEAREST_MIPMAP_NEAREST");
-			Cvar_SetValue ("gl_texture_anisotropy", 1);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 0);
-			Cvar_SetValue ("r_lightmap_bicubic", 0);
-			Cvar_SetValue ("r_watercolor", 0);
-			Cvar_SetValue ("r_waterwarp", 0);
-			Cvar_SetValue ("r_motionblur", 0);
-			Cvar_SetValue ("gl_glows", 1);
-			Cvar_SetValue ("gl_missile_glows", 1);
-			Cvar_SetValue ("gl_other_glows", 1);
-			Cvar_SetValue ("gl_glow_intensity", 0.2f);
-			PRESET_SHADOWS (128, 16, 1, 4, 1)
-			PRESET_COMMON
-		}
-		else if (preset == 5)	/* Clean — sharp native, mild effects */
-		{
-			Cvar_SetValue ("r_scale", 1.0f);
-			Cvar_SetValue ("r_softemu", 0);
-			Cvar_SetValue ("r_dither", 0);
-			Cvar_Set ("gl_texturemode", "GL_NEAREST_MIPMAP_LINEAR");
-			Cvar_SetValue ("gl_texture_anisotropy", 1);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 0);
-			Cvar_SetValue ("r_lightmap_bicubic", 0);
-			Cvar_SetValue ("r_watercolor", 0);
-			Cvar_SetValue ("r_waterwarp", 1);
-			Cvar_SetValue ("r_motionblur", 0);
-			Cvar_SetValue ("gl_glows", 1);
-			Cvar_SetValue ("gl_missile_glows", 1);
-			Cvar_SetValue ("gl_other_glows", 1);
-			Cvar_SetValue ("gl_glow_intensity", 0.4f);
-			Cvar_SetValue ("gl_torch_dlight", 1);
-			PRESET_SHADOWS (128, 16, 1, 4, 1)
-			PRESET_COMMON
-		}
-		else if (preset == 6)	/* Modern — smooth, full effects */
-		{
-			Cvar_SetValue ("r_scale", 1.0f);
-			Cvar_SetValue ("r_softemu", 0);
-			Cvar_SetValue ("r_dither", 0);
-			Cvar_Set ("gl_texturemode", "GL_LINEAR_MIPMAP_NEAREST");
-			Cvar_SetValue ("gl_texture_anisotropy", gl_max_anisotropy);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 1);
-			Cvar_SetValue ("r_lightmap_bicubic", 1);
-			Cvar_SetValue ("r_watercolor", 1);
-			Cvar_SetValue ("r_waterwarp", 1);
-			Cvar_SetValue ("r_motionblur", 0);
-			Cvar_SetValue ("gl_glows", 1);
-			Cvar_SetValue ("gl_missile_glows", 1);
-			Cvar_SetValue ("gl_other_glows", 1);
-			Cvar_SetValue ("gl_glow_intensity", 1.0f);
-			Cvar_SetValue ("gl_torch_dlight", 1);
-			PRESET_SHADOWS (256, 16, 1, 8, 2)	/* + the models' shadows */
-			PRESET_COMMON
-		}
-		else if (preset == 7)	/* Ultra — everything maxed */
-		{
-			Cvar_SetValue ("r_scale", 1.0f);
-			Cvar_SetValue ("r_softemu", 0);
-			Cvar_SetValue ("r_dither", 0);
-			Cvar_Set ("gl_texturemode", "GL_LINEAR_MIPMAP_LINEAR");
-			Cvar_SetValue ("gl_texture_anisotropy", gl_max_anisotropy);
-			Cvar_SetValue ("gl_fullbrights", 1);
-			Cvar_SetValue ("gl_fxaa", 1);
-			Cvar_SetValue ("r_lightmap_bicubic", 1);
-			Cvar_SetValue ("r_watercolor", 1);
-			Cvar_SetValue ("r_waterwarp", 1);
-			Cvar_SetValue ("r_motionblur", 1.0f);
-			Cvar_SetValue ("gl_glows", 1);
-			Cvar_SetValue ("gl_missile_glows", 1);
-			Cvar_SetValue ("gl_other_glows", 1);
-			Cvar_SetValue ("gl_glow_intensity", 1.0f);
-			Cvar_SetValue ("gl_torch_dlight", 1);
-			PRESET_SHADOWS (512, 16, 1, 16, 2)	/* every map may redraw every frame */
-			PRESET_COMMON
-		}
-#undef PRESET_COMMON
+		M_Display_StepPreset (dir);
 		Con_Printf ("Preset applied. Reload map for full effect.\n");
 #endif
 		break;
@@ -3905,6 +3831,7 @@ static const char *M_Display_Note (int row)
 	switch (row)
 	{
 #ifdef GLQUAKE
+	case DISP_PRESET:	return "Resolution, textures, lighting and water";
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #elif defined(WEBSOFT)
 	case DISP_PRESET:	return "Resolution, filter, particles, lights";
@@ -3957,10 +3884,8 @@ static void M_Display_Draw (void)
 		int i = M_Display_SoftPreset ();
 		const char *name = i < 0 ? "User" : soft_presets[i].name;
 #else
-		static const char *preset_names[] = {
-			"User", "Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra"
-		};
-		const char *name = preset_names[M_Display_DetectPreset()];
+		int i = M_Display_DetectPreset ();
+		const char *name = i < 0 ? "User" : display_preset_names[i];
 #endif
 		M_Print (76, 92 + 8*DISP_PRESET, disp_labels[DISP_PRESET]);
 		M_PrintWhite (220, 92 + 8*DISP_PRESET, name);

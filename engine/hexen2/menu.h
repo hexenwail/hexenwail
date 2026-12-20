@@ -68,6 +68,9 @@ extern qboolean m_return_onerror;
 
 /* menus */
 void M_Init (void);
+#ifdef GLQUAKE
+void M_Display_DefaultPreset (void);
+#endif
 void M_Keydown (int key, qboolean repeat);
 void M_Keybind (int key);
 void M_ToggleMenu_f (void);
