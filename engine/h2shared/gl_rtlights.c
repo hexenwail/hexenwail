@@ -449,7 +449,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		for (j = 0; j < 3; j++)
 			d[j] = (double)l->origin[j] - r_origin[j];
 		dist = sqrt (DotProduct (d, d));
-		l->viewfade = RTL_DistanceFade (l, (float)dist);
+		l->viewfade = RTL_DistanceFade (l, dist);
 		if (l->viewfade <= 0.0f)
 		{
 			rtl_stat_faded++;

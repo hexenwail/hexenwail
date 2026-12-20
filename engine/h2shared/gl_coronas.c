@@ -103,7 +103,8 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 {
 	static const float	corner[4][2] = { {-1, -1}, {-1, 1}, {1, 1}, {1, -1} };
 	vec3_t	d;
-	float	dist, f, tap;
+	double	dist;
+	float	f, tap;
 	int	i;
 
 	if (!(radius > 0.0f))
@@ -117,7 +118,7 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 		}
 	}
 	VectorSubtract (org, r_origin, d);
-	dist = VectorLength (d);
+	dist = sqrt ((double)d[0] * d[0] + (double)d[1] * d[1] + (double)d[2] * d[2]);
 	f = Corona_DistanceFade (dist, r_coronas_mindist.value, r_coronas_fadedist.value);
 	if (!(f > 0.0f))
 	{

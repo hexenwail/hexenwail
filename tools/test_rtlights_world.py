@@ -485,6 +485,12 @@ int main (void)
     rtl_lights[3].origin[0] = rtl_lights[4].origin[0] = 32;
     rtl_lights[3].origin[1] = 1.0f / 256;
     sel ("lateral", 4);
+    /* The distance rounds to 32 in float, inside a one-ULP fade interval. */
+    rtl_lights[3].origin[0] = rtl_lights[3].fademin = nextafterf (32, 0);
+    rtl_lights[3].origin[1] = .01f;
+    rtl_lights[3].fademax = 32;
+    sel ("fadeedge", 8);
+    rtl_lights[3].fademin = rtl_lights[3].fademax = 0;
     rtl_lights[3].origin[1] = 0;
     rtl_lights[3].origin[0] = 30; rtl_lights[4].origin[0] = 40;
     /* The two nearest sources contribute nothing. Keep a blue-only
@@ -554,6 +560,7 @@ all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 precision n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
 lateral n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
+fadeedge n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 output n=2 off=0 pvs=0 fr=0 kept=2 drop=1 : 2 3
 no output 2 faded 0
 fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
