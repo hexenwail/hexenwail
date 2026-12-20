@@ -243,6 +243,11 @@ def check_rules(exe):
     expect("diagnose fallback", w, badrows=2, firstbad=1)
     w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
     expect("non-records", w, badrows=0, firstbad=0)
+    for space in ("\v", "\f"):
+        rows = space + "\n" + space + "!1 2 3 80" + space + "# lamp\n"
+        w, lights = run_parse(exe, rows, "file")
+        expect("blank row and inline comment after %r" % space, w, n=1, badrows=0)
+        expect("indented shadow marker", lights[0], entnum=2, flags=COLORED | NOSHADOW, radius=80)
     w, lights = run_parse(exe, "1 2 3 400", "sidecar-only")
     expect("sidecar without a BSP entity lump", w, n=1, numentities=0, minlight=0)
     expect("standalone sidecar light", lights[0], radius=400)
@@ -285,6 +290,22 @@ def check_rules(exe):
     expect("quote in comment is harmless", lights[0], entnum=3, radius=120)
     w, lights = run_parse(exe, '1 2 3 "42', "file")
     expect("truncated radius keeps entity fallback", lights[0], light=99)
+    radius = "0" * 1021 + "80"
+    w, lights = run_parse(exe, "1 2 3 " + radius, "file")
+    expect("largest complete radius token", lights[0], radius=80)
+    rows = ['1 2 3 ' + radius + 'x',
+            '1 2 3 80 1 1 1 0 "fov=' + '0' * 1017 + '45x"',
+            '1 2 3 80 1 1 1 0 fademax=' + '0' * 1013 + '90x']
+    w, lights = run_parse(exe, "\n".join(rows), "file")
+    expect("numeric suffixes beyond token buffer", w, badrows=3, firstbad=1)
+    expect("oversized numbers preserve BSP fallback", lights[0], light=99)
+    rows = ['1 2 3 42 1 1 1 255.000001', normal[:-1] + '1.99999999',
+            normal[:-1] + '8388608.25']
+    w, lights = run_parse(exe, "\n".join(rows), "file")
+    expect("fractional styles and masks before float rounding", w, badrows=3, firstbad=1)
+    expect("fractional mode cannot suppress BSP fallback", lights[0], light=99)
+    _, lights = run_parse(exe, '1 2 3 42 1 1 1 255.0 "" 0 0 0 0 1 0 1 1 2e0', "file")
+    expect("integral decimal style and exponential mode", lights[0], style=255, radius=42)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
     _, cones = run_parse(exe, row + '45 fov=0\n' + row + '0 fov=60', "file")
     expect("last fov clears cone", cones[0], flags=COLORED, spotcos=0, sx=0, sy=0, sz=0)
@@ -996,7 +1017,7 @@ def check_pins(texts):
     glue, rmisc, rmain, cmake, model = (texts[k] for k in (GLUE, RMISC, RMAIN, CMAKE, MODEL_C))
     if '{"r_rtlights_show", "0", CVAR_NONE}' not in glue:
         raise Fail("r_rtlights_show must default to 0, so the vanilla look is unchanged")
-    if not re.search(r"if \(RTL_OriginSolid \(cl\.worldmodel, rtl_lights\[i\]\.origin\)\)\s*\{\s*rtl_insolid\+\+;\s*continue;", glue):
+    if not re.search(r"if \(leaf->contents == CONTENTS_SOLID\)\s*\{\s*rtl_insolid\+\+;\s*continue;", glue):
         raise Fail("gl_rtlights.c must drop a light whose origin is in solid")
     if "RTL_ParseEntities (cl.worldmodel->entities, cl.worldmodel->haslit," not in glue:
         raise Fail("R_RTLights_NewMap must parse the world's lump with its .lit flag")
@@ -1099,7 +1120,8 @@ MUTANTS = [
     (PARSE_C, "dark falls off the wrong way", "add = l->light + x;", "add = l->light - x;"),
     (PARSE_C, "reach ignored", "if (dist >= l->radius)\n\t\treturn 0.0f;", ""),
     (GLUE, "show defaults on", '{"r_rtlights_show", "0", CVAR_NONE}', '{"r_rtlights_show", "1", CVAR_NONE}'),
-    (GLUE, "lights in solid kept", "return node->contents == CONTENTS_SOLID;", "return 0;"),
+    (GLUE, "lights in solid kept", "if (leaf->contents == CONTENTS_SOLID)", "if (0)"),
+    (GLUE, "wrong light origin root", "model->nodes + model->hulls[0].firstclipnode;", "model->nodes;"),
     (GLUE, "the engine's strict point test", "node = node->children[d > -RTL_ON_EPSILON ? 0 : 1];",
      "node = node->children[d > 0 ? 0 : 1];"),
     (GLUE, "the epsilon the wrong way", "node = node->children[d > -RTL_ON_EPSILON ? 0 : 1];",
@@ -1120,7 +1142,8 @@ SOLID_HARNESS = r"""
 typedef int qboolean;
 typedef struct { float normal[3]; float dist; } mplane_t;
 typedef struct mnode_s { int contents; mplane_t *plane; struct mnode_s *children[2]; } mnode_t;
-typedef struct { mnode_t *nodes; } qmodel_t;
+typedef mnode_t mleaf_t;
+typedef struct { mnode_t *nodes; struct { int firstclipnode; } hulls[1]; } qmodel_t;
 #define CONTENTS_EMPTY -1
 #define CONTENTS_SOLID -2
 #define DotProduct(a,b) ((a)[0]*(b)[0]+(a)[1]*(b)[1]+(a)[2]*(b)[2])
@@ -1130,12 +1153,12 @@ int main (void)
 	/* x = 16: a wall's face, solid behind it (x < 16), open in front */
 	mplane_t pl = { {1, 0, 0}, 16 };
 	mnode_t empty = { CONTENTS_EMPTY, 0, {0, 0} }, solid = { CONTENTS_SOLID, 0, {0, 0} };
-	mnode_t root = { 0, &pl, { &empty, &solid } };
-	qmodel_t m = { &root };
+	mnode_t nodes[2] = { { CONTENTS_SOLID, 0, {0, 0} }, { 0, &pl, { &empty, &solid } } };
+	qmodel_t m = { nodes, {{1}} };
 	float pts[5][3] = { {17, 0, 0}, {16, 0, 0}, {15.95f, 0, 0}, {15.85f, 0, 0}, {0, 0, 0} };
 	int want[5] = { 0, 0, 0, 1, 1 }, i, bad = 0;
 	for (i = 0; i < 5; i++)
-		if (RTL_OriginSolid (&m, pts[i]) != want[i])
+		if (RTL_OriginLeaf (&m, pts[i]) != (want[i] ? &solid : &empty))
 		{
 			printf ("origin x=%.2f: solid %d, want %d\n", pts[i][0], !want[i], want[i]);
 			bad = 1;
@@ -1146,9 +1169,9 @@ int main (void)
 
 
 def check_solid(cc, glue, td):
-    m = re.search(r"#define RTL_ON_EPSILON.*?\nstatic qboolean RTL_OriginSolid.*?\n\}\n", glue, re.S)
+    m = re.search(r"#define RTL_ON_EPSILON.*?\nstatic mleaf_t \*RTL_OriginLeaf.*?\n\}\n", glue, re.S)
     if not m:
-        raise Fail("could not lift RTL_OriginSolid from " + GLUE)
+        raise Fail("could not lift RTL_OriginLeaf from " + GLUE)
     d = Path(td)
     (d / "solid.c").write_text(SOLID_HARNESS.replace("@@CODE@@", m.group(0)))
     r = subprocess.run([cc, "-std=c99", "-w", "-o", str(d / "solid"), str(d / "solid.c")],

@@ -74,6 +74,7 @@
  * strings, // and slash-star comments, and braces as ordinary words. */
 
 #define RTL_TOKEN	1024
+#define RTL_ROW_SPACE	" \t\v\f"	/* CR and LF already split physical rows */
 
 /* Target names must match in full. Borrow their bytes from the entity lump
  * for the duration of parsing rather than copying into fixed-size names. */
@@ -211,6 +212,9 @@ static int RTL_Submodel (const char *name)
 	int n = 0;
 
 	if (!name || name[0] != '*')
+		return 0;
+	/* Both model loaders register "*%i", never zero-padded aliases. */
+	if (name[1] == '0')
 		return 0;
 	while (*++name)
 	{
@@ -488,17 +492,18 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			      RTL_CORONA_SIZE, 0, 1, 1, 2};
 	float	fov = 0;
 	char	token[RTL_TOKEN], *end;
+	rtl_name_t span;
 	int	i;
 
-	row += strspn (row, " \t");
+	row += strspn (row, RTL_ROW_SPACE);
 	l->flags = RTL_COLORED;
 	if (*row == '!')
 	{
 		l->flags |= RTL_NOSHADOW;
 		row++;
 	}
-	row = RTL_Token (row, token, NULL);
-	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token, NULL))
+	row = RTL_Token (row, token, &span);
+	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token, &span))
 	{
 		/* FTE can append options directly after style or roll, including
 		 * flags we don't render before a cone or fade. Match known keys:
@@ -513,12 +518,23 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			break;
 		if (i == CUBE)
 			continue;
+		if (span.len >= sizeof(token))
+			return 0;
+		if (i == STYLE || i == MODES)
+		{
+			/* A fractional style or mask can round to an integer in float. */
+			double value = strtod (token, &end);
+			if (end == token || *end || !(value >= 0 && value <= 1e7) ||
+			    value != (int)value)
+				return 0;
+			v[i] = (float)value;
+			continue;
+		}
 		v[i] = strtof (token, &end);
 		if (end == token || *end || !RTL_Finite (v[i]) || fabsf (v[i]) > 1e7f)
 			return 0;
 	}
-	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
-	    v[STYLE] != (int)v[STYLE] || v[MODES] < 0 || v[MODES] != (int)v[MODES])
+	if (i < RED || v[RADIUS] <= 0 || v[STYLE] > RTL_MAX_STYLE)
 		return 0;
 
 	RTL_Copy (l->classname, ".rtlights");
@@ -534,19 +550,21 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	l->corona = fmaxf (0, v[CORONA]);
 	l->coronasize = fmaxf (0, v[SIZE]);
 	/* FTE's AngleVectors pitch is positive down, unlike a compiler mangle. */
-	for (; row; row = RTL_Token (row, token, NULL))
+	for (; row; row = RTL_Token (row, token, &span))
 	{
 		if (!strncmp (token, "fov=", 4))
 		{
 			fov = strtof (token + 4, &end);
-			if (end == token + 4 || *end || !RTL_Finite (fov) || fov < 0 || fov >= 180)
+			if (span.len >= sizeof(token) || end == token + 4 || *end ||
+			    !RTL_Finite (fov) || fov < 0 || fov >= 180)
 				return 0;
 		}
 		else if (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8))
 		{
 			float	dist = strtof (token + 8, &end);
 
-			if (end == token + 8 || *end || !RTL_Finite (dist) || dist < 0)
+			if (span.len >= sizeof(token) || end == token + 8 || *end ||
+			    !RTL_Finite (dist) || dist < 0)
 				return 0;
 			if (!strncmp (token, "fademin=", 8))
 				l->fademin = dist;
@@ -591,7 +609,7 @@ static int RTL_PrepareFileRow (char *p, int *inblock)
 			*inblock = 0;
 			continue;
 		}
-		p += strspn (p, " \t");
+		p += strspn (p, RTL_ROW_SPACE);
 		if (*p == '#' || !strncmp (p, "//", 2))
 		{
 			*p = 0;
@@ -614,7 +632,7 @@ static int RTL_PrepareFileRow (char *p, int *inblock)
 			p++;
 		}
 		else
-			p += strcspn (p, " \t");
+			p += strcspn (p, RTL_ROW_SPACE);
 	}
 	return 1;
 }
@@ -644,7 +662,7 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		status = RTL_PrepareFileRow (row, &inblock) ? RTL_FileLight (row, &l) : 0;
 		if (!status)
 		{
-			row += strspn (row, " \t");
+			row += strspn (row, RTL_ROW_SPACE);
 			if (*row)
 			{
 				if (!world->badrows)

@@ -385,7 +385,7 @@ typedef int qboolean;
 typedef struct { float normal[3]; float dist; } mplane_t;
 typedef struct mnode_s { int contents; mplane_t *plane; struct mnode_s *children[2]; } mnode_t;
 typedef mnode_t mleaf_t;
-typedef struct { mnode_t *nodes; mleaf_t *leafs; int numleafs; } qmodel_t;
+typedef struct { mnode_t *nodes; mleaf_t *leafs; int numleafs; struct { int firstclipnode; } hulls[1]; } qmodel_t;
 typedef struct { int integer; float value; } cvar_t;
 struct { qmodel_t *worldmodel; } cl;
 cvar_t r_rtworld, r_fullbright, r_novis, r_rtworld_stats;
@@ -462,8 +462,16 @@ int main (void)
     rtl_lights[0].origin[0] = -50;
     rtl_lights[0].radius = 60;
     pvsbits[0] = 2;
-    RTL_LightLeaves (&rtl_lights[0], &leafs[2], bits);
+    rtl_lights[0].leaf = 1;
+    RTL_LightLeaves (&rtl_lights[0], bits);
     printf ("centre %d lit %d\n", rtl_lights[0].leaf, bits[0]);
+    world.hulls[0].firstclipnode = 1;
+    rtl_lights[0].origin[0] = 50;
+    rtl_lights[0].radius = 10;
+    bits[0] = 0;
+    RTL_LightLeaves (&rtl_lights[0], bits);
+    printf ("subtree lit %d\n", bits[0]);
+    world.hulls[0].firstclipnode = 0;
     for (i = 0; i < 5; i++)
     {
         rtl_lights[i].origin[0] = 10.0f * i; rtl_lights[i].origin[1] = 0; rtl_lights[i].origin[2] = 0;
@@ -481,6 +489,22 @@ int main (void)
     rtl_lights[4].radius = 4141; rtl_lights[4].origin[0] = 4142;
     sel ("precision", 4);
     rtl_lights[3].radius = rtl_lights[4].radius = 100;
+    /* At 32 units a 1/256-unit lateral offset disappears in float distance. */
+    rtl_lights[3].origin[0] = rtl_lights[4].origin[0] = 32;
+    rtl_lights[3].origin[1] = 1.0f / 256;
+    sel ("lateral", 4);
+    /* The distance rounds to 32 in float, inside a one-ULP fade interval. */
+    rtl_lights[3].origin[0] = rtl_lights[3].fademin = nextafterf (32, 0);
+    rtl_lights[3].origin[1] = .01f;
+    rtl_lights[3].fademax = 32;
+    sel ("fadeedge", 8);
+    /* A small camera translation disappears if subtraction happens in float. */
+    rtl_lights[3].origin[0] = 32;
+    rtl_lights[3].origin[1] = 0;
+    r_origin[0] = 0x1p-21f;
+    sel ("translated", 8);
+    r_origin[0] = 0;
+    rtl_lights[3].fademin = rtl_lights[3].fademax = 0;
     rtl_lights[3].origin[0] = 30; rtl_lights[4].origin[0] = 40;
     /* The two nearest sources contribute nothing. Keep a blue-only
        light and a subtractive green light even at a two-light cap. */
@@ -545,9 +569,13 @@ mark -50 40 -> 2
 mark -50 60 -> 3
 mark -150 60 -> 2
 centre 1 lit 2
+subtree lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 precision n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
+lateral n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
+fadeedge n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
+translated n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 output n=2 off=0 pvs=0 fr=0 kept=2 drop=1 : 2 3
 no output 2 faded 0
 fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
@@ -743,7 +771,9 @@ MUTANTS = [
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
-    (GLUE, "select: rounded ratio tie", "rank[n].score = (double)l->radius", "rank[n].score = l->radius"),
+    (GLUE, "select: rounded ratio tie", "double\tscore;", "float\tscore;"),
+    (GLUE, "select: rounded distance tie", "dist = RTL_ViewDistance (l->origin, r_origin);",
+     "dist = (float)RTL_ViewDistance (l->origin, r_origin);"),
     (GLUE, "select: rank by distance only", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
      "rank[n].score = 1.0f / (dist > 1.0f ? dist : 1.0f);"),
     (GLUE, "select: ignore fade", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
