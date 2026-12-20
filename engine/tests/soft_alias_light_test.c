@@ -181,6 +181,12 @@ static void CheckOpacity (int path)
 	assert (currententity->alpha == 128 && currententity->drawflags == DRF_TRANSLUCENT);
 	Draw (0, 0, MLS_NONE);
 	CheckCoverage (8, TRANSLATED);
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	CheckCoverage (8, TRANSLATED);
+	mesh.texels[0] = 0;
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	CheckCoverage (0, TRANSLATED);
+	mesh.texels[0] = TEXEL;
 	currententity->alpha = ENTALPHA_ONE;
 	Draw (0, 0, DRF_TRANSLUCENT);
 	CheckCoverage (16, TRANSLATED);

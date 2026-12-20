@@ -190,6 +190,10 @@ static inline int R_AliasCoverage (const entity_t *e)
 			return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
 		return r_model_alpha.value >= 0 ? Stipple_Threshold (r_model_alpha.value) : -1;
 	}
+	/* Direct draws need not pass through the client's drawflag bridge. */
+	if ((e->model->flags & (EF_TRANSPARENT | EF_HOLEY)) == EF_HOLEY &&
+	    !ENTALPHA_OPAQUE(e->alpha))
+		return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
 	if (e->model->flags & (EF_TRANSPARENT | EF_HOLEY))
 		return -1;
 	return e->alpha == ENTALPHA_DEFAULT ? 16 : Stipple_Threshold (ENTALPHA_DECODE(e->alpha));

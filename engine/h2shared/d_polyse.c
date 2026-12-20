@@ -147,9 +147,9 @@ static inline void D_PolysetTranslucentPixel (byte *dest, short *zbuf, int z,
 #ifdef WEBSOFT
 	if (r_alias_coverage >= 0)
 	{
-		/* Index zero is a hole in DRF_TRANSLUCENT skins, but a real
-		 * colour on ordinary models faded by per-entity alpha. */
-		if (!texel && (currententity->drawflags & DRF_TRANSLUCENT))
+		/* Preserve cutout holes even without the legacy drawflag. */
+		if (!texel && ((currententity->drawflags & DRF_TRANSLUCENT) ||
+			      (currententity->model->flags & EF_HOLEY)))
 			return;
 		if (r_alias_coverage < 16 && !Stipple_Passes (x, y, r_alias_coverage))
 			return;
@@ -307,6 +307,13 @@ void D_PolysetDrawFinalVertsT2 (finalvert_t *pv1, finalvert_t *pv2, finalvert_t 
 
 void D_PolysetDrawFinalVertsT3 (finalvert_t *pv1, finalvert_t *pv2, finalvert_t *pv3)
 {
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	{
+		D_PolysetDrawFinalVertsT (pv1, pv2, pv3);
+		return;
+	}
+#endif
 	do_PolysetDrawFinalVertsT3 (pv1);
 	do_PolysetDrawFinalVertsT3 (pv2);
 	do_PolysetDrawFinalVertsT3 (pv3);
@@ -1135,6 +1142,11 @@ void D_PolysetDrawT3 (void)
 
 	if (r_affinetridesc.drawtype)
 	{
+#ifdef WEBSOFT
+		if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+			D_DrawSubdivT ();
+		else
+#endif
 		D_DrawSubdivT3 ();
 	}
 	else
@@ -1621,6 +1633,13 @@ static void D_PolysetDrawSpans8T3 (spanpackage_t *pspanpackage)
 	int		lzi;
 	short		*lpz;
 
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	{
+		D_PolysetDrawSpans8T (pspanpackage);
+		return;
+	}
+#endif
 	do
 	{
 		lcount = d_aspancount - pspanpackage->count;
