@@ -1132,6 +1132,9 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 	else
 	{
 		input.surface_kind = BRUSH_SURFACE_REGULAR;
+		/* Surface and entity translucency share the brush opacity override. */
+		if (surface->flags & SURF_TRANSLUCENT)
+			input.drawflag_translucent = true;
 		input.default_alpha = 1.0f;
 #ifdef WEBSOFT
 		if (!(surface->flags & (SURF_DRAWSKY | SURF_DRAWBLACK | SURF_DRAWBACKGROUND | SURF_DRAWTILED)) &&
@@ -1149,11 +1152,6 @@ brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 			return state;
 		}
 #endif
-		/* SURF_TRANSLUCENT is a legacy surface-level request for the
-		 * non-liquid palette path.  Feed it through the shared classifier
-		 * rather than restoring it after classification. */
-		if (surface->flags & SURF_TRANSLUCENT)
-			input.drawflag_translucent = true;
 	}
 
 	return R_ClassifyBrushRenderState(&input);

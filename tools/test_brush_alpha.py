@@ -460,6 +460,25 @@ int main(void)
     r_brush_alpha.value = -1;
     r_transwater.integer = 1;
 
+    /* A surface can request blending without an entity drawflag. */
+    {
+        entity_t wall = {0, ENTALPHA_DEFAULT, NULL};
+        surface.flags = SURF_TRANSLUCENT;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(state.visible && state.translucent && coverage == -1);
+        r_brush_alpha.value = 0;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(!state.visible && coverage == 0);
+        r_brush_alpha.value = 1;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(state.visible && !state.translucent && coverage == 16);
+        wall.alpha = 128;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(state.visible && state.translucent && coverage == 8);
+        r_brush_alpha.value = -1;
+        surface.flags = 0;
+    }
+
     for (i = 0; i < sizeof(water_values)/sizeof(water_values[0]); i++)
     {
         r_wateralpha.value = water_values[i];
