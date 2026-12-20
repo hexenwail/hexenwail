@@ -518,6 +518,9 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 	int	n = 0, valid = 0, overflow = 0, line = 0;
 
 	world->badrows = world->firstbad = 0;
+	/* A UTF-8 signature belongs to the file, not the first coordinate. */
+	if (!strncmp (text, "\xEF\xBB\xBF", 3))
+		text += 3;
 
 	while (*text)
 	{

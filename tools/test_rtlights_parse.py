@@ -234,6 +234,13 @@ def check_rules(exe):
     expect("diagnose fallback", w, badrows=2, firstbad=1)
     w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
     expect("non-records", w, badrows=0, firstbad=0)
+    bom = "\xef\xbb\xbf"  # run_parse passes bytes through Latin-1
+    w, lights = run_parse(exe, bom + "!1 2 3 420\r\ninvalid", "file")
+    expect("UTF-8 signature", w, n=1, badrows=1, firstbad=2)
+    expect("first row survives", lights[0], entnum=1, flags=COLORED | NOSHADOW, radius=420)
+    w, lights = run_parse(exe, bom, "file")
+    expect("signature alone", w, badrows=0, firstbad=0)
+    expect("empty sidecar keeps entity light", lights[0], light=99)
     w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1', "file")
     expect("normal mode only", w, n=0)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
