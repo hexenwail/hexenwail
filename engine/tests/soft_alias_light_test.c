@@ -27,9 +27,9 @@ typedef struct {
 	newmdl_t mdl;
 	maliasskindesc_t skin;
 	trivertx_t vertices[3];
-	stvert_t st[3];
 	mtriangle_t triangle[2];
 	byte texels[MAX_SKIN_HEIGHT];
+	stvert_t st[3];
 } testmdl_t;
 
 /* At depth 16 these project to (512,0), (512,32), (32,32). The top
@@ -796,6 +796,16 @@ int main (void)
 	currententity->trivial_accept = 3;
 	Draw (0, 0, MLS_NONE);
 	assert (pixels[0][512] == TRANSLATED && pixels[32][32] == TRANSLATED);
+
+	/* One RAPO UV shared by three positions, at the end of the model
+	 * so ASan catches projection reading beyond the texture array. */
+	mesh.header.stverts = offsetof(testmdl_t, st[2]);
+	mesh.mdl.num_st_verts = 1;
+	mesh.triangle[0].stindex[1] = mesh.triangle[0].stindex[2] = 0;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[4][464] == TRANSLATED);
+	mesh.header.stverts = offsetof(testmdl_t, st);
+	mesh.mdl.num_st_verts = 3;
 
 	/* A culled triangle uses seam coordinates on all three shared
 	 * vertices. The visible back skin face uses only non-seam UVs. */

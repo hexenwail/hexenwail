@@ -82,9 +82,6 @@ static aedge_t	aedges[12] =
 };
 
 
-#if !id386 && !id68k
-static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pstverts);
-#endif
 static void R_AliasSetUpTransform (int trivial_accept, int pimp_flags);
 #if !id68k
 static void R_AliasTransformVector (vec3_t in, vec3_t out);
@@ -312,8 +309,6 @@ static void R_AliasPreparePoints (void)
 
 	for (i = 0 ; i < r_anumverts ; i++, fv++, av++, r_apverts++)
 	{
-//		fv->v[2] = pstverts->s;
-//		fv->v[3] = pstverts->t;
 		fv->flags = 0;
 		R_AliasTransformFinalVert (fv, av, r_apverts);
 		if (av->fv[2] < ALIAS_Z_CLIP_PLANE)
@@ -651,7 +646,7 @@ static void R_AliasTransformFinalVert (finalvert_t *fv, auxvert_t *av, trivertx_
 R_AliasTransformAndProjectFinalVerts
 ================
 */
-static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pstverts)
+static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv)
 {
 	int			i;
 	float		zi;
@@ -659,7 +654,7 @@ static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pst
 
 	pverts = r_apverts;
 
-	for (i = 0 ; i < r_anumverts ; i++, fv++, pverts++, pstverts++)
+	for (i = 0 ; i < r_anumverts ; i++, fv++, pverts++)
 	{
 	// transform and project
 		zi = 1.0 / (DotProduct(pverts->v, aliastransform[2]) +
@@ -674,9 +669,6 @@ static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pst
 		fv->v[1] = ((DotProduct(pverts->v, aliastransform[1]) +
 				aliastransform[1][3]) * zi) + aliasycenter;
 
-		fv->v[2] = pstverts->s;
-		fv->v[3] = pstverts->t;
-		fv->flags = pstverts->onseam;
 		fv->v[4] = R_AliasVertexLight (pverts);
 	}
 }
@@ -711,16 +703,16 @@ R_AliasPrepareUnclippedPoints
 void R_AliasPrepareUnclippedPoints (void)
 {
 	stvert_t	*pstverts;
-	finalvert_t	*fv;
 	mtriangle_t	*ptri;
 	int	i;
 
 	pstverts = (stvert_t *)((byte *)paliashdr + paliashdr->stverts);
 	r_anumverts = pmdl->numverts;
-// FIXME: just use pfinalverts directly?
-	fv = pfinalverts;
-
-	R_AliasTransformAndProjectFinalVerts (fv, pstverts);
+#if !id386 && !id68k
+	R_AliasTransformAndProjectFinalVerts (pfinalverts);
+#else
+	R_AliasTransformAndProjectFinalVerts (pfinalverts, pstverts);
+#endif
 
 	r_affinetridesc.pfinalverts = pfinalverts;
 	r_affinetridesc.ptriangles = (mtriangle_t *)
@@ -736,18 +728,14 @@ void R_AliasPrepareUnclippedPoints (void)
 		pfv[1] = &pfinalverts[ptri->vertindex[1]];
 		pfv[2] = &pfinalverts[ptri->vertindex[2]];
 
-		//jfm: fill in the triangles s and t into the finalvert
-		pfv[0]->v[2] = pstverts[ptri->stindex[0]].s;
-		pfv[0]->v[3] = pstverts[ptri->stindex[0]].t;
-		pfv[0]->flags = pstverts[ptri->stindex[0]].onseam;
-
-		pfv[1]->v[2] = pstverts[ptri->stindex[1]].s;
-		pfv[1]->v[3] = pstverts[ptri->stindex[1]].t;
-		pfv[1]->flags = pstverts[ptri->stindex[1]].onseam;
-
-		pfv[2]->v[2] = pstverts[ptri->stindex[2]].s;
-		pfv[2]->v[3] = pstverts[ptri->stindex[2]].t;
-		pfv[2]->flags = pstverts[ptri->stindex[2]].onseam;
+		/* RAPO can have fewer texture coordinates than positions. */
+		for (int j = 0; j < 3; j++)
+		{
+			const stvert_t *st = &pstverts[ptri->stindex[j]];
+			pfv[j]->v[2] = st->s;
+			pfv[j]->v[3] = st->t;
+			pfv[j]->flags = st->onseam;
+		}
 
 		r_affinetridesc.ptriangles = ptri;
 
