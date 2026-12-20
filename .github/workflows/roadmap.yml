@@ -1,0 +1,43 @@
+name: Roadmap
+on:
+  issues:
+    types: [opened, reopened, closed, labeled, unlabeled, milestoned, demilestoned, transferred, deleted]
+  pull_request_target:
+    types: [opened, reopened, closed, ready_for_review, converted_to_draft, edited, labeled, unlabeled, milestoned, demilestoned]
+  milestone:
+    types: [edited, closed, deleted]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Every job reconciles the whole board, so superseded pending events are safe to drop.
+concurrency: hexenwail-roadmap
+
+jobs:
+  sync:
+    if: github.repository == 'hexenwail/hexenwail' && vars.ROADMAP_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Never check out or execute the PR head, even for same-repository PRs.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/master
+          persist-credentials: false
+          sparse-checkout: scripts/roadmap.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: roadmap
+        with:
+          client-id: ${{ vars.ROADMAP_CLIENT_ID }}
+          private-key: ${{ secrets.ROADMAP_PRIVATE_KEY }}
+          repositories: hexenwail
+          permission-organization-projects: write
+          permission-issues: read
+          permission-pull-requests: read
+      - run: python3 scripts/roadmap.py
+        env:
+          GH_TOKEN: ${{ steps.roadmap.outputs.token }}

@@ -1,11 +1,14 @@
 [![Download](https://img.shields.io/github/v/release/hexenwail/hexenwail?display_name=release&style=for-the-badge&label=Download)](https://github.com/hexenwail/hexenwail/releases/latest)
+[![Roadmap](https://img.shields.io/badge/Roadmap-View%20%26%20vote-753858?style=for-the-badge)](https://github.com/orgs/hexenwail/projects/1)
 
 # Hexen II: Hexenwail
 
 ![Screenshot](docs/screenshot1.png)
 *New worlds await!* ([Wheel of Karma](https://www.moddb.com/mods/wheel-of-karma-a-tulku-odyssey), by Inky)
 
-## [Latest Release](https://github.com/hexenwail/hexenwail/releases) | [Report a Bug](https://github.com/hexenwail/hexenwail/issues)
+## [Latest Release](https://github.com/hexenwail/hexenwail/releases) | [Report a Bug](https://github.com/hexenwail/hexenwail/issues/new/choose) | [Roadmap](https://github.com/orgs/hexenwail/projects/1)
+
+Browse [feature ideas](https://github.com/orgs/hexenwail/projects/1/views/4) and vote with a thumbs-up on the original issue, or [suggest a feature](https://github.com/hexenwail/hexenwail/issues/new?template=05_feature_request.yml).
 
 Just as [Ironwail](https://github.com/andrei-drexler/ironwail) took sezero's [QuakeSpasm](https://github.com/sezero/quakespasm) and modernized its renderer, Hexenwail does the same for Hexen II.
 

@@ -1,11 +1,15 @@
 name: Feature request
 description: Suggest a new feature, a rendering improvement, or a quality-of-life change.
 title: "[Feature]: "
-labels: ["enhancement", "needs triage"]
+labels: ["enhancement", "needs triage", "voting"]
 body:
   - type: markdown
     attributes:
       value: |
+        Check the [roadmap](https://github.com/orgs/hexenwail/projects/1) first.
+        If someone has already suggested this, add a thumbs-up to the original
+        issue rather than opening a duplicate. Votes are counted nightly.
+
         Hexenwail's guiding rule is **Ironwail parity**. Where
         [Ironwail](https://github.com/andrei-drexler/ironwail) has already solved a
         rendering or quality-of-life problem for Quake, we prefer its approach for
