@@ -311,10 +311,9 @@ static qboolean R_LightCluster_Build (void)
 static void R_LightCluster_GatherLights (void)
 {
 	static const rtlight_t	*rtl[MAX_DLIGHTS];
-	int	i, n, nrt;
+	int	active[MAX_DLIGHTS], i, n, nrt;
 
 	lc_numlights = 0;
-	lc_numdlights = 0;
 
 	/* Dynamic lights are counted first, because they keep their slots: the
 	 * realtime map lights (#158) get the room that is left.  They are then
@@ -325,9 +324,16 @@ static void R_LightCluster_GatherLights (void)
 	if (r_dynamic.integer && !gl_flashblend.integer)
 	{
 		for (i = 0; i < MAX_DLIGHTS; i++)
-			if (!(cl_dlights[i].die < cl.time || cl_dlights[i].radius <= 0.0f))
-				n++;
+		{
+			const dlight_t *dl = &cl_dlights[i];
+			if (dl->die < cl.time || dl->radius <= 0.0f)
+				continue;
+			if (!dl->color[0] && !dl->color[1] && !dl->color[2])
+				continue;
+			active[n++] = i;
+		}
 	}
+	lc_numdlights = n;
 	nrt = R_RTLights_Select (rtl, MAX_DLIGHTS - n);
 	for (i = 0; i < nrt; i++)
 	{
@@ -352,34 +358,15 @@ static void R_LightCluster_GatherLights (void)
 		out->rt[3] = (float)l->style;
 	}
 
-	/* The two switches that make the CPU path contribute nothing, honoured
-	 * here so the GPU path contributes nothing either.  Getting this wrong
-	 * is not a subtle brightness difference, it is dynamic lights appearing
-	 * in the two configurations that exist to suppress them:
-	 *
-	 *   r_dynamic 0    -- R_BuildLightMap simply does not call
-	 *                     R_AddDynamicLights (gl_rsurf.c).
-	 *   gl_flashblend  -- R_PushDlights returns before marking anything and
-	 *                     R_RenderDlights draws blend bubbles instead, so no
-	 *                     dlight reaches a lightmap at all.
-	 *
-	 * Clearing the light list rather than refusing to run leaves the grid
-	 * valid and empty, which keeps R_LightCluster_ShadesWorld true and so
-	 * keeps the CPU marking suppressed -- both paths dark, one of them free. */
-	if (!r_dynamic.integer || gl_flashblend.integer)
-		return;
-
-	for (i = 0; i < MAX_DLIGHTS && lc_numlights < MAX_DLIGHTS; i++)
+	/* Reuse the reservation list so the count and upload always agree,
+	 * including when flashblend or r_dynamic suppresses dynamic lights. */
+	for (i = 0; i < n; i++)
 	{
-		dlight_t	*dl = &cl_dlights[i];
+		const dlight_t	*dl = &cl_dlights[active[i]];
 		gpulight_t	*out;
 
-		if (dl->die < cl.time || dl->radius <= 0.0f)
-			continue;
-
-		lc_src[lc_numlights] = i;
+		lc_src[lc_numlights] = active[i];
 		out = &lc_lights[lc_numlights++];
-		lc_numdlights++;
 		memset (out, 0, sizeof(*out));
 		out->rt[3] = -1.0f;
 		out->origin[0] = dl->origin[0];

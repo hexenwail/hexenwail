@@ -301,6 +301,10 @@ int main (void)
     cl_dlights[7].color[0] = 1; cl_dlights[7].color[1] = 0.5f; cl_dlights[7].color[2] = 0;
     cl_dlights[5].die = 9; cl_dlights[5].radius = 200;
     cl_dlights[9].die = 11; cl_dlights[9].radius = 0;
+    /* Live, positive-radius black lights must not reserve slots or shift
+       the source indices of the two contributing dynamic lights. */
+    cl_dlights[1].die = 11; cl_dlights[1].radius = 500;
+    cl_dlights[6].die = 11; cl_dlights[6].radius = 500; cl_dlights[6].dark = 1;
     r_dynamic.integer = 1;
     R_LightCluster_GatherLights ();
     dump ("A");
@@ -311,7 +315,10 @@ int main (void)
     R_LightCluster_GatherLights ();
     dump ("C");
     gl_flashblend.integer = 0;
-    for (i = 0; i < MAX_DLIGHTS; i++) { cl_dlights[i].die = 11; cl_dlights[i].radius = 10 + i; }
+    for (i = 0; i < MAX_DLIGHTS; i++) {
+        cl_dlights[i].die = 11; cl_dlights[i].radius = 10 + i;
+        cl_dlights[i].color[i % 3] = 1;
+    }
     R_LightCluster_GatherLights ();
     printf ("D n=%d d=%d asked=%d first=%d last=%d\n", lc_numlights, lc_numdlights, asked, lc_src[0], lc_src[127]);
     /* a map light's name is its index in the map's list, whatever order
@@ -389,13 +396,21 @@ int d_lightstylevalue[256];
 static byte pvsbits[8];
 static int pvscalls;
 byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model) { (void)leaf; (void)model; pvscalls++; return pvsbits; }
-void Con_Printf (const char *fmt, ...) { (void)fmt; }
+#include <stdarg.h>
+void Con_Printf (const char *fmt, ...)
+{
+    va_list args;
+    va_start (args, fmt);
+    vprintf (fmt, args);
+    va_end (args);
+}
 static rtlight_t rtl_lights[RTL_MAX_LIGHTS];
 static int rtl_numlights;
 static const qmodel_t *rtl_model;
 static byte *rtl_leafbits;
 static int rtl_leafbytes;
 static int rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
+static int rtl_stat_empty, rtl_stat_faded;
 """
 
 SELECT_MAIN = r"""
@@ -419,6 +434,8 @@ static void sel (const char *tag, int max)
             rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped);
     for (i = 0; i < n; i++) printf (" %d", (int)(out[i] - rtl_lights));
     printf ("\n");
+    if (rtl_stat_empty || rtl_stat_faded)
+        printf ("no output %d faded %d\n", rtl_stat_empty, rtl_stat_faded);
 }
 int main (void)
 {
@@ -451,17 +468,40 @@ int main (void)
     {
         rtl_lights[i].origin[0] = 10.0f * i; rtl_lights[i].origin[1] = 0; rtl_lights[i].origin[2] = 0;
         rtl_lights[i].radius = 100; rtl_lights[i].style = i;
+        rtl_lights[i].color[0] = 1;
         bits[i] = 1;            /* leaf 1 */
     }
     r_origin[0] = 0;
     pvsbits[0] = 1;
     sel ("all", 8);                       /* ranked by radius / distance, nearest first */
     sel ("cap", 2);
+    /* 4141/4142 beats 4140/4141 for the last slot, but both round to
+       the same float. Only an actual tie should favour the lower index. */
+    rtl_lights[3].radius = 4140; rtl_lights[3].origin[0] = 4141;
+    rtl_lights[4].radius = 4141; rtl_lights[4].origin[0] = 4142;
+    sel ("precision", 4);
+    rtl_lights[3].radius = rtl_lights[4].radius = 100;
+    rtl_lights[3].origin[0] = 30; rtl_lights[4].origin[0] = 40;
+    /* The two nearest sources contribute nothing. Keep a blue-only
+       light and a subtractive green light even at a two-light cap. */
+    rtl_lights[0].color[0] = 0;
+    rtl_lights[1].radius = 0;
+    rtl_lights[2].color[0] = 0; rtl_lights[2].color[2] = 1;
+    rtl_lights[3].color[0] = 0; rtl_lights[3].color[1] = -1;
+    sel ("output", 2);
+    rtl_lights[0].color[0] = 1;
+    rtl_lights[1].radius = 100;
     rtl_lights[1].fademin = 10; rtl_lights[1].fademax = 30;
     rtl_lights[2].fademin = 10; rtl_lights[2].fademax = 30;
     rtl_lights[3].fademin = 10; rtl_lights[3].fademax = 30;
     sel ("fade", 8);
     printf ("brightness %g %g %g\n", rtl_lights[1].viewfade, rtl_lights[2].viewfade, rtl_lights[3].viewfade);
+    /* Light 2 has twice the apparent radius of 4 but only 1/6 brightness. */
+    rtl_lights[2].fademax = 22;
+    sel ("fadecap", 3);
+    r_rtworld_stats.integer = 1;
+    sel ("saturated", 0);
+    r_rtworld_stats.integer = 0;
     for (i = 1; i <= 3; i++) rtl_lights[i].fademax = 0;
     rtl_lights[4].radius = 1000;          /* farthest, but reaches far: ranks first */
     sel ("reach", 2);
@@ -507,8 +547,17 @@ mark -150 60 -> 2
 centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
-fade n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
+precision n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4
+output n=2 off=0 pvs=0 fr=0 kept=2 drop=1 : 2 3
+no output 2 faded 0
+fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
+no output 0 faded 1
 brightness 1 0.5 0
+fadecap n=3 off=0 pvs=0 fr=0 kept=3 drop=1 : 0 1 4
+no output 0 faded 1
+rtworld: 5 lights, 0 active, 4 dropped past the cap; culled 0 style off, 0 PVS, 0 frustum, 0 no output, 1 faded
+saturated n=0 off=0 pvs=0 fr=0 kept=0 drop=4 :
+no output 0 faded 1
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
 near n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 styleoff n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 3 4
@@ -529,7 +578,7 @@ def check_select(cc, cxx, td):
     parts = [c_function(g, "static void RTL_MarkLeaves ("),
              c_function(g, "static void RTL_LightLeaves ("),
              c_function(g, "int R_RTLights_Shading (void)"),
-             re.search(r"typedef struct \{\s*int\s+light;\s*float\s+score;\s*\} rtlrank_t;", g).group(0) + "\n",
+             re.search(r"typedef struct \{[^{}]*\} rtlrank_t;", g).group(0) + "\n",
              c_function(g, "static int RTL_RankCompare ("),
              c_function(g, "int R_RTLights_Select (")]
     out = compile_and_run(cc, cxx, td, {"select.c": ("c", SELECT_PRE + "\n".join(parts) + SELECT_MAIN)})
@@ -677,23 +726,30 @@ MUTANTS = [
      "		out->origin[0] = dl->origin[0];"),
     (LC, "gather: r_dynamic 0 drops map lights too", "	n = 0;\n	if (r_dynamic.integer && !gl_flashblend.integer)\n	{",
      "	n = 0;\n	if (!r_dynamic.integer || gl_flashblend.integer)\n		return;\n	{"),
-    (LC, "gather: dlights not counted", "		lc_numdlights++;\n", ""),
+    (LC, "gather: dlights not counted", "lc_numdlights = n;", "lc_numdlights = 0;"),
+    (LC, "gather: black lights take slots", "if (!dl->color[0] && !dl->color[1] && !dl->color[2])",
+     "if (0)"),
     (LC, "alias lookups for map lights", "	       lc_numdlights > 0 && !r_fullbright.integer;",
      "	       lc_numlights > 0 && !r_fullbright.integer;"),
     (LC, "bind: on without a grid", "float	on = (lc_valid_this_frame && R_RTLights_Shading ()) ? 1.0f : 0.0f;",
      "float	on = R_RTLights_Shading () ? 1.0f : 0.0f;"),
     (LC, "bind: minlight unscaled", "				minlight[c] *= tolm;\n", ""),
     # selection
-    (GLUE, "select: style off kept", "		if (d_lightstylevalue[l->style] <= 0)", "		if (d_lightstylevalue[l->style] < 0)"),
+    (GLUE, "select: style off kept", "if (d_lightstylevalue[l->style] <= 0)",
+     "if (d_lightstylevalue[l->style] < 0)"),
+    (GLUE, "select: empty lights take slots", "if (!RTL_HasOutput (l))", "if (0)"),
     (GLUE, "select: no PVS cull", "			if (j == rtl_leafbytes)\n			{\n				rtl_stat_pvs++;",
      "			if (j == rtl_leafbytes + 1)\n			{\n				rtl_stat_pvs++;"),
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
-    (GLUE, "select: rank by distance only", "rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);",
+    (GLUE, "select: rounded ratio tie", "rank[n].score = (double)l->radius", "rank[n].score = l->radius"),
+    (GLUE, "select: rank by distance only", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
      "rank[n].score = 1.0f / (dist > 1.0f ? dist : 1.0f);"),
-    (GLUE, "select: near clamp", "rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);",
-     "rank[n].score = l->radius / (dist > 0.1f ? dist : 0.1f);"),
+    (GLUE, "select: ignore fade", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+     "rank[n].score = (double)l->radius / (dist > 1.0f ? dist : 1.0f);"),
+    (GLUE, "select: near clamp", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+     "rank[n].score = (double)l->radius * l->viewfade / (dist > 0.1f ? dist : 0.1f);"),
     (GLUE, "select: ties by index reversed", "	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;",
      "	return ((const rtlrank_t *)b)->light - ((const rtlrank_t *)a)->light;"),
     (GLUE, "select: drops uncounted", "		rtl_stat_dropped = n - max;\n", ""),

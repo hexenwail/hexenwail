@@ -134,6 +134,7 @@ int main (void)
 	GLuint	pp, pp_depth, small, small_depth, tex0;
 	int	n;
 	float	proj[16] = {0}, za, zb;
+	float	signed_rgb[3] = {-1, 0, .5f}, flare[3];
 
 	/* Perspective near 4, far 12. At z=6 the ordinary projection gives
 	 * .5, folded into the near half of the split depth range. */
@@ -146,6 +147,14 @@ int main (void)
 	proj[14] = 6;
 	CHECK (Corona_DepthParams (proj, 1, .5f, 1, &za, &zb) && za - zb / 6 == .75f && zb < 0,
 	       "reversed Z: nearer depths compare larger");
+	CHECK (Corona_Color (signed_rgb, 3, flare) && flare[0] == 0 &&
+	       flare[1] == 0 && flare[2] == 1.5f,
+	       "only additive channels contribute to a flare");
+	signed_rgb[2] = 0;
+	CHECK (!Corona_Color (signed_rgb, 3, flare),
+	       "a subtractive source cannot claim a torch flare");
+	signed_rgb[0] = 0;
+	CHECK (!Corona_Color (signed_rgb, 3, flare), "a black source has no flare");
 	CHECK (Corona_DistanceFade (80, 64, 32) == .5f &&
 	       Corona_DistanceFade (64, 64, 0) == 0 && Corona_DistanceFade (65, 64, 0) == 1,
 	       "coronas fade in beyond the near cutoff, including a zero-width fade");

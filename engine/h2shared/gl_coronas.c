@@ -187,10 +187,8 @@ static void Corona_MapLights (float scale, qboolean trace)
 				continue;
 			}
 		}
-		s *= l->corona * scale;
-		c[0] = l->color[0] * s;
-		c[1] = l->color[1] * s;
-		c[2] = l->color[2] * s;
+		if (!Corona_Color (l->color, s * l->corona * scale, c))
+			continue;
 		if (Corona_Add (l->origin, c, l->radius * l->coronasize, trace, l))
 			cor_mapflares[cor_stat.maplights++] = l;
 	}
@@ -212,6 +210,8 @@ static void Corona_DynamicLights (float scale, qboolean trace)
 		 * the view, it is not seen from it -- FTEQW skips it too */
 		if (dl->key == cl.viewentity && !chase_active.integer)
 			continue;
+		if (!Corona_Color (dl->color, s, c))
+			continue;
 		/* Only torch lights duplicate map sources. A missile passing the
 		 * same torch must keep its own flare. */
 		if (cor_stat.maplights && dl->key > 0 && dl->key < cl.num_entities &&
@@ -229,10 +229,6 @@ static void Corona_DynamicLights (float scale, qboolean trace)
 				continue;
 			}
 		}
-		/* CL_AllocDlight starts white. Black is a style switched off. */
-		if (!dl->color[0] && !dl->color[1] && !dl->color[2])
-			continue;
-		VectorScale (dl->color, s, c);
 		if (Corona_Add (dl->origin, c, dl->radius * CORONA_DLIGHT_SIZE, trace, NULL))
 			cor_stat.dlights++;
 	}

@@ -161,7 +161,8 @@ all follow the gamecode for free.
 times its style's current value (so a flickering torch flickers and a switched
 light dims), with a spotlight's direction; `2` adds each light's reach (three
 great circles) or cone; `3` draws through walls.  `r_rtlights_list` prints the
-set.  Both GL tiers; WEBSOFT does not compile the file.
+set, including nonzero distance fade settings and the intensity and size of
+each configured corona.  Both GL tiers; WEBSOFT does not compile the file.
 
 ## 5. The light manager and culling (slice 2, landed)
 

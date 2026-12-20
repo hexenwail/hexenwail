@@ -67,6 +67,7 @@ def define(text, name):
 
 PRE = r"""
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef int qboolean; enum { false, true };
 typedef float vec3_t[3];
@@ -87,7 +88,6 @@ static int shading, maxcube, gpu;
 #define SH_GPU() gpu
 int R_RTLights_Shading (void) { return shading; }
 GLint R_MaxCubeMapSize (void) { return maxcube; }
-typedef struct { int light, dlight, slot; float score; } shcand_t;
 """
 
 MAIN = r"""
@@ -134,6 +134,16 @@ int main (void)
 {
 	vec3_t L = {0, 0, 100};
 	shalias_t a = mk (7);
+	/* .04 and .05 round to the same float when added to 1e6.
+	 * A larger offscreen light still comes after every visible one. */
+	shcand_t rank[] = {
+		{.light=0, .visible=1, .score=.04f},
+		{.light=3, .visible=1, .score=.05f},
+		{.light=1, .visible=0, .score=2.f},
+		{.light=2, .visible=1, .score=.05f}
+	};
+	qsort (rank, 4, sizeof(rank[0]), SH_CompareScore);
+	printf ("priority %d %d %d %d\n", rank[0].light, rank[1].light, rank[2].light, rank[3].light);
 	maxcube = 16384;
 	show_take ("T", 2, 5, 3);
 	show_take ("U", 2, 3, 3);
@@ -164,7 +174,8 @@ int main (void)
 }
 """
 
-WANT = """T -2 1 2 -6 -7
+WANT = """priority 2 3 0 1
+T -2 1 2 -6 -7
 U -2 1 2
 V 1 2 3 4
 W -2 -6
@@ -200,6 +211,8 @@ def check_run(cc, td):
         raise Fail("gl_shadow.c: no shalias_t")
     prog = (PRE + define(TEXTS[SHH], "SHADOW_MAX_MAPS") + define(sh, "SH_KEY_MAPLIGHT") +
             define(sh, "SH_MAX_BYTES") + define(sh, "SH_GPU_MAX_MAPS") + struct.group(0) + "\n" +
+            re.search(r"typedef struct \{[^{}]*\} shcand_t;", sh).group(0) + "\n" +
+            c_function(sh, "static int SH_CompareScore (const void *a, const void *b)") +
             c_function(sh, "static int SH_Key (int dlight)") +
             c_function(sh, "static int SH_MapLightMaps (void)") +
             c_function(sh, "static qboolean SH_AliasCasts (const shalias_t *a, const vec3_t org, float radius, int key)") +

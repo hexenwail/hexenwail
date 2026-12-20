@@ -92,6 +92,13 @@ typedef struct {
 	char	classname[RTL_NAME];
 } rtlight_t;
 
+/* Keep inactive sources in the map list for inspection, but don't let
+ * them displace a contributing light. Signed colours can subtract. */
+static inline int RTL_HasOutput (const rtlight_t *l)
+{
+	return l->radius > 0.0f && (l->color[0] != 0 || l->color[1] != 0 || l->color[2] != 0);
+}
+
 static inline float RTL_DistanceFade (const rtlight_t *l, float dist)
 {
 	if (!l->fademax || dist <= l->fademin)

@@ -27,7 +27,7 @@
  * realtime world term in world_dlight.inc on.  A light is active when its
  * lightstyle is not off, a leaf its sphere touches is in the view's PVS, and
  * its sphere meets the view frustum; past the cluster's room, the ones that
- * reach least far relative to their distance drop, counted in
+ * reach least far relative to distance after fading drop, counted in
  * r_rtworld_stats.
  *
  * Built for both GL tiers (desktop and GLES / WebGL2): extraction is CPU
@@ -65,6 +65,7 @@ static int		rtl_leafbytes;
 
 /* The last selection's counts, for r_rtworld_stats. */
 static int		rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
+static int		rtl_stat_empty, rtl_stat_faded;
 
 int R_RTLights_Count (void)
 {
@@ -376,12 +377,12 @@ void R_RTLights_MinLight (float out[3])
 
 typedef struct {
 	int	light;
-	float	score;
+	double	score;
 } rtlrank_t;
 
 static int RTL_RankCompare (const void *a, const void *b)
 {
-	float	sa = ((const rtlrank_t *)a)->score, sb = ((const rtlrank_t *)b)->score;
+	double	sa = ((const rtlrank_t *)a)->score, sb = ((const rtlrank_t *)b)->score;
 
 	if (sa != sb)
 		return sa > sb ? -1 : 1;
@@ -395,7 +396,8 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 	int		i, j, n = 0;
 
 	rtl_stat_off = rtl_stat_pvs = rtl_stat_frustum = rtl_stat_kept = rtl_stat_dropped = 0;
-	if (!R_RTLights_Shading () || max <= 0)
+	rtl_stat_empty = rtl_stat_faded = 0;
+	if (!R_RTLights_Shading () || max < 0 || (!max && !r_rtworld_stats.integer))
 		return 0;
 	if (!r_novis.integer && r_viewleaf && rtl_leafbits)
 		pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
@@ -408,6 +410,11 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		if (d_lightstylevalue[l->style] <= 0)
 		{
 			rtl_stat_off++;
+			continue;
+		}
+		if (!RTL_HasOutput (l))
+		{
+			rtl_stat_empty++;
 			continue;
 		}
 		if (pvs)
@@ -436,11 +443,19 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		l->viewfade = RTL_DistanceFade (l, dist);
 		if (l->viewfade <= 0.0f)
 		{
-			rtl_stat_off++;
+			rtl_stat_faded++;
+			continue;
+		}
+		/* Dynamic lights filled the grid. Count only lights that survived
+		 * culling, without building or sorting a list we cannot use. */
+		if (!max)
+		{
+			rtl_stat_dropped++;
 			continue;
 		}
 		rank[n].light = i;
-		rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);
+		/* Don't let float rounding turn distinct coverage ratios into index ties. */
+		rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);
 		n++;
 	}
 
@@ -456,9 +471,9 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 
 	if (r_rtworld_stats.integer)
 		Con_Printf ("rtworld: %d lights, %d active, %d dropped past the cap; "
-			    "culled %d style off, %d PVS, %d frustum\n",
+			    "culled %d style off, %d PVS, %d frustum, %d no output, %d faded\n",
 			    rtl_numlights, rtl_stat_kept, rtl_stat_dropped,
-			    rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum);
+			    rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_empty, rtl_stat_faded);
 	return n;
 }
 
@@ -497,6 +512,10 @@ static void R_RTLights_List_f (void)
 			Con_Printf (" dark");
 		if (l->flags & RTL_LITTINT)
 			Con_Printf (" lit-tint");
+		if (l->fademin || l->fademax)
+			Con_Printf (" fademin=%g fademax=%g", l->fademin, l->fademax);
+		if (l->corona > 0.0f)
+			Con_Printf (" corona %g coronasize %g", l->corona, l->coronasize);
 		Con_Printf (" reach %.0f\n", l->radius);
 	}
 	Con_Printf ("rtlights: %d lights, %d in solid dropped, %d past the cap, "
