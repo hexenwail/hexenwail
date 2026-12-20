@@ -348,18 +348,15 @@ static void R_AliasPreparePoints (void)
 		if ( pfv[0]->flags & pfv[1]->flags & pfv[2]->flags & (ALIAS_XY_CLIP_MASK | ALIAS_Z_CLIP) )
 			continue;		// completely clipped
 
-		//jfm: fill in the triangles s and t into the finalvert
-		pfv[0]->v[2] = pstverts[ptri->stindex[0]].s;
-		pfv[0]->v[3] = pstverts[ptri->stindex[0]].t;
-		pfv[0]->flags |= pstverts[ptri->stindex[0]].onseam;
-
-		pfv[1]->v[2] = pstverts[ptri->stindex[1]].s;
-		pfv[1]->v[3] = pstverts[ptri->stindex[1]].t;
-		pfv[1]->flags |= pstverts[ptri->stindex[1]].onseam;
-
-		pfv[2]->v[2] = pstverts[ptri->stindex[2]].s;
-		pfv[2]->v[3] = pstverts[ptri->stindex[2]].t;
-		pfv[2]->flags |= pstverts[ptri->stindex[2]].onseam;
+		/* Clip flags belong to the vertex; the seam belongs to this
+		 * triangle's texture coordinate, not the previous triangle's. */
+		for (int j = 0; j < 3; j++)
+		{
+			const stvert_t *st = &pstverts[ptri->stindex[j]];
+			pfv[j]->v[2] = st->s;
+			pfv[j]->v[3] = st->t;
+			pfv[j]->flags = (pfv[j]->flags & ~ALIAS_ONSEAM) | st->onseam;
+		}
 
 		if ( ! ( (pfv[0]->flags | pfv[1]->flags | pfv[2]->flags) & (ALIAS_XY_CLIP_MASK | ALIAS_Z_CLIP) ) )
 		{	// totally unclipped

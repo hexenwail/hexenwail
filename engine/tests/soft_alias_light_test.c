@@ -28,7 +28,7 @@ typedef struct {
 	maliasskindesc_t skin;
 	trivertx_t vertices[3];
 	stvert_t st[3];
-	mtriangle_t triangle;
+	mtriangle_t triangle[2];
 	byte texels[MAX_SKIN_HEIGHT];
 } testmdl_t;
 
@@ -47,7 +47,7 @@ static testmdl_t mesh = {
 	},
 	.skin = {.skin = offsetof(testmdl_t, texels)},
 	.vertices = {{{16, 0, 32}, 52}, {{16, 0, 0}, 143}, {{16, 240, 0}, 143}},
-	.triangle = {.facesfront = 1, .vertindex = {0, 1, 2}, .stindex = {0, 1, 2}},
+	.triangle = {{.facesfront = 1, .vertindex = {0, 1, 2}, .stindex = {0, 1, 2}}},
 	.texels = {TEXEL}
 };
 static qmodel_t model = {.cache = {.data = &mesh}};
@@ -796,6 +796,26 @@ int main (void)
 	currententity->trivial_accept = 3;
 	Draw (0, 0, MLS_NONE);
 	assert (pixels[0][512] == TRANSLATED && pixels[32][32] == TRANSLATED);
+
+	/* A culled triangle uses seam coordinates on all three shared
+	 * vertices. The visible back skin face uses only non-seam UVs. */
+	mesh.mdl.numtris = 2;
+	mesh.mdl.skinwidth = 2;
+	mesh.st[1].onseam = ALIAS_ONSEAM;
+	mesh.texels[1] = 0;
+	mesh.triangle[1] = (mtriangle_t){.vertindex = {0, 1, 2}};
+	mesh.triangle[0] = (mtriangle_t){.facesfront = 1, .vertindex = {0, 2, 1},
+		.stindex = {1, 1, 1}};
+	for (i = 0; i <= 1; i++)
+	{
+		currententity->trivial_accept = i;
+		Draw (0, 0, MLS_NONE);
+		assert (pixels[4][464] == TRANSLATED);
+	}
+	mesh.triangle[0] = (mtriangle_t){.facesfront = 1, .vertindex = {0, 1, 2},
+		.stindex = {0, 1, 2}};
+	mesh.st[1].onseam = 0;
+	mesh.mdl.numtris = mesh.mdl.skinwidth = 1;
 
 	/* Put the long negative-X slope on the second left edge. */
 	currententity->trivial_accept = 1;
