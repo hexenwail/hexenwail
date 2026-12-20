@@ -138,6 +138,10 @@ void VID_Init (const unsigned char *palette);
  * "opengl", "gles", "software", or under -gpu SDL_GPU's driver ("vulkan",
  * "direct3d12", "metal").  GitHub #103. */
 const char *VID_RendererName (void);
+#ifdef GLQUAKE
+/* Borrowed strings for the active graphics device, not the requested backend. */
+void VID_GetDriverInfo (const char **vendor, const char **device, const char **version);
+#endif
 /* r_renderer auto decided this run's backend (SDL_GPU if its probe passed,
  * OpenGL if not); false on every build without SDL_GPU.  GitHub #103. */
 qboolean VID_RendererAuto (void);

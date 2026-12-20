@@ -149,19 +149,32 @@ def png_pixels(path):
     return w, h, bpp, rows
 
 
-def psnr(a, b):
+def psnr(a, b, diff_path=None):
     wa, ha, bpa, ra = png_pixels(a)
     wb, hb, bpb, rb = png_pixels(b)
     if (wa, ha) != (wb, hb):
         raise ValueError('sizes differ: %dx%d against %dx%d' % (wa, ha, wb, hb))
     se, n, differ = 0, 0, 0
-    for la, lb in zip(ra, rb):
+    # Optional 8-bit heatmap: one unfiltered scanline per row, with a
+    # zero filter byte before its pixels. Amplify small differences.
+    diff = bytearray((wa + 1) * ha) if diff_path else None
+    for y, (la, lb) in enumerate(zip(ra, rb)):
         for x in range(wa):
             pa, pb = la[x * bpa:x * bpa + 3], lb[x * bpb:x * bpb + 3]
             d = [pa[k] - pb[k] for k in range(3)]
             se += d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
             n += 3
-            differ += max(abs(v) for v in d) > OFF_BY
+            peak = max(abs(v) for v in d)
+            differ += peak > OFF_BY
+            if diff is not None:
+                diff[y * (wa + 1) + 1 + x] = min(255, peak * 8)
+    if diff is not None:
+        def chunk(kind, body):
+            return (struct.pack('>I', len(body)) + kind + body
+                    + struct.pack('>I', zlib.crc32(body, zlib.crc32(kind))))
+        header = struct.pack('>IIBBBBB', wa, ha, 8, 0, 0, 0, 0)
+        diff_path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header)
+                              + chunk(b'IDAT', zlib.compress(diff)) + chunk(b'IEND', b''))
     mse = se / n
     return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
 
@@ -338,7 +351,8 @@ def check_streaming(text, first, rebuilt):
     return None
 
 
-def render(engine, base, out, view, mesa):
+def render(engine, base, out, view, mesa, *, engine_args=(), after_capture=(), profile=None):
+    """Return the selected screenshot and console text, or None and a failure message."""
     name, mapname, pos = view
     u = out / name / 'userdir'
     shutil.rmtree(out / name, ignore_errors=True)
@@ -439,21 +453,25 @@ def render(engine, base, out, view, mesa):
             cfg += [command, W10, 'cl_screenshotname shots/' + stage, 'screenshot', 'wait;wait']
     else:
         cfg += [W10, 'screenshot', 'wait;wait']
-    cfg += ['echo GLESCMP-DONE', 'quit']
+    cfg += [*after_capture, 'echo GLESCMP-DONE', 'quit']
     (u / 'data1' / 'x.cfg').write_text('\n'.join(cfg) + '\n')
-    env = dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy',
-               LIBGL_ALWAYS_SOFTWARE='1',
-               __EGL_VENDOR_LIBRARY_FILENAMES=str(mesa / 'share/glvnd/egl_vendor.d/50_mesa.json'))
+    env = dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy')
+    if mesa is not None:
+        env.update(LIBGL_ALWAYS_SOFTWARE='1',
+                   __EGL_VENDOR_LIBRARY_FILENAMES=str(mesa / 'share/glvnd/egl_vendor.d/50_mesa.json'))
     env.pop('LD_LIBRARY_PATH', None)
     with open(out / name / 'engine.stdout', 'w') as log:
-        rc = subprocess.call(['timeout', '-k', '5', '120', str(engine), '-testdata', '-basedir', str(base),
-                              '-userdir', str(u), '-nosound', '-window', '-width', '640', '-height', '480',
-                              '+host_framerate', FRAMETIME, *startup, '+map', mapname, '+exec', 'x.cfg'],
-                             env=env, stdout=log, stderr=subprocess.STDOUT)
+        args = [str(engine), '-testdata', '-basedir', str(base), '-userdir', str(u),
+                '-nosound', '-window', '-width', '640', '-height', '480', *engine_args,
+                '+host_framerate', FRAMETIME, *startup, '+map', mapname, '+exec', 'x.cfg']
+        if profile:
+            rc = profile(args, env, log, u)
+        else:
+            rc = subprocess.call(['timeout', '-k', '5', '120', *args],
+                                 env=env, stdout=log, stderr=subprocess.STDOUT)
     shots = sorted((u / 'data1' / 'shots').glob('*.png')) if (u / 'data1' / 'shots').is_dir() else []
     qlog = next((p for p in (u / 'qconsole.log', u / 'data1' / 'qconsole.log') if p.exists()), None)
     text = qlog.read_text(errors='replace') if qlog else ''
-    renderer = next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
     if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != cfg.count('screenshot'):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
     if 'vid_restart' in cfg and text.count('Video Mode Set :') < 2:
@@ -477,8 +495,12 @@ def render(engine, base, out, view, mesa):
         error = check(*shots)
         if error:
             return None, f'{error}; see {out / name}'
-        return shots[1], renderer
-    return shots[0], renderer
+        return shots[1], text
+    return shots[0], text
+
+
+def gl_version(text):
+    return next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
 
 
 def main():
@@ -510,7 +532,7 @@ def main():
         failed |= not ok
         print('%s %-14s PSNR %5.1f dB (min %.0f), %d pixels off by more than %d (max %d)'
               % ('PASS' if ok else 'FAIL', view[0], p, MIN_PSNR, off, OFF_BY, MAX_OFF_PIXELS))
-        print('     gl:   %s  %s\n     gles: %s  %s' % (ra, a, rb, b))
+        print('     gl:   %s  %s\n     gles: %s  %s' % (gl_version(ra), a, gl_version(rb), b))
     return 1 if failed else 0
 
 

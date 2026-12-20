@@ -1,0 +1,68 @@
+name: Development downloads
+description: Upload tested platform ZIPs directly, preserving the Linux executable bits.
+inputs:
+  directory:
+    description: Output directory of package-release.sh --zip
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Identify the exact build
+      id: package
+      shell: bash
+      env:
+        PACKAGE_DIR: ${{ inputs.directory }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        case "$GITHUB_EVENT_NAME" in
+          schedule) channel=nightly; days=14 ;;
+          pull_request) channel="pr-${PR_NUMBER:?}"; days=3 ;;
+          *) echo 'Unexpected development build event' >&2; exit 1 ;;
+        esac
+        cd "$PACKAGE_DIR"
+        printf 'days=%s\n' "$days" >> "$GITHUB_OUTPUT"
+        for platform in linux windows; do
+          packages=(hexenwail-*-"$platform"-x86_64.zip)
+          [[ ${#packages[@]} == 1 && -s ${packages[0]} ]]
+          filename="hexenwail-$channel-$platform-${GITHUB_SHA:0:12}.zip"
+          mv -- "${packages[0]}" "$filename"
+          printf '%s=%s/%s\n' "$platform" "$PWD" "$filename" >> "$GITHUB_OUTPUT"
+          printf '%s_hash=%s\n' "$platform" "$(sha256sum "$filename" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        done
+    - name: Upload Linux ZIP
+      id: linux
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        archive: false
+        path: ${{ steps.package.outputs.linux }}
+        if-no-files-found: error
+        retention-days: ${{ steps.package.outputs.days }}
+    - name: Upload Windows ZIP
+      id: windows
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        archive: false
+        path: ${{ steps.package.outputs.windows }}
+        if-no-files-found: error
+        retention-days: ${{ steps.package.outputs.days }}
+    - name: Link downloads in the run summary
+      shell: bash
+      env:
+        LINUX: ${{ steps.linux.outputs.artifact-url }}
+        WINDOWS: ${{ steps.windows.outputs.artifact-url }}
+        LINUX_SHA: ${{ steps.package.outputs.linux_hash }}
+        WINDOWS_SHA: ${{ steps.package.outputs.windows_hash }}
+        DAYS: ${{ steps.package.outputs.days }}
+      run: |
+        {
+          echo '### Development downloads'
+          echo "Tested revision: \`$GITHUB_SHA\` (PRs use the merge commit). Sign in to download within $DAYS days."
+          echo
+          echo '| ZIP | SHA-256 |'
+          echo '|---|---|'
+          echo "| [Linux x86-64]($LINUX) | \`$LINUX_SHA\` |"
+          echo "| [Windows x86-64]($WINDOWS) | \`$WINDOWS_SHA\` |"
+          echo
+          echo 'Not a release. Only run code you trust. Extract into a separate directory. [Testing and reporting](https://hexenwail.github.io/development/).'
+        } >> "$GITHUB_STEP_SUMMARY"
