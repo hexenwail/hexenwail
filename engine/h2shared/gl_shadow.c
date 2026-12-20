@@ -309,6 +309,7 @@ typedef struct {
 	int	light;		/* index in the grid's list: the shader's i */
 	int	dlight;		/* cl_dlights[] slot */
 	float	score;
+	int	visible;	/* light sphere intersects the view frustum */
 	int	slot;		/* -1 none */
 } shcand_t;
 
@@ -1580,8 +1581,15 @@ static void SH_PassState (void)
 
 static int SH_CompareScore (const void *a, const void *b)
 {
-	float sa = ((const shcand_t *)a)->score, sb = ((const shcand_t *)b)->score;
-	return (sa < sb) - (sa > sb);	/* descending */
+	const shcand_t *x = a, *y = b;
+
+	/* Adding a large visibility bonus to the float score used to round
+	 * distinct radius/distance ratios to the same priority. */
+	if (x->visible != y->visible)
+		return y->visible - x->visible;
+	if (x->score != y->score)
+		return x->score > y->score ? -1 : 1;
+	return x->light - y->light;
 }
 
 static int SH_CompareLight (const void *a, const void *b)
@@ -1664,8 +1672,7 @@ static void SH_Select (void)
 		for (p = 0; p < 4; p++)
 			if (DotProduct (org, frustum[p].normal) - frustum[p].dist < -radius)
 				break;
-		if (p == 4)
-			score += 1e6f;
+		cand[n].visible = (p == 4);
 		cand[n].light = i;
 		cand[n].dlight = dlight;
 		cand[n].score = score;
