@@ -572,6 +572,12 @@ def check_rules(exe):
     if len(L) != 2:
         raise Fail("cap: %d lights" % len(L))
 
+    for newline in ("\r", "\r\n", "\n"):
+        lump = WORLD + '// {"classname" "light"}\n' + ent(("classname", "light"), ("light", "123"))
+        w, lights = run_parse(exe, lump.replace("\n", newline))
+        expect("line comment before light", w, numentities=2, n=1)
+        expect("light after %r" % newline, lights[0], light=123)
+
     full = WORLD + "{ }\n" * 8191 + "// end of table\n"
     w, _ = run_parse(exe, full)
     expect("full table with trailing comment", w, numentities=8192, flags=0)
@@ -643,7 +649,7 @@ def tokens(s):
         if i >= n:
             return
         if s.startswith("//", i):
-            while i < n and s[i] != "\n":
+            while i < n and s[i] not in "\r\n":
                 i += 1
             continue
         if s.startswith("/*", i):
