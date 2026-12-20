@@ -1652,7 +1652,7 @@ static void SH_Select (void)
 	nl = R_LightCluster_NumLights ();
 	for (i = 0; i < nl; i++)
 	{
-		float		org[3], radius, d, score;
+		float		org[3], radius, d, score, fade = 1.0f;
 		int		dlight, p;
 		mleaf_t		*leaf;
 		vec3_t		v;
@@ -1661,14 +1661,19 @@ static void SH_Select (void)
 			continue;
 		if (dlight <= -2 && !rtmaps)
 			continue;
-		if (dlight <= -2 && (R_RTLights_Get (-2 - dlight)->flags & RTL_NOSHADOW))
-			continue;
+		if (dlight <= -2)
+		{
+			const rtlight_t *l = R_RTLights_Get (-2 - dlight);
+			if (l->flags & RTL_NOSHADOW)
+				continue;
+			fade = l->viewfade;
+		}
 		leaf = Mod_PointInLeaf (org, cl.worldmodel);
 		if (leaf->contents == CONTENTS_SOLID || leaf->contents == CONTENTS_SKY)
 			continue;
 		VectorSubtract (org, r_refdef.vieworg, v);
 		d = sqrtf (DotProduct (v, v));
-		score = radius / (d > 16.0f ? d : 16.0f);
+		score = radius * fade / (d > 16.0f ? d : 16.0f);
 		for (p = 0; p < 4; p++)
 			if (DotProduct (org, frustum[p].normal) - frustum[p].dist < -radius)
 				break;

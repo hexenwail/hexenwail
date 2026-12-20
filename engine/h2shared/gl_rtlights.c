@@ -27,7 +27,7 @@
  * realtime world term in world_dlight.inc on.  A light is active when its
  * lightstyle is not off, a leaf its sphere touches is in the view's PVS, and
  * its sphere meets the view frustum; past the cluster's room, the ones that
- * reach least far relative to their distance drop, counted in
+ * reach least far relative to distance after fading drop, counted in
  * r_rtworld_stats.
  *
  * Built for both GL tiers (desktop and GLES / WebGL2): extraction is CPU
@@ -440,7 +440,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 			continue;
 		}
 		rank[n].light = i;
-		rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);
+		rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);
 		n++;
 	}
 

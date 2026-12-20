@@ -462,6 +462,9 @@ int main (void)
     rtl_lights[3].fademin = 10; rtl_lights[3].fademax = 30;
     sel ("fade", 8);
     printf ("brightness %g %g %g\n", rtl_lights[1].viewfade, rtl_lights[2].viewfade, rtl_lights[3].viewfade);
+    /* Light 2 has twice the apparent radius of 4 but only 1/6 brightness. */
+    rtl_lights[2].fademax = 22;
+    sel ("fadecap", 3);
     for (i = 1; i <= 3; i++) rtl_lights[i].fademax = 0;
     rtl_lights[4].radius = 1000;          /* farthest, but reaches far: ranks first */
     sel ("reach", 2);
@@ -509,6 +512,7 @@ all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 fade n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
 brightness 1 0.5 0
+fadecap n=3 off=1 pvs=0 fr=0 kept=3 drop=1 : 0 1 4
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
 near n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 styleoff n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 3 4
@@ -690,10 +694,12 @@ MUTANTS = [
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
-    (GLUE, "select: rank by distance only", "rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);",
+    (GLUE, "select: rank by distance only", "rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
      "rank[n].score = 1.0f / (dist > 1.0f ? dist : 1.0f);"),
-    (GLUE, "select: near clamp", "rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);",
-     "rank[n].score = l->radius / (dist > 0.1f ? dist : 0.1f);"),
+    (GLUE, "select: ignore fade", "rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+     "rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);"),
+    (GLUE, "select: near clamp", "rank[n].score = l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
+     "rank[n].score = l->radius * l->viewfade / (dist > 0.1f ? dist : 0.1f);"),
     (GLUE, "select: ties by index reversed", "	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;",
      "	return ((const rtlrank_t *)b)->light - ((const rtlrank_t *)a)->light;"),
     (GLUE, "select: drops uncounted", "		rtl_stat_dropped = n - max;\n", ""),
