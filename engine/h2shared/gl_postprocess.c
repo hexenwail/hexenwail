@@ -108,6 +108,10 @@ static GLuint	soft_depth_tex;
 static int	soft_depth_w, soft_depth_h;
 static GLenum	soft_depth_fmt;		/* internal format the texture was built with */
 static qboolean	soft_depth_valid;	/* captured successfully this frame */
+/* This frame's copy is one sample of a multisampled depth buffer, made for the
+ * coronas' occlusion test alone: right to a sample for a 16-tap fraction, not
+ * for the soft particles' per-pixel fade (#1304 L6). */
+static qboolean	soft_depth_resolved;
 
 /* FBO state — native res for 2D composite */
 static GLuint	pp_native_fbo;
@@ -3097,7 +3101,7 @@ static void PP_DeleteSoftDepth (void)
 	soft_depth_valid = false;
 }
 
-void GL_SoftDepth_Capture (void)
+void GL_SoftDepth_Capture (qboolean coronas)
 {
 	GLenum	fmt, attach, status;
 	GLuint	prev_draw = 0, prev_read = 0;
@@ -3105,19 +3109,33 @@ void GL_SoftDepth_Capture (void)
 	qboolean	packed;
 
 	soft_depth_valid = false;
+	soft_depth_resolved = false;
 	if (r_envmap)
 		return;
 
-	if (!r_softparticles.integer || !glBlitFramebuffer_fp || w <= 0 || h <= 0)
+	if ((!r_softparticles.integer && !coronas) ||
+	    !glBlitFramebuffer_fp || w <= 0 || h <= 0)
 		return;
 
 	/* MSAA scene: resolving a multisampled depth buffer down to one sample
 	 * is implementation-defined, so the snapshot would not reliably match
 	 * what the depth test actually compared against.  Skip and let sprites
 	 * keep the hard cut rather than fade against a guess.  Mirrors how
-	 * R_BuildHiZForNextFrame declines the same path. */
+	 * R_BuildHiZForNextFrame declines the same path.  The coronas still take
+	 * the copy: which sample it holds moves a 16-tap visible fraction by a
+	 * tap at an edge, and a light with none would never fade (#1304 L6).
+	 * SDL_GPU can only copy single-sampled depth, so leave the coronas
+	 * to their BSP trace there rather than request an unsupported blit. */
 	if (GL_GetSceneFBO () && pp_samples > 1)
-		return;
+	{
+		if (!coronas
+#ifdef USE_SDL_GPU
+		    || R_GPU ()
+#endif
+		   )
+			return;
+		soft_depth_resolved = true;
+	}
 
 	/* glBlitFramebuffer wants matching depth formats.  The scene FBO carries
 	 * packed depth/stencil; the default-framebuffer case mirrors the format
@@ -3195,6 +3213,11 @@ blit:
 }
 
 GLuint GL_SoftDepth_GetTex (void)
+{
+	return (soft_depth_valid && !soft_depth_resolved) ? soft_depth_tex : 0;
+}
+
+GLuint GL_CoronaDepth_GetTex (void)
 {
 	return soft_depth_valid ? soft_depth_tex : 0;
 }

@@ -141,15 +141,20 @@ qboolean GL_PostProcess_GetSceneSize (int *w, int *h);
 extern cvar_t r_softparticles;
 extern cvar_t r_softparticles_scale;
 
-/* Snapshot the opaque scene depth for this frame's soft-particle fade.  Call
- * after the last opaque draw and before any translucent one; a no-op when
- * r_softparticles is off or the scene is multisampled. */
-void GL_SoftDepth_Capture (void);
+/* Snapshot the opaque scene depth for this frame's soft-particle fade and
+ * corona occlusion.  Call after the last opaque draw and before any
+ * translucent one; a no-op when neither wants it, and for the soft particles
+ * when the scene is multisampled. */
+void GL_SoftDepth_Capture (qboolean coronas);
 
 /* The depth snapshot taken by GL_SoftDepth_Capture, or 0 when there isn't
  * one for this frame.  Sample it at gl_FragCoord.xy — it is the size of the
  * current render target. */
 GLuint GL_SoftDepth_GetTex (void);
+
+/* The same snapshot for gl_coronas.c's occlusion taps, which also take one
+ * sample of a multisampled scene's depth (#1304 L6); 0 when there is none. */
+GLuint GL_CoronaDepth_GetTex (void);
 
 /* OIT_OUTPUT macro for injection into translucent fragment shaders.
  * Replaces `out vec4 fragColor` with MRT outputs when OIT==1. */

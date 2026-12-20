@@ -71,6 +71,7 @@ glprogram_t	gl_shader_flat;
 glprogram_t	gl_shader_sky_layers;	/* two scrolling cloud layers (uhexen2-a5nn.4) */
 glprogram_t	gl_shader_sky_boxside;	/* one sky texture, UVs from the vertex */
 glprogram_t	gl_shader_sky_cubemap;	/* skybox as a cubemap, sampled by direction (uhexen2-ctk9) */
+glprogram_t	gl_shader_corona;	/* r_coronas flares (#1304 L6) */
 
 /* null fullbright texture: 1x1 black RGBA bound at unit 2 for world
  * surfaces whose diffuse texture has no fullbright pixels.  Lets
@@ -520,6 +521,10 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 	[RPROG_SKY_CUBEMAP] = { "sky_cubemap", RPROG_LINK_ATTRIBS, {
 		{ GLSL_VERT_HEADER, ssky_cube_vert, "ssky_cube.vert" },
 		{ GLSL_FRAG_HEADER, ssky_cube_frag, "ssky_cube.frag" } } },
+	/* gl_coronas.c's flares (#1304 L6) */
+	[RPROG_CORONA] = { "corona", RPROG_LINK_ATTRIBS, {
+		{ GLSL_VERT_HEADER, scorona_vert, "scorona.vert" },
+		{ GLSL_FRAG_HEADER, scorona_frag, "scorona.frag" } } },
 	/* gl_postprocess.c: PP_InitShader, OIT_InitShader */
 	[RPROG_POSTPROCESS] = { "postprocess", RPROG_LINK_PLAIN, {
 		{ PP_VERT_HEADER, spp_vert, "spp.vert" },
@@ -1108,6 +1113,7 @@ void GL_Shaders_Init (void)
 	GL_InitProgramSplit(&gl_shader_sky_layers, RPROG_SKY_LAYERS);
 	GL_InitProgramSplit(&gl_shader_sky_boxside, RPROG_SKY_BOXSIDE);
 	GL_InitProgramSplit(&gl_shader_sky_cubemap, RPROG_SKY_CUBEMAP);
+	GL_InitProgramSplit(&gl_shader_corona, RPROG_CORONA);
 
 	/* Create the 1x1 black sentinel texture used as u_texture2 in
 	 * gl_shader_world for surfaces with no fullbright pixels.  Sampled
@@ -1254,6 +1260,7 @@ void GL_Shaders_Shutdown (void)
 		&gl_shader_world_opaque,
 		&gl_shader_alias, &gl_shader_skeletal, &gl_shader_particle,
 		&gl_shader_sky_layers, &gl_shader_sky_boxside, &gl_shader_sky_cubemap,
+		&gl_shader_corona,
 		&gl_shader_particle_gpu.base,
 		&gl_shader_alias_np, &gl_shader_skeletal_np,
 		&gl_shader_world_oit, &gl_shader_alias_oit, &gl_shader_skeletal_oit,

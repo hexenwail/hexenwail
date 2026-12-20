@@ -107,12 +107,12 @@ int main (int argc, char **argv)
 		{
 			const rtlight_t *l = &lights[i];
 			printf ("L %d %s %.4f %.4f %.4f %.4f %.4f %d %d %.4f %.4f %.4f "
-				"%.4f %.4f %.4f %.5f %.4f %d %.4f\n",
+				"%.4f %.4f %.4f %.5f %.4f %d %.4f %.4f %.4f\n",
 				l->entnum, l->classname[0] ? l->classname : "-",
 				l->origin[0], l->origin[1], l->origin[2], l->light, l->radius,
 				l->style, l->flags, l->color[0], l->color[1], l->color[2],
 				l->spotdir[0], l->spotdir[1], l->spotdir[2], l->spotcos,
-				l->anglescale, l->formula, l->atten);
+				l->anglescale, l->formula, l->atten, l->corona, l->coronasize);
 		}
 	}
 	return 0;
@@ -120,7 +120,8 @@ int main (int argc, char **argv)
 """
 
 FIELDS = ["entnum", "classname", "ox", "oy", "oz", "light", "radius", "style", "flags",
-          "r", "g", "b", "sx", "sy", "sz", "spotcos", "anglescale", "formula", "atten"]
+          "r", "g", "b", "sx", "sy", "sz", "spotcos", "anglescale", "formula", "atten",
+          "corona", "coronasize"]
 WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr", "mg", "mb",
            "sunlight", "sr", "sg", "sb", "dx", "dy", "dz", "sas"]
 
@@ -212,6 +213,19 @@ def check_rules(exe):
     expect("light 0", L[1], light=300)
     expect("torch", L[2], light=200, r=1, g=1, b=1, flags=0)
     expect("world", w, n=4, numentities=7, overflow=0, flags=0)
+
+    # Don't mark invisible fill lights; explicit keys override class and flags.
+    expect("fill", L[0], corona=0)
+    expect("torch flare", L[2], corona=1, coronasize=.25)
+    _, flares = run_parse(exe, WORLD
+                          + ent(("classname", "light"), ("pflags", "3"))
+                          + ent(("classname", "light_globe"), ("pflags", "2"), ("_corona", "0"))
+                          + ent(("classname", "light"), ("_corona", ".6"), ("_coronasize", ".4"))
+                          + ent(("classname", "light"), ("_coronasize", ".2")))
+    expect("pflags requests a flare", flares[0], corona=1)
+    expect("explicit off wins", flares[1], corona=0)
+    expect("custom flare", flares[2], corona=.6, coronasize=.4)
+    expect("size alone is not a source", flares[3], corona=0)
 
     # light.exe's lightvalue quirk: an exact "light" wins, then the FIRST
     # other light* key; and the retail thunderstorm's wait / delay are

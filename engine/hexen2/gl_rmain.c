@@ -25,6 +25,7 @@
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
 #include "r_rtlights.h"
+#include "gl_coronas.h"	/* r_coronas (#1304 L6) */
 #include "r_dlightvis.h"
 #include "gl_ssao.h"
 #include "gl_pipeline.h"
@@ -6935,7 +6936,7 @@ static void R_Mirror (void)
 
 	/* Re-snapshot: the mirror view has its own opaque depth and its own
 	 * depth range, and R_SoftParticleParams reads both live.  uhexen2-mf9u. */
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 
 	R_SetDepthMask (false);
 
@@ -8642,9 +8643,8 @@ void R_RenderView (void)
 	R_DrawWaterSurfaces (WATER_PHASE_OPAQUE);
 
 	/* Last point at which the depth buffer holds opaque geometry only —
-	 * snapshot it for the soft-particle fade before translucency starts
-	 * layering onto it.  uhexen2-mf9u. */
-	GL_SoftDepth_Capture ();
+	 * snapshot it for soft sprites and coronas before translucency. */
+	GL_SoftDepth_Capture (R_Coronas_WantDepth ());
 
 	R_SetDepthMask (false);
 
@@ -8672,6 +8672,7 @@ void R_RenderView (void)
 
 	/* Additive glow flares render onto the resolved scene. */
 	R_DrawAllGlows();
+	R_DrawCoronas ();	/* r_coronas, #1304 L6 */
 
 	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_VM);
 
