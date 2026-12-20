@@ -1051,9 +1051,10 @@ The rules follow FTEQW; Ironwail does not read these lumps.
 Most compilers also write the normal 16-unit lightmap. The engine falls back
 to that one for any face whose BSPX lightmap it cannot use, for example a
 face more than 255 luxels across, or a lump of the wrong size, which the
-console reports. The 8-bit software renderer and the server always use the
-normal lightmap. A map compiled with `-novanilla` has no normal lightmap, so
-those faces have no light in the software renderer.
+console reports. The 8-bit software renderer and the server read `LMOFFSET`
+and `LMSTYLE` or `LMSTYLE16` on the normal 16-unit grid. For other scales
+or `DECOUPLED_LM` they use the original face lightmap, if present. A
+`-novanilla` map without that fallback leaves those faces unlit.
 
 `developer 1` prints how many faces used each kind when a map loads.
 `tools/bspx_light.py` writes these lumps into a map for testing.

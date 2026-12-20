@@ -332,3 +332,41 @@ void BSPX_FaceLightmap (const bspx_lmlumps_t *lm, long face, int lightofs, bspx_
 		}
 	}
 }
+
+static int BSPX_MonoFits (long long offset, long long area, const unsigned char *styles, long samples)
+{
+	int maps;
+
+	for (maps = 0; maps < 4 && styles[maps] != 255; maps++)
+		;
+	return maps && offset >= 0 && offset < samples && area * maps <= samples - offset;
+}
+
+unsigned char *BSPX_MonoSamples (const bspx_lmlumps_t *lm, long face, int lightofs,
+				unsigned char styles[4], const int extents[2],
+				unsigned char *data, long samples)
+{
+	long long area;
+
+	if (!data || extents[0] < 0 || extents[1] < 0)
+		return NULL;
+	area = (extents[0] / 16 + 1LL) * (extents[1] / 16 + 1LL);
+	/* Never pair a replacement style list with the original samples on
+	 * fallback. Decoupled lightmaps also have their own texture axes. */
+	if (!lm->decoupled && (lm->offsets || lm->styles) &&
+	    (!lm->shifts || lm->shifts[face] == 4))
+	{
+		bspx_facelm_t f;
+
+		BSPX_FaceLightmap (lm, face, lightofs, &f);
+		if (f.lightofs == -1)
+			return NULL;
+		if (BSPX_MonoFits (f.lightofs, area, f.hasstyles ? f.styles : styles, samples))
+		{
+			if (f.hasstyles)
+				memcpy (styles, f.styles, sizeof(f.styles));
+			return data + f.lightofs;
+		}
+	}
+	return BSPX_MonoFits (lightofs, area, styles, samples) ? data + lightofs : NULL;
+}

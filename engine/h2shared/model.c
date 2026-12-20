@@ -565,6 +565,7 @@ static byte	*mod_base;
 /* The BSPX directory of the BSP being loaded (#1304 L4): points into the
  * load buffer, so it lives only as long as Mod_LoadBrushModel does. */
 static bspx_t	mod_bspx;
+static long	mod_lightsamples;
 
 
 /*
@@ -887,6 +888,7 @@ Mod_LoadLighting
 */
 static void Mod_LoadLighting (lump_t *l)
 {
+	mod_lightsamples = l->filelen;
 	if (!l->filelen)
 	{
 		/* light -novanilla writes no white lump, only BSPX lighting
@@ -900,6 +902,7 @@ static void Mod_LoadLighting (lump_t *l)
 
 		if (n > 0)
 		{
+			mod_lightsamples = n;
 			loadmodel->lightdata = (byte *) Hunk_AllocName (n, "light");
 			if (rgb)
 				BSPX_RGBToMono (rgb, loadmodel->lightdata, n);
@@ -1272,7 +1275,8 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 {
 	dface2_t	*in;
 	msurface_t	*out;
-	int			i, count, surfnum;
+	bspx_lmlumps_t	lm;
+	int			count, surfnum;
 	int			planenum, side;
 
 	in = (dface2_t *)(mod_base + l->fileofs);
@@ -1283,6 +1287,7 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 
 	loadmodel->surfaces = out;
 	loadmodel->numsurfaces = count;
+	BSPX_LightmapLumps (&mod_bspx, count, &lm);
 
 	for (surfnum = 0; surfnum < count; surfnum++, in++, out++)
 	{
@@ -1301,18 +1306,9 @@ static void Mod_LoadFaces_BSP2(lump_t *l)
 
 		CalcSurfaceExtents (out);
 
-	// lighting info
-		for (i = 0; i < MAXLIGHTMAPS; i++)
-			out->styles[i] = in->styles[i];
-		i = LittleLong(in->lightofs);
-		if (i == -1)
-		{
-			out->samples = NULL;
-		}
-		else
-		{
-				out->samples = loadmodel->lightdata + i;
-		}
+		memcpy (out->styles, in->styles, sizeof(out->styles));
+		out->samples = BSPX_MonoSamples (&lm, surfnum, LittleLong(in->lightofs),
+				out->styles, out->extents, loadmodel->lightdata, mod_lightsamples);
 
 	// set the drawing flags flag
 		Mod_SetDrawingFlags(out);
@@ -1324,7 +1320,8 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 {
 	dface_t		*in;
 	msurface_t	*out;
-	int			i, count, surfnum;
+	bspx_lmlumps_t	lm;
+	int			count, surfnum;
 	int			planenum, side;
 
 	in = (dface_t *)(mod_base + l->fileofs);
@@ -1335,6 +1332,7 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 
 	loadmodel->surfaces = out;
 	loadmodel->numsurfaces = count;
+	BSPX_LightmapLumps (&mod_bspx, count, &lm);
 
 	for (surfnum = 0; surfnum < count; surfnum++, in++, out++)
 	{
@@ -1353,18 +1351,9 @@ static void Mod_LoadFaces_V29 (lump_t *l)
 
 		CalcSurfaceExtents (out);
 
-	// lighting info
-		for (i = 0; i < MAXLIGHTMAPS; i++)
-			out->styles[i] = in->styles[i];
-		i = LittleLong(in->lightofs);
-		if (i == -1)
-		{
-			out->samples = NULL;
-		}
-		else
-		{
-				out->samples = loadmodel->lightdata + i;
-		}
+		memcpy (out->styles, in->styles, sizeof(out->styles));
+		out->samples = BSPX_MonoSamples (&lm, surfnum, LittleLong(in->lightofs),
+				out->styles, out->extents, loadmodel->lightdata, mod_lightsamples);
 
 	// set the drawing flags flag
 		Mod_SetDrawingFlags(out);

@@ -121,6 +121,43 @@ static unsigned rd (FILE *f)
 	return b[0] | (b[1] << 8) | (b[2] << 16) | ((unsigned) b[3] << 24);
 }
 
+static void mono_faces (void)
+{
+	unsigned char data[16] = {0}, styles[4] = {0, 255, 255, 255};
+	unsigned char offsets[4] = {4, 0, 0, 0}, shift = 4;
+	unsigned char ids[] = {7, 0, 12, 0, 255, 255};
+	const int extents[] = {32, 16}; /* 3 x 2 samples per style */
+	bspx_lmlumps_t lm = {0};
+
+	lm.offsets = offsets;
+	lm.styles = ids;
+	lm.stylebytes = 2;
+	lm.stylesperface = 3;
+	/* No native offset: the replacement ends exactly at the lump end. */
+	if (BSPX_MonoSamples (&lm, 0, -1, styles, extents, data, 16) != data + 4 ||
+	    styles[0] != 7 || styles[1] != 12 || styles[2] != 255)
+		exit (10);
+	styles[0] = 0;
+	styles[1] = 255;
+	lm.shifts = &shift;
+	if (BSPX_MonoSamples (&lm, 0, 2, styles, extents, data, 15) != data + 2 ||
+	    styles[0] != 0 || styles[1] != 255)
+		exit (11);
+	shift = 3;
+	if (BSPX_MonoSamples (&lm, 0, 2, styles, extents, data, 16) != data + 2 ||
+	    BSPX_MonoSamples (&lm, 0, -1, styles, extents, data, 16))
+		exit (12);
+	shift = 4;
+	lm.decoupled = data;
+	if (BSPX_MonoSamples (&lm, 0, 11, styles, extents, data, 16) ||
+	    BSPX_MonoSamples (&lm, 0, 10, styles, extents, data, 16) != data + 10)
+		exit (13);
+	lm.decoupled = NULL;
+	memset (offsets, 255, sizeof(offsets));
+	if (BSPX_MonoSamples (&lm, 0, 2, styles, extents, data, 16))
+		exit (14);
+}
+
 /* cases: count, then per case the face count, the file size and the file.
  * Per case: the mask, which lumps survived, and for a face count up to 64
  * what each face gets, its own lightofs being 1000 + its number. */
@@ -130,6 +167,7 @@ int main (int argc, char **argv)
 	unsigned	n = rd (f), c;
 
 	(void) argc;
+	mono_faces ();
 	for (c = 0; c < n; c++)
 	{
 		long	numfaces = (long) rd (f), size = (long) rd (f), face;

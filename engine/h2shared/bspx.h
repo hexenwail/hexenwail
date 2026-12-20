@@ -135,4 +135,10 @@ typedef struct
  * the styles before it are where they would be either way. */
 void BSPX_FaceLightmap (const bspx_lmlumps_t *lm, long face, int lightofs, bspx_facelm_t *out);
 
+/* Software and server light queries use the original 16-unit grid. styles
+ * starts with the face's own styles and changes only with a usable override. */
+unsigned char *BSPX_MonoSamples (const bspx_lmlumps_t *lm, long face, int lightofs,
+				unsigned char styles[4], const int extents[2],
+				unsigned char *data, long samples);
+
 #endif	/* BSPX_H */
