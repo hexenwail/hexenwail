@@ -488,6 +488,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			      RTL_CORONA_SIZE, 0, 1, 1, 2};
 	float	fov = 0;
 	char	token[RTL_TOKEN], *end;
+	rtl_name_t span;
 	int	i;
 
 	row += strspn (row, " \t");
@@ -497,8 +498,8 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		l->flags |= RTL_NOSHADOW;
 		row++;
 	}
-	row = RTL_Token (row, token, NULL);
-	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token, NULL))
+	row = RTL_Token (row, token, &span);
+	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token, &span))
 	{
 		/* FTE can append options directly after style or roll, including
 		 * flags we don't render before a cone or fade. Match known keys:
@@ -513,6 +514,8 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			break;
 		if (i == CUBE)
 			continue;
+		if (span.len >= sizeof(token))
+			return 0;
 		v[i] = strtof (token, &end);
 		if (end == token || *end || !RTL_Finite (v[i]) || fabsf (v[i]) > 1e7f)
 			return 0;
@@ -534,19 +537,21 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	l->corona = fmaxf (0, v[CORONA]);
 	l->coronasize = fmaxf (0, v[SIZE]);
 	/* FTE's AngleVectors pitch is positive down, unlike a compiler mangle. */
-	for (; row; row = RTL_Token (row, token, NULL))
+	for (; row; row = RTL_Token (row, token, &span))
 	{
 		if (!strncmp (token, "fov=", 4))
 		{
 			fov = strtof (token + 4, &end);
-			if (end == token + 4 || *end || !RTL_Finite (fov) || fov < 0 || fov >= 180)
+			if (span.len >= sizeof(token) || end == token + 4 || *end ||
+			    !RTL_Finite (fov) || fov < 0 || fov >= 180)
 				return 0;
 		}
 		else if (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8))
 		{
 			float	dist = strtof (token + 8, &end);
 
-			if (end == token + 8 || *end || !RTL_Finite (dist) || dist < 0)
+			if (span.len >= sizeof(token) || end == token + 8 || *end ||
+			    !RTL_Finite (dist) || dist < 0)
 				return 0;
 			if (!strncmp (token, "fademin=", 8))
 				l->fademin = dist;

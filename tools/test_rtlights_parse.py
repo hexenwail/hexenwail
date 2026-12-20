@@ -285,6 +285,15 @@ def check_rules(exe):
     expect("quote in comment is harmless", lights[0], entnum=3, radius=120)
     w, lights = run_parse(exe, '1 2 3 "42', "file")
     expect("truncated radius keeps entity fallback", lights[0], light=99)
+    radius = "0" * 1021 + "80"
+    w, lights = run_parse(exe, "1 2 3 " + radius, "file")
+    expect("largest complete radius token", lights[0], radius=80)
+    rows = ['1 2 3 ' + radius + 'x',
+            '1 2 3 80 1 1 1 0 "fov=' + '0' * 1017 + '45x"',
+            '1 2 3 80 1 1 1 0 fademax=' + '0' * 1013 + '90x']
+    w, lights = run_parse(exe, "\n".join(rows), "file")
+    expect("numeric suffixes beyond token buffer", w, badrows=3, firstbad=1)
+    expect("oversized numbers preserve BSP fallback", lights[0], light=99)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
     _, cones = run_parse(exe, row + '45 fov=0\n' + row + '0 fov=60', "file")
     expect("last fov clears cone", cones[0], flags=COLORED, spotcos=0, sx=0, sy=0, sz=0)
