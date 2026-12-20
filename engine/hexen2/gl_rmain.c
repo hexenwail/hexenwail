@@ -578,6 +578,10 @@ cvar_t	r_gloss_exponent = {"r_gloss_exponent", "16", CVAR_ARCHIVE};
  * FTEQW's and DarkPlaces' default, in texture repeats. */
 cvar_t	r_offsetmapping = {"r_offsetmapping", "0", CVAR_ARCHIVE};
 cvar_t	r_offsetmapping_scale = {"r_offsetmapping_scale", "0.04", CVAR_ARCHIVE};
+/* Deluxemaps (#1304 L3): light the normal and gloss maps from the direction
+ * the map's compiler baked beside its lightmap, where it baked one.  FTEQW's
+ * name.  0 is the fixed direction every map without one gets. */
+cvar_t	r_deluxemapping = {"r_deluxemapping", "1", CVAR_ARCHIVE};
 
 cvar_t	gl_clear = {"gl_clear", "1", CVAR_NONE};
 cvar_t	gl_cull = {"gl_cull", "1", CVAR_NONE};

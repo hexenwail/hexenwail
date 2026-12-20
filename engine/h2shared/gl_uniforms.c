@@ -566,9 +566,9 @@ qboolean R_SetWorldShiny (const float *shiny4, float rusty)
 	return changed;
 }
 
-void R_SetWorldLMStyles (float on, float shift)
+void R_SetWorldLMStyles (float on, float shift, float deluxe)
 {
-	RU_Set4 (worldframe.lmstyles, on, shift, 0.0f, 0.0f);
+	RU_Set4 (worldframe.lmstyles, on, shift, deluxe, 0.0f);
 }
 
 void R_SetWorldRTWorld (float on, float lmscale, const float *minlight3)

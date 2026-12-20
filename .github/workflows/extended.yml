@@ -402,6 +402,9 @@ jobs:
       - name: BSPX lightmap scale (LMSHIFT, DECOUPLED_LM) reads and draws as FTEQW does
         run: python3 tools/test_bspx_lightmaps.py
 
+      - name: Deluxemaps (.lux, .dlit, LIGHTINGDIR) light the normal maps as FTEQW does
+        run: python3 tools/test_deluxemaps.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

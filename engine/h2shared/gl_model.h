@@ -866,6 +866,9 @@ typedef struct qmodel_s
 
 	byte		*visdata;
 	byte		*lightdata;
+	/* The light direction of every sample in lightdata, three bytes each at
+	 * the same index (a .lux, .dlit or BSPX LIGHTINGDIR, #1304 L3), or NULL. */
+	byte		*deluxdata;
 	char		*entities;
 
 //

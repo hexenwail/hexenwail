@@ -432,9 +432,10 @@ for st, inc in WS.items():
     desk = "".join(gles_desk_blocks(code))
     tex = re.findall(r"FRAG_TEX\((\d+)\) uniform (?:highp )?(\w+) (\w+);", code)
     # Optional TextEff samplers follow the last common sampler.
-    # So do the sun's cascades (world stages, desktop), after those.
+    # So do the sun's cascades (world stages, desktop), after those, and the
+    # deluxemap (world stages, #1304 L3) after them.
     tex = [t for t in tex if t[2] not in ("u_shinytex", "u_rustytex", "u_chrometex", "u_watertex",
-                                          "u_envmap", "u_sunshadowmap")]
+                                          "u_envmap", "u_sunshadowmap", "u_deluxemap")]
     if not tex or tex[-1][1:] != ("samplerCubeArrayShadow", "u_dlshadowmap"):
         errors.append(f"{st}: u_dlshadowmap must be the last plain sampler (FRAG_TEX before oit.inc's)")
     if "uniform highp samplerCubeArrayShadow u_dlshadowmap;" not in desk:

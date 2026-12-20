@@ -30,6 +30,7 @@ typedef struct glprogram_s {
 	GLint	u_texture3;	/* normal-map sampler for world (uhexen2-mfql) */
 	GLint	u_texture4;	/* gloss-map sampler for world (uhexen2-mfql) */
 	GLint	u_lmlayer1, u_lmlayer2, u_lmlayer3;	/* lightstyle layer atlases, units LMSTYLE_TMU.. (#439) */
+	GLint	u_deluxemap;	/* deluxemap atlas, unit DELUXEMAP_TMU; world programs (#1304 L3) */
 	/* MBOIT moment-target samplers, OIT programs only (#87); the mode
 	 * switches beside them are OitFrag members since #450 W3. */
 	GLint	u_mboit_b0, u_mboit_mom, u_mboit_b0_ms, u_mboit_mom_ms;
@@ -64,6 +65,8 @@ typedef struct glprogram_s {
  * separate from the TextEff chrome sampler at unit 16. */
 /* GPU lightstyle layer atlases (gl_rsurf.c, #439): units 6, 7, 8. */
 #define LMSTYLE_TMU		6
+/* The deluxemap atlas (gl_rsurf.c, #1304 L3), laid out as the lightmap atlas. */
+#define DELUXEMAP_TMU		20
 #define MBOIT_TMU_B0		12
 #define MBOIT_TMU_MOM		13
 #define MBOIT_TMU_B0_MS		14

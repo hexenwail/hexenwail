@@ -108,6 +108,20 @@ FRAG_TEX(12) uniform highp sampler2DArrayShadow u_sunshadowmap;
 FRAG_TEX(11) uniform highp sampler2DArrayShadow u_sunshadowmap;
 #endif
 #endif
+/* The deluxemap atlas (#1304 L3; material.inc WorldLightDir), unit
+ * DELUXEMAP_TMU, both tiers.  After every other sampler, so theirs keep their
+ * numbers, and never in an OIT twin: those already use SDL_GPU's 16 sampler
+ * slots, so a translucent wall keeps the fixed direction. */
+#ifndef OIT
+#define DELUXEMAP
+#if defined(TEXEFF)
+FRAG_TEX(14) uniform sampler2D u_deluxemap;
+#elif defined(WATER_REFLECTION)
+FRAG_TEX(13) uniform sampler2D u_deluxemap;
+#else
+FRAG_TEX(12) uniform sampler2D u_deluxemap;
+#endif
+#endif
 #ifdef OIT
 #if defined(WATER_REFLECTION) || defined(SUNSHADOW)
 #define OIT_TEX0 12
@@ -133,8 +147,21 @@ FRAG_OUT(0) out vec4 fragColor;
 #include "waterreflect.inc"
 #endif
 #ifndef GL_ES
-/* One past the samplers and u_lightgrid's storage texture */
+/* One past the samplers and u_lightgrid's storage texture.  With SUNSHADOW
+ * and without OIT the deluxemap is one more sampler: the OIT twins, which
+ * have none, count theirs through OIT_TEX_COUNT from the shorter numbers. */
 #ifdef SUNSHADOW
+#ifdef DELUXEMAP
+#ifdef WATER_REFLECTION
+#define LIGHTGRID_SSBO_SLOT 15
+#else
+#ifdef TEXEFF
+#define LIGHTGRID_SSBO_SLOT 16
+#else
+#define LIGHTGRID_SSBO_SLOT 14
+#endif
+#endif
+#else
 #ifdef WATER_REFLECTION
 #define LIGHTGRID_SSBO_SLOT 14
 #else
@@ -142,6 +169,7 @@ FRAG_OUT(0) out vec4 fragColor;
 #define LIGHTGRID_SSBO_SLOT 15
 #else
 #define LIGHTGRID_SSBO_SLOT 13
+#endif
 #endif
 #endif
 #else
@@ -307,8 +335,18 @@ void main() {
 #endif
     if ((u_material.x > 0.0 || u_material.y > 0.0) &&
         (!useORM || max(u_lightdebug.x, u_lightdebug.y) < 0.5)) {
-        highp vec4 m = MaterialShade(u_texture3, u_texture4, uv, suv,
-                                     v_eyepos, u_material, useORM, tex.rgb);
+        /* The deluxemap's direction (#1304 L3), or the fixed one through
+         * its own call: material.inc WorldLightDir says why. */
+        highp vec4 m;
+#ifdef DELUXEMAP
+        if (u_deluxe > 0.5)
+            m = MaterialShadeLt(u_texture3, u_texture4, uv, suv, v_eyepos,
+                                WorldLightDir(u_deluxemap, lmuv, useORM),
+                                u_material, useORM, tex.rgb);
+        else
+#endif
+            m = MaterialShade(u_texture3, u_texture4, uv, suv,
+                              v_eyepos, u_material, useORM, tex.rgb);
         /* Weight the highlight by the lightmap BEFORE the relief term is
          * folded into it.  Relief redistributes the light that is already
          * arriving; applying it to the specular as well would count it twice

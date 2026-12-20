@@ -125,7 +125,7 @@ if ("    l *= u_lmstyles.y;\n    return vec4(l / max(1.0, max(l.r, max(l.g, l.b)
     errors.append("LMStyles must apply the CPU shift factor and scale the sum under 1 as a whole (#1310)")
 fs = rs[rs.index("void R_LightStyles_FrameSetup (void)"):]
 fs = fs[:fs.index("\n}\n")]
-if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f);" not in fs:
+if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f,\n\t\t\t    deluxe ? 1.0f : 0.0f);" not in fs:  # z: the deluxemap (#1304 L3)
     errors.append("R_LightStyles_FrameSetup must record the mode and the CPU shift factor for the world draws")
 
 if not re.search(r"R_LightCluster_BindForAlias \(\);[^\n]*\n(?:\s*/\*.*?\*/\s*\n)?\s*R_LightStyles_FrameSetup \(\);", rm, re.S):

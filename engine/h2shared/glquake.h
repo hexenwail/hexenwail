@@ -520,6 +520,7 @@ extern	cvar_t	r_gloss_intensity;
 extern	cvar_t	r_gloss_exponent;
 extern	cvar_t	r_offsetmapping;		/* 0 off, 1 offset, 2 relief (#1304 M1) */
 extern	cvar_t	r_offsetmapping_scale;
+extern	cvar_t	r_deluxemapping;		/* deluxemaps, where the map has one (#1304 L3) */
 
 /* Set on map load, video restart or first streamed material. */
 extern	qboolean gl_materialmaps_present;

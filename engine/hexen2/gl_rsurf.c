@@ -125,6 +125,11 @@ int	rprof_lm_pages_uploaded;
 static qboolean	lm_gpu_styles;
 static GLuint	lm_style_layers[3];
 static void LM_DeleteStyleLayers (void);
+/* Deluxemaps (#1304 L3): one more atlas at the lightmap atlas's UVs, holding
+ * each luxel's light direction (LM_BuildDeluxemap).  0 when no model of the
+ * map came with a deluxemap, or the atlas is off. */
+static GLuint	lm_deluxe_texture;
+static void LM_DeleteDeluxemap (void);
 static void LM_RebuildSurfaces (void);
 void R_RebuildAllLightmaps (void);
 
@@ -3774,6 +3779,7 @@ void R_FreeWorldVBO (void)
 	if (world_index_data) { free(world_index_data); world_index_data = NULL; }
 	if (lm_atlas_texture) { R_DeleteTextures (1, &lm_atlas_texture); lm_atlas_texture = 0; }
 	LM_DeleteStyleLayers ();
+	LM_DeleteDeluxemap ();
 	lm_atlas_enabled = false;
 	world_num_verts = 0;
 	world_num_indices = 0;
@@ -4673,6 +4679,191 @@ static qboolean LM_BuildStyleLayers (void)
 	return true;
 }
 
+/*
+==================
+Deluxemaps: the direction atlas  (GitHub #1304 L3)
+==================
+*/
+static void LM_DeleteDeluxemap (void)
+{
+	if (lm_deluxe_texture)
+	{
+		R_DeleteTextures (1, &lm_deluxe_texture);
+		lm_deluxe_texture = 0;
+		R_ResetTextureBindings ();
+	}
+}
+
+/* A surface's light directions, at 1x, into a block that has the LM_GUTTER
+ * border around it, then the gutter: what material.inc WorldLightDir reads.
+ * `dir` is the surface's first direction in its model's deluxdata, or NULL.
+ *
+ * One direction per luxel, as FTEQW's Surf_BuildDeluxMap makes it: the sum of
+ * every style's direction weighted by that style's sample brightness, then
+ * normalised, so the light that dominates a luxel decides where it comes
+ * from.  Each style counts at full value -- the atlas is built once, at load,
+ * and an animated style does not swing the direction as it flickers.  ericw's
+ * byte is (x + 1) * 128, so 128 is zero (FTEQW subtracts 127).  ericw's frame
+ * is the texture's s axis, its t axis negated and the face normal; the
+ * shader's is u, v and the normal, so y changes sign here, and nowhere else.
+ * A luxel no light reaches points straight out of the face, as ericw writes
+ * it.  rgb is the direction as (d + 1) / 2; alpha 255 says the face has one,
+ * 0 that it has none (no samples, or no deluxemap) and keeps the fixed one. */
+static void LM_BuildDeluxemapBlock (const msurface_t *surf, const byte *dir, byte *block, int stride)
+{
+	const int	smax = SURF_LMWIDTH (surf);
+	const int	tmax = SURF_LMHEIGHT (surf);
+	const size_t	size = (size_t)smax * tmax;
+	const byte	*lm = dir ? surf->samples : NULL;
+	byte		*dest;
+	int		i, j, k, map, sum[3];
+	float		v[3], len;
+
+	for (i = 0; i < tmax; i++)
+	{
+		dest = block + (size_t)i * stride;
+		for (j = 0; j < smax; j++, dest += 4)
+		{
+			const size_t	n = (size_t)i * smax + j;
+
+			if (!lm)
+			{
+				dest[0] = dest[1] = 128;
+				dest[2] = 255;
+				dest[3] = 0;
+				continue;
+			}
+			sum[0] = sum[1] = sum[2] = 0;
+			for (map = 0; map < MAXLIGHTMAPS && surf->styles[map] != 255; map++)
+			{
+				const byte	*s = lm + (map * size + n) * 3;
+				const byte	*d = dir + (map * size + n) * 3;
+				const int	w = s[0] + s[1] + s[2];
+
+				for (k = 0; k < 3; k++)
+					sum[k] += w * (d[k] - 128);
+			}
+			v[0] = (float) sum[0];
+			v[1] = (float) -sum[1];
+			v[2] = (float) sum[2];
+			len = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+			if (len > 0.0f)
+			{
+				len = 1.0f / sqrtf (len);
+				for (k = 0; k < 3; k++)
+					v[k] *= len;
+			}
+			else
+			{
+				v[0] = v[1] = 0.0f;
+				v[2] = 1.0f;
+			}
+			for (k = 0; k < 3; k++)
+			{
+				int	b = (int) floorf ((v[k] + 1.0f) * 127.5f + 0.5f);
+
+				dest[k] = (byte) (b < 0 ? 0 : b > 255 ? 255 : b);
+			}
+			dest[3] = 255;
+		}
+	}
+	LM_FillGutter (block, stride, smax, tmax);
+}
+
+/* After the lightmap atlas is stitched: compose the direction atlas in client
+ * memory, every surface at its own atlas rect, and upload it whole, as
+ * LM_BuildStyleLayers does its layers and for the same reason.  Nothing to
+ * build when no model of the map has a deluxemap: then the world programs
+ * never read it and draw exactly as without this. */
+static void LM_BuildDeluxemap (void)
+{
+	static byte	blockbuf[BLOCK_WIDTH * BLOCK_HEIGHT * 4];
+	const size_t	stride = (size_t)LM_ATLAS_WIDTH * 4;
+	size_t		atlas_size, n;
+	byte		*layer;
+	int		i, j, row, faces = 0;
+	qboolean	any = false, outside = false;
+	qmodel_t	*m;
+
+	LM_DeleteDeluxemap ();
+	for (j = 1; j < MAX_MODELS && cl.model_precache[j]; j++)
+	{
+		m = cl.model_precache[j];
+		if (m->name[0] != '*' && m->type == mod_brush && m->deluxdata)
+			any = true;
+	}
+	if (!any || !lm_atlas_texture || lm_atlas_height <= 0)
+		return;
+
+	atlas_size = stride * lm_atlas_height;
+	layer = (byte *) malloc (atlas_size);
+	if (!layer)
+		return;
+	for (n = 0; n < atlas_size; n += 4)
+	{
+		layer[n] = layer[n + 1] = 128;
+		layer[n + 2] = 255;
+		layer[n + 3] = 0;
+	}
+	for (j = 1; j < MAX_MODELS; j++)
+	{
+		m = cl.model_precache[j];
+		if (!m)
+			break;
+		if (m->name[0] == '*' || m->type != mod_brush)
+			continue;
+		for (i = 0; i < m->numsurfaces; i++)
+		{
+			const msurface_t *surf = m->surfaces + i;
+			const int	smax = SURF_LMWIDTH (surf);
+			const int	tmax = SURF_LMHEIGHT (surf);
+			const int	w = smax + LM_GUTTER * 2, h = tmax + LM_GUTTER * 2;
+			const int	page = surf->lightmaptexturenum;
+			const int	x0 = (page % LM_ATLAS_COLS) * BLOCK_WIDTH + surf->light_s - LM_GUTTER;
+			const int	y0 = (page / LM_ATLAS_COLS) * BLOCK_HEIGHT + surf->light_t - LM_GUTTER;
+			const byte	*dir;
+
+			if (surf->flags & SURF_DRAWTILED)
+				continue;
+			if (x0 < 0 || y0 < 0 || x0 + w > LM_ATLAS_WIDTH || y0 + h > lm_atlas_height)
+			{
+				outside = true;
+				continue;
+			}
+			/* deluxdata is indexed as lightdata and exactly as long
+			 * (Mod_LoadDeluxemap), and the face loader kept samples
+			 * inside lightdata, so dir is inside deluxdata. */
+			dir = (m->deluxdata && surf->samples) ?
+				m->deluxdata + (surf->samples - m->lightdata) : NULL;
+			if (dir)
+				faces++;
+			LM_BuildDeluxemapBlock (surf, dir, blockbuf + ((size_t)LM_GUTTER * w + LM_GUTTER) * 4, w * 4);
+			for (row = 0; row < h; row++)
+				memcpy (layer + (size_t)(y0 + row) * stride + (size_t)x0 * 4,
+					blockbuf + (size_t)row * w * 4, (size_t)w * 4);
+		}
+	}
+
+	while (glGetError_fp () != GL_NO_ERROR)
+		;
+	R_GenTextures (1, &lm_deluxe_texture);
+	R_BindTextureSlot (0, lm_deluxe_texture);
+	R_TexSetFilter (GL_TEXTURE_2D, lm_deluxe_texture, GL_LINEAR, GL_LINEAR);
+	R_TexSetWrap (GL_TEXTURE_2D, lm_deluxe_texture, GL_CLAMP_TO_EDGE);
+	R_TexImage2D (GL_TEXTURE_2D, lm_deluxe_texture, 0, lightmap_internalformat,
+			 LM_ATLAS_WIDTH, lm_atlas_height,
+			 GL_RGBA, GL_UNSIGNED_BYTE, layer);
+	free (layer);
+	R_ResetTextureBindings ();
+	if (glGetError_fp () != GL_NO_ERROR || outside)
+	{
+		Con_Printf ("Deluxemap: the driver rejected the direction atlas\n");
+		LM_DeleteDeluxemap ();
+		return;
+	}
+	Con_DPrintf ("Deluxemap atlas: %d faces carry a light direction\n", faces);
+}
+
 /* After lightmaps[] and the atlas are built in the current mode: make the
  * layers match it.  If the GPU path cannot get its layers, fall back to the
  * CPU mode for good (until the next map), rebuilding what was just built. */
@@ -4709,7 +4900,7 @@ static void LM_SettleStyleLayers (void)
  * by 7. */
 void R_LightStyles_FrameSetup (void)
 {
-	qboolean	want;
+	qboolean	want, deluxe;
 	int		i;
 
 	want = LM_GpuStylesWanted () && lm_atlas_texture != 0;
@@ -4725,7 +4916,13 @@ void R_LightStyles_FrameSetup (void)
 		for (i = 0; i < 3; i++)
 			R_BindTextureSlot (LMSTYLE_TMU + i, lm_style_layers[i]);
 	}
-	R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f);
+	/* The deluxemap shares the atlas's UVs, so it is read only while the
+	 * atlas is what the world samples (#1304 L3). */
+	deluxe = lm_deluxe_texture && lm_atlas_texture && r_deluxemapping.integer;
+	if (deluxe)
+		R_BindTextureSlot (DELUXEMAP_TMU, lm_deluxe_texture);
+	R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f,
+			    deluxe ? 1.0f : 0.0f);
 }
 
 /*
@@ -4846,9 +5043,15 @@ void GL_BuildLightmaps (void)
 		atlas_ok = LM_StitchAtlas ();
 	}
 	if (atlas_ok)
+	{
 		LM_SettleStyleLayers ();
+		LM_BuildDeluxemap ();
+	}
 	else
+	{
 		LM_DeleteStyleLayers ();
+		LM_DeleteDeluxemap ();
+	}
 	if (!atlas_ok)
 	{
 		/* Drop the texture as well as the flag: a name left non-zero is
