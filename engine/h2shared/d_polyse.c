@@ -1397,8 +1397,11 @@ static void D_PolysetCalcGradients (int skin_width)
 
 	t0 = r_p0[5] - r_p2[5];
 	t1 = r_p1[5] - r_p2[5];
-	r_zistepx = (int)((t1 * p01_minus_p21 - t0 * p11_minus_p21) * xstepdenominv);
-	r_zistepy = (int)((t1 * p00_minus_p20 - t0 * p10_minus_p20) * ystepdenominv);
+	/* A thin triangle can have gradients outside signed 32-bit range
+	 * even when all samples fit. Truncate before taking the low bits
+	 * used by the wrapping fixed-point edge and span steps. */
+	r_zistepx = (int)(int64_t)((t1 * p01_minus_p21 - t0 * p11_minus_p21) * xstepdenominv);
+	r_zistepy = (int)(int64_t)((t1 * p00_minus_p20 - t0 * p10_minus_p20) * ystepdenominv);
 
 //	a_sstepxfrac = r_sstepx << 16;	// was #if id386 code
 //	a_tstepxfrac = r_tstepx << 16;	// was #if id386 code

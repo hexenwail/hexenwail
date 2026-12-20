@@ -803,6 +803,17 @@ int main (void)
 		r_affinetridesc.pfinalverts = verts;
 		D_PolysetDraw ();
 		assert (pixels[1][12] == TRANSLATED && depth[1][12] == 7168);
+
+		/* Three columns per row pushes the vertical gradient out of
+		 * range in either direction. The midpoint depth still fits. */
+		verts[1].v[0] = 17;
+		verts[2].v[0] = 16;
+		D_PolysetDraw ();
+		assert (pixels[1][13] == TRANSLATED && depth[1][13] == 7168);
+		verts[1].v[5] = 6 << 27;
+		verts[2].v[5] = 15 << 27;
+		D_PolysetDraw ();
+		assert (depth[1][13] == 16384);
 	}
 
 	/* Recursive subdivision draws the original vertices separately. */
