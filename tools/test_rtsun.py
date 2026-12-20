@@ -94,7 +94,8 @@ def build_run(cc, td, name, prog, stdin="", lang="c"):
     src, exe = Path(td) / (name + (".cpp" if lang == "c++" else ".c")), Path(td) / name
     src.write_text(prog)
     std = "-std=c++11" if lang == "c++" else "-std=gnu99"
-    r = subprocess.run([cc, std, "-O1", "-w", "-o", str(exe), str(src), "-lm"], capture_output=True, text=True)
+    opt = ["-O2", "-ffast-math"] if name == "sun" else ["-O1"]
+    r = subprocess.run([cc, std, *opt, "-w", "-o", str(exe), str(src), "-lm"], capture_output=True, text=True)
     if r.returncode:
         raise Fail("does not build (%s):\n%s" % (name, r.stderr[-1500:]))
     r = subprocess.run([str(exe)], input=stdin, capture_output=True, text=True, timeout=60)
@@ -373,6 +374,13 @@ int main (void)
 {
 	char buf[128];
 	float L[3], C[3], as;
+	float distance, diagonal;
+	while (scanf ("%f %f", &distance, &diagonal) == 2)
+	{
+		if (diagonal < 0)
+			break;
+		printf ("%g\n", SUN_Distance (distance, diagonal));
+	}
 	int n;
 	while (scanf ("%d %d %d %f %f %f %f %f %f %f %f %d %127[^\n]", &shading, &rtl_world.flags,
 		      &d_lightstylevalue[0], &rtl_world.sunlight, &rtl_world.sun_dir[0], &rtl_world.sun_dir[1],
@@ -397,7 +405,11 @@ def check_sun(cc, td):
     rtw = re.search(r"typedef struct \{[^{}]*\} rtworld_t;", hdr)
     if not rtw:
         raise Fail("r_rtlights.h: no rtworld_t")
-    prog = (SUN_PRE + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") +
+    mathlib = read("engine/h2shared/mathlib.h")
+    finite_check = mathlib[mathlib.index("#define\tnanmask"):mathlib.index("int Q_isnan")]
+    prog = (SUN_PRE + finite_check + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") +
+            define(TEXTS[SH], "SUN_NEAR") +
+            c_function(TEXTS[SH], "static float SUN_Distance (float requested, float diagonal)") +
             define(hdr, "RTL_MAX_SUBMODELS") + rtw.group(0) +
             "\nstatic rtworld_t rtl_world;\n" +
             c_function(rt, "int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)") + SUN_MAIN)
@@ -415,20 +427,33 @@ def check_sun(cc, td):
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "0 0 200 255 128 0"),   # 0-255 colour
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200 0.5 0.25 1"),
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30"),     # too few: off
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "nan -30 200"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 inf 200"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 inf"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200 1 nan 0"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 1e30 1 1 1e20"),
         (0, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200"),  # override, r_rtworld off
     ]
-    stdin = ""
+    distances = [(0, 500, 500), (-1, 500, 500), (1, 500, 32), (125, 500, 125),
+                 (0, 12, 32), (1e38, 500, 500), ("inf", 500, 500), ("nan", 500, 500)]
+    stdin = "".join(f"{v} {d}\n" for v, d, _ in distances) + "0 -1\n"
     for sh, fl, sty, light, dd, col, a, ov in cases:
         stdin += "%d %d %d %r %r %r %r %r %r %r %r %d %s\n" % (sh, fl, sty, float(light), *dd, *col, a,
                                                               1 if ov else 0, ov or "-")
     rows = build_run(cc, td, "sun", prog, stdin).strip().split("\n")
     errors = []
+    for (v, d, expected), line in zip(distances, rows):
+        if float(line) != expected:
+            errors.append(f"sun distance {v} on diagonal {d}: got {line}, want {expected}")
+    rows = rows[len(distances):]
+    if len(rows) != len(cases):
+        raise Fail("incomplete sun output")
     for (sh, fl, sty, light, dd, col, a, ov), line in zip(cases, rows):
         got = list(map(float, line.split()))
         want_on, wdir, wcol, wl = 0, None, col, light
         if ov:
             parts = [float(x) for x in ov.split()]
-            if len(parts) >= 3 and sh:
+            if len(parts) >= 3 and sh and all(map(math.isfinite, parts)):
                 yaw, pitch = math.radians(parts[0]), math.radians(parts[1])
                 wdir = [math.cos(yaw) * math.cos(pitch), math.sin(yaw) * math.cos(pitch), math.sin(pitch)]
                 wl = parts[2]
@@ -438,7 +463,7 @@ def check_sun(cc, td):
         elif sh and fl:
             wdir = dd
         if wdir is not None and wl > 0:
-            want_on = 1
+            want_on = int(all(abs(wl * rs * sty / 256 * c) <= 3.4028235e38 for c in wcol))
         if int(got[0]) != want_on:
             errors.append("sun %s/%s: on %d, want %d" % (line, ov, got[0], want_on))
             continue
