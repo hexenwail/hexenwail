@@ -444,11 +444,16 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	row = RTL_Token (row, token);
 	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token))
 	{
-		/* FTE can append options directly after style or roll. Keep
-		 * the first option for the named-field loop below. */
+		/* FTE can append options directly after style or roll, including
+		 * flags we don't render before a cone or fade. Match known keys:
+		 * a cubemap name can itself contain '='. */
 		if ((i == CUBE || i == SIZE) &&
 		    (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8) ||
-		     !strncmp (token, "nearclip=", 9) || !strncmp (token, "fov=", 4)))
+		     !strncmp (token, "nearclip=", 9) || !strncmp (token, "fov=", 4) ||
+		     !strncmp (token, "nostencil=", 10) || !strncmp (token, "crepuscular=", 12) ||
+		     !strncmp (token, "ortho=", 6) || !strncmp (token, "stylestring=", 12) ||
+		     !strncmp (token, "rotx=", 5) || !strncmp (token, "roty=", 5) ||
+		     !strncmp (token, "rotz=", 5)))
 			break;
 		if (i == CUBE)
 			continue;

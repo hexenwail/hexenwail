@@ -262,6 +262,15 @@ def check_rules(exe):
            spotcos=math.sqrt(.75), fademin=50, fademax=200)
     expect("cone after roll", lights[1], flags=COLORED | SPOT, corona=.6,
            sy=math.sqrt(.75), sz=-.5, spotcos=math.sqrt(.5))
+    # FTE writes flags and cubemap rotation before the cone, custom style
+    # before fades. Unsupported effects must not swallow the light.
+    for option in ("nostencil=1", "crepuscular=1", "ortho=1",
+                   "rotx=2 roty=3 rotz=4", '"stylestring=abc"'):
+        w, lights = run_parse(exe, base + ' ' + option + fade + '\n'
+                              + base + ' "" .6 30 90 0 ' + option + ' fov=60', "file")
+        expect(option, w, n=2)
+        expect(option, lights[0], fademin=50, fademax=200)
+        expect(option, lights[1], flags=COLORED | SPOT, corona=.6, spotcos=math.sqrt(.75))
 
     # classname prefix, case-sensitive, and the default intensity
     w, L = run_parse(exe, WORLD
