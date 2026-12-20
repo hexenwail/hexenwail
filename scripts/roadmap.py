@@ -1,7 +1,9 @@
 """Mirror public Hexenwail issues and PRs into the organization roadmap via gh."""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import subprocess
 
 
@@ -10,16 +12,31 @@ PROJECT = 'organization(login:"hexenwail"){projectV2(number:1)'
 COMMON = '''id number closed closedAt repository{nameWithOwner}
     labels(first:100){nodes{name}} milestone{dueOn}
     reactions(content:THUMBS_UP){totalCount}'''
-ISSUE = COMMON + ''' closedByPullRequestsReferences(first:100,includeClosedPrs:false){
+ISSUE = COMMON + ''' title closedByPullRequestsReferences(first:100,includeClosedPrs:false){
     nodes{isDraft repository{nameWithOwner}}}'''
-PR = COMMON + ' isDraft'
 PAGE = 'pageInfo{hasNextPage endCursor}'
+PR = COMMON + ' isDraft files(first:100){' + PAGE + ' nodes{path}}'
 ITEM = '''id isArchived content{...on Issue{%s} ...on PullRequest{%s}}
     fieldValues(first:40){nodes{
       ...on ProjectV2ItemFieldSingleSelectValue{name field{...on ProjectV2FieldCommon{name}}}
       ...on ProjectV2ItemFieldNumberValue{number field{...on ProjectV2FieldCommon{name}}}
       ...on ProjectV2ItemFieldDateValue{date field{...on ProjectV2FieldCommon{name}}}
     }}''' % (ISSUE, PR)
+
+# The first subsystem mentioned is usually the subject, e.g. "Menu: audio options".
+TITLE_COMPONENT = re.compile(
+    r'\b(?:'
+    r'(?P<Web>web|website|site|wasm|webassembly|pwa|browser|emscripten)|'
+    r'(?P<Multiplayer>multiplayer|hexenworld|network(?:ing)?|netcode|servers?|protocol|co-op|coop)|'
+    r'(?P<Audio>audio|sounds?|music|midi|soundfonts?|snd|fluidsynth|timidity)|'
+    r'(?P<Rendering>render(?:er|ing)?|graphics|gpu|(?:open|web)?gl\d?|gles\d?|vulkan|'
+    r'shaders?|shadows?|textures?|models?|lighting|reflections?|particles?|fog|ssao|rtlights?)|'
+    r'(?P<UI>ui|menus?|hud|sbar|console|crosshair|fonts?|status bar)|'
+    r'(?P<Gamecode>gamecode|gameplay|hexenc|quakec|progs\.dat|weapons?|monsters?|spells?)|'
+    r'(?P<Tooling>builds?|cmake|nix|flake|ci|github actions|flatpak|appimage|hcc|packaging)|'
+    r'(?P<Engine>engine|rust|physics|input|quake|mouse|keyboard|gamepad|controller|'
+    r'collision|savegames?|cvars?|crash(?:es)?|ctd|android|sdl\d?)'
+    r')\b', re.IGNORECASE)
 
 
 def graphql(query, **variables):
@@ -29,10 +46,9 @@ def graphql(query, **variables):
     return json.loads(result.stdout)['data']
 
 
-def pages(path, connection, selection, filters=''):
-    cursor = None
+def pages(path, connection, selection, filters='', *, cursor=None, first=40):
     query = ('query($after:String){' + path + '{' + connection +
-             '(' + filters + 'first:40,after:$after){' + PAGE + ' nodes{' + selection + '}}}' +
+             '(' + filters + f'first:{first},after:$after)' + '{' + PAGE + ' nodes{' + selection + '}}}' +
              '}' * path.count('{') + '}')
     while True:
         data = graphql(query, after=cursor)
@@ -63,6 +79,67 @@ def status(content, labels):
     return 'New'
 
 
+def file_component(path):
+    if path.startswith(('web/', 'docs/web/')):
+        return 'Web'
+    if path.startswith('gamecode/'):
+        return 'Gamecode'
+    if path.startswith(('engine/hexenworld/', 'engine/hexen2/server/', 'hw_utils/')):
+        return 'Multiplayer'
+    if path.startswith('libs/timidity/'):
+        return 'Audio'
+    if path.startswith('engine/shaders/') or path.endswith(('.glsl', '.spv')):
+        return 'Rendering'
+    if (path.startswith(('.github/', 'scripts/', 'tools/', 'utils/', 'engine/cmake/',
+                         'flatpak/', 'appimage/')) or
+            path.endswith(('CMakeLists.txt', 'Makefile', '.cmake', '.nix', 'flake.lock', 'package.json'))):
+        return 'Tooling'
+    if not path.startswith(('engine/', 'common/')):
+        return None
+    name = path.rsplit('/', 1)[-1]
+    if name.startswith(('menu', 'sbar', 'console', 'scr_')):
+        return 'UI'
+    if name.startswith(('snd_', 'sound', 'bgm', 'midi', 'cd_', 'cdaudio', 'alsa_')):
+        return 'Audio'
+    if name.startswith(('net_', 'net.', 'cl_hw', 'protocol.', 'msg_io')):
+        return 'Multiplayer'
+    if name.startswith(('gl_', 'r_', 'd_', 'rg_', 'vid_', 'draw', 'model', 'bspx',
+                        'screen.', 'image.', 'img_', 'md3', 'md5', 'partscript', 'waterreflect')):
+        return 'Rendering'
+    if name.startswith('web_'):
+        return 'Web'
+    return 'Engine'
+
+
+def changed_files(content):
+    # The project query already includes the first page, even for new items.
+    files = content['files']
+    yield from files['nodes']
+    info = files['pageInfo']
+    if info['hasNextPage']:
+        path = f'node(id:"{content["id"]}")' + '{...on PullRequest'
+        yield from pages(path, 'files', 'path', cursor=info['endCursor'], first=100)
+
+
+def component(content, labels):
+    for names, value in [('rust', 'Engine'), ('rendering models', 'Rendering'),
+                         ('gamecode', 'Gamecode'), ('networking', 'Multiplayer'),
+                         ('menu', 'UI'), ('audio', 'Audio'), ('website', 'Web'),
+                         ('build dependencies', 'Tooling'), ('physics input quake', 'Engine')]:
+        if labels.intersection(names.split()):
+            return value
+    if 'isDraft' not in content:
+        match = TITLE_COMPONENT.search(content['title'].replace('_', ' '))
+        return match.lastgroup if match else None
+
+    # A fix can touch more test scripts than source files. Count tooling only
+    # when no subsystem matched; ties go to the first matching path.
+    counts = Counter(file_component(f['path']) for f in changed_files(content))
+    counts.pop(None, None)
+    tooling = counts.pop('Tooling', 0)
+    return max(counts, key=counts.get, default='Tooling' if tooling else None)
+
+
 def values(content, old, today):
     labels = {label['name'] for label in content['labels']['nodes']}
     column = status(content, labels)
@@ -74,15 +151,7 @@ def values(content, old, today):
             break
     else:
         fields['Priority'] = 'Medium'
-    for names, component in [('rust', 'Engine'), ('rendering models', 'Rendering'),
-                             ('gamecode', 'Gamecode'), ('networking', 'Multiplayer'),
-                             ('menu', 'UI'), ('audio', 'Audio'), ('website', 'Web'),
-                             ('build dependencies', 'Tooling'), ('physics input quake', 'Engine')]:
-        if labels.intersection(names.split()):
-            fields['Component'] = component
-            break
-    else:
-        fields['Component'] = None
+    fields['Component'] = component(content, labels)
     if column in ('In Progress', 'In Review') and not old.get('Start date'):
         fields['Start date'] = today
     due = (content['milestone'] or {}).get('dueOn')

@@ -8,7 +8,7 @@
 
 ## [Latest Release](https://github.com/hexenwail/hexenwail/releases) | [Report a Bug](https://github.com/hexenwail/hexenwail/issues/new/choose) | [Roadmap](https://github.com/orgs/hexenwail/projects/1)
 
-Browse [feature ideas](https://github.com/orgs/hexenwail/projects/1/views/4) and vote with a thumbs-up on the original issue, or [suggest a feature](https://github.com/hexenwail/hexenwail/issues/new?template=05_feature_request.yml).
+Browse [feature ideas ranked by votes](https://github.com/orgs/hexenwail/projects/1/views/10) and vote with a thumbs-up on the original issue, or [suggest a feature](https://github.com/hexenwail/hexenwail/issues/new?template=05_feature_request.yml).
 
 Just as [Ironwail](https://github.com/andrei-drexler/ironwail) took sezero's [QuakeSpasm](https://github.com/sezero/quakespasm) and modernized its renderer, Hexenwail does the same for Hexen II.
 

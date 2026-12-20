@@ -30,7 +30,9 @@ jobs:
         with:
           ref: refs/heads/master
           persist-credentials: false
-          sparse-checkout: scripts/roadmap.py
+          sparse-checkout: |
+            scripts/roadmap.py
+            scripts/roadmap-insights.py
           sparse-checkout-cone-mode: false
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: roadmap
@@ -42,5 +44,10 @@ jobs:
           permission-issues: read
           permission-pull-requests: read
       - run: python3 scripts/roadmap.py
+        env:
+          GH_TOKEN: ${{ steps.roadmap.outputs.token }}
+      - name: Refresh roadmap insights
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 scripts/roadmap-insights.py --publish
         env:
           GH_TOKEN: ${{ steps.roadmap.outputs.token }}
