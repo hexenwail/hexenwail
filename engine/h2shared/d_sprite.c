@@ -33,6 +33,21 @@ static sspan_t	*sprite_spans;
 static void D_SpriteDrawSpansT (sspan_t *pspan);
 static void D_SpriteDrawSpansT2 (sspan_t *pspan);
 
+/* Projection and origin adjustment can each exceed the final 16.16
+ * range. Preserve truncation before adjustment. Endpoints reserve eight
+ * fractional units against rounding down on negative span steps. */
+static inline int D_SpriteCoord (float projected, int adjust, int extent, int minimum)
+{
+	int64_t coord;
+
+	if (!(projected > (double)minimum - adjust))
+		return minimum;
+	if (projected >= (double)extent - adjust)
+		return extent;
+	coord = (int64_t)projected + adjust;
+	return (int)coord;
+}
+
 #ifdef WEBSOFT
 /* Both ends must fit positive fixed-point depth before projection. */
 static inline qboolean D_SpriteDepthValid (float zi, int count)
@@ -141,17 +156,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
 
-		s = (int)(sdivz * z) + sadjust;
-		if (s > bbextents)
-			s = bbextents;
-		else if (s < 0)
-			s = 0;
-
-		t = (int)(tdivz * z) + tadjust;
-		if (t > bbextentt)
-			t = bbextentt;
-		else if (t < 0)
-			t = 0;
+		s = D_SpriteCoord (sdivz * z, sadjust, bbextents, 0);
+		t = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 0);
 
 		do
 		{
@@ -180,19 +186,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 				zi += zi8stepu;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
+				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
 
 				sstep = (snext - s) >> 3;
 				tstep = (tnext - t) >> 3;
@@ -208,19 +203,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 				tdivz += d_tdivzstepu * spancountminus1;
 				zi += d_zistepu * spancountminus1;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
+				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
 
 				sstep = (snext - s) / (spancount - 1);
 				tstep = (tnext - t) / (spancount - 1);
@@ -319,17 +303,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
 
-		s = (int)(sdivz * z) + sadjust;
-		if (s > bbextents)
-			s = bbextents;
-		else if (s < 0)
-			s = 0;
-
-		t = (int)(tdivz * z) + tadjust;
-		if (t > bbextentt)
-			t = bbextentt;
-		else if (t < 0)
-			t = 0;
+		s = D_SpriteCoord (sdivz * z, sadjust, bbextents, 0);
+		t = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 0);
 
 		do
 		{
@@ -356,19 +331,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 				zi += zi8stepu;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
+				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
 
 				sstep = (snext - s) >> 3;
 				tstep = (tnext - t) >> 3;
@@ -384,19 +348,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 				tdivz += d_tdivzstepu * spancountminus1;
 				zi += d_zistepu * spancountminus1;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
+				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
 
 				sstep = (snext - s) / (spancount - 1);
 				tstep = (tnext - t) / (spancount - 1);
@@ -479,17 +432,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
 
-		s = (int)(sdivz * z) + sadjust;
-		if (s > bbextents)
-			s = bbextents;
-		else if (s < 0)
-			s = 0;
-
-		t = (int)(tdivz * z) + tadjust;
-		if (t > bbextentt)
-			t = bbextentt;
-		else if (t < 0)
-			t = 0;
+		s = D_SpriteCoord (sdivz * z, sadjust, bbextents, 0);
+		t = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 0);
 
 		do
 		{
@@ -516,19 +460,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 				zi += zi8stepu;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
+				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
 
 				sstep = (snext - s) >> 3;
 				tstep = (tnext - t) >> 3;
@@ -544,19 +477,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 				tdivz += d_tdivzstepu * spancountminus1;
 				zi += d_zistepu * spancountminus1;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
+				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
 
 				sstep = (snext - s) / (spancount - 1);
 				tstep = (tnext - t) / (spancount - 1);

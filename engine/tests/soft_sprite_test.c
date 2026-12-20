@@ -143,6 +143,22 @@ int main (void)
 		sprite.drawflags = mode == 1 ? DRF_TRANSLUCENT : 0;
 		model.flags = mode == 2 ? EF_TRANSPARENT : 0;
 		d_zistepu = 0;
+		/* Extreme projections clamp to opposite corners of a 2x2 skin. */
+		byte skin[] = {255, 3, 3, 255};
+		cacheblock = skin;
+		cachewidth = 2;
+		bbextents = bbextentt = (2 << 16) - 1;
+		d_ziorigin = 0.25f;
+		d_sdivzorigin = 16384;
+		d_tdivzorigin = -16384;
+		assert (Draw (mode ? 42 : 3, !mode) == 16);
+		d_sdivzorigin = -16384;
+		d_tdivzorigin = 16384;
+		assert (Draw (mode ? 42 : 3, !mode) == 16);
+		d_sdivzorigin = d_tdivzorigin = 0;
+		cacheblock = &texel;
+		cachewidth = 1;
+		bbextents = bbextentt = (1 << 16) - 1;
 		sspan_t clipped[] = {{1, 0, 4}, {2, 1, 1}, {0, 0, DS_SPAN_LIST_END}};
 		d_ziorigin = 0.25f;
 		memset (pixels, 0, sizeof(pixels));
