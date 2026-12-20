@@ -172,13 +172,16 @@ static inline qboolean R_SoftSpritesEnabled (int enabled, float distance)
 }
 
 /* Alias skins with their own palette effects keep them unless the
- * entity selects DRF_TRANSLUCENT. EF_SPECIAL_TRANS always wins, as on
+ * entity selects DRF_TRANSLUCENT. For visible entities EF_SPECIAL_TRANS wins, as on
  * GL. A negative result keeps the original software draw mode. */
 extern cvar_t	r_model_alpha;
 extern int	r_alias_coverage;
 
 static inline int R_AliasCoverage (const entity_t *e)
 {
+	/* Direct draws bypass the invisible-entity filter in CL_RelinkEntities. */
+	if (e->alpha == ENTALPHA_ZERO)
+		return 0;
 	if (e->model->flags & EF_SPECIAL_TRANS)
 		return -1;
 	if (e->drawflags & DRF_TRANSLUCENT)

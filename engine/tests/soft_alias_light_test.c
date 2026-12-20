@@ -188,6 +188,12 @@ static void CheckOpacity (int path)
 	currententity->alpha = ENTALPHA_ZERO;
 	Draw (0, 0, DRF_TRANSLUCENT);
 	CheckCoverage (0, TRANSLATED);
+	Draw (EF_SPECIAL_TRANS, 0, DRF_TRANSLUCENT);
+	CheckCoverage (0, TINTED);
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	CheckCoverage (0, BLENDED);
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	CheckCoverage (0, TRANSLATED);
 	currententity->alpha = ENTALPHA_DEFAULT;
 	Draw (0, 0, DRF_TRANSLUCENT);
 	CheckCoverage (16, TRANSLATED);
@@ -768,11 +774,10 @@ int main (void)
 	currententity->trivial_accept = 1;
 	r_model_alpha.value = 0;
 	r_fullbright.integer = 1;
-	currententity->alpha = ENTALPHA_ZERO;
+	currententity->alpha = ENTALPHA_DEFAULT;
 	CheckFlat (EF_SPECIAL_TRANS, 0, DRF_TRANSLUCENT, TINTED);
 	CheckFlat (EF_TRANSPARENT, 0, MLS_NONE, BLENDED);
 	CheckFlat (EF_HOLEY, 0, MLS_NONE, TRANSLATED);
-	currententity->alpha = ENTALPHA_DEFAULT;
 	r_model_alpha.value = -1;
 	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 
