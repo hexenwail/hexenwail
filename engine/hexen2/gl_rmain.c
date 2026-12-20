@@ -3245,7 +3245,7 @@ static void R_DrawAliasModel (entity_t *e)
 		{
 			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		}
-		model_constant_alpha = 1.0f;
+		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
 		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
 	}
 	else if ((e->model->flags & EF_HOLEY) && e->model->skin_soft_alpha)
@@ -3262,15 +3262,19 @@ static void R_DrawAliasModel (entity_t *e)
 		{
 			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		}
-		model_constant_alpha = 1.0f;
+		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
 		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
 	}
 	else if (e->model->flags & EF_HOLEY)
 	{
+		const qboolean fading = !ENTALPHA_OPAQUE(e->alpha);
+		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
 		branch_taken = "EF_HOLEY (alpha test)";
 		if (!OIT_InPass())
 		{
-			R_SetBlend (false);
+			R_SetBlend (fading);
+			if (fading)
+				R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		}
 		/* Same cutout threshold the brush fence path uses
 		 * (R_RenderBrushPoly / R_DrawSequentialPoly in gl_rsurf.c) and
@@ -3290,11 +3294,12 @@ static void R_DrawAliasModel (entity_t *e)
 		 * lower threshold widens it.  That argument applies verbatim to
 		 * the two brush fence sites, which enable A2C the same way —
 		 * move all three together or not at all. */
-		GL_SetAlphaThreshold(0.666f);
-		if (r_alphatocoverage.integer)
+		/* The shader tests tex.a * tint.a. Keep the mask fixed while
+		 * fading, and don't attenuate blended fragments again via A2C. */
+		GL_SetAlphaThreshold(0.666f * model_constant_alpha);
+		if (r_alphatocoverage.integer && !fading)
 			R_SetAlphaToCoverage (true);
-		model_constant_alpha = 1.0f;
-		GL_SetForceOpaqueAlpha(1.0f);	/* cutout survivors are opaque */
+		GL_SetForceOpaqueAlpha(fading ? 0.0f : 1.0f);
 	}
 	else if (e->alpha != ENTALPHA_DEFAULT)
 	{
