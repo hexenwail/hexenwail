@@ -339,6 +339,12 @@ D_PolysetRecursiveTriangle
 ================
 */
 #if !id68k
+/* Keep the fractional light grade through every subdivision. */
+static inline byte *D_MidpointColormap (const int *p)
+{
+	return (byte *)acolormap + (p[4] & 0xFF00);
+}
+
 static void D_PolysetRecursiveTriangle (int *lp1, int *lp2, int *lp3)
 {
 	int		*temp;
@@ -390,6 +396,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
 	/* Near gun-space depths fit individually but not as a signed sum. */
 	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
@@ -406,7 +413,7 @@ split:
 		unsigned int	pix;
 
 		*zbuf = z;
-		pix = d_pcolormap[skintable[new_p[3]>>16][new_p[2]>>16]];
+		pix = D_MidpointColormap (new_p)[skintable[new_p[3]>>16][new_p[2]>>16]];
 		d_viewbuffer[d_scantable[new_p[1]] + new_p[0]] = pix;
 	}
 
@@ -467,6 +474,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
 	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
@@ -481,7 +489,7 @@ split:
 	{
 		D_PolysetTranslucentPixel (d_viewbuffer + d_scantable[new_p[1]] + new_p[0],
 				zbuf, z, skintable[new_p[3]>>16][new_p[2]>>16],
-				d_pcolormap, new_p[0], new_p[1]);
+				D_MidpointColormap (new_p), new_p[0], new_p[1]);
 	}
 
 nodraw:
@@ -541,6 +549,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
 	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
@@ -560,7 +569,7 @@ split:
 			unsigned int	pix, pix2;
 
 			*zbuf = z;
-			pix = d_pcolormap[color_map_idx];
+			pix = D_MidpointColormap (new_p)[color_map_idx];
 
 			if (!(color_map_idx & 0x1))
 			{
@@ -632,6 +641,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
 	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
@@ -651,7 +661,7 @@ split:
 			unsigned int	pix;
 
 			*zbuf = z;
-			pix = d_pcolormap[color_map_idx];
+			pix = D_MidpointColormap (new_p)[color_map_idx];
 			d_viewbuffer[d_scantable[new_p[1]] + new_p[0]] = pix;
 		}
 	}
@@ -774,7 +784,9 @@ static void D_DrawSubdiv (void)
 
 		/* Only emit original corners after rejecting backfaces and zero-area triangles. */
 		D_PolysetDrawFinalVerts (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -827,7 +839,9 @@ static void D_DrawSubdivT (void)
 		}
 
 		D_PolysetDrawFinalVertsT (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -880,7 +894,9 @@ static void D_DrawSubdivT2 (void)
 		}
 
 		D_PolysetDrawFinalVertsT2 (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -933,7 +949,9 @@ static void D_DrawSubdivT3 (void)
 		}
 
 		D_PolysetDrawFinalVertsT3 (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{

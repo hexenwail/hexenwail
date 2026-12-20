@@ -749,6 +749,8 @@ int main (void)
 	{
 		translations[256 * i + TEXEL] = translations[256 * i + TEXEL + 1] = TRANSLATED + i;
 		blend[256 * (TRANSLATED + i) + BACKGROUND] = BLENDED + i;
+		/* Subdivision can visit a pixel already blended by another edge. */
+		memset (&blend[256 * (TRANSLATED + i) + BLENDED], BLENDED + i, VID_GRADES);
 	}
 	blend[256 * TEXEL + BACKGROUND] = TINTED;
 	transTable = blend;
@@ -792,8 +794,18 @@ int main (void)
 	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 
 	/* Recursive subdivision draws the original vertices separately. */
-	r_fullbright.integer = 1;
 	currententity->trivial_accept = 3;
+	r_fullbright.integer = 0;
+	{
+		const int flags[] = {0, EF_HOLEY, EF_TRANSPARENT, 0};
+		for (i = 0; i < 4; i++)
+		{
+			Draw (flags[i], 0, i == 3 ? DRF_TRANSLUCENT : MLS_NONE);
+			assert (pixels[4][464] >= (i < 2 ? TRANSLATED : BLENDED));
+			assert (pixels[4][464] < pixels[28][110]);
+		}
+	}
+	r_fullbright.integer = 1;
 	Draw (0, 0, MLS_NONE);
 	assert (pixels[0][512] == TRANSLATED && pixels[32][32] == TRANSLATED);
 
