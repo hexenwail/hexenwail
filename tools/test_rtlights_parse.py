@@ -234,6 +234,14 @@ def check_rules(exe):
     expect("diagnose fallback", w, badrows=2, firstbad=1)
     w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
     expect("non-records", w, badrows=0, firstbad=0)
+    rows = ('1 2 3 40 /* disabled\r\n4 5 6 90\r\n*/ 7 8 9 60\n'
+            '// /* ignored\n1 2 3 70 1 1 1 0 "/*" .5\n'
+            '/* same row */ invalid\n/*\n1 2 3 80')
+    w, lights = run_parse(exe, rows, "file")
+    expect("block comments preserve physical lines", w, n=3, badrows=1, firstbad=6)
+    expect("before comment", lights[0], entnum=1, radius=40)
+    expect("after comment", lights[1], entnum=3, radius=60)
+    expect("quoted delimiter", lights[2], entnum=5, radius=70, corona=.5)
     bom = "\xef\xbb\xbf"  # run_parse passes bytes through Latin-1
     w, lights = run_parse(exe, bom + "!1 2 3 420\r\ninvalid", "file")
     expect("UTF-8 signature", w, n=1, badrows=1, firstbad=2)

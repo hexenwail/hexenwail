@@ -513,9 +513,51 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	return !l->fademax || l->fademin <= l->fademax;
 }
 
+/* RTL_Token sees one sidecar row at a time. Blank block comments without
+ * joining records or losing the physical line numbers used in diagnostics. */
+static int RTL_FileComments (char *p, int inblock)
+{
+	while (*p)
+	{
+		if (inblock)
+		{
+			char *end = strstr (p, "*/");
+			if (!end)
+			{
+				*p = 0;
+				return 1;
+			}
+			memset (p, ' ', end + 2 - p);
+			p = end + 2;
+			inblock = 0;
+			continue;
+		}
+		p += strspn (p, " \t");
+		if (!*p || *p == '#' || !strncmp (p, "//", 2))
+			break;
+		if (!strncmp (p, "/*", 2))
+		{
+			*p++ = ' ';
+			*p++ = ' ';
+			inblock = 1;
+		}
+		else if (*p == '"')
+		{
+			p++;
+			p += strcspn (p, "\"");
+			if (*p)
+				p++;
+		}
+		else
+			p += strcspn (p, " \t");
+	}
+	return inblock;
+}
+
 int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)
 {
 	int	n = 0, valid = 0, overflow = 0, line = 0;
+	int	inblock = 0;
 
 	world->badrows = world->firstbad = 0;
 	/* A UTF-8 signature belongs to the file, not the first coordinate. */
@@ -534,11 +576,13 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		if (*text == '\n')
 			*text++ = 0;
 		line++;
+		if (inblock || strstr (row, "/*"))
+			inblock = RTL_FileComments (row, inblock);
 		status = RTL_FileLight (row, &l);
 		if (!status)
 		{
 			row += strspn (row, " \t");
-			if (*row && *row != '#' && strncmp (row, "//", 2) && strncmp (row, "/*", 2))
+			if (*row && *row != '#' && strncmp (row, "//", 2))
 			{
 				if (!world->badrows)
 					world->firstbad = line;
