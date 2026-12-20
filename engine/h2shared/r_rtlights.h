@@ -53,6 +53,7 @@
  * RTL_CORONA_SIZE is FTE's default coronascale. */
 #define RTL_CORONA_SOURCE	1.0f
 #define RTL_CORONA_SIZE		0.25f
+#define RTL_PFLAGS_NOSHADOW	1
 #define RTL_PFLAGS_CORONA	2
 
 /* rtlight_t.formula: tyrlite / ericw-tools "delay", modern lumps only. */
@@ -68,7 +69,7 @@
 #define RTL_TORCHCOLOR	4	/* colour from jsh2color's classname table */
 #define RTL_DARK	8	/* negative light: subtracts (tyrlite) */
 #define RTL_LITTINT	16	/* white, tinted from the .lit under it (gl_rtlights.c) */
-#define RTL_NOSHADOW	32	/* .rtlights ! prefix */
+#define RTL_NOSHADOW	32	/* entity pflags 1 or .rtlights ! prefix */
 
 typedef struct {
 	float	origin[3];

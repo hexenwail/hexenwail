@@ -1014,7 +1014,9 @@ only the map blocks the halo. `r_coronas_info` reports which method was
 used and how many lights were submitted, including any hidden by depth.
 
 For mappers: plain `light` entities have no halo unless you set `_corona`
-to a positive brightness or set the `2` flag in `pflags`. An explicit `_corona 0`
+to a positive brightness or set the `2` flag in `pflags`. The `1` flag
+disables realtime shadows for that light; use `3` for a halo without
+shadows. An explicit `_corona 0`
 turns a map light's halo off. `_coronasize` sets the radius as a fraction
 of the light's reach (default `0.25`).
 

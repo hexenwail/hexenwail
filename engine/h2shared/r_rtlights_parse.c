@@ -670,6 +670,8 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		l->anglescale = RTL_Clamp01 (e->anglescale >= 0.0f ? e->anglescale : world_anglescale);
 		if (e->light < 0.0f)
 			l->flags |= RTL_DARK;
+		if (e->pflags & RTL_PFLAGS_NOSHADOW)
+			l->flags |= RTL_NOSHADOW;
 		if (e->hascorona)
 			l->corona = e->corona > 0.0f ? e->corona : 0.0f;
 		else if (e->pflags & RTL_PFLAGS_CORONA)
