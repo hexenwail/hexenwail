@@ -93,7 +93,7 @@ enum { SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP };
 enum { IN_LAST_MOUSE };
 static int in_lastactive, in_mode_set, con_mouse_button_down;
 static int menu_mouse_x, menu_mouse_y, menu_mouse_moved, menu_mouse_buttons;
-static struct { int integer; } in_debugkeys;
+static struct { int integer; } in_debugkeys, in_debugmouse;
 #define Con_Printf(...) ((void)0)
 static void IN_MenuPointer (int *x, int *y) { *x = 17; *y = 23; }
 static void SDL_GetMouseState (float *x, float *y) { *x = *y = 0; }

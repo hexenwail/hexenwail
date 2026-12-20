@@ -47,6 +47,7 @@ static cvar_t	m_rawinput = {"m_rawinput", "1", CVAR_ARCHIVE};
  * nothing" cannot otherwise tell a key the engine never saw from a key it saw
  * and mapped somewhere else, and neither can we.  uhexen2-a5nn.36 */
 static cvar_t	in_debugkeys = {"in_debugkeys", "0", CVAR_NONE};
+static cvar_t	in_debugmouse = {"in_debugmouse", "0", CVAR_NONE};
 extern cvar_t	ui_mouse;	/* declared in menu.c, next to the menus it governs */
 extern cvar_t	mwheelthreshold;	/* declared in cl_main.c, with the other mouse knobs */
 static qboolean	rawinput_active;
@@ -1612,6 +1613,7 @@ void IN_Init (void)
 #endif
 	Cvar_RegisterVariable (&m_rawinput);
 	Cvar_RegisterVariable (&in_debugkeys);
+	Cvar_RegisterVariable (&in_debugmouse);
 
 	Cvar_RegisterVariable (&joystick);
 	Cvar_SetCallback (&joystick, IN_JoystickChanged);
@@ -2282,8 +2284,9 @@ void IN_SendKeyEvents (void)
 			    event.button.button > sizeof(buttonremap) / sizeof(buttonremap[0]))
 				break;
 			key = buttonremap[event.button.button - 1];
-			if (in_debugkeys.integer)
-				Con_Printf ("in_debugkeys: %s mouse button %d -> %s (dest %d, captured %d)\n",
+			if (in_debugkeys.integer || in_debugmouse.integer)
+				Con_Printf ("%s: %s mouse button %d -> %s (dest %d, captured %d)\n",
+					    in_debugkeys.integer ? "in_debugkeys" : "in_debugmouse",
 					    event.button.down ? "down" : "up", (int)event.button.button,
 					    Key_KeynumToString (key), (int)Key_GetDest(), (int)mouseactive);
 			/* A release always clears, whoever it is routed to, so a press
