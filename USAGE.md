@@ -1012,9 +1012,14 @@ If both are there, the `.lit` file wins, as it does in FTEQW. That lets you
 replace a map's lighting without recompiling the map. A `.lit` or lump of the
 wrong size for the map is ignored, and the console says so.
 
+If neither source supplies usable colour, Hexenwail also reads a packed
+`LIGHTING_E5BGR9` BSPX lump. It converts the samples to 8-bit lightmaps
+at map load: 1.0 becomes 128 and values above 255 clip. This lets maps
+with only packed lighting work, but does not preserve HDR highlights.
+
 `gl_coloredlight` picks what is drawn:
 
-| `gl_coloredlight` | With a `.lit` or `RGBLIGHTING` |
+| `gl_coloredlight` | With a `.lit` or BSPX lighting |
 |---|---|
 | `0` | white light from the map. A map compiled with `light -novanilla` has no white light, so it is made from the coloured light: each spot takes its brightest colour channel, which is what the compiler writes as white light. |
 | `1` (default) | the coloured light as it is |

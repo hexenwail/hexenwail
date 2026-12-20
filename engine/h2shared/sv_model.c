@@ -290,16 +290,22 @@ static void Mod_LoadLighting (lump_t *l)
 {
 	if (!l->filelen)
 	{
-		/* light -novanilla writes no white lump, only BSPX RGBLIGHTING
+		/* light -novanilla writes no white lump, only BSPX lighting
 		 * (#1304 L4); make the white one from it, as the compiler
 		 * would have. */
-		const byte	*rgb;
+		const byte	*rgb, *packed = NULL;
 		long		n = BSPX_RGBLighting (&mod_bspx, 0, &rgb);
+
+		if (n <= 0)
+			n = BSPX_PackedLighting (&mod_bspx, 0, &packed);
 
 		if (n > 0)
 		{
 			loadmodel->lightdata = (byte *) Hunk_AllocName (n, "light");
-			BSPX_RGBToMono (rgb, loadmodel->lightdata, n);
+			if (rgb)
+				BSPX_RGBToMono (rgb, loadmodel->lightdata, n);
+			else
+				BSPX_UnpackLighting (packed, loadmodel->lightdata, n, true);
 			return;
 		}
 		loadmodel->lightdata = NULL;

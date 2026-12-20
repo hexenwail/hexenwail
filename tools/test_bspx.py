@@ -459,6 +459,7 @@ static void OldBlend (byte *data, const byte *white, long filelen)
 
 /* a file: header with LIGHTING at 124+.., then BSPX holding RGBLIGHTING */
 static unsigned char	file[65536];
+static const char *lighting_name = "RGBLIGHTING";
 static long build (int monolen, const byte *mono, int rgblen, const byte *rgb)
 {
 	long	p = 124, d;
@@ -475,7 +476,7 @@ static long build (int monolen, const byte *mono, int rgblen, const byte *rgb)
 	p = (p + 3) & ~3L;
 	d = p;
 	memcpy (file + d, "BSPX\1\0\0\0", 8);
-	memcpy (file + d + 8, "RGBLIGHTING", 11);
+	memcpy (file + d + 8, lighting_name, strlen (lighting_name));
 	{
 		unsigned	ofs = d + 40, len = rgblen;
 		memcpy (file + d + 32, &ofs, 4);
@@ -545,6 +546,27 @@ int main (void)
 	CHECK (!load (1, 300, mono, 897, rgb, &l) && !loadmodel->lightdata, "a short lump was taken");
 	CHECK (strstr (printed, "RGBLIGHTING is 897 bytes, not 900"), "a short lump was not reported: \"%s\"", printed);
 	CHECK (!load (1, 0, mono, 899, rgb, &l) && !loadmodel->lightdata, "a lump of no whole samples was taken");
+
+	{
+		/* Little-endian RGB9E5: 1, 1/2, 1/4; a rounding tie and
+		 * saturation; the smallest and largest shared exponents. */
+		const byte packed[] = {0,1,1,129, 1,254,3,128, 255,255,255,7, 0,2,0,248};
+		const byte colour[] = {128,64,32, 1,255,0, 0,0,0, 0,255,0};
+		const byte grey[] = {128,128,128, 255,255,255, 0,0,0, 255,255,255};
+		lighting_name = "LIGHTING_E5BGR9";
+		CHECK (load (1, 4, mono, 16, packed, &l) && mod_lightsamples == 4 &&
+		       loadmodel->haslit && !memcmp (loadmodel->lightdata, colour, 12), "packed RGB");
+		memcpy (expect + 8, colour, 12);
+		OldBlend (expect, mono, 4);
+		CHECK (load (2, 4, mono, 16, packed, &l) &&
+		       !memcmp (loadmodel->lightdata, expect + 8, 12), "packed blend");
+		CHECK (load (0, 0, mono, 16, packed, &l) && !loadmodel->haslit &&
+		       !memcmp (loadmodel->lightdata, grey, 12), "packed white fallback");
+		CHECK (!load (0, 4, mono, 16, packed, &l), "packed replaced native white");
+		CHECK (!load (1, 3, mono, 16, packed, &l), "packed count mismatch");
+		CHECK (!load (1, 0, mono, 15, packed, &l), "packed partial sample");
+		lighting_name = "RGBLIGHTING";
+	}
 
 	/* the blend helper against the old loop on random data, every white level */
 	for (c = 0; c < 20; c++)
@@ -730,7 +752,7 @@ MUTANTS = [
      "  _load_internal:\n"),
     (GLMOD, "wiring: directory kept", "	/* The directory points into the load buffer, which the caller frees. */\n	memset (&mod_bspx, 0, sizeof(mod_bspx));\n",
      "	/* The directory points into the load buffer, which the caller frees. */\n"),
-    (SWMOD, "software: no white from RGB", "			BSPX_RGBToMono (rgb, loadmodel->lightdata, n);\n", ""),
+    (SWMOD, "software: no white from RGB", "BSPX_RGBToMono (rgb, loadmodel->lightdata, n);", "(void)rgb;"),
     (SVMOD, "server: no setup", "	if (BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,",
      "	if (0 && BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,"),
     (CMAKE, "cmake: hwsv without bspx.c", "        ${COMMONDIR}/sv_model.c\n        ${COMMONDIR}/bspx.c\n",

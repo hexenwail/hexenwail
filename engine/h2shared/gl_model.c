@@ -1739,7 +1739,8 @@ static void Mod_BlendColoredLight (byte *rgb, const byte *mono, long count)
 =================
 Mod_LoadBSPXLighting
 
-The BSPX RGBLIGHTING lump (#1304 L4): what a .lit holds, inside the BSP.  A
+The BSPX lighting lumps (#1304 L4): prefer compiler-supplied RGB bytes
+over converting packed light into the renderer's byte range. A
 .lit beside the map is read first and wins, as in FTEQW (gl_model.c
 Mod_LoadLighting: the lump is looked for only when no .lit loaded): a .lit is
 how a map's lighting is replaced without recompiling it, so it has to be able
@@ -1749,7 +1750,7 @@ white lump.
 */
 static qboolean Mod_LoadBSPXLighting (lump_t *l)
 {
-	const byte	*rgb;
+	const byte	*rgb, *packed = NULL;
 	long		i, n = BSPX_RGBLighting (&mod_bspx, l->filelen, &rgb);
 
 	if (n < 0)
@@ -1759,7 +1760,15 @@ static qboolean Mod_LoadBSPXLighting (lump_t *l)
 		BSPX_FindLump (&mod_bspx, "RGBLIGHTING", &size);
 		Con_Printf ("%s: BSPX RGBLIGHTING is %ld bytes, not %ld; ignored\n",
 			    loadmodel->name, size, 3L * l->filelen);
-		return false;
+	}
+	if (n <= 0)
+	{
+		n = BSPX_PackedLighting (&mod_bspx, l->filelen, &packed);
+		if (n < 0)
+		{
+			Con_Printf ("%s: invalid BSPX LIGHTING_E5BGR9 size; ignored\n", loadmodel->name);
+			return false;
+		}
 	}
 	if (!n)
 		return false;
@@ -1776,22 +1785,28 @@ static qboolean Mod_LoadBSPXLighting (lump_t *l)
 		const byte	*mono = out + n * 2;	/* expanded front to back, as
 							 * below: never overrun */
 
-		BSPX_RGBToMono (rgb, out + n * 2, n);
+		if (packed)
+			BSPX_UnpackLighting (packed, out + n * 2, n, true);
+		else
+			BSPX_RGBToMono (rgb, out + n * 2, n);
 		for (i = 0; i < n; i++, out += 3)
 			out[0] = out[1] = out[2] = mono[i];
-		Con_DPrintf ("Loaded white light from BSPX RGBLIGHTING\n");
+		Con_DPrintf ("Loaded white light from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
 		return true;
 	}
 
-	memcpy (loadmodel->lightdata, rgb, n * 3);
+	if (packed)
+		BSPX_UnpackLighting (packed, loadmodel->lightdata, n, false);
+	else
+		memcpy (loadmodel->lightdata, rgb, n * 3);
 	loadmodel->haslit = true;
 	if (gl_coloredlight.integer == 2 && l->filelen)
 	{
 		Mod_BlendColoredLight (loadmodel->lightdata, mod_base + l->fileofs, n);
-		Con_DPrintf ("Blended BSPX RGBLIGHTING and white light.\n");
+		Con_DPrintf ("Blended BSPX %s and white light.\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
 	}
 	else
-		Con_DPrintf ("Loaded colored light from BSPX RGBLIGHTING\n");
+		Con_DPrintf ("Loaded colored light from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
 	return true;
 }
 
