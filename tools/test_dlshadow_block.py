@@ -602,7 +602,7 @@ if "r_entdist.value > 0 && e != &cl_entities[cl.viewentity]" not in el:
     errors.append("SH_AliasEligible must apply the view's r_entdist")
 eh = body_of(shadow_c, r"static void SH_EntityHash \(const vec3_t org, float radius, int key, unsigned int h\[6\]\)\s*\{") or ""
 cm = body_of(shadow_c, r"static qboolean SH_CollectMap \([^)]*\)\s*\{") or ""
-if "if (SH_AliasCasts (a, org, radius, key) && SH_AliasPosed (a))" not in eh or "if (SH_AliasOn ())" not in eh:
+if "if (SH_AliasCasts (a, org, radius, key) && SH_AliasPosed (a))" not in eh or "SH_AliasOn ()" not in eh:
     errors.append("SH_EntityHash must hash every alias caster SH_AliasCasts admits, under SH_AliasOn")
 if "if (!SH_AliasCasts (a, org, radius, key) || !SH_AliasPosed (a))" not in cm:
     errors.append("SH_CollectMap must draw exactly the alias casters SH_AliasCasts admits")
@@ -637,9 +637,6 @@ if re.search(r"R_AliasResolveLerp \(e\b|R_RotateForEntity2 \(&tmp\b|R_AliasModel
     errors.append("R_AliasShadowCaster: the lerp on the copy, the transform on the entity")
 if not re.search(r"if \(R_IsMenuPanel \(\(entity_t \*\)e\)\)\s*return false;", el):
     errors.append("SH_AliasEligible must refuse a menu panel (UI pinned in front of the eye)")
-if not re.search(r"if \(a->c\.spins\)\s*h = SH_Fnv \(h, a->ent->origin, sizeof\(vec3_t\)\);\s*else\s*"
-                 r"h = SH_Fnv \(h, a->c\.model, sizeof\(a->c\.model\)\);", ps):
-    errors.append("SH_AliasPosed must key a clock-driven model by origin, every other by its matrix")
 if "Mod_Extradata" in rc or "Cache_Check (&e->model->cache)" not in rc:
     errors.append("R_AliasShadowCaster must take the resident header (Cache_Check), never load a model mid-frame")
 

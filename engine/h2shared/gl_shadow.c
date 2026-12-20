@@ -1078,12 +1078,24 @@ static qboolean SH_AliasPosed (shalias_t *a)
 			 * from lights that moved; its shadow keeps the angle it was drawn
 			 * at until something else redraws the map. */
 			if (a->c.spins)
+			{
 				h = SH_Fnv (h, a->ent->origin, sizeof(vec3_t));
+				/* Ignore clock motion, not changes to the entity's scale. */
+				if (a->ent->scale != 0 && a->ent->scale != 100)
+				{
+					int mode = a->ent->drawflags & (SCALE_TYPE_MASKIN | SCALE_ORIGIN_MASKIN);
+					h = SH_Fnv (h, &a->ent->scale, sizeof(a->ent->scale));
+					h = SH_Fnv (h, &mode, sizeof(mode));
+				}
+			}
 			else
 				h = SH_Fnv (h, a->c.model, sizeof(a->c.model));
 			h = SH_Fnv (h, &a->c.pose0, sizeof(a->c.pose0));
 			h = SH_Fnv (h, &a->c.pose1, sizeof(a->c.pose1));
 			h = SH_Fnv (h, &a->c.blend, sizeof(a->c.blend));
+			/* The alias vertex shader pushes casters by this bias, so
+			 * changing it changes stored depth even for a still pose. */
+			h = SH_Fnv (h, &r_shadow_bias.value, sizeof(r_shadow_bias.value));
 			a->hash = h;
 		}
 	}
@@ -1204,7 +1216,7 @@ static void SH_EntityHash (const vec3_t org, float radius, int key, unsigned int
 				for (k = 0; k < 7; k++)
 					h[f] = (h[f] ^ w[k]) * 16777619u;
 	}
-	if (SH_AliasOn ())
+	if (key != SH_KEY_MAPLIGHT && SH_AliasOn ())
 	{
 		for (f = 0; f < 6; f++)
 			h[f] = (h[f] ^ 0xa11a5u) * 16777619u;	/* r_shadow_casters 1 -> 2 redraws */
@@ -1391,6 +1403,13 @@ static qboolean SH_CollectMap (int slot, const vec3_t org, float radius, int key
 
 	/* The alias models'. */
 	d->afirst = sh_nacasts;
+	/* Map lights never draw alias models. A full dynamic caster list
+	 * cannot make a map light's brush-only shadow incomplete. */
+	if (key == SH_KEY_MAPLIGHT)
+	{
+		d->acount = 0;
+		return true;
+	}
 	if (sh_alias_full)
 		*complete = false;
 	for (i = 0; i < sh_nalias; i++)
@@ -1705,7 +1724,8 @@ static void SH_Select (void)
 		}
 	}
 
-	SH_GatherAlias (cand, take);
+	if (ndl)
+		SH_GatherAlias (cand, take);
 
 	nocache = !r_shadow_cache.integer;
 	budget = r_shadow_updates.integer > 0 ? r_shadow_updates.integer : MAX_DLIGHTS;
