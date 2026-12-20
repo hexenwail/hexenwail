@@ -167,7 +167,50 @@ jobs:
           path: pkg/hexenwail-${{ github.ref_name }}-x86_64.AppImage
           if-no-files-found: error
 
+  # Keep the roadmap credentials away from package builds and the write job.
+  notes:
+    runs-on: ubuntu-latest
+    needs: [lint, compatibility]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the previous release on this branch
+        run: |
+          # Ignore tags from other branches, later releases on reruns, and
+          # unrelated legacy tags. Start at the parent to skip this tag.
+          prev=$(git describe --tags --first-parent --abbrev=0 \
+            --match '[0-9]*.[0-9]*.[0-9]*' --match '[0-9][0-9].[0-9][0-9]-*' HEAD^ || true)
+          echo "PREV_TAG=$prev" >> "$GITHUB_ENV"
+
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: roadmap
+        if: github.repository == 'hexenwail/hexenwail' && vars.ROADMAP_CLIENT_ID != '' && env.PREV_TAG != ''
+        continue-on-error: true
+        with:
+          client-id: ${{ vars.ROADMAP_CLIENT_ID }}
+          private-key: ${{ secrets.ROADMAP_PRIVATE_KEY }}
+          repositories: hexenwail
+          permission-organization-projects: read
+          permission-issues: read
+          permission-pull-requests: read
+
+      - name: Collect completed roadmap items
+        if: steps.roadmap.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.roadmap.outputs.token }}
+        run: |
+          if ! timeout 120 python3 scripts/roadmap-release.py "refs/tags/$PREV_TAG" HEAD > "$RUNNER_TEMP/roadmap.md"; then
+            rm -f "$RUNNER_TEMP/roadmap.md"
+            echo "::warning::Roadmap unavailable; continuing without it."
+          fi
+
       - name: Generate changelog
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
           # A release may ship hand-written notes: put them at
           # docs/release-notes/<tag>.md and they replace the generated header
@@ -183,7 +226,8 @@ jobs:
           # below breaks that rule on purpose: an un-curated tag still needs a
           # body, and a commit dump that says so is better than an empty one.
           # It is a placeholder, not the format.  uhexen2-rf9y.
-          CURATED="docs/release-notes/${{ github.ref_name }}.md"
+          CURATED="docs/release-notes/$TAG.md"
+          ROADMAP="$RUNNER_TEMP/roadmap.md"
           CURATED_BODY=""
           FULL_CHANGELOG=""
           if [ -f "$CURATED" ]; then
@@ -195,30 +239,26 @@ jobs:
             FULL_CHANGELOG=$(sed -n '/^\*\*Full Changelog\*\*:/p' "$CURATED")
           fi
 
-          # Pick the most recently CREATED tag, not the lex-highest version
-          # name.  Three legacy tag schemes linger in this repo (uhexen2-*,
-          # 26.03-*, v0.7.1-alpha.r3) and lex-sort above the current
-          # 0.7.x-beta.rN scheme, so version:refname kept comparing every
-          # release against v0.7.1-alpha.r3.
-          PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${{ github.ref_name }}$" | head -1 || echo "")
+          # The commit fallback and the roadmap use the same range.
           if [ -n "$PREV_TAG" ]; then
-            RANGE="${PREV_TAG}..HEAD"
+            RANGE="refs/tags/${PREV_TAG}..HEAD"
             HEADER="### Changes since [$PREV_TAG](https://github.com/hexenwail/hexenwail/releases/tag/$PREV_TAG)"
           else
             RANGE="HEAD"
             HEADER="### Initial release"
           fi
-          TAG="${{ github.ref_name }}"
           {
             if [ -f "$CURATED" ]; then
               # printf, not echo: the notes are markdown full of backticks and
               # $ and must reach the release body uninterpreted.
               printf '%s\n' "$CURATED_BODY"
+              if [ -s "$ROADMAP" ]; then
+                printf '\n<details><summary>Completed on the roadmap</summary>\n\n'
+                cat "$ROADMAP"
+                printf '\n</details>\n'
+              fi
             else
-              # No curated body for this tag.  Emit the download badges the
-              # curated file would have carried, then say plainly that what
-              # follows is a placeholder, so nobody mistakes a commit dump for
-              # the house style.  See docs/RELEASE_NOTES_STYLE.md.
+              # Without a curated body, prefer the roadmap to raw commits.
               # Static badges, not the github/downloads count endpoint: that
               # renders 0 for a tag nobody has downloaded yet, so the buttons
               # look broken in the first hours.  docs/RELEASE_NOTES_STYLE.md.
@@ -229,9 +269,15 @@ jobs:
               echo ""
               echo "$HEADER"
               echo ""
-              echo "❗ **Note**: this tag shipped without hand-written notes, so the raw commit list stands in for them."
-              echo ""
-              git log "$RANGE" --no-merges --format="- %s (\`%h\`)" | grep -v "Sync beads" || true
+              if [ -s "$ROADMAP" ]; then
+                echo "Completed on the [roadmap](https://github.com/orgs/hexenwail/projects/1):"
+                echo ""
+                cat "$ROADMAP"
+              else
+                echo "❗ **Note**: this tag shipped without hand-written notes, so the raw commit list stands in for them."
+                echo ""
+                git log "$RANGE" --no-merges --format="- %s (\`%h\`)" | grep -v "Sync beads" || true
+              fi
             fi
             echo ""
             echo "### Downloads"
@@ -307,7 +353,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [flatpak, build]
+    needs: [flatpak, build, notes]
     # The only job that writes: `gh release create` below.
     permissions:
       contents: write
