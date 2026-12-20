@@ -25,6 +25,7 @@
 #include "d_local.h"
 
 static int		sprite_height;
+static double sprite_sadjust, sprite_tadjust;
 static int		minindex, maxindex;
 static sspan_t	*sprite_spans;
 
@@ -36,16 +37,12 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan);
 /* Projection and origin adjustment can each exceed the final 16.16
  * range. Preserve truncation before adjustment. Endpoints reserve eight
  * fractional units against rounding down on negative span steps. */
-static inline int D_SpriteCoord (float projected, int adjust, int extent, int minimum)
+static inline int D_SpriteCoord (float projected, double adjust, int extent, int minimum)
 {
-	int64_t coord;
-
-	if (!(projected > (double)minimum - adjust))
+	double coord = trunc ((double)projected) + adjust;
+	if (!(coord > minimum))
 		return minimum;
-	if (projected >= (double)extent - adjust)
-		return extent;
-	coord = (int64_t)projected + adjust;
-	return (int)coord;
+	return coord >= extent ? extent : (int)coord;
 }
 
 #ifdef WEBSOFT
@@ -156,8 +153,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
 
-		s = D_SpriteCoord (sdivz * z, sadjust, bbextents, 0);
-		t = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 0);
+		s = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 0);
+		t = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 0);
 
 		do
 		{
@@ -186,8 +183,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 				zi += zi8stepu;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 
-				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
-				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
+				snext = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 8);
 
 				sstep = (snext - s) >> 3;
 				tstep = (tnext - t) >> 3;
@@ -203,8 +200,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 				tdivz += d_tdivzstepu * spancountminus1;
 				zi += d_zistepu * spancountminus1;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
-				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
+				snext = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 8);
 
 				sstep = (snext - s) / (spancount - 1);
 				tstep = (tnext - t) / (spancount - 1);
@@ -303,8 +300,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
 
-		s = D_SpriteCoord (sdivz * z, sadjust, bbextents, 0);
-		t = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 0);
+		s = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 0);
+		t = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 0);
 
 		do
 		{
@@ -331,8 +328,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 				zi += zi8stepu;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 
-				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
-				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
+				snext = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 8);
 
 				sstep = (snext - s) >> 3;
 				tstep = (tnext - t) >> 3;
@@ -348,8 +345,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 				tdivz += d_tdivzstepu * spancountminus1;
 				zi += d_zistepu * spancountminus1;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
-				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
+				snext = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 8);
 
 				sstep = (snext - s) / (spancount - 1);
 				tstep = (tnext - t) / (spancount - 1);
@@ -432,8 +429,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 	// we count on FP exceptions being turned off to avoid range problems
 		izi = (int)(zi * 0x8000 * 0x10000);
 
-		s = D_SpriteCoord (sdivz * z, sadjust, bbextents, 0);
-		t = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 0);
+		s = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 0);
+		t = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 0);
 
 		do
 		{
@@ -460,8 +457,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 				zi += zi8stepu;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
 
-				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
-				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
+				snext = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 8);
 
 				sstep = (snext - s) >> 3;
 				tstep = (tnext - t) >> 3;
@@ -477,8 +474,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 				tdivz += d_tdivzstepu * spancountminus1;
 				zi += d_zistepu * spancountminus1;
 				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = D_SpriteCoord (sdivz * z, sadjust, bbextents, 8);
-				tnext = D_SpriteCoord (tdivz * z, tadjust, bbextentt, 8);
+				snext = D_SpriteCoord (sdivz * z, sprite_sadjust, bbextents, 8);
+				tnext = D_SpriteCoord (tdivz * z, sprite_tadjust, bbextentt, 8);
 
 				sstep = (snext - s) / (spancount - 1);
 				tstep = (tnext - t) / (spancount - 1);
@@ -695,10 +692,15 @@ static void D_SpriteCalculateGradients (void)
 
 	TransformVector (modelorg, p_temp1);
 
-	sadjust = ((fixed16_t)(DotProduct (p_temp1, p_saxis) * 0x10000 + 0.5)) -
-			(-(cachewidth >> 1) << 16);
-	tadjust = ((fixed16_t)(DotProduct (p_temp1, p_taxis) * 0x10000 + 0.5)) -
-			(-(sprite_height >> 1) << 16);
+	sprite_sadjust = trunc ((double)DotProduct (p_temp1, p_saxis) * 65536 + 0.5)
+			+ (cachewidth >> 1) * 65536.0;
+	sprite_tadjust = trunc ((double)DotProduct (p_temp1, p_taxis) * 65536 + 0.5)
+			+ (sprite_height >> 1) * 65536.0;
+#if id386 || id68k
+	/* The assembly walkers consume the shared 32-bit adjustment slots. */
+	sadjust = (fixed16_t)fmax (INT32_MIN, fmin (INT32_MAX, sprite_sadjust));
+	tadjust = (fixed16_t)fmax (INT32_MIN, fmin (INT32_MAX, sprite_tadjust));
+#endif
 
 // -1 (-epsilon) so we never wander off the edge of the texture
 	bbextents = (cachewidth << 16) - 1;

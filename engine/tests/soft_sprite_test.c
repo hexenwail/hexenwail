@@ -155,6 +155,11 @@ int main (void)
 		d_sdivzorigin = -16384;
 		d_tdivzorigin = 16384;
 		assert (Draw (mode ? 42 : 3, !mode) == 16);
+		/* An origin beyond either 16.16 limit cancels in projection. */
+		sprite_sadjust = 4294967296.0;
+		sprite_tadjust = -4294967296.0;
+		assert (Draw (0, false) == 0);
+		sprite_sadjust = sprite_tadjust = 0;
 		d_sdivzorigin = d_tdivzorigin = 0;
 		cacheblock = &texel;
 		cachewidth = 1;
