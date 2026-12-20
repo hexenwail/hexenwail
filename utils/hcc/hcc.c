@@ -774,6 +774,11 @@ static void PR_PrintStatement (dstatement_t *s)
 	{
 		printf ("%sbranch %i", PR_GlobalString(s->a), s->b);
 	}
+	else if (s->op == OP_CASERANGE)
+	{
+		printf ("%s", PR_GlobalString(s->a));
+		printf ("%sbranch %i", PR_GlobalString(s->b), s->c);
+	}
 	else if (s->op == OP_CASE)
 	{
 		printf ("of %i branch %i", s->a, s->b);
