@@ -451,12 +451,22 @@ int main (void)
     {
         rtl_lights[i].origin[0] = 10.0f * i; rtl_lights[i].origin[1] = 0; rtl_lights[i].origin[2] = 0;
         rtl_lights[i].radius = 100; rtl_lights[i].style = i;
+        rtl_lights[i].color[0] = 1;
         bits[i] = 1;            /* leaf 1 */
     }
     r_origin[0] = 0;
     pvsbits[0] = 1;
     sel ("all", 8);                       /* ranked by radius / distance, nearest first */
     sel ("cap", 2);
+    /* The two nearest sources contribute nothing. Keep a blue-only
+       light and a subtractive green light even at a two-light cap. */
+    rtl_lights[0].color[0] = 0;
+    rtl_lights[1].radius = 0;
+    rtl_lights[2].color[0] = 0; rtl_lights[2].color[2] = 1;
+    rtl_lights[3].color[0] = 0; rtl_lights[3].color[1] = -1;
+    sel ("output", 2);
+    rtl_lights[0].color[0] = 1;
+    rtl_lights[1].radius = 100;
     rtl_lights[1].fademin = 10; rtl_lights[1].fademax = 30;
     rtl_lights[2].fademin = 10; rtl_lights[2].fademax = 30;
     rtl_lights[3].fademin = 10; rtl_lights[3].fademax = 30;
@@ -510,6 +520,7 @@ mark -150 60 -> 2
 centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
+output n=2 off=2 pvs=0 fr=0 kept=2 drop=1 : 2 3
 fade n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
 brightness 1 0.5 0
 fadecap n=3 off=1 pvs=0 fr=0 kept=3 drop=1 : 0 1 4
@@ -688,7 +699,9 @@ MUTANTS = [
      "float	on = R_RTLights_Shading () ? 1.0f : 0.0f;"),
     (LC, "bind: minlight unscaled", "				minlight[c] *= tolm;\n", ""),
     # selection
-    (GLUE, "select: style off kept", "		if (d_lightstylevalue[l->style] <= 0)", "		if (d_lightstylevalue[l->style] < 0)"),
+    (GLUE, "select: style off kept", "d_lightstylevalue[l->style] <= 0 || !RTL_HasOutput (l)",
+     "d_lightstylevalue[l->style] < 0 || !RTL_HasOutput (l)"),
+    (GLUE, "select: empty lights take slots", " || !RTL_HasOutput (l)", ""),
     (GLUE, "select: no PVS cull", "			if (j == rtl_leafbytes)\n			{\n				rtl_stat_pvs++;",
      "			if (j == rtl_leafbytes + 1)\n			{\n				rtl_stat_pvs++;"),
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",

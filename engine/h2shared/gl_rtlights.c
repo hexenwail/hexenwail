@@ -405,7 +405,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		rtlight_t	*l = &rtl_lights[i];
 		float		d[3], dist;
 
-		if (d_lightstylevalue[l->style] <= 0)
+		if (d_lightstylevalue[l->style] <= 0 || !RTL_HasOutput (l))
 		{
 			rtl_stat_off++;
 			continue;

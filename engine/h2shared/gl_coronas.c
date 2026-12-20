@@ -170,7 +170,7 @@ static void Corona_MapLights (float scale, qboolean trace)
 		float		s, c[3];
 		int		leaf;
 
-		if (!(l->corona > 0.0f) || (l->flags & RTL_DARK))
+		if (!(l->corona > 0.0f) || (l->flags & RTL_DARK) || !RTL_HasOutput (l))
 			continue;
 		s = d_lightstylevalue[l->style] * (1.0f / 256.0f);
 		if (s <= 0.0f)
