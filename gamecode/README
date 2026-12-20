@@ -42,11 +42,16 @@ The jsHexen2 variant (sv_gamecode 3, GitHub #731, #164, #163, #162)
 -------------------------------------------------------------------
 The same pinned commit also ships whole, as a game-code setting of its own:
 flake.nix's packages.gamecode-jshexen2 builds upstream's portals/ tree,
-unmodified, with upstream's compiler (jsHexen2-hcc 1.0.6, built from source
+unmodified, with upstream's compiler (jsHexen2-hcc 1.0.7, built from source
 as packages.jshexen2-hcc, which also builds our h2 and portals since
 GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
+
+Re-audit for jsHexen2-hcc 1.0.7 (c4ff14f), same source (0beb5d6):
+- The expected images were derived from the 1.0.6 outputs by changing only
+  the compiler version string. The Nix builds check those bytes for h2
+  (both images), portals and the upstream variant.
 
 Re-audit for 0beb5d6 (the 2026-12-20 sync), with jsHexen2-hcc 1.0.6:
 - Linux and upstream's win32 hcc.exe under Wine produced the same
