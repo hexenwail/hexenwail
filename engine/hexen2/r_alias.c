@@ -1018,6 +1018,14 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 
 	r_affinetridesc.drawtype =
 		(trivial_accept == 3) && r_recursiveaffinetriangles;
+#ifdef WEBSOFT
+	/* Subdivision revisits pixels. Blend a fading skin's odd texels
+	 * once via spans instead of tinting the same pixel repeatedly. */
+	if ((currententity->model->flags & EF_TRANSPARENT) &&
+	    !(currententity->drawflags & DRF_TRANSLUCENT) &&
+	    r_alias_coverage > 0 && r_alias_coverage < 16)
+		r_affinetridesc.drawtype = false;
+#endif
 
 	if (r_affinetridesc.drawtype)
 	{

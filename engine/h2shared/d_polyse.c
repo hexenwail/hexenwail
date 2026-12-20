@@ -149,11 +149,16 @@ static inline void D_PolysetTranslucentPixel (byte *dest, short *zbuf, int z,
 	{
 		/* Preserve cutout holes even without the legacy drawflag. */
 		if (!texel && ((currententity->drawflags & DRF_TRANSLUCENT) ||
-			      (currententity->model->flags & EF_HOLEY)))
+			      (currententity->model->flags & (EF_HOLEY | EF_TRANSPARENT))))
 			return;
 		if (r_alias_coverage < 16 && !Stipple_Passes (x, y, r_alias_coverage))
 			return;
-		*dest = lightmap[texel];
+		/* T2 skins blend odd palette indices even during an entity fade. */
+		if ((texel & 1) && (currententity->model->flags & EF_TRANSPARENT) &&
+		    !(currententity->drawflags & DRF_TRANSLUCENT))
+			*dest = mainTransTable[(lightmap[texel] << 8) + *dest];
+		else
+			*dest = lightmap[texel];
 		if (r_alias_coverage == 16 || currententity == &cl.viewent)
 			*zbuf = z;
 		return;
@@ -1565,6 +1570,13 @@ static void D_PolysetDrawSpans8T2 (spanpackage_t *pspanpackage)
 	short		*lpz;
 	byte		btemp;
 
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	{
+		D_PolysetDrawSpans8T (pspanpackage);
+		return;
+	}
+#endif
 	do
 	{
 		lcount = d_aspancount - pspanpackage->count;

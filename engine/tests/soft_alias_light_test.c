@@ -183,7 +183,11 @@ static void CheckOpacity (int path)
 	CheckCoverage (8, TRANSLATED);
 	Draw (EF_HOLEY, 0, MLS_NONE);
 	CheckCoverage (8, TRANSLATED);
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	CheckCoverage (8, BLENDED);
 	mesh.texels[0] = 0;
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	CheckCoverage (0, BLENDED);
 	Draw (EF_HOLEY, 0, MLS_NONE);
 	CheckCoverage (0, TRANSLATED);
 	mesh.texels[0] = TEXEL;
