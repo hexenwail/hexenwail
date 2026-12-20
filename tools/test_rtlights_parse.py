@@ -254,6 +254,14 @@ def check_rules(exe):
     expect("both compact layouts", w, n=2)
     expect("after style", lights[0], style=3, corona=0, fademin=50, fademax=200)
     expect("after roll", lights[1], corona=.6, coronasize=.25, fademin=50, fademax=200)
+    w, lights = run_parse(exe, base + ' "fov=60"' + fade + '\n'
+                          + base + ' "" .6 30 90 0 fov=90\n'
+                          + base + ' fov=180', "file")
+    expect("compact cones reject invalid angles", w, n=2)
+    expect("cone after style", lights[0], flags=COLORED | SPOT, sx=1,
+           spotcos=math.sqrt(.75), fademin=50, fademax=200)
+    expect("cone after roll", lights[1], flags=COLORED | SPOT, corona=.6,
+           sy=math.sqrt(.75), sz=-.5, spotcos=math.sqrt(.5))
 
     # classname prefix, case-sensitive, and the default intensity
     w, L = run_parse(exe, WORLD

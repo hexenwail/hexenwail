@@ -448,7 +448,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		 * the first option for the named-field loop below. */
 		if ((i == CUBE || i == SIZE) &&
 		    (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8) ||
-		     !strncmp (token, "nearclip=", 9)))
+		     !strncmp (token, "nearclip=", 9) || !strncmp (token, "fov=", 4)))
 			break;
 		if (i == CUBE)
 			continue;
