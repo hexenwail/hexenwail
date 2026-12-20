@@ -28,6 +28,7 @@
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
 #include "gl_lightprobe.h"
+#include "gl_coronas.h"	/* R_Coronas_Active (#1304 L6) */
 
 static int	r_dlightframecount;
 
@@ -137,7 +138,9 @@ void R_RenderDlights (void)
 	int		i;
 	dlight_t	*l;
 
-	if (!gl_flashblend.integer)
+	/* r_coronas draws the dlights as flares instead, as FTEQW's overrides
+	 * its flashblends (#1304 L6). */
+	if (!gl_flashblend.integer || R_Coronas_Active ())
 		return;
 
 	r_dlightframecount = r_framecount + 1;	// because the count hasn't

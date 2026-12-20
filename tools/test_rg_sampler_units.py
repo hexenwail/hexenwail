@@ -302,7 +302,7 @@ def unit_value(expr, defs):
 # --------------------------------------------------------------------------
 
 SAMPLER_DECL = re.compile(
-    r"^\s*(?:(?:FRAG_TEX|TEXBIND2?|layout)\s*\([^)]*\)\s*)?uniform\s+(?:(?:highp|mediump|lowp)\s+)?"
+    r"^\s*(?:(?:VERT_TEX|FRAG_TEX|TEXBIND2?|layout)\s*\([^)]*\)\s*)?uniform\s+(?:(?:highp|mediump|lowp)\s+)?"
     r"([iu]?sampler\w+)\s+(\w+)\s*;")
 
 

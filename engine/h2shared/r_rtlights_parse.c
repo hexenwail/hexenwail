@@ -154,6 +154,9 @@ typedef struct {
 	int	surface;	/* ericw-tools surface-light template */
 	int	submodel;	/* "*n": n; 0 for none */
 	int	shadow;		/* ericw-tools _shadow > 0 */
+	float	corona, coronasize;	/* "_corona", "_coronasize" */
+	int	hascorona, hascoronasize;
+	int	pflags;		/* DarkPlaces / FTE light flags */
 	int	islight;
 } rtl_ent_t;
 
@@ -297,6 +300,18 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			e->falloff = (float)atof (value);
 		else if (!strcmp (key, "_sun"))
 			e->sun = RTL_KeyNonzero (value);
+		else if (!strcmp (key, "_corona"))
+		{
+			e->corona = (float)atof (value);
+			e->hascorona = 1;
+		}
+		else if (!strcmp (key, "_coronasize"))
+		{
+			e->coronasize = (float)atof (value);
+			e->hascoronasize = 1;
+		}
+		else if (!strcmp (key, "pflags"))
+			e->pflags = atoi (value);
 
 		if (!isworld)
 			continue;
@@ -344,6 +359,13 @@ static int RTL_TorchClass (const char *c)
 	return !strncmp (c, "light_flame", 11) || !strncmp (c, "light_torch", 11) ||
 	       !strcmp (c, "light_gem") || !strcmp (c, "light_candle") ||
 	       !strcmp (c, "light_lantern");
+}
+
+/* A light the player sees burning, which takes a corona by default: the
+ * torch table above, and Hexen II's globe and newfire lights. */
+static int RTL_CoronaClass (const char *c)
+{
+	return RTL_TorchClass (c) || !strcmp (c, "light_globe") || !strcmp (c, "light_newfire");
 }
 
 static float RTL_Clamp01 (float f)
@@ -542,6 +564,13 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		l->anglescale = RTL_Clamp01 (e->anglescale >= 0.0f ? e->anglescale : world_anglescale);
 		if (e->light < 0.0f)
 			l->flags |= RTL_DARK;
+		if (e->hascorona)
+			l->corona = e->corona > 0.0f ? e->corona : 0.0f;
+		else if (e->pflags & RTL_PFLAGS_CORONA)
+			l->corona = 1.0f;
+		else
+			l->corona = RTL_CoronaClass (e->classname) ? RTL_CORONA_SOURCE : 0.0f;
+		l->coronasize = (e->hascoronasize && e->coronasize > 0.0f) ? e->coronasize : RTL_CORONA_SIZE;
 
 		l->formula = RTL_FORMULA_LINEAR;
 		l->atten = 1.0f;

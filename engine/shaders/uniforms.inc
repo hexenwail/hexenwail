@@ -42,7 +42,7 @@ VERT_UBO(0) uniform VertParams {
     highp mat4  u_mvpm;         /*   0  projection * view * model */
     highp mat4  u_modelviewm;   /*  64  view * model */
     highp mat4  u_modelm;       /* 128  model only, no view */
-    highp mat4  u_viewprojm;    /* 192  instanced alias view-projection */
+    highp mat4  u_viewprojm;    /* 192  instanced alias view-projection or corona window projection */
     highp vec4  u_vscene;       /* 256  xyz eye position, w cl.time */
     highp vec4  u_vpup;         /* 272  xyz particle billboard up */
     highp vec4  u_vpright;      /* 288  xyz particle billboard right */

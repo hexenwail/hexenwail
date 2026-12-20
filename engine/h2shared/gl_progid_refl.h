@@ -43,6 +43,8 @@ static const rprog_refl_t rprog_refl[] = {
 	{ "sbloom_bright.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sbloom_down.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sbloom_up.frag", RPROG_REFL_FRAGMENT, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
+	{ "scorona.frag", RPROG_REFL_FRAGMENT, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } },
+	{ "scorona.vert", RPROG_REFL_VERTEX, 1, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sdof.frag", RPROG_REFL_FRAGMENT, 3, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sexposure.frag", RPROG_REFL_FRAGMENT, 2, 0, 0, 0, 0, 1, { 0, 0, 0 } },
 	{ "sflat.frag", RPROG_REFL_FRAGMENT, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } },

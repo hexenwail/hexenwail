@@ -29,7 +29,8 @@ SDL_GPU, frame recorder and resource table, then checks:
   * a scene depth format the device cannot sample takes none: the
     placeholder bound in its place reads as the near plane, and every soft
     sprite would fade out;
-  * r_softparticles 0 takes none;
+  * occluded coronas request the snapshot even with soft particles off,
+    but not when SDL_GPU would have to resolve multisampled depth;
   * every capture puts both framebuffer bindings back, the read one too
     when it is not the draw one.
 
@@ -52,6 +53,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PP = ROOT / "engine/h2shared/gl_postprocess.c"
 
 GLUE = r'''
+#include "gl_corona_math.h"
 #define GL_DEPTH_COMPONENT 0x1902
 #define GL_DEPTH_STENCIL 0x84F9
 #define GL_UNSIGNED_INT 0x1405
@@ -100,6 +102,7 @@ static GLuint	soft_depth_tex;
 static int	soft_depth_w, soft_depth_h;
 static GLenum	soft_depth_fmt;
 static qboolean	soft_depth_valid;
+static qboolean	soft_depth_resolved;
 
 %(lifted)s
 
@@ -130,13 +133,29 @@ int main (void)
 {
 	GLuint	pp, pp_depth, small, small_depth, tex0;
 	int	n;
+	float	proj[16] = {0}, za, zb;
+
+	/* Perspective near 4, far 12. At z=6 the ordinary projection gives
+	 * .5, folded into the near half of the split depth range. */
+	proj[11] = -1;
+	proj[10] = -2;
+	proj[14] = -12;
+	CHECK (Corona_DepthParams (proj, 0, 0, .5f, &za, &zb) && za - zb / 6 == .25f && zb > 0,
+	       "forward Z: nearer depths compare smaller");
+	proj[10] = .5f;
+	proj[14] = 6;
+	CHECK (Corona_DepthParams (proj, 1, .5f, 1, &za, &zb) && za - zb / 6 == .75f && zb < 0,
+	       "reversed Z: nearer depths compare larger");
+	CHECK (Corona_DistanceFade (80, 64, 32) == .5f &&
+	       Corona_DistanceFade (64, 64, 0) == 0 && Corona_DistanceFade (65, 64, 0) == 1,
+	       "coronas fade in beyond the near cutoff, including a zero-width fade");
 
 	RG_Target_Init ();
 
 	/* post-process off: the scene is framebuffer 0 */
 	RG_BindFramebuffer (GL_FRAMEBUFFER, 0);
 	ncopies = 0;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 	CHECK (GL_SoftDepth_GetTex () != 0, "post-process off: a snapshot is taken under -gpu");
 	CHECK (ncopies == 1 && last_copy_src == &scene_depth,
 	       "post-process off: copied from framebuffer 0's depth, the scene's");
@@ -147,7 +166,7 @@ int main (void)
 
 	/* the mirror pass's second snapshot, same frame */
 	n = ntex;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 	CHECK (GL_SoftDepth_GetTex () == tex0 && ncopies == 2 && ntex == n,
 	       "a second snapshot in a frame copies again into the same texture");
 
@@ -157,8 +176,9 @@ int main (void)
 	RG_BindFramebuffer (GL_FRAMEBUFFER, pp);
 	RG_BindFramebuffer (GL_READ_FRAMEBUFFER, 0);	/* read apart from draw */
 	ncopies = 0;
-	GL_SoftDepth_Capture ();
-	CHECK (GL_SoftDepth_GetTex () != 0 && ncopies == 1, "post-process on: a snapshot is taken");
+	GL_SoftDepth_Capture (true);
+	CHECK (GL_SoftDepth_GetTex () != 0 && GL_CoronaDepth_GetTex () == GL_SoftDepth_GetTex () &&
+	       ncopies == 1, "soft sprites and coronas share a single snapshot");
 	CHECK (last_copy_src == &tex[pp_depth].tex,
 	       "post-process on: copied from pp_fbo's depth (the draw binding), not the read binding's");
 	CHECK (Bound (pp, 0), "both bindings put back, the read one apart from the draw one");
@@ -167,12 +187,12 @@ int main (void)
 	 * the preceding capture succeeded at exactly the same dimensions. */
 	r_envmap = true;
 	ncopies = 0;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (true);
 	CHECK (GL_SoftDepth_GetTex () == 0 && ncopies == 0,
 	       "envmap: no copy and no stale scene depth");
 	CHECK (Bound (pp, 0), "envmap: read and draw bindings undisturbed");
 	r_envmap = false;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 	CHECK (GL_SoftDepth_GetTex () != 0 && ncopies == 1 && last_copy_src == &tex[pp_depth].tex,
 	       "player view after envmap: fresh snapshot of the scene");
 	CHECK (Bound (pp, 0), "after envmap: both bindings restored");
@@ -186,7 +206,7 @@ int main (void)
 	glwidth = 32; glheight = 16;
 	ncopies = 0;
 	n = ntex;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 	CHECK (GL_SoftDepth_GetTex () != 0 && ntex > n && tex[GL_SoftDepth_GetTex ()].w == 32 &&
 	       tex[GL_SoftDepth_GetTex ()].h == 16 && ncopies == 1 &&
 	       last_copy_src == &tex[small_depth].tex,
@@ -195,29 +215,40 @@ int main (void)
 	/* a size the bound source does not have: declined, no snapshot */
 	glwidth = 64; glheight = 32;
 	ncopies = 0;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 	CHECK (GL_SoftDepth_GetTex () == 0 && ncopies == 0,
 	       "a copy the backend declines leaves no snapshot (valid only if the copy was made)");
 	CHECK (Bound (small, small), "both bindings put back after a declined copy");
 
 	/* a scene depth format the device cannot sample: no snapshot */
 	glwidth = 32; glheight = 16;
-	GL_SoftDepth_Capture ();
+	GL_SoftDepth_Capture (false);
 	CHECK (GL_SoftDepth_GetTex () != 0, "sampled again: the snapshot is back");
 	depth_sampled = false;
 	ncopies = 0;
-	GL_SoftDepth_Capture ();
-	CHECK (GL_SoftDepth_GetTex () == 0 && ncopies == 0,
+	GL_SoftDepth_Capture (true);
+	CHECK (!GL_CoronaDepth_GetTex () && !GL_SoftDepth_GetTex () && ncopies == 0,
 	       "an unsampleable depth format takes no snapshot (its placeholder reads as the near plane)");
 	depth_sampled = true;
+
+	r_softparticles.integer = 0;
+	GL_SoftDepth_Capture (true);
+	CHECK (GL_CoronaDepth_GetTex () && ncopies == 1 && last_copy_src == &tex[small_depth].tex,
+	       "corona occlusion takes a fresh snapshot even without soft sprites");
+	pp_samples = 4;
+	ncopies = 0;
+	GL_SoftDepth_Capture (true);
+	CHECK (!GL_CoronaDepth_GetTex () && !GL_SoftDepth_GetTex () && !ncopies,
+	       "SDL_GPU MSAA: neither a stale snapshot nor an unsupported resolve");
+	pp_samples = 0;
 
 	/* r_softparticles 0 */
 	RG_BindFramebuffer (GL_FRAMEBUFFER, 0);
 	scene_fbo = 0;
-	r_softparticles.integer = 0;
 	ncopies = 0;
-	GL_SoftDepth_Capture ();
-	CHECK (GL_SoftDepth_GetTex () == 0 && ncopies == 0, "r_softparticles 0: no snapshot");
+	GL_SoftDepth_Capture (false);
+	CHECK (!GL_CoronaDepth_GetTex () && !GL_SoftDepth_GetTex () && !ncopies,
+	       "without soft sprites or corona occlusion: no snapshot");
 
 	RG_Target_Shutdown ();
 	if (failures)
@@ -237,7 +268,8 @@ def main():
     try:
         lifted = "\n".join(rgt.function(code, rx, what) for rx, what in (
             (r"^static void PP_DeleteSoftDepth \(void\)\s*$", "PP_DeleteSoftDepth in gl_postprocess.c"),
-            (r"^void GL_SoftDepth_Capture \(void\)\s*$", "GL_SoftDepth_Capture in gl_postprocess.c"),
+            (r"^void GL_SoftDepth_Capture \(qboolean coronas\)\s*$", "GL_SoftDepth_Capture in gl_postprocess.c"),
+            (r"^GLuint GL_CoronaDepth_GetTex \(void\)\s*$", "GL_CoronaDepth_GetTex in gl_postprocess.c"),
             (r"^GLuint GL_SoftDepth_GetTex \(void\)\s*$", "GL_SoftDepth_GetTex in gl_postprocess.c")))
     except AssertionError as e:
         sys.exit("FAIL: " + str(e))
@@ -249,6 +281,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
         (t / "quakedef.h").write_text(rgt.QUAKEDEF)
+        shutil.copy2(PP.with_name("gl_corona_math.h"), t)
         (t / "rg_internal.h").write_text(rgt.RG_INTERNAL % {"rgtarget": rgt.rgtarget_block()})
         (t / "harness.c").write_text(
             rgt.FAKES

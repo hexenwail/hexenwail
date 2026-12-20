@@ -1065,6 +1065,32 @@ r_deluxemapping 1   // 0 lights normal maps from the fixed direction
 - The rules follow FTEQW. Ironwail does not read deluxemaps.
   `tools/bspx_light.py --lux` (or `--luxfile`) writes one into a test map.
 
+## Light coronas
+
+`r_coronas 1` adds soft, coloured halos to dynamic lights such as fireballs.
+With `r_rtworld 1`, torches, flames, candles, lanterns, gems and globes on
+the map get halos too. The halos follow the light's colour and flicker.
+They replace `gl_flashblend` bubbles, not the separate `gl_glows` model
+effects. The software renderer does not draw them.
+
+```
+r_coronas 0             // off by default; 0.5 for half brightness, 1 for full
+r_coronas_intensity 1   // brightness multiplier
+r_coronas_mindist 128   // hide lights closer than this many world units
+r_coronas_fadedist 256  // fade up to full brightness over the next 256 units
+r_coronas_occlusion 1   // 0 lets halos show through walls
+```
+
+With occlusion on, a halo dims as its source passes behind a wall or an
+opaque model. On `-gpu` with multisampling, or when depth is unavailable,
+only the map blocks the halo. `r_coronas_info` reports which method was
+used and how many lights were submitted, including any hidden by depth.
+
+For mappers: plain `light` entities have no halo unless you set `_corona`
+to a positive brightness or set the `2` flag in `pflags`. An explicit `_corona 0`
+turns a map light's halo off. `_coronasize` sets the radius as a fraction
+of the light's reach (default `0.25`).
+
 ## Moving settings from jsHexen2
 
 Start with a clean Hexenwail config. Copy individual settings you want,

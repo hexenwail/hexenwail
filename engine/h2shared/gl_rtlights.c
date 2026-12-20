@@ -132,6 +132,19 @@ static void RTL_MarkLeaves (const qmodel_t *model, const mnode_t *node,
 	}
 }
 
+/* A corona needs the source's own leaf. Shading can also reach other
+ * leaves the sphere intersects, but never outside the source's PVS. */
+static void RTL_LightLeaves (rtlight_t *light, mleaf_t *leaf, byte *bits)
+{
+	const byte	*lpvs = Mod_LeafPVS (leaf, cl.worldmodel);
+	int		j;
+
+	light->leaf = (int)(leaf - cl.worldmodel->leafs) - 1;
+	RTL_MarkLeaves (cl.worldmodel, cl.worldmodel->nodes, light->origin, light->radius, bits);
+	for (j = 0; j < rtl_leafbytes; j++)
+		bits[j] &= lpvs[j];
+}
+
 void R_RTLights_NewMap (void)
 {
 	int	i, kept;
@@ -170,20 +183,8 @@ void R_RTLights_NewMap (void)
 		if (!rtl_leafbits)
 			Sys_Error ("R_RTLights_NewMap: no memory for %d lights' leaves", rtl_numlights);
 		for (i = 0; i < rtl_numlights; i++)
-		{
-			byte		*bits = rtl_leafbits + i * rtl_leafbytes;
-			const byte	*lpvs;
-			int		j;
-
-			RTL_MarkLeaves (cl.worldmodel, cl.worldmodel->nodes, rtl_lights[i].origin,
-					rtl_lights[i].radius, bits);
-			/* What the compiler lit, it reached by a ray from the light, so
-			 * every lit point is in a leaf the light's own leaf can see. */
-			lpvs = Mod_LeafPVS (Mod_PointInLeaf (rtl_lights[i].origin, cl.worldmodel),
-					    cl.worldmodel);
-			for (j = 0; j < rtl_leafbytes; j++)
-				bits[j] &= lpvs[j];
-		}
+			RTL_LightLeaves (&rtl_lights[i], Mod_PointInLeaf (rtl_lights[i].origin, cl.worldmodel),
+					 rtl_leafbits + i * rtl_leafbytes);
 	}
 
 	/* jsh2color coloured every plain light of a map it wrote a .lit for:

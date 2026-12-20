@@ -44,7 +44,7 @@ typedef struct glprogram_s {
 	 * shader declares those names loose.  tools/test_alias_no_loose.py keeps
 	 * it that way.  Only samplers keep a location: the OIT mode switches are
 	 * OitFrag members since #450 W3 (R_SetOITMode). */
-	GLint	u_soft_depth;	    /* alias FS: opaque-scene depth snapshot, texture unit 1 (uhexen2-mf9u) */
+	GLint	u_soft_depth;	    /* alias FS / corona VS: opaque depth snapshot, texture unit 1 */
 	/* Indices of the two SHARED uniform blocks (gl_uniforms.h), for the
 	 * shaders that have moved out of C string literals into engine/shaders/.
 	 * Those declare their non-opaque uniforms inside a block, because Vulkan
@@ -85,6 +85,7 @@ extern glprogram_t	gl_shader_alias;	/* vertex-colored, textured, fog */
 extern glprogram_t	gl_shader_2d;		/* orthographic textured quads */
 extern glprogram_t	gl_shader_particle;	/* textured triangles, per-vertex color */
 extern glprogram_t	gl_shader_flat;		/* untextured, vertex-colored */
+extern glprogram_t	gl_shader_corona;	/* r_coronas flares, gl_coronas.c (#1304 L6) */
 extern glprogram_t	gl_shader_sky_layers;	/* two scrolling cloud layers (uhexen2-a5nn.4) */
 extern glprogram_t	gl_shader_sky_boxside;	/* one sky texture, UVs from the vertex */
 extern glprogram_t	gl_shader_sky_cubemap;	/* skybox as a cubemap, by direction (uhexen2-ctk9) */
