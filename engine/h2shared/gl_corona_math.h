@@ -43,6 +43,17 @@ static inline float Corona_DistanceFade (float dist, float mindist, float fadedi
 	return 1.0f;
 }
 
+/* Signed lights can subtract from surfaces, but a flare is additive.
+ * An empty flare must not suppress a nearby torch's dynamic flare. */
+static inline int Corona_Color (const float rgb[3], float scale, float out[3])
+{
+	int i;
+
+	for (i = 0; i < 3; i++)
+		out[i] = rgb[i] > 0.0f ? rgb[i] * scale : 0.0f;
+	return out[0] > 0.0f || out[1] > 0.0f || out[2] > 0.0f;
+}
+
 static inline float Corona_TapRadius (float flare_radius)
 {
 	float	r = flare_radius * 0.1f;
