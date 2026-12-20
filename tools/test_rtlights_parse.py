@@ -249,8 +249,12 @@ def check_rules(exe):
     w, lights = run_parse(exe, bom, "file")
     expect("signature alone", w, badrows=0, firstbad=0)
     expect("empty sidecar keeps entity light", lights[0], light=99)
-    w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1', "file")
-    expect("normal mode only", w, n=0)
+    normal = '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1'
+    w, lights = run_parse(exe, normal, "file")
+    expect("normal mode only", w, n=0, badrows=0)
+    w, lights = run_parse(exe, normal + ' fov=180\n' + normal + ' fademin=50 fademax=10', "file")
+    expect("invalid normal-only rows", w, badrows=2, firstbad=1)
+    expect("invalid modes cannot suppress entity fallback", lights[0], light=99)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
     w, lights = run_parse(exe, "\n".join(row + v for v in
                           ("nan", "180", "60bad", "-10", "60", "0")), "file")

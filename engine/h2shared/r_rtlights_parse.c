@@ -464,8 +464,6 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
 	    v[STYLE] != (int)v[STYLE] || v[MODES] < 0 || v[MODES] != (int)v[MODES])
 		return 0;
-	if (!((int)v[MODES] & 2))	/* not for realtime world lighting */
-		return -1;
 
 	RTL_Copy (l->classname, ".rtlights");
 	for (i = 0; i < 3; i++)
@@ -510,7 +508,10 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 				l->fademax = dist;
 		}
 	}
-	return !l->fademax || l->fademin <= l->fademax;
+	if (l->fademax && l->fademin > l->fademax)
+		return 0;
+	/* Even an excluded row disables entity fallback, so validate it first. */
+	return ((int)v[MODES] & 2) ? 1 : -1;
 }
 
 /* RTL_Token sees one sidecar row at a time. Blank block comments without
