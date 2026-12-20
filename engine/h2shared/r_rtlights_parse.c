@@ -486,6 +486,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	       PITCH, YAW, ROLL, SIZE, AMBIENT, DIFFUSE, SPECULAR, MODES, COLUMNS };
 	float	v[COLUMNS] = {0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0,
 			      RTL_CORONA_SIZE, 0, 1, 1, 2};
+	float	fov = 0;
 	char	token[RTL_TOKEN], *end;
 	int	i;
 
@@ -537,19 +538,9 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	{
 		if (!strncmp (token, "fov=", 4))
 		{
-			float	fov = strtof (token + 4, &end);
-			float	mangle[3] = {v[YAW], -v[PITCH], 0};
-
+			fov = strtof (token + 4, &end);
 			if (end == token + 4 || *end || !RTL_Finite (fov) || fov < 0 || fov >= 180)
 				return 0;
-			if (fov > 0)
-			{
-				RTL_MangleDir (mangle, l->spotdir);
-				l->spotcos = (float)cos (fov * (M_PI / 360.0));
-				l->flags |= RTL_SPOT;
-			}
-			else
-				l->flags &= ~RTL_SPOT;
 		}
 		else if (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8))
 		{
@@ -566,7 +557,17 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	if (l->fademax && l->fademin > l->fademax)
 		return 0;
 	/* Even an excluded row disables entity fallback, so validate it first. */
-	return ((int)v[MODES] & 2) ? 1 : -1;
+	if (!((int)v[MODES] & 2))
+		return -1;
+	if (fov > 0)
+	{
+		float	mangle[3] = {v[YAW], -v[PITCH], 0};
+
+		RTL_MangleDir (mangle, l->spotdir);
+		l->spotcos = (float)cos (fov * (M_PI / 360.0));
+		l->flags |= RTL_SPOT;
+	}
+	return 1;
 }
 
 /* Block comments can span records, quoted fields cannot. Strip comments

@@ -278,6 +278,9 @@ def check_rules(exe):
     w, lights = run_parse(exe, '1 2 3 "42', "file")
     expect("truncated radius keeps entity fallback", lights[0], light=99)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
+    _, cones = run_parse(exe, row + '45 fov=0\n' + row + '0 fov=60', "file")
+    expect("last fov clears cone", cones[0], flags=COLORED, spotcos=0, sx=0, sy=0, sz=0)
+    expect("last fov enables cone", cones[1], flags=COLORED | SPOT, spotcos=math.sqrt(.75))
     w, lights = run_parse(exe, "\n".join(row + v for v in
                           ("nan", "180", "60bad", "-10", "60", "0")), "file")
     expect("valid cones only", w, n=2)
