@@ -3085,7 +3085,6 @@ enum
 	OPT_CONSOLE,
 	OPT_DEFAULTS,
 #ifdef USE_UPDATE_CHECK
-	OPT_UPDATES,
 	OPT_RELEASES,
 #endif
 	OPTIONS_ITEMS
@@ -3291,12 +3290,10 @@ void M_DrawCheckbox (int x, int y, int on)
 #ifdef USE_UPDATE_CHECK
 static void M_UpdateHint (int opt)
 {
-	const char *hint;
+	const char *hint = "Open latest release in browser";
 
-	if (opt != OPT_UPDATES && opt != OPT_RELEASES)
-		return;
-	hint = opt == OPT_UPDATES ? Update_Status () : "Open latest release in browser";
-	M_PrintWhite (160 - 4 * (int)strlen (hint), 188, hint);
+	if (opt == OPT_RELEASES)
+		M_PrintWhite (160 - 4 * (int)strlen (hint), 188, hint);
 }
 #endif
 
@@ -3324,8 +3321,6 @@ static void M_Options_Draw (void)
 	M_Print (76, 92 + 8*OPT_CONSOLE,	"Go to Console");
 	M_Print (76, 92 + 8*OPT_DEFAULTS,	"Reset to Defaults");
 #ifdef USE_UPDATE_CHECK
-	M_Print (76, 92 + 8*OPT_UPDATES,	"Check for updates");
-	M_DrawCheckbox (228, 92 + 8*OPT_UPDATES, Update_Enabled ());
 	M_Print (76, 92 + 8*OPT_RELEASES,	"Release notes");
 #endif
 
@@ -3370,9 +3365,6 @@ static void M_Options_Enter (int opt)
 		Con_ToggleConsole_f ();
 		break;
 #ifdef USE_UPDATE_CHECK
-	case OPT_UPDATES:
-		Update_Toggle ();
-		break;
 	case OPT_RELEASES:
 		Update_OpenReleases ();
 		break;
@@ -11068,7 +11060,6 @@ static const qoption_t	qoptions[] =
 	{ "Console",		OPT_CONSOLE },
 	{ "Reset All",		OPT_DEFAULTS },
 #ifdef USE_UPDATE_CHECK
-	{ "Check for updates",	OPT_UPDATES },
 	{ "Release notes",	OPT_RELEASES },
 #endif
 };
@@ -11127,10 +11118,6 @@ static void M_QOptions_Draw (void)
 		M_Print (QOPT_MIDPOS - 28 - 8 * (int)strlen (qoptions[i].name), y, qoptions[i].name);
 		if (qoptions[i].opt == QOPT_SETTING)
 			M_QOptions_DrawValue (i, y);
-#ifdef USE_UPDATE_CHECK
-		else if (qoptions[i].opt == OPT_UPDATES)
-			M_DrawCheckbox (QOPT_MIDPOS, y, Update_Enabled ());
-#endif
 		else if (qoptions[i].opt != OPT_CONSOLE && qoptions[i].opt != OPT_DEFAULTS)
 			M_Print (QOPT_MIDPOS - 4, y, "...");
 	}
@@ -13390,9 +13377,6 @@ void M_Init (void)
 
 	M_BuildBindList ();
 	M_QuakeModes_Init ();
-#ifdef USE_UPDATE_CHECK
-	Update_Init ();
-#endif
 
 	Cvar_RegisterVariable (&ui_mouse);
 	Cvar_RegisterVariable (&ui_live_preview);
