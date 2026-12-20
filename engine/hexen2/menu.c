@@ -3289,13 +3289,17 @@ void M_DrawCheckbox (int x, int y, int on)
 }
 
 #ifdef USE_UPDATE_CHECK
+/* Suspend both entry points without changing the player's saved choice. */
+static const qboolean update_checks_available = false;
+
 static void M_UpdateHint (int opt)
 {
 	const char *hint;
 
 	if (opt != OPT_UPDATES && opt != OPT_RELEASES)
 		return;
-	hint = opt == OPT_UPDATES ? Update_Status () : "Open latest release in browser";
+	hint = opt == OPT_RELEASES ? "Open latest release in browser" :
+		update_checks_available ? Update_Status () : "Update checks temporarily disabled";
 	M_PrintWhite (160 - 4 * (int)strlen (hint), 188, hint);
 }
 #endif
@@ -3371,7 +3375,8 @@ static void M_Options_Enter (int opt)
 		break;
 #ifdef USE_UPDATE_CHECK
 	case OPT_UPDATES:
-		Update_Toggle ();
+		if (update_checks_available)
+			Update_Toggle ();
 		break;
 	case OPT_RELEASES:
 		Update_OpenReleases ();
@@ -13391,7 +13396,8 @@ void M_Init (void)
 	M_BuildBindList ();
 	M_QuakeModes_Init ();
 #ifdef USE_UPDATE_CHECK
-	Update_Init ();
+	if (update_checks_available)
+		Update_Init ();
 #endif
 
 	Cvar_RegisterVariable (&ui_mouse);
