@@ -340,7 +340,7 @@ static void R_LightCluster_GatherLights (void)
 		for (c = 0; c < 3; c++)
 		{
 			out->origin[c] = l->origin[c];
-			out->color[c] = l->color[c] * RTL_RANGESCALE;
+			out->color[c] = l->color[c] * RTL_RANGESCALE * l->viewfade;
 			out->spotdir[c] = l->spotdir[c];
 		}
 		out->radius = l->radius;

@@ -86,8 +86,19 @@ typedef struct {
 	int	leaf;		/* PVS bit for the origin, set by R_RTLights_NewMap */
 	float	corona;		/* flare intensity, 0 = none (r_coronas) */
 	float	coronasize;	/* flare radius over `radius` */
+	float	fademin, fademax;	/* camera distances; zero max disables */
+	float	viewfade;	/* computed by selection for the current cluster */
 	char	classname[RTL_NAME];
 } rtlight_t;
+
+static inline float RTL_DistanceFade (const rtlight_t *l, float dist)
+{
+	if (!l->fademax || dist <= l->fademin)
+		return 1.0f;
+	if (dist >= l->fademax)
+		return 0.0f;
+	return (l->fademax - dist) / (l->fademax - l->fademin);
+}
 
 /* rtworld_t.flags: what worldspawn and the lump ask for beyond point
  * lights.  RTW_EXTRAS marks lighting a realtime pass cannot rebuild from

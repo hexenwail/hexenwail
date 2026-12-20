@@ -290,6 +290,7 @@ int main (void)
         L[i].spotdir[0] = 0; L[i].spotdir[1] = 0; L[i].spotdir[2] = -1;
         L[i].spotcos = 0.9f; L[i].anglescale = 0.25f * i; L[i].atten = 1.0f + i;
         L[i].formula = i == 3 ? 5 : i; L[i].style = 10 * i; L[i].flags = i == 1 ? RTL_SPOT : 0;
+        L[i].viewfade = 1;
         offer[i] = &L[i];
     }
     noffer = 4;
@@ -456,6 +457,12 @@ int main (void)
     pvsbits[0] = 1;
     sel ("all", 8);                       /* ranked by radius / distance, nearest first */
     sel ("cap", 2);
+    rtl_lights[1].fademin = 10; rtl_lights[1].fademax = 30;
+    rtl_lights[2].fademin = 10; rtl_lights[2].fademax = 30;
+    rtl_lights[3].fademin = 10; rtl_lights[3].fademax = 30;
+    sel ("fade", 8);
+    printf ("brightness %g %g %g\n", rtl_lights[1].viewfade, rtl_lights[2].viewfade, rtl_lights[3].viewfade);
+    for (i = 1; i <= 3; i++) rtl_lights[i].fademax = 0;
     rtl_lights[4].radius = 1000;          /* farthest, but reaches far: ranks first */
     sel ("reach", 2);
     rtl_lights[4].radius = 100;
@@ -500,6 +507,8 @@ mark -150 60 -> 2
 centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
+fade n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
+brightness 1 0.5 0
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
 near n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 styleoff n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 3 4
@@ -657,8 +666,8 @@ MUTANTS = [
     # the gather
     (LC, "gather: map lights take every slot", "nrt = R_RTLights_Select (rtl, MAX_DLIGHTS - n);",
      "nrt = R_RTLights_Select (rtl, MAX_DLIGHTS);"),
-    (LC, "gather: colour without rangescale", "out->color[c] = l->color[c] * RTL_RANGESCALE;",
-     "out->color[c] = l->color[c];"),
+    (LC, "gather: colour without rangescale", "out->color[c] = l->color[c] * RTL_RANGESCALE * l->viewfade;",
+     "out->color[c] = l->color[c] * l->viewfade;"),
     (LC, "gather: anglescale lost", "out->minlight = l->anglescale;", "out->minlight = 0.5f;"),
     (LC, "gather: every light a spot", "out->spotcos = (l->flags & RTL_SPOT) ? l->spotcos : -2.0f;",
      "out->spotcos = l->spotcos;"),

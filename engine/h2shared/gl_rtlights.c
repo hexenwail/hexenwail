@@ -390,7 +390,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 
 	for (i = 0; i < rtl_numlights; i++)
 	{
-		const rtlight_t	*l = &rtl_lights[i];
+		rtlight_t	*l = &rtl_lights[i];
 		float		d[3], dist;
 
 		if (d_lightstylevalue[l->style] <= 0)
@@ -421,6 +421,12 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		}
 		VectorSubtract (l->origin, r_origin, d);
 		dist = VectorLength (d);
+		l->viewfade = RTL_DistanceFade (l, dist);
+		if (l->viewfade <= 0.0f)
+		{
+			rtl_stat_off++;
+			continue;
+		}
 		rank[n].light = i;
 		rank[n].score = l->radius / (dist > 1.0f ? dist : 1.0f);
 		n++;
