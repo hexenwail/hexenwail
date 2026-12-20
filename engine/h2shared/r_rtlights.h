@@ -11,6 +11,8 @@
 #ifndef __R_RTLIGHTS_H
 #define __R_RTLIGHTS_H
 
+#include <math.h>
+
 /* docs/design/realtime-lighting.md is the plan this is slice 1 of.
  *
  * r_rtlights_parse.c turns an entity lump into the lights the map's light
@@ -97,6 +99,16 @@ typedef struct {
 static inline int RTL_HasOutput (const rtlight_t *l)
 {
 	return l->radius > 0.0f && (l->color[0] != 0 || l->color[1] != 0 || l->color[2] != 0);
+}
+
+/* Map lights and their coronas must cross the fade cutoff together. */
+static inline double RTL_ViewDistance (const float origin[3], const float eye[3])
+{
+	double x = (double)origin[0] - eye[0];
+	double y = (double)origin[1] - eye[1];
+	double z = (double)origin[2] - eye[2];
+
+	return sqrt (x*x + y*y + z*z);
 }
 
 static inline float RTL_DistanceFade (const rtlight_t *l, double dist)

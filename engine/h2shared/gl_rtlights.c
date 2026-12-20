@@ -413,7 +413,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 	for (i = 0; i < rtl_numlights; i++)
 	{
 		rtlight_t	*l = &rtl_lights[i];
-		double		d[3], dist;
+		double		dist;
 
 		if (d_lightstylevalue[l->style] <= 0)
 		{
@@ -446,9 +446,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 			rtl_stat_frustum++;
 			continue;
 		}
-		for (j = 0; j < 3; j++)
-			d[j] = (double)l->origin[j] - r_origin[j];
-		dist = sqrt (DotProduct (d, d));
+		dist = RTL_ViewDistance (l->origin, r_origin);
 		l->viewfade = RTL_DistanceFade (l, dist);
 		if (l->viewfade <= 0.0f)
 		{

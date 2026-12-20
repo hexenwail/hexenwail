@@ -117,8 +117,7 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 			return false;
 		}
 	}
-	VectorSubtract (org, r_origin, d);
-	dist = sqrt ((double)d[0] * d[0] + (double)d[1] * d[1] + (double)d[2] * d[2]);
+	dist = RTL_ViewDistance (org, r_origin);
 	f = Corona_DistanceFade (dist, r_coronas_mindist.value, r_coronas_fadedist.value);
 	if (!(f > 0.0f))
 	{
@@ -136,6 +135,7 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 		cor_stat.traced++;
 		return false;
 	}
+	VectorSubtract (org, r_origin, d);
 	f *= Fog_GlowVisibility (dist, d);
 	if (!(f > 0.0f))
 		return false;
