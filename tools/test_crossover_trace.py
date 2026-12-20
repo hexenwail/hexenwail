@@ -462,6 +462,13 @@ def test_monsters():
           "the map's aggregates: %s" % agg["map"])
     same = monster_trace({"@5": soldier, "@6": soldier}, items=(("@9", 2.0), ("@10", None)))
     check(enttrace.diff_aggregates(ref, same) == [], "identical runs differ: %s" % enttrace.diff_aggregates(ref, same))
+    # A double-counted imp raises the total even when every kill matches (#1283).
+    doubled = monster_trace({"@5": soldier, "@6": soldier}, counts=(3, 2, 0, 0),
+                            items=(("@9", 2.0), ("@10", None)))
+    shipped = enttrace.parse_allowlist((ROOT / "tools/crossover_trace/allowlist.tsv").read_text())
+    unexpected = [d["field"] for d in enttrace.diff_aggregates(ref, doubled)
+                  if not enttrace.allowed(shipped, "maps", "e1m3", d)]
+    check(unexpected == ["monsters"], "wrong monster total with matching kills: %s" % unexpected)
     def fields(test):
         return {(d["key"], d["field"]) for d in enttrace.diff_aggregates(ref, test)}
     tough = monster_trace({"@5": (80, (32, 32, 56), 1.0, {}), "@6": soldier}, items=(("@9", 2.0), ("@10", None)))
