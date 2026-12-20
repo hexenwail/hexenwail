@@ -385,7 +385,7 @@ typedef int qboolean;
 typedef struct { float normal[3]; float dist; } mplane_t;
 typedef struct mnode_s { int contents; mplane_t *plane; struct mnode_s *children[2]; } mnode_t;
 typedef mnode_t mleaf_t;
-typedef struct { mnode_t *nodes; mleaf_t *leafs; int numleafs; } qmodel_t;
+typedef struct { mnode_t *nodes; mleaf_t *leafs; int numleafs; struct { int firstclipnode; } hulls[1]; } qmodel_t;
 typedef struct { int integer; float value; } cvar_t;
 struct { qmodel_t *worldmodel; } cl;
 cvar_t r_rtworld, r_fullbright, r_novis, r_rtworld_stats;
@@ -462,8 +462,16 @@ int main (void)
     rtl_lights[0].origin[0] = -50;
     rtl_lights[0].radius = 60;
     pvsbits[0] = 2;
-    RTL_LightLeaves (&rtl_lights[0], &leafs[2], bits);
+    rtl_lights[0].leaf = 1;
+    RTL_LightLeaves (&rtl_lights[0], bits);
     printf ("centre %d lit %d\n", rtl_lights[0].leaf, bits[0]);
+    world.hulls[0].firstclipnode = 1;
+    rtl_lights[0].origin[0] = 50;
+    rtl_lights[0].radius = 10;
+    bits[0] = 0;
+    RTL_LightLeaves (&rtl_lights[0], bits);
+    printf ("subtree lit %d\n", bits[0]);
+    world.hulls[0].firstclipnode = 0;
     for (i = 0; i < 5; i++)
     {
         rtl_lights[i].origin[0] = 10.0f * i; rtl_lights[i].origin[1] = 0; rtl_lights[i].origin[2] = 0;
@@ -561,6 +569,7 @@ mark -50 40 -> 2
 mark -50 60 -> 3
 mark -150 60 -> 2
 centre 1 lit 2
+subtree lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 precision n=4 off=0 pvs=0 fr=0 kept=4 drop=1 : 0 1 2 4

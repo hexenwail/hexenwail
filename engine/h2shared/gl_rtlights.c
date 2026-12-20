@@ -91,9 +91,9 @@ const rtworld_t *R_RTLights_World (void)
  * bake used. */
 #define RTL_ON_EPSILON	0.1f
 
-static qboolean RTL_OriginSolid (const qmodel_t *model, const float p[3])
+static mleaf_t *RTL_OriginLeaf (const qmodel_t *model, const float p[3])
 {
-	const mnode_t	*node = model->nodes;
+	mnode_t	*node = model->nodes + model->hulls[0].firstclipnode;
 
 	while (node->contents >= 0)
 	{
@@ -102,7 +102,7 @@ static qboolean RTL_OriginSolid (const qmodel_t *model, const float p[3])
 
 		node = node->children[d > -RTL_ON_EPSILON ? 0 : 1];
 	}
-	return node->contents == CONTENTS_SOLID;
+	return (mleaf_t *)node;
 }
 
 /* Every non-solid leaf the sphere (o, r) touches, as light.exe's reach is a
@@ -136,13 +136,14 @@ static void RTL_MarkLeaves (const qmodel_t *model, const mnode_t *node,
 
 /* A corona needs the source's own leaf. Shading can also reach other
  * leaves the sphere intersects, but never outside the source's PVS. */
-static void RTL_LightLeaves (rtlight_t *light, mleaf_t *leaf, byte *bits)
+static void RTL_LightLeaves (rtlight_t *light, byte *bits)
 {
+	mleaf_t		*leaf = &cl.worldmodel->leafs[light->leaf + 1];
 	const byte	*lpvs = Mod_LeafPVS (leaf, cl.worldmodel);
 	int		j;
 
-	light->leaf = (int)(leaf - cl.worldmodel->leafs) - 1;
-	RTL_MarkLeaves (cl.worldmodel, cl.worldmodel->nodes, light->origin, light->radius, bits);
+	RTL_MarkLeaves (cl.worldmodel, cl.worldmodel->nodes + cl.worldmodel->hulls[0].firstclipnode,
+			light->origin, light->radius, bits);
 	for (j = 0; j < rtl_leafbytes; j++)
 		bits[j] &= lpvs[j];
 }
@@ -199,13 +200,16 @@ static void RTL_LoadLights (rtl_source_t source)
 
 	for (i = kept = 0; i < rtl_world.numlights; i++)
 	{
-		if (RTL_OriginSolid (cl.worldmodel, rtl_lights[i].origin))
+		mleaf_t *leaf = RTL_OriginLeaf (cl.worldmodel, rtl_lights[i].origin);
+		if (leaf->contents == CONTENTS_SOLID)
 		{
 			rtl_insolid++;
 			continue;
 		}
 		if (kept != i)
 			rtl_lights[kept] = rtl_lights[i];
+		/* Keep the compiler's leaf for wall lights, even on the split plane. */
+		rtl_lights[kept].leaf = (int)(leaf - cl.worldmodel->leafs) - 1;
 		kept++;
 	}
 	rtl_numlights = rtl_world.numlights = kept;
@@ -218,8 +222,7 @@ static void RTL_LoadLights (rtl_source_t source)
 		if (!rtl_leafbits)
 			Sys_Error ("R_RTLights_NewMap: no memory for %d lights' leaves", rtl_numlights);
 		for (i = 0; i < rtl_numlights; i++)
-			RTL_LightLeaves (&rtl_lights[i], Mod_PointInLeaf (rtl_lights[i].origin, cl.worldmodel),
-					 rtl_leafbits + i * rtl_leafbytes);
+			RTL_LightLeaves (&rtl_lights[i], rtl_leafbits + i * rtl_leafbytes);
 	}
 
 	/* jsh2color coloured every plain light of a map it wrote a .lit for:
