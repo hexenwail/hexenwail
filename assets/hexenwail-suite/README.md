@@ -1,16 +1,20 @@
 # hexenwail — full asset suite
 
-Everything derives from the approved identity: the flask x15 icon master
-(`../hexenwail-theming/icon-flask-x-label-ironwail-vivid-x15-1600.png`),
-the portal/serpent gallery backdrops, and the gold blackletter wordmark
+The artwork derives from the flask x15 icon master, the portal and
+serpent gallery backdrops, and the gold blackletter wordmark
 (UnifrakturMaguntia; the I is drawn as two stacked Pirata One Is — the
 font's own capital I reads as a G). Banners and wallpapers carry the
 suite's 90s retro grade (block pixelate, 128-colour Floyd–Steinberg
 dither, saturation ×1.16, contrast ×1.05). Icons are clean — the dither
 grade turns to noise at 16px.
 
-Rebuild everything: `python3 build-suite.py` (fonts in
-`../hexenwail-moddb/fonts/`).
+To package the checked-in icons for desktop and web, run
+`bash tools/gen_icons.sh` from the repository root. Verify the packaged
+files with `python3 tools/test_icons.py`.
+
+The PNGs here are finished artwork. The original design sources, fonts
+and `build-suite.py` are not included, so this checkout cannot regenerate
+the banners or wallpapers.
 
 ## icons/
 
@@ -51,5 +55,4 @@ Rebuild everything: `python3 build-suite.py` (fonts in
 
 `suite-preview.png` is a contact sheet of every PNG in the set.
 
-ModDB-specific pieces (hero logo 2137×1235, profile header, gallery)
-live in `../hexenwail-moddb/` — its README maps them to ModDB slots.
+ModDB-specific artwork is not included in this suite.
