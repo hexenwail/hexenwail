@@ -135,7 +135,7 @@ FIELDS = ["entnum", "classname", "ox", "oy", "oz", "light", "radius", "style", "
 WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr", "mg", "mb",
            "sunlight", "sr", "sg", "sb", "dx", "dy", "dz", "sas"]
 
-SPOT, COLORED, TORCH, DARK = 1, 2, 4, 8
+SPOT, COLORED, TORCH, DARK, NOSHADOW = 1, 2, 4, 8, 32
 RTW_SUN, RTW_MINLIGHT, RTW_EXTRAS, RTW_MODERN = 1, 2, 4, 8
 MAXR = 4096.0
 
@@ -214,7 +214,7 @@ def check_rules(exe):
             '1 2 3 nan\n0 0 0 12 1 1 1 256\n4 5 6 120')
     w, lights = run_parse(exe, rows, "file")
     expect("sidecar keeps worldspawn", w, n=2, minlight=42)
-    expect("extended", lights[0], flags=COLORED | 32, ox=1, radius=420,
+    expect("extended", lights[0], flags=COLORED | NOSHADOW, ox=1, radius=420,
            r=.2, g=.4, b=.8, style=7, corona=.6, coronasize=.3)
     expect("short", lights[1], flags=COLORED, ox=4, light=120, r=1, g=1, b=1, style=0)
     w, lights = run_parse(exe, rows, "file", 1)
@@ -257,9 +257,11 @@ def check_rules(exe):
                           + ent(("classname", "light"), ("pflags", "3"))
                           + ent(("classname", "light_globe"), ("pflags", "2"), ("_corona", "0"))
                           + ent(("classname", "light"), ("_corona", ".6"), ("_coronasize", ".4"))
-                          + ent(("classname", "light"), ("_coronasize", ".2")))
-    expect("pflags requests a flare", flares[0], corona=1)
-    expect("explicit off wins", flares[1], corona=0)
+                          + ent(("classname", "light"), ("_coronasize", ".2"))
+                          + ent(("classname", "light"), ("pflags", "1")))
+    expect("no shadows with a flare", flares[0], flags=NOSHADOW, corona=1)
+    expect("explicit off leaves shadows enabled", flares[1], flags=0, corona=0)
+    expect("no shadows without a flare", flares[4], flags=NOSHADOW, corona=0)
     expect("custom flare", flares[2], corona=.6, coronasize=.4)
     expect("size alone is not a source", flares[3], corona=0)
 
