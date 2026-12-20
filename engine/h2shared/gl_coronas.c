@@ -59,7 +59,7 @@ float Fog_GlowVisibility (float distance, const vec3_t offset);
 /* Submitted, not necessarily visible: depth-tested coverage stays on the GPU. */
 static struct {
 	int	maplights, dlights;
-	int	style, pvs, frustum, too_close, faded, traced, same;
+	int	style, pvs, frustum, too_close, faded, traced, fogged, same;
 	const char *occlusion;
 } cor_stat;
 
@@ -141,7 +141,10 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 	VectorSubtract (org, r_origin, d);
 	f *= Fog_GlowVisibility (dist, d);
 	if (!(f > 0.0f))
+	{
+		cor_stat.fogged++;
 		return false;
+	}
 
 	if (GL_ImmCount () > GL_IMM_MAX_VERTS - 4)
 	{
@@ -311,11 +314,11 @@ static void R_Coronas_Info_f (void)
 		memset (&cor_stat, 0, sizeof(cor_stat));
 	Con_Printf ("r_coronas: %d map lights, %d dynamic lights submitted; occlusion %s; "
 		    "left out %d style off, %d PVS, %d frustum, %d near, %d faded, "
-		    "%d traced, %d on a map light\n",
+		    "%d traced, %d fogged, %d on a map light\n",
 		    cor_stat.maplights, cor_stat.dlights,
 		    cor_stat.occlusion ? cor_stat.occlusion : "inactive",
 		    cor_stat.style, cor_stat.pvs, cor_stat.frustum, cor_stat.too_close,
-		    cor_stat.faded, cor_stat.traced, cor_stat.same);
+		    cor_stat.faded, cor_stat.traced, cor_stat.fogged, cor_stat.same);
 }
 
 void R_Coronas_Init (void)
