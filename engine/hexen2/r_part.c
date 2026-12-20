@@ -371,6 +371,85 @@ static void R_TestParticles_f (void)
 	Con_Printf ("testparticles: %d particles\n", i);
 }
 
+/*
+===============
+R_TestEffect_f
+
+`testeffect <kind> [<distance>]': one effect <distance> (default 128) units
+ahead, through the same entry point the game calls, so with r_particledesc
+set it shows the scripted effect and without it the built-in one (#1304 R1).
+Cheat-gated like testparticles.  Kinds:
+
+  explosion      R_ParticleExplosion (te_explosion)
+  tarexplosion   R_BlobExplosion (te_tarexplosion)
+  lavasplash     R_LavaSplash (te_lavasplash)
+  teleport       R_TeleportSplash (te_teleport)
+  blood          R_RunParticleEffect4, SpawnPuff's red flesh (pe4_2)
+  gunshot        TE_GUNSHOT (te_gunshot, then pe_0)
+  trail <rt>     R_RocketTrail across the view, rt_* number <rt> (tr_*)
+===============
+*/
+static void R_TestEffect_f (void)
+{
+	vec3_t		fwd, right, up, centre, a, b;
+	const char	*kind;
+	float		dist = 128.0f;
+	int		argi = 2, rt = 0;
+
+	if (Cmd_Argc () < 2)
+	{
+		Con_Printf ("usage: testeffect <explosion|tarexplosion|lavasplash|teleport|blood|gunshot|trail <rt>> [<distance>]\n");
+		return;
+	}
+	if (!CL_TestFixtureAllowed ())
+		return;
+	kind = Cmd_Argv (1);
+	if (!q_strcasecmp (kind, "trail"))
+	{
+		if (Cmd_Argc () < 3)
+		{
+			Con_Printf ("usage: testeffect trail <rt number 0-%d> [<distance>]\n", rt_purify);
+			return;
+		}
+		rt = atoi (Cmd_Argv (2));
+		if (rt < 0 || rt > rt_purify)
+		{
+			Con_Printf ("testeffect: trail type %d is not 0-%d\n", rt, rt_purify);
+			return;
+		}
+		argi = 3;
+	}
+	if (Cmd_Argc () > argi)
+		dist = atof (Cmd_Argv (argi));
+
+	AngleVectors (r_refdef.viewangles, fwd, right, up);
+	VectorMA (r_refdef.vieworg, dist, fwd, centre);
+
+	if (!q_strcasecmp (kind, "explosion"))
+		R_ParticleExplosion (centre);
+	else if (!q_strcasecmp (kind, "tarexplosion"))
+		R_BlobExplosion (centre);
+	else if (!q_strcasecmp (kind, "lavasplash"))
+		R_LavaSplash (centre);
+	else if (!q_strcasecmp (kind, "teleport"))
+		R_TeleportSplash (centre);
+	else if (!q_strcasecmp (kind, "blood"))
+		R_RunParticleEffect4 (centre, 24, 256 + 8 * 16 + 4, pt_fastgrav, 48);
+	else if (!q_strcasecmp (kind, "gunshot"))
+	{
+		if (!r_partscript_live || !R_PartScript_Effect ("te_gunshot", centre, NULL, 1, -1))
+			R_RunParticleEffect (centre, vec3_origin, 0, 20);
+	}
+	else if (!q_strcasecmp (kind, "trail"))
+	{
+		VectorMA (centre, -dist * 0.5f, right, a);
+		VectorMA (centre, dist * 0.5f, right, b);
+		R_RocketTrail (a, b, rt);
+	}
+	else
+		Con_Printf ("testeffect: unknown kind \"%s\"\n", kind);
+}
+
 void R_InitParticles (void)
 {
 	int		i;
@@ -409,6 +488,8 @@ void R_InitParticles (void)
 	Cvar_RegisterVariable (&r_particle_jstrails);
 	Cvar_RegisterVariable (&r_particle_jsradius);
 	Cmd_AddCommand ("testparticles", R_TestParticles_f);
+	Cmd_AddCommand ("testeffect", R_TestEffect_f);
+	R_PartScript_Init ();
 #ifdef GLQUAKE
 	R_GPU_Particles_Init();
 #endif
@@ -487,6 +568,7 @@ void R_ClearParticles (void)
 {
 	int		i;
 
+	R_PartScript_Clear ();
 	if (!r_numparticles)
 		return;
 	free_particles = &particles[0];
@@ -798,6 +880,8 @@ void R_ParticleExplosion (vec3_t org)
 	int		i, j;
 	particle_t	*p;
 
+	if (r_partscript_live && R_PartScript_Effect ("te_explosion", org, NULL, 1, -1))
+		return;
 	for (i = 0; i < 1024; i++)
 	{
 		p = AllocParticle();
@@ -840,6 +924,8 @@ void R_ParticleExplosion2 (vec3_t org, int colorStart, int colorLength)
 	particle_t	*p;
 	int		colorMod = 0;
 
+	if (r_partscript_live && R_PartScript_ColorEffect ("te_explosion2", org, NULL, 1, colorStart))
+		return;
 	for (i = 0; i < 512; i++)
 	{
 		p = AllocParticle();
@@ -870,6 +956,8 @@ void R_BlobExplosion (vec3_t org)
 	int		i, j;
 	particle_t	*p;
 
+	if (r_partscript_live && R_PartScript_Effect ("te_tarexplosion", org, NULL, 1, -1))
+		return;
 	for (i = 0; i < 1024; i++)
 	{
 		p = AllocParticle();
@@ -913,6 +1001,8 @@ void R_RunParticleEffect (vec3_t org, vec3_t dir, int color, int count)
 	int		i, j;
 	particle_t	*p;
 
+	if (r_partscript_live && R_PartScript_RunParticleEffect (org, dir, color, count))
+		return;
 	for (i = 0; i < count; i++)
 	{
 		p = AllocParticle();
@@ -971,6 +1061,8 @@ void R_RunParticleEffect2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, ptyp
 	particle_t	*p;
 	float		num;
 
+	if (r_partscript_live && R_PartScript_RunParticleEffectN (2, org, dmin, dmax, 0, color, effect, count))
+		return;
 	for (i = 0; i < count; i++)
 	{
 		p = AllocParticle();
@@ -1003,6 +1095,8 @@ void R_RunParticleEffect3 (vec3_t org, vec3_t box, int color, ptype_t effect, in
 	particle_t	*p;
 	float		num;
 
+	if (r_partscript_live && R_PartScript_RunParticleEffectN (3, org, box, box, 0, color, effect, count))
+		return;
 	for (i = 0; i < count; i++)
 	{
 		p = AllocParticle();
@@ -1042,6 +1136,8 @@ void R_RunParticleEffect4 (vec3_t org, float radius, int color, ptype_t effect, 
 	if (effect == pt_fastgrav && color >= 384 && color <= 393 && count > 0)
 		R_AddDecal (org, DECAL_BLOOD);
 #endif
+	if (r_partscript_live && R_PartScript_RunParticleEffectN (4, org, org, org, radius, color, effect, count))
+		return;
 
 	for (i = 0; i < count; i++)
 	{
@@ -1076,6 +1172,8 @@ void R_LavaSplash (vec3_t org)
 	float		vel;
 	vec3_t		dir;
 
+	if (r_partscript_live && R_PartScript_Effect ("te_lavasplash", org, NULL, 1, -1))
+		return;
 	for (i = -16; i < 16; i++)
 	{
 		for (j = -16; j < 16; j++)
@@ -1119,6 +1217,8 @@ void R_TeleportSplash (vec3_t org)
 	float		vel;
 	vec3_t		dir;
 
+	if (r_partscript_live && R_PartScript_Effect ("te_teleport", org, NULL, 1, -1))
+		return;
 	for (i = -16; i < 16; i += 4)
 	{
 		for (j = -16; j < 16; j += 4)
@@ -1326,6 +1426,9 @@ void R_RocketTrail (vec3_t start, vec3_t end, int type)
 	int			j;
 	particle_t	*p;
 	static int tracercount;
+
+	if (r_partscript_live && R_PartScript_Trail (start, end, type))
+		return;
 
 	VectorSubtract (end, start, vec);
 	len = js ? VectorNormalize (vec) : VectorNormalizeFast (vec);
@@ -1660,6 +1763,18 @@ void R_RainEffect (vec3_t org, vec3_t e_size, int x_dir, int y_dir, int z_dir, i
 	float		z_time, fall;
 
 	count = R_WeatherCount (count, &r_rainintensity);
+	if (r_partscript_live)
+	{
+		vec3_t	maxs, dir;
+
+		VectorAdd (org, e_size, maxs);
+		maxs[2] = org[2];	/* rain starts on the top face, not above it */
+		dir[0] = x_dir;
+		dir[1] = y_dir;
+		dir[2] = z_dir ? -fabsf ((float) z_dir) : -600.0f;
+		if (R_PartScript_Weather ("te_rain", org, maxs, dir, count, color))
+			return;
+	}
 
 	/* How far the drop is allowed to fall before its timer gives up.
 	 * Stock is the volume's own height, so a drop dies exactly as it
@@ -1768,6 +1883,8 @@ void R_SnowEffect (vec3_t org1, vec3_t org2, int flags, vec3_t alldir, int count
 
 	count *= snow_active.integer;
 	count = R_WeatherCount (count, &r_snowintensity);
+	if (r_partscript_live && R_PartScript_Weather ("te_snow", org1, org2, alldir, count, -1))
+		return;
 	for (i = 0; i < count; i++)
 	{
 		p = AllocParticle();
@@ -1845,6 +1962,8 @@ void R_ColoredParticleExplosion (vec3_t org, int color, int radius, int counter)
 	int		i, j;
 	particle_t	*p;
 
+	if (r_partscript_live && R_PartScript_ColorEffect ("te_coloredexplosion", org, NULL, counter, color))
+		return;
 	for (i = 0; i < counter; i++)
 	{
 		p = AllocParticle();
@@ -2158,11 +2277,13 @@ static void R_DrawParticles_Real (qboolean showtris)
 void R_DrawParticles (void)
 {
     R_DrawParticles_Real (false);
+    R_PartScript_Draw (false);
 }
 
 void R_DrawParticles_ShowTris (void)
 {
     R_DrawParticles_Real (true);
+    R_PartScript_Draw (true);
 }
 
 #else	/* !GLQUAKE */
@@ -2262,6 +2383,7 @@ void R_DrawParticles (void)
 			break;
 		}
 	}
+	R_PartScript_DrawSoft ();
 
 	D_EndParticles ();
 }
@@ -2320,6 +2442,7 @@ void R_UpdateParticles (void)
 	grav2 = frametime * sv_gravity.value * 0.025;
 	dvel = 4 * frametime;
 	percent = (frametime / HX_FRAME_TIME);
+	R_PartScript_Update (frametime);
 
 	for ( ;; )
 	{

@@ -124,6 +124,18 @@ static void CL_ParseTEntType (int type)
 }
 
 static int particle_calls, blob_calls;
+static qboolean r_partscript_live;
+static int scripted_gunshots;
+static qboolean R_PartScript_Effect (const char *name, const vec3_t org,
+				     const vec3_t dir, float count, int color)
+{
+	if (strcmp (name, "te_gunshot") || dir || color != -1 ||
+	    org[0] != 1 || org[1] != 2 || org[2] != 3)
+		return false;
+	scripted_gunshots += (int)count;
+	return true;
+}
+
 static void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 { (void)o; (void)d; (void)c; (void)n; particle_calls++; }
 static void R_BlobExplosion (vec3_t o) { (void)o; blob_calls++; }
@@ -1107,6 +1119,23 @@ int main (void)
 	run_exact (HWTE_GUNSHOT, "gunshot");
 	expect (h2_calls == n, "HW gunshot (count byte) not sent to Hexen II", 2);
 	expect (particle_calls == r + 1, "gunshot draws particles", 2);
+	expect (!scripted_gunshots, "disabled scripts skip the effect", HWTE_GUNSHOT);
+
+	r_partscript_live = true;
+	begin (HWTE_GUNSHOT);
+	put_byte (3);
+	put_coord3 (1, 2, 3);
+	run_exact (HWTE_GUNSHOT, "scripted gunshot");
+	expect (scripted_gunshots == 3 && particle_calls == r + 1,
+		"script gets the wire count without duplicate particles", HWTE_GUNSHOT);
+
+	begin (HWTE_BLOOD);
+	put_byte (3);
+	put_coord3 (1, 2, 3);
+	run_exact (HWTE_BLOOD, "unscripted blood");
+	expect (scripted_gunshots == 3 && particle_calls == r + 2,
+		"missing script falls back to built-in particles", HWTE_BLOOD);
+	r_partscript_live = false;
 
 	begin (HWTE_TAREXPLOSION);
 	put_coord3 (1, 2, 3);
