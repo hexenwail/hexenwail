@@ -1176,7 +1176,6 @@ static void DrawActiveRings(void)
 static void DrawActiveArtifacts(void)
 {
 	int		flag;
-	static int	oldflags = 0;
 	int		frame;
 	char	tempStr[24];
 
@@ -1198,11 +1197,6 @@ static void DrawActiveArtifacts(void)
 		sprintf(tempStr, "gfx/pwrbook%d.lmp", frame);
 		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
 		art_col += 50;
-		scr_topupdate = 0;
-	}
-	else if (oldflags & ART_TOMEOFPOWER)
-	{
-		scr_topupdate = 0;
 	}
 
 	if (flag & ART_HASTE)
@@ -1211,11 +1205,6 @@ static void DrawActiveArtifacts(void)
 		sprintf(tempStr, "gfx/durhst%d.lmp", frame);
 		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
 		art_col += 50;
-		scr_topupdate = 0;
-	}
-	else if (oldflags & ART_HASTE)
-	{
-		scr_topupdate = 0;
 	}
 
 	if (flag & ART_INVINCIBILITY)
@@ -1224,16 +1213,15 @@ static void DrawActiveArtifacts(void)
 		sprintf(tempStr, "gfx/durshd%d.lmp", frame);
 		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
 		art_col += 50;
-		scr_topupdate = 0;
-	}
-	else if (oldflags & ART_INVINCIBILITY)
-	{
-		scr_topupdate = 0;
 	}
 
-	scr_topupdate = vid.numpages;
-
-	oldflags = flag;
+#ifdef WEBSOFT
+	/* Either overlay advances art_col. Clear the software view border
+	 * before the next frame, even if the last icon expires by then.
+	 * Only the screen update loop knows when every page is clean. */
+	if (art_col > 50)
+		scr_topupdate = 0;
+#endif
 }
 
 //============================================================================
