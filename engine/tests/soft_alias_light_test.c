@@ -749,8 +749,6 @@ int main (void)
 	{
 		translations[256 * i + TEXEL] = translations[256 * i + TEXEL + 1] = TRANSLATED + i;
 		blend[256 * (TRANSLATED + i) + BACKGROUND] = BLENDED + i;
-		/* Subdivision can visit a pixel already blended by another edge. */
-		memset (&blend[256 * (TRANSLATED + i) + BLENDED], BLENDED + i, VID_GRADES);
 	}
 	blend[256 * TEXEL + BACKGROUND] = TINTED;
 	transTable = blend;
@@ -806,6 +804,10 @@ int main (void)
 		}
 	}
 	r_fullbright.integer = 1;
+	/* Only the first blend over BACKGROUND produces the expected color. */
+	CheckFlat (EF_TRANSPARENT, 0, MLS_NONE, BLENDED);
+	CheckFlat (EF_SPECIAL_TRANS, 0, MLS_NONE, TINTED);
+	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 	Draw (0, 0, MLS_NONE);
 	assert (pixels[0][512] == TRANSLATED && pixels[32][32] == TRANSLATED);
 
