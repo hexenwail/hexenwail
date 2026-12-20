@@ -959,8 +959,8 @@ EMSCRIPTEN_KEEPALIVE void Hexenwail_ResizeCanvas (int css_width, int css_height)
 //====================================
 
 /*
- * The window icon is the Hammer of Thyrion "XII" art (engine/resource/
- * hexenwail.svg), embedded as a 128px RGBA PNG by tools/gen_icons.sh.  It
+ * The window icon is the Hexenwail XII mark, embedded as a 128px RGBA PNG
+ * by tools/gen_icons.sh.  It
  * replaces the 32px one-bit xbm the engine inherited from uHexen2, which drew
  * a red stencil in taskbars and alt-tab switchers.
  *

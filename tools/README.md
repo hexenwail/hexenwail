@@ -44,7 +44,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | `hw-muzzle-crusader-tome.steps`, `hw-muzzle-necro-tome.steps` | the same one-tome recipe for the Crusader (blizzard ball, mega meteor, thrown warhammer) and the Necromancer (magic missile volley, bone ball, `birdmsl2`): every tomed shot slides, then one tap with `cl_muzzle_hw 0` |
 | `hw-muzzle-demoness.steps` | its Demoness companion (needs `portals/pak3.pak` and `-portals +_cl_playerclass 5` on the client): blood rain, acid orb, flame orb (a stream, never slid) and lightning ball taps, an acid orb tap while strafing, then one with `cl_muzzle_hw 0`. It also covers the Demoness crash (#689): before the fix in `HWCL_LoadModels` the client died at signon with `Mod_LoadModel:  not found` |
 | `muzzle_fingerprints.py` | `cl_muzzle`'s retail mesh fingerprints (`mz_meshes`): no args checks one row per muzzle model (extended.yml); `--check <basedir>` holds the rows to the retail paks; `--emit <basedir>` prints them |
-| `gen_icons.sh` | regenerate every application icon (Windows `.ico`, SDL window icon, Flatpak/AppImage, PWA) from `engine/resource/hexenwail.svg`; gated by `test_icons.py` in `extended.yml` |
+| `gen_icons.sh` | regenerate every application icon (Windows `.ico`, SDL window icon, Flatpak/AppImage, PWA) from `assets/hexenwail-suite/icons/`; gated by `test_icons.py` in `extended.yml` |
 | `edict_pick.py` | pull entities of interest out of an `edicts` console dump |
 | `headless-cfg.sh` | generate a scripted-run config that emits those dumps |
 | `headless-drive.sh` | drive the engine's menus under Xvfb with real key events |

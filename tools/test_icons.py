@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
-"""Every build ships the Hammer of Thyrion "XII" icon, at real resolution.
-
-The source is engine/resource/hexenwail.svg (from the uHexen2 Flathub package);
-tools/gen_icons.sh renders everything else from it.  Before this, the builds
-used what uHexen2 left behind: a 32 px .ico on Windows, a one-bit 32 px xbm as
-the SDL window icon on Linux, the same 32 px PNG installed into Flatpak's
-hicolor/128x128 directory and used as the AppImage icon, and a placeholder "H"
-on the web PWA.
+"""Every build ships the Hexenwail XII artwork from the asset suite.
 
 Held here, standard library only:
   - hexenwail.ico holds 16, 24, 32, 48, 64, 128 (32-bit BMP) and 256 (PNG);
-  - each PNG has the size its consumer declares, and is RGBA;
+  - each PNG has the size and colour format its consumer requires;
   - hexenwail_icon.h embeds a 128 px PNG and states that size;
-  - web/icons/icon.svg is the same file as the source SVG;
+  - packaged PNGs match the approved suite;
   - Windows, Flatpak and AppImage packaging reference the correct icons;
   - Sys_SDLInit sets the app id the .desktop file is named after, before
     SDL_Init, so Wayland compositors can find the icon.
@@ -50,8 +43,8 @@ def check_png(path, size, what=None):
     info = png_info(path.read_bytes(), what)
     if info:
         check(info[:2] == (size, size), f"{what}: {info[0]}x{info[1]}, want {size}x{size}")
-        check(info[2] in (6,) or what.endswith("icon-180.png"),
-              f"{what}: colour type {info[2]}, want 6 (RGBA)")
+        expected = 2 if path.name in ("icon-180.png", "icon-maskable-512.png") else 6
+        check(info[2] == expected, f"{what}: colour type {info[2]}, want {expected}")
 
 
 # --- Windows .ico ----------------------------------------------------------
@@ -79,15 +72,22 @@ want = {16: "BMP", 24: "BMP", 32: "BMP", 48: "BMP", 64: "BMP", 128: "BMP", 256: 
 check(sizes == want, f"hexenwail.ico: entries {sizes}, want {want}")
 
 # --- rasters ---------------------------------------------------------------
-check_png(RES / "hexenwail-256.png", 256)
-check_png(ROOT / "web/icons/icon-180.png", 180)
-check_png(ROOT / "web/icons/icon-192.png", 192)
-check_png(ROOT / "web/icons/icon-512.png", 512)
-
-svg = (RES / "hexenwail.svg").read_bytes()
-check(b"<svg" in svg and b"<script" not in svg, "hexenwail.svg: not a plain SVG")
-check((ROOT / "web/icons/icon.svg").read_bytes() == svg,
-      "web/icons/icon.svg differs from engine/resource/hexenwail.svg; rerun tools/gen_icons.sh")
+suite = ROOT / "assets/hexenwail-suite/icons"
+web = ROOT / "web/icons"
+for path, size, source in (
+    (RES / "hexenwail-256.png", 256, "icon-256.png"),
+    (web / "icon-180.png", 180, "apple-touch-icon.png"),
+    (web / "icon-192.png", 192, "icon-192.png"),
+    (web / "icon-512.png", 512, "icon-512.png"),
+    (web / "icon-maskable-512.png", 512, "icon-maskable-512.png"),
+    (web / "favicon-16.png", 16, "favicon-16.png"),
+    (web / "favicon-32.png", 32, "favicon-32.png"),
+):
+    check_png(path, size)
+    check(path.is_file() and path.read_bytes() == (suite / source).read_bytes(),
+          f"{path.name}: differs from suite; rerun tools/gen_icons.sh")
+check((web / "favicon.ico").read_bytes() == (suite / "favicon.ico").read_bytes(),
+      "browser favicon differs from suite")
 
 # --- embedded window icon --------------------------------------------------
 hdr = (RES / "hexenwail_icon.h").read_text()
@@ -98,6 +98,7 @@ check(body is not None, "hexenwail_icon.h: no hexenwail_icon_png array")
 if m and body:
     data = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", body.group(1)))
     info = png_info(data, "hexenwail_icon.h")
+    check(data == (suite / "icon-128.png").read_bytes(), "SDL icon differs from suite")
     size = int(m.group(1))
     check(info is not None and info == (size, size, 6),
           f"hexenwail_icon.h: embedded PNG is {info}, header says {size}x{size} RGBA")
@@ -116,8 +117,6 @@ check(meta != -1 and meta < init.find("SDL_Init("),
       f"sys_sdl.c: Sys_SDLInit must call SDL_SetAppMetadata(..., \"{APP_ID}\") before SDL_Init")
 
 fp = (ROOT / "flatpak/io.github.hexenwail.hexenwail.yml").read_text()
-check(f"../engine/resource/hexenwail.svg /app/share/icons/hicolor/scalable/apps/{APP_ID}.svg" in fp,
-      "flatpak manifest: scalable SVG icon not installed")
 check(f"../engine/resource/hexenwail-256.png /app/share/icons/hicolor/256x256/apps/{APP_ID}.png" in fp,
       "flatpak manifest: 256 px icon not installed")
 check("hexen2.png" not in fp, "flatpak manifest: still installs the 32 px hexen2.png")
@@ -134,4 +133,4 @@ if fails:
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print(f"OK: application icons ({count} ico entries, 4 rasters, window icon, package paths)")
+print(f"OK: application icons ({count} ico entries, suite rasters, window icon, package paths)")

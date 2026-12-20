@@ -62,6 +62,11 @@ fi
 # browsers do not report.
 require "icons/icon-192.png"
 require "icons/icon-512.png"
+require "icons/icon-maskable-512.png"
+require "icons/icon-180.png"
+require "icons/favicon.ico"
+require "icons/favicon-16.png"
+require "icons/favicon-32.png"
 
 # An unsubstituted placeholder means every deploy shares one cache name, so
 # installed clients would never see an upgrade.
