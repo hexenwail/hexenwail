@@ -1,0 +1,17 @@
+name: Roadmap PR event
+on:
+  pull_request:
+    types: [opened, reopened, closed, ready_for_review, converted_to_draft, edited, labeled, unlabeled, milestoned, demilestoned]
+
+# This workflow runs in the PR context. Only its run request signals the trusted
+# workflow on master; no checkout, artifacts or credentials cross that boundary.
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Link to the separate roadmap sync
+        run: |
+          echo '[Roadmap sync runs](https://github.com/hexenwail/hexenwail/actions/workflows/roadmap.yml)' >> "$GITHUB_STEP_SUMMARY"

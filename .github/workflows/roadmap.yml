@@ -2,8 +2,11 @@ name: Roadmap
 on:
   issues:
     types: [opened, reopened, closed, labeled, unlabeled, milestoned, demilestoned, transferred, deleted]
-  pull_request_target:
-    types: [opened, reopened, closed, ready_for_review, converted_to_draft, edited, labeled, unlabeled, milestoned, demilestoned]
+  # The request is a wake-up only. Read current state from GitHub, never
+  # code, artifacts or parameters supplied by the pull request.
+  workflow_run:
+    workflows: [Roadmap PR event]
+    types: [requested]
   milestone:
     types: [edited, closed, deleted]
   schedule:
