@@ -409,6 +409,11 @@ def check_rules(exe):
     expect("target with no style", L[1], style=3, flags=SPOT, sx=0, sy=0, sz=-1,
            spotcos=math.cos(math.radians(30)))
     expect("unmatched target", L[2], style=0, flags=0, spotcos=0)
+    for start, end in (("-2e38 0 0", "2e38 0 0"), ("0 0 0", "1e-30 0 0")):
+        _, lights = run_parse(exe, WORLD
+                              + ent(("classname", "info_null"), ("targetname", "aim"), ("origin", end))
+                              + ent(("classname", "light"), ("target", "aim"), ("origin", start)))
+        expect("unit direction across float range", lights[0], flags=SPOT, sx=1, sy=0, sz=0)
 
     # mangle (tyrlite / ericw-tools), only without a matched target
     w, L = run_parse(exe, WORLD
@@ -973,8 +978,8 @@ MUTANTS = [
      "e->angle * 0.5f : 40.0f;"),
     (PARSE_C, "mangle ignored", "if (!aimed && e->hasmangle)", "if (0)"),
     (PARSE_C, "mangle beats a target", "if (!aimed && e->hasmangle)", "if (e->hasmangle)"),
-    (PARSE_C, "spot points away from the target", "dir[0] = rtl_ents[j].origin[0] - e->origin[0];",
-     "dir[0] = e->origin[0] - rtl_ents[j].origin[0];"),
+    (PARSE_C, "spot points away from the target", "RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);",
+     "RTL_TargetDir (rtl_ents[j].origin, e->origin, dir);"),
     (PARSE_C, "_color scale judged on red alone", "if (c[0] > 1.0f || c[1] > 1.0f || c[2] > 1.0f)",
      "if (c[0] > 1.0f)"),
     (PARSE_C, "torches orange without a .lit", "else if (litcolors && RTL_TorchClass", "else if (RTL_TorchClass"),

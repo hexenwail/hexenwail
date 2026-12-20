@@ -233,14 +233,19 @@ static void RTL_MangleDir (const float m[3], float dir[3])
 	dir[2] = (float)sin (p);
 }
 
-static void RTL_Normalize (float v[3])
+/* Finite float coordinates can overflow on subtraction or squaring.
+ * Narrow only the unit vector, not the displacement. */
+static void RTL_TargetDir (const float from[3], const float to[3], float dir[3])
 {
-	float	len = sqrtf (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	double x = (double)to[0] - from[0];
+	double y = (double)to[1] - from[1];
+	double z = (double)to[2] - from[2];
+	double len = sqrt (x*x + y*y + z*z);
+	double scale = len > 0.0 ? 1.0 / len : 0.0;
 
-	if (len > 0.0f)
-	{
-		v[0] /= len; v[1] /= len; v[2] /= len;
-	}
+	dir[0] = (float)(x * scale);
+	dir[1] = (float)(y * scale);
+	dir[2] = (float)(z * scale);
 }
 
 static int RTL_KeyNonzero (const char *value)
@@ -729,10 +734,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 					break;
 			if (j < n)
 			{
-				dir[0] = rtl_ents[j].origin[0] - e->origin[0];
-				dir[1] = rtl_ents[j].origin[1] - e->origin[1];
-				dir[2] = rtl_ents[j].origin[2] - e->origin[2];
-				RTL_Normalize (dir);
+				RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
 				aimed = 1;
 			}
 		}
