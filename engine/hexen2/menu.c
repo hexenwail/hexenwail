@@ -3560,6 +3560,7 @@ static int M_Display_SoftPreset (void)
 #else
 /* Keep the classic looks intact; reserve the extra refraction pass and
  * relief mapping for Ultra. HDR and realtime world lighting stay opt-in. */
+/* The world-only planar mode (1) remains a manual option. */
 static const struct
 {
 	int planar, refract, parallax;
@@ -3569,7 +3570,7 @@ static const struct
 	{0, 0, 0},	/* Retro */
 	{0, 0, 0},	/* Authentic */
 	{0, 0, 0},	/* Faithful */
-	{1, 0, 0},	/* Clean */
+	{2, 0, 0},	/* Clean */
 	{2, 0, 1},	/* Modern */
 	{3, 1, 2},	/* Ultra */
 };
