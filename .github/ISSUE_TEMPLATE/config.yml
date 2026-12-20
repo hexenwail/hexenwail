@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask for help or share a mod
+    url: https://github.com/hexenwail/hexenwail/discussions
+    about: Use Q&A for setup questions and Show and tell for maps, screenshots and mods.
+  - name: Test a development build
+    url: https://hexenwail.github.io/development/
+    about: Find nightly and pull request builds, check compatibility and report what you tested.
   - name: Roadmap and feature voting
     url: https://github.com/orgs/hexenwail/projects/1
     about: Check what is planned and vote with a thumbs-up on the original feature request.

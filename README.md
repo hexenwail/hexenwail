@@ -10,6 +10,8 @@
 
 Browse [feature ideas ranked by votes](https://github.com/orgs/hexenwail/projects/1/views/10) and vote with a thumbs-up on the original issue, or [suggest a feature](https://github.com/hexenwail/hexenwail/issues/new?template=05_feature_request.yml).
 
+The [development dashboard](https://hexenwail.github.io/development/) collects nightly builds, PR previews, compatibility checks and recent changes. [Ask a question or share a mod](https://github.com/hexenwail/hexenwail/discussions), or [make your first contribution](CONTRIBUTING.md#first-contribution).
+
 Just as [Ironwail](https://github.com/andrei-drexler/ironwail) took sezero's [QuakeSpasm](https://github.com/sezero/quakespasm) and modernized its renderer, Hexenwail does the same for Hexen II.
 
 Raven Software released the Hexen II source code in 2000. [Hammer of Thyrion](http://uhexen2.sourceforge.net/) (2004–2018) by O. Sezer became the definitive cross-platform engine. [uHexen2](https://github.com/sezero/uhexen2) continued the work with graphical enhancements and mod support — notably Shanjaq and Inky's contributions. Hexenwail (2025) began when [Storm over Thyrion](https://www.moddb.com/mods/storm-over-thyrion) shipped without a buildable Linux client, and grew into a full GL 4.3 modernization.

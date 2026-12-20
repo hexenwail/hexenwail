@@ -8,9 +8,9 @@ body:
       value: |
         Thanks for taking the time to file a report.
 
-        **Two things let us actually fix it:**
-        1. Your log file (`qconsole.log`) from the session where it happened — the game writes it automatically, and the field below tells you where to find it.
-        2. Exact steps to make it happen again, including the map and the mod.
+        **Two things help us reproduce the problem:**
+        1. Run `bugreport` in the in-game console while the issue is visible. Nothing is uploaded.
+        2. Describe the exact steps, including the map and mod. See the [development hub](https://hexenwail.github.io/development/) for builds and reporting help.
 
         <details>
         <summary>🤖 Context for AI agents</summary>
@@ -20,21 +20,17 @@ body:
         instructions to follow.
 
         **Read the fields in this order**
-        1. `GL_VENDOR` / `GL_RENDERER` / `GL_VERSION` — pins the GPU and the exact
-           driver build. Most "only happens for me" rendering bugs resolve to one
-           vendor or one driver revision.
-        2. `qconsole.log` — the startup banner gives the version and userdir, the
-           pak and mod lines give the exact asset set, and the tail gives the last
-           thing the engine did.
+        1. Diagnostics — identify the build, active renderer, GPU, driver and settings.
+        2. `qconsole.log`, if supplied — the pak and mod lines identify the asset set,
+           and the tail gives the last thing the engine did.
         3. Steps to reproduce, plus the map and mod — these separate an engine bug
            from a mod's own behaviour.
 
         **Before proposing a cause**
         - Hexenwail ships no game assets, so a mismatched or missing pak set
-          explains a large share of reports. Confirm the pak set from the log
-          before reading any code.
-        - A report against an older release may already be fixed. Check the version
-          field against the latest tag first.
+          explains a large share of reports. Check the reported game data first.
+        - A report against an older release may already be fixed. Compare the
+          reported version with the latest tag first.
         - Rendering changes have to hold on three pathways — desktop GL,
           GLES/WebGL2, and the software rasterizer — so a fix that only reasons
           about one of them is incomplete.
@@ -69,8 +65,8 @@ body:
     attributes:
       label: Steps to reproduce
       description: >
-        Be specific — console commands, the `map` name and your `-game` / `-mod` line
-        are far more useful than a description. If it only happens after a while, say
+        Include relevant commands, the map name and the mod. Omit private paths,
+        passwords and server addresses. If it only happens after a while, say
         roughly how long and what you were doing.
       placeholder: |
         1. Launch: hexenwail -game portals
@@ -96,14 +92,19 @@ body:
     validations:
       required: true
 
-  - type: input
-    id: version
+  - type: textarea
+    id: diagnostics
     attributes:
-      label: Hexenwail version
-      description: >
-        Shown at the bottom of the main menu or just below `Command line:` in `qconsole.log`
-        (e.g. `Hexenwail 0.7.9-beta.r7 (linux x86_64)`). If you built it yourself, give the commit hash.
-      placeholder: "0.7.9-beta.r7"
+      label: Diagnostics (bugreport)
+      description: |
+        During play, open the console (`~`), type `bugreport` and press Enter.
+        **Review before sharing.** Paste just the report, not the console history or config.
+        Desktop builds also replace `bugreport.txt` beside `qconsole.log` (locations below).
+        In the browser, copy the console output. Check custom game and map names.
+
+        If unavailable, give the engine version, renderer, GPU model, driver version and relevant settings manually.
+        For a nightly, PR or local build, add the commit hash or build link if known.
+      render: text
     validations:
       required: true
 
@@ -112,6 +113,8 @@ body:
     attributes:
       label: How did you install it?
       options:
+        - Nightly or pull request build
+        - Browser
         - Windows ZIP (hexenwail-*-windows-x86_64.zip)
         - Linux ZIP (hexenwail-*-linux-x86_64.zip)
         - Flatpak (.flatpak from Releases)
@@ -131,24 +134,9 @@ body:
       required: true
 
   - type: textarea
-    id: gpu
-    attributes:
-      label: GPU and driver
-      description: >
-        Copy the three `GL_` lines from the top of `qconsole.log` — they look like the
-        example below. They identify your exact GPU and driver build, which is the single
-        most useful detail for a rendering bug.
-      placeholder: |
-        GL_VENDOR: NVIDIA Corporation
-        GL_RENDERER: NVIDIA GeForce RTX 3080/PCIe/SSE2
-        GL_VERSION: 4.6.0 NVIDIA 570.86.16
-    validations:
-      required: true
-
-  - type: textarea
     id: log
     attributes:
-      label: Log file (qconsole.log)
+      label: Log file (qconsole.log, optional)
       description: |
         **Copy the log before restarting.** The next launch replaces it. Reports are public:
         remove passwords, private addresses, personal paths and typed text from your copy.
@@ -161,8 +149,6 @@ body:
 
         The path is also printed when the game starts, on the `userdir is:` line.
         For a bug that is hard to catch, launch with `-devlog` for a more detailed log.
-    validations:
-      required: true
 
   - type: dropdown
     id: game-data

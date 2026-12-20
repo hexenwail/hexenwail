@@ -441,6 +441,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-nix
         with:
           cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
@@ -634,6 +636,14 @@ jobs:
       - name: Extract embedded BSP textures as HWAL and MIP
         run: python3 tools/test_bsp2wal.py "$utils/bin/bsp2wal"
 
+      # Reuse the release ZIPs from the package smoke test. Never run a
+      # privileged workflow on the PR head or publish previews as releases.
+      - name: PR preview downloads
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/development-downloads
+        with:
+          directory: ${{ runner.temp }}/pkg
+
   # -gpu (SDL_GPU on Vulkan) under the Khronos validation layers, on Mesa's
   # lavapipe (a CPU Vulkan driver: no GPU on the runner, none needed).  Every
   # config must log zero errors and unexpected warnings, report no unhandled
@@ -659,9 +669,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: ./.github/actions/setup-nix
         with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+          # The PR merge's first parent is the base; on master it's the
+          # preceding commit, including when one push lands multiple commits.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
 
       - name: Build the engine, the map tools, lavapipe and the validation layers
         run: |
@@ -692,6 +705,7 @@ jobs:
       # clean quit, no Host_Error (GitHub #156's map-load rung, which the
       # Raven-data ban had blocked).  About five seconds.
       - name: GL renderer map-load smoke on synthetic content
+        id: gl-smoke
         run: |
           set -euo pipefail
           UTILS_BIN="$utils/bin" MESA="$mesa" \
@@ -708,6 +722,32 @@ jobs:
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
 
+      # Build only the reference binary from its own pinned flake. Run both
+      # with this checkout's fixture, camera script and llvmpipe, including
+      # when the separate GL/GLES parity check failed.
+      - name: Compare screenshots and renderer performance with the first parent
+        id: compare
+        if: ${{ !cancelled() && steps.gl-smoke.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          ref=$(git rev-parse HEAD^1)
+          reference=$(nix build "git+file://$PWD?rev=$ref&shallow=1#nixos" --no-link --print-out-paths)
+          MESA="$mesa" python3 tools/renderer_compare.py \
+            "$ref" "$reference/bin/hexenwail" "$GITHUB_SHA" "$engine/bin/hexenwail" \
+            "$RUNNER_TEMP/gl-synth-smoke/synth-base" "$RUNNER_TEMP/renderer-comparison"
+
+      - name: Save per-commit renderer comparison
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderer-comparison
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/renderer-comparison/*.png
+            ${{ runner.temp }}/renderer-comparison/comparison.json
+            ${{ runner.temp }}/renderer-comparison/summary.md
+          if-no-files-found: error
+
       # The engine logs and the summary only: the generated install stays on
       # the runner.
       - name: Upload the validation logs
@@ -723,6 +763,8 @@ jobs:
             ${{ runner.temp }}/gl-gles/gl/**/*.png
             ${{ runner.temp }}/gl-gles/gles/**/*.png
             ${{ runner.temp }}/gl-gles/**/engine.stdout
+            ${{ runner.temp }}/renderer-comparison/work/**/engine.stdout
+            ${{ runner.temp }}/renderer-comparison/work/**/qconsole.log
           if-no-files-found: ignore
 
   flatpak:

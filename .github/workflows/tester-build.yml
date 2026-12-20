@@ -6,7 +6,7 @@ name: Tester build
 #
 # The original keyed off `push: branches: [mathuzzz_mdl_fixes]`.  That branch
 # is gone, so restoring the trigger verbatim would have produced a workflow
-# that could never fire again.  The two triggers below replace it:
+# that could never fire again. The replacement triggers are:
 #
 #   workflow_dispatch  the real use case -- a maintainer decides to hand
 #                      someone a build.  The `ref` input is not redundant
@@ -21,8 +21,13 @@ name: Tester build
 #                      link" loop that uhexen2-khsa and uhexen2-zroc were
 #                      actually delivered through, but namespaced instead of
 #                      tied to one person's branch name.
+#
+#   schedule           nightly default-branch ZIPs in the release layout.
+#                      Manual and tester/** builds keep their flat layout.
 
 on:
+  schedule:
+    - cron: '37 4 * * *'
   workflow_dispatch:
     inputs:
       ref:
@@ -45,7 +50,7 @@ permissions:
 # failure this workflow exists to avoid.  Two pushes to the same tester/**
 # branch do supersede, which is what you want there.  uhexen2-bvei.
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -63,6 +68,7 @@ jobs:
           # default anyway.  Shallow is fine: the version string comes from
           # engine/hexen2/quakedef.h (HW_BASE_VERSION), not from git describe.
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       # The tooling this workflow runs -- setup-nix and package-release.sh --
       # comes from the workflow's own commit, not from the ref under test.
@@ -113,7 +119,18 @@ jobs:
             timeout -k 5 10 nix run .#nixos -- -help > smoke.log 2>&1
           head -20 smoke.log
 
+      - name: Package nightly release-layout ZIPs
+        if: github.event_name == 'schedule'
+        run: bash .ci/scripts/package-release.sh --zip nightly result/release pkg
+
+      - name: Nightly downloads
+        if: github.event_name == 'schedule'
+        uses: ./.ci/.github/actions/development-downloads
+        with:
+          directory: pkg
+
       - name: Package artifacts
+        if: github.event_name != 'schedule'
         # Passed as env rather than interpolated into the script body: a
         # ${{ }} expression is pasted in as literal text before bash sees it,
         # so a dispatch `ref` containing $(...) would otherwise execute inside
@@ -175,6 +192,7 @@ jobs:
           done
 
       - name: Upload Linux artifact
+        if: github.event_name != 'schedule'
         uses: actions/upload-artifact@v4
         with:
           name: hexenwail-test-linux-${{ env.SHORT_SHA }}
@@ -186,6 +204,7 @@ jobs:
           retention-days: 90
 
       - name: Upload Windows artifact
+        if: github.event_name != 'schedule'
         uses: actions/upload-artifact@v4
         with:
           name: hexenwail-test-windows-${{ env.SHORT_SHA }}

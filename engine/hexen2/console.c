@@ -20,6 +20,8 @@
  */
 
 #include "quakedef.h"
+#include "q_ctype.h"
+#include "cl_hw.h"
 #include "menu_quake.h"	/* M_QuakeConchars, MQ_GLYPH */
 #include "debuglog.h"
 #include "sdl_inc.h"
@@ -296,6 +298,121 @@ static void Con_Dump_f (void)
 	Con_Printf ("Dumped console text to %s\n", name);
 }
 
+/* Map names can come from the server. Only include simple game identifiers,
+ * never free text (level titles, paths, addresses, command lines or logs). */
+static const char *Con_ReportID (const char *name)
+{
+	const char *p;
+
+	for (p = name; *p; ++p)
+		if (!q_isalnum (*p) && *p != '_' && *p != '-')
+			return "(omitted)";
+	return *name ? name : "(none)";
+}
+
+#ifndef __EMSCRIPTEN__
+static qboolean Con_SaveReport (const char *text)
+{
+	int error;
+	const char *path = FS_MakePath (FS_USERBASE, &error, "bugreport.txt");
+	FILE *f = error ? NULL : Sys_fopen (path, "w");
+
+	if (!f)
+		return false;
+	error = fputs (text, f) == EOF;
+	return fclose (f) == 0 && !error;
+}
+#endif
+
+static void Con_BugReport_f (void)
+{
+	/* Use only parsed numbers from this list. Even an ordinary graphics cvar
+	 * can contain arbitrary text; don't copy its string or enumerate config. */
+	static const char *const settings[] = {
+		"vid_fullscreen", "vid_vsync", "vid_fsaa", "host_maxfps", "sv_physfps",
+		"fov", "gamma", "contrast", "gl_texture_anisotropy", "gl_overbright",
+		"gl_fxaa", "r_scale", "r_hdr", "r_bloom", "r_oit", "r_ssao", "r_shadows",
+		"r_softemu", "r_dither", "volume", "joystick", "sensitivity", "skill", NULL
+	};
+	const char *session = "disconnected", *map = "";
+	const char *vendor = "n/a", *device = "n/a", *version = "n/a";
+	const char *profile = "Software 8bpp";
+	char report[MAX_PRINTMSG];
+	int width = vid.width, height = vid.height;
+	int sdl = SDL_GetVersion ();
+	size_t len, i;
+
+	if (cmd_source != src_command)
+		return;
+	if (Cmd_Argc () != 1)
+	{
+		Con_Printf ("Usage: bugreport (local diagnostics only)\n");
+		return;
+	}
+	if (sv.active)
+	{
+		session = svs.maxclients == 1 ? "single player" : "local server";
+		map = sv.name;
+	}
+	else if (cls.state == ca_connected)
+	{
+		session = cls.demoplayback ? "demo playback" : "remote server";
+#ifdef H2W_INTEGRATED
+		if (HWCL_Active ())
+			session = "HexenWorld";
+#endif
+		if (cls.signon == SIGNONS)
+			map = cl.mapname;
+	}
+#ifdef GLQUAKE
+	profile = gl_renderer_caps.profile_name;
+	VID_GetDriverInfo (&vendor, &device, &version);
+	SDL_GetWindowSizeInPixels (VID_GetWindow (), &width, &height);
+#endif
+	len = q_snprintf (report, sizeof(report),
+			ENGINE_NAME " " HW_BASE_VERSION "\n"
+#ifdef HW_GIT_VERSION
+			"Revision: %s\n"
+#endif
+#ifdef __EMSCRIPTEN__
+			"Build: WebAssembly"
+#else
+			"Build: " PLATFORM_STRING
+#endif
+#ifdef DEBUG_BUILD
+			" debug"
+#else
+			" release"
+#endif
+			" (%d-bit)\n"
+			"SDL: %d.%d.%d\nRenderer: %s (%s) | %dx%d\n"
+			"Vendor/driver: %.160s\nGPU: %.256s\nDriver version: %.256s\n"
+			"Session: %s | game: %s | map: %s\nSettings:\n",
+#ifdef HW_GIT_VERSION
+			HW_GIT_VERSION,
+#endif
+			(int)(sizeof(void *) * 8),
+			SDL_VERSIONNUM_MAJOR(sdl), SDL_VERSIONNUM_MINOR(sdl), SDL_VERSIONNUM_MICRO(sdl),
+			profile, VID_RendererName (), width, height, vendor, device, version,
+			session, Con_ReportID (fs_gamedir_nopath), Con_ReportID (map));
+	for (i = 0; settings[i] && len < sizeof(report); ++i)
+	{
+		const cvar_t *var = Cvar_FindVar (settings[i]);
+		if (var)
+			len += q_snprintf (report + len, sizeof(report) - len,
+					   "%s = %g\n", settings[i], (double)var->value);
+	}
+
+	CON_Printf (_PRINT_NONOTIFY | _PRINT_SAFE, "%s", report);
+#ifndef __EMSCRIPTEN__
+	if (Con_SaveReport (report))
+		Con_Printf ("Saved bugreport.txt beside qconsole.log.\n");
+	else
+		Con_Printf ("Could not save bugreport.txt. Copy the report above instead.\n");
+#endif
+	Con_Printf ("Nothing uploaded. Review before sharing.\n");
+}
+
 /*
 ================
 Con_Init
@@ -320,6 +437,7 @@ void Con_Init (void)
 	Cmd_AddCommand ("messagemode2", Con_MessageMode2_f);
 	Cmd_AddCommand ("clear", Con_Clear_f);
 	Cmd_AddCommand ("condump", Con_Dump_f);
+	Cmd_AddCommand ("bugreport", Con_BugReport_f);
 
 	con_initialized = true;
 }

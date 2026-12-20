@@ -867,6 +867,16 @@ const char *RG_DriverName (void)
 	return d ? d : "none";
 }
 
+void RG_GetDriverInfo (const char **vendor, const char **device, const char **version)
+{
+	SDL_PropertiesID props = SDL_GetGPUDeviceProperties (rg_dev);
+
+	*vendor = SDL_GetStringProperty (props, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, "(unknown)");
+	*device = SDL_GetStringProperty (props, SDL_PROP_GPU_DEVICE_NAME_STRING, "(unknown)");
+	/* The free-form DRIVER_INFO property can contain a multiline build log. */
+	*version = SDL_GetStringProperty (props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "(unknown)");
+}
+
 /* SDL 3.4 has no query for a device's texture limit (SDL_GetGPUDeviceProperties
  * carries names and versions only), so this is the floor each backend's
  * requirements guarantee, never more than the 16384 SDL_CreateGPUTexture's

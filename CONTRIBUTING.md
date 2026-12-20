@@ -13,8 +13,39 @@ because, in practice, a report missing those cannot be acted on — most renderi
 bugs are driver- or GPU-specific, and the log already contains the exact driver
 build. The log is written automatically on every run; you do not need to enable it.
 
-If you are unsure whether something is a bug, ask in the
-[Hexen II Discord](https://discord.gg/nC848XavDQ) first.
+Run `bugreport` in the game console to collect the build, renderer and settings.
+Desktop builds replace `bugreport.txt` beside `qconsole.log`; in the browser,
+copy the console output. Nothing is uploaded. Review the report before posting.
+Include the map, steps to reproduce and what you expected to see. For a
+preview build, link the Actions run and copy the
+tested revision from its summary. If you are unsure whether something is a bug,
+ask in [Q&A](https://github.com/hexenwail/hexenwail/discussions/categories/q-a)
+or the [Hexen II Discord](https://discord.gg/nC848XavDQ).
+
+## First contribution
+
+Pick a [good first issue](https://github.com/hexenwail/hexenwail/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+Comment with what you can test before starting. A reproducible observation on
+hardware we don't have is useful even without a patch.
+
+The [development dashboard](https://hexenwail.github.io/development/) links to
+nightlies (04:37 UTC, retained 14 days) and PR previews (3 days). Sign in to
+GitHub, open the run summary and choose the Windows or Linux ZIP. PRs test the
+merge commit, not just the branch tip. **Only run code you trust.** Check the
+SHA-256 against that summary, unzip into a new directory, and use a separate
+`-userdir` so testing doesn't overwrite saves or settings. Game data is separate.
+
+| Area | Start here | Small first check |
+|---|---|---|
+| Touch and browser controls | `web/lib/phone-controls.js` and `web/index.html` | `nix shell nixpkgs#nodejs -c node --test web/test/phone-controls.test.js`, then try a real touchscreen. |
+| Menus and HUD | `engine/hexen2/menu.c` | `python3 tools/test_menu_footer.py`; capture before and after at the same resolution. |
+| Renderer | `engine/h2shared/gl_shader.c` and `engine/hexen2/` | `python3 tools/test_gl_call_sites.py`; inspect the CI renderer comparison and test on your GPU. |
+| HexenWorld | `engine/hexen2/cl_hw.c` | `python3 tools/test_hw_predict_replay.py`; record map, game mode and whether the server is local. |
+| Gamecode and saves | `gamecode/` and `engine/rust/sv_main/` | Compare bundled and `-vanillaprogs` behavior; run the inventory smoke below for save changes. |
+| Website and guides | [Site contribution guide](https://github.com/hexenwail/hexenwail.github.io/blob/main/CONTRIBUTING.md) | Submit a correction to the site repository, not the engine. |
+
+Run the Python checks inside `nix develop`. For engine changes target `master`,
+link the issue, and include your steps and results in the PR.
 
 ## The guiding principle
 
@@ -72,6 +103,12 @@ Every pull request against `master` runs [CI](.github/workflows/ci.yml):
   AppStream, renderer boundaries and shader interfaces. [Compatibility](.github/workflows/compatibility.yml)
   runs the fast safety and compatibility tests, including the engine version.
   Release tags run both before packaging.
+
+The [renderer comparison](tools/README.md#comparing-renderer-commits) runs
+two synthetic views on the PR merge and its first parent. Inspect the
+`renderer-comparison` artifact for before, after and difference images.
+Image regressions fail CI. Frame time and memory changes are warnings; use
+`--hardware` locally for a driver VRAM reading on supported Linux systems.
 
 [Windows paths](.github/workflows/windows-paths.yml) runs on PRs touching
 Windows path handling and on demand. It launches `hexenwail.exe -dedicated`

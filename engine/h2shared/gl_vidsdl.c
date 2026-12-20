@@ -487,6 +487,20 @@ static const char	*gl_vendor;
 static const char	*gl_renderer;
 static const char	*gl_version;
 
+void VID_GetDriverInfo (const char **vendor, const char **device, const char **version)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+	{
+		RG_GetDriverInfo (vendor, device, version);
+		return;
+	}
+#endif
+	*vendor = gl_vendor;
+	*device = gl_renderer;
+	*version = gl_version;
+}
+
 GLint		gl_max_size = 256;
 GLint		gl_hardware_max_size = 256;
 GLfloat		gl_max_anisotropy;

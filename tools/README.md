@@ -26,6 +26,7 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | `gl-synth-smoke.sh` | the default GL renderer on `mk-synth-testgame.py`'s Raven-free install, offscreen through Mesa's llvmpipe: loads synth1 and synth2, every shader program linked (`renderer_status`), clean quit, no Host_Error (#156). Run by ci.yml's gpu-validation job, about 5 s |
 | `gamepad-hotplug-check.sh` | a gamepad connected after launch is classified and gets its gyro, and a swap carries nothing over: attaches SDL virtual gamepads with `in_virtualpad` (a DualSense with a gyro, then an Xbox pad) on `mk-synth-testgame.py`'s install, offscreen through llvmpipe, and checks the hotplug log line for line; then two pads at once for `joy_device` (switch, fall back, -1 holds, unplugging all keeps the choice). Run by Extended CI |
 | `gl_gles_compare.py` | the GLES build (`.#gles`, the browser's GL ES 3 paths on the desktop) draws what the desktop GL build draws: the same views of `mk-synth-testgame.py`'s maps, both through llvmpipe, game time fixed per frame and the realtime-driven warp and sky scroll frozen; a view fails under 40 dB PSNR or with more than 50 pixels off by more than 5. Stdlib PNG decoding. Run by ci.yml's gpu-validation job, about 13 s |
+| [`renderer_compare.py`](#comparing-renderer-commits) | compare desktop GL screenshots, FPS, frame time and memory between two commits on one machine. CI uses llvmpipe and publishes `renderer-comparison`; `--hardware` uses the local EGL driver |
 | `waterwarp_compare.py` | evidence for the `r_water_pixel_warp` sign-off (#27): offscreen on the real GPU, a still camera over SoT Arena's lava pool at a grazing and a high vantage, 40 frames each of no warp (control), the per-vertex warp and the per-pixel warp; reports mean luminance (the "too dark" symptom) and frame-to-frame shimmer with its share above half Nyquist (the banding/aliasing symptom). Needs retail data with `sot/` and numpy + Pillow |
 | `scanline_probe.py` | #113's faint line on a tile floor in motion: offscreen on the real GPU, walks a flat floor (built here from Arena's own `tile_shienar_02`, or `--scene arena`) for 64 frames under the Clean preset and five discriminators (fullbright, lightmap only, anisotropy 16, trilinear, bicubic) plus a `GL_NEAREST_MIPMAP_NEAREST` positive control; scores a brightness line (frames' mean) and a sharpness seam (their std) that stay on one screen row, and fails if the control's seam does not stand out. Needs retail data with `sot/`, `.#utils`, numpy + Pillow; a few minutes |
 | `hw_freeze.py` | HexenWorld game code is frozen (#767). Reduces a `hwprogs.dat` to per-function hashes of normalized code (operands by role: parameters, locals and temporaries numbered by first use, named variables by name, constants by value with the type the opcode gives, every storage operand with its initial value the first time a function names it; the first two call arguments, which Raven's HCC passes in the CALL's b and c, included), plus fields, saved globals, indexed arrays and the progdefs CRC. `check` compares an image with `gamecode/fieldsets/{hw,siege}.frozen` (the gamecode build runs it), `write` records one (needs the maintainer's sign-off), `diff OLD NEW [FUNC]` shows what differs, `--merge-storage` to see through hcc moving temporaries into locals, `--untyped-by-name` to compare a word `STORE_F` copied (field offset, function or string index) by every name it could be, so a renumbered function table or string pool is not a difference (#774; diff only, `check` never uses it), `dump` prints bodies. Comments, renames and the ident stamp do not change the hashes |
@@ -161,6 +162,35 @@ Run the scripts directly. The Python ones need only stock `python3`, except
 | `test_hcc_oi_alias_check.py` | compile small `-oi` cases with a given `hcc` and check that `hcc_oi_alias_check.py` fails on a store, `+=`, `(+)`, a local and a vector or component write to a global a literal shares, passes when the global is only read, finds no shared global without `-oi`, refuses a list from another image, and warns on (or with `--strict` fails on) a saved vector component |
 
 ---
+
+## Comparing renderer commits
+
+CI compares the PR merge against its base, or the new `master` commit against
+its first parent. To compare two local commits on Linux, run from the repo root:
+
+```bash
+work=$(mktemp -d)
+ref=$(git rev-parse HEAD^1)
+sha=$(git rev-parse HEAD)
+nix build "git+file://$PWD?rev=$ref#nixos" -o "$work/ref"
+nix build "git+file://$PWD?rev=$sha#nixos" -o "$work/current"
+tools/gl-synth-smoke.sh "$work/current/bin/hexenwail" "$work/smoke"
+python3 tools/renderer_compare.py "$ref" "$work/ref/bin/hexenwail" \
+  "$sha" "$work/current/bin/hexenwail" "$work/smoke/synth-base" "$work/report"
+```
+
+Open `$work/report/summary.md` and the two sets of reference, current and
+8× difference PNGs. CI keeps these and `comparison.json` in `renderer-comparison`.
+A view fails below 40 dB PSNR or if more than 50 pixels differ by over 5
+in any RGB channel. A frame-time increase over 20% or memory increase over
+10% is a warning. Compare within a run: hosted CPUs vary.
+
+For a GPU run, add `--hardware` immediately after the script name and choose
+a fresh output directory. The engine uses the host's offscreen EGL driver.
+After the timed sweeps, the script reads the engine process's resident VRAM
+from Linux DRM or its memory usage from `nvidia-smi` where supported.
+On llvmpipe there is no driver VRAM reading. The particle buffer allocation
+and texture estimate are separate metrics, not total GPU memory.
 
 ## qcdis.py — progs.dat disassembler
 

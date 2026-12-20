@@ -51,6 +51,7 @@ void	RG_SetVSync (int vsync);		/* vid_vsync: 0 off, 1 on, -1 adaptive */
 void	RG_EndFrame (qboolean show);
 void	RG_Status (void);		/* renderer_status lines */
 const char *RG_DriverName (void);
+void	RG_GetDriverInfo (const char **vendor, const char **device, const char **version);
 /* The device cannot draw gl_PointSize 2, so the square particles draw quads
  * instead: D3D12 (SPIRV-Cross drops gl_PointSize from the DXIL, a point is
  * one pixel), and Vulkan without the largePoints feature (only size 1 is in
