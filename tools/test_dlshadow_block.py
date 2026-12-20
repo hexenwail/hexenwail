@@ -602,7 +602,7 @@ if "r_entdist.value > 0 && e != &cl_entities[cl.viewentity]" not in el:
     errors.append("SH_AliasEligible must apply the view's r_entdist")
 eh = body_of(shadow_c, r"static void SH_EntityHash \(const vec3_t org, float radius, int key, unsigned int h\[6\]\)\s*\{") or ""
 cm = body_of(shadow_c, r"static qboolean SH_CollectMap \([^)]*\)\s*\{") or ""
-if "if (SH_AliasCasts (a, org, radius, key) && SH_AliasPosed (a))" not in eh or "if (SH_AliasOn ())" not in eh:
+if "if (SH_AliasCasts (a, org, radius, key) && SH_AliasPosed (a))" not in eh or "SH_AliasOn ()" not in eh:
     errors.append("SH_EntityHash must hash every alias caster SH_AliasCasts admits, under SH_AliasOn")
 if "if (!SH_AliasCasts (a, org, radius, key) || !SH_AliasPosed (a))" not in cm:
     errors.append("SH_CollectMap must draw exactly the alias casters SH_AliasCasts admits")

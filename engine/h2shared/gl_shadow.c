@@ -1216,7 +1216,7 @@ static void SH_EntityHash (const vec3_t org, float radius, int key, unsigned int
 				for (k = 0; k < 7; k++)
 					h[f] = (h[f] ^ w[k]) * 16777619u;
 	}
-	if (SH_AliasOn ())
+	if (key != SH_KEY_MAPLIGHT && SH_AliasOn ())
 	{
 		for (f = 0; f < 6; f++)
 			h[f] = (h[f] ^ 0xa11a5u) * 16777619u;	/* r_shadow_casters 1 -> 2 redraws */
@@ -1403,6 +1403,13 @@ static qboolean SH_CollectMap (int slot, const vec3_t org, float radius, int key
 
 	/* The alias models'. */
 	d->afirst = sh_nacasts;
+	/* Map lights never draw alias models. A full dynamic caster list
+	 * cannot make a map light's brush-only shadow incomplete. */
+	if (key == SH_KEY_MAPLIGHT)
+	{
+		d->acount = 0;
+		return true;
+	}
 	if (sh_alias_full)
 		*complete = false;
 	for (i = 0; i < sh_nalias; i++)
@@ -1717,7 +1724,8 @@ static void SH_Select (void)
 		}
 	}
 
-	SH_GatherAlias (cand, take);
+	if (ndl)
+		SH_GatherAlias (cand, take);
 
 	nocache = !r_shadow_cache.integer;
 	budget = r_shadow_updates.integer > 0 ? r_shadow_updates.integer : MAX_DLIGHTS;

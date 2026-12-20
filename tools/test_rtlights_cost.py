@@ -169,7 +169,8 @@ static int cl_numvisedicts;
 static int R_RTLights_BrushCasts (const char *name) { return !strcmp (name, "*1"); }
 typedef struct { qmodel_t *gm; int spins, pose0, pose1; float model[16], blend; } r_aliascaster_t;
 static struct { float value; } r_shadow_bias;
-static qboolean SH_AliasOn (void) { return true; }
+static qboolean alias_on = true;
+static qboolean SH_AliasOn (void) { return alias_on; }
 static qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *c)
 {
 	c->gm = e->model;
@@ -289,6 +290,16 @@ int main (void)
 	sh_alias[0].posed = false;
 	SH_EntityHash (L, 224, 5, sl.enthash);
 	printf (" move %d\n", changed (h, sl.enthash));
+	/* Switching off model shadows changes dynamic maps, not the
+	 * brush-only map lights sharing the same cache. */
+	SH_EntityHash (L, 224, SH_KEY_MAPLIGHT, h);
+	alias_on = false;
+	SH_EntityHash (L, 224, SH_KEY_MAPLIGHT, sl.enthash);
+	printf ("map toggle %d", changed (h, sl.enthash));
+	SH_EntityHash (L, 224, 5, h);
+	alias_on = true;
+	SH_EntityHash (L, 224, 5, sl.enthash);
+	printf (" dynamic toggle %d\n", changed (h, sl.enthash));
 	sh_nalias = 0;
 	model (&door, "*2"); model (&wall, "*1");
 	cl_visedicts[0] = &ed; cl_visedicts[1] = &ew; cl_numvisedicts = 2;
@@ -337,6 +348,7 @@ int main (void)
 
 SH_WANT = """bias 1 stable 0
 rotate 1 spin 0 scale 1 axes 1 pivot 1 move 1
+map toggle 0 dynamic toggle 63
 H 1 1 5 0 20 16 | 0 2 0 5
 S 0 0 63 63 63 0 40 40
 W1 walks 1 first 1 3 15 count 1 6 gen 1 ok 1
